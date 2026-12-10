@@ -17,7 +17,7 @@
 //! Vorauswahl kommt aus der Körperauswahl.
 
 use crate::dialog::{Dialog, DialogSize};
-use crate::mass_cache::{MassCache, MassState, body_index};
+use crate::mass_cache::{MassCache, MassFailure, MassState, body_index};
 use crate::state::AppState;
 use crate::theme;
 use crate::workspace::{DocTab, Workspace};
@@ -41,8 +41,35 @@ pub enum ComStatus {
     Pending,
     /// Kein Körper der Analyse existiert mehr (Warnsymbol, kein Symbol im Modell).
     NoBodies,
-    /// Kein Wert („–“) mit Grund, etwa bei einem offenen Netz.
-    Unavailable(String),
+    /// Kein Wert („–“): Ein Körper hat keine Masseneigenschaften (Grund als Schlüssel).
+    Unavailable(MassFailure),
+    /// Kein Wert („–“): Ein Netz-Körper ist nicht geschlossen.
+    MeshOpen,
+    /// Kein Wert („–“): Nur ein Teil der Körper hat ein Material; die Namen der übrigen.
+    MaterialMissing(Vec<String>),
+}
+
+impl ComStatus {
+    /// Grund ohne Wert in der aktuellen Sprache (erst beim Zeichnen übersetzt, damit ein
+    /// Sprachwechsel sofort wirkt); `None` bei einem Wert, beim Rechnen und ohne Körper.
+    pub fn reason(&self) -> Option<String> {
+        match self {
+            ComStatus::Unavailable(f) => Some(f.text()),
+            ComStatus::MeshOpen => Some(tr!("properties-mesh-open")),
+            ComStatus::MaterialMissing(names) => {
+                Some(tr!("properties-material-missing", names = names.join(", ")))
+            }
+            ComStatus::Ready | ComStatus::Pending | ComStatus::NoBodies => None,
+        }
+    }
+
+    /// Kein Wert mit Grund ([`ComStatus::reason`])?
+    pub fn is_unavailable(&self) -> bool {
+        matches!(
+            self,
+            ComStatus::Unavailable(_) | ComStatus::MeshOpen | ComStatus::MaterialMissing(_)
+        )
+    }
 }
 
 /// Ergebnis einer Analyse für die Anzeige.
@@ -110,8 +137,8 @@ fn evaluate(
             approx: old.is_some_and(|o| o.approx),
         };
     }
-    let unavailable = |why: String| ComView {
-        status: ComStatus::Unavailable(why),
+    let unavailable = |status: ComStatus| ComView {
+        status,
         point: None,
         mass_kg: None,
         approx: false,
@@ -136,23 +163,20 @@ fn evaluate(
                 approx = true;
                 parts.push((*b, density));
             }
-            MassState::Open { .. } => return unavailable(tr!("properties-mesh-open")),
-            MassState::Failed(why) => return unavailable(why.clone()),
+            MassState::Open { .. } => return unavailable(ComStatus::MeshOpen),
+            MassState::Failed(why) => return unavailable(ComStatus::Unavailable(*why)),
             MassState::Pending => {}
         }
     }
     // Gemischt: kein Symbol, Warnung mit den Körpern ohne Material.
     let none = missing.len() == present.len();
     if !missing.is_empty() && !none {
-        return unavailable(tr!(
-            "properties-material-missing",
-            names = missing.join(", ")
-        ));
+        return unavailable(ComStatus::MaterialMissing(missing));
     }
     // Dichte kg/m³, Volumen mm³: die Gesamtmasse `raw` ist kg · 10⁹.
     let (mass, raw) = BodyMass::combine(&parts);
     if !mass.centroid.is_finite() {
-        return unavailable(tr!("properties-not-measurable"));
+        return unavailable(ComStatus::Unavailable(MassFailure::NotMeasurable));
     }
     ComView {
         status: ComStatus::Ready,
@@ -282,10 +306,9 @@ pub fn row_hint(state: &AppState, id: u32) -> String {
             status: ComStatus::NoBodies,
             ..
         }) => tr!("analysis-no-bodies"),
-        Some(ComView {
-            status: ComStatus::Unavailable(why),
-            ..
-        }) => why.clone(),
+        Some(ComView { status, .. }) if status.is_unavailable() => {
+            status.reason().unwrap_or_default()
+        }
         Some(ComView {
             status: ComStatus::Pending,
             ..
@@ -302,7 +325,7 @@ pub fn row_hint(state: &AppState, id: u32) -> String {
 pub fn has_warning(state: &AppState, id: u32) -> bool {
     matches!(
         state.com_view.get(&id).map(|v| &v.status),
-        Some(ComStatus::NoBodies | ComStatus::Unavailable(_))
+        Some(s) if *s == ComStatus::NoBodies || s.is_unavailable()
     )
 }
 

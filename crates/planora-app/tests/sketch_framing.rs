@@ -352,7 +352,7 @@ fn a_face_that_no_longer_resolves_falls_back_to_the_bodies() {
     let s = state(&mut app);
     let id = s.new_sketch_on_face(0, top).unwrap();
     // Die Fläche verliert ihre Marke: Der Verweis der Skizze findet sie nicht mehr.
-    s.bodies[0].solid.faces[top].tag = None;
+    std::sync::Arc::make_mut(&mut s.bodies[0].solid).faces[top].tag = None;
     s.open_sketch(id).unwrap();
     settle(&c, &mut app);
     let free = free(&c);

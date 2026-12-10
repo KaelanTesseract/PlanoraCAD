@@ -182,7 +182,13 @@ pub struct Body {
     pub kind: BodyKind,
     /// Verweis auf den Körper im Dokument.
     pub source: BodyRef,
-    pub solid: Solid,
+    /// Exakter Körper, geteilt: Bleibt der Körper bei einer Neuberechnung gleich (gleiche
+    /// Quelle, gleicher [`Body::stamp`]), behält er denselben `Arc` (die Zwischenspeicher von
+    /// Messen und Masseneigenschaften greifen weiter). Netz-Körper: leer.
+    pub solid: Arc<Solid>,
+    /// Stand der Geometrie ([`mesh_stamp`] des Anzeige-Netzes): Gleich heißt Geometrie und
+    /// Nummerierung von Flächen und Kanten unverändert.
+    pub stamp: u64,
     pub mesh: Mesh,
     pub mass: MassProperties,
     /// Achsenparallele Hülle `(min, max)` in Millimetern.
@@ -1489,6 +1495,21 @@ impl AppState {
         }
         self.mesh_reports
             .retain(|id, _| self.document.mesh(*id).is_some());
+        // Unveränderte Körper (gleiche Quelle, gleicher Stempel) behalten ihren geteilten exakten
+        // Körper: Zwischenspeicher, die an seiner Identität hängen, gelten weiter.
+        let kept: std::collections::HashMap<BodyRef, (u64, &Arc<Solid>)> = self
+            .bodies
+            .iter()
+            .map(|b| (b.source, (b.stamp, &b.solid)))
+            .collect();
+        for b in &mut bodies {
+            if let Some(&(stamp, solid)) = kept.get(&b.source)
+                && stamp == b.stamp
+            {
+                b.solid = Arc::clone(solid);
+            }
+        }
+        drop(kept);
         self.bodies = bodies;
         self.bodies_revision += 1;
         self.forget_gone_timeline_ids();
@@ -3089,11 +3110,13 @@ impl AppState {
         let mass = mass_properties(&mesh);
         let bounds = bounds_of(&mesh);
         let mesh_inexact = !mesh.inexact_faces.is_empty() || !is_watertight(&mesh, WATERTIGHT_EPS);
+        let stamp = mesh_stamp(&mesh);
         Ok(Body {
             name,
             kind,
             source,
-            solid,
+            solid: Arc::new(solid),
+            stamp,
             mesh,
             mass,
             bounds,
@@ -4588,7 +4611,7 @@ impl AppState {
     /// Eckpunkte des Anzeigenetzes der Fläche, auf die `r` verweist (unter den sichtbaren
     /// Körpern); `None`, wenn sie sich nicht finden lässt.
     fn face_outline(&self, r: &planora_feature::FaceRef) -> Option<Vec<DVec3>> {
-        let solids: Vec<&Solid> = self.bodies.iter().map(|b| &b.solid).collect();
+        let solids: Vec<&Solid> = self.bodies.iter().map(|b| &*b.solid).collect();
         let found = planora_feature::resolve_face(&solids, r, &self.kernel.tolerance).ok()?;
         let mesh = &self.bodies.get(found.body)?.mesh;
         planora_feature::plane_rect::mesh_face_points(mesh, found.face)
@@ -6570,6 +6593,71 @@ fn bounds_of(mesh: &Mesh) -> (DVec3, DVec3) {
         (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)),
         |(lo, hi), p| (lo.min(*p), hi.max(*p)),
     )
+}
+
+/// Schneller 64-Bit-Hash über Wörter (zwei Spuren mit Multiplizieren und Drehen, am Ende
+/// gründlich gemischt); kein Schutz gegen gezielte Kollisionen, das braucht der Stempel nicht.
+struct StampHasher {
+    a: u64,
+    b: u64,
+    n: u64,
+}
+
+impl StampHasher {
+    const K1: u64 = 0x9E37_79B9_7F4A_7C15;
+    const K2: u64 = 0xC2B2_AE3D_27D4_EB4F;
+
+    fn new() -> Self {
+        StampHasher {
+            a: 0x243F_6A88_85A3_08D3,
+            b: 0x1319_8A2E_0370_7344,
+            n: 0,
+        }
+    }
+
+    fn word(&mut self, w: u64) {
+        self.a = (self.a ^ w).wrapping_mul(Self::K1).rotate_left(31);
+        self.b = (self.b.rotate_left(27) ^ w.wrapping_mul(Self::K2)).wrapping_add(self.a);
+        self.n += 1;
+    }
+
+    fn finish(self) -> u64 {
+        let mut h = self.a ^ self.b.rotate_left(17) ^ self.n.wrapping_mul(Self::K2);
+        // Abschluss wie bei splitmix64.
+        h ^= h >> 30;
+        h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        h ^= h >> 27;
+        h = h.wrapping_mul(0x94D0_49BB_1331_11EB);
+        h ^ (h >> 31)
+    }
+}
+
+/// Bitmuster-Hash des Körpernetzes (Positionen, Indizes, FaceRanges mit Flächen-Id, Kanten-Ids
+/// der edge_lines). Gleich ⇔ Geometrie und Nummerierung unverändert (bis auf Hash-Kollision).
+pub(crate) fn mesh_stamp(mesh: &Mesh) -> u64 {
+    let mut h = StampHasher::new();
+    // Längen vorweg, damit sich Abschnitte nicht gegeneinander verschieben können.
+    h.word(mesh.positions.len() as u64);
+    h.word(mesh.indices.len() as u64);
+    h.word(mesh.face_ranges.len() as u64);
+    h.word(mesh.edge_lines.len() as u64);
+    for p in &mesh.positions {
+        h.word(p.x.to_bits());
+        h.word(p.y.to_bits());
+        h.word(p.z.to_bits());
+    }
+    for pair in mesh.indices.chunks(2) {
+        let hi = pair.get(1).copied().unwrap_or(u32::MAX);
+        h.word(u64::from(pair[0]) | (u64::from(hi) << 32));
+    }
+    for r in &mesh.face_ranges {
+        h.word(r.face.index() as u64);
+        h.word(u64::from(r.first_index) | (u64::from(r.index_count) << 32));
+    }
+    for e in &mesh.edge_lines {
+        h.word(e.edge.index() as u64);
+    }
+    h.finish()
 }
 
 /// Meldung zu einem Feature, das nicht berechnet werden konnte.

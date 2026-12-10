@@ -164,7 +164,7 @@ fn seeds_of(state: &AppState, i: usize) -> Seeds {
 impl MinRadiusCache {
     /// Startet einen Auftrag für den Körper `i` auf einer Kopie des Körpers.
     fn start(&mut self, state: &AppState, i: usize) -> Entry {
-        let solid: Solid = state.bodies[i].solid.clone();
+        let solid: Solid = Solid::clone(&state.bodies[i].solid);
         let seeds = seeds_of(state, i);
         let delay = self.delay;
         let computed = Arc::clone(&self.computed);

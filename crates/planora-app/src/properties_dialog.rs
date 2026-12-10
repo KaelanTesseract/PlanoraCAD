@@ -256,7 +256,7 @@ pub fn sheet(state: &AppState, cache: &mut MassCache, keys: &[BodyKey], acc: Acc
     } else if states.iter().any(|s| matches!(s, MassState::Failed(_))) {
         for s in &states {
             if let MassState::Failed(r) = s {
-                push_hint(&mut hints, r.clone());
+                push_hint(&mut hints, r.text());
             }
         }
         Total::Failed

@@ -923,7 +923,9 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         return;
     }
     // Schwerpunkt-Symbole (10b): aus Körpern und Material neu rechnen; läuft noch eine Rechnung,
-    // folgt bald ein weiteres Bild.
+    // folgt bald ein weiteres Bild. Vorher: Masse-Aufträge, die seit dem letzten Bild niemand
+    // angefragt hat (Körper abgewählt), abbrechen.
+    state.mass_cache.end_frame();
     if crate::center_of_mass::update(state) {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(30));

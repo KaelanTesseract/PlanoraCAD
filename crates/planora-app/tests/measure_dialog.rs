@@ -767,6 +767,131 @@ fn mesh_body_measure_uses_full_mesh_and_cancels() {
     assert!(!log[new].cancelled);
 }
 
+/// P1-19: Ändert sich nur ein Körper, behält der andere seinen geteilten exakten Körper (`Arc`)
+/// und seinen Stempel; der geänderte bekommt einen neuen Stempel.
+#[test]
+fn unchanged_body_keeps_its_solid_and_stamp() {
+    let mut ws = workspace("planora-messen-stand");
+    cubes(&mut ws, false);
+    let s = &mut ws.active_tab_mut().state;
+    let (solid0, stamp0) = (Arc::clone(&s.bodies[0].solid), s.bodies[0].stamp);
+    let (solid1, stamp1) = (Arc::clone(&s.bodies[1].solid), s.bodies[1].stamp);
+    let revision = s.bodies_revision;
+    // Das Verschieben des zweiten Würfels wird um 5 länger.
+    s.move_body(1, DVec3::new(5.0, 0.0, 0.0)).unwrap();
+    assert!(s.bodies_revision > revision, "neu berechnet");
+    assert_eq!(s.bodies.len(), 2);
+    assert!(Arc::ptr_eq(&s.bodies[0].solid, &solid0), "same Arc");
+    assert_eq!(s.bodies[0].stamp, stamp0);
+    assert_ne!(s.bodies[1].stamp, stamp1, "neuer Stempel");
+    assert!(!Arc::ptr_eq(&s.bodies[1].solid, &solid1));
+}
+
+/// P1-19: Eine Fläche von Würfel 1 und eine von Würfel 3 sind gewählt; Würfel 2 ändert sich. Die
+/// Messung startet nicht neu (kein neuer Auftrag), die Auswahl hält ihren Körperstand.
+#[test]
+fn editing_another_body_does_not_restart_the_measurement() {
+    let mut r = Rig::new("planora-messen-anderer", true);
+    r.click_model(top(0.0));
+    r.click_model(top(45.0));
+    r.settle();
+    assert!(r.sel().iter().all(Option::is_some));
+    let generation = r.dialog().generation();
+    let log = r.dialog().job_log().len();
+    let solid = Arc::clone(r.dialog().chosen_solid(0).expect("Körperstand der Auswahl"));
+    assert!(Arc::ptr_eq(&solid, &r.state().bodies[0].solid));
+    let revision = r.state().bodies_revision;
+    r.state().move_body(1, DVec3::new(0.0, 5.0, 0.0)).unwrap();
+    r.ws.active_tab_mut().observe_history(false);
+    assert!(r.state().bodies_revision > revision, "neu berechnet");
+    r.frame(vec![]);
+    assert!(!r.dialog().busy(), "keine Rechnung gestartet");
+    r.settle();
+    assert_eq!(r.dialog().generation(), generation, "kein Neustart");
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(r.dialog().job_log().len(), log, "kein neuer Auftrag");
+    assert!(Arc::ptr_eq(r.dialog().chosen_solid(0).unwrap(), &solid));
+}
+
+/// Ein ganzes Netz-Körper-Gitter (2 Mio. Dreiecke) als Platte 10 × 10 mm in z = 0.
+fn plate(ws: &mut Workspace) -> usize {
+    let n: u32 = 1000;
+    let mut positions = Vec::new();
+    for y in 0..=n {
+        for x in 0..=n {
+            positions.push([x as f32, y as f32, 0.0]);
+        }
+    }
+    let at = |x: u32, y: u32| y * (n + 1) + x;
+    let mut indices = Vec::new();
+    for y in 0..n {
+        for x in 0..n {
+            indices.extend([at(x, y), at(x + 1, y), at(x + 1, y + 1)]);
+            indices.extend([at(x, y), at(x + 1, y + 1), at(x, y + 1)]);
+        }
+    }
+    let tab = ws.active_tab_mut();
+    tab.state.display_triangles = 1_000_000;
+    tab.state
+        .import_mesh(
+            "Platte",
+            Arc::new(ExchangeMesh { positions, indices }),
+            0.01,
+        )
+        .unwrap();
+    aim(&mut tab.state);
+    tab.state
+        .bodies
+        .iter()
+        .position(|b| b.kind == planora_app::state::BodyKind::Mesh)
+        .unwrap()
+}
+
+/// P1-19: Das volle Netz eines Netz-Körpers entsteht im Hintergrund. Bis es fertig ist, liefert
+/// der Speicher nichts und meldet „entsteht“; die Auswahl steht trotzdem sofort und wird gerechnet,
+/// sobald das Netz da ist.
+#[test]
+fn mesh_body_is_placed_in_the_background() {
+    let mut ws = workspace("planora-messen-netz-hintergrund");
+    let mesh = plate(&mut ws);
+    {
+        let s = &ws.active_tab().state;
+        assert!(s.measure_bodies.get(s, mesh).is_none(), "entsteht noch");
+        assert!(s.measure_bodies.is_pending(mesh));
+        let start = Instant::now();
+        let full = loop {
+            if let Some(b) = s.measure_bodies.get(s, mesh) {
+                break b;
+            }
+            assert!(start.elapsed() < Duration::from_secs(60), "Netz fehlt");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert!(!s.measure_bodies.is_pending(mesh));
+        let planora_app::measure_target::SharedBody::Mesh(m) = full else {
+            panic!("Netz-Körper");
+        };
+        assert_eq!(
+            m.indices.len() / 3,
+            2_000_000,
+            "volles Netz, nicht die Vorschau"
+        );
+        s.measure_bodies.clear();
+    }
+    let mut r = Rig::with(ws);
+    r.click_model_where(
+        DVec3::new(5.0, 5.0, 0.0),
+        |t| matches!(t, MeasureTarget::Body(i) if *i == mesh),
+    );
+    assert!(
+        matches!(r.sel()[0], Some(MeasureTarget::Body(i)) if i == mesh),
+        "Auswahl steht sofort: {:?}",
+        r.sel()
+    );
+    let f = r.settle();
+    assert!(!r.state().measure_bodies.is_pending(mesh));
+    assert!(f.has("100,000 mm²"), "Fläche aller Dreiecke");
+}
+
 // ---------------------------------------------------------------------------------------------
 // Die ganze App
 // ---------------------------------------------------------------------------------------------

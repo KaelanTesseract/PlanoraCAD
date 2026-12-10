@@ -54,6 +54,8 @@ fn workspace(prefix: &str) -> Workspace {
 /// Was die offene Skizze enthält.
 struct Scene {
     line: CurveId,
+    /// Anfang der Linie (0, 0).
+    line_start: PointId,
     circle: CurveId,
     spline: CurveId,
     point: PointId,
@@ -96,6 +98,7 @@ fn scene(ws: &mut Workspace) -> Scene {
             .unwrap();
         Scene {
             line,
+            line_start: a,
             circle,
             spline,
             point,
@@ -437,6 +440,54 @@ fn unrelated_sketch_edit_starts_no_job() {
     assert!(r.sel().iter().all(Option::is_some));
     assert_eq!(r.value(2, ValueId::Distance), distance);
     assert!(close(r.value(0, ValueId::Length), 50.0));
+}
+
+/// P1-19: Der Stand der offenen Skizze zählt nur, wenn ein gewähltes Element zu ihr gehört. Ist
+/// eine Körperfläche gewählt, startet das Verschieben einer Skizzenlinie nichts; ist die Linie
+/// gewählt, genau einen neuen Auftrag.
+#[test]
+fn sketch_edit_restarts_only_measurements_of_the_sketch() {
+    let mut r = Rig::new("planora-messen-skizze-nur");
+    let (line, start) = (r.scene.line, r.scene.line_start);
+    // Deckfläche des Würfels (x 50..60, y 0..10, z = 0).
+    r.click_where(DVec3::new(55.0, 5.0, 0.0), |t| {
+        matches!(t, MeasureTarget::Face(_))
+    });
+    r.settle();
+    assert!(
+        matches!(r.sel()[0], Some(MeasureTarget::Face(_))),
+        "{:?}",
+        r.sel()
+    );
+    let generation = r.dialog().generation();
+    let mut x = 0.0;
+    let mut move_line = |r: &mut Rig| {
+        x += 1.0;
+        {
+            let (_, sk) = r.state().session_sketch_mut().unwrap();
+            sk.set_point_xy(start, x, 0.0).unwrap();
+        }
+        r.state().observe_sketch(false);
+    };
+    move_line(&mut r);
+    r.frame(vec![]);
+    assert!(!r.dialog().busy(), "keine Rechnung gestartet");
+    r.settle();
+    assert_eq!(r.dialog().generation(), generation, "kein neuer Auftrag");
+    // Jetzt die Linie als Auswahl 2: Verschieben rechnet genau einmal neu.
+    r.click_where(DVec3::new(18.0, 24.0, 0.0), is_curve(line));
+    r.settle();
+    let generation = r.dialog().generation();
+    move_line(&mut r);
+    r.settle();
+    assert_eq!(
+        r.dialog().generation(),
+        generation + 1,
+        "genau ein neuer Auftrag"
+    );
+    r.frame(vec![]);
+    r.settle();
+    assert_eq!(r.dialog().generation(), generation + 1);
 }
 
 /// Ein gewählter Skizzenpunkt folgt, wenn er in der offenen Skizze verschoben wird (Spec §12.8).

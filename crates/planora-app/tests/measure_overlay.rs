@@ -394,10 +394,6 @@ fn nothing_is_drawn_after_closing() {
     assert!(!r.strokes().is_empty());
     assert!(r.state().measure_view.is_some());
     assert!(!r.state().dialog_marks.is_empty(), "Auswahl markiert");
-    assert!(
-        !r.state().measure_bodies.is_empty(),
-        "Körperkopien fürs Messen"
-    );
     // Esc schließt das Fenster.
     r.frame(vec![Event::Key {
         key: egui::Key::Escape,
@@ -411,7 +407,7 @@ fn nothing_is_drawn_after_closing() {
     assert!(r.state().dialog_marks.is_empty());
     assert!(
         r.state().measure_bodies.is_empty(),
-        "Körperkopien nach dem Schließen freigegeben"
+        "Netze fürs Messen nach dem Schließen freigegeben"
     );
 }
 
@@ -706,7 +702,19 @@ fn mesh_body_is_outlined_by_its_box() {
         assert!(p.cmpge(lo - 1e-9).all() && p.cmple(hi + 1e-9).all(), "{p}");
     }
     choose(&mut r, MeasureTarget::Body(mesh));
-    dialog_frame(&mut r, None);
-    let view = r.state().measure_view.clone().unwrap();
-    assert_eq!(view.paths[0].len(), 12, "gewählt: Hüllquader");
+    // Das volle Netz entsteht im Hintergrund; die Auswahl wartet darauf.
+    let start = std::time::Instant::now();
+    loop {
+        dialog_frame(&mut r, None);
+        let view = r.state().measure_view.clone().unwrap();
+        if !view.paths[0].is_empty() {
+            assert_eq!(view.paths[0].len(), 12, "gewählt: Hüllquader");
+            break;
+        }
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(30),
+            "Netz fehlt"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }

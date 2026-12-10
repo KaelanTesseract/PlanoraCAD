@@ -347,7 +347,10 @@ fn center_of_mass(ui: &mut egui::Ui, state: &AppState, id: u32) {
         Some(v) => match &v.status {
             ComStatus::Ready => (v.point.map_or_else(dash, coords_text), mass_text(v)),
             ComStatus::Pending => (computing(), computing()),
-            ComStatus::NoBodies | ComStatus::Unavailable(_) => (dash(), dash()),
+            ComStatus::NoBodies
+            | ComStatus::Unavailable(_)
+            | ComStatus::MeshOpen
+            | ComStatus::MaterialMissing(_) => (dash(), dash()),
         },
     };
     row(ui, &tr!("props-analysis-coords"), theme::value(coords));
@@ -356,8 +359,8 @@ fn center_of_mass(ui: &mut egui::Ui, state: &AppState, id: u32) {
         Some(ComStatus::NoBodies) => {
             ui.weak(tr!("analysis-no-bodies"));
         }
-        Some(ComStatus::Unavailable(why)) => {
-            ui.weak(why);
+        Some(s) if s.is_unavailable() => {
+            ui.weak(s.reason().unwrap_or_default());
         }
         _ => {}
     }
@@ -882,7 +885,7 @@ fn mass_rows(
             ui.weak(tr!("properties-mesh-open"));
         }
         MassState::Failed(reason) => {
-            ui.weak(reason);
+            ui.weak(reason.text());
         }
         _ => {}
     }

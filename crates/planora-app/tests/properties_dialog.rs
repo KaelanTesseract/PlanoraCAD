@@ -11,7 +11,7 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
 use planora_app::app::PlanoraApp;
 use planora_app::commands;
 use planora_app::keymap::Action;
-use planora_app::mass_cache::{MassCache, MassState};
+use planora_app::mass_cache::{MassCache, MassFailure, MassJobEnd, MassState};
 use planora_app::state::AppState;
 use planora_app::workspace::Workspace;
 use planora_drawing::BodyKey;
@@ -575,14 +575,16 @@ fn non_integrable_face_shows_dash() {
     // Eine Fläche ohne endliche Lage (kaputte Ebene): Sie lässt sich nicht integrieren.
     {
         let s = a.state();
-        let f = s.bodies[0].solid.faces.iter().next().unwrap().0;
-        if let planora_kernel::Surface::Plane { frame } = &mut s.bodies[0].solid.faces[f].surface {
+        let solid = Arc::make_mut(&mut s.bodies[0].solid);
+        let f = solid.faces.iter().next().unwrap().0;
+        if let planora_kernel::Surface::Plane { frame } = &mut solid.faces[f].surface {
             let nan = DVec3::new(f64::NAN, 0.0, 0.0);
             (frame.origin, frame.x, frame.y, frame.z) = (nan, nan, nan, nan);
         } else {
             panic!("Quader hat Ebenen");
         }
         // Neuer Stand (wie nach einer Änderung): Das Feld hat den Körper schon gerechnet.
+        s.bodies[0].stamp ^= 1;
         s.bodies_revision += 1;
     }
     a.open_for(&[0]);
@@ -1067,8 +1069,126 @@ fn nearly_zero_mesh_volume_is_not_measurable() {
         };
         assert_eq!(
             planora_app::mass_cache::mesh_state(&p),
-            MassState::Failed(tr("properties-not-measurable")),
+            MassState::Failed(MassFailure::NotMeasurable),
             "V = {v}"
         );
     }
+}
+
+/// P1-21: Ändert sich ein Körper, bleiben die Ergebnisse der anderen; nur der geänderte rechnet
+/// neu.
+#[test]
+fn mass_cache_keeps_results_of_unchanged_bodies() {
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    s.create_box(DVec3::splat(20.0)).unwrap();
+    let (k0, k1) = (key_of(&s, 0), key_of(&s, 1));
+    let mut cache = MassCache::default();
+    assert!(cache.get(&s, k0, Accuracy::High).is_pending());
+    assert!(cache.get(&s, k1, Accuracy::High).is_pending());
+    cache.settle();
+    s.move_body(1, DVec3::new(30.0, 0.0, 0.0)).unwrap();
+    let MassState::Exact(m) = cache.get(&s, k0, Accuracy::High) else {
+        panic!("unchanged body must stay exact without recomputing");
+    };
+    assert!((m.volume - 1000.0).abs() < 1e-6);
+    let moved = key_of(&s, 1);
+    assert!(cache.get(&s, moved, Accuracy::High).is_pending(), "neu");
+    cache.settle();
+    let MassState::Exact(m) = cache.get(&s, moved, Accuracy::High) else {
+        panic!("moved body must be exact");
+    };
+    assert!((m.volume - 8000.0).abs() < 1e-6);
+}
+
+/// P1-35: Fragt ein Bild einen laufenden Auftrag nicht mehr an (Körper abgewählt), bricht
+/// `end_frame` ihn ab und verwirft seinen Eintrag.
+#[test]
+fn deselected_body_job_is_cancelled() {
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    s.create_box(DVec3::splat(20.0)).unwrap();
+    let (k0, k1) = (key_of(&s, 0), key_of(&s, 1));
+    let mut cache = MassCache::default();
+    cache.delay = Duration::from_millis(500);
+    // Bild 1: Körper 1 gewählt.
+    assert!(cache.get(&s, k0, Accuracy::High).is_pending());
+    cache.end_frame();
+    assert_eq!(cache.len(), 1, "requested in this frame: stays");
+    // Bild 2: nur noch Körper 2.
+    assert!(cache.get(&s, k1, Accuracy::High).is_pending());
+    cache.end_frame();
+    assert_eq!(cache.len(), 1, "entry of body 1 is gone");
+    let cancelled = MassJobEnd {
+        body: k0,
+        accuracy: Accuracy::High,
+        cancelled: true,
+    };
+    let t = Instant::now();
+    while !cache.job_log().contains(&cancelled) {
+        assert!(
+            t.elapsed() < Duration::from_secs(10),
+            "job of body 1 not cancelled: {:?}",
+            cache.job_log()
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Körper 2 rechnet weiter und wird fertig.
+    cache.settle();
+    assert!(matches!(
+        cache.get(&s, k1, Accuracy::High),
+        MassState::Exact(_)
+    ));
+    assert!(
+        !cache.job_log().iter().any(|e| e.body == k1 && e.cancelled),
+        "{:?}",
+        cache.job_log()
+    );
+}
+
+/// P1-24: Der Grund steht als Schlüssel im Ergebnis. Eine offene Schale ist `NotSolid`; nach
+/// einem Sprachwechsel zeigt schon das nächste Bild den Text in der neuen Sprache.
+#[test]
+fn failure_text_follows_the_language() {
+    let mut a = App::block("planora-eig-sprache");
+    {
+        let s = a.state();
+        let solid = Arc::make_mut(&mut s.bodies[0].solid);
+        let n = solid.faces.len();
+        solid.faces.truncate(n - 1);
+        // Neuer Körperstand wie nach einer Änderung.
+        s.bodies[0].stamp ^= 1;
+        s.bodies_revision += 1;
+    }
+    a.open_for(&[0]);
+    let f = a.computed();
+    let key = key_of(a.st(), 0);
+    let acc = a.st().mass_cache.accuracy;
+    let mut cache = std::mem::take(&mut a.state().mass_cache);
+    let got = cache.get(a.st(), key, acc);
+    a.state().mass_cache = cache;
+    assert_eq!(got, MassState::Failed(MassFailure::NotSolid));
+    assert!(f.has("Kein geschlossener Körper"), "{:?}", f.all());
+    let f = planora_i18n::with_lang(&planora_i18n::english(), || a.settle(1));
+    assert!(f.has("Not a closed body"), "{:?}", f.all());
+    assert!(!f.has("Kein geschlossener Körper"));
+}
+
+/// P5: Abbildung der Fehler des Messkerns auf die Gründe der App.
+#[test]
+fn mass_errors_map_to_failures() {
+    use planora_measure::MassError;
+    assert_eq!(
+        MassFailure::from_error(MassError::NotMeasurable),
+        Some(MassFailure::NotMeasurable)
+    );
+    assert_eq!(
+        MassFailure::from_error(MassError::NotSolid),
+        Some(MassFailure::NotSolid)
+    );
+    assert_eq!(MassFailure::from_error(MassError::Cancelled), None);
+    assert_eq!(
+        MassFailure::NotMeasurable.text(),
+        tr("properties-not-measurable")
+    );
 }

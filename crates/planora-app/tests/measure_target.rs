@@ -190,6 +190,20 @@ fn circle_edge_with_ctrl_snaps_to_the_center() {
     assert!(snaps[0].0.distance(c + DVec3::Z * 10.0) < 1e-9);
 }
 
+/// `to_element`, sobald das volle Netz eines Netz-Körpers im Hintergrund entstanden ist.
+fn placed_element(s: &AppState, t: &MeasureTarget) -> Option<Element> {
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(e) = to_element(s, t) {
+            return Some(e);
+        }
+        if start.elapsed() > std::time::Duration::from_secs(30) {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
 fn cube_mesh() -> ExchangeMesh {
     ExchangeMesh {
         positions: vec![
@@ -233,7 +247,7 @@ fn mesh_body_is_always_selected_as_a_whole() {
         );
     }
     assert!(snap_points(&s, &MeasureTarget::Body(0)).is_empty());
-    let Some(Element::MeshBody { mesh }) = to_element(&s, &MeasureTarget::Body(0)) else {
+    let Some(Element::MeshBody { mesh }) = placed_element(&s, &MeasureTarget::Body(0)) else {
         panic!("kein Netz-Körper");
     };
     // Das volle Netz in Weltlage (Maßstab 10).
@@ -552,13 +566,17 @@ fn to_element_shares_one_arc_per_unchanged_body() {
     let mut m = AppState::new();
     m.import_mesh("Würfel", Arc::new(cube_mesh()), 10.0)
         .unwrap();
-    let mesh_of = |s: &AppState| match to_element(s, &MeasureTarget::Body(0)) {
+    let mesh_of = |s: &AppState| match placed_element(s, &MeasureTarget::Body(0)) {
         Some(Element::MeshBody { mesh }) => mesh,
         other => panic!("kein Netz-Körper: {other:?}"),
     };
     let (p, q) = (mesh_of(&m), mesh_of(&m));
     assert!(Arc::ptr_eq(&p, &q));
+    // Neu berechnet, aber unverändert (gleiche Quelle, gleicher Stempel): dasselbe Netz.
     m.refresh();
+    assert!(Arc::ptr_eq(&p, &mesh_of(&m)));
+    // Verschoben: ein neues Netz.
+    m.move_body(0, DVec3::new(20.0, 0.0, 0.0)).unwrap();
     assert!(!Arc::ptr_eq(&p, &mesh_of(&m)));
 }
 

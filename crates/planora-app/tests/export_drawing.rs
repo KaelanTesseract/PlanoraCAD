@@ -402,7 +402,7 @@ fn views_that_cannot_be_placed_stop_the_export_with_a_message() {
     let mut drawing = s.document.drawing(id).unwrap().clone();
     let ok = prepare_drawing(
         &drawing,
-        &[("K".into(), s.bodies[0].solid.clone())],
+        &[("K".into(), planora_kernel::Solid::clone(&s.bodies[0].solid))],
         compute_view,
         &Progress::new(),
     )
@@ -411,7 +411,7 @@ fn views_that_cannot_be_placed_stop_the_export_with_a_message() {
     drawing.views[0].scale = one(1, 0);
     let err = prepare_drawing(
         &drawing,
-        &[("K".into(), s.bodies[0].solid.clone())],
+        &[("K".into(), planora_kernel::Solid::clone(&s.bodies[0].solid))],
         compute_view,
         &Progress::new(),
     )
@@ -437,7 +437,7 @@ fn a_repeated_kind_is_named_like_in_the_browser() {
         .unwrap();
     let prepared = prepare_drawing(
         s.document.drawing(id).unwrap(),
-        &[("K".into(), s.bodies[0].solid.clone())],
+        &[("K".into(), planora_kernel::Solid::clone(&s.bodies[0].solid))],
         fail_top,
         &Progress::new(),
     )
@@ -605,7 +605,7 @@ fn existing_file_stays_on_error_and_cancel() {
     p.cancel();
     let err = prepare_drawing(
         s.document.drawings().first().unwrap(),
-        &[("K".into(), s.bodies[0].solid.clone())],
+        &[("K".into(), planora_kernel::Solid::clone(&s.bodies[0].solid))],
         compute_view,
         &p,
     )
@@ -1872,7 +1872,7 @@ fn export_table_geometry_equals_the_screen() {
         let solids: Vec<(String, planora_kernel::Solid)> = s
             .bodies
             .iter()
-            .map(|b| (b.name.clone(), b.solid.clone()))
+            .map(|b| (b.name.clone(), planora_kernel::Solid::clone(&b.solid)))
             .collect();
         let out = prepare_drawing_parts(
             &drawing,
@@ -1902,7 +1902,10 @@ fn plain_prepare_refuses_drawings_with_balloons() {
         .add_balloon(id, front, body_key(f[0]), (0.5, 0.5), (-15.0, 10.0))
         .unwrap();
     let drawing = s.document.drawing(id).unwrap().clone();
-    let solids = vec![("Teil 1".to_string(), s.bodies[0].solid.clone())];
+    let solids = vec![(
+        "Teil 1".to_string(),
+        planora_kernel::Solid::clone(&s.bodies[0].solid),
+    )];
     let _ = prepare_drawing(&drawing, &solids, compute_view, &Progress::new());
 }
 

@@ -14,12 +14,14 @@ use crate::dialog::{Dialog, DialogSize};
 use crate::jobs::{Job, Poll};
 use crate::measure_format::{SecondaryUnit, ValueKind, copy_text, value_text};
 use crate::measure_overlay::{ArcMark, MeasureView, angle_arc};
-use crate::measure_target::{MeasureFilter, MeasureTarget, PointOrigin, SnapOn, resolve};
+use crate::measure_target::{
+    MeasureFilter, MeasureTarget, PointOrigin, SketchSource, SnapOn, resolve,
+};
 use crate::state::{AppState, IncludePick};
 use crate::workspace::Workspace;
 use planora_feature::BodyRef;
 use planora_i18n::{fmt_num, tr};
-use planora_kernel::Curve;
+use planora_kernel::{Curve, Solid};
 use planora_math::DVec3;
 use planora_measure::{
     Center, Closest, Element, MeasureError, SectionContour, angle, center, circle_pair, closest,
@@ -220,10 +222,21 @@ struct Chosen {
     /// Schnittziele (10c): die Kontur, aus der das Element stammt. Ist sie nicht mehr die des
     /// aktuellen Ergebnisses, fällt die Auswahl weg.
     section: Option<Arc<SectionContour>>,
+    /// Körperstand des Messzeitpunkts: der geteilte exakte Körper ([`crate::state::Body::solid`]),
+    /// aus dem das Element stammt (Flächen, Kanten, Körper, Eckpunkte und Fangpunkte auf einem
+    /// Körper); `None` bei Netz-Körpern und Elementen ohne Körper. Nach einer Neuberechnung
+    /// lässt sich damit der alte Körper mit dem neuen vergleichen, um Flächen und Kanten
+    /// wiederzufinden (Task 8). Hält den alten Körper so lange fest wie die Auswahl.
+    solid: Option<Arc<Solid>>,
 }
 
 impl Chosen {
-    fn new(source: Option<BodyRef>, element: Element, paths: Vec<Vec<DVec3>>) -> Chosen {
+    fn new(
+        source: Option<BodyRef>,
+        element: Element,
+        paths: Vec<Vec<DVec3>>,
+        solid: Option<Arc<Solid>>,
+    ) -> Chosen {
         let paths = Arc::new(paths);
         Chosen {
             source,
@@ -231,6 +244,7 @@ impl Chosen {
             paths,
             values: None,
             section: None,
+            solid,
         }
     }
 }
@@ -326,6 +340,11 @@ pub struct MeasureDialog {
     pub hovered_value: Option<ValueId>,
     hovered_block: Option<usize>,
     chosen: [Option<Chosen>; 2],
+    /// Die Auswahl wartet auf das volle Netz ihres Netz-Körpers, das im Hintergrund entsteht
+    /// ([`crate::measure_target::MeasureBodies::is_pending`]): Sie bleibt stehen, gerechnet wird
+    /// erst, wenn es fertig ist.
+    /// Wert: die Quelle des Körpers (zum Wiederfinden, wenn sich die Körperindizes verschieben).
+    waiting: [Option<BodyRef>; 2],
     /// Vorwärmen des Grobnetzes von Auswahl 1 (Spec §8.4: die erste Abstandsmessung wird schnell).
     warm: Option<Job<()>>,
     /// Dokumentstand, zu dem die Auswahl gehört (Instanz, Körperliste, Änderungszähler, Stand der
@@ -353,17 +372,45 @@ type Stand = (u64, u64, u64, Option<u64>, u64);
 type HoverPaths = (MeasureTarget, Stand, Arc<Vec<Vec<DVec3>>>);
 
 /// Stand des Dokuments, zu dem Auswahl und Elemente gehören. Dazu der Stand der offenen Skizze
-/// (Task 8): Ihr Entwurf ändert sich, ohne dass sich das Dokument ändert; eine Auswahl darin wird
-/// dann neu geprüft und neu gerechnet.
-fn stand(state: &AppState) -> Stand {
+/// (Task 8), aber nur, wenn ein gewähltes Element zu ihr gehört (`sel`): Ihr Entwurf ändert sich,
+/// ohne dass sich das Dokument ändert; eine Auswahl darin wird dann neu geprüft und neu
+/// gerechnet. Andere Auswahlen prüft eine Skizzenänderung nicht neu.
+fn stand(state: &AppState, sel: &[Option<MeasureTarget>; 2]) -> Stand {
+    let in_sketch = sel.iter().flatten().any(in_open_sketch);
     (
         state.instance,
         state.bodies_revision,
         state.document.edit_count(),
-        state.session_sketch().map(|sk| sk.revision()),
+        state
+            .session_sketch()
+            .filter(|_| in_sketch)
+            .map(|sk| sk.revision()),
         // Ein Schwerpunktsymbol wandert, wenn die Hintergrundrechnung fertig wird.
         state.com_version,
     )
+}
+
+/// Gehört die Auswahl zur offenen Skizze (Kurve, Profil oder Punkt der offenen Skizze)?
+fn in_open_sketch(t: &MeasureTarget) -> bool {
+    match t {
+        MeasureTarget::SketchCurve { sketch, .. } | MeasureTarget::SketchProfile { sketch, .. } => {
+            *sketch == SketchSource::Open
+        }
+        MeasureTarget::Point {
+            origin: Some(PointOrigin::SketchPoint { sketch, .. }),
+            ..
+        } => *sketch == SketchSource::Open,
+        _ => false,
+    }
+}
+
+/// Entsteht das volle Netz des Netz-Körpers der Auswahl `t` noch im Hintergrund?
+fn mesh_pending(state: &AppState, t: &MeasureTarget) -> bool {
+    body_of(t).is_some_and(|b| {
+        state.is_mesh(b)
+            && state.measure_bodies.get(state, b).is_none()
+            && state.measure_bodies.is_pending(b)
+    })
 }
 
 /// Körperindex der Auswahl (Flächen, Kanten, Körper und Punkte auf einem Körper).
@@ -644,8 +691,9 @@ impl MeasureDialog {
             hovered_value: None,
             hovered_block: None,
             chosen: [None, None],
+            waiting: [None, None],
             warm: None,
-            stand: stand(state),
+            stand: stand(state, &[None, None]),
             generation: 0,
             log: Arc::default(),
             copied: None,
@@ -692,9 +740,12 @@ impl MeasureDialog {
         std::mem::take(&mut self.config_changed).then(|| self.config())
     }
 
-    /// Rechnet gerade ein Auftrag (Paar oder Einzelwerte)?
+    /// Rechnet gerade ein Auftrag (Paar oder Einzelwerte), oder wartet eine Auswahl auf das Netz
+    /// ihres Netz-Körpers?
     pub fn busy(&self) -> bool {
-        self.job.is_some() || self.values_jobs.iter().any(Option::is_some)
+        self.job.is_some()
+            || self.values_jobs.iter().any(Option::is_some)
+            || self.waiting.iter().any(Option::is_some)
     }
 
     /// Block des Werts unter dem Zeiger: 0 und 1 = Auswahl, 2 = Ergebnisse des Paars.
@@ -731,6 +782,12 @@ impl MeasureDialog {
     #[doc(hidden)]
     pub fn job_log(&self) -> Vec<JobEnd> {
         self.log.lock().map(|l| l.clone()).unwrap_or_default()
+    }
+
+    /// Körperstand der Auswahl `i` zum Messzeitpunkt (der geteilte exakte Körper, aus dem ihr
+    /// Element stammt; siehe `Chosen::solid`).
+    pub fn chosen_solid(&self, i: usize) -> Option<&Arc<Solid>> {
+        self.chosen.get(i)?.as_ref()?.solid.as_ref()
     }
 
     /// Element der Auswahl `i` (für die Überlagerung).
@@ -802,6 +859,7 @@ impl MeasureDialog {
     fn clear(&mut self, i: usize) {
         self.sel[i] = None;
         self.chosen[i] = None;
+        self.waiting[i] = None;
         self.values_jobs[i] = None;
         if i == 0 {
             self.warm = None;
@@ -825,7 +883,17 @@ impl MeasureDialog {
             wait(delay, &|| p.is_cancelled());
             single_values(&el)
         }));
-        let mut chosen = Chosen::new(source, element, paths);
+        let solid = match &element {
+            Element::Edge { solid, .. } | Element::Face { solid, .. } | Element::Body { solid } => {
+                Some(Arc::clone(solid))
+            }
+            _ => body_of(t)
+                .and_then(|b| state.bodies.get(b))
+                .filter(|b| b.kind != crate::state::BodyKind::Mesh)
+                .map(|b| Arc::clone(&b.solid)),
+        };
+        let mut chosen = Chosen::new(source, element, paths, solid);
+        self.waiting[i] = None;
         chosen.section = section_body(t)
             .and_then(|b| crate::measure_target::section_contour_of(state, b))
             .cloned();
@@ -865,13 +933,22 @@ impl MeasureDialog {
     /// Übernimmt `t` in das aktive Feld; der erste Klick füllt Auswahl 1, danach ist Auswahl 2
     /// aktiv (ein dritter Klick ersetzt sie, wie Fusion).
     pub fn choose(&mut self, state: &AppState, t: MeasureTarget) {
-        let Some((t, element)) = resolve(state, &t) else {
-            return;
-        };
         let i = self.active.min(1);
         let source = body_of(&t)
             .and_then(|b| state.bodies.get(b))
             .map(|b| b.source);
+        let Some((t, element)) = resolve(state, &t) else {
+            // Netz-Körper, dessen volles Netz noch entsteht: die Auswahl steht schon, gerechnet
+            // wird, sobald das Netz fertig ist (`sync`).
+            if let Some(src) = source.filter(|_| mesh_pending(state, &t)) {
+                self.clear(i);
+                self.sel[i] = Some(t);
+                self.waiting[i] = Some(src);
+                self.active = 1;
+                self.restart();
+            }
+            return;
+        };
         self.sel[i] = Some(t);
         self.set_chosen(state, i, &t, source, element);
         self.active = 1;
@@ -957,7 +1034,10 @@ impl MeasureDialog {
             let Some(t) = self.sel[i] else {
                 continue;
             };
-            let source = self.chosen[i].as_ref().and_then(|c| c.source);
+            let source = self.chosen[i]
+                .as_ref()
+                .and_then(|c| c.source)
+                .or(self.waiting[i]);
             let moved = match source {
                 Some(src) => state
                     .bodies
@@ -966,9 +1046,17 @@ impl MeasureDialog {
                     .map(|b| with_body(t, b)),
                 None => Some(t),
             };
+            // Das volle Netz des Netz-Körpers entsteht noch: Auswahl (und bisherige Werte)
+            // halten, nichts neu rechnen; `sync` prüft je Bild, bis es fertig ist.
+            if let Some(m) = moved.filter(|m| mesh_pending(state, m)) {
+                self.sel[i] = Some(m);
+                self.waiting[i] = source;
+                continue;
+            }
             match moved.and_then(|t| resolve(state, &t)) {
                 Some((t, element)) => {
                     self.sel[i] = Some(t);
+                    self.waiting[i] = None;
                     let same = self.chosen[i]
                         .as_ref()
                         .is_some_and(|c| same_element(&c.element, &element));
@@ -1005,8 +1093,9 @@ impl MeasureDialog {
         if self.drop_stale_sections(state) {
             self.restart();
         }
-        let now = stand(state);
-        if now != self.stand {
+        let now = stand(state, &self.sel);
+        // Wartet eine Auswahl auf ihr Netz, wird je Bild nachgesehen, ob es fertig ist.
+        if now != self.stand || self.waiting.iter().any(Option::is_some) {
             self.stand = now;
             if self.sel.iter().any(Option::is_some) && self.revalidate(state) {
                 self.restart();

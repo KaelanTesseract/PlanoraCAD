@@ -45,7 +45,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3640 | Zuwächse an Freiform-Polen bei schrägem Rand übersprungen | P1-31 | erledigt (Task 3) |
 | offene-punkte.md:3641 | Punkte, Ebenen und Körper haben keinen Umriss, nur Markierung | – | verschoben nach TP 29 |
 | offene-punkte.md:3641 | Schilder überlappen nach dem Klemmen am Ansichtsrand wieder | Z-10a-4 | offen |
-| offene-punkte.md:3642 | Netzkopie und Elemente werden im UI-Thread bei jeder Änderung neu gebaut | P1-19 | offen |
+| offene-punkte.md:3642 | Netzkopie und Elemente werden im UI-Thread bei jeder Änderung neu gebaut | P1-19 | erledigt (Task 7: `Body::solid` als `Arc<Solid>` mit Stempel, unveränderte Körper behalten ihren `Arc`; volles Netz eines Netz-Körpers im Hintergrund je Quelle und Stempel; Skizzenstand zählt nur bei Auswahl in der offenen Skizze) |
 | offene-punkte.md:3643 | Beschriftungen bleiben nach Sprachwechsel alt | P1-24 | offen |
 | offene-punkte.md:3643 | Schreibfehler der Konfiguration werden ignoriert (Lücke, Messen) | P1-35 | offen |
 | offene-punkte.md:3644 | Werte beim Ziehen einer Auswahl kurz weg, exakter Punktvergleich | P1-18 | offen |
@@ -94,7 +94,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3738 | Netzkörper: innen gekehrtes Netz zählt wie Körper, offenes Netz Näherung | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:3742 | Laufzeit Grundkörper unter 5 ms gemessen, Ziel erreicht | – | erledigt (Ziel erreicht) |
 | offene-punkte.md:3743 | Keine STEP-Probe mit rund 500 Flächen, 1-s-Ziel ungeprüft | P1-40 | offen |
-| offene-punkte.md:3744 | `MassCache` verwirft bei jedem Stand alle Ergebnisse | P1-21 | offen |
+| offene-punkte.md:3744 | `MassCache` verwirft bei jedem Stand alle Ergebnisse | P1-21 | erledigt (Task 7: Einträge je Körperstempel, nur geänderte oder fehlende Körper werden verworfen) |
 | offene-punkte.md:3745 | Plug-in-Tests schlagen unter Last manchmal fehl | P1-37 | offen |
 | offene-punkte.md:3749 | Ältere PDFs und Zeichnungen zeigen noch „Stahl“ | P1-36 | erledigt (Klärung, kein Code) |
 | offene-punkte.md:3750 | Entf bei Mehrfachauswahl löscht nur den zuletzt gewählten Körper | P1-10 | offen |
@@ -102,8 +102,8 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3752 | STEP-Schale mit verkehrter Orientierung gilt als nicht geschlossen | P1-11 | offen |
 | offene-punkte.md:3753 | Kopie im Dokument lässt sich nicht aus der Bibliothek erneuern | P1-15 | offen |
 | offene-punkte.md:3755 | Strg-Liste und Anker bei Direktzuweisung | P1-35 | offen |
-| offene-punkte.md:3756 | Fehlertexte werden im Rechen-Thread übersetzt | P1-24 | offen |
-| offene-punkte.md:3757 | Zwischenspeicher verwirft bei jeder Modelländerung alles | P1-21 | offen |
+| offene-punkte.md:3756 | Fehlertexte werden im Rechen-Thread übersetzt | P1-24 | erledigt (Task 7: `MassFailure` und `ComStatus` halten Schlüssel, Text erst beim Zeichnen; Rest von P1-24 in Task 9) |
+| offene-punkte.md:3757 | Zwischenspeicher verwirft bei jeder Modelländerung alles | P1-21 | erledigt (Task 7: wie oben, je Körperstempel) |
 | offene-punkte.md:3758 | Eigenschaftenfeld zeigt 2 statt 3 Nachkommastellen | P1-12 | offen |
 | offene-punkte.md:3759 | Ausgeblendete Analyse bleibt beim Messen wählbar | P1-13 | offen |
 | offene-punkte.md:3760 | Menüsymbol von „Schwerpunkt“ ist das Messen-Symbol | P1-14 | offen |
@@ -116,7 +116,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3767 | Dünne Freiformkörper brauchen doppelte Rechenzeit | P1-22 | offen |
 | offene-punkte.md:3768 | `parse_density` nimmt keinen Exponenten an | P1-35 | offen |
 | offene-punkte.md:3769 | Testlücken 10b (Symbol wandert, Messen nach Löschen, Mehrfachauswahl u. a.) | P1-39 | offen |
-| offene-punkte.md:3770 | Laufende Aufträge eines abgewählten Körpers werden nicht abgebrochen | P1-35 | offen |
+| offene-punkte.md:3770 | Laufende Aufträge eines abgewählten Körpers werden nicht abgebrochen | P1-35 | erledigt (Task 7: `MassCache::end_frame` je Bild bricht nicht mehr angefragte Aufträge ab) |
 | 2026-11-24-messen-design.md:25 | Komponenten-Filter erst mit Komponenten | – | verschoben nach TP 17 |
 | 2026-11-24-messen-design.md:26 | Masse, Dichte, Trägheit, Schwerpunkt gehören zu 10b | – | erledigt (10b) |
 | 2026-11-24-messen-design.md:27 | Messen im Arbeitsbereich Zeichnung | – | verschoben nach Zeichnungen Stufe 2 |

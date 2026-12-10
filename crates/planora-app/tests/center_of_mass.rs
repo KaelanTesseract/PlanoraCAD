@@ -433,6 +433,32 @@ fn center_of_mass_geometric_when_none_have_material() {
     assert_eq!(f.glyphs.len(), 1, "ein Symbol");
 }
 
+/// Fehlertexte als Schlüssel (P1-24): Der Grund steht ohne Text im Ergebnis; nach einem
+/// Sprachwechsel zeigt schon das nächste Bild ihn in der neuen Sprache, ohne neue Rechnung.
+#[test]
+fn center_of_mass_warning_follows_the_language() {
+    let mut a = App::bare_cubes("planora-schwerpunkt-sprache");
+    a.make_both();
+    let key1 = key_of(a.st(), 1);
+    let pla = builtin("pla").unwrap().clone();
+    a.state().document.assign_material(&[key1], &pla);
+    a.computed();
+    let missing = a.st().bodies[0].name.clone();
+    assert_eq!(
+        a.st().com_view[&1].status,
+        ComStatus::MaterialMissing(vec![missing.clone()])
+    );
+    assert_eq!(
+        center_of_mass::row_hint(a.st(), 1),
+        format!("Material fehlt bei: {missing}")
+    );
+    let english = planora_i18n::with_lang(&planora_i18n::english(), || {
+        a.settle(1);
+        center_of_mass::row_hint(a.st(), 1)
+    });
+    assert_eq!(english, format!("Material missing for: {missing}"));
+}
+
 #[test]
 fn center_of_mass_warns_when_mixed() {
     // Gemischt mit/ohne Material: kein Symbol, Eintrag mit Warnsymbol und Tooltip

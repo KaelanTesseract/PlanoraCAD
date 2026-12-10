@@ -213,7 +213,7 @@ fn own_lines(s: &AppState, drawing: &Drawing) -> Vec<(ViewId, ViewLines)> {
 
 /// Maße, die der Test selbst über das Dokument auflöst.
 fn own_dims(s: &AppState, id: DrawingId) -> ResolvedDims {
-    let solids: Vec<&Solid> = exact(s).into_iter().map(|b| &b.solid).collect();
+    let solids: Vec<&Solid> = exact(s).into_iter().map(|b| &*b.solid).collect();
     s.document.resolve_dimensions(id, &solids).unwrap()
 }
 
@@ -1076,7 +1076,10 @@ fn cancel_during_dimension_resolution_leaves_no_file() {
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
     // Der Arbeitsthread selbst: Abbruch beim Auflösen ergibt „Abgebrochen“.
     let drawing = s.document.drawings().first().unwrap().clone();
-    let solids = vec![("K".to_string(), s.bodies[0].solid.clone())];
+    let solids = vec![(
+        "K".to_string(),
+        planora_kernel::Solid::clone(&s.bodies[0].solid),
+    )];
     let p = Progress::new();
     let err = std::thread::scope(|scope| {
         let h =

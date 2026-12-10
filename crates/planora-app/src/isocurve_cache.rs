@@ -153,7 +153,7 @@ impl IsoCache {
 
     /// Startet einen Auftrag für die Anfragen `requests` des Körpers `i`.
     fn start(&mut self, state: &AppState, i: usize, requests: Vec<Request>) -> Running {
-        let solid: Solid = state.bodies[i].solid.clone();
+        let solid: Solid = Solid::clone(&state.bodies[i].solid);
         let tol = state.kernel.tolerance;
         let delay = self.delay;
         let fail = self.fail_faces;

@@ -480,7 +480,11 @@ fn start(ctx: &egui::Context, state: &AppState, dialog: &InterferenceDialog) -> 
         .iter()
         .map(|&i| {
             let b = &state.bodies[i];
-            (state.document.body_key(b.source), b.solid.clone(), b.bounds)
+            (
+                state.document.body_key(b.source),
+                Solid::clone(&b.solid),
+                b.bounds,
+            )
         })
         .collect();
     let key = ResultKey {

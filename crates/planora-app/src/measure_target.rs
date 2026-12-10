@@ -7,11 +7,12 @@
 //! [`AppState::pick_with`] mit [`PickFilter::MEASURE`] plus eigenen Treffertests (Körper der
 //! getroffenen Fläche, Profil unter dem Zeiger).
 
+use crate::jobs::{Job, Poll};
 use crate::section_cache::BodyContour;
 use crate::sketch_state::Item;
 use crate::state::{AppState, BodyKind, PICK_EDGE_PX, PICK_VERTEX_PX, PickFilter};
 use glam::Vec2;
-use planora_feature::FeatureId;
+use planora_feature::{BodyRef, FeatureId};
 use planora_kernel::{Curve, Edge, Id, ProfileLoop, Segment, Solid, Surface, segment_end};
 use planora_math::{DVec2, DVec3, Frame, Tolerance};
 use planora_measure::{Element, SectionContour};
@@ -19,8 +20,9 @@ use planora_mesh::Mesh;
 use planora_render::{EdgeRef, FaceRef, Pick, PlaneRect, pick_edge_sliced};
 use planora_sketch::ExtractedProfiles;
 use planora_sketch::model::{CurveId, PointId, Sketch};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 /// Auswahlfilter des Fensters „Messen“ (wie Fusion).
@@ -190,45 +192,129 @@ pub enum SharedBody {
     Mesh(Arc<Mesh>),
 }
 
-/// Geteilte Körper je Index in `AppState::bodies` und Stand der Körperliste
-/// ([`AppState::bodies_revision`]): Solange sich die Körper nicht ändern, liefert
+/// Volles Netz eines Netz-Körpers in Weltlage: entsteht im Hintergrund oder ist fertig.
+enum Placed {
+    Running(Job<Mesh>),
+    Ready(Arc<Mesh>),
+}
+
+impl Placed {
+    /// Holt ein fertiges Netz ab; `false`, wenn der Auftrag verloren ging.
+    fn poll(&mut self) -> bool {
+        let Placed::Running(job) = self else {
+            return true;
+        };
+        match job.poll() {
+            Poll::Pending => true,
+            Poll::Ready(m) => {
+                *self = Placed::Ready(Arc::new(m));
+                true
+            }
+            Poll::Lost => false,
+        }
+    }
+}
+
+/// Geteilte Körper für die Messung. Exakte Körper teilt schon [`crate::state::Body::solid`]
+/// (derselbe `Arc`, solange sich der Körper nicht ändert); hier liegen nur die vollen Netze der
+/// Netz-Körper je `(Quelle, Stempel)`. Sie entstehen im Hintergrund ([`Job`]), damit ein großes
+/// Netz die Oberfläche nicht anhält; bis dahin liefert [`MeasureBodies::get`] `None` und
+/// [`MeasureBodies::is_pending`] `true`. Solange sich ein Körper nicht ändert, liefert
 /// [`to_element`] dieselben `Arc`s (kein Kopieren, und die Zwischenspeicher von
 /// `planora-measure`, die an der Identität hängen, greifen über mehrere Aufrufe).
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct MeasureBodies {
-    entries: RefCell<HashMap<usize, (u64, SharedBody)>>,
+    meshes: RefCell<HashMap<(BodyRef, u64), Placed>>,
+    /// Schlüssel der zuletzt angefragten Netz-Körper je Index in `AppState::bodies`.
+    index: RefCell<HashMap<usize, (BodyRef, u64)>>,
+    /// Stand der Körperliste beim letzten Aufräumen.
+    revision: Cell<Option<u64>>,
+}
+
+impl std::fmt::Debug for MeasureBodies {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MeasureBodies")
+            .field("meshes", &self.meshes.borrow().len())
+            .finish()
+    }
 }
 
 impl MeasureBodies {
-    /// Gibt alle Körper frei (das Fenster „Messen“ schließt).
+    /// Gibt alle Netze frei (das Fenster „Messen“ schließt).
     pub fn clear(&self) {
-        self.entries.borrow_mut().clear();
+        self.meshes.borrow_mut().clear();
+        self.index.borrow_mut().clear();
+        self.revision.set(None);
     }
 
-    /// Hält der Speicher keinen Körper?
+    /// Hält der Speicher kein Netz (fertig oder im Entstehen)?
     pub fn is_empty(&self) -> bool {
-        self.entries.borrow().is_empty()
+        self.meshes.borrow().is_empty()
     }
 
-    /// Der geteilte Körper `body` von `state`; beim ersten Aufruf je Stand einmal kopiert
-    /// (Netz-Körper: das volle Netz aus dem Dokument, nicht die Vorschau der Ansicht).
+    /// Der geteilte Körper `body` von `state`. Exakt: `Arc::clone(&b.solid)`, O(1). Netz-Körper:
+    /// das volle Netz aus dem Dokument (nicht die Vorschau der Ansicht), einmal je
+    /// `(Quelle, Stempel)` im Hintergrund platziert; `None`, solange es entsteht.
     pub fn get(&self, state: &AppState, body: usize) -> Option<SharedBody> {
-        let rev = state.bodies_revision;
-        let mut entries = self.entries.borrow_mut();
-        // Einträge eines älteren Stands freigeben (sie halten sonst ganze Körper fest).
-        entries.retain(|_, (r, _)| *r == rev);
-        if let Some((_, shared)) = entries.get(&body) {
-            return Some(shared.clone());
-        }
         let b = state.bodies.get(body)?;
-        let shared = if b.kind == BodyKind::Mesh {
-            let (mesh, place) = state.document.mesh_body(b.source.feature)?;
-            SharedBody::Mesh(Arc::new(mesh.placed(&place)))
-        } else {
-            SharedBody::Solid(Arc::new(b.solid.clone()))
+        if b.kind != BodyKind::Mesh {
+            return Some(SharedBody::Solid(Arc::clone(&b.solid)));
+        }
+        self.forget_old(state);
+        let key = (b.source, b.stamp);
+        self.index.borrow_mut().insert(body, key);
+        let mut meshes = self.meshes.borrow_mut();
+        let placed = match meshes.entry(key) {
+            Entry::Occupied(e) => e.into_mut(),
+            Entry::Vacant(e) => {
+                let (mesh, place) = state.document.mesh_body(b.source.feature)?;
+                let mesh = Arc::clone(mesh);
+                e.insert(Placed::Running(Job::spawn(move |_| mesh.placed(&place))))
+            }
         };
-        entries.insert(body, (rev, shared.clone()));
-        Some(shared)
+        if !placed.poll() {
+            // Der Auftrag ging verloren: beim nächsten Aufruf neu starten.
+            meshes.remove(&key);
+            return None;
+        }
+        match placed {
+            Placed::Ready(m) => Some(SharedBody::Mesh(Arc::clone(m))),
+            Placed::Running(_) => None,
+        }
+    }
+
+    /// Entsteht das Netz des Körpers `body` (zuletzt über [`MeasureBodies::get`] angefragt)
+    /// noch im Hintergrund?
+    pub fn is_pending(&self, body: usize) -> bool {
+        let Some(key) = self.index.borrow().get(&body).copied() else {
+            return false;
+        };
+        let mut meshes = self.meshes.borrow_mut();
+        let Some(placed) = meshes.get_mut(&key) else {
+            return false;
+        };
+        if !placed.poll() {
+            meshes.remove(&key);
+            return false;
+        }
+        matches!(placed, Placed::Running(_))
+    }
+
+    /// Nach einer Neuberechnung: Netze von Körpern, die es so nicht mehr gibt (andere Quelle
+    /// oder anderer Stempel), freigeben; laufende Aufträge brechen dabei ab.
+    fn forget_old(&self, state: &AppState) {
+        if self.revision.get() == Some(state.bodies_revision) {
+            return;
+        }
+        self.revision.set(Some(state.bodies_revision));
+        let live: std::collections::HashSet<(BodyRef, u64)> = state
+            .bodies
+            .iter()
+            .filter(|b| b.kind == BodyKind::Mesh)
+            .map(|b| (b.source, b.stamp))
+            .collect();
+        self.meshes.borrow_mut().retain(|k, _| live.contains(k));
+        self.index.borrow_mut().clear();
     }
 }
 
@@ -924,7 +1010,7 @@ fn solid_of(state: &AppState, body: usize) -> Option<&Solid> {
         .bodies
         .get(body)
         .filter(|b| b.kind != BodyKind::Mesh)
-        .map(|b| &b.solid)
+        .map(|b| &*b.solid)
 }
 
 /// Die Skizze einer Auswahl: fertig aus dem Dokument, offen aus dem Entwurf.

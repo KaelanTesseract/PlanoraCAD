@@ -82,7 +82,7 @@ pub struct IsoDialog {
 
 /// Körperindex und Fläche, auf die `r` verweist.
 fn face_spot(state: &AppState, r: &FaceRef) -> Option<(usize, Id<Face>)> {
-    let solids: Vec<&Solid> = state.bodies.iter().map(|b| &b.solid).collect();
+    let solids: Vec<&Solid> = state.bodies.iter().map(|b| &*b.solid).collect();
     face_spot_in(state, &solids, r)
 }
 
@@ -116,7 +116,7 @@ fn face_spots(state: &AppState, targets: &[SurfaceTarget]) -> Vec<Option<(usize,
             })
             .collect();
     }
-    let solids: Vec<&Solid> = state.bodies.iter().map(|b| &b.solid).collect();
+    let solids: Vec<&Solid> = state.bodies.iter().map(|b| &*b.solid).collect();
     targets
         .iter()
         .map(|t| match t {
@@ -605,7 +605,7 @@ pub fn refresh_spots(state: &mut AppState, def: &IsocurveDef) {
         .filter(|(rev, _)| *rev == state.bodies_revision)
         .filter(|(_, targets)| targets.len() == pick.spots.len())
         .map(|(_, targets)| (targets.as_slice(), pick.spots.as_slice()));
-    let solids: Vec<&Solid> = state.bodies.iter().map(|b| &b.solid).collect();
+    let solids: Vec<&Solid> = state.bodies.iter().map(|b| &*b.solid).collect();
     let spots: Vec<Spot> = merge_resolved(old, &def.targets, |_, t| match t {
         SurfaceTarget::Body(key) => body_index(state, *key).map(|i| (i, None)),
         SurfaceTarget::Face(r) => face_spot_in(state, &solids, r).map(|(b, f)| (b, Some(f))),

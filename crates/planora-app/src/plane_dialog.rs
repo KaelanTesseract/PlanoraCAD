@@ -337,7 +337,7 @@ pub fn property_rows(state: &AppState, def: &PlaneDef) -> Vec<(String, String)> 
 pub(crate) fn solids(state: &AppState) -> Vec<&Solid> {
     (0..state.bodies.len())
         .filter(|j| !state.is_mesh(*j))
-        .map(|j| &state.bodies[j].solid)
+        .map(|j| &*state.bodies[j].solid)
         .collect()
 }
 
@@ -583,7 +583,7 @@ impl PlaneDialog {
             state
                 .bodies
                 .get(body)
-                .map(|b| &b.solid)
+                .map(|b| &*b.solid)
                 .ok_or_else(|| crate::msg!("state-body-not-found"))
         };
         let wrong = || crate::msg!("plane-wrong-pick", what = kind.prompt());
