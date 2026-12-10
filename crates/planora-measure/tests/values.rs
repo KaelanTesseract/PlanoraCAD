@@ -10,7 +10,7 @@ use planora_math::nurbs::NurbsCurve;
 use planora_math::{DMat4, DVec2, DVec3, Frame, PI, TAU, Tolerance};
 use planora_measure::{
     Circle, curve_length, edge_circle, edge_length, face_area, face_circle, face_radius,
-    loop_length, mesh_area, profile_area, profile_length,
+    loop_length, mesh_area, profile_area, profile_is_planar, profile_length,
 };
 use planora_mesh::{TessellationOptions, tessellate};
 
@@ -865,4 +865,200 @@ fn cone_piece_across_the_apex_counts_both_nappes() {
             0.5 * sweep * 30f64.to_radians().sin() * (9.0 + 25.0),
         );
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// TP 10 Paket 1, Task 5: NURBS-Kreise und -Zylinder, Schleifen, nicht ebene Profile
+// ---------------------------------------------------------------------------------------------
+
+/// Rationaler quadratischer Kreis mit Radius `r` um den Ursprung in der xy-Ebene.
+fn nurbs_ring(r: f64) -> NurbsCurve {
+    NurbsCurve::elliptic_arc(
+        DVec3::ZERO,
+        DVec3::new(r, 0.0, 0.0),
+        DVec3::new(0.0, r, 0.0),
+        0.0,
+        TAU,
+    )
+    .unwrap()
+}
+
+/// Gerader Zylinder r = `r`, h = 10, dessen Mantel und Randkreise NURBS sind (Extrusion eines
+/// NURBS-Kreises).
+fn extruded_nurbs_cylinder(r: f64) -> Solid {
+    let profile = Profile {
+        outer: ProfileLoop::nurbs_loop(nurbs_ring(r)).unwrap(),
+        holes: vec![],
+    };
+    extrude(&profile, &Frame::WORLD, 10.0, &tol()).unwrap()
+}
+
+fn nurbs_edges(s: &Solid) -> Vec<Id<Edge>> {
+    s.edges
+        .iter()
+        .filter(|(_, e)| matches!(e.curve, Curve::Nurbs(_)))
+        .map(|(id, _)| id)
+        .collect()
+}
+
+/// Eine NURBS-Kreiskante (wie aus STEP) gilt als Kreis; die ebene Deckfläche, deren Rand sie
+/// ist, als Kreisfläche.
+#[test]
+fn nurbs_circle_edge_is_recognized_as_circle() {
+    let s = extruded_nurbs_cylinder(3.0);
+    let edges = nurbs_edges(&s);
+    assert!(!edges.is_empty(), "keine NURBS-Kante");
+    for e in edges {
+        let c = edge_circle(&s, e).expect("NURBS-Kreis erkannt");
+        assert!((c.radius - 3.0).abs() <= 1e-9, "{c:?}");
+        assert!(c.full, "{c:?}");
+        assert!(c.center.truncate().length() <= 1e-9, "{c:?}");
+        assert!(c.axis.normalize().cross(DVec3::Z).length() <= 1e-9, "{c:?}");
+    }
+    for cap in faces_where(&s, |f| matches!(f, Surface::Plane { .. })) {
+        let c = face_circle(&s, cap).expect("Deckfläche als Kreisfläche erkannt");
+        assert!((c.radius - 3.0).abs() <= 1e-9, "{c:?}");
+    }
+}
+
+/// Zylinder r = 3, h = 20, dessen Mantel eine NURBS-Drehfläche einer Strecke ist (wie
+/// `nurbs_cylinder` in `planora-step/tests/stage3.rs`).
+fn revolved_nurbs_cylinder() -> (Solid, Id<Face>) {
+    use planora_math::nurbs::NurbsSurface;
+    let (r, h) = (3.0, 20.0);
+    let mut solid = make_cylinder(r, h, &tol()).unwrap();
+    let foot = DVec3::new(r, 0.0, 0.0);
+    let line = NurbsCurve::new(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![foot, foot + DVec3::Z * h],
+        vec![1.0; 2],
+    )
+    .unwrap();
+    let surface = Surface::nurbs(
+        NurbsSurface::revolve(&line, DVec3::ZERO, DVec3::Z, 0.0, TAU).unwrap(),
+        true,
+        false,
+    )
+    .unwrap();
+    let id = find_face(&solid, |f| matches!(f, Surface::Cylinder { .. }));
+    solid.faces[id].surface = surface;
+    solid.faces[id].patch = Some(planora_kernel::UvRect {
+        u0: 0.0,
+        u1: TAU,
+        v0: 0.0,
+        v1: 1.0,
+    });
+    (solid, id)
+}
+
+#[test]
+fn nurbs_cylinder_face_has_radius_and_axis() {
+    let (s, side) = revolved_nurbs_cylinder();
+    let (r, p, d) = face_radius(&s, side).expect("NURBS-Zylinder erkannt");
+    assert!((r - 3.0).abs() <= 1e-9, "{r}");
+    assert!(d.normalize().cross(DVec3::Z).length() <= 1e-9, "{d}");
+    assert!(
+        p.truncate().length() <= 1e-9,
+        "Achse durch den Ursprung: {p}"
+    );
+    // auch der Mantel einer Extrusion (dort laufen u und v andersherum)
+    let s = extruded_nurbs_cylinder(3.0);
+    let side = find_face(&s, |f| matches!(f, Surface::Nurbs(_)));
+    let (r, _, d) = face_radius(&s, side).expect("extrudierter NURBS-Zylinder erkannt");
+    assert!((r - 3.0).abs() <= 1e-9, "{r}");
+    assert!(d.normalize().cross(DVec3::Z).length() <= 1e-9, "{d}");
+}
+
+/// Ein Kontrollpunkt um 1e-4 verschoben: Die Kurve weicht weiter als die Kerntoleranz vom
+/// Kreis ab und ist kein Kreis mehr.
+#[test]
+fn curve_off_a_circle_by_more_than_tolerance_is_not_a_circle() {
+    let ring = nurbs_ring(3.0);
+    let mut ctrl = ring.control_points().to_vec();
+    ctrl[2] += DVec3::new(0.0, 1e-4, 0.0);
+    let bent = NurbsCurve::new(
+        ring.degree(),
+        ring.knots().knots().to_vec(),
+        ctrl,
+        ring.weights().to_vec(),
+    )
+    .unwrap();
+    let mut s = extruded_nurbs_cylinder(3.0);
+    let e = nurbs_edges(&s)[0];
+    let (a, b) = bent.domain();
+    s.edges[e].curve = Curve::nurbs(bent);
+    s.edges[e].t0 = a;
+    s.edges[e].t1 = b;
+    assert_eq!(edge_circle(&s, e), None);
+}
+
+/// Kreis aus zwei Halbkreisen, der erste rückwärts: Die Schleife wird aneinandergereiht, die
+/// Fläche ist die des Kreises.
+#[test]
+fn profile_with_reversed_first_curve_has_the_right_area() {
+    let r = 4.0;
+    let circle = Curve::Circle {
+        frame: Frame::WORLD,
+        radius: r,
+    };
+    let loops = vec![vec![(circle.clone(), PI, 0.0), (circle, PI, TAU)]];
+    let a = profile_area(&loops, &Frame::WORLD);
+    let want = PI * r * r;
+    assert!((a - want).abs() <= 1e-12 * want, "{a} statt {want}");
+}
+
+/// Quadrat 10 × 10, an der oberen Kante fehlt ein Stück der Länge 1e-8 (unter der
+/// Längentoleranz weggefallen): Die Lücke wird geschlossen, die Fläche ist genau.
+#[test]
+fn gap_after_a_dropped_tiny_piece_is_closed() {
+    let p = |x: f64, y: f64| DVec3::new(x, y, 0.0);
+    let loops = vec![vec![
+        piece(p(0.0, 0.0), p(10.0, 0.0)),
+        piece(p(10.0, 0.0), p(10.0, 10.0)),
+        piece(p(10.0, 10.0), p(5.0 + 1e-8, 10.0)),
+        piece(p(5.0, 10.0), p(0.0, 10.0)),
+        piece(p(0.0, 10.0), p(0.0, 0.0)),
+    ]];
+    let a = profile_area(&loops, &Frame::WORLD);
+    assert!((a - 100.0).abs() <= 1e-12 * 100.0, "{a} statt 100");
+    // Das Gebiet bleibt geschlossen: über der Lücke liegt der Fußpunkt in der Fläche.
+    let profile = planora_measure::Element::Profile {
+        loops,
+        frame: Frame::WORLD,
+    };
+    let c = planora_measure::closest(
+        &profile,
+        &planora_measure::Element::Point(p(5.0, 9.0) + DVec3::Z * 2.0),
+        &|| false,
+    )
+    .unwrap();
+    close(c.distance, 2.0);
+}
+
+/// Quadrat 10 × 10, eine Ecke um `h` aus der Ebene gehoben.
+fn lifted_square(h: f64) -> Vec<Vec<(Curve, f64, f64)>> {
+    let q = [
+        DVec3::new(0.0, 0.0, 0.0),
+        DVec3::new(10.0, 0.0, 0.0),
+        DVec3::new(10.0, 10.0, h),
+        DVec3::new(0.0, 10.0, 0.0),
+    ];
+    vec![(0..4).map(|i| piece(q[i], q[(i + 1) % 4])).collect()]
+}
+
+/// Randkurven 0,1 mm aus der Ebene: keine Fläche (NaN; die App zeigt dazu einen Hinweis).
+#[test]
+fn non_planar_profile_area_is_nan() {
+    let loops = lifted_square(0.1);
+    assert!(!profile_is_planar(&loops, &Frame::WORLD));
+    assert!(profile_area(&loops, &Frame::WORLD).is_nan());
+}
+
+/// 1e-9 aus der Ebene liegt in der Kerntoleranz: gemessen wie eben.
+#[test]
+fn planar_profile_within_tolerance_still_measures() {
+    let loops = lifted_square(1e-9);
+    assert!(profile_is_planar(&loops, &Frame::WORLD));
+    close(profile_area(&loops, &Frame::WORLD), 100.0);
 }

@@ -28,7 +28,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3621 | Abweichung je Teilstück gerichtet gemessen, Schranke bleibt | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:3622 | Körper ganz in einem anderen: Abstand Oberfläche–Oberfläche oder 0 | P1-3 | bleibt eigene Festlegung (Task 4, F2 nicht belegt: Abstand Oberfläche–Oberfläche) |
 | offene-punkte.md:3623 | Face- und Edge-Nummern nach Neuberechnung unsicher | P1-4 | offen |
-| offene-punkte.md:3624 | NURBS-Kreise und -Zylinder aus STEP werden nicht erkannt | P1-5 | offen |
+| offene-punkte.md:3624 | NURBS-Kreise und -Zylinder aus STEP werden nicht erkannt | P1-5 | erledigt (Task 5: Erkennung auf Kerntoleranz 1e-6, 64 Abtastpunkte; Radius, Durchmesser, Kreispaar) |
 | offene-punkte.md:3625 | Strg-Fang nach Bildschirmabstand statt 3D-Trefferpunkt | P1-1 | offen |
 | offene-punkte.md:3626 | Komponentenwahl bis TP 17 fest eingestellt | – | verschoben nach TP 17 |
 | offene-punkte.md:3627 | „Auswahl neu“ nutzt Wiederholen-Symbol statt Neustart-Symbol | P1-2 | offen |
@@ -36,10 +36,10 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3629 | Rundung bei genau .5 geht halb-gerade (12,5 wird 12) | P1-23 | offen |
 | offene-punkte.md:3630 | Messen schließt bei anderem Befehl, Wahlmodus oder Werkzeugwechsel | Z-10a-1 | offen |
 | offene-punkte.md:3631 | Winkelbereiche und ΔXYZ-Regeln nach Spec, Handtest steht aus | Z-10a-2 | offen |
-| offene-punkte.md:3634 | Entartete Richtungen und nicht endliche Hüllen geben 0°/90°/NaN | Z-10a-3 | offen |
+| offene-punkte.md:3634 | Entartete Richtungen und nicht endliche Hüllen geben 0°/90°/NaN | Z-10a-3 | erledigt (Task 5: Hinweis „Richtung nicht bestimmbar“, nicht endliche Eingaben `Unsupported`) |
 | offene-punkte.md:3635 | Koordinaten über 1e4 mm: Sehnengrenze und Cache-Schlüssel stimmen nicht | P1-26 | erledigt (Task 4: Sehne je Element, Vorwärmen und Messen mit gleichem Schlüssel) |
 | offene-punkte.md:3636 | Berührung über globales Flag, streifende Berührung etwa 1e-15 | P1-27 | erledigt (Task 4: Grenze relativ zur Lage, Linien-Suche bei streifendem Lot) |
-| offene-punkte.md:3637 | Randkurven gelten als eben, Hüllquader ungenauer Flächen nur geschätzt | P1-28 | offen |
+| offene-punkte.md:3637 | Randkurven gelten als eben, Hüllquader ungenauer Flächen nur geschätzt | P1-28 | Teil 1 erledigt (Task 5: Ebenheitsprüfung, Hinweis „Das Profil ist nicht eben.“); Hüllquader offen |
 | offene-punkte.md:3638 | Stammfunktionen ohne Betrag, `rule(n)` fällt still auf 16 | P1-29 | erledigt (Task 3) |
 | offene-punkte.md:3639 | Fußpunkt: fehlende innere Minima, Kegel-Spitze, feste 256 Abtastungen | P1-30 | erledigt (Task 4) |
 | offene-punkte.md:3640 | Zuwächse an Freiform-Polen bei schrägem Rand übersprungen | P1-31 | erledigt (Task 3) |
@@ -58,7 +58,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3653 | Handtest: Strg-Fang nach Bildschirmabstand, Hover bei Punkten und Profilen | P1-1 | offen |
 | offene-punkte.md:3654 | Handtest: Winkelbereiche und ΔXYZ-Regeln | Z-10a-2 | offen |
 | offene-punkte.md:3655 | Handtest: Körper ganz in einem anderen, Abstand größer 0 | P1-3 | bleibt eigene Festlegung (Task 4, F2 in „In Fusion nachsehen“) |
-| offene-punkte.md:3658 | Halbkanten entdoppeln, erste Kurve umdrehen, Lücken unter `seam_tol` | P1-32 | offen |
+| offene-punkte.md:3658 | Halbkanten entdoppeln, erste Kurve umdrehen, Lücken unter `seam_tol` | P1-32 | erledigt (Task 5: Lückenschluss bei der Fläche neu, Test war rot; Gebiet seit `83b26c7e` geschlossen) |
 | offene-punkte.md:3659 | `solid_mesh` vernetzt ganzen Körper, `refine` rechnet Lot neu | P1-20 | offen |
 | offene-punkte.md:3660 | Gauß-Legendre mehrfach im Repo, `loop_length` summiert unsortiert | P1-29 | erledigt (Task 3) |
 | offene-punkte.md:3661 | `MeasureProfiles`: Altlasten, Profil ohne Tiefe, Hover ohne Element | P1-33 | offen |

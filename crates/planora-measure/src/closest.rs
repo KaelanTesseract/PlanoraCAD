@@ -3,8 +3,8 @@
 //! wechselweises Lot auf der echten Geometrie für jedes Paar, das noch besser sein kann.
 
 use crate::coarse::{
-    Feature, NodeKind, Piece, Side, box_distance, piece_bound, rough_hull, simplex_simplex,
-    warm_faces,
+    Feature, NodeKind, Piece, Side, box_distance, checked_hull, piece_bound, rough_hull,
+    simplex_simplex, warm_faces,
 };
 use crate::exact::{point_to_curve, point_to_face_in};
 use crate::{Cancel, Closest, Element, MeasureError};
@@ -30,12 +30,15 @@ pub fn closest(a: &Element, b: &Element, cancel: Cancel) -> Result<Closest, Meas
     if cancel() {
         return Err(MeasureError::Cancelled);
     }
+    // Nicht endliche Eingaben (Punkt im Unendlichen, NaN in Kurve, Fläche oder Ebene) haben
+    // keinen Abstand (Z-10a-3).
+    let (ha, hb) = (checked_hull(a)?, checked_hull(b)?);
     if let (Element::Plane { frame: fa }, Element::Plane { frame: fb }) = (a, b) {
         return Ok(plane_plane(fa, fb));
     }
     // Jede Seite vernetzt mit ihrer eigenen Sehne (wie beim Vorwärmen, gleicher Schlüssel im
     // Zwischenspeicher). Die Ebene hat keine Hülle und nimmt die der anderen Seite.
-    let (ca, cb) = (element_chord(a), element_chord(b));
+    let (ca, cb) = (ha.map(chord), hb.map(chord));
     let (ca, cb) = match (ca, cb) {
         (Some(x), Some(y)) => (x, y),
         (Some(x), None) => (x, x),

@@ -24,7 +24,8 @@ use planora_math::DVec3;
 use planora_measure::{
     Center, Closest, Element, MeasureError, SectionContour, angle, center, circle_pair, closest,
     curve_length, direction, edge_circle, edge_length, face_area, face_circle, face_radius,
-    full_turn, loop_length, mesh_area, profile_area, profile_length, warm,
+    full_turn, has_direction, loop_length, mesh_area, profile_area, profile_is_planar,
+    profile_length, warm,
 };
 use planora_project::config::{Config, MAX_MEASURE_PRECISION, MeasureConfig};
 use planora_render::Pick;
@@ -118,14 +119,36 @@ impl ValueId {
     }
 }
 
+/// Warum ein Wert fehlt, mit eigenem Hinweis statt „nicht messbar“ (der Text wird erst beim
+/// Zeichnen übersetzt).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValueHint {
+    /// Eine der Richtungen ist entartet (Länge 0 oder nicht endlich): kein Winkel (Z-10a-3).
+    DirectionUndefined,
+    /// Die Randkurven des Profils liegen nicht in einer Ebene: keine Fläche (P1-28).
+    NotPlanar,
+}
+
+impl ValueHint {
+    /// Angezeigter Hinweis in der aktuellen Sprache.
+    pub fn text(self) -> String {
+        match self {
+            ValueHint::DirectionUndefined => tr!("measure-direction-undefined"),
+            ValueHint::NotPlanar => tr!("measure-profile-not-planar"),
+        }
+    }
+}
+
 /// Ein gemessener Wert, intern in mm, mm² bzw. Bogenmaß. `mm` ist NaN, wenn der Wert sich nicht
-/// messen ließ (eine Freiformfläche ließ sich nicht zerlegen): Anzeige „nicht messbar“.
+/// messen ließ (eine Freiformfläche ließ sich nicht zerlegen): Anzeige „nicht messbar“, oder mit
+/// `hint` der passende Hinweis.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Value {
     pub id: ValueId,
     pub label: String,
     pub kind: ValueKind,
     pub mm: f64,
+    pub hint: Option<ValueHint>,
 }
 
 impl Value {
@@ -136,6 +159,15 @@ impl Value {
             label: id.label(),
             kind: id.kind(),
             mm,
+            hint: None,
+        }
+    }
+
+    /// Wert `id`, der sich aus dem Grund `hint` nicht angeben lässt (`mm` = NaN).
+    pub fn with_hint(id: ValueId, hint: ValueHint) -> Value {
+        Value {
+            hint: Some(hint),
+            ..Value::new(id, f64::NAN)
         }
     }
 
@@ -486,7 +518,12 @@ pub fn single_values(e: &Element) -> Vec<Value> {
             }
         }
         Element::Profile { loops, frame } => {
-            out.push(Value::new(ValueId::Area, profile_area(loops, frame)));
+            // Nicht eben: Hinweis statt NaN (P1-28).
+            out.push(if profile_is_planar(loops, frame) {
+                Value::new(ValueId::Area, profile_area(loops, frame))
+            } else {
+                Value::with_hint(ValueId::Area, ValueHint::NotPlanar)
+            });
             out.push(Value::new(ValueId::LoopLength, profile_length(loops)));
             if let Some((Center::Point(c), _)) = center(e) {
                 coords(&mut out, CENTER, c);
@@ -529,10 +566,20 @@ pub fn compute_pair(a: &Element, b: &Element, cancel: &dyn Fn() -> bool) -> Opti
         // Kein Abstand bestimmbar: die Zeile zeigt „nicht messbar“ (statt still zu fehlen).
         Err(MeasureError::Unsupported) => r.pair.push(Value::new(ValueId::Distance, f64::NAN)),
     }
-    if let (Some(da), Some(db)) = (direction(a), direction(b)) {
-        let w = angle(da, db);
-        r.angle = Some(w);
-        r.pair.push(Value::new(ValueId::Angle, w));
+    match (direction(a), direction(b)) {
+        (Some(da), Some(db)) => {
+            let w = angle(da, db);
+            r.angle = Some(w);
+            r.pair.push(Value::new(ValueId::Angle, w));
+        }
+        // Beide hätten eine Richtung, eine ist aber entartet: Hinweis statt 0°/90°/NaN (Z-10a-3).
+        (da, db) if (da.is_some() || has_direction(a)) && (db.is_some() || has_direction(b)) => {
+            r.pair.push(Value::with_hint(
+                ValueId::Angle,
+                ValueHint::DirectionUndefined,
+            ));
+        }
+        _ => {}
     }
     if let (Some(ca), Some(cb)) = (center(a), center(b)) {
         let p = circle_pair(ca, cb);
@@ -1267,7 +1314,10 @@ impl MeasureDialog {
                             ui.label("");
                         }
                     } else {
-                        ui.weak(tr!("measure-not-measurable"));
+                        ui.weak(
+                            v.hint
+                                .map_or_else(|| tr!("measure-not-measurable"), ValueHint::text),
+                        );
                         ui.label("");
                     }
                     ui.end_row();

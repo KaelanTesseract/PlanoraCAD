@@ -990,3 +990,164 @@ fn crossed_cylinders_show_the_exact_min_distance() {
     // Achsabstand 10 − 2 − 2 wäre 6; die Zylinder enden aber vor der Kreuzung.
     assert!(exact > 6.5, "{exact}");
 }
+
+/// Zylinder r = 3, h = 20, dessen Mantel eine NURBS-Drehfläche ist, durch den STEP-Normalisierer
+/// geschickt wie beim Import (`shape()` in `tests/step_state.rs`): Der Mantel bleibt NURBS und
+/// zeigt trotzdem Radius und Durchmesser.
+#[test]
+fn step_nurbs_cylinder_shows_radius_and_diameter() {
+    use planora_kernel::primitives::make_cylinder;
+    use planora_kernel::{Surface, UvRect};
+    use planora_math::nurbs::{NurbsCurve, NurbsSurface};
+    use planora_math::{TAU, Tolerance};
+    use planora_measure::Element;
+    let (r, h) = (3.0, 20.0);
+    let mut solid = make_cylinder(r, h, &Tolerance::default()).unwrap();
+    let foot = DVec3::new(r, 0.0, 0.0);
+    let line = NurbsCurve::new(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![foot, foot + DVec3::Z * h],
+        vec![1.0; 2],
+    )
+    .unwrap();
+    let side = solid
+        .faces
+        .iter()
+        .find(|(_, f)| matches!(f.surface, Surface::Cylinder { .. }))
+        .map(|(id, _)| id)
+        .expect("cylinder side");
+    solid.faces[side].surface = Surface::nurbs(
+        NurbsSurface::revolve(&line, DVec3::ZERO, DVec3::Z, 0.0, TAU).unwrap(),
+        true,
+        false,
+    )
+    .unwrap();
+    solid.faces[side].patch = Some(UvRect {
+        u0: 0.0,
+        u1: TAU,
+        v0: 0.0,
+        v1: 1.0,
+    });
+    let n = planora_step::normalize(&solid, "Teil").unwrap();
+    let shape = Arc::new(planora_feature::StepShape::with_solid(
+        n.text, 1e-6, n.solid,
+    ));
+    let body = shape.solid().expect("STEP body").clone();
+    let face = body
+        .faces
+        .iter()
+        .find(|(_, f)| matches!(f.surface, Surface::Nurbs(_)))
+        .map(|(id, _)| id)
+        .expect("NURBS side after import");
+    let values = measure_dialog::single_values(&Element::Face {
+        solid: Arc::new(body),
+        face,
+    });
+    let get = |id: measure_dialog::ValueId| {
+        values
+            .iter()
+            .find(|v| v.id == id)
+            .unwrap_or_else(|| panic!("{id:?} missing: {values:?}"))
+            .mm
+    };
+    assert!((get(measure_dialog::ValueId::Radius) - 3.0).abs() < 1e-9);
+    assert!((get(measure_dialog::ValueId::Diameter) - 6.0).abs() < 1e-9);
+}
+
+/// Eine entartete Richtung (Linie der Länge 0) gibt keinen Winkel 0°/90°/NaN: Die Zeile
+/// „Winkel“ zeigt „Richtung nicht bestimmbar“, nirgends steht „NaN“.
+#[test]
+fn degenerate_direction_shows_a_hint() {
+    use planora_kernel::Curve;
+    use planora_measure::Element;
+    let line = |dir: DVec3| Element::Curve {
+        curve: Curve::Line {
+            origin: DVec3::ZERO,
+            dir,
+        },
+        t0: 0.0,
+        t1: 5.0,
+    };
+    let r = measure_dialog::compute_pair(&line(DVec3::ZERO), &line(DVec3::X), &|| false)
+        .expect("not cancelled");
+    let w = r
+        .pair
+        .iter()
+        .find(|v| v.id == measure_dialog::ValueId::Angle)
+        .expect("angle row")
+        .clone();
+    assert_eq!(w.hint, Some(measure_dialog::ValueHint::DirectionUndefined));
+    assert!(r.angle.is_none());
+    // Punkt und Linie haben gar keinen Winkel: keine Zeile.
+    let r = measure_dialog::compute_pair(&Element::Point(DVec3::Y), &line(DVec3::X), &|| false)
+        .expect("not cancelled");
+    assert!(
+        r.pair
+            .iter()
+            .all(|v| v.id != measure_dialog::ValueId::Angle)
+    );
+
+    let mut rig = Rig::new("planora-messen-richtung", false);
+    rig.click_model(top(0.0));
+    rig.settle();
+    rig.ws
+        .active_tab_mut()
+        .measure_dialog
+        .as_mut()
+        .unwrap()
+        .set_values(0, vec![w]);
+    let f = rig.frame(vec![]);
+    assert!(f.has(&tr("measure-value-angle")), "row stays");
+    assert!(f.has(&tr("measure-direction-undefined")), "hint shown");
+    assert!(f.seen.iter().all(|s| !s.text.contains("NaN")), "no NaN");
+}
+
+/// Ein nicht ebenes Skizzenprofil zeigt bei der Fläche „Das Profil ist nicht eben.“ statt NaN.
+#[test]
+fn non_planar_profile_shows_a_hint() {
+    use planora_kernel::Curve;
+    use planora_measure::Element;
+    let q = [
+        DVec3::new(0.0, 0.0, 0.0),
+        DVec3::new(10.0, 0.0, 0.0),
+        DVec3::new(10.0, 10.0, 0.1),
+        DVec3::new(0.0, 10.0, 0.0),
+    ];
+    let lp = (0..4)
+        .map(|i| {
+            let (a, b) = (q[i], q[(i + 1) % 4]);
+            (
+                Curve::Line {
+                    origin: a,
+                    dir: (b - a).normalize(),
+                },
+                0.0,
+                a.distance(b),
+            )
+        })
+        .collect();
+    let values = measure_dialog::single_values(&Element::Profile {
+        loops: vec![lp],
+        frame: planora_math::Frame::WORLD,
+    });
+    let area = values
+        .iter()
+        .find(|v| v.id == measure_dialog::ValueId::Area)
+        .expect("area row")
+        .clone();
+    assert_eq!(area.hint, Some(measure_dialog::ValueHint::NotPlanar));
+
+    let mut rig = Rig::new("planora-messen-uneben", false);
+    rig.click_model(top(0.0));
+    rig.settle();
+    rig.ws
+        .active_tab_mut()
+        .measure_dialog
+        .as_mut()
+        .unwrap()
+        .set_values(0, vec![area]);
+    let f = rig.frame(vec![]);
+    assert!(f.has(&tr("measure-profile-not-planar")), "hint shown");
+    assert!(f.seen.iter().all(|s| !s.text.contains("NaN")), "no NaN");
+}

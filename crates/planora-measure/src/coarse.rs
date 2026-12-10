@@ -5,10 +5,10 @@
 use crate::exact::{FaceCtx, point_to_triangle, surface_foot};
 use crate::region::Region;
 use crate::{Cancel, Element, MeasureError};
-use planora_kernel::{Curve, Face, Id, NurbsSurfaceData, Solid, Surface};
+use planora_kernel::{Curve, Edge, Face, Id, NurbsSurfaceData, Solid, Surface};
 use planora_math::{DVec3, Frame};
 use planora_mesh::{Discretizer, Mesh, TessellationOptions, tessellate};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
@@ -323,8 +323,13 @@ fn curve_samples(curve: &Curve, t0: f64, t1: f64) -> impl Iterator<Item = DVec3>
 fn face_rough_points(solid: &Solid, face: Id<Face>) -> Vec<DVec3> {
     let f = &solid.faces[face];
     let mut pts = Vec::new();
+    // Nahtkanten kommen in der Fläche zweimal vor (je Richtung einmal): nur einmal abtasten.
+    let mut seen: HashSet<Id<Edge>> = HashSet::new();
     for l in std::iter::once(&f.outer).chain(f.inner.iter()) {
         for he in &l.half_edges {
+            if !seen.insert(he.edge) {
+                continue;
+            }
             let e = &solid.edges[he.edge];
             pts.extend(curve_samples(&e.curve, e.t0, e.t1));
         }
@@ -349,8 +354,15 @@ fn face_rough_points(solid: &Solid, face: Id<Face>) -> Vec<DVec3> {
     pts
 }
 
-/// Grobe Hülle eines Elements (für die Sehne); `None` für die unbeschränkte Ebene.
+/// Grobe Hülle eines Elements (für die Sehne); `None` für die unbeschränkte Ebene und für
+/// Elemente ohne Abtastpunkte oder mit nicht endlichen.
 pub(crate) fn rough_hull(el: &Element) -> Option<(DVec3, DVec3)> {
+    checked_hull(el).ok().flatten()
+}
+
+/// Wie [`rough_hull`], aber nicht endliche Abtastpunkte (Punkt im Unendlichen, NaN in Kurve oder
+/// Fläche) geben `Err` statt still `None` (Z-10a-3).
+pub(crate) fn checked_hull(el: &Element) -> Result<Option<(DVec3, DVec3)>, MeasureError> {
     let pts: Vec<DVec3> = match el {
         Element::Point(p) => vec![*p],
         Element::Edge { solid, edge } => {
@@ -364,7 +376,14 @@ pub(crate) fn rough_hull(el: &Element) -> Option<(DVec3, DVec3)> {
             .flat_map(|(id, _)| face_rough_points(solid, id))
             .collect(),
         Element::MeshBody { mesh } => mesh.positions.clone(),
-        Element::Plane { .. } => return None,
+        Element::Plane { frame } => {
+            let ok = frame.origin.is_finite() && frame.z.is_finite() && frame.z.length() > 0.0;
+            return if ok {
+                Ok(None)
+            } else {
+                Err(MeasureError::Unsupported)
+            };
+        }
         Element::Curve { curve, t0, t1 } => curve_samples(curve, *t0, *t1).collect(),
         Element::Profile { loops, .. } => loops
             .iter()
@@ -372,8 +391,11 @@ pub(crate) fn rough_hull(el: &Element) -> Option<(DVec3, DVec3)> {
             .flat_map(|(c, t0, t1)| curve_samples(c, *t0, *t1))
             .collect(),
     };
+    if pts.iter().any(|p| !p.is_finite()) {
+        return Err(MeasureError::Unsupported);
+    }
     let (lo, hi) = bounds(pts.into_iter());
-    (lo.is_finite() && hi.is_finite()).then_some((lo, hi))
+    Ok((lo.is_finite() && hi.is_finite()).then_some((lo, hi)))
 }
 
 /// Abstand des Punkts `p` von der Strecke `a b`.
@@ -758,7 +780,7 @@ fn boundary_dev(solid: &Solid, face: Id<Face>, mesh: &Mesh) -> (f64, f64) {
     };
     // Umlaufsinn der äußeren Schleife um die Außennormale: Fläche links (+1) oder rechts (-1).
     let side = normal.map(|n| {
-        let pts: Vec<DVec3> = loop_segments(solid, &f.outer, mesh)
+        let pts: Vec<DVec3> = loop_segments(solid, &f.outer, mesh, &mut HashSet::new())
             .into_iter()
             .map(|s| s.a)
             .collect();
@@ -768,8 +790,9 @@ fn boundary_dev(solid: &Solid, face: Id<Face>, mesh: &Mesh) -> (f64, f64) {
         (n, if area >= 0.0 { 1.0 } else { -1.0 })
     });
     let (mut along, mut across): (f64, f64) = (0.0, 0.0);
+    let mut seen = HashSet::new();
     for l in std::iter::once(&f.outer).chain(f.inner.iter()) {
-        for s in loop_segments(solid, l, mesh) {
+        for s in loop_segments(solid, l, mesh, &mut seen) {
             if matches!(s.curve, Curve::Line { .. }) {
                 across = across.max(s.dev);
                 continue;
@@ -807,14 +830,20 @@ struct LoopSegment<'a> {
     dev: f64,
 }
 
-/// Abschnitte einer Schleife in Laufrichtung, aus den Kantenzügen des Netzes.
+/// Abschnitte einer Schleife in Laufrichtung, aus den Kantenzügen des Netzes. Kanten in `seen`
+/// (je Fläche ein Satz) werden übersprungen und neue eingetragen: Eine Nahtkante, die in der
+/// Fläche zweimal vorkommt, zählt nur einmal.
 fn loop_segments<'a>(
     solid: &'a Solid,
     l: &planora_kernel::Loop,
     mesh: &Mesh,
+    seen: &mut HashSet<Id<Edge>>,
 ) -> Vec<LoopSegment<'a>> {
     let mut out = Vec::new();
     for he in &l.half_edges {
+        if !seen.insert(he.edge) {
+            continue;
+        }
         let e = &solid.edges[he.edge];
         let Some(line) = mesh
             .edge_lines
@@ -1099,7 +1128,50 @@ fn worst(values: impl IntoIterator<Item = f64>) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::worst;
+    use super::{HashSet, curve_samples, face_rough_points, loop_segments, worst};
+    use planora_kernel::Surface;
+    use planora_kernel::primitives::make_cylinder;
+    use planora_math::Tolerance;
+    use planora_mesh::{TessellationOptions, tessellate};
+
+    /// Zylindermantel mit Naht: Die Nahtkante steht in der äußeren Schleife zweimal, in
+    /// `face_rough_points` und `loop_segments` aber nur einmal.
+    #[test]
+    fn seam_edge_is_used_once_per_face() {
+        let s = make_cylinder(5.0, 10.0, &Tolerance::default()).unwrap();
+        let (id, f) = s
+            .faces
+            .iter()
+            .find(|(_, f)| matches!(f.surface, Surface::Cylinder { .. }))
+            .unwrap();
+        let uses: Vec<_> = f.outer.half_edges.iter().map(|he| he.edge).collect();
+        let unique: HashSet<_> = uses.iter().copied().collect();
+        assert!(unique.len() < uses.len(), "keine Naht: {uses:?}");
+        let first = &s.edges[uses[0]];
+        let samples = curve_samples(&first.curve, first.t0, first.t1).count();
+        let grid = if f.patch.is_some() { 25 } else { 0 };
+        assert_eq!(
+            face_rough_points(&s, id).len(),
+            unique.len() * samples + grid
+        );
+
+        let mesh = tessellate(&s, &TessellationOptions::default()).unwrap();
+        let mut seen = HashSet::new();
+        let segs = loop_segments(&s, &f.outer, &mesh, &mut seen);
+        assert_eq!(seen, unique);
+        for e in &unique {
+            let curve = &s.edges[*e].curve;
+            let n = segs.iter().filter(|x| std::ptr::eq(x.curve, curve)).count();
+            let line = mesh
+                .edge_lines
+                .iter()
+                .find(|l| l.edge == *e)
+                .expect("Kantenzug");
+            assert_eq!(n, line.points.len() - 1, "Kante {e:?}");
+        }
+        // Ein zweiter Durchlauf mit demselben Satz trägt nichts mehr bei.
+        assert!(loop_segments(&s, &f.outer, &mesh, &mut seen).is_empty());
+    }
 
     #[test]
     fn worst_bulge_is_infinite_when_a_sample_failed() {

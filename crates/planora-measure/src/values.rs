@@ -9,13 +9,14 @@
 //!   Romberg-Verfahren (Sehnenfehler ∝ h²) zur Grenze extrapoliert, bis sich der Wert um weniger
 //!   als 1e-11 (relativ) ändert.
 
-use crate::region::triangulate_with;
+use crate::recognize::{nurbs_arc, nurbs_circle, nurbs_cylinder};
+use crate::region::{SEAM_TOL, chain, triangulate_with};
 use planora_kernel::boolean::{FaceGeom, Seg, face_geom, points_to_uv, points_to_uv_indexed};
 use planora_kernel::{
     Curve, Edge, Face, FaceTag, Id, NurbsSurfaceData, Solid, Surface, nurbs_divisions,
 };
 use planora_math::quadrature::{MAX_POINTS, QuadratureError, gauss_legendre};
-use planora_math::{DVec2, DVec3, Frame, PI, TAU};
+use planora_math::{DVec2, DVec3, Frame, PI, TAU, Tolerance};
 use planora_mesh::Mesh;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -175,22 +176,55 @@ pub fn loop_length(solid: &Solid, face: Id<Face>) -> f64 {
 /// Fläche eines ebenen Skizzenprofils (Schleifen wie in [`crate::Element::Profile`]: zuerst der
 /// äußere Rand, dann die Löcher) in der Ebene `frame`: Greenscher Satz je Schleife über die
 /// echten Kurven, äußere minus Löcher, unabhängig vom Umlaufsinn der Schleifen.
+///
+/// Die Stücke einer Schleife werden aneinandergereiht (auch das erste darf rückwärts stehen,
+/// siehe [`chain`]); Lücken bis [`SEAM_TOL`] zwischen aufeinanderfolgenden Stücken (etwa nach
+/// einem weggefallenen winzigen Stück) schließt eine Strecke. Liegen die Randkurven nicht in der
+/// Ebene (siehe [`profile_is_planar`]), gibt es keine Fläche: `NaN`.
 pub fn profile_area(loops: &[Vec<(Curve, f64, f64)>], frame: &Frame) -> f64 {
+    if !profile_is_planar(loops, frame) {
+        return f64::NAN;
+    }
+    // Greens Integrand ½ (p − o) × p′ · z; auf einer Strecke a → b genau ½ (a − o) × (b − a) · z.
     let ring = |lp: &Vec<(Curve, f64, f64)>| {
-        lp.iter()
-            .map(|(curve, t0, t1)| {
-                line_integral(curve, *t0, *t1, &|t| {
-                    0.5 * (curve.point(t) - frame.origin)
-                        .cross(curve.tangent(t))
-                        .dot(frame.z)
-                })
-            })
-            .sum::<f64>()
-            .abs()
+        let pieces = chain(lp);
+        let n = pieces.len();
+        let mut sum = 0.0;
+        for (i, (curve, t0, t1)) in pieces.iter().enumerate() {
+            sum += line_integral(curve, *t0, *t1, &|t| {
+                0.5 * (curve.point(t) - frame.origin)
+                    .cross(curve.tangent(t))
+                    .dot(frame.z)
+            });
+            let (next, s0, _) = pieces[(i + 1) % n];
+            let end = curve.point(*t1);
+            let gap = next.point(s0) - end;
+            if gap.length() <= SEAM_TOL {
+                sum += 0.5 * (end - frame.origin).cross(gap).dot(frame.z);
+            }
+        }
+        sum.abs()
     };
     let mut rings = loops.iter().map(ring);
     let outer = rings.next().unwrap_or(0.0);
     outer - rings.sum::<f64>()
+}
+
+/// Abtastpunkte je Randkurve für die Ebenheitsprüfung (Enden eingeschlossen: einer mehr).
+const PLANAR_SAMPLES: usize = 64;
+
+/// Liegen alle Randkurven des Profils in der Ebene `frame`? Geprüft an [`PLANAR_SAMPLES`]
+/// gleichmäßigen Abtastpunkten je Kurve, auf die Kerntoleranz (P1-28: Randkurven gelten nicht mehr
+/// ungeprüft als eben).
+pub fn profile_is_planar(loops: &[Vec<(Curve, f64, f64)>], frame: &Frame) -> bool {
+    let tol = Tolerance::default().linear;
+    let n = frame.z.normalize();
+    loops.iter().flatten().all(|(c, t0, t1)| {
+        (0..=PLANAR_SAMPLES).all(|k| {
+            let t = t0 + (t1 - t0) * k as f64 / PLANAR_SAMPLES as f64;
+            (c.point(t) - frame.origin).dot(n).abs() <= tol
+        })
+    })
 }
 
 /// Randlänge eines Skizzenprofils: Summe der genauen Längen aller Schleifen.
@@ -207,57 +241,64 @@ pub fn profile_length(loops: &[Vec<(Curve, f64, f64)>]) -> f64 {
 // ---------------------------------------------------------------------------------------------
 
 /// Kreiskante (voll oder Bogen); andere Kurven sind keine Kreise.
+/// Eine NURBS-Kurve zählt, wenn sie innerhalb der Kerntoleranz ein Kreis ist (P1-5).
 pub fn edge_circle(solid: &Solid, edge: Id<Edge>) -> Option<Circle> {
     let e = &solid.edges[edge];
-    let Curve::Circle { frame, radius } = &e.curve else {
-        return None;
-    };
-    Some(Circle {
-        center: frame.origin,
-        axis: frame.z,
-        radius: *radius,
-        full: (e.t1 - e.t0).abs() >= TAU - 1e-9,
-    })
+    match &e.curve {
+        Curve::Nurbs(n) => nurbs_circle(n, e.t0, e.t1, Tolerance::default().linear),
+        c => curve_arc(c, e.t0, e.t1).map(|(c, _)| c),
+    }
+}
+
+/// Kreis(bogen) einer Kurve auf `[t0, t1]` samt überstrichenem Winkel (rad, ohne Vorzeichen):
+/// Kreis direkt, NURBS über die Erkennung auf Kerntoleranz; andere Kurven sind keine Kreise.
+fn curve_arc(curve: &Curve, t0: f64, t1: f64) -> Option<(Circle, f64)> {
+    match curve {
+        Curve::Circle { frame, radius } => Some((
+            Circle {
+                center: frame.origin,
+                axis: frame.z,
+                radius: *radius,
+                full: (t1 - t0).abs() >= TAU - 1e-9,
+            },
+            (t1 - t0).abs(),
+        )),
+        Curve::Nurbs(n) => nurbs_arc(n, t0, t1, Tolerance::default().linear),
+        _ => None,
+    }
 }
 
 /// Ebene Kreisfläche: eine Ebene, deren einziger Rand aus Stücken eines Kreises besteht, die
-/// zusammen den ganzen Kreis ergeben.
+/// zusammen den ganzen Kreis ergeben (Stücke auch als NURBS-Kreise, siehe [`edge_circle`]).
 pub fn face_circle(solid: &Solid, face: Id<Face>) -> Option<Circle> {
     let f = &solid.faces[face];
     if !matches!(f.surface, Surface::Plane { .. }) || !f.inner.is_empty() {
         return None;
     }
-    let mut first: Option<(Frame, f64)> = None;
+    let mut first: Option<Circle> = None;
     let mut sweep = 0.0;
     for he in &f.outer.half_edges {
         let e = &solid.edges[he.edge];
-        let Curve::Circle { frame, radius } = &e.curve else {
-            return None;
-        };
+        let (c, w) = curve_arc(&e.curve, e.t0, e.t1)?;
         match &first {
-            None => first = Some((*frame, *radius)),
-            Some((f0, r0)) => {
-                let eps = 1e-9 * r0.abs().max(1.0);
-                if (radius - r0).abs() > eps
-                    || frame.origin.distance(f0.origin) > eps
-                    || frame.z.cross(f0.z).length() > 1e-9
+            None => first = Some(c),
+            Some(c0) => {
+                let eps = 1e-9 * c0.radius.abs().max(1.0);
+                if (c.radius - c0.radius).abs() > eps
+                    || c.center.distance(c0.center) > eps
+                    || c.axis.cross(c0.axis).length() > 1e-9
                 {
                     return None;
                 }
             }
         }
-        sweep += (e.t1 - e.t0).abs();
+        sweep += w;
     }
-    let (frame, radius) = first?;
+    let c = first?;
     if (sweep - TAU).abs() > 1e-9 {
         return None;
     }
-    Some(Circle {
-        center: frame.origin,
-        axis: frame.z,
-        radius,
-        full: true,
-    })
+    Some(Circle { full: true, ..c })
 }
 
 /// Rundungsfläche? (Rollen „Rundung n“ aus dem Kernel; der Bezeichner bleibt deutsch.)
@@ -265,12 +306,14 @@ fn is_fillet(tag: &Option<FaceTag>) -> bool {
     tag.as_ref().is_some_and(|t| t.role.starts_with("Rundung"))
 }
 
-/// Radius einer Fläche mit konstantem Radius samt Punkt und Richtung der Achse: Zylinder und
-/// Torus einer Rundung (dort der kleine Radius, die Achse ist die Torusachse).
+/// Radius einer Fläche mit konstantem Radius samt Punkt und Richtung der Achse: Zylinder,
+/// NURBS-Fläche, die innerhalb der Kerntoleranz ein Zylinder ist (P1-5), und Torus einer Rundung
+/// (dort der kleine Radius, die Achse ist die Torusachse).
 pub fn face_radius(solid: &Solid, face: Id<Face>) -> Option<(f64, DVec3, DVec3)> {
     let f = &solid.faces[face];
     match &f.surface {
         Surface::Cylinder { frame, radius } => Some((*radius, frame.origin, frame.z)),
+        Surface::Nurbs(_) => nurbs_cylinder(&face_geom(solid, face), Tolerance::default().linear),
         Surface::Torus { frame, minor, .. } if is_fillet(&f.tag) => {
             Some((*minor, frame.origin, frame.z))
         }

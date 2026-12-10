@@ -19,35 +19,75 @@ pub enum Direction {
 }
 
 /// Richtung eines Elements, falls es eine hat: gerade Kante oder Kurve, ebene Fläche
-/// (Außennormale), Ebene, Zylinder- und Kegelfläche (Achse als Linie).
+/// (Außennormale), Ebene, Zylinder- und Kegelfläche sowie NURBS-Zylinder (Achse als Linie).
+/// Eine entartete Richtung (nicht endlich oder Länge ≤ 1e-12 · Lage, Lage = größter
+/// Koordinatenbetrag des Bezugspunkts, mindestens 1) gibt `None` statt 0°/90°/NaN; ob das
+/// Element eigentlich eine Richtung hätte, sagt [`has_direction`].
 pub fn direction(e: &Element) -> Option<Direction> {
-    match e {
-        Element::Edge { solid, edge } => line_of(&solid.edges[*edge].curve),
-        Element::Curve { curve, .. } => line_of(curve),
+    let (d, at) = match e {
+        Element::Edge { solid, edge } => line_of(&solid.edges[*edge].curve)?,
+        Element::Curve { curve, .. } => line_of(curve)?,
         Element::Face { solid, face } => {
             let f = &solid.faces[*face];
             match &f.surface {
-                Surface::Plane { frame } => Some(Direction::Plane {
-                    normal: if f.same_sense { frame.z } else { -frame.z },
-                    oriented: true,
-                }),
+                Surface::Plane { frame } => (
+                    Direction::Plane {
+                        normal: if f.same_sense { frame.z } else { -frame.z },
+                        oriented: true,
+                    },
+                    frame.origin,
+                ),
                 Surface::Cylinder { frame, .. } | Surface::Cone { frame, .. } => {
-                    Some(Direction::Line(frame.z))
+                    (Direction::Line(frame.z), frame.origin)
                 }
-                _ => None,
+                Surface::Nurbs(_) => {
+                    let (_, p, axis) = face_radius(solid, *face)?;
+                    (Direction::Line(axis), p)
+                }
+                _ => return None,
             }
         }
-        Element::Plane { frame } => Some(Direction::Plane {
-            normal: frame.z,
-            oriented: false,
-        }),
-        _ => None,
+        Element::Plane { frame } => (
+            Direction::Plane {
+                normal: frame.z,
+                oriented: false,
+            },
+            frame.origin,
+        ),
+        _ => return None,
+    };
+    let v = match d {
+        Direction::Line(v) | Direction::Plane { normal: v, .. } => v,
+    };
+    let scale = at.abs().max_element().max(1.0);
+    (v.is_finite() && v.length() > MIN_DIRECTION * scale).then_some(d)
+}
+
+/// Kürzeste Richtung (relativ zur Lage), die noch als Richtung gilt.
+const MIN_DIRECTION: f64 = 1e-12;
+
+/// Hat das Element seiner Art nach eine Richtung (gerade Kante oder Kurve, ebene, Zylinder- oder
+/// Kegelfläche, Ebene, NURBS-Zylinder), auch wenn sie entartet ist? Dann zeigt die Anzeige bei
+/// `direction == None` einen Hinweis statt eines Winkels; sonst gibt es gar keinen Winkel.
+pub fn has_direction(e: &Element) -> bool {
+    match e {
+        Element::Edge { solid, edge } => {
+            matches!(solid.edges[*edge].curve, Curve::Line { .. })
+        }
+        Element::Curve { curve, .. } => matches!(curve, Curve::Line { .. }),
+        Element::Face { solid, face } => match &solid.faces[*face].surface {
+            Surface::Plane { .. } | Surface::Cylinder { .. } | Surface::Cone { .. } => true,
+            Surface::Nurbs(_) => direction(e).is_some(),
+            _ => false,
+        },
+        Element::Plane { .. } => true,
+        _ => false,
     }
 }
 
-fn line_of(curve: &Curve) -> Option<Direction> {
+fn line_of(curve: &Curve) -> Option<(Direction, DVec3)> {
     match curve {
-        Curve::Line { dir, .. } => Some(Direction::Line(*dir)),
+        Curve::Line { dir, origin } => Some((Direction::Line(*dir), *origin)),
         _ => None,
     }
 }
@@ -96,7 +136,7 @@ pub enum Center {
 }
 
 /// Mitte eines Elements mit Radius für das Kreispaar (Spec §12.7): Kreiskante und kreisförmige
-/// Fläche als Punkt, Zylinderfläche als Achse, Skizzenkreis und ein Profil aus genau einem vollen
+/// Fläche als Punkt, Zylinderfläche (auch NURBS-Zylinder) als Achse, Skizzenkreis und ein Profil aus genau einem vollen
 /// Kreis als Punkt. Alles andere hat keine.
 pub fn center(e: &Element) -> Option<(Center, f64)> {
     match e {
@@ -104,7 +144,8 @@ pub fn center(e: &Element) -> Option<(Center, f64)> {
             edge_circle(solid, *edge).map(|c| (Center::Point(c.center), c.radius))
         }
         Element::Face { solid, face } => match &solid.faces[*face].surface {
-            Surface::Cylinder { .. } => {
+            // NURBS-Zylinder (etwa aus STEP) zählen wie Zylinder (P1-5).
+            Surface::Cylinder { .. } | Surface::Nurbs(_) => {
                 face_radius(solid, *face).map(|(r, p, d)| (Center::Axis(p, d), r))
             }
             _ => face_circle(solid, *face).map(|c| (Center::Point(c.center), c.radius)),

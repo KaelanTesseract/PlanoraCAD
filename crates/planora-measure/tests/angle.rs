@@ -378,3 +378,31 @@ fn crossed_cylinder_axes_are_flagged() {
     assert!(!circle_pair(x, point).crossed);
     assert!(!circle_pair(point, point).crossed);
 }
+
+/// Eine Richtung der Länge 0 (entartete Linie oder Ebene) ist keine Richtung: `None` statt
+/// 0°/90°/NaN. Bis 1e-12 · Lage gilt als 0.
+#[test]
+fn zero_length_direction_is_none() {
+    let line = |origin: DVec3, dir: DVec3| Element::Curve {
+        curve: Curve::Line { origin, dir },
+        t0: 0.0,
+        t1: 1.0,
+    };
+    assert_eq!(direction(&line(DVec3::ZERO, DVec3::ZERO)), None);
+    assert_eq!(
+        direction(&line(DVec3::splat(1e6), DVec3::new(1e-7, 0.0, 0.0))),
+        None
+    );
+    assert_eq!(
+        direction(&line(DVec3::ZERO, DVec3::new(f64::NAN, 0.0, 0.0))),
+        None
+    );
+    assert!(direction(&line(DVec3::ZERO, DVec3::X)).is_some());
+    let flat = Element::Plane {
+        frame: Frame {
+            z: DVec3::ZERO,
+            ..Frame::WORLD
+        },
+    };
+    assert_eq!(direction(&flat), None);
+}

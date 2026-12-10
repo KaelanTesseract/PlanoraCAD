@@ -6,11 +6,14 @@ mod coarse;
 mod element;
 mod exact;
 mod mass;
+mod recognize;
 mod region;
 mod section;
 mod values;
 
-pub use angle::{Center, CirclePair, Direction, angle, center, circle_pair, direction, full_turn};
+pub use angle::{
+    Center, CirclePair, Direction, angle, center, circle_pair, direction, full_turn, has_direction,
+};
 pub use closest::{closest, warm};
 pub use element::{Cancel, Closest, Element, MeasureError};
 pub use mass::{BodyMass, MassError, mass_properties};
@@ -19,7 +22,7 @@ pub use section::{
 };
 pub use values::{
     Circle, curve_length, edge_circle, edge_length, face_area, face_circle, face_radius,
-    loop_length, mesh_area, profile_area, profile_length,
+    loop_length, mesh_area, profile_area, profile_is_planar, profile_length,
 };
 
 /// Nur für Tests: wie oft Grobstücke einer Fläche gebaut wurden, über alle Threads (Treffer im

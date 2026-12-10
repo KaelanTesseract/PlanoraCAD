@@ -789,3 +789,24 @@ fn gap_of_1e_7_mm_is_not_zero() {
     let c = measure(&body(cube(10.0)), &body(cyl));
     assert!((c.distance - 1e-7).abs() < 1e-12, "{c:?}");
 }
+
+/// Nicht endliche Eingaben (Punkt im Unendlichen, NaN) ergeben keinen Abstand, sondern
+/// `Unsupported`.
+#[test]
+fn non_finite_point_is_unsupported() {
+    let s = Arc::new(cube(10.0));
+    let face = s.faces.iter().next().map(|(id, _)| id).unwrap();
+    let f = Element::Face { solid: s, face };
+    for p in [DVec3::INFINITY, DVec3::new(f64::NAN, 0.0, 0.0)] {
+        assert_eq!(
+            closest(&Element::Point(p), &f, &never),
+            Err(MeasureError::Unsupported),
+            "{p}"
+        );
+        assert_eq!(
+            closest(&f, &Element::Point(p), &never),
+            Err(MeasureError::Unsupported),
+            "{p}"
+        );
+    }
+}
