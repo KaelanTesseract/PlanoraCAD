@@ -107,13 +107,11 @@ impl<'a> Scope<'a> {
         }
     }
 
-    /// Griff für Arbeits-Threads: trägt das Abbruchflag dieses `Scope` dorthin (siehe
-    /// [`ScopeHandle`]). Die Grenze trägt er nicht; die Arbeit zählt nach der parallelen Stufe
-    /// beim Aufrufer ([`par_map`]).
+    /// Griff für Arbeits-Threads: trägt das Abbruchflag dieses `Scope` und die Zustände des
+    /// aufrufenden Threads dorthin (siehe [`ScopeHandle`]). Die Grenze trägt er nicht; die Arbeit
+    /// zählt nach der parallelen Stufe beim Aufrufer ([`par_map`]).
     pub(crate) fn fork(&self) -> ScopeHandle<'a> {
-        ScopeHandle {
-            cancel: self.cancel,
-        }
+        ScopeHandle::capture(self.cancel)
     }
 }
 
@@ -153,16 +151,34 @@ pub(crate) fn check() -> Result<(), BooleanError> {
     }
 }
 
-/// Was ein Arbeits-Thread vom Aufrufer braucht (Kern-Tempo Task 9): das Abbruchflag. Ohne
-/// eigenes `Scope` beim Aufrufer ([`ScopeHandle::NONE`]) ist die Arbeit nicht abbrechbar.
-#[derive(Clone, Copy)]
+/// Was ein Arbeits-Thread vom Aufrufer braucht (Kern-Tempo Task 9): das Abbruchflag und die
+/// thread-lokalen Einstellungen, die Ergebnisse oder Meldungstexte ändern können: Sprache und
+/// Einheit (`planora_i18n::with_lang`/`with_unit`; Meldungen entstehen mit `tr!` schon beim
+/// Erzeugen des Fehlers, also im Arbeits-Thread) und die Abkürzungen (`compare`). Ohne eigenes
+/// `Scope` beim Aufrufer ([`ScopeHandle::detached`]) ist die Arbeit nicht abbrechbar.
+#[derive(Clone)]
 pub(crate) struct ScopeHandle<'a> {
     cancel: Option<&'a AtomicBool>,
+    lang: planora_i18n::Lang,
+    unit: planora_i18n::DisplayUnit,
+    legacy: u32,
 }
 
 impl<'a> ScopeHandle<'a> {
-    /// Kein Flag (der Aufrufer hat kein `Scope`).
-    pub(crate) const NONE: ScopeHandle<'static> = ScopeHandle { cancel: None };
+    /// Hält Flag und Einstellungen des laufenden Threads fest.
+    fn capture(cancel: Option<&'a AtomicBool>) -> ScopeHandle<'a> {
+        ScopeHandle {
+            cancel,
+            lang: planora_i18n::current(),
+            unit: planora_i18n::current_unit(),
+            legacy: super::compare::legacy_depth(),
+        }
+    }
+
+    /// Ohne Flag (der Aufrufer hat kein `Scope`), mit den Einstellungen des laufenden Threads.
+    pub(crate) fn detached() -> ScopeHandle<'static> {
+        ScopeHandle::capture(None)
+    }
 
     /// Startet im laufenden (Arbeits-)Thread ein `Scope` nur mit dem Flag, ohne Grenze. Es
     /// verdeckt, was der Thread sonst gerade gesetzt hat (ein Arbeits-Thread kann mitten in einer
@@ -193,8 +209,15 @@ struct Effort {
 /// ausführenden Threads (NURBS-Auswertungen, Prüfstellen) bleiben dabei unverändert, damit der
 /// Aufwand genau einmal gezählt wird ([`par_map`] rechnet ihn dem Aufrufer zu, auch wenn die
 /// Aufgabe in dessen eigenem Thread lief).
-fn counted<T>(handle: ScopeHandle<'_>, f: impl FnOnce() -> T) -> (T, Effort) {
+fn counted<T>(handle: &ScopeHandle<'_>, f: impl FnOnce() -> T) -> (T, Effort) {
     let _scope = handle.enter();
+    let f = || {
+        planora_i18n::with_unit(handle.unit, || {
+            planora_i18n::with_lang(&handle.lang, || {
+                super::compare::with_legacy_depth(handle.legacy, f)
+            })
+        })
+    };
     let checks = CHECKS.with(Cell::get);
     #[cfg(test)]
     let calls = super::general::calls_for_tests();
@@ -224,7 +247,8 @@ fn absorb(efforts: impl Iterator<Item = Effort>) {
 }
 
 /// Wendet `f` parallel (globaler rayon-Pool) auf alle `items` an und liefert die Ergebnisse in
-/// der Reihenfolge von `items`. Jede Aufgabe läuft mit dem Abbruchflag aus `handle`; ihre
+/// der Reihenfolge von `items`. Jede Aufgabe läuft mit dem Abbruchflag, der Sprache, der Einheit
+/// und dem Stand der Abkürzungen aus `handle` (wie im aufrufenden Thread); ihre
 /// NURBS-Auswertungen und Prüfstellen zählen danach im aufrufenden Thread, als wäre seriell
 /// gerechnet worden. Unterschied zum seriellen Weg: Eine Grenze ([`STOP_AT`]) sehen die
 /// Arbeits-Threads nicht; ihr Überschreiten fällt erst an der nächsten Prüfstelle des Aufrufers
@@ -232,7 +256,7 @@ fn absorb(efforts: impl Iterator<Item = Effort>) {
 /// gilt keine Grenze (siehe `run`).
 ///
 /// Unter `wasm32` seriell (dort ruft es niemand: [`parallel_allowed`] ist `false`).
-pub(crate) fn par_map<I, T, F>(handle: ScopeHandle<'_>, items: &[I], f: F) -> Vec<T>
+pub(crate) fn par_map<I, T, F>(handle: &ScopeHandle<'_>, items: &[I], f: F) -> Vec<T>
 where
     I: Sync,
     T: Send,
@@ -266,12 +290,12 @@ mod tests {
         let flag = AtomicBool::new(true);
         let scope = Scope::start(None, Some(&flag));
         let items: Vec<usize> = (0..64).collect();
-        let r = par_map(scope.fork(), &items, |_| check());
+        let r = par_map(&scope.fork(), &items, |_| check());
         assert!(r.iter().all(|r| matches!(r, Err(BooleanError::Cancelled))));
         // Ohne Flag beim Aufrufer: kein Abbruch, auch nicht durch ein Flag, das der Arbeits-Thread
         // sonst gerade gesetzt hätte.
         drop(scope);
-        let r = par_map(ScopeHandle::NONE, &items, |_| check());
+        let r = par_map(&ScopeHandle::detached(), &items, |_| check());
         assert!(r.iter().all(Result::is_ok));
     }
 
@@ -281,7 +305,7 @@ mod tests {
     fn aufwand_zaehlt_beim_aufrufer() {
         let items: Vec<u64> = (1..=40).collect();
         let (c0, e0) = (checks_for_tests(), evaluations());
-        let r = par_map(ScopeHandle::NONE, &items, |&n| {
+        let r = par_map(&ScopeHandle::detached(), &items, |&n| {
             let _ = check();
             let _ = check();
             planora_math::nurbs::add_evaluations(n);
@@ -292,12 +316,27 @@ mod tests {
         assert_eq!(evaluations() - e0, (1..=40).sum::<u64>());
     }
 
+    /// Einheit und Stand der Abkürzungen des Aufrufers gelten in den Arbeits-Threads.
+    #[test]
+    fn einheit_und_abkuerzungen_in_arbeits_threads() {
+        use planora_i18n::{DisplayUnit, current_unit, with_unit};
+        let items: Vec<usize> = (0..32).collect();
+        let r = with_unit(DisplayUnit::Zoll, || {
+            let _alt = super::super::compare::legacy_paths_for_tests();
+            let handle = ScopeHandle::detached();
+            par_map(&handle, &items, |_| {
+                (current_unit(), super::super::compare::shortcuts())
+            })
+        });
+        assert!(r.iter().all(|&x| x == (DisplayUnit::Zoll, false)));
+    }
+
     /// Eine Grenze des Aufrufers fällt nach der parallelen Stufe an seiner nächsten Prüfstelle auf.
     #[test]
     fn grenze_nach_der_parallelen_stufe() {
         let scope = Scope::start(Some(10), None);
         let items: Vec<u64> = (0..8).collect();
-        let r = par_map(scope.fork(), &items, |_| {
+        let r = par_map(&scope.fork(), &items, |_| {
             planora_math::nurbs::add_evaluations(2);
             check()
         });

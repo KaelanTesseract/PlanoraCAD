@@ -508,7 +508,7 @@ pub(super) fn imprint_in(
         }
     }
     if let Some(handle) = par {
-        let met = super::budget::par_map(handle, &pairs, |&(i, j)| meeting(&pa[i], &pb[j], tol));
+        let met = super::budget::par_map(&handle, &pairs, |&(i, j)| meeting(&pa[i], &pb[j], tol));
         // Die erste Meldung in serieller Reihenfolge gewinnt.
         let mut todo: Vec<(usize, usize, Meeting, Option<Vec<DVec3>>)> = Vec::new();
         for (&(i, j), m) in pairs.iter().zip(met) {
@@ -525,7 +525,7 @@ pub(super) fn imprint_in(
                 todo.push((i, j, m, hits));
             }
         }
-        let outs = super::budget::par_map(handle, &todo, |(i, j, m, hits)| {
+        let outs = super::budget::par_map(&handle, &todo, |(i, j, m, hits)| {
             let (fa, fb) = (&pa[*i], &pb[*j]);
             match (m, hits) {
                 (_, Some(h)) => pair_sections(fa, fb, m, h),

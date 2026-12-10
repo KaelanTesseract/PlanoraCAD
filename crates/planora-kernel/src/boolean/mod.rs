@@ -183,16 +183,17 @@ fn run(
         .then(|| budget::Scope::start(freeform.then_some(max_evaluations), cancel));
     // Kern-Tempo Task 9: Ohne Freiformfläche und mit Abkürzungen rechnen Einprägen und
     // Lagebestimmung parallel (mit demselben Ergebnis, siehe `imprint::imprint_in` und
-    // `classify_side_parallel`). Die Arbeits-Threads tragen nur das Abbruchflag; eine Grenze gilt
+    // `classify_side_parallel`). Die Arbeits-Threads tragen das Abbruchflag sowie Sprache,
+    // Einheit und Abkürzungen des Aufrufers (`budget::ScopeHandle`); eine Grenze gilt
     // ohne Freiform ohnehin nicht, und ihr Aufwand zählt danach hier (`budget::par_map`).
-    let par = (!freeform && compare::shortcuts() && budget::parallel_allowed()).then(|| {
-        _scope
-            .as_ref()
-            .map_or(budget::ScopeHandle::NONE, budget::Scope::fork)
-    });
+    let par =
+        (!freeform && compare::shortcuts() && budget::parallel_allowed()).then(|| match &_scope {
+            Some(scope) => scope.fork(),
+            None => budget::ScopeHandle::detached(),
+        });
     // Ein schon gesetztes Flag überspringt so das ganze Einprägen (imprint).
     budget::check()?;
-    let (work_a, work_b) = imprint::imprint_in(a, b, tol, par)?;
+    let (work_a, work_b) = imprint::imprint_in(a, b, tol, par.clone())?;
     budget::check()?;
     let faces_a = solid_faces(a);
     let faces_b = solid_faces(b);
@@ -217,7 +218,7 @@ fn run(
         // `propagate::shared_class_groups`). Je Gruppe gilt die Lage, die beim ersten Bestimmen
         // in der Gruppe herauskam; das ist der Vertreter (kleinster Index, kommt zuerst dran).
         let groups = propagate::class_groups(freeform, solid, works, other_pre);
-        if let Some(handle) = par {
+        if let Some(handle) = &par {
             let side_ctx = SideCtx {
                 op,
                 side,
@@ -302,7 +303,7 @@ type SplitDone = Result<(Vec<Region>, Option<(usize, BooleanError)>), BooleanErr
 ///
 /// Prüfstellen und NURBS-Auswertungen zählen ohne Meldung genau wie seriell (`par_map`).
 fn classify_side_parallel(
-    handle: budget::ScopeHandle<'_>,
+    handle: &budget::ScopeHandle<'_>,
     c: &SideCtx<'_>,
     pieces: &mut Vec<Piece>,
     interiors_overlap: &mut bool,
@@ -496,6 +497,54 @@ mod tests {
     use super::*;
     use planora_math::TAU;
     use planora_math::nurbs::NurbsCurve;
+
+    /// Kern-Tempo Task 9: Meldungstexte aus den Arbeits-Threads der parallelen Lagebestimmung
+    /// stehen in der Sprache des Aufrufers (`with_lang`), wie seriell.
+    #[test]
+    fn meldung_aus_arbeits_threads_in_sprache_des_aufrufers() {
+        use crate::primitives::make_box;
+        use planora_i18n::{english, german, with_lang};
+        let tol = Tolerance::default();
+        let a = make_box(DVec3::splat(10.0), &tol).unwrap();
+        let b = make_box(DVec3::splat(4.0), &tol).unwrap();
+        let (mut work_a, work_b) = imprint(&a, &b, &tol).unwrap();
+        // Ein Schnittstück mit ungültigem Parameter: `split_face` meldet es mit Text.
+        let mut kaputt = work_a[0].geom.loops[0][0].clone();
+        kaputt.t1 = f64::NAN;
+        work_a[0].sections.push(kaputt);
+        let faces_b = solid_faces(&b);
+        let pre_b = classify::Prefilter::new(&faces_b, work_b.iter().map(|w| w.bbox).collect());
+        let groups = vec![None; work_a.len()];
+        let ctx = SideCtx {
+            op: BoolOp::Difference,
+            side: Side::A,
+            works: &work_a,
+            other: &faces_b,
+            other_box: solid_box(&work_b),
+            other_pre: &pre_b,
+            groups: &groups,
+            tol: &tol,
+        };
+        let seriell = |lang| {
+            with_lang(&lang, || {
+                split_face(&work_a[0].geom, &work_a[0].sections, &tol)
+                    .unwrap_err()
+                    .to_string()
+            })
+        };
+        let (en, de) = (seriell(english()), seriell(german()));
+        assert_ne!(en, de);
+        for (lang, soll) in [(english(), &en), (german(), &de)] {
+            let parallel = with_lang(&lang, || {
+                let handle = &budget::ScopeHandle::detached();
+                let (mut pieces, mut overlap) = (Vec::new(), false);
+                classify_side_parallel(handle, &ctx, &mut pieces, &mut overlap)
+                    .unwrap_err()
+                    .to_string()
+            });
+            assert_eq!(&parallel, soll);
+        }
+    }
 
     #[test]
     fn nurbs_edges_must_stay_in_their_parameter_range() {

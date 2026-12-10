@@ -32,3 +32,22 @@ impl Drop for LegacyPathsGuard {
 pub(crate) fn shortcuts() -> bool {
     LEGACY.with(Cell::get) == 0
 }
+
+/// Wie viele [`LegacyPathsGuard`] im laufenden Thread leben (für Arbeits-Threads, siehe
+/// `budget::ScopeHandle`).
+pub(crate) fn legacy_depth() -> u32 {
+    LEGACY.with(Cell::get)
+}
+
+/// Führt `f` mit dem Stand `depth` der Abkürzungen aus (wie im aufrufenden Thread) und stellt
+/// den vorigen Stand danach wieder her, auch bei Panik.
+pub(crate) fn with_legacy_depth<R>(depth: u32, f: impl FnOnce() -> R) -> R {
+    struct Restore(u32);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            LEGACY.with(|c| c.set(self.0));
+        }
+    }
+    let _restore = Restore(LEGACY.with(|c| c.replace(depth)));
+    f()
+}
