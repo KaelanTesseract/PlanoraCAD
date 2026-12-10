@@ -4493,6 +4493,7 @@ measure-precision = Genauigkeit
 measure-secondary = Zweite Einheit
 measure-secondary-none = keine
 measure-restart = Auswahl neu
+measure-settings-not-saved = Die Messen-Einstellungen konnten nicht gespeichert werden.
 measure-snap = Fangpunkte zeigen
 measure-xyz = XYZ-Abstand
 measure-xyz-none = keiner

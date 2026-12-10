@@ -143,11 +143,11 @@ impl ValueHint {
 
 /// Ein gemessener Wert, intern in mm, mm² bzw. Bogenmaß. `mm` ist NaN, wenn der Wert sich nicht
 /// messen ließ (eine Freiformfläche ließ sich nicht zerlegen): Anzeige „nicht messbar“, oder mit
-/// `hint` der passende Hinweis.
+/// `hint` der passende Hinweis. Die Beschriftung ist `id.label()`, übersetzt erst beim Zeichnen
+/// (ein Sprachwechsel während einer Rechnung gilt sofort, P1-24).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Value {
     pub id: ValueId,
-    pub label: String,
     pub kind: ValueKind,
     pub mm: f64,
     pub hint: Option<ValueHint>,
@@ -158,7 +158,6 @@ impl Value {
     pub fn new(id: ValueId, mm: f64) -> Value {
         Value {
             id,
-            label: id.label(),
             kind: id.kind(),
             mm,
             hint: None,
@@ -260,7 +259,7 @@ impl Chosen {
 fn same_element(a: &Element, b: &Element) -> bool {
     use Element as E;
     match (a, b) {
-        (E::Point(p), E::Point(q)) => p == q,
+        (E::Point(p), E::Point(q)) => same_point(*p, *q),
         (E::Edge { solid: s, edge: e }, E::Edge { solid: t, edge: f }) => {
             e == f && Arc::ptr_eq(s, t)
         }
@@ -290,6 +289,19 @@ fn same_element(a: &Element, b: &Element) -> bool {
         }
         _ => false,
     }
+}
+
+/// Symbol des Knopfs „Auswahl neu“: ein eigenes gezeichnetes Neustart-Symbol (P1-2), nicht das
+/// Wiederholen-Symbol.
+pub fn restart_icon() -> crate::icons::IconSource {
+    crate::icons::IconSource::Hand(crate::icons::HandIcon::RestartSelection)
+}
+
+/// Gleicher Punkt bis auf Rundungsrauschen (relativ zur Größe der Koordinaten): Ein Punkt, der
+/// sich bei einer Neuberechnung nur in den letzten Stellen ändert, startet keine neue Rechnung
+/// (P1-18).
+pub fn same_point(a: DVec3, b: DVec3) -> bool {
+    a.distance(b) <= 1e-9 * (1.0 + a.abs().max_element().max(b.abs().max_element()))
 }
 
 fn same_curve(a: &Curve, b: &Curve) -> bool {
@@ -838,10 +850,7 @@ impl MeasureDialog {
     /// (ein exakter Körper: alle seine Flächen). Was unter dem Zeiger liegt und die Szene nicht
     /// selbst hervorhebt, bekommt seinen Umriss (Spec §12.1).
     fn publish(&mut self, state: &mut AppState) {
-        let hover = state
-            .measure_pick
-            .and_then(|p| p.hover)
-            .filter(crate::measure_overlay::hover_outlined);
+        let hover = state.measure_pick.and_then(|p| p.hover);
         self.hover_paths = match hover {
             None => None,
             Some(t) => {
@@ -850,11 +859,15 @@ impl MeasureDialog {
                 let now = stand(state, &[Some(t), None]);
                 match self.hover_paths.take() {
                     Some((h, st, p)) if h == t && st == now => Some((h, st, p)),
-                    _ => Some((
-                        t,
-                        now,
-                        Arc::new(crate::measure_overlay::target_paths(state, &t)),
-                    )),
+                    // Ob `t` einen Umriss bekommt (und ein Element ergibt), wird nur geprüft,
+                    // wenn sich Ziel oder Stand geändert haben.
+                    _ => crate::measure_overlay::hover_outlined(state, &t).then(|| {
+                        (
+                            t,
+                            now,
+                            Arc::new(crate::measure_overlay::target_paths(state, &t)),
+                        )
+                    }),
                 }
             }
         };
@@ -913,6 +926,9 @@ impl MeasureDialog {
                 .map(|b| Arc::clone(&b.solid)),
         };
         let mut chosen = Chosen::new(source, element, paths, solid);
+        // Die bisherigen Werte bleiben bis zum neuen Ergebnis stehen (beim Ziehen einer Auswahl
+        // blinken sie sonst je Bild weg, P1-18); kopieren lassen sie sich solange nicht.
+        chosen.values = self.chosen[i].take().and_then(|c| c.values);
         self.waiting[i] = None;
         chosen.section = section_body(t)
             .and_then(|b| crate::measure_target::section_contour_of(state, b))
@@ -965,6 +981,8 @@ impl MeasureDialog {
                 self.sel[i] = Some(t);
                 self.waiting[i] = Some(src);
                 self.active = 1;
+                self.pair = None;
+                self.arc = None;
                 self.restart();
             }
             return;
@@ -972,6 +990,10 @@ impl MeasureDialog {
         self.sel[i] = Some(t);
         self.set_chosen(state, i, &t, source, element);
         self.active = 1;
+        // Eine neue Auswahl (anders als eine nachgeführte beim Ziehen): Paar-Linie, Schild und
+        // Paarwerte gehören zur alten und fallen sofort weg (P1-25).
+        self.pair = None;
+        self.arc = None;
         if i == 0 {
             self.warm = None;
             if self.sel[1].is_none() {
@@ -996,8 +1018,10 @@ impl MeasureDialog {
     }
 
     /// Eine Auswahl hat sich geändert: Die laufende Paarrechnung wird verworfen und für die
-    /// aktuelle Auswahl neu gestartet. Das alte Paarergebnis bleibt bis zum neuen stehen; fehlt
-    /// eine der beiden Auswahlen, entfällt es sofort.
+    /// aktuelle Auswahl neu gestartet. Das alte Paarergebnis bleibt bis zum neuen stehen, wenn
+    /// die Auswahl nur nachgeführt wurde (Neuberechnung, Ziehen); eine neu gewählte Auswahl hat
+    /// es schon in [`MeasureDialog::choose`] verworfen. Fehlt eine der beiden Auswahlen, entfällt
+    /// es sofort.
     fn restart(&mut self) {
         // Fallenlassen bricht den alten Auftrag ab.
         self.job = None;
@@ -1162,6 +1186,8 @@ impl MeasureDialog {
         if state.measure_pick.is_none() {
             state.measure_pick = Some(self.pick());
         }
+        // Profile gelöschter Skizzen nicht weiter aufheben (P1-33).
+        state.measure_profiles.prune(&state.document);
         if self.drop_stale_sections(state) {
             self.restart();
         }
@@ -1362,12 +1388,15 @@ impl MeasureDialog {
                 ui.end_row();
 
                 ui.label("");
-                if ui
-                    .add(crate::icons::button(
-                        crate::icons::Icon::Redo,
-                        tr!("measure-restart"),
-                    ))
-                    .clicked()
+                let dark = ui.visuals().dark_mode;
+                if crate::icons::source_button(
+                    ui,
+                    restart_icon(),
+                    &tr!("measure-restart"),
+                    dark,
+                    false,
+                )
+                .clicked()
                 {
                     // Gleich hier: das Feld zeigt im selben Bild „Auswählen“.
                     self.restart_selection();
@@ -1449,7 +1478,7 @@ impl MeasureDialog {
             .num_columns(3)
             .show(ui, |ui| {
                 for v in &values {
-                    ui.label(&v.label);
+                    ui.label(v.id.label());
                     if v.measurable() {
                         let text = value_text(v.mm, v.kind, self.precision, self.secondary);
                         let r = ui
@@ -1459,7 +1488,8 @@ impl MeasureDialog {
                             self.hovered_value = Some(v.id);
                             self.hovered_block = Some(block);
                         }
-                        if r.clicked() {
+                        // Während der Rechnung steht noch der alte Wert: nicht kopieren (P1-25).
+                        if r.clicked() && !computing {
                             actions.push(Action::Copy {
                                 text: copy_text(v.mm, v.kind, self.precision),
                                 block,
@@ -1517,6 +1547,10 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
     }
     if let Some(cfg) = change {
         ws.config.measure = cfg.clone();
-        let _ = Config::update_at(&ws.config_path, |c| c.measure = cfg);
+        // Misslingt das Schreiben, gelten die Einstellungen bis zum Beenden; die Meldung zeigt
+        // es, auch wenn das Fenster im selben Bild schließt (P1-35).
+        if Config::update_at(&ws.config_path, |c| c.measure = cfg).is_err() {
+            ws.active_tab_mut().state.message = Some(tr!("measure-settings-not-saved"));
+        }
     }
 }

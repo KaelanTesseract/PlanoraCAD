@@ -4509,6 +4509,7 @@ measure-precision = Precision
 measure-secondary = Secondary unit
 measure-secondary-none = none
 measure-restart = Restart selection
+measure-settings-not-saved = The measure settings could not be saved.
 measure-snap = Show snap points
 measure-xyz = XYZ distance
 measure-xyz-none = none

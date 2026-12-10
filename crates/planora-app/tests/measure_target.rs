@@ -619,3 +619,72 @@ fn chosen_points_follow_their_origin() {
     assert!(to_element(&s, &corner).is_none(), "Körper weg: Ecke weg");
     assert!(to_element(&s, &mid).is_none(), "Körper weg: Mitte weg");
 }
+
+// ---- TP 10 Paket 1, Task 9: Profile (P1-33) ----------------------------------------------------
+
+/// Profile einer gelöschten Skizze bleiben nicht im Speicher: Der Abgleich des Fensters räumt sie
+/// weg.
+#[test]
+fn deleted_sketch_profiles_are_pruned() {
+    use planora_app::measure_dialog::MeasureDialog;
+    use planora_project::config::MeasureConfig;
+    let (mut s, id) = sketch_rect();
+    let inside = at(&s, DVec3::new(-25.0, -17.0, 0.0));
+    let t = pick(&s, inside, MeasureFilter::FaceEdgeVertex, NONE).expect("Profil");
+    assert!(to_element(&s, &t).is_some(), "Profil gemessen");
+    assert!(s.measure_profiles.holds(id), "Profile im Speicher");
+    let mut dialog = MeasureDialog::open(&mut s, &MeasureConfig::default());
+    dialog.sync(&mut s);
+    assert!(s.measure_profiles.holds(id), "Skizze gibt es noch");
+    s.delete_feature(id).unwrap();
+    dialog.sync(&mut s);
+    assert!(
+        !s.measure_profiles.holds(id),
+        "Eintrag der gelöschten Skizze weg"
+    );
+}
+
+/// Ein Profil vor einer Kante (an derselben Bildstelle) gewinnt: Die Kante dahinter wird nicht
+/// durch das Profil hindurch gewählt (Tiefenvergleich statt „Kanten gehen immer vor“).
+#[test]
+fn edge_behind_a_profile_does_not_win() {
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    // Würfel hinter die XZ-Ebene (y = 10..20); die Kamera sieht von −y.
+    s.move_body(0, DVec3::new(0.0, 10.0, 0.0)).unwrap();
+    aim(&mut s, DVec3::new(5.0, 15.0, 5.0), 60.0);
+    // Vordere obere Kante (y = 10, z = 10).
+    let edge_point = DVec3::new(5.0, 10.0, 10.0);
+    let p = at(&s, edge_point);
+    assert!(
+        matches!(
+            measure_pick(&s, p, VIEW, MeasureFilter::FaceEdgeVertex, false, NONE),
+            Some(MeasureTarget::Edge(_))
+        ),
+        "ohne Skizze die Kante"
+    );
+    // Ein großes Profil in der XZ-Ebene (y = 0) zwischen Kamera und Kante.
+    let id = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XZ))
+        .unwrap();
+    s.open_sketch(id).unwrap();
+    s.session_sketch_mut()
+        .unwrap()
+        .1
+        .add_rectangle(DVec2::new(-200.0, -200.0), DVec2::new(200.0, 200.0))
+        .unwrap();
+    s.close_sketch();
+    aim(&mut s, DVec3::new(5.0, 15.0, 5.0), 60.0);
+    let p = at(&s, edge_point);
+    let profile = Some(MeasureTarget::SketchProfile {
+        sketch: SketchSource::Finished(id),
+        profile: 0,
+    });
+    assert_eq!(
+        measure_pick(&s, p, VIEW, MeasureFilter::FaceEdgeVertex, false, NONE),
+        profile,
+        "das Profil liegt vor der Kante"
+    );
+    // Mit Fangpunkten ebenso (das Profil hat keine).
+    assert_eq!(pick(&s, p, MeasureFilter::FaceEdgeVertex, NONE), profile);
+}

@@ -388,7 +388,8 @@ fn click_and_look(r: &mut Rig, p: DVec3) -> Frame {
 }
 
 /// Eine neue Auswahl rechnet nur, was sich geändert hat: Die Werte von Auswahl 1 bleiben stehen,
-/// während Auswahl 2 rechnet, und das alte Paarergebnis bleibt bis zum neuen (mit „rechnet …“).
+/// während Auswahl 2 rechnet. Das alte Paarergebnis gehört zur alten Auswahl 2 und fällt beim
+/// Wechsel sofort weg (P1-25), „rechnet …“ steht bis zum neuen.
 #[test]
 fn values_stay_visible_while_the_next_selection_computes() {
     let mut r = Rig::new("planora-messen-stehen", true);
@@ -408,7 +409,7 @@ fn values_stay_visible_while_the_next_selection_computes() {
     assert!(r.dialog().busy(), "rechnet das neue Paar");
     assert!(f.has("100,000 mm²"), "Werte von Auswahl 1 bleiben stehen");
     assert!(f.has(&tr("measure-results")));
-    assert!(f.has("15,000 mm"), "altes Paarergebnis bis zum neuen");
+    assert!(!f.has("15,000 mm"), "altes Paarergebnis sofort weg");
     assert!(f.has(&tr("measure-computing")), "Hinweis „rechnet …“");
     let f = r.settle();
     assert!(f.has("35,000 mm"), "neues Paarergebnis");
@@ -1668,4 +1669,199 @@ fn face_and_edge_follow_a_body_moved_far() {
     let b = &solid.edges[e.edge];
     let mid = |x: &planora_kernel::Edge| x.curve.point(0.5 * (x.t0 + x.t1));
     assert!((mid(b) - mid(a) - DVec3::new(50.0, 0.0, 0.0)).length() < 1e-9);
+}
+
+// ---------------------------------------------------------------------------------------------
+// TP 10 Paket 1, Task 9: Ziehen, Paarwerte, Sprache, Schreibfehler
+// ---------------------------------------------------------------------------------------------
+
+fn dialog_mut(r: &mut Rig) -> &mut MeasureDialog {
+    r.ws.active_tab_mut()
+        .measure_dialog
+        .as_mut()
+        .expect("Fenster offen")
+}
+
+/// Wählt eine sichtbare Ecke der Deckfläche des zweiten Würfels (x = 25..35) und rechnet fertig.
+fn choose_corner(r: &mut Rig) -> DVec3 {
+    let corners = [(25.0, 0.0), (35.0, 0.0), (25.0, 10.0), (35.0, 10.0)];
+    let corner = corners
+        .into_iter()
+        .map(|(x, y)| DVec3::new(x, y, 10.0))
+        .find(|&c| {
+            let at = screen(&r.ws.active_tab().state, c);
+            r.frame(vec![Event::PointerMoved(at)]);
+            matches!(
+                r.state().measure_pick.and_then(|m| m.hover),
+                Some(MeasureTarget::Point { at, .. }) if at.distance(c) < 1e-9
+            )
+        })
+        .expect("keine Ecke unter dem Zeiger");
+    r.click_model_where(
+        corner,
+        |t| matches!(t, MeasureTarget::Point { at, .. } if at.distance(corner) < 1e-9),
+    );
+    r.settle();
+    corner
+}
+
+/// X-Wert von Auswahl 1 im angezeigten Ergebnis.
+fn shown_x(r: &Rig) -> Option<f64> {
+    r.dialog().result.as_ref()?.sel[0]
+        .iter()
+        .find(|v| v.id == measure_dialog::ValueId::X)
+        .map(|v| v.mm)
+}
+
+/// P1-18: Beim Ziehen eines Körpers mit gewählter Ecke stehen in jedem Bild Werte, bis das neue
+/// Ergebnis da ist (die alten), statt kurz zu verschwinden.
+#[test]
+fn dragging_keeps_values_visible() {
+    let mut r = Rig::new("planora-messen-ziehen", false);
+    let corner = choose_corner(&mut r);
+    assert_eq!(shown_x(&r), Some(corner.x));
+    dialog_mut(&mut r).set_job_delay(Duration::from_millis(200));
+    // Ein Zug in drei Schritten, je ein Bild dazwischen.
+    for _ in 0..3 {
+        r.state()
+            .move_body_dragging(1, DVec3::new(1.0, 0.0, 0.0))
+            .unwrap();
+        let f = r.frame(vec![]);
+        assert!(r.dialog().busy(), "rechnet die verschobene Ecke");
+        let x = shown_x(&r).expect("Werte stehen während der Rechnung");
+        assert!(f.has(&mm(x)), "Wert {x} im Fenster");
+    }
+    r.state().end_drag();
+    r.ws.active_tab_mut().observe_history(false);
+    let start = Instant::now();
+    while r.dialog().busy() {
+        let f = r.frame(vec![]);
+        let x = shown_x(&r).expect("Werte stehen bis zum neuen Ergebnis");
+        assert!(f.has(&mm(x)), "Wert {x} im Fenster");
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "rechnet zu lange"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let f = r.frame(vec![]);
+    let moved = corner.x + 3.0;
+    assert_eq!(shown_x(&r), Some(moved), "neues Ergebnis");
+    assert!(f.has(&mm(moved)));
+}
+
+/// P1-18: Ändert sich eine gewählte Ecke nur im Rundungsrauschen (1e-12), startet keine neue
+/// Rechnung.
+#[test]
+fn unchanged_point_within_tolerance_does_not_restart() {
+    let mut r = Rig::new("planora-messen-rauschen", false);
+    let corner = choose_corner(&mut r);
+    let generation = r.dialog().generation();
+    r.state().move_body(1, DVec3::new(1e-12, 0.0, 0.0)).unwrap();
+    r.ws.active_tab_mut().observe_history(false);
+    for _ in 0..3 {
+        r.frame(vec![]);
+    }
+    match r.sel()[0] {
+        Some(MeasureTarget::Point { at, .. }) => assert!(at.distance(corner) < 1e-9, "{at}"),
+        other => panic!("Ecke nicht mehr gewählt: {other:?}"),
+    }
+    assert_eq!(r.dialog().generation(), generation, "kein neuer Auftrag");
+    assert!(!r.dialog().busy());
+}
+
+/// P1-25: Ein Klick auf den Paarwert, während das Paar neu rechnet (der alte Wert steht noch),
+/// kopiert nichts; nach dem Ergebnis kopiert er den neuen Wert.
+#[test]
+fn copy_never_returns_a_stale_pair_value() {
+    let mut r = Rig::new("planora-messen-kopie-alt", false);
+    r.click_model(top(0.0));
+    r.click_model(top(25.0));
+    let f = r.settle();
+    assert!(f.has("15,000 mm"));
+    dialog_mut(&mut r).set_job_delay(Duration::from_millis(1500));
+    r.state().move_body(1, DVec3::new(5.0, 0.0, 0.0)).unwrap();
+    r.ws.active_tab_mut().observe_history(false);
+    let f = r.frame(vec![]);
+    assert!(r.dialog().busy(), "rechnet das verschobene Paar");
+    let at = f.at("15,000 mm");
+    let f = r.click(at);
+    let f2 = r.frame(vec![]);
+    assert!(r.dialog().busy(), "Klick fiel in die Rechnung");
+    let all: Vec<String> = f.copied.iter().chain(&f2.copied).cloned().collect();
+    assert!(all.is_empty(), "alter Wert kopiert: {all:?}");
+    assert!(!f2.has(&tr("measure-copied")));
+    let f = r.settle();
+    let at = f.at("20,000 mm");
+    let f = r.click(at);
+    let f2 = r.frame(vec![]);
+    let all: Vec<String> = f.copied.iter().chain(&f2.copied).cloned().collect();
+    assert_eq!(all, vec!["20,000 mm".to_string()]);
+}
+
+/// P1-24 (Review-Schwerpunkt 2): Wechselt die Sprache, während gerechnet wird, zeigt schon das
+/// nächste Bild die Beschriftungen und den Fehlertext eines Werts in der neuen Sprache (die
+/// Werte halten nur Kennungen, übersetzt wird beim Zeichnen). Die Sprache wechselt nur für den
+/// Test-Thread (`with_lang`); die Rechen-Threads bleiben bei Deutsch.
+#[test]
+fn language_switch_while_computing_updates_labels_and_errors() {
+    use measure_dialog::{Value, ValueHint, ValueId};
+    let mut r = Rig::new("planora-messen-sprache", false);
+    r.click_model(top(0.0));
+    r.click_model(top(25.0));
+    let f = r.settle();
+    let de_distance = tr("measure-value-distance");
+    assert!(f.has(&de_distance));
+    // Auswahl 1 zeigt einen Wert mit Fehlertext.
+    dialog_mut(&mut r).set_values(
+        0,
+        vec![Value::with_hint(ValueId::Area, ValueHint::NotPlanar)],
+    );
+    dialog_mut(&mut r).set_job_delay(Duration::from_secs(5));
+    r.state().move_body(1, DVec3::new(2.0, 0.0, 0.0)).unwrap();
+    r.ws.active_tab_mut().observe_history(false);
+    let f = r.frame(vec![]);
+    assert!(r.dialog().busy(), "rechnet");
+    assert!(f.has(&tr("measure-profile-not-planar")));
+    let en = planora_i18n::english();
+    let (distance, hint) = planora_i18n::with_lang(&en, || {
+        (
+            tr("measure-value-distance"),
+            tr("measure-profile-not-planar"),
+        )
+    });
+    assert_ne!(distance, de_distance, "Englisch unterscheidet sich");
+    let f = planora_i18n::with_lang(&en, || r.frame(vec![]));
+    assert!(r.dialog().busy(), "rechnet noch");
+    assert!(f.has(&distance), "Beschriftung auf Englisch");
+    assert!(!f.has(&de_distance), "keine deutsche Beschriftung mehr");
+    assert!(f.has(&hint), "Fehlertext auf Englisch");
+}
+
+/// P1-35: Lässt sich `config.json` nicht schreiben, sagt es eine Meldung, auch wenn das Fenster
+/// im selben Bild schließt.
+#[test]
+fn measure_settings_write_error_is_shown() {
+    let mut r = Rig::new("planora-messen-schreibfehler", false);
+    // Der Konfigurationspfad zeigt auf einen Ordner.
+    let dir = r.ws.config_path.with_extension("ordner");
+    std::fs::create_dir_all(&dir).unwrap();
+    r.ws.config_path = dir;
+    let at = r.frame(vec![]).at(&tr("measure-snap"));
+    let ev = |pressed| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    r.frame(vec![Event::PointerMoved(at)]);
+    r.frame(vec![ev(true)]);
+    let mut close = vec![ev(false)];
+    close.extend(key(Key::Escape));
+    r.frame(close);
+    assert!(r.ws.active_tab().measure_dialog.is_none(), "Fenster zu");
+    assert_eq!(
+        r.ws.active_tab().state.message,
+        Some(tr("measure-settings-not-saved"))
+    );
 }

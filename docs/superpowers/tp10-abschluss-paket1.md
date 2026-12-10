@@ -29,13 +29,13 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3622 | Körper ganz in einem anderen: Abstand Oberfläche–Oberfläche oder 0 | P1-3 | bleibt eigene Festlegung (Task 4, F2 nicht belegt: Abstand Oberfläche–Oberfläche) |
 | offene-punkte.md:3623 | Face- und Edge-Nummern nach Neuberechnung unsicher | P1-4 | erledigt (Task 8: `measure_topo`, Wiederfinden über Id, Flächenmarke, dann Art und Lage innerhalb 1 % der Diagonale; nicht eindeutig leert die Auswahl mit Hinweis) |
 | offene-punkte.md:3624 | NURBS-Kreise und -Zylinder aus STEP werden nicht erkannt | P1-5 | erledigt (Task 5: Erkennung auf Kerntoleranz 1e-6, 64 Abtastpunkte; Radius, Durchmesser, Kreispaar) |
-| offene-punkte.md:3625 | Strg-Fang nach Bildschirmabstand statt 3D-Trefferpunkt | P1-1 | offen |
+| offene-punkte.md:3625 | Strg-Fang nach Bildschirmabstand statt 3D-Trefferpunkt | P1-1 | bleibt eigene Festlegung (Task 9, F1 nicht belegt: Fangpunkt nach Bildschirmabstand; F1 in „In Fusion nachsehen“) |
 | offene-punkte.md:3626 | Komponentenwahl bis TP 17 fest eingestellt | – | verschoben nach TP 17 |
-| offene-punkte.md:3627 | „Auswahl neu“ nutzt Wiederholen-Symbol statt Neustart-Symbol | P1-2 | offen |
+| offene-punkte.md:3627 | „Auswahl neu“ nutzt Wiederholen-Symbol statt Neustart-Symbol | P1-2 | erledigt (Task 9: eigenes gezeichnetes Symbol `HandIcon::RestartSelection`; Motiv zur Sichtprüfung im Handtest) |
 | offene-punkte.md:3628 | Auswahl 2 nur in Umrisslinien heller, Szene gleich | – | verschoben nach TP 29 |
 | offene-punkte.md:3629 | Rundung bei genau .5 geht halb-gerade (12,5 wird 12) | P1-23 | offen |
-| offene-punkte.md:3630 | Messen schließt bei anderem Befehl, Wahlmodus oder Werkzeugwechsel | Z-10a-1 | offen |
-| offene-punkte.md:3631 | Winkelbereiche und ΔXYZ-Regeln nach Spec, Handtest steht aus | Z-10a-2 | offen |
+| offene-punkte.md:3630 | Messen schließt bei anderem Befehl, Wahlmodus oder Werkzeugwechsel | Z-10a-1 | bleibt eigene Festlegung (Task 9, F7 nicht belegt; F7 in „In Fusion nachsehen“) |
+| offene-punkte.md:3631 | Winkelbereiche und ΔXYZ-Regeln nach Spec, Handtest steht aus | Z-10a-2 | bleibt eigene Festlegung (Task 9, F8 nicht belegt; F8 in „In Fusion nachsehen“) |
 | offene-punkte.md:3634 | Entartete Richtungen und nicht endliche Hüllen geben 0°/90°/NaN | Z-10a-3 | erledigt (Task 5: Hinweis „Richtung nicht bestimmbar“, nicht endliche Eingaben `Unsupported`) |
 | offene-punkte.md:3635 | Koordinaten über 1e4 mm: Sehnengrenze und Cache-Schlüssel stimmen nicht | P1-26 | erledigt (Task 4: Sehne je Element, Vorwärmen und Messen mit gleichem Schlüssel) |
 | offene-punkte.md:3636 | Berührung über globales Flag, streifende Berührung etwa 1e-15 | P1-27 | erledigt (Task 4: Grenze relativ zur Lage, Linien-Suche bei streifendem Lot) |
@@ -44,26 +44,26 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3639 | Fußpunkt: fehlende innere Minima, Kegel-Spitze, feste 256 Abtastungen | P1-30 | erledigt (Task 4) |
 | offene-punkte.md:3640 | Zuwächse an Freiform-Polen bei schrägem Rand übersprungen | P1-31 | erledigt (Task 3) |
 | offene-punkte.md:3641 | Punkte, Ebenen und Körper haben keinen Umriss, nur Markierung | – | verschoben nach TP 29 |
-| offene-punkte.md:3641 | Schilder überlappen nach dem Klemmen am Ansichtsrand wieder | Z-10a-4 | offen |
+| offene-punkte.md:3641 | Schilder überlappen nach dem Klemmen am Ansichtsrand wieder | Z-10a-4 | erledigt (Task 9: `place_label` weicht nach dem Klemmen nach oben aus, sonst bleibt das Schild am Rand und das nächste weicht aus) |
 | offene-punkte.md:3642 | Netzkopie und Elemente werden im UI-Thread bei jeder Änderung neu gebaut | P1-19 | erledigt (Task 7: `Body::solid` als `Arc<Solid>` mit Stempel, unveränderte Körper behalten ihren `Arc`; volles Netz eines Netz-Körpers im Hintergrund je Quelle und Stempel; Skizzenstand zählt nur bei Auswahl in der offenen Skizze) |
-| offene-punkte.md:3643 | Beschriftungen bleiben nach Sprachwechsel alt | P1-24 | offen |
-| offene-punkte.md:3643 | Schreibfehler der Konfiguration werden ignoriert (Lücke, Messen) | P1-35 | offen |
-| offene-punkte.md:3644 | Werte beim Ziehen einer Auswahl kurz weg, exakter Punktvergleich | P1-18 | offen |
-| offene-punkte.md:3645 | Alte Paar-Linie und alter Kopierwert nach Wechsel von Auswahl 2 | P1-25 | offen |
+| offene-punkte.md:3643 | Beschriftungen bleiben nach Sprachwechsel alt | P1-24 | erledigt (Task 9: `Value` ohne `label`, Beschriftung `id.label()` erst beim Zeichnen) |
+| offene-punkte.md:3643 | Schreibfehler der Konfiguration werden ignoriert (Lücke, Messen) | P1-35 | erledigt (Task 9: Meldung `measure-settings-not-saved`, auch wenn das Fenster im selben Bild schließt) |
+| offene-punkte.md:3644 | Werte beim Ziehen einer Auswahl kurz weg, exakter Punktvergleich | P1-18 | erledigt (Task 9: alte Werte bis zum neuen Ergebnis, Punktvergleich `same_point` relativ 1e-9) |
+| offene-punkte.md:3645 | Alte Paar-Linie und alter Kopierwert nach Wechsel von Auswahl 2 | P1-25 | erledigt (Task 9: Paarwerte, Linie und Bogen beim Wechsel sofort weg; Kopieren während einer Rechnung gesperrt) |
 | offene-punkte.md:3648 | Handtest: Rundung bei genau .5 gegen Fusion prüfen | P1-23 | offen |
-| offene-punkte.md:3649 | Handtest: schließt Messen in Fusion bei anderem Befehl? | Z-10a-1 | offen |
+| offene-punkte.md:3649 | Handtest: schließt Messen in Fusion bei anderem Befehl? | Z-10a-1 | bleibt eigene Festlegung (Task 9, F7 in „In Fusion nachsehen“) |
 | offene-punkte.md:3650 | Handtest: Auswahl 2 nur in Umrisslinien heller, reicht das? | – | verschoben nach TP 29 |
-| offene-punkte.md:3651 | Handtest: alte Paar-Linie und Wert beim Ziehen | P1-25 | offen |
+| offene-punkte.md:3651 | Handtest: alte Paar-Linie und Wert beim Ziehen | P1-25 | erledigt (Task 9: Verhalten mit Tests belegt, siehe P1-18 und P1-25) |
 | offene-punkte.md:3652 | Handtest: Face-/Edge-Nummern nach Neuberechnung | P1-4 | erledigt (Task 8: `measure_topo`, Wiederfinden über Id, Flächenmarke, dann Art und Lage innerhalb 1 % der Diagonale; nicht eindeutig leert die Auswahl mit Hinweis) |
-| offene-punkte.md:3653 | Handtest: Strg-Fang nach Bildschirmabstand, Hover bei Punkten und Profilen | P1-1 | offen |
-| offene-punkte.md:3654 | Handtest: Winkelbereiche und ΔXYZ-Regeln | Z-10a-2 | offen |
+| offene-punkte.md:3653 | Handtest: Strg-Fang nach Bildschirmabstand, Hover bei Punkten und Profilen | P1-1 | bleibt eigene Festlegung (Task 9: Strg-Fang wie P1-1, F1 in „In Fusion nachsehen“; Hover ohne Element erledigt mit P1-33) |
+| offene-punkte.md:3654 | Handtest: Winkelbereiche und ΔXYZ-Regeln | Z-10a-2 | bleibt eigene Festlegung (Task 9, F8 in „In Fusion nachsehen“) |
 | offene-punkte.md:3655 | Handtest: Körper ganz in einem anderen, Abstand größer 0 | P1-3 | bleibt eigene Festlegung (Task 4, F2 in „In Fusion nachsehen“) |
 | offene-punkte.md:3658 | Halbkanten entdoppeln, erste Kurve umdrehen, Lücken unter `seam_tol` | P1-32 | erledigt (Task 5: Lückenschluss bei der Fläche neu, Test war rot; Gebiet seit `83b26c7e` geschlossen) |
 | offene-punkte.md:3659 | `solid_mesh` vernetzt ganzen Körper, `refine` rechnet Lot neu | P1-20 | erledigt (Task 6: `tessellate_face` je Fläche, `solid_mesh` entfällt; `refine` merkt sich Lote je Seite und Punkt) |
 | offene-punkte.md:3660 | Gauß-Legendre mehrfach im Repo, `loop_length` summiert unsortiert | P1-29 | erledigt (Task 3) |
-| offene-punkte.md:3661 | `MeasureProfiles`: Altlasten, Profil ohne Tiefe, Hover ohne Element | P1-33 | offen |
+| offene-punkte.md:3661 | `MeasureProfiles`: Altlasten, Profil ohne Tiefe, Hover ohne Element | P1-33 | erledigt (Task 9: `MeasureProfiles::prune` in `sync`; Kante, Ecke oder Skizzenkurve hinter einem Profil gewinnt nicht mehr (Abstand zur Skizzenebene); Umriss unter dem Zeiger nur mit Element) |
 | offene-punkte.md:3662 | Testlücken 10a (Zoll, Klammerwerte, Winkel, Bögen, Filter u. a.) | P1-38 | offen |
-| offene-punkte.md:3662 | Klemmtest-Mutationsprobe, Warm-Test-Speicher, Strg/Umschalt im Fenster | Z-10a-6 | offen (Task 6: Warm-Test prüft den Speicher, Tempotest mit genau 490 Flächen; Rest Task 9 und 15) |
+| offene-punkte.md:3662 | Klemmtest-Mutationsprobe, Warm-Test-Speicher, Strg/Umschalt im Fenster | Z-10a-6 | offen (Task 6: Warm-Test prüft den Speicher, Tempotest mit genau 490 Flächen; Task 9: Mutationsprobe gemacht, `labels_stay_inside_the_viewport` ohne Klemmen rot; Rest Task 15) |
 | offene-punkte.md:3663 | Doppelter Code: Sehnenformel, `to2`, Hüllquader-Faltung, Einheitenlisten | P1-34 | offen |
 | offene-punkte.md:3664 | Wackeltest `install_button_starts_link_install` zeitabhängig | P1-37 | offen |
 | offene-punkte.md:3712 | Material färbt den Körper nicht (Erscheinungsbild prüfen) | Z-10b-1 | erledigt (Erscheinungsbild, durch F10 bestätigt) |
@@ -102,7 +102,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3752 | STEP-Schale mit verkehrter Orientierung gilt als nicht geschlossen | P1-11 | offen |
 | offene-punkte.md:3753 | Kopie im Dokument lässt sich nicht aus der Bibliothek erneuern | P1-15 | offen |
 | offene-punkte.md:3755 | Strg-Liste und Anker bei Direktzuweisung | P1-35 | offen |
-| offene-punkte.md:3756 | Fehlertexte werden im Rechen-Thread übersetzt | P1-24 | erledigt (Task 7: `MassFailure` und `ComStatus` halten Schlüssel, Text erst beim Zeichnen; Rest von P1-24 in Task 9) |
+| offene-punkte.md:3756 | Fehlertexte werden im Rechen-Thread übersetzt | P1-24 | erledigt (Task 7: `MassFailure` und `ComStatus` halten Schlüssel, Text erst beim Zeichnen; Task 9: Beschriftungen der Messwerte ebenso) |
 | offene-punkte.md:3757 | Zwischenspeicher verwirft bei jeder Modelländerung alles | P1-21 | erledigt (Task 7: wie oben, je Körperstempel) |
 | offene-punkte.md:3758 | Eigenschaftenfeld zeigt 2 statt 3 Nachkommastellen | P1-12 | offen |
 | offene-punkte.md:3759 | Ausgeblendete Analyse bleibt beim Messen wählbar | P1-13 | offen |
@@ -142,6 +142,8 @@ Eingetragen von Task 2 (Belege: `tp10-abschluss-paket1-fusion.md`):
 - F5: Rundung bei genau .5 in angezeigten Werten.
 - F7: Schließt Messen, wenn ein anderer Befehl oder Wahlmodus beginnt?
 - F8: Wertebereiche der Winkel und Vorzeichen von ΔX/ΔY/ΔZ.
+
+Bestätigt von Task 9: F1 (P1-1), F7 (Z-10a-1) und F8 (Z-10a-2) sind nicht belegt; das Messen behält dafür seine eigene Festlegung (Strg rastet auf den im Bild nächsten Fangpunkt, Messen endet bei anderem Befehl, Wahlmodus oder Werkzeug, Winkel und Deltas wie in Spec 10a).
 - F9: Sind cm/m/ft als Dokumenteinheit wirklich wählbar (öffentlich nur mm, cm, in belegt)?
 - F4/F11: Dichten der Materialbibliothek und Körper-Hervorhebung bei Auswahl; öffentlich nicht beschrieben.
 

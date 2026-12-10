@@ -183,6 +183,18 @@ impl MeasureProfiles {
         self.entries.borrow_mut().insert(id, (key, Arc::clone(&p)));
         p
     }
+
+    /// Vergisst die Profile der Skizzen, die es in `doc` nicht mehr gibt (P1-33).
+    pub fn prune(&self, doc: &planora_feature::Document) {
+        self.entries
+            .borrow_mut()
+            .retain(|&id, _| doc.sketch_of(id).is_some());
+    }
+
+    /// Hält der Speicher Profile der Skizze `id`?
+    pub fn holds(&self, id: FeatureId) -> bool {
+        self.entries.borrow().contains_key(&id)
+    }
 }
 
 /// Ein Körper für die Messung, geteilt: exakter Körper oder volles Netz in Weltlage.
@@ -615,7 +627,9 @@ fn from_pick(state: &AppState, pick: Pick) -> Option<MeasureTarget> {
 
 /// Ein Profil unter dem Zeiger ersetzt eine Fläche, Ebene oder leere Stelle, wenn es nicht hinter
 /// ihr liegt (eine Skizze auf einer Fläche oder Ebene gewinnt). Kanten, Ecken und Skizzenkurven
-/// gehen vor.
+/// gehen bei gleicher Tiefe vor (der Rand einer Skizze auf einer Fläche bleibt wählbar); liegt
+/// das Profil deutlich vor ihnen, gewinnt es (P1-33: eine Kante hinter dem Profil wird nicht durch
+/// das Profil hindurch gewählt).
 fn with_profile(
     state: &AppState,
     cursor: Vec2,
@@ -636,6 +650,24 @@ fn with_profile(
             planora_render::pick_plane(&planora_render::Ray { origin: o, dir: d }, &rect)
                 .unwrap_or(f64::INFINITY)
         }
+        Some(
+            t @ (MeasureTarget::Edge(_)
+            | MeasureTarget::Point { .. }
+            | MeasureTarget::SketchCurve { .. }),
+        ) => {
+            let Some((sketch, profile, _)) = profile_under(state, cursor, viewport) else {
+                return target;
+            };
+            let behind = sketch_of(state, sketch).is_some_and(|sk| {
+                hit_point(state, cursor, viewport, &t)
+                    .is_some_and(|(o, p)| behind_plane(o, p, sk.frame()))
+            });
+            return if behind {
+                Some(MeasureTarget::SketchProfile { sketch, profile })
+            } else {
+                target
+            };
+        }
         _ => return target,
     };
     match profile_under(state, cursor, viewport) {
@@ -644,6 +676,47 @@ fn with_profile(
         }
         _ => target,
     }
+}
+
+/// Augpunkt und der Punkt von `t`, den der Zeiger trifft: ein Punkt selbst, bei Kante und
+/// Skizzenkurve der Punkt ihres Linienzugs, der im Bild am nächsten am Zeiger liegt.
+fn hit_point(
+    state: &AppState,
+    cursor: Vec2,
+    viewport: Vec2,
+    t: &MeasureTarget,
+) -> Option<(DVec3, DVec3)> {
+    let (o, _) = ray(state, cursor, viewport)?;
+    if let MeasureTarget::Point { at, .. } = *t {
+        return Some((o, at));
+    }
+    let paths = crate::measure_overlay::element_paths(&to_element(state, t)?);
+    let screen = |p: DVec3| state.camera.project(p.as_vec3(), viewport);
+    let mut best: Option<(f32, DVec3)> = None;
+    for path in &paths {
+        for w in path.windows(2) {
+            let (Some(a), Some(b)) = (screen(w[0]), screen(w[1])) else {
+                continue;
+            };
+            let (dist, f) = segment_distance(cursor, a, b);
+            if dist.is_finite() && best.is_none_or(|(bd, _)| dist < bd) {
+                best = Some((dist, w[0].lerp(w[1], f as f64)));
+            }
+        }
+    }
+    best.map(|(_, p)| (o, p))
+}
+
+/// Liegt `p`, vom Augpunkt `o` aus gesehen, deutlich hinter der Ebene `frame`? Verglichen wird
+/// der Abstand zur Ebene (nicht die Strahllänge am Zeiger): Ein Punkt in der Ebene, etwa der Rand
+/// einer Skizze auf einer Fläche, liegt nie dahinter, auch wenn der Zeiger ein paar Pixel neben
+/// ihm steht. Spielraum wie [`depth_tolerance`] nach der Entfernung vom Auge.
+fn behind_plane(o: DVec3, p: DVec3, frame: &Frame) -> bool {
+    let eye = (o - frame.origin).dot(frame.z);
+    let at = (p - frame.origin).dot(frame.z);
+    // Hinter der Ebene: auf der anderen Seite als das Auge.
+    let beyond = if eye >= 0.0 { -at } else { at };
+    beyond > depth_tolerance(p.distance(o))
 }
 
 /// Spielraum beim Vergleich zweier Strahllängen (Skizze in der Ebene einer Fläche).
