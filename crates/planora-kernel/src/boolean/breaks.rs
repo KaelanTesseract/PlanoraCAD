@@ -5,7 +5,7 @@
 use super::roots::{CurveSurface, curve_surface_roots};
 use super::seg::Seg;
 use super::split::pole_point;
-use super::uv::{Containment, FaceGeom, loop_points, point_in_face};
+use super::uv::{Containment, FaceAccel, FaceGeom, loop_points, point_in_face, point_in_face_with};
 use crate::geometry::{Curve, Surface};
 use crate::validate::edge_surface_tol;
 use planora_math::{DVec3, Tolerance};
@@ -138,15 +138,21 @@ pub(super) fn split_at(c: &Curve, mut ts: Vec<f64>, tol: &Tolerance) -> Vec<Seg>
 /// Lage eines Stücks zur Fläche `geom` mit den Nahtstücken `seams`. Liegt die Mitte zufällig auf
 /// dem Rand (etwa auf der Naht), werden weitere Punkte des Stücks befragt. Liegt das ganze Stück
 /// auf einer Naht (und nicht zugleich auf einem echten Randstück), gilt es als innen: die Naht ist
-/// Inneres der Fläche.
+/// Inneres der Fläche. Mit `accel` (Hilfen derselben Fläche) wird [`point_in_face_with`]
+/// benutzt, mit demselben Ergebnis.
 pub(super) fn classify_seg(
     geom: &FaceGeom,
     seams: &[Seg],
+    accel: Option<&FaceAccel>,
     seg: &Seg,
     tol: &Tolerance,
 ) -> Containment {
     for f in [0.5, 0.381_966, 0.618_034, 0.25, 0.75] {
-        let c = point_in_face(geom, seg.at(f), tol);
+        let p = seg.at(f);
+        let c = match accel {
+            Some(a) => point_in_face_with(geom, a, p, tol),
+            None => point_in_face(geom, p, tol),
+        };
         if c != Containment::Boundary {
             return c;
         }

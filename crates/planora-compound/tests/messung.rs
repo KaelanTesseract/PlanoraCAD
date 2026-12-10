@@ -11,9 +11,14 @@
 //! Kopien und Rundungen. Kein fremdes Modell, kein fremder Code.
 
 use planora_compound::*;
-use planora_kernel::{AnalyticKernel, Profile, ProfileLoop, Segment, Solid, validate};
-use planora_math::{DVec2, DVec3, Frame, PI};
+use planora_kernel::boolean::legacy_paths_for_tests;
+use planora_kernel::{
+    AnalyticKernel, BoolOp, Kernel, Profile, ProfileLoop, Segment, Solid, revolve, validate,
+};
+use planora_math::nurbs::NurbsCurve;
+use planora_math::{DMat4, DVec2, DVec3, Frame, PI, Tolerance};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Raster einer Zelle.
@@ -586,4 +591,132 @@ fn ergebnis_wie_vor_der_optimierung() {
     assert_eq!(g.shell_count(), 1);
     pruefe_kennwerte("Behälter 2×1×3", &b, BEHAELTER_KLEIN);
     pruefe_kennwerte("Grundplatte 2×1", &g, GRUNDPLATTE_KLEIN);
+}
+
+/// Kern-Tempo Task 9: Das Abbruchflag wirkt auch in den Arbeits-Threads der parallelen
+/// Booleschen Schritte. Gesetzt nach 50 ms (von einem anderen Thread); der Bau endet binnen 1 s
+/// danach mit `Cancelled`.
+#[test]
+fn abbruch_in_arbeits_threads() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let kernel = AnalyticKernel::default();
+    let rezept = gridfinity_grundplatte(2, 1, true, true);
+    let cancel = AtomicBool::new(false);
+    let (e, nach_flag) = std::thread::scope(|s| {
+        let setzer = s.spawn(|| {
+            std::thread::sleep(Duration::from_millis(50));
+            cancel.store(true, Ordering::Relaxed);
+            Instant::now()
+        });
+        let e = build(&kernel, &rezept, Some(&cancel), Some(&blend_volume_check));
+        let ende = Instant::now();
+        let gesetzt = setzer.join().expect("Setzer");
+        (e, ende.saturating_duration_since(gesetzt))
+    });
+    let e = e.expect_err("abgebrochen");
+    assert_eq!(e.kind, ErrorKind::Cancelled, "{e:?}");
+    assert!(
+        nach_flag < Duration::from_secs(1),
+        "Abbruch erst {:.0} ms nach dem Flag",
+        nach_flag.as_secs_f64() * 1e3
+    );
+}
+
+/// Gleiches Ergebnis mit und ohne Abkürzungen ([`legacy_paths_for_tests`]): gleiche Flächenzahl,
+/// gleiche Rollenmenge, Volumen relativ höchstens 1e-9 verschieden.
+fn wie_alter_weg(name: &str, bau: impl Fn() -> Solid) {
+    let neu = bau();
+    let alt = {
+        let _alt = legacy_paths_for_tests();
+        bau()
+    };
+    let (kn, ka) = (kennwerte(&neu), kennwerte(&alt));
+    println!("{name}: neu {kn:?}, alt {ka:?}");
+    assert_eq!(neu.faces.len(), alt.faces.len(), "{name}: Flächenzahl");
+    assert_eq!(
+        (kn.rollen, kn.pruefsumme),
+        (ka.rollen, ka.pruefsumme),
+        "{name}: Rollenmenge"
+    );
+    assert!(
+        (kn.volumen - ka.volumen).abs() <= 1e-9 * ka.volumen,
+        "{name}: Volumen {} statt {}",
+        kn.volumen,
+        ka.volumen
+    );
+}
+
+/// Pseudozufallszahl in [0, 1) (lineare Kongruenz, fester Startwert; wie in den Kern-Tests).
+fn lcg(s: &mut u64) -> f64 {
+    *s = s
+        .wrapping_mul(6_364_136_223_846_793_005)
+        .wrapping_add(1_442_695_040_888_963_407);
+    ((*s >> 11) as f64) / ((1u64 << 53) as f64)
+}
+
+/// Drehkörper aus einem Spline durch `n` Punkte (Radius 3 … 8, Höhe 0 … 10), unten und oben
+/// über Linien zur Achse geschlossen (wie `spline_vase` in `planora-kernel/tests/nurbs_budget.rs`).
+fn spline_vase(seed: u64, n: usize) -> Solid {
+    let mut s = seed;
+    let pts: Vec<DVec3> = (0..n)
+        .map(|i| {
+            DVec3::new(
+                3.0 + 5.0 * lcg(&mut s),
+                10.0 * i as f64 / (n - 1) as f64,
+                0.0,
+            )
+        })
+        .collect();
+    let params: Vec<f64> = (0..n).map(|i| i as f64).collect();
+    let spline = NurbsCurve::natural_cubic(&pts, &params).unwrap();
+    let chain = ProfileLoop {
+        start: DVec2::ZERO,
+        segments: vec![
+            Segment::Line {
+                to: DVec2::new(pts[0].x, 0.0),
+            },
+            Segment::Nurbs {
+                curve: Arc::new(spline),
+            },
+            Segment::Line {
+                to: DVec2::new(0.0, 10.0),
+            },
+        ],
+    };
+    revolve(
+        &chain,
+        &Frame::from_origin_normal(DVec3::ZERO, DVec3::Z),
+        &Tolerance::default(),
+    )
+    .unwrap()
+}
+
+/// Die Abkürzungen ändern das Ergebnis nicht: kleine Gridfinity-Fassungen (Ebene–Kegel an den
+/// 45°-Fasen der Ecken) und ein Quader minus Drehkörper aus einem Spline (Freiformfläche).
+#[test]
+fn abkuerzungen_wie_alter_weg() {
+    let kernel = AnalyticKernel::default();
+    let verbund = |r: CompoundRecipe| {
+        move || build(&kernel, &r, None, Some(&blend_volume_check)).expect("Bau")
+    };
+    wie_alter_weg(
+        "Behälter 2×1×3",
+        verbund(gridfinity_behaelter(2, 1, 3, true, true, 1)),
+    );
+    wie_alter_weg(
+        "Grundplatte 2×1",
+        verbund(gridfinity_grundplatte(2, 1, true, true)),
+    );
+    let vase = spline_vase(7, 7);
+    let quader = kernel
+        .transform(
+            &kernel.make_box(DVec3::new(20.0, 40.0, 40.0)).unwrap(),
+            &DMat4::from_translation(DVec3::new(1.0, -20.0, -20.0)),
+        )
+        .unwrap();
+    wie_alter_weg("Quader minus Spline-Drehkörper", || {
+        kernel
+            .boolean(&quader, &vase, BoolOp::Difference)
+            .expect("Differenz")
+    });
 }

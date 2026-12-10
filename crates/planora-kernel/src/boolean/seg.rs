@@ -311,3 +311,122 @@ pub(crate) fn union_box(boxes: &[(DVec3, DVec3)]) -> Option<(DVec3, DVec3)> {
             .fold(first, |(lo, hi), (a, b)| (lo.min(*a), hi.max(*b))),
     )
 }
+
+/// Zufallsstücke und -punkte für Vergleichstests (alter gegen neuen Weg).
+#[cfg(test)]
+pub(crate) mod testgen {
+    use super::Seg;
+    use crate::geometry::Curve;
+    use planora_math::nurbs::NurbsCurve;
+    use planora_math::{DVec3, Frame, Tolerance};
+    use std::sync::Arc;
+
+    /// Kleiner fester Zufallsgenerator (wiederholbar).
+    pub(crate) struct Lcg(pub(crate) u64);
+    impl Lcg {
+        pub(crate) fn next(&mut self) -> f64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (self.0 >> 11) as f64 / (1u64 << 53) as f64
+        }
+
+        fn point(&mut self, size: f64) -> DVec3 {
+            DVec3::new(self.next(), self.next(), self.next()) * size
+        }
+
+        fn dir(&mut self) -> DVec3 {
+            DVec3::new(self.next() - 0.5, self.next() - 0.5, self.next() - 0.5)
+                .normalize_or(DVec3::X)
+        }
+    }
+
+    /// `n` Stücke im Würfel `[0, 10]³`: reihum Gerade, Kreisbogen, Ellipsenbogen, NURBS-Kurve.
+    pub(crate) fn random_segs(rng: &mut Lcg, n: usize) -> Vec<Seg> {
+        (0..n)
+            .map(|k| match k % 4 {
+                0 => {
+                    let (a, b) = (rng.point(10.0), rng.point(10.0));
+                    let dir = (b - a).normalize_or(DVec3::X);
+                    Seg::new(Curve::Line { origin: a, dir }, 0.0, a.distance(b))
+                }
+                1 => {
+                    let frame = Frame::from_origin_normal(rng.point(10.0), rng.dir());
+                    let t0 = rng.next() * 6.0;
+                    Seg::new(
+                        Curve::Circle {
+                            frame,
+                            radius: 0.5 + rng.next() * 3.0,
+                        },
+                        t0,
+                        t0 + 0.3 + rng.next() * 4.0,
+                    )
+                }
+                2 => {
+                    let frame = Frame::from_origin_normal(rng.point(10.0), rng.dir());
+                    let t0 = rng.next() * 6.0;
+                    Seg::new(
+                        Curve::Ellipse {
+                            frame,
+                            major: 1.0 + rng.next() * 3.0,
+                            minor: 0.3 + rng.next(),
+                        },
+                        t0 + 0.3 + rng.next() * 4.0,
+                        t0,
+                    )
+                }
+                _ => {
+                    let a = rng.point(10.0);
+                    let cp: Vec<DVec3> = (0..4).map(|_| a + rng.point(4.0)).collect();
+                    let c = NurbsCurve::new(
+                        3,
+                        vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+                        cp,
+                        vec![1.0; 4],
+                    )
+                    .unwrap();
+                    let (t0, t1) = (rng.next() * 0.4, 0.6 + rng.next() * 0.4);
+                    Seg::new(Curve::Nurbs(Arc::new(c)), t0, t1)
+                }
+            })
+            .collect()
+    }
+
+    /// `n` Punkte: auf den Stücken, an ihren Enden, knapp neben ihnen (um `tol.linear` herum)
+    /// und frei im Würfel.
+    pub(crate) fn random_points(
+        rng: &mut Lcg,
+        segs: &[Seg],
+        n: usize,
+        tol: &Tolerance,
+    ) -> Vec<DVec3> {
+        let pick = |rng: &mut Lcg| segs[(rng.next() * segs.len() as f64) as usize].clone();
+        (0..n)
+            .map(|k| match k % 10 {
+                0..=3 => pick(rng).at(rng.next()),
+                4 => {
+                    let s = pick(rng);
+                    let end = if rng.next() < 0.5 { s.start() } else { s.end() };
+                    end + rng.dir() * tol.linear * 8.0 * rng.next()
+                }
+                5 | 6 => {
+                    let s = pick(rng);
+                    let d = tol.linear * [0.5, 0.999, 1.0, 1.001, 2.0, 4.0][k / 10 % 6];
+                    s.at(rng.next()) + rng.dir() * d
+                }
+                _ => rng.point(10.0),
+            })
+            .collect()
+    }
+
+    /// Stücke bitgleich (gleiche Kurve, `t0`, `t1`).
+    pub(crate) fn same_segs(a: &[Seg], b: &[Seg]) -> bool {
+        a.len() == b.len()
+            && a.iter().zip(b).all(|(x, y)| {
+                x.t0.to_bits() == y.t0.to_bits()
+                    && x.t1.to_bits() == y.t1.to_bits()
+                    && format!("{:?}", x.curve) == format!("{:?}", y.curve)
+            })
+    }
+}

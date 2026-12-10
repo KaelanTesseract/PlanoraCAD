@@ -22,7 +22,7 @@ pub use fit::MAX_FIT_CONTROL_POINTS;
 pub use knots::KnotVector;
 pub use skin::{MAX_SECTION_SWEEP, SkinSection, SkinTangent, skin, skin_sided};
 pub use surface::{MAX_SURFACE_DERIV, NurbsSurface};
-pub use work::{evaluations, uncounted};
+pub use work::{add_evaluations, evaluations, uncounted};
 
 /// Größter erlaubter Grad (Schutz vor Rechenaufwand und Zahlenüberlauf).
 pub const MAX_DEGREE: usize = 9;

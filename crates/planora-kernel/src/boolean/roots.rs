@@ -1,5 +1,7 @@
+use super::compare::shortcuts;
 use super::seg::{
-    SOUND_BOX_SLACK, Seg, box_gap, boxes_distance, curve_sample_count, golden_min, union_box,
+    SOUND_BOX_SLACK, Seg, box_distance, box_gap, boxes_distance, curve_sample_count, golden_min,
+    union_box,
 };
 use crate::geometry::{Curve, Surface};
 use crate::validate::edge_surface_tol;
@@ -321,14 +323,32 @@ fn one_way(
     // ihrer Bézier-Stücke) den gesuchten Abstand, wenn sie über `reach` liegt: Solche Stützstellen
     // entscheiden nichts (weder Lauf ≤ tol noch Minimum < reach), und jeder Vergleich mit einem
     // Nachbarn unter `reach` fällt gleich aus.
+    // Geprüft: `ds` wird nur in den Läufen (`ds[..] <= near`, und `near <= reach`) und bei den
+    // lokalen Minima (`ds[i] <= prev/next && ds[i] < reach`) gelesen. Ist `ds[i]` ersetzt, scheitert
+    // `ds[i] < reach` mit Schranke wie mit Abstand; ist ein Nachbar ersetzt, liegen Schranke und
+    // Abstand beide über `reach > ds[i]`. Verfeinerung (`bisect_dist`, `golden_min`) und `push`
+    // rechnen mit `dist` bzw. `b.closest`, nie mit `ds`.
+    // Mit den Abkürzungen gilt dasselbe ohne Bézier-Stücke für den sicheren Quader von `b`
+    // (analytische Kurven): Er enthält die Kurvenpunkte nur bis auf Rundung, darum erst über
+    // `reach + SOUND_BOX_SLACK` (wie [`Seg::surely_beyond`]); der Abstand liegt dann sicher über
+    // `reach`.
+    let b_box = (b_boxes.is_none() && shortcuts()).then(|| b.sound_box());
+    // `a.at(f)` nur einmal je Stützstelle (Gesamtreview I2): Schranke und Abstand rechnen mit
+    // demselben Punkt; `b.closest(p).1` ist genau `dist(f)`.
     let sample = |f: f64| {
+        let p = a.at(f);
         if let Some(bx) = b_boxes {
-            let lb = boxes_distance(bx, a.at(f));
+            let lb = boxes_distance(bx, p);
             if lb > reach {
                 return lb;
             }
+        } else if let Some((lo, hi)) = b_box {
+            let lb = box_distance(lo, hi, p);
+            if lb > reach + SOUND_BOX_SLACK {
+                return lb;
+            }
         }
-        dist(f)
+        b.closest(p).1
     };
     let ds: Vec<f64> = (0..=n).map(|i| sample(i as f64 / n as f64)).collect();
     let mut out: Vec<(f64, f64)> = Vec::new();
@@ -408,4 +428,126 @@ fn bisect_dist(dist: &impl Fn(f64) -> f64, outside: f64, inside: f64, level: f64
         }
     }
     b
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::compare::legacy_paths_for_tests;
+    use super::super::seg::testgen::{Lcg, random_segs};
+    use super::*;
+
+    /// Abtastung mit Quaderschranke gleich dem alten Weg: Zufallspaare aus Geraden, Kreis- und
+    /// Ellipsenbögen, dazu überlappende Stücke derselben Kurve, an einem Ende berührende und sich
+    /// kreuzende. `seg_intersections` liefert mit und ohne Abkürzungen bitgleich dasselbe.
+    #[test]
+    fn abtastung_schranke_gleich() {
+        let tol = Tolerance::default();
+        let mut rng = Lcg(0xab7a5);
+        let segs: Vec<Seg> = random_segs(&mut rng, 160)
+            .into_iter()
+            .filter(|s| !matches!(s.curve, Curve::Nurbs(_)))
+            .collect();
+        let dir = |rng: &mut Lcg| {
+            DVec3::new(rng.next() - 0.5, rng.next() - 0.5, rng.next() - 0.5).normalize_or(DVec3::X)
+        };
+        let gerade = |a: DVec3, b: DVec3| {
+            Seg::new(
+                Curve::Line {
+                    origin: a,
+                    dir: (b - a).normalize_or(DVec3::X),
+                },
+                0.0,
+                a.distance(b),
+            )
+        };
+        let mut paare: Vec<(Seg, Seg)> = Vec::new();
+        for (k, s) in segs.iter().enumerate() {
+            // beliebiger Partner
+            paare.push((s.clone(), segs[(k * 7 + 3) % segs.len()].clone()));
+            // überlappend auf derselben Kurve, auch gegenläufig
+            paare.push((s.sub(0.0, 0.6), s.sub(0.4, 1.0)));
+            paare.push((s.sub(0.1, 0.9), s.sub(0.7, 0.2)));
+            // an einem Ende berührend: dieselbe Kurve und eine Gerade aus dem Endpunkt
+            paare.push((s.sub(0.0, 0.5), s.sub(0.5, 1.0)));
+            let e = s.end();
+            paare.push((s.clone(), gerade(e, e + dir(&mut rng) * 3.0)));
+            // kreuzend: Gerade durch einen Punkt des Stücks
+            let p = s.at(0.2 + 0.6 * rng.next());
+            let d = dir(&mut rng) * (0.5 + 3.0 * rng.next());
+            paare.push((s.clone(), gerade(p - d, p + d)));
+            // kurzes Stück gegen ein anderes nahe daran
+            let q = segs[(k * 5 + 1) % segs.len()].at(rng.next());
+            paare.push((gerade(q, q + dir(&mut rng) * 0.05), s.clone()));
+        }
+        let (mut leer, mut treffer) = (0, 0);
+        for (a, b) in &paare {
+            let mit = seg_intersections(a, b, &tol);
+            let ohne = {
+                let _alt = legacy_paths_for_tests();
+                seg_intersections(a, b, &tol)
+            };
+            let bits = |v: &[(f64, f64)]| -> Vec<(u64, u64)> {
+                v.iter().map(|(x, y)| (x.to_bits(), y.to_bits())).collect()
+            };
+            assert_eq!(bits(&mit), bits(&ohne), "{a:?} gegen {b:?}");
+            if mit.is_empty() {
+                leer += 1;
+            } else {
+                treffer += 1;
+            }
+        }
+        // Voraussetzung: Treffer und Fehlanzeigen kommen beide reichlich vor.
+        assert!(leer > 50 && treffer > 200, "leer {leer}, Treffer {treffer}");
+    }
+
+    /// Freiformkurve gegen Kreis (Gesamtreview I2): Die Quaderschranke des Kreises wertet die
+    /// Freiformkurve je Stützstelle nur einmal aus. Mit den Abkürzungen zählt `seg_intersections`
+    /// in beiden Richtungen höchstens so viele NURBS-Auswertungen wie der alte Weg, bei
+    /// bitgleichem Ergebnis.
+    #[test]
+    fn freiform_gegen_kreis_nicht_teurer() {
+        use planora_math::Frame;
+        use planora_math::nurbs::{NurbsCurve, evaluations};
+        use std::sync::Arc;
+        let tol = Tolerance::default();
+        let welle = NurbsCurve::new(
+            3,
+            vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            vec![
+                DVec3::new(-10.0, 0.0, 0.0),
+                DVec3::new(-3.0, 6.0, 0.0),
+                DVec3::new(3.0, -6.0, 0.0),
+                DVec3::new(10.0, 0.0, 0.0),
+            ],
+            vec![1.0; 4],
+        )
+        .unwrap();
+        let a = Seg::new(Curve::Nurbs(Arc::new(welle)), 0.0, 1.0);
+        let b = Seg::new(
+            Curve::Circle {
+                frame: Frame::from_origin_normal(DVec3::ZERO, DVec3::Z),
+                radius: 2.0,
+            },
+            0.0,
+            TAU,
+        );
+        let bits = |v: &[(f64, f64)]| -> Vec<(u64, u64)> {
+            v.iter().map(|(x, y)| (x.to_bits(), y.to_bits())).collect()
+        };
+        for (x, y) in [(&a, &b), (&b, &a)] {
+            let n0 = evaluations();
+            let ohne = {
+                let _alt = legacy_paths_for_tests();
+                seg_intersections(x, y, &tol)
+            };
+            let n_ohne = evaluations() - n0;
+            let n0 = evaluations();
+            let mit = seg_intersections(x, y, &tol);
+            let n_mit = evaluations() - n0;
+            assert_eq!(bits(&mit), bits(&ohne));
+            // Voraussetzung: die Welle kreuzt den Kreis zweimal.
+            assert_eq!(mit.len(), 2, "{mit:?}");
+            assert!(n_mit <= n_ohne, "shortcuts {n_mit}, legacy {n_ohne}");
+        }
+    }
 }
