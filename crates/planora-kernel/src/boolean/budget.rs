@@ -340,10 +340,7 @@ mod tests {
             planora_math::nurbs::add_evaluations(2);
             check()
         });
-        assert!(
-            r.iter().all(Result::is_ok),
-            "in den Arbeits-Threads keine Grenze"
-        );
+        assert!(r.iter().all(Result::is_ok), "no limit in worker threads");
         assert!(matches!(check(), Err(BooleanError::TooExpensive)));
     }
 }

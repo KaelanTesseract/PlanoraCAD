@@ -350,7 +350,7 @@ fn classify_side_parallel(
     let classes = {
         let regions_of = |i: usize| match &split[i] {
             Ok((regions, _)) => regions,
-            Err(_) => unreachable!("Aufträge nur vor der ersten Meldung"),
+            Err(_) => unreachable!("jobs only exist before the first error"),
         };
         budget::par_map(handle, &jobs, |&(i, k)| {
             classify::classify_region_in(
@@ -382,8 +382,8 @@ fn classify_side_parallel(
                 class
             } else {
                 // Mitglied einer Gruppe, deren erstes Stück schon eingeordnet ist.
-                let g = c.groups[i].expect("ohne Gruppe wird jedes Stück eingeordnet");
-                shared[g].expect("das erste Stück der Gruppe kam vorher")
+                let g = c.groups[i].expect("without a group every piece is classified");
+                shared[g].expect("the first piece of the group came earlier")
             };
             *interiors_overlap |= class == Class::Inside;
             if let Some(p) = select_piece(c.op, c.side, class, &w.geom, region) {
