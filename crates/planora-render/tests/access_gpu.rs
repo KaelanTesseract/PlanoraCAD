@@ -16,11 +16,12 @@ use glam::{Vec3, Vec4};
 use planora_render::access_map::{
     ACCESS_DEPTH_BIAS_TEXELS, ACCESS_MAP_MARGIN, ACCESS_MAP_SIZE, ACCESS_NORMAL_OFFSET_TEXELS,
     AccessDepthPass, AccessLayerInput, AccessMaps, AccessMapsUniform, MAX_ACCESS_LAYERS,
-    access_frame, access_map_size, access_texture_view, create_access_texture,
+    access_frame, access_map_size, access_texture_view, create_access_texture, mesh_groups,
 };
 use planora_render::analysis::{
     ACCESS_WGSL, ANALYSIS_ACCESS, ANALYSIS_PARAMS_WGSL, AccessLook, AnalysisParams,
 };
+use std::sync::Arc;
 
 const PROBE_ACCESS_WGSL: &str = include_str!("probe_access.wgsl");
 
@@ -167,6 +168,34 @@ fn access_frame_depth_is_zero_at_top() {
     );
 }
 
+// 10h Task 10: „Beide“ lädt ein Netz einmal hoch. Ebenen mit demselben Netz (`Arc`) bilden eine
+// Gruppe; Index ist die erste Ebene mit diesem Netz.
+#[test]
+fn shared_mesh_grouped_once() {
+    let one = layer(UP, &[aabb([0.0; 3], [1.0; 3])]);
+    let shared = AccessLayerInput {
+        direction: DOWN,
+        ..one.clone()
+    };
+    assert_eq!(
+        mesh_groups(&maps(vec![one.clone(), shared.clone()])),
+        [0, 0]
+    );
+    // Gleicher Inhalt, aber eigene Netze: getrennt.
+    let separate = layer(DOWN, &[aabb([0.0; 3], [1.0; 3])]);
+    assert_eq!(separate.positions, one.positions, "same content");
+    assert_eq!(
+        mesh_groups(&maps(vec![one.clone(), separate.clone()])),
+        [0, 1]
+    );
+    // Gemischt: „Beide“ hinter einer Einzelseite.
+    assert_eq!(
+        mesh_groups(&maps(vec![separate.clone(), one.clone(), shared])),
+        [0, 1, 1]
+    );
+    assert_eq!(mesh_groups(&maps(Vec::new())), Vec::<usize>::new());
+}
+
 // ---------------------------------------------------------------- GPU
 
 #[derive(Clone, Copy)]
@@ -198,8 +227,8 @@ fn layer(direction: Vec3, boxes: &[Aabb]) -> AccessLayerInput {
     }
     AccessLayerInput {
         direction,
-        positions,
-        indices,
+        positions: Arc::new(positions),
+        indices: Arc::new(indices),
     }
 }
 
@@ -644,5 +673,121 @@ fn no_acne_small_and_large() {
             ));
         }
         check_single(&maps(vec![input]), &cases);
+    }
+}
+
+/// Rendert `maps` mit dem echten Tiefendurchgang in eine kleine Textur (Kante `size`, zwei
+/// Ebenen) und liest das Uniform und je Ebene die Tiefen; `None` ohne Grafikkarte.
+fn render_depths(maps: &AccessMaps, size: u32) -> Option<(AccessMapsUniform, Vec<Vec<f32>>)> {
+    let (_adapter, device, queue) = gpu()?;
+    let _serial = gpu_lock();
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let layers = maps.layers.len().max(2) as u32;
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("access depth readback"),
+        size: wgpu::Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: layers,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Depth32Float,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let pass = AccessDepthPass::new(&device);
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let uniform = pass.encode(&device, &mut encoder, maps, size, &texture);
+    // Zeilen auf 256 Byte ausgerichtet (Depth32Float: 4 Byte je Texel).
+    let row = (size * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+    let layer_bytes = u64::from(row * size);
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("access depth readback"),
+        size: layer_bytes * u64::from(layers),
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    for k in 0..layers {
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x: 0, y: 0, z: k },
+                aspect: wgpu::TextureAspect::DepthOnly,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: layer_bytes * u64::from(k),
+                    bytes_per_row: Some(row),
+                    rows_per_image: Some(size),
+                },
+            },
+            wgpu::Extent3d {
+                width: size,
+                height: size,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+    queue.submit([encoder.finish()]);
+    let slice = readback.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |r| {
+        tx.send(r).expect("map result channel");
+    });
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("GPU finishes the depth pass");
+    rx.recv()
+        .expect("map callback ran")
+        .expect("depth readback mapped");
+    let mapped = slice.get_mapped_range().expect("mapped depth readback");
+    let all: &[f32] = bytemuck::cast_slice(&mapped);
+    let texels_per_row = (row / 4) as usize;
+    let depths = (0..maps.layers.len())
+        .map(|k| {
+            let base = k * texels_per_row * size as usize;
+            (0..size as usize)
+                .flat_map(|y| {
+                    let start = base + y * texels_per_row;
+                    all[start..start + size as usize].iter().copied()
+                })
+                .collect()
+        })
+        .collect();
+    drop(mapped);
+    readback.unmap();
+    let error = pollster::block_on(scope.pop());
+    assert!(error.is_none(), "validation error: {error:?}");
+    Some((uniform, depths))
+}
+
+// 10h Task 10: „Beide“ mit einem gemeinsamen Netz zeichnet dieselben Karten wie früher mit zwei
+// getrennt hochgeladenen Netzen gleichen Inhalts.
+#[test]
+fn both_renders_like_two_uploads() {
+    let boxes = pocket_box();
+    let up = layer(UP, &boxes);
+    let shared = AccessLayerInput {
+        direction: DOWN,
+        ..up.clone()
+    };
+    let separate = layer(DOWN, &boxes);
+    let one = maps(vec![up.clone(), shared]);
+    let two = maps(vec![up, separate]);
+    assert_eq!(mesh_groups(&one), [0, 0], "one shared mesh");
+    assert_eq!(mesh_groups(&two), [0, 1], "two uploads");
+    let Some((u_one, d_one)) = render_depths(&one, 256) else {
+        return;
+    };
+    let (u_two, d_two) = render_depths(&two, 256).expect("GPU");
+    assert_eq!(u_one, u_two, "uniform");
+    for k in 0..2 {
+        // Die Karte ist nicht leer (sonst bewiese der Vergleich nichts).
+        assert!(d_one[k].iter().any(|&z| z < 1.0), "layer {k} has geometry");
+        assert_eq!(d_one[k], d_two[k], "depth map of layer {k}");
     }
 }

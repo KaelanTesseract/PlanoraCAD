@@ -75,11 +75,6 @@ fn extrusion(v: &serde_json::Value) -> &serde_json::Value {
 }
 
 #[test]
-fn newest_format_is_32() {
-    assert_eq!(FORMAT_VERSION, 33);
-}
-
-#[test]
 fn an_extrusion_without_taper_keeps_the_old_format_and_has_no_field() {
     let (d, _) = document(0.0);
     let snap = d.snapshot();

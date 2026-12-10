@@ -1396,7 +1396,7 @@ pub fn plane_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeVe
 }
 
 /// Ist die Ansicht groß genug zum Zeichnen (wie die 2 Punkte des egui-Overlays)?
-fn view_usable(view: &StrokeView) -> bool {
+pub(crate) fn view_usable(view: &StrokeView) -> bool {
     let min = 2.0 * view.pixels_per_point;
     view.size_px.x >= min && view.size_px.y >= min
 }

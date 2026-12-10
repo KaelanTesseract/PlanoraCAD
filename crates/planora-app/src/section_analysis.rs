@@ -161,7 +161,9 @@ impl AppState {
                 | AnalysisKind::Curvature(_)
                 | AnalysisKind::MinRadius(_)
                 | AnalysisKind::Draft(_)
-                | AnalysisKind::Accessibility(_) => None,
+                | AnalysisKind::Accessibility(_)
+                | AnalysisKind::Isocurve(_)
+                | AnalysisKind::CurvatureComb(_) => None,
             })
     }
 
@@ -350,7 +352,9 @@ impl SectionDialog {
                 | AnalysisKind::Curvature(_)
                 | AnalysisKind::MinRadius(_)
                 | AnalysisKind::Draft(_)
-                | AnalysisKind::Accessibility(_) => None,
+                | AnalysisKind::Accessibility(_)
+                | AnalysisKind::Isocurve(_)
+                | AnalysisKind::CurvatureComb(_) => None,
             })?;
         Some(SectionDialog::from_def(state, &def, Some(id)))
     }

@@ -1142,6 +1142,12 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     } else if !sketching && state.min_radius_pick.is_some() {
         // Befehlsfenster „Minimalradius“ (10f): ebenso.
         crate::min_radius_dialog::pick_input(&response, rect, state);
+    } else if !sketching && state.iso_pick.is_some() {
+        // Befehlsfenster „Isokurvenanalyse“ (10h): Klick wählt eine Fläche, Doppelklick den Körper.
+        crate::iso_dialog::pick_input(&response, rect, state);
+    } else if !sketching && state.comb_pick.is_some() {
+        // Befehlsfenster „Krümmungskammanalyse“ (10h): Klick nimmt eine Kante auf oder heraus.
+        crate::comb_dialog::pick_input(&response, rect, state);
     } else if !sketching && state.draft_pick.is_some() {
         // Befehlsfenster „Entformschräge“ (10g): Feld „Körper“ ebenso, Feld „Richtung“ nimmt
         // Kante, Fläche oder Ebene.
@@ -1291,6 +1297,11 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(30));
     }
+    // Isokurven (10h): Aufträge je Fläche im Hintergrund, bis dahin weiter zeichnen.
+    if crate::isocurve_cache::update(state) {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(30));
+    }
     // Scharfe Kanten der Minimalradius-Analysen (10f): im Hintergrund gesucht, bis dahin weiter
     // zeichnen.
     if crate::sharp_edges::sync(state) {
@@ -1299,6 +1310,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     }
     // Zebra-Analysen: Zuordnung und Puffer nach dem Aussehen der Szene abstimmen (Task 8).
     crate::zebra::sync(state);
+    // Linien und Kämme der Isokurven- und Kamm-Analysen (10h) nach dem Stand des Caches.
+    crate::shape_view::sync(state);
     let cam = state.camera;
     // Fertige Skizzen, Profile eines Dialogs, Konstruktionsebenen und die geöffnete Skizze mit
     // Tiefenprüfung auf der GPU (Skizzen 12): Körper verdecken sie. Ebenen zuerst, darüber die
@@ -1308,6 +1321,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     sketch_view::plane_strokes(state, &view, &mut strokes);
     // Genaue Konturen des Querschnitts liegen in der Schnittfläche (10c).
     sketch_view::section_contour_strokes(state, &view, &mut strokes);
+    // Isokurven und Krümmungskämme (10h).
+    crate::shape_view::strokes(state, &view, &mut strokes);
     sketch_view::finished_sketch_strokes(state, &view, &mut strokes);
     sketch_view::open_sketch_strokes(state, &view, &mut strokes);
     // Messlinien des Fensters „Messen“ (10a), zuletzt, damit sie über den Skizzen liegen.
@@ -1384,6 +1399,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     overlay.extend(crate::zebra_dialog::pick_outlines(state, rect));
     overlay.extend(crate::curvature_map_dialog::pick_outlines(state, rect));
     overlay.extend(crate::min_radius_dialog::pick_outlines(state, rect));
+    overlay.extend(crate::iso_dialog::pick_outlines(state, rect));
+    overlay.extend(crate::comb_dialog::pick_outlines(state, rect));
     overlay.extend(crate::draft_dialog::pick_outlines(state, rect));
     overlay.extend(crate::access_dialog::pick_outlines(state, rect));
     overlay.extend(crate::center_of_mass::glyph_shapes(state, rect));

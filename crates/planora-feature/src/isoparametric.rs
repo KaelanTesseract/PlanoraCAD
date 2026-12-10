@@ -44,7 +44,7 @@ pub struct IsoRange {
 }
 
 /// Eine Ausdehnung ab diesem Bruchteil der Periode gilt als voller Umlauf.
-const FULL_TURN: f64 = 1.0 - 1e-6;
+pub(crate) const FULL_TURN: f64 = 1.0 - 1e-6;
 /// Halbe Breite (Bruchteil des Randstücks) der Suche beim Nachschärfen eines Schnitts.
 const REFINE_REACH: f64 = 0.05;
 /// Abschnitte der Vorzeichensuche beim Nachschärfen.
@@ -158,7 +158,7 @@ fn bounds(pts: &mut dyn Iterator<Item = DVec2>) -> (DVec2, DVec2) {
 /// der Mitte der äußeren Hülle am nächsten liegt. Jede Schleife ist für sich ab `project`
 /// entfaltet (Winkel in (−π, π]); ohne das Verschieben kann ein Loch eine Periode neben der
 /// äußeren Schleife liegen und das Hüllrechteck aufblähen (Korrekturrunde 1, I1).
-fn aligned_polys(face: &FaceGeom, mut polys: Vec<Vec<DVec2>>) -> Vec<Vec<DVec2>> {
+pub(crate) fn aligned_polys(face: &FaceGeom, mut polys: Vec<Vec<DVec2>>) -> Vec<Vec<DVec2>> {
     let Some(outer) = polys.first() else {
         return polys;
     };
@@ -188,7 +188,7 @@ fn aligned_polys(face: &FaceGeom, mut polys: Vec<Vec<DVec2>>) -> Vec<Vec<DVec2>>
 }
 
 /// Bereich aus den (mit [`aligned_polys`] ausgerichteten) Randpolygonen.
-fn range_of(face: &FaceGeom, polys: &[Vec<DVec2>]) -> IsoRange {
+pub(crate) fn range_of(face: &FaceGeom, polys: &[Vec<DVec2>]) -> IsoRange {
     let (mut lo, mut hi) = bounds(&mut polys.iter().flatten().copied());
     if !(lo.is_finite() && hi.is_finite()) {
         let r = face.domain;
@@ -217,7 +217,7 @@ fn range_of(face: &FaceGeom, polys: &[Vec<DVec2>]) -> IsoRange {
 }
 
 /// Die Linie `fixed = c` über den Bereich `(a, b)` der anderen Richtung.
-struct IsoLine<'a> {
+pub(crate) struct IsoLine<'a> {
     geom: &'a FaceGeom,
     dir: IsoDirection,
     c: f64,
@@ -226,11 +226,11 @@ struct IsoLine<'a> {
     /// Periode der festen Richtung.
     fixed_period: Option<f64>,
     /// Periode der Laufrichtung, wenn die Fläche darin den vollen Umlauf deckt.
-    run_period: Option<f64>,
+    pub(crate) run_period: Option<f64>,
 }
 
 impl<'a> IsoLine<'a> {
-    fn new(geom: &'a FaceGeom, dir: IsoDirection, range: IsoRange, value: f64) -> Self {
+    pub(crate) fn new(geom: &'a FaceGeom, dir: IsoDirection, range: IsoRange, value: f64) -> Self {
         let s = &geom.surface;
         let (fixed, run, fixed_period, period) = match dir {
             IsoDirection::U => (range.u, range.v, s.u_period(), s.v_period()),
@@ -249,7 +249,7 @@ impl<'a> IsoLine<'a> {
     }
 
     /// `(u, v)` des Linienpunkts beim Laufparameter `t`.
-    fn uv(&self, t: f64) -> (f64, f64) {
+    pub(crate) fn uv(&self, t: f64) -> (f64, f64) {
         match self.dir {
             IsoDirection::U => (self.c, t),
             IsoDirection::V => (t, self.c),
@@ -265,7 +265,7 @@ impl<'a> IsoLine<'a> {
     }
 
     /// Abschnitte `(t0, t1)` der Linie in der Fläche, in Laufrichtung.
-    fn spans(
+    pub(crate) fn spans(
         &self,
         polys: &[Vec<DVec2>],
         tol: &Tolerance,

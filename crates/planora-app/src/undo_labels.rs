@@ -163,6 +163,8 @@ enum AnalysisArt {
     MinRadius,
     Draft,
     Access,
+    Isocurve,
+    CurvatureComb,
 }
 
 fn art_of(x: &planora_feature::Analysis) -> AnalysisArt {
@@ -175,6 +177,8 @@ fn art_of(x: &planora_feature::Analysis) -> AnalysisArt {
         AnalysisKind::MinRadius(_) => AnalysisArt::MinRadius,
         AnalysisKind::Draft(_) => AnalysisArt::Draft,
         AnalysisKind::Accessibility(_) => AnalysisArt::Access,
+        AnalysisKind::Isocurve(_) => AnalysisArt::Isocurve,
+        AnalysisKind::CurvatureComb(_) => AnalysisArt::CurvatureComb,
     }
 }
 
@@ -192,6 +196,8 @@ fn analyses(b: &[planora_feature::Analysis], a: &[planora_feature::Analysis]) ->
             AnalysisArt::MinRadius => tr!("undo-min-radius-add"),
             AnalysisArt::Draft => tr!("undo-draft-add"),
             AnalysisArt::Access => tr!("undo-access-add"),
+            AnalysisArt::Isocurve => tr!("undo-iso-add"),
+            AnalysisArt::CurvatureComb => tr!("undo-comb-add"),
             AnalysisArt::CenterOfMass => tr!("undo-analysis-add"),
         };
     }
@@ -203,6 +209,8 @@ fn analyses(b: &[planora_feature::Analysis], a: &[planora_feature::Analysis]) ->
             | AnalysisArt::MinRadius
             | AnalysisArt::Draft
             | AnalysisArt::Access
+            | AnalysisArt::Isocurve
+            | AnalysisArt::CurvatureComb
             | AnalysisArt::CenterOfMass => tr!("undo-analysis-delete"),
         };
     }
@@ -226,6 +234,8 @@ fn analyses(b: &[planora_feature::Analysis], a: &[planora_feature::Analysis]) ->
             Some(AnalysisArt::MinRadius) => tr!("undo-min-radius-edit"),
             Some(AnalysisArt::Draft) => tr!("undo-draft-edit"),
             Some(AnalysisArt::Access) => tr!("undo-access-edit"),
+            Some(AnalysisArt::Isocurve) => tr!("undo-iso-edit"),
+            Some(AnalysisArt::CurvatureComb) => tr!("undo-comb-edit"),
             Some(AnalysisArt::CenterOfMass) | None => tr!("undo-analysis-edit"),
         };
     }
@@ -238,6 +248,8 @@ fn analyses(b: &[planora_feature::Analysis], a: &[planora_feature::Analysis]) ->
                 | AnalysisArt::MinRadius
                 | AnalysisArt::Draft
                 | AnalysisArt::Access
+                | AnalysisArt::Isocurve
+                | AnalysisArt::CurvatureComb
                 | AnalysisArt::CenterOfMass,
             )
             | None => {
@@ -254,6 +266,8 @@ fn analyses(b: &[planora_feature::Analysis], a: &[planora_feature::Analysis]) ->
                 | AnalysisArt::MinRadius
                 | AnalysisArt::Draft
                 | AnalysisArt::Access
+                | AnalysisArt::Isocurve
+                | AnalysisArt::CurvatureComb
                 | AnalysisArt::CenterOfMass,
             )
             | None => {

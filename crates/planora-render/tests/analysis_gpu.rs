@@ -1412,3 +1412,79 @@ fn uploaded_analysis_survives_later_frames() {
         assert!(scene.has_analysis(), "analysis lost after frame {n}");
     }
 }
+
+// 10h Task 10: Die Kartentextur der Zugänglichkeit wird freigegeben, sobald keine Karten mehr
+// gezeichnet werden, und auch ohne Bild der Modellansicht (Tabwechsel, Zeichnung), wenn die App
+// `release_access` ruft. Die Analyse selbst bleibt hochgeladen; mit denselben Karten entsteht die
+// Textur danach neu.
+#[test]
+fn texture_released_without_maps() {
+    use egui_wgpu::CallbackTrait;
+    use planora_render::access_map::{AccessLayerInput, AccessMaps};
+    use std::sync::Arc;
+    let Some((adapter, device, queue)) = gpu() else {
+        return;
+    };
+    let _serial = gpu_lock();
+    let exact = exact_from(&adapter, &device);
+    let mut resources = egui_wgpu::CallbackResources::default();
+    resources.insert(GpuScene::new(
+        &device,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        exact,
+    ));
+    let data = Arc::new(AnalysisData {
+        vertices: vec![bytemuck::Zeroable::zeroed(); 3],
+        indices: vec![0, 1, 2],
+        bodies: vec![0],
+        body_fallbacks: vec![(0, 0)],
+        ..AnalysisData::default()
+    });
+    let maps = Arc::new(AccessMaps {
+        key: 1,
+        layers: vec![AccessLayerInput {
+            direction: glam::Vec3::Z,
+            positions: Arc::new(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),
+            indices: Arc::new(vec![0, 1, 2]),
+        }],
+    });
+    let draw = |access: Option<Arc<AccessMaps>>| planora_render::gpu::AnalysisDraw {
+        data: data.clone(),
+        geometry_version: 1,
+        look_version: 1,
+        params: vec![bytemuck::Zeroable::zeroed()],
+        access,
+    };
+    let screen = egui_wgpu::ScreenDescriptor {
+        size_in_pixels: [64, 64],
+        pixels_per_point: 1.0,
+    };
+    let paint = |resources: &mut egui_wgpu::CallbackResources, draw| {
+        let mut encoder =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        let extra = frame_with(draw).prepare(&device, &queue, &screen, &mut encoder, resources);
+        queue.submit(extra.into_iter().chain([encoder.finish()]));
+    };
+    let scene = |resources: &egui_wgpu::CallbackResources| {
+        let s = resources.get::<GpuScene>().expect("scene resource");
+        (s.has_access_texture(), s.has_analysis())
+    };
+
+    paint(&mut resources, draw(Some(maps.clone())));
+    assert_eq!(scene(&resources), (true, true), "maps rendered");
+    // Bild ohne Karten: freigeben (wie bisher).
+    paint(&mut resources, draw(None));
+    assert_eq!(scene(&resources), (false, true), "released without maps");
+    paint(&mut resources, draw(Some(maps.clone())));
+    assert_eq!(scene(&resources), (true, true), "maps rendered again");
+
+    // Ohne Bild der Modellansicht: die App gibt frei; die Analyse bleibt.
+    resources
+        .get_mut::<GpuScene>()
+        .expect("scene resource")
+        .release_access_maps(&device, &queue);
+    assert_eq!(scene(&resources), (false, true), "released on request");
+    // Dieselben Karten (gleicher Schlüssel) entstehen im nächsten Bild neu.
+    paint(&mut resources, draw(Some(maps)));
+    assert_eq!(scene(&resources), (true, true), "same maps rendered again");
+}

@@ -9,11 +9,13 @@ pub mod clipboard;
 mod compute;
 mod dimensions;
 mod drawings;
+mod edge_comb;
 pub mod error;
 pub mod expr;
 pub mod formulas;
 pub mod georef;
 mod include;
+pub mod isocurves;
 pub mod isoparametric;
 mod materials;
 mod meshes;
@@ -44,13 +46,15 @@ mod visibility;
 
 pub use analyses::{
     ANALYSIS_VALUE_MAX, ANALYSIS_VALUE_MIN, AccessSides, AccessibilityDef, Analysis, AnalysisKind,
-    CURVATURE_LIMIT_DEFAULT, CURVATURE_SCALE_DEFAULT, CURVATURE_SCALE_MAX, CurvatureDef,
-    CurvatureKind, CurvatureStyle, DRAFT_ANGLE_DEFAULT, DRAFT_ANGLE_MAX, DRAFT_TOLERANCE_DEFAULT,
-    DraftDef, MAX_ANALYSES, MAX_ANALYSIS_BODIES, MIN_RADIUS_DEFAULT_MM, MinRadiusDef,
-    SECTION_DEFAULT_GRAY, SectionColor, SectionDef, SurfaceRef, TOOL_RADIUS_DEFAULT_MM,
-    ZEBRA_OPACITY_DEFAULT, ZEBRA_OPACITY_MAX, ZEBRA_REPETITIONS_DEFAULT, ZEBRA_REPETITIONS_MAX,
-    ZEBRA_REPETITIONS_MIN, ZebraDef, ZebraDirection, ZebraView, section_axis, section_base_frame,
-    section_face_anchor, section_pivot, section_plane,
+    CURVATURE_LIMIT_DEFAULT, CURVATURE_SCALE_DEFAULT, CURVATURE_SCALE_MAX, CombAnalysisDef,
+    CombDef, CurvatureDef, CurvatureKind, CurvatureStyle, DRAFT_ANGLE_DEFAULT, DRAFT_ANGLE_MAX,
+    DRAFT_TOLERANCE_DEFAULT, DraftDef, ISO_COUNT_DEFAULT, ISO_COUNT_MAX, ISO_COUNT_MIN,
+    IsocurveDef, MAX_ANALYSES, MAX_ANALYSIS_BODIES, MAX_ANALYSIS_EDGES, MAX_ANALYSIS_FACES,
+    MIN_RADIUS_DEFAULT_MM, MinRadiusDef, SECTION_DEFAULT_GRAY, SectionColor, SectionDef,
+    SurfaceRef, SurfaceTarget, TOOL_RADIUS_DEFAULT_MM, ZEBRA_OPACITY_DEFAULT, ZEBRA_OPACITY_MAX,
+    ZEBRA_REPETITIONS_DEFAULT, ZEBRA_REPETITIONS_MAX, ZEBRA_REPETITIONS_MIN, ZebraDef,
+    ZebraDirection, ZebraView, section_axis, section_base_frame, section_face_anchor,
+    section_pivot, section_plane,
 };
 pub use appearances::{
     DocAppearances, FaceAppearance, MAX_DESIGN_APPEARANCES, MAX_FACE_APPEARANCES,
@@ -71,6 +75,7 @@ pub use dimensions::{
 pub use drawings::{
     MAX_DRAWINGS, MAX_NAME_CHARS, MAX_POS_MM, MAX_VIEWS, too_many_balloons, validate_drawing,
 };
+pub use edge_comb::{curve_comb_piece, edge_comb_piece};
 pub use error::FeatureError;
 pub use expr::{
     MAX_COMMENT_CHARS, MAX_FORMULA_CHARS, MAX_FORMULA_DEPTH, MAX_PARAM_NAME_CHARS, MAX_PARAMETERS,
@@ -85,6 +90,7 @@ pub use georef::{
     geo_ref_for_face_cached, resolve_geo, resolve_geo_cached, to_edge_ref, to_face_ref,
 };
 pub use include::{included_pieces, sketch_curve_points};
+pub use isocurves::{FaceIso, IsoError, IsoParams, IsoPiece, IsoUv, face_isocurves, iso_fractions};
 pub use isoparametric::IsoDirection;
 pub use materials::{
     DocMaterials, MAX_ASSIGNED, MAX_DENSITY, MAX_DESIGN_MATERIALS, MAX_MATERIAL_TEXT_CHARS,

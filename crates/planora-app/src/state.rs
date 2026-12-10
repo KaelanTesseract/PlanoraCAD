@@ -500,6 +500,13 @@ pub struct AppState {
     /// Kleinster Radius der Minimalradius-Analysen je Körper, im Hintergrund gerechnet (10f);
     /// je Bild von der Ansicht nachgeführt, nie im Dokument.
     pub min_radius_cache: crate::min_radius_cache::MinRadiusCache,
+    /// Vorschau des offenen Fensters „Isokurven“ (wie `min_radius_preview`, 10h).
+    pub iso_preview: Option<crate::shape_targets::IsoPreview>,
+    /// Vorschau des offenen Fensters „Krümmungskamm“ (10h).
+    pub comb_preview: Option<crate::shape_targets::CombPreview>,
+    /// Isokurven je Fläche der Isokurven-Analysen, im Hintergrund gerechnet (10h); je Bild von
+    /// der Ansicht nachgeführt, nie im Dokument.
+    pub iso_cache: crate::isocurve_cache::IsoCache,
     /// Rot gezeichnete scharfe Kanten der Minimalradius-Analysen (10f) am Stand
     /// `bodies_revision`; von [`crate::sharp_edges::sync`] nachgeführt, nie im Dokument.
     pub sharp_edges: crate::sharp_edges::SharpEdges,
@@ -514,6 +521,10 @@ pub struct AppState {
     pub analysis_look_version: u64,
     /// Schlüssel, Plätze und Protokoll der letzten Zebra-Abstimmung ([`crate::zebra::sync`]).
     pub(crate) zebra_memo: crate::zebra::ZebraMemo,
+    /// Gezeichnete Linien und Kämme je sichtbarer Isokurven- und Kamm-Analyse
+    /// ([`crate::shape_view::sync`]); nie im Dokument.
+    pub(crate) shape_memo:
+        std::collections::HashMap<crate::zebra::Owner, crate::shape_view::ShapeMemoEntry>,
     /// Gewählte Schwerpunkt-Analyse (Klick auf das Symbol oder die Zeile im Ordner „Analyse“);
     /// gelesen über [`AppState::selected_analysis_id`].
     selected_analysis: Option<u32>,
@@ -564,6 +575,18 @@ pub struct AppState {
     /// Wunsch aus dem Browser, das Fenster „Minimalradius“ für diese Analyse zu öffnen
     /// (Bearbeiten); der Arbeitsbereich setzt ihn um.
     pub min_radius_edit_request: Option<u32>,
+    /// Offenes Befehlsfenster „Isokurvenanalyse“: Klicks auf Flächen und Körper in Ansicht und
+    /// Browser füllen dessen Feld „Körper/Flächen“ (10h).
+    pub iso_pick: Option<crate::iso_dialog::IsoPick>,
+    /// Wunsch aus dem Browser, das Fenster „Isokurvenanalyse“ für diese Analyse zu öffnen
+    /// (Bearbeiten); der Arbeitsbereich setzt ihn um.
+    pub iso_edit_request: Option<u32>,
+    /// Offenes Befehlsfenster „Krümmungskammanalyse“: Klicks auf Kanten in der Ansicht füllen
+    /// dessen Feld „Kanten“ (10h).
+    pub comb_pick: Option<crate::comb_dialog::CombPick>,
+    /// Wunsch aus dem Browser, das Fenster „Krümmungskammanalyse“ für diese Analyse zu öffnen
+    /// (Bearbeiten); der Arbeitsbereich setzt ihn um.
+    pub comb_edit_request: Option<u32>,
     /// Fenster „Umbenennen“ einer Analyse: Kennung und Entwurf des Namens.
     pub analysis_rename_draft: Option<(u32, String)>,
     /// Laufender Wahlmodus ohne Fenster ([`PendingPick`]); schließt sich mit `plane_pick` und
@@ -1264,12 +1287,16 @@ impl AppState {
             access_preview: None,
             direction_cache: Default::default(),
             min_radius_cache: Default::default(),
+            iso_preview: None,
+            comb_preview: None,
+            iso_cache: Default::default(),
             sharp_edges: Default::default(),
             sharp_edge_cache: Default::default(),
             analysis: None,
             analysis_geometry_version: 0,
             analysis_look_version: 0,
             zebra_memo: Default::default(),
+            shape_memo: Default::default(),
             selected_analysis: None,
             com_pick: None,
             interference_pick: None,
@@ -1287,6 +1314,10 @@ impl AppState {
             access_edit_request: None,
             min_radius_pick: None,
             min_radius_edit_request: None,
+            iso_pick: None,
+            iso_edit_request: None,
+            comb_pick: None,
+            comb_edit_request: None,
             analysis_rename_draft: None,
             pending_pick: None,
             calibrate: None,

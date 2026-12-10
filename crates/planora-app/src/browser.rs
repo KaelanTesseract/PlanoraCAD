@@ -2700,6 +2700,8 @@ pub enum AnalysisRow {
     MinRadius,
     Draft,
     Accessibility,
+    Isocurve,
+    CurvatureComb,
 }
 
 impl AnalysisRow {
@@ -2713,6 +2715,8 @@ impl AnalysisRow {
             planora_feature::AnalysisKind::MinRadius(_) => AnalysisRow::MinRadius,
             planora_feature::AnalysisKind::Draft(_) => AnalysisRow::Draft,
             planora_feature::AnalysisKind::Accessibility(_) => AnalysisRow::Accessibility,
+            planora_feature::AnalysisKind::Isocurve(_) => AnalysisRow::Isocurve,
+            planora_feature::AnalysisKind::CurvatureComb(_) => AnalysisRow::CurvatureComb,
         }
     }
 }
@@ -2795,6 +2799,17 @@ pub fn analysis_row_hint(state: &AppState, id: u32, kind: AnalysisRow) -> (bool,
             };
             (warn, hint)
         }
+        AnalysisRow::Isocurve | AnalysisRow::CurvatureComb => {
+            let warn = crate::shape_view::has_warning(state, id);
+            let hint = if warn {
+                crate::shape_view::row_hint(state, id)
+            } else if kind == AnalysisRow::Isocurve {
+                tr!("tree-iso-hint")
+            } else {
+                tr!("tree-comb-hint")
+            };
+            (warn, hint)
+        }
     }
 }
 
@@ -2841,6 +2856,12 @@ fn analyses(ui: &mut egui::Ui, state: &AppState, read_only: bool, action: &mut O
                 }
                 AnalysisRow::Curvature => {
                     crate::curvature_map_dialog::paint_row_glyph(p, rect, dark);
+                }
+                AnalysisRow::CurvatureComb => {
+                    crate::comb_dialog::paint_row_glyph(p, rect, dark);
+                }
+                AnalysisRow::Isocurve => {
+                    crate::iso_dialog::paint_row_glyph(p, rect, dark);
                 }
                 AnalysisRow::MinRadius => {
                     crate::min_radius_dialog::paint_row_glyph(p, rect, dark);
@@ -3128,6 +3149,13 @@ fn run(state: &mut AppState, action: Action) {
                 p.clicked.push(j);
             }
         }
+        // Offenes Befehlsfenster „Isokurvenanalyse“: ein Klick auf einen Körper wählt den
+        // ganzen Körper.
+        Action::SelectBody(_, Some(j)) | Action::ToggleBody(j) if state.iso_pick.is_some() => {
+            if let Some(p) = state.iso_pick.as_mut() {
+                p.clicked.push(crate::iso_dialog::IsoClick::Body(j));
+            }
+        }
         // Offenes Befehlsfenster „Interferenz“: ebenso.
         Action::SelectBody(_, Some(j)) | Action::ToggleBody(j)
             if state.interference_pick.is_some() =>
@@ -3157,6 +3185,8 @@ fn run(state: &mut AppState, action: Action) {
             Some(AnalysisRow::MinRadius) => state.min_radius_edit_request = Some(id),
             Some(AnalysisRow::Draft) => state.draft_edit_request = Some(id),
             Some(AnalysisRow::Accessibility) => state.access_edit_request = Some(id),
+            Some(AnalysisRow::Isocurve) => state.iso_edit_request = Some(id),
+            Some(AnalysisRow::CurvatureComb) => state.comb_edit_request = Some(id),
             None => {}
         },
         Action::RenameAnalysis(id) => {

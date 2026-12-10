@@ -350,7 +350,8 @@ fn materials_bytes(m: &planora_feature::DocMaterials) -> usize {
 /// feste Größe der Eingaben (bei Zebra samt fixierter Kamera).
 fn analysis_kind_bytes(kind: &planora_feature::AnalysisKind) -> usize {
     use planora_feature::{
-        AccessibilityDef, AnalysisKind, CurvatureDef, DraftDef, MinRadiusDef, SectionDef, ZebraDef,
+        AccessibilityDef, AnalysisKind, CombAnalysisDef, CurvatureDef, DraftDef, IsocurveDef,
+        MinRadiusDef, SectionDef, SurfaceTarget, ZebraDef,
     };
     match kind {
         AnalysisKind::CenterOfMass { bodies } => bodies.len() * 16,
@@ -360,6 +361,28 @@ fn analysis_kind_bytes(kind: &planora_feature::AnalysisKind) -> usize {
         AnalysisKind::MinRadius(d) => size_of::<MinRadiusDef>() + d.bodies.len() * 16,
         AnalysisKind::Draft(d) => size_of::<DraftDef>() + d.bodies.len() * 16,
         AnalysisKind::Accessibility(d) => size_of::<AccessibilityDef>() + d.bodies.len() * 16,
+        AnalysisKind::Isocurve(d) => {
+            size_of::<IsocurveDef>()
+                + d.targets
+                    .iter()
+                    .map(|t| {
+                        size_of::<SurfaceTarget>()
+                            + match t {
+                                SurfaceTarget::Face(r) => r.role.len(),
+                                SurfaceTarget::Body(_) => 0,
+                            }
+                    })
+                    .sum::<usize>()
+        }
+        AnalysisKind::CurvatureComb(d) => {
+            size_of::<CombAnalysisDef>()
+                + d.edges
+                    .iter()
+                    .map(|e| {
+                        size_of::<planora_feature::EdgeRef>() + e.a.role.len() + e.b.role.len()
+                    })
+                    .sum::<usize>()
+        }
     }
 }
 

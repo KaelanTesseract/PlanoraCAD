@@ -3592,6 +3592,12 @@ proj-l-plugin-compound = compound bodies
 proj-l-material-drafts = draft analyses
 proj-l-material-accesses = accessibility analyses
 proj-l-material-analysis-bodies = Bodies of a center of mass analysis
+proj-l-material-isocurves = isocurve analyses
+proj-l-material-combs = curvature comb analyses
+proj-l-material-iso-targets = Targets of an isocurve analysis
+proj-l-material-comb-edges = Edges of a curvature comb analysis
+proj-isocurve-dropped = Dropped invalid isocurve analysis (ID { $id }): its values are out of range.
+proj-comb-dropped = Dropped invalid curvature comb analysis (ID { $id }): its values are out of range.
 proj-l-appearances = Appearances
 proj-l-appearance-bodies = Body appearances
 proj-l-appearance-faces = Face appearances
@@ -4703,6 +4709,15 @@ analysis-curvature-name = Curvature{ $n }
 analysis-min-radius-name = MinimumRadius{ $n }
 analysis-draft-name = DraftAnalysis{ $n }
 analysis-access-name = Accessibility{ $n }
+analysis-isocurve-name = Isocurves{ $n }
+analysis-comb-name = CurvatureComb{ $n }
+undo-iso-add = Create isocurve analysis
+undo-iso-edit = Edit isocurve analysis
+undo-comb-add = Create curvature comb analysis
+undo-comb-edit = Edit curvature comb analysis
+tree-iso-hint = Isocurves: click selects them; double-click opens "Edit"; right-click shows more commands.
+analysis-target-missing = Target not found
+tree-comb-hint = Curvature comb: click selects it; double-click opens "Edit"; right-click shows more commands.
 section-contour-unavailable = { $n ->
     [one] Exact contour not available for 1 body
    *[other] Exact contour not available for { $n } bodies
@@ -4966,3 +4981,33 @@ access-flipped = Direction 2 (Flipped)
 access-both = Both
 access-gone = The accessibility analysis no longer exists; the changes were discarded.
 tree-access-hint = Accessibility analysis: click selects it; double-click opens "Edit"; right-click shows more commands.
+
+## Isocurve Analysis command (Inspect, 10h)
+menu-inspect-isocurves = Isocurve Analysis…
+action-isocurve-analysis = Isocurve Analysis
+iso-title = Isocurve Analysis
+iso-targets = Bodies/Faces
+iso-pick-targets = Click a face; double-click or click in the browser selects the whole body.
+iso-face-of = Face of { $body }
+iso-type = Type
+iso-uv = U and V
+iso-u = U
+iso-v = V
+iso-curves = Isocurves
+iso-combs = Curvature Combs
+iso-mesh-only = Only for bodies with faces
+iso-too-many-faces = At most 1000 faces
+iso-gone = The isocurve analysis no longer exists; the changes were discarded.
+
+## Curvature Comb Analysis command (Inspect, 10h)
+menu-inspect-comb = Curvature Comb Analysis…
+action-comb-analysis = Curvature Comb Analysis
+comb-title = Curvature Comb Analysis
+comb-edges = Edges
+comb-pick-edges = Click body edges.
+comb-edges-count = { $count ->
+    [one] 1 edge selected
+   *[other] { $count } edges selected
+}
+comb-too-many-edges = At most 1000 edges
+comb-gone = The curvature comb analysis no longer exists; the changes were discarded.

@@ -4275,7 +4275,6 @@ Grenzen der ersten Fassung und eigene Festlegungen (zum Gegenlesen):
 - **Dateiformat 32:** Entformschräge- und Zugänglichkeitsanalysen machen das Dokument zum Format 32; ältere Dateien (bis 31) laden unverändert, Dateien ohne diese Analysen werden unverändert gespeichert.
 - **Höchstens 4 Tiefenkarten zugleich:** Jede sichtbare Zugänglichkeitsanalyse braucht je Richtung eine Karte von 4096 × 4096 Punkten (32 Bit). Mehr als 4 Karten gibt es nicht; „Beide“ braucht zwei. Überzählige Analysen bleiben grau, die zuletzt angelegten werden bevorzugt, die Plätze werden in jedem Bild neu vergeben. Die Zeile im Browser nennt den Grund.
 - **Grafikspeicher der Tiefenkarten:** Speicher = Ebenen × (Kantenlänge² × 4 Byte), also 64 MiB je Ebene bei 4096². Die Textur hat so viele Ebenen wie gebraucht, mindestens 2 (GL-Minimum), und wächst bei Bedarf (neu angelegt, nie kleiner). Schlägt das Anlegen wegen Speichermangels fehl, wird es mit 2048 und 1024 wiederholt (32 bzw. 8 MiB je Ebene); passt auch das nicht, bleibt die Analyse grau und das Protokoll bekommt eine Warnung.
-- **Textur bleibt bei nicht gezeichneter 3D-Ansicht:** Freigegeben wird sie nur in `prepare`; solange die 3D-Ansicht nicht gezeichnet wird (Zeichnungsansicht, minimiertes Fenster), bleibt der Speicher der Karten belegt.
 - **Kein Werkzeugdurchmesser:** Die Zugänglichkeit prüft nur die Sichtlinie, wie Fusion. Ein Fräser mit Durchmesser, der nicht in enge Taschen passt, wird nicht berücksichtigt.
 - **Keine Skizzenlinien als Richtung:** Erlaubt sind gerade Kanten, ebene, zylindrische und kegelige Flächen, Konstruktions- und Ursprungsebenen und Ursprungsachsen. Fusion nennt Skizzenlinien nicht.
 - **Keine Plugin-Schnittstelle:** Die neuen Analysen gehören nicht zur Plugin-Schnittstelle 1.0. Sie bleibt unverändert; ein Zugriff für Module kann in einer 1.x-Version dazukommen.
@@ -4289,3 +4288,41 @@ Grenzen der ersten Fassung und eigene Festlegungen (zum Gegenlesen):
 - **Höchstens 32 Flächenanalysen zugleich:** `MAX_ANALYSIS_SLOTS = 32` gilt gemeinsam für Zebra, Krümmungskarte, Minimalradius, Entformschräge und Zugänglichkeit; je Körper gewinnt die zuletzt angelegte sichtbare Analyse.
 - **Keine Färbung in Zeichnung, Export und Vorschaubild.**
 - **Menüeinträge:** Beide Befehle liegen unter „Prüfen“, haben keine Standardtaste und sind in den Einstellungen belegbar.
+
+## Isokurven (10h) (2026-12-09, Zweig feature/isokurven)
+
+- **Dateiformat 34:** Isokurven- und Krümmungskammanalysen machen das Dokument zum Format 34. Ältere Dateien (bis 33) laden unverändert, Dateien ohne diese Analysen bleiben byte-gleich. Ungültige Einträge der beiden neuen Listen werden beim Laden mit einer Warnung im Protokoll verworfen; die älteren Listen lassen das Laden weiter scheitern.
+- **Vorgaben, Farben und Zahnrichtung sind eigene Festlegungen, von Fusion nicht bestätigt:** Anzahl 5, Dichte 20, Maßstab 1, U-Linien grün, V-Linien gelb-orange, Zähne von der Krümmungsmitte weg.
+- **Beschneiden nach dem Skizzen-Code:** Das Beschneiden der Isokurven an den Flächengrenzen nutzt den isoparametrischen Code aus den Skizzen statt des Abtastrezepts aus der Spezifikation.
+- **Keine Mindestlänge der Zähne in Pixeln (anders als beim Skizzenkamm):** Bei starkem Herauszoomen werden die Zähne sehr klein.
+- **Keine Plug-in-Schnittstelle:** Die beiden Analysen gehören nicht zur Schnittstelle 1.0.
+
+### Erledigt
+
+- ~~10g-Rest 1: „Beide“ lädt das Netz zweimal hoch.~~ erledigt: Beide Richtungen teilen sich einen Puffer.
+- ~~10g-Rest 2: Dialogcode für Entformschräge und Zugänglichkeit doppelt.~~ erledigt: gemeinsamer Dialogteil.
+- ~~10g-Rest 3: Neuversuch nach zu wenig Grafikspeicher bei jedem Bild.~~ erledigt: ein automatischer Neuversuch nach 5 Sekunden, danach erst nach einer Änderung am Modell.
+- ~~10g-Rest 4: Textur bleibt bei nicht gezeichneter 3D-Ansicht.~~ erledigt: Sie wird beim nächsten Vorbereiten freigegeben, sobald keine Zugänglichkeitsanalyse mehr sichtbar ist, und beim Tabwechsel.
+- ~~Doppelklick auf eine Fläche~~ erledigt: Er nimmt nur den Körper der Fläche auf.
+- ~~Maßstabänderung am Kamm an Kanten rechnet die Kantentabellen im Hauptthread neu.~~ erledigt: Die Ansicht merkt die Kammstücke je (Stand, Kante, Dichte); Maßstab oder eine weitere Kante rechnen nur Fehlendes.
+- ~~Ziele werden auf dem UI-Faden mehrfach aufgelöst.~~ erledigt: Ansicht, Klick und Liste nutzen die gemerkten Ziele des Caches bzw. des Fensters.
+- ~~Doppelte beim Laden quadratisch entfernt.~~ erledigt: Zählen vor dem Entfernen, Hash für Körper, eigene Grenze für Kanten.
+
+### Offen
+
+- **Fensterumrisse bei bis zu 1000 Flächen oder Kanten:** Die Umrisse werden in jedem Bild neu gebaut, ohne Zwischenspeicher. Das ist nicht gemessen; ob es ruckelt, ist offen.
+- **Jeder fertige Isokurven-Job baut alle Isokurvendarstellungen neu,** nicht nur die betroffene.
+- **Kosten der Striche bei sehr großen Zielen im Handtest messen:** Je Bild gehen alle Linien eines Ziels durch den Strichaufbau (geschlossene Linien tragen ihren ersten Punkt schon, die Pfeilhöhe wächst mit der Flächengröße). Ob 1000 große Flächen flüssig laufen, ist nicht gemessen.
+- **`IsoCache::start` kopiert je Auftrag den ganzen `Solid`.** Ein `Arc<Solid>` im App-Zustand würde das sparen, ändert aber die Körperliste; vorerst nicht umgesetzt.
+- **`clip` fällt bei leerem Schnitt auf die Hülle zurück** (ganze Spanne statt keine Linie).
+- **`sample_span` fragt `cancel` nicht ab;** die Rechnung ist durch `ISO_MAX_POINTS` je Stück begrenzt.
+- **Der Pfeilhöhen-Test prüft nur den Mittelpunkt der Sehne,** nicht weitere Punkte.
+- **Gerade NURBS-Kante:** Der Kamm kann Rauschzähne tragen (Krümmung nahe null, aber nicht genau null).
+- **Die Bogenlänge der Isokurve ist eine Sehnensumme** der Polylinie, nicht das exakte Integral.
+- **Verworfene Kennungen zählen nicht in der Doppelprüfung** der Kennungen beim Laden.
+- **Der Abbruch eines Jobs gilt je Auftrag,** nicht je Fläche: Ein laufender Auftrag rechnet seine aktuelle Fläche zu Ende.
+- **Zugänglichkeit (10g), Folgen für das Zeichnen:** Der Neuversuch nach zu wenig Grafikspeicher dauert bis etwa 10 s, das Neuzeichnen kommt alle 5 s, und die Freigabe der Textur geschieht ein Bild später.
+- **Isokurven und Kämme ignorieren die Schnittebene der Querschnittanalyse,** wie die Skizzen.
+- **Alte Parameterergebnisse bleiben im Zwischenspeicher,** bis sich das Modell ändert.
+- **Ausgeblendete Analyse mit verlorenem Ziel:** Sie zeigt kein Warnzeichen.
+- **Grau nach fehlgeschlagenem Neuversuch der Textur:** Ausblenden und Einblenden bleibt grau, bis sich das Modell ändert (siehe 10g, Neuversuch).

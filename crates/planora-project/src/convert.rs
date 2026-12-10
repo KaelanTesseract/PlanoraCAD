@@ -5,6 +5,7 @@ use crate::base64;
 use crate::error::{ProjectError, Result};
 use crate::format::*;
 use crate::plugin_blobs;
+use crate::protokoll;
 use planora_compound as pc;
 use planora_drawing::dimension::{
     ChainMode, ChainSpec, DimId, DimKind, DimSpec, EndSel, GeoRef, GeoRefData, TagData,
@@ -26,8 +27,9 @@ use planora_exchange::{
 };
 use planora_feature::planes::{AxisRef, PlaneBase, PlaneDef, PlaneFeature, PointRef, StdAxis};
 use planora_feature::{
-    AccessSides, AccessibilityDef, CurvatureDef, CurvatureKind, CurvatureStyle, DirectionRef,
-    DraftDef, MinRadiusDef, PullDirection,
+    AccessSides, AccessibilityDef, CombAnalysisDef, CombDef, CurvatureDef, CurvatureKind,
+    CurvatureStyle, DirectionRef, DraftDef, IsoUv, IsocurveDef, MinRadiusDef, PullDirection,
+    SurfaceTarget,
 };
 use planora_feature::{
     Analysis, AnalysisKind, BlendArt, BodyRef, CanvasBase, CanvasFeature, CanvasImage, CopySource,
@@ -42,11 +44,12 @@ use planora_feature::{
     step_text_megabytes, step_text_sum_limit, validate_drawing,
 };
 use planora_feature::{
-    ExtrudeDirection, IsoDirection, MAX_MATERIAL_TEXT_CHARS, MAX_PROFILE_POINTS, PluginBody,
-    PluginRecipe, PluginSection, SectionColor, SectionData, SectionDef, SketchDisplay, SketchGroup,
-    SketchGroupId, SketchGroups, SpunAxis, SpunSelection, SpunSpec, TextFormulas, TimelineGroup,
-    TimelineGroupId, TimelineGroups, UserPose, UserSet, ZebraDef, ZebraDirection, ZebraView,
-    check_compound_recipe, check_props,
+    ExtrudeDirection, IsoDirection, MAX_ANALYSIS_BODIES, MAX_ANALYSIS_EDGES, MAX_ANALYSIS_FACES,
+    MAX_MATERIAL_TEXT_CHARS, MAX_PROFILE_POINTS, PluginBody, PluginRecipe, PluginSection,
+    SectionColor, SectionData, SectionDef, SketchDisplay, SketchGroup, SketchGroupId, SketchGroups,
+    SpunAxis, SpunSelection, SpunSpec, TextFormulas, TimelineGroup, TimelineGroupId,
+    TimelineGroups, UserPose, UserSet, ZebraDef, ZebraDirection, ZebraView, check_compound_recipe,
+    check_props,
 };
 use planora_i18n::{DisplayUnit, tr};
 use planora_kernel::{BoolOp, Id, Profile, ProfileLoop, Segment};
@@ -69,7 +72,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 33;
+pub const FORMAT_VERSION: u32 = 34;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -80,7 +83,9 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 33
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 34
+/// mit mindestens einer Isokurven- oder Krümmungskamm-Analyse (Isokurven 10h;
+/// [`needs_format_34`]), 33
 /// mit einer Extrusion mit Verjüngungswinkel ≠ 0 oder einer Formel dafür oder mit einem
 /// Verbund-Körper ([`needs_format_33`], Plug-in-Schnittstelle 1.1), 32
 /// mit mindestens einer Entformschrägen- oder Zugänglichkeitsanalyse (Entformung 10g), 31
@@ -132,10 +137,12 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     let has = |f: fn(&FeatureKind) -> bool| s.features.iter().any(|x| f(&x.kind));
     // Der Ordner „Leinwände“ kann nur mit einer Leinwand ausgeblendet sein (das Dokument räumt
     // ihn mit der letzten Leinwand weg); er braucht darum keine eigene Regel.
-    // Verbund-Körper und Verjüngung (33) stehen vor den Entformschrägen- und
-    // Zugänglichkeitsanalysen (32), diese vor den Krümmungskarten und Minimalradius-Analysen (31),
-    // diese vor den Zebras (30).
-    if s.features.iter().any(needs_format_33) {
+    // Isokurven- und Krümmungskamm-Analysen (34) stehen vor Verbund-Körpern und Verjüngung (33),
+    // diese vor den Entformschrägen- und Zugänglichkeitsanalysen (32), diese vor den
+    // Krümmungskarten und Minimalradius-Analysen (31), diese vor den Zebras (30).
+    if needs_format_34(s) {
+        34
+    } else if s.features.iter().any(needs_format_33) {
         33
     } else if s
         .materials
@@ -220,6 +227,16 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
         1
     }
 }
+/// Braucht der Stand Format 34? Mindestens eine Isokurven- oder Krümmungskamm-Analyse (Isokurven
+/// 10h); die Listen `isokurven` und `kruemmungskaemme` im Material-/Analyse-Teil kennen ältere
+/// Programme nicht.
+fn needs_format_34(s: &Snapshot) -> bool {
+    s.materials
+        .analyses
+        .iter()
+        .any(|a| a.isocurve().is_some() || a.curvature_comb().is_some())
+}
+
 /// Braucht das Feature Format 33? Eine Extrusion mit Verjüngungswinkel ≠ 0 oder mit einer Formel
 /// für den Winkel (auch eine, die 0 ergibt: der Schlüssel `verjuengung` muss gelesen werden
 /// können), oder ein Verbund-Körper (auch unterdrückt: seine Anleitung muss in der Datei stehen).
@@ -3611,6 +3628,16 @@ fn materials_to(m: &DocMaterials) -> Option<MaterialienDto> {
             .iter()
             .filter_map(|a| a.accessibility().map(|def| access_to(a, def)))
             .collect(),
+        isokurven: m
+            .analyses
+            .iter()
+            .filter_map(|a| a.isocurve().map(|def| isocurve_to(a, def)))
+            .collect(),
+        kruemmungskaemme: m
+            .analyses
+            .iter()
+            .filter_map(|a| a.curvature_comb().map(|def| comb_to(a, def)))
+            .collect(),
         naechste_analyse: u64::from(m.next_analysis),
     })
 }
@@ -3752,6 +3779,145 @@ fn access_to(a: &Analysis, def: &AccessibilityDef) -> ZugaenglichkeitDto {
             AccessSides::Both => ZugaenglichkeitSeitenDto::Beide,
         },
         deckkraft: def.opacity_pct,
+    }
+}
+
+fn isocurve_to(a: &Analysis, def: &IsocurveDef) -> IsokurvenDto {
+    IsokurvenDto {
+        kennung: u64::from(a.id),
+        name: a.name.clone(),
+        aus: !a.visible,
+        ziele: def
+            .targets
+            .iter()
+            .map(|t| match t {
+                SurfaceTarget::Body(b) => ZielDto::Koerper([b.feature, u64::from(b.index)]),
+                SurfaceTarget::Face(f) => ZielDto::Flaeche(face_to(f)),
+            })
+            .collect(),
+        typ: match def.uv {
+            IsoUv::Both => IsoTypDto::Uv,
+            IsoUv::U => IsoTypDto::U,
+            IsoUv::V => IsoTypDto::V,
+        },
+        anzahl: u32::from(def.count),
+        kamm: def.comb.map(|c| KammDto {
+            dichte: c.density,
+            massstab: c.scale,
+        }),
+    }
+}
+
+fn comb_to(a: &Analysis, def: &CombAnalysisDef) -> KruemmungskammDto {
+    KruemmungskammDto {
+        kennung: u64::from(a.id),
+        name: a.name.clone(),
+        aus: !a.visible,
+        kanten: def.edges.iter().map(edge_to).collect(),
+        dichte: def.comb.density,
+        massstab: def.comb.scale,
+    }
+}
+
+/// Liest eine Isokurven-Analyse. Strukturfehler (Körperindex, Verweise, Zahlen) lehnen die Datei
+/// ab; ein ungültiger Wert ([`IsocurveDef::is_valid`], auch eine Anzahl außerhalb von `u8`) oder
+/// ein zu langer Name verwirft nur diesen Eintrag (`None`, mit Hinweis im Protokoll).
+fn isocurve_from(origin: &str, id: u32, e: &IsokurvenDto) -> Result<Option<Analysis>> {
+    // Vor dem Entfernen der Doppelten zählen: Mehr Körper oder Flächen, als eine Analyse haben
+    // darf, verwirft den Eintrag, ohne dass irgendetwas quadratisch verglichen wird.
+    let faces = e
+        .ziele
+        .iter()
+        .filter(|z| matches!(z, ZielDto::Flaeche(_)))
+        .count();
+    if faces > MAX_ANALYSIS_FACES || e.ziele.len() - faces > MAX_ANALYSIS_BODIES {
+        protokoll::warn(|| tr!("proj-isocurve-dropped", id = id));
+        return Ok(None);
+    }
+    let mut targets: Vec<SurfaceTarget> = Vec::with_capacity(e.ziele.len());
+    let mut seen_bodies: HashSet<BodyKey> = HashSet::new();
+    for z in &e.ziele {
+        let t = match z {
+            ZielDto::Koerper(k) => {
+                let key = body_key_from(*k)
+                    .ok_or_else(|| ProjectError::corrupt(origin, tr!("proj-materials-bad-body")))?;
+                if !seen_bodies.insert(key) {
+                    continue;
+                }
+                SurfaceTarget::Body(key)
+            }
+            ZielDto::Flaeche(f) => {
+                let t = SurfaceTarget::Face(face_from(origin, &e.name, f)?);
+                // Höchstens MAX_ANALYSIS_FACES Flächen: der quadratische Vergleich ist klein.
+                if targets.contains(&t) {
+                    continue;
+                }
+                t
+            }
+        };
+        targets.push(t);
+    }
+    // `u8::try_from`: 261 darf nicht zu 5 umbrechen, sondern ist ein ungültiger Eintrag.
+    let def = u8::try_from(e.anzahl).ok().map(|count| IsocurveDef {
+        targets,
+        uv: match e.typ {
+            IsoTypDto::Uv => IsoUv::Both,
+            IsoTypDto::U => IsoUv::U,
+            IsoTypDto::V => IsoUv::V,
+        },
+        count,
+        comb: e.kamm.map(|k| CombDef {
+            density: k.dichte,
+            scale: k.massstab,
+        }),
+    });
+    match def {
+        Some(def) if def.is_valid() && e.name.chars().count() <= MAX_MATERIAL_TEXT_CHARS => {
+            Ok(Some(Analysis {
+                id,
+                name: e.name.clone(),
+                visible: !e.aus,
+                kind: AnalysisKind::Isocurve(def),
+            }))
+        }
+        _ => {
+            protokoll::warn(|| tr!("proj-isocurve-dropped", id = id));
+            Ok(None)
+        }
+    }
+}
+
+/// Liest eine Krümmungskamm-Analyse wie [`isocurve_from`] eine Isokurven-Analyse.
+fn comb_from(origin: &str, id: u32, e: &KruemmungskammDto) -> Result<Option<Analysis>> {
+    // Vor dem Entfernen der Doppelten zählen (der Vergleich ist quadratisch).
+    if e.kanten.len() > MAX_ANALYSIS_EDGES {
+        protokoll::warn(|| tr!("proj-comb-dropped", id = id));
+        return Ok(None);
+    }
+    let mut edges: Vec<EdgeRef> = Vec::with_capacity(e.kanten.len());
+    for k in &e.kanten {
+        let k = edge_from(origin, &e.name, k)?;
+        if !edges.contains(&k) {
+            edges.push(k);
+        }
+    }
+    let def = CombAnalysisDef {
+        edges,
+        comb: CombDef {
+            density: e.dichte,
+            scale: e.massstab,
+        },
+    };
+    if def.is_valid() && e.name.chars().count() <= MAX_MATERIAL_TEXT_CHARS {
+        Ok(Some(Analysis {
+            id,
+            name: e.name.clone(),
+            visible: !e.aus,
+            kind: AnalysisKind::CurvatureComb(def),
+        }))
+    } else {
+        protokoll::warn(|| tr!("proj-comb-dropped", id = id));
+        Ok(None)
     }
 }
 
@@ -4007,7 +4173,9 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
         + d.kruemmungen.len()
         + d.minimalradien.len()
         + d.entformungen.len()
-        + d.zugaenglichkeiten.len();
+        + d.zugaenglichkeiten.len()
+        + d.isokurven.len()
+        + d.kruemmungskaemme.len();
     if total > MAX_FILE_ANALYSES {
         return Err(bad(tr!(
             "proj-too-many",
@@ -4023,10 +4191,11 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
             .filter(|&id| id != 0)
             .ok_or_else(bad_id)
     };
-    // Die sieben Listen sind nach Kennung geordnet (gemeinsamer Zähler); gemischt wird nach
+    // Die neun Listen sind nach Kennung geordnet (gemeinsamer Zähler); gemischt wird nach
     // Kennung: Immer kommt der Listenkopf mit der kleinsten Kennung (bei Gleichstand die frühere
     // Liste), die Reihenfolge je Liste bleibt.
     let (mut i, mut j, mut k, mut u, mut v, mut w, mut x) = (0, 0, 0, 0, 0, 0, 0);
+    let (mut y, mut c) = (0, 0);
     loop {
         let heads = [
             d.analysen.get(i).map(|a| a.kennung),
@@ -4036,6 +4205,8 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
             d.minimalradien.get(v).map(|r| r.kennung),
             d.entformungen.get(w).map(|e| e.kennung),
             d.zugaenglichkeiten.get(x).map(|z| z.kennung),
+            d.isokurven.get(y).map(|e| e.kennung),
+            d.kruemmungskaemme.get(c).map(|e| e.kennung),
         ];
         let Some((list, _)) = heads
             .iter()
@@ -4085,11 +4256,21 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
                 let bodies = e.koerper.iter().map(|b| body(*b)).collect::<Result<_>>()?;
                 analyses.push(draft_from(origin, id_of(e.kennung)?, e, bodies)?);
             }
-            _ => {
+            6 => {
                 let z = &d.zugaenglichkeiten[x];
                 x += 1;
                 let bodies = z.koerper.iter().map(|b| body(*b)).collect::<Result<_>>()?;
                 analyses.push(access_from(origin, id_of(z.kennung)?, z, bodies)?);
+            }
+            7 => {
+                let e = &d.isokurven[y];
+                y += 1;
+                analyses.extend(isocurve_from(origin, id_of(e.kennung)?, e)?);
+            }
+            _ => {
+                let e = &d.kruemmungskaemme[c];
+                c += 1;
+                analyses.extend(comb_from(origin, id_of(e.kennung)?, e)?);
             }
         }
     }
@@ -4112,6 +4293,8 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
         || !d.minimalradien.is_empty()
         || !d.entformungen.is_empty()
         || !d.zugaenglichkeiten.is_empty()
+        || !d.isokurven.is_empty()
+        || !d.kruemmungskaemme.is_empty()
     {
         let mut ids = HashSet::new();
         if !analyses.iter().all(|a| ids.insert(a.id)) {
@@ -6205,6 +6388,22 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
         return Err(ProjectError::corrupt(
             origin,
             tr!("proj-since-format", what = what, format = "32"),
+        ));
+    }
+    if file.format < 34
+        && let Some(what) = file.materialien.as_ref().and_then(|m| {
+            if !m.isokurven.is_empty() {
+                Some(tr!("proj-l-material-isocurves"))
+            } else if !m.kruemmungskaemme.is_empty() {
+                Some(tr!("proj-l-material-combs"))
+            } else {
+                None
+            }
+        })
+    {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!("proj-since-format", what = what, format = "34"),
         ));
     }
     let timeline_groups = timeline_groups_from(origin, &file)?;

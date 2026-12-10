@@ -45,7 +45,7 @@ use planora_kernel::BoolOp;
 use planora_plugin_host::command_places::CommandPlace;
 use planora_project::config::WindowState;
 use planora_render::ViewFace;
-use planora_render::gpu::GpuScene;
+use planora_render::gpu::{ACCESS_RETRY_AFTER, GpuScene};
 use planora_update::Update;
 use planora_update::check::{CheckOutcome, HttpSource, NetError, ReleaseSource, due};
 use planora_update::install::{
@@ -92,6 +92,13 @@ pub fn feedback_entry() -> String {
 /// Menüeintrag „Hilfe → Häufige Probleme“ (öffnet [`crate::feedback::faq_url`] im Browser).
 pub fn faq_entry() -> String {
     tr!("menu-help-faq")
+}
+
+/// Ob die Kartentextur der Zugänglichkeit freizugeben ist, aus (aktiver Tab, Modellansicht
+/// gezeigt) des vorigen Bildes `prev` und dieses Bildes `now`: nur wenn das vorige Bild die
+/// Modellansicht zeigte und nun ein anderer Tab aktiv oder die Modellansicht weg ist.
+pub fn access_release_due(prev: (usize, bool), now: (usize, bool)) -> bool {
+    prev.1 && (prev.0 != now.0 || !now.1)
 }
 
 /// Was die Menüs außer ihren eigenen Aktionen verlangen: das Fenster „Projekte“,
@@ -227,6 +234,8 @@ pub struct PlanoraApp {
     /// ([`crate::main_window::place_step`]), und die Zahl der Versuche.
     start_place: Option<crate::main_window::Place>,
     place_tries: u8,
+    /// (aktiver Tab, Modellansicht gezeigt) beim letzten `logic`, für [`access_release_due`].
+    access_view: (usize, bool),
     /// Schriftliste für Skizzentext (Skizzen 8, Spec G4): im Programm ab dem Start im
     /// Hintergrund aufgebaut ([`crate::fonts_library::start`]), in Tests die mitgelieferten
     /// Schriften ([`PlanoraApp::set_font_state`]). Jedes Bild fragt sie ab.
@@ -523,6 +532,7 @@ impl PlanoraApp {
             remember_window: false,
             start_place: None,
             place_tries: 0,
+            access_view: (0, false),
             // Tests hängen nie an Systemschriften (Spec G7); das Programm setzt in `new` den
             // Hintergrund-Start.
             fonts: FontState::Ready(bundled_fonts()),
@@ -580,6 +590,24 @@ impl PlanoraApp {
     #[doc(hidden)]
     pub fn set_run_marker(&mut self, marker: Option<RunMarker>) {
         self.run_marker = marker;
+    }
+
+    /// Kartentextur der Zugänglichkeit: freigeben, wenn das vorige Bild die Modellansicht zeigte
+    /// und nun ein anderer Tab aktiv oder die Modellansicht weg ist ([`access_release_due`]).
+    /// Solange eine Zugänglichkeitsanalyse gezeichnet wird, kommt spätestens nach
+    /// [`ACCESS_RETRY_AFTER`] ein Bild (für den einen neuen Versuch nach einem Speicherfehler).
+    fn access_tick(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        let state = &self.ws.active_tab().state;
+        let now = (self.ws.active, state.drawing_ui.area == WorkArea::Model);
+        if access_release_due(self.access_view, now)
+            && let Some(render_state) = frame.wgpu_render_state()
+        {
+            GpuScene::release_access(render_state);
+        }
+        self.access_view = now;
+        if now.1 && crate::access_layers::access_maps(state).is_some() {
+            ctx.request_repaint_after(ACCESS_RETRY_AFTER);
+        }
     }
 
     /// Schreibt höchstens einmal je [`RUN_MARKER_EVERY`] die Mitschrift (Schritte, Protokoll,
@@ -2954,7 +2982,39 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         commands::run_action(ws, keymap::Action::MinimumRadius);
         ui.close();
     }
-    // Zugänglichkeit (10g): ohne Standardtaste wie in Fusion, nach „Minimalradius“; legt eine
+    // Isokurvenanalyse (10h): ohne Standardtaste wie in Fusion, nach „Minimalradius“; legt eine
+    // Analyse an, ist also in der Zeichnung und in alten Versionen gesperrt.
+    let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::IsocurveAnalysis);
+    let source = icons::IconSource::Font(icons::Icon::Distance);
+    if icons::source_entry_keys(
+        ui,
+        source,
+        &tr!("menu-inspect-isocurves"),
+        &keys,
+        !drawing && !read_only,
+    )
+    .clicked()
+    {
+        commands::run_action(ws, keymap::Action::IsocurveAnalysis);
+        ui.close();
+    }
+    // Krümmungskammanalyse (10h): ohne Standardtaste wie in Fusion, nach „Isokurvenanalyse“;
+    // legt eine Analyse an, ist also in der Zeichnung und in alten Versionen gesperrt.
+    let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::CurvatureCombAnalysis);
+    let source = icons::IconSource::Font(icons::Icon::Distance);
+    if icons::source_entry_keys(
+        ui,
+        source,
+        &tr!("menu-inspect-comb"),
+        &keys,
+        !drawing && !read_only,
+    )
+    .clicked()
+    {
+        commands::run_action(ws, keymap::Action::CurvatureCombAnalysis);
+        ui.close();
+    }
+    // Zugänglichkeit (10g): ohne Standardtaste wie in Fusion, nach „Krümmungskammanalyse“; legt eine
     // Analyse an, ist also in der Zeichnung und in alten Versionen gesperrt.
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::AccessibilityAnalysis);
     let source = icons::IconSource::Font(icons::Icon::Distance);
@@ -3579,7 +3639,7 @@ impl eframe::App for PlanoraApp {
     /// Läuft vor jedem `ui` und – anders als `ui` – auch bei minimiertem oder verdecktem Fenster
     /// (eframe plant dann gedrosselte Wiederholungen ein). Deshalb stehen hier das Schließen
     /// und die Autosicherung.
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         // Vor dem Schließen: Nach der Rückfrage zum Neustart steht `quit`, das Programm darf
         // sich erst beenden, nachdem der Installer gestartet ist (dann setzt `Exiting` `quit`).
         self.install_tick(ctx);
@@ -3611,6 +3671,7 @@ impl eframe::App for PlanoraApp {
             let prev = self.main_window;
             self.main_window = ctx.input(|i| crate::main_window::track(prev, i.viewport()));
         }
+        self.access_tick(ctx, frame);
         ctx.request_repaint_after(AUTOSAVE_REPAINT);
     }
 
@@ -3690,6 +3751,10 @@ impl eframe::App for PlanoraApp {
         crate::curvature_map_dialog::show_in_ws(&ctx, &mut self.ws);
         // „Minimalradius“: ebenso.
         crate::min_radius_dialog::show_in_ws(&ctx, &mut self.ws);
+        // „Isokurvenanalyse“: ebenso.
+        crate::iso_dialog::show_in_ws(&ctx, &mut self.ws);
+        // „Krümmungskammanalyse“: ebenso.
+        crate::comb_dialog::show_in_ws(&ctx, &mut self.ws);
         // „Entformschräge“: ebenso.
         crate::draft_dialog::show_in_ws(&ctx, &mut self.ws);
         // „Zugänglichkeit“: ebenso.

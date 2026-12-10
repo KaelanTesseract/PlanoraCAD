@@ -795,6 +795,14 @@ pub fn drawing_surround(dark: bool) -> Color32 {
 /// damit sie sich von jeder Füllfarbe abheben.
 pub const SECTION_CONTOUR: Color32 = Color32::from_rgb(0x14, 0x16, 0x1a);
 
+/// Isokurven (10h): Linien konstanten u in Grün, konstanten v in Orange; in beiden Themen gleich.
+pub const ISOCURVE_U: Color32 = Color32::from_rgb(0x3C, 0xC8, 0x64);
+pub const ISOCURVE_V: Color32 = Color32::from_rgb(0xF0, 0xB4, 0x3C);
+/// Breiten in Punkten: Isokurven, Zähne und Hülle des Kamms.
+pub const ISOCURVE_WIDTH: f32 = 1.5;
+pub const COMB_TOOTH_WIDTH: f32 = 1.0;
+pub const COMB_HULL_WIDTH: f32 = 1.5;
+
 /// Hintergrundfarbe des 3D-Viewports.
 pub fn viewport_background(dark: bool) -> Color32 {
     palette(dark).bg_viewport
