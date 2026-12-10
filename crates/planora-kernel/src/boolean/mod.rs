@@ -181,9 +181,18 @@ fn run(
     // Die Arbeitsgrenze gilt nur mit Freiformflächen; das Abbruchflag immer.
     let _scope = (freeform || cancel.is_some())
         .then(|| budget::Scope::start(freeform.then_some(max_evaluations), cancel));
+    // Kern-Tempo Task 9: Ohne Freiformfläche und mit Abkürzungen rechnen Einprägen und
+    // Lagebestimmung parallel (mit demselben Ergebnis, siehe `imprint::imprint_in` und
+    // `classify_side_parallel`). Die Arbeits-Threads tragen nur das Abbruchflag; eine Grenze gilt
+    // ohne Freiform ohnehin nicht, und ihr Aufwand zählt danach hier (`budget::par_map`).
+    let par = (!freeform && compare::shortcuts() && budget::parallel_allowed()).then(|| {
+        _scope
+            .as_ref()
+            .map_or(budget::ScopeHandle::NONE, budget::Scope::fork)
+    });
     // Ein schon gesetztes Flag überspringt so das ganze Einprägen (imprint).
     budget::check()?;
-    let (work_a, work_b) = imprint(a, b, tol)?;
+    let (work_a, work_b) = imprint::imprint_in(a, b, tol, par)?;
     budget::check()?;
     let faces_a = solid_faces(a);
     let faces_b = solid_faces(b);
@@ -208,6 +217,20 @@ fn run(
         // `propagate::shared_class_groups`). Je Gruppe gilt die Lage, die beim ersten Bestimmen
         // in der Gruppe herauskam; das ist der Vertreter (kleinster Index, kommt zuerst dran).
         let groups = propagate::class_groups(freeform, solid, works, other_pre);
+        if let Some(handle) = par {
+            let side_ctx = SideCtx {
+                op,
+                side,
+                works,
+                other,
+                other_box,
+                other_pre,
+                groups: &groups,
+                tol,
+            };
+            classify_side_parallel(handle, &side_ctx, &mut pieces, &mut interiors_overlap)?;
+            continue;
+        }
         let mut shared: Vec<Option<Class>> = vec![None; works.len()];
         for (i, w) in works.iter().enumerate() {
             let far = !imprint::overlaps(&w.bbox, &other_box);
@@ -247,6 +270,127 @@ fn run(
         check_freeform_result(&solid, tol)?;
     }
     Ok(solid)
+}
+
+/// Eine Seite der Lagebestimmung in `run` (Flächen eines Körpers gegen den anderen).
+struct SideCtx<'s> {
+    op: BoolOp,
+    side: Side,
+    works: &'s [FaceWork],
+    other: &'s [uv::FaceGeom],
+    other_box: (DVec3, DVec3),
+    other_pre: &'s classify::Prefilter,
+    /// Gruppen der Weitergabe (`propagate::class_groups`).
+    groups: &'s [Option<usize>],
+    tol: &'s Tolerance,
+}
+
+/// Ergebnis des Zerlegens einer Fläche im Arbeits-Thread: die Stücke und, falls eine Prüfstelle
+/// vor Stück `k` angeschlagen hat, `k` mit der Meldung.
+type SplitDone = Result<(Vec<Region>, Option<(usize, BooleanError)>), BooleanError>;
+
+/// Lagebestimmung einer Seite parallel (Kern-Tempo Task 9), mit demselben Ergebnis wie die
+/// serielle Schleife in `run`:
+///
+/// 1. Zerlegen (`split_face`) und die Prüfstellen je Stück parallel je Fläche.
+/// 2. Seriell festlegen, welche Stücke der serielle Weg einordnen würde: alle nicht fernen bis
+///    zur ersten Meldung aus 1. (in serieller Reihenfolge); in einer Gruppe der Weitergabe nur
+///    das erste nicht ferne Stück (seriell übernehmen alle späteren dessen Lage).
+/// 3. Diese Stücke parallel einordnen.
+/// 4. Seriell in Reihenfolge (Fläche, Stück) zusammenführen: Meldungen in dieser Reihenfolge
+///    (die erste gewinnt, wie seriell), Weitergabe, `interiors_overlap`, Auswahl der Stücke.
+///
+/// Prüfstellen und NURBS-Auswertungen zählen ohne Meldung genau wie seriell (`par_map`).
+fn classify_side_parallel(
+    handle: budget::ScopeHandle<'_>,
+    c: &SideCtx<'_>,
+    pieces: &mut Vec<Piece>,
+    interiors_overlap: &mut bool,
+) -> Result<(), BooleanError> {
+    let tol = c.tol;
+    let faces: Vec<usize> = (0..c.works.len()).collect();
+    // 1. Zerlegen.
+    let split: Vec<SplitDone> = budget::par_map(handle, &faces, |&i| {
+        let w = &c.works[i];
+        let regions = split_face(&w.geom, &w.sections, tol)?;
+        let stop = (0..regions.len()).find_map(|k| budget::check().err().map(|e| (k, e)));
+        Ok((regions, stop))
+    });
+    let far: Vec<bool> = c
+        .works
+        .iter()
+        .map(|w| !imprint::overlaps(&w.bbox, &c.other_box))
+        .collect();
+    // 2. Was der serielle Weg einordnen würde (bis zur ersten Meldung aus 1.).
+    let mut jobs: Vec<(usize, usize)> = Vec::new();
+    let mut claimed = vec![false; c.works.len()];
+    'faces: for (i, done) in split.iter().enumerate() {
+        let Ok((regions, stop)) = done else {
+            break;
+        };
+        for k in 0..regions.len() {
+            if matches!(stop, Some((s, _)) if *s == k) {
+                break 'faces;
+            }
+            if far[i] {
+                continue;
+            }
+            match c.groups[i] {
+                Some(r) if claimed[r] => {}
+                Some(r) => {
+                    claimed[r] = true;
+                    jobs.push((i, k));
+                }
+                None => jobs.push((i, k)),
+            }
+        }
+    }
+    // 3. Einordnen.
+    let classes = {
+        let regions_of = |i: usize| match &split[i] {
+            Ok((regions, _)) => regions,
+            Err(_) => unreachable!("Aufträge nur vor der ersten Meldung"),
+        };
+        budget::par_map(handle, &jobs, |&(i, k)| {
+            classify::classify_region_in(
+                &c.works[i].geom,
+                &regions_of(i)[k],
+                c.other,
+                Some(c.other_pre),
+                tol,
+            )
+        })
+    };
+    // 4. Zusammenführen in serieller Reihenfolge.
+    let mut classes = jobs.iter().zip(classes).peekable();
+    let mut shared: Vec<Option<Class>> = vec![None; c.works.len()];
+    for (i, done) in split.into_iter().enumerate() {
+        let w = &c.works[i];
+        let (regions, mut stop) = done?;
+        for (k, region) in regions.into_iter().enumerate() {
+            if let Some((_, e)) = stop.take_if(|(s, _)| *s == k) {
+                return Err(e);
+            }
+            let class = if far[i] {
+                Class::Outside
+            } else if let Some((_, r)) = classes.next_if(|(job, _)| **job == (i, k)) {
+                let class = r?;
+                if let Some(g) = c.groups[i] {
+                    shared[g].get_or_insert(class);
+                }
+                class
+            } else {
+                // Mitglied einer Gruppe, deren erstes Stück schon eingeordnet ist.
+                let g = c.groups[i].expect("ohne Gruppe wird jedes Stück eingeordnet");
+                shared[g].expect("das erste Stück der Gruppe kam vorher")
+            };
+            *interiors_overlap |= class == Class::Inside;
+            if let Some(p) = select_piece(c.op, c.side, class, &w.geom, region) {
+                pieces.push(p);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Hüllquader aller Flächenquader (leer: umgekehrter Quader, trifft nichts).

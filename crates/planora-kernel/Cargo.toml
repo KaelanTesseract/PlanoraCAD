@@ -10,6 +10,10 @@ publish.workspace = true
 planora-math.workspace = true
 planora-i18n.workspace = true
 
+# Kern-Tempo Task 9: parallele Boolesche Stufen (nicht unter wasm32, dort bleibt es seriell).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rayon = "1"
+
 [dev-dependencies]
 proptest.workspace = true
 # Nur für Tests (Volumenvergleich); zyklisch, weil planora-measure vom Kernel abhängt.

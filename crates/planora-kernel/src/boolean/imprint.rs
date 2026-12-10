@@ -322,6 +322,145 @@ pub fn imprint(
     b: &Solid,
     tol: &Tolerance,
 ) -> Result<(Vec<FaceWork>, Vec<FaceWork>), BooleanError> {
+    imprint_in(a, b, tol, None)
+}
+
+/// Schnitt eines Flächenpaars bis vor die Haltepunkte.
+enum Meeting {
+    /// Die Flächen liegen auf derselben Trägerfläche.
+    Coincident { ptol: Tolerance },
+    /// Schnittkurven; `freeform`: Freiformpaar (Haltepunkte über den Zwischenspeicher).
+    Curves {
+        cs: Vec<Curve>,
+        freeform: bool,
+        ptol: Tolerance,
+    },
+}
+
+/// Schnittstücke eines Flächenpaars `(i, j)`, je Fläche in der Reihenfolge, in der der serielle
+/// Weg sie einfügt.
+#[derive(Default)]
+struct PairSections {
+    to_a: Vec<Seg>,
+    to_b: Vec<Seg>,
+}
+
+/// Kommt das Paar überhaupt in Frage (Quader überlappen, keine Ebene daneben)?
+fn candidate(fa: &Prepared, fb: &Prepared, tol: &Tolerance) -> bool {
+    let analytic = !face_is_freeform(&fa.geom) && !face_is_freeform(&fb.geom);
+    overlaps(&fa.bbox, &fb.bbox)
+        && !(analytic
+            && (beside_plane(&fa.bbox, &fb.geom.surface, tol)
+                || beside_plane(&fb.bbox, &fa.geom.surface, tol)))
+}
+
+/// Schnitt des Paars samt Meldungen und Prüfstellen (vor dem Schnitt und, bei Schnittkurven,
+/// vor den Haltepunkten), in derselben Reihenfolge wie bisher in der Paarschleife.
+fn meeting(fa: &Prepared, fb: &Prepared, tol: &Tolerance) -> Result<Option<Meeting>, BooleanError> {
+    super::budget::check()?;
+    let (ga, gb) = (&fa.geom, &fb.geom);
+    let unsupported = || BooleanError::UnsupportedIntersection {
+        a: surface_name(&ga.surface),
+        b: surface_name(&gb.surface),
+    };
+    // Der Schnitt selbst rechnet mit der Modelltoleranz; Haltepunkte, Stücke und ihre Lage
+    // bei Freiformbeteiligung mit der weiteren Toleranz.
+    let mut freeform = face_is_freeform(ga) || face_is_freeform(gb);
+    let mut meeting = intersect_surfaces(&ga.surface, &gb.surface, tol);
+    // Ebene–Kegel in jeder Lage (Kern-Tempo, Stufe 1): exakter Kegelschnitt, beschnitten
+    // auf die Schnittmenge beider Hüllquader. Bézier-Stücke machen das Paar zum
+    // Freiformpaar; liefert der Löser nichts, bleibt der numerische Weg.
+    if matches!(meeting, SurfaceIntersection::Unsupported)
+        && super::compare::shortcuts()
+        && let Some(conic) = plane_cone(&ga.surface, &gb.surface, (fa.bbox, fb.bbox), tol)
+        && !matches!(conic, SurfaceIntersection::Unsupported)
+    {
+        if let SurfaceIntersection::Curves(cs) = &conic {
+            freeform |= cs.iter().any(|c| matches!(c, Curve::Nurbs(_)));
+        }
+        meeting = conic;
+    }
+    // Allgemeine Lage (C15): Paare ohne exakten Weg rechnet der numerische Schnittrechner
+    // mit einer exakt als NURBS dargestellten Fläche; danach gilt die Freiform-Toleranz.
+    if matches!(meeting, SurfaceIntersection::Unsupported)
+        && let Some(general) = super::general::intersect_general(
+            &ga.surface,
+            &rim_points(ga),
+            &gb.surface,
+            &rim_points(gb),
+            tol,
+        )
+    {
+        meeting = general;
+        freeform = true;
+    }
+    let ptol = pipeline_tol(tol, freeform);
+    match meeting {
+        SurfaceIntersection::None | SurfaceIntersection::Touch => Ok(None),
+        SurfaceIntersection::Unsupported => Err(unsupported()),
+        SurfaceIntersection::UnsupportedBecause(msg) => {
+            let text = tr!(
+                "kernel-boolean-intersection-because",
+                a = surface_label(surface_name(&ga.surface)),
+                b = surface_label(surface_name(&gb.surface)),
+                msg = msg
+            );
+            // Nur Wege mit Freiformflächen kommen hierher (der Schnittrechner braucht
+            // mindestens eine); sie gelten als Freiform-Grenze. Der Zweig `Unsupported`
+            // ist nur Absicherung und wird nie erreicht.
+            Err(if freeform {
+                BooleanError::FreeformLimit(text)
+            } else {
+                BooleanError::Unsupported(text)
+            })
+        }
+        SurfaceIntersection::Coincident => Ok(Some(Meeting::Coincident { ptol })),
+        SurfaceIntersection::Curves(cs) => {
+            super::budget::check()?;
+            Ok(Some(Meeting::Curves { cs, freeform, ptol }))
+        }
+    }
+}
+
+/// Schnittstücke des Paars aus dem Schnitt; `hits` sind die Haltepunkt-Kandidaten
+/// ([`pair_hits`]) bei Schnittkurven.
+fn pair_sections(fa: &Prepared, fb: &Prepared, m: &Meeting, hits: &[DVec3]) -> PairSections {
+    let mut out = PairSections::default();
+    match m {
+        Meeting::Coincident { ptol } => {
+            out.to_a = coincident_sections(fb, fa, ptol);
+            out.to_b = coincident_sections(fa, fb, ptol);
+        }
+        Meeting::Curves { cs, ptol, .. } => {
+            let (ga, gb) = (&fa.geom, &fb.geom);
+            for c in cs {
+                let ts = breakpoints(c, hits, &[&ga.surface, &gb.surface], ptol);
+                for (seg, ca, cb) in pieces(c, ts, fa, fb, ptol) {
+                    if ca == Containment::Inside && cb != Containment::Outside {
+                        out.to_a.push(seg.clone());
+                    }
+                    if cb == Containment::Inside && ca != Containment::Outside {
+                        out.to_b.push(seg);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Wie [`imprint`]; mit `par` (nur ohne Freiformfläche, Abkürzungen an, siehe `run`) rechnen
+/// die Flächenpaare parallel (Kern-Tempo Task 9). Das Ergebnis ist dasselbe wie seriell:
+/// Schnitt und Meldungen je Paar parallel, die erste Meldung in Reihenfolge `(i, j)` gewinnt;
+/// die Haltepunkte der Freiformpaare (Zwischenspeicher, dessen Inhalt von der Reihenfolge
+/// abhängt) seriell in dieser Reihenfolge; Stücke und Lage wieder parallel; eingefügt wird
+/// zuletzt seriell in Reihenfolge `(i, j)` mit `push_unique`.
+pub(super) fn imprint_in(
+    a: &Solid,
+    b: &Solid,
+    tol: &Tolerance,
+    par: Option<super::budget::ScopeHandle<'_>>,
+) -> Result<(Vec<FaceWork>, Vec<FaceWork>), BooleanError> {
     let pa = prepare(a, tol)?;
     let pb = prepare(b, tol)?;
     let mut sa: Vec<Vec<Seg>> = vec![Vec::new(); pa.len()];
@@ -336,6 +475,7 @@ pub fn imprint(
     let index = super::compare::shortcuts()
         .then(|| super::index::BoxIndex::new(&pb.iter().map(|p| p.bbox).collect::<Vec<_>>()));
     let mut js: Vec<usize> = Vec::new();
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
     for (i, fa) in pa.iter().enumerate() {
         match &index {
             Some(idx) => idx.near_box(&fa.bbox, 0.0, &mut js),
@@ -345,98 +485,58 @@ pub fn imprint(
             }
         }
         for &j in &js {
-            let fb = &pb[j];
-            let analytic = !face_is_freeform(&fa.geom) && !face_is_freeform(&fb.geom);
-            if !overlaps(&fa.bbox, &fb.bbox)
-                || (analytic
-                    && (beside_plane(&fa.bbox, &fb.geom.surface, tol)
-                        || beside_plane(&fb.bbox, &fa.geom.surface, tol)))
-            {
+            if !candidate(fa, &pb[j], tol) {
                 continue;
             }
-            super::budget::check()?;
-            let (ga, gb) = (&fa.geom, &fb.geom);
-            let unsupported = || BooleanError::UnsupportedIntersection {
-                a: surface_name(&ga.surface),
-                b: surface_name(&gb.surface),
-            };
-            // Der Schnitt selbst rechnet mit der Modelltoleranz; Haltepunkte, Stücke und ihre Lage
-            // bei Freiformbeteiligung mit der weiteren Toleranz.
-            let mut freeform = face_is_freeform(ga) || face_is_freeform(gb);
-            let mut meeting = intersect_surfaces(&ga.surface, &gb.surface, tol);
-            // Ebene–Kegel in jeder Lage (Kern-Tempo, Stufe 1): exakter Kegelschnitt, beschnitten
-            // auf die Schnittmenge beider Hüllquader. Bézier-Stücke machen das Paar zum
-            // Freiformpaar; liefert der Löser nichts, bleibt der numerische Weg.
-            if matches!(meeting, SurfaceIntersection::Unsupported)
-                && super::compare::shortcuts()
-                && let Some(conic) = plane_cone(&ga.surface, &gb.surface, (fa.bbox, fb.bbox), tol)
-                && !matches!(conic, SurfaceIntersection::Unsupported)
-            {
-                if let SurfaceIntersection::Curves(cs) = &conic {
-                    freeform |= cs.iter().any(|c| matches!(c, Curve::Nurbs(_)));
-                }
-                meeting = conic;
-            }
-            // Allgemeine Lage (C15): Paare ohne exakten Weg rechnet der numerische Schnittrechner
-            // mit einer exakt als NURBS dargestellten Fläche; danach gilt die Freiform-Toleranz.
-            if matches!(meeting, SurfaceIntersection::Unsupported)
-                && let Some(general) = super::general::intersect_general(
-                    &ga.surface,
-                    &rim_points(ga),
-                    &gb.surface,
-                    &rim_points(gb),
-                    tol,
-                )
-            {
-                meeting = general;
-                freeform = true;
-            }
-            let ptol = pipeline_tol(tol, freeform);
-            let tol_p = &ptol;
-            match meeting {
-                SurfaceIntersection::None | SurfaceIntersection::Touch => {}
-                SurfaceIntersection::Unsupported => return Err(unsupported()),
-                SurfaceIntersection::UnsupportedBecause(msg) => {
-                    let text = tr!(
-                        "kernel-boolean-intersection-because",
-                        a = surface_label(surface_name(&ga.surface)),
-                        b = surface_label(surface_name(&gb.surface)),
-                        msg = msg
-                    );
-                    // Nur Wege mit Freiformflächen kommen hierher (der Schnittrechner braucht
-                    // mindestens eine); sie gelten als Freiform-Grenze. Der Zweig `Unsupported`
-                    // ist nur Absicherung und wird nie erreicht.
-                    return Err(if freeform {
-                        BooleanError::FreeformLimit(text)
-                    } else {
-                        BooleanError::Unsupported(text)
-                    });
-                }
-                SurfaceIntersection::Coincident => {
-                    for s in coincident_sections(fb, fa, tol_p) {
-                        push_unique(&mut sa[i], s, tol_p);
-                    }
-                    for s in coincident_sections(fa, fb, tol_p) {
-                        push_unique(&mut sb[j], s, tol_p);
-                    }
-                }
-                SurfaceIntersection::Curves(cs) => {
-                    super::budget::check()?;
-                    let cache = freeform.then_some((&mut cache, i, j));
-                    let hits = pair_hits(fa, fb, tol_p, cache);
-                    for c in cs {
-                        let ts = breakpoints(&c, &hits, &[&ga.surface, &gb.surface], tol_p);
-                        for (seg, ca, cb) in pieces(&c, ts, fa, fb, tol_p) {
-                            if ca == Containment::Inside && cb != Containment::Outside {
-                                push_unique(&mut sa[i], seg.clone(), tol_p);
-                            }
-                            if cb == Containment::Inside && ca != Containment::Outside {
-                                push_unique(&mut sb[j], seg, tol_p);
-                            }
+            match par {
+                Some(_) => pairs.push((i, j)),
+                None => {
+                    let (fa, fb) = (fa, &pb[j]);
+                    let Some(m) = meeting(fa, fb, tol)? else {
+                        continue;
+                    };
+                    let hits = match &m {
+                        Meeting::Curves { freeform, ptol, .. } => {
+                            pair_hits(fa, fb, ptol, freeform.then_some((&mut cache, i, j)))
                         }
-                    }
+                        Meeting::Coincident { .. } => Vec::new(),
+                    };
+                    let out = pair_sections(fa, fb, &m, &hits);
+                    insert(&mut sa[i], &mut sb[j], out, &m);
                 }
             }
+        }
+    }
+    if let Some(handle) = par {
+        let met = super::budget::par_map(handle, &pairs, |&(i, j)| meeting(&pa[i], &pb[j], tol));
+        // Die erste Meldung in serieller Reihenfolge gewinnt.
+        let mut todo: Vec<(usize, usize, Meeting, Option<Vec<DVec3>>)> = Vec::new();
+        for (&(i, j), m) in pairs.iter().zip(met) {
+            if let Some(m) = m? {
+                // Haltepunkte der Freiformpaare seriell (Zwischenspeicher wie bisher).
+                let hits = match &m {
+                    Meeting::Curves {
+                        freeform: true,
+                        ptol,
+                        ..
+                    } => Some(pair_hits(&pa[i], &pb[j], ptol, Some((&mut cache, i, j)))),
+                    _ => None,
+                };
+                todo.push((i, j, m, hits));
+            }
+        }
+        let outs = super::budget::par_map(handle, &todo, |(i, j, m, hits)| {
+            let (fa, fb) = (&pa[*i], &pb[*j]);
+            match (m, hits) {
+                (_, Some(h)) => pair_sections(fa, fb, m, h),
+                (Meeting::Curves { ptol, .. }, None) => {
+                    pair_sections(fa, fb, m, &pair_hits(fa, fb, ptol, None))
+                }
+                (Meeting::Coincident { .. }, None) => pair_sections(fa, fb, m, &[]),
+            }
+        });
+        for ((i, j, m, _), out) in todo.iter().zip(outs) {
+            insert(&mut sa[*i], &mut sb[*j], out, m);
         }
     }
     let work = |p: Vec<Prepared>, s: Vec<Vec<Seg>>| -> Vec<FaceWork> {
@@ -450,6 +550,19 @@ pub fn imprint(
             .collect()
     };
     Ok((work(pa, sa), work(pb, sb)))
+}
+
+/// Fügt die Schnittstücke eines Paars ein (doppelte nur einmal).
+fn insert(sa: &mut Vec<Seg>, sb: &mut Vec<Seg>, out: PairSections, m: &Meeting) {
+    let ptol = match m {
+        Meeting::Coincident { ptol } | Meeting::Curves { ptol, .. } => ptol,
+    };
+    for s in out.to_a {
+        push_unique(sa, s, ptol);
+    }
+    for s in out.to_b {
+        push_unique(sb, s, ptol);
+    }
 }
 
 /// Schnitt einer Ebene mit einem Kegel (in beliebiger Reihenfolge) über

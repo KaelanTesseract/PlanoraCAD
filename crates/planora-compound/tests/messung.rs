@@ -593,6 +593,35 @@ fn ergebnis_wie_vor_der_optimierung() {
     pruefe_kennwerte("Grundplatte 2×1", &g, GRUNDPLATTE_KLEIN);
 }
 
+/// Kern-Tempo Task 9: Das Abbruchflag wirkt auch in den Arbeits-Threads der parallelen
+/// Booleschen Schritte. Gesetzt nach 50 ms (von einem anderen Thread); der Bau endet binnen 1 s
+/// danach mit `Cancelled`.
+#[test]
+fn abbruch_in_arbeits_threads() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let kernel = AnalyticKernel::default();
+    let rezept = gridfinity_grundplatte(2, 1, true, true);
+    let cancel = AtomicBool::new(false);
+    let (e, nach_flag) = std::thread::scope(|s| {
+        let setzer = s.spawn(|| {
+            std::thread::sleep(Duration::from_millis(50));
+            cancel.store(true, Ordering::Relaxed);
+            Instant::now()
+        });
+        let e = build(&kernel, &rezept, Some(&cancel), Some(&blend_volume_check));
+        let ende = Instant::now();
+        let gesetzt = setzer.join().expect("Setzer");
+        (e, ende.saturating_duration_since(gesetzt))
+    });
+    let e = e.expect_err("abgebrochen");
+    assert_eq!(e.kind, ErrorKind::Cancelled, "{e:?}");
+    assert!(
+        nach_flag < Duration::from_secs(1),
+        "Abbruch erst {:.0} ms nach dem Flag",
+        nach_flag.as_secs_f64() * 1e3
+    );
+}
+
 /// Gleiches Ergebnis mit und ohne Abkürzungen ([`legacy_paths_for_tests`]): gleiche Flächenzahl,
 /// gleiche Rollenmenge, Volumen relativ höchstens 1e-9 verschieden.
 fn wie_alter_weg(name: &str, bau: impl Fn() -> Solid) {

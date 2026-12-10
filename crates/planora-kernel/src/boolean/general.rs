@@ -44,6 +44,19 @@ pub(crate) fn calls_for_tests() -> u64 {
     CALLS.with(std::cell::Cell::get)
 }
 
+/// Setzt den Zähler auf `to` zurück und liefert die Aufrufe seither (Arbeits-Threads, nur für
+/// Prüfungen; siehe `budget::par_map`).
+#[cfg(test)]
+pub(crate) fn take_calls_for_tests(to: u64) -> u64 {
+    CALLS.with(|c| c.replace(to)) - to
+}
+
+/// Rechnet dem laufenden Thread `n` Aufrufe aus Arbeits-Threads zu (nur für Prüfungen).
+#[cfg(test)]
+pub(crate) fn add_calls_for_tests(n: u64) {
+    CALLS.with(|c| c.set(c.get() + n));
+}
+
 /// Schnitt zweier analytischer Flächen über den numerischen Schnittrechner; `pts_a`, `pts_b` sind
 /// Punkte auf den Rändern ihrer Flächen (sie bestimmen den Bereich entlang der Achse). `None`, wenn sich keine Fläche umwandeln lässt (dann bleibt es
 /// bei „nicht unterstützt“).
