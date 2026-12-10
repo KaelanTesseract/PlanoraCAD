@@ -943,3 +943,50 @@ fn settings_are_kept_after_reopening() {
     assert!(f.has("in"), "zweite Einheit angezeigt");
     assert!(f.has(&tr("measure-xyz-global")));
 }
+
+/// Gekreuzte Zylinder (r = 2, Achse x von x = 0 bis 10; r = 2, Achse y bei x = 20, z = 10):
+/// „Min. Abstand“ ist der genaue kürzeste Abstand der Flächen, nicht Achsabstand − r₁ − r₂.
+#[test]
+fn crossed_cylinders_show_the_exact_min_distance() {
+    use planora_kernel::primitives::make_cylinder;
+    use planora_kernel::{AnalyticKernel, Kernel, Surface};
+    use planora_math::{DMat4, PI, Tolerance};
+    use planora_measure::Element;
+    let k = AnalyticKernel::default();
+    let base = make_cylinder(2.0, 10.0, &Tolerance::default()).unwrap();
+    let a = k
+        .transform(&base, &DMat4::from_rotation_y(PI / 2.0))
+        .unwrap();
+    let b = k
+        .transform(
+            &base,
+            &(DMat4::from_translation(DVec3::new(20.0, -5.0, 10.0))
+                * DMat4::from_rotation_x(-PI / 2.0)),
+        )
+        .unwrap();
+    let side = |s: planora_kernel::Solid| {
+        let face = s
+            .faces
+            .iter()
+            .find(|(_, f)| matches!(f.surface, Surface::Cylinder { .. }))
+            .map(|(id, _)| id)
+            .expect("cylinder side");
+        Element::Face {
+            solid: Arc::new(s),
+            face,
+        }
+    };
+    let (fa, fb) = (side(a), side(b));
+    let r = measure_dialog::compute_pair(&fa, &fb, &|| false).expect("not cancelled");
+    let min = r
+        .pair
+        .iter()
+        .find(|v| v.id == measure_dialog::ValueId::Min)
+        .expect("min row");
+    let exact = planora_measure::closest(&fa, &fb, &|| false)
+        .unwrap()
+        .distance;
+    assert!((min.mm - exact).abs() < 1e-9, "{min:?} instead of {exact}");
+    // Achsabstand 10 − 2 − 2 wäre 6; die Zylinder enden aber vor der Kreuzung.
+    assert!(exact > 6.5, "{exact}");
+}

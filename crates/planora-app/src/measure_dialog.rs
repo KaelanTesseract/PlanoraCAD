@@ -538,7 +538,13 @@ pub fn compute_pair(a: &Element, b: &Element, cancel: &dyn Fn() -> bool) -> Opti
         let p = circle_pair(ca, cb);
         r.pair
             .push(Value::new(ValueId::CenterDistance, p.center_distance));
-        r.pair.push(Value::new(ValueId::Min, p.min));
+        // Gekreuzte Zylinder: die Kreisformel ist nur genähert, der genaue kürzeste Abstand
+        // steht schon fest.
+        let min = match r.closest {
+            Some(c) if p.crossed => c.distance,
+            _ => p.min,
+        };
+        r.pair.push(Value::new(ValueId::Min, min));
         r.pair.push(Value::new(ValueId::Max, p.max));
     }
     if cancel() {

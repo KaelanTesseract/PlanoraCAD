@@ -541,12 +541,15 @@ fn profile_hole_is_not_part_of_the_region() {
     }
 }
 
+/// Körper ganz in einem anderen (Würfel 2 mittig in Würfel 10): Fusion ist dazu nicht belegt
+/// (Beleg F2), es bleibt die eigene Festlegung Abstand Oberfläche–Oberfläche.
 #[test]
-fn body_inside_body_measures_surface_to_surface() {
+fn body_inside_body_measures_the_surface_gap() {
     let outer = body(cube(10.0));
     let inner = body(moved(&cube(2.0), DVec3::splat(4.0)));
     let c = measure(&outer, &inner);
-    assert_dist(&c, 4.0);
+    assert!((c.distance - 4.0).abs() < 1e-9, "{c:?}");
+    assert_consistent(&c);
 }
 
 #[test]
@@ -738,4 +741,51 @@ fn profile_with_a_dropped_tiny_piece_stays_closed() {
         &profile,
     );
     assert_dist(&c, 1.0);
+}
+
+/// Zylinder r = 2 (Achse schräg in der Ebene z = 12, um die eigene Achse gedreht, damit keine
+/// Netzlinie unten liegt) liegt auf der Deckfläche eines Würfels 10: Linienberührung, das
+/// Ergebnis ist genau 0 (nicht ein Rundungsrest von etwa 1e-15).
+#[test]
+fn grazing_cylinder_on_a_plane_is_exactly_zero() {
+    let cyl = k()
+        .transform(
+            &make_cylinder(2.0, 10.0, &tol()).unwrap(),
+            &(DMat4::from_translation(DVec3::new(1.1, 1.3, 12.0))
+                * DMat4::from_rotation_z(0.7)
+                * DMat4::from_rotation_y(PI / 2.0)
+                * DMat4::from_rotation_z(0.3)),
+        )
+        .unwrap();
+    let b = Arc::new(cube(10.0));
+    let top = find_face(&b, planar_at_z(10.0));
+    let c = measure(&body(cyl.clone()), &face_el(b.clone(), top));
+    assert_eq!(c.distance, 0.0);
+    let c = measure(&face_el(b.clone(), top), &body(cyl));
+    assert_eq!(c.distance, 0.0);
+    // Kugel, die mit krummen Zahlen auf der Deckfläche aufliegt (Punktberührung).
+    for (r, x, y) in [(0.7, 3.3, 4.1), (1.0 / 3.0, 2.9, 7.3), (2.2, 5.1, 4.9)] {
+        let ball = moved(&make_sphere(r, &tol()).unwrap(), DVec3::new(x, y, 10.0 + r));
+        let c = measure(&body(ball), &face_el(b.clone(), top));
+        assert_eq!(c.distance, 0.0, "r = {r}");
+    }
+}
+
+/// Ein Spalt von 1e-7 mm ist keine Berührung: weder bei zwei Quadern noch beim Zylinder über der
+/// Ebene.
+#[test]
+fn gap_of_1e_7_mm_is_not_zero() {
+    let a = body(cube(10.0));
+    let b = body(moved(&cube(10.0), DVec3::new(10.0 + 1e-7, 0.0, 0.0)));
+    let c = measure(&a, &b);
+    assert!((c.distance - 1e-7).abs() < 1e-12, "{c:?}");
+    let cyl = k()
+        .transform(
+            &make_cylinder(2.0, 10.0, &tol()).unwrap(),
+            &DMat4::from_rotation_y(PI / 2.0),
+        )
+        .unwrap();
+    let cyl = moved(&cyl, DVec3::new(0.0, 5.0, 12.0 + 1e-7));
+    let c = measure(&body(cube(10.0)), &body(cyl));
+    assert!((c.distance - 1e-7).abs() < 1e-12, "{c:?}");
 }

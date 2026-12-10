@@ -136,16 +136,33 @@ pub struct CirclePair {
     pub center_distance: f64,
     pub min: f64,
     pub max: f64,
+    /// Zwei Zylinderachsen, nicht parallel (Winkel über 1e-9 rad): `min` ist dann nur
+    /// genähert (Achsabstand − r₁ − r₂); den genauen Wert liefert [`crate::closest`].
+    pub crossed: bool,
 }
 
+/// Ab diesem Winkel (rad) zwischen zwei Zylinderachsen gelten sie als gekreuzt.
+const CROSSED_ANGLE: f64 = 1e-9;
+
 /// Abstand der Mitten (Zylinder: der Achsen) und kleinster/größter Abstand der Kreise:
-/// `min` ist der echte kürzeste Abstand (nie negativ, siehe `circle_gap`), `max = d + r1 + r2`.
+/// `min` ist der echte kürzeste Abstand (nie negativ, siehe `circle_gap`), `max = d + r1 + r2`;
+/// bei gekreuzten Achsen ist `min` genähert (siehe [`CirclePair::crossed`]).
 pub fn circle_pair(a: (Center, f64), b: (Center, f64)) -> CirclePair {
     let d = center_distance(a.0, b.0);
+    let crossed = match (a.0, b.0) {
+        (Center::Axis(_, p), Center::Axis(_, q)) => {
+            let (p, q) = (p.normalize(), q.normalize());
+            // Winkel der Geraden (Richtung egal), über atan2 auch bei kleinen Winkeln genau.
+            let w = p.cross(q).length().atan2(p.dot(q).abs());
+            w > CROSSED_ANGLE
+        }
+        _ => false,
+    };
     CirclePair {
         center_distance: d,
         min: circle_gap(d, a.1, b.1),
         max: d + a.1 + b.1,
+        crossed,
     }
 }
 

@@ -21,12 +21,12 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 
 | Quelle (Datei:Zeile) | Kurztext | Paket-Punkt | Status |
 |---|---|---|---|
-| offene-punkte.md:3617 | Mindestabstand gekreuzter Zylinder ist nur Näherung, soll exakt werden | Z-10a-5 | offen |
+| offene-punkte.md:3617 | Mindestabstand gekreuzter Zylinder ist nur Näherung, soll exakt werden | Z-10a-5 | erledigt (Task 4: `CirclePair::crossed`, „Min.“ aus `closest`) |
 | offene-punkte.md:3618 | Erste Messung großer Körper kalt zu langsam, Ziel 150/50 ms | P1-16 | offen |
 | offene-punkte.md:3619 | Flächeninhalt analytischer Flächen per Green/Romberg | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:3620 | Flächeninhalt knotenreicher Freiformflächen braucht 20–145 ms | P1-17 | erledigt (Task 3: 4 bis 11 ms, Median unter 20 ms getestet) |
 | offene-punkte.md:3621 | Abweichung je Teilstück gerichtet gemessen, Schranke bleibt | – | Entscheidung, kein offener Punkt |
-| offene-punkte.md:3622 | Körper ganz in einem anderen: Abstand Oberfläche–Oberfläche oder 0 | P1-3 | offen |
+| offene-punkte.md:3622 | Körper ganz in einem anderen: Abstand Oberfläche–Oberfläche oder 0 | P1-3 | bleibt eigene Festlegung (Task 4, F2 nicht belegt: Abstand Oberfläche–Oberfläche) |
 | offene-punkte.md:3623 | Face- und Edge-Nummern nach Neuberechnung unsicher | P1-4 | offen |
 | offene-punkte.md:3624 | NURBS-Kreise und -Zylinder aus STEP werden nicht erkannt | P1-5 | offen |
 | offene-punkte.md:3625 | Strg-Fang nach Bildschirmabstand statt 3D-Trefferpunkt | P1-1 | offen |
@@ -37,11 +37,11 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3630 | Messen schließt bei anderem Befehl, Wahlmodus oder Werkzeugwechsel | Z-10a-1 | offen |
 | offene-punkte.md:3631 | Winkelbereiche und ΔXYZ-Regeln nach Spec, Handtest steht aus | Z-10a-2 | offen |
 | offene-punkte.md:3634 | Entartete Richtungen und nicht endliche Hüllen geben 0°/90°/NaN | Z-10a-3 | offen |
-| offene-punkte.md:3635 | Koordinaten über 1e4 mm: Sehnengrenze und Cache-Schlüssel stimmen nicht | P1-26 | offen |
-| offene-punkte.md:3636 | Berührung über globales Flag, streifende Berührung etwa 1e-15 | P1-27 | offen |
+| offene-punkte.md:3635 | Koordinaten über 1e4 mm: Sehnengrenze und Cache-Schlüssel stimmen nicht | P1-26 | erledigt (Task 4: Sehne je Element, Vorwärmen und Messen mit gleichem Schlüssel) |
+| offene-punkte.md:3636 | Berührung über globales Flag, streifende Berührung etwa 1e-15 | P1-27 | erledigt (Task 4: Grenze relativ zur Lage, Linien-Suche bei streifendem Lot) |
 | offene-punkte.md:3637 | Randkurven gelten als eben, Hüllquader ungenauer Flächen nur geschätzt | P1-28 | offen |
 | offene-punkte.md:3638 | Stammfunktionen ohne Betrag, `rule(n)` fällt still auf 16 | P1-29 | erledigt (Task 3) |
-| offene-punkte.md:3639 | Fußpunkt: fehlende innere Minima, Kegel-Spitze, feste 256 Abtastungen | P1-30 | offen |
+| offene-punkte.md:3639 | Fußpunkt: fehlende innere Minima, Kegel-Spitze, feste 256 Abtastungen | P1-30 | erledigt (Task 4) |
 | offene-punkte.md:3640 | Zuwächse an Freiform-Polen bei schrägem Rand übersprungen | P1-31 | erledigt (Task 3) |
 | offene-punkte.md:3641 | Punkte, Ebenen und Körper haben keinen Umriss, nur Markierung | – | verschoben nach TP 29 |
 | offene-punkte.md:3641 | Schilder überlappen nach dem Klemmen am Ansichtsrand wieder | Z-10a-4 | offen |
@@ -57,7 +57,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3652 | Handtest: Face-/Edge-Nummern nach Neuberechnung | P1-4 | offen |
 | offene-punkte.md:3653 | Handtest: Strg-Fang nach Bildschirmabstand, Hover bei Punkten und Profilen | P1-1 | offen |
 | offene-punkte.md:3654 | Handtest: Winkelbereiche und ΔXYZ-Regeln | Z-10a-2 | offen |
-| offene-punkte.md:3655 | Handtest: Körper ganz in einem anderen, Abstand größer 0 | P1-3 | offen |
+| offene-punkte.md:3655 | Handtest: Körper ganz in einem anderen, Abstand größer 0 | P1-3 | bleibt eigene Festlegung (Task 4, F2 in „In Fusion nachsehen“) |
 | offene-punkte.md:3658 | Halbkanten entdoppeln, erste Kurve umdrehen, Lücken unter `seam_tol` | P1-32 | offen |
 | offene-punkte.md:3659 | `solid_mesh` vernetzt ganzen Körper, `refine` rechnet Lot neu | P1-20 | offen |
 | offene-punkte.md:3660 | Gauß-Legendre mehrfach im Repo, `loop_length` summiert unsortiert | P1-29 | erledigt (Task 3) |
@@ -138,7 +138,7 @@ Eingetragen von Task 2 (Belege: `tp10-abschluss-paket1-fusion.md`):
 
 - Z-10b-2: Kontextmenü „Physisches Material …“ am Körper; die öffentliche Hilfe kennt nur das Ziehen eines Materials auf den Körper, ein Menüeintrag ist nicht belegt.
 - F1: Welcher Fangpunkt rastet bei Strg beim Messen (3D-Nähe oder Bildschirm-Nähe)?
-- F2: Körper ganz in einem anderen: Messen zeigt 0 oder den Abstand der Oberflächen?
+- F2: Körper ganz in einem anderen: Messen zeigt 0 oder den Abstand der Oberflächen? (P1-3; Task 4 behält den Abstand der Oberflächen.)
 - F5: Rundung bei genau .5 in angezeigten Werten.
 - F7: Schließt Messen, wenn ein anderer Befehl oder Wahlmodus beginnt?
 - F8: Wertebereiche der Winkel und Vorzeichen von ΔX/ΔY/ΔZ.

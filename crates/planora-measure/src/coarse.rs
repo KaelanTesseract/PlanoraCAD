@@ -9,6 +9,7 @@ use planora_kernel::{Curve, Face, Id, NurbsSurfaceData, Solid, Surface};
 use planora_math::{DVec3, Frame};
 use planora_mesh::{Discretizer, Mesh, TessellationOptions, tessellate};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 /// Ein Stück echter Geometrie, auf das die genaue Stufe ihre Lote fällt.
@@ -134,6 +135,14 @@ pub(crate) struct Side<'a> {
     pub(crate) nodes: Vec<Node>,
 }
 
+/// Wie oft Grobstücke einer Fläche gebaut wurden (nur für Tests, siehe [`built_faces`]).
+static BUILT_FACES: AtomicUsize = AtomicUsize::new(0);
+
+/// Zahl der bisher gebauten Flächen-Grobstücke ([`FacePieces::new`]), über alle Threads.
+pub(crate) fn built_faces() -> usize {
+    BUILT_FACES.load(AtomicOrdering::Relaxed)
+}
+
 /// Grobstücke einer Fläche (Merkmal noch 0) mit den Angaben für die genaue Stufe; je Körper,
 /// Fläche und Sehne zwischengespeichert.
 pub(crate) struct FacePieces {
@@ -145,6 +154,7 @@ impl FacePieces {
     /// Dreiecke der Fläche aus dem Netz des Körpers, je Dreieck mit Abweichung. Fläche ohne
     /// garantierte Sehne (oder ohne Netz): ein Stück mit sicherer Hüllbox.
     fn new(solid: &Solid, face: Id<Face>, mesh: Option<&Mesh>, sehne: f64) -> FacePieces {
+        BUILT_FACES.fetch_add(1, AtomicOrdering::Relaxed);
         let ctx = FaceCtx::new(solid, face);
         let range = mesh.and_then(|m| {
             (!m.inexact_faces.contains(&face))
@@ -1015,8 +1025,8 @@ pub(crate) fn simplex_simplex(a: &[DVec3], b: &[DVec3]) -> (f64, DVec3, DVec3) {
     best
 }
 
-/// Untere Schranke für den Abstand der echten Geometrie zweier Stücke, dazu Grobabstand und
-/// nächster Grobpunkt auf `a`: Grobabstand minus aller Abweichungen, oder schärfer die Trennung
+/// Untere Schranke für den Abstand der echten Geometrie zweier Stücke, dazu der nächste
+/// Grobpunkt auf `a`: Grobabstand minus aller Abweichungen, oder schärfer die Trennung
 /// der beiden Stückhüllen entlang der Verbindung der nächsten Punkte (ein gewölbtes Dreieck, das
 /// sich nur seitlich wölbt, kommt der anderen Seite dadurch nicht näher), jeweils minus `dev`.
 ///
@@ -1041,7 +1051,7 @@ pub(crate) fn simplex_simplex(a: &[DVec3], b: &[DVec3]) -> (f64, DVec3, DVec3) {
 /// `abstand(H_a, H_b) ≥ min_{H_b} u·x − max_{H_a} u·x` (Stützfunktionen, genau über die Ecken
 /// von `H`). Der Abstand der echten Mengen ist höchstens `dev_a + dev_b` kleiner. Die Knoten des
 /// Baums nutzen die Hüllbox von `H` (enthält sie) minus größtes `dev` darunter.
-pub(crate) fn piece_bound(a: &Piece, b: &Piece) -> (f64, f64, DVec3) {
+pub(crate) fn piece_bound(a: &Piece, b: &Piece) -> (f64, DVec3) {
     let (d, ca, cb) = piece_distance(a, b);
     let mut bound = d - a.dn - b.dn;
     if (a.dn > 0.0 || b.dn > 0.0) && d > 0.0 {
@@ -1050,7 +1060,7 @@ pub(crate) fn piece_bound(a: &Piece, b: &Piece) -> (f64, f64, DVec3) {
             bound = bound.max(low_b - top_a);
         }
     }
-    (bound - a.dev - b.dev, d, ca)
+    (bound - a.dev - b.dev, ca)
 }
 
 /// Grobabstand zweier Stücke mit nächsten Punkten; bei einer Hüllbox der Boxabstand (untere

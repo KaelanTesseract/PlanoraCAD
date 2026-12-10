@@ -22,6 +22,14 @@ pub use values::{
     loop_length, mesh_area, profile_area, profile_length,
 };
 
+/// Nur für Tests: wie oft Grobstücke einer Fläche gebaut wurden, über alle Threads (Treffer im
+/// Zwischenspeicher zählen nicht). Zähler und Zwischenspeicher gelten prozessweit: Tests, die den
+/// Zuwachs prüfen, brauchen eine eigene Testdatei ohne parallel laufende Messungen.
+#[doc(hidden)]
+pub fn built_faces_for_tests() -> usize {
+    coarse::built_faces()
+}
+
 /// Nur für die Tests: die genauen Punkt-Abstände einzeln aufrufbar.
 #[doc(hidden)]
 pub mod testing {

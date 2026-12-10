@@ -20,8 +20,9 @@ const MAX_ROUNDS: usize = 100;
 const STEP: f64 = 1e-12;
 /// Ein Paar wird nur noch untersucht, wenn seine Schranke um mehr als das unter dem Besten liegt.
 const MARGIN: f64 = 1e-12;
-/// Berührung: Grobabstand 0 und genaues Ergebnis darunter → Abstand 0.
-const TOUCH: f64 = 1e-9;
+/// Berührung: Ein bester genauer Abstand bis `TOUCH_REL · Lage` (größter Koordinatenbetrag beider
+/// Hüllen, mindestens 1) ist Rundungsrest und wird genau 0, etwa bei streifender Berührung.
+const TOUCH_REL: f64 = 1e-12;
 
 /// Kürzester Abstand zwischen `a` und `b` mit den beiden Fußpunkten (`a` auf dem ersten Element).
 /// `cancel` wird in beiden Stufen regelmäßig gefragt.
@@ -32,20 +33,23 @@ pub fn closest(a: &Element, b: &Element, cancel: Cancel) -> Result<Closest, Meas
     if let (Element::Plane { frame: fa }, Element::Plane { frame: fb }) = (a, b) {
         return Ok(plane_plane(fa, fb));
     }
-    let hull = [rough_hull(a), rough_hull(b)]
-        .into_iter()
-        .flatten()
-        .reduce(|(l1, h1), (l2, h2)| (l1.min(l2), h1.max(h2)))
-        .ok_or(MeasureError::Unsupported)?;
-    let sehne = chord(hull);
+    // Jede Seite vernetzt mit ihrer eigenen Sehne (wie beim Vorwärmen, gleicher Schlüssel im
+    // Zwischenspeicher). Die Ebene hat keine Hülle und nimmt die der anderen Seite.
+    let (ca, cb) = (element_chord(a), element_chord(b));
+    let (ca, cb) = match (ca, cb) {
+        (Some(x), Some(y)) => (x, y),
+        (Some(x), None) => (x, x),
+        (None, Some(y)) => (y, y),
+        (None, None) => return Err(MeasureError::Unsupported),
+    };
     // Die Ebene braucht die Hülle der anderen Seite, also diese zuerst.
     let (sa, sb) = if matches!(a, Element::Plane { .. }) {
-        let sb = Side::build(b, sehne, None, cancel)?;
-        let sa = Side::build(a, sehne, Some(sb.hull()), cancel)?;
+        let sb = Side::build(b, cb, None, cancel)?;
+        let sa = Side::build(a, ca, Some(sb.hull()), cancel)?;
         (sa, sb)
     } else {
-        let sa = Side::build(a, sehne, None, cancel)?;
-        let sb = Side::build(b, sehne, Some(sa.hull()), cancel)?;
+        let sa = Side::build(a, ca, None, cancel)?;
+        let sb = Side::build(b, cb, Some(sa.hull()), cancel)?;
         (sa, sb)
     };
     search(&sa, &sb, cancel)
@@ -54,18 +58,23 @@ pub fn closest(a: &Element, b: &Element, cancel: Cancel) -> Result<Closest, Meas
 /// Baut das Grobnetz eines Elements vorab (ohne zu messen) und legt es in den Zwischenspeicher, so
 /// dass ein folgendes [`closest`] mit diesem Element die Vernetzung spart (etwa beim Klick auf die
 /// erste Auswahl). Nur Flächen und Körper werden zwischengespeichert; alle anderen Elemente sind
-/// billig und hier ohne Wirkung. Die Sehne wird aus der Hülle dieses Elements allein bestimmt;
-/// sie stimmt mit der des Paars überein, sobald die Hüllendiagonale des Elements mindestens 1 mm
-/// ist (dann ist die Sehne in beiden Fällen 0,01 mm), sonst bleibt nur der Vorteil des Netzes aus.
+/// billig und hier ohne Wirkung. Die Sehne ist [`element_chord`], dieselbe wie in [`closest`]
+/// (unabhängig vom zweiten Element, also auch weit vom Ursprung und bei sehr kleinen Körpern).
 pub fn warm(element: &Element, cancel: Cancel) -> Result<(), MeasureError> {
     let (solid, faces): (&Arc<Solid>, Vec<Id<Face>>) = match element {
         Element::Face { solid, face } => (solid, vec![*face]),
         Element::Body { solid } => (solid, solid.faces.iter().map(|(id, _)| id).collect()),
         _ => return Ok(()),
     };
-    let (lo, hi) = rough_hull(element).ok_or(MeasureError::Unsupported)?;
-    let sehne = chord((lo, hi));
+    let sehne = element_chord(element).ok_or(MeasureError::Unsupported)?;
     warm_faces(solid, &faces, sehne, cancel)
+}
+
+/// Sehne des Grobnetzes eines Elements aus seiner eigenen Hülle (siehe [`chord`]); `None` für
+/// die unbeschränkte Ebene. [`warm`] und [`closest`] nutzen beide diese Sehne, damit der
+/// Zwischenspeicher (Schlüssel: Körper und Sehne) beim Messen trifft.
+pub(crate) fn element_chord(el: &Element) -> Option<f64> {
+    rough_hull(el).map(chord)
 }
 
 /// Sehne des Grobnetzes: `min(0,01 · Hüllendiagonale, 0,01)`, nach unten begrenzt auf
@@ -131,18 +140,21 @@ fn search(sa: &Side, sb: &Side, cancel: Cancel) -> Result<Closest, MeasureError>
         box_distance(na.lo, na.hi, nb.lo, nb.hi) - na.dev - nb.dev
     };
     let (ha, hb) = (sa.hull(), sb.hull());
+    // Größenmaß aus den endlichen Hüllkoordinaten (eine unbeschränkte Hülle, etwa eine Fläche
+    // ohne Rand, darf die Berührungsgrenze nicht unendlich machen).
     let scale = [ha.0, ha.1, hb.0, hb.1]
         .iter()
-        .map(|p| p.abs().max_element())
+        .flat_map(|p| p.to_array())
+        .filter(|c| c.is_finite())
+        .map(f64::abs)
         .fold(1.0, f64::max);
-    let touch_coarse = 1e-12 * scale;
+    let touch = TOUCH_REL * scale;
 
     let mut best = Closest {
         distance: f64::INFINITY,
         a: DVec3::ZERO,
         b: DVec3::ZERO,
     };
-    let mut touching = false;
     let mut heap = BinaryHeap::new();
     heap.push(Entry {
         bound: node_bound(0, 0),
@@ -163,8 +175,8 @@ fn search(sa: &Side, sb: &Side, cancel: Cancel) -> Result<Closest, MeasureError>
             if r.distance < best.distance {
                 best = r;
             }
-            if touching && best.distance < TOUCH {
-                best.distance = 0.0;
+            // Rundungsrest einer Berührung: nichts kann mehr näher kommen.
+            if best.distance <= touch {
                 break;
             }
             continue;
@@ -173,10 +185,7 @@ fn search(sa: &Side, sb: &Side, cancel: Cancel) -> Result<Closest, MeasureError>
         match (na.kind, nb.kind) {
             (NodeKind::Leaf(i), NodeKind::Leaf(j)) => {
                 let (pa, pb) = (&sa.pieces[i as usize], &sb.pieces[j as usize]);
-                let (bound, d, ca) = piece_bound(pa, pb);
-                if d <= touch_coarse {
-                    touching = true;
-                }
+                let (bound, ca) = piece_bound(pa, pb);
                 if bound < best.distance - MARGIN {
                     heap.push(Entry {
                         bound,
@@ -211,6 +220,9 @@ fn search(sa: &Side, sb: &Side, cancel: Cancel) -> Result<Closest, MeasureError>
                 }
             }
         }
+    }
+    if best.distance <= touch {
+        best.distance = 0.0;
     }
     if best.distance.is_finite() {
         Ok(best)
@@ -279,6 +291,79 @@ fn make(a: DVec3, b: DVec3) -> Closest {
     }
 }
 
+/// Höchstzahl der Verdopplungen bzw. Teilungen in [`stretch`].
+const STRETCH_STEPS: usize = 60;
+
+/// Linienweise Suche für das wechselweise Lot, wenn es fast nicht mehr schneller wird (streifende
+/// Berührung: die Schritte schrumpfen nur mit der dritten Potenz). Ab `p` in Richtung `d` den
+/// Faktor `λ` verdoppeln, solange das Paar `(Fuß_a(p + λ d), Fuß_b(…))` näher rückt, dann im
+/// letzten Intervall per Goldenem Schnitt eingrenzen. Liefert das beste Paar mit seinen
+/// Startwerten, `None` wenn schon der erste Schritt nicht näher bringt.
+fn stretch(
+    sa: &Side,
+    pa: &Piece,
+    sb: &Side,
+    pb: &Piece,
+    p: DVec3,
+    d: DVec3,
+    hints: (Hint, Hint),
+) -> Option<(DVec3, DVec3, (Hint, Hint))> {
+    let eval = |lambda: f64| {
+        let (mut ta, mut tb) = hints;
+        let x = foot(sa, pa, p + d * lambda, &mut ta);
+        let y = foot(sb, pb, x, &mut tb);
+        (x.distance(y), x, y, (ta, tb))
+    };
+    let mut best = eval(1.0);
+    let start = {
+        let (mut ta, mut tb) = hints;
+        let x = foot(sa, pa, p, &mut ta);
+        foot(sb, pb, x, &mut tb).distance(x)
+    };
+    if best.0 >= start {
+        return None;
+    }
+    // Klammer um das Minimum: verdoppeln, bis es wieder weiter wird; das Minimum liegt dann
+    // zwischen dem vorletzten und dem letzten Faktor (beim ersten Mal zwischen 0 und 2).
+    let mut cur = 1.0;
+    for _ in 0..STRETCH_STEPS {
+        let r = eval(2.0 * cur);
+        if r.0 >= best.0 {
+            break;
+        }
+        best = r;
+        cur *= 2.0;
+    }
+    let (mut a, mut b) = (if cur == 1.0 { 0.0 } else { 0.5 * cur }, 2.0 * cur);
+    // Goldener Schnitt.
+    const G: f64 = 0.618_033_988_749_894_9;
+    let mut x1 = b - G * (b - a);
+    let mut x2 = a + G * (b - a);
+    let (mut f1, mut f2) = (eval(x1), eval(x2));
+    for _ in 0..STRETCH_STEPS {
+        if f1.0 < f2.0 {
+            b = x2;
+            (x2, f2) = (x1, f1);
+            x1 = b - G * (b - a);
+            f1 = eval(x1);
+        } else {
+            a = x1;
+            (x1, f1) = (x2, f2);
+            x2 = a + G * (b - a);
+            f2 = eval(x2);
+        }
+        if b - a <= 1e-15 * b {
+            break;
+        }
+    }
+    for r in [f1, f2] {
+        if r.0 < best.0 {
+            best = r;
+        }
+    }
+    Some((best.1, best.2, best.3))
+}
+
 /// Genaue Stufe für ein Stückpaar, Start beim nächsten Grobpunkt `ca` der ersten Seite.
 fn refine(sa: &Side, pa: &Piece, sb: &Side, pb: &Piece, ca: DVec3) -> Closest {
     let (fa, fb) = (
@@ -320,12 +405,20 @@ fn refine(sa: &Side, pa: &Piece, sb: &Side, pb: &Piece, ca: DVec3) -> Closest {
         // übernehmen, wenn das Paar dadurch näher rückt.
         let d2 = p2 - p;
         let rho = d2.length() / last_step.length();
-        if round % 3 == 2 && rho > 0.0 && rho < 0.95 && d2.dot(last_step) > 0.0 {
-            let (mut ta, mut tb) = (ha, hb);
-            let p3 = foot(sa, pa, p2 + d2 * (rho / (1.0 - rho)), &mut ta);
-            let q3 = foot(sb, pb, p3, &mut tb);
-            if p3.distance(q3) < p2.distance(q2) {
-                (p2, q2, ha, hb) = (p3, q3, ta, tb);
+        if round % 3 == 2 && rho > 0.0 && d2.dot(last_step) > 0.0 {
+            if rho < 0.95 {
+                let (mut ta, mut tb) = (ha, hb);
+                let p3 = foot(sa, pa, p2 + d2 * (rho / (1.0 - rho)), &mut ta);
+                let q3 = foot(sb, pb, p3, &mut tb);
+                if p3.distance(q3) < p2.distance(q2) {
+                    (p2, q2, ha, hb) = (p3, q3, ta, tb);
+                }
+            } else if let Some(r) = stretch(sa, pa, sb, pb, p2, d2, (ha, hb)) {
+                // Kaum noch schneller als der vorige Schritt (streifende Berührung, etwa Zylinder
+                // auf Ebene): in Schrittrichtung weiter suchen.
+                if r.0.distance(r.1) < p2.distance(q2) {
+                    (p2, q2, (ha, hb)) = r;
+                }
             }
         }
         last_step = d2;

@@ -364,3 +364,17 @@ fn center_of_circles_axes_and_profiles() {
     );
     assert_eq!(center(&edge_along(&cube(), DVec3::X, 0)), None);
 }
+
+/// Zwei Zylinderachsen, die nicht parallel sind (x und y), heißen gekreuzt; dann ist `min` nur
+/// genähert. Parallele Achsen und Kreismitten sind es nicht.
+#[test]
+fn crossed_cylinder_axes_are_flagged() {
+    let x = (Center::Axis(DVec3::ZERO, DVec3::X), 2.0);
+    let y = (Center::Axis(DVec3::new(20.0, 0.0, 10.0), DVec3::Y), 2.0);
+    assert!(circle_pair(x, y).crossed);
+    let x2 = (Center::Axis(DVec3::new(0.0, 5.0, 0.0), -DVec3::X), 1.0);
+    assert!(!circle_pair(x, x2).crossed);
+    let point = (Center::Point(DVec3::new(0.0, 0.0, 3.0)), 1.0);
+    assert!(!circle_pair(x, point).crossed);
+    assert!(!circle_pair(point, point).crossed);
+}
