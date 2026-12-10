@@ -1,0 +1,141 @@
+# TP 10 Abschluss, Paket 1: Bestandsliste (Messen 10a, Material 10b)
+
+Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b ab Z. 3706) und die Nicht-Ziele der Teilprojekt-Specs. Jede Zeile bekommt einen Punkt dieses Pakets. Grundlage ist die Spec `specs/2026-12-10-tp10-abschluss-design.md`.
+
+**Spalten:** Quelle (Datei:Zeile) | Kurztext | Paket-Punkt | Status.
+
+**Kennungen:** `P1-1` bis `P1-40` sind die Nummern der Spec, Paket 1. `Z-10a-n` und `Z-10b-n` sind Zusatzpunkte aus der Prüfung der Spec („Bestandsliste je Paket“).
+
+**Status-Werte:**
+- `offen`
+- `erledigt` (mit Zusatz in Klammern)
+- `verschoben nach …`
+- `bleibt eigene Festlegung`
+- `Entscheidung, kein offener Punkt`
+
+**Fertig heißt:** Das Paket ist fertig, wenn in der Tabelle kein Status `offen` mehr steht.
+
+**Lücken-Regel:** Ein echter offener Punkt, der hier fehlt, gehört automatisch zu diesem Paket, wenn er in 10a oder 10b liegt. Er bekommt eine neue Zeile und wird nach demselben Maßstab erledigt.
+
+## Bestand
+
+| Quelle (Datei:Zeile) | Kurztext | Paket-Punkt | Status |
+|---|---|---|---|
+| offene-punkte.md:3617 | Mindestabstand gekreuzter Zylinder ist nur Näherung, soll exakt werden | Z-10a-5 | offen |
+| offene-punkte.md:3618 | Erste Messung großer Körper kalt zu langsam, Ziel 150/50 ms | P1-16 | offen |
+| offene-punkte.md:3619 | Flächeninhalt analytischer Flächen per Green/Romberg | – | Entscheidung, kein offener Punkt |
+| offene-punkte.md:3620 | Flächeninhalt knotenreicher Freiformflächen braucht 20–145 ms | P1-17 | offen |
+| offene-punkte.md:3621 | Abweichung je Teilstück gerichtet gemessen, Schranke bleibt | – | Entscheidung, kein offener Punkt |
+| offene-punkte.md:3622 | Körper ganz in einem anderen: Abstand Oberfläche–Oberfläche oder 0 | P1-3 | offen |
+| offene-punkte.md:3623 | Face- und Edge-Nummern nach Neuberechnung unsicher | P1-4 | offen |
+| offene-punkte.md:3624 | NURBS-Kreise und -Zylinder aus STEP werden nicht erkannt | P1-5 | offen |
+| offene-punkte.md:3625 | Strg-Fang nach Bildschirmabstand statt 3D-Trefferpunkt | P1-1 | offen |
+| offene-punkte.md:3626 | Komponentenwahl bis TP 17 fest eingestellt | – | verschoben nach TP 17 |
+| offene-punkte.md:3627 | „Auswahl neu“ nutzt Wiederholen-Symbol statt Neustart-Symbol | P1-2 | offen |
+| offene-punkte.md:3628 | Auswahl 2 nur in Umrisslinien heller, Szene gleich | – | verschoben nach TP 29 |
+| offene-punkte.md:3629 | Rundung bei genau .5 geht halb-gerade (12,5 wird 12) | P1-23 | offen |
+| offene-punkte.md:3630 | Messen schließt bei anderem Befehl, Wahlmodus oder Werkzeugwechsel | Z-10a-1 | offen |
+| offene-punkte.md:3631 | Winkelbereiche und ΔXYZ-Regeln nach Spec, Handtest steht aus | Z-10a-2 | offen |
+| offene-punkte.md:3634 | Entartete Richtungen und nicht endliche Hüllen geben 0°/90°/NaN | Z-10a-3 | offen |
+| offene-punkte.md:3635 | Koordinaten über 1e4 mm: Sehnengrenze und Cache-Schlüssel stimmen nicht | P1-26 | offen |
+| offene-punkte.md:3636 | Berührung über globales Flag, streifende Berührung etwa 1e-15 | P1-27 | offen |
+| offene-punkte.md:3637 | Randkurven gelten als eben, Hüllquader ungenauer Flächen nur geschätzt | P1-28 | offen |
+| offene-punkte.md:3638 | Stammfunktionen ohne Betrag, `rule(n)` fällt still auf 16 | P1-29 | offen |
+| offene-punkte.md:3639 | Fußpunkt: fehlende innere Minima, Kegel-Spitze, feste 256 Abtastungen | P1-30 | offen |
+| offene-punkte.md:3640 | Zuwächse an Freiform-Polen bei schrägem Rand übersprungen | P1-31 | offen |
+| offene-punkte.md:3641 | Punkte, Ebenen und Körper haben keinen Umriss, nur Markierung | – | verschoben nach TP 29 |
+| offene-punkte.md:3641 | Schilder überlappen nach dem Klemmen am Ansichtsrand wieder | Z-10a-4 | offen |
+| offene-punkte.md:3642 | Netzkopie und Elemente werden im UI-Thread bei jeder Änderung neu gebaut | P1-19 | offen |
+| offene-punkte.md:3643 | Beschriftungen bleiben nach Sprachwechsel alt | P1-24 | offen |
+| offene-punkte.md:3643 | Schreibfehler der Konfiguration werden ignoriert (Lücke, Messen) | P1-35 | offen |
+| offene-punkte.md:3644 | Werte beim Ziehen einer Auswahl kurz weg, exakter Punktvergleich | P1-18 | offen |
+| offene-punkte.md:3645 | Alte Paar-Linie und alter Kopierwert nach Wechsel von Auswahl 2 | P1-25 | offen |
+| offene-punkte.md:3648 | Handtest: Rundung bei genau .5 gegen Fusion prüfen | P1-23 | offen |
+| offene-punkte.md:3649 | Handtest: schließt Messen in Fusion bei anderem Befehl? | Z-10a-1 | offen |
+| offene-punkte.md:3650 | Handtest: Auswahl 2 nur in Umrisslinien heller, reicht das? | – | verschoben nach TP 29 |
+| offene-punkte.md:3651 | Handtest: alte Paar-Linie und Wert beim Ziehen | P1-25 | offen |
+| offene-punkte.md:3652 | Handtest: Face-/Edge-Nummern nach Neuberechnung | P1-4 | offen |
+| offene-punkte.md:3653 | Handtest: Strg-Fang nach Bildschirmabstand, Hover bei Punkten und Profilen | P1-1 | offen |
+| offene-punkte.md:3654 | Handtest: Winkelbereiche und ΔXYZ-Regeln | Z-10a-2 | offen |
+| offene-punkte.md:3655 | Handtest: Körper ganz in einem anderen, Abstand größer 0 | P1-3 | offen |
+| offene-punkte.md:3658 | Halbkanten entdoppeln, erste Kurve umdrehen, Lücken unter `seam_tol` | P1-32 | offen |
+| offene-punkte.md:3659 | `solid_mesh` vernetzt ganzen Körper, `refine` rechnet Lot neu | P1-20 | offen |
+| offene-punkte.md:3660 | Gauß-Legendre mehrfach im Repo, `loop_length` summiert unsortiert | P1-29 | offen |
+| offene-punkte.md:3661 | `MeasureProfiles`: Altlasten, Profil ohne Tiefe, Hover ohne Element | P1-33 | offen |
+| offene-punkte.md:3662 | Testlücken 10a (Zoll, Klammerwerte, Winkel, Bögen, Filter u. a.) | P1-38 | offen |
+| offene-punkte.md:3662 | Klemmtest-Mutationsprobe, Warm-Test-Speicher, Strg/Umschalt im Fenster | Z-10a-6 | offen |
+| offene-punkte.md:3663 | Doppelter Code: Sehnenformel, `to2`, Hüllquader-Faltung, Einheitenlisten | P1-34 | offen |
+| offene-punkte.md:3664 | Wackeltest `install_button_starts_link_install` zeitabhängig | P1-37 | offen |
+| offene-punkte.md:3712 | Material färbt den Körper nicht (Erscheinungsbild prüfen) | Z-10b-1 | erledigt (Erscheinungsbild) |
+| offene-punkte.md:3713 | Material nur je Körper, Standardmaterial je Dokument | – | verschoben nach TP 17 |
+| offene-punkte.md:3714 | Netzkörper bekommen Näherungswerte mit „≈“, Fusion zeigt nur Netzangaben | P1-6 | offen |
+| offene-punkte.md:3715 | Rechtsklick „Physisches Material …“ zusätzlich zu Fusion | Z-10b-2 | offen |
+| offene-punkte.md:3716 | Eigene Materialien in `config.json`, Kopie je Dokument | – | Entscheidung, kein offener Punkt |
+| offene-punkte.md:3717 | Genauigkeit ab Werk „Hoch“ statt Fusion-„Niedrig“ | P1-7 | offen |
+| offene-punkte.md:3718 | Startliste und Dichtewerte gegen Materialbibliothek prüfen | P1-8 | offen |
+| offene-punkte.md:3719 | Browser-Ordner „Analyse“ schon in 10b | – | Entscheidung, kein offener Punkt |
+| offene-punkte.md:3720 | Dateiformat 25, „Kein Material“ ersetzt Stahl-Regel | – | Entscheidung, kein offener Punkt |
+| offene-punkte.md:3721 | Richtigkeit vor Laufzeitziel | – | Entscheidung, kein offener Punkt |
+| offene-punkte.md:3725 | Mehrfachauswahl zeigt Körper nur als Umriss statt gefärbt | Z-10b-3 | offen |
+| offene-punkte.md:3725 | Strg-Mehrfachauswahl als neue App-Funktion, Regeln der Liste | – | Entscheidung, kein offener Punkt |
+| offene-punkte.md:3726 | Einstellung „Standardmaterial“ unter „Darstellung“ | – | Entscheidung, kein offener Punkt |
+| offene-punkte.md:3727 | Menüplatz „Physisches Material …“ unter „Bearbeiten“ | – | Entscheidung, kein offener Punkt |
+| offene-punkte.md:3728 | Kontextmenü am Körper, „Eigenschaften“ nur dort | – | Entscheidung, kein offener Punkt |
+| offene-punkte.md:3729 | Eigener Andockschlüssel `material_edit` | – | Entscheidung, kein offener Punkt |
+| offene-punkte.md:3730 | Ziehen färbt nur Umriss und Fläche, nicht den ganzen Körper | Z-10b-3 | offen |
+| offene-punkte.md:3731 | Schwerpunkt-Fenster füllt Körperfeld per Klick, schließt bei Moduswechsel | – | Entscheidung, kein offener Punkt |
+| offene-punkte.md:3732 | Schwerpunkt-Ort rechnet je Bild aus Cache und Material | – | Entscheidung, kein offener Punkt |
+| offene-punkte.md:3733 | Analysen: Kennungen, Namen, Auge am Ordner | – | Entscheidung, kein offener Punkt |
+| offene-punkte.md:3734 | Fangen beim Messen: Symbol gewinnt vor dem, was dahinter liegt | – | Entscheidung, kein offener Punkt |
+| offene-punkte.md:3735 | `MassError::NotMeasurable` für nicht integrierbare Flächen | – | Entscheidung, kein offener Punkt |
+| offene-punkte.md:3736 | `BodyMass::combine` bezieht Tensor auf mittlere Dichte | – | Entscheidung, kein offener Punkt |
+| offene-punkte.md:3737 | Einheiten cm und m gebaut, aber nicht erreichbar | Z-10b-4 | offen |
+| offene-punkte.md:3737 | Eigenschaftenfeld zeigt für Volumen und Fläche zwei statt drei Stellen | P1-12 | offen |
+| offene-punkte.md:3738 | Netzkörper: innen gekehrtes Netz zählt wie Körper, offenes Netz Näherung | – | Entscheidung, kein offener Punkt |
+| offene-punkte.md:3742 | Laufzeit Grundkörper unter 5 ms gemessen, Ziel erreicht | – | erledigt (Ziel erreicht) |
+| offene-punkte.md:3743 | Keine STEP-Probe mit rund 500 Flächen, 1-s-Ziel ungeprüft | P1-40 | offen |
+| offene-punkte.md:3744 | `MassCache` verwirft bei jedem Stand alle Ergebnisse | P1-21 | offen |
+| offene-punkte.md:3745 | Plug-in-Tests schlagen unter Last manchmal fehl | P1-37 | offen |
+| offene-punkte.md:3749 | Ältere PDFs und Zeichnungen zeigen noch „Stahl“ | P1-36 | erledigt (Klärung, kein Code) |
+| offene-punkte.md:3750 | Entf bei Mehrfachauswahl löscht nur den zuletzt gewählten Körper | P1-10 | offen |
+| offene-punkte.md:3751 | Gemischte Materialien ergeben Stücklistenzeile „Stahl, PLA“ | P1-9 | verschoben nach TP 17 |
+| offene-punkte.md:3752 | STEP-Schale mit verkehrter Orientierung gilt als nicht geschlossen | P1-11 | offen |
+| offene-punkte.md:3753 | Kopie im Dokument lässt sich nicht aus der Bibliothek erneuern | P1-15 | offen |
+| offene-punkte.md:3755 | Strg-Liste und Anker bei Direktzuweisung | P1-35 | offen |
+| offene-punkte.md:3756 | Fehlertexte werden im Rechen-Thread übersetzt | P1-24 | offen |
+| offene-punkte.md:3757 | Zwischenspeicher verwirft bei jeder Modelländerung alles | P1-21 | offen |
+| offene-punkte.md:3758 | Eigenschaftenfeld zeigt 2 statt 3 Nachkommastellen | P1-12 | offen |
+| offene-punkte.md:3759 | Ausgeblendete Analyse bleibt beim Messen wählbar | P1-13 | offen |
+| offene-punkte.md:3760 | Menüsymbol von „Schwerpunkt“ ist das Messen-Symbol | P1-14 | offen |
+| offene-punkte.md:3761 | Zeichnungsansicht aktualisiert Schwerpunkt-Werte im Eigenschaftenfeld nicht | – | verschoben nach Zeichnungen Stufe 2 |
+| offene-punkte.md:3762 | `add_center_of_mass` an `MAX_ANALYSES` ohne Rückmeldung | P1-35 | offen |
+| offene-punkte.md:3763 | Doppelte Namen in handbearbeiteter `config.json` | P1-35 | offen |
+| offene-punkte.md:3764 | Schreibfehler beim Schließen bleibt unsichtbar | P1-35 | offen |
+| offene-punkte.md:3765 | `title_material_auto` ist nicht zwischengespeichert | P1-22 | offen |
+| offene-punkte.md:3766 | Schwerpunkt hat keine eigene Fehlerschranke | P1-35 | offen |
+| offene-punkte.md:3767 | Dünne Freiformkörper brauchen doppelte Rechenzeit | P1-22 | offen |
+| offene-punkte.md:3768 | `parse_density` nimmt keinen Exponenten an | P1-35 | offen |
+| offene-punkte.md:3769 | Testlücken 10b (Symbol wandert, Messen nach Löschen, Mehrfachauswahl u. a.) | P1-39 | offen |
+| offene-punkte.md:3770 | Laufende Aufträge eines abgewählten Körpers werden nicht abgebrochen | P1-35 | offen |
+| 2026-11-24-messen-design.md:25 | Komponenten-Filter erst mit Komponenten | – | verschoben nach TP 17 |
+| 2026-11-24-messen-design.md:26 | Masse, Dichte, Trägheit, Schwerpunkt gehören zu 10b | – | erledigt (10b) |
+| 2026-11-24-messen-design.md:27 | Messen im Arbeitsbereich Zeichnung | – | verschoben nach Zeichnungen Stufe 2 |
+| 2026-11-24-messen-design.md:28 | Messungen werden nicht im Dokument gespeichert | – | Entscheidung, kein offener Punkt |
+| 2026-11-24-messen-design.md:29 | Messen an Netzkörpern nutzt das Netz als echte Geometrie | – | Entscheidung, kein offener Punkt |
+| 2026-11-25-material-design.md:39 | Erscheinungsbild (Farbe, Textur) kommt in eigenem Schritt | – | erledigt (Erscheinungsbild) |
+| 2026-11-25-material-design.md:40 | Fortsetzung: Farbe des Materials erst nach 10b | – | erledigt (Erscheinungsbild) |
+| 2026-11-25-material-design.md:41 | Material an Komponenten und Vererbung | – | verschoben nach TP 17 |
+| 2026-11-25-material-design.md:42 | Mechanische Kennwerte und Simulation | – | Entscheidung, kein offener Punkt |
+| 2026-11-25-material-design.md:43 | Füllgrad beim 3D-Druck wird nicht eingerechnet | – | Entscheidung, kein offener Punkt |
+| 2026-11-25-material-design.md:44 | Materialien aus Dateien laden | – | Entscheidung, kein offener Punkt |
+| 2026-11-25-material-design.md:45 | Schriftfeld-Feld „Gewicht“ bleibt Blatt-Text | – | Entscheidung, kein offener Punkt |
+
+## In Fusion nachsehen
+
+Hier sammelt das Paket die Punkte „eigene Festlegung, nicht von Fusion bestätigt“, für die sich kein Beleg findet. Dennis vergleicht sie im Handtest in Fusion. Aktuell noch leer; die Tasks tragen ihre Punkte hier ein (mit Kennung und einem Satz in eigenen Worten).
+
+## Verschoben
+
+- TP 17 (Komponenten): offene-punkte.md:3626, 3713, 3751 (P1-9); Messen-Spec:25; Material-Spec:41.
+- TP 29 (Darstellung der Auswahl): offene-punkte.md:3628, 3641 (Umrisse), 3650.
+- Zeichnungen Stufe 2: offene-punkte.md:3761; Messen-Spec:27.
