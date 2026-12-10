@@ -1569,7 +1569,7 @@ fn face_survives_a_real_recompute_that_shifts_ids() {
     assert_eq!(r.state().bodies.len(), 1);
     // Die Deckfläche wählen (über ihre Marke).
     let old = Arc::clone(&r.state().bodies[0].solid);
-    let wall = old
+    let cap = old
         .faces
         .iter()
         .map(|(id, _)| id)
@@ -1584,7 +1584,7 @@ fn face_survives_a_real_recompute_that_shifts_ids() {
     r.state().measure_pick.as_mut().unwrap().clicked =
         Some(MeasureTarget::Face(planora_render::FaceRef {
             body: 0,
-            face: wall,
+            face: cap,
         }));
     r.settle();
     let (n0, c0) = face_of_selection(&mut r).expect("gewählt");
@@ -1606,13 +1606,7 @@ fn face_survives_a_real_recompute_that_shifts_ids() {
     let Some(MeasureTarget::Face(f)) = r.sel()[0] else {
         panic!("Auswahl verloren: {:?}", r.sel());
     };
-    for (id, fc) in new.faces.iter() {
-        eprintln!("DBG neu {} {:?}", id.index(), fc.tag);
-    }
-    for (id, fc) in old.faces.iter() {
-        eprintln!("DBG alt {} {:?}", id.index(), fc.tag);
-    }
-    assert_ne!(f.face, wall, "Id hat sich verschoben");
+    assert_ne!(f.face, cap, "Id hat sich verschoben");
     assert_eq!(
         new.faces[f.face].tag.as_ref().map(|t| t.role.as_str()),
         Some("Deckel")
@@ -1664,11 +1658,6 @@ fn face_and_edge_follow_a_body_moved_far() {
     r.ws.active_tab_mut().observe_history(false);
     r.settle();
     assert!(r.state().info.is_none(), "{:?}", r.state().info);
-    let inf = r.state().info.clone();
-    eprintln!("DBG info {:?} sel {:?}", inf, r.sel());
-    for (id, fc) in r.state().bodies[0].solid.faces.iter() {
-        eprintln!("DBG moved {} {:?}", id.index(), fc.tag);
-    }
     let (_, c1) = face_of_selection(&mut r).expect("Fläche folgt");
     assert!((c1 - top_c - DVec3::new(50.0, 0.0, 0.0)).length() < 1e-9);
     let Some(MeasureTarget::Edge(e)) = r.sel()[1] else {

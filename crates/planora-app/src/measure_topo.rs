@@ -87,8 +87,9 @@ pub fn refind_face(old: &Solid, face: Id<Face>, new: &Solid) -> Option<Id<Face>>
 
 /// Wie [`refind_face`] für Kanten: gleiche Id mit gleichem Ort → dieselbe; sonst die einzige
 /// Kante gleicher Art zwischen den wiedergefundenen Nachbarflächen (hat die alte Kante genau
-/// zwei verschiedene Nachbarflächen, und beide werden eindeutig wiedergefunden, etwa über ihre
-/// Marken; so folgt die Kante ihrer Fläche, auch wenn der ganze Körper verschoben wurde); sonst
+/// zwei verschiedene Nachbarflächen, die sich nur in dieser Kante treffen, und beide werden
+/// eindeutig wiedergefunden, etwa über ihre Marken; so folgt die Kante ihrer Fläche, auch wenn
+/// der ganze Körper verschoben wurde; sonst, auch bei Schwesterkanten,
 /// die einzige Kante gleicher Kurvenart mit Mittelpunkt und Endpunkten (in beliebiger Richtung)
 /// innerhalb `REFIND_TOL_REL · Diagonale`; sonst `None`.
 pub fn refind_edge(old: &Solid, edge: Id<Edge>, new: &Solid) -> Option<Id<Edge>> {
@@ -110,16 +111,25 @@ pub fn refind_edge(old: &Solid, edge: Id<Edge>, new: &Solid) -> Option<Id<Edge>>
     if new.edges.get(edge).is_some() && near(edge, SAME_TOL_REL * diag) {
         return Some(edge);
     }
-    // Über die Nachbarflächen.
+    // Über die Nachbarflächen, aber nur, wenn die Kante im alten Körper die einzige gemeinsame
+    // Kante der beiden Flächen war (sonst wäre eine Schwesterkante nicht zu unterscheiden, und
+    // fiele die gewählte weg, würde die andere falsch zugeordnet). Kein Treffer: Geometrie.
     if let [fa, fb] = edge_faces(old, edge)[..]
+        && face_edges(old, fa)
+            .iter()
+            .filter(|e| face_edges(old, fb).contains(e))
+            .count()
+            == 1
         && let (Some(na), Some(nb)) = (refind_face(old, fa, new), refind_face(old, fb, new))
         && na != nb
     {
         let (ea, eb) = (face_edges(new, na), face_edges(new, nb));
-        return unique(
-            ea.into_iter()
-                .filter(|e| eb.contains(e) && new.edges[*e].curve.kind() == kind),
-        );
+        let shared = ea
+            .into_iter()
+            .filter(|e| eb.contains(e) && new.edges[*e].curve.kind() == kind);
+        if let Some(found) = unique(shared) {
+            return Some(found);
+        }
     }
     unique(
         new.edges
@@ -439,6 +449,144 @@ mod tests {
         let (a, b) = (edge_key(&old, e).unwrap(), edge_key(&moved, g).unwrap());
         assert!((b.mid - a.mid - DVec3::new(50.0, 0.0, 0.0)).length() < 1e-9);
         assert!(refind_face(&old, t, &moved).is_some());
+    }
+
+    /// Würfel mit Marken, bei dem Deckel und Wand 1 zwei Kanten gemeinsam haben (wie Ebene und
+    /// Halbzylinder eines Langlochs): `(Körper, Deckel, Wand, Kante 1, Kante 2)`.
+    fn slot_like() -> (Solid, Id<Face>, Id<Face>, Id<Edge>, Id<Edge>) {
+        let mut s = tagged(&cube(), |id| format!("R{}", id.index()));
+        let t = top(&s);
+        let t_edges = face_edges(&s, t);
+        let e1 = t_edges[0];
+        // Wand: die Fläche, die e1 mit dem Deckel teilt.
+        let w = edge_faces(&s, e1).into_iter().find(|f| *f != t).unwrap();
+        // e2: eine Kante, die der Deckel nicht benutzt; beide Flächen bekommen sie dazu.
+        let e2 = s
+            .edges
+            .iter()
+            .map(|(id, _)| id)
+            .find(|e| !face_edges(&s, t).contains(e) && !face_edges(&s, w).contains(e))
+            .unwrap();
+        for f in [t, w] {
+            s.faces[f].outer.half_edges.push(planora_kernel::HalfEdge {
+                edge: e2,
+                forward: true,
+            });
+        }
+        (s, t, w, e1, e2)
+    }
+
+    /// Ids der Kanten umdrehen (Schleifen zeigen auf die neuen Ids).
+    fn reversed_edge_ids(s: &Solid) -> Solid {
+        let mut n = s.clone();
+        let m = s.edges.len();
+        let mut edges: Arena<Edge> = Arena::new();
+        let ids: Vec<Id<Edge>> = s.edges.iter().map(|(id, _)| id).collect();
+        for id in ids.iter().rev() {
+            edges.push(s.edges[*id].clone());
+        }
+        n.edges = edges;
+        let fids: Vec<Id<Face>> = n.faces.iter().map(|(i, _)| i).collect();
+        for fid in fids {
+            let f = &mut n.faces[fid];
+            for lp in std::iter::once(&mut f.outer).chain(f.inner.iter_mut()) {
+                for he in &mut lp.half_edges {
+                    he.edge = Id::from_index(m - 1 - he.edge.index());
+                }
+            }
+        }
+        n
+    }
+
+    #[test]
+    fn sister_edges_between_the_same_faces_are_told_apart_by_geometry() {
+        let (old, _, _, e1, e2) = slot_like();
+        let new = reversed_edge_ids(&old);
+        let m = old.edges.len();
+        assert_eq!(
+            refind_edge(&old, e1, &new).unwrap().index(),
+            m - 1 - e1.index()
+        );
+        assert_eq!(
+            refind_edge(&old, e2, &new).unwrap().index(),
+            m - 1 - e2.index()
+        );
+    }
+
+    #[test]
+    fn vanished_edge_is_not_replaced_by_its_sister() {
+        let (old, _, _, e1, e2) = slot_like();
+        // e1 entfällt ganz (aus der Arena und aus allen Schleifen); e2 bleibt.
+        let mut new = old.clone();
+        let mut edges: Arena<Edge> = Arena::new();
+        for (id, e) in old.edges.iter() {
+            if id != e1 {
+                edges.push(e.clone());
+            }
+        }
+        new.edges = edges;
+        let fids: Vec<Id<Face>> = new.faces.iter().map(|(i, _)| i).collect();
+        for fid in fids {
+            let f = &mut new.faces[fid];
+            for lp in std::iter::once(&mut f.outer).chain(f.inner.iter_mut()) {
+                lp.half_edges.retain(|he| he.edge != e1);
+                for he in &mut lp.half_edges {
+                    if he.edge.index() > e1.index() {
+                        he.edge = Id::from_index(he.edge.index() - 1);
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            refind_edge(&old, e1, &new),
+            None,
+            "leeren, nicht Schwesterkante"
+        );
+        assert!(
+            refind_edge(&old, e2, &new).is_some(),
+            "Schwesterkante selbst bleibt"
+        );
+    }
+
+    #[test]
+    fn twin_that_moved_by_a_fraction_is_not_refound() {
+        let base = cube();
+        let t = top(&base);
+        let b = base
+            .faces
+            .iter()
+            .min_by(|a, c| {
+                let z = |i| face_centroid(&base, i).unwrap().z;
+                z(a.0).total_cmp(&z(c.0))
+            })
+            .map(|(id, _)| id)
+            .unwrap();
+        let old = tagged(&base, |id| {
+            if id == t || id == b {
+                "Zwilling".into()
+            } else {
+                format!("Wand {}", id.index())
+            }
+        });
+        let nudged = AnalyticKernel::default()
+            .transform(
+                &old,
+                &planora_math::DMat4::from_translation(DVec3::new(1e-3, 0.0, 0.0)),
+            )
+            .unwrap();
+        assert_eq!(
+            refind_face(&old, t, &nudged),
+            None,
+            "Zwillinge nur unverändert"
+        );
+        // Eine eindeutig markierte Fläche folgt derselben Verschiebung über ihre Marke.
+        let wall = old
+            .faces
+            .iter()
+            .map(|(i, _)| i)
+            .find(|i| *i != t && *i != b)
+            .unwrap();
+        assert!(refind_face(&old, wall, &nudged).is_some());
     }
 
     #[test]
