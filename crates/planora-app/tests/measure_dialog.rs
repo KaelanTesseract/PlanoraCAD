@@ -1498,15 +1498,12 @@ fn undo_redo_never_jumps_to_another_face() {
     r.click_model(top(0.0));
     r.settle();
     let (n0, c0) = face_of_selection(&mut r).expect("gewählt");
-    let check = |r: &mut Rig, z: f64| match face_of_selection(r) {
-        Some((n, c)) => {
-            assert!((n - n0).length() < 1e-9, "gleiche Normale");
-            assert!((c - DVec3::new(c0.x, c0.y, z)).length() < 1e-9, "{c:?}");
-        }
-        None => {
-            assert_eq!(r.sel()[0], None);
-            assert_eq!(r.state().info, Some(tr("measure-selection-lost")));
-        }
+    // Die Box behält ihre Flächenmarken: hier muss die Fläche immer wiedergefunden werden;
+    // Leeren wäre ein Fehler (sonst fiele eine Regression „leert immer“ nicht auf).
+    let check = |r: &mut Rig, z: f64| {
+        let (n, c) = face_of_selection(r).expect("wiedergefunden, nicht geleert");
+        assert!((n - n0).length() < 1e-9, "gleiche Normale");
+        assert!((c - DVec3::new(c0.x, c0.y, z)).length() < 1e-9, "{c:?}");
     };
     set_height(&mut r, 12.0);
     r.settle();
@@ -1517,4 +1514,169 @@ fn undo_redo_never_jumps_to_another_face() {
     commands::run_action(&mut r.ws, Action::Redo);
     r.settle();
     check(&mut r, 12.0);
+}
+
+/// Rechteck 20 × 10 als Skizzen-Feature, 5 mm hoch extrudiert.
+fn extruded_plate(r: &mut Rig) -> planora_feature::FeatureId {
+    use planora_feature::{FeatureKind, ProfileSel, SketchFeature, SketchPlane};
+    use planora_math::{DVec2, Frame, Tolerance};
+    use planora_sketch::model::Sketch;
+    let s = r.state();
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    sk.add_rectangle(DVec2::ZERO, DVec2::new(20.0, 10.0))
+        .unwrap();
+    let id = s
+        .document
+        .add_feature(
+            "Skizze",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(planora_app::state::StandardPlane::XY),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    s.document
+        .add_feature(
+            "Extrusion",
+            FeatureKind::Extrude {
+                sketch: id,
+                profiles: ProfileSel::Index(0),
+                height: 5.0,
+                taper: 0.0,
+            },
+        )
+        .unwrap();
+    s.refresh();
+    r.ws.active_tab_mut().observe_history(false);
+    id
+}
+
+/// Echte Neuberechnung mit verschobenen Ids: In die Skizze unter der Extrusion kommt ein Loch,
+/// die Seitenflächen des Lochs schieben die Ids; die gewählte Fläche bleibt die richtige.
+#[test]
+fn face_survives_a_real_recompute_that_shifts_ids() {
+    use planora_feature::FeatureKind;
+    let mut ws = workspace("planora-messen-loch");
+    {
+        let tab = ws.active_tab_mut();
+        aim(&mut tab.state);
+    }
+    let mut r = Rig::with(ws);
+    let sketch = extruded_plate(&mut r);
+    assert_eq!(r.state().bodies.len(), 1);
+    // Die Deckfläche wählen (über ihre Marke).
+    let old = Arc::clone(&r.state().bodies[0].solid);
+    let wall = old
+        .faces
+        .iter()
+        .map(|(id, _)| id)
+        .find(|&id| {
+            old.faces[id]
+                .tag
+                .as_ref()
+                .is_some_and(|t| t.role == "Deckel")
+        })
+        .expect("Deckel");
+    r.frame(vec![]);
+    r.state().measure_pick.as_mut().unwrap().clicked =
+        Some(MeasureTarget::Face(planora_render::FaceRef {
+            body: 0,
+            face: wall,
+        }));
+    r.settle();
+    let (n0, c0) = face_of_selection(&mut r).expect("gewählt");
+    // Loch in der Skizze.
+    r.state()
+        .document
+        .update(sketch, |k| {
+            if let FeatureKind::Sketch(sf) = k {
+                let m = sf.sketch.add_point(10.0, 5.0).unwrap();
+                sf.sketch.add_circle(m, 2.0).unwrap();
+            }
+        })
+        .unwrap();
+    r.state().refresh();
+    r.ws.active_tab_mut().observe_history(false);
+    r.settle();
+    let new = Arc::clone(&r.state().bodies[0].solid);
+    assert!(new.faces.len() > old.faces.len(), "Lochwand dazugekommen");
+    let Some(MeasureTarget::Face(f)) = r.sel()[0] else {
+        panic!("Auswahl verloren: {:?}", r.sel());
+    };
+    for (id, fc) in new.faces.iter() {
+        eprintln!("DBG neu {} {:?}", id.index(), fc.tag);
+    }
+    for (id, fc) in old.faces.iter() {
+        eprintln!("DBG alt {} {:?}", id.index(), fc.tag);
+    }
+    assert_ne!(f.face, wall, "Id hat sich verschoben");
+    assert_eq!(
+        new.faces[f.face].tag.as_ref().map(|t| t.role.as_str()),
+        Some("Deckel")
+    );
+    let (n1, c1) = face_of_selection(&mut r).unwrap();
+    assert!(
+        (n1 - n0).length() < 1e-9 && (c1 - c0).length() < 1e-9,
+        "dieselbe Wand"
+    );
+    assert!(r.state().info.is_none());
+}
+
+/// Ganzer Körper um mehr als 1 % der Diagonale verschoben: Fläche und Kante folgen ihren Marken.
+#[test]
+fn face_and_edge_follow_a_body_moved_far() {
+    let mut r = one_box("planora-messen-weit");
+    let old = Arc::clone(&r.state().bodies[0].solid);
+    let edge = old.edges_between(|t| t.role == "Deckel", |t| t.role == "Wand 1")[0];
+    let (_, top_c) = {
+        r.click_model(top(0.0));
+        r.settle();
+        face_of_selection(&mut r).expect("Fläche gewählt")
+    };
+    // Kante in Feld 2 wählen.
+    r.state().measure_pick.as_mut().unwrap().clicked =
+        Some(MeasureTarget::Edge(planora_render::EdgeRef {
+            body: 0,
+            edge,
+        }));
+    r.frame(vec![]);
+    r.settle();
+    assert!(matches!(r.sel()[0], Some(MeasureTarget::Face(_))));
+    assert!(
+        matches!(r.sel()[1], Some(MeasureTarget::Edge(_))),
+        "{:?}",
+        r.sel()
+    );
+    // Die Lage des Quaders ändern: derselbe Körper (gleiche Quelle), alles um 50 mm nach x.
+    let id = r.state().document.features()[0].id;
+    r.state()
+        .document
+        .update(id, |k| {
+            if let planora_feature::FeatureKind::Box { origin, .. } = k {
+                origin.x += 50.0;
+            }
+        })
+        .unwrap();
+    r.state().refresh();
+    r.ws.active_tab_mut().observe_history(false);
+    r.settle();
+    assert!(r.state().info.is_none(), "{:?}", r.state().info);
+    let inf = r.state().info.clone();
+    eprintln!("DBG info {:?} sel {:?}", inf, r.sel());
+    for (id, fc) in r.state().bodies[0].solid.faces.iter() {
+        eprintln!("DBG moved {} {:?}", id.index(), fc.tag);
+    }
+    let (_, c1) = face_of_selection(&mut r).expect("Fläche folgt");
+    assert!((c1 - top_c - DVec3::new(50.0, 0.0, 0.0)).length() < 1e-9);
+    let Some(MeasureTarget::Edge(e)) = r.sel()[1] else {
+        panic!("Kante verloren: {:?}", r.sel());
+    };
+    let solid = Arc::clone(&r.state().bodies[0].solid);
+    let a = &old.edges[edge];
+    let b = &solid.edges[e.edge];
+    let mid = |x: &planora_kernel::Edge| x.curve.point(0.5 * (x.t0 + x.t1));
+    assert!((mid(b) - mid(a) - DVec3::new(50.0, 0.0, 0.0)).length() < 1e-9);
 }
