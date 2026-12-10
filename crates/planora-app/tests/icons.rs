@@ -501,3 +501,32 @@ fn restart_has_its_own_icon() {
         }
     }
 }
+
+/// P1-14: „Prüfen → Schwerpunkt“ hat ein eigenes gezeichnetes Symbol, nicht das Messen-Symbol.
+#[test]
+fn center_of_mass_has_its_own_icon() {
+    use icons::{HandIcon, IconSource};
+    assert!(HAND_DRAWN.contains(&HandIcon::CenterOfMass));
+    let source = planora_app::center_of_mass::menu_icon();
+    assert_eq!(source, IconSource::Hand(HandIcon::CenterOfMass));
+    assert_ne!(source, IconSource::Font(Icon::Distance));
+    let color = icons::stroke_color(false, true);
+    let shapes = |h: HandIcon| {
+        let ctx = egui::Context::default();
+        let mut o = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(16.0, 16.0));
+            icons::paint_hand_icon(ui.painter(), rect, h, color);
+        });
+        o.textures_delta.clear();
+        format!(
+            "{:?}",
+            o.shapes.iter().map(|c| &c.shape).collect::<Vec<_>>()
+        )
+    };
+    let own = shapes(HandIcon::CenterOfMass);
+    for &h in HAND_DRAWN {
+        if h != HandIcon::CenterOfMass {
+            assert_ne!(shapes(h), own, "{h:?} draws the same");
+        }
+    }
+}

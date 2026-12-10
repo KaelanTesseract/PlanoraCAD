@@ -3033,7 +3033,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     // Schwerpunkt (10b): ohne Standardtaste; wie Fusion unter „Prüfen“ nach „Messen“. Legt eine
     // Analyse an, ist also in alten Versionen gesperrt wie die anderen Modellbefehle.
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::CenterOfMass);
-    let source = icons::IconSource::Font(icons::Icon::Distance);
+    let source = crate::center_of_mass::menu_icon();
     if icons::source_entry_keys(
         ui,
         source,

@@ -22,7 +22,9 @@
 //!   verfeinert, Sehnenzuwachs, Romberg), mit dem Integranden aus elf Komponenten.
 //!
 //! Abbruch: Jede Fläche wird verfeinert, bis ihr geschätzter Fehler in Volumen, Spur der zweiten
-//! Momente und Fläche unter ihrem Anteil von `tol/10` (relativ zum ganzen Körper) liegt; schafft
+//! Momente und Fläche unter ihrem Anteil von `tol/10` (relativ zum ganzen Körper) liegt und der in
+//! jedem ersten Moment unter ihrem Anteil von `tol/10 · V · Diagonale` (Schwerpunkt auf
+//! `tol/10 · Diagonale` genau); schafft
 //! eine Fläche das bis zur letzten Stufe nicht, oder stößt eine Dreiecksverfeinerung bzw. ein
 //! Kurvenintegral ohne Ziel an ihre Grenze, ist `reached` falsch (Wert trotzdem gezeigt).
 
@@ -55,6 +57,9 @@ const MAX_LEVEL_ANALYTIC: usize = 8;
 const MAX_LEVEL_FREEFORM: usize = 7;
 /// Erste Stufe, auf der Romberg einen Fehler schätzt (zwei extrapolierte Werte ab Stufe 2).
 const MIN_LEVEL: usize = 3;
+/// Relative Schranke der Dreiecksverfeinerung für die Schätzung von Volumen und Fläche vor dem
+/// Durchlauf (nur der Maßstab dünner Körper hängt davon ab).
+const ESTIMATE_REL: f64 = 1e-2;
 
 /// Masseneigenschaften eines Körpers bei Dichte 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -182,21 +187,45 @@ pub fn mass_properties(solid: &Solid, tol: f64, cancel: Cancel) -> Result<BodyMa
     let len = (0.5 * (bbox.1 - bbox.0).length()).max(1e-300);
     let mut ctx = Ctx {
         o,
+        diag: 2.0 * len,
         floor: DEGREE.map(|d| 1e-15 * len.powi(d)),
         weight: DEGREE.map(|d| len.powi(d - 2)),
         rel: (0.1 * tol).clamp(1e-12, 1e-6),
         limit: Cell::new(false),
     };
-    let mut run = integrate_body(&geoms, &ctx, tol, cancel)?;
-    // Absolute Schranke der Dreiecksverfeinerung: Summiert höchstens `rel · Fläche · Maßstab`.
-    // Bei dünnen Körpern (Volumen ≪ Fläche · L) wäre das mehr als das Budget; dann mit dem
-    // Maßstab `V / Fläche · L^(Grad − 3)` noch einmal (summiert höchstens `rel · V · L^(Grad − 3)`).
+    // Ebene Flächen sind genau und hängen nicht vom Maßstab `weight` ab: nur einmal rechnen.
+    let mut planes = Vec::with_capacity(geoms.len());
+    for g in &geoms {
+        if cancel() {
+            return Err(MassError::Cancelled);
+        }
+        planes.push(match &g.surface {
+            Surface::Plane { frame } => Some(plane_face(g, frame, &ctx)),
+            _ => None,
+        });
+    }
+    let planar_limit = ctx.limit.get();
+    // Absolute Schranke der Dreiecksverfeinerung (nur Freiformflächen): Summiert höchstens
+    // `rel · Fläche · Maßstab`. Bei dünnen Körpern (Volumen ≪ Fläche · L) wäre das mehr als das
+    // Budget; dann gilt der Maßstab `V / Fläche · L^(Grad − 3)` (summiert höchstens
+    // `rel · V · L^(Grad − 3)`). V und Fläche schätzt Stufe 0 vorab grob, so reicht ein Durchlauf.
     let freeform = geoms.iter().any(|g| matches!(g.surface, Surface::Nurbs(_)));
-    if freeform && ctx.rel * run.area * ctx.weight[VOL] > 0.1 * tol * run.total[VOL] {
+    let mut rescaled = false;
+    if freeform && let Some((v, a)) = estimate(&geoms, &planes, &ctx, cancel)? {
+        if ctx.rel * a * ctx.weight[VOL] > 0.1 * tol * v {
+            ctx.weight = DEGREE.map(|d| v / a * len.powi(d - 3));
+        }
+        rescaled = true;
+    }
+    let mut run = integrate_body(&geoms, &planes, &ctx, tol, cancel)?;
+    // Ohne brauchbare Schätzung (Stufe 0 ohne positives Volumen) wie früher: nach dem ersten
+    // Durchlauf prüfen und, falls nötig, mit dem Maßstab des Ergebnisses noch einmal.
+    if freeform && !rescaled && ctx.rel * run.area * ctx.weight[VOL] > 0.1 * tol * run.total[VOL] {
         let thick = run.total[VOL] / run.area;
         ctx.weight = DEGREE.map(|d| thick * len.powi(d - 3));
-        ctx.limit.set(false);
-        run = integrate_body(&geoms, &ctx, tol, cancel)?;
+        // Grenzen der ebenen Flächen bleiben gültig; nur die gekrümmten Flächen zählen neu.
+        ctx.limit.set(planar_limit);
+        run = integrate_body(&geoms, &planes, &ctx, tol, cancel)?;
     }
     let reached = run.reached && !ctx.limit.get();
     let (total, area) = (run.total, run.area);
@@ -245,19 +274,57 @@ struct Run {
     reached: bool,
 }
 
-/// Rechnung aller Flächen bis zum Ziel oder zur letzten Stufe.
+/// Grobe Schätzung von Volumen und Fläche aus Stufe 0 (ebene Flächen genau aus `planes`,
+/// gekrümmte mit grober Dreiecksverfeinerung, eigene Grenzmarke). `None`, wenn Volumen oder
+/// Fläche nicht positiv und endlich sind.
+fn estimate(
+    geoms: &[FaceGeom],
+    planes: &[Option<[f64; N]>],
+    ctx: &Ctx,
+    cancel: Cancel,
+) -> Result<Option<(f64, f64)>, MassError> {
+    let coarse = Ctx {
+        o: ctx.o,
+        diag: ctx.diag,
+        floor: ctx.floor,
+        weight: ctx.weight,
+        rel: ESTIMATE_REL,
+        limit: Cell::new(false),
+    };
+    let (mut v, mut a) = (0.0, 0.0);
+    for (g, plane) in geoms.iter().zip(planes) {
+        if cancel() {
+            return Err(MassError::Cancelled);
+        }
+        let x = match plane {
+            Some(x) => *x,
+            None => CurvedFace::new(g, &coarse).romberg.best,
+        };
+        v += x[VOL];
+        a += x[AREA].abs();
+    }
+    let ok = v.is_finite() && a.is_finite() && v > 0.0 && a > 0.0;
+    Ok(ok.then_some((v, a)))
+}
+
+/// Rechnung aller Flächen bis zum Ziel oder zur letzten Stufe; ebene Flächen fertig aus
+/// `planes`.
 fn integrate_body(
     geoms: &[FaceGeom],
+    planes: &[Option<[f64; N]>],
     ctx: &Ctx,
     tol: f64,
     cancel: Cancel,
 ) -> Result<Run, MassError> {
     let mut works: Vec<Work> = Vec::with_capacity(geoms.len());
-    for g in geoms {
+    for (g, plane) in geoms.iter().zip(planes) {
         if cancel() {
             return Err(MassError::Cancelled);
         }
-        let mut w = Work::new(g, ctx);
+        let mut w = match plane {
+            Some(x) => Work::Exact(*x),
+            None => Work::Curved(Box::new(CurvedFace::new(g, ctx))),
+        };
         if let Work::Curved(c) = &mut w {
             while c.level < MIN_LEVEL {
                 if cancel() {
@@ -285,11 +352,13 @@ fn integrate_body(
         }
         // Anteil jeder Fläche am Fehlerbudget tol/10 (relativ zum ganzen Körper)
         let share = 0.1 * tol / curved;
-        let budget = [
-            share * total[VOL],
-            share * (total[SEC] + total[SEC + 1] + total[SEC + 2]).abs(),
-            share * works.iter().map(|w| w.best()[AREA].abs()).sum::<f64>(),
-        ];
+        let budget = Budget {
+            vol: share * total[VOL],
+            // Erste Momente: Schwerpunktfehler höchstens tol/10 · Diagonale.
+            mom: share * total[VOL] * ctx.diag,
+            sec: share * (total[SEC] + total[SEC + 1] + total[SEC + 2]).abs(),
+            area: share * works.iter().map(|w| w.best()[AREA].abs()).sum::<f64>(),
+        };
         let mut busy = false;
         for w in &mut works {
             let Work::Curved(c) = w else { continue };
@@ -357,6 +426,8 @@ fn add(acc: &mut [f64; N], v: &[f64; N]) {
 struct Ctx {
     /// Bezugspunkt (Rahmenmitte).
     o: DVec3,
+    /// Diagonale des Rahmens (Maßstab der Schwerpunktschranke).
+    diag: f64,
     /// Absolute Untergrenze des Fehlers je Komponente (1e-15 · L^Grad) für die Kurvenintegrale.
     floor: [f64; N],
     /// Maßstab je Komponente bezogen auf die Fläche (L^(Grad − 2), bei dünnen Körpern
@@ -457,13 +528,6 @@ enum Work<'a> {
 }
 
 impl Work<'_> {
-    fn new<'a>(g: &'a FaceGeom, ctx: &Ctx) -> Work<'a> {
-        match &g.surface {
-            Surface::Plane { frame } => Work::Exact(plane_face(g, frame, ctx)),
-            _ => Work::Curved(Box::new(CurvedFace::new(g, ctx))),
-        }
-    }
-
     fn best(&self) -> [f64; N] {
         match self {
             Work::Exact(v) => *v,
@@ -809,15 +873,32 @@ impl<'a> CurvedFace<'a> {
         add_total
     }
 
-    /// Geschätzter Fehler (Romberg) in Volumen, Spur der zweiten Momente und Fläche unter dem
-    /// Budget?
-    fn converged(&self, budget: &[f64; 3]) -> bool {
-        let Some(d) = self.romberg.delta else {
-            return false;
-        };
-        d[VOL].abs() <= budget[0]
-            && (d[SEC] + d[SEC + 1] + d[SEC + 2]).abs() <= budget[1]
-            && d[AREA].abs() <= budget[2]
+    /// Geschätzter Fehler (Romberg) unter dem Budget?
+    fn converged(&self, budget: &Budget) -> bool {
+        self.romberg.delta.is_some_and(|d| budget.covers(&d))
+    }
+}
+
+/// Fehlerbudget einer Fläche je Stufe (absolut).
+struct Budget {
+    /// Volumen.
+    vol: f64,
+    /// Jedes der drei ersten Momente (`share · V · Diagonale`).
+    mom: f64,
+    /// Spur der zweiten Momente.
+    sec: f64,
+    /// Fläche.
+    area: f64,
+}
+
+impl Budget {
+    /// Liegt der geschätzte Fehler `d` in Volumen, ersten Momenten, Spur der zweiten Momente und
+    /// Fläche unter dem Budget?
+    fn covers(&self, d: &[f64; N]) -> bool {
+        d[VOL].abs() <= self.vol
+            && d[MOM..MOM + 3].iter().all(|m| m.abs() <= self.mom)
+            && (d[SEC] + d[SEC + 1] + d[SEC + 2]).abs() <= self.sec
+            && d[AREA].abs() <= self.area
     }
 }
 
@@ -1192,4 +1273,32 @@ fn eigen_symmetric(m: DMat3) -> ([f64; 3], [DVec3; 3]) {
         if e[big] < 0.0 { -e } else { e }
     });
     (values, vectors)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// P1-35: Ein Fehler nur in einem ersten Moment (Volumen, zweite Momente und Fläche genau)
+    /// reicht, um weiter zu verfeinern.
+    #[test]
+    fn budget_checks_first_moments() {
+        let budget = Budget {
+            vol: 1e-6,
+            mom: 1e-5,
+            sec: 1e-4,
+            area: 1e-6,
+        };
+        let mut d = [0.0; N];
+        assert!(budget.covers(&d));
+        for i in 0..3 {
+            d[MOM + i] = 2e-5;
+            assert!(
+                !budget.covers(&d),
+                "moment {i} over budget must not converge"
+            );
+            d[MOM + i] = -0.5e-5;
+            assert!(budget.covers(&d), "moment {i} within budget");
+        }
+    }
 }

@@ -482,6 +482,9 @@ pub struct AppState {
     pub com_view: std::collections::BTreeMap<u32, crate::center_of_mass::ComView>,
     /// Zählt jede Änderung an `com_view` (Messen rechnet die Auswahl dann neu).
     pub com_version: u64,
+    /// Zwischenspeicher von [`AppState::title_material`]: Schlüssel (Inhaltsstand des Dokuments,
+    /// Sprache) und Text.
+    title_material_cache: RefCell<Option<((u64, planora_i18n::Lang), String)>>,
     /// Vorschau des offenen Querschnitt-Fensters (10c); geht vor den Querschnitten des
     /// Dokuments ([`AppState::active_section`]).
     pub section_live: Option<crate::section_analysis::SectionLive>,
@@ -1185,6 +1188,38 @@ struct SketchFit {
 /// Nächste Kennung für [`AppState::instance`].
 static NEXT_INSTANCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+thread_local! {
+    /// Anzahl der Rechnungen von [`Document::title_material_auto`] über
+    /// [`AppState::title_material`] in diesem Thread (für Tests).
+    static TITLE_MATERIAL_RUNS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Wie oft [`AppState::title_material`] in diesem Thread neu gerechnet hat (nur für Tests).
+#[doc(hidden)]
+pub fn title_material_computations_for_tests() -> u64 {
+    TITLE_MATERIAL_RUNS.with(Cell::get)
+}
+
+impl AppState {
+    /// Automatischer Werkstoff des Schriftfelds ([`Document::title_material_auto`]), je
+    /// Inhaltsstand des Dokuments und Sprache nur einmal gerechnet (P1-22): Die Zeichnung fragt
+    /// ihn in jedem Bild.
+    pub fn title_material(&self) -> String {
+        let count = self.document.content_edit_count();
+        let lang = planora_i18n::current();
+        if let Some(((n, l), text)) = &*self.title_material_cache.borrow()
+            && *n == count
+            && l.id() == lang.id()
+        {
+            return text.clone();
+        }
+        TITLE_MATERIAL_RUNS.with(|c| c.set(c.get() + 1));
+        let text = self.document.title_material_auto();
+        *self.title_material_cache.borrow_mut() = Some(((count, lang), text.clone()));
+        text
+    }
+}
+
 impl Default for AppState {
     fn default() -> Self {
         Self::new()
@@ -1284,6 +1319,7 @@ impl AppState {
             mass_cache: crate::mass_cache::MassCache::default(),
             com_view: std::collections::BTreeMap::new(),
             com_version: 0,
+            title_material_cache: RefCell::new(None),
             section_live: None,
             section_frames: Default::default(),
             section_cache: Default::default(),

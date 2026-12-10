@@ -1031,7 +1031,9 @@ pub fn to_element(state: &AppState, t: &MeasureTarget) -> Option<Element> {
             let (curve, t0, t1) = sketch_of(state, sketch)?.curve_world(curve)?;
             Element::Curve { curve, t0, t1 }
         }
+        // Ein ausgeblendeter Schwerpunkt ist kein Messpunkt (P1-13): die Auswahl fällt weg.
         MeasureTarget::CenterOfMass(id) => {
+            state.document.analysis(id).filter(|a| a.visible)?;
             Element::Point(crate::center_of_mass::point_of(state, id)?)
         }
         MeasureTarget::SectionEdge { body, edge } => {

@@ -845,3 +845,56 @@ fn thin_freeform_plate_is_exact_and_reached() {
     );
     tensor_near(m.inertia_cm, want, "Tensor");
 }
+
+/// P1-35: Der Schwerpunkt hat eine eigene Fehlerschranke (tol/10 · Diagonale). Halber Zylinder
+/// r 10, h 20 mit Freiform-Mantel bei „Niedrig“: Schwerpunkt `4r/(3π)` von der Schnittebene.
+#[test]
+fn center_of_mass_meets_its_own_tolerance() {
+    let (r, h) = (10.0, 20.0);
+    let w = std::f64::consts::FRAC_1_SQRT_2;
+    let half = NurbsCurve::new(
+        2,
+        vec![0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0],
+        vec![
+            DVec3::new(r, 0.0, 0.0),
+            DVec3::new(r, r, 0.0),
+            DVec3::new(0.0, r, 0.0),
+            DVec3::new(-r, r, 0.0),
+            DVec3::new(-r, 0.0, 0.0),
+        ],
+        vec![1.0, w, 1.0, w, 1.0],
+    )
+    .unwrap();
+    let profile = Profile {
+        outer: ProfileLoop {
+            start: DVec2::new(-r, 0.0),
+            segments: vec![
+                Segment::Line {
+                    to: DVec2::new(r, 0.0),
+                },
+                Segment::Nurbs {
+                    curve: Arc::new(half),
+                },
+            ],
+        },
+        holes: vec![],
+    };
+    let s = extrude(&profile, &Frame::WORLD, h, &tol()).unwrap();
+    assert!(
+        s.faces
+            .iter()
+            .any(|(_, f)| matches!(f.surface, Surface::Nurbs(_))),
+        "freeform side face"
+    );
+    let m = mass_properties(&s, Accuracy::Low.tolerance(), &never).unwrap();
+    let diag = (m.bbox.1 - m.bbox.0).length();
+    assert!((diag - 30.0).abs() < 1e-6, "diagonal {diag}");
+    let want = DVec3::new(0.0, 4.0 * r / (3.0 * PI), 0.5 * h);
+    let err = (m.centroid - want).length();
+    assert!(
+        err <= 1e-4 * diag,
+        "centroid {:?} instead of {want:?}: error {err:e} > {:e}",
+        m.centroid,
+        1e-4 * diag
+    );
+}

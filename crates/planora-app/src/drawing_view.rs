@@ -665,7 +665,7 @@ pub fn sheet_context(state: &AppState, id: DrawingId) -> Option<SheetContext> {
         doc_name: state.document_name.clone(),
         index,
         count: all.len(),
-        material: state.document.title_material_auto(),
+        material: state.title_material(),
     })
 }
 
@@ -680,7 +680,7 @@ fn single_context(state: &AppState) -> SheetContext {
         doc_name: state.document_name.clone(),
         index: 1,
         count: 1,
-        material: state.document.title_material_auto(),
+        material: state.title_material(),
     }
 }
 

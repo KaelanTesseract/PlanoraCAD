@@ -4718,6 +4718,7 @@ analysis-remove = Entfernen
 analysis-ok = OK
 analysis-body-gone = (Körper nicht mehr vorhanden)
 analysis-no-bodies = Keine Körper mehr vorhanden
+analysis-limit-reached = Es gibt schon { $max } Analysen; mehr gehen nicht.
 draft-direction-gone = Richtung fehlt
 access-too-many = Zu viele Zugänglichkeitsanalysen sichtbar
 tree-folder-analysis = Analyse

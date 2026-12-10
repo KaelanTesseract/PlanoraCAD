@@ -242,6 +242,11 @@ pub fn point_of(state: &AppState, id: u32) -> Option<DVec3> {
         .and_then(|v| v.point)
 }
 
+/// Symbol des Befehls „Prüfen → Schwerpunkt“ (P1-14): eigene Zeichnung, nicht das Messen-Symbol.
+pub fn menu_icon() -> crate::icons::IconSource {
+    crate::icons::IconSource::Hand(crate::icons::HandIcon::CenterOfMass)
+}
+
 /// Sichtbare Symbole: Kennung und Ort.
 fn visible_glyphs(state: &AppState) -> Vec<(u32, DVec3)> {
     state
@@ -498,14 +503,23 @@ impl CenterOfMassDialog {
     }
 
     /// Übernimmt die Auswahl ins Dokument: legt die Analyse an oder ändert sie. Liefert die
-    /// Kennung.
+    /// Kennung; `0`, wenn keine neue Analyse mehr geht (Grenze erreicht, mit Meldung).
     pub fn apply(&self, state: &mut AppState) -> u32 {
         match self.editing {
             Some(id) => {
                 state.document.edit_center_of_mass(id, self.bodies.clone());
                 id
             }
-            None => state.document.add_center_of_mass(self.bodies.clone()),
+            None => {
+                let id = state.document.add_center_of_mass(self.bodies.clone());
+                if id == 0 {
+                    state.message = Some(tr!(
+                        "analysis-limit-reached",
+                        max = planora_feature::MAX_ANALYSES.to_string()
+                    ));
+                }
+                id
+            }
         }
     }
 

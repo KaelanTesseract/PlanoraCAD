@@ -1010,3 +1010,52 @@ fn delete_key_deletes_the_selected_analysis() {
     assert_eq!(a.st().bodies.len(), bodies, "kein Körper gelöscht");
     assert_eq!(a.undo_label().as_deref(), Some("Analyse löschen"));
 }
+
+/// P1-13: Ein ausgeblendeter Schwerpunkt ist kein Messpunkt. Ist er gewählt und wird dann
+/// ausgeblendet, wird die Auswahl leer; fangen lässt er sich nicht mehr.
+#[test]
+fn hidden_center_of_mass_is_not_a_measure_point() {
+    let mut r = Rig::new("planora-schwerpunkt-verborgen");
+    r.state().set_body_selection(vec![0, 1]);
+    commands::run_action(&mut r.ws, Action::CenterOfMass);
+    let ok = r.settle(3).at(&tr("analysis-ok"));
+    r.click(ok);
+    r.computed();
+    commands::run_action(&mut r.ws, Action::Measure);
+    r.computed();
+    let at = r.screen(DVec3::new(17.5, 5.0, 5.0));
+    r.click(at);
+    let sel = r.ws.active_tab().measure_dialog.as_ref().unwrap().sel;
+    assert_eq!(sel[0], Some(MeasureTarget::CenterOfMass(1)));
+    r.state().document.set_analysis_visible(1, false);
+    r.settle(3);
+    let sel = r.ws.active_tab().measure_dialog.as_ref().unwrap().sel;
+    assert_eq!(
+        sel[0], None,
+        "hidden center of mass must leave the selection"
+    );
+    let cursor = glam::Vec2::new(at.x, at.y);
+    assert_eq!(center_of_mass::glyph_at(r.state(), cursor, VIEW), None);
+}
+
+/// P1-35: Ist die Grenze der Analysen erreicht, meldet OK das, statt still nichts zu tun.
+#[test]
+fn limit_of_analyses_gives_a_message() {
+    let mut a = Rig::new("planora-schwerpunkt-grenze");
+    let key = key_of(a.state(), 0);
+    let max = planora_feature::MAX_ANALYSES;
+    for _ in 0..max {
+        assert_ne!(a.state().document.add_center_of_mass(vec![key]), 0);
+    }
+    a.state().message = None;
+    let id = center_of_mass::CenterOfMassDialog::new(vec![key]).apply(a.state());
+    assert_eq!(id, 0);
+    assert_eq!(a.state().document.materials().analyses.len(), max);
+    assert_eq!(
+        a.state().message,
+        Some(planora_i18n::tr!(
+            "analysis-limit-reached",
+            max = max.to_string()
+        ))
+    );
+}

@@ -105,15 +105,15 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3756 | Fehlertexte werden im Rechen-Thread übersetzt | P1-24 | erledigt (Task 7: `MassFailure` und `ComStatus` halten Schlüssel, Text erst beim Zeichnen; Task 9: Beschriftungen der Messwerte ebenso) |
 | offene-punkte.md:3757 | Zwischenspeicher verwirft bei jeder Modelländerung alles | P1-21 | erledigt (Task 7: wie oben, je Körperstempel) |
 | offene-punkte.md:3758 | Eigenschaftenfeld zeigt 2 statt 3 Nachkommastellen | P1-12 | offen |
-| offene-punkte.md:3759 | Ausgeblendete Analyse bleibt beim Messen wählbar | P1-13 | offen |
-| offene-punkte.md:3760 | Menüsymbol von „Schwerpunkt“ ist das Messen-Symbol | P1-14 | offen |
+| offene-punkte.md:3759 | Ausgeblendete Analyse bleibt beim Messen wählbar | P1-13 | erledigt (Task 10: `to_element` gibt für einen ausgeblendeten Schwerpunkt `None`, eine gewählte Auswahl wird beim Ausblenden leer; Fangen war schon gesperrt) |
+| offene-punkte.md:3760 | Menüsymbol von „Schwerpunkt“ ist das Messen-Symbol | P1-14 | erledigt (Task 10: eigenes gezeichnetes Symbol `HandIcon::CenterOfMass`, Kreis mit zwei gefüllten Vierteln und dünnem Achsenkreuz; Motiv zur Sichtprüfung im Handtest) |
 | offene-punkte.md:3761 | Zeichnungsansicht aktualisiert Schwerpunkt-Werte im Eigenschaftenfeld nicht | – | verschoben nach Zeichnungen Stufe 2 |
-| offene-punkte.md:3762 | `add_center_of_mass` an `MAX_ANALYSES` ohne Rückmeldung | P1-35 | offen |
+| offene-punkte.md:3762 | `add_center_of_mass` an `MAX_ANALYSES` ohne Rückmeldung | P1-35 | erledigt (Task 10: OK meldet „Es gibt schon { $max } Analysen; mehr gehen nicht.“, `analysis-limit-reached`) |
 | offene-punkte.md:3763 | Doppelte Namen in handbearbeiteter `config.json` | P1-35 | offen |
 | offene-punkte.md:3764 | Schreibfehler beim Schließen bleibt unsichtbar | P1-35 | offen |
-| offene-punkte.md:3765 | `title_material_auto` ist nicht zwischengespeichert | P1-22 | offen |
-| offene-punkte.md:3766 | Schwerpunkt hat keine eigene Fehlerschranke | P1-35 | offen |
-| offene-punkte.md:3767 | Dünne Freiformkörper brauchen doppelte Rechenzeit | P1-22 | offen |
+| offene-punkte.md:3765 | `title_material_auto` ist nicht zwischengespeichert | P1-22 | erledigt (Task 10: `AppState::title_material` mit Zwischenspeicher je Inhaltsstand und Sprache) |
+| offene-punkte.md:3766 | Schwerpunkt hat keine eigene Fehlerschranke | P1-35 | erledigt (Task 10: Abbruch prüft auch die ersten Momente gegen `share · V · Diagonale`, Schwerpunktfehler ≤ tol/10 · Diagonale) |
+| offene-punkte.md:3767 | Dünne Freiformkörper brauchen doppelte Rechenzeit | P1-22 | erledigt (Task 10: Maßstab der Dreiecksverfeinerung vorab aus einer groben Stufe-0-Schätzung von Volumen und Fläche, ein Durchlauf; Freiformplatte 0,5 mm und 20 mm je rund 3,9 ms statt 6,9 ms, Verhältnis 0,98) |
 | offene-punkte.md:3768 | `parse_density` nimmt keinen Exponenten an | P1-35 | offen |
 | offene-punkte.md:3769 | Testlücken 10b (Symbol wandert, Messen nach Löschen, Mehrfachauswahl u. a.) | P1-39 | offen |
 | offene-punkte.md:3770 | Laufende Aufträge eines abgewählten Körpers werden nicht abgebrochen | P1-35 | erledigt (Task 7: `MassCache::end_frame` je Bild bricht nicht mehr angefragte Aufträge ab) |
@@ -146,6 +146,12 @@ Eingetragen von Task 2 (Belege: `tp10-abschluss-paket1-fusion.md`):
 Bestätigt von Task 9: F1 (P1-1), F7 (Z-10a-1) und F8 (Z-10a-2) sind nicht belegt; das Messen behält dafür seine eigene Festlegung (Strg rastet auf den im Bild nächsten Fangpunkt, Messen endet bei anderem Befehl, Wahlmodus oder Werkzeug, Winkel und Deltas wie in Spec 10a).
 - F9: Sind cm/m/ft als Dokumenteinheit wirklich wählbar (öffentlich nur mm, cm, in belegt)?
 - F4/F11: Dichten der Materialbibliothek und Körper-Hervorhebung bei Auswahl; öffentlich nicht beschrieben.
+
+Eingetragen von Task 10 (eigene Festlegungen, in den Belegen nicht beschrieben):
+
+- P1-13: Ist ein ausgeblendeter Schwerpunkt beim Messen wählbar, und bleibt eine Auswahl beim Ausblenden stehen? (Task 10: nicht wählbar, die Auswahl wird leer.)
+- P1-14: Motiv des Menüsymbols „Schwerpunkt“ (Task 10: eigene Zeichnung, Kreis mit zwei gefüllten Vierteln).
+- P1-35: Meldung an der Grenze der Analysen (Task 10: eigener Text `analysis-limit-reached`).
 
 ## Verschoben
 
