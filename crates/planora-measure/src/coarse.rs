@@ -766,7 +766,7 @@ impl<'a> Part<'a> {
     fn own(&mut self) -> &mut Tree {
         match &mut self.tree {
             PartTree::Own(t) => t,
-            PartTree::Face(_) => unreachable!("Flächenteile werden nicht erweitert"),
+            PartTree::Face(_) => unreachable!("face parts are never extended"),
         }
     }
 

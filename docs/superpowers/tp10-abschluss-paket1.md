@@ -27,7 +27,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3620 | Flächeninhalt knotenreicher Freiformflächen braucht 20–145 ms | P1-17 | erledigt (Task 3: 4 bis 11 ms, Median unter 20 ms getestet) |
 | offene-punkte.md:3621 | Abweichung je Teilstück gerichtet gemessen, Schranke bleibt | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:3622 | Körper ganz in einem anderen: Abstand Oberfläche–Oberfläche oder 0 | P1-3 | bleibt eigene Festlegung (Task 4, F2 nicht belegt: Abstand Oberfläche–Oberfläche) |
-| offene-punkte.md:3623 | Face- und Edge-Nummern nach Neuberechnung unsicher | P1-4 | offen |
+| offene-punkte.md:3623 | Face- und Edge-Nummern nach Neuberechnung unsicher | P1-4 | erledigt (Task 8: `measure_topo`, Wiederfinden über Id, Flächenmarke, dann Art und Lage innerhalb 1 % der Diagonale; nicht eindeutig leert die Auswahl mit Hinweis) |
 | offene-punkte.md:3624 | NURBS-Kreise und -Zylinder aus STEP werden nicht erkannt | P1-5 | erledigt (Task 5: Erkennung auf Kerntoleranz 1e-6, 64 Abtastpunkte; Radius, Durchmesser, Kreispaar) |
 | offene-punkte.md:3625 | Strg-Fang nach Bildschirmabstand statt 3D-Trefferpunkt | P1-1 | offen |
 | offene-punkte.md:3626 | Komponentenwahl bis TP 17 fest eingestellt | – | verschoben nach TP 17 |
@@ -54,7 +54,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3649 | Handtest: schließt Messen in Fusion bei anderem Befehl? | Z-10a-1 | offen |
 | offene-punkte.md:3650 | Handtest: Auswahl 2 nur in Umrisslinien heller, reicht das? | – | verschoben nach TP 29 |
 | offene-punkte.md:3651 | Handtest: alte Paar-Linie und Wert beim Ziehen | P1-25 | offen |
-| offene-punkte.md:3652 | Handtest: Face-/Edge-Nummern nach Neuberechnung | P1-4 | offen |
+| offene-punkte.md:3652 | Handtest: Face-/Edge-Nummern nach Neuberechnung | P1-4 | erledigt (Task 8: `measure_topo`, Wiederfinden über Id, Flächenmarke, dann Art und Lage innerhalb 1 % der Diagonale; nicht eindeutig leert die Auswahl mit Hinweis) |
 | offene-punkte.md:3653 | Handtest: Strg-Fang nach Bildschirmabstand, Hover bei Punkten und Profilen | P1-1 | offen |
 | offene-punkte.md:3654 | Handtest: Winkelbereiche und ΔXYZ-Regeln | Z-10a-2 | offen |
 | offene-punkte.md:3655 | Handtest: Körper ganz in einem anderen, Abstand größer 0 | P1-3 | bleibt eigene Festlegung (Task 4, F2 in „In Fusion nachsehen“) |
