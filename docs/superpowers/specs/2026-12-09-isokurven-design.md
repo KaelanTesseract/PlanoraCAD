@@ -157,7 +157,7 @@ Flächen und Kanten werden über `resolve_face`/`resolve_edge` aufgelöst. Läss
 - Ist kein Ziel mehr auflösbar, zeichnet sie nichts.
 
 Datei:
-- Format 33, aber nur für Dateien mit einer dieser Analysen. Alle anderen bleiben bei ihrer bisherigen Version und byte-gleich.
+- Format 34 (33 gehört auf master dem Verbund-Körper und der Verjüngung), aber nur für Dateien mit einer dieser Analysen. Alle anderen bleiben bei ihrer bisherigen Version und byte-gleich.
 - Neue Listen `isokurven` und `kruemmungskaemme` mit `skip_serializing_if` leer, begrenzt durch `MAX_FILE_ANALYSES`.
 - Sie werden wie die anderen Arten in der Reihenfolge der IDs zurückgemischt.
 - Laden prüft die Bereiche. Ungültige Einträge werden mit einer Warnung im Log verworfen.

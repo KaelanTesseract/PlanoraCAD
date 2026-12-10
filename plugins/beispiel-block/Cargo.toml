@@ -1,0 +1,18 @@
+[package]
+name = "beispiel-block"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+planora-plugin.workspace = true
+
+[dev-dependencies]
+# `kern`: Der Test-Host baut den Körper wirklich und setzt das Volumen (GPL-3.0-only-Kern des
+# Programms, nur als Entwicklungs-Abhängigkeit: Das gebaute Plug-in enthält keinen GPL-Code aus
+# dem Kern, siehe docs/plugins/entwickler.md).
+planora-plugin = { workspace = true, features = ["test-host", "kern"] }

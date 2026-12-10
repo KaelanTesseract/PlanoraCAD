@@ -49,6 +49,7 @@ fn plate() -> Document {
             sketch: s,
             profiles: ProfileSel::Index(0),
             height: 4.0,
+            taper: 0.0,
         },
     )
     .unwrap();

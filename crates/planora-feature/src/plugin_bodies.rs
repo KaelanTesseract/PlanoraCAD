@@ -12,6 +12,7 @@ use crate::plugin_codes as codes;
 use crate::step_bodies::{
     StepShape, StepShapeId, step_text_megabytes, step_text_sum, step_text_sum_limit,
 };
+use planora_compound::{CompoundError, CompoundRecipe, Copies, ErrorKind, Shape, Step};
 use planora_exchange::{ExchangeMesh, MeshTransform, Progress};
 use planora_i18n::tr;
 use planora_kernel::{AnalyticKernel, Kernel, Profile, ProfileLoop, Segment, Solid};
@@ -22,6 +23,7 @@ use planora_step::{ImportOptions, ReadLimits, StepFile, import_bodies};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 /// Größe von `params` in Bytes (höchstens 1 MiB).
 pub const MAX_PARAMS_BYTES: usize = 1 << 20;
@@ -130,6 +132,8 @@ pub enum PluginRecipe {
         rotation: DQuat,
         offset: DVec3,
     },
+    /// Verbund-Körper aus mehreren Schritten (Schnittstelle 1.1).
+    Compound(CompoundRecipe),
 }
 
 /// Je Wert: hat der Nutzer ihn nach dem `insert` selbst gesetzt (Festlegung 4)?
@@ -208,6 +212,8 @@ pub enum NewRecipe {
         rotation: DQuat,
         offset: DVec3,
     },
+    /// Verbund-Körper aus mehreren Schritten (Schnittstelle 1.1).
+    Compound(CompoundRecipe),
 }
 
 /// Warum ein Rezept abgelehnt wird: `Unsupported` (der Kern kann es noch nicht, Vertrag
@@ -216,12 +222,16 @@ pub enum NewRecipe {
 pub enum RecipeError {
     Unsupported(String),
     Invalid(String),
+    /// Der Bau wurde über die Abbruchmarke beendet (Vertrag `cancelled`).
+    Cancelled(String),
 }
 
 impl std::fmt::Display for RecipeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            RecipeError::Unsupported(m) | RecipeError::Invalid(m) => f.write_str(m),
+            RecipeError::Unsupported(m) | RecipeError::Invalid(m) | RecipeError::Cancelled(m) => {
+                f.write_str(m)
+            }
         }
     }
 }
@@ -302,38 +312,61 @@ fn check_profile(
     }
 }
 
+/// Liegt die Zahl im erlaubten Bereich (höchstens das Doppelte von `MAX_COORD_MM`)?
+fn in_range(x: f64) -> bool {
+    x.abs() <= crate::compute::MAX_COORD_MM * 2.0
+}
+
+fn v2_in_range(v: DVec2) -> bool {
+    in_range(v.x) && in_range(v.y)
+}
+
+fn v3_in_range(v: DVec3) -> bool {
+    in_range(v.x) && in_range(v.y) && in_range(v.z)
+}
+
+fn frame_in_range(f: &Frame) -> bool {
+    v3_in_range(f.origin) && v3_in_range(f.x) && v3_in_range(f.y) && v3_in_range(f.z)
+}
+
+fn loop_in_range(l: &ProfileLoop) -> bool {
+    v2_in_range(l.start)
+        && l.segments.iter().all(|s| match s {
+            Segment::Line { to } => v2_in_range(*to),
+            Segment::Arc { center, sweep } => v2_in_range(*center) && in_range(*sweep),
+            Segment::Nurbs { .. } => true,
+        })
+}
+
+fn profile_in_range(p: &Profile) -> bool {
+    loop_in_range(&p.outer) && p.holes.iter().all(loop_in_range)
+}
+
 /// Alle Zahlen der Anleitung liegen höchstens beim Doppelten von `MAX_COORD_MM` (dieselbe
 /// Grenze, die das Lesen der Datei anlegt); sonst ließe sich der Körper speichern, aber nicht
-/// wieder öffnen.
+/// wieder öffnen. Beim Verbund nennt der Fehler den ersten Schritt außerhalb des Bereichs.
 fn check_recipe_range(recipe: &NewRecipe) -> Result<(), RecipeError> {
-    let lim = crate::compute::MAX_COORD_MM * 2.0;
-    let ok = |x: f64| x.abs() <= lim;
-    let v3 = |v: DVec3| ok(v.x) && ok(v.y) && ok(v.z);
-    let v2 = |v: DVec2| ok(v.x) && ok(v.y);
-    let frame = |f: &Frame| v3(f.origin) && v3(f.x) && v3(f.y) && v3(f.z);
-    let lp = |l: &ProfileLoop| {
-        v2(l.start)
-            && l.segments.iter().all(|s| match s {
-                Segment::Line { to } => v2(*to),
-                Segment::Arc { center, sweep } => v2(*center) && ok(*sweep),
-                Segment::Nurbs { .. } => true,
-            })
-    };
-    let prof = |p: &Profile| lp(&p.outer) && p.holes.iter().all(lp);
     let good = match recipe {
         NewRecipe::Extrude {
-            frame: f,
+            frame,
             profile,
             depth,
             ..
-        } => frame(f) && prof(profile) && ok(*depth),
+        } => frame_in_range(frame) && profile_in_range(profile) && in_range(*depth),
         NewRecipe::Revolve {
-            frame: f,
+            frame,
             profile,
             axis,
             angle_deg,
-        } => frame(f) && prof(profile) && v2(axis.0) && v2(axis.1) && ok(*angle_deg),
-        NewRecipe::Step { offset, .. } | NewRecipe::Mesh { offset, .. } => v3(*offset),
+        } => {
+            frame_in_range(frame)
+                && profile_in_range(profile)
+                && v2_in_range(axis.0)
+                && v2_in_range(axis.1)
+                && in_range(*angle_deg)
+        }
+        NewRecipe::Step { offset, .. } | NewRecipe::Mesh { offset, .. } => v3_in_range(*offset),
+        NewRecipe::Compound(r) => return check_compound_range(r),
     };
     if good {
         Ok(())
@@ -342,12 +375,193 @@ fn check_recipe_range(recipe: &NewRecipe) -> Result<(), RecipeError> {
     }
 }
 
+/// Bereichsprüfung eines Verbunds; der Fehler nennt den ersten Schritt außerhalb des Bereichs.
+fn check_compound_range(r: &CompoundRecipe) -> Result<(), RecipeError> {
+    match r.steps.iter().position(|s| !step_in_range(s)) {
+        None => Ok(()),
+        Some(i) => Err(invalid(step_text(
+            i + 1,
+            step_key(&r.steps[i]),
+            tr!("feature-plugin-body-range"),
+        ))),
+    }
+}
+
+/// Bereichsprüfung eines Verbund-Schritts: Ebene, Profil, Maße, Achse, Kopien und Größe.
+fn step_in_range(step: &Step) -> bool {
+    match step {
+        Step::Shape(s) => {
+            let shape = match &s.shape {
+                Shape::Extrude {
+                    frame,
+                    profile,
+                    depth,
+                    taper_deg,
+                    ..
+                } => {
+                    frame_in_range(frame)
+                        && profile_in_range(profile)
+                        && in_range(*depth)
+                        && in_range(*taper_deg)
+                }
+                Shape::Revolve {
+                    frame,
+                    profile,
+                    axis,
+                    angle_deg,
+                } => {
+                    frame_in_range(frame)
+                        && profile_in_range(profile)
+                        && v2_in_range(axis.0)
+                        && v2_in_range(axis.1)
+                        && in_range(*angle_deg)
+                }
+            };
+            let copies = match &s.copies {
+                Copies::Once => true,
+                Copies::Grid { step1, step2, .. } => in_range(*step1) && in_range(*step2),
+                Copies::At(list) => list.iter().all(|p| v3_in_range(*p)),
+            };
+            shape && copies
+        }
+        Step::Fillet(b) | Step::Chamfer(b) => in_range(b.size),
+    }
+}
+
+/// Schlüssel eines Verbund-Schritts.
+fn step_key(step: &Step) -> &str {
+    match step {
+        Step::Shape(s) => &s.key,
+        Step::Fillet(b) | Step::Chamfer(b) => &b.key,
+    }
+}
+
+/// „Schritt n (key): Grund“; `n == 0` steht für die ganze Anleitung und bleibt ohne Vorsatz.
+fn step_text(step: usize, key: &str, reason: String) -> String {
+    if step == 0 {
+        reason
+    } else {
+        tr!(
+            "feature-plugin-compound-step",
+            step = step,
+            key = key,
+            reason = reason
+        )
+    }
+}
+
+/// Grund eines Verbund-Fehlers in der aktuellen Sprache.
+fn compound_reason(kind: &ErrorKind) -> String {
+    use planora_compound::{MAX_COPIES, MAX_EDGE_PICKS, MAX_KEY_CHARS, MAX_STEPS, MAX_TAPER_DEG};
+    match kind {
+        ErrorKind::FirstNotNew => tr!("feature-plugin-compound-first-not-new"),
+        ErrorKind::LaterNew => tr!("feature-plugin-compound-later-new"),
+        ErrorKind::FirstIsBlend => tr!("feature-plugin-compound-first-is-blend"),
+        ErrorKind::BadKey => tr!("feature-plugin-compound-bad-key", max = MAX_KEY_CHARS),
+        ErrorKind::DuplicateKey => tr!("feature-plugin-compound-duplicate-key"),
+        ErrorKind::TooManySteps => tr!("feature-plugin-compound-too-many-steps", max = MAX_STEPS),
+        ErrorKind::TooManyCopies => {
+            tr!("feature-plugin-compound-too-many-copies", max = MAX_COPIES)
+        }
+        ErrorKind::TooManyEdgePicks => {
+            tr!(
+                "feature-plugin-compound-too-many-edge-picks",
+                max = MAX_EDGE_PICKS
+            )
+        }
+        ErrorKind::BadTaper(a) => tr!(
+            "feature-plugin-compound-bad-taper",
+            angle = a.to_string(),
+            max = MAX_TAPER_DEG.to_string()
+        ),
+        ErrorKind::BadSize(v) => tr!("feature-plugin-compound-bad-size", size = v.to_string()),
+        ErrorKind::BadDepth(v) => {
+            tr!("feature-plugin-compound-bad-depth", depth = v.to_string())
+        }
+        ErrorKind::BadGrid => tr!("feature-plugin-compound-bad-grid"),
+        ErrorKind::BadAxis => tr!("feature-plugin-compound-bad-axis"),
+        ErrorKind::Empty => tr!("feature-plugin-compound-empty"),
+        ErrorKind::NoEdge => tr!("feature-plugin-compound-no-edge"),
+        ErrorKind::Splits => tr!("feature-plugin-compound-splits"),
+        ErrorKind::Vanished => tr!("feature-plugin-compound-vanished"),
+        ErrorKind::Kernel(m) => tr!("feature-plugin-compound-kernel", reason = m),
+        ErrorKind::Boolean(m) => tr!("feature-plugin-compound-boolean", reason = m),
+        ErrorKind::Blend(m) => tr!("feature-plugin-compound-blend", reason = m),
+        ErrorKind::TaperTooLarge => tr!("feature-plugin-compound-taper-too-large"),
+        ErrorKind::Cancelled => tr!("feature-plugin-compound-cancelled"),
+    }
+}
+
+/// Fehler des Verbund-Baus als Ablehnung: „Schritt n (key): Grund“ mit der Einstufung, die
+/// `planora-compound` mitgibt (`unsupported` oder `invalid-recipe`); ein Abbruch ist `cancelled`.
+fn compound_error(e: CompoundError) -> RecipeError {
+    let text = step_text(e.step, &e.key, compound_reason(&e.kind));
+    if e.kind == ErrorKind::Cancelled {
+        RecipeError::Cancelled(text)
+    } else if e.unsupported {
+        RecipeError::Unsupported(text)
+    } else {
+        RecipeError::Invalid(text)
+    }
+}
+
+/// Grenzen des Programms vor dem Bau eines Verbunds, wie bei den einfachen Anleitungen:
+/// Aufbau, Punktegrenze über alle Schritte und geschlossene Konturen je Formteil.
+fn check_compound(kernel: &AnalyticKernel, r: &CompoundRecipe) -> Result<(), RecipeError> {
+    planora_compound::check_structure(r).map_err(compound_error)?;
+    if r.point_count() > MAX_PROFILE_POINTS {
+        return Err(invalid(tr!(
+            "feature-plugin-body-profile-points",
+            max = MAX_PROFILE_POINTS.to_string()
+        )));
+    }
+    let tol = &kernel.tolerance;
+    for (i, step) in r.steps.iter().enumerate() {
+        let Step::Shape(s) = step else { continue };
+        let (Shape::Extrude { profile, .. } | Shape::Revolve { profile, .. }) = &s.shape;
+        let closed = std::iter::once(&profile.outer)
+            .chain(&profile.holes)
+            .all(|l| !l.segments.is_empty() && l.is_closed(tol));
+        if !closed {
+            return Err(invalid(step_text(
+                i + 1,
+                &s.key,
+                tr!("feature-plugin-body-open"),
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Die Grenzen, die [`build_recipe`] vor dem Bau eines Verbunds prüft (Zahlenbereich, Aufbau,
+/// Punkte über alle Schritte, geschlossene Konturen), ohne zu bauen. Das Lesen einer Datei
+/// nutzt sie, damit eine manipulierte Anleitung nicht erst den Kern erreicht.
+pub fn check_compound_recipe(r: &CompoundRecipe) -> Result<(), RecipeError> {
+    check_compound_range(r)?;
+    check_compound(&AnalyticKernel::default(), r)
+}
+
 /// Baut den Körper (Herkunft `origin` an allen Flächen); dieselbe Funktion prüft beim Schreiben
 /// (`origin = 0`) und baut beim Rechnen. Netz: `Ok(None)` nach der Ausdehnungsprüfung.
+/// `cancel` beendet den Bau eines Verbunds zwischen den Schritten und in den Booleschen Schritten
+/// mit [`RecipeError::Cancelled`] (Verrunden und Fase laufen zu Ende); wer keine Marke hat,
+/// übergibt `None`. Die einfachen Anleitungen sind kurz und prüfen die Marke nicht.
 pub fn build_recipe(
     kernel: &AnalyticKernel,
     recipe: &NewRecipe,
     origin: u64,
+    cancel: Option<&AtomicBool>,
+) -> Result<Option<Solid>, RecipeError> {
+    build_recipe_observed(kernel, recipe, origin, cancel, &mut || {})
+}
+
+/// Wie [`build_recipe`]; `step_done` läuft nach jedem fertigen Schritt eines Verbunds.
+fn build_recipe_observed(
+    kernel: &AnalyticKernel,
+    recipe: &NewRecipe,
+    origin: u64,
+    cancel: Option<&AtomicBool>,
+    step_done: &mut dyn FnMut(),
 ) -> Result<Option<Solid>, RecipeError> {
     RECIPE_BUILDS.with(|c| c.set(c.get() + 1));
     check_recipe_range(recipe)?;
@@ -390,6 +604,18 @@ pub fn build_recipe(
             };
             check_mesh_extent(mesh, &t).map_err(|e| invalid(e.to_string()))?;
             return Ok(None);
+        }
+        NewRecipe::Compound(r) => {
+            check_compound(kernel, r)?;
+            // Dieselbe Volumenprobe wie beim Verrunden im Verlauf (`check_blend_volume`).
+            planora_compound::build_observed(
+                kernel,
+                r,
+                cancel,
+                Some(&planora_compound::blend_volume_check),
+                step_done,
+            )
+            .map_err(compound_error)?
         }
     };
     check_extent(&solid).map_err(|e| invalid(e.to_string()))?;
@@ -548,8 +774,9 @@ pub struct NewPluginBody {
 pub struct Probe(Option<Arc<Solid>>);
 
 /// Baut die Anleitung zur Probe (Herkunft 0) und hält das Ergebnis für [`NewPluginBody::probed`].
-pub fn probe_recipe(recipe: &NewRecipe) -> Result<Probe, RecipeError> {
-    build_recipe(&AnalyticKernel::default(), recipe, 0).map(|s| Probe(s.map(Arc::new)))
+/// `cancel` wie bei [`build_recipe`].
+pub fn probe_recipe(recipe: &NewRecipe, cancel: Option<&AtomicBool>) -> Result<Probe, RecipeError> {
+    build_recipe(&AnalyticKernel::default(), recipe, 0, cancel).map(|s| Probe(s.map(Arc::new)))
 }
 
 impl NewPluginBody {
@@ -646,6 +873,107 @@ pub(crate) fn take_probe(id: FeatureId, version: u64) -> Option<Solid> {
     Some(solid)
 }
 
+/// Liegt für das Feature `id` in der Version `version` ein Körper der Probe bereit?
+pub(crate) fn has_probe(id: FeatureId, version: u64) -> bool {
+    PROBES.with(|p| p.borrow().contains_key(&(id.0, version)))
+}
+
+/// Ein Verbund-Körper, den das Neuberechnen bauen müsste, solange das Dokument das Bauen
+/// zurückstellt ([`Document::set_defer_compound_builds`]): die Aufgabe eines Vorbaus im
+/// Hintergrund.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CompoundBuild {
+    pub id: FeatureId,
+    pub recipe: CompoundRecipe,
+}
+
+/// Zustand der zurückgestellten Verbund-Bauten eines Dokuments.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CompoundBuilds {
+    /// Stellt das Neuberechnen den Bau von Verbund-Körpern zurück?
+    pub(crate) defer: bool,
+    /// Die Features, deren Bau das letzte Neuberechnen zurückgestellt hat.
+    pub(crate) pending: Vec<FeatureId>,
+    /// Fertige Körper (Herkunft der Feature-Kennung) oder Fehlertexte, mit der Anleitung, aus
+    /// der sie stammen; gelten nur für genau diese Anleitung.
+    pub(crate) prebuilt: HashMap<FeatureId, (CompoundRecipe, Result<Arc<Solid>, String>)>,
+    /// Features, deren Bau abgebrochen wurde: Status „Berechnung abgebrochen“ beim nächsten
+    /// Neuberechnen.
+    pub(crate) cancelled: std::collections::HashSet<FeatureId>,
+}
+
+impl CompoundBuilds {
+    /// Der vorgebaute Körper bzw. Fehler für das Feature `id` mit der Anleitung `recipe`.
+    pub(crate) fn prebuilt(
+        &self,
+        id: FeatureId,
+        recipe: &CompoundRecipe,
+    ) -> Option<&Result<Arc<Solid>, String>> {
+        self.prebuilt
+            .get(&id)
+            .filter(|(r, _)| r == recipe)
+            .map(|(_, s)| s)
+    }
+}
+
+/// Ergebnis eines Vorbaus ([`prebuild_compounds`]) für [`Document::finish_compound_builds`]:
+/// je Feature der Körper (Herkunft der Feature-Kennung) oder der Fehlertext, dazu die
+/// abgebrochenen Features.
+#[derive(Clone, Debug, Default)]
+pub struct PrebuiltBodies {
+    pub(crate) built: Vec<(FeatureId, CompoundRecipe, Result<Arc<Solid>, String>)>,
+    pub(crate) cancelled: Vec<FeatureId>,
+}
+
+impl PrebuiltBodies {
+    /// Alle `builds` gelten als abgebrochen (Status „Berechnung abgebrochen“).
+    pub fn cancelled(builds: &[CompoundBuild]) -> PrebuiltBodies {
+        PrebuiltBodies {
+            built: Vec::new(),
+            cancelled: builds.iter().map(|b| b.id).collect(),
+        }
+    }
+
+    /// Die abgebrochenen Features.
+    pub fn cancelled_ids(&self) -> &[FeatureId] {
+        &self.cancelled
+    }
+}
+
+/// Baut die Verbund-Körper `builds` (im Hintergrund-Thread des Programms): `cancel` beendet den
+/// laufenden Bau in einem Booleschen Schritt oder zwischen den Schritten, alle übrigen gelten
+/// dann ebenfalls als abgebrochen; `step_done` läuft nach jedem fertigen Schritt.
+pub fn prebuild_compounds(
+    builds: Vec<CompoundBuild>,
+    cancel: &AtomicBool,
+    step_done: &mut dyn FnMut(),
+) -> PrebuiltBodies {
+    let kernel = AnalyticKernel::default();
+    let mut out = PrebuiltBodies::default();
+    for b in builds {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            out.cancelled.push(b.id);
+            continue;
+        }
+        let recipe = NewRecipe::Compound(b.recipe);
+        let built = build_recipe_observed(&kernel, &recipe, b.id.0, Some(cancel), step_done);
+        let NewRecipe::Compound(r) = recipe else {
+            unreachable!("oben gebaut")
+        };
+        match built {
+            Ok(solid) => {
+                let solid = solid
+                    .map(Arc::new)
+                    .ok_or_else(|| FeatureError::ImplausibleResult.to_string());
+                out.built.push((b.id, r, solid));
+            }
+            Err(RecipeError::Cancelled(_)) => out.cancelled.push(b.id),
+            Err(e) => out.built.push((b.id, r, Err(e.to_string()))),
+        }
+    }
+    out
+}
+
 /// Räumt die gemerkten Körper am Ende eines Schritts (auch bei Fehlern) weg.
 struct ProbeScope;
 
@@ -700,6 +1028,7 @@ fn recipe_refusal(e: RecipeError) -> FeatureError {
     match e {
         RecipeError::Unsupported(m) => refuse_with(codes::UNSUPPORTED, m),
         RecipeError::Invalid(m) => refuse_with(codes::INVALID_RECIPE, m),
+        RecipeError::Cancelled(m) => refuse_with(codes::CANCELLED, m),
     }
 }
 
@@ -899,6 +1228,7 @@ impl Document {
         &self,
         name: &str,
         body: &NewPluginBody,
+        cancel: Option<&AtomicBool>,
     ) -> Result<Option<Arc<Solid>>, FeatureError> {
         if body.params.len() > MAX_PARAMS_BYTES {
             return Err(refuse(codes::PARAMS_TOO_LARGE));
@@ -912,7 +1242,7 @@ impl Document {
         .map_err(recipe_refusal)?;
         match &body.probe {
             Some(Probe(solid)) => Ok(solid.clone()),
-            None => Ok(build_recipe(&self.kernel, &body.recipe, 0)
+            None => Ok(build_recipe(&self.kernel, &body.recipe, 0, cancel)
                 .map_err(recipe_refusal)?
                 .map(Arc::new)),
         }
@@ -981,7 +1311,96 @@ impl Document {
                 rotation,
                 offset,
             },
+            NewRecipe::Compound(r) => PluginRecipe::Compound(r),
         })
+    }
+
+    /// Stellt das Neuberechnen den Bau von Verbund-Körpern zurück? Dann endet jedes Neuberechnen
+    /// vor dem ersten Verbund, der gebaut werden müsste (ohne Körper der Probe, ohne Vorbau);
+    /// er und alle Features dahinter bleiben ungerechnet ([`FeatureStatus::NotComputed`]), bis
+    /// das Programm sie im Hintergrund gebaut hat ([`Document::pending_compound_builds`],
+    /// [`prebuild_compounds`], [`Document::finish_compound_builds`]). So friert die Oberfläche
+    /// bei einem langen Bau nicht ein. Gehört nicht zum Zustand; Rückgängig übernimmt es.
+    pub fn set_defer_compound_builds(&mut self, defer: bool) {
+        self.compound_builds.defer = defer;
+    }
+
+    /// Siehe [`Document::set_defer_compound_builds`].
+    pub fn defers_compound_builds(&self) -> bool {
+        self.compound_builds.defer
+    }
+
+    /// Die Verbund-Körper, deren Bau das letzte Neuberechnen zurückgestellt hat (leer: alles
+    /// gerechnet).
+    pub fn pending_compound_builds(&self) -> Vec<CompoundBuild> {
+        self.compound_builds
+            .pending
+            .iter()
+            .filter_map(|id| {
+                let FeatureKind::PluginBody(b) = &self.feature(*id)?.kind else {
+                    return None;
+                };
+                let PluginRecipe::Compound(r) = &b.recipe else {
+                    return None;
+                };
+                Some(CompoundBuild {
+                    id: *id,
+                    recipe: r.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// Übernimmt einen Vorbau und rechnet neu: Gebaute Körper gelten für ihre Anleitung,
+    /// abgebrochene Features bekommen den Status „Berechnung abgebrochen“ (nicht als
+    /// Fehlschlag gemerkt: ein späteres Neuberechnen baut sie wieder).
+    pub fn finish_compound_builds(&mut self, p: PrebuiltBodies) -> crate::RecomputeReport {
+        for (id, recipe, solid) in p.built {
+            self.compound_builds.prebuilt.insert(id, (recipe, solid));
+        }
+        self.compound_builds.cancelled.extend(p.cancelled);
+        self.recompute()
+    }
+
+    /// Muss das Feature an `idx` einen Verbund bauen (keine Probe, kein Vorbau, kein Abbruch)?
+    pub(crate) fn needs_compound_build(&self, idx: usize) -> bool {
+        let f = &self.features[idx];
+        let FeatureKind::PluginBody(b) = &f.kind else {
+            return false;
+        };
+        let PluginRecipe::Compound(r) = &b.recipe else {
+            return false;
+        };
+        !has_probe(f.id, f.version)
+            && self.compound_builds.prebuilt(f.id, r).is_none()
+            && !self.compound_builds.cancelled.contains(&f.id)
+    }
+
+    /// Die fertigen Verbund-Körper dieses Dokuments für einen Neubau aus einem Bild
+    /// ([`Document::restore`]), mit dem Schalter zum Zurückstellen. Dazu zählt auch ein Verbund
+    /// hinter einem wartenden Bau: Sein Status ist dann „ungerechnet“, sein Ergebnis aber noch
+    /// das seiner aktuellen Anleitung (Task 13, I3). Ebenso ein noch nicht übernommener Vorbau.
+    pub(crate) fn carried_compounds(&self) -> CompoundBuilds {
+        let mut out = CompoundBuilds {
+            defer: self.compound_builds.defer,
+            prebuilt: self.compound_builds.prebuilt.clone(),
+            ..Default::default()
+        };
+        for (idx, f) in self.features.iter().enumerate() {
+            let (FeatureKind::PluginBody(b), Some(res)) = (&f.kind, &f.result) else {
+                continue;
+            };
+            let current = f.status == FeatureStatus::Ok
+                || (f.status == FeatureStatus::NotComputed && res.key == self.cache_key(idx, &[]));
+            if !current {
+                continue;
+            }
+            if let (PluginRecipe::Compound(r), [body]) = (&b.recipe, res.bodies.as_slice()) {
+                out.prebuilt
+                    .insert(f.id, (r.clone(), Ok(Arc::new(body.clone()))));
+            }
+        }
+        out
     }
 
     /// Wendet alle Änderungen eines Schritts an (alles oder nichts, wie `add_step_bodies`):
@@ -1000,13 +1419,26 @@ impl Document {
         owner_name: &str,
         ops: Vec<PluginBodyOp>,
     ) -> Result<(), FeatureError> {
+        self.apply_plugin_bodies_cancellable(owner, owner_name, ops, None)
+    }
+
+    /// Wie [`Document::apply_plugin_bodies`], mit Abbruchmarke für das Bauen (Probe und
+    /// Neuberechnung). Ein Abbruch ist ein Abbruch des ganzen Befehls: Das Dokument bleibt, wie es
+    /// war, und der Fehler trägt die Kennung `cancelled`.
+    pub fn apply_plugin_bodies_cancellable(
+        &mut self,
+        owner: &str,
+        owner_name: &str,
+        ops: Vec<PluginBodyOp>,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<(), FeatureError> {
         if ops.is_empty() {
             return Ok(());
         }
         if ops.len() > MAX_BODY_OPS {
             return Err(refuse(codes::TOO_MANY_BODIES));
         }
-        let probes = self.check_plugin_ops(owner, &ops)?;
+        let probes = self.check_plugin_ops(owner, &ops, cancel)?;
         let backup = (self.snapshot(), self.counters());
         // Die Probekörper gelten nur für diesen Schritt; das Dokument rechnet erst nach allen
         // Änderungen einmal neu (nicht nach jedem `insert`).
@@ -1018,7 +1450,11 @@ impl Document {
             Ok(touched) => touched,
             Err(e) => return Err(self.undo_plugin_ops(backup, e)),
         };
-        self.recompute();
+        let report = self.recompute_cancellable(cancel);
+        if !report.cancelled.is_empty() {
+            let e = refuse_with(codes::CANCELLED, FeatureError::Cancelled);
+            return Err(self.undo_plugin_ops(backup, e));
+        }
         let refused = touched.iter().find_map(|id| {
             let f = self.feature(*id)?;
             match &f.status {
@@ -1076,6 +1512,7 @@ impl Document {
         &self,
         owner: &str,
         ops: &[PluginBodyOp],
+        cancel: Option<&AtomicBool>,
     ) -> Result<Vec<Option<Arc<Solid>>>, FeatureError> {
         let mut probes: Vec<Option<Arc<Solid>>> = Vec::with_capacity(ops.len());
         let mut next = self.next_id;
@@ -1092,7 +1529,7 @@ impl Document {
                     }
                     next = next.saturating_add(1);
                     inserted.push(*id);
-                    probes.push(self.check_new_body(name, body)?);
+                    probes.push(self.check_new_body(name, body, cancel)?);
                     new_shapes.extend(recipe_shape(&body.recipe));
                 }
                 PluginBodyOp::Replace { id, name, body } => {
@@ -1102,7 +1539,7 @@ impl Document {
                     if !inserted.contains(id) {
                         self.owned_plugin_body(*id, owner)?;
                     }
-                    probes.push(self.check_new_body(name, body)?);
+                    probes.push(self.check_new_body(name, body, cancel)?);
                     new_shapes.extend(recipe_shape(&body.recipe));
                 }
                 PluginBodyOp::Remove { id } => {

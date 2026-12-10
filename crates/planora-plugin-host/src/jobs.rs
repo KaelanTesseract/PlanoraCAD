@@ -23,9 +23,9 @@ use crate::canvas::CanvasCall;
 use crate::data::Datenordner;
 use crate::manifest::Manifest;
 use crate::runtime::{
-    self, Area, BodyInfo, BodyProps, BodyRecipe, Component, Dialog, Engine, FileFilter, FileMode,
-    HostCalls, JobId, JobSignal, Level, PluginError, Profile, Right, Section, SketchInfo,
-    Speicherkonto, StatusText, Watch,
+    self, Area, BodyInfo, BodyProps, BodyRecipe, Component, CompoundRecipe, Dialog, Engine,
+    FileFilter, FileMode, HostCalls, JobId, JobSignal, Level, PluginError, Profile, Right, Section,
+    SketchInfo, Speicherkonto, StatusText, Watch,
 };
 use crate::services::{DocState, MAX_BYTES, check_rel_path, check_size, unavailable};
 use crate::{HostEvent, MAX_FOLDER_ENTRIES, Mailbox, check_file_path, clip, lock};
@@ -920,6 +920,25 @@ impl HostCalls for JobHost {
         &mut self,
         _body: u64,
         _recipe: BodyRecipe,
+        _props: BodyProps,
+        _params: Vec<u8>,
+    ) -> Result<(), String> {
+        self.verboten()
+    }
+
+    fn bodies_insert_compound(
+        &mut self,
+        _recipe: CompoundRecipe,
+        _props: BodyProps,
+        _params: Vec<u8>,
+    ) -> Result<u64, String> {
+        self.verboten()
+    }
+
+    fn bodies_replace_compound(
+        &mut self,
+        _body: u64,
+        _recipe: CompoundRecipe,
         _props: BodyProps,
         _params: Vec<u8>,
     ) -> Result<(), String> {

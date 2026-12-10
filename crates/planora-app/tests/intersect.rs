@@ -206,6 +206,7 @@ fn intersect_freeform_reports_and_creates_nothing() {
                 sketch: base,
                 profiles: ProfileSel::Index(0),
                 height: 4.0,
+                taper: 0.0,
             },
         )
         .unwrap();

@@ -208,6 +208,7 @@ fn rich_document() -> Document {
                 sketch: sid,
                 profiles: ProfileSel::Index(0),
                 height: 10.0,
+                taper: 0.0,
             },
         )
         .unwrap();

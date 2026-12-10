@@ -486,6 +486,7 @@ fn spline_body() -> Document {
             sketch: s,
             profiles: ProfileSel::Index(0),
             height: 2.0,
+            taper: 0.0,
         },
     )
     .unwrap();

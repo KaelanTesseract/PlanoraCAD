@@ -28,6 +28,15 @@ exceptions = [
     { name = "planora-plugin-package", allow = ["GPL-3.0-only"] },
     # cargo-planora kommt mit Task 7 dazu.
     { name = "cargo-planora", allow = ["GPL-3.0-only"] },
+    # Merkmal `kern` von planora-plugin: der Test-Host baut Verbund-Körper mit dem Kern des
+    # Programms (Pfad-Abhängigkeiten ins Repo, GPL-3.0-only). Ohne das Merkmal hängt das SDK von
+    # keiner dieser Crates ab (Test `lizenz` in planora-plugin). Nur diese Crates, keine anderen.
+    { name = "planora-compound", allow = ["GPL-3.0-only"] },
+    { name = "planora-kernel", allow = ["GPL-3.0-only"] },
+    { name = "planora-math", allow = ["GPL-3.0-only"] },
+    { name = "planora-measure", allow = ["GPL-3.0-only"] },
+    { name = "planora-mesh", allow = ["GPL-3.0-only"] },
+    { name = "planora-i18n", allow = ["GPL-3.0-only"] },
 ]
 
 [bans]

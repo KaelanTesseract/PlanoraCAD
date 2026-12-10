@@ -4,7 +4,7 @@
 
 Ein Plug-in ist ein kleines WebAssembly-Programm (eine WASM-Komponente), das PlanoraCAD in einer Sandbox ausführt, unter Windows und Ubuntu gleich. Es kann Befehle ins Menü „Datei → Zusatzmodule“ legen (mit Tastenkürzel), Dialoge mit Zahlen, Formeln, Listen und Tabellen öffnen, eigene Daten im Dokument speichern (mit Rückgängig), Knoten im Modellbrowser zeigen, Dateien über den Datei-Dialog lesen und schreiben und mit Erlaubnis des Nutzers Webseiten abrufen, einen Ordner benutzen, Skizzenprofile lesen und Körper ins Modell setzen. Es sieht nur, was die Schnittstelle ihm gibt.
 
-> **Schnittstelle 1.0.** Der Vertrag heißt `planora:plugin@1.0.0`, im Manifest steht `api = "1.0"`. Die Versionsregel gilt verbindlich: PlanoraCAD 1.y lädt jedes Plug-in mit `api = "1.x"`, x ≤ y (genau „<Major>.<Minor>“ aus Ziffern, ohne führende Null); ein Plug-in für einen neueren Minor lädt nicht, und ein Bruch kommt nur mit 2.0. Plug-ins der Vorfassungen (`api = "0.x"`, 0.1 bis 0.6) laden nicht mehr; sie bleiben in der Liste sichtbar, aber abgeschaltet, mit einer klaren Meldung, siehe [Ältere Plug-ins](#ältere-plug-ins). Was in 1.0 steht, ändert sich in 1.x nicht; neue Funktionen kommen nur in Nebenversionen dazu. Gegenüber 0.6 sind die festen Fehlerkennungen neu (Tabelle unter [Fehlerkennungen](#fehlerkennungen), darunter `cancelled` und `service-unavailable`), und der Export `shutdown` heißt `on-shutdown`. Zum Bauen gibt es seit 1.0 das SDK und den Befehl `cargo planora`, zum Ausprobieren einen Test-Host und einen Entwicklermodus; Anfang ist [Erstes Plug-in](#erstes-plug-in-in-rust-schritt-für-schritt). Neu in 0.6 waren Körper aus Plug-ins (Recht `model-write`, Schnittstelle `bodies`, Export `on-edit-body`, siehe [Körper schreiben](#körper-schreiben-recht-model-write)), das Lesen von Körpern, Abstand und Überschneidung, das Hervorheben, stabile Profil-Schlüssel (`key`, `model.profile`) und `pick-kind::body`. Neu in 0.5 waren Hintergrund-Aufgaben (Jobs) mit Fortschritt und „Abbrechen“, Dateien in Stücken (auch über 64 MiB), ein eigener Datenordner je Plug-in, lange Rückgängig-Schritte über mehrere Aufrufe, Schritt-Texte mit Werten, Kennung und Stand des Dokuments, das Ereignis `recovered` nach einem Neustart, Datum und Uhrzeit und ein gemeinsames Speicherbudget bis 4 GiB. Befehle kommen nur noch über `run-command-in` (`run-command` gibt es nicht mehr).
+> **Schnittstelle 1.1.** Der Vertrag heißt `planora:plugin@1.1.0`, im Manifest steht `api = "1.1"` (Plug-ins mit `api = "1.0"` laufen unverändert weiter). Neu in 1.1 sind zusammengesetzte Körper (`bodies.insert-compound` und `replace-compound`, siehe [Zusammengesetzte Körper (1.1)](#zusammengesetzte-körper-11)); der Abschnitt [Versionen und Nebenversionen](#versionen-und-nebenversionen) sagt, was beim Heben auf 1.1 zu tun ist. Die Versionsregel gilt verbindlich: PlanoraCAD 1.y lädt jedes Plug-in mit `api = "1.x"`, x ≤ y (genau „<Major>.<Minor>“ aus Ziffern, ohne führende Null); ein Plug-in für einen neueren Minor lädt nicht, und ein Bruch kommt nur mit 2.0. Plug-ins der Vorfassungen (`api = "0.x"`, 0.1 bis 0.6) laden nicht mehr; sie bleiben in der Liste sichtbar, aber abgeschaltet, mit einer klaren Meldung, siehe [Ältere Plug-ins](#ältere-plug-ins). Was in 1.0 steht, ändert sich in 1.x nicht; neue Funktionen kommen nur in Nebenversionen dazu. Gegenüber 0.6 sind die festen Fehlerkennungen neu (Tabelle unter [Fehlerkennungen](#fehlerkennungen), darunter `cancelled` und `service-unavailable`), und der Export `shutdown` heißt `on-shutdown`. Zum Bauen gibt es seit 1.0 das SDK und den Befehl `cargo planora`, zum Ausprobieren einen Test-Host und einen Entwicklermodus; Anfang ist [Erstes Plug-in](#erstes-plug-in-in-rust-schritt-für-schritt). Neu in 0.6 waren Körper aus Plug-ins (Recht `model-write`, Schnittstelle `bodies`, Export `on-edit-body`, siehe [Körper schreiben](#körper-schreiben-recht-model-write)), das Lesen von Körpern, Abstand und Überschneidung, das Hervorheben, stabile Profil-Schlüssel (`key`, `model.profile`) und `pick-kind::body`. Neu in 0.5 waren Hintergrund-Aufgaben (Jobs) mit Fortschritt und „Abbrechen“, Dateien in Stücken (auch über 64 MiB), ein eigener Datenordner je Plug-in, lange Rückgängig-Schritte über mehrere Aufrufe, Schritt-Texte mit Werten, Kennung und Stand des Dokuments, das Ereignis `recovered` nach einem Neustart, Datum und Uhrzeit und ein gemeinsames Speicherbudget bis 4 GiB. Befehle kommen nur noch über `run-command-in` (`run-command` gibt es nicht mehr).
 
 ## Inhalt
 
@@ -105,7 +105,7 @@ document-schema = 2
 
 ## Die Schnittstelle (WIT)
 
-Die Schnittstelle steht in `sdk/planora-plugin/wit/plugin.wit` (Paket `planora:plugin@1.0.0`, Welt `plugin`); es gibt nur diese eine Fassung. Das Plug-in bekommt vom Programm diese Schnittstellen:
+Die Schnittstelle steht in `sdk/planora-plugin/wit/plugin.wit` (Paket `planora:plugin@1.1.0`, Welt `plugin`). Gegenüber 1.0 hat 1.1 nur neue Typen und zwei neue Funktionen in `bodies` (siehe [Zusammengesetzte Körper (1.1)](#zusammengesetzte-körper-11)); die Welt `plugin` und alle 1.0-Typen sind unverändert, ein 1.0-Plug-in bindet weiter. Das Plug-in bekommt vom Programm diese Schnittstellen:
 
 | Schnittstelle | Funktionen | Recht |
 | --- | --- | --- |
@@ -121,7 +121,7 @@ Die Schnittstelle steht in `sdk/planora-plugin/wit/plugin.wit` (Paket `planora:p
 | `job` | `start(kind, input, label-key, label-args, watch) -> result<job-id, string>`, `cancel(id)` (siehe [Hintergrund-Aufgaben](#hintergrund-aufgaben-jobs)) | – |
 | `job-ctx` | `progress(fraction)`, `cancelled() -> bool`; nur in einem Job wirksam (sonst tut `progress` nichts und `cancelled` liefert `false`) | – |
 | `model` | `sketches()`, `profiles(skizze)`, `bodies()`, `distance(a, b)`, `interference(a, b)`, `highlight(körper)`, `profile(skizze, key)` (siehe [Modell lesen](#modell-lesen-recht-model-read)) | `model-read` |
-| `bodies` | `insert(rezept, eigenschaften, params)`, `replace(körper, …)`, `remove(körper)`, `own()`: Körper des Plug-ins schreiben, nur in einem offenen Schritt (siehe [Körper schreiben](#körper-schreiben-recht-model-write)) | `model-write` |
+| `bodies` | `insert(rezept, eigenschaften, params)`, `replace(körper, …)`, `remove(körper)`, `own()`, seit 1.1 auch `insert-compound(anleitung, eigenschaften, params)` und `replace-compound(körper, anleitung, …)`: Körper des Plug-ins schreiben, nur in einem offenen Schritt (siehe [Körper schreiben](#körper-schreiben-recht-model-write)) | `model-write` |
 | `canvas` | `upsert`, `remove`, `clear-layer`, `set-layers`, `set-snap-points`, `set-drag-layer`, `set-selection`, `set-cursor-hint`, `fit-view`, `set-grid`, `want-hover`, `begin-tool`, `end-tool` (siehe [Zeichenfläche](#zeichenfläche-und-zeichenbefehle-bytes)) | – |
 | `settings` | `get(key) -> option<string>`: der gespeicherte Wert einer Einstellung (siehe [Einstellungen](#einstellungen)) | – |
 | `clipboard` | `write-text(text)`: nur schreiben, nur in einem vom Nutzer ausgelösten Aufruf (siehe [Zwischenablage](#zwischenablage)) | – |
@@ -213,7 +213,7 @@ Du brauchst nur Rust. Den Quellcode von PlanoraCAD brauchst du nicht, weder zum 
 
    export!(MeinPlugin);
    ```
-   Die Vorlage von `cargo planora new` nennt den Typ `MyPlugin` und fügt `run_command_in` und `handle_dialog` hinzu (Dialog öffnen, Antwort als Meldung zeigen). Den vollständigen Ablauf mit Dialogen, Dokument, Baum, Datei-Dialog und Modell zeigt `plugins/beispiel-hallo/src/lib.rs` im PlanoraCAD-Repo, ein Plug-in mit Körpern, Kontextmenü, Einstellungen, Statuszeile und Hintergrund-Aufgabe `plugins/beispiel-zahnrad/src/lib.rs` (siehe [Beispiel `beispiel-zahnrad`](#beispiel-beispiel-zahnrad)); Arbeitsbereiche mit Zeichenfläche, Zwischenablage, Dateien in Stücken und den eigenen Datenordner zeigt `plugins/beispiel-flaeche/src/lib.rs`.
+   Die Vorlage von `cargo planora new` nennt den Typ `MyPlugin` und fügt `run_command_in` und `handle_dialog` hinzu (Dialog öffnen, Antwort als Meldung zeigen). Den vollständigen Ablauf mit Dialogen, Dokument, Baum, Datei-Dialog und Modell zeigt `plugins/beispiel-hallo/src/lib.rs` im PlanoraCAD-Repo, ein Plug-in mit Körpern, Kontextmenü, Einstellungen, Statuszeile und Hintergrund-Aufgabe `plugins/beispiel-zahnrad/src/lib.rs` (siehe [Beispiel `beispiel-zahnrad`](#beispiel-beispiel-zahnrad)); Arbeitsbereiche mit Zeichenfläche, Zwischenablage, Dateien in Stücken und den eigenen Datenordner zeigt `plugins/beispiel-flaeche/src/lib.rs`, zusammengesetzte Körper (1.1) `plugins/beispiel-block/src/lib.rs`.
 5. **Texte anlegen.** In `languages/de.ftl` und `languages/en.ftl` stehen die Schlüssel, die du in `label_key`, `title_key`, `document::begin`, `job::start` und `tr!` benutzt. Beide Dateien müssen dieselben Schlüssel haben; `cargo planora check` prüft das. Fehlt der Schlüssel eines Rückgängig-Schritts (`document::begin`), heißt der Schritt in PlanoraCAD „{Name}: {Schlüssel}“ (der Test-Host zeigt dann den Schlüssel selbst).
 6. **`plugin.toml` anpassen.** Setze `id` (Kleinbuchstaben, Ziffern, Punkte und Bindestriche, mindestens ein Punkt, zum Beispiel `meinname.mein-plugin`), `author`, `description`, `license` und die `rights`, die das Plug-in braucht. Die `id` bleibt ab der ersten Veröffentlichung gleich: Mit ihr erkennt PlanoraCAD die Daten des Plug-ins in Dokumenten wieder.
 7. **Bauen.**
@@ -295,11 +295,31 @@ fn gruss_meldet_den_namen() {
 Was der Test-Host kann:
 
 - **Steuern:** Befehl ausführen (`run_command`), Dialogfeld setzen (`set_field`), OK und Abbrechen (`press_ok`, `press_cancel`), Ereignisse eines Dialogs senden (`dialog_event`), im Modell wählen (`pick`, `pick_body`), einen Körper bearbeiten (`edit_body`), Baum-, Modell-, Dokument- und Zeichenflächen-Ereignisse senden (`tree_event`, `model_changed`, `document_event`, `canvas_event`), Kontextmenü und Tooltip abfragen (`context_menu`, `tooltip`), Einstellungen und Umgebung setzen (`set_setting`, `environment`), einfügen, kopieren und ausschneiden (`paste`, `copy`, `cut`), Rechte erteilen oder ablehnen (`grant`, `deny`), Antworten auf Datei- und Netzanfragen geben (`answer_file`, `answer_net`), Rückgängig (`undo`), das Plug-in beenden (`shutdown`).
-- **Das Modell anlegen:** Skizzen, Profile und Körper (`add_sketch`, `add_profile`, `add_body`), ihre Hüllen und die Ergebnisse von Abstand und Überschneidung (`set_hull`, `set_distance`, `set_interference`). Geometrie rechnet der Test-Host nicht; was du nicht setzt, ist `unsupported`.
+- **Das Modell anlegen:** Skizzen, Profile und Körper (`add_sketch`, `add_profile`, `add_body`), ihre Hüllen und die Ergebnisse von Abstand und Überschneidung (`set_hull`, `set_distance`, `set_interference`). Geometrie rechnet der Test-Host nicht (Ausnahme: Verbund-Körper mit dem Merkmal `kern`, siehe [Der Test-Host mit dem Merkmal `kern`](#der-test-host-mit-dem-merkmal-kern)); was du nicht setzt, ist `unsupported`.
 - **Prüfen:** Dialoge (`dialogs`), Meldungen und Statuszeile (`messages`, `status`), Protokoll (`log`), Abschnitt und Verlauf (`section`, `undo_labels`; die Texte sind die Übersetzung des Schlüssels aus `document::begin`, fehlt sie, der Schlüssel selbst), Körper (`bodies`), Zeichenfläche (`canvas_layer`), Fortschritt und Ausgänge der Jobs (`job_progress`), Hervorhebung (`highlighted`), Daten- und Dateiordner (`data_dir`, `folder_dir`, `cache_dir`) und den Zustand deines Typs (`plugin::<MeinPlugin>()`).
 - **Jobs** laufen sofort, nacheinander und im selben Faden nach dem Aufruf, der sie gestartet hat; `cancel_job_after` bricht einen ab.
 
 Der Test-Host hält dieselben Grenzen ein und meldet dieselben festen Fehlerkennungen wie PlanoraCAD (`planora_plugin::limits`); die Texte hinter der Kennung sind eigene und folgen der Systemsprache. Was er nicht oder anders nachbildet, steht in [Test-Host: nicht nachgebildet](#test-host-nicht-nachgebildet) und in `planora_plugin::test_host::NOT_EMULATED`. Ein bestandener Test heißt darum nicht, dass PlanoraCAD jede Grenze gleich auslegt: Probiere das Plug-in vor einer Veröffentlichung auch im Programm aus, und lass `cargo planora check` den Vertrag prüfen.
+
+### Der Test-Host mit dem Merkmal `kern`
+
+Ohne weitere Angaben prüft der Test-Host eine Verbund-Anleitung nur auf ihren Aufbau (Reihenfolge, Schlüssel, Zahlen, Grenzen) und gibt dem Körper die Hülle null und kein Volumen. Mit dem Merkmal `kern` baut er den Körper wirklich, mit demselben Bau wie das Programm, und setzt `body-info.volume` und die Hülle (`min`, `max`):
+
+```toml
+[dev-dependencies]
+planora-plugin = { path = "…/sdk/planora-plugin", features = ["test-host", "kern"] }
+```
+
+Das Plug-in liest das Volumen wie im Programm über `bodies::own()` in einem seiner Befehle; im Repo zeigt `plugins/beispiel-block/tests/test_host.rs`, wie ein Test dafür einen kleinen Befehl `volumen` um das Plug-in legt. Fehler des Baus (keine Kante gefunden, zerlegter Körper, Verjüngung zu groß, nicht baubare Drehung) kommen dann mit Schritt und Schlüssel aus `insert-compound`, wie im Programm.
+
+**Lizenz.** Das SDK steht unter `MIT OR Apache-2.0` und hängt ohne `kern` von keiner GPL-Crate ab (Test `lizenz` im SDK). Das Merkmal `kern` zieht Crates des Programms ein, die unter `GPL-3.0-only` stehen: `planora-compound`, `planora-kernel`, `planora-math`, `planora-measure`, `planora-mesh` und `planora-i18n`. Als Hinweis, nicht als Rechtsberatung: Nutze `kern` nur als `[dev-dependency]` für deine Tests. Dann enthält das gebaute Plug-in (die `.wasm` im Paket) keinen Code dieser Crates, weil Entwicklungs-Abhängigkeiten nur in Tests und Beispiele gelinkt werden. Lege `kern` nicht unter `[dependencies]` und nicht in ein Merkmal, das dein Plug-in selbst einschaltet. Welche Lizenz für dein Plug-in gilt, bleibt deine Entscheidung ([Lizenz zuerst](#plug-ins-für-planoracad-entwickeln)).
+
+**Grenzen des Test-Hosts bei Verbund-Körpern.**
+
+- Mit `kern` fehlt die **Ausdehnungsprüfung** des Programms (`check_extent`: der Körper muss innerhalb der Koordinatengrenze des Programms bleiben). Eine Anleitung, die das Programm deswegen ablehnt, geht im Test-Host durch.
+- **Ohne** `kern` entfallen alle Baufehler (keine Kante, zerlegter Körper, nicht baubare Drehung, zu große Verjüngung als Ergebnis des Baus); geprüft wird nur der Aufbau. Die Hülle ist dann null und `volume` ist `none`.
+- Das **Volumen** rechnet der Test-Host exakt aus dem gebauten Körper, das Programm über das Netz des Körpers (Dreiecke, rund, siehe [Modell lesen](#modell-lesen-recht-model-read)). Kleine Abweichungen bei gekrümmten Flächen sind darum normal; vergleiche mit einer Toleranz.
+- `kern` geht bis zur Veröffentlichung des Kerns auf crates.io **nur über Pfad-Abhängigkeiten im Repo** von PlanoraCAD (die Merkmalsliste des SDK verweist auf `../../crates/…`). Außerhalb des Repos ist das Merkmal darum nicht nutzbar, und ein SDK mit `kern` lässt sich nicht auf crates.io veröffentlichen. Der Eintrag steht auch in `docs/superpowers/offene-punkte.md`.
 
 ## Im Programm ausprobieren (der Entwicklermodus)
 
@@ -641,6 +661,8 @@ document::commit()?;
 | `replace(körper, rezept, eigenschaften, params)` | baut den Körper neu (Bearbeiten); Kennung, Verlaufsplatz und Bezüge des Nutzers bleiben |
 | `remove(körper)` | entfernt den Körper |
 | `own() -> list<body-info>` | die Körper dieses Plug-ins |
+| `insert-compound(anleitung, eigenschaften, params) -> kennung` | seit 1.1: legt einen zusammengesetzten Körper an, siehe [Zusammengesetzte Körper (1.1)](#zusammengesetzte-körper-11) |
+| `replace-compound(körper, anleitung, eigenschaften, params)` | seit 1.1: tauscht die Anleitung eines Körpers aus; Kennung, Verlaufsplatz und Bezüge des Nutzers bleiben |
 
 **Besitz.** Ein Plug-in ersetzt und entfernt nur **seine eigenen** Körper (`not-owner` bei fremden, `unknown-body` bei unbekannten oder in einen anderen verrechneten). Ein Körper, den der Nutzer verschoben oder als Ziel mit einem anderen verrechnet hat, bleibt Eigentum des Plug-ins. `remove` eines Körpers, an dem Features des Nutzers hängen, lehnt mit `in-use: …` ab; das Plug-in kann den Nutzer nicht fragen wie das Löschen im Baum. Einen im selben Schritt eingefügten Körper darf das Plug-in dort auch wieder ersetzen oder entfernen. Löscht der **Nutzer** einen Körper des Plug-ins im Baum, erfährt das Plug-in es nur über `on-model` (der Körper fehlt dann in `bodies()`), und nur, wenn es `model-read` hat. `own()` geht auch in lesenden Aufrufen (nur das Recht `model-write` zählt, kein offener Schritt), zeigt aber den Stand beim letzten Veröffentlichen des Programms: Körper des offenen Schritts und eines `commit` im selben Aufruf fehlen bis zum nächsten Aufruf.
 
@@ -682,13 +704,137 @@ Doppelklick auf den Körper oder „<Name> bearbeiten“ im Rechtsklick ruft `on
 
 **Verschieben eines Netzkörpers.** Einen Körper mit `mesh`-Anleitung kann der Nutzer verschieben und drehen wie einen Netz-Körper (Ziehen, Position und Drehung in den Eigenschaften; der Maßstab bleibt 1). Das Programm merkt sich diese Lage des Nutzers getrennt von der `pose` der Anleitung; sie gilt statt ihrer, `bodies()` und `own()` melden die Hülle in dieser Lage. Ein späteres `replace` lässt sie stehen (die `pose` des Plug-ins ändert dann nur die gespeicherte Anleitung), solange der Körper ein Netz bleibt; ein `replace` mit einer anderen Art verwirft sie. Andere Plug-in-Körper verschiebt der Nutzer über das Feature „Verschieben“.
 
-Im Verlauf steht je Körper ein Eintrag; sein Symbol ist `icons/plugin.png` im Paket (mit den üblichen Varianten, siehe [Symbole](#symbole-dunkel-2x)); fehlt es, zeichnet das Programm ein allgemeines. Ein Dokument mit Plug-in-Körpern wird im Dateiformat **26** gespeichert; ohne Plug-in-Körper bleibt eine Datei Byte für Byte im alten Format. STEP-Texte liegen in der Formtabelle der Datei (gleiche Texte geteilt), Netze in der Netztabelle. Das Lesen der B-Rep-Flächen und Kanten eines Körpers gibt es noch nicht.
+Im Verlauf steht je Körper ein Eintrag; sein Symbol ist `icons/plugin.png` im Paket (mit den üblichen Varianten, siehe [Symbole](#symbole-dunkel-2x)); fehlt es, zeichnet das Programm ein allgemeines. Ein Dokument mit Plug-in-Körpern wird im Dateiformat **26** gespeichert, mit einem Verbund-Körper (oder einer Extrusion mit Verjüngungswinkel ≠ 0) im Format **33**; ohne Plug-in-Körper bleibt eine Datei Byte für Byte im alten Format. STEP-Texte liegen in der Formtabelle der Datei (gleiche Texte geteilt), Netze in der Netztabelle. Das Lesen der B-Rep-Flächen und Kanten eines Körpers gibt es noch nicht.
 
 ### Beispiel `beispiel-zahnrad`
 
 `plugins/beispiel-zahnrad` ist das Muster für alles oben: Der Befehl „Zahnrad“ (Menü „Erstellen“) öffnet einen Dialog (Zähne, Modul, Dicke, Bohrung, optional ein Skizzenprofil) und setzt ein Stirnrad als Extrusion; die Bohrung ist ein Loch der Kontur, die Kontur beginnt immer am ersten Zahn mit fester Punktzahl je Zahn (damit Bezüge das Bearbeiten überleben). `on-edit-body` zeigt die gespeicherten Werte und ersetzt den Körper in einem Schritt. Ein gewähltes Profil merkt sich das Plug-in über den `key` und holt es mit `model.profile` zurück. „Abstand prüfen“ (Menü „Prüfen“) wählt zwei Körper (`pick-kind::body`), misst `distance` und `interference` und hebt beide hervor.
 
 Die Regelprüfungen des Programms laufen gegen `plugins/test-faelle`: Die Fälle für Körper (fremden Körper ersetzen, ohne Schritt, Rollback, ungültige Rezepte, STEP zweimal, `params` über 1 MiB, Profil-Schlüssel) sind **Ziele des einen Befehls `koerper`** (Ziel = Kennung · 100 + Fall), weil ein Plug-in höchstens 100 Befehle anmelden darf; weitere Fälle kommen ebenso über das Ziel.
+
+### Zusammengesetzte Körper (1.1)
+
+Mit `insert-compound` und `replace-compound` beschreibt ein Plug-in einen Körper aus mehreren **Schritten**: Formteile (Extrusion oder Drehung) werden verknüpft, vervielfältigt und verrundet. Das Programm baut daraus einen Körper, der wie jeder andere Plug-in-Körper in den Verlauf kommt. `own()`, `remove`, `on-edit-body`, `params`, `body-info.volume`, das Recht `model-write` und ein Verlaufsschritt je `document.begin` gelten unverändert. `replace` mit einem einfachen Rezept auf einen Verbund-Körper ist erlaubt, ebenso umgekehrt `replace-compound` auf einen Körper aus `insert`; die Anleitung wird dabei ausgetauscht, das Feature bleibt dasselbe.
+
+**Die Schnittstelle (WIT 1.1).** Neu im Interface `bodies` (nur neue Typen und Funktionen, die 1.0-Typen bleiben):
+
+```wit
+/// Verjüngte Extrusion: die 1.0-Extrusion plus Winkel in Grad (0 = gerade Wände).
+record tapered-extrude { base: extrude-recipe, taper: f64 }
+
+variant shape { extrude(tapered-extrude), revolve(revolve-recipe) }
+
+enum step-op { new, join, cut, intersect }
+
+/// Rechteckmuster in der Ebene des Formteils: Richtung 1 = x-dir, Richtung 2 = normal × x-dir.
+record grid-copies { count-1: u32, count-2: u32, step-1: f64, step-2: f64 }
+
+/// Kopien eines Formteils: einmal, als Rechteckmuster oder an einer Liste von Verschiebungen (mm, Weltachsen).
+variant copies { once, grid(grid-copies), at(list<tuple<f64, f64, f64>>) }
+
+record shape-step { key: string, op: step-op, shape: shape, copies: copies }
+
+/// Welche Fläche eines Schritts. side(n) zählt die Segmente der Außenkontur ab 1,
+/// hole-side((j, n)) das Segment n von Loch j. all-sides = alle Seitenflächen, any = jede Fläche.
+variant face-kind { top, bottom, side(u32), hole-side(tuple<u32, u32>), all-sides, any }
+
+/// instance: Nummer der Kopie ab 1 (Musterreihenfolge: erst Richtung 1, dann 2); none = alle Kopien.
+record face-pick { key: string, instance: option<u32>, face: face-kind }
+
+/// Alle Kanten, an denen eine Fläche zu `a` und die andere zu `b` passt.
+record edge-pick { a: face-pick, b: face-pick }
+
+/// size: Radius beim Verrunden, Abstand bei der Fase (mm, gleichschenklig).
+record blend-step { key: string, edges: list<edge-pick>, size: f64 }
+
+variant compound-step { shape(shape-step), fillet(blend-step), chamfer(blend-step) }
+
+record compound-recipe { steps: list<compound-step> }
+
+insert-compound: func(recipe: compound-recipe, props: body-props, params: list<u8>) -> result<u64, string>;
+replace-compound: func(body: u64, recipe: compound-recipe, props: body-props, params: list<u8>) -> result<_, string>;
+```
+
+**Der Bauer im SDK.** `Compound::new()` sammelt Schritte; `.shape(schlüssel, op, shape)` hängt ein Formteil an, `.copies(…)` setzt die Kopien des zuletzt hinzugefügten Formteils, `.fillet(…)` und `.chamfer(…)` verrunden oder fasen, `.build()` liefert die Anleitung. `Shape::extrude(ebene, profil, tiefe)` mit `.taper(grad)` und `.direction(…)` sowie `Shape::revolve(ebene, profil, achse, winkel)` bauen die Formteile. Die Anleitung geht in einem offenen Schritt an `bodies::insert_compound(&anleitung, &eigenschaften, &params)` bzw. `bodies::replace_compound(körper, …)`:
+
+```rust
+use planora_plugin::types::{
+    Copies, EdgePick, ExtrudeDirection, FaceKind, FacePick, GridCopies, Shape, StepOp,
+};
+use planora_plugin::{Compound, bodies, document};
+
+let wand = |n| FacePick { key: "block".into(), instance: None, face: FaceKind::Side(n) };
+let anleitung = Compound::new()
+    // 1. Block 40 × 30 × 20
+    .shape("block", StepOp::New, Shape::extrude(unten, rechteck(0.0, 0.0, 40.0, 30.0), 20.0))
+    // 2. Tasche von oben, 15 tief (gegen die Normale der Ebene auf z = 20)
+    .shape("tasche", StepOp::Cut,
+        Shape::extrude(oben, rechteck(4.0, 4.0, 36.0, 26.0), 15.0).direction(ExtrudeDirection::Reverse))
+    // 3. Zwei Löcher als Reihe: ein Formteil, zwei Kopien im Abstand 12 mm
+    .shape("loch", StepOp::Cut, Shape::extrude(boden, kreis(14.0, 15.0, 1.5), 5.0).direction(ExtrudeDirection::Reverse))
+    .copies(Copies::Grid(GridCopies { count_1: 2, count_2: 1, step_1: 12.0, step_2: 1.0 }))
+    // 4. Die vier senkrechten Außenkanten verrunden (je zwei benachbarte Wände des Blocks)
+    .fillet("rund", &(1..=4).map(|n| EdgePick { a: wand(n), b: wand(n % 4 + 1) }).collect::<Vec<_>>(), 2.0)
+    .build();
+document::begin("block-einfuegen", &[])?;
+let id = bodies::insert_compound(&anleitung, &props, &params)?;
+document::commit()?;
+```
+
+Das vollständige, getestete Beispiel ist `plugins/beispiel-block` (siehe unten).
+
+**Regeln der Anleitung.**
+
+- Der **erste** Schritt ist ein Formteil mit `step-op::new`; ein späteres `new` ist `invalid-recipe`, ebenso ein Verrunden oder Fasen als erster Schritt. Alle späteren Formteile verknüpfen mit dem bisherigen Körper (`join`, `cut`, `intersect`).
+- **Schlüssel:** 1 bis 64 Zeichen aus `a-z`, `0-9`, `-` und `_`, je Körper eindeutig. Der Schlüssel ist der stabile Name des Schritts: Wer Maße, Kopienzahl oder Schritte ändert, lässt die Schlüssel der übrigen gleich, damit Bezüge des Nutzers halten (siehe Rollen).
+- **Kopien** zählen als ein Schritt. `grid` ist ein Rechteckmuster in der Ebene des Formteils (Richtung 1 = `x-dir`, Richtung 2 = Normale × `x-dir`; die Kopien eines Rasters beginnen mit der Lage des Formteils selbst), `at` eine Liste von Verschiebungen in Weltachsen (mm).
+- **Verrunden und Fasen** suchen ihre Kanten im Stand **nach allen vorigen Schritten**. Ein `edge-pick` benennt zwei Flächen (`a`, `b`); gewählt sind alle Kanten, an denen eine Fläche zu `a` und die andere zu `b` passt. `instance` zählt die Kopie ab 1 (Musterreihenfolge: erst Richtung 1, dann 2), `none` heißt alle Kopien. Findet ein Schritt keine Kante, ist das ein Fehler (siehe unten).
+- **Verjüngung (`taper`, Grad):** Ein **positiver** Winkel macht den Querschnitt entlang der Extrusionsrichtung **größer**, Löcher werden dabei kleiner (wie in Fusion); ein negativer verengt. Bei `revolve` ist sie ohne Wirkung. `symmetric` gibt es nur für die Extrusion eines Formteils.
+- **Verrunden/Fase:** `size` ist der Radius bzw. der Abstand (gleichschenklig) in mm.
+- Punktgrenze und Byte-Budget wie in 1.0 ([Bauanleitung](#bauanleitung-body-recipe)); Längen in mm, Winkel in Grad.
+
+**Grenzen.**
+
+| Grenze | Wert |
+| --- | --- |
+| Schritte je Körper | 10 000 |
+| Kopien je Körper, über alle Schritte zusammen | 10 000 |
+| `edge-pick` je Verrunden- oder Fase-Schritt | 1 000 |
+| Schlüssel | 1 bis 64 Zeichen aus `a-z 0-9 - _`, eindeutig |
+| Verjüngungswinkel | Betrag kleiner als 89 Grad |
+| Größe von Verrunden und Fase (`size`) | größer als 1e-6 mm |
+| Profilpunkte, Körperdaten je Schritt | wie in 1.0 (siehe [Zeitgrenzen und Speichergrenzen](#zeitgrenzen-und-speichergrenzen)) |
+
+Die Werte stehen auch in `planora_plugin::limits::LIMITS` (`compound-steps`, `compound-copies`, `compound-edge-picks`, `compound-key-chars`, `taper-deg`).
+
+**Fehler.** Verstößt die Anleitung gegen die Regeln oder kann der Kern sie nicht bauen, kommt der Fehler sofort aus `insert-compound` bzw. `replace-compound`, in der Form `<Kennung>: Schritt <n> (<schlüssel>): <Grund>`. `n` zählt ab 1 und ist die Nummer des Schritts in der Anleitung; der Grund steht in der Sprache des Programms. Es gibt zwei feste Kennungen:
+
+| Kennung | Wann |
+| --- | --- |
+| `invalid-recipe: Schritt 37 (magnete): …` | die Anleitung verletzt eine Regel: erster Schritt nicht `new`, späteres `new`, Schlüssel ungültig oder doppelt, Zahl außerhalb der Grenzen, kein Treffer für eine Kante (`keine Kante gefunden`), ein Schritt zerlegt den Körper oder lässt ihn verschwinden, zu große Verjüngung (`Verjüngung zu groß`) |
+| `unsupported: Schritt 37 (magnete): …` | die Anleitung ist gültig, aber der Kern kann sie (noch) nicht bauen: eine Drehung unter 360 Grad oder mit Loch, ein Verrunden oder Fasen, das der Kern nicht rechnen kann, eine Verjüngung an einer Ecke, die der Kern nicht verjüngen kann |
+
+Vergleiche wie sonst nur den Anfang bis zum ersten Doppelpunkt; die Schrittangabe dahinter ist für den Nutzer gedacht. Der Fehler kommt aus `insert-compound` selbst, nicht erst aus `commit`.
+
+**Rollen.** Das Programm erkennt eine Fläche des Körpers an ihrer **Rolle**: `"<schlüssel>/<rolle>"`, bei Formteilen mit Kopien `"<schlüssel>#<n>/<rolle>"` (`n` ab 1, Muster: erst Richtung 1, dann 2). `<rolle>` ist die Kernrolle der Fläche; das Plug-in sieht nur `face-kind`, nicht die Texte:
+
+| Kernrolle | Fläche | `face-kind` |
+| --- | --- | --- |
+| `Deckel`, `Boden` | Deckel und Boden einer Extrusion | `top`, `bottom` |
+| `Wand n` | Seitenfläche des n-ten Segments der Außenkontur | `side(n)` |
+| `Loch j, Wand n` | Segment n von Loch j | `hole-side((j, n))` |
+| `Wand n, unten`, `Loch j, Wand n, unten` | bei `symmetric` die untere Hälfte der Wand (die obere heißt weiter `Wand n`) | – (nur als Bezug des Nutzers) |
+| `Fläche n` | Fläche n einer Drehung (`revolve`; Deckel und Boden gibt es dort nicht) | `side(n)` |
+| `Rundung i`, `Fase i` | Fläche des Verrundens bzw. Fasens; der Schlüssel ist der des Schritts, also `rund/Rundung 1` | – (nur als Bezug des Nutzers) |
+| `Ecke i` | Eckstück, wo beim Verrunden oder Fasen mehrere Kanten zusammentreffen | – (nur als Bezug des Nutzers) |
+
+Beispiele: `block/Wand 1`, `loch#2/Wand 1` (zweites Loch der Reihe), `rund/Rundung 3`. Weil die Rolle am **Schlüssel** hängt, verschiebt das Weglassen eines Schritts (etwa der Löcher, wenn die Lochzahl auf 0 fällt) die Rollen der anderen Schritte nicht: Bezüge des Nutzers auf `block/Wand 1` halten, auch wenn Maße, Kopienzahl oder die Zahl der Schritte wechseln. Ändere dagegen die Reihenfolge der Segmente einer Kontur nicht (siehe [Bezüge des Nutzers überleben `replace`](#bezüge-des-nutzers-überleben-replace--wenn-die-segmente-gleich-laufen)).
+
+**Verjüngung.** `Shape::extrude(…).taper(grad)` setzt den Verjüngungswinkel eines Formteils, zum Beispiel `Shape::extrude(ebene, profil, 5.0).taper(-10.0)`. Ein positiver Winkel macht den Querschnitt entlang der Extrusionsrichtung größer, ein negativer kleiner. Hinweis: Gridfinity-Füße brauchen einen negativen Winkel.
+
+**Beispiel `beispiel-block`.** `plugins/beispiel-block` ist das Muster für Verbund-Körper (`api = "1.1"`, Recht `model-write`): Der Befehl „Block mit Tasche“ (Menü „Erstellen“) öffnet einen Dialog mit Breite, Tiefe, Höhe, Taschentiefe, Lochzahl und Rundung und setzt die vier Schritte `block`, `tasche`, `loch` (mit der Lochzahl als Kopien) und `rund` in einem Rückgängig-Schritt. Doppelklick ruft `on-edit-body`, liest die Werte aus `params` und ersetzt die Anleitung mit `replace-compound`; ohne Löcher oder ohne Rundung entfällt der jeweilige Schritt, die übrigen Schlüssel bleiben. Sein Test (`plugins/beispiel-block/tests/test_host.rs`) prüft das Volumen gegen die Formel, ein App-Test (`crates/planora-app/tests/beispiel_block.rs`) dasselbe im Programm. Das Beispiel steht nicht im Katalog, aber im Beispielpaket des Repos.
+
+**Lange Bauten.** Ein großer Verbund (viele Kopien, die abgezogen werden) kann derzeit mehrere Sekunden brauchen; der Kern wird noch beschleunigt. `insert-compound` und `replace-compound` laufen im Aufruf des Plug-ins und brauchen einen offenen Dokumentschritt; baut ein Aufruf darin einen Verbund, gilt für ihn darum die Frist eines Befehls (30 s Wanduhr und 5 s Rechenzeit, beide gezählt ab dem Beginn des Aufrufs), auch in einem Oberflächenaufruf wie „OK“ im Dialog, `on-result` oder einem Werkzeug-Ereignis in einem langen Schritt. Diese Grenze ist fest: Weitere Bauten im selben Aufruf schieben sie nicht hinaus. Nach `commit` oder `rollback` gelten wieder die Fristen der Aufrufart, gezählt ab dort, aber nie über diese Grenze hinaus. Kurz vor der Frist (2 s davor) bricht das Programm den Bau ab, und der Aufruf liefert sauber `cancelled` (Text beginnt mit `cancelled: `); es entsteht kein Körper und kein Rückgängig-Schritt. Behandle `cancelled` wie einen Abbruch des Nutzers (Meldung, keinen neuen Versuch in einer Schleife). Muss das Programm einen Verbund später neu bauen (Öffnen, Rückgängig, Wiederholen, Nutzeränderungen), tut es das im Hintergrund mit Fortschritt und Esc; bricht der Nutzer dort ab, zeigt der Körper „Berechnung abgebrochen“. Solange dieser Bau läuft, ist die Bedienung gesperrt, und `document.begin`/`begin-long` scheitern mit „Verbund-Körper werden noch berechnet.“.
 
 ### Späte Fehler
 
@@ -858,10 +1004,10 @@ Text zeichnet das Programm nicht; wandle Text und wiederverwendete Teile (`<use>
 
 | Grenze | Wert |
 | --- | --- |
-| Rechenzeit von Aufrufen, die die Oberfläche bedienen (`handle-dialog`, `on-result`, `on-document`, `tree`, `on-tree`, `on-model`, `on-canvas`, `workspace-tree`, `on-workspace-tree`, `context-menu`, `tooltip`, `on-settings`, `on-environment`) | 200 ms |
+| Rechenzeit von Aufrufen, die die Oberfläche bedienen (`handle-dialog`, `on-result`, `on-document`, `tree`, `on-tree`, `on-model`, `on-canvas`, `workspace-tree`, `on-workspace-tree`, `context-menu`, `tooltip`, `on-settings`, `on-environment`) | 200 ms (in einem Dokumentschritt wie ein Befehl, siehe unten) |
 | Ereignisse der Zeichenfläche (`on-canvas`), Mittel der letzten 64 | Ziel unter 1 ms; über 8 ms steht einmal ein Hinweis im Protokoll („die Bedienung kann ruckeln“) |
 | Rechenzeit von Befehlen (`run-command-in`, `on-paste`, `on-copy`, `on-cut`, `on-job`), `init` und `section-upgrade`; `run-job` hat keine Frist (Abbruch siehe [Jobs](#hintergrund-aufgaben-jobs)) | 5 s |
-| Wanduhr je Aufruf samt Zeit in Programmdiensten (`document`, `files`, `folder`, `model`) | 2 s (Oberfläche) bzw. 30 s (Befehl, `init`, `section-upgrade`) |
+| Wanduhr je Aufruf samt Zeit in Programmdiensten (`document`, `files`, `folder`, `model`) | 2 s (Oberfläche) bzw. 30 s (Befehl, `init`, `section-upgrade`); baut ein Aufruf der Oberfläche in einem offenen Dokumentschritt einen Verbund (`insert-compound`, `replace-compound`), gelten für ihn 30 s und die Rechenzeit eines Befehls, beide gezählt ab dem Beginn des Aufrufs, damit etwa „OK“ in einem Dialog einen großen Verbund bauen kann; diese Grenze verschiebt sich nicht. Nach `commit`/`rollback` dieses Schritts gelten wieder die Fristen der Oberfläche, gezählt ab dort, höchstens bis zu dieser Grenze. `document.begin`, `begin-long`, `set`, `remove` und `commit` allein verlängern nichts, auch nicht in einem langen Schritt |
 | Arbeitsspeicher je Plug-in (alle Speicher und Tabellen zusammen) | `memory-mb`, Standard 512 MB, höchstens 4096 MB; ein gemeinsames Konto für die Hauptinstanz und alle Job-Instanzen |
 | Instanzen, Speicher, Tabellen je Plug-in | höchstens 32, 8, 8 |
 | Ausgabe (stdout/stderr), die zwischen zwei Aufrufen gemerkt wird | 64 KiB |
@@ -894,6 +1040,7 @@ Text zeichnet das Programm nicht; wandle Text und wiederverwendete Teile (`<use>
 | `bodies`: Profil im Rezept | 1 000 000 Punkte |
 | `bodies`: STEP-Text, alle STEP-Texte des Dokuments | 64 MiB bzw. 200 MiB zusammen |
 | `bodies`: Netz | 50 Millionen Dreiecke |
+| `bodies`: Verbund-Anleitung (seit 1.1) | 10 000 Schritte, 10 000 Kopien über alle Schritte, 1 000 `edge-pick` je Schritt, Schlüssel 1 bis 64 Zeichen, Verjüngung unter 89 Grad, Größe von Verrunden und Fase über 1e-6 mm (`invalid-recipe: Schritt n (schlüssel): …`) |
 | `model.profile`: Schlüssel | 1 000 000 Bytes, 10 000 Teile |
 | `model.distance`, `model.interference` | die Frist des Aufrufs; eine einzelne Boolesche lässt sich nicht unterbrechen |
 | Zeichenfläche: Bytes je Aufruf (`upsert`, `remove`, `set-snap-points`, `set-drag-layer`, `set-selection`) | 16 MiB, geprüft vor dem Kopieren |
@@ -932,8 +1079,8 @@ Feste Kennungen (nicht übersetzt), damit das Plug-in sie vergleichen kann; die 
 | `data-full` | `data.write` oder `data.append` über `data-mb` |
 | `not-appending` | `finish` ohne vorheriges `append` auf dasselbe Ziel |
 | `no-transaction` | `bodies.insert`, `replace` oder `remove` ohne offenen Schritt |
-| `unsupported: …` | das Rezept ist gültig, aber der Kern kann es noch nicht (Drehen mit Löchern oder unter 360 Grad); `interference` mit einem Netz-Körper (ohne Volumen) und Paare, die der Kern nicht messen kann |
-| `invalid-recipe: …` | die Angaben taugen nicht (Ebene, Profil nicht geschlossen, Dicke, Achse, Lage nicht starr, Name leer oder zu lang, STEP ohne genau einen Körper, fehlerhaftes Netz, Zahl außerhalb des Bereichs) |
+| `unsupported: …` | das Rezept ist gültig, aber der Kern kann es noch nicht (Drehen mit Löchern oder unter 360 Grad; bei Verbund-Körpern mit Schritt und Schlüssel, `unsupported: Schritt 3 (rund): …`); `interference` mit einem Netz-Körper (ohne Volumen) und Paare, die der Kern nicht messen kann |
+| `invalid-recipe: …` | die Angaben taugen nicht (Ebene, Profil nicht geschlossen, Dicke, Achse, Lage nicht starr, Name leer oder zu lang, STEP ohne genau einen Körper, fehlerhaftes Netz, Zahl außerhalb des Bereichs); bei Verbund-Körpern mit Schritt und Schlüssel (`invalid-recipe: Schritt 37 (magnete): …`, siehe [Zusammengesetzte Körper (1.1)](#zusammengesetzte-körper-11)) |
 | `in-use: …` | `remove` eines Körpers, an dem Features des Nutzers hängen (die Namen stehen dahinter) |
 | `unknown-body` | die Kennung ist kein Plug-in-Körper, nicht (mehr) vorhanden oder in einen anderen Körper verrechnet |
 | `not-owner` | der Körper gehört einem anderen Plug-in |
@@ -941,7 +1088,7 @@ Feste Kennungen (nicht übersetzt), damit das Plug-in sie vergleichen kann; die 
 | `too-many-bodies` | mehr als 1000 Änderungen in einem Schritt |
 | `step-too-large` | die Körperdaten eines Schritts überschritten zusammen 256 MiB (`params`, Netz, Profilpunkte, STEP-Text), oder die Netze aller Plug-in-Körper im Dokument würden zusammen 1 GiB überschreiten |
 | `document-changed` | beim `commit`: das Dokument hat sich seit `begin` so geändert, dass die vorab vergebenen Kennungen nicht mehr stimmen (nur Schritte mit `insert`) |
-| `cancelled: …` | `model.distance` oder `model.interference`: die Rechnung wurde abgebrochen, weil der Aufruf zu lange dauert (Frist des Aufrufs); im Test-Host `TestHost::cancel_model_calls(true)` |
+| `cancelled: …` | `model.distance` oder `model.interference`: die Rechnung wurde abgebrochen, weil der Aufruf zu lange dauert (Frist des Aufrufs); im Test-Host `TestHost::cancel_model_calls(true)`. `bodies.insert-compound` oder `replace-compound`: der Bau des Verbunds wurde abgebrochen (`cancelled: Schritt <n> (<schlüssel>): …`), der Körper kommt nicht in den Schritt; im Test-Host nicht nachgebildet |
 | `service-unavailable: …` | ein Dienst des Programms fehlt, etwa `document`, `files`, `folder` oder `model` in `init` und `on-shutdown` (dort gibt es die Dienste nicht) |
 
 Die übrigen Fehler sind Texte für den Nutzer in seiner Sprache (etwa „Kein Dokument offen.“). Auch eine zu volle Zeichenfläche meldet sich mit einem übersetzten Text („Zu viel Text in der Zeichenfläche …“), wie alle Fehler der Fläche.
@@ -965,6 +1112,7 @@ Mit dem Feature `test-host` von `planora-plugin` laufen die Tests eines Plug-ins
 - Jobs: laufen nacheinander und synchron nach dem Aufruf, der sie startete, nie gleichzeitig mit dem Plug-in; bei offenem langem Schritt läuft der Job, nur on-job wartet bis zum Ende des Schritts (wie im Programm); die Job-Instanz ist frisch (ohne init), teilt aber die statischen Variablen des Prozesses; Abbruch des Nutzers über TestHost::cancel_job_after; crashed (Absturz, Speicher, harte Frist) kommt nur bei einem zu großen Ergebnis
 - Modell: Skizzen, Profile, Körper, Hüllen, Abstände und Überschneidungen setzt der Test (add_sketch, add_profile, add_body, set_hull, set_distance, set_interference); ohne gesetzten Wert sind distance und interference unsupported; on-model nur über TestHost::model_changed; model.profile findet nur die gleiche Kennung (kein Wiederfinden); Grenzen der Ausgabe (Punkte, Bytes) und Abbruch an der Frist
 - Körper: was nur der Kern weiß (Selbstschnitt und Lage der Schleifen im Profil, Gültigkeit des gebauten Körpers, Ausdehnung gedrehter Körper, STEP lesen und dessen Ausdehnung) prüft der Test-Host nicht; geprüft werden wie im Programm Segmente, Lücken und geschlossene Kontur, Wertebereich, Toleranz von Tiefe und Achse, Netz und die Ecken extrudierter Körper. Nicht nachgebildet sind außerdem die Summengrenze der STEP-Texte, in-use (Features des Nutzers auf dem Körper), die Hülle eines eingefügten Körpers (Nullhülle ohne Volumen) und die Bauanleitung von Körpern aus TestHost::add_body
+- Verbund-Körper (1.1): Mit dem Merkmal `kern` baut der Test-Host sie wirklich, aber ohne die Ausdehnungsprüfung `check_extent` des Programms; ohne `kern` entfallen alle Baufehler, die Hülle ist null und `volume` ist `none`. Siehe [Der Test-Host mit dem Merkmal `kern`](#der-test-host-mit-dem-merkmal-kern)
 - Zeichenfläche: Punkte, Fangpunkte und Textbytes je Arbeitsbereich; Darstellung, Fangen, Treffer, Ziehen, Raster, Hover und Einpassen; Tooltips im Zwischenspeicher; Hinweis auf langsame Ereignisse
 - Einfügen über max-clipboard: das Programm schickt nichts an das Plug-in, TestHost::paste gibt dem Test einen Fehler zurück
 
@@ -973,6 +1121,17 @@ Mit dem Feature `test-host` von `planora-plugin` laufen die Tests eines Plug-ins
 Die Schnittstelle hat die Form `<Major>.<Minor>`. Ein Programm 1.y lädt jedes Plug-in mit `api = "1.x"`, x ≤ y; die Ziffern stehen ohne führende Null („01.0“ und „1.00“ gelten nicht). Ein Plug-in für einen neueren Minor als den des Programms lädt nicht, ein Plug-in mit `api = "0.x"` ebenfalls nicht, und ein Bruch kommt nur mit 2.0. Die Regel steht an einer Stelle (`planora_plugin_package::api_supported`), die PlanoraCAD und `cargo planora check` gemeinsam benutzen.
 
 Der Vertrag selbst (`planora:plugin/…@1.0.0` in den Importnamen der Komponente) braucht dafür nichts Eigenes: Der wasmtime-Linker bindet einen Import `@1.0.0` auch gegen eine Schnittstelle, die das Programm als `@1.1.0` bereitstellt (Test `import_1_0_0_laeuft_gegen_linker_1_1_0`). Er bindet nur innerhalb desselben Majors. Die Prüfung der Fassung leistet darum allein `api` im Manifest; `cargo planora check` wendet dieselbe Regel auf die Vertragsversion der Komponente an. Was eine Nebenversion ändern darf, regelt der folgende Abschnitt. Das `api` im Manifest muss zum Minor des SDK passen, mit dem du baust. Nur `cargo planora new` schreibt es; `cargo planora build` kopiert die `plugin.toml` unverändert. Setze `api` nach einer Aktualisierung des SDK also von Hand auf dessen Minor (`planora_plugin::API_VERSION`); vergisst du es, meldet `cargo planora check` `contract-newer-than-api`; eine Komponente, die gegen 1.1 gebaut ist, aber `api = "1.0"` trägt, lehnen `cargo planora check` (mit `contract-newer-than-api`) und PlanoraCAD (mit `plugin-contract-newer`) mit einer klaren Meldung ab.
+
+### Version 1.1
+
+1.1 fügt die zusammengesetzten Körper hinzu (`bodies.insert-compound` und `replace-compound`, [Zusammengesetzte Körper (1.1)](#zusammengesetzte-körper-11)). Die Welt `plugin`, alle 1.0-Typen und alle 1.0-Funktionen sind unverändert; ein Plug-in mit `api = "1.0"` läuft in PlanoraCAD 1.1 ohne Neubau. Die Zuordnung ist diese:
+
+| Plug-in | Programm 1.0 | Programm 1.1 |
+| --- | --- | --- |
+| `api = "1.0"` | lädt | lädt |
+| `api = "1.1"` | lädt **nicht** (`plugin-contract-newer`) | lädt |
+
+Setzt du ein Plug-in auf `api = "1.1"`, **erhöhe zugleich die eigene `version`** (mindestens die Nebenversion, etwa 0.2.0 auf 0.3.0). Sonst bekäme ein Programm 1.0 über Katalog oder Repo-Link unter derselben Nummer ein Paket, das es nicht laden kann, und der Nutzer sähe keine Aktualisierung. Die Beispiele `beispiel-hallo`, `beispiel-flaeche` und `beispiel-zahnrad` stehen deshalb seit der Umstellung auf 1.1 auf höheren Versionen. Ein Plug-in mit `api = "1.0"`, das gegen das SDK 1.1 gebaut ist, meldet wie bisher `plugin-contract-newer` (und `cargo planora check` `contract-newer-than-api`).
 
 ### Was eine Nebenversion 1.x ändern darf
 
@@ -986,7 +1145,7 @@ Für dich als Autor heißt das: Ein Plug-in für 1.0 musst du für ein Programm 
 
 ## Ältere Plug-ins
 
-PlanoraCAD spricht die Schnittstelle 1.0; eine Abwärtskompatibilität zu 0.1 bis 0.6 gibt es nicht. Das Programm erkennt ein älteres Plug-in am Feld `api` der `plugin.toml`. Ein schon installiertes bleibt in „Datei → Zusatzmodule → Verwalten …“ sichtbar, ist aus und zeigt: „Dieses Plug-in ist für die Schnittstelle 0.4 gebaut; PlanoraCAD braucht 1.0. Bitte eine neue Fassung des Plug-ins installieren.“ Nichts stürzt ab. Der Katalog zeigt dieselbe Meldung statt „Installieren“.
+PlanoraCAD spricht die Schnittstelle 1.1 und lädt auch Plug-ins für 1.0; eine Abwärtskompatibilität zu 0.1 bis 0.6 gibt es nicht. Das Programm erkennt ein älteres Plug-in am Feld `api` der `plugin.toml`. Ein schon installiertes bleibt in „Datei → Zusatzmodule → Verwalten …“ sichtbar, ist aus und zeigt: „Dieses Plug-in ist für die Schnittstelle 0.4 gebaut; PlanoraCAD braucht 1.0. Bitte eine neue Fassung des Plug-ins installieren.“ Nichts stürzt ab. Der Katalog zeigt dieselbe Meldung statt „Installieren“.
 
 Ein Plug-in auf 1.0 umstellen (von 0.6 aus genügen die Schritte 1, 2 und 7):
 

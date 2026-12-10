@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 planora-math.workspace = true
 planora-kernel.workspace = true
+planora-compound.workspace = true
 planora-mesh.workspace = true
 planora-exchange.workspace = true
 planora-sketch.workspace = true

@@ -195,6 +195,8 @@ schnittstelle! {
     bodies {
         fn insert(recipe: &BodyRecipe, props: &BodyProps, params: &[u8]) -> Result<u64> => bodies_insert;
         fn replace(body: u64, recipe: &BodyRecipe, props: &BodyProps, params: &[u8]) -> Result<()> => bodies_replace;
+        fn insert_compound(recipe: &CompoundRecipe, props: &BodyProps, params: &[u8]) -> Result<u64> => bodies_insert_compound;
+        fn replace_compound(body: u64, recipe: &CompoundRecipe, props: &BodyProps, params: &[u8]) -> Result<()> => bodies_replace_compound;
         fn remove(body: u64) -> Result<()> => bodies_remove;
         fn own() -> Result<Vec<BodyInfo>> => bodies_own;
     }

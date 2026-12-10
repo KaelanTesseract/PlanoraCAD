@@ -63,6 +63,7 @@ fn plate(rows: usize, cols: usize) -> AppState {
             sketch: s,
             profiles: ProfileSel::Index(0),
             height: 5.0,
+            taper: 0.0,
         },
     )
     .unwrap();

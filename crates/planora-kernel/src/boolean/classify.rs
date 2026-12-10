@@ -5,15 +5,18 @@
 //! der Strahl eine Kante, eine Naht oder berührt er eine Fläche nur, ist das Ergebnis mehrdeutig
 //! und es wird die nächste Richtung versucht.
 
+use super::compare::shortcuts;
 use super::error::BooleanError;
+use super::index::BoxIndex;
 use super::roots::{CurveSurface, curve_surface_roots};
-use super::seg::Seg;
-use super::seg_is_freeform;
+use super::seg::{SOUND_BOX_SLACK, Seg, box_distance};
 use super::split::Region;
 use super::uv::{
-    Containment, FaceGeom, face_geom, face_polys, loop_points, point_in_face, point_in_face_at,
-    points_to_uv, samples, winding,
+    Containment, FaceAccel, FaceGeom, face_geom, face_polys, loop_points, point_in_face,
+    point_in_face_at, point_in_face_at_with, point_in_face_with, points_to_uv, poly_box, samples,
+    winding, winding_in_box,
 };
+use super::{face_is_freeform, seg_is_freeform};
 use crate::geometry::{Curve, Surface};
 use crate::ids::Id;
 use crate::nurbs_surface::{NurbsSurfaceData, RAY_GRAZING_COS};
@@ -82,26 +85,180 @@ fn outward_normal(g: &FaceGeom, p: DVec3) -> DVec3 {
 
 /// Liegt `p` auf einer Fläche von `other`? Liefert die Außennormale dieser Fläche.
 fn on_surface(other: &[FaceGeom], p: DVec3, tol: &Tolerance) -> Option<DVec3> {
-    on_surface_face(other, p, tol).map(|g| outward_normal(g, p))
+    on_surface_face(other, None, p, tol).map(|g| outward_normal(g, p))
+}
+
+/// Einmal je Boolescher Operation berechnete Hilfen zum anderen Körper: die Hüllquader seiner
+/// Flächen (gleiche Reihenfolge wie die Flächen), ob sie sicher sind, und die Randpunkte für
+/// [`reach`].
+pub(crate) struct Prefilter {
+    boxes: Vec<(DVec3, DVec3)>,
+    /// Ist der Quader der Fläche sicher? Nur bei analytischen Flächen mit analytischen Rändern:
+    /// Er kommt aus Abtastpunkten des Randes (`breaks::bbox`), und nur deren Sehnenabweichung
+    /// deckt der Zuschlag. Eine Freiformkante (etwa die Schnittkurve zweier Zylinder) kann sich
+    /// zwischen zwei Abtastpunkten weiter hinauswölben (Gesamtreview I2); solche Flächen prüft
+    /// der Vorfilter nicht, wie [`face_is_freeform`] beim Einprägen.
+    safe: Vec<bool>,
+    rim: Vec<DVec3>,
+    /// Hilfen für Punkt-in-Fläche je Fläche (gleiche Reihenfolge wie die Flächen), erst beim
+    /// ersten Gebrauch aufgebaut und nur mit den Abkürzungen benutzt.
+    accel: Vec<FaceAccel>,
+    /// Index über `boxes`.
+    faces: BoxIndex,
+    /// Nummern der unsicheren Flächen (`!safe[i]`), aufsteigend: immer Kandidaten.
+    unsafe_faces: Vec<usize>,
+}
+
+impl Prefilter {
+    /// `boxes` gehören in derselben Reihenfolge zu `faces` (mit eigenen, leeren Hilfen).
+    #[cfg(test)]
+    pub(crate) fn new(faces: &[FaceGeom], boxes: Vec<(DVec3, DVec3)>) -> Self {
+        let accel = faces.iter().map(|_| FaceAccel::new()).collect();
+        Self::with_accel(faces, boxes, accel)
+    }
+
+    /// Wie [`Self::new`], mit schon vorhandenen Hilfen je Fläche (gleiche Reihenfolge, etwa aus
+    /// dem Einprägen); sie entstehen erst beim ersten Gebrauch (siehe [`FaceAccel`]).
+    pub(crate) fn with_accel(
+        faces: &[FaceGeom],
+        boxes: Vec<(DVec3, DVec3)>,
+        accel: Vec<FaceAccel>,
+    ) -> Self {
+        assert_eq!(faces.len(), boxes.len(), "one box per face");
+        assert_eq!(faces.len(), accel.len(), "one accel per face");
+        let safe: Vec<bool> = faces.iter().map(|g| !face_is_freeform(g)).collect();
+        Prefilter {
+            faces: BoxIndex::new(&boxes),
+            unsafe_faces: (0..safe.len()).filter(|&i| !safe[i]).collect(),
+            boxes,
+            safe,
+            rim: rim_points(faces).collect(),
+            accel,
+        }
+    }
+
+    /// Index über die Flächenquader (für die Weitergabe der Lage, [`super::propagate`]).
+    pub(super) fn index(&self) -> &BoxIndex {
+        &self.faces
+    }
+
+    /// Je Fläche: Ist ihr Quader sicher (siehe Feld `safe`)?
+    pub(super) fn safe(&self) -> &[bool] {
+        &self.safe
+    }
+
+    /// Kandidaten aus dem Index (`out`, aufsteigend) samt allen unsicheren Flächen, aufsteigend
+    /// und ohne Doppelte. Eine Fläche, die [`Self::excludes_point`] bzw. [`Self::excludes_ray`]
+    /// nicht ausschließt, ist immer dabei: Ist sie sicher, trifft ihr Quader die Anfrage, und der
+    /// Index liefert eine Obermenge dieser Treffer (gleiche Formeln); sonst ist sie unsicher.
+    fn with_unsafe(&self, out: &mut Vec<usize>) {
+        if self.unsafe_faces.is_empty() {
+            return;
+        }
+        out.extend_from_slice(&self.unsafe_faces);
+        out.sort_unstable();
+        out.dedup();
+    }
+
+    /// Kandidaten für [`on_surface_face`] bei `p` (siehe [`Self::with_unsafe`]).
+    fn faces_at(&self, p: DVec3) -> Vec<usize> {
+        let mut out = Vec::new();
+        self.faces.near_point(p, 0.0, &mut out);
+        self.with_unsafe(&mut out);
+        out
+    }
+
+    /// Kandidaten für [`cast`] längs des Strahls (siehe [`Self::with_unsafe`]).
+    fn faces_along(&self, p: DVec3, dir: DVec3, reach: f64) -> Vec<usize> {
+        let mut out = Vec::new();
+        self.faces.along_ray(p, dir, reach, &mut out);
+        self.with_unsafe(&mut out);
+        out
+    }
+
+    /// Hilfen zu Fläche `i`, wenn die Abkürzungen gelten (sonst der alte Weg).
+    fn accel(&self, i: usize) -> Option<&FaceAccel> {
+        shortcuts().then(|| &self.accel[i])
+    }
+
+    /// Liegt `p` sicher nicht auf Fläche `i` (sicherer Quader, `p` außerhalb)?
+    fn excludes_point(&self, i: usize, p: DVec3) -> bool {
+        self.safe[i] && !in_box(&self.boxes[i], p)
+    }
+
+    /// Trifft der Strahl Fläche `i` sicher nicht (sicherer Quader, den er verfehlt)?
+    fn excludes_ray(&self, i: usize, p: DVec3, dir: DVec3, reach: f64) -> bool {
+        self.safe[i] && !ray_meets_box(&self.boxes[i], p, dir, reach)
+    }
+}
+
+type Pre<'a> = Option<&'a Prefilter>;
+
+/// Liegt `p` im Quader `b`?
+pub(super) fn in_box(b: &(DVec3, DVec3), p: DVec3) -> bool {
+    p.cmpge(b.0).all() && p.cmple(b.1).all()
+}
+
+/// Trifft der Strahl `p + t · dir`, `t ∈ [0, reach]`, den Quader `b` (Brammenverfahren)?
+pub(super) fn ray_meets_box(b: &(DVec3, DVec3), p: DVec3, dir: DVec3, reach: f64) -> bool {
+    let (mut t0, mut t1) = (0.0_f64, reach);
+    for k in 0..3 {
+        if dir[k] == 0.0 {
+            if p[k] < b.0[k] || p[k] > b.1[k] {
+                return false;
+            }
+            continue;
+        }
+        let (a, c) = ((b.0[k] - p[k]) / dir[k], (b.1[k] - p[k]) / dir[k]);
+        t0 = t0.max(a.min(c));
+        t1 = t1.min(a.max(c));
+        if t0 > t1 {
+            return false;
+        }
+    }
+    true
 }
 
 /// Die Fläche von `other`, auf der `p` liegt (siehe [`on_surface`]).
-fn on_surface_face<'a>(other: &'a [FaceGeom], p: DVec3, tol: &Tolerance) -> Option<&'a FaceGeom> {
-    other.iter().find(|g| {
-        g.surface.implicit(p).abs() <= point_surface_tol(&g.surface, tol)
-            && point_in_face(g, p, tol) != Containment::Outside
-    })
+/// Mit `pre` entfallen analytische Flächen mit analytischem Rand, deren Quader `p` nicht enthält
+/// (dort liegt `p` sicher nicht; Flächen mit Freiformfläche oder -kante bleiben dabei).
+fn on_surface_face<'a>(
+    other: &'a [FaceGeom],
+    pre: Pre,
+    p: DVec3,
+    tol: &Tolerance,
+) -> Option<&'a FaceGeom> {
+    let test = |i: usize| {
+        let g = &other[i];
+        if pre.is_some_and(|f| f.excludes_point(i, p)) {
+            return None;
+        }
+        let inside = |p| match pre.and_then(|f| f.accel(i)) {
+            Some(a) => point_in_face_with(g, a, p, tol),
+            None => point_in_face(g, p, tol),
+        };
+        (g.surface.implicit(p).abs() <= point_surface_tol(&g.surface, tol)
+            && inside(p) != Containment::Outside)
+            .then_some(g)
+    };
+    // Mit den Abkürzungen nur die Kandidaten aus dem Index (samt unsicheren Flächen),
+    // aufsteigend: Jede Fläche, die der alte Weg prüft, ist dabei, also derselbe erste Treffer.
+    match pre.filter(|_| shortcuts()) {
+        Some(f) => f.faces_at(p).into_iter().find_map(test),
+        None => (0..other.len()).find_map(test),
+    }
 }
 
 /// Strahllänge, die sicher aus dem Körper hinausreicht (von `p` aus gemessen).
-fn reach(other: &[FaceGeom], p: DVec3) -> f64 {
+fn reach(rim: impl Iterator<Item = DVec3>, p: DVec3) -> f64 {
+    rim.map(|q| q.distance(p)).fold(0.0_f64, f64::max) * 2.0 + 1.0
+}
+
+/// Randpunkte aller Flächen (für [`reach`]).
+fn rim_points(other: &[FaceGeom]) -> impl Iterator<Item = DVec3> + '_ {
     other
         .iter()
         .flat_map(|g| g.loops.iter().flat_map(|l| loop_points(l)))
-        .map(|q| q.distance(p))
-        .fold(0.0_f64, f64::max)
-        * 2.0
-        + 1.0
 }
 
 /// Sicherheitsfaktor auf den Sehnenpfeil: Die Randpolygone entstehen im Parameterraum, dessen
@@ -173,7 +330,8 @@ const FREEFORM_BAND_FLOOR: f64 = super::NURBS_NODE_TOL;
 /// Je Freiformfläche des anderen Körpers einmal je Einordnung berechnet: Randpolygone im
 /// Parameterraum und die Diagonale des Hüllquaders ihrer Randpunkte.
 struct FreeformFace {
-    polys: Vec<Vec<DVec2>>,
+    /// Erst bei Bedarf berechnet (mit den Hilfen des Vorfilters entfällt die Rechnung).
+    polys: OnceCell<Vec<Vec<DVec2>>>,
     size: f64,
 }
 
@@ -190,7 +348,7 @@ impl FreeformFace {
             0.0
         };
         FreeformFace {
-            polys: face_polys(g),
+            polys: OnceCell::new(),
             size,
         }
     }
@@ -229,6 +387,7 @@ fn passes_a_pole(d: &NurbsSurfaceData, p: DVec3, dir: DVec3, reach: f64, band: f
 /// Freiformfläche Randpolygone und Größe (beim ersten Gebrauch berechnet).
 fn cast(
     other: &[FaceGeom],
+    pre: Pre,
     cache: &[OnceCell<FreeformFace>],
     p: DVec3,
     dir: DVec3,
@@ -237,9 +396,22 @@ fn cast(
 ) -> Option<bool> {
     let ray = Curve::Line { origin: p, dir };
     let mut hits = 0;
-    for (i, g) in other.iter().enumerate() {
+    // Mit den Abkürzungen nur die Kandidaten aus dem Index (samt unsicheren, also allen
+    // Freiformflächen), aufsteigend: Jede Fläche, die der alte Weg nicht über `excludes_ray`
+    // überspringt, ist dabei, in derselben Reihenfolge; Treffer und frühes `None` bleiben gleich.
+    let faces: Vec<usize> = match pre.filter(|_| shortcuts()) {
+        Some(f) => f.faces_along(p, dir, reach),
+        None => (0..other.len()).collect(),
+    };
+    for i in faces {
+        let g = &other[i];
+        let accel = pre.and_then(|f| f.accel(i));
         if let Surface::Nurbs(d) = &g.surface {
             let info = cache[i].get_or_init(|| FreeformFace::new(g));
+            let at = |hit, uv| match accel {
+                Some(a) => point_in_face_at_with(g, a, hit, uv, tol),
+                None => point_in_face_at(g, info.polys.get_or_init(|| face_polys(g)), hit, uv, tol),
+            };
             let band = info.band(reach);
             if passes_a_pole(d, p, dir, reach, band) {
                 return None;
@@ -251,7 +423,7 @@ fn cast(
                     // hat (etwa dicht an einem Pol, wo die Rückrechnung von `u` unsicher ist):
                     // Liegt der Treffer in der Fläche, ist die Zählung unsicher; außerhalb der
                     // beschnittenen Fläche zählt er wie bisher nicht.
-                    if point_in_face_at(g, &info.polys, hit, (u, v), tol) != Containment::Outside {
+                    if at(hit, (u, v)) != Containment::Outside {
                         return None;
                     }
                     continue;
@@ -263,12 +435,17 @@ fn cast(
                 if near_freeform_boundary(g, hit, band) {
                     return None;
                 }
-                match point_in_face_at(g, &info.polys, hit, (u, v), tol) {
+                match at(hit, (u, v)) {
                     Containment::Boundary => return None,
                     Containment::Inside => hits += 1,
                     Containment::Outside => {}
                 }
             }
+            continue;
+        }
+        // Analytische Fläche mit analytischem Rand, deren Quader der Strahl verfehlt: Ihre
+        // Treffer lägen außerhalb der Fläche und zählten nicht; ihr Rand ist weit weg.
+        if pre.is_some_and(|f| f.excludes_ray(i, p, dir, reach)) {
             continue;
         }
         match curve_surface_roots(&ray, 0.0, reach, &g.surface, tol) {
@@ -283,7 +460,11 @@ fn cast(
                     if near_boundary(g, hit, tol) {
                         return None;
                     }
-                    match point_in_face(g, hit, tol) {
+                    let c = match accel {
+                        Some(a) => point_in_face_with(g, a, hit, tol),
+                        None => point_in_face(g, hit, tol),
+                    };
+                    match c {
                         Containment::Boundary => return None,
                         Containment::Inside => {
                             if r.touching {
@@ -318,18 +499,21 @@ pub(crate) fn freeform_rays_disagree() -> String {
 /// (Gegenprobe gegen einen übersehenen Treffer der numerischen Strahlrechnung); widersprechen sie
 /// sich: [`freeform_rays_disagree`]; gibt es keine zwei eindeutigen: [`freeform_grazing`].
 /// Rein analytische Körper: unverändert die erste eindeutige Richtung.
-fn cast_all(other: &[FaceGeom], p: DVec3, tol: &Tolerance) -> Result<bool, BooleanError> {
-    let reach = reach(other, p);
+fn cast_all(other: &[FaceGeom], pre: Pre, p: DVec3, tol: &Tolerance) -> Result<bool, BooleanError> {
+    let reach = match pre {
+        Some(h) => reach(h.rim.iter().copied(), p),
+        None => reach(rim_points(other), p),
+    };
     let cache: Vec<OnceCell<FreeformFace>> = other.iter().map(|_| OnceCell::new()).collect();
     if !other.iter().any(|g| matches!(g.surface, Surface::Nurbs(_))) {
         return directions()
             .into_iter()
-            .find_map(|d| cast(other, &cache, p, d, reach, tol))
+            .find_map(|d| cast(other, pre, &cache, p, d, reach, tol))
             .ok_or(BooleanError::AmbiguousClassification);
     }
     let mut first: Option<bool> = None;
     for d in directions().into_iter().chain(more_directions()) {
-        let Some(inside) = cast(other, &cache, p, d, reach, tol) else {
+        let Some(inside) = cast(other, pre, &cache, p, d, reach, tol) else {
             continue;
         };
         match first {
@@ -355,7 +539,7 @@ pub fn solid_contains(
     if on_surface(other, p, tol).is_some() {
         return Ok(Location::OnBoundary);
     }
-    Ok(if cast_all(other, p, tol)? {
+    Ok(if cast_all(other, None, p, tol)? {
         Location::Inside
     } else {
         Location::Outside
@@ -405,34 +589,140 @@ fn interior_point(face: &FaceGeom, region: &Region, tol: &Tolerance) -> Option<D
             })
             .collect()
     });
-    let boundary_distance = |q: DVec3| match &polyline {
-        Some(lines) => lines
+    // Randabstand von `q`; liegt er sicher nicht über `floor`, darf die Rechnung früh mit einem
+    // Wert ≤ `floor` enden (der Aufrufer übernimmt nur größere Abstände). Stücke, deren sicherer
+    // Hüllquader weiter weg liegt als das bisherige Minimum, ändern es nicht und entfallen.
+    let boxes: Vec<(DVec3, DVec3)> = segs().map(Seg::sound_box).collect();
+    // Mit den Abkürzungen die Stücke je `q` nach Quaderabstand aufsteigend (bei Gleichstand nach
+    // Index) durchgehen: Das Minimum ist dasselbe (`f64::min` hängt nicht von der Reihenfolge
+    // ab), die nahen Stücke senken `m` früh, und sobald der Quader des nächsten Stücks weiter als
+    // `m` (plus Zuschlag) weg ist, gilt das für alle übrigen – die Schleife endet. Endet sie über
+    // `floor` früher oder später als auf dem alten Weg, liegt der gelieferte Wert in beiden Fällen
+    // ≤ `floor`, und `consider` übernimmt nur Werte `> floor` (= bisher bester Abstand, Vergleich
+    // `d > bd`); sonst ist es auf beiden Wegen das Minimum aller Stücke.
+    // Liste und Puffer nur auf diesem Weg (der alte Weg baut sie nicht, Gesamtreview Minor).
+    // (Ein leerer Puffer reserviert keinen Speicher.)
+    let by_box = polyline.is_none() && shortcuts();
+    let sorted: Option<Vec<&Seg>> = by_box.then(|| segs().collect());
+    let order = std::cell::RefCell::new(Vec::<(f64, usize)>::new());
+    let boundary_distance = |q: DVec3, floor: f64| match (&polyline, &sorted) {
+        (Some(lines), _) => lines
             .iter()
             .map(|(a, b)| segment_distance(q, *a, *b))
             .fold(f64::MAX, f64::min),
-        None => segs().map(|s| s.closest(q).1).fold(f64::MAX, f64::min),
+        (None, Some(seg_list)) => {
+            let mut order = order.borrow_mut();
+            order.clear();
+            // NaN (nur bei unbrauchbarem `q`) nach vorn: Der alte Weg überspringt solche
+            // Stücke nie, also hier auch nicht.
+            order.extend(boxes.iter().enumerate().map(|(k, (lo, hi))| {
+                let d = box_distance(*lo, *hi, q);
+                (if d.is_nan() { f64::NEG_INFINITY } else { d }, k)
+            }));
+            order.sort_unstable_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+            let mut m = f64::MAX;
+            for &(d, k) in order.iter() {
+                if d > m + SOUND_BOX_SLACK {
+                    break;
+                }
+                m = m.min(seg_list[k].closest(q).1);
+                if m <= floor {
+                    break;
+                }
+            }
+            m
+        }
+        (None, None) => {
+            let mut m = f64::MAX;
+            for (s, (lo, hi)) in segs().zip(&boxes) {
+                if box_distance(*lo, *hi, q) > m + SOUND_BOX_SLACK {
+                    continue;
+                }
+                m = m.min(s.closest(q).1);
+                if m <= floor {
+                    break;
+                }
+            }
+            m
+        }
     };
     let n = 24;
     let mut best: Option<(DVec3, f64)> = None;
+    // Mit den Abkürzungen entfällt ein Loch (samt Versatz), dessen Parameterquader `uv + s`
+    // sicher nicht umschließt: Sein Beitrag ist dann 0 (siehe [`outside_poly_box`]).
+    let hole_boxes: Option<Vec<(DVec2, DVec2)>> =
+        shortcuts().then(|| holes.iter().map(|h| poly_box(h)).collect());
+    let hole_winding = |k: usize, q: DVec2| match &hole_boxes {
+        Some(b) => winding_in_box(&holes[k], &b[k], q),
+        None => winding(&holes[k], q),
+    };
+    // Übernimmt `uv`, wenn es innen liegt und weiter vom Rand entfernt ist als der bisher beste.
+    let consider = |best: &mut Option<(DVec3, f64)>, uv: DVec2| {
+        // Löcher können um eine Periode versetzt aufgerollt sein.
+        let w = winding(&outer, uv)
+            + (0..holes.len())
+                .flat_map(|k| shifts.iter().map(move |s| (k, uv + *s)))
+                .map(|(k, q)| hole_winding(k, q))
+                .sum::<i32>();
+        if w * sgn != 1 {
+            return;
+        }
+        let q = face.surface.point(uv.x, uv.y);
+        let d = boundary_distance(q, best.map_or(f64::NEG_INFINITY, |(_, bd)| bd));
+        if best.is_none_or(|(_, bd)| d > bd) {
+            *best = Some((q, d));
+        }
+    };
+    let grid = |k: usize, a: f64, b: f64| a + (b - a) * (k as f64 + 0.5) / n as f64;
     for i in 0..n {
         for j in 0..n {
-            let uv = DVec2::new(
-                lo.x + (hi.x - lo.x) * (i as f64 + 0.5) / n as f64,
-                lo.y + (hi.y - lo.y) * (j as f64 + 0.5) / n as f64,
+            consider(
+                &mut best,
+                DVec2::new(grid(i, lo.x, hi.x), grid(j, lo.y, hi.y)),
             );
-            // Löcher können um eine Periode versetzt aufgerollt sein.
-            let w = winding(&outer, uv)
-                + holes
+        }
+    }
+    // Schmale Flächen (etwa der Ring einer dünnen Wand um eine große Tasche) können zwischen
+    // allen Rasterpunkten liegen. Dann Abtastlinien durch die Rastermitten: je Linie die
+    // Schnittpunkte mit allen Rändern (Löcher samt Periodenversatz); jeder Abschnitt zwischen zwei
+    // benachbarten Schnittpunkten liegt ganz innen oder ganz außen, seine Mitte also mit dem
+    // größten Abstand zu den Rändern auf der Linie. Die Region spannt den Rahmen ihrer äußeren
+    // Schleife auf, darum trifft jede Linie ihr Inneres. Nur als Rückfall: Wo das Raster einen
+    // brauchbaren Punkt findet, bleibt das Ergebnis bitgleich.
+    if best.is_none_or(|(_, d)| d <= tol.linear * 2.0) {
+        let polys: Vec<Vec<DVec2>> = std::iter::once(outer.clone())
+            .chain(holes.iter().flat_map(|h| {
+                shifts
                     .iter()
-                    .flat_map(|h| shifts.iter().map(move |s| winding(h, uv + *s)))
-                    .sum::<i32>();
-            if w * sgn != 1 {
-                continue;
+                    .map(move |s| h.iter().map(|p| *p - *s).collect())
+            }))
+            .collect();
+        // Schnittpunkte der Linie `p[axis] = c` mit allen Rändern, als Lage auf der anderen Achse
+        // (Halboffene Regel wie in `winding`).
+        let crossings = |axis: usize, c: f64| {
+            let mut t: Vec<f64> = polys
+                .iter()
+                .flat_map(|poly| {
+                    (0..poly.len()).filter_map(move |k| {
+                        let (a, b) = (poly[k], poly[(k + 1) % poly.len()]);
+                        ((a[axis] <= c) != (b[axis] <= c)).then(|| {
+                            let s = (c - a[axis]) / (b[axis] - a[axis]);
+                            a[1 - axis] + s * (b[1 - axis] - a[1 - axis])
+                        })
+                    })
+                })
+                .collect();
+            t.sort_by(f64::total_cmp);
+            t
+        };
+        for k in 0..n {
+            let v = grid(k, lo.y, hi.y);
+            for w in crossings(1, v).windows(2) {
+                consider(&mut best, DVec2::new(0.5 * (w[0] + w[1]), v));
             }
-            let q = face.surface.point(uv.x, uv.y);
-            let d = boundary_distance(q);
-            if best.is_none_or(|(_, bd)| d > bd) {
-                best = Some((q, d));
+            let u = grid(k, lo.x, hi.x);
+            for w in crossings(0, u).windows(2) {
+                consider(&mut best, DVec2::new(u, 0.5 * (w[0] + w[1])));
             }
         }
     }
@@ -502,9 +792,22 @@ pub fn classify_region(
     other: &[FaceGeom],
     tol: &Tolerance,
 ) -> Result<Class, BooleanError> {
+    classify_region_in(face, region, other, None, tol)
+}
+
+/// Wie [`classify_region`], mit den Hilfen `pre` zum anderen Körper (sichere Hüllquader seiner
+/// Flächen, etwa aus [`imprint`](super::imprint), und seine Randpunkte): Flächen, die der
+/// Prüfpunkt bzw. ein Strahl sicher nicht trifft, werden übersprungen. Das Ergebnis ist dasselbe.
+pub(crate) fn classify_region_in(
+    face: &FaceGeom,
+    region: &Region,
+    other: &[FaceGeom],
+    pre: Pre,
+    tol: &Tolerance,
+) -> Result<Class, BooleanError> {
     let q = interior_point(face, region, tol).ok_or(BooleanError::AmbiguousClassification)?;
     let n = outward_normal(face, q);
-    if let Some(g) = on_surface_face(other, q, tol) {
+    if let Some(g) = on_surface_face(other, pre, q, tol) {
         let n2 = outward_normal(g, q);
         // Mit Freiformbeteiligung reicht die weitere Toleranz `NURBS_EDGE_TOL` für „liegt auf“:
         // Ein Stück, das die andere Fläche dort nur schräg trifft, ist nicht deckungsgleich (ein
@@ -520,9 +823,317 @@ pub fn classify_region(
             Class::OnOpposite
         });
     }
-    Ok(if cast_all(other, q, tol)? {
+    Ok(if cast_all(other, pre, q, tol)? {
         Class::Inside
     } else {
         Class::Outside
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::breaks::bbox;
+    use super::*;
+    use planora_math::Frame;
+    use planora_math::nurbs::NurbsCurve;
+
+    fn linie(a: DVec3, b: DVec3) -> Seg {
+        let d = b - a;
+        Seg::new(
+            Curve::Line {
+                origin: a,
+                dir: d.normalize(),
+            },
+            0.0,
+            d.length(),
+        )
+    }
+
+    /// Ebene z = 0, oben von einer Freiformkante begrenzt: ein Parabelbogen von (10, 0) über den
+    /// Scheitel (5, 50) nach (0, 0), so gewichtet (1, k, k²), dass der Scheitel zwischen den
+    /// ersten beiden Abtastpunkten liegt; unten ein Streifen bis y = −1.
+    fn ebene_mit_beule() -> FaceGeom {
+        let k = 1e3;
+        let bogen = NurbsCurve::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                DVec3::new(10.0, 0.0, 0.0),
+                DVec3::new(5.0, 100.0, 0.0),
+                DVec3::ZERO,
+            ],
+            vec![1.0, k, k * k],
+        )
+        .unwrap();
+        let p = |x: f64, y: f64| DVec3::new(x, y, 0.0);
+        FaceGeom {
+            surface: Surface::Plane {
+                frame: Frame::WORLD,
+            },
+            same_sense: true,
+            domain: None,
+            loops: vec![vec![
+                linie(p(0.0, -1.0), p(10.0, -1.0)),
+                linie(p(10.0, -1.0), p(10.0, 0.0)),
+                Seg::new(Curve::nurbs(bogen), 0.0, 1.0),
+                linie(p(0.0, 0.0), p(0.0, -1.0)),
+            ]],
+            tag: None,
+        }
+    }
+
+    /// Gesamtreview I2: Der Quader einer Ebene mit Freiformkante kommt aus Abtastpunkten und
+    /// verfehlt die Beule. Der Vorfilter vertraut ihm darum nicht: Punkt auf der Fläche und
+    /// Strahl durch die Beule ergeben mit und ohne Vorfilter dasselbe.
+    #[test]
+    fn vorfilter_vertraut_dem_quader_einer_freiformkante_nicht() {
+        let tol = Tolerance::default();
+        let g = ebene_mit_beule();
+        let quader = bbox(&g, &tol);
+        let scheitel = DVec3::new(5.0, 50.0, 0.0);
+        assert!(
+            !in_box(&quader, scheitel),
+            "Voraussetzung: Der Quader verfehlt die Beule ({quader:?})"
+        );
+        let flaechen = vec![g];
+        let pre = Prefilter::new(&flaechen, vec![quader]);
+        assert!(!pre.excludes_point(0, scheitel));
+
+        // Der Scheitel liegt auf der Freiformkante, also auf der Fläche (Rand).
+        let ohne = on_surface_face(&flaechen, None, scheitel, &tol).is_some();
+        let mit = on_surface_face(&flaechen, Some(&pre), scheitel, &tol).is_some();
+        assert!(ohne, "der Scheitel liegt auf dem Rand der Fläche");
+        assert_eq!(mit, ohne);
+
+        // Ein Strahl von oben durch die Beule zwischen Abtastpolygon und Kante: Die Lage dort ist
+        // unsicher (Pfeilband des Randes), ohne Vorfilter verwirft `cast` die Richtung. Mit
+        // Vorfilter darf der Treffer nicht still wegfallen.
+        let cache: Vec<OnceCell<FreeformFace>> = vec![OnceCell::new()];
+        let start = DVec3::new(5.0, 40.0, 5.0);
+        let (dir, reach) = (-DVec3::Z, 10.0);
+        assert!(!ray_meets_box(&quader, start, dir, reach));
+        let ohne = cast(&flaechen, None, &cache, start, dir, reach, &tol);
+        let mit = cast(&flaechen, Some(&pre), &cache, start, dir, reach, &tol);
+        assert_eq!(ohne, None);
+        assert_eq!(mit, ohne);
+    }
+
+    /// Eine Ebene mit analytischem Rand behält den Vorfilter (Quader sicher).
+    #[test]
+    fn vorfilter_gilt_fuer_analytische_raender() {
+        let tol = Tolerance::default();
+        let p = |x: f64, y: f64| DVec3::new(x, y, 0.0);
+        let g = FaceGeom {
+            surface: Surface::Plane {
+                frame: Frame::WORLD,
+            },
+            same_sense: true,
+            domain: None,
+            loops: vec![vec![
+                linie(p(0.0, 0.0), p(10.0, 0.0)),
+                linie(p(10.0, 0.0), p(10.0, 10.0)),
+                linie(p(10.0, 10.0), p(0.0, 10.0)),
+                linie(p(0.0, 10.0), p(0.0, 0.0)),
+            ]],
+            tag: None,
+        };
+        let quader = bbox(&g, &tol);
+        let pre = Prefilter::new(std::slice::from_ref(&g), vec![quader]);
+        assert!(pre.excludes_point(0, DVec3::new(5.0, 50.0, 0.0)));
+        assert!(!pre.excludes_point(0, DVec3::new(5.0, 5.0, 0.0)));
+        assert!(pre.excludes_ray(0, DVec3::new(5.0, 50.0, 5.0), -DVec3::Z, 10.0));
+    }
+
+    /// Kreisbogen um die z-Achse in Höhe `z` (Radius `r`) von `t0` nach `t1`.
+    fn bogen(r: f64, z: f64, t0: f64, t1: f64) -> Seg {
+        let frame = Frame {
+            origin: DVec3::new(0.0, 0.0, z),
+            ..Frame::WORLD
+        };
+        Seg::new(Curve::Circle { frame, radius: r }, t0, t1)
+    }
+
+    /// Zylindermantel (Radius 10, Achse z) über `u ∈ [π/2, 3π/2]`, `v ∈ [0, 20]`, also über die
+    /// Naht bei `u = ±π` hinweg, mit zwei viereckigen Löchern: eines bei `u = 3π/4` (ohne
+    /// Versatz aufgerollt), eines bei `u = 5π/4`, das `points_to_uv` bei `−3π/4` aufrollt (um eine
+    /// Periode versetzt). `interior_point` liefert mit und ohne Abkürzungen bitgleich denselben
+    /// Punkt.
+    #[test]
+    fn loch_ueberspringen_mit_periodenversatz() {
+        use super::super::compare::legacy_paths_for_tests;
+        use super::super::uv::{outside_poly_box, poly_box};
+        use std::f64::consts::{FRAC_PI_2, PI};
+        let tol = Tolerance::default();
+        let r = 10.0;
+        let auf = |u: f64, v: f64| DVec3::new(r * u.cos(), r * u.sin(), v);
+        let aussen = vec![
+            bogen(r, 0.0, FRAC_PI_2, 3.0 * FRAC_PI_2),
+            linie(auf(3.0 * FRAC_PI_2, 0.0), auf(3.0 * FRAC_PI_2, 20.0)),
+            bogen(r, 20.0, 3.0 * FRAC_PI_2, FRAC_PI_2),
+            linie(auf(FRAC_PI_2, 20.0), auf(FRAC_PI_2, 0.0)),
+        ];
+        // Loch im Uhrzeigersinn (im Parameterraum), Mitte (c, v), halbe Breite 0.3, halbe Höhe 2.
+        let loch = |c: f64, v: f64| {
+            let ecken = [
+                auf(c - 0.3, v - 2.0),
+                auf(c - 0.3, v + 2.0),
+                auf(c + 0.3, v + 2.0),
+                auf(c + 0.3, v - 2.0),
+            ];
+            (0..4)
+                .map(|k| linie(ecken[k], ecken[(k + 1) % 4]))
+                .collect::<Vec<Seg>>()
+        };
+        let loecher = vec![loch(0.75 * PI, 14.0), loch(1.25 * PI, 6.0)];
+        let flaeche = FaceGeom {
+            surface: Surface::Cylinder {
+                frame: Frame::WORLD,
+                radius: r,
+            },
+            same_sense: true,
+            domain: None,
+            loops: std::iter::once(aussen.clone())
+                .chain(loecher.iter().cloned())
+                .collect(),
+            tag: None,
+        };
+        let region = Region {
+            outer: aussen,
+            holes: loecher,
+        };
+
+        // Voraussetzung: Das zweite Loch liegt im Parameterraum um eine Periode versetzt; ein
+        // Punkt darin wird nur mit dem Versatz −2π getroffen, ohne Versatz liegt er außerhalb
+        // des Parameterquaders (dort entfällt das Loch).
+        let poly = points_to_uv(&flaeche.surface, true, &loop_points(&region.holes[1]));
+        let quader = poly_box(&poly);
+        assert!(quader.1.x < 0.0, "Loch bei −3π/4 aufgerollt ({quader:?})");
+        let q = DVec2::new(1.25 * PI, 6.0);
+        assert!(outside_poly_box(&quader, q));
+        assert!(!outside_poly_box(&quader, q - DVec2::new(2.0 * PI, 0.0)));
+        assert_eq!(winding(&poly, q - DVec2::new(2.0 * PI, 0.0)), -1);
+        // Echt links vom Quader, in seinem v-Bereich: übersprungen, Windungszahl exakt 0. Genau auf
+        // der linken Quaderkante (dort auf dem Loch-Rand) wird nicht übersprungen.
+        for v in [4.0, 6.0, quader.0.y] {
+            let links = DVec2::new(quader.0.x - 0.5, v);
+            assert!(outside_poly_box(&quader, links), "{links:?}");
+            assert_eq!(winding(&poly, links), 0, "{links:?}");
+        }
+        assert!(!outside_poly_box(&quader, DVec2::new(quader.0.x, 6.0)));
+
+        let mit = interior_point(&flaeche, &region, &tol).expect("Innenpunkt");
+        let ohne = {
+            let _alt = legacy_paths_for_tests();
+            interior_point(&flaeche, &region, &tol).expect("Innenpunkt")
+        };
+        assert_eq!(
+            mit.to_array().map(f64::to_bits),
+            ohne.to_array().map(f64::to_bits)
+        );
+    }
+
+    /// Lagebestimmung über den Index gleich dem alten Weg: eine Platte mit zwei verjüngten
+    /// Taschen gegen ein drittes verjüngtes Werkzeug, das eine Tasche überlappt und deren Boden
+    /// berührt. Alle Flächenstücke beider Seiten werden mit und ohne Abkürzungen eingeordnet.
+    #[test]
+    fn lage_gleich_mit_index() {
+        use super::super::compare::legacy_paths_for_tests;
+        use super::super::imprint::imprint;
+        use super::super::split::split_face;
+        use super::super::{BoolOp, boolean};
+        use crate::primitives::make_box;
+        use crate::{Profile, ProfileLoop, extrude_tapered};
+        let tol = Tolerance::default();
+        let werkzeug = |min: DVec2, max: DVec2, z: f64, taper: f64| {
+            let profil = Profile {
+                outer: ProfileLoop::rectangle(min, max),
+                holes: vec![],
+            };
+            let frame = Frame {
+                origin: DVec3::new(0.0, 0.0, z),
+                ..Frame::WORLD
+            };
+            extrude_tapered(&profil, &frame, 10.0, taper, &tol).unwrap()
+        };
+        let platte = make_box(DVec3::new(60.0, 40.0, 10.0), &tol).unwrap();
+        let tasche1 = werkzeug(DVec2::new(8.0, 10.0), DVec2::new(24.0, 30.0), 4.0, 5.0);
+        let tasche2 = werkzeug(DVec2::new(36.0, 10.0), DVec2::new(52.0, 30.0), 4.0, -5.0);
+        let koerper = boolean(&platte, &tasche1, BoolOp::Difference, &tol).unwrap();
+        let koerper = boolean(&koerper, &tasche2, BoolOp::Difference, &tol).unwrap();
+        let dritte = werkzeug(DVec2::new(18.0, 14.0), DVec2::new(32.0, 26.0), 4.0, 3.0);
+
+        let (work_a, work_b) = imprint(&koerper, &dritte, &tol).unwrap();
+        let faces_a = solid_faces(&koerper);
+        let faces_b = solid_faces(&dritte);
+        let pre_a = Prefilter::new(&faces_a, work_a.iter().map(|w| w.bbox).collect());
+        let pre_b = Prefilter::new(&faces_b, work_b.iter().map(|w| w.bbox).collect());
+        let einordnen = || {
+            let mut out = Vec::new();
+            for (works, other, pre) in [(&work_a, &faces_b, &pre_b), (&work_b, &faces_a, &pre_a)] {
+                for w in works {
+                    for region in split_face(&w.geom, &w.sections, &tol).unwrap() {
+                        let c = classify_region_in(&w.geom, &region, other, Some(pre), &tol);
+                        out.push(format!("{c:?}"));
+                    }
+                }
+            }
+            out
+        };
+        let mit = einordnen();
+        let ohne = {
+            let _alt = legacy_paths_for_tests();
+            einordnen()
+        };
+        assert_eq!(mit, ohne);
+        // Voraussetzung: Der Fall ist nicht trivial (innen, außen und bündig kommen vor).
+        for k in ["Ok(Inside)", "Ok(Outside)", "Ok(On"] {
+            assert!(mit.iter().any(|c| c.starts_with(k)), "{k} fehlt: {mit:?}");
+        }
+    }
+
+    /// Randabstand mit den nächsten Stücken zuerst gleich dem alten Weg: Deckfläche mit 36 Löchern
+    /// (ganz und nur mit einem Teil der Löcher), Zylinder- und Kegelmantel. `interior_point`
+    /// liefert mit und ohne Abkürzungen bitgleich denselben Punkt (oder beide keinen).
+    #[test]
+    fn randabstand_naechste_zuerst_gleich() {
+        use super::super::compare::legacy_paths_for_tests;
+        use super::super::uv::begleiter_tests::{deckflaeche, zylindermantel};
+        use super::super::uv::face_geom;
+        use crate::primitives::make_cone;
+        let tol = Tolerance::default();
+        let kegel = make_cone(8.0, 15.0, &tol).unwrap();
+        let kegelmantel = kegel
+            .faces
+            .iter()
+            .map(|(id, _)| face_geom(&kegel, id))
+            .find(|g| matches!(g.surface, Surface::Cone { .. }))
+            .expect("Kegelmantel");
+        let platte = deckflaeche();
+        let mut faelle: Vec<(&str, FaceGeom, Region)> = Vec::new();
+        for (name, f, loecher) in [
+            ("Deckfläche", platte.clone(), 36),
+            ("Deckfläche, 7 Löcher", platte, 7),
+            ("Zylindermantel", zylindermantel(), usize::MAX),
+            ("Kegelmantel", kegelmantel, usize::MAX),
+        ] {
+            let region = Region {
+                outer: f.loops[0].clone(),
+                holes: f.loops[1..].iter().take(loecher).cloned().collect(),
+            };
+            faelle.push((name, f, region));
+        }
+        for (name, f, region) in &faelle {
+            let mit = interior_point(f, region, &tol);
+            let ohne = {
+                let _alt = legacy_paths_for_tests();
+                interior_point(f, region, &tol)
+            };
+            assert_eq!(
+                mit.map(|p| p.to_array().map(f64::to_bits)),
+                ohne.map(|p| p.to_array().map(f64::to_bits)),
+                "{name}"
+            );
+            assert!(mit.is_some(), "{name}: Innenpunkt erwartet");
+        }
+    }
 }

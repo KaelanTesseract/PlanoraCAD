@@ -3,7 +3,7 @@
 # dem Test-Host des SDK.
 [workspace]
 resolver = "3"
-members = ["beispiel-hallo", "beispiel-flaeche", "beispiel-zahnrad", "test-faelle"]
+members = ["beispiel-hallo", "beispiel-flaeche", "beispiel-zahnrad", "beispiel-block", "test-faelle"]
 
 [workspace.dependencies]
 # Das SDK für Plug-ins (Hülle, Importe, Zeichenfläche, Test-Host hinter dem Feature `test-host`).

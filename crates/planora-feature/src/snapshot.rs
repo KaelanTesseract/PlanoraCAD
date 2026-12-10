@@ -228,7 +228,29 @@ impl Document {
     /// Netze und Verweise; ungültige Zahlen führen erst bei der Berechnung zu
     /// einem Fehlerstatus am betroffenen Feature (kein Panic, kein Abbruch des Ladens).
     pub fn from_snapshot(s: Snapshot, chord_tolerance: f64) -> Result<Document, FeatureError> {
-        let mut doc = Document::build(s, chord_tolerance, &BTreeMap::new(), 1, HashMap::new())?;
+        Document::from_snapshot_with(s, chord_tolerance, false)
+    }
+
+    /// Wie [`Document::from_snapshot`]; mit `defer_compound_builds` stellt schon diese erste
+    /// Berechnung den Bau von Verbund-Körpern zurück ([`Document::set_defer_compound_builds`]):
+    /// Das Programm baut sie danach im Hintergrund ([`Document::pending_compound_builds`]).
+    pub fn from_snapshot_with(
+        s: Snapshot,
+        chord_tolerance: f64,
+        defer_compound_builds: bool,
+    ) -> Result<Document, FeatureError> {
+        let compound = crate::plugin_bodies::CompoundBuilds {
+            defer: defer_compound_builds,
+            ..Default::default()
+        };
+        let mut doc = Document::build(
+            s,
+            chord_tolerance,
+            &BTreeMap::new(),
+            1,
+            HashMap::new(),
+            compound,
+        )?;
         doc.edits = 0;
         doc.drawing_edits = 0;
         doc.section_edits = 0;
@@ -292,12 +314,16 @@ impl Document {
                 .iter()
                 .filter_map(|f| Some((f.id, f.result.as_ref()?.sketch.clone()?))),
         );
+        // Fertige Verbund-Körper gehen mit (gleiche Kennung, gleiche Anleitung): Rückgängig und
+        // Wiederholen bauen nur, was sich an einem Verbund geändert hat.
+        let compound = self.carried_compounds();
         let mut doc = Document::build(
             s,
             self.chord_tolerance,
             &self.meshes,
             self.next_version,
             carry,
+            compound,
         )?;
         doc.edits = self.edits + 1;
         doc.drawing_edits = self.drawing_edits + 1;
@@ -320,6 +346,7 @@ impl Document {
         known: &BTreeMap<MeshId, Arc<ExchangeMesh>>,
         first_version: u64,
         carry: HashMap<FeatureId, Sketch>,
+        compound: crate::plugin_bodies::CompoundBuilds,
     ) -> Result<Document, FeatureError> {
         let bad = |m: String| FeatureError::InvalidInput(m);
         if s.next_id == u64::MAX {
@@ -461,7 +488,8 @@ impl Document {
         doc.marker = s.marker;
         doc.next_id = s.next_id;
         doc.carried_sketches = carry;
-        doc.recompute_features();
+        doc.compound_builds = compound;
+        doc.recompute_features(None);
         // Gerechnete Skizzen haben ihren Eintrag schon abgegeben (`store`); es bleiben nur die
         // ohne Ergebnis (hinter dem Marker, zurückgerollt), bis sie wieder gerechnet werden.
         let features = &doc.features;

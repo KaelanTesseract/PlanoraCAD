@@ -5,7 +5,7 @@ use crate::model::{
     BlendArt, BodyRef, CopySource, Document, EdgeCopy, FeatureId, FeatureKind, MAX_MESH_SCALE,
     MIN_MESH_SCALE, ProfileSel, ROTATION_NORM_TOL, SketchFeature, SketchPlane,
 };
-use crate::plugin_bodies::{NewRecipe, PluginRecipe, build_recipe};
+use crate::plugin_bodies::{NewRecipe, PluginRecipe, RecipeError, build_recipe};
 use crate::refs::{FaceRef, first_face, resolve_edge, resolve_face};
 use planora_exchange::{ExchangeMesh, MeshTransform};
 use planora_i18n::tr;
@@ -16,12 +16,14 @@ use planora_kernel::{
 };
 use planora_math::{DMat4, DVec3};
 use planora_mesh::{
-    BLEND_REL, BLEND_SLACK_FACTOR, Discretizer, TessellationOptions, blend_volume_plausible,
-    boolean_volume_plausible, curved_area, mass_properties, tessellate, tessellate_with,
+    Discretizer, TessellationOptions, blend_volume_probe, boolean_volume_plausible,
+    mass_properties, tessellate, tessellate_with,
 };
 use planora_sketch::{
-    ExtractedProfiles, Sketch, SolveStatus, extrude_profile, plane_of_face, revolve_profile,
+    ExtractedProfiles, Sketch, SolveStatus, extrude_profile, extrude_profile_tapered,
+    plane_of_face, revolve_profile,
 };
+use std::sync::atomic::AtomicBool;
 
 /// Größter Betrag einer Koordinate oder eines Maßes in mm (wie
 /// [`planora_sketch::model::MAX_COORD`]): Darüber ist der Abstand benachbarter `f64`-Werte größer
@@ -69,13 +71,15 @@ impl Computed {
 }
 
 /// Berechnet das Feature an Position `idx` aus den Körpern `visible` (sichtbar vor ihm).
+/// `cancel` beendet den Bau eines Verbund-Körpers mit [`FeatureError::Cancelled`].
 pub(crate) fn compute_feature(
     doc: &Document,
     idx: usize,
     visible: &[BodyRef],
+    cancel: Option<&AtomicBool>,
 ) -> Result<Computed, FeatureError> {
     check_parameters(&doc.features[idx].kind)?;
-    let computed = compute_unchecked(doc, idx, visible)?;
+    let computed = compute_unchecked(doc, idx, visible, cancel)?;
     for body in &computed.bodies {
         check_extent(body)?;
     }
@@ -131,9 +135,12 @@ pub(crate) fn check_parameters(kind: &FeatureKind) -> Result<(), FeatureError> {
                 return out(tr!("feature-what-sphere"));
             }
         }
-        FeatureKind::Extrude { height, .. } => {
+        FeatureKind::Extrude { height, taper, .. } => {
             if !in_range(*height) {
                 return out(tr!("feature-what-extrude-height"));
+            }
+            if !in_range(*taper) {
+                return out(tr!("feature-what-extrude-taper"));
             }
         }
         FeatureKind::Move { delta, .. } => {
@@ -326,6 +333,7 @@ fn new_recipe_of(doc: &Document, recipe: &PluginRecipe) -> Result<NewRecipe, Fea
             rotation: *rotation,
             offset: *offset,
         },
+        PluginRecipe::Compound(r) => NewRecipe::Compound(r.clone()),
     })
 }
 
@@ -334,6 +342,7 @@ fn compute_unchecked(
     doc: &Document,
     idx: usize,
     visible: &[BodyRef],
+    cancel: Option<&AtomicBool>,
 ) -> Result<Computed, FeatureError> {
     let feature = &doc.features[idx];
     let id = feature.id;
@@ -367,11 +376,18 @@ fn compute_unchecked(
             sketch,
             profiles,
             height,
+            taper,
         } => {
             let sk = input_sketch(doc, *sketch)?;
             let mut bodies = Vec::new();
             for p in selected_profiles(sk, profiles)? {
-                let solid = extrude_profile(kernel, sk, &p, *height).map_err(sketch_error)?;
+                // Winkel 0 geht den alten Weg (bitgleich, auch für Kernel ohne Verjüngung).
+                let solid = if *taper == 0.0 {
+                    extrude_profile(kernel, sk, &p, *height)
+                } else {
+                    extrude_profile_tapered(kernel, sk, &p, *height, *taper)
+                }
+                .map_err(sketch_error)?;
                 bodies.push(checked(doc, solid, id.0)?);
             }
             Ok(Computed::bodies(bodies))
@@ -469,10 +485,27 @@ fn compute_unchecked(
             }
             // Der Körper der Probe beim Anlegen oder Ersetzen (gleiche Anleitung, gleiche Version)
             // wird übernommen statt noch einmal gebaut.
-            let solid = match crate::plugin_bodies::take_probe(id, feature.version) {
-                Some(solid) => Some(solid),
-                None => build_recipe(kernel, &new, id.0)
-                    .map_err(|e| FeatureError::InvalidInput(e.to_string()))?,
+            // Danach ein Körper aus dem Vorbau im Hintergrund (nur für dieselbe Anleitung) oder
+            // ein dort abgebrochener Bau.
+            let built = match &b.recipe {
+                PluginRecipe::Compound(r) => doc.compound_builds.prebuilt(id, r),
+                _ => None,
+            };
+            let cancelled = matches!(b.recipe, PluginRecipe::Compound(_))
+                && doc.compound_builds.cancelled.contains(&id);
+            let solid = match (crate::plugin_bodies::take_probe(id, feature.version), built) {
+                (Some(solid), _) => Some(solid),
+                (None, Some(Ok(shared))) => {
+                    let mut solid = (**shared).clone();
+                    solid.assign_origin(id.0);
+                    Some(solid)
+                }
+                (None, Some(Err(m))) => return Err(FeatureError::InvalidInput(m.clone())),
+                (None, None) if cancelled => return Err(FeatureError::Cancelled),
+                (None, None) => build_recipe(kernel, &new, id.0, cancel).map_err(|e| match e {
+                    RecipeError::Cancelled(_) => FeatureError::Cancelled,
+                    e => FeatureError::InvalidInput(e.to_string()),
+                })?,
             };
             Ok(Computed::bodies(solid.into_iter().collect()))
         }
@@ -640,33 +673,27 @@ fn blend_error(input: &Solid, e: &BlendError) -> FeatureError {
     }
 }
 
-/// Volumenprobe einer Verrundung (Spec §4.5, P2): Eingang und Ergebnis mit gemeinsamer Teilung
-/// vernetzen und die Änderung mit der Schätzung des Kernels vergleichen (Spielräume
-/// [`BLEND_REL`] relativ zur Summe der Beträge `volume_scale` und [`BLEND_SLACK_FACTOR`] aus
-/// `planora-mesh`, gemeinsam mit dessen Tests).
-fn check_blend_volume(
+/// Volumenprobe einer Verrundung (Spec §4.5, P2) mit der Sehnentoleranz des Dokuments
+/// ([`blend_volume_probe`] aus `planora-mesh`; dieselbe Probe gilt für Verbund-Körper der
+/// Plug-ins, siehe [`crate::plugin_bodies`]).
+pub(crate) fn check_blend_volume(
     doc: &Document,
     input: &Solid,
     blended: &Blended,
 ) -> Result<(), FeatureError> {
-    let disc = Discretizer::for_solids(&[input, &blended.solid], doc.chord_tolerance);
-    let mesh =
-        |s: &Solid| tessellate_with(s, &disc).map_err(|e| FeatureError::Kernel(e.to_string()));
-    let (mi, mo) = (mesh(input)?, mesh(&blended.solid)?);
-    let slack = BLEND_SLACK_FACTOR
-        * disc.chord_tolerance()
-        * (curved_area(input, &mi) + curved_area(&blended.solid, &mo));
-    if blend_volume_plausible(
-        mass_properties(&mi).volume,
-        mass_properties(&mo).volume,
-        blended.volume_change,
-        blended.volume_scale,
-        BLEND_REL,
-        slack,
-    ) {
-        Ok(())
-    } else {
-        Err(FeatureError::ImplausibleBlend)
+    check_blend_volume_with(doc.chord_tolerance, input, blended)
+}
+
+/// Wie [`check_blend_volume`] mit der Sehnentoleranz `chord_tolerance`.
+pub(crate) fn check_blend_volume_with(
+    chord_tolerance: f64,
+    input: &Solid,
+    blended: &Blended,
+) -> Result<(), FeatureError> {
+    match blend_volume_probe(input, blended, chord_tolerance) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(FeatureError::ImplausibleBlend),
+        Err(e) => Err(FeatureError::Kernel(e.to_string())),
     }
 }
 

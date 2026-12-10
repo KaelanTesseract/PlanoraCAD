@@ -225,8 +225,19 @@ fn limits_sind_eindeutig_und_kebab() {
     names.dedup();
     assert_eq!(names.len(), n, "doppelter Name in LIMITS");
     for (name, value) in LIMITS {
-        // Grenzen heißen `max-…`; dazu die Vorgabe `data-mb` des Manifests.
-        assert!(name.starts_with("max-") || *name == "data-mb", "{name}");
+        // Grenzen heißen `max-…`; dazu die Vorgabe `data-mb` des Manifests und die Kennzahlen
+        // der Verbund-Anleitung (Vertrag 1.1, Namen aus dem Plan).
+        let verbund = [
+            "compound-steps",
+            "compound-copies",
+            "compound-edge-picks",
+            "compound-key-chars",
+            "taper-deg",
+        ];
+        assert!(
+            name.starts_with("max-") || *name == "data-mb" || verbund.contains(name),
+            "{name}"
+        );
         assert!(
             name.chars().all(|c| c.is_ascii_lowercase() || c == '-'),
             "{name}"
@@ -253,6 +264,8 @@ fn spiegel_im_dokument_gleich_dem_host() {
     assert_eq!(f::plugin_codes::INVALID_RECIPE, h::codes::INVALID_RECIPE);
     // Das Dokument meldet die Summengrenze der Plug-in-Netze mit der Kennung des Schritt-Budgets.
     assert_eq!(f::plugin_codes::STEP_TOO_LARGE, h::codes::STEP_TOO_LARGE);
+    // Ein abgebrochener Bau meldet die Kennung, die der Host bei Modellabfragen meldet.
+    assert_eq!(f::plugin_codes::CANCELLED, h::codes::CANCELLED);
 }
 
 #[test]

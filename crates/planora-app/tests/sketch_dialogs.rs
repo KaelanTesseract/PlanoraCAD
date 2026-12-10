@@ -50,6 +50,7 @@ fn the_extrude_dialog_creates_a_body_and_stays_open_on_errors() {
         sketch: id,
         profiles: vec![0],
         height: 3.0,
+        taper: 0.0,
     };
     ok.create(&mut s);
     assert_eq!(s.bodies.len(), 1);
@@ -60,6 +61,7 @@ fn the_extrude_dialog_creates_a_body_and_stays_open_on_errors() {
         sketch: id,
         profiles: vec![7],
         height: 3.0,
+        taper: 0.0,
     };
     bad.create(&mut s);
     assert_eq!(s.bodies.len(), 1, "unverändert");
@@ -74,6 +76,7 @@ fn the_dialogs_draw_and_list_profiles_and_rejections() {
         sketch: id,
         profiles: vec![0],
         height: 3.0,
+        taper: 0.0,
     };
     let mut texts = |s: &mut AppState| {
         let mut text = String::new();

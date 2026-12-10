@@ -1,17 +1,22 @@
-//! Dateiformat 33 (Isokurven 10h, Task 5): die Listen `isokurven` und `kruemmungskaemme`.
-//! Nur ein Dokument mit einer Isokurven- oder Krümmungskamm-Analyse wird mit Format 33
-//! geschrieben; alle anderen bleiben bytegleich im alten Format. Beide Arten teilen sich
-//! Kennungen und Zähler mit den übrigen Analysen. Ungültige Einträge der beiden neuen Listen
-//! werden beim Lesen mit einem Hinweis verworfen, Strukturfehler lehnen die Datei ab.
+//! Dateiformat 33 (Plug-in-Schnittstelle 1.1, Tasks 6 und 8): das Feld `verjuengung` einer
+//! Extrusion und die Anleitung `verbund` eines Plug-in-Körpers. Nur ein Dokument mit einer
+//! Extrusion mit Verjüngungswinkel ≠ 0 (oder einer Formel dafür) oder mit einem Verbund-Körper
+//! wird mit Format 33 geschrieben; alle anderen Dokumente bleiben bytegleich im alten Format.
 
-use planora_drawing::BodyKey;
-use planora_feature::planes::StdAxis;
+use planora_compound::{
+    BlendStep, CompoundRecipe, Copies, Direction, EdgePick, FaceKind, FacePick, Shape, ShapeStep,
+    Step, StepOp,
+};
 use planora_feature::*;
-use planora_math::DVec3;
+use planora_kernel::{Profile, ProfileLoop, Solid};
+use planora_math::{DVec2, DVec3, Frame, Tolerance};
 use planora_project::{
     FORMAT_VERSION, ProjectError, decode_version, encode_version, required_format,
 };
-use std::sync::Mutex;
+use planora_sketch::model::Sketch;
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 fn value(text: &str) -> serde_json::Value {
     serde_json::from_str(text).unwrap()
@@ -25,445 +30,701 @@ fn load_err(v: &serde_json::Value) -> ProjectError {
     decode_version(&v.to_string(), "x.json").unwrap_err()
 }
 
-fn document() -> (Document, Vec<BodyKey>) {
+/// Dokument mit einem Quadrat und einer Extrusion mit Winkel `taper`.
+fn document(taper: f64) -> (Document, FeatureId) {
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    sk.add_rectangle(DVec2::new(0.0, 0.0), DVec2::new(10.0, 10.0))
+        .unwrap();
+    let refs = sk.profiles().refs;
     let mut d = Document::new();
-    let id = d
+    let s = d
         .add_feature(
-            "Quader1",
-            FeatureKind::Box {
-                size: DVec3::new(40.0, 20.0, 10.0),
-                origin: DVec3::ZERO,
+            "Skizze 1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let e = d
+        .add_feature(
+            "Extrusion 1",
+            FeatureKind::Extrude {
+                sketch: s,
+                profiles: ProfileSel::Refs(refs),
+                height: 5.0,
+                taper,
             },
         )
         .unwrap();
-    let keys = vec![BodyKey {
-        feature: id.0,
-        index: 0,
-    }];
-    (d, keys)
+    (d, e)
 }
 
-fn face(origin: u64, role: &str) -> FaceRef {
-    FaceRef {
-        origin,
-        role: role.into(),
-        hint: DVec3::new(1.0, 2.0, 3.0),
-    }
-}
-
-fn edge(origin: u64) -> EdgeRef {
-    EdgeRef {
-        a: face(origin, "top"),
-        b: face(origin, "front"),
-        hint: DVec3::new(0.5, 0.0, 10.0),
-    }
-}
-
-fn body_target(keys: &[BodyKey]) -> SurfaceTarget {
-    SurfaceTarget::Body(keys[0])
-}
-
-/// Gespeicherter Stand mit einer Vorgabe-Isokurven-Analyse als JSON.
-fn one_iso_value() -> serde_json::Value {
-    let (mut d, keys) = document();
-    assert_eq!(
-        d.add_isocurve(IsocurveDef::new(vec![body_target(&keys)])),
-        1
-    );
-    value(&encode_version(&d.snapshot()).unwrap())
-}
-
-/// Gespeicherter Stand mit einer Vorgabe-Krümmungskamm-Analyse als JSON.
-fn one_comb_value() -> serde_json::Value {
-    let (mut d, _) = document();
-    assert_eq!(d.add_curvature_comb(CombAnalysisDef::new(vec![edge(1)])), 1);
-    value(&encode_version(&d.snapshot()).unwrap())
-}
-
-#[test]
-fn newest_format_is_33() {
-    assert_eq!(FORMAT_VERSION, 33);
-}
-
-#[test]
-fn isocurve_bumps_to_33() {
-    let (mut d, keys) = document();
-    d.add_isocurve(IsocurveDef::new(vec![body_target(&keys)]));
-    let snap = d.snapshot();
-    assert_eq!(required_format(&snap), 33);
-    let text = encode_version(&snap).unwrap();
-    assert_eq!(format_of(&text), 33);
-    let m = &value(&text)["materialien"];
-    let list = m["isokurven"].as_array().unwrap();
-    assert_eq!(list.len(), 1);
-    for other in ["analysen", "zugaenglichkeiten", "kruemmungskaemme"] {
-        assert!(m.get(other).is_none(), "{other} written: {m}");
-    }
-    let e = list[0].as_object().unwrap();
-    assert!(!e.contains_key("aus"));
-    assert!(!e.contains_key("kamm"), "no comb, no key: {e:?}");
-    assert_eq!(e["typ"], "uv");
-    assert_eq!(e["anzahl"], 5);
-    assert_eq!(
-        e["ziele"],
-        serde_json::json!([{"koerper": [keys[0].feature, 0]}])
-    );
-}
-
-#[test]
-fn comb_bumps_to_33() {
-    let (mut d, _) = document();
-    d.add_curvature_comb(CombAnalysisDef::new(vec![edge(1)]));
-    let snap = d.snapshot();
-    assert_eq!(required_format(&snap), 33);
-    let text = encode_version(&snap).unwrap();
-    assert_eq!(format_of(&text), 33);
-    let m = &value(&text)["materialien"];
-    let list = m["kruemmungskaemme"].as_array().unwrap();
-    assert_eq!(list.len(), 1);
-    assert!(m.get("isokurven").is_none());
-    let e = list[0].as_object().unwrap();
-    assert!(!e.contains_key("aus"));
-    assert_eq!(e["dichte"], 20);
-    assert_eq!(e["massstab"], 1.0);
-    assert_eq!(e["kanten"].as_array().unwrap().len(), 1);
-}
-
-/// Ohne Isokurven oder Krümmungskamm bleibt die Datei im alten Format, bytegleich.
-#[test]
-fn format_32_file_writes_byte_identical() {
-    let (mut d, keys) = document();
-    d.add_draft(DraftDef::new(
-        keys.clone(),
-        PullDirection {
-            reference: DirectionRef::Axis(StdAxis::Z),
-            flip: false,
-        },
-    ));
-    d.add_accessibility(AccessibilityDef::new(keys, DirectionRef::Axis(StdAxis::X)));
-    let snap = d.snapshot();
-    assert_eq!(required_format(&snap), 32);
-    let text = encode_version(&snap).unwrap();
-    assert_eq!(format_of(&text), 32);
-    let m = &value(&text)["materialien"];
-    assert!(m.get("isokurven").is_none() && m.get("kruemmungskaemme").is_none());
-    let back = decode_version(&text, "x.json").unwrap();
-    assert_eq!(encode_version(&back).unwrap(), text);
-    // Ein Dokument ganz ohne Analysen auch.
-    let (d, _) = document();
-    let text = encode_version(&d.snapshot()).unwrap();
-    assert!(format_of(&text) < 33);
-}
-
-#[test]
-fn format_33_roundtrip_both_kinds() {
-    let (mut d, keys) = document();
-    let mut ids = Vec::new();
-    for (n, uv) in [IsoUv::Both, IsoUv::U, IsoUv::V].into_iter().enumerate() {
-        let def = IsocurveDef {
-            targets: vec![
-                body_target(&keys),
-                SurfaceTarget::Face(face(2 + n as u64, "side")),
-                SurfaceTarget::Face(face(9, "bottom")),
-            ],
-            uv,
-            count: 1 + 9 * n as u8,
-            comb: (n != 0).then_some(CombDef {
-                density: 2 + 49 * n as u32,
-                scale: 0.01 + 40.0 * n as f64,
-            }),
-        };
-        ids.push(d.add_isocurve(def));
-        let comb = CombAnalysisDef {
-            edges: vec![edge(1), edge(2 + n as u64)],
-            comb: CombDef {
-                density: 100 - n as u32,
-                scale: 100.0 / (1 + n) as f64,
-            },
-        };
-        ids.push(d.add_curvature_comb(comb));
-    }
-    assert!(ids.iter().all(|&i| i != 0));
-    // Nur Körper, nur Fläche, ohne Ziel.
-    ids.push(d.add_isocurve(IsocurveDef::new(vec![SurfaceTarget::Face(face(5, "top"))])));
-    ids.push(d.add_isocurve(IsocurveDef::new(vec![])));
-    ids.push(d.add_curvature_comb(CombAnalysisDef::new(vec![])));
-    d.set_analysis_visible(ids[1], false);
-    d.set_analysis_visible(ids[2], false);
-    d.rename_analysis(ids[2], "Haube".into());
-    let snap = d.snapshot();
-    let text = encode_version(&snap).unwrap();
-    let v = value(&text);
-    // Typ U steht als "u", Typ V als "v", der Kamm als eigenes Objekt.
-    assert_eq!(v["materialien"]["isokurven"][1]["typ"], "u");
-    assert_eq!(v["materialien"]["isokurven"][2]["typ"], "v");
-    assert!(v["materialien"]["isokurven"][0].get("kamm").is_none());
-    assert_eq!(v["materialien"]["isokurven"][1]["kamm"]["dichte"], 51);
-    assert_eq!(v["materialien"]["isokurven"][1]["aus"], true);
-    let back = decode_version(&text, "x.json").unwrap();
-    assert_eq!(back.materials, snap.materials);
-    assert_eq!(back.materials.analyses.len(), 9);
-    let order: Vec<u32> = back.materials.analyses.iter().map(|a| a.id).collect();
-    assert_eq!(order, (1..=9).collect::<Vec<u32>>());
-    assert!(!back.materials.analyses[1].visible);
-    assert_eq!(back.materials.analyses[2].name, "Haube");
-    assert_eq!(encode_version(&back).unwrap(), text);
-}
-
-static WARNINGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-/// Tests, die Hinweise zählen, laufen nacheinander (die Senke ist für den Prozess gemeinsam).
-static SERIAL: Mutex<()> = Mutex::new(());
-
-fn serial() -> std::sync::MutexGuard<'static, ()> {
-    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-fn record_warning(text: &dyn Fn() -> String) {
-    WARNINGS.lock().unwrap().push(text());
-}
-
-fn analyses_of(v: &serde_json::Value) -> Vec<Analysis> {
-    decode_version(&v.to_string(), "x.json")
+/// Die Extrusion in der Datei (JSON).
+fn extrusion(v: &serde_json::Value) -> &serde_json::Value {
+    v["features"]
+        .as_array()
         .unwrap()
-        .materials
-        .analyses
+        .iter()
+        .find(|f| f["art"]["typ"] == "extrusion" || f["art"].get("hoehe").is_some())
+        .map(|f| &f["art"])
+        .unwrap()
 }
 
 #[test]
-fn invalid_ranges_are_dropped() {
-    let _g = serial();
-    planora_project::protokoll::set_sink(record_warning);
-    // Isokurven: ein gültiger Eintrag (Kennung 1) und je eine Kopie mit einem Fehler.
-    let base = one_iso_value();
-    let good = base["materialien"]["isokurven"][0].clone();
-    let with = |id: u64, f: &dyn Fn(&mut serde_json::Value)| {
-        let mut x = good.clone();
-        x["kennung"] = id.into();
-        f(&mut x);
-        x
+fn an_extrusion_without_taper_keeps_the_old_format_and_has_no_field() {
+    let (d, _) = document(0.0);
+    let snap = d.snapshot();
+    assert!(required_format(&snap) < 33);
+    let text = encode_version(&snap).unwrap();
+    assert!(format_of(&text) < 33);
+    assert!(!text.contains("verjuengung"), "{text}");
+    // Rundreise bytegleich.
+    let back = decode_version(&text, "x.json").unwrap();
+    assert_eq!(encode_version(&back).unwrap(), text);
+}
+
+#[test]
+fn an_extrusion_with_taper_is_format_33_and_round_trips() {
+    let (d, e) = document(-7.5);
+    let snap = d.snapshot();
+    assert_eq!(required_format(&snap), 33);
+    let text = encode_version(&snap).unwrap();
+    assert_eq!(format_of(&text), 33);
+    assert_eq!(extrusion(&value(&text))["verjuengung"], -7.5);
+    let back = decode_version(&text, "x.json").unwrap();
+    assert_eq!(encode_version(&back).unwrap(), text);
+    let d2 = Document::from_snapshot(back, 0.01).unwrap();
+    match &d2.feature(e).unwrap().kind {
+        FeatureKind::Extrude { taper, .. } => assert_eq!(*taper, -7.5),
+        k => panic!("{k:?}"),
+    }
+}
+
+#[test]
+fn a_formula_for_the_angle_needs_format_33_even_when_it_gives_zero() {
+    let (mut d, e) = document(0.0);
+    d.update_with_formulas(e, |_| {}, [(FieldKey::Verjuengung, "0".to_string())].into())
+        .unwrap();
+    assert_eq!(required_format(&d.snapshot()), 33);
+}
+
+#[test]
+fn files_before_33_read_taper_zero() {
+    let (d, e) = document(0.0);
+    let text = encode_version(&d.snapshot()).unwrap();
+    let back = decode_version(&text, "x.json").unwrap();
+    let d2 = Document::from_snapshot(back, 0.01).unwrap();
+    match &d2.feature(e).unwrap().kind {
+        FeatureKind::Extrude { taper, .. } => assert_eq!(*taper, 0.0),
+        k => panic!("{k:?}"),
+    }
+}
+
+#[test]
+fn an_old_file_with_the_new_field_is_refused() {
+    let (d, _) = document(10.0);
+    let mut v = value(&encode_version(&d.snapshot()).unwrap());
+    v["format"] = 32.into();
+    assert!(
+        matches!(load_err(&v), ProjectError::Corrupt { .. }),
+        "{:?}",
+        load_err(&v)
+    );
+}
+
+#[test]
+fn a_non_finite_angle_is_refused() {
+    let (d, _) = document(10.0);
+    let text = encode_version(&d.snapshot()).unwrap();
+    assert!(text.contains("\"verjuengung\": 10.0"), "{text}");
+    for bad in ["1e999", "null", "\"x\""] {
+        let broken = text.replace("\"verjuengung\": 10.0", &format!("\"verjuengung\":{bad}"));
+        assert!(decode_version(&broken, "x.json").is_err(), "{bad}");
+    }
+}
+
+// ---- Task 6, Nachtrag aus der Review: echte alte Dateien ----------------------------------
+
+/// Eine echte Datei mit Format 1 und Extrusionen (nicht aus einer Rundreise): Jede Extrusion
+/// liest den Winkel 0, und die Datei wird bytegleich im alten Format geschrieben.
+#[test]
+fn an_old_real_file_reads_taper_zero() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/format1_profile_numbers.json");
+    let text = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("\r\n", "\n");
+    let text = text.trim_end_matches('\n');
+    assert!(format_of(text) < 33);
+    let snap = decode_version(text, "x.json").unwrap();
+    let mut extrusions = 0;
+    for f in &snap.features {
+        if let FeatureKind::Extrude { taper, .. } = &f.kind {
+            assert_eq!(*taper, 0.0, "{}", f.name);
+            extrusions += 1;
+        }
+    }
+    assert!(extrusions >= 2, "zu wenige Extrusionen: {extrusions}");
+    assert_eq!(encode_version(&snap).unwrap(), text);
+}
+
+/// Eine Formel auf `verjuengung` in einer Datei vor Format 33 ist kein gültiger Stand.
+#[test]
+fn a_taper_formula_in_an_old_file_is_refused() {
+    let (mut d, e) = document(0.0);
+    d.update_with_formulas(e, |_| {}, [(FieldKey::Verjuengung, "0".to_string())].into())
+        .unwrap();
+    let mut v = value(&encode_version(&d.snapshot()).unwrap());
+    assert_eq!(v["format"], 33);
+    // Mit Format 33 liest die Datei.
+    assert!(decode_version(&v.to_string(), "x.json").is_ok());
+    v["format"] = 32.into();
+    let err = load_err(&v);
+    assert!(matches!(err, ProjectError::Corrupt { .. }), "{err:?}");
+    assert!(
+        err.to_string().contains("33"),
+        "die Meldung nennt das Format: {err}"
+    );
+}
+
+// ---- Task 8: Verbund-Körper (`AnleitungDto::Verbund`) --------------------------------------
+
+fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Profile {
+    Profile {
+        outer: ProfileLoop::rectangle(DVec2::new(x0, y0), DVec2::new(x1, y1)),
+        holes: vec![],
+    }
+}
+
+fn circle(cx: f64, cy: f64, r: f64) -> Profile {
+    Profile {
+        outer: ProfileLoop::circle(DVec2::new(cx, cy), r),
+        holes: vec![],
+    }
+}
+
+fn at_z(z: f64) -> Frame {
+    Frame {
+        origin: DVec3::new(0.0, 0.0, z),
+        ..Frame::WORLD
+    }
+}
+
+fn shape_step(key: &str, op: StepOp, shape: Shape, copies: Copies) -> Step {
+    Step::Shape(ShapeStep {
+        key: key.into(),
+        op,
+        shape,
+        copies,
+    })
+}
+
+fn extrude(frame: Frame, profile: Profile, depth: f64, direction: Direction, taper: f64) -> Shape {
+    Shape::Extrude {
+        frame,
+        profile,
+        depth,
+        direction,
+        taper_deg: taper,
+    }
+}
+
+fn pick(key: &str, instance: Option<u32>, face: FaceKind) -> FacePick {
+    FacePick {
+        key: key.into(),
+        instance,
+        face,
+    }
+}
+
+/// Ein Verbund mit jeder Fallart der Datei: alle Verknüpfungen, beide Formen, alle Richtungen,
+/// Verjüngung 0 und ≠ 0, Profil mit Loch und Bogen, alle Kopienarten, Verrunden und Fase,
+/// jede Flächenart, mit und ohne Kopie-Nummer. Er muss nicht baubar sein.
+fn all_cases() -> CompoundRecipe {
+    let mut holed = rect(0.0, 0.0, 30.0, 20.0);
+    holed
+        .holes
+        .push(ProfileLoop::circle(DVec2::new(15.0, 10.0), 3.0));
+    let tilted = Frame {
+        origin: DVec3::new(1.5, -2.25, 3.0),
+        x: DVec3::Y,
+        y: DVec3::Z,
+        z: DVec3::X,
     };
-    let comb = |d: u64, m: f64| serde_json::json!({"dichte": d, "massstab": m});
-    let mut v = base.clone();
-    v["materialien"]["isokurven"] = serde_json::json!([
-        good,
-        with(2, &|x| x["anzahl"] = 0.into()),
-        with(3, &|x| x["anzahl"] = 21.into()),
-        // 261 wäre als u8 gleich 5: darf nicht umbrechen.
-        with(4, &|x| x["anzahl"] = 261.into()),
-        with(5, &|x| x["kamm"] = comb(1, 1.0)),
-        with(6, &|x| x["kamm"] = comb(20, 0.0)),
-        with(7, &|x| x["kamm"] = comb(101, 1.0)),
-        with(8, &|x| x["kamm"] = comb(20, 100.5)),
-        with(9, &|x| x["anzahl"] = 20.into()),
-        with(10, &|x| x["kamm"] = comb(2, 0.01)),
-    ]);
-    // Krümmungskamm: gültig, Dichte 1, Maßstab 0, Name zu lang.
-    let comb_good = one_comb_value()["materialien"]["kruemmungskaemme"][0].clone();
-    let cwith = |id: u64, f: &dyn Fn(&mut serde_json::Value)| {
-        let mut x = comb_good.clone();
-        x["kennung"] = id.into();
-        f(&mut x);
-        x
+    CompoundRecipe {
+        steps: vec![
+            shape_step(
+                "korpus",
+                StepOp::New,
+                extrude(Frame::WORLD, holed, 10.0, Direction::OneSide, 0.0),
+                Copies::Once,
+            ),
+            shape_step(
+                "rippe",
+                StepOp::Join,
+                extrude(
+                    at_z(10.0),
+                    rect(2.0, 2.0, 4.0, 18.0),
+                    3.0,
+                    Direction::Symmetric,
+                    -7.25,
+                ),
+                Copies::Grid {
+                    count1: 3,
+                    count2: 2,
+                    step1: 8.5,
+                    step2: 0.5,
+                },
+            ),
+            shape_step(
+                "magnete",
+                StepOp::Cut,
+                extrude(
+                    Frame::WORLD,
+                    circle(5.0, 5.0, 3.0),
+                    2.4,
+                    Direction::Reverse,
+                    12.5,
+                ),
+                Copies::At(vec![
+                    DVec3::ZERO,
+                    DVec3::new(20.0, 0.0, 0.0),
+                    DVec3::new(20.0, 10.0, -0.125),
+                ]),
+            ),
+            shape_step(
+                "dreh",
+                StepOp::Intersect,
+                Shape::Revolve {
+                    frame: tilted,
+                    profile: rect(0.0, 0.0, 40.0, 25.0),
+                    axis: (DVec2::new(0.0, -1.0), DVec2::new(0.0, 1.0)),
+                    angle_deg: 270.0,
+                },
+                Copies::Once,
+            ),
+            Step::Fillet(BlendStep {
+                key: "rund".into(),
+                edges: vec![
+                    EdgePick {
+                        a: pick("korpus", None, FaceKind::Top),
+                        b: pick("korpus", None, FaceKind::AllSides),
+                    },
+                    EdgePick {
+                        a: pick("rippe", Some(2), FaceKind::Side(3)),
+                        b: pick("korpus", None, FaceKind::Bottom),
+                    },
+                ],
+                size: 0.75,
+            }),
+            Step::Chamfer(BlendStep {
+                key: "fase_1".into(),
+                edges: vec![EdgePick {
+                    a: pick("korpus", None, FaceKind::HoleSide(1, 4)),
+                    b: pick("magnete", Some(3), FaceKind::Any),
+                }],
+                size: 0.25,
+            }),
+        ],
+    }
+}
+
+fn compound_body(r: CompoundRecipe) -> PluginBody {
+    PluginBody {
+        owner: "dev.example.verbund".into(),
+        owner_name: "Beispiel-Verbund".into(),
+        recipe: PluginRecipe::Compound(r),
+        color: Some(0x10_20_30_ff),
+        folder: Some("Behälter".into()),
+        note: None,
+        user_set: UserSet {
+            name: false,
+            color: true,
+            folder: false,
+            note: false,
+        },
+        params: Arc::from(&b"{\"n\":2}"[..]),
+        user_pose: None,
+    }
+}
+
+/// Stand mit einem Verbund-Körper (Kennung 1).
+fn compound_snapshot(r: CompoundRecipe, suppressed: bool) -> Snapshot {
+    let mut s = Document::new().snapshot();
+    s.features = vec![SnapshotFeature {
+        id: FeatureId(1),
+        name: "Verbund".into(),
+        suppressed,
+        kind: FeatureKind::PluginBody(Box::new(compound_body(r))),
+        formulas: Default::default(),
+    }];
+    s.marker = 1;
+    s.next_id = 2;
+    s
+}
+
+fn recipe_of(s: &Snapshot) -> &CompoundRecipe {
+    match &s.features[0].kind {
+        FeatureKind::PluginBody(b) => match &b.recipe {
+            PluginRecipe::Compound(r) => r,
+            r => panic!("{r:?}"),
+        },
+        k => panic!("{k:?}"),
+    }
+}
+
+/// Die Anleitung des ersten Features in der Datei (JSON).
+fn anleitung(v: &Value) -> &Value {
+    &v["features"][0]["art"]["anleitung"]
+}
+
+fn expect_corrupt(v: &Value, what: &str) -> String {
+    match decode_version(&v.to_string(), "x.json") {
+        Err(e @ ProjectError::Corrupt { .. }) => e.to_string(),
+        other => panic!("{what}: {other:?}"),
+    }
+}
+
+#[test]
+fn a_compound_round_trips_every_case() {
+    let snap = compound_snapshot(all_cases(), false);
+    let text = encode_version(&snap).unwrap();
+    assert_eq!(format_of(&text), 33);
+    let v = value(&text);
+    let a = anleitung(&v);
+    assert_eq!(a["typ"], "verbund");
+    let schritte = a["schritte"].as_array().unwrap();
+    assert_eq!(schritte.len(), 6);
+    // Deutsche Feldnamen, wie bei den übrigen DTOs.
+    assert_eq!(schritte[0]["typ"], "form");
+    assert_eq!(schritte[0]["schluessel"], "korpus");
+    assert_eq!(schritte[0]["op"], "neu");
+    assert_eq!(schritte[0]["form"]["typ"], "extrudieren");
+    assert_eq!(schritte[0]["form"]["richtung"], "einseitig");
+    assert_eq!(schritte[0]["kopien"], json!({"typ": "einmal"}));
+    // Verjüngung 0 steht nicht in der Datei, ≠ 0 schon.
+    assert!(schritte[0]["form"].get("verjuengung").is_none(), "{text}");
+    assert_eq!(schritte[1]["op"], "verbinden");
+    assert_eq!(schritte[1]["form"]["verjuengung"], -7.25);
+    assert_eq!(schritte[1]["form"]["richtung"], "symmetrisch");
+    assert_eq!(
+        schritte[1]["kopien"],
+        json!({"typ": "raster", "anzahl1": 3, "anzahl2": 2, "abstand1": 8.5, "abstand2": 0.5})
+    );
+    assert_eq!(schritte[2]["op"], "ausschneiden");
+    assert_eq!(schritte[2]["form"]["richtung"], "umgekehrt");
+    assert_eq!(schritte[2]["kopien"]["typ"], "an");
+    assert_eq!(schritte[3]["op"], "schnittmenge");
+    assert_eq!(schritte[3]["form"]["typ"], "drehen");
+    assert_eq!(schritte[4]["typ"], "verrunden");
+    assert_eq!(schritte[4]["groesse"], 0.75);
+    assert_eq!(
+        schritte[4]["kanten"][0]["a"],
+        json!({"schluessel": "korpus", "flaeche": {"typ": "deckel"}})
+    );
+    assert_eq!(
+        schritte[4]["kanten"][1]["a"],
+        json!({"schluessel": "rippe", "kopie": 2, "flaeche": {"typ": "wand", "nr": 3}})
+    );
+    assert_eq!(
+        schritte[4]["kanten"][0]["b"]["flaeche"]["typ"],
+        "alle_waende"
+    );
+    assert_eq!(schritte[4]["kanten"][1]["b"]["flaeche"]["typ"], "boden");
+    assert_eq!(schritte[5]["typ"], "fase");
+    assert_eq!(
+        schritte[5]["kanten"][0]["a"]["flaeche"],
+        json!({"typ": "loch_wand", "loch": 1, "wand": 4})
+    );
+    assert_eq!(schritte[5]["kanten"][0]["b"]["flaeche"]["typ"], "beliebig");
+    // Zurück: dieselbe Anleitung, dieselben Bytes.
+    let back = decode_version(&text, "x.json").unwrap();
+    assert_eq!(recipe_of(&back), &all_cases());
+    assert_eq!(back.features, snap.features);
+    assert_eq!(encode_version(&back).unwrap(), text);
+}
+
+/// Behälter: Korpus 84 × 42 × 20, Innenraum mit Verjüngung ausgeschnitten, vier Magnetlöcher im
+/// Raster, Fase an den oberen Außenkanten und Rundung an den unteren.
+fn container() -> CompoundRecipe {
+    CompoundRecipe {
+        steps: vec![
+            shape_step(
+                "korpus",
+                StepOp::New,
+                extrude(
+                    Frame::WORLD,
+                    rect(0.0, 0.0, 84.0, 42.0),
+                    20.0,
+                    Direction::OneSide,
+                    0.0,
+                ),
+                Copies::Once,
+            ),
+            shape_step(
+                "innen",
+                StepOp::Cut,
+                extrude(
+                    at_z(20.0),
+                    rect(10.0, 10.0, 74.0, 32.0),
+                    15.0,
+                    Direction::Reverse,
+                    -2.0,
+                ),
+                Copies::Once,
+            ),
+            shape_step(
+                "magnete",
+                StepOp::Cut,
+                extrude(
+                    Frame::WORLD,
+                    circle(5.0, 5.0, 3.0),
+                    2.4,
+                    Direction::OneSide,
+                    0.0,
+                ),
+                Copies::Grid {
+                    count1: 2,
+                    count2: 2,
+                    step1: 74.0,
+                    step2: 32.0,
+                },
+            ),
+            Step::Chamfer(BlendStep {
+                key: "fase".into(),
+                edges: vec![EdgePick {
+                    a: pick("korpus", None, FaceKind::Top),
+                    b: pick("korpus", None, FaceKind::AllSides),
+                }],
+                size: 1.0,
+            }),
+        ],
+    }
+}
+
+fn roles(s: &Solid) -> BTreeSet<String> {
+    s.faces
+        .iter()
+        .filter_map(|(_, f)| f.tag.as_ref().map(|t| t.role.clone()))
+        .collect()
+}
+
+fn built(s: Snapshot) -> (Document, Solid) {
+    let mut d = Document::from_snapshot(s, 0.01).unwrap();
+    d.recompute();
+    let f = d.feature(FeatureId(1)).unwrap();
+    assert_eq!(f.status, FeatureStatus::Ok, "{:?}", f.status);
+    let body = d
+        .body(BodyRef {
+            feature: FeatureId(1),
+            index: 0,
+        })
+        .unwrap()
+        .clone();
+    (d, body)
+}
+
+#[test]
+fn a_compound_from_the_file_builds_the_same_body_and_roles() {
+    let snap = compound_snapshot(container(), false);
+    let (_, before) = built(snap.clone());
+    let text = encode_version(&snap).unwrap();
+    let (_, after) = built(decode_version(&text, "x.json").unwrap());
+    assert_eq!(roles(&before), roles(&after));
+    assert!(
+        roles(&after).contains("korpus/Deckel"),
+        "{:?}",
+        roles(&after)
+    );
+    assert!(
+        roles(&after).contains("magnete#4/Wand 1"),
+        "{:?}",
+        roles(&after)
+    );
+    assert_eq!(before.faces.len(), after.faces.len());
+    assert_eq!(before.edges.len(), after.edges.len());
+    assert_eq!(before.vertices.len(), after.vertices.len());
+}
+
+#[test]
+fn a_document_with_a_compound_is_format_33() {
+    // Ohne jede Verjüngung, auch unterdrückt: Die Anleitung muss in der Datei stehen.
+    let mut r = container();
+    if let Step::Shape(ShapeStep {
+        shape: Shape::Extrude { taper_deg, .. },
+        ..
+    }) = &mut r.steps[1]
+    {
+        *taper_deg = 0.0;
+    }
+    for suppressed in [false, true] {
+        let snap = compound_snapshot(r.clone(), suppressed);
+        assert_eq!(required_format(&snap), 33);
+        let text = encode_version(&snap).unwrap();
+        assert_eq!(format_of(&text), 33);
+        assert!(!text.contains("verjuengung"), "{text}");
+    }
+}
+
+/// Review Focus 5: Dateien mit einem Plug-in-Körper aus 1.0 (Format 26–31, geschrieben mit dem
+/// Stand vor Task 8) laden und werden bytegleich in ihrem Format geschrieben.
+#[test]
+fn old_files_with_a_1_0_plugin_body_stay_byte_identical() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures_plugin_1_0");
+    let mut seen = Vec::new();
+    let mut files: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect();
+    files.sort();
+    for p in files {
+        let name = p.display().to_string();
+        let text = std::fs::read_to_string(&p).unwrap().replace("\r\n", "\n");
+        let text = text.trim_end_matches('\n');
+        let snap = decode_version(text, &name).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(
+            snap.features
+                .iter()
+                .any(|f| matches!(&f.kind, FeatureKind::PluginBody(b)
+                    if matches!(b.recipe, PluginRecipe::Extrude { .. }))),
+            "{name}"
+        );
+        assert_eq!(u64::from(required_format(&snap)), format_of(text), "{name}");
+        let back = encode_version(&snap).unwrap();
+        assert_eq!(back, text, "{name}");
+        seen.push(format_of(text));
+    }
+    assert_eq!(seen, vec![26, 27, 28, 29, 30, 31]);
+}
+
+/// Ein Verbund in einer Datei vor Format 33 ist kein gültiger Stand; eine Datei mit einer
+/// höheren Nummer als dieses Programm kennt, lehnt es ab (wie ein Programm mit 32 die 33).
+#[test]
+fn a_compound_needs_format_33_and_newer_files_are_refused() {
+    let mut v = value(&encode_version(&compound_snapshot(all_cases(), false)).unwrap());
+    v["format"] = 32.into();
+    let msg = expect_corrupt(&v, "Verbund in 32");
+    assert!(msg.contains("33"), "{msg}");
+    v["format"] = (FORMAT_VERSION + 1).into();
+    assert!(
+        decode_version(&v.to_string(), "x.json").is_err(),
+        "neuere Datei"
+    );
+}
+
+/// Eine manipulierte Datei bekommt dieselben Grenzen wie der Plug-in-Weg, bevor etwas gebaut
+/// wird: Aufbau, Zahlenbereich, geschlossene Konturen und Punkte über alle Schritte.
+#[test]
+fn a_broken_compound_in_the_file_is_refused() {
+    let good = value(&encode_version(&compound_snapshot(all_cases(), false)).unwrap());
+    let schritte =
+        |v: &mut Value| -> Vec<Value> { anleitung(v)["schritte"].as_array().unwrap().clone() };
+    let set = |v: &mut Value, s: Vec<Value>| {
+        v["features"][0]["art"]["anleitung"]["schritte"] = json!(s);
     };
-    v["materialien"]["kruemmungskaemme"] = serde_json::json!([
-        cwith(11, &|_| {}),
-        cwith(12, &|x| x["dichte"] = 1.into()),
-        cwith(13, &|x| x["massstab"] = 0.0.into()),
-        cwith(14, &|x| x["name"] = "n".repeat(100_000).into()),
-        cwith(15, &|x| x["dichte"] = 100.into()),
-    ]);
-    WARNINGS.lock().unwrap().clear();
-    let list = analyses_of(&v);
-    let ids: Vec<u32> = list.iter().map(|a| a.id).collect();
-    assert_eq!(ids, vec![1, 9, 10, 11, 15], "only valid entries stay");
-    let got = list[1].isocurve().unwrap();
-    assert_eq!(got.count, 20);
-    assert_eq!(list[2].isocurve().unwrap().comb.unwrap().density, 2);
-    // Eine Warnung je verworfenem Eintrag: sieben Isokurven-, drei Krümmungskamm-Analysen.
-    assert_eq!(WARNINGS.lock().unwrap().len(), 10);
-}
 
-#[test]
-fn unknown_typ_is_an_error() {
-    let mut v = one_iso_value();
-    v["materialien"]["isokurven"][0]["typ"] = "w".into();
-    assert!(matches!(load_err(&v), ProjectError::Corrupt { .. }));
-    // Auch ein unbekanntes Ziel ist ein Strukturfehler.
-    let mut v = one_iso_value();
-    v["materialien"]["isokurven"][0]["ziele"] = serde_json::json!([{"netz": [1, 0]}]);
-    assert!(matches!(load_err(&v), ProjectError::Corrupt { .. }));
-    // Ein Körperindex außerhalb von u32 ebenso.
-    let mut v = one_iso_value();
-    v["materialien"]["isokurven"][0]["ziele"] =
-        serde_json::json!([{"koerper": [1, 4_294_967_296u64]}]);
-    assert!(load_err(&v).to_string().contains("Körper"));
-}
+    // Unbekannte Verknüpfung, Richtung und Flächenart
+    let mut v = good.clone();
+    v["features"][0]["art"]["anleitung"]["schritte"][1]["op"] = json!("kleben");
+    assert!(expect_corrupt(&v, "op").contains("kleben"));
+    let mut v = good.clone();
+    v["features"][0]["art"]["anleitung"]["schritte"][1]["form"]["richtung"] = json!("quer");
+    assert!(expect_corrupt(&v, "Richtung").contains("quer"));
+    let mut v = good.clone();
+    v["features"][0]["art"]["anleitung"]["schritte"][4]["kanten"][0]["a"]["flaeche"] =
+        json!({"typ": "dach"});
+    assert!(decode_version(&v.to_string(), "x.json").is_err());
 
-#[test]
-fn duplicate_ids_across_lists_rejected() {
-    let mut v = one_iso_value();
-    v["materialien"]["kruemmungskaemme"] = serde_json::json!([{
-        "kennung": 1, "name": "K1", "kanten": [],
-        "dichte": 20, "massstab": 1.0
-    }]);
-    assert!(load_err(&v).to_string().contains("ungültige Kennung"));
-    let mut v = one_comb_value();
-    v["materialien"]["zugaenglichkeiten"] = serde_json::json!([{
-        "kennung": 1, "name": "Z1", "richtung": {"achse": "x"},
-        "seiten": "eins", "deckkraft": 100
-    }]);
-    assert!(load_err(&v).to_string().contains("ungültige Kennung"));
-    let mut v = one_iso_value();
-    let first = v["materialien"]["isokurven"][0].clone();
-    v["materialien"]["isokurven"]
+    // Leere Anleitung
+    let mut v = good.clone();
+    set(&mut v, vec![]);
+    expect_corrupt(&v, "leer");
+
+    // Aufbau: ein zweites `neu`, doppelter und ungültiger Schlüssel (Schritt n und Schlüssel)
+    let mut v = good.clone();
+    v["features"][0]["art"]["anleitung"]["schritte"][2]["op"] = json!("neu");
+    let msg = expect_corrupt(&v, "zweites neu");
+    assert!(msg.contains('3') && msg.contains("magnete"), "{msg}");
+    let mut v = good.clone();
+    v["features"][0]["art"]["anleitung"]["schritte"][2]["schluessel"] = json!("korpus");
+    expect_corrupt(&v, "doppelter Schlüssel");
+    let mut v = good.clone();
+    v["features"][0]["art"]["anleitung"]["schritte"][2]["schluessel"] = json!("Groß");
+    expect_corrupt(&v, "Schlüssel");
+
+    // Zahlen: außerhalb des Bereichs, Verjüngung ≥ 89°, Größe zu klein
+    let mut v = good.clone();
+    v["features"][0]["art"]["anleitung"]["schritte"][1]["form"]["tiefe"] = json!(1e300);
+    expect_corrupt(&v, "Tiefe");
+    let mut v = good.clone();
+    v["features"][0]["art"]["anleitung"]["schritte"][2]["kopien"]["punkte"][1] =
+        json!([1e300, 0.0, 0.0]);
+    expect_corrupt(&v, "Kopie");
+    let mut v = good.clone();
+    v["features"][0]["art"]["anleitung"]["schritte"][1]["form"]["verjuengung"] = json!(89.0);
+    expect_corrupt(&v, "Verjüngung");
+    let mut v = good.clone();
+    v["features"][0]["art"]["anleitung"]["schritte"][4]["groesse"] = json!(0.0);
+    expect_corrupt(&v, "Größe");
+
+    // Kopien: zu viele über alle Schritte, Raster mit 0
+    let mut v = good.clone();
+    v["features"][0]["art"]["anleitung"]["schritte"][1]["kopien"]["anzahl1"] = json!(10_000);
+    expect_corrupt(&v, "zu viele Kopien");
+    let mut v = good.clone();
+    v["features"][0]["art"]["anleitung"]["schritte"][1]["kopien"]["anzahl2"] = json!(0);
+    expect_corrupt(&v, "Raster 0");
+
+    // Zu viele Kantenwahlen in einem Schritt
+    let mut v = good.clone();
+    let kante = anleitung(&v)["schritte"][4]["kanten"][0].clone();
+    v["features"][0]["art"]["anleitung"]["schritte"][4]["kanten"] =
+        json!(vec![kante; planora_compound::MAX_EDGE_PICKS + 1]);
+    expect_corrupt(&v, "Kantenwahlen");
+
+    // Zu viele Schritte
+    let mut v = good.clone();
+    let mut s = schritte(&mut v);
+    let rippe = s[1].clone();
+    for i in 0..planora_compound::MAX_STEPS {
+        let mut r = rippe.clone();
+        r["schluessel"] = json!(format!("r{i}"));
+        r["kopien"] = json!({"typ": "einmal"});
+        s.push(r);
+    }
+    set(&mut v, s);
+    expect_corrupt(&v, "zu viele Schritte");
+
+    // Offene Kontur in Schritt 2
+    let mut v = good.clone();
+    v["features"][0]["art"]["anleitung"]["schritte"][1]["form"]["profil"]["aussen"]["segmente"]
         .as_array_mut()
         .unwrap()
-        .push(first);
-    assert!(load_err(&v).to_string().contains("ungültige Kennung"));
-}
+        .pop();
+    let msg = expect_corrupt(&v, "offen");
+    assert!(msg.contains("rippe"), "{msg}");
 
-#[test]
-fn too_many_analyses_counts_new_lists() {
-    let max = 10_000;
-    let iso = one_iso_value()["materialien"]["isokurven"][0].clone();
-    let comb = one_comb_value()["materialien"]["kruemmungskaemme"][0].clone();
-    let with_ids = |item: &serde_json::Value, from: u64, n: usize| -> Vec<serde_json::Value> {
-        (0..n)
-            .map(|i| {
-                let mut x = item.clone();
-                x["kennung"] = (from + i as u64).into();
-                x
-            })
-            .collect()
-    };
-    // Jede Liste für sich unter der Grenze, zusammen darüber.
-    let mut v = one_iso_value();
-    v["materialien"]["isokurven"] = with_ids(&iso, 1, max / 2 + 1).into();
-    v["materialien"]["kruemmungskaemme"] = with_ids(&comb, 20_000, max / 2).into();
-    let e = load_err(&v).to_string();
-    assert!(
-        e.contains("Schwerpunkt-Analysen") && e.contains("zu viele"),
-        "count must fail first: {e}"
-    );
-    // Eine einzelne Liste über der Grenze nennt ihre Bezeichnung.
-    let mut v = one_iso_value();
-    v["materialien"]["kruemmungskaemme"] = with_ids(&comb, 1, max + 1).into();
-    v["materialien"]["isokurven"] = serde_json::json!([]);
-    let e = load_err(&v).to_string();
-    assert!(
-        e.contains("Krümmungskamm-Analysen") && e.contains("zu viele"),
-        "{e}"
-    );
-    let mut v = one_comb_value();
-    v["materialien"]["isokurven"] = with_ids(&iso, 1, max + 1).into();
-    v["materialien"]["kruemmungskaemme"] = serde_json::json!([]);
-    let e = load_err(&v).to_string();
-    assert!(
-        e.contains("Isokurven-Analysen") && e.contains("zu viele"),
-        "{e}"
-    );
-}
-
-#[test]
-fn format_32_file_with_new_kinds_is_rejected() {
-    let mut v = one_iso_value();
-    v["format"] = 32.into();
-    let e = load_err(&v).to_string();
-    assert!(e.contains("33"), "{e}");
-    assert!(e.contains("Isokurven-Analysen"), "{e}");
-    let mut v = one_comb_value();
-    v["format"] = 32.into();
-    let e = load_err(&v).to_string();
-    assert!(e.contains("33"), "{e}");
-    assert!(e.contains("Krümmungskamm-Analysen"), "{e}");
-}
-
-/// Gespeicherter Stand mit einer Isokurven-Analyse, deren Ziele durch `targets` ersetzt sind.
-fn iso_with_targets(targets: Vec<serde_json::Value>) -> serde_json::Value {
-    let mut v = one_iso_value();
-    v["materialien"]["isokurven"][0]["ziele"] = targets.into();
-    v
-}
-
-#[test]
-fn too_many_face_targets_drop_the_entry_quickly() {
-    // 1001 Flächenziele (über MAX_ANALYSIS_FACES): Der Eintrag entfällt mit Hinweis, die Datei
-    // lädt, und es wird nichts quadratisch verglichen (Zeitgrenze großzügig).
-    let _g = serial();
-    planora_project::protokoll::set_sink(record_warning);
-    let v = {
-        let (mut d, _) = document();
-        let r = face(1, "top");
-        assert_eq!(
-            d.add_isocurve(IsocurveDef::new(vec![SurfaceTarget::Face(r)])),
-            1
-        );
-        value(&encode_version(&d.snapshot()).unwrap())
-    };
-    let one = v["materialien"]["isokurven"][0]["ziele"][0].clone();
-    let v = {
-        let mut v = v;
-        v["materialien"]["isokurven"][0]["ziele"] = vec![one; MAX_ANALYSIS_FACES + 1].into();
-        v
-    };
-    WARNINGS.lock().unwrap().clear();
-    let start = std::time::Instant::now();
-    let list = analyses_of(&v);
-    assert!(start.elapsed().as_secs() < 5, "must not hang");
-    assert!(list.is_empty(), "entry dropped");
-    assert_eq!(WARNINGS.lock().unwrap().len(), 1);
-}
-
-#[test]
-fn too_many_body_targets_drop_the_entry_quickly() {
-    let _g = serial();
-    planora_project::protokoll::set_sink(record_warning);
-    let base = one_iso_value();
-    let one = base["materialien"]["isokurven"][0]["ziele"][0].clone();
-    // Verschiedene Körper (das Merkmal wird hochgezählt), mehr als MAX_ANALYSIS_BODIES.
-    let first = one["koerper"][0].as_u64().unwrap();
-    let many: Vec<serde_json::Value> = (0..=MAX_ANALYSIS_BODIES as u64)
-        .map(|i| serde_json::json!({"koerper": [first + i, 0]}))
+    // Punkte über alle Schritte: jeder Schritt für sich unter der Grenze, zusammen darüber.
+    let mut v = good.clone();
+    // Je Schritt MAX/2 + 4 Punkte (Linie zählt 2).
+    let half: Vec<Value> = (0..MAX_PROFILE_POINTS / 8 + 1)
+        .flat_map(|_| {
+            [
+                json!({"typ": "linie", "bis": [1.0, 1.0]}),
+                json!({"typ": "linie", "bis": [0.0, 0.0]}),
+            ]
+        })
         .collect();
-    let v = iso_with_targets(many);
-    WARNINGS.lock().unwrap().clear();
-    let start = std::time::Instant::now();
-    let list = analyses_of(&v);
-    assert!(start.elapsed().as_secs() < 5, "must not hang");
-    assert!(list.is_empty(), "entry dropped");
-    assert_eq!(WARNINGS.lock().unwrap().len(), 1);
-}
-
-#[test]
-fn duplicate_body_targets_are_removed_by_hash() {
-    // 100 000 gleiche Körperziele sind erlaubt und fallen auf eines zusammen (schnell).
-    let base = one_iso_value();
-    let one = base["materialien"]["isokurven"][0]["ziele"][0].clone();
-    let v = iso_with_targets(vec![one; MAX_ANALYSIS_BODIES]);
-    let start = std::time::Instant::now();
-    let list = analyses_of(&v);
-    assert!(start.elapsed().as_secs() < 5, "must not hang");
-    assert_eq!(list[0].isocurve().unwrap().targets.len(), 1);
-}
-
-#[test]
-fn too_many_comb_edges_drop_the_entry_quickly() {
-    // 1001 Kanten (über MAX_ANALYSIS_EDGES, in der Reserve): Eintrag verworfen, Datei lädt.
-    let _g = serial();
-    planora_project::protokoll::set_sink(record_warning);
-    let mut v = one_comb_value();
-    let one = v["materialien"]["kruemmungskaemme"][0]["kanten"][0].clone();
-    v["materialien"]["kruemmungskaemme"][0]["kanten"] =
-        vec![one.clone(); MAX_ANALYSIS_EDGES + 1].into();
-    WARNINGS.lock().unwrap().clear();
-    let start = std::time::Instant::now();
-    let list = analyses_of(&v);
-    assert!(start.elapsed().as_secs() < 5, "must not hang");
-    assert!(list.is_empty(), "entry dropped");
-    assert_eq!(WARNINGS.lock().unwrap().len(), 1);
-    // Weit darüber ist die Datei ein Strukturfehler (kein Ablaufen über 100 000 Kanten).
-    v["materialien"]["kruemmungskaemme"][0]["kanten"] = vec![one; 100_000].into();
-    let e = load_err(&v).to_string();
-    assert!(e.contains("zu viele"), "{e}");
+    for i in [0, 1] {
+        v["features"][0]["art"]["anleitung"]["schritte"][i]["form"]["profil"] = json!({
+            "aussen": {"start": [0.0, 0.0], "segmente": half.clone()}
+        });
+    }
+    let msg = expect_corrupt(&v, "Punkte");
+    assert!(msg.contains(&MAX_PROFILE_POINTS.to_string()), "{msg}");
 }

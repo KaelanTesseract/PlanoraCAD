@@ -27,6 +27,10 @@ pub const DOCUMENT_CHANGED: &str = "document-changed";
 /// Der Körper wird noch von Features des Nutzers gebraucht (Namen nach „: “).
 pub const IN_USE: &str = "in-use";
 
+/// Der Bau eines Körpers wurde abgebrochen (Text nach „: “); dieselbe Kennung meldet der Host
+/// bei `model.distance`/`model.interference`.
+pub const CANCELLED: &str = "cancelled";
+
 /// Alle Kennungen dieses Moduls.
 pub const BODY_CODES: &[&str] = &[
     UNSUPPORTED,
@@ -38,4 +42,5 @@ pub const BODY_CODES: &[&str] = &[
     TOO_MANY_BODIES,
     DOCUMENT_CHANGED,
     IN_USE,
+    CANCELLED,
 ];

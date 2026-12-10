@@ -57,6 +57,7 @@ Bekannte Grenzen: Bei Körpern aus einfachen Flächen werden Schnitte, die Raumk
 - Körperkanten, Flächen und ganze Körper in die Skizze projizieren, auch verknüpft (siehe „Skizzen 6“ unten); Geraden, Kreise, Bögen und Ellipsen, schräge Bögen als Ellipsenbögen.
 - „Skizze beenden“ legt die Skizze als Eintrag im Feature-Baum ab; sie bleibt als dünne Linien in der 3D-Ansicht sichtbar und lässt sich per Doppelklick oder Rechtsklick → „Bearbeiten“ wieder öffnen.
 - Körper aus Skizzen: Rechtsklick auf die Skizze → „Extrudieren …“ / „Drehen …“ oder „Erzeugen → Skizze extrudieren … / Skizze drehen …“. Welche Profile in den Körper eingehen, wählt man wie in Fusion durch Anklicken in der Ansicht (siehe unten) oder in der Liste des Dialogs, die Fläche und Löcher nennt. Gibt es in der Skizze genau ein Profil, ist es schon gewählt. Das Ergebnis ist ein normaler Körper, der sich mit den Booleschen Operationen weiterverarbeiten lässt und der Skizze folgt (siehe „Feature-Baum“).
+- **Verjüngungswinkel beim Extrudieren:** Wie in Fusion hat der Dialog „Extrudieren“ das Feld „Verjüngungswinkel“ (englisch „Taper Angle“). Ein positiver Winkel macht den Querschnitt entlang der Extrusionsrichtung größer, ein negativer kleiner; Löcher im Profil verhalten sich umgekehrt (bei positivem Winkel werden sie kleiner). 0° ist die gerade Extrusion. Der Betrag muss kleiner als 89° sein; wird die Verjüngung für das Profil zu groß, meldet das Feature „Verjüngung zu groß“. Eine Datei mit einer verjüngten Extrusion hat das Dateiformat 33; Dateien ohne Verjüngung bleiben Byte für Byte unverändert.
 
 **Anzeige in der Skizze (wie in Fusion)**
 - **Körper verdecken Skizzen:** Skizzenlinien, Profile, Konstruktionsebenen und das Raster der geöffneten Skizze werden von Körpern verdeckt, wenn der Körper davor liegt. Das gilt für fertige und für geöffnete Skizzen. Punkte, Zeichen und Maße bleiben dagegen immer obenauf.
@@ -776,7 +777,7 @@ Darstellung: U-Linien sind grün, V-Linien gelb-orange, beide 1,5 Pixel dick. K�
 
 Ist ein Ziel nach einer Änderung am Modell nicht mehr zu finden, wird es übersprungen; die übrigen Ziele werden gezeichnet. Im Browser zeigt die Analyse dann ein Warnzeichen mit dem Hinweis „Ziel nicht gefunden“. Findet sie gar kein Ziel mehr, zeichnet sie nichts.
 
-Die Vorgaben 5, 20 und 1 sowie die Farben und die Richtung der Zähne sind eigene Festlegungen von PlanoraCAD; Fusion hat sie nicht bestätigt. Details stehen in [offene-punkte.md](superpowers/offene-punkte.md) unter „Isokurven (10h)“. Dateien mit Isokurvenanalysen haben das Dateiformat 33; ältere Programmversionen können sie nicht öffnen.
+Die Vorgaben 5, 20 und 1 sowie die Farben und die Richtung der Zähne sind eigene Festlegungen von PlanoraCAD; Fusion hat sie nicht bestätigt. Details stehen in [offene-punkte.md](superpowers/offene-punkte.md) unter „Isokurven (10h)“. Dateien mit Isokurvenanalysen haben das Dateiformat 34; ältere Programmversionen können sie nicht öffnen.
 
 ## Krümmungskammanalyse
 
@@ -786,7 +787,7 @@ Die Dichte (2 bis 100, Vorgabe 20) bestimmt, wie viele Zähne der Kamm hat. Der 
 
 Die Zähne skalieren mit dem Modell, nicht mit dem Zoom. Bei starkem Herauszoomen werden sie deshalb sehr klein. Die Spitzen der Zähne bilden zusammen eine Hüllkurve. Zähne sind 1 Pixel dick, die Hüllkurve 1,5 Pixel; die Farbe ist die des Skizzenkamms.
 
-Dateien mit Krümmungskammanalysen haben ebenfalls das Dateiformat 33.
+Dateien mit Krümmungskammanalysen haben ebenfalls das Dateiformat 34.
 
 ## Feature-Baum
 

@@ -10,6 +10,7 @@ use crate::model::{
 use planora_i18n::tr;
 use planora_kernel::Solid;
 use planora_sketch::Sketch;
+use std::sync::atomic::AtomicBool;
 
 /// Welche Features eine Neuberechnung berechnet und welche sie übernommen hat.
 ///
@@ -19,6 +20,12 @@ use planora_sketch::Sketch;
 pub struct RecomputeReport {
     pub computed: Vec<FeatureId>,
     pub reused: Vec<FeatureId>,
+    /// Features, deren Bau die Abbruchmarke beendet hat (auch in `computed`): Status
+    /// „Berechnung abgebrochen“, nicht als Fehlschlag gemerkt.
+    pub cancelled: Vec<FeatureId>,
+    /// Verbund-Körper, deren Bau zurückgestellt ist ([`Document::set_defer_compound_builds`]);
+    /// das Neuberechnen endete vor dem ersten von ihnen.
+    pub deferred: Vec<FeatureId>,
 }
 
 /// Ein sichtbarer Körper mit Verweis, Geometrie und Anzeigename.
@@ -178,19 +185,28 @@ impl Document {
     /// Berechnet alle aktiven Features (vor dem Marker), deren
     /// Eingaben sich geändert haben.
     pub fn recompute(&mut self) -> RecomputeReport {
+        self.recompute_cancellable(None)
+    }
+
+    /// Wie [`Document::recompute`], mit Abbruchmarke für das Bauen von Verbund-Körpern. Ein
+    /// abgebrochenes Feature bekommt den Status „Berechnung abgebrochen“ (Fehler) und steht in
+    /// [`RecomputeReport::cancelled`]; was davon abhängt, rechnet wie nach einem Fehler weiter.
+    /// Der Abbruch wird nicht als Fehlschlag gemerkt: Das nächste Neuberechnen baut wieder.
+    pub fn recompute_cancellable(&mut self, cancel: Option<&AtomicBool>) -> RecomputeReport {
         if self.defer_recompute {
             return RecomputeReport::default();
         }
-        let report = self.recompute_features();
+        let report = self.recompute_features(cancel);
         self.sync_parts_sheets();
         report
     }
 
     /// Wie [`Document::recompute`], ohne die Stücklistenblätter abzugleichen (Laden ändert nichts).
     /// Zuerst schreibt der Auswertungsdurchgang die Formelwerte in die Felder (P1).
-    pub(crate) fn recompute_features(&mut self) -> RecomputeReport {
+    pub(crate) fn recompute_features(&mut self, cancel: Option<&AtomicBool>) -> RecomputeReport {
         RECOMPUTE_RUNS.with(|c| c.set(c.get() + 1));
         self.apply_formula_pass();
+        self.compound_builds.pending.clear();
         let mut report = RecomputeReport::default();
         for idx in 0..self.features.len() {
             let id = self.features[idx].id;
@@ -255,12 +271,25 @@ impl Document {
                 report.reused.push(id);
                 continue;
             }
-            match compute_feature(self, idx, &visible) {
+            if self.compound_builds.defer && self.needs_compound_build(idx) {
+                // Ein langer Bau: Hier endet die Rechnung, das Programm baut im Hintergrund.
+                report.deferred = self.defer_compounds_from(idx);
+                break;
+            }
+            match compute_feature(self, idx, &visible, cancel) {
                 Ok(computed) => {
                     let result_version = self.bump();
                     self.store(idx, computed, key, result_version);
                     self.features[idx].status = FeatureStatus::Ok;
                     self.features[idx].failed = None;
+                }
+                Err(FeatureError::Cancelled) => {
+                    // Kein Eintrag in `failed`: gleiche Eingaben rechnen beim nächsten Mal neu.
+                    let f = &mut self.features[idx];
+                    f.result = None;
+                    f.status = FeatureStatus::Error(FeatureError::Cancelled.to_string());
+                    f.failed = None;
+                    report.cancelled.push(id);
                 }
                 Err(e) => {
                     let message = e.to_string();
@@ -272,6 +301,11 @@ impl Document {
             }
             report.computed.push(id);
         }
+        if report.deferred.is_empty() {
+            // Vorbau und Abbrüche gelten genau für eine vollständige Rechnung.
+            self.compound_builds.prebuilt.clear();
+            self.compound_builds.cancelled.clear();
+        }
         // Warnungen gelten nur für berechnete Features (Ergebnis übernommen oder neu).
         for f in &mut self.features {
             f.warning = match (&f.status, &f.result) {
@@ -280,6 +314,31 @@ impl Document {
             };
         }
         report
+    }
+
+    /// Stellt die Rechnung ab `idx` zurück (dort steht ein Verbund, der gebaut werden muss): Die
+    /// Features ab hier bleiben ungerechnet, ihre alten Ergebnisse unangetastet. Liefert alle
+    /// aktiven Verbund-Körper ab `idx`, die gebaut werden müssten, und merkt sie sich.
+    fn defer_compounds_from(&mut self, idx: usize) -> Vec<FeatureId> {
+        let mut pending = Vec::new();
+        for j in idx..self.features.len() {
+            let f = &self.features[j];
+            let active = j < self.marker && !f.suppressed && f.issue.is_none();
+            let current = f
+                .result
+                .as_ref()
+                .is_some_and(|r| r.key == self.cache_key(j, &[]));
+            if active && (j == idx || !current) && self.needs_compound_build(j) {
+                pending.push(f.id);
+            }
+        }
+        for f in &mut self.features[idx..] {
+            if f.status != FeatureStatus::Suppressed {
+                f.status = FeatureStatus::NotComputed;
+            }
+        }
+        self.compound_builds.pending = pending.clone();
+        pending
     }
 
     /// Sichtbare Körper in der Reihenfolge der Zeitleiste (Ergebnisse von Verschieben und
@@ -386,7 +445,7 @@ impl Document {
     /// lesenden Features die Ergebnisstände aller sichtbaren Körper. Schwache Bezüge
     /// ([`FeatureKind::weak_dependencies`]) zählen mit ihrem Ergebnisstand, wenn die Quelle vor
     /// dem Feature steht; gelöscht oder dahinter geschoben zählt 0 (verlorener Bezug).
-    fn cache_key(&self, idx: usize, visible: &[BodyRef]) -> Vec<u64> {
+    pub(crate) fn cache_key(&self, idx: usize, visible: &[BodyRef]) -> Vec<u64> {
         let f = &self.features[idx];
         let mut key = vec![f.version];
         key.extend(
@@ -617,5 +676,99 @@ mod tests {
         d.set_suppressed(a, false).unwrap();
         assert_eq!(d.feature(a).unwrap().version, version);
         assert_eq!(d.next_version, next, "nichts wurde neu berechnet");
+    }
+}
+
+/// Abbruch beim Neuberechnen ohne Befehl (Plug-in-Schnittstelle 1.1, Task 13).
+#[cfg(test)]
+mod cancel_tests {
+    use crate::model::{Document, FeatureId, FeatureStatus};
+    use crate::plugin_bodies::{NewPluginBody, NewRecipe, PluginBodyOp};
+    use planora_compound::{
+        CompoundRecipe, Copies, Direction, Shape, ShapeStep, Step, StepOp,
+        cancel_after_steps_for_tests,
+    };
+    use planora_kernel::{Profile, ProfileLoop};
+    use planora_math::{DVec2, DVec3, Frame};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    fn quader(key: &str, op: StepOp, z: f64, a: f64, b: f64, tiefe: f64) -> Step {
+        Step::Shape(ShapeStep {
+            key: key.into(),
+            op,
+            shape: Shape::Extrude {
+                frame: Frame {
+                    origin: DVec3::new(0.0, 0.0, z),
+                    ..Frame::WORLD
+                },
+                profile: Profile {
+                    outer: ProfileLoop::rectangle(DVec2::new(a, a), DVec2::new(b, b)),
+                    holes: vec![],
+                },
+                depth: tiefe,
+                direction: Direction::OneSide,
+                taper_deg: 0.0,
+            },
+            copies: Copies::Once,
+        })
+    }
+
+    /// Dokument mit einem Verbund (Block mit Tasche, zwei Schritte).
+    fn dokument() -> (Document, FeatureId) {
+        let mut d = Document::new();
+        let id = FeatureId(d.next_id());
+        let recipe = CompoundRecipe {
+            steps: vec![
+                quader("block", StepOp::New, 0.0, 0.0, 40.0, 20.0),
+                quader("tasche", StepOp::Cut, 5.0, 5.0, 35.0, 20.0),
+            ],
+        };
+        let op = PluginBodyOp::Insert {
+            id,
+            name: "Verbund".into(),
+            body: NewPluginBody {
+                recipe: NewRecipe::Compound(recipe),
+                color: None,
+                folder: None,
+                note: None,
+                params: Arc::from(&b"{}"[..]),
+                probe: None,
+            },
+        };
+        d.apply_plugin_bodies("a", "Alpha", vec![op]).unwrap();
+        (d, id)
+    }
+
+    #[test]
+    fn abbruch_ohne_befehl_gibt_status_und_der_naechste_lauf_baut_wieder() {
+        let (mut d, id) = dokument();
+        let idx = d.features.iter().position(|f| f.id == id).unwrap();
+        // Wie nach dem Laden: kein Ergebnis, der Körper muss gebaut werden.
+        d.features[idx].result = None;
+        let cancel = AtomicBool::new(false);
+        let report = {
+            let _hook = cancel_after_steps_for_tests(1);
+            d.recompute_cancellable(Some(&cancel))
+        };
+        assert!(cancel.load(Ordering::Relaxed));
+        assert_eq!(report.cancelled, vec![id]);
+        let f = &d.features[idx];
+        assert_eq!(
+            f.status,
+            FeatureStatus::Error(crate::FeatureError::Cancelled.to_string())
+        );
+        assert!(f.result.is_none(), "kein halber Körper");
+        assert!(
+            f.failed.is_none(),
+            "ein Abbruch ist kein gemerkter Fehlschlag"
+        );
+        assert!(d.bodies_of_creator(id).is_empty());
+        d.check_invariants().unwrap();
+        // Ein späteres Neuberechnen (ohne Abbruch) baut den Körper wieder.
+        let report = d.recompute();
+        assert!(report.computed.contains(&id) && report.cancelled.is_empty());
+        assert_eq!(d.features[idx].status, FeatureStatus::Ok);
+        assert_eq!(d.bodies_of_creator(id).len(), 1);
     }
 }

@@ -2,6 +2,7 @@ use crate::blend::{BlendError, BlendRequest, Blended};
 use crate::boolean::{BoolOp, BooleanError};
 use crate::error::KernelError;
 use crate::extrude::extrude;
+use crate::extrude_taper::extrude_tapered;
 use crate::geometry::{CurveKind, SurfaceKind};
 use crate::ids::Id;
 use crate::primitives;
@@ -16,6 +17,15 @@ pub trait Kernel {
     fn make_box(&self, size: DVec3) -> Result<Solid, KernelError>;
     fn make_cylinder(&self, radius: f64, height: f64) -> Result<Solid, KernelError>;
     fn extrude(&self, profile: &Profile, frame: &Frame, height: f64) -> Result<Solid, KernelError>;
+    /// Wie `extrude`, aber mit Verjüngungswinkel in Grad (positiv: Querschnitt wächst entlang
+    /// `frame.z`, Löcher schrumpfen).
+    fn extrude_tapered(
+        &self,
+        profile: &Profile,
+        frame: &Frame,
+        height: f64,
+        taper_deg: f64,
+    ) -> Result<Solid, KernelError>;
     fn make_sphere(&self, radius: f64) -> Result<Solid, KernelError>;
     fn make_cone(&self, radius: f64, height: f64) -> Result<Solid, KernelError>;
     fn revolve(&self, chain: &ProfileLoop, frame: &Frame) -> Result<Solid, KernelError>;
@@ -49,6 +59,16 @@ impl Kernel for AnalyticKernel {
 
     fn extrude(&self, profile: &Profile, frame: &Frame, height: f64) -> Result<Solid, KernelError> {
         extrude(profile, frame, height, &self.tolerance)
+    }
+
+    fn extrude_tapered(
+        &self,
+        profile: &Profile,
+        frame: &Frame,
+        height: f64,
+        taper_deg: f64,
+    ) -> Result<Solid, KernelError> {
+        extrude_tapered(profile, frame, height, taper_deg, &self.tolerance)
     }
 
     fn make_sphere(&self, radius: f64) -> Result<Solid, KernelError> {

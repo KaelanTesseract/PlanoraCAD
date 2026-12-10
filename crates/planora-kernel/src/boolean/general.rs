@@ -32,6 +32,31 @@ fn rank(s: &Surface) -> u8 {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Aufrufe von [`intersect_general`] im laufenden Thread (nur für Prüfungen).
+    static CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Wie oft der laufende Thread [`intersect_general`] aufgerufen hat (nur für Prüfungen).
+#[cfg(test)]
+pub(crate) fn calls_for_tests() -> u64 {
+    CALLS.with(std::cell::Cell::get)
+}
+
+/// Setzt den Zähler auf `to` zurück und liefert die Aufrufe seither (Arbeits-Threads, nur für
+/// Prüfungen; siehe `budget::par_map`).
+#[cfg(test)]
+pub(crate) fn take_calls_for_tests(to: u64) -> u64 {
+    CALLS.with(|c| c.replace(to)) - to
+}
+
+/// Rechnet dem laufenden Thread `n` Aufrufe aus Arbeits-Threads zu (nur für Prüfungen).
+#[cfg(test)]
+pub(crate) fn add_calls_for_tests(n: u64) {
+    CALLS.with(|c| c.set(c.get() + n));
+}
+
 /// Schnitt zweier analytischer Flächen über den numerischen Schnittrechner; `pts_a`, `pts_b` sind
 /// Punkte auf den Rändern ihrer Flächen (sie bestimmen den Bereich entlang der Achse). `None`, wenn sich keine Fläche umwandeln lässt (dann bleibt es
 /// bei „nicht unterstützt“).
@@ -42,6 +67,8 @@ pub(crate) fn intersect_general(
     pts_b: &[DVec3],
     tol: &Tolerance,
 ) -> Option<SurfaceIntersection> {
+    #[cfg(test)]
+    CALLS.with(|c| c.set(c.get() + 1));
     let (conv, other) = if rank(b) > rank(a) {
         (bounded_nurbs(b, pts_b)?, a)
     } else {

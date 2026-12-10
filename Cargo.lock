@@ -3338,6 +3338,7 @@ dependencies = [
  "embed-resource",
  "glam",
  "jiff",
+ "planora-compound",
  "planora-drawing",
  "planora-exchange",
  "planora-feature",
@@ -3365,6 +3366,17 @@ dependencies = [
  "skrifa",
  "windows-sys 0.61.2",
  "winit",
+]
+
+[[package]]
+name = "planora-compound"
+version = "0.0.2-dev.6"
+dependencies = [
+ "planora-i18n",
+ "planora-kernel",
+ "planora-math",
+ "planora-measure",
+ "planora-mesh",
 ]
 
 [[package]]
@@ -3399,6 +3411,7 @@ dependencies = [
 name = "planora-feature"
 version = "0.0.2-dev.6"
 dependencies = [
+ "planora-compound",
  "planora-drawing",
  "planora-exchange",
  "planora-i18n",
@@ -3431,6 +3444,7 @@ dependencies = [
  "planora-math",
  "planora-measure",
  "proptest",
+ "rayon",
 ]
 
 [[package]]
@@ -3504,6 +3518,7 @@ dependencies = [
  "bytes",
  "fluent-bundle",
  "miniz_oxide 0.9.1",
+ "planora-compound",
  "planora-exchange",
  "planora-i18n",
  "planora-plugin-api",
@@ -3540,6 +3555,7 @@ name = "planora-project"
 version = "0.0.2-dev.6"
 dependencies = [
  "image",
+ "planora-compound",
  "planora-drawing",
  "planora-exchange",
  "planora-feature",

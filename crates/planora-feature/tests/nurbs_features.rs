@@ -65,6 +65,7 @@ fn an_ellipse_sketch_extrudes_and_follows_its_dimension() {
                 sketch: s,
                 profiles: ProfileSel::Index(0),
                 height: 3.0,
+                taper: 0.0,
             },
         )
         .unwrap();
@@ -214,6 +215,7 @@ fn a_spline_sketch_extrudes_and_a_bad_spline_reports_an_error() {
                 sketch: s,
                 profiles: ProfileSel::Refs(vec![first]),
                 height: 2.0,
+                taper: 0.0,
             },
         )
         .unwrap();
@@ -282,6 +284,7 @@ fn old_documents_may_extrude_a_different_profile() {
                 sketch: s,
                 profiles: ProfileSel::Index(0),
                 height: 3.0,
+                taper: 0.0,
             },
         )
         .unwrap();
@@ -326,6 +329,7 @@ fn ellipse_and_box(depth: f64) -> (Document, FeatureId, FeatureId, FeatureId, Co
                 sketch: s,
                 profiles: ProfileSel::Index(0),
                 height: 4.0,
+                taper: 0.0,
             },
         )
         .unwrap();
@@ -506,6 +510,7 @@ fn a_flat_ellipse_united_with_a_sphere_passes_the_volume_check() {
                     sketch: s,
                     profiles: ProfileSel::Index(0),
                     height: 0.5,
+                    taper: 0.0,
                 },
             )
             .unwrap();
@@ -554,6 +559,7 @@ fn a_tiny_freeform_part_far_from_the_origin_is_united() {
                 sketch: s,
                 profiles: ProfileSel::Index(0),
                 height: 0.03,
+                taper: 0.0,
             },
         )
         .unwrap();
@@ -622,6 +628,7 @@ fn a_rejected_ellipse_names_its_reason_at_the_extrusion() {
                 sketch: s,
                 profiles: ProfileSel::Index(0),
                 height: 1.0,
+                taper: 0.0,
             },
         )
         .unwrap();

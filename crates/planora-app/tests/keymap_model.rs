@@ -244,6 +244,7 @@ fn extrude_dialog(sk: FeatureId) -> CreateDialog {
         sketch: sk,
         profiles: vec![0],
         height: planora_app::create_dialog::DEFAULT_SKETCH_HEIGHT,
+        taper: 0.0,
     }
 }
 

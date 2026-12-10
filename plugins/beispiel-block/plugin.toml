@@ -1,0 +1,8 @@
+id = "planora.beispiel-block"
+name = "Beispiel-Block"
+version = "0.1.0"
+api = "1.1"
+author = "Dennis Guse"
+license = "GPL-3.0-only"
+description = "Das Beispiel für zusammengesetzte Körper (Schnittstelle 1.1): „Block mit Tasche“ setzt einen Block mit Tasche, Löchern im Taschenboden und verrundeten Kanten als einen Körper ins Modell. Doppelklick auf den Körper öffnet den Dialog mit den gespeicherten Werten und ersetzt die Anleitung, ohne dass Bezüge des Nutzers verloren gehen."
+rights = ["model-write"]

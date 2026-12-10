@@ -510,6 +510,111 @@ const TABELLE: &[(&str, &str, &str)] = &[
         "Der Text für die Zwischenablage ist zu groß (höchstens 1 MiB)",
         "The text for the clipboard is too large (1 MiB at most)",
     ),
+    (
+        "verbund-schritt",
+        "Schritt {step} ({key}): {reason}",
+        "Step {step} ({key}): {reason}",
+    ),
+    (
+        "verbund-erst-nicht-neu",
+        "Der erste Schritt muss ein Formteil mit „new“ sein",
+        "The first step must be a shape with \"new\"",
+    ),
+    (
+        "verbund-spaeter-neu",
+        "Nur der erste Schritt darf „new“ sein",
+        "Only the first step may be \"new\"",
+    ),
+    (
+        "verbund-erst-verrunden",
+        "Verrunden oder Fase darf nicht der erste Schritt sein",
+        "A fillet or chamfer cannot be the first step",
+    ),
+    (
+        "verbund-schluessel",
+        "Der Schlüssel muss 1 bis {max} Zeichen aus a–z, 0–9, „-“ und „_“ haben",
+        "The key must have 1 to {max} characters from a-z, 0-9, \"-\" and \"_\"",
+    ),
+    (
+        "verbund-doppelt",
+        "Der Schlüssel kommt im Körper schon vor",
+        "The key is already used in this body",
+    ),
+    (
+        "verbund-zu-viele-schritte",
+        "Die Anleitung hat mehr als {max} Schritte",
+        "The recipe has more than {max} steps",
+    ),
+    (
+        "verbund-zu-viele-kopien",
+        "Die Anleitung hat mehr als {max} Kopien",
+        "The recipe has more than {max} copies",
+    ),
+    (
+        "verbund-zu-viele-kanten",
+        "Der Schritt wählt mehr als {max} Kanten",
+        "The step picks more than {max} edges",
+    ),
+    (
+        "verbund-verjuengung",
+        "Der Verjüngungswinkel {angle} ist ungültig, er muss betragsmäßig kleiner als {max} Grad sein",
+        "The taper angle {angle} is invalid, its magnitude must be less than {max} degrees",
+    ),
+    (
+        "verbund-groesse",
+        "Die Größe {size} ist ungültig, sie muss endlich und größer als 1e-6 mm sein",
+        "The size {size} is invalid, it must be finite and greater than 1e-6 mm",
+    ),
+    (
+        "verbund-dicke",
+        "Die Dicke {depth} ist ungültig, sie muss endlich und größer als 1e-6 mm sein",
+        "The depth {depth} is invalid, it must be finite and greater than 1e-6 mm",
+    ),
+    (
+        "verbund-kopien",
+        "Die Kopien sind ungültig (Anzahl mindestens 1, Abstände endlich und größer als null, Lagen endlich)",
+        "The copies are invalid (count at least 1, spacings finite and greater than zero, positions finite)",
+    ),
+    (
+        "verbund-achse",
+        "Die Drehachse ist zu kurz oder ungültig",
+        "The axis of revolution is too short or invalid",
+    ),
+    (
+        "verbund-leer",
+        "Die Anleitung hat keine Schritte",
+        "The recipe has no steps",
+    ),
+    (
+        "verbund-keine-kante",
+        "keine Kante gefunden",
+        "no edge found",
+    ),
+    (
+        "verbund-zerfaellt",
+        "Der Körper zerfällt nach diesem Schritt in mehrere Teile",
+        "The body falls apart into several pieces after this step",
+    ),
+    (
+        "verbund-verschwindet",
+        "Nach diesem Schritt bleibt kein Körper übrig",
+        "No body is left after this step",
+    ),
+    (
+        "verbund-boolesch",
+        "Die Boolesche Verknüpfung ist gescheitert: {reason}",
+        "The Boolean operation failed: {reason}",
+    ),
+    (
+        "verbund-verjuengung-gross",
+        "Verjüngung zu groß",
+        "Taper too large",
+    ),
+    (
+        "verbund-abgebrochen",
+        "Der Bau wurde abgebrochen",
+        "The build was cancelled",
+    ),
 ];
 
 /// Spricht der Test-Host Deutsch? `PLANORA_LANG`, sonst die Systemsprache; einmal je Lauf.

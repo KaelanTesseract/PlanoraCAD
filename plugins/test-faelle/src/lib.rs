@@ -84,6 +84,15 @@
 //! `koerper-ersetzen-ordner` (wie `koerper-ersetzen`, aber grün, Ordner „Neu“ und Bemerkung
 //! „neu“: Task 12 prüft, dass eine Nutzerfarbe das `replace` übersteht, ein unveränderter
 //! Ordner aber den neuen Wert bekommt).
+//! Verbund-Körper (Vertrag 1.1, `bodies.insert-compound`/`replace-compound`, ebenfalls im Befehl
+//! `koerper`): 25 `verbund` (Block 40 × 40 × 20 mit Tasche 30 × 30 × 15 von oben, `params`
+//! „verbund“, meldet „verbund-eingefuegt <id>“), 26 `verbund-doppelt` (zweiter Schritt mit dem
+//! Schlüssel des ersten), 27 `verbund-verjuengung` (Quader 10 × 10 × 10 mit −45°: kollabiert),
+//! 28 `verbund-keine-kante` (Verrunden zwischen Deckel und Boden des Blocks), 29
+//! `verbund-zu-viele` (10 001 Schritte), 30 `verbund-volumen` (meldet „verbund-volumen
+//! <Volumen>; …“ der eigenen Körper aus `bodies.own`). `on-edit-body` mit `params` „verbund“
+//! ersetzt den Körper per `replace-compound` durch einen Block 50 × 50 × 20 mit Tasche
+//! 40 × 40 × 15 (meldet „verbund-ersetzt <id>“).
 //! `on-job` meldet „job <id> <ergebnis>“ (`done <text>`, `failed <grund>`, `cancelled`,
 //! `crashed <grund>`, `stale`).
 //!
@@ -693,9 +702,161 @@ fn step_quader() -> BodyRecipe {
     })
 }
 
+/// Ein Formteil-Schritt des Verbunds: Rechteck (x0, y0)–(x1, y1) auf der Ebene `z = hoehe_z`,
+/// `tiefe` mm extrudiert (`reverse`: nach unten), Verjüngung `taper` Grad.
+fn verbund_formteil(
+    key: &str,
+    op: roh::bodies::StepOp,
+    (x0, y0, x1, y1): (f64, f64, f64, f64),
+    hoehe_z: f64,
+    tiefe: f64,
+    direction: ExtrudeDirection,
+    taper: f64,
+) -> roh::bodies::CompoundStep {
+    use roh::bodies::{CompoundStep, Copies, Shape, ShapeStep, TaperedExtrude};
+    CompoundStep::Shape(ShapeStep {
+        key: key.into(),
+        op,
+        shape: Shape::Extrude(TaperedExtrude {
+            base: ExtrudeRecipe {
+                plane: Placement {
+                    origin: (0.0, 0.0, hoehe_z),
+                    ..xy_ebene()
+                },
+                profile: Profile {
+                    outer: vec![
+                        Segment::Line((x0, y0, x1, y0)),
+                        Segment::Line((x1, y0, x1, y1)),
+                        Segment::Line((x1, y1, x0, y1)),
+                        Segment::Line((x0, y1, x0, y0)),
+                    ],
+                    holes: vec![],
+                    key: String::new(),
+                },
+                depth: tiefe,
+                direction,
+            },
+            taper,
+        }),
+        copies: Copies::Once,
+    })
+}
+
+/// Block `breite` × `breite` × 20 mit einer Tasche 15 tief von oben, `rand` mm vom Rand.
+fn verbund_block(breite: f64, rand: f64) -> roh::bodies::CompoundRecipe {
+    use roh::bodies::StepOp;
+    roh::bodies::CompoundRecipe {
+        steps: vec![
+            verbund_formteil(
+                "block",
+                StepOp::New,
+                (0.0, 0.0, breite, breite),
+                0.0,
+                20.0,
+                ExtrudeDirection::OneSide,
+                0.0,
+            ),
+            verbund_formteil(
+                "tasche",
+                StepOp::Cut,
+                (rand, rand, breite - rand, breite - rand),
+                20.0,
+                15.0,
+                ExtrudeDirection::Reverse,
+                0.0,
+            ),
+        ],
+    }
+}
+
+/// Die Verbund-Fälle 25 bis 30 (siehe Modulbeschreibung).
+fn verbund_befehl(id: &str) -> Result<(), String> {
+    use roh::bodies::{BlendStep, CompoundStep, EdgePick, FaceKind, FacePick, StepOp};
+    let einfuegen = |r: &roh::bodies::CompoundRecipe| -> Result<u64, String> {
+        document::begin("verbund", &[])?;
+        match roh::bodies::insert_compound(r, &eigenschaften("Verbund"), b"verbund") {
+            Ok(id) => document::commit().map(|()| id),
+            Err(e) => {
+                document::rollback();
+                Err(e)
+            }
+        }
+    };
+    match id {
+        "verbund" => {
+            document::begin("verbund", &[])?;
+            let r = verbund_block(40.0, 5.0);
+            let a = roh::bodies::insert_compound(&r, &eigenschaften("Verbund"), b"verbund")?;
+            document::commit()?;
+            ui::message(Level::Info, &format!("verbund-eingefuegt {a}"));
+            Ok(())
+        }
+        "verbund-doppelt" => {
+            let mut r = verbund_block(40.0, 5.0);
+            if let CompoundStep::Shape(s) = &mut r.steps[1] {
+                s.key = "block".into();
+            }
+            einfuegen(&r).map(|_| ())
+        }
+        "verbund-verjuengung" => {
+            let r = roh::bodies::CompoundRecipe {
+                steps: vec![verbund_formteil(
+                    "spitze",
+                    StepOp::New,
+                    (0.0, 0.0, 10.0, 10.0),
+                    0.0,
+                    10.0,
+                    ExtrudeDirection::OneSide,
+                    -45.0,
+                )],
+            };
+            einfuegen(&r).map(|_| ())
+        }
+        "verbund-keine-kante" => {
+            let mut r = verbund_block(40.0, 5.0);
+            let flaeche = |face| FacePick {
+                key: "block".into(),
+                instance: None,
+                face,
+            };
+            r.steps.push(CompoundStep::Fillet(BlendStep {
+                key: "rund".into(),
+                edges: vec![EdgePick {
+                    a: flaeche(FaceKind::Top),
+                    b: flaeche(FaceKind::Bottom),
+                }],
+                size: 1.0,
+            }));
+            einfuegen(&r).map(|_| ())
+        }
+        "verbund-zu-viele" => {
+            let schritt = verbund_block(40.0, 5.0).steps.remove(0);
+            let r = roh::bodies::CompoundRecipe {
+                steps: vec![schritt; 10_001],
+            };
+            einfuegen(&r).map(|_| ())
+        }
+        "verbund-volumen" => {
+            let liste: Vec<String> = bodies::own()?
+                .iter()
+                .map(|b| b.volume.map_or("-".to_string(), |v| format!("{v:.3}")))
+                .collect();
+            ui::message(
+                Level::Info,
+                &format!("verbund-volumen {}", liste.join("; ")),
+            );
+            Ok(())
+        }
+        _ => Err(format!("unbekannter verbund-fall {id}")),
+    }
+}
+
 /// Die Körper-Fälle 5 bis 14 von Task 6 (siehe Modulbeschreibung); `ziel` ist die Kennung des
 /// Körpers für `ersetzen` und `entfernen`.
 fn koerper_befehl(id: &str, ziel: Option<u64>) -> Result<(), String> {
+    if id.starts_with("verbund") {
+        return verbund_befehl(id);
+    }
     match id {
         "koerper-einfuegen" => {
             document::begin("koerper", &[])?;
@@ -932,6 +1093,12 @@ fn koerper_fall(fall: u64) -> Result<(), String> {
                 22 => "profil-wieder",
                 23 => "koerper-dialog",
                 24 => "koerper-ersetzen-ordner",
+                25 => "verbund",
+                26 => "verbund-doppelt",
+                27 => "verbund-verjuengung",
+                28 => "verbund-keine-kante",
+                29 => "verbund-zu-viele",
+                30 => "verbund-volumen",
                 _ => return Err(format!("unbekannter koerper-fall {fall}")),
             };
             koerper_befehl(name, Some(n / 100))
@@ -2735,6 +2902,20 @@ impl Plugin for Faelle {
 
     fn on_edit_body(&mut self, body: u64, params: Vec<u8>) -> Result<(), String> {
         ui::message(Level::Info, &format!("bearbeiten {body} {}", params.len()));
+        if params == b"verbund" {
+            // Verbund bearbeiten: größerer Block, dieselben Schlüssel (die Rollen bleiben).
+            document::begin("", &[])?;
+            let neu = verbund_block(50.0, 5.0);
+            if let Err(e) =
+                roh::bodies::replace_compound(body, &neu, &eigenschaften("Verbund"), b"verbund")
+            {
+                document::rollback();
+                return Err(e);
+            }
+            document::commit()?;
+            ui::message(Level::Info, &format!("verbund-ersetzt {body}"));
+            return Ok(());
+        }
         if params == b"dialog" {
             // Bearbeiten mit Dialog: „OK“ ersetzt den Körper (ohne Beschriftung des Schritts),
             // „Abbrechen“ hinterlässt nichts.

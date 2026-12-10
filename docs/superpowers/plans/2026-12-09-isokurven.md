@@ -10,7 +10,7 @@ Plus the four leftovers from 10g (shared mesh for „Beide“, texture release o
 
 **Architecture:**
 - **Geometry:** isocurves are evaluated on the real kernel surface (Weg A). The boundary clipping reuses the tested span logic of the sketch isoparametric curve (`planora-feature/src/isoparametric.rs`, `IsoLine::spans`). Comb samples come from derivatives; the comb math (`planora_sketch::comb`) gets a per-analysis normalisation.
-- **Model and file:** two new `AnalysisKind`s in `planora-feature`, stored as file format 33 in `planora-project`, only when such an analysis exists.
+- **Model and file:** two new `AnalysisKind`s in `planora-feature`, stored as file format 34 in `planora-project`, only when such an analysis exists.
 - **App:** a background cache per `(BodyKey, bodies_revision)` computes polylines and comb samples per face; a memo per analysis builds the teeth only when inputs change; a stroke producer pushes everything as depth-tested 3D strokes every frame. Two windows, built like `min_radius_dialog.rs`.
 
 **Tech Stack:** Rust, egui, wgpu (strokes only, no shader change). No new dependency.
@@ -50,7 +50,7 @@ Plus the four leftovers from 10g (shared mesh for „Beide“, texture release o
 - Out-of-memory retry for the accessibility maps once after 5 s.
 
 **Shared rules**
-- Format 32 becomes 33 only for files with an isocurve or comb analysis. All other files keep their version and are written byte-identical.
+- Format 33 (taken by master for compound bodies and taper) is followed by 34, which is used only for files with an isocurve or comb analysis. All other files keep their version and are written byte-identical.
 - Isocurves and combs need no GPU analysis slot and never displace Zebra, curvature and the others (`MAX_ANALYSIS_SLOTS` untouched).
 - Hidden bodies show nothing. Mesh bodies are rejected in the pick with `iso-mesh-only` = „Nur für Körper mit Flächen“ / "Only for bodies with faces".
 - An unresolvable target is skipped; the row shows the warning icon with `analysis-target-missing` = „Ziel nicht gefunden“ / "Target not found".
@@ -257,12 +257,12 @@ Plus the four leftovers from 10g (shared mesh for „Beide“, texture release o
 - [ ] **Step 4: Run** and confirm it passes. fmt and clippy for `planora-feature` and `planora-app`, plus `cargo check --workspace --all-targets`.
 - [ ] **Step 5: Commit** `Isokurven Task 4: Analysemodell`.
 
-### Task 5: Dateiformat 33 (`planora-project`)
+### Task 5: Dateiformat 34 (`planora-project`)
 
 **Files:**
 - Modify: `crates/planora-project/src/format.rs` (DTOs after `MinimalradiusDto` L564–579; `de_*` next to L233–251; lists in `MaterialienDto` after L340)
 - Modify: `crates/planora-project/src/convert.rs` (`FORMAT_VERSION` L71; `format_with` L128 ff.; `*_to` next to `min_radius_to` L3392; `*_from` next to `draft_from` L3467; `materials_from` L3663–3760 with `heads` L3738; older-format check after L5882)
-- Modify: the 23 test files with `assert_eq!(FORMAT_VERSION, 32)` → 33 (find with grep)
+- Modify: the 23 test files with `assert_eq!(FORMAT_VERSION, 32)` → 34 (after the merge with master: 33 → 34) (find with grep)
 - Test: `crates/planora-project/tests/format_33.rs` (template `format_32.rs`)
 
 **Interfaces:**
@@ -285,14 +285,14 @@ Plus the four leftovers from 10g (shared mesh for „Beide“, texture release o
   - `unknown_typ_is_an_error`;
   - `duplicate_ids_across_lists_rejected`;
   - `too_many_analyses_counts_new_lists`;
-  - `format_32_file_with_new_kinds_is_rejected` (`proj-since-format` with 33).
+  - `format_32_file_with_new_kinds_is_rejected` (`proj-since-format` with 34).
 - [ ] **Step 2: Run** `cargo test -p planora-project --test format_33` and confirm it fails.
 - [ ] **Step 3: Implement.**
   - `FORMAT_VERSION = 33`; rule `isocurve or comb → 33` at the top of `format_with`, with doc comment.
   - Range-invalid entries (`!def.is_valid()` or name too long) are dropped with `crate::protokoll::warn("Dropped invalid isocurve analysis …")` (English); structural errors (id, duplicates, totals, body index, unknown enum) stay `ProjectError::corrupt`. This is the spec's rule for the new lists only; the older lists keep their behaviour.
   - `heads` grows to 9, the total and the duplicate check include both lists.
 - [ ] **Step 4: Run all of** `cargo test -p planora-project` and confirm it passes, then fmt and clippy.
-- [ ] **Step 5: Commit** `Isokurven Task 5: Dateiformat 33`.
+- [ ] **Step 5: Commit** `Isokurven Task 5: Dateiformat 34`.
 
 ### Task 6: Isokurven im Hintergrund (`planora-app`)
 
@@ -482,7 +482,7 @@ Plus the four leftovers from 10g (shared mesh for „Beide“, texture release o
 **Files:**
 - Modify: `CHANGELOG.md`, `README.md`, `README.en.md` (feature list next to the 10g entries, L83; Ubuntu stays named), `docs/funktionen.md` (table of contents L25–26 and new sections after „Zugänglichkeit“), `docs/superpowers/offene-punkte.md` (new section „## Isokurven (10h) (2026-12-09, Zweig feature/isokurven)“ after the 10g section, L4261).
 - The entries in `offene-punkte.md`:
-  - format 33;
+  - format 34;
   - defaults (5, 20, 1), colours and tooth direction are own choices, not confirmed by Fusion;
   - clipping reuses the sketch isoparametric code instead of the spec's sampling recipe;
   - no minimum pixel length of the teeth (unlike the sketch comb);
@@ -501,7 +501,7 @@ Plus the four leftovers from 10g (shared mesh for „Beide“, texture release o
 - Comb on isocurves and edges, normalisation per analysis, no pixel minimum, cached teeth: Tasks 1, 3, 7.
 - Model, names, undo, browser rows, double click to edit: Tasks 4, 7, 8, 9.
 - Unresolvable targets, warning icon: Tasks 6, 7, 9.
-- Format 33, byte-identical old files, dropped invalid entries: Task 5.
+- Format 34, byte-identical old files, dropped invalid entries: Task 5.
 - Background jobs, cancel per face, only affected faces recomputed, failed face logged: Task 6.
 - Strokes with depth test, colours, widths, hidden bodies, several analyses per face, coexistence with surface analyses: Task 7.
 - Mesh bodies rejected: Tasks 6, 8.

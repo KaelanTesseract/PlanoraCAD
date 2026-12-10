@@ -70,6 +70,7 @@ fn two_separate_rectangles_give_two_bodies_in_one_feature() {
                 sketch: s,
                 profiles: ProfileSel::Refs(refs),
                 height: 2.0,
+                taper: 0.0,
             },
         )
         .unwrap();
@@ -109,6 +110,7 @@ fn both_halves_of_a_rectangle_with_a_diagonal_give_one_body() {
                 sketch: s,
                 profiles: ProfileSel::Refs(refs),
                 height: 3.0,
+                taper: 0.0,
             },
         )
         .unwrap();
@@ -134,6 +136,7 @@ fn split_after_selection() -> String {
                 sketch: s,
                 profiles: ProfileSel::Refs(refs),
                 height: 3.0,
+                taper: 0.0,
             },
         )
         .unwrap();
@@ -192,6 +195,7 @@ fn old_index_of_a_plate_with_a_hole_gives_the_old_body() {
                 sketch: s,
                 profiles: ProfileSel::Index(0),
                 height: h,
+                taper: 0.0,
             },
         )
         .unwrap();
@@ -234,6 +238,7 @@ fn old_index_of_a_plate_with_a_touched_hole_gives_the_old_body() {
                 sketch: s,
                 profiles: ProfileSel::Index(0),
                 height: h,
+                taper: 0.0,
             },
         )
         .unwrap();
@@ -315,6 +320,7 @@ fn a_profile_of_an_elliptic_arc_and_a_line_extrudes_and_writes_step() {
                 sketch: s,
                 profiles: ProfileSel::Refs(refs),
                 height: 2.0,
+                taper: 0.0,
             },
         )
         .unwrap();

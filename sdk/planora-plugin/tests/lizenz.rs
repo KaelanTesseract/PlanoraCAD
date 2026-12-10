@@ -1,4 +1,7 @@
-//! Das SDK hängt von keiner GPL-Crate ab: Plug-in-Autoren dürfen es ohne GPL einbinden.
+//! Das SDK hängt von keiner GPL-Crate ab: Plug-in-Autoren dürfen es ohne GPL einbinden. Das
+//! Merkmal `kern` ist die einzige Ausnahme (Pfad-Abhängigkeiten auf den Kern des Programms, nur im
+//! Repo): Es ist aus, solange die Abhängigkeiten geprüft werden; ein zweiter Test stellt sicher,
+//! dass nur dieses Merkmal die GPL-Crates holt.
 
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -18,7 +21,8 @@ fn sdk_haengt_von_keiner_gpl_crate_ab() {
             "metadata",
             "--format-version",
             "1",
-            "--all-features",
+            "--features",
+            "test-host",
             "--locked",
             "--manifest-path",
         ])
@@ -92,4 +96,13 @@ fn sdk_haengt_von_keiner_gpl_crate_ab() {
     let namen: HashSet<&str> = besucht.iter().map(|id| pakete[id].0).collect();
     assert!(namen.contains("planora-plugin-draw"));
     assert!(!namen.contains("planora-plugin-package"));
+    // Ohne das Merkmal `kern` kommt keine Crate des Programms hinein.
+    for gpl in [
+        "planora-compound",
+        "planora-kernel",
+        "planora-math",
+        "planora-measure",
+    ] {
+        assert!(!namen.contains(gpl), "{gpl} gehört nur zum Merkmal kern");
+    }
 }

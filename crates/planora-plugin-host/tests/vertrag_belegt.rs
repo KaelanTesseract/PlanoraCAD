@@ -392,8 +392,9 @@ fn gemeinsamer_block(zeilen: &[String], a: usize, b: usize) -> usize {
 #[test]
 fn jeder_aufruf_ist_belegt() {
     let vertrag = vertrag();
-    // 75 Importe und 23 Exporte (Vertrag 1.0); ein Parser, der weniger findet, beweist nichts.
-    assert_eq!(vertrag.len(), 98, "{vertrag:?}");
+    // 77 Importe (75 aus 1.0, dazu `bodies.insert-compound`/`replace-compound` aus 1.1) und
+    // 23 Exporte; ein Parser, der weniger findet, beweist nichts.
+    assert_eq!(vertrag.len(), 100, "{vertrag:?}");
     assert!(vertrag.contains("folder.list") && vertrag.contains("bodies.own"));
     assert!(vertrag.contains("export.on-result") && vertrag.contains("ui.progress"));
     let tabelle = tabelle();

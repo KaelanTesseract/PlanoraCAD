@@ -248,6 +248,7 @@ fn deleted_parameter_leaves_literal_and_warning() {
                     sketch: s,
                     profiles: ProfileSel::Refs(refs),
                     height: 2.0,
+                    taper: 0.0,
                 },
             )
             .unwrap();
@@ -432,6 +433,7 @@ fn extrude_doc(
                 sketch: s,
                 profiles: ProfileSel::Refs(refs),
                 height: 2.0,
+                taper: 0.0,
             },
         )
         .unwrap();
@@ -694,6 +696,7 @@ fn frame_grows_with_parameter_value() {
                     sketch: s,
                     profiles: ProfileSel::Refs(refs),
                     height: 2.0,
+                    taper: 0.0,
                 },
             )
             .unwrap();

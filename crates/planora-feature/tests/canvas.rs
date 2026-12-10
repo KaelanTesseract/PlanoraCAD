@@ -91,6 +91,7 @@ fn extruded_block(d: &mut Document, h: f64) -> FeatureId {
             sketch: s,
             profiles: ProfileSel::Index(0),
             height: h,
+            taper: 0.0,
         },
     )
     .unwrap()

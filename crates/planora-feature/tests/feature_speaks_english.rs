@@ -134,6 +134,7 @@ fn all_texts() -> Vec<String> {
             sketch: FeatureId(1),
             profiles: ProfileSel::Index(0),
             height: 1.0,
+            taper: 0.0,
         },
         FeatureKind::Revolve {
             sketch: FeatureId(1),
@@ -320,6 +321,7 @@ fn all_texts() -> Vec<String> {
                 sketch: a,
                 profiles: ProfileSel::Index(0),
                 height: 1.0,
+                taper: 0.0,
             },
         )
         .map(|_| ()),

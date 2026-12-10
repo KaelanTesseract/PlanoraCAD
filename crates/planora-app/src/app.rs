@@ -676,6 +676,14 @@ impl PlanoraApp {
         )
     }
 
+    /// Ist die Bedienung gesperrt: beim Neustart ([`PlanoraApp::restart_locked`]) oder solange
+    /// Verbund-Körper im Hintergrund entstehen ([`crate::compound_build`]; dann bleiben nur
+    /// „Abbrechen“ und Esc im Fortschrittsfenster)? Keine Tastenkürzel, keine Tasten aus
+    /// abgedockten Fenstern.
+    pub fn input_locked(&self) -> bool {
+        self.restart_locked() || self.ws.compound_build_running()
+    }
+
     /// Gibt es Arbeit, die beim Beenden verloren ginge oder eine Antwort braucht? Ein geänderter
     /// Tab, ein Autosicherungs-Angebot oder eine offene Rückfrage.
     fn unsaved_work(&self) -> bool {
@@ -1512,7 +1520,7 @@ impl PlanoraApp {
         let keys = std::mem::take(&mut self.keys_for_main);
         let from_tree = std::mem::take(&mut self.keys_for_main_from_tree);
         let touched = crate::detach::take_child_touched(ctx);
-        if self.restart_locked() {
+        if self.input_locked() {
             return;
         }
         if touched {
@@ -1542,7 +1550,7 @@ impl PlanoraApp {
     /// Fenster kommen nur hierher.
     fn shortcuts_from_children(&mut self, ctx: &egui::Context) {
         let list = crate::detach::take_child_keys(ctx);
-        if list.is_empty() || self.restart_locked() {
+        if list.is_empty() || self.input_locked() {
             return;
         }
         let tree = crate::detach::viewport_id(crate::detach::Place::Tree);
@@ -3703,7 +3711,7 @@ impl eframe::App for PlanoraApp {
         // Schon vor der Statuszeile, damit sie im Bild, in dem die Meldung erscheint, nicht
         // „Update verfügbar“ zeigt.
         self.auto_open_update_notice();
-        if !self.restart_locked() {
+        if !self.input_locked() {
             self.shortcuts(&ctx);
         }
         self.feed_child_keys(&ctx);
@@ -3994,6 +4002,8 @@ impl eframe::App for PlanoraApp {
             ctx.request_repaint();
         }
         self.ws.serve_sketch_clip();
+        // Verbund-Körper im Hintergrund bauen (vor den Schritten: ein Befehl wird erst danach einer).
+        self.ws.serve_compound_builds(&ctx);
         let gesture = ctx.input(|i| i.pointer.any_down())
             || viewport::typing_for_history(&ctx)
             || crate::history_bar::is_playing(&ctx);

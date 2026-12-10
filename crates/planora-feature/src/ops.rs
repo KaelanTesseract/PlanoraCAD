@@ -561,7 +561,9 @@ impl Document {
                 ));
             }
             let active = idx < self.marker;
-            if active && !f.suppressed && f.status == FeatureStatus::NotComputed {
+            // Ein zurückgestellter Verbund-Bau lässt ihn und alles dahinter ungerechnet.
+            let deferred = !self.compound_builds.pending.is_empty();
+            if active && !deferred && !f.suppressed && f.status == FeatureStatus::NotComputed {
                 return Err(format!(
                     "feature \"{}\" is before the marker but was not computed",
                     f.name

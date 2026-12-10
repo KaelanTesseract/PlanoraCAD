@@ -65,6 +65,7 @@ mod pruefen;
 mod texte;
 mod treiber;
 mod ui;
+mod verbund;
 
 pub use koerper::TestBody;
 
@@ -72,11 +73,11 @@ use crate::Plugin;
 use crate::Result;
 use crate::limits::{CODES, LIMITS};
 use crate::types::{
-    Area, BodyInfo, BodyProps, BodyRecipe, CanvasEvent, ClipTarget, CommandContext, Dialog,
-    DialogEvent, DocState, DocumentEvent, Environment, FieldValue, FileFilter, FileMode, HostInfo,
-    HttpResponse, JobId, JobOutcome, LayerInfo, LengthUnit, Level, MenuItem, Profile, Registration,
-    RequestId, RequestResult, Right, Section, SketchInfo, Status, Theme, TreeEvent, TreeNode,
-    Watch,
+    Area, BodyInfo, BodyProps, BodyRecipe, CanvasEvent, ClipTarget, CommandContext, CompoundRecipe,
+    Dialog, DialogEvent, DocState, DocumentEvent, Environment, FieldValue, FileFilter, FileMode,
+    HostInfo, HttpResponse, JobId, JobOutcome, LayerInfo, LengthUnit, Level, MenuItem, Profile,
+    Registration, RequestId, RequestResult, Right, Section, SketchInfo, Status, Theme, TreeEvent,
+    TreeNode, Watch,
 };
 use std::any::Any;
 use std::cell::RefCell;
@@ -1300,6 +1301,23 @@ impl calls::Calls for Zustand {
         params: &[u8],
     ) -> Result<()> {
         self.koerper_ersetzen(body, recipe, props, params)
+    }
+    fn bodies_insert_compound(
+        &mut self,
+        recipe: &CompoundRecipe,
+        props: &BodyProps,
+        params: &[u8],
+    ) -> Result<u64> {
+        self.verbund_einfuegen(recipe, props, params)
+    }
+    fn bodies_replace_compound(
+        &mut self,
+        body: u64,
+        recipe: &CompoundRecipe,
+        props: &BodyProps,
+        params: &[u8],
+    ) -> Result<()> {
+        self.verbund_ersetzen(body, recipe, props, params)
     }
     fn bodies_remove(&mut self, body: u64) -> Result<()> {
         self.koerper_entfernen(body)

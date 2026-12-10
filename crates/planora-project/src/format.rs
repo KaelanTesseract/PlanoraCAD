@@ -381,7 +381,7 @@ pub struct MaterialienDto {
         deserialize_with = "de_zugaenglichkeiten"
     )]
     pub zugaenglichkeiten: Vec<ZugaenglichkeitDto>,
-    /// Isokurven-Analysen in Listenordnung (ab Format 33). Kennungen und Zähler teilen sich mit
+    /// Isokurven-Analysen in Listenordnung (ab Format 34). Kennungen und Zähler teilen sich mit
     /// den anderen Analysen.
     #[serde(
         default,
@@ -389,7 +389,7 @@ pub struct MaterialienDto {
         deserialize_with = "de_isokurven"
     )]
     pub isokurven: Vec<IsokurvenDto>,
-    /// Krümmungskamm-Analysen in Listenordnung (ab Format 33). Kennungen und Zähler teilen sich
+    /// Krümmungskamm-Analysen in Listenordnung (ab Format 34). Kennungen und Zähler teilen sich
     /// mit den anderen Analysen.
     #[serde(
         default,
@@ -712,7 +712,7 @@ pub struct ZugaenglichkeitDto {
     pub deckkraft: u32,
 }
 
-/// Ziel einer Isokurven-Analyse (ab Format 33): ein Körper (Merkmal und Index) oder eine
+/// Ziel einer Isokurven-Analyse (ab Format 34): ein Körper (Merkmal und Index) oder eine
 /// Fläche. Außen getaggt, z. B. `{"koerper":[3,0]}`.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -721,7 +721,7 @@ pub enum ZielDto {
     Flaeche(FaceRefDto),
 }
 
-/// Welche Richtungen eine Isokurven-Analyse zeichnet (ab Format 33).
+/// Welche Richtungen eine Isokurven-Analyse zeichnet (ab Format 34).
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum IsoTypDto {
@@ -730,7 +730,7 @@ pub enum IsoTypDto {
     V,
 }
 
-/// Eine Isokurven-Analyse (ab Format 33); `kamm` ist der schon aus den Skizzen bekannte
+/// Eine Isokurven-Analyse (ab Format 34); `kamm` ist der schon aus den Skizzen bekannte
 /// [`KammDto`].
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct IsokurvenDto {
@@ -750,7 +750,7 @@ pub struct IsokurvenDto {
     pub kamm: Option<KammDto>,
 }
 
-/// Eine Krümmungskamm-Analyse (ab Format 33).
+/// Eine Krümmungskamm-Analyse (ab Format 34).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct KruemmungskammDto {
     pub kennung: u64,
@@ -1524,6 +1524,10 @@ pub struct IsokurveDto {
     pub anteil: f64,
 }
 
+fn is_zero_f64(v: &f64) -> bool {
+    *v == 0.0
+}
+
 fn is_zero_u32(v: &u32) -> bool {
     *v == 0
 }
@@ -2224,6 +2228,9 @@ pub enum KindDto {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         profile: Option<Vec<ProfilVerweisDto>>,
         hoehe: f64,
+        /// Verjüngungswinkel in Grad (ab Format 33), nur wenn ≠ 0.
+        #[serde(default, skip_serializing_if = "is_zero_f64")]
+        verjuengung: f64,
     },
     Rotation {
         skizze: u64,
@@ -2354,6 +2361,98 @@ pub enum AnleitungDto {
         drehung: [f64; 4],
         versatz: V3,
     },
+    /// Verbund-Körper aus mehreren Schritten (ab Format 33, Plug-in-Schnittstelle 1.1).
+    Verbund { schritte: Vec<SchrittDto> },
+}
+
+/// Ein Schritt eines Verbunds (`schluessel`: 1–64 Zeichen aus `a-z 0-9 - _`, eindeutig).
+/// `op`: `neu`, `verbinden`, `ausschneiden` oder `schnittmenge`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum SchrittDto {
+    Form {
+        schluessel: String,
+        op: String,
+        /// Verpackt, damit die Schrittarten ähnlich groß bleiben; die Datei ändert sich nicht.
+        form: Box<FormDto>,
+        kopien: KopienDto,
+    },
+    Verrunden {
+        schluessel: String,
+        kanten: Vec<KantenwahlDto>,
+        groesse: f64,
+    },
+    Fase {
+        schluessel: String,
+        kanten: Vec<KantenwahlDto>,
+        groesse: f64,
+    },
+}
+
+/// Formteil eines Verbund-Schritts; Felder wie bei [`AnleitungDto`], dazu der
+/// Verjüngungswinkel in Grad (nur wenn ≠ 0).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum FormDto {
+    Extrudieren {
+        ebene: FrameDto,
+        profil: ProfilDto,
+        tiefe: f64,
+        richtung: String,
+        #[serde(default, skip_serializing_if = "is_zero_f64")]
+        verjuengung: f64,
+    },
+    Drehen {
+        ebene: FrameDto,
+        profil: ProfilDto,
+        achse: [f64; 4],
+        winkel: f64,
+    },
+}
+
+/// Lagen eines Formteils: einmal, als Raster (erst Richtung 1, dann 2) oder an Versätzen.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum KopienDto {
+    Einmal,
+    Raster {
+        anzahl1: u32,
+        anzahl2: u32,
+        abstand1: f64,
+        abstand2: f64,
+    },
+    An {
+        punkte: Vec<V3>,
+    },
+}
+
+/// Kante als Schnitt zweier Flächen früherer Formteile.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct KantenwahlDto {
+    pub a: FlaechenwahlDto,
+    pub b: FlaechenwahlDto,
+}
+
+/// Fläche eines früheren Formteils; `kopie` (ab 1) fehlt, wenn alle Kopien gemeint sind.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct FlaechenwahlDto {
+    pub schluessel: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kopie: Option<u32>,
+    pub flaeche: FlaechenartDto,
+}
+
+/// Art der Fläche: Deckel, Boden, Wand `nr`, Wand `wand` von Loch `loch`, alle Wände oder
+/// beliebig.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum FlaechenartDto {
+    Deckel,
+    Boden,
+    Wand { nr: u32 },
+    LochWand { loch: u32, wand: u32 },
+    AlleWaende,
+    Beliebig,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

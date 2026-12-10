@@ -95,6 +95,8 @@
 "bodies.replace" = ["crates/planora-app/tests/plugin_bodies.rs::nutzerfarbe_gewinnt_bei_replace @ koerper-ersetzen-ordner"]
 "bodies.remove" = ["crates/planora-app/tests/plugin_bodies.rs::eigenes_entfernen_ende_zu_ende @ koerper-entfernen"]
 "bodies.own" = ["crates/planora-app/tests/plugin_bodies.rs::eigene_koerper @ koerper-eigene"]
+"bodies.insert-compound" = ["crates/planora-app/tests/plugin_compound.rs::verbund_einfuegen_ist_ein_schritt_mit_volumen @ verbund-eingefuegt"]
+"bodies.replace-compound" = ["crates/planora-app/tests/plugin_compound.rs::bearbeiten_ersetzt_per_replace_compound @ verbund-ersetzt"]
 
 # --- canvas
 "canvas.upsert" = ["crates/planora-plugin-host/tests/canvas.rs::upsert_reaches_services @ fl-zeichnen"]

@@ -5,6 +5,7 @@ pub mod boolean;
 pub mod curvature;
 pub mod error;
 pub mod extrude;
+pub mod extrude_taper;
 pub mod geometry;
 pub mod ids;
 pub mod kernel;
@@ -12,6 +13,7 @@ pub mod nurbs_surface;
 pub mod primitives;
 pub mod profile;
 pub mod revolve;
+pub mod revolve_chain;
 pub mod topology;
 mod transform;
 pub mod validate;
@@ -24,12 +26,14 @@ pub use boolean::{
 pub use curvature::Curvature;
 pub use error::KernelError;
 pub use extrude::extrude;
+pub use extrude_taper::extrude_tapered;
 pub use geometry::{Curve, CurveKind, Surface, SurfaceKind, UvRect, nurbs_divisions};
 pub use ids::{Arena, Id};
 pub use kernel::{AnalyticKernel, Kernel};
 pub use nurbs_surface::NurbsSurfaceData;
 pub use profile::{MAX_SAMPLES_PER_ARC, Profile, ProfileLoop, SampledLoop, Segment, segment_end};
 pub use revolve::revolve;
+pub use revolve_chain::revolve_chain;
 pub use topology::{Edge, Face, FaceTag, HalfEdge, Loop, Shell, Solid, Vertex};
 pub use validate::{
     NURBS_EDGE_TOL, ValidationError, ValidationReport, edge_surface_tol, point_surface_tol,

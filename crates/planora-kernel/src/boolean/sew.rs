@@ -1,7 +1,9 @@
 //! Zusammennähen ausgewählter Flächenstücke zu einem `Solid`.
 
+use super::compare::shortcuts;
 use super::error::BooleanError;
-use super::seg::Seg;
+use super::index::{Aabb, BoxIndex};
+use super::seg::{SOUND_BOX_SLACK, Seg};
 use super::select::Piece;
 use super::{pipeline_tol, seg_is_freeform};
 use crate::geometry::Surface;
@@ -22,10 +24,19 @@ struct EdgeRec {
     seg: Seg,
 }
 
+/// Rasterzelle einer Ecke (siehe [`Sewer::weld_cell`]).
+type Cell = (i64, i64, i64);
+
 struct Sewer<'t> {
     solid: Solid,
     verts: Vec<(DVec3, Id<Vertex>)>,
+    /// Raster über `verts`: Zelle → Indizes in Anlegereihenfolge.
+    vert_grid: HashMap<Cell, Vec<usize>>,
+    /// Ecken ohne Rasterzelle (nicht endlich oder sehr weit draußen): immer Kandidaten.
+    vert_always: Vec<usize>,
     edges: Vec<EdgeRec>,
+    /// Kanten je (sortiertem) Eckenpaar, Indizes in `edges` in Anlegereihenfolge.
+    edge_pairs: HashMap<(Id<Vertex>, Id<Vertex>), Vec<usize>>,
     /// Flächen (Index in der Stückliste), die eine Kante benutzen, je Benutzung ein Eintrag.
     uses: HashMap<Id<Edge>, Vec<usize>>,
     tol: &'t Tolerance,
@@ -39,18 +50,75 @@ struct Sewer<'t> {
 /// Knotentoleranz (2e-5) auseinander; das Doppelte lässt Spielraum.
 const FREEFORM_EDGE_MATCH: f64 = 2.0;
 
+/// Zuschlag auf die Rasterzelle beim Verschweißen: Die Zelle ist um diesen Bruchteil größer als
+/// der Schweißabstand, damit Rundung beim Teilen und beim Abstand nie eine Nachbarzelle überspringt.
+const WELD_CELL_MARGIN: f64 = 1e-6;
+
+/// Größter Betrag einer Koordinate in Zellen, bis zu dem eine Ecke ins Raster kommt (darüber
+/// wird die Rundung beim Teilen zu grob; solche Ecken sind immer Kandidaten).
+const WELD_CELL_LIMIT: f64 = 1e9;
+
 impl Sewer<'_> {
-    /// Ecke an `p`; Ecken innerhalb der Toleranz werden verschweißt.
+    /// Rasterzelle von `p` (Zellgröße knapp über dem Schweißabstand `4 · tol.linear`); `None`
+    /// für nicht endliche oder sehr weit entfernte Punkte und bei unbrauchbarer Toleranz.
+    fn weld_cell(&self, p: DVec3) -> Option<Cell> {
+        let cell = self.tol.linear * 4.0 * (1.0 + WELD_CELL_MARGIN);
+        if !(cell > 0.0 && cell.is_finite()) {
+            return None;
+        }
+        let q = p / cell;
+        (q.is_finite() && q.abs().max_element() <= WELD_CELL_LIMIT)
+            .then(|| (q.x.floor() as i64, q.y.floor() as i64, q.z.floor() as i64))
+    }
+
+    /// Ecke an `p`; Ecken innerhalb der Toleranz werden verschweißt. Gewählt wird stets die
+    /// zuerst angelegte passende Ecke (über das Raster gleich wie mit der linearen Suche).
     fn vertex(&mut self, p: DVec3) -> Id<Vertex> {
-        if let Some((_, id)) = self
-            .verts
-            .iter()
-            .find(|(q, _)| q.distance(p) <= self.tol.linear * 4.0)
-        {
-            return *id;
+        let weld = self.tol.linear * 4.0;
+        let cell = self.weld_cell(p);
+        let found = match cell.filter(|_| shortcuts()) {
+            // Passende Ecken liegen höchstens eine Zelle daneben (Zelle ≥ Schweißabstand); unter
+            // allen Treffern zählt der kleinste Index, nicht der erste in Zellenreihenfolge.
+            Some((x, y, z)) => {
+                let mut best: Option<usize> = None;
+                let mut take = |i: usize| {
+                    if best.is_none_or(|b| i < b) && self.verts[i].0.distance(p) <= weld {
+                        best = Some(i);
+                    }
+                };
+                self.vert_always.iter().for_each(|&i| take(i));
+                for dx in -1..=1i64 {
+                    for dy in -1..=1i64 {
+                        for dz in -1..=1i64 {
+                            let c = (
+                                x.saturating_add(dx),
+                                y.saturating_add(dy),
+                                z.saturating_add(dz),
+                            );
+                            if let Some(v) = self.vert_grid.get(&c) {
+                                v.iter().for_each(|&i| take(i));
+                            }
+                        }
+                    }
+                }
+                best.map(|i| self.verts[i].1)
+            }
+            None => self
+                .verts
+                .iter()
+                .find(|(q, _)| q.distance(p) <= weld)
+                .map(|(_, id)| *id),
+        };
+        if let Some(id) = found {
+            return id;
         }
         let id = self.solid.add_vertex(p);
+        let i = self.verts.len();
         self.verts.push((p, id));
+        match cell {
+            Some(c) => self.vert_grid.entry(c).or_default().push(i),
+            None => self.vert_always.push(i),
+        }
         id
     }
 
@@ -61,7 +129,7 @@ impl Sewer<'_> {
         let (m, q1, q3) = (seg.at(0.5), seg.at(0.25), seg.at(0.75));
         let tol = self.tol.linear * 8.0;
         let freeform = self.freeform;
-        let found = self.edges.iter().find(|r| {
+        let same = |r: &EdgeRec| {
             let ends = (r.a == a && r.b == b) || (r.a == b && r.b == a);
             if !freeform {
                 return ends && r.mid.distance(m) <= tol;
@@ -74,7 +142,17 @@ impl Sewer<'_> {
             // `8 · tol.linear` legte einen flachen Bogen (Pfeilhöhe 1e-4) mit seiner Sehne zusammen.
             let close = self.tol.linear * FREEFORM_EDGE_MATCH;
             ends && [m, q1, q3].iter().all(|q| r.seg.closest(*q).1 <= close)
-        });
+        };
+        // Das Prädikat verlangt gleiche Ecken: Es genügen die Kanten dieses Eckenpaars, in
+        // Anlegereihenfolge (erster Treffer wie bei der Suche über alle Kanten).
+        let pair = if a <= b { (a, b) } else { (b, a) };
+        let found = if shortcuts() {
+            self.edge_pairs
+                .get(&pair)
+                .and_then(|v| v.iter().map(|&i| &self.edges[i]).find(|r| same(r)))
+        } else {
+            self.edges.iter().find(|r| same(r))
+        };
         if let Some(r) = found {
             let forward =
                 r.q1.distance(q1) + r.q3.distance(q3) <= r.q1.distance(q3) + r.q3.distance(q1);
@@ -83,6 +161,10 @@ impl Sewer<'_> {
             return HalfEdge { edge: id, forward };
         }
         let edge = self.solid.add_edge(seg.curve.clone(), seg.t0, seg.t1, a, b);
+        self.edge_pairs
+            .entry(pair)
+            .or_default()
+            .push(self.edges.len());
         self.edges.push(EdgeRec {
             id: edge,
             a,
@@ -108,20 +190,39 @@ impl Sewer<'_> {
 
 /// Teilt die Stücke einer Schleife an fremden Ecken, die in ihrem Inneren liegen (T-Stöße: die
 /// Nachbarfläche wurde dort geteilt, diese nicht). Punkte im Schweißabstand der Enden zählen nicht.
-fn split_at_vertices(lp: &[Seg], pts: &[DVec3], tol: &Tolerance) -> Vec<Seg> {
+///
+/// Mit `idx` (Punktquader `(p, p)` über `pts`) werden nur die Punkte nahe am [`Seg::sound_box`]
+/// des Stücks geprüft, aufsteigend wie in der Schleife über alle: Jeder Punkt, den
+/// `surely_beyond` nicht verwirft, ist darunter; das Ergebnis ist bitgleich.
+fn split_at_vertices(
+    lp: &[Seg],
+    pts: &[DVec3],
+    idx: Option<&BoxIndex>,
+    tol: &Tolerance,
+) -> Vec<Seg> {
     let weld = tol.linear * 4.0;
     let mut out = Vec::with_capacity(lp.len());
+    let mut near = Vec::new();
     for s in lp {
         let (a, b) = (s.start(), s.end());
         let mut cuts: Vec<(f64, DVec3)> = Vec::new();
-        for &p in pts {
-            if p.distance(a) <= weld || p.distance(b) <= weld {
-                continue;
+        let mut take = |p: DVec3| {
+            // Weit neben dem Stück: `closest` fände nie einen Abstand ≤ `tol.linear` (Ergebnis
+            // gleich, spart die teure Suche bei Bögen).
+            if s.surely_beyond(p, tol.linear) || p.distance(a) <= weld || p.distance(b) <= weld {
+                return;
             }
             let (f, d) = s.closest(p);
             if d <= tol.linear && !cuts.iter().any(|(_, q)| q.distance(p) <= weld) {
                 cuts.push((f, p));
             }
+        };
+        match idx {
+            Some(ix) => {
+                ix.near_box(&s.sound_box(), tol.linear + SOUND_BOX_SLACK, &mut near);
+                near.iter().for_each(|&i| take(pts[i]));
+            }
+            None => pts.iter().for_each(|&p| take(p)),
         }
         cuts.sort_by(|x, y| x.0.total_cmp(&y.0));
         let mut prev = 0.0;
@@ -165,7 +266,10 @@ pub fn sew(pieces: Vec<Piece>, tol: &Tolerance) -> Result<Solid, BooleanError> {
     let mut s = Sewer {
         solid: Solid::new(),
         verts: Vec::new(),
+        vert_grid: HashMap::new(),
+        vert_always: Vec::new(),
         edges: Vec::new(),
+        edge_pairs: HashMap::new(),
         uses: HashMap::new(),
         tol,
         freeform,
@@ -176,18 +280,23 @@ pub fn sew(pieces: Vec<Piece>, tol: &Tolerance) -> Result<Solid, BooleanError> {
         .flatten()
         .map(Seg::start)
         .collect();
+    // Index über die Ecken für `split_at_vertices` (einmal je Nähen).
+    let idx = shortcuts().then(|| {
+        let boxes: Vec<Aabb> = corners.iter().map(|&p| (p, p)).collect();
+        BoxIndex::new(&boxes)
+    });
     let mut face_ids: Vec<Id<Face>> = Vec::new();
     for (i, p) in pieces.iter().enumerate() {
         if p.outer.is_empty() || p.holes.iter().any(|h| h.is_empty()) {
             return Err(BooleanError::NotClosed);
         }
-        let outer = split_at_vertices(&p.outer, &corners, tol);
+        let outer = split_at_vertices(&p.outer, &corners, idx.as_ref(), tol);
         let outer = s.loop_of(&outer, i);
         let inner: Vec<Loop> = p
             .holes
             .iter()
             .map(|h| {
-                let h = split_at_vertices(h, &corners, tol);
+                let h = split_at_vertices(h, &corners, idx.as_ref(), tol);
                 s.loop_of(&h, i)
             })
             .collect();
@@ -228,4 +337,83 @@ pub fn sew(pieces: Vec<Piece>, tol: &Tolerance) -> Result<Solid, BooleanError> {
     shells.sort_by_key(|faces| faces[0].index());
     s.solid.shells = shells.into_iter().map(|faces| Shell { faces }).collect();
     Ok(s.solid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::compare::legacy_paths_for_tests;
+    use super::super::index::BoxIndex;
+    use super::super::seg::testgen::{Lcg, random_points, random_segs, same_segs};
+    use super::*;
+
+    /// Zufallsstücke gegen 2000 Punkte (ein Teil auf den Stücken): Mit Index entstehen
+    /// bitgleich dieselben Stücke wie mit der Schleife über alle Punkte.
+    #[test]
+    fn split_at_vertices_gleich() {
+        let base = Tolerance::default();
+        for (seed, tol) in [(0x5e, base), (0x5f, pipeline_tol(&base, true))] {
+            let mut rng = Lcg(seed);
+            let segs = random_segs(&mut rng, 60);
+            let pts = random_points(&mut rng, &segs, 2000, &tol);
+            let boxes: Vec<_> = pts.iter().map(|&p| (p, p)).collect();
+            let idx = BoxIndex::new(&boxes);
+            let alt = split_at_vertices(&segs, &pts, None, &tol);
+            let neu = split_at_vertices(&segs, &pts, Some(&idx), &tol);
+            assert!(
+                alt.len() > segs.len() + 200,
+                "zu wenig Schnitte: {}",
+                alt.len()
+            );
+            assert!(same_segs(&alt, &neu));
+        }
+    }
+
+    fn sewer(tol: &Tolerance) -> Sewer<'_> {
+        Sewer {
+            solid: Solid::new(),
+            verts: Vec::new(),
+            vert_grid: HashMap::new(),
+            vert_always: Vec::new(),
+            edges: Vec::new(),
+            edge_pairs: HashMap::new(),
+            uses: HashMap::new(),
+            tol,
+            freeform: false,
+        }
+    }
+
+    /// Ecken (mit Häufungen im Schweißabstand) und Kanten über Raster und Eckenpaar-Tabelle
+    /// ergeben dieselben Ids wie die lineare Suche.
+    #[test]
+    fn sewer_gleich() {
+        let tol = Tolerance::default();
+        let mut rng = Lcg(0x60);
+        let segs = random_segs(&mut rng, 40);
+        let mut pts = random_points(&mut rng, &segs, 1500, &tol);
+        // Häufungen: Nachbarn in 0 … 6 · tol.linear um schon vorhandene Punkte.
+        for k in 0..1500 {
+            let q = pts[k % 700];
+            let d = DVec3::new(rng.next() - 0.5, rng.next() - 0.5, rng.next() - 0.5);
+            pts.push(q + d * tol.linear * 12.0);
+        }
+        let run = |legacy: bool| {
+            let _g = legacy.then(legacy_paths_for_tests);
+            let mut s = sewer(&tol);
+            let ids: Vec<usize> = pts.iter().map(|&p| s.vertex(p).index()).collect();
+            let mut hes = Vec::new();
+            for (i, seg) in segs
+                .iter()
+                .chain(segs.iter().map(Seg::reversed).collect::<Vec<_>>().iter())
+                .enumerate()
+            {
+                let h = s.half_edge(seg, i);
+                hes.push((h.edge.index(), h.forward));
+            }
+            (ids, hes)
+        };
+        let (alt, neu) = (run(true), run(false));
+        assert_eq!(alt, neu);
+        // Es wurde tatsächlich verschweißt.
+        assert!(alt.0.iter().max().unwrap() + 1 < pts.len());
+    }
 }

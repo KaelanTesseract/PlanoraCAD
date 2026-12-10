@@ -1,0 +1,21 @@
+[package]
+name = "planora-compound"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+planora-math.workspace = true
+planora-kernel.workspace = true
+planora-i18n.workspace = true
+# Volumenprobe nach Verrunden und Fase (dieselbe wie im Verlauf des Programms)
+planora-mesh.workspace = true
+
+[dev-dependencies]
+# Volumen in den Tests (wie in planora-kernel)
+planora-measure = { path = "../planora-measure" }
+
+[lints]
+workspace = true

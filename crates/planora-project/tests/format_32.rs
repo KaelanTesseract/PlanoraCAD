@@ -7,9 +7,7 @@ use planora_drawing::BodyKey;
 use planora_feature::planes::{PlaneBase, StdAxis};
 use planora_feature::*;
 use planora_math::DVec3;
-use planora_project::{
-    FORMAT_VERSION, ProjectError, decode_version, encode_version, required_format,
-};
+use planora_project::{ProjectError, decode_version, encode_version, required_format};
 
 fn value(text: &str) -> serde_json::Value {
     serde_json::from_str(text).unwrap()
@@ -80,11 +78,6 @@ fn one_access_value() -> serde_json::Value {
     let def = AccessibilityDef::new(keys, DirectionRef::Axis(StdAxis::X));
     assert_eq!(d.add_accessibility(def), 1);
     value(&encode_version(&d.snapshot()).unwrap())
-}
-
-#[test]
-fn newest_format_is_32() {
-    assert_eq!(FORMAT_VERSION, 33);
 }
 
 #[test]

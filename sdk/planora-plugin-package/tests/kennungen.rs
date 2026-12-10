@@ -182,10 +182,11 @@ fn lizenzlistenkennungen_sind_fest() {
 }
 
 #[test]
-fn api_unterstuetzt_heute_nur_1_0() {
+fn api_unterstuetzt_heute_1_0_und_1_1() {
     assert!(api_supported("1.0"));
+    assert!(api_supported("1.1"));
     assert!(!api_supported("0.6"));
-    assert!(!api_supported("1.1"));
+    assert!(!api_supported("1.2"));
 }
 
 /// Ein doppelter Eintrag (Restpunkte Task 1a) hat die feste Kennung `duplicate-entry` mit dem

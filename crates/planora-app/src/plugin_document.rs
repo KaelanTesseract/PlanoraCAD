@@ -30,19 +30,20 @@
 use crate::workspace::{Prompt, Workspace};
 use planora_feature::plugin_codes as codes;
 use planora_feature::{
-    FeatureId, MAX_BODY_OPS, MAX_SECTION_BYTES, MAX_SECTIONS_TOTAL_BYTES, MeshTable, NewRecipe,
-    PluginBodyOp, PluginSection, SectionData, Snapshot, StepShape, apply_mesh_effects,
+    FeatureId, MAX_BODY_OPS, MAX_SECTION_BYTES, MAX_SECTIONS_TOTAL_BYTES, MeshTable, NewPluginBody,
+    NewRecipe, PluginBodyOp, PluginSection, SectionData, Snapshot, StepShape, apply_mesh_effects,
     check_mesh_total, check_step_total, recipe_shape,
 };
 use planora_i18n::tr;
 use planora_plugin_host::canvas::CanvasCall;
 use planora_plugin_host::manifest::Right;
 use planora_plugin_host::runtime::{
-    BodyInfo, BodyProps, BodyRecipe, CommandContext, DocumentEvent, Profile, Section, SketchInfo,
-    ToolEnd,
+    BodyInfo, BodyProps, BodyRecipe, CommandContext, CompoundRecipe, DocumentEvent, Profile,
+    Section, SketchInfo, ToolEnd,
 };
 use planora_plugin_host::{DocState, EntryState, HostServices, PluginEntry, PluginHost};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Die Abschnitte eines Dokuments (Kennung → Abschnitt).
@@ -211,6 +212,9 @@ pub struct PluginDocument {
     seen_schemas: HashMap<String, Option<u32>>,
     /// Wie oft [`publish_tab`] die Körperangaben neu gerechnet hat (für Prüfungen).
     body_scans: u64,
+    /// Abbruchmarke für den Bau von Verbund-Körpern in `insert-compound`/`replace-compound`,
+    /// geteilt mit den Diensten ([`PluginDocument::build_cancel`]).
+    build_cancel: Arc<AtomicBool>,
     /// Tabs, in denen ein Plug-in eben `on-edit-body` bekam, dessen Ereignisse (etwa „Dialog
     /// öffnen“) der Host noch nicht abgeholt hat: Bis dahin gilt das Bearbeiten als offen
     /// ([`crate::plugin_bodies::settle_edits`]).
@@ -232,7 +236,15 @@ impl PluginDocument {
             files: self.files.clone(),
             canvas: self.canvas.clone(),
             until: None,
+            build_cancel: self.build_cancel.clone(),
         }
+    }
+
+    /// Die Abbruchmarke des Verbund-Baus in `insert-compound`/`replace-compound`: Wer sie setzt,
+    /// beendet den laufenden Bau; das Plug-in erhält `cancelled: …`, der Körper kommt nicht in
+    /// den Schritt. Nach jedem Bau steht sie wieder auf „nicht abgebrochen“.
+    pub fn build_cancel(&self) -> Arc<AtomicBool> {
+        self.build_cancel.clone()
     }
 
     /// Für Prüfungen: eine kleinere Punktgrenze für `model.profiles` (Vorgabe
@@ -338,6 +350,50 @@ pub fn cancel_stale_long_steps(ws: &mut Workspace) {
     }
 }
 
+/// So lange vor der harten Frist eines Plug-in-Aufrufs endet ein Verbund-Bau höchstens mit
+/// `cancelled` (bei kurzen Fristen ein Zehntel der Restzeit, etwa 0,2 s bei den 2 s eines
+/// Oberflächenaufrufs): Das Plug-in behält Zeit, den Fehler zu behandeln, statt an der Frist zu
+/// scheitern.
+pub(crate) const BUILD_DEADLINE_MARGIN: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Nach wie langer Zeit ein Bau endet, wenn bis zur Frist noch `left` bleibt.
+fn build_stop_after(left: std::time::Duration) -> std::time::Duration {
+    left.saturating_sub(BUILD_DEADLINE_MARGIN.min(left / 10))
+}
+
+/// Führt `build` aus und setzt `cancel` kurz vor `until` ([`BUILD_DEADLINE_MARGIN`], ohne Frist:
+/// nur `build`). Ist der Zeitpunkt schon vorbei, steht die Marke vor dem Bau.
+fn with_build_deadline<T>(
+    cancel: &AtomicBool,
+    until: Option<std::time::Instant>,
+    build: impl FnOnce() -> T,
+) -> T {
+    let Some(until) = until else {
+        return build();
+    };
+    let wait = build_stop_after(until.saturating_duration_since(std::time::Instant::now()));
+    if wait.is_zero() {
+        cancel.store(true, Ordering::Relaxed);
+        return build();
+    }
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        // Ein Wächter wartet bis zum Zeitpunkt oder bis der Bau fertig ist (Sender fällt).
+        // Ohne Wächter (Thread ließ sich nicht starten) läuft der Bau wie bisher bis zur Frist.
+        let _watch = std::thread::Builder::new()
+            .name("planora-bau-frist".into())
+            .spawn_scoped(scope, move || {
+                if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = finished.recv_timeout(wait)
+                {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            });
+        let out = build();
+        drop(done);
+        out
+    })
+}
+
 /// Die Dienste des Programms für die Plug-ins (beim Host).
 pub struct DocServices {
     shared: Arc<Mutex<Bridge>>,
@@ -346,6 +402,8 @@ pub struct DocServices {
     /// Die harte Frist des laufenden Aufrufs (`model_deadline`), die jede Modellabfrage
     /// beendet (`sketches`, `profiles`, `profile`, `bodies`, `distance`, `interference`).
     until: Option<std::time::Instant>,
+    /// Abbruchmarke des Verbund-Baus ([`PluginDocument::build_cancel`]).
+    build_cancel: Arc<AtomicBool>,
 }
 
 /// Der Abschnitt als Wert für das Plug-in; ein beschädigter ist keiner.
@@ -512,6 +570,73 @@ fn mesh_room(b: &Bridge, plugin: &str, op: &PluginBodyOp) -> Result<(), String> 
 }
 
 impl DocServices {
+    /// Legt einen schon geprüften Körper (`check_body`/`check_compound_body`) im offenen
+    /// Schritt an: Platz, Byte-Budget und Netze erneut unter der Sperre geprüft.
+    fn insert_checked(
+        &mut self,
+        plugin: &str,
+        name: String,
+        body: NewPluginBody,
+    ) -> Result<u64, String> {
+        let mut b = lock(&self.shared);
+        body_room(&mut b, plugin)?;
+        step_room(&b, plugin, Some(&body.recipe))?;
+        let open = body_room(&mut b, plugin)?;
+        let id = open.first_id.saturating_add(open.inserts());
+        let op = PluginBodyOp::Insert {
+            id: FeatureId(id),
+            name,
+            body,
+        };
+        mesh_room(&b, plugin, &op)?;
+        body_room(&mut b, plugin)?.bodies.push(op);
+        Ok(id)
+    }
+
+    /// Ersetzt den eigenen Körper `body` durch einen schon geprüften (einfach oder Verbund, in
+    /// beide Richtungen): das Feature bleibt dasselbe.
+    fn replace_checked(
+        &mut self,
+        plugin: &str,
+        body: u64,
+        name: String,
+        new: NewPluginBody,
+    ) -> Result<(), String> {
+        let mut b = lock(&self.shared);
+        own_target(&mut b, plugin, body, false)?;
+        step_room(&b, plugin, Some(&new.recipe))?;
+        let op = PluginBodyOp::Replace {
+            id: FeatureId(body),
+            name,
+            body: new,
+        };
+        mesh_room(&b, plugin, &op)?;
+        own_target(&mut b, plugin, body, false)?.bodies.push(op);
+        Ok(())
+    }
+
+    /// Prüft und baut einen Verbund-Körper mit der Abbruchmarke; danach gilt die Marke als
+    /// verbraucht (ein später gesetztes Abbrechen trifft erst den nächsten Bau).
+    fn check_compound(
+        &mut self,
+        recipe: CompoundRecipe,
+        props: BodyProps,
+        params: Vec<u8>,
+    ) -> Result<(String, NewPluginBody), String> {
+        // Vor der harten Frist des Aufrufs endet der Bau mit `cancelled` statt an der Frist.
+        let until = self.until.take();
+        let checked = with_build_deadline(&self.build_cancel, until, || {
+            crate::plugin_bodies::check_compound_body(
+                recipe,
+                props,
+                params,
+                Some(&self.build_cancel),
+            )
+        });
+        self.build_cancel.store(false, Ordering::Relaxed);
+        checked
+    }
+
     /// Die harte Frist des laufenden Aufrufs ([`HostServices::model_deadline`]) als Abfrage für
     /// die Rechnung; sie gilt nur für die eine Abfrage (danach ist sie verbraucht).
     fn take_deadline(&mut self) -> impl Fn() -> bool + use<> {
@@ -785,19 +910,7 @@ impl HostServices for DocServices {
         body_room(&mut lock(&self.shared), plugin)?;
         // Gebaut wird ohne Sperre (STEP lesen kann dauern).
         let (name, body) = crate::plugin_bodies::check_body(recipe, props, params)?;
-        let mut b = lock(&self.shared);
-        body_room(&mut b, plugin)?;
-        step_room(&b, plugin, Some(&body.recipe))?;
-        let open = body_room(&mut b, plugin)?;
-        let id = open.first_id.saturating_add(open.inserts());
-        let op = PluginBodyOp::Insert {
-            id: FeatureId(id),
-            name,
-            body,
-        };
-        mesh_room(&b, plugin, &op)?;
-        body_room(&mut b, plugin)?.bodies.push(op);
-        Ok(id)
+        self.insert_checked(plugin, name, body)
     }
 
     fn bodies_replace(
@@ -810,17 +923,33 @@ impl HostServices for DocServices {
     ) -> Result<(), String> {
         own_target(&mut lock(&self.shared), plugin, body, false)?;
         let (name, new) = crate::plugin_bodies::check_body(recipe, props, params)?;
-        let mut b = lock(&self.shared);
-        own_target(&mut b, plugin, body, false)?;
-        step_room(&b, plugin, Some(&new.recipe))?;
-        let op = PluginBodyOp::Replace {
-            id: FeatureId(body),
-            name,
-            body: new,
-        };
-        mesh_room(&b, plugin, &op)?;
-        own_target(&mut b, plugin, body, false)?.bodies.push(op);
-        Ok(())
+        self.replace_checked(plugin, body, name, new)
+    }
+
+    fn bodies_insert_compound(
+        &mut self,
+        plugin: &str,
+        recipe: CompoundRecipe,
+        props: BodyProps,
+        params: Vec<u8>,
+    ) -> Result<u64, String> {
+        body_room(&mut lock(&self.shared), plugin)?;
+        // Gebaut wird ohne Sperre (ein Verbund kann dauern).
+        let (name, body) = self.check_compound(recipe, props, params)?;
+        self.insert_checked(plugin, name, body)
+    }
+
+    fn bodies_replace_compound(
+        &mut self,
+        plugin: &str,
+        body: u64,
+        recipe: CompoundRecipe,
+        props: BodyProps,
+        params: Vec<u8>,
+    ) -> Result<(), String> {
+        own_target(&mut lock(&self.shared), plugin, body, false)?;
+        let (name, new) = self.check_compound(recipe, props, params)?;
+        self.replace_checked(plugin, body, name, new)
     }
 
     fn bodies_remove(&mut self, plugin: &str, body: u64) -> Result<(), String> {
@@ -1645,4 +1774,124 @@ pub fn prepare_sections(
         snapshot.plugin_sections.insert(id, Arc::new(locked));
     }
     out
+}
+
+#[cfg(test)]
+mod build_deadline_tests {
+    //! B4 (Task 13): Ein Verbund-Bau endet vor der harten Frist des Plug-in-Aufrufs.
+    use super::{BUILD_DEADLINE_MARGIN, build_stop_after, with_build_deadline};
+    use planora_compound::{
+        CompoundRecipe, Copies, Direction, ErrorKind, Shape, ShapeStep, Step, StepOp,
+    };
+    use planora_kernel::{AnalyticKernel, Profile, ProfileLoop};
+    use planora_math::{DVec2, DVec3, Frame};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    fn platte_mit_loechern(n: u32) -> CompoundRecipe {
+        let size = 20.0 * f64::from(n);
+        let schritt = |key: &str, op, frame, outer, depth, direction, copies| {
+            Step::Shape(ShapeStep {
+                key: String::from(key),
+                op,
+                shape: Shape::Extrude {
+                    frame,
+                    profile: Profile {
+                        outer,
+                        holes: vec![],
+                    },
+                    depth,
+                    direction,
+                    taper_deg: 0.0,
+                },
+                copies,
+            })
+        };
+        CompoundRecipe {
+            steps: vec![
+                schritt(
+                    "platte",
+                    StepOp::New,
+                    Frame::WORLD,
+                    ProfileLoop::rectangle(DVec2::ZERO, DVec2::new(size, size)),
+                    10.0,
+                    Direction::OneSide,
+                    Copies::Once,
+                ),
+                schritt(
+                    "loch",
+                    StepOp::Cut,
+                    Frame {
+                        origin: DVec3::new(0.0, 0.0, 10.0),
+                        ..Frame::WORLD
+                    },
+                    ProfileLoop::circle(DVec2::new(10.0, 10.0), 3.0),
+                    5.0,
+                    Direction::Reverse,
+                    Copies::Grid {
+                        count1: n,
+                        count2: n,
+                        step1: 20.0,
+                        step2: 20.0,
+                    },
+                ),
+            ],
+        }
+    }
+
+    #[test]
+    fn abstand_zur_frist() {
+        let s = Duration::from_secs;
+        // Befehl: 2 s vor der Frist; Oberflächenaufruf: ein Zehntel der Restzeit.
+        assert_eq!(build_stop_after(s(30)), s(28));
+        assert_eq!(build_stop_after(s(2)), Duration::from_millis(1800));
+        assert_eq!(build_stop_after(Duration::ZERO), Duration::ZERO);
+    }
+
+    #[test]
+    fn langer_bau_endet_vor_der_frist_mit_cancelled() {
+        // Jeder Schritt dauert künstlich 30 s (endet beim Abbruch), unabhängig vom Kern.
+        let _lang = planora_compound::delay_steps_for_tests(Duration::from_secs(30));
+        let cancel = AtomicBool::new(false);
+        let start = Instant::now();
+        let until = start + Duration::from_secs(3);
+        let r = with_build_deadline(&cancel, Some(until), || {
+            planora_compound::build(
+                &AnalyticKernel::default(),
+                &platte_mit_loechern(1),
+                Some(&cancel),
+                None,
+            )
+        });
+        let ende = Instant::now();
+        let e = r.expect_err("abgebrochen");
+        assert_eq!(e.kind, ErrorKind::Cancelled, "{e:?}");
+        assert_eq!(e.step, 1, "im ersten Schritt");
+        assert!(cancel.load(Ordering::Relaxed), "Marke gesetzt");
+        assert!(ende < until, "vor der Frist: {:?}", ende - start);
+        assert!(
+            ende - start >= build_stop_after(Duration::from_secs(3)) - Duration::from_millis(50)
+        );
+    }
+
+    #[test]
+    fn frist_schon_nah_setzt_die_marke_vor_dem_bau() {
+        let cancel = AtomicBool::new(false);
+        let gesehen = with_build_deadline(&cancel, Some(Instant::now()), || {
+            cancel.load(Ordering::Relaxed)
+        });
+        assert!(gesehen);
+    }
+
+    #[test]
+    fn kurzer_bau_und_ohne_frist_lassen_die_marke_stehen() {
+        let cancel = AtomicBool::new(false);
+        let until = Instant::now() + BUILD_DEADLINE_MARGIN + Duration::from_millis(200);
+        assert_eq!(with_build_deadline(&cancel, Some(until), || 7), 7);
+        // Der Wächter ist beendet: Auch nach dem Zeitpunkt bleibt die Marke unberührt.
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!cancel.load(Ordering::Relaxed));
+        assert_eq!(with_build_deadline(&cancel, None, || 8), 8);
+        assert!(!cancel.load(Ordering::Relaxed));
+    }
 }

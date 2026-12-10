@@ -442,6 +442,7 @@ fn fixed_spline_3d() -> SketchFeature {
             sketch: bs,
             profiles: ProfileSel::Index(0),
             height: 4.0,
+            taper: 0.0,
         },
     )
     .unwrap();

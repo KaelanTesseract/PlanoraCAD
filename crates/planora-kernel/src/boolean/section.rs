@@ -234,7 +234,7 @@ pub fn section_by_plane(
                         breakpoints(&c, &hits, &[&geom.surface], &ptol)
                     };
                     found.extend(split_at(&c, ts, &ptol).into_iter().filter(|s| {
-                        match classify_seg(&geom, &seams, s, &ptol) {
+                        match classify_seg(&geom, &seams, None, s, &ptol) {
                             Containment::Inside => true,
                             // Stück auf einer Kante: nur, wenn die Ebene dort durchgeht.
                             Containment::Boundary => edge_piece_crosses(solid, id, s, plane, &ptol),
@@ -793,7 +793,7 @@ pub fn silhouette(
         let ts = breakpoints(&c, &hits, &[&geom.surface], &ptol);
         let kept: Vec<(f64, f64)> = split_at(&c, ts, &ptol)
             .into_iter()
-            .filter(|s| classify_seg(&geom, &seams, s, &ptol) == Containment::Inside)
+            .filter(|s| classify_seg(&geom, &seams, None, s, &ptol) == Containment::Inside)
             .map(|s| (s.t0, s.t1))
             .collect();
         out.extend(

@@ -15,12 +15,17 @@
 //!
 //! Die Änderungen gelten mit `commit` als ein Schritt (Rückgängig stellt die Körper wieder her).
 //! Ein eingefügter Körper hat eine Nullhülle und kein Volumen, bis der Test sie setzt.
+//!
+//! `insert-compound` und `replace-compound` (Verbund-Anleitung) stehen in `verbund.rs`; mit dem
+//! Merkmal `kern` baut der Test-Host den Körper und setzt Volumen und Hülle selbst.
 
 use super::texte::t;
 use super::{TestHost, Zustand, grenze_usize, kennung};
 use crate::Result;
 use crate::text::with_text;
-use crate::types::{BodyInfo, BodyProps, BodyRecipe, Placement, Pose, Profile, Right, Segment};
+use crate::types::{
+    BodyInfo, BodyProps, BodyRecipe, CompoundRecipe, Placement, Pose, Profile, Right, Segment,
+};
 
 /// Bytes je Zeichen in den Texten der Eigenschaften (vor dem Kopieren gezählt).
 const BYTES_JE_ZEICHEN: usize = 4;
@@ -47,6 +52,8 @@ pub(crate) struct Koerper {
     pub(crate) id: u64,
     pub(crate) owner: Option<String>,
     pub(crate) recipe: Option<BodyRecipe>,
+    /// Die Verbund-Anleitung (statt `recipe`), wenn der Körper mit `insert-compound` kam.
+    pub(crate) compound: Option<CompoundRecipe>,
     pub(crate) props: BodyProps,
     pub(crate) params: Vec<u8>,
     pub(crate) min: (f64, f64, f64),
@@ -67,12 +74,24 @@ impl Koerper {
     }
 }
 
+/// Hülle und Volumen, die der Test-Host für einen gebauten Körper setzt (Merkmal `kern`).
+#[derive(Clone, Copy)]
+pub(crate) struct Huelle {
+    pub(crate) min: (f64, f64, f64),
+    pub(crate) max: (f64, f64, f64),
+    pub(crate) volume: Option<f64>,
+}
+
 /// Eine Änderung an den Körpern im offenen Schritt.
 pub(crate) enum Op {
     Einfuegen(Koerper),
     Ersetzen {
         id: u64,
-        recipe: BodyRecipe,
+        /// Genau eine der beiden Anleitungen ist gesetzt.
+        recipe: Option<BodyRecipe>,
+        compound: Option<CompoundRecipe>,
+        /// Nur gesetzt, wenn der Test-Host den Körper gebaut hat; sonst bleibt die Hülle.
+        huelle: Option<Huelle>,
         props: BodyProps,
         params: Vec<u8>,
     },
@@ -88,6 +107,9 @@ pub struct TestBody {
     pub id: u64,
     pub owner: Option<String>,
     pub recipe: BodyRecipe,
+    /// Die Verbund-Anleitung, wenn der Körper mit `bodies::insert_compound` oder
+    /// `bodies::replace_compound` kam (dann ist `recipe` der leere STEP-Platzhalter).
+    pub compound: Option<CompoundRecipe>,
     pub props: BodyProps,
     pub params: Vec<u8>,
 }
@@ -102,17 +124,17 @@ fn keine_lage() -> Pose {
 }
 
 /// `invalid-recipe: <text>`.
-fn ungueltig(text: String) -> String {
+pub(super) fn ungueltig(text: String) -> String {
     with_text(kennung("invalid-recipe"), &text)
 }
 
 /// `unsupported: <text>`.
-fn nicht_gebaut(text: String) -> String {
+pub(super) fn nicht_gebaut(text: String) -> String {
     with_text(kennung("unsupported"), &text)
 }
 
 /// Punkte eines Profils wie im Programm (Linie 2, Bogen 1, Polylinie je Punkt).
-fn profil_punkte(p: &Profile) -> usize {
+pub(super) fn profil_punkte(p: &Profile) -> usize {
     std::iter::once(&p.outer)
         .chain(&p.holes)
         .flatten()
@@ -150,6 +172,13 @@ fn zu_lang(was: &str, max: usize) -> String {
 
 /// Die Grenzen vor dem Kopieren (im Programm beim Heben der Werte).
 fn heben_pruefen(recipe: &BodyRecipe, props: &BodyProps, params: &[u8]) -> Result<()> {
+    eigenschaften_heben(props, params)?;
+    heben_anleitung(recipe)
+}
+
+/// `params` und die Texte der Eigenschaften vor dem Kopieren (gemeinsam für einfache und
+/// Verbund-Körper).
+pub(super) fn eigenschaften_heben(props: &BodyProps, params: &[u8]) -> Result<()> {
     if params.len() > grenze_usize("max-body-params") {
         return Err(kennung("params-too-large").to_string());
     }
@@ -172,6 +201,11 @@ fn heben_pruefen(recipe: &BodyRecipe, props: &BodyProps, params: &[u8]) -> Resul
             return Err(zu_lang(was, max));
         }
     }
+    Ok(())
+}
+
+/// Die Daten der Anleitung vor dem Kopieren: Profilpunkte, STEP- und Netzdaten.
+fn heben_anleitung(recipe: &BodyRecipe) -> Result<()> {
     let max_bytes = grenze_usize("max-bytes");
     let daten_gross = || {
         let mib = (max_bytes >> 20).to_string();
@@ -198,7 +232,7 @@ fn profil_grenze(p: &Profile) -> Result<()> {
 }
 
 /// Name, Ordner und Bemerkung in Zeichen (im Programm beim Anlegen).
-fn eigenschaften_pruefen(props: &BodyProps) -> Result<()> {
+pub(super) fn eigenschaften_pruefen(props: &BodyProps) -> Result<()> {
     if props.name.trim().is_empty() {
         return Err(ungueltig(t("koerper-name-leer", &[])));
     }
@@ -243,7 +277,7 @@ fn endlich(v: V3) -> bool {
 }
 
 /// Die Ebene: endlich, x-Richtung und Normale nicht Länge 0 und senkrecht zueinander.
-fn ebene_pruefen(p: &Placement) -> Result<()> {
+pub(super) fn ebene_pruefen(p: &Placement) -> Result<()> {
     let falsch = || ungueltig(t("koerper-ebene", &[]));
     if !(endlich(p.origin) && endlich(p.x_dir) && endlich(p.normal)) {
         return Err(falsch());
@@ -288,7 +322,7 @@ fn lage_pruefen(p: &Pose) -> Result<()> {
 }
 
 /// Anfang und Ende (eines Segments oder einer Schleife).
-type Enden = ((f64, f64), (f64, f64));
+pub(super) type Enden = ((f64, f64), (f64, f64));
 
 /// Anfang und Ende eines Segments; ungültig (Radius, zu wenige oder nicht endliche Punkte) ist
 /// `invalid-recipe` wie im Programm (`plugin_bodies::ends`).
@@ -319,7 +353,7 @@ fn enden(s: &Segment) -> Result<Enden> {
     }
 }
 
-fn abstand2(a: (f64, f64), b: (f64, f64)) -> f64 {
+pub(super) fn abstand2(a: (f64, f64), b: (f64, f64)) -> f64 {
     ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
 }
 
@@ -342,7 +376,7 @@ fn schleife_pruefen(segmente: &[Segment]) -> Result<Enden> {
 }
 
 /// Alle Schleifen eines Profils; das Ergebnis sind Anfang und Ende je Schleife.
-fn profil_pruefen(p: &Profile) -> Result<Vec<Enden>> {
+pub(super) fn profil_pruefen(p: &Profile) -> Result<Vec<Enden>> {
     std::iter::once(&p.outer)
         .chain(&p.holes)
         .map(|l| schleife_pruefen(l))
@@ -350,13 +384,13 @@ fn profil_pruefen(p: &Profile) -> Result<Vec<Enden>> {
 }
 
 /// Liegt `x` im Wertebereich der Bauanleitung (`check_recipe_range`: höchstens `2 · MAX_COORD`)?
-fn im_bereich(x: f64) -> bool {
+pub(super) fn im_bereich(x: f64) -> bool {
     x.abs() <= 2.0 * MAX_KOORDINATE
 }
 
 /// Die Zahlen eines Profils, wie das Programm sie nach dem Heben hält (Anfang, Linienenden,
 /// Bogenmitten, Polylinienpunkte nach dem ersten).
-fn profil_im_bereich(p: &Profile) -> bool {
+pub(super) fn profil_im_bereich(p: &Profile) -> bool {
     let v2 = |a: f64, b: f64| im_bereich(a) && im_bereich(b);
     std::iter::once(&p.outer).chain(&p.holes).all(|l| {
         let start_ok = l
@@ -382,7 +416,7 @@ fn bereich_pruefen(ok: bool) -> Result<()> {
 }
 
 /// Die Kontur jeder Schleife ist geschlossen (Ende am Anfang, Toleranz [`TOLERANZ_MM`]).
-fn geschlossen_pruefen(schleifen: &[Enden]) -> Result<()> {
+pub(super) fn geschlossen_pruefen(schleifen: &[Enden]) -> Result<()> {
     if schleifen
         .iter()
         .all(|(start, ende)| abstand2(*start, *ende) <= TOLERANZ_MM)
@@ -540,7 +574,7 @@ fn extrusion_ausdehnung(e: &crate::types::ExtrudeRecipe) -> Result<()> {
     }
 }
 
-fn endlich_im_bereich(v: V3) -> bool {
+pub(super) fn endlich_im_bereich(v: V3) -> bool {
     im_bereich(v.0) && im_bereich(v.1) && im_bereich(v.2)
 }
 
@@ -550,7 +584,7 @@ fn verschiebung_im_bereich(p: &Pose) -> bool {
 
 impl Zustand {
     /// Die Prüfung vor dem Heben: Aufruf, Recht, Schritt, `params` und Budget des Schritts.
-    fn koerper_vorab(&self, params: usize, bytes: usize) -> Result<()> {
+    pub(super) fn koerper_vorab(&self, params: usize, bytes: usize) -> Result<()> {
         self.schreibbar()?;
         self.recht_noetig(Right::ModelWrite)?;
         let Some(tr) = &self.transaktion else {
@@ -566,7 +600,7 @@ impl Zustand {
     }
 
     /// Platz für eine weitere Änderung im Schritt (`too-many-bodies`).
-    fn koerper_platz(&self) -> Result<()> {
+    pub(super) fn koerper_platz(&self) -> Result<()> {
         self.dienste_noetig()?;
         let Some(tr) = &self.transaktion else {
             return Err(kennung("no-transaction").to_string());
@@ -579,7 +613,7 @@ impl Zustand {
 
     /// Darf das Plug-in `body` ersetzen oder entfernen? Ein Körper aus demselben Schritt ja;
     /// sonst muss er ein Plug-in-Körper des Dokuments sein und diesem Plug-in gehören.
-    fn koerper_ziel(&self, body: u64) -> Result<()> {
+    pub(super) fn koerper_ziel(&self, body: u64) -> Result<()> {
         let ops = self
             .transaktion
             .as_ref()
@@ -610,7 +644,7 @@ impl Zustand {
     }
 
     /// Hängt eine Änderung an den Schritt (die Prüfungen sind durch).
-    fn koerper_merken(&mut self, op: Op, bytes: usize) {
+    pub(super) fn koerper_merken(&mut self, op: Op, bytes: usize) {
         if let Some(tr) = self.transaktion.as_mut() {
             tr.koerper.push(op);
             tr.koerper_bytes = tr.koerper_bytes.saturating_add(bytes);
@@ -637,6 +671,7 @@ impl Zustand {
             id,
             owner: Some(self.plugin_id.clone()),
             recipe: Some(recipe.clone()),
+            compound: None,
             props: props.clone(),
             params: params.to_vec(),
             min: (0.0, 0.0, 0.0),
@@ -663,7 +698,9 @@ impl Zustand {
         anleitung_pruefen(recipe)?;
         let op = Op::Ersetzen {
             id: body,
-            recipe: recipe.clone(),
+            recipe: Some(recipe.clone()),
+            compound: None,
+            huelle: None,
             props: props.clone(),
             params: params.to_vec(),
         };
@@ -703,11 +740,17 @@ pub(crate) fn anwenden(koerper: &mut Vec<Koerper>, ops: Vec<Op>) {
             Op::Ersetzen {
                 id,
                 recipe,
+                compound,
+                huelle,
                 props,
                 params,
             } => {
                 if let Some(k) = koerper.iter_mut().find(|k| k.id == id) {
-                    k.recipe = Some(recipe);
+                    k.recipe = recipe;
+                    k.compound = compound;
+                    if let Some(h) = huelle {
+                        (k.min, k.max, k.volume) = (h.min, h.max, h.volume);
+                    }
                     k.props = props;
                     k.params = params;
                 }
@@ -728,6 +771,7 @@ impl TestHost {
             id,
             owner: owner.map(str::to_string),
             recipe: None,
+            compound: None,
             props: BodyProps {
                 name: name.to_string(),
                 color: None,
@@ -759,6 +803,7 @@ impl TestHost {
                         pose: keine_lage(),
                     })
                 }),
+                compound: k.compound.clone(),
                 props: k.props.clone(),
                 params: k.params.clone(),
             })

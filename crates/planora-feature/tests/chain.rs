@@ -54,6 +54,7 @@ fn changing_a_sketch_or_a_height_updates_the_whole_chain() {
                 sketch: s,
                 profiles: ProfileSel::Index(0),
                 height: 10.0,
+                taper: 0.0,
             },
         )
         .unwrap();
@@ -109,6 +110,7 @@ fn a_sketch_on_a_face_follows_the_body() {
                 sketch: s1,
                 profiles: ProfileSel::Index(0),
                 height: 10.0,
+                taper: 0.0,
             },
         )
         .unwrap();
@@ -132,6 +134,7 @@ fn a_sketch_on_a_face_follows_the_body() {
                 sketch: s2,
                 profiles: ProfileSel::Index(0),
                 height: 5.0,
+                taper: 0.0,
             },
         )
         .unwrap();
@@ -210,6 +213,7 @@ fn a_lost_face_is_reported_at_its_feature_and_dependents_are_skipped() {
                 sketch: s1,
                 profiles: ProfileSel::Index(0),
                 height: 10.0,
+                taper: 0.0,
             },
         )
         .unwrap();
@@ -234,6 +238,7 @@ fn a_lost_face_is_reported_at_its_feature_and_dependents_are_skipped() {
                 sketch: s2,
                 profiles: ProfileSel::Index(0),
                 height: 5.0,
+                taper: 0.0,
             },
         )
         .unwrap();
@@ -335,6 +340,7 @@ fn deleting_an_extrusion_removes_the_sketch_on_its_face_and_the_extrusion_on_it(
                 sketch: s1,
                 profiles: ProfileSel::Index(0),
                 height: 10.0,
+                taper: 0.0,
             },
         )
         .unwrap();
@@ -358,6 +364,7 @@ fn deleting_an_extrusion_removes_the_sketch_on_its_face_and_the_extrusion_on_it(
                 sketch: s2,
                 profiles: ProfileSel::Index(0),
                 height: 5.0,
+                taper: 0.0,
             },
         )
         .unwrap();
