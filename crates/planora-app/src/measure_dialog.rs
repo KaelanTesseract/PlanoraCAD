@@ -30,7 +30,7 @@ use planora_measure::{
     profile_length, warm,
 };
 use planora_project::config::{Config, MAX_MEASURE_PRECISION, MeasureConfig};
-use planora_render::Pick;
+use planora_render::{EdgeRef, FaceRef, Pick};
 use std::sync::{Arc, Mutex};
 
 /// Wie lange der Hinweis „Kopiert“ neben einem Wert steht (Sekunden).
@@ -207,6 +207,12 @@ enum Action {
         block: usize,
         id: ValueId,
     },
+}
+
+/// Ergebnis von [`MeasureDialog::refound`]: das Ziel im jetzigen Körper oder nicht eindeutig.
+enum Refound {
+    Target(MeasureTarget),
+    Lost,
 }
 
 /// Gewähltes Element samt Körperquelle (zum Wiederfinden nach einer Neuberechnung, bei der sich
@@ -1038,10 +1044,47 @@ impl MeasureDialog {
         self.result = Some(r);
     }
 
+    /// Die Fläche oder Kante `t` der Auswahl `i` im jetzigen Körper: derselbe Körperstand
+    /// (`Arc`) → unverändert; sonst über den Körperstand des Messzeitpunkts wiederfinden
+    /// ([`crate::measure_topo`]). Alles andere (Netz-Körper, Punkte, ...) bleibt, wie es ist.
+    fn refound(&self, state: &AppState, i: usize, t: MeasureTarget) -> Refound {
+        let Some(old) = self.chosen[i].as_ref().and_then(|c| c.solid.as_ref()) else {
+            return Refound::Target(t);
+        };
+        let new_of = |body: usize| {
+            state
+                .bodies
+                .get(body)
+                .filter(|b| b.kind != crate::state::BodyKind::Mesh)
+                .map(|b| &b.solid)
+        };
+        match t {
+            MeasureTarget::Face(r) => match new_of(r.body) {
+                Some(new) if !Arc::ptr_eq(old, new) => {
+                    match crate::measure_topo::refind_face(old, r.face, new) {
+                        Some(face) => Refound::Target(MeasureTarget::Face(FaceRef { face, ..r })),
+                        None => Refound::Lost,
+                    }
+                }
+                _ => Refound::Target(t),
+            },
+            MeasureTarget::Edge(r) => match new_of(r.body) {
+                Some(new) if !Arc::ptr_eq(old, new) => {
+                    match crate::measure_topo::refind_edge(old, r.edge, new) {
+                        Some(edge) => Refound::Target(MeasureTarget::Edge(EdgeRef { edge, ..r })),
+                        None => Refound::Lost,
+                    }
+                }
+                _ => Refound::Target(t),
+            },
+            _ => Refound::Target(t),
+        }
+    }
+
     /// Nach einer Neuberechnung: jede Auswahl über ihre Körperquelle wiederfinden; fehlt der
     /// Körper oder das Element darin, wird nur diese Auswahl geleert. Ein unverändertes Element
     /// behält seine Werte. `true`, wenn sich mindestens eine Auswahl geändert hat.
-    fn revalidate(&mut self, state: &AppState) -> bool {
+    fn revalidate(&mut self, state: &mut AppState) -> bool {
         let mut changed = false;
         let mut cleared = false;
         for i in 0..2 {
@@ -1067,6 +1110,21 @@ impl MeasureDialog {
                 self.waiting[i] = source;
                 continue;
             }
+            // Flächen und Kanten: Hat sich der Körper geändert, über den alten Körperstand im
+            // neuen wiederfinden; nicht eindeutig heißt leeren (mit Hinweis), nie falsch zuordnen.
+            let moved = match moved {
+                Some(m) => match self.refound(state, i, m) {
+                    Refound::Target(m) => Some(m),
+                    Refound::Lost => {
+                        self.clear(i);
+                        cleared = true;
+                        changed = true;
+                        state.info = Some(tr!("measure-selection-lost"));
+                        continue;
+                    }
+                },
+                None => None,
+            };
             match moved.and_then(|t| resolve(state, &t)) {
                 Some((t, element)) => {
                     self.sel[i] = Some(t);

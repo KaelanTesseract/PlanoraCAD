@@ -4501,6 +4501,7 @@ measure-xyz-component2 = Komponente 2
 measure-xyz-global = Globales Koordinatensystem
 measure-selection-1 = Auswahl 1
 measure-selection-2 = Auswahl 2
+measure-selection-lost = Die Auswahl gibt es nach der Änderung nicht mehr eindeutig.
 measure-results = Ergebnisse
 measure-select = Auswählen
 measure-computing = rechnet …

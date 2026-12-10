@@ -1276,3 +1276,245 @@ fn non_planar_profile_shows_a_hint() {
     assert!(f.has(&tr("measure-profile-not-planar")), "hint shown");
     assert!(f.seen.iter().all(|s| !s.text.contains("NaN")), "no NaN");
 }
+
+// ---------------------------------------------------------------------------------------------
+// TP 10 Paket 1, Task 8: Flächen und Kanten nach einer Neuberechnung wiederfinden
+// ---------------------------------------------------------------------------------------------
+
+/// Dieselbe Geometrie mit umgekehrter Reihenfolge der Flächen (Ids verschoben); optional ohne
+/// Flächenmarken.
+fn shuffled_faces(s: &planora_kernel::Solid, strip_tags: bool) -> planora_kernel::Solid {
+    use planora_kernel::{Arena, Face, Id};
+    let mut out = s.clone();
+    let mut faces: Arena<Face> = Arena::new();
+    let n = s.faces.len();
+    let ids: Vec<Id<Face>> = s.faces.iter().map(|(id, _)| id).collect();
+    for id in ids.iter().rev() {
+        let mut f = s.faces[*id].clone();
+        if strip_tags {
+            f.tag = None;
+        }
+        faces.push(f);
+    }
+    out.faces = faces;
+    for sh in &mut out.shells {
+        for f in &mut sh.faces {
+            *f = Id::from_index(n - 1 - f.index());
+        }
+    }
+    out
+}
+
+/// Dieselbe Geometrie mit umgekehrter Reihenfolge der Kanten.
+fn shuffled_edges(s: &planora_kernel::Solid) -> planora_kernel::Solid {
+    use planora_kernel::{Arena, Edge, Face, Id};
+    let mut out = s.clone();
+    let m = s.edges.len();
+    let mut edges: Arena<Edge> = Arena::new();
+    let ids: Vec<Id<Edge>> = s.edges.iter().map(|(id, _)| id).collect();
+    for id in ids.iter().rev() {
+        edges.push(s.edges[*id].clone());
+    }
+    out.edges = edges;
+    let fids: Vec<Id<Face>> = out.faces.iter().map(|(i, _)| i).collect();
+    for fid in fids {
+        let f = &mut out.faces[fid];
+        for lp in std::iter::once(&mut f.outer).chain(f.inner.iter_mut()) {
+            for he in &mut lp.half_edges {
+                he.edge = Id::from_index(m - 1 - he.edge.index());
+            }
+        }
+    }
+    out
+}
+
+/// Der Körper `body` wird durch `solid` ersetzt, als wäre er neu berechnet worden.
+fn replace_solid(r: &mut Rig, body: usize, solid: planora_kernel::Solid) {
+    let s = r.state();
+    s.bodies[body].solid = Arc::new(solid);
+    s.bodies[body].stamp += 1;
+    s.bodies_revision += 1;
+}
+
+/// Normale (nach außen) und Schwerpunkt der gewählten Fläche 1 im jetzigen Körper.
+fn face_of_selection(r: &mut Rig) -> Option<(DVec3, DVec3)> {
+    let Some(MeasureTarget::Face(f)) = r.sel()[0] else {
+        return None;
+    };
+    let solid = Arc::clone(&r.state().bodies[f.body].solid);
+    let face = &solid.faces[f.face];
+    let n = face.surface.normal(0.0, 0.0);
+    let n = if face.same_sense { n } else { -n };
+    Some((
+        n,
+        planora_app::measure_topo::face_centroid(&solid, f.face).unwrap(),
+    ))
+}
+
+fn one_box(prefix: &str) -> Rig {
+    let mut ws = workspace(prefix);
+    let tab = ws.active_tab_mut();
+    tab.state.create_box(DVec3::splat(10.0)).unwrap();
+    tab.observe_history(false);
+    aim(&mut tab.state);
+    Rig::with(ws)
+}
+
+/// Die Höhe des ersten Quaders ändern (ein Rückgängig-Schritt); die Deckfläche wandert.
+fn set_height(r: &mut Rig, z: f64) {
+    use planora_feature::FeatureKind;
+    let id = r.state().document.features()[0].id;
+    r.state()
+        .document
+        .update(id, |k| {
+            if let FeatureKind::Box { size, .. } = k {
+                size.z = z;
+            }
+        })
+        .unwrap();
+    r.state().refresh();
+    r.ws.active_tab_mut().observe_history(false);
+}
+
+#[test]
+fn face_is_refound_by_role_after_recompute() {
+    let mut r = one_box("planora-messen-rolle");
+    r.click_model(top(0.0));
+    r.settle();
+    let (n0, c0) = face_of_selection(&mut r).expect("Fläche gewählt");
+    assert!((n0 - DVec3::Z).length() < 1e-12);
+    // Die Ids verschieben sich (Flächenmarken bleiben): dieselbe Deckfläche.
+    let Some(MeasureTarget::Face(before)) = r.sel()[0] else {
+        panic!("{:?}", r.sel());
+    };
+    let old = Arc::clone(&r.state().bodies[0].solid);
+    replace_solid(&mut r, 0, shuffled_faces(&old, false));
+    r.settle();
+    let Some(MeasureTarget::Face(f)) = r.sel()[0] else {
+        panic!("{:?}", r.sel());
+    };
+    assert_ne!(f.face, before.face, "Id verschoben");
+    let (n1, c1) = face_of_selection(&mut r).expect("wiedergefunden");
+    assert!(
+        (n1 - n0).length() < 1e-9 && (c1 - c0).length() < 1e-9,
+        "dieselbe Fläche"
+    );
+    assert!(r.state().info.is_none(), "kein Hinweis");
+    // Eine Änderung davor: die Deckfläche wandert mit ihrer Rolle, Normale und Fläche bleiben.
+    set_height(&mut r, 12.0);
+    let f = r.settle();
+    let (n2, c2) = face_of_selection(&mut r).expect("folgt der Rolle");
+    assert!((n2 - n0).length() < 1e-9);
+    assert!((c2 - DVec3::new(5.0, 5.0, 12.0)).length() < 1e-9, "{c2:?}");
+    assert!(f.has("100,000 mm²"), "gleiche Fläche");
+}
+
+/// Körper ohne Marken (wie aus dem Import): die Geometrie entscheidet.
+#[test]
+fn step_face_is_refound_by_geometry_when_ids_shift() {
+    let mut r = one_box("planora-messen-step-flaeche");
+    let plain = shuffled_faces(&r.state().bodies[0].solid.clone(), true);
+    replace_solid(&mut r, 0, plain.clone());
+    r.click_model(top(0.0));
+    r.settle();
+    let (n0, c0) = face_of_selection(&mut r).expect("Fläche gewählt");
+    replace_solid(&mut r, 0, shuffled_faces(&plain, true));
+    r.settle();
+    let (n1, c1) = face_of_selection(&mut r).expect("wiedergefunden");
+    assert!((n1 - n0).length() < 1e-9 && (c1 - c0).length() < 1e-9);
+    assert!(r.state().info.is_none());
+}
+
+#[test]
+fn edge_is_refound_by_geometry() {
+    use planora_app::measure_topo::refind_edge;
+    let mut r = one_box("planora-messen-kante");
+    let old = Arc::clone(&r.state().bodies[0].solid);
+    let edge = old.edges_between(|t| t.role == "Deckel", |t| t.role == "Wand 1")[0];
+    r.frame(vec![]);
+    r.state().measure_pick.as_mut().unwrap().clicked =
+        Some(MeasureTarget::Edge(planora_render::EdgeRef {
+            body: 0,
+            edge,
+        }));
+    r.settle();
+    assert!(
+        matches!(r.sel()[0], Some(MeasureTarget::Edge(_))),
+        "{:?}",
+        r.sel()
+    );
+    let new = shuffled_edges(&old);
+    let want = refind_edge(&old, edge, &new).expect("eindeutig");
+    assert_ne!(want, edge, "Id verschoben");
+    replace_solid(&mut r, 0, new.clone());
+    r.settle();
+    let Some(MeasureTarget::Edge(e)) = r.sel()[0] else {
+        panic!("{:?}", r.sel());
+    };
+    assert_eq!(e.edge, want);
+    // Dieselbe Strecke: gleiche Endpunkte.
+    let (a, b) = (&old.edges[edge], &new.edges[e.edge]);
+    let pa = [a.curve.point(a.t0), a.curve.point(a.t1)];
+    let pb = [b.curve.point(b.t0), b.curve.point(b.t1)];
+    let same = |x: [DVec3; 2], y: [DVec3; 2]| {
+        (x[0] - y[0]).length() < 1e-9 && (x[1] - y[1]).length() < 1e-9
+    };
+    assert!(same(pa, pb) || same(pa, [pb[1], pb[0]]));
+    assert!(r.state().info.is_none());
+}
+
+#[test]
+fn ambiguous_match_clears_the_selection_with_a_hint() {
+    let mut r = one_box("planora-messen-mehrdeutig");
+    r.click_model(top(0.0));
+    r.settle();
+    assert!(face_of_selection(&mut r).is_some());
+    // Nach der Änderung liegen zwei gleichartige Flächen am Ort der Deckfläche (ohne Marken).
+    let mut new = shuffled_faces(&r.state().bodies[0].solid.clone(), true);
+    let (_, c) = face_of_selection(&mut r).unwrap();
+    let twin = new
+        .faces
+        .iter()
+        .map(|(id, _)| id)
+        .find(|&id| {
+            planora_app::measure_topo::face_centroid(&new, id)
+                .is_some_and(|x| (x - c).length() < 1e-9)
+        })
+        .unwrap();
+    let copy = new.faces[twin].clone();
+    let id = new.faces.push(copy);
+    new.shells[0].faces.push(id);
+    replace_solid(&mut r, 0, new);
+    r.settle();
+    assert_eq!(r.sel(), [None, None], "Auswahl leer");
+    assert_eq!(r.state().info, Some(tr("measure-selection-lost")));
+    assert_eq!(r.dialog().active, 0, "Feld 1 nimmt den nächsten Klick");
+}
+
+/// Review-Schwerpunkt 1: Rückgängig und Wiederholen springen nie auf eine andere Fläche.
+#[test]
+fn undo_redo_never_jumps_to_another_face() {
+    let mut r = one_box("planora-messen-rueckgaengig");
+    r.click_model(top(0.0));
+    r.settle();
+    let (n0, c0) = face_of_selection(&mut r).expect("gewählt");
+    let check = |r: &mut Rig, z: f64| match face_of_selection(r) {
+        Some((n, c)) => {
+            assert!((n - n0).length() < 1e-9, "gleiche Normale");
+            assert!((c - DVec3::new(c0.x, c0.y, z)).length() < 1e-9, "{c:?}");
+        }
+        None => {
+            assert_eq!(r.sel()[0], None);
+            assert_eq!(r.state().info, Some(tr("measure-selection-lost")));
+        }
+    };
+    set_height(&mut r, 12.0);
+    r.settle();
+    check(&mut r, 12.0);
+    commands::run_action(&mut r.ws, Action::Undo);
+    r.settle();
+    check(&mut r, 10.0);
+    commands::run_action(&mut r.ws, Action::Redo);
+    r.settle();
+    check(&mut r, 12.0);
+}

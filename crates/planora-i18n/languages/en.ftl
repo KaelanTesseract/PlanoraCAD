@@ -4517,6 +4517,7 @@ measure-xyz-component2 = Component 2
 measure-xyz-global = Global coordinate system
 measure-selection-1 = Selection 1
 measure-selection-2 = Selection 2
+measure-selection-lost = The selection is no longer unique after the change.
 measure-results = Results
 measure-select = Select
 measure-computing = computing …
