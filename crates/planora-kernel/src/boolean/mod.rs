@@ -193,7 +193,12 @@ fn run(
         });
     // Ein schon gesetztes Flag überspringt so das ganze Einprägen (imprint).
     budget::check()?;
-    let (work_a, work_b) = imprint::imprint_in(a, b, tol, par.clone())?;
+    let imprint::Imprinted {
+        work_a,
+        work_b,
+        accel_a,
+        accel_b,
+    } = imprint::imprint_in(a, b, tol, par.clone())?;
     budget::check()?;
     let faces_a = solid_faces(a);
     let faces_b = solid_faces(b);
@@ -202,9 +207,12 @@ fn run(
     // brauchen keine Lagebestimmung; das Ergebnis ist dasselbe, nur ohne Innenpunkt und Strahlen.
     let box_a = solid_box(&work_a);
     let box_b = solid_box(&work_b);
-    // Gleiche Reihenfolge wie `solid_faces` (beide über `solid.faces`).
-    let pre_a = classify::Prefilter::new(&faces_a, work_a.iter().map(|w| w.bbox).collect());
-    let pre_b = classify::Prefilter::new(&faces_b, work_b.iter().map(|w| w.bbox).collect());
+    // Gleiche Reihenfolge wie `solid_faces` (beide über `solid.faces`); die Hilfen des
+    // Einprägens gelten für dieselben Flächen und werden weiterverwendet.
+    let pre_a =
+        classify::Prefilter::with_accel(&faces_a, work_a.iter().map(|w| w.bbox).collect(), accel_a);
+    let pre_b =
+        classify::Prefilter::with_accel(&faces_b, work_b.iter().map(|w| w.bbox).collect(), accel_b);
 
     let mut pieces: Vec<Piece> = Vec::new();
     // Liegt irgendein Flächenstück im Inneren des anderen Körpers, überlappen sich die Körper.

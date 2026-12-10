@@ -219,18 +219,9 @@ pub(super) fn coincident_pieces(
         // Kandidaten: Randstücke von `target`, deren sicherer Quader dem von `e` höchstens
         // `tol.linear + SOUND_BOX_SLACK` nahekommt; `seg_intersections` liefert für alle anderen
         // nichts (gleiche Quaderprüfung). Die Reihenfolge der `fs` ist egal: sie werden nach
-        // Wert (Totalordnung) sortiert, gleich sortierte Werte sind bitgleich.
-        if fast {
-            target
-                .accel
-                .edges
-                .near_box(&e.sound_box(), tol.linear + SOUND_BOX_SLACK, &mut near);
-        } else {
-            near.clear();
-            near.extend(0..target.geom.loops.iter().map(Vec::len).sum());
-        }
-        for &k in &near {
-            let t = target.accel.seg(&target.geom, k);
+        // Wert (Totalordnung) sortiert, gleich sortierte Werte sind bitgleich. Der alte Weg
+        // geht wie vor dem Umbau über alle Randstücke (ohne den Index der Hilfen).
+        let mut meet = |t: &Seg| {
             for (fe, _) in seg_intersections(e, t, tol) {
                 // bei geschlossenen Kanten ist 1 dasselbe wie 0
                 fs.push(if closed && fe >= 1.0 - SAME_FRACTION {
@@ -239,6 +230,15 @@ pub(super) fn coincident_pieces(
                     fe
                 });
             }
+        };
+        if fast {
+            let edges = target.accel.edges(&target.geom);
+            edges.near_box(&e.sound_box(), tol.linear + SOUND_BOX_SLACK, &mut near);
+            for &k in &near {
+                meet(target.accel.seg(&target.geom, k));
+            }
+        } else {
+            target.geom.loops.iter().flatten().for_each(meet);
         }
         if !closed {
             fs.extend([0.0, 1.0]);
@@ -295,7 +295,7 @@ pub(super) fn prepare(solid: &Solid, tol: &Tolerance) -> Result<Vec<Prepared>, B
                 &pipeline_tol(tol, face_is_freeform(&geom)),
             );
             let bbox = bbox(&geom, tol);
-            let accel = FaceAccel::new(&geom);
+            let accel = FaceAccel::new();
             Ok(Prepared {
                 geom,
                 seams,
@@ -322,7 +322,17 @@ pub fn imprint(
     b: &Solid,
     tol: &Tolerance,
 ) -> Result<(Vec<FaceWork>, Vec<FaceWork>), BooleanError> {
-    imprint_in(a, b, tol, None)
+    imprint_in(a, b, tol, None).map(|i| (i.work_a, i.work_b))
+}
+
+/// Ergebnis von [`imprint_in`]: die Flächen beider Körper samt Schnittstücken und ihre Hilfen
+/// [`FaceAccel`] (in derselben Reihenfolge), die die Lagebestimmung weiterverwendet, statt sie
+/// ein zweites Mal aufzubauen (Gesamtreview I1).
+pub(super) struct Imprinted {
+    pub(super) work_a: Vec<FaceWork>,
+    pub(super) work_b: Vec<FaceWork>,
+    pub(super) accel_a: Vec<FaceAccel>,
+    pub(super) accel_b: Vec<FaceAccel>,
 }
 
 /// Schnitt eines Flächenpaars bis vor die Haltepunkte.
@@ -460,7 +470,7 @@ pub(super) fn imprint_in(
     b: &Solid,
     tol: &Tolerance,
     par: Option<super::budget::ScopeHandle<'_>>,
-) -> Result<(Vec<FaceWork>, Vec<FaceWork>), BooleanError> {
+) -> Result<Imprinted, BooleanError> {
     let pa = prepare(a, tol)?;
     let pb = prepare(b, tol)?;
     let mut sa: Vec<Vec<Seg>> = vec![Vec::new(); pa.len()];
@@ -539,17 +549,27 @@ pub(super) fn imprint_in(
             insert(&mut sa[*i], &mut sb[*j], out, m);
         }
     }
-    let work = |p: Vec<Prepared>, s: Vec<Vec<Seg>>| -> Vec<FaceWork> {
+    let work = |p: Vec<Prepared>, s: Vec<Vec<Seg>>| -> (Vec<FaceWork>, Vec<FaceAccel>) {
         p.into_iter()
             .zip(s)
-            .map(|(p, sections)| FaceWork {
-                geom: p.geom,
-                sections,
-                bbox: p.bbox,
+            .map(|(p, sections)| {
+                let w = FaceWork {
+                    geom: p.geom,
+                    sections,
+                    bbox: p.bbox,
+                };
+                (w, p.accel)
             })
-            .collect()
+            .unzip()
     };
-    Ok((work(pa, sa), work(pb, sb)))
+    let (work_a, accel_a) = work(pa, sa);
+    let (work_b, accel_b) = work(pb, sb);
+    Ok(Imprinted {
+        work_a,
+        work_b,
+        accel_a,
+        accel_b,
+    })
 }
 
 /// Fügt die Schnittstücke eines Paars ein (doppelte nur einmal).

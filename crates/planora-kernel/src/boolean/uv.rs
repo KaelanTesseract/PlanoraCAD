@@ -14,6 +14,7 @@ use crate::validate::{NURBS_EDGE_TOL, edge_surface_tol};
 use planora_i18n::tr;
 use planora_math::{DVec2, DVec3, TAU, Tolerance, orient2d};
 use std::cell::Cell;
+use std::sync::OnceLock;
 
 /// Geometrische Beschreibung einer (ggf. beschnittenen) Fläche, unabhängig vom `Solid`.
 #[derive(Clone, Debug)]
@@ -388,43 +389,81 @@ pub(crate) fn winding_containment(
     }
 }
 
-/// Einmal je Fläche berechnete Hilfen für wiederholte Punkt-in-Fläche-Tests: die Polygone im
-/// Parameterraum ([`face_polys`]), ihre Parameterquader und ein Index über die sicheren
-/// Hüllquader ([`Seg::sound_box`]) der Randstücke. Die Varianten `…_with` liefern genau dasselbe
-/// wie die freien Funktionen.
+/// Einmal je Fläche und Operation berechnete Hilfen für wiederholte Punkt-in-Fläche-Tests: die
+/// Polygone im Parameterraum ([`face_polys`]) samt ihren Parameterquadern und ein Index über die
+/// sicheren Hüllquader ([`Seg::sound_box`]) der Randstücke. Die Varianten `…_with` liefern genau
+/// dasselbe wie die freien Funktionen.
+///
+/// Beide Teile entstehen erst beim ersten Gebrauch (Gesamtreview I1): Der alte Weg
+/// (`legacy_paths_for_tests`) baut sie nie, und die Polygone (bei Freiformkanten oder -flächen
+/// gezählte NURBS-Auswertungen) nur, wo der alte Weg [`face_polys`] ebenfalls rechnen würde, also
+/// hinter der Randprüfung – höchstens einmal statt bei jedem Aufruf. `OnceLock`, damit die
+/// parallele Lagebestimmung dieselben Hilfen teilen kann. Die Hilfen gehören zu genau einer
+/// Fläche: Jeder Aufruf muss dieselbe [`FaceGeom`] übergeben.
+#[derive(Default)]
 pub(crate) struct FaceAccel {
-    pub(crate) polys: Vec<Vec<DVec2>>,
+    polys: OnceLock<AccelPolys>,
+    edges: OnceLock<AccelEdges>,
+}
+
+/// Polygone im Parameterraum samt Quadern (siehe [`FaceAccel`]).
+struct AccelPolys {
+    polys: Vec<Vec<DVec2>>,
     /// Parameterquader je Polygon; nicht endlich, wenn das Polygon nicht endliche Punkte hat.
-    pub(crate) poly_boxes: Vec<(DVec2, DVec2)>,
+    boxes: Vec<(DVec2, DVec2)>,
+}
+
+/// Index über die Randstücke (siehe [`FaceAccel`]).
+struct AccelEdges {
     /// Index über die Randstücke (alle Schleifen flach hintereinander, in ihrer Reihenfolge).
-    pub(crate) edges: BoxIndex,
+    index: BoxIndex,
     /// Erste flache Nummer je Schleife (zum Zurückfinden des Randstücks).
     loop_starts: Vec<usize>,
 }
 
 impl FaceAccel {
-    pub(crate) fn new(f: &FaceGeom) -> Self {
-        let polys = face_polys(f);
-        let poly_boxes = polys.iter().map(|poly| poly_box(poly)).collect();
-        let boxes: Vec<Aabb> = f.loops.iter().flatten().map(Seg::sound_box).collect();
-        let mut loop_starts = Vec::with_capacity(f.loops.len());
-        let mut n = 0;
-        for lp in &f.loops {
-            loop_starts.push(n);
-            n += lp.len();
-        }
-        FaceAccel {
-            polys,
-            poly_boxes,
-            edges: BoxIndex::new(&boxes),
-            loop_starts,
-        }
+    /// Leere Hilfen; die Teile entstehen beim ersten Gebrauch.
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// Polygone und Parameterquader der Fläche `f` (beim ersten Aufruf berechnet).
+    fn polys(&self, f: &FaceGeom) -> &AccelPolys {
+        self.polys.get_or_init(|| {
+            let polys = face_polys(f);
+            let boxes = polys.iter().map(|poly| poly_box(poly)).collect();
+            AccelPolys { polys, boxes }
+        })
+    }
+
+    /// Index über die Randstücke der Fläche `f` (beim ersten Aufruf berechnet; ohne
+    /// Auswertungen, die Quader kommen aus Kontrollpunkten bzw. Mittelpunkt und Radius).
+    fn edge_index(&self, f: &FaceGeom) -> &AccelEdges {
+        self.edges.get_or_init(|| {
+            let boxes: Vec<Aabb> = f.loops.iter().flatten().map(Seg::sound_box).collect();
+            let mut loop_starts = Vec::with_capacity(f.loops.len());
+            let mut n = 0;
+            for lp in &f.loops {
+                loop_starts.push(n);
+                n += lp.len();
+            }
+            AccelEdges {
+                index: BoxIndex::new(&boxes),
+                loop_starts,
+            }
+        })
+    }
+
+    /// Index über die Randstücke von `f` (flache Nummern, siehe [`Self::seg`]).
+    pub(crate) fn edges(&self, f: &FaceGeom) -> &BoxIndex {
+        &self.edge_index(f).index
     }
 
     /// Randstück mit der flachen Nummer `k` (wie im Index).
     pub(crate) fn seg<'a>(&self, f: &'a FaceGeom, k: usize) -> &'a Seg {
-        let l = self.loop_starts.partition_point(|&s| s <= k) - 1;
-        &f.loops[l][k - self.loop_starts[l]]
+        let starts = &self.edge_index(f).loop_starts;
+        let l = starts.partition_point(|&s| s <= k) - 1;
+        &f.loops[l][k - starts[l]]
     }
 }
 
@@ -439,7 +478,7 @@ pub(crate) fn on_face_boundary_with(
     tol: &Tolerance,
 ) -> bool {
     let mut near = Vec::new();
-    a.edges
+    a.edges(f)
         .near_point(p, tol.linear + SOUND_BOX_SLACK, &mut near);
     near.iter().any(|&k| a.seg(f, k).closest(p).1 <= tol.linear)
 }
@@ -514,7 +553,7 @@ pub(crate) fn winding_in_box(poly: &[DVec2], b: &(DVec2, DVec2), q: DVec2) -> i3
     }
 }
 
-/// Wie [`winding_containment`] über `a.polys`; Polygone, deren Parameterquader den Punkt sicher
+/// Wie [`winding_containment`] über die Polygone von `a`; Polygone, deren Parameterquader den Punkt sicher
 /// nicht umschließt, tragen nichts bei und werden übersprungen ([`winding_in_box`]).
 fn winding_containment_with(f: &FaceGeom, a: &FaceAccel, (u, v): (f64, f64)) -> Containment {
     let shifts = |period: Option<f64>| match period {
@@ -524,7 +563,8 @@ fn winding_containment_with(f: &FaceGeom, a: &FaceAccel, (u, v): (f64, f64)) -> 
     let u_shifts = shifts(f.surface.u_period());
     let v_shifts = shifts(f.surface.v_period());
     let mut total = 0;
-    for (poly, b) in a.polys.iter().zip(&a.poly_boxes) {
+    let ap = a.polys(f);
+    for (poly, b) in ap.polys.iter().zip(&ap.boxes) {
         for du in &u_shifts {
             for dv in &v_shifts {
                 total += winding_in_box(poly, b, DVec2::new(u + du, v + dv));
@@ -684,7 +724,7 @@ pub(crate) mod begleiter_tests {
             ("Zylindermantel", zylindermantel()),
             ("Freiformfläche", freiformflaeche()),
         ] {
-            let a = FaceAccel::new(&f);
+            let a = FaceAccel::new();
             let segs: Vec<&Seg> = f.loops.iter().flatten().collect();
             let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
             for q in f.loops.iter().flat_map(|l| loop_points(l)) {

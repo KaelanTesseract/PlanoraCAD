@@ -3,7 +3,8 @@
 //! Die Grenze zählt NURBS-Auswertungen, nicht Zeit; das Ergebnis ist bei jedem Lauf gleich.
 
 use planora_kernel::boolean::{
-    BooleanError, MAX_FREEFORM_EVALUATIONS, boolean, boolean_limited, too_expensive,
+    BooleanError, MAX_FREEFORM_EVALUATIONS, boolean, boolean_limited, legacy_paths_for_tests,
+    too_expensive,
 };
 use planora_kernel::{AnalyticKernel, BoolOp, Kernel, ProfileLoop, Segment, Solid, revolve};
 use planora_math::nurbs::{NurbsCurve, evaluations};
@@ -145,6 +146,105 @@ fn a_spline_with_39_points_ends_within_the_real_limit() {
                             | BooleanError::InvalidInput(_)
                     ),
                     "{seed} {op:?}: {e:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Drehkörper wie [`spline_vase`], aber aus `pieces` übereinanderliegenden Splines durch je vier
+/// Punkte: viele Freiformflächen (Achse z, Höhe 0 … 10).
+fn stacked_vase(seed: u64, pieces: usize) -> Solid {
+    let mut s = seed;
+    let h = 10.0 / pieces as f64;
+    let mut r = 3.0 + 5.0 * lcg(&mut s);
+    let mut segments = vec![Segment::Line {
+        to: DVec2::new(r, 0.0),
+    }];
+    for i in 0..pieces {
+        let y0 = h * i as f64;
+        let mut pts = vec![DVec3::new(r, y0, 0.0)];
+        for k in 1..4 {
+            r = 3.0 + 5.0 * lcg(&mut s);
+            pts.push(DVec3::new(r, y0 + h * k as f64 / 3.0, 0.0));
+        }
+        let curve = NurbsCurve::natural_cubic(&pts, &[0.0, 1.0, 2.0, 3.0]).unwrap();
+        segments.push(Segment::Nurbs {
+            curve: Arc::new(curve),
+        });
+    }
+    segments.push(Segment::Line {
+        to: DVec2::new(0.0, 10.0),
+    });
+    revolve(
+        &ProfileLoop {
+            start: DVec2::ZERO,
+            segments,
+        },
+        &Frame::from_origin_normal(DVec3::ZERO, DVec3::Z),
+        &Tolerance::default(),
+    )
+    .unwrap()
+}
+
+/// Zylinder r = 1 neben der Vase (Achse x, y = 9.5, z = 0): Die Hüllquader
+/// überlappen, die Körper nicht. Kaum ein Stück braucht eine Lagebestimmung.
+fn side_cylinder() -> Solid {
+    let k = AnalyticKernel::default();
+    k.transform(
+        &k.make_cylinder(1.0, 30.0).unwrap(),
+        &(DMat4::from_translation(DVec3::new(-15.0, 9.5, 0.0)) * DMat4::from_rotation_y(PI / 2.0)),
+    )
+    .unwrap()
+}
+
+/// Kern-Tempo (Gesamtreview I1/I2): Mit den Abkürzungen zählt eine Operation mit Freiformflächen
+/// höchstens so viele NURBS-Auswertungen wie der alte Weg (`legacy_paths_for_tests`), bei
+/// gleichem Ergebnis. Die Hilfen für Punkt-in-Fläche entstehen erst bei Bedarf und nur einmal je
+/// Operation; die Arbeitsgrenze greift also nie früher als auf dem alten Weg. Für die Vase aus
+/// vielen Freiformflächen neben dem Zylinder gilt zudem die Zählung vor Kern-Tempo (a3c52035)
+/// als Obergrenze: Dort baute der Zwischenstand die Hilfen aller Flächen vorab, zweimal, und lag
+/// auf beiden Wegen gut 17 % darüber.
+#[test]
+fn shortcuts_never_count_more_nurbs_work_than_the_legacy_path() {
+    let tol = Tolerance::default();
+    let cases = [
+        (spline_vase(1, 9), crossing_cylinder(), None),
+        (spline_vase(7, 9), crossing_cylinder(), None),
+        (
+            stacked_vase(5, 6),
+            side_cylinder(),
+            Some([217_365, 217_365, 197_098]),
+        ),
+    ];
+    for (case, (a, b, before)) in cases.iter().enumerate() {
+        let ops = [BoolOp::Union, BoolOp::Difference, BoolOp::Intersection];
+        for (k, op) in ops.into_iter().enumerate() {
+            let start = evaluations();
+            let legacy = {
+                let _alt = legacy_paths_for_tests();
+                boolean(a, b, op, &tol)
+            };
+            let legacy_used = evaluations() - start;
+            let start = evaluations();
+            let fast = boolean(a, b, op, &tol);
+            let fast_used = evaluations() - start;
+            assert_eq!(
+                format!("{fast:?}"),
+                format!("{legacy:?}"),
+                "{case} {op:?}: different result"
+            );
+            assert!(
+                fast_used <= legacy_used,
+                "{case} {op:?}: shortcuts {fast_used} > legacy {legacy_used}"
+            );
+            // Voraussetzung: Die Operation rechnet tatsächlich mit Freiformflächen.
+            assert!(legacy_used > 0, "{case} {op:?}");
+            if let Some(before) = before {
+                assert!(
+                    legacy_used <= before[k],
+                    "{case} {op:?}: legacy {legacy_used} > before {}",
+                    before[k]
                 );
             }
         }

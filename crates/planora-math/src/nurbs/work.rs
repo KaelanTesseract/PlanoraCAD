@@ -26,6 +26,10 @@ pub fn uncounted<T>(f: impl FnOnce() -> T) -> T {
 
 /// Rechnet diesem Thread `n` Auswertungen zu, die anderswo gezählt wurden (etwa in
 /// Arbeits-Threads einer parallelen Stufe, deren Aufwand der Aufrufer trägt).
+///
+/// Nur für die Zählung paralleler Stufen im Kern (`planora-kernel`, `budget::par_map`) gedacht,
+/// nicht für andere Aufrufer.
+#[doc(hidden)]
 pub fn add_evaluations(n: u64) {
     EVALUATIONS.with(|c| c.set(c.get().wrapping_add(n)));
 }

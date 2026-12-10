@@ -333,19 +333,22 @@ fn one_way(
     // `reach + SOUND_BOX_SLACK` (wie [`Seg::surely_beyond`]); der Abstand liegt dann sicher über
     // `reach`.
     let b_box = (b_boxes.is_none() && shortcuts()).then(|| b.sound_box());
+    // `a.at(f)` nur einmal je Stützstelle (Gesamtreview I2): Schranke und Abstand rechnen mit
+    // demselben Punkt; `b.closest(p).1` ist genau `dist(f)`.
     let sample = |f: f64| {
+        let p = a.at(f);
         if let Some(bx) = b_boxes {
-            let lb = boxes_distance(bx, a.at(f));
+            let lb = boxes_distance(bx, p);
             if lb > reach {
                 return lb;
             }
         } else if let Some((lo, hi)) = b_box {
-            let lb = box_distance(lo, hi, a.at(f));
+            let lb = box_distance(lo, hi, p);
             if lb > reach + SOUND_BOX_SLACK {
                 return lb;
             }
         }
-        dist(f)
+        b.closest(p).1
     };
     let ds: Vec<f64> = (0..=n).map(|i| sample(i as f64 / n as f64)).collect();
     let mut out: Vec<(f64, f64)> = Vec::new();
@@ -495,5 +498,56 @@ mod tests {
         }
         // Voraussetzung: Treffer und Fehlanzeigen kommen beide reichlich vor.
         assert!(leer > 50 && treffer > 200, "leer {leer}, Treffer {treffer}");
+    }
+
+    /// Freiformkurve gegen Kreis (Gesamtreview I2): Die Quaderschranke des Kreises wertet die
+    /// Freiformkurve je Stützstelle nur einmal aus. Mit den Abkürzungen zählt `seg_intersections`
+    /// in beiden Richtungen höchstens so viele NURBS-Auswertungen wie der alte Weg, bei
+    /// bitgleichem Ergebnis.
+    #[test]
+    fn freiform_gegen_kreis_nicht_teurer() {
+        use planora_math::Frame;
+        use planora_math::nurbs::{NurbsCurve, evaluations};
+        use std::sync::Arc;
+        let tol = Tolerance::default();
+        let welle = NurbsCurve::new(
+            3,
+            vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            vec![
+                DVec3::new(-10.0, 0.0, 0.0),
+                DVec3::new(-3.0, 6.0, 0.0),
+                DVec3::new(3.0, -6.0, 0.0),
+                DVec3::new(10.0, 0.0, 0.0),
+            ],
+            vec![1.0; 4],
+        )
+        .unwrap();
+        let a = Seg::new(Curve::Nurbs(Arc::new(welle)), 0.0, 1.0);
+        let b = Seg::new(
+            Curve::Circle {
+                frame: Frame::from_origin_normal(DVec3::ZERO, DVec3::Z),
+                radius: 2.0,
+            },
+            0.0,
+            TAU,
+        );
+        let bits = |v: &[(f64, f64)]| -> Vec<(u64, u64)> {
+            v.iter().map(|(x, y)| (x.to_bits(), y.to_bits())).collect()
+        };
+        for (x, y) in [(&a, &b), (&b, &a)] {
+            let n0 = evaluations();
+            let ohne = {
+                let _alt = legacy_paths_for_tests();
+                seg_intersections(x, y, &tol)
+            };
+            let n_ohne = evaluations() - n0;
+            let n0 = evaluations();
+            let mit = seg_intersections(x, y, &tol);
+            let n_mit = evaluations() - n0;
+            assert_eq!(bits(&mit), bits(&ohne));
+            // Voraussetzung: die Welle kreuzt den Kreis zweimal.
+            assert_eq!(mit.len(), 2, "{mit:?}");
+            assert!(n_mit <= n_ohne, "shortcuts {n_mit}, legacy {n_ohne}");
+        }
     }
 }

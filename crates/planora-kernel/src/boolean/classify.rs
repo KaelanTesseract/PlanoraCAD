@@ -100,7 +100,8 @@ pub(crate) struct Prefilter {
     /// der Vorfilter nicht, wie [`face_is_freeform`] beim Einprägen.
     safe: Vec<bool>,
     rim: Vec<DVec3>,
-    /// Hilfen für Punkt-in-Fläche je Fläche (gleiche Reihenfolge wie die Flächen).
+    /// Hilfen für Punkt-in-Fläche je Fläche (gleiche Reihenfolge wie die Flächen), erst beim
+    /// ersten Gebrauch aufgebaut und nur mit den Abkürzungen benutzt.
     accel: Vec<FaceAccel>,
     /// Index über `boxes`.
     faces: BoxIndex,
@@ -109,9 +110,22 @@ pub(crate) struct Prefilter {
 }
 
 impl Prefilter {
-    /// `boxes` gehören in derselben Reihenfolge zu `faces`.
+    /// `boxes` gehören in derselben Reihenfolge zu `faces` (mit eigenen, leeren Hilfen).
+    #[cfg(test)]
     pub(crate) fn new(faces: &[FaceGeom], boxes: Vec<(DVec3, DVec3)>) -> Self {
+        let accel = faces.iter().map(|_| FaceAccel::new()).collect();
+        Self::with_accel(faces, boxes, accel)
+    }
+
+    /// Wie [`Self::new`], mit schon vorhandenen Hilfen je Fläche (gleiche Reihenfolge, etwa aus
+    /// dem Einprägen); sie entstehen erst beim ersten Gebrauch (siehe [`FaceAccel`]).
+    pub(crate) fn with_accel(
+        faces: &[FaceGeom],
+        boxes: Vec<(DVec3, DVec3)>,
+        accel: Vec<FaceAccel>,
+    ) -> Self {
         assert_eq!(faces.len(), boxes.len(), "one box per face");
+        assert_eq!(faces.len(), accel.len(), "one accel per face");
         let safe: Vec<bool> = faces.iter().map(|g| !face_is_freeform(g)).collect();
         Prefilter {
             faces: BoxIndex::new(&boxes),
@@ -119,7 +133,7 @@ impl Prefilter {
             boxes,
             safe,
             rim: rim_points(faces).collect(),
-            accel: faces.iter().map(FaceAccel::new).collect(),
+            accel,
         }
     }
 
@@ -586,14 +600,17 @@ fn interior_point(face: &FaceGeom, region: &Region, tol: &Tolerance) -> Option<D
     // `floor` früher oder später als auf dem alten Weg, liegt der gelieferte Wert in beiden Fällen
     // ≤ `floor`, und `consider` übernimmt nur Werte `> floor` (= bisher bester Abstand, Vergleich
     // `d > bd`); sonst ist es auf beiden Wegen das Minimum aller Stücke.
-    let seg_list: Vec<&Seg> = segs().collect();
+    // Liste und Puffer nur auf diesem Weg (der alte Weg baut sie nicht, Gesamtreview Minor).
+    // (Ein leerer Puffer reserviert keinen Speicher.)
+    let by_box = polyline.is_none() && shortcuts();
+    let sorted: Option<Vec<&Seg>> = by_box.then(|| segs().collect());
     let order = std::cell::RefCell::new(Vec::<(f64, usize)>::new());
-    let boundary_distance = |q: DVec3, floor: f64| match &polyline {
-        Some(lines) => lines
+    let boundary_distance = |q: DVec3, floor: f64| match (&polyline, &sorted) {
+        (Some(lines), _) => lines
             .iter()
             .map(|(a, b)| segment_distance(q, *a, *b))
             .fold(f64::MAX, f64::min),
-        None if shortcuts() => {
+        (None, Some(seg_list)) => {
             let mut order = order.borrow_mut();
             order.clear();
             // NaN (nur bei unbrauchbarem `q`) nach vorn: Der alte Weg überspringt solche
@@ -615,7 +632,7 @@ fn interior_point(face: &FaceGeom, region: &Region, tol: &Tolerance) -> Option<D
             }
             m
         }
-        None => {
+        (None, None) => {
             let mut m = f64::MAX;
             for (s, (lo, hi)) in segs().zip(&boxes) {
                 if box_distance(*lo, *hi, q) > m + SOUND_BOX_SLACK {

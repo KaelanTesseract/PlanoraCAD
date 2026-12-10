@@ -12,6 +12,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ### Geändert
 
+- Boolesche Operationen (Vereinen, Abziehen, Schneiden) rechnen deutlich schneller, große zusammengesetzte Körper bauen in rund 1 s statt bis zu 25 s, mit demselben Ergebnis. Ein schräger Schnitt durch einen Kegel ergibt jetzt eine exakte Ellipse statt einer Freiformkante.
 - Die Beispiel-Module stehen auf der Schnittstelle 1.1 und haben darum höhere Versionen: „Beispiel-Hallo“ 0.3.0, „Beispiel-Fläche“ 0.4.0, „Beispiel-Zahnrad“ 0.2.0. Ein Programm mit 1.0 bekommt so kein Paket unter alter Nummer, das es nicht laden kann.
 
 ## 0.0.2-dev.6
