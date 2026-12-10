@@ -3475,6 +3475,7 @@ dependencies = [
  "planora-math",
  "planora-mesh",
  "planora-step",
+ "rayon",
 ]
 
 [[package]]

@@ -4,7 +4,10 @@
 //! wird erst gebaut) und warm < 50 ms (Grobnetz je Fläche aus dem Zwischenspeicher).
 
 use planora_kernel::primitives::{make_box, make_sphere};
-use planora_kernel::{AnalyticKernel, Kernel, Profile, ProfileLoop, Solid, extrude};
+use planora_kernel::{
+    AnalyticKernel, BlendEdge, BlendKind, BlendRequest, Kernel, Profile, ProfileLoop, Solid,
+    extrude,
+};
 use planora_math::nurbs::NurbsCurve;
 use planora_math::{DMat4, DVec2, DVec3, Frame, TAU, Tolerance};
 use planora_measure::{Element, closest, meshed_faces_for_tests};
@@ -160,52 +163,137 @@ fn cold_warm(name: &str, a: &Solid, b: &Solid, expected: f64) -> (Duration, Dura
     (cold, warm)
 }
 
+/// Anordnungen zweier gleicher Platten (Versatz der zweiten, erwarteter Abstand): nebeneinander
+/// und übereinander (seitlich versetzt, Bohrungen nicht fluchtend), je mit rundem und nicht rundem
+/// Spalt (Schranken liegen dann nicht auf einem Raster), und beide Körper weit vom Ursprung
+/// (Rundungszuschläge der Quader größer als der Spielraum `MARGIN`).
+const LAYOUTS: [(&str, DVec3, DVec3, f64); 6] = [
+    (
+        "nebeneinander 5",
+        DVec3::ZERO,
+        DVec3::new(225.0, 0.0, 0.0),
+        5.0,
+    ),
+    (
+        "übereinander 3",
+        DVec3::ZERO,
+        DVec3::new(3.0, 4.0, 8.0),
+        3.0,
+    ),
+    (
+        "nebeneinander 5,3",
+        DVec3::ZERO,
+        DVec3::new(225.3, 0.0, 0.0),
+        5.3,
+    ),
+    (
+        "übereinander 3,3",
+        DVec3::ZERO,
+        DVec3::new(3.0, 4.0, 8.3),
+        3.3,
+    ),
+    (
+        "nebeneinander 5,3 bei (1000, 1000, 0)",
+        DVec3::new(1000.0, 1000.0, 0.0),
+        DVec3::new(1225.3, 1000.0, 0.0),
+        5.3,
+    ),
+    (
+        "übereinander 3 bei (1000, 1000, 0)",
+        DVec3::new(1000.0, 1000.0, 0.0),
+        DVec3::new(1003.0, 1004.0, 8.0),
+        3.0,
+    ),
+];
+
+/// Alle [`LAYOUTS`] mit der Platte `p`: kalt < 150 ms und warm < 50 ms.
+fn all_layouts(kind: &str, p: &Solid) {
+    let (cold_limit, warm_limit) = (Duration::from_millis(150), Duration::from_millis(50));
+    let mut failed = Vec::new();
+    for (layout, at_a, at_b, d) in LAYOUTS {
+        let name = format!("{kind} {layout}");
+        let (a, b) = (moved(p, at_a), moved(p, at_b));
+        let (cold, warm) = cold_warm(&name, &a, &b, d);
+        if cold >= cold_limit || warm >= warm_limit {
+            failed.push(format!("{name}: cold {cold:?}, warm {warm:?}"));
+        }
+    }
+    assert!(failed.is_empty(), "too slow: {failed:#?}");
+}
+
 #[test]
 #[ignore = "Laufzeit, nur im Release"]
 fn bodies_with_490_faces_cold_150_warm_50_ms() {
     // 22 x 22 Bohrungen: 484 Bohrungsflächen + 6 = 490 Flächen je Körper
     let a = plate(22);
-    let faces = a.faces.len();
-    assert_eq!(faces, 490);
-    let (cold_limit, warm_limit) = (Duration::from_millis(150), Duration::from_millis(50));
-
-    // nebeneinander, 5 mm Spalt
-    let b = moved(&a, DVec3::new(225.0, 0.0, 0.0));
-    let (cold, warm) = cold_warm("Platte–Platte nebeneinander", &a, &b, 5.0);
-    assert!(cold < cold_limit, "side by side cold {cold:?}");
-    assert!(warm < warm_limit, "side by side warm {warm:?}");
-
-    // übereinander, 3 mm Spalt, seitlich versetzt (Bohrungen nicht fluchtend)
-    let b = moved(&a, DVec3::new(3.0, 4.0, 8.0));
-    let (cold, warm) = cold_warm("Platte–Platte übereinander", &a, &b, 3.0);
-    assert!(cold < cold_limit, "stacked cold {cold:?}");
-    assert!(warm < warm_limit, "stacked warm {warm:?}");
+    assert_eq!(a.faces.len(), 490);
+    all_layouts("Platte–Platte", &a);
 }
 
 /// Auflage aus Task 4: Lote nahe Freiformkanten tasten bis 4096-fach ab; die Tempoziele gelten
 /// trotzdem. Platten mit 22 x 22 Löchern aus Freiform-Ellipsen, so dass Lote auf die Lochränder
-/// fallen (übereinander, Löcher versetzt; nebeneinander).
+/// fallen.
 #[test]
 #[ignore = "Laufzeit, nur im Release"]
 fn freeform_edges_cold_150_warm_50_ms() {
     let a = freeform_plate(22);
     assert_eq!(a.faces.len(), 490);
+    all_layouts("Freiform-Platten", &a);
+}
+
+/// Platte mit verrundeten waagerechten Außenkanten (Radius 1): Die Seitenwände reichen nicht
+/// mehr bis an die Deckebenen, übereinander liegt der kleinste Abstand nur zwischen den großen
+/// Lochflächen (und den Rundungen).
+fn rounded(s: &Solid) -> Solid {
+    let caps: Vec<_> = s
+        .faces
+        .iter()
+        .filter(|(_, f)| f.inner.len() > 1)
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(caps.len(), 2);
+    let edges = caps
+        .iter()
+        .flat_map(|&c| s.faces[c].outer.half_edges.iter().map(|h| h.edge))
+        .map(|edge| BlendEdge {
+            edge,
+            first_face: None,
+        })
+        .collect();
+    AnalyticKernel::default()
+        .blend(
+            s,
+            &BlendRequest {
+                edges,
+                kind: BlendKind::Fillet { radius: 1.0 },
+                tangent_chain: false,
+            },
+        )
+        .unwrap()
+        .solid
+}
+
+/// Review Task 6: zwei Lochplatten übereinander mit verrundeten Außenkanten, Kreis- und
+/// Freiformlöcher.
+#[test]
+#[ignore = "Laufzeit, nur im Release"]
+fn rounded_plates_stacked_cold_150_warm_50_ms() {
     let (cold_limit, warm_limit) = (Duration::from_millis(150), Duration::from_millis(50));
-    for (name, by, d) in [
-        (
-            "Freiform-Platten nebeneinander",
-            DVec3::new(225.0, 0.0, 0.0),
-            5.0,
-        ),
-        (
-            "Freiform-Platten übereinander",
-            DVec3::new(3.0, 4.0, 8.0),
-            3.0,
-        ),
+    let mut failed = Vec::new();
+    for (kind, p) in [
+        ("verrundete Platten", rounded(&plate(22))),
+        ("verrundete Freiform-Platten", rounded(&freeform_plate(22))),
     ] {
-        let b = moved(&a, by);
-        let (cold, warm) = cold_warm(name, &a, &b, d);
-        assert!(cold < cold_limit, "{name}: cold {cold:?}");
-        assert!(warm < warm_limit, "{name}: warm {warm:?}");
+        for (layout, by, d) in [
+            ("übereinander 3", DVec3::new(3.0, 4.0, 8.0), 3.0),
+            ("übereinander 3,3", DVec3::new(3.0, 4.0, 8.3), 3.3),
+        ] {
+            let name = format!("{kind} {layout}");
+            let (cold, warm) = cold_warm(&name, &p, &moved(&p, by), d);
+            if cold >= cold_limit || warm >= warm_limit {
+                failed.push(format!("{name}: cold {cold:?}, warm {warm:?}"));
+            }
+        }
     }
+    assert!(failed.is_empty(), "too slow: {failed:#?}");
 }

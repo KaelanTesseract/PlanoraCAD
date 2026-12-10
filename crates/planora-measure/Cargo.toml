@@ -11,6 +11,7 @@ planora-math.workspace = true
 planora-kernel.workspace = true
 planora-mesh.workspace = true
 earcutr.workspace = true
+rayon = "1"
 
 [dev-dependencies]
 planora-material.workspace = true

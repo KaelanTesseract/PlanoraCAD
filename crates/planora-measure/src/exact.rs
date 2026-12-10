@@ -273,7 +273,7 @@ pub(crate) struct FaceCtx {
 }
 
 /// Sichere Hüllbox eines Kurvenstücks (Abtastung plus Pfeilhöhe der Abschnitte).
-fn curve_box(curve: &Curve, t0: f64, t1: f64) -> (DVec3, DVec3) {
+fn sampled_curve_box(curve: &Curve, t0: f64, t1: f64) -> (DVec3, DVec3) {
     const N: usize = 64;
     let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
     for k in 0..=N {
@@ -329,7 +329,7 @@ impl FaceCtx {
             .iter()
             .map(|&id| {
                 let e = &solid.edges[id];
-                curve_box(&e.curve, e.t0, e.t1)
+                sampled_curve_box(&e.curve, e.t0, e.t1)
             })
             .collect();
         let loop_boxes = std::iter::once(&f.outer)

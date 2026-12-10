@@ -3,12 +3,13 @@
 //! wechselweises Lot auf der echten Geometrie für jedes Paar, das noch besser sein kann.
 
 use crate::coarse::{
-    Feature, NodeKind, Part, Piece, Side, Tree, box_distance, checked_hull, piece_bound,
-    rough_hull, simplex_simplex, warm_faces,
+    Feature, NodeKind, Part, Piece, Side, Tree, box_distance, checked_hull, face_ctx, load_pair,
+    piece_bound, rough_hull, simplex_simplex, warm_faces,
 };
 use crate::exact::{point_to_curve, point_to_face_in};
+use crate::face_bounds;
 use crate::{Cancel, Closest, Element, MeasureError};
-use planora_kernel::{Curve, Face, Id, Solid};
+use planora_kernel::{Curve, Face, Id, Solid, Surface};
 use planora_math::{DVec3, Frame};
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
@@ -128,11 +129,7 @@ enum Level {
 /// Eintrag der Warteschlange.
 struct Entry {
     bound: f64,
-    /// Reihenfolge: Schrankenstufe (Schlüssel in Schritten von [`MARGIN`], abgerundet; Schlüssel
-    /// = Schranke, bei schon vernetzten Stücken minus [`MARGIN`]), dann Art, dann Kosten (siehe
-    /// [`Entry::cmp`]).
-    step: f64,
-    rank: u8,
+    /// Kosten eines Gruppenpaars (siehe [`Side::group_cost`]); sonst 0.
     cost: u64,
     a: u32,
     b: u32,
@@ -143,32 +140,14 @@ struct Entry {
 
 impl Entry {
     fn new(bound: f64, a: u32, b: u32, level: Level) -> Entry {
-        let rank = match level {
-            Level::Pair { .. } => 0,
-            Level::Pieces { .. } => 1,
-            Level::Groups => 2,
-            Level::GroupPair => 3,
-        };
-        // Schon vernetzte Stücke um einen Spielraum vorgezogen: Ihre Schranke ist beim Aufteilen
-        // oft um Rundung größer geworden als die des Gruppenpaars, sie gehören aber noch zur
-        // selben Stufe.
-        let key = if rank <= 1 { bound - MARGIN } else { bound };
         Entry {
             bound,
-            step: (key / MARGIN).floor(),
-            rank,
             cost: 0,
             a,
             b,
             level,
             ca: DVec3::ZERO,
         }
-    }
-
-    /// Untere Grenze der Schranken aller Einträge, die nach diesem kommen (jede Schranke ist
-    /// mindestens ihr Schlüssel, und der ist mindestens die Stufe).
-    fn floor(&self) -> f64 {
-        self.step * MARGIN
     }
 }
 
@@ -184,18 +163,11 @@ impl PartialOrd for Entry {
     }
 }
 impl Ord for Entry {
-    // Kleinste Schrankenstufe zuerst (BinaryHeap ist ein Max-Heap). Innerhalb einer Stufe (die
-    // Schranken unterscheiden sich um weniger als `MARGIN`, etwa viele gleich weite Flächen):
-    // erst schon vernetzte Stücke, dann die Gruppenbäume ganz aufteilen, dann die Gruppenpaare,
-    // die billigsten zuerst (Ebenen vor gekrümmten Flächen, wenige Halbkanten vor vielen). Ein
-    // gefundener Abstand schneidet dann den Rest der Stufe ab, ohne dass große Flächen nur
-    // wegen der Reihenfolge vernetzt werden.
+    // Kleinste Schranke zuerst (BinaryHeap ist ein Max-Heap), bei gleicher die billigere.
     fn cmp(&self, o: &Self) -> Ordering {
-        o.step
-            .total_cmp(&self.step)
-            .then_with(|| o.rank.cmp(&self.rank))
+        o.bound
+            .total_cmp(&self.bound)
             .then_with(|| o.cost.cmp(&self.cost))
-            .then_with(|| o.bound.total_cmp(&self.bound))
     }
 }
 
@@ -222,9 +194,31 @@ fn group_entry(sa: &Side, i: u32, sb: &Side, j: u32) -> Entry {
     e
 }
 
+/// Nimmt aus den Gruppenpaaren mit einer Schranke unter `kleinste + tie` das billigste; die
+/// übrigen bleiben in der Warteschlange.
+fn cheapest_group_pair(groups: &mut BinaryHeap<Entry>, tie: f64) -> Option<Entry> {
+    let first = groups.pop()?;
+    let limit = first.bound + tie;
+    let mut window = vec![first];
+    while groups.peek().is_some_and(|g| g.bound < limit) {
+        window.extend(groups.pop());
+    }
+    let k = (0..window.len()).min_by_key(|&i| window[i].cost)?;
+    let chosen = window.swap_remove(k);
+    groups.extend(window);
+    Some(chosen)
+}
+
 /// Verzweigen und Abschneiden in zwei Stufen: erst über die Gruppen (Flächen mit ihrem sicheren
 /// Quader), dann über die Grobstücke der Gruppenpaare. Eine Fläche wird erst vernetzt, wenn ein
-/// Gruppenpaar mit ihr eine Schranke unter dem besten bisherigen Abstand (minus [`MARGIN`]) hat.
+/// Gruppenpaar mit ihr eine Schranke unter dem besten bisherigen Abstand (minus Spielraum) hat.
+///
+/// Gleich weite Gruppenpaare (etwa viele Flächen im selben Abstand) haben Schranken, die sich nur
+/// um Rundung und die Zuschläge der Quader unterscheiden. Innerhalb dieses Spielraums `tie`
+/// (mindestens [`MARGIN`], mit der Lage wachsend, siehe [`tie_width`]) gilt: erst die
+/// vernetzten Stücke und das Aufteilen der Gruppenbäume, dann das billigste Gruppenpaar. Ein
+/// gefundener Abstand schneidet alle Paare ab, deren Schranke nicht um mehr als `tie` darunter
+/// liegt; das Ergebnis ist also höchstens um `tie` größer als der kleinste Abstand.
 fn search(sa: &Side, sb: &Side, cancel: Cancel) -> Result<Closest, MeasureError> {
     let (ha, hb) = (sa.hull(), sb.hull());
     // Größenmaß aus den endlichen Hüllkoordinaten (eine unbeschränkte Hülle, etwa eine Fläche
@@ -236,30 +230,42 @@ fn search(sa: &Side, sb: &Side, cancel: Cancel) -> Result<Closest, MeasureError>
         .map(f64::abs)
         .fold(1.0, f64::max);
     let touch = TOUCH_REL * scale;
+    let tie = tie_width(scale);
 
     let mut best = Closest {
         distance: f64::INFINITY,
         a: DVec3::ZERO,
         b: DVec3::ZERO,
     };
+    // Gruppenpaare getrennt von allem anderen (Stücke, innere Knoten der Gruppenbäume).
     let mut heap = BinaryHeap::new();
-    heap.push(group_entry(sa, 0, sb, 0));
-    while let Some(e) = heap.pop() {
-        // Alle folgenden Einträge haben eine Schranke ab `e.floor()`.
-        if e.floor() >= best.distance - MARGIN {
+    let mut groups = BinaryHeap::new();
+    let root = group_entry(sa, 0, sb, 0);
+    if root.level == Level::GroupPair {
+        groups.push(root);
+    } else {
+        heap.push(root);
+    }
+    loop {
+        let (h, g) = (
+            heap.peek().map_or(f64::INFINITY, |e: &Entry| e.bound),
+            groups.peek().map_or(f64::INFINITY, |e: &Entry| e.bound),
+        );
+        if h.min(g) >= best.distance - tie {
             break;
-        }
-        if e.bound >= best.distance - MARGIN {
-            continue;
         }
         if cancel() {
             return Err(MeasureError::Cancelled);
         }
-        let mut push = |e: Entry| {
-            if e.bound < best.distance - MARGIN {
-                heap.push(e);
-            }
+        let e = if h < g + tie {
+            heap.pop()
+        } else {
+            cheapest_group_pair(&mut groups, tie)
         };
+        let Some(e) = e else { break };
+        if e.bound >= best.distance - tie {
+            continue;
+        }
         let (ta, tb, ga, gb) = match e.level {
             Level::Pair { ga, gb } => {
                 let (fa, fb) = (sa.part(ga), sb.part(gb));
@@ -279,9 +285,25 @@ fn search(sa: &Side, sb: &Side, cancel: Cancel) -> Result<Closest, MeasureError>
             }
             Level::GroupPair => {
                 // Gruppenpaar: erst jetzt die Grobstücke beider Gruppen (Vernetzen bei Bedarf).
-                let (fa, fb) = (sa.part(e.a).tree(), sb.part(e.b).tree());
+                // Zwei parallele Ebenen auf Ebenenabstand: oft ergibt schon ein Eckpunkt das Lot,
+                // dann müssen beide (womöglich großen) Flächen gar nicht vernetzt werden.
+                if let Some(r) = parallel_planes_seed(sa, e.a, sb, e.b, e.bound, tie)
+                    && r.distance < best.distance
+                {
+                    best = r;
+                    if e.bound >= best.distance - tie {
+                        continue;
+                    }
+                }
+                load_pair(sa, e.a, sb, e.b);
+                let (fa, fb) = (sa.part(e.a), sb.part(e.b));
                 let pieces = Level::Pieces { ga: e.a, gb: e.b };
-                push(Entry::new(node_bound(fa, 0, fb, 0), 0, 0, pieces));
+                push_entry(
+                    &mut heap,
+                    &mut groups,
+                    best.distance - tie,
+                    Entry::new(node_bound(fa.tree(), 0, fb.tree(), 0), 0, 0, pieces),
+                );
                 continue;
             }
             Level::Pieces { ga, gb } => (sa.part(ga).tree(), sb.part(gb).tree(), ga, gb),
@@ -295,7 +317,7 @@ fn search(sa: &Side, sb: &Side, cancel: Cancel) -> Result<Closest, MeasureError>
                 let (bound, ca) = piece_bound(pa, pb);
                 let mut pair = Entry::new(bound, i, j, Level::Pair { ga, gb });
                 pair.ca = ca;
-                push(pair);
+                push_entry(&mut heap, &mut groups, best.distance - tie, pair);
             }
             (ka, kb) => {
                 // Den größeren Knoten teilen (Blätter nie).
@@ -310,10 +332,15 @@ fn search(sa: &Side, sb: &Side, cancel: Cancel) -> Result<Closest, MeasureError>
                     _ => unreachable!("nur innere Knoten werden geteilt"),
                 };
                 for (i, j) in children {
-                    push(match e.level {
-                        Level::Groups => group_entry(sa, i, sb, j),
-                        level => Entry::new(node_bound(ta, i, tb, j), i, j, level),
-                    });
+                    push_entry(
+                        &mut heap,
+                        &mut groups,
+                        best.distance - tie,
+                        match e.level {
+                            Level::Groups => group_entry(sa, i, sb, j),
+                            level => Entry::new(node_bound(ta, i, tb, j), i, j, level),
+                        },
+                    );
                 }
             }
         }
@@ -326,6 +353,71 @@ fn search(sa: &Side, sb: &Side, cancel: Cancel) -> Result<Closest, MeasureError>
     } else {
         Err(MeasureError::Unsupported)
     }
+}
+
+/// Obere Schranke ohne Vernetzen für zwei parallele ebene Flächen, deren Gruppenschranke der
+/// Ebenenabstand ist: Lot von den Eckpunkten der einen Fläche auf die andere (beide Richtungen).
+/// Liefert das erste Paar, dessen Abstand bis auf `tie` der Ebenenabstand ist (dann ist es das
+/// kürzeste dieses Gruppenpaars), sonst `None`.
+fn parallel_planes_seed(
+    sa: &Side,
+    ga: u32,
+    sb: &Side,
+    gb: u32,
+    bound: f64,
+    tie: f64,
+) -> Option<Closest> {
+    let (a, b) = (sa.face_of(ga)?, sb.face_of(gb)?);
+    let plane = |(s, f, _): (&Arc<Solid>, Id<Face>, f64)| match &s.faces[f].surface {
+        Surface::Plane { frame } => Some(*frame),
+        _ => None,
+    };
+    let (fa, fb) = (plane(a)?, plane(b)?);
+    if fa.z.cross(fb.z).length() > 1e-12 {
+        return None;
+    }
+    let gap = (fb.origin - fa.origin).dot(fa.z).abs();
+    if bound < gap - tie {
+        return None;
+    }
+    for (from, onto, swap) in [(a, b, false), (b, a, true)] {
+        let ctx = face_ctx(onto.0, onto.1, onto.2);
+        let f = &from.0.faces[from.1];
+        let mut seen = Vec::new();
+        for he in std::iter::once(&f.outer)
+            .chain(f.inner.iter())
+            .flat_map(|l| l.half_edges.iter())
+        {
+            let v = from.0.edges[he.edge].start;
+            if seen.contains(&v) {
+                continue;
+            }
+            seen.push(v);
+            let p = from.0.vertices[v].point;
+            let c = point_to_face_in(onto.0, &ctx, p, None).0;
+            if c.distance <= gap + tie {
+                return Some(if swap { make(c.b, p) } else { make(p, c.b) });
+            }
+        }
+    }
+    None
+}
+
+/// Legt `e` in die passende Warteschlange, wenn seine Schranke unter `limit` liegt.
+fn push_entry(heap: &mut BinaryHeap<Entry>, groups: &mut BinaryHeap<Entry>, limit: f64, e: Entry) {
+    if e.bound < limit {
+        if e.level == Level::GroupPair {
+            groups.push(e);
+        } else {
+            heap.push(e);
+        }
+    }
+}
+
+/// Spielraum für gleich weite Paare: [`MARGIN`], mindestens aber die Summe der
+/// Rundungszuschläge zweier Quaderpaare bei dieser Lage (siehe [`face_bounds::PAD_ULPS`]).
+fn tie_width(scale: f64) -> f64 {
+    MARGIN.max(4.0 * face_bounds::PAD_ULPS * f64::EPSILON * scale)
 }
 
 /// Startwert der Freiform-Lotsuche (Parameter des letzten Fußpunkts).

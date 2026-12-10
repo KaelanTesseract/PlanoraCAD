@@ -11,6 +11,7 @@ use crate::{Cancel, Element, MeasureError};
 use planora_kernel::{Curve, Edge, Face, Id, NurbsSurfaceData, Solid, Surface};
 use planora_math::{DVec3, Frame};
 use planora_mesh::{Discretizer, Mesh, tessellate_face};
+use rayon::prelude::*;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
@@ -197,16 +198,33 @@ pub(crate) fn meshed_faces() -> usize {
 /// Grobstücke einer Fläche (Merkmal 0) mit Hüllboxen-Baum und den Angaben für die genaue Stufe;
 /// je Körper, Fläche und Sehne zwischengespeichert.
 pub(crate) struct FacePieces {
-    pub(crate) ctx: FaceCtx,
+    pub(crate) ctx: Arc<FaceCtx>,
     tree: Tree,
 }
 
 impl FacePieces {
     /// Dreiecke der Fläche aus ihrem Netz, je Dreieck mit Abweichung. Fläche ohne garantierte
     /// Sehne (oder ohne Netz): ein Stück mit ihrem sicheren Quader [`face_box`].
+    #[cfg(test)]
     fn new(solid: &Solid, face: Id<Face>, mesh: Option<&Mesh>, sehne: f64) -> FacePieces {
+        Self::with_ctx(
+            Arc::new(FaceCtx::new(solid, face)),
+            solid,
+            face,
+            mesh,
+            sehne,
+        )
+    }
+
+    /// Wie `new`, mit den schon vorbereiteten Angaben der Fläche für die genaue Stufe.
+    fn with_ctx(
+        ctx: Arc<FaceCtx>,
+        solid: &Solid,
+        face: Id<Face>,
+        mesh: Option<&Mesh>,
+        sehne: f64,
+    ) -> FacePieces {
         BUILT_FACES.fetch_add(1, AtomicOrdering::Relaxed);
-        let ctx = FaceCtx::new(solid, face);
         let range = mesh.and_then(|m| {
             (!m.inexact_faces.contains(&face))
                 .then(|| m.face_ranges.iter().find(|r| r.face == face))
@@ -285,6 +303,8 @@ struct SolidEntry {
     /// Teilung des Grobnetzes (einmal je Körper und Sehne).
     disc: Option<Discretizer>,
     faces: HashMap<Id<Face>, Arc<FacePieces>>,
+    /// Angaben der Flächen für die genaue Stufe (auch ohne Grobstücke, siehe [`face_ctx`]).
+    ctxs: HashMap<Id<Face>, Arc<FaceCtx>>,
 }
 
 static CACHE: Mutex<Vec<SolidEntry>> = Mutex::new(Vec::new());
@@ -305,6 +325,7 @@ fn with_entry<R>(solid: &Arc<Solid>, sehne: f64, f: impl FnOnce(&mut SolidEntry)
             sehne: key,
             disc: None,
             faces: HashMap::new(),
+            ctxs: HashMap::new(),
         },
     };
     if c.len() >= CACHE_SOLIDS {
@@ -315,20 +336,34 @@ fn with_entry<R>(solid: &Arc<Solid>, sehne: f64, f: impl FnOnce(&mut SolidEntry)
     f(&mut c[last])
 }
 
-/// Grobstücke der Flächen eines Körpers vorab in den Zwischenspeicher legen (ohne zu messen).
+/// Grobstücke der Flächen eines Körpers vorab in den Zwischenspeicher legen (ohne zu messen),
+/// parallel in Bündeln; zwischen den Bündeln wird der Abbruch gefragt.
 pub(crate) fn warm_faces(
     solid: &Arc<Solid>,
     faces: &[Id<Face>],
     sehne: f64,
     cancel: Cancel,
 ) -> Result<(), MeasureError> {
-    for &f in faces {
+    let batch = 2 * rayon::current_num_threads().max(1);
+    for chunk in faces.chunks(batch) {
         if cancel() {
             return Err(MeasureError::Cancelled);
         }
-        face_pieces(solid, f, sehne);
+        chunk.par_iter().for_each(|&f| {
+            face_pieces(solid, f, sehne);
+        });
     }
     Ok(())
+}
+
+/// Stellt die Grobstücke zweier Gruppen bereit (beim ersten Gruppenpaar mit ihnen); sind beide
+/// noch nicht vernetzte Flächen, werden sie parallel vernetzt.
+pub(crate) fn load_pair(sa: &Side, ga: u32, sb: &Side, gb: u32) {
+    if let (Some(x), Some(y)) = (sa.pending(ga), sb.pending(gb)) {
+        let (da, db) = rayon::join(|| face_pieces(x.0, x.1, x.2), || face_pieces(y.0, y.1, y.2));
+        sa.fill(ga, Some(da));
+        sb.fill(gb, Some(db));
+    }
 }
 
 /// Grobstücke einer Fläche: aus dem Zwischenspeicher oder aus dem Netz nur dieser Fläche
@@ -343,8 +378,19 @@ fn face_pieces(solid: &Arc<Solid>, face: Id<Face>, sehne: f64) -> Arc<FacePieces
     }
     MESHED_FACES.fetch_add(1, AtomicOrdering::Relaxed);
     let mesh = tessellate_face(solid, face, &disc).ok();
-    let fp = Arc::new(FacePieces::new(solid, face, mesh.as_ref(), sehne));
+    let ctx = face_ctx(solid, face, sehne);
+    let fp = Arc::new(FacePieces::with_ctx(ctx, solid, face, mesh.as_ref(), sehne));
     with_entry(solid, sehne, |e| e.faces.entry(face).or_insert(fp).clone())
+}
+
+/// Angaben einer Fläche für die genaue Stufe (Lote), zwischengespeichert wie die Grobstücke, aber
+/// ohne zu vernetzen.
+pub(crate) fn face_ctx(solid: &Arc<Solid>, face: Id<Face>, sehne: f64) -> Arc<FaceCtx> {
+    if let Some(c) = with_entry(solid, sehne, |e| e.ctxs.get(&face).cloned()) {
+        return c;
+    }
+    let c = Arc::new(FaceCtx::new(solid, face));
+    with_entry(solid, sehne, |e| e.ctxs.entry(face).or_insert(c).clone())
 }
 
 pub(crate) fn bounds(points: impl Iterator<Item = DVec3>) -> (DVec3, DVec3) {
@@ -625,8 +671,10 @@ impl<'a> Side<'a> {
 
     /// Kosten der Gruppe `g` für die Reihenfolge gleich weiter Gruppenpaare: `(Art, Aufwand)`.
     /// Art: Ebene 0 (genaue Stücke, enge Schranken), analytisch gekrümmt 1, Freiform 2
-    /// (Abweichung in alle Richtungen, also viele genaue Lote). Aufwand: 0, wenn die Stücke
-    /// schon da sind, sonst die Zahl der Halbkanten der Fläche (Maß für das Vernetzen).
+    /// (Abweichung in alle Richtungen). Gekrümmte Flächen zuletzt, weil ihre Stücke oft viele
+    /// genaue Lote brauchen (Freiform-Wand gegen Ebene, zwei lange gekreuzte Rundungen, deren
+    /// schmale Streifendreiecke sich alle überlappen). Aufwand: 0, wenn die Stücke schon da sind,
+    /// sonst die Zahl der Halbkanten der Fläche (Maß für das Vernetzen).
     pub(crate) fn group_cost(&self, g: u32) -> (u32, u32) {
         let Group::Face {
             solid, face, part, ..
@@ -653,6 +701,11 @@ impl<'a> Side<'a> {
     /// Teil der Gruppe `g`; eine Fläche wird dabei beim ersten Zugriff vernetzt (bzw. aus dem
     /// Zwischenspeicher geholt).
     pub(crate) fn part(&self, g: u32) -> &Part<'a> {
+        self.fill(g, None)
+    }
+
+    /// Wie [`Self::part`]; `data` sind schon gebaute Grobstücke der Fläche (sonst bauen).
+    fn fill(&self, g: u32, data: Option<Arc<FacePieces>>) -> &Part<'a> {
         match &self.groups[g as usize] {
             Group::Ready(p) => p,
             Group::Face {
@@ -661,7 +714,7 @@ impl<'a> Side<'a> {
                 sehne,
                 part,
             } => part.get_or_init(|| {
-                let data = face_pieces(solid, *face, *sehne);
+                let data = data.unwrap_or_else(|| face_pieces(solid, *face, *sehne));
                 Part {
                     features: vec![Feature::Face {
                         solid,
@@ -670,6 +723,29 @@ impl<'a> Side<'a> {
                     tree: PartTree::Face(data),
                 }
             }),
+        }
+    }
+
+    /// Körper, Fläche und Sehne einer Flächengruppe.
+    pub(crate) fn face_of(&self, g: u32) -> Option<(&'a Arc<Solid>, Id<Face>, f64)> {
+        match &self.groups[g as usize] {
+            Group::Face {
+                solid, face, sehne, ..
+            } => Some((*solid, *face, *sehne)),
+            Group::Ready(_) => None,
+        }
+    }
+
+    /// Körper, Fläche und Sehne einer noch nicht bereitgestellten Flächengruppe.
+    fn pending(&self, g: u32) -> Option<(&'a Arc<Solid>, Id<Face>, f64)> {
+        match &self.groups[g as usize] {
+            Group::Face {
+                solid,
+                face,
+                sehne,
+                part,
+            } if part.get().is_none() => Some((*solid, *face, *sehne)),
+            _ => None,
         }
     }
 

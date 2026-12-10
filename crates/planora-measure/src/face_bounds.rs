@@ -5,13 +5,15 @@
 use planora_kernel::{Curve, Edge, Face, Id, Solid, Surface, UvRect};
 use planora_math::{DVec3, Frame, TAU};
 
-/// Rundungszuschlag der Quader in Einheiten von `f64::EPSILON · Lage`. Klein gegen
-/// `closest::MARGIN` (1e-12) bei üblicher Lage: Gleich weit entfernte Flächen haben dann Schranken,
-/// die sich um weniger als den Spielraum unterscheiden, und ein gefundener Abstand schneidet alle
-/// gleich weiten Flächenpaare ab (sonst würden große Flächen nur wegen des Zuschlags vernetzt).
-const PAD_ULPS: f64 = 4.0;
+/// Rundungszuschlag der Quader in Einheiten von `f64::EPSILON · Lage`. Die Suche behandelt
+/// Schranken, die sich um weniger als die Zuschläge zweier Quaderpaare unterscheiden, als gleich
+/// (`closest::tie_width`): Ein gefundener Abstand schneidet dann alle gleich weiten Flächenpaare
+/// ab, auch weit vom Ursprung.
+pub(crate) const PAD_ULPS: f64 = 4.0;
 
-/// Achsparalleler Quader, der jeden Punkt der Fläche enthält.
+/// Achsparalleler Quader, der jeden Punkt der Fläche enthält (bis auf Rundung: Der Zuschlag
+/// hängt an den Koordinaten des Quaders, nicht an Zwischengrößen wie einem fernen Flächenursprung;
+/// der Rest liegt weit unter der Kerntoleranz).
 ///
 /// - Freiform: Kontrollpunkte (konvexe Hülle bei positiven Gewichten).
 /// - Analytische Flächen: Quader aus Patch-Rechteck und Flächenart (Kreisbögen genau, Kugel und
