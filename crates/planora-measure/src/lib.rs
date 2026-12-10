@@ -48,6 +48,13 @@ pub fn foot_stats_for_tests() -> (u64, u64) {
     closest::foot_stats()
 }
 
+/// Nur für die Tests: Durchläufe über alle Flächen und gerechnete Stufen gekrümmter Flächen in
+/// `mass_properties`, seit Beginn dieses Threads (thread-lokal, andere Tests zählen nicht mit).
+#[doc(hidden)]
+pub fn mass_counters_for_tests() -> (u64, u64) {
+    mass::counters()
+}
+
 /// Nur für die Tests: die genauen Punkt-Abstände einzeln aufrufbar.
 #[doc(hidden)]
 pub mod testing {

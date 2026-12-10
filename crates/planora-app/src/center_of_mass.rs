@@ -503,7 +503,8 @@ impl CenterOfMassDialog {
     }
 
     /// Übernimmt die Auswahl ins Dokument: legt die Analyse an oder ändert sie. Liefert die
-    /// Kennung; `0`, wenn keine neue Analyse mehr geht (Grenze erreicht, mit Meldung).
+    /// Kennung; `0`, wenn keine neue Analyse angelegt wurde (an der Grenze der Analysen mit
+    /// Meldung).
     pub fn apply(&self, state: &mut AppState) -> u32 {
         match self.editing {
             Some(id) => {
@@ -511,8 +512,12 @@ impl CenterOfMassDialog {
                 id
             }
             None => {
+                // Nur die Grenze der Analysen bekommt diesen Text; andere Gründe für 0 (zu viele
+                // Körper, Zähler voll) bleiben ohne Meldung.
+                let full =
+                    state.document.materials().analyses.len() >= planora_feature::MAX_ANALYSES;
                 let id = state.document.add_center_of_mass(self.bodies.clone());
-                if id == 0 {
+                if id == 0 && full {
                     state.message = Some(tr!(
                         "analysis-limit-reached",
                         max = planora_feature::MAX_ANALYSES.to_string()

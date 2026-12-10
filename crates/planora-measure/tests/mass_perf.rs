@@ -221,7 +221,7 @@ fn check_plate(m: &BodyMass, t: f64) {
 }
 
 /// P1-22: Ein dünner Freiformkörper braucht höchstens 1,3-mal so lange wie ein dicker mit
-/// denselben Flächen (vorher rechnete er zweimal).
+/// denselben Flächen, und beide höchstens 10 ms (vorher rechneten beide zweimal).
 #[test]
 #[ignore = "Laufzeitmessung, nur im Release"]
 fn thin_freeform_body_at_most_1_3_times_a_thick_one() {
@@ -240,5 +240,12 @@ fn thin_freeform_body_at_most_1_3_times_a_thick_one() {
     assert!(
         thin <= thick.mul_f64(1.3),
         "thin {thin:?} vs thick {thick:?}"
+    );
+    // Absolute Schranke mit Reserve: gemessen (Task 10) 3,9 ms und 4,6 ms, vorher mit zweitem
+    // Durchlauf 6,9 ms und 7,0 ms.
+    let limit = Duration::from_millis(10);
+    assert!(
+        thin <= limit && thick <= limit,
+        "thin {thin:?}, thick {thick:?} > {limit:?}"
     );
 }

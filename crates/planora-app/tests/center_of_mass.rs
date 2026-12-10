@@ -1059,3 +1059,21 @@ fn limit_of_analyses_gives_a_message() {
         ))
     );
 }
+
+/// P1-35: Andere Gründe, aus denen keine Analyse entsteht (hier zu viele Körper), melden nicht
+/// fälschlich die Grenze der Analysen.
+#[test]
+fn too_many_bodies_is_not_the_analysis_limit() {
+    let mut a = Rig::new("planora-schwerpunkt-zu-viele");
+    let bodies: Vec<BodyKey> = (0..=planora_feature::MAX_ANALYSIS_BODIES as u32)
+        .map(|index| BodyKey {
+            feature: u64::MAX,
+            index,
+        })
+        .collect();
+    a.state().message = None;
+    let id = center_of_mass::CenterOfMassDialog::new(bodies).apply(a.state());
+    assert_eq!(id, 0);
+    assert!(a.state().document.materials().analyses.is_empty());
+    assert_eq!(a.state().message, None);
+}

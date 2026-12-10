@@ -266,6 +266,23 @@ pub fn mass_properties(solid: &Solid, tol: f64, cancel: Cancel) -> Result<BodyMa
     }
 }
 
+thread_local! {
+    /// Durchläufe von `integrate_body` und Stufen (`CurvedFace::advance`) in diesem Thread.
+    static COUNTERS: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
+}
+
+/// Stand der Zähler dieses Threads: (Durchläufe, Stufen).
+pub(crate) fn counters() -> (u64, u64) {
+    COUNTERS.with(Cell::get)
+}
+
+fn count(passes: u64, levels: u64) {
+    COUNTERS.with(|c| {
+        let (p, l) = c.get();
+        c.set((p + passes, l + levels));
+    });
+}
+
 /// Ergebnis eines Durchlaufs über alle Flächen.
 struct Run {
     total: [f64; N],
@@ -316,6 +333,7 @@ fn integrate_body(
     tol: f64,
     cancel: Cancel,
 ) -> Result<Run, MassError> {
+    count(1, 0);
     let mut works: Vec<Work> = Vec::with_capacity(geoms.len());
     for (g, plane) in geoms.iter().zip(planes) {
         if cancel() {
@@ -709,6 +727,7 @@ impl<'a> CurvedFace<'a> {
 
     /// Rechnet die nächste Stufe und gibt sie an Romberg.
     fn advance(&mut self, ctx: &Ctx) {
+        count(0, 1);
         let level = self.level;
         if level == 0 {
             self.signed = match &self.nurbs {
@@ -1278,6 +1297,79 @@ fn eigen_symmetric(m: DMat3) -> ([f64; 3], [DVec3; 3]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use planora_kernel::boolean::BoolOp;
+    use planora_kernel::primitives::{make_box, make_cylinder};
+    use planora_kernel::{AnalyticKernel, Kernel};
+    use planora_math::{DMat4, Tolerance};
+
+    fn never() -> bool {
+        false
+    }
+
+    /// Zylinder r 10, oben schräg (30°) abgeschnitten: Der Rand des Mantels ist im
+    /// Parameterraum gekrümmt, die Stufen sind nicht von Anfang an genau.
+    fn slanted_cylinder() -> Solid {
+        let tol = Tolerance::default();
+        let k = AnalyticKernel::default();
+        let c = make_cylinder(10.0, 60.0, &tol).unwrap();
+        let b = make_box(DVec3::splat(400.0), &tol).unwrap();
+        let place = DMat4::from_translation(DVec3::new(0.0, 0.0, 15.0))
+            * DMat4::from_rotation_y(30f64.to_radians())
+            * DMat4::from_translation(DVec3::new(-200.0, -200.0, 0.0));
+        let b = k.transform(&b, &place).unwrap();
+        k.boolean(&c, &b, BoolOp::Difference).unwrap()
+    }
+
+    /// Ein Durchlauf wie in `mass_properties`, Momentenbudget mit der Diagonale `diag`.
+    fn pass_with_diag(solid: &Solid, tol: f64, diag: Option<f64>) -> (Run, u64) {
+        let geoms: Vec<FaceGeom> = solid
+            .faces
+            .iter()
+            .map(|(id, _)| face_geom(solid, id))
+            .collect();
+        let bbox = bounding_box(solid, &geoms, &never).unwrap();
+        let len = 0.5 * (bbox.1 - bbox.0).length();
+        let ctx = Ctx {
+            o: 0.5 * (bbox.0 + bbox.1),
+            diag: diag.unwrap_or(2.0 * len),
+            floor: DEGREE.map(|d| 1e-15 * len.powi(d)),
+            weight: DEGREE.map(|d| len.powi(d - 2)),
+            rel: (0.1 * tol).clamp(1e-12, 1e-6),
+            limit: Cell::new(false),
+        };
+        let planes: Vec<Option<[f64; N]>> = geoms
+            .iter()
+            .map(|g| match &g.surface {
+                Surface::Plane { frame } => Some(plane_face(g, frame, &ctx)),
+                _ => None,
+            })
+            .collect();
+        let before = counters().1;
+        let run = integrate_body(&geoms, &planes, &ctx, tol, &never).unwrap();
+        (run, counters().1 - before)
+    }
+
+    /// P1-35: `integrate_body` hält die ersten Momente am Budget `share · V · Diagonale`. Mit der
+    /// echten Diagonale endet der Mantel auf der ersten Prüfstufe; ist das Momentenbudget (fast)
+    /// null, verfeinert er bis zur letzten Stufe und meldet „nicht erreicht“, obwohl Volumen,
+    /// zweite Momente und Fläche längst unter ihrem Budget liegen.
+    #[test]
+    fn first_moments_drive_the_refinement() {
+        let s = slanted_cylinder();
+        let tol = 1e-3;
+        let (run, levels) = pass_with_diag(&s, tol, None);
+        assert!(run.reached);
+        let (tight, more) = pass_with_diag(&s, tol, Some(1e-300));
+        assert!(
+            !tight.reached && more > levels,
+            "moment budget must drive refinement: {levels} vs {more} levels, reached {}",
+            tight.reached
+        );
+        // Volumen bleibt gleich genau (der Unterschied liegt nur an den weiteren Stufen).
+        let v = PI * 100.0 * 15.0;
+        assert!((run.total[VOL] - v).abs() <= 1e-9 * v);
+        assert!((tight.total[VOL] - v).abs() <= 1e-9 * v);
+    }
 
     /// P1-35: Ein Fehler nur in einem ersten Moment (Volumen, zweite Momente und Fläche genau)
     /// reicht, um weiter zu verfeinern.

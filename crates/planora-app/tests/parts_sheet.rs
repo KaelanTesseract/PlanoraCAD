@@ -2087,14 +2087,23 @@ fn title_material_is_computed_once_per_document_state() {
     let mixed = material(&st);
     assert_eq!(runs() - base, 3);
     assert_eq!(mixed, "verschieden");
+    // Körper aus- und wieder einblenden ändert den Inhaltsstand: Das Schriftfeld folgt.
+    let count = st.document.content_edit_count();
+    st.set_body_hidden(1, true);
+    assert!(st.document.content_edit_count() > count);
+    assert_eq!(material(&st), one);
+    assert_eq!(runs() - base, 4);
+    st.set_body_hidden(1, false);
+    assert_eq!(material(&st), mixed);
+    assert_eq!(runs() - base, 5);
     let english = planora_i18n::with_lang(&planora_i18n::english(), || {
         let a = material(&st);
         assert_eq!(material(&st), a);
         a
     });
-    assert_eq!(runs() - base, 4);
+    assert_eq!(runs() - base, 6);
     assert_eq!(english, "various");
     // Zurück auf Deutsch: neue Rechnung (der Speicher hält nur den letzten Stand).
     assert_eq!(material(&st), mixed);
-    assert_eq!(runs() - base, 5);
+    assert_eq!(runs() - base, 7);
 }
