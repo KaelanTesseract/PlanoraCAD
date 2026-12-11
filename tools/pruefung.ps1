@@ -1,0 +1,128 @@
+<#
+.SYNOPSIS
+  Voller Pruefungslauf fuer PlanoraCAD: fmt, Testliste, clippy, alle Tests (nextest),
+  Doku-Tests, Messtests im Release-Build, cargo deny.
+
+.DESCRIPTION
+  Ohne Schalter: prueft den Arbeitsordner, in dem das Skript liegt, unter Windows.
+  Mit -Linux:    prueft den aktuellen Commit (HEAD) in WSL Ubuntu (Benutzer ci) in einem
+                 frischen Klon; das erledigt tools/pruefung.sh, danach wird dort aufgeraeumt.
+
+  Nur ein Lauf je System gleichzeitig: weitere Laeufe warten, bis der vorige fertig ist.
+  Die letzte Zeile lautet "ERGEBNIS: GRUEN" oder "ERGEBNIS: ROT"; das vollstaendige Protokoll
+  liegt in %USERPROFILE%\pruefung-logs (Windows) bzw. ~/pruefung-logs (WSL).
+
+.EXAMPLE
+  powershell -File tools\pruefung.ps1
+  powershell -File tools\pruefung.ps1 -Linux
+  powershell -File tools\pruefung.ps1 -Aufraeumen     # danach target dieses Ordners loeschen
+#>
+param(
+    [switch]$Linux,
+    [string]$Stand = "",
+    [int]$Jobs = 16,
+    [switch]$Aufraeumen
+)
+
+$ErrorActionPreference = "Stop"
+$Repo = Split-Path -Parent $PSScriptRoot
+Set-Location $Repo
+
+if ($Linux) {
+    if ($Stand -eq "") {
+        $Stand = (git rev-parse HEAD).Trim()
+        if ((git status --porcelain --untracked-files=no) -ne $null) {
+            Write-Warning "Nicht eingecheckte Aenderungen werden in WSL NICHT mitgeprueft (nur der Commit $Stand)."
+        }
+    }
+    # WSL klont aus dem Hauptarchiv; alle Arbeitsordner teilen sich dessen Commits.
+    $common = (git rev-parse --path-format=absolute --git-common-dir).Trim()
+    $haupt = Split-Path -Parent $common
+    $toWsl = { param($p) $p = $p -replace '\\', '/'; "/mnt/" + $p.Substring(0, 1).ToLower() + $p.Substring(2) }
+    $skript = & $toWsl (Join-Path $Repo "tools/pruefung.sh")
+    $quelle = & $toWsl $haupt
+    wsl.exe -d Ubuntu -u ci --exec bash $skript $Stand --jobs $Jobs --quelle $quelle
+    exit $LASTEXITCODE
+}
+
+$env:CARGO_INCREMENTAL = "0"
+$env:CARGO_PROFILE_DEV_DEBUG = "0"
+$env:CARGO_PROFILE_TEST_DEBUG = "0"
+$env:CARGO_PROFILE_RELEASE_DEBUG = "0"
+$env:CARGO_BUILD_JOBS = "$Jobs"
+$env:CARGO_TERM_COLOR = "never"
+
+$logDir = Join-Path $env:USERPROFILE "pruefung-logs"
+New-Item -ItemType Directory -Force $logDir | Out-Null
+$ordner = Split-Path -Leaf $Repo
+$log = Join-Path $logDir ("{0}-{1}.log" -f (Get-Date -Format "yyyyMMdd-HHmmss"), $ordner)
+
+# Sperre: nur ein Windows-Lauf gleichzeitig (Platte und Kerne).
+$sperrDatei = Join-Path $env:TEMP "planora-pruefung.lock"
+$sperre = $null
+$gewartet = $false
+while ($sperre -eq $null) {
+    try {
+        $sperre = [System.IO.File]::Open($sperrDatei, "OpenOrCreate", "ReadWrite", "None")
+    } catch {
+        if (-not $gewartet) { Write-Host "Ein anderer Pruefungslauf laeuft, warte ..."; $gewartet = $true }
+        Start-Sleep -Seconds 20
+    }
+}
+
+$rot = $false
+$zusammenfassung = @()
+function Invoke-Schritt([string]$Titel, [string[]]$Befehle) {
+    $beginn = Get-Date
+    $rc = 0
+    foreach ($Befehl in $Befehle) {
+        Add-Content -Path $log -Value "=== ${Titel}: $Befehl" -Encoding utf8
+        cmd /c "$Befehl >> `"$log`" 2>&1"
+        if ($LASTEXITCODE -ne 0) { $rc = $LASTEXITCODE }
+    }
+    $dauer = (Get-Date) - $beginn
+    $text = "{0,-28} {1,-7} {2,3} min {3:00} s" -f $Titel, $(if ($rc -eq 0) { "OK" } else { "FEHLER" }), [int][math]::Floor($dauer.TotalMinutes), $dauer.Seconds
+    Add-Content -Path $log -Value "--- EXIT $rc" -Encoding utf8
+    if ($rc -ne 0) { $script:rot = $true }
+    $script:zusammenfassung += $text
+    Write-Host $text
+}
+
+$gesamt = Get-Date
+try {
+    Set-Content -Path $log -Value ("Stand: " + (git log --oneline -1)) -Encoding utf8
+    # `cargo fmt --all` bricht unter Windows mit "os error 206" ab, darum je Crate.
+    $fmt = Get-ChildItem (Join-Path $Repo "crates") -Directory |
+        Where-Object { Test-Path (Join-Path $_.FullName "Cargo.toml") } |
+        ForEach-Object { "cargo fmt -p $($_.Name) -- --check" }
+    Invoke-Schritt "fmt" $fmt
+    Invoke-Schritt "Testliste (all.rs)" "python tools\bundle-tests.py --check"
+    Invoke-Schritt "clippy" "cargo clippy --workspace --all-targets -- -D warnings"
+    Invoke-Schritt "Tests (nextest)" "cargo nextest run --workspace --no-fail-fast"
+    Invoke-Schritt "Doku-Tests" "cargo test --workspace --doc"
+    Invoke-Schritt "Messtests (release, ignored)" ("cargo nextest run --cargo-profile release --no-fail-fast " +
+        "-p planora-sketch -p planora-feature -p planora-app -p planora-kernel -p planora-render " +
+        "-p planora-project --run-ignored only")
+    Invoke-Schritt "cargo deny" "cargo deny check"
+    # Das SDK (sdk/) ist ein eigener Arbeitsbereich mit eigenem Cargo.lock und eigener deny.toml.
+    Invoke-Schritt "SDK" @(
+        "cd sdk && cargo clippy --workspace --all-targets -- -D warnings",
+        "cd sdk && cargo test --workspace --no-fail-fast",
+        "cd sdk && cargo deny check")
+} finally {
+    $sperre.Close()
+}
+
+if ($Aufraeumen) {
+    Remove-Item -Recurse -Force (Join-Path $Repo "target") -ErrorAction SilentlyContinue
+}
+
+$dauer = (Get-Date) - $gesamt
+$tests = Select-String -Path $log -Pattern "^\s*Summary \[" | ForEach-Object { "Tests: " + $_.Line.Trim() }
+$ende = @("", "=== ZUSAMMENFASSUNG ($ordner)") + $zusammenfassung + $tests +
+    ("Gesamt: {0} min {1} s" -f [int][math]::Floor($dauer.TotalMinutes), $dauer.Seconds) +
+    $(if ($rot) { "ERGEBNIS: ROT" } else { "ERGEBNIS: GRUEN" })
+Add-Content -Path $log -Value $ende -Encoding utf8
+$ende | ForEach-Object { Write-Host $_ }
+Write-Host "Log: $log"
+if ($rot) { exit 1 } else { exit 0 }

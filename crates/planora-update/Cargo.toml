@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+# Alle Integrationstests in EINEM Programm, siehe tests/all.rs und tools/bundle-tests.py.
+autotests = false
+
 [features]
 # Testschalter für eine lokale Update-Quelle (nur für die Echtprobe auf dem Entwicklungsrechner):
 # Release-Liste aus PLANORA_UPDATE_TEST_API und Downloads über http://127.0.0.1:<port>/…
@@ -27,3 +30,7 @@ ureq.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
