@@ -592,15 +592,22 @@ pub fn fmt_len(mm: f64) -> String {
     format!("{} {}", fmt_len_num(mm), current_unit().symbol())
 }
 
+/// Zahl mit mindestens `base` Nachkommastellen und so vielen mehr, dass ein Wert ≠ 0 mindestens
+/// drei gültige Ziffern zeigt (höchstens 9 Nachkommastellen). Für Flächen, Volumen, Trägheit
+/// und Massen: in Meter wären sie sonst „0,000“. Übliche Werte in mm und Zoll bleiben gleich.
+pub fn fmt_num_min_sig(v: f64, base: usize) -> String {
+    let decimals = if v.is_finite() && v != 0.0 {
+        let needed = 2 - v.abs().log10().floor() as i32;
+        (needed.clamp(0, 9) as usize).max(base).min(9.max(base))
+    } else {
+        base
+    };
+    fmt_num(v, decimals)
+}
+
 /// Fläche (in mm²) mit Kurzzeichen.
 pub fn fmt_area(mm2: f64) -> String {
-    let unit = current_unit();
-    let f = unit.mm_per_unit();
-    format!(
-        "{} {}",
-        fmt_num(mm2 / (f * f), unit.decimals()),
-        unit.area_symbol()
-    )
+    format!("{} {}", fmt_area_num(mm2), current_unit().area_symbol())
 }
 
 /// Volumen (in mm³) mit Kurzzeichen.
@@ -609,7 +616,7 @@ pub fn fmt_volume(mm3: f64) -> String {
     let f = unit.mm_per_unit();
     format!(
         "{} {}",
-        fmt_num(mm3 / (f * f * f), unit.decimals()),
+        fmt_num_min_sig(mm3 / (f * f * f), unit.decimals()),
         unit.volume_symbol()
     )
 }
@@ -618,7 +625,7 @@ pub fn fmt_volume(mm3: f64) -> String {
 pub fn fmt_area_num(mm2: f64) -> String {
     let unit = current_unit();
     let f = unit.mm_per_unit();
-    fmt_num(mm2 / (f * f), unit.decimals())
+    fmt_num_min_sig(mm2 / (f * f), unit.decimals())
 }
 
 /// Kurzzeichen der aktuellen Längeneinheit (für `{ $unit }` in Meldungen).

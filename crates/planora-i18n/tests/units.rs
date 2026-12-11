@@ -91,6 +91,10 @@ fn lengths_parse_and_format_in_cm_and_m() {
     with_unit(Meter, || {
         assert_eq!(fmt_len(20.0), "0,02000 m");
         assert_eq!(fmt_volume(1.0e9), "1,00000 m³");
+        // Kleine Flächen und Volumen behalten drei gültige Ziffern.
+        assert_eq!(fmt_volume(1000.0), "0,00000100 m³");
+        assert_eq!(fmt_area(100.0), "0,000100 m²");
+        assert_eq!(fmt_volume(1.0), "0,000000001 m³");
     });
     // Die Liste kennt jede Einheit genau einmal, mm zuerst.
     assert_eq!(DisplayUnit::ALL, [Millimeter, Zentimeter, Meter, Zoll]);

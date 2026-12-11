@@ -58,13 +58,23 @@ pub fn current_mass_units() -> MassUnits {
     mass_units(length_unit(planora_i18n::current_unit()))
 }
 
-/// Zahl mit drei Nachkommastellen, Dezimaltrenner der Sprache und Leerzeichen zwischen den
-/// Tausendern („6 000,000“). Nicht endliche Werte ergeben „–“ (nie NaN in der Anzeige).
+/// Zahl mit drei Nachkommastellen, Dezimaltrenner der Sprache und Leerzeichen zwischen
+/// den Tausendern („6 000,000“). Nicht endliche Werte ergeben „–“ (nie NaN in der Anzeige).
 pub fn fmt3(v: f64) -> String {
+    group_digits(v, |v| planora_i18n::fmt_num(v, 3))
+}
+
+/// Wie [`fmt3`], bei kleinen Werten mit mehr Nachkommastellen (bis drei gültige Ziffern, höchstens
+/// neun): für Flächen, Volumen und Trägheit, damit sie in Meter nicht als „0,000“ verschwinden.
+pub fn fmt3_sig(v: f64) -> String {
+    group_digits(v, |v| planora_i18n::fmt_num_min_sig(v, 3))
+}
+
+fn group_digits(v: f64, format: impl Fn(f64) -> String) -> String {
     if !v.is_finite() {
         return dash();
     }
-    let s = planora_i18n::fmt_num(v, 3);
+    let s = format(v);
     let sep = planora_i18n::current().decimal();
     let (sign, rest) = match s.strip_prefix('-') {
         Some(r) => ("-", r),
@@ -351,7 +361,7 @@ pub fn sheet(state: &AppState, cache: &mut MassCache, keys: &[BodyKey], acc: Acc
         Total::Failed => {}
         Total::Open { area, bbox } => {
             prefix = "\u{2248} ";
-            values[3] = fmt3(area * k * k);
+            values[3] = fmt3_sig(area * k * k);
             values[4] = fmt3_triple((bbox.1 - bbox.0) * k);
         }
         Total::Known {
@@ -364,8 +374,8 @@ pub fn sheet(state: &AppState, cache: &mut MassCache, keys: &[BodyKey], acc: Acc
             if *approx {
                 prefix = "\u{2248} ";
             }
-            values[1] = fmt3(mass.volume * k.powi(3));
-            values[3] = fmt3(mass.area * k * k);
+            values[1] = fmt3_sig(mass.volume * k.powi(3));
+            values[3] = fmt3_sig(mass.area * k * k);
             values[4] = fmt3_triple((mass.bbox.1 - mass.bbox.0) * k);
             // Gemischt ohne Mittelpunkt (wie der Schwerpunkt-Befehl, Spec §6).
             if *cover != Cover::Mixed {
@@ -411,7 +421,7 @@ pub fn sheet(state: &AppState, cache: &mut MassCache, keys: &[BodyKey], acc: Acc
             .into_iter()
             .map(|(r, c, l)| {
                 let v = match m {
-                    Some(m) => format!("{prefix}{}", fmt3(m.col(c)[r])),
+                    Some(m) => format!("{prefix}{}", fmt3_sig(m.col(c)[r])),
                     None if pending => computing(),
                     None => dash(),
                 };
@@ -424,7 +434,7 @@ pub fn sheet(state: &AppState, cache: &mut MassCache, keys: &[BodyKey], acc: Acc
     let mut principal = Vec::new();
     for n in 0..3 {
         let v = match tensors {
-            Some(t) => format!("{prefix}{}", fmt3(t.2[n])),
+            Some(t) => format!("{prefix}{}", fmt3_sig(t.2[n])),
             None if pending => computing(),
             None => dash(),
         };

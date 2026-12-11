@@ -201,9 +201,12 @@ fn centimeter_and_meter_can_be_chosen_and_are_saved() {
     assert!(text.contains("\"length_unit\": \"m\""), "{text}");
 
     // Die gespeicherte Kennung kommt beim nächsten Start als dieselbe Einheit zurück.
-    let loaded = fs::read_to_string(&app.ws.config_path).unwrap();
-    assert!(loaded.contains("\"m\""));
-    assert_eq!(DisplayUnit::from_id("m"), Some(DisplayUnit::Meter));
+    let loaded = Config::read_from(&app.ws.config_path).unwrap();
+    assert_eq!(loaded.length_unit.as_deref(), Some("m"));
+    assert_eq!(
+        loaded.length_unit.as_deref().and_then(DisplayUnit::from_id),
+        Some(DisplayUnit::Meter)
+    );
 
     planora_i18n::set_global(planora_i18n::german());
     planora_i18n::set_global_unit(DisplayUnit::Millimeter);

@@ -835,7 +835,7 @@ fn mass_rows(
     material: Option<&planora_material::Material>,
 ) {
     use crate::mass_cache::MassState;
-    use crate::properties_dialog::{computing, current_mass_units, dash, fmt3};
+    use crate::properties_dialog::{computing, current_mass_units, dash, fmt3, fmt3_sig};
     row(
         ui,
         &tr!("props-material"),
@@ -869,12 +869,12 @@ fn mass_rows(
         ui,
         &tr!("props-volume"),
         theme::value(text(&|m| {
-            format!("{} {}", fmt3(m.volume * k * k * k), units.volume)
+            format!("{} {}", fmt3_sig(m.volume * k * k * k), units.volume)
         })),
     );
     let area = match mass {
-        MassState::Open { area, .. } => format!("≈ {} {}", fmt3(area * k * k), units.area),
-        _ => text(&|m| format!("{} {}", fmt3(m.area * k * k), units.area)),
+        MassState::Open { area, .. } => format!("≈ {} {}", fmt3_sig(area * k * k), units.area),
+        _ => text(&|m| format!("{} {}", fmt3_sig(m.area * k * k), units.area)),
     };
     row(ui, &tr!("props-surface"), theme::value(area));
     row(

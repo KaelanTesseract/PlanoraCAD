@@ -525,13 +525,27 @@ fn properties_in_m_show_kg_and_m3() {
         let mut a = single_cube("planora-eig-m");
         a.open_for(&[0]);
         let f = a.computed();
-        // 10 mm Würfel: 0,000001 m³ (die Anzeige hat wie sonst drei Nachkommastellen).
-        assert_eq!(f.value_of(&tr("properties-volume")), "0,000 m³");
+        // 10 mm Würfel: 0,000001 m³; drei gültige Ziffern, nicht „0,000“.
+        assert_eq!(f.value_of(&tr("properties-volume")), "0,00000100 m³");
         // 7,85 g Stahl = 0,00785 kg
         assert_eq!(f.value_of(&mass_label()), "0,008 kg");
         assert!(f.value_of(&tr("properties-density")).ends_with(" kg/m³"));
         assert!(f.value_of(&tr("properties-area")).ends_with(" m²"));
     });
+}
+
+#[test]
+fn one_cm3_in_m_shows_three_significant_digits() {
+    use planora_app::properties_dialog::{fmt3, fmt3_sig};
+    planora_i18n::with_unit(planora_i18n::DisplayUnit::Meter, || {
+        assert_eq!(fmt3_sig(0.000001), "0,00000100");
+        assert_eq!(fmt3(0.000001), "0,000");
+        assert_eq!(planora_i18n::fmt_volume(1000.0), "0,00000100 m³");
+        assert_eq!(planora_i18n::fmt_area(100.0), "0,000100 m²");
+    });
+    // In mm bleibt es bei drei Stellen.
+    assert_eq!(fmt3(6000.0), "6 000,000");
+    assert_eq!(fmt3(0.5), "0,500");
 }
 
 #[test]
