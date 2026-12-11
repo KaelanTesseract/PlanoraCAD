@@ -3,7 +3,7 @@
 use planora_app::interference_job::{PairOutcome, candidate_pairs, check_pair};
 use planora_kernel::Solid;
 use planora_kernel::boolean::{BoolOp, BooleanError, boolean};
-use planora_kernel::primitives::{make_box, make_cylinder, make_sphere};
+use planora_kernel::primitives::{make_box, make_cylinder, make_sphere, make_torus};
 use planora_math::{DMat4, DVec3, Tolerance};
 use std::sync::atomic::AtomicBool;
 
@@ -152,5 +152,24 @@ fn cylinder_on_box_with_tangent_rim_is_a_contact() {
     assert!(matches!(
         run(&a, &cyl, true).outcome,
         PairOutcome::Contact { .. }
+    ));
+}
+
+#[test]
+fn ring_in_groove_is_contact_with_option_and_clear_without() {
+    let tol = Tolerance::default();
+    let ring = || {
+        make_torus(10.0, 2.0)
+            .transformed(&DMat4::from_translation(DVec3::new(20.0, 20.0, 10.0)))
+            .unwrap()
+    };
+    let block = boxed(DVec3::new(40.0, 40.0, 10.0), DVec3::ZERO);
+    let block = boolean(&block, &ring(), BoolOp::Difference, &tol).unwrap();
+    let with = run(&block, &ring(), true);
+    assert!(matches!(with.outcome, PairOutcome::Contact { .. }));
+    assert!(!with.contact_unsupported);
+    assert!(matches!(
+        run(&block, &ring(), false).outcome,
+        PairOutcome::Clear
     ));
 }

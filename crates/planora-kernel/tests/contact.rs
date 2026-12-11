@@ -1,8 +1,11 @@
 //! Berührprüfung (`coincident_contacts`): Flächen an Flächen auf derselben Trägerfläche.
 
 use planora_kernel::boolean::{BooleanError, coincident_contacts, coincident_contacts_cancellable};
+use planora_kernel::primitives::make_torus;
 use planora_kernel::*;
+use planora_math::nurbs::NurbsCurve;
 use planora_math::*;
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 const CHORD: f64 = 0.01;
@@ -141,31 +144,139 @@ fn cone_in_cone_seat() {
     assert!(!r.unsupported_surfaces);
 }
 
+/// Scheibe mit gerundeter Kante: ein Torusstück als Mantelrand (Profile müssen die Achse
+/// berühren, ein ganzer Torus lässt sich nicht drehen).
+fn rounded_disc() -> Solid {
+    let chain = ProfileLoop {
+        start: DVec2::ZERO,
+        segments: vec![
+            Segment::Line {
+                to: DVec2::new(3.0, 0.0),
+            },
+            Segment::Arc {
+                center: DVec2::new(3.0, 1.0),
+                sweep: PI / 2.0,
+            },
+            Segment::Line {
+                to: DVec2::new(0.0, 1.0),
+            },
+        ],
+    };
+    k().revolve(&chain, &Frame::WORLD).unwrap()
+}
+
 #[test]
-fn torus_pair_is_reported_unsupported() {
-    // Scheibe mit gerundeter Kante: ein Torusstück als Mantelrand (Profile müssen die Achse
-    // berühren, ein ganzer Torus lässt sich nicht drehen).
-    let ring = || {
-        let chain = ProfileLoop {
+fn identical_rounded_discs_are_no_contact() {
+    // Die Torusflächen sind deckungsgleich und werden geprüft, die Normalen zeigen aber in
+    // dieselbe Richtung: keine Berührung, und nichts bleibt ungeprüft.
+    let (a, b) = (rounded_disc(), rounded_disc());
+    let r = coincident_contacts(&a, &b, &tol(), CHORD).unwrap();
+    assert!(r.outlines.is_empty());
+    assert!(!r.unsupported_surfaces);
+}
+
+/// Quader 40 × 40 × 10 mit Nut für einen Ring (R 10, r 2, Mitte (20, 20, 10)) und der Ring.
+fn block_with_groove_and_ring() -> (Solid, Solid) {
+    let ring = || moved(&make_torus(10.0, 2.0), DVec3::new(20.0, 20.0, 10.0));
+    let block = cuboid(DVec3::ZERO, DVec3::new(40.0, 40.0, 10.0));
+    let block = k().boolean(&block, &ring(), BoolOp::Difference).unwrap();
+    (block, ring())
+}
+
+#[test]
+fn torus_in_matching_groove_touches() {
+    let (block, ring) = block_with_groove_and_ring();
+    let r = coincident_contacts(&block, &ring, &tol(), CHORD).unwrap();
+    assert!(!r.unsupported_surfaces);
+    assert!(!r.outlines.is_empty());
+    for p in r.outlines.iter().flatten() {
+        let d = (p.x - 20.0).hypot(p.y - 20.0);
+        assert!((p.z - 10.0).abs() < 1e-6, "Punkt {p} nicht auf z = 10");
+        assert!(
+            (d - 8.0).abs() < 1e-6 || (d - 12.0).abs() < 1e-6,
+            "Abstand zur Achse {d}"
+        );
+    }
+}
+
+#[test]
+fn tori_with_tilted_axes_are_still_unsupported_where_they_meet() {
+    // Verschiedene Tori mit gegeneinander gekippter Achse: kein gemeinsamer Schnitt berechenbar.
+    let a = make_torus(10.0, 2.0);
+    let b = k()
+        .transform(&make_torus(10.0, 2.0), &DMat4::from_rotation_x(PI / 2.0))
+        .unwrap();
+    let r = coincident_contacts(&a, &b, &tol(), CHORD).unwrap();
+    assert!(r.unsupported_surfaces);
+    assert!(r.outlines.is_empty());
+}
+
+/// Die Kurve, die (20, 0) und (20, 20) verbindet, mit
+/// den Stützpunkten in der Reihenfolge `forward` (sonst rückwärts).
+fn wavy_edge(forward: bool) -> NurbsCurve {
+    let mut pts = vec![
+        DVec3::new(20.0, 0.0, 0.0),
+        DVec3::new(25.0, 5.0, 0.0),
+        DVec3::new(25.0, 15.0, 0.0),
+        DVec3::new(20.0, 20.0, 0.0),
+    ];
+    if !forward {
+        pts.reverse();
+    }
+    NurbsCurve::new(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        pts,
+        vec![1.0; 4],
+    )
+    .unwrap()
+}
+
+#[test]
+fn matching_freeform_faces_touch() {
+    let left = Profile {
+        outer: ProfileLoop {
             start: DVec2::ZERO,
             segments: vec![
                 Segment::Line {
-                    to: DVec2::new(3.0, 0.0),
+                    to: DVec2::new(20.0, 0.0),
                 },
-                Segment::Arc {
-                    center: DVec2::new(3.0, 1.0),
-                    sweep: PI / 2.0,
+                Segment::Nurbs {
+                    curve: Arc::new(wavy_edge(true)),
                 },
                 Segment::Line {
-                    to: DVec2::new(0.0, 1.0),
+                    to: DVec2::new(0.0, 20.0),
+                },
+                Segment::Line { to: DVec2::ZERO },
+            ],
+        },
+        holes: vec![],
+    };
+    let right = Profile {
+        outer: ProfileLoop {
+            start: DVec2::new(20.0, 0.0),
+            segments: vec![
+                Segment::Line {
+                    to: DVec2::new(40.0, 0.0),
+                },
+                Segment::Line {
+                    to: DVec2::new(40.0, 20.0),
+                },
+                Segment::Line {
+                    to: DVec2::new(20.0, 20.0),
+                },
+                Segment::Nurbs {
+                    curve: Arc::new(wavy_edge(false)),
                 },
             ],
-        };
-        k().revolve(&chain, &Frame::WORLD).unwrap()
+        },
+        holes: vec![],
     };
-    let (a, b) = (ring(), ring());
+    let a = extrude(&left, &Frame::WORLD, 10.0, &tol()).unwrap();
+    let b = extrude(&right, &Frame::WORLD, 10.0, &tol()).unwrap();
     let r = coincident_contacts(&a, &b, &tol(), CHORD).unwrap();
-    assert!(r.unsupported_surfaces);
+    assert!(!r.unsupported_surfaces);
+    assert!(!r.outlines.is_empty());
 }
 
 #[test]

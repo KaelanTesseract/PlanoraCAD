@@ -59,7 +59,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10c ab Z. 4164, 10d a
 | offene-punkte.md:4208 | Knopf „Zurück“ im Ergebnisfenster weicht von Fusion ab | P2-13 | offen |
 | offene-punkte.md:4209 | Zeile „nicht berechenbar“ statt Volumen | P2-13 | offen |
 | offene-punkte.md:4210 | Halbdurchsichtige Darstellung der Überschneidungen, eigene Farbwahl | – | verschoben nach TP 29 (Interferenz-Farben) |
-| offene-punkte.md:4211 | Berührungen an Torus- und Freiformflächen nicht erkannt | P2-14 | offen |
+| offene-punkte.md:4211 | Berührungen an Torus- und Freiformflächen nicht erkannt | P2-14 | erledigt (Task 10) |
 | offene-punkte.md:4212 | Netzkörper und ausgeblendete Körper werden nicht geprüft | P2-15 | offen |
 | offene-punkte.md:4213 | `MIN_OVERLAP_VOLUME` fest 1e-6 mm³, wächst nicht mit Größe | P2-16 | offen |
 | offene-punkte.md:4214 | `model.interference` nutzt noch einfaches `boolean` | – | verschoben nach Plug-in-Schnittstelle (nach 1.1) |
