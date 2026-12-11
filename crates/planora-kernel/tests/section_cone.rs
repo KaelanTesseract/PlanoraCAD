@@ -6,8 +6,7 @@ use planora_kernel::boolean::{
 };
 use planora_kernel::primitives::make_cone;
 use planora_kernel::{
-    Curve, Face, Id, ProfileLoop, SectionError, SectionPiece, Segment, Solid, Surface, revolve,
-    section_by_plane,
+    Curve, Face, Id, ProfileLoop, SectionPiece, Segment, Solid, Surface, revolve, section_by_plane,
 };
 use planora_math::nurbs::{MAX_COORD, MAX_WEIGHT, MIN_WEIGHT};
 use planora_math::{DVec2, DVec3, Frame, TAU, Tolerance};
@@ -659,7 +658,7 @@ fn boolean_plane_cone_still_unsupported() {
 }
 
 #[test]
-fn torus_still_refused() {
+fn general_torus_is_cut() {
     let t = tol();
     let chain = ProfileLoop {
         start: DVec2::new(0.0, -2.0),
@@ -678,16 +677,14 @@ fn torus_still_refused() {
     };
     let solid = revolve(&chain, &Frame::WORLD, &t).unwrap();
     let plane = Frame::from_origin_normal(DVec3::new(5.0, 0.0, 0.0), normal(0.5, 0.2));
-    let err = section_by_plane(&solid, &plane, None, &t).unwrap_err();
-    assert!(
-        matches!(
-            err,
-            SectionError::Unsupported {
-                surface: "Torus",
-                ..
-            }
-        ),
-        "{err:?}"
-    );
-    assert!(!err.to_string().is_empty());
+    let ps = section_by_plane(&solid, &plane, None, &t).unwrap();
+    assert!(!ps.is_empty());
+    for p in &ps {
+        let s = Seg::new(p.curve.clone(), p.t0, p.t1);
+        for i in 0..=16 {
+            let q = s.at(i as f64 / 16.0);
+            let d = plane.z.dot(q - plane.origin).abs();
+            assert!(d < 2e-5, "{q:?}: {d}");
+        }
+    }
 }

@@ -37,7 +37,10 @@ pub use nurbs_ssi::{
     SsiOutcome, intersect_nurbs,
 };
 pub use roots::{CurveSurface, Root, curve_surface_roots, seg_intersections};
-pub use section::{SectionError, SectionPiece, section_by_plane, silhouette};
+pub use section::{
+    SectionError, SectionPartial, SectionPiece, section_by_plane, section_by_plane_partial,
+    silhouette,
+};
 pub use seg::{Seg, reverse_loop};
 pub use select::{Piece, Side, select_piece};
 pub use sew::sew;
@@ -61,7 +64,7 @@ use std::sync::atomic::AtomicBool;
 /// `0,8 · NURBS_FIT_TOL` auf beiden Flächen; ihr Haltepunkt auf einer Randkante (etwa der Naht)
 /// kann deshalb bis etwa `√2 · 0,8 · NURBS_FIT_TOL ≈ 1,1e-5` neben dem exakten Kantenpunkt liegen.
 /// Die doppelte Kantentoleranz deckt das mit Abstand ab und ist klein gegen jedes Bauteilmaß.
-pub(crate) const NURBS_NODE_TOL: f64 = 2.0 * NURBS_EDGE_TOL;
+pub const NURBS_NODE_TOL: f64 = 2.0 * NURBS_EDGE_TOL;
 
 /// Toleranz für Pipeline-Schritte mit Freiformbeteiligung: `tol.linear` mindestens
 /// [`NURBS_NODE_TOL`]; ohne Freiformbeteiligung unverändert `tol` (analytische Wege bitgleich).

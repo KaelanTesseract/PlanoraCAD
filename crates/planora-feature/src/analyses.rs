@@ -1179,8 +1179,9 @@ impl Document {
     }
 
     /// Auge am Ordner „Analyse“ (ein einziger Rückgängig-Schritt, wenn sich etwas ändert):
-    /// `true` blendet alle Schwerpunkte ein und, weil höchstens ein Querschnitt sichtbar ist,
-    /// genau einen Querschnitt: Ist schon einer sichtbar, bleibt er; sonst der zuletzt sichtbare,
+    /// `true` blendet alle Schwerpunkte ein und lässt von den Querschnitten
+    /// genau einen sichtbar (beim Laden bleiben die gespeicherten Sichtbarkeiten, hier werden die
+    /// übrigen ausgeblendet): Ist schon einer sichtbar, bleibt er; sonst der zuletzt sichtbare,
     /// wenn es ihn noch gibt, sonst der neueste (letzte der Liste). `false` blendet alles aus.
     pub fn set_all_analyses_visible(&mut self, on: bool) {
         let analyses = &mut self.materials.analyses;

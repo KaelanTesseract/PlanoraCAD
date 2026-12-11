@@ -4736,6 +4736,10 @@ section-contour-unavailable = { $n ->
     [one] Exact contour not available for 1 body
    *[other] Exact contour not available for { $n } bodies
 }
+section-contour-partial = Exact contour not available for { $n ->
+    [one] one face
+   *[other] { $n } faces
+}
 section-contour-pending = Calculating exact contour …
 min-radius-computing = computing …
 min-radius-failed = calculation failed
@@ -4882,7 +4886,6 @@ interference-pick-bodies = Click bodies in the view or in the browser.
 interference-remove = Remove
 interference-contacts = Include Coincident Faces
 interference-compute = Compute
-interference-mesh-note = Mesh bodies are not checked: { $names }
 interference-too-few = At least two checkable bodies are needed.
 interference-none-found = No interferences found
 interference-running = Computing interferences …
@@ -4906,8 +4909,9 @@ interference-col-body1 = Body 1
 interference-col-body2 = Body 2
 interference-col-volume = Volume
 interference-not-computable = not computable
+interference-mesh-overlap = Overlap (mesh)
+interference-mesh-no-volume = No volume can be computed for mesh bodies
 interference-show-all = Show All Interferences
-interference-hidden-note = Hidden bodies are not checked: { $names }
 interference-contact-unsupported = Contacts on torus and freeform faces are not detected
 interference-stale = The model has changed
 interference-recompute = Recompute

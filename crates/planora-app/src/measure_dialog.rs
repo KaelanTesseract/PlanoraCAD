@@ -467,6 +467,11 @@ fn section_body(t: &MeasureTarget) -> Option<usize> {
         MeasureTarget::SectionEdge { body, .. } | MeasureTarget::SectionRegion { body, .. } => {
             Some(body)
         }
+        // Ein Fangpunkt einer Schnittkante gehört zu deren Kontur und fällt mit ihr weg.
+        MeasureTarget::Point {
+            origin: Some(PointOrigin::Snap { on, .. }),
+            ..
+        } => section_body(&on.target()),
         _ => None,
     }
 }

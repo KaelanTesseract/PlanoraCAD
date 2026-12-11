@@ -26,6 +26,8 @@ Die Texte stammen aus der Entwicklung und sind entsprechend genau. Viele Abschni
 - [Zugänglichkeit](#zugänglichkeit)
 - [Isokurvenanalyse](#isokurvenanalyse)
 - [Krümmungskammanalyse](#krümmungskammanalyse)
+- [Querschnittanalyse](#querschnittanalyse)
+- [Interferenz](#interferenz)
 - [Messen](#messen)
 - [Material und physikalische Eigenschaften](#material-und-physikalische-eigenschaften)
 - [Feature-Baum](#feature-baum)
@@ -159,7 +161,7 @@ Ist so eine Abhängigkeit schon erfüllt und überflüssig, steht das in der Mel
 
 *Verknüpfung aufheben:* Eine gewählte projizierte Kurve wird mit dem Knopf „Verknüpfung aufheben“ im Abschnitt „Bearbeiten“ des Skizzenfelds zu normaler fester Geometrie; sie folgt dem Körper nicht mehr und ist nicht mehr lila. Ein Rückgängig-Schritt. Der Befehl lässt sich auch in den Einstellungen auf eine Taste legen.
 
-*Schneiden:* Im Klappmenü „Schneiden“, dann eine Fläche oder mit dem Filter „Körper“ einen Körper anklicken. Die Skizzenebene schneidet ihn, und die Schnittkurven erscheinen als verknüpfte, feste, lila Kurven. Es geht mit analytischen Flächen (Ebene, Zylinder, Kegel, Kugel, Torus) in den Lagen, die der Kernel berechnen kann; am schrägen Kegel entstehen Ellipse, Parabel oder Hyperbel (Parabel und Hyperbel als feste Splines, sehr große oder sehr schlanke Ellipsen meist ebenfalls); ein Torus in allgemeiner Lage wird mit einer Meldung abgelehnt. Ändert ein Maß die Zahl der Stücke des Schnitts, folgt die Kurve nur noch einem Teil davon, ohne Warnung. Freiformflächen werden abgelehnt, sobald die Ebene in ihre Nähe kommt; liegt die Ebene weit weg von ihnen, schadet die Fläche nicht.
+*Schneiden:* Im Klappmenü „Schneiden“, dann eine Fläche oder mit dem Filter „Körper“ einen Körper anklicken. Die Skizzenebene schneidet ihn, und die Schnittkurven erscheinen als verknüpfte, feste, lila Kurven. Es geht mit analytischen Flächen (Ebene, Zylinder, Kegel, Kugel, Torus) in den Lagen, die der Kernel berechnen kann; am schrägen Kegel entstehen Ellipse, Parabel oder Hyperbel (Parabel und Hyperbel als feste Splines, sehr große oder sehr schlanke Ellipsen meist ebenfalls); ein Torus in allgemeiner Lage (etwa schräg geschnitten) ergibt ebenfalls feste Splines. Ändert ein Maß die Zahl der Stücke des Schnitts, folgt die Kurve nur noch einem Teil davon, ohne Warnung. Freiformflächen werden abgelehnt, sobald die Ebene in ihre Nähe kommt; liegt die Ebene weit weg von ihnen, schadet die Fläche nicht.
 
 *Silhouette:* Im Klappmenü „Silhouette“, dann eine gekrümmte Fläche anklicken. Ihr Umriss in Blickrichtung der Skizze (senkrecht zur Ebene) wird als verknüpfte Kurven übernommen: zwei Linien bei Zylinder und Kegel, deren Achse parallel zur Skizzenebene liegt, ein Kreis bei der Kugel, zwei Kreise beim Torus mit Achse senkrecht zur Ebene. Andere Lagen lehnt der Befehl mit einer Meldung ab.
 
@@ -790,6 +792,43 @@ Die Dichte (2 bis 100, Vorgabe 20) bestimmt, wie viele Zähne der Kamm hat. Der 
 Die Zähne skalieren mit dem Modell, nicht mit dem Zoom. Bei starkem Herauszoomen werden sie deshalb sehr klein. Die Spitzen der Zähne bilden zusammen eine Hüllkurve. Zähne sind 1 Pixel dick, die Hüllkurve 1,5 Pixel; die Farbe ist die des Skizzenkamms.
 
 Dateien mit Krümmungskammanalysen haben ebenfalls das Dateiformat 34.
+
+## Querschnittanalyse
+
+**Status:** fertig als Teilprojekt 10c, mit den Nacharbeiten aus „TP 10 Abschluss, Paket 2“. Ubuntu wird unterstützt. Der Handtest steht noch aus.
+
+**Bedienung:** „Prüfen → Querschnittanalyse …“ öffnet das Fenster. Du wählst eine ebene Fläche, eine Grundebene oder eine Konstruktionsebene, stellst Abstand und Winkel ein (auch mit den Griffen in der Ansicht: Pfeil für den Abstand, Bogen für den Winkel, beide gleichzeitig sichtbar), kehrst bei Bedarf die Seite um und wählst Schnittfarbe und Schraffur. Die Vorschau folgt sofort, auch beim Ziehen. Mit OK legst du die Analyse im Ordner „Analyse“ an. Das Auge am Ordner blendet genau einen Querschnitt ein. Mit „Messen“ misst du an den Schnittkanten, mit Strg rastest du auf Fangpunkte der Kante unter dem Zeiger ein: Strg-Klick auf eine Kreiskante nimmt die Mitte des Kreises. Ein Klick ins Innere des Kreises trifft die Fläche dahinter. So misst du etwa die Wandstärke eines Rohrs. Geschlossene Netzkörper werden im Schnitt gefüllt, offene nicht. Beim Speichern und Laden bleiben alle sichtbaren Querschnitte sichtbar, es schneidet der erste.
+
+**Grenzen:**
+- Die Drehachse des Winkels ist die Welt-X-Achse (sonst Welt-Y), nach der Rechte-Hand-Regel. Das ist eine eigene Festlegung.
+- Es schneidet immer nur ein Querschnitt gleichzeitig. Er steht nicht in der Zeitleiste, die Ebene wird am Stand des Markers berechnet.
+- Liegt die Ebene bei Abstand 0 genau auf einer Fläche, siehst du nur Luft.
+- Ausgeblendet wird auf Körpern, Kanten und Netzkörpern. Skizzen und Hilfsgeometrie werden nicht geschnitten.
+- Die Schraffur steht fest unter 45°. Ein sichtbarer Querschnitt wirkt überall, auch auf Vorschau-Körpern.
+- Bei Freiformflächen, die der Kernel nicht schneiden kann, bleibt die Kontur ohne diese Flächen, mit Hinweis. Ein Hinweis nennt, für wie viele Flächen die genaue Kontur fehlt.
+- Schraffurabstand in Pixeln ohne Anzeige-Skalierung, eine Füllung, die an der Nahebene der Kamera fehlen kann, und der Tiefenpuffer mit 24 Bit sind verschoben nach Teilprojekt 29.
+- Eine Schnittfarbe „aus Komponente“ kommt mit den Komponenten (Teilprojekt 17). Schnitte in Zeichnungen und Exporten kommen mit den Zeichnungen Stufe 2.
+- Offen für den Fusion-Vergleich: Ob Fusion beide Griffe gleichzeitig zeigt und ob es Netzkörper füllt (Einträge F1 bis F12 in `docs/superpowers/tp10-abschluss-paket2.md`).
+
+Mehr dazu in `docs/superpowers/offene-punkte.md` (Abschnitt 10c).
+
+## Interferenz
+
+**Status:** fertig als Teilprojekt 10d, mit den Nacharbeiten aus „TP 10 Abschluss, Paket 2“. Ubuntu wird unterstützt.
+
+**Bedienung:** „Prüfen → Interferenz …“ öffnet das Fenster. Du wählst mindestens zwei Körper in der Ansicht oder im Browser und startest „Berechnen“. Das Ergebnisfenster listet jedes überschneidende Paar mit Volumen und zeigt die Überschneidungen halbdurchsichtig in der Ansicht. Berührende Flächen zählst du auf Wunsch mit. Nichts davon wird gespeichert. Berührungen an Rundungen (Torus) und an Freiformflächen werden jetzt erkannt. Netzkörper und ausgeblendete Körper werden mitgeprüft. Kann der Kernel kein Volumen berechnen, rechnet das Programm über die Differenz oder die Vereinigung nach. Überlappungen, die dünner sind als eine Schicht von zehn Standardtoleranzen (1e-5 mm) über der gemeinsamen Fläche, zählen als Berührung; in jedem Fall zählen alle Überlappungen unter 1e-6 mm³ als Berührung.
+
+**Grenzen:**
+- Der Knopf „Zurück“ im Ergebnisfenster ist eine eigene Festlegung; ob Fusion ihn hat, ist nicht belegt (F3).
+- Bei Netzkörpern zeigt die Zeile nur „Netzüberschneidung“ ohne Volumen. Eine reine Berührung zweier Netzkörper zählt nicht als Überschneidung. Ob Fusion Netzkörper und ausgeblendete Körper prüft, ist nicht belegt (F4, F5).
+- Berührungen an gekippten Rundungen gegeneinander werden nur mit einem Hinweis gemeldet. Beim Hinweis für Freiformflächen prüft das Programm ein Raster von 9 mal 9 Punkten; eine Freiformfläche, die nur in einem Bruchteil unter einem Achtel je Richtung an einer anderen Fläche anliegt, kann übersehen werden.
+- Der Ersatzweg über Differenz oder Vereinigung ist nur durch einen Einzeltest belegt; ein echtes Paar, das ihn braucht, ist nicht bekannt.
+- Paare aus einem exakten Körper und einem Netzkörper rechnen mit dem Anzeigenetz des exakten Körpers und sind deshalb leicht ungenau. Netzkörper werden mit ihrem vollen Netz geprüft, auch wenn die Anzeige gekürzt ist.
+- Die halbdurchsichtige Darstellung und ihre Farben sind eigene Lösungen und wandern nach Teilprojekt 29.
+- Die Komponentenwahl kommt mit den Komponenten (Teilprojekt 17).
+- Der Plug-in-Befehl `model.interference` rechnet noch mit dem einfachen `boolean`; die Umstellung kommt mit der Plug-in-Schnittstelle nach Version 1.1.
+
+Mehr dazu in `docs/superpowers/offene-punkte.md` (Abschnitt 10d).
 
 ## Messen
 

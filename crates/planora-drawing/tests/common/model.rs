@@ -1,7 +1,7 @@
 //! Prüfkörper mit bekannten Maßen und eigene Messungen (ohne Code aus `planora-drawing`).
 
 use planora_drawing::{basis::Basis, stroke::Stroke};
-use planora_kernel::primitives::{make_box, make_cone, make_cylinder, make_sphere};
+use planora_kernel::primitives::{make_box, make_cone, make_cylinder, make_sphere, make_torus};
 use planora_kernel::{
     BlendEdge, BlendKind, BlendRequest, Curve, Edge, Face, HalfEdge, Id, Loop, Profile,
     ProfileLoop, Segment, Solid, Surface, UvRect, Vertex, blend, extrude, revolve, validate,
@@ -120,7 +120,7 @@ pub fn lower_hemisphere_solid(r: f64) -> Solid {
 
 /// Vollring (eine Torusfläche, zwei Nähte), Achse Z, Mittelpunkt im Ursprung.
 pub fn torus_solid(major: f64, minor: f64) -> Solid {
-    try_torus_solid(major, minor).expect("Torus ist gültig")
+    make_torus(major, minor)
 }
 
 /// Wie [`torus_solid`]; `None`, wenn der Kernel den Körper nicht als gültig ansieht (etwa Horn-

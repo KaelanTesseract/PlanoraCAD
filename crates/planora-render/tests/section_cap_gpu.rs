@@ -1,0 +1,370 @@
+//! Querschnittanalyse (10c), Stencil-Füllung auf der Grafikkarte: Die Szene wird mit `GpuScene`
+//! in ein Ziel von 64×64 Pixeln gezeichnet und die Pixel werden gelesen. Geprüft wird, was die
+//! CPU-Tests nicht sehen: Innen gefüllt, Hohlräume und Lücken bleiben frei, der Stencil wird je
+//! Körper zurückgesetzt, `no_cap` füllt nicht, die Schraffur dunkelt einzelne Pixel ab.
+//!
+//! Die Tests laufen nur mit Grafikkarte; ohne Adapter scheitern sie, außer `PLANORA_NO_GPU=1`
+//! (dann werden sie übersprungen, wie die anderen GPU-Tests).
+
+mod analysis_common;
+
+use analysis_common::{gpu, gpu_lock};
+use egui_wgpu::{CallbackTrait, wgpu};
+use glam::{DMat4, DVec3, Vec2, Vec3};
+use planora_kernel::{AnalyticKernel, BoolOp, Kernel, Solid};
+use planora_mesh::{Mesh, TessellationOptions, tessellate};
+use planora_render::gpu::{DEPTH_FORMAT, GpuScene, MSAA_SAMPLES, ViewportCallback};
+use planora_render::*;
+
+const SIZE: u32 = 64;
+const BLUE: [f32; 4] = [0.1, 0.1, 0.9, 1.0];
+const CAP: [f32; 3] = [0.9, 0.1, 0.1];
+
+fn k() -> AnalyticKernel {
+    AnalyticKernel::default()
+}
+
+fn mesh_of(solid: &Solid) -> Mesh {
+    tessellate(solid, &TessellationOptions::default()).unwrap()
+}
+
+/// Quader mit der Größe `size`, dessen kleinste Ecke bei `at` liegt.
+fn block(size: DVec3, at: DVec3) -> Solid {
+    let solid = k().make_box(size).unwrap();
+    k().transform(&solid, &DMat4::from_translation(at)).unwrap()
+}
+
+fn bounds_of(meshes: &[&Mesh]) -> (Vec3, Vec3) {
+    let mut lo = Vec3::splat(f32::MAX);
+    let mut hi = Vec3::splat(f32::MIN);
+    for p in meshes.iter().flat_map(|m| &m.positions) {
+        lo = lo.min(p.as_vec3());
+        hi = hi.max(p.as_vec3());
+    }
+    (lo, hi)
+}
+
+fn blue() -> BodyStyle {
+    BodyStyle::layered(None, Some((BLUE, 0.4)), Vec::new())
+}
+
+fn red(p: [u8; 4]) -> bool {
+    p[0] >= 150 && p[1] <= 80 && p[2] <= 80
+}
+
+/// Die Kamera blickt von +Z auf die Körper (Oben = +Y, rechts = +X).
+fn camera(meshes: &[&Mesh]) -> OrbitCamera {
+    let mut cam = OrbitCamera::default();
+    cam.set_viewport(SIZE as f32, SIZE as f32);
+    cam.look_along(Vec3::Z, Vec3::Y);
+    let (lo, hi) = bounds_of(meshes);
+    cam.frame_bounds(lo, hi);
+    cam
+}
+
+/// Bildpunkt (x, y) von Weltpunkt `p`.
+fn pixel_of(cam: &OrbitCamera, p: Vec3) -> (usize, usize) {
+    let s = cam.project(p, Vec2::splat(SIZE as f32)).unwrap();
+    (s.x as usize, s.y as usize)
+}
+
+/// Zeichnet die Szene mit `GpuScene` in ein Rgba8Unorm-Ziel 64×64 mit Tiefe/Stencil
+/// `DEPTH_FORMAT` (Stencil auf 0 geleert, Hintergrund schwarz) und liest die Pixel zurück.
+/// Zeile für Zeile von oben nach unten.
+fn render(device: &wgpu::Device, queue: &wgpu::Queue, cb: &ViewportCallback) -> Vec<[u8; 4]> {
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut resources = egui_wgpu::CallbackResources::default();
+    resources.insert(GpuScene::new(device, format, false));
+    let screen = egui_wgpu::ScreenDescriptor {
+        size_in_pixels: [SIZE, SIZE],
+        pixels_per_point: 1.0,
+    };
+    let texture = |label: &str, format, samples, usage| {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width: SIZE,
+                height: SIZE,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: samples,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage,
+            view_formats: &[],
+        })
+    };
+    let color = texture(
+        "cap color",
+        format,
+        MSAA_SAMPLES,
+        wgpu::TextureUsages::RENDER_ATTACHMENT,
+    );
+    let resolved = texture(
+        "cap resolved",
+        format,
+        1,
+        wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+    );
+    let depth = texture(
+        "cap depth",
+        DEPTH_FORMAT,
+        MSAA_SAMPLES,
+        wgpu::TextureUsages::RENDER_ATTACHMENT,
+    );
+    let view = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor::default());
+    let (color_view, resolved_view, depth_view) = (view(&color), view(&resolved), view(&depth));
+
+    let mut encoder =
+        device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+    let extra = cb.prepare(device, queue, &screen, &mut encoder, &mut resources);
+    {
+        let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("cap test"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &color_view,
+                depth_slice: None,
+                resolve_target: Some(&resolved_view),
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Discard,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &depth_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Discard,
+                }),
+                stencil_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0),
+                    store: wgpu::StoreOp::Discard,
+                }),
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(SIZE as f32));
+        let info = egui::PaintCallbackInfo {
+            viewport: rect,
+            clip_rect: rect,
+            pixels_per_point: 1.0,
+            screen_size_px: [SIZE, SIZE],
+        };
+        cb.paint(info, &mut pass.forget_lifetime(), &resources);
+    }
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("cap readback"),
+        size: u64::from(SIZE * SIZE * 4),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    encoder.copy_texture_to_buffer(
+        resolved.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(SIZE * 4),
+                rows_per_image: Some(SIZE),
+            },
+        },
+        wgpu::Extent3d {
+            width: SIZE,
+            height: SIZE,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.submit(extra.into_iter().chain([encoder.finish()]));
+    readback
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, |r| r.unwrap());
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("poll");
+    let data = readback.slice(..).get_mapped_range().expect("mapped range");
+    data.as_chunks::<4>().0.to_vec()
+}
+
+/// Ein Bild mit den Körpern `solids` (alle blau, außer `styles` setzt etwas anderes), der
+/// Schnittebene durch `origin` mit der ausgeblendeten Seite `normal`, ohne oder mit Schraffur.
+fn frame(
+    meshes: &[&Mesh],
+    styles: &[BodyStyle],
+    cam: &OrbitCamera,
+    origin: DVec3,
+    normal: DVec3,
+    hatch: bool,
+) -> ViewportCallback {
+    let scene = build_scene_styled(meshes, &Highlight::default(), &[], styles, &Palette::dark());
+    ViewportCallback {
+        view_proj: cam.view_proj().to_cols_array_2d(),
+        light_dir: cam.light_dir().to_array(),
+        eye: cam.eye().to_array(),
+        scene: std::sync::Arc::new(scene),
+        scene_version: 1,
+        grid: Vec::new(),
+        canvases: Vec::new(),
+        canvas_textures: Vec::new(),
+        strokes: Vec::new(),
+        slice: None,
+        section: Some(SectionDraw {
+            plane: section_plane(origin, normal),
+            origin,
+            fill: SectionFill::Custom(CAP),
+            hatch,
+        }),
+        overlay: Default::default(),
+        analysis: None,
+    }
+}
+
+fn at(pixels: &[[u8; 4]], (x, y): (usize, usize)) -> [u8; 4] {
+    pixels[y * SIZE as usize + x]
+}
+
+#[test]
+fn box_cut_shows_cap_color_inside_and_background_outside() {
+    let Some((_, device, queue)) = gpu() else {
+        return;
+    };
+    let _g = gpu_lock();
+    let mesh = mesh_of(&k().make_box(DVec3::new(2.0, 3.0, 4.0)).unwrap());
+    let cam = camera(&[&mesh]);
+    let cb = frame(
+        &[&mesh],
+        &[blue()],
+        &cam,
+        DVec3::new(0.0, 0.0, 2.0),
+        DVec3::Z,
+        false,
+    );
+    let pixels = render(&device, &queue, &cb);
+    let centre = at(&pixels, (SIZE as usize / 2, SIZE as usize / 2));
+    assert!(
+        red(centre),
+        "image centre must show the section colour: {centre:?}"
+    );
+    assert_eq!(at(&pixels, (1, 1)), [0, 0, 0, 255], "background outside");
+}
+
+#[test]
+fn hollow_body_leaves_the_hole_unfilled() {
+    let Some((_, device, queue)) = gpu() else {
+        return;
+    };
+    let _g = gpu_lock();
+    let outer = block(DVec3::new(10.0, 10.0, 4.0), DVec3::new(-5.0, -5.0, 0.0));
+    let hole = block(DVec3::new(4.0, 4.0, 10.0), DVec3::new(-2.0, -2.0, -3.0));
+    let solid = k().boolean(&outer, &hole, BoolOp::Difference).unwrap();
+    let mesh = mesh_of(&solid);
+    let cam = camera(&[&mesh]);
+    let cb = frame(
+        &[&mesh],
+        &[blue()],
+        &cam,
+        DVec3::new(0.0, 0.0, 2.0),
+        DVec3::Z,
+        false,
+    );
+    let pixels = render(&device, &queue, &cb);
+    let centre = at(&pixels, (SIZE as usize / 2, SIZE as usize / 2));
+    assert!(!red(centre), "hole stays empty: {centre:?}");
+    let wall = at(&pixels, pixel_of(&cam, Vec3::new(3.5, 0.0, 2.0)));
+    assert!(red(wall), "wall is filled: {wall:?}");
+}
+
+#[test]
+fn two_bodies_get_independent_stencil_passes() {
+    let Some((_, device, queue)) = gpu() else {
+        return;
+    };
+    let _g = gpu_lock();
+    let a = mesh_of(&block(DVec3::new(2.0, 2.0, 4.0), DVec3::ZERO));
+    let b = mesh_of(&block(DVec3::new(2.0, 2.0, 4.0), DVec3::new(4.0, 0.0, 0.0)));
+    let cam = camera(&[&a, &b]);
+    let cb = frame(
+        &[&a, &b],
+        &[blue(), blue()],
+        &cam,
+        DVec3::new(0.0, 0.0, 2.0),
+        DVec3::Z,
+        false,
+    );
+    let pixels = render(&device, &queue, &cb);
+    for (name, p) in [
+        ("a", Vec3::new(1.0, 1.0, 2.0)),
+        ("b", Vec3::new(5.0, 1.0, 2.0)),
+    ] {
+        let got = at(&pixels, pixel_of(&cam, p));
+        assert!(red(got), "centre of {name} is filled: {got:?}");
+    }
+    let gap = at(&pixels, pixel_of(&cam, Vec3::new(3.0, 1.0, 2.0)));
+    assert!(!red(gap), "gap stays empty: {gap:?}");
+}
+
+#[test]
+fn no_cap_body_shows_no_fill() {
+    let Some((_, device, queue)) = gpu() else {
+        return;
+    };
+    let _g = gpu_lock();
+    let mesh = mesh_of(&k().make_box(DVec3::new(2.0, 3.0, 4.0)).unwrap());
+    let cam = camera(&[&mesh]);
+    let style = BodyStyle {
+        no_cap: true,
+        ..blue()
+    };
+    let cb = frame(
+        &[&mesh],
+        &[style],
+        &cam,
+        DVec3::new(0.0, 0.0, 2.0),
+        DVec3::Z,
+        false,
+    );
+    let pixels = render(&device, &queue, &cb);
+    let centre = at(&pixels, (SIZE as usize / 2, SIZE as usize / 2));
+    assert!(!red(centre), "no section colour without fill: {centre:?}");
+}
+
+#[test]
+fn hatch_darkens_some_cap_pixels() {
+    let Some((_, device, queue)) = gpu() else {
+        return;
+    };
+    let _g = gpu_lock();
+    let mesh = mesh_of(&k().make_box(DVec3::new(2.0, 3.0, 4.0)).unwrap());
+    let cam = camera(&[&mesh]);
+    let cb = frame(
+        &[&mesh],
+        &[blue()],
+        &cam,
+        DVec3::new(0.0, 0.0, 2.0),
+        DVec3::Z,
+        true,
+    );
+    let pixels = render(&device, &queue, &cb);
+    // Zeile 32, innerhalb des Quaders (zwei Pixel Abstand zum Rand).
+    let row = 32;
+    let (x0, _) = pixel_of(&cam, Vec3::new(0.0, 1.5, 2.0));
+    let (x1, _) = pixel_of(&cam, Vec3::new(2.0, 1.5, 2.0));
+    let reds: Vec<u8> = (x0 + 2..x1 - 2)
+        .map(|x| pixels[row * SIZE as usize + x])
+        .filter(|&p| red(p))
+        .map(|p| p[0])
+        .collect();
+    let bright = reds.iter().copied().max().expect("red pixels in row 32");
+    let light = reds.iter().filter(|&&r| r >= bright - 3).count();
+    let dark = reds
+        .iter()
+        .filter(|&&r| {
+            let f = f32::from(r) / f32::from(bright);
+            (0.6..=0.8).contains(&f)
+        })
+        .count();
+    assert!(light > 0, "bright pixels missing: {reds:?}");
+    assert!(dark > 0, "darkened pixels missing: {reds:?}");
+}

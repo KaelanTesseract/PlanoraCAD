@@ -61,15 +61,36 @@ pub fn coincident_contacts_cancellable(
     contacts(a, b, tol, chord)
 }
 
-/// Ebene, Zylinder, Kegel und Kugel prüft die Berührung; Torus und Freiform nicht.
-fn is_supported(s: &Surface) -> bool {
-    matches!(
-        s,
-        Surface::Plane { .. }
-            | Surface::Cylinder { .. }
-            | Surface::Cone { .. }
-            | Surface::Sphere { .. }
-    )
+/// Kann die Freiformfläche `nurbs` mit `other` dieselbe Trägerfläche haben? Gegen eine
+/// analytische Fläche gilt das, wenn ein flächiger Anteil der Fläche auf ihr liegt: Es werden
+/// nur Rasterpunkte innerhalb der Fläche (nicht außerhalb ihrer Randschleifen) abgetastet, und
+/// mindestens ein Rasterkästchen mit vier benachbarten Punkten muss auf `other` liegen. Eine
+/// bloße Berührlinie (etwa der Rand der Fläche in einer Ebene) genügt nicht. Grenze: ein
+/// flächiger Anteil, der kleiner als ein Rasterkästchen (1/8 des Parameterbereichs je
+/// Richtung) ist, wird übersehen. Gegen eine weitere Freiformfläche bleibt es offen (`true`).
+fn could_share_support(nurbs: &super::uv::FaceGeom, other: &Surface, tol: &Tolerance) -> bool {
+    const GRID: usize = 8;
+    let Surface::Nurbs(d) = &nurbs.surface else {
+        return false;
+    };
+    if matches!(other, Surface::Nurbs(_)) {
+        return true;
+    }
+    let ((u0, u1), (v0, v1)) = d.surface().domain();
+    // Punkt liegt in der Fläche und auf `other`.
+    let on = |i: usize, j: usize| {
+        let u = u0 + (u1 - u0) * i as f64 / GRID as f64;
+        let v = v0 + (v1 - v0) * j as f64 / GRID as f64;
+        let p = d.point(u, v);
+        other.implicit(p).abs() <= tol.linear
+            && point_in_face(nurbs, p, tol) != Containment::Outside
+    };
+    let hit: Vec<Vec<bool>> = (0..=GRID)
+        .map(|i| (0..=GRID).map(|j| on(i, j)).collect())
+        .collect();
+    (0..GRID).any(|i| {
+        (0..GRID).any(|j| hit[i][j] && hit[i + 1][j] && hit[i][j + 1] && hit[i + 1][j + 1])
+    })
 }
 
 /// Nach außen weisende Normale der Fläche in `p` (Orientierung der Fläche beachtet).
@@ -117,22 +138,21 @@ fn contacts(
             budget::check()?;
             let (ga, gb) = (&fa.geom, &fb.geom);
             let meeting = intersect_surfaces(&ga.surface, &gb.surface, tol);
-            if !is_supported(&ga.surface) || !is_supported(&gb.surface) {
+            if matches!(
+                meeting,
+                SurfaceIntersection::Unsupported | SurfaceIntersection::UnsupportedBecause(_)
+            ) {
                 // Flächenberührung braucht dieselbe Trägerfläche: nur zwei Tori oder eine
-                // Freiformfläche könnten sie teilen und sind nicht prüfbar. Ein Torus gegen
-                // Ebene, Zylinder, Kegel oder Kugel kann keine Fläche teilen.
+                // Freiformfläche könnten sie teilen, ohne dass der Schnitt berechenbar ist.
+                // Ein Torus gegen Ebene, Zylinder, Kegel oder Kugel kann keine Fläche teilen.
                 let both_torus = matches!(ga.surface, Surface::Torus { .. })
                     && matches!(gb.surface, Surface::Torus { .. });
-                let freeform = matches!(ga.surface, Surface::Nurbs(_))
-                    || matches!(gb.surface, Surface::Nurbs(_));
-                if (both_torus || freeform)
-                    && matches!(
-                        meeting,
-                        SurfaceIntersection::Coincident
-                            | SurfaceIntersection::Unsupported
-                            | SurfaceIntersection::UnsupportedBecause(_)
-                    )
-                {
+                let freeform = match (&ga.surface, &gb.surface) {
+                    (Surface::Nurbs(_), o) => could_share_support(ga, o, tol),
+                    (o, Surface::Nurbs(_)) => could_share_support(gb, o, tol),
+                    _ => false,
+                };
+                if both_torus || freeform {
                     report.unsupported_surfaces = true;
                 }
                 continue;

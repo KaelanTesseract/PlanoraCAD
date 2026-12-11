@@ -7,13 +7,13 @@
 
 use planora_app::history_bar;
 use planora_app::section_analysis::ActiveSection;
-use planora_app::section_cache::{BodyContour, SECTION_DEBOUNCE, SectionCache};
+use planora_app::section_cache::{BodyContour, SECTION_DEBOUNCE, SectionCache, section_workers};
 use planora_app::state::{AppState, StandardPlane};
-use planora_feature::SectionDef;
 use planora_feature::planes::PlaneBase;
+use planora_feature::{FeatureKind, SectionDef};
 use planora_kernel::{Kernel, Profile, ProfileLoop, Segment, Solid, extrude, revolve};
 use planora_math::nurbs::NurbsCurve;
-use planora_math::{DMat4, DVec2, DVec3, Frame, TAU};
+use planora_math::{DMat4, DVec2, DVec3, Frame};
 use planora_measure::{ContourError, section_contour};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -86,7 +86,7 @@ fn job_starts_on_release() {
             assert_eq!(c.edges.len(), 4);
             assert_eq!(c.regions.len(), 1);
         }
-        BodyContour::Failed => panic!("Quader muss genau sein"),
+        _ => panic!("Quader muss genau sein"),
     }
     assert_eq!(cache.unavailable(), 0);
     assert!(!cache.contour_paths().is_empty());
@@ -199,50 +199,106 @@ fn replace(s: &mut AppState, j: usize, solid: Solid, bounds: (DVec3, DVec3)) {
     s.bodies_revision += 1;
 }
 
+/// Körper aus `partial_contour_keeps_open_edges` (planora-measure): 20 × 20 in xy, die rechte
+/// Seite eine NURBS-Kurve von (20, 0) nach (20, 20), 10 hoch extrudiert.
+fn open_side_body(s: &AppState) -> Solid {
+    let curve = NurbsCurve::new(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        vec![
+            DVec3::new(20.0, 0.0, 0.0),
+            DVec3::new(25.0, 5.0, 0.0),
+            DVec3::new(25.0, 15.0, 0.0),
+            DVec3::new(20.0, 20.0, 0.0),
+        ],
+        vec![1.0; 4],
+    )
+    .unwrap();
+    let profile = Profile {
+        outer: ProfileLoop {
+            start: DVec2::ZERO,
+            segments: vec![
+                Segment::Line {
+                    to: DVec2::new(20.0, 0.0),
+                },
+                Segment::Nurbs {
+                    curve: std::sync::Arc::new(curve),
+                },
+                Segment::Line {
+                    to: DVec2::new(0.0, 20.0),
+                },
+                Segment::Line { to: DVec2::ZERO },
+            ],
+        },
+        holes: vec![],
+    };
+    extrude(&profile, &Frame::WORLD, 10.0, &s.kernel.tolerance).unwrap()
+}
+
 #[test]
-fn failed_body_does_not_hide_others() {
+fn partial_body_keeps_other_faces_and_names_missing() {
     let mut s = with_box();
     s.create_cylinder(5.0, 10.0).unwrap();
-    // Schräge Ebene durch (0, 0, 5), um X gekippt.
-    add(
+    // Ebene y = 10 (XZ, Normale −Y).
+    let id = add(
         &mut s,
         SectionDef {
-            angle_deg: 30.0,
-            ..xy(5.0)
+            offset_mm: -10.0,
+            ..SectionDef::new(PlaneBase::Standard(StandardPlane::XZ))
         },
     );
     let tol = s.kernel.tolerance;
     let plane = want(&s).frame;
+    assert!((plane.origin.y - 10.0).abs() < 1e-9, "{plane:?}");
 
-    // Freiformkörper neben dem Quader.
-    let circle =
-        NurbsCurve::elliptic_arc(DVec3::ZERO, DVec3::X * 5.0, DVec3::Y * 5.0, 0.0, TAU).unwrap();
-    let profile = Profile {
-        outer: ProfileLoop::nurbs_loop(circle).unwrap(),
-        holes: vec![],
-    };
-    let free = extrude(&profile, &Frame::WORLD, 10.0, &tol).unwrap();
-    let free = moved(&s, &free, DVec3::new(100.0, 0.0, 0.0));
+    // Körper mit Freiformseite neben dem Quader.
+    let open = moved(&s, &open_side_body(&s), DVec3::new(100.0, 0.0, 0.0));
     assert!(matches!(
-        section_contour(&free, &plane, &tol),
+        section_contour(&open, &plane, &tol),
         Err(ContourError::Section(_))
     ));
     replace(
         &mut s,
         1,
-        free,
-        (DVec3::new(95.0, -5.0, 0.0), DVec3::new(105.0, 5.0, 10.0)),
+        open,
+        (DVec3::new(100.0, 0.0, 0.0), DVec3::new(125.0, 20.0, 10.0)),
     );
     let mut cache = SectionCache::default();
     cache.update(&s, Some(&want(&s)), false, Instant::now());
     cache.settle();
     let r = cache.result().unwrap();
-    assert!(matches!(r.bodies[&0], BodyContour::Exact(_)));
-    assert!(matches!(r.bodies[&1], BodyContour::Failed));
-    assert_eq!(cache.unavailable(), 1);
+    match &r.bodies[&0] {
+        BodyContour::Exact(c) => assert_eq!(c.regions.len(), 1),
+        other => panic!("Quader muss genau sein: {other:?}"),
+    }
+    match &r.bodies[&1] {
+        BodyContour::Partial { contour, missing } => {
+            assert_eq!(*missing, 1);
+            assert_eq!(contour.edges.len(), 3);
+        }
+        other => panic!("Teilkontur erwartet: {other:?}"),
+    }
+    assert!(r.bodies[&1].contour().is_some());
+    assert_eq!(cache.unavailable(), 0);
+    assert_eq!(cache.missing_faces(), 1);
+    assert_eq!(cache.edge_paths(1).len(), 3, "je Kante ein Linienzug");
+    assert_eq!(cache.region_rings(0).len(), 1, "je Region ihre Ringe");
+    assert_eq!(
+        cache.hint(),
+        Some(planora_i18n::tr!("section-contour-partial", n = 1))
+    );
     assert!(!cache.contour_paths().is_empty(), "Quader bleibt sichtbar");
 
-    // Gedrehter Körper mit gerundeter Kante (Torus), schräg geschnitten: Rechenfehler.
+    // Gedrehter Körper mit gerundeter Kante (Torus), schräg geschnitten: Seit TP 10 Paket 2
+    // schneidet der Kern den Torus in allgemeiner Lage; der Körper bekommt seine Kontur.
+    s.document.edit_section(
+        id,
+        SectionDef {
+            angle_deg: 30.0,
+            ..xy(5.0)
+        },
+    );
+    let plane = want(&s).frame;
     let chain = ProfileLoop {
         start: DVec2::new(0.0, -2.0),
         segments: vec![
@@ -261,8 +317,8 @@ fn failed_body_does_not_hide_others() {
     let round = revolve(&chain, &Frame::WORLD, &tol).unwrap();
     let round = moved(&s, &round, DVec3::new(60.0, 2.0, 5.0));
     assert!(
-        section_contour(&round, &plane, &tol).is_err(),
-        "Prüfkörper muss scheitern"
+        section_contour(&round, &plane, &tol).is_ok(),
+        "Torus wird geschnitten"
     );
     replace(
         &mut s,
@@ -274,8 +330,9 @@ fn failed_body_does_not_hide_others() {
     cache.settle();
     let r = cache.result().unwrap();
     assert!(matches!(r.bodies[&0], BodyContour::Exact(_)));
-    assert!(matches!(r.bodies[&1], BodyContour::Failed));
-    assert_eq!(cache.unavailable(), 1);
+    assert!(matches!(r.bodies[&1], BodyContour::Exact(_)));
+    assert_eq!(cache.unavailable(), 0);
+    assert_eq!(cache.hint(), None);
 }
 
 #[test]
@@ -338,15 +395,20 @@ fn result_not_stored_in_document() {
 #[test]
 fn hint_text_has_plural() {
     let text = |n: usize| planora_i18n::tr!("section-contour-unavailable", n = n);
+    let partial = |n: usize| planora_i18n::tr!("section-contour-partial", n = n);
     planora_i18n::with_lang(&planora_i18n::german(), || {
         assert_eq!(text(1), "Genaue Kontur für 1 Körper nicht verfügbar");
         assert_eq!(text(3), "Genaue Kontur für 3 Körper nicht verfügbar");
         assert!(!planora_i18n::tr!("section-contour-pending").is_empty());
+        assert_eq!(partial(1), "Genaue Kontur für eine Fläche nicht verfügbar");
+        assert_eq!(partial(3), "Genaue Kontur für 3 Flächen nicht verfügbar");
     });
     planora_i18n::with_lang(&planora_i18n::english(), || {
         assert_eq!(text(1), "Exact contour not available for 1 body");
         assert_eq!(text(3), "Exact contour not available for 3 bodies");
         assert!(!planora_i18n::tr!("section-contour-pending").is_empty());
+        assert_eq!(partial(1), "Exact contour not available for one face");
+        assert_eq!(partial(3), "Exact contour not available for 3 faces");
     });
     // Der Hinweis des Caches nimmt die Zahl der fehlgeschlagenen Körper.
     let mut s = with_box();
@@ -358,6 +420,123 @@ fn hint_text_has_plural() {
     assert_eq!(cache.hint(), None, "alles genau: kein Hinweis");
 }
 
+/// 12 Quader 10 × 10 × 10 nebeneinander in x (Abstand 2), z 0..10.
+fn twelve_boxes() -> AppState {
+    let mut s = AppState::new();
+    for i in 0..12u32 {
+        s.document
+            .add_feature(
+                "Quader",
+                FeatureKind::Box {
+                    size: DVec3::splat(10.0),
+                    origin: DVec3::new(f64::from(i) * 12.0, 0.0, 0.0),
+                },
+            )
+            .unwrap();
+    }
+    s.refresh();
+    assert_eq!(s.bodies.len(), 12);
+    s
+}
+
+/// Stellt den Querschnitt `id` auf `offset` und startet seinen Auftrag (zwei Bilder: Änderung,
+/// danach über die Entprellzeit hinaus). Gibt die Zeit des zweiten Bilds.
+fn restart(
+    s: &mut AppState,
+    cache: &mut SectionCache,
+    id: u32,
+    offset: f64,
+    t: Instant,
+) -> Instant {
+    s.document.edit_section(id, xy(offset));
+    let w = want(s);
+    cache.update(s, Some(&w), false, t);
+    let t = t + SECTION_DEBOUNCE + ms(1);
+    cache.update(s, Some(&w), false, t);
+    t
+}
+
+#[test]
+fn contour_work_runs_on_a_bounded_pool() {
+    let workers = section_workers();
+    assert!((1..=4).contains(&workers), "{workers}");
+    let mut s = twelve_boxes();
+    let id = add(&mut s, xy(5.0));
+    let mut cache = SectionCache::default();
+    cache.delay = ms(30);
+    cache.update(&s, Some(&want(&s)), false, Instant::now());
+    assert_eq!(cache.started, 12);
+    cache.settle();
+    assert_eq!(cache.computed.load(Ordering::SeqCst), 12);
+    let peak = cache.peak.load(Ordering::SeqCst);
+    assert!(peak >= 1 && peak <= workers as u32, "peak {peak}");
+    assert_eq!(cache.result().unwrap().bodies.len(), 12);
+
+    // Schlüsselwechsel mitten im Lauf: alte und neue Arbeiter zusammen höchstens `workers`.
+    let t = restart(&mut s, &mut cache, id, 4.0, Instant::now() + ms(1000));
+    assert_eq!(cache.started, 24);
+    std::thread::sleep(ms(45));
+    restart(&mut s, &mut cache, id, 3.0, t + ms(1000));
+    assert_eq!(cache.started, 36);
+    cache.settle();
+    let peak = cache.peak.load(Ordering::SeqCst);
+    assert!(peak <= workers as u32, "peak {peak} über {workers}");
+    let r = cache.result().expect("Ergebnis");
+    assert!((r.frame.origin.z - 3.0).abs() < 1e-9);
+    assert_eq!(r.bodies.len(), 12);
+}
+
+#[test]
+fn rapid_key_changes_never_show_stale_contours_or_exceed_pool() {
+    let workers = section_workers();
+    let mut s = twelve_boxes();
+    let id = add(&mut s, xy(5.0));
+    let mut cache = SectionCache::default();
+    cache.delay = ms(20);
+    let mut t = Instant::now() + ms(1000);
+    let mut last = 0.0;
+    for i in 0..10u32 {
+        last = 1.0 + f64::from(i) * 0.5;
+        // Jeder Schritt liegt über der Entprellzeit: jeder Schlüssel startet einen Auftrag.
+        t = restart(&mut s, &mut cache, id, last, t) + SECTION_DEBOUNCE + ms(1);
+        assert!(cache.busy());
+    }
+    assert_eq!(cache.started, 120);
+    cache.settle();
+    let r = cache.result().expect("Ergebnis");
+    assert_eq!(r.frame, want(&s).frame, "Kontur des letzten Wunschs");
+    assert!((r.frame.origin.z - last).abs() < 1e-9);
+    let peak = cache.peak.load(Ordering::SeqCst);
+    assert!(peak <= workers as u32, "peak {peak} über {workers}");
+    let computed = cache.computed.load(Ordering::SeqCst);
+    assert!(
+        computed <= 12 + 9 * workers as u32,
+        "alte Aufträge abgebrochen: {computed}"
+    );
+    assert!(computed < 12 * 10);
+}
+
+#[test]
+fn panic_in_one_body_keeps_the_others() {
+    let mut s = twelve_boxes();
+    add(&mut s, xy(5.0));
+    let mut cache = SectionCache::default();
+    cache.panic_body = Some(5);
+    cache.update(&s, Some(&want(&s)), false, Instant::now());
+    cache.settle();
+    let r = cache.result().expect("Ergebnis trotz Panik");
+    assert_eq!(r.bodies.len(), 12);
+    for (&j, c) in &r.bodies {
+        if j == 5 {
+            assert!(matches!(c, BodyContour::Failed), "{c:?}");
+        } else {
+            assert!(matches!(c, BodyContour::Exact(_)), "Körper {j}: {c:?}");
+            assert_eq!(cache.edge_paths(j).len(), 4);
+        }
+    }
+    assert_eq!(cache.unavailable(), 1);
+}
+
 #[test]
 fn dropping_cache_cancels_jobs() {
     let mut s = with_box();
@@ -366,7 +545,7 @@ fn dropping_cache_cancels_jobs() {
     let mut cache = SectionCache::default();
     cache.delay = ms(300);
     cache.update(&s, Some(&want(&s)), false, Instant::now());
-    assert_eq!(cache.started, 2, "ein Auftrag je geschnittenem Körper");
+    assert_eq!(cache.started, 2, "eine Rechnung je geschnittenem Körper");
     let computed = cache.computed.clone();
     drop(cache);
     std::thread::sleep(ms(600));

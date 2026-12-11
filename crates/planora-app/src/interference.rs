@@ -16,7 +16,10 @@
 //! die Ergebnisse nicht mehr: Das Fenster sagt es und bietet „Neu berechnen“ an.
 
 use crate::dialog::{Dialog, DialogSize};
-use crate::interference_job::{PairOutcome, candidate_pairs, check_pair};
+use crate::interference_job::{
+    PairCheck, PairOutcome, candidate_pairs, check_pair, overlap_threshold,
+};
+use crate::interference_mesh::{is_closed, mesh_pair_overlaps};
 use crate::jobs::{Job, Poll};
 use crate::mass_cache::body_index;
 use crate::state::{AppState, BodyKind};
@@ -24,7 +27,7 @@ use crate::theme;
 use crate::workspace::{DocTab, Workspace};
 use egui::{Rect, Shape, Stroke};
 use planora_drawing::BodyKey;
-use planora_exchange::Progress;
+use planora_exchange::{ExchangeMesh, MeshTransform, Progress};
 use planora_i18n::tr;
 use planora_kernel::Solid;
 use planora_math::{DVec3, Tolerance};
@@ -82,10 +85,6 @@ pub struct Group {
 pub struct Results {
     pub key: ResultKey,
     pub groups: Vec<Group>,
-    /// Namen der Netzkörper, die nicht geprüft wurden.
-    pub skipped_meshes: Vec<String>,
-    /// Namen der ausgeblendeten Körper, die nicht geprüft wurden.
-    pub skipped_hidden: Vec<String>,
     /// Die Berührprüfung kannte bei mindestens einem Paar nicht alle Flächenarten.
     pub contact_unsupported: bool,
     /// Sortierung der Liste: Spalte und aufsteigend.
@@ -136,8 +135,6 @@ impl Results {
         Results {
             key,
             groups,
-            skipped_meshes: Vec::new(),
-            skipped_hidden: Vec::new(),
             contact_unsupported: false,
             sort: (Column::Group, true),
             show_all: true,
@@ -171,6 +168,8 @@ impl Results {
         let volume = |i: usize| match &self.groups[i].outcome {
             PairOutcome::Overlap { volume, .. } => *volume,
             PairOutcome::Contact { .. } => 0.0,
+            // Netzüberschneidung ohne Volumen: unter den Volumen, über „nicht berechenbar“.
+            PairOutcome::MeshOverlap => -0.5,
             // Nicht berechenbar: unter allen Volumen.
             _ => -1.0,
         };
@@ -203,11 +202,16 @@ fn body_name(state: &AppState, key: BodyKey) -> String {
         .unwrap_or_else(|| tr!("analysis-body-gone"))
 }
 
-/// Text der Spalte „Volumen“ und, wenn das Paar nicht berechenbar war, der Grund (Tooltip).
-pub fn volume_cell(outcome: &PairOutcome) -> (String, Option<&str>) {
+/// Text der Spalte „Volumen“ und, wo es kein Volumen gibt (nicht berechenbar, Netzkörper), der
+/// Grund (Tooltip).
+pub fn volume_cell(outcome: &PairOutcome) -> (String, Option<String>) {
     match outcome {
         PairOutcome::Overlap { volume, .. } => (planora_i18n::fmt_volume(*volume), None),
-        PairOutcome::Failed(reason) => (tr!("interference-not-computable"), Some(reason)),
+        PairOutcome::MeshOverlap => (
+            tr!("interference-mesh-overlap"),
+            Some(tr!("interference-mesh-no-volume")),
+        ),
+        PairOutcome::Failed(reason) => (tr!("interference-not-computable"), Some(reason.clone())),
         _ => (planora_i18n::fmt_volume(0.0), None),
     }
 }
@@ -300,8 +304,6 @@ pub struct Run {
     job: Job<Option<Output>>,
     cancel: Arc<AtomicBool>,
     key: ResultKey,
-    skipped_meshes: Vec<String>,
-    skipped_hidden: Vec<String>,
 }
 
 impl Run {
@@ -401,47 +403,125 @@ pub fn pick_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
 
 // ---- Rechnung ---------------------------------------------------------------------------------
 
-/// Die Körper der Liste, nach Prüfbarkeit getrennt.
-struct Checkable {
-    /// Prüfbar (Indizes in `bodies`).
-    ok: Vec<usize>,
-    /// Namen der Netzkörper, die nicht geprüft werden.
-    meshes: Vec<String>,
-    /// Namen der ausgeblendeten Körper, die nicht geprüft werden.
-    hidden: Vec<String>,
+/// Die prüfbaren Körper der Liste (Indizes in `bodies`): alle, die es noch gibt. Netzkörper und
+/// ausgeblendete Körper zählen mit (Spec Z. 205).
+fn checkable(state: &AppState, keys: &[BodyKey]) -> Vec<usize> {
+    keys.iter().filter_map(|&k| body_index(state, k)).collect()
 }
 
-/// Teilt die Körper der Liste in prüfbare, Netzkörper und ausgeblendete.
-fn checkable(state: &AppState, keys: &[BodyKey]) -> Checkable {
-    let mut c = Checkable {
-        ok: Vec::new(),
-        meshes: Vec::new(),
-        hidden: Vec::new(),
-    };
-    for &k in keys {
-        let Some(i) = body_index(state, k) else {
-            continue;
+/// Ein Körper für die Rechnung: der exakte Körper (B-Rep) oder das Netz (Netzkörper).
+enum BodyShape {
+    /// `mesh`: das Anzeigenetz, nur gefüllt, wenn ein Netzkörper in der Liste steht.
+    Solid { solid: Solid, mesh: Mesh },
+    /// Netzkörper aus seiner Quelle (das volle Netz, nicht das gekürzte Anzeigenetz); `closed`
+    /// aus dem Prüfbericht, falls es einen gibt. Der Auftrag baut daraus [`BodyShape::Mesh`].
+    Source {
+        mesh: Arc<ExchangeMesh>,
+        transform: MeshTransform,
+        closed: Option<bool>,
+    },
+    /// Das volle Netz in Millimetern und ob es geschlossen ist (einmal je Körper bestimmt).
+    Mesh { mesh: Mesh, closed: bool },
+}
+
+impl BodyShape {
+    /// Baut aus einer Netzquelle das volle Netz; andere Körper bleiben.
+    fn resolved(self) -> BodyShape {
+        let BodyShape::Source {
+            mesh,
+            transform,
+            closed,
+        } = self
+        else {
+            return self;
         };
-        if state.bodies[i].kind == BodyKind::Mesh {
-            c.meshes.push(state.bodies[i].name.clone());
-        } else if state.is_body_hidden(i) {
-            c.hidden.push(state.bodies[i].name.clone());
-        } else {
-            c.ok.push(i);
+        let full = Mesh {
+            positions: mesh
+                .positions
+                .iter()
+                .map(|p| transform.apply(DVec3::new(p[0].into(), p[1].into(), p[2].into())))
+                .collect(),
+            indices: mesh.indices.clone(),
+            ..Mesh::default()
+        };
+        let closed = closed.unwrap_or_else(|| is_closed(&full));
+        BodyShape::Mesh { mesh: full, closed }
+    }
+
+    /// Das Netz und ob es ein Innen hat (B-Rep-Körper sind geschlossen).
+    fn mesh(&self) -> (&Mesh, bool) {
+        match self {
+            BodyShape::Solid { mesh, .. } => (mesh, true),
+            BodyShape::Mesh { mesh, closed } => (mesh, *closed),
+            BodyShape::Source { .. } => unreachable!("sources are resolved before checking"),
         }
     }
-    c
+}
+
+/// Prüft das Paar `(a, b)`: zwei B-Rep-Körper über den Kern, sonst (mindestens ein Netzkörper)
+/// über die Netze, ohne Volumen.
+fn check_shapes(
+    a: &BodyShape,
+    b: &BodyShape,
+    bounds: ((DVec3, DVec3), (DVec3, DVec3)),
+    include_contacts: bool,
+    mass_tol: f64,
+    cancel: &AtomicBool,
+) -> Option<PairCheck> {
+    match (a, b) {
+        (BodyShape::Solid { solid: sa, .. }, BodyShape::Solid { solid: sb, .. }) => check_pair(
+            sa,
+            sb,
+            include_contacts,
+            mass_tol,
+            overlap_threshold(bounds.0, bounds.1),
+            cancel,
+        ),
+        _ => {
+            let ((ma, ca), (mb, cb)) = (a.mesh(), b.mesh());
+            let hit = mesh_pair_overlaps(ma, ca, mb, cb, cancel)?;
+            Some(PairCheck {
+                outcome: if hit {
+                    PairOutcome::MeshOverlap
+                } else {
+                    PairOutcome::Clear
+                },
+                contact_unsupported: false,
+            })
+        }
+    }
+}
+
+/// Hüllquader des Netzes (leer: Nullquader).
+fn mesh_bounds(mesh: &Mesh) -> (DVec3, DVec3) {
+    let Some(&first) = mesh.positions.first() else {
+        return (DVec3::ZERO, DVec3::ZERO);
+    };
+    mesh.positions
+        .iter()
+        .fold((first, first), |(lo, hi), p| (lo.min(*p), hi.max(*p)))
 }
 
 /// Rechnet alle Paare der Körper nacheinander; `None`, wenn abgebrochen. Der Fortschritt zählt
 /// fertige Paare.
 fn compute(
-    bodies: Vec<(BodyKey, Solid, (DVec3, DVec3))>,
+    bodies: Vec<(BodyKey, BodyShape, (DVec3, DVec3))>,
     include_contacts: bool,
     mass_tol: f64,
     cancel: &AtomicBool,
     progress: &Progress,
 ) -> Option<Output> {
+    // Netzkörper: das volle Netz aus der Quelle, samt eigener Hülle (das Anzeigenetz kann gekürzt sein).
+    let bodies: Vec<_> = bodies
+        .into_iter()
+        .map(|(key, shape, bounds)| match shape.resolved() {
+            BodyShape::Mesh { mesh, closed } => {
+                let bounds = mesh_bounds(&mesh);
+                (key, BodyShape::Mesh { mesh, closed }, bounds)
+            }
+            other => (key, other, bounds),
+        })
+        .collect();
     let bounds: Vec<_> = bodies.iter().map(|b| b.2).collect();
     let pairs = candidate_pairs(&bounds, Tolerance::default().linear);
     progress.set_total(pairs.len() as u64);
@@ -453,9 +533,10 @@ fn compute(
         if progress.is_cancelled() || cancel.load(Ordering::Relaxed) {
             return None;
         }
-        let check = check_pair(
+        let check = check_shapes(
             &bodies[i].1,
             &bodies[j].1,
+            (bodies[i].2, bodies[j].2),
             include_contacts,
             mass_tol,
             cancel,
@@ -472,19 +553,42 @@ fn compute(
 /// Startet die Rechnung über die prüfbaren Körper der Liste; `None`, wenn weniger als zwei
 /// übrig sind.
 fn start(ctx: &egui::Context, state: &AppState, dialog: &InterferenceDialog) -> Option<Run> {
-    let Checkable { ok, meshes, hidden } = checkable(state, &dialog.bodies);
+    let ok = checkable(state, &dialog.bodies);
     if ok.len() < 2 {
         return None;
     }
+    // Anzeigenetze der B-Rep-Körper nur, wenn ein Netzkörper dabei ist (Netz gegen B-Rep).
+    let with_meshes = ok.iter().any(|&i| state.bodies[i].kind == BodyKind::Mesh);
     let bodies: Vec<_> = ok
         .iter()
         .map(|&i| {
             let b = &state.bodies[i];
-            (
-                state.document.body_key(b.source),
-                Solid::clone(&b.solid),
-                b.bounds,
-            )
+            let shape = if let Some((mesh, transform)) = (b.kind == BodyKind::Mesh)
+                .then(|| state.document.mesh_body(b.source.feature))
+                .flatten()
+            {
+                BodyShape::Source {
+                    mesh: Arc::clone(mesh),
+                    transform,
+                    closed: b.mesh_report.as_ref().map(|r| r.closed),
+                }
+            } else if b.kind == BodyKind::Mesh {
+                // Ohne Quelle bleibt das Anzeigenetz.
+                BodyShape::Mesh {
+                    mesh: b.mesh.clone(),
+                    closed: b.mesh_report.as_ref().is_some_and(|r| r.closed),
+                }
+            } else {
+                BodyShape::Solid {
+                    solid: Solid::clone(&b.solid),
+                    mesh: if with_meshes {
+                        b.mesh.clone()
+                    } else {
+                        Mesh::default()
+                    },
+                }
+            };
+            (state.document.body_key(b.source), shape, b.bounds)
         })
         .collect();
     let key = ResultKey {
@@ -504,22 +608,17 @@ fn start(ctx: &egui::Context, state: &AppState, dialog: &InterferenceDialog) -> 
         move || repaint.request_repaint(),
         move |progress| compute(bodies, include_contacts, mass_tol, &flag, progress),
     );
-    Some(Run {
-        job,
-        cancel,
-        key,
-        skipped_meshes: meshes,
-        skipped_hidden: hidden,
-    })
+    Some(Run { job, cancel, key })
 }
 
-/// Baut aus dem Befund die Gruppen: Überlappungen nach Volumen absteigend, dann Fehler, dann
-/// Berührungen, durchnummeriert ab 1. Paare ohne Befund kommen nicht vor.
+/// Baut aus dem Befund die Gruppen: Überlappungen nach Volumen absteigend, dann Netzüberschneidungen,
+/// dann Fehler, dann Berührungen, durchnummeriert ab 1. Paare ohne Befund kommen nicht vor.
 fn groups_of(hits: Vec<(BodyKey, BodyKey, PairOutcome)>) -> Vec<Group> {
     let rank = |o: &PairOutcome| match o {
         PairOutcome::Overlap { .. } => 0,
-        PairOutcome::Failed(_) => 1,
-        _ => 2,
+        PairOutcome::MeshOverlap => 1,
+        PairOutcome::Failed(_) => 2,
+        _ => 3,
     };
     let volume = |o: &PairOutcome| match o {
         PairOutcome::Overlap { volume, .. } => *volume,
@@ -552,8 +651,6 @@ fn finish(run: Run, out: Output) -> Stage {
         return Stage::NothingFound;
     }
     Stage::Results(Results {
-        skipped_meshes: run.skipped_meshes.clone(),
-        skipped_hidden: run.skipped_hidden.clone(),
         contact_unsupported: out.contact_unsupported,
         ..Results::from_groups(run.key.clone(), groups)
     })
@@ -627,7 +724,7 @@ impl InterferenceDialog {
                 (k, name)
             })
             .collect();
-        let Checkable { ok, meshes, hidden } = checkable(state, &self.bodies);
+        let ok = checkable(state, &self.bodies);
         let can_compute = ok.len() >= 2 && matches!(self.stage, Stage::Input | Stage::NothingFound);
         let running = match &self.stage {
             Stage::Running(run) => Some(run.fraction()),
@@ -670,12 +767,6 @@ impl InterferenceDialog {
                         running.is_none(),
                         egui::Checkbox::new(&mut include, tr!("interference-contacts")),
                     );
-                    if !meshes.is_empty() {
-                        ui.weak(tr!("interference-mesh-note", names = meshes.join(", ")));
-                    }
-                    if !hidden.is_empty() {
-                        ui.weak(tr!("interference-hidden-note", names = hidden.join(", ")));
-                    }
                     if some_bodies && ok.len() < 2 {
                         ui.weak(tr!("interference-too-few"));
                     }
@@ -838,14 +929,6 @@ impl InterferenceDialog {
                             });
                         ui.add_space(4.0);
                         ui.checkbox(&mut show_all, tr!("interference-show-all"));
-                        if !results.skipped_meshes.is_empty() {
-                            let names = results.skipped_meshes.join(", ");
-                            ui.weak(tr!("interference-mesh-note", names = names));
-                        }
-                        if !results.skipped_hidden.is_empty() {
-                            let names = results.skipped_hidden.join(", ");
-                            ui.weak(tr!("interference-hidden-note", names = names));
-                        }
                         if results.contact_unsupported {
                             ui.weak(tr!("interference-contact-unsupported"));
                         }
@@ -1137,8 +1220,6 @@ mod tests {
                 revision: 0,
                 marker: 0,
             },
-            skipped_meshes: Vec::new(),
-            skipped_hidden: Vec::new(),
         }
     }
 
@@ -1219,9 +1300,38 @@ mod tests {
         let failed = PairOutcome::Failed("too complex".into());
         let (text, reason) = volume_cell(&failed);
         assert_eq!(text, tr!("interference-not-computable"));
-        assert_eq!(reason, Some("too complex"));
+        assert_eq!(reason.as_deref(), Some("too complex"));
         let contact = PairOutcome::Contact { outlines: vec![] };
         let (_, none) = volume_cell(&contact);
         assert_eq!(none, None);
+    }
+
+    #[test]
+    fn mesh_overlap_has_its_own_text_and_reason() {
+        let (text, reason) = volume_cell(&PairOutcome::MeshOverlap);
+        assert_eq!(text, tr!("interference-mesh-overlap"));
+        assert_eq!(reason, Some(tr!("interference-mesh-no-volume")));
+    }
+
+    #[test]
+    fn mesh_overlaps_rank_after_volumes_and_before_failures() {
+        let hits = vec![
+            (key(1), key(2), PairOutcome::Failed("x".into())),
+            (key(1), key(3), PairOutcome::MeshOverlap),
+            (key(2), key(3), PairOutcome::Contact { outlines: vec![] }),
+            (
+                key(1),
+                key(4),
+                PairOutcome::Overlap {
+                    volume: 1.0,
+                    mesh: planora_mesh::Mesh::default(),
+                },
+            ),
+        ];
+        let g = groups_of(hits);
+        assert!(matches!(g[0].outcome, PairOutcome::Overlap { .. }));
+        assert!(matches!(g[1].outcome, PairOutcome::MeshOverlap));
+        assert!(matches!(g[2].outcome, PairOutcome::Failed(_)));
+        assert!(matches!(g[3].outcome, PairOutcome::Contact { .. }));
     }
 }

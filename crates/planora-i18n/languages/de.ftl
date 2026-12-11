@@ -4717,6 +4717,10 @@ tree-iso-hint = Isokurven: Klick wählt sie; Doppelklick öffnet „Bearbeiten�
 analysis-target-missing = Ziel nicht gefunden
 tree-comb-hint = Krümmungskamm: Klick wählt ihn; Doppelklick öffnet „Bearbeiten“; Rechtsklick zeigt weitere Befehle.
 section-contour-unavailable = Genaue Kontur für { $n } Körper nicht verfügbar
+section-contour-partial = Genaue Kontur für { $n ->
+    [one] eine Fläche
+   *[other] { $n } Flächen
+} nicht verfügbar
 section-contour-pending = Genaue Kontur wird berechnet …
 min-radius-computing = wird berechnet …
 min-radius-failed = Berechnung fehlgeschlagen
@@ -4863,7 +4867,6 @@ interference-pick-bodies = Körper in der Ansicht oder im Browser anklicken.
 interference-remove = Entfernen
 interference-contacts = Berührende Flächen einbeziehen
 interference-compute = Berechnen
-interference-mesh-note = Netzkörper werden nicht geprüft: { $names }
 interference-too-few = Mindestens zwei prüfbare Körper sind nötig.
 interference-none-found = Keine Interferenzen gefunden
 interference-running = Interferenzen werden berechnet …
@@ -4887,8 +4890,9 @@ interference-col-body1 = Körper 1
 interference-col-body2 = Körper 2
 interference-col-volume = Volumen
 interference-not-computable = nicht berechenbar
+interference-mesh-overlap = Überschneidung (Netz)
+interference-mesh-no-volume = Für Netzkörper lässt sich kein Volumen berechnen
 interference-show-all = Alle Interferenzen zeigen
-interference-hidden-note = Ausgeblendete Körper werden nicht geprüft: { $names }
 interference-contact-unsupported = Berührungen an Torus- und Freiformflächen werden nicht erkannt
 interference-stale = Das Modell hat sich geändert
 interference-recompute = Neu berechnen

@@ -2506,3 +2506,42 @@ fn stage_changes_keep_focus_on_drawn_fields_for_all_tools() {
         }
     }
 }
+
+/// Würfel 10 (z 0..10), 3D-Skizze offen; optional mit sichtbarem Querschnitt bei z = 5.
+fn box_vertices(with_section: bool) -> Vec<DVec3> {
+    use planora_app::state::StandardPlane as P;
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    s.refresh();
+    if with_section {
+        let def = planora_feature::SectionDef {
+            offset_mm: 5.0,
+            ..planora_feature::SectionDef::new(planora_feature::planes::PlaneBase::Standard(P::XY))
+        };
+        assert!(s.document.add_section(def) > 0);
+        assert!(s.active_section().is_some(), "Querschnitt sichtbar");
+    }
+    let i = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    s.open_sketch(i).unwrap();
+    let (se, sk) = s.session_sketch_mut().unwrap();
+    se.set_three_d(sk, true);
+    // Die Skizze liegt auf XY: Ortskoordinaten = Weltkoordinaten.
+    s.session_sketch_mut()
+        .unwrap()
+        .0
+        .body_vertices
+        .iter()
+        .map(|v| v.at)
+        .collect()
+}
+
+#[test]
+fn body_vertices_skip_the_hidden_side_of_section() {
+    let all = box_vertices(false);
+    assert_eq!(all.len(), 8);
+    let cut = box_vertices(true);
+    assert_eq!(cut.len(), 4, "{cut:?}");
+    assert!(cut.iter().all(|p| p.z.abs() < 1e-9), "{cut:?}");
+}

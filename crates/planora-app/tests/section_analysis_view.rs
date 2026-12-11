@@ -4,6 +4,8 @@
 //!
 //! Prüfkörper ist ein Quader 40 × 20 × 10 im Ursprung (z 0..10).
 
+mod common;
+
 use glam::{Vec2, Vec3};
 use planora_app::feature_dialog::FeatureDialog;
 use planora_app::history_bar;
@@ -12,9 +14,12 @@ use planora_app::section_analysis::{SectionLive, SectionStatus};
 use planora_app::sketch_view;
 use planora_app::state::{AppState, PickFilter, StandardPlane};
 use planora_app::viewport::stroke_view;
+use planora_app::workspace::Workspace;
 use planora_feature::planes::{PlaneBase, PlaneDef};
 use planora_feature::{FeatureId, FeatureKind, SectionDef, SketchPlane};
 use planora_math::{DVec2, DVec3};
+use planora_project::config::Config;
+use planora_project::library::Library;
 use planora_render::Pick;
 
 const VIEW: Vec2 = Vec2::new(1920.0, 1080.0);
@@ -299,6 +304,70 @@ fn only_first_visible_section_is_drawn() {
     assert!((active.frame.origin.z - 2.0).abs() < 1e-9);
 }
 
+/// Stand aus einer Datei mit drei Querschnitten (sichtbar, sichtbar, aus), so wie
+/// `format_29::every_section_keeps_its_stored_visibility_on_load` sie lädt.
+fn loaded_three_sections() -> planora_feature::Snapshot {
+    let mut d = planora_feature::Document::new();
+    d.add_feature(
+        "Quader1",
+        FeatureKind::Box {
+            size: DVec3::new(40.0, 20.0, 10.0),
+            origin: DVec3::ZERO,
+        },
+    )
+    .unwrap();
+    for z in [2.0, 5.0, 7.0] {
+        d.add_section(std_section(StandardPlane::XY, z));
+    }
+    let mut snap = d.snapshot();
+    for (a, on) in snap.materials.analyses.iter_mut().zip([true, true, false]) {
+        a.visible = on;
+    }
+    let text = planora_project::encode_version(&snap).unwrap();
+    planora_project::decode_version(&text, "x.json").unwrap()
+}
+
+#[test]
+fn two_visible_after_load_cut_with_first_and_showing_another_hides_rest() {
+    let root = common::temp_root("planora-sav-laden");
+    let mut ws = Workspace::new(Some(Library::open(&root).unwrap()), Config::default());
+    let cfg = common::temp_root("planora-sav-laden-cfg");
+    std::fs::create_dir_all(&cfg).unwrap();
+    ws.config_path = cfg.join("config.json");
+    let tab = ws.active_tab_mut();
+    // Wie beim Öffnen einer Datei: neuer Stand, neuer Verlauf.
+    tab.replace_state(AppState::from_snapshot(loaded_three_sections()).unwrap());
+    let vis = |t: &planora_app::workspace::DocTab| -> Vec<bool> {
+        t.state
+            .document
+            .materials()
+            .analyses
+            .iter()
+            .map(|a| a.visible)
+            .collect()
+    };
+    let ids: Vec<u32> = tab
+        .state
+        .document
+        .materials()
+        .analyses
+        .iter()
+        .map(|a| a.id)
+        .collect();
+    // Geladen: beide bleiben sichtbar, geschnitten wird mit dem ersten.
+    assert_eq!(vis(tab), [true, true, false]);
+    assert_eq!(tab.state.active_section().unwrap().id, Some(ids[0]));
+    // Den dritten einblenden: nur er ist sichtbar und schneidet.
+    tab.state.document.set_analysis_visible(ids[2], true);
+    tab.observe_history(false);
+    assert_eq!(vis(tab), [false, false, true]);
+    assert_eq!(tab.state.active_section().unwrap().id, Some(ids[2]));
+    // Ein Rückgängig stellt den geladenen Stand wieder her.
+    tab.undo().unwrap();
+    assert_eq!(vis(tab), [true, true, false]);
+    assert_eq!(tab.state.active_section().unwrap().id, Some(ids[0]));
+}
+
 #[test]
 fn invalid_base_keeps_entry_and_does_not_cut() {
     let mut s = with_box();
@@ -461,10 +530,9 @@ fn sketches_and_planes_are_not_cut() {
 }
 
 #[test]
-fn mesh_bodies_are_hidden_not_filled() {
+fn closed_mesh_bodies_are_filled_open_ones_not() {
     use planora_exchange::ExchangeMesh;
-    let mut s = with_box();
-    let cube = std::sync::Arc::new(ExchangeMesh {
+    let cube = ExchangeMesh {
         positions: vec![
             [0.0, 0.0, 0.0],
             [1.0, 0.0, 0.0],
@@ -479,13 +547,20 @@ fn mesh_bodies_are_hidden_not_filled() {
             0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7,
             3, 1, 2, 6, 1, 6, 5,
         ],
-    });
-    s.import_mesh("Würfel", cube, 10.0).unwrap();
-    let mesh = (0..s.bodies.len()).find(|&j| s.is_mesh(j)).unwrap();
-    let solid = 1 - mesh;
-    let range = |j: usize| s.scene.bodies.iter().find(|r| r.body == j).unwrap();
-    assert!(!range(mesh).cap, "Netzkörper: nur ausblenden");
-    assert!(range(solid).cap);
+    };
+    // Geschlossen: Würfel mit zwölf Dreiecken. Offen: ohne die zwei letzten Dreiecke.
+    let mut open = cube.clone();
+    open.indices.truncate(open.indices.len() - 6);
+    for (mesh, filled) in [(cube, true), (open, false)] {
+        let mut s = with_box();
+        s.import_mesh("Würfel", std::sync::Arc::new(mesh), 10.0)
+            .unwrap();
+        let mesh = (0..s.bodies.len()).find(|&j| s.is_mesh(j)).unwrap();
+        let solid = 1 - mesh;
+        let range = |j: usize| s.scene.bodies.iter().find(|r| r.body == j).unwrap();
+        assert_eq!(range(mesh).cap, filled, "Netzkörper gefüllt: {filled}");
+        assert!(range(solid).cap);
+    }
 }
 
 #[test]

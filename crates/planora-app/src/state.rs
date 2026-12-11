@@ -212,6 +212,13 @@ pub struct Body {
     pub preview: bool,
 }
 
+/// Darf der Querschnitt den Körper füllen? Nur geschlossene Netze, die vollständig gezeigt
+/// werden: Offene Netze füllten falsch (Stencil-Parität), gekürzte Anzeigen zeigen nicht alle
+/// Dreiecke.
+fn mesh_cap_allowed(b: &Body) -> bool {
+    !b.preview && b.mesh_report.as_ref().is_some_and(|r| r.closed)
+}
+
 /// Hinweis in der Statuszeile, wenn das Netz eines Körpers ungenau ist.
 pub fn mesh_note() -> String {
     tr!("state-mesh-note")
@@ -3273,8 +3280,9 @@ impl AppState {
                     Vec::new()
                 };
                 let mut style = BodyStyle::layered(material, body, faces);
-                // Netzkörper sind nicht sicher geschlossen: der Querschnitt blendet sie nur aus.
-                style.no_cap = b.kind == BodyKind::Mesh;
+                // Netzkörper füllt der Querschnitt nur, wenn das Netz geschlossen und vollständig
+                // gezeigt ist; sonst blendet er sie nur aus.
+                style.no_cap = b.kind == BodyKind::Mesh && !mesh_cap_allowed(b);
                 let sharp_edges = sharp.and_then(|s| s.iter().find(|(i, _)| *i == j));
                 if let Some((_, edges)) = sharp_edges {
                     style.edges = edges
@@ -5306,6 +5314,8 @@ impl AppState {
     /// (Fang beim Zeichnen in 3D, A7). Ausgeblendete Körper fangen nicht.
     fn body_vertices(&self, id: FeatureId, frame: &Frame) -> Vec<crate::sketch_draw3::BodyVertex> {
         let visible = self.document.visible_bodies_before(id);
+        // Ecken auf der weggeschnittenen Seite (Querschnitt, Schnitt) sind nicht zu fangen.
+        let cuts = self.active_cuts();
         let mut out = Vec::new();
         for (j, b) in self.bodies.iter().enumerate() {
             if self.is_body_hidden(j) {
@@ -5320,6 +5330,7 @@ impl AppState {
                 for (vid, end) in [(edge.start, false), (edge.end, true)] {
                     if seen.insert(vid)
                         && let Some(vx) = solid.vertices.get(vid)
+                        && !cuts.cuts(vx.point)
                     {
                         out.push(crate::sketch_draw3::BodyVertex {
                             at: frame.to_local(vx.point),

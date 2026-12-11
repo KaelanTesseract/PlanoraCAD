@@ -8,14 +8,13 @@
 //! getroffenen Fläche, Profil unter dem Zeiger).
 
 use crate::jobs::{Job, Poll};
-use crate::section_cache::BodyContour;
 use crate::sketch_state::Item;
 use crate::state::{AppState, BodyKind, PICK_EDGE_PX, PICK_VERTEX_PX, PickFilter};
 use glam::Vec2;
 use planora_feature::{BodyRef, FeatureId};
 use planora_kernel::{Curve, Edge, Id, ProfileLoop, Segment, Solid, Surface, segment_end};
 use planora_math::{DVec2, DVec3, Frame, Tolerance};
-use planora_measure::{Element, SectionContour};
+use planora_measure::{Element, SectionContour, rings_contain};
 use planora_mesh::Mesh;
 use planora_render::{EdgeRef, FaceRef, Pick, PlaneRect, pick_edge_sliced};
 use planora_sketch::ExtractedProfiles;
@@ -66,6 +65,11 @@ pub enum SnapOn {
         sketch: SketchSource,
         curve: CurveId,
     },
+    /// Kante `edge` der Schnittkontur des Körpers `body` (Querschnittanalyse).
+    SectionEdge {
+        body: usize,
+        edge: usize,
+    },
 }
 
 impl SnapOn {
@@ -75,6 +79,7 @@ impl SnapOn {
             SnapOn::Edge(r) => MeasureTarget::Edge(r),
             SnapOn::Face(r) => MeasureTarget::Face(r),
             SnapOn::SketchCurve { sketch, curve } => MeasureTarget::SketchCurve { sketch, curve },
+            SnapOn::SectionEdge { body, edge } => MeasureTarget::SectionEdge { body, edge },
         }
     }
 }
@@ -466,19 +471,16 @@ fn model_edge_distance(state: &AppState, cursor: Vec2, viewport: Vec2, r: EdgeRe
     .map(|h| h.pixel_distance)
 }
 
-/// Genaue Kontur des Körpers `body` im aktuellen Ergebnis des Querschnitts; `None` ohne Ergebnis
-/// (Auftrag läuft, gezogen wird, kein Querschnitt) oder wenn der Körper nicht genau geschnitten
-/// werden konnte.
+/// Kontur (genau oder Teilkontur) des Körpers `body` im aktuellen Ergebnis des Querschnitts;
+/// `None` ohne Ergebnis (Auftrag läuft, gezogen wird, kein Querschnitt) oder wenn der Körper keine
+/// Kontur hat.
 pub fn section_contour_of(state: &AppState, body: usize) -> Option<&Arc<SectionContour>> {
-    match state.section_cache.result()?.bodies.get(&body)? {
-        BodyContour::Exact(c) => Some(c),
-        BodyContour::Failed => None,
-    }
+    state.section_cache.result()?.bodies.get(&body)?.contour()
 }
 
 /// Schnittkante (nach Bildabstand, höchstens [`PICK_EDGE_PX`]) unter dem Zeiger mit ihrem
-/// Bildabstand, nur aus genauen Konturen des aktuellen Ergebnisses und nicht hinter der ersten
-/// sichtbaren Körperfläche.
+/// Bildabstand, nur aus den Konturen des aktuellen Ergebnisses (Linienzüge aus dem Cache) und
+/// nicht hinter der ersten sichtbaren Körperfläche.
 fn section_edge_under(
     state: &AppState,
     cursor: Vec2,
@@ -490,18 +492,10 @@ fn section_edge_under(
         .body_hit_distance(o, d, state.active_cuts())
         .unwrap_or(f64::INFINITY);
     let visible = |t: f64| t > 0.0 && t <= front + depth_tolerance(t);
-    let tol = state.kernel.tolerance;
     // Kanten: nächster sichtbarer Linienzug im Bild.
     let mut best: Option<(f32, MeasureTarget)> = None;
-    for (&body, c) in &result.bodies {
-        let BodyContour::Exact(c) = c else {
-            continue;
-        };
-        let Some(b) = state.bodies.get(body) else {
-            continue;
-        };
-        let sehne = ((b.bounds.1 - b.bounds.0).length() * SECTION_PICK_CHORD).max(tol.linear);
-        for (edge, path) in c.edge_paths(sehne).iter().enumerate() {
+    for &body in result.bodies.keys() {
+        for (edge, path) in state.section_cache.edge_paths(body).iter().enumerate() {
             let screen: Vec<Option<Vec2>> = path
                 .iter()
                 .map(|p| state.camera.project(p.as_vec3(), viewport))
@@ -524,9 +518,9 @@ fn section_edge_under(
     best
 }
 
-/// Schnittregion (Strahl auf die Ebene, [`planora_measure::SectionRegion::contains`]) unter dem
-/// Zeiger, nur aus genauen Konturen des aktuellen Ergebnisses und nicht hinter der ersten
-/// sichtbaren Körperfläche.
+/// Schnittregion (Strahl auf die Ebene, [`rings_contain`] über die Ringe aus dem Cache) unter dem
+/// Zeiger, nur aus den Konturen des aktuellen Ergebnisses und nicht hinter der ersten sichtbaren
+/// Körperfläche.
 fn section_region_under(state: &AppState, cursor: Vec2, viewport: Vec2) -> Option<MeasureTarget> {
     let result = state.section_cache.result()?;
     let (o, d) = ray(state, cursor, viewport)?;
@@ -534,30 +528,22 @@ fn section_region_under(state: &AppState, cursor: Vec2, viewport: Vec2) -> Optio
         .body_hit_distance(o, d, state.active_cuts())
         .unwrap_or(f64::INFINITY);
     let visible = |t: f64| t > 0.0 && t <= front + depth_tolerance(t);
-    let tol = state.kernel.tolerance;
-    let contours = || {
-        result.bodies.iter().filter_map(|(&body, c)| match c {
-            BodyContour::Exact(c) => Some((body, c)),
-            BodyContour::Failed => None,
-        })
-    };
     // Regionen: Strahl auf die Schnittebene.
     let t = ray_plane(o, d, &result.frame)?;
     if !visible(t) {
         return None;
     }
     let p = o + d * t;
-    contours().find_map(|(body, c)| {
-        c.regions
+    result.bodies.iter().find_map(|(&body, c)| {
+        let c = c.contour()?;
+        state
+            .section_cache
+            .region_rings(body)
             .iter()
-            .position(|r| r.contains(&c.frame, p, &tol))
+            .position(|rings| rings_contain(rings, &c.frame, p))
             .map(|region| MeasureTarget::SectionRegion { body, region })
     })
 }
-
-/// Sehnenabstand der Linienzüge für den Kantentest als Bruchteil der Diagonale des Körpers (wie
-/// die gezeichneten Konturen).
-const SECTION_PICK_CHORD: f64 = 5e-4;
 
 /// Bildabstand von `p` zur Strecke `a`–`b` und der Anteil des nächsten Punkts (0 = `a`).
 fn segment_distance(p: Vec2, a: Vec2, b: Vec2) -> (f32, f32) {
@@ -801,6 +787,7 @@ fn snap_candidates(
         MeasureTarget::Edge(r) => Some(SnapOn::Edge(r)),
         MeasureTarget::Face(r) => Some(SnapOn::Face(r)),
         MeasureTarget::SketchCurve { sketch, curve } => Some(SnapOn::SketchCurve { sketch, curve }),
+        MeasureTarget::SectionEdge { body, edge } => Some(SnapOn::SectionEdge { body, edge }),
         _ => None,
     };
     let mut seen: HashMap<SnapKind, u8> = HashMap::new();
@@ -872,19 +859,17 @@ pub fn snap_points(state: &AppState, t: &MeasureTarget) -> Vec<(DVec3, SnapKind)
             .map(|c| vec![(c, SnapKind::Center)])
             .unwrap_or_default(),
         MeasureTarget::SketchCurve { sketch, curve } => {
-            let Some((c, t0, t1)) = sketch_of(state, sketch).and_then(|sk| sk.curve_world(curve))
+            let Some(curve) = sketch_of(state, sketch).and_then(|sk| sk.curve_world(curve)) else {
+                return Vec::new();
+            };
+            curve_snaps(&curve)
+        }
+        MeasureTarget::SectionEdge { body, edge } => {
+            let Some(curve) = section_contour_of(state, body).and_then(|c| c.edges.get(edge))
             else {
                 return Vec::new();
             };
-            let (a, b) = (c.point(t0), c.point(t1));
-            let mut out = Vec::new();
-            if a.distance(b) > closed_gap(a, b) {
-                out.push((a, SnapKind::End));
-                out.push((b, SnapKind::End));
-                out.push((c.point(mid_param(&c, t0, t1)), SnapKind::Mid));
-            }
-            out.extend(center_of(&c).map(|p| (p, SnapKind::Center)));
-            out
+            curve_snaps(curve)
         }
         _ => Vec::new(),
     }
@@ -893,6 +878,20 @@ pub fn snap_points(state: &AppState, t: &MeasureTarget) -> Vec<(DVec3, SnapKind)
 /// Unter diesem Abstand gelten Anfang und Ende einer Kurve als derselbe Punkt (geschlossen).
 fn closed_gap(a: DVec3, b: DVec3) -> f64 {
     1.0e-9 * (1.0 + a.abs().max_element().max(b.abs().max_element()))
+}
+
+/// Fangpunkte einer Kurve mit Parameterbereich: offen = zwei Enden und Mitte, dazu der Mittelpunkt
+/// von Kreis, Bogen und Ellipse.
+fn curve_snaps(&(ref c, t0, t1): &(Curve, f64, f64)) -> Vec<(DVec3, SnapKind)> {
+    let (a, b) = (c.point(t0), c.point(t1));
+    let mut out = Vec::new();
+    if a.distance(b) > closed_gap(a, b) {
+        out.push((a, SnapKind::End));
+        out.push((b, SnapKind::End));
+        out.push((c.point(mid_param(c, t0, t1)), SnapKind::Mid));
+    }
+    out.extend(center_of(c).map(|p| (p, SnapKind::Center)));
+    out
 }
 
 /// Mittelpunkt von Kreis und Ellipse.

@@ -59,6 +59,7 @@ pub mod inspect_windows;
 pub mod install_mode;
 pub mod interference;
 pub mod interference_job;
+pub mod interference_mesh;
 pub mod iso_dialog;
 pub mod isocurve_cache;
 pub mod isoparametric_dialog;

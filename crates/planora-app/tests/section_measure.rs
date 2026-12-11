@@ -9,7 +9,9 @@
 use glam::{Vec2, Vec3};
 use planora_app::measure_dialog::{self, MeasureDialog, ValueId};
 use planora_app::measure_format::{ValueKind, value_text};
-use planora_app::measure_target::{MeasureFilter, MeasureTarget, Mods, measure_pick, to_element};
+use planora_app::measure_target::{
+    MeasureFilter, MeasureTarget, Mods, SnapKind, measure_pick, snap_points, to_element,
+};
 use planora_app::section_cache::{self, BodyContour};
 use planora_app::state::{AppState, StandardPlane};
 use planora_feature::planes::PlaneBase;
@@ -18,7 +20,7 @@ use planora_kernel::boolean::BoolOp;
 use planora_kernel::{Curve, Profile, ProfileLoop, extrude};
 use planora_math::nurbs::NurbsCurve;
 use planora_math::{DVec3, Frame, PI, TAU};
-use planora_measure::{Element, SectionContour};
+use planora_measure::{Element, SectionContour, section_polylines_for_tests};
 use planora_project::config::MeasureConfig;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -85,7 +87,7 @@ fn cut(s: &mut AppState, offset: f64) -> u32 {
 fn contour(s: &AppState, body: usize) -> Arc<SectionContour> {
     match &s.section_cache.result().expect("Ergebnis").bodies[&body] {
         BodyContour::Exact(c) => Arc::clone(c),
-        BodyContour::Failed => panic!("Kontur fehlt"),
+        other => panic!("Kontur nicht genau: {other:?}"),
     }
 }
 
@@ -259,8 +261,33 @@ fn no_pick_while_job_runs() {
 }
 
 #[test]
-fn no_pick_for_failed_body() {
-    // Zylinder R 10 aus einem Freiformkreis: der Kernel schneidet ihn nicht genau.
+fn measure_hover_does_not_rediscretize_the_section() {
+    let mut s = tube();
+    cut(&mut s, 10.0);
+    let edge = on_circle(10.0, 250.0, 10.0);
+    let ring = on_circle(9.0, 200.0, 10.0);
+    let c0 = section_polylines_for_tests();
+    for _ in 0..10 {
+        assert!(matches!(
+            pick(&s, edge),
+            Some(MeasureTarget::SectionEdge { body: 0, .. })
+        ));
+        assert!(matches!(
+            pick(&s, ring),
+            Some(MeasureTarget::SectionRegion { body: 0, .. })
+        ));
+    }
+    assert_eq!(
+        section_polylines_for_tests(),
+        c0,
+        "Linienzüge und Ringe kommen aus dem Cache"
+    );
+}
+
+#[test]
+fn no_pick_for_partial_body_without_edges() {
+    // Zylinder R 10 aus einem Freiformkreis: der Kernel schneidet die Mantelfläche nicht, die
+    // Teilkontur hat keine Kanten.
     let mut s = AppState::new();
     s.document
         .add_feature(
@@ -287,7 +314,13 @@ fn no_pick_for_failed_body() {
     section_cache::update_view(&mut s, Instant::now());
     s.section_cache.settle();
     let r = s.section_cache.result().expect("Ergebnis");
-    assert!(matches!(r.bodies[&0], BodyContour::Failed));
+    match &r.bodies[&0] {
+        BodyContour::Partial { contour, missing } => {
+            assert_eq!(*missing, 1);
+            assert!(contour.edges.is_empty(), "{contour:?}");
+        }
+        other => panic!("Teilkontur erwartet: {other:?}"),
+    }
     assert!(!is_section(&pick(&s, on_circle(10.0, 250.0, 10.0))));
     assert!(!is_section(&pick(&s, on_circle(5.0, 200.0, 10.0))));
 }
@@ -474,4 +507,125 @@ fn close_model_edge_beats_section_edge_but_section_wins_when_closer() {
         matches!(on_model, Some(MeasureTarget::Edge(_))),
         "Modellkante näher: {on_model:?}"
     );
+}
+
+const TOL: f64 = 1e-9;
+
+fn near(a: DVec3, b: DVec3) -> bool {
+    a.distance(b) < TOL
+}
+
+/// Quader 40 x 20 x 10 mit Querschnitt bei z = 5.
+fn cut_box() -> (AppState, u32) {
+    let mut s = AppState::new();
+    s.create_box(DVec3::new(40.0, 20.0, 10.0)).unwrap();
+    s.refresh();
+    look_from_above(&mut s);
+    let id = cut(&mut s, 5.0);
+    (s, id)
+}
+
+#[test]
+fn section_edges_offer_end_mid_and_center_snaps() {
+    // Rohr: jede Kreiskante nur mit Mittelpunkt, ohne Enden.
+    let mut s = tube();
+    cut(&mut s, 10.0);
+    let edges = contour(&s, 0).edges.len();
+    assert!(edges >= 2);
+    for edge in 0..edges {
+        let snaps = snap_points(&s, &MeasureTarget::SectionEdge { body: 0, edge });
+        let centers: Vec<_> = snaps.iter().filter(|p| p.1 == SnapKind::Center).collect();
+        assert_eq!(centers.len(), 1, "Kante {edge}: {snaps:?}");
+        assert!(near(centers[0].0, DVec3::new(0.0, 0.0, 10.0)), "{snaps:?}");
+        assert!(snaps.iter().all(|p| p.1 != SnapKind::End), "{snaps:?}");
+    }
+
+    // Quader: je Kante zwei Enden an Ecken und eine Mitte.
+    let (s, _) = cut_box();
+    let (lo, hi) = s.bodies[0].bounds;
+    let corners: Vec<DVec3> = [lo.x, hi.x]
+        .into_iter()
+        .flat_map(|x| [lo.y, hi.y].map(|y| DVec3::new(x, y, 5.0)))
+        .collect();
+    let edges = contour(&s, 0).edges.len();
+    assert_eq!(edges, 4);
+    for edge in 0..edges {
+        let snaps = snap_points(&s, &MeasureTarget::SectionEdge { body: 0, edge });
+        let ends: Vec<DVec3> = snaps
+            .iter()
+            .filter(|p| p.1 == SnapKind::End)
+            .map(|p| p.0)
+            .collect();
+        let mids: Vec<DVec3> = snaps
+            .iter()
+            .filter(|p| p.1 == SnapKind::Mid)
+            .map(|p| p.0)
+            .collect();
+        assert_eq!(ends.len(), 2, "Kante {edge}: {snaps:?}");
+        assert!(
+            ends.iter().all(|e| corners.iter().any(|c| near(*c, *e))),
+            "{ends:?}"
+        );
+        assert_eq!(mids.len(), 1, "{snaps:?}");
+        assert!(near(mids[0], (ends[0] + ends[1]) * 0.5), "{snaps:?}");
+        assert!(snaps.iter().all(|p| p.1 != SnapKind::Center), "{snaps:?}");
+    }
+}
+
+#[test]
+fn ctrl_click_on_section_edge_snaps_to_its_center() {
+    let mut s = tube();
+    cut(&mut s, 10.0);
+    let t = measure_pick(
+        &s,
+        at(&s, on_circle(10.0, 250.0, 10.0)),
+        VIEW,
+        MeasureFilter::FaceEdgeVertex,
+        true,
+        Mods {
+            ctrl: true,
+            shift: false,
+        },
+    );
+    match t {
+        Some(MeasureTarget::Point {
+            at,
+            snap: Some(SnapKind::Center),
+            ..
+        }) => assert!(near(at, DVec3::new(0.0, 0.0, 10.0)), "{at:?}"),
+        other => panic!("kein Mittelpunkt: {other:?}"),
+    }
+}
+
+#[test]
+fn section_snap_dropped_when_plane_changes() {
+    let (mut s, id) = cut_box();
+    let snap = snap_points(&s, &MeasureTarget::SectionEdge { body: 0, edge: 0 })
+        .into_iter()
+        .find(|p| p.1 == SnapKind::End)
+        .expect("Ende");
+    let t = MeasureTarget::Point {
+        at: snap.0,
+        snap: Some(SnapKind::End),
+        origin: Some(planora_app::measure_target::PointOrigin::Snap {
+            on: planora_app::measure_target::SnapOn::SectionEdge { body: 0, edge: 0 },
+            kind: SnapKind::End,
+            nth: 0,
+        }),
+    };
+    let mut d = MeasureDialog::open(&mut s, &MeasureConfig::default());
+    choose(&mut d, &mut s, t);
+    assert!(d.sel[0].is_some());
+
+    s.document.edit_section(id, xy(6.0));
+    section_cache::update_view(&mut s, Instant::now());
+    d.sync(&mut s);
+    assert_eq!(d.sel, [None, None]);
+    assert_eq!(d.active, 0);
+    // Auch nach dem neuen Ergebnis kein Punkt einer anderen Kante.
+    std::thread::sleep(section_cache::SECTION_DEBOUNCE);
+    section_cache::update_view(&mut s, Instant::now());
+    s.section_cache.settle();
+    d.sync(&mut s);
+    assert_eq!(d.sel, [None, None]);
 }

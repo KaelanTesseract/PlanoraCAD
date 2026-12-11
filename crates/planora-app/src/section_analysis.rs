@@ -215,8 +215,9 @@ pub fn row_hint(state: &AppState, id: u32) -> String {
 
 /// Was die Ansicht für den aktiven Querschnitt zeichnet: Ebene, Füllfarbe und Schraffur.
 /// „Aus Körper“ nimmt die Körperfarbe der Szene (samt Palette und Dämpfung im Skizzen-Modus);
-/// die eigene Farbe wird im Skizzen-Modus wie die Körper gedämpft. Netzkörper füllt die Szene
-/// nie ([`planora_render::BodyStyle::no_cap`]).
+/// die eigene Farbe wird im Skizzen-Modus wie die Körper gedämpft. Geschlossene Netzkörper füllt
+/// die Szene wie die übrigen Körper; offene und gekürzt angezeigte nie
+/// ([`planora_render::BodyStyle::no_cap`]).
 pub fn section_draw(state: &AppState) -> Option<SectionDraw> {
     let a = state.active_section()?;
     let fill = match a.def.color {
@@ -242,8 +243,8 @@ pub fn section_draw(state: &AppState) -> Option<SectionDraw> {
 
 // ---- Befehl und Fenster -------------------------------------------------------------------------
 
-/// Das Zahlenfeld, dessen Griff in der Ansicht steht (wie in den Ebenen-Fenstern gehört der
-/// Griff zum aktiven Feld; Fusion zeigt beide).
+/// Ein Zahlenfeld des Fensters; zu jedem gehört ein Griff in der Ansicht (beide stehen
+/// gleichzeitig, wie in der Spec gefordert).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SectionField {
     /// Abstand: Pfeil entlang der Normale der Bezugsebene.
@@ -417,11 +418,11 @@ impl SectionDialog {
         }
     }
 
-    /// Übernimmt den gezogenen Wert `v` (Millimeter oder Grad) als Zahl ins aktive Feld; er
+    /// Übernimmt den gezogenen Wert `v` (Millimeter oder Grad) als Zahl ins Feld `field`; er
     /// springt auf 0,01 mm bzw. 0,1° (wie Fusion).
-    fn set_dragged(&mut self, state: &AppState, v: f64) {
+    fn set_dragged(&mut self, state: &AppState, field: SectionField, v: f64) {
         let scope = state.document.param_scope();
-        match self.active {
+        match field {
             SectionField::Offset => self.offset.set((v * 100.0).round() / 100.0, &scope),
             SectionField::Angle => {
                 // Über ±180° hinaus dreht der Bogen weiter: derselbe Winkel, andere Schreibweise.
@@ -437,13 +438,17 @@ impl SectionDialog {
         if let Some(click) = state.plane_pick.as_mut().and_then(|p| p.clicked.take()) {
             self.take_click(state, click);
         }
-        if let Some(v) = state
-            .plane_pick
-            .as_mut()
-            .and_then(|p| p.grip.as_mut())
-            .and_then(|g| g.moved.take())
-        {
-            self.set_dragged(state, v);
+        // Das Feld folgt der Art der gezogenen Form: Pfeil gibt den Abstand, Bogen den Winkel.
+        let moved = state.plane_pick.as_mut().map(|p| {
+            [p.grip.as_mut(), p.second.as_mut()]
+                .map(|g| g.and_then(|g| g.moved.take().map(|v| (g.shape, v))))
+        });
+        for (shape, v) in moved.into_iter().flatten().flatten() {
+            let field = match shape {
+                GripShape::Distance { .. } => SectionField::Offset,
+                GripShape::Angle { .. } => SectionField::Angle,
+            };
+            self.set_dragged(state, field, v);
         }
         // Eine Bezugsebene, die es nicht mehr gibt, ist ein Fehler des Fensters: Hinweis zeigen
         // und OK sperren, bis eine neue Ebene gewählt ist.
@@ -466,18 +471,19 @@ impl SectionDialog {
                 .filter(|d| Some(&d.base) == self.base.as_ref()),
         };
         state.section_live = live.map(|def| SectionLive { def });
-        let old = state.plane_pick.and_then(|p| p.grip);
-        let grip = match (&result, state.section_live.is_some()) {
-            (Ok(def), true) => {
-                grip_shape(state, def, self.active).map(|s| PlaneGrip::follow(old, s))
-            }
+        let old = state.plane_pick;
+        let shapes = match (&result, state.section_live.is_some()) {
+            (Ok(def), true) => grip_shapes(state, def),
             _ => None,
         };
+        let grip = shapes.map(|(d, _)| PlaneGrip::follow(old.and_then(|p| p.grip), d));
+        let second = shapes.map(|(_, a)| PlaneGrip::follow(old.and_then(|p| p.second), a));
         state.plane_pick = Some(PlanePick {
             filter: PickFilter::BASES,
             clicked: None,
             preview: None,
             grip,
+            second,
         });
         result
     }
@@ -499,10 +505,12 @@ impl SectionDialog {
     /// Zeigt das Fenster; `true`, solange es offen bleiben soll.
     fn show(&mut self, ctx: &egui::Context, state: &mut AppState) -> bool {
         // Hat Esc in diesem Bild nur einen Zug am Griff abgebrochen, bleibt das Fenster offen.
-        let esc_taken = state
-            .plane_pick
-            .and_then(|p| p.grip)
-            .is_some_and(|g| g.esc_taken);
+        let esc_taken = state.plane_pick.is_some_and(|p| {
+            [p.grip, p.second]
+                .into_iter()
+                .flatten()
+                .any(|g| g.esc_taken)
+        });
         let popup_open = egui::Popup::is_any_open(ctx);
         let result = self.sync(state);
         let scope = state.document.param_scope();
@@ -659,11 +667,11 @@ impl SectionDialog {
     }
 }
 
-/// Griff zum aktiven Feld: Pfeil entlang der Normale der Bezugsebene (Abstand) oder Drehbogen um
-/// die Achse in der Ebene (Winkel). Beide stehen am Drehpunkt, dem Ursprung der Schnittebene
+/// Die beiden Griffe: Pfeil entlang der Normale der Bezugsebene (Abstand) und Drehbogen um die
+/// Achse in der Ebene (Winkel), in dieser Reihenfolge. Beide stehen am Drehpunkt, dem Ursprung der Schnittebene
 /// ([`planora_feature::section_base_frame`]: bei einer Fläche ihre Mitte, um den Abstand
 /// verschoben), wie in Fusion; das Ebenen-Rechteck gibt nur die Länge des Bogenarms.
-fn grip_shape(state: &AppState, def: &SectionDef, active: SectionField) -> Option<GripShape> {
+fn grip_shapes(state: &AppState, def: &SectionDef) -> Option<(GripShape, GripShape)> {
     let a = state.active_section()?;
     let base = state.section_frames.base_frame(state, &def.base).ok()?;
     let rect = state.plane_rect_for(
@@ -674,27 +682,23 @@ fn grip_shape(state: &AppState, def: &SectionDef, active: SectionField) -> Optio
         a.frame,
     )?;
     let mid = a.frame.origin;
-    match active {
-        SectionField::Offset => Some(GripShape::Distance {
-            at: mid,
-            dir: base.z,
-            value: def.offset_mm,
-        }),
-        SectionField::Angle => {
-            let axis = planora_feature::section_axis(base.z);
-            // Die Achse läuft durch den Drehpunkt; der Arm steht senkrecht dazu in der Ebene.
-            let center = mid;
-            let arm = a.frame.z.cross(axis).try_normalize()?;
-            let extent = arm.dot(rect.frame.x).abs() * rect.half.x
-                + arm.dot(rect.frame.y).abs() * rect.half.y;
-            Some(GripShape::Angle {
-                center,
-                axis,
-                handle: mid + arm * extent,
-                value: def.angle_deg,
-            })
-        }
-    }
+    let distance = GripShape::Distance {
+        at: mid,
+        dir: base.z,
+        value: def.offset_mm,
+    };
+    let axis = planora_feature::section_axis(base.z);
+    // Die Achse läuft durch den Drehpunkt; der Arm steht senkrecht dazu in der Ebene.
+    let arm = a.frame.z.cross(axis).try_normalize()?;
+    let extent =
+        arm.dot(rect.frame.x).abs() * rect.half.x + arm.dot(rect.frame.y).abs() * rect.half.y;
+    let angle = GripShape::Angle {
+        center: mid,
+        axis,
+        handle: mid + arm * extent,
+        value: def.angle_deg,
+    };
+    Some((distance, angle))
 }
 
 /// Die Bezugsebene aus der Auswahl: eine gewählte ebene Fläche oder Konstruktionsebene, sonst

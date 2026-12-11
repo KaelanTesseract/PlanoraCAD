@@ -60,10 +60,6 @@ impl Frame {
         self.seen.iter().any(|s| s.text == text)
     }
 
-    fn contains(&self, part: &str) -> bool {
-        self.seen.iter().any(|s| s.text.contains(part))
-    }
-
     fn all(&self) -> Vec<&str> {
         self.seen.iter().map(|s| s.text.as_str()).collect()
     }
@@ -339,23 +335,60 @@ fn clicking_bodies_adds_and_removes() {
 }
 
 #[test]
-fn compute_disabled_below_two_checkable_bodies() {
+fn compute_disabled_below_two_bodies() {
     let mut ws = workspace("planora-interferenz-netz");
     box_and_mesh(&mut ws);
     let mut a = App::with(ws);
-    let f = a.open_via_menu(&[0, 1]);
-    assert_eq!(a.dialog_bodies().map(|b| b.len()), Some(2));
-    assert!(
-        f.contains("Netz"),
-        "Hinweis mit dem Netzkörper: {:?}",
-        f.all()
-    );
+    let f = a.open_via_menu(&[0]);
+    assert_eq!(a.dialog_bodies().map(|b| b.len()), Some(1));
     assert!(f.has(&tr("interference-too-few")), "{:?}", f.all());
     a.click_text(&tr("interference-compute"));
     assert!(
         matches!(a.stage(), Some(Stage::Input)),
-        "Berechnen gesperrt: {:?}",
+        "compute must stay disabled: {:?}",
         a.stage()
+    );
+}
+
+#[test]
+fn mesh_body_overlap_is_listed_without_volume() {
+    let mut ws = workspace("planora-interferenz-netz-treffer");
+    box_and_mesh(&mut ws);
+    // Der Netzkörper (Würfel 10 mm) wird gegen den Quader versetzt: die Flächen kreuzen sich.
+    ws.active_tab_mut()
+        .state
+        .set_mesh_transform(
+            1,
+            planora_exchange::MeshTransform {
+                offset: DVec3::splat(5.0),
+                scale: 10.0,
+                ..planora_exchange::MeshTransform::default()
+            },
+        )
+        .unwrap();
+    ws.active_tab_mut().observe_history(false);
+    let mut a = App::with(ws);
+    a.open_via_menu(&[0, 1]);
+    a.click_text(&tr("interference-compute"));
+    a.wait_done();
+    let f = a.settle(3);
+    let Some(Stage::Results(r)) = a.stage() else {
+        panic!("no results: {:?}", a.stage());
+    };
+    assert_eq!(r.groups.len(), 1);
+    assert!(
+        matches!(
+            r.groups[0].outcome,
+            planora_app::interference_job::PairOutcome::MeshOverlap
+        ),
+        "{:?}",
+        r.groups[0].outcome
+    );
+    assert!(f.has(&tr("interference-mesh-overlap")), "{:?}", f.all());
+    assert!(
+        !f.has(&planora_i18n::fmt_volume(0.0)),
+        "mesh rows show no volume: {:?}",
+        f.all()
     );
 }
 
@@ -481,33 +514,63 @@ fn overlapping_bodies_end_with_numbered_results() {
 }
 
 #[test]
-fn hidden_bodies_are_named_in_a_note() {
+fn mesh_cube_inside_brep_box_is_a_mesh_overlap() {
+    let mut ws = workspace("planora-interferenz-netz-innen");
+    box_and_mesh(&mut ws);
+    // Netzwürfel 2 mm mittig im Quader 10 mm: keine Fläche kreuzt sich, nur Enthaltensein.
+    ws.active_tab_mut()
+        .state
+        .set_mesh_transform(
+            1,
+            planora_exchange::MeshTransform {
+                offset: DVec3::splat(4.0),
+                scale: 2.0,
+                ..planora_exchange::MeshTransform::default()
+            },
+        )
+        .unwrap();
+    ws.active_tab_mut().observe_history(false);
+    let mut a = App::with(ws);
+    a.open_via_menu(&[0, 1]);
+    a.click_text(&tr("interference-compute"));
+    a.wait_done();
+    a.settle(3);
+    let Some(Stage::Results(r)) = a.stage() else {
+        panic!("no results: {:?}", a.stage());
+    };
+    assert_eq!(r.groups.len(), 1);
+    assert!(
+        matches!(
+            r.groups[0].outcome,
+            planora_app::interference_job::PairOutcome::MeshOverlap
+        ),
+        "{:?}",
+        r.groups[0].outcome
+    );
+}
+
+#[test]
+fn hidden_bodies_are_checked() {
     let mut a = App::cubes("kollision-t6-hidden", 5.0);
     a.state().set_body_hidden(1, true);
-    a.open_via_menu(&[0]);
-    let k = key_of(a.st(), 1);
-    a.app
-        .ws_mut()
-        .active_tab_mut()
-        .interference_dialog
-        .as_mut()
-        .unwrap()
-        .toggle(k);
-    let name = a.st().bodies[1].name.clone();
+    a.open_via_menu(&[0, 1]);
+    a.click_text(&tr("interference-compute"));
+    a.wait_done();
     let f = a.settle(3);
-    let prefix = tr("interference-hidden-note");
-    let prefix = prefix.split('{').next().unwrap().trim_end().to_string();
+    let Some(Stage::Results(r)) = a.stage() else {
+        panic!("no results: {:?}", a.stage());
+    };
+    assert_eq!(r.groups.len(), 1);
     assert!(
-        f.seen
-            .iter()
-            .any(|s| s.text.starts_with(&prefix) && s.text.ends_with(&name)),
+        matches!(
+            r.groups[0].outcome,
+            planora_app::interference_job::PairOutcome::Overlap { volume, .. }
+                if (volume - 500.0).abs() < 1e-6
+        ),
         "{:?}",
-        f.all()
+        r.groups[0].outcome
     );
-    assert!(
-        f.has(&tr("interference-too-few")),
-        "nur ein prüfbarer Körper"
-    );
+    assert!(f.has(&planora_i18n::fmt_volume(500.0)), "{:?}", f.all());
 }
 
 #[test]

@@ -152,7 +152,8 @@ pub type Look = ([f32; 4], f32);
 pub struct BodyStyle {
     pub base: Option<Look>,
     pub faces: Vec<(Id<Face>, [f32; 4], f32)>,
-    /// Netzkörper: der Querschnitt blendet ihn nur aus und füllt ihn nie ([`BodyRange::cap`]).
+    /// Offener oder gekürzt angezeigter Netzkörper: der Querschnitt blendet ihn nur aus und füllt
+    /// ihn nie ([`BodyRange::cap`]).
     pub no_cap: bool,
     /// Kantenfarbe je Kante (etwa rote scharfe Kanten der Minimalradius-Analyse). Auswahl,
     /// Markierung und Hover gehen vor; ohne Eintrag gilt `palette.edge_base`.

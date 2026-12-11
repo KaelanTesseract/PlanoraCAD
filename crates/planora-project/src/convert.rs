@@ -4274,15 +4274,8 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
             }
         }
     }
-    // Höchstens ein Querschnitt ist sichtbar (Spec): der erste in Listenordnung bleibt. Zebras
-    // sind davon frei (mehrere zugleich sichtbar).
-    let mut seen_visible = false;
-    for a in analyses.iter_mut().filter(|a| a.section().is_some()) {
-        if a.visible && seen_visible {
-            a.visible = false;
-        }
-        seen_visible |= a.visible;
-    }
+    // Die gespeicherte Sichtbarkeit bleibt für alle Querschnitte erhalten (auch mehrere
+    // sichtbare); die Ansicht schneidet mit dem ersten sichtbaren in Listenordnung.
     // Mit Querschnitten, Zebras, Krümmungs-, Minimalradius-, Entformungs- oder Zugänglichkeits-
     // analysen muss jede Kennung
     // einmalig sein (die Listen teilen sich den Zähler); reine Schwerpunkt-Dateien (Format 25)
