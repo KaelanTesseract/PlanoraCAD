@@ -1,6 +1,7 @@
 //! Paarrechnung der Kollisionsprüfung (Kollision Task 3).
 
-use planora_app::interference_job::{PairOutcome, candidate_pairs, check_pair};
+use planora_app::interference_job::{PairOutcome, candidate_pairs, check_pair, overlap_threshold};
+use planora_feature::plane_rect::solid_bounds;
 use planora_kernel::Solid;
 use planora_kernel::boolean::{BoolOp, BooleanError, boolean};
 use planora_kernel::primitives::{make_box, make_cylinder, make_sphere, make_torus};
@@ -16,8 +17,20 @@ fn boxed(size: DVec3, at: DVec3) -> Solid {
         .unwrap()
 }
 
+fn threshold(a: &Solid, b: &Solid) -> f64 {
+    overlap_threshold(solid_bounds(a).unwrap(), solid_bounds(b).unwrap())
+}
+
 fn run(a: &Solid, b: &Solid, contacts: bool) -> planora_app::interference_job::PairCheck {
-    check_pair(a, b, contacts, MASS_TOL, &AtomicBool::new(false)).expect("not cancelled")
+    check_pair(
+        a,
+        b,
+        contacts,
+        MASS_TOL,
+        threshold(a, b),
+        &AtomicBool::new(false),
+    )
+    .expect("not cancelled")
 }
 
 #[test]
@@ -127,7 +140,7 @@ fn cancel_flag_returns_none() {
     let a = boxed(DVec3::splat(10.0), DVec3::ZERO);
     let b = boxed(DVec3::splat(10.0), DVec3::new(5.0, 0.0, 0.0));
     let cancel = AtomicBool::new(true);
-    assert!(check_pair(&a, &b, true, MASS_TOL, &cancel).is_none());
+    assert!(check_pair(&a, &b, true, MASS_TOL, threshold(&a, &b), &cancel).is_none());
 }
 
 #[test]
@@ -172,4 +185,50 @@ fn ring_in_groove_is_contact_with_option_and_clear_without() {
         run(&block, &ring(), false).outcome,
         PairOutcome::Clear
     ));
+}
+
+#[test]
+fn pin_in_large_block_counts_and_large_touching_faces_do_not() {
+    let tol = Tolerance::default();
+    let block = boxed(DVec3::new(1000.0, 1000.0, 100.0), DVec3::ZERO);
+    // Stift r = 0,5, Länge 10, steckt 1 mm tief im Block (z = 99 … 109).
+    let pin = make_cylinder(0.5, 10.0, &tol)
+        .unwrap()
+        .transformed(&DMat4::from_translation(DVec3::new(500.0, 500.0, 99.0)))
+        .unwrap();
+    match run(&block, &pin, false).outcome {
+        PairOutcome::Overlap { volume, .. } => {
+            let want = std::f64::consts::PI * 0.25;
+            assert!((volume - want).abs() < 1e-6, "volume {volume}");
+        }
+        o => panic!("expected overlap, got {o:?}"),
+    }
+    // Zwei große Blöcke Fläche an Fläche: Berührung, keine Überlappung.
+    let top = boxed(
+        DVec3::new(1000.0, 1000.0, 100.0),
+        DVec3::new(0.0, 0.0, 100.0),
+    );
+    assert!(matches!(
+        run(&block, &top, false).outcome,
+        PairOutcome::Clear
+    ));
+    assert!(matches!(
+        run(&block, &top, true).outcome,
+        PairOutcome::Contact { .. }
+    ));
+}
+
+#[test]
+fn large_blocks_overlapping_by_a_hundredth_count() {
+    let a = boxed(DVec3::new(1000.0, 1000.0, 100.0), DVec3::ZERO);
+    let b = boxed(
+        DVec3::new(1000.0, 1000.0, 100.0),
+        DVec3::new(0.0, 0.0, 99.99),
+    );
+    match run(&a, &b, false).outcome {
+        PairOutcome::Overlap { volume, .. } => {
+            assert!((volume - 1e4).abs() < 1e-2, "volume {volume}");
+        }
+        o => panic!("expected overlap, got {o:?}"),
+    }
 }

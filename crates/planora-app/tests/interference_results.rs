@@ -442,7 +442,7 @@ fn failed_pair_shows_not_computable_with_reason_tooltip() {
     let f = a.settle(3);
     assert!(f.has(&tr("interference-not-computable")), "{:?}", f.all());
     let (_, reason) = interference::volume_cell(&a.results().groups[0].outcome);
-    assert_eq!(reason, Some("budget exceeded"));
+    assert_eq!(reason.as_deref(), Some("budget exceeded"));
     // Eine nicht berechenbare Gruppe hat nichts zu zeichnen.
     let o = a.overlay();
     assert!(o.triangles.is_empty() && o.lines.is_empty());

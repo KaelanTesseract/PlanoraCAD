@@ -19,6 +19,22 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Rechenrauschen einer Berührung und zählt als Berührung, nicht als Überlappung.
 pub const MIN_OVERLAP_VOLUME: f64 = 1e-6;
 
+/// Dicke der Rauschschicht einer Berührung (mm): 10 × `Tolerance::default().linear`.
+pub const OVERLAP_LAYER: f64 = 1e-5;
+
+/// Kleinstes Überlappungsvolumen eines Paars: `MIN_OVERLAP_VOLUME`, mindestens aber
+/// `OVERLAP_LAYER` × Fläche der zwei größten Kanten des Schnittquaders beider Hüllquader. Große
+/// Körper, die mit einer Fläche aufeinanderliegen, erzeugen Rauschen entlang der ganzen Fläche; die
+/// Schwelle wächst deshalb mit der gemeinsamen Fläche, ein kleiner Stift in einem großen Block
+/// bleibt eine Durchdringung.
+pub fn overlap_threshold(a: (DVec3, DVec3), b: (DVec3, DVec3)) -> f64 {
+    let size = (a.1.min(b.1) - a.0.max(b.0)).max(DVec3::ZERO);
+    // Fläche der zwei größten Kanten = Produkt aller drei geteilt durch die kleinste.
+    let mut edges = [size.x, size.y, size.z];
+    edges.sort_by(f64::total_cmp);
+    (OVERLAP_LAYER * edges[1] * edges[2]).max(MIN_OVERLAP_VOLUME)
+}
+
 /// Ergebnis der Prüfung eines Körperpaars.
 #[derive(Debug, Clone)]
 pub enum PairOutcome {
@@ -29,6 +45,8 @@ pub enum PairOutcome {
     Overlap { volume: f64, mesh: Mesh },
     /// Die Körper berühren sich nur; `outlines` sind die Umrisse der Berührflächen.
     Contact { outlines: Vec<Vec<DVec3>> },
+    /// Mindestens ein Netzkörper durchdringt den anderen Körper; ein Volumen gibt es nicht.
+    MeshOverlap,
     /// Das Paar ließ sich nicht rechnen (Meldungstext).
     Failed(String),
 }
@@ -126,13 +144,41 @@ fn outcome_for_error(
     }
 }
 
+/// Fehler der Verschneidung, die nicht Leerergebnis, Berührung oder Abbruch sind: Für sie gibt es
+/// den Ersatzweg über Differenz oder Vereinigung.
+fn needs_fallback(err: &BooleanError) -> bool {
+    !matches!(
+        err,
+        BooleanError::Cancelled
+            | BooleanError::EmptyResult
+            | BooleanError::AmbiguousContact
+            | BooleanError::ResultInvalid(_)
+    )
+}
+
+/// Ersatzweg, wenn der Schnitt scheitert: V(A) − V(A∖B), sonst V(A) + V(B) − V(A∪B).
+/// `None`: Kein Weg rechnet.
+fn fallback_volume(
+    vol_a: f64,
+    vol_b: f64,
+    difference: impl FnOnce() -> Option<f64>,
+    union: impl FnOnce() -> Option<f64>,
+) -> Option<f64> {
+    if let Some(rest) = difference() {
+        return Some((vol_a - rest).max(0.0));
+    }
+    union().map(|all| (vol_a + vol_b - all).max(0.0))
+}
+
 /// Prüft ein Paar. `include_contacts` schaltet die Suche nach reinen Berührungen ein;
-/// `mass_tol` ist die Genauigkeit der Volumenrechnung. `None` heißt abgebrochen.
+/// `mass_tol` ist die Genauigkeit der Volumenrechnung; Überlappungen unter `min_volume` zählen als
+/// Berührung (siehe [`overlap_threshold`]). `None` heißt abgebrochen.
 pub fn check_pair(
     a: &Solid,
     b: &Solid,
     include_contacts: bool,
     mass_tol: f64,
+    min_volume: f64,
     cancel: &AtomicBool,
 ) -> Option<PairCheck> {
     let tol = Tolerance::default();
@@ -149,18 +195,57 @@ pub fn check_pair(
             contact_unsupported: false,
         })
     };
+    let aborted = || cancel.load(Ordering::Relaxed);
+    let volume_of = |solid: &Solid| -> Result<f64, Option<MassError>> {
+        match planora_measure::mass_properties(solid, mass_tol, &aborted) {
+            Ok(m) => Ok(m.volume.abs()),
+            Err(MassError::Cancelled) => Err(None),
+            Err(e) => Err(Some(e)),
+        }
+    };
     let common = match boolean_cancellable(a, b, BoolOp::Intersection, &tol, cancel) {
         Ok(common) => common,
+        Err(err) if needs_fallback(&err) => {
+            // Ersatzvolumen: Der Schnitt ließ sich nicht bilden, die Volumina der Körper und
+            // ihrer Differenz oder Vereinigung rechnen aber meist.
+            let (Ok(vol_a), Ok(vol_b)) = (volume_of(a), volume_of(b)) else {
+                return if aborted() {
+                    None
+                } else {
+                    failed(err.to_string())
+                };
+            };
+            let part = |op: BoolOp| {
+                match boolean_cancellable(a, b, op, &tol, cancel) {
+                    Ok(s) => volume_of(&s).ok(),
+                    // `A∖B` ohne Rest zählt als Volumen 0.
+                    Err(BooleanError::EmptyResult) if op == BoolOp::Difference => Some(0.0),
+                    Err(_) => None,
+                }
+            };
+            let volume = fallback_volume(
+                vol_a,
+                vol_b,
+                || part(BoolOp::Difference),
+                || part(BoolOp::Union),
+            );
+            if aborted() {
+                return None;
+            }
+            return match volume {
+                Some(v) if v >= min_volume => overlap(v, Mesh::default()),
+                Some(_) => outcome_for_error(BooleanError::EmptyResult, include_contacts, contacts),
+                None => failed(err.to_string()),
+            };
+        }
         Err(err) => return outcome_for_error(err, include_contacts, contacts),
     };
-    let volume = match planora_measure::mass_properties(&common, mass_tol, &|| {
-        cancel.load(Ordering::Relaxed)
-    }) {
-        Ok(m) => m.volume.abs(),
-        Err(MassError::Cancelled) => return None,
-        Err(_) => return failed(tr!("plugin-model-not-measurable")),
+    let volume = match volume_of(&common) {
+        Ok(v) => v,
+        Err(None) => return None,
+        Err(Some(_)) => return failed(tr!("plugin-model-not-measurable")),
     };
-    if volume < MIN_OVERLAP_VOLUME {
+    if volume < min_volume {
         // Rechenrauschen einer Berührung: wie `EmptyResult` behandeln.
         return outcome_for_error(BooleanError::EmptyResult, include_contacts, contacts);
     }
@@ -172,7 +257,7 @@ pub fn check_pair(
         },
     ) {
         Ok(mesh) => overlap(volume, mesh),
-        // Das Volumen ist bekannt: die Zeile zeigt es, die Anzeige hat nur nichts zu zeichnen.
+        // Das Volumen ist bekannt: die Zeile zeigt es, die Anzeige hat nichts zu zeichnen.
         Err(_) => overlap(volume, Mesh::default()),
     }
 }
@@ -194,6 +279,45 @@ mod tests {
             outlines: vec![vec![DVec3::ZERO]; n],
             unsupported_surfaces: unsupported,
         })
+    }
+
+    fn cube(min: f64, max: f64) -> (DVec3, DVec3) {
+        (DVec3::splat(min), DVec3::splat(max))
+    }
+
+    #[test]
+    fn overlap_threshold_grows_with_the_shared_box() {
+        let wide_a = (DVec3::ZERO, DVec3::new(1000.0, 1000.0, 1000.0));
+        let wide_b = (
+            DVec3::new(1000.0, 0.0, 0.0),
+            DVec3::new(2000.0, 1000.0, 1000.0),
+        );
+        assert!((overlap_threshold(wide_a, wide_b) - 10.0).abs() < 1e-12);
+        assert!((overlap_threshold(cube(0.0, 1.0), cube(0.0, 1.0)) - 1e-5).abs() < 1e-15);
+        assert_eq!(
+            overlap_threshold(cube(0.0, 1.0), cube(5.0, 6.0)),
+            MIN_OVERLAP_VOLUME
+        );
+        let pin = cube(500.0, 501.0);
+        assert!((overlap_threshold(cube(0.0, 1000.0), pin) - 1e-5).abs() < 1e-15);
+    }
+
+    #[test]
+    fn overlap_layer_is_ten_default_tolerances() {
+        assert!((OVERLAP_LAYER - 10.0 * Tolerance::default().linear).abs() < 1e-15);
+    }
+
+    #[test]
+    fn fallback_takes_difference_then_union() {
+        assert_eq!(
+            fallback_volume(10.0, 8.0, || Some(4.0), || unreachable!("union not needed")),
+            Some(6.0)
+        );
+        assert_eq!(
+            fallback_volume(10.0, 8.0, || None, || Some(15.0)),
+            Some(3.0)
+        );
+        assert_eq!(fallback_volume(10.0, 8.0, || None, || None), None);
     }
 
     #[test]

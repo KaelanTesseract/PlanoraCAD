@@ -56,12 +56,12 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10c ab Z. 4164, 10d a
 | offene-punkte.md:4200 | Messen zerlegt das Netz in jedem Bild neu | P2-10 | erledigt (Task 5: Linienzüge und Ringe im Cache) |
 | offene-punkte.md:4201 | Auge-Regel am Ordner „Analyse“ geändert, nicht dokumentiert | P2-11 | offen |
 | offene-punkte.md:4202 | Handtest Querschnitt steht aus | Handtest Paket 2 | offen |
-| offene-punkte.md:4208 | Knopf „Zurück“ im Ergebnisfenster weicht von Fusion ab | P2-13 | offen |
-| offene-punkte.md:4209 | Zeile „nicht berechenbar“ statt Volumen | P2-13 | offen |
+| offene-punkte.md:4208 | Knopf „Zurück“ im Ergebnisfenster weicht von Fusion ab | P2-13 | bleibt eigene Festlegung (F3 nicht belegt, Task 11) |
+| offene-punkte.md:4209 | Zeile „nicht berechenbar“ statt Volumen | P2-13 | erledigt (Task 11: Ersatzvolumen über Differenz oder Vereinigung) |
 | offene-punkte.md:4210 | Halbdurchsichtige Darstellung der Überschneidungen, eigene Farbwahl | – | verschoben nach TP 29 (Interferenz-Farben) |
 | offene-punkte.md:4211 | Berührungen an Torus- und Freiformflächen nicht erkannt | P2-14 | erledigt (Task 10) |
-| offene-punkte.md:4212 | Netzkörper und ausgeblendete Körper werden nicht geprüft | P2-15 | offen |
-| offene-punkte.md:4213 | `MIN_OVERLAP_VOLUME` fest 1e-6 mm³, wächst nicht mit Größe | P2-16 | offen |
+| offene-punkte.md:4212 | Netzkörper und ausgeblendete Körper werden nicht geprüft | P2-15 | erledigt (Task 11: beide werden mitgeprüft; F4, F5 nicht belegt) |
+| offene-punkte.md:4213 | `MIN_OVERLAP_VOLUME` fest 1e-6 mm³, wächst nicht mit Größe | P2-16 | erledigt (Task 11: `overlap_threshold`) |
 | offene-punkte.md:4214 | `model.interference` nutzt noch einfaches `boolean` | – | verschoben nach Plug-in-Schnittstelle (nach 1.1) |
 | querschnittanalyse-design.md:28 | Mehrere Schnittebenen zu einem Schnitt (Viertelschnitt) ist Nicht-Ziel | – | Entscheidung, kein offener Punkt |
 | querschnittanalyse-design.md:29 | Schnittfarbe „aus Komponente“ erst mit Komponenten | – | verschoben nach TP 17 (Schnittfarbe „aus Komponente“) |
@@ -75,8 +75,8 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10c ab Z. 4164, 10d a
 | kollision-design.md:22 | Kein Rückgängig-Schritt, da das Dokument unverändert bleibt | – | Entscheidung, kein offener Punkt |
 | kollision-design.md:23 | Keine Komponenten, gewählt werden Körper | – | verschoben nach TP 17 (Komponentenwahl) |
 | kollision-design.md:24 | Kein Messen auf den Überschneidungskörpern | – | Entscheidung, kein offener Punkt (Spec Z. 19) |
-| kollision-design.md:116 | „Zurück“ im Ergebnisfenster: Fusion hat keinen Weg zurück | P2-13 | offen |
-| kollision-design.md:117 | „Nicht berechenbar“ als Zeile kennt Fusion nicht | P2-13 | offen |
+| kollision-design.md:116 | „Zurück“ im Ergebnisfenster: Fusion hat keinen Weg zurück | P2-13 | bleibt eigene Festlegung (F3 nicht belegt, Task 11) |
+| kollision-design.md:117 | „Nicht berechenbar“ als Zeile kennt Fusion nicht | P2-13 | erledigt (Task 11: Ersatzvolumen) |
 | kollision-design.md:118 | Durchscheinende Darstellung ist eigene Lösung | – | verschoben nach TP 29 |
 
 ## In Fusion nachsehen
