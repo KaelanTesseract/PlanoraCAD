@@ -7,3 +7,14 @@ fail-fast = false
 slow-timeout = { period = "60s" }
 # Am Ende die Fehlschläge und die langsamen Tests noch einmal auflisten.
 final-status-level = "slow"
+
+# Wackeltests, die an einer echten Zeitfrist des Programms hängen und unter Last (andere Builds,
+# volle WSL) reißen können. Ein zweiter Versuch läuft in einem frischen Prozess; nextest meldet
+# den Test dann als FLAKY im Log. Nur mit Begründung eintragen, nie pauschal.
+#
+# jobs::job_start_check_order: Tooltip 5 des Test-Plug-ins übergibt zweimal 64 MiB an job.start.
+# Normal ~6 ms, die Frist für Oberflächenaufrufe ist 200 ms (Wanduhr). Bei einem 6-fach
+# verlangsamten WSL-Lauf riss sie einmal; das Plug-in fällt dann aus, tooltip liefert None.
+[[profile.default.overrides]]
+filter = "package(planora-plugin-host) and test(=jobs::job_start_check_order)"
+retries = 2
