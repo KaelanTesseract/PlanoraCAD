@@ -7,11 +7,12 @@
 //! [`AppState::pick_with`] mit [`PickFilter::MEASURE`] plus eigenen Treffertests (Körper der
 //! getroffenen Fläche, Profil unter dem Zeiger).
 
+use crate::jobs::{Job, Poll};
 use crate::section_cache::BodyContour;
 use crate::sketch_state::Item;
 use crate::state::{AppState, BodyKind, PICK_EDGE_PX, PICK_VERTEX_PX, PickFilter};
 use glam::Vec2;
-use planora_feature::FeatureId;
+use planora_feature::{BodyRef, FeatureId};
 use planora_kernel::{Curve, Edge, Id, ProfileLoop, Segment, Solid, Surface, segment_end};
 use planora_math::{DVec2, DVec3, Frame, Tolerance};
 use planora_measure::{Element, SectionContour};
@@ -19,8 +20,9 @@ use planora_mesh::Mesh;
 use planora_render::{EdgeRef, FaceRef, Pick, PlaneRect, pick_edge_sliced};
 use planora_sketch::ExtractedProfiles;
 use planora_sketch::model::{CurveId, PointId, Sketch};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 /// Auswahlfilter des Fensters „Messen“ (wie Fusion).
@@ -181,6 +183,18 @@ impl MeasureProfiles {
         self.entries.borrow_mut().insert(id, (key, Arc::clone(&p)));
         p
     }
+
+    /// Vergisst die Profile der Skizzen, die es in `doc` nicht mehr gibt (P1-33).
+    pub fn prune(&self, doc: &planora_feature::Document) {
+        self.entries
+            .borrow_mut()
+            .retain(|&id, _| doc.sketch_of(id).is_some());
+    }
+
+    /// Hält der Speicher Profile der Skizze `id`?
+    pub fn holds(&self, id: FeatureId) -> bool {
+        self.entries.borrow().contains_key(&id)
+    }
 }
 
 /// Ein Körper für die Messung, geteilt: exakter Körper oder volles Netz in Weltlage.
@@ -190,45 +204,123 @@ pub enum SharedBody {
     Mesh(Arc<Mesh>),
 }
 
-/// Geteilte Körper je Index in `AppState::bodies` und Stand der Körperliste
-/// ([`AppState::bodies_revision`]): Solange sich die Körper nicht ändern, liefert
+/// Volles Netz eines Netz-Körpers in Weltlage: entsteht im Hintergrund oder ist fertig.
+enum Placed {
+    Running(Job<Mesh>),
+    Ready(Arc<Mesh>),
+    /// Der Auftrag ging verloren (Panik, kein Thread): kein Netz für diesen Stand, und kein
+    /// Neustart in jedem Bild. Neu versucht wird erst nach einer Änderung des Körpers (neuer
+    /// Stempel) oder nach dem Schließen des Fensters.
+    Lost,
+}
+
+impl Placed {
+    /// Holt ein fertiges Netz ab.
+    fn poll(&mut self) {
+        let Placed::Running(job) = self else {
+            return;
+        };
+        match job.poll() {
+            Poll::Pending => {}
+            Poll::Ready(m) => *self = Placed::Ready(Arc::new(m)),
+            Poll::Lost => *self = Placed::Lost,
+        }
+    }
+}
+
+/// Geteilte Körper für die Messung. Exakte Körper teilt schon [`crate::state::Body::solid`]
+/// (derselbe `Arc`, solange sich der Körper nicht ändert); hier liegen nur die vollen Netze der
+/// Netz-Körper je `(Quelle, Stempel)`. Sie entstehen im Hintergrund ([`Job`]), damit ein großes
+/// Netz die Oberfläche nicht anhält; bis dahin liefert [`MeasureBodies::get`] `None` und
+/// [`MeasureBodies::is_pending`] `true`. Solange sich ein Körper nicht ändert, liefert
 /// [`to_element`] dieselben `Arc`s (kein Kopieren, und die Zwischenspeicher von
 /// `planora-measure`, die an der Identität hängen, greifen über mehrere Aufrufe).
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct MeasureBodies {
-    entries: RefCell<HashMap<usize, (u64, SharedBody)>>,
+    meshes: RefCell<HashMap<(BodyRef, u64), Placed>>,
+    /// Schlüssel der zuletzt angefragten Netz-Körper je Index in `AppState::bodies`.
+    index: RefCell<HashMap<usize, (BodyRef, u64)>>,
+    /// Stand der Körperliste beim letzten Aufräumen.
+    revision: Cell<Option<u64>>,
+}
+
+impl std::fmt::Debug for MeasureBodies {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MeasureBodies")
+            .field("meshes", &self.meshes.borrow().len())
+            .finish()
+    }
 }
 
 impl MeasureBodies {
-    /// Gibt alle Körper frei (das Fenster „Messen“ schließt).
+    /// Gibt alle Netze frei (das Fenster „Messen“ schließt).
     pub fn clear(&self) {
-        self.entries.borrow_mut().clear();
+        self.meshes.borrow_mut().clear();
+        self.index.borrow_mut().clear();
+        self.revision.set(None);
     }
 
-    /// Hält der Speicher keinen Körper?
+    /// Hält der Speicher kein Netz (fertig oder im Entstehen)?
     pub fn is_empty(&self) -> bool {
-        self.entries.borrow().is_empty()
+        self.meshes.borrow().is_empty()
     }
 
-    /// Der geteilte Körper `body` von `state`; beim ersten Aufruf je Stand einmal kopiert
-    /// (Netz-Körper: das volle Netz aus dem Dokument, nicht die Vorschau der Ansicht).
+    /// Der geteilte Körper `body` von `state`. Exakt: `Arc::clone(&b.solid)`, O(1). Netz-Körper:
+    /// das volle Netz aus dem Dokument (nicht die Vorschau der Ansicht), einmal je
+    /// `(Quelle, Stempel)` im Hintergrund platziert; `None`, solange es entsteht.
     pub fn get(&self, state: &AppState, body: usize) -> Option<SharedBody> {
-        let rev = state.bodies_revision;
-        let mut entries = self.entries.borrow_mut();
-        // Einträge eines älteren Stands freigeben (sie halten sonst ganze Körper fest).
-        entries.retain(|_, (r, _)| *r == rev);
-        if let Some((_, shared)) = entries.get(&body) {
-            return Some(shared.clone());
-        }
         let b = state.bodies.get(body)?;
-        let shared = if b.kind == BodyKind::Mesh {
-            let (mesh, place) = state.document.mesh_body(b.source.feature)?;
-            SharedBody::Mesh(Arc::new(mesh.placed(&place)))
-        } else {
-            SharedBody::Solid(Arc::new(b.solid.clone()))
+        if b.kind != BodyKind::Mesh {
+            return Some(SharedBody::Solid(Arc::clone(&b.solid)));
+        }
+        self.forget_old(state);
+        let key = (b.source, b.stamp);
+        self.index.borrow_mut().insert(body, key);
+        let mut meshes = self.meshes.borrow_mut();
+        let placed = match meshes.entry(key) {
+            Entry::Occupied(e) => e.into_mut(),
+            Entry::Vacant(e) => {
+                let (mesh, place) = state.document.mesh_body(b.source.feature)?;
+                let mesh = Arc::clone(mesh);
+                e.insert(Placed::Running(Job::spawn(move |_| mesh.placed(&place))))
+            }
         };
-        entries.insert(body, (rev, shared.clone()));
-        Some(shared)
+        placed.poll();
+        match placed {
+            Placed::Ready(m) => Some(SharedBody::Mesh(Arc::clone(m))),
+            Placed::Running(_) | Placed::Lost => None,
+        }
+    }
+
+    /// Entsteht das Netz des Körpers `body` (zuletzt über [`MeasureBodies::get`] angefragt)
+    /// noch im Hintergrund?
+    pub fn is_pending(&self, body: usize) -> bool {
+        let Some(key) = self.index.borrow().get(&body).copied() else {
+            return false;
+        };
+        let mut meshes = self.meshes.borrow_mut();
+        let Some(placed) = meshes.get_mut(&key) else {
+            return false;
+        };
+        placed.poll();
+        matches!(placed, Placed::Running(_))
+    }
+
+    /// Nach einer Neuberechnung: Netze von Körpern, die es so nicht mehr gibt (andere Quelle
+    /// oder anderer Stempel), freigeben; laufende Aufträge brechen dabei ab.
+    fn forget_old(&self, state: &AppState) {
+        if self.revision.get() == Some(state.bodies_revision) {
+            return;
+        }
+        self.revision.set(Some(state.bodies_revision));
+        let live: std::collections::HashSet<(BodyRef, u64)> = state
+            .bodies
+            .iter()
+            .filter(|b| b.kind == BodyKind::Mesh)
+            .map(|b| (b.source, b.stamp))
+            .collect();
+        self.meshes.borrow_mut().retain(|k, _| live.contains(k));
+        self.index.borrow_mut().clear();
     }
 }
 
@@ -535,7 +627,9 @@ fn from_pick(state: &AppState, pick: Pick) -> Option<MeasureTarget> {
 
 /// Ein Profil unter dem Zeiger ersetzt eine Fläche, Ebene oder leere Stelle, wenn es nicht hinter
 /// ihr liegt (eine Skizze auf einer Fläche oder Ebene gewinnt). Kanten, Ecken und Skizzenkurven
-/// gehen vor.
+/// gehen bei gleicher Tiefe vor (der Rand einer Skizze auf einer Fläche bleibt wählbar); liegt
+/// das Profil deutlich vor ihnen, gewinnt es (P1-33: eine Kante hinter dem Profil wird nicht durch
+/// das Profil hindurch gewählt).
 fn with_profile(
     state: &AppState,
     cursor: Vec2,
@@ -556,6 +650,24 @@ fn with_profile(
             planora_render::pick_plane(&planora_render::Ray { origin: o, dir: d }, &rect)
                 .unwrap_or(f64::INFINITY)
         }
+        Some(
+            t @ (MeasureTarget::Edge(_)
+            | MeasureTarget::Point { .. }
+            | MeasureTarget::SketchCurve { .. }),
+        ) => {
+            let Some((sketch, profile, _)) = profile_under(state, cursor, viewport) else {
+                return target;
+            };
+            let behind = sketch_of(state, sketch).is_some_and(|sk| {
+                hit_point(state, cursor, viewport, &t)
+                    .is_some_and(|(o, p)| behind_plane(o, p, sk.frame()))
+            });
+            return if behind {
+                Some(MeasureTarget::SketchProfile { sketch, profile })
+            } else {
+                target
+            };
+        }
         _ => return target,
     };
     match profile_under(state, cursor, viewport) {
@@ -564,6 +676,47 @@ fn with_profile(
         }
         _ => target,
     }
+}
+
+/// Augpunkt und der Punkt von `t`, den der Zeiger trifft: ein Punkt selbst, bei Kante und
+/// Skizzenkurve der Punkt ihres Linienzugs, der im Bild am nächsten am Zeiger liegt.
+fn hit_point(
+    state: &AppState,
+    cursor: Vec2,
+    viewport: Vec2,
+    t: &MeasureTarget,
+) -> Option<(DVec3, DVec3)> {
+    let (o, _) = ray(state, cursor, viewport)?;
+    if let MeasureTarget::Point { at, .. } = *t {
+        return Some((o, at));
+    }
+    let paths = crate::measure_overlay::element_paths(&to_element(state, t)?);
+    let screen = |p: DVec3| state.camera.project(p.as_vec3(), viewport);
+    let mut best: Option<(f32, DVec3)> = None;
+    for path in &paths {
+        for w in path.windows(2) {
+            let (Some(a), Some(b)) = (screen(w[0]), screen(w[1])) else {
+                continue;
+            };
+            let (dist, f) = segment_distance(cursor, a, b);
+            if dist.is_finite() && best.is_none_or(|(bd, _)| dist < bd) {
+                best = Some((dist, w[0].lerp(w[1], f as f64)));
+            }
+        }
+    }
+    best.map(|(_, p)| (o, p))
+}
+
+/// Liegt `p`, vom Augpunkt `o` aus gesehen, deutlich hinter der Ebene `frame`? Verglichen wird
+/// der Abstand zur Ebene (nicht die Strahllänge am Zeiger): Ein Punkt in der Ebene, etwa der Rand
+/// einer Skizze auf einer Fläche, liegt nie dahinter, auch wenn der Zeiger ein paar Pixel neben
+/// ihm steht. Spielraum wie [`depth_tolerance`] nach der Entfernung vom Auge.
+fn behind_plane(o: DVec3, p: DVec3, frame: &Frame) -> bool {
+    let eye = (o - frame.origin).dot(frame.z);
+    let at = (p - frame.origin).dot(frame.z);
+    // Hinter der Ebene: auf der anderen Seite als das Auge.
+    let beyond = if eye >= 0.0 { -at } else { at };
+    beyond > depth_tolerance(p.distance(o))
 }
 
 /// Spielraum beim Vergleich zweier Strahllängen (Skizze in der Ebene einer Fläche).
@@ -878,7 +1031,9 @@ pub fn to_element(state: &AppState, t: &MeasureTarget) -> Option<Element> {
             let (curve, t0, t1) = sketch_of(state, sketch)?.curve_world(curve)?;
             Element::Curve { curve, t0, t1 }
         }
+        // Ein ausgeblendeter Schwerpunkt ist kein Messpunkt (P1-13): die Auswahl fällt weg.
         MeasureTarget::CenterOfMass(id) => {
+            state.document.analysis(id).filter(|a| a.visible)?;
             Element::Point(crate::center_of_mass::point_of(state, id)?)
         }
         MeasureTarget::SectionEdge { body, edge } => {
@@ -924,7 +1079,7 @@ fn solid_of(state: &AppState, body: usize) -> Option<&Solid> {
         .bodies
         .get(body)
         .filter(|b| b.kind != BodyKind::Mesh)
-        .map(|b| &b.solid)
+        .map(|b| &*b.solid)
 }
 
 /// Die Skizze einer Auswahl: fertig aus dem Dokument, offen aus dem Entwurf.

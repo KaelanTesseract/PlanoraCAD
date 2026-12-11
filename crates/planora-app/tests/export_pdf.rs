@@ -2378,7 +2378,7 @@ fn prepare_all_sheets_counts_and_cancels() {
     let solids: Vec<(String, planora_kernel::Solid)> = s
         .bodies
         .iter()
-        .map(|b| (b.name.clone(), b.solid.clone()))
+        .map(|b| (b.name.clone(), planora_kernel::Solid::clone(&b.solid)))
         .collect();
     let counter = AtomicUsize::new(0);
     let p = Progress::new();

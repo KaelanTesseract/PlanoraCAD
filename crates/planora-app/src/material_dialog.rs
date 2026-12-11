@@ -84,6 +84,9 @@ enum Act {
     DeleteLibrary(String),
     EditDesign(Material),
     RemoveDesign(String),
+    /// „Aus Bibliothek aktualisieren“: die Kopie im Entwurf bekommt die Werte dieses Materials
+    /// der Bibliothek.
+    RefreshDesign(Material),
 }
 
 /// Das Fenster „Physisches Material“ eines Tabs.
@@ -132,6 +135,8 @@ impl MaterialDialog {
         let read_only = self.read_only;
         let design = design_rows(state);
         let used: Vec<bool> = design.iter().map(|(m, _)| is_used(state, &m.id)).collect();
+        let sources: Vec<Option<Material>> =
+            design.iter().map(|(m, _)| library_source(m, cfg)).collect();
         let customs = cfg.custom_materials();
         let mut open = true;
         let (mut esc, mut close) = (false, false);
@@ -167,13 +172,14 @@ impl MaterialDialog {
                     };
                     let searching = !needle.is_empty();
                     section(ui, &tr!("material-in-design"), "design", searching, |ui| {
-                        for ((m, default), used) in design.iter().zip(&used) {
+                        for (((m, default), used), source) in design.iter().zip(&used).zip(&sources)
+                        {
                             if !hit(m) {
                                 continue;
                             }
                             let resp = row(ui, m, *default, !read_only, false);
                             resp.context_menu(|ui| {
-                                design_menu(ui, m, *used, read_only, &mut acts);
+                                design_menu(ui, m, *used, source.as_ref(), read_only, &mut acts);
                             });
                         }
                     });
@@ -277,6 +283,9 @@ impl MaterialDialog {
             }
             Act::RemoveDesign(id) => {
                 state.document.remove_unused_design_material(&id);
+            }
+            Act::RefreshDesign(from) => {
+                state.document.refresh_design_material(&from);
             }
         }
     }
@@ -508,8 +517,25 @@ fn row(ui: &mut egui::Ui, m: &Material, star: bool, drag: bool, source: bool) ->
     })
 }
 
-/// Rechtsklickmenü einer Zeile unter „In diesem Entwurf“.
-fn design_menu(ui: &mut egui::Ui, m: &Material, used: bool, read_only: bool, acts: &mut Vec<Act>) {
+/// Der Eintrag der Bibliothek zur Kopie `m` im Entwurf: das eingebaute Material gleicher
+/// Kennung oder das eigene aus `config.json`; `None`, wenn es keinen gibt (etwa ein gelöschtes
+/// eigenes Material). Nur dann bietet das Menü „Aus Bibliothek aktualisieren“ an (Spec 15).
+pub fn library_source(m: &Material, cfg: &MaterialConfig) -> Option<Material> {
+    planora_material::builtin(&m.id)
+        .cloned()
+        .or_else(|| cfg.custom_material(&m.id))
+}
+
+/// Rechtsklickmenü einer Zeile unter „In diesem Entwurf“; `source` ist ihr Eintrag der
+/// Bibliothek ([`library_source`]).
+fn design_menu(
+    ui: &mut egui::Ui,
+    m: &Material,
+    used: bool,
+    source: Option<&Material>,
+    read_only: bool,
+    acts: &mut Vec<Act>,
+) {
     if !m.is_builtin()
         && ui
             .add_enabled(!read_only, egui::Button::new(tr!("material-edit")))
@@ -523,6 +549,17 @@ fn design_menu(ui: &mut egui::Ui, m: &Material, used: bool, read_only: bool, act
         .clicked()
     {
         acts.push(Act::CopyEdit(m.clone()));
+        ui.close();
+    }
+    if let Some(src) = source
+        && ui
+            .add_enabled(
+                !read_only,
+                egui::Button::new(tr!("material-refresh-from-library")),
+            )
+            .clicked()
+    {
+        acts.push(Act::RefreshDesign(src.clone()));
         ui.close();
     }
     if ui
@@ -757,16 +794,19 @@ fn pick_body(p: planora_render::Pick) -> Option<usize> {
     }
 }
 
-/// Umriss des Körpers unter dem Zeiger beim Ziehen (obenauf, in der Farbe der Hervorhebung).
+/// Umriss des Körpers unter dem Zeiger beim Ziehen (obenauf, in der Farbe der Hervorhebung),
+/// nur bei Netzkörpern: Körper mit Flächen leuchten ganz über die Szene
+/// ([`AppState::scene_marks`], Z-10b-3).
 pub fn drop_outline(state: &AppState, rect: Rect) -> Vec<Shape> {
-    let Some(b) = state.material_drop else {
+    let Some(b) = state.material_drop.filter(|&b| !state.body_has_faces(b)) else {
         return Vec::new();
     };
     body_outline(state, rect, b, Stroke::new(2.0, theme::accent(state.dark)))
 }
 
-/// Umrisse der Körper einer Mehrfachauswahl (R4; ein einzelner gewählter Körper zeigt seine
-/// gewählte Fläche wie bisher).
+/// Umrisse der Netzkörper einer Mehrfachauswahl (R4); Körper mit Flächen färbt die Szene ganz
+/// ([`AppState::scene_marks`], Z-10b-3). Ein einzelner gewählter Körper zeigt seine gewählte
+/// Fläche wie bisher.
 pub fn selection_outline(state: &AppState, rect: Rect) -> Vec<Shape> {
     let sel = state.body_selection();
     if sel.len() < 2 {
@@ -774,7 +814,7 @@ pub fn selection_outline(state: &AppState, rect: Rect) -> Vec<Shape> {
     }
     let stroke = Stroke::new(1.5, theme::accent(state.dark));
     sel.into_iter()
-        .filter(|&b| !state.is_body_hidden(b))
+        .filter(|&b| !state.is_body_hidden(b) && !state.body_has_faces(b))
         .flat_map(|b| body_outline(state, rect, b, stroke))
         .collect()
 }
@@ -969,8 +1009,7 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
             MaterialRemoval::Default => doc.clear_default_material(),
         }
     }
-    let before = ws.config.materials.clone();
-    let mut cfg = before.clone();
+    let mut cfg = ws.config.materials.clone();
     let tab = ws.active_tab_mut();
     let Some(mut dialog) = tab.material_dialog.take() else {
         tab.state.material_drag = None;
@@ -979,21 +1018,33 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
     };
     dialog.read_only = read_only;
     let keep = dialog.show(ctx, &mut tab.state, &mut cfg);
+    finish(ws, dialog, keep, cfg);
+}
+
+/// Schluss eines Bilds des Fensters: `cfg` sind die eigenen Materialien danach; weichen sie von
+/// `ws.config.materials` ab, werden sie übernommen und sofort in `config.json` geschrieben.
+/// `keep`: Das Fenster bleibt offen (sonst ist `dialog` danach weg).
+pub fn finish(ws: &mut Workspace, mut dialog: MaterialDialog, keep: bool, cfg: MaterialConfig) {
     if !keep {
-        tab.state.material_drag = None;
-        tab.state.material_drop = None;
+        let state = &mut ws.active_tab_mut().state;
+        state.material_drag = None;
+        state.material_drop = None;
     }
-    if cfg != before {
+    if cfg != ws.config.materials {
         let (custom, default) = (cfg.custom.clone(), cfg.default.clone());
         ws.config.materials = cfg;
         // Misslingt das Schreiben, gelten die Materialien bis zum Beenden; das Fenster sagt es
-        // (bis zum nächsten gelungenen Schreiben), statt sie still zu verlieren.
+        // (bis zum nächsten gelungenen Schreiben), statt sie still zu verlieren. Schließt das
+        // Fenster im selben Bild, sagt es die Statuszeile (P1-35).
         let written = Config::update_at(&ws.config_path, |c| {
             c.materials.custom = custom;
             c.materials.default = default;
         })
         .is_ok();
         dialog.save_failed = !written;
+        if !keep && !written {
+            ws.active_tab_mut().state.message = Some(save_failed_text());
+        }
     }
     if keep {
         ws.active_tab_mut().material_dialog = Some(dialog);

@@ -1,18 +1,21 @@
 //! Laufzeit von `mass_properties` bei „Hoch“ (nur im Release sinnvoll, Spec §10):
 //! `cargo test -p planora-measure --release --test mass_perf -- --ignored --nocapture --test-threads=1`.
 //!
-//! Ziele: Quader, Zylinder, Kugel < 5 ms; Teil mit rund 500 Flächen < 1 s. Im Repo gibt es keine
-//! STEP-Probe dieser Größe (die größte, `void_box.step`, hat 26 Flächen); gemessen werden alle
-//! STEP-Proben aus `planora-step/tests/data` und eine Platte mit 22 × 22 Bohrungen (490 Flächen).
+//! Ziele: Quader, Zylinder, Kugel < 5 ms; Teil mit rund 500 Flächen < 1 s. Gemessen werden alle
+//! STEP-Proben aus `planora-step/tests/data` (darunter die selbst erzeugte Freiformplatte
+//! `freiform_platte_500.step`, 490 Flächen, davon 484 NURBS) und eine Platte mit 22 × 22
+//! Bohrungen (490 Flächen).
 
 use planora_exchange::Progress;
 use planora_kernel::primitives::{make_box, make_cylinder, make_sphere};
-use planora_kernel::{Profile, ProfileLoop, Solid, extrude};
+use planora_kernel::{Profile, ProfileLoop, Segment, Solid, Surface, extrude};
 use planora_material::Accuracy;
-use planora_math::{DVec2, DVec3, Frame, PI, Tolerance};
-use planora_measure::mass_properties;
+use planora_math::nurbs::NurbsCurve;
+use planora_math::{DMat3, DVec2, DVec3, Frame, PI, Tolerance};
+use planora_measure::{BodyMass, mass_properties};
 use planora_step::{ImportOptions, ReadLimits, StepFile, import_bodies};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 fn never() -> bool {
@@ -86,15 +89,8 @@ fn mass_perf_500_faces() {
 #[test]
 #[ignore = "Laufzeitmessung, nur im Release"]
 fn mass_perf_step_samples() {
-    let dir: PathBuf = [
-        env!("CARGO_MANIFEST_DIR"),
-        "..",
-        "planora-step",
-        "tests",
-        "data",
-    ]
-    .iter()
-    .collect();
+    let dir = step_data();
+    let mut measured = Vec::new();
     let mut names: Vec<PathBuf> = std::fs::read_dir(&dir)
         .unwrap()
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -120,6 +116,182 @@ fn mass_perf_step_samples() {
                 Err(e) => eprintln!("{file} „{}“: {faces} Flächen, {t:?}, {e:?}", body.name),
             }
             assert!(t < Duration::from_secs(1), "{file}: {t:?}");
+            measured.push(file.into_owned());
         }
     }
+    assert!(
+        measured.iter().any(|f| f == PLATE_500),
+        "{PLATE_500} not measured: {measured:?}"
+    );
+}
+
+/// Selbst erzeugte Probe mit 484 NURBS-Mantelflächen und 6 Ebenen (`write_freeform_plate_sample`
+/// in `planora-step/tests/stage3.rs`).
+const PLATE_500: &str = "freiform_platte_500.step";
+
+/// Ordner der STEP-Proben.
+fn step_data() -> PathBuf {
+    [
+        env!("CARGO_MANIFEST_DIR"),
+        "..",
+        "planora-step",
+        "tests",
+        "data",
+    ]
+    .iter()
+    .collect()
+}
+
+/// P1-40: Die Freiformplatte aus STEP (rund 500 Flächen) in unter 1 s bei „Hoch“ (Median aus 5).
+#[test]
+#[ignore = "Laufzeitmessung, nur im Release"]
+fn mass_perf_freeform_plate_500() {
+    let text = std::fs::read(step_data().join(PLATE_500)).unwrap();
+    let file = StepFile::parse(text, &ReadLimits::DEFAULT, &Progress::new()).unwrap();
+    let imp = import_bodies(&file, &ImportOptions::default(), &Progress::new()).unwrap();
+    assert_eq!(imp.bodies.len(), 1);
+    let s = &imp.bodies[0].outcome.as_ref().expect("imported").solid;
+    let nurbs_faces = s
+        .faces
+        .iter()
+        .filter(|(_, f)| matches!(f.surface, Surface::Nurbs(_)))
+        .count();
+    assert!(nurbs_faces >= 480, "{nurbs_faces} NURBS faces");
+    let (t, m) = median(s, 5);
+    let v = 225.0 * 225.0 * 5.0 - 484.0 * PI * 4.0 * 5.0;
+    assert!(
+        (m.volume - v).abs() <= Accuracy::High.tolerance() * v,
+        "{} instead of {v}",
+        m.volume
+    );
+    eprintln!(
+        "{PLATE_500}: {} Flächen ({nurbs_faces} NURBS), Median {t:?}, V {:.6}",
+        s.faces.len(),
+        m.volume
+    );
+    assert!(t < Duration::from_secs(1), "{t:?}");
+}
+
+/// Gerade Freiformstrecke (rational, also ungleichmäßig im Parameter) von `a` nach `b`.
+fn straight_nurbs(a: DVec2, b: DVec2, mid: f64, w: f64) -> Segment {
+    let m = a + (b - a) * mid;
+    let c = NurbsCurve::new(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![
+            DVec3::new(a.x, a.y, 0.0),
+            DVec3::new(m.x, m.y, 0.0),
+            DVec3::new(b.x, b.y, 0.0),
+        ],
+        vec![1.0, w, 1.0],
+    )
+    .unwrap();
+    Segment::Nurbs { curve: Arc::new(c) }
+}
+
+/// Platte 100 × `t` × 100, deren große Seiten Freiformflächen sind (dieselben Flächen für jede
+/// Dicke).
+fn freeform_plate(t: f64) -> Solid {
+    let outer = ProfileLoop {
+        start: DVec2::ZERO,
+        segments: vec![
+            straight_nurbs(DVec2::ZERO, DVec2::new(100.0, 0.0), 0.3, 2.0),
+            Segment::Line {
+                to: DVec2::new(100.0, t),
+            },
+            straight_nurbs(DVec2::new(100.0, t), DVec2::new(0.0, t), 0.6, 0.5),
+            Segment::Line { to: DVec2::ZERO },
+        ],
+    };
+    let profile = Profile {
+        outer,
+        holes: vec![],
+    };
+    let s = extrude(&profile, &Frame::WORLD, 100.0, &Tolerance::default()).unwrap();
+    let freeform = s
+        .faces
+        .iter()
+        .filter(|(_, f)| matches!(f.surface, Surface::Nurbs(_)))
+        .count();
+    assert_eq!(freeform, 2, "large sides must be freeform faces");
+    s
+}
+
+/// Median von `runs` Laufzeiten bei „Hoch“ und das Ergebnis.
+fn median(s: &Solid, runs: usize) -> (Duration, BodyMass) {
+    let tol = Accuracy::High.tolerance();
+    let mut times = Vec::with_capacity(runs);
+    let mut last = None;
+    for _ in 0..runs {
+        let t = Instant::now();
+        let m = mass_properties(s, tol, &never).expect("mass");
+        times.push(t.elapsed());
+        assert!(m.reached);
+        last = Some(m);
+    }
+    times.sort();
+    (times[runs / 2], last.unwrap())
+}
+
+/// Ergebnis wie vor Task 10 (zweiter Durchlauf für dünne Körper) auf `tol` genau: Quader
+/// 100 × `t` × 100, Ecke im Ursprung.
+fn check_plate(m: &BodyMass, t: f64) {
+    let tol = Accuracy::High.tolerance();
+    let v = 100.0 * t * 100.0;
+    let area = 2.0 * (100.0 * 100.0 + 2.0 * 100.0 * t);
+    let near = |a: f64, b: f64, scale: f64, what: &str| {
+        assert!(
+            (a - b).abs() <= tol * scale,
+            "{what} (t {t}): {a} instead of {b}"
+        );
+    };
+    near(m.volume, v, v, "volume");
+    near(m.area, area, area, "area");
+    let diag = (2.0 * 100.0f64 * 100.0 + t * t).sqrt();
+    let c = DVec3::new(50.0, 0.5 * t, 50.0);
+    near((m.centroid - c).length(), 0.0, diag, "centroid");
+    let want = DMat3::from_diagonal(DVec3::new(
+        v * (t * t + 100.0 * 100.0) / 12.0,
+        v * (100.0 * 100.0 + 100.0 * 100.0) / 12.0,
+        v * (100.0 * 100.0 + t * t) / 12.0,
+    ));
+    let scale = want.y_axis.y;
+    for (a, b) in m
+        .inertia_cm
+        .to_cols_array()
+        .iter()
+        .zip(want.to_cols_array().iter())
+    {
+        near(*a, *b, scale, "inertia");
+    }
+}
+
+/// P1-22: Ein dünner Freiformkörper braucht höchstens 1,3-mal so lange wie ein dicker mit
+/// denselben Flächen, und beide höchstens 10 ms (vorher rechneten beide zweimal).
+#[test]
+#[ignore = "Laufzeitmessung, nur im Release"]
+fn thin_freeform_body_at_most_1_3_times_a_thick_one() {
+    let (thin_body, thick_body) = (freeform_plate(0.5), freeform_plate(20.0));
+    // Einmal vorweg: Caches und Seitenfehler zählen nicht mit.
+    median(&thin_body, 1);
+    median(&thick_body, 1);
+    let (thin, m_thin) = median(&thin_body, 5);
+    let (thick, m_thick) = median(&thick_body, 5);
+    check_plate(&m_thin, 0.5);
+    check_plate(&m_thick, 20.0);
+    eprintln!(
+        "Freiformplatte 0,5 mm: {thin:?}, 20 mm: {thick:?}, Verhältnis {:.2}",
+        thin.as_secs_f64() / thick.as_secs_f64()
+    );
+    assert!(
+        thin <= thick.mul_f64(1.3),
+        "thin {thin:?} vs thick {thick:?}"
+    );
+    // Absolute Schranke mit Reserve: gemessen (Task 10) 3,9 ms und 4,6 ms, vorher mit zweitem
+    // Durchlauf 6,9 ms und 7,0 ms.
+    let limit = Duration::from_millis(10);
+    assert!(
+        thin <= limit && thick <= limit,
+        "thin {thin:?}, thick {thick:?} > {limit:?}"
+    );
 }

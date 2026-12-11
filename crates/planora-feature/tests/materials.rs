@@ -337,3 +337,35 @@ fn file_with_other_library_density_keeps_its_copy() {
     assert_eq!(loaded.body_material(key(a)).unwrap().density, 1300.0);
     assert_eq!(loaded.default_material().unwrap().density, 1300.0);
 }
+
+/// Spec 15: „Aus Bibliothek aktualisieren“ ersetzt die Kopie im Entwurf durch die Werte der
+/// Bibliothek (eine Änderung); ohne Kopie, bei gleichen oder ungültigen Werten nichts.
+#[test]
+fn refresh_design_material_takes_the_library_values() {
+    let mut d = Document::new();
+    let a = cube(&mut d, "A");
+    d.assign_material(&[key(a)], &user("user-x", "Mein Harz", 1100.0));
+    d.edit_design_material("user-x", "Alt".into(), 1500.0);
+    let mut fresh = user("user-x", "Mein Harz", 1100.0);
+    fresh.color = [1, 2, 3];
+    let n = d.edit_count();
+    assert!(d.refresh_design_material(&fresh));
+    assert_eq!(d.body_material(key(a)).unwrap(), fresh);
+    assert_eq!(d.edit_count(), n + 1, "eine Änderung");
+    assert!(!d.refresh_design_material(&fresh), "schon gleich");
+    assert!(
+        !d.refresh_design_material(&user("user-y", "Fremd", 900.0)),
+        "keine Kopie"
+    );
+    assert!(
+        !d.refresh_design_material(&user("user-x", " ", 900.0)),
+        "leerer Name"
+    );
+    assert!(!d.refresh_design_material(&user("user-x", "X", f64::NAN)));
+    assert_eq!(d.edit_count(), n + 1);
+    // Bibliotheksmaterial: Farbe der Kopie geändert, Aktualisieren holt die Bibliotheksfarbe.
+    d.assign_material(&[key(a)], &lib("pla"));
+    d.set_design_material_look("pla", [9, 9, 9], planora_material::Gloss::Matte);
+    assert!(d.refresh_design_material(&lib("pla")));
+    assert_eq!(d.body_material(key(a)).unwrap(), lib("pla"));
+}

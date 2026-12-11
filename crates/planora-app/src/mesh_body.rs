@@ -1,13 +1,14 @@
 //! Netz-Körper in der Oberfläche (Teilprojekt 9, Plan P13): Anzeige-Netz mit harten Kanten,
 //! Vorschau bei sehr großen Netzen, Maße aus dem ganzen Netz, Drehung in Grad, Berichtstext.
 
-use crate::state::{Body, BodyKind};
+use crate::state::{Body, BodyKind, mesh_stamp};
 use planora_exchange::{ExchangeMesh, MeshReport, MeshTransform, SMOOTH_ANGLE_DEG, shade};
 use planora_feature::BodyRef;
 use planora_i18n::tr;
 use planora_kernel::{Id, Solid};
 use planora_math::{DQuat, DVec3, EulerRot};
 use planora_mesh::{FaceRange, Mesh, mass_properties};
+use std::sync::Arc;
 
 /// Ab so vielen Dreiecken zeigt die Ansicht nur jedes k-te Dreieck (Spec §11); gespeichert und
 /// exportiert wird immer das ganze Netz.
@@ -82,11 +83,13 @@ pub fn make_body(
         |(lo, hi), p| (lo.min(*p), hi.max(*p)),
     );
     let (display, preview) = display_mesh(mesh, t, max_triangles);
+    let stamp = mesh_stamp(&display);
     Body {
         name,
         kind: BodyKind::Mesh,
         source,
-        solid: Solid::default(),
+        solid: Arc::new(Solid::default()),
+        stamp,
         mesh: display,
         mass,
         bounds,

@@ -7,6 +7,9 @@ use super::{
 };
 use planora_i18n::tr;
 
+/// Basisfunktionen und Ableitungen in festen Feldern (Zeile = Ableitungsordnung).
+pub type DerivTable = [[f64; MAX_DEGREE + 1]; MAX_DERIV_ORDER + 1];
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct KnotVector {
     degree: usize,
@@ -182,14 +185,27 @@ impl KnotVector {
     /// `nd` wird auf `MAX_DERIV_ORDER` begrenzt, das Ergebnis hat `min(nd, MAX_DERIV_ORDER) + 1`
     /// Zeilen. `span` wie bei `basis` (wird bei Bedarf begrenzt).
     pub fn basis_derivs(&self, span: usize, u: f64, nd: usize) -> Vec<Vec<f64>> {
+        let nd = nd.min(MAX_DERIV_ORDER);
+        let table = self.basis_derivs_array(span, u, nd);
+        table[..=nd]
+            .iter()
+            .map(|row| row[..=self.degree].to_vec())
+            .collect()
+    }
+
+    /// Wie `basis_derivs`, aber ohne Heap-Zuweisung: Zeile `k` hat die `k`-ten Ableitungen, gültig
+    /// sind die ersten `degree + 1` Einträge und die Zeilen bis `min(nd, MAX_DERIV_ORDER)`, der Rest
+    /// ist 0. Die einzige Fassung von A2.3; `basis_derivs` kopiert nur daraus.
+    pub fn basis_derivs_array(&self, span: usize, u: f64, nd: usize) -> DerivTable {
+        const M: usize = MAX_DEGREE + 1;
         let p = self.degree;
         let span = span.clamp(p, self.knots.len() - p - 2);
         let nd = nd.min(MAX_DERIV_ORDER);
-        let mut ders = vec![vec![0.0; p + 1]; nd + 1];
         let k_max = nd.min(p);
-        let mut ndu = vec![vec![0.0; p + 1]; p + 1];
-        let mut left = vec![0.0; p + 1];
-        let mut right = vec![0.0; p + 1];
+        let mut ders = [[0.0; M]; M];
+        let mut ndu = [[0.0; M]; M];
+        let mut left = [0.0; M];
+        let mut right = [0.0; M];
         ndu[0][0] = 1.0;
         for j in 1..=p {
             left[j] = u - self.knots[span + 1 - j];
@@ -210,7 +226,7 @@ impl KnotVector {
         for j in 0..=p {
             ders[0][j] = ndu[j][p];
         }
-        let mut a = vec![vec![0.0; p + 1]; 2];
+        let mut a = [[0.0; M]; 2];
         for r in 0..=p {
             let (mut s1, mut s2) = (0usize, 1usize);
             a[0][0] = 1.0;

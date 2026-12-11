@@ -24,7 +24,7 @@ fn old_file_without_materials_gets_defaults() {
     let p = temp_file("alt");
     std::fs::write(&p, r#"{ "root": "D:/P" }"#).unwrap();
     let c = Config::load_from(&p);
-    assert_eq!(c.materials, MaterialConfig::default());
+    assert_eq!(c.materials, MaterialConfig::legacy());
     assert!(c.materials.custom.is_empty());
     assert_eq!(c.materials.default, None, "ab Werk kein Material");
     assert_eq!(c.materials.accuracy, "high");
@@ -34,11 +34,107 @@ fn old_file_without_materials_gets_defaults() {
 }
 
 #[test]
-fn default_section_is_not_written() {
+fn new_config_is_written_with_its_accuracy_and_reads_back() {
+    // Eine neue Konfiguration beginnt mit „Niedrig“; das muss in der Datei stehen, sonst läse
+    // sie sich als „Hoch“.
     let p = temp_file("leer");
     Config::update_at(&p, |c| c.root = Some(PathBuf::from("D:/P"))).unwrap();
     let text = std::fs::read_to_string(&p).unwrap();
-    assert!(!text.contains("materials"), "{text}");
+    assert!(text.contains("\"accuracy\": \"low\""), "{text}");
+    assert_eq!(Config::load_from(&p).materials.accuracy(), Accuracy::Low);
+    cleanup(&p);
+}
+
+#[test]
+fn new_config_defaults_to_low_accuracy() {
+    assert_eq!(Config::default().materials.accuracy(), Accuracy::Low);
+    assert_eq!(MaterialConfig::default().accuracy(), Accuracy::Low);
+}
+
+#[test]
+fn existing_config_without_accuracy_reads_as_high() {
+    let p = temp_file("ohne-genauigkeit");
+    std::fs::write(&p, r#"{"language":"de"}"#).unwrap();
+    assert_eq!(Config::load_from(&p).materials.accuracy(), Accuracy::High);
+    std::fs::write(&p, r#"{"materials":{"default":"pla"}}"#).unwrap();
+    assert_eq!(Config::load_from(&p).materials.accuracy(), Accuracy::High);
+    cleanup(&p);
+}
+
+#[test]
+fn unreadable_existing_config_reads_as_high() {
+    // Eine vorhandene, aber kaputte Datei stammt meist aus einer älteren Fassung: Hoch wie
+    // jede vorhandene Datei ohne Angabe, sonst alles Vorgabe. Fehlt die Datei: Niedrig.
+    let p = temp_file("unlesbar");
+    std::fs::write(&p, "{ kein json").unwrap();
+    let c = Config::load_from(&p);
+    assert_eq!(c.materials, MaterialConfig::legacy());
+    assert_eq!(c.materials.accuracy(), Accuracy::High);
+    assert_eq!(c.root, None);
+    assert_eq!(
+        Config::load_from(&p.with_file_name("fehlt.json"))
+            .materials
+            .accuracy(),
+        Accuracy::Low
+    );
+    cleanup(&p);
+}
+
+#[test]
+fn pin_writes_high_once() {
+    let p = temp_file("pin");
+    std::fs::write(&p, r#"{"language":"de"}"#).unwrap();
+    assert!(Config::pin_legacy_accuracy_at(&p).unwrap());
+    let first = std::fs::read(&p).unwrap();
+    let text = String::from_utf8(first.clone()).unwrap();
+    assert!(text.contains("\"accuracy\": \"high\""), "{text}");
+    assert!(text.contains("\"de\""), "{text}");
+    assert!(!Config::pin_legacy_accuracy_at(&p).unwrap());
+    assert_eq!(
+        std::fs::read(&p).unwrap(),
+        first,
+        "second call leaves the file alone"
+    );
+    assert_eq!(Config::load_from(&p).materials.accuracy(), Accuracy::High);
+    cleanup(&p);
+}
+
+#[test]
+fn pin_keeps_a_chosen_accuracy() {
+    let p = temp_file("pin-low");
+    let text = r#"{"materials":{"accuracy":"low"}}"#;
+    std::fs::write(&p, text).unwrap();
+    assert!(!Config::pin_legacy_accuracy_at(&p).unwrap());
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), text);
+    // Ein ungültiger Wert zählt als fehlend und wird auf „high“ festgehalten.
+    std::fs::write(&p, r#"{"materials":{"accuracy":"ultra"}}"#).unwrap();
+    assert!(Config::pin_legacy_accuracy_at(&p).unwrap());
+    assert_eq!(Config::load_from(&p).materials.accuracy(), Accuracy::High);
+    cleanup(&p);
+}
+
+#[test]
+fn pinning_does_not_create_a_missing_file() {
+    let p = temp_file("pin-fehlt");
+    assert!(!Config::pin_legacy_accuracy_at(&p).unwrap());
+    assert!(!p.exists());
+    cleanup(&p);
+}
+
+#[test]
+fn readonly_config_without_accuracy_still_reads_high() {
+    let p = temp_file("pin-readonly");
+    let text = r#"{"language":"de"}"#;
+    std::fs::write(&p, text).unwrap();
+    let mut perm = std::fs::metadata(&p).unwrap().permissions();
+    perm.set_readonly(true);
+    std::fs::set_permissions(&p, perm.clone()).unwrap();
+    assert!(Config::pin_legacy_accuracy_at(&p).is_err());
+    assert_eq!(Config::load_from(&p).materials.accuracy(), Accuracy::High);
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), text);
+    #[allow(clippy::permissions_set_readonly_false)]
+    perm.set_readonly(false);
+    std::fs::set_permissions(&p, perm).unwrap();
     cleanup(&p);
 }
 
@@ -163,7 +259,7 @@ fn section_that_is_no_object_gives_defaults() {
     let p = temp_file("kein-objekt");
     std::fs::write(&p, r#"{ "root": "D:/P", "materials": [1, 2] }"#).unwrap();
     let c = Config::load_from(&p);
-    assert_eq!(c.materials, MaterialConfig::default());
+    assert_eq!(c.materials, MaterialConfig::legacy());
     assert_eq!(c.root, Some(PathBuf::from("D:/P")));
     cleanup(&p);
 }
@@ -189,5 +285,69 @@ fn missing_or_broken_color_and_gloss_fall_back_to_grey_satin() {
     }
     assert_eq!(m[2].color, [0xff, 0x80, 0x00]);
     assert_eq!(m[2].gloss, planora_material::Gloss::Glossy);
+    cleanup(&p);
+}
+
+/// P1-35: Zwei eigene Materialien mit gleichem Namen (handbearbeitete Datei): Der zweite bekommt
+/// „ (2)“, `renamed` meldet es; nichts fällt weg.
+#[test]
+fn duplicate_names_get_a_suffix_and_are_reported() {
+    let p = temp_file("doppelt");
+    std::fs::write(
+        &p,
+        r#"{ "materials": { "custom": [
+            { "id": "user-a", "name": "PLA rot", "density": 1240 },
+            { "id": "user-b", "name": "PLA rot", "density": 1250 },
+            { "id": "user-c", "name": "pla ROT", "density": 1260 },
+            { "id": "user-d", "name": "PETG", "density": 1270 }
+        ] } }"#,
+    )
+    .unwrap();
+    let c = Config::load_from(&p);
+    let names: Vec<&str> = c.materials.custom.iter().map(|m| m.name.as_str()).collect();
+    assert_eq!(names, ["PLA rot", "PLA rot (2)", "pla ROT (3)", "PETG"]);
+    assert_eq!(
+        c.materials.renamed,
+        vec![
+            ("PLA rot".to_string(), "PLA rot (2)".to_string()),
+            ("pla ROT".to_string(), "pla ROT (3)".to_string()),
+        ]
+    );
+    assert_eq!(c.materials.custom[1].id, "user-b", "Kennung bleibt");
+    // Ohne doppelte Namen meldet nichts.
+    std::fs::write(
+        &p,
+        r#"{ "materials": { "custom": [
+            { "id": "user-a", "name": "PLA rot", "density": 1240 }
+        ] } }"#,
+    )
+    .unwrap();
+    assert!(Config::load_from(&p).materials.renamed.is_empty());
+    cleanup(&p);
+}
+
+/// P1-35 (Korrektur 1): Das Festschreiben der Genauigkeit beim Start läuft vor dem Laden. Es
+/// ändert nur `materials.accuracy`, nicht die Namen: Doppelte Namen meldet danach das Laden.
+#[test]
+fn pinning_keeps_duplicate_names_for_the_report() {
+    let p = temp_file("pin-doppelt");
+    std::fs::write(
+        &p,
+        r#"{ "language": "de", "unbekannt": { "x": 1 }, "materials": { "custom": [
+            { "id": "user-a", "name": "PLA rot", "density": 1240 },
+            { "id": "user-b", "name": "PLA rot", "density": 1250 }
+        ] } }"#,
+    )
+    .unwrap();
+    assert!(Config::pin_legacy_accuracy_at(&p).unwrap());
+    let text = std::fs::read_to_string(&p).unwrap();
+    assert_eq!(text.matches("\"PLA rot\"").count(), 2, "{text}");
+    assert!(text.contains("\"unbekannt\""), "{text}");
+    let c = Config::load_from(&p);
+    assert_eq!(c.materials.accuracy(), Accuracy::High);
+    assert_eq!(
+        c.materials.renamed,
+        vec![("PLA rot".to_string(), "PLA rot (2)".to_string())]
+    );
     cleanup(&p);
 }

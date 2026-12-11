@@ -2059,3 +2059,99 @@ fn reorder_keeps_row_texts_with_their_body() {
     assert_eq!(names(&st), ["Quader 3", "Quader 1", "Deckel"]);
     assert_eq!(st.document.parts_rows()[2].keys, vec![key]);
 }
+
+/// P1-22: Der automatische Werkstoff des Schriftfelds wird je Dokumentstand und Sprache nur
+/// einmal gerechnet; eine Materialzuweisung oder ein Sprachwechsel gibt einen neuen Text. Der
+/// Zähler gilt je Thread, andere Tests zählen nicht mit.
+#[test]
+fn title_material_is_computed_once_per_document_state() {
+    use planora_app::state::title_material_computations_for_tests as runs;
+    let (mut st, _) = boxes(2);
+    let id = new_drawing(&mut st, A3_QUER);
+    let material = |st: &AppState| drawing_view::sheet_context(st, id).unwrap().material;
+    let base = runs();
+    let none = material(&st);
+    assert_eq!(material(&st), none);
+    assert_eq!(runs() - base, 1, "two frames, one computation");
+    let key = |st: &AppState, i: usize| st.document.body_key(st.bodies[i].source);
+    let pla = planora_material::builtin("pla").unwrap().clone();
+    let k0 = key(&st, 0);
+    st.document.assign_material(&[k0], &pla);
+    let one = material(&st);
+    assert_eq!(material(&st), one);
+    assert_eq!(runs() - base, 2);
+    assert_ne!(one, none);
+    let steel = planora_material::builtin("steel").unwrap().clone();
+    let k1 = key(&st, 1);
+    st.document.assign_material(&[k1], &steel);
+    let mixed = material(&st);
+    assert_eq!(runs() - base, 3);
+    assert_eq!(mixed, "verschieden");
+    // Körper aus- und wieder einblenden ändert den Inhaltsstand: Das Schriftfeld folgt.
+    let count = st.document.content_edit_count();
+    st.set_body_hidden(1, true);
+    assert!(st.document.content_edit_count() > count);
+    assert_eq!(material(&st), one);
+    assert_eq!(runs() - base, 4);
+    st.set_body_hidden(1, false);
+    assert_eq!(material(&st), mixed);
+    assert_eq!(runs() - base, 5);
+    let english = planora_i18n::with_lang(&planora_i18n::english(), || {
+        let a = material(&st);
+        assert_eq!(material(&st), a);
+        a
+    });
+    assert_eq!(runs() - base, 6);
+    assert_eq!(english, "various");
+    // Zurück auf Deutsch: neue Rechnung (der Speicher hält nur den letzten Stand).
+    assert_eq!(material(&st), mixed);
+    assert_eq!(runs() - base, 7);
+}
+
+/// P1-39: Die Stückliste auf dem Blatt folgt einer Materialzuweisung (Werkstoff der Zeile) und
+/// dem Sprachwechsel (Materialname und Spaltenkopf in der neuen Sprache).
+#[test]
+fn parts_list_follows_assignment_and_language_switch() {
+    let (mut st, _) = boxes(2);
+    let id = new_drawing(&mut st, A3_QUER);
+    assert!(
+        st.document
+            .drawing(id)
+            .unwrap()
+            .info
+            .as_ref()
+            .unwrap()
+            .parts_list
+    );
+    let mut h = H::new(BIG, false, st);
+    let texts = h.table_texts();
+    assert!(texts.iter().any(|t| t == "Quader 1"), "{texts:?}");
+    assert!(
+        !texts.iter().any(|t| t == "Stahl"),
+        "noch kein Material: {texts:?}"
+    );
+    let steel = planora_material::builtin("steel").unwrap().clone();
+    let k0 = {
+        let st = h.st();
+        st.document.body_key(st.bodies[0].source)
+    };
+    h.st().document.assign_material(&[k0], &steel);
+    let texts = h.table_texts();
+    assert_eq!(
+        texts.iter().filter(|t| *t == "Stahl").count(),
+        1,
+        "Werkstoff in der Zeile von Quader 1: {texts:?}"
+    );
+    let english = planora_i18n::with_lang(&planora_i18n::english(), || h.table_texts());
+    assert!(english.iter().any(|t| t == "Steel"), "{english:?}");
+    assert!(!english.iter().any(|t| t == "Stahl"), "{english:?}");
+    let head = planora_i18n::with_lang(&planora_i18n::english(), parts_head);
+    assert!(
+        english.iter().any(|t| *t == head[3]),
+        "Kopf „{}“ englisch: {english:?}",
+        head[3]
+    );
+    // Zurück auf Deutsch.
+    let texts = h.table_texts();
+    assert!(texts.iter().any(|t| t == "Stahl"), "{texts:?}");
+}

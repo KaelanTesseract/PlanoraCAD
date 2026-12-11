@@ -151,6 +151,9 @@ pub struct Catalog {
     fetched_order: Vec<(String, String)>,
     /// Laufende Abrufe der Details.
     detail_jobs: Vec<DetailJob>,
+    /// Zählt jedes Ende eines Holens des Katalogs (geladen, zu neu oder gescheitert): Ein
+    /// Fenster, das den Katalog zuletzt bei einem kleineren Stand gezeigt hat, zeigt veraltet.
+    generation: u64,
 }
 
 /// Ein laufender Abruf der Details: (Kennung, Repo-Adresse) und der Auftrag.
@@ -195,6 +198,7 @@ impl Catalog {
             fetched: BTreeMap::new(),
             fetched_order: Vec::new(),
             detail_jobs: Vec::new(),
+            generation: 0,
         }
     }
 
@@ -251,6 +255,11 @@ impl Catalog {
     /// Das bei den Details geholte (und geprüfte) Paket von (`id`, `repo`), falls es da ist.
     pub fn fetched(&self, id: &str, repo: &str) -> Option<&plugin_repo::Fetched> {
         self.fetched.get(&(id.to_string(), repo.to_string()))
+    }
+
+    /// Stand des Katalogs: wächst mit jedem beendeten Holen.
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// Läuft noch ein Abruf der Details?
@@ -382,6 +391,7 @@ impl Catalog {
             Poll::Lost => Outcome::Failed(tr!("catalog-load-failed"), StaleReason::Offline),
         };
         self.job = None;
+        self.generation += 1;
         match outcome {
             Outcome::Loaded {
                 entries,

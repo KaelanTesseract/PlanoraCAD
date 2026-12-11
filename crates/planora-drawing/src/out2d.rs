@@ -7,6 +7,7 @@ use crate::sheet::SheetTransform;
 use crate::stroke::Stroke;
 use planora_kernel::Curve;
 use planora_math::nurbs::NurbsCurve;
+use planora_math::quadrature::gauss_legendre;
 use planora_math::{DVec2, DVec3, PI, TAU};
 
 /// Verhältnis der Halbachsen, ab dem eine Ellipse als Kreis (`ratio ≥ 1 − RATIO_EPS`) bzw.
@@ -51,18 +52,12 @@ pub enum Out2d {
 
 type H3 = [f64; 3];
 
-/// Stützstellen der fünfpunktigen Gauß-Legendre-Formel auf `[-1, 1]` (Knoten und Gewichte).
-const GL5: [(f64, f64); 5] = [
-    (0.0, 0.568_888_888_888_888_9),
-    (0.538_469_310_105_683_1, 0.478_628_670_499_366_5),
-    (-0.538_469_310_105_683_1, 0.478_628_670_499_366_5),
-    (0.906_179_845_938_664, 0.236_926_885_056_189_1),
-    (-0.906_179_845_938_664, 0.236_926_885_056_189_1),
-];
-
+/// Fünfpunktige Gauß-Legendre-Formel über `[a, b]` (die gemeinsame Regel aus `planora_math`).
 fn gauss5(f: &dyn Fn(f64) -> f64, a: f64, b: f64) -> f64 {
-    let (m, h) = (0.5 * (a + b), 0.5 * (b - a));
-    h * GL5.iter().map(|&(x, w)| w * f(m + h * x)).sum::<f64>()
+    match gauss_legendre(5) {
+        Ok(rule) => rule.integrate(a, b, f),
+        Err(_) => f64::NAN,
+    }
 }
 
 /// Punkt auf einer Ellipse in Hauptachsenform.

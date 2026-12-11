@@ -506,3 +506,24 @@ fn too_many_bezier_patches_are_refused_before_decomposition() {
     assert_eq!(sample().bezier_patch_count(), 6);
     assert_eq!(sample().bezier_patches().unwrap().len(), 6);
 }
+
+#[test]
+fn first_derivs_are_bitwise_the_derivs_of_order_one() {
+    let s = sample();
+    let ((u0, u1), (v0, v1)) = s.domain();
+    for i in 0..=17 {
+        for j in 0..=13 {
+            let u = u0 + (u1 - u0) * i as f64 / 17.0;
+            let v = v0 + (v1 - v0) * j as f64 / 13.0;
+            let d = s.derivs(u, v, 1);
+            let f = s.first_derivs(u, v);
+            for (a, b) in [(d[0][0], f[0]), (d[1][0], f[1]), (d[0][1], f[2])] {
+                assert_eq!(
+                    [a.x.to_bits(), a.y.to_bits(), a.z.to_bits()],
+                    [b.x.to_bits(), b.y.to_bits(), b.z.to_bits()],
+                    "u={u} v={v}"
+                );
+            }
+        }
+    }
+}

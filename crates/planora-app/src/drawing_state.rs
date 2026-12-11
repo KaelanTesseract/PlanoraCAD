@@ -220,7 +220,7 @@ fn exact_copies_keyed(bodies: &[Body], shown: &[bool]) -> (Vec<(String, Solid)>,
         .filter(|(_, (i, _))| shown.get(*i).copied().unwrap_or(true))
         .map(|(k, (i, b))| {
             keys.push(k);
-            (display_name(&b.name, i), b.solid.clone())
+            (display_name(&b.name, i), Solid::clone(&b.solid))
         })
         .collect();
     (solids, keys)

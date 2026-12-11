@@ -137,13 +137,14 @@ impl NewDrawingDialog {
         let before = state.document.snapshot();
         let id = state
             .document
-            // Die Zeichnung übernimmt die Maßeinheit der Einstellung beim Anlegen.
+            // Die Zeichnung übernimmt die Maßeinheit der Einstellung beim Anlegen (cm und m
+            // zeichnen in mm, weil nur mm und Zoll in der Datei stehen).
             .add_drawing_stamped_in(
                 &self.name,
                 sheet,
                 self.projection,
                 &Stamp::now(),
-                planora_i18n::current_unit(),
+                planora_i18n::current_unit().for_drawing(),
             )
             .map_err(|e| Msg::Raw(e.to_string()))?;
         let free = state

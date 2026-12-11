@@ -11,12 +11,32 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Extrudieren hat das Feld „Verjüngungswinkel“ (Taper Angle) wie Fusion: Ein positiver Winkel macht den Querschnitt entlang der Richtung größer, Löcher werden kleiner. Dateien mit einer verjüngten Extrusion haben das Dateiformat 33.
 - Isokurvenanalyse (Prüfen → Isokurvenanalyse …): Zeichnet die Parameterlinien von Flächen oder ganzen Körpern, in Richtung U, V oder beiden. Anzahl je Richtung (1 bis 20) und Krümmungskämme an den Linien stellst du im Fenster ein. Die Linien liegen auf der echten Fläche und enden genau am Rand. Jede Analyse steht im Ordner „Analyse“ und lässt sich ein- und ausblenden, bearbeiten und löschen. Dateien mit Isokurvenanalysen haben das Dateiformat 34.
 - Krümmungskammanalyse (Prüfen → Krümmungskammanalyse …): Zeichnet den Krümmungskamm an bis zu 1000 gewählten Körperkanten. Dichte (2 bis 100) und Maßstab (0,01 bis 100) gelten für alle gewählten Kanten gemeinsam. Jede Analyse steht im Ordner „Analyse“.
+- Physisches Material: Rechtsklick auf ein Material unter „In diesem Entwurf“ bietet „Aus Bibliothek aktualisieren“. Das Material wird dann so, wie es in der Bibliothek steht, neu übernommen. Der Eintrag erscheint nur, wenn es das Material in der Bibliothek oder unter deinen eigenen gibt.
+- Maßeinheit Zentimeter und Meter: Unter „Datei → Einstellungen …“, „Darstellung“, „Maßeinheit“ gibt es jetzt auch cm und m (neben mm und Zoll). Das gilt für Längen, Flächen, Volumen, Masse und Schwerpunkt. Zeichnungen bleiben bei Millimeter oder Zoll.
+- „Auswahl neu“ im Messen-Fenster und „Schwerpunkt“ im Menü haben eigene Symbole.
+- Eigenschaften von Netzkörpern zeigen auch die Zahl der Punkte und ob das Netz ausgerichtet ist.
 
 ### Geändert
 
 - Boolesche Operationen (Vereinen, Abziehen, Schneiden) rechnen deutlich schneller, große zusammengesetzte Körper bauen in rund 1 s statt bis zu 25 s, mit demselben Ergebnis. Ein schräger Schnitt durch einen Kegel ergibt jetzt eine exakte Ellipse statt einer Freiformkante.
 - Die Beispiel-Module stehen auf der Schnittstelle 1.1 und haben darum höhere Versionen: „Beispiel-Hallo“ 0.3.0, „Beispiel-Fläche“ 0.4.0, „Beispiel-Zahnrad“ 0.2.0. Ein Programm mit 1.0 bekommt so kein Paket unter alter Nummer, das es nicht laden kann.
 - Zugänglichkeit und Entformschräge: „Beide“ lädt das Netz nur noch einmal hoch, weil beide Richtungen sich einen Puffer teilen. Die beiden Dialoge nutzen einen gemeinsamen Dialogteil. Ein Neuversuch nach zu wenig Grafikspeicher läuft einmal nach 5 Sekunden und danach erst wieder nach einer Änderung am Modell. Die Textur wird freigegeben, sobald keine Zugänglichkeitsanalyse mehr sichtbar ist.
+- Messen ist schneller: Große Körper und Freiformflächen liefern die erste Messung in einem Bruchteil der früheren Zeit, und Masse und Schwerpunkt von Körpern mit vielen gekrümmten Flächen rechnen auf mehreren Kernen. Eine Probe mit rund 500 Freiformflächen braucht statt gut 5 s nur noch knapp eine halbe Sekunde (auf einem Rechner mit vielen Kernen).
+- Beim Ziehen einer Messauswahl bleiben die alten Werte stehen, bis die neuen da sind, und eine Auswahl findet ihre Flächen und Kanten nach einer Neuberechnung wieder.
+- Volumen und Fläche im Eigenschaftenfeld zeigen drei Nachkommastellen (vorher zwei).
+- Die Genauigkeit der Masse ist für neue Einstellungen „Niedrig“. Eine vorhandene Einstellungsdatei behält „Hoch“.
+- Beim Ziehen über Körper und bei Mehrfachauswahl (Strg) leuchten jetzt alle Flächen der Körper in der Auswahlfarbe, nicht nur ihr Umriss (Netzkörper behalten den Umriss).
+- Entf löscht bei Mehrfachauswahl alle gewählten Körper in einem Schritt (vorher nur den zuletzt gewählten), auch ausgeblendete und Netzkörper.
+- Wer einen Schwerpunkt anlegen will, obwohl schon die höchste Zahl an Analysen da ist, bekommt jetzt eine Meldung.
+
+### Behoben
+
+- Messen: Beim kürzesten Abstand fehlten manche Fußpunkte, streifende Berührungen von Körpern wurden nicht sicher erkannt, und über der Spitze eines Kegels stimmten die Werte nicht. Das ist behoben.
+- Messen erkennt Kreise und Zylinder aus STEP-Dateien auch dann, wenn sie als NURBS gespeichert sind: Radius, Durchmesser und Abstand zweier Kreise werden angezeigt.
+- Messen: Eine nicht ebene oder entartete Auswahl liefert einen Hinweis („Das Profil ist nicht eben.“, „Richtung nicht bestimmbar“) statt falscher Zahlen. Ein Profil ohne Tiefe zeigt „Das Profil hat keine Tiefe.“.
+- STEP-Import: Eine Schale, deren Flächen nach innen zeigen, wird gedreht und zählt als geschlossener Körper, mit einer Warnung. Vorher galt sie als nicht geschlossen.
+- Die Beschriftungen der Messwerte folgen jetzt einem Sprachwechsel sofort.
+- Wenn eine Einstellung oder ein Material nicht gespeichert werden konnte (zum Beispiel weil die Datei nicht beschreibbar ist), meldet PlanoraCAD das jetzt, statt es zu verschweigen.
 
 ## 0.0.2-dev.6
 

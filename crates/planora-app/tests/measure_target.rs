@@ -190,6 +190,20 @@ fn circle_edge_with_ctrl_snaps_to_the_center() {
     assert!(snaps[0].0.distance(c + DVec3::Z * 10.0) < 1e-9);
 }
 
+/// `to_element`, sobald das volle Netz eines Netz-Körpers im Hintergrund entstanden ist.
+fn placed_element(s: &AppState, t: &MeasureTarget) -> Option<Element> {
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(e) = to_element(s, t) {
+            return Some(e);
+        }
+        if start.elapsed() > std::time::Duration::from_secs(30) {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
 fn cube_mesh() -> ExchangeMesh {
     ExchangeMesh {
         positions: vec![
@@ -233,7 +247,7 @@ fn mesh_body_is_always_selected_as_a_whole() {
         );
     }
     assert!(snap_points(&s, &MeasureTarget::Body(0)).is_empty());
-    let Some(Element::MeshBody { mesh }) = to_element(&s, &MeasureTarget::Body(0)) else {
+    let Some(Element::MeshBody { mesh }) = placed_element(&s, &MeasureTarget::Body(0)) else {
         panic!("kein Netz-Körper");
     };
     // Das volle Netz in Weltlage (Maßstab 10).
@@ -552,13 +566,17 @@ fn to_element_shares_one_arc_per_unchanged_body() {
     let mut m = AppState::new();
     m.import_mesh("Würfel", Arc::new(cube_mesh()), 10.0)
         .unwrap();
-    let mesh_of = |s: &AppState| match to_element(s, &MeasureTarget::Body(0)) {
+    let mesh_of = |s: &AppState| match placed_element(s, &MeasureTarget::Body(0)) {
         Some(Element::MeshBody { mesh }) => mesh,
         other => panic!("kein Netz-Körper: {other:?}"),
     };
     let (p, q) = (mesh_of(&m), mesh_of(&m));
     assert!(Arc::ptr_eq(&p, &q));
+    // Neu berechnet, aber unverändert (gleiche Quelle, gleicher Stempel): dasselbe Netz.
     m.refresh();
+    assert!(Arc::ptr_eq(&p, &mesh_of(&m)));
+    // Verschoben: ein neues Netz.
+    m.move_body(0, DVec3::new(20.0, 0.0, 0.0)).unwrap();
     assert!(!Arc::ptr_eq(&p, &mesh_of(&m)));
 }
 
@@ -600,4 +618,111 @@ fn chosen_points_follow_their_origin() {
     s.delete_body(0).unwrap();
     assert!(to_element(&s, &corner).is_none(), "Körper weg: Ecke weg");
     assert!(to_element(&s, &mid).is_none(), "Körper weg: Mitte weg");
+}
+
+// ---- TP 10 Paket 1, Task 9: Profile (P1-33) ----------------------------------------------------
+
+/// Profile einer gelöschten Skizze bleiben nicht im Speicher: Der Abgleich des Fensters räumt sie
+/// weg.
+#[test]
+fn deleted_sketch_profiles_are_pruned() {
+    use planora_app::measure_dialog::MeasureDialog;
+    use planora_project::config::MeasureConfig;
+    let (mut s, id) = sketch_rect();
+    let inside = at(&s, DVec3::new(-25.0, -17.0, 0.0));
+    let t = pick(&s, inside, MeasureFilter::FaceEdgeVertex, NONE).expect("Profil");
+    assert!(to_element(&s, &t).is_some(), "Profil gemessen");
+    assert!(s.measure_profiles.holds(id), "Profile im Speicher");
+    let mut dialog = MeasureDialog::open(&mut s, &MeasureConfig::default());
+    dialog.sync(&mut s);
+    assert!(s.measure_profiles.holds(id), "Skizze gibt es noch");
+    s.delete_feature(id).unwrap();
+    dialog.sync(&mut s);
+    assert!(
+        !s.measure_profiles.holds(id),
+        "Eintrag der gelöschten Skizze weg"
+    );
+}
+
+/// Ein Profil vor einer Kante (an derselben Bildstelle) gewinnt: Die Kante dahinter wird nicht
+/// durch das Profil hindurch gewählt (Tiefenvergleich statt „Kanten gehen immer vor“).
+#[test]
+fn edge_behind_a_profile_does_not_win() {
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    // Würfel hinter die XZ-Ebene (y = 10..20); die Kamera sieht von −y.
+    s.move_body(0, DVec3::new(0.0, 10.0, 0.0)).unwrap();
+    aim(&mut s, DVec3::new(5.0, 15.0, 5.0), 60.0);
+    // Vordere obere Kante (y = 10, z = 10).
+    let edge_point = DVec3::new(5.0, 10.0, 10.0);
+    let p = at(&s, edge_point);
+    assert!(
+        matches!(
+            measure_pick(&s, p, VIEW, MeasureFilter::FaceEdgeVertex, false, NONE),
+            Some(MeasureTarget::Edge(_))
+        ),
+        "ohne Skizze die Kante"
+    );
+    // Ein großes Profil in der XZ-Ebene (y = 0) zwischen Kamera und Kante.
+    let id = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XZ))
+        .unwrap();
+    s.open_sketch(id).unwrap();
+    s.session_sketch_mut()
+        .unwrap()
+        .1
+        .add_rectangle(DVec2::new(-200.0, -200.0), DVec2::new(200.0, 200.0))
+        .unwrap();
+    s.close_sketch();
+    aim(&mut s, DVec3::new(5.0, 15.0, 5.0), 60.0);
+    let p = at(&s, edge_point);
+    let profile = Some(MeasureTarget::SketchProfile {
+        sketch: SketchSource::Finished(id),
+        profile: 0,
+    });
+    assert_eq!(
+        measure_pick(&s, p, VIEW, MeasureFilter::FaceEdgeVertex, false, NONE),
+        profile,
+        "das Profil liegt vor der Kante"
+    );
+    // Mit Fangpunkten ebenso (das Profil hat keine).
+    assert_eq!(pick(&s, p, MeasureFilter::FaceEdgeVertex, NONE), profile);
+}
+
+/// Körperfilter: Fläche, Kante, Ecke und Kantenmitte wählen immer den ganzen Körper, auch mit
+/// Strg (kein Einrasten) und Umschalt; ein zweiter Körper wird als er selbst gewählt.
+#[test]
+fn body_filter_picks_whole_bodies_only() {
+    let mut s = cube();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    let lo = s.bodies[1].bounds.0;
+    s.move_body(1, DVec3::new(15.0, 0.0, 0.0) - lo).unwrap();
+    aim(&mut s, DVec3::new(12.5, 5.0, 5.0), 90.0);
+    for (body, x0) in [(0usize, 0.0), (1, 15.0)] {
+        for p in [
+            DVec3::new(x0 + 5.0, 5.0, 10.0),  // Deckfläche
+            DVec3::new(x0 + 3.0, 0.0, 10.0),  // Kante
+            DVec3::new(x0 + 5.0, 0.0, 10.0),  // Kantenmitte (Fangpunkt)
+            DVec3::new(x0 + 10.0, 0.0, 10.0), // Ecke
+        ] {
+            let at = at(&s, p);
+            // Mit dem üblichen Filter ist dort kein Körper, sondern ein Element.
+            assert!(
+                !matches!(
+                    pick(&s, at, MeasureFilter::FaceEdgeVertex, NONE),
+                    Some(MeasureTarget::Body(_)) | None
+                ),
+                "{p}"
+            );
+            for mods in [NONE, CTRL, SHIFT] {
+                assert_eq!(
+                    pick(&s, at, MeasureFilter::Body, mods),
+                    Some(MeasureTarget::Body(body)),
+                    "{p} {mods:?}"
+                );
+            }
+        }
+    }
+    // Ein ganzer Körper hat keine Fangpunkte.
+    assert!(snap_points(&s, &MeasureTarget::Body(0)).is_empty());
 }

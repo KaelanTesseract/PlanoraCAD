@@ -203,3 +203,22 @@ fn display_marks_bare_lengths_in_every_field() {
     assert_eq!(display_formula("3", ParamUnit::Number, &len, Zoll), "3");
     assert_eq!(display_formula("30", ParamUnit::Angle, &len, Zoll), "30");
 }
+
+#[test]
+fn lengths_in_cm_and_m_parse_and_bare_numbers_follow_the_unit() {
+    use planora_i18n::DisplayUnit::{Meter, Zentimeter};
+    let close = |a: f64, b: f64| assert!((a - b).abs() < 1e-9, "{a} != {b}");
+    close(eval_text("2,5 cm", ParamUnit::Length, &len).unwrap(), 25.0);
+    close(eval_text("0,02 m", ParamUnit::Length, &len).unwrap(), 20.0);
+    close(
+        eval_text_unit("2,5", ParamUnit::Length, &len, Zentimeter).unwrap(),
+        25.0,
+    );
+    close(
+        eval_text_unit("0,02", ParamUnit::Length, &len, Meter).unwrap(),
+        20.0,
+    );
+    // Gespeichert wird die Formel mit ausdrücklicher Einheit, damit sie in mm dasselbe heißt.
+    let out = rewrite_bare_lengths("2,5", ParamUnit::Length, &len, Zentimeter).unwrap();
+    close(eval_text(&out, ParamUnit::Length, &len).unwrap(), 25.0);
+}

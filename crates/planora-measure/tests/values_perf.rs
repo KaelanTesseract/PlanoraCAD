@@ -5,7 +5,7 @@ use planora_kernel::{Curve, Edge, Face, HalfEdge, Loop, Solid, Surface, UvRect, 
 use planora_math::nurbs::{NurbsCurve, NurbsSurface};
 use planora_math::{DVec3, Frame, TAU};
 use planora_measure::face_area;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Zylindermantel r = 5, h = 10 als rationale Fläche: in u der rationale Kreis (4 Spannen mit
 /// doppelten Knoten), in v `v_spans` gleiche Spannen (Grad 2, linear belegt, also exakt).
@@ -99,13 +99,19 @@ fn freeform_area_on_a_knot_rich_face() {
         let (s, f) = knotty_cylinder(spans);
         let mut times = Vec::new();
         let mut area = 0.0;
-        for _ in 0..3 {
+        for _ in 0..5 {
             let t = Instant::now();
             area = face_area(&s, f);
             times.push(t.elapsed());
         }
         eprintln!("4 x {spans} Spannen: {times:?}, Fläche {area}");
         assert!((area - 314.1592653589793).abs() < 1e-7 * 314.16, "{area}");
+        times.sort();
+        let median = times[times.len() / 2];
+        assert!(
+            median < Duration::from_millis(20),
+            "{spans} spans: {median:?}"
+        );
     }
 }
 

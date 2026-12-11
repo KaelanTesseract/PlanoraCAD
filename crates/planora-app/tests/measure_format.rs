@@ -98,3 +98,34 @@ fn copy_text_has_no_bracket_part() {
         assert_eq!(copy_text(-0.0001, ValueKind::Coord, 2), "0,00 mm");
     });
 }
+
+#[test]
+fn secondary_units_match_the_config_ids() {
+    use planora_project::config::MEASURE_UNIT_IDS;
+    assert_eq!(SecondaryUnit::ALL.map(SecondaryUnit::id), MEASURE_UNIT_IDS);
+    for id in MEASURE_UNIT_IDS {
+        let u = SecondaryUnit::from_id(id).expect("config id must map to a unit");
+        assert_eq!(u.id(), id);
+        assert_eq!(SecondaryUnit::from_id(&id.to_uppercase()), Some(u));
+    }
+    assert_eq!(SecondaryUnit::from_id("yd"), None);
+}
+
+/// Hauptwert in Zoll, zweite Einheit in Klammern dahinter; ist die zweite Einheit selbst Zoll,
+/// entfällt die Klammer; kopiert wird nur der Hauptwert.
+#[test]
+fn secondary_unit_shows_bracket_values() {
+    with_lang(&german(), || {
+        with_unit(DisplayUnit::Zoll, || {
+            let l = |u| value_text(15.0, ValueKind::Length, 3, Some(u));
+            assert_eq!(l(SecondaryUnit::Mm), "0,591 in (15,000 mm)");
+            assert_eq!(l(SecondaryUnit::Cm), "0,591 in (1,500 cm)");
+            assert_eq!(l(SecondaryUnit::In), "0,591 in");
+            assert_eq!(
+                value_text(-2.54, ValueKind::Coord, 2, Some(SecondaryUnit::Mm)),
+                "-0,10 in (-2,54 mm)"
+            );
+            assert_eq!(copy_text(15.0, ValueKind::Length, 3), "0,591 in");
+        })
+    });
+}

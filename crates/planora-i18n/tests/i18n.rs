@@ -254,6 +254,26 @@ fn numbers_follow_the_language() {
 }
 
 #[test]
+fn halves_round_the_same_way_despite_float_residue() {
+    // Schwerpunkt einer symmetrischen Platte: x und y sind beide 0,1125, gerechnet einmal knapp
+    // darunter, einmal knapp darüber. Beide müssen gleich erscheinen.
+    let below = 0.1125 - 2.0 * f64::EPSILON * 0.1125;
+    let above = 0.1125 + 2.0 * f64::EPSILON * 0.1125;
+    assert_eq!(fmt_num(below, 3), "0,113");
+    assert_eq!(fmt_num(above, 3), "0,113");
+    // Genaue Hälften runden vom Nullpunkt weg, auch negativ.
+    assert_eq!(fmt_num(0.125, 2), "0,13");
+    assert_eq!(fmt_num(-0.125, 2), "-0,13");
+    assert_eq!(fmt_num(2.675, 2), "2,68");
+    // Echte Werte knapp unter der Hälfte bleiben unberührt.
+    assert_eq!(fmt_num(0.112_49, 3), "0,112");
+    assert_eq!(fmt_num(0.0, 3), "0,000");
+    // Große Werte bleiben unverändert.
+    assert_eq!(fmt_num(1e12, 2), "1000000000000,00");
+    assert_eq!(fmt_num(-1e12, 0), "-1000000000000");
+}
+
+#[test]
 fn no_isolation_marks() {
     let text = tr!("test-args", name = "A");
     assert!(!text.contains('\u{2068}'));

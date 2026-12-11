@@ -5,7 +5,7 @@ use planora_i18n::{
     with_unit,
 };
 
-use DisplayUnit::{Millimeter, Zoll};
+use DisplayUnit::{Meter, Millimeter, Zentimeter, Zoll};
 
 #[test]
 fn ids_and_factors() {
@@ -62,6 +62,42 @@ fn from_id_ignores_case_and_surrounding_space() {
     assert_eq!(DisplayUnit::from_id("IN"), Some(Zoll));
     assert_eq!(DisplayUnit::from_id(" mm "), Some(Millimeter));
     assert_eq!(DisplayUnit::from_id("Mm"), Some(Millimeter));
-    assert_eq!(DisplayUnit::from_id("cm"), None);
+    assert_eq!(DisplayUnit::from_id("CM"), Some(Zentimeter));
+    assert_eq!(DisplayUnit::from_id(" m "), Some(Meter));
+    assert_eq!(DisplayUnit::from_id("km"), None);
     assert_eq!(DisplayUnit::from_id(""), None);
+}
+
+#[test]
+fn lengths_parse_and_format_in_cm_and_m() {
+    assert_eq!(Zentimeter.id(), "cm");
+    assert_eq!(Meter.id(), "m");
+    assert_eq!(Zentimeter.mm_per_unit(), 10.0);
+    assert_eq!(Meter.mm_per_unit(), 1000.0);
+    assert_eq!((Zentimeter.decimals(), Meter.decimals()), (3, 5));
+    assert_eq!(Zentimeter.area_symbol(), "cm²");
+    assert_eq!(Zentimeter.volume_symbol(), "cm³");
+    assert_eq!(Meter.area_symbol(), "m²");
+    assert_eq!(Meter.volume_symbol(), "m³");
+    // Eingabe: „2,5 cm“ = 25 mm, „0,02 m“ = 20 mm.
+    assert!((Zentimeter.from_display(2.5) - 25.0).abs() < 1e-12);
+    assert!((Meter.from_display(0.02) - 20.0).abs() < 1e-12);
+    // Anzeige.
+    with_unit(Zentimeter, || {
+        assert_eq!(fmt_len(25.0), "2,500 cm");
+        assert_eq!(fmt_area(100.0), "1,000 cm²");
+        assert_eq!(fmt_volume(1000.0), "1,000 cm³");
+    });
+    with_unit(Meter, || {
+        assert_eq!(fmt_len(20.0), "0,02000 m");
+        assert_eq!(fmt_volume(1.0e9), "1,00000 m³");
+        // Kleine Flächen und Volumen behalten drei gültige Ziffern.
+        assert_eq!(fmt_volume(1000.0), "0,00000100 m³");
+        assert_eq!(fmt_area(100.0), "0,000100 m²");
+        assert_eq!(fmt_volume(1.0), "0,000000001 m³");
+    });
+    // Die Liste kennt jede Einheit genau einmal, mm zuerst.
+    assert_eq!(DisplayUnit::ALL, [Millimeter, Zentimeter, Meter, Zoll]);
+    assert_eq!(Meter.for_drawing(), Millimeter);
+    assert_eq!(Zoll.for_drawing(), Zoll);
 }

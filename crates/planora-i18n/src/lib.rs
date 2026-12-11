@@ -442,14 +442,40 @@ pub fn with_lang<R>(lang: &Lang, f: impl FnOnce() -> R) -> R {
 pub enum DisplayUnit {
     #[default]
     Millimeter,
+    Zentimeter,
+    Meter,
     Zoll,
 }
 
 impl DisplayUnit {
-    /// Kennung zum Speichern: `"mm"` oder `"in"`.
+    /// Alle wählbaren Einheiten in der Reihenfolge der Auswahl (einzige Liste für Einstellungen,
+    /// Zeichnungsblatt und Aufräumen).
+    pub const ALL: [DisplayUnit; 4] = [
+        DisplayUnit::Millimeter,
+        DisplayUnit::Zentimeter,
+        DisplayUnit::Meter,
+        DisplayUnit::Zoll,
+    ];
+
+    /// Einheiten, die eine Zeichnung in der Datei tragen kann (Format 12: `"in"` oder keine
+    /// Angabe). Zentimeter und Meter stehen nicht im Dokument; sonst bräuchte es Format 35.
+    pub const DRAWING: [DisplayUnit; 2] = [DisplayUnit::Millimeter, DisplayUnit::Zoll];
+
+    /// Die Einheit einer neuen Zeichnung zu dieser Anzeigeeinheit: Zoll bleibt Zoll, alles
+    /// Metrische (mm, cm, m) zeichnet in Millimetern.
+    pub fn for_drawing(self) -> DisplayUnit {
+        match self {
+            DisplayUnit::Zoll => DisplayUnit::Zoll,
+            _ => DisplayUnit::Millimeter,
+        }
+    }
+
+    /// Kennung zum Speichern: `"mm"`, `"cm"`, `"m"` oder `"in"`.
     pub fn id(self) -> &'static str {
         match self {
             DisplayUnit::Millimeter => "mm",
+            DisplayUnit::Zentimeter => "cm",
+            DisplayUnit::Meter => "m",
             DisplayUnit::Zoll => "in",
         }
     }
@@ -458,6 +484,8 @@ impl DisplayUnit {
     pub fn from_id(id: &str) -> Option<Self> {
         match id.trim().to_ascii_lowercase().as_str() {
             "mm" => Some(DisplayUnit::Millimeter),
+            "cm" => Some(DisplayUnit::Zentimeter),
+            "m" => Some(DisplayUnit::Meter),
             "in" => Some(DisplayUnit::Zoll),
             _ => None,
         }
@@ -467,6 +495,8 @@ impl DisplayUnit {
     pub fn mm_per_unit(self) -> f64 {
         match self {
             DisplayUnit::Millimeter => 1.0,
+            DisplayUnit::Zentimeter => 10.0,
+            DisplayUnit::Meter => 1000.0,
             DisplayUnit::Zoll => 25.4,
         }
     }
@@ -480,6 +510,8 @@ impl DisplayUnit {
     pub fn area_symbol(self) -> &'static str {
         match self {
             DisplayUnit::Millimeter => "mm²",
+            DisplayUnit::Zentimeter => "cm²",
+            DisplayUnit::Meter => "m²",
             DisplayUnit::Zoll => "in²",
         }
     }
@@ -488,6 +520,8 @@ impl DisplayUnit {
     pub fn volume_symbol(self) -> &'static str {
         match self {
             DisplayUnit::Millimeter => "mm³",
+            DisplayUnit::Zentimeter => "cm³",
+            DisplayUnit::Meter => "m³",
             DisplayUnit::Zoll => "in³",
         }
     }
@@ -496,6 +530,8 @@ impl DisplayUnit {
     pub fn decimals(self) -> usize {
         match self {
             DisplayUnit::Millimeter => 2,
+            DisplayUnit::Zentimeter => 3,
+            DisplayUnit::Meter => 5,
             DisplayUnit::Zoll => 3,
         }
     }
@@ -556,15 +592,53 @@ pub fn fmt_len(mm: f64) -> String {
     format!("{} {}", fmt_len_num(mm), current_unit().symbol())
 }
 
+/// Nachkommastellen für `v`: mindestens `base`, so viele mehr, dass ein Wert ≠ 0 mindestens drei
+/// gültige Ziffern zeigt, höchstens 9 (bzw. `base`, wenn das größer ist).
+fn sig_decimals(v: f64, base: usize) -> usize {
+    if v.is_finite() && v != 0.0 {
+        let needed = 2 - v.abs().log10().floor() as i32;
+        (needed.clamp(0, 9) as usize).max(base).min(9.max(base))
+    } else {
+        base
+    }
+}
+
+/// Zahl mit mindestens `base` Nachkommastellen und so vielen mehr, dass ein Wert ≠ 0 mindestens
+/// drei gültige Ziffern zeigt (höchstens 9 Nachkommastellen). Für Flächen, Volumen und
+/// Trägheit: in Meter wären sie sonst „0,000“. Übliche Werte in mm und Zoll bleiben gleich.
+/// Gedacht für einzelne Werte; Mittelpunkt, Dichte und Masse nutzen es nicht (drei
+/// Nachkommastellen). Zusammengehörige Werte (Trägheitsmatrix) formatiert [`fmt_num_group_sig`].
+pub fn fmt_num_min_sig(v: f64, base: usize) -> String {
+    fmt_num(v, sig_decimals(v, base))
+}
+
+/// Wie [`fmt_num_min_sig`] für eine zusammengehörige Wertegruppe (z. B. die Trägheitsmatrix):
+/// Die Nachkommastellen richten sich nach dem größten Betrag und gelten für alle Werte. Werte
+/// mit |v| ≤ 1e-9 · größter Betrag (Rundungsreste, etwa der Nebendiagonale eines verschobenen
+/// Würfels) erscheinen als 0, nie als „-0“. Nicht endliche Werte gehen unverändert an
+/// [`fmt_num`].
+pub fn fmt_num_group_sig(values: &[f64], base: usize) -> Vec<String> {
+    let max = values
+        .iter()
+        .filter(|v| v.is_finite())
+        .fold(0.0_f64, |m, v| m.max(v.abs()));
+    let decimals = sig_decimals(max, base);
+    values
+        .iter()
+        .map(|&v| {
+            let v = if v.is_finite() && v.abs() <= 1e-9 * max {
+                0.0
+            } else {
+                v
+            };
+            fmt_num(v, decimals)
+        })
+        .collect()
+}
+
 /// Fläche (in mm²) mit Kurzzeichen.
 pub fn fmt_area(mm2: f64) -> String {
-    let unit = current_unit();
-    let f = unit.mm_per_unit();
-    format!(
-        "{} {}",
-        fmt_num(mm2 / (f * f), unit.decimals()),
-        unit.area_symbol()
-    )
+    format!("{} {}", fmt_area_num(mm2), current_unit().area_symbol())
 }
 
 /// Volumen (in mm³) mit Kurzzeichen.
@@ -573,7 +647,7 @@ pub fn fmt_volume(mm3: f64) -> String {
     let f = unit.mm_per_unit();
     format!(
         "{} {}",
-        fmt_num(mm3 / (f * f * f), unit.decimals()),
+        fmt_num_min_sig(mm3 / (f * f * f), unit.decimals()),
         unit.volume_symbol()
     )
 }
@@ -582,7 +656,7 @@ pub fn fmt_volume(mm3: f64) -> String {
 pub fn fmt_area_num(mm2: f64) -> String {
     let unit = current_unit();
     let f = unit.mm_per_unit();
-    fmt_num(mm2 / (f * f), unit.decimals())
+    fmt_num_min_sig(mm2 / (f * f), unit.decimals())
 }
 
 /// Kurzzeichen der aktuellen Längeneinheit (für `{ $unit }` in Meldungen).
@@ -691,8 +765,17 @@ macro_rules! tr {
 // ---- Zahlen ---------------------------------------------------------------------------------
 
 /// Zahl mit `decimals` Nachkommastellen und dem Trenner der aktuellen Sprache (nur Anzeige).
-/// Wie `sketch_view::format_number`: kein „-0,00“.
+/// Wie `sketch_view::format_number`: kein „-0,00“. Hälften runden vom Nullpunkt weg; ein
+/// winziger Schub (relativ 1e-12, höchstens 1e-4 der letzten Stelle) gleicht Gleitkommareste aus,
+/// sonst erschiene z. B. derselbe Schwerpunkt 0,1125 einmal als „0,112“ und einmal als „0,113“.
+/// Die Grenze hält große Werte unverändert (1e12 bleibt 1e12).
 pub fn fmt_num(v: f64, decimals: usize) -> String {
+    let v = if v.is_finite() {
+        let cap = 10f64.powi(-(decimals.min(300) as i32)) * 1e-4;
+        v + (v.abs() * 1e-12).min(cap).copysign(v)
+    } else {
+        v
+    };
     let s = format!("{v:.decimals$}");
     let s = match s.strip_prefix('-') {
         Some(rest) if rest.chars().all(|c| c == '0' || c == '.') => rest.to_string(),

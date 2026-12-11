@@ -74,17 +74,18 @@ pub fn mass_units(doc_unit: LengthUnit) -> MassUnits {
 }
 
 /// Dichte aus einer Eingabe in kg/m³. Ohne Einheit gilt g/cm³ („1,25“). Einheiten: `kg/m^3`,
-/// `g/cm^3`, `g/mm^3`, `lb/in^3` (auch mit hochgestellter 3). Dezimalkomma oder -punkt. Alles
-/// außer einer endlichen Zahl größer null ergibt `None`.
+/// `g/cm^3`, `g/mm^3`, `lb/in^3` (auch mit hochgestellter 3). Dezimalkomma oder -punkt, auch
+/// mit Exponent (`7,85e3 kg/m^3`, `1e-3 g/mm^3`). Alles außer einer endlichen Zahl größer null
+/// ergibt `None`.
 pub fn parse_density(text: &str) -> Option<f64> {
     let text = text.trim();
-    let split = text.find(|c: char| c.is_alphabetic()).unwrap_or(text.len());
+    let split = unit_start(text);
     let (number, unit) = text.split_at(split);
     let number = number.trim().replace(',', ".");
     if number.is_empty()
         || !number
             .chars()
-            .all(|c| c.is_ascii_digit() || c == '.' || c == '-')
+            .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E'))
     {
         return None;
     }
@@ -105,4 +106,29 @@ pub fn parse_density(text: &str) -> Option<f64> {
     };
     let density = value * factor;
     (density.is_finite() && density > 0.0).then_some(density)
+}
+
+/// Wo in `text` die Einheit beginnt: beim ersten Buchstaben, der kein Exponent ist. Ein
+/// Exponent ist `e`/`E` nach einer Ziffer oder einem Dezimalzeichen, gefolgt von einer Ziffer
+/// oder einem Vorzeichen mit Ziffer.
+fn unit_start(text: &str) -> usize {
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    for (k, &(i, c)) in chars.iter().enumerate() {
+        if !c.is_alphabetic() {
+            continue;
+        }
+        let digit = |j: usize| chars.get(j).is_some_and(|&(_, d)| d.is_ascii_digit());
+        let after_number = k > 0 && {
+            let p = chars[k - 1].1;
+            p.is_ascii_digit() || p == '.' || p == ','
+        };
+        let exponent = matches!(c, 'e' | 'E')
+            && after_number
+            && (digit(k + 1)
+                || (chars.get(k + 1).is_some_and(|&(_, s)| s == '+' || s == '-') && digit(k + 2)));
+        if !exponent {
+            return i;
+        }
+    }
+    text.len()
 }

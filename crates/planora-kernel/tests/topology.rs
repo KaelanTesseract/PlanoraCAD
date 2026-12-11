@@ -88,3 +88,50 @@ fn seal_puts_all_faces_into_one_shell() {
     assert_eq!(s.shells.len(), 1);
     assert_eq!(s.shells[0].faces, vec![f1, f2]);
 }
+
+/// Platte 30 × 20 × 5 mit einer Bohrung (Flächen mit inneren Schleifen).
+fn plate_with_hole() -> Solid {
+    let profile = Profile {
+        outer: ProfileLoop::rectangle(DVec2::ZERO, DVec2::new(30.0, 20.0)),
+        holes: vec![ProfileLoop::circle(DVec2::new(15.0, 10.0), 4.0)],
+    };
+    extrude(&profile, &Frame::WORLD, 5.0, &Tolerance::default()).unwrap()
+}
+
+#[test]
+fn turning_twice_gives_the_same_solid() {
+    let s = plate_with_hole();
+    assert!(s.faces.iter().any(|(_, f)| !f.inner.is_empty()));
+    let once = s.turned_inside_out();
+    let twice = once.turned_inside_out();
+    assert_eq!(once.faces.len(), s.faces.len());
+    assert_eq!(twice.faces.len(), s.faces.len());
+    assert_eq!(twice.edges.len(), s.edges.len());
+    assert_eq!(twice.vertices.len(), s.vertices.len());
+    for (id, f) in s.faces.iter() {
+        let o = &once.faces[id];
+        assert_eq!(o.same_sense, !f.same_sense, "turned once: sense");
+        assert_eq!(o.outer, f.outer.reversed(), "turned once: outer loop");
+        let inner: Vec<Loop> = f.inner.iter().map(Loop::reversed).collect();
+        assert_eq!(o.inner, inner, "turned once: inner loops");
+        let t = &twice.faces[id];
+        assert_eq!(t.same_sense, f.same_sense);
+        assert_eq!(t.outer, f.outer);
+        assert_eq!(t.inner, f.inner);
+        assert_eq!(t.patch, f.patch);
+        assert_eq!(t.tag, f.tag);
+        assert_eq!(format!("{:?}", t.surface), format!("{:?}", f.surface));
+    }
+    assert_eq!(
+        twice
+            .shells
+            .iter()
+            .map(|sh| sh.faces.clone())
+            .collect::<Vec<_>>(),
+        s.shells
+            .iter()
+            .map(|sh| sh.faces.clone())
+            .collect::<Vec<_>>()
+    );
+    assert!(validate(&twice).is_ok());
+}

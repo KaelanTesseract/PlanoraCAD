@@ -54,3 +54,16 @@ fn parse_density_accepts_units() {
         assert_eq!(parse_density(bad), None, "{bad:?}");
     }
 }
+
+/// P1-35: Exponenten (auch mit Dezimalkomma); ohne Einheit gilt weiter g/cm³.
+#[test]
+fn parse_density_accepts_exponents() {
+    assert_eq!(parse_density("7.85e3 kg/m^3"), Some(7850.0));
+    assert_eq!(parse_density("7.85e0"), Some(7850.0));
+    assert_eq!(parse_density("1e-3 g/mm^3"), Some(1000.0));
+    assert_eq!(parse_density("7,85e3 kg/m^3"), Some(7850.0));
+    assert!(close(parse_density("7.85E+3kg/m³"), 7850.0));
+    for bad in ["1e", "1e kg/m^3", "e3", "1e-", "1e3e3"] {
+        assert_eq!(parse_density(bad), None, "{bad:?}");
+    }
+}

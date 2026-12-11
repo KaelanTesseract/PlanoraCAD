@@ -194,7 +194,7 @@ fn moved(s: &AppState, solid: &Solid, by: DVec3) -> Solid {
 
 /// Ersetzt den Körper `j` durch `solid` mit der Hülle `bounds`.
 fn replace(s: &mut AppState, j: usize, solid: Solid, bounds: (DVec3, DVec3)) {
-    s.bodies[j].solid = solid;
+    s.bodies[j].solid = std::sync::Arc::new(solid);
     s.bodies[j].bounds = bounds;
     s.bodies_revision += 1;
 }

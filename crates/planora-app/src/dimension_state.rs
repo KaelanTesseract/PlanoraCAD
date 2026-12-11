@@ -283,7 +283,7 @@ impl DimensionUi {
                 self.resolutions += 1;
                 let all: Vec<&Solid> = exact_bodies(&state.bodies)
                     .into_iter()
-                    .map(|b| &b.solid)
+                    .map(|b| &*b.solid)
                     .collect();
                 // Aufgelöst wird gegen alle Körper (gleiche Zuordnung wie vor dem Ausblenden);
                 // Maße an ausgeblendeten Körpern ruhen danach (die Ansichten zeigen sie nicht).
@@ -723,7 +723,7 @@ pub fn suggest_for(
         return Unavailable(views_pending());
     }
 
-    let solids: Vec<&Solid> = exact.iter().map(|b| &b.solid).collect();
+    let solids: Vec<&Solid> = exact.iter().map(|b| &*b.solid).collect();
     // Körper je Ansicht (Spec §9.3): Normansichten die exakten Körper, Schnittansichten ihre
     // geschnittenen Körper; dazu die Ausdehnung wie in der Ansichtsrechnung.
     let plain = ViewBodies::new(solids);

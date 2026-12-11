@@ -35,7 +35,12 @@ fn k() -> AnalyticKernel {
     AnalyticKernel::default()
 }
 
-/// Alle Testdateien (Name, Inhalt), nach Namen geordnet.
+/// Tempoprobe (1,9 MB, 490 Flächen, `write_freeform_plate_sample` in `stage3.rs`): Jeder
+/// gestörte Fall bräuchte im Debug-Build über [`CASE_LIMIT`], und das Lesen großer Dateien
+/// prüft `mass_perf.rs`; darum gehört sie nicht zu den Störfällen.
+const TEMPO_SAMPLE: &str = "freiform_platte_500.step";
+
+/// Alle Testdateien (Name, Inhalt) außer [`TEMPO_SAMPLE`], nach Namen geordnet.
 fn data_files() -> Vec<(String, Vec<u8>)> {
     let dir: PathBuf = [env!("CARGO_MANIFEST_DIR"), "tests", "data"]
         .iter()
@@ -44,6 +49,7 @@ fn data_files() -> Vec<(String, Vec<u8>)> {
         .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|x| x == "step"))
+        .filter(|p| p.file_name().is_some_and(|n| n != TEMPO_SAMPLE))
         .map(|p| {
             let name = p.file_name().unwrap().to_string_lossy().into_owned();
             (name, std::fs::read(&p).unwrap())

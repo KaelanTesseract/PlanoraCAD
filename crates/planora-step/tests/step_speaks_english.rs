@@ -145,8 +145,14 @@ fn german_texts_stay_as_they_were() {
     });
 }
 
-/// Alle Testdateien, abgeschnitten und leicht verändert: Jede Meldung, die dabei entsteht
-/// (Fehler der Datei, Meldungen zur Datei, Warnungen und Gründe der Körper), ist englisch.
+/// Tempoprobe (1,9 MB, 490 Flächen): Jede veränderte Kopie liefe im Debug-Build durch den vollen
+/// Import (mehrere Sekunden je Fall); ihre Meldungen sind dieselben wie die der kleinen Proben.
+/// Ausgenommen wie in `read_hostile.rs`.
+const TEMPO_SAMPLE: &str = "freiform_platte_500.step";
+
+/// Alle Testdateien außer [`TEMPO_SAMPLE`], abgeschnitten und leicht verändert: Jede Meldung, die
+/// dabei entsteht (Fehler der Datei, Meldungen zur Datei, Warnungen und Gründe der Körper), ist
+/// englisch.
 #[test]
 fn damaged_files_are_reported_in_english() {
     let dir: PathBuf = [env!("CARGO_MANIFEST_DIR"), "tests", "data"]
@@ -156,6 +162,7 @@ fn damaged_files_are_reported_in_english() {
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|x| x == "step"))
+        .filter(|p| p.file_name().is_some_and(|n| n != TEMPO_SAMPLE))
         .map(|p| std::fs::read(p).unwrap())
         .collect();
     files.sort();

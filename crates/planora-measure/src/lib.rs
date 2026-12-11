@@ -5,12 +5,16 @@ mod closest;
 mod coarse;
 mod element;
 mod exact;
+mod face_bounds;
 mod mass;
+mod recognize;
 mod region;
 mod section;
 mod values;
 
-pub use angle::{Center, CirclePair, Direction, angle, center, circle_pair, direction, full_turn};
+pub use angle::{
+    Center, CirclePair, Direction, angle, center, circle_pair, direction, full_turn, has_direction,
+};
 pub use closest::{closest, warm};
 pub use element::{Cancel, Closest, Element, MeasureError};
 pub use mass::{BodyMass, MassError, mass_properties};
@@ -19,8 +23,43 @@ pub use section::{
 };
 pub use values::{
     Circle, curve_length, edge_circle, edge_length, face_area, face_circle, face_radius,
-    loop_length, mesh_area, profile_area, profile_length,
+    loop_length, mesh_area, profile_area, profile_is_planar, profile_length,
 };
+
+/// Gibt den Zwischenspeicher der Grobstücke frei (beim Schließen von Messen), damit die zuletzt
+/// gemessenen Körper nicht im Speicher bleiben. Laufende und spätere Messungen bauen sie neu.
+pub fn release_cache() {
+    coarse::release();
+}
+
+/// Nur für Tests: wie oft Grobstücke einer Fläche gebaut wurden, über alle Threads (Treffer im
+/// Zwischenspeicher zählen nicht). Zähler und Zwischenspeicher gelten prozessweit: Tests, die den
+/// Zuwachs prüfen, brauchen eine eigene Testdatei ohne parallel laufende Messungen.
+#[doc(hidden)]
+pub fn built_faces_for_tests() -> usize {
+    coarse::built_faces()
+}
+
+/// Nur für Tests: wie oft eine Fläche für das Grobnetz einzeln vernetzt wurde
+/// (`tessellate_face`), über alle Threads. Prozessweit wie [`built_faces_for_tests`].
+#[doc(hidden)]
+pub fn meshed_faces_for_tests() -> usize {
+    coarse::meshed_faces()
+}
+
+/// Nur für Tests: `(gerechnete, wiederverwendete)` Lote der genauen Stufe des Abstands, über
+/// alle Threads. Prozessweit wie [`built_faces_for_tests`].
+#[doc(hidden)]
+pub fn foot_stats_for_tests() -> (u64, u64) {
+    closest::foot_stats()
+}
+
+/// Nur für die Tests: Durchläufe über alle Flächen und gerechnete Stufen gekrümmter Flächen in
+/// `mass_properties`, seit Beginn dieses Threads (thread-lokal, andere Tests zählen nicht mit).
+#[doc(hidden)]
+pub fn mass_counters_for_tests() -> (u64, u64) {
+    mass::counters()
+}
 
 /// Nur für die Tests: die genauen Punkt-Abstände einzeln aufrufbar.
 #[doc(hidden)]

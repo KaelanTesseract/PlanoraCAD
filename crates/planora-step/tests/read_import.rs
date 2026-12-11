@@ -1316,3 +1316,67 @@ fn guessed_assembly_direction_is_reported() {
             .all(|b| b.warnings.is_empty())
     );
 }
+
+/// Netzvolumen (mm³) mit der Sehne der Klassifikation (`CLASSIFY_CHORD`, 0,05 mm).
+fn mesh_volume(s: &Solid) -> f64 {
+    let mesh = planora_mesh::tessellate(
+        s,
+        &planora_mesh::TessellationOptions {
+            chord_tolerance: 0.05,
+        },
+    )
+    .expect("Netz");
+    planora_mesh::mass_properties(&mesh).volume
+}
+
+#[test]
+fn inside_out_shell_is_turned_and_measurable() {
+    let cube = AnalyticKernel::default()
+        .make_box(DVec3::splat(10.0))
+        .unwrap();
+    let text = normal_text(&cube);
+    // Jede Fläche und jeder Rand mit umgekehrtem Sinn („.T.“ ↔ „.F.“; der Schreiber legt nicht
+    // alle mit „.T.“ an): Die Schale ist nach innen gekehrt, aber in sich stimmig (nur den Sinn
+    // der Flächen zu tauschen ergäbe verdrehte Flächen, Rand und Außenseite passten nicht).
+    let mut flipped = 0;
+    let turned: String = text
+        .lines()
+        .map(|l| {
+            let flip = |from: &str, to: &str| l.strip_suffix(from).map(|h| format!("{h}{to}"));
+            let out = if ["ADVANCED_FACE(", "FACE_OUTER_BOUND(", "FACE_BOUND("]
+                .iter()
+                .any(|k| l.contains(k))
+            {
+                flip(".T.);", ".F.);").or_else(|| flip(".F.);", ".T.);"))
+            } else {
+                None
+            };
+            flipped += usize::from(out.is_some());
+            out.unwrap_or_else(|| l.to_string())
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(flipped, 12, "six faces and six bounds turned");
+    let imp = import(&turned);
+    assert_eq!(imp.bodies.len(), 1);
+    let b = &imp.bodies[0];
+    let n = ok(b);
+    let v = mesh_volume(&n.solid);
+    assert!((v - 1000.0).abs() <= 1e-6, "volume {v}");
+    assert_eq!(
+        b.warnings,
+        ["„K“: Die Schale war nach innen gekehrt und wurde gedreht."]
+    );
+    assert_eq!(
+        b.warnings_named("Anders"),
+        ["„Anders“: Die Schale war nach innen gekehrt und wurde gedreht."]
+    );
+    // Text und Körper gehören zusammen (Sitzung = Neuladen).
+    let again = read_normal_body(&n.text).expect("reload");
+    assert!((mesh_volume(&again) - 1000.0).abs() <= 1e-6);
+    // Die richtige Schale bleibt ohne Meldung.
+    let imp = import(&text);
+    let b = &imp.bodies[0];
+    assert!((mesh_volume(&ok(b).solid) - 1000.0).abs() <= 1e-6);
+    assert!(b.warnings.is_empty(), "{:?}", b.warnings);
+}

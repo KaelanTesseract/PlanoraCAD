@@ -347,7 +347,10 @@ fn center_of_mass(ui: &mut egui::Ui, state: &AppState, id: u32) {
         Some(v) => match &v.status {
             ComStatus::Ready => (v.point.map_or_else(dash, coords_text), mass_text(v)),
             ComStatus::Pending => (computing(), computing()),
-            ComStatus::NoBodies | ComStatus::Unavailable(_) => (dash(), dash()),
+            ComStatus::NoBodies
+            | ComStatus::Unavailable(_)
+            | ComStatus::MeshOpen
+            | ComStatus::MaterialMissing(_) => (dash(), dash()),
         },
     };
     row(ui, &tr!("props-analysis-coords"), theme::value(coords));
@@ -356,8 +359,8 @@ fn center_of_mass(ui: &mut egui::Ui, state: &AppState, id: u32) {
         Some(ComStatus::NoBodies) => {
             ui.weak(tr!("analysis-no-bodies"));
         }
-        Some(ComStatus::Unavailable(why)) => {
-            ui.weak(why);
+        Some(s) if s.is_unavailable() => {
+            ui.weak(s.reason().unwrap_or_default());
         }
         _ => {}
     }
@@ -832,13 +835,16 @@ fn mass_rows(
     material: Option<&planora_material::Material>,
 ) {
     use crate::mass_cache::MassState;
-    use crate::properties_dialog::{computing, current_mass_units, dash, fmt3};
+    use crate::properties_dialog::{computing, current_mass_units, dash, fmt3, fmt3_sig};
     row(
         ui,
         &tr!("props-material"),
         theme::value(material.map_or_else(dash, |m| m.display_name())),
     );
     let units = current_mass_units();
+    // Millimeter in die Längeneinheit, wie im Eigenschaften-Fenster: Volumen und Fläche
+    // zeigen wie die Masse drei Nachkommastellen.
+    let k = 1e-3 / units.length_m;
     let (approx, m) = match mass {
         MassState::Exact(m) => ("", Some(m)),
         MassState::Approx(m) => ("≈ ", Some(m)),
@@ -862,11 +868,13 @@ fn mass_rows(
     row(
         ui,
         &tr!("props-volume"),
-        theme::value(text(&|m| planora_i18n::fmt_volume(m.volume))),
+        theme::value(text(&|m| {
+            format!("{} {}", fmt3_sig(m.volume * k * k * k), units.volume)
+        })),
     );
     let area = match mass {
-        MassState::Open { area, .. } => format!("≈ {}", planora_i18n::fmt_area(*area)),
-        _ => text(&|m| planora_i18n::fmt_area(m.area)),
+        MassState::Open { area, .. } => format!("≈ {} {}", fmt3_sig(area * k * k), units.area),
+        _ => text(&|m| format!("{} {}", fmt3_sig(m.area * k * k), units.area)),
     };
     row(ui, &tr!("props-surface"), theme::value(area));
     row(
@@ -882,7 +890,7 @@ fn mass_rows(
             ui.weak(tr!("properties-mesh-open"));
         }
         MassState::Failed(reason) => {
-            ui.weak(reason);
+            ui.weak(reason.text());
         }
         _ => {}
     }
@@ -1038,7 +1046,9 @@ fn body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
         let mut position = shown;
         let speed = match unit {
             DisplayUnit::Millimeter => 0.5,
-            _ => 0.02,
+            DisplayUnit::Zentimeter => 0.05,
+            DisplayUnit::Meter => 0.0005,
+            DisplayUnit::Zoll => 0.02,
         };
         dragging = xyz_fields(
             ui,
@@ -1155,8 +1165,24 @@ fn mesh_body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
             );
             row(
                 ui,
+                &tr!("props-mesh-vertices"),
+                theme::value(r.vertices.to_string()),
+            );
+            row(
+                ui,
                 &closed_at_import_label(),
                 theme::value(if r.closed {
+                    tr!("props-yes")
+                } else {
+                    tr!("props-no")
+                }),
+            );
+            // Netzprüfung „ausgerichtet“: keine Kante, deren zwei Dreiecke in dieselbe Richtung
+            // laufen.
+            row(
+                ui,
+                &tr!("props-mesh-oriented"),
+                theme::value(if r.flipped_edges == 0 {
                     tr!("props-yes")
                 } else {
                     tr!("props-no")
@@ -1324,7 +1350,7 @@ fn field_text(v: f64) -> String {
 /// einer anderen Anzeigeeinheit umgerechnet ([`value_field_text`]).
 fn mesh_value_text(v: f64, unit: ParamUnit) -> String {
     match (unit, current_unit()) {
-        (ParamUnit::Length, DisplayUnit::Zoll) => value_field_text(v, unit),
+        (ParamUnit::Length, u) if u != DisplayUnit::Millimeter => value_field_text(v, unit),
         _ => field_text(v),
     }
 }

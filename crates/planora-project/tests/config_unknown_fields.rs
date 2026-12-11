@@ -46,7 +46,8 @@ fn config_keeps_unknown_fields() {
 }
 
 /// Ohne unbekannte Felder schreibt das Programm genau das, was es vorher schrieb (Text aus dem
-/// Stand vor E4-001, Commit 27ab58c1, mit denselben Werten erzeugt).
+/// Stand vor E4-001, Commit 27ab58c1, mit denselben Werten erzeugt); neu ist nur der Abschnitt
+/// `materials` mit der Genauigkeit „Niedrig“, die eine neue Konfiguration schreibt (Task 11).
 #[test]
 fn config_without_extras_is_byte_identical() {
     let p = temp_file("bytegleich");
@@ -72,5 +73,8 @@ const ERWARTET: &str = "{
     \"C:/Fav\"
   ],
   \"panel_transparency\": 20,
-  \"language\": \"en\"
+  \"language\": \"en\",
+  \"materials\": {
+    \"accuracy\": \"low\"
+  }
 }";

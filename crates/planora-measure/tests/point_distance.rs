@@ -345,3 +345,197 @@ fn point_to_nurbs_face() {
     assert!((c.distance - 7.0).abs() < 1e-7);
     near(c.b, DVec3::new(0.0, -5.0, 4.0));
 }
+
+/// Fläche mit Rechteck-Patch aus den gegebenen Halbkanten (eine Schleife, von Hand gebaut).
+fn single_face(
+    mut s: Solid,
+    surface: Surface,
+    patch: planora_kernel::UvRect,
+    edges: &[(Id<planora_kernel::Edge>, bool)],
+) -> (Solid, Id<Face>) {
+    use planora_kernel::{HalfEdge, Loop};
+    let half_edges = edges
+        .iter()
+        .map(|&(edge, forward)| HalfEdge { edge, forward })
+        .collect();
+    let face = s.faces.push(Face {
+        surface,
+        same_sense: true,
+        outer: Loop { half_edges },
+        inner: vec![],
+        patch: Some(patch),
+        tag: None,
+    });
+    (s, face)
+}
+
+fn edge(
+    s: &mut Solid,
+    curve: Curve,
+    t0: f64,
+    t1: f64,
+    start: Id<planora_kernel::Vertex>,
+    end: Id<planora_kernel::Vertex>,
+) -> Id<planora_kernel::Edge> {
+    s.edges.push(planora_kernel::Edge {
+        curve,
+        t0,
+        t1,
+        start,
+        end,
+    })
+}
+
+/// Spindeltorus (R = 2, r = 5) um z, nur die Innenseite des Schlauchs (v in [π/2, 3π/2]). Von
+/// (12, 0, 0) aus liegt der globale Fuß (7, 0, 0) außerhalb; im Beschnitt liegt das örtliche
+/// Minimum (3, 0, 0) auf der über die Achse reichenden Innenseite (Abstand 9). Der Rand (die
+/// Kreise ρ = 2 bei z = ±5 und die Naht) ist mit √125 weiter weg.
+#[test]
+fn torus_inner_minimum_inside_a_trimmed_face() {
+    use planora_kernel::{UvRect, Vertex};
+    let (a, b) = (2.0, 5.0);
+    let surface = Surface::Torus {
+        frame: Frame::WORLD,
+        major: a,
+        minor: b,
+    };
+    let mut s = Solid::default();
+    let top = s.vertices.push(Vertex {
+        point: DVec3::new(a, 0.0, b),
+    });
+    let bottom = s.vertices.push(Vertex {
+        point: DVec3::new(a, 0.0, -b),
+    });
+    let ring = |z: f64| Curve::Circle {
+        frame: Frame {
+            origin: DVec3::new(0.0, 0.0, z),
+            ..Frame::WORLD
+        },
+        radius: a,
+    };
+    let upper = edge(&mut s, ring(b), 0.0, TAU, top, top);
+    let lower = edge(&mut s, ring(-b), 0.0, TAU, bottom, bottom);
+    let seam = edge(
+        &mut s,
+        Curve::Circle {
+            frame: Frame {
+                origin: DVec3::new(a, 0.0, 0.0),
+                x: DVec3::X,
+                y: DVec3::Z,
+                z: -DVec3::Y,
+            },
+            radius: b,
+        },
+        PI / 2.0,
+        1.5 * PI,
+        top,
+        bottom,
+    );
+    let (s, f) = single_face(
+        s,
+        surface,
+        UvRect {
+            u0: 0.0,
+            u1: TAU,
+            v0: PI / 2.0,
+            v1: 1.5 * PI,
+        },
+        &[(upper, true), (seam, true), (lower, false), (seam, false)],
+    );
+    let c = point_to_face(&s, f, DVec3::new(12.0, 0.0, 0.0));
+    assert!((c.distance - 9.0).abs() < EPS, "{c:?}");
+    near(c.b, DVec3::new(3.0, 0.0, 0.0));
+}
+
+/// Halber Zylinder (r = 5, u in [0, π], z in [0, 10]), Punkt innen auf der offenen Seite
+/// (0, −3, 5). Die nahe Wand (u = −π/2) fehlt; die ferne Wand (0, 5, 5) ist ein Sattelpunkt
+/// (Abstand r + 3 = 8) und nie das Minimum: der nächste Punkt liegt auf den geraden Rändern
+/// (±5, 0, 5), Abstand √(r² + 3²).
+#[test]
+fn point_inside_a_half_cylinder_goes_to_the_rim_not_the_far_wall() {
+    use planora_kernel::{UvRect, Vertex};
+    let r = 5.0;
+    let surface = Surface::Cylinder {
+        frame: Frame::WORLD,
+        radius: r,
+    };
+    let mut s = Solid::default();
+    let corner = |s: &mut Solid, x: f64, z: f64| {
+        s.vertices.push(Vertex {
+            point: DVec3::new(x, 0.0, z),
+        })
+    };
+    let (a0, b0, a1, b1) = (
+        corner(&mut s, r, 0.0),
+        corner(&mut s, -r, 0.0),
+        corner(&mut s, r, 10.0),
+        corner(&mut s, -r, 10.0),
+    );
+    let arc = |z: f64| Curve::Circle {
+        frame: Frame {
+            origin: DVec3::new(0.0, 0.0, z),
+            ..Frame::WORLD
+        },
+        radius: r,
+    };
+    let line = |x: f64| Curve::Line {
+        origin: DVec3::new(x, 0.0, 0.0),
+        dir: DVec3::Z,
+    };
+    let low = edge(&mut s, arc(0.0), 0.0, PI, a0, b0);
+    let left = edge(&mut s, line(-r), 0.0, 10.0, b0, b1);
+    let high = edge(&mut s, arc(10.0), 0.0, PI, a1, b1);
+    let right = edge(&mut s, line(r), 0.0, 10.0, a0, a1);
+    let (s, f) = single_face(
+        s,
+        surface,
+        UvRect {
+            u0: 0.0,
+            u1: PI,
+            v0: 0.0,
+            v1: 10.0,
+        },
+        &[(low, true), (left, true), (high, false), (right, false)],
+    );
+    let c = point_to_face(&s, f, DVec3::new(0.0, -3.0, 5.0));
+    assert!((c.distance - 34f64.sqrt()).abs() < EPS, "{c:?}");
+    assert!((c.b.x.abs() - r).abs() < EPS && c.b.y.abs() < EPS && (c.b.z - 5.0).abs() < EPS);
+    // Innen auf der Wandseite bleibt es beim Lot: (0, 3, 5) → (0, 5, 5).
+    let c = point_to_face(&s, f, DVec3::new(0.0, 3.0, 5.0));
+    assert!((c.distance - 2.0).abs() < EPS, "{c:?}");
+}
+
+/// Kegel r = 5, Spitze bei z = 10: Ein Punkt auf der verlängerten Achse jenseits der Spitze (und
+/// einer knapp daneben, im Normalenkegel der Spitze) hat die Spitze als nächsten Punkt.
+#[test]
+fn cone_foot_beyond_the_apex_is_the_apex() {
+    let s = make_cone(5.0, 10.0, &Tolerance::default()).unwrap();
+    let f = find_face(&s, |s| matches!(s, Surface::Cone { .. }));
+    let apex = DVec3::new(0.0, 0.0, 10.0);
+    for p in [DVec3::new(0.0, 0.0, 15.0), DVec3::new(0.5, 0.3, 15.0)] {
+        let c = point_to_face(&s, f, p);
+        assert!((c.distance - p.distance(apex)).abs() < EPS, "{p:?}: {c:?}");
+        near(c.b, apex);
+    }
+}
+
+/// Ellipse a = 1000, b = 1 (volle Umdrehung, Naht bei t = 0): Punkt 0,5 außen auf der Normalen
+/// nahe dem schmalen Ende (t = 0,003). Bei einer konvexen Kurve ist der Fuß der Ausgangspunkt,
+/// der Abstand genau 0,5. Mit fest 256 Abtastungen fiel das Minimum zwischen Naht und ersten
+/// Abtastpunkt.
+#[test]
+fn long_ellipse_edge_finds_the_true_foot() {
+    let (a, b) = (1000.0, 1.0);
+    let curve = Curve::Ellipse {
+        frame: Frame::WORLD,
+        major: a,
+        minor: b,
+    };
+    let t: f64 = 0.003;
+    let on = DVec3::new(a * t.cos(), b * t.sin(), 0.0);
+    let n = DVec3::new(b * t.cos(), a * t.sin(), 0.0).normalize();
+    let p = on + n * 0.5;
+    let c = point_to_curve(&curve, 0.0, TAU, p);
+    assert!((c.distance - 0.5).abs() < EPS, "{c:?}");
+    near(c.b, on);
+}

@@ -4,6 +4,7 @@
 //! kommen wie überall aus der aktuellen Einheit und Sprache ([`planora_i18n`]).
 
 use planora_i18n::{current_unit, fmt_num};
+use planora_project::config::MEASURE_UNIT_IDS;
 
 /// Zweite Einheit, die in Klammern hinter dem Hauptwert steht.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,27 +17,25 @@ pub enum SecondaryUnit {
 }
 
 impl SecondaryUnit {
+    /// Alle Einheiten in der Reihenfolge von [`MEASURE_UNIT_IDS`].
+    pub const ALL: [SecondaryUnit; 5] = [
+        SecondaryUnit::Mm,
+        SecondaryUnit::Cm,
+        SecondaryUnit::M,
+        SecondaryUnit::In,
+        SecondaryUnit::Ft,
+    ];
+
     /// Kennung wie in `config.json` (`measure.secondary`).
     pub fn id(self) -> &'static str {
-        match self {
-            SecondaryUnit::Mm => "mm",
-            SecondaryUnit::Cm => "cm",
-            SecondaryUnit::M => "m",
-            SecondaryUnit::In => "in",
-            SecondaryUnit::Ft => "ft",
-        }
+        MEASURE_UNIT_IDS[self as usize]
     }
 
     /// Einheit zur Kennung; Unbekanntes gibt `None`.
     pub fn from_id(id: &str) -> Option<Self> {
-        match id.trim().to_ascii_lowercase().as_str() {
-            "mm" => Some(SecondaryUnit::Mm),
-            "cm" => Some(SecondaryUnit::Cm),
-            "m" => Some(SecondaryUnit::M),
-            "in" => Some(SecondaryUnit::In),
-            "ft" => Some(SecondaryUnit::Ft),
-            _ => None,
-        }
+        let id = id.trim().to_ascii_lowercase();
+        let i = MEASURE_UNIT_IDS.iter().position(|&u| u == id)?;
+        Some(Self::ALL[i])
     }
 
     /// Wie viele Millimeter eine Einheit hat.
@@ -104,27 +103,16 @@ pub fn value_text(
     let Some(sec) = secondary else {
         return main;
     };
-    let p = precision as usize;
     let f = sec.mm_per_unit();
-    match kind {
-        ValueKind::Angle => main,
-        ValueKind::Length | ValueKind::Coord => {
-            if sec.id() == current_unit().id() {
-                return main;
-            }
-            format!("{main} ({} {})", fmt_num(mm / f, p), sec.id())
-        }
-        ValueKind::Area => {
-            if sec.id() == current_unit().id() {
-                return main;
-            }
-            format!(
-                "{main} ({} {})",
-                fmt_num(mm / (f * f), p),
-                sec.area_symbol()
-            )
-        }
+    let (v, symbol) = match kind {
+        ValueKind::Angle => return main,
+        ValueKind::Length | ValueKind::Coord => (mm / f, sec.id()),
+        ValueKind::Area => (mm / (f * f), sec.area_symbol()),
+    };
+    if sec.id() == current_unit().id() {
+        return main;
     }
+    format!("{main} ({} {symbol})", fmt_num(v, precision as usize))
 }
 
 /// Text für die Zwischenablage: wie [`value_text`], aber ohne Klammerteil.

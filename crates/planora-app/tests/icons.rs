@@ -471,3 +471,62 @@ fn section_tool_has_its_own_glyph() {
     assert_eq!(icons::phosphor_name(Icon::SectionTool), "scissors");
     assert_eq!(icons::glyph(Icon::SectionTool), '\u{eae0}');
 }
+
+/// P1-2: „Auswahl neu“ im Fenster „Messen“ hat ein eigenes gezeichnetes Neustart-Symbol statt des
+/// Wiederholen-Symbols; es zeichnet anders als jedes andere gezeichnete Symbol.
+#[test]
+fn restart_has_its_own_icon() {
+    use icons::{HandIcon, IconSource};
+    assert!(HAND_DRAWN.contains(&HandIcon::RestartSelection));
+    let source = planora_app::measure_dialog::restart_icon();
+    assert_eq!(source, IconSource::Hand(HandIcon::RestartSelection));
+    assert_ne!(source, IconSource::Font(Icon::Redo));
+    let color = icons::stroke_color(false, true);
+    let shapes = |h: HandIcon| {
+        let ctx = egui::Context::default();
+        let mut o = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(16.0, 16.0));
+            icons::paint_hand_icon(ui.painter(), rect, h, color);
+        });
+        o.textures_delta.clear();
+        format!(
+            "{:?}",
+            o.shapes.iter().map(|c| &c.shape).collect::<Vec<_>>()
+        )
+    };
+    let own = shapes(HandIcon::RestartSelection);
+    for &h in HAND_DRAWN {
+        if h != HandIcon::RestartSelection {
+            assert_ne!(shapes(h), own, "{h:?} zeichnet dasselbe");
+        }
+    }
+}
+
+/// P1-14: „Prüfen → Schwerpunkt“ hat ein eigenes gezeichnetes Symbol, nicht das Messen-Symbol.
+#[test]
+fn center_of_mass_has_its_own_icon() {
+    use icons::{HandIcon, IconSource};
+    assert!(HAND_DRAWN.contains(&HandIcon::CenterOfMass));
+    let source = planora_app::center_of_mass::menu_icon();
+    assert_eq!(source, IconSource::Hand(HandIcon::CenterOfMass));
+    assert_ne!(source, IconSource::Font(Icon::Distance));
+    let color = icons::stroke_color(false, true);
+    let shapes = |h: HandIcon| {
+        let ctx = egui::Context::default();
+        let mut o = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(16.0, 16.0));
+            icons::paint_hand_icon(ui.painter(), rect, h, color);
+        });
+        o.textures_delta.clear();
+        format!(
+            "{:?}",
+            o.shapes.iter().map(|c| &c.shape).collect::<Vec<_>>()
+        )
+    };
+    let own = shapes(HandIcon::CenterOfMass);
+    for &h in HAND_DRAWN {
+        if h != HandIcon::CenterOfMass {
+            assert_ne!(shapes(h), own, "{h:?} draws the same");
+        }
+    }
+}

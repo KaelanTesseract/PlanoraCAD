@@ -32,19 +32,16 @@ use std::collections::BTreeMap;
 
 /// Name einer Maßeinheit in der Auswahl.
 pub fn unit_name(unit: DisplayUnit) -> String {
-    match unit {
-        DisplayUnit::Millimeter => crate::settings_window::unit_mm(),
-        DisplayUnit::Zoll => crate::settings_window::unit_inch(),
-    }
+    crate::settings_window::unit_name(unit)
 }
 
-/// „Maßeinheit“ mit der Auswahl Millimeter oder Zoll.
+/// „Maßeinheit“ mit der Auswahl Millimeter oder Zoll (nur diese kann eine Zeichnung speichern).
 fn unit_choice(ui: &mut egui::Ui, unit: &mut DisplayUnit) {
     ui.label(crate::settings_window::section_unit());
     egui::ComboBox::from_id_salt("planora-sheet-unit")
         .selected_text(unit_name(*unit))
         .show_ui(ui, |ui| {
-            for u in [DisplayUnit::Millimeter, DisplayUnit::Zoll] {
+            for u in DisplayUnit::DRAWING {
                 ui.selectable_value(unit, u, unit_name(u));
             }
         });

@@ -11,7 +11,7 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
 use planora_app::app::PlanoraApp;
 use planora_app::commands;
 use planora_app::keymap::Action;
-use planora_app::mass_cache::{MassCache, MassState};
+use planora_app::mass_cache::{MassCache, MassFailure, MassJobEnd, MassState};
 use planora_app::state::AppState;
 use planora_app::workspace::Workspace;
 use planora_drawing::BodyKey;
@@ -110,7 +110,9 @@ fn workspace(prefix: &str) -> Workspace {
 }
 
 /// Arbeitsbereich mit den Werkseinstellungen („Kein Material“).
-fn workspace_with(prefix: &str, config: Config) -> Workspace {
+fn workspace_with(prefix: &str, mut config: Config) -> Workspace {
+    // Diese Tests rechnen mit „Hoch“ (neue Einstellungen beginnen mit „Niedrig“).
+    config.materials.set_accuracy(Accuracy::High);
     let root = common::temp_root(prefix);
     let mut ws = Workspace::new(Some(Library::open(&root).unwrap()), config);
     let cfg = common::temp_root(&format!("{prefix}-cfg"));
@@ -494,6 +496,126 @@ fn inch_document_shows_pounds() {
     });
 }
 
+/// Ein Würfel 10 (Standardmaterial Stahl) in einem Arbeitsbereich mit Genauigkeit „Hoch“.
+fn single_cube(prefix: &str) -> App {
+    let mut ws = workspace(prefix);
+    let tab = ws.active_tab_mut();
+    tab.state.create_box(DVec3::splat(10.0)).unwrap();
+    tab.observe_history(false);
+    App::with(ws)
+}
+
+#[test]
+fn properties_in_cm_show_g_and_cm3() {
+    planora_i18n::with_unit(planora_i18n::DisplayUnit::Zentimeter, || {
+        let mut a = single_cube("planora-eig-cm");
+        a.open_for(&[0]);
+        let f = a.computed();
+        assert_eq!(f.value_of(&tr("properties-volume")), "1,000 cm³");
+        // 1 cm³ Stahl = 7,85 g
+        assert_eq!(f.value_of(&mass_label()), "7,850 g");
+        assert!(f.value_of(&tr("properties-density")).ends_with(" g/cm³"));
+        assert!(f.value_of(&tr("properties-area")).ends_with(" cm²"));
+    });
+}
+
+#[test]
+fn properties_in_m_show_kg_and_m3() {
+    planora_i18n::with_unit(planora_i18n::DisplayUnit::Meter, || {
+        let mut a = single_cube("planora-eig-m");
+        a.open_for(&[0]);
+        let f = a.computed();
+        // 10 mm Würfel: 0,000001 m³; drei gültige Ziffern, nicht „0,000“.
+        assert_eq!(f.value_of(&tr("properties-volume")), "0,00000100 m³");
+        // 7,85 g Stahl = 0,00785 kg
+        assert_eq!(f.value_of(&mass_label()), "0,008 kg");
+        assert!(f.value_of(&tr("properties-density")).ends_with(" kg/m³"));
+        assert!(f.value_of(&tr("properties-area")).ends_with(" m²"));
+    });
+}
+
+#[test]
+fn one_cm3_in_m_shows_three_significant_digits() {
+    use planora_app::properties_dialog::{fmt3, fmt3_sig};
+    planora_i18n::with_unit(planora_i18n::DisplayUnit::Meter, || {
+        assert_eq!(fmt3_sig(0.000001), "0,00000100");
+        assert_eq!(fmt3(0.000001), "0,000");
+        assert_eq!(planora_i18n::fmt_volume(1000.0), "0,00000100 m³");
+        assert_eq!(planora_i18n::fmt_area(100.0), "0,000100 m²");
+    });
+    // In mm bleibt es bei drei Stellen.
+    assert_eq!(fmt3(6000.0), "6 000,000");
+    assert_eq!(fmt3(0.5), "0,500");
+}
+
+#[test]
+fn inertia_group_hides_rounding_residue() {
+    use planora_app::properties_dialog::fmt3_sig_group;
+    planora_i18n::with_unit(planora_i18n::DisplayUnit::Meter, || {
+        let t = fmt3_sig_group(&[
+            1.31e-7,
+            2e-9 * 1.31e-7,
+            -1.0e-9 * 1.31e-7 * 1e-1,
+            -1.0e-4 * 1.31e-7,
+        ]);
+        assert_eq!(t[0], "0,000000131");
+        assert_eq!(t[1], "0,000000000", "Rest unter 1e-9 des Maximums");
+        assert_eq!(t[2], "0,000000000", "nie -0");
+        assert_eq!(t[3], "0,000000000", "unter der Anzeigestelle, nie -0");
+    });
+    // Große Werte: mm behalten drei Nachkommastellen, der Rest zeigt 0.
+    assert_eq!(
+        fmt3_sig_group(&[3925.0, -1.0e-10, 0.5]),
+        vec!["3 925,000", "0,000", "0,500"]
+    );
+}
+
+#[test]
+fn shifted_cube_inertia_shows_no_off_diagonal_residue() {
+    for (unit, expected_ixx) in [
+        (planora_i18n::DisplayUnit::Millimeter, None),
+        (planora_i18n::DisplayUnit::Meter, Some("0,000000131")),
+    ] {
+        planora_i18n::with_unit(unit, || {
+            let mut ws = workspace("planora-eig-traeg");
+            let tab = ws.active_tab_mut();
+            tab.state.create_box(DVec3::splat(10.0)).unwrap();
+            tab.observe_history(false);
+            let x = tab.state.bodies[0].bounds.0.x;
+            tab.state
+                .move_body(0, DVec3::new(123.0 - x, 47.0, 311.0))
+                .unwrap();
+            tab.observe_history(false);
+            let mut a = App::with(ws);
+            a.open_for(&[0]);
+            let f = a.computed();
+            let _ = f;
+            a.unfold(&planora_i18n::tr!(
+                "properties-inertia-cm",
+                unit = if expected_ixx.is_some() {
+                    "kg·m²"
+                } else {
+                    "g·mm²"
+                }
+            ));
+            let f = a.settle(2);
+            let zero = if expected_ixx.is_some() {
+                "0,000000000"
+            } else {
+                "0,000"
+            };
+            for name in ["Ixy", "Ixz", "Iyz", "Iyx", "Izx", "Izy"] {
+                assert_eq!(f.value_of(name), zero, "{name} in {unit:?}: {:?}", f.all());
+            }
+            match expected_ixx {
+                Some(v) => assert_eq!(f.value_of("Ixx"), v),
+                // Ixx = 7,85 g · 200 mm² / 12 ... = m (b² + c²) / 12 mit m = 7,85 g, b = c = 10 mm.
+                None => assert_eq!(f.value_of("Ixx"), "130,833"),
+            }
+        });
+    }
+}
+
 #[test]
 fn two_bodies_show_count_and_mixed_material() {
     let mut a = App::cubes("planora-eig-zwei");
@@ -575,14 +697,16 @@ fn non_integrable_face_shows_dash() {
     // Eine Fläche ohne endliche Lage (kaputte Ebene): Sie lässt sich nicht integrieren.
     {
         let s = a.state();
-        let f = s.bodies[0].solid.faces.iter().next().unwrap().0;
-        if let planora_kernel::Surface::Plane { frame } = &mut s.bodies[0].solid.faces[f].surface {
+        let solid = Arc::make_mut(&mut s.bodies[0].solid);
+        let f = solid.faces.iter().next().unwrap().0;
+        if let planora_kernel::Surface::Plane { frame } = &mut solid.faces[f].surface {
             let nan = DVec3::new(f64::NAN, 0.0, 0.0);
             (frame.origin, frame.x, frame.y, frame.z) = (nan, nan, nan, nan);
         } else {
             panic!("Quader hat Ebenen");
         }
         // Neuer Stand (wie nach einer Änderung): Das Feld hat den Körper schon gerechnet.
+        s.bodies[0].stamp ^= 1;
         s.bodies_revision += 1;
     }
     a.open_for(&[0]);
@@ -780,7 +904,7 @@ fn properties_without_material_show_dash() {
     s.selected_body = Some(0);
     let all = side_panel_texts(&mut s);
     assert!(all.contains(&tr("props-mass")), "{all:?}");
-    assert!(all.contains(&"6000,00 mm³".to_string()), "{all:?}");
+    assert!(all.contains(&"6 000,000 mm³".to_string()), "{all:?}");
     assert!(
         all.contains(&"5,00 / 10,00 / 15,00 mm".to_string()),
         "geometrischer Mittelpunkt: {all:?}"
@@ -833,6 +957,50 @@ fn mixed_selection_names_missing_bodies() {
 }
 
 /// Texte des Eigenschaftenfelds für die Auswahl in `s` (nach fertiger Rechnung).
+#[test]
+fn property_panel_shows_three_decimals() {
+    // Würfel 10 mm: Volumen und Fläche mit drei Nachkommastellen wie die Masse.
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    s.selected_body = Some(0);
+    let all = side_panel_texts(&mut s);
+    assert!(all.contains(&"1 000,000 mm³".to_string()), "{all:?}");
+    assert!(all.contains(&"600,000 mm²".to_string()), "{all:?}");
+}
+
+#[test]
+fn mesh_body_properties_show_mesh_checks() {
+    // Fusion (F3): Netzzahlen, Hüllquader und Netzprüfungen. Das Feld zeigt Punkte und
+    // Ausrichtung zusätzlich zu Dreiecken, „geschlossen“ und Maßen.
+    let mut s = AppState::new();
+    s.import_mesh("Netz", Arc::new(cube_mesh(false)), 10.0)
+        .unwrap();
+    s.selected_body = Some(0);
+    let all = side_panel_texts(&mut s);
+    for key in [
+        "props-triangles-label",
+        "props-mesh-vertices",
+        "props-closed-at-import",
+        "props-mesh-oriented",
+        "props-dimensions",
+    ] {
+        assert!(all.contains(&tr(key)), "{key}: {all:?}");
+    }
+    assert!(all.contains(&"12".to_string()), "triangles: {all:?}");
+    assert!(all.contains(&"8".to_string()), "vertices: {all:?}");
+    // Ein Dreieck gedreht: nicht mehr ausgerichtet.
+    let mut m = cube_mesh(false);
+    m.indices.swap(1, 2);
+    let mut s = AppState::new();
+    s.import_mesh("Netz", Arc::new(m), 10.0).unwrap();
+    s.selected_body = Some(0);
+    let report = s.bodies[0].mesh_report.unwrap();
+    assert!(report.flipped_edges > 0);
+    let all = side_panel_texts(&mut s);
+    assert!(all.contains(&tr("props-mesh-oriented")), "{all:?}");
+    assert!(all.contains(&tr("props-no")), "{all:?}");
+}
+
 fn side_panel_texts(s: &mut AppState) -> Vec<String> {
     let ctx = egui::Context::default();
     ctx.set_fonts(planora_app::fonts::definitions());
@@ -1067,8 +1235,126 @@ fn nearly_zero_mesh_volume_is_not_measurable() {
         };
         assert_eq!(
             planora_app::mass_cache::mesh_state(&p),
-            MassState::Failed(tr("properties-not-measurable")),
+            MassState::Failed(MassFailure::NotMeasurable),
             "V = {v}"
         );
     }
+}
+
+/// P1-21: Ändert sich ein Körper, bleiben die Ergebnisse der anderen; nur der geänderte rechnet
+/// neu.
+#[test]
+fn mass_cache_keeps_results_of_unchanged_bodies() {
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    s.create_box(DVec3::splat(20.0)).unwrap();
+    let (k0, k1) = (key_of(&s, 0), key_of(&s, 1));
+    let mut cache = MassCache::default();
+    assert!(cache.get(&s, k0, Accuracy::High).is_pending());
+    assert!(cache.get(&s, k1, Accuracy::High).is_pending());
+    cache.settle();
+    s.move_body(1, DVec3::new(30.0, 0.0, 0.0)).unwrap();
+    let MassState::Exact(m) = cache.get(&s, k0, Accuracy::High) else {
+        panic!("unchanged body must stay exact without recomputing");
+    };
+    assert!((m.volume - 1000.0).abs() < 1e-6);
+    let moved = key_of(&s, 1);
+    assert!(cache.get(&s, moved, Accuracy::High).is_pending(), "neu");
+    cache.settle();
+    let MassState::Exact(m) = cache.get(&s, moved, Accuracy::High) else {
+        panic!("moved body must be exact");
+    };
+    assert!((m.volume - 8000.0).abs() < 1e-6);
+}
+
+/// P1-35: Fragt ein Bild einen laufenden Auftrag nicht mehr an (Körper abgewählt), bricht
+/// `end_frame` ihn ab und verwirft seinen Eintrag.
+#[test]
+fn deselected_body_job_is_cancelled() {
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    s.create_box(DVec3::splat(20.0)).unwrap();
+    let (k0, k1) = (key_of(&s, 0), key_of(&s, 1));
+    let mut cache = MassCache::default();
+    cache.delay = Duration::from_millis(500);
+    // Bild 1: Körper 1 gewählt.
+    assert!(cache.get(&s, k0, Accuracy::High).is_pending());
+    cache.end_frame();
+    assert_eq!(cache.len(), 1, "requested in this frame: stays");
+    // Bild 2: nur noch Körper 2.
+    assert!(cache.get(&s, k1, Accuracy::High).is_pending());
+    cache.end_frame();
+    assert_eq!(cache.len(), 1, "entry of body 1 is gone");
+    let cancelled = MassJobEnd {
+        body: k0,
+        accuracy: Accuracy::High,
+        cancelled: true,
+    };
+    let t = Instant::now();
+    while !cache.job_log().contains(&cancelled) {
+        assert!(
+            t.elapsed() < Duration::from_secs(10),
+            "job of body 1 not cancelled: {:?}",
+            cache.job_log()
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Körper 2 rechnet weiter und wird fertig.
+    cache.settle();
+    assert!(matches!(
+        cache.get(&s, k1, Accuracy::High),
+        MassState::Exact(_)
+    ));
+    assert!(
+        !cache.job_log().iter().any(|e| e.body == k1 && e.cancelled),
+        "{:?}",
+        cache.job_log()
+    );
+}
+
+/// P1-24: Der Grund steht als Schlüssel im Ergebnis. Eine offene Schale ist `NotSolid`; nach
+/// einem Sprachwechsel zeigt schon das nächste Bild den Text in der neuen Sprache.
+#[test]
+fn failure_text_follows_the_language() {
+    let mut a = App::block("planora-eig-sprache");
+    {
+        let s = a.state();
+        let solid = Arc::make_mut(&mut s.bodies[0].solid);
+        let n = solid.faces.len();
+        solid.faces.truncate(n - 1);
+        // Neuer Körperstand wie nach einer Änderung.
+        s.bodies[0].stamp ^= 1;
+        s.bodies_revision += 1;
+    }
+    a.open_for(&[0]);
+    let f = a.computed();
+    let key = key_of(a.st(), 0);
+    let acc = a.st().mass_cache.accuracy;
+    let mut cache = std::mem::take(&mut a.state().mass_cache);
+    let got = cache.get(a.st(), key, acc);
+    a.state().mass_cache = cache;
+    assert_eq!(got, MassState::Failed(MassFailure::NotSolid));
+    assert!(f.has("Kein geschlossener Körper"), "{:?}", f.all());
+    let f = planora_i18n::with_lang(&planora_i18n::english(), || a.settle(1));
+    assert!(f.has("Not a closed body"), "{:?}", f.all());
+    assert!(!f.has("Kein geschlossener Körper"));
+}
+
+/// P5: Abbildung der Fehler des Messkerns auf die Gründe der App.
+#[test]
+fn mass_errors_map_to_failures() {
+    use planora_measure::MassError;
+    assert_eq!(
+        MassFailure::from_error(MassError::NotMeasurable),
+        Some(MassFailure::NotMeasurable)
+    );
+    assert_eq!(
+        MassFailure::from_error(MassError::NotSolid),
+        Some(MassFailure::NotSolid)
+    );
+    assert_eq!(MassFailure::from_error(MassError::Cancelled), None);
+    assert_eq!(
+        MassFailure::NotMeasurable.text(),
+        tr("properties-not-measurable")
+    );
 }

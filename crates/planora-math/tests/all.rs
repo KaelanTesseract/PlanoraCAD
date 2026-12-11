@@ -28,6 +28,8 @@ mod nurbs_iso;
 mod nurbs_skin;
 #[path = "nurbs_surface.rs"]
 mod nurbs_surface;
+#[path = "quadrature.rs"]
+mod quadrature;
 #[path = "radius_law.rs"]
 mod radius_law;
 // --- END Testliste ---

@@ -181,7 +181,7 @@ fn an_untagged_planar_face_gives_a_german_error() {
         .find(|(_, f)| f.tag.as_ref().is_some_and(|t| t.role == "Deckel"))
         .map(|(i, _)| i)
         .unwrap();
-    s.bodies[0].solid.faces[top].tag = None;
+    std::sync::Arc::make_mut(&mut s.bodies[0].solid).faces[top].tag = None;
     let n = s.document.features().len();
     let e = s.new_sketch_on_face(0, top).unwrap_err();
     assert!(e.contains("Auf dieser Fläche geht keine Skizze"), "{e}");

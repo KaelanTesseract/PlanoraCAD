@@ -554,7 +554,7 @@ fn worker_resolution_uses_cut_solids() {
     let solids: Vec<(String, Solid)> = st
         .bodies
         .iter()
-        .map(|b| (b.name.clone(), b.solid.clone()))
+        .map(|b| (b.name.clone(), Solid::clone(&b.solid)))
         .collect();
     let prepared = prepare_drawing(&dr, &solids, compute_view, &Progress::new()).expect("Blatt");
     assert_eq!(prepared.dimensions, 1);

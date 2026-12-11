@@ -9,7 +9,9 @@ use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use planora_app::commands;
 use planora_app::keymap::Action;
 use planora_app::measure_dialog::{self, MeasureDialog};
-use planora_app::measure_overlay::{axis_color, labels_of, line_color, snap_marks, strokes_of};
+use planora_app::measure_overlay::{
+    axis_color, hover_outlined, labels_of, line_color, place_label, snap_marks, strokes_of,
+};
 use planora_app::measure_target::{MeasureFilter, MeasureTarget, SketchSource};
 use planora_app::state::{AppState, IncludePick, StandardPlane};
 use planora_app::viewport;
@@ -394,10 +396,6 @@ fn nothing_is_drawn_after_closing() {
     assert!(!r.strokes().is_empty());
     assert!(r.state().measure_view.is_some());
     assert!(!r.state().dialog_marks.is_empty(), "Auswahl markiert");
-    assert!(
-        !r.state().measure_bodies.is_empty(),
-        "Körperkopien fürs Messen"
-    );
     // Esc schließt das Fenster.
     r.frame(vec![Event::Key {
         key: egui::Key::Escape,
@@ -411,7 +409,7 @@ fn nothing_is_drawn_after_closing() {
     assert!(r.state().dialog_marks.is_empty());
     assert!(
         r.state().measure_bodies.is_empty(),
-        "Körperkopien nach dem Schließen freigegeben"
+        "Netze fürs Messen nach dem Schließen freigegeben"
     );
 }
 
@@ -539,6 +537,14 @@ fn labels_stay_inside_the_viewport() {
     f.iter().for_each(|s| rects(s, &mut v));
     assert!(!v.is_empty(), "Schilder vorhanden");
     for r in v {
+        assert!(SCREEN.contains_rect(r), "{r:?} liegt außerhalb");
+    }
+    // Mutationsprobe (Z-10a-6): Ein Schild, dessen Mitte knapp innen am linken und am unteren
+    // Rand liegt, ragte ohne Klemmen halb hinaus; geklemmt liegt es ganz im Fenster.
+    let size = vec2(120.0, 20.0);
+    for at in [pos2(5.0, 540.0), pos2(960.0, 1078.0), pos2(1919.0, 2.0)] {
+        assert!(!SCREEN.contains_rect(Rect::from_center_size(at, size)));
+        let r = place_label(size, at, SCREEN, &mut Vec::new());
         assert!(SCREEN.contains_rect(r), "{r:?} liegt außerhalb");
     }
 }
@@ -706,7 +712,125 @@ fn mesh_body_is_outlined_by_its_box() {
         assert!(p.cmpge(lo - 1e-9).all() && p.cmple(hi + 1e-9).all(), "{p}");
     }
     choose(&mut r, MeasureTarget::Body(mesh));
-    dialog_frame(&mut r, None);
-    let view = r.state().measure_view.clone().unwrap();
-    assert_eq!(view.paths[0].len(), 12, "gewählt: Hüllquader");
+    // Das volle Netz entsteht im Hintergrund; die Auswahl wartet darauf.
+    let start = std::time::Instant::now();
+    loop {
+        dialog_frame(&mut r, None);
+        let view = r.state().measure_view.clone().unwrap();
+        if !view.paths[0].is_empty() {
+            assert_eq!(view.paths[0].len(), 12, "gewählt: Hüllquader");
+            break;
+        }
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(30),
+            "Netz fehlt"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// TP 10 Paket 1, Task 9
+// ---------------------------------------------------------------------------------------------
+
+/// P1-25: Wird Auswahl 2 gewechselt, hat schon das nächste Bild keine Paar-Linie und kein Schild
+/// der alten Messung mehr (auch während die neue noch rechnet).
+#[test]
+fn changing_selection_two_drops_the_old_pair_line_at_once() {
+    let mut r = rig("planora-messen-anz-wechsel", DVec3::ZERO);
+    two_faces(&mut r, DVec3::new(30.0, 5.0, 10.0));
+    let col = rgba(line_color(r.ws.active_tab().state.dark));
+    let f = r.frame(vec![]);
+    assert!(!corners(&r.strokes(), col).is_empty(), "Paar-Linie vorher");
+    assert!(label_texts(&f.labels).iter().any(|t| t == "15,000 mm"));
+    r.ws.active_tab_mut()
+        .measure_dialog
+        .as_mut()
+        .unwrap()
+        .set_job_delay(std::time::Duration::from_secs(5));
+    choose(&mut r, MeasureTarget::Body(1));
+    let f = r.frame(vec![]);
+    assert!(r.dialog().busy(), "das neue Paar rechnet");
+    let view = r.state().measure_view.clone().expect("Anzeige");
+    let res = view.result.expect("Einzelwerte stehen");
+    assert!(res.pair.is_empty(), "{:?}", res.pair);
+    assert!(res.closest.is_none());
+    assert!(res.angle.is_none());
+    assert!(view.arc.is_none());
+    assert!(
+        !label_texts(&f.labels).iter().any(|t| t == "15,000 mm"),
+        "altes Schild weg"
+    );
+    assert!(corners(&r.strokes(), col).is_empty(), "keine Paar-Linie");
+}
+
+/// Z-10a-4: Zwei Schilder unter dem unteren Rand werden an den Rand geklemmt und überlappen
+/// danach nicht (das zweite weicht nach oben aus); beide liegen im Ansichtsfenster.
+#[test]
+fn labels_do_not_overlap_after_clamping() {
+    let size = vec2(90.0, 20.0);
+    let mut placed = Vec::new();
+    let a = place_label(size, pos2(500.0, 1200.0), SCREEN, &mut placed);
+    let b = place_label(size, pos2(510.0, 1195.0), SCREEN, &mut placed);
+    for r in [a, b] {
+        assert!(SCREEN.contains_rect(r), "{r:?} liegt außerhalb");
+    }
+    assert!(!a.intersects(b), "{a:?} überlappt {b:?}");
+    assert_eq!(placed, vec![a, b]);
+    // Drei Schilder am rechten unteren Eck: keines überlappt ein anderes.
+    let mut placed = Vec::new();
+    let all: Vec<Rect> = (0..3)
+        .map(|i| place_label(size, pos2(1950.0, 1100.0 + i as f32), SCREEN, &mut placed))
+        .collect();
+    for (i, a) in all.iter().enumerate() {
+        assert!(SCREEN.contains_rect(*a), "{a:?} liegt außerhalb");
+        for b in &all[i + 1..] {
+            assert!(!a.intersects(*b), "{a:?} überlappt {b:?}");
+        }
+    }
+}
+
+/// P1-33: Ein Ziel unter dem Zeiger, das kein Element ergibt (ein Profil, das es nicht gibt),
+/// bekommt keinen Umriss; Punkte haben nie einen (sie zeigen ihre Fangsymbole).
+#[test]
+fn hover_without_element_shows_nothing() {
+    let mut sketch = None;
+    let mut r = rig_with("planora-messen-anz-ohne", DVec3::ZERO, |s| {
+        let id = s
+            .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+            .unwrap();
+        s.open_sketch(id).unwrap();
+        s.session_sketch_mut()
+            .unwrap()
+            .1
+            .add_rectangle(DVec2::new(-30.0, -20.0), DVec2::new(-20.0, -14.0))
+            .unwrap();
+        s.close_sketch();
+        sketch = Some(id);
+    });
+    let sketch = sketch.unwrap();
+    r.frame(vec![]);
+    let missing = MeasureTarget::SketchProfile {
+        sketch: SketchSource::Finished(sketch),
+        profile: 99,
+    };
+    assert!(!hover_outlined(&r.ws.active_tab().state, &missing));
+    dialog_frame(&mut r, Some(missing));
+    assert!(hover_paths(&mut r).is_empty(), "kein Umriss ohne Element");
+    let point = MeasureTarget::Point {
+        at: DVec3::new(5.0, 5.0, 10.0),
+        snap: None,
+        origin: None,
+    };
+    assert!(!hover_outlined(&r.ws.active_tab().state, &point));
+    dialog_frame(&mut r, Some(point));
+    assert!(hover_paths(&mut r).is_empty(), "Punkt ohne Umriss");
+    // Das vorhandene Profil bekommt seinen Umriss.
+    let present = MeasureTarget::SketchProfile {
+        sketch: SketchSource::Finished(sketch),
+        profile: 0,
+    };
+    assert!(hover_outlined(&r.ws.active_tab().state, &present));
+    dialog_frame(&mut r, Some(present));
+    assert_eq!(hover_paths(&mut r).len(), 4);
 }

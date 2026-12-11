@@ -1141,6 +1141,13 @@ pub enum HandIcon {
     /// Text auflösen (Skizzen 8): das „A“ in zwei Teile auseinandergerückt, dazwischen kleine
     /// Punkte (aus dem Text werden einzelne Kurven).
     ExplodeText,
+    /// Auswahl neu (Messen, P1-2): ein fast geschlossener Kreis mit Pfeilspitze am oberen Ende,
+    /// darin zwei Punkte für die beiden Auswahlen, der zweite nur als dünner Ring (er ist nach
+    /// dem Neustart noch leer).
+    RestartSelection,
+    /// Schwerpunkt (P1-14): ein Kreis mit dünnem Achsenkreuz, zwei gegenüberliegende Viertel
+    /// gefüllt (das übliche Zeichen für einen Massenmittelpunkt).
+    CenterOfMass,
 }
 
 /// Alle gezeichneten Symbole aus [`HandIcon`].
@@ -1182,6 +1189,8 @@ pub const HAND_DRAWN: &[HandIcon] = &[
     HandIcon::SketchConic,
     HandIcon::Text,
     HandIcon::ExplodeText,
+    HandIcon::RestartSelection,
+    HandIcon::CenterOfMass,
 ];
 
 /// Zeichnet ein [`HandIcon`] in `rect` (Strichbreite 1,5, runde Enden).
@@ -1743,6 +1752,41 @@ pub fn paint_hand_icon(painter: &Painter, rect: Rect, icon: HandIcon, color: Col
             for y in [-0.5_f32, 0.0, 0.5] {
                 painter.circle_filled(c + vec2(0.0, r * y), 1.2, color);
             }
+        }
+        HandIcon::RestartSelection => {
+            // Kreis gegen den Uhrzeigersinn von rechts unten fast ganz herum bis rechts oben;
+            // die Lücke liegt rechts, die Pfeilspitze am Ende zeigt nach unten in die Lücke.
+            let radius = r * 1.05;
+            let (from, to) = (-0.35_f32, std::f32::consts::TAU - 0.75);
+            arc(c, radius, from, to);
+            let tip = c + vec2(to.cos(), -to.sin()) * radius;
+            // Laufrichtung am Ende (Ableitung von (cos a, −sin a)) und quer dazu.
+            let dir = vec2(-to.sin(), -to.cos());
+            let side = vec2(-dir.y, dir.x);
+            let h = r * 0.45;
+            seg(painter, [tip, tip - dir * h + side * h * 0.7], stroke);
+            seg(painter, [tip, tip - dir * h - side * h * 0.7], stroke);
+            // Auswahl 1 gefüllt, Auswahl 2 leer.
+            painter.circle_filled(c + vec2(-r * 0.35, 0.0), 1.6, color);
+            painter.circle_stroke(c + vec2(r * 0.35, 0.0), 1.6, Stroke::new(1.0, color));
+        }
+        HandIcon::CenterOfMass => {
+            let radius = r * 0.95;
+            // Viertel oben rechts und unten links gefüllt (Mitte und Bogenpunkte, konvex).
+            for start in [0.0_f32, std::f32::consts::PI] {
+                let mut pts = vec![c];
+                pts.extend((0..=8_i32).map(|i| {
+                    let a = start + std::f32::consts::FRAC_PI_2 * (i as f32) / 8.0;
+                    c + vec2(a.cos(), -a.sin()) * radius
+                }));
+                painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+            }
+            painter.circle_stroke(c, radius, stroke);
+            // Achsenkreuz dünn, etwas über den Kreis hinaus.
+            let thin = Stroke::new(1.0, color);
+            let reach = r * 1.2;
+            painter.line_segment([c + vec2(-reach, 0.0), c + vec2(reach, 0.0)], thin);
+            painter.line_segment([c + vec2(0.0, -reach), c + vec2(0.0, reach)], thin);
         }
         HandIcon::Centerline => {
             seg(

@@ -11,6 +11,7 @@ mod blend_common;
 use blend_common::*;
 use planora_kernel::blend::march::variable_corner;
 use planora_kernel::*;
+use planora_math::quadrature::gauss_legendre;
 use planora_math::{DMat4, DVec2, DVec3, Frame, PI, TAU};
 use planora_mesh::{
     BLEND_REL, BLEND_SLACK_FACTOR, Discretizer, blend_volume_plausible, check_face_boundaries,
@@ -145,18 +146,10 @@ fn linear_and_cubic_laws_on_a_box_edge_match_the_integral() {
         false,
     )
     .unwrap();
-    let gauss = [
-        (-0.861_136_311_594_052_6, 0.347_854_845_137_453_86),
-        (-0.339_981_043_584_856_26, 0.652_145_154_862_546_1),
-        (0.339_981_043_584_856_26, 0.652_145_154_862_546_1),
-        (0.861_136_311_594_052_6, 0.347_854_845_137_453_86),
-    ];
+    let gauss = gauss_legendre(4).unwrap();
     let mut integral = 0.0;
     for (a, b) in [(0.0, 5.0), (5.0, 10.0)] {
-        let (m, h) = (0.5 * (a + b), 0.5 * (b - a));
-        for (x, w) in gauss {
-            integral += w * h * hand_law((m + h * x) / 10.0).powi(2);
-        }
+        integral += gauss.integrate(a, b, |s| hand_law(s / 10.0).powi(2));
     }
     // Gegenprobe der Gauß-Summe mit Simpson.
     let simp = simpson(0.0, 10.0, 4000, |s| hand_law(s / 10.0).powi(2));
@@ -550,12 +543,7 @@ fn piecewise(pts: &[(f64, f64, f64)], f: f64) -> f64 {
 /// ∫₀¹ g(f) df, stückweise zwischen den Punkten `cuts` (Gauß mit 4 Punkten auf je 64 Teilen;
 /// für die Polynome hier auf Rundungsfehler genau).
 fn integral01(cuts: &[f64], g: impl Fn(f64) -> f64) -> f64 {
-    let gauss = [
-        (-0.861_136_311_594_052_6, 0.347_854_845_137_453_86),
-        (-0.339_981_043_584_856_26, 0.652_145_154_862_546_1),
-        (0.339_981_043_584_856_26, 0.652_145_154_862_546_1),
-        (0.861_136_311_594_052_6, 0.347_854_845_137_453_86),
-    ];
+    let gauss = gauss_legendre(4).unwrap();
     let mut pts = vec![0.0];
     pts.extend(cuts.iter().copied().filter(|c| *c > 0.0 && *c < 1.0));
     pts.push(1.0);
@@ -566,10 +554,7 @@ fn integral01(cuts: &[f64], g: impl Fn(f64) -> f64) -> f64 {
                 w[0] + (w[1] - w[0]) * k as f64 / 64.0,
                 w[0] + (w[1] - w[0]) * (k + 1) as f64 / 64.0,
             );
-            let (m, h) = (0.5 * (a + b), 0.5 * (b - a));
-            for (x, wt) in gauss {
-                sum += wt * h * g(m + h * x);
-            }
+            sum += gauss.integrate(a, b, &g);
         }
     }
     sum

@@ -86,7 +86,7 @@ fn the_tangent_chain_marks_the_whole_loop() {
         .kernel
         .extrude(&profile, &planora_math::Frame::WORLD, 3.0)
         .unwrap();
-    s.bodies[0].solid = stadium;
+    s.bodies[0].solid = std::sync::Arc::new(stadium);
     s.chain_marking = true;
     let e = EdgeRef {
         body: 0,
@@ -167,7 +167,7 @@ fn edges_without_feature_tags_give_a_german_message() {
     let mut s = AppState::new();
     s.create_box(DVec3::splat(10.0)).unwrap();
     // Roher Kernelkörper ohne Marken der Flächen.
-    s.bodies[0].solid = s.kernel.make_box(DVec3::splat(10.0)).unwrap();
+    s.bodies[0].solid = std::sync::Arc::new(s.kernel.make_box(DVec3::splat(10.0)).unwrap());
     let edge = s.bodies[0]
         .solid
         .edges
@@ -319,10 +319,11 @@ fn switching_the_tangent_chain_on_expands_the_marks_at_once() {
         holes: vec![],
     };
     s.create_box(DVec3::splat(1.0)).unwrap();
-    s.bodies[0].solid = s
-        .kernel
-        .extrude(&profile, &planora_math::Frame::WORLD, 3.0)
-        .unwrap();
+    s.bodies[0].solid = std::sync::Arc::new(
+        s.kernel
+            .extrude(&profile, &planora_math::Frame::WORLD, 3.0)
+            .unwrap(),
+    );
     s.chain_marking = false;
     let e = EdgeRef {
         body: 0,

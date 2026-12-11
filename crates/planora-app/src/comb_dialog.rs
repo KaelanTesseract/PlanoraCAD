@@ -142,7 +142,7 @@ impl CombDialog {
                 .zip(known)
                 .position(|(x, k)| *x == r || *k == Some((body, edge))),
             None => {
-                let solids: Vec<&Solid> = state.bodies.iter().map(|b| &b.solid).collect();
+                let solids: Vec<&Solid> = state.bodies.iter().map(|b| &*b.solid).collect();
                 self.def
                     .edges
                     .iter()
@@ -363,7 +363,7 @@ pub fn refresh_spots(state: &mut AppState, def: &CombAnalysisDef) {
         .filter(|(rev, _)| *rev == state.bodies_revision)
         .filter(|(_, edges)| edges.len() == pick.spots.len())
         .map(|(_, edges)| (edges.as_slice(), pick.spots.as_slice()));
-    let solids: Vec<&Solid> = state.bodies.iter().map(|b| &b.solid).collect();
+    let solids: Vec<&Solid> = state.bodies.iter().map(|b| &*b.solid).collect();
     let spots: Vec<EdgeSpot> =
         merge_resolved(old, &def.edges, |_, r| edge_spot_in(state, &solids, r));
     let memo = Some((state.bodies_revision, def.edges.clone()));

@@ -13,7 +13,7 @@ use crate::measure_target::{MeasureTarget, SketchSource, SnapKind, snap_points, 
 use crate::sketch_view::stroke_rgba;
 use crate::state::{AppState, BodyKind};
 use crate::theme::sketch_colors;
-use egui::{Color32, FontId, Pos2, Rect, Shape, Stroke, vec2};
+use egui::{Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2, vec2};
 use planora_kernel::Curve;
 use planora_math::DVec3;
 use planora_measure::{Closest, Element};
@@ -167,19 +167,23 @@ pub fn selection_paths(state: &AppState, t: &MeasureTarget, e: &Element) -> Vec<
 /// Bekommt `t` unter dem Zeiger einen Umriss der Überlagerung? Flächen und Kanten hebt die Szene
 /// hervor (Schnittkanten und -regionen nicht: sie sind keine Modellelemente, 10c), Kurven der
 /// offenen Skizze die Skizzenansicht, Punkte zeigen ihre Fangsymbole.
-pub fn hover_outlined(t: &MeasureTarget) -> bool {
-    matches!(
-        t,
-        MeasureTarget::Body(_)
-            | MeasureTarget::Plane(_)
-            | MeasureTarget::SketchProfile { .. }
-            | MeasureTarget::SectionEdge { .. }
-            | MeasureTarget::SectionRegion { .. }
-            | MeasureTarget::SketchCurve {
-                sketch: SketchSource::Finished(_),
-                ..
-            }
-    )
+///
+/// Nur, wenn `t` im jetzigen Stand ein Element ergibt (P1-33): Was sich nicht messen ließe,
+/// bekommt keinen Umriss. Körper und Ebenen prüfen nur, ob es sie gibt (das Element eines
+/// Netz-Körpers ist sein volles Netz, das erst entsteht; der Hüllquader steht schon vorher).
+pub fn hover_outlined(state: &AppState, t: &MeasureTarget) -> bool {
+    match *t {
+        MeasureTarget::Body(i) => state.bodies.get(i).is_some(),
+        MeasureTarget::Plane(id) => state.plane_rect(id).is_some(),
+        MeasureTarget::SketchProfile { .. }
+        | MeasureTarget::SectionEdge { .. }
+        | MeasureTarget::SectionRegion { .. }
+        | MeasureTarget::SketchCurve {
+            sketch: SketchSource::Finished(_),
+            ..
+        } => to_element(state, t).is_some(),
+        _ => false,
+    }
 }
 
 /// Endpunkte einer geraden Kante oder Skizzenkurve.
@@ -259,6 +263,8 @@ pub fn select_color(i: usize) -> Color32 {
     crate::theme::measure_selection(i)
 }
 
+/// Farbe eines Achsanteils in der Szene, wie die Achsen der Ansicht: ΔX nimmt `axis_x`, ΔY
+/// `axis_y`, alles andere (ΔZ) `axis_z` aus der Palette des aktuellen Erscheinungsbilds.
 pub fn axis_color(state: &AppState, id: ValueId) -> Color32 {
     let p = state.palette();
     let c = match id {
@@ -374,7 +380,44 @@ fn to_screen(state: &AppState, rect: Rect, p: DVec3) -> Option<Pos2> {
         .then(|| Pos2::new(rect.left() + s.x, rect.top() + s.y))
 }
 
-/// Schild mit `text` um `at`; verschiebt sich nach unten, wo schon ein Schild steht.
+/// Lage eines Schilds der Größe `size` um `at` (Z-10a-4): Es weicht nach unten aus, wo schon
+/// ein Schild steht, und bleibt in `bounds`. Überlappt es nach dem Klemmen an den Rand wieder ein
+/// Schild, weicht es nach oben aus; reicht der Platz nicht, bleibt es am Rand (das nächste weicht
+/// dann ihm aus). Die Lage kommt in `placed`.
+pub fn place_label(size: Vec2, at: Pos2, bounds: Rect, placed: &mut Vec<Rect>) -> Rect {
+    let mut r = Rect::from_center_size(at, size);
+    for _ in 0..8 {
+        match placed.iter().find(|p| p.intersects(r)) {
+            Some(p) => r = r.translate(vec2(0.0, p.bottom() - r.top() + 1.0)),
+            None => break,
+        }
+    }
+    // Das Schild bleibt im Ansichtsfenster, auch wenn die Messung am Rand oder außerhalb liegt.
+    let r = clamp_into(r, bounds);
+    let mut up = r;
+    for _ in 0..8 {
+        match placed.iter().find(|p| p.intersects(up)) {
+            Some(p) => up = up.translate(vec2(0.0, p.top() - up.bottom() - 1.0)),
+            None => break,
+        }
+    }
+    let r = if up.top() >= bounds.top() && !placed.iter().any(|p| p.intersects(up)) {
+        up
+    } else {
+        r
+    };
+    placed.push(r);
+    r
+}
+
+/// `r` so verschoben, dass es in `bounds` liegt (oben und links gehen vor, wenn es nicht passt).
+fn clamp_into(r: Rect, bounds: Rect) -> Rect {
+    let dx = (bounds.left() - r.left()).max(0.0) - (r.right() - bounds.right()).max(0.0);
+    let dy = (bounds.top() - r.top()).max(0.0) - (r.bottom() - bounds.bottom()).max(0.0);
+    r.translate(vec2(dx, dy))
+}
+
+/// Schild mit `text` um `at` ([`place_label`]).
 fn label(
     ctx: &egui::Context,
     state: &AppState,
@@ -392,18 +435,7 @@ fn label(
             col.text,
         ))
     });
-    let mut r = Rect::from_center_size(at, galley.size() + vec2(8.0, 4.0));
-    for _ in 0..8 {
-        match placed.iter().find(|p| p.intersects(r)) {
-            Some(p) => r = r.translate(vec2(0.0, p.bottom() - r.top() + 1.0)),
-            None => break,
-        }
-    }
-    // Das Schild bleibt im Ansichtsfenster, auch wenn die Messung am Rand oder außerhalb liegt.
-    let dx = (bounds.left() - r.left()).max(0.0) - (r.right() - bounds.right()).max(0.0);
-    let dy = (bounds.top() - r.top()).max(0.0) - (r.bottom() - bounds.bottom()).max(0.0);
-    let r = r.translate(vec2(dx, dy));
-    placed.push(r);
+    let r = place_label(galley.size() + vec2(8.0, 4.0), at, bounds, placed);
     out.push(Shape::rect_filled(r, 3.0, col.label_bg));
     out.push(Shape::galley(r.min + vec2(4.0, 2.0), galley, col.text));
 }

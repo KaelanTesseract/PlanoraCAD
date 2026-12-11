@@ -94,6 +94,8 @@ mod roots;
 mod section_cone;
 #[path = "seg_closest.rs"]
 mod seg_closest;
+#[path = "spindle_project.rs"]
+mod spindle_project;
 #[path = "split.rs"]
 mod split;
 #[path = "surface_ops.rs"]

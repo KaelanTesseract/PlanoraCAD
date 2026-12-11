@@ -276,7 +276,9 @@ impl TextTool {
     pub fn new(memory: Option<&TextMemory>, unit: DisplayUnit) -> TextTool {
         let height = match unit {
             DisplayUnit::Zoll => DisplayUnit::Zoll.from_display(DEFAULT_HEIGHT_IN),
-            DisplayUnit::Millimeter => DEFAULT_HEIGHT_MM,
+            DisplayUnit::Millimeter | DisplayUnit::Zentimeter | DisplayUnit::Meter => {
+                DEFAULT_HEIGHT_MM
+            }
         };
         let m = memory.cloned().unwrap_or(TextMemory {
             style: TextStyle {

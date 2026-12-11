@@ -8,6 +8,7 @@ use crate::geom::Geom;
 use crate::text::{HAlign, VAlign};
 use crate::text_shape::{Contour, Glyph, Seg, TextShape};
 use planora_math::DVec2;
+use planora_math::quadrature::gauss_legendre;
 use std::f64::consts::FRAC_PI_2;
 
 /// Abschnitte der Längentabelle eines Pfades je Vollkreis (Splines ein Viertel davon je
@@ -18,14 +19,6 @@ const TABLE_STEPS_PER_TURN: usize = 64;
 const INVERT_STEPS: usize = 60;
 /// Ein Vorschub unter diesem Wert (Einheiten der Höhe) gilt als null: ein Akzent.
 const ZERO_ADVANCE: f64 = 1e-9;
-/// Gauß-Legendre mit fünf Stellen auf `[−1, 1]`: Stelle und Gewicht (exakt bis Grad 9).
-const GAUSS_5: [(f64, f64); 5] = [
-    (-0.906_179_845_938_664, 0.236_926_885_056_189_08),
-    (-0.538_469_310_105_683_1, 0.478_628_670_499_366_47),
-    (0.0, 0.568_888_888_888_888_9),
-    (0.538_469_310_105_683_1, 0.478_628_670_499_366_47),
-    (0.906_179_845_938_664, 0.236_926_885_056_189_08),
-];
 
 /// Bildet jeden Punkt einer Kontur mit `f` ab.
 pub(crate) fn map_contour(c: &Contour, f: impl Fn(DVec2) -> DVec2) -> Contour {
@@ -233,15 +226,15 @@ impl Walk {
             return self.geom.arc_length(self.t(a), self.t(b));
         }
         let (ta, tb) = (self.t(a), self.t(b));
-        let (mid, half) = (0.5 * (ta + tb), 0.5 * (tb - ta).abs());
+        let (lo, hi) = (ta.min(tb), ta.max(tb));
+        let half = 0.5 * (hi - lo);
         if !(half.is_finite() && half > 0.0) {
             return 0.0;
         }
-        GAUSS_5
-            .iter()
-            .map(|&(x, w)| w * self.geom.eval(mid + half * x).1.length())
-            .sum::<f64>()
-            * half
+        match gauss_legendre(5) {
+            Ok(rule) => rule.integrate(lo, hi, |t| self.geom.eval(t).1.length()),
+            Err(_) => f64::NAN,
+        }
     }
 
     /// Der Parameterabstand `τ` zur Bogenlänge `s ∈ [0, length]`.

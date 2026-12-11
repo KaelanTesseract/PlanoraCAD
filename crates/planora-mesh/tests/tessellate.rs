@@ -287,3 +287,143 @@ fn face_boundary_check_accepts_primitives_and_finds_a_missing_triangle() {
         assert!(check_face_boundaries(s, &broken).is_err());
     }
 }
+
+/// Vollring (eine Torusfläche, zwei Nähte), Achse Z, Mittelpunkt im Ursprung.
+fn torus(major: f64, minor: f64) -> Solid {
+    let mut s = Solid::new();
+    let v = s.add_vertex(DVec3::new(major + minor, 0.0, 0.0));
+    let meridian = Frame {
+        origin: DVec3::new(major, 0.0, 0.0),
+        x: DVec3::X,
+        y: DVec3::Z,
+        z: -DVec3::Y,
+    };
+    let circle = |frame, radius| Curve::Circle { frame, radius };
+    let e_v = s.add_edge(circle(meridian, minor), 0.0, TAU, v, v);
+    let e_u = s.add_edge(circle(Frame::WORLD, major + minor), 0.0, TAU, v, v);
+    let he = |edge: Id<Edge>, forward: bool| HalfEdge { edge, forward };
+    s.add_face(Face {
+        surface: Surface::Torus {
+            frame: Frame::WORLD,
+            major,
+            minor,
+        },
+        same_sense: true,
+        outer: Loop {
+            half_edges: vec![he(e_u, true), he(e_v, true), he(e_u, false), he(e_v, false)],
+        },
+        inner: vec![],
+        patch: Some(UvRect {
+            u0: 0.0,
+            u1: TAU,
+            v0: 0.0,
+            v1: TAU,
+        }),
+        tag: None,
+    });
+    s.seal();
+    validate(&s).unwrap();
+    s
+}
+
+/// Platte 30 x 30 x 4 mit einem Loch aus einer Freiform-Ellipse (6 x 4) in der Mitte.
+fn plate_with_nurbs_hole() -> Solid {
+    let ellipse = planora_math::nurbs::NurbsCurve::elliptic_arc(
+        DVec3::new(15.0, 15.0, 0.0),
+        DVec3::X * 6.0,
+        DVec3::Y * 4.0,
+        0.0,
+        TAU,
+    )
+    .unwrap();
+    let profile = Profile {
+        outer: ProfileLoop::rectangle(DVec2::ZERO, DVec2::new(30.0, 30.0)),
+        holes: vec![ProfileLoop::nurbs_loop(ellipse).unwrap()],
+    };
+    k().extrude(&profile, &Frame::WORLD, 4.0).unwrap()
+}
+
+/// Quader 10 mit einer gerundeten Deckelkante (Radius 2).
+fn filleted_box() -> Solid {
+    let s = k().make_box(DVec3::splat(10.0)).unwrap();
+    let top = s
+        .faces
+        .iter()
+        .find(|(_, f)| matches!(f.surface, Surface::Plane { frame } if frame.origin.z > 9.0))
+        .map(|(id, _)| id)
+        .unwrap();
+    let edge = s.faces[top].outer.half_edges[0].edge;
+    k().blend(
+        &s,
+        &BlendRequest {
+            edges: vec![BlendEdge {
+                edge,
+                first_face: None,
+            }],
+            kind: BlendKind::Fillet { radius: 2.0 },
+            tangent_chain: false,
+        },
+    )
+    .unwrap()
+    .solid
+}
+
+/// Dreiecke einer Fläche als Positions-Tripel (Bitmuster), in der Reihenfolge des Netzes.
+fn face_triangles(m: &Mesh, r: &FaceRange) -> Vec<[[u64; 3]; 3]> {
+    let first = r.first_index as usize;
+    m.indices[first..first + r.index_count as usize]
+        .chunks(3)
+        .map(|t| {
+            [0, 1, 2].map(|i| {
+                let p = m.positions[t[i] as usize];
+                [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()]
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn tessellate_face_matches_whole_body_slice() {
+    let bodies = [
+        ("Zylinder", k().make_cylinder(3.0, 7.0).unwrap()),
+        ("Kugel", k().make_sphere(4.0).unwrap()),
+        ("Torus", torus(5.0, 1.5)),
+        ("Platte mit Freiformloch", plate_with_nurbs_hole()),
+        ("verrundeter Quader", filleted_box()),
+    ];
+    for (name, s) in &bodies {
+        let disc = Discretizer::new(s, 0.01);
+        let whole = tessellate_with(s, &disc).unwrap();
+        assert_eq!(whole.face_ranges.len(), s.faces.len(), "{name}");
+        for r in &whole.face_ranges {
+            let one = tessellate_face(s, r.face, &disc).unwrap();
+            assert_eq!(one.face_ranges.len(), 1, "{name}: one face range");
+            assert_eq!(one.face_ranges[0].face, r.face, "{name}");
+            assert_eq!(
+                face_triangles(&one, &one.face_ranges[0]),
+                face_triangles(&whole, r),
+                "{name}: face {} differs",
+                r.face.index()
+            );
+            // Kantenzüge: genau die Kanten der Fläche, gleiche Punkte wie im ganzen Netz.
+            let f = &s.faces[r.face];
+            let mut own: Vec<Id<Edge>> = std::iter::once(&f.outer)
+                .chain(f.inner.iter())
+                .flat_map(|l| l.half_edges.iter().map(|h| h.edge))
+                .collect();
+            own.sort_by_key(|e| e.index());
+            own.dedup();
+            let mut got: Vec<Id<Edge>> = one.edge_lines.iter().map(|l| l.edge).collect();
+            got.sort_by_key(|e| e.index());
+            assert_eq!(got, own, "{name}: edge lines");
+            for l in &one.edge_lines {
+                assert_eq!(l.points, whole.edge_lines[l.edge.index()].points, "{name}");
+            }
+            assert_eq!(
+                one.inexact_faces.is_empty(),
+                !whole.inexact_faces.contains(&r.face),
+                "{name}"
+            );
+        }
+    }
+}

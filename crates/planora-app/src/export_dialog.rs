@@ -1555,10 +1555,10 @@ fn drawing_bodies(state: &AppState) -> DrawingBodies {
             (true, true) => meshes.push(shorten_for_display(&name)),
             (true, false) => {}
             (false, true) => {
-                solids.push((name, b.solid.clone()));
+                solids.push((name, Solid::clone(&b.solid)));
                 keys.push(exact);
             }
-            (false, false) => hidden.push((exact, b.solid.clone())),
+            (false, false) => hidden.push((exact, Solid::clone(&b.solid))),
         }
         exact += usize::from(b.kind != BodyKind::Mesh);
     }
@@ -2008,7 +2008,7 @@ impl ExportDialog {
                     let (mesh, t) = state.document.mesh_body(b.source.feature)?;
                     ExportSource::Mesh(Arc::clone(mesh), t)
                 } else {
-                    ExportSource::Solid(b.solid.clone())
+                    ExportSource::Solid(Solid::clone(&b.solid))
                 };
                 Some(ExportItem {
                     name: b.name.clone(),

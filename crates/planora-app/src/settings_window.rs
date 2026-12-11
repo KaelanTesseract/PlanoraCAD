@@ -57,6 +57,23 @@ pub fn section_unit() -> String {
 pub fn unit_mm() -> String {
     tr!("settings-unit-mm")
 }
+/// Eintrag „Zentimeter (cm)“ der Auswahl „Maßeinheit“.
+pub fn unit_cm() -> String {
+    tr!("settings-unit-cm")
+}
+/// Eintrag „Meter (m)“ der Auswahl „Maßeinheit“.
+pub fn unit_m() -> String {
+    tr!("settings-unit-m")
+}
+/// Name einer Maßeinheit in der Auswahl (einzige Zuordnung für Einstellungen und Zeichnungsblatt).
+pub fn unit_name(u: planora_i18n::DisplayUnit) -> String {
+    match u {
+        planora_i18n::DisplayUnit::Millimeter => unit_mm(),
+        planora_i18n::DisplayUnit::Zentimeter => unit_cm(),
+        planora_i18n::DisplayUnit::Meter => unit_m(),
+        planora_i18n::DisplayUnit::Zoll => unit_inch(),
+    }
+}
 /// Eintrag „Zoll (in)“ der Auswahl „Maßeinheit“.
 pub fn unit_inch() -> String {
     tr!("settings-unit-inch")
@@ -1014,17 +1031,11 @@ fn show_appearance(
     let mut material = Some(material);
     ui.horizontal(|ui| {
         ui.strong(section_unit());
-        let name = |u: planora_i18n::DisplayUnit| match u {
-            planora_i18n::DisplayUnit::Millimeter => unit_mm(),
-            planora_i18n::DisplayUnit::Zoll => unit_inch(),
-        };
+        let name = unit_name;
         let r = egui::ComboBox::from_id_salt("planora_settings_unit")
             .selected_text(name(unit))
             .show_ui(ui, |ui| {
-                for u in [
-                    planora_i18n::DisplayUnit::Millimeter,
-                    planora_i18n::DisplayUnit::Zoll,
-                ] {
+                for u in planora_i18n::DisplayUnit::ALL {
                     let r = ui.selectable_label(u == unit, name(u));
                     if r.clicked() {
                         *chosen_unit = Some(u);

@@ -6,6 +6,7 @@ use planora_exchange::Progress;
 use planora_kernel::boolean::face_probe_point;
 use planora_kernel::{Curve, Face, Solid, Surface, validate};
 use planora_math::nurbs::{KnotVector, NurbsCurve, NurbsSurface};
+use planora_math::quadrature::gauss_legendre;
 use planora_math::{DVec3, Frame, PI, TAU, Tolerance};
 use planora_mesh::{Mesh, TessellationOptions, mass_properties, tessellate};
 use planora_step::read::geom::{Skip, SurfaceGeom};
@@ -106,29 +107,11 @@ fn assert_rel(got: f64, want: f64, rel: f64, what: &str) {
 
 /// Zusammengesetzte Gauß-Legendre-Regel (5 Punkte je Stück).
 fn gauss(a: f64, b: f64, pieces: usize, f: impl Fn(f64) -> f64) -> f64 {
-    const X: [f64; 5] = [
-        0.0,
-        -0.538_469_310_105_683_1,
-        0.538_469_310_105_683_1,
-        -0.906_179_845_938_664,
-        0.906_179_845_938_664,
-    ];
-    const W: [f64; 5] = [
-        0.568_888_888_888_888_9,
-        0.478_628_670_499_366_5,
-        0.478_628_670_499_366_5,
-        0.236_926_885_056_189_1,
-        0.236_926_885_056_189_1,
-    ];
+    let rule = gauss_legendre(5).unwrap();
     let h = (b - a) / pieces as f64;
-    let mut s = 0.0;
-    for k in 0..pieces {
-        let m = a + h * (k as f64 + 0.5);
-        for (x, w) in X.iter().zip(W) {
-            s += w * f(m + 0.5 * h * x);
-        }
-    }
-    s * 0.5 * h
+    (0..pieces)
+        .map(|k| rule.integrate(a + h * k as f64, a + h * (k + 1) as f64, &f))
+        .sum()
 }
 
 /// Volumen des eingelesenen Körpers selbst (nicht seines Netzes), Gaußscher Satz:

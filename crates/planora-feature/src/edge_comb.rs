@@ -7,19 +7,11 @@ use crate::isoparametric::FULL_TURN;
 use planora_kernel::topology::Edge;
 use planora_kernel::{Curve, Id, Solid};
 use planora_math::DVec3;
+use planora_math::quadrature::gauss_legendre;
 use planora_sketch::comb::{CombPiece, sample_of};
 
 /// Gleichmäßige Parameterschritte der Bogenlängentabelle einer Kante.
 const EDGE_TABLE_STEPS: usize = 1024;
-
-/// Gauß-Legendre mit fünf Punkten auf `[-1, 1]`: (Stützstelle, Gewicht).
-const GAUSS5: [(f64, f64); 5] = [
-    (0.0, 0.568_888_888_888_888_9),
-    (-0.538_469_310_105_683_1, 0.478_628_670_499_366_5),
-    (0.538_469_310_105_683_1, 0.478_628_670_499_366_5),
-    (-0.906_179_845_938_664, 0.236_926_885_056_189_1),
-    (0.906_179_845_938_664, 0.236_926_885_056_189_1),
-];
 
 /// Ort, erste und zweite Ableitung einer Kurve nach ihrem Parameter.
 pub(crate) type Jet = (DVec3, DVec3, DVec3);
@@ -88,14 +80,10 @@ pub fn curve_comb_piece(curve: &Curve, t0: f64, t1: f64, density: u32) -> Option
     let mut table = Vec::with_capacity(EDGE_TABLE_STEPS + 1);
     table.push((t0, 0.0));
     let mut s = 0.0;
+    let rule = gauss_legendre(5).ok()?;
     for k in 0..EDGE_TABLE_STEPS {
         let (a, b) = (at(k), at(k + 1));
-        let (mid, half) = (0.5 * (a + b), 0.5 * (b - a));
-        let sum: f64 = GAUSS5
-            .iter()
-            .map(|&(x, w)| w * curve.tangent(mid + x * half).length())
-            .sum();
-        s += sum * half.abs();
+        s += rule.integrate(a, b, |t| curve.tangent(t).length()).abs();
         table.push((b, s));
     }
     let closed = curve

@@ -263,7 +263,7 @@ impl<'a> Ctx<'a> {
             .bodies
             .iter()
             .filter(|b| b.kind != BodyKind::Mesh)
-            .map(|b| &b.solid)
+            .map(|b| &*b.solid)
             .collect();
         if solids.is_empty() {
             return Err(draw_error_msg(&DrawError::MeshBodiesOnly));

@@ -397,7 +397,21 @@ impl Surface {
             Surface::Plane { .. } => (l.x, l.y),
             Surface::Cylinder { .. } | Surface::Cone { .. } => (u, l.z),
             Surface::Sphere { .. } => (u, l.z.atan2(rho)),
-            Surface::Torus { major, .. } => (u, l.z.atan2(rho - major)),
+            Surface::Torus { major, minor, .. } => {
+                // Spindeltorus (kleiner Radius größer als der große): Der Schlauchkreis reicht über
+                // die Achse, seine Innenseite hat negativen Radius `a + b cos v`. Ein Punkt dort
+                // liegt bei `ρ ≥ 0` auf dem gespiegelten Kreis: Parameter `(u + π, v)` mit
+                // `a + b cos v = −ρ`.
+                if *minor > major.abs() {
+                    let off_front = ((rho - major).hypot(l.z) - minor).abs();
+                    let off_back = ((rho + major).hypot(l.z) - minor).abs();
+                    if off_back < off_front {
+                        let u_back = if u > 0.0 { u - PI } else { u + PI };
+                        return (u_back, l.z.atan2(-rho - major));
+                    }
+                }
+                (u, l.z.atan2(rho - major))
+            }
             Surface::Nurbs(d) => d.project(p),
         }
     }

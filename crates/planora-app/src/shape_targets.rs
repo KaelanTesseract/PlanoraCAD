@@ -94,7 +94,7 @@ fn usable(state: &AppState, i: usize) -> bool {
 /// Löst die Ziele der Isokurven auf: je Fläche (Körperindex, Fläche), ohne Doppelte.
 pub fn resolve_iso(state: &AppState, def: &IsocurveDef) -> Resolved<(usize, Id<Face>)> {
     ISO_RESOLUTIONS.with(|n| n.set(n.get() + 1));
-    let solids: Vec<&Solid> = state.bodies.iter().map(|b| &b.solid).collect();
+    let solids: Vec<&Solid> = state.bodies.iter().map(|b| &*b.solid).collect();
     let mut out = Resolved::default();
     // Körper, die als Ganzes Ziel sind (auch ausgeblendete): ihre Einzelflächen entfallen.
     let mut whole: HashSet<usize> = HashSet::new();
@@ -137,7 +137,7 @@ pub fn resolve_iso(state: &AppState, def: &IsocurveDef) -> Resolved<(usize, Id<F
 /// Löst die Kanten des Krümmungskamms auf: (Körperindex, Kante, Stelle des Verweises in
 /// `def.edges`), ohne Doppelte.
 pub fn resolve_comb(state: &AppState, def: &CombAnalysisDef) -> Resolved<(usize, Id<Edge>, usize)> {
-    let solids: Vec<&Solid> = state.bodies.iter().map(|b| &b.solid).collect();
+    let solids: Vec<&Solid> = state.bodies.iter().map(|b| &*b.solid).collect();
     let mut out = Resolved::default();
     let mut seen: HashSet<(usize, Id<Edge>)> = HashSet::new();
     for (n, r) in def.edges.iter().enumerate() {

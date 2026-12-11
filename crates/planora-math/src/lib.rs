@@ -3,6 +3,7 @@
 mod frame;
 pub mod nurbs;
 mod predicates;
+pub mod quadrature;
 mod radius;
 mod tolerance;
 

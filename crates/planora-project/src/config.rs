@@ -223,8 +223,10 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "MeasureConfig::is_default")]
     pub measure: MeasureConfig,
     /// Eigene Materialien, Standardmaterial neuer Dokumente und Genauigkeit der Eigenschaften
-    /// (Material 10b). Nachsichtig gelesen wie `measure`; im Grundzustand nicht geschrieben.
-    #[serde(default, skip_serializing_if = "MaterialConfig::is_default")]
+    /// (Material 10b). Nachsichtig gelesen wie `measure`. Fehlt der Abschnitt in einer
+    /// vorhandenen Datei, gilt die Genauigkeit „Hoch“ (`legacy`); eine neue Konfiguration
+    /// beginnt mit „Niedrig“; der Abschnitt wird deshalb immer geschrieben.
+    #[serde(default = "MaterialConfig::legacy")]
     pub materials: MaterialConfig,
     /// Entwicklermodus der Plug-ins (Plug-ins Etappe 7): Schalter, „Bei Änderung neu laden“ und
     /// die gemerkten Dev-Ordner. Nachsichtig gelesen wie `measure`; im Grundzustand nicht
@@ -307,8 +309,10 @@ pub const MAX_CUSTOM_TEXT_CHARS: usize = 200;
 pub const MAX_CUSTOM_DENSITY: f64 = 1.0e6;
 
 /// Abschnitt `materials`: eigene Materialien, Standardmaterial neuer Dokumente (Kennung, ab Werk
-/// keines: „Kein Material“; ein altes `steel` bleibt gültig) und Genauigkeit der Eigenschaften (`low`, `medium`, `high`, `very_high`; ab Werk
-/// `high`).
+/// keines: „Kein Material“; ein altes `steel` bleibt gültig) und Genauigkeit der Eigenschaften
+/// (`low`, `medium`, `high`, `very_high`). Neue Einstellungen beginnen mit `low` (wie Fusion);
+/// eine vorhandene Datei ohne gültige Angabe liest sich als `high` (`legacy`), damit sich
+/// bestehende Einstellungen beim Laden nicht still ändern.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct MaterialConfig {
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -316,6 +320,11 @@ pub struct MaterialConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default: Option<String>,
     pub accuracy: String,
+    /// Beim Laden umbenannte eigene Materialien `(alter Name, neuer Name)`: Ein Name, der in der
+    /// Datei schon vorkam (Groß/klein egal, etwa nach Handbearbeitung), bekommt „ (2)“, „ (3)“ …
+    /// Wird nicht geschrieben; die App meldet es einmal beim Start.
+    #[serde(skip)]
+    pub renamed: Vec<(String, String)>,
 }
 
 impl Default for MaterialConfig {
@@ -323,7 +332,8 @@ impl Default for MaterialConfig {
         MaterialConfig {
             custom: Vec::new(),
             default: None,
-            accuracy: "high".to_string(),
+            accuracy: "low".to_string(),
+            renamed: Vec::new(),
         }
     }
 }
@@ -336,8 +346,13 @@ const ACCURACY_IDS: [(&str, planora_material::Accuracy); 4] = [
 ];
 
 impl MaterialConfig {
-    fn is_default(&self) -> bool {
-        *self == MaterialConfig::default()
+    /// Der Stand einer vorhandenen Datei ohne Angabe: wie `default`, aber mit Genauigkeit
+    /// „Hoch“ (so rechneten alle Fassungen vor der Umstellung der Vorgabe).
+    pub fn legacy() -> Self {
+        MaterialConfig {
+            accuracy: "high".to_string(),
+            ..MaterialConfig::default()
+        }
     }
 
     /// Die eigenen Materialien als Materialien der Gruppe „Eigene“.
@@ -378,14 +393,34 @@ impl MaterialConfig {
     }
 }
 
+/// Ein freier Name für `name`, wenn ihn eines von `taken` schon trägt (Groß/klein egal, wie im
+/// Fenster „Material bearbeiten“): `name (2)`, `name (3)` …, nötigenfalls gekürzt, damit er
+/// höchstens [`MAX_CUSTOM_TEXT_CHARS`] Zeichen hat. `None`, wenn `name` noch frei ist.
+fn unique_name(name: &str, taken: &[CustomMaterial]) -> Option<String> {
+    let used = |n: &str| {
+        let n = n.to_lowercase();
+        taken.iter().any(|c| c.name.to_lowercase() == n)
+    };
+    if !used(name) {
+        return None;
+    }
+    (2..=MAX_CUSTOM_MATERIALS + 1).find_map(|k| {
+        let suffix = format!(" ({k})");
+        let room = MAX_CUSTOM_TEXT_CHARS.saturating_sub(suffix.chars().count());
+        let base: String = name.chars().take(room).collect();
+        let candidate = format!("{}{suffix}", base.trim_end());
+        (!used(&candidate)).then_some(candidate)
+    })
+}
+
 /// Liest jedes Feld einzeln und nachsichtig: ungültige eigene Materialien (falsche Kennung,
-/// leerer Name, Dichte nicht > 0, doppelte Kennung) fallen einzeln weg, ein falsches
-/// Standardmaterial oder eine unbekannte Genauigkeit geben die Vorgabe; ein Abschnitt, der kein
-/// Objekt ist, gibt alle Vorgaben.
+/// leerer Name, Dichte nicht > 0, doppelte Kennung) fallen einzeln weg, ein doppelter Name bekommt
+/// einen Zusatz ([`MaterialConfig::renamed`]), ein falsches Standardmaterial oder eine unbekannte
+/// Genauigkeit geben die Vorgabe; ein Abschnitt, der kein Objekt ist, gibt alle Vorgaben.
 impl<'de> Deserialize<'de> for MaterialConfig {
     fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
         let value = serde_json::Value::deserialize(d)?;
-        let mut out = MaterialConfig::default();
+        let mut out = MaterialConfig::legacy();
         let Some(obj) = value.as_object() else {
             return Ok(out);
         };
@@ -414,6 +449,15 @@ impl<'de> Deserialize<'de> for MaterialConfig {
                     && out.custom.len() < MAX_CUSTOM_MATERIALS
                     && !out.custom.iter().any(|c| c.id == m.id)
                 {
+                    let mut m = m;
+                    if let Some(name) = unique_name(&m.name, &out.custom) {
+                        eprintln!(
+                            "materials: duplicate name {:?} of {} renamed to {:?}",
+                            m.name, m.id, name
+                        );
+                        out.renamed
+                            .push((std::mem::replace(&mut m.name, name.clone()), name));
+                    }
                     out.custom.push(m);
                 }
             }
@@ -440,12 +484,15 @@ impl<'de> Deserialize<'de> for MaterialConfig {
 /// Höchste Genauigkeit (Nachkommastellen) im Messen-Fenster.
 pub const MAX_MEASURE_PRECISION: u8 = 8;
 
+/// Kennungen der zweiten Einheit im Messen-Fenster (`measure.secondary`), in Listenreihenfolge.
+pub const MEASURE_UNIT_IDS: [&str; 5] = ["mm", "cm", "m", "in", "ft"];
+
 /// Einstellungen des Messen-Fensters (Prüfen → Messen).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct MeasureConfig {
     /// Nachkommastellen, 0 bis [`MAX_MEASURE_PRECISION`]; Vorgabe 3.
     pub precision: u8,
-    /// Zweite Einheit: `"mm"`, `"cm"`, `"m"`, `"in"`, `"ft"`; `None` = keine.
+    /// Zweite Einheit, eine der [`MEASURE_UNIT_IDS`]; `None` = keine.
     pub secondary: Option<String>,
     /// Fangen beim Wählen (Vorgabe an).
     pub snap: bool,
@@ -486,7 +533,7 @@ impl<'de> Deserialize<'de> for MeasureConfig {
             .get("secondary")
             .and_then(serde_json::Value::as_str)
             .map(|s| s.trim().to_ascii_lowercase())
-            .filter(|s| matches!(s.as_str(), "mm" | "cm" | "m" | "in" | "ft"));
+            .filter(|s| MEASURE_UNIT_IDS.contains(&s.as_str()));
         if let Some(b) = obj.get("snap").and_then(serde_json::Value::as_bool) {
             out.snap = b;
         }
@@ -1141,16 +1188,80 @@ impl Config {
         Config::load_from(&Config::config_path())
     }
 
+    /// Schreibt bei einer vorhandenen, lesbaren Datei ohne gültiges `materials.accuracy`
+    /// einmal „high“ hinein (`Ok(true)`), damit die Vorgabe „Niedrig“ neuer Einstellungen
+    /// eine bestehende Einstellung nicht ändert. Sonst, auch bei fehlender Datei, geschieht
+    /// nichts (`Ok(false)`). Lese- und Schreibfehler sowie eine schreibgeschützte Datei sind
+    /// ein Fehler; `load_from` liest die Datei dann trotzdem als „high“.
+    pub fn pin_legacy_accuracy_at(path: &Path) -> Result<bool> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(ProjectError::io(path, &e)),
+        };
+        let mut value: serde_json::Value =
+            serde_json::from_str(&text).map_err(|e| ProjectError::Invalid(e.to_string()))?;
+        let pinned = value
+            .pointer("/materials/accuracy")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|a| ACCURACY_IDS.iter().any(|(id, _)| *id == a));
+        if pinned {
+            return Ok(false);
+        }
+        let readonly = std::fs::metadata(path)
+            .map_err(|e| ProjectError::io(path, &e))?
+            .permissions()
+            .readonly();
+        if readonly {
+            return Err(ProjectError::Invalid(format!(
+                "{} is read-only",
+                path.display()
+            )));
+        }
+        // Die Datei liest sich ohne Angabe als „high“; ausdrücklich geschrieben wird es hier.
+        // Nur dieser eine Wert ändert sich, nicht über `Config`: Sonst schriebe das Lesen schon
+        // hier aufgelöste doppelte Materialnamen zurück, und der Start meldete sie nicht mehr.
+        let root = value.as_object_mut().ok_or_else(|| {
+            ProjectError::Invalid(format!("{} is no JSON object", path.display()))
+        })?;
+        let materials = root
+            .entry("materials")
+            .or_insert_with(|| serde_json::Value::Object(Default::default()));
+        if !materials.is_object() {
+            // Ein Abschnitt, der kein Objekt ist, liest sich ohnehin ganz als Vorgabe.
+            *materials = serde_json::Value::Object(Default::default());
+        }
+        if let Some(m) = materials.as_object_mut() {
+            m.insert("accuracy".to_string(), serde_json::Value::from("high"));
+        }
+        let text = serde_json::to_string_pretty(&value)
+            .map_err(|e| ProjectError::Invalid(e.to_string()))?;
+        atomic_write_unique(path, text.as_bytes())?;
+        Ok(true)
+    }
+
     pub fn save(&self) -> Result<()> {
         self.save_to(&Config::config_path())
     }
 
-    /// Fehlende oder unlesbare Dateien ergeben die Vorgabe (kein Fehler).
+    /// Eine fehlende Datei ergibt die Vorgabe (kein Fehler). Eine vorhandene, aber unlesbare
+    /// Datei (Lesefehler oder kaputter Inhalt) ebenso, nur mit der Genauigkeit „Hoch“
+    /// ([`MaterialConfig::legacy`]) wie jede vorhandene Datei ohne gültige Angabe: Sie stammt
+    /// meist aus einer Fassung vor der Vorgabe „Niedrig“.
     pub fn load_from(path: &Path) -> Config {
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
+        match std::fs::read_to_string(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Config::default(),
+            Ok(t) => serde_json::from_str(&t).unwrap_or_else(|_| Config::legacy_default()),
+            Err(_) => Config::legacy_default(),
+        }
+    }
+
+    /// Vorgabe für eine vorhandene, aber unlesbare Datei: wie `default`, Genauigkeit „Hoch“.
+    fn legacy_default() -> Config {
+        Config {
+            materials: MaterialConfig::legacy(),
+            ..Config::default()
+        }
     }
 
     /// Liest die Datei frisch: fehlt sie, die Vorgabe; lässt sie sich nicht lesen (anderer

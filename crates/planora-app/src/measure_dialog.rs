@@ -14,20 +14,23 @@ use crate::dialog::{Dialog, DialogSize};
 use crate::jobs::{Job, Poll};
 use crate::measure_format::{SecondaryUnit, ValueKind, copy_text, value_text};
 use crate::measure_overlay::{ArcMark, MeasureView, angle_arc};
-use crate::measure_target::{MeasureFilter, MeasureTarget, PointOrigin, SnapOn, resolve};
+use crate::measure_target::{
+    MeasureFilter, MeasureTarget, PointOrigin, SketchSource, SnapOn, resolve,
+};
 use crate::state::{AppState, IncludePick};
 use crate::workspace::Workspace;
 use planora_feature::BodyRef;
 use planora_i18n::{fmt_num, tr};
-use planora_kernel::Curve;
+use planora_kernel::{Curve, Solid};
 use planora_math::DVec3;
 use planora_measure::{
     Center, Closest, Element, MeasureError, SectionContour, angle, center, circle_pair, closest,
     curve_length, direction, edge_circle, edge_length, face_area, face_circle, face_radius,
-    full_turn, loop_length, mesh_area, profile_area, profile_length, warm,
+    full_turn, has_direction, loop_length, mesh_area, profile_area, profile_is_planar,
+    profile_length, warm,
 };
 use planora_project::config::{Config, MAX_MEASURE_PRECISION, MeasureConfig};
-use planora_render::Pick;
+use planora_render::{EdgeRef, FaceRef, Pick};
 use std::sync::{Arc, Mutex};
 
 /// Wie lange der Hinweis „Kopiert“ neben einem Wert steht (Sekunden).
@@ -118,14 +121,40 @@ impl ValueId {
     }
 }
 
+/// Warum ein Wert fehlt, mit eigenem Hinweis statt „nicht messbar“ (der Text wird erst beim
+/// Zeichnen übersetzt).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValueHint {
+    /// Eine der Richtungen ist entartet (Länge 0 oder nicht endlich): kein Winkel (Z-10a-3).
+    DirectionUndefined,
+    /// Die Randkurven des Profils liegen nicht in einer Ebene: keine Fläche (P1-28).
+    NotPlanar,
+    /// Ein Profil hat keine Tiefe: Winkel (und ein nicht bestimmbarer Abstand) zu ihm zeigen den
+    /// Hinweis statt still zu fehlen oder „nicht messbar“ (P1-33).
+    NoDepth,
+}
+
+impl ValueHint {
+    /// Angezeigter Hinweis in der aktuellen Sprache.
+    pub fn text(self) -> String {
+        match self {
+            ValueHint::DirectionUndefined => tr!("measure-direction-undefined"),
+            ValueHint::NotPlanar => tr!("measure-profile-not-planar"),
+            ValueHint::NoDepth => tr!("measure-profile-no-depth"),
+        }
+    }
+}
+
 /// Ein gemessener Wert, intern in mm, mm² bzw. Bogenmaß. `mm` ist NaN, wenn der Wert sich nicht
-/// messen ließ (eine Freiformfläche ließ sich nicht zerlegen): Anzeige „nicht messbar“.
+/// messen ließ (eine Freiformfläche ließ sich nicht zerlegen): Anzeige „nicht messbar“, oder mit
+/// `hint` der passende Hinweis. Die Beschriftung ist `id.label()`, übersetzt erst beim Zeichnen
+/// (ein Sprachwechsel während einer Rechnung gilt sofort, P1-24).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Value {
     pub id: ValueId,
-    pub label: String,
     pub kind: ValueKind,
     pub mm: f64,
+    pub hint: Option<ValueHint>,
 }
 
 impl Value {
@@ -133,9 +162,17 @@ impl Value {
     pub fn new(id: ValueId, mm: f64) -> Value {
         Value {
             id,
-            label: id.label(),
             kind: id.kind(),
             mm,
+            hint: None,
+        }
+    }
+
+    /// Wert `id`, der sich aus dem Grund `hint` nicht angeben lässt (`mm` = NaN).
+    pub fn with_hint(id: ValueId, hint: ValueHint) -> Value {
+        Value {
+            hint: Some(hint),
+            ..Value::new(id, f64::NAN)
         }
     }
 
@@ -175,6 +212,12 @@ enum Action {
     },
 }
 
+/// Ergebnis von [`MeasureDialog::refound`]: das Ziel im jetzigen Körper oder nicht eindeutig.
+enum Refound {
+    Target(MeasureTarget),
+    Lost,
+}
+
 /// Gewähltes Element samt Körperquelle (zum Wiederfinden nach einer Neuberechnung, bei der sich
 /// die Körperindizes verschieben können) und seinen Einzelwerten.
 #[derive(Clone, Debug)]
@@ -188,10 +231,21 @@ struct Chosen {
     /// Schnittziele (10c): die Kontur, aus der das Element stammt. Ist sie nicht mehr die des
     /// aktuellen Ergebnisses, fällt die Auswahl weg.
     section: Option<Arc<SectionContour>>,
+    /// Körperstand des Messzeitpunkts: der geteilte exakte Körper ([`crate::state::Body::solid`]),
+    /// aus dem das Element stammt (Flächen, Kanten, Körper, Eckpunkte und Fangpunkte auf einem
+    /// Körper); `None` bei Netz-Körpern und Elementen ohne Körper. Nach einer Neuberechnung
+    /// lässt sich damit der alte Körper mit dem neuen vergleichen, um Flächen und Kanten
+    /// wiederzufinden (Task 8). Hält den alten Körper so lange fest wie die Auswahl.
+    solid: Option<Arc<Solid>>,
 }
 
 impl Chosen {
-    fn new(source: Option<BodyRef>, element: Element, paths: Vec<Vec<DVec3>>) -> Chosen {
+    fn new(
+        source: Option<BodyRef>,
+        element: Element,
+        paths: Vec<Vec<DVec3>>,
+        solid: Option<Arc<Solid>>,
+    ) -> Chosen {
         let paths = Arc::new(paths);
         Chosen {
             source,
@@ -199,6 +253,7 @@ impl Chosen {
             paths,
             values: None,
             section: None,
+            solid,
         }
     }
 }
@@ -208,7 +263,7 @@ impl Chosen {
 fn same_element(a: &Element, b: &Element) -> bool {
     use Element as E;
     match (a, b) {
-        (E::Point(p), E::Point(q)) => p == q,
+        (E::Point(p), E::Point(q)) => same_point(*p, *q),
         (E::Edge { solid: s, edge: e }, E::Edge { solid: t, edge: f }) => {
             e == f && Arc::ptr_eq(s, t)
         }
@@ -238,6 +293,19 @@ fn same_element(a: &Element, b: &Element) -> bool {
         }
         _ => false,
     }
+}
+
+/// Symbol des Knopfs „Auswahl neu“: ein eigenes gezeichnetes Neustart-Symbol (P1-2), nicht das
+/// Wiederholen-Symbol.
+pub fn restart_icon() -> crate::icons::IconSource {
+    crate::icons::IconSource::Hand(crate::icons::HandIcon::RestartSelection)
+}
+
+/// Gleicher Punkt bis auf Rundungsrauschen (relativ zur Größe der Koordinaten): Ein Punkt, der
+/// sich bei einer Neuberechnung nur in den letzten Stellen ändert, startet keine neue Rechnung
+/// (P1-18).
+pub fn same_point(a: DVec3, b: DVec3) -> bool {
+    a.distance(b) <= 1e-9 * (1.0 + a.abs().max_element().max(b.abs().max_element()))
 }
 
 fn same_curve(a: &Curve, b: &Curve) -> bool {
@@ -294,6 +362,11 @@ pub struct MeasureDialog {
     pub hovered_value: Option<ValueId>,
     hovered_block: Option<usize>,
     chosen: [Option<Chosen>; 2],
+    /// Die Auswahl wartet auf das volle Netz ihres Netz-Körpers, das im Hintergrund entsteht
+    /// ([`crate::measure_target::MeasureBodies::is_pending`]): Sie bleibt stehen, gerechnet wird
+    /// erst, wenn es fertig ist.
+    /// Wert: die Quelle des Körpers (zum Wiederfinden, wenn sich die Körperindizes verschieben).
+    waiting: [Option<BodyRef>; 2],
     /// Vorwärmen des Grobnetzes von Auswahl 1 (Spec §8.4: die erste Abstandsmessung wird schnell).
     warm: Option<Job<()>>,
     /// Dokumentstand, zu dem die Auswahl gehört (Instanz, Körperliste, Änderungszähler, Stand der
@@ -321,17 +394,54 @@ type Stand = (u64, u64, u64, Option<u64>, u64);
 type HoverPaths = (MeasureTarget, Stand, Arc<Vec<Vec<DVec3>>>);
 
 /// Stand des Dokuments, zu dem Auswahl und Elemente gehören. Dazu der Stand der offenen Skizze
-/// (Task 8): Ihr Entwurf ändert sich, ohne dass sich das Dokument ändert; eine Auswahl darin wird
-/// dann neu geprüft und neu gerechnet.
-fn stand(state: &AppState) -> Stand {
+/// (Task 8), aber nur, wenn ein gewähltes Element zu ihr gehört (`sel`): Ihr Entwurf ändert sich,
+/// ohne dass sich das Dokument ändert; eine Auswahl darin wird dann neu geprüft und neu
+/// gerechnet. Andere Auswahlen prüft eine Skizzenänderung nicht neu.
+fn stand(state: &AppState, sel: &[Option<MeasureTarget>; 2]) -> Stand {
+    let in_sketch = sel.iter().flatten().any(in_open_sketch);
     (
         state.instance,
         state.bodies_revision,
         state.document.edit_count(),
-        state.session_sketch().map(|sk| sk.revision()),
+        state
+            .session_sketch()
+            .filter(|_| in_sketch)
+            .map(|sk| sk.revision()),
         // Ein Schwerpunktsymbol wandert, wenn die Hintergrundrechnung fertig wird.
         state.com_version,
     )
+}
+
+/// Gehört die Auswahl zur offenen Skizze (Kurve, Profil, Punkt oder Fangpunkt auf einer Kurve
+/// der offenen Skizze)?
+fn in_open_sketch(t: &MeasureTarget) -> bool {
+    match t {
+        MeasureTarget::Point {
+            origin:
+                Some(PointOrigin::Snap {
+                    on: SnapOn::SketchCurve { sketch, .. },
+                    ..
+                }),
+            ..
+        } => *sketch == SketchSource::Open,
+        MeasureTarget::SketchCurve { sketch, .. } | MeasureTarget::SketchProfile { sketch, .. } => {
+            *sketch == SketchSource::Open
+        }
+        MeasureTarget::Point {
+            origin: Some(PointOrigin::SketchPoint { sketch, .. }),
+            ..
+        } => *sketch == SketchSource::Open,
+        _ => false,
+    }
+}
+
+/// Entsteht das volle Netz des Netz-Körpers der Auswahl `t` noch im Hintergrund?
+fn mesh_pending(state: &AppState, t: &MeasureTarget) -> bool {
+    body_of(t).is_some_and(|b| {
+        state.is_mesh(b)
+            && state.measure_bodies.get(state, b).is_none()
+            && state.measure_bodies.is_pending(b)
+    })
 }
 
 /// Körperindex der Auswahl (Flächen, Kanten, Körper und Punkte auf einem Körper).
@@ -486,7 +596,12 @@ pub fn single_values(e: &Element) -> Vec<Value> {
             }
         }
         Element::Profile { loops, frame } => {
-            out.push(Value::new(ValueId::Area, profile_area(loops, frame)));
+            // Nicht eben: Hinweis statt NaN (P1-28).
+            out.push(if profile_is_planar(loops, frame) {
+                Value::new(ValueId::Area, profile_area(loops, frame))
+            } else {
+                Value::with_hint(ValueId::Area, ValueHint::NotPlanar)
+            });
             out.push(Value::new(ValueId::LoopLength, profile_length(loops)));
             if let Some((Center::Point(c), _)) = center(e) {
                 coords(&mut out, CENTER, c);
@@ -526,25 +641,58 @@ pub fn compute_pair(a: &Element, b: &Element, cancel: &dyn Fn() -> bool) -> Opti
             r.pair.push(Value::new(ValueId::Distance, c.distance));
         }
         Err(MeasureError::Cancelled) => return None,
+        // Kein Abstand zu einem Profil: Hinweis „keine Tiefe“ (P1-33).
+        Err(MeasureError::Unsupported) if is_profile(a) || is_profile(b) => r
+            .pair
+            .push(Value::with_hint(ValueId::Distance, ValueHint::NoDepth)),
         // Kein Abstand bestimmbar: die Zeile zeigt „nicht messbar“ (statt still zu fehlen).
         Err(MeasureError::Unsupported) => r.pair.push(Value::new(ValueId::Distance, f64::NAN)),
     }
-    if let (Some(da), Some(db)) = (direction(a), direction(b)) {
-        let w = angle(da, db);
-        r.angle = Some(w);
-        r.pair.push(Value::new(ValueId::Angle, w));
+    match (direction(a), direction(b)) {
+        (Some(da), Some(db)) => {
+            let w = angle(da, db);
+            r.angle = Some(w);
+            r.pair.push(Value::new(ValueId::Angle, w));
+        }
+        // Beide hätten eine Richtung, eine ist aber entartet: Hinweis statt 0°/90°/NaN (Z-10a-3).
+        (da, db) if (da.is_some() || has_direction(a)) && (db.is_some() || has_direction(b)) => {
+            r.pair.push(Value::with_hint(
+                ValueId::Angle,
+                ValueHint::DirectionUndefined,
+            ));
+        }
+        // Ein Profil hat keine Tiefe und damit keine Richtung: Hinweis statt einer fehlenden
+        // Winkelzeile, wenn die andere Auswahl eine Richtung hätte oder auch ein Profil ist
+        // (P1-33).
+        _ if (is_profile(a) && (has_direction(b) || is_profile(b)))
+            || (is_profile(b) && has_direction(a)) =>
+        {
+            r.pair
+                .push(Value::with_hint(ValueId::Angle, ValueHint::NoDepth));
+        }
+        _ => {}
     }
     if let (Some(ca), Some(cb)) = (center(a), center(b)) {
         let p = circle_pair(ca, cb);
         r.pair
             .push(Value::new(ValueId::CenterDistance, p.center_distance));
-        r.pair.push(Value::new(ValueId::Min, p.min));
+        // Gekreuzte Zylinder: die Kreisformel ist nur genähert, der genaue kürzeste Abstand
+        // steht schon fest.
+        let min = match r.closest {
+            Some(c) if p.crossed => c.distance,
+            _ => p.min,
+        };
+        r.pair.push(Value::new(ValueId::Min, min));
         r.pair.push(Value::new(ValueId::Max, p.max));
     }
     if cancel() {
         return None;
     }
     Some(r)
+}
+
+fn is_profile(e: &Element) -> bool {
+    matches!(e, Element::Profile { .. })
 }
 
 /// ΔX, ΔY, ΔZ zwischen den Endpunkten der kürzesten Strecke stehen genau dann im Ergebnis,
@@ -591,8 +739,9 @@ impl MeasureDialog {
             hovered_value: None,
             hovered_block: None,
             chosen: [None, None],
+            waiting: [None, None],
             warm: None,
-            stand: stand(state),
+            stand: stand(state, &[None, None]),
             generation: 0,
             log: Arc::default(),
             copied: None,
@@ -609,6 +758,7 @@ impl MeasureDialog {
     /// freigegeben.
     pub fn finish(state: &mut AppState) {
         state.measure_bodies.clear();
+        planora_measure::release_cache();
         state.measure_pick = None;
         state.measure_view = None;
         state.set_dialog_marks(Vec::new());
@@ -639,9 +789,12 @@ impl MeasureDialog {
         std::mem::take(&mut self.config_changed).then(|| self.config())
     }
 
-    /// Rechnet gerade ein Auftrag (Paar oder Einzelwerte)?
+    /// Rechnet gerade ein Auftrag (Paar oder Einzelwerte), oder wartet eine Auswahl auf das Netz
+    /// ihres Netz-Körpers?
     pub fn busy(&self) -> bool {
-        self.job.is_some() || self.values_jobs.iter().any(Option::is_some)
+        self.job.is_some()
+            || self.values_jobs.iter().any(Option::is_some)
+            || self.waiting.iter().any(Option::is_some)
     }
 
     /// Block des Werts unter dem Zeiger: 0 und 1 = Auswahl, 2 = Ergebnisse des Paars.
@@ -680,6 +833,12 @@ impl MeasureDialog {
         self.log.lock().map(|l| l.clone()).unwrap_or_default()
     }
 
+    /// Körperstand der Auswahl `i` zum Messzeitpunkt (der geteilte exakte Körper, aus dem ihr
+    /// Element stammt; siehe `Chosen::solid`).
+    pub fn chosen_solid(&self, i: usize) -> Option<&Arc<Solid>> {
+        self.chosen.get(i)?.as_ref()?.solid.as_ref()
+    }
+
     /// Element der Auswahl `i` (für die Überlagerung).
     pub fn element(&self, i: usize) -> Option<&Element> {
         self.chosen.get(i)?.as_ref().map(|c| &c.element)
@@ -713,20 +872,27 @@ impl MeasureDialog {
     /// (ein exakter Körper: alle seine Flächen). Was unter dem Zeiger liegt und die Szene nicht
     /// selbst hervorhebt, bekommt seinen Umriss (Spec §12.1).
     fn publish(&mut self, state: &mut AppState) {
-        let hover = state
-            .measure_pick
-            .and_then(|p| p.hover)
-            .filter(crate::measure_overlay::hover_outlined);
+        let hover = state.measure_pick.and_then(|p| p.hover);
         self.hover_paths = match hover {
             None => None,
-            Some(t) => match self.hover_paths.take() {
-                Some((h, st, p)) if h == t && st == self.stand => Some((h, st, p)),
-                _ => Some((
-                    t,
-                    self.stand,
-                    Arc::new(crate::measure_overlay::target_paths(state, &t)),
-                )),
-            },
+            Some(t) => {
+                // Eigener Stand des Ziels unter dem Zeiger: Gehört es zur offenen Skizze, zählt
+                // ihr Stand auch ohne Skizzenauswahl (sonst bliebe der Umriss am alten Ort).
+                let now = stand(state, &[Some(t), None]);
+                match self.hover_paths.take() {
+                    Some((h, st, p)) if h == t && st == now => Some((h, st, p)),
+                    // Ein gemerkter Umriss gilt, solange Ziel und Stand gleich sind. Ohne ihn
+                    // (auch wenn `t` im letzten Bild keinen bekam, etwa ein Profil ohne Element)
+                    // wird je Bild neu geprüft.
+                    _ => crate::measure_overlay::hover_outlined(state, &t).then(|| {
+                        (
+                            t,
+                            now,
+                            Arc::new(crate::measure_overlay::target_paths(state, &t)),
+                        )
+                    }),
+                }
+            }
         };
         state.measure_view = Some(self.view());
         let mut marks = Vec::new();
@@ -749,6 +915,7 @@ impl MeasureDialog {
     fn clear(&mut self, i: usize) {
         self.sel[i] = None;
         self.chosen[i] = None;
+        self.waiting[i] = None;
         self.values_jobs[i] = None;
         if i == 0 {
             self.warm = None;
@@ -756,7 +923,9 @@ impl MeasureDialog {
     }
 
     /// Übernimmt `element` (zur Auswahl `t`) als Auswahl `i` und rechnet ihre Einzelwerte im
-    /// Hintergrund.
+    /// Hintergrund. `keep`: dieselbe Auswahl, nur nachgeführt (Neuberechnung, Ziehen); ihre
+    /// bisherigen Werte bleiben bis zum neuen Ergebnis stehen. Eine neu geklickte Auswahl zeigt
+    /// bis dahin keine Werte (die alten gehörten zu einem anderen Element, Spec 25).
     fn set_chosen(
         &mut self,
         state: &AppState,
@@ -764,6 +933,7 @@ impl MeasureDialog {
         t: &MeasureTarget,
         source: Option<BodyRef>,
         element: Element,
+        keep: bool,
     ) {
         let paths = crate::measure_overlay::selection_paths(state, t, &element);
         let el = element.clone();
@@ -772,7 +942,24 @@ impl MeasureDialog {
             wait(delay, &|| p.is_cancelled());
             single_values(&el)
         }));
-        let mut chosen = Chosen::new(source, element, paths);
+        let solid = match &element {
+            Element::Edge { solid, .. } | Element::Face { solid, .. } | Element::Body { solid } => {
+                Some(Arc::clone(solid))
+            }
+            _ => body_of(t)
+                .and_then(|b| state.bodies.get(b))
+                .filter(|b| b.kind != crate::state::BodyKind::Mesh)
+                .map(|b| Arc::clone(&b.solid)),
+        };
+        let mut chosen = Chosen::new(source, element, paths, solid);
+        // Nachgeführt: Die bisherigen Werte bleiben bis zum neuen Ergebnis stehen (beim Ziehen
+        // einer Auswahl blinken sie sonst je Bild weg, P1-18); kopieren lassen sie sich solange
+        // nicht.
+        let old = self.chosen[i].take();
+        if keep {
+            chosen.values = old.and_then(|c| c.values);
+        }
+        self.waiting[i] = None;
         chosen.section = section_body(t)
             .and_then(|b| crate::measure_target::section_contour_of(state, b))
             .cloned();
@@ -812,16 +999,31 @@ impl MeasureDialog {
     /// Übernimmt `t` in das aktive Feld; der erste Klick füllt Auswahl 1, danach ist Auswahl 2
     /// aktiv (ein dritter Klick ersetzt sie, wie Fusion).
     pub fn choose(&mut self, state: &AppState, t: MeasureTarget) {
-        let Some((t, element)) = resolve(state, &t) else {
-            return;
-        };
         let i = self.active.min(1);
         let source = body_of(&t)
             .and_then(|b| state.bodies.get(b))
             .map(|b| b.source);
+        let Some((t, element)) = resolve(state, &t) else {
+            // Netz-Körper, dessen volles Netz noch entsteht: die Auswahl steht schon, gerechnet
+            // wird, sobald das Netz fertig ist (`sync`).
+            if let Some(src) = source.filter(|_| mesh_pending(state, &t)) {
+                self.clear(i);
+                self.sel[i] = Some(t);
+                self.waiting[i] = Some(src);
+                self.active = 1;
+                self.pair = None;
+                self.arc = None;
+                self.restart();
+            }
+            return;
+        };
         self.sel[i] = Some(t);
-        self.set_chosen(state, i, &t, source, element);
+        self.set_chosen(state, i, &t, source, element, false);
         self.active = 1;
+        // Eine neue Auswahl (anders als eine nachgeführte beim Ziehen): Paar-Linie, Schild und
+        // Paarwerte gehören zur alten und fallen sofort weg (P1-25).
+        self.pair = None;
+        self.arc = None;
         if i == 0 {
             self.warm = None;
             if self.sel[1].is_none() {
@@ -846,8 +1048,10 @@ impl MeasureDialog {
     }
 
     /// Eine Auswahl hat sich geändert: Die laufende Paarrechnung wird verworfen und für die
-    /// aktuelle Auswahl neu gestartet. Das alte Paarergebnis bleibt bis zum neuen stehen; fehlt
-    /// eine der beiden Auswahlen, entfällt es sofort.
+    /// aktuelle Auswahl neu gestartet. Das alte Paarergebnis bleibt bis zum neuen stehen, wenn
+    /// die Auswahl nur nachgeführt wurde (Neuberechnung, Ziehen); eine neu gewählte Auswahl hat
+    /// es schon in [`MeasureDialog::choose`] verworfen. Fehlt eine der beiden Auswahlen, entfällt
+    /// es sofort.
     fn restart(&mut self) {
         // Fallenlassen bricht den alten Auftrag ab.
         self.job = None;
@@ -894,17 +1098,57 @@ impl MeasureDialog {
         self.result = Some(r);
     }
 
+    /// Die Fläche oder Kante `t` der Auswahl `i` im jetzigen Körper: derselbe Körperstand
+    /// (`Arc`) → unverändert; sonst über den Körperstand des Messzeitpunkts wiederfinden
+    /// ([`crate::measure_topo`]). Alles andere (Netz-Körper, Punkte, ...) bleibt, wie es ist.
+    fn refound(&self, state: &AppState, i: usize, t: MeasureTarget) -> Refound {
+        let Some(old) = self.chosen[i].as_ref().and_then(|c| c.solid.as_ref()) else {
+            return Refound::Target(t);
+        };
+        let new_of = |body: usize| {
+            state
+                .bodies
+                .get(body)
+                .filter(|b| b.kind != crate::state::BodyKind::Mesh)
+                .map(|b| &b.solid)
+        };
+        match t {
+            MeasureTarget::Face(r) => match new_of(r.body) {
+                Some(new) if !Arc::ptr_eq(old, new) => {
+                    match crate::measure_topo::refind_face(old, r.face, new) {
+                        Some(face) => Refound::Target(MeasureTarget::Face(FaceRef { face, ..r })),
+                        None => Refound::Lost,
+                    }
+                }
+                _ => Refound::Target(t),
+            },
+            MeasureTarget::Edge(r) => match new_of(r.body) {
+                Some(new) if !Arc::ptr_eq(old, new) => {
+                    match crate::measure_topo::refind_edge(old, r.edge, new) {
+                        Some(edge) => Refound::Target(MeasureTarget::Edge(EdgeRef { edge, ..r })),
+                        None => Refound::Lost,
+                    }
+                }
+                _ => Refound::Target(t),
+            },
+            _ => Refound::Target(t),
+        }
+    }
+
     /// Nach einer Neuberechnung: jede Auswahl über ihre Körperquelle wiederfinden; fehlt der
     /// Körper oder das Element darin, wird nur diese Auswahl geleert. Ein unverändertes Element
     /// behält seine Werte. `true`, wenn sich mindestens eine Auswahl geändert hat.
-    fn revalidate(&mut self, state: &AppState) -> bool {
+    fn revalidate(&mut self, state: &mut AppState) -> bool {
         let mut changed = false;
         let mut cleared = false;
         for i in 0..2 {
             let Some(t) = self.sel[i] else {
                 continue;
             };
-            let source = self.chosen[i].as_ref().and_then(|c| c.source);
+            let source = self.chosen[i]
+                .as_ref()
+                .and_then(|c| c.source)
+                .or(self.waiting[i]);
             let moved = match source {
                 Some(src) => state
                     .bodies
@@ -913,14 +1157,37 @@ impl MeasureDialog {
                     .map(|b| with_body(t, b)),
                 None => Some(t),
             };
+            // Das volle Netz des Netz-Körpers entsteht noch: Auswahl (und bisherige Werte)
+            // halten, nichts neu rechnen; `sync` prüft je Bild, bis es fertig ist.
+            if let Some(m) = moved.filter(|m| mesh_pending(state, m)) {
+                self.sel[i] = Some(m);
+                self.waiting[i] = source;
+                continue;
+            }
+            // Flächen und Kanten: Hat sich der Körper geändert, über den alten Körperstand im
+            // neuen wiederfinden; nicht eindeutig heißt leeren (mit Hinweis), nie falsch zuordnen.
+            let moved = match moved {
+                Some(m) => match self.refound(state, i, m) {
+                    Refound::Target(m) => Some(m),
+                    Refound::Lost => {
+                        self.clear(i);
+                        cleared = true;
+                        changed = true;
+                        state.info = Some(tr!("measure-selection-lost"));
+                        continue;
+                    }
+                },
+                None => None,
+            };
             match moved.and_then(|t| resolve(state, &t)) {
                 Some((t, element)) => {
                     self.sel[i] = Some(t);
+                    self.waiting[i] = None;
                     let same = self.chosen[i]
                         .as_ref()
                         .is_some_and(|c| same_element(&c.element, &element));
                     if !same {
-                        self.set_chosen(state, i, &t, source, element);
+                        self.set_chosen(state, i, &t, source, element, true);
                         if i == 0 {
                             self.warm = None;
                         }
@@ -949,11 +1216,14 @@ impl MeasureDialog {
         if state.measure_pick.is_none() {
             state.measure_pick = Some(self.pick());
         }
+        // Profile gelöschter Skizzen nicht weiter aufheben (P1-33).
+        state.measure_profiles.prune(&state.document);
         if self.drop_stale_sections(state) {
             self.restart();
         }
-        let now = stand(state);
-        if now != self.stand {
+        let now = stand(state, &self.sel);
+        // Wartet eine Auswahl auf ihr Netz, wird je Bild nachgesehen, ob es fertig ist.
+        if now != self.stand || self.waiting.iter().any(Option::is_some) {
             self.stand = now;
             if self.sel.iter().any(Option::is_some) && self.revalidate(state) {
                 self.restart();
@@ -976,7 +1246,15 @@ impl MeasureDialog {
                     }
                     fresh = true;
                 }
-                Poll::Lost => self.values_jobs[i] = None,
+                // Verloren: übernommene alte Werte nicht ohne „rechnet …“ (und kopierbar)
+                // stehen lassen.
+                Poll::Lost => {
+                    self.values_jobs[i] = None;
+                    if let Some(c) = &mut self.chosen[i] {
+                        c.values = None;
+                    }
+                    fresh = true;
+                }
             }
         }
         if let Some(job) = &self.job {
@@ -1134,26 +1412,22 @@ impl MeasureDialog {
                 egui::ComboBox::from_id_salt("measure_secondary")
                     .selected_text(name(self.secondary))
                     .show_ui(ui, |ui| {
-                        for s in [
-                            None,
-                            Some(SecondaryUnit::Mm),
-                            Some(SecondaryUnit::Cm),
-                            Some(SecondaryUnit::M),
-                            Some(SecondaryUnit::In),
-                            Some(SecondaryUnit::Ft),
-                        ] {
+                        for s in std::iter::once(None).chain(SecondaryUnit::ALL.map(Some)) {
                             ui.selectable_value(&mut self.secondary, s, name(s));
                         }
                     });
                 ui.end_row();
 
                 ui.label("");
-                if ui
-                    .add(crate::icons::button(
-                        crate::icons::Icon::Redo,
-                        tr!("measure-restart"),
-                    ))
-                    .clicked()
+                let dark = ui.visuals().dark_mode;
+                if crate::icons::source_button(
+                    ui,
+                    restart_icon(),
+                    &tr!("measure-restart"),
+                    dark,
+                    false,
+                )
+                .clicked()
                 {
                     // Gleich hier: das Feld zeigt im selben Bild „Auswählen“.
                     self.restart_selection();
@@ -1235,7 +1509,7 @@ impl MeasureDialog {
             .num_columns(3)
             .show(ui, |ui| {
                 for v in &values {
-                    ui.label(&v.label);
+                    ui.label(v.id.label());
                     if v.measurable() {
                         let text = value_text(v.mm, v.kind, self.precision, self.secondary);
                         let r = ui
@@ -1245,7 +1519,8 @@ impl MeasureDialog {
                             self.hovered_value = Some(v.id);
                             self.hovered_block = Some(block);
                         }
-                        if r.clicked() {
+                        // Während der Rechnung steht noch der alte Wert: nicht kopieren (P1-25).
+                        if r.clicked() && !computing {
                             actions.push(Action::Copy {
                                 text: copy_text(v.mm, v.kind, self.precision),
                                 block,
@@ -1261,7 +1536,10 @@ impl MeasureDialog {
                             ui.label("");
                         }
                     } else {
-                        ui.weak(tr!("measure-not-measurable"));
+                        ui.weak(
+                            v.hint
+                                .map_or_else(|| tr!("measure-not-measurable"), ValueHint::text),
+                        );
                         ui.label("");
                     }
                     ui.end_row();
@@ -1300,6 +1578,10 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
     }
     if let Some(cfg) = change {
         ws.config.measure = cfg.clone();
-        let _ = Config::update_at(&ws.config_path, |c| c.measure = cfg);
+        // Misslingt das Schreiben, gelten die Einstellungen bis zum Beenden; die Meldung zeigt
+        // es, auch wenn das Fenster im selben Bild schließt (P1-35).
+        if Config::update_at(&ws.config_path, |c| c.measure = cfg).is_err() {
+            ws.active_tab_mut().state.message = Some(tr!("measure-settings-not-saved"));
+        }
     }
 }

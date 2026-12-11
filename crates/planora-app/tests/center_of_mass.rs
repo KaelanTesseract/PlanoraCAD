@@ -433,6 +433,32 @@ fn center_of_mass_geometric_when_none_have_material() {
     assert_eq!(f.glyphs.len(), 1, "ein Symbol");
 }
 
+/// Fehlertexte als Schlüssel (P1-24): Der Grund steht ohne Text im Ergebnis; nach einem
+/// Sprachwechsel zeigt schon das nächste Bild ihn in der neuen Sprache, ohne neue Rechnung.
+#[test]
+fn center_of_mass_warning_follows_the_language() {
+    let mut a = App::bare_cubes("planora-schwerpunkt-sprache");
+    a.make_both();
+    let key1 = key_of(a.st(), 1);
+    let pla = builtin("pla").unwrap().clone();
+    a.state().document.assign_material(&[key1], &pla);
+    a.computed();
+    let missing = a.st().bodies[0].name.clone();
+    assert_eq!(
+        a.st().com_view[&1].status,
+        ComStatus::MaterialMissing(vec![missing.clone()])
+    );
+    assert_eq!(
+        center_of_mass::row_hint(a.st(), 1),
+        format!("Material fehlt bei: {missing}")
+    );
+    let english = planora_i18n::with_lang(&planora_i18n::english(), || {
+        a.settle(1);
+        center_of_mass::row_hint(a.st(), 1)
+    });
+    assert_eq!(english, format!("Material missing for: {missing}"));
+}
+
 #[test]
 fn center_of_mass_warns_when_mixed() {
     // Gemischt mit/ohne Material: kein Symbol, Eintrag mit Warnsymbol und Tooltip
@@ -983,4 +1009,226 @@ fn delete_key_deletes_the_selected_analysis() {
     assert!(a.analyses().is_empty(), "Entf löscht die gewählte Analyse");
     assert_eq!(a.st().bodies.len(), bodies, "kein Körper gelöscht");
     assert_eq!(a.undo_label().as_deref(), Some("Analyse löschen"));
+}
+
+/// P1-13: Ein ausgeblendeter Schwerpunkt ist kein Messpunkt. Ist er gewählt und wird dann
+/// ausgeblendet, wird die Auswahl leer; fangen lässt er sich nicht mehr.
+#[test]
+fn hidden_center_of_mass_is_not_a_measure_point() {
+    let mut r = Rig::new("planora-schwerpunkt-verborgen");
+    r.state().set_body_selection(vec![0, 1]);
+    commands::run_action(&mut r.ws, Action::CenterOfMass);
+    let ok = r.settle(3).at(&tr("analysis-ok"));
+    r.click(ok);
+    r.computed();
+    commands::run_action(&mut r.ws, Action::Measure);
+    r.computed();
+    let at = r.screen(DVec3::new(17.5, 5.0, 5.0));
+    r.click(at);
+    let sel = r.ws.active_tab().measure_dialog.as_ref().unwrap().sel;
+    assert_eq!(sel[0], Some(MeasureTarget::CenterOfMass(1)));
+    r.state().document.set_analysis_visible(1, false);
+    r.settle(3);
+    let sel = r.ws.active_tab().measure_dialog.as_ref().unwrap().sel;
+    assert_eq!(
+        sel[0], None,
+        "hidden center of mass must leave the selection"
+    );
+    let cursor = glam::Vec2::new(at.x, at.y);
+    assert_eq!(center_of_mass::glyph_at(r.state(), cursor, VIEW), None);
+}
+
+/// P1-35: Ist die Grenze der Analysen erreicht, meldet OK das, statt still nichts zu tun.
+#[test]
+fn limit_of_analyses_gives_a_message() {
+    let mut a = Rig::new("planora-schwerpunkt-grenze");
+    let key = key_of(a.state(), 0);
+    let max = planora_feature::MAX_ANALYSES;
+    for _ in 0..max {
+        assert_ne!(a.state().document.add_center_of_mass(vec![key]), 0);
+    }
+    a.state().message = None;
+    let id = center_of_mass::CenterOfMassDialog::new(vec![key]).apply(a.state());
+    assert_eq!(id, 0);
+    assert_eq!(a.state().document.materials().analyses.len(), max);
+    assert_eq!(
+        a.state().message,
+        Some(planora_i18n::tr!(
+            "analysis-limit-reached",
+            max = max.to_string()
+        ))
+    );
+}
+
+/// P1-35: Andere Gründe, aus denen keine Analyse entsteht (hier zu viele Körper), melden nicht
+/// fälschlich die Grenze der Analysen.
+#[test]
+fn too_many_bodies_is_not_the_analysis_limit() {
+    let mut a = Rig::new("planora-schwerpunkt-zu-viele");
+    let bodies: Vec<BodyKey> = (0..=planora_feature::MAX_ANALYSIS_BODIES as u32)
+        .map(|index| BodyKey {
+            feature: u64::MAX,
+            index,
+        })
+        .collect();
+    a.state().message = None;
+    let id = center_of_mass::CenterOfMassDialog::new(bodies).apply(a.state());
+    assert_eq!(id, 0);
+    assert!(a.state().document.materials().analyses.is_empty());
+    assert_eq!(a.state().message, None);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Task 15: Testlücken 10b (P1-39)
+// ---------------------------------------------------------------------------------------------
+
+/// Legt mit dem Fenster die Analyse der Würfel 0 und 1 an und rechnet fertig.
+fn rig_with_analysis(prefix: &str) -> Rig {
+    let mut r = Rig::new(prefix);
+    r.state().set_body_selection(vec![0, 1]);
+    commands::run_action(&mut r.ws, Action::CenterOfMass);
+    let ok = r.settle(3).at(&tr("analysis-ok"));
+    r.click(ok);
+    r.computed();
+    r
+}
+
+/// Eine Geometrieänderung (Würfel 1 um 10 in x verschoben) verschiebt Schwerpunkt und Symbol.
+#[test]
+fn com_glyph_moves_after_a_geometry_change() {
+    let mut r = rig_with_analysis("planora-schwerpunkt-geometrie");
+    let before = DVec3::new(17.5, 5.0, 5.0);
+    assert!(near(
+        center_of_mass::point_of(r.state(), 1).unwrap(),
+        before
+    ));
+    let f = r.computed();
+    assert_eq!(f.glyphs.len(), 1);
+    assert!(
+        f.glyphs[0].distance(r.screen(before)) < 1.0,
+        "{:?}",
+        f.glyphs
+    );
+    r.state().move_body(1, DVec3::new(10.0, 0.0, 0.0)).unwrap();
+    let f = r.computed();
+    let after = DVec3::new(22.5, 5.0, 5.0);
+    let p = center_of_mass::point_of(r.state(), 1).unwrap();
+    assert!(near(p, after), "{p:?}");
+    assert_eq!(f.glyphs.len(), 1);
+    assert!(
+        f.glyphs[0].distance(r.screen(after)) < 1.0,
+        "Symbol bei {:?} statt {:?}",
+        f.glyphs[0],
+        r.screen(after)
+    );
+    assert!(
+        f.glyphs[0].distance(r.screen(before)) > 5.0,
+        "Symbol gewandert"
+    );
+}
+
+fn dialog(r: &Rig) -> &measure_dialog::MeasureDialog {
+    r.ws.active_tab().measure_dialog.as_ref().unwrap()
+}
+
+/// Messen am Schwerpunkt, dann Körper löschen: Mit einem Rest folgt der Punkt dem neuen
+/// Schwerpunkt; ohne Körper fällt er aus der Auswahl (kein alter Wert, kein Absturz).
+#[test]
+fn measuring_after_deleting_the_body_clears_the_point() {
+    let mut r = rig_with_analysis("planora-schwerpunkt-messen-loeschen");
+    commands::run_action(&mut r.ws, Action::Measure);
+    r.computed();
+    let at = r.screen(DVec3::new(17.5, 5.0, 5.0));
+    r.click(at);
+    assert_eq!(dialog(&r).sel[0], Some(MeasureTarget::CenterOfMass(1)));
+    r.state().delete_body(0).unwrap();
+    r.computed();
+    assert!(near(
+        center_of_mass::point_of(r.state(), 1).unwrap(),
+        DVec3::new(30.0, 5.0, 5.0)
+    ));
+    assert_eq!(dialog(&r).sel[0], Some(MeasureTarget::CenterOfMass(1)));
+    let start = std::time::Instant::now();
+    let x = |r: &Rig| {
+        dialog(r).result.as_ref().and_then(|res| {
+            res.sel[0]
+                .iter()
+                .find(|v| v.id == measure_dialog::ValueId::X)
+                .map(|v| v.mm)
+        })
+    };
+    while x(&r).is_none_or(|v| (v - 30.0).abs() > 1e-6) && start.elapsed().as_secs() < 30 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        r.frame(vec![]);
+    }
+    assert!((x(&r).unwrap() - 30.0).abs() < 1e-6, "X folgt dem Rest");
+    r.state().delete_body(0).unwrap();
+    r.computed();
+    r.settle(3);
+    assert!(center_of_mass::point_of(r.state(), 1).is_none());
+    assert_eq!(dialog(&r).sel[0], None, "Punkt ohne Körper weg");
+    assert!(
+        dialog(&r)
+            .result
+            .as_ref()
+            .is_none_or(|res| res.sel[0].is_empty()),
+        "kein alter Wert"
+    );
+}
+
+/// Eine Kante eines dritten Körpers (nicht in der Analyse) läuft unter dem Symbol durch: Beim
+/// Markieren von Kanten wählt der Klick auf das Symbol diese Kante; beim Messen ist die Kante
+/// knapp neben dem Symbol wählbar.
+#[test]
+fn edge_next_to_the_glyph_is_still_pickable() {
+    let mut r = rig_with_analysis("planora-schwerpunkt-kante");
+    // Würfel 2 bei x 12,5..22,5, y 5..15, z −5..5: seine Kante y = 5, z = 5 läuft durch den
+    // Schwerpunkt (17,5; 5; 5) der beiden anderen.
+    r.state().create_box(DVec3::splat(10.0)).unwrap();
+    let lo = r.state().bodies[2].bounds.0;
+    r.state()
+        .move_body(2, DVec3::new(12.5, 5.0, -5.0) - lo)
+        .unwrap();
+    r.computed();
+    // Ein neuer Körper richtet die Ansicht neu aus: wieder wie die anderen Tests zielen.
+    aim(r.state());
+    let f = r.computed();
+    let com = DVec3::new(17.5, 5.0, 5.0);
+    assert!(near(center_of_mass::point_of(r.state(), 1).unwrap(), com));
+    assert_eq!(f.glyphs.len(), 1);
+    let at = r.screen(com);
+    assert!(at.x < 700.0, "{at:?} liegt nicht neben dem Fenster");
+    // Markieren von Kanten: der Klick auf das Symbol trifft die Kante darunter.
+    r.state().edge_picking = true;
+    r.click(at);
+    let marked = r.state().marked_edges.clone();
+    assert_eq!(marked.len(), 1, "Kante markiert: {marked:?}");
+    assert_eq!(marked[0].body, 2);
+    assert_eq!(r.state().selected_analysis_id(), None);
+    r.state().edge_picking = false;
+    r.state().marked_edges.clear();
+    // Messen: auf dem Symbol der Schwerpunkt, knapp daneben auf der Kante die Kante.
+    commands::run_action(&mut r.ws, Action::Measure);
+    r.computed();
+    r.frame(vec![Event::PointerMoved(at)]);
+    assert_eq!(
+        r.state().measure_pick.and_then(|m| m.hover),
+        Some(MeasureTarget::CenterOfMass(1))
+    );
+    // Richtung −x (nach +x verdeckt Würfel 1 die Kante in dieser Ansicht).
+    let along = r.screen(DVec3::new(15.0, 5.0, 5.0)) - at;
+    let dir = along / along.length();
+    let beside = at + dir * (center_of_mass::GLYPH_RADIUS + 4.0);
+    r.frame(vec![Event::PointerMoved(beside)]);
+    let hover = r.state().measure_pick.and_then(|m| m.hover);
+    assert!(
+        matches!(hover, Some(MeasureTarget::Edge(e)) if e.body == 2),
+        "Kante neben dem Symbol: {hover:?}"
+    );
+    r.click(beside);
+    let sel = r.ws.active_tab().measure_dialog.as_ref().unwrap().sel;
+    assert!(
+        matches!(sel[0], Some(MeasureTarget::Edge(e)) if e.body == 2),
+        "{sel:?}"
+    );
 }

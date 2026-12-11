@@ -86,6 +86,23 @@ pub struct Solid {
 }
 
 impl Solid {
+    /// Derselbe Körper mit umgekehrter Orientierung: Jede Fläche kehrt `same_sense` um, jede
+    /// Schleife läuft andersherum ([`Loop::reversed`]). Für Schalen, die nach innen gekehrt
+    /// gelesen wurden (negatives Volumen); zweimal gedreht ergibt das Original.
+    pub fn turned_inside_out(&self) -> Solid {
+        let mut s = self.clone();
+        let ids: Vec<Id<Face>> = s.faces.iter().map(|(id, _)| id).collect();
+        for id in ids {
+            let f = &mut s.faces[id];
+            f.same_sense = !f.same_sense;
+            f.outer = f.outer.reversed();
+            for lp in &mut f.inner {
+                *lp = lp.reversed();
+            }
+        }
+        s
+    }
+
     /// Weist allen noch nicht zugewiesenen Marken (`origin == 0`) die Herkunft `origin` zu.
     /// Flächen ohne Marke und bereits zugewiesene Marken bleiben unverändert.
     pub fn assign_origin(&mut self, origin: u64) {

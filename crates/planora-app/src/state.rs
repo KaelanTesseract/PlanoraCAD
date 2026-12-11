@@ -176,13 +176,29 @@ impl SceneLook {
     }
 }
 
+/// Körper, deren Flächen die Szene ganz färbt ([`AppState::scene_marks`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct BodyMarkKey {
+    /// Ziel beim Ziehen eines Materials.
+    drop: Option<usize>,
+    /// Mehrfachauswahl (ab zwei Körpern).
+    selected: Vec<usize>,
+}
+
 /// Sichtbarer Körper, abgeleitet aus dem Feature-Dokument (nie direkt verändert).
 pub struct Body {
     pub name: String,
     pub kind: BodyKind,
     /// Verweis auf den Körper im Dokument.
     pub source: BodyRef,
-    pub solid: Solid,
+    /// Exakter Körper, geteilt: Bleibt der Körper bei einer Neuberechnung gleich (gleiche
+    /// Quelle, gleicher [`Body::stamp`]), behält er denselben `Arc` (die Zwischenspeicher von
+    /// Messen und Masseneigenschaften greifen weiter). Netz-Körper: leer.
+    pub solid: Arc<Solid>,
+    /// Stand des Körpers ([`body_stamp`]: Anzeige-Netz und Flächenmarken; Netz-Körper nur
+    /// [`mesh_stamp`]): Gleich heißt Geometrie, Nummerierung von Flächen und Kanten und die
+    /// Flächenmarken unverändert.
+    pub stamp: u64,
     pub mesh: Mesh,
     pub mass: MassProperties,
     /// Achsenparallele Hülle `(min, max)` in Millimetern.
@@ -266,6 +282,10 @@ pub struct AppState {
     /// Stand der Aussehens-Daten, aus dem `scene` gebaut ist; weicht das Dokument ab (Zuweisen,
     /// Entfernen, Ersetzen, Rückgängig), baut [`AppState::sync_scene_styles`] die Szene neu.
     scene_look: SceneLook,
+    /// Körper, deren Flächen die Szene `scene` ganz färbt (Ziel beim Ziehen eines Materials,
+    /// Mehrfachauswahl, Z-10b-3); weicht [`AppState::body_mark_key`] ab, baut
+    /// [`AppState::sync_body_marks`] die Szene neu.
+    scene_body_marks: BodyMarkKey,
     pub dark: bool,
     pub kernel: AnalyticKernel,
     pub chord_tolerance: f64,
@@ -475,6 +495,9 @@ pub struct AppState {
     pub com_view: std::collections::BTreeMap<u32, crate::center_of_mass::ComView>,
     /// Zählt jede Änderung an `com_view` (Messen rechnet die Auswahl dann neu).
     pub com_version: u64,
+    /// Zwischenspeicher von [`AppState::title_material`]: Schlüssel (Inhaltsstand des Dokuments,
+    /// Sprache) und Text.
+    title_material_cache: RefCell<Option<((u64, planora_i18n::Lang), String)>>,
     /// Vorschau des offenen Querschnitt-Fensters (10c); geht vor den Querschnitten des
     /// Dokuments ([`AppState::active_section`]).
     pub section_live: Option<crate::section_analysis::SectionLive>,
@@ -1178,6 +1201,38 @@ struct SketchFit {
 /// Nächste Kennung für [`AppState::instance`].
 static NEXT_INSTANCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+thread_local! {
+    /// Anzahl der Rechnungen von [`Document::title_material_auto`] über
+    /// [`AppState::title_material`] in diesem Thread (für Tests).
+    static TITLE_MATERIAL_RUNS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Wie oft [`AppState::title_material`] in diesem Thread neu gerechnet hat (nur für Tests).
+#[doc(hidden)]
+pub fn title_material_computations_for_tests() -> u64 {
+    TITLE_MATERIAL_RUNS.with(Cell::get)
+}
+
+impl AppState {
+    /// Automatischer Werkstoff des Schriftfelds ([`Document::title_material_auto`]), je
+    /// Inhaltsstand des Dokuments und Sprache nur einmal gerechnet (P1-22): Die Zeichnung fragt
+    /// ihn in jedem Bild.
+    pub fn title_material(&self) -> String {
+        let count = self.document.content_edit_count();
+        let lang = planora_i18n::current();
+        if let Some(((n, l), text)) = &*self.title_material_cache.borrow()
+            && *n == count
+            && l.id() == lang.id()
+        {
+            return text.clone();
+        }
+        TITLE_MATERIAL_RUNS.with(|c| c.set(c.get() + 1));
+        let text = self.document.title_material_auto();
+        *self.title_material_cache.borrow_mut() = Some(((count, lang), text.clone()));
+        text
+    }
+}
+
 impl Default for AppState {
     fn default() -> Self {
         Self::new()
@@ -1199,6 +1254,7 @@ impl AppState {
             scene: Arc::new(SceneData::default()),
             scene_version: 0,
             scene_look: SceneLook::default(),
+            scene_body_marks: BodyMarkKey::default(),
             dark: true,
             kernel: AnalyticKernel::default(),
             chord_tolerance,
@@ -1277,6 +1333,7 @@ impl AppState {
             mass_cache: crate::mass_cache::MassCache::default(),
             com_view: std::collections::BTreeMap::new(),
             com_version: 0,
+            title_material_cache: RefCell::new(None),
             section_live: None,
             section_frames: Default::default(),
             section_cache: Default::default(),
@@ -1489,6 +1546,21 @@ impl AppState {
         }
         self.mesh_reports
             .retain(|id, _| self.document.mesh(*id).is_some());
+        // Unveränderte Körper (gleiche Quelle, gleicher Stempel) behalten ihren geteilten exakten
+        // Körper: Zwischenspeicher, die an seiner Identität hängen, gelten weiter.
+        let kept: std::collections::HashMap<BodyRef, (u64, &Arc<Solid>)> = self
+            .bodies
+            .iter()
+            .map(|b| (b.source, (b.stamp, &b.solid)))
+            .collect();
+        for b in &mut bodies {
+            if let Some(&(stamp, solid)) = kept.get(&b.source)
+                && stamp == b.stamp
+            {
+                b.solid = Arc::clone(solid);
+            }
+        }
+        drop(kept);
         self.bodies = bodies;
         self.bodies_revision += 1;
         self.forget_gone_timeline_ids();
@@ -2643,10 +2715,10 @@ impl AppState {
         self.hover = None;
         self.selection = None;
         self.refresh();
-        self.selected_body = self.body_index(BodyRef {
+        self.select_single_body(self.body_index(BodyRef {
             feature: id,
             index: 0,
-        });
+        }));
         Ok(id)
     }
 
@@ -2725,10 +2797,10 @@ impl AppState {
         self.hover = None;
         self.selection = None;
         self.refresh();
-        self.selected_body = self.body_index(BodyRef {
+        self.select_single_body(self.body_index(BodyRef {
             feature: id,
             index: 0,
-        });
+        }));
         Ok(id)
     }
 
@@ -3089,11 +3161,13 @@ impl AppState {
         let mass = mass_properties(&mesh);
         let bounds = bounds_of(&mesh);
         let mesh_inexact = !mesh.inexact_faces.is_empty() || !is_watertight(&mesh, WATERTIGHT_EPS);
+        let stamp = body_stamp(&mesh, &solid);
         Ok(Body {
             name,
             kind,
             source,
-            solid,
+            solid: Arc::new(solid),
+            stamp,
             mesh,
             mass,
             bounds,
@@ -3231,8 +3305,11 @@ impl AppState {
     }
 
     /// Hervorhebung (Hover, Auswahl) und markierte Kanten und Flächen der Szene; dieselben
-    /// nimmt die Zebra-Analyse ([`crate::zebra::sync`]).
-    pub(crate) fn scene_marks(&self) -> (Highlight, Vec<Pick>) {
+    /// nimmt die Zebra-Analyse ([`crate::zebra::sync`]). Markiert sind auch alle Flächen des
+    /// Körpers, auf den gerade ein Material gezogen wird, und bei mindestens zwei gewählten
+    /// Körpern alle Flächen jedes gewählten Körpers (Z-10b-3: der ganze Körper leuchtet, nicht
+    /// nur sein Umriss; Netzkörper ohne Flächen zeigen weiter den Umriss).
+    pub fn scene_marks(&self) -> (Highlight, Vec<Pick>) {
         let highlight = Highlight {
             hover: self.hover,
             selected: self.selection,
@@ -3245,7 +3322,53 @@ impl AppState {
             _ => None,
         }));
         marked.extend(self.plugin_marks());
+        let key = self.body_mark_key();
+        for b in key.drop.into_iter().chain(key.selected) {
+            marked.extend(self.body_face_picks(b));
+        }
         (highlight, marked)
+    }
+
+    /// Hat der Körper `b` Flächen des Kerns (Volumenkörper; Netzkörper nicht)?
+    pub fn body_has_faces(&self, b: usize) -> bool {
+        self.bodies
+            .get(b)
+            .is_some_and(|body| body.solid.faces.iter().next().is_some())
+    }
+
+    /// Alle Flächen des Körpers `b` als Auswahl der Ansicht (leer bei Netzkörpern).
+    fn body_face_picks(&self, b: usize) -> Vec<Pick> {
+        self.bodies.get(b).map_or_else(Vec::new, |body| {
+            body.solid
+                .faces
+                .iter()
+                .map(|(face, _)| Pick::Face(FaceRef { body: b, face }))
+                .collect()
+        })
+    }
+
+    /// Welche Körper die Szene ganz färbt: das Ziel beim Ziehen eines Materials und die
+    /// Mehrfachauswahl (ab zwei Körpern), je nur Körper mit Flächen.
+    fn body_mark_key(&self) -> BodyMarkKey {
+        let sel = self.body_selection();
+        BodyMarkKey {
+            drop: self.material_drop.filter(|&b| self.body_has_faces(b)),
+            selected: if sel.len() >= 2 {
+                sel.into_iter()
+                    .filter(|&b| self.body_has_faces(b))
+                    .collect()
+            } else {
+                Vec::new()
+            },
+        }
+    }
+
+    /// Baut die Szene neu, wenn sich die ganz gefärbten Körper geändert haben (je Bild aus der
+    /// Ansicht): beim Ziehen also nur, wenn ein anderer Körper unter dem Zeiger liegt.
+    pub fn sync_body_marks(&mut self) {
+        if self.body_mark_key() != self.scene_body_marks {
+            self.rebuild_scene();
+        }
     }
 
     /// Baut die Szene neu. Die Zebra-Analyse baut sie nicht: das macht [`crate::zebra::sync`]
@@ -3267,6 +3390,7 @@ impl AppState {
             })
             .collect();
         let (highlight, marked) = self.scene_marks();
+        self.scene_body_marks = self.body_mark_key();
         let styles = self.body_styles();
         self.scene_look = SceneLook::of(&self.document);
         self.scene = Arc::new(build_scene_styled(
@@ -4588,7 +4712,7 @@ impl AppState {
     /// Eckpunkte des Anzeigenetzes der Fläche, auf die `r` verweist (unter den sichtbaren
     /// Körpern); `None`, wenn sie sich nicht finden lässt.
     fn face_outline(&self, r: &planora_feature::FaceRef) -> Option<Vec<DVec3>> {
-        let solids: Vec<&Solid> = self.bodies.iter().map(|b| &b.solid).collect();
+        let solids: Vec<&Solid> = self.bodies.iter().map(|b| &*b.solid).collect();
         let found = planora_feature::resolve_face(&solids, r, &self.kernel.tolerance).ok()?;
         let mesh = &self.bodies.get(found.body)?.mesh;
         planora_feature::plane_rect::mesh_face_points(mesh, found.face)
@@ -6572,6 +6696,96 @@ fn bounds_of(mesh: &Mesh) -> (DVec3, DVec3) {
     )
 }
 
+/// Schneller 64-Bit-Hash über Wörter (zwei Spuren mit Multiplizieren und Drehen, am Ende
+/// gründlich gemischt); kein Schutz gegen gezielte Kollisionen, das braucht der Stempel nicht.
+struct StampHasher {
+    a: u64,
+    b: u64,
+    n: u64,
+}
+
+impl StampHasher {
+    const K1: u64 = 0x9E37_79B9_7F4A_7C15;
+    const K2: u64 = 0xC2B2_AE3D_27D4_EB4F;
+
+    fn new() -> Self {
+        StampHasher {
+            a: 0x243F_6A88_85A3_08D3,
+            b: 0x1319_8A2E_0370_7344,
+            n: 0,
+        }
+    }
+
+    fn word(&mut self, w: u64) {
+        self.a = (self.a ^ w).wrapping_mul(Self::K1).rotate_left(31);
+        self.b = (self.b.rotate_left(27) ^ w.wrapping_mul(Self::K2)).wrapping_add(self.a);
+        self.n += 1;
+    }
+
+    fn finish(self) -> u64 {
+        let mut h = self.a ^ self.b.rotate_left(17) ^ self.n.wrapping_mul(Self::K2);
+        // Abschluss wie bei splitmix64.
+        h ^= h >> 30;
+        h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        h ^= h >> 27;
+        h = h.wrapping_mul(0x94D0_49BB_1331_11EB);
+        h ^ (h >> 31)
+    }
+}
+
+/// Stempel eines exakten Körpers: [`mesh_stamp`] des Netzes und dazu die Marken der Flächen
+/// (`FaceTag`: Herkunft und Rolle). Flächenverweise entstehen aus den Marken; ändert sich nur
+/// eine Marke, muss der Körper trotzdem als geändert gelten (sonst behielte `refresh_with` den
+/// alten `Arc` mit veralteten Marken).
+pub(crate) fn body_stamp(mesh: &Mesh, solid: &Solid) -> u64 {
+    let mut h = StampHasher::new();
+    h.word(mesh_stamp(mesh));
+    h.word(solid.faces.len() as u64);
+    for (_, f) in solid.faces.iter() {
+        match &f.tag {
+            None => h.word(u64::MAX),
+            Some(tag) => {
+                h.word(tag.origin);
+                h.word(tag.role.len() as u64);
+                for chunk in tag.role.as_bytes().chunks(8) {
+                    let mut w = [0u8; 8];
+                    w[..chunk.len()].copy_from_slice(chunk);
+                    h.word(u64::from_le_bytes(w));
+                }
+            }
+        }
+    }
+    h.finish()
+}
+
+/// Bitmuster-Hash des Körpernetzes (Positionen, Indizes, FaceRanges mit Flächen-Id, Kanten-Ids
+/// der edge_lines). Gleich ⇔ Geometrie und Nummerierung unverändert (bis auf Hash-Kollision).
+pub(crate) fn mesh_stamp(mesh: &Mesh) -> u64 {
+    let mut h = StampHasher::new();
+    // Längen vorweg, damit sich Abschnitte nicht gegeneinander verschieben können.
+    h.word(mesh.positions.len() as u64);
+    h.word(mesh.indices.len() as u64);
+    h.word(mesh.face_ranges.len() as u64);
+    h.word(mesh.edge_lines.len() as u64);
+    for p in &mesh.positions {
+        h.word(p.x.to_bits());
+        h.word(p.y.to_bits());
+        h.word(p.z.to_bits());
+    }
+    for pair in mesh.indices.chunks(2) {
+        let hi = pair.get(1).copied().unwrap_or(u32::MAX);
+        h.word(u64::from(pair[0]) | (u64::from(hi) << 32));
+    }
+    for r in &mesh.face_ranges {
+        h.word(r.face.index() as u64);
+        h.word(u64::from(r.first_index) | (u64::from(r.index_count) << 32));
+    }
+    for e in &mesh.edge_lines {
+        h.word(e.edge.index() as u64);
+    }
+    h.finish()
+}
+
 /// Meldung zu einem Feature, das nicht berechnet werden konnte.
 fn status_message(status: Option<FeatureStatus>) -> String {
     match status {
@@ -6749,6 +6963,15 @@ impl AppState {
         self.selected_bodies = list;
     }
 
+    /// Setzt `selected_body` und beendet die Strg-Liste (jede Zuweisung außerhalb von
+    /// `set_body_selection`/`toggle_body_selected`): Wählt ein Befehl seinen Ergebniskörper,
+    /// gilt nur noch dieser, auch wenn er denselben Index hat wie der Anker der Liste (wie
+    /// Fusion, P1-35).
+    pub fn select_single_body(&mut self, b: Option<usize>) {
+        self.clear_body_selection_list();
+        self.selected_body = b;
+    }
+
     /// Verwirft die Strg-Klick-Liste (es bleibt höchstens `selected_body` gewählt).
     fn clear_body_selection_list(&mut self) {
         self.selected_bodies.clear();
@@ -6861,10 +7084,10 @@ impl AppState {
                 self.selection = None;
                 self.selected_feature = None;
                 self.refresh();
-                self.selected_body = self.body_index(BodyRef {
+                self.select_single_body(self.body_index(BodyRef {
                     feature: id,
                     index: 0,
-                });
+                }));
                 Ok(id)
             }
             Err(e) => self.fail(e.to_string()),
@@ -7108,7 +7331,7 @@ impl AppState {
                         })
                     })
                     .collect();
-                self.selected_body = shown.first().copied();
+                self.select_single_body(shown.first().copied());
                 self.frame_bodies(&shown);
                 Ok(ids)
             }
@@ -7255,4 +7478,36 @@ fn paste_is_fixed(sk: &Sketch, curves: &[CurveId], points: &[PointId]) -> bool {
         sk.check_transform(&set, &probe),
         Err(TransformBlock::FixedInSet(_) | TransformBlock::BoundToFixed(_))
     )
+}
+
+#[cfg(test)]
+mod stamp_tests {
+    use super::*;
+    use planora_kernel::FaceTag;
+
+    /// Ändert sich nur die Marke einer Fläche (Netz gleich), ändert sich der Stempel trotzdem.
+    #[test]
+    fn face_tags_change_the_stamp() {
+        let tol = planora_math::Tolerance::default();
+        let mut solid = planora_kernel::primitives::make_box(DVec3::splat(10.0), &tol).unwrap();
+        let f = solid.faces.iter().next().unwrap().0;
+        solid.faces[f].tag = Some(FaceTag {
+            origin: 1,
+            role: "Deckel".into(),
+        });
+        let mesh = tessellate(&solid, &TessellationOptions::default()).unwrap();
+        let before = body_stamp(&mesh, &solid);
+        assert_eq!(before, body_stamp(&mesh, &solid), "deterministic");
+        solid.faces[f].tag.as_mut().unwrap().role = "Boden".into();
+        let renamed = body_stamp(&mesh, &solid);
+        assert_ne!(before, renamed, "role is part of the stamp");
+        solid.faces[f].tag.as_mut().unwrap().origin = 2;
+        assert_ne!(
+            renamed,
+            body_stamp(&mesh, &solid),
+            "origin is part of the stamp"
+        );
+        solid.faces[f].tag = None;
+        assert_ne!(before, body_stamp(&mesh, &solid), "missing tag differs");
+    }
 }

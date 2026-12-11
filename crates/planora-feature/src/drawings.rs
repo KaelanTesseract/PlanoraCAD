@@ -272,6 +272,7 @@ impl Document {
         stamp: &Stamp,
         unit: DisplayUnit,
     ) -> Result<DrawingId, FeatureError> {
+        let unit = file_unit(unit);
         let project = match self.project_info {
             Some(_) => None,
             None => {
@@ -353,6 +354,7 @@ impl Document {
         id: DrawingId,
         unit: DisplayUnit,
     ) -> Result<(), FeatureError> {
+        let unit = file_unit(unit);
         self.update_drawing(id, |d| d.unit = unit)
     }
 
@@ -576,4 +578,14 @@ impl Document {
         self.next_drawing = next_drawing;
         Ok(())
     }
+}
+
+/// Einheit, die eine Zeichnung in der Datei tragen kann: cm und m stehen nicht im Dokument
+/// (sonst bräuchte es Format 35); sie fallen auf mm zurück, in Testläufen schlägt es an.
+fn file_unit(unit: DisplayUnit) -> DisplayUnit {
+    debug_assert!(
+        DisplayUnit::DRAWING.contains(&unit),
+        "a drawing cannot carry {unit:?}"
+    );
+    unit.for_drawing()
 }

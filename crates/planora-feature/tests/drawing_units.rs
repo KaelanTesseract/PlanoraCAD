@@ -128,3 +128,32 @@ fn tolerance_message_uses_the_drawing_unit() {
     assert!(angle.contains("1000 °"), "{angle}");
     assert!(!angle.contains(" in") && !angle.contains("mm"), "{angle}");
 }
+
+#[test]
+fn a_drawing_never_carries_cm_or_m() {
+    // Nur mm und Zoll stehen in der Datei (cm/m bräuchten Format 35). Im Entwicklungslauf schlägt
+    // die Prüfung an; im Release gilt der Rückfall auf mm.
+    for unit in [DisplayUnit::Zentimeter, DisplayUnit::Meter] {
+        let create = std::panic::catch_unwind(|| {
+            let mut d = Document::new();
+            let id = d
+                .add_drawing_stamped_in("Z", A4, Projection::First, &stamp(), unit)
+                .unwrap();
+            d.drawing(id).unwrap().unit
+        });
+        let set = std::panic::catch_unwind(|| {
+            let mut d = Document::new();
+            let id = d
+                .add_drawing_stamped("Z", A4, Projection::First, &stamp())
+                .unwrap();
+            d.set_drawing_unit(id, unit).unwrap();
+            d.drawing(id).unwrap().unit
+        });
+        if cfg!(debug_assertions) {
+            assert!(create.is_err() && set.is_err());
+        } else {
+            assert_eq!(create.unwrap(), DisplayUnit::Millimeter);
+            assert_eq!(set.unwrap(), DisplayUnit::Millimeter);
+        }
+    }
+}

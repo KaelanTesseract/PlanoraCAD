@@ -298,10 +298,7 @@ impl CreateDialog {
     pub fn forget_texts(ctx: &egui::Context, instance: u64) {
         ctx.data_mut(|d| {
             for key in KEYS {
-                for unit in [
-                    planora_i18n::DisplayUnit::Millimeter,
-                    planora_i18n::DisplayUnit::Zoll,
-                ] {
+                for unit in planora_i18n::DisplayUnit::ALL {
                     d.remove::<BTreeMap<FieldKey, String>>(texts_id_in(key, instance, unit));
                 }
             }

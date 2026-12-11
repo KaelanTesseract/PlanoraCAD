@@ -74,6 +74,7 @@ pub mod measure_dialog;
 pub mod measure_format;
 pub mod measure_overlay;
 pub mod measure_target;
+pub mod measure_topo;
 pub mod mesh_body;
 pub mod min_radius_cache;
 pub mod min_radius_dialog;

@@ -1591,6 +1591,13 @@ impl Workspace {
         if !w.config.dark() {
             w.set_dark(false);
         }
+        // Doppelte Namen eigener Materialien hat das Laden aufgelöst (P1-35); das Protokoll
+        // nennt jeden, die Statuszeile einmal den ersten.
+        let renamed = std::mem::take(&mut w.config.materials.renamed);
+        if let Some((old, new)) = renamed.into_iter().next() {
+            w.active_tab_mut().state.info =
+                Some(tr!("material-config-renamed", old = old, new = new));
+        }
         w
     }
 

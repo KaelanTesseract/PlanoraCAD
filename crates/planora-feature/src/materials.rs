@@ -257,6 +257,30 @@ impl Document {
         }
     }
 
+    /// Ersetzt die Kopie des Materials `from.id` „In diesem Entwurf“ durch die Werte von `from`
+    /// (Dichte, Farbe, Glanz, Name, Gruppe; „Aus Bibliothek aktualisieren“, Spec 15). Eine
+    /// Änderung (ein Rückgängig-Schritt, Beschriftung wie „Material bearbeiten“); `false`, wenn es
+    /// keine Kopie gibt, sie schon gleich ist oder `from` ungültig ist (leerer oder zu langer
+    /// Name bei eigenen Materialien, Dichte außerhalb der Grenzen).
+    pub fn refresh_design_material(&mut self, from: &Material) -> bool {
+        let new = design_copy(from);
+        let name_ok = new.is_builtin()
+            || (!new.name.trim().is_empty() && new.name.chars().count() <= MAX_MATERIAL_TEXT_CHARS);
+        if !name_ok || !(new.density.is_finite() && new.density > 0.0 && new.density <= MAX_DENSITY)
+        {
+            return false;
+        }
+        let Some(m) = self.materials.in_design.iter_mut().find(|m| m.id == new.id) else {
+            return false;
+        };
+        if *m == new {
+            return false;
+        }
+        *m = new;
+        self.drawing_edits += 1;
+        true
+    }
+
     /// Ändert Farbe und Glanz der Material-Kopie `id` in „In diesem Entwurf“ für alle Körper mit
     /// diesem Material (Erscheinungsbild ersetzen, Spec §7); Dichte, Name und Bibliothek bleiben.
     /// Steht das Material nur in der Bibliothek, kommt erst eine Kopie in den Entwurf. Eine

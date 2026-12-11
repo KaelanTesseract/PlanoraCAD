@@ -281,7 +281,7 @@ fn no_pick_for_failed_body() {
         outer: ProfileLoop::nurbs_loop(circle).unwrap(),
         holes: vec![],
     };
-    s.bodies[0].solid = extrude(&profile, &Frame::WORLD, 20.0, &tol).unwrap();
+    s.bodies[0].solid = std::sync::Arc::new(extrude(&profile, &Frame::WORLD, 20.0, &tol).unwrap());
     s.bodies_revision += 1;
     s.document.add_section(xy(10.0));
     section_cache::update_view(&mut s, Instant::now());

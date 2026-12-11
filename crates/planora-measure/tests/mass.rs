@@ -845,3 +845,156 @@ fn thin_freeform_plate_is_exact_and_reached() {
     );
     tensor_near(m.inertia_cm, want, "Tensor");
 }
+
+/// P1-35: Der Schwerpunkt hat eine eigene Fehlerschranke (tol/10 · Diagonale). Halber Zylinder
+/// r 10, h 20 mit Freiform-Mantel bei „Niedrig“: Schwerpunkt `4r/(3π)` von der Schnittebene.
+#[test]
+fn center_of_mass_meets_its_own_tolerance() {
+    let (r, h) = (10.0, 20.0);
+    let w = std::f64::consts::FRAC_1_SQRT_2;
+    let half = NurbsCurve::new(
+        2,
+        vec![0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0],
+        vec![
+            DVec3::new(r, 0.0, 0.0),
+            DVec3::new(r, r, 0.0),
+            DVec3::new(0.0, r, 0.0),
+            DVec3::new(-r, r, 0.0),
+            DVec3::new(-r, 0.0, 0.0),
+        ],
+        vec![1.0, w, 1.0, w, 1.0],
+    )
+    .unwrap();
+    let profile = Profile {
+        outer: ProfileLoop {
+            start: DVec2::new(-r, 0.0),
+            segments: vec![
+                Segment::Line {
+                    to: DVec2::new(r, 0.0),
+                },
+                Segment::Nurbs {
+                    curve: Arc::new(half),
+                },
+            ],
+        },
+        holes: vec![],
+    };
+    let s = extrude(&profile, &Frame::WORLD, h, &tol()).unwrap();
+    assert!(
+        s.faces
+            .iter()
+            .any(|(_, f)| matches!(f.surface, Surface::Nurbs(_))),
+        "freeform side face"
+    );
+    let m = mass_properties(&s, Accuracy::Low.tolerance(), &never).unwrap();
+    let diag = (m.bbox.1 - m.bbox.0).length();
+    assert!((diag - 30.0).abs() < 1e-6, "diagonal {diag}");
+    let want = DVec3::new(0.0, 4.0 * r / (3.0 * PI), 0.5 * h);
+    let err = (m.centroid - want).length();
+    assert!(
+        err <= 1e-4 * diag,
+        "centroid {:?} instead of {want:?}: error {err:e} > {:e}",
+        m.centroid,
+        1e-4 * diag
+    );
+}
+
+/// P1-11: Eine nach innen gekehrte STEP-Schale wird beim Lesen gedreht und ist dann ein
+/// geschlossener Körper (vorher `NotSolid`).
+#[test]
+fn inside_out_step_shell_is_measurable() {
+    use planora_exchange::Progress;
+    use planora_step::{
+        ImportOptions, ReadLimits, StepBody, StepFile, StepOptions, import_bodies, write_step,
+    };
+    let cube = make_box(DVec3::splat(10.0), &tol()).unwrap();
+    // Ohne Drehen gilt der Körper nicht als geschlossen.
+    assert!(matches!(
+        mass_properties(&cube.turned_inside_out(), high(), &never),
+        Err(MassError::NotSolid)
+    ));
+    let mut out = Vec::new();
+    write_step(
+        &[StepBody {
+            name: "K".into(),
+            solid: &cube,
+        }],
+        &StepOptions::new("k.step"),
+        &mut out,
+        &Progress::new(),
+    )
+    .unwrap();
+    // Sinn aller Flächen und Ränder tauschen: in sich stimmig, aber nach innen gekehrt.
+    let text: String = String::from_utf8(out)
+        .unwrap()
+        .lines()
+        .map(|l| {
+            let face = ["ADVANCED_FACE(", "FACE_OUTER_BOUND(", "FACE_BOUND("]
+                .iter()
+                .any(|k| l.contains(k));
+            match (face, l.strip_suffix(".T.);"), l.strip_suffix(".F.);")) {
+                (true, Some(h), _) => format!("{h}.F.);"),
+                (true, _, Some(h)) => format!("{h}.T.);"),
+                _ => l.to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let file = StepFile::parse(text.into_bytes(), &ReadLimits::DEFAULT, &Progress::new()).unwrap();
+    let imp = import_bodies(&file, &ImportOptions::default(), &Progress::new()).unwrap();
+    let body = &imp.bodies[0];
+    assert!(body.shell_turned);
+    let n = body.outcome.as_ref().expect("imported");
+    let m = mass_properties(&n.solid, high(), &never).expect("measurable");
+    assert!((m.volume - 1000.0).abs() <= 1e-9, "{}", m.volume);
+}
+
+/// Platte mit Freiformloch (`blob`) und 12 Bohrungen: genug gekrümmte Flächen, dass die Flächen
+/// parallel rechnen.
+fn plate_with_many_curved_holes() -> Solid {
+    let mut holes = vec![ProfileLoop::nurbs_loop(blob()).unwrap()];
+    holes.extend((0..12).map(|k| {
+        let a = k as f64 * TAU / 12.0;
+        ProfileLoop::circle(DVec2::new(20.0 * a.cos(), 20.0 * a.sin()), 2.0)
+    }));
+    let profile = Profile {
+        outer: ProfileLoop::rectangle(DVec2::splat(-30.0), DVec2::splat(30.0)),
+        holes,
+    };
+    extrude(&profile, &Frame::WORLD, 8.0, &tol()).unwrap()
+}
+
+/// Alle Zahlen eines Ergebnisses als Bitmuster.
+fn bits(m: &BodyMass) -> Vec<u64> {
+    [m.volume, m.area, m.centroid.x, m.centroid.y, m.centroid.z]
+        .into_iter()
+        .chain(m.inertia_cm.to_cols_array())
+        .chain(m.bbox.0.to_array())
+        .chain(m.bbox.1.to_array())
+        .map(f64::to_bits)
+        .collect()
+}
+
+/// Parallel (Standardpool) und nacheinander (Pool mit einem Thread) rechnen bitgleich, beim
+/// Grundkörper (rechnet ohnehin im Thread des Aufrufers) wie bei vielen gekrümmten Flächen.
+#[test]
+fn parallel_and_serial_mass_are_bit_identical() {
+    let one = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap();
+    let many = plate_with_many_curved_holes();
+    assert!(
+        many.faces
+            .iter()
+            .filter(|(_, f)| !matches!(f.surface, Surface::Plane { .. }))
+            .count()
+            >= 13
+    );
+    for s in [make_cylinder(5.0, 10.0, &tol()).unwrap(), many] {
+        let par = mass_properties(&s, high(), &never).unwrap();
+        let ser = one.install(|| mass_properties(&s, high(), &never)).unwrap();
+        assert_eq!(bits(&par), bits(&ser), "{} faces", s.faces.len());
+        assert_eq!(par.reached, ser.reached);
+    }
+}

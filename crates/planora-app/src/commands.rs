@@ -689,6 +689,24 @@ fn delete_selection(state: &mut AppState) {
         crate::browser::delete_analysis(state, id);
         return;
     }
+    // P1-10: Eine Mehrfachauswahl von Körpern (Strg-Klick, auch Netzkörper und im Browser
+    // gewählte ausgeblendete Körper) löscht alle ihre Ursprünge, mit einer gemeinsamen
+    // Rückfrage und einem Rückgängig-Schritt.
+    let bodies = state.body_selection();
+    if bodies.len() > 1 {
+        let mut ids: Vec<FeatureId> = Vec::new();
+        for b in bodies {
+            let Some(body) = state.bodies.get(b) else {
+                continue;
+            };
+            let id = state.document.naming_origin(body.source).feature;
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        crate::browser::request_delete_many(state, &ids);
+        return;
+    }
     // Zeitleiste (Spec §4.9): Entf löscht die ganze Auswahl, mit einer gemeinsamen Rückfrage.
     let picked = crate::history_bar::effective_selection(state);
     if picked.len() > 1 {

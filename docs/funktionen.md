@@ -26,6 +26,8 @@ Die Texte stammen aus der Entwicklung und sind entsprechend genau. Viele Abschni
 - [Zugänglichkeit](#zugänglichkeit)
 - [Isokurvenanalyse](#isokurvenanalyse)
 - [Krümmungskammanalyse](#krümmungskammanalyse)
+- [Messen](#messen)
+- [Material und physikalische Eigenschaften](#material-und-physikalische-eigenschaften)
 - [Feature-Baum](#feature-baum)
 - [Zeitleiste](#zeitleiste)
 - [Speichern, Projekte und Versionen](#speichern-projekte-und-versionen)
@@ -789,6 +791,56 @@ Die Zähne skalieren mit dem Modell, nicht mit dem Zoom. Bei starkem Herauszoome
 
 Dateien mit Krümmungskammanalysen haben ebenfalls das Dateiformat 34.
 
+## Messen
+
+**Status:** fertig als Teilprojekt 10a, mit den Nacharbeiten aus „TP 10 Abschluss, Paket 1“. Es läuft unter Windows und Ubuntu gleich.
+
+**Bedienung:** „Prüfen → Messen“ (Taste I) öffnet das Messen-Fenster. Du wählst in der Ansicht oder im Browser zwei Dinge aus: Punkte, Kanten, Flächen, Ebenen, Körper, Profile und Skizzenkurven. Den Schwerpunkt einer Analyse kannst du als Punkt wählen. Das Fenster zeigt je nach Auswahl Abstand, kürzesten Abstand, Winkel, Länge, Fläche, Radius und Durchmesser, dazu die Unterschiede in X, Y und Z. In der Ansicht erscheinen die Messlinie und kleine Schilder mit den Werten.
+
+- **Fangen:** Mit gehaltener Strg-Taste rastet der Zeiger auf den nächsten Fangpunkt (nach Abstand im Bild, nicht im Raum); Umschalt blendet die Fangsymbole aus und wählt das ganze Element. Ein Symbol gewinnt vor dem, was dahinter liegt. Eine Kante, Ecke oder Skizzenkurve hinter einem Profil gewinnt nicht gegen das Profil. Ein Profil ohne Tiefe zeigt den Hinweis „Das Profil hat keine Tiefe.“, ein nicht ebenes „Das Profil ist nicht eben.“.
+- **Auswahl 1 und 2:** „Auswahl neu“ (eigenes Symbol) beginnt von vorn. Ein neuer Klick leert die alten Werte sofort. Wird dieselbe Auswahl gezogen oder neu berechnet, bleiben die alten Werte stehen, bis die neuen da sind. Nach einer Neuberechnung des Modells findet Messen Flächen und Kanten wieder (über Kennung und Flächenmarke, sonst über Art und Lage); ist das nicht eindeutig, wird die Auswahl mit einem Hinweis geleert.
+- **Filter und Werte:** Im Fenster stellst du den Filter (Fläche/Kante/Punkt, Körper, Komponente), die Genauigkeit (Nachkommastellen) und eine zweite Einheit ein. Die Maßeinheit selbst (mm, cm, m oder Zoll) gilt für das ganze Programm, siehe [Maßeinheit Zoll](#maßeinheit-zoll). Werte lassen sich kopieren; während einer Rechnung ist das gesperrt. Misslingt das Speichern der Messen-Einstellungen, steht das in der Statuszeile.
+- **Genauigkeit und Tempo:** Abstände, Winkel und Flächen sind exakt gerechnet, auch bei Freiformflächen und NURBS-Kreisen aus STEP-Dateien. Die erste Messung großer Körper dauert kalt wenige Millisekunden bis rund 25 ms (gemessen mit 490 Flächen), jede weitere weniger. Körper ändern sich im Hintergrund, die Ansicht bleibt bedienbar.
+- **Messen endet,** wenn du einen anderen Befehl, einen Wahlmodus oder ein anderes Werkzeug beginnst.
+
+**Grenzen:**
+
+- **Eigene Festlegungen** (in Fusion nicht belegt, im Handtest zu vergleichen, siehe `docs/superpowers/tp10-abschluss-paket1.md`): Strg rastet nach Bildschirmabstand; liegt ein Körper ganz in einem anderen, zeigt Messen den Abstand der Oberflächen; angezeigte Werte werden bei genau .5 halb-gerade gerundet (12,5 wird 12); Winkelbereiche und die Vorzeichen von ΔX, ΔY, ΔZ folgen der Spec; Messen endet bei anderem Befehl.
+- **Komponenten:** Der Filter „Komponente“ ist erst mit echten Komponenten nutzbar (Teilprojekt 17).
+- **Darstellung der Auswahl:** Auswahl 2 ist nur im Umriss heller, die Szene bleibt gleich; Punkte, Ebenen und Körper haben keinen Umriss, nur eine Markierung (Teilprojekt 29).
+- **Zeichnungen:** Messen in der Zeichnung gibt es noch nicht (Zeichnungen Stufe 2).
+- Zeichnungen zeigen nur Millimeter oder Zoll, auch wenn die Maßeinheit cm oder m ist.
+
+Offene Punkte stehen in `docs/superpowers/offene-punkte.md` (Abschnitte „Messen 10a“ und „Vorgemerkt für andere Teilprojekte“).
+
+## Material und physikalische Eigenschaften
+
+**Status:** fertig als Teilprojekt 10b, mit den Nacharbeiten aus „TP 10 Abschluss, Paket 1“. Es läuft unter Windows und Ubuntu gleich. Dateien mit Materialien haben das Dateiformat 25.
+
+**Bedienung:** „Bearbeiten → Physisches Material …“ öffnet die Bibliothek mit 52 Werkstoffen (Metalle, Kunststoffe und 3D-Druck, Holz, Sonstiges). Ein Material ziehst du auf einen Körper; ein Rechtsklick am Körper bietet „Physisches Material …“ auch als Menüeintrag. Der Körper zeigt dann die Farbe des Materials, wenn er kein eigenes Erscheinungsbild hat.
+
+- **Standardmaterial:** Ab Werk gibt es keines; ein Körper ohne Material hat keine Masse. Ein Standardmaterial für neue Dokumente stellst du unter „Datei → Einstellungen …“ → „Darstellung“ ein, für das offene Dokument ziehst du es auf den obersten Eintrag im Browser.
+- **Eigene Materialien:** Sie entstehen als Kopie mit eigener Dichte und stehen in `config.json`. Die Dichte versteht auch Schreibweisen mit Exponent („7,85e3 kg/m^3“, „1e-3 g/mm^3“). Eine handbearbeitete Datei mit doppelten Namen bekommt „ (2)“, „ (3)“ usw.
+- **Aus Bibliothek aktualisieren:** Rechtsklick auf ein Material unter „In diesem Entwurf“, nur wenn es das Material in der Bibliothek oder unter deinen eigenen gibt. Ein Rückgängig-Schritt.
+- **Mehrfachauswahl:** Mit Strg wählst du mehrere Körper; die Szene färbt dann jede Fläche der gewählten Körper in der Auswahlfarbe, und auch beim Ziehen leuchtet der Körper unter dem Zeiger mit allen Flächen. Netzkörper ohne Flächen behalten den Umriss. Ein Material für alle gewählten Körper ist ein Schritt. Entf löscht alle gewählten Körper (auch ausgeblendete und Netzkörper) nach einer Rückfrage in einem Rückgängig-Schritt.
+- **Eigenschaften:** Rechtsklick auf einen Körper → „Eigenschaften“ zeigt unter „Physikalisch“ Material, Dichte, Masse, Volumen, Fläche, Schwerpunkt und Trägheit, mit drei Nachkommastellen (Fläche und Volumen in allen Einheiten mit mindestens drei gültigen Ziffern). Die Genauigkeit wählst du im selben Fenster (Niedrig, Mittel, Hoch, Sehr hoch); neue Einstellungen beginnen mit „Niedrig“ (ob Fusion das ebenso vorgibt, ist nicht belegt), eine vorhandene ältere Einstellungsdatei behält „Hoch“. Netzkörper zeigen Masse, Volumen und Fläche mit „≈“, dazu die Zahl der Punkte und ob das Netz geschlossen und ausgerichtet ist.
+- **Schwerpunkt:** „Prüfen → Schwerpunkt“ markiert den Schwerpunkt, legt ihn im Ordner „Analyse“ ab (Auge, Name und Kennung wie bei anderen Analysen) und folgt dem Körper bei Änderungen. Ein ausgeblendeter Schwerpunkt ist beim Messen nicht wählbar. An der Obergrenze der Analysen meldet das Fenster das mit einem eigenen Text.
+- **Stückliste:** Der Werkstoff jeder Zeile kommt aus dem Material der Körper.
+- **STEP-Import:** Eine nach innen gekehrte Schale wird gedreht und mit einer Warnung gemeldet.
+- **Tempo:** Masse und Schwerpunkt von Körpern mit vielen gekrümmten Flächen rechnen auf mehreren Kernen.
+- **Einheiten:** Mit „Maßeinheit“ mm, cm, m oder Zoll folgen alle Werte; Masse bleibt in kg. Masse, Dichte und Schwerpunkt behalten drei Nachkommastellen; kleine Massen zeigen in Metern deshalb wenige Ziffern.
+
+**Grenzen:**
+
+- **Eigene Festlegungen** (zum Vergleich in Fusion, siehe `docs/superpowers/tp10-abschluss-paket1.md`): Menüeintrag „Physisches Material …“ am Körper, die Rundung kleiner Massen in kg, die Mindestziffern von Fläche und Volumen, die Vorgabe „Niedrig“ für die Genauigkeit, die Auswahlfarbe ganzer Körper, „Aus Bibliothek aktualisieren“, der Umgang mit der Strg-Liste bei Direktzuweisung und das Löschen aller gewählten Körper mit Entf. Ob unsere Dichten mit der Fusion-Bibliothek übereinstimmen, ist nicht prüfbar; jede Dichte hat eine öffentliche Quelle.
+- **Netzkörper:** Die Netzprüfung „positives Volumen“ fehlt; ein innen gekehrtes Netz zählt wie ein Körper, ein offenes Netz ist nur eine Näherung.
+- **Komponenten:** Material gibt es nur je Körper; ein Standardmaterial an der Stammkomponente, Vererbung an Komponenten, eine Stückliste je Komponente, Schnittfarbe und Komponentenfarben kommen mit Teilprojekt 17. Bis dahin ergeben gemischte Materialien eine Stücklistenzeile wie „Stahl, PLA“.
+- **Zeichnungen:** Ältere PDFs und Zeichnungen zeigen noch „Stahl“; die Zeichnungsansicht aktualisiert Schwerpunkt-Werte im Eigenschaftenfeld nicht (Zeichnungen Stufe 2).
+- **Einheiten und Plug-ins:** Zeichnungen bleiben bei Millimeter oder Zoll; Plug-ins sehen in cm und m Millimeter.
+- **Farben und Materialien** gehen beim Austausch mit anderen Programmen nicht mit.
+
+Offene Punkte stehen in `docs/superpowers/offene-punkte.md` (Abschnitte „Material 10b“ und „Vorgemerkt für andere Teilprojekte“).
+
 ## Feature-Baum
 
 Alles, was du baust, steht als Liste von Schritten im Dokument: Quader, Skizze, Extrusion, Drehung, Boolesche Operation, Verschiebung. Die Reihenfolge ist die Reihenfolge der Entstehung. Der Feature-Baum links zeigt eine Zeile je Körper (mit Auge und Farbquadrat), dazu die Ordner Skizzen, Zeichnungen und Ursprung; alle Schritte stehen in der Zeitleiste unten.
@@ -1110,17 +1162,17 @@ PlanoraCAD spricht Deutsch und Englisch. Weitere Sprachen kann jeder ohne Progra
 
 **Grenzen**
 - Datumsangaben bleiben auch im Englischen in der Form TT.MM.JJJJ.
-- Zoll siehe [Maßeinheit Zoll](#maßeinheit-zoll); andere Einheiten (Fuß, Meter) gibt es nicht.
+- Millimeter, Zentimeter, Meter und Zoll siehe [Maßeinheit Zoll](#maßeinheit-zoll); als Maßeinheit gibt es keinen Fuß.
 - Schrift von rechts nach links (Arabisch, Hebräisch) und Schriften, die die eingebauten Schriftarten nicht abdecken (zum Beispiel Chinesisch, Japanisch), gehen noch nicht.
 
 Mehr dazu in `docs/superpowers/offene-punkte.md`, Abschnitt „Sprachen“.
 
 ## Maßeinheit Zoll
 
-PlanoraCAD zeigt Längen in Millimeter oder in Zoll. Intern rechnet das Programm immer in Millimeter; Dateien und Körper ändern sich durch die Einstellung nicht.
+PlanoraCAD zeigt Längen in Millimeter, Zentimeter, Meter oder Zoll. Intern rechnet das Programm immer in Millimeter; Dateien und Körper ändern sich durch die Einstellung nicht.
 
 - **Umstellen:** „Datei → Einstellungen …“, Abschnitt „Darstellung“, Auswahl „Maßeinheit“ (unter der Sprache). Die Wahl gilt sofort und wird gespeichert. Offene Fenster mit noch nicht übernommenen Eingaben laden dabei neu; was dort getippt, aber noch nicht bestätigt war, geht verloren.
-- **Anzeige:** Längen in `in`, Flächen in `in²`, Volumen in `in³`, mit drei Nachkommastellen (in Millimeter wie bisher zwei). Das gilt für Eigenschaftsfeld, Skizzenmaße, Formelfelder, Meldungen („höchstens … in“), die Größen im STEP-Import und das Gitter im Ansichtsfenster (Schritte 0,1 in, 1 in, 10 in …).
+- **Anzeige:** Längen in `in`, Flächen in `in²`, Volumen in `in³`, mit der Stellenzahl, die zur Einheit gehört (Millimeter zwei, Zentimeter drei, Meter fünf, Zoll drei Nachkommastellen). Das gilt für Eigenschaftsfeld, Skizzenmaße, Formelfelder, Meldungen („höchstens … in“), die Größen im STEP-Import und das Gitter im Ansichtsfenster (Schritte 0,1 in, 1 in, 10 in …).
 - **Eingabe:** Eine Zahl ohne Zeichen bedeutet die eingestellte Einheit. Hinter einer Zahl darf ein Zeichen stehen: `mm`, `cm`, `m`, `in` – zum Beispiel „2 in“, „50mm“ oder „breite + 1 in“. So lassen sich beide Einheiten mischen.
 - **Formeln bleiben gleich:** Eine gespeicherte Formel behält ihren Wert, egal wie die Einstellung steht. Tippt man in Zoll eine neue Formel, speichert PlanoraCAD die Zahlen mit Zeichen („2“ wird „2 in“, „breite + 1“ wird „breite + 1 in“; Faktoren wie in „breite * 2“ bleiben reine Zahlen). Alte Formeln mit reinen Zahlen (Millimeter) erscheinen in Zoll umgerechnet oder mit sichtbarem „mm“. Ein Feld, das man nur ansieht und unverändert bestätigt, bleibt genau wie es war.
 - **Vorgaben:** Vorgabewerte (zum Beispiel 20 mm Musterabstand, 1 mm Rundung) bleiben dieselben und erscheinen umgerechnet; unverändert bestätigt werden sie genau übernommen.
@@ -1133,5 +1185,6 @@ PlanoraCAD zeigt Längen in Millimeter oder in Zoll. Intern rechnet das Programm
 - Eine in Zoll getippte Zahl wird als Formel gespeichert („2 in“). Ein so verschobener Körper bekommt beim nächsten Ziehen deshalb einen neuen Schritt, und ein Skizzenmaß zeigt eine Formelzeile.
 - Das Feld „Lage des Schnitts“ in der Zeichnungsansicht folgt der Einstellung, nicht der Einheit der Zeichnung.
 - Vorhandene Maße behalten ihre Nachkommastellen, wenn man eine Zeichnung auf Zoll umstellt; eine Stelle ist dann nur etwa 2,5 mm fein. Die Stellen lassen sich im Maß ändern.
+- **Zentimeter und Meter:** Dieselbe Auswahl „Maßeinheit“ bietet auch Zentimeter (cm) und Meter (m). Längen zeigen in Zentimeter drei und in Meter fünf Nachkommastellen; Flächen, Volumen und Trägheit zeigen in allen Einheiten mindestens drei gültige Ziffern. Zeichnungen bleiben bei Millimeter oder Zoll, und Zusatzmodule sehen in cm und m Millimeter. Das gilt unter Windows und Ubuntu gleich.
 
 Mehr dazu in `docs/superpowers/offene-punkte.md`, Abschnitt „Teilprojekt Zoll“.
