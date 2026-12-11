@@ -26,14 +26,14 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10c ab Z. 4164, 10d a
 | offene-punkte.md:4166 | Test „ohne Auftrag beim Ziehen“ startet bei Wert 1 | – | Entscheidung, kein offener Punkt (Testnotiz) |
 | offene-punkte.md:4169 | Drehpunkt ist die Flächenmitte statt Kernel-Ursprung | – | Entscheidung, kein offener Punkt (Handtest-Korrektur Dennis) |
 | offene-punkte.md:4170 | Eigenschaftenfeld zeigt beim Querschnitt dessen eigene Werte | – | Entscheidung, kein offener Punkt (Handtest-Korrektur) |
-| offene-punkte.md:4171 | Drehachse des Winkels: Welt-X, sonst Welt-Y, Rechte-Hand-Regel | Z-10c-1 | offen |
-| offene-punkte.md:4172 | Höchstens ein Querschnitt gleichzeitig sichtbar | Z-10c-2 | offen |
-| offene-punkte.md:4173 | Querschnitt nicht in der Zeitleiste, Ebene am Marker berechnet | Z-10c-3 | offen |
-| offene-punkte.md:4174 | Ebene auf Fläche bei Abstand 0 zeigt nur Luft | Z-10c-4 | offen |
-| offene-punkte.md:4175 | Ausblend-Seite für Körper, Kanten, Netzkörper; Skizzen nicht geschnitten | Z-10c-5 | offen |
-| offene-punkte.md:4176 | Schraffur unter 45° | Z-10c-6 | offen |
+| offene-punkte.md:4171 | Drehachse des Winkels: Welt-X, sonst Welt-Y, Rechte-Hand-Regel | Z-10c-1 | bleibt eigene Festlegung |
+| offene-punkte.md:4172 | Höchstens ein Querschnitt gleichzeitig sichtbar | Z-10c-2 | bleibt eigene Festlegung |
+| offene-punkte.md:4173 | Querschnitt nicht in der Zeitleiste, Ebene am Marker berechnet | Z-10c-3 | bleibt eigene Festlegung |
+| offene-punkte.md:4174 | Ebene auf Fläche bei Abstand 0 zeigt nur Luft | Z-10c-4 | bleibt eigene Festlegung |
+| offene-punkte.md:4175 | Ausblend-Seite für Körper, Kanten, Netzkörper; Skizzen nicht geschnitten | Z-10c-5 | bleibt eigene Festlegung |
+| offene-punkte.md:4176 | Schraffur unter 45° | Z-10c-6 | bleibt eigene Festlegung |
 | offene-punkte.md:4176 | Schraffurabstand regelt das Ruling (Pixelabstand) | – | verschoben nach TP 29 |
-| offene-punkte.md:4177 | Querschnitt wirkt überall, auch auf Vorschau-Körper | Z-10c-7 | offen |
+| offene-punkte.md:4177 | Querschnitt wirkt überall, auch auf Vorschau-Körper | Z-10c-7 | bleibt eigene Festlegung |
 | offene-punkte.md:4178 | Netzkörper werden ausgeblendet, aber nicht gefüllt | P2-5 | offen |
 | offene-punkte.md:4179 | Freiform-Kernelfehler liefert keine Kontur, nur Hinweis | P2-2 | offen |
 | offene-punkte.md:4181 | Plan-Entscheidung: nur der Griff des aktiven Feldes | P2-3 | offen |
@@ -121,3 +121,18 @@ Auflösung 1920×1080, erst nach Dennis' Go.
 | Schnittfarbe „aus Komponente“, Komponentenwahl bei Kollision (querschnittanalyse-design.md:29, kollision-design.md:23) | TP 17 |
 | Schnitt in Zeichnungen, Exporten und Rendern (querschnittanalyse-design.md:32) | Zeichnungen Stufe 2 |
 | `model.interference` mit `boolean_cancellable` (offene-punkte.md:4214) | Plug-in-Schnittstelle (nach 1.1) |
+
+| ID | Was in Fusion zu klären ist |
+|---|---|
+| F1 | Zeigt die Querschnittanalyse Abstandspfeil und Drehgriff gleichzeitig? (Task 7 baut beide Griffe.) |
+| F2 | Werden Netzkörper in der Querschnittanalyse mit einer Schnittfläche gefüllt? |
+| F3 | Hat das Ergebnisfenster von „Interferenz“ einen Weg zurück zur Auswahl? |
+| F4 | Prüft „Interferenz“ Netzkörper? |
+| F5 | Prüft „Interferenz“ ausgeblendete Körper? |
+| F6 | Um welche Achse dreht der Winkel der Querschnittanalyse? (Z-10c-1) |
+| F7 | Können mehrere Querschnittanalysen gleichzeitig sichtbar sein? (Z-10c-2) |
+| F8 | Steht eine Querschnittanalyse in der Zeitleiste? (Z-10c-3) |
+| F9 | Was zeigt die Analyse, wenn die Ebene genau auf einer Modellfläche liegt? (Z-10c-4) |
+| F10 | Welche Objekte schneidet die Querschnittanalyse (Körper, Netzkörper, Skizzen, Konstruktionsgeometrie)? (Z-10c-5) |
+| F11 | Unter welchem Winkel steht die Schraffur? (Z-10c-6) |
+| F12 | Wirkt eine sichtbare Querschnittanalyse auch in anderen Befehlen (Auswahl, Vorschau)? (Z-10c-7) |
