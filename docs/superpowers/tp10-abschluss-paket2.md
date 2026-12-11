@@ -40,7 +40,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10c ab Z. 4164, 10d a
 | offene-punkte.md:4182 | `CenterOfMassAnalysis` durch `Analysis` ersetzt | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4183 | Torus-Lücke: Verweis auf die Torus-Einträge | P2-1, P2-12 | erledigt (Task 3, 4, 5) |
 | offene-punkte.md:4185 | Dateischlüssel `proj-feat-section-analyses` | – | Entscheidung, kein offener Punkt |
-| offene-punkte.md:4186 | Beim Laden bleibt nur der erste sichtbare Querschnitt sichtbar | P2-6 | offen |
+| offene-punkte.md:4186 | Beim Laden bleibt nur der erste sichtbare Querschnitt sichtbar | P2-6 | erledigt (Task 9) |
 | offene-punkte.md:4187 | Messwerte im Fenster „Messen“, Spec nennt noch Statuszeile | P2-7 | offen |
 | offene-punkte.md:4188 | Schnittkante gewinnt gegen Modellkante nur bei gleichem Bildabstand | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4189 | Schnittkanten haben keine Fangpunkte | P2-4 | erledigt (Task 6) |

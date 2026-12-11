@@ -307,17 +307,36 @@ fn mixed_kinds_keep_creation_order_and_unique_ids() {
 }
 
 #[test]
-fn only_the_first_visible_section_stays_visible_on_load() {
+fn every_section_keeps_its_stored_visibility_on_load() {
     let mut v = one_section_value();
     v["materialien"]["querschnitte"] = serde_json::json!([
-        section_json(1, true),
+        section_json(1, false),
         section_json(2, false),
-        section_json(3, false),
+        section_json(3, true),
     ]);
     v["materialien"]["naechste_analyse"] = 4.into();
     let snap = decode_version(&v.to_string(), "x.json").unwrap();
     let vis: Vec<bool> = snap.materials.analyses.iter().map(|a| a.visible).collect();
-    assert_eq!(vis, [false, true, false]);
+    assert_eq!(vis, [true, true, false]);
+}
+
+/// Geladen und wieder geschrieben ergibt dieselben Bytes wie die Eingabe, auch mit mehreren
+/// sichtbaren Querschnitten.
+#[test]
+fn several_visible_sections_are_written_back_byte_for_byte() {
+    let (mut d, _) = document();
+    for _ in 0..3 {
+        d.add_section(SectionDef::new(PlaneBase::Standard(StandardPlane::XY)));
+    }
+    let mut snap = d.snapshot();
+    for (a, on) in snap.materials.analyses.iter_mut().zip([true, true, false]) {
+        a.visible = on;
+    }
+    let text = encode_version(&snap).unwrap();
+    let back = decode_version(&text, "x.json").unwrap();
+    let vis: Vec<bool> = back.materials.analyses.iter().map(|a| a.visible).collect();
+    assert_eq!(vis, [true, true, false]);
+    assert_eq!(encode_version(&back).unwrap(), text);
 }
 
 #[test]
