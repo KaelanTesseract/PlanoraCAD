@@ -62,6 +62,25 @@ fn existing_config_without_accuracy_reads_as_high() {
 }
 
 #[test]
+fn unreadable_existing_config_reads_as_high() {
+    // Eine vorhandene, aber kaputte Datei stammt meist aus einer älteren Fassung: Hoch wie
+    // jede vorhandene Datei ohne Angabe, sonst alles Vorgabe. Fehlt die Datei: Niedrig.
+    let p = temp_file("unlesbar");
+    std::fs::write(&p, "{ kein json").unwrap();
+    let c = Config::load_from(&p);
+    assert_eq!(c.materials, MaterialConfig::legacy());
+    assert_eq!(c.materials.accuracy(), Accuracy::High);
+    assert_eq!(c.root, None);
+    assert_eq!(
+        Config::load_from(&p.with_file_name("fehlt.json"))
+            .materials
+            .accuracy(),
+        Accuracy::Low
+    );
+    cleanup(&p);
+}
+
+#[test]
 fn pin_writes_high_once() {
     let p = temp_file("pin");
     std::fs::write(&p, r#"{"language":"de"}"#).unwrap();

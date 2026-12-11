@@ -98,3 +98,15 @@ fn copy_text_has_no_bracket_part() {
         assert_eq!(copy_text(-0.0001, ValueKind::Coord, 2), "0,00 mm");
     });
 }
+
+#[test]
+fn secondary_units_match_the_config_ids() {
+    use planora_project::config::MEASURE_UNIT_IDS;
+    assert_eq!(SecondaryUnit::ALL.map(SecondaryUnit::id), MEASURE_UNIT_IDS);
+    for id in MEASURE_UNIT_IDS {
+        let u = SecondaryUnit::from_id(id).expect("config id must map to a unit");
+        assert_eq!(u.id(), id);
+        assert_eq!(SecondaryUnit::from_id(&id.to_uppercase()), Some(u));
+    }
+    assert_eq!(SecondaryUnit::from_id("yd"), None);
+}

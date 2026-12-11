@@ -593,8 +593,9 @@ pub fn fmt_len(mm: f64) -> String {
 }
 
 /// Zahl mit mindestens `base` Nachkommastellen und so vielen mehr, dass ein Wert ≠ 0 mindestens
-/// drei gültige Ziffern zeigt (höchstens 9 Nachkommastellen). Für Flächen, Volumen, Trägheit
-/// und Massen: in Meter wären sie sonst „0,000“. Übliche Werte in mm und Zoll bleiben gleich.
+/// drei gültige Ziffern zeigt (höchstens 9 Nachkommastellen). Für Flächen, Volumen und
+/// Trägheit: in Meter wären sie sonst „0,000“. Übliche Werte in mm und Zoll bleiben gleich.
+/// Masse, Dichte und Schwerpunkt nutzen es nicht (sie bleiben bei drei Nachkommastellen).
 pub fn fmt_num_min_sig(v: f64, base: usize) -> String {
     let decimals = if v.is_finite() && v != 0.0 {
         let needed = 2 - v.abs().log10().floor() as i32;

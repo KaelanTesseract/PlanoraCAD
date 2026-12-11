@@ -948,3 +948,53 @@ fn inside_out_step_shell_is_measurable() {
     let m = mass_properties(&n.solid, high(), &never).expect("measurable");
     assert!((m.volume - 1000.0).abs() <= 1e-9, "{}", m.volume);
 }
+
+/// Platte mit Freiformloch (`blob`) und 12 Bohrungen: genug gekrümmte Flächen, dass die Flächen
+/// parallel rechnen.
+fn plate_with_many_curved_holes() -> Solid {
+    let mut holes = vec![ProfileLoop::nurbs_loop(blob()).unwrap()];
+    holes.extend((0..12).map(|k| {
+        let a = k as f64 * TAU / 12.0;
+        ProfileLoop::circle(DVec2::new(20.0 * a.cos(), 20.0 * a.sin()), 2.0)
+    }));
+    let profile = Profile {
+        outer: ProfileLoop::rectangle(DVec2::splat(-30.0), DVec2::splat(30.0)),
+        holes,
+    };
+    extrude(&profile, &Frame::WORLD, 8.0, &tol()).unwrap()
+}
+
+/// Alle Zahlen eines Ergebnisses als Bitmuster.
+fn bits(m: &BodyMass) -> Vec<u64> {
+    [m.volume, m.area, m.centroid.x, m.centroid.y, m.centroid.z]
+        .into_iter()
+        .chain(m.inertia_cm.to_cols_array())
+        .chain(m.bbox.0.to_array())
+        .chain(m.bbox.1.to_array())
+        .map(f64::to_bits)
+        .collect()
+}
+
+/// Parallel (Standardpool) und nacheinander (Pool mit einem Thread) rechnen bitgleich, beim
+/// Grundkörper (rechnet ohnehin im Thread des Aufrufers) wie bei vielen gekrümmten Flächen.
+#[test]
+fn parallel_and_serial_mass_are_bit_identical() {
+    let one = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap();
+    let many = plate_with_many_curved_holes();
+    assert!(
+        many.faces
+            .iter()
+            .filter(|(_, f)| !matches!(f.surface, Surface::Plane { .. }))
+            .count()
+            >= 13
+    );
+    for s in [make_cylinder(5.0, 10.0, &tol()).unwrap(), many] {
+        let par = mass_properties(&s, high(), &never).unwrap();
+        let ser = one.install(|| mass_properties(&s, high(), &never)).unwrap();
+        assert_eq!(bits(&par), bits(&ser), "{} faces", s.faces.len());
+        assert_eq!(par.reached, ser.reached);
+    }
+}

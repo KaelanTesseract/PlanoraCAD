@@ -85,13 +85,16 @@ pub fn refind_face(old: &Solid, face: Id<Face>, new: &Solid) -> Option<Id<Face>>
     }
 }
 
-/// Wie [`refind_face`] für Kanten: gleiche Id mit gleichem Ort → dieselbe; sonst die einzige
-/// Kante gleicher Art zwischen den wiedergefundenen Nachbarflächen (hat die alte Kante genau
-/// zwei verschiedene Nachbarflächen, die sich nur in dieser Kante treffen, und beide werden
-/// eindeutig wiedergefunden, etwa über ihre Marken; so folgt die Kante ihrer Fläche, auch wenn
-/// der ganze Körper verschoben wurde; sonst, auch bei Schwesterkanten,
-/// die einzige Kante gleicher Kurvenart mit Mittelpunkt und Endpunkten (in beliebiger Richtung)
-/// innerhalb `REFIND_TOL_REL · Diagonale`; sonst `None`.
+/// Wie [`refind_face`] für Kanten, in drei Stufen:
+/// 1. Gleiche Id mit gleichem Ort → dieselbe Kante.
+/// 2. Hat die alte Kante genau zwei verschiedene Nachbarflächen, die sich nur in dieser Kante
+///    treffen, und werden beide eindeutig wiedergefunden (etwa über ihre Marken): die einzige
+///    Kante gleicher Art zwischen den wiedergefundenen Flächen. So folgt die Kante ihrer Fläche,
+///    auch wenn der ganze Körper verschoben wurde.
+/// 3. Sonst, auch bei Schwesterkanten: die einzige Kante gleicher Kurvenart mit Mittelpunkt und
+///    Endpunkten (in beliebiger Richtung) innerhalb `REFIND_TOL_REL · Diagonale`.
+///
+/// Passt keine Stufe eindeutig, `None`.
 pub fn refind_edge(old: &Solid, edge: Id<Edge>, new: &Solid) -> Option<Id<Edge>> {
     let oe = old.edges.get(edge)?;
     let kind = oe.curve.kind();

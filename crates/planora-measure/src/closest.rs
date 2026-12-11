@@ -83,8 +83,8 @@ pub(crate) fn element_chord(el: &Element) -> Option<f64> {
 }
 
 /// Sehne des Grobnetzes: `min(0,01 · Hüllendiagonale, 0,01)`, nach unten begrenzt auf
-/// `1e-6 · max(1, größter Koordinatenbetrag)` (Längentoleranz des Kerns) (eine entartete Hülle, etwa eine Fläche ohne
-/// Randpunkte gegen einen Punkt, gäbe sonst 0 an das Vernetzen weiter).
+/// `1e-6 · max(1, größter Koordinatenbetrag)` (Längentoleranz des Kerns); eine entartete Hülle,
+/// etwa eine Fläche ohne Randpunkte gegen einen Punkt, gäbe sonst 0 an das Vernetzen weiter.
 fn chord((lo, hi): (DVec3, DVec3)) -> f64 {
     let scale = lo.abs().max(hi.abs()).max_element().max(1.0);
     (0.01 * (hi - lo).length()).min(0.01).max(1e-6 * scale)
@@ -355,8 +355,8 @@ fn search(sa: &Side, sb: &Side, cancel: Cancel) -> Result<Closest, MeasureError>
     }
 }
 
-/// Obere Schranke ohne Vernetzen für zwei parallele ebene Flächen, deren Gruppenschranke der
-/// Ebenenabstand ist: Lot von den Eckpunkten der einen Fläche auf die andere (beide Richtungen).
+/// Obere Schranke ohne Vernetzen für zwei parallele ebene Flächen, deren Gruppenschranke bis auf
+/// `tie` der Ebenenabstand ist: Lot von den Eckpunkten der einen Fläche auf die andere (beide Richtungen).
 /// Liefert das erste Paar, dessen Abstand bis auf `tie` der Ebenenabstand ist (dann ist es das
 /// kürzeste dieses Gruppenpaars), sonst `None`.
 fn parallel_planes_seed(
@@ -377,7 +377,9 @@ fn parallel_planes_seed(
         return None;
     }
     let gap = (fb.origin - fa.origin).dot(fa.z).abs();
-    if bound < gap - tie {
+    // Nur wenn die Gruppenschranke der Ebenenabstand ist: Liegt sie darüber (etwa zwei Flächen
+    // seitlich nebeneinander in einer Ebene), kann kein Lot `gap + tie` erreichen.
+    if (bound - gap).abs() > tie {
         return None;
     }
     for (from, onto, swap) in [(a, b, false), (b, a, true)] {

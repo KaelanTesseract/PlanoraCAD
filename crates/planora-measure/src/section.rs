@@ -1,7 +1,7 @@
 //! Schnittkonturen: aus den Stücken des Kernel-Ebenenschnitts geschlossene Kanten und Regionen
 //! (äußere Schleife mit Löchern), unabhängig vom Umlaufsinn der Stücke.
 
-use crate::coarse::own_polyline;
+use crate::coarse::{bounds, own_polyline};
 use planora_kernel::boolean::{SectionError, section_by_plane};
 use planora_kernel::{Curve, Face, Id, Solid, Surface};
 use planora_math::{DVec2, DVec3, Frame, Tolerance};
@@ -108,14 +108,9 @@ fn ring(lp: &[Seg], frame: &Frame, sehne: f64) -> Vec<DVec2> {
 
 /// Sehnentoleranz der Linienzüge: klein gegen die Ausdehnung der Schleifen.
 fn chord(loops: &[&[Seg]], tol: &Tolerance) -> f64 {
-    let (mut lo, mut hi) = (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN));
-    for (curve, t0, t1) in loops.iter().copied().flatten() {
-        for k in 0..=8 {
-            let p = curve.point(t0 + (t1 - t0) * f64::from(k) / 8.0);
-            lo = lo.min(p);
-            hi = hi.max(p);
-        }
-    }
+    let (lo, hi) = bounds(loops.iter().copied().flatten().flat_map(|(curve, t0, t1)| {
+        (0..=8).map(move |k| curve.point(t0 + (t1 - t0) * f64::from(k) / 8.0))
+    }));
     let extent = if hi.x >= lo.x {
         (hi - lo).length()
     } else {

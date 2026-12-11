@@ -1,6 +1,7 @@
 //! Genaue Abstände eines Punkts zu Dreieck, Kurve und (beschnittener) Fläche.
 
 use crate::Closest;
+use crate::coarse::bounds;
 use planora_kernel::boolean::{Containment, FaceGeom, face_geom, face_polys, point_in_face_at};
 use planora_kernel::{Curve, Edge, Face, Id, Solid, Surface};
 use planora_math::{DVec2, DVec3, PI, Tolerance};
@@ -275,25 +276,18 @@ pub(crate) struct FaceCtx {
 /// Sichere Hüllbox eines Kurvenstücks (Abtastung plus Pfeilhöhe der Abschnitte).
 fn sampled_curve_box(curve: &Curve, t0: f64, t1: f64) -> (DVec3, DVec3) {
     const N: usize = 64;
-    let (mut lo, mut hi) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
-    for k in 0..=N {
-        let p = curve.point(t0 + (t1 - t0) * k as f64 / N as f64);
-        lo = lo.min(p);
-        hi = hi.max(p);
-    }
+    let samples = (0..=N).map(|k| curve.point(t0 + (t1 - t0) * k as f64 / N as f64));
+    // Bei NURBS enthält das Kontrollpolygon die Kurve.
+    let hull: &[DVec3] = match curve {
+        Curve::Nurbs(c) => c.control_points(),
+        _ => &[],
+    };
+    let (lo, hi) = bounds(samples.chain(hull.iter().copied()));
     let half = 0.5 * (t1 - t0).abs() / N as f64;
     let pad = match curve {
-        Curve::Line { .. } => 0.0,
+        Curve::Line { .. } | Curve::Nurbs(_) => 0.0,
         Curve::Circle { radius, .. } => radius * (1.0 - half.min(PI).cos()),
         Curve::Ellipse { major, minor, .. } => 2.0 * major.max(*minor) * (1.0 - half.min(PI).cos()),
-        Curve::Nurbs(c) => {
-            // Kontrollpolygon enthält die Kurve.
-            for &q in c.control_points() {
-                lo = lo.min(q);
-                hi = hi.max(q);
-            }
-            0.0
-        }
     };
     (lo - DVec3::splat(pad), hi + DVec3::splat(pad))
 }
@@ -335,13 +329,10 @@ impl FaceCtx {
         let loop_boxes = std::iter::once(&f.outer)
             .chain(f.inner.iter())
             .map(|l| {
-                l.half_edges.iter().fold(
-                    (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)),
-                    |(lo, hi), he| {
-                        let i = edges.iter().position(|&e| e == he.edge).unwrap_or(0);
-                        (lo.min(boxes[i].0), hi.max(boxes[i].1))
-                    },
-                )
+                bounds(l.half_edges.iter().flat_map(|he| {
+                    let i = edges.iter().position(|&e| e == he.edge).unwrap_or(0);
+                    [boxes[i].0, boxes[i].1]
+                }))
             })
             .collect();
         Self {

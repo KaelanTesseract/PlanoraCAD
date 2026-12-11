@@ -1411,14 +1411,7 @@ impl MeasureDialog {
                 egui::ComboBox::from_id_salt("measure_secondary")
                     .selected_text(name(self.secondary))
                     .show_ui(ui, |ui| {
-                        for s in [
-                            None,
-                            Some(SecondaryUnit::Mm),
-                            Some(SecondaryUnit::Cm),
-                            Some(SecondaryUnit::M),
-                            Some(SecondaryUnit::In),
-                            Some(SecondaryUnit::Ft),
-                        ] {
+                        for s in std::iter::once(None).chain(SecondaryUnit::ALL.map(Some)) {
                             ui.selectable_value(&mut self.secondary, s, name(s));
                         }
                     });

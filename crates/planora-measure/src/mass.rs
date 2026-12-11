@@ -28,6 +28,7 @@
 //! eine Fläche das bis zur letzten Stufe nicht, oder stößt eine Dreiecksverfeinerung bzw. ein
 //! Kurvenintegral ohne Ziel an ihre Grenze, ist `reached` falsch (Wert trotzdem gezeigt).
 
+use crate::coarse::bounds;
 use crate::element::Cancel;
 use crate::region::triangulate_with;
 use crate::values::{
@@ -62,6 +63,11 @@ const MIN_LEVEL: usize = 3;
 /// Relative Schranke der Dreiecksverfeinerung für die Schätzung von Volumen und Fläche vor dem
 /// Durchlauf (nur der Maßstab dünner Körper hängt davon ab).
 const ESTIMATE_REL: f64 = 1e-2;
+/// Ab so vielen gekrümmten Flächen rechnen die Flächen parallel (rayon); darunter, etwa bei
+/// Grundkörpern, im Thread des Aufrufers: Der Wechsel in den Pool kostet dort mehr als die
+/// Rechnung (Zylinder rund 220 µs parallel gegen 48 µs nacheinander). Das Ergebnis ist in
+/// beiden Fällen bitgleich, die Summen entstehen in fester Reihenfolge.
+const PARALLEL_MIN_CURVED: usize = 8;
 
 /// Masseneigenschaften eines Körpers bei Dichte 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -181,7 +187,12 @@ pub fn mass_properties(solid: &Solid, tol: f64, cancel: Cancel) -> Result<BodyMa
         .iter()
         .map(|(id, _)| face_geom(solid, id))
         .collect();
-    let bbox = bounding_box(solid, &geoms, cancel)?;
+    let curved = geoms
+        .iter()
+        .filter(|g| !matches!(g.surface, Surface::Plane { .. }))
+        .count();
+    let parallel = curved >= PARALLEL_MIN_CURVED;
+    let bbox = bounding_box(solid, &geoms, parallel, cancel)?;
     if !(bbox.0.is_finite() && bbox.1.is_finite()) {
         return Err(MassError::NotMeasurable);
     }
@@ -194,6 +205,7 @@ pub fn mass_properties(solid: &Solid, tol: f64, cancel: Cancel) -> Result<BodyMa
         weight: DEGREE.map(|d| len.powi(d - 2)),
         rel: (0.1 * tol).clamp(1e-12, 1e-6),
         limit: Flag::default(),
+        parallel,
     };
     // Ebene Flächen sind genau und hängen nicht vom Maßstab `weight` ab: nur einmal rechnen.
     let mut planes = Vec::with_capacity(geoms.len());
@@ -281,6 +293,20 @@ fn batch() -> usize {
     4 * rayon::current_num_threads().max(1)
 }
 
+/// `f` für alle `items`, Ergebnisse in derselben Reihenfolge: parallel oder (bei wenigen
+/// gekrümmten Flächen, [`PARALLEL_MIN_CURVED`]) im Thread des Aufrufers.
+fn map_faces<T: Sync, R: Send>(
+    items: &[T],
+    parallel: bool,
+    f: impl Fn(&T) -> R + Sync + Send,
+) -> Vec<R> {
+    if parallel {
+        items.par_iter().map(f).collect()
+    } else {
+        items.iter().map(f).collect()
+    }
+}
+
 /// Stand der Zähler dieses Threads: (Durchläufe, Stufen).
 pub(crate) fn counters() -> (u64, u64) {
     COUNTERS.with(Cell::get)
@@ -317,6 +343,7 @@ fn estimate(
         weight: ctx.weight,
         rel: ESTIMATE_REL,
         limit: Flag::default(),
+        parallel: ctx.parallel,
     };
     // Flächen parallel in Bündeln, Summe danach in fester Reihenfolge.
     let items: Vec<(&FaceGeom, &Option<[f64; N]>)> = geoms.iter().zip(planes).collect();
@@ -325,7 +352,7 @@ fn estimate(
         if cancel() {
             return Err(MassError::Cancelled);
         }
-        parts.par_extend(chunk.par_iter().map(|(g, plane)| match plane {
+        parts.extend(map_faces(chunk, ctx.parallel, |(g, plane)| match plane {
             Some(x) => *x,
             None => CurvedFace::new(g, &coarse).romberg.best,
         }));
@@ -359,7 +386,7 @@ fn integrate_body(
         if cancel() {
             return Err(MassError::Cancelled);
         }
-        works.par_extend(chunk.par_iter().map(|(g, plane)| match plane {
+        works.extend(map_faces(chunk, ctx.parallel, |(g, plane)| match plane {
             Some(x) => Work::Exact(*x),
             None => {
                 let mut c = CurvedFace::new(g, ctx);
@@ -420,7 +447,11 @@ fn integrate_body(
             if cancel() {
                 return Err(MassError::Cancelled);
             }
-            chunk.par_iter_mut().for_each(|c| c.advance(ctx));
+            if ctx.parallel {
+                chunk.par_iter_mut().for_each(|c| c.advance(ctx));
+            } else {
+                chunk.iter_mut().for_each(|c| c.advance(ctx));
+            }
         }
     }
     // Stufen im Thread des Aufrufers zählen (die Flächen rechnen in anderen Threads).
@@ -486,6 +517,8 @@ struct Ctx {
     /// Eine Grenze wurde ohne Ziel erreicht (Tiefe der Dreiecksverfeinerung, `MAX_PANELS` eines
     /// Kurvenintegrals): Das Ergebnis heißt dann „nicht erreicht“.
     limit: Flag,
+    /// Flächen parallel rechnen ([`PARALLEL_MIN_CURVED`]).
+    parallel: bool,
 }
 
 /// Merker, den mehrere Threads setzen dürfen (die Flächen rechnen parallel); nur „gesetzt oder
@@ -1024,43 +1057,30 @@ impl Romberg {
 fn bounding_box(
     solid: &Solid,
     geoms: &[FaceGeom],
+    parallel: bool,
     cancel: Cancel,
 ) -> Result<(DVec3, DVec3), MassError> {
-    let mut lo = DVec3::INFINITY;
-    let mut hi = DVec3::NEG_INFINITY;
-    let mut take = |p: DVec3| {
-        lo = lo.min(p);
-        hi = hi.max(p);
-    };
-    for (_, v) in solid.vertices.iter() {
-        take(v.point);
-    }
-    // Kanten und Flächen parallel (Minimum und Maximum hängen nicht an der Reihenfolge).
+    let mut pts: Vec<DVec3> = solid.vertices.iter().map(|(_, v)| v.point).collect();
+    // Kanten und Flächen ggf. parallel (Minimum und Maximum hängen nicht an der Reihenfolge).
     let edges: Vec<&Edge> = solid.edges.iter().map(|(_, e)| e).collect();
-    let edge_points: Vec<Vec<DVec3>> = edges
-        .par_iter()
-        .map(|e| {
-            let mut pts = vec![e.curve.point(e.t0), e.curve.point(e.t1)];
-            for axis in 0..3 {
-                for t in curve_extrema(&e.curve, e.t0.min(e.t1), e.t0.max(e.t1), axis) {
-                    pts.push(e.curve.point(t));
-                }
+    let edge_points: Vec<Vec<DVec3>> = map_faces(&edges, parallel, |e| {
+        let mut pts = vec![e.curve.point(e.t0), e.curve.point(e.t1)];
+        for axis in 0..3 {
+            for t in curve_extrema(&e.curve, e.t0.min(e.t1), e.t0.max(e.t1), axis) {
+                pts.push(e.curve.point(t));
             }
-            pts
-        })
-        .collect();
-    for p in edge_points.into_iter().flatten() {
-        take(p);
-    }
+        }
+        pts
+    });
+    pts.extend(edge_points.into_iter().flatten());
     for chunk in geoms.chunks(batch()) {
         if cancel() {
             return Err(MassError::Cancelled);
         }
-        let points: Vec<Vec<DVec3>> = chunk.par_iter().map(face_extrema).collect();
-        for p in points.into_iter().flatten() {
-            take(p);
-        }
+        let points: Vec<Vec<DVec3>> = map_faces(chunk, parallel, face_extrema);
+        pts.extend(points.into_iter().flatten());
     }
+    let (lo, hi) = bounds(pts.into_iter());
     if lo.x > hi.x {
         return Err(MassError::NotSolid);
     }
@@ -1380,7 +1400,7 @@ mod tests {
             .iter()
             .map(|(id, _)| face_geom(solid, id))
             .collect();
-        let bbox = bounding_box(solid, &geoms, &never).unwrap();
+        let bbox = bounding_box(solid, &geoms, true, &never).unwrap();
         let len = 0.5 * (bbox.1 - bbox.0).length();
         let ctx = Ctx {
             o: 0.5 * (bbox.0 + bbox.1),
@@ -1389,6 +1409,7 @@ mod tests {
             weight: DEGREE.map(|d| len.powi(d - 2)),
             rel: (0.1 * tol).clamp(1e-12, 1e-6),
             limit: Flag::default(),
+            parallel: true,
         };
         let planes: Vec<Option<[f64; N]>> = geoms
             .iter()

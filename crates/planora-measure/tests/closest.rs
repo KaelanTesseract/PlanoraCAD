@@ -377,6 +377,40 @@ fn cancel_stops() {
     assert_eq!(closest(&a, &b, &|| true), Err(MeasureError::Cancelled));
 }
 
+/// Abbruch in der Suchschleife: Vor der Suche fragen `closest` und der Aufbau beider Seiten je
+/// einmal (3 Aufrufe); der vierte kommt aus der Schleife und ist das erste Ja. Die Messung endet
+/// dort sofort, ohne Flächen zu vernetzen.
+#[test]
+fn cancel_inside_the_search_loop_stops_quickly() {
+    let a = body(make_sphere(5.0, &tol()).unwrap());
+    let b = body(moved(
+        &make_cylinder(3.0, 8.0, &tol()).unwrap(),
+        DVec3::new(20.0, 3.0, 1.0),
+    ));
+    let calls = std::cell::Cell::new(0usize);
+    let late = || {
+        calls.set(calls.get() + 1);
+        calls.get() > 3
+    };
+    let t = std::time::Instant::now();
+    let r = closest(&a, &b, &late);
+    let elapsed = t.elapsed();
+    assert_eq!(r, Err(MeasureError::Cancelled));
+    assert_eq!(calls.get(), 4, "ends at the first yes");
+    assert!(
+        elapsed < std::time::Duration::from_millis(50),
+        "cancel took {elapsed:?}"
+    );
+    // Ohne Abbruch fragt die Suche öfter: der vierte Aufruf lag wirklich in der Schleife.
+    let calls = std::cell::Cell::new(0usize);
+    let count = || {
+        calls.set(calls.get() + 1);
+        false
+    };
+    closest(&a, &b, &count).unwrap();
+    assert!(calls.get() > 4, "only {} calls", calls.get());
+}
+
 #[test]
 fn planes_parallel_and_crossing() {
     let p = |o: DVec3, n: DVec3| Element::Plane {

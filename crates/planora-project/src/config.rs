@@ -484,12 +484,15 @@ impl<'de> Deserialize<'de> for MaterialConfig {
 /// Höchste Genauigkeit (Nachkommastellen) im Messen-Fenster.
 pub const MAX_MEASURE_PRECISION: u8 = 8;
 
+/// Kennungen der zweiten Einheit im Messen-Fenster (`measure.secondary`), in Listenreihenfolge.
+pub const MEASURE_UNIT_IDS: [&str; 5] = ["mm", "cm", "m", "in", "ft"];
+
 /// Einstellungen des Messen-Fensters (Prüfen → Messen).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct MeasureConfig {
     /// Nachkommastellen, 0 bis [`MAX_MEASURE_PRECISION`]; Vorgabe 3.
     pub precision: u8,
-    /// Zweite Einheit: `"mm"`, `"cm"`, `"m"`, `"in"`, `"ft"`; `None` = keine.
+    /// Zweite Einheit, eine der [`MEASURE_UNIT_IDS`]; `None` = keine.
     pub secondary: Option<String>,
     /// Fangen beim Wählen (Vorgabe an).
     pub snap: bool,
@@ -530,7 +533,7 @@ impl<'de> Deserialize<'de> for MeasureConfig {
             .get("secondary")
             .and_then(serde_json::Value::as_str)
             .map(|s| s.trim().to_ascii_lowercase())
-            .filter(|s| matches!(s.as_str(), "mm" | "cm" | "m" | "in" | "ft"));
+            .filter(|s| MEASURE_UNIT_IDS.contains(&s.as_str()));
         if let Some(b) = obj.get("snap").and_then(serde_json::Value::as_bool) {
             out.snap = b;
         }
@@ -1241,12 +1244,24 @@ impl Config {
         self.save_to(&Config::config_path())
     }
 
-    /// Fehlende oder unlesbare Dateien ergeben die Vorgabe (kein Fehler).
+    /// Eine fehlende Datei ergibt die Vorgabe (kein Fehler). Eine vorhandene, aber unlesbare
+    /// Datei (Lesefehler oder kaputter Inhalt) ebenso, nur mit der Genauigkeit „Hoch“
+    /// ([`MaterialConfig::legacy`]) wie jede vorhandene Datei ohne gültige Angabe: Sie stammt
+    /// meist aus einer Fassung vor der Vorgabe „Niedrig“.
     pub fn load_from(path: &Path) -> Config {
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
+        match std::fs::read_to_string(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Config::default(),
+            Ok(t) => serde_json::from_str(&t).unwrap_or_else(|_| Config::legacy_default()),
+            Err(_) => Config::legacy_default(),
+        }
+    }
+
+    /// Vorgabe für eine vorhandene, aber unlesbare Datei: wie `default`, Genauigkeit „Hoch“.
+    fn legacy_default() -> Config {
+        Config {
+            materials: MaterialConfig::legacy(),
+            ..Config::default()
+        }
     }
 
     /// Liest die Datei frisch: fehlt sie, die Vorgabe; lässt sie sich nicht lesen (anderer

@@ -136,8 +136,8 @@ pub enum Center {
 }
 
 /// Mitte eines Elements mit Radius für das Kreispaar (Spec §12.7): Kreiskante und kreisförmige
-/// Fläche als Punkt, Zylinderfläche (auch NURBS-Zylinder) als Achse, Skizzenkreis und ein Profil aus genau einem vollen
-/// Kreis als Punkt. Alles andere hat keine.
+/// Fläche als Punkt, Zylinderfläche (auch NURBS-Zylinder) als Achse, Skizzenkreis und ein Profil
+/// aus genau einem vollen Kreis als Punkt. Alles andere hat keine.
 pub fn center(e: &Element) -> Option<(Center, f64)> {
     match e {
         Element::Edge { solid, edge } => {

@@ -263,6 +263,8 @@ pub fn select_color(i: usize) -> Color32 {
     crate::theme::measure_selection(i)
 }
 
+/// Farbe eines Achsanteils in der Szene, wie die Achsen der Ansicht: ΔX nimmt `axis_x`, ΔY
+/// `axis_y`, alles andere (ΔZ) `axis_z` aus der Palette des aktuellen Erscheinungsbilds.
 pub fn axis_color(state: &AppState, id: ValueId) -> Color32 {
     let p = state.palette();
     let c = match id {

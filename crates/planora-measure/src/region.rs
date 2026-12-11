@@ -12,8 +12,15 @@ const MAX_DEPTH: u32 = 48;
 
 /// Nahtschranke einer Profilschleife: Lücken bis hierhin zwischen aufeinanderfolgenden Stücken
 /// (etwa nach einem weggefallenen Stück unter der Längentoleranz) gelten als geschlossen
-/// (Kerntoleranz, P1-32).
+/// (Kerntoleranz `Tolerance::default().linear`, P1-32; als Konstante, weil `Default` nicht `const`
+/// ist – ein Test hält beide gleich).
 pub(crate) const SEAM_TOL: f64 = 1e-6;
+
+/// Ebene Koordinaten eines Punkts in `frame` (lokales x, y; der Abstand zur Ebene fällt weg).
+pub(crate) fn to2(frame: &Frame, p: DVec3) -> DVec2 {
+    let l = frame.to_local(p);
+    DVec2::new(l.x, l.y)
+}
 
 /// Stücke einer Schleife in Laufrichtung: Jedes Stück beginnt an dem Ende, das dem Ende des
 /// vorigen näher liegt. Das erste wird umgedreht, wenn sein Anfang näher am Anschluss des zweiten
@@ -97,10 +104,6 @@ impl<'a> Region<'a> {
         frame: &Frame,
         sehne: f64,
     ) -> (Region<'a>, Vec<[DVec3; 3]>, f64) {
-        let to2 = |p: DVec3| {
-            let l = frame.to_local(p);
-            DVec2::new(l.x, l.y)
-        };
         let mut chords: Vec<Chord> = Vec::new();
         let mut curves = Vec::new();
         let mut rings: Vec<Vec<DVec2>> = Vec::new();
@@ -122,7 +125,7 @@ impl<'a> Region<'a> {
                     // Rand ohne Lücke.
                     let a2 = match chords[first_chord..].last() {
                         Some(prev) => prev.b2,
-                        None => to2(a),
+                        None => to2(frame, a),
                     };
                     chords.push(Chord {
                         curve: c,
@@ -131,12 +134,12 @@ impl<'a> Region<'a> {
                         a,
                         b,
                         a2,
-                        b2: to2(b),
+                        b2: to2(frame, b),
                         dev: d,
                     });
                 }
                 for (k, (_, p)) in pts.iter().enumerate() {
-                    let q = to2(*p);
+                    let q = to2(frame, *p);
                     // gemeinsamer Punkt zweier Kurven nur einmal
                     if k == 0 && ring.last().is_some_and(|l| l.distance(q) <= 1e-12) {
                         continue;
@@ -188,11 +191,7 @@ impl<'a> Region<'a> {
     /// deren Pfeil `q` erreichen kann, werden fortlaufend halbiert, bis `q` sicher außerhalb ihres
     /// Bogenbereichs liegt; die Antwort gilt dann für die echten Kurven.
     fn inside(&self, q: DVec3) -> bool {
-        let to2 = |p: DVec3| {
-            let l = self.frame.to_local(p);
-            DVec2::new(l.x, l.y)
-        };
-        let q2 = to2(q);
+        let q2 = to2(&self.frame, q);
         let mut inside = false;
         for c in &self.chords {
             if self.chord_parity(c.curve, (c.ta, c.a, c.a2), (c.tb, c.b, c.b2), c.dev, q2, 0) {
@@ -222,8 +221,7 @@ impl<'a> Region<'a> {
         }
         let tm = 0.5 * (ta + tb);
         let m = curve.point(tm);
-        let l = self.frame.to_local(m);
-        let m2 = DVec2::new(l.x, l.y);
+        let m2 = to2(&self.frame, m);
         let d1 = segment_dev(curve, ta, tm, a, m);
         let d2 = segment_dev(curve, tm, tb, m, b);
         self.chord_parity(curve, (ta, a, a2), (tm, m, m2), d1, q, depth + 1)
@@ -302,4 +300,15 @@ pub(crate) fn triangulate_with(rings: &[Vec<DVec2>], strict: bool) -> Option<Vec
         }
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SEAM_TOL;
+    use planora_math::Tolerance;
+
+    #[test]
+    fn seam_tol_is_the_kernel_tolerance() {
+        assert_eq!(SEAM_TOL, Tolerance::default().linear);
+    }
 }
