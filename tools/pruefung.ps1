@@ -108,6 +108,17 @@ try {
         "$messBasis -E `"package(planora-kernel)`"",
         "$messBasis -E `"not package(planora-kernel)`" --test-threads 1")
     Invoke-Schritt "cargo deny" "cargo deny check"
+    # SDK (sdk/) und Beispiel-Plug-ins (plugins/) sind eigene Arbeitsbereiche mit eigenem
+    # Cargo.lock. --locked: ein veralteter Lockfile faellt auf, statt still neu geschrieben zu
+    # werden (der Quell-Hash der Plug-in-Pakete zaehlt ihn mit).
+    Invoke-Schritt "Lockfiles sdk/ plugins/" @(
+        "cd sdk && cargo tree --locked --workspace --depth 0",
+        "cd plugins && cargo tree --locked --workspace --depth 0")
+    Invoke-Schritt "SDK" @(
+        "cd sdk && cargo fmt --all --check",
+        "cd sdk && cargo clippy --locked --workspace --all-targets -- -D warnings",
+        "cd sdk && cargo test --locked --workspace --no-fail-fast",
+        "cd sdk && cargo deny check")
 } finally {
     $sperre.Close()
 }

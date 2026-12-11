@@ -88,6 +88,11 @@ messtests() {
 }
 schritt "Messtests (release, ignored)" messtests
 schritt "cargo deny" cargo deny check
+# SDK (sdk/) und Beispiel-Plug-ins (plugins/) sind eigene Arbeitsbereiche mit eigenem Cargo.lock.
+# --locked: ein veralteter Lockfile fällt auf, statt still neu geschrieben zu werden (der
+# Quell-Hash der Plug-in-Pakete zählt ihn mit).
+schritt "Lockfiles sdk/ plugins/" bash -c 'cd sdk && cargo tree --locked --workspace --depth 0 && cd ../plugins && cargo tree --locked --workspace --depth 0'
+schritt "SDK" bash -c 'cd sdk && cargo fmt --all --check && cargo clippy --locked --workspace --all-targets -- -D warnings && cargo test --locked --workspace --no-fail-fast && cargo deny check'
 
 cd "$HOME"
 if [ $BEHALTEN -eq 0 ]; then

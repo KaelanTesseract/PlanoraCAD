@@ -64,10 +64,10 @@ jobs:
         run: cargo fmt --all --check
       - name: SDK Clippy
         working-directory: sdk
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: SDK Tests
         working-directory: sdk
-        run: cargo test --workspace --no-fail-fast
+        run: cargo test --locked --workspace --no-fail-fast
       - name: SDK Lizenzen
         working-directory: sdk
         run: cargo deny check
