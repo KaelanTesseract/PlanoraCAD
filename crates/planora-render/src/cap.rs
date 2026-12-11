@@ -23,7 +23,8 @@ pub struct BodyRange {
     pub bounds: (Vec3, Vec3),
     /// Körperfarbe ohne Auswahl, Vorauswahl und Flächen-Überschreibungen.
     pub color: [f32; 4],
-    /// `false`: Netzkörper, nur ausgeblendet, nie gefüllt (offene Netze füllten falsch).
+    /// `false`: Körper, der nur ausgeblendet und nie gefüllt wird (offene oder gekürzt angezeigte
+    /// Netzkörper; offene Netze füllten falsch).
     pub cap: bool,
 }
 

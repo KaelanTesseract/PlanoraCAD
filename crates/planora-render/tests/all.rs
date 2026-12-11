@@ -46,6 +46,8 @@ mod scene_marks;
 mod scene_style;
 #[path = "section_cap.rs"]
 mod section_cap;
+#[path = "section_cap_gpu.rs"]
+mod section_cap_gpu;
 #[path = "section_clip.rs"]
 mod section_clip;
 #[path = "slice.rs"]

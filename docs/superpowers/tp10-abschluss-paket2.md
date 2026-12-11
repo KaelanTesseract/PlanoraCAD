@@ -34,7 +34,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10c ab Z. 4164, 10d a
 | offene-punkte.md:4176 | Schraffur unter 45° | Z-10c-6 | bleibt eigene Festlegung |
 | offene-punkte.md:4176 | Schraffurabstand regelt das Ruling (Pixelabstand) | – | verschoben nach TP 29 |
 | offene-punkte.md:4177 | Querschnitt wirkt überall, auch auf Vorschau-Körper | Z-10c-7 | bleibt eigene Festlegung |
-| offene-punkte.md:4178 | Netzkörper werden ausgeblendet, aber nicht gefüllt | P2-5 | offen |
+| offene-punkte.md:4178 | Netzkörper werden ausgeblendet, aber nicht gefüllt | P2-5 | erledigt (Task 8) |
 | offene-punkte.md:4179 | Freiform-Kernelfehler liefert keine Kontur, nur Hinweis | P2-2 | erledigt (Task 3 Kern, Task 5 App: Teilkontur, Hinweis mit Zahl der fehlenden Flächen) |
 | offene-punkte.md:4181 | Plan-Entscheidung: nur der Griff des aktiven Feldes | P2-3 | erledigt (Task 7), Fusion-Vergleich offen (F1) |
 | offene-punkte.md:4182 | `CenterOfMassAnalysis` durch `Analysis` ersetzt | – | Entscheidung, kein offener Punkt |
@@ -49,10 +49,10 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10c ab Z. 4164, 10d a
 | offene-punkte.md:4192 | Schraffurabstand in physischen Pixeln ohne Anzeige-Skalierung | – | verschoben nach TP 29 |
 | offene-punkte.md:4193 | Nahebene der Kamera kann Füllung wegschneiden | – | verschoben nach TP 29 (Nahebene, Darstellung) |
 | offene-punkte.md:4194 | Tiefenpuffer 24 Bit plus Stencil, auf flackernde Kanten achten | – | verschoben nach TP 29 |
-| offene-punkte.md:4195 | Netzkörper nicht gefüllt (Wiederholung von Z. 4178) | P2-5 | offen |
+| offene-punkte.md:4195 | Netzkörper nicht gefüllt (Wiederholung von Z. 4178) | P2-5 | erledigt (Task 8) |
 | offene-punkte.md:4196 | Ebene-Torus-Schnitt nicht unterstützt, nur Hinweis | P2-1 | erledigt (Task 3 Kern, Task 5 App) |
 | offene-punkte.md:4198 | Konturrechnung nicht abbrechbar, je Körper ein Thread | P2-8 | erledigt (Task 3 Kern, Task 5: ein Auftrag, gemeinsamer Pool, abbrechbar) |
-| offene-punkte.md:4199 | Stencil-Füllung ohne Test auf der Grafikkarte | P2-9 | offen |
+| offene-punkte.md:4199 | Stencil-Füllung ohne Test auf der Grafikkarte | P2-9 | erledigt (Task 8) |
 | offene-punkte.md:4200 | Messen zerlegt das Netz in jedem Bild neu | P2-10 | erledigt (Task 5: Linienzüge und Ringe im Cache) |
 | offene-punkte.md:4201 | Auge-Regel am Ordner „Analyse“ geändert, nicht dokumentiert | P2-11 | offen |
 | offene-punkte.md:4202 | Handtest Querschnitt steht aus | Handtest Paket 2 | offen |
@@ -69,7 +69,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10c ab Z. 4164, 10d a
 | querschnittanalyse-design.md:32 | Schnitt nicht in Zeichnungen, Exporten oder Rendern | – | verschoben nach Zeichnungen Stufe 2 |
 | querschnittanalyse-design.md:33 | Flächenanalysen (Zebra usw.) gehören zu 10e ff. | – | Entscheidung, kein offener Punkt (10e ff. gebaut) |
 | querschnittanalyse-design.md:144 | Spec nennt Messwerte in der Statuszeile, gilt nicht mehr | P2-7 | offen |
-| querschnittanalyse-design.md:178 | Netzkörper nur ausgeblendet, nicht gefüllt (Annahme) | P2-5 | offen |
+| querschnittanalyse-design.md:178 | Netzkörper nur ausgeblendet, nicht gefüllt (Annahme) | P2-5 | erledigt (Task 8) |
 | kollision-design.md:20 | Keine Körper aus Überschneidung, kein „Volumen entfernen“ | – | Entscheidung, kein offener Punkt (Dennis 2026-12-06) |
 | kollision-design.md:21 | Nichts wird gespeichert, kein Eintrag, kein neues Format | – | Entscheidung, kein offener Punkt |
 | kollision-design.md:22 | Kein Rückgängig-Schritt, da das Dokument unverändert bleibt | – | Entscheidung, kein offener Punkt |

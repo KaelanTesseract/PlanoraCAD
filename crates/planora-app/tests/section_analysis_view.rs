@@ -461,10 +461,9 @@ fn sketches_and_planes_are_not_cut() {
 }
 
 #[test]
-fn mesh_bodies_are_hidden_not_filled() {
+fn closed_mesh_bodies_are_filled_open_ones_not() {
     use planora_exchange::ExchangeMesh;
-    let mut s = with_box();
-    let cube = std::sync::Arc::new(ExchangeMesh {
+    let cube = ExchangeMesh {
         positions: vec![
             [0.0, 0.0, 0.0],
             [1.0, 0.0, 0.0],
@@ -479,13 +478,20 @@ fn mesh_bodies_are_hidden_not_filled() {
             0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7,
             3, 1, 2, 6, 1, 6, 5,
         ],
-    });
-    s.import_mesh("Würfel", cube, 10.0).unwrap();
-    let mesh = (0..s.bodies.len()).find(|&j| s.is_mesh(j)).unwrap();
-    let solid = 1 - mesh;
-    let range = |j: usize| s.scene.bodies.iter().find(|r| r.body == j).unwrap();
-    assert!(!range(mesh).cap, "Netzkörper: nur ausblenden");
-    assert!(range(solid).cap);
+    };
+    // Geschlossen: Würfel mit zwölf Dreiecken. Offen: ohne die zwei letzten Dreiecke.
+    let mut open = cube.clone();
+    open.indices.truncate(open.indices.len() - 6);
+    for (mesh, filled) in [(cube, true), (open, false)] {
+        let mut s = with_box();
+        s.import_mesh("Würfel", std::sync::Arc::new(mesh), 10.0)
+            .unwrap();
+        let mesh = (0..s.bodies.len()).find(|&j| s.is_mesh(j)).unwrap();
+        let solid = 1 - mesh;
+        let range = |j: usize| s.scene.bodies.iter().find(|r| r.body == j).unwrap();
+        assert_eq!(range(mesh).cap, filled, "Netzkörper gefüllt: {filled}");
+        assert!(range(solid).cap);
+    }
 }
 
 #[test]

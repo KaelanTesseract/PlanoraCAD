@@ -215,8 +215,9 @@ pub fn row_hint(state: &AppState, id: u32) -> String {
 
 /// Was die Ansicht für den aktiven Querschnitt zeichnet: Ebene, Füllfarbe und Schraffur.
 /// „Aus Körper“ nimmt die Körperfarbe der Szene (samt Palette und Dämpfung im Skizzen-Modus);
-/// die eigene Farbe wird im Skizzen-Modus wie die Körper gedämpft. Netzkörper füllt die Szene
-/// nie ([`planora_render::BodyStyle::no_cap`]).
+/// die eigene Farbe wird im Skizzen-Modus wie die Körper gedämpft. Geschlossene Netzkörper füllt
+/// die Szene wie die übrigen Körper; offene und gekürzt angezeigte nie
+/// ([`planora_render::BodyStyle::no_cap`]).
 pub fn section_draw(state: &AppState) -> Option<SectionDraw> {
     let a = state.active_section()?;
     let fill = match a.def.color {
