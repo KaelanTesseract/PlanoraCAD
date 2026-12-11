@@ -21,11 +21,11 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Boolesche Operationen (Vereinen, Abziehen, Schneiden) rechnen deutlich schneller, große zusammengesetzte Körper bauen in rund 1 s statt bis zu 25 s, mit demselben Ergebnis. Ein schräger Schnitt durch einen Kegel ergibt jetzt eine exakte Ellipse statt einer Freiformkante.
 - Die Beispiel-Module stehen auf der Schnittstelle 1.1 und haben darum höhere Versionen: „Beispiel-Hallo“ 0.3.0, „Beispiel-Fläche“ 0.4.0, „Beispiel-Zahnrad“ 0.2.0. Ein Programm mit 1.0 bekommt so kein Paket unter alter Nummer, das es nicht laden kann.
 - Zugänglichkeit und Entformschräge: „Beide“ lädt das Netz nur noch einmal hoch, weil beide Richtungen sich einen Puffer teilen. Die beiden Dialoge nutzen einen gemeinsamen Dialogteil. Ein Neuversuch nach zu wenig Grafikspeicher läuft einmal nach 5 Sekunden und danach erst wieder nach einer Änderung am Modell. Die Textur wird freigegeben, sobald keine Zugänglichkeitsanalyse mehr sichtbar ist.
-- Messen ist schneller: Große Körper und Freiformflächen (zum Beispiel aus STEP-Dateien) liefern die erste Messung in einem Bruchteil der früheren Zeit, und Masse und Schwerpunkt solcher Körper rechnen auf mehreren Kernen. Eine Probe mit rund 500 Freiformflächen braucht statt gut 5 s nur noch knapp eine halbe Sekunde (auf einem Rechner mit vielen Kernen).
+- Messen ist schneller: Große Körper und Freiformflächen liefern die erste Messung in einem Bruchteil der früheren Zeit, und Masse und Schwerpunkt von Körpern mit vielen gekrümmten Flächen rechnen auf mehreren Kernen. Eine Probe mit rund 500 Freiformflächen braucht statt gut 5 s nur noch knapp eine halbe Sekunde (auf einem Rechner mit vielen Kernen).
 - Beim Ziehen einer Messauswahl bleiben die alten Werte stehen, bis die neuen da sind, und eine Auswahl findet ihre Flächen und Kanten nach einer Neuberechnung wieder.
 - Volumen und Fläche im Eigenschaftenfeld zeigen drei Nachkommastellen (vorher zwei).
-- Die Genauigkeit der Masse ist für neue Einstellungen „Niedrig“ wie in Fusion. Eine vorhandene Einstellungsdatei behält „Hoch“.
-- Beim Ziehen über Körper und bei Mehrfachauswahl (Strg) leuchten jetzt ganze Körper in der Auswahlfarbe, nicht nur ihr Umriss.
+- Die Genauigkeit der Masse ist für neue Einstellungen „Niedrig“. Eine vorhandene Einstellungsdatei behält „Hoch“.
+- Beim Ziehen über Körper und bei Mehrfachauswahl (Strg) leuchten jetzt alle Flächen der Körper in der Auswahlfarbe, nicht nur ihr Umriss (Netzkörper behalten den Umriss).
 - Entf löscht bei Mehrfachauswahl alle gewählten Körper in einem Schritt (vorher nur den zuletzt gewählten), auch ausgeblendete und Netzkörper.
 - Wer einen Schwerpunkt anlegen will, obwohl schon die höchste Zahl an Analysen da ist, bekommt jetzt eine Meldung.
 

@@ -166,10 +166,12 @@ Task 9 hat F1, F7 und F8 gegen den Stand der Hilfe bestätigt: nicht belegt, das
 - F3 (P1-6): Zeigt Fusion für Netzkörper wirklich keine Masse und Dichte? Die Hilfe listet sie dort auf; die Spec nahm das Gegenteil an. Task 11 behält Masse, Volumen und Fläche mit „≈“ und ergänzt Punkte und Ausrichtung.
 - Netzkörper-Eigenschaft „positives Volumen“ (P1-6): Die Hilfe nennt diese Zeile bei den Netzprüfungen; unser Bericht führt kein vorzeichenbehaftetes Volumen, deshalb fehlt sie. Nachsehen, ob sie im Alltag vermisst wird.
 - F5 (P1-23): siehe oben; Rundung bei genau .5 bleibt halb-gerade.
+- P1-7: Beginnt Fusion mit der Genauigkeit „Niedrig“? Nicht belegt; Task 11 setzt „Niedrig“ für neue Einstellungen (eine vorhandene Datei behält „Hoch“).
+- Z-10a-5: „Min. Abstand“ zweier Kreise ist der echte kürzeste Abstand und nie negativ; ob Fusion bei gekreuzten Zylindern ebenso rechnet, ist nicht verglichen.
 
 **Eingetragen von Task 12 (Einheiten cm und m):**
 
-- Fläche, Volumen und Trägheit zeigen in Metern mindestens drei gültige Ziffern (höchstens neun Nachkommastellen), damit kleine Werte nicht als 0 erscheinen; Längen bleiben bei drei bzw. fünf Nachkommastellen. Wie Fusion in Metern rundet, ist nicht belegt.
+- Fläche, Volumen und Trägheit zeigen in Metern mindestens drei gültige Ziffern (höchstens neun Nachkommastellen), in allen Einheiten, damit kleine Werte nicht als 0 erscheinen; Längen bleiben bei drei bzw. fünf Nachkommastellen. Wie Fusion in Metern rundet, ist nicht belegt.
 - Masse, Dichte und Schwerpunkt behalten drei Nachkommastellen. In Metern zeigt die Masse kleiner Teile in kg deshalb wenige Ziffern (Rundung der Masse in kg). Ob Fusion kleine Massen genauer zeigt, ist nicht belegt; nachsehen.
 - Zeichnungen bleiben bei Millimeter/Zoll, und Plug-ins sehen in cm und m Millimeter (siehe `offene-punkte.md`).
 

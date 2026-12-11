@@ -3615,7 +3615,7 @@ Kurzentwurf `specs/2026-11-23-punkt8-reste-design.md`, Plan `plans/2026-11-23-pu
 
 Abweichungen von Fusion und von der Spec:
 - „Min. Abstand“ zweier Kreise ist der echte kürzeste Abstand und nie negativ (nach dem Handtest geändert, Spec §12.7 angepasst): vorher galt Mittenabstand − r₁ − r₂, beim Rohr R 20/R 5 also −25 mm statt 15 mm. Bei Zylindern zählt der Achsabstand als Mittenabstand; für gekreuzte Zylinder ist der Wert damit eine Näherung wie vorher. Gegen echtes Fusion nicht verglichen. — *TP 10 Abschluss: erledigt (Task 4)*
-- Erste Messung eines großen Körpers dauert kalt rund 350 ms (frühe Messung 383–433 ms bei 2×490 Flächen, Lochplatte 33 ms); warm höchstens rund 90 ms. Grund: Tessellieren bei Sehne 0,01 ist vorgegeben. Die Rechnung läuft im Hintergrund, das Fenster friert nicht; das Grobnetz von Auswahl 1 wird beim Klick vorgewärmt. — *TP 10 Abschluss: erledigt (Task 6)*
+- Erste Messung eines großen Körpers dauerte kalt rund 350 ms (frühe Messung 383–433 ms bei 2×490 Flächen, Lochplatte 33 ms); warm höchstens rund 90 ms. Stand nach Task 6: kalt 5/4 ms bei 2×490 Flächen, Freiform-Löcher 25/21 ms, warm 3/5 bzw. 19/22 ms. Grund: Tessellieren bei Sehne 0,01 ist vorgegeben. Die Rechnung läuft im Hintergrund, das Fenster friert nicht; das Grobnetz von Auswahl 1 wird beim Klick vorgewärmt. — *TP 10 Abschluss: erledigt (Task 6)*
 - Flächeninhalt analytischer Flächen per Green/Romberg statt über Dreiecke (genauer, Spec sah Dreiecke vor). — *TP 10 Abschluss: Entscheidung, kein offener Punkt*
 - Flächeninhalt knotenreicher Freiformflächen: 20–145 ms (Release) statt unter 20 ms; das Spec-Ziel gilt für einfache Paare. Der Wert erscheint bei großen STEP-Flächen etwas später. — *TP 10 Abschluss: erledigt (Task 3)*
 - Abweichung je Teilstück gerichtet gemessen statt pauschaler Sehne; die untere Schranke bleibt garantiert. Sie nimmt an, dass die Abtastung der Freiformteile passt (Faktor ×1,5 bei Sehnenabweichung, ×2 bei Bauchung). — *TP 10 Abschluss: Entscheidung, kein offener Punkt*
@@ -4329,7 +4329,7 @@ Grenzen der ersten Fassung und eigene Festlegungen (zum Gegenlesen):
 
 ## Vorgemerkt für andere Teilprojekte (aus TP 10 Abschluss, Paket 1)
 
-Quelle ist die Bestandsliste `tp10-abschluss-paket1.md`. Die Punkte stehen oben im Messen- und Material-Abschnitt mit dem Vermerk „verschoben“.
+Quelle ist die Bestandsliste `tp10-abschluss-paket1.md`. Die Vermerke „TP 10 Abschluss: …“ an den Zeilen oben sind der Status aus dieser Liste: erledigt, verschoben, bleibt eigene Festlegung und, als vierter Wert, „Entscheidung, kein offener Punkt“ (eine bewusste Festlegung der Spec, kein Rest). Die Punkte stehen oben im Messen- und Material-Abschnitt mit dem Vermerk „verschoben“.
 
 - **TP 17 (Komponenten):** Stückliste je Komponente; Komponentenwahl in Messen (bisher fest eingestellt); Standardmaterial an der Stammkomponente; Material an Komponenten mit Vererbung; Schnittfarbe; Komponentenfarben.
 - **TP 29 (Darstellung der Auswahl):** Auswahl 2 heller nur im Umriss (die Szene bleibt gleich); Umrisse für Punkte, Ebenen und Körper (bisher nur Markierung).
