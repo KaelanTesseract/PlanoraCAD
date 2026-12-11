@@ -179,6 +179,7 @@ impl TargetPick {
             clicked: None,
             preview: None,
             grip: None,
+            second: None,
         });
     }
 

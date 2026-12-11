@@ -22,7 +22,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10c ab Z. 4164, 10d a
 | Quelle (Datei:Zeile) | Kurztext | Paket-Punkt | Status |
 |---|---|---|---|
 | offene-punkte.md:4164 | Torus-Prüfkörper ist gedrehtes Profil statt Bohrung mit Rundung | P2-12 | erledigt (Task 4) |
-| offene-punkte.md:4165 | Fenster zeigt nur den Griff des aktiven Feldes, Fusion beide | P2-3 | offen |
+| offene-punkte.md:4165 | Fenster zeigt nur den Griff des aktiven Feldes, Fusion beide | P2-3 | erledigt (Task 7), Fusion-Vergleich offen (F1) |
 | offene-punkte.md:4166 | Test „ohne Auftrag beim Ziehen“ startet bei Wert 1 | – | Entscheidung, kein offener Punkt (Testnotiz) |
 | offene-punkte.md:4169 | Drehpunkt ist die Flächenmitte statt Kernel-Ursprung | – | Entscheidung, kein offener Punkt (Handtest-Korrektur Dennis) |
 | offene-punkte.md:4170 | Eigenschaftenfeld zeigt beim Querschnitt dessen eigene Werte | – | Entscheidung, kein offener Punkt (Handtest-Korrektur) |
@@ -36,7 +36,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10c ab Z. 4164, 10d a
 | offene-punkte.md:4177 | Querschnitt wirkt überall, auch auf Vorschau-Körper | Z-10c-7 | bleibt eigene Festlegung |
 | offene-punkte.md:4178 | Netzkörper werden ausgeblendet, aber nicht gefüllt | P2-5 | offen |
 | offene-punkte.md:4179 | Freiform-Kernelfehler liefert keine Kontur, nur Hinweis | P2-2 | erledigt (Task 3 Kern, Task 5 App: Teilkontur, Hinweis mit Zahl der fehlenden Flächen) |
-| offene-punkte.md:4181 | Plan-Entscheidung: nur der Griff des aktiven Feldes | P2-3 | offen |
+| offene-punkte.md:4181 | Plan-Entscheidung: nur der Griff des aktiven Feldes | P2-3 | erledigt (Task 7), Fusion-Vergleich offen (F1) |
 | offene-punkte.md:4182 | `CenterOfMassAnalysis` durch `Analysis` ersetzt | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4183 | Torus-Lücke: Verweis auf die Torus-Einträge | P2-1, P2-12 | erledigt (Task 3, 4, 5) |
 | offene-punkte.md:4185 | Dateischlüssel `proj-feat-section-analyses` | – | Entscheidung, kein offener Punkt |

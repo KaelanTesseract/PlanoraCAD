@@ -625,6 +625,20 @@ impl Rig {
             .shape
     }
 
+    fn second_at(&self) -> Pos2 {
+        let p = plane_grip::second_grip_point(self.st(), SCREEN).expect("zweiter Griff im Bild");
+        assert!(SCREEN.contains(p), "Drehgriff im Bild: {p:?}");
+        p
+    }
+
+    fn second(&self) -> GripShape {
+        self.st()
+            .plane_pick
+            .and_then(|p| p.second)
+            .expect("zweiter Griff")
+            .shape
+    }
+
     fn press(&mut self, p: Pos2) {
         self.frame(vec![Event::PointerMoved(p)]);
         self.frame(vec![button(p, true)]);
@@ -715,10 +729,11 @@ fn drag_distance_grip_updates_field_and_preview_without_job() {
 }
 
 #[test]
-fn only_the_grip_of_the_active_field_is_shown() {
+fn both_grips_are_shown() {
     let mut r = Rig::with_plane("planora-querschnitt-griff");
     assert!(matches!(r.grip(), GripShape::Distance { .. }));
-    // Ein Klick ins Winkelfeld macht den Drehbogen zum Griff.
+    assert!(matches!(r.second(), GripShape::Angle { .. }));
+    // Das aktive Feld ändert daran nichts.
     r.ws.active_tab_mut()
         .section_dialog
         .as_mut()
@@ -726,16 +741,48 @@ fn only_the_grip_of_the_active_field_is_shown() {
         .active = SectionField::Angle;
     r.frame(vec![]);
     r.frame(vec![]);
-    assert!(matches!(r.grip(), GripShape::Angle { .. }));
-    // Der Bogen lässt sich ziehen: der Winkel im Feld folgt.
-    let p = r.grip_at();
+    assert!(matches!(r.grip(), GripShape::Distance { .. }));
+    assert!(matches!(r.second(), GripShape::Angle { .. }));
+}
+
+#[test]
+fn dragging_the_angle_grip_changes_only_the_angle() {
+    let mut r = Rig::with_plane("planora-querschnitt-winkelgriff");
+    let p = r.second_at();
     r.press(p);
+    assert!(r.st().plane_pick.unwrap().second.unwrap().drag.is_some());
+    assert!(r.st().plane_pick.unwrap().grip.unwrap().drag.is_none());
     r.move_to(p + vec2(0.0, 60.0));
     r.move_to(p + vec2(0.0, 90.0));
     let a = r.live().angle_deg;
     assert!(a.abs() > 1.0, "{a}");
     assert_eq!((a * 10.0).round() / 10.0, a, "auf 0,1 Grad gerundet");
+    assert_eq!(r.live().offset_mm, 0.0, "der Abstand bleibt");
     r.release(p + vec2(0.0, 90.0));
+    // Der Pfeil ändert nur den Abstand.
+    let angle = r.live().angle_deg;
+    let q = r.grip_at();
+    r.press(q);
+    r.move_to(q - vec2(0.0, 40.0));
+    r.move_to(q - vec2(0.0, 50.0));
+    assert!(r.live().offset_mm.abs() > 1.0, "{}", r.live().offset_mm);
+    assert_eq!(r.live().angle_deg, angle, "der Winkel bleibt");
+    r.release(q - vec2(0.0, 50.0));
+}
+
+#[test]
+fn only_the_grip_under_the_pointer_is_hot() {
+    let mut r = Rig::with_plane("planora-querschnitt-heiss");
+    let p = r.second_at();
+    r.frame(vec![Event::PointerMoved(p)]);
+    r.frame(vec![]);
+    let pick = r.st().plane_pick.unwrap();
+    assert!(pick.second.unwrap().hot && !pick.grip.unwrap().hot);
+    let q = r.grip_at();
+    r.frame(vec![Event::PointerMoved(q)]);
+    r.frame(vec![]);
+    let pick = r.st().plane_pick.unwrap();
+    assert!(pick.grip.unwrap().hot && !pick.second.unwrap().hot);
 }
 
 #[test]
@@ -752,6 +799,17 @@ fn esc_goes_to_grip_first() {
     assert!(r.st().plane_pick.unwrap().grip.unwrap().drag.is_none());
     // Ohne Zug schließt Esc das Fenster ohne Rest.
     r.release(p - vec2(0.0, 120.0));
+    // Auch der Zug am Drehgriff geht mit Esc erst zurück, ohne das Fenster zu schließen.
+    let q = r.second_at();
+    r.press(q);
+    r.move_to(q + vec2(0.0, 90.0));
+    assert!(r.live().angle_deg.abs() > 1.0);
+    r.frame(vec![esc()]);
+    r.frame(vec![]);
+    assert!(r.dialog().is_some(), "das Fenster bleibt offen");
+    assert_eq!(r.live().angle_deg, 0.0, "der Zug am Bogen ist zurück");
+    assert!(r.st().plane_pick.unwrap().second.unwrap().drag.is_none());
+    r.release(q + vec2(0.0, 90.0));
     r.frame(vec![esc()]);
     r.frame(vec![]);
     assert!(r.dialog().is_none());
@@ -869,14 +927,7 @@ fn face_section_grips_and_pivot_sit_at_face_centre() {
         panic!("Pfeil erwartet")
     };
     assert!((at - pivot).length() < 1e-6, "Pfeil bei {at}");
-    r.ws.active_tab_mut()
-        .section_dialog
-        .as_mut()
-        .unwrap()
-        .active = SectionField::Angle;
-    r.frame(vec![]);
-    r.frame(vec![]);
-    let GripShape::Angle { center, .. } = r.grip() else {
+    let GripShape::Angle { center, .. } = r.second() else {
         panic!("Bogen erwartet")
     };
     assert!((center - pivot).length() < 1e-6, "Bogen um {center}");

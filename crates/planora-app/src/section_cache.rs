@@ -572,10 +572,12 @@ impl SectionCache {
 pub fn update_view(state: &mut AppState, now: Instant) -> bool {
     let want = state.active_section();
     let dragging = state.section_live.is_some()
-        && state
-            .plane_pick
-            .and_then(|p| p.grip)
-            .is_some_and(|g| g.drag.is_some());
+        && state.plane_pick.is_some_and(|p| {
+            [p.grip, p.second]
+                .into_iter()
+                .flatten()
+                .any(|g| g.drag.is_some())
+        });
     let mut cache = std::mem::take(&mut state.section_cache);
     cache.update(state, want.as_ref(), dragging, now);
     let busy = cache.busy();

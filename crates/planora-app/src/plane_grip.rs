@@ -186,23 +186,37 @@ fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
     p.distance(a + ab * t)
 }
 
-/// Liegt `p` auf dem Griff?
-fn hits(map: &Map, shape: GripShape, p: Pos2) -> bool {
+/// Abstand von `p` zum Griff in Pixeln (`None`, wenn er nicht im Bild steht).
+fn dist_to_grip(map: &Map, shape: GripShape, p: Pos2) -> Option<f32> {
     match shape {
         GripShape::Distance { at, dir, .. } => {
-            arrow(map, at, dir).is_some_and(|(a, b)| dist_to_segment(p, a, b) <= HIT_PX)
+            arrow(map, at, dir).map(|(a, b)| dist_to_segment(p, a, b))
         }
         GripShape::Angle {
             center,
             axis,
             handle,
             ..
-        } => {
-            let pts = arc(map, center, axis, handle);
-            pts.windows(2)
-                .any(|w| dist_to_segment(p, w[0], w[1]) <= HIT_PX)
+        } => arc(map, center, axis, handle)
+            .windows(2)
+            .map(|w| dist_to_segment(p, w[0], w[1]))
+            .min_by(f32::total_cmp),
+    }
+}
+
+/// Welcher Griff liegt unter dem Zeiger `p`? Bei zweien gilt der näher am Zeiger, bei
+/// Gleichstand der erste.
+fn nearest(map: &Map, grips: &[Option<PlaneGrip>; 2], p: Pos2) -> Option<usize> {
+    let mut best: Option<(usize, f32)> = None;
+    for (i, g) in grips.iter().enumerate() {
+        if let Some(d) = g.and_then(|g| dist_to_grip(map, g.shape, p))
+            && d <= HIT_PX
+            && best.is_none_or(|(_, b)| d < b)
+        {
+            best = Some((i, d));
         }
     }
+    best.map(|(i, _)| i)
 }
 
 /// Lage des Zeigers für den Zug: Punkt auf dem Pfeil oder Richtung um die Achse.
@@ -223,13 +237,18 @@ fn dragged(map: &Map, d: GripDrag, p: Pos2) -> Option<f64> {
     })
 }
 
-/// Zeiger und Tasten für den Griff des Ebenen-Fensters. `hover`: Zeiger über der Ansicht (nicht
-/// über Würfel und Home). Liefert `true`, solange der Griff den Zeiger nimmt (dann wählt ein
-/// Klick nichts und die Ansicht dreht nicht).
+/// Zeiger und Tasten für die Griffe des Ebenen-Fensters. `hover`: Zeiger über der Ansicht (nicht
+/// über Würfel und Home). Liefert `true`, solange ein Griff den Zeiger nimmt (dann wählt ein
+/// Klick nichts und die Ansicht dreht nicht). Zieht einer, gilt nur er; sonst ist nur der
+/// Griff unter dem Zeiger „heiß“, bei zweien der näher am Zeiger.
 pub fn input(ui: &egui::Ui, rect: Rect, state: &mut AppState, hover: Option<Pos2>) -> bool {
-    let Some(mut g) = state.plane_pick.and_then(|p| p.grip) else {
+    let Some(pick) = state.plane_pick else {
         return false;
     };
+    let mut grips = [pick.grip, pick.second];
+    if grips.iter().all(Option::is_none) {
+        return false;
+    }
     let map = Map { state, rect };
     let (down, pressed, latest, secondary, esc) = ui.input(|i| {
         (
@@ -241,26 +260,47 @@ pub fn input(ui: &egui::Ui, rect: Rect, state: &mut AppState, hover: Option<Pos2
         )
     });
     let esc = esc && !crate::viewport::typing(ui.ctx());
-    if let Some(d) = g.drag {
-        if secondary || esc {
-            // Wie bei den übrigen Griffen: Esc oder Rechtsklick nimmt nur den Zug zurück.
-            g.moved = Some(d.start_value);
-            g.drag = None;
-            g.esc_taken = esc;
-        } else if down {
-            if let Some(v) = latest.and_then(|p| dragged(&map, d, p))
-                && v.is_finite()
-            {
-                g.moved = Some(v);
+    let dragging = grips
+        .iter()
+        .position(|g| g.is_some_and(|g| g.drag.is_some()));
+    if let Some(i) = dragging {
+        if let Some(g) = grips[i].as_mut()
+            && let Some(d) = g.drag
+        {
+            if secondary || esc {
+                // Wie bei den übrigen Griffen: Esc oder Rechtsklick nimmt nur den Zug zurück.
+                g.moved = Some(d.start_value);
+                g.drag = None;
+                g.esc_taken = esc;
+            } else if down {
+                if let Some(v) = latest.and_then(|p| dragged(&map, d, p))
+                    && v.is_finite()
+                {
+                    g.moved = Some(v);
+                }
+            } else {
+                g.drag = None;
             }
-        } else {
-            g.drag = None;
+        }
+        // Der andere Griff wartet, solange einer zieht.
+        for (j, g) in grips.iter_mut().enumerate() {
+            if let Some(g) = g
+                && j != i
+            {
+                g.hot = false;
+            }
         }
     } else {
-        g.hot = hover.is_some_and(|p| hits(&map, g.shape, p));
-        if g.hot
-            && pressed
+        let near = hover.and_then(|p| nearest(&map, &grips, p));
+        for (j, g) in grips.iter_mut().enumerate() {
+            if let Some(g) = g {
+                g.hot = near == Some(j);
+            }
+        }
+        if pressed
+            && let Some(j) = near
             && let Some(p) = hover
+            && let Some(g) = grips[j].as_mut()
             && let Some(start) = grab(&map, g.shape, p)
         {
             g.drag = Some(GripDrag {
@@ -270,18 +310,25 @@ pub fn input(ui: &egui::Ui, rect: Rect, state: &mut AppState, hover: Option<Pos2
             });
         }
     }
-    let busy = g.busy();
+    let busy = grips.iter().flatten().any(PlaneGrip::busy);
     if let Some(pick) = state.plane_pick.as_mut() {
-        pick.grip = Some(g);
+        pick.grip = grips[0];
+        pick.second = grips[1];
     }
     busy
 }
 
-/// Zeichnet den Griff des Ebenen-Fensters (über der Szene).
+/// Zeichnet die Griffe des Ebenen-Fensters (über der Szene).
 pub fn paint(painter: &egui::Painter, rect: Rect, state: &AppState) {
-    let Some(g) = state.plane_pick.and_then(|p| p.grip) else {
+    let Some(pick) = state.plane_pick else {
         return;
     };
+    for g in [pick.grip, pick.second].into_iter().flatten() {
+        paint_one(painter, rect, state, g);
+    }
+}
+
+fn paint_one(painter: &egui::Painter, rect: Rect, state: &AppState, g: PlaneGrip) {
     let map = Map { state, rect };
     let col = sketch_colors(state.dark);
     let color = if g.busy() {
@@ -325,10 +372,19 @@ pub fn paint(painter: &egui::Painter, rect: Rect, state: &AppState) {
     }
 }
 
-/// Hilfen für Tests: Bildschirmlage des Griffs (Pfeilspitze bzw. Mitte des Drehpfeils).
+/// Hilfen für Tests: Bildschirmlage des ersten Griffs (Pfeilspitze bzw. Mitte des Drehpfeils).
 #[doc(hidden)]
 pub fn grip_point(state: &AppState, rect: Rect) -> Option<Pos2> {
-    let g = state.plane_pick?.grip?;
+    point_of(state, rect, state.plane_pick?.grip?)
+}
+
+/// Wie [`grip_point`] für den zweiten Griff.
+#[doc(hidden)]
+pub fn second_grip_point(state: &AppState, rect: Rect) -> Option<Pos2> {
+    point_of(state, rect, state.plane_pick?.second?)
+}
+
+fn point_of(state: &AppState, rect: Rect, g: PlaneGrip) -> Option<Pos2> {
     let map = Map { state, rect };
     match g.shape {
         GripShape::Distance { at, dir, .. } => {

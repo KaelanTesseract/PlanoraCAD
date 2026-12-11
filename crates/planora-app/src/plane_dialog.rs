@@ -217,6 +217,8 @@ pub struct PlanePick {
     pub preview: Option<PlaneRect>,
     /// Ziehgriff für Abstand oder Winkel an der Vorschau ([`crate::plane_grip`]).
     pub grip: Option<PlaneGrip>,
+    /// Zweiter Griff, der gleichzeitig steht (Querschnittanalyse: Abstand und Winkel).
+    pub second: Option<PlaneGrip>,
 }
 
 /// Die bearbeitete Ebene.
@@ -871,6 +873,7 @@ impl PlaneDialog {
             clicked: None,
             preview,
             grip,
+            second: None,
         });
         result
     }
