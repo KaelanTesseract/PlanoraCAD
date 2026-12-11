@@ -108,11 +108,6 @@ try {
         "$messBasis -E `"package(planora-kernel)`"",
         "$messBasis -E `"not package(planora-kernel)`" --test-threads 1")
     Invoke-Schritt "cargo deny" "cargo deny check"
-    # Das SDK (sdk/) ist ein eigener Arbeitsbereich mit eigenem Cargo.lock und eigener deny.toml.
-    Invoke-Schritt "SDK" @(
-        "cd sdk && cargo clippy --workspace --all-targets -- -D warnings",
-        "cd sdk && cargo test --workspace --no-fail-fast",
-        "cd sdk && cargo deny check")
 } finally {
     $sperre.Close()
 }

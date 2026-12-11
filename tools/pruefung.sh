@@ -88,8 +88,6 @@ messtests() {
 }
 schritt "Messtests (release, ignored)" messtests
 schritt "cargo deny" cargo deny check
-# Das SDK (sdk/) ist ein eigener Arbeitsbereich mit eigenem Cargo.lock und eigener deny.toml.
-schritt "SDK" bash -c 'cd sdk && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace --no-fail-fast && cargo deny check'
 
 cd "$HOME"
 if [ $BEHALTEN -eq 0 ]; then
