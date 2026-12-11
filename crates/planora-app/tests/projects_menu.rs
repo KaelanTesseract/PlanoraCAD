@@ -212,7 +212,16 @@ impl Rig {
     }
 
     /// Pause länger als die Frist eines Doppelklicks, dann ein Bild.
+    ///
+    /// Wartet vorher, bis die Laufwerkssuche (eigener Thread, echte Zeit) fertig ist: Kommen
+    /// die Laufwerke erst zwischen Suchen und Klicken an, rutscht die Ordnerliste der
+    /// Dateiauswahl nach unten und der Klick trifft daneben (unter Last gesehen).
     fn pause(&mut self) -> Shot {
+        let drives = planora_app::places::system_drives();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !drives.is_done() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         self.time += 1.0;
         self.settle(3)
     }
