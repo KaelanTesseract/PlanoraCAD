@@ -1,0 +1,131 @@
+# TP 10 Abschluss, Paket 2: Bestandsliste (Querschnitt 10c, Kollision 10d)
+
+Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10c ab Z. 4164, 10d ab Z. 4208) und die Nicht-Ziele der Teilprojekt-Specs. Jede Zeile trägt in „Paket-Punkt“ eine Kennung (`P2-n`, `Z-10c-n`) oder einen Strich: Der Strich steht bei Entscheidungen, die kein offener Punkt sind, und bei Punkten, die in ein anderes Teilprojekt wandern. Grundlage ist die Spec `specs/2026-12-10-tp10-abschluss-design.md`, Paket 2.
+
+**Spalten:** Quelle (Datei:Zeile) | Kurztext | Paket-Punkt | Status.
+
+**Kennungen:** `P2-1` bis `P2-16` sind die Nummern der Spec, Paket 2. `Z-10c-n` sind Zusatzpunkte: Annahmen „zum Prüfen“ und eine Grenze aus `offene-punkte.md`, die nach der Lücken-Regel zu diesem Paket gehören.
+
+**Status-Werte:**
+- `offen`
+- `erledigt` (mit Zusatz in Klammern)
+- `verschoben nach …`
+- `bleibt eigene Festlegung`
+- `Entscheidung, kein offener Punkt`
+
+**Fertig heißt:** Das Paket ist fertig, wenn in der Tabelle kein Status `offen` mehr steht.
+
+**Lücken-Regel:** Ein echter offener Punkt, der hier fehlt, gehört automatisch zu diesem Paket, wenn er in 10c oder 10d liegt. Er bekommt eine neue Zeile und wird nach demselben Maßstab erledigt.
+
+## Bestand
+
+| Quelle (Datei:Zeile) | Kurztext | Paket-Punkt | Status |
+|---|---|---|---|
+| offene-punkte.md:4164 | Torus-Prüfkörper ist gedrehtes Profil statt Bohrung mit Rundung | P2-12 | offen |
+| offene-punkte.md:4165 | Fenster zeigt nur den Griff des aktiven Feldes, Fusion beide | P2-3 | offen |
+| offene-punkte.md:4166 | Test „ohne Auftrag beim Ziehen“ startet bei Wert 1 | – | Entscheidung, kein offener Punkt (Testnotiz) |
+| offene-punkte.md:4169 | Drehpunkt ist die Flächenmitte statt Kernel-Ursprung | – | Entscheidung, kein offener Punkt (Handtest-Korrektur Dennis) |
+| offene-punkte.md:4170 | Eigenschaftenfeld zeigt beim Querschnitt dessen eigene Werte | – | Entscheidung, kein offener Punkt (Handtest-Korrektur) |
+| offene-punkte.md:4171 | Drehachse des Winkels: Welt-X, sonst Welt-Y, Rechte-Hand-Regel | Z-10c-1 | offen |
+| offene-punkte.md:4172 | Höchstens ein Querschnitt gleichzeitig sichtbar | Z-10c-2 | offen |
+| offene-punkte.md:4173 | Querschnitt nicht in der Zeitleiste, Ebene am Marker berechnet | Z-10c-3 | offen |
+| offene-punkte.md:4174 | Ebene auf Fläche bei Abstand 0 zeigt nur Luft | Z-10c-4 | offen |
+| offene-punkte.md:4175 | Ausblend-Seite für Körper, Kanten, Netzkörper; Skizzen nicht geschnitten | Z-10c-5 | offen |
+| offene-punkte.md:4176 | Schraffur unter 45° | Z-10c-6 | offen |
+| offene-punkte.md:4176 | Schraffurabstand regelt das Ruling (Pixelabstand) | – | verschoben nach TP 29 |
+| offene-punkte.md:4177 | Querschnitt wirkt überall, auch auf Vorschau-Körper | Z-10c-7 | offen |
+| offene-punkte.md:4178 | Netzkörper werden ausgeblendet, aber nicht gefüllt | P2-5 | offen |
+| offene-punkte.md:4179 | Freiform-Kernelfehler liefert keine Kontur, nur Hinweis | P2-2 | offen |
+| offene-punkte.md:4181 | Plan-Entscheidung: nur der Griff des aktiven Feldes | P2-3 | offen |
+| offene-punkte.md:4182 | `CenterOfMassAnalysis` durch `Analysis` ersetzt | – | Entscheidung, kein offener Punkt |
+| offene-punkte.md:4183 | Torus-Lücke: Verweis auf die Torus-Einträge | P2-1, P2-12 | offen |
+| offene-punkte.md:4185 | Dateischlüssel `proj-feat-section-analyses` | – | Entscheidung, kein offener Punkt |
+| offene-punkte.md:4186 | Beim Laden bleibt nur der erste sichtbare Querschnitt sichtbar | P2-6 | offen |
+| offene-punkte.md:4187 | Messwerte im Fenster „Messen“, Spec nennt noch Statuszeile | P2-7 | offen |
+| offene-punkte.md:4188 | Schnittkante gewinnt gegen Modellkante nur bei gleichem Bildabstand | – | Entscheidung, kein offener Punkt |
+| offene-punkte.md:4189 | Schnittkanten haben keine Fangpunkte | P2-4 | offen |
+| offene-punkte.md:4190 | Fangen von 3D-Skizzen an Körperecken ignoriert Schnitt und Slice | Z-10c-8 | offen |
+| offene-punkte.md:4191 | Ordner-Auge blendet genau einen Querschnitt ein; Doku-Vermerk fehlt | P2-11 | offen (Regel ist Entscheidung, Doku-Teil offen) |
+| offene-punkte.md:4192 | Schraffurabstand in physischen Pixeln ohne Anzeige-Skalierung | – | verschoben nach TP 29 |
+| offene-punkte.md:4193 | Nahebene der Kamera kann Füllung wegschneiden | – | verschoben nach TP 29 (Nahebene, Darstellung) |
+| offene-punkte.md:4194 | Tiefenpuffer 24 Bit plus Stencil, auf flackernde Kanten achten | – | verschoben nach TP 29 |
+| offene-punkte.md:4195 | Netzkörper nicht gefüllt (Wiederholung von Z. 4178) | P2-5 | offen |
+| offene-punkte.md:4196 | Ebene-Torus-Schnitt nicht unterstützt, nur Hinweis | P2-1 | offen |
+| offene-punkte.md:4198 | Konturrechnung nicht abbrechbar, je Körper ein Thread | P2-8 | offen |
+| offene-punkte.md:4199 | Stencil-Füllung ohne Test auf der Grafikkarte | P2-9 | offen |
+| offene-punkte.md:4200 | Messen zerlegt das Netz in jedem Bild neu | P2-10 | offen |
+| offene-punkte.md:4201 | Auge-Regel am Ordner „Analyse“ geändert, nicht dokumentiert | P2-11 | offen |
+| offene-punkte.md:4202 | Handtest Querschnitt steht aus | Handtest Paket 2 | offen |
+| offene-punkte.md:4208 | Knopf „Zurück“ im Ergebnisfenster weicht von Fusion ab | P2-13 | offen |
+| offene-punkte.md:4209 | Zeile „nicht berechenbar“ statt Volumen | P2-13 | offen |
+| offene-punkte.md:4210 | Halbdurchsichtige Darstellung der Überschneidungen, eigene Farbwahl | – | verschoben nach TP 29 (Interferenz-Farben) |
+| offene-punkte.md:4211 | Berührungen an Torus- und Freiformflächen nicht erkannt | P2-14 | offen |
+| offene-punkte.md:4212 | Netzkörper und ausgeblendete Körper werden nicht geprüft | P2-15 | offen |
+| offene-punkte.md:4213 | `MIN_OVERLAP_VOLUME` fest 1e-6 mm³, wächst nicht mit Größe | P2-16 | offen |
+| offene-punkte.md:4214 | `model.interference` nutzt noch einfaches `boolean` | – | verschoben nach Plug-in-Schnittstelle (nach 1.1) |
+| querschnittanalyse-design.md:28 | Mehrere Schnittebenen zu einem Schnitt (Viertelschnitt) ist Nicht-Ziel | – | Entscheidung, kein offener Punkt |
+| querschnittanalyse-design.md:29 | Schnittfarbe „aus Komponente“ erst mit Komponenten | – | verschoben nach TP 17 (Schnittfarbe „aus Komponente“) |
+| querschnittanalyse-design.md:31 | Kein Wahlmuster für die Schraffur, auch Fusion nicht | – | Entscheidung, kein offener Punkt |
+| querschnittanalyse-design.md:32 | Schnitt nicht in Zeichnungen, Exporten oder Rendern | – | verschoben nach Zeichnungen Stufe 2 |
+| querschnittanalyse-design.md:33 | Flächenanalysen (Zebra usw.) gehören zu 10e ff. | – | Entscheidung, kein offener Punkt (10e ff. gebaut) |
+| querschnittanalyse-design.md:144 | Spec nennt Messwerte in der Statuszeile, gilt nicht mehr | P2-7 | offen |
+| querschnittanalyse-design.md:178 | Netzkörper nur ausgeblendet, nicht gefüllt (Annahme) | P2-5 | offen |
+| kollision-design.md:20 | Keine Körper aus Überschneidung, kein „Volumen entfernen“ | – | Entscheidung, kein offener Punkt (Dennis 2026-12-06) |
+| kollision-design.md:21 | Nichts wird gespeichert, kein Eintrag, kein neues Format | – | Entscheidung, kein offener Punkt |
+| kollision-design.md:22 | Kein Rückgängig-Schritt, da das Dokument unverändert bleibt | – | Entscheidung, kein offener Punkt |
+| kollision-design.md:23 | Keine Komponenten, gewählt werden Körper | – | verschoben nach TP 17 (Komponentenwahl) |
+| kollision-design.md:24 | Kein Messen auf den Überschneidungskörpern | – | Entscheidung, kein offener Punkt (Spec Z. 19) |
+| kollision-design.md:116 | „Zurück“ im Ergebnisfenster: Fusion hat keinen Weg zurück | P2-13 | offen |
+| kollision-design.md:117 | „Nicht berechenbar“ als Zeile kennt Fusion nicht | P2-13 | offen |
+| kollision-design.md:118 | Durchscheinende Darstellung ist eigene Lösung | – | verschoben nach TP 29 |
+
+## In Fusion nachsehen
+
+Fragen, die nur in Fusion selbst zu klären sind. Die Antwort entscheidet, ob der Punkt wie gebaut bleibt oder geändert wird.
+
+- [ ] F1 (P2-3): Zeigt Fusion im Querschnitt-Fenster Pfeil und Drehbogen gleichzeitig?
+- [ ] F2 (P2-5): Füllt Fusion Netzkörper im Schnitt, oder blendet es sie nur aus?
+- [ ] F3 (P2-13): Hat das Ergebnisfenster der Interferenz einen Weg zurück zur Auswahl?
+- [ ] F4 (P2-13): Zeigt Fusion bei nicht berechenbaren Paaren etwas an?
+- [ ] F5 (P2-15): Prüft Fusion Netzkörper und ausgeblendete Körper bei der Interferenz mit?
+- [ ] F6 (P2-6): Behält Fusion nach dem Laden die gespeicherte Sichtbarkeit aller Querschnitte?
+- [ ] F7 (P2-11): Wie verhält sich das Auge am Ordner „Analyse“ in Fusion?
+
+## Handtest Paket 2
+
+Auflösung 1920×1080, erst nach Dennis' Go.
+
+- [ ] Quader mit Bohrung
+  - Worauf achten:
+- [ ] Rohr
+  - Worauf achten:
+- [ ] Mehrere Körper
+  - Worauf achten:
+- [ ] Umkehren
+  - Worauf achten:
+- [ ] Farbe
+  - Worauf achten:
+- [ ] Schraffur
+  - Worauf achten:
+- [ ] Wandstärke messen
+  - Worauf achten:
+- [ ] Speichern und Laden
+  - Worauf achten:
+- [ ] Ungültige Bezugsfläche
+  - Worauf achten:
+- [ ] Torus-Schnitt
+  - Worauf achten:
+- [ ] Kollision an Torus und Freiform
+  - Worauf achten:
+- [ ] Liste „In Fusion nachsehen“
+  - Worauf achten:
+
+## Verschoben
+
+| Punkt | Ziel |
+|---|---|
+| Schraffurabstand in Pixeln, Nahebene, Tiefenpuffer (offene-punkte.md:4176, 4192–4194) | TP 29 |
+| Farben und Darstellung der Überschneidungen (offene-punkte.md:4210, kollision-design.md:118) | TP 29 |
+| Schnittfarbe „aus Komponente“, Komponentenwahl bei Kollision (querschnittanalyse-design.md:29, kollision-design.md:23) | TP 17 |
+| Schnitt in Zeichnungen, Exporten und Rendern (querschnittanalyse-design.md:32) | Zeichnungen Stufe 2 |
+| `model.interference` mit `boolean_cancellable` (offene-punkte.md:4214) | Plug-in-Schnittstelle (nach 1.1) |
