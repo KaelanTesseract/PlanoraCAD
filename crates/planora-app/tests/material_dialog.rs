@@ -1275,6 +1275,34 @@ fn write_error_on_close_is_shown() {
     assert_eq!(ws.config.materials.custom.len(), 1, "gilt bis zum Beenden");
 }
 
+/// Gegenfall: Bleibt das Fenster offen, zeigt es den Schreibfehler selbst; die Statuszeile
+/// bleibt leer.
+#[test]
+fn write_error_with_open_window_shows_no_status_message() {
+    let (mut ws, _) = workspace_with("planora-material-schreibfehler-offen", Config::default());
+    let blocker = common::temp_root("planora-material-blockiert-offen");
+    std::fs::write(&blocker, b"x").unwrap();
+    ws.config_path = blocker.join("config.json");
+    planora_app::material_dialog::open(&mut ws);
+    let dialog = ws.active_tab_mut().material_dialog.take().unwrap();
+    let mut cfg = ws.config.materials.clone();
+    cfg.custom.push(CustomMaterial {
+        id: "user-offen".into(),
+        name: "Mein PLA".into(),
+        density: 1250.0,
+        color: [0x9a, 0xa3, 0xad],
+        gloss: planora_material::Gloss::Satin,
+    });
+    planora_app::material_dialog::finish(&mut ws, dialog, true, cfg);
+    let d = ws
+        .active_tab()
+        .material_dialog
+        .as_ref()
+        .expect("Fenster offen");
+    assert!(d.save_failed(), "Hinweis im Fenster");
+    assert_eq!(ws.active_tab().state.message, None);
+}
+
 /// Spec 15: Rechtsklick auf die Kopie im Entwurf → „Aus Bibliothek aktualisieren“ holt die
 /// Werte des eigenen Materials zurück (ein Schritt); ohne Bibliothekseintrag fehlt der Eintrag.
 #[test]

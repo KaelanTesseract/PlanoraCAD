@@ -306,3 +306,29 @@ fn duplicate_names_get_a_suffix_and_are_reported() {
     assert!(Config::load_from(&p).materials.renamed.is_empty());
     cleanup(&p);
 }
+
+/// P1-35 (Korrektur 1): Das Festschreiben der Genauigkeit beim Start läuft vor dem Laden. Es
+/// ändert nur `materials.accuracy`, nicht die Namen: Doppelte Namen meldet danach das Laden.
+#[test]
+fn pinning_keeps_duplicate_names_for_the_report() {
+    let p = temp_file("pin-doppelt");
+    std::fs::write(
+        &p,
+        r#"{ "language": "de", "unbekannt": { "x": 1 }, "materials": { "custom": [
+            { "id": "user-a", "name": "PLA rot", "density": 1240 },
+            { "id": "user-b", "name": "PLA rot", "density": 1250 }
+        ] } }"#,
+    )
+    .unwrap();
+    assert!(Config::pin_legacy_accuracy_at(&p).unwrap());
+    let text = std::fs::read_to_string(&p).unwrap();
+    assert_eq!(text.matches("\"PLA rot\"").count(), 2, "{text}");
+    assert!(text.contains("\"unbekannt\""), "{text}");
+    let c = Config::load_from(&p);
+    assert_eq!(c.materials.accuracy(), Accuracy::High);
+    assert_eq!(
+        c.materials.renamed,
+        vec![("PLA rot".to_string(), "PLA rot (2)".to_string())]
+    );
+    cleanup(&p);
+}

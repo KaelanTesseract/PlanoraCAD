@@ -101,7 +101,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3751 | Gemischte Materialien ergeben Stücklistenzeile „Stahl, PLA“ | P1-9 | verschoben nach TP 17 |
 | offene-punkte.md:3752 | STEP-Schale mit verkehrter Orientierung gilt als nicht geschlossen | P1-11 | offen |
 | offene-punkte.md:3753 | Kopie im Dokument lässt sich nicht aus der Bibliothek erneuern | P1-15 | erledigt (Task 13: Rechtsklick „In diesem Entwurf“ → „Aus Bibliothek aktualisieren“, nur wenn es das Material in der Bibliothek oder unter den eigenen gibt; ein Schritt „Material bearbeiten“) |
-| offene-punkte.md:3755 | Strg-Liste und Anker bei Direktzuweisung | P1-35 | erledigt (Task 13, Ruling: Direktzuweisung beendet die Strg-Liste, `AppState::select_single_body` an allen vier Stellen) |
+| offene-punkte.md:3755 | Strg-Liste und Anker bei Direktzuweisung | P1-35 | erledigt (Task 13, Ruling: Direktzuweisung beendet die Strg-Liste, `AppState::select_single_body` an allen vier Stellen; vorbeugend: über die Befehle heute nicht erreichbar, weil die Neuberechnung Liste und Anker dem Körper selbst zuordnet) |
 | offene-punkte.md:3756 | Fehlertexte werden im Rechen-Thread übersetzt | P1-24 | erledigt (Task 7: `MassFailure` und `ComStatus` halten Schlüssel, Text erst beim Zeichnen; Task 9: Beschriftungen der Messwerte ebenso) |
 | offene-punkte.md:3757 | Zwischenspeicher verwirft bei jeder Modelländerung alles | P1-21 | erledigt (Task 7: wie oben, je Körperstempel) |
 | offene-punkte.md:3758 | Eigenschaftenfeld zeigt 2 statt 3 Nachkommastellen | P1-12 | erledigt (Task 11: wie P1-12) |

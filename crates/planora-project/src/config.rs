@@ -1196,7 +1196,7 @@ impl Config {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(e) => return Err(ProjectError::io(path, &e)),
         };
-        let value: serde_json::Value =
+        let mut value: serde_json::Value =
             serde_json::from_str(&text).map_err(|e| ProjectError::Invalid(e.to_string()))?;
         let pinned = value
             .pointer("/materials/accuracy")
@@ -1216,10 +1216,24 @@ impl Config {
             )));
         }
         // Die Datei liest sich ohne Angabe als „high“; ausdrücklich geschrieben wird es hier.
-        let mut config: Config =
-            serde_json::from_value(value).map_err(|e| ProjectError::Invalid(e.to_string()))?;
-        config.materials.accuracy = "high".to_string();
-        config.save_to(path)?;
+        // Nur dieser eine Wert ändert sich, nicht über `Config`: Sonst schriebe das Lesen schon
+        // hier aufgelöste doppelte Materialnamen zurück, und der Start meldete sie nicht mehr.
+        let root = value.as_object_mut().ok_or_else(|| {
+            ProjectError::Invalid(format!("{} is no JSON object", path.display()))
+        })?;
+        let materials = root
+            .entry("materials")
+            .or_insert_with(|| serde_json::Value::Object(Default::default()));
+        if !materials.is_object() {
+            // Ein Abschnitt, der kein Objekt ist, liest sich ohnehin ganz als Vorgabe.
+            *materials = serde_json::Value::Object(Default::default());
+        }
+        if let Some(m) = materials.as_object_mut() {
+            m.insert("accuracy".to_string(), serde_json::Value::from("high"));
+        }
+        let text = serde_json::to_string_pretty(&value)
+            .map_err(|e| ProjectError::Invalid(e.to_string()))?;
+        atomic_write_unique(path, text.as_bytes())?;
         Ok(true)
     }
 
