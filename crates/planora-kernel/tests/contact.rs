@@ -329,3 +329,66 @@ fn rounded_cylinder_on_a_box_touches_with_the_plane_only() {
         );
     }
 }
+
+/// Block 0…20 in x, dessen rechte Seite eine Freiformfläche ist: im ersten Drittel der Kurve (bis
+/// etwa y = 8) eben (in der Ebene x = 20), danach ausgebeult und zurück nach (20, 20).
+fn block_with_partly_flat_freeform_side() -> Solid {
+    let curve = NurbsCurve::new(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0, 1.0, 1.0, 1.0],
+        vec![
+            DVec3::new(20.0, 0.0, 0.0),
+            DVec3::new(20.0, 4.0, 0.0),
+            DVec3::new(20.0, 8.0, 0.0),
+            DVec3::new(20.0, 12.0, 0.0),
+            DVec3::new(26.0, 15.0, 0.0),
+            DVec3::new(20.0, 20.0, 0.0),
+        ],
+        vec![1.0; 6],
+    )
+    .unwrap();
+    let profile = Profile {
+        outer: ProfileLoop {
+            start: DVec2::ZERO,
+            segments: vec![
+                Segment::Line {
+                    to: DVec2::new(20.0, 0.0),
+                },
+                Segment::Nurbs {
+                    curve: Arc::new(curve),
+                },
+                Segment::Line {
+                    to: DVec2::new(0.0, 20.0),
+                },
+                Segment::Line { to: DVec2::ZERO },
+            ],
+        },
+        holes: vec![],
+    };
+    extrude(&profile, &Frame::WORLD, 10.0, &tol()).unwrap()
+}
+
+#[test]
+fn partly_flat_freeform_side_against_a_box_is_not_skipped_silently() {
+    // Die Freiformfläche liegt zur Hälfte auf der Ebene x = 20 der Quaderfläche: entweder wird
+    // der Hinweis gesetzt (der Teil auf der Ebene ist nicht berechenbar), nie stumm übersprungen.
+    let a = block_with_partly_flat_freeform_side();
+    let b = cuboid(DVec3::new(20.0, 0.0, 0.0), DVec3::new(20.0, 20.0, 10.0));
+    let r = coincident_contacts(&a, &b, &tol(), CHORD).unwrap();
+    assert!(
+        r.unsupported_surfaces,
+        "stumm übersprungen, Umrisse {}",
+        r.outlines.len()
+    );
+}
+
+#[test]
+fn freeform_side_against_a_plane_only_along_its_edge_gives_no_hint() {
+    // Gewellte Seite gegen einen Quader dahinter: nur die Randlinien der Freiformfläche liegen in
+    // den Ebenen, das ist keine flächige Berührung und kein Hinweis.
+    let a = block_with_partly_flat_freeform_side();
+    let b = cuboid(DVec3::new(30.0, 0.0, 0.0), DVec3::new(10.0, 20.0, 10.0));
+    let r = coincident_contacts(&a, &b, &tol(), CHORD).unwrap();
+    assert!(r.outlines.is_empty());
+    assert!(!r.unsupported_surfaces);
+}

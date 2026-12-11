@@ -61,24 +61,35 @@ pub fn coincident_contacts_cancellable(
     contacts(a, b, tol, chord)
 }
 
-/// Kann eine Freiformfläche mit der anderen Fläche dieselbe Trägerfläche haben? Gegen eine
-/// analytische Fläche gilt das nur, wenn abgetastete Punkte der Freiformfläche auf ihr liegen
-/// (notwendig, nicht hinreichend); gegen eine weitere Freiformfläche bleibt es offen. Ohne
-/// Freiformfläche: `false`.
-fn could_share_support(a: &Surface, b: &Surface, tol: &Tolerance) -> bool {
-    const GRID: usize = 5;
-    let (nurbs, other) = match (a, b) {
-        (Surface::Nurbs(_), Surface::Nurbs(_)) => return true,
-        (Surface::Nurbs(d), o) | (o, Surface::Nurbs(d)) => (d, o),
-        _ => return false,
+/// Kann die Freiformfläche `nurbs` mit `other` dieselbe Trägerfläche haben? Gegen eine
+/// analytische Fläche gilt das, wenn ein flächiger Anteil der Fläche auf ihr liegt: Es werden
+/// nur Rasterpunkte innerhalb der Fläche (nicht außerhalb ihrer Randschleifen) abgetastet, und
+/// mindestens ein Rasterkästchen mit vier benachbarten Punkten muss auf `other` liegen. Eine
+/// bloße Berührlinie (etwa der Rand der Fläche in einer Ebene) genügt nicht. Grenze: ein
+/// flächiger Anteil, der kleiner als ein Rasterkästchen (1/8 des Parameterbereichs je
+/// Richtung) ist, wird übersehen. Gegen eine weitere Freiformfläche bleibt es offen (`true`).
+fn could_share_support(nurbs: &super::uv::FaceGeom, other: &Surface, tol: &Tolerance) -> bool {
+    const GRID: usize = 8;
+    let Surface::Nurbs(d) = &nurbs.surface else {
+        return false;
     };
-    let ((u0, u1), (v0, v1)) = nurbs.surface().domain();
-    (0..=GRID).all(|i| {
-        (0..=GRID).all(|j| {
-            let u = u0 + (u1 - u0) * i as f64 / GRID as f64;
-            let v = v0 + (v1 - v0) * j as f64 / GRID as f64;
-            other.implicit(nurbs.point(u, v)).abs() <= tol.linear
-        })
+    if matches!(other, Surface::Nurbs(_)) {
+        return true;
+    }
+    let ((u0, u1), (v0, v1)) = d.surface().domain();
+    // Punkt liegt in der Fläche und auf `other`.
+    let on = |i: usize, j: usize| {
+        let u = u0 + (u1 - u0) * i as f64 / GRID as f64;
+        let v = v0 + (v1 - v0) * j as f64 / GRID as f64;
+        let p = d.point(u, v);
+        other.implicit(p).abs() <= tol.linear
+            && point_in_face(nurbs, p, tol) != Containment::Outside
+    };
+    let hit: Vec<Vec<bool>> = (0..=GRID)
+        .map(|i| (0..=GRID).map(|j| on(i, j)).collect())
+        .collect();
+    (0..GRID).any(|i| {
+        (0..GRID).any(|j| hit[i][j] && hit[i + 1][j] && hit[i][j + 1] && hit[i + 1][j + 1])
     })
 }
 
@@ -136,7 +147,11 @@ fn contacts(
                 // Ein Torus gegen Ebene, Zylinder, Kegel oder Kugel kann keine Fläche teilen.
                 let both_torus = matches!(ga.surface, Surface::Torus { .. })
                     && matches!(gb.surface, Surface::Torus { .. });
-                let freeform = could_share_support(&ga.surface, &gb.surface, tol);
+                let freeform = match (&ga.surface, &gb.surface) {
+                    (Surface::Nurbs(_), o) => could_share_support(ga, o, tol),
+                    (o, Surface::Nurbs(_)) => could_share_support(gb, o, tol),
+                    _ => false,
+                };
                 if both_torus || freeform {
                     report.unsupported_surfaces = true;
                 }
