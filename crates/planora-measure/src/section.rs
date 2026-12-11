@@ -3,7 +3,7 @@
 
 use crate::coarse::{bounds, own_polyline};
 use planora_kernel::boolean::{SectionError, section_by_plane_partial};
-use planora_kernel::{Curve, Face, Id, Solid, Surface};
+use planora_kernel::{Curve, Face, Id, NURBS_EDGE_TOL, Solid, Surface};
 use planora_math::{DVec2, DVec3, Frame, Tolerance};
 use std::cell::Cell;
 use std::sync::atomic::AtomicBool;
@@ -80,27 +80,42 @@ fn face_in_plane(solid: &Solid, face: Id<Face>, plane: &Frame, tol: &Tolerance) 
 /// Schleifen und offene Ketten eines Schnitts: `(geschlossen, offen)`.
 type Chains = (Vec<Vec<Seg>>, Vec<Vec<Seg>>);
 
-/// Ketten die Stücke über ihre Endpunkte (`tol.linear`) zu Schleifen und gibt `(geschlossen,
-/// offen)` zurück. Streng (`lenient == false`): Passt an einer Stelle mehr als eine Fortsetzung
+/// Wie weit das Ende eines Stücks neben dem Anschluss liegen darf: `tol.linear`, bei NURBS-Stücken
+/// die Freiform-Toleranz des Kernels (`2 · NURBS_EDGE_TOL`). Der numerische Schnittrechner (etwa
+/// am Torus in allgemeiner Lage) trifft die exakten Nachbarkanten nur so genau.
+fn gap(s: &Seg, tol: &Tolerance) -> f64 {
+    match s.0 {
+        Curve::Nurbs(_) => tol.linear.max(2.0 * NURBS_EDGE_TOL),
+        _ => tol.linear,
+    }
+}
+
+/// Ketten die Stücke über ihre Endpunkte (je Paar die größere [`gap`]) zu Schleifen und gibt
+/// `(geschlossen, offen)` zurück. Streng (`lenient == false`): Passt an einer Stelle mehr als eine Fortsetzung
 /// (auch der Rückweg zum Anfang zählt), etwa bei zwei Schleifen, die sich in einer Ecke berühren,
 /// wird nicht geraten, und eine offene Kette ist [`ContourError::NotClosed`]. Nachsichtig: Was
 /// sich nicht eindeutig schließt, bleibt als offene Kette (Stücke ohne Region) übrig.
 fn chain(mut pieces: Vec<Seg>, tol: &Tolerance, lenient: bool) -> Result<Chains, ContourError> {
-    let near = |a: DVec3, b: DVec3| a.distance(b) <= tol.linear;
+    let near = |a: DVec3, b: DVec3, g: f64| a.distance(b) <= g;
     let mut loops = Vec::new();
     let mut open = Vec::new();
     while let Some(first) = pieces.pop() {
         let origin = start(&first);
+        let origin_gap = gap(&first, tol);
         let mut tail = end(&first);
+        let mut tail_gap = origin_gap;
         let mut lp = vec![first];
         loop {
             let mut fits = pieces
                 .iter()
                 .enumerate()
-                .filter(|(_, p)| near(start(p), tail) || near(end(p), tail))
+                .filter(|(_, p)| {
+                    let g = tail_gap.max(gap(p, tol));
+                    near(start(p), tail, g) || near(end(p), tail, g)
+                })
                 .map(|(i, _)| i);
             let next = fits.next();
-            let closes = near(tail, origin);
+            let closes = near(tail, origin, tail_gap.max(origin_gap));
             let ambiguous = usize::from(closes) + usize::from(next.is_some()) + fits.count() > 1;
             if lenient {
                 if ambiguous || (!closes && next.is_none()) {
@@ -115,11 +130,13 @@ fn chain(mut pieces: Vec<Seg>, tol: &Tolerance, lenient: bool) -> Result<Chains,
                 break;
             }
             let (curve, t0, t1) = pieces.remove(next.ok_or(ContourError::NotClosed)?);
-            let seg = if near(curve.point(t0), tail) {
+            // Die nähere Seite schließt an (bei weiter Toleranz könnten beide nahe sein).
+            let seg = if curve.point(t0).distance(tail) <= curve.point(t1).distance(tail) {
                 (curve, t0, t1)
             } else {
                 (curve, t1, t0)
             };
+            tail_gap = gap(&seg, tol);
             tail = end(&seg);
             lp.push(seg);
         }

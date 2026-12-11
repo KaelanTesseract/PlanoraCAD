@@ -523,3 +523,52 @@ fn section_edge_radius_of_arc() {
     rel(curve_length(&arc.0, arc.1, arc.2), PI * 10.0, 1e-9);
     assert!(!full_turn(arc.1, arc.2));
 }
+
+/// Handtest Paket 2: Quader mit Bohrung, obere Bohrungskante mit R 2 verrundet (Torusfläche),
+/// Schnitt parallel zur Bohrungsachse knapp neben ihr. Die Torus-Stücke kommen aus dem numerischen
+/// Schnittrechner und enden nur auf die Freiform-Toleranz genau an den exakten Nachbarkanten; die
+/// Kontur muss sich trotzdem schließen.
+#[test]
+fn filleted_hole_cut_parallel_to_its_axis_closes() {
+    let b = moved(&make_box_solid(), DVec3::new(40.0, 0.0, 0.0));
+    let c = moved(
+        &k().make_cylinder(5.0, 30.0).unwrap(),
+        DVec3::new(59.975, 14.99, -5.0),
+    );
+    let h = k().boolean(&b, &c, BoolOp::Difference).unwrap();
+    let rim = h
+        .edges
+        .iter()
+        .find(|(_, e)| {
+            matches!(e.curve, Curve::Circle { frame, .. } if (frame.origin.z - 20.0).abs() < 1e-9)
+        })
+        .map(|(id, _)| id)
+        .expect("hole rim on the top face");
+    let f = k()
+        .blend(
+            &h,
+            &BlendRequest {
+                edges: vec![BlendEdge {
+                    edge: rim,
+                    first_face: None,
+                }],
+                kind: BlendKind::Fillet { radius: 2.0 },
+                tangent_chain: false,
+            },
+        )
+        .unwrap()
+        .solid;
+    for y in [13.5, 14.0, 16.0] {
+        for n in [DVec3::Y, -DVec3::Y] {
+            let frame = Frame::from_origin_normal(DVec3::new(0.0, y, 0.0), n);
+            let r = section_contour_partial(&f, &frame, &tol(), None)
+                .unwrap_or_else(|e| panic!("y = {y}, n = {n:?}: {e:?}"));
+            assert!(r.missing.is_empty(), "y = {y}: {:?}", r.missing);
+            assert_eq!(r.contour.regions.len(), 2, "y = {y}, n = {n:?}");
+        }
+    }
+}
+
+fn make_box_solid() -> Solid {
+    k().make_box(DVec3::new(40.0, 30.0, 20.0)).unwrap()
+}
