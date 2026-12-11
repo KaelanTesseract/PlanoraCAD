@@ -110,3 +110,22 @@ fn secondary_units_match_the_config_ids() {
     }
     assert_eq!(SecondaryUnit::from_id("yd"), None);
 }
+
+/// Hauptwert in Zoll, zweite Einheit in Klammern dahinter; ist die zweite Einheit selbst Zoll,
+/// entfällt die Klammer; kopiert wird nur der Hauptwert.
+#[test]
+fn secondary_unit_shows_bracket_values() {
+    with_lang(&german(), || {
+        with_unit(DisplayUnit::Zoll, || {
+            let l = |u| value_text(15.0, ValueKind::Length, 3, Some(u));
+            assert_eq!(l(SecondaryUnit::Mm), "0,591 in (15,000 mm)");
+            assert_eq!(l(SecondaryUnit::Cm), "0,591 in (1,500 cm)");
+            assert_eq!(l(SecondaryUnit::In), "0,591 in");
+            assert_eq!(
+                value_text(-2.54, ValueKind::Coord, 2, Some(SecondaryUnit::Mm)),
+                "-0,10 in (-2,54 mm)"
+            );
+            assert_eq!(copy_text(15.0, ValueKind::Length, 3), "0,591 in");
+        })
+    });
+}

@@ -2107,3 +2107,51 @@ fn title_material_is_computed_once_per_document_state() {
     assert_eq!(material(&st), mixed);
     assert_eq!(runs() - base, 7);
 }
+
+/// P1-39: Die Stückliste auf dem Blatt folgt einer Materialzuweisung (Werkstoff der Zeile) und
+/// dem Sprachwechsel (Materialname und Spaltenkopf in der neuen Sprache).
+#[test]
+fn parts_list_follows_assignment_and_language_switch() {
+    let (mut st, _) = boxes(2);
+    let id = new_drawing(&mut st, A3_QUER);
+    assert!(
+        st.document
+            .drawing(id)
+            .unwrap()
+            .info
+            .as_ref()
+            .unwrap()
+            .parts_list
+    );
+    let mut h = H::new(BIG, false, st);
+    let texts = h.table_texts();
+    assert!(texts.iter().any(|t| t == "Quader 1"), "{texts:?}");
+    assert!(
+        !texts.iter().any(|t| t == "Stahl"),
+        "noch kein Material: {texts:?}"
+    );
+    let steel = planora_material::builtin("steel").unwrap().clone();
+    let k0 = {
+        let st = h.st();
+        st.document.body_key(st.bodies[0].source)
+    };
+    h.st().document.assign_material(&[k0], &steel);
+    let texts = h.table_texts();
+    assert_eq!(
+        texts.iter().filter(|t| *t == "Stahl").count(),
+        1,
+        "Werkstoff in der Zeile von Quader 1: {texts:?}"
+    );
+    let english = planora_i18n::with_lang(&planora_i18n::english(), || h.table_texts());
+    assert!(english.iter().any(|t| t == "Steel"), "{english:?}");
+    assert!(!english.iter().any(|t| t == "Stahl"), "{english:?}");
+    let head = planora_i18n::with_lang(&planora_i18n::english(), parts_head);
+    assert!(
+        english.iter().any(|t| *t == head[3]),
+        "Kopf „{}“ englisch: {english:?}",
+        head[3]
+    );
+    // Zurück auf Deutsch.
+    let texts = h.table_texts();
+    assert!(texts.iter().any(|t| t == "Stahl"), "{texts:?}");
+}

@@ -703,3 +703,141 @@ fn a_sketch_tool_key_ends_measure() {
     assert!(a.state().measure_pick.is_none());
     assert_eq!(a.state().sketch_session.as_ref().unwrap().tool, Tool::Line);
 }
+
+/// Skizze beenden, während „Messen“ offen ist und eine Kurve der offenen Skizze gewählt ist: Die
+/// Auswahl der offenen Skizze fällt weg (nie eine ungültige Auswahl oder ein alter Wert), die
+/// Fläche bleibt; danach ist dieselbe Linie als Kurve der fertigen Skizze wählbar.
+#[test]
+fn finishing_the_sketch_with_measure_open_keeps_a_valid_selection() {
+    let mut r = Rig::new("planora-messen-skizze-beenden");
+    let line = r.scene.line;
+    r.click_where(DVec3::new(6.0, 8.0, 0.0), is_curve(line));
+    r.click_where(DVec3::new(55.0, 5.0, 0.0), |t| {
+        matches!(t, MeasureTarget::Face(_))
+    });
+    r.settle();
+    assert!(close(r.value(2, ValueId::Distance), 34.0));
+    r.state().close_sketch();
+    assert!(r.state().sketch_session.is_none(), "Skizze beendet");
+    r.frame(vec![]);
+    r.settle();
+    let sel = r.sel();
+    assert_eq!(sel[0], None, "Kurve der offenen Skizze fällt weg: {sel:?}");
+    assert!(matches!(sel[1], Some(MeasureTarget::Face(_))), "{sel:?}");
+    for t in sel.iter().flatten() {
+        assert!(
+            planora_app::measure_target::to_element(r.state(), t).is_some(),
+            "ungültige Auswahl {t:?}"
+        );
+    }
+    let result = r.dialog().result.as_ref().expect("Ergebnis");
+    assert!(
+        result.sel[0].is_empty(),
+        "kein alter Wert: {:?}",
+        result.sel[0]
+    );
+    assert!(result.pair.is_empty(), "kein Paarwert ohne Auswahl 1");
+    assert_eq!(r.dialog().active, 0, "Feld 1 nimmt den nächsten Klick");
+    // Dieselbe Linie jetzt aus der fertigen Skizze (Beenden stellt die vorige Kamera her:
+    // wieder wie in `scene` ausrichten).
+    let st = r.state();
+    st.camera.target = glam::Vec3::new(119.0, -10.0, 0.0);
+    st.camera.distance = 218.0;
+    st.camera
+        .look_along(glam::Vec3::new(0.0, -0.5, 1.0).normalize(), glam::Vec3::Z);
+    st.fit_pending = false;
+    r.click_where(DVec3::new(6.0, 8.0, 0.0), |t| {
+        matches!(
+            t,
+            MeasureTarget::SketchCurve {
+                sketch: SketchSource::Finished(_),
+                ..
+            }
+        )
+    });
+    r.settle();
+    assert!(close(r.value(0, ValueId::Length), 50.0));
+    assert!(close(r.value(2, ValueId::Distance), 34.0));
+}
+
+/// Skizze auf einer um 30° um die x-Achse geneigten Ebene: Klick auf die Linie wählt sie, Länge
+/// und Endpunkte stimmen in der Welt, der Abstand zu einem Punkt über der Ebene ist das Lot.
+#[test]
+fn measure_on_a_sketch_on_a_slanted_plane() {
+    use planora_app::measure_target::{MeasureFilter, Mods, measure_pick, to_element};
+    use planora_feature::planes::{AxisRef, PlaneDef, StdAxis};
+    let mut s = AppState::new();
+    let plane = s
+        .add_plane(PlaneDef::Angle {
+            axis: AxisRef::Standard(StdAxis::X),
+            angle: 30.0,
+        })
+        .unwrap();
+    let sketch = s.add_sketch(SketchPlane::OnPlane(plane)).unwrap();
+    s.open_sketch(sketch).unwrap();
+    let curve = {
+        let (_, sk) = s.session_sketch_mut().unwrap();
+        let a = sk.add_point(0.0, 0.0).unwrap();
+        let b = sk.add_point(30.0, 40.0).unwrap();
+        sk.add_line(a, b).unwrap()
+    };
+    s.close_sketch();
+    let frame = s.document.plane_frame(plane).expect("Ebene");
+    assert!(
+        (frame.z.angle_between(DVec3::Z) - 30f64.to_radians()).abs() < 1e-9,
+        "geneigt: {:?}",
+        frame.z
+    );
+    let world = |x: f64, y: f64| frame.origin + frame.x * x + frame.y * y;
+    let (start, end) = (world(0.0, 0.0), world(30.0, 40.0));
+    s.camera.set_viewport(VIEW.x, VIEW.y);
+    let mid = (start + end) * 0.5;
+    s.camera.target = glam::Vec3::new(mid.x as f32, mid.y as f32, mid.z as f32);
+    s.camera.distance = 150.0;
+    let n = frame.z;
+    s.camera.look_along(
+        -glam::Vec3::new(n.x as f32, n.y as f32, n.z as f32),
+        glam::Vec3::Z,
+    );
+    let on = screen(&s, world(12.0, 16.0));
+    let want = MeasureTarget::SketchCurve {
+        sketch: SketchSource::Finished(sketch),
+        curve,
+    };
+    let hit = (-4..=4)
+        .flat_map(|dy| (-4..=4).map(move |dx| vec2(dx as f32, dy as f32)))
+        .find_map(|d| {
+            let p = on + d;
+            measure_pick(
+                &s,
+                glam::Vec2::new(p.x, p.y),
+                VIEW,
+                MeasureFilter::FaceEdgeVertex,
+                false,
+                Mods::default(),
+            )
+            .filter(|t| *t == want)
+        });
+    assert_eq!(hit, Some(want), "Linie auf der geneigten Ebene getroffen");
+    let el = to_element(&s, &want).expect("Element");
+    let Element::Curve { curve: c, t0, t1 } = &el else {
+        panic!("Kurve erwartet: {el:?}");
+    };
+    let (p0, p1) = (c.point(*t0), c.point(*t1));
+    let ends_ok = (p0.distance(start) < 1e-9 && p1.distance(end) < 1e-9)
+        || (p0.distance(end) < 1e-9 && p1.distance(start) < 1e-9);
+    assert!(ends_ok, "Endpunkte {p0} {p1} statt {start} {end}");
+    let values = measure_dialog::single_values(&el);
+    let length = values.iter().find(|v| v.id == ValueId::Length).unwrap().mm;
+    assert!(close(length, 50.0), "{length}");
+    // Punkt 7 über der Linienmitte (senkrecht zur geneigten Ebene): Abstand 7.
+    let above = Element::Point(mid + frame.z * 7.0);
+    let r = measure_dialog::compute(&[Some(el), Some(above)], &|| false).unwrap();
+    let d = r
+        .pair
+        .iter()
+        .find(|v| v.id == ValueId::Distance)
+        .unwrap()
+        .mm;
+    assert!(close(d, 7.0), "{d}");
+}

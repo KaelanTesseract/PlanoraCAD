@@ -406,3 +406,86 @@ fn zero_length_direction_is_none() {
     };
     assert_eq!(direction(&flat), None);
 }
+
+/// Entgegengesetzte und fast entgegengesetzte Richtungen: Der Winkel bleibt immer zwischen 0 und
+/// 180° (nie negativ, nie über 180°) und folgt den Regeln je Paar (Linien spitz, Linie–Ebene bis
+/// 90°, Flächen mit Außenseite bis 180°, Ebene ohne Außenseite spitz).
+#[test]
+fn angles_of_opposite_directions_stay_between_0_and_180() {
+    let plane = |n: DVec3, oriented| Direction::Plane {
+        normal: n,
+        oriented,
+    };
+    let dirs: Vec<DVec3> = [
+        DVec3::X,
+        DVec3::new(1.0, 1e-9, 0.0),
+        DVec3::new(1.0, 1.0, 0.0),
+        DVec3::new(0.3, -0.4, 0.8),
+    ]
+    .into_iter()
+    .map(DVec3::normalize)
+    .collect();
+    for &d in &dirs {
+        for &e in &dirs {
+            for (a, b) in [(d, e), (d, -e), (-d, e), (-d, -e)] {
+                let line_line = angle(Direction::Line(a), Direction::Line(b));
+                let line_plane = angle(Direction::Line(a), plane(b, true));
+                let faces = angle(plane(a, true), plane(b, true));
+                let construction = angle(plane(a, false), plane(b, true));
+                for (w, max) in [
+                    (line_line, PI / 2.0),
+                    (line_plane, PI / 2.0),
+                    (faces, PI),
+                    (construction, PI / 2.0),
+                ] {
+                    assert!(w.is_finite() && w >= 0.0, "{w} for {a} / {b}");
+                    assert!(w <= max + 1e-12, "{w} > {max} for {a} / {b}");
+                }
+                // Umdrehen einer Richtung: Linien bleiben gleich, Flächen ergänzen sich zu 180°.
+                close(angle(Direction::Line(a), Direction::Line(-b)), line_line);
+                close(angle(plane(a, true), plane(-b, true)), PI - faces);
+            }
+        }
+    }
+    // Genau entgegengesetzt: Linien 0°, Flächen 180°.
+    assert!(angle(Direction::Line(DVec3::X), Direction::Line(-DVec3::X)) < 1e-12);
+    close(angle(plane(DVec3::Z, true), plane(-DVec3::Z, true)), PI);
+    assert!(angle(plane(DVec3::Z, false), plane(-DVec3::Z, true)) < 1e-12);
+}
+
+/// Die Richtung einer Kegelfläche ist ihre Achse (eine Linie): senkrecht zur Grundebene,
+/// parallel zur Achse eines Zylinders mit derselben Achse.
+#[test]
+fn cone_face_direction_is_its_axis() {
+    let cone = Arc::new(planora_kernel::primitives::make_cone(5.0, 10.0, &tol()).unwrap());
+    let face = cone
+        .faces
+        .iter()
+        .find(|(_, f)| matches!(f.surface, Surface::Cone { .. }))
+        .map(|(id, _)| id)
+        .expect("Kegelfläche");
+    let dir = dir_of(&Element::Face {
+        solid: cone.clone(),
+        face,
+    });
+    let Direction::Line(axis) = dir.clone() else {
+        panic!("Achse als Linie erwartet: {dir:?}");
+    };
+    assert!(axis.cross(DVec3::Z).length() < 1e-12, "{axis}");
+    let xy = dir_of(&Element::Plane {
+        frame: Frame::WORLD,
+    });
+    close(angle(dir.clone(), xy), PI / 2.0);
+    let cyl = Arc::new(make_cylinder(3.0, 4.0, &tol()).unwrap());
+    let mantle = cyl
+        .faces
+        .iter()
+        .find(|(_, f)| matches!(f.surface, Surface::Cylinder { .. }))
+        .map(|(id, _)| id)
+        .unwrap();
+    let cyl_dir = dir_of(&Element::Face {
+        solid: cyl,
+        face: mantle,
+    });
+    assert!(angle(dir, cyl_dir) < 1e-12);
+}

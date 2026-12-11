@@ -688,3 +688,41 @@ fn edge_behind_a_profile_does_not_win() {
     // Mit Fangpunkten ebenso (das Profil hat keine).
     assert_eq!(pick(&s, p, MeasureFilter::FaceEdgeVertex, NONE), profile);
 }
+
+/// Körperfilter: Fläche, Kante, Ecke und Kantenmitte wählen immer den ganzen Körper, auch mit
+/// Strg (kein Einrasten) und Umschalt; ein zweiter Körper wird als er selbst gewählt.
+#[test]
+fn body_filter_picks_whole_bodies_only() {
+    let mut s = cube();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    let lo = s.bodies[1].bounds.0;
+    s.move_body(1, DVec3::new(15.0, 0.0, 0.0) - lo).unwrap();
+    aim(&mut s, DVec3::new(12.5, 5.0, 5.0), 90.0);
+    for (body, x0) in [(0usize, 0.0), (1, 15.0)] {
+        for p in [
+            DVec3::new(x0 + 5.0, 5.0, 10.0),  // Deckfläche
+            DVec3::new(x0 + 3.0, 0.0, 10.0),  // Kante
+            DVec3::new(x0 + 5.0, 0.0, 10.0),  // Kantenmitte (Fangpunkt)
+            DVec3::new(x0 + 10.0, 0.0, 10.0), // Ecke
+        ] {
+            let at = at(&s, p);
+            // Mit dem üblichen Filter ist dort kein Körper, sondern ein Element.
+            assert!(
+                !matches!(
+                    pick(&s, at, MeasureFilter::FaceEdgeVertex, NONE),
+                    Some(MeasureTarget::Body(_)) | None
+                ),
+                "{p}"
+            );
+            for mods in [NONE, CTRL, SHIFT] {
+                assert_eq!(
+                    pick(&s, at, MeasureFilter::Body, mods),
+                    Some(MeasureTarget::Body(body)),
+                    "{p} {mods:?}"
+                );
+            }
+        }
+    }
+    // Ein ganzer Körper hat keine Fangpunkte.
+    assert!(snap_points(&s, &MeasureTarget::Body(0)).is_empty());
+}

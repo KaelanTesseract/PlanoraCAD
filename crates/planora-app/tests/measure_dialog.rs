@@ -53,6 +53,18 @@ fn texts(out: &egui::FullOutput) -> Vec<Seen> {
     v
 }
 
+/// Zahl der Kreisumrisse eines Bilds (Fangsymbole „Mitte“ sind Kreise).
+fn circles(out: &egui::FullOutput) -> usize {
+    fn walk(shape: &Shape) -> usize {
+        match shape {
+            Shape::Vec(s) => s.iter().map(walk).sum(),
+            Shape::Circle(_) => 1,
+            _ => 0,
+        }
+    }
+    out.shapes.iter().map(|c| walk(&c.shape)).sum()
+}
+
 fn copied(out: &egui::FullOutput) -> Vec<String> {
     out.platform_output
         .commands
@@ -144,11 +156,14 @@ struct Rig {
     ctx: egui::Context,
     ws: Workspace,
     time: f64,
+    /// Gehaltene Tasten (Strg, Umschalt) in jedem Bild.
+    mods: Modifiers,
 }
 
 struct Frame {
     seen: Vec<Seen>,
     copied: Vec<String>,
+    circles: usize,
 }
 
 impl Frame {
@@ -181,7 +196,12 @@ impl Rig {
         assert!(ws.active_tab().measure_dialog.is_some(), "Fenster offen");
         let ctx = egui::Context::default();
         ctx.set_fonts(planora_app::fonts::definitions());
-        Rig { ctx, ws, time: 0.0 }
+        Rig {
+            ctx,
+            ws,
+            time: 0.0,
+            mods: Modifiers::NONE,
+        }
     }
 
     fn state(&mut self) -> &mut AppState {
@@ -196,8 +216,11 @@ impl Rig {
             .expect("Fenster offen")
     }
 
-    fn frame(&mut self, events: Vec<Event>) -> Frame {
+    fn frame(&mut self, mut events: Vec<Event>) -> Frame {
         self.time += 0.05;
+        if self.mods != Modifiers::NONE {
+            events.insert(0, Event::ModifiersChanged(self.mods));
+        }
         let raw = egui::RawInput {
             screen_rect: Some(SCREEN),
             events,
@@ -212,17 +235,19 @@ impl Rig {
         let f = Frame {
             seen: texts(&out),
             copied: copied(&out),
+            circles: circles(&out),
         };
         out.drop_without_applying_deltas();
         f
     }
 
     fn click(&mut self, at: Pos2) -> Frame {
+        let mods = self.mods;
         let ev = |pressed| Event::PointerButton {
             pos: at,
             button: PointerButton::Primary,
             pressed,
-            modifiers: Modifiers::NONE,
+            modifiers: mods,
         };
         self.frame(vec![Event::PointerMoved(at)]);
         self.frame(vec![ev(true)]);
@@ -278,6 +303,30 @@ impl Rig {
 
     fn sel(&self) -> [Option<MeasureTarget>; 2] {
         self.dialog().sel
+    }
+
+    /// Hält ab jetzt die Tasten `mods` (echte Tastenereignisse: Wechsel der Modifikatoren).
+    fn hold(&mut self, mods: Modifiers) {
+        self.mods = mods;
+        self.frame(vec![Event::ModifiersChanged(mods)]);
+    }
+
+    /// Bildpunkt nahe `p`, an dem der Zeiger (mit den gehaltenen Tasten) `want` trifft.
+    fn find_hover(&mut self, p: DVec3, want: impl Fn(&MeasureTarget) -> bool) -> Pos2 {
+        let c = screen(&self.ws.active_tab().state, p);
+        for r in 0..=6 {
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    let at = c + vec2(dx as f32, dy as f32);
+                    self.frame(vec![Event::PointerMoved(at)]);
+                    let hover = self.state().measure_pick.and_then(|m| m.hover);
+                    if hover.as_ref().is_some_and(&want) {
+                        return at;
+                    }
+                }
+            }
+        }
+        panic!("nichts Passendes nahe {c:?}");
     }
 }
 
@@ -936,6 +985,7 @@ impl App {
         let fr = Frame {
             seen: texts(&out),
             copied: copied(&out),
+            circles: circles(&out),
         };
         out.drop_without_applying_deltas();
         fr
@@ -1951,4 +2001,279 @@ fn newly_clicked_selection_shows_no_old_values() {
     let f = r.settle();
     assert!(!r.dialog().result.as_ref().unwrap().sel[1].is_empty());
     assert!(f.has("35,000 mm"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Task 15: Testlücken 10a (P1-38, Z-10a-6)
+// ---------------------------------------------------------------------------------------------
+
+/// Haupteinheit Zoll: Abstand, Fläche und Randlänge in Zoll mit drei Nachkommastellen.
+#[test]
+fn values_in_inch_use_inch_and_three_decimals() {
+    planora_i18n::with_unit(planora_i18n::DisplayUnit::Zoll, || {
+        let mut r = Rig::new("planora-messen-zoll", false);
+        assert_eq!(r.dialog().precision, 3);
+        r.click_model(top(0.0));
+        let f = r.settle();
+        assert!(f.has("0,155 in²"), "Deckfläche 100 mm²");
+        assert!(f.has("1,575 in"), "Randlänge 40 mm");
+        r.click_model(top(25.0));
+        let f = r.settle();
+        assert!(f.has("0,591 in"), "Abstand 15 mm");
+        assert!(!f.seen.iter().any(|s| s.text.contains(" mm")), "kein mm");
+    });
+}
+
+/// Zweite Einheit bei Flächen: Quadrateinheit in der Klammer (cm², in²).
+#[test]
+fn area_bracket_value_uses_square_units() {
+    let mut r = Rig::new("planora-messen-flaeche-klammer", false);
+    r.click_model(top(0.0));
+    r.settle();
+    dialog_mut(&mut r).secondary = Some(planora_app::measure_format::SecondaryUnit::Cm);
+    let f = r.frame(vec![]);
+    assert!(f.has("100,000 mm² (1,000 cm²)"), "Fläche in cm²");
+    assert!(f.has("40,000 mm (4,000 cm)"), "Länge in cm");
+    dialog_mut(&mut r).secondary = Some(planora_app::measure_format::SecondaryUnit::In);
+    let f = r.frame(vec![]);
+    assert!(f.has("100,000 mm² (0,155 in²)"), "Fläche in in²");
+}
+
+/// Halbe Scheibe r = 5, Dicke 4: zwei Bogenkanten (Halbkreis) und eine halbe Zylinderfläche.
+fn half_disc() -> Arc<planora_kernel::Solid> {
+    use planora_kernel::{Profile, ProfileLoop, Segment, extrude};
+    use planora_math::DVec2;
+    let outer = ProfileLoop {
+        start: DVec2::new(5.0, 0.0),
+        segments: vec![
+            Segment::Arc {
+                center: DVec2::ZERO,
+                sweep: std::f64::consts::PI,
+            },
+            Segment::Line {
+                to: DVec2::new(5.0, 0.0),
+            },
+        ],
+    };
+    let profile = Profile {
+        outer,
+        holes: vec![],
+    };
+    Arc::new(
+        extrude(
+            &profile,
+            &planora_math::Frame::WORLD,
+            4.0,
+            &planora_math::Tolerance::default(),
+        )
+        .unwrap(),
+    )
+}
+
+/// Bogenkante ohne Vollkreis: Länge, Radius, Durchmesser, aber keine Mittelpunktzeilen (Spec §6);
+/// ihr Mittelpunkt zählt trotzdem für das Kreispaar (Mittenabstand).
+#[test]
+fn arc_without_full_circle_shows_radius_and_center() {
+    use measure_dialog::ValueId;
+    use planora_measure::Element;
+    let solid = half_disc();
+    let arc = solid
+        .edges
+        .iter()
+        .find(|(_, e)| {
+            matches!(e.curve, planora_kernel::Curve::Circle { frame, .. } if frame.origin.z.abs() < 1e-9)
+        })
+        .map(|(id, _)| id)
+        .expect("Bogenkante unten");
+    let el = Element::Edge {
+        solid: solid.clone(),
+        edge: arc,
+    };
+    let values = measure_dialog::single_values(&el);
+    let ids: Vec<ValueId> = values.iter().map(|v| v.id).collect();
+    assert_eq!(
+        ids,
+        [ValueId::Length, ValueId::Radius, ValueId::Diameter],
+        "{values:?}"
+    );
+    let get = |id| values.iter().find(|v| v.id == id).unwrap().mm;
+    assert!((get(ValueId::Length) - 5.0 * std::f64::consts::PI).abs() < 1e-9);
+    assert!((get(ValueId::Radius) - 5.0).abs() < 1e-12);
+    assert!((get(ValueId::Diameter) - 10.0).abs() < 1e-12);
+    // Mittelpunkt im Kreispaar: Bogen gegen einen Punkt 7 über seiner Mitte.
+    let r = measure_dialog::compute(
+        &[Some(el), Some(Element::Point(DVec3::new(0.0, 0.0, 7.0)))],
+        &|| false,
+    )
+    .unwrap();
+    let pair = |id| r.pair.iter().find(|v| v.id == id).map(|v| v.mm);
+    assert!(
+        pair(ValueId::CenterDistance).is_none(),
+        "ein Punkt hat keinen Radius"
+    );
+    let other = Element::Edge {
+        solid: solid.clone(),
+        edge: solid
+            .edges
+            .iter()
+            .find(|(_, e)| {
+                matches!(e.curve, planora_kernel::Curve::Circle { frame, .. } if (frame.origin.z - 4.0).abs() < 1e-9)
+            })
+            .map(|(id, _)| id)
+            .expect("Bogenkante oben"),
+    };
+    let r = measure_dialog::compute(
+        &[
+            Some(Element::Edge {
+                solid: solid.clone(),
+                edge: arc,
+            }),
+            Some(other),
+        ],
+        &|| false,
+    )
+    .unwrap();
+    let pair = |id| r.pair.iter().find(|v| v.id == id).map(|v| v.mm);
+    assert!((pair(ValueId::CenterDistance).unwrap() - 4.0).abs() < 1e-9);
+}
+
+/// Kreisringfläche (Scheibe r 10 mit Loch r 4): Fläche und Randlänge beider Ränder, kein
+/// Radius und kein Mittelpunkt (zwei Ränder sind keine Kreisfläche).
+#[test]
+fn annulus_face_shows_area_and_loop_length() {
+    use measure_dialog::ValueId;
+    use planora_kernel::{Profile, ProfileLoop, Surface, extrude};
+    use planora_math::DVec2;
+    use std::f64::consts::PI;
+    let profile = Profile {
+        outer: ProfileLoop::circle(DVec2::ZERO, 10.0),
+        holes: vec![ProfileLoop::circle(DVec2::ZERO, 4.0)],
+    };
+    let solid = Arc::new(
+        extrude(
+            &profile,
+            &planora_math::Frame::WORLD,
+            2.0,
+            &planora_math::Tolerance::default(),
+        )
+        .unwrap(),
+    );
+    let face = solid
+        .faces
+        .iter()
+        .find(|(_, f)| {
+            matches!(f.surface, Surface::Plane { frame } if (frame.origin.z - 2.0).abs() < 1e-9)
+        })
+        .map(|(id, _)| id)
+        .expect("Deckfläche");
+    let values = measure_dialog::single_values(&planora_measure::Element::Face { solid, face });
+    let ids: Vec<ValueId> = values.iter().map(|v| v.id).collect();
+    assert_eq!(ids, [ValueId::Area, ValueId::LoopLength], "{values:?}");
+    let get = |id| values.iter().find(|v| v.id == id).unwrap().mm;
+    assert!((get(ValueId::Area) - PI * (100.0 - 16.0)).abs() < 1e-6);
+    assert!((get(ValueId::LoopLength) - 2.0 * PI * 14.0).abs() < 1e-6);
+}
+
+/// Überfahren eines Werts zeigt den Hinweis zum Kopieren und hebt die Messung hervor.
+#[test]
+fn value_tooltip_is_shown_on_hover() {
+    let mut r = Rig::new("planora-messen-hinweis", false);
+    r.click_model(top(0.0));
+    r.click_model(top(25.0));
+    let f = r.settle();
+    let hint = tr("measure-copy-hint");
+    assert!(!f.has(&hint), "ohne Zeiger kein Hinweis");
+    // Der Wert im Fenster (das gleiche Schild in der Ansicht liegt links davon).
+    let at = f
+        .seen
+        .iter()
+        .filter(|s| s.text == "15,000 mm" && s.rect.center().x > 700.0)
+        .map(|s| s.rect.center())
+        .next()
+        .expect("Wert im Fenster");
+    // Zeiger hin und ruhig halten (der Hinweis kommt nach der Verzögerung von egui).
+    r.frame(vec![Event::PointerMoved(at)]);
+    let mut shown = false;
+    for _ in 0..40 {
+        if r.frame(vec![]).has(&hint) {
+            shown = true;
+            break;
+        }
+    }
+    assert!(shown, "Hinweis beim Überfahren");
+    assert_eq!(
+        r.dialog().hovered_value,
+        Some(measure_dialog::ValueId::Distance)
+    );
+}
+
+/// Strg gehalten: Der Klick auf eine Kante rastet auf ihren nächsten Fangpunkt (hier die
+/// Kantenmitte), auch weiter als 8 px davon entfernt (Spec 10a §5).
+#[test]
+fn ctrl_click_snaps_to_the_nearest_snap_point() {
+    let mut r = Rig::new("planora-messen-strg", false);
+    // Punkt auf der vorderen oberen Kante, näher an der Mitte (5, 0, 10) als am Ende.
+    let on = DVec3::new(3.5, 0.0, 10.0);
+    let mid = DVec3::new(5.0, 0.0, 10.0);
+    // Ohne Taste trifft der Zeiger dort die Kante selbst (kein Fangpunkt in 8 px).
+    let at = r.find_hover(on, |t| matches!(t, MeasureTarget::Edge(_)));
+    r.hold(Modifiers::CTRL | Modifiers::COMMAND);
+    r.frame(vec![Event::PointerMoved(at)]);
+    assert!(
+        matches!(
+            r.state().measure_pick.and_then(|m| m.hover),
+            Some(MeasureTarget::Point { at, .. }) if at.distance(mid) < 1e-9
+        ),
+        "mit Strg zeigt der Zeiger den Fangpunkt"
+    );
+    r.click(at);
+    r.hold(Modifiers::NONE);
+    match r.sel()[0] {
+        Some(MeasureTarget::Point { at, snap, .. }) => {
+            assert!(at.distance(mid) < 1e-9, "{at}");
+            assert_eq!(snap, Some(planora_app::measure_target::SnapKind::Mid));
+        }
+        other => panic!("kein Fangpunkt: {other:?}"),
+    }
+    let f = r.settle();
+    assert!(f.has(&mm(5.0)), "X der Kantenmitte");
+}
+
+/// Umschalt gehalten: keine Fangsymbole, und der Klick nahe der Kantenmitte wählt die ganze
+/// Kante statt des Fangpunkts (Spec 10a §5).
+#[test]
+fn shift_click_hides_snap_points_and_picks_the_whole_element() {
+    let mut r = Rig::new("planora-messen-umschalt", false);
+    let mid = DVec3::new(5.0, 0.0, 10.0);
+    // Ohne Taste über der Kante: ihre Fangsymbole (Kreis = Mitte) sind zu sehen.
+    let on_edge = r.find_hover(DVec3::new(3.5, 0.0, 10.0), |t| {
+        matches!(t, MeasureTarget::Edge(_))
+    });
+    let with_marks = r.frame(vec![Event::PointerMoved(on_edge)]).circles;
+    // Nahe der Mitte rastet der Zeiger ohne Taste auf den Fangpunkt.
+    let at = r.find_hover(
+        DVec3::new(5.2, 0.0, 10.0),
+        |t| matches!(t, MeasureTarget::Point { at, .. } if at.distance(mid) < 1e-9),
+    );
+    r.hold(Modifiers::SHIFT);
+    let f = r.frame(vec![Event::PointerMoved(on_edge)]);
+    assert!(
+        f.circles < with_marks,
+        "Fangsymbole ausgeblendet ({} statt {with_marks})",
+        f.circles
+    );
+    r.frame(vec![Event::PointerMoved(at)]);
+    assert!(matches!(
+        r.state().measure_pick.and_then(|m| m.hover),
+        Some(MeasureTarget::Edge(_))
+    ));
+    r.click(at);
+    r.hold(Modifiers::NONE);
+    assert!(
+        matches!(r.sel()[0], Some(MeasureTarget::Edge(_))),
+        "{:?}",
+        r.sel()
+    );
+    let f = r.settle();
+    assert!(f.has(&mm(10.0)), "Länge der ganzen Kante");
 }

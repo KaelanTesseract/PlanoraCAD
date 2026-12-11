@@ -1478,3 +1478,57 @@ fn mesh_body_drag_keeps_the_outline() {
         );
     });
 }
+
+/// P1-39: Drei Körper per Klick und Strg-Klick gewählt, einer hat schon PLA: Ziehen auf einen
+/// gewählten Körper weist allen dreien das Material zu, in einem Schritt; Rückgängig stellt
+/// jeden Körper einzeln wieder her (PLA bzw. keins).
+#[test]
+fn multi_selection_assigns_material_to_every_body() {
+    let (mut ws, _) = workspace_with("planora-material-drei", Config::default());
+    cubes(&mut ws);
+    {
+        let tab = ws.active_tab_mut();
+        tab.state.create_box(DVec3::splat(10.0)).unwrap();
+        tab.observe_history(false);
+        let x = tab.state.bodies[2].bounds.0.x;
+        tab.state
+            .move_body(2, DVec3::new(50.0 - x, 0.0, 0.0))
+            .unwrap();
+        tab.observe_history(false);
+        let pla = planora_material::builtin("pla").unwrap().clone();
+        let k0 = key_of(&tab.state, 0);
+        tab.state.document.assign_material(&[k0], &pla);
+        tab.observe_history(false);
+    }
+    let mut a = App::with(ws);
+    let p0 = a.body_point(0);
+    a.click(p0);
+    let p1 = a.body_point(1);
+    a.ctrl_click(p1);
+    let p2 = a.body_point(2);
+    a.ctrl_click(p2);
+    assert_eq!(
+        planora_app::material_dialog::selected_bodies(a.st()),
+        vec![0, 1, 2]
+    );
+    let steps = a.undo_len();
+    a.open_window();
+    a.unfold("material-group-plastics");
+    let from = a.settle(2).at(&tr("material-abs"));
+    let to = a.body_point(1);
+    a.drag(from, to);
+    let s = a.st();
+    for i in 0..3 {
+        assert_eq!(
+            s.document.body_material(key_of(s, i)).map(|m| m.id.clone()),
+            Some("abs".to_string()),
+            "Körper {i}"
+        );
+    }
+    assert_eq!(a.undo_len(), steps + 1, "ein Rückgängig-Schritt");
+    a.app.ws_mut().active_tab_mut().undo().unwrap();
+    let s = a.st();
+    assert_eq!(s.document.body_material(key_of(s, 0)).unwrap().id, "pla");
+    assert_eq!(s.document.body_material(key_of(s, 1)), None);
+    assert_eq!(s.document.body_material(key_of(s, 2)), None);
+}
