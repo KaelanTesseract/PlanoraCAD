@@ -23,6 +23,7 @@ use planora_kernel::Solid;
 use planora_math::{DVec2, DVec3, Frame, Tolerance};
 use planora_measure::{ContourError, SectionContour, section_contour_partial};
 use std::collections::BTreeMap;
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -171,6 +172,9 @@ pub struct SectionCache {
     pub computed: Arc<AtomicU32>,
     /// Höchste Zahl gleichzeitig rechnender Körper über alle Aufträge (für Tests).
     pub peak: Arc<AtomicU32>,
+    /// Nur für Tests: Die Rechnung dieses Körpers (Index in `state.bodies`) bricht mit einer Panik ab.
+    #[doc(hidden)]
+    pub panic_body: Option<usize>,
     /// Gemeinsame Rechenplätze aller Aufträge (höchstens [`section_workers`] belegt).
     slots: Arc<Slots>,
     /// Gewünschter Schlüssel des letzten Bilds.
@@ -279,6 +283,10 @@ struct Work {
     computed: Arc<AtomicU32>,
     peak: Arc<AtomicU32>,
     slots: Arc<Slots>,
+    /// Arbeiter dieses Auftrags und Plätze des Caches ([`section_workers`], einmal je Auftrag).
+    limit: usize,
+    /// Nur für Tests: dieser Körper gerät in Panik.
+    panic_body: Option<usize>,
 }
 
 impl Work {
@@ -287,7 +295,7 @@ impl Work {
         let next = AtomicUsize::new(0);
         let out = Mutex::new(BTreeMap::new());
         std::thread::scope(|scope| {
-            for _ in 0..section_workers().min(self.bodies.len()) {
+            for _ in 0..self.limit.min(self.bodies.len()) {
                 scope.spawn(|| self.worker(p, &next, &out));
             }
         });
@@ -305,7 +313,7 @@ impl Work {
         out: &Mutex<BTreeMap<usize, (BodyContour, Lines)>>,
     ) {
         let cancelled = || p.is_cancelled();
-        let limit = section_workers() as u32;
+        let limit = self.limit as u32;
         loop {
             let Some((j, solid, bounds)) = self.bodies.get(next.fetch_add(1, Ordering::SeqCst))
             else {
@@ -321,7 +329,16 @@ impl Work {
                 }
                 std::thread::sleep(Duration::from_millis(2));
             }
-            let Some(done) = compute(solid, *bounds, &self.frame, &self.tol, p.flag()) else {
+            // Eine Panik trifft nur diesen Körper: er bekommt keine Kontur, die übrigen rechnen
+            // weiter.
+            let done = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                if self.panic_body == Some(*j) {
+                    panic!("section body {j}: panic requested for tests");
+                }
+                compute(solid, *bounds, &self.frame, &self.tol, p.flag())
+            }))
+            .unwrap_or_else(|_| Some((BodyContour::Failed, Lines::default())));
+            let Some(done) = done else {
                 return;
             };
             self.computed.fetch_add(1, Ordering::SeqCst);
@@ -405,6 +422,8 @@ impl SectionCache {
             computed: Arc::clone(&self.computed),
             peak: Arc::clone(&self.peak),
             slots: Arc::clone(&self.slots),
+            limit: section_workers(),
+            panic_body: self.panic_body,
         };
         self.running = Some(Running {
             key,

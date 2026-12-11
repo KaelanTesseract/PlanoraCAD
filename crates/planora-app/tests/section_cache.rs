@@ -517,6 +517,27 @@ fn rapid_key_changes_never_show_stale_contours_or_exceed_pool() {
 }
 
 #[test]
+fn panic_in_one_body_keeps_the_others() {
+    let mut s = twelve_boxes();
+    add(&mut s, xy(5.0));
+    let mut cache = SectionCache::default();
+    cache.panic_body = Some(5);
+    cache.update(&s, Some(&want(&s)), false, Instant::now());
+    cache.settle();
+    let r = cache.result().expect("Ergebnis trotz Panik");
+    assert_eq!(r.bodies.len(), 12);
+    for (&j, c) in &r.bodies {
+        if j == 5 {
+            assert!(matches!(c, BodyContour::Failed), "{c:?}");
+        } else {
+            assert!(matches!(c, BodyContour::Exact(_)), "Körper {j}: {c:?}");
+            assert_eq!(cache.edge_paths(j).len(), 4);
+        }
+    }
+    assert_eq!(cache.unavailable(), 1);
+}
+
+#[test]
 fn dropping_cache_cancels_jobs() {
     let mut s = with_box();
     s.create_cylinder(5.0, 10.0).unwrap();
