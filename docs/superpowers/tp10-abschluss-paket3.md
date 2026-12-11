@@ -37,7 +37,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (Zebra 10e ab Z. 4216,
 | offene-punkte.md:4233 | Festlegungen der Spec zum Gegenlesen (Streifenbild, Qualität) | Handtest Paket 3 | Entscheidung, kein offener Punkt (Gegenlesen im Handtest) |
 | offene-punkte.md:4237 | Spitzer Kegel meldet 0 mm statt „scharf“ | S-10f-1 | offen |
 | offene-punkte.md:4238 | Krümmungsanalysen nicht in der Plugin-Schnittstelle 1.0 | – | verschoben nach Plug-in-Schnittstelle (nach 1.1) |
-| offene-punkte.md:4239 | Palette und Formeln der Krümmungskarte nicht bestätigt | Z-10f-2 | offen |
+| offene-punkte.md:4239 | Palette und Formeln der Krümmungskarte nicht bestätigt | Z-10f-2 | erledigt (bestätigt, Task 2) |
 | offene-punkte.md:4240 | Gauß-Formel mit Skala und Raumdiagonale | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4241 | Hauptkrümmungen: Minimum und Maximum, Farbgrenzen | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4242 | Vorzeichen der Krümmung bezogen auf die Außennormale | – | Entscheidung, kein offener Punkt |
@@ -114,7 +114,21 @@ Einträge aus der Spec (Z. 74 bis 77), die zu diesem Paket gehören:
 
 ## In Fusion nachsehen
 
-Dieser Abschnitt bleibt vorerst leer; Task 2 füllt ihn.
+Belege und Quellen: `docs/superpowers/tp10-abschluss-paket3-fusion.md` (Stand 2026-12-12). Folgende Fragen sind in der Fusion-Hilfe und API-Doku nicht belegt; die Tasks 3, 10, 11, 12 und 13 tragen den Status ihrer Punkte ein („bleibt eigene Festlegung“) und lesen nur die Spalte Ergebnis.
+
+- F1: Werkzeugdurchmesser der Zugänglichkeit (P3-16).
+- F3: Winkeltoleranz der Zugänglichkeit und ihr Vorgabewert, heute ±3° (P3-16).
+- F4: Ursprungsachsen als Richtung im Fenster der Zugänglichkeit (P3-16).
+- F5: Verdecken nicht gewählter Körper bei der Zugänglichkeit (P3-16).
+- F6: Wirkung einer sichtbaren Querschnittanalyse auf die Zugänglichkeit (Z-10g-1).
+- F8: Mindestlänge der Kammzähne in Pixeln beim Herauszoomen (P3-19).
+- F9: Schnittebene bei Isokurven und Krümmungskamm (P3-22).
+- F10: Einheit der Radien in der Minimalradius-Analyse; die API nennt nur Zentimeter (S-10f-2).
+- F12: Minimalradius an einer Kegelspitze (S-10f-1).
+- Z-10f-2, offener Rest: Skalenformel der Gauß-Karte, Zahl der Bänder, Verlauf zwischen Grün und Rot und Vorgabewerte der Krümmungskarte. Die Farbfolge und das Gauß-Produkt sind bestätigt (F11).
+- Festlegungen von 10e zum Gegenlesen: Streifenbild und „Hohe Qualität“ der Zebra-Analyse (Spec Z. 286); nicht in Fusion belegt, Gegenlesen im Handtest.
+
+Belegt (so gebaut): F2 (keine Skizzenlinien als Richtung) und F7 (Vorgaben der Isokurven 5, 50, 10).
 
 ## Handtest Paket 3
 
