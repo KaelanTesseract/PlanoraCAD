@@ -187,7 +187,23 @@ impl App {
         self.button(at, PointerButton::Primary)
     }
 
+    /// Wartet, bis kein Schnittauftrag mehr läuft oder aussteht. Sonst kann der Hinweis
+    /// „Kontur wird berechnet“ zwischen Suchen und Klicken verschwinden und die Knöpfe
+    /// darunter verschieben (die Entprellung läuft mit echter Uhrzeit, unter Last später).
+    fn wait_section_jobs(&mut self) {
+        for _ in 0..500 {
+            self.state().section_cache.settle();
+            self.settle(1);
+            if !self.st().section_cache.busy() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("Schnittauftrag wird nicht fertig");
+    }
+
     fn click_text(&mut self, text: &str) -> Frame {
+        self.wait_section_jobs();
         let at = self.settle(2).at(text);
         self.click(at)
     }
