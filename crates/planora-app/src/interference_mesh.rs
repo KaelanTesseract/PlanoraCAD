@@ -5,6 +5,7 @@
 use planora_math::DVec3;
 use planora_mesh::Mesh;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Abstände zur Ebene unterhalb dieses Werts (mm) gelten als „auf der Ebene“.
 const PLANE_EPS: f64 = 1e-9;
@@ -53,49 +54,60 @@ fn bounds(mesh: &Mesh) -> Option<(DVec3, DVec3)> {
 
 /// Durchdringen sich zwei Netze? Dreieckspaare aus der Hüllquader-Vorauswahl, Schnitttest nach
 /// Möller (1997). Ohne Schnitt zählt Enthaltensein: ein Eckpunkt des einen Netzes im anderen
-/// (Strahl entlang +x, gerade-ungerade; nur für geschlossene Netze).
-pub fn mesh_pair_overlaps(a: &Mesh, b: &Mesh) -> bool {
+/// (Strahl entlang +x, gerade-ungerade). Das gilt nur für geschlossene Netze; ob eines geschlossen
+/// ist, sagen `a_closed` und `b_closed` (je Körper einmal mit [`is_closed`] bestimmt). `None`,
+/// wenn `cancel` gesetzt wurde.
+pub fn mesh_pair_overlaps(
+    a: &Mesh,
+    a_closed: bool,
+    b: &Mesh,
+    b_closed: bool,
+    cancel: &AtomicBool,
+) -> Option<bool> {
     let (Some((alo, ahi)), Some((blo, bhi))) = (bounds(a), bounds(b)) else {
-        return false;
+        return Some(false);
     };
     let (lo, hi) = (alo.max(blo), ahi.min(bhi));
     if !lo.cmple(hi).all() {
-        return false;
+        return Some(false);
     }
     let mut ta = triangles_in(a, lo, hi);
     let mut tb = triangles_in(b, lo, hi);
     ta.sort_by(|x, y| x.lo.x.total_cmp(&y.lo.x));
     tb.sort_by(|x, y| x.lo.x.total_cmp(&y.lo.x));
-    if sweep_hits(&ta, &tb) {
-        return true;
+    if sweep_hits(&ta, &tb, cancel)? {
+        return Some(true);
     }
     // Kein Dreieck liegt quer: entweder getrennt oder das eine Netz steckt ganz im anderen.
-    contains_vertex(a, b) || contains_vertex(b, a)
+    Some((b_closed && contains_vertex(a, b)) || (a_closed && contains_vertex(b, a)))
 }
 
 /// Gibt es ein Paar aus `ta` und `tb`, dessen Dreiecke sich schneiden? Beide Listen sind nach
 /// `lo.x` sortiert (Sweep entlang x, dann Hüllquader in y und z, dann der genaue Test).
-fn sweep_hits(ta: &[Tri], tb: &[Tri]) -> bool {
+fn sweep_hits(ta: &[Tri], tb: &[Tri], cancel: &AtomicBool) -> Option<bool> {
     let boxes_meet = |p: &Tri, q: &Tri| p.lo.cmple(q.hi).all() && q.lo.cmple(p.hi).all();
     let (mut i, mut j) = (0, 0);
     while i < ta.len() && j < tb.len() {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
         if ta[i].lo.x <= tb[j].lo.x {
             for q in tb[j..].iter().take_while(|q| q.lo.x <= ta[i].hi.x) {
                 if boxes_meet(&ta[i], q) && triangles_cross(&ta[i].v, &q.v) {
-                    return true;
+                    return Some(true);
                 }
             }
             i += 1;
         } else {
             for p in ta[i..].iter().take_while(|p| p.lo.x <= tb[j].hi.x) {
                 if boxes_meet(p, &tb[j]) && triangles_cross(&p.v, &tb[j].v) {
-                    return true;
+                    return Some(true);
                 }
             }
             j += 1;
         }
     }
-    false
+    Some(false)
 }
 
 /// Abstände der Ecken von `t` zur Ebene durch `p0` mit Normale `n` (Werte nahe 0 auf 0 gesetzt).
@@ -167,7 +179,7 @@ fn triangles_cross(t1: &[DVec3; 3], t2: &[DVec3; 3]) -> bool {
 
 /// Ist jede Kante des Netzes mit einer gleichen Kante verbunden (Eckpunkte auf dem Raster
 /// `WELD` verschmolzen)? Nur dann hat das Netz ein Innen.
-fn is_closed(mesh: &Mesh) -> bool {
+pub fn is_closed(mesh: &Mesh) -> bool {
     let key = |p: DVec3| {
         (
             (p.x / WELD).round() as i64,
@@ -193,16 +205,13 @@ fn is_closed(mesh: &Mesh) -> bool {
     !edges.is_empty() && edges.values().all(|&n| n % 2 == 0)
 }
 
-/// Liegt der erste Eckpunkt von `inner` im Inneren von `outer`? Strahl entlang +x, die Treffer
+/// Liegt der erste Eckpunkt von `inner` im Inneren des geschlossenen Netzes `outer`? Strahl entlang +x, die Treffer
 /// werden gezählt (ungerade: innen). Der Strahl wird um ein Winziges versetzt, damit er keine
 /// Kante und kein Eck genau trifft.
 fn contains_vertex(inner: &Mesh, outer: &Mesh) -> bool {
     let Some(&p) = inner.positions.first() else {
         return false;
     };
-    if !is_closed(outer) {
-        return false;
-    }
     let (py, pz) = (p.y + 1.234_567e-7, p.z + 7.654_321e-8);
     let mut hits = 0usize;
     for t in outer.indices.as_chunks::<3>().0.iter() {
@@ -256,38 +265,37 @@ mod tests {
         }
     }
 
+    /// Prüft das Paar mit den echten Geschlossenheiten der Netze.
+    fn pair(a: &Mesh, b: &Mesh) -> bool {
+        mesh_pair_overlaps(a, is_closed(a), b, is_closed(b), &AtomicBool::new(false)).unwrap()
+    }
+
     #[test]
     fn overlapping_cubes_overlap() {
         let a = cube(DVec3::ZERO, 10.0);
         let b = cube(DVec3::new(5.0, 5.0, 5.0), 10.0);
-        assert!(mesh_pair_overlaps(&a, &b));
-        assert!(mesh_pair_overlaps(&b, &a));
+        assert!(pair(&a, &b));
+        assert!(pair(&b, &a));
     }
 
     #[test]
     fn separate_cubes_do_not_overlap() {
         let a = cube(DVec3::ZERO, 10.0);
-        assert!(!mesh_pair_overlaps(
-            &a,
-            &cube(DVec3::new(30.0, 0.0, 0.0), 10.0)
-        ));
+        assert!(!pair(&a, &cube(DVec3::new(30.0, 0.0, 0.0), 10.0)));
     }
 
     #[test]
     fn touching_cubes_do_not_overlap() {
         let a = cube(DVec3::ZERO, 10.0);
-        assert!(!mesh_pair_overlaps(
-            &a,
-            &cube(DVec3::new(10.0, 0.0, 0.0), 10.0)
-        ));
+        assert!(!pair(&a, &cube(DVec3::new(10.0, 0.0, 0.0), 10.0)));
     }
 
     #[test]
     fn small_cube_inside_big_cube_overlaps() {
         let big = cube(DVec3::ZERO, 10.0);
         let small = cube(DVec3::splat(4.0), 2.0);
-        assert!(mesh_pair_overlaps(&big, &small));
-        assert!(mesh_pair_overlaps(&small, &big));
+        assert!(pair(&big, &small));
+        assert!(pair(&small, &big));
     }
 
     #[test]
@@ -296,6 +304,14 @@ mod tests {
         let mut open = cube(DVec3::ZERO, 10.0);
         open.indices.truncate(open.indices.len() - 6);
         assert!(!is_closed(&open));
-        assert!(!mesh_pair_overlaps(&open, &cube(DVec3::splat(4.0), 2.0)));
+        assert!(!pair(&open, &cube(DVec3::splat(4.0), 2.0)));
+    }
+
+    #[test]
+    fn cancel_flag_stops_the_test() {
+        let a = cube(DVec3::ZERO, 10.0);
+        let b = cube(DVec3::splat(5.0), 10.0);
+        let cancel = AtomicBool::new(true);
+        assert_eq!(mesh_pair_overlaps(&a, true, &b, true, &cancel), None);
     }
 }

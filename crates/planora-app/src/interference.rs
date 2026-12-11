@@ -19,7 +19,7 @@ use crate::dialog::{Dialog, DialogSize};
 use crate::interference_job::{
     PairCheck, PairOutcome, candidate_pairs, check_pair, overlap_threshold,
 };
-use crate::interference_mesh::mesh_pair_overlaps;
+use crate::interference_mesh::{is_closed, mesh_pair_overlaps};
 use crate::jobs::{Job, Poll};
 use crate::mass_cache::body_index;
 use crate::state::{AppState, BodyKind};
@@ -27,7 +27,7 @@ use crate::theme;
 use crate::workspace::{DocTab, Workspace};
 use egui::{Rect, Shape, Stroke};
 use planora_drawing::BodyKey;
-use planora_exchange::Progress;
+use planora_exchange::{ExchangeMesh, MeshTransform, Progress};
 use planora_i18n::tr;
 use planora_kernel::Solid;
 use planora_math::{DVec3, Tolerance};
@@ -412,17 +412,48 @@ fn checkable(state: &AppState, keys: &[BodyKey]) -> Vec<usize> {
 /// Ein Körper für die Rechnung: der exakte Körper (B-Rep) oder das Netz (Netzkörper).
 enum BodyShape {
     /// `mesh`: das Anzeigenetz, nur gefüllt, wenn ein Netzkörper in der Liste steht.
-    Solid {
-        solid: Solid,
-        mesh: Mesh,
+    Solid { solid: Solid, mesh: Mesh },
+    /// Netzkörper aus seiner Quelle (das volle Netz, nicht das gekürzte Anzeigenetz); `closed`
+    /// aus dem Prüfbericht, falls es einen gibt. Der Auftrag baut daraus [`BodyShape::Mesh`].
+    Source {
+        mesh: Arc<ExchangeMesh>,
+        transform: MeshTransform,
+        closed: Option<bool>,
     },
-    Mesh(Mesh),
+    /// Das volle Netz in Millimetern und ob es geschlossen ist (einmal je Körper bestimmt).
+    Mesh { mesh: Mesh, closed: bool },
 }
 
 impl BodyShape {
-    fn mesh(&self) -> &Mesh {
+    /// Baut aus einer Netzquelle das volle Netz; andere Körper bleiben.
+    fn resolved(self) -> BodyShape {
+        let BodyShape::Source {
+            mesh,
+            transform,
+            closed,
+        } = self
+        else {
+            return self;
+        };
+        let full = Mesh {
+            positions: mesh
+                .positions
+                .iter()
+                .map(|p| transform.apply(DVec3::new(p[0].into(), p[1].into(), p[2].into())))
+                .collect(),
+            indices: mesh.indices.clone(),
+            ..Mesh::default()
+        };
+        let closed = closed.unwrap_or_else(|| is_closed(&full));
+        BodyShape::Mesh { mesh: full, closed }
+    }
+
+    /// Das Netz und ob es ein Innen hat (B-Rep-Körper sind geschlossen).
+    fn mesh(&self) -> (&Mesh, bool) {
         match self {
-            BodyShape::Solid { mesh, .. } | BodyShape::Mesh(mesh) => mesh,
+            BodyShape::Solid { mesh, .. } => (mesh, true),
+            BodyShape::Mesh { mesh, closed } => (mesh, *closed),
+            BodyShape::Source { .. } => unreachable!("sources are resolved before checking"),
         }
     }
 }
@@ -446,15 +477,29 @@ fn check_shapes(
             overlap_threshold(bounds.0, bounds.1),
             cancel,
         ),
-        _ => Some(PairCheck {
-            outcome: if mesh_pair_overlaps(a.mesh(), b.mesh()) {
-                PairOutcome::MeshOverlap
-            } else {
-                PairOutcome::Clear
-            },
-            contact_unsupported: false,
-        }),
+        _ => {
+            let ((ma, ca), (mb, cb)) = (a.mesh(), b.mesh());
+            let hit = mesh_pair_overlaps(ma, ca, mb, cb, cancel)?;
+            Some(PairCheck {
+                outcome: if hit {
+                    PairOutcome::MeshOverlap
+                } else {
+                    PairOutcome::Clear
+                },
+                contact_unsupported: false,
+            })
+        }
     }
+}
+
+/// Hüllquader des Netzes (leer: Nullquader).
+fn mesh_bounds(mesh: &Mesh) -> (DVec3, DVec3) {
+    let Some(&first) = mesh.positions.first() else {
+        return (DVec3::ZERO, DVec3::ZERO);
+    };
+    mesh.positions
+        .iter()
+        .fold((first, first), |(lo, hi), p| (lo.min(*p), hi.max(*p)))
 }
 
 /// Rechnet alle Paare der Körper nacheinander; `None`, wenn abgebrochen. Der Fortschritt zählt
@@ -466,6 +511,17 @@ fn compute(
     cancel: &AtomicBool,
     progress: &Progress,
 ) -> Option<Output> {
+    // Netzkörper: das volle Netz aus der Quelle, samt eigener Hülle (das Anzeigenetz kann gekürzt sein).
+    let bodies: Vec<_> = bodies
+        .into_iter()
+        .map(|(key, shape, bounds)| match shape.resolved() {
+            BodyShape::Mesh { mesh, closed } => {
+                let bounds = mesh_bounds(&mesh);
+                (key, BodyShape::Mesh { mesh, closed }, bounds)
+            }
+            other => (key, other, bounds),
+        })
+        .collect();
     let bounds: Vec<_> = bodies.iter().map(|b| b.2).collect();
     let pairs = candidate_pairs(&bounds, Tolerance::default().linear);
     progress.set_total(pairs.len() as u64);
@@ -507,8 +563,21 @@ fn start(ctx: &egui::Context, state: &AppState, dialog: &InterferenceDialog) -> 
         .iter()
         .map(|&i| {
             let b = &state.bodies[i];
-            let shape = if b.kind == BodyKind::Mesh {
-                BodyShape::Mesh(b.mesh.clone())
+            let shape = if let Some((mesh, transform)) = (b.kind == BodyKind::Mesh)
+                .then(|| state.document.mesh_body(b.source.feature))
+                .flatten()
+            {
+                BodyShape::Source {
+                    mesh: Arc::clone(mesh),
+                    transform,
+                    closed: b.mesh_report.as_ref().map(|r| r.closed),
+                }
+            } else if b.kind == BodyKind::Mesh {
+                // Ohne Quelle bleibt das Anzeigenetz.
+                BodyShape::Mesh {
+                    mesh: b.mesh.clone(),
+                    closed: b.mesh_report.as_ref().is_some_and(|r| r.closed),
+                }
             } else {
                 BodyShape::Solid {
                     solid: Solid::clone(&b.solid),

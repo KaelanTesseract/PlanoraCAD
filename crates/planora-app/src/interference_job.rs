@@ -170,6 +170,18 @@ fn fallback_volume(
     union().map(|all| (vol_a + vol_b - all).max(0.0))
 }
 
+/// Genauigkeit und Schwelle des Ersatzwegs. `mass_tol` ist relativ: Der Fehler einer Differenz
+/// oder Vereinigung liegt bei etwa `tol` × (Summe der Volumina) und darf die Schwelle nicht
+/// erreichen. Die Genauigkeit wird so eng, dass er höchstens `min_volume / 10` beträgt (nicht
+/// unter 1e-12); reicht das bei sehr großen Körpern nicht, hebt die Schwelle sich auf das
+/// Zehnfache des Fehlers. Rückgabe: `(Genauigkeit, Schwelle)`.
+fn fallback_limits(mass_tol: f64, total: f64, min_volume: f64) -> (f64, f64) {
+    let tol = (min_volume / (10.0 * total.max(f64::MIN_POSITIVE)))
+        .min(mass_tol)
+        .max(1e-12);
+    (tol, min_volume.max(10.0 * tol * total))
+}
+
 /// Prüft ein Paar. `include_contacts` schaltet die Suche nach reinen Berührungen ein;
 /// `mass_tol` ist die Genauigkeit der Volumenrechnung; Überlappungen unter `min_volume` zählen als
 /// Berührung (siehe [`overlap_threshold`]). `None` heißt abgebrochen.
@@ -196,8 +208,8 @@ pub fn check_pair(
         })
     };
     let aborted = || cancel.load(Ordering::Relaxed);
-    let volume_of = |solid: &Solid| -> Result<f64, Option<MassError>> {
-        match planora_measure::mass_properties(solid, mass_tol, &aborted) {
+    let volume_of = |solid: &Solid, tol: f64| -> Result<f64, Option<MassError>> {
+        match planora_measure::mass_properties(solid, tol, &aborted) {
             Ok(m) => Ok(m.volume.abs()),
             Err(MassError::Cancelled) => Err(None),
             Err(e) => Err(Some(e)),
@@ -208,7 +220,17 @@ pub fn check_pair(
         Err(err) if needs_fallback(&err) => {
             // Ersatzvolumen: Der Schnitt ließ sich nicht bilden, die Volumina der Körper und
             // ihrer Differenz oder Vereinigung rechnen aber meist.
-            let (Ok(vol_a), Ok(vol_b)) = (volume_of(a), volume_of(b)) else {
+            let (Ok(va), Ok(vb)) = (volume_of(a, mass_tol), volume_of(b, mass_tol)) else {
+                return if aborted() {
+                    None
+                } else {
+                    failed(err.to_string())
+                };
+            };
+            // Der kleinere Körper ist A: Der Fehler der Differenz hängt an den Volumina.
+            let (small, big) = if va <= vb { (a, b) } else { (b, a) };
+            let (tol_fb, threshold) = fallback_limits(mass_tol, va + vb, min_volume);
+            let (Ok(vol_a), Ok(vol_b)) = (volume_of(small, tol_fb), volume_of(big, tol_fb)) else {
                 return if aborted() {
                     None
                 } else {
@@ -216,8 +238,8 @@ pub fn check_pair(
                 };
             };
             let part = |op: BoolOp| {
-                match boolean_cancellable(a, b, op, &tol, cancel) {
-                    Ok(s) => volume_of(&s).ok(),
+                match boolean_cancellable(small, big, op, &tol, cancel) {
+                    Ok(s) => volume_of(&s, tol_fb).ok(),
                     // `A∖B` ohne Rest zählt als Volumen 0.
                     Err(BooleanError::EmptyResult) if op == BoolOp::Difference => Some(0.0),
                     Err(_) => None,
@@ -233,14 +255,14 @@ pub fn check_pair(
                 return None;
             }
             return match volume {
-                Some(v) if v >= min_volume => overlap(v, Mesh::default()),
+                Some(v) if v >= threshold => overlap(v, Mesh::default()),
                 Some(_) => outcome_for_error(BooleanError::EmptyResult, include_contacts, contacts),
                 None => failed(err.to_string()),
             };
         }
         Err(err) => return outcome_for_error(err, include_contacts, contacts),
     };
-    let volume = match volume_of(&common) {
+    let volume = match volume_of(&common, mass_tol) {
         Ok(v) => v,
         Err(None) => return None,
         Err(Some(_)) => return failed(tr!("plugin-model-not-measurable")),
@@ -305,6 +327,20 @@ mod tests {
     #[test]
     fn overlap_layer_is_ten_default_tolerances() {
         assert!((OVERLAP_LAYER - 10.0 * Tolerance::default().linear).abs() < 1e-15);
+    }
+
+    #[test]
+    fn fallback_limits_tighten_with_large_volumes() {
+        // Kleine Körper: die Einstellung genügt, die Schwelle bleibt.
+        assert_eq!(fallback_limits(1e-9, 1.0, 1e-6), (1e-9, 1e-6));
+        // Großer Körper: engere Genauigkeit, Fehler (tol × V) höchstens ein Zehntel der Schwelle.
+        let (tol, threshold) = fallback_limits(1e-6, 1e4, 1e-6);
+        assert!(tol < 1e-6 && tol * 1e4 <= 1e-6 / 10.0 * 1.0001, "tol {tol}");
+        assert_eq!(threshold, 1e-6);
+        // Riesiger Körper: Untergrenze der Genauigkeit, die Schwelle steigt über den Fehler.
+        let (tol, threshold) = fallback_limits(1e-6, 1e12, 1e-6);
+        assert_eq!(tol, 1e-12);
+        assert!(threshold >= 10.0 * tol * 1e12);
     }
 
     #[test]

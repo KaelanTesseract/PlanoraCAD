@@ -514,6 +514,42 @@ fn overlapping_bodies_end_with_numbered_results() {
 }
 
 #[test]
+fn mesh_cube_inside_brep_box_is_a_mesh_overlap() {
+    let mut ws = workspace("planora-interferenz-netz-innen");
+    box_and_mesh(&mut ws);
+    // Netzwürfel 2 mm mittig im Quader 10 mm: keine Fläche kreuzt sich, nur Enthaltensein.
+    ws.active_tab_mut()
+        .state
+        .set_mesh_transform(
+            1,
+            planora_exchange::MeshTransform {
+                offset: DVec3::splat(4.0),
+                scale: 2.0,
+                ..planora_exchange::MeshTransform::default()
+            },
+        )
+        .unwrap();
+    ws.active_tab_mut().observe_history(false);
+    let mut a = App::with(ws);
+    a.open_via_menu(&[0, 1]);
+    a.click_text(&tr("interference-compute"));
+    a.wait_done();
+    a.settle(3);
+    let Some(Stage::Results(r)) = a.stage() else {
+        panic!("no results: {:?}", a.stage());
+    };
+    assert_eq!(r.groups.len(), 1);
+    assert!(
+        matches!(
+            r.groups[0].outcome,
+            planora_app::interference_job::PairOutcome::MeshOverlap
+        ),
+        "{:?}",
+        r.groups[0].outcome
+    );
+}
+
+#[test]
 fn hidden_bodies_are_checked() {
     let mut a = App::cubes("kollision-t6-hidden", 5.0);
     a.state().set_body_hidden(1, true);
