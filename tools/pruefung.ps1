@@ -100,9 +100,13 @@ try {
     Invoke-Schritt "clippy" "cargo clippy --workspace --all-targets -- -D warnings"
     Invoke-Schritt "Tests (nextest)" "cargo nextest run --workspace --no-fail-fast"
     Invoke-Schritt "Doku-Tests" "cargo test --workspace --doc"
-    Invoke-Schritt "Messtests (release, ignored)" ("cargo nextest run --cargo-profile release --no-fail-fast " +
-        "-p planora-sketch -p planora-feature -p planora-app -p planora-kernel -p planora-render " +
-        "-p planora-project --run-ignored only")
+    # Messtests im Release-Build. Viele haben knappe Zeitgrenzen (einige ms) und laufen darum
+    # einzeln nacheinander; nur die schweren Kernel-Reihen (ohne knappe Grenzen) laufen parallel.
+    $messPakete = @("planora-sketch", "planora-feature", "planora-app", "planora-kernel", "planora-render", "planora-project")
+    $messBasis = "cargo nextest run --cargo-profile release --run-ignored only --no-fail-fast " + (($messPakete | ForEach-Object { "-p $_" }) -join " ")
+    Invoke-Schritt "Messtests (release, ignored)" @(
+        "$messBasis -E `"package(planora-kernel)`"",
+        "$messBasis -E `"not package(planora-kernel)`" --test-threads 1")
     Invoke-Schritt "cargo deny" "cargo deny check"
     # Das SDK (sdk/) ist ein eigener Arbeitsbereich mit eigenem Cargo.lock und eigener deny.toml.
     Invoke-Schritt "SDK" @(

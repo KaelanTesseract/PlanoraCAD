@@ -74,9 +74,19 @@ schritt "Testliste (all.rs)" python3 tools/bundle-tests.py --check
 schritt "clippy" cargo clippy --workspace --all-targets -- -D warnings
 schritt "Tests (nextest)" cargo nextest run --workspace --no-fail-fast
 schritt "Doku-Tests" cargo test --workspace --doc
-schritt "Messtests (release, ignored)" cargo nextest run --cargo-profile release --no-fail-fast \
-    -p planora-sketch -p planora-feature -p planora-app -p planora-kernel -p planora-render \
-    -p planora-project --run-ignored only
+# Messtests im Release-Build. Viele haben knappe Zeitgrenzen (einige ms) und laufen darum
+# einzeln nacheinander; nur die schweren Kernel-Reihen (ohne knappe Grenzen) laufen parallel.
+MESS_PAKETE="planora-sketch planora-feature planora-app planora-kernel planora-render planora-project"
+messtests() {
+    local p args=() rc=0
+    for p in $MESS_PAKETE; do args+=(-p "$p"); done
+    cargo nextest run --cargo-profile release "${args[@]}" --run-ignored only --no-fail-fast \
+        -E 'package(planora-kernel)' || rc=1
+    cargo nextest run --cargo-profile release "${args[@]}" --run-ignored only --no-fail-fast \
+        -E 'not package(planora-kernel)' --test-threads 1 || rc=1
+    return $rc
+}
+schritt "Messtests (release, ignored)" messtests
 schritt "cargo deny" cargo deny check
 # Das SDK (sdk/) ist ein eigener Arbeitsbereich mit eigenem Cargo.lock und eigener deny.toml.
 schritt "SDK" bash -c 'cd sdk && cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace --no-fail-fast && cargo deny check'
