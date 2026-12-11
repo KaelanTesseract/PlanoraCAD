@@ -19,7 +19,8 @@ pub use closest::{closest, warm};
 pub use element::{Cancel, Closest, Element, MeasureError};
 pub use mass::{BodyMass, MassError, mass_properties};
 pub use section::{
-    ContourError, SectionContour, SectionRegion, Seg, contour_from_pieces, section_contour,
+    ContourError, PartialContour, SectionContour, SectionRegion, Seg, contour_from_pieces,
+    rings_contain, section_contour, section_contour_partial, section_polylines_for_tests,
 };
 pub use values::{
     Circle, curve_length, edge_circle, edge_length, face_area, face_circle, face_radius,

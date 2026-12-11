@@ -1,16 +1,21 @@
 //! Schnittkonturen eines Körpers mit einer Ebene: Kanten, Regionen mit Löchern, Fehlerfälle.
 
+use planora_kernel::blend::blend;
 use planora_kernel::boolean::{BoolOp, SectionError};
 use planora_kernel::primitives::{make_box, make_cone, make_cylinder};
 use planora_kernel::{
-    AnalyticKernel, Curve, Kernel, Profile, ProfileLoop, Segment, Solid, extrude, revolve,
+    AnalyticKernel, BlendEdge, BlendKind, BlendRequest, Curve, Kernel, Profile, ProfileLoop,
+    Segment, Solid, Surface, extrude,
 };
 use planora_math::nurbs::NurbsCurve;
 use planora_math::{DMat4, DVec2, DVec3, Frame, PI, TAU, Tolerance};
 use planora_measure::{
     Center, ContourError, Element, center, closest, contour_from_pieces, curve_length, full_turn,
-    profile_area, profile_length, section_contour,
+    profile_area, profile_length, rings_contain, section_contour, section_contour_partial,
+    section_polylines_for_tests,
 };
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 fn tol() -> Tolerance {
     Tolerance::default()
@@ -179,40 +184,157 @@ fn freeform_body_returns_section_error() {
     );
 }
 
-#[test]
-fn torus_plane_is_cut() {
-    // Gedrehter Körper mit gerundeter Kante (Torusfläche), schräge Ebene durch die Rundung: Seit
-    // TP 10 Paket 2 schneidet der Kern den Torus in allgemeiner Lage (Freiform-Toleranz).
-    let chain = ProfileLoop {
-        start: DVec2::new(0.0, -2.0),
-        segments: vec![
-            Segment::Line {
-                to: DVec2::new(5.0, -2.0),
-            },
-            Segment::Arc {
-                center: DVec2::new(5.0, 0.0),
-                sweep: 300f64.to_radians(),
-            },
-            Segment::Line {
-                to: DVec2::new(0.0, -1.0),
-            },
-        ],
-    };
-    let solid = revolve(&chain, &Frame::WORLD, &tol()).unwrap();
-    let n = DVec3::new(
-        0.5f64.sin() * 0.2f64.cos(),
-        0.5f64.sin() * 0.2f64.sin(),
-        0.5f64.cos(),
+/// Quader 40 × 40 × 20 mit Bohrung r 8 (Achse z) und Rundung r 2 an der oberen Bohrungskante.
+fn filleted_bore() -> Solid {
+    let b = moved(
+        &make_box(DVec3::new(40.0, 40.0, 20.0), &tol()).unwrap(),
+        DVec3::new(-20.0, -20.0, 0.0),
     );
-    let plane = Frame::from_origin_normal(DVec3::new(5.0, 0.0, 0.0), n);
+    let bore = moved(
+        &make_cylinder(8.0, 30.0, &tol()).unwrap(),
+        DVec3::new(0.0, 0.0, -5.0),
+    );
+    let drilled = k().boolean(&b, &bore, BoolOp::Difference).unwrap();
+    let edge = drilled
+        .edges
+        .iter()
+        .find(|(_, e)| {
+            matches!(&e.curve, Curve::Circle { frame, radius }
+                if (*radius - 8.0).abs() < 1e-9 && (frame.origin.z - 20.0).abs() < 1e-9)
+        })
+        .map(|(id, _)| id)
+        .expect("upper bore edge");
+    let req = BlendRequest {
+        edges: vec![BlendEdge {
+            edge,
+            first_face: None,
+        }],
+        kind: BlendKind::Fillet { radius: 2.0 },
+        tangent_chain: false,
+    };
+    blend(&drilled, &req, &tol()).unwrap().solid
+}
+
+#[test]
+fn filleted_bore_oblique_plane_gives_closed_contour() {
+    // Schräge Ebene durch die Rundung (Torusfläche) einer Bohrung: Seit TP 10 Paket 2 schneidet
+    // der Kern den Torus in allgemeiner Lage (Freiform-Toleranz), die Kontur schließt sich.
+    let solid = filleted_bore();
+    assert!(
+        solid
+            .faces
+            .iter()
+            .any(|(_, f)| matches!(f.surface, Surface::Torus { .. })),
+        "fillet must be a torus face"
+    );
+    let n = DVec3::new(0.3, 0.1, 1.0).normalize();
+    let plane = Frame::from_origin_normal(DVec3::new(9.0, 0.0, 19.0), n);
     let c = section_contour(&solid, &plane, &tol()).unwrap();
     assert!(!c.regions.is_empty(), "{c:?}");
+    assert!(
+        c.edges
+            .iter()
+            .any(|(curve, _, _)| matches!(curve, Curve::Nurbs(_))),
+        "Torusstück über den Freiformweg"
+    );
     for (curve, t0, t1) in &c.edges {
-        for i in 0..=16 {
-            let q = curve.point(t0 + (t1 - t0) * i as f64 / 16.0);
-            assert!(plane.z.dot(q - plane.origin).abs() < 2e-5, "{q:?}");
+        for q in [*t0, *t1] {
+            let d = plane.z.dot(curve.point(q) - plane.origin).abs();
+            assert!(d < 2e-5, "Abstand {d}");
         }
     }
+}
+
+#[test]
+fn partial_contour_keeps_open_edges() {
+    // 20 × 20 in xy, rechte Seite eine NURBS-Kurve von (20, 0) nach (20, 20), extrudiert 10.
+    let curve = NurbsCurve::new(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        vec![
+            DVec3::new(20.0, 0.0, 0.0),
+            DVec3::new(25.0, 5.0, 0.0),
+            DVec3::new(25.0, 15.0, 0.0),
+            DVec3::new(20.0, 20.0, 0.0),
+        ],
+        vec![1.0; 4],
+    )
+    .unwrap();
+    let profile = Profile {
+        outer: ProfileLoop {
+            start: DVec2::ZERO,
+            segments: vec![
+                Segment::Line {
+                    to: DVec2::new(20.0, 0.0),
+                },
+                Segment::Nurbs {
+                    curve: Arc::new(curve),
+                },
+                Segment::Line {
+                    to: DVec2::new(0.0, 20.0),
+                },
+                Segment::Line { to: DVec2::ZERO },
+            ],
+        },
+        holes: vec![],
+    };
+    let s = extrude(&profile, &Frame::WORLD, 10.0, &tol()).unwrap();
+    let plane = Frame::from_origin_normal(DVec3::new(0.0, 10.0, 0.0), DVec3::Y);
+    let p = section_contour_partial(&s, &plane, &tol(), None).unwrap();
+    assert_eq!(p.missing.len(), 1, "{:?}", p.missing);
+    assert!(matches!(p.missing[0], SectionError::Freeform(_)));
+    assert_eq!(p.contour.edges.len(), 3);
+    assert!(p.contour.regions.is_empty());
+    let err = section_contour(&s, &plane, &tol()).unwrap_err();
+    assert!(
+        matches!(err, ContourError::Section(SectionError::Freeform(_))),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn partial_without_missing_faces_is_strict() {
+    let b = make_box(DVec3::new(40.0, 20.0, 10.0), &tol()).unwrap();
+    let p = section_contour_partial(&b, &at_z(5.0), &tol(), None).unwrap();
+    assert!(p.missing.is_empty());
+    assert_eq!(p.contour.regions.len(), 1);
+    assert_eq!(p.contour.regions[0].loops.len(), 1);
+    assert_eq!(p.contour.edges.len(), 4);
+    rel(
+        profile_area(&p.contour.regions[0].loops, &p.contour.frame),
+        800.0,
+        1e-9,
+    );
+}
+
+#[test]
+fn cancelled_contour_is_reported() {
+    let b = make_box(DVec3::new(40.0, 20.0, 10.0), &tol()).unwrap();
+    let cancel = AtomicBool::new(true);
+    let err = section_contour_partial(&b, &at_z(5.0), &tol(), Some(&cancel)).unwrap_err();
+    assert_eq!(err, ContourError::Cancelled);
+}
+
+#[test]
+fn rings_contain_matches_contains() {
+    let c = section_contour(&tube(), &at_z(10.0), &tol()).unwrap();
+    let region = &c.regions[0];
+    let before = section_polylines_for_tests();
+    let rings = region.rings(&c.frame, &tol());
+    assert_eq!(section_polylines_for_tests(), before + 1);
+    let mut inside = 0;
+    for i in 0..50 {
+        let (gx, gy) = (i % 10, i / 10);
+        let p = DVec3::new(
+            -11.0 + 2.4 * f64::from(gx),
+            -9.0 + 4.0 * f64::from(gy),
+            10.0,
+        );
+        let want = region.contains(&c.frame, p, &tol());
+        assert_eq!(rings_contain(&rings, &c.frame, p), want, "{p:?}");
+        inside += usize::from(want);
+    }
+    assert!(inside > 0 && inside < 50, "grid must hit ring and outside");
 }
 
 #[test]

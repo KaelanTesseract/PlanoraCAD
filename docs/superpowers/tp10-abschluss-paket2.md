@@ -21,7 +21,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10c ab Z. 4164, 10d a
 
 | Quelle (Datei:Zeile) | Kurztext | Paket-Punkt | Status |
 |---|---|---|---|
-| offene-punkte.md:4164 | Torus-Prüfkörper ist gedrehtes Profil statt Bohrung mit Rundung | P2-12 | offen |
+| offene-punkte.md:4164 | Torus-Prüfkörper ist gedrehtes Profil statt Bohrung mit Rundung | P2-12 | erledigt (Task 4) |
 | offene-punkte.md:4165 | Fenster zeigt nur den Griff des aktiven Feldes, Fusion beide | P2-3 | offen |
 | offene-punkte.md:4166 | Test „ohne Auftrag beim Ziehen“ startet bei Wert 1 | – | Entscheidung, kein offener Punkt (Testnotiz) |
 | offene-punkte.md:4169 | Drehpunkt ist die Flächenmitte statt Kernel-Ursprung | – | Entscheidung, kein offener Punkt (Handtest-Korrektur Dennis) |
