@@ -765,8 +765,11 @@ macro_rules! tr {
 // ---- Zahlen ---------------------------------------------------------------------------------
 
 /// Zahl mit `decimals` Nachkommastellen und dem Trenner der aktuellen Sprache (nur Anzeige).
-/// Wie `sketch_view::format_number`: kein „-0,00“.
+/// Wie `sketch_view::format_number`: kein „-0,00“. Hälften runden vom Nullpunkt weg; ein
+/// winziger Schub (relativ 1e-12) gleicht Gleitkommareste aus, sonst erschiene z. B. derselbe
+/// Schwerpunkt 0,1125 einmal als „0,112“ und einmal als „0,113“.
 pub fn fmt_num(v: f64, decimals: usize) -> String {
+    let v = if v.is_finite() { v + v * 1e-12 } else { v };
     let s = format!("{v:.decimals$}");
     let s = match s.strip_prefix('-') {
         Some(rest) if rest.chars().all(|c| c == '0' || c == '.') => rest.to_string(),
