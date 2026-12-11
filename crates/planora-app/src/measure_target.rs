@@ -65,6 +65,11 @@ pub enum SnapOn {
         sketch: SketchSource,
         curve: CurveId,
     },
+    /// Kante `edge` der Schnittkontur des Körpers `body` (Querschnittanalyse).
+    SectionEdge {
+        body: usize,
+        edge: usize,
+    },
 }
 
 impl SnapOn {
@@ -74,6 +79,7 @@ impl SnapOn {
             SnapOn::Edge(r) => MeasureTarget::Edge(r),
             SnapOn::Face(r) => MeasureTarget::Face(r),
             SnapOn::SketchCurve { sketch, curve } => MeasureTarget::SketchCurve { sketch, curve },
+            SnapOn::SectionEdge { body, edge } => MeasureTarget::SectionEdge { body, edge },
         }
     }
 }
@@ -781,6 +787,7 @@ fn snap_candidates(
         MeasureTarget::Edge(r) => Some(SnapOn::Edge(r)),
         MeasureTarget::Face(r) => Some(SnapOn::Face(r)),
         MeasureTarget::SketchCurve { sketch, curve } => Some(SnapOn::SketchCurve { sketch, curve }),
+        MeasureTarget::SectionEdge { body, edge } => Some(SnapOn::SectionEdge { body, edge }),
         _ => None,
     };
     let mut seen: HashMap<SnapKind, u8> = HashMap::new();
@@ -852,19 +859,17 @@ pub fn snap_points(state: &AppState, t: &MeasureTarget) -> Vec<(DVec3, SnapKind)
             .map(|c| vec![(c, SnapKind::Center)])
             .unwrap_or_default(),
         MeasureTarget::SketchCurve { sketch, curve } => {
-            let Some((c, t0, t1)) = sketch_of(state, sketch).and_then(|sk| sk.curve_world(curve))
+            let Some(curve) = sketch_of(state, sketch).and_then(|sk| sk.curve_world(curve)) else {
+                return Vec::new();
+            };
+            curve_snaps(&curve)
+        }
+        MeasureTarget::SectionEdge { body, edge } => {
+            let Some(curve) = section_contour_of(state, body).and_then(|c| c.edges.get(edge))
             else {
                 return Vec::new();
             };
-            let (a, b) = (c.point(t0), c.point(t1));
-            let mut out = Vec::new();
-            if a.distance(b) > closed_gap(a, b) {
-                out.push((a, SnapKind::End));
-                out.push((b, SnapKind::End));
-                out.push((c.point(mid_param(&c, t0, t1)), SnapKind::Mid));
-            }
-            out.extend(center_of(&c).map(|p| (p, SnapKind::Center)));
-            out
+            curve_snaps(curve)
         }
         _ => Vec::new(),
     }
@@ -873,6 +878,20 @@ pub fn snap_points(state: &AppState, t: &MeasureTarget) -> Vec<(DVec3, SnapKind)
 /// Unter diesem Abstand gelten Anfang und Ende einer Kurve als derselbe Punkt (geschlossen).
 fn closed_gap(a: DVec3, b: DVec3) -> f64 {
     1.0e-9 * (1.0 + a.abs().max_element().max(b.abs().max_element()))
+}
+
+/// Fangpunkte einer Kurve mit Parameterbereich: offen = zwei Enden und Mitte, dazu der Mittelpunkt
+/// von Kreis, Bogen und Ellipse.
+fn curve_snaps(&(ref c, t0, t1): &(Curve, f64, f64)) -> Vec<(DVec3, SnapKind)> {
+    let (a, b) = (c.point(t0), c.point(t1));
+    let mut out = Vec::new();
+    if a.distance(b) > closed_gap(a, b) {
+        out.push((a, SnapKind::End));
+        out.push((b, SnapKind::End));
+        out.push((c.point(mid_param(c, t0, t1)), SnapKind::Mid));
+    }
+    out.extend(center_of(c).map(|p| (p, SnapKind::Center)));
+    out
 }
 
 /// Mittelpunkt von Kreis und Ellipse.

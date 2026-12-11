@@ -5306,6 +5306,8 @@ impl AppState {
     /// (Fang beim Zeichnen in 3D, A7). Ausgeblendete Körper fangen nicht.
     fn body_vertices(&self, id: FeatureId, frame: &Frame) -> Vec<crate::sketch_draw3::BodyVertex> {
         let visible = self.document.visible_bodies_before(id);
+        // Ecken auf der weggeschnittenen Seite (Querschnitt, Schnitt) sind nicht zu fangen.
+        let cuts = self.active_cuts();
         let mut out = Vec::new();
         for (j, b) in self.bodies.iter().enumerate() {
             if self.is_body_hidden(j) {
@@ -5320,6 +5322,7 @@ impl AppState {
                 for (vid, end) in [(edge.start, false), (edge.end, true)] {
                     if seen.insert(vid)
                         && let Some(vx) = solid.vertices.get(vid)
+                        && !cuts.cuts(vx.point)
                     {
                         out.push(crate::sketch_draw3::BodyVertex {
                             at: frame.to_local(vx.point),

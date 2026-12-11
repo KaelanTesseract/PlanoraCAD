@@ -43,8 +43,8 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10c ab Z. 4164, 10d a
 | offene-punkte.md:4186 | Beim Laden bleibt nur der erste sichtbare Querschnitt sichtbar | P2-6 | offen |
 | offene-punkte.md:4187 | Messwerte im Fenster „Messen“, Spec nennt noch Statuszeile | P2-7 | offen |
 | offene-punkte.md:4188 | Schnittkante gewinnt gegen Modellkante nur bei gleichem Bildabstand | – | Entscheidung, kein offener Punkt |
-| offene-punkte.md:4189 | Schnittkanten haben keine Fangpunkte | P2-4 | offen |
-| offene-punkte.md:4190 | Fangen von 3D-Skizzen an Körperecken ignoriert Schnitt und Slice | Z-10c-8 | offen |
+| offene-punkte.md:4189 | Schnittkanten haben keine Fangpunkte | P2-4 | erledigt (Task 6) |
+| offene-punkte.md:4190 | Fangen von 3D-Skizzen an Körperecken ignoriert Schnitt und Slice | Z-10c-8 | erledigt (Task 6) |
 | offene-punkte.md:4191 | Ordner-Auge blendet genau einen Querschnitt ein; Doku-Vermerk fehlt | P2-11 | offen (Regel ist Entscheidung, Doku-Teil offen) |
 | offene-punkte.md:4192 | Schraffurabstand in physischen Pixeln ohne Anzeige-Skalierung | – | verschoben nach TP 29 |
 | offene-punkte.md:4193 | Nahebene der Kamera kann Füllung wegschneiden | – | verschoben nach TP 29 (Nahebene, Darstellung) |
