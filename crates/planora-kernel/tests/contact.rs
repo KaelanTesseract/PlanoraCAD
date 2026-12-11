@@ -384,11 +384,43 @@ fn partly_flat_freeform_side_against_a_box_is_not_skipped_silently() {
 
 #[test]
 fn freeform_side_against_a_plane_only_along_its_edge_gives_no_hint() {
-    // Gewellte Seite gegen einen Quader dahinter: nur die Randlinien der Freiformfläche liegen in
-    // den Ebenen, das ist keine flächige Berührung und kein Hinweis.
-    let a = block_with_partly_flat_freeform_side();
-    let b = cuboid(DVec3::new(30.0, 0.0, 0.0), DVec3::new(10.0, 20.0, 10.0));
+    // Block 0…20 in x, dessen rechte Seite nach innen gewölbt ist (bis x = 14) und die Ebene
+    // x = 20 nur an ihren beiden senkrechten Randlinien (y = 0 und y = 20) berührt. Der Quader
+    // oben auf A hat eine Seitenfläche in genau dieser Ebene: das ist keine flächige Berührung
+    // und kein Hinweis; seine Unterseite liegt dagegen echt flächig auf A (also Umrisse).
+    let curve = NurbsCurve::new(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        vec![
+            DVec3::new(20.0, 0.0, 0.0),
+            DVec3::new(14.0, 5.0, 0.0),
+            DVec3::new(14.0, 15.0, 0.0),
+            DVec3::new(20.0, 20.0, 0.0),
+        ],
+        vec![1.0; 4],
+    )
+    .unwrap();
+    let profile = Profile {
+        outer: ProfileLoop {
+            start: DVec2::ZERO,
+            segments: vec![
+                Segment::Line {
+                    to: DVec2::new(20.0, 0.0),
+                },
+                Segment::Nurbs {
+                    curve: Arc::new(curve),
+                },
+                Segment::Line {
+                    to: DVec2::new(0.0, 20.0),
+                },
+                Segment::Line { to: DVec2::ZERO },
+            ],
+        },
+        holes: vec![],
+    };
+    let a = extrude(&profile, &Frame::WORLD, 10.0, &tol()).unwrap();
+    let b = cuboid(DVec3::new(0.0, 0.0, 10.0), DVec3::new(20.0, 20.0, 10.0));
     let r = coincident_contacts(&a, &b, &tol(), CHORD).unwrap();
-    assert!(r.outlines.is_empty());
-    assert!(!r.unsupported_surfaces);
+    assert!(!r.unsupported_surfaces, "edge-only contact must not warn");
+    assert!(!r.outlines.is_empty(), "the bottom face really touches");
 }

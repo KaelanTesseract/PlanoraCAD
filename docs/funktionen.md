@@ -816,14 +816,14 @@ Mehr dazu in `docs/superpowers/offene-punkte.md` (Abschnitt 10c).
 
 **Status:** fertig als Teilprojekt 10d, mit den Nacharbeiten aus „TP 10 Abschluss, Paket 2“. Ubuntu wird unterstützt.
 
-**Bedienung:** „Prüfen → Interferenz …“ öffnet das Fenster. Du wählst mindestens zwei Körper in der Ansicht oder im Browser und startest „Berechnen“. Das Ergebnisfenster listet jedes überschneidende Paar mit Volumen und zeigt die Überschneidungen halbdurchsichtig in der Ansicht. Berührende Flächen zählst du auf Wunsch mit. Nichts davon wird gespeichert. Berührungen an Rundungen (Torus) und an Freiformflächen werden jetzt erkannt. Netzkörper und ausgeblendete Körper werden mitgeprüft. Kann der Kernel kein Volumen berechnen, rechnet das Programm über die Differenz oder die Vereinigung nach. Überlappungen, die dünner sind als eine Schicht von zehn Standardtoleranzen (1e-5 mm) über der gemeinsamen Fläche, zählen als Berührung, mindestens aber unter 1e-6 mm³.
+**Bedienung:** „Prüfen → Interferenz …“ öffnet das Fenster. Du wählst mindestens zwei Körper in der Ansicht oder im Browser und startest „Berechnen“. Das Ergebnisfenster listet jedes überschneidende Paar mit Volumen und zeigt die Überschneidungen halbdurchsichtig in der Ansicht. Berührende Flächen zählst du auf Wunsch mit. Nichts davon wird gespeichert. Berührungen an Rundungen (Torus) und an Freiformflächen werden jetzt erkannt. Netzkörper und ausgeblendete Körper werden mitgeprüft. Kann der Kernel kein Volumen berechnen, rechnet das Programm über die Differenz oder die Vereinigung nach. Überlappungen, die dünner sind als eine Schicht von zehn Standardtoleranzen (1e-5 mm) über der gemeinsamen Fläche, zählen als Berührung; in jedem Fall zählen alle Überlappungen unter 1e-6 mm³ als Berührung.
 
 **Grenzen:**
 - Der Knopf „Zurück“ im Ergebnisfenster ist eine eigene Festlegung; ob Fusion ihn hat, ist nicht belegt (F3).
 - Bei Netzkörpern zeigt die Zeile nur „Netzüberschneidung“ ohne Volumen. Eine reine Berührung zweier Netzkörper zählt nicht als Überschneidung. Ob Fusion Netzkörper und ausgeblendete Körper prüft, ist nicht belegt (F4, F5).
 - Berührungen an gekippten Rundungen gegeneinander werden nur mit einem Hinweis gemeldet. Beim Hinweis für Freiformflächen prüft das Programm ein Raster von 9 mal 9 Punkten; eine Freiformfläche, die nur in einem Bruchteil unter einem Achtel je Richtung an einer anderen Fläche anliegt, kann übersehen werden.
 - Der Ersatzweg über Differenz oder Vereinigung ist nur durch einen Einzeltest belegt; ein echtes Paar, das ihn braucht, ist nicht bekannt.
-- Paare aus einem exakten Körper und einem Netzkörper rechnen mit dem Anzeigenetz des exakten Körpers und sind deshalb leicht ungenau. Ein Netzkörper mit gekürzter Anzeige wird nur mit den gezeigten Dreiecken geprüft.
+- Paare aus einem exakten Körper und einem Netzkörper rechnen mit dem Anzeigenetz des exakten Körpers und sind deshalb leicht ungenau. Netzkörper werden mit ihrem vollen Netz geprüft, auch wenn die Anzeige gekürzt ist.
 - Die halbdurchsichtige Darstellung und ihre Farben sind eigene Lösungen und wandern nach Teilprojekt 29.
 - Die Komponentenwahl kommt mit den Komponenten (Teilprojekt 17).
 - Der Plug-in-Befehl `model.interference` rechnet noch mit dem einfachen `boolean`; die Umstellung kommt mit der Plug-in-Schnittstelle nach Version 1.1.

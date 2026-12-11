@@ -245,9 +245,9 @@ fn box_cut_shows_cap_color_inside_and_background_outside() {
     let centre = at(&pixels, (SIZE as usize / 2, SIZE as usize / 2));
     assert!(
         red(centre),
-        "Bildmitte muss Schnittfarbe zeigen: {centre:?}"
+        "image centre must show the section colour: {centre:?}"
     );
-    assert_eq!(at(&pixels, (1, 1)), [0, 0, 0, 255], "Hintergrund außen");
+    assert_eq!(at(&pixels, (1, 1)), [0, 0, 0, 255], "background outside");
 }
 
 #[test]
@@ -271,9 +271,9 @@ fn hollow_body_leaves_the_hole_unfilled() {
     );
     let pixels = render(&device, &queue, &cb);
     let centre = at(&pixels, (SIZE as usize / 2, SIZE as usize / 2));
-    assert!(!red(centre), "Loch bleibt frei: {centre:?}");
+    assert!(!red(centre), "hole stays empty: {centre:?}");
     let wall = at(&pixels, pixel_of(&cam, Vec3::new(3.5, 0.0, 2.0)));
-    assert!(red(wall), "Wand ist gefüllt: {wall:?}");
+    assert!(red(wall), "wall is filled: {wall:?}");
 }
 
 #[test]
@@ -299,10 +299,10 @@ fn two_bodies_get_independent_stencil_passes() {
         ("b", Vec3::new(5.0, 1.0, 2.0)),
     ] {
         let got = at(&pixels, pixel_of(&cam, p));
-        assert!(red(got), "Mitte von {name} gefüllt: {got:?}");
+        assert!(red(got), "centre of {name} is filled: {got:?}");
     }
     let gap = at(&pixels, pixel_of(&cam, Vec3::new(3.0, 1.0, 2.0)));
-    assert!(!red(gap), "Lücke bleibt frei: {gap:?}");
+    assert!(!red(gap), "gap stays empty: {gap:?}");
 }
 
 #[test]
@@ -327,7 +327,7 @@ fn no_cap_body_shows_no_fill() {
     );
     let pixels = render(&device, &queue, &cb);
     let centre = at(&pixels, (SIZE as usize / 2, SIZE as usize / 2));
-    assert!(!red(centre), "ohne Füllung keine Schnittfarbe: {centre:?}");
+    assert!(!red(centre), "no section colour without fill: {centre:?}");
 }
 
 #[test]
@@ -356,7 +356,7 @@ fn hatch_darkens_some_cap_pixels() {
         .filter(|&p| red(p))
         .map(|p| p[0])
         .collect();
-    let bright = reds.iter().copied().max().expect("rote Pixel in Zeile 32");
+    let bright = reds.iter().copied().max().expect("red pixels in row 32");
     let light = reds.iter().filter(|&&r| r >= bright - 3).count();
     let dark = reds
         .iter()
@@ -365,6 +365,6 @@ fn hatch_darkens_some_cap_pixels() {
             (0.6..=0.8).contains(&f)
         })
         .count();
-    assert!(light > 0, "helle Pixel fehlen: {reds:?}");
-    assert!(dark > 0, "abgedunkelte Pixel fehlen: {reds:?}");
+    assert!(light > 0, "bright pixels missing: {reds:?}");
+    assert!(dark > 0, "darkened pixels missing: {reds:?}");
 }
