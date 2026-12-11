@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+# Alle Integrationstests in EINEM Programm, siehe tests/all.rs und tools/bundle-tests.py.
+autotests = false
+
 [dependencies]
 planora-math.workspace = true
 planora-kernel.workspace = true
@@ -19,3 +22,12 @@ proptest.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+# Eigener globaler Allokator: eigenes Testprogramm.
+[[test]]
+name = "holding_in_place"
+path = "tests/holding_in_place.rs"

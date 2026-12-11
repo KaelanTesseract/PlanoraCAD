@@ -124,3 +124,12 @@ all = { level = "warn", priority = -1 }
 [profile.release]
 debug = "line-tables-only"
 strip = "none"
+
+# Schnellere Tests und Debug-Läufe: fremde Bibliotheken werden optimiert gebaut (einmal, dann aus
+# dem Zwischenspeicher), die eigenen Crates leicht optimiert. Prüfungen auf Überläufe und
+# `debug_assert!` bleiben an. Rechenlastige Tests laufen so ein Vielfaches schneller.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.test]
+opt-level = 1

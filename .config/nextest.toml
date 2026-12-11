@@ -1,0 +1,9 @@
+# Einstellungen für cargo-nextest (Testläufer der Prüfskripte tools/pruefung.ps1 und
+# tools/pruefung.sh). Jeder Test läuft in einem eigenen Prozess, alle Kerne parallel.
+[profile.default]
+# Immer alle Tests durchlaufen, nicht beim ersten Fehler aufhören.
+fail-fast = false
+# Ab 60 s als langsam melden, nichts abbrechen.
+slow-timeout = { period = "60s" }
+# Am Ende die Fehlschläge und die langsamen Tests noch einmal auflisten.
+final-status-level = "slow"

@@ -44,7 +44,16 @@ jobs:
       - run: cargo fmt --all --check
         if: runner.os == 'Linux'
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace --no-fail-fast
+      # Testläufer wie lokal (tools/pruefung.ps1): jeder Test in eigenem Prozess. Die
+      # Integrationstests eines Crates sind in tests/all.rs zu einem Programm gebündelt.
+      - name: cargo-nextest installieren
+        run: cargo install cargo-nextest --locked
+      - run: python3 tools/bundle-tests.py --check
+        if: runner.os == 'Linux'
+      - run: python tools/bundle-tests.py --check
+        if: runner.os == 'Windows'
+      - run: cargo nextest run --workspace --no-fail-fast
+      - run: cargo test --workspace --doc
       - name: Lizenzen prüfen
         run: cargo install cargo-deny --locked && cargo deny check
       # Das SDK (sdk/) ist ein eigener Arbeitsbereich mit eigenem Cargo.lock und eigener

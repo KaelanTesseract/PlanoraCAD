@@ -69,7 +69,7 @@ fn crash_child(kind: &str) -> (std::process::ExitStatus, Vec<PathBuf>) {
     let status = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "child_crashes_on_request",
+            &own_test("child_crashes_on_request"),
             "--nocapture",
             "--test-threads=1",
         ])
@@ -114,4 +114,13 @@ fn stack_overflow_leaves_a_report() {
 
 fn crash_addr_section() -> &'static str {
     planora_app::crash_addr::SECTION
+}
+
+/// Voller Name eines Tests dieser Datei für `--exact` (die Datei liegt als Modul in
+/// `tests/all.rs`, der Testname beginnt deshalb mit dem Dateinamen).
+fn own_test(name: &str) -> String {
+    match module_path!().split_once("::") {
+        Some((_, module)) => format!("{module}::{name}"),
+        None => name.to_owned(),
+    }
 }

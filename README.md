@@ -254,9 +254,12 @@ cargo run -p planora-app --release
 ```sh
 cargo fmt --all --check   # unter Windows je Crate: cargo fmt -p <crate> --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo nextest run --workspace   # Testläufer: cargo install cargo-nextest --locked
+cargo test --workspace --doc
 cargo deny check
 ```
+
+Den vollen Lauf mit allen Schritten erledigt `powershell -File tools\pruefung.ps1` (Windows) bzw. `powershell -File tools\pruefung.ps1 -Linux` (prüft den aktuellen Commit in WSL Ubuntu mit `tools/pruefung.sh`). Die Integrationstests eines Crates liegen als einzelne Dateien in `tests/`, werden aber über `tests/all.rs` zu einem Testprogramm gebündelt; nach dem Anlegen einer neuen Testdatei `python tools/bundle-tests.py` ausführen.
 
 Unter Ubuntu braucht es zusätzlich die Bibliotheken aus [Unter Ubuntu](#unter-ubuntu) (dieselben wie in `.github/workflows/ci.yml`). Vor einem Merge wird lokal unter Windows und Ubuntu geprüft; die CI (`ci.yml`) läuft von Hand vor einem Release.
 
