@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+# Alle Integrationstests in EINEM Programm, siehe tests/all.rs und tools/bundle-tests.py.
+autotests = false
+
 [lib]
 name = "planora_app"
 path = "src/lib.rs"
@@ -87,3 +90,7 @@ workspace = true
 [build-dependencies]
 # Programmsymbol in die .exe einbetten (nur Windows, siehe build.rs).
 embed-resource = "3"
+
+[[test]]
+name = "all"
+path = "tests/all.rs"

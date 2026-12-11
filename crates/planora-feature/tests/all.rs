@@ -1,0 +1,180 @@
+//! Alle Integrationstests dieses Crates in EINEM Testprogramm (schneller zu bauen und zu
+//! linken). Die Dateien bleiben in `tests/`; neue Dateien mit
+//! `python tools/bundle-tests.py` in die Liste unten eintragen.
+//!
+//! Einzelne Datei ausführen: `cargo nextest run -p planora-feature -E 'test(/^datei::/)'`
+//! oder `cargo test -p planora-feature --test all datei::`.
+
+// Jede Datei bindet ihre Hilfsmodule (`mod common;`) selbst ein, so wie früher als eigenes
+// Programm. Gebündelt liegen sie darum mehrfach vor; das ist hier gewollt.
+#![allow(clippy::duplicate_mod)]
+
+// --- BEGIN Testliste (tools/bundle-tests.py) ---
+#[path = "app_perf_timing.rs"]
+mod app_perf_timing;
+#[path = "appearances.rs"]
+mod appearances;
+#[path = "balloons.rs"]
+mod balloons;
+#[path = "blend_features.rs"]
+mod blend_features;
+#[path = "canvas.rs"]
+mod canvas;
+#[path = "chain.rs"]
+mod chain;
+#[path = "clipboard.rs"]
+mod clipboard;
+#[path = "compute.rs"]
+mod compute;
+#[path = "conic_extrude.rs"]
+mod conic_extrude;
+#[path = "control_spline_extrude.rs"]
+mod control_spline_extrude;
+#[path = "curvature_analysis.rs"]
+mod curvature_analysis;
+#[path = "dimensions.rs"]
+mod dimensions;
+#[path = "draft_access_model.rs"]
+mod draft_access_model;
+#[path = "drawing_units.rs"]
+mod drawing_units;
+#[path = "drawings.rs"]
+mod drawings;
+#[path = "expr.rs"]
+mod expr;
+#[path = "expr_units.rs"]
+mod expr_units;
+#[path = "extrude_taper.rs"]
+mod extrude_taper;
+#[path = "feature_speaks_english.rs"]
+mod feature_speaks_english;
+#[path = "formulas.rs"]
+mod formulas;
+#[path = "formulas_blend.rs"]
+mod formulas_blend;
+#[path = "formulas_ops.rs"]
+mod formulas_ops;
+#[path = "formulas_sketch.rs"]
+mod formulas_sketch;
+#[path = "georef.rs"]
+mod georef;
+#[path = "include_3d.rs"]
+mod include_3d;
+#[path = "isocurve_model.rs"]
+mod isocurve_model;
+#[path = "isocurves.rs"]
+mod isocurves;
+#[path = "isoparametric.rs"]
+mod isoparametric;
+#[path = "lost_projections.rs"]
+mod lost_projections;
+#[path = "materials.rs"]
+mod materials;
+#[path = "mesh_bodies.rs"]
+mod mesh_bodies;
+#[path = "nurbs_features.rs"]
+mod nurbs_features;
+#[path = "ops.rs"]
+mod ops;
+#[path = "param_error_kind.rs"]
+mod param_error_kind;
+#[path = "parameters.rs"]
+mod parameters;
+#[path = "parts.rs"]
+mod parts;
+#[path = "parts_sheets.rs"]
+mod parts_sheets;
+#[path = "parts_sheets_languages.rs"]
+mod parts_sheets_languages;
+#[path = "planes.rs"]
+mod planes;
+#[path = "plugin_bodies.rs"]
+mod plugin_bodies;
+#[path = "plugin_compound.rs"]
+mod plugin_compound;
+#[path = "plugin_sections.rs"]
+mod plugin_sections;
+#[path = "profiles.rs"]
+mod profiles;
+#[path = "projection.rs"]
+mod projection;
+#[path = "properties.rs"]
+mod properties;
+#[path = "pull_direction.rs"]
+mod pull_direction;
+#[path = "recompute.rs"]
+mod recompute;
+#[path = "redefine.rs"]
+mod redefine;
+#[path = "ref_cache.rs"]
+mod ref_cache;
+#[path = "refs.rs"]
+mod refs;
+#[path = "restore.rs"]
+mod restore;
+#[path = "section_analysis.rs"]
+mod section_analysis;
+#[path = "shape_comb.rs"]
+mod shape_comb;
+#[path = "sheet_info.rs"]
+mod sheet_info;
+#[path = "sketch_display.rs"]
+mod sketch_display;
+#[path = "sketch_dxf.rs"]
+mod sketch_dxf;
+#[path = "sketch_groups.rs"]
+mod sketch_groups;
+#[path = "sketch_text.rs"]
+mod sketch_text;
+#[path = "sketch_transfer_data.rs"]
+mod sketch_transfer_data;
+#[path = "snapshot.rs"]
+mod snapshot;
+#[path = "spun_profile.rs"]
+mod spun_profile;
+#[path = "step_bodies.rs"]
+mod step_bodies;
+#[path = "surface_project.rs"]
+mod surface_project;
+#[path = "text_refs.rs"]
+mod text_refs;
+#[path = "timeline.rs"]
+mod timeline;
+#[path = "timeline_groups.rs"]
+mod timeline_groups;
+#[path = "timeline_move.rs"]
+mod timeline_move;
+#[path = "weak_refs.rs"]
+mod weak_refs;
+#[path = "zebra_analysis.rs"]
+mod zebra_analysis;
+// --- END Testliste ---
+
+/// Schlägt fehl, wenn eine Datei in `tests/` nicht in der Liste oben steht (sie liefe sonst
+/// nie). Abhilfe: `python tools/bundle-tests.py`.
+#[test]
+fn all_test_files_are_listed() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let listed = include_str!("all.rs");
+    let mut missing = Vec::new();
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+            continue;
+        }
+        let stem = path.file_stem().unwrap().to_str().unwrap().to_owned();
+        if stem == "all" {
+            continue;
+        }
+        let own_allocator = std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("#[global_allocator]");
+        if !own_allocator && !listed.contains(&format!("mod {stem};")) {
+            missing.push(stem);
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "nicht in tests/all.rs eingetragen: {missing:?} - bitte `python tools/bundle-tests.py`"
+    );
+}

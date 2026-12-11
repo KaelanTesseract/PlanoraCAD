@@ -54,7 +54,7 @@ fn an_abort_leaves_the_marker_and_the_next_start_offers_its_log() {
     let status = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "an_abort_leaves_the_marker_and_the_next_start_offers_its_log",
+            &own_test("an_abort_leaves_the_marker_and_the_next_start_offers_its_log"),
             "--test-threads=1",
         ])
         .env(CHILD_DIR, &dir)
@@ -69,4 +69,13 @@ fn an_abort_leaves_the_marker_and_the_next_start_offers_its_log() {
     assert!(text.contains(crash::UNCLEAN_MESSAGE), "{text}");
     assert!(text.contains("09:15:00 Vor dem Abbruch"), "{text}");
     marker.unwrap().finish();
+}
+
+/// Voller Name eines Tests dieser Datei für `--exact` (die Datei liegt als Modul in
+/// `tests/all.rs`, der Testname beginnt deshalb mit dem Dateinamen).
+fn own_test(name: &str) -> String {
+    match module_path!().split_once("::") {
+        Some((_, module)) => format!("{module}::{name}"),
+        None => name.to_owned(),
+    }
 }
