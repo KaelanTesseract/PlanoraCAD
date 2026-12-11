@@ -1046,7 +1046,9 @@ fn body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
         let mut position = shown;
         let speed = match unit {
             DisplayUnit::Millimeter => 0.5,
-            _ => 0.02,
+            DisplayUnit::Zentimeter => 0.05,
+            DisplayUnit::Meter => 0.0005,
+            DisplayUnit::Zoll => 0.02,
         };
         dragging = xyz_fields(
             ui,
@@ -1348,7 +1350,7 @@ fn field_text(v: f64) -> String {
 /// einer anderen Anzeigeeinheit umgerechnet ([`value_field_text`]).
 fn mesh_value_text(v: f64, unit: ParamUnit) -> String {
     match (unit, current_unit()) {
-        (ParamUnit::Length, DisplayUnit::Zoll) => value_field_text(v, unit),
+        (ParamUnit::Length, u) if u != DisplayUnit::Millimeter => value_field_text(v, unit),
         _ => field_text(v),
     }
 }

@@ -97,13 +97,25 @@ pub fn nothing_checked() -> String {
 pub fn size_hint() -> String {
     let step = match planora_i18n::current_unit() {
         planora_i18n::DisplayUnit::Millimeter => 0.1,
-        planora_i18n::DisplayUnit::Zoll => 0.01,
+        planora_i18n::DisplayUnit::Zentimeter | planora_i18n::DisplayUnit::Zoll => 0.01,
+        planora_i18n::DisplayUnit::Meter => 0.0001,
     };
     tr!(
         "stepimport-size-hint",
-        step = planora_i18n::fmt_num(step, if step < 0.05 { 2 } else { 1 }),
+        step = planora_i18n::fmt_num(step, step_decimals(step)),
         unit = planora_i18n::unit_symbol()
     )
+}
+
+/// Nachkommastellen, mit denen der Rundungsschritt in der Anzeigeeinheit steht.
+fn step_decimals(step: f64) -> usize {
+    if step < 0.001 {
+        4
+    } else if step < 0.05 {
+        2
+    } else {
+        1
+    }
 }
 
 /// Einheit der Oberfläche ↔ Längeneinheit des Lesers (gleiche Namen).
@@ -319,10 +331,18 @@ fn rounded(mm: f64) -> String {
     match planora_i18n::current_unit() {
         planora_i18n::DisplayUnit::Millimeter => tenth(mm),
         unit => {
-            let r = (unit.to_display(mm) * 100.0).round() / 100.0;
+            // Auf 0,1 mm in cm und m (zwei bzw. vier Stellen), in Zoll auf 0,01 in.
+            let places: usize = if unit == planora_i18n::DisplayUnit::Meter {
+                4
+            } else {
+                2
+            };
+            let f = 10f64.powi(places as i32);
+            let r = (unit.to_display(mm) * f).round() / f;
             let r = if r == 0.0 { 0.0 } else { r };
-            let s = format!("{r:.2}");
-            planora_i18n::localize_decimal(s.strip_suffix(".00").unwrap_or(&s))
+            let s = format!("{r:.places$}");
+            let zeros = format!(".{}", "0".repeat(places));
+            planora_i18n::localize_decimal(s.strip_suffix(zeros.as_str()).unwrap_or(&s))
         }
     }
 }

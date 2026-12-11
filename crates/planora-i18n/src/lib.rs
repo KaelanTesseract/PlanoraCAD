@@ -442,14 +442,40 @@ pub fn with_lang<R>(lang: &Lang, f: impl FnOnce() -> R) -> R {
 pub enum DisplayUnit {
     #[default]
     Millimeter,
+    Zentimeter,
+    Meter,
     Zoll,
 }
 
 impl DisplayUnit {
-    /// Kennung zum Speichern: `"mm"` oder `"in"`.
+    /// Alle wählbaren Einheiten in der Reihenfolge der Auswahl (einzige Liste für Einstellungen,
+    /// Zeichnungsblatt und Aufräumen).
+    pub const ALL: [DisplayUnit; 4] = [
+        DisplayUnit::Millimeter,
+        DisplayUnit::Zentimeter,
+        DisplayUnit::Meter,
+        DisplayUnit::Zoll,
+    ];
+
+    /// Einheiten, die eine Zeichnung in der Datei tragen kann (Format 12: `"in"` oder keine
+    /// Angabe). Zentimeter und Meter stehen nicht im Dokument; sonst bräuchte es Format 35.
+    pub const DRAWING: [DisplayUnit; 2] = [DisplayUnit::Millimeter, DisplayUnit::Zoll];
+
+    /// Die Einheit einer neuen Zeichnung zu dieser Anzeigeeinheit: Zoll bleibt Zoll, alles
+    /// Metrische (mm, cm, m) zeichnet in Millimetern.
+    pub fn for_drawing(self) -> DisplayUnit {
+        match self {
+            DisplayUnit::Zoll => DisplayUnit::Zoll,
+            _ => DisplayUnit::Millimeter,
+        }
+    }
+
+    /// Kennung zum Speichern: `"mm"`, `"cm"`, `"m"` oder `"in"`.
     pub fn id(self) -> &'static str {
         match self {
             DisplayUnit::Millimeter => "mm",
+            DisplayUnit::Zentimeter => "cm",
+            DisplayUnit::Meter => "m",
             DisplayUnit::Zoll => "in",
         }
     }
@@ -458,6 +484,8 @@ impl DisplayUnit {
     pub fn from_id(id: &str) -> Option<Self> {
         match id.trim().to_ascii_lowercase().as_str() {
             "mm" => Some(DisplayUnit::Millimeter),
+            "cm" => Some(DisplayUnit::Zentimeter),
+            "m" => Some(DisplayUnit::Meter),
             "in" => Some(DisplayUnit::Zoll),
             _ => None,
         }
@@ -467,6 +495,8 @@ impl DisplayUnit {
     pub fn mm_per_unit(self) -> f64 {
         match self {
             DisplayUnit::Millimeter => 1.0,
+            DisplayUnit::Zentimeter => 10.0,
+            DisplayUnit::Meter => 1000.0,
             DisplayUnit::Zoll => 25.4,
         }
     }
@@ -480,6 +510,8 @@ impl DisplayUnit {
     pub fn area_symbol(self) -> &'static str {
         match self {
             DisplayUnit::Millimeter => "mm²",
+            DisplayUnit::Zentimeter => "cm²",
+            DisplayUnit::Meter => "m²",
             DisplayUnit::Zoll => "in²",
         }
     }
@@ -488,6 +520,8 @@ impl DisplayUnit {
     pub fn volume_symbol(self) -> &'static str {
         match self {
             DisplayUnit::Millimeter => "mm³",
+            DisplayUnit::Zentimeter => "cm³",
+            DisplayUnit::Meter => "m³",
             DisplayUnit::Zoll => "in³",
         }
     }
@@ -496,6 +530,8 @@ impl DisplayUnit {
     pub fn decimals(self) -> usize {
         match self {
             DisplayUnit::Millimeter => 2,
+            DisplayUnit::Zentimeter => 3,
+            DisplayUnit::Meter => 5,
             DisplayUnit::Zoll => 3,
         }
     }

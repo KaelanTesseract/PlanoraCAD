@@ -152,7 +152,7 @@ fn value_text_short(value: f64, unit: ParamUnit) -> String {
     // Der Text steht in der Anzeigeeinheit (Länge in Zoll umgerechnet), auch in der
     // wissenschaftlichen Schreibweise; die Grenzen gelten für diese Zahl.
     let shown = match (unit, planora_i18n::current_unit()) {
-        (ParamUnit::Length, u @ planora_i18n::DisplayUnit::Zoll) => u.to_display(value),
+        (ParamUnit::Length, u) if u != planora_i18n::DisplayUnit::Millimeter => u.to_display(value),
         _ => value,
     };
     let a = shown.abs();
@@ -165,7 +165,13 @@ fn value_text_short(value: f64, unit: ParamUnit) -> String {
 
 /// `text` (Anzeigeeinheit `old`) mit ausdrücklicher Einheit `old` an jeder bloßen Länge, damit er in
 /// jeder Anzeigeeinheit denselben Wert hat; `None` bei leerem oder ungültigem Text.
-fn mark_unit(text: &str, unit: ParamUnit, scope: &ParamScope, old: DisplayUnit) -> Option<String> {
+fn mark_unit(
+    text: &str,
+    unit: ParamUnit,
+    scope: &ParamScope,
+    old: DisplayUnit,
+    now: DisplayUnit,
+) -> Option<String> {
     let lookup = |n: &str| scope.lookup(n);
     match formula_field::classify(text)? {
         FieldInput::Number(v) => {
@@ -182,12 +188,9 @@ fn mark_unit(text: &str, unit: ParamUnit, scope: &ParamScope, old: DisplayUnit) 
         FieldInput::Formula(f) if old == DisplayUnit::Millimeter => {
             // `display_formula` schreibt „mm“ nur, wenn die Zieleinheit nicht mm ist (bei mm gibt
             // es den Text unverändert zurück). Hier ist `old` mm, die neue Anzeigeeinheit also
-            // zwingend eine andere; es gibt nur Zoll. Darum steht `Zoll` fest da.
+            // zwingend eine andere; die Zieleinheit ist `now`.
             Some(planora_feature::expr::display_formula(
-                &f,
-                unit,
-                &lookup,
-                DisplayUnit::Zoll,
+                &f, unit, &lookup, now,
             ))
         }
         FieldInput::Formula(f) => {
@@ -744,7 +747,7 @@ fn field_input(
                     *text = number_text(*v, formula, unit);
                     written.unit = now;
                 } else {
-                    if let Some(marked) = mark_unit(text, unit, env.scope, written.unit) {
+                    if let Some(marked) = mark_unit(text, unit, env.scope, written.unit, now) {
                         *text = marked;
                     }
                     written.unit = now;

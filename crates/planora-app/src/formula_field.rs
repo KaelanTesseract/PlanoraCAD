@@ -133,7 +133,7 @@ pub fn eval_shown(text: &str, unit: ParamUnit, scope: &ParamScope) -> Result<f64
 /// Nachkommastellen („50“ → „1,968504“).
 pub fn value_field_text(v: f64, unit: ParamUnit) -> String {
     match (unit, current_unit()) {
-        (ParamUnit::Length, u @ DisplayUnit::Zoll) => six_places(u.to_display(v)),
+        (ParamUnit::Length, u) if u != DisplayUnit::Millimeter => six_places(u.to_display(v)),
         _ => number_field_text(v),
     }
 }
@@ -166,9 +166,10 @@ pub fn stored_text(
 
 /// Anzeige einer gespeicherten Formel in der Anzeigeeinheit (in Millimeter wie gespeichert).
 pub fn formula_text(stored: &str, unit: ParamUnit, scope: &ParamScope) -> String {
-    // Reine Längenzahl in Zoll: derselbe Text (und Dezimaltrenner) wie im Anlegen-Dialog.
+    // Reine Längenzahl in einer anderen Einheit als mm: derselbe Text (und Dezimaltrenner) wie im
+    // Anlegen-Dialog.
     if unit == ParamUnit::Length
-        && current_unit() == DisplayUnit::Zoll
+        && current_unit() != DisplayUnit::Millimeter
         && let Some(v) = plain_number(stored)
     {
         return value_field_text(v, unit);
@@ -439,7 +440,9 @@ impl<'a> FormulaField<'a> {
 /// Text für den berechneten Wert `v` (etwa nach „fx“): verlustfrei in der Anzeigeeinheit.
 pub fn exact_field_text(v: f64, unit: ParamUnit) -> String {
     match (unit, current_unit()) {
-        (ParamUnit::Length, u @ DisplayUnit::Zoll) => number_field_text(u.to_display(v)),
+        (ParamUnit::Length, u) if u != DisplayUnit::Millimeter => {
+            number_field_text(u.to_display(v))
+        }
         _ => number_field_text(v),
     }
 }

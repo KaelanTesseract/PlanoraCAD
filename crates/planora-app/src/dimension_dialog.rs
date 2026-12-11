@@ -22,11 +22,13 @@ use planora_feature::{MAX_DECIMALS, MAX_DIM_TEXT_CHARS, MAX_FIT_CHARS, MAX_TOL_M
 use planora_i18n::{DisplayUnit, tr};
 use std::cell::RefCell;
 
-/// Überschrift der Karte „Toleranz“: in Zoll mit der Einheit, in mm wie bisher.
+/// Überschrift der Karte „Toleranz“: in cm, m und Zoll mit der Einheit, in mm wie bisher.
 pub fn tolerance_title(unit: DisplayUnit) -> String {
     match unit {
         DisplayUnit::Millimeter => tr!("dim-card-tolerance"),
-        DisplayUnit::Zoll => tr!("dim-card-tolerance-unit", unit = unit.symbol()),
+        DisplayUnit::Zentimeter | DisplayUnit::Meter | DisplayUnit::Zoll => {
+            tr!("dim-card-tolerance-unit", unit = unit.symbol())
+        }
     }
 }
 

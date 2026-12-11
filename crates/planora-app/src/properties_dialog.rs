@@ -43,10 +43,12 @@ pub fn accuracy_label(a: Accuracy) -> String {
 }
 
 /// Längeneinheit der Masseangaben zur Anzeigeeinheit des Dokuments (R1: eigene Aufzählung in
-/// `planora-material`). Die App kennt bisher nur Millimeter und Zoll.
+/// `planora-material`). Zentimeter und Meter zeigen g bzw. kg.
 pub fn length_unit(u: DisplayUnit) -> LengthUnit {
     match u {
         DisplayUnit::Millimeter => LengthUnit::Mm,
+        DisplayUnit::Zentimeter => LengthUnit::Cm,
+        DisplayUnit::Meter => LengthUnit::M,
         DisplayUnit::Zoll => LengthUnit::In,
     }
 }

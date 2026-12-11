@@ -54,6 +54,7 @@ fn a_new_drawing_takes_the_unit_of_the_setting() {
         let other = match unit {
             DisplayUnit::Millimeter => DisplayUnit::Zoll,
             DisplayUnit::Zoll => DisplayUnit::Millimeter,
+            _ => unreachable!(),
         };
         with_unit(other, || {
             assert_eq!(s.document.drawing(id).unwrap().unit, unit);
@@ -321,4 +322,36 @@ fn dimension_dialog_shows_the_value_in_the_drawing_unit() {
     assert!(common::find(&seen, "1,00").is_some(), "{text}");
     assert!(common::find(&seen, "25,40").is_none(), "{text}");
     assert!(common::find(&seen, "Toleranz (in)").is_some(), "{text}");
+}
+
+#[test]
+fn drawing_note_in_cm_and_m() {
+    use planora_drawing::sheet_info::{default_notes_in, units_note};
+    with_lang(&german(), || {
+        // Kantennotiz metrisch wie in mm, dazu der Vermerk der Einheit.
+        for unit in [DisplayUnit::Zentimeter, DisplayUnit::Meter] {
+            let notes = default_notes_in("ISO 2768-m", unit);
+            assert_eq!(notes[1], "Kanten gebrochen 0,3 mm");
+        }
+        assert_eq!(units_note(DisplayUnit::Millimeter), None);
+        assert_eq!(
+            units_note(DisplayUnit::Zentimeter).as_deref(),
+            Some("Maße in Zentimetern")
+        );
+        assert_eq!(
+            units_note(DisplayUnit::Meter).as_deref(),
+            Some("Maße in Metern")
+        );
+    });
+    // Eine neue Zeichnung kann nur mm oder Zoll tragen (nur diese stehen in der Datei).
+    for (unit, drawn) in [
+        (DisplayUnit::Zentimeter, DisplayUnit::Millimeter),
+        (DisplayUnit::Meter, DisplayUnit::Millimeter),
+    ] {
+        let mut s = AppState::new();
+        s.create_box(DVec3::new(10.0, 20.0, 30.0)).unwrap();
+        let dialog = NewDrawingDialog::new(&s);
+        let id = with_unit(unit, || dialog.create(&mut s)).unwrap();
+        assert_eq!(s.document.drawing(id).unwrap().unit, drawn);
+    }
 }

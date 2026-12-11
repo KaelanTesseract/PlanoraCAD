@@ -496,6 +496,44 @@ fn inch_document_shows_pounds() {
     });
 }
 
+/// Ein Würfel 10 (Standardmaterial Stahl) in einem Arbeitsbereich mit Genauigkeit „Hoch“.
+fn single_cube(prefix: &str) -> App {
+    let mut ws = workspace(prefix);
+    let tab = ws.active_tab_mut();
+    tab.state.create_box(DVec3::splat(10.0)).unwrap();
+    tab.observe_history(false);
+    App::with(ws)
+}
+
+#[test]
+fn properties_in_cm_show_g_and_cm3() {
+    planora_i18n::with_unit(planora_i18n::DisplayUnit::Zentimeter, || {
+        let mut a = single_cube("planora-eig-cm");
+        a.open_for(&[0]);
+        let f = a.computed();
+        assert_eq!(f.value_of(&tr("properties-volume")), "1,000 cm³");
+        // 1 cm³ Stahl = 7,85 g
+        assert_eq!(f.value_of(&mass_label()), "7,850 g");
+        assert!(f.value_of(&tr("properties-density")).ends_with(" g/cm³"));
+        assert!(f.value_of(&tr("properties-area")).ends_with(" cm²"));
+    });
+}
+
+#[test]
+fn properties_in_m_show_kg_and_m3() {
+    planora_i18n::with_unit(planora_i18n::DisplayUnit::Meter, || {
+        let mut a = single_cube("planora-eig-m");
+        a.open_for(&[0]);
+        let f = a.computed();
+        // 10 mm Würfel: 0,000001 m³ (die Anzeige hat wie sonst drei Nachkommastellen).
+        assert_eq!(f.value_of(&tr("properties-volume")), "0,000 m³");
+        // 7,85 g Stahl = 0,00785 kg
+        assert_eq!(f.value_of(&mass_label()), "0,008 kg");
+        assert!(f.value_of(&tr("properties-density")).ends_with(" kg/m³"));
+        assert!(f.value_of(&tr("properties-area")).ends_with(" m²"));
+    });
+}
+
 #[test]
 fn two_bodies_show_count_and_mixed_material() {
     let mut a = App::cubes("planora-eig-zwei");

@@ -83,6 +83,8 @@ impl SketchDxfDialog {
     pub fn new(_state: &AppState, sketch: FeatureId) -> SketchDxfDialog {
         let unit = match current_unit() {
             DisplayUnit::Millimeter => DxfUnit::Millimeter,
+            DisplayUnit::Zentimeter => DxfUnit::Centimeter,
+            DisplayUnit::Meter => DxfUnit::Meter,
             DisplayUnit::Zoll => DxfUnit::Inch,
         };
         SketchDxfDialog {

@@ -412,12 +412,13 @@ pub fn layout_dimension(
     layout_dimension_in(spec, m, xf, group_index, None)
 }
 
-/// Nachkommastellen eines neuen Maßes: in Millimeter 1, in Zoll 2 (Längen); Winkel bleiben in
-/// Grad und haben immer 1.
+/// Nachkommastellen eines neuen Maßes: in Millimeter 1, in Zentimeter 2, in Meter 4 (gleiche
+/// Auflösung von 0,1 mm), in Zoll 2 (Längen); Winkel bleiben in Grad und haben immer 1.
 pub fn default_decimals(kind: DimKind, unit: DisplayUnit) -> u8 {
     match (kind, unit) {
         (DimKind::Angle, _) | (_, DisplayUnit::Millimeter) => 1,
-        (_, DisplayUnit::Zoll) => 2,
+        (_, DisplayUnit::Zentimeter | DisplayUnit::Zoll) => 2,
+        (_, DisplayUnit::Meter) => 4,
     }
 }
 

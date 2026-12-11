@@ -247,10 +247,13 @@ pub fn default_notes(tolerance: &str) -> Vec<String> {
 }
 
 /// Wie [`default_notes`] für eine Zeichnung in `unit`: der Kantenbruch (ein Maß am Teil, nicht
-/// am Papier) steht in Zoll umgerechnet da (0,3 mm ≈ 0,012 in); in mm unverändert.
+/// am Papier) steht in Zoll umgerechnet da (0,3 mm ≈ 0,012 in); in mm, cm und m unverändert
+/// metrisch (0,3 mm).
 pub fn default_notes_in(tolerance: &str, unit: DisplayUnit) -> Vec<String> {
     let edges = match unit {
-        DisplayUnit::Millimeter => tr!("drawing-note-edges"),
+        DisplayUnit::Millimeter | DisplayUnit::Zentimeter | DisplayUnit::Meter => {
+            tr!("drawing-note-edges")
+        }
         DisplayUnit::Zoll => tr!("drawing-note-edges-inch"),
     };
     vec![
@@ -260,11 +263,13 @@ pub fn default_notes_in(tolerance: &str, unit: DisplayUnit) -> Vec<String> {
     ]
 }
 
-/// Vermerk der Maßeinheit im Schriftfeld: nur bei einer Zeichnung in Zoll („Maße in Zoll“),
-/// in mm keiner (die Zeichnung bleibt wie bisher).
+/// Vermerk der Maßeinheit im Schriftfeld: bei einer Zeichnung in Zoll („Maße in Zoll“),
+/// Zentimeter oder Meter; in mm keiner (die Zeichnung bleibt wie bisher).
 pub fn units_note(unit: DisplayUnit) -> Option<String> {
     match unit {
         DisplayUnit::Millimeter => None,
+        DisplayUnit::Zentimeter => Some(tr!("drawing-units-cm")),
+        DisplayUnit::Meter => Some(tr!("drawing-units-m")),
         DisplayUnit::Zoll => Some(tr!("drawing-units-inch")),
     }
 }

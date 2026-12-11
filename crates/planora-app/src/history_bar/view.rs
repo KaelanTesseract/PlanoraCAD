@@ -1339,7 +1339,7 @@ pub fn hover_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, String)>
 #[doc(hidden)]
 pub fn is_measure(value: &str) -> bool {
     value.ends_with('°')
-        || [DisplayUnit::Millimeter, DisplayUnit::Zoll]
+        || DisplayUnit::ALL
             .iter()
             .any(|u| value.ends_with(&format!(" {}", u.symbol())))
 }

@@ -243,6 +243,8 @@ pub fn unit_label(u: Unit2d) -> String {
 pub fn display_unit() -> Unit2d {
     match planora_i18n::current_unit() {
         DisplayUnit::Millimeter => Unit2d::Millimeter,
+        DisplayUnit::Zentimeter => Unit2d::Centimeter,
+        DisplayUnit::Meter => Unit2d::Meter,
         DisplayUnit::Zoll => Unit2d::Inch,
     }
 }

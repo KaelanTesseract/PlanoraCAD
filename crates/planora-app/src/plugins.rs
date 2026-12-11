@@ -2443,7 +2443,10 @@ pub fn environment(dark: bool) -> planora_plugin_host::runtime::Environment {
     Environment {
         theme: if dark { Theme::Dark } else { Theme::Light },
         unit: match planora_i18n::current_unit() {
-            planora_i18n::DisplayUnit::Millimeter => LengthUnit::Mm,
+            // Die Plug-in-Schnittstelle kennt nur mm und Zoll; cm und m gelten dort als metrisch.
+            planora_i18n::DisplayUnit::Millimeter
+            | planora_i18n::DisplayUnit::Zentimeter
+            | planora_i18n::DisplayUnit::Meter => LengthUnit::Mm,
             planora_i18n::DisplayUnit::Zoll => LengthUnit::Inch,
         },
         decimal: lang.decimal().to_string(),
