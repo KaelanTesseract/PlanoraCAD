@@ -592,18 +592,48 @@ pub fn fmt_len(mm: f64) -> String {
     format!("{} {}", fmt_len_num(mm), current_unit().symbol())
 }
 
-/// Zahl mit mindestens `base` Nachkommastellen und so vielen mehr, dass ein Wert ≠ 0 mindestens
-/// drei gültige Ziffern zeigt (höchstens 9 Nachkommastellen). Für Flächen, Volumen und
-/// Trägheit: in Meter wären sie sonst „0,000“. Übliche Werte in mm und Zoll bleiben gleich.
-/// Masse, Dichte und Schwerpunkt nutzen es nicht (sie bleiben bei drei Nachkommastellen).
-pub fn fmt_num_min_sig(v: f64, base: usize) -> String {
-    let decimals = if v.is_finite() && v != 0.0 {
+/// Nachkommastellen für `v`: mindestens `base`, so viele mehr, dass ein Wert ≠ 0 mindestens drei
+/// gültige Ziffern zeigt, höchstens 9 (bzw. `base`, wenn das größer ist).
+fn sig_decimals(v: f64, base: usize) -> usize {
+    if v.is_finite() && v != 0.0 {
         let needed = 2 - v.abs().log10().floor() as i32;
         (needed.clamp(0, 9) as usize).max(base).min(9.max(base))
     } else {
         base
-    };
-    fmt_num(v, decimals)
+    }
+}
+
+/// Zahl mit mindestens `base` Nachkommastellen und so vielen mehr, dass ein Wert ≠ 0 mindestens
+/// drei gültige Ziffern zeigt (höchstens 9 Nachkommastellen). Für Flächen, Volumen und
+/// Trägheit: in Meter wären sie sonst „0,000“. Übliche Werte in mm und Zoll bleiben gleich.
+/// Gedacht für einzelne Werte; Mittelpunkt, Dichte und Masse nutzen es nicht (drei
+/// Nachkommastellen). Zusammengehörige Werte (Trägheitsmatrix) formatiert [`fmt_num_group_sig`].
+pub fn fmt_num_min_sig(v: f64, base: usize) -> String {
+    fmt_num(v, sig_decimals(v, base))
+}
+
+/// Wie [`fmt_num_min_sig`] für eine zusammengehörige Wertegruppe (z. B. die Trägheitsmatrix):
+/// Die Nachkommastellen richten sich nach dem größten Betrag und gelten für alle Werte. Werte
+/// mit |v| ≤ 1e-9 · größter Betrag (Rundungsreste, etwa der Nebendiagonale eines verschobenen
+/// Würfels) erscheinen als 0, nie als „-0“. Nicht endliche Werte gehen unverändert an
+/// [`fmt_num`].
+pub fn fmt_num_group_sig(values: &[f64], base: usize) -> Vec<String> {
+    let max = values
+        .iter()
+        .filter(|v| v.is_finite())
+        .fold(0.0_f64, |m, v| m.max(v.abs()));
+    let decimals = sig_decimals(max, base);
+    values
+        .iter()
+        .map(|&v| {
+            let v = if v.is_finite() && v.abs() <= 1e-9 * max {
+                0.0
+            } else {
+                v
+            };
+            fmt_num(v, decimals)
+        })
+        .collect()
 }
 
 /// Fläche (in mm²) mit Kurzzeichen.

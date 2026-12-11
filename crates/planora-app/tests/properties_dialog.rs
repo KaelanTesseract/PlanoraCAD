@@ -549,6 +549,74 @@ fn one_cm3_in_m_shows_three_significant_digits() {
 }
 
 #[test]
+fn inertia_group_hides_rounding_residue() {
+    use planora_app::properties_dialog::fmt3_sig_group;
+    planora_i18n::with_unit(planora_i18n::DisplayUnit::Meter, || {
+        let t = fmt3_sig_group(&[
+            1.31e-7,
+            2e-9 * 1.31e-7,
+            -1.0e-9 * 1.31e-7 * 1e-1,
+            -1.0e-4 * 1.31e-7,
+        ]);
+        assert_eq!(t[0], "0,000000131");
+        assert_eq!(t[1], "0,000000000", "Rest unter 1e-9 des Maximums");
+        assert_eq!(t[2], "0,000000000", "nie -0");
+        assert_eq!(t[3], "0,000000000", "unter der Anzeigestelle, nie -0");
+    });
+    // Große Werte: mm behalten drei Nachkommastellen, der Rest zeigt 0.
+    assert_eq!(
+        fmt3_sig_group(&[3925.0, -1.0e-10, 0.5]),
+        vec!["3 925,000", "0,000", "0,500"]
+    );
+}
+
+#[test]
+fn shifted_cube_inertia_shows_no_off_diagonal_residue() {
+    for (unit, expected_ixx) in [
+        (planora_i18n::DisplayUnit::Millimeter, None),
+        (planora_i18n::DisplayUnit::Meter, Some("0,000000131")),
+    ] {
+        planora_i18n::with_unit(unit, || {
+            let mut ws = workspace("planora-eig-traeg");
+            let tab = ws.active_tab_mut();
+            tab.state.create_box(DVec3::splat(10.0)).unwrap();
+            tab.observe_history(false);
+            let x = tab.state.bodies[0].bounds.0.x;
+            tab.state
+                .move_body(0, DVec3::new(123.0 - x, 47.0, 311.0))
+                .unwrap();
+            tab.observe_history(false);
+            let mut a = App::with(ws);
+            a.open_for(&[0]);
+            let f = a.computed();
+            let _ = f;
+            a.unfold(&planora_i18n::tr!(
+                "properties-inertia-cm",
+                unit = if expected_ixx.is_some() {
+                    "kg·m²"
+                } else {
+                    "g·mm²"
+                }
+            ));
+            let f = a.settle(2);
+            let zero = if expected_ixx.is_some() {
+                "0,000000000"
+            } else {
+                "0,000"
+            };
+            for name in ["Ixy", "Ixz", "Iyz", "Iyx", "Izx", "Izy"] {
+                assert_eq!(f.value_of(name), zero, "{name} in {unit:?}: {:?}", f.all());
+            }
+            match expected_ixx {
+                Some(v) => assert_eq!(f.value_of("Ixx"), v),
+                // Ixx = 7,85 g · 200 mm² / 12 ... = m (b² + c²) / 12 mit m = 7,85 g, b = c = 10 mm.
+                None => assert_eq!(f.value_of("Ixx"), "130,833"),
+            }
+        });
+    }
+}
+
+#[test]
 fn two_bodies_show_count_and_mixed_material() {
     let mut a = App::cubes("planora-eig-zwei");
     let alu = planora_material::builtin("aluminium-6061").unwrap().clone();

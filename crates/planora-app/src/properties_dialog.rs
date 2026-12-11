@@ -70,6 +70,17 @@ pub fn fmt3_sig(v: f64) -> String {
     group_digits(v, |v| planora_i18n::fmt_num_min_sig(v, 3))
 }
 
+/// Wie [`fmt3_sig`] für zusammengehörige Werte (Trägheitsmatrix, Hauptmomente): gleiche
+/// Nachkommastellen nach dem größten Betrag, Rundungsreste ≤ 1e-9 · Maximum zeigen „0“.
+pub fn fmt3_sig_group(values: &[f64]) -> Vec<String> {
+    let texts = planora_i18n::fmt_num_group_sig(values, 3);
+    values
+        .iter()
+        .zip(texts)
+        .map(|(&v, t)| group_digits(v, |_| t.clone()))
+        .collect()
+}
+
 fn group_digits(v: f64, format: impl Fn(f64) -> String) -> String {
     if !v.is_finite() {
         return dash();
@@ -417,11 +428,18 @@ pub fn sheet(state: &AppState, cache: &mut MassCache, keys: &[BodyKey], acc: Acc
         .collect();
     // Trägheit und Hauptachsen.
     let fill = |m: Option<DMat3>| -> Vec<Row> {
-        tensor_labels()
+        let labels = tensor_labels();
+        // Alle neun Einträge zusammen: gleiche Nachkommastellen, Rundungsreste als 0.
+        let texts = m.map(|m| {
+            let all: Vec<f64> = labels.iter().map(|(r, c, _)| m.col(*c)[*r]).collect();
+            fmt3_sig_group(&all)
+        });
+        labels
             .into_iter()
-            .map(|(r, c, l)| {
-                let v = match m {
-                    Some(m) => format!("{prefix}{}", fmt3_sig(m.col(c)[r])),
+            .enumerate()
+            .map(|(i, (_, _, l))| {
+                let v = match &texts {
+                    Some(t) => format!("{prefix}{}", t[i]),
                     None if pending => computing(),
                     None => dash(),
                 };
@@ -432,9 +450,10 @@ pub fn sheet(state: &AppState, cache: &mut MassCache, keys: &[BodyKey], acc: Acc
     let inertia_cm = fill(tensors.map(|t| t.0));
     let inertia_origin = fill(tensors.map(|t| t.1));
     let mut principal = Vec::new();
+    let principal_texts = tensors.map(|t| fmt3_sig_group(&t.2));
     for n in 0..3 {
-        let v = match tensors {
-            Some(t) => format!("{prefix}{}", fmt3_sig(t.2[n])),
+        let v = match &principal_texts {
+            Some(t) => format!("{prefix}{}", t[n]),
             None if pending => computing(),
             None => dash(),
         };
