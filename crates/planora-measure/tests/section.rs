@@ -180,8 +180,9 @@ fn freeform_body_returns_section_error() {
 }
 
 #[test]
-fn torus_plane_is_unsupported_not_wrong() {
-    // Gedrehter Körper mit gerundeter Kante (Torusfläche), schräge Ebene durch die Rundung.
+fn torus_plane_is_cut() {
+    // Gedrehter Körper mit gerundeter Kante (Torusfläche), schräge Ebene durch die Rundung: Seit
+    // TP 10 Paket 2 schneidet der Kern den Torus in allgemeiner Lage (Freiform-Toleranz).
     let chain = ProfileLoop {
         start: DVec2::new(0.0, -2.0),
         segments: vec![
@@ -204,17 +205,14 @@ fn torus_plane_is_unsupported_not_wrong() {
         0.5f64.cos(),
     );
     let plane = Frame::from_origin_normal(DVec3::new(5.0, 0.0, 0.0), n);
-    let err = section_contour(&solid, &plane, &tol()).unwrap_err();
-    assert!(
-        matches!(
-            err,
-            ContourError::Section(SectionError::Unsupported {
-                surface: "Torus",
-                ..
-            })
-        ),
-        "{err:?}"
-    );
+    let c = section_contour(&solid, &plane, &tol()).unwrap();
+    assert!(!c.regions.is_empty(), "{c:?}");
+    for (curve, t0, t1) in &c.edges {
+        for i in 0..=16 {
+            let q = curve.point(t0 + (t1 - t0) * i as f64 / 16.0);
+            assert!(plane.z.dot(q - plane.origin).abs() < 2e-5, "{q:?}");
+        }
+    }
 }
 
 #[test]

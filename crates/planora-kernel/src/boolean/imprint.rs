@@ -620,7 +620,7 @@ fn plane_cone(
 
 /// Punkte auf den Rändern einer Fläche (je Randstück 17), für den Bereich der Ersatzfläche im
 /// Schnitt in allgemeiner Lage (C15).
-fn rim_points(g: &FaceGeom) -> Vec<DVec3> {
+pub(crate) fn rim_points(g: &FaceGeom) -> Vec<DVec3> {
     g.loops
         .iter()
         .flatten()

@@ -2,6 +2,10 @@
 //! beschnitten auf das Innere der Flächen (Grundlage für „Schneiden“ in der Skizze).
 
 use super::breaks::{bbox, breakpoints, classify_seg, edge_hits, split_at};
+use super::budget::{self, Scope};
+use super::error::BooleanError;
+use super::general::intersect_general;
+use super::imprint::rim_points;
 use super::seg::Seg;
 use super::split::seam_segments;
 use super::surfsurf::{SurfaceIntersection, intersect_surfaces, surface_label, surface_name};
@@ -14,6 +18,7 @@ use planora_i18n::tr;
 use planora_math::nurbs::{MAX_WEIGHT, NurbsCurve};
 use planora_math::{DVec3, Frame, Tolerance};
 use std::fmt;
+use std::sync::atomic::AtomicBool;
 
 /// Ein Stück der Schnittkurve im Inneren einer Fläche: `curve` auf `[t0, t1]` (auch absteigend).
 #[derive(Clone, Debug)]
@@ -148,33 +153,68 @@ fn edge_piece_crosses(
 /// Fläche. Freiformflächen ergeben [`SectionError::Freeform`], analytische Lagen ohne Rechenweg
 /// [`SectionError::Unsupported`]. Der schräge Kegel läuft über [`plane_cone_conic`]; Parabel und
 /// Hyperbel kommen dort als `Curve::Nurbs`, und Kegelschnitte laufen als ein Stück über die Naht.
+/// Übrige Lagen ohne exakten Weg (etwa der Torus allgemein) rechnet der numerische Schnittrechner
+/// (C15); seine Stücke sind `Curve::Nurbs` mit der Freiform-Toleranz.
+///
+/// Gibt die erste Fläche, die sich nicht schneiden lässt, als Fehler zurück; das Teilergebnis
+/// liefert [`section_by_plane_partial`].
 pub fn section_by_plane(
     solid: &Solid,
     plane: &Frame,
     faces: Option<&[Id<Face>]>,
     tol: &Tolerance,
 ) -> Result<Vec<SectionPiece>, SectionError> {
+    let partial = section_by_plane_partial(solid, plane, faces, tol, None)
+        .expect("section without cancel flag is never cancelled");
+    match partial.failed.into_iter().next() {
+        Some(e) => Err(e),
+        None => Ok(partial.pieces),
+    }
+}
+
+/// Ebenenschnitt mit Teilfehlern: `pieces` aus allen Flächen, die sich schneiden ließen;
+/// `failed` je Fläche, die der Kern nicht schneiden kann (Freiform), mit ihrem Fehler.
+#[derive(Clone, Debug, Default)]
+pub struct SectionPartial {
+    pub pieces: Vec<SectionPiece>,
+    pub failed: Vec<SectionError>,
+}
+
+/// Wie [`section_by_plane`], bricht aber bei einer Fläche nicht ab. `cancel`: an der Prüfstelle je
+/// Fläche (und in den Freiform-Wegen über `budget::Scope`) gelesen; `None` = abgebrochen.
+pub fn section_by_plane_partial(
+    solid: &Solid,
+    plane: &Frame,
+    faces: Option<&[Id<Face>]>,
+    tol: &Tolerance,
+    cancel: Option<&AtomicBool>,
+) -> Option<SectionPartial> {
+    let _scope = Scope::start(None, cancel);
     let cut = Surface::Plane { frame: *plane };
     let mut out: Vec<(SectionPiece, Seg)> = Vec::new();
+    let mut failed: Vec<SectionError> = Vec::new();
     for (id, _) in solid.faces.iter() {
         if faces.is_some_and(|fs| !fs.contains(&id)) {
             continue;
         }
+        if let Err(BooleanError::Cancelled) = budget::check() {
+            return None;
+        }
         let geom = face_geom(solid, id);
-        // Freiformflächen nur ablehnen, wenn die Ebene ihren Hüllquader trifft; sonst trägt die
+        // Freiformflächen nur melden, wenn die Ebene ihren Hüllquader trifft; sonst trägt die
         // Fläche ohnehin nichts bei (etwa eine Rundung weit weg).
         if matches!(geom.surface, Surface::Nurbs(_)) {
             if box_meets_plane(bbox(&geom, tol), plane, tol) {
-                return Err(SectionError::Freeform(id));
+                failed.push(SectionError::Freeform(id));
             }
             continue;
         }
         // Randkanten aus Freiformkurven: Haltepunkte und Lage mit der weiteren Toleranz.
-        let ptol = pipeline_tol(tol, face_is_freeform(&geom));
+        let mut ptol = pipeline_tol(tol, face_is_freeform(&geom));
         let mut found: Vec<Seg> = Vec::new();
         // Schräger Kegel: eigener Rechenweg nur hier. `plane_cone` und damit die Booleschen
         // Operationen bleiben unverändert (Skizzen 7, G1).
-        let meeting = match (intersect_surfaces(&cut, &geom.surface, tol), &geom.surface) {
+        let mut meeting = match (intersect_surfaces(&cut, &geom.surface, tol), &geom.surface) {
             (
                 SurfaceIntersection::Unsupported,
                 Surface::Cone {
@@ -185,16 +225,28 @@ pub fn section_by_plane(
             ) => plane_cone_conic(plane, frame, *radius, *slope, bbox(&geom, tol), tol),
             (other, _) => other,
         };
+        // Allgemeine Lage (C15, etwa der Torus schräg): der numerische Schnittrechner mit der
+        // Fläche als exakter NURBS-Fläche; danach gilt die Freiform-Toleranz.
+        if matches!(meeting, SurfaceIntersection::Unsupported)
+            && let Some(general) =
+                intersect_general(&cut, &[], &geom.surface, &rim_points(&geom), tol)
+        {
+            if let Err(BooleanError::Cancelled) = budget::check() {
+                return None;
+            }
+            meeting = general;
+            ptol = pipeline_tol(tol, true);
+        }
         match meeting {
             SurfaceIntersection::None | SurfaceIntersection::Touch => {}
             SurfaceIntersection::Unsupported => {
-                return Err(SectionError::Unsupported {
+                failed.push(SectionError::Unsupported {
                     face: id,
                     surface: surface_name(&geom.surface),
                 });
             }
-            // Nur mit Freiformflächen (oben schon abgewiesen); zur Sicherheit.
-            SurfaceIntersection::UnsupportedBecause(_) => return Err(SectionError::Freeform(id)),
+            // Der Schnittrechner kam nicht durch (Freiform-Grenze).
+            SurfaceIntersection::UnsupportedBecause(_) => failed.push(SectionError::Freeform(id)),
             SurfaceIntersection::Coincident => {
                 found.extend(
                     geom.loops
@@ -256,7 +308,10 @@ pub fn section_by_plane(
             }
         }
     }
-    Ok(out.into_iter().map(|(p, _)| p).collect())
+    Some(SectionPartial {
+        pieces: out.into_iter().map(|(p, _)| p).collect(),
+        failed,
+    })
 }
 
 /// Fenster, in dem die Lage als Parabel gilt: Abstand der Tangente des Winkels zwischen Ebene und
@@ -838,7 +893,7 @@ mod tests {
     use super::*;
     use crate::extrude::extrude;
     use crate::geometry::{Curve, Surface};
-    use crate::primitives::{make_box, make_cone, make_cylinder, make_sphere};
+    use crate::primitives::{make_box, make_cone, make_cylinder, make_sphere, make_torus};
     use crate::profile::{Profile, ProfileLoop, Segment};
     use crate::revolve::revolve;
     use crate::topology::Solid;
@@ -1044,10 +1099,10 @@ mod tests {
         assert!(((ps[0].t1 - ps[0].t0).abs() - TAU).abs() < 1e-9);
     }
 
-    /// Skizzen 7: Der schräge Kegel wird nicht mehr abgelehnt, ein Torus allgemein weiter schon
-    /// (der Fehlertext bleibt).
+    /// Skizzen 7: Der schräge Kegel wird nicht mehr abgelehnt; seit TP 10 Paket 2 auch der Torus
+    /// allgemein nicht mehr (Freiform-Weg).
     #[test]
-    fn oblique_cone_gives_an_ellipse_and_a_general_torus_is_refused() {
+    fn oblique_cone_gives_an_ellipse_and_a_general_torus_is_cut() {
         let t = tol();
         let c = make_cone(5.0, 10.0, &t).unwrap();
         let a = 30f64.to_radians();
@@ -1057,16 +1112,8 @@ mod tests {
         assert!(matches!(ps[0].curve, Curve::Ellipse { .. }), "{ps:?}");
 
         let s = torus_solid(&t);
-        let torus = face_with(&s, |x| matches!(x, Surface::Torus { .. }));
-        let err = section_by_plane(&s, &plane(DVec3::new(5.0, 0.0, 0.0), n), None, &t).unwrap_err();
-        assert_eq!(
-            err,
-            SectionError::Unsupported {
-                face: torus,
-                surface: "Torus"
-            }
-        );
-        assert!(!err.to_string().is_empty());
+        let ps = section_by_plane(&s, &plane(DVec3::new(5.0, 0.0, 0.0), n), None, &t).unwrap();
+        assert!(!ps.is_empty());
     }
 
     /// Beide Äste stehen in der Liste; erst das Beschneiden lässt den richtigen übrig.
@@ -1177,7 +1224,128 @@ mod tests {
     #[test]
     fn nurbs_face_away_from_plane_is_skipped() {
         let t = tol();
-        let mut b = make_box(DVec3::new(10.0, 20.0, 30.0), &t).unwrap();
+        let (b, top) = box_with_nurbs_top(&t);
+        let ps =
+            section_by_plane(&b, &plane(DVec3::new(0.0, 0.0, 15.0), DVec3::Z), None, &t).unwrap();
+        assert_eq!(ps.len(), 4, "{ps:?}");
+        assert!((total_length(&ps) - 60.0).abs() < 1e-9);
+        let err = section_by_plane(&b, &plane(DVec3::new(0.0, 0.0, 30.0), DVec3::Z), None, &t)
+            .unwrap_err();
+        assert_eq!(err, SectionError::Freeform(top));
+    }
+
+    // --- Torus in allgemeiner Lage, Teilergebnis, Abbruch (TP 10 Paket 2, Task 3) ---
+
+    /// Je Stück 17 Abtastpunkte.
+    fn samples(ps: &[SectionPiece]) -> Vec<DVec3> {
+        ps.iter()
+            .flat_map(|p| {
+                let s = seg(p);
+                (0..=16).map(move |i| s.at(i as f64 / 16.0))
+            })
+            .collect()
+    }
+
+    /// Genaue Länge von Kreisstücken (`Seg::length` misst über Sehnen und ist zu grob für 1e-6).
+    fn circle_length(ps: &[SectionPiece]) -> f64 {
+        ps.iter()
+            .map(|p| match p.curve {
+                Curve::Circle { radius, .. } => radius * (p.t1 - p.t0).abs(),
+                ref c => panic!("expected a circle, got {c:?}"),
+            })
+            .sum()
+    }
+
+    #[test]
+    fn plane_through_axis_gives_two_circles_of_minor_radius() {
+        let s = make_torus(10.0, 2.0);
+        let ps = section_by_plane(&s, &plane(DVec3::ZERO, DVec3::Y), None, &tol()).unwrap();
+        assert!(!ps.is_empty());
+        for p in samples(&ps) {
+            let on_circle = [10.0, -10.0]
+                .iter()
+                .any(|&x| (p.distance(DVec3::new(x, 0.0, 0.0)) - 2.0).abs() < 1e-9);
+            assert!(on_circle && p.y.abs() < 1e-9, "{p:?}");
+        }
+        assert!((circle_length(&ps) - 8.0 * PI).abs() < 1e-6, "{ps:?}");
+    }
+
+    #[test]
+    fn plane_normal_to_axis_gives_concentric_circles() {
+        let s = make_torus(10.0, 2.0);
+        for (z, radii) in [
+            (1.0, [10.0 + 3f64.sqrt(), 10.0 - 3f64.sqrt()]),
+            (0.0, [12.0, 8.0]),
+        ] {
+            let ps = section_by_plane(&s, &plane(DVec3::new(0.0, 0.0, z), DVec3::Z), None, &tol())
+                .unwrap();
+            assert!(!ps.is_empty());
+            for p in samples(&ps) {
+                let r = p.x.hypot(p.y);
+                assert!((p.z - z).abs() < 1e-9, "{p:?}");
+                assert!(
+                    radii.iter().any(|&q| (r - q).abs() < 1e-9),
+                    "z = {z}: {p:?}"
+                );
+            }
+            assert!(
+                (circle_length(&ps) - 40.0 * PI).abs() < 1e-6,
+                "z = {z}: {ps:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn oblique_plane_goes_through_the_freeform_path() {
+        let s = make_torus(10.0, 2.0);
+        let a = 20f64.to_radians();
+        let cut = plane(DVec3::new(0.0, 0.0, 0.5), DVec3::new(0.0, a.sin(), a.cos()));
+        let ps = section_by_plane(&s, &cut, None, &tol()).unwrap();
+        assert!(!ps.is_empty());
+        for p in samples(&ps) {
+            assert!(cut.z.dot(p - cut.origin).abs() < 2e-5, "{p:?}");
+            let rest = (p.x.hypot(p.y) - 10.0).powi(2) + p.z * p.z - 4.0;
+            assert!(rest.abs() < 1e-4, "{p:?}: {rest}");
+        }
+        // Geschlossene Schleifen: Das Ende jedes Stücks ist der Anfang des nächsten (in einer der
+        // beiden Richtungen); wo keins anschließt, schließt sich die Schleife am Anfang.
+        let near = |a: DVec3, b: DVec3| a.distance(b) < 2e-5;
+        let mut open: Vec<(DVec3, DVec3)> =
+            ps.iter().map(|p| (seg(p).start(), seg(p).end())).collect();
+        while let Some((first, mut end)) = open.pop() {
+            while let Some(k) = open.iter().position(|&(a, b)| near(a, end) || near(b, end)) {
+                let (a, b) = open.swap_remove(k);
+                end = if near(a, end) { b } else { a };
+            }
+            assert!(
+                near(first, end),
+                "offene Schleife {first:?} … {end:?}: {ps:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn tangent_planes_on_torus_give_no_zero_length_pieces() {
+        let s = make_torus(10.0, 2.0);
+        let t = tol();
+        let top =
+            section_by_plane(&s, &plane(DVec3::new(0.0, 0.0, 2.0), DVec3::Z), None, &t).unwrap();
+        assert!(top.is_empty(), "{top:?}");
+        let side =
+            section_by_plane(&s, &plane(DVec3::new(12.0, 0.0, 0.0), DVec3::X), None, &t).unwrap();
+        assert!(side.is_empty(), "{side:?}");
+        let n = DVec3::new(1.0, 0.0, 0.3).normalize();
+        let ps = section_by_plane(&s, &plane(DVec3::new(12.0, 0.0, 0.0), n), None, &t).unwrap();
+        assert_no_duplicates(&ps);
+        for p in &ps {
+            assert!(seg(p).length() > 1e-6, "{p:?}");
+        }
+    }
+
+    /// Quader, dessen Deckel eine Freiformfläche ist (wie in
+    /// `nurbs_face_away_from_plane_is_skipped`); liefert auch den Deckel.
+    fn box_with_nurbs_top(t: &Tolerance) -> (Solid, Id<Face>) {
+        let mut b = make_box(DVec3::new(10.0, 20.0, 30.0), t).unwrap();
         let top = face_with(&b, |s| match s {
             Surface::Plane { frame } => {
                 (frame.origin.z - 30.0).abs() < 1e-9 && frame.z.z.abs() > 0.5
@@ -1193,13 +1361,40 @@ mod tests {
         .unwrap();
         let s = NurbsSurface::extrude(&edge, DVec3::new(0.0, 20.0, 0.0)).unwrap();
         b.faces[top].surface = Surface::nurbs(s, false, false).unwrap();
-        let ps =
-            section_by_plane(&b, &plane(DVec3::new(0.0, 0.0, 15.0), DVec3::Z), None, &t).unwrap();
-        assert_eq!(ps.len(), 4, "{ps:?}");
-        assert!((total_length(&ps) - 60.0).abs() < 1e-9);
-        let err = section_by_plane(&b, &plane(DVec3::new(0.0, 0.0, 30.0), DVec3::Z), None, &t)
-            .unwrap_err();
-        assert_eq!(err, SectionError::Freeform(top));
+        (b, top)
+    }
+
+    #[test]
+    fn partial_lists_the_nurbs_face_and_keeps_the_rest() {
+        let t = tol();
+        let (b, top) = box_with_nurbs_top(&t);
+        // Senkrechte Ebene x = 5 geht durch den Deckel und durch vier weitere Flächen.
+        let cut = plane(DVec3::new(5.0, 0.0, 0.0), DVec3::X);
+        let partial = section_by_plane_partial(&b, &cut, None, &t, None).unwrap();
+        assert_eq!(partial.failed, vec![SectionError::Freeform(top)]);
+        assert!(!partial.pieces.is_empty());
+        assert!(partial.pieces.iter().all(|p| p.face != top), "{partial:?}");
+        assert_eq!(
+            section_by_plane(&b, &cut, None, &t).unwrap_err(),
+            SectionError::Freeform(top)
+        );
+    }
+
+    #[test]
+    fn cancelled_partial_returns_none() {
+        let t = tol();
+        let s = make_torus(10.0, 2.0);
+        let stop = AtomicBool::new(true);
+        let cut = plane(DVec3::ZERO, DVec3::Y);
+        assert!(section_by_plane_partial(&s, &cut, None, &t, Some(&stop)).is_none());
+
+        let b = make_box(DVec3::new(10.0, 20.0, 30.0), &t).unwrap();
+        let go = AtomicBool::new(false);
+        let mid = plane(DVec3::new(0.0, 0.0, 15.0), DVec3::Z);
+        let _guard = crate::boolean::budget::cancel_at_check_for_tests(
+            crate::boolean::budget::checks_for_tests() + 2,
+        );
+        assert!(section_by_plane_partial(&b, &mid, None, &t, Some(&go)).is_none());
     }
 
     // --- Silhouette (Skizzen 6, Task 2) ---

@@ -242,7 +242,8 @@ fn failed_body_does_not_hide_others() {
     assert_eq!(cache.unavailable(), 1);
     assert!(!cache.contour_paths().is_empty(), "Quader bleibt sichtbar");
 
-    // Gedrehter Körper mit gerundeter Kante (Torus), schräg geschnitten: Rechenfehler.
+    // Gedrehter Körper mit gerundeter Kante (Torus), schräg geschnitten: Seit TP 10 Paket 2
+    // schneidet der Kern den Torus in allgemeiner Lage; der Körper bekommt seine Kontur.
     let chain = ProfileLoop {
         start: DVec2::new(0.0, -2.0),
         segments: vec![
@@ -261,8 +262,8 @@ fn failed_body_does_not_hide_others() {
     let round = revolve(&chain, &Frame::WORLD, &tol).unwrap();
     let round = moved(&s, &round, DVec3::new(60.0, 2.0, 5.0));
     assert!(
-        section_contour(&round, &plane, &tol).is_err(),
-        "Prüfkörper muss scheitern"
+        section_contour(&round, &plane, &tol).is_ok(),
+        "Torus wird geschnitten"
     );
     replace(
         &mut s,
@@ -274,8 +275,8 @@ fn failed_body_does_not_hide_others() {
     cache.settle();
     let r = cache.result().unwrap();
     assert!(matches!(r.bodies[&0], BodyContour::Exact(_)));
-    assert!(matches!(r.bodies[&1], BodyContour::Failed));
-    assert_eq!(cache.unavailable(), 1);
+    assert!(matches!(r.bodies[&1], BodyContour::Exact(_)));
+    assert_eq!(cache.unavailable(), 0);
 }
 
 #[test]
