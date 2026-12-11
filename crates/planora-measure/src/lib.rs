@@ -26,6 +26,12 @@ pub use values::{
     loop_length, mesh_area, profile_area, profile_is_planar, profile_length,
 };
 
+/// Gibt den Zwischenspeicher der Grobstücke frei (beim Schließen von Messen), damit die zuletzt
+/// gemessenen Körper nicht im Speicher bleiben. Laufende und spätere Messungen bauen sie neu.
+pub fn release_cache() {
+    coarse::release();
+}
+
 /// Nur für Tests: wie oft Grobstücke einer Fläche gebaut wurden, über alle Threads (Treffer im
 /// Zwischenspeicher zählen nicht). Zähler und Zwischenspeicher gelten prozessweit: Tests, die den
 /// Zuwachs prüfen, brauchen eine eigene Testdatei ohne parallel laufende Messungen.

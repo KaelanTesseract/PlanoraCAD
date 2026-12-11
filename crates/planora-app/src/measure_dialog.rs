@@ -758,6 +758,7 @@ impl MeasureDialog {
     /// freigegeben.
     pub fn finish(state: &mut AppState) {
         state.measure_bodies.clear();
+        planora_measure::release_cache();
         state.measure_pick = None;
         state.measure_view = None;
         state.set_dialog_marks(Vec::new());

@@ -181,6 +181,7 @@ Task 9 hat F1, F7 und F8 gegen den Stand der Hilfe bestätigt: nicht belegt, das
 - P1-10: Löscht Fusion bei Entf alle gewählten Körper samt ausgeblendeter und Netzkörper in einem Schritt?
 - P1-35 (Direktzuweisung): Ein Material direkt auf einen Körper zu ziehen beendet bei uns die Strg-Liste (Ruling, nach der Beschreibung der Quelle); Fusion hat dafür keinen Beleg.
 - P1-35 (doppelte Namen): Eine handbearbeitete Datei mit doppelten Materialnamen bekommt „ (2)“, „ (3)“ …; eigene Regel.
+- M-6 (Schlussprüfung): Bleibt in Fusion die Mehrfachauswahl erhalten, wenn man im Browser auf eine gewählte Zeile rechtsklickt? Bei uns bleibt die Strg-Liste nur auf der Ankerzeile (`select_body_plain`, `browser.rs`), auf einer anderen gewählten Zeile endet sie; nicht belegt, im Handtest gegen Fusion bestätigen.
 
 ## Kleinpunkte der Reviews (Task 15)
 
@@ -196,6 +197,7 @@ Task 15 ist die „minor (deferred)“-Punkte aus `progress.md` (Tasks 3–14) d
 - Task 12: Doku von `fmt_num_min_sig` nennt keine Massen mehr. `SecondaryUnit` baut auf `config::MEASURE_UNIT_IDS` auf.
 - Task 14: `step_speaks_english` lässt die große Tempo-Probe aus. Bitgleich-Test 1-Thread-Pool gegen Standardpool. Grundkörper mit weniger als 8 gekrümmten Flächen rechnen seriell (`map_items`).
 - Task 4 (Auflage an Task 6): `closest_perf` prüft kalt < 150 ms und warm < 50 ms (erfüllt von Task 6).
+- Schlussprüfung M-1: Beim Schließen von Messen gibt `planora_measure::release_cache()` den Zwischenspeicher der Grobstücke frei (bis zu 8 Körper), damit sie nicht im Speicher bleiben; spätere Messungen bauen die Stücke bei Bedarf neu.
 
 **Verhaltensänderungen durch diese Kleinpunkte** (vom Controller-Zusatzauftrag gedeckt, für den Abschlussbericht):
 
@@ -208,6 +210,17 @@ Task 15 ist die „minor (deferred)“-Punkte aus `progress.md` (Tasks 3–14) d
 - `plugins::finished_net_result_requests_repaint`: Ursache nicht sicher erkennbar.
 - `export_dialog::the_window_with_the_chooser_fits_without_scrolling`: die Dateiauswahl lädt nichts im Hintergrund, Ursache nicht sicher erkennbar.
 - `job_log_keeps_only_the_last_entries`: die Grenze 64 gilt beim Einfügen, rot werden kann nur der 30-s-Wächter.
+
+**Schlussprüfung (Befunde M-2 bis M-8, nur festgehalten, kein Code geändert):**
+
+- M-2: `MassCache` füllt mit einem Thread je Körper den gemeinsamen rayon-Pool, bei vielen gewählten Körpern kann die Neuberechnung des Kerns hinter einem Bündel warten (keine Verklemmung); der Handtest entscheidet, ob ein eigener kleiner Pool für die Hintergrundmasse nötig ist.
+- M-3: `end_frame` steht nur in `viewport.rs`, daher rechnen `MassCache`-Aufträge in Zeichnung und Plug-in-Bereich zu Ende statt abgebrochen zu werden; bleibt aufgeschoben (kein Livelock).
+- M-4: `pin_legacy_accuracy_at` schreibt die Schlüssel der `config.json` alphabetisch (`serde_json` ohne `preserve_order`); Werte und unbekannte Felder bleiben gleich, die nächste normale Speicherung stellt die Reihenfolge wieder her; ein Test dafür wäre nett, bleibt aufgeschoben.
+- M-5: Der Bytegleich-Test `config_unknown_fields` ist um `materials.accuracy` erweitert, weil jede neu geschriebene `config.json` jetzt „low“ enthält; das ist eine bewusste Ausnahme von „alte Dateien bleiben bytegleich“, nur für `config.json` (nicht für Projektdateien), begründet durch die Unterscheidung neue/alte Einstellungen (Material-Genauigkeit).
+- M-6: Strg-Liste bei Rechtsklick auf eine andere gewählte Zeile; möglicherweise gewollt, siehe „In Fusion nachsehen“ (M-6).
+- M-7: Die Laufzeittests `closest_perf` und `mass_perf` (`--ignored`) teilen sich den rayon-Pool und `coarse::CACHE`; für den Tempolauf `--test-threads=1` verwenden, sonst messen sie sich gegenseitig.
+- M-8: Der Wackeltest `job_log_keeps_only_the_last_entries` startet 100 Job-Threads, die neben dem vollen App-Testlauf im gemeinsamen Pool rechnen; das 30-s-Fenster ist unter Last knapp, nicht durch diesen Zweig aufgeweicht, wird beobachtet.
+- Trägheitsanzeige (I-1): Die Nachkommastellen gelten je Matrix bzw. je Hauptmomente-Gruppe nach dem größten Betrag (`fmt_num_group_sig`); Werte unter 1e-9 des Maximums zeigen 0.
 
 **Bewusst nicht gemacht (je ein Satz Begründung):**
 

@@ -311,6 +311,12 @@ static CACHE: Mutex<Vec<SolidEntry>> = Mutex::new(Vec::new());
 /// Höchstzahl zwischengespeicherter Körper (der am längsten nicht benutzte fällt raus).
 const CACHE_SOLIDS: usize = 8;
 
+/// Gibt alle zwischengespeicherten Grobstücke frei (beim Schließen von Messen); spätere
+/// Messungen bauen sie bei Bedarf neu.
+pub(crate) fn release() {
+    CACHE.lock().unwrap_or_else(PoisonError::into_inner).clear();
+}
+
 fn with_entry<R>(solid: &Arc<Solid>, sehne: f64, f: impl FnOnce(&mut SolidEntry) -> R) -> R {
     let mut c = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
     c.retain(|e| e.solid.strong_count() > 0);
