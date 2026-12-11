@@ -81,15 +81,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10c ab Z. 4164, 10d a
 
 ## In Fusion nachsehen
 
-Fragen, die nur in Fusion selbst zu klären sind. Die Antwort entscheidet, ob der Punkt wie gebaut bleibt oder geändert wird.
-
-- [ ] F1 (P2-3): Zeigt Fusion im Querschnitt-Fenster Pfeil und Drehbogen gleichzeitig?
-- [ ] F2 (P2-5): Füllt Fusion Netzkörper im Schnitt, oder blendet es sie nur aus?
-- [ ] F3 (P2-13): Hat das Ergebnisfenster der Interferenz einen Weg zurück zur Auswahl?
-- [ ] F4 (P2-13): Zeigt Fusion bei nicht berechenbaren Paaren etwas an?
-- [ ] F5 (P2-15): Prüft Fusion Netzkörper und ausgeblendete Körper bei der Interferenz mit?
-- [ ] F6 (P2-6): Behält Fusion nach dem Laden die gespeicherte Sichtbarkeit aller Querschnitte?
-- [ ] F7 (P2-11): Wie verhält sich das Auge am Ordner „Analyse“ in Fusion?
+Fragen, die nur in Fusion selbst zu klären sind. Die Einträge (F-Kennungen) tragen die folgenden Tasks nach dem Plan-Verfahren ein.
 
 ## Handtest Paket 2
 
