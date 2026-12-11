@@ -150,8 +150,9 @@ fn german_texts_stay_as_they_were() {
 /// Ausgenommen wie in `read_hostile.rs`.
 const TEMPO_SAMPLE: &str = "freiform_platte_500.step";
 
-/// Alle Testdateien außer [`TEMPO_SAMPLE`], abgeschnitten und leicht verändert: Jede Meldung, die dabei entsteht
-/// (Fehler der Datei, Meldungen zur Datei, Warnungen und Gründe der Körper), ist englisch.
+/// Alle Testdateien außer [`TEMPO_SAMPLE`], abgeschnitten und leicht verändert: Jede Meldung, die
+/// dabei entsteht (Fehler der Datei, Meldungen zur Datei, Warnungen und Gründe der Körper), ist
+/// englisch.
 #[test]
 fn damaged_files_are_reported_in_english() {
     let dir: PathBuf = [env!("CARGO_MANIFEST_DIR"), "tests", "data"]

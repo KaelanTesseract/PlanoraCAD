@@ -295,7 +295,7 @@ fn batch() -> usize {
 
 /// `f` für alle `items`, Ergebnisse in derselben Reihenfolge: parallel oder (bei wenigen
 /// gekrümmten Flächen, [`PARALLEL_MIN_CURVED`]) im Thread des Aufrufers.
-fn map_faces<T: Sync, R: Send>(
+fn map_items<T: Sync, R: Send>(
     items: &[T],
     parallel: bool,
     f: impl Fn(&T) -> R + Sync + Send,
@@ -352,7 +352,7 @@ fn estimate(
         if cancel() {
             return Err(MassError::Cancelled);
         }
-        parts.extend(map_faces(chunk, ctx.parallel, |(g, plane)| match plane {
+        parts.extend(map_items(chunk, ctx.parallel, |(g, plane)| match plane {
             Some(x) => *x,
             None => CurvedFace::new(g, &coarse).romberg.best,
         }));
@@ -386,7 +386,7 @@ fn integrate_body(
         if cancel() {
             return Err(MassError::Cancelled);
         }
-        works.extend(map_faces(chunk, ctx.parallel, |(g, plane)| match plane {
+        works.extend(map_items(chunk, ctx.parallel, |(g, plane)| match plane {
             Some(x) => Work::Exact(*x),
             None => {
                 let mut c = CurvedFace::new(g, ctx);
@@ -1063,7 +1063,7 @@ fn bounding_box(
     let mut pts: Vec<DVec3> = solid.vertices.iter().map(|(_, v)| v.point).collect();
     // Kanten und Flächen ggf. parallel (Minimum und Maximum hängen nicht an der Reihenfolge).
     let edges: Vec<&Edge> = solid.edges.iter().map(|(_, e)| e).collect();
-    let edge_points: Vec<Vec<DVec3>> = map_faces(&edges, parallel, |e| {
+    let edge_points: Vec<Vec<DVec3>> = map_items(&edges, parallel, |e| {
         let mut pts = vec![e.curve.point(e.t0), e.curve.point(e.t1)];
         for axis in 0..3 {
             for t in curve_extrema(&e.curve, e.t0.min(e.t1), e.t0.max(e.t1), axis) {
@@ -1077,7 +1077,7 @@ fn bounding_box(
         if cancel() {
             return Err(MassError::Cancelled);
         }
-        let points: Vec<Vec<DVec3>> = map_faces(chunk, parallel, face_extrema);
+        let points: Vec<Vec<DVec3>> = map_items(chunk, parallel, face_extrema);
         pts.extend(points.into_iter().flatten());
     }
     let (lo, hi) = bounds(pts.into_iter());

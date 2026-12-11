@@ -356,9 +356,9 @@ fn search(sa: &Side, sb: &Side, cancel: Cancel) -> Result<Closest, MeasureError>
 }
 
 /// Obere Schranke ohne Vernetzen für zwei parallele ebene Flächen, deren Gruppenschranke bis auf
-/// `tie` der Ebenenabstand ist: Lot von den Eckpunkten der einen Fläche auf die andere (beide Richtungen).
-/// Liefert das erste Paar, dessen Abstand bis auf `tie` der Ebenenabstand ist (dann ist es das
-/// kürzeste dieses Gruppenpaars), sonst `None`.
+/// `tie` der Ebenenabstand ist: Lot von den Eckpunkten der einen Fläche auf die andere (beide
+/// Richtungen). Liefert das erste Paar, dessen Abstand bis auf `tie` der Ebenenabstand ist (dann
+/// ist es das kürzeste dieses Gruppenpaars), sonst `None`.
 fn parallel_planes_seed(
     sa: &Side,
     ga: u32,
@@ -663,4 +663,55 @@ fn refine(sa: &Part, pa: &Piece, sb: &Part, pb: &Piece, ca: DVec3) -> Closest {
         }
     }
     best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Side, parallel_planes_seed};
+    use crate::Element;
+    use planora_kernel::Surface;
+    use planora_kernel::primitives::make_box;
+    use planora_math::{DMat4, DVec3, Tolerance};
+    use std::sync::Arc;
+
+    /// Die Abkürzung für parallele Ebenen greift nur, wenn die Gruppenschranke bis auf `tie` der
+    /// Ebenenabstand ist: liegt sie darüber, `None` (ohne Lote), sonst das Lot im Abstand `gap`.
+    #[test]
+    fn parallel_planes_seed_only_when_the_bound_is_the_plane_gap() {
+        let tol = Tolerance::default();
+        let a = Arc::new(make_box(DVec3::splat(10.0), &tol).unwrap());
+        let b = Arc::new(
+            make_box(DVec3::splat(10.0), &tol)
+                .unwrap()
+                .transformed(&DMat4::from_translation(DVec3::new(2.0, 3.0, 20.0)))
+                .unwrap(),
+        );
+        let face_at = |s: &Arc<_>, z: f64| {
+            let s: &Arc<planora_kernel::Solid> = s;
+            let id = s
+                .faces
+                .iter()
+                .find(|(_, f)| match &f.surface {
+                    Surface::Plane { frame } => {
+                        frame.z.z.abs() > 0.5 && (frame.origin.z - z).abs() < 1e-9
+                    }
+                    _ => false,
+                })
+                .map(|(id, _)| id)
+                .unwrap();
+            Element::Face {
+                solid: s.clone(),
+                face: id,
+            }
+        };
+        let (ea, eb) = (face_at(&a, 10.0), face_at(&b, 20.0));
+        let never = || false;
+        let sa = Side::build(&ea, 0.01, None, &never).unwrap();
+        let sb = Side::build(&eb, 0.01, None, &never).unwrap();
+        let tie = 1e-9;
+        let hit = parallel_planes_seed(&sa, 0, &sb, 0, 10.0, tie).expect("Lot im Ebenenabstand");
+        assert!((hit.distance - 10.0).abs() < 1e-9, "{}", hit.distance);
+        assert!(parallel_planes_seed(&sa, 0, &sb, 0, 10.5, tie).is_none());
+        assert!(parallel_planes_seed(&sa, 0, &sb, 0, 9.5, tie).is_none());
+    }
 }

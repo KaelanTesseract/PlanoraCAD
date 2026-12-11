@@ -171,25 +171,45 @@ Task 15 ist die „minor (deferred)“-Punkte aus `progress.md` (Tasks 3–14) d
 
 **Erledigt:**
 
-- Task 5: `SEAM_TOL` verweist auf die Kerntoleranz; ein Test hält beide gleich. Doc-Zeile in `angle.rs` umgebrochen.
-- Task 6: `parallel_planes_seed` versucht die Abkürzung nur noch, wenn |bound − gap| ≤ tie.
+- Task 3: Doku `QuadratureError` („Entwicklerfehler, nie als Nutzertext“) steht schon in `quadrature.rs`. Den Faktor `1.0 * h.w` gibt es nach dem Umbau von `first_derivs` auf `derivs_array` nicht mehr, ein Kommentar entfällt.
+- Task 5: `SEAM_TOL` verweist auf die Kerntoleranz; ein Test hält beide gleich. Doc-Zeile in `angle.rs` umgebrochen. chain-Umdreh-Test mit drei Stücken (`profile_with_three_pieces_two_reversed_has_the_right_area`).
+- Task 6: `parallel_planes_seed` versucht die Abkürzung nur noch, wenn |bound − gap| ≤ tie (Test `parallel_planes_seed_only_when_the_bound_is_the_plane_gap`). Doku von `face_box` ist vorhanden; `curve_box` (face_bounds.rs) und `sampled_curve_box` (exact.rs) tragen getrennte Namen.
 - Task 8: Doku von `refind_edge` neu geschrieben (drei Stufen).
 - Task 11: Eine vorhandene, aber unlesbare `config.json` liest sich wie eine alte Datei (Material-Genauigkeit Hoch), eine fehlende wie neu.
 - Task 12: Doku von `fmt_num_min_sig` nennt keine Massen mehr. `SecondaryUnit` baut auf `config::MEASURE_UNIT_IDS` auf.
-- Task 14: `step_speaks_english` lässt die große Tempo-Probe aus. Bitgleich-Test 1-Thread-Pool gegen Standardpool. Grundkörper mit weniger als 8 gekrümmten Flächen rechnen seriell.
+- Task 14: `step_speaks_english` lässt die große Tempo-Probe aus. Bitgleich-Test 1-Thread-Pool gegen Standardpool. Grundkörper mit weniger als 8 gekrümmten Flächen rechnen seriell (`map_items`).
+- Task 4 (Auflage an Task 6): `closest_perf` prüft kalt < 150 ms und warm < 50 ms (erfüllt von Task 6).
+
+**Verhaltensänderungen durch diese Kleinpunkte** (vom Controller-Zusatzauftrag gedeckt, für den Abschlussbericht):
+
+- Eine vorhandene, aber unlesbare `config.json` ergibt jetzt Material-Genauigkeit Hoch (wie eine alte Datei) statt Niedrig.
+- `parallel_planes_seed` bricht zusätzlich ab, wenn die Gruppenschranke über gap + tie liegt; das spart nur Lote, das Ergebnis bleibt gleich.
+- Masse und Hüllquader rechnen bei weniger als 8 gekrümmten Flächen seriell statt parallel; die Werte sind bitgleich (Test).
+
+**Beobachtete Wackeltests** (nicht geändert, im Volltest grün):
+
+- `plugins::finished_net_result_requests_repaint`: Ursache nicht sicher erkennbar.
+- `export_dialog::the_window_with_the_chooser_fits_without_scrolling`: die Dateiauswahl lädt nichts im Hintergrund, Ursache nicht sicher erkennbar.
+- `job_log_keeps_only_the_last_entries`: die Grenze 64 gilt beim Einfügen, rot werden kann nur der 30-s-Wächter.
 
 **Bewusst nicht gemacht (je ein Satz Begründung):**
 
-- Task 3 (Spindeltorus-Rundreise, `debug_assert` in `LoopUv::increment`, Doku `QuadratureError`, `1.0*h.w`, ders-Tabelle, 10×10 nullen, Kegelrand): reine Test- und Stilpunkte ohne Fehlerbild; ein Umbau im heißen Pfad der Flächenformeln ist kein sicheres Aufräumen.
+- Task 3 (Spindeltorus-Rundreise, `debug_assert` in `LoopUv::increment`, ders-Tabelle, 10×10 nullen, Kegelrand): reine Test- und Stilpunkte ohne Fehlerbild; ein Umbau im heißen Pfad der Flächenformeln ist kein sicheres Aufräumen.
 - Task 4 (Ellipsen-Abtastung, a/b bis 1e-12, `TOUCH_REL` ohne erzwingenden Test, Abbruch 1e-15): die Werte liegen innerhalb der Anzeige; neue Grenzen ändern gemeldete Fußpunkte.
 - Task 5 (`face_circle` 1e-9, 64 Punkte, Negativtests, `checked_hull`, Ebenheit absolut, doppelte Abtastung): Toleranzen anfassen heißt Erkennung ändern, das ist kein Aufräumen.
 - Task 6 (Abkürzung bei schon vernetzten Flächen, Schwanken um tie, `tessellate_face` O(F·E), Klonen in `contains`, Sehne statt Bogenlänge, Lücke ohne Eckpunkt-Lot): kann innerhalb von tie die gemeldeten Fußpunkte ändern bzw. ist Tempoarbeit ohne Messung.
+- Task 6 (doppelte Kantenteilung in `tessellate_face`): Tempoarbeit ohne Messung; die Teilung ist doppelt, aber gleich, das Netz ändert sich nicht.
+- Task 6 (Rot-Phase übersprungen, Golden-Hash): der Testablauf lässt sich nachträglich nicht wiederholen; ein Golden-Hash des Grobnetzes würde jede gewollte Netzänderung rot machen, die Tests prüfen stattdessen Abstände und Zeiten.
 - Task 7 (`end_frame` nur im Modellbereich, tiefe Solid-Kopien in anderen Fenstern, `refresh_with`-Test): betrifft andere Arbeitsbereiche; Arc für Isokurven ist für Paket 3 vorgesehen.
+- Task 7 (`revalidate`/`resolve` jedes Bild bei wartender Auswahl): nur solange ein Netz entsteht, und die Prüfung ist billig; ein Umbau ändert, wann die Auswahl wiederkommt.
+- Task 7 (verlorener Netz-Auftrag bleibt bis zur Körperänderung ohne Wert): bewusst, keine Änderung (so dokumentiert).
 - Task 8 (Stufe 1 ohne Eindeutigkeitsprüfung, Schwerpunkte je Kandidat, dünne Teile ohne Marke, Zwillingsflächen, Move-Feature): bewusste Festlegungen aus dem Review; eine Änderung ändert, welche Auswahl erhalten bleibt.
+- Task 8 (`count()` zählt doppelte face_edges doppelt): bewusst, keine Änderung; der Vergleich zählt auf beiden Seiten gleich und bleibt damit sicher.
 - Task 9 (`hit_point` mit Bild-lerp, Profil-Kante nur frontal, `Poll::Lost` ohne Test): Treffer ändern sich in Perspektive; `Poll::Lost` lässt sich nicht auslösen.
 - Task 10 (`Ctx.diag`-Begründung, `mass_counters_for_tests` in der Lib-API): nur Kommentar bzw. dasselbe Muster wie `meshed_faces_for_tests`.
 - Task 11 (Werte der Netz-Prüfung nicht an Zeile gebunden, Zweig Open und Pin-Aufruf ohne Test): reine Testlücken außerhalb des Auftrags von Task 15.
 - Task 12 (STEP-Meldungen in m mit 3 Stellen, Plug-in-Texte mit Einheiten in cm/m, `SecondaryUnit` neben `DisplayUnit`): Verhaltensänderung der Anzeige bzw. Plug-in-Schnittstelle; die beiden Einheitenlisten teilen jetzt nur die Kennungen.
+- Task 12 (< 1e-7 m³ zeigt weniger als 3 Ziffern): bewusst, keine Änderung (9-Stellen-Grenze der Anzeige).
 - Task 13 (Strg-Listen-Test, `unique_name` „X (2) (2)“, `library_source` klont je Bild, Pin-Sortierung, fehlende Objekt-Tests): Namensregel und Pin-Format sind Verhalten, kein Aufräumen.
 - Task 14 (Meldung „gedreht“ bei fehlgeschlagenem Normalisieren, `normalize_outward` ohne Schwelle): Verhaltensänderung im STEP-Import. Handtest-Punkt „MassCache auf allen Kernen, auf Ruckeln achten“ bleibt für den Handtest.
 - 2D-Rechteck-Faltungen (`DVec2`) und die schrittweise Bounds-Struktur in `face_bounds.rs` laufen nicht über `coarse::bounds`: es sind keine 3D-Quader bzw. ein Baustein mit unendlichen Boxen.

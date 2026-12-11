@@ -1008,6 +1008,20 @@ fn profile_with_reversed_first_curve_has_the_right_area() {
     assert!((a - want).abs() <= 1e-12 * want, "{a} statt {want}");
 }
 
+/// Dreieck aus drei Stücken, das erste und das letzte rückwärts: Die Schleife wird über alle drei
+/// Stücke aneinandergereiht, die Fläche ist 50.
+#[test]
+fn profile_with_three_pieces_two_reversed_has_the_right_area() {
+    let p = |x: f64, y: f64| DVec3::new(x, y, 0.0);
+    let loops = vec![vec![
+        piece(p(10.0, 0.0), p(0.0, 0.0)),
+        piece(p(10.0, 0.0), p(0.0, 10.0)),
+        piece(p(0.0, 0.0), p(0.0, 10.0)),
+    ]];
+    let a = profile_area(&loops, &Frame::WORLD);
+    assert!((a - 50.0).abs() <= 1e-12 * 50.0, "{a} statt 50");
+}
+
 /// Quadrat 10 × 10, an der oberen Kante fehlt ein Stück der Länge 1e-8 (unter der
 /// Längentoleranz weggefallen): Die Lücke wird geschlossen, die Fläche ist genau.
 #[test]
