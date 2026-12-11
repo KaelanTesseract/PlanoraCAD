@@ -406,6 +406,27 @@ fn loops_touching_at_a_vertex_are_not_guessed() {
 }
 
 #[test]
+fn nurbs_pieces_close_within_the_node_tolerance_lines_do_not() {
+    // Quadrat 10 × 10; die rechte Seite endet je 1,5e-5 neben den Ecken: als NURBS-Stück
+    // (numerischer Schnittrechner) schließt sie, als Linie nicht (exakte Stücke: `tol.linear`).
+    let p = |x: f64, y: f64| DVec3::new(x, y, 0.0);
+    let off = 1.5e-5;
+    let rest = vec![
+        line(p(0.0, 0.0), p(10.0, 0.0)),
+        line(p(10.0, 10.0), p(0.0, 10.0)),
+        line(p(0.0, 10.0), p(0.0, 0.0)),
+    ];
+    let (a, b) = (p(10.0 + off, 0.0), p(10.0, 10.0 - off));
+    let nurbs = NurbsCurve::new(1, vec![0.0, 0.0, 1.0, 1.0], vec![a, b], vec![1.0; 2]).unwrap();
+    let side = (Curve::Nurbs(Arc::new(nurbs)), 0.0, 1.0);
+    let ok = contour_from_pieces([rest.clone(), vec![side]].concat(), &at_z(0.0), &tol()).unwrap();
+    assert_eq!(ok.regions.len(), 1);
+    let err =
+        contour_from_pieces([rest, vec![line(a, b)]].concat(), &at_z(0.0), &tol()).unwrap_err();
+    assert_eq!(err, ContourError::NotClosed);
+}
+
+#[test]
 fn degenerate_ring_is_not_closed_instead_of_panic() {
     // Ein Stück der Länge 0 schließt sich sofort, umschließt aber keine Fläche.
     let p = DVec3::new(1.0, 1.0, 0.0);

@@ -3,7 +3,7 @@
 
 use crate::coarse::{bounds, own_polyline};
 use planora_kernel::boolean::{SectionError, section_by_plane_partial};
-use planora_kernel::{Curve, Face, Id, NURBS_EDGE_TOL, Solid, Surface};
+use planora_kernel::{Curve, Face, Id, NURBS_NODE_TOL, Solid, Surface};
 use planora_math::{DVec2, DVec3, Frame, Tolerance};
 use std::cell::Cell;
 use std::sync::atomic::AtomicBool;
@@ -81,11 +81,13 @@ fn face_in_plane(solid: &Solid, face: Id<Face>, plane: &Frame, tol: &Tolerance) 
 type Chains = (Vec<Vec<Seg>>, Vec<Vec<Seg>>);
 
 /// Wie weit das Ende eines Stücks neben dem Anschluss liegen darf: `tol.linear`, bei NURBS-Stücken
-/// die Freiform-Toleranz des Kernels (`2 · NURBS_EDGE_TOL`). Der numerische Schnittrechner (etwa
-/// am Torus in allgemeiner Lage) trifft die exakten Nachbarkanten nur so genau.
+/// die Knotentoleranz des Kernels für Freiform ([`NURBS_NODE_TOL`]). Der numerische
+/// Schnittrechner (etwa am Torus in allgemeiner Lage) trifft die exakten Nachbarkanten nur so
+/// genau. Zwei analytische Stücke behalten `tol.linear`: Ihre Enden teilt der Kernel exakt, auch
+/// wenn er sie mit der weiteren Toleranz an einer Freiformkante sucht (gemessen um 1e-7).
 fn gap(s: &Seg, tol: &Tolerance) -> f64 {
     match s.0 {
-        Curve::Nurbs(_) => tol.linear.max(2.0 * NURBS_EDGE_TOL),
+        Curve::Nurbs(_) => tol.linear.max(NURBS_NODE_TOL),
         _ => tol.linear,
     }
 }

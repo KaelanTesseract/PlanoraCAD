@@ -20,8 +20,8 @@ pub mod validate;
 
 pub use blend::{BlendEdge, BlendError, BlendKind, BlendRequest, Blended};
 pub use boolean::{
-    BoolOp, BooleanError, SectionError, SectionPartial, SectionPiece, edge_probe_point,
-    face_probe_point, section_by_plane, section_by_plane_partial, silhouette,
+    BoolOp, BooleanError, NURBS_NODE_TOL, SectionError, SectionPartial, SectionPiece,
+    edge_probe_point, face_probe_point, section_by_plane, section_by_plane_partial, silhouette,
 };
 pub use curvature::Curvature;
 pub use error::KernelError;

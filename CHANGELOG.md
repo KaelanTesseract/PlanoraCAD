@@ -15,7 +15,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Maßeinheit Zentimeter und Meter: Unter „Datei → Einstellungen …“, „Darstellung“, „Maßeinheit“ gibt es jetzt auch cm und m (neben mm und Zoll). Das gilt für Längen, Flächen, Volumen, Masse und Schwerpunkt. Zeichnungen bleiben bei Millimeter oder Zoll.
 - „Auswahl neu“ im Messen-Fenster und „Schwerpunkt“ im Menü haben eigene Symbole.
 - Eigenschaften von Netzkörpern zeigen auch die Zahl der Punkte und ob das Netz ausgerichtet ist.
-- Querschnittanalyse: Ein schräger Schnitt durch Rundungen, zum Beispiel durch eine Bohrung mit gerundeter Kante, ist jetzt genau.
+- Querschnittanalyse: Ein Schnitt durch Rundungen, zum Beispiel durch eine Bohrung mit gerundeter Kante, ist jetzt in jeder Lage genau, auch schräg oder parallel neben der Bohrungsachse.
 - Querschnittanalyse: Beim Messen rasten Zeiger und Messung an Schnittkanten ein (Strg), auch auf der Mitte eines Kreises. So lässt sich die Wandstärke eines Rohrs messen.
 - Querschnittanalyse: Im Fenster sind jetzt beide Griffe sichtbar, der Pfeil für den Abstand und der Bogen für den Winkel.
 - Querschnittanalyse: Geschlossene Netzkörper (Körper aus Dreiecken, etwa aus STL-Dateien) werden im Schnitt gefüllt, offene nicht.
