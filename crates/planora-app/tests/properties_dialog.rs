@@ -110,7 +110,9 @@ fn workspace(prefix: &str) -> Workspace {
 }
 
 /// Arbeitsbereich mit den Werkseinstellungen („Kein Material“).
-fn workspace_with(prefix: &str, config: Config) -> Workspace {
+fn workspace_with(prefix: &str, mut config: Config) -> Workspace {
+    // Diese Tests rechnen mit „Hoch“ (neue Einstellungen beginnen mit „Niedrig“).
+    config.materials.set_accuracy(Accuracy::High);
     let root = common::temp_root(prefix);
     let mut ws = Workspace::new(Some(Library::open(&root).unwrap()), config);
     let cfg = common::temp_root(&format!("{prefix}-cfg"));
@@ -782,7 +784,7 @@ fn properties_without_material_show_dash() {
     s.selected_body = Some(0);
     let all = side_panel_texts(&mut s);
     assert!(all.contains(&tr("props-mass")), "{all:?}");
-    assert!(all.contains(&"6000,00 mm³".to_string()), "{all:?}");
+    assert!(all.contains(&"6 000,000 mm³".to_string()), "{all:?}");
     assert!(
         all.contains(&"5,00 / 10,00 / 15,00 mm".to_string()),
         "geometrischer Mittelpunkt: {all:?}"
@@ -835,6 +837,50 @@ fn mixed_selection_names_missing_bodies() {
 }
 
 /// Texte des Eigenschaftenfelds für die Auswahl in `s` (nach fertiger Rechnung).
+#[test]
+fn property_panel_shows_three_decimals() {
+    // Würfel 10 mm: Volumen und Fläche mit drei Nachkommastellen wie die Masse.
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    s.selected_body = Some(0);
+    let all = side_panel_texts(&mut s);
+    assert!(all.contains(&"1 000,000 mm³".to_string()), "{all:?}");
+    assert!(all.contains(&"600,000 mm²".to_string()), "{all:?}");
+}
+
+#[test]
+fn mesh_body_properties_show_mesh_checks() {
+    // Fusion (F3): Netzzahlen, Hüllquader und Netzprüfungen. Das Feld zeigt Punkte und
+    // Ausrichtung zusätzlich zu Dreiecken, „geschlossen“ und Maßen.
+    let mut s = AppState::new();
+    s.import_mesh("Netz", Arc::new(cube_mesh(false)), 10.0)
+        .unwrap();
+    s.selected_body = Some(0);
+    let all = side_panel_texts(&mut s);
+    for key in [
+        "props-triangles-label",
+        "props-mesh-vertices",
+        "props-closed-at-import",
+        "props-mesh-oriented",
+        "props-dimensions",
+    ] {
+        assert!(all.contains(&tr(key)), "{key}: {all:?}");
+    }
+    assert!(all.contains(&"12".to_string()), "triangles: {all:?}");
+    assert!(all.contains(&"8".to_string()), "vertices: {all:?}");
+    // Ein Dreieck gedreht: nicht mehr ausgerichtet.
+    let mut m = cube_mesh(false);
+    m.indices.swap(1, 2);
+    let mut s = AppState::new();
+    s.import_mesh("Netz", Arc::new(m), 10.0).unwrap();
+    s.selected_body = Some(0);
+    let report = s.bodies[0].mesh_report.unwrap();
+    assert!(report.flipped_edges > 0);
+    let all = side_panel_texts(&mut s);
+    assert!(all.contains(&tr("props-mesh-oriented")), "{all:?}");
+    assert!(all.contains(&tr("props-no")), "{all:?}");
+}
+
 fn side_panel_texts(s: &mut AppState) -> Vec<String> {
     let ctx = egui::Context::default();
     ctx.set_fonts(planora_app::fonts::definitions());

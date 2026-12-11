@@ -20,6 +20,13 @@ fn main() -> eframe::Result {
         run = planora_app::crash::start_run(data_dir, std::process::id());
     }
     let (marker, finding) = run;
+    // Eine vorhandene Konfiguration ohne Genauigkeit behält „Hoch“: festhalten, bevor die
+    // neue Vorgabe „Niedrig“ greift. Schlägt das fehl, liest `load` sie trotzdem als „Hoch“.
+    if let Err(e) = planora_project::config::Config::pin_legacy_accuracy_at(
+        &planora_project::config::Config::config_path(),
+    ) {
+        planora_app::diag::warn(&format!("could not pin the stored accuracy: {e}"));
+    }
     let config = planora_project::config::Config::load();
     // Sprache vor dem ersten Text: zusätzliche Sprachdateien laden (Probleme ins Protokoll),
     // dann die gespeicherte Wahl, sonst beim ersten Start die Sprache von Windows.

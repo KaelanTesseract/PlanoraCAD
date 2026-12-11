@@ -71,8 +71,8 @@ fn the_properties_of_a_box_stay_in_millimetres_by_default() {
         let mut s = inch_box();
         let t = property_texts(&mut s);
         assert!(has(&t, "25,40 × 25,40 × 25,40 mm"), "{t:?}");
-        assert!(has(&t, "16387,06 mm³"), "{t:?}");
-        assert!(has(&t, "3870,96 mm²"), "{t:?}");
+        assert!(has(&t, "16 387,064 mm³"), "{t:?}");
+        assert!(has(&t, "3 870,960 mm²"), "{t:?}");
         assert!(has(&t, "Position x / y / z in mm"), "{t:?}");
     });
 }

@@ -33,7 +33,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3626 | Komponentenwahl bis TP 17 fest eingestellt | – | verschoben nach TP 17 |
 | offene-punkte.md:3627 | „Auswahl neu“ nutzt Wiederholen-Symbol statt Neustart-Symbol | P1-2 | erledigt (Task 9: eigenes gezeichnetes Symbol `HandIcon::RestartSelection`; Motiv zur Sichtprüfung im Handtest) |
 | offene-punkte.md:3628 | Auswahl 2 nur in Umrisslinien heller, Szene gleich | – | verschoben nach TP 29 |
-| offene-punkte.md:3629 | Rundung bei genau .5 geht halb-gerade (12,5 wird 12) | P1-23 | offen |
+| offene-punkte.md:3629 | Rundung bei genau .5 geht halb-gerade (12,5 wird 12) | P1-23 | bleibt eigene Festlegung (Task 11, F5 nicht belegt: `fmt_num` rundet halb-gerade wie bisher; F5 in „In Fusion nachsehen“) |
 | offene-punkte.md:3630 | Messen schließt bei anderem Befehl, Wahlmodus oder Werkzeugwechsel | Z-10a-1 | bleibt eigene Festlegung (Task 9, F7 nicht belegt; F7 in „In Fusion nachsehen“) |
 | offene-punkte.md:3631 | Winkelbereiche und ΔXYZ-Regeln nach Spec, Handtest steht aus | Z-10a-2 | bleibt eigene Festlegung (Task 9, F8 nicht belegt; F8 in „In Fusion nachsehen“) |
 | offene-punkte.md:3634 | Entartete Richtungen und nicht endliche Hüllen geben 0°/90°/NaN | Z-10a-3 | erledigt (Task 5: Hinweis „Richtung nicht bestimmbar“, nicht endliche Eingaben `Unsupported`) |
@@ -50,7 +50,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3643 | Schreibfehler der Konfiguration werden ignoriert (Lücke, Messen) | P1-35 | erledigt (Task 9: Meldung `measure-settings-not-saved`, auch wenn das Fenster im selben Bild schließt) |
 | offene-punkte.md:3644 | Werte beim Ziehen einer Auswahl kurz weg, exakter Punktvergleich | P1-18 | erledigt (Task 9: alte Werte bis zum neuen Ergebnis, Punktvergleich `same_point` relativ 1e-9) |
 | offene-punkte.md:3645 | Alte Paar-Linie und alter Kopierwert nach Wechsel von Auswahl 2 | P1-25 | erledigt (Task 9: Paarwerte, Linie und Bogen beim Wechsel sofort weg; Kopieren während einer Rechnung gesperrt) |
-| offene-punkte.md:3648 | Handtest: Rundung bei genau .5 gegen Fusion prüfen | P1-23 | offen |
+| offene-punkte.md:3648 | Handtest: Rundung bei genau .5 gegen Fusion prüfen | P1-23 | bleibt eigene Festlegung (Task 11, F5 nicht belegt; F5 in „In Fusion nachsehen“) |
 | offene-punkte.md:3649 | Handtest: schließt Messen in Fusion bei anderem Befehl? | Z-10a-1 | bleibt eigene Festlegung (Task 9, F7 in „In Fusion nachsehen“) |
 | offene-punkte.md:3650 | Handtest: Auswahl 2 nur in Umrisslinien heller, reicht das? | – | verschoben nach TP 29 |
 | offene-punkte.md:3651 | Handtest: alte Paar-Linie und Wert beim Ziehen | P1-25 | erledigt (Task 9: Verhalten mit Tests belegt, siehe P1-18 und P1-25) |
@@ -68,10 +68,10 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3664 | Wackeltest `install_button_starts_link_install` zeitabhängig | P1-37 | offen |
 | offene-punkte.md:3712 | Material färbt den Körper nicht (Erscheinungsbild prüfen) | Z-10b-1 | erledigt (Erscheinungsbild, durch F10 bestätigt) |
 | offene-punkte.md:3713 | Material nur je Körper, Standardmaterial je Dokument | – | verschoben nach TP 17 |
-| offene-punkte.md:3714 | Netzkörper bekommen Näherungswerte mit „≈“, Fusion zeigt nur Netzangaben | P1-6 | offen |
+| offene-punkte.md:3714 | Netzkörper bekommen Näherungswerte mit „≈“, Fusion zeigt nur Netzangaben | P1-6 | teilweise erledigt (Task 11, F3: Die Fusion-Hilfe nennt für Netzkörper auch Fläche, Dichte, Masse und Volumen, die Annahme „nur Netzangaben“ ist also nicht belegt; die Näherung „≈“ bleibt. Ergänzt sind die belegten Netzangaben Punkte und Ausrichtung; „positives Volumen“ fehlt, weil der Bericht kein vorzeichenbehaftetes Volumen führt; F3 in „In Fusion nachsehen“) |
 | offene-punkte.md:3715 | Rechtsklick „Physisches Material …“ zusätzlich zu Fusion | Z-10b-2 | bleibt eigene Festlegung (F6 nicht belegt) |
 | offene-punkte.md:3716 | Eigene Materialien in `config.json`, Kopie je Dokument | – | Entscheidung, kein offener Punkt |
-| offene-punkte.md:3717 | Genauigkeit ab Werk „Hoch“ statt Fusion-„Niedrig“ | P1-7 | offen |
+| offene-punkte.md:3717 | Genauigkeit ab Werk „Hoch“ statt Fusion-„Niedrig“ | P1-7 | erledigt (Task 11: neue Einstellungen beginnen mit „Niedrig“; eine vorhandene Datei ohne gültige Angabe behält „Hoch“, `Config::pin_legacy_accuracy_at` schreibt es beim Start einmal fest) |
 | offene-punkte.md:3718 | Startliste und Dichtewerte gegen Materialbibliothek prüfen | P1-8 | offen |
 | offene-punkte.md:3719 | Browser-Ordner „Analyse“ schon in 10b | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:3720 | Dateiformat 25, „Kein Material“ ersetzt Stahl-Regel | – | Entscheidung, kein offener Punkt |
@@ -90,7 +90,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3735 | `MassError::NotMeasurable` für nicht integrierbare Flächen | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:3736 | `BodyMass::combine` bezieht Tensor auf mittlere Dichte | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:3737 | Einheiten cm und m gebaut, aber nicht erreichbar | Z-10b-4 | offen |
-| offene-punkte.md:3737 | Eigenschaftenfeld zeigt für Volumen und Fläche zwei statt drei Stellen | P1-12 | offen |
+| offene-punkte.md:3737 | Eigenschaftenfeld zeigt für Volumen und Fläche zwei statt drei Stellen | P1-12 | erledigt (Task 11: Volumen und Fläche im Eigenschaftenfeld über `fmt3`, drei Nachkommastellen, Einheiten aus `current_mass_units`) |
 | offene-punkte.md:3738 | Netzkörper: innen gekehrtes Netz zählt wie Körper, offenes Netz Näherung | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:3742 | Laufzeit Grundkörper unter 5 ms gemessen, Ziel erreicht | – | erledigt (Ziel erreicht) |
 | offene-punkte.md:3743 | Keine STEP-Probe mit rund 500 Flächen, 1-s-Ziel ungeprüft | P1-40 | offen |
@@ -104,7 +104,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3755 | Strg-Liste und Anker bei Direktzuweisung | P1-35 | offen |
 | offene-punkte.md:3756 | Fehlertexte werden im Rechen-Thread übersetzt | P1-24 | erledigt (Task 7: `MassFailure` und `ComStatus` halten Schlüssel, Text erst beim Zeichnen; Task 9: Beschriftungen der Messwerte ebenso) |
 | offene-punkte.md:3757 | Zwischenspeicher verwirft bei jeder Modelländerung alles | P1-21 | erledigt (Task 7: wie oben, je Körperstempel) |
-| offene-punkte.md:3758 | Eigenschaftenfeld zeigt 2 statt 3 Nachkommastellen | P1-12 | offen |
+| offene-punkte.md:3758 | Eigenschaftenfeld zeigt 2 statt 3 Nachkommastellen | P1-12 | erledigt (Task 11: wie P1-12) |
 | offene-punkte.md:3759 | Ausgeblendete Analyse bleibt beim Messen wählbar | P1-13 | erledigt (Task 10: `to_element` gibt für einen ausgeblendeten Schwerpunkt `None`, eine gewählte Auswahl wird beim Ausblenden leer; Fangen war schon gesperrt) |
 | offene-punkte.md:3760 | Menüsymbol von „Schwerpunkt“ ist das Messen-Symbol | P1-14 | erledigt (Task 10: eigenes gezeichnetes Symbol `HandIcon::CenterOfMass`, Kreis mit zwei gefüllten Vierteln und dünnem Achsenkreuz; Motiv zur Sichtprüfung im Handtest) |
 | offene-punkte.md:3761 | Zeichnungsansicht aktualisiert Schwerpunkt-Werte im Eigenschaftenfeld nicht | – | verschoben nach Zeichnungen Stufe 2 |
@@ -152,6 +152,11 @@ Eingetragen von Task 10 (eigene Festlegungen, in den Belegen nicht beschrieben):
 - P1-13: Ist ein ausgeblendeter Schwerpunkt beim Messen wählbar, und bleibt eine Auswahl beim Ausblenden stehen? (Task 10: nicht wählbar, die Auswahl wird leer.)
 - P1-14: Motiv des Menüsymbols „Schwerpunkt“ (Task 10: eigene Zeichnung, Kreis mit zwei gefüllten Vierteln).
 - P1-35: Meldung an der Grenze der Analysen (Task 10: eigener Text `analysis-limit-reached`).
+
+Eingetragen von Task 11 (F3 und F5 in den Belegen nicht so belegt, wie die Spec annimmt):
+
+- F3 (P1-6): Zeigt Fusion für Netzkörper wirklich keine Masse und Dichte? Die Hilfe listet sie dort auf; die Spec nahm das Gegenteil an. Task 11 behält Masse, Volumen und Fläche mit „≈“ und ergänzt Punkte und Ausrichtung. Offen: „positives Volumen“ als Zeile.
+- F5 (P1-23): Rundung bei genau .5 bleibt halb-gerade (12,5 wird 12), bis Fusion verglichen ist.
 
 ## Verschoben
 

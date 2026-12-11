@@ -842,6 +842,9 @@ fn mass_rows(
         theme::value(material.map_or_else(dash, |m| m.display_name())),
     );
     let units = current_mass_units();
+    // Millimeter in die Längeneinheit, wie im Eigenschaften-Fenster: Volumen und Fläche
+    // zeigen wie die Masse drei Nachkommastellen.
+    let k = 1e-3 / units.length_m;
     let (approx, m) = match mass {
         MassState::Exact(m) => ("", Some(m)),
         MassState::Approx(m) => ("≈ ", Some(m)),
@@ -865,11 +868,13 @@ fn mass_rows(
     row(
         ui,
         &tr!("props-volume"),
-        theme::value(text(&|m| planora_i18n::fmt_volume(m.volume))),
+        theme::value(text(&|m| {
+            format!("{} {}", fmt3(m.volume * k * k * k), units.volume)
+        })),
     );
     let area = match mass {
-        MassState::Open { area, .. } => format!("≈ {}", planora_i18n::fmt_area(*area)),
-        _ => text(&|m| planora_i18n::fmt_area(m.area)),
+        MassState::Open { area, .. } => format!("≈ {} {}", fmt3(area * k * k), units.area),
+        _ => text(&|m| format!("{} {}", fmt3(m.area * k * k), units.area)),
     };
     row(ui, &tr!("props-surface"), theme::value(area));
     row(
@@ -1158,8 +1163,24 @@ fn mesh_body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
             );
             row(
                 ui,
+                &tr!("props-mesh-vertices"),
+                theme::value(r.vertices.to_string()),
+            );
+            row(
+                ui,
                 &closed_at_import_label(),
                 theme::value(if r.closed {
+                    tr!("props-yes")
+                } else {
+                    tr!("props-no")
+                }),
+            );
+            // Netzprüfung „ausgerichtet“: keine Kante, deren zwei Dreiecke in dieselbe Richtung
+            // laufen.
+            row(
+                ui,
+                &tr!("props-mesh-oriented"),
+                theme::value(if r.flipped_edges == 0 {
                     tr!("props-yes")
                 } else {
                     tr!("props-no")

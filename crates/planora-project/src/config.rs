@@ -223,8 +223,10 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "MeasureConfig::is_default")]
     pub measure: MeasureConfig,
     /// Eigene Materialien, Standardmaterial neuer Dokumente und Genauigkeit der Eigenschaften
-    /// (Material 10b). Nachsichtig gelesen wie `measure`; im Grundzustand nicht geschrieben.
-    #[serde(default, skip_serializing_if = "MaterialConfig::is_default")]
+    /// (Material 10b). Nachsichtig gelesen wie `measure`. Fehlt der Abschnitt in einer
+    /// vorhandenen Datei, gilt die Genauigkeit „Hoch“ (`legacy`); eine neue Konfiguration
+    /// beginnt mit „Niedrig“; der Abschnitt wird deshalb immer geschrieben.
+    #[serde(default = "MaterialConfig::legacy")]
     pub materials: MaterialConfig,
     /// Entwicklermodus der Plug-ins (Plug-ins Etappe 7): Schalter, „Bei Änderung neu laden“ und
     /// die gemerkten Dev-Ordner. Nachsichtig gelesen wie `measure`; im Grundzustand nicht
@@ -307,8 +309,10 @@ pub const MAX_CUSTOM_TEXT_CHARS: usize = 200;
 pub const MAX_CUSTOM_DENSITY: f64 = 1.0e6;
 
 /// Abschnitt `materials`: eigene Materialien, Standardmaterial neuer Dokumente (Kennung, ab Werk
-/// keines: „Kein Material“; ein altes `steel` bleibt gültig) und Genauigkeit der Eigenschaften (`low`, `medium`, `high`, `very_high`; ab Werk
-/// `high`).
+/// keines: „Kein Material“; ein altes `steel` bleibt gültig) und Genauigkeit der Eigenschaften
+/// (`low`, `medium`, `high`, `very_high`). Neue Einstellungen beginnen mit `low` (wie Fusion);
+/// eine vorhandene Datei ohne gültige Angabe liest sich als `high` (`legacy`), damit sich
+/// bestehende Einstellungen beim Laden nicht still ändern.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct MaterialConfig {
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -323,7 +327,7 @@ impl Default for MaterialConfig {
         MaterialConfig {
             custom: Vec::new(),
             default: None,
-            accuracy: "high".to_string(),
+            accuracy: "low".to_string(),
         }
     }
 }
@@ -336,8 +340,13 @@ const ACCURACY_IDS: [(&str, planora_material::Accuracy); 4] = [
 ];
 
 impl MaterialConfig {
-    fn is_default(&self) -> bool {
-        *self == MaterialConfig::default()
+    /// Der Stand einer vorhandenen Datei ohne Angabe: wie `default`, aber mit Genauigkeit
+    /// „Hoch“ (so rechneten alle Fassungen vor der Umstellung der Vorgabe).
+    pub fn legacy() -> Self {
+        MaterialConfig {
+            accuracy: "high".to_string(),
+            ..MaterialConfig::default()
+        }
     }
 
     /// Die eigenen Materialien als Materialien der Gruppe „Eigene“.
@@ -385,7 +394,7 @@ impl MaterialConfig {
 impl<'de> Deserialize<'de> for MaterialConfig {
     fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
         let value = serde_json::Value::deserialize(d)?;
-        let mut out = MaterialConfig::default();
+        let mut out = MaterialConfig::legacy();
         let Some(obj) = value.as_object() else {
             return Ok(out);
         };
@@ -1139,6 +1148,44 @@ impl Config {
 
     pub fn load() -> Config {
         Config::load_from(&Config::config_path())
+    }
+
+    /// Schreibt bei einer vorhandenen, lesbaren Datei ohne gültiges `materials.accuracy`
+    /// einmal „high“ hinein (`Ok(true)`), damit die Vorgabe „Niedrig“ neuer Einstellungen
+    /// eine bestehende Einstellung nicht ändert. Sonst, auch bei fehlender Datei, geschieht
+    /// nichts (`Ok(false)`). Lese- und Schreibfehler sowie eine schreibgeschützte Datei sind
+    /// ein Fehler; `load_from` liest die Datei dann trotzdem als „high“.
+    pub fn pin_legacy_accuracy_at(path: &Path) -> Result<bool> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(ProjectError::io(path, &e)),
+        };
+        let value: serde_json::Value =
+            serde_json::from_str(&text).map_err(|e| ProjectError::Invalid(e.to_string()))?;
+        let pinned = value
+            .pointer("/materials/accuracy")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|a| ACCURACY_IDS.iter().any(|(id, _)| *id == a));
+        if pinned {
+            return Ok(false);
+        }
+        let readonly = std::fs::metadata(path)
+            .map_err(|e| ProjectError::io(path, &e))?
+            .permissions()
+            .readonly();
+        if readonly {
+            return Err(ProjectError::Invalid(format!(
+                "{} is read-only",
+                path.display()
+            )));
+        }
+        // Die Datei liest sich ohne Angabe als „high“; ausdrücklich geschrieben wird es hier.
+        let mut config: Config =
+            serde_json::from_value(value).map_err(|e| ProjectError::Invalid(e.to_string()))?;
+        config.materials.accuracy = "high".to_string();
+        config.save_to(path)?;
+        Ok(true)
     }
 
     pub fn save(&self) -> Result<()> {
