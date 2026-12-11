@@ -35,10 +35,10 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10c ab Z. 4164, 10d a
 | offene-punkte.md:4176 | Schraffurabstand regelt das Ruling (Pixelabstand) | – | verschoben nach TP 29 |
 | offene-punkte.md:4177 | Querschnitt wirkt überall, auch auf Vorschau-Körper | Z-10c-7 | bleibt eigene Festlegung |
 | offene-punkte.md:4178 | Netzkörper werden ausgeblendet, aber nicht gefüllt | P2-5 | offen |
-| offene-punkte.md:4179 | Freiform-Kernelfehler liefert keine Kontur, nur Hinweis | P2-2 | offen (Kern: Teilergebnis in Task 3; App in Task 5) |
+| offene-punkte.md:4179 | Freiform-Kernelfehler liefert keine Kontur, nur Hinweis | P2-2 | erledigt (Task 3 Kern, Task 5 App: Teilkontur, Hinweis mit Zahl der fehlenden Flächen) |
 | offene-punkte.md:4181 | Plan-Entscheidung: nur der Griff des aktiven Feldes | P2-3 | offen |
 | offene-punkte.md:4182 | `CenterOfMassAnalysis` durch `Analysis` ersetzt | – | Entscheidung, kein offener Punkt |
-| offene-punkte.md:4183 | Torus-Lücke: Verweis auf die Torus-Einträge | P2-1, P2-12 | offen (P2-1 Kern: Task 3) |
+| offene-punkte.md:4183 | Torus-Lücke: Verweis auf die Torus-Einträge | P2-1, P2-12 | erledigt (Task 3, 4, 5) |
 | offene-punkte.md:4185 | Dateischlüssel `proj-feat-section-analyses` | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4186 | Beim Laden bleibt nur der erste sichtbare Querschnitt sichtbar | P2-6 | offen |
 | offene-punkte.md:4187 | Messwerte im Fenster „Messen“, Spec nennt noch Statuszeile | P2-7 | offen |
@@ -50,10 +50,10 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10c ab Z. 4164, 10d a
 | offene-punkte.md:4193 | Nahebene der Kamera kann Füllung wegschneiden | – | verschoben nach TP 29 (Nahebene, Darstellung) |
 | offene-punkte.md:4194 | Tiefenpuffer 24 Bit plus Stencil, auf flackernde Kanten achten | – | verschoben nach TP 29 |
 | offene-punkte.md:4195 | Netzkörper nicht gefüllt (Wiederholung von Z. 4178) | P2-5 | offen |
-| offene-punkte.md:4196 | Ebene-Torus-Schnitt nicht unterstützt, nur Hinweis | P2-1 | offen (Kern schneidet den Torus seit Task 3; App in Task 5) |
-| offene-punkte.md:4198 | Konturrechnung nicht abbrechbar, je Körper ein Thread | P2-8 | offen (Kern: Abbruch in Task 3; App in Task 5) |
+| offene-punkte.md:4196 | Ebene-Torus-Schnitt nicht unterstützt, nur Hinweis | P2-1 | erledigt (Task 3 Kern, Task 5 App) |
+| offene-punkte.md:4198 | Konturrechnung nicht abbrechbar, je Körper ein Thread | P2-8 | erledigt (Task 3 Kern, Task 5: ein Auftrag, gemeinsamer Pool, abbrechbar) |
 | offene-punkte.md:4199 | Stencil-Füllung ohne Test auf der Grafikkarte | P2-9 | offen |
-| offene-punkte.md:4200 | Messen zerlegt das Netz in jedem Bild neu | P2-10 | offen |
+| offene-punkte.md:4200 | Messen zerlegt das Netz in jedem Bild neu | P2-10 | erledigt (Task 5: Linienzüge und Ringe im Cache) |
 | offene-punkte.md:4201 | Auge-Regel am Ordner „Analyse“ geändert, nicht dokumentiert | P2-11 | offen |
 | offene-punkte.md:4202 | Handtest Querschnitt steht aus | Handtest Paket 2 | offen |
 | offene-punkte.md:4208 | Knopf „Zurück“ im Ergebnisfenster weicht von Fusion ab | P2-13 | offen |

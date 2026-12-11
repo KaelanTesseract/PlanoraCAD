@@ -18,7 +18,7 @@ use planora_kernel::boolean::BoolOp;
 use planora_kernel::{Curve, Profile, ProfileLoop, extrude};
 use planora_math::nurbs::NurbsCurve;
 use planora_math::{DVec3, Frame, PI, TAU};
-use planora_measure::{Element, SectionContour};
+use planora_measure::{Element, SectionContour, section_polylines_for_tests};
 use planora_project::config::MeasureConfig;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -85,7 +85,7 @@ fn cut(s: &mut AppState, offset: f64) -> u32 {
 fn contour(s: &AppState, body: usize) -> Arc<SectionContour> {
     match &s.section_cache.result().expect("Ergebnis").bodies[&body] {
         BodyContour::Exact(c) => Arc::clone(c),
-        BodyContour::Failed => panic!("Kontur fehlt"),
+        other => panic!("Kontur nicht genau: {other:?}"),
     }
 }
 
@@ -259,8 +259,33 @@ fn no_pick_while_job_runs() {
 }
 
 #[test]
-fn no_pick_for_failed_body() {
-    // Zylinder R 10 aus einem Freiformkreis: der Kernel schneidet ihn nicht genau.
+fn measure_hover_does_not_rediscretize_the_section() {
+    let mut s = tube();
+    cut(&mut s, 10.0);
+    let edge = on_circle(10.0, 250.0, 10.0);
+    let ring = on_circle(9.0, 200.0, 10.0);
+    let c0 = section_polylines_for_tests();
+    for _ in 0..10 {
+        assert!(matches!(
+            pick(&s, edge),
+            Some(MeasureTarget::SectionEdge { body: 0, .. })
+        ));
+        assert!(matches!(
+            pick(&s, ring),
+            Some(MeasureTarget::SectionRegion { body: 0, .. })
+        ));
+    }
+    assert_eq!(
+        section_polylines_for_tests(),
+        c0,
+        "Linienzüge und Ringe kommen aus dem Cache"
+    );
+}
+
+#[test]
+fn no_pick_for_partial_body_without_edges() {
+    // Zylinder R 10 aus einem Freiformkreis: der Kernel schneidet die Mantelfläche nicht, die
+    // Teilkontur hat keine Kanten.
     let mut s = AppState::new();
     s.document
         .add_feature(
@@ -287,7 +312,13 @@ fn no_pick_for_failed_body() {
     section_cache::update_view(&mut s, Instant::now());
     s.section_cache.settle();
     let r = s.section_cache.result().expect("Ergebnis");
-    assert!(matches!(r.bodies[&0], BodyContour::Failed));
+    match &r.bodies[&0] {
+        BodyContour::Partial { contour, missing } => {
+            assert_eq!(*missing, 1);
+            assert!(contour.edges.is_empty(), "{contour:?}");
+        }
+        other => panic!("Teilkontur erwartet: {other:?}"),
+    }
     assert!(!is_section(&pick(&s, on_circle(10.0, 250.0, 10.0))));
     assert!(!is_section(&pick(&s, on_circle(5.0, 200.0, 10.0))));
 }

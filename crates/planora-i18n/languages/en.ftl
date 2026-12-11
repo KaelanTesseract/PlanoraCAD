@@ -4736,6 +4736,10 @@ section-contour-unavailable = { $n ->
     [one] Exact contour not available for 1 body
    *[other] Exact contour not available for { $n } bodies
 }
+section-contour-partial = Exact contour not available for { $n ->
+    [one] one face
+   *[other] { $n } faces
+}
 section-contour-pending = Calculating exact contour …
 min-radius-computing = computing …
 min-radius-failed = calculation failed

@@ -4717,6 +4717,10 @@ tree-iso-hint = Isokurven: Klick wählt sie; Doppelklick öffnet „Bearbeiten�
 analysis-target-missing = Ziel nicht gefunden
 tree-comb-hint = Krümmungskamm: Klick wählt ihn; Doppelklick öffnet „Bearbeiten“; Rechtsklick zeigt weitere Befehle.
 section-contour-unavailable = Genaue Kontur für { $n } Körper nicht verfügbar
+section-contour-partial = Genaue Kontur für { $n ->
+    [one] eine Fläche
+   *[other] { $n } Flächen
+} nicht verfügbar
 section-contour-pending = Genaue Kontur wird berechnet …
 min-radius-computing = wird berechnet …
 min-radius-failed = Berechnung fehlgeschlagen

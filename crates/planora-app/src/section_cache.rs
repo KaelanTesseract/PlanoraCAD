@@ -5,36 +5,65 @@
 //! Änderung der Körper (Modell, Marker, Sichtbarkeit), nach einer Feldänderung erst nach
 //! [`SECTION_DEBOUNCE`]. Während des Ziehens startet nie ein Auftrag; laufende werden verworfen.
 //!
-//! Je geschnittenem Körper (sichtbarer B-rep-Körper, dessen Hüllquader die Ebene trifft; Netzkörper
-//! nie) läuft ein [`Job`] auf einer Kopie des Körpers. Das Ergebnis gilt nur für den Schlüssel, für
-//! den es gerechnet wurde (Ebene, Stand der Körperliste, Marker, geschnittene Körper); ein
-//! veraltetes wird verworfen. Es liegt im App-Zustand, nie im Dokument.
+//! Je Schlüssel läuft ein [`Job`]; darin nehmen höchstens [`section_workers`] Arbeiter die
+//! geschnittenen Körper (sichtbare B-rep-Körper, deren Hüllquader die Ebene trifft; Netzkörper nie)
+//! aus einer gemeinsamen Warteschlange und rechnen auf Kopien. Die Grenze gilt für alle Aufträge
+//! eines Caches zusammen: Ein verworfener Auftrag endet an der nächsten Prüfstelle des Kernels
+//! (zwischen den Flächen) und hält bis dahin seinen Platz. Das Ergebnis gilt nur für den
+//! Schlüssel, für den es gerechnet wurde (Ebene, Stand der Körperliste, Marker, geschnittene
+//! Körper); ein veraltetes wird verworfen. Es liegt mit seinen Linienzügen und Ringen im
+//! App-Zustand, nie im Dokument.
 
 use crate::jobs::{Job, Poll};
 use crate::section_analysis::ActiveSection;
 use crate::state::{AppState, BodyKind};
+use planora_exchange::Progress;
 use planora_i18n::tr;
 use planora_kernel::Solid;
-use planora_math::{DVec3, Frame, Tolerance};
-use planora_measure::{SectionContour, section_contour};
+use planora_math::{DVec2, DVec3, Frame, Tolerance};
+use planora_measure::{ContourError, SectionContour, section_contour_partial};
 use std::collections::BTreeMap;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Wartezeit nach einer Feldänderung, bevor die Konturen gerechnet werden.
 pub const SECTION_DEBOUNCE: Duration = Duration::from_millis(150);
 
-/// Sehnenabstand der gezeichneten Konturen als Bruchteil der Diagonale des Körpers.
+/// Sehnenabstand der Linienzüge (Zeichnen und Kantenwahl) als Bruchteil der Diagonale des Körpers.
 const PATH_CHORD: f64 = 5e-4;
 
 /// Kontur eines Körpers.
 #[derive(Clone, Debug)]
 pub enum BodyContour {
     Exact(Arc<SectionContour>),
-    /// Der Kernel kann diesen Körper nicht genau schneiden (Freiform, Rechenlücke); die Füllung
-    /// der Grafikkarte bleibt, nur die Kontur fehlt.
+    /// Kontur ohne die Flächen, die der Kern nicht schneiden kann (Freiform): geschlossene
+    /// Schleifen sind Regionen, der Rest nur Kanten. `missing` = Zahl dieser Flächen.
+    Partial {
+        contour: Arc<SectionContour>,
+        missing: usize,
+    },
+    /// Der Kernel kann aus den Stücken keine Kontur bilden (Rechenlücke) oder der Arbeiter ging
+    /// verloren; die Füllung der Grafikkarte bleibt, nur die Kontur fehlt.
     Failed,
+}
+
+impl BodyContour {
+    /// Die genaue oder Teilkontur; `None` bei [`BodyContour::Failed`].
+    pub fn contour(&self) -> Option<&Arc<SectionContour>> {
+        match self {
+            BodyContour::Exact(c) | BodyContour::Partial { contour: c, .. } => Some(c),
+            BodyContour::Failed => None,
+        }
+    }
+}
+
+/// Arbeiter je Auftrag: verfügbare Kerne − 1, mindestens 1, höchstens 4. Zugleich die Zahl der
+/// Körper, die ein Cache über alle Aufträge höchstens gleichzeitig rechnet.
+pub fn section_workers() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, |n| n.get().saturating_sub(1))
+        .clamp(1, 4)
 }
 
 /// Konturen aller geschnittenen Körper; Schlüssel ist der Index in `state.bodies`.
@@ -64,30 +93,86 @@ impl Key {
     }
 }
 
-/// Ergebnis eines Körperauftrags: Kontur und ihre Linienzüge; `None` = abgebrochen.
-type BodyOutput = Option<(BodyContour, Vec<Vec<DVec3>>)>;
+/// Linienzüge der Kontur eines Körpers, einmal im Arbeiter gerechnet.
+#[derive(Default)]
+struct Lines {
+    /// Je Kante von `SectionContour::edges` ein Linienzug.
+    paths: Vec<Vec<DVec3>>,
+    /// Je Region von `SectionContour::regions` ihre Ringe in Ebenenkoordinaten.
+    rings: Vec<Vec<Vec<DVec2>>>,
+}
+
+/// Ergebnis eines Auftrags je Körper; `None` = abgebrochen.
+type JobOutput = Option<BTreeMap<usize, (BodyContour, Lines)>>;
 
 struct Running {
     key: Key,
     frame: Frame,
-    jobs: BTreeMap<usize, Job<BodyOutput>>,
-    done: BTreeMap<usize, (BodyContour, Vec<Vec<DVec3>>)>,
+    job: Job<JobOutput>,
 }
 
 struct Done {
     key: Key,
     result: SectionResult,
+    /// Alle Linienzüge, zum Zeichnen.
     paths: Vec<Vec<DVec3>>,
+    lines: BTreeMap<usize, Lines>,
+}
+
+/// Rechenplätze aller Aufträge eines Caches.
+#[derive(Default)]
+struct Slots {
+    busy: Mutex<u32>,
+    free: Condvar,
+}
+
+/// Ein belegter Rechenplatz; wird beim Fallenlassen frei.
+struct Slot<'a>(&'a Slots);
+
+impl Slots {
+    /// Wartet auf einen Platz, solange weniger als `limit` belegt sind; `None`, sobald `cancelled`.
+    /// `peak` hält die höchste Belegung fest.
+    fn take(&self, limit: u32, peak: &AtomicU32, cancelled: impl Fn() -> bool) -> Option<Slot<'_>> {
+        let mut busy = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if cancelled() {
+                return None;
+            }
+            if *busy < limit {
+                break;
+            }
+            busy = self
+                .free
+                .wait_timeout(busy, Duration::from_millis(2))
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        *busy += 1;
+        peak.fetch_max(*busy, Ordering::SeqCst);
+        Some(Slot(self))
+    }
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        *self.0.busy.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        self.0.free.notify_all();
+    }
 }
 
 #[derive(Default)]
 pub struct SectionCache {
-    /// Zahl der gestarteten Körperaufträge (für Tests).
+    /// Zahl der gestarteten Körperrechnungen (für Tests).
     pub started: u32,
-    /// Nur für Tests: so lange wartet jeder Auftrag (abbrechbar), bevor er rechnet.
+    /// Nur für Tests: so lange wartet jede Körperrechnung (abbrechbar) auf ihrem Platz, bevor sie
+    /// rechnet.
     pub delay: Duration,
     /// Zahl der zu Ende gerechneten Körper, auch nach dem Verwerfen des Caches (für Tests).
     pub computed: Arc<AtomicU32>,
+    /// Höchste Zahl gleichzeitig rechnender Körper über alle Aufträge (für Tests).
+    pub peak: Arc<AtomicU32>,
+    /// Gemeinsame Rechenplätze aller Aufträge (höchstens [`section_workers`] belegt).
+    slots: Arc<Slots>,
     /// Gewünschter Schlüssel des letzten Bilds.
     want: Option<Key>,
     /// Im letzten Bild wurde gezogen.
@@ -151,16 +236,100 @@ fn key_of(state: &AppState, want: &ActiveSection) -> Key {
     }
 }
 
-/// Kontur eines Körpers und ihre Linienzüge zum Zeichnen.
-fn compute(solid: &Solid, bounds: (DVec3, DVec3), frame: &Frame, tol: &Tolerance) -> BodyOutput {
-    Some(match section_contour(solid, frame, tol) {
-        Ok(c) => {
-            let sehne = ((bounds.1 - bounds.0).length() * PATH_CHORD).max(tol.linear);
-            let paths = c.edge_paths(sehne);
-            (BodyContour::Exact(Arc::new(c)), paths)
+/// Kontur eines Körpers und ihre Linienzüge; `None` = abgebrochen (`cancel`).
+fn compute(
+    solid: &Solid,
+    bounds: (DVec3, DVec3),
+    frame: &Frame,
+    tol: &Tolerance,
+    cancel: &AtomicBool,
+) -> Option<(BodyContour, Lines)> {
+    let (contour, missing) = match section_contour_partial(solid, frame, tol, Some(cancel)) {
+        Ok(p) => (p.contour, p.missing.len()),
+        Err(ContourError::Cancelled) => return None,
+        Err(_) => return Some((BodyContour::Failed, Lines::default())),
+    };
+    let sehne = ((bounds.1 - bounds.0).length() * PATH_CHORD).max(tol.linear);
+    let lines = Lines {
+        paths: contour.edge_paths(sehne),
+        rings: contour
+            .regions
+            .iter()
+            .map(|r| r.rings(&contour.frame, tol))
+            .collect(),
+    };
+    let contour = Arc::new(contour);
+    Some((
+        if missing == 0 {
+            BodyContour::Exact(contour)
+        } else {
+            BodyContour::Partial { contour, missing }
+        },
+        lines,
+    ))
+}
+
+/// Ein Auftrag: alle Körper eines Schlüssels.
+struct Work {
+    /// Index in `state.bodies`, Kopie des Körpers, Hüllquader.
+    bodies: Vec<(usize, Arc<Solid>, (DVec3, DVec3))>,
+    frame: Frame,
+    tol: Tolerance,
+    delay: Duration,
+    computed: Arc<AtomicU32>,
+    peak: Arc<AtomicU32>,
+    slots: Arc<Slots>,
+}
+
+impl Work {
+    /// Verteilt die Körper auf höchstens [`section_workers`] Arbeiter; `None` = abgebrochen.
+    fn run(&self, p: &Progress) -> JobOutput {
+        let next = AtomicUsize::new(0);
+        let out = Mutex::new(BTreeMap::new());
+        std::thread::scope(|scope| {
+            for _ in 0..section_workers().min(self.bodies.len()) {
+                scope.spawn(|| self.worker(p, &next, &out));
+            }
+        });
+        if p.is_cancelled() {
+            return None;
         }
-        Err(_) => (BodyContour::Failed, Vec::new()),
-    })
+        Some(out.into_inner().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Nimmt Körper aus der Warteschlange, bis sie leer ist oder der Auftrag abgebrochen wird.
+    fn worker(
+        &self,
+        p: &Progress,
+        next: &AtomicUsize,
+        out: &Mutex<BTreeMap<usize, (BodyContour, Lines)>>,
+    ) {
+        let cancelled = || p.is_cancelled();
+        let limit = section_workers() as u32;
+        loop {
+            let Some((j, solid, bounds)) = self.bodies.get(next.fetch_add(1, Ordering::SeqCst))
+            else {
+                return;
+            };
+            let Some(_slot) = self.slots.take(limit, &self.peak, cancelled) else {
+                return;
+            };
+            let until = Instant::now() + self.delay;
+            while Instant::now() < until {
+                if cancelled() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let Some(done) = compute(solid, *bounds, &self.frame, &self.tol, p.flag()) else {
+                return;
+            };
+            self.computed.fetch_add(1, Ordering::SeqCst);
+            out.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(*j, done);
+        }
+    }
 }
 
 impl SectionCache {
@@ -210,93 +379,84 @@ impl SectionCache {
         }
     }
 
-    /// Startet je geschnittenem Körper einen Auftrag; ohne Körper gibt es sofort ein leeres
+    /// Startet für die geschnittenen Körper einen Auftrag; ohne Körper gibt es sofort ein leeres
     /// Ergebnis.
     fn start(&mut self, state: &AppState, want: &ActiveSection, key: Key) {
         self.due = None;
         let frame = want.frame;
-        let tol = state.kernel.tolerance;
-        let mut jobs = BTreeMap::new();
-        for &j in &key.bodies {
-            let body = &state.bodies[j];
-            let solid = body.solid.clone();
-            let bounds = body.bounds;
-            let delay = self.delay;
-            let computed = Arc::clone(&self.computed);
-            jobs.insert(
-                j,
-                Job::spawn(move |p| {
-                    let cancel = || p.is_cancelled();
-                    let until = Instant::now() + delay;
-                    while Instant::now() < until {
-                        if cancel() {
-                            return None;
-                        }
-                        std::thread::sleep(Duration::from_millis(2));
-                    }
-                    if cancel() {
-                        return None;
-                    }
-                    let out = compute(&solid, bounds, &frame, &tol);
-                    computed.fetch_add(1, Ordering::SeqCst);
-                    out
-                }),
-            );
-            self.started += 1;
+        if key.bodies.is_empty() {
+            self.finish(key, frame, BTreeMap::new());
+            return;
         }
+        let bodies: Vec<_> = key
+            .bodies
+            .iter()
+            .map(|&j| {
+                let body = &state.bodies[j];
+                (j, Arc::clone(&body.solid), body.bounds)
+            })
+            .collect();
+        self.started += bodies.len() as u32;
+        let work = Work {
+            bodies,
+            frame,
+            tol: state.kernel.tolerance,
+            delay: self.delay,
+            computed: Arc::clone(&self.computed),
+            peak: Arc::clone(&self.peak),
+            slots: Arc::clone(&self.slots),
+        };
         self.running = Some(Running {
             key,
             frame,
-            jobs,
-            done: BTreeMap::new(),
+            job: Job::spawn(move |p| work.run(p)),
         });
         self.poll(false);
     }
 
-    /// Holt fertige Körperaufträge ab; sind alle fertig, wird das Ergebnis übernommen.
+    /// Holt das Ergebnis des laufenden Auftrags ab, wenn er fertig ist.
     fn poll(&mut self, block: bool) {
-        let Some(run) = &mut self.running else {
+        let Some(run) = &self.running else {
             return;
         };
-        let mut cancelled = false;
-        run.jobs.retain(|&j, job| match job.fetch(block) {
-            Poll::Pending => true,
-            Poll::Ready(Some(out)) => {
-                run.done.insert(j, out);
-                false
-            }
+        let bodies = match run.job.fetch(block) {
+            Poll::Pending => return,
+            Poll::Ready(Some(bodies)) => bodies,
             Poll::Ready(None) => {
-                cancelled = true;
-                false
-            }
-            Poll::Lost => {
-                run.done.insert(j, (BodyContour::Failed, Vec::new()));
-                false
-            }
-        });
-        if cancelled {
-            self.running = None;
-            return;
-        }
-        if run.jobs.is_empty() {
-            let Some(run) = self.running.take() else {
+                self.running = None;
                 return;
-            };
-            let mut paths = Vec::new();
-            let mut bodies = BTreeMap::new();
-            for (j, (contour, p)) in run.done {
-                bodies.insert(j, contour);
-                paths.extend(p);
             }
-            self.done = Some(Done {
-                key: run.key,
-                result: SectionResult {
-                    frame: run.frame,
-                    bodies,
-                },
-                paths,
-            });
+            Poll::Lost => run
+                .key
+                .bodies
+                .iter()
+                .map(|&j| (j, (BodyContour::Failed, Lines::default())))
+                .collect(),
+        };
+        if let Some(run) = self.running.take() {
+            self.finish(run.key, run.frame, bodies);
         }
+    }
+
+    /// Übernimmt das Ergebnis eines Schlüssels.
+    fn finish(&mut self, key: Key, frame: Frame, bodies: BTreeMap<usize, (BodyContour, Lines)>) {
+        let mut contours = BTreeMap::new();
+        let mut lines = BTreeMap::new();
+        let mut paths = Vec::new();
+        for (j, (contour, l)) in bodies {
+            paths.extend(l.paths.iter().cloned());
+            contours.insert(j, contour);
+            lines.insert(j, l);
+        }
+        self.done = Some(Done {
+            key,
+            result: SectionResult {
+                frame,
+                bodies: contours,
+            },
+            paths,
+            lines,
+        });
     }
 
     fn current(&self) -> Option<&Done> {
@@ -313,12 +473,27 @@ impl SectionCache {
         self.current().map(|d| &d.result)
     }
 
-    /// Linienzüge aller genauen Konturen von [`SectionCache::result`] (sonst leer).
+    /// Linienzüge aller Konturen von [`SectionCache::result`] (sonst leer), zum Zeichnen.
     pub fn contour_paths(&self) -> &[Vec<DVec3>] {
         self.current().map_or(&[], |d| &d.paths)
     }
 
-    /// Zahl der geschnittenen Körper ohne genaue Kontur.
+    fn lines(&self, body: usize) -> Option<&Lines> {
+        self.current().and_then(|d| d.lines.get(&body))
+    }
+
+    /// Je Kante der Kontur des Körpers `body` ein Linienzug (Index wie `SectionContour::edges`).
+    pub fn edge_paths(&self, body: usize) -> &[Vec<DVec3>] {
+        self.lines(body).map_or(&[], |l| &l.paths)
+    }
+
+    /// Je Region der Kontur des Körpers `body` ihre Ringe in Ebenenkoordinaten (Index wie
+    /// `SectionContour::regions`), für [`planora_measure::rings_contain`].
+    pub fn region_rings(&self, body: usize) -> &[Vec<Vec<DVec2>>] {
+        self.lines(body).map_or(&[], |l| &l.rings)
+    }
+
+    /// Zahl der geschnittenen Körper ganz ohne Kontur.
     pub fn unavailable(&self) -> usize {
         self.result().map_or(0, |r| {
             r.bodies
@@ -328,15 +503,35 @@ impl SectionCache {
         })
     }
 
-    /// Hinweis für Fenster und Browser: Kontur wird gerechnet oder fehlt für N Körper.
+    /// Zahl der Flächen aller Teilkonturen, die der Kernel nicht schneiden kann.
+    pub fn missing_faces(&self) -> usize {
+        self.result().map_or(0, |r| {
+            r.bodies
+                .values()
+                .map(|c| match c {
+                    BodyContour::Partial { missing, .. } => *missing,
+                    _ => 0,
+                })
+                .sum()
+        })
+    }
+
+    /// Hinweis für Fenster und Browser: Kontur wird gerechnet, oder je eine Zeile für Körper ohne
+    /// Kontur und für fehlende Flächen.
     pub fn hint(&self) -> Option<String> {
         if self.running.is_some() {
             return Some(tr!("section-contour-pending"));
         }
+        let mut lines = Vec::new();
         match self.unavailable() {
-            0 => None,
-            n => Some(tr!("section-contour-unavailable", n = n)),
+            0 => {}
+            n => lines.push(tr!("section-contour-unavailable", n = n)),
         }
+        match self.missing_faces() {
+            0 => {}
+            n => lines.push(tr!("section-contour-partial", n = n)),
+        }
+        (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
     /// Läuft ein Auftrag oder steht ein Start aus? Dann zeichnet die Ansicht weiter neu.
@@ -344,7 +539,7 @@ impl SectionCache {
         self.running.is_some() || (!self.dragging && self.due.is_some())
     }
 
-    /// Wartet auf die laufenden Aufträge (für Tests).
+    /// Wartet auf den laufenden Auftrag (für Tests).
     pub fn settle(&mut self) {
         self.poll(true);
     }

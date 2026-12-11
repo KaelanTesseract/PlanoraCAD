@@ -181,7 +181,9 @@ pub struct SectionPartial {
 }
 
 /// Wie [`section_by_plane`], bricht aber bei einer Fläche nicht ab. `cancel`: an der Prüfstelle je
-/// Fläche (und in den Freiform-Wegen über `budget::Scope`) gelesen; `None` = abgebrochen.
+/// Fläche und nach dem numerischen Schnittrechner gelesen; `None` = abgebrochen. Der Abbruch greift
+/// also zwischen den Flächen: Die Rechnung einer einzelnen Fläche (auch der numerische
+/// Schnittrechner) läuft zu Ende.
 pub fn section_by_plane_partial(
     solid: &Solid,
     plane: &Frame,

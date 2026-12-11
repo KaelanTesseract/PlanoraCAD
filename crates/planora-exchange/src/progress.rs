@@ -25,6 +25,12 @@ impl Progress {
         self.cancelled.load(Ordering::Relaxed)
     }
 
+    /// Das Abbruchflag selbst (dasselbe wie [`Progress::cancel`] und [`Progress::is_cancelled`]),
+    /// etwa für Kernel-Rechnungen mit eigener Prüfstelle.
+    pub fn flag(&self) -> &AtomicBool {
+        &self.cancelled
+    }
+
     /// `Err(Cancelled)`, wenn abgebrochen werden soll.
     pub fn check(&self) -> Result<(), ExchangeError> {
         if self.is_cancelled() {
