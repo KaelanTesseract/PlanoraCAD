@@ -68,6 +68,8 @@ mod nurbs_mesh_fins;
 mod properties;
 #[path = "tessellate.rs"]
 mod tessellate;
+#[path = "tessellate_golden.rs"]
+mod tessellate_golden;
 #[path = "transforms.rs"]
 mod transforms;
 #[path = "trimmed.rs"]

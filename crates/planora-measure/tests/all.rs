@@ -14,10 +14,16 @@
 mod angle;
 #[path = "closest.rs"]
 mod closest;
+#[path = "closest_cache.rs"]
+mod closest_cache;
+#[path = "closest_counters.rs"]
+mod closest_counters;
 #[path = "closest_perf.rs"]
 mod closest_perf;
 #[path = "mass.rs"]
 mod mass;
+#[path = "mass_passes.rs"]
+mod mass_passes;
 #[path = "mass_perf.rs"]
 mod mass_perf;
 #[path = "point_distance.rs"]
