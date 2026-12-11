@@ -9,8 +9,13 @@ use planora_mesh::{TessellationOptions, tessellate};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-/// Prüfsumme des alten Stands (vor Task 6), `DefaultHasher` über alle Netzdaten.
+/// Prüfsumme des alten Stands (vor Task 6), `DefaultHasher` über alle Netzdaten. Je Plattform
+/// eigen, weil `sin`/`cos` der Systembibliothek in den letzten Bits verschieden runden; beide
+/// Werte stammen vom Stand vor Task 6 (master 934f2e0e).
+#[cfg(windows)]
 const GOLDEN: u64 = 0x982d_10fe_edde_bc44;
+#[cfg(not(windows))]
+const GOLDEN: u64 = 0x942f_6f4e_18e6_7abf;
 
 #[test]
 fn tessellation_is_bit_identical_to_the_recorded_meshes() {
