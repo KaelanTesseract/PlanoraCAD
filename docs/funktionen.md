@@ -26,6 +26,8 @@ Die Texte stammen aus der Entwicklung und sind entsprechend genau. Viele Abschni
 - [Zugänglichkeit](#zugänglichkeit)
 - [Isokurvenanalyse](#isokurvenanalyse)
 - [Krümmungskammanalyse](#krümmungskammanalyse)
+- [Querschnittanalyse](#querschnittanalyse)
+- [Interferenz](#interferenz)
 - [Messen](#messen)
 - [Material und physikalische Eigenschaften](#material-und-physikalische-eigenschaften)
 - [Feature-Baum](#feature-baum)
@@ -790,6 +792,41 @@ Die Dichte (2 bis 100, Vorgabe 20) bestimmt, wie viele Zähne der Kamm hat. Der 
 Die Zähne skalieren mit dem Modell, nicht mit dem Zoom. Bei starkem Herauszoomen werden sie deshalb sehr klein. Die Spitzen der Zähne bilden zusammen eine Hüllkurve. Zähne sind 1 Pixel dick, die Hüllkurve 1,5 Pixel; die Farbe ist die des Skizzenkamms.
 
 Dateien mit Krümmungskammanalysen haben ebenfalls das Dateiformat 34.
+
+## Querschnittanalyse
+
+**Status:** fertig als Teilprojekt 10c, mit den Nacharbeiten aus „TP 10 Abschluss, Paket 2“. Es läuft unter Windows und Ubuntu gleich. Der Handtest steht noch aus.
+
+**Bedienung:** „Prüfen → Querschnittanalyse …“ öffnet das Fenster. Du wählst eine ebene Fläche oder eine Konstruktionsebene, stellst Abstand und Winkel ein (auch mit den Griffen in der Ansicht: Pfeil für den Abstand, Bogen für den Winkel, beide gleichzeitig sichtbar), kehrst bei Bedarf die Seite um und wählst Schnittfarbe und Schraffur. Die Vorschau folgt sofort, auch beim Ziehen. Mit OK legst du die Analyse im Ordner „Analyse“ an. Das Auge am Ordner blendet genau einen Querschnitt ein. Mit „Messen“ misst du an den Schnittkanten, mit Strg rastest du auf Fangpunkte ein, zum Beispiel auf die Mitte eines Kreises. So misst du etwa die Wandstärke eines Rohrs. Geschlossene Netzkörper werden im Schnitt gefüllt, offene nicht. Beim Speichern und Laden bleiben alle sichtbaren Querschnitte sichtbar, es schneidet der erste.
+
+**Grenzen:**
+- Die Drehachse des Winkels ist die Welt-X-Achse (sonst Welt-Y), nach der Rechte-Hand-Regel. Das ist eine eigene Festlegung.
+- Es schneidet immer nur ein Querschnitt gleichzeitig. Er steht nicht in der Zeitleiste, die Ebene wird am Stand des Markers berechnet.
+- Liegt die Ebene bei Abstand 0 genau auf einer Fläche, siehst du nur Luft.
+- Ausgeblendet wird auf Körpern, Kanten und Netzkörpern. Skizzen und Hilfsgeometrie werden nicht geschnitten.
+- Die Schraffur steht fest unter 45°. Ein sichtbarer Querschnitt wirkt überall, auch auf Vorschau-Körpern.
+- Bei Freiformflächen, die der Kernel nicht schneiden kann, bleibt die Kontur ohne diese Flächen, mit Hinweis. Ein Hinweis nennt, für wie viele Flächen die genaue Kontur fehlt.
+- Schraffurabstand in Pixeln ohne Anzeige-Skalierung, eine Füllung, die an der Nahebene der Kamera fehlen kann, und der Tiefenpuffer mit 24 Bit sind verschoben nach Teilprojekt 29.
+- Eine Schnittfarbe „aus Komponente“ kommt mit den Komponenten (Teilprojekt 17). Schnitte in Zeichnungen und Exporten kommen mit den Zeichnungen Stufe 2.
+- Offen für den Fusion-Vergleich: Ob Fusion beide Griffe gleichzeitig zeigt und ob es Netzkörper füllt (Einträge F1 bis F12 in `docs/superpowers/tp10-abschluss-paket2.md`).
+
+Mehr dazu in `docs/superpowers/offene-punkte.md` (Abschnitt 10c).
+
+## Interferenz
+
+**Status:** fertig als Teilprojekt 10d, mit den Nacharbeiten aus „TP 10 Abschluss, Paket 2“. Es läuft unter Windows und Ubuntu gleich.
+
+**Bedienung:** „Prüfen → Interferenz …“ öffnet das Fenster. Du wählst mindestens zwei Körper in der Ansicht oder im Browser und startest „Berechnen“. Das Ergebnisfenster listet jedes überschneidende Paar mit Volumen und zeigt die Überschneidungen halbdurchsichtig in der Ansicht. Berührende Flächen zählst du auf Wunsch mit. Nichts davon wird gespeichert. Berührungen an Rundungen (Torus) und an Freiformflächen werden jetzt erkannt. Netzkörper und ausgeblendete Körper werden mitgeprüft. Kann der Kernel kein Volumen berechnen, rechnet das Programm über die Differenz oder die Vereinigung nach. Überlappungen, die kleiner sind als ein Bruchteil der gemeinsamen Hüllbox, zählen als Berührung.
+
+**Grenzen:**
+- Der Knopf „Zurück“ im Ergebnisfenster ist eine eigene Festlegung; ob Fusion ihn hat, ist nicht belegt (F3).
+- Bei Netzkörpern zeigt die Zeile nur „Netzüberschneidung“ ohne Volumen. Eine reine Berührung zweier Netzkörper zählt nicht als Überschneidung. Ob Fusion Netzkörper und ausgeblendete Körper prüft, ist nicht belegt (F4, F5).
+- Berührungen an gekippten Rundungen gegeneinander werden nur mit einem Hinweis gemeldet. Winzige flächige Berührungen unter einem Achtel der Fläche je Richtung können übersehen werden.
+- Die halbdurchsichtige Darstellung und ihre Farben sind eigene Lösungen und wandern nach Teilprojekt 29.
+- Die Komponentenwahl kommt mit den Komponenten (Teilprojekt 17).
+- Der Plug-in-Befehl `model.interference` rechnet noch mit dem einfachen `boolean`; die Umstellung kommt mit der Plug-in-Schnittstelle nach Version 1.1.
+
+Mehr dazu in `docs/superpowers/offene-punkte.md` (Abschnitt 10d).
 
 ## Messen
 

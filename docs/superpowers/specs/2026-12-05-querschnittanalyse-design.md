@@ -141,7 +141,7 @@ dem 10e bis 10h aufbauen.
 - Ohne genaue Kontur (Job läuft oder Körper nicht rechenbar) ist der Schnitt nicht wählbar; ein
   Klick trifft dann nichts.
 - Gewählte Schnittelemente sind keine Modellelemente: Sie gehen nicht in andere Befehle, nur in
-  „Messen“ und in die Statuszeile.
+  „Messen“ (Korrektur TP 10 Abschluss: Messwerte stehen nur im Fenster „Messen“).
 
 ## Technik
 

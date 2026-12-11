@@ -15,6 +15,10 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Maßeinheit Zentimeter und Meter: Unter „Datei → Einstellungen …“, „Darstellung“, „Maßeinheit“ gibt es jetzt auch cm und m (neben mm und Zoll). Das gilt für Längen, Flächen, Volumen, Masse und Schwerpunkt. Zeichnungen bleiben bei Millimeter oder Zoll.
 - „Auswahl neu“ im Messen-Fenster und „Schwerpunkt“ im Menü haben eigene Symbole.
 - Eigenschaften von Netzkörpern zeigen auch die Zahl der Punkte und ob das Netz ausgerichtet ist.
+- Querschnittanalyse: Der Schnitt durch Rundungen (Torus) ist jetzt genau, zum Beispiel eine verrundete Bohrung, schräg geschnitten.
+- Querschnittanalyse: Beim Messen rasten Zeiger und Messung an Schnittkanten ein (Strg), auch auf der Mitte eines Kreises. So lässt sich die Wandstärke eines Rohrs messen.
+- Querschnittanalyse: Im Fenster sind jetzt beide Griffe sichtbar, der Pfeil für den Abstand und der Bogen für den Winkel.
+- Querschnittanalyse: Geschlossene Netzkörper werden im Schnitt gefüllt, offene nicht.
 
 ### Geändert
 
@@ -28,6 +32,13 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Beim Ziehen über Körper und bei Mehrfachauswahl (Strg) leuchten jetzt alle Flächen der Körper in der Auswahlfarbe, nicht nur ihr Umriss (Netzkörper behalten den Umriss).
 - Entf löscht bei Mehrfachauswahl alle gewählten Körper in einem Schritt (vorher nur den zuletzt gewählten), auch ausgeblendete und Netzkörper.
 - Wer einen Schwerpunkt anlegen will, obwohl schon die höchste Zahl an Analysen da ist, bekommt jetzt eine Meldung.
+- Querschnittanalyse: Die Konturrechnung bricht beim Weiterziehen ab und nutzt nur wenige Kerne, damit die Oberfläche flüssig bleibt.
+- Querschnittanalyse: Messen über dem Schnitt ruckelt nicht mehr.
+- Querschnittanalyse: Beim Laden bleiben alle sichtbaren Querschnitte sichtbar, es schneidet der erste.
+- Querschnittanalyse: Das Auge am Ordner „Analyse“ blendet genau einen Querschnitt ein.
+- Interferenz: Zeigt öfter ein Volumen und erkennt jetzt auch Berührungen an Rundungen und Freiformflächen.
+- Interferenz: Netzkörper und ausgeblendete Körper werden mitgeprüft.
+- Interferenz: Die Schwelle für winzige Überlappungen wächst mit der Größe der Körper.
 
 ### Behoben
 
@@ -37,6 +48,8 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - STEP-Import: Eine Schale, deren Flächen nach innen zeigen, wird gedreht und zählt als geschlossener Körper, mit einer Warnung. Vorher galt sie als nicht geschlossen.
 - Die Beschriftungen der Messwerte folgen jetzt einem Sprachwechsel sofort.
 - Wenn eine Einstellung oder ein Material nicht gespeichert werden konnte (zum Beispiel weil die Datei nicht beschreibbar ist), meldet PlanoraCAD das jetzt, statt es zu verschweigen.
+- Querschnittanalyse: Eine Freiformfläche, die sich nicht schneiden lässt, ließ vorher die ganze Kontur des Körpers wegfallen.
+- 3D-Skizzen fangen nicht mehr an Körperecken, die im Querschnitt weggeschnitten sind.
 
 ## 0.0.2-dev.6
 
