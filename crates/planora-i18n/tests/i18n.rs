@@ -268,6 +268,9 @@ fn halves_round_the_same_way_despite_float_residue() {
     // Echte Werte knapp unter der Hälfte bleiben unberührt.
     assert_eq!(fmt_num(0.112_49, 3), "0,112");
     assert_eq!(fmt_num(0.0, 3), "0,000");
+    // Große Werte bleiben unverändert.
+    assert_eq!(fmt_num(1e12, 2), "1000000000000,00");
+    assert_eq!(fmt_num(-1e12, 0), "-1000000000000");
 }
 
 #[test]
