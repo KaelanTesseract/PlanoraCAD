@@ -72,17 +72,17 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3715 | Rechtsklick „Physisches Material …“ zusätzlich zu Fusion | Z-10b-2 | bleibt eigene Festlegung (F6 nicht belegt) |
 | offene-punkte.md:3716 | Eigene Materialien in `config.json`, Kopie je Dokument | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:3717 | Genauigkeit ab Werk „Hoch“ statt Fusion-„Niedrig“ | P1-7 | erledigt (Task 11: neue Einstellungen beginnen mit „Niedrig“; eine vorhandene Datei ohne gültige Angabe behält „Hoch“, `Config::pin_legacy_accuracy_at` schreibt es beim Start einmal fest) |
-| offene-punkte.md:3718 | Startliste und Dichtewerte gegen Materialbibliothek prüfen | P1-8 | offen |
+| offene-punkte.md:3718 | Startliste und Dichtewerte gegen Materialbibliothek prüfen | P1-8 | bleibt eigene Festlegung (Task 13, F4 nicht belegt: keine Abweichung feststellbar, kein Wert geändert, keine Klasse umbenannt; jede Dichte hat eine öffentliche Nicht-Autodesk-Quelle in `materials.txt`, Test `library_densities_match_the_checked_values`; F4 in „In Fusion nachsehen“) |
 | offene-punkte.md:3719 | Browser-Ordner „Analyse“ schon in 10b | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:3720 | Dateiformat 25, „Kein Material“ ersetzt Stahl-Regel | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:3721 | Richtigkeit vor Laufzeitziel | – | Entscheidung, kein offener Punkt |
-| offene-punkte.md:3725 | Mehrfachauswahl zeigt Körper nur als Umriss statt gefärbt | Z-10b-3 | offen |
+| offene-punkte.md:3725 | Mehrfachauswahl zeigt Körper nur als Umriss statt gefärbt | Z-10b-3 | erledigt (Task 13: ab zwei gewählten Körpern färbt die Szene jede Fläche jedes Körpers, `AppState::scene_marks`; Netzkörper ohne Flächen behalten den Umriss; F11 nicht belegt, eigene Begründung: gleiche Farbe wie eine gewählte Fläche) |
 | offene-punkte.md:3725 | Strg-Mehrfachauswahl als neue App-Funktion, Regeln der Liste | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:3726 | Einstellung „Standardmaterial“ unter „Darstellung“ | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:3727 | Menüplatz „Physisches Material …“ unter „Bearbeiten“ | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:3728 | Kontextmenü am Körper, „Eigenschaften“ nur dort | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:3729 | Eigener Andockschlüssel `material_edit` | – | Entscheidung, kein offener Punkt |
-| offene-punkte.md:3730 | Ziehen färbt nur Umriss und Fläche, nicht den ganzen Körper | Z-10b-3 | offen |
+| offene-punkte.md:3730 | Ziehen färbt nur Umriss und Fläche, nicht den ganzen Körper | Z-10b-3 | erledigt (Task 13: der Körper unter dem Zeiger leuchtet mit allen Flächen, die Szene wird nur beim Wechsel des Körpers neu gebaut; Umriss nur noch bei Netzkörpern) |
 | offene-punkte.md:3731 | Schwerpunkt-Fenster füllt Körperfeld per Klick, schließt bei Moduswechsel | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:3732 | Schwerpunkt-Ort rechnet je Bild aus Cache und Material | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:3733 | Analysen: Kennungen, Namen, Auge am Ordner | – | Entscheidung, kein offener Punkt |
@@ -97,11 +97,11 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3744 | `MassCache` verwirft bei jedem Stand alle Ergebnisse | P1-21 | erledigt (Task 7: Einträge je Körperstempel, nur geänderte oder fehlende Körper werden verworfen) |
 | offene-punkte.md:3745 | Plug-in-Tests schlagen unter Last manchmal fehl | P1-37 | offen |
 | offene-punkte.md:3749 | Ältere PDFs und Zeichnungen zeigen noch „Stahl“ | P1-36 | erledigt (Klärung, kein Code) |
-| offene-punkte.md:3750 | Entf bei Mehrfachauswahl löscht nur den zuletzt gewählten Körper | P1-10 | offen |
+| offene-punkte.md:3750 | Entf bei Mehrfachauswahl löscht nur den zuletzt gewählten Körper | P1-10 | erledigt (Task 13: Entf löscht die Ursprünge aller Strg-gewählten Körper, auch Netzkörper und ausgeblendete, mit einer Rückfrage und einem Rückgängig-Schritt) |
 | offene-punkte.md:3751 | Gemischte Materialien ergeben Stücklistenzeile „Stahl, PLA“ | P1-9 | verschoben nach TP 17 |
 | offene-punkte.md:3752 | STEP-Schale mit verkehrter Orientierung gilt als nicht geschlossen | P1-11 | offen |
-| offene-punkte.md:3753 | Kopie im Dokument lässt sich nicht aus der Bibliothek erneuern | P1-15 | offen |
-| offene-punkte.md:3755 | Strg-Liste und Anker bei Direktzuweisung | P1-35 | offen |
+| offene-punkte.md:3753 | Kopie im Dokument lässt sich nicht aus der Bibliothek erneuern | P1-15 | erledigt (Task 13: Rechtsklick „In diesem Entwurf“ → „Aus Bibliothek aktualisieren“, nur wenn es das Material in der Bibliothek oder unter den eigenen gibt; ein Schritt „Material bearbeiten“) |
+| offene-punkte.md:3755 | Strg-Liste und Anker bei Direktzuweisung | P1-35 | erledigt (Task 13, Ruling: Direktzuweisung beendet die Strg-Liste, `AppState::select_single_body` an allen vier Stellen) |
 | offene-punkte.md:3756 | Fehlertexte werden im Rechen-Thread übersetzt | P1-24 | erledigt (Task 7: `MassFailure` und `ComStatus` halten Schlüssel, Text erst beim Zeichnen; Task 9: Beschriftungen der Messwerte ebenso) |
 | offene-punkte.md:3757 | Zwischenspeicher verwirft bei jeder Modelländerung alles | P1-21 | erledigt (Task 7: wie oben, je Körperstempel) |
 | offene-punkte.md:3758 | Eigenschaftenfeld zeigt 2 statt 3 Nachkommastellen | P1-12 | erledigt (Task 11: wie P1-12) |
@@ -109,12 +109,12 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3760 | Menüsymbol von „Schwerpunkt“ ist das Messen-Symbol | P1-14 | erledigt (Task 10: eigenes gezeichnetes Symbol `HandIcon::CenterOfMass`, Kreis mit zwei gefüllten Vierteln und dünnem Achsenkreuz; Motiv zur Sichtprüfung im Handtest) |
 | offene-punkte.md:3761 | Zeichnungsansicht aktualisiert Schwerpunkt-Werte im Eigenschaftenfeld nicht | – | verschoben nach Zeichnungen Stufe 2 |
 | offene-punkte.md:3762 | `add_center_of_mass` an `MAX_ANALYSES` ohne Rückmeldung | P1-35 | erledigt (Task 10: OK meldet an der Grenze „Es gibt schon { $max } Analysen; mehr gehen nicht.“, `analysis-limit-reached`; andere Gründe ohne diesen Text) |
-| offene-punkte.md:3763 | Doppelte Namen in handbearbeiteter `config.json` | P1-35 | offen |
-| offene-punkte.md:3764 | Schreibfehler beim Schließen bleibt unsichtbar | P1-35 | offen |
+| offene-punkte.md:3763 | Doppelte Namen in handbearbeiteter `config.json` | P1-35 | erledigt (Task 13: beim Laden bekommt der zweite Name „ (2)“, der dritte „ (3)“ …, Groß/klein egal; Protokolleintrag und einmal `material-config-renamed` in der Statuszeile) |
+| offene-punkte.md:3764 | Schreibfehler beim Schließen bleibt unsichtbar | P1-35 | erledigt (Task 13: schließt das Fenster im selben Bild, zeigt die Statuszeile `material-not-saved`) |
 | offene-punkte.md:3765 | `title_material_auto` ist nicht zwischengespeichert | P1-22 | erledigt (Task 10: `AppState::title_material` mit Zwischenspeicher je Inhaltsstand und Sprache) |
 | offene-punkte.md:3766 | Schwerpunkt hat keine eigene Fehlerschranke | P1-35 | erledigt (Task 10: Abbruch prüft auch die ersten Momente gegen `share · V · Diagonale`, Schwerpunktfehler ≤ tol/10 · Diagonale) |
 | offene-punkte.md:3767 | Dünne Freiformkörper brauchen doppelte Rechenzeit | P1-22 | erledigt (Task 10: Der zweite Durchlauf traf jeden Freiformkörper, nicht nur dünne; das Verhältnis dünn/dick lag schon vorher bei 0,98, das Ziel 1,3 war also erreicht. Jetzt kommt der Maßstab der Dreiecksverfeinerung vorab aus einer groben Stufe-0-Schätzung von Volumen und Fläche, ein Durchlauf (Test `mass_passes`); Freiformkörper brauchen etwa die halbe Zeit: Platte 0,5/20 mm 3,9/4,6 ms statt 6,9/7,0 ms, gemessen mit `cargo test -p planora-measure --release --test mass_perf -- --ignored --nocapture --test-threads=1`) |
-| offene-punkte.md:3768 | `parse_density` nimmt keinen Exponenten an | P1-35 | offen |
+| offene-punkte.md:3768 | `parse_density` nimmt keinen Exponenten an | P1-35 | erledigt (Task 13: `7,85e3 kg/m^3`, `1e-3 g/mm^3` usw.; die Einheit beginnt am ersten Buchstaben, der kein Exponent ist) |
 | offene-punkte.md:3769 | Testlücken 10b (Symbol wandert, Messen nach Löschen, Mehrfachauswahl u. a.) | P1-39 | offen |
 | offene-punkte.md:3770 | Laufende Aufträge eines abgewählten Körpers werden nicht abgebrochen | P1-35 | erledigt (Task 7: `MassCache::end_frame` je Bild bricht nicht mehr angefragte Aufträge ab) |
 | 2026-11-24-messen-design.md:25 | Komponenten-Filter erst mit Komponenten | – | verschoben nach TP 17 |
@@ -146,6 +146,13 @@ Eingetragen von Task 2 (Belege: `tp10-abschluss-paket1-fusion.md`):
 Bestätigt von Task 9: F1 (P1-1), F7 (Z-10a-1) und F8 (Z-10a-2) sind nicht belegt; das Messen behält dafür seine eigene Festlegung (Strg rastet auf den im Bild nächsten Fangpunkt, Messen endet bei anderem Befehl, Wahlmodus oder Werkzeug, Winkel und Deltas wie in Spec 10a).
 - F9: Sind cm/m/ft als Dokumenteinheit wirklich wählbar (öffentlich nur mm, cm, in belegt)?
 - F4/F11: Dichten der Materialbibliothek und Körper-Hervorhebung bei Auswahl; öffentlich nicht beschrieben.
+
+Eingetragen von Task 13:
+
+- F4 (P1-8): Stimmen unsere Dichten mit der Fusion-Bibliothek überein (Abweichung über 1 %)? Korrigiert wird nur mit einer öffentlichen Nicht-Autodesk-Quelle (Ruling P14, bewusste Abweichung von Spec Z. 103).
+- F11 (Z-10b-3): Färbt Fusion gewählte oder beim Ziehen getroffene Körper ganz ein? Task 13 färbt jede Fläche in der Auswahlfarbe, Netzkörper behalten den Umriss.
+- P1-15: Heißt der Eintrag in Fusion „Aus Bibliothek aktualisieren“ und gibt es ihn nur bei Materialien mit Bibliothekseintrag?
+- P1-10: Löscht Fusion bei Entf alle gewählten Körper samt ausgeblendeter und Netzkörper in einem Schritt?
 
 Eingetragen von Task 10 (eigene Festlegungen, in den Belegen nicht beschrieben):
 

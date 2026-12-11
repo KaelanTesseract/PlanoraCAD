@@ -320,6 +320,11 @@ pub struct MaterialConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default: Option<String>,
     pub accuracy: String,
+    /// Beim Laden umbenannte eigene Materialien `(alter Name, neuer Name)`: Ein Name, der in der
+    /// Datei schon vorkam (Groß/klein egal, etwa nach Handbearbeitung), bekommt „ (2)“, „ (3)“ …
+    /// Wird nicht geschrieben; die App meldet es einmal beim Start.
+    #[serde(skip)]
+    pub renamed: Vec<(String, String)>,
 }
 
 impl Default for MaterialConfig {
@@ -328,6 +333,7 @@ impl Default for MaterialConfig {
             custom: Vec::new(),
             default: None,
             accuracy: "low".to_string(),
+            renamed: Vec::new(),
         }
     }
 }
@@ -387,10 +393,30 @@ impl MaterialConfig {
     }
 }
 
+/// Ein freier Name für `name`, wenn ihn eines von `taken` schon trägt (Groß/klein egal, wie im
+/// Fenster „Material bearbeiten“): `name (2)`, `name (3)` …, nötigenfalls gekürzt, damit er
+/// höchstens [`MAX_CUSTOM_TEXT_CHARS`] Zeichen hat. `None`, wenn `name` noch frei ist.
+fn unique_name(name: &str, taken: &[CustomMaterial]) -> Option<String> {
+    let used = |n: &str| {
+        let n = n.to_lowercase();
+        taken.iter().any(|c| c.name.to_lowercase() == n)
+    };
+    if !used(name) {
+        return None;
+    }
+    (2..=MAX_CUSTOM_MATERIALS + 1).find_map(|k| {
+        let suffix = format!(" ({k})");
+        let room = MAX_CUSTOM_TEXT_CHARS.saturating_sub(suffix.chars().count());
+        let base: String = name.chars().take(room).collect();
+        let candidate = format!("{}{suffix}", base.trim_end());
+        (!used(&candidate)).then_some(candidate)
+    })
+}
+
 /// Liest jedes Feld einzeln und nachsichtig: ungültige eigene Materialien (falsche Kennung,
-/// leerer Name, Dichte nicht > 0, doppelte Kennung) fallen einzeln weg, ein falsches
-/// Standardmaterial oder eine unbekannte Genauigkeit geben die Vorgabe; ein Abschnitt, der kein
-/// Objekt ist, gibt alle Vorgaben.
+/// leerer Name, Dichte nicht > 0, doppelte Kennung) fallen einzeln weg, ein doppelter Name bekommt
+/// einen Zusatz ([`MaterialConfig::renamed`]), ein falsches Standardmaterial oder eine unbekannte
+/// Genauigkeit geben die Vorgabe; ein Abschnitt, der kein Objekt ist, gibt alle Vorgaben.
 impl<'de> Deserialize<'de> for MaterialConfig {
     fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
         let value = serde_json::Value::deserialize(d)?;
@@ -423,6 +449,15 @@ impl<'de> Deserialize<'de> for MaterialConfig {
                     && out.custom.len() < MAX_CUSTOM_MATERIALS
                     && !out.custom.iter().any(|c| c.id == m.id)
                 {
+                    let mut m = m;
+                    if let Some(name) = unique_name(&m.name, &out.custom) {
+                        eprintln!(
+                            "materials: duplicate name {:?} of {} renamed to {:?}",
+                            m.name, m.id, name
+                        );
+                        out.renamed
+                            .push((std::mem::replace(&mut m.name, name.clone()), name));
+                    }
                     out.custom.push(m);
                 }
             }

@@ -1246,3 +1246,207 @@ fn read_only_body_menu_disables_remove_material() {
     assert!(a.st().body_pick_menu.is_some(), "Eintrag gesperrt");
     assert!(a.st().document.body_material(k0).is_some());
 }
+
+/// P1-35: Lässt sich `config.json` nicht schreiben und schließt das Fenster im selben Bild, sagt
+/// es die Statuszeile (sonst bliebe der Fehler unsichtbar).
+#[test]
+fn write_error_on_close_is_shown() {
+    let (mut ws, _) = workspace_with("planora-material-schreibfehler-zu", Config::default());
+    let blocker = common::temp_root("planora-material-blockiert-zu");
+    std::fs::write(&blocker, b"x").unwrap();
+    ws.config_path = blocker.join("config.json");
+    planora_app::material_dialog::open(&mut ws);
+    let dialog = ws.active_tab_mut().material_dialog.take().unwrap();
+    let mut cfg = ws.config.materials.clone();
+    cfg.custom.push(CustomMaterial {
+        id: "user-zu".into(),
+        name: "Mein PLA".into(),
+        density: 1250.0,
+        color: [0x9a, 0xa3, 0xad],
+        gloss: planora_material::Gloss::Satin,
+    });
+    // Ein Bild, in dem sich die Materialien ändern und das Fenster schließt (`keep == false`).
+    planora_app::material_dialog::finish(&mut ws, dialog, false, cfg);
+    assert!(ws.active_tab().material_dialog.is_none(), "Fenster zu");
+    assert_eq!(
+        ws.active_tab().state.message,
+        Some(planora_app::material_dialog::save_failed_text())
+    );
+    assert_eq!(ws.config.materials.custom.len(), 1, "gilt bis zum Beenden");
+}
+
+/// Spec 15: Rechtsklick auf die Kopie im Entwurf → „Aus Bibliothek aktualisieren“ holt die
+/// Werte des eigenen Materials zurück (ein Schritt); ohne Bibliothekseintrag fehlt der Eintrag.
+#[test]
+fn refresh_from_library_menu() {
+    let mut a = with_custom("planora-material-aktualisieren");
+    a.open_window();
+    a.unfold("material-group-custom");
+    let from = a.settle(2).at("Mein Harz");
+    let to = a.body_point(0);
+    a.drag(from, to);
+    let k0 = key_of(a.st(), 0);
+    let upper = |f: &Frame| {
+        f.seen
+            .iter()
+            .filter(|s| s.text == "Mein Harz")
+            .min_by(|x, y| x.rect.top().total_cmp(&y.rect.top()))
+            .unwrap()
+            .rect
+            .center()
+    };
+    let at = upper(&a.settle(2));
+    a.button(at, PointerButton::Secondary);
+    a.click_text(&tr("material-edit"));
+    a.replace_field(&tr("material-density"), "1,5");
+    a.click_text(&tr("common-ok"));
+    assert_eq!(a.st().document.body_material(k0).unwrap().density, 1500.0);
+    let steps = a.undo_len();
+    let at = upper(&a.settle(2));
+    a.button(at, PointerButton::Secondary);
+    a.click_text(&tr("material-refresh-from-library"));
+    assert_eq!(a.st().document.body_material(k0).unwrap().density, 1100.0);
+    assert_eq!(a.undo_len(), steps + 1, "ein Rückgängig-Schritt");
+    assert_eq!(
+        a.ws().active_tab().undo_label().as_deref(),
+        Some(tr("undo-material-edit").as_str())
+    );
+    // Eigenes Material in der Bibliothek gelöscht: Die Kopie hat keinen Eintrag mehr.
+    let lib_row = a
+        .settle(2)
+        .seen
+        .iter()
+        .filter(|s| s.text == "Mein Harz")
+        .max_by(|x, y| x.rect.top().total_cmp(&y.rect.top()))
+        .unwrap()
+        .rect
+        .center();
+    a.button(lib_row, PointerButton::Secondary);
+    a.click_text(&tr("material-delete"));
+    assert!(a.ws().config.materials.custom.is_empty());
+    let at = upper(&a.settle(2));
+    a.button(at, PointerButton::Secondary);
+    let f = a.settle(2);
+    assert!(f.has(&tr("material-copy-edit")), "Menü offen");
+    assert!(!f.has(&tr("material-refresh-from-library")));
+}
+
+fn faces_of(s: &AppState, b: usize) -> Vec<planora_render::Pick> {
+    s.bodies[b]
+        .solid
+        .faces
+        .iter()
+        .map(|(face, _)| planora_render::Pick::Face(planora_render::FaceRef { body: b, face }))
+        .collect()
+}
+
+fn view_rect() -> Rect {
+    Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))
+}
+
+/// Z-10b-3: Beim Ziehen leuchtet der ganze Körper unter dem Zeiger (jede Fläche markiert), statt
+/// nur seines Umrisses; die Szene wird nur neu gebaut, wenn ein anderer Körper darunter liegt.
+#[test]
+fn dragging_material_marks_every_face_of_the_body() {
+    let mut a = App::new("planora-material-flaechen");
+    a.open_window();
+    a.unfold("material-group-plastics");
+    let from = a.settle(2).at(&pla());
+    let to = a.body_point(0);
+    a.drag_with(from, to, |s| {
+        assert_eq!(s.material_drop, Some(0));
+        let marked = s.scene_marks().1;
+        let faces = faces_of(s, 0);
+        assert_eq!(faces.len(), 6, "Würfel");
+        for f in &faces {
+            assert!(marked.contains(f), "{f:?} markiert");
+        }
+        for f in faces_of(s, 1) {
+            assert!(!marked.contains(&f), "anderer Körper nicht");
+        }
+        assert!(
+            planora_app::material_dialog::drop_outline(s, view_rect()).is_empty(),
+            "kein Umriss bei Körpern mit Flächen"
+        );
+    });
+    let s = a.state();
+    s.material_drop = Some(0);
+    s.sync_body_marks();
+    let v = s.scene_version;
+    s.sync_body_marks();
+    assert_eq!(s.scene_version, v, "gleicher Körper: kein Neubau");
+    s.material_drop = Some(1);
+    s.sync_body_marks();
+    assert_ne!(s.scene_version, v, "anderer Körper: Neubau");
+    s.material_drop = None;
+}
+
+/// Z-10b-3: Eine Strg-Mehrfachauswahl färbt jede Fläche jedes gewählten Körpers.
+#[test]
+fn ctrl_selection_marks_every_face_of_each_body() {
+    let mut a = App::new("planora-material-mehrfach-flaechen");
+    let p0 = a.body_point(0);
+    a.click(p0);
+    let p1 = a.body_point(1);
+    a.ctrl_click(p1);
+    let s = a.st();
+    assert_eq!(s.body_selection(), vec![0, 1]);
+    let marked = s.scene_marks().1;
+    for b in [0, 1] {
+        for f in faces_of(s, b) {
+            assert!(marked.contains(&f), "{f:?} markiert");
+        }
+    }
+    assert!(
+        planora_app::material_dialog::selection_outline(s, view_rect()).is_empty(),
+        "kein Umriss bei Körpern mit Flächen"
+    );
+}
+
+/// Netzkörper haben keine Flächen des Kerns: Beim Ziehen bleibt für sie der Umriss.
+#[test]
+fn mesh_body_drag_keeps_the_outline() {
+    let (mut ws, _) = workspace_with("planora-material-netz-umriss", Config::default());
+    let mesh = planora_exchange::ExchangeMesh {
+        positions: vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0],
+            [0.0, 1.0, 1.0],
+        ],
+        indices: vec![
+            0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7,
+            3, 1, 2, 6, 1, 6, 5,
+        ],
+    };
+    let tab = ws.active_tab_mut();
+    tab.state
+        .import_mesh("Netz", std::sync::Arc::new(mesh), 10.0)
+        .unwrap();
+    tab.observe_history(false);
+    tab.state.select_single_body(None);
+    let mut a = App::with(ws);
+    a.open_window();
+    a.unfold("material-group-plastics");
+    let from = a.settle(2).at(&pla());
+    let to = a.body_point(0);
+    a.drag_with(from, to, |s| {
+        assert_eq!(s.material_drop, Some(0));
+        assert!(!s.body_has_faces(0));
+        assert!(
+            !planora_app::material_dialog::drop_outline(s, view_rect()).is_empty(),
+            "Umriss bleibt"
+        );
+        let marked = s.scene_marks().1;
+        assert!(
+            !marked
+                .iter()
+                .any(|p| matches!(p, planora_render::Pick::Face(f) if f.body == 0)),
+            "keine Flächen markiert"
+        );
+    });
+}

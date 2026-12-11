@@ -268,3 +268,41 @@ fn missing_or_broken_color_and_gloss_fall_back_to_grey_satin() {
     assert_eq!(m[2].gloss, planora_material::Gloss::Glossy);
     cleanup(&p);
 }
+
+/// P1-35: Zwei eigene Materialien mit gleichem Namen (handbearbeitete Datei): Der zweite bekommt
+/// „ (2)“, `renamed` meldet es; nichts fällt weg.
+#[test]
+fn duplicate_names_get_a_suffix_and_are_reported() {
+    let p = temp_file("doppelt");
+    std::fs::write(
+        &p,
+        r#"{ "materials": { "custom": [
+            { "id": "user-a", "name": "PLA rot", "density": 1240 },
+            { "id": "user-b", "name": "PLA rot", "density": 1250 },
+            { "id": "user-c", "name": "pla ROT", "density": 1260 },
+            { "id": "user-d", "name": "PETG", "density": 1270 }
+        ] } }"#,
+    )
+    .unwrap();
+    let c = Config::load_from(&p);
+    let names: Vec<&str> = c.materials.custom.iter().map(|m| m.name.as_str()).collect();
+    assert_eq!(names, ["PLA rot", "PLA rot (2)", "pla ROT (3)", "PETG"]);
+    assert_eq!(
+        c.materials.renamed,
+        vec![
+            ("PLA rot".to_string(), "PLA rot (2)".to_string()),
+            ("pla ROT".to_string(), "pla ROT (3)".to_string()),
+        ]
+    );
+    assert_eq!(c.materials.custom[1].id, "user-b", "Kennung bleibt");
+    // Ohne doppelte Namen meldet nichts.
+    std::fs::write(
+        &p,
+        r#"{ "materials": { "custom": [
+            { "id": "user-a", "name": "PLA rot", "density": 1240 }
+        ] } }"#,
+    )
+    .unwrap();
+    assert!(Config::load_from(&p).materials.renamed.is_empty());
+    cleanup(&p);
+}

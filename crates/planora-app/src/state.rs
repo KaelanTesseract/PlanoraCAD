@@ -176,6 +176,15 @@ impl SceneLook {
     }
 }
 
+/// Körper, deren Flächen die Szene ganz färbt ([`AppState::scene_marks`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct BodyMarkKey {
+    /// Ziel beim Ziehen eines Materials.
+    drop: Option<usize>,
+    /// Mehrfachauswahl (ab zwei Körpern).
+    selected: Vec<usize>,
+}
+
 /// Sichtbarer Körper, abgeleitet aus dem Feature-Dokument (nie direkt verändert).
 pub struct Body {
     pub name: String,
@@ -273,6 +282,10 @@ pub struct AppState {
     /// Stand der Aussehens-Daten, aus dem `scene` gebaut ist; weicht das Dokument ab (Zuweisen,
     /// Entfernen, Ersetzen, Rückgängig), baut [`AppState::sync_scene_styles`] die Szene neu.
     scene_look: SceneLook,
+    /// Körper, deren Flächen die Szene `scene` ganz färbt (Ziel beim Ziehen eines Materials,
+    /// Mehrfachauswahl, Z-10b-3); weicht [`AppState::body_mark_key`] ab, baut
+    /// [`AppState::sync_body_marks`] die Szene neu.
+    scene_body_marks: BodyMarkKey,
     pub dark: bool,
     pub kernel: AnalyticKernel,
     pub chord_tolerance: f64,
@@ -1241,6 +1254,7 @@ impl AppState {
             scene: Arc::new(SceneData::default()),
             scene_version: 0,
             scene_look: SceneLook::default(),
+            scene_body_marks: BodyMarkKey::default(),
             dark: true,
             kernel: AnalyticKernel::default(),
             chord_tolerance,
@@ -2701,10 +2715,10 @@ impl AppState {
         self.hover = None;
         self.selection = None;
         self.refresh();
-        self.selected_body = self.body_index(BodyRef {
+        self.select_single_body(self.body_index(BodyRef {
             feature: id,
             index: 0,
-        });
+        }));
         Ok(id)
     }
 
@@ -2783,10 +2797,10 @@ impl AppState {
         self.hover = None;
         self.selection = None;
         self.refresh();
-        self.selected_body = self.body_index(BodyRef {
+        self.select_single_body(self.body_index(BodyRef {
             feature: id,
             index: 0,
-        });
+        }));
         Ok(id)
     }
 
@@ -3291,8 +3305,11 @@ impl AppState {
     }
 
     /// Hervorhebung (Hover, Auswahl) und markierte Kanten und Flächen der Szene; dieselben
-    /// nimmt die Zebra-Analyse ([`crate::zebra::sync`]).
-    pub(crate) fn scene_marks(&self) -> (Highlight, Vec<Pick>) {
+    /// nimmt die Zebra-Analyse ([`crate::zebra::sync`]). Markiert sind auch alle Flächen des
+    /// Körpers, auf den gerade ein Material gezogen wird, und bei mindestens zwei gewählten
+    /// Körpern alle Flächen jedes gewählten Körpers (Z-10b-3: der ganze Körper leuchtet, nicht
+    /// nur sein Umriss; Netzkörper ohne Flächen zeigen weiter den Umriss).
+    pub fn scene_marks(&self) -> (Highlight, Vec<Pick>) {
         let highlight = Highlight {
             hover: self.hover,
             selected: self.selection,
@@ -3305,7 +3322,53 @@ impl AppState {
             _ => None,
         }));
         marked.extend(self.plugin_marks());
+        let key = self.body_mark_key();
+        for b in key.drop.into_iter().chain(key.selected) {
+            marked.extend(self.body_face_picks(b));
+        }
         (highlight, marked)
+    }
+
+    /// Hat der Körper `b` Flächen des Kerns (Volumenkörper; Netzkörper nicht)?
+    pub fn body_has_faces(&self, b: usize) -> bool {
+        self.bodies
+            .get(b)
+            .is_some_and(|body| body.solid.faces.iter().next().is_some())
+    }
+
+    /// Alle Flächen des Körpers `b` als Auswahl der Ansicht (leer bei Netzkörpern).
+    fn body_face_picks(&self, b: usize) -> Vec<Pick> {
+        self.bodies.get(b).map_or_else(Vec::new, |body| {
+            body.solid
+                .faces
+                .iter()
+                .map(|(face, _)| Pick::Face(FaceRef { body: b, face }))
+                .collect()
+        })
+    }
+
+    /// Welche Körper die Szene ganz färbt: das Ziel beim Ziehen eines Materials und die
+    /// Mehrfachauswahl (ab zwei Körpern), je nur Körper mit Flächen.
+    fn body_mark_key(&self) -> BodyMarkKey {
+        let sel = self.body_selection();
+        BodyMarkKey {
+            drop: self.material_drop.filter(|&b| self.body_has_faces(b)),
+            selected: if sel.len() >= 2 {
+                sel.into_iter()
+                    .filter(|&b| self.body_has_faces(b))
+                    .collect()
+            } else {
+                Vec::new()
+            },
+        }
+    }
+
+    /// Baut die Szene neu, wenn sich die ganz gefärbten Körper geändert haben (je Bild aus der
+    /// Ansicht): beim Ziehen also nur, wenn ein anderer Körper unter dem Zeiger liegt.
+    pub fn sync_body_marks(&mut self) {
+        if self.body_mark_key() != self.scene_body_marks {
+            self.rebuild_scene();
+        }
     }
 
     /// Baut die Szene neu. Die Zebra-Analyse baut sie nicht: das macht [`crate::zebra::sync`]
@@ -3327,6 +3390,7 @@ impl AppState {
             })
             .collect();
         let (highlight, marked) = self.scene_marks();
+        self.scene_body_marks = self.body_mark_key();
         let styles = self.body_styles();
         self.scene_look = SceneLook::of(&self.document);
         self.scene = Arc::new(build_scene_styled(
@@ -6899,6 +6963,15 @@ impl AppState {
         self.selected_bodies = list;
     }
 
+    /// Setzt `selected_body` und beendet die Strg-Liste (jede Zuweisung außerhalb von
+    /// `set_body_selection`/`toggle_body_selected`): Wählt ein Befehl seinen Ergebniskörper,
+    /// gilt nur noch dieser, auch wenn er denselben Index hat wie der Anker der Liste (wie
+    /// Fusion, P1-35).
+    pub fn select_single_body(&mut self, b: Option<usize>) {
+        self.clear_body_selection_list();
+        self.selected_body = b;
+    }
+
     /// Verwirft die Strg-Klick-Liste (es bleibt höchstens `selected_body` gewählt).
     fn clear_body_selection_list(&mut self) {
         self.selected_bodies.clear();
@@ -7011,10 +7084,10 @@ impl AppState {
                 self.selection = None;
                 self.selected_feature = None;
                 self.refresh();
-                self.selected_body = self.body_index(BodyRef {
+                self.select_single_body(self.body_index(BodyRef {
                     feature: id,
                     index: 0,
-                });
+                }));
                 Ok(id)
             }
             Err(e) => self.fail(e.to_string()),
@@ -7258,7 +7331,7 @@ impl AppState {
                         })
                     })
                     .collect();
-                self.selected_body = shown.first().copied();
+                self.select_single_body(shown.first().copied());
                 self.frame_bodies(&shown);
                 Ok(ids)
             }

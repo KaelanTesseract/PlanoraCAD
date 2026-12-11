@@ -1293,6 +1293,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     }
     // Material zugewiesen, entfernt oder rückgängig: Farbe und Glanz neu (Erscheinungsbild §8).
     state.sync_scene_styles();
+    // Ziel beim Ziehen eines Materials und Mehrfachauswahl ganz gefärbt (Z-10b-3).
+    state.sync_body_marks();
     // Kleinster Radius der Minimalradius-Analysen (10f): Aufträge im Hintergrund, bis dahin
     // weiter zeichnen.
     if crate::min_radius_cache::update(state) {
