@@ -466,7 +466,10 @@ impl AddinsWindow {
             );
         self.last_toggles = toggles;
         self.symbols = symbols;
-        if let Some(entry) = shown_entry {
+        // Nur wenn der Katalog wirklich gezeichnet wurde (Fenster offen, Reiter Katalog).
+        if tab == AddinsTab::Catalog && response.is_some() {
+            ws.plugins.catalog_shown(shown_entry.as_ref());
+        } else if let Some(entry) = shown_entry {
             ws.plugins.request_catalog_details(&entry);
         }
         let actions = match response {

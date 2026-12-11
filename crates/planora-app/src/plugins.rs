@@ -29,7 +29,7 @@
 use crate::app::MenuRequest;
 use crate::diag;
 use crate::jobs::{Job, Poll};
-use crate::plugin_catalog::Catalog;
+use crate::plugin_catalog::{Catalog, Detail};
 use crate::plugin_dialog;
 pub use crate::plugin_dialog::OpenPluginDialog;
 use crate::plugin_files::{FileRequest, FilesShared, FolderGrant};
@@ -263,6 +263,9 @@ pub struct Plugins {
     pub catalog: Catalog,
     /// Das laufende „Holen“ geht auf einen Eintrag des Katalogs ([`Plugins::install_from_catalog`]).
     fetch_from_catalog: bool,
+    /// Zuletzt im Fenster gezeigter Katalog: sein Stand ([`Catalog::generation`]) und der Eintrag
+    /// in den Details (Kennung, Repo-Adresse), falls einer gezeigt war ([`Plugins::settled`]).
+    catalog_shown: Option<(u64, Option<(String, String)>)>,
     /// Die Dokument-Dienste der Plug-ins (gemeinsamer Stand mit dem Host, Ereignisse).
     pub document: crate::plugin_document::PluginDocument,
     /// Wartende Datei-Dialoge der Plug-ins; gezeigt wird nur der vorderste.
@@ -516,6 +519,7 @@ impl Plugins {
             config_dirty: false,
             catalog: Catalog::new(PathBuf::new()),
             fetch_from_catalog: false,
+            catalog_shown: None,
             document: Default::default(),
             file_requests: VecDeque::new(),
             folder_ask: FolderAsk::default(),
@@ -1325,6 +1329,40 @@ impl Plugins {
     pub fn request_catalog_details(&mut self, entry: &CatalogEntry) {
         let (fetch, channel) = (self.repo_fetch, self.channel);
         self.catalog.request_details(entry, fetch, channel);
+    }
+
+    /// Das Fenster hat den Katalog gezeigt, mit `entry` in den Details (oder ohne Eintrag): holt
+    /// dessen Details ([`Plugins::request_catalog_details`]) und merkt sich, was gezeigt war.
+    pub fn catalog_shown(&mut self, entry: Option<&CatalogEntry>) {
+        if let Some(e) = entry {
+            self.request_catalog_details(e);
+        }
+        let key = entry.map(|e| (e.id.clone(), e.repo.web_url()));
+        self.catalog_shown = Some((self.catalog.generation(), key));
+    }
+
+    /// Fester Ruhezustand für Tests: Der Katalog ist geladen (kein Holen läuft) und vom Fenster
+    /// in diesem Stand gezeigt, die Details des gezeigten Eintrags sind da (oder es war keiner
+    /// gezeigt), und weder „Holen“ noch eine Prüfung auf Updates läuft.
+    #[doc(hidden)]
+    pub fn settled(&self) -> bool {
+        let shown = self
+            .catalog_shown
+            .as_ref()
+            .is_some_and(|(generation, key)| {
+                *generation == self.catalog.generation()
+                    && key.as_ref().is_none_or(|(id, repo)| {
+                        matches!(
+                            self.catalog.detail(id, repo),
+                            Some(Detail::Known(_) | Detail::Unavailable(_))
+                        )
+                    })
+            });
+        shown
+            && !self.catalog.is_loading()
+            && !self.catalog.is_loading_details()
+            && !self.is_fetching()
+            && !self.is_checking()
     }
 
     /// Liest das Paket `path` im Hintergrund; ist es gelesen, erscheint der Installationsdialog

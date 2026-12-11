@@ -62,10 +62,10 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3659 | `solid_mesh` vernetzt ganzen Körper, `refine` rechnet Lot neu | P1-20 | erledigt (Task 6: `tessellate_face` je Fläche, `solid_mesh` entfällt; `refine` merkt sich Lote je Seite und Punkt) |
 | offene-punkte.md:3660 | Gauß-Legendre mehrfach im Repo, `loop_length` summiert unsortiert | P1-29 | erledigt (Task 3) |
 | offene-punkte.md:3661 | `MeasureProfiles`: Altlasten, Profil ohne Tiefe, Hover ohne Element | P1-33 | erledigt (Task 9: `MeasureProfiles::prune` in `sync`; Kante, Ecke oder Skizzenkurve hinter einem Profil gewinnt nicht mehr (Abstand zur Skizzenebene); Profil ohne Tiefe zeigt Hinweis „Das Profil hat keine Tiefe.“ in der Winkel- bzw. Abstandszeile; Umriss unter dem Zeiger nur mit Element) |
-| offene-punkte.md:3662 | Testlücken 10a (Zoll, Klammerwerte, Winkel, Bögen, Filter u. a.) | P1-38 | offen |
-| offene-punkte.md:3662 | Klemmtest-Mutationsprobe, Warm-Test-Speicher, Strg/Umschalt im Fenster | Z-10a-6 | offen (Task 6: Warm-Test prüft den Speicher, Tempotest mit genau 490 Flächen; Task 9: Mutationsprobe gemacht, `labels_stay_inside_the_viewport` ohne Klemmen rot; Rest Task 15) |
-| offene-punkte.md:3663 | Doppelter Code: Sehnenformel, `to2`, Hüllquader-Faltung, Einheitenlisten | P1-34 | offen |
-| offene-punkte.md:3664 | Wackeltest `install_button_starts_link_install` zeitabhängig | P1-37 | offen |
+| offene-punkte.md:3662 | Testlücken 10a (Zoll, Klammerwerte, Winkel, Bögen, Filter u. a.) | P1-38 | erledigt (Task 15: Zoll, Klammerwerte, Fläche in Klammern, entgegengesetzte Richtungen, Bogen ohne Vollkreis, Kreisring, Kegelrichtung, Körperfilter, Hinweis beim Überfahren, Abbruch in der Suchschleife, Skizze beenden bei offenem Messen, Skizze auf geneigter Ebene) |
+| offene-punkte.md:3662 | Klemmtest-Mutationsprobe, Warm-Test-Speicher, Strg/Umschalt im Fenster | Z-10a-6 | erledigt (Task 6: Warm-Test prüft den Speicher, Tempotest mit genau 490 Flächen; Task 9: Mutationsprobe gemacht, `labels_stay_inside_the_viewport` ohne Klemmen rot; Task 15: Strg rastet ein, Umschalt blendet Fangsymbole aus und wählt das ganze Element, mit echten Tastenereignissen im Fenster) |
+| offene-punkte.md:3663 | Doppelter Code: Sehnenformel, `to2`, Hüllquader-Faltung, Einheitenlisten | P1-34 | erledigt (Task 15: Sehnenformel nur in `closest`, `region::to2`, alle 3D-Hüllquader über `coarse::bounds`, Einheitenliste `config::MEASURE_UNIT_IDS` als Grundlage von `SecondaryUnit`) |
+| offene-punkte.md:3664 | Wackeltest `install_button_starts_link_install` zeitabhängig | P1-37 | erledigt (Task 15: `katalog_warten` wartet auf `Plugins::settled()` statt auf Bilder und Ruhezeit; 20 Läufe in Folge grün) |
 | offene-punkte.md:3712 | Material färbt den Körper nicht (Erscheinungsbild prüfen) | Z-10b-1 | erledigt (Erscheinungsbild, durch F10 bestätigt) |
 | offene-punkte.md:3713 | Material nur je Körper, Standardmaterial je Dokument | – | verschoben nach TP 17 |
 | offene-punkte.md:3714 | Netzkörper bekommen Näherungswerte mit „≈“, Fusion zeigt nur Netzangaben | P1-6 | teilweise erledigt (Task 11, F3: Die Fusion-Hilfe nennt für Netzkörper auch Fläche, Dichte, Masse und Volumen, die Annahme „nur Netzangaben“ ist also nicht belegt; die Näherung „≈“ bleibt. Ergänzt sind die belegten Netzangaben Punkte und Ausrichtung; „positives Volumen“ fehlt, weil der Bericht kein vorzeichenbehaftetes Volumen führt; F3 in „In Fusion nachsehen“) |
@@ -95,7 +95,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3742 | Laufzeit Grundkörper unter 5 ms gemessen, Ziel erreicht | – | erledigt (Ziel erreicht) |
 | offene-punkte.md:3743 | Keine STEP-Probe mit rund 500 Flächen, 1-s-Ziel ungeprüft | P1-40 | erledigt (Task 14: selbst erzeugte Probe `planora-step/tests/data/freiform_platte_500.step`, 490 Flächen, davon 484 NURBS, GPL-3.0-only, Generator `write_freeform_plate_sample`; Release-Messtest `mass_perf_freeform_plate_500` mit Schranke 1 s, gemessen Median 0,46–0,47 s auf 32 Threads; ohne Parallelisierung waren es 5,1 s, darum rechnet `mass_properties` die Flächen jetzt mit rayon parallel) |
 | offene-punkte.md:3744 | `MassCache` verwirft bei jedem Stand alle Ergebnisse | P1-21 | erledigt (Task 7: Einträge je Körperstempel, nur geänderte oder fehlende Körper werden verworfen) |
-| offene-punkte.md:3745 | Plug-in-Tests schlagen unter Last manchmal fehl | P1-37 | offen |
+| offene-punkte.md:3745 | Plug-in-Tests schlagen unter Last manchmal fehl | P1-37 | erledigt (Task 15: fester Ruhezustand `Plugins::settled()`, Katalog-Stand `Catalog::generation`; `planora-plugin-host` und `addins_window` dreimal parallel grün) |
 | offene-punkte.md:3749 | Ältere PDFs und Zeichnungen zeigen noch „Stahl“ | P1-36 | erledigt (Klärung, kein Code) |
 | offene-punkte.md:3750 | Entf bei Mehrfachauswahl löscht nur den zuletzt gewählten Körper | P1-10 | erledigt (Task 13: Entf löscht die Ursprünge aller Strg-gewählten Körper, auch Netzkörper und ausgeblendete, mit einer Rückfrage und einem Rückgängig-Schritt) |
 | offene-punkte.md:3751 | Gemischte Materialien ergeben Stücklistenzeile „Stahl, PLA“ | P1-9 | verschoben nach TP 17 |
@@ -115,7 +115,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3766 | Schwerpunkt hat keine eigene Fehlerschranke | P1-35 | erledigt (Task 10: Abbruch prüft auch die ersten Momente gegen `share · V · Diagonale`, Schwerpunktfehler ≤ tol/10 · Diagonale) |
 | offene-punkte.md:3767 | Dünne Freiformkörper brauchen doppelte Rechenzeit | P1-22 | erledigt (Task 10: Der zweite Durchlauf traf jeden Freiformkörper, nicht nur dünne; das Verhältnis dünn/dick lag schon vorher bei 0,98, das Ziel 1,3 war also erreicht. Jetzt kommt der Maßstab der Dreiecksverfeinerung vorab aus einer groben Stufe-0-Schätzung von Volumen und Fläche, ein Durchlauf (Test `mass_passes`); Freiformkörper brauchen etwa die halbe Zeit: Platte 0,5/20 mm 3,9/4,6 ms statt 6,9/7,0 ms, gemessen mit `cargo test -p planora-measure --release --test mass_perf -- --ignored --nocapture --test-threads=1`) |
 | offene-punkte.md:3768 | `parse_density` nimmt keinen Exponenten an | P1-35 | erledigt (Task 13: `7,85e3 kg/m^3`, `1e-3 g/mm^3` usw.; die Einheit beginnt am ersten Buchstaben, der kein Exponent ist) |
-| offene-punkte.md:3769 | Testlücken 10b (Symbol wandert, Messen nach Löschen, Mehrfachauswahl u. a.) | P1-39 | offen |
+| offene-punkte.md:3769 | Testlücken 10b (Symbol wandert, Messen nach Löschen, Mehrfachauswahl u. a.) | P1-39 | erledigt (Task 15: Symbol wandert nach Geometrieänderung, Messen nach Löschen des Körpers, Kante neben dem Symbol wählbar, Stückliste nach Zuweisung und Sprachwechsel, Material für drei gewählte Körper in einem Schritt) |
 | offene-punkte.md:3770 | Laufende Aufträge eines abgewählten Körpers werden nicht abgebrochen | P1-35 | erledigt (Task 7: `MassCache::end_frame` je Bild bricht nicht mehr angefragte Aufträge ab) |
 | 2026-11-24-messen-design.md:25 | Komponenten-Filter erst mit Komponenten | – | verschoben nach TP 17 |
 | 2026-11-24-messen-design.md:26 | Masse, Dichte, Trägheit, Schwerpunkt gehören zu 10b | – | erledigt (10b) |
@@ -164,6 +164,36 @@ Eingetragen von Task 11 (F3 und F5 in den Belegen nicht so belegt, wie die Spec 
 
 - F3 (P1-6): Zeigt Fusion für Netzkörper wirklich keine Masse und Dichte? Die Hilfe listet sie dort auf; die Spec nahm das Gegenteil an. Task 11 behält Masse, Volumen und Fläche mit „≈“ und ergänzt Punkte und Ausrichtung. Offen: „positives Volumen“ als Zeile.
 - F5 (P1-23): Rundung bei genau .5 bleibt halb-gerade (12,5 wird 12), bis Fusion verglichen ist.
+
+## Kleinpunkte der Reviews (Task 15)
+
+Task 15 ist die „minor (deferred)“-Punkte aus `progress.md` (Tasks 3–14) durchgegangen.
+
+**Erledigt:**
+
+- Task 5: `SEAM_TOL` verweist auf die Kerntoleranz; ein Test hält beide gleich. Doc-Zeile in `angle.rs` umgebrochen.
+- Task 6: `parallel_planes_seed` versucht die Abkürzung nur noch, wenn |bound − gap| ≤ tie.
+- Task 8: Doku von `refind_edge` neu geschrieben (drei Stufen).
+- Task 11: Eine vorhandene, aber unlesbare `config.json` liest sich wie eine alte Datei (Material-Genauigkeit Hoch), eine fehlende wie neu.
+- Task 12: Doku von `fmt_num_min_sig` nennt keine Massen mehr. `SecondaryUnit` baut auf `config::MEASURE_UNIT_IDS` auf.
+- Task 14: `step_speaks_english` lässt die große Tempo-Probe aus. Bitgleich-Test 1-Thread-Pool gegen Standardpool. Grundkörper mit weniger als 8 gekrümmten Flächen rechnen seriell.
+
+**Bewusst nicht gemacht (je ein Satz Begründung):**
+
+- Task 3 (Spindeltorus-Rundreise, `debug_assert` in `LoopUv::increment`, Doku `QuadratureError`, `1.0*h.w`, ders-Tabelle, 10×10 nullen, Kegelrand): reine Test- und Stilpunkte ohne Fehlerbild; ein Umbau im heißen Pfad der Flächenformeln ist kein sicheres Aufräumen.
+- Task 4 (Ellipsen-Abtastung, a/b bis 1e-12, `TOUCH_REL` ohne erzwingenden Test, Abbruch 1e-15): die Werte liegen innerhalb der Anzeige; neue Grenzen ändern gemeldete Fußpunkte.
+- Task 5 (`face_circle` 1e-9, 64 Punkte, Negativtests, `checked_hull`, Ebenheit absolut, doppelte Abtastung): Toleranzen anfassen heißt Erkennung ändern, das ist kein Aufräumen.
+- Task 6 (Abkürzung bei schon vernetzten Flächen, Schwanken um tie, `tessellate_face` O(F·E), Klonen in `contains`, Sehne statt Bogenlänge, Lücke ohne Eckpunkt-Lot): kann innerhalb von tie die gemeldeten Fußpunkte ändern bzw. ist Tempoarbeit ohne Messung.
+- Task 7 (`end_frame` nur im Modellbereich, tiefe Solid-Kopien in anderen Fenstern, `refresh_with`-Test): betrifft andere Arbeitsbereiche; Arc für Isokurven ist für Paket 3 vorgesehen.
+- Task 8 (Stufe 1 ohne Eindeutigkeitsprüfung, Schwerpunkte je Kandidat, dünne Teile ohne Marke, Zwillingsflächen, Move-Feature): bewusste Festlegungen aus dem Review; eine Änderung ändert, welche Auswahl erhalten bleibt.
+- Task 9 (`hit_point` mit Bild-lerp, Profil-Kante nur frontal, `Poll::Lost` ohne Test): Treffer ändern sich in Perspektive; `Poll::Lost` lässt sich nicht auslösen.
+- Task 10 (`Ctx.diag`-Begründung, `mass_counters_for_tests` in der Lib-API): nur Kommentar bzw. dasselbe Muster wie `meshed_faces_for_tests`.
+- Task 11 (Werte der Netz-Prüfung nicht an Zeile gebunden, Zweig Open und Pin-Aufruf ohne Test): reine Testlücken außerhalb des Auftrags von Task 15.
+- Task 12 (STEP-Meldungen in m mit 3 Stellen, Plug-in-Texte mit Einheiten in cm/m, `SecondaryUnit` neben `DisplayUnit`): Verhaltensänderung der Anzeige bzw. Plug-in-Schnittstelle; die beiden Einheitenlisten teilen jetzt nur die Kennungen.
+- Task 13 (Strg-Listen-Test, `unique_name` „X (2) (2)“, `library_source` klont je Bild, Pin-Sortierung, fehlende Objekt-Tests): Namensregel und Pin-Format sind Verhalten, kein Aufräumen.
+- Task 14 (Meldung „gedreht“ bei fehlgeschlagenem Normalisieren, `normalize_outward` ohne Schwelle): Verhaltensänderung im STEP-Import. Handtest-Punkt „MassCache auf allen Kernen, auf Ruckeln achten“ bleibt für den Handtest.
+- 2D-Rechteck-Faltungen (`DVec2`) und die schrittweise Bounds-Struktur in `face_bounds.rs` laufen nicht über `coarse::bounds`: es sind keine 3D-Quader bzw. ein Baustein mit unendlichen Boxen.
+- Übrige Doc-Zeilen über 100 Zeichen in anderen Dateien: vorbestehend, nicht Teil der Messen-Crates.
 
 ## Verschoben
 

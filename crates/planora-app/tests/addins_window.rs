@@ -1231,38 +1231,24 @@ fn katalog_harness_mit(
     h
 }
 
-/// Bilder, bis weder der Katalog noch ein Holen oder Prüfen läuft (höchstens 60 s).
+/// Bilder, bis der Katalog fest ruht ([`Plugins::settled`]: geladen und gezeigt, Details des
+/// gezeigten Eintrags da, kein Holen und kein Prüfen). Die 60 s sind nur ein Fehlerwächter.
+///
+/// [`Plugins::settled`]: planora_app::plugins::Plugins::settled
 fn katalog_warten(h: &mut H) -> Vec<Seen> {
     let start = Instant::now();
-    let busy = |h: &H| {
-        let p = &h.ws.plugins;
-        p.catalog.is_loading()
-            || p.catalog.is_loading_details()
-            || p.is_fetching()
-            || p.is_checking()
-    };
     loop {
         bild(h, vec![]);
-        if !busy(h) {
-            // Ruhe muss halten: mindestens zwei Bilder und 50 ms. Ein eben angekommener Katalog
-            // holt in den nächsten Bildern die Details seines gewählten Eintrags (unter Last
-            // später als einzeln); läuft das, wird weiter gewartet.
-            let ruhe = Instant::now();
-            let mut bilder = 0;
-            loop {
-                let seen = bild(h, vec![]);
-                bilder += 1;
-                if busy(h) {
-                    break;
-                }
-                if bilder >= 2 && ruhe.elapsed() >= Duration::from_millis(50) {
-                    return seen;
-                }
-                std::thread::sleep(Duration::from_millis(5));
+        // Erst ein Bild, das schon im Ruhezustand gezeichnet wurde, zeigt dessen Stand (das
+        // Ergebnis eines Abrufs wird erst nach dem Zeichnen abgeholt).
+        if h.ws.plugins.settled() {
+            let seen = bild(h, vec![]);
+            if h.ws.plugins.settled() {
+                return seen;
             }
         }
         assert!(start.elapsed() < Duration::from_secs(60), "lädt zu lange");
-        std::thread::sleep(Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 
