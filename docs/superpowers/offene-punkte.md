@@ -3626,7 +3626,7 @@ Abweichungen von Fusion und von der Spec:
 - Die Komponentenwahl ist bis Teilprojekt 17 fest eingestellt. — *TP 10 Abschluss: verschoben nach TP 17*
 - „Auswahl neu“ nutzt das Wiederholen-Symbol, weil der Symbolsatz kein Neustart-Symbol hat. — *TP 10 Abschluss: erledigt (Task 9)*
 - Auswahl 2 ist nur in den Umrisslinien heller, die Markierung in der Szene ist gleich. — *TP 10 Abschluss: verschoben nach TP 29*
-- Rundung bei genau .5 geht halb-gerade (12,5 wird „12“); vorbestehend in `fmt_num`. — *TP 10 Abschluss: bleibt eigene Festlegung*
+- Rundung bei genau .5 geht halb-gerade (12,5 wird „12“); vorbestehend in `fmt_num`. — *TP 10 Abschluss: erledigt, Hälften runden vom Nullpunkt weg (12,5 wird 13); Fusion-Vergleich F5 offen*
 - Messen schließt bei anderem Befehl, anderem Wahlmodus oder Werkzeugwechsel. Das ist angenommenes Fusion-Verhalten. — *TP 10 Abschluss: bleibt eigene Festlegung*
 - Winkelbereiche und ΔXYZ-Regeln sind nach Spec umgesetzt, bis der Handtest sie bestätigt. — *TP 10 Abschluss: bleibt eigene Festlegung*
 
@@ -3645,7 +3645,7 @@ Grenzen und Messzeiten:
 - Nach Wechsel von Auswahl 2 bleibt die alte Paar-Linie samt Schild stehen, bis das neue Ergebnis da ist; Kopieren gibt dann noch den alten Wert. — *TP 10 Abschluss: erledigt (Task 9)*
 
 Im Handtest gegen Fusion zu prüfen:
-- Rundung bei genau .5 (12,5). — *TP 10 Abschluss: bleibt eigene Festlegung*
+- Rundung bei genau .5 (12,5). — *TP 10 Abschluss: erledigt, Hälften runden vom Nullpunkt weg (12,5 wird 13); Fusion-Vergleich F5 offen*
 - Schließt Messen in Fusion bei anderem Befehl, Wahlmodus oder Werkzeugwechsel? — *TP 10 Abschluss: bleibt eigene Festlegung*
 - Auswahl 2 nur in den Umrisslinien heller: reicht das? — *TP 10 Abschluss: verschoben nach TP 29*
 - Alte Paar-Linie nach Wechsel von Auswahl 2 und Wert beim Ziehen einer Auswahl. — *TP 10 Abschluss: erledigt (Task 9)*

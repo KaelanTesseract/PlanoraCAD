@@ -33,7 +33,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3626 | Komponentenwahl bis TP 17 fest eingestellt | – | verschoben nach TP 17 |
 | offene-punkte.md:3627 | „Auswahl neu“ nutzt Wiederholen-Symbol statt Neustart-Symbol | P1-2 | erledigt (Task 9: eigenes gezeichnetes Symbol `HandIcon::RestartSelection`; Motiv zur Sichtprüfung im Handtest) |
 | offene-punkte.md:3628 | Auswahl 2 nur in Umrisslinien heller, Szene gleich | – | verschoben nach TP 29 |
-| offene-punkte.md:3629 | Rundung bei genau .5 geht halb-gerade (12,5 wird 12) | P1-23 | bleibt eigene Festlegung (Task 11, F5 nicht belegt: `fmt_num` rundet halb-gerade wie bisher; F5 in „In Fusion nachsehen“) |
+| offene-punkte.md:3629 | Rundung bei genau .5 geht halb-gerade (12,5 wird 12) | P1-23 | erledigt nach Handtest (Commits a6c9b222, 9ac61da6: `fmt_num` rundet Hälften vom Nullpunkt weg, 12,5 wird 13, wie `sketch_view::format_number`; Gleitkommareste zählen nicht mehr, F5 bleibt in „In Fusion nachsehen“) |
 | offene-punkte.md:3630 | Messen schließt bei anderem Befehl, Wahlmodus oder Werkzeugwechsel | Z-10a-1 | bleibt eigene Festlegung (Task 9, F7 nicht belegt; F7 in „In Fusion nachsehen“) |
 | offene-punkte.md:3631 | Winkelbereiche und ΔXYZ-Regeln nach Spec, Handtest steht aus | Z-10a-2 | bleibt eigene Festlegung (Task 9, F8 nicht belegt; F8 in „In Fusion nachsehen“) |
 | offene-punkte.md:3634 | Entartete Richtungen und nicht endliche Hüllen geben 0°/90°/NaN | Z-10a-3 | erledigt (Task 5: Hinweis „Richtung nicht bestimmbar“, nicht endliche Eingaben `Unsupported`) |
@@ -50,7 +50,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3643 | Schreibfehler der Konfiguration werden ignoriert (Lücke, Messen) | P1-35 | erledigt (Task 9: Meldung `measure-settings-not-saved`, auch wenn das Fenster im selben Bild schließt) |
 | offene-punkte.md:3644 | Werte beim Ziehen einer Auswahl kurz weg, exakter Punktvergleich | P1-18 | erledigt (Task 9: alte Werte bis zum neuen Ergebnis, Punktvergleich `same_point` relativ 1e-9) |
 | offene-punkte.md:3645 | Alte Paar-Linie und alter Kopierwert nach Wechsel von Auswahl 2 | P1-25 | erledigt (Task 9: Paarwerte, Linie und Bogen beim Wechsel sofort weg; Kopieren während einer Rechnung gesperrt) |
-| offene-punkte.md:3648 | Handtest: Rundung bei genau .5 gegen Fusion prüfen | P1-23 | bleibt eigene Festlegung (Task 11, F5 nicht belegt; F5 in „In Fusion nachsehen“) |
+| offene-punkte.md:3648 | Handtest: Rundung bei genau .5 gegen Fusion prüfen | P1-23 | erledigt nach Handtest (Hälften vom Nullpunkt weg; F5 in „In Fusion nachsehen“) |
 | offene-punkte.md:3649 | Handtest: schließt Messen in Fusion bei anderem Befehl? | Z-10a-1 | bleibt eigene Festlegung (Task 9, F7 in „In Fusion nachsehen“) |
 | offene-punkte.md:3650 | Handtest: Auswahl 2 nur in Umrisslinien heller, reicht das? | – | verschoben nach TP 29 |
 | offene-punkte.md:3651 | Handtest: alte Paar-Linie und Wert beim Ziehen | P1-25 | erledigt (Task 9: Verhalten mit Tests belegt, siehe P1-18 und P1-25) |
@@ -134,12 +134,16 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 
 Hier sammelt das Paket die Punkte „eigene Festlegung, nicht von Fusion bestätigt“. Dennis vergleicht sie im Handtest in Fusion. Jeder Eintrag hat eine Kennung und einen Satz in eigenen Worten; die Belege stehen in `tp10-abschluss-paket1-fusion.md`. „Nicht belegt“ heißt: Die öffentlichen Hilfeseiten sagen dazu nichts Eindeutiges. „Nicht prüfbar“ heißt: Die Seiten nennen den Gegenstand gar nicht, ein Vergleich ist nur in Fusion selbst möglich. „Nicht aufgeführt“ heißt: Die Seite nennt den Wert nicht in ihrer Liste.
 
+**Eingetragen nach dem Handtest (2026-12-11):**
+
+- F12: Messen mit dem Filter „Körper“ zeigt beim Klick auf einen Körper keine eigenen Körperwerte (Volumen, Fläche), nur die Werte der Auswahl. Ob Fusion hier mehr zeigt, ist nicht belegt; nachsehen.
+
 **Eingetragen von Task 2 (Belege aus der öffentlichen Hilfe):**
 
 - Z-10b-2: Kontextmenü „Physisches Material …“ am Körper; die öffentliche Hilfe kennt nur das Ziehen eines Materials auf den Körper, ein Menüeintrag ist nicht belegt.
 - F1 (P1-1): Welcher Fangpunkt rastet bei Strg beim Messen (3D-Nähe oder Bildschirm-Nähe)? Nicht belegt; Task 9 fängt nach Bildschirmabstand.
 - F2 (P1-3): Körper ganz in einem anderen: Messen zeigt 0 oder den Abstand der Oberflächen? Nicht belegt; Task 4 behält den Abstand der Oberflächen.
-- F5 (P1-23): Rundung bei genau .5 in angezeigten Werten. Nicht belegt; `fmt_num` bleibt halb-gerade (12,5 wird 12), bis Fusion verglichen ist.
+- F5 (P1-23): Rundung bei genau .5 in angezeigten Werten. Nicht belegt. Nach dem Handtest (Schwerpunkt 0,1125 erschien je nach Gleitkommarest als 0,112 oder 0,113) rundet `fmt_num` Hälften vom Nullpunkt weg (12,5 wird 13), wie schon `sketch_view::format_number`. In Fusion nachsehen, ob es dort ebenso rundet.
 - F7 (Z-10a-1): Schließt Messen, wenn ein anderer Befehl, Wahlmodus oder Werkzeugwechsel beginnt? Nicht belegt; Task 9 behält die eigene Festlegung.
 - F8 (Z-10a-2): Wertebereiche der Winkel und Vorzeichen von ΔX/ΔY/ΔZ. Nicht belegt; Winkel und Deltas gelten wie in Spec 10a.
 - F9 (Z-10b-4, Ruling P12): Sind cm, m und ft als Dokumenteinheit in Fusion wirklich wählbar? Nicht aufgeführt: Die öffentliche Liste nennt für Konstruktionen nur Millimeter, Zentimeter und Zoll. Task 12 bietet cm und m trotzdem an (Rückbau: zwei Listeneinträge).
@@ -165,7 +169,7 @@ Task 9 hat F1, F7 und F8 gegen den Stand der Hilfe bestätigt: nicht belegt, das
 
 - F3 (P1-6): Zeigt Fusion für Netzkörper wirklich keine Masse und Dichte? Die Hilfe listet sie dort auf; die Spec nahm das Gegenteil an. Task 11 behält Masse, Volumen und Fläche mit „≈“ und ergänzt Punkte und Ausrichtung.
 - Netzkörper-Eigenschaft „positives Volumen“ (P1-6): Die Hilfe nennt diese Zeile bei den Netzprüfungen; unser Bericht führt kein vorzeichenbehaftetes Volumen, deshalb fehlt sie. Nachsehen, ob sie im Alltag vermisst wird.
-- F5 (P1-23): siehe oben; Rundung bei genau .5 bleibt halb-gerade.
+- F5 (P1-23): siehe oben; seit dem Handtest rundet `fmt_num` Hälften vom Nullpunkt weg.
 - P1-7: Beginnt Fusion mit der Genauigkeit „Niedrig“? Nicht belegt; Task 11 setzt „Niedrig“ für neue Einstellungen (eine vorhandene Datei behält „Hoch“).
 - Z-10a-5: „Min. Abstand“ zweier Kreise ist der echte kürzeste Abstand und nie negativ; ob Fusion bei gekreuzten Zylindern ebenso rechnet, ist nicht verglichen.
 
