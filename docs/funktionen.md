@@ -795,9 +795,9 @@ Dateien mit Krümmungskammanalysen haben ebenfalls das Dateiformat 34.
 
 ## Querschnittanalyse
 
-**Status:** fertig als Teilprojekt 10c, mit den Nacharbeiten aus „TP 10 Abschluss, Paket 2“. Es läuft unter Windows und Ubuntu gleich. Der Handtest steht noch aus.
+**Status:** fertig als Teilprojekt 10c, mit den Nacharbeiten aus „TP 10 Abschluss, Paket 2“. Ubuntu wird unterstützt. Der Handtest steht noch aus.
 
-**Bedienung:** „Prüfen → Querschnittanalyse …“ öffnet das Fenster. Du wählst eine ebene Fläche oder eine Konstruktionsebene, stellst Abstand und Winkel ein (auch mit den Griffen in der Ansicht: Pfeil für den Abstand, Bogen für den Winkel, beide gleichzeitig sichtbar), kehrst bei Bedarf die Seite um und wählst Schnittfarbe und Schraffur. Die Vorschau folgt sofort, auch beim Ziehen. Mit OK legst du die Analyse im Ordner „Analyse“ an. Das Auge am Ordner blendet genau einen Querschnitt ein. Mit „Messen“ misst du an den Schnittkanten, mit Strg rastest du auf Fangpunkte ein, zum Beispiel auf die Mitte eines Kreises. So misst du etwa die Wandstärke eines Rohrs. Geschlossene Netzkörper werden im Schnitt gefüllt, offene nicht. Beim Speichern und Laden bleiben alle sichtbaren Querschnitte sichtbar, es schneidet der erste.
+**Bedienung:** „Prüfen → Querschnittanalyse …“ öffnet das Fenster. Du wählst eine ebene Fläche, eine Grundebene oder eine Konstruktionsebene, stellst Abstand und Winkel ein (auch mit den Griffen in der Ansicht: Pfeil für den Abstand, Bogen für den Winkel, beide gleichzeitig sichtbar), kehrst bei Bedarf die Seite um und wählst Schnittfarbe und Schraffur. Die Vorschau folgt sofort, auch beim Ziehen. Mit OK legst du die Analyse im Ordner „Analyse“ an. Das Auge am Ordner blendet genau einen Querschnitt ein. Mit „Messen“ misst du an den Schnittkanten, mit Strg rastest du auf Fangpunkte ein, zum Beispiel auf die Mitte eines Kreises. So misst du etwa die Wandstärke eines Rohrs. Geschlossene Netzkörper werden im Schnitt gefüllt, offene nicht. Beim Speichern und Laden bleiben alle sichtbaren Querschnitte sichtbar, es schneidet der erste.
 
 **Grenzen:**
 - Die Drehachse des Winkels ist die Welt-X-Achse (sonst Welt-Y), nach der Rechte-Hand-Regel. Das ist eine eigene Festlegung.
@@ -814,14 +814,16 @@ Mehr dazu in `docs/superpowers/offene-punkte.md` (Abschnitt 10c).
 
 ## Interferenz
 
-**Status:** fertig als Teilprojekt 10d, mit den Nacharbeiten aus „TP 10 Abschluss, Paket 2“. Es läuft unter Windows und Ubuntu gleich.
+**Status:** fertig als Teilprojekt 10d, mit den Nacharbeiten aus „TP 10 Abschluss, Paket 2“. Ubuntu wird unterstützt.
 
-**Bedienung:** „Prüfen → Interferenz …“ öffnet das Fenster. Du wählst mindestens zwei Körper in der Ansicht oder im Browser und startest „Berechnen“. Das Ergebnisfenster listet jedes überschneidende Paar mit Volumen und zeigt die Überschneidungen halbdurchsichtig in der Ansicht. Berührende Flächen zählst du auf Wunsch mit. Nichts davon wird gespeichert. Berührungen an Rundungen (Torus) und an Freiformflächen werden jetzt erkannt. Netzkörper und ausgeblendete Körper werden mitgeprüft. Kann der Kernel kein Volumen berechnen, rechnet das Programm über die Differenz oder die Vereinigung nach. Überlappungen, die kleiner sind als ein Bruchteil der gemeinsamen Hüllbox, zählen als Berührung.
+**Bedienung:** „Prüfen → Interferenz …“ öffnet das Fenster. Du wählst mindestens zwei Körper in der Ansicht oder im Browser und startest „Berechnen“. Das Ergebnisfenster listet jedes überschneidende Paar mit Volumen und zeigt die Überschneidungen halbdurchsichtig in der Ansicht. Berührende Flächen zählst du auf Wunsch mit. Nichts davon wird gespeichert. Berührungen an Rundungen (Torus) und an Freiformflächen werden jetzt erkannt. Netzkörper und ausgeblendete Körper werden mitgeprüft. Kann der Kernel kein Volumen berechnen, rechnet das Programm über die Differenz oder die Vereinigung nach. Überlappungen, die dünner sind als eine Schicht von zehn Standardtoleranzen (1e-5 mm) über der gemeinsamen Fläche, zählen als Berührung, mindestens aber unter 1e-6 mm³.
 
 **Grenzen:**
 - Der Knopf „Zurück“ im Ergebnisfenster ist eine eigene Festlegung; ob Fusion ihn hat, ist nicht belegt (F3).
 - Bei Netzkörpern zeigt die Zeile nur „Netzüberschneidung“ ohne Volumen. Eine reine Berührung zweier Netzkörper zählt nicht als Überschneidung. Ob Fusion Netzkörper und ausgeblendete Körper prüft, ist nicht belegt (F4, F5).
-- Berührungen an gekippten Rundungen gegeneinander werden nur mit einem Hinweis gemeldet. Winzige flächige Berührungen unter einem Achtel der Fläche je Richtung können übersehen werden.
+- Berührungen an gekippten Rundungen gegeneinander werden nur mit einem Hinweis gemeldet. Beim Hinweis für Freiformflächen prüft das Programm ein Raster von 9 mal 9 Punkten; eine Freiformfläche, die nur in einem Bruchteil unter einem Achtel je Richtung an einer anderen Fläche anliegt, kann übersehen werden.
+- Der Ersatzweg über Differenz oder Vereinigung ist nur durch einen Einzeltest belegt; ein echtes Paar, das ihn braucht, ist nicht bekannt.
+- Paare aus einem exakten Körper und einem Netzkörper rechnen mit dem Anzeigenetz des exakten Körpers und sind deshalb leicht ungenau. Ein Netzkörper mit gekürzter Anzeige wird nur mit den gezeigten Dreiecken geprüft.
 - Die halbdurchsichtige Darstellung und ihre Farben sind eigene Lösungen und wandern nach Teilprojekt 29.
 - Die Komponentenwahl kommt mit den Komponenten (Teilprojekt 17).
 - Der Plug-in-Befehl `model.interference` rechnet noch mit dem einfachen `boolean`; die Umstellung kommt mit der Plug-in-Schnittstelle nach Version 1.1.
