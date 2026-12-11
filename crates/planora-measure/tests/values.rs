@@ -1008,8 +1008,10 @@ fn profile_with_reversed_first_curve_has_the_right_area() {
     assert!((a - want).abs() <= 1e-12 * want, "{a} statt {want}");
 }
 
-/// Dreieck aus drei Stücken, das erste und das letzte rückwärts: Die Schleife wird über alle drei
-/// Stücke aneinandergereiht, die Fläche ist 50.
+/// Dreieck aus drei Stücken in der Reihenfolge Grundlinie, Hypotenuse, linke Kante. Die Schleife
+/// läuft Grundlinie, linke Kante, Hypotenuse; nur das mittlere Stück der Liste (die Hypotenuse)
+/// liegt also gegen die Listenrichtung und steht vor dem Stück, das davor anschließen muss. Die
+/// Schleife wird über alle drei Stücke aneinandergereiht, die Fläche ist 50.
 #[test]
 fn profile_with_three_pieces_two_reversed_has_the_right_area() {
     let p = |x: f64, y: f64| DVec3::new(x, y, 0.0);

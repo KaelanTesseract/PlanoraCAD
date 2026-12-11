@@ -1,6 +1,6 @@
 # TP 10 Abschluss, Paket 1: Bestandsliste (Messen 10a, Material 10b)
 
-Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b ab Z. 3706) und die Nicht-Ziele der Teilprojekt-Specs. Jede Zeile bekommt einen Punkt dieses Pakets. Grundlage ist die Spec `specs/2026-12-10-tp10-abschluss-design.md`.
+Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b ab Z. 3706) und die Nicht-Ziele der Teilprojekt-Specs. Jede Zeile trägt in „Paket-Punkt“ eine Kennung (`P1-n`, `Z-10a-n`, `Z-10b-n`) oder einen Strich: Der Strich steht bei Entscheidungen, die kein offener Punkt sind, und bei Punkten, die in ein anderes Teilprojekt wandern. Grundlage ist die Spec `specs/2026-12-10-tp10-abschluss-design.md`.
 
 **Spalten:** Quelle (Datei:Zeile) | Kurztext | Paket-Punkt | Status.
 
@@ -66,7 +66,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3662 | Klemmtest-Mutationsprobe, Warm-Test-Speicher, Strg/Umschalt im Fenster | Z-10a-6 | erledigt (Task 6: Warm-Test prüft den Speicher, Tempotest mit genau 490 Flächen; Task 9: Mutationsprobe gemacht, `labels_stay_inside_the_viewport` ohne Klemmen rot; Task 15: Strg rastet ein, Umschalt blendet Fangsymbole aus und wählt das ganze Element, mit echten Tastenereignissen im Fenster) |
 | offene-punkte.md:3663 | Doppelter Code: Sehnenformel, `to2`, Hüllquader-Faltung, Einheitenlisten | P1-34 | erledigt (Task 15: Sehnenformel nur in `closest`, `region::to2`, alle 3D-Hüllquader über `coarse::bounds`, Einheitenliste `config::MEASURE_UNIT_IDS` als Grundlage von `SecondaryUnit`) |
 | offene-punkte.md:3664 | Wackeltest `install_button_starts_link_install` zeitabhängig | P1-37 | erledigt (Task 15: `katalog_warten` wartet auf `Plugins::settled()` statt auf Bilder und Ruhezeit; 20 Läufe in Folge grün) |
-| offene-punkte.md:3712 | Material färbt den Körper nicht (Erscheinungsbild prüfen) | Z-10b-1 | erledigt (Erscheinungsbild, durch F10 bestätigt) |
+| offene-punkte.md:3712 | Material färbt den Körper nicht (Erscheinungsbild prüfen) | Z-10b-1 | erledigt (Erscheinungsbild; F10 bestätigt nur, dass ein Material die Farbe des Körpers bestimmt, mehr belegt es nicht) |
 | offene-punkte.md:3713 | Material nur je Körper, Standardmaterial je Dokument | – | verschoben nach TP 17 |
 | offene-punkte.md:3714 | Netzkörper bekommen Näherungswerte mit „≈“, Fusion zeigt nur Netzangaben | P1-6 | teilweise erledigt (Task 11, F3: Die Fusion-Hilfe nennt für Netzkörper auch Fläche, Dichte, Masse und Volumen, die Annahme „nur Netzangaben“ ist also nicht belegt; die Näherung „≈“ bleibt. Ergänzt sind die belegten Netzangaben Punkte und Ausrichtung; „positives Volumen“ fehlt, weil der Bericht kein vorzeichenbehaftetes Volumen führt; F3 in „In Fusion nachsehen“) |
 | offene-punkte.md:3715 | Rechtsklick „Physisches Material …“ zusätzlich zu Fusion | Z-10b-2 | bleibt eigene Festlegung (F6 nicht belegt) |
@@ -89,7 +89,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 | offene-punkte.md:3734 | Fangen beim Messen: Symbol gewinnt vor dem, was dahinter liegt | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:3735 | `MassError::NotMeasurable` für nicht integrierbare Flächen | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:3736 | `BodyMass::combine` bezieht Tensor auf mittlere Dichte | – | Entscheidung, kein offener Punkt |
-| offene-punkte.md:3737 | Einheiten cm und m gebaut, aber nicht erreichbar | Z-10b-4 | offen |
+| offene-punkte.md:3737 | Einheiten cm und m gebaut, aber nicht erreichbar | Z-10b-4 | erledigt (Task 12: „Datei → Einstellungen …“ → „Darstellung“ → „Maßeinheit“ bietet Millimeter, Zentimeter, Meter und Zoll; Längen, Flächen, Volumen, Masse und Schwerpunkt folgen; Zeichnungen bleiben bei Millimeter/Zoll, siehe `offene-punkte.md`, Abschnitt „Vorgemerkt für andere Teilprojekte“) |
 | offene-punkte.md:3737 | Eigenschaftenfeld zeigt für Volumen und Fläche zwei statt drei Stellen | P1-12 | erledigt (Task 11: Volumen und Fläche im Eigenschaftenfeld über `fmt3`, drei Nachkommastellen, Einheiten aus `current_mass_units`) |
 | offene-punkte.md:3738 | Netzkörper: innen gekehrtes Netz zählt wie Körper, offenes Netz Näherung | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:3742 | Laufzeit Grundkörper unter 5 ms gemessen, Ziel erreicht | – | erledigt (Ziel erreicht) |
@@ -132,38 +132,53 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (10a ab Z. 3614, 10b a
 
 ## In Fusion nachsehen
 
-Hier sammelt das Paket die Punkte „eigene Festlegung, nicht von Fusion bestätigt“, für die sich kein Beleg findet. Dennis vergleicht sie im Handtest in Fusion. Aktuell noch leer; die Tasks tragen ihre Punkte hier ein (mit Kennung und einem Satz in eigenen Worten).
+Hier sammelt das Paket die Punkte „eigene Festlegung, nicht von Fusion bestätigt“. Dennis vergleicht sie im Handtest in Fusion. Jeder Eintrag hat eine Kennung und einen Satz in eigenen Worten; die Belege stehen in `tp10-abschluss-paket1-fusion.md`. „Nicht belegt“ heißt: Die öffentlichen Hilfeseiten sagen dazu nichts Eindeutiges. „Nicht prüfbar“ heißt: Die Seiten nennen den Gegenstand gar nicht, ein Vergleich ist nur in Fusion selbst möglich. „Nicht aufgeführt“ heißt: Die Seite nennt den Wert nicht in ihrer Liste.
 
-Eingetragen von Task 2 (Belege: `tp10-abschluss-paket1-fusion.md`):
+**Eingetragen von Task 2 (Belege aus der öffentlichen Hilfe):**
 
 - Z-10b-2: Kontextmenü „Physisches Material …“ am Körper; die öffentliche Hilfe kennt nur das Ziehen eines Materials auf den Körper, ein Menüeintrag ist nicht belegt.
-- F1: Welcher Fangpunkt rastet bei Strg beim Messen (3D-Nähe oder Bildschirm-Nähe)?
-- F2: Körper ganz in einem anderen: Messen zeigt 0 oder den Abstand der Oberflächen? (P1-3; Task 4 behält den Abstand der Oberflächen.)
-- F5: Rundung bei genau .5 in angezeigten Werten.
-- F7: Schließt Messen, wenn ein anderer Befehl oder Wahlmodus beginnt?
-- F8: Wertebereiche der Winkel und Vorzeichen von ΔX/ΔY/ΔZ.
+- F1 (P1-1): Welcher Fangpunkt rastet bei Strg beim Messen (3D-Nähe oder Bildschirm-Nähe)? Nicht belegt; Task 9 fängt nach Bildschirmabstand.
+- F2 (P1-3): Körper ganz in einem anderen: Messen zeigt 0 oder den Abstand der Oberflächen? Nicht belegt; Task 4 behält den Abstand der Oberflächen.
+- F5 (P1-23): Rundung bei genau .5 in angezeigten Werten. Nicht belegt; `fmt_num` bleibt halb-gerade (12,5 wird 12), bis Fusion verglichen ist.
+- F7 (Z-10a-1): Schließt Messen, wenn ein anderer Befehl, Wahlmodus oder Werkzeugwechsel beginnt? Nicht belegt; Task 9 behält die eigene Festlegung.
+- F8 (Z-10a-2): Wertebereiche der Winkel und Vorzeichen von ΔX/ΔY/ΔZ. Nicht belegt; Winkel und Deltas gelten wie in Spec 10a.
+- F9 (Z-10b-4, Ruling P12): Sind cm, m und ft als Dokumenteinheit in Fusion wirklich wählbar? Nicht aufgeführt: Die öffentliche Liste nennt für Konstruktionen nur Millimeter, Zentimeter und Zoll. Task 12 bietet cm und m trotzdem an (Rückbau: zwei Listeneinträge).
+- F4 (P1-8): Stimmen unsere Dichten mit der Fusion-Bibliothek überein (Abweichung über 1 %)? Nicht prüfbar, weil die Hilfe weder Klassen noch Dichten nennt. Korrigiert wird nur mit einer öffentlichen Nicht-Autodesk-Quelle (Ruling P14, bewusste Abweichung von Spec Z. 103); Task 13 hat keinen Wert geändert.
+- F11 (Z-10b-3): Färbt Fusion gewählte oder beim Ziehen getroffene Körper ganz ein? Nicht belegt; Task 13 färbt jede Fläche in der Auswahlfarbe, Netzkörper behalten den Umriss.
+- F10 (Z-10b-1): Nur bestätigt, dass ein physisches Material die Farbe des Körpers festlegt. Wie genau es aussieht (Glanz, Helligkeit, Vorrang vor dem Erscheinungsbild), belegt die Seite nicht; Z-10b-1 bleibt „erledigt (Erscheinungsbild)“.
 
-Bestätigt von Task 9: F1 (P1-1), F7 (Z-10a-1) und F8 (Z-10a-2) sind nicht belegt; das Messen behält dafür seine eigene Festlegung (Strg rastet auf den im Bild nächsten Fangpunkt, Messen endet bei anderem Befehl, Wahlmodus oder Werkzeug, Winkel und Deltas wie in Spec 10a).
-- F9: Sind cm/m/ft als Dokumenteinheit wirklich wählbar (öffentlich nur mm, cm, in belegt)?
-- F4/F11: Dichten der Materialbibliothek und Körper-Hervorhebung bei Auswahl; öffentlich nicht beschrieben.
+Task 9 hat F1, F7 und F8 gegen den Stand der Hilfe bestätigt: nicht belegt, das Messen behält seine eigenen Festlegungen (Strg rastet auf den im Bild nächsten Fangpunkt; Messen endet bei anderem Befehl, Wahlmodus oder Werkzeug; Winkel und Deltas wie in Spec 10a).
 
-Eingetragen von Task 13:
+**Eingetragen von Task 9:**
 
-- F4 (P1-8): Stimmen unsere Dichten mit der Fusion-Bibliothek überein (Abweichung über 1 %)? Korrigiert wird nur mit einer öffentlichen Nicht-Autodesk-Quelle (Ruling P14, bewusste Abweichung von Spec Z. 103).
-- F11 (Z-10b-3): Färbt Fusion gewählte oder beim Ziehen getroffene Körper ganz ein? Task 13 färbt jede Fläche in der Auswahlfarbe, Netzkörper behalten den Umriss.
-- P1-15: Heißt der Eintrag in Fusion „Aus Bibliothek aktualisieren“ und gibt es ihn nur bei Materialien mit Bibliothekseintrag?
-- P1-10: Löscht Fusion bei Entf alle gewählten Körper samt ausgeblendeter und Netzkörper in einem Schritt?
+- P1-33: Kante, Ecke oder Skizzenkurve hinter einem Profil gewinnt nicht gegen das Profil (Abstand zur Skizzenebene, bei Gleichstand die Kante). Ein Profil ohne Tiefe zeigt den Hinweis „Das Profil hat keine Tiefe.“.
+- P1-18: Beim Ziehen oder Neuberechnen derselben Auswahl bleiben die alten Werte stehen, bis das neue Ergebnis da ist; ein neuer Klick leert sofort.
+- P1-4: Nach einer Neuberechnung findet Messen Flächen und Kanten über Kennung, Flächenmarke, dann Art und Lage (innerhalb 1 % der Diagonale) wieder; ist das nicht eindeutig, wird die Auswahl mit einem Hinweis geleert.
 
-Eingetragen von Task 10 (eigene Festlegungen, in den Belegen nicht beschrieben):
+**Eingetragen von Task 10 (eigene Festlegungen, in den Belegen nicht beschrieben):**
 
 - P1-13: Ist ein ausgeblendeter Schwerpunkt beim Messen wählbar, und bleibt eine Auswahl beim Ausblenden stehen? (Task 10: nicht wählbar, die Auswahl wird leer.)
-- P1-14: Motiv des Menüsymbols „Schwerpunkt“ (Task 10: eigene Zeichnung, Kreis mit zwei gefüllten Vierteln).
+- P1-14: Motiv des Menüsymbols „Schwerpunkt“ (Task 10: eigene Zeichnung, Kreis mit zwei gefüllten Vierteln). Gleiches gilt für das Symbol „Auswahl neu“ (P1-2, Task 9).
 - P1-35: Meldung an der Grenze der Analysen (Task 10: eigener Text `analysis-limit-reached`).
 
-Eingetragen von Task 11 (F3 und F5 in den Belegen nicht so belegt, wie die Spec annimmt):
+**Eingetragen von Task 11 (F3 und F5 in den Belegen nicht so belegt, wie die Spec annimmt):**
 
-- F3 (P1-6): Zeigt Fusion für Netzkörper wirklich keine Masse und Dichte? Die Hilfe listet sie dort auf; die Spec nahm das Gegenteil an. Task 11 behält Masse, Volumen und Fläche mit „≈“ und ergänzt Punkte und Ausrichtung. Offen: „positives Volumen“ als Zeile.
-- F5 (P1-23): Rundung bei genau .5 bleibt halb-gerade (12,5 wird 12), bis Fusion verglichen ist.
+- F3 (P1-6): Zeigt Fusion für Netzkörper wirklich keine Masse und Dichte? Die Hilfe listet sie dort auf; die Spec nahm das Gegenteil an. Task 11 behält Masse, Volumen und Fläche mit „≈“ und ergänzt Punkte und Ausrichtung.
+- Netzkörper-Eigenschaft „positives Volumen“ (P1-6): Die Hilfe nennt diese Zeile bei den Netzprüfungen; unser Bericht führt kein vorzeichenbehaftetes Volumen, deshalb fehlt sie. Nachsehen, ob sie im Alltag vermisst wird.
+- F5 (P1-23): siehe oben; Rundung bei genau .5 bleibt halb-gerade.
+
+**Eingetragen von Task 12 (Einheiten cm und m):**
+
+- Fläche, Volumen und Trägheit zeigen in Metern mindestens drei gültige Ziffern (höchstens neun Nachkommastellen), damit kleine Werte nicht als 0 erscheinen; Längen bleiben bei drei bzw. fünf Nachkommastellen. Wie Fusion in Metern rundet, ist nicht belegt.
+- Masse, Dichte und Schwerpunkt behalten drei Nachkommastellen. In Metern zeigt die Masse kleiner Teile in kg deshalb wenige Ziffern (Rundung der Masse in kg). Ob Fusion kleine Massen genauer zeigt, ist nicht belegt; nachsehen.
+- Zeichnungen bleiben bei Millimeter/Zoll, und Plug-ins sehen in cm und m Millimeter (siehe `offene-punkte.md`).
+
+**Eingetragen von Task 13:**
+
+- P1-15: Heißt der Eintrag in Fusion „Aus Bibliothek aktualisieren“ und gibt es ihn nur bei Materialien mit Bibliothekseintrag?
+- P1-10: Löscht Fusion bei Entf alle gewählten Körper samt ausgeblendeter und Netzkörper in einem Schritt?
+- P1-35 (Direktzuweisung): Ein Material direkt auf einen Körper zu ziehen beendet bei uns die Strg-Liste (Ruling, nach der Beschreibung der Quelle); Fusion hat dafür keinen Beleg.
+- P1-35 (doppelte Namen): Eine handbearbeitete Datei mit doppelten Materialnamen bekommt „ (2)“, „ (3)“ …; eigene Regel.
 
 ## Kleinpunkte der Reviews (Task 15)
 

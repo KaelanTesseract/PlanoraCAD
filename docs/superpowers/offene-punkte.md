@@ -3614,54 +3614,54 @@ Kurzentwurf `specs/2026-11-23-punkt8-reste-design.md`, Plan `plans/2026-11-23-pu
 ## Messen 10a (2026-11-25, Zweig feature/messen)
 
 Abweichungen von Fusion und von der Spec:
-- „Min. Abstand“ zweier Kreise ist der echte kürzeste Abstand und nie negativ (nach dem Handtest geändert, Spec §12.7 angepasst): vorher galt Mittenabstand − r₁ − r₂, beim Rohr R 20/R 5 also −25 mm statt 15 mm. Bei Zylindern zählt der Achsabstand als Mittenabstand; für gekreuzte Zylinder ist der Wert damit eine Näherung wie vorher. Gegen echtes Fusion nicht verglichen.
-- Erste Messung eines großen Körpers dauert kalt rund 350 ms (frühe Messung 383–433 ms bei 2×490 Flächen, Lochplatte 33 ms); warm höchstens rund 90 ms. Grund: Tessellieren bei Sehne 0,01 ist vorgegeben. Die Rechnung läuft im Hintergrund, das Fenster friert nicht; das Grobnetz von Auswahl 1 wird beim Klick vorgewärmt.
-- Flächeninhalt analytischer Flächen per Green/Romberg statt über Dreiecke (genauer, Spec sah Dreiecke vor).
-- Flächeninhalt knotenreicher Freiformflächen: 20–145 ms (Release) statt unter 20 ms; das Spec-Ziel gilt für einfache Paare. Der Wert erscheint bei großen STEP-Flächen etwas später.
-- Abweichung je Teilstück gerichtet gemessen statt pauschaler Sehne; die untere Schranke bleibt garantiert. Sie nimmt an, dass die Abtastung der Freiformteile passt (Faktor ×1,5 bei Sehnenabweichung, ×2 bei Bauchung).
-- Ein Körper ganz in einem anderen misst den Abstand Oberfläche–Oberfläche (größer 0), nicht 0. Fusion misst zwischen Geometrie, nicht Volumen.
-- Face- und Edge-Nummern können nach einer Neuberechnung eine andere Fläche meinen. Fusion folgt der Topologie, wir noch nicht.
-- Kreise und Zylinder, die per STEP als NURBS kommen, werden nicht als Kreis/Radius erkannt.
-- Spec §12.2 (Treffpunkt auf der Fläche) entfällt: Strg wählt den Fangpunkt nach Bildschirmabstand, nicht nach 3D-Nähe.
-- Die Komponentenwahl ist bis Teilprojekt 17 fest eingestellt.
-- „Auswahl neu“ nutzt das Wiederholen-Symbol, weil der Symbolsatz kein Neustart-Symbol hat.
-- Auswahl 2 ist nur in den Umrisslinien heller, die Markierung in der Szene ist gleich.
-- Rundung bei genau .5 geht halb-gerade (12,5 wird „12“); vorbestehend in `fmt_num`.
-- Messen schließt bei anderem Befehl, anderem Wahlmodus oder Werkzeugwechsel. Das ist angenommenes Fusion-Verhalten.
-- Winkelbereiche und ΔXYZ-Regeln sind nach Spec umgesetzt, bis der Handtest sie bestätigt.
+- „Min. Abstand“ zweier Kreise ist der echte kürzeste Abstand und nie negativ (nach dem Handtest geändert, Spec §12.7 angepasst): vorher galt Mittenabstand − r₁ − r₂, beim Rohr R 20/R 5 also −25 mm statt 15 mm. Bei Zylindern zählt der Achsabstand als Mittenabstand; für gekreuzte Zylinder ist der Wert damit eine Näherung wie vorher. Gegen echtes Fusion nicht verglichen. — *TP 10 Abschluss: erledigt (Task 4)*
+- Erste Messung eines großen Körpers dauert kalt rund 350 ms (frühe Messung 383–433 ms bei 2×490 Flächen, Lochplatte 33 ms); warm höchstens rund 90 ms. Grund: Tessellieren bei Sehne 0,01 ist vorgegeben. Die Rechnung läuft im Hintergrund, das Fenster friert nicht; das Grobnetz von Auswahl 1 wird beim Klick vorgewärmt. — *TP 10 Abschluss: erledigt (Task 6)*
+- Flächeninhalt analytischer Flächen per Green/Romberg statt über Dreiecke (genauer, Spec sah Dreiecke vor). — *TP 10 Abschluss: Entscheidung, kein offener Punkt*
+- Flächeninhalt knotenreicher Freiformflächen: 20–145 ms (Release) statt unter 20 ms; das Spec-Ziel gilt für einfache Paare. Der Wert erscheint bei großen STEP-Flächen etwas später. — *TP 10 Abschluss: erledigt (Task 3)*
+- Abweichung je Teilstück gerichtet gemessen statt pauschaler Sehne; die untere Schranke bleibt garantiert. Sie nimmt an, dass die Abtastung der Freiformteile passt (Faktor ×1,5 bei Sehnenabweichung, ×2 bei Bauchung). — *TP 10 Abschluss: Entscheidung, kein offener Punkt*
+- Ein Körper ganz in einem anderen misst den Abstand Oberfläche–Oberfläche (größer 0), nicht 0. Fusion misst zwischen Geometrie, nicht Volumen. — *TP 10 Abschluss: bleibt eigene Festlegung*
+- Face- und Edge-Nummern können nach einer Neuberechnung eine andere Fläche meinen. Fusion folgt der Topologie, wir noch nicht. — *TP 10 Abschluss: erledigt (Task 8)*
+- Kreise und Zylinder, die per STEP als NURBS kommen, werden nicht als Kreis/Radius erkannt. — *TP 10 Abschluss: erledigt (Task 5)*
+- Spec §12.2 (Treffpunkt auf der Fläche) entfällt: Strg wählt den Fangpunkt nach Bildschirmabstand, nicht nach 3D-Nähe. — *TP 10 Abschluss: bleibt eigene Festlegung*
+- Die Komponentenwahl ist bis Teilprojekt 17 fest eingestellt. — *TP 10 Abschluss: verschoben nach TP 17*
+- „Auswahl neu“ nutzt das Wiederholen-Symbol, weil der Symbolsatz kein Neustart-Symbol hat. — *TP 10 Abschluss: erledigt (Task 9)*
+- Auswahl 2 ist nur in den Umrisslinien heller, die Markierung in der Szene ist gleich. — *TP 10 Abschluss: verschoben nach TP 29*
+- Rundung bei genau .5 geht halb-gerade (12,5 wird „12“); vorbestehend in `fmt_num`. — *TP 10 Abschluss: bleibt eigene Festlegung*
+- Messen schließt bei anderem Befehl, anderem Wahlmodus oder Werkzeugwechsel. Das ist angenommenes Fusion-Verhalten. — *TP 10 Abschluss: bleibt eigene Festlegung*
+- Winkelbereiche und ΔXYZ-Regeln sind nach Spec umgesetzt, bis der Handtest sie bestätigt. — *TP 10 Abschluss: bleibt eigene Festlegung*
 
 Grenzen und Messzeiten:
-- Entartete Richtungen geben 0°/90° ohne Hinweis; unendliche Hüllen ergeben NaN (nur entartete Eingaben).
-- Bei Koordinaten über 1e4 mm liegt die Sehnen-Untergrenze über 0,01 und der Cache greift daneben; die warm-Doku ist dort ungenau.
-- Berührung wird über ein globales Flag zu 0; streifende Berührung bleibt bei etwa 1e-15.
-- Die Randkurven eines Profils gelten als eben; der Hüllquader ungenauer Flächen ist nur geschätzt.
-- Stammfunktionen ohne Betrag (Kegel über die Spitze, Spindeltorus); `rule(n)` fällt still auf 16 zurück.
-- Fußpunkt außerhalb gibt nur den Rand; bei Torus und Innenzylinder können weitere innere Minima fehlen. Kegel-Fuß jenseits der Spitze ungeprüft. Feste 256 Abtastungen bei Ellipse und NURBS.
-- Zuwächse an Freiform-Polen bei schrägem Rand werden übersprungen (Fehler etwa h³ je Stufe).
-- Punkte, Ebenen und Körper haben keinen Umriss, nur Markierung; Schilder können nach dem Klemmen an den Ansichtsrand wieder überlappen.
-- Bei jeder Änderung werden Netzkopie und Elemente im UI-Thread neu gebaut; in der offenen Skizze startet jede Änderung die Messung neu.
-- Beschriftungen bleiben beim Sprachwechsel bis zur nächsten Rechnung alt; Schreibfehler der Konfiguration werden ignoriert.
-- Werte einer verschobenen Auswahl sind beim Ziehen kurz weg; der exakte Punktvergleich löst unnötige Neustarts aus.
-- Nach Wechsel von Auswahl 2 bleibt die alte Paar-Linie samt Schild stehen, bis das neue Ergebnis da ist; Kopieren gibt dann noch den alten Wert.
+- Entartete Richtungen geben 0°/90° ohne Hinweis; unendliche Hüllen ergeben NaN (nur entartete Eingaben). — *TP 10 Abschluss: erledigt (Task 5)*
+- Bei Koordinaten über 1e4 mm liegt die Sehnen-Untergrenze über 0,01 und der Cache greift daneben; die warm-Doku ist dort ungenau. — *TP 10 Abschluss: erledigt (Task 4)*
+- Berührung wird über ein globales Flag zu 0; streifende Berührung bleibt bei etwa 1e-15. — *TP 10 Abschluss: erledigt (Task 4)*
+- Die Randkurven eines Profils gelten als eben; der Hüllquader ungenauer Flächen ist nur geschätzt. — *TP 10 Abschluss: erledigt (Task 5, 6)*
+- Stammfunktionen ohne Betrag (Kegel über die Spitze, Spindeltorus); `rule(n)` fällt still auf 16 zurück. — *TP 10 Abschluss: erledigt (Task 3)*
+- Fußpunkt außerhalb gibt nur den Rand; bei Torus und Innenzylinder können weitere innere Minima fehlen. Kegel-Fuß jenseits der Spitze ungeprüft. Feste 256 Abtastungen bei Ellipse und NURBS. — *TP 10 Abschluss: erledigt (Task 4)*
+- Zuwächse an Freiform-Polen bei schrägem Rand werden übersprungen (Fehler etwa h³ je Stufe). — *TP 10 Abschluss: erledigt (Task 3)*
+- Punkte, Ebenen und Körper haben keinen Umriss, nur Markierung; Schilder können nach dem Klemmen an den Ansichtsrand wieder überlappen. — *TP 10 Abschluss: verschoben nach TP 29; erledigt (Task 9)*
+- Bei jeder Änderung werden Netzkopie und Elemente im UI-Thread neu gebaut; in der offenen Skizze startet jede Änderung die Messung neu. — *TP 10 Abschluss: erledigt (Task 7)*
+- Beschriftungen bleiben beim Sprachwechsel bis zur nächsten Rechnung alt; Schreibfehler der Konfiguration werden ignoriert. — *TP 10 Abschluss: erledigt (Task 9)*
+- Werte einer verschobenen Auswahl sind beim Ziehen kurz weg; der exakte Punktvergleich löst unnötige Neustarts aus. — *TP 10 Abschluss: erledigt (Task 9)*
+- Nach Wechsel von Auswahl 2 bleibt die alte Paar-Linie samt Schild stehen, bis das neue Ergebnis da ist; Kopieren gibt dann noch den alten Wert. — *TP 10 Abschluss: erledigt (Task 9)*
 
 Im Handtest gegen Fusion zu prüfen:
-- Rundung bei genau .5 (12,5).
-- Schließt Messen in Fusion bei anderem Befehl, Wahlmodus oder Werkzeugwechsel?
-- Auswahl 2 nur in den Umrisslinien heller: reicht das?
-- Alte Paar-Linie nach Wechsel von Auswahl 2 und Wert beim Ziehen einer Auswahl.
-- Face-/Edge-Nummern nach Neuberechnung.
-- Strg-Fang nach Bildschirmabstand statt 3D-Nähe und Hover bei Punkten und Profilen.
-- Winkelbereiche und ΔXYZ-Regeln.
-- Körper ganz in einem anderen: Abstand größer 0 wie in Fusion?
+- Rundung bei genau .5 (12,5). — *TP 10 Abschluss: bleibt eigene Festlegung*
+- Schließt Messen in Fusion bei anderem Befehl, Wahlmodus oder Werkzeugwechsel? — *TP 10 Abschluss: bleibt eigene Festlegung*
+- Auswahl 2 nur in den Umrisslinien heller: reicht das? — *TP 10 Abschluss: verschoben nach TP 29*
+- Alte Paar-Linie nach Wechsel von Auswahl 2 und Wert beim Ziehen einer Auswahl. — *TP 10 Abschluss: erledigt (Task 9)*
+- Face-/Edge-Nummern nach Neuberechnung. — *TP 10 Abschluss: erledigt (Task 8)*
+- Strg-Fang nach Bildschirmabstand statt 3D-Nähe und Hover bei Punkten und Profilen. — *TP 10 Abschluss: bleibt eigene Festlegung*
+- Winkelbereiche und ΔXYZ-Regeln. — *TP 10 Abschluss: bleibt eigene Festlegung*
+- Körper ganz in einem anderen: Abstand größer 0 wie in Fusion? — *TP 10 Abschluss: bleibt eigene Festlegung*
 
 Später:
-- Kanten doppelt (Halbkanten) nach `he.edge` entdoppeln; erste Kurve einer Schleife wird nie umgedreht; Lücken unter `seam_tol` nach Weglassen kurzer Stücke nicht verbunden.
-- `solid_mesh` vernetzt den ganzen Körper auch bei Face-Element; `refine` rechnet dasselbe Lot je Stückpaar neu.
-- Gauß-Legendre steht viermal im Repo (Kandidat für planora-math); `loop_length` summiert in HashMap-Reihenfolge.
-- `MeasureProfiles` löscht Einträge gelöschter Features nie; Profil ohne Tiefe (Kante hinter dem Profil gewinnt); Hover bei Punkten und Profilen ohne Item.
-- Testlücken: Zoll und Klammerwerte, Fläche in Klammern, negative Winkel, Bogen ohne Vollkreis, Kreis mit Loch, Kegelrichtung, Körperfilter, Tooltip, Strg/Umschalt im Fenster, Abbruch in der Schleife, Skizze beenden bei offenem Messen, nur ebene Skizze getestet; Klemmtest ohne Mutationsprobe; Perf-Test prüft 480 statt 490 Flächen; Warm-Test prüft den Speicher nicht.
-- Doppelter Code: Sehnenformel, `to2`, Hüllquader-Faltung, Einheitenliste in config.rs und measure_format.rs, `value_text`-Zweige; `axis_color` ohne Doku.
-- `addins_window::install_button_starts_link_install` war einmal rot, dann grün (zeitabhängig, vorbestehend).
+- Kanten doppelt (Halbkanten) nach `he.edge` entdoppeln; erste Kurve einer Schleife wird nie umgedreht; Lücken unter `seam_tol` nach Weglassen kurzer Stücke nicht verbunden. — *TP 10 Abschluss: erledigt (Task 5)*
+- `solid_mesh` vernetzt den ganzen Körper auch bei Face-Element; `refine` rechnet dasselbe Lot je Stückpaar neu. — *TP 10 Abschluss: erledigt (Task 6)*
+- Gauß-Legendre steht viermal im Repo (Kandidat für planora-math); `loop_length` summiert in HashMap-Reihenfolge. — *TP 10 Abschluss: erledigt (Task 3)*
+- `MeasureProfiles` löscht Einträge gelöschter Features nie; Profil ohne Tiefe (Kante hinter dem Profil gewinnt); Hover bei Punkten und Profilen ohne Item. — *TP 10 Abschluss: erledigt (Task 9)*
+- Testlücken: Zoll und Klammerwerte, Fläche in Klammern, negative Winkel, Bogen ohne Vollkreis, Kreis mit Loch, Kegelrichtung, Körperfilter, Tooltip, Strg/Umschalt im Fenster, Abbruch in der Schleife, Skizze beenden bei offenem Messen, nur ebene Skizze getestet; Klemmtest ohne Mutationsprobe; Perf-Test prüft 480 statt 490 Flächen; Warm-Test prüft den Speicher nicht. — *TP 10 Abschluss: erledigt (Task 6, 9, 15)*
+- Doppelter Code: Sehnenformel, `to2`, Hüllquader-Faltung, Einheitenliste in config.rs und measure_format.rs, `value_text`-Zweige; `axis_color` ohne Doku. — *TP 10 Abschluss: erledigt (Task 15)*
+- `addins_window::install_button_starts_link_install` war einmal rot, dann grün (zeitabhängig, vorbestehend). — *TP 10 Abschluss: erledigt (Task 15)*
 
 ## Plug-ins Etappe 3, Task 12: Arbeitsbereich im Programm (2026-11-26, Zweig feature/plugins-etappe-3)
 
@@ -3709,65 +3709,65 @@ Abweichungen von Fusion und Entscheidungen (Spec §12, ergänzt um das, was die 
 
 **Abweichungen von Fusion (Spec §12)**
 
-1. Das Material färbt den Körper nicht (Fusion: Physical Material bringt eine Farbe mit). Erscheinungsbild ist ein eigener Schritt nach 10b; sonst ändern sich alle bestehenden Modelle farblich.
-2. Material nur je Körper, dazu ein Standardmaterial je Dokument statt an der Stammkomponente (es gibt noch keine Komponenten).
-3. Netz-Körper bekommen Material und Näherungswerte mit „≈“ (Fusion zeigt für Netzkörper keine physikalischen Werte), damit sich STL-Teile für den 3D-Druck wiegen lassen.
-4. Zuweisen per Ziehen wie in Fusion; zusätzlich öffnet der Rechtsklick „Physisches Material …“ am Körper das Fenster.
-5. Eigene Materialien liegen in `config.json` statt in einer eigenen Bibliotheksdatei; jedes Dokument führt eine Kopie.
-6. Genauigkeit ab Werk „Hoch“ (Fusion: „Niedrig“), weil die genaue Rechnung schnell genug ist.
-7. Startliste und Dichtewerte (Spec §5) sind Claudes Auswahl, jede Dichte mit öffentlicher Quelle in `crates/planora-material/data/materials.txt`.
-8. Der Browser-Ordner „Analyse“ kommt schon in 10b (der Plan sah ihn in 10c vor), weil der Schwerpunkt ihn braucht.
-9. Dateiformat 25 nur bei Bedarf. Die Regel „kein Eintrag gilt als Stahl“ ist durch „Kein Material“ ersetzt (siehe Erscheinungsbild). Analysen zählen dabei wie Material (Ruling R2).
-10. Richtigkeit hat Vorrang vor dem Laufzeitziel; Verfehlungen stehen mit Zahlen unter „Laufzeiten und Lücken“.
+1. Das Material färbt den Körper nicht (Fusion: Physical Material bringt eine Farbe mit). Erscheinungsbild ist ein eigener Schritt nach 10b; sonst ändern sich alle bestehenden Modelle farblich. — *TP 10 Abschluss: erledigt (Ziel erreicht)*
+2. Material nur je Körper, dazu ein Standardmaterial je Dokument statt an der Stammkomponente (es gibt noch keine Komponenten). — *TP 10 Abschluss: verschoben nach TP 17*
+3. Netz-Körper bekommen Material und Näherungswerte mit „≈“ (Fusion zeigt für Netzkörper keine physikalischen Werte), damit sich STL-Teile für den 3D-Druck wiegen lassen. — *TP 10 Abschluss: teilweise erledigt (Task 11)*
+4. Zuweisen per Ziehen wie in Fusion; zusätzlich öffnet der Rechtsklick „Physisches Material …“ am Körper das Fenster. — *TP 10 Abschluss: bleibt eigene Festlegung*
+5. Eigene Materialien liegen in `config.json` statt in einer eigenen Bibliotheksdatei; jedes Dokument führt eine Kopie. — *TP 10 Abschluss: Entscheidung, kein offener Punkt*
+6. Genauigkeit ab Werk „Hoch“ (Fusion: „Niedrig“), weil die genaue Rechnung schnell genug ist. — *TP 10 Abschluss: erledigt (Task 11)*
+7. Startliste und Dichtewerte (Spec §5) sind Claudes Auswahl, jede Dichte mit öffentlicher Quelle in `crates/planora-material/data/materials.txt`. — *TP 10 Abschluss: bleibt eigene Festlegung*
+8. Der Browser-Ordner „Analyse“ kommt schon in 10b (der Plan sah ihn in 10c vor), weil der Schwerpunkt ihn braucht. — *TP 10 Abschluss: Entscheidung, kein offener Punkt*
+9. Dateiformat 25 nur bei Bedarf. Die Regel „kein Eintrag gilt als Stahl“ ist durch „Kein Material“ ersetzt (siehe Erscheinungsbild). Analysen zählen dabei wie Material (Ruling R2). — *TP 10 Abschluss: Entscheidung, kein offener Punkt*
+10. Richtigkeit hat Vorrang vor dem Laufzeitziel; Verfehlungen stehen mit Zahlen unter „Laufzeiten und Lücken“. — *TP 10 Abschluss: Entscheidung, kein offener Punkt*
 
 **Zusätzliche Abweichungen und Entscheidungen aus den Tasks**
 
-- Mehrfachauswahl (R4, T5): Strg-Klick auf einen Körper im Browser oder in der Ansicht nimmt ihn in `AppState::selected_bodies` auf oder heraus. Das ist eine neue App-Funktion, die es bisher nicht gab (Strg war für Körper nirgends belegt, Umschalt-Klick bleibt das Erweitern der Kantenmarkierung). `selected_body` ist der zuletzt geklickte; ein einfacher Klick, Esc und jede andere Wahl in der Ansicht (`set_selection`) beenden die Liste, gelesen wird sie über `AppState::body_selection()`. Eine Mehrfachauswahl zeigt ihre Körper in der Ansicht als Umriss (wie beim Ziehen eines Materials), weil `planora-render` nur eine gewählte Fläche hervorhebt; Fusion färbt die Körper. Das Ablegen eines Materials auf eine Auswahl läuft über `material_dialog::selected_bodies`/`drop_targets` und weist der ganzen Auswahl zu.
-- Einstellung „Standardmaterial“ (T4): Das Einstellungsfenster hat keinen Bereich „Allgemein“; die Auswahl steht unter „Darstellung“ bei Sprache und Maßeinheit (zweispaltig in eigener Zeile, untereinander in der Zeile der Maßeinheit, damit das Fenster bei 1280 px nicht höher wird). Die Liste rollt ab etwa 14 Einträgen; der Eingabetest wählt einen Eintrag ohne Rollen, weil das Mausrad im Testaufbau die Liste nicht rollt.
-- Menü (T4): „Physisches Material …“ steht wie in Fusion unten im Menü „Bearbeiten“ (dort „Ändern“). Damit es in alten Versionen (nur ansehen) erreichbar ist, ist das Menü „Bearbeiten“ dort aufklappbar; alle übrigen Einträge bleiben gesperrt.
-- Kontextmenü (T4, T5): Rechtsklick auf einen Körper im Modell öffnet ein kleines Menü (bisher gab es im Modell keins). „Eigenschaften“ steht wie in Fusion nur im Kontextmenü der Körper (Browser und Ansicht); der Befehl `pruefen.eigenschaften` ist ohne Taste belegbar, aber in keinem Menü. Ohne gewählten Körper zeigt er einen Hinweis.
-- Das kleine Fenster „Kopieren und bearbeiten“/„Material bearbeiten“ hat einen eigenen Andockschlüssel `material_edit` (neben `material`), wie `tree_rename`.
-- Ziehen (T4): Die Fläche unter dem Zeiger leuchtet wie beim Zeigen, dazu wird der ganze Körper als Umriss (Kantenlinien, Netz-Körper als Hüllquader) obenauf gezeichnet; Fusion färbt den ganzen Körper. Grund: keine Änderung an `planora-render`.
-- Schwerpunkt (T6): Solange das Befehlsfenster offen ist, füllen Klicks auf Körper in Ansicht und Browser sein Feld „Körper“ (an/aus) statt zu wählen; das Fenster schließt, wenn ein anderes Fenster oder ein anderer Wahlmodus beginnt (wie Messen). Bei alten Versionen (nur ansehen) legt der Befehl nichts an; die Symbole sind dort sichtbar.
-- Schwerpunkt-Ort (T6): Er rechnet je Bild aus dem `MassCache` und dem Material (Dichte 1 im Cache, Material erst beim Zusammenfassen). Ein Materialwechsel verschiebt das Symbol sofort, eine Geometrieänderung nach der Hintergrundrechnung; bis dahin bleibt der letzte Ort stehen. Ein offenes Netz unter den Körpern gibt „–“ mit Grund und kein Symbol; wegfallende Körper zählen nicht, fallen alle weg, bleibt der Eintrag mit Warnsymbol („Keine Körper mehr vorhanden“).
-- Analysen (T6): Kennungen beginnen bei 1 und werden nach Löschen nicht wieder vergeben (Zähler `next_analysis`); Rückgängig setzt den Zähler mit dem Stand zurück, die Kennung wird dann wieder frei. Der Name „Schwerpunkt<Kennung>“ wird beim Anlegen in der Sprache der Oberfläche fest in das Dokument geschrieben. Das Auge am Ordner „Analyse“ blendet alle Analysen aus (ein Rückgängig-Schritt) oder, sind alle aus, wieder ein; es ist kein eigener Ordnerzustand im Dokument.
-- Fangen beim Messen (T6): Das Symbol (16 px) gewinnt unter dem Zeiger vor allem, was dahinter liegt (Auswahlfilter „Fläche/Kante/Punkt“); `MeasureTarget::CenterOfMass(id)` wird wie ein Eckpunkt gemessen und folgt dem Symbol (`AppState::com_version` gehört zum Messstand).
-- Fehlerfall (T2): `MassError` hat zusätzlich zu `Cancelled`/`NotSolid` die Variante `NotMeasurable` (Fläche nicht integrierbar, nicht endliche Werte), damit das Fenster „–“ mit passendem Grund zeigt (`non_integrable_face_shows_dash`).
-- Zusammenfassen (T2): `BodyMass::combine` bezieht den Tensor des Ergebnisses auf die mittlere Dichte Masse/Volumen (wie ein Körper der Dichte 1), Massentensor = Tensor · Masse / Volumen; so gilt auch `inertia_at` des Ergebnisses.
-- Einheiten (T5): Die App kennt als Dokumenteinheit nur Millimeter und Zoll; `cm` und `m` aus `mass_units` sind gebaut, aber nicht erreichbar. Zahlen im Fenster mit drei Nachkommastellen und Leerzeichen zwischen den Tausendern („6 000,000 mm³“); das Eigenschaftenfeld behält für Volumen und Fläche seine bisherigen zwei Stellen (mm) und zeigt die Masse mit drei.
-- Netz-Körper (T5): Ein geschlossenes, ganz nach innen gekehrtes Netz (negatives Volumen) zählt wie der Körper, den es umschließt (Volumen und Trägheit umgedreht, `inside_out_mesh_counts_like_its_solid`). Ein offenes Netz liefert `MassState::Open { area, bbox }` (≈ Fläche und Welt X / Y / Z, sonst „–“).
+- Mehrfachauswahl (R4, T5): Strg-Klick auf einen Körper im Browser oder in der Ansicht nimmt ihn in `AppState::selected_bodies` auf oder heraus. Das ist eine neue App-Funktion, die es bisher nicht gab (Strg war für Körper nirgends belegt, Umschalt-Klick bleibt das Erweitern der Kantenmarkierung). `selected_body` ist der zuletzt geklickte; ein einfacher Klick, Esc und jede andere Wahl in der Ansicht (`set_selection`) beenden die Liste, gelesen wird sie über `AppState::body_selection()`. Eine Mehrfachauswahl zeigt ihre Körper in der Ansicht als Umriss (wie beim Ziehen eines Materials), weil `planora-render` nur eine gewählte Fläche hervorhebt; Fusion färbt die Körper. Das Ablegen eines Materials auf eine Auswahl läuft über `material_dialog::selected_bodies`/`drop_targets` und weist der ganzen Auswahl zu. — *TP 10 Abschluss: erledigt (Task 13); Entscheidung, kein offener Punkt*
+- Einstellung „Standardmaterial“ (T4): Das Einstellungsfenster hat keinen Bereich „Allgemein“; die Auswahl steht unter „Darstellung“ bei Sprache und Maßeinheit (zweispaltig in eigener Zeile, untereinander in der Zeile der Maßeinheit, damit das Fenster bei 1280 px nicht höher wird). Die Liste rollt ab etwa 14 Einträgen; der Eingabetest wählt einen Eintrag ohne Rollen, weil das Mausrad im Testaufbau die Liste nicht rollt. — *TP 10 Abschluss: Entscheidung, kein offener Punkt*
+- Menü (T4): „Physisches Material …“ steht wie in Fusion unten im Menü „Bearbeiten“ (dort „Ändern“). Damit es in alten Versionen (nur ansehen) erreichbar ist, ist das Menü „Bearbeiten“ dort aufklappbar; alle übrigen Einträge bleiben gesperrt. — *TP 10 Abschluss: Entscheidung, kein offener Punkt*
+- Kontextmenü (T4, T5): Rechtsklick auf einen Körper im Modell öffnet ein kleines Menü (bisher gab es im Modell keins). „Eigenschaften“ steht wie in Fusion nur im Kontextmenü der Körper (Browser und Ansicht); der Befehl `pruefen.eigenschaften` ist ohne Taste belegbar, aber in keinem Menü. Ohne gewählten Körper zeigt er einen Hinweis. — *TP 10 Abschluss: Entscheidung, kein offener Punkt*
+- Das kleine Fenster „Kopieren und bearbeiten“/„Material bearbeiten“ hat einen eigenen Andockschlüssel `material_edit` (neben `material`), wie `tree_rename`. — *TP 10 Abschluss: Entscheidung, kein offener Punkt*
+- Ziehen (T4): Die Fläche unter dem Zeiger leuchtet wie beim Zeigen, dazu wird der ganze Körper als Umriss (Kantenlinien, Netz-Körper als Hüllquader) obenauf gezeichnet; Fusion färbt den ganzen Körper. Grund: keine Änderung an `planora-render`. — *TP 10 Abschluss: erledigt (Task 13)*
+- Schwerpunkt (T6): Solange das Befehlsfenster offen ist, füllen Klicks auf Körper in Ansicht und Browser sein Feld „Körper“ (an/aus) statt zu wählen; das Fenster schließt, wenn ein anderes Fenster oder ein anderer Wahlmodus beginnt (wie Messen). Bei alten Versionen (nur ansehen) legt der Befehl nichts an; die Symbole sind dort sichtbar. — *TP 10 Abschluss: Entscheidung, kein offener Punkt*
+- Schwerpunkt-Ort (T6): Er rechnet je Bild aus dem `MassCache` und dem Material (Dichte 1 im Cache, Material erst beim Zusammenfassen). Ein Materialwechsel verschiebt das Symbol sofort, eine Geometrieänderung nach der Hintergrundrechnung; bis dahin bleibt der letzte Ort stehen. Ein offenes Netz unter den Körpern gibt „–“ mit Grund und kein Symbol; wegfallende Körper zählen nicht, fallen alle weg, bleibt der Eintrag mit Warnsymbol („Keine Körper mehr vorhanden“). — *TP 10 Abschluss: Entscheidung, kein offener Punkt*
+- Analysen (T6): Kennungen beginnen bei 1 und werden nach Löschen nicht wieder vergeben (Zähler `next_analysis`); Rückgängig setzt den Zähler mit dem Stand zurück, die Kennung wird dann wieder frei. Der Name „Schwerpunkt<Kennung>“ wird beim Anlegen in der Sprache der Oberfläche fest in das Dokument geschrieben. Das Auge am Ordner „Analyse“ blendet alle Analysen aus (ein Rückgängig-Schritt) oder, sind alle aus, wieder ein; es ist kein eigener Ordnerzustand im Dokument. — *TP 10 Abschluss: Entscheidung, kein offener Punkt*
+- Fangen beim Messen (T6): Das Symbol (16 px) gewinnt unter dem Zeiger vor allem, was dahinter liegt (Auswahlfilter „Fläche/Kante/Punkt“); `MeasureTarget::CenterOfMass(id)` wird wie ein Eckpunkt gemessen und folgt dem Symbol (`AppState::com_version` gehört zum Messstand). — *TP 10 Abschluss: Entscheidung, kein offener Punkt*
+- Fehlerfall (T2): `MassError` hat zusätzlich zu `Cancelled`/`NotSolid` die Variante `NotMeasurable` (Fläche nicht integrierbar, nicht endliche Werte), damit das Fenster „–“ mit passendem Grund zeigt (`non_integrable_face_shows_dash`). — *TP 10 Abschluss: Entscheidung, kein offener Punkt*
+- Zusammenfassen (T2): `BodyMass::combine` bezieht den Tensor des Ergebnisses auf die mittlere Dichte Masse/Volumen (wie ein Körper der Dichte 1), Massentensor = Tensor · Masse / Volumen; so gilt auch `inertia_at` des Ergebnisses. — *TP 10 Abschluss: Entscheidung, kein offener Punkt*
+- Einheiten (T5): Die App kennt als Dokumenteinheit nur Millimeter und Zoll; `cm` und `m` aus `mass_units` sind gebaut, aber nicht erreichbar. Zahlen im Fenster mit drei Nachkommastellen und Leerzeichen zwischen den Tausendern („6 000,000 mm³“); das Eigenschaftenfeld behält für Volumen und Fläche seine bisherigen zwei Stellen (mm) und zeigt die Masse mit drei. — *TP 10 Abschluss: erledigt (Task 11, 12)*
+- Netz-Körper (T5): Ein geschlossenes, ganz nach innen gekehrtes Netz (negatives Volumen) zählt wie der Körper, den es umschließt (Volumen und Trägheit umgedreht, `inside_out_mesh_counts_like_its_solid`). Ein offenes Netz liefert `MassState::Open { area, bbox }` (≈ Fläche und Welt X / Y / Z, sonst „–“). — *TP 10 Abschluss: Entscheidung, kein offener Punkt*
 
 **Laufzeiten und Lücken**
 
-- Gemessen (T2, Release, ein Kern, „Hoch“): Quader 41 µs, Zylinder 142 µs, Kugel 116 µs, Lochplatte 22 × 22 Bohrungen (490 Flächen) 50 ms; alle STEP-Proben im Repo unter 25 ms je Körper. Das Ziel (Grundkörper unter 5 ms) ist erreicht.
-- Keine STEP-Probe mit ~500 Flächen gemessen: Im Repo gibt es keine (größte: `void_box.step`, 26 Flächen in drei Körpern). Freiformflächen kosten am meisten (`revolution_extrusion.step` „Profil“, 6 Flächen: 25 ms); ein Teil mit 500 Freiformflächen könnte das 1-s-Ziel verfehlen. Bei einer echten großen STEP-Probe nachmessen.
-- Der `MassCache` verwirft bei jedem neuen Stand der Körperliste (`bodies_revision`) alle Ergebnisse, auch die unveränderter Körper (einfach und sicher; Quader rechnen in Mikrosekunden). Bei großen STEP-Teilen kann das spürbar werden; dann einen Stand je Körper einführen.
-- Einzelne Plug-in-Tests schlagen unter voller Last manchmal fehl (wackelnd, einzeln wiederholt grün). Das kommt nicht von 10b; vor dem Merge einzeln nachprüfen und benennen.
+- Gemessen (T2, Release, ein Kern, „Hoch“): Quader 41 µs, Zylinder 142 µs, Kugel 116 µs, Lochplatte 22 × 22 Bohrungen (490 Flächen) 50 ms; alle STEP-Proben im Repo unter 25 ms je Körper. Das Ziel (Grundkörper unter 5 ms) ist erreicht. — *TP 10 Abschluss: erledigt (Ziel erreicht)*
+- Keine STEP-Probe mit ~500 Flächen gemessen: Im Repo gibt es keine (größte: `void_box.step`, 26 Flächen in drei Körpern). Freiformflächen kosten am meisten (`revolution_extrusion.step` „Profil“, 6 Flächen: 25 ms); ein Teil mit 500 Freiformflächen könnte das 1-s-Ziel verfehlen. Bei einer echten großen STEP-Probe nachmessen. — *TP 10 Abschluss: erledigt (Task 14)*
+- Der `MassCache` verwirft bei jedem neuen Stand der Körperliste (`bodies_revision`) alle Ergebnisse, auch die unveränderter Körper (einfach und sicher; Quader rechnen in Mikrosekunden). Bei großen STEP-Teilen kann das spürbar werden; dann einen Stand je Körper einführen. — *TP 10 Abschluss: erledigt (Task 7)*
+- Einzelne Plug-in-Tests schlagen unter voller Last manchmal fehl (wackelnd, einzeln wiederholt grün). Das kommt nicht von 10b; vor dem Merge einzeln nachprüfen und benennen. — *TP 10 Abschluss: erledigt (Task 15)*
 
 **Aus dem Schlussreview (bleibt offen)**
 
-- Stückliste und Schriftfeld zeigten ohne Zuweisung „Stahl“ statt „–“. Seit dem Erscheinungsbild steht dort „–“ (kein Material, siehe dort). Bereits erzeugte PDFs und Zeichnungen älterer Dateien zeigen noch Stahl.
-- Entf bei Mehrfachauswahl (R4) löscht nur den zuletzt geklickten Körper; Fusion löscht alle gewählten.
-- Gemischte Materialien bei gleicher Geometrie ergeben eine Stücklistenzeile „Stahl, PLA“ mit Menge 2; Fusion trennt nach Komponenten.
-- Eine STEP-Schale mit verkehrter Orientierung zeigt „kein geschlossener Körper“ (B-rep: Volumen ≤ 0 heißt `NotSolid`), ein nach innen gekehrtes Netz wird dagegen umgedreht und gemessen.
-- „Dokument gewinnt“ (Schlussreview I1): Wird ein Material gezogen, dessen Kennung schon „In diesem Entwurf“ steht, bleibt die Kopie im Dokument, auch wenn die Bibliothek inzwischen andere Werte hat. Ein Weg, die Kopie bewusst aus der Bibliothek zu erneuern, fehlt noch (Fusion prüfen).
+- Stückliste und Schriftfeld zeigten ohne Zuweisung „Stahl“ statt „–“. Seit dem Erscheinungsbild steht dort „–“ (kein Material, siehe dort). Bereits erzeugte PDFs und Zeichnungen älterer Dateien zeigen noch Stahl. — *TP 10 Abschluss: erledigt (Klärung)*
+- Entf bei Mehrfachauswahl (R4) löscht nur den zuletzt geklickten Körper; Fusion löscht alle gewählten. — *TP 10 Abschluss: erledigt (Task 13)*
+- Gemischte Materialien bei gleicher Geometrie ergeben eine Stücklistenzeile „Stahl, PLA“ mit Menge 2; Fusion trennt nach Komponenten. — *TP 10 Abschluss: verschoben nach TP 17*
+- Eine STEP-Schale mit verkehrter Orientierung zeigt „kein geschlossener Körper“ (B-rep: Volumen ≤ 0 heißt `NotSolid`), ein nach innen gekehrtes Netz wird dagegen umgedreht und gemessen. — *TP 10 Abschluss: erledigt (Task 14)*
+- „Dokument gewinnt“ (Schlussreview I1): Wird ein Material gezogen, dessen Kennung schon „In diesem Entwurf“ steht, bleibt die Kopie im Dokument, auch wenn die Bibliothek inzwischen andere Werte hat. Ein Weg, die Kopie bewusst aus der Bibliothek zu erneuern, fehlt noch (Fusion prüfen). — *TP 10 Abschluss: erledigt (Task 13)*
 - Kleinpunkte aus der Triage:
-  - Strg-Liste bleibt bei Direktzuweisung: `selected_body` = Anker (state.rs, Stellen um 2167/2249/6224/6466).
-  - Fehlertexte werden im Rechen-Thread übersetzt (ein Sprachwechsel während der Rechnung zeigt den alten Text bis zur nächsten Rechnung).
-  - Der Zwischenspeicher verwirft bei jeder Modelländerung alles (siehe oben).
-  - Das Eigenschaftenfeld zeigt 2 statt 3 Nachkommastellen.
-  - Eine ausgeblendete Analyse bleibt beim Messen als Punkt wählbar (Fusion prüfen).
-  - Das Menüsymbol von „Schwerpunkt“ ist das Messen-Symbol.
-  - In der Zeichnungsansicht aktualisiert das Eigenschaftenfeld die Schwerpunkt-Werte nicht.
-  - `add_center_of_mass` an der Grenze (`MAX_ANALYSES`) ohne Rückmeldung.
-  - Doppelte Namen in einer von Hand bearbeiteten config.json.
-  - Ein Schreibfehler beim Schließen im selben Bild bleibt unsichtbar.
-  - `title_material_auto` ist nicht zwischengespeichert.
-  - Der Schwerpunkt hat keine eigene Fehlerschranke.
-  - Dünne Freiformkörper brauchen doppelte Rechenzeit.
-  - `parse_density` nimmt keinen Exponenten an.
-  - Testlücken: Geometrieänderung → Symbol wandert, Messen nach Löschen, Positivtest Kante unter Symbol, Stückliste nach Zuweisung und Sprachwechsel, Mehrfachauswahl nur schwach getestet.
-- Laufende Aufträge eines Körpers, den kein Bild mehr anfragt (Auswahl gewechselt), rechnen zu Ende, statt abgebrochen zu werden (Schlussreview I2 (c), optional); `busy()` holt ihr Ergebnis ab, das Neuzeichnen endet also.
+  - Strg-Liste bleibt bei Direktzuweisung: `selected_body` = Anker (state.rs, Stellen um 2167/2249/6224/6466). — *TP 10 Abschluss: erledigt (Task 13)*
+  - Fehlertexte werden im Rechen-Thread übersetzt (ein Sprachwechsel während der Rechnung zeigt den alten Text bis zur nächsten Rechnung). — *TP 10 Abschluss: erledigt (Task 7, 9)*
+  - Der Zwischenspeicher verwirft bei jeder Modelländerung alles (siehe oben). — *TP 10 Abschluss: erledigt (Task 7)*
+  - Das Eigenschaftenfeld zeigt 2 statt 3 Nachkommastellen. — *TP 10 Abschluss: erledigt (Task 11)*
+  - Eine ausgeblendete Analyse bleibt beim Messen als Punkt wählbar (Fusion prüfen). — *TP 10 Abschluss: erledigt (Task 10)*
+  - Das Menüsymbol von „Schwerpunkt“ ist das Messen-Symbol. — *TP 10 Abschluss: erledigt (Task 10)*
+  - In der Zeichnungsansicht aktualisiert das Eigenschaftenfeld die Schwerpunkt-Werte nicht. — *TP 10 Abschluss: verschoben nach Zeichnungen Stufe 2*
+  - `add_center_of_mass` an der Grenze (`MAX_ANALYSES`) ohne Rückmeldung. — *TP 10 Abschluss: erledigt (Task 10)*
+  - Doppelte Namen in einer von Hand bearbeiteten config.json. — *TP 10 Abschluss: erledigt (Task 13)*
+  - Ein Schreibfehler beim Schließen im selben Bild bleibt unsichtbar. — *TP 10 Abschluss: erledigt (Task 13)*
+  - `title_material_auto` ist nicht zwischengespeichert. — *TP 10 Abschluss: erledigt (Task 10)*
+  - Der Schwerpunkt hat keine eigene Fehlerschranke. — *TP 10 Abschluss: erledigt (Task 10)*
+  - Dünne Freiformkörper brauchen doppelte Rechenzeit. — *TP 10 Abschluss: erledigt (Task 10)*
+  - `parse_density` nimmt keinen Exponenten an. — *TP 10 Abschluss: erledigt (Task 13)*
+  - Testlücken: Geometrieänderung → Symbol wandert, Messen nach Löschen, Positivtest Kante unter Symbol, Stückliste nach Zuweisung und Sprachwechsel, Mehrfachauswahl nur schwach getestet. — *TP 10 Abschluss: erledigt (Task 15)*
+- Laufende Aufträge eines Körpers, den kein Bild mehr anfragt (Auswahl gewechselt), rechnen zu Ende, statt abgebrochen zu werden (Schlussreview I2 (c), optional); `busy()` holt ihr Ergebnis ab, das Neuzeichnen endet also. — *TP 10 Abschluss: erledigt (Task 7)*
 
 ## Plug-ins Etappe 4, Task 9: Einstellungen eines Plug-ins (2026-11-27, Zweig feature/plugins-1-0)
 
@@ -4326,3 +4326,18 @@ Grenzen der ersten Fassung und eigene Festlegungen (zum Gegenlesen):
 - **Alte Parameterergebnisse bleiben im Zwischenspeicher,** bis sich das Modell ändert.
 - **Ausgeblendete Analyse mit verlorenem Ziel:** Sie zeigt kein Warnzeichen.
 - **Grau nach fehlgeschlagenem Neuversuch der Textur:** Ausblenden und Einblenden bleibt grau, bis sich das Modell ändert (siehe 10g, Neuversuch).
+
+## Vorgemerkt für andere Teilprojekte (aus TP 10 Abschluss, Paket 1)
+
+Quelle ist die Bestandsliste `tp10-abschluss-paket1.md`. Die Punkte stehen oben im Messen- und Material-Abschnitt mit dem Vermerk „verschoben“.
+
+- **TP 17 (Komponenten):** Stückliste je Komponente; Komponentenwahl in Messen (bisher fest eingestellt); Standardmaterial an der Stammkomponente; Material an Komponenten mit Vererbung; Schnittfarbe; Komponentenfarben.
+- **TP 29 (Darstellung der Auswahl):** Auswahl 2 heller nur im Umriss (die Szene bleibt gleich); Umrisse für Punkte, Ebenen und Körper (bisher nur Markierung).
+- **Zeichnungen Stufe 2:** Messen in der Zeichnung; Schwerpunkt-Werte in der Zeichnungsansicht aktualisieren sich im Eigenschaftenfeld nicht.
+
+Weitere offene Punkte aus Paket 1:
+
+- **Zeichnungen in cm und m:** Zeichnungen bleiben bei Millimeter und Zoll. Für cm oder m bräuchte das Blatt ein neues Dateiformat; eine neue Zeichnung entsteht bei gewählter Einheit cm oder m in Millimeter. Nur nachholen, wenn jemand cm/m-Zeichnungen will.
+- **Plug-in-Schnittstelle und Einheiten:** Die WIT-Schnittstelle der Plug-ins kennt nur Millimeter und Zoll; bei cm und m melden Plug-ins Millimeter. Plug-in-Texte mit Einheiten passen deshalb in cm und m nicht. Eine Änderung gehört zur Plug-in-Schnittstelle.
+- **1-s-Ziel der 500-Flächen-Probe hängt an der Kernzahl:** Die Probe `freiform_platte_500.step` rechnet auf dem Prüfrechner mit 32 Threads in 0,46 s (ohne Parallelisierung 5,1 s). Auf 4 bis 8 Kernen sind geschätzt 0,8 bis 1,5 s zu erwarten, der Messtest `mass_perf_freeform_plate_500` kann dort rot werden. Das Fehlerbudget je Fläche beträgt 0,1 · tol geteilt durch die Zahl der gekrümmten Flächen; daran lässt sich bei Bedarf Zeit gegen Genauigkeit tauschen.
+- **Lücke in `parallel_planes_seed`:** Liefert kein Eckpunkt ein Lot (kleine Platte mittig über einer großen, Freiformlöcher), greift die Abkürzung nicht. Geschätzt rund 200 ms, nicht gemessen.
