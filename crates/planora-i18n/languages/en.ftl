@@ -3222,6 +3222,7 @@ step-r-body-far = The body lies more than 1,000 km from the origin.
 step-r-gap = Gap of { $gap } { $unit } at the edge at { $at }.
 step-r-body-invalid-edge = The body is invalid: the edge at { $at } belongs to only one face.
 step-r-body-placement = The body cannot be moved to its position.
+step-r-shell-turned = "{ $name }": the shell was inside out and has been turned.
 step-r-writer-no-text = The writer produced no text.
 step-r-body-convert = The body cannot be converted to the program's form: { $why }
 step-r-text-too-big = The text is larger than 64 MB.

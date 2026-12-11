@@ -460,3 +460,83 @@ fn write_samples_for_the_hand_test() {
         dir.display()
     );
 }
+
+/// Kantenlänge (mm) der Freiformplatte `freiform_platte_500.step`.
+const PLATE_SIZE: f64 = 225.0;
+/// Bohrungen je Reihe der Freiformplatte (22 × 22 = 484 NURBS-Mantelflächen, dazu 6 Ebenen).
+const PLATE_HOLES: usize = 22;
+
+/// Platte 225 × 225 × 5 mm mit 22 × 22 Bohrungen r = 2 im Raster 10 mm (Rand 7,5 mm). Jede
+/// Bohrung ist ein rationaler NURBS-Kreis (`ProfileLoop::nurbs_loop`), ihre Wand also eine
+/// NURBS-Fläche.
+fn freeform_plate() -> Solid {
+    use planora_kernel::{Profile, ProfileLoop, extrude};
+    use planora_math::{DVec2, Frame, Tolerance};
+    let holes = (0..PLATE_HOLES)
+        .flat_map(|i| (0..PLATE_HOLES).map(move |j| (i, j)))
+        .map(|(i, j)| {
+            let c = DVec3::new(7.5 + 10.0 * i as f64, 7.5 + 10.0 * j as f64, 0.0);
+            let circle = NurbsCurve::elliptic_arc(c, DVec3::X * 2.0, DVec3::Y * 2.0, 0.0, TAU)
+                .expect("NURBS circle");
+            ProfileLoop::nurbs_loop(circle).expect("hole loop")
+        })
+        .collect();
+    let profile = Profile {
+        outer: ProfileLoop::rectangle(DVec2::ZERO, DVec2::splat(PLATE_SIZE)),
+        holes,
+    };
+    extrude(&profile, &Frame::WORLD, 5.0, &Tolerance::default()).expect("plate")
+}
+
+/// Schreibt die Probe `tests/data/freiform_platte_500.step` (Tempoziel „rund 500 Flächen in
+/// unter 1 s“, `planora-measure/tests/mass_perf.rs`). Eigene Arbeit, selbst erzeugt; keine
+/// fremde Datei.
+#[test]
+#[ignore = "schreibt die Probe tests/data/freiform_platte_500.step"]
+fn write_freeform_plate_sample() {
+    let s = freeform_plate();
+    let nurbs = s
+        .faces
+        .iter()
+        .filter(|(_, f)| matches!(f.surface, Surface::Nurbs(_)))
+        .count();
+    assert_eq!(
+        nurbs,
+        PLATE_HOLES * PLATE_HOLES,
+        "one freeform wall per hole"
+    );
+    assert_eq!(s.faces.len(), nurbs + 6, "plus six planes");
+    let (text, report) = export(&[("Freiformplatte", &s)]);
+    let head = "ISO-10303-21;\n";
+    let body = text.strip_prefix(head).expect("STEP head").replacen(
+        "FILE_NAME('probe.step'",
+        "FILE_NAME('freiform_platte_500.step'",
+        1,
+    );
+    // Kopfzeile nur ASCII: eigene Arbeit unter der Projektlizenz, keine fremden Namen.
+    let text = format!(
+        "{head}/* Eigene Arbeit, selbst erzeugt von den Tests von PlanoraCAD (GPL-3.0-only): \
+         write_freeform_plate_sample in crates/planora-step/tests/stage3.rs. Platte 225 x 225 x \
+         5 mm mit 22 x 22 Bohrungen r 2 als NURBS-Kreise. */\n{body}"
+    );
+    assert!(text.is_ascii());
+    let path: PathBuf = [env!("CARGO_MANIFEST_DIR"), "tests", "data"]
+        .iter()
+        .collect::<PathBuf>()
+        .join("freiform_platte_500.step");
+    fs::write(&path, &text).unwrap();
+    let mesh = tessellate(
+        &s,
+        &TessellationOptions {
+            chord_tolerance: SAMPLE_CHORD,
+        },
+    )
+    .unwrap();
+    println!(
+        "{}: {} Flächen, {} Bytes, Volumen {:.3} mm³",
+        path.display(),
+        report.faces,
+        text.len(),
+        mass_properties(&mesh).volume
+    );
+}

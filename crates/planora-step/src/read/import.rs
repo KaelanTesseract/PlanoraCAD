@@ -49,7 +49,7 @@ use planora_exchange::Progress;
 use planora_i18n::tr;
 use planora_kernel::Solid;
 use planora_math::{DVec3, Tolerance};
-use planora_mesh::{TessellationOptions, tessellate};
+use planora_mesh::{TessellationOptions, mass_properties, tessellate};
 use std::time::UNIX_EPOCH;
 
 /// Dateiname im Kopf jedes normalisierten Textes.
@@ -95,8 +95,11 @@ pub struct ImportedBody {
     /// Nennt die Datei ihre Genauigkeit? Sonst ist `tolerance_mm` die angenommene Vorgabe
     /// (P4: „Genauigkeit unbekannt“).
     pub tolerance_known: bool,
-    /// Warnungen: grobe Genauigkeit, dann die Lage-Meldung (immer zuletzt).
+    /// Warnungen: grobe Genauigkeit, gedrehte Schale, dann die Lage-Meldung (immer zuletzt).
     pub warnings: Vec<String>,
+    /// Die Schale war nach innen gekehrt und wurde gedreht (Meldung [`shell_turned_note`] in
+    /// `warnings`, für [`ImportedBody::warnings_named`]).
+    pub shell_turned: bool,
     /// Grund der Lage-Meldung (für [`ImportedBody::warnings_named`]).
     pub placement_reason: Option<String>,
     /// Die Lage folgt aus einer angenommenen Richtung der Baugruppe (Meldung
@@ -107,10 +110,20 @@ pub struct ImportedBody {
 }
 
 impl ImportedBody {
-    /// Warnungen mit `shown` als Name in der Lage-Meldung; für Körper ohne Namen gibt die App
-    /// hier den Namen, den sie vergibt („STEP-Körper n“).
+    /// Warnungen mit `shown` als Name in der Lage-Meldung und der Meldung zur gedrehten Schale;
+    /// für Körper ohne Namen gibt die App hier den Namen, den sie vergibt („STEP-Körper n“).
     pub fn warnings_named(&self, shown: &str) -> Vec<String> {
         let mut w = self.warnings.clone();
+        if self.shell_turned {
+            let before = if self.name.is_empty() {
+                shell_turned_note(&unnamed_body())
+            } else {
+                shell_turned_note(&self.name)
+            };
+            if let Some(t) = w.iter_mut().find(|t| **t == before) {
+                *t = shell_turned_note(shown);
+            }
+        }
         if let Some(last) = w.last_mut() {
             if let Some(reason) = &self.placement_reason {
                 *last = placement_note(shown, reason);
@@ -313,6 +326,7 @@ fn import_one(
         tolerance_mm: DEFAULT_FILE_TOL_MM,
         tolerance_known: false,
         warnings: Vec::new(),
+        shell_turned: false,
         placement_reason: placement_reason.clone(),
         placement_guessed: b.placement_guessed,
         outcome: Err(String::new()),
@@ -346,13 +360,19 @@ fn import_one(
     if progress.is_cancelled() || matches!(&built, Err(Skip(m)) if m == "Abgebrochen") {
         return Err(StepReadError::Cancelled);
     }
+    let mut bounds = None;
     body.outcome = match built {
         Ok(built) => {
             body.warnings.extend(built.warnings);
+            body.shell_turned = built.turned;
             match built.solid.transformed(&b.placement) {
                 Ok(placed) => {
-                    match normalize_until(&placed, &b.name, &|| progress.is_cancelled()) {
-                        Ok(n) => Ok(n),
+                    match normalize_outward(&placed, &b.name, &|| progress.is_cancelled()) {
+                        Ok((n, turned, hull)) => {
+                            body.shell_turned |= turned;
+                            bounds = Some(hull);
+                            Ok(n)
+                        }
                         Err(Stop::Cancelled) => return Err(StepReadError::Cancelled),
                         Err(Stop::Failed(m)) => Err(normal_failure(&m)),
                     }
@@ -362,12 +382,42 @@ fn import_one(
         }
         Err(Skip(m)) => Err(m),
     };
+    if body.shell_turned {
+        body.warnings.push(shell_turned_note(&shown));
+    }
     body.warnings.extend(note);
     if let Ok(n) = &body.outcome {
         body.faces = n.solid.faces.len();
-        body.bounds = Some(bounds_of(&n.solid));
+        body.bounds = bounds;
     }
     Ok(body)
+}
+
+/// Meldung für eine nach innen gekehrte Schale, die beim Lesen gedreht wurde.
+fn shell_turned_note(name: &str) -> String {
+    tr!("step-r-shell-turned", name = name)
+}
+
+/// [`normalize_until`] und danach die Probe auf eine nach innen gekehrte Schale (P1-11): Ist das
+/// Netzvolumen des normalisierten Körpers negativ, wird er gedreht
+/// ([`Solid::turned_inside_out`]) und noch einmal normalisiert, damit Text und Körper
+/// zusammengehören. Der Leser dreht solche Schalen schon beim Aufbau (`orient_shells`); dies ist
+/// das Sicherheitsnetz für den fertigen Körper. Liefert den Körper, ob gedreht wurde, und die
+/// Hülle (aus demselben Netz, [`bounds_and_volume`]).
+fn normalize_outward(
+    solid: &Solid,
+    name: &str,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(NormalBody, bool, (DVec3, DVec3)), Stop> {
+    let n = normalize_until(solid, name, cancelled)?;
+    let (hull, volume) = bounds_and_volume(&n.solid);
+    // NaN (kein Netz) gilt nicht als negativ.
+    if volume.is_nan() || volume >= 0.0 {
+        return Ok((n, false, hull));
+    }
+    let n = normalize_until(&n.solid.turned_inside_out(), name, cancelled)?;
+    let (hull, _) = bounds_and_volume(&n.solid);
+    Ok((n, true, hull))
 }
 
 /// Grund aus einer Meldung von [`placement_note`] mit dem Namen `name`.
@@ -379,10 +429,11 @@ fn reason_of(name: &str, note: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Hülle (mm): Ecken und ein Netz mit Sehne [`CLASSIFY_CHORD`], bei großen Körpern
-/// [`probe_chord`] (darum bei gekrümmten Flächen höchstens so viel zu klein: 0,05 mm, bei 10 m
-/// Größe 5 mm); lässt sich kein Netz bilden, nur die Ecken.
-fn bounds_of(solid: &Solid) -> (DVec3, DVec3) {
+/// Hülle (mm) und Netzvolumen (mm³, mit Vorzeichen): Ecken und ein Netz mit Sehne
+/// [`CLASSIFY_CHORD`], bei großen Körpern [`probe_chord`] (darum bei gekrümmten Flächen höchstens
+/// so viel zu klein: 0,05 mm, bei 10 m Größe 5 mm); lässt sich kein Netz bilden, nur die Ecken
+/// und Volumen NaN. Das Vorzeichen hängt nicht an der Sehne.
+fn bounds_and_volume(solid: &Solid) -> ((DVec3, DVec3), f64) {
     let mut lo = DVec3::splat(f64::INFINITY);
     let mut hi = DVec3::splat(f64::NEG_INFINITY);
     for (_, v) in solid.vertices.iter() {
@@ -401,6 +452,7 @@ fn bounds_of(solid: &Solid) -> (DVec3, DVec3) {
         lo = lo.min(p);
         hi = hi.max(p);
     };
+    let mut volume = f64::NAN;
     if let Ok(mesh) = tessellate(
         solid,
         &TessellationOptions {
@@ -410,8 +462,9 @@ fn bounds_of(solid: &Solid) -> (DVec3, DVec3) {
         for &p in &mesh.positions {
             add(p);
         }
+        volume = mass_properties(&mesh).volume;
     }
-    (lo, hi)
+    ((lo, hi), volume)
 }
 
 /// Satz mit Schlusspunkt (Gründe des Schreibers enden ohne).
@@ -727,5 +780,28 @@ mod tests {
             "Eine Zahl ist zu groß oder keine gültige Zahl."
         );
         assert_eq!(sentence("Schon."), "Schon.");
+    }
+
+    /// Ein nach innen gekehrter Körper kommt mit positivem Volumen aus dem Normalisieren; Text
+    /// und Körper gehören zusammen. (Den ersten Dreh macht schon der Leser beim Wiederlesen;
+    /// `normalize_outward` ist das Sicherheitsnetz dahinter.)
+    #[test]
+    fn inside_out_body_comes_out_with_positive_volume() {
+        use planora_kernel::{AnalyticKernel, Kernel};
+        let cube = AnalyticKernel::default()
+            .make_box(DVec3::splat(10.0))
+            .unwrap();
+        let inside_out = cube.turned_inside_out();
+        let (_, v) = bounds_and_volume(&inside_out);
+        assert!((v + 1000.0).abs() < 1e-6, "turned volume {v}");
+        let (n, _, (lo, hi)) = normalize_outward(&inside_out, "K", &|| false).expect("normalized");
+        let (_, v) = bounds_and_volume(&n.solid);
+        assert!((v - 1000.0).abs() < 1e-6, "volume {v}");
+        assert_eq!((lo, hi), (DVec3::ZERO, DVec3::splat(10.0)));
+        let again = read_normal_body(&n.text).expect("reload");
+        assert!((bounds_and_volume(&again).1 - 1000.0).abs() < 1e-6);
+        // Ein richtig orientierter Körper wird nicht gedreht.
+        let (_, turned, _) = normalize_outward(&cube, "K", &|| false).expect("normalized");
+        assert!(!turned);
     }
 }

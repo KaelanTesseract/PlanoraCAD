@@ -88,6 +88,8 @@ pub struct BuiltSolid {
     pub solid: Solid,
     pub faces: usize,
     pub warnings: Vec<String>,
+    /// Mindestens eine Schale war nach innen gekehrt und wurde gedreht (Meldung beim Import).
+    pub turned: bool,
 }
 
 /// Halbkante der Rohform: Index in [`RawBody::edges`] und Laufrichtung.
@@ -2010,13 +2012,14 @@ fn orient_shells(
     owners: &[Option<usize>],
     guessed: &[bool],
     tol: f64,
-) -> Result<(), Skip> {
+) -> Result<bool, Skip> {
     let ShellMesh {
         volumes,
         triangles,
         faces,
         chord,
     } = shell_volumes(solid)?;
+    let mut turned = false;
     for (k, &v) in volumes.iter().enumerate() {
         let void = owners.get(k).is_some_and(Option::is_some);
         if (v > 0.0) == void {
@@ -2028,6 +2031,7 @@ fn orient_shells(
                 )));
             }
             turn_inside_out(solid, &ids);
+            turned = true;
         }
     }
     let depth = 2.0 * chord + tol;
@@ -2048,7 +2052,7 @@ fn orient_shells(
     for grid in pieces.iter().flatten() {
         check_face_sides(grid, depth, chord, tol, solid)?;
     }
-    Ok(())
+    Ok(turned)
 }
 
 /// Jede Kante liegt mit ihrer Mitte auf ihren Flächen, jede Ecke auf ihren Kanten.
@@ -2147,7 +2151,7 @@ pub fn build_solid(
     check_face_loops(&solid)?;
     check_open_seams(&solid)?;
     stop()?;
-    orient_shells(&mut solid, &owners, &guessed, tol)?;
+    let turned = orient_shells(&mut solid, &owners, &guessed, tol)?;
     stop()?;
     check_edges(&solid, tol)?;
     validate(&solid).map_err(|e| invalid(&solid, &e))?;
@@ -2161,5 +2165,6 @@ pub fn build_solid(
         faces: solid.faces.len(),
         solid,
         warnings,
+        turned,
     })
 }

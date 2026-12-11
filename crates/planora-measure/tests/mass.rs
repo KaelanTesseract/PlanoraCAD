@@ -898,3 +898,53 @@ fn center_of_mass_meets_its_own_tolerance() {
         1e-4 * diag
     );
 }
+
+/// P1-11: Eine nach innen gekehrte STEP-Schale wird beim Lesen gedreht und ist dann ein
+/// geschlossener Körper (vorher `NotSolid`).
+#[test]
+fn inside_out_step_shell_is_measurable() {
+    use planora_exchange::Progress;
+    use planora_step::{
+        ImportOptions, ReadLimits, StepBody, StepFile, StepOptions, import_bodies, write_step,
+    };
+    let cube = make_box(DVec3::splat(10.0), &tol()).unwrap();
+    // Ohne Drehen gilt der Körper nicht als geschlossen.
+    assert!(matches!(
+        mass_properties(&cube.turned_inside_out(), high(), &never),
+        Err(MassError::NotSolid)
+    ));
+    let mut out = Vec::new();
+    write_step(
+        &[StepBody {
+            name: "K".into(),
+            solid: &cube,
+        }],
+        &StepOptions::new("k.step"),
+        &mut out,
+        &Progress::new(),
+    )
+    .unwrap();
+    // Sinn aller Flächen und Ränder tauschen: in sich stimmig, aber nach innen gekehrt.
+    let text: String = String::from_utf8(out)
+        .unwrap()
+        .lines()
+        .map(|l| {
+            let face = ["ADVANCED_FACE(", "FACE_OUTER_BOUND(", "FACE_BOUND("]
+                .iter()
+                .any(|k| l.contains(k));
+            match (face, l.strip_suffix(".T.);"), l.strip_suffix(".F.);")) {
+                (true, Some(h), _) => format!("{h}.F.);"),
+                (true, _, Some(h)) => format!("{h}.T.);"),
+                _ => l.to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let file = StepFile::parse(text.into_bytes(), &ReadLimits::DEFAULT, &Progress::new()).unwrap();
+    let imp = import_bodies(&file, &ImportOptions::default(), &Progress::new()).unwrap();
+    let body = &imp.bodies[0];
+    assert!(body.shell_turned);
+    let n = body.outcome.as_ref().expect("imported");
+    let m = mass_properties(&n.solid, high(), &never).expect("measurable");
+    assert!((m.volume - 1000.0).abs() <= 1e-9, "{}", m.volume);
+}

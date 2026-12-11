@@ -1,9 +1,10 @@
 //! Laufzeit von `mass_properties` bei „Hoch“ (nur im Release sinnvoll, Spec §10):
 //! `cargo test -p planora-measure --release --test mass_perf -- --ignored --nocapture --test-threads=1`.
 //!
-//! Ziele: Quader, Zylinder, Kugel < 5 ms; Teil mit rund 500 Flächen < 1 s. Im Repo gibt es keine
-//! STEP-Probe dieser Größe (die größte, `void_box.step`, hat 26 Flächen); gemessen werden alle
-//! STEP-Proben aus `planora-step/tests/data` und eine Platte mit 22 × 22 Bohrungen (490 Flächen).
+//! Ziele: Quader, Zylinder, Kugel < 5 ms; Teil mit rund 500 Flächen < 1 s. Gemessen werden alle
+//! STEP-Proben aus `planora-step/tests/data` (darunter die selbst erzeugte Freiformplatte
+//! `freiform_platte_500.step`, 490 Flächen, davon 484 NURBS) und eine Platte mit 22 × 22
+//! Bohrungen (490 Flächen).
 
 use planora_exchange::Progress;
 use planora_kernel::primitives::{make_box, make_cylinder, make_sphere};
@@ -88,15 +89,8 @@ fn mass_perf_500_faces() {
 #[test]
 #[ignore = "Laufzeitmessung, nur im Release"]
 fn mass_perf_step_samples() {
-    let dir: PathBuf = [
-        env!("CARGO_MANIFEST_DIR"),
-        "..",
-        "planora-step",
-        "tests",
-        "data",
-    ]
-    .iter()
-    .collect();
+    let dir = step_data();
+    let mut measured = Vec::new();
     let mut names: Vec<PathBuf> = std::fs::read_dir(&dir)
         .unwrap()
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -122,8 +116,60 @@ fn mass_perf_step_samples() {
                 Err(e) => eprintln!("{file} „{}“: {faces} Flächen, {t:?}, {e:?}", body.name),
             }
             assert!(t < Duration::from_secs(1), "{file}: {t:?}");
+            measured.push(file.into_owned());
         }
     }
+    assert!(
+        measured.iter().any(|f| f == PLATE_500),
+        "{PLATE_500} not measured: {measured:?}"
+    );
+}
+
+/// Selbst erzeugte Probe mit 484 NURBS-Mantelflächen und 6 Ebenen (`write_freeform_plate_sample`
+/// in `planora-step/tests/stage3.rs`).
+const PLATE_500: &str = "freiform_platte_500.step";
+
+/// Ordner der STEP-Proben.
+fn step_data() -> PathBuf {
+    [
+        env!("CARGO_MANIFEST_DIR"),
+        "..",
+        "planora-step",
+        "tests",
+        "data",
+    ]
+    .iter()
+    .collect()
+}
+
+/// P1-40: Die Freiformplatte aus STEP (rund 500 Flächen) in unter 1 s bei „Hoch“ (Median aus 5).
+#[test]
+#[ignore = "Laufzeitmessung, nur im Release"]
+fn mass_perf_freeform_plate_500() {
+    let text = std::fs::read(step_data().join(PLATE_500)).unwrap();
+    let file = StepFile::parse(text, &ReadLimits::DEFAULT, &Progress::new()).unwrap();
+    let imp = import_bodies(&file, &ImportOptions::default(), &Progress::new()).unwrap();
+    assert_eq!(imp.bodies.len(), 1);
+    let s = &imp.bodies[0].outcome.as_ref().expect("imported").solid;
+    let nurbs_faces = s
+        .faces
+        .iter()
+        .filter(|(_, f)| matches!(f.surface, Surface::Nurbs(_)))
+        .count();
+    assert!(nurbs_faces >= 480, "{nurbs_faces} NURBS faces");
+    let (t, m) = median(s, 5);
+    let v = 225.0 * 225.0 * 5.0 - 484.0 * PI * 4.0 * 5.0;
+    assert!(
+        (m.volume - v).abs() <= Accuracy::High.tolerance() * v,
+        "{} instead of {v}",
+        m.volume
+    );
+    eprintln!(
+        "{PLATE_500}: {} Flächen ({nurbs_faces} NURBS), Median {t:?}, V {:.6}",
+        s.faces.len(),
+        m.volume
+    );
+    assert!(t < Duration::from_secs(1), "{t:?}");
 }
 
 /// Gerade Freiformstrecke (rational, also ungleichmäßig im Parameter) von `a` nach `b`.

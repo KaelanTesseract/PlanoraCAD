@@ -35,10 +35,12 @@ use crate::values::{
     triangle_integral, triangle_rule,
 };
 use planora_kernel::boolean::{FaceGeom, Seg, face_geom, points_to_uv_indexed, winding};
-use planora_kernel::{Curve, NurbsSurfaceData, Solid, Surface};
+use planora_kernel::{Curve, Edge, NurbsSurfaceData, Solid, Surface};
 use planora_math::{DMat3, DVec2, DVec3, PI};
+use rayon::prelude::*;
 use std::cell::Cell;
 use std::f64::consts::FRAC_PI_2;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Komponenten des Integranden: Volumen, drei erste, drei quadratische und drei gemischte zweite
 /// Momente, Fläche.
@@ -191,7 +193,7 @@ pub fn mass_properties(solid: &Solid, tol: f64, cancel: Cancel) -> Result<BodyMa
         floor: DEGREE.map(|d| 1e-15 * len.powi(d)),
         weight: DEGREE.map(|d| len.powi(d - 2)),
         rel: (0.1 * tol).clamp(1e-12, 1e-6),
-        limit: Cell::new(false),
+        limit: Flag::default(),
     };
     // Ebene Flächen sind genau und hängen nicht vom Maßstab `weight` ab: nur einmal rechnen.
     let mut planes = Vec::with_capacity(geoms.len());
@@ -267,8 +269,16 @@ pub fn mass_properties(solid: &Solid, tol: f64, cancel: Cancel) -> Result<BodyMa
 }
 
 thread_local! {
-    /// Durchläufe von `integrate_body` und Stufen (`CurvedFace::advance`) in diesem Thread.
+    /// Durchläufe von `integrate_body` und Stufen (`CurvedFace::advance`), die in diesem Thread
+    /// angestoßen wurden (die Stufen rechnen parallel in anderen Threads, gezählt wird beim
+    /// Aufrufer: `estimate` und `integrate_body` am Ende).
     static COUNTERS: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
+}
+
+/// Flächen je parallelem Bündel; zwischen den Bündeln wird der Abbruch gefragt (wie
+/// `coarse::warm_faces`).
+fn batch() -> usize {
+    4 * rayon::current_num_threads().max(1)
 }
 
 /// Stand der Zähler dieses Threads: (Durchläufe, Stufen).
@@ -306,17 +316,23 @@ fn estimate(
         floor: ctx.floor,
         weight: ctx.weight,
         rel: ESTIMATE_REL,
-        limit: Cell::new(false),
+        limit: Flag::default(),
     };
-    let (mut v, mut a) = (0.0, 0.0);
-    for (g, plane) in geoms.iter().zip(planes) {
+    // Flächen parallel in Bündeln, Summe danach in fester Reihenfolge.
+    let items: Vec<(&FaceGeom, &Option<[f64; N]>)> = geoms.iter().zip(planes).collect();
+    let mut parts: Vec<[f64; N]> = Vec::with_capacity(items.len());
+    for chunk in items.chunks(batch()) {
         if cancel() {
             return Err(MassError::Cancelled);
         }
-        let x = match plane {
+        parts.par_extend(chunk.par_iter().map(|(g, plane)| match plane {
             Some(x) => *x,
             None => CurvedFace::new(g, &coarse).romberg.best,
-        };
+        }));
+    }
+    count(0, planes.iter().filter(|p| p.is_none()).count() as u64);
+    let (mut v, mut a) = (0.0, 0.0);
+    for x in &parts {
         v += x[VOL];
         a += x[AREA].abs();
     }
@@ -334,24 +350,25 @@ fn integrate_body(
     cancel: Cancel,
 ) -> Result<Run, MassError> {
     count(1, 0);
+    // Flächen parallel in Bündeln (zwischen den Bündeln wird der Abbruch gefragt); jede Fläche
+    // rechnet für sich, Summen und Budget entstehen in fester Reihenfolge, das Ergebnis ist also
+    // dasselbe wie nacheinander.
+    let items: Vec<(&FaceGeom, &Option<[f64; N]>)> = geoms.iter().zip(planes).collect();
     let mut works: Vec<Work> = Vec::with_capacity(geoms.len());
-    for (g, plane) in geoms.iter().zip(planes) {
+    for chunk in items.chunks(batch()) {
         if cancel() {
             return Err(MassError::Cancelled);
         }
-        let mut w = match plane {
+        works.par_extend(chunk.par_iter().map(|(g, plane)| match plane {
             Some(x) => Work::Exact(*x),
-            None => Work::Curved(Box::new(CurvedFace::new(g, ctx))),
-        };
-        if let Work::Curved(c) = &mut w {
-            while c.level < MIN_LEVEL {
-                if cancel() {
-                    return Err(MassError::Cancelled);
+            None => {
+                let mut c = CurvedFace::new(g, ctx);
+                while c.level < MIN_LEVEL {
+                    c.advance(ctx);
                 }
-                c.advance(ctx);
+                Work::Curved(Box::new(c))
             }
-        }
-        works.push(w);
+        }));
     }
 
     let curved = works
@@ -377,7 +394,9 @@ fn integrate_body(
             sec: share * (total[SEC] + total[SEC + 1] + total[SEC + 2]).abs(),
             area: share * works.iter().map(|w| w.best()[AREA].abs()).sum::<f64>(),
         };
-        let mut busy = false;
+        // Erst entscheiden (das Budget gilt für die ganze Runde), dann die offenen Flächen
+        // parallel eine Stufe weiter.
+        let mut open: Vec<&mut Box<CurvedFace>> = Vec::new();
         for w in &mut works {
             let Work::Curved(c) = w else { continue };
             if c.done {
@@ -392,16 +411,27 @@ fn integrate_body(
                 reached = false;
                 continue;
             }
+            open.push(c);
+        }
+        if open.is_empty() {
+            break;
+        }
+        for chunk in open.chunks_mut(batch()) {
             if cancel() {
                 return Err(MassError::Cancelled);
             }
-            c.advance(ctx);
-            busy = true;
-        }
-        if !busy {
-            break;
+            chunk.par_iter_mut().for_each(|c| c.advance(ctx));
         }
     }
+    // Stufen im Thread des Aufrufers zählen (die Flächen rechnen in anderen Threads).
+    let levels = works
+        .iter()
+        .map(|w| match w {
+            Work::Curved(c) => c.level as u64,
+            Work::Exact(_) => 0,
+        })
+        .sum();
+    count(0, levels);
 
     Ok(Run {
         total: sum(works.iter().map(Work::best)),
@@ -455,7 +485,22 @@ struct Ctx {
     rel: f64,
     /// Eine Grenze wurde ohne Ziel erreicht (Tiefe der Dreiecksverfeinerung, `MAX_PANELS` eines
     /// Kurvenintegrals): Das Ergebnis heißt dann „nicht erreicht“.
-    limit: Cell<bool>,
+    limit: Flag,
+}
+
+/// Merker, den mehrere Threads setzen dürfen (die Flächen rechnen parallel); nur „gesetzt oder
+/// nicht“ zählt, die Reihenfolge also nicht.
+#[derive(Default)]
+struct Flag(AtomicBool);
+
+impl Flag {
+    fn get(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    fn set(&self, v: bool) {
+        self.0.store(v, Ordering::Relaxed);
+    }
 }
 
 /// Integrand am Punkt `r` (relativ zu `o`) mit `n = Sᵤ × Sᵥ` (nicht normiert).
@@ -622,7 +667,7 @@ fn integrate_n(
     b: f64,
     panels0: usize,
     floor: &[f64; N],
-    limit: &Cell<bool>,
+    limit: &Flag,
 ) -> [f64; N] {
     if a == b {
         return [0.0; N];
@@ -649,7 +694,7 @@ fn line_integral_n(
     t0: f64,
     t1: f64,
     floor: &[f64; N],
-    limit: &Cell<bool>,
+    limit: &Flag,
     g: &dyn Fn(f64) -> [f64; N],
 ) -> [f64; N] {
     let (lo, hi, sign) = if t0 <= t1 {
@@ -727,7 +772,6 @@ impl<'a> CurvedFace<'a> {
 
     /// Rechnet die nächste Stufe und gibt sie an Romberg.
     fn advance(&mut self, ctx: &Ctx) {
-        count(0, 1);
         let level = self.level;
         if level == 0 {
             self.signed = match &self.nurbs {
@@ -991,20 +1035,29 @@ fn bounding_box(
     for (_, v) in solid.vertices.iter() {
         take(v.point);
     }
-    for (_, e) in solid.edges.iter() {
-        take(e.curve.point(e.t0));
-        take(e.curve.point(e.t1));
-        for axis in 0..3 {
-            for t in curve_extrema(&e.curve, e.t0.min(e.t1), e.t0.max(e.t1), axis) {
-                take(e.curve.point(t));
+    // Kanten und Flächen parallel (Minimum und Maximum hängen nicht an der Reihenfolge).
+    let edges: Vec<&Edge> = solid.edges.iter().map(|(_, e)| e).collect();
+    let edge_points: Vec<Vec<DVec3>> = edges
+        .par_iter()
+        .map(|e| {
+            let mut pts = vec![e.curve.point(e.t0), e.curve.point(e.t1)];
+            for axis in 0..3 {
+                for t in curve_extrema(&e.curve, e.t0.min(e.t1), e.t0.max(e.t1), axis) {
+                    pts.push(e.curve.point(t));
+                }
             }
-        }
+            pts
+        })
+        .collect();
+    for p in edge_points.into_iter().flatten() {
+        take(p);
     }
-    for g in geoms {
+    for chunk in geoms.chunks(batch()) {
         if cancel() {
             return Err(MassError::Cancelled);
         }
-        for p in face_extrema(g) {
+        let points: Vec<Vec<DVec3>> = chunk.par_iter().map(face_extrema).collect();
+        for p in points.into_iter().flatten() {
             take(p);
         }
     }
@@ -1335,7 +1388,7 @@ mod tests {
             floor: DEGREE.map(|d| 1e-15 * len.powi(d)),
             weight: DEGREE.map(|d| len.powi(d - 2)),
             rel: (0.1 * tol).clamp(1e-12, 1e-6),
-            limit: Cell::new(false),
+            limit: Flag::default(),
         };
         let planes: Vec<Option<[f64; N]>> = geoms
             .iter()

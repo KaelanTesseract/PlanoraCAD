@@ -3205,6 +3205,7 @@ step-r-body-far = Der Körper liegt weiter als 1 000 km vom Ursprung entfernt.
 step-r-gap = Lücke von { $gap } { $unit } an der Kante bei { $at }.
 step-r-body-invalid-edge = Der Körper ist ungültig: Die Kante bei { $at } gehört nur zu einer Fläche.
 step-r-body-placement = Der Körper lässt sich nicht an seine Lage bringen.
+step-r-shell-turned = „{ $name }“: Die Schale war nach innen gekehrt und wurde gedreht.
 step-r-writer-no-text = Der Schreiber lieferte keinen Text.
 step-r-body-convert = Der Körper lässt sich nicht in die Form des Programms umschreiben: { $why }
 step-r-text-too-big = Der Text ist größer als 64 MB.
