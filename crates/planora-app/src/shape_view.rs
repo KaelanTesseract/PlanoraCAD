@@ -19,7 +19,7 @@ use crate::state::AppState;
 use crate::theme;
 use crate::zebra::Owner;
 use planora_feature::{
-    CombAnalysisDef, EdgeRef, FaceIso, IsoDirection, IsocurveDef, edge_comb_piece,
+    Analysis, CombAnalysisDef, EdgeRef, FaceIso, IsoDirection, IsocurveDef, edge_comb_piece,
 };
 use planora_math::DVec3;
 use planora_render::{StrokeVertex, StrokeView, push_stroke};
@@ -57,7 +57,7 @@ pub struct ShapeDrawn {
 
 /// Eingaben einer gemerkten Analyse; ändert sich eines, wird neu gebaut.
 #[derive(Clone, Debug, PartialEq)]
-enum ShapeDef {
+pub(crate) enum ShapeDef {
     Iso(IsocurveDef),
     Comb(CombAnalysisDef),
 }
@@ -93,6 +93,41 @@ pub struct ShapeMemoEntry {
     missing: usize,
     /// Nur bei Kamm-Analysen: die gemerkten Stücke.
     pieces: Option<CombPieces>,
+}
+
+/// Abstand (mm), unter dem ein Stützpunkt auf der Strecke seiner Nachbarn liegt und beim
+/// Zeichnen entfällt. Weit unter einem Pixel.
+const THIN_COLLINEAR_MM: f64 = 1e-6;
+
+/// Entfernt Stützpunkte, die auf der Strecke zwischen dem letzten behaltenen und dem nächsten
+/// Punkt liegen. Isokurven ebener Flächen sind gerade, die Rechnung liefert dennoch 65 Punkte je
+/// Linie; gezeichnet kostet jeder Punkt Eckpunkte je Bild (Task 14: 53 von 60 ms). Anfang und
+/// Ende bleiben, das Bild ändert sich nicht.
+fn thin_collinear(points: Vec<DVec3>) -> Vec<DVec3> {
+    if points.len() < 3 {
+        return points;
+    }
+    let mut out = Vec::with_capacity(2);
+    out.push(points[0]);
+    for k in 1..points.len() - 1 {
+        let (a, b, c) = (
+            *out.last().expect("first point kept"),
+            points[k],
+            points[k + 1],
+        );
+        let ac = c - a;
+        let len2 = ac.length_squared();
+        // Abstand von b zur Geraden a–c; bei a == c (geschlossene Linie) bleibt b.
+        let on_line = len2 > 0.0 && {
+            let t = (b - a).dot(ac) / len2;
+            (0.0..=1.0).contains(&t) && (b - (a + ac * t)).length() <= THIN_COLLINEAR_MM
+        };
+        if !on_line {
+            out.push(b);
+        }
+    }
+    out.push(points[points.len() - 1]);
+    out
 }
 
 /// Baut die Linien der Isokurven aus den Ergebnissen des Caches; Flächen ohne Ergebnis (noch in
@@ -132,7 +167,7 @@ fn build_iso(state: &AppState, owner: Owner, def: &IsocurveDef) -> (ShapeDrawn, 
         {
             points.push(first);
         }
-        lines.push(points);
+        lines.push(thin_collinear(points));
         closed.push(piece.closed);
         combs.extend(piece.comb.as_ref());
     }
@@ -418,7 +453,35 @@ pub fn has_warning(state: &AppState, id: u32) -> bool {
         && state
             .document
             .analysis(id)
-            .is_some_and(|a| missing_targets(state, a) > 0)
+            .is_some_and(|a| missing_memoized(state, a) > 0)
+}
+
+/// Gemerkte Zahl nicht gefundener Ziele einer ausgeblendeten Analyse: Stand der Körper, Eingaben
+/// und Zahl.
+pub(crate) type MissingMemo = (u64, ShapeDef, usize);
+
+/// [`missing_targets`] je Stand der Körper und Eingaben nur einmal: Die Zeile im Browser fragt
+/// je Bild, und das Auflösen von 1000 Zielen kostete 38 ms (Task 14).
+fn missing_memoized(state: &AppState, a: &Analysis) -> usize {
+    let def = match (a.isocurve(), a.curvature_comb()) {
+        (Some(d), _) => ShapeDef::Iso(d.clone()),
+        (_, Some(d)) => ShapeDef::Comb(d.clone()),
+        _ => return 0,
+    };
+    let mut memo = state.missing_memo.borrow_mut();
+    if let Some((rev, d, n)) = memo.get(&a.id)
+        && *rev == state.bodies_revision
+        && *d == def
+    {
+        return *n;
+    }
+    let n = missing_targets(state, a);
+    // Gelöschte Analysen sollen den Speicher nicht dauerhaft füllen.
+    if memo.len() > 256 {
+        memo.clear();
+    }
+    memo.insert(a.id, (state.bodies_revision, def, n));
+    n
 }
 
 /// Hinweis der Zeile der Analyse `id`: „Ziel nicht gefunden“, sonst leer.

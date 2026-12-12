@@ -608,6 +608,8 @@ mod state;
 mod step_import_ui;
 #[path = "step_state.rs"]
 mod step_state;
+#[path = "stroke_timing.rs"]
+mod stroke_timing;
 #[path = "surface_project_dialog.rs"]
 mod surface_project_dialog;
 #[path = "tabs_ui.rs"]

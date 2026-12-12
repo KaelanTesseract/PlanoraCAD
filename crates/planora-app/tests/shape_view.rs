@@ -455,8 +455,10 @@ fn closed_lines_carry_their_first_point_at_the_end() {
         .chain(d.v_lines.iter().zip(&d.closed_v));
     let (mut closed, mut open) = (0, 0);
     for (line, &c) in all {
-        assert!(line.len() > 2);
+        // Gerade Linien (Deckel) behalten nur ihre zwei Enden (Task 14).
+        assert!(line.len() >= 2);
         if c {
+            assert!(line.len() > 2, "a closed line has points");
             closed += 1;
             assert_eq!(
                 line.first(),
@@ -620,4 +622,25 @@ fn both_previews_open_is_a_programming_error() {
         def: CombAnalysisDef::new(vec![]),
     });
     shape_view::sync(&mut s);
+}
+
+#[test]
+fn straight_iso_lines_of_planar_faces_keep_only_their_ends() {
+    // Task 14: Die Rechnung liefert 65 Punkte je Linie, gezeichnet genügen die Enden.
+    let mut s = AppState::new();
+    s.create_box(planora_math::DVec3::new(10.0, 20.0, 30.0))
+        .unwrap();
+    let id = add_body_iso(&mut s);
+    frame(&mut s);
+    let d = drawn_of(&s, id);
+    assert!(!d.u_lines.is_empty() && !d.v_lines.is_empty());
+    for line in d.u_lines.iter().chain(&d.v_lines) {
+        assert_eq!(line.len(), 2, "a straight line keeps two points");
+    }
+    // Gekrümmte Linien (Zylindermantel) behalten ihre Stützpunkte.
+    let mut c = cylinder_state();
+    let cid = add_body_iso(&mut c);
+    frame(&mut c);
+    let cd = drawn_of(&c, cid);
+    assert!(cd.u_lines.iter().chain(&cd.v_lines).any(|l| l.len() > 8));
 }
