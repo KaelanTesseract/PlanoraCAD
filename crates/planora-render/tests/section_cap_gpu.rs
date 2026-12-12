@@ -404,7 +404,7 @@ fn first_frame_draws_bodies_before_the_late_pipelines_exist() {
         resources
             .get::<GpuScene>()
             .expect("scene")
-            .has_lazy_pipelines()
+            .has_cap_pipelines()
     };
     let z2 = DVec3::new(0.0, 0.0, 2.0);
     let mut plain = frame(&[&mesh], &[blue()], &cam, z2, DVec3::Z, false);
@@ -417,13 +417,51 @@ fn first_frame_draws_bodies_before_the_late_pipelines_exist() {
     );
     assert!(
         !lazy(&resources),
-        "a frame without section builds nothing lazy"
+        "a frame without section builds no cap pipelines"
     );
     let cut = frame(&[&mesh], &[blue()], &cam, z2, DVec3::Z, false);
     let pixels = render_in(&device, &queue, &cut, &mut resources);
-    assert!(lazy(&resources), "the first section frame builds them");
+    assert!(
+        lazy(&resources),
+        "the first section frame builds the cap pipelines"
+    );
     assert!(
         red(at(&pixels, (SIZE as usize / 2, SIZE as usize / 2))),
         "the cap must be filled in that very frame"
     );
+}
+
+/// Task 12 Fix 1: Wartet die Analyse auf ihre Pipeline, zeichnet das Bild die Körper trotzdem
+/// ganz mit der normalen Flächen-Pipeline und blockiert nicht.
+#[test]
+fn bodies_are_drawn_while_the_analysis_pipeline_is_missing() {
+    let Some((_, device, queue)) = gpu() else {
+        return;
+    };
+    let _serial = gpu_lock();
+    let mesh = mesh_of(&k().make_box(DVec3::new(2.0, 3.0, 4.0)).unwrap());
+    let cam = camera(&[&mesh]);
+    let mut resources = egui_wgpu::CallbackResources::default();
+    resources.insert(GpuScene::new_cached(
+        &device,
+        wgpu::TextureFormat::Rgba8Unorm,
+        false,
+        None,
+    ));
+    let mut cb = frame(&[&mesh], &[blue()], &cam, DVec3::ZERO, DVec3::Z, false);
+    cb.section = None;
+    cb.analysis = Some(planora_render::gpu::AnalysisDraw {
+        data: std::sync::Arc::new(Default::default()),
+        geometry_version: 1,
+        look_version: 1,
+        params: vec![bytemuck::Zeroable::zeroed()],
+        access: None,
+    });
+    let pixels = render_in(&device, &queue, &cb, &mut resources);
+    let centre = at(&pixels, (SIZE as usize / 2, SIZE as usize / 2));
+    assert!(
+        centre != [0, 0, 0, 255] && centre[2] > centre[0],
+        "the body must be drawn while the analysis waits: {centre:?}"
+    );
+    assert!(planora_render::gpu::analysis_pipeline_waiting());
 }

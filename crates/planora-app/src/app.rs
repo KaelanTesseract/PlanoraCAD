@@ -298,7 +298,10 @@ impl PlanoraApp {
         // Gleich zu Beginn, damit die Liste möglichst früh da ist; der Start wartet nicht darauf.
         let font_state = crate::fonts_library::start(&cc.egui_ctx);
         // Ob die Analyse (Zebra) genaue Normalen rechnet; der Dialog weist sonst darauf hin.
-        let analysis_exact = GpuScene::install(render_state);
+        let analysis_exact = GpuScene::install(render_state, {
+            let ctx = cc.egui_ctx.clone();
+            Box::new(move || ctx.request_repaint())
+        });
         crate::build_info::set_gpu(crate::build_info::gpu_from_adapter(
             &render_state.adapter.get_info(),
         ));

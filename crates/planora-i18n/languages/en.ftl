@@ -4121,6 +4121,7 @@ status-history-empty = No messages yet.
 status-progress-more = +{ $count }
 status-cancel-job = Cancel
 status-button-stopped = The plug-in is no longer running.
+status-analysis-preparing = Preparing analysis …
 
 ## Plug-in packages and runtime (planora-exchange zip_read, planora-plugin-host)
 zip-read-bad = The file is not a valid ZIP file.

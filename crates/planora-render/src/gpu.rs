@@ -17,7 +17,8 @@ use bytemuck::{Pod, Zeroable};
 use egui_wgpu::wgpu::util::DeviceExt as _;
 use egui_wgpu::{self, wgpu};
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub use crate::cap::SectionDraw;
@@ -606,6 +607,14 @@ struct Uniforms {
     _pad2: [f32; 3],
 }
 
+/// Ein Bild wollte eine Analyse zeichnen, deren Pipeline noch im Hintergrund entsteht.
+static ANALYSIS_WAITING: AtomicBool = AtomicBool::new(false);
+
+/// Wartet die Analyse gerade auf ihre Pipeline? Die App zeigt dann einen Hinweis.
+pub fn analysis_pipeline_waiting() -> bool {
+    ANALYSIS_WAITING.load(Ordering::Relaxed)
+}
+
 /// Datei des Pipeline-Caches dieses Adapters unter `base`; nur unter Vulkan gibt es einen
 /// Schlüssel ([`wgpu::util::pipeline_cache_key`]), sonst `None` (kein Cache).
 pub fn pipeline_cache_path(
@@ -634,14 +643,32 @@ pub fn pipeline_cache_dir() -> Option<std::path::PathBuf> {
 
 /// Pipeline-Cache samt Datei, in die er geschrieben wird.
 #[doc(hidden)]
+#[derive(Clone)]
 pub struct PipelineCacheFile {
     cache: wgpu::PipelineCache,
     path: std::path::PathBuf,
+    /// Inhalt der Datei beim Öffnen; unverändert wird nicht neu geschrieben.
+    loaded: Option<Vec<u8>>,
+}
+
+/// Name der Temp-Datei neben `path`, je Prozess eigen (zwei laufende Programme stören sich
+/// nicht).
+fn cache_tmp_path(path: &std::path::Path, pid: u32) -> std::path::PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{pid}.tmp"));
+    path.with_file_name(name)
+}
+
+/// Muss `new` geschrieben werden, nachdem beim Öffnen `loaded` in der Datei stand?
+fn cache_needs_write(loaded: Option<&[u8]>, new: &[u8]) -> bool {
+    loaded != Some(new)
 }
 
 impl PipelineCacheFile {
     /// Legt den Cache an, mit dem Inhalt der Datei (fehlend oder unlesbar: leer). `None`, wenn
-    /// das Gerät keinen Pipeline-Cache kann oder der Adapter keinen Schlüssel hat.
+    /// das Gerät keinen Pipeline-Cache kann oder der Adapter keinen Schlüssel hat. Meldet
+    /// wgpu für die Datei einen Fehler (etwa ein Cache eines anderen Treibers), wird sie
+    /// verworfen und der Cache leer angelegt: ein Cache darf nie den Start abbrechen.
     pub fn open(
         device: &wgpu::Device,
         info: &wgpu::AdapterInfo,
@@ -651,30 +678,64 @@ impl PipelineCacheFile {
             return None;
         }
         let path = pipeline_cache_path(info, base)?;
-        let data = std::fs::read(&path).ok();
-        // SAFETY: Die Daten stammen aus unserer eigenen Datei, die nur `save` aus
-        // `PipelineCache::get_data` schreibt; wgpu prüft Kopf und Schlüssel und legt bei Abweichung
-        // (`fallback: true`) einen leeren Cache an.
-        let cache = unsafe {
-            device.create_pipeline_cache(&wgpu::PipelineCacheDescriptor {
-                label: Some("planora-pipelines"),
-                data: data.as_deref(),
-                fallback: true,
-            })
+        let loaded = std::fs::read(&path).ok();
+        let create = |data: Option<&[u8]>| {
+            let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+            // SAFETY: Die Daten stammen aus unserer eigenen Datei, die nur `save` aus
+            // `PipelineCache::get_data` schreibt. wgpu prüft nur Kopf und Schlüssel, nicht den
+            // Inhalt dahinter; eine beschädigte Datei kann also bis zum Treiber gelangen, der
+            // seinen Cache selbst prüft. Fehler meldet der Fehlerbereich hier, statt dass der
+            // Standard-Fehlerhandler das Programm abbricht; mit `fallback: true` entsteht sonst
+            // ein leerer Cache.
+            let cache = unsafe {
+                device.create_pipeline_cache(&wgpu::PipelineCacheDescriptor {
+                    label: Some("planora-pipelines"),
+                    data,
+                    fallback: true,
+                })
+            };
+            (cache, pollster::block_on(scope.pop()))
         };
-        Some(Self { cache, path })
+        let (cache, error) = create(loaded.as_deref());
+        let (cache, loaded) = match error {
+            None => (cache, loaded),
+            Some(e) => {
+                crate::protokoll::warn(&format!("pipeline cache file ignored: {e}"));
+                let (cache, error) = create(None);
+                if let Some(e) = error {
+                    crate::protokoll::warn(&format!("pipeline cache not available: {e}"));
+                    return None;
+                }
+                (cache, None)
+            }
+        };
+        Some(Self {
+            cache,
+            path,
+            loaded,
+        })
     }
 
-    /// Schreibt den Cache über eine Temp-Datei und Umbenennen; Fehler nur ins Protokoll.
+    /// Die Daten des Caches (für Tests und [`PipelineCacheFile::save`]).
+    #[doc(hidden)]
+    pub fn data(&self) -> Option<Vec<u8>> {
+        self.cache.get_data()
+    }
+
+    /// Schreibt den Cache über eine Temp-Datei und Umbenennen, aber nur, wenn er sich gegenüber
+    /// der geladenen Datei geändert hat; Fehler nur ins Protokoll.
     pub fn save(&self) {
-        let Some(data) = self.cache.get_data() else {
+        let Some(data) = self.data() else {
             return;
         };
+        if !cache_needs_write(self.loaded.as_deref(), &data) {
+            return;
+        }
         let result = (|| -> std::io::Result<()> {
             if let Some(dir) = self.path.parent() {
                 std::fs::create_dir_all(dir)?;
             }
-            let tmp = self.path.with_extension("tmp");
+            let tmp = cache_tmp_path(&self.path, std::process::id());
             std::fs::write(&tmp, &data)?;
             std::fs::rename(&tmp, &self.path)
         })();
@@ -685,7 +746,9 @@ impl PipelineCacheFile {
 }
 
 /// Was zum Bauen der späten Pipelines nötig ist; Layouts und Shader-Module entstehen schon in
-/// [`GpuScene::new`].
+/// [`GpuScene::new`]. Alles darin ist `Clone` und `Send`, damit die Analyse-Pipeline in einem
+/// Hintergrund-Faden entstehen kann.
+#[derive(Clone)]
 struct LazySource {
     shader: wgpu::ShaderModule,
     pipeline_layout: wgpu::PipelineLayout,
@@ -695,14 +758,18 @@ struct LazySource {
     multisample: wgpu::MultisampleState,
 }
 
-/// Pipelines, die erst das erste Bild mit Analyse, Zugänglichkeitskarten oder Querschnitt
-/// braucht: sonst dauert der Programmstart unnötig lang (Task 12, N9).
-struct LazyPipelines {
+/// Die Pipelines der Analyse: der Über-Shader mit der Flächenauswertung braucht kalt auf
+/// NVIDIA/Vulkan rund 54 s, darum entstehen sie nie im Bild ([`GpuScene::spawn_analysis_build`]).
+struct AnalysisPipelines {
     /// Analyse (Zebra): Flächen analysierter Körper mit Streifen.
     analysis: wgpu::RenderPipeline,
     /// Tiefendurchgang der Zugänglichkeit.
     access_pass: AccessDepthPass,
-    /// Querschnitt: Körper im Stencil markieren, dann das Rechteck füllen ([`crate::cap`]).
+}
+
+/// Pipelines des Querschnitts; billig, sie entstehen im ersten Bild mit Schnitt.
+struct CapPipelines {
+    /// Körper im Stencil markieren, dann das Rechteck füllen ([`crate::cap`]).
     cap_mark: wgpu::RenderPipeline,
     cap_fill: wgpu::RenderPipeline,
     /// Setzt den Stencil unter dem Rechteck ganz auf 0 (auch wo `fs_cap` verworfen hat).
@@ -710,13 +777,11 @@ struct LazyPipelines {
 }
 
 impl LazySource {
-    fn build(
+    fn build_analysis(
         &self,
         device: &wgpu::Device,
         cache_ref: Option<&wgpu::PipelineCache>,
-    ) -> LazyPipelines {
-        let shader = &self.shader;
-        let pipeline_layout = &self.pipeline_layout;
+    ) -> AnalysisPipelines {
         let analysis_shader = &self.analysis_shader;
         let analysis_pipeline_layout = &self.analysis_pipeline_layout;
         let target_format = self.target_format;
@@ -752,6 +817,21 @@ impl LazySource {
         });
 
         let access_pass = AccessDepthPass::new_cached(device, cache_ref);
+        AnalysisPipelines {
+            analysis: analysis_pipeline,
+            access_pass,
+        }
+    }
+
+    fn build_caps(
+        &self,
+        device: &wgpu::Device,
+        cache_ref: Option<&wgpu::PipelineCache>,
+    ) -> CapPipelines {
+        let shader = &self.shader;
+        let pipeline_layout = &self.pipeline_layout;
+        let target_format = self.target_format;
+        let multisample = self.multisample;
         // Querschnitt: Markieren mit den Flächenecken und `fs_cap_mark` (verwirft nur die
         // Querschnittseite, nicht Slice: sonst zählte die Parität ab der Slice-Ebene), ohne
         // Farbe; Füllen mit eigenem Rechteck (`vs_cap`/`fs_cap`).
@@ -842,9 +922,7 @@ impl LazySource {
             cap_reset_depth_stencil(),
         );
 
-        LazyPipelines {
-            analysis: analysis_pipeline,
-            access_pass,
+        CapPipelines {
             cap_mark: cap_mark_pipeline,
             cap_fill: cap_fill_pipeline,
             cap_reset: cap_reset_pipeline,
@@ -867,9 +945,16 @@ pub struct GpuScene {
     overlay_triangles: OverlayBuffer,
     overlay_lines: OverlayBuffer,
     /// Was die späten Pipelines zum Bauen brauchen, und sie selbst (erst ab dem ersten Bild mit
-    /// Analyse oder Schnitt, [`GpuScene::ensure_lazy`]).
+    /// Analyse oder Schnitt, [`GpuScene::ensure_caps`], [`GpuScene::spawn_analysis_build`]).
     lazy_source: LazySource,
-    lazy: Option<LazyPipelines>,
+    /// Fertige Analyse-Pipelines, aus dem Hintergrund übernommen ([`GpuScene::poll_analysis`]).
+    analysis_pipelines: Option<AnalysisPipelines>,
+    /// Übergabe vom Hintergrund-Faden an das nächste Bild.
+    analysis_slot: Arc<Mutex<Option<AnalysisPipelines>>>,
+    /// Der Hintergrund-Bau läuft oder ist fertig (nur einmal starten).
+    analysis_build_started: bool,
+    /// Querschnitts-Pipelines, im ersten Bild mit Schnitt gebaut.
+    cap_pipelines: Option<CapPipelines>,
     /// Pipeline-Cache auf der Platte (nur Vulkan, [`PipelineCacheFile`]).
     pipeline_cache: Option<PipelineCacheFile>,
     uniform_buffer: wgpu::Buffer,
@@ -898,7 +983,7 @@ pub struct GpuScene {
     caps: Vec<(u32, u32)>,
     /// Leinwände (Skizzen 9): vierte Pipeline samt Texturen.
     canvases: CanvasGpu,
-    /// Analyse (Zebra): Layout `[viewport, analysis]` der Pipeline in [`LazyPipelines`].
+    /// Analyse (Zebra): Layout `[viewport, analysis]` der Pipeline in [`AnalysisPipelines`].
     analysis_layout: wgpu::BindGroupLayout,
     /// Uniform-Feld der Parameter aller Plätze, je Bild beschrieben.
     analysis_params: wgpu::Buffer,
@@ -932,9 +1017,10 @@ pub struct GpuScene {
 }
 
 impl GpuScene {
-    /// Legt die Pipelines an und hinterlegt sie in den Callback-Ressourcen von egui. Liefert,
-    /// ob die Analyse genaue Normalen rechnet ([`exact_from`]).
-    pub fn install(render_state: &egui_wgpu::RenderState) -> bool {
+    /// Legt die Start-Pipelines an, hinterlegt sie in den Callback-Ressourcen von egui und startet
+    /// den Hintergrund-Bau der Analyse (`repaint` meldet dessen Ende). Liefert, ob die Analyse
+    /// genaue Normalen rechnet ([`exact_from`]).
+    pub fn install(render_state: &egui_wgpu::RenderState, repaint: Box<dyn Fn() + Send>) -> bool {
         let exact = exact_from(&render_state.adapter, &render_state.device);
         let cache = pipeline_cache_dir().and_then(|base| {
             PipelineCacheFile::open(
@@ -943,7 +1029,7 @@ impl GpuScene {
                 &base,
             )
         });
-        let gpu = Self::new_cached(
+        let mut gpu = Self::new_cached(
             &render_state.device,
             render_state.target_format,
             exact,
@@ -952,6 +1038,9 @@ impl GpuScene {
         if let Some(file) = &gpu.pipeline_cache {
             file.save();
         }
+        // Der Über-Shader der Analyse braucht kalt Sekunden bis Minuten: im Hintergrund vorbauen,
+        // das Bild wartet nie darauf.
+        gpu.spawn_analysis_build(&render_state.device, repaint);
         render_state.renderer.write().callback_resources.insert(gpu);
         exact
     }
@@ -1039,12 +1128,17 @@ impl GpuScene {
     /// Nur für Tests öffentlich; das Programm nimmt [`GpuScene::install`].
     #[doc(hidden)]
     pub fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat, exact: bool) -> Self {
-        Self::new_cached(device, target_format, exact, None)
+        let mut scene = Self::new_cached(device, target_format, exact, None);
+        // Tests wollen die Analyse sofort; das Programm baut sie im Hintergrund.
+        scene.analysis_pipelines = Some(scene.lazy_source.build_analysis(device, None));
+        scene.analysis_build_started = true;
+        scene
     }
 
     /// Wie [`GpuScene::new`], mit einem Pipeline-Cache für alle Pipelines (Start und spät).
-    /// Die Pipelines der Analyse, Zugänglichkeit und Kappen entstehen erst im ersten Bild, das
-    /// sie braucht ([`GpuScene::ensure_lazy`]); Layouts und Shader-Module liegen schon hier.
+    /// Die Pipelines der Analyse und Zugänglichkeit baut [`GpuScene::spawn_analysis_build`] im
+    /// Hintergrund, die der Kappen [`GpuScene::ensure_caps`] im ersten Bild mit Schnitt;
+    /// Layouts und Shader-Module liegen schon hier.
     #[doc(hidden)]
     pub fn new_cached(
         device: &wgpu::Device,
@@ -1317,7 +1411,10 @@ impl GpuScene {
                 target_format,
                 multisample,
             },
-            lazy: None,
+            analysis_pipelines: None,
+            analysis_slot: Arc::new(Mutex::new(None)),
+            analysis_build_started: false,
+            cap_pipelines: None,
             pipeline_cache,
             uniform_buffer,
             bind_group,
@@ -1510,8 +1607,8 @@ impl GpuScene {
                         }
                     }
                 };
-                // Die späten Pipelines stehen schon: `update` baut sie vor jeder Analyse.
-                let Some(lazy) = &self.lazy else {
+                // Ohne Analyse-Pipeline lädt `update` keine Analyse hoch, also auch keine Karten.
+                let Some(lazy) = &self.analysis_pipelines else {
                     return (false, None);
                 };
                 let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -1803,10 +1900,25 @@ impl GpuScene {
             self.upload(device, &cb.scene);
             self.uploaded_version = Some(cb.scene_version);
         }
-        if cb.analysis.is_some() || cb.section.is_some() {
-            self.ensure_lazy(device);
+        if cb.section.is_some() {
+            self.ensure_caps(device);
         }
-        let access_commands = self.update_analysis(device, queue, cb.analysis.as_ref());
+        // Die Analyse-Pipeline kommt aus dem Hintergrund; bis dahin zeichnet das Bild alle Körper
+        // normal und die App zeigt einen Hinweis. Nie warten.
+        self.poll_analysis();
+        let draw = if self.analysis_pipelines.is_some() {
+            cb.analysis.as_ref()
+        } else {
+            if cb.analysis.is_some() && !self.analysis_build_started {
+                self.spawn_analysis_build(device, Box::new(|| {}));
+            }
+            None
+        };
+        ANALYSIS_WAITING.store(
+            cb.analysis.is_some() && self.analysis_pipelines.is_none(),
+            Ordering::Relaxed,
+        );
+        let access_commands = self.update_analysis(device, queue, draw);
         self.upload_caps(device, queue, cb.section.as_ref());
         self.upload_grid(device, queue, &cb.grid);
         self.upload_strokes(device, queue, &cb.strokes);
@@ -1946,22 +2058,88 @@ impl GpuScene {
         self.analysis.is_some()
     }
 
-    /// Nur für Tests: Sind die späten Pipelines (Analyse, Zugänglichkeit, Kappen) schon gebaut?
+    /// Nur für Tests: Sind die Analyse-Pipelines (Analyse, Zugänglichkeit) schon übernommen?
     #[doc(hidden)]
-    pub fn has_lazy_pipelines(&self) -> bool {
-        self.lazy.is_some()
+    pub fn has_analysis_pipeline(&self) -> bool {
+        self.analysis_pipelines.is_some()
     }
 
-    /// Baut die späten Pipelines beim ersten Bild mit Analyse oder Schnitt und schreibt danach
-    /// den Pipeline-Cache. Danach tut es nichts mehr.
-    fn ensure_lazy(&mut self, device: &wgpu::Device) {
-        if self.lazy.is_some() {
+    /// Nur für Tests: Sind die Querschnitts-Pipelines schon gebaut?
+    #[doc(hidden)]
+    pub fn has_cap_pipelines(&self) -> bool {
+        self.cap_pipelines.is_some()
+    }
+
+    /// Baut die Querschnitts-Pipelines beim ersten Bild mit Schnitt (billig, im Bild). Ein
+    /// Schnitt wartet nie auf die Analyse-Pipeline.
+    #[doc(hidden)]
+    pub fn ensure_caps(&mut self, device: &wgpu::Device) {
+        if self.cap_pipelines.is_some() {
             return;
         }
         let cache = self.pipeline_cache.as_ref().map(|c| &c.cache);
-        self.lazy = Some(self.lazy_source.build(device, cache));
+        self.cap_pipelines = Some(self.lazy_source.build_caps(device, cache));
         if let Some(file) = &self.pipeline_cache {
             file.save();
+        }
+    }
+
+    /// Übernimmt die Analyse-Pipelines, sobald der Hintergrund-Faden sie abgegeben hat.
+    fn poll_analysis(&mut self) {
+        if self.analysis_pipelines.is_none() {
+            let mut slot = self.analysis_slot.lock().unwrap_or_else(|e| e.into_inner());
+            self.analysis_pipelines = slot.take();
+        }
+    }
+
+    /// Startet den Bau der Analyse- und Zugänglichkeits-Pipeline in einem Hintergrund-Faden
+    /// (einmal). `on_ready` läuft danach im Faden und fordert das Neuzeichnen an. Der Cache wird
+    /// ebenfalls dort geschrieben, nie im Bild.
+    pub fn spawn_analysis_build(&mut self, device: &wgpu::Device, on_ready: Box<dyn Fn() + Send>) {
+        self.spawn_inner(device, None, on_ready);
+    }
+
+    /// Wie [`GpuScene::spawn_analysis_build`], aber der Faden beginnt erst, wenn `gate` etwas
+    /// empfängt (Tests).
+    #[doc(hidden)]
+    pub fn spawn_analysis_build_gated(
+        &mut self,
+        device: &wgpu::Device,
+        gate: std::sync::mpsc::Receiver<()>,
+        on_ready: Box<dyn Fn() + Send>,
+    ) {
+        self.spawn_inner(device, Some(gate), on_ready);
+    }
+
+    fn spawn_inner(
+        &mut self,
+        device: &wgpu::Device,
+        gate: Option<std::sync::mpsc::Receiver<()>>,
+        on_ready: Box<dyn Fn() + Send>,
+    ) {
+        if self.analysis_build_started {
+            return;
+        }
+        self.analysis_build_started = true;
+        let (source, device) = (self.lazy_source.clone(), device.clone());
+        let file = self.pipeline_cache.clone();
+        let slot = Arc::clone(&self.analysis_slot);
+        let spawned = std::thread::Builder::new()
+            .name("planora-analysis-pipelines".into())
+            .spawn(move || {
+                if let Some(gate) = gate {
+                    let _ = gate.recv();
+                }
+                let cache = file.as_ref().map(|c| &c.cache);
+                let built = source.build_analysis(&device, cache);
+                *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(built);
+                if let Some(file) = &file {
+                    file.save();
+                }
+                on_ready();
+            });
+        if let Err(e) = spawned {
+            crate::protokoll::warn(&format!("analysis pipelines: thread not started: {e}"));
         }
     }
 
@@ -1980,7 +2158,7 @@ impl GpuScene {
                 render_pass.draw_indexed(range, 0, 0..1);
             }
         }
-        if let (Some(a), Some(lazy)) = (&self.analysis, &self.lazy) {
+        if let (Some(a), Some(lazy)) = (&self.analysis, &self.analysis_pipelines) {
             render_pass.set_pipeline(&lazy.analysis);
             render_pass.set_bind_group(1, &a.bind_group, &[]);
             render_pass.set_vertex_buffer(0, a.vertex_buffer.slice(..));
@@ -1990,9 +2168,11 @@ impl GpuScene {
         if let (Some(vb), Some(ib)) = (&self.face_vertex_buffer, &self.face_index_buffer) {
             // Querschnitt: je Körper markieren, füllen, Stencil zurücksetzen ([`cap_steps`]).
             // Markieren nutzt die Flächenpuffer, also auch für analysierte Körper.
-            if let (Some(cvb), Some(lazy), false) =
-                (&self.cap_vertex_buffer, &self.lazy, self.caps.is_empty())
-            {
+            if let (Some(cvb), Some(lazy), false) = (
+                &self.cap_vertex_buffer,
+                &self.cap_pipelines,
+                self.caps.is_empty(),
+            ) {
                 render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
                 render_pass.set_stencil_reference(0);
                 for step in cap_steps(self.caps.len()) {
@@ -2399,6 +2579,21 @@ impl egui_wgpu::CallbackTrait for ViewportCallback {
 
 #[cfg(test)]
 mod tests {
+    /// Task 12 Fix 5: Die Temp-Datei trägt die Prozessnummer, und geschrieben wird nur bei
+    /// geändertem Inhalt.
+    #[test]
+    fn cache_file_is_written_only_when_changed() {
+        let path = std::path::Path::new("dir").join("key");
+        assert_eq!(
+            super::cache_tmp_path(&path, 42),
+            std::path::Path::new("dir").join("key.42.tmp")
+        );
+        assert!(super::cache_needs_write(None, b"new"));
+        assert!(super::cache_needs_write(Some(b"old"), b"new"));
+        assert!(super::cache_needs_write(Some(b"ab"), b"abc"));
+        assert!(!super::cache_needs_write(Some(b"same"), b"same"));
+    }
+
     /// Task 12 (N9): den Pipeline-Cache gibt es nur unter Vulkan; der Dateiname trägt den
     /// Schlüssel des Adapters.
     #[test]

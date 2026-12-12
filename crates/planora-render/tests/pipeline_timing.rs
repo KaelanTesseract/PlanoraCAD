@@ -11,7 +11,7 @@ use planora_render::gpu::GpuScene;
 use std::time::Instant;
 
 #[test]
-#[ignore = "Messlauf, nur bei Bedarf"]
+#[ignore = "Laufzeit, nur im Release"]
 fn scene_pipelines_build_time() {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::from_env()
@@ -41,12 +41,28 @@ fn scene_pipelines_build_time() {
     .expect("GPU device for the timing");
     let info = adapter.get_info();
     let exact = exact_from(&adapter, &device);
+    // Start: nur das, was das Programm beim Start im UI-Faden baut.
     let start = Instant::now();
-    let scene = GpuScene::new(&device, wgpu::TextureFormat::Bgra8Unorm, exact);
-    let ms = start.elapsed().as_secs_f64() * 1000.0;
+    let mut scene = GpuScene::new_cached(&device, wgpu::TextureFormat::Bgra8Unorm, exact, None);
+    let start_ms = start.elapsed().as_secs_f64() * 1000.0;
+    // Kappen: im ersten Bild mit Schnitt, im UI-Faden.
+    let caps = Instant::now();
+    scene.ensure_caps(&device);
+    let caps_ms = caps.elapsed().as_secs_f64() * 1000.0;
+    // Analyse und Zugänglichkeit: im Hintergrund-Faden, hier bis zum Ende abgewartet.
+    let (done, wait) = std::sync::mpsc::channel();
+    let analysis = Instant::now();
+    scene.spawn_analysis_build(
+        &device,
+        Box::new(move || {
+            let _ = done.send(());
+        }),
+    );
+    wait.recv().expect("the analysis build ended");
+    let analysis_ms = analysis.elapsed().as_secs_f64() * 1000.0;
     drop(scene);
     eprintln!(
-        "pipelines: backend {:?}, adapter {}, {:.1} ms",
-        info.backend, info.name, ms
+        "pipelines: backend {:?}, adapter {}, start {:.1} ms (UI thread), caps {:.1} ms (UI thread, first section frame), analysis {:.1} ms (background thread)",
+        info.backend, info.name, start_ms, caps_ms, analysis_ms
     );
 }
