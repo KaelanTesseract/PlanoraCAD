@@ -18,9 +18,11 @@ struct AnalysisOut {
     @location(7) @interpolate(flat) slot: u32,
 };
 
-// Attribute in der Reihenfolge von `AnalysisVertex`.
+// Attribute in der Reihenfolge von `AnalysisVertex`; Normale und `uv` gehen durch
+// `vertex_surface` des Flächenmoduls (Eckennummer = Index im Eckpunktpuffer).
 @vertex
 fn vs_analysis(
+    @builtin(vertex_index) index: u32,
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
@@ -32,8 +34,9 @@ fn vs_analysis(
 ) -> AnalysisOut {
     var out: AnalysisOut;
     out.clip = u.view_proj * vec4<f32>(position, 1.0);
-    out.normal = normal;
-    out.uv = uv;
+    let surface = vertex_surface(index, normal, uv);
+    out.normal = surface.normal;
+    out.uv = surface.uv;
     out.color = color;
     out.tint = tint;
     out.world = position;

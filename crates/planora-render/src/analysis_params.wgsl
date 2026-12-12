@@ -30,5 +30,13 @@ struct CurvEval {
     valid: bool,
 }
 
+// Eckpunkt nach dem Flächenmodul (`vertex_surface`): Normale und `uv`, die der Fragment-Shader
+// interpoliert bekommt. Exakter Weg: unverändert; Ersatz ohne Speicherpuffer: exakte Normale der
+// Ecke und in `uv` die Hauptkrümmungen (k1, k2).
+struct VertexSurface {
+    normal: vec3<f32>,
+    uv: vec2<f32>,
+}
+
 // Unterpunkte der hohen Qualität in Pixeln (gedrehtes 4er-Raster), für Zebra und Krümmung.
 const SUBSAMPLE_OFFSETS = array<vec2<f32>, 4>(vec2(-0.125, -0.375), vec2(0.375, -0.125), vec2(0.125, 0.375), vec2(-0.375, 0.125));

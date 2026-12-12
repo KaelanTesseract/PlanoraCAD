@@ -648,8 +648,9 @@ fn glam_zero() -> glam::Vec3 {
     glam::Vec3::ZERO
 }
 
-/// Krümmung Task 5: Flächen mit entarteter Krümmung an mindestens einem Netzpunkt (NURBS-Pol,
-/// Kegelspitze). Analytische Kugelpole sind nicht entartet; Netzkörper zählen nicht.
+/// Krümmung Task 5: Flächen mit entarteter Krümmung an mindestens einem Netzpunkt (Kegelspitze).
+/// Analytische Kugelpole sind nicht entartet, NURBS-Pole seit TP 10 Paket 3 Task 5 auch nicht
+/// mehr (Grenzwert aus der Nachbarschaft); Netzkörper zählen nicht.
 #[test]
 fn degenerate_curvature_faces_counts_poles_and_apex() {
     let count = |solid: &Solid| {
@@ -661,7 +662,11 @@ fn degenerate_curvature_faces_counts_poles_and_apex() {
             slot: 0,
         })
     };
-    assert_eq!(count(&nurbs_sphere_solid(6.0)), 1, "NURBS sphere poles");
+    assert_eq!(
+        count(&nurbs_sphere_solid(6.0)),
+        0,
+        "NURBS sphere poles have a limit"
+    );
     assert_eq!(count(&k().make_cone(4.0, 6.0).unwrap()), 1, "cone apex");
     assert_eq!(count(&k().make_sphere(5.0).unwrap()), 0, "analytic sphere");
     assert_eq!(count(&k().make_cylinder(2.0, 3.0).unwrap()), 0, "cylinder");
@@ -675,4 +680,84 @@ fn degenerate_curvature_faces_counts_poles_and_apex() {
         slot: 0,
     });
     assert_eq!(mesh_body, 0, "mesh bodies have no exact curvature");
+}
+
+/// TP 10 Paket 3 Task 5 (P3-3): Eckenwerte nur für den Rückfall ohne Speicherpuffer; dann je
+/// Eckpunkt (auch die Kopien an den Polen) die exakte Normale nach außen und die Krümmung, an
+/// den NURBS-Polen der Grenzwert (Achse, 1/R).
+#[test]
+fn vertex_evals_only_for_fallback_and_exact_at_poles() {
+    let r = 6.0;
+    let sphere = nurbs_sphere_solid(r);
+    let mesh = mesh_of(&sphere);
+    assert!(
+        analyse(&sphere, &mesh).vertex_evals.is_empty(),
+        "exact path keeps none"
+    );
+    let data = analyse_with(
+        &sphere,
+        &mesh,
+        &AnalysisLimits {
+            vertex_evals: true,
+            ..AnalysisLimits::default()
+        },
+    );
+    assert_eq!(data.vertex_evals.len(), data.vertices.len());
+    assert!(!data.vertex_copies.is_empty());
+    for (v, e) in data.vertices.iter().zip(&data.vertex_evals) {
+        let p = glam::Vec3::from(v.position);
+        let n = glam::Vec3::from(e.normal);
+        assert!(
+            n.cross(p.normalize()).length() <= 1e-5 && n.dot(p) > 0.0,
+            "vertex normal {n} at {p}"
+        );
+        for k in [e.k1, e.k2] {
+            assert!(
+                (k - 1.0 / r as f32).abs() <= 1e-5,
+                "vertex curvature {e:?} at {p}"
+            );
+        }
+    }
+    // Kegelspitze: keine Normale (Netznormale), Krümmung NaN (grau).
+    let cone = k().make_cone(4.0, 6.0).unwrap();
+    let cone_mesh = mesh_of(&cone);
+    let data = analyse_with(
+        &cone,
+        &cone_mesh,
+        &AnalysisLimits {
+            vertex_evals: true,
+            ..AnalysisLimits::default()
+        },
+    );
+    let (copy, _) = data.vertex_copies[0];
+    let apex = data.vertex_evals[copy as usize];
+    assert_eq!(apex.normal, [0.0; 3], "apex has no limit normal");
+    assert!(
+        apex.k1.is_nan() && apex.k2.is_nan(),
+        "apex curvature: {apex:?}"
+    );
+}
+
+/// Größe der Eckenwert-Textur: Breite 4096 oder die Grenze des Geräts, sonst grau.
+#[test]
+fn vertex_eval_texture_size_follows_device_limits() {
+    use planora_render::gpu::{vertex_eval_size, vertex_eval_texels};
+    assert_eq!(vertex_eval_size(0, 8192), Some((4096, 1)));
+    assert_eq!(vertex_eval_size(4097, 8192), Some((4096, 2)));
+    assert_eq!(vertex_eval_size(5000, 2048), Some((2048, 3)));
+    assert_eq!(vertex_eval_size(2048 * 2048 + 1, 2048), None);
+    let evals = [
+        planora_render::analysis::VertexEval {
+            normal: [0.0, 0.0, 1.0],
+            k1: 0.5,
+            k2: -0.25,
+        },
+        planora_render::analysis::VertexEval::NONE,
+    ];
+    let texels = vertex_eval_texels(&evals, 2, 2);
+    assert_eq!(texels.len(), 8);
+    assert_eq!(texels[0], [0.0, 0.0, 1.0, 0.5]);
+    assert_eq!(texels[4], [-0.25, 1.0, 0.0, 0.0]);
+    assert_eq!(texels[1], [0.0; 4]);
+    assert_eq!(texels[5], [0.0; 4], "no curvature: invalid flag");
 }

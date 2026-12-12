@@ -17,9 +17,9 @@ use planora_math::{DMat3, DMat4, DVec2, DVec3, Frame};
 use planora_mesh::tessellate;
 use planora_render::analysis::{
     ANALYSIS_PARAMS_WGSL, AnalysisBody, AnalysisData, AnalysisLimits, AnalysisParams,
-    CURVATURE_PALETTE, CURVATURE_WGSL, CurvatureLook, CurvatureMode, FACE_MESH, FACE_NURBS,
-    GpuFace, NEWTON_STEPS, SURFACE_EVAL_WGSL, SURFACE_STUB_WGSL, build_analysis, exact_from,
-    exact_normals_supported, gpu_face,
+    CURVATURE_GREY, CURVATURE_PALETTE, CURVATURE_WGSL, CurvatureLook, CurvatureMode, FACE_MESH,
+    FACE_NURBS, GpuFace, NEWTON_STEPS, SURFACE_EVAL_WGSL, SURFACE_STUB_WGSL, build_analysis,
+    exact_from, exact_normals_supported, gpu_face,
 };
 use planora_render::gpu::{GpuScene, analysis_layout_entries};
 use planora_render::{Highlight, Palette};
@@ -383,8 +383,10 @@ fn reversed_faces_flip_the_normal() {
     }
 }
 
+/// TP 10 Paket 3 Task 5: Am NURBS-Pol nimmt der Shader die Grenz-Normale (Achse), nicht die
+/// übergebene Netznormale.
 #[test]
-fn degenerate_point_uses_fallback() {
+fn degenerate_point_uses_limit_normal() {
     let sphere = nurbs_sphere_surface(10.0, &DMat4::IDENTITY);
     let Surface::Nurbs(d) = &sphere else {
         panic!("NURBS sphere expected");
@@ -409,9 +411,11 @@ fn degenerate_point_uses_fallback() {
         return;
     };
     for (q, n) in queries.iter().zip(&normals) {
+        // Pol bei z = ±10: nach außen ±z.
+        let axis = DVec3::Z * f64::from(q.world[2]).signum();
         assert!(
-            (*n - fallback).abs().max_element() <= 1e-6,
-            "pole must use the fallback: got {n} for {q:?}"
+            angle(*n, axis) <= 1e-3,
+            "pole must use the limit normal: got {n} for {q:?}"
         );
     }
 }
@@ -638,7 +642,7 @@ fn analysis_pipeline_builds_on_this_adapter() {
         let expected: &[u32] = if exact {
             &[0, 1, 2, 3, 4, 5]
         } else {
-            &[0, 4, 5]
+            &[0, 4, 5, 6]
         };
         assert_eq!(bindings, expected, "exact = {exact}");
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -1056,19 +1060,21 @@ fn degenerate_points_are_invalid() {
     });
     let mesh_row = (table.faces.len() - 1) as u32;
     let shift = shift(&sphere);
-    let mut invalid = Vec::new();
+    // NURBS-Pol: seit TP 10 Paket 3 Task 5 der Grenzwert 1/R (gültig, wie der Kernel).
+    let mut poles = Vec::new();
     for v in [v0, v1] {
         for u in [u0, 0.5 * (u0 + u1), u0 + 0.3 * (u1 - u0)] {
             assert!(
-                !reference(&sphere, true, DVec2::new(u, v)).is_finite(),
-                "kernel: NURBS pole is degenerate"
+                reference(&sphere, true, DVec2::new(u, v)).is_finite(),
+                "kernel: NURBS pole has a limit"
             );
             let world = sphere.point(u, v);
             for newton in [false, true] {
-                invalid.push(curv_query(nurbs, newton, DVec2::new(u, v) - shift, world));
+                poles.push(curv_query(nurbs, newton, DVec2::new(u, v) - shift, world));
             }
         }
     }
+    let mut invalid = Vec::new();
     // Genau an der Spitze (ρ = 0) und knapp daneben unter der Schwelle (ρ = 1e-6 ≤ APEX_RATIO ·
     // 2; in f32 nicht 0, ein Test „ρ == 0“ fiele hier durch).
     let apexes = [DVec2::new(0.3, -4.0), DVec2::new(0.3, -4.0 + 2e-6)];
@@ -1091,6 +1097,15 @@ fn degenerate_points_are_invalid() {
             DVec2::splat(0.5),
             DVec3::ONE,
         ));
+    }
+    let Some(answers) = probe_curvature(&table, &poles) else {
+        return;
+    };
+    for (q, a) in poles.iter().zip(&answers) {
+        assert!(
+            a.valid && (a.k1.abs() - 0.1).abs() <= 1e-3 && (a.k2.abs() - 0.1).abs() <= 1e-3,
+            "NURBS pole must use the limit 1/R: {a:?} for {q:?}"
+        );
     }
     let beside = DVec2::new(0.3, -4.0 + 1e-3);
     let valid = [curv_query(cone_row, false, beside, DVec3::ZERO)];
@@ -1151,23 +1166,33 @@ fn newton_reaches_the_true_point() {
 }
 
 /// Ersatzmodul ohne Speicherpuffer: Krümmung immer ungültig (grau).
+/// TP 10 Paket 3 Task 5: Im Ersatzmodul kommen die interpolierten Hauptkrümmungen der Ecken in
+/// `uv` an; eine Ecke ohne Wert (`VERTEX_INVALID_K` = 1e30) macht das Pixel ungültig (grau).
 #[test]
-fn stub_curvature_is_invalid() {
-    let queries: Vec<CurvQuery> = (0..4u32)
-        .map(|i| {
-            curv_query(
-                i,
-                i % 2 == 1,
-                DVec2::new(0.25 * i as f64, 0.5),
-                DVec3::new(1.0, 2.0, 3.0),
-            )
-        })
+fn stub_curvature_reads_vertex_values() {
+    let world = DVec3::new(1.0, 2.0, 3.0);
+    let valid = [(0.2, 0.0), (0.25, -0.1), (0.0, 0.0)];
+    // Ecke ohne Wert allein und zu 1 % beigemischt.
+    let invalid = [(1e30, 1e30), (0.01 * 1e30 + 0.99 * 0.2, 0.01 * 1e30)];
+    let queries: Vec<CurvQuery> = valid
+        .iter()
+        .chain(&invalid)
+        .enumerate()
+        .map(|(i, &(k1, k2))| curv_query(0, i % 2 == 1, DVec2::new(k1, k2), world))
         .collect();
     let Some(answers) = probe_curvature_with(SURFACE_STUB_WGSL, &Table::default(), &queries) else {
         return;
     };
-    for a in answers {
-        assert!(!a.valid, "stub curvature must be invalid: {a:?}");
+    for (&(k1, k2), a) in valid.iter().zip(&answers) {
+        assert!(a.valid, "stub curvature must be valid: {a:?}");
+        assert!(
+            (a.k1 - k1).abs() <= 1e-6 && (a.k2 - k2).abs() <= 1e-6,
+            "{a:?}"
+        );
+        assert!((a.gauss - k1 * k2).abs() <= 1e-6, "{a:?}");
+    }
+    for a in &answers[valid.len()..] {
+        assert!(!a.valid, "vertex without value must be invalid: {a:?}");
     }
 }
 
@@ -1609,4 +1634,488 @@ fn spindle_torus_self_intersection_is_invalid_not_inf() {
             );
         }
     }
+}
+
+// TP 10 Paket 3 Task 5 (P3-1): Grenzwert-Normale und -Krümmung an Polen.
+
+/// Radius der NURBS-Kugel der Pol-Tests (Mitte im Ursprung, Pole auf der z-Achse).
+const POLE_SPHERE_R: f64 = 5.0;
+
+/// Pixelgröße der Pol-Tests: die Kugel füllt ein Bild von 1080 px Höhe.
+const POLE_PIXEL: f64 = 2.0 * POLE_SPHERE_R / 1080.0;
+
+/// Umkreis um den projizierten Pol (in Pixeln), in dem die Pol-Tests Pixel nehmen.
+const POLE_RADIUS_PX: f64 = 2.0;
+
+/// Ein Pixel nahe dem Pol: Zeile, interpolierte Lage wie beim Rastern (`uv`, `world`,
+/// Netznormale) und die exakte nach außen zeigende Normale am nächsten Kugelpunkt.
+struct PoleSample {
+    row: u32,
+    uv: DVec2,
+    world: DVec3,
+    fallback: DVec3,
+    reference: DVec3,
+}
+
+/// Pixel im Umkreis von [`POLE_RADIUS_PX`] um beide Pole der NURBS-Kugel aus dem echten
+/// Analyse-Netz (mit den Kopien an den Polen): je Fächerdreieck am Pol Punkte auf drei Strahlen
+/// in 0, ¼, ½ und 1 mal dem Umkreis, baryzentrisch interpoliert wie beim Rastern.
+fn pole_samples() -> (Table, Vec<PoleSample>) {
+    let solid = nurbs_sphere_solid(POLE_SPHERE_R);
+    let mesh = tessellate(&solid, &opts(0.05)).expect("tessellation");
+    let data = build_analysis(
+        &[AnalysisBody {
+            body: 0,
+            mesh: &mesh,
+            solid: Some(&solid),
+            slot: 0,
+        }],
+        &Highlight::default(),
+        &[],
+        &[],
+        &Palette::dark(),
+        &AnalysisLimits::default(),
+    );
+    let p = |v: [f32; 3]| DVec3::new(v[0] as f64, v[1] as f64, v[2] as f64);
+    let f2 = |v: [f32; 2]| DVec2::new(v[0] as f64, v[1] as f64);
+    let copies: BTreeSet<u32> = data.vertex_copies.iter().map(|&(c, _)| c).collect();
+    assert!(
+        !copies.is_empty(),
+        "NURBS sphere mesh must have pole copies"
+    );
+    let mut samples = Vec::new();
+    for t in data.indices.as_chunks::<3>().0 {
+        let Some(k) = (0..3).find(|&k| copies.contains(&t[k])) else {
+            continue;
+        };
+        let pole = &data.vertices[t[k] as usize];
+        let (a, b) = (
+            &data.vertices[t[(k + 1) % 3] as usize],
+            &data.vertices[t[(k + 2) % 3] as usize],
+        );
+        for mix in [0.0, 0.5, 1.0] {
+            let toward = p(a.position).lerp(p(b.position), mix);
+            let reach = (toward - p(pole.position)).length();
+            for frac in [0.0, 0.25, 0.5, 1.0] {
+                let s = (frac * POLE_RADIUS_PX * POLE_PIXEL / reach).min(1.0);
+                let w = [1.0 - s, s * (1.0 - mix), s * mix];
+                let world = p(pole.position) * w[0] + p(a.position) * w[1] + p(b.position) * w[2];
+                let uv = f2(pole.uv) * w[0] + f2(a.uv) * w[1] + f2(b.uv) * w[2];
+                let fallback =
+                    (p(pole.normal) * w[0] + p(a.normal) * w[1] + p(b.normal) * w[2]).normalize();
+                samples.push(PoleSample {
+                    row: pole.face,
+                    uv,
+                    world,
+                    fallback,
+                    reference: world.normalize(),
+                });
+            }
+        }
+    }
+    (Table::from_analysis(&data), samples)
+}
+
+/// Pixel am Pol nehmen die Grenzwert-Normale (Auswertung zur Flächenmitte hin verschoben), nicht
+/// die Netznormale: höchstens 1e-3 rad zur exakten Normale, am Pol selbst also zur Achse. Je
+/// Pixel zweimal: mit der interpolierten Netznormale und mit einer absichtlich falschen
+/// (`x`-Achse), damit sichtbar wird, dass der Shader sie am Pol nicht mehr nimmt.
+#[test]
+fn pole_pixels_use_limit_normal_not_mesh() {
+    let (table, samples) = pole_samples();
+    let queries: Vec<Query> = samples
+        .iter()
+        .flat_map(|s| {
+            [
+                (false, s.fallback),
+                (true, s.fallback),
+                (false, DVec3::X),
+                (true, DVec3::X),
+            ]
+            .map(|(newton, fallback)| query(s.row, newton, s.uv, s.world, fallback))
+        })
+        .collect();
+    let Some(normals) = probe(&table, &queries) else {
+        return;
+    };
+    let mut worst = 0.0f64;
+    for (i, n) in normals.iter().enumerate() {
+        let s = &samples[i / 4];
+        let err = angle(*n, s.reference);
+        worst = worst.max(err);
+        assert!(
+            err <= 1e-3,
+            "pole pixel normal {n} vs exact {} ({err:.2e} rad) at {:?}, mesh normal {}",
+            s.reference,
+            queries[i],
+            s.fallback
+        );
+    }
+    eprintln!(
+        "pole normals: worst {worst:.2e} rad over {} pixels",
+        normals.len()
+    );
+}
+
+/// Dieselben Pixel in der Krümmungskarte (Gauß): kein Pixel im Pol-Umkreis ist grau; genau am
+/// Pol ist die Krümmung der Grenzwert 1/R. (Daneben, aber innerhalb eines Pixels, rechnet `f32`
+/// die Krümmung der Kugel bis etwa 20 % daneben, wie vor Task 5; das prüft dieser Test nicht.)
+#[test]
+fn pole_curvature_is_coloured_not_grey() {
+    let (table, samples) = pole_samples();
+    let queries: Vec<CurvQuery> = samples
+        .iter()
+        .flat_map(|s| [false, true].map(|newton| curv_query(s.row, newton, s.uv, s.world)))
+        .collect();
+    let Some(answers) = probe_curvature(&table, &queries) else {
+        return;
+    };
+    let k = 1.0 / POLE_SPHERE_R;
+    for (i, (q, a)) in queries.iter().zip(&answers).enumerate() {
+        assert!(a.valid, "pole curvature must be valid: {a:?} for {q:?}");
+        let at_pole = samples[i / 2].world.truncate().length() <= 1e-9;
+        if at_pole {
+            assert!(
+                (a.k1 - k).abs() <= 1e-3 && (a.k2 - k).abs() <= 1e-3,
+                "pole curvature {a:?} vs 1/R = {k} for {q:?}"
+            );
+        }
+    }
+    let params = [AnalysisParams::curvature(&CurvatureLook {
+        mode: CurvatureMode::Gauss {
+            bands: false,
+            factor: 25.0,
+        },
+        opacity: 1.0,
+        high_quality: false,
+    })];
+    let pixels: Vec<PixelQuery> = samples
+        .iter()
+        .map(|s| PixelQuery {
+            face: s.row,
+            _pad: 0,
+            uv: [s.uv.x as f32, s.uv.y as f32],
+            uv_dx: [0.0; 2],
+            uv_dy: [0.0; 2],
+            world: f4(s.world),
+            w_dx: [0.0; 4],
+            w_dy: [0.0; 4],
+        })
+        .collect();
+    let all_params = vec![params[0]; pixels.len()];
+    let Some(colors) = probe_pixels(&table, &all_params, &pixels) else {
+        return;
+    };
+    let grey = DVec3::from_array(CURVATURE_GREY.map(f64::from));
+    for (px, c) in pixels.iter().zip(&colors) {
+        assert!(
+            (*c - grey).abs().max_element() > 1e-3,
+            "pole pixel is grey: {c} for {px:?}"
+        );
+    }
+}
+
+// TP 10 Paket 3 Task 5 (P3-3): Rückfall ohne Speicherpuffer mit exakten Eckenwerten.
+
+/// Seitenlänge des Bildes der Rückfall-Tests (quadratisch).
+const RENDER_SIZE: u32 = 256;
+
+/// Grenzen der Analyse für den Rückfall ohne Speicherpuffer: mit Eckenwerten.
+fn fallback_limits() -> AnalysisLimits {
+    AnalysisLimits {
+        vertex_evals: true,
+        ..AnalysisLimits::default()
+    }
+}
+
+/// Analyse eines Körpers mit Platz 0 (Netz fein genug für Zebra und Krümmung).
+fn analyse_solid(solid: &Solid, limits: &AnalysisLimits) -> AnalysisData {
+    let mesh = tessellate(solid, &opts(0.05)).expect("tessellation");
+    build_analysis(
+        &[AnalysisBody {
+            body: 0,
+            mesh: &mesh,
+            solid: Some(solid),
+            slot: 0,
+        }],
+        &Highlight::default(),
+        &[],
+        &[],
+        &Palette::dark(),
+        limits,
+    )
+}
+
+/// Kamera auf die Hüllbox der Analyse-Eckpunkte, Blick entlang `dir`.
+fn camera_for(data: &AnalysisData, dir: glam::Vec3, up: glam::Vec3) -> planora_render::OrbitCamera {
+    let mut cam = planora_render::OrbitCamera::default();
+    cam.set_viewport(RENDER_SIZE as f32, RENDER_SIZE as f32);
+    cam.look_along(dir, up);
+    let lo = data
+        .vertices
+        .iter()
+        .fold(glam::Vec3::splat(f32::MAX), |a, v| {
+            a.min(glam::Vec3::from(v.position))
+        });
+    let hi = data
+        .vertices
+        .iter()
+        .fold(glam::Vec3::splat(f32::MIN), |a, v| {
+            a.max(glam::Vec3::from(v.position))
+        });
+    cam.frame_bounds(lo, hi);
+    cam
+}
+
+/// Zeichnet die Analyse `data` mit `params` (Platz 0) über `GpuScene::new(device, format,
+/// exact)` in ein Rgba8Unorm-Ziel und liest die Pixel zurück (Zeilen von oben, schwarzer
+/// Hintergrund).
+fn render_analysis(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    exact: bool,
+    data: &AnalysisData,
+    params: AnalysisParams,
+    cam: &planora_render::OrbitCamera,
+) -> Vec<[u8; 4]> {
+    use egui_wgpu::CallbackTrait;
+    use planora_render::gpu::{DEPTH_FORMAT, MSAA_SAMPLES};
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut resources = egui_wgpu::CallbackResources::default();
+    resources.insert(GpuScene::new(device, format, exact));
+    let screen = egui_wgpu::ScreenDescriptor {
+        size_in_pixels: [RENDER_SIZE, RENDER_SIZE],
+        pixels_per_point: 1.0,
+    };
+    let cb = planora_render::gpu::ViewportCallback {
+        view_proj: cam.view_proj().to_cols_array_2d(),
+        light_dir: cam.light_dir().to_array(),
+        eye: cam.eye().to_array(),
+        ..frame_with(planora_render::gpu::AnalysisDraw {
+            data: std::sync::Arc::new(data.clone()),
+            geometry_version: 1,
+            look_version: 1,
+            params: vec![params],
+            access: None,
+        })
+    };
+    let texture = |label: &str, format, samples, usage| {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width: RENDER_SIZE,
+                height: RENDER_SIZE,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: samples,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage,
+            view_formats: &[],
+        })
+    };
+    let color = texture(
+        "analysis color",
+        format,
+        MSAA_SAMPLES,
+        wgpu::TextureUsages::RENDER_ATTACHMENT,
+    );
+    let resolved = texture(
+        "analysis resolved",
+        format,
+        1,
+        wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+    );
+    let depth = texture(
+        "analysis depth",
+        DEPTH_FORMAT,
+        MSAA_SAMPLES,
+        wgpu::TextureUsages::RENDER_ATTACHMENT,
+    );
+    let view = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor::default());
+    let (color_view, resolved_view, depth_view) = (view(&color), view(&resolved), view(&depth));
+    let mut encoder =
+        device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+    let extra = cb.prepare(device, queue, &screen, &mut encoder, &mut resources);
+    {
+        let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("analysis test"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &color_view,
+                depth_slice: None,
+                resolve_target: Some(&resolved_view),
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Discard,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &depth_view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Discard,
+                }),
+                stencil_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0),
+                    store: wgpu::StoreOp::Discard,
+                }),
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        let rect =
+            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(RENDER_SIZE as f32));
+        let info = egui::PaintCallbackInfo {
+            viewport: rect,
+            clip_rect: rect,
+            pixels_per_point: 1.0,
+            screen_size_px: [RENDER_SIZE, RENDER_SIZE],
+        };
+        cb.paint(info, &mut pass.forget_lifetime(), &resources);
+    }
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("analysis readback"),
+        size: u64::from(RENDER_SIZE * RENDER_SIZE * 4),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    encoder.copy_texture_to_buffer(
+        resolved.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(RENDER_SIZE * 4),
+                rows_per_image: Some(RENDER_SIZE),
+            },
+        },
+        wgpu::Extent3d {
+            width: RENDER_SIZE,
+            height: RENDER_SIZE,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.submit(extra.into_iter().chain([encoder.finish()]));
+    readback
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, |r| r.unwrap());
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("poll");
+    let data = readback.slice(..).get_mapped_range().expect("mapped range");
+    data.as_chunks::<4>().0.to_vec()
+}
+
+fn rgb(p: [u8; 4]) -> DVec3 {
+    DVec3::new(p[0] as f64, p[1] as f64, p[2] as f64) / 255.0
+}
+
+/// Erzwungener Rückfall (`exact == false`) auf einem Zylinder R 5: die Krümmungskarte färbt aus
+/// der Eckenwert-Textur, nicht grau, und gleicht dem exakten Weg für `k = 0,2` innerhalb einer
+/// Paletten-Stufe (Hauptkrümmung Maximum, Grenze 0,4: Ampel bei 0,5 = gelb).
+#[test]
+fn forced_fallback_colours_curvature_from_vertex_texture() {
+    let Some((adapter, device, queue)) = gpu() else {
+        return;
+    };
+    let _serial = gpu_lock();
+    let cylinder = k().make_cylinder(5.0, 12.0).expect("cylinder");
+    let data = analyse_solid(&cylinder, &fallback_limits());
+    let cam = camera_for(&data, glam::Vec3::Y, glam::Vec3::Z);
+    let params = AnalysisParams::curvature(&CurvatureLook {
+        mode: CurvatureMode::PrincipalMax { limit: 0.4 },
+        opacity: 1.0,
+        high_quality: false,
+    });
+    let fallback = render_analysis(&device, &queue, false, &data, params, &cam);
+    let mid = |pixels: &[[u8; 4]]| {
+        let c = RENDER_SIZE as usize / 2;
+        rgb(pixels[c * RENDER_SIZE as usize + c])
+    };
+    let f = mid(&fallback);
+    // Grau, auch halb beleuchtet: alle drei Kanäle gleich.
+    assert!(
+        (f.x - f.y).abs().max((f.y - f.z).abs()) > 0.05,
+        "fallback curvature must not be grey: {f}"
+    );
+    // Eine Paletten-Stufe: Abstand gelb–orange (CURVATURE_PALETTE 4 und 5).
+    let step = {
+        let (a, b) = (CURVATURE_PALETTE[4], CURVATURE_PALETTE[5]);
+        DVec3::new(
+            (a[0] - b[0]) as f64,
+            (a[1] - b[1]) as f64,
+            (a[2] - b[2]) as f64,
+        )
+        .length()
+    };
+    if exact_from(&adapter, &device) {
+        let exact = render_analysis(&device, &queue, true, &data, params, &cam);
+        let e = mid(&exact);
+        assert!(
+            (f - e).length() <= step,
+            "fallback {f} vs exact {e} (one palette step {step})"
+        );
+    }
+}
+
+/// Höchste mittlere Abweichung der Streifenkoordinate zwischen Rückfall und exaktem Weg, in
+/// Streifenbreiten. Bei Deckkraft 1 ist der Pixelwert der Streifenwert selbst (0..1); über eine
+/// Periode aus zwei Streifen ist das Mittel von |Δ Wert| gleich der Verschiebung in
+/// Streifenbreiten. Mit Netznormalen (interpoliert, Kanten des Netzes) liegt sie darüber.
+const ZEBRA_FALLBACK_SHIFT: f64 = 0.02;
+
+/// Zebra auf einem Torus, beide Wege: Die Streifen des Rückfalls (Eckenwert-Normalen)
+/// weichen im Mittel um weniger als [`ZEBRA_FALLBACK_SHIFT`] Streifenbreiten vom exakten Weg ab.
+#[test]
+fn forced_fallback_zebra_matches_exact_within_tolerance() {
+    let Some((adapter, device, queue)) = gpu() else {
+        return;
+    };
+    let _serial = gpu_lock();
+    if !exact_from(&adapter, &device) {
+        eprintln!("skipped: no exact analysis on this adapter");
+        return;
+    }
+    let torus = torus_solid(20.0, 6.0);
+    let data = analyse_solid(&torus, &fallback_limits());
+    let dir = glam::Vec3::new(0.3, -1.0, -0.6).normalize();
+    let cam = camera_for(&data, dir, glam::Vec3::Z);
+    let params = AnalysisParams::zebra(&planora_render::analysis::ZebraLook {
+        direction: planora_render::analysis::StripeDirection::Vertical,
+        repetitions: 12,
+        opacity: 1.0,
+        high_quality: false,
+        frame: planora_render::analysis::StripeFrame::from_camera(&cam),
+    });
+    let fallback = render_analysis(&device, &queue, false, &data, params, &cam);
+    let exact = render_analysis(&device, &queue, true, &data, params, &cam);
+    // Nur Pixel des Torus: Maske aus der Krümmungskarte (überall farbig, nie schwarz).
+    let mask = render_analysis(
+        &device,
+        &queue,
+        true,
+        &data,
+        AnalysisParams::curvature(&CurvatureLook {
+            mode: CurvatureMode::PrincipalMax { limit: 1.0 },
+            opacity: 1.0,
+            high_quality: false,
+        }),
+        &cam,
+    );
+    let (mut sum, mut n) = (0.0, 0usize);
+    for ((f, e), m) in fallback.iter().zip(&exact).zip(&mask) {
+        if rgb(*m).min_element() > 0.02 {
+            sum += (rgb(*f).x - rgb(*e).x).abs();
+            n += 1;
+        }
+    }
+    assert!(n > 1000, "torus must cover the image: {n} pixels");
+    let shift = sum / n as f64;
+    eprintln!("zebra fallback vs exact: mean shift {shift:.4} stripe widths over {n} pixels");
+    assert!(
+        shift < ZEBRA_FALLBACK_SHIFT,
+        "fallback stripes shifted by {shift:.4} stripe widths (limit {ZEBRA_FALLBACK_SHIFT})"
+    );
 }

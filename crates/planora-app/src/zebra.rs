@@ -98,6 +98,10 @@ pub struct ZebraMemo {
     logged: Logged,
     /// Zuletzt gebaute Tiefenkarten der Zugänglichkeit ([`crate::access_layers::access_maps`]).
     pub(crate) access: crate::access_layers::AccessMemo,
+    /// Rückfall ohne Speicherpuffer (die Grafikkarte rechnet nicht exakt, `analysis_exact`
+    /// falsch): beim Bau je Netzecke die exakten Werte mitbauen (`AnalysisLimits::vertex_evals`).
+    /// Setzt die App vor jedem Bild.
+    pub(crate) vertex_evals: bool,
 }
 
 /// Zuletzt protokollierte Zahlen (nur Änderungen werden protokolliert).
@@ -421,7 +425,10 @@ fn rebuild(state: &mut AppState, key: SyncKey) {
             &marked,
             &styles,
             &palette,
-            &AnalysisLimits::default(),
+            &AnalysisLimits {
+                vertex_evals: state.zebra_memo.vertex_evals,
+                ..AnalysisLimits::default()
+            },
         )
     });
     let now = counts_of(state, &slots, &entries, data.as_ref(), dropped);

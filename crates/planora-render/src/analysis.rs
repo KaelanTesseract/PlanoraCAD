@@ -8,8 +8,8 @@ use crate::scene::{BodyStyle, Highlight, Palette, Pick, face_look};
 use bytemuck::{Pod, Zeroable};
 use egui_wgpu::wgpu;
 use glam::Vec3;
-use planora_kernel::curvature::{spindle_torus, torus_on_axis};
-use planora_kernel::{NurbsSurfaceData, Solid, Surface};
+use planora_kernel::curvature::{limit_normal, spindle_torus, torus_on_axis};
+use planora_kernel::{Face, NurbsSurfaceData, Solid, Surface};
 use planora_math::{DVec2, DVec3, Frame};
 use planora_mesh::Mesh;
 use std::ops::Range;
@@ -28,13 +28,14 @@ pub const FACE_MESH: u32 = 6;
 pub const MAX_GPU_DEGREE: usize = 7;
 
 /// Entartete NURBS-Normale: `|S_u × S_v| ≤ DEGENERATE_SIN · |S_u| · |S_v|` nimmt die
-/// Netznormale (Pol, zusammenfallende Tangenten). Steht gleichlautend in `surface_eval.wgsl`.
+/// Grenzwert-Regel ([`LIMIT_STEP`]), erst danach die Netznormale (Pol, zusammenfallende
+/// Tangenten). Steht gleichlautend in `surface_eval.wgsl`.
 pub const DEGENERATE_SIN: f32 = 1e-6;
 
 /// Pol einer NURBS-Fläche im Shader: eine Tangente, die (auf den ganzen Parameterbereich
 /// hochgerechnet) unter `POLE_TANGENT_RATIO` mal dem Pol-Maß des Kernels
-/// (`planora_kernel::curvature::pole_scale`, in [`GpuFace::a`]) bleibt, gilt als null: Normale
-/// aus dem Netz, Krümmung grau. Derselbe Test wie im Kernel; in `f32` rauscht die Tangente am
+/// (`planora_kernel::curvature::pole_scale`, in [`GpuFace::a`]) bleibt, gilt als null: dort gilt
+/// die Grenzwert-Regel ([`LIMIT_STEP`]), erst danach Netznormale und grau. Derselbe Test wie im Kernel; in `f32` rauscht die Tangente am
 /// Pol in beliebiger Richtung, der Winkeltest mit [`DEGENERATE_SIN`] allein fängt das nicht.
 /// Steht gleichlautend in `surface_eval.wgsl`.
 pub const POLE_TANGENT_RATIO: f32 = 1e-4;
@@ -49,12 +50,25 @@ pub const UV_MARGIN: f32 = 1e-3;
 /// `surface_eval.wgsl`.
 pub const NEWTON_STEPS: u32 = 2;
 
+/// Grenzwert-Regel an entarteten NURBS-Punkten (Pol, Winkeltest): Die Normale kommt aus den
+/// Ableitungen am Pol (`±S_uv × S_v`), die Krümmung wertet der Shader um `LIMIT_STEP` des Wegs
+/// zur Mitte des uv-Bereichs verschoben aus; erst wenn das scheitert, gilt die Netznormale bzw.
+/// grau. Gleich `planora_kernel::curvature::LIMIT_STEP`; steht gleichlautend in
+/// `surface_eval.wgsl`.
+pub const LIMIT_STEP: f32 = 1e-2;
+
+/// Breite der Eckenwert-Textur des Rückfalls ohne Speicherpuffer: Ecke `i` liegt bei
+/// `(i % Breite, i / Breite)` (Geräte mit kleinerer `max_texture_dimension_2d` nehmen deren
+/// Grenze).
+pub const VERTEX_EVAL_WIDTH: u32 = 4096;
+
 /// WGSL-Modul der exakten Flächenauswertung (Flächentabelle, Steuerpunkte, Knoten in Gruppe 1,
 /// Bindungen 1–3); wird dem Analyse-Shader vorangestellt.
 pub const SURFACE_EVAL_WGSL: &str = include_str!("surface_eval.wgsl");
 
 /// Ersatz für [`SURFACE_EVAL_WGSL`] ohne Speicherpuffer (Geräte ohne Speicherpuffer im
-/// Fragment-Shader): `face_normal` gibt die Netznormale zurück, `face_curvature` ist ungültig.
+/// Fragment-Shader): liest je Netzecke die exakten Werte ([`VertexEval`]) aus einer Textur
+/// (Gruppe 1, Bindung 6) und interpoliert sie über das Dreieck.
 pub const SURFACE_STUB_WGSL: &str = include_str!("surface_stub.wgsl");
 
 /// Bindungsfreies WGSL-Modul vor Flächenmodul, Streifen und Analyse-Shader: `AnalysisParams`,
@@ -113,7 +127,8 @@ pub const CURVATURE_PALETTE: [[f32; 3]; 7] = [
     [0.90, 0.10, 0.10],
 ];
 
-/// Farbe entarteter oder nicht auswertbarer Punkte (Kegelspitze, NURBS-Pol, Netzflächen).
+/// Farbe entarteter oder nicht auswertbarer Punkte (Kegelspitze, Torus auf der Achse,
+/// Netzflächen); NURBS-Pole nehmen den Grenzwert.
 pub const CURVATURE_GREY: [f32; 3] = [0.5, 0.5, 0.5];
 
 /// Anteil der Beleuchtung an der Analysefarbe: `mix(farbe, lit(farbe, …), ANALYSIS_LIGHT)`.
@@ -149,7 +164,7 @@ pub fn exact_from(adapter: &wgpu::Adapter, device: &wgpu::Device) -> bool {
 }
 
 /// Vollständige WGSL-Quelle der Analyse: gemeinsame Teile, Parameter, Flächenauswertung
-/// (`exact`: mit Speicherpuffern, sonst Ersatz mit Netznormale), Streifen, Krümmungsfarben,
+/// (`exact`: mit Speicherpuffern, sonst Ersatz mit Eckenwert-Textur), Streifen, Krümmungsfarben,
 /// Entformschräge, Zugänglichkeit, Pipeline.
 pub fn analysis_shader_source(exact: bool) -> String {
     let surface = if exact {
@@ -468,6 +483,42 @@ pub struct AnalysisVertex {
     pub _pad: u32,
 }
 
+/// Exakte Werte einer Netzecke für den Rückfall ohne Speicherpuffer: nach außen zeigende
+/// Normale (Grenzwert an Polen, `[0; 3]` ohne Grenzwert: dann die Netznormale) und die
+/// Hauptkrümmungen nach außen (`k1 ≥ k2`, NaN an entarteten Stellen ohne Grenzwert: grau).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct VertexEval {
+    pub normal: [f32; 3],
+    pub k1: f32,
+    pub k2: f32,
+}
+
+impl VertexEval {
+    /// Ecke ohne exakte Werte (Netzkörper, fehlende Fläche): Netznormale, grau.
+    pub const NONE: VertexEval = VertexEval {
+        normal: [0.0; 3],
+        k1: f32::NAN,
+        k2: f32::NAN,
+    };
+
+    /// Exakte Werte der Fläche `face` am Kernel-Parameter `uv`: Normale über
+    /// [`limit_normal`], Krümmung über `Face::curvature` (an NURBS-Polen der Grenzwert).
+    pub fn of(face: &Face, uv: DVec2) -> VertexEval {
+        let sign = if face.same_sense { 1.0 } else { -1.0 };
+        let normal = limit_normal(&face.surface, uv.x, uv.y)
+            .filter(|n| n.is_finite() && *n != DVec3::ZERO)
+            .map_or([0.0; 3], |n| f3(n * sign));
+        let c = face.curvature(uv.x, uv.y);
+        let (k1, k2) = if c.is_finite() {
+            (c.k1 as f32, c.k2 as f32)
+        } else {
+            (f32::NAN, f32::NAN)
+        };
+        VertexEval { normal, k1, k2 }
+    }
+}
+
 /// Grenzen für NURBS auf der Grafikkarte; darüber läuft die Fläche mit [`FACE_MESH`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AnalysisLimits {
@@ -479,6 +530,9 @@ pub struct AnalysisLimits {
     pub max_total_controls: usize,
     /// Höchstzahl Knoten aller Flächen zusammen.
     pub max_total_knots: usize,
+    /// Rückfall ohne Speicherpuffer (`exact == false` in `GpuScene::new`): je Netzecke die
+    /// exakten Werte ([`VertexEval`]) mitbauen. Sonst bleibt [`AnalysisData::vertex_evals`] leer.
+    pub vertex_evals: bool,
 }
 
 impl Default for AnalysisLimits {
@@ -488,6 +542,7 @@ impl Default for AnalysisLimits {
             max_face_controls: 65_536,
             max_total_controls: 4_194_304,
             max_total_knots: 1_048_576,
+            vertex_evals: false,
         }
     }
 }
@@ -516,7 +571,8 @@ pub struct AnalysisData {
     /// Flächen mit [`FACE_MESH`] wegen der Grenzen (nicht wegen Netzkörpern).
     pub fallback_faces: usize,
     /// NURBS-Flächen, deren Kernel-Normale an mindestens einem ihrer Netzpunkte `DVec3::ZERO`
-    /// ist; dort greift im Shader der Rückfall je Pixel.
+    /// ist; dort greift im Shader die Grenzwert-Regel ([`LIMIT_STEP`]), die Flächen sind nicht
+    /// grau. Der Zähler bleibt für das Protokoll.
     pub pole_faces: usize,
     /// Je Eintrag in `bodies`: `(Rückfallflächen, Polflächen)` dieses Körpers (Summen:
     /// `fallback_faces`, `pole_faces`), damit die App sie je Analyseart meldet.
@@ -525,6 +581,9 @@ pub struct AnalysisData {
     /// Original)` als Indizes in `vertices`. Je Dreieck eine Kopie mit dem mittleren `u` der
     /// beiden anderen Ecken; die Kopien eines Körpers folgen direkt auf seine Netzpunkte.
     pub vertex_copies: Vec<(u32, u32)>,
+    /// Rückfall ohne Speicherpuffer: je Eintrag in `vertices` die exakten Werte (nur mit
+    /// [`AnalysisLimits::vertex_evals`], sonst leer).
+    pub vertex_evals: Vec<VertexEval>,
 }
 
 fn f4(v: DVec3) -> [f32; 4] {
@@ -763,8 +822,58 @@ pub fn build_analysis(
             palette,
         );
         copy_looks(&mut data.vertices, &data.vertex_copies[first_copy..]);
+        if limits.vertex_evals {
+            let solid = entry.solid.filter(|_| !is_mesh_body(entry));
+            add_vertex_evals(&mut data, solid, mesh, vertex_base, first_face, first_copy);
+        }
     }
     data
+}
+
+/// Exakte Werte ([`VertexEval`]) aller Eckpunkte eines Körpers ab `vertex_base` (Netzpunkte,
+/// dann seine Kopien an Entartungen ab `vertex_copies[first_copy]`). Die Fläche einer Ecke kommt
+/// aus ihrer Zeile (`face − first_face` = Index in `mesh.face_ranges`), der Kernel-Parameter aus
+/// dem Netz; Kopien nehmen ihr eigenes `u` (verschoben zurück) und das `v` des Originals.
+fn add_vertex_evals(
+    data: &mut AnalysisData,
+    solid: Option<&Solid>,
+    mesh: &Mesh,
+    vertex_base: u32,
+    first_face: u32,
+    first_copy: usize,
+) {
+    data.vertex_evals
+        .resize(vertex_base as usize, VertexEval::NONE);
+    let originals: std::collections::HashMap<u32, u32> =
+        data.vertex_copies[first_copy..].iter().copied().collect();
+    for index in vertex_base as usize..data.vertices.len() {
+        let v = &data.vertices[index];
+        let face = solid.and_then(|solid| {
+            let range = mesh
+                .face_ranges
+                .get(v.face.checked_sub(first_face)? as usize)?;
+            solid.faces.get(range.face)
+        });
+        let local = |i: usize| i.checked_sub(vertex_base as usize);
+        let uv = match originals.get(&(index as u32)) {
+            None => local(index).and_then(|i| mesh.uvs.get(i).copied()),
+            Some(&o) => local(o as usize)
+                .and_then(|i| mesh.uvs.get(i).copied())
+                .zip(face)
+                .map(|(uv, face)| {
+                    let shift = match &face.surface {
+                        Surface::Nurbs(d) => first_knots(d).x,
+                        _ => 0.0,
+                    };
+                    DVec2::new(f64::from(v.uv[0]) + shift, uv.y)
+                }),
+        };
+        let eval = match (face, uv) {
+            (Some(face), Some(uv)) => VertexEval::of(face, uv),
+            _ => VertexEval::NONE,
+        };
+        data.vertex_evals.push(eval);
+    }
 }
 
 /// Flächenzeilen eines Körpers mit exakten Flächen; setzt `face` und `uv` seiner Eckpunkte.
@@ -842,8 +951,8 @@ fn add_faces(
 }
 
 /// Zahl der Flächen des Körpers, deren Krümmung (`Face::curvature`) an mindestens einem ihrer
-/// Netzpunkte nicht endlich ist (NURBS-Pol, Kegelspitze, Spindeltorus auf der Achse); die GPU
-/// zeichnet dort grau (dieselben Schwellen). Netzkörper und ausgeblendete Körper: 0.
+/// Netzpunkte nicht endlich ist (Kegelspitze, Spindeltorus auf der Achse; NURBS-Pole haben seit
+/// TP 10 Paket 3 Task 5 einen Grenzwert); die GPU zeichnet dort grau (dieselben Schwellen). Netzkörper und ausgeblendete Körper: 0.
 ///
 /// Geprüft werden nur Kegel, Spindeltori und NURBS (Preflight N16, läuft im UI-Faden): Ebene,
 /// Zylinder, analytische Kugel und Ringtorus sind per Festlegung nie entartet. Beim Kegel hängt

@@ -3,8 +3,8 @@ use crate::access_map::{
     access_texture_view, create_access_texture, create_access_texture_checked,
 };
 use crate::analysis::{
-    AnalysisData, AnalysisParams, AnalysisVertex, MAX_ANALYSIS_SLOTS, analysis_shader_source,
-    exact_from, face_draw_ranges,
+    AnalysisData, AnalysisParams, AnalysisVertex, MAX_ANALYSIS_SLOTS, VERTEX_EVAL_WIDTH,
+    VertexEval, analysis_shader_source, exact_from, face_draw_ranges,
 };
 use crate::canvas::{CanvasDraw, CanvasGpu, CanvasTexture};
 use crate::cap::{BodyRange, CapVertex, cap_vertices};
@@ -187,7 +187,9 @@ pub fn access_attempt(failed: Option<&AccessFailure>, key: u64, now: Instant) ->
 }
 
 /// Einträge der Bind-Gruppe 1 der Analyse: 0 Parameter, bei `exact` 1..=3 die Speicherpuffer
-/// der Flächenauswertung, immer 4 die Tiefenkarten (`texture_depth_2d_array`) und 5 ihr Uniform.
+/// der Flächenauswertung, immer 4 die Tiefenkarten (`texture_depth_2d_array`) und 5 ihr Uniform,
+/// ohne `exact` dazu 6 die Eckenwerte des Rückfalls (`texture_2d_array<f32>`, nur
+/// `textureLoad` im Eckpunkt-Shader, also ohne Filterung).
 pub fn analysis_layout_entries(exact: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
     let uniform = |binding| wgpu::BindGroupLayoutEntry {
         binding,
@@ -214,7 +216,120 @@ pub fn analysis_layout_entries(exact: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
         count: None,
     });
     entries.push(uniform(5));
+    if !exact {
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding: 6,
+            visibility: wgpu::ShaderStages::VERTEX,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2Array,
+                multisampled: false,
+            },
+            count: None,
+        });
+    }
     entries
+}
+
+/// Größe der Eckenwert-Textur für `count` Ecken: Breite [`VERTEX_EVAL_WIDTH`] (höchstens
+/// `max_dim`), Höhe `⌈count / Breite⌉` (mindestens 1). `None`, wenn die Höhe über `max_dim`
+/// läge (dann bleibt der Rückfall grau).
+pub fn vertex_eval_size(count: usize, max_dim: u32) -> Option<(u32, u32)> {
+    let width = VERTEX_EVAL_WIDTH.min(max_dim).max(1);
+    let height = u32::try_from(count.div_ceil(width as usize).max(1)).ok()?;
+    (height <= max_dim).then_some((width, height))
+}
+
+/// Texel der Eckenwert-Textur (`width × height`, zwei Schichten nacheinander): Schicht 0 =
+/// (Normale xyz, k1), Schicht 1 = (k2, Krümmung gültig 1/0, 0, 0); Ecke `i` bei
+/// `(i % width, i / width)`, freie Texel 0 (keine Normale, grau). Lage wie in
+/// `surface_stub.wgsl`.
+pub fn vertex_eval_texels(evals: &[VertexEval], width: u32, height: u32) -> Vec<[f32; 4]> {
+    let layer = width as usize * height as usize;
+    let mut texels = vec![[0.0f32; 4]; 2 * layer];
+    for (i, e) in evals.iter().enumerate().take(layer) {
+        let valid = e.k1.is_finite() && e.k2.is_finite();
+        let (k1, k2) = if valid { (e.k1, e.k2) } else { (0.0, 0.0) };
+        texels[i] = [e.normal[0], e.normal[1], e.normal[2], k1];
+        texels[layer + i] = [k2, if valid { 1.0 } else { 0.0 }, 0.0, 0.0];
+    }
+    texels
+}
+
+/// Warnung ins Programmprotokoll, wenn die Eckenwerte des Rückfalls nicht auf das Gerät passen.
+pub const VERTEX_EVALS_TOO_LARGE_WARNING: &str =
+    "Surface analysis: vertex values exceed the texture limits, curvature is shown grey";
+
+/// Eckenwert-Textur (Rgba32Float, zwei Schichten) für die Ecken von `data`; `None` ohne
+/// passende Werte oder über den Grenzen des Geräts (dann grau, einmal je `geometry_version`
+/// gemeldet).
+fn vertex_eval_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    data: &AnalysisData,
+    reported: &mut Option<u64>,
+    geometry_version: u64,
+) -> Option<wgpu::TextureView> {
+    if data.vertex_evals.len() != data.vertices.len() {
+        return None;
+    }
+    let max_dim = device.limits().max_texture_dimension_2d;
+    let Some((width, height)) = vertex_eval_size(data.vertex_evals.len(), max_dim) else {
+        if *reported != Some(geometry_version) {
+            *reported = Some(geometry_version);
+            eprintln!("Warning: {VERTEX_EVALS_TOO_LARGE_WARNING}");
+            crate::protokoll::warn(VERTEX_EVALS_TOO_LARGE_WARNING);
+        }
+        return None;
+    };
+    let texels = vertex_eval_texels(&data.vertex_evals, width, height);
+    let texture = device.create_texture_with_data(
+        queue,
+        &wgpu::TextureDescriptor {
+            label: Some("planora-analysis-vertex-evals"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 2,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        wgpu::util::TextureDataOrder::LayerMajor,
+        bytemuck::cast_slice(&texels),
+    );
+    Some(texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    }))
+}
+
+/// Platzhalter der Eckenwerte (1×1, zwei Schichten, alles 0: Netznormale, grau) für den Rückfall
+/// ohne hochgeladene Werte.
+fn vertex_eval_dummy(device: &wgpu::Device) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("planora-analysis-vertex-evals-dummy"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 2,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+        .create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        })
 }
 
 /// Indexbereiche des normalen Flächenwegs: ohne Analyse (`None`) alle Körper wie bisher, sonst
@@ -268,6 +383,8 @@ struct AnalysisGpu {
     index_count: u32,
     /// Speicherpuffer der Flächenauswertung (nur bei `exact`), für neue Bind-Gruppen.
     storage_buffers: Vec<wgpu::Buffer>,
+    /// Eckenwerte des Rückfalls (nur ohne `exact`), für neue Bind-Gruppen.
+    vertex_evals: Option<wgpu::TextureView>,
     bind_group: wgpu::BindGroup,
     /// Körperindizes, die die Analyse zeichnet (der normale Flächenweg lässt sie aus).
     bodies: Vec<usize>,
@@ -445,7 +562,8 @@ pub struct GpuScene {
     analysis_layout: wgpu::BindGroupLayout,
     /// Uniform-Feld der Parameter aller Plätze, je Bild beschrieben.
     analysis_params: wgpu::Buffer,
-    /// Shader mit genauen Normalen aus Speicherpuffern ([`exact_from`]), sonst Netznormale.
+    /// Shader mit genauen Normalen aus Speicherpuffern ([`exact_from`]), sonst Rückfall mit den
+    /// exakten Eckenwerten als Textur (Bindung 6).
     exact: bool,
     analysis: Option<AnalysisGpu>,
     /// Tiefendurchgang der Zugänglichkeit.
@@ -454,6 +572,10 @@ pub struct GpuScene {
     access_uniform: wgpu::Buffer,
     /// Platzhalter 1×1 für Bindung 4 ohne Zugänglichkeit.
     access_dummy: wgpu::TextureView,
+    /// Platzhalter der Eckenwerte für Bindung 6 (nur ohne `exact`).
+    vertex_eval_dummy: Option<wgpu::TextureView>,
+    /// `geometry_version`, für die „Eckenwerte zu groß“ schon gemeldet ist.
+    vertex_evals_reported: Option<u64>,
     /// Echte Karten, nur solange eine Zugänglichkeitsanalyse gezeichnet wird.
     access_maps: Option<AccessTexture>,
     /// [`AccessMaps::key`] der gerenderten Karten.
@@ -498,7 +620,8 @@ impl GpuScene {
         self.drop_access_texture(queue);
         // Die Bind-Gruppe hielte die Textur sonst am Leben.
         if let Some(a) = self.analysis.take() {
-            let bind_group = self.analysis_bind_group(device, &a.storage_buffers);
+            let bind_group =
+                self.analysis_bind_group(device, &a.storage_buffers, a.vertex_evals.as_ref());
             self.analysis = Some(AnalysisGpu { bind_group, ..a });
         }
     }
@@ -676,6 +799,7 @@ impl GpuScene {
         });
         // Zwei Ebenen statt einer: unter GL wäre eine einzelne Ebene keine Array-Textur.
         let access_dummy = access_texture_view(&create_access_texture(device, 1, 2));
+        let vertex_eval_dummy = (!exact).then(|| vertex_eval_dummy(device));
 
         // Kantenlinien der Körper (deckend, Slice schneidet sie) und Raster (mit Alphamischung,
         // blendet aus, ohne Slice).
@@ -930,6 +1054,8 @@ impl GpuScene {
             access_pass,
             access_uniform,
             access_dummy,
+            vertex_eval_dummy,
+            vertex_evals_reported: None,
             access_maps: None,
             access_key: None,
             access_failed: None,
@@ -970,18 +1096,19 @@ impl GpuScene {
                     bytemuck::cast_slice(&draw.data.vertices),
                 ),
                 // Andere Eckpunktzahl (sollte bei reinem Aussehen nicht vorkommen): alles neu.
-                Some(_) => self.analysis = self.upload_analysis(device, draw),
+                Some(_) => self.analysis = self.upload_analysis(device, queue, draw),
                 // Nicht hochgeladen (leer oder zu groß): bleibt so bis zur nächsten Geometrie.
                 None => {}
             },
-            Upload::All => self.analysis = self.upload_analysis(device, draw),
+            Upload::All => self.analysis = self.upload_analysis(device, queue, draw),
         }
         self.analysis_uploaded = Some(next);
         // Andere Kartentextur (angelegt oder freigegeben): Bind-Gruppe neu. Nur dann die
         // hochgeladene Analyse herausnehmen: sonst ginge sie verloren und würde (gleicher
         // Upload-Stand) nie wieder hochgeladen.
         if view_changed && let Some(a) = self.analysis.take() {
-            let bind_group = self.analysis_bind_group(device, &a.storage_buffers);
+            let bind_group =
+                self.analysis_bind_group(device, &a.storage_buffers, a.vertex_evals.as_ref());
             self.analysis = Some(AnalysisGpu { bind_group, ..a });
         }
         access_commands
@@ -1076,6 +1203,7 @@ impl GpuScene {
         &self,
         device: &wgpu::Device,
         storages: &[wgpu::Buffer],
+        vertex_evals: Option<&wgpu::TextureView>,
     ) -> wgpu::BindGroup {
         let access_view = self
             .access_maps
@@ -1101,6 +1229,13 @@ impl GpuScene {
             binding: 5,
             resource: self.access_uniform.as_entire_binding(),
         });
+        // Ohne `exact`: Eckenwerte, sonst der Platzhalter.
+        if let Some(view) = vertex_evals.or(self.vertex_eval_dummy.as_ref()) {
+            entries.push(wgpu::BindGroupEntry {
+                binding: 6,
+                resource: wgpu::BindingResource::TextureView(view),
+            });
+        }
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("planora-analysis"),
             layout: &self.analysis_layout,
@@ -1114,6 +1249,7 @@ impl GpuScene {
     fn upload_analysis(
         &mut self,
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         draw: &AnalysisDraw,
     ) -> Option<AnalysisGpu> {
         let data = &*draw.data;
@@ -1173,13 +1309,26 @@ impl GpuScene {
                 })
             })
             .collect();
-        let bind_group = self.analysis_bind_group(device, &storage_buffers);
+        // Rückfall ohne Speicherpuffer: exakte Eckenwerte als Textur (sonst kein Speicher dafür).
+        let vertex_evals = if self.exact {
+            None
+        } else {
+            vertex_eval_texture(
+                device,
+                queue,
+                data,
+                &mut self.vertex_evals_reported,
+                draw.geometry_version,
+            )
+        };
+        let bind_group = self.analysis_bind_group(device, &storage_buffers, vertex_evals.as_ref());
         Some(AnalysisGpu {
             vertex_buffer,
             vertex_count: data.vertices.len(),
             index_buffer,
             index_count,
             storage_buffers,
+            vertex_evals,
             bind_group,
             bodies: data.bodies.clone(),
         })

@@ -188,9 +188,15 @@ pub fn pole_scale(d: &NurbsSurfaceData) -> f64 {
     (hi - lo).length().max(far.max_element())
 }
 
+/// Krümmung einer NURBS-Fläche; am Pol der Grenzwert aus der Nachbarschaft
+/// ([`limit_curvature`]).
 fn nurbs_curvature(d: &NurbsSurfaceData, u: f64, v: f64) -> Curvature {
     let (u, v) = d.wrap(u, v);
-    nurbs_curvature_of(d, &d.surface().derivs(u, v, 2))
+    let c = nurbs_curvature_of(d, &d.surface().derivs(u, v, 2));
+    if c.is_finite() {
+        return c;
+    }
+    nurbs_limit_curvature(d, u, v)
 }
 
 /// Krümmung einer NURBS-Fläche aus ihren Ableitungen `s[k][l]` bis zur zweiten Ordnung an einer
@@ -206,6 +212,204 @@ pub(crate) fn nurbs_curvature_of(d: &NurbsSurfaceData, s: &[Vec<DVec3>]) -> Curv
         return Curvature::nan();
     }
     from_derivatives(su, sv, s[2][0], s[1][1], s[0][2])
+}
+
+/// Anteil des Wegs zur Bereichsmitte, um den die Grenzwert-Regel der Krümmung an einem
+/// entarteten Punkt verschiebt (Ring im Kernel, Auswertestelle im Shader). Klein genug für den
+/// Grenzwert, groß genug, dass `f32` im Shader dort noch rechnen kann (Kugel R 5 am Pol: bei
+/// 1e-4 Krümmung um ein Vielfaches daneben, bei 1e-3 um 10 %, bei 1e-2 unter 0,5 %). Steht
+/// gleichlautend als `LIMIT_STEP` in `planora_render::analysis` und `surface_eval.wgsl`.
+pub const LIMIT_STEP: f64 = 1e-2;
+
+/// Punkte des Rings um einen entarteten Punkt (Grenzwert-Regel).
+const LIMIT_RING: usize = 8;
+
+/// Größter Winkel (rad) einer Ring-Normale zur mittleren Normale; größere Abweichungen sind
+/// Ausreißer. Laufen mehr als die Hälfte auseinander (Kegelspitze), gibt es keinen Grenzwert.
+const LIMIT_NORMAL_SPREAD: f64 = 1e-3;
+
+/// Größte relative Abweichung einer Ring-Krümmung vom Median (bezogen auf den größeren Betrag
+/// der Mediane); größere sind Ausreißer.
+const LIMIT_CURVATURE_SPREAD: f64 = 1e-2;
+
+/// Welche Tangente am entarteten NURBS-Punkt `(u, v)` zusammenfällt: `Some(true)` für `S_u`
+/// (Pol bei festem `v`), `Some(false)` für `S_v`, `None` bei parallelen, aber endlichen
+/// Tangenten. Dieselbe Reichweiten-Regel wie [`nurbs_curvature_of`].
+fn collapsed_u(d: &NurbsSurfaceData, su: DVec3, sv: DVec3) -> Option<bool> {
+    let ((u0, u1), (v0, v1)) = d.surface().domain();
+    let limit = POLE_TANGENT_RATIO * pole_scale(d);
+    let (ru, rv) = (su.length() * (u1 - u0), sv.length() * (v1 - v0));
+    match (ru < limit, rv < limit) {
+        (true, false) => Some(true),
+        (false, true) => Some(false),
+        (true, true) => Some(ru <= rv),
+        (false, false) => None,
+    }
+}
+
+/// Ist der NURBS-Punkt `(u, v)` regulär (Pol- und Winkeltest wie [`nurbs_curvature_of`])?
+fn nurbs_regular(d: &NurbsSurfaceData, su: DVec3, sv: DVec3) -> bool {
+    collapsed_u(d, su, sv).is_none()
+        && su.cross(sv).length() > DEGENERATE_SIN * su.length() * sv.length()
+}
+
+/// Ring der Parameter um den entarteten Punkt `(u, v)`. Fällt `S_u` zusammen (Pol bei festem
+/// `v`), laufen die Punkte über den ganzen `u`-Bereich, um [`LIMIT_STEP`] des Wegs zur
+/// Bereichsmitte in `v` verschoben (entsprechend für `S_v`). Sonst ein kleiner Kreis um den
+/// Punkt, in den Bereich geklemmt.
+fn limit_ring(d: &NurbsSurfaceData, u: f64, v: f64, collapsed: Option<bool>) -> Vec<(f64, f64)> {
+    let ((u0, u1), (v0, v1)) = d.surface().domain();
+    let (uc, vc) = (0.5 * (u0 + u1), 0.5 * (v0 + v1));
+    let at = |a: f64, b: f64, j: usize| a + (b - a) * (j as f64 + 0.5) / LIMIT_RING as f64;
+    (0..LIMIT_RING)
+        .map(|j| match collapsed {
+            Some(true) => (at(u0, u1, j), v + (vc - v) * LIMIT_STEP),
+            Some(false) => (u + (uc - u) * LIMIT_STEP, at(v0, v1, j)),
+            None => {
+                let a = TAU * j as f64 / LIMIT_RING as f64;
+                (
+                    (u + LIMIT_STEP * (u1 - u0) * a.cos()).clamp(u0, u1),
+                    (v + LIMIT_STEP * (v1 - v0) * a.sin()).clamp(v0, v1),
+                )
+            }
+        })
+        .collect()
+}
+
+/// Mittel der Einheitsvektoren `ns` ohne Ausreißer (Winkel zur Mitte über
+/// [`LIMIT_NORMAL_SPREAD`]); `None`, wenn nicht mehr als die Hälfte übrig bleibt.
+fn limit_mean(ns: &[DVec3]) -> Option<DVec3> {
+    let mean = ns.iter().copied().sum::<DVec3>().normalize_or_zero();
+    if mean == DVec3::ZERO {
+        return None;
+    }
+    let keep: Vec<DVec3> = ns
+        .iter()
+        .copied()
+        .filter(|n| n.cross(mean).length() <= LIMIT_NORMAL_SPREAD && n.dot(mean) > 0.0)
+        .collect();
+    if 2 * keep.len() <= ns.len() {
+        return None;
+    }
+    let m = keep.iter().copied().sum::<DVec3>().normalize_or_zero();
+    (m != DVec3::ZERO).then_some(m)
+}
+
+/// Grenz-Normale einer NURBS-Fläche am entarteten Punkt `(u, v)`. Fällt `S_u` zusammen, ist
+/// `S_u(u, v + t) ≈ t · S_uv`, die Normale also `±(S_uv × S_v)` (Vorzeichen der Richtung in den
+/// Bereich hinein); je Ringpunkt über den ganzen `u`-Bereich, dann gemittelt mit
+/// Ausreißerprüfung. Sonst Mittel der Normalen auf einem kleinen Kreis um den Punkt.
+fn nurbs_limit_normal(d: &NurbsSurfaceData, u: f64, v: f64) -> Option<DVec3> {
+    let s = d.surface().derivs(u, v, 2);
+    let collapsed = collapsed_u(d, s[1][0], s[0][1]);
+    let ((u0, u1), (v0, v1)) = d.surface().domain();
+    let ns: Vec<DVec3> = match collapsed {
+        Some(along_u) => {
+            // Richtung in den Bereich hinein (zur Mitte).
+            let t = if along_u {
+                (0.5 * (v0 + v1) - v).signum()
+            } else {
+                (0.5 * (u0 + u1) - u).signum()
+            };
+            limit_ring(d, u, v, collapsed)
+                .into_iter()
+                .map(|(a, b)| {
+                    // Auf der entarteten Linie selbst: `v` (bzw. `u`) bleibt.
+                    let (a, b) = if along_u { (a, v) } else { (u, b) };
+                    let e = d.surface().derivs(a, b, 2);
+                    let n = if along_u {
+                        e[1][1].cross(e[0][1])
+                    } else {
+                        e[1][0].cross(e[1][1])
+                    };
+                    (n * t).normalize_or_zero()
+                })
+                .filter(|n| *n != DVec3::ZERO)
+                .collect()
+        }
+        None => limit_ring(d, u, v, None)
+            .into_iter()
+            .map(|(a, b)| d.surface().normal(a, b))
+            .filter(|n| *n != DVec3::ZERO)
+            .collect(),
+    };
+    if ns.is_empty() {
+        return None;
+    }
+    limit_mean(&ns)
+}
+
+/// Grenz-Krümmung einer NURBS-Fläche am entarteten Punkt `(u, v)`: Krümmungen auf dem Ring
+/// [`limit_ring`] (ohne Pol-Test, in `f64` dort regulär), Ausreißer gegen den Median verworfen,
+/// der Rest gemittelt. Kein Grenzwert der Normale (Kegelspitze) → [`Curvature::nan`].
+fn nurbs_limit_curvature(d: &NurbsSurfaceData, u: f64, v: f64) -> Curvature {
+    if nurbs_limit_normal(d, u, v).is_none() {
+        return Curvature::nan();
+    }
+    let s = d.surface().derivs(u, v, 1);
+    let collapsed = collapsed_u(d, s[1][0], s[0][1]);
+    let ring: Vec<Curvature> = limit_ring(d, u, v, collapsed)
+        .into_iter()
+        .map(|(a, b)| {
+            let e = d.surface().derivs(a, b, 2);
+            from_derivatives(e[1][0], e[0][1], e[2][0], e[1][1], e[0][2])
+        })
+        .filter(Curvature::is_finite)
+        .collect();
+    if ring.is_empty() {
+        return Curvature::nan();
+    }
+    let median = |f: fn(&Curvature) -> f64| {
+        let mut xs: Vec<f64> = ring.iter().map(f).collect();
+        xs.sort_by(f64::total_cmp);
+        xs[xs.len() / 2]
+    };
+    let (m1, m2) = (median(|c| c.k1), median(|c| c.k2));
+    let tol = LIMIT_CURVATURE_SPREAD * m1.abs().max(m2.abs());
+    let keep: Vec<&Curvature> = ring
+        .iter()
+        .filter(|c| (c.k1 - m1).abs() <= tol && (c.k2 - m2).abs() <= tol)
+        .collect();
+    if 2 * keep.len() <= ring.len() {
+        return Curvature::nan();
+    }
+    let n = keep.len() as f64;
+    let k1 = keep.iter().map(|c| c.k1).sum::<f64>() / n;
+    let k2 = keep.iter().map(|c| c.k2).sum::<f64>() / n;
+    Curvature::from_principal(k1, keep[0].d1, k2, keep[0].d2)
+}
+
+/// Natürliche Einheitsnormale bei `(u, v)`, an einem entarteten Punkt der Grenzwert aus der
+/// Nachbarschaft (NURBS-Pol: [`nurbs_limit_normal`]). Kegelspitze und Torus auf der Achse: die
+/// Normalen laufen auseinander, kein Grenzwert (`None`).
+pub fn limit_normal(surface: &Surface, u: f64, v: f64) -> Option<DVec3> {
+    match surface {
+        Surface::Cone { radius, slope, .. } => {
+            let rho = radius + slope * v;
+            let regular = rho.abs() > APEX_RATIO * radius.abs().max(1.0);
+            regular.then(|| surface.normal(u, v))
+        }
+        Surface::Torus { major, minor, .. } => {
+            (!torus_on_axis(*major, *minor, v)).then(|| surface.normal(u, v))
+        }
+        Surface::Nurbs(d) => {
+            let (u, v) = d.wrap(u, v);
+            let s = d.surface().derivs(u, v, 1);
+            if nurbs_regular(d, s[1][0], s[0][1]) {
+                let n = s[1][0].cross(s[0][1]).normalize_or_zero();
+                return (n != DVec3::ZERO).then_some(n);
+            }
+            nurbs_limit_normal(d, u, v)
+        }
+        _ => Some(surface.normal(u, v)),
+    }
+}
+
+/// Krümmung bei `(u, v)` wie [`Surface::curvature`], an einem entarteten Punkt mit eindeutigem
+/// Grenzwert (NURBS-Pol) der Grenzwert aus der Nachbarschaft; sonst (Kegelspitze, Torus auf der
+/// Achse) [`Curvature::nan`].
+pub fn limit_curvature(surface: &Surface, u: f64, v: f64) -> Curvature {
+    surface.curvature(u, v)
 }
 
 impl Surface {

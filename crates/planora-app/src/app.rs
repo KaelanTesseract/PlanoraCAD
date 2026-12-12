@@ -3800,8 +3800,11 @@ impl eframe::App for PlanoraApp {
             .and_then(crate::canvas::registry::name)
             .and_then(|(p, _)| crate::plugin_tree::package_dir(&self.ws.plugins.host, &p));
         crate::canvas::view::set_package_dir(&ctx, package_dir);
+        let vertex_evals = !self.ws.analysis_exact;
         egui::CentralPanel::no_frame().show(ui, |ui| {
             let state = &mut self.ws.active_tab_mut().state;
+            // Rückfall ohne Speicherpuffer: die Analyse braucht die Eckenwerte (TP 10 Paket 3).
+            state.zebra_memo.vertex_evals = vertex_evals;
             match state.drawing_ui.area {
                 WorkArea::Model => viewport::show_in(ui, state, Some(free)),
                 WorkArea::Drawing(_) => drawing_view::show_with(ui, state, enabled),

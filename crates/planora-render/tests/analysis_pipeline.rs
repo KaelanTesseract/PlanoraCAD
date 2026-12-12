@@ -79,6 +79,8 @@ fn analysis_attributes_match_vs_analysis() {
             .function
             .arguments
             .iter()
+            // Die Eckennummer (`vertex_index`, TP 10 Paket 3 Task 5) ist kein Attribut.
+            .filter(|arg| arg.binding != Some(naga::Binding::BuiltIn(naga::BuiltIn::VertexIndex)))
             .map(|arg| match arg.binding {
                 Some(naga::Binding::Location { location, .. }) => {
                     (location, naga_input(&module, arg.ty))

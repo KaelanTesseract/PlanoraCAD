@@ -214,12 +214,16 @@ fn weighted_nurbs_sphere_matches_radius() {
         assert_close(c.k2, k, k.abs(), "NURBS sphere k2");
         assert_close(c.gauss, k * k, k * k, "NURBS sphere gauss");
     }
-    // Pole: Tangente im Rundungsrauschen, entartet (nicht endlich falsch).
+    // Pole: Tangente im Rundungsrauschen; die Krümmung ist der Grenzwert aus der
+    // Nachbarschaft (TP 10 Paket 3 Task 5), also wieder 1/r.
     let (u0, u1, v0, v1) = nurbs_range(&s);
     for v in [v0, v1] {
         for f in [0.1, 0.4, 0.8] {
             let u = u0 + (u1 - u0) * f;
-            assert!(!s.curvature(u, v).is_finite(), "NURBS pole at ({u}, {v})");
+            let c = s.curvature(u, v);
+            assert!(c.is_finite(), "NURBS pole at ({u}, {v})");
+            assert!((c.k1.abs() - 1.0 / r).abs() <= 1e-6, "pole k1 {}", c.k1);
+            assert!((c.k2.abs() - 1.0 / r).abs() <= 1e-6, "pole k2 {}", c.k2);
         }
     }
 }
@@ -364,4 +368,49 @@ fn spindle_torus_curvature_is_finite_or_nan_never_inf() {
             }
         }
     }
+}
+
+// TP 10 Paket 3 Task 5 (P3-1): Grenzwert an Polen.
+
+#[test]
+fn nurbs_sphere_pole_has_limit_normal_and_curvature() {
+    use planora_kernel::curvature::{limit_curvature, limit_normal};
+    let center = DVec3::new(3.0, -2.0, 5.0);
+    let r = 5.0;
+    let s = nurbs_sphere_surface(center, r);
+    let (u0, u1, v0, _) = nurbs_range(&s);
+    // Pol bei v = v0 (unterer Pol, Achse z): Richtung der natürlichen Normale aus einem Punkt
+    // dicht daneben, dann auf die Achse gelegt.
+    let near = s.normal(u0 + 0.3 * (u1 - u0), v0 + 1e-3 * (u1 - u0));
+    let axis = DVec3::Z * near.z.signum();
+    for f in [0.0, 0.1, 0.37, 0.8] {
+        let u = u0 + (u1 - u0) * f;
+        let n = limit_normal(&s, u, v0).expect("sphere pole has a limit normal");
+        assert!(
+            n.cross(axis).length() <= 1e-6 && n.dot(axis) > 0.0,
+            "limit normal {n} vs axis {axis} at u {u}"
+        );
+        let c = limit_curvature(&s, u, v0);
+        let k = outward_sign(&s, center, u0 + 0.3 * (u1 - u0), v0 + 1e-3 * (u1 - u0)) / r;
+        assert!(c.is_finite(), "pole curvature must be finite: {c:?}");
+        assert!((c.k1 - k).abs() <= 1e-4, "k1 {} vs {k}", c.k1);
+        assert!((c.k2 - k).abs() <= 1e-4, "k2 {} vs {k}", c.k2);
+        // `Surface::curvature` nimmt am Pol denselben Grenzwert.
+        let d = s.curvature(u, v0);
+        assert!((d.k1 - c.k1).abs() <= 1e-12 && (d.k2 - c.k2).abs() <= 1e-12);
+    }
+}
+
+#[test]
+fn cone_apex_has_no_limit_normal() {
+    use planora_kernel::curvature::{limit_curvature, limit_normal};
+    let s = cone();
+    let apex = -CONE_RADIUS / CONE_SLOPE;
+    for u in [0.0, 1.0, 4.0] {
+        assert_eq!(limit_normal(&s, u, apex), None, "apex at u {u}");
+        assert!(!limit_curvature(&s, u, apex).is_finite());
+    }
+    // Neben der Spitze gibt es die gewöhnliche Normale.
+    let n = limit_normal(&s, 1.0, 0.5).expect("regular cone point");
+    assert!((n - s.normal(1.0, 0.5)).length() <= 1e-12);
 }

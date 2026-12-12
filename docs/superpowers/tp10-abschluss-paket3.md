@@ -22,10 +22,10 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (Zebra 10e ab Z. 4216,
 | Quelle (Datei:Zeile) | Kurztext | Paket-Punkt | Status |
 |---|---|---|---|
 | offene-punkte.md:4220 | Analysen nicht in der Plugin-Schnittstelle 1.0 | – | verschoben nach Plug-in-Schnittstelle (nach 1.1) |
-| offene-punkte.md:4221 | Pole und Spitzen: Normale aus dem Netz statt Grenzwert | P3-1 | offen |
+| offene-punkte.md:4221 | Pole und Spitzen: Normale aus dem Netz statt Grenzwert | P3-1 | erledigt (TP 10 Paket 3, Task 5) |
 | offene-punkte.md:4222 | Spindeltorus hat keine eigene Entartungsprüfung | P3-2 | erledigt (TP 10 Paket 3, Task 3) |
 | offene-punkte.md:4223 | Name „Zebra{n}“ zählt gemeinsam mit anderen Analysen | – | Entscheidung, kein offener Punkt |
-| offene-punkte.md:4224 | Ohne Speicherpuffer wird die Normale nur genähert gelesen | P3-3 | offen |
+| offene-punkte.md:4224 | Ohne Speicherpuffer wird die Normale nur genähert gelesen | P3-3 | erledigt (TP 10 Paket 3, Task 5) |
 | offene-punkte.md:4225 | NURBS-Auswertung: Grad, Steuerpunkte und Knoten begrenzt | P3-4 | offen |
 | offene-punkte.md:4226 | Höchstens 32 Zebra-Analysen zugleich, die neuesten zählen | P3-5 | offen |
 | offene-punkte.md:4227 | Analyse zu groß für die Grafikkarte, nichts hochgeladen | P3-6 | offen |
@@ -46,11 +46,11 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (Zebra 10e ab Z. 4216,
 | offene-punkte.md:4245 | Radien in Dokumenteinheit statt mm (Abweichung von der Spec) | S-10f-2 | offen |
 | offene-punkte.md:4246 | Vorgaben der Krümmungskarte (Gauß, Glatt, Skala 50) | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4247 | Scharfe Kanten: Prüfpunkte, evtl. nicht asynchron gerechnet | P3-15 | offen |
-| offene-punkte.md:4248 | NURBS-Pol je Pixel grau, wie beim Zebra | P3-1 | offen |
+| offene-punkte.md:4248 | NURBS-Pol je Pixel grau, wie beim Zebra | P3-1 | erledigt (TP 10 Paket 3, Task 5) |
 | offene-punkte.md:4249 | Kleinster Radius bei NURBS nur über Raster, ohne Schranke | P3-12 | erledigt (TP 10 Paket 3, Task 4) |
 | offene-punkte.md:4250 | Gescheiterter Minimalradius-Auftrag zeigt Fehler bis zur Modelländerung | Z-10f-1 | offen |
 | offene-punkte.md:4251 | Torus-Radius zählt nur Kandidaten im Flächenbereich | P3-13 | erledigt (TP 10 Paket 3, Task 3) |
-| offene-punkte.md:4252 | GL-Rückfall und Netzkörper zeigen die Krümmung grau | P3-3, P3-14 | offen |
+| offene-punkte.md:4252 | GL-Rückfall und Netzkörper zeigen die Krümmung grau | P3-3, P3-14 | P3-3 (GL-Rückfall) erledigt (TP 10 Paket 3, Task 5); P3-14 (Netzkörper) offen |
 | offene-punkte.md:4253 | Kleinster Radius auch bei ausgeblendeter Analyse sichtbar | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4254 | Höchstens 32 Flächenanalysen zugleich, gemeinsam gezählt | P3-5 | offen |
 | offene-punkte.md:4255 | Gemeinsame Protokollmeldungen „Surface analysis …“ | – | Entscheidung, kein offener Punkt |
