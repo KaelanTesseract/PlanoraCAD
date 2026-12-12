@@ -25,8 +25,8 @@ pub use grid::{
 };
 pub use overlay::{OverlayDraw, overlay_edges, overlay_triangles};
 pub use pick::{
-    EdgeHit, FaceHit, PlaneRect, Ray, pick_edge, pick_edge_sliced, pick_face, pick_plane,
-    pick_vertex, pick_vertex_sliced,
+    EdgeHit, FaceHit, PlaneRect, Ray, edges_near, pick_edge, pick_edge_sliced, pick_face,
+    pick_plane, pick_vertex, pick_vertex_sliced,
 };
 pub use scene::{
     BodyStyle, EdgeRef, FaceRef, FaceVertex, Highlight, LineVertex, Look, Palette, Pick, SceneData,

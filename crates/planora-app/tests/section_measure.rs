@@ -629,3 +629,67 @@ fn section_snap_dropped_when_plane_changes() {
     d.sync(&mut s);
     assert_eq!(d.sel, [None, None]);
 }
+
+/// Strg-Fang (N2): von oben auf das Rohr, Zeiger knapp neben der Mitte.
+const CTRL_ONLY: Mods = Mods {
+    ctrl: true,
+    shift: false,
+};
+
+/// Kamera senkrecht von oben auf die Rohrachse; Boden- und Deckelmitte fallen im Bild zusammen.
+fn look_straight_down(s: &mut AppState) {
+    s.camera.set_viewport(VIEW.x, VIEW.y);
+    s.camera.target = Vec3::new(0.0, 0.0, 10.0);
+    s.camera.distance = 80.0;
+    s.camera.look_along(-Vec3::Z, Vec3::Y);
+}
+
+fn ctrl_point_near_centre(s: &AppState) -> Option<MeasureTarget> {
+    let cursor = at(s, DVec3::new(0.0, 0.0, 15.0)) + Vec2::new(2.0, 0.0);
+    measure_pick(
+        s,
+        cursor,
+        VIEW,
+        MeasureFilter::FaceEdgeVertex,
+        true,
+        CTRL_ONLY,
+    )
+}
+
+/// Befund 3 des Handtests: Von oben gewinnt der Schnittkreis (z = 15), nicht der verdeckte
+/// Bodenkreis (z = 0), obwohl beide Mitten im Bild auf demselben Punkt liegen.
+#[test]
+fn ctrl_near_the_centre_snaps_the_section_circle_from_above() {
+    let mut s = tube();
+    look_straight_down(&mut s);
+    cut(&mut s, 15.0);
+    match ctrl_point_near_centre(&s) {
+        Some(MeasureTarget::Point {
+            at,
+            snap: Some(SnapKind::Center),
+            ..
+        }) => assert!(
+            at.distance(DVec3::new(0.0, 0.0, 15.0)) < 1e-6,
+            "falsche Mitte: {at:?}"
+        ),
+        other => panic!("kein Mittelpunkt: {other:?}"),
+    }
+}
+
+/// Ohne Schnitt fängt Strg von oben die obere Kreismitte, nicht die untere.
+#[test]
+fn without_section_ctrl_snaps_the_top_centre() {
+    let mut s = tube();
+    look_straight_down(&mut s);
+    match ctrl_point_near_centre(&s) {
+        Some(MeasureTarget::Point {
+            at,
+            snap: Some(SnapKind::Center),
+            ..
+        }) => assert!(
+            at.distance(DVec3::new(0.0, 0.0, 20.0)) < 1e-6,
+            "falsche Mitte: {at:?}"
+        ),
+        other => panic!("kein Mittelpunkt: {other:?}"),
+    }
+}
