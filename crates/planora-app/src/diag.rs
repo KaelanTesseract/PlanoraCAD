@@ -354,6 +354,8 @@ pub fn connect_sinks() {
     planora_project::protokoll::set_sink(|text| warn(&in_english(text)));
     // Hinweise aus `planora-render` (Analyse zu groß für die Grafikkarte), schon englisch.
     planora_render::protokoll::set_sink(warn);
+    // Hinweise aus `planora-kernel` (Schranke des kleinsten Radius nicht erreicht), englisch.
+    planora_kernel::protokoll::set_sink(warn);
 }
 
 /// Richtet das gemeinsame Protokoll mit Datei in `data_dir/logs` ein (einmal, beim Start).

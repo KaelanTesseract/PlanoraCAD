@@ -6,11 +6,13 @@ use planora_kernel::boolean::{Containment, face_geom, face_polys, point_in_face_
 use planora_kernel::curvature::{
     Cancelled, MinRadius, MinRadiusHit, face_min_radius, min_radius, sharp_edges, spindle_torus,
 };
+use planora_kernel::curvature_bound::{BOUND_REL, nurbs_max_curvature_bounded};
 use planora_kernel::primitives::make_torus;
 use planora_kernel::topology::{HalfEdge, Loop};
 use planora_kernel::*;
-use planora_math::nurbs::NurbsSurface;
-use planora_math::{DMat4, DVec2, DVec3, Frame, PI, Tolerance};
+use planora_math::nurbs::{NurbsCurve, NurbsSurface};
+use planora_math::{DMat4, DVec2, DVec3, Frame, PI, TAU, Tolerance};
+use std::cell::Cell;
 
 fn k() -> AnalyticKernel {
     AnalyticKernel::default()
@@ -379,12 +381,18 @@ fn bump_surface() -> Surface {
 /// Einzelne NURBS-Fläche, beschnitten auf `u ∈ [0, 0,5]` (x ∈ [0, 5]), `v ∈ [0, 1]`; der Rand
 /// besteht aus vier Strecken in der Ebene z = 0.
 fn trimmed_bump() -> (Solid, Id<Face>) {
+    rect_face(bump_surface(), 5.0, 10.0)
+}
+
+/// Einzelne Fläche `surface` mit dem Rechteck `[0, x1] × [0, y1]` in der Ebene z = 0 als Rand
+/// (die Fläche muss dort in z = 0 liegen).
+fn rect_face(surface: Surface, x1: f64, y1: f64) -> (Solid, Id<Face>) {
     let mut s = Solid::new();
     let corners = [
         DVec3::new(0.0, 0.0, 0.0),
-        DVec3::new(5.0, 0.0, 0.0),
-        DVec3::new(5.0, 10.0, 0.0),
-        DVec3::new(0.0, 10.0, 0.0),
+        DVec3::new(x1, 0.0, 0.0),
+        DVec3::new(x1, y1, 0.0),
+        DVec3::new(0.0, y1, 0.0),
     ];
     let vs: Vec<_> = corners.iter().map(|&p| s.add_vertex(p)).collect();
     let half_edges = (0..4)
@@ -407,7 +415,7 @@ fn trimmed_bump() -> (Solid, Id<Face>) {
         })
         .collect();
     let f = s.add_face(Face {
-        surface: bump_surface(),
+        surface,
         same_sense: true,
         outer: Loop { half_edges },
         inner: vec![],
@@ -471,6 +479,21 @@ fn cancel_returns_cancelled() {
 }
 
 #[test]
+fn cancel_inside_the_bound_search_stops_at_once() {
+    // Die Rastersuche fragt höchstens 64 + 96 Mal; die Schrankensuche der schmalen Spitze braucht
+    // Tausende Teilrechtecke und fragt je Teilrechteck. Der Abbruch beim 300. Mal fällt also in
+    // die Schrankensuche und wirkt sofort.
+    let (s, f) = rect_face(narrow_peak_surface(), 10.0, 10.0);
+    let asked = Cell::new(0);
+    let cancel = || {
+        asked.set(asked.get() + 1);
+        asked.get() >= 300
+    };
+    assert_eq!(face_min_radius(&s, f, &[], &cancel), Err(Cancelled));
+    assert_eq!(asked.get(), 300);
+}
+
+#[test]
 fn seeds_are_used_for_nurbs() {
     // Ein Netz-Startwert an der Spitze der flachen Beule: das Ergebnis wird nicht schlechter.
     let (s, f) = trimmed_bump();
@@ -483,6 +506,164 @@ fn seeds_are_used_for_nurbs() {
         .unwrap()
         .unwrap();
     assert_eq!(by_face, seeded);
+}
+
+/// Innenknoten in u der schmalen Spitze: dicht gehäuft zwischen den Rasterstellen 31/63 ≈ 0,49206
+/// und 32/63 ≈ 0,50794 des 64er-Rasters, außerdem neben den Prüfstellen der Mustersuche, die von
+/// diesen Rasterstellen aus mit halbierten Schritten tastet (0,49603 und 0,5).
+const PEAK_KNOTS: [f64; 4] = [0.4970, 0.4975, 0.4980, 0.4985];
+
+/// Bikubische Fläche 8 × 8 über `[0, 10]²` mit schmaler Spitze der Krümmung: In u ist der
+/// Querschnitt ein Dach aus zwei Geraden (Kontrollpunkte 0–3 und 4–7 je auf einer Geraden, die
+/// äußeren Knotenintervalle also gerade), das nur zwischen den gehäuften Knoten [`PEAK_KNOTS`]
+/// rund wird; die Firsthöhe wächst in v zur Mitte hin. Die ganze Krümmung des Firsts liegt damit
+/// in einem Streifen von 0,0015 in u, schmaler als ein Rasterfeld (1/63), und zwischen zwei
+/// Rasterpunkten. Am Rand liegt die Fläche in z = 0.
+fn narrow_peak_surface() -> Surface {
+    let n = 8;
+    let mut ku = vec![0.0; 4];
+    ku.extend(PEAK_KNOTS);
+    ku.extend([1.0; 4]);
+    let kv = clamped_knots(n);
+    let (gu, gv) = (greville(&ku, n), greville(&kv, n));
+    let h = 3.0;
+    let amp = [0.0, 0.4, 0.9, 1.0, 1.0, 0.9, 0.4, 0.0];
+    let mut control = Vec::new();
+    for (i, x) in gu.iter().enumerate() {
+        let tent = if i <= 3 {
+            h * x / gu[3]
+        } else {
+            h * (1.0 - x) / (1.0 - gu[4])
+        };
+        for (j, y) in gv.iter().enumerate() {
+            control.push(DVec3::new(10.0 * x, 10.0 * y, tent * amp[j]));
+        }
+    }
+    let ns = NurbsSurface::new(3, 3, ku, kv, n, n, control, vec![1.0; n * n]).unwrap();
+    Surface::nurbs(ns, false, false).unwrap()
+}
+
+/// Größtes `max|k|` über `[u0, u1] × [v0, v1]` mit `n × n` Abtastpunkten (Ränder eingeschlossen);
+/// liefert den Wert und die Stelle.
+fn sample_max_k(
+    surface: &Surface,
+    (u0, u1, v0, v1): (f64, f64, f64, f64),
+    n: usize,
+) -> (f64, f64, f64) {
+    let mut best = (0.0f64, u0, v0);
+    for i in 0..n {
+        for j in 0..n {
+            let u = u0 + (u1 - u0) * i as f64 / (n - 1) as f64;
+            let v = v0 + (v1 - v0) * j as f64 / (n - 1) as f64;
+            let c = surface.curvature(u, v);
+            if c.is_finite() && c.max_abs() > best.0 {
+                best = (c.max_abs(), u, v);
+            }
+        }
+    }
+    best
+}
+
+/// Sollwert der größten Krümmung der Fläche [`narrow_peak_surface`]. Eine volle Abtastung
+/// 4096 × 4096 (16,7 Mio. Auswertungen) braucht im Debug-Test Minuten; darum: grobes Raster
+/// 256 × 256 über die ganze Fläche (belegt, dass die Spitze im Firststreifen liegt), dann im
+/// Streifen `u ∈ [0,4965, 0,4990]` (enthält alle gehäuften Knoten) 400 × 400 Punkte, in u also
+/// etwa 40-mal dichter als die 4096er Teilung, danach dreimal ein Fenster von ± 2
+/// Abtastschritten um den besten Punkt mit 60 × 60 Punkten.
+fn narrow_peak_truth(surface: &Surface) -> f64 {
+    let coarse = sample_max_k(surface, (0.0, 1.0, 0.0, 1.0), 256);
+    let mut best = sample_max_k(surface, (0.4965, 0.4990, 0.0, 1.0), 400);
+    assert!(best.0 >= coarse.0, "peak {} vs coarse {}", best.0, coarse.0);
+    let (mut du, mut dv) = (0.0025 / 399.0, 1.0 / 399.0);
+    for _ in 0..3 {
+        let w = (
+            (best.1 - 2.0 * du).max(0.0),
+            (best.1 + 2.0 * du).min(1.0),
+            (best.2 - 2.0 * dv).max(0.0),
+            (best.2 + 2.0 * dv).min(1.0),
+        );
+        let next = sample_max_k(surface, w, 60);
+        if next.0 > best.0 {
+            best = next;
+        }
+        (du, dv) = ((w.1 - w.0) / 59.0, (w.3 - w.2) / 59.0);
+    }
+    best.0
+}
+
+#[test]
+fn narrow_curvature_peak_between_grid_points_is_found_within_one_percent() {
+    let (s, f) = rect_face(narrow_peak_surface(), 10.0, 10.0);
+    let truth = 1.0 / narrow_peak_truth(&s.faces[f].surface);
+    let r = face_min_radius(&s, f, &[], &never)
+        .unwrap()
+        .expect("curved face");
+    let reported = mm(&r);
+    assert!(
+        (reported - truth) / truth <= 0.01 && reported >= truth * 0.99,
+        "radius {reported} vs truth {truth}"
+    );
+}
+
+#[test]
+fn bound_brackets_the_true_radius() {
+    let (s, f) = rect_face(narrow_peak_surface(), 10.0, 10.0);
+    let truth_k = narrow_peak_truth(&s.faces[f].surface);
+    let b = nurbs_max_curvature_bounded(&face_geom(&s, f), BOUND_REL, &never)
+        .unwrap()
+        .expect("curved face");
+    // `value` ist ein echter Flächenwert; der Sollwert ist eine (sehr feine) Abtastung und kann
+    // nur um ihren eigenen Abtastfehler darunter liegen (1e-6 relativ).
+    assert!(
+        b.value <= truth_k * (1.0 + 1e-6) && truth_k <= b.upper,
+        "{b:?} vs truth {truth_k}"
+    );
+    assert!(b.upper <= b.value * 1.01, "{b:?}");
+    // Die Stelle liegt im Firststreifen.
+    assert!(b.at.0 > PEAK_KNOTS[0] && b.at.0 < PEAK_KNOTS[3], "{b:?}");
+}
+
+/// Kugel r um den Ursprung, deren Fläche eine rationale NURBS-Drehfläche ist (Pole auf der
+/// z-Achse, wie `planora-app/tests/zebra_view.rs`).
+fn nurbs_sphere_solid(r: f64) -> (Solid, Id<Face>) {
+    let mut solid = k().make_sphere(r).unwrap();
+    let half = NurbsCurve::elliptic_arc(
+        DVec3::ZERO,
+        DVec3::new(0.0, 0.0, -r),
+        DVec3::new(r, 0.0, 0.0),
+        0.0,
+        PI,
+    )
+    .unwrap();
+    let ns = NurbsSurface::revolve(&half, DVec3::ZERO, DVec3::Z, 0.0, TAU).unwrap();
+    let ((u0, u1), (v0, v1)) = ns.domain();
+    let surface = Surface::nurbs(ns, true, false).unwrap();
+    let (id, f) = solid.faces.iter().next().unwrap();
+    let p = DVec3::new(r * 0.6, r * 0.8, 0.0);
+    let (ou, ov) = f.surface.project(p);
+    let outward = f.surface.normal(ou, ov) * if f.same_sense { 1.0 } else { -1.0 };
+    let (nu, nv) = surface.project(p);
+    let same_sense = surface.normal(nu, nv).dot(outward) > 0.0;
+    let f = &mut solid.faces[id];
+    f.surface = surface;
+    f.same_sense = same_sense;
+    f.patch = Some(UvRect { u0, u1, v0, v1 });
+    (solid, id)
+}
+
+#[test]
+fn weighted_nurbs_sphere_bound_is_tight() {
+    let (s, f) = nurbs_sphere_solid(5.0);
+    let r = face_min_radius(&s, f, &[], &never)
+        .unwrap()
+        .expect("curved face");
+    assert!((mm(&r) - 5.0).abs() <= 0.05, "radius {}", mm(&r));
+    let b = nurbs_max_curvature_bounded(&face_geom(&s, f), BOUND_REL, &never)
+        .unwrap()
+        .expect("curved face");
+    // Nahe den Polen ist die ausgewertete Krümmung um Rundung (~1e-7 relativ) zu groß.
+    assert!(b.value <= 0.2 * (1.0 + 1e-6) && 0.2 <= b.upper, "{b:?}");
+    assert!(b.upper <= b.value * 1.01, "{b:?}");
 }
 
 #[test]

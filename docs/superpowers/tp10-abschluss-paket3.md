@@ -47,7 +47,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (Zebra 10e ab Z. 4216,
 | offene-punkte.md:4246 | Vorgaben der Krümmungskarte (Gauß, Glatt, Skala 50) | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4247 | Scharfe Kanten: Prüfpunkte, evtl. nicht asynchron gerechnet | P3-15 | offen |
 | offene-punkte.md:4248 | NURBS-Pol je Pixel grau, wie beim Zebra | P3-1 | offen |
-| offene-punkte.md:4249 | Kleinster Radius bei NURBS nur über Raster, ohne Schranke | P3-12 | offen |
+| offene-punkte.md:4249 | Kleinster Radius bei NURBS nur über Raster, ohne Schranke | P3-12 | erledigt (TP 10 Paket 3, Task 4) |
 | offene-punkte.md:4250 | Gescheiterter Minimalradius-Auftrag zeigt Fehler bis zur Modelländerung | Z-10f-1 | offen |
 | offene-punkte.md:4251 | Torus-Radius zählt nur Kandidaten im Flächenbereich | P3-13 | erledigt (TP 10 Paket 3, Task 3) |
 | offene-punkte.md:4252 | GL-Rückfall und Netzkörper zeigen die Krümmung grau | P3-3, P3-14 | offen |

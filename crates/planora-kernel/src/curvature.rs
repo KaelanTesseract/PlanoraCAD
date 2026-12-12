@@ -7,6 +7,7 @@ use crate::blend::topo::outward_normal;
 use crate::boolean::{
     Containment, FaceGeom, face_geom, face_polys, on_face_boundary, winding_containment,
 };
+use crate::curvature_bound::{BOUND_MAX_CELLS, BOUND_REL, nurbs_max};
 use crate::geometry::Surface;
 use crate::ids::Id;
 use crate::nurbs_surface::NurbsSurfaceData;
@@ -189,7 +190,12 @@ pub fn pole_scale(d: &NurbsSurfaceData) -> f64 {
 
 fn nurbs_curvature(d: &NurbsSurfaceData, u: f64, v: f64) -> Curvature {
     let (u, v) = d.wrap(u, v);
-    let s = d.surface().derivs(u, v, 2);
+    nurbs_curvature_of(d, &d.surface().derivs(u, v, 2))
+}
+
+/// Krümmung einer NURBS-Fläche aus ihren Ableitungen `s[k][l]` bis zur zweiten Ordnung an einer
+/// Stelle (mit Pol-Test wie [`Surface::curvature`]).
+pub(crate) fn nurbs_curvature_of(d: &NurbsSurfaceData, s: &[Vec<DVec3>]) -> Curvature {
     let (su, sv) = (s[1][0], s[0][1]);
     // Pol: eine Tangente im Rundungsrauschen (nicht an `S_u × S_v` allein erkennbar).
     let ((u0, u1), (v0, v1)) = d.surface().domain();
@@ -378,8 +384,10 @@ pub fn min_radius(
 /// Kleinster Radius einer Fläche, nur innerhalb der begrenzten Fläche (Rand zählt mit).
 /// Ebene: keiner; Zylinder und Kugel: Radius; Torus: geschlossen über die `v`-Werte der Fläche
 /// (aus den Randkanten); Kegel: über die Randkanten, die Spitze als [`MinRadiusHit::Sharp`];
-/// NURBS: Raster und Netz-Startwerte `seeds`, danach Mustersuche. `Ok(None)`: die Fläche ist eben
-/// (`max|k| ≤ FLAT_CURVATURE`).
+/// NURBS: Raster und Netz-Startwerte `seeds`, danach Mustersuche als Startwert der Schrankensuche
+/// ([`crate::curvature_bound`]): Der wahre kleinste Radius liegt höchstens `BOUND_REL` (1 %)
+/// unter dem gemeldeten (oder die Suche hat `BOUND_MAX_CELLS` erreicht). `Ok(None)`: die Fläche
+/// ist eben (`max|k| ≤ FLAT_CURVATURE`).
 pub fn face_min_radius(
     solid: &Solid,
     face: Id<Face>,
@@ -401,7 +409,10 @@ pub fn face_min_radius(
             radius(Some(torus_min_radius(f, *major, *minor, &geom)))
         }
         Surface::Cone { radius, slope, .. } => cone_min_radius(&geom, *radius, *slope),
-        Surface::Nurbs(d) => radius(NurbsSearch::new(f, d, geom).run(seeds, cancel)?),
+        Surface::Nurbs(d) => {
+            let found = nurbs_max(&geom, d, seeds, BOUND_REL, BOUND_MAX_CELLS, cancel)?;
+            radius(found.map(|b| (1.0 / b.value, f.surface.point(b.at.0, b.at.1))))
+        }
     };
     Ok(found
         .filter(|(hit, _)| match hit {
@@ -548,30 +559,32 @@ fn cone_min_radius(geom: &FaceGeom, radius: f64, slope: f64) -> Option<(MinRadiu
 }
 
 /// Suche des kleinsten Radius auf einer NURBS-Fläche: größtes `max(|k1|, |k2|)` innerhalb der
-/// Fläche.
-struct NurbsSearch<'a> {
-    surface: &'a Surface,
-    data: &'a NurbsSurfaceData,
-    geom: FaceGeom,
-    polys: Vec<Vec<DVec2>>,
+/// Fläche. Die Rastersuche liefert den Startwert der Schrankensuche
+/// ([`crate::curvature_bound`]).
+pub(crate) struct NurbsSearch<'a> {
+    pub(crate) surface: &'a Surface,
+    pub(crate) data: &'a NurbsSurfaceData,
+    pub(crate) geom: &'a FaceGeom,
+    pub(crate) polys: Vec<Vec<DVec2>>,
     tol: Tolerance,
     /// Suchbereich: `face.patch` bzw. der Flächenbereich.
-    lo: DVec2,
-    hi: DVec2,
+    pub(crate) lo: DVec2,
+    pub(crate) hi: DVec2,
     /// Bisher größte Krümmung innerhalb der Fläche und ihre Stelle.
-    best: Option<(f64, DVec2)>,
+    pub(crate) best: Option<(f64, DVec2)>,
 }
 
 impl<'a> NurbsSearch<'a> {
-    fn new(f: &'a Face, data: &'a NurbsSurfaceData, geom: FaceGeom) -> Self {
+    /// Suche auf der NURBS-Fläche `data` von `geom` (`geom.surface` ist `Surface::Nurbs(data)`).
+    pub(crate) fn new(data: &'a NurbsSurfaceData, geom: &'a FaceGeom) -> Self {
         let ((u0, u1), (v0, v1)) = data.surface().domain();
-        let (lo, hi) = match f.patch {
+        let (lo, hi) = match geom.domain {
             Some(p) => (DVec2::new(p.u0, p.v0), DVec2::new(p.u1, p.v1)),
             None => (DVec2::new(u0, v0), DVec2::new(u1, v1)),
         };
-        let polys = face_polys(&geom);
+        let polys = face_polys(geom);
         NurbsSearch {
-            surface: &f.surface,
+            surface: &geom.surface,
             data,
             geom,
             polys,
@@ -598,9 +611,9 @@ impl<'a> NurbsSearch<'a> {
     /// die genaue Randprüfung nur, wenn der Wert den bisher besten schlägt. Merkt den besten.
     fn counts(&mut self, uv: DVec2, k: f64) -> bool {
         let beats = self.best.is_none_or(|b| k > b.0);
-        let inside = winding_containment(&self.geom, &self.polys, (uv.x, uv.y))
+        let inside = winding_containment(self.geom, &self.polys, (uv.x, uv.y))
             == Containment::Inside
-            || (beats && on_face_boundary(&self.geom, self.surface.point(uv.x, uv.y), &self.tol));
+            || (beats && on_face_boundary(self.geom, self.surface.point(uv.x, uv.y), &self.tol));
         if inside && beats {
             self.best = Some((k, uv));
         }
@@ -669,11 +682,12 @@ impl<'a> NurbsSearch<'a> {
         }
     }
 
-    fn run(
-        mut self,
+    /// Rastersuche mit Startwerten `seeds`, danach Mustersuche; das Ergebnis steht in `best`.
+    pub(crate) fn run(
+        &mut self,
         seeds: &[DVec2],
         cancel: &dyn Fn() -> bool,
-    ) -> Result<Option<(f64, DVec3)>, Cancelled> {
+    ) -> Result<(), Cancelled> {
         let mut starts = self.raster_starts(cancel)?;
         let mut seeded: Vec<(DVec2, f64)> = seeds.iter().filter_map(|&uv| self.value(uv)).collect();
         seeded.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -707,9 +721,7 @@ impl<'a> NurbsSearch<'a> {
                 }
             }
         }
-        Ok(self
-            .best
-            .map(|(k, uv)| (1.0 / k, self.surface.point(uv.x, uv.y))))
+        Ok(())
     }
 
     /// Lokale Maxima der Krümmung auf dem Raster (nur Punkte innerhalb), die größten zuerst,
@@ -729,8 +741,7 @@ impl<'a> NurbsSearch<'a> {
                         span.y * j as f64 / (n - 1) as f64,
                     );
                 let inside = self.value(uv).filter(|(uv, _)| {
-                    winding_containment(&self.geom, &self.polys, (uv.x, uv.y))
-                        == Containment::Inside
+                    winding_containment(self.geom, &self.polys, (uv.x, uv.y)) == Containment::Inside
                 });
                 grid.push(inside);
             }

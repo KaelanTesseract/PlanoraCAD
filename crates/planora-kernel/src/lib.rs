@@ -3,6 +3,7 @@
 pub mod blend;
 pub mod boolean;
 pub mod curvature;
+pub mod curvature_bound;
 pub mod error;
 pub mod extrude;
 pub mod extrude_taper;
@@ -12,6 +13,7 @@ pub mod kernel;
 pub mod nurbs_surface;
 pub mod primitives;
 pub mod profile;
+pub mod protokoll;
 pub mod revolve;
 pub mod revolve_chain;
 pub mod topology;

@@ -70,6 +70,8 @@ mod input_hardening;
 mod kernel_speaks_english;
 #[path = "min_radius.rs"]
 mod min_radius;
+#[path = "min_radius_timing.rs"]
+mod min_radius_timing;
 #[path = "nurbs_budget.rs"]
 mod nurbs_budget;
 #[path = "nurbs_geometry.rs"]
