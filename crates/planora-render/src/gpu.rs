@@ -2083,6 +2083,9 @@ mod tests {
     #[test]
     fn access_bookkeeping_resets_only_when_idle() {
         use super::{AccessMaps, access_bookkeeping_idle};
+        use crate::access_map::AccessLayerInput;
+        use glam::Vec3;
+        use std::sync::Arc;
         let empty = AccessMaps {
             key: 1,
             layers: Vec::new(),
@@ -2093,6 +2096,16 @@ mod tests {
         assert!(access_bookkeeping_idle(Some(&empty), None));
         // Noch eine Textur da: das Freigeben erledigt der Zweig `Release`.
         assert!(!access_bookkeeping_idle(None, Some(2)));
+        let with_layers = AccessMaps {
+            key: 2,
+            layers: vec![AccessLayerInput {
+                direction: Vec3::Z,
+                positions: Arc::new(vec![[0.0; 3]; 3]),
+                indices: Arc::new(vec![0, 1, 2]),
+            }],
+        };
+        // Karten mit Ebenen und ohne Textur: Es gibt zu zeichnen, also nicht zurücksetzen.
+        assert!(!access_bookkeeping_idle(Some(&with_layers), None));
     }
 
     // TP 10 Paket 3 Task 11 (P3-18): Der zweite Fehlschlag zeigt „Erneut versuchen“ und beendet

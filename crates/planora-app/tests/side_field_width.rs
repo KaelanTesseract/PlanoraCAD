@@ -1,8 +1,9 @@
 //! Handprüfung Haltepunkt 2 (Graphit, Etappe B): Die Seitenfelder bleiben genau
 //! `theme::PANEL_WIDTH` breit, auch wenn ihr Inhalt breit ist (gewählter Körper mit langen
 //! Zahlen, gewähltes Feature, Fläche, Kante, Netz-Körper, langer Name). Kein Text ragt über den
-//! rechten Rand seines Felds, und kein Feld deckt den Navigationswürfel ab. Geprüft bei
-//! 1400 × 900, 1100 × 700 und 800 × 600, dunkel und hell.
+//! rechten Rand seines Felds, und kein Feld deckt den Navigationswürfel ab. Prüfauflösung ist
+//! 1920 × 1080; der Test prüft zusätzlich absichtlich kleinere Fenster (1400 × 900, 1100 × 700,
+//! 800 × 600), dunkel und hell.
 
 mod common;
 
@@ -88,19 +89,27 @@ const MASS_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Einige Bilder ohne Eingaben; liefert die Texte des letzten. Die Masseneigenschaften eines
 /// gewählten Körpers rechnen im Hintergrund (`mass_cache`), bis dahin steht „rechnet …“ im
-/// Feld: Es wird weiter gezeichnet, bis ein Bild ohne laufenden Auftrag begonnen und beendet
-/// ist (das zeigt die fertigen Werte), höchstens `MASS_TIMEOUT` lang.
+/// Feld: Es wird weiter gezeichnet, bis zwei Bilder hintereinander ohne laufenden Auftrag
+/// begonnen und beendet sind und im letzten kein „rechnet …“ mehr steht (das zeigt die fertigen
+/// Werte), höchstens `MASS_TIMEOUT` lang.
 fn settle(c: &egui::Context, app: &mut PlanoraApp, size: Vec2) -> Vec<Seen> {
     for _ in 0..4 {
         frame(c, app, size);
     }
+    let computing = planora_i18n::t("properties-computing");
     let deadline = Instant::now() + MASS_TIMEOUT;
+    let mut idle_frames = 0;
     loop {
         // `busy` holt fertige Ergebnisse ab; das folgende Bild zeigt sie.
         let idle_before = !app.ws_mut().active_tab_mut().state.mass_cache.busy();
         let texts = frame(c, app, size);
         if idle_before && !app.ws_mut().active_tab_mut().state.mass_cache.busy() {
-            return texts;
+            idle_frames += 1;
+            if idle_frames >= 2 && texts.iter().all(|t| !t.text.contains(&computing)) {
+                return texts;
+            }
+        } else {
+            idle_frames = 0;
         }
         assert!(
             Instant::now() < deadline,

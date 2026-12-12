@@ -475,8 +475,9 @@ impl PlanoraApp {
     }
 
     /// Einstellungen des egui-Kontexts, die nicht vom Aussehen abhängen. Kein Tastatur-Zoom
-    /// (Strg und Plus oder Minus): Die Felder sind in Punkten auf die Mindestgröße 800 × 600
-    /// ausgelegt, ein Zoom ließe sie dort nicht mehr hineinpassen.
+    /// (Strg und Plus oder Minus): Die Felder sind in Punkten auf die Prüfauflösung 1920 × 1080
+    /// ausgelegt und müssen auch in kleineren Fenstern passen; ein Zoom ließe sie dort nicht mehr
+    /// hineinpassen.
     #[doc(hidden)]
     pub fn setup_context(ctx: &egui::Context) {
         ctx.options_mut(|o| o.zoom_with_keyboard = false);

@@ -47,7 +47,9 @@ const SURFACE_TAU: f32 = 6.283185307179586;
 const PERIODIC_U: u32 = 1u;
 const PERIODIC_V: u32 = 2u;
 
-// Eine Zeile der Flächentabelle, Byte für Byte wie `analysis::GpuFace` (128 Byte).
+// Eine Zeile der Flächentabelle, Byte für Byte wie `analysis::GpuFace`. Sie muss genau 128 Byte
+// bleiben: Ein neues Feld kann den llvmpipe-Fehler (siehe `basis_d2`) zurückbringen;
+// `analysis_scene.rs` und `analysis_shader.rs` prüfen die Größe.
 struct GpuFace {
     kind: u32,
     sign: f32,
@@ -148,7 +150,8 @@ fn knot_div(a: f32, b: f32) -> f32 {
 // Drei einzelne Felder statt einer zurückgegebenen Struktur: Eine Struktur aus drei Feldern mit
 // 11 Plätzen (132 Byte) rechnet Mesa llvmpipe über OpenGL falsch (NURBS-Normalen bis 2.5e-2 rad
 // daneben, Linux-Prüflauf), mit 10 Plätzen (120 Byte) richtig; der erzeugte GLSL-Text
-// unterscheidet sich dabei nur in den Feldgrößen.
+// unterscheidet sich dabei nur in den Feldgrößen. Belegt ist die Grenze nur für diese
+// Rückgabestruktur (132 Byte falsch, 120 Byte richtig); für Tabellenzeilen ist sie nicht geprüft.
 fn basis_d2(
     off: u32,
     span: u32,
