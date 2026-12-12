@@ -328,22 +328,72 @@ pub fn paint(painter: &egui::Painter, rect: Rect, state: &AppState) {
     }
 }
 
+/// Deckkraft des Halos unter einem Griff unter der Maus.
+const HALO_ALPHA: u8 = 90;
+
+/// Maße eines Griffs in Bildschirmpunkten.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GripLook {
+    /// Strichbreite von Linie und Bogen.
+    pub width: f32,
+    /// Länge der Pfeilspitze.
+    pub head_len: f32,
+    /// Halbe Breite der Pfeilspitze.
+    pub head_half: f32,
+    /// Radius der Scheibe am Pfeilfuß.
+    pub disc: f32,
+    /// Breite des Halos unter Linie/Bogen (0 = kein Halo).
+    pub halo_width: f32,
+}
+
+/// Maße eines Griffs; `busy` = unter dem Zeiger oder im Zug (`PlaneGrip::busy`).
+pub fn grip_look(busy: bool) -> GripLook {
+    if busy {
+        GripLook {
+            width: 4.0,
+            head_len: 16.8,
+            head_half: 8.4,
+            disc: 4.9,
+            halo_width: 10.0,
+        }
+    } else {
+        GripLook {
+            width: 2.0,
+            head_len: 12.0,
+            head_half: 6.0,
+            disc: 3.5,
+            halo_width: 0.0,
+        }
+    }
+}
+
 fn paint_one(painter: &egui::Painter, rect: Rect, state: &AppState, g: PlaneGrip) {
     let map = Map { state, rect };
     let col = sketch_colors(state.dark);
-    let color = if g.busy() {
+    let busy = g.busy();
+    let look = grip_look(busy);
+    // Aufhellen senkt im Hellmodus den Kontrast, daher nur im Dunkelmodus.
+    let color = if busy && state.dark {
         lighten(col.selected)
     } else {
         col.selected
     };
-    let width = if g.busy() { 3.0 } else { 2.0 };
-    let stroke = Stroke::new(width, color);
+    let stroke = Stroke::new(look.width, color);
+    let halo = Stroke::new(
+        look.halo_width,
+        egui::Color32::from_rgba_unmultiplied(
+            col.selected.r(),
+            col.selected.g(),
+            col.selected.b(),
+            HALO_ALPHA,
+        ),
+    );
     let head = |painter: &egui::Painter, tip: Pos2, from: Pos2| {
         let v = (tip - from).normalized();
         let n = egui::vec2(-v.y, v.x);
-        let back = tip - v * 12.0;
+        let back = tip - v * look.head_len;
         painter.add(Shape::convex_polygon(
-            vec![tip, back + n * 6.0, back - n * 6.0],
+            vec![tip, back + n * look.head_half, back - n * look.head_half],
             color,
             Stroke::NONE,
         ));
@@ -351,9 +401,12 @@ fn paint_one(painter: &egui::Painter, rect: Rect, state: &AppState, g: PlaneGrip
     match g.shape {
         GripShape::Distance { at, dir, .. } => {
             if let Some((a, b)) = arrow(&map, at, dir) {
+                if busy {
+                    painter.line_segment([a, b], halo);
+                }
                 painter.line_segment([a, b], stroke);
                 head(painter, b, a);
-                painter.circle_filled(a, 3.5, color);
+                painter.circle_filled(a, look.disc, color);
             }
         }
         GripShape::Angle {
@@ -364,6 +417,9 @@ fn paint_one(painter: &egui::Painter, rect: Rect, state: &AppState, g: PlaneGrip
         } => {
             let pts = arc(&map, center, axis, handle);
             if pts.len() >= 2 {
+                if busy {
+                    painter.add(Shape::line(pts.clone(), halo));
+                }
                 painter.add(Shape::line(pts.clone(), stroke));
                 head(painter, pts[pts.len() - 1], pts[pts.len() - 2]);
                 head(painter, pts[0], pts[1]);
