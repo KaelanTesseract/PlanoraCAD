@@ -132,12 +132,8 @@ fn find_span(off: u32, p: u32, n: u32, t: f32) -> u32 {
     return lo;
 }
 
-// Basisfunktionen der Spanne `span` und ihre Ableitungen bis zur zweiten Ordnung.
-struct Basis2 {
-    n: array<f32, 11>,
-    d: array<f32, 11>,
-    dd: array<f32, 11>,
-}
+// Basisfunktionen einer Spanne oder ihre Ableitungen (MAX_GPU_DEGREE + 1 Plätze).
+alias BasisRow = array<f32, 11>;
 
 // Quotient der Basisrekursion; Nenner 0 (wiederholte Knoten) ergibt 0.
 fn knot_div(a: f32, b: f32) -> f32 {
@@ -146,8 +142,22 @@ fn knot_div(a: f32, b: f32) -> f32 {
 
 // Piegl/Tiller A2.3 bis zur 2. Ableitung (Ableitungen über dem Grad p sind 0). `ndu` hält
 // unten die Knotenabstände, oben die Basisfunktionen aller Grade bis p; `a` die Koeffizienten
-// der k-ten Ableitung in zwei Zeilen im Wechsel.
-fn basis_d2(off: u32, span: u32, p: u32, t: f32) -> Basis2 {
+// der k-ten Ableitung in zwei Zeilen im Wechsel. Ergebnis: `n` die Basisfunktionen der Spanne
+// `span`, `d` und `dd` ihre erste und zweite Ableitung.
+//
+// Drei einzelne Felder statt einer zurückgegebenen Struktur: Eine Struktur aus drei Feldern mit
+// 11 Plätzen (132 Byte) rechnet Mesa llvmpipe über OpenGL falsch (NURBS-Normalen bis 2.5e-2 rad
+// daneben, Linux-Prüflauf), mit 10 Plätzen (120 Byte) richtig; der erzeugte GLSL-Text
+// unterscheidet sich dabei nur in den Feldgrößen.
+fn basis_d2(
+    off: u32,
+    span: u32,
+    p: u32,
+    t: f32,
+    n: ptr<function, BasisRow>,
+    d: ptr<function, BasisRow>,
+    dd: ptr<function, BasisRow>,
+) {
     var ndu: array<array<f32, 11>, 11>;
     var left: array<f32, 11>;
     var right: array<f32, 11>;
@@ -164,9 +174,8 @@ fn basis_d2(off: u32, span: u32, p: u32, t: f32) -> Basis2 {
         }
         ndu[j][j] = saved;
     }
-    var b: Basis2;
     for (var j = 0u; j <= p; j++) {
-        b.n[j] = ndu[j][p];
+        (*n)[j] = ndu[j][p];
     }
     let top = min(p, 2u);
     var a: array<array<f32, 11>, 2>;
@@ -175,12 +184,12 @@ fn basis_d2(off: u32, span: u32, p: u32, t: f32) -> Basis2 {
         var s2 = 1u;
         a[0][0] = 1.0;
         for (var k = 1u; k <= top; k++) {
-            var d = 0.0;
+            var dr = 0.0;
             let rk = i32(r) - i32(k);
             let pk = p - k;
             if r >= k {
                 a[s2][0] = knot_div(a[s1][0], ndu[pk + 1u][r - k]);
-                d = a[s2][0] * ndu[r - k][pk];
+                dr = a[s2][0] * ndu[r - k][pk];
             }
             // j1 = rk ≥ −1 ? 1 : −rk;  j2 = r − 1 ≤ pk ? k − 1 : p − r.
             var j1 = 1u;
@@ -194,16 +203,16 @@ fn basis_d2(off: u32, span: u32, p: u32, t: f32) -> Basis2 {
             for (var j = j1; j <= j2; j++) {
                 let i = u32(rk + i32(j));
                 a[s2][j] = knot_div(a[s1][j] - a[s1][j - 1u], ndu[pk + 1u][i]);
-                d += a[s2][j] * ndu[i][pk];
+                dr += a[s2][j] * ndu[i][pk];
             }
             if r <= pk {
                 a[s2][k] = knot_div(-a[s1][k - 1u], ndu[pk + 1u][r]);
-                d += a[s2][k] * ndu[r][pk];
+                dr += a[s2][k] * ndu[r][pk];
             }
             if k == 1u {
-                b.d[r] = d;
+                (*d)[r] = dr;
             } else {
-                b.dd[r] = d;
+                (*dd)[r] = dr;
             }
             let swap = s1;
             s1 = s2;
@@ -214,10 +223,9 @@ fn basis_d2(off: u32, span: u32, p: u32, t: f32) -> Basis2 {
     let f1 = f32(p);
     let f2 = f32(p) * f32(max(p, 1u) - 1u);
     for (var j = 0u; j <= p; j++) {
-        b.d[j] *= f1;
-        b.dd[j] *= f2;
+        (*d)[j] *= f1;
+        (*dd)[j] *= f2;
     }
-    return b;
 }
 
 // Auswertung einer NURBS-Zeile samt Größen für den Pol-Test: `scale` = Pol-Maß des Kernels
@@ -263,8 +271,14 @@ fn nurbs_eval_order(f: GpuFace, uv: vec2<f32>, second: bool) -> NurbsEval2 {
     let v = fold_param(uv.y, v0, v1, (f.nurbs.w & PERIODIC_V) != 0u);
     let su = find_span(ku, p, nu, u);
     let sv = find_span(kv, q, nv, v);
-    let bu = basis_d2(ku, su, p, u);
-    let bv = basis_d2(kv, sv, q, v);
+    var bu_n: BasisRow;
+    var bu_d: BasisRow;
+    var bu_dd: BasisRow;
+    var bv_n: BasisRow;
+    var bv_d: BasisRow;
+    var bv_dd: BasisRow;
+    basis_d2(ku, su, p, u, &bu_n, &bu_d, &bu_dd);
+    basis_d2(kv, sv, q, v, &bv_n, &bv_d, &bv_dd);
     var a = vec4<f32>(0.0);
     var au = vec4<f32>(0.0);
     var av = vec4<f32>(0.0);
@@ -275,13 +289,13 @@ fn nurbs_eval_order(f: GpuFace, uv: vec2<f32>, second: bool) -> NurbsEval2 {
         let row = f.nurbs.x + (su - p + r) * nv + (sv - q);
         for (var s = 0u; s <= q; s++) {
             let c = controls[row + s];
-            a += (bu.n[r] * bv.n[s]) * c;
-            au += (bu.d[r] * bv.n[s]) * c;
-            av += (bu.n[r] * bv.d[s]) * c;
+            a += (bu_n[r] * bv_n[s]) * c;
+            au += (bu_d[r] * bv_n[s]) * c;
+            av += (bu_n[r] * bv_d[s]) * c;
             if second {
-                auu += (bu.dd[r] * bv.n[s]) * c;
-                auv += (bu.d[r] * bv.d[s]) * c;
-                avv += (bu.n[r] * bv.dd[s]) * c;
+                auu += (bu_dd[r] * bv_n[s]) * c;
+                auv += (bu_d[r] * bv_d[s]) * c;
+                avv += (bu_n[r] * bv_dd[s]) * c;
             }
         }
     }
