@@ -38,6 +38,44 @@ const PPP: f32 = 1.5;
 /// Das Raster aus vereinigten Quadern der Aufgabe ergäbe wegen der zusammenfallenden Flächen
 /// weniger Flächen und eine teure Vereinigung; das Prisma trifft die Zahlen genau.
 fn scene() -> AppState {
+    scene_of(false)
+}
+
+/// Wellenrand: 500 Kreisbögen (je 0,3 rad, nach außen gewölbt) auf einem Kreis von 50 mm,
+/// extrudiert: 500 gekrümmte Seiten, Deckel und Boden, 1000 Kreisbogenkanten oben und unten.
+fn scalloped_profile() -> Profile {
+    use planora_kernel::Segment;
+    const N: usize = 500;
+    const SWEEP: f64 = 0.3;
+    let pts: Vec<DVec2> = (0..N)
+        .map(|i| {
+            let a = i as f64 * std::f64::consts::TAU / N as f64;
+            DVec2::new(50.0 * a.cos(), 50.0 * a.sin())
+        })
+        .collect();
+    let segments = (0..N)
+        .map(|i| {
+            let (a, b) = (pts[i], pts[(i + 1) % N]);
+            let chord = b - a;
+            let r = chord.length() / (2.0 * (SWEEP / 2.0).sin());
+            // Mittelpunkt links der Sehne: ein positiver Bogen wölbt nach rechts (außen).
+            let left = DVec2::new(-chord.y, chord.x).normalize();
+            Segment::Arc {
+                center: (a + b) / 2.0 + left * (r * (SWEEP / 2.0).cos()),
+                sweep: SWEEP,
+            }
+        })
+        .collect();
+    Profile {
+        outer: ProfileLoop {
+            start: pts[0],
+            segments,
+        },
+        holes: vec![],
+    }
+}
+
+fn scene_of(curved: bool) -> AppState {
     let mut s = AppState::new();
     let pts: Vec<DVec2> = (0..998)
         .map(|i| {
@@ -45,21 +83,28 @@ fn scene() -> AppState {
             DVec2::new(50.0 * a.cos(), 50.0 * a.sin())
         })
         .collect();
-    let profile = Profile {
-        outer: ProfileLoop::polygon(&pts).unwrap(),
-        holes: vec![],
+    let profile = if curved {
+        scalloped_profile()
+    } else {
+        Profile {
+            outer: ProfileLoop::polygon(&pts).unwrap(),
+            holes: vec![],
+        }
     };
     let solid = AnalyticKernel::default()
         .extrude(&profile, &Frame::WORLD, 10.0)
         .unwrap();
-    assert_eq!(solid.faces.len(), 1000);
+    assert_eq!(solid.faces.len(), if curved { 502 } else { 1000 });
     let box_solid = AnalyticKernel::default()
         .make_box(DVec3::new(1.0, 1.0, 1.0))
         .unwrap();
     let text = normalize(&box_solid, "P").unwrap().text;
     let shape = Arc::new(StepShape::with_solid(text, 1e-6, solid));
     s.import_step(vec![("Prisma".into(), shape)]).unwrap();
-    assert_eq!(s.bodies[0].solid.faces.len(), 1000);
+    assert_eq!(
+        s.bodies[0].solid.faces.len(),
+        if curved { 502 } else { 1000 }
+    );
     s.camera = OrbitCamera {
         target: glam::Vec3::new(0.0, 0.0, 5.0),
         distance: 160.0,
@@ -73,6 +118,11 @@ fn scene() -> AppState {
 
 /// Isokurven auf allen Flächen (Körperziel) und Kamm auf 1000 Kanten.
 fn add_analyses(s: &mut AppState) {
+    add_analyses_of(s, false);
+}
+
+/// Bei `curved` nur Kreisbogenkanten für den Kamm.
+fn add_analyses_of(s: &mut AppState, curved: bool) {
     let key = s.document.body_key(s.bodies[0].source);
     let mut iso = IsocurveDef::new(vec![SurfaceTarget::Body(key)]);
     iso.comb = Some(CombDef::default());
@@ -81,6 +131,7 @@ fn add_analyses(s: &mut AppState) {
     let edges: Vec<EdgeRef> = solid
         .edges
         .iter()
+        .filter(|(_, edge)| !curved || matches!(edge.curve, planora_kernel::Curve::Circle { .. }))
         .filter_map(|(e, _)| EdgeRef::from_edge(solid, e, &s.kernel.tolerance).ok())
         .take(1000)
         .collect();
@@ -158,10 +209,16 @@ fn stroke_cost_1000_faces_1000_edges() {
 #[test]
 #[ignore = "Laufzeit, nur im Release"]
 fn stroke_cost_breakdown() {
+    breakdown(false);
+    breakdown(true);
+}
+
+fn breakdown(curved: bool) {
     use planora_app::zebra::Owner;
     use planora_render::push_stroke;
-    let mut s = scene();
-    add_analyses(&mut s);
+    eprintln!("breakdown, curved: {curved}");
+    let mut s = scene_of(curved);
+    add_analyses_of(&mut s, curved);
     let view = view_of(&s);
     // Die beiden Analysen von `add_analyses` tragen die Nummern 1 und 2.
     for id in 1..=2 {
@@ -226,6 +283,25 @@ fn stroke_cost_with_section() {
     assert!(after > 0, "strokes were drawn with the section");
     eprintln!("section: {before} vertices without, {after} with");
     measure("strokes with section", || stroke_frame(&s));
+}
+
+/// Wie (1) und (a) mit gekrümmten Kämmen (Wellenrand aus 500 Bögen, Kamm auf 1000 Bogenkanten,
+/// Dichte 50), ohne und mit Querschnitt durch die Mitte.
+#[test]
+#[ignore = "Laufzeit, nur im Release"]
+fn stroke_cost_curved_combs() {
+    let mut s = scene_of(true);
+    add_analyses_of(&mut s, true);
+    let before = stroke_frame(&s);
+    assert!(before > 0, "strokes were drawn");
+    measure("strokes curved combs", || stroke_frame(&s));
+    let mut def = SectionDef::new(PlaneBase::Standard(StandardPlane::XY));
+    def.offset_mm = 5.0;
+    assert_ne!(s.document.add_section(def), 0);
+    shape_view::sync(&mut s);
+    let after = stroke_frame(&s);
+    assert!(after > 0, "strokes were drawn with the section");
+    measure("strokes curved combs with section", || stroke_frame(&s));
 }
 
 #[test]
