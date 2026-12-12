@@ -3,12 +3,15 @@
   Speicherwaechter fuer tools/pruefung.ps1: haelt die Windows-Speicherauslastung unter der Grenze.
 
 .DESCRIPTION
-  Liest alle 2 s die Auslastung wie der Task-Manager (GlobalMemoryStatusEx). Ab -Grenze (80 %)
+  Notbremse: Der Lauf selbst ist klein gehalten (WSL hoechstens 16 GB per .wslconfig, unter
+  Windows 8 Build-Jobs und 16 Test-Threads). Der Waechter verhindert nur, dass der Rechner
+  volllaeuft, wenn nebenbei viel offen ist.
+  Liest alle 2 s die Auslastung wie der Task-Manager (GlobalMemoryStatusEx). Ab -Grenze (90 %)
   bremst er den Pruefungslauf:
     -Linux:  erst den Seiten-Cache in WSL leeren (gibt Speicher an Windows zurueck), hilft das
              nicht, alle Prozesse des Benutzers ci anhalten (SIGSTOP).
     Windows: alle Prozesse unterhalb des Pruefungslaufs anhalten (NtSuspendProcess).
-  Unter -Frei (72 %) laeuft alles weiter. Endet der Pruefungslauf oder erscheint die Stopp-Datei,
+  Unter -Frei (85 %) laeuft alles weiter. Endet der Pruefungslauf oder erscheint die Stopp-Datei,
   setzt der Waechter alles fort und schreibt seine Zahlen nach <Protokoll>.speicher.
 
   Angehaltene Prozesse geben ihren Speicher nicht frei, wachsen aber nicht weiter; so bleibt
@@ -19,8 +22,8 @@ param(
     [Parameter(Mandatory)] [int]$Wachen,
     [Parameter(Mandatory)] [string]$Protokoll,
     [switch]$Linux,
-    [int]$Grenze = 80,
-    [int]$Frei = 72
+    [int]$Grenze = 90,
+    [int]$Frei = 85
 )
 
 $ErrorActionPreference = "Continue"

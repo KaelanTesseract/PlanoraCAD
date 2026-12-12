@@ -8,9 +8,10 @@
   Mit -Linux:    prueft den aktuellen Commit (HEAD) in WSL Ubuntu (Benutzer ci) in einem
                  frischen Klon; das erledigt tools/pruefung.sh, danach wird dort aufgeraeumt.
 
-  Speicher: tools/speicherwaechter.ps1 laeuft mit und haelt den Lauf an, solange Windows ueber
-  -Speichergrenze (80 %) Arbeitsspeicher belegt; ab 72 % geht es weiter. Die Zusammenfassung
-  nennt Spitze und Pausen.
+  Speicher: Der Lauf bleibt klein (8 Build-Jobs, 16 Test-Threads, WSL hoechstens 16 GB), weil
+  nebenbei am Rechner gearbeitet wird. Als Notbremse haelt tools/speicherwaechter.ps1 den Lauf
+  an, solange Windows ueber -Speichergrenze (90 %) Arbeitsspeicher belegt; ab 85 % geht es
+  weiter. Die Zusammenfassung nennt Spitze und Pausen.
 
   Nur ein Lauf je System gleichzeitig: weitere Laeufe warten, bis der vorige fertig ist.
   Die letzte Zeile lautet "ERGEBNIS: GRUEN" oder "ERGEBNIS: ROT"; das vollstaendige Protokoll
@@ -24,8 +25,8 @@
 param(
     [switch]$Linux,
     [string]$Stand = "",
-    [int]$Jobs = 16,
-    [int]$Speichergrenze = 80,
+    [int]$Jobs = 8,
+    [int]$Speichergrenze = 90,
     [switch]$Aufraeumen
 )
 
@@ -40,7 +41,7 @@ $ordner = Split-Path -Leaf $Repo
 # Speicherwaechter (eigener Prozess): haelt den Lauf an, solange Windows ueber der Grenze liegt.
 function Start-Waechter([string]$Protokoll) {
     $argumente = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$PSScriptRoot\speicherwaechter.ps1`"",
-        "-Wachen", $PID, "-Protokoll", "`"$Protokoll`"", "-Grenze", $Speichergrenze, "-Frei", ($Speichergrenze - 8))
+        "-Wachen", $PID, "-Protokoll", "`"$Protokoll`"", "-Grenze", $Speichergrenze, "-Frei", ($Speichergrenze - 5))
     if ($Linux) { $argumente += "-Linux" }
     Start-Process powershell.exe -ArgumentList $argumente -WindowStyle Hidden -PassThru
 }
@@ -129,7 +130,7 @@ try {
     Invoke-Schritt "fmt" $fmt
     Invoke-Schritt "Testliste (all.rs)" "python tools\bundle-tests.py --check"
     Invoke-Schritt "clippy" "cargo clippy --workspace --all-targets -- -D warnings"
-    Invoke-Schritt "Tests (nextest)" "cargo nextest run --workspace --no-fail-fast"
+    Invoke-Schritt "Tests (nextest)" "cargo nextest run --workspace --no-fail-fast --test-threads 16"
     Invoke-Schritt "Doku-Tests" "cargo test --workspace --doc"
     # Messtests im Release-Build. Viele haben knappe Zeitgrenzen (einige ms) und laufen darum
     # einzeln nacheinander; nur die schweren Kernel-Reihen (ohne knappe Grenzen) laufen parallel.
