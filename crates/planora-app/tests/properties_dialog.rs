@@ -1358,3 +1358,128 @@ fn mass_errors_map_to_failures() {
         tr("properties-not-measurable")
     );
 }
+
+/// Zylinder r, h, dessen Mantel eine NURBS-Drehfläche vom Grad 8 ist (wie in
+/// `curvature_view.rs`): ein Freiformkörper, dessen genaue Hülle nur genähert ist.
+fn degree8_cylinder(r: f64, h: f64) -> planora_kernel::Solid {
+    use planora_kernel::{AnalyticKernel, Kernel, Surface, UvRect};
+    use planora_math::TAU;
+    use planora_math::nurbs::{NurbsCurve, NurbsSurface};
+    let mut solid = AnalyticKernel::default().make_cylinder(r, h).unwrap();
+    let line = NurbsCurve::new(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![DVec3::new(r, 0.0, 0.0), DVec3::new(r, 0.0, h)],
+        vec![1.0, 1.0],
+    )
+    .unwrap()
+    .elevated(8)
+    .unwrap();
+    let ns = NurbsSurface::revolve(&line, DVec3::ZERO, DVec3::Z, 0.0, TAU).unwrap();
+    let ((u0, u1), (v0, v1)) = ns.domain();
+    let surface = Surface::nurbs(ns, true, false).unwrap();
+    let (id, f) = solid
+        .faces
+        .iter()
+        .find(|(_, f)| matches!(f.surface, Surface::Cylinder { .. }))
+        .unwrap();
+    let p = DVec3::new(r * 0.6, r * 0.8, h * 0.5);
+    let (ou, ov) = f.surface.project(p);
+    let outward = f.surface.normal(ou, ov) * if f.same_sense { 1.0 } else { -1.0 };
+    let (nu, nv) = surface.project(p);
+    let same_sense = surface.normal(nu, nv).dot(outward) > 0.0;
+    let f = &mut solid.faces[id];
+    f.surface = surface;
+    f.same_sense = same_sense;
+    f.patch = Some(UvRect { u0, u1, v0, v1 });
+    solid
+}
+
+/// Die Zahlenfelder unter der Überschrift „Position“ (links nach rechts).
+fn position_fields(f: &Frame) -> Vec<&Seen> {
+    let label = planora_app::properties::position_label();
+    let r = f
+        .seen
+        .iter()
+        .rfind(|s| s.text == label)
+        .unwrap_or_else(|| panic!("„{label}“ fehlt: {:?}", f.all()))
+        .rect;
+    let mut v: Vec<&Seen> = f
+        .seen
+        .iter()
+        .filter(|s| s.rect.top() >= r.bottom() - 0.5 && s.rect.top() < r.bottom() + 40.0)
+        .collect();
+    v.sort_by(|a, b| a.rect.left().total_cmp(&b.rect.left()));
+    v
+}
+
+/// TP 10 Nacharbeit Task 8 (N1, Review Focus 1): Bei einem Freiformkörper ist die genaue Hülle
+/// nur genähert. Die Abmessungen tragen „≈ “, die Positionsfelder bleiben ohne Zeichen und
+/// eingebbar, und die eingegebene Lage gilt für die (genäherte) genaue Hülle.
+#[test]
+fn freeform_body_dimensions_show_approx_but_position_does_not() {
+    use planora_feature::{NewStepBody, StepShape};
+    let mut ws = workspace("props-freeform-extent");
+    {
+        let tab = ws.active_tab_mut();
+        let shape = StepShape::with_solid("NURBS".into(), 1e-6, degree8_cylinder(5.0, 10.0));
+        tab.state
+            .document
+            .add_step_bodies(vec![NewStepBody {
+                name: "Body".into(),
+                shape: Arc::new(shape),
+            }])
+            .unwrap();
+        tab.state.refresh();
+        tab.observe_history(false);
+    }
+    let mut a = App::with(ws);
+    let i = a.st().bodies.len() - 1;
+    assert!(!a.st().body_extent(i).unwrap().exact);
+    a.state().selected_body = Some(i);
+    let f = a.computed();
+    // Im Eigenschaftenfeld steht der Wert unter der Beschriftung: der nächste Text.
+    let label = tr("props-dimensions");
+    let at = f
+        .seen
+        .iter()
+        .rposition(|s| s.text == label)
+        .unwrap_or_else(|| panic!("„{label}“ fehlt: {:?}", f.all()));
+    let dims = f.seen[at + 1].text.clone();
+    assert!(dims.starts_with("≈ "), "{dims}");
+    let fields = position_fields(&f);
+    assert!(fields.len() >= 3, "{:?}", f.all());
+    for s in &fields {
+        assert!(!s.text.contains('≈'), "{}", s.text);
+    }
+    // „Position x“: Klick, alles markieren, 5 eingeben, Enter.
+    let x = fields
+        .iter()
+        .find(|s| s.text.replace(',', ".").parse::<f64>().is_ok())
+        .unwrap_or_else(|| panic!("kein Zahlenfeld: {:?}", f.all()))
+        .rect
+        .center();
+    a.click(x);
+    a.frame_with(
+        vec![Event::Key {
+            key: Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        }],
+        Modifiers::NONE,
+    );
+    a.frame(vec![Event::Text("5".into())]);
+    a.frame(vec![Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }]);
+    a.settle(3);
+    let i = a.st().selected_body.unwrap_or(i);
+    let e = a.st().body_extent(i).unwrap();
+    assert!((e.min.x - 5.0).abs() < 1e-9, "min {:?}", e.min);
+}

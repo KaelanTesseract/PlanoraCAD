@@ -2,6 +2,7 @@
 
 pub mod blend;
 pub mod boolean;
+pub mod bounds;
 pub mod curvature;
 pub mod curvature_bound;
 pub mod error;

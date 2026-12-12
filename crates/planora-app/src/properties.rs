@@ -11,6 +11,7 @@ use planora_feature::{
     StandardPlane, StepShape, field_unit, field_value,
 };
 use planora_i18n::{DisplayUnit, current_unit, fmt_num, localize_decimal, tr};
+use planora_kernel::bounds::ExactBounds;
 use planora_kernel::{BoolOp, Kernel};
 use planora_math::DVec3;
 use planora_render::Pick;
@@ -1041,10 +1042,22 @@ fn body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
             }
             step_warning(ui, shape);
         }
-        let (min, max) = body.bounds;
-        let size = max - min;
+        // Position und Abmessungen aus der genauen Geometrie (N1); nur genähert (Freiform):
+        // „≈ “ vor den Abmessungen, die Positionsfelder bleiben ohne Zeichen.
+        let extent = state.body_extent(index).unwrap_or(ExactBounds {
+            min: body.bounds.0,
+            max: body.bounds.1,
+            exact: false,
+        });
+        let min = extent.min;
+        let size = extent.max - min;
         mass_rows(ui, &mass, material.as_ref());
-        row(ui, &tr!("props-dimensions"), theme::value(times(size)));
+        let dimensions = if extent.exact {
+            times(size)
+        } else {
+            format!("≈ {}", times(size))
+        };
+        row(ui, &tr!("props-dimensions"), theme::value(dimensions));
         let (faces, edges) = state.kernel.counts(&body.solid);
         row(
             ui,

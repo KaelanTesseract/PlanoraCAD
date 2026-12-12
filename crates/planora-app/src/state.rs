@@ -11,6 +11,7 @@ use planora_feature::{
 };
 use planora_i18n::tr;
 use planora_kernel::boolean::BoolOp;
+use planora_kernel::bounds::{ExactBounds, exact_bounds};
 use planora_kernel::{AnalyticKernel, Edge, Face, Id, Solid};
 use planora_math::{DQuat, DVec2, DVec3, Frame};
 use planora_mesh::{
@@ -201,8 +202,12 @@ pub struct Body {
     pub stamp: u64,
     pub mesh: Mesh,
     pub mass: MassProperties,
-    /// Achsenparallele Hülle `(min, max)` in Millimetern.
+    /// Achsenparallele Hülle `(min, max)` in Millimetern, aus dem Netz (Zeichnen, Bildausschnitt,
+    /// Auswahl). Position und Abmessungen nehmen [`AppState::body_extent`].
     pub bounds: (DVec3, DVec3),
+    /// Genaue Hülle aus der B-Rep-Geometrie (`exact_bounds` mit den Netzpunkten); Netzkörper:
+    /// `None`.
+    pub exact_bounds: Option<ExactBounds>,
     /// Das Netz ist an einzelnen Stellen ungenau (`Mesh::inexact_faces`) oder nicht geschlossen;
     /// die Statuszeile zeigt dann [`mesh_note`]. Der Körper selbst ist davon nicht betroffen.
     pub mesh_inexact: bool,
@@ -2867,6 +2872,27 @@ impl AppState {
         }
     }
 
+    /// Genaue Hülle des Körpers `index` für Position und Abmessungen (TP 10 Nacharbeit N1).
+    /// B-Rep-Körper: aus der genauen Geometrie ([`Body::exact_bounds`]); fehlt sie, die
+    /// Netzhülle als Näherung (`exact == false`). Netzkörper: die Netzhülle, denn ihr Netz ist die
+    /// Geometrie (`exact == true`).
+    pub fn body_extent(&self, index: usize) -> Option<ExactBounds> {
+        let body = self.bodies.get(index)?;
+        let (min, max) = body.bounds;
+        if body.kind == BodyKind::Mesh {
+            return Some(ExactBounds {
+                min,
+                max,
+                exact: true,
+            });
+        }
+        Some(body.exact_bounds.unwrap_or(ExactBounds {
+            min,
+            max,
+            exact: false,
+        }))
+    }
+
     /// Verschiebt den Körper `index` um `delta` (Millimeter) **zusätzlich** zur derzeitigen
     /// Lage (Entscheidung F9). Ist der Körper das Ergebnis eines Verschiebens und liest ihn
     /// danach kein anderes Feature (siehe [`AppState::read_later`]) und hat es keine Formeln
@@ -3172,6 +3198,7 @@ impl AppState {
         let mesh = self.mesh_of(&solid)?;
         let mass = mass_properties(&mesh);
         let bounds = bounds_of(&mesh);
+        let exact_bounds = exact_bounds(&solid, &mesh.positions, &self.kernel.tolerance);
         let mesh_inexact = !mesh.inexact_faces.is_empty() || !is_watertight(&mesh, WATERTIGHT_EPS);
         let stamp = body_stamp(&mesh, &solid);
         Ok(Body {
@@ -3183,6 +3210,7 @@ impl AppState {
             mesh,
             mass,
             bounds,
+            exact_bounds,
             mesh_inexact,
             mesh_report: None,
             preview: false,

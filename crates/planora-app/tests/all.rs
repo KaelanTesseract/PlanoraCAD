@@ -44,6 +44,8 @@ mod blend_marks;
 mod blend_state;
 #[path = "blend_ui.rs"]
 mod blend_ui;
+#[path = "body_extent.rs"]
+mod body_extent;
 #[path = "boolean_state.rs"]
 mod boolean_state;
 #[path = "boolean_ui.rs"]
