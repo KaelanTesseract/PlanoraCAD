@@ -6,10 +6,10 @@ use naga::valid::{Capabilities, ValidationFlags, Validator};
 use planora_render::analysis::{
     ANALYSIS_LIGHT, ANALYSIS_PARAMS_WGSL, ANALYSIS_WGSL, ANALYSIS_ZEBRA, AnalysisParams,
     CURVATURE_GREY, CURVATURE_PALETTE, CURVATURE_WGSL, DEGENERATE_SIN, DRAFT_WGSL, FACE_CONE,
-    FACE_CYLINDER, FACE_MESH, FACE_NURBS, FACE_PLANE, FACE_SPHERE, FACE_TORUS, GpuFace, LIMIT_STEP,
-    MAX_ANALYSIS_SLOTS, MAX_GPU_DEGREE, NEWTON_STEPS, POLE_TANGENT_RATIO, STRIPES_WGSL,
-    SURFACE_EVAL_WGSL, SURFACE_STUB_WGSL, StripeDirection, StripeFrame, UV_MARGIN, ZebraLook,
-    analysis_shader_source,
+    FACE_CYLINDER, FACE_MESH, FACE_NURBS, FACE_PLANE, FACE_SPHERE, FACE_TORUS, GpuFace,
+    LIMIT_NORMAL_SPREAD, LIMIT_STEP, MAX_ANALYSIS_SLOTS, MAX_GPU_DEGREE, NEWTON_STEPS,
+    POLE_TANGENT_RATIO, STRIPES_WGSL, SURFACE_EVAL_WGSL, SURFACE_STUB_WGSL, StripeDirection,
+    StripeFrame, UV_MARGIN, ZebraLook, analysis_shader_source,
 };
 use planora_render::gpu::viewport_shader_source;
 
@@ -160,8 +160,13 @@ fn curvature_constants_match_kernel() {
     assert_eq!(DEGENERATE_SIN, kc::DEGENERATE_SIN as f32);
     assert_eq!(POLE_TANGENT_RATIO, kc::POLE_TANGENT_RATIO as f32);
     assert_eq!(LIMIT_STEP, kc::LIMIT_STEP as f32);
+    assert_eq!(LIMIT_NORMAL_SPREAD, kc::LIMIT_NORMAL_SPREAD as f32);
     for line in [
         format!("const LIMIT_STEP: f32 = {};", kc::LIMIT_STEP as f32),
+        format!(
+            "const LIMIT_NORMAL_SPREAD: f32 = {};",
+            kc::LIMIT_NORMAL_SPREAD as f32
+        ),
         format!("const DEGENERATE_SIN: f32 = {};", kc::DEGENERATE_SIN as f32),
         format!(
             "const POLE_TANGENT_RATIO: f32 = {};",

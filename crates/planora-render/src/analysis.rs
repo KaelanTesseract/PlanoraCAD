@@ -35,8 +35,8 @@ pub const DEGENERATE_SIN: f32 = 1e-6;
 /// Pol einer NURBS-Fläche im Shader: eine Tangente, die (auf den ganzen Parameterbereich
 /// hochgerechnet) unter `POLE_TANGENT_RATIO` mal dem Pol-Maß des Kernels
 /// (`planora_kernel::curvature::pole_scale`, in [`GpuFace::a`]) bleibt, gilt als null: dort gilt
-/// die Grenzwert-Regel ([`LIMIT_STEP`]), erst danach Netznormale und grau. Derselbe Test wie im Kernel; in `f32` rauscht die Tangente am
-/// Pol in beliebiger Richtung, der Winkeltest mit [`DEGENERATE_SIN`] allein fängt das nicht.
+/// die Grenzwert-Regel ([`LIMIT_STEP`]), erst danach Netznormale und grau. Derselbe Test wie
+/// im Kernel; in `f32` rauscht die Tangente am Pol in beliebiger Richtung, der Winkeltest mit [`DEGENERATE_SIN`] allein fängt das nicht.
 /// Steht gleichlautend in `surface_eval.wgsl`.
 pub const POLE_TANGENT_RATIO: f32 = 1e-4;
 
@@ -56,6 +56,12 @@ pub const NEWTON_STEPS: u32 = 2;
 /// grau. Gleich `planora_kernel::curvature::LIMIT_STEP`; steht gleichlautend in
 /// `surface_eval.wgsl`.
 pub const LIMIT_STEP: f32 = 1e-2;
+
+/// Größter Winkel (rad), um den die Grenz-Normalen längs einer Pollinie voneinander abweichen
+/// dürfen; darüber laufen sie auseinander (Spitze eines NURBS-Kegels), es gibt keinen Grenzwert:
+/// Netznormale und grau. Gleich `planora_kernel::curvature::LIMIT_NORMAL_SPREAD`; steht
+/// gleichlautend in `surface_eval.wgsl`.
+pub const LIMIT_NORMAL_SPREAD: f32 = 1e-3;
 
 /// Breite der Eckenwert-Textur des Rückfalls ohne Speicherpuffer: Ecke `i` liegt bei
 /// `(i % Breite, i / Breite)` (Geräte mit kleinerer `max_texture_dimension_2d` nehmen deren
@@ -952,7 +958,9 @@ fn add_faces(
 
 /// Zahl der Flächen des Körpers, deren Krümmung (`Face::curvature`) an mindestens einem ihrer
 /// Netzpunkte nicht endlich ist (Kegelspitze, Spindeltorus auf der Achse; NURBS-Pole haben seit
-/// TP 10 Paket 3 Task 5 einen Grenzwert); die GPU zeichnet dort grau (dieselben Schwellen). Netzkörper und ausgeblendete Körper: 0.
+/// TP 10 Paket 3 Task 5 einen Grenzwert, außer an einer Spitze, wo die Grenz-Normalen
+/// auseinanderlaufen); die GPU zeichnet genau dort grau (dieselben Schwellen und dieselbe
+/// Regel, [`LIMIT_NORMAL_SPREAD`]). Netzkörper und ausgeblendete Körper: 0.
 ///
 /// Geprüft werden nur Kegel, Spindeltori und NURBS (Preflight N16, läuft im UI-Faden): Ebene,
 /// Zylinder, analytische Kugel und Ringtorus sind per Festlegung nie entartet. Beim Kegel hängt

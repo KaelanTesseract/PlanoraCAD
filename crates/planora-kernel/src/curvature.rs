@@ -226,7 +226,10 @@ const LIMIT_RING: usize = 8;
 
 /// Größter Winkel (rad) einer Ring-Normale zur mittleren Normale; größere Abweichungen sind
 /// Ausreißer. Laufen mehr als die Hälfte auseinander (Kegelspitze), gibt es keinen Grenzwert.
-const LIMIT_NORMAL_SPREAD: f64 = 1e-3;
+/// Der Shader prüft mit derselben Schwelle zwei Punkte der Pollinie gegeneinander (steht
+/// gleichlautend als `LIMIT_NORMAL_SPREAD` in `planora_render::analysis` und
+/// `surface_eval.wgsl`).
+pub const LIMIT_NORMAL_SPREAD: f64 = 1e-3;
 
 /// Größte relative Abweichung einer Ring-Krümmung vom Median (bezogen auf den größeren Betrag
 /// der Mediane); größere sind Ausreißer.
@@ -296,8 +299,8 @@ fn limit_mean(ns: &[DVec3]) -> Option<DVec3> {
 }
 
 /// Grenz-Normale einer NURBS-Fläche am entarteten Punkt `(u, v)`. Fällt `S_u` zusammen, ist
-/// `S_u(u, v + t) ≈ t · S_uv`, die Normale also `±(S_uv × S_v)` (Vorzeichen der Richtung in den
-/// Bereich hinein); je Ringpunkt über den ganzen `u`-Bereich, dann gemittelt mit
+/// `S_u(u, v + t) ≈ t · S_uv`, die Normale also `±(S_uv × S_v)` (Vorzeichen der Richtung in
+/// den Bereich hinein); je Ringpunkt über den ganzen `u`-Bereich, dann gemittelt mit
 /// Ausreißerprüfung. Sonst Mittel der Normalen auf einem kleinen Kreis um den Punkt.
 fn nurbs_limit_normal(d: &NurbsSurfaceData, u: f64, v: f64) -> Option<DVec3> {
     let s = d.surface().derivs(u, v, 2);
@@ -414,8 +417,9 @@ pub fn limit_curvature(surface: &Surface, u: f64, v: f64) -> Curvature {
 
 impl Surface {
     /// Krümmung bei `(u, v)` bezogen auf die natürliche Normale (konvex positiv). Analytische
-    /// Flächen geschlossen, NURBS aus den Ableitungen bis zur zweiten Ordnung. An entarteten
-    /// Stellen (Kegelspitze, NURBS-Pol) sind die Krümmungen NaN.
+    /// Flächen geschlossen, NURBS aus den Ableitungen bis zur zweiten Ordnung. Am NURBS-Pol der
+    /// Grenzwert aus der Nachbarschaft ([`limit_curvature`]); an entarteten Stellen ohne
+    /// Grenzwert (Kegelspitze, auch als NURBS, Torus auf der Achse) sind die Krümmungen NaN.
     pub fn curvature(&self, u: f64, v: f64) -> Curvature {
         match self {
             Surface::Plane { frame } => Curvature::from_principal(0.0, frame.x, 0.0, frame.y),

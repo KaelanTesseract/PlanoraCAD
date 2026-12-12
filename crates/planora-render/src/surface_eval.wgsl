@@ -28,6 +28,10 @@ const APEX_RATIO: f32 = 0.000001;
 // Krümmung um LIMIT_STEP des Wegs zur Flächenmitte verschoben (wie `analysis::LIMIT_STEP` und
 // `planora_kernel::curvature::LIMIT_STEP`); scheitert auch das, Netznormale bzw. grau.
 const LIMIT_STEP: f32 = 0.01;
+// Größter Winkel (rad), um den Grenz-Normalen längs der Pollinie abweichen dürfen (wie
+// `analysis::LIMIT_NORMAL_SPREAD` und `planora_kernel::curvature::LIMIT_NORMAL_SPREAD`); darüber
+// laufen sie auseinander (Spitze), kein Grenzwert.
+const LIMIT_NORMAL_SPREAD: f32 = 0.001;
 // Spielraum des Newton-Schritts um den uv-Bereich der Fläche (wie `analysis::UV_MARGIN`).
 const UV_MARGIN: f32 = 0.001;
 // Newton-Schritte je Pixel (wie `analysis::NEWTON_STEPS`).
@@ -368,11 +372,36 @@ fn newton_uv(f: GpuFace, uv: vec2<f32>, world: vec3<f32>) -> vec2<f32> {
     return next;
 }
 
-// Stelle der Grenzwert-Regel: `uv` um LIMIT_STEP des Wegs zur Mitte des uv-Bereichs der Zeile
-// verschoben.
-fn limit_uv(f: GpuFace, uv: vec2<f32>) -> vec2<f32> {
+// Welche Tangente am entarteten Punkt zusammenfällt (wie `collapsed_u` in
+// `planora_kernel::curvature`): 1 = `S_u` (Pol bei festem v), 2 = `S_v`, 0 = keine (parallele,
+// endliche Tangenten).
+fn nurbs_collapsed(ne: NurbsEval) -> u32 {
+    let lim = POLE_TANGENT_RATIO * ne.scale;
+    let ru = length(ne.e.su) * ne.width.x;
+    let rv = length(ne.e.sv) * ne.width.y;
+    if ru < lim && (!(rv < lim) || ru <= rv) {
+        return 1u;
+    }
+    if rv < lim {
+        return 2u;
+    }
+    return 0u;
+}
+
+// Stelle der Grenzwert-Regel: um LIMIT_STEP des Wegs zur Mitte des uv-Bereichs der Zeile
+// verschoben, und zwar wie der Ring des Kernels nur in der entarteten Richtung (`collapsed` 1:
+// nur v, 2: nur u). Ohne zusammengefallene Tangente beide Richtungen; der Kernel mittelt dort
+// über einen kleinen Kreis um den Punkt (bewusste Abweichung, eine Auswertung je Pixel).
+fn limit_uv(f: GpuFace, uv: vec2<f32>, collapsed: u32) -> vec2<f32> {
     let center = 0.5 * (f.uv_min + f.uv_max);
-    return uv + (center - uv) * LIMIT_STEP;
+    let shifted = uv + (center - uv) * LIMIT_STEP;
+    if collapsed == 1u {
+        return vec2<f32>(uv.x, shifted.y);
+    }
+    if collapsed == 2u {
+        return vec2<f32>(shifted.x, uv.y);
+    }
+    return shifted;
 }
 
 // Natürliche Einheitsnormale einer NURBS-Zeile bei `uv` als (n, 1); (0, 0, 0, 0) an einem
@@ -393,34 +422,52 @@ fn nurbs_normal_at(f: GpuFace, uv: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(c / len, 1.0);
 }
 
-// Grenz-Normale einer NURBS-Zeile am entarteten Punkt `uv` als (n, 1), sonst (0, 0, 0, 0). Fällt
-// `S_u` zusammen (Pol bei festem v), ist `S_u(u, v + t) ≈ t · S_uv`, die Normale also
-// `±(S_uv × S_v)` mit dem Vorzeichen der Richtung zur Flächenmitte (entsprechend für `S_v`);
-// dieselbe Regel wie `planora_kernel::curvature::limit_normal` (die CPU mittelt sie dazu über
-// einen Ring in u). Ohne zusammengefallene Tangente (parallele Tangenten): Normale um LIMIT_STEP
-// zur Mitte verschoben.
-fn nurbs_limit_normal(f: GpuFace, uv: vec2<f32>) -> vec4<f32> {
+// Normale `±(S_uv × S_v)` (bzw. `±(S_u × S_uv)`) einer Ecke der Pollinie, Vorzeichen zur
+// Flächenmitte; (0, 0, 0) ohne Richtung.
+fn pole_line_normal(f: GpuFace, uv: vec2<f32>, collapsed: u32) -> vec3<f32> {
     let ne = nurbs_eval2(f, uv);
-    let e = ne.n.e;
-    let lim = POLE_TANGENT_RATIO * ne.n.scale;
-    let ru = length(e.su) * ne.n.width.x;
-    let rv = length(e.sv) * ne.n.width.y;
-    let collapsed_u = ru < lim && (!(rv < lim) || ru <= rv);
-    let collapsed_v = !collapsed_u && rv < lim;
     let center = 0.5 * (f.uv_min + f.uv_max);
-    var c = vec3<f32>(0.0);
-    if collapsed_u {
-        c = cross(ne.suv, e.sv) * select(-1.0, 1.0, center.y >= uv.y);
-    } else if collapsed_v {
-        c = cross(e.su, ne.suv) * select(-1.0, 1.0, center.x >= uv.x);
+    var c: vec3<f32>;
+    if collapsed == 1u {
+        c = cross(ne.suv, ne.n.e.sv) * select(-1.0, 1.0, center.y >= uv.y);
     } else {
-        return nurbs_normal_at(f, limit_uv(f, uv));
+        c = cross(ne.n.e.su, ne.suv) * select(-1.0, 1.0, center.x >= uv.x);
     }
     let len = length(c);
     if !(len > 0.0) || !finite3(c / len) {
-        return nurbs_normal_at(f, limit_uv(f, uv));
+        return vec3<f32>(0.0);
     }
-    return vec4<f32>(c / len, 1.0);
+    return c / len;
+}
+
+// Grenz-Normale einer NURBS-Zeile am entarteten Punkt `uv` als (n, 1), sonst (0, 0, 0, 0). Fällt
+// `S_u` zusammen (Pol bei festem v), ist `S_u(u, v + t) ≈ t · S_uv`, die Normale also
+// `±(S_uv × S_v)` mit dem Vorzeichen der Richtung zur Flächenmitte (entsprechend für `S_v`);
+// dieselbe Regel wie `planora_kernel::curvature::limit_normal`. Wie dort muss sie längs der
+// Pollinie übereinstimmen: geprüft am eigenen Parameter und um die halbe Spanne versetzt (die CPU
+// prüft einen Ring aus 8 Punkten); weichen beide um mehr als LIMIT_NORMAL_SPREAD ab
+// (Spitze eines NURBS-Kegels), gibt es keinen Grenzwert. Ohne zusammengefallene Tangente
+// (parallele Tangenten): Normale an `limit_uv`.
+fn nurbs_limit_normal(f: GpuFace, uv: vec2<f32>) -> vec4<f32> {
+    let collapsed = nurbs_collapsed(nurbs_eval(f, uv));
+    if collapsed == 0u {
+        return nurbs_normal_at(f, limit_uv(f, uv, 0u));
+    }
+    // Zweiter Punkt der Pollinie: halbe Spanne weiter, in den uv-Bereich gefaltet.
+    let k = select(1u, 0u, collapsed == 1u);
+    let lo = f.uv_min[k];
+    let span = f.uv_max[k] - lo;
+    var other = uv;
+    if span > 0.0 {
+        other[k] = lo + fract((uv[k] - lo) / span + 0.5) * span;
+    }
+    let n1 = pole_line_normal(f, uv, collapsed);
+    let n2 = pole_line_normal(f, other, collapsed);
+    let agree = length(cross(n1, n2)) <= LIMIT_NORMAL_SPREAD && dot(n1, n2) > 0.0;
+    if !agree {
+        return vec4<f32>(0.0);
+    }
+    return vec4<f32>(n1, 1.0);
 }
 
 // Natürliche Einheitsnormale der Zeile `f` bei `uv` mal `sign`; Rückfall bei Netzzeilen,
@@ -569,12 +616,16 @@ fn curvature_of(f: GpuFace, uv: vec2<f32>) -> CurvEval {
             if f.nurbs_dims.x > MAX_GPU_DEGREE || f.nurbs_dims.y > MAX_GPU_DEGREE {
                 return curv_invalid();
             }
-            // Entartet: Grenzwert-Regel wie in `normal_of`.
+            // Entartet: Grenzwert-Regel wie in `normal_of`, nur wenn es eine Grenz-Normale gibt
+            // (an einer Spitze bleibt die Krümmung ungültig, wie im Kernel).
             let c = nurbs_curvature_at(f, uv);
             if c.valid {
                 return c;
             }
-            return nurbs_curvature_at(f, limit_uv(f, uv));
+            if nurbs_limit_normal(f, uv).w < 0.5 {
+                return curv_invalid();
+            }
+            return nurbs_curvature_at(f, limit_uv(f, uv, nurbs_collapsed(nurbs_eval(f, uv))));
         }
         default: {
             return curv_invalid();

@@ -414,3 +414,38 @@ fn cone_apex_has_no_limit_normal() {
     let n = limit_normal(&s, 1.0, 0.5).expect("regular cone point");
     assert!((n - s.normal(1.0, 0.5)).length() <= 1e-12);
 }
+
+/// NURBS-Kegel (Drehfläche einer Strecke von der Spitze auf der Achse zum Rand): An der Spitze
+/// laufen die Normalen auseinander, es gibt keinen Grenzwert (wie beim analytischen Kegel).
+#[test]
+fn nurbs_cone_apex_has_no_limit() {
+    use planora_kernel::curvature::{limit_curvature, limit_normal};
+    use planora_math::nurbs::{NurbsCurve, NurbsSurface};
+    let line = NurbsCurve::new(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![DVec3::new(0.0, 0.0, 6.0), DVec3::new(4.0, 0.0, 0.0)],
+        vec![1.0; 2],
+    )
+    .expect("line");
+    let ns = NurbsSurface::revolve(&line, DVec3::ZERO, DVec3::Z, 0.0, std::f64::consts::TAU)
+        .expect("NURBS cone");
+    let s = Surface::nurbs(ns, true, false).expect("NURBS cone surface");
+    let (u0, u1, v0, v1) = nurbs_range(&s);
+    // Spitze am Rand des Bereichs, an dem der Punkt auf der Achse liegt.
+    let apex_v = if s.point(u0, v0).truncate().length() < 1e-9 {
+        v0
+    } else {
+        v1
+    };
+    for f in [0.0, 0.3, 0.7] {
+        let u = u0 + (u1 - u0) * f;
+        assert!(
+            s.point(u, apex_v).truncate().length() < 1e-9,
+            "apex on the axis"
+        );
+        assert_eq!(limit_normal(&s, u, apex_v), None, "apex at u {u}");
+        assert!(!limit_curvature(&s, u, apex_v).is_finite());
+        assert!(!s.curvature(u, apex_v).is_finite());
+    }
+}

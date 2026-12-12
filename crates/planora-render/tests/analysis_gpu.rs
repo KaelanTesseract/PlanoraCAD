@@ -1165,7 +1165,6 @@ fn newton_reaches_the_true_point() {
     }
 }
 
-/// Ersatzmodul ohne Speicherpuffer: Krümmung immer ungültig (grau).
 /// TP 10 Paket 3 Task 5: Im Ersatzmodul kommen die interpolierten Hauptkrümmungen der Ecken in
 /// `uv` an; eine Ecke ohne Wert (`VERTEX_INVALID_K` = 1e30) macht das Pixel ungültig (grau).
 #[test]
@@ -1716,8 +1715,8 @@ fn pole_samples() -> (Table, Vec<PoleSample>) {
     (Table::from_analysis(&data), samples)
 }
 
-/// Pixel am Pol nehmen die Grenzwert-Normale (Auswertung zur Flächenmitte hin verschoben), nicht
-/// die Netznormale: höchstens 1e-3 rad zur exakten Normale, am Pol selbst also zur Achse. Je
+/// Pixel am Pol nehmen die Grenzwert-Normale (Ableitungsregel `±(S_uv × S_v)` am Pol, wie im
+/// Kernel), nicht die Netznormale: höchstens 1e-3 rad zur exakten Normale, am Pol selbst also zur Achse. Je
 /// Pixel zweimal: mit der interpolierten Netznormale und mit einer absichtlich falschen
 /// (`x`-Achse), damit sichtbar wird, dass der Shader sie am Pol nicht mehr nimmt.
 #[test]
@@ -2063,11 +2062,13 @@ fn forced_fallback_colours_curvature_from_vertex_texture() {
 /// Höchste mittlere Abweichung der Streifenkoordinate zwischen Rückfall und exaktem Weg, in
 /// Streifenbreiten. Bei Deckkraft 1 ist der Pixelwert der Streifenwert selbst (0..1); über eine
 /// Periode aus zwei Streifen ist das Mittel von |Δ Wert| gleich der Verschiebung in
-/// Streifenbreiten. Mit Netznormalen (interpoliert, Kanten des Netzes) liegt sie darüber.
+/// Streifenbreiten. Gemessen 0,0161, vor und nach Task 5 gleich: Die exakten Eckennormalen sind
+/// praktisch die Netznormalen der Tessellierung. Der Test schützt nur gegen Verschlechterung.
 const ZEBRA_FALLBACK_SHIFT: f64 = 0.02;
 
 /// Zebra auf einem Torus, beide Wege: Die Streifen des Rückfalls (Eckenwert-Normalen)
-/// weichen im Mittel um weniger als [`ZEBRA_FALLBACK_SHIFT`] Streifenbreiten vom exakten Weg ab.
+/// weichen im Mittel um weniger als [`ZEBRA_FALLBACK_SHIFT`] Streifenbreiten vom exakten Weg ab
+/// (Schutz gegen Verschlechterung, siehe dort).
 #[test]
 fn forced_fallback_zebra_matches_exact_within_tolerance() {
     let Some((adapter, device, queue)) = gpu() else {
@@ -2118,4 +2119,69 @@ fn forced_fallback_zebra_matches_exact_within_tolerance() {
         shift < ZEBRA_FALLBACK_SHIFT,
         "fallback stripes shifted by {shift:.4} stripe widths (limit {ZEBRA_FALLBACK_SHIFT})"
     );
+}
+
+/// NURBS-Kegel um die z-Achse (Spitze auf der Achse bei z = 6, Rand r 4 bei z = 0).
+fn nurbs_cone_surface() -> Surface {
+    let line = planora_math::nurbs::NurbsCurve::new(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![DVec3::new(0.0, 0.0, 6.0), DVec3::new(4.0, 0.0, 0.0)],
+        vec![1.0; 2],
+    )
+    .expect("line");
+    let ns = NurbsSurface::revolve(&line, DVec3::ZERO, DVec3::Z, 0.0, std::f64::consts::TAU)
+        .expect("NURBS cone");
+    Surface::nurbs(ns, true, false).expect("NURBS cone surface")
+}
+
+/// TP 10 Paket 3 Task 5, Fix 1: An der Spitze eines NURBS-Kegels gibt es keinen Grenzwert, im
+/// Kernel wie im Shader: Netznormale (keine erfundene Normale) und ungültige Krümmung (grau).
+#[test]
+fn nurbs_cone_apex_has_no_limit_on_gpu() {
+    let cone = nurbs_cone_surface();
+    let Surface::Nurbs(d) = &cone else {
+        panic!("NURBS cone expected");
+    };
+    let ((u0, u1), (v0, v1)) = d.surface().domain();
+    let apex_v = if cone.point(u0, v0).truncate().length() < 1e-9 {
+        v0
+    } else {
+        v1
+    };
+    let mut table = Table::default();
+    let row = table.push(&cone, true, (DVec2::new(u0, v0), DVec2::new(u1, v1)));
+    assert_eq!(table.faces[row as usize].kind, FACE_NURBS);
+    let shift = shift(&cone);
+    let fallback = DVec3::X;
+    let mut normals = Vec::new();
+    let mut curvs = Vec::new();
+    for f in [0.0, 0.2, 0.45, 0.8] {
+        let u = u0 + (u1 - u0) * f;
+        assert!(
+            !reference(&cone, true, DVec2::new(u, apex_v)).is_finite(),
+            "kernel: apex has no limit"
+        );
+        let uv = DVec2::new(u, apex_v) - shift;
+        let world = cone.point(u, apex_v);
+        for newton in [false, true] {
+            normals.push(query(row, newton, uv, world, fallback));
+            curvs.push(curv_query(row, newton, uv, world));
+        }
+    }
+    let Some(ns) = probe(&table, &normals) else {
+        return;
+    };
+    for (q, n) in normals.iter().zip(&ns) {
+        assert!(
+            (*n - fallback).abs().max_element() <= 1e-6,
+            "apex must keep the mesh normal, got {n} for {q:?}"
+        );
+    }
+    let Some(answers) = probe_curvature(&table, &curvs) else {
+        return;
+    };
+    for (q, a) in curvs.iter().zip(&answers) {
+        assert!(!a.valid, "apex curvature must be invalid: {a:?} for {q:?}");
+    }
 }
