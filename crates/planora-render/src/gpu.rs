@@ -606,6 +606,252 @@ struct Uniforms {
     _pad2: [f32; 3],
 }
 
+/// Datei des Pipeline-Caches dieses Adapters unter `base`; nur unter Vulkan gibt es einen
+/// Schlüssel ([`wgpu::util::pipeline_cache_key`]), sonst `None` (kein Cache).
+pub fn pipeline_cache_path(
+    info: &wgpu::AdapterInfo,
+    base: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    if info.backend != wgpu::Backend::Vulkan {
+        return None;
+    }
+    Some(base.join(wgpu::util::pipeline_cache_key(info)?))
+}
+
+/// Ordner der Cache-Dateien: Windows `%LOCALAPPDATA%\PlanoraCAD\cache`, sonst
+/// `$XDG_CACHE_HOME/planora-cad` bzw. `~/.cache/planora-cad`. `None`, wenn kein Ort bekannt ist.
+pub fn pipeline_cache_dir() -> Option<std::path::PathBuf> {
+    let env = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
+    if cfg!(windows) {
+        return env("LOCALAPPDATA")
+            .map(|d| std::path::PathBuf::from(d).join("PlanoraCAD").join("cache"));
+    }
+    let base = env("XDG_CACHE_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| env("HOME").map(|h| std::path::PathBuf::from(h).join(".cache")))?;
+    Some(base.join("planora-cad"))
+}
+
+/// Pipeline-Cache samt Datei, in die er geschrieben wird.
+#[doc(hidden)]
+pub struct PipelineCacheFile {
+    cache: wgpu::PipelineCache,
+    path: std::path::PathBuf,
+}
+
+impl PipelineCacheFile {
+    /// Legt den Cache an, mit dem Inhalt der Datei (fehlend oder unlesbar: leer). `None`, wenn
+    /// das Gerät keinen Pipeline-Cache kann oder der Adapter keinen Schlüssel hat.
+    pub fn open(
+        device: &wgpu::Device,
+        info: &wgpu::AdapterInfo,
+        base: &std::path::Path,
+    ) -> Option<Self> {
+        if !device.features().contains(wgpu::Features::PIPELINE_CACHE) {
+            return None;
+        }
+        let path = pipeline_cache_path(info, base)?;
+        let data = std::fs::read(&path).ok();
+        // SAFETY: Die Daten stammen aus unserer eigenen Datei, die nur `save` aus
+        // `PipelineCache::get_data` schreibt; wgpu prüft Kopf und Schlüssel und legt bei Abweichung
+        // (`fallback: true`) einen leeren Cache an.
+        let cache = unsafe {
+            device.create_pipeline_cache(&wgpu::PipelineCacheDescriptor {
+                label: Some("planora-pipelines"),
+                data: data.as_deref(),
+                fallback: true,
+            })
+        };
+        Some(Self { cache, path })
+    }
+
+    /// Schreibt den Cache über eine Temp-Datei und Umbenennen; Fehler nur ins Protokoll.
+    pub fn save(&self) {
+        let Some(data) = self.cache.get_data() else {
+            return;
+        };
+        let result = (|| -> std::io::Result<()> {
+            if let Some(dir) = self.path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            let tmp = self.path.with_extension("tmp");
+            std::fs::write(&tmp, &data)?;
+            std::fs::rename(&tmp, &self.path)
+        })();
+        if let Err(e) = result {
+            crate::protokoll::warn(&format!("pipeline cache not written: {e}"));
+        }
+    }
+}
+
+/// Was zum Bauen der späten Pipelines nötig ist; Layouts und Shader-Module entstehen schon in
+/// [`GpuScene::new`].
+struct LazySource {
+    shader: wgpu::ShaderModule,
+    pipeline_layout: wgpu::PipelineLayout,
+    analysis_shader: wgpu::ShaderModule,
+    analysis_pipeline_layout: wgpu::PipelineLayout,
+    target_format: wgpu::TextureFormat,
+    multisample: wgpu::MultisampleState,
+}
+
+/// Pipelines, die erst das erste Bild mit Analyse, Zugänglichkeitskarten oder Querschnitt
+/// braucht: sonst dauert der Programmstart unnötig lang (Task 12, N9).
+struct LazyPipelines {
+    /// Analyse (Zebra): Flächen analysierter Körper mit Streifen.
+    analysis: wgpu::RenderPipeline,
+    /// Tiefendurchgang der Zugänglichkeit.
+    access_pass: AccessDepthPass,
+    /// Querschnitt: Körper im Stencil markieren, dann das Rechteck füllen ([`crate::cap`]).
+    cap_mark: wgpu::RenderPipeline,
+    cap_fill: wgpu::RenderPipeline,
+    /// Setzt den Stencil unter dem Rechteck ganz auf 0 (auch wo `fs_cap` verworfen hat).
+    cap_reset: wgpu::RenderPipeline,
+}
+
+impl LazySource {
+    fn build(
+        &self,
+        device: &wgpu::Device,
+        cache_ref: Option<&wgpu::PipelineCache>,
+    ) -> LazyPipelines {
+        let shader = &self.shader;
+        let pipeline_layout = &self.pipeline_layout;
+        let analysis_shader = &self.analysis_shader;
+        let analysis_pipeline_layout = &self.analysis_pipeline_layout;
+        let target_format = self.target_format;
+        let multisample = self.multisample;
+        let analysis_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("planora-analysis"),
+            layout: Some(analysis_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: analysis_shader,
+                entry_point: Some("vs_analysis"),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<AnalysisVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &ANALYSIS_ATTRIBUTES,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: analysis_shader,
+                entry_point: Some("fs_analysis"),
+                targets: &[Some(target_format.into())],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(face_depth_stencil()),
+            multisample,
+            multiview_mask: None,
+            cache: cache_ref,
+        });
+
+        let access_pass = AccessDepthPass::new_cached(device, cache_ref);
+        // Querschnitt: Markieren mit den Flächenecken und `fs_cap_mark` (verwirft nur die
+        // Querschnittseite, nicht Slice: sonst zählte die Parität ab der Slice-Ebene), ohne
+        // Farbe; Füllen mit eigenem Rechteck (`vs_cap`/`fs_cap`).
+        let cap_mark_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("planora-cap-mark"),
+            layout: Some(pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("vs_face"),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<FaceVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![
+                        0 => Float32x3,
+                        1 => Float32x3,
+                        2 => Float32x4,
+                        3 => Float32
+                    ],
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("fs_cap_mark"),
+                targets: &[Some(cap_mark_target(target_format))],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(cap_mark_depth_stencil()),
+            multisample,
+            multiview_mask: None,
+            cache: cache_ref,
+        });
+        // Füllen und Zurücksetzen zeichnen dasselbe Rechteck (`vs_cap`).
+        let make_cap_pipeline =
+            |label: &'static str,
+             fragment: &'static str,
+             target: wgpu::ColorTargetState,
+             depth_stencil: wgpu::DepthStencilState| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(label),
+                    layout: Some(pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: shader,
+                        entry_point: Some("vs_cap"),
+                        buffers: &[Some(wgpu::VertexBufferLayout {
+                            array_stride: std::mem::size_of::<CapVertex>() as u64,
+                            step_mode: wgpu::VertexStepMode::Vertex,
+                            attributes: &wgpu::vertex_attr_array![
+                                0 => Float32x3,
+                                1 => Float32x4,
+                                2 => Float32
+                            ],
+                        })],
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: shader,
+                        entry_point: Some(fragment),
+                        targets: &[Some(target)],
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        topology: wgpu::PrimitiveTopology::TriangleList,
+                        cull_mode: None,
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(depth_stencil),
+                    multisample,
+                    multiview_mask: None,
+                    cache: cache_ref,
+                })
+            };
+        let cap_fill_pipeline = make_cap_pipeline(
+            "planora-cap-fill",
+            "fs_cap",
+            target_format.into(),
+            cap_fill_depth_stencil(),
+        );
+        let cap_reset_pipeline = make_cap_pipeline(
+            "planora-cap-reset",
+            "fs_cap_reset",
+            cap_mark_target(target_format),
+            cap_reset_depth_stencil(),
+        );
+
+        LazyPipelines {
+            analysis: analysis_pipeline,
+            access_pass,
+            cap_mark: cap_mark_pipeline,
+            cap_fill: cap_fill_pipeline,
+            cap_reset: cap_reset_pipeline,
+        }
+    }
+}
+
 /// GPU-Ressourcen des Viewports. Liegen in `egui_wgpu::CallbackResources`.
 pub struct GpuScene {
     face_pipeline: wgpu::RenderPipeline,
@@ -620,11 +866,12 @@ pub struct GpuScene {
     /// Je Bild neu beschriebene Puffer der Überlagerung samt Eckpunktzahl.
     overlay_triangles: OverlayBuffer,
     overlay_lines: OverlayBuffer,
-    /// Querschnitt: Körper im Stencil markieren, dann das Rechteck füllen ([`crate::cap`]).
-    cap_mark_pipeline: wgpu::RenderPipeline,
-    cap_fill_pipeline: wgpu::RenderPipeline,
-    /// Setzt den Stencil unter dem Rechteck ganz auf 0 (auch wo `fs_cap` verworfen hat).
-    cap_reset_pipeline: wgpu::RenderPipeline,
+    /// Was die späten Pipelines zum Bauen brauchen, und sie selbst (erst ab dem ersten Bild mit
+    /// Analyse oder Schnitt, [`GpuScene::ensure_lazy`]).
+    lazy_source: LazySource,
+    lazy: Option<LazyPipelines>,
+    /// Pipeline-Cache auf der Platte (nur Vulkan, [`PipelineCacheFile`]).
+    pipeline_cache: Option<PipelineCacheFile>,
     uniform_buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     face_vertex_buffer: Option<wgpu::Buffer>,
@@ -651,8 +898,7 @@ pub struct GpuScene {
     caps: Vec<(u32, u32)>,
     /// Leinwände (Skizzen 9): vierte Pipeline samt Texturen.
     canvases: CanvasGpu,
-    /// Analyse (Zebra): Flächen analysierter Körper mit Streifen, Layout `[viewport, analysis]`.
-    analysis_pipeline: wgpu::RenderPipeline,
+    /// Analyse (Zebra): Layout `[viewport, analysis]` der Pipeline in [`LazyPipelines`].
     analysis_layout: wgpu::BindGroupLayout,
     /// Uniform-Feld der Parameter aller Plätze, je Bild beschrieben.
     analysis_params: wgpu::Buffer,
@@ -660,8 +906,6 @@ pub struct GpuScene {
     /// exakten Eckenwerten als Textur (Bindung 6).
     exact: bool,
     analysis: Option<AnalysisGpu>,
-    /// Tiefendurchgang der Zugänglichkeit.
-    access_pass: AccessDepthPass,
     /// Uniform `AccessMaps` (Bindung 5).
     access_uniform: wgpu::Buffer,
     /// Platzhalter 1×1 für Bindung 4 ohne Zugänglichkeit.
@@ -692,7 +936,22 @@ impl GpuScene {
     /// ob die Analyse genaue Normalen rechnet ([`exact_from`]).
     pub fn install(render_state: &egui_wgpu::RenderState) -> bool {
         let exact = exact_from(&render_state.adapter, &render_state.device);
-        let gpu = Self::new(&render_state.device, render_state.target_format, exact);
+        let cache = pipeline_cache_dir().and_then(|base| {
+            PipelineCacheFile::open(
+                &render_state.device,
+                &render_state.adapter.get_info(),
+                &base,
+            )
+        });
+        let gpu = Self::new_cached(
+            &render_state.device,
+            render_state.target_format,
+            exact,
+            cache,
+        );
+        if let Some(file) = &gpu.pipeline_cache {
+            file.save();
+        }
         render_state.renderer.write().callback_resources.insert(gpu);
         exact
     }
@@ -780,6 +1039,20 @@ impl GpuScene {
     /// Nur für Tests öffentlich; das Programm nimmt [`GpuScene::install`].
     #[doc(hidden)]
     pub fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat, exact: bool) -> Self {
+        Self::new_cached(device, target_format, exact, None)
+    }
+
+    /// Wie [`GpuScene::new`], mit einem Pipeline-Cache für alle Pipelines (Start und spät).
+    /// Die Pipelines der Analyse, Zugänglichkeit und Kappen entstehen erst im ersten Bild, das
+    /// sie braucht ([`GpuScene::ensure_lazy`]); Layouts und Shader-Module liegen schon hier.
+    #[doc(hidden)]
+    pub fn new_cached(
+        device: &wgpu::Device,
+        target_format: wgpu::TextureFormat,
+        exact: bool,
+        pipeline_cache: Option<PipelineCacheFile>,
+    ) -> Self {
+        let cache_ref = pipeline_cache.as_ref().map(|c| &c.cache);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("planora-viewport"),
             source: wgpu::ShaderSource::Wgsl(viewport_shader_source().into()),
@@ -830,7 +1103,7 @@ impl GpuScene {
             }],
         });
 
-        let canvases = CanvasGpu::new(device, target_format, &bind_group_layout);
+        let canvases = CanvasGpu::new(device, target_format, &bind_group_layout, cache_ref);
 
         let multisample = wgpu::MultisampleState {
             count: MSAA_SAMPLES,
@@ -869,7 +1142,7 @@ impl GpuScene {
             depth_stencil: Some(face_depth_stencil()),
             multisample,
             multiview_mask: None,
-            cache: None,
+            cache: cache_ref,
         });
 
         // Analyse: Gruppe 1 mit den Parametern, bei `exact` dazu die drei Speicherpuffer der
@@ -890,42 +1163,12 @@ impl GpuScene {
             label: Some("planora-analysis"),
             source: wgpu::ShaderSource::Wgsl(analysis_shader_source(exact).into()),
         });
-        let analysis_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("planora-analysis"),
-            layout: Some(&analysis_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &analysis_shader,
-                entry_point: Some("vs_analysis"),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<AnalysisVertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &ANALYSIS_ATTRIBUTES,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &analysis_shader,
-                entry_point: Some("fs_analysis"),
-                targets: &[Some(target_format.into())],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(face_depth_stencil()),
-            multisample,
-            multiview_mask: None,
-            cache: None,
-        });
         let analysis_params = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("planora-analysis-params"),
             size: ANALYSIS_PARAMS_SIZE as u64,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::UNIFORM,
             mapped_at_creation: false,
         });
-        let access_pass = AccessDepthPass::new(device);
         let access_uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("planora-access-uniform"),
             size: std::mem::size_of::<AccessMapsUniform>() as u64,
@@ -980,7 +1223,7 @@ impl GpuScene {
                     }),
                     multisample,
                     multiview_mask: None,
-                    cache: None,
+                    cache: cache_ref,
                 })
             };
         let line_pipeline = make_line_pipeline(
@@ -1057,108 +1300,25 @@ impl GpuScene {
             }),
             multisample,
             multiview_mask: None,
-            cache: None,
+            cache: cache_ref,
         });
-
-        // Querschnitt: Markieren mit den Flächenecken und `fs_cap_mark` (verwirft nur die
-        // Querschnittseite, nicht Slice: sonst zählte die Parität ab der Slice-Ebene), ohne
-        // Farbe; Füllen mit eigenem Rechteck (`vs_cap`/`fs_cap`).
-        let cap_mark_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("planora-cap-mark"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_face"),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<FaceVertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![
-                        0 => Float32x3,
-                        1 => Float32x3,
-                        2 => Float32x4,
-                        3 => Float32
-                    ],
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_cap_mark"),
-                targets: &[Some(cap_mark_target(target_format))],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(cap_mark_depth_stencil()),
-            multisample,
-            multiview_mask: None,
-            cache: None,
-        });
-        // Füllen und Zurücksetzen zeichnen dasselbe Rechteck (`vs_cap`).
-        let make_cap_pipeline =
-            |label: &'static str,
-             fragment: &'static str,
-             target: wgpu::ColorTargetState,
-             depth_stencil: wgpu::DepthStencilState| {
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some(label),
-                    layout: Some(&pipeline_layout),
-                    vertex: wgpu::VertexState {
-                        module: &shader,
-                        entry_point: Some("vs_cap"),
-                        buffers: &[Some(wgpu::VertexBufferLayout {
-                            array_stride: std::mem::size_of::<CapVertex>() as u64,
-                            step_mode: wgpu::VertexStepMode::Vertex,
-                            attributes: &wgpu::vertex_attr_array![
-                                0 => Float32x3,
-                                1 => Float32x4,
-                                2 => Float32
-                            ],
-                        })],
-                        compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    },
-                    fragment: Some(wgpu::FragmentState {
-                        module: &shader,
-                        entry_point: Some(fragment),
-                        targets: &[Some(target)],
-                        compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    }),
-                    primitive: wgpu::PrimitiveState {
-                        topology: wgpu::PrimitiveTopology::TriangleList,
-                        cull_mode: None,
-                        ..Default::default()
-                    },
-                    depth_stencil: Some(depth_stencil),
-                    multisample,
-                    multiview_mask: None,
-                    cache: None,
-                })
-            };
-        let cap_fill_pipeline = make_cap_pipeline(
-            "planora-cap-fill",
-            "fs_cap",
-            target_format.into(),
-            cap_fill_depth_stencil(),
-        );
-        let cap_reset_pipeline = make_cap_pipeline(
-            "planora-cap-reset",
-            "fs_cap_reset",
-            cap_mark_target(target_format),
-            cap_reset_depth_stencil(),
-        );
 
         Self {
             face_pipeline,
             line_pipeline,
             grid_pipeline,
             stroke_pipeline,
-            world_stroke: WorldStrokeGpu::new(device, target_format, multisample),
-            cap_mark_pipeline,
-            cap_fill_pipeline,
-            cap_reset_pipeline,
+            world_stroke: WorldStrokeGpu::new(device, target_format, multisample, cache_ref),
+            lazy_source: LazySource {
+                shader,
+                pipeline_layout,
+                analysis_shader,
+                analysis_pipeline_layout,
+                target_format,
+                multisample,
+            },
+            lazy: None,
+            pipeline_cache,
             uniform_buffer,
             bind_group,
             face_vertex_buffer: None,
@@ -1182,12 +1342,10 @@ impl GpuScene {
             cap_capacity: 0,
             caps: Vec::new(),
             canvases,
-            analysis_pipeline,
             analysis_layout,
             analysis_params,
             exact,
             analysis: None,
-            access_pass,
             access_uniform,
             access_dummy,
             vertex_eval_dummy,
@@ -1352,10 +1510,14 @@ impl GpuScene {
                         }
                     }
                 };
+                // Die späten Pipelines stehen schon: `update` baut sie vor jeder Analyse.
+                let Some(lazy) = &self.lazy else {
+                    return (false, None);
+                };
                 let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("planora-access-depth"),
                 });
-                let uniform = self.access_pass.encode(
+                let uniform = lazy.access_pass.encode(
                     device,
                     &mut encoder,
                     maps,
@@ -1641,6 +1803,9 @@ impl GpuScene {
             self.upload(device, &cb.scene);
             self.uploaded_version = Some(cb.scene_version);
         }
+        if cb.analysis.is_some() || cb.section.is_some() {
+            self.ensure_lazy(device);
+        }
         let access_commands = self.update_analysis(device, queue, cb.analysis.as_ref());
         self.upload_caps(device, queue, cb.section.as_ref());
         self.upload_grid(device, queue, &cb.grid);
@@ -1781,6 +1946,25 @@ impl GpuScene {
         self.analysis.is_some()
     }
 
+    /// Nur für Tests: Sind die späten Pipelines (Analyse, Zugänglichkeit, Kappen) schon gebaut?
+    #[doc(hidden)]
+    pub fn has_lazy_pipelines(&self) -> bool {
+        self.lazy.is_some()
+    }
+
+    /// Baut die späten Pipelines beim ersten Bild mit Analyse oder Schnitt und schreibt danach
+    /// den Pipeline-Cache. Danach tut es nichts mehr.
+    fn ensure_lazy(&mut self, device: &wgpu::Device) {
+        if self.lazy.is_some() {
+            return;
+        }
+        let cache = self.pipeline_cache.as_ref().map(|c| &c.cache);
+        self.lazy = Some(self.lazy_source.build(device, cache));
+        if let Some(file) = &self.pipeline_cache {
+            file.save();
+        }
+    }
+
     fn paint(&self, render_pass: &mut wgpu::RenderPass<'_>) {
         render_pass.set_bind_group(0, &self.bind_group, &[]);
         // Analysierte Körper zeichnet nur die Analyse, und nur wenn sie hochgeladen ist.
@@ -1796,8 +1980,8 @@ impl GpuScene {
                 render_pass.draw_indexed(range, 0, 0..1);
             }
         }
-        if let Some(a) = &self.analysis {
-            render_pass.set_pipeline(&self.analysis_pipeline);
+        if let (Some(a), Some(lazy)) = (&self.analysis, &self.lazy) {
+            render_pass.set_pipeline(&lazy.analysis);
             render_pass.set_bind_group(1, &a.bind_group, &[]);
             render_pass.set_vertex_buffer(0, a.vertex_buffer.slice(..));
             render_pass.set_index_buffer(a.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
@@ -1806,7 +1990,9 @@ impl GpuScene {
         if let (Some(vb), Some(ib)) = (&self.face_vertex_buffer, &self.face_index_buffer) {
             // Querschnitt: je Körper markieren, füllen, Stencil zurücksetzen ([`cap_steps`]).
             // Markieren nutzt die Flächenpuffer, also auch für analysierte Körper.
-            if let (Some(cvb), false) = (&self.cap_vertex_buffer, self.caps.is_empty()) {
+            if let (Some(cvb), Some(lazy), false) =
+                (&self.cap_vertex_buffer, &self.lazy, self.caps.is_empty())
+            {
                 render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
                 render_pass.set_stencil_reference(0);
                 for step in cap_steps(self.caps.len()) {
@@ -1817,17 +2003,17 @@ impl GpuScene {
                     match step {
                         CapStep::Mark(k) => {
                             let (first, count) = self.caps[k];
-                            render_pass.set_pipeline(&self.cap_mark_pipeline);
+                            render_pass.set_pipeline(&lazy.cap_mark);
                             render_pass.set_vertex_buffer(0, vb.slice(..));
                             render_pass.draw_indexed(first..first + count, 0, 0..1);
                         }
                         CapStep::Fill(k) => {
-                            render_pass.set_pipeline(&self.cap_fill_pipeline);
+                            render_pass.set_pipeline(&lazy.cap_fill);
                             render_pass.set_vertex_buffer(0, cvb.slice(..));
                             render_pass.draw(quad(k), 0..1);
                         }
                         CapStep::Reset(k) => {
-                            render_pass.set_pipeline(&self.cap_reset_pipeline);
+                            render_pass.set_pipeline(&lazy.cap_reset);
                             render_pass.set_vertex_buffer(0, cvb.slice(..));
                             render_pass.draw(quad(k), 0..1);
                         }
@@ -1988,6 +2174,7 @@ impl WorldStrokeGpu {
         device: &wgpu::Device,
         target_format: wgpu::TextureFormat,
         multisample: wgpu::MultisampleState,
+        cache: Option<&wgpu::PipelineCache>,
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("planora-world-strokes"),
@@ -2065,7 +2252,7 @@ impl WorldStrokeGpu {
             }),
             multisample,
             multiview_mask: None,
-            cache: None,
+            cache,
         });
         Self {
             pipeline,
@@ -2212,6 +2399,27 @@ impl egui_wgpu::CallbackTrait for ViewportCallback {
 
 #[cfg(test)]
 mod tests {
+    /// Task 12 (N9): den Pipeline-Cache gibt es nur unter Vulkan; der Dateiname trägt den
+    /// Schlüssel des Adapters.
+    #[test]
+    fn pipeline_cache_path_only_on_vulkan() {
+        use egui_wgpu::wgpu;
+        use std::path::Path;
+        let base = Path::new("cache-base");
+        let mut info = wgpu::AdapterInfo::new(wgpu::DeviceType::DiscreteGpu, wgpu::Backend::Vulkan);
+        info.vendor = 0x10de;
+        info.device = 0x2c02;
+        let key = wgpu::util::pipeline_cache_key(&info).expect("Vulkan has a cache key");
+        assert_eq!(
+            super::pipeline_cache_path(&info, base),
+            Some(base.join(key))
+        );
+        for backend in [wgpu::Backend::Gl, wgpu::Backend::Dx12] {
+            let info = wgpu::AdapterInfo::new(wgpu::DeviceType::DiscreteGpu, backend);
+            assert_eq!(super::pipeline_cache_path(&info, base), None, "{backend:?}");
+        }
+    }
+
     use naga::valid::{Capabilities, ValidationFlags, Validator};
 
     #[test]

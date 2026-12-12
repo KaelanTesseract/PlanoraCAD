@@ -34,6 +34,8 @@ mod draft_gpu;
 mod overlay;
 #[path = "pick.rs"]
 mod pick;
+#[path = "pipeline_timing.rs"]
+mod pipeline_timing;
 #[path = "plane_pick.rs"]
 mod plane_pick;
 #[path = "render_speaks_english.rs"]

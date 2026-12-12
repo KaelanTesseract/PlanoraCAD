@@ -2270,3 +2270,56 @@ fn nurbs_cone_apex_has_no_limit_on_gpu() {
         assert!(!a.valid, "apex curvature must be invalid: {a:?} for {q:?}");
     }
 }
+
+/// Task 12 (N9): Die Pipelines der Analyse, Zugänglichkeit und Kappen entstehen erst im ersten
+/// Bild, das sie braucht, nicht beim Start.
+#[test]
+fn lazy_pipelines_are_built_on_first_use() {
+    use egui_wgpu::CallbackTrait;
+    let Some((adapter, device, queue)) = gpu() else {
+        return;
+    };
+    let _serial = gpu_lock();
+    let exact = exact_from(&adapter, &device);
+    let mut resources = egui_wgpu::CallbackResources::default();
+    resources.insert(GpuScene::new(
+        &device,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        exact,
+    ));
+    let has_lazy = |resources: &egui_wgpu::CallbackResources| {
+        resources
+            .get::<GpuScene>()
+            .expect("scene resource")
+            .has_lazy_pipelines()
+    };
+    assert!(!has_lazy(&resources), "nothing lazy right after new");
+    let screen = egui_wgpu::ScreenDescriptor {
+        size_in_pixels: [64, 64],
+        pixels_per_point: 1.0,
+    };
+    let submit = |frame: &planora_render::gpu::ViewportCallback,
+                  resources: &mut egui_wgpu::CallbackResources| {
+        let mut encoder =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        let extra = frame.prepare(&device, &queue, &screen, &mut encoder, resources);
+        queue.submit(extra.into_iter().chain([encoder.finish()]));
+    };
+    let draw = planora_render::gpu::AnalysisDraw {
+        data: std::sync::Arc::new(AnalysisData::default()),
+        geometry_version: 1,
+        look_version: 1,
+        params: vec![bytemuck::Zeroable::zeroed()],
+        access: None,
+    };
+    // Ein Bild ohne Analyse und ohne Schnitt baut nichts.
+    let plain = planora_render::gpu::ViewportCallback {
+        analysis: None,
+        ..frame_with(draw.clone())
+    };
+    submit(&plain, &mut resources);
+    assert!(!has_lazy(&resources), "a plain frame must not build them");
+    // Das erste Bild mit Analyse baut sie.
+    submit(&frame_with(draw), &mut resources);
+    assert!(has_lazy(&resources), "the first analysis frame builds them");
+}

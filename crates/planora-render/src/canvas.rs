@@ -229,6 +229,7 @@ impl CanvasGpu {
         device: &wgpu::Device,
         target_format: wgpu::TextureFormat,
         uniform_layout: &wgpu::BindGroupLayout,
+        cache: Option<&wgpu::PipelineCache>,
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("planora-canvas"),
@@ -315,7 +316,7 @@ impl CanvasGpu {
                     ..Default::default()
                 },
                 multiview_mask: None,
-                cache: None,
+                cache,
             })
         };
         let depth_pipeline = make("planora-canvas-depth", wgpu::CompareFunction::LessEqual);

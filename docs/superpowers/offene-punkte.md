@@ -4331,6 +4331,7 @@ Grenzen der ersten Fassung und eigene Festlegungen (zum Gegenlesen):
 - **Rückfall ohne Speicherpuffer beachtet die Grenze der Eckenwert-Textur nicht:** `plan_upload` plant im Rückfall die Textur der Eckenwerte nicht ein; sehr große Modelle auf älterer GL-Hardware werden grau, statt dass hintere Körper weggelassen werden. — *TP 10 Paket 3: offen (Folgearbeit)*
 - **Eckpunkte der Striche werden je Bild neu gebildet:** Bei 1000 gekrümmten Kämmen kostet das 31 ms je Bild. Besser: die Eckpunkte je Ansicht zwischenspeichern oder auf der GPU erzeugen. — *TP 10 Paket 3: offen (Folgearbeit)*
 - **Bau der Pipelines beim Start blockiert den UI-Faden:** Kalt dauert er im Debug-Testbuild etwa 2 Minuten. Erst im Release kalt messen, dann den Bau in den Hintergrund legen oder einen Pipeline-Cache verwenden. — *TP 10 Paket 3: offen (Folgearbeit)*
+  - *Messung TP 10 Nacharbeit Task 12 (Release, Vulkan, NVIDIA GeForce RTX 5080):* vor dem Umbau Windows kalt 54,7 s, warm 32,8 ms; WSL (Vulkan, llvmpipe) 29,7 s. Tor 0,5 s nicht bestanden, daher Umbau: Analyse-, Zugänglichkeits- und Kappen-Pipelines erst beim ersten Gebrauch, Pipeline-Cache unter Vulkan. Danach Windows kalt 120 ms, warm 30,8 ms.
 
 ## Vorgemerkt für andere Teilprojekte (aus TP 10 Abschluss, Paket 1)
 

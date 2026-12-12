@@ -72,9 +72,23 @@ fn pixel_of(cam: &OrbitCamera, p: Vec3) -> (usize, usize) {
 /// `DEPTH_FORMAT` (Stencil auf 0 geleert, Hintergrund schwarz) und liest die Pixel zurück.
 /// Zeile für Zeile von oben nach unten.
 fn render(device: &wgpu::Device, queue: &wgpu::Queue, cb: &ViewportCallback) -> Vec<[u8; 4]> {
-    let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut resources = egui_wgpu::CallbackResources::default();
-    resources.insert(GpuScene::new(device, format, false));
+    resources.insert(GpuScene::new(
+        device,
+        wgpu::TextureFormat::Rgba8Unorm,
+        false,
+    ));
+    render_in(device, queue, cb, &mut resources)
+}
+
+/// Wie [`render`], aber mit den schon angelegten Ressourcen (`GpuScene` darin) des Aufrufers.
+fn render_in(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    cb: &ViewportCallback,
+    resources: &mut egui_wgpu::CallbackResources,
+) -> Vec<[u8; 4]> {
+    let format = wgpu::TextureFormat::Rgba8Unorm;
     let screen = egui_wgpu::ScreenDescriptor {
         size_in_pixels: [SIZE, SIZE],
         pixels_per_point: 1.0,
@@ -118,7 +132,7 @@ fn render(device: &wgpu::Device, queue: &wgpu::Queue, cb: &ViewportCallback) -> 
 
     let mut encoder =
         device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
-    let extra = cb.prepare(device, queue, &screen, &mut encoder, &mut resources);
+    let extra = cb.prepare(device, queue, &screen, &mut encoder, resources);
     {
         let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("cap test"),
@@ -153,7 +167,7 @@ fn render(device: &wgpu::Device, queue: &wgpu::Queue, cb: &ViewportCallback) -> 
             pixels_per_point: 1.0,
             screen_size_px: [SIZE, SIZE],
         };
-        cb.paint(info, &mut pass.forget_lifetime(), &resources);
+        cb.paint(info, &mut pass.forget_lifetime(), resources);
     }
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("cap readback"),
@@ -368,4 +382,48 @@ fn hatch_darkens_some_cap_pixels() {
         .count();
     assert!(light > 0, "bright pixels missing: {reds:?}");
     assert!(dark > 0, "darkened pixels missing: {reds:?}");
+}
+
+/// Task 12 (N9): Ohne Schnitt und Analyse zeichnet schon das erste Bild die Körper, ohne die
+/// späten Pipelines zu bauen; das erste Bild mit Schnitt baut sie und füllt die Kappe.
+#[test]
+fn first_frame_draws_bodies_before_the_late_pipelines_exist() {
+    let Some((_, device, queue)) = gpu() else {
+        return;
+    };
+    let _serial = gpu_lock();
+    let mesh = mesh_of(&k().make_box(DVec3::new(2.0, 3.0, 4.0)).unwrap());
+    let cam = camera(&[&mesh]);
+    let mut resources = egui_wgpu::CallbackResources::default();
+    resources.insert(GpuScene::new(
+        &device,
+        wgpu::TextureFormat::Rgba8Unorm,
+        false,
+    ));
+    let lazy = |resources: &egui_wgpu::CallbackResources| {
+        resources
+            .get::<GpuScene>()
+            .expect("scene")
+            .has_lazy_pipelines()
+    };
+    let z2 = DVec3::new(0.0, 0.0, 2.0);
+    let mut plain = frame(&[&mesh], &[blue()], &cam, z2, DVec3::Z, false);
+    plain.section = None;
+    let pixels = render_in(&device, &queue, &plain, &mut resources);
+    let centre = at(&pixels, (SIZE as usize / 2, SIZE as usize / 2));
+    assert!(
+        centre != [0, 0, 0, 255] && !red(centre) && centre[2] > centre[0],
+        "the body must be drawn in the first frame: {centre:?}"
+    );
+    assert!(
+        !lazy(&resources),
+        "a frame without section builds nothing lazy"
+    );
+    let cut = frame(&[&mesh], &[blue()], &cam, z2, DVec3::Z, false);
+    let pixels = render_in(&device, &queue, &cut, &mut resources);
+    assert!(lazy(&resources), "the first section frame builds them");
+    assert!(
+        red(at(&pixels, (SIZE as usize / 2, SIZE as usize / 2))),
+        "the cap must be filled in that very frame"
+    );
 }
