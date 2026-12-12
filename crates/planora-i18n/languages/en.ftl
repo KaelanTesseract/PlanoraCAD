@@ -4743,6 +4743,7 @@ section-contour-partial = Exact contour not available for { $n ->
 section-contour-pending = Calculating exact contour …
 min-radius-computing = computing …
 min-radius-failed = calculation failed
+min-radius-value-sharp = sharp
 analysis-title = Center of Mass
 analysis-bodies = Bodies
 analysis-pick-bodies = Click bodies in the view or in the browser.

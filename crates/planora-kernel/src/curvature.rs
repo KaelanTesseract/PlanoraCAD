@@ -238,6 +238,11 @@ impl Surface {
                 major,
                 minor,
             } => {
+                // Spindel-/Horntorus: Auf der Achse verschwindet der Nenner, der Punkt ist
+                // entartet wie eine Kegelspitze.
+                if torus_on_axis(*major, *minor, v) {
+                    return Curvature::nan();
+                }
                 let n = radial(frame, u) * v.cos() + frame.z * v.sin();
                 let tube = around(frame, u).cross(n);
                 Curvature::from_principal(
@@ -288,13 +293,58 @@ const GOLDEN_STEPS: usize = 40;
 /// Mustersuche endet, wenn der Schritt unter `REFINE_STOP · Spanne` fällt.
 const REFINE_STOP: f64 = 1e-9;
 
+/// Was an der Stelle des kleinsten Radius gefunden wurde.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MinRadiusHit {
+    /// Krümmungsradius in mm (konvex und konkav gleich gezählt).
+    Radius(f64),
+    /// Spitze ohne Krümmungsradius (Kegelspitze): Sie gilt wie eine scharfe Kante, gewinnt über
+    /// mehrere Flächen nicht gegen einen echten Radius, wird aber gemeldet, wenn es keinen gibt.
+    Sharp,
+}
+
 /// Kleinster Krümmungsradius einer Fläche oder eines Körpers mit der Stelle, an der er liegt.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MinRadius {
-    /// Radius in mm (konvex und konkav gleich gezählt).
-    pub radius: f64,
+    pub hit: MinRadiusHit,
     pub face: Id<Face>,
     pub point: DVec3,
+}
+
+impl MinRadius {
+    /// Radius in mm; `None` bei einer Spitze.
+    pub fn radius(&self) -> Option<f64> {
+        match self.hit {
+            MinRadiusHit::Radius(r) => Some(r),
+            MinRadiusHit::Sharp => None,
+        }
+    }
+
+    /// Schlägt `self` das bisher beste Ergebnis `best`? Ein echter Radius schlägt eine Spitze,
+    /// unter Radien gewinnt der kleinere, unter Spitzen bleibt die erste.
+    fn beats(&self, best: &MinRadius) -> bool {
+        match (self.hit, best.hit) {
+            (MinRadiusHit::Radius(a), MinRadiusHit::Radius(b)) => a < b,
+            (MinRadiusHit::Radius(_), MinRadiusHit::Sharp) => true,
+            (MinRadiusHit::Sharp, _) => false,
+        }
+    }
+}
+
+/// Spindeltorus (auch Horntorus): Das Rohr reicht bis an die Achse oder über sie hinaus
+/// (`|minor| ≥ |major|`). Dort, wo `major + minor·cos v` verschwindet, ist die Fläche entartet.
+pub fn spindle_torus(major: f64, minor: f64) -> bool {
+    minor.abs() >= major.abs()
+}
+
+/// Liegt der Torus-Parameter `v` auf der Achse, also
+/// `|major + minor·cos v| ≤ DEGENERATE_SIN · (|major| + |minor|)`? Dort gehört der Punkt zu allen
+/// `u`, die Krümmung ist entartet (dieselbe Regel wie im Shader, `surface_eval.wgsl`). Beim
+/// Ringtorus nie. Der Vergleich ist so geschrieben, dass NaN ebenfalls entartet.
+pub fn torus_on_axis(major: f64, minor: f64, v: f64) -> bool {
+    let w = major + minor * v.cos();
+    let regular = w.abs() > DEGENERATE_SIN * (major.abs() + minor.abs());
+    !regular
 }
 
 /// Die Berechnung wurde über `cancel()` abgebrochen.
@@ -302,8 +352,9 @@ pub struct MinRadius {
 pub struct Cancelled;
 
 /// Kleinster Radius eines Körpers: Minimum über alle Flächen. `seeds` sind je Fläche die
-/// Netzpunkte `(u, v)` (nur für NURBS genutzt, NURBS-Parameter unverschoben). `Ok(None)`: alle
-/// Flächen sind eben.
+/// Netzpunkte `(u, v)` (nur für NURBS genutzt, NURBS-Parameter unverschoben). Eine Spitze
+/// ([`MinRadiusHit::Sharp`]) zählt wie eine scharfe Kante: Sie gewinnt nicht gegen einen echten
+/// Radius, wird aber gemeldet, wenn es keinen gibt. `Ok(None)`: alle Flächen sind eben.
 pub fn min_radius(
     solid: &Solid,
     seeds: &[(Id<Face>, Vec<DVec2>)],
@@ -316,7 +367,7 @@ pub fn min_radius(
             .find(|(f, _)| *f == id)
             .map_or(&[][..], |(_, s)| s.as_slice());
         if let Some(r) = face_min_radius(solid, id, face_seeds, cancel)?
-            && best.is_none_or(|b| r.radius < b.radius)
+            && best.is_none_or(|b| r.beats(&b))
         {
             best = Some(r);
         }
@@ -325,9 +376,10 @@ pub fn min_radius(
 }
 
 /// Kleinster Radius einer Fläche, nur innerhalb der begrenzten Fläche (Rand zählt mit).
-/// Ebene: keiner; Zylinder und Kugel: Radius; Torus: geschlossen über den v-Bereich; Kegel: über
-/// die Randkanten; NURBS: Raster und Netz-Startwerte `seeds`, danach Mustersuche. `Ok(None)`:
-/// die Fläche ist eben (`max|k| ≤ FLAT_CURVATURE`).
+/// Ebene: keiner; Zylinder und Kugel: Radius; Torus: geschlossen über die `v`-Werte der Fläche
+/// (aus den Randkanten); Kegel: über die Randkanten, die Spitze als [`MinRadiusHit::Sharp`];
+/// NURBS: Raster und Netz-Startwerte `seeds`, danach Mustersuche. `Ok(None)`: die Fläche ist eben
+/// (`max|k| ≤ FLAT_CURVATURE`).
 pub fn face_min_radius(
     solid: &Solid,
     face: Id<Face>,
@@ -339,22 +391,24 @@ pub fn face_min_radius(
     }
     let f = &solid.faces[face];
     let geom = face_geom(solid, face);
+    let radius = |found: Option<(f64, DVec3)>| found.map(|(r, p)| (MinRadiusHit::Radius(r), p));
     let found = match &f.surface {
         Surface::Plane { .. } => None,
         Surface::Cylinder { radius, .. } | Surface::Sphere { radius, .. } => {
-            Some((radius.abs(), any_point(&geom)))
+            Some((MinRadiusHit::Radius(radius.abs()), any_point(&geom)))
         }
-        Surface::Torus { major, minor, .. } => Some(torus_min_radius(f, *major, *minor, &geom)),
+        Surface::Torus { major, minor, .. } => {
+            radius(Some(torus_min_radius(f, *major, *minor, &geom)))
+        }
         Surface::Cone { radius, slope, .. } => cone_min_radius(&geom, *radius, *slope),
-        Surface::Nurbs(d) => NurbsSearch::new(f, d, geom).run(seeds, cancel)?,
+        Surface::Nurbs(d) => radius(NurbsSearch::new(f, d, geom).run(seeds, cancel)?),
     };
     Ok(found
-        .filter(|(r, _)| 1.0 / r > FLAT_CURVATURE)
-        .map(|(radius, point)| MinRadius {
-            radius,
-            face,
-            point,
-        }))
+        .filter(|(hit, _)| match hit {
+            MinRadiusHit::Radius(r) => 1.0 / r > FLAT_CURVATURE,
+            MinRadiusHit::Sharp => true,
+        })
+        .map(|(hit, point)| MinRadius { hit, face, point }))
 }
 
 /// Irgendein Punkt der Fläche (Anfang der ersten Randkante).
@@ -372,10 +426,31 @@ fn angle_in(c: f64, lo: f64, hi: f64) -> bool {
 }
 
 /// Torus: `min(|minor|, 1/max|k_u|)` mit `k_u = cos v/(major + minor·cos v)`. `k_u` ist in
-/// `cos v` monoton, also liegt das Maximum bei `cos v = ±1` (wenn 0 bzw. π im v-Bereich liegt)
-/// oder an den Enden des Bereichs.
+/// `cos v` monoton, also liegt das Maximum bei `cos v = ±1` (wenn 0 bzw. π auf der Fläche liegt)
+/// oder auf dem Rand der Fläche. Die Kandidaten kommen aus den echten Randkanten (je Kante
+/// `EDGE_SAMPLES` Punkte, `(u, v)` aus der Projektion) und aus 0 und π, wenn ein Punkt
+/// `(u, 0)` bzw. `(u, π)` laut Enthaltensein-Test auf der Fläche liegt. Ohne Kanten (Volltorus
+/// ohne Rand) gilt `patch`. Punkte auf der Achse (Spindeltorus, [`torus_on_axis`]) sind entartet
+/// und zählen nicht.
 fn torus_min_radius(f: &Face, major: f64, minor: f64, geom: &FaceGeom) -> (f64, DVec3) {
-    let (u_mid, mut candidates) = match f.patch {
+    let candidates = torus_edge_candidates(geom).unwrap_or_else(|| torus_patch_candidates(f));
+    let k_u = |v: f64| (v.cos() / (major + minor * v.cos())).abs();
+    let best = candidates
+        .into_iter()
+        .filter(|&(_, v)| !torus_on_axis(major, minor, v))
+        .map(|(u, v)| (k_u(v), u, v))
+        .filter(|(k, _, _)| k.is_finite())
+        .max_by(|a, b| a.0.total_cmp(&b.0));
+    match best {
+        Some((k, u, v)) if minor.abs() > 1.0 / k => (1.0 / k, f.surface.point(u, v)),
+        _ => (minor.abs(), any_point(geom)),
+    }
+}
+
+/// `(u, v)`-Kandidaten aus `patch`: Enden des v-Bereichs, dazu 0 und π, wenn sie darin liegen;
+/// `u` ist die Mitte des u-Bereichs.
+fn torus_patch_candidates(f: &Face) -> Vec<(f64, f64)> {
+    let (u_mid, vs) = match f.patch {
         Some(p) if p.v1 - p.v0 < TAU => {
             let mut c = vec![p.v0, p.v1];
             for a in [0.0, std::f64::consts::PI] {
@@ -388,20 +463,44 @@ fn torus_min_radius(f: &Face, major: f64, minor: f64, geom: &FaceGeom) -> (f64, 
         Some(p) => (0.5 * (p.u0 + p.u1), vec![0.0, std::f64::consts::PI]),
         None => (0.0, vec![0.0, std::f64::consts::PI]),
     };
-    let k_u = |v: f64| (v.cos() / (major + minor * v.cos())).abs();
-    candidates.sort_by(|a, b| k_u(*b).total_cmp(&k_u(*a)));
-    let v = candidates[0];
-    let circ = 1.0 / k_u(v);
-    if minor.abs() <= circ {
-        return (minor.abs(), any_point(geom));
+    vs.into_iter().map(|v| (u_mid, v)).collect()
+}
+
+/// `(u, v)`-Kandidaten aus den Randkanten der Fläche; `None` ohne Kanten.
+fn torus_edge_candidates(geom: &FaceGeom) -> Option<Vec<(f64, f64)>> {
+    let segs: Vec<_> = geom.loops.iter().flatten().collect();
+    if segs.is_empty() {
+        return None;
     }
-    (circ, f.surface.point(u_mid, v))
+    let mut c: Vec<(f64, f64)> = Vec::with_capacity(segs.len() * (EDGE_SAMPLES + 1) + 2);
+    for s in &segs {
+        for k in 0..=EDGE_SAMPLES {
+            c.push(geom.surface.project(s.at(k as f64 / EDGE_SAMPLES as f64)));
+        }
+    }
+    // Äquatoren v = 0 und v = π: auf der Fläche, wenn ein Punkt darauf innerhalb liegt. Geprüft
+    // werden die u-Werte der Randpunkte und ein gleichmäßiges Raster.
+    let polys = face_polys(geom);
+    let tol = Tolerance::default();
+    let mut us: Vec<f64> = c.iter().map(|&(u, _)| u).collect();
+    us.extend((0..EDGE_SAMPLES).map(|i| TAU * i as f64 / EDGE_SAMPLES as f64));
+    for a in [0.0, std::f64::consts::PI] {
+        let on_face = us.iter().copied().find(|&u| {
+            winding_containment(geom, &polys, (u, a)) == Containment::Inside
+                || on_face_boundary(geom, geom.surface.point(u, a), &tol)
+        });
+        if let Some(u) = on_face {
+            c.push((u, a));
+        }
+    }
+    Some(c)
 }
 
 /// Kegel: Radius `|ρ|·sqrt(1 + slope²)` mit `ρ = radius + slope·v`; wächst linear entlang der
 /// Achse, also liegt das Minimum auf dem Rand. Je Randkante `EDGE_SAMPLES` Punkte, um den besten
-/// Punkt Goldener Schnitt.
-fn cone_min_radius(geom: &FaceGeom, radius: f64, slope: f64) -> Option<(f64, DVec3)> {
+/// Punkt Goldener Schnitt. Liegt das Minimum an der Spitze (`|ρ| ≤ APEX_RATIO · max(|radius|, 1)`,
+/// dieselbe Schwelle wie [`Surface::curvature`]), ist das Ergebnis [`MinRadiusHit::Sharp`].
+fn cone_min_radius(geom: &FaceGeom, radius: f64, slope: f64) -> Option<(MinRadiusHit, DVec3)> {
     let sec = (1.0 + slope * slope).sqrt();
     let at = |s: &crate::boolean::Seg, t: f64| {
         let p = s.at(t);
@@ -433,10 +532,19 @@ fn cone_min_radius(geom: &FaceGeom, radius: f64, slope: f64) -> Option<(f64, DVe
         }
     }
     // Bester Punkt: Abtastwert oder Ergebnis des Goldenen Schnitts, je nachdem was kleiner ist.
-    [at(s, t), at(s, 0.5 * (a + b))]
+    let (r, p) = [at(s, t), at(s, 0.5 * (a + b))]
         .into_iter()
         .filter(|(r, _)| r.is_finite())
-        .min_by(|x, y| x.0.total_cmp(&y.0))
+        .min_by(|x, y| x.0.total_cmp(&y.0))?;
+    let apex = r / sec <= APEX_RATIO * radius.abs().max(1.0);
+    Some((
+        if apex {
+            MinRadiusHit::Sharp
+        } else {
+            MinRadiusHit::Radius(r)
+        },
+        p,
+    ))
 }
 
 /// Suche des kleinsten Radius auf einer NURBS-Fläche: größtes `max(|k1|, |k2|)` innerhalb der

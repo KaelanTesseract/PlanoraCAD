@@ -1488,3 +1488,125 @@ fn texture_released_without_maps() {
     paint(&mut resources, draw(Some(maps)));
     assert_eq!(scene(&resources), (true, true), "same maps rendered again");
 }
+
+/// Spindel- und Horntorus: Wo `major + minor·cos v` verschwindet (Punkt auf der Achse), ist die
+/// Krümmung wie an der Kegelspitze ungültig (Kernel NaN, GPU ungültig), die Pixel bekommen
+/// dieselbe Farbe wie die Kegelspitze und nie `inf`/`NaN`; die Zebra-Normale bleibt endlich.
+#[test]
+fn spindle_torus_self_intersection_is_invalid_not_inf() {
+    let tau = std::f64::consts::TAU;
+    let pi = std::f64::consts::PI;
+    let cone = Surface::Cone {
+        frame: oblique_frame(),
+        radius: 2.0,
+        slope: 0.5,
+    };
+    let mut table = Table::default();
+    let cone_row = table.push(&cone, true, (DVec2::new(0.0, -4.0), DVec2::new(1.0, 0.0)));
+    let apex = DVec2::new(0.3, -4.0);
+    // (Torus, Stelle auf der Achse)
+    let mut degenerate = Vec::new();
+    for (major, minor) in [(2.0, 3.0), (3.0, 3.0)] {
+        let torus = Surface::Torus {
+            frame: oblique_frame(),
+            major,
+            minor,
+        };
+        let row = table.push(&torus, true, (DVec2::new(0.0, -pi), DVec2::new(tau, pi)));
+        let v = (-major / minor).acos();
+        for uv in [DVec2::new(0.3, v), DVec2::new(2.0, -v)] {
+            assert!(
+                !reference(&torus, true, uv).is_finite(),
+                "kernel: torus {major}/{minor} at {uv} is degenerate"
+            );
+            degenerate.push((row, torus.clone(), uv));
+        }
+    }
+    // Krümmung: ungültig, mit und ohne Newton-Schritte.
+    let mut queries = Vec::new();
+    for (row, torus, uv) in &degenerate {
+        for newton in [false, true] {
+            queries.push(curv_query(*row, newton, *uv, torus.point(uv.x, uv.y)));
+        }
+    }
+    let Some(answers) = probe_curvature(&table, &queries) else {
+        return;
+    };
+    for (q, a) in queries.iter().zip(&answers) {
+        assert!(!a.valid, "axis point must be invalid: {a:?} for {q:?}");
+    }
+    // Zebra: die Normale ist auch auf der Achse endlich.
+    let fallback = DVec3::new(0.0, 0.6, 0.8);
+    let normal_queries: Vec<Query> = degenerate
+        .iter()
+        .flat_map(|(row, torus, uv)| {
+            let world = torus.point(uv.x, uv.y);
+            [false, true].map(|newton| query(*row, newton, *uv, world, fallback))
+        })
+        .collect();
+    let Some(normals) = probe(&table, &normal_queries) else {
+        return;
+    };
+    for (q, n) in normal_queries.iter().zip(&normals) {
+        assert!(
+            n.is_finite() && (n.length() - 1.0).abs() < 1e-3,
+            "zebra normal {n} for {q:?}"
+        );
+    }
+    // Pixel: dieselbe Farbe wie die Kegelspitze, je Darstellung.
+    let pixel = |row: u32, surface: &Surface, uv: DVec2| PixelQuery {
+        face: row,
+        _pad: 0,
+        uv: [uv.x as f32, uv.y as f32],
+        uv_dx: [0.0, 0.0],
+        uv_dy: [0.0, 0.0],
+        world: f4(surface.point(uv.x, uv.y)),
+        w_dx: [0.0; 4],
+        w_dy: [0.0; 4],
+    };
+    let modes = [
+        CurvatureMode::PrincipalMax { limit: 0.5 },
+        CurvatureMode::PrincipalMin { limit: 0.5 },
+        CurvatureMode::Gauss {
+            bands: false,
+            factor: 1.0,
+        },
+        CurvatureMode::MinRadius {
+            min_radius: 1.0,
+            tool_radius: 2.0,
+        },
+    ];
+    let mut params = Vec::new();
+    let mut pixels = Vec::new();
+    for mode in modes {
+        let look = AnalysisParams::curvature(&CurvatureLook {
+            mode,
+            opacity: 1.0,
+            high_quality: false,
+        });
+        params.push(look);
+        pixels.push(pixel(cone_row, &cone, apex));
+        for (row, torus, uv) in &degenerate {
+            params.push(look);
+            pixels.push(pixel(*row, torus, *uv));
+        }
+    }
+    let Some(out) = probe_pixels(&table, &params, &pixels) else {
+        return;
+    };
+    let per_mode = 1 + degenerate.len();
+    for (m, chunk) in out.chunks(per_mode).enumerate() {
+        let apex_colour = chunk[0];
+        assert!(
+            apex_colour.is_finite(),
+            "mode {m}: apex colour {apex_colour}"
+        );
+        for c in &chunk[1..] {
+            assert!(c.is_finite(), "mode {m}: colour {c}");
+            assert!(
+                (*c - apex_colour).abs().max_element() <= 1e-6,
+                "mode {m}: axis pixel {c} must look like the apex {apex_colour}"
+            );
+        }
+    }
+}

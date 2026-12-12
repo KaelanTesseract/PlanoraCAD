@@ -3,7 +3,10 @@
 use planora_kernel::blend::chain::CHAIN_ANGLE;
 use planora_kernel::blend::topo::{edge_uses, face_name};
 use planora_kernel::boolean::{Containment, face_geom, face_polys, point_in_face_at};
-use planora_kernel::curvature::{Cancelled, MinRadius, face_min_radius, min_radius, sharp_edges};
+use planora_kernel::curvature::{
+    Cancelled, MinRadius, MinRadiusHit, face_min_radius, min_radius, sharp_edges, spindle_torus,
+};
+use planora_kernel::primitives::make_torus;
 use planora_kernel::topology::{HalfEdge, Loop};
 use planora_kernel::*;
 use planora_math::nurbs::NurbsSurface;
@@ -23,13 +26,16 @@ fn radius_of(s: &Solid) -> MinRadius {
         .expect("curved body")
 }
 
+/// Radius des Ergebnisses; eine Spitze (`Sharp`) ist hier ein Fehler.
+fn mm(r: &MinRadius) -> f64 {
+    r.radius()
+        .unwrap_or_else(|| panic!("radius expected, got {:?}", r.hit))
+}
+
 fn assert_radius(s: &Solid, want: f64, tol: f64) {
     let r = radius_of(s);
-    assert!(
-        (r.radius - want).abs() <= tol,
-        "radius {} != {want}",
-        r.radius
-    );
+    let radius = mm(&r);
+    assert!((radius - want).abs() <= tol, "radius {radius} != {want}");
     // Die Stelle liegt auf der gemeldeten Fläche.
     let f = &s.faces[r.face];
     let (u, v) = f.surface.project(r.point);
@@ -157,15 +163,160 @@ fn cone_frustum_uses_the_small_end() {
 }
 
 #[test]
-fn pointed_cone_reports_zero() {
+fn pointed_cone_reports_sharp() {
+    // Die Spitze hat keinen Krümmungsradius: Sie wird wie eine scharfe Kante gemeldet, nicht als 0.
     let s = k().make_cone(3.0, 6.0).unwrap();
     let r = radius_of(&s);
-    assert!(r.radius.abs() <= 1e-9, "{}", r.radius);
+    assert_eq!(r.hit, MinRadiusHit::Sharp, "{r:?}");
+    assert_eq!(r.radius(), None);
     assert!(
         (r.point - DVec3::new(0.0, 0.0, 6.0)).length() < 1e-6,
         "{}",
         r.point
     );
+}
+
+#[test]
+fn sharp_apex_does_not_win_against_a_real_radius() {
+    // Kegel mit Spitze und gerundetem Fuß: Der kleinste echte Radius gewinnt, die Spitze nicht.
+    let s = revolved(
+        DVec2::new(0.0, 0.0),
+        vec![
+            Segment::Line {
+                to: DVec2::new(8.0, 0.0),
+            },
+            Segment::Arc {
+                center: DVec2::new(8.0, 1.0),
+                sweep: 0.5 * PI,
+            },
+            Segment::Line {
+                to: DVec2::new(0.0, 10.0),
+            },
+        ],
+    );
+    // Rundung am Fuß: Torus mit Rohrradius 1.
+    assert_radius(&s, 1.0, 1e-9);
+    // Einzeln gefragt meldet die Kegelfläche ihre Spitze.
+    let cone = s
+        .faces
+        .iter()
+        .find(|(_, f)| matches!(f.surface, Surface::Cone { .. }))
+        .map(|(id, _)| id)
+        .expect("cone face");
+    let apex = face_min_radius(&s, cone, &[], &never).unwrap().unwrap();
+    assert_eq!(apex.hit, MinRadiusHit::Sharp);
+}
+
+/// Torusband um die z-Achse: Profilbogen um `(major, 0)` mit Radius `minor` über
+/// `v ∈ [v0, v1]`, oben und unten waagerecht zur Achse geschlossen.
+fn torus_band(major: f64, minor: f64, v0: f64, v1: f64) -> Solid {
+    let at = |v: f64| DVec2::new(major + minor * v.cos(), minor * v.sin());
+    let (a, b) = (at(v0), at(v1));
+    revolved(
+        DVec2::new(0.0, a.y),
+        vec![
+            Segment::Line { to: a },
+            Segment::Arc {
+                center: DVec2::new(major, 0.0),
+                sweep: v1 - v0,
+            },
+            Segment::Line {
+                to: DVec2::new(0.0, b.y),
+            },
+        ],
+    )
+}
+
+#[test]
+fn spindle_torus_does_not_divide_by_zero() {
+    assert!(spindle_torus(2.0, 3.0));
+    assert!(spindle_torus(3.0, 3.0));
+    assert!(!spindle_torus(10.0, 2.0));
+    // Spindeltorus (major 2 < minor 3), nur das äußere Band v ∈ [−1, 1]: Dort ist
+    // `major + minor·cos v ≥ 2 + 3·cos 1 > 0`, die Rohrkrümmung 1/3 gewinnt.
+    let s = torus_band(2.0, 3.0, -1.0, 1.0);
+    let torus = s
+        .faces
+        .iter()
+        .find(|(_, f)| matches!(f.surface, Surface::Torus { .. }))
+        .map(|(id, _)| id)
+        .expect("torus face");
+    let r = face_min_radius(&s, torus, &[], &never)
+        .unwrap()
+        .expect("curved face");
+    let radius = mm(&r);
+    assert!(radius.is_finite(), "{radius}");
+    assert!((radius - 3.0).abs() <= 1e-9, "{radius}");
+}
+
+/// Volltorus um die z-Achse ([`make_torus`]), davon der Teil `x > cut`:
+/// abgezogen wird ein Quader, der alles mit `x < cut` umfasst. Liefert den Körper und seine
+/// Torusfläche; die Begrenzung steckt nur in den Kanten, `patch` bleibt der ganze Torus.
+fn torus_cut_at_x(major: f64, minor: f64, cut: f64) -> (Solid, Id<Face>) {
+    let torus = make_torus(major, minor);
+    let big = 4.0 * (major + minor);
+    let b = k().make_box(DVec3::new(big, 2.0 * big, 2.0 * big)).unwrap();
+    let b = k()
+        .transform(
+            &b,
+            &DMat4::from_translation(DVec3::new(cut - big, -big, -big)),
+        )
+        .unwrap();
+    let s = k().boolean(&torus, &b, BoolOp::Difference).unwrap();
+    validate(&s).unwrap();
+    let tori: Vec<Id<Face>> = s
+        .faces
+        .iter()
+        .filter(|(_, f)| matches!(f.surface, Surface::Torus { .. }))
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(tori.len(), 1, "one torus face expected");
+    (s, tori[0])
+}
+
+/// Die gemeldete Stelle liegt auf der beschnittenen Fläche (innen oder auf dem Rand).
+fn assert_on_trimmed_face(s: &Solid, face: Id<Face>, r: &MinRadius) {
+    assert_eq!(r.face, face);
+    let g = face_geom(s, face);
+    let polys = face_polys(&g);
+    let uv = g.surface.project(r.point);
+    let p = g.surface.point(uv.0, uv.1);
+    assert!(
+        (p - r.point).length() < 1e-6,
+        "point {} off the surface",
+        r.point
+    );
+    let c = point_in_face_at(&g, &polys, r.point, uv, &Tolerance::default());
+    assert_ne!(
+        c,
+        Containment::Outside,
+        "point {} outside the face",
+        r.point
+    );
+}
+
+#[test]
+fn trimmed_torus_band_ignores_the_inner_equator() {
+    // Torus R 10, r 2; Fläche ist der Teil x > 5. Kleinster Radius des verbliebenen Teils:
+    // Rohrradius r = 2 (Hauptkrümmung 1/r). Die zweite Hauptkrümmung |cos v/(R + r·cos v)| ist
+    // überall höchstens 1/(R − r) = 1/8, also gewinnt r = 2; ein Radius aus dem Innenäquator
+    // (8) darf nicht gemeldet werden.
+    let (s, face) = torus_cut_at_x(10.0, 2.0, 5.0);
+    let r = face_min_radius(&s, face, &[], &never).unwrap().unwrap();
+    assert!((mm(&r) - 2.0).abs() <= 1e-9, "{r:?}");
+    assert_on_trimmed_face(&s, face, &r);
+}
+
+#[test]
+fn trimmed_torus_without_inner_equator_uses_the_edges() {
+    // Torus R 3, r 2 (Innenäquator: Radius R − r = 1 < r). Der Teil x > 2 enthält den
+    // Innenäquator nicht (dort ist der Achsabstand 1 < 2): Auf ihm gilt cos v > −1/2, also
+    // |cos v/(R + r·cos v)| < 1/4, und der Rohrradius 2 gewinnt. Aus `patch` (ganzer Torus)
+    // käme fälschlich 1.
+    let (s, face) = torus_cut_at_x(3.0, 2.0, 2.0);
+    let r = face_min_radius(&s, face, &[], &never).unwrap().unwrap();
+    assert!((mm(&r) - 2.0).abs() <= 1e-9, "{r:?}");
+    assert_on_trimmed_face(&s, face, &r);
 }
 
 #[test]
@@ -301,17 +452,13 @@ fn trimmed_nurbs_ignores_curvature_outside_the_face() {
         .unwrap()
         .expect("curved face");
     assert!(
-        r.radius <= inside * (1.0 + 1e-9) && r.radius >= 0.999 * inside,
+        mm(&r) <= inside * (1.0 + 1e-9) && mm(&r) >= 0.999 * inside,
         "radius {} vs fine {inside} at {} uv {:?}",
-        r.radius,
+        mm(&r),
         r.point,
         surface.project(r.point)
     );
-    assert!(
-        r.radius > 2.0 * whole,
-        "radius {} vs whole {whole}",
-        r.radius
-    );
+    assert!(mm(&r) > 2.0 * whole, "radius {} vs whole {whole}", mm(&r));
     // Das Maximum liegt im Inneren (flache Beule), nicht am Rand.
     assert!(r.point.x > 0.5 && r.point.x < 4.5, "{}", r.point);
 }
@@ -331,7 +478,7 @@ fn seeds_are_used_for_nurbs() {
     let seeded = face_min_radius(&s, f, &[DVec2::new(0.25, 0.5)], &never)
         .unwrap()
         .unwrap();
-    assert!(seeded.radius <= plain.radius * (1.0 + 1e-9));
+    assert!(mm(&seeded) <= mm(&plain) * (1.0 + 1e-9));
     let by_face = min_radius(&s, &[(f, vec![DVec2::new(0.25, 0.5)])], &never)
         .unwrap()
         .unwrap();

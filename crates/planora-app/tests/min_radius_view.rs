@@ -81,6 +81,28 @@ fn planar_bodies_report_flat() {
 }
 
 #[test]
+fn pointed_cone_reports_sharp_unless_a_radius_exists() {
+    let mut s = AppState::new();
+    s.create_cone(4.0, 8.0).unwrap();
+    let (_, bodies) = analyse_all(&mut s);
+    min_radius_cache::settle(&mut s);
+    // Nur die Spitze: „scharf“ statt 0 mm.
+    let status = min_radius_cache::status(&s, &bodies);
+    assert_eq!(status, RadiusStatus::Sharp);
+    assert_eq!(
+        min_radius_cache::radius_text(status),
+        planora_i18n::t("min-radius-value-sharp")
+    );
+    // Mit einem Zylinder dazu gewinnt dessen echter Radius gegen die Spitze.
+    s.create_cylinder(3.0, 10.0).unwrap();
+    let bodies = keys(&s);
+    s.document.add_min_radius(MinRadiusDef::new(bodies.clone()));
+    min_radius_cache::settle(&mut s);
+    let status = min_radius_cache::status(&s, &bodies);
+    assert!((radius_of(status) - 3.0).abs() < 1e-9, "{status:?}");
+}
+
+#[test]
 fn several_bodies_take_the_minimum() {
     let mut s = AppState::new();
     s.create_cylinder(5.0, 10.0).unwrap();

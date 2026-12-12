@@ -603,3 +603,34 @@ fn nurbs_cylinder_has_the_curvature_of_the_analytic_one() {
         }
     }
 }
+
+#[test]
+fn spindle_torus_iso_lines_have_finite_teeth() {
+    // Spindeltorus major 2 < minor 3 (auf der Achse bei cos v = −2/3, v ≈ ±2,30), Band
+    // v ∈ [−2,2; 2,2] knapp davor, oben und unten waagerecht zur Achse geschlossen.
+    let (major, minor, end) = (2.0, 3.0, 2.2_f64);
+    let at = |v: f64| DVec2::new(major + minor * v.cos(), minor * v.sin());
+    let s = revolved(
+        DVec2::new(0.0, at(-end).y),
+        vec![
+            Segment::Line { to: at(-end) },
+            Segment::Arc {
+                center: DVec2::new(major, 0.0),
+                sweep: 2.0 * end,
+            },
+            Segment::Line {
+                to: DVec2::new(0.0, at(end).y),
+            },
+        ],
+    );
+    let f = face_of_kind(&s, SurfaceKind::Torus);
+    let it = iso(&s, f, comb_params(IsoUv::Both));
+    for dir in [IsoDirection::U, IsoDirection::V] {
+        let samples = comb_kappas(&it, dir);
+        assert!(!samples.is_empty(), "{dir:?}: comb samples");
+        for (at, kappa) in samples {
+            assert!(kappa.is_finite(), "{dir:?}: tooth {kappa} at {at:?}");
+            assert!(at.is_finite(), "{dir:?}: tooth at {at:?}");
+        }
+    }
+}

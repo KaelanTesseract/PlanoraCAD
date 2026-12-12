@@ -325,3 +325,43 @@ fn degenerate_points_are_not_finite() {
     assert!(c.max_abs() >= c.min_abs());
     assert!(!cone().curvature(0.0, -CONE_RADIUS / CONE_SLOPE).is_finite());
 }
+
+#[test]
+fn spindle_torus_curvature_is_finite_or_nan_never_inf() {
+    // Spindeltorus (major 2 < minor 3) und Horntorus (major = minor = 3, bei v = π genau auf der
+    // Achse): Wo `major + minor·cos v` verschwindet, ist der Punkt entartet (NaN), sonst endlich.
+    for (major, minor) in [(2.0, 3.0), (3.0, 3.0)] {
+        let torus = Surface::Torus {
+            frame: oblique_frame(),
+            major,
+            minor,
+        };
+        // 99 Rasterpunkte und genau die Stelle auf der Achse (Horntorus: v = π).
+        let mut points: Vec<(f64, f64)> = (0..99)
+            .map(|i| (0.37 * i as f64, -PI + 2.0 * PI * (i % 33) as f64 / 33.0))
+            .collect();
+        points.push((0.3, (-major / minor).acos()));
+        points.push((0.3, PI));
+        for (u, v) in points {
+            let c = torus.curvature(u, v);
+            for (name, k) in [
+                ("k1", c.k1),
+                ("k2", c.k2),
+                ("gauss", c.gauss),
+                ("mean", c.mean),
+            ] {
+                assert!(
+                    !k.is_infinite(),
+                    "{name} infinite at ({u}, {v}) on torus {major}/{minor}: {c:?}"
+                );
+            }
+            let w = major + minor * v.cos();
+            if w.abs() <= 1e-6 * (major + minor) {
+                assert!(
+                    !c.is_finite(),
+                    "degenerate point ({u}, {v}) must be NaN: {c:?}"
+                );
+            }
+        }
+    }
+}

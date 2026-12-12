@@ -4724,6 +4724,7 @@ section-contour-partial = Genaue Kontur für { $n ->
 section-contour-pending = Genaue Kontur wird berechnet …
 min-radius-computing = wird berechnet …
 min-radius-failed = Berechnung fehlgeschlagen
+min-radius-value-sharp = scharf
 analysis-title = Schwerpunkt
 analysis-bodies = Körper
 analysis-pick-bodies = Körper in der Ansicht oder im Browser anklicken.

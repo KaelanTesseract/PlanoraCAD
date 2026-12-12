@@ -7,6 +7,7 @@ use crate::edge_comb::{Jet, comb_piece};
 use crate::isoparametric::{FULL_TURN, IsoDirection, IsoLine, IsoRange, aligned_polys, range_of};
 use crate::surface_project::ProjectError;
 use planora_kernel::boolean::{FaceGeom, face_geom, face_polys};
+use planora_kernel::curvature::torus_on_axis;
 use planora_kernel::topology::Face;
 use planora_kernel::{Id, Solid, Surface, UvRect};
 use planora_math::{DVec3, Frame, Tolerance};
@@ -324,9 +325,16 @@ fn iso_jet(surface: &Surface, dir: IsoDirection, (u, v): (f64, f64)) -> Jet {
         } => {
             let (r, (sin, cos)) = (radial(frame, u), v.sin_cos());
             let w = major + minor * cos;
+            // Spindeltorus auf der Achse: entartet, die Kammstelle entfällt (nicht endliche
+            // Tangente, siehe `comb_piece`).
+            let su = if torus_on_axis(*major, *minor, v) {
+                DVec3::NAN
+            } else {
+                around(frame, u) * w
+            };
             (
                 surface.point(u, v),
-                around(frame, u) * w,
+                su,
                 (frame.z * cos - r * sin) * *minor,
                 -r * w,
                 -(r * cos + frame.z * sin) * *minor,

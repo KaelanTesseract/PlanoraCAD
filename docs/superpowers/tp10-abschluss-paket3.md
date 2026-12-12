@@ -23,7 +23,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (Zebra 10e ab Z. 4216,
 |---|---|---|---|
 | offene-punkte.md:4220 | Analysen nicht in der Plugin-Schnittstelle 1.0 | – | verschoben nach Plug-in-Schnittstelle (nach 1.1) |
 | offene-punkte.md:4221 | Pole und Spitzen: Normale aus dem Netz statt Grenzwert | P3-1 | offen |
-| offene-punkte.md:4222 | Spindeltorus hat keine eigene Entartungsprüfung | P3-2 | offen |
+| offene-punkte.md:4222 | Spindeltorus hat keine eigene Entartungsprüfung | P3-2 | erledigt (TP 10 Paket 3, Task 3) |
 | offene-punkte.md:4223 | Name „Zebra{n}“ zählt gemeinsam mit anderen Analysen | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4224 | Ohne Speicherpuffer wird die Normale nur genähert gelesen | P3-3 | offen |
 | offene-punkte.md:4225 | NURBS-Auswertung: Grad, Steuerpunkte und Knoten begrenzt | P3-4 | offen |
@@ -35,7 +35,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (Zebra 10e ab Z. 4216,
 | offene-punkte.md:4231 | Ältere Zebra-Analyse bearbeiten: Vorschau bei Überschneidung leer | P3-10 | offen |
 | offene-punkte.md:4232 | Menüeintrag Zebra nutzt das Symbol Distance | P3-11 | offen |
 | offene-punkte.md:4233 | Festlegungen der Spec zum Gegenlesen (Streifenbild, Qualität) | Handtest Paket 3 | Entscheidung, kein offener Punkt (Gegenlesen im Handtest) |
-| offene-punkte.md:4237 | Spitzer Kegel meldet 0 mm statt „scharf“ | S-10f-1 | offen |
+| offene-punkte.md:4237 | Spitzer Kegel meldet 0 mm statt „scharf“ | S-10f-1 | erledigt (TP 10 Paket 3, Task 3) |
 | offene-punkte.md:4238 | Krümmungsanalysen nicht in der Plugin-Schnittstelle 1.0 | – | verschoben nach Plug-in-Schnittstelle (nach 1.1) |
 | offene-punkte.md:4239 | Palette und Formeln der Krümmungskarte nicht bestätigt | Z-10f-2 | erledigt (bestätigt, Task 2) |
 | offene-punkte.md:4240 | Gauß-Formel mit Skala und Raumdiagonale | – | Entscheidung, kein offener Punkt |
@@ -49,7 +49,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (Zebra 10e ab Z. 4216,
 | offene-punkte.md:4248 | NURBS-Pol je Pixel grau, wie beim Zebra | P3-1 | offen |
 | offene-punkte.md:4249 | Kleinster Radius bei NURBS nur über Raster, ohne Schranke | P3-12 | offen |
 | offene-punkte.md:4250 | Gescheiterter Minimalradius-Auftrag zeigt Fehler bis zur Modelländerung | Z-10f-1 | offen |
-| offene-punkte.md:4251 | Torus-Radius zählt nur Kandidaten im Flächenbereich | P3-13 | offen |
+| offene-punkte.md:4251 | Torus-Radius zählt nur Kandidaten im Flächenbereich | P3-13 | erledigt (TP 10 Paket 3, Task 3) |
 | offene-punkte.md:4252 | GL-Rückfall und Netzkörper zeigen die Krümmung grau | P3-3, P3-14 | offen |
 | offene-punkte.md:4253 | Kleinster Radius auch bei ausgeblendeter Analyse sichtbar | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4254 | Höchstens 32 Flächenanalysen zugleich, gemeinsam gezählt | P3-5 | offen |
@@ -108,7 +108,7 @@ Einträge aus der Spec (Z. 74 bis 77), die zu diesem Paket gehören:
 
 | Quelle (Datei:Zeile) | Kurztext | Paket-Punkt | Status |
 |---|---|---|---|
-| tp10-abschluss-design.md:75 | Spitzer Kegel meldet „scharf“ statt 0 mm | S-10f-1 | offen |
+| tp10-abschluss-design.md:75 | Spitzer Kegel meldet „scharf“ statt 0 mm | S-10f-1 | erledigt (TP 10 Paket 3, Task 3) |
 | tp10-abschluss-design.md:76 | Radien in Dokumenteinheit, nach der Fusion-Regel | S-10f-2 | offen |
 | tp10-abschluss-design.md:77 | Vorzeichenregeln der Richtung in der Doku belegt | S-10g-1 | offen |
 

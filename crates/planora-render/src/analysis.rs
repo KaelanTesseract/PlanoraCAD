@@ -8,6 +8,7 @@ use crate::scene::{BodyStyle, Highlight, Palette, Pick, face_look};
 use bytemuck::{Pod, Zeroable};
 use egui_wgpu::wgpu;
 use glam::Vec3;
+use planora_kernel::curvature::{spindle_torus, torus_on_axis};
 use planora_kernel::{NurbsSurfaceData, Solid, Surface};
 use planora_math::{DVec2, DVec3, Frame};
 use planora_mesh::Mesh;
@@ -841,13 +842,13 @@ fn add_faces(
 }
 
 /// Zahl der Flächen des Körpers, deren Krümmung (`Face::curvature`) an mindestens einem ihrer
-/// Netzpunkte nicht endlich ist (NURBS-Pol, Kegelspitze); die GPU zeichnet dort grau (dieselben
-/// Schwellen). Netzkörper und ausgeblendete Körper: 0.
+/// Netzpunkte nicht endlich ist (NURBS-Pol, Kegelspitze, Spindeltorus auf der Achse); die GPU
+/// zeichnet dort grau (dieselben Schwellen). Netzkörper und ausgeblendete Körper: 0.
 ///
-/// Geprüft werden nur Kegel und NURBS (Preflight N16, läuft im UI-Faden): Ebene, Zylinder,
-/// analytische Kugel und Torus sind per Festlegung nie entartet. Beim Kegel hängt die Krümmung
-/// nur von `v` ab, darum reichen die Netzpunkte mit kleinstem und größtem `v` (die Spitze liegt
-/// am Rand des Bereichs).
+/// Geprüft werden nur Kegel, Spindeltori und NURBS (Preflight N16, läuft im UI-Faden): Ebene,
+/// Zylinder, analytische Kugel und Ringtorus sind per Festlegung nie entartet. Beim Kegel hängt
+/// die Krümmung nur von `v` ab, darum reichen die Netzpunkte mit kleinstem und größtem `v` (die
+/// Spitze liegt am Rand des Bereichs).
 pub fn degenerate_curvature_faces(body: &AnalysisBody<'_>) -> usize {
     let mesh = body.mesh;
     let Some(solid) = body.solid else {
@@ -883,6 +884,9 @@ pub fn degenerate_curvature_faces(body: &AnalysisBody<'_>) -> usize {
                         .chain(highest)
                         .any(|uv| degenerate(face, uv))
                 }
+                Surface::Torus { major, minor, .. } if spindle_torus(*major, *minor) => {
+                    uvs.into_iter().any(|uv| degenerate(face, uv))
+                }
                 Surface::Nurbs(_) => uvs.into_iter().any(|uv| degenerate(face, uv)),
                 _ => false,
             }
@@ -891,7 +895,7 @@ pub fn degenerate_curvature_faces(body: &AnalysisBody<'_>) -> usize {
 }
 
 /// Liegt der Flächenparameter `uv` (Kernel-Parameter) auf einer Entartung, an der ein Punkt zu
-/// allen `u` gehört (Kugelpol, Kegelspitze, Pol einer NURBS-Fläche)?
+/// allen `u` gehört (Kugelpol, Kegelspitze, Spindeltorus auf der Achse, Pol einer NURBS-Fläche)?
 fn is_singular(surface: &Surface, uv: DVec2) -> bool {
     match surface {
         Surface::Sphere { .. } => uv.y.cos().abs() < 1e-9,
@@ -899,6 +903,7 @@ fn is_singular(surface: &Surface, uv: DVec2) -> bool {
             let r = radius + slope * uv.y;
             r.abs() <= 1e-9 * radius.abs().max((slope * uv.y).abs())
         }
+        Surface::Torus { major, minor, .. } => torus_on_axis(*major, *minor, uv.y),
         Surface::Nurbs(d) => d.surface().normal(uv.x, uv.y) == DVec3::ZERO,
         _ => false,
     }

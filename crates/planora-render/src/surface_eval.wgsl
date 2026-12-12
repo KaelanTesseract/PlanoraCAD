@@ -480,7 +480,8 @@ fn wrap_angle(a: f32) -> f32 {
 // Krümmung der Zeile `f` bei `uv` (bei NURBS verschobene Parameter), bezogen auf die nach außen
 // zeigende Normale. Analytisch geschlossen; NURBS aus dem Formoperator I⁻¹·II (Eigenwerte wie im
 // Kernel, nicht über H² − K: das löscht sich an Nabelpunkten in f32 zu stark aus). Pol- und
-// Winkeltest wie `normal_of`, Kegelspitze wie `APEX_RATIO`; Netzzeilen sind ungültig.
+// Winkeltest wie `normal_of`, Kegelspitze wie `APEX_RATIO`, Torus auf der Achse wie
+// `DEGENERATE_SIN`; Netzzeilen sind ungültig.
 fn curvature_of(f: GpuFace, uv: vec2<f32>) -> CurvEval {
     switch f.kind {
         case FACE_PLANE: {
@@ -501,7 +502,13 @@ fn curvature_of(f: GpuFace, uv: vec2<f32>) -> CurvEval {
         }
         case FACE_TORUS: {
             let c = cos(wrap_angle(uv.y));
-            return curv_result(1.0 / f.b, c / (f.a + f.b * c), f.sign);
+            let w = f.a + f.b * c;
+            // Spindel-/Horntorus auf der Achse: entartet wie die Kegelspitze (wie
+            // `planora_kernel::curvature::torus_on_axis`).
+            if !(abs(w) > DEGENERATE_SIN * (abs(f.a) + abs(f.b))) {
+                return curv_invalid();
+            }
+            return curv_result(1.0 / f.b, c / w, f.sign);
         }
         case FACE_NURBS: {
             if f.nurbs_dims.x > MAX_GPU_DEGREE || f.nurbs_dims.y > MAX_GPU_DEGREE {
