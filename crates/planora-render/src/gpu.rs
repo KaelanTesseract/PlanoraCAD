@@ -610,10 +610,42 @@ struct Uniforms {
 /// Ein Bild wollte eine Analyse zeichnen, deren Pipeline noch im Hintergrund entsteht.
 static ANALYSIS_WAITING: AtomicBool = AtomicBool::new(false);
 
+/// Der Hintergrund-Bau der Analyse-Pipeline ist gescheitert (Fehler der Grafikkarte, Panik oder
+/// kein Faden): die Analyse ist auf dieser Grafikkarte nicht verfügbar.
+static ANALYSIS_FAILED: AtomicBool = AtomicBool::new(false);
+
 /// Wartet die Analyse gerade auf ihre Pipeline? Die App zeigt dann einen Hinweis.
 pub fn analysis_pipeline_waiting() -> bool {
     ANALYSIS_WAITING.load(Ordering::Relaxed)
 }
+
+/// Ist der Bau der Analyse-Pipeline gescheitert? Die App zeigt dann „nicht verfügbar“.
+pub fn analysis_pipeline_failed() -> bool {
+    ANALYSIS_FAILED.load(Ordering::Relaxed)
+}
+
+/// Merkt den gescheiterten Bau: nicht mehr „wartet“, sondern „fehlgeschlagen“.
+fn mark_analysis_failed(reason: &str) {
+    crate::protokoll::warn(&format!("analysis pipelines not available: {reason}"));
+    ANALYSIS_FAILED.store(true, Ordering::Relaxed);
+    ANALYSIS_WAITING.store(false, Ordering::Relaxed);
+}
+
+/// Absichtlicher Fehler im Hintergrund-Bau (nur Tests, [`GpuScene::inject_analysis_fault`]).
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnalysisBuildFault {
+    /// Ein Shader ohne die Einstiegspunkte der Analyse: wgpu meldet einen Validierungsfehler.
+    InvalidShader,
+    /// Der Bau bricht mit einer Panik ab.
+    Panic,
+}
+
+/// Neuzeichnen anfordern, wenn der Hintergrund-Bau endet (fertig oder gescheitert).
+pub type OnReady = Arc<dyn Fn() + Send + Sync>;
+
+/// Nur ein Faden schreibt zugleich die Cache-Datei (Analyse-Faden und Kappen-Faden).
+static SAVE: Mutex<()> = Mutex::new(());
 
 /// Datei des Pipeline-Caches dieses Adapters unter `base`; nur unter Vulkan gibt es einen
 /// Schlüssel ([`wgpu::util::pipeline_cache_key`]), sonst `None` (kein Cache).
@@ -725,6 +757,7 @@ impl PipelineCacheFile {
     /// Schreibt den Cache über eine Temp-Datei und Umbenennen, aber nur, wenn er sich gegenüber
     /// der geladenen Datei geändert hat; Fehler nur ins Protokoll.
     pub fn save(&self) {
+        let _one_at_a_time = SAVE.lock().unwrap_or_else(|e| e.into_inner());
         let Some(data) = self.data() else {
             return;
         };
@@ -951,8 +984,10 @@ pub struct GpuScene {
     analysis_pipelines: Option<AnalysisPipelines>,
     /// Übergabe vom Hintergrund-Faden an das nächste Bild.
     analysis_slot: Arc<Mutex<Option<AnalysisPipelines>>>,
-    /// Der Hintergrund-Bau läuft oder ist fertig (nur einmal starten).
+    /// Der Hintergrund-Bau läuft, ist fertig oder gescheitert (nur einmal starten).
     analysis_build_started: bool,
+    /// Nur Tests: der Hintergrund-Bau bricht mit einer Panik ab ([`AnalysisBuildFault::Panic`]).
+    analysis_panic_for_tests: bool,
     /// Querschnitts-Pipelines, im ersten Bild mit Schnitt gebaut.
     cap_pipelines: Option<CapPipelines>,
     /// Pipeline-Cache auf der Platte (nur Vulkan, [`PipelineCacheFile`]).
@@ -1016,11 +1051,45 @@ pub struct GpuScene {
     too_large_reported: Option<u64>,
 }
 
+/// Baut die Analyse-Pipelines im Hintergrund-Faden. Fehler der Grafikkarte fängt ein eigener
+/// Fehlerbereich (sonst bräche der Standard-Fehlerhandler das Programm ab), eine Panik fängt
+/// `catch_unwind`; beides kommt als englischer Text zurück.
+fn build_analysis_guarded(
+    source: &LazySource,
+    device: &wgpu::Device,
+    file: Option<&PipelineCacheFile>,
+    panic_for_tests: bool,
+) -> Result<AnalysisPipelines, String> {
+    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if panic_for_tests {
+            panic!("injected analysis build panic (test)");
+        }
+        source.build_analysis(device, file.map(|c| &c.cache))
+    }));
+    // Umgekehrte Reihenfolge des Anlegens.
+    let memory = pollster::block_on(memory.pop());
+    let validation = pollster::block_on(validation.pop());
+    let built = built.map_err(|panic| {
+        let text = panic
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| panic.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "unknown panic".to_string());
+        format!("build panicked: {text}")
+    })?;
+    match memory.or(validation) {
+        Some(e) => Err(format!("GPU error: {e}")),
+        None => Ok(built),
+    }
+}
+
 impl GpuScene {
     /// Legt die Start-Pipelines an, hinterlegt sie in den Callback-Ressourcen von egui und startet
     /// den Hintergrund-Bau der Analyse (`repaint` meldet dessen Ende). Liefert, ob die Analyse
     /// genaue Normalen rechnet ([`exact_from`]).
-    pub fn install(render_state: &egui_wgpu::RenderState, repaint: Box<dyn Fn() + Send>) -> bool {
+    pub fn install(render_state: &egui_wgpu::RenderState, repaint: OnReady) -> bool {
         let exact = exact_from(&render_state.adapter, &render_state.device);
         let cache = pipeline_cache_dir().and_then(|base| {
             PipelineCacheFile::open(
@@ -1414,6 +1483,7 @@ impl GpuScene {
             analysis_pipelines: None,
             analysis_slot: Arc::new(Mutex::new(None)),
             analysis_build_started: false,
+            analysis_panic_for_tests: false,
             cap_pipelines: None,
             pipeline_cache,
             uniform_buffer,
@@ -1903,19 +1973,19 @@ impl GpuScene {
         if cb.section.is_some() {
             self.ensure_caps(device);
         }
-        // Die Analyse-Pipeline kommt aus dem Hintergrund; bis dahin zeichnet das Bild alle Körper
-        // normal und die App zeigt einen Hinweis. Nie warten.
+        // Die Analyse-Pipeline kommt aus dem Hintergrund ([`GpuScene::install`]); bis dahin
+        // zeichnet das Bild alle Körper normal und die App zeigt einen Hinweis. Nie warten. Ist
+        // der Bau gescheitert, bleibt es dabei und der Hinweis lautet „nicht verfügbar“.
         self.poll_analysis();
         let draw = if self.analysis_pipelines.is_some() {
             cb.analysis.as_ref()
         } else {
-            if cb.analysis.is_some() && !self.analysis_build_started {
-                self.spawn_analysis_build(device, Box::new(|| {}));
-            }
             None
         };
         ANALYSIS_WAITING.store(
-            cb.analysis.is_some() && self.analysis_pipelines.is_none(),
+            cb.analysis.is_some()
+                && self.analysis_pipelines.is_none()
+                && !analysis_pipeline_failed(),
             Ordering::Relaxed,
         );
         let access_commands = self.update_analysis(device, queue, draw);
@@ -2079,8 +2149,14 @@ impl GpuScene {
         }
         let cache = self.pipeline_cache.as_ref().map(|c| &c.cache);
         self.cap_pipelines = Some(self.lazy_source.build_caps(device, cache));
-        if let Some(file) = &self.pipeline_cache {
-            file.save();
+        // Die Datei schreibt ein kurzer Faden, nie das Bild.
+        if let Some(file) = self.pipeline_cache.clone() {
+            let spawned = std::thread::Builder::new()
+                .name("planora-pipeline-cache".into())
+                .spawn(move || file.save());
+            if let Err(e) = spawned {
+                crate::protokoll::warn(&format!("pipeline cache: thread not started: {e}"));
+            }
         }
     }
 
@@ -2093,9 +2169,9 @@ impl GpuScene {
     }
 
     /// Startet den Bau der Analyse- und Zugänglichkeits-Pipeline in einem Hintergrund-Faden
-    /// (einmal). `on_ready` läuft danach im Faden und fordert das Neuzeichnen an. Der Cache wird
-    /// ebenfalls dort geschrieben, nie im Bild.
-    pub fn spawn_analysis_build(&mut self, device: &wgpu::Device, on_ready: Box<dyn Fn() + Send>) {
+    /// (einmal). `on_ready` läuft danach im Faden und fordert das Neuzeichnen an, auch wenn der
+    /// Bau scheitert. Der Cache wird ebenfalls dort geschrieben, nie im Bild.
+    pub fn spawn_analysis_build(&mut self, device: &wgpu::Device, on_ready: OnReady) {
         self.spawn_inner(device, None, on_ready);
     }
 
@@ -2106,40 +2182,73 @@ impl GpuScene {
         &mut self,
         device: &wgpu::Device,
         gate: std::sync::mpsc::Receiver<()>,
-        on_ready: Box<dyn Fn() + Send>,
+        on_ready: OnReady,
     ) {
         self.spawn_inner(device, Some(gate), on_ready);
+    }
+
+    /// Nur Tests: lässt den folgenden Hintergrund-Bau absichtlich scheitern.
+    #[doc(hidden)]
+    pub fn inject_analysis_fault(&mut self, device: &wgpu::Device, fault: AnalysisBuildFault) {
+        match fault {
+            AnalysisBuildFault::InvalidShader => {
+                // Gültiges WGSL, aber ohne `vs_analysis`/`fs_analysis`.
+                self.lazy_source.analysis_shader =
+                    device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                        label: Some("planora-analysis-broken"),
+                        source: wgpu::ShaderSource::Wgsl(
+                            "@compute @workgroup_size(1) fn unused() {}".into(),
+                        ),
+                    });
+            }
+            AnalysisBuildFault::Panic => self.analysis_panic_for_tests = true,
+        }
     }
 
     fn spawn_inner(
         &mut self,
         device: &wgpu::Device,
         gate: Option<std::sync::mpsc::Receiver<()>>,
-        on_ready: Box<dyn Fn() + Send>,
+        on_ready: OnReady,
     ) {
         if self.analysis_build_started {
             return;
         }
-        self.analysis_build_started = true;
+        ANALYSIS_FAILED.store(false, Ordering::Relaxed);
         let (source, device) = (self.lazy_source.clone(), device.clone());
         let file = self.pipeline_cache.clone();
         let slot = Arc::clone(&self.analysis_slot);
+        let panic_for_tests = self.analysis_panic_for_tests;
+        let ready = Arc::clone(&on_ready);
         let spawned = std::thread::Builder::new()
             .name("planora-analysis-pipelines".into())
             .spawn(move || {
                 if let Some(gate) = gate {
                     let _ = gate.recv();
                 }
-                let cache = file.as_ref().map(|c| &c.cache);
-                let built = source.build_analysis(&device, cache);
-                *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(built);
-                if let Some(file) = &file {
-                    file.save();
+                match build_analysis_guarded(&source, &device, file.as_ref(), panic_for_tests) {
+                    Ok(built) => {
+                        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(built);
+                        // Das nächste Bild übernimmt sie; bis dahin keinen Hinweis mehr (sonst
+                        // bliebe er etwa im Zeichnungs-Tab stehen, wo kein Bild der Modellansicht
+                        // ihn zurücknimmt).
+                        ANALYSIS_WAITING.store(false, Ordering::Relaxed);
+                        if let Some(file) = &file {
+                            file.save();
+                        }
+                    }
+                    Err(reason) => mark_analysis_failed(&reason),
                 }
-                on_ready();
+                ready();
             });
-        if let Err(e) = spawned {
-            crate::protokoll::warn(&format!("analysis pipelines: thread not started: {e}"));
+        match spawned {
+            Ok(_) => self.analysis_build_started = true,
+            Err(e) => {
+                // Ohne Faden gibt es keine Analyse; nicht bei jedem Bild neu versuchen.
+                self.analysis_build_started = true;
+                mark_analysis_failed(&format!("thread not started: {e}"));
+                on_ready();
+            }
         }
     }
 

@@ -1581,11 +1581,13 @@ fn status_line_of(app: &PlanoraApp, now: f64) -> (String, egui::Color32) {
             crate::plugin_status::level_color(e.level, p),
         );
     }
-    // Die Analyse wartet auf ihre Pipeline (Hintergrund-Bau nach dem Start): Hinweis statt einer
-    // scheinbar tauben Analyse, solange keine Meldung dasteht.
-    if state.message.is_none() && planora_render::gpu::analysis_pipeline_waiting() {
+    // Die Analyse wartet auf ihre Pipeline (Hintergrund-Bau nach dem Start) oder ihr Bau ist
+    // gescheitert: Hinweis statt einer scheinbar tauben Analyse, solange keine Meldung dasteht.
+    if state.message.is_none()
+        && let Some(hint) = crate::zebra::current_pipeline_hint()
+    {
         let p = theme::palette(state.dark);
-        return (tr!("status-analysis-preparing"), p.text_secondary);
+        return (hint, p.text_secondary);
     }
     status_line(state, state.dark)
 }

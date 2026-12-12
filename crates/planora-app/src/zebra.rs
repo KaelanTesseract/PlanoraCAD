@@ -550,9 +550,34 @@ pub fn upload_hints(state: &AppState) -> Vec<String> {
     hints
 }
 
-/// Zeigt [`upload_hints`] als schwache Zeilen im Fenster (unter den übrigen Hinweisen).
+/// Hinweis zur Analyse-Pipeline aus dem Hintergrund-Bau ([`planora_render::gpu`]): gescheitert
+/// geht vor „wird vorbereitet“; sonst keiner.
+pub fn pipeline_hint(waiting: bool, failed: bool) -> Option<String> {
+    if failed {
+        Some(tr!("status-analysis-unavailable"))
+    } else if waiting {
+        Some(tr!("status-analysis-preparing"))
+    } else {
+        None
+    }
+}
+
+/// [`pipeline_hint`] mit dem aktuellen Stand der Grafik.
+pub(crate) fn current_pipeline_hint() -> Option<String> {
+    pipeline_hint(
+        planora_render::gpu::analysis_pipeline_waiting(),
+        planora_render::gpu::analysis_pipeline_failed(),
+    )
+}
+
+/// Zeigt den Hinweis zur Analyse-Pipeline ([`current_pipeline_hint`]) und [`upload_hints`] als
+/// schwache Zeilen im Fenster (unter den übrigen Hinweisen). Die Pipeline steht auch hier, weil
+/// eine andere Meldung der Statuszeile sie verdecken kann.
 pub(crate) fn show_upload_hints(ui: &mut egui::Ui, state: &AppState) {
-    for text in upload_hints(state) {
+    for text in current_pipeline_hint()
+        .into_iter()
+        .chain(upload_hints(state))
+    {
         ui.add_space(crate::theme::SPACE_1);
         ui.add(egui::Label::new(egui::RichText::new(text).weak()).wrap());
     }

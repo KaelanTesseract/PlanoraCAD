@@ -2295,7 +2295,7 @@ fn analysis_pipeline_is_built_in_the_background() {
     scene.spawn_analysis_build_gated(
         &device,
         gate,
-        Box::new(move || flag.store(true, std::sync::atomic::Ordering::SeqCst)),
+        std::sync::Arc::new(move || flag.store(true, std::sync::atomic::Ordering::SeqCst)),
     );
     let mut resources = egui_wgpu::CallbackResources::default();
     resources.insert(scene);
@@ -2332,14 +2332,111 @@ fn analysis_pipeline_is_built_in_the_background() {
         assert!(analysis_pipeline_waiting(), "the app must show the hint");
     }
     open.send(()).expect("the build thread is waiting");
-    while !ready.load(std::sync::atomic::Ordering::SeqCst) {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    wait_for(&ready);
+    // Schlussreview A3: Der Faden nimmt den Hinweis selbst zurück, auch ohne weiteres Bild der
+    // Modellansicht (etwa im Zeichnungs-Tab).
+    assert!(
+        !analysis_pipeline_waiting(),
+        "the build thread clears the hint itself"
+    );
     submit(&mut resources);
     let scene = resources.get::<GpuScene>().expect("scene resource");
     assert!(scene.has_analysis_pipeline(), "taken over after the build");
     assert!(scene.has_analysis(), "uploaded as soon as it is there");
     assert!(!analysis_pipeline_waiting(), "the hint is gone");
+}
+
+/// Wartet, bis der Hintergrund-Bau `ready` setzt; nach 120 s bricht der Test ab, statt ewig zu
+/// hängen.
+fn wait_for(ready: &std::sync::atomic::AtomicBool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while !ready.load(std::sync::atomic::Ordering::SeqCst) {
+        if std::time::Instant::now() > deadline {
+            panic!("analysis build did not finish");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// Schlussreview A1: Scheitert der Hintergrund-Bau (Fehler im Fehlerbereich oder Panik), meldet
+/// die Szene „fehlgeschlagen“ statt endlos „wartet“, ruft `on_ready` und zeichnet weiter ohne
+/// Analyse.
+fn failed_build_is_reported(fault: planora_render::gpu::AnalysisBuildFault) {
+    use egui_wgpu::CallbackTrait;
+    use planora_render::gpu::{analysis_pipeline_failed, analysis_pipeline_waiting};
+    let Some((adapter, device, queue)) = gpu() else {
+        return;
+    };
+    let _serial = gpu_lock();
+    let exact = exact_from(&adapter, &device);
+    let mut scene = GpuScene::new_cached(&device, wgpu::TextureFormat::Rgba8UnormSrgb, exact, None);
+    scene.inject_analysis_fault(&device, fault);
+    let (open, gate) = std::sync::mpsc::channel();
+    let ready = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = ready.clone();
+    scene.spawn_analysis_build_gated(
+        &device,
+        gate,
+        std::sync::Arc::new(move || flag.store(true, std::sync::atomic::Ordering::SeqCst)),
+    );
+    let mut resources = egui_wgpu::CallbackResources::default();
+    resources.insert(scene);
+    let screen = egui_wgpu::ScreenDescriptor {
+        size_in_pixels: [64, 64],
+        pixels_per_point: 1.0,
+    };
+    let data = AnalysisData {
+        vertices: vec![bytemuck::Zeroable::zeroed(); 3],
+        indices: vec![0, 1, 2],
+        bodies: vec![0],
+        body_fallbacks: vec![(0, 0)],
+        ..AnalysisData::default()
+    };
+    let frame = frame_with(planora_render::gpu::AnalysisDraw {
+        data: std::sync::Arc::new(data),
+        geometry_version: 1,
+        look_version: 1,
+        params: vec![bytemuck::Zeroable::zeroed()],
+        access: None,
+    });
+    let submit = |resources: &mut egui_wgpu::CallbackResources| {
+        let mut encoder =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        let extra = frame.prepare(&device, &queue, &screen, &mut encoder, resources);
+        queue.submit(extra.into_iter().chain([encoder.finish()]));
+    };
+    submit(&mut resources);
+    assert!(analysis_pipeline_waiting(), "waiting while the build runs");
+    assert!(
+        !analysis_pipeline_failed(),
+        "not failed before the build ran"
+    );
+    open.send(()).expect("the build thread is waiting");
+    wait_for(&ready);
+    assert!(analysis_pipeline_failed(), "the failed build is reported");
+    assert!(!analysis_pipeline_waiting(), "failed, not waiting");
+    submit(&mut resources);
+    let scene = resources.get::<GpuScene>().expect("scene resource");
+    assert!(!scene.has_analysis_pipeline(), "nothing taken over");
+    assert!(!scene.has_analysis(), "no upload without the pipeline");
+    assert!(
+        analysis_pipeline_failed(),
+        "still failed after the next frame"
+    );
+    assert!(
+        !analysis_pipeline_waiting(),
+        "the next frame keeps the hint off"
+    );
+}
+
+#[test]
+fn analysis_build_with_a_gpu_error_is_reported_as_failed() {
+    failed_build_is_reported(planora_render::gpu::AnalysisBuildFault::InvalidShader);
+}
+
+#[test]
+fn analysis_build_with_a_panic_is_reported_as_failed() {
+    failed_build_is_reported(planora_render::gpu::AnalysisBuildFault::Panic);
 }
 
 /// Task 12 Fix 4: Eine kaputte oder fremde Cache-Datei darf nie einen Panic auslösen; es gibt

@@ -54,7 +54,7 @@ fn scene_pipelines_build_time() {
     let analysis = Instant::now();
     scene.spawn_analysis_build(
         &device,
-        Box::new(move || {
+        std::sync::Arc::new(move || {
             let _ = done.send(());
         }),
     );

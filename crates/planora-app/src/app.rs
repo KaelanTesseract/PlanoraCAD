@@ -300,7 +300,7 @@ impl PlanoraApp {
         // Ob die Analyse (Zebra) genaue Normalen rechnet; der Dialog weist sonst darauf hin.
         let analysis_exact = GpuScene::install(render_state, {
             let ctx = cc.egui_ctx.clone();
-            Box::new(move || ctx.request_repaint())
+            std::sync::Arc::new(move || ctx.request_repaint())
         });
         crate::build_info::set_gpu(crate::build_info::gpu_from_adapter(
             &render_state.adapter.get_info(),
