@@ -2692,6 +2692,22 @@ mod tests {
         for name in ["vs_world_stroke", "fs_world_stroke"] {
             assert!(entries.contains(&name), "Einstiegspunkt {name} fehlt");
         }
+        // Die im Shader wiederholten Konstanten müssen zu den Rust-Werten passen.
+        let source = include_str!("world_stroke.wgsl");
+        for line in [
+            format!(
+                "const STROKE_FEATHER_PX: f32 = {};",
+                crate::STROKE_FEATHER_PX
+            ),
+            format!("const W_EPSILON: f32 = {};", crate::stroke::W_EPSILON),
+            format!("const WORLD_CUT_EPS: f32 = {};", crate::WORLD_CUT_EPS),
+            format!(
+                "const SEGMENT_KEEP_CUT: u32 = {}u;",
+                crate::SEGMENT_KEEP_CUT
+            ),
+        ] {
+            assert!(source.contains(&line), "world_stroke.wgsl braucht `{line}`");
+        }
     }
 
     /// Alle übrigen Pipelines lassen den Stencil in Ruhe; nur `cap_mark`/`cap_fill` nutzen ihn.

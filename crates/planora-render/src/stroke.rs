@@ -108,7 +108,7 @@ impl Cuts {
 }
 
 /// Kleinster erlaubter `w`-Wert; davor wird abgeschnitten.
-const W_EPSILON: f32 = 1e-4;
+pub(crate) const W_EPSILON: f32 = 1e-4;
 
 /// Kleinste Musterlänge (Strich + Lücke) in Pixeln; kürzer wird durchgezogen gezeichnet.
 const MIN_DASH_PERIOD_PX: f32 = 0.5;

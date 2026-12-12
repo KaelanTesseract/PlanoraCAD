@@ -12,15 +12,20 @@ use std::sync::Arc;
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, Mat4, Vec2, Vec3};
 
-use crate::stroke::{STROKE_FEATHER_PX, StrokeVertex, StrokeView, clip_segment};
+use crate::stroke::{
+    SLICE_EPS, STROKE_FEATHER_PX, StrokeVertex, StrokeView, clip_segment, section_plane,
+};
 
 /// Flag einer Strecke: Die Schnittebene gilt für sie nicht (etwa Kammzähne, deren Fuß über die
 /// Sichtbarkeit entscheidet).
 pub const SEGMENT_KEEP_CUT: u32 = 1;
 
-/// Toleranz der Schnittebene in mm: Was höchstens so weit auf der weggeschnittenen Seite liegt,
-/// bleibt. Muss zu `WORLD_CUT_EPS` in `world_stroke.wgsl` passen.
-pub const WORLD_CUT_EPS: f32 = 1e-4;
+/// Toleranz der Schnittebene in mm, dieselbe wie bei Flächen und Kanten ([`SLICE_EPS`]): Der
+/// Shader rechnet `n·p + d` in f32 mit interpolierter Weltposition, 1e-4 reichte bei Koordinaten
+/// um 1 m nicht (Flackern). Zusammen mit dem Versatz der Ebene in [`crate::section_plane`] bleibt,
+/// was bis `2 · SLICE_EPS` hinter der Ebene liegt. Muss zu `WORLD_CUT_EPS` in `world_stroke.wgsl`
+/// passen.
+pub const WORLD_CUT_EPS: f32 = SLICE_EPS;
 
 /// Eine Strecke in Weltkoordinaten (mm) mit Farbe und Breite in Punkten. 48 Byte, ein Eintrag des
 /// Instanzpuffers.
@@ -67,7 +72,7 @@ impl WorldStrokes {
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct WorldStrokeUniform {
     pub view_proj: [[f32; 4]; 4],
-    /// Schnittebene `[n, −n·o]`; `n` zeigt zur weggeschnittenen Seite. Ohne Schnitt
+    /// Schnittebene wie [`crate::section_plane`] (`[n, −n·o − SLICE_EPS]`); `n` zeigt zur weggeschnittenen Seite. Ohne Schnitt
     /// `[0, 0, 0, −1]` (nie überschritten).
     pub cut: [f32; 4],
     pub size_px: [f32; 2],
@@ -79,10 +84,9 @@ impl WorldStrokeUniform {
     /// `cut` = (Punkt auf der Ebene `o`, Normale `n` der weggeschnittenen Seite), dieselbe
     /// Reihenfolge wie bei [`crate::section_plane`].
     pub fn new(view: &StrokeView, cut: Option<(DVec3, DVec3)>) -> Self {
-        let cut = cut.map_or([0.0, 0.0, 0.0, -1.0], |(o, n)| {
-            let n = n.normalize_or_zero();
-            [n.x as f32, n.y as f32, n.z as f32, (-n.dot(o)) as f32]
-        });
+        // Wie der Querschnitt der Flächen: Die Ebene liegt um `SLICE_EPS` zur weggeschnittenen
+        // Seite versetzt, damit Linien genau in der Ebene bleiben.
+        let cut = cut.map_or([0.0, 0.0, 0.0, -1.0], |(o, n)| section_plane(o, n));
         Self {
             view_proj: view.view_proj.to_cols_array_2d(),
             cut,

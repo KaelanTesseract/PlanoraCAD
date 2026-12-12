@@ -6,15 +6,15 @@
 // Muss zu STROKE_FEATHER_PX in stroke.rs passen.
 const STROKE_FEATHER_PX: f32 = 0.5;
 // Muss zu W_EPSILON in stroke.rs passen.
-const W_EPSILON: f32 = 1e-4;
-// Muss zu WORLD_CUT_EPS in world_stroke.rs passen.
-const WORLD_CUT_EPS: f32 = 1e-4;
+const W_EPSILON: f32 = 0.0001;
+// Muss zu WORLD_CUT_EPS (= SLICE_EPS) in world_stroke.rs passen.
+const WORLD_CUT_EPS: f32 = 0.001;
 // Muss zu SEGMENT_KEEP_CUT in world_stroke.rs passen.
 const SEGMENT_KEEP_CUT: u32 = 1u;
 
 struct WorldUniform {
     view_proj: mat4x4<f32>,
-    // [n, -n·o]: Die Seite mit n·p + d > WORLD_CUT_EPS wird verworfen.
+    // Wie section_plane (stroke.rs): [n, -n·o - SLICE_EPS]. Die Seite mit n·p + d > WORLD_CUT_EPS wird verworfen.
     cut: vec4<f32>,
     size_px: vec2<f32>,
     pixels_per_point: f32,

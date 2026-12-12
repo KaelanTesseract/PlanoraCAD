@@ -426,3 +426,45 @@ fn shader_line_looks_like_the_cpu_stroke() {
     }
     assert!(painted > 24, "die Linie wurde nicht gezeichnet");
 }
+
+#[test]
+fn cut_uniform_matches_the_section_plane_of_the_faces() {
+    let (o, n) = (DVec3::new(1000.0, 0.0, 0.0), DVec3::X);
+    let u = WorldStrokeUniform::new(&flat_view(), Some((o, n)));
+    assert_eq!(u.cut, section_plane(o, n));
+    assert_eq!(WORLD_CUT_EPS, SLICE_EPS);
+    // Ohne Schnitt wird nie etwas verworfen.
+    assert_eq!(
+        WorldStrokeUniform::new(&flat_view(), None).cut,
+        [0.0, 0.0, 0.0, -1.0]
+    );
+}
+
+#[test]
+fn line_exactly_in_the_cut_plane_stays_at_large_coordinates() {
+    let Some((_, device, queue)) = gpu() else {
+        return;
+    };
+    let _serial = gpu_lock();
+    let mut resources = scene_resources(&device);
+    // Ebene x = 1000 mm; die Linie liegt genau darin (senkrecht im Bild), Weltpunkte um 1 m
+    // verschoben: ndc = (x - 1000) / 1000 + ... über die Ansicht, damit sie im Bild bleibt.
+    let mut v = flat_view();
+    v.view_proj = Mat4::from_cols_array(&[
+        0.001, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 1.0,
+    ]);
+    let seg = segment([1000.0, -0.8, 0.5], [1000.0, 0.8, 0.5], 4.0);
+    let cut = Some((DVec3::new(1000.0, 0.0, 0.0), DVec3::X));
+    let cb = frame(Some(draw(vec![seg], 1, &v, cut)), Vec::new());
+    for _ in 0..3 {
+        let pixels = render(&device, &queue, &mut resources, &cb);
+        // x = 1000 -> ndc 0 -> Spalte 32.
+        for y in [16, 32, 48] {
+            assert!(
+                is_red(at(&pixels, (32, y))),
+                "Zeile {y}: {:?}",
+                at(&pixels, (32, y))
+            );
+        }
+    }
+}
