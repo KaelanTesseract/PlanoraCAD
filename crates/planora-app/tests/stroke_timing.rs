@@ -23,7 +23,7 @@ use planora_feature::{
 };
 use planora_kernel::{AnalyticKernel, Kernel, Profile, ProfileLoop};
 use planora_math::{DVec2, DVec3, Frame};
-use planora_render::{OrbitCamera, StrokeVertex, StrokeView};
+use planora_render::{OrbitCamera, StrokeVertex, StrokeView, WorldStrokeUniform};
 use planora_step::normalize;
 use std::hint::black_box;
 use std::sync::Arc;
@@ -302,6 +302,49 @@ fn stroke_cost_curved_combs() {
     let after = stroke_frame(&s);
     assert!(after > 0, "strokes were drawn with the section");
     measure("strokes curved combs with section", || stroke_frame(&s));
+}
+
+/// Ein Bild des Shader-Wegs: Geometrie abstimmen, Weltstriche holen, Uniform der Ansicht bauen
+/// (alles, was die CPU je Bild leistet; das Zeichnen selbst macht die GPU). Liefert die Zahl der
+/// Strecken.
+fn world_frame(s: &mut AppState) -> usize {
+    shape_view::sync(s);
+    let strokes = shape_view::world_strokes(s).expect("world strokes");
+    let uniform = WorldStrokeUniform::new(&view_of(s), shape_view::section_cut(s));
+    black_box(&uniform);
+    strokes.segments.len()
+}
+
+/// Wie `stroke_cost_curved_combs` über Weltstriche: stehende Ansicht und Drehen (die Kamera
+/// ändert sich jedes Bild), je ohne und mit Querschnitt bei z = 5. Zum Vergleich läuft
+/// `stroke_cost_curved_combs` mit dem alten CPU-Weg.
+#[test]
+#[ignore = "Laufzeit, nur im Release"]
+fn stroke_world_curved_combs() {
+    let mut s = scene_of(true);
+    add_analyses_of(&mut s, true);
+    assert!(world_frame(&mut s) > 0, "segments were built");
+    measure("world strokes curved combs, standing", || {
+        world_frame(&mut s)
+    });
+    measure("world strokes curved combs, rotating", || {
+        s.camera.yaw += 0.01;
+        world_frame(&mut s)
+    });
+    let mut def = SectionDef::new(PlaneBase::Standard(StandardPlane::XY));
+    def.offset_mm = 5.0;
+    assert_ne!(s.document.add_section(def), 0);
+    assert!(
+        world_frame(&mut s) > 0,
+        "segments were built with the section"
+    );
+    measure("world strokes curved combs with section, standing", || {
+        world_frame(&mut s)
+    });
+    measure("world strokes curved combs with section, rotating", || {
+        s.camera.yaw += 0.01;
+        world_frame(&mut s)
+    });
 }
 
 #[test]

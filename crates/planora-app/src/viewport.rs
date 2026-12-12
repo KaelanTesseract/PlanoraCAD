@@ -1325,8 +1325,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     sketch_view::plane_strokes(state, &view, &mut strokes);
     // Genaue Konturen des Querschnitts liegen in der Schnittfläche (10c).
     sketch_view::section_contour_strokes(state, &view, &mut strokes);
-    // Isokurven und Krümmungskämme (10h).
-    crate::shape_view::strokes(state, &view, &mut strokes);
+    // Isokurven und Krümmungskämme (10h) laufen als Weltstriche über den Shader-Weg.
     sketch_view::finished_sketch_strokes(state, &view, &mut strokes);
     sketch_view::open_sketch_strokes(state, &view, &mut strokes);
     // Messlinien des Fensters „Messen“ (10a), zuletzt, damit sie über den Skizzen liegen.
@@ -1348,7 +1347,15 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                 canvases,
                 canvas_textures,
                 strokes,
-                world_strokes: None,
+                world_strokes: crate::shape_view::world_strokes(state).map(|strokes| {
+                    planora_render::WorldStrokeDraw {
+                        strokes,
+                        uniform: planora_render::WorldStrokeUniform::new(
+                            &view,
+                            crate::shape_view::section_cut(state),
+                        ),
+                    }
+                }),
                 // Slice und Querschnitt schneiden nur die Körper (Skizzen 12, Spec 3; 10c).
                 slice: state.active_slice(),
                 section: crate::section_analysis::section_draw(state),

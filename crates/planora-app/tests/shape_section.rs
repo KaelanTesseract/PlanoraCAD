@@ -184,3 +184,51 @@ fn sketches_are_not_clipped() {
     frame(&mut s);
     assert_eq!(sketch_strokes(&s), before, "sketches stay whole");
 }
+
+/// Die Weltstriche folgen `cut_drawn`: Linien und Hüllen bleiben ungeschnitten (der Shader
+/// schneidet), Zähne mit Fuß auf der weggeschnittenen Seite fallen weg, die übrigen tragen
+/// `SEGMENT_KEEP_CUT`. Eine neue Schnittebene gibt eine neue Version.
+#[test]
+fn world_teeth_follow_cut_drawn() {
+    let mut s = cylinder_state();
+    let refs: Vec<EdgeRef> = s.bodies[0]
+        .solid
+        .edges
+        .iter()
+        .map(|(e, _)| e)
+        .filter(|&e| edge_comb_piece(&s.bodies[0].solid, e, 20).is_some_and(|p| p.closed))
+        .map(|e| EdgeRef::from_edge(&s.bodies[0].solid, e, &s.kernel.tolerance).unwrap())
+        .collect();
+    assert!(refs.len() >= 2, "both circular edges");
+    let id = s.document.add_curvature_comb(CombAnalysisDef::new(refs));
+    assert_ne!(id, 0);
+    frame(&mut s);
+    let whole = cut_of(&s, id);
+    let before = shape_view::world_strokes(&s).unwrap();
+    let keep = |w: &planora_render::WorldStrokes| {
+        w.segments
+            .iter()
+            .filter(|g| g.flags & planora_render::SEGMENT_KEEP_CUT != 0)
+            .count()
+    };
+    assert_eq!(keep(&before), whole.comb.teeth.len(), "all teeth before");
+    add_half_section(&mut s);
+    frame(&mut s);
+    let cut = cut_of(&s, id);
+    let after = shape_view::world_strokes(&s).unwrap();
+    assert_ne!(before.version, after.version, "a new cut is a new state");
+    assert!(cut.comb.teeth.len() < whole.comb.teeth.len());
+    assert_eq!(keep(&after), cut.comb.teeth.len());
+    let hull_segments: usize = whole.comb.hulls.iter().map(|h| h.len() - 1).sum();
+    assert_eq!(
+        after.segments.len() - keep(&after),
+        hull_segments,
+        "hulls stay whole for the shader"
+    );
+    // Ohne Änderung bleibt es dieselbe Version.
+    shape_view::sync(&mut s);
+    assert_eq!(
+        shape_view::world_strokes(&s).unwrap().version,
+        after.version
+    );
+}
