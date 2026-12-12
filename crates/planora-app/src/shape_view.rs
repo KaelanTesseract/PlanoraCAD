@@ -6,9 +6,14 @@
 //! wird neu gebaut, wenn sich der Stand der Körper, ein Cache-Ergebnis oder die Eingaben ändern,
 //! nie je Bild. Der Maßstab steckt in den Eingaben und baut nur die Zähne neu, startet aber keinen
 //! Auftrag (er gehört nicht zum Schlüssel des Caches).
+//!
+//! Die Schnittebene eines sichtbaren Querschnitts schneidet erst beim Zeichnen ([`drawn_cut`],
+//! P3-22): Die gemerkte Zeichnung bleibt ganz, Skizzen schneidet sie nie.
 
 use crate::isocurve_cache::face_result;
-use crate::shape_targets::{merge_resolved, resolve_comb, resolve_iso, visible_comb, visible_iso};
+use crate::shape_targets::{
+    merge_resolved, missing_targets, resolve_comb, resolve_iso, visible_comb, visible_iso,
+};
 use crate::sketch_view::{stroke_rgba, view_usable};
 use crate::state::AppState;
 use crate::theme;
@@ -271,8 +276,133 @@ pub fn drawn(state: &AppState, owner: Owner) -> Option<Arc<ShapeDrawn>> {
     state.shape_memo.get(&owner).map(|e| e.drawn.clone())
 }
 
+/// Toleranz des Abschneidens an der Schnittebene in mm: Was höchstens so weit auf der
+/// weggeschnittenen Seite liegt, bleibt (Linien in der Ebene flackern nicht durch Rundung).
+/// Klein gegen 1e-6, damit auch gekürzte Enden samt Rundung darunter bleiben.
+const SECTION_CUT_EPS: f64 = 1e-7;
+
+/// Schnittebene der sichtbaren Querschnittanalyse (oder der Vorschau ihres Fensters) als Punkt
+/// und Normale der weggeschnittenen Seite; dieselbe Quelle wie
+/// [`crate::section_analysis::section_draw`].
+fn section_cut(state: &AppState) -> Option<(DVec3, DVec3)> {
+    let a = state.active_section()?;
+    let n = a.hidden.normalize_or_zero();
+    (n != DVec3::ZERO).then_some((a.frame.origin, n))
+}
+
+/// Hängt `p` an, außer er wiederholt den letzten Punkt (ein Schnittpunkt genau auf einem
+/// Stützpunkt ergäbe sonst eine Strecke der Länge 0).
+fn push_new(line: &mut Vec<DVec3>, p: DVec3) {
+    if line.last() != Some(&p) {
+        line.push(p);
+    }
+}
+
+/// Die Teile des Linienzugs `path`, die auf der stehenbleibenden Seite liegen; an der Ebene
+/// gekürzt. Ein geschlossener Zug (erster Punkt am Ende wiederholt), dessen Anfang stehen bleibt,
+/// wird über den Anfang hinweg zu einem Stück verbunden.
+fn clip_path(path: &[DVec3], closed: bool, cut: (DVec3, DVec3)) -> Vec<Vec<DVec3>> {
+    let side = |p: DVec3| (p - cut.0).dot(cut.1) - SECTION_CUT_EPS;
+    let mut pieces: Vec<Vec<DVec3>> = Vec::new();
+    let mut cur: Vec<DVec3> = Vec::new();
+    for (k, &p) in path.iter().enumerate() {
+        let sp = side(p);
+        if k > 0 {
+            let q = path[k - 1];
+            let sq = side(q);
+            if (sq > 0.0) != (sp > 0.0) {
+                // Die Strecke kreuzt die Ebene: am Schnittpunkt kürzen.
+                let at = q + (p - q) * (sq / (sq - sp));
+                push_new(&mut cur, at);
+                if sp > 0.0 {
+                    pieces.push(std::mem::take(&mut cur));
+                }
+            }
+        }
+        if sp <= 0.0 {
+            push_new(&mut cur, p);
+        }
+    }
+    if !cur.is_empty() {
+        pieces.push(cur);
+    }
+    pieces.retain(|piece| piece.len() >= 2);
+    // Geschlossen und am Anfang (= Ende) nicht geschnitten: letztes und erstes Stück verbinden.
+    if closed && pieces.len() >= 2 && path.first().is_some_and(|&p| side(p) <= 0.0) {
+        let first = pieces.remove(0);
+        let last = pieces.last_mut().expect("at least one piece left");
+        last.extend(first.into_iter().skip(1));
+    }
+    pieces
+}
+
+/// Linien eines Satzes samt ihrer Geschlossenheit, an der Ebene geschnitten. Ein ganz
+/// stehenbleibender Zug behält seine Geschlossenheit, Teilstücke sind offen.
+fn clip_lines(
+    lines: &[Vec<DVec3>],
+    closed: &[bool],
+    cut: (DVec3, DVec3),
+) -> (Vec<Vec<DVec3>>, Vec<bool>) {
+    let mut out_lines = Vec::new();
+    let mut out_closed = Vec::new();
+    for (k, line) in lines.iter().enumerate() {
+        let was_closed = closed.get(k).copied().unwrap_or(false);
+        let pieces = clip_path(line, was_closed, cut);
+        // Ganz stehen geblieben: ein Stück von genau dem Anfang bis genau zum Ende.
+        let whole = pieces.len() == 1
+            && pieces[0].first() == line.first()
+            && pieces[0].last() == line.last();
+        for piece in pieces {
+            out_lines.push(piece);
+            out_closed.push(was_closed && whole);
+        }
+    }
+    (out_lines, out_closed)
+}
+
+/// Die Zeichnung `d` an der Ebene `cut` geschnitten: Linien und Hüllen enden an der Ebene, Zähne
+/// mit Fußpunkt auf der weggeschnittenen Seite fallen weg.
+fn cut_drawn(d: &ShapeDrawn, cut: (DVec3, DVec3)) -> ShapeDrawn {
+    let (u_lines, closed_u) = clip_lines(&d.u_lines, &d.closed_u, cut);
+    let (v_lines, closed_v) = clip_lines(&d.v_lines, &d.closed_v, cut);
+    let teeth = d
+        .comb
+        .teeth
+        .iter()
+        .copied()
+        .filter(|&(foot, _)| (foot - cut.0).dot(cut.1) <= SECTION_CUT_EPS)
+        .collect();
+    let hulls = d
+        .comb
+        .hulls
+        .iter()
+        .flat_map(|hull| clip_path(hull, hull.len() > 2 && hull.first() == hull.last(), cut))
+        .collect();
+    ShapeDrawn {
+        u_lines,
+        v_lines,
+        closed_u,
+        closed_v,
+        comb: CombDrawing { teeth, hulls },
+    }
+}
+
+/// Zeichnung der Analyse `owner`, wie sie in der Ansicht erscheint: an der Schnittebene der
+/// sichtbaren Querschnittanalyse geschnitten (P3-22, eigene Festlegung); ohne Querschnitt die
+/// gemerkte Zeichnung selbst.
+pub fn drawn_cut(state: &AppState, owner: Owner) -> Option<Arc<ShapeDrawn>> {
+    let d = drawn(state, owner)?;
+    Some(match section_cut(state) {
+        Some(cut) => Arc::new(cut_drawn(&d, cut)),
+        None => d,
+    })
+}
+
 /// Konnte die Analyse `id` ein Ziel nicht finden? Wird sie gerade in ihrem Fenster bearbeitet,
-/// zählt die Vorschau (die Zeichnung der gespeicherten Eingaben ist dann ersetzt).
+/// zählt die Vorschau (die Zeichnung der gespeicherten Eingaben ist dann ersetzt). Eine
+/// gezeichnete Analyse nimmt die gemerkte Zahl (dort zählen auch entartete Kanten des Kamms);
+/// eine ausgeblendete hat keinen Eintrag und rechnet aus dem Dokument
+/// ([`missing_targets`], P3-23).
 pub fn has_warning(state: &AppState, id: u32) -> bool {
     let editing = state.iso_preview.as_ref().and_then(|p| p.editing) == Some(id)
         || state.comb_preview.as_ref().and_then(|p| p.editing) == Some(id);
@@ -281,7 +411,14 @@ pub fn has_warning(state: &AppState, id: u32) -> bool {
     } else {
         Owner::Analysis(id)
     };
-    state.shape_memo.get(&owner).is_some_and(|e| e.missing > 0)
+    if let Some(e) = state.shape_memo.get(&owner) {
+        return e.missing > 0;
+    }
+    !editing
+        && state
+            .document
+            .analysis(id)
+            .is_some_and(|a| missing_targets(state, a) > 0)
 }
 
 /// Hinweis der Zeile der Analyse `id`: „Ziel nicht gefunden“, sonst leer.
@@ -312,7 +449,7 @@ fn push_path(
 }
 
 /// Striche aller sichtbaren Analysen: Linien in U und V, Zähne und Hüllen des Kamms, in der
-/// Reihenfolge der Besitzer.
+/// Reihenfolge der Besitzer, an der Schnittebene geschnitten wie [`drawn_cut`].
 pub fn strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeVertex>) {
     if state.shape_memo.is_empty() || !view_usable(view) {
         return;
@@ -324,9 +461,16 @@ pub fn strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeVertex>)
     );
     let mut owners: Vec<Owner> = state.shape_memo.keys().copied().collect();
     owners.sort();
+    // Die Schnittebene einmal je Bild; geschnitten wird beim Zeichnen, die gemerkte Zeichnung
+    // bleibt ungeschnitten (Verschieben der Ebene baut nichts neu und startet keinen Auftrag).
+    let cut = section_cut(state);
     for owner in owners {
         let Some(d) = drawn(state, owner) else {
             continue;
+        };
+        let d = match cut {
+            Some(cut) => Arc::new(cut_drawn(&d, cut)),
+            None => d,
         };
         let lines = [(&d.u_lines, u_color), (&d.v_lines, v_color)];
         for (paths, color) in lines {

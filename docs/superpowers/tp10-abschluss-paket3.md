@@ -101,9 +101,9 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (Zebra 10e ab Z. 4216,
 | offene-punkte.md:4322 | Verworfene Kennungen zählen nicht in der Doppelprüfung | P3-21 | erledigt (TP 10 Paket 3, Task 12): verworfene Kennungen zählen mit |
 | offene-punkte.md:4323 | Abbruch gilt je Auftrag, nicht je Fläche | P3-20 | erledigt (TP 10 Paket 3, Task 12): Ergebnis je Fläche, fertige Flächen bleiben beim Abbruch |
 | offene-punkte.md:4324 | Zugänglichkeit: Neuversuch dauert bis etwa 10 s | P3-18 | erledigt (TP 10 Paket 3, Task 11): Freigabe im selben Bild, nach dem zweiten Fehlschlag kein Neuzeichnen alle 5 s mehr; der eine automatische Neuversuch wartet weiter 5 bis 10 s |
-| offene-punkte.md:4325 | Isokurven und Kämme ignorieren die Schnittebene | P3-22 | offen |
+| offene-punkte.md:4325 | Isokurven und Kämme ignorieren die Schnittebene | P3-22 | bleibt eigene Festlegung (TP 10 Paket 3, Task 13; F9 nicht belegt): Linien und Hüllen enden an der Ebene des sichtbaren Querschnitts, Zähne mit Fuß auf der weggeschnittenen Seite fallen weg, Skizzen bleiben ganz |
 | offene-punkte.md:4326 | Alte Parameterergebnisse bleiben im Zwischenspeicher | P3-20 | erledigt (TP 10 Paket 3, Task 12): Ergebnisse ohne sichtbaren Bedarf fallen weg |
-| offene-punkte.md:4327 | Ausgeblendete Analyse mit verlorenem Ziel ohne Warnzeichen | P3-23 | offen |
+| offene-punkte.md:4327 | Ausgeblendete Analyse mit verlorenem Ziel ohne Warnzeichen | P3-23 | erledigt (TP 10 Paket 3, Task 13): `missing_targets` rechnet aus dem Dokument; Schwerpunkt hatte die Lücke nicht (rechnet auch ausgeblendet) |
 | offene-punkte.md:4328 | Grau nach fehlgeschlagenem Neuversuch der Textur | P3-18 | erledigt (TP 10 Paket 3, Task 11): Knopf „Erneut versuchen“ in Fenster und Kontextmenü der Zeile |
 
 Einträge aus der Spec (Z. 74 bis 77), die zu diesem Paket gehören:
@@ -124,7 +124,7 @@ Belege und Quellen: `docs/superpowers/tp10-abschluss-paket3-fusion.md` (Stand 20
 - F6: Wirkung einer sichtbaren Querschnittanalyse auf die Zugänglichkeit (Z-10g-1).
 - F8: Mindestlänge der Kammzähne in Pixeln beim Herauszoomen (P3-19). Task 12: bleibt eigene Festlegung (keine Mindestlänge); im Handtest gegen Fusion prüfen.
 - F7, Rest: Was bedeutet Fusions Kamm-Maßstab 10 in Zahnlänge? Fusion-Vorgabe 10 belegt, aber Maßstab-Einheit nicht vergleichbar → eigene Vorgabe 1 bleibt (P3-19, Task 12: bleibt eigene Festlegung).
-- F9: Schnittebene bei Isokurven und Krümmungskamm (P3-22).
+- F9: Schnittebene bei Isokurven und Krümmungskamm (P3-22). Task 13: bleibt eigene Festlegung (Isokurven und Kämme enden an der Schnittebene, Skizzen nicht); im Handtest gegen Fusion prüfen.
 - F10: Einheit der Radien in der Minimalradius-Analyse; die API nennt nur Zentimeter (S-10f-2).
 - F12: Minimalradius an einer Kegelspitze (S-10f-1).
 - Z-10f-2, offener Rest: Skalenformel der Gauß-Karte, Zahl der Bänder, Verlauf zwischen Grün und Rot und Vorgabewerte der Krümmungskarte. Die Farbfolge und das Gauß-Produkt sind bestätigt (F11).
@@ -163,9 +163,9 @@ Belegt (so gebaut): F2 (keine Skizzenlinien als Richtung), F3 (Toleranz der Entf
 - [ ] Isokurven-Vorgaben und Mindestlänge der Zähne (P3-19)
   - Worauf achten: Neue Isokurven- und Krümmungskammanalyse zeigen Dichte 50 und Maßstab 1; Zahnlänge mit Fusion (Vorgabe 10) vergleichen; eine gespeicherte Analyse behält beim Laden ihre Werte; beim Herauszoomen werden die Zähne klein (keine Mindestlänge, F8).
 - [ ] Isokurven am Querschnitt (P3-22)
-  - Worauf achten:
+  - Worauf achten: Isokurven (mit Kamm) und Krümmungskamm an einem Körper, dann Querschnitt durch den Körper: Linien, Hüllen und Zähne auf der weggeschnittenen Seite fehlen, die Linien enden an der Schnittfläche; Ebene verschieben und Querschnitt ausblenden zeigt sofort den neuen Stand; Skizzen bleiben ganz. Mit Fusion vergleichen (F9).
 - [ ] Warnzeichen bei ausgeblendeter Analyse mit verlorenem Ziel (P3-23)
-  - Worauf achten:
+  - Worauf achten: Isokurven- und Kamm-Analyse ausblenden, dann die Zielfläche oder -kante verlieren (Körper löschen oder Marker zurücksetzen): die Zeile zeigt das Warnzeichen und „Ziel nicht gefunden“; Ziel zurück: Warnzeichen weg.
 - [ ] Strichkosten-Messung bei 1000 Flächen und 1000 Kanten (P3-24)
   - Worauf achten:
 

@@ -430,6 +430,8 @@ mod settings_help;
 mod settings_updates;
 #[path = "settings_window.rs"]
 mod settings_window;
+#[path = "shape_section.rs"]
+mod shape_section;
 #[path = "shape_view.rs"]
 mod shape_view;
 #[path = "sheet_dialog.rs"]

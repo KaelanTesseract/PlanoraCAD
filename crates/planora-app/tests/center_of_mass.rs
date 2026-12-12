@@ -1232,3 +1232,25 @@ fn edge_next_to_the_glyph_is_still_pickable() {
         "{sel:?}"
     );
 }
+
+// ---- TP 10 Paket 3, Task 13 (P3-23) ----------------------------------------------------------
+
+/// Eine ausgeblendete Analyse wird weiter gerechnet: Verliert sie ihren Körper, zeigt die Zeile
+/// das Warnzeichen wie bei einer sichtbaren.
+#[test]
+fn hidden_analysis_with_lost_target_warns() {
+    let mut s = AppState::new();
+    s.create_box(DVec3::new(10.0, 10.0, 10.0)).unwrap();
+    let key = s.document.body_key(s.bodies[0].source);
+    let id = s.document.add_center_of_mass(vec![key]);
+    assert_ne!(id, 0);
+    s.document.set_analysis_visible(id, false);
+    center_of_mass::update(&mut s);
+    assert!(!center_of_mass::has_warning(&s, id));
+    s.delete_body(0).unwrap();
+    center_of_mass::update(&mut s);
+    assert!(center_of_mass::has_warning(&s, id), "hidden analysis warns");
+    let (warn, hint) = browser::analysis_row_hint(&s, id, browser::AnalysisRow::CenterOfMass);
+    assert!(warn);
+    assert_eq!(hint, planora_i18n::tr!("analysis-no-bodies"));
+}

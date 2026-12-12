@@ -531,3 +531,54 @@ fn outlines_are_cached_per_revision() {
     isocurve_cache::settle(&mut s);
     assert_eq!(builds.load(Ordering::SeqCst), 2 * n);
 }
+
+// ---- TP 10 Paket 3, Task 13 (P3-23) ----------------------------------------------------------
+
+#[test]
+fn hidden_analysis_with_lost_target_warns() {
+    use planora_app::browser::{AnalysisRow, analysis_row_hint};
+    use planora_app::shape_targets::missing_targets;
+    use planora_feature::{CombAnalysisDef, EdgeRef};
+    let mut s = AppState::new();
+    s.create_cylinder(5.0, 10.0).unwrap();
+    s.create_cylinder(2.0, 10.0).unwrap();
+    let face = faces_of(&s, 0)[0];
+    let fr = FaceRef::from_face(&s.bodies[0].solid, face, &s.kernel.tolerance).expect("face ref");
+    let edge = s.bodies[0].solid.edges.iter().next().expect("an edge").0;
+    let er = EdgeRef::from_edge(&s.bodies[0].solid, edge, &s.kernel.tolerance).expect("edge ref");
+    let iso = add(&mut s, IsocurveDef::new(vec![SurfaceTarget::Face(fr)]));
+    let comb = s
+        .document
+        .add_curvature_comb(CombAnalysisDef::new(vec![er]));
+    assert_ne!(comb, 0);
+    for id in [iso, comb] {
+        s.document.set_analysis_visible(id, false);
+    }
+    isocurve_cache::settle(&mut s);
+    shape_view::sync(&mut s);
+    for (id, row) in [
+        (iso, AnalysisRow::Isocurve),
+        (comb, AnalysisRow::CurvatureComb),
+    ] {
+        assert!(!shape_view::has_warning(&s, id), "targets are still there");
+        assert!(!analysis_row_hint(&s, id, row).0);
+    }
+    // Ziele gehen verloren, während die Analysen ausgeblendet sind.
+    s.delete_body(0).unwrap();
+    isocurve_cache::settle(&mut s);
+    shape_view::sync(&mut s);
+    for (id, row) in [
+        (iso, AnalysisRow::Isocurve),
+        (comb, AnalysisRow::CurvatureComb),
+    ] {
+        let analysis = s.document.analysis(id).unwrap();
+        assert_eq!(missing_targets(&s, analysis), 1, "analysis {id}");
+        assert!(
+            shape_view::has_warning(&s, id),
+            "hidden analysis {id} warns"
+        );
+        let (warn, hint) = analysis_row_hint(&s, id, row);
+        assert!(warn, "row of {id} shows the warning sign");
+        assert_eq!(hint, planora_i18n::tr!("analysis-target-missing"));
+    }
+}
