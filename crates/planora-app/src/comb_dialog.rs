@@ -16,11 +16,13 @@ use crate::state::{AppState, PickFilter};
 use crate::theme;
 use crate::workspace::{DocTab, Workspace};
 use egui::{Rect, Shape, Stroke};
-use planora_feature::{CombAnalysisDef, EdgeRef, MAX_ANALYSIS_EDGES, resolve_edge};
+use planora_feature::{
+    ANALYSIS_COMB_SCALE_MIN, CombAnalysisDef, EdgeRef, MAX_ANALYSIS_EDGES, resolve_edge,
+};
 use planora_i18n::tr;
 use planora_kernel::{Edge, Id, Solid};
 use planora_render::Pick;
-use planora_sketch::comb::{COMB_DENSITY, COMB_SCALE_MAX, COMB_SCALE_MIN};
+use planora_sketch::comb::{COMB_DENSITY, COMB_SCALE_MAX};
 use std::cell::Cell;
 
 thread_local! {
@@ -83,7 +85,7 @@ fn known_spots<'a>(state: &'a AppState, edges: &[EdgeRef]) -> Option<&'a [EdgeSp
 // ---- Eingaben ---------------------------------------------------------------------------------
 
 impl CombDialog {
-    /// Neues Fenster mit der Vorauswahl `edges` und den Vorgaben (Dichte 20, Maßstab 1).
+    /// Neues Fenster mit der Vorauswahl `edges` und den Vorgaben (Dichte 50, Maßstab 10).
     pub fn new(edges: Vec<EdgeRef>) -> CombDialog {
         CombDialog {
             def: CombAnalysisDef::new(edges),
@@ -115,10 +117,10 @@ impl CombDialog {
         self.def.comb.density = u32::try_from(n).unwrap_or(*COMB_DENSITY.start());
     }
 
-    /// Maßstab des Kamms, geklemmt auf 0,01 bis 100; keine Zahl lässt den Wert.
+    /// Maßstab des Kamms, geklemmt auf 0 bis 100; keine Zahl lässt den Wert.
     pub fn set_scale(&mut self, scale: f64) {
         if scale.is_finite() {
-            self.def.comb.scale = scale.clamp(COMB_SCALE_MIN, COMB_SCALE_MAX);
+            self.def.comb.scale = scale.clamp(ANALYSIS_COMB_SCALE_MIN, COMB_SCALE_MAX);
         }
     }
 
@@ -217,12 +219,18 @@ impl CombDialog {
                     ui.add_space(theme::SPACE_1);
                     ui.horizontal(|ui| {
                         ui.label(tr!("sketch-comb-density"));
-                        theme::field(ui, egui::DragValue::new(&mut density).range(COMB_DENSITY));
+                        theme::field(
+                            ui,
+                            egui::DragValue::new(&mut density)
+                                .range(COMB_DENSITY)
+                                .clamp_existing_to_range(false),
+                        );
                         ui.label(tr!("sketch-comb-scale"));
                         theme::field(
                             ui,
                             egui::DragValue::new(&mut scale)
-                                .range(COMB_SCALE_MIN..=COMB_SCALE_MAX)
+                                .range(ANALYSIS_COMB_SCALE_MIN..=COMB_SCALE_MAX)
+                                .clamp_existing_to_range(false)
                                 .speed(0.01)
                                 .max_decimals(2),
                         );

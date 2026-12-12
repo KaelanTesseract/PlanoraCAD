@@ -771,23 +771,29 @@ Dann stellst du ein:
 
 - Typ: „U und V“ (Vorgabe), „U“ oder „V“. U-Linien haben einen gleichbleibenden U-Wert und laufen in V; V-Linien sind umgekehrt.
 - Isokurven: Anzahl je Richtung, 1 bis 20, Vorgabe 5.
-- Krümmungskämme: Schalter, Vorgabe aus. Ist er an, stellst du die Dichte (2 bis 100, Vorgabe 20) und den Maßstab (0,01 bis 100, Vorgabe 1) ein.
+- Krümmungskämme: Schalter, Vorgabe aus. Ist er an, stellst du die Dichte (2 bis 100, Vorgabe 50) und den Maßstab (0 bis 100, Vorgabe 10) ein.
+
+Die Vorgaben gelten nur für neu angelegte Analysen. Eine gespeicherte Analyse behält beim Laden ihre Werte.
 
 Die Vorschau zeigt sich live, solange das Fenster offen ist. OK übernimmt, Abbrechen verwirft alles.
 
-Die Linien verteilen sich gleichmäßig über den Bereich der Fläche. Bei offenen Richtungen liegt keine Linie auf dem Rand, weil der Rand ohnehin als Kante zu sehen ist. Bei geschlossenen Richtungen, zum Beispiel um einen Zylinder, liegt eine Linie an der Naht. Eine Linie kann in mehrere Stücke zerfallen, wenn die Fläche beschnitten ist. Endet eine Linie an einem Pol, etwa der Spitze eines Kegels, endet sie dort.
+Die Linien verteilen sich gleichmäßig über den Bereich der Fläche. Bei offenen Richtungen liegt keine Linie auf dem Rand, weil der Rand ohnehin als Kante zu sehen ist. Bei geschlossenen Richtungen, zum Beispiel um einen Zylinder, liegt eine Linie an der Naht. Eine Linie kann in mehrere Stücke zerfallen, wenn die Fläche beschnitten ist. Endet eine Linie an einem Pol, etwa der Spitze eines Kegels, endet sie dort. Liegt der gespeicherte Bereich einer Fläche ganz neben ihrem Rand, zeichnet sie keine Linie.
+
+Wie die Linien am Rand abgeschnitten werden: PlanoraCAD nimmt dafür denselben Weg wie bei der isoparametrischen Kurve in Skizzen. Er sucht die Stellen, an denen die Linie den Umriss der Fläche kreuzt, und prüft jedes Stück dazwischen, ob es in der Fläche liegt. Die Planung beschrieb einen anderen Weg: die Linie fein abtasten, jede Stelle prüfen und die Wechsel halbieren. Beide Wege fragen denselben Umriss, sie sind also gleichwertig. Ein Test vergleicht beide an 1000 zufälligen Linien auf einer Platte mit eckigem Loch: Die Stücke stimmen auf ein Millionstel der Linienlänge überein. An runden Rändern ist der Skizzen-Weg sogar genauer, weil er die Schnittstelle auf die echte Kante nachschärft; das Abtasten bleibt am angenäherten Umriss. Beim Vergleich fiel ein Fehler im Nachschärfen auf, der an einer Ecke den Schnitt um einige Hundertstel Millimeter verschob; er ist behoben.
+
+Die Linie folgt der Fläche auf mindestens 0,01 mm genau. Geprüft wird dafür nicht nur die Mitte jedes Abschnitts, sondern auch die Stellen bei einem Viertel und drei Vierteln. Die Länge einer Linie für den Kamm wird genau gerechnet (Gauß-Verfahren), nicht aus den geraden Teilstücken zusammengezählt. Gerade Kanten und Linien bekommen keine Zähne, auch wenn ihre Form durch Rundung minimal schwankt.
 
 Darstellung: U-Linien sind grün, V-Linien gelb-orange, beide 1,5 Pixel dick. Körper verdecken die Linien, ausgeblendete Körper zeigen keine. Mehrere Isokurvenanalysen auf derselben Fläche werden alle gezeichnet. Die Linien verdrängen keine Zebra- oder Krümmungsfärbung.
 
 Ist ein Ziel nach einer Änderung am Modell nicht mehr zu finden, wird es übersprungen; die übrigen Ziele werden gezeichnet. Im Browser zeigt die Analyse dann ein Warnzeichen mit dem Hinweis „Ziel nicht gefunden“. Findet sie gar kein Ziel mehr, zeichnet sie nichts.
 
-Die Vorgaben 5, 20 und 1 sowie die Farben und die Richtung der Zähne sind eigene Festlegungen von PlanoraCAD; Fusion hat sie nicht bestätigt. Details stehen in [offene-punkte.md](superpowers/offene-punkte.md) unter „Isokurven (10h)“. Dateien mit Isokurvenanalysen haben das Dateiformat 34; ältere Programmversionen können sie nicht öffnen.
+Die Vorgaben 5 Linien, Kamm-Dichte 50 und Maßstab 10, Kämme aus und Typ „U und V“ folgen Fusion. Fusion hat nur eine Anzahl für beide Richtungen, PlanoraCAD behält die Anzahl je Richtung, beide mit Vorgabe 5. Die Farben, die Richtung der Zähne und die fehlende Mindestlänge der Zähne beim Herauszoomen sind eigene Festlegungen von PlanoraCAD; Fusion hat sie nicht bestätigt. Details stehen in [offene-punkte.md](superpowers/offene-punkte.md) unter „Isokurven (10h)“. Dateien mit Isokurvenanalysen haben das Dateiformat 34; ältere Programmversionen können sie nicht öffnen.
 
 ## Krümmungskammanalyse
 
 Der Krümmungskamm zeigt, wie stark eine Kante gekrümmt ist. Die Krümmungskammanalyse (Prüfen → Krümmungskammanalyse …) zeichnet ihn an gewählten Körperkanten. Ein Klick wählt eine Kante, ein weiterer Klick nimmt sie wieder weg. Bis zu 1000 Kanten sind möglich. Die Kanten können gerade Linien, Kreise, Ellipsen oder NURBS-Kurven sein. Auch sie hat keine Standardtaste.
 
-Die Dichte (2 bis 100, Vorgabe 20) bestimmt, wie viele Zähne der Kamm hat. Der Maßstab (0,01 bis 100, Vorgabe 1) bestimmt, wie lang die Zähne werden. Die Zähne zeigen von der Mitte der Krümmung weg: Stark gekrümmte Stellen haben lange Zähne, gerade Stellen gar keine. Bei Maßstab 1 ist der längste Zahn etwa 15 % der Länge der längsten gewählten Kante. Ein Maßstab gilt für alle gewählten Kanten gemeinsam, damit Übergänge an Stoßstellen vergleichbar sind (eigene Festlegung).
+Die Dichte (2 bis 100, Vorgabe 50) bestimmt, wie viele Zähne der Kamm hat. Der Maßstab (0 bis 100, Vorgabe 10) bestimmt, wie lang die Zähne werden. Die Vorgaben sind dieselben wie bei der Isokurvenanalyse; der Kamm an Skizzenkurven behält Dichte 20 und Maßstab 1. Die Zähne zeigen von der Mitte der Krümmung weg: Stark gekrümmte Stellen haben lange Zähne, gerade Stellen gar keine. Bei Maßstab 1 ist der längste Zahn etwa 15 % der Länge der längsten gewählten Kante. Ein Maßstab gilt für alle gewählten Kanten gemeinsam, damit Übergänge an Stoßstellen vergleichbar sind (eigene Festlegung).
 
 Die Zähne skalieren mit dem Modell, nicht mit dem Zoom. Bei starkem Herauszoomen werden sie deshalb sehr klein. Die Spitzen der Zähne bilden zusammen eine Hüllkurve. Zähne sind 1 Pixel dick, die Hüllkurve 1,5 Pixel; die Farbe ist die des Skizzenkamms.
 

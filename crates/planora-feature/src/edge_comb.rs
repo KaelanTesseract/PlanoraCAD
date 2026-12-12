@@ -12,6 +12,9 @@ use planora_sketch::comb::{CombPiece, sample_of};
 
 /// Gleichmäßige Parameterschritte der Bogenlängentabelle einer Kante.
 const EDGE_TABLE_STEPS: usize = 1024;
+/// Krümmungen unter `FLAT_KAPPA_REL / L` (`L` = Länge des Stücks) zählen als null: Eine gerade
+/// NURBS-Kante mit Rundungsrauschen in den Steuerpunkten trägt so keine Zähne.
+const FLAT_KAPPA_REL: f64 = 1e-6;
 
 /// Ort, erste und zweite Ableitung einer Kurve nach ihrem Parameter.
 pub(crate) type Jet = (DVec3, DVec3, DVec3);
@@ -19,7 +22,8 @@ pub(crate) type Jet = (DVec3, DVec3, DVec3);
 /// Kammstellen eines Stücks aus seiner Bogenlängentabelle `(Parameter, Bogenlänge ab Anfang)`
 /// (Bogenlänge nicht fallend, der Parameter läuft in beliebiger Richtung). `density` Stellen:
 /// offen `s_i = L·i/(n−1)`, geschlossen `s_i = L·i/n`. Stellen mit `|C'| ≤ 1e-6·L/|t1 − t0|`
-/// (Pol, Spitze) entfallen. `None` für ein entartetes Stück (Länge oder Bereich null).
+/// (Pol, Spitze) entfallen; Krümmungen unter [`FLAT_KAPPA_REL`]` / L` zählen als null. `None`
+/// für ein entartetes Stück (Länge oder Bereich null).
 pub(crate) fn comb_piece(
     table: &[(f64, f64)],
     closed: bool,
@@ -34,6 +38,7 @@ pub(crate) fn comb_piece(
     let n = density.max(2) as usize;
     let slots = if closed { n } else { n - 1 };
     let min_speed = 1e-6 * length / span;
+    let flat_kappa = FLAT_KAPPA_REL / length;
     let samples = (0..n)
         .filter_map(|i| {
             let j = jet(param_at(table, length * i as f64 / slots as f64));
@@ -41,7 +46,12 @@ pub(crate) fn comb_piece(
             if !speed.is_finite() || speed <= min_speed {
                 return None;
             }
-            sample_of(j, None)
+            sample_of(j, None).map(|mut s| {
+                if s.kappa < flat_kappa {
+                    s.kappa = 0.0;
+                }
+                s
+            })
         })
         .collect();
     Some(CombPiece {

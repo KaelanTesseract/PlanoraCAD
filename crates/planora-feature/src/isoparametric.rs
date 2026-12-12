@@ -414,7 +414,16 @@ impl<'a> IsoLine<'a> {
             return t;
         };
         let mut ga = g(fa);
+        // Liegt die Nullstelle genau auf dem linken Ende, ist sie schon gefunden: Sonst liefe das
+        // Halbieren mit `ga == 0` (gleiches „Vorzeichen“ wie jeder positive Wert) zum rechten
+        // Ende davon (Task 12, `clip_matches_the_sampling_recipe`).
+        if ga == 0.0 {
+            fb = fa;
+        }
         for _ in 0..REFINE_BISECTIONS {
+            if fa == fb {
+                break;
+            }
             let m = 0.5 * (fa + fb);
             let gm = g(m);
             if gm == 0.0 {

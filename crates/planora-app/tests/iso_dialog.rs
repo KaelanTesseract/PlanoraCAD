@@ -477,16 +477,35 @@ fn defaults_shown() {
     let f = a.click_text(&tr("iso-combs"));
     assert!(f.has(&tr("sketch-comb-density")), "{:?}", f.all());
     assert!(f.has(&tr("sketch-comb-scale")));
-    assert!(f.has("20") && f.has("1.00"), "{:?}", f.all());
+    // Kamm-Vorgaben nach Fusion (F7): Dichte 50, Maßstab 10.
+    assert!(f.has("50") && f.has("10.00"), "{:?}", f.all());
     let d = a.dialog().unwrap();
     assert_eq!(
         d.def.comb,
         Some(CombSettings {
-            density: 20,
-            scale: 1.0
+            density: 50,
+            scale: 10.0
         })
     );
-    assert_eq!(d.comb_form, CombSettings::default());
+    assert_eq!(d.comb_form, planora_feature::ANALYSIS_COMB_DEFAULT);
+}
+
+#[test]
+fn edit_keeps_loaded_values() {
+    // Geladene Werte bleiben, wie sie sind (keine neuen Vorgaben, kein stilles Klemmen); ohne
+    // Kamm stehen für das Einschalten die Vorgaben bereit.
+    let mut def = IsocurveDef::new(vec![]);
+    def.count = 3;
+    def.comb = Some(CombSettings {
+        density: 7,
+        scale: 0.005,
+    });
+    let d = IsoDialog::edit(4, def.clone());
+    assert_eq!(d.def, def);
+    assert_eq!(d.comb_form, def.comb.unwrap());
+    def.comb = None;
+    let d = IsoDialog::edit(4, def);
+    assert_eq!(d.comb_form, planora_feature::ANALYSIS_COMB_DEFAULT);
 }
 
 #[test]
@@ -541,7 +560,7 @@ fn density_and_scale_clamped() {
         assert_eq!(d.comb_form.density, want, "input {input}");
         assert_eq!(d.def.comb.unwrap().density, want, "def follows");
     }
-    for (input, want) in [(0.0, 0.01), (-3.0, 0.01), (2.5, 2.5), (1e9, 100.0)] {
+    for (input, want) in [(0.0, 0.0), (-3.0, 0.0), (2.5, 2.5), (1e9, 100.0)] {
         a.dialog_mut().set_scale(input);
         let d = a.dialog().unwrap();
         assert_eq!(d.comb_form.scale, want, "input {input}");

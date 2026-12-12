@@ -4196,6 +4196,8 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
     // Liste), die Reihenfolge je Liste bleibt.
     let (mut i, mut j, mut k, mut u, mut v, mut w, mut x) = (0, 0, 0, 0, 0, 0, 0);
     let (mut y, mut c) = (0, 0);
+    // Kennungen verworfener Einträge (Isokurven, Krümmungskamm): Sie zählen in der Doppelprüfung.
+    let mut discarded: Vec<u32> = Vec::new();
     loop {
         let heads = [
             d.analysen.get(i).map(|a| a.kennung),
@@ -4265,12 +4267,20 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
             7 => {
                 let e = &d.isokurven[y];
                 y += 1;
-                analyses.extend(isocurve_from(origin, id_of(e.kennung)?, e)?);
+                let id = id_of(e.kennung)?;
+                match isocurve_from(origin, id, e)? {
+                    Some(a) => analyses.push(a),
+                    None => discarded.push(id),
+                }
             }
             _ => {
                 let e = &d.kruemmungskaemme[c];
                 c += 1;
-                analyses.extend(comb_from(origin, id_of(e.kennung)?, e)?);
+                let id = id_of(e.kennung)?;
+                match comb_from(origin, id, e)? {
+                    Some(a) => analyses.push(a),
+                    None => discarded.push(id),
+                }
             }
         }
     }
@@ -4279,7 +4289,8 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
     // Mit Querschnitten, Zebras, Krümmungs-, Minimalradius-, Entformungs- oder Zugänglichkeits-
     // analysen muss jede Kennung
     // einmalig sein (die Listen teilen sich den Zähler); reine Schwerpunkt-Dateien (Format 25)
-    // bleiben so nachsichtig wie bisher.
+    // bleiben so nachsichtig wie bisher. Verworfene Einträge zählen mit, auch wenn danach alle
+    // Listen leer sind: Eine doppelte Kennung ist ein Fehler der Datei, kein ungültiger Wert.
     if !d.querschnitte.is_empty()
         || !d.zebras.is_empty()
         || !d.kruemmungen.is_empty()
@@ -4290,7 +4301,12 @@ fn materials_from(origin: &str, file: &VersionFile) -> Result<DocMaterials> {
         || !d.kruemmungskaemme.is_empty()
     {
         let mut ids = HashSet::new();
-        if !analyses.iter().all(|a| ids.insert(a.id)) {
+        if !analyses
+            .iter()
+            .map(|a| a.id)
+            .chain(discarded.iter().copied())
+            .all(|id| ids.insert(id))
+        {
             return Err(bad_id());
         }
     }

@@ -1,8 +1,10 @@
 //! 10h, Task 2: Isokurven einer Fläche mit Beschnitt.
 
 use planora_feature::isoparametric::IsoDirection;
-use planora_feature::{FaceIso, IsoError, IsoParams, IsoUv, face_isocurves, iso_fractions};
-use planora_kernel::boolean::{Containment, face_geom, point_in_face};
+use planora_feature::{
+    FaceIso, FaceOutline, IsoError, IsoParams, IsoUv, face_isocurves, face_outline, iso_fractions,
+};
+use planora_kernel::boolean::{Containment, face_geom, point_in_face, winding};
 use planora_kernel::topology::{HalfEdge, Loop};
 use planora_kernel::*;
 use planora_math::nurbs::{NurbsCurve, NurbsSurface};
@@ -631,6 +633,313 @@ fn spindle_torus_iso_lines_have_finite_teeth() {
         for (at, kappa) in samples {
             assert!(kappa.is_finite(), "{dir:?}: tooth {kappa} at {at:?}");
             assert!(at.is_finite(), "{dir:?}: tooth at {at:?}");
+        }
+    }
+}
+
+// ---- TP 10 Paket 3, Task 12 (P3-19, P3-21) ---------------------------------------------------
+
+#[test]
+fn empty_clip_gives_no_line() {
+    // Zylinder r 10, h 20 (Hülle v = [0, 20]); der Flächenbereich v = [30, 40] liegt ganz daneben.
+    // Der leere Schnitt ergibt keine Linie, nicht die ganze Hülle.
+    let (mut s, f) = cylinder(10.0, 20.0);
+    s.faces[f].patch = Some(UvRect {
+        u0: 0.0,
+        u1: TAU,
+        v0: 30.0,
+        v1: 40.0,
+    });
+    let it = iso(&s, f, params(IsoUv::Both, 5));
+    assert!(it.pieces.is_empty(), "{} pieces", it.pieces.len());
+    // Ohne Fensterbereich bleibt alles wie bisher.
+    let (s, f) = cylinder(10.0, 20.0);
+    assert_eq!(iso(&s, f, params(IsoUv::Both, 5)).pieces.len(), 10);
+}
+
+#[test]
+fn sample_span_honours_cancel() {
+    let (s, f) = cylinder(10.0, 20.0);
+    let outline = face_outline(&s, f).expect("outline");
+    let range = outline.range().expect("range");
+    // V-Linie (läuft in u) über den vollen Umlauf, mit Kamm.
+    let cancelled = outline.sample_line(IsoDirection::V, 0.5, range.u, Some(20), &|| true);
+    assert_eq!(cancelled, Err(IsoError::Cancelled));
+    let piece = outline
+        .sample_line(IsoDirection::V, 0.5, range.u, Some(20), &never)
+        .expect("piece");
+    assert!(piece.points.len() >= 64);
+    assert!(piece.comb.is_some());
+}
+
+/// NURBS-Fläche 10 × 10 mit `z = 4u(1 − u) · w(v)`; `w` ist je Abschnitt `v ∈ [k/64, (k+1)/64]`
+/// eine S-Welle `s(1 − s)(1 − 2s)` (Höhe `amp`): null an beiden Enden und in der Mitte, beim
+/// Viertel `0,09375 · amp`. Der Rand (u = 0, u = 1, v = 0, v = 1) liegt in z = 0.
+fn s_wave_face(amp: f64) -> (Solid, Id<Face>) {
+    let spans = 64;
+    let nv = 3 * spans + 1;
+    let mut kv = vec![0.0; 4];
+    for k in 1..spans {
+        let t = k as f64 / spans as f64;
+        kv.extend([t, t, t]);
+    }
+    kv.extend([1.0; 4]);
+    // Bézier-Beiwerte der S-Welle je Abschnitt: 0, amp/3, −amp/3, 0.
+    let wave = |j: usize| match j % 3 {
+        1 => amp / 3.0,
+        2 => -amp / 3.0,
+        _ => 0.0,
+    };
+    let bump = [0.0, 2.0, 0.0];
+    let mut control = Vec::new();
+    for (i, b) in bump.iter().enumerate() {
+        for j in 0..nv {
+            control.push(DVec3::new(
+                5.0 * i as f64,
+                10.0 * j as f64 / (nv - 1) as f64,
+                b * wave(j),
+            ));
+        }
+    }
+    let ns = NurbsSurface::new(
+        2,
+        3,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        kv,
+        3,
+        nv,
+        control,
+        vec![1.0; 3 * nv],
+    )
+    .unwrap();
+    let surface = Surface::nurbs(ns, false, false).unwrap();
+    let mut s = Solid::new();
+    let corners = [
+        DVec3::new(0.0, 0.0, 0.0),
+        DVec3::new(10.0, 0.0, 0.0),
+        DVec3::new(10.0, 10.0, 0.0),
+        DVec3::new(0.0, 10.0, 0.0),
+    ];
+    let vs: Vec<_> = corners.iter().map(|&p| s.add_vertex(p)).collect();
+    let half_edges = (0..4)
+        .map(|i| {
+            let (a, b) = (corners[i], corners[(i + 1) % 4]);
+            let edge = s.add_edge(
+                Curve::Line {
+                    origin: a,
+                    dir: (b - a).normalize(),
+                },
+                0.0,
+                (b - a).length(),
+                vs[i],
+                vs[(i + 1) % 4],
+            );
+            HalfEdge {
+                edge,
+                forward: true,
+            }
+        })
+        .collect();
+    let f = s.add_face(Face {
+        surface,
+        same_sense: true,
+        outer: Loop { half_edges },
+        inner: vec![],
+        patch: None,
+        tag: None,
+    });
+    s.seal();
+    (s, f)
+}
+
+#[test]
+fn sag_checks_quarter_points() {
+    // Die U-Linie bei u = 1/2 trifft an den 65 Grundstellen und in jeder Sehnenmitte die Fläche
+    // genau (z = 0), beim Viertel liegt sie 0,094 mm daneben: Die Prüfung nur der Mitte ließe die
+    // gerade Linie stehen.
+    let (s, f) = s_wave_face(1.0);
+    let it = iso(&s, f, params(IsoUv::U, 1));
+    assert_eq!(it.pieces.len(), 1);
+    let pts = &it.pieces[0].points;
+    let top = pts.iter().map(|p| p.z.abs()).fold(0.0, f64::max);
+    assert!(
+        top > 0.05,
+        "line stays flat: max |z| {top}, {} points",
+        pts.len()
+    );
+    assert!(pts.len() > 65, "{} points", pts.len());
+    // Jede Sehne der Polylinie liegt höchstens die Pfeilhöhe (0,01 mm) von der Fläche entfernt.
+    let surface = &s.faces[f].surface;
+    for w in pts.windows(2) {
+        for q in [0.25, 0.5, 0.75] {
+            let c = w[0].lerp(w[1], q);
+            let (u, v) = surface.project(c);
+            let d = surface.point(u, v).distance(c);
+            assert!(d <= 0.01 + 1e-9, "chord {q} off by {d}");
+        }
+    }
+}
+
+#[test]
+fn iso_arc_length_matches_gauss_reference() {
+    // V-Linien der NURBS-Walze r 10 sind Vollkreise: Länge 2π·10, aus Gauß-Legendre über |S_t|
+    // statt aus der Sehnensumme.
+    let (s, f) = nurbs_cylinder(10.0, 10.0);
+    let it = iso(
+        &s,
+        f,
+        IsoParams {
+            uv: IsoUv::V,
+            count: 3,
+            density: Some(20),
+        },
+    );
+    let pieces = of_dir(&it, IsoDirection::V);
+    assert_eq!(pieces.len(), 3);
+    for p in pieces {
+        let len = p.comb.as_ref().expect("comb").length;
+        assert!(
+            (len - TAU * 10.0).abs() < 1e-9,
+            "length {len}, want {}",
+            TAU * 10.0
+        );
+    }
+}
+
+/// Einfacher, fester Zufall (LCG), damit der Test wiederholbar bleibt.
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self) -> f64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
+/// Das Abtastrezept der 10h-Spec: die Linie fein abtasten, jede Stelle gegen die Fensterumrisse
+/// per Windungszahl prüfen, Wechsel auf `1e-6 · Länge` halbieren.
+fn sampled_spans(o: &FaceOutline, dir: IsoDirection, value: f64) -> Vec<(f64, f64)> {
+    const STEPS: usize = 4096;
+    let range = o.range().expect("range");
+    let (a, b) = match dir {
+        IsoDirection::U => range.v,
+        IsoDirection::V => range.u,
+    };
+    // Windungszahl gegen die Umrisse wie `winding_containment` (ebene Fläche: ohne
+    // Periodenverschiebung).
+    let sense = if o.geom.same_sense { 1 } else { -1 };
+    let inside = |t: f64| {
+        let (u, v) = o.line_uv(dir, value, t);
+        let total: i32 = o
+            .polys
+            .iter()
+            .map(|poly| winding(poly, DVec2::new(u, v)))
+            .sum();
+        total * sense >= 1
+    };
+    let at = |i: usize| a + (b - a) * i as f64 / STEPS as f64;
+    let mut spans = Vec::new();
+    let mut start = inside(a).then_some(a);
+    for i in 1..=STEPS {
+        let (t0, t1) = (at(i - 1), at(i));
+        let now = inside(t1);
+        if now == start.is_some() {
+            continue;
+        }
+        let (mut lo, mut hi) = (t0, t1);
+        while hi - lo > 0.5e-6 * (b - a) {
+            let mid = 0.5 * (lo + hi);
+            if inside(mid) == now {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        let cut = 0.5 * (lo + hi);
+        match start.take() {
+            Some(s0) => spans.push((s0, cut)),
+            None => start = Some(cut),
+        }
+    }
+    if let Some(s0) = start {
+        spans.push((s0, b));
+    }
+    spans
+}
+
+#[test]
+fn clip_matches_the_sampling_recipe() {
+    // Platte 20 × 20 mit einem Fünfeck als Loch (gerade Ränder: Die Umrisse sind exakt). Beide
+    // Wege geben bei 1000 zufälligen Linien dieselben Stücke auf 1e-6 der Linienlänge.
+    let hole: Vec<DVec2> = (0..5)
+        .map(|i| {
+            let a = 0.3 + i as f64 * TAU / 5.0;
+            DVec2::new(10.0 + 6.0 * a.cos(), 10.0 + 6.0 * a.sin())
+        })
+        .collect();
+    let profile = Profile {
+        outer: ProfileLoop::rectangle(DVec2::ZERO, DVec2::new(20.0, 20.0)),
+        holes: vec![ProfileLoop::polygon(&hole).unwrap()],
+    };
+    let s = k().extrude(&profile, &Frame::WORLD, 5.0).unwrap();
+    let f = face_where(&s, |f| f.inner.len() == 1);
+    let o = face_outline(&s, f).expect("outline");
+    let mut rng = Lcg(12);
+    let mut split = 0;
+    for n in 0..1000 {
+        let dir = if n % 2 == 0 {
+            IsoDirection::U
+        } else {
+            IsoDirection::V
+        };
+        let value = rng.next();
+        let sketch = o.line_spans(dir, value, &tol(), &never).expect("spans");
+        let recipe = sampled_spans(&o, dir, value);
+        assert_eq!(
+            sketch.len(),
+            recipe.len(),
+            "line {n} ({dir:?} {value}): {sketch:?} vs {recipe:?}"
+        );
+        for (x, y) in sketch.iter().zip(&recipe) {
+            assert!(
+                (x.0 - y.0).abs() <= 1e-6 * 20.0 && (x.1 - y.1).abs() <= 1e-6 * 20.0,
+                "line {n} ({dir:?} {value}): {x:?} vs {y:?}"
+            );
+        }
+        if sketch.len() == 2 {
+            split += 1;
+        }
+    }
+    assert!(split > 300, "only {split} lines cross the hole");
+
+    // Runder Rand: Der Skizzen-Weg schärft die Schnitte auf den echten Kreis nach (Abstand 3 auf
+    // 1e-6), das Rezept bleibt am Umrisspolygon und liegt höchstens dessen Pfeilhöhe daneben.
+    let (s, f) = plate_with_hole();
+    let o = face_outline(&s, f).expect("outline");
+    let centre = DVec2::new(10.0, 10.0);
+    for n in 0..200 {
+        let dir = if n % 2 == 0 {
+            IsoDirection::U
+        } else {
+            IsoDirection::V
+        };
+        let value = 0.36 + 0.28 * rng.next();
+        let sketch = o.line_spans(dir, value, &tol(), &never).expect("spans");
+        let recipe = sampled_spans(&o, dir, value);
+        assert_eq!(sketch.len(), recipe.len(), "round hole, line {n}");
+        for (x, y) in sketch.iter().zip(&recipe) {
+            for (ts, tr) in [(x.0, y.0), (x.1, y.1)] {
+                let (u, v) = o.line_uv(dir, value, ts);
+                let p = o.geom.surface.point(u, v);
+                let d = DVec2::new(p.x, p.y).distance(centre);
+                if d < 5.0 {
+                    assert!((d - 3.0).abs() < 1e-6, "sketch cut at {d}");
+                }
+                assert!((ts - tr).abs() < 0.05, "recipe {tr} vs sketch {ts}");
+            }
         }
     }
 }

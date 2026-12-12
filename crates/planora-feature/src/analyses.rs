@@ -13,7 +13,7 @@ use crate::refs::{EdgeRef, FaceRef};
 use planora_drawing::BodyKey;
 use planora_i18n::tr;
 use planora_math::{DQuat, DVec3, Frame};
-use planora_sketch::comb::CombSettings;
+use planora_sketch::comb::{COMB_DENSITY, COMB_SCALE_MAX, CombSettings};
 use std::collections::HashSet;
 
 /// Höchstzahl der Analysen (alle Arten zusammen).
@@ -322,8 +322,29 @@ impl MinRadiusDef {
     }
 }
 
-/// Einstellungen des Kamms einer Analyse: dieselben Felder, Bereiche und Vorgaben wie in der Skizze.
+/// Einstellungen des Kamms einer Analyse: dieselben Felder wie in der Skizze, aber eigene
+/// Vorgaben ([`ANALYSIS_COMB_DEFAULT`]) und ein Maßstab ab [`ANALYSIS_COMB_SCALE_MIN`]
+/// ([`analysis_comb_valid`]).
 pub type CombDef = CombSettings;
+
+/// Vorgabe des Kamms einer neuen Isokurven- oder Krümmungskamm-Analyse: Dichte 50, Maßstab 10
+/// (Fusion, `IsoCurveAnalysisInput`). Der Skizzenkamm behält [`CombSettings::default`].
+pub const ANALYSIS_COMB_DEFAULT: CombDef = CombSettings {
+    density: 50,
+    scale: 10.0,
+};
+
+/// Kleinster Maßstab des Kamms einer Analyse (Fusion: ab 0). Die Obergrenze ist die der Skizze
+/// ([`COMB_SCALE_MAX`]).
+pub const ANALYSIS_COMB_SCALE_MIN: f64 = 0.0;
+
+/// Liegt der Kamm einer Analyse in seinen Bereichen? Dichte wie in der Skizze
+/// ([`COMB_DENSITY`]), Maßstab von [`ANALYSIS_COMB_SCALE_MIN`] bis [`COMB_SCALE_MAX`].
+pub fn analysis_comb_valid(c: &CombDef) -> bool {
+    COMB_DENSITY.contains(&c.density)
+        && c.scale.is_finite()
+        && (ANALYSIS_COMB_SCALE_MIN..=COMB_SCALE_MAX).contains(&c.scale)
+}
 
 /// Ein Ziel der Isokurven: ein ganzer Körper oder eine einzelne Fläche.
 #[derive(Clone, Debug, PartialEq)]
@@ -374,7 +395,7 @@ impl IsocurveDef {
             .count();
         let faces = self.targets.len() - bodies;
         (ISO_COUNT_MIN..=ISO_COUNT_MAX).contains(&self.count)
-            && self.comb.is_none_or(|c| c.is_valid())
+            && self.comb.is_none_or(|c| analysis_comb_valid(&c))
             && bodies <= MAX_ANALYSIS_BODIES
             && faces <= MAX_ANALYSIS_FACES
     }
@@ -389,17 +410,17 @@ pub struct CombAnalysisDef {
 }
 
 impl CombAnalysisDef {
-    /// Vorgaben des Kamms: Dichte 20, Maßstab 1.
+    /// Vorgaben des Kamms wie bei den Isokurven: [`ANALYSIS_COMB_DEFAULT`] (Dichte 50, Maßstab 10).
     pub fn new(edges: Vec<EdgeRef>) -> CombAnalysisDef {
         CombAnalysisDef {
             edges: unique_edges(edges),
-            comb: CombDef::default(),
+            comb: ANALYSIS_COMB_DEFAULT,
         }
     }
 
-    /// Kamm gültig, nicht zu viele Kanten.
+    /// Kamm gültig ([`analysis_comb_valid`]), nicht zu viele Kanten.
     pub fn is_valid(&self) -> bool {
-        self.comb.is_valid() && self.edges.len() <= MAX_ANALYSIS_EDGES
+        analysis_comb_valid(&self.comb) && self.edges.len() <= MAX_ANALYSIS_EDGES
     }
 }
 

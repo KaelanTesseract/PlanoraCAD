@@ -57,8 +57,8 @@ enum ShapeDef {
     Comb(CombAnalysisDef),
 }
 
-/// Schlüssel eines Eintrags: Stand der Körper, Stand des Caches (nur bei Isokurven), welche
-/// Körper ausgeblendet sind und die Eingaben.
+/// Schlüssel eines Eintrags: Stand der Körper, Ergebnisstand der Analyse im Cache (nur bei
+/// Isokurven), welche Körper ausgeblendet sind und die Eingaben.
 #[derive(Clone, Debug, PartialEq)]
 struct ShapeKey {
     revision: u64,
@@ -224,8 +224,10 @@ pub fn sync(state: &mut AppState) {
     let revision = state.bodies_revision;
     for (owner, want) in wanted {
         live.insert(owner);
+        // Nur der eigene Ergebnisstand: Ein fertiger Auftrag für eine andere Analyse baut diese
+        // Darstellung nicht neu.
         let generation = match want {
-            Wanted::Iso(_) => state.iso_cache.generation,
+            Wanted::Iso(_) => state.iso_cache.generation_of(owner),
             Wanted::Comb(_) => 0,
         };
         if memo

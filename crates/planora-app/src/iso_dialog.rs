@@ -20,13 +20,13 @@ use crate::workspace::{DocTab, Workspace};
 use egui::{Rect, Shape, Stroke};
 use planora_drawing::BodyKey;
 use planora_feature::{
-    CombDef, FaceRef, ISO_COUNT_MAX, ISO_COUNT_MIN, IsoUv, IsocurveDef, MAX_ANALYSIS_FACES,
-    SurfaceTarget, resolve_face,
+    ANALYSIS_COMB_DEFAULT, ANALYSIS_COMB_SCALE_MIN, CombDef, FaceRef, ISO_COUNT_MAX, ISO_COUNT_MIN,
+    IsoUv, IsocurveDef, MAX_ANALYSIS_FACES, SurfaceTarget, resolve_face,
 };
 use planora_i18n::tr;
 use planora_kernel::{Face, Id, Solid};
 use planora_render::Pick;
-use planora_sketch::comb::{COMB_DENSITY, COMB_SCALE_MAX, COMB_SCALE_MIN};
+use planora_sketch::comb::{COMB_DENSITY, COMB_SCALE_MAX};
 use std::cell::Cell;
 
 thread_local! {
@@ -196,7 +196,7 @@ impl IsoDialog {
     pub fn new(targets: Vec<SurfaceTarget>) -> IsoDialog {
         IsoDialog {
             def: IsocurveDef::new(targets),
-            comb_form: CombDef::default(),
+            comb_form: ANALYSIS_COMB_DEFAULT,
             editing: None,
             gone_message: None,
         }
@@ -205,7 +205,8 @@ impl IsoDialog {
     /// Fenster zum Bearbeiten der Analyse `id` mit ihren gespeicherten Eingaben.
     pub fn edit(id: u32, def: IsocurveDef) -> IsoDialog {
         IsoDialog {
-            comb_form: def.comb.unwrap_or_default(),
+            // Geladene Werte bleiben; ohne Kamm stehen die Vorgaben für das Einschalten bereit.
+            comb_form: def.comb.unwrap_or(ANALYSIS_COMB_DEFAULT),
             def,
             editing: Some(id),
             gone_message: None,
@@ -255,10 +256,10 @@ impl IsoDialog {
         self.sync_comb();
     }
 
-    /// Maßstab des Kamms, geklemmt auf 0,01 bis 100; keine Zahl lässt den Wert.
+    /// Maßstab des Kamms, geklemmt auf 0 bis 100; keine Zahl lässt den Wert.
     pub fn set_scale(&mut self, scale: f64) {
         if scale.is_finite() {
-            self.comb_form.scale = scale.clamp(COMB_SCALE_MIN, COMB_SCALE_MAX);
+            self.comb_form.scale = scale.clamp(ANALYSIS_COMB_SCALE_MIN, COMB_SCALE_MAX);
             self.sync_comb();
         }
     }
@@ -408,7 +409,8 @@ impl IsoDialog {
                     theme::field(
                         ui,
                         egui::DragValue::new(&mut count)
-                            .range(i64::from(ISO_COUNT_MIN)..=i64::from(ISO_COUNT_MAX)),
+                            .range(i64::from(ISO_COUNT_MIN)..=i64::from(ISO_COUNT_MAX))
+                            .clamp_existing_to_range(false),
                     );
                     ui.add_space(theme::SPACE_1);
                     ui.checkbox(&mut comb_on, tr!("iso-combs"));
@@ -417,13 +419,16 @@ impl IsoDialog {
                             ui.label(tr!("sketch-comb-density"));
                             theme::field(
                                 ui,
-                                egui::DragValue::new(&mut density).range(COMB_DENSITY),
+                                egui::DragValue::new(&mut density)
+                                    .range(COMB_DENSITY)
+                                    .clamp_existing_to_range(false),
                             );
                             ui.label(tr!("sketch-comb-scale"));
                             theme::field(
                                 ui,
                                 egui::DragValue::new(&mut scale)
-                                    .range(COMB_SCALE_MIN..=COMB_SCALE_MAX)
+                                    .range(ANALYSIS_COMB_SCALE_MIN..=COMB_SCALE_MAX)
+                                    .clamp_existing_to_range(false)
                                     .speed(0.01)
                                     .max_decimals(2),
                             );

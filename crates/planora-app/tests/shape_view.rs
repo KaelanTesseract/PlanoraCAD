@@ -218,6 +218,7 @@ fn edge_comb_circle_r5_longest_tooth() {
     let mut s = cylinder_state();
     let edge = circle_edge(&s);
     let def = edge_def(&s, edge);
+    let scale = def.comb.scale;
     let id = s.document.add_curvature_comb(def);
     assert_ne!(id, 0);
     frame(&mut s);
@@ -229,7 +230,7 @@ fn edge_comb_circle_r5_longest_tooth() {
         .iter()
         .map(|(f, t)| f.distance(*t))
         .fold(0.0, f64::max);
-    let expect = 0.15 * 10.0 * std::f64::consts::PI;
+    let expect = 0.15 * 10.0 * std::f64::consts::PI * scale;
     assert!(
         (longest - expect).abs() < 1e-6,
         "longest {longest} vs {expect}"

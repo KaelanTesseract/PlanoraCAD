@@ -412,20 +412,21 @@ fn defaults_shown() {
     ] {
         assert!(f.has(&tr(t)), "{t} in {:?}", f.all());
     }
-    assert!(f.has("20") && f.has("1.00"), "{:?}", f.all());
+    // Vorgaben wie die Isokurven (Fusion, F7): Dichte 50, Maßstab 10.
+    assert!(f.has("50") && f.has("10.00"), "{:?}", f.all());
     assert_eq!(
         a.dialog().unwrap().def.comb,
         CombSettings {
-            density: 20,
-            scale: 1.0
+            density: 50,
+            scale: 10.0
         }
     );
-    // Geklemmt wie der Skizzenkamm: Dichte 2 bis 100, Maßstab 0,01 bis 100.
+    // Geklemmt: Dichte 2 bis 100, Maßstab 0 bis 100.
     for (input, want) in [(0, 2), (101, 100), (30, 30)] {
         a.dialog_mut().set_density(input);
         assert_eq!(a.dialog().unwrap().def.comb.density, want);
     }
-    for (input, want) in [(0.0, 0.01), (1e9, 100.0), (2.5, 2.5)] {
+    for (input, want) in [(0.0, 0.0), (-1.0, 0.0), (1e9, 100.0), (2.5, 2.5)] {
         a.dialog_mut().set_scale(input);
         assert_eq!(a.dialog().unwrap().def.comb.scale, want);
     }
@@ -576,7 +577,7 @@ fn ok_is_one_undo_step() {
         def.edges,
         vec![edge_ref(a.st(), 0, e0), edge_ref(a.st(), 1, e1)]
     );
-    assert_eq!((def.comb.density, def.comb.scale), (20, 2.5));
+    assert_eq!((def.comb.density, def.comb.scale), (50, 2.5));
     assert_eq!(list[0].name, comb_name(list[0].id));
     assert_eq!(a.steps(), steps + 1);
     assert_eq!(a.undo_label(), Some(tr("undo-comb-add")));
@@ -614,16 +615,16 @@ fn row_edit_opens_the_comb_window_in_one_step_and_own_glyph() {
     assert_eq!(d.editing, Some(id));
     assert_eq!(&d.def, a.analyses()[0].curvature_comb().unwrap());
     // Die Vorschau ersetzt die Analyse, sie zeichnet nicht doppelt.
-    a.dialog_mut().set_density(50);
+    a.dialog_mut().set_density(30);
     a.settle(2);
     let shown = visible_comb(a.st());
     assert_eq!(shown.len(), 1, "only the edited values");
-    assert_eq!((shown[0].0, shown[0].1.comb.density), (Owner::Preview, 50));
+    assert_eq!((shown[0].0, shown[0].1.comb.density), (Owner::Preview, 30));
     let steps = a.steps();
     a.click_text(&tr("analysis-ok"));
     a.settle(3);
     assert_eq!(a.analyses().len(), 1, "same analysis");
-    assert_eq!(a.analyses()[0].curvature_comb().unwrap().comb.density, 50);
+    assert_eq!(a.analyses()[0].curvature_comb().unwrap().comb.density, 30);
     assert_eq!(a.steps(), steps + 1);
     assert_eq!(a.undo_label(), Some(tr("undo-comb-edit")));
     assert_eq!(

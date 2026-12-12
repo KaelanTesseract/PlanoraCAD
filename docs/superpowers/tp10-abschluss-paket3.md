@@ -77,9 +77,9 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (Zebra 10e ab Z. 4216,
 | offene-punkte.md:4289 | Keine Färbung in Zeichnung, Export, Vorschaubild | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4290 | Menüeinträge unter „Prüfen“ ohne Standardtaste | P3-11 | erledigt (TP 10 Paket 3, Task 9) |
 | offene-punkte.md:4294 | Dateiformat 34 für Isokurven und Krümmungskamm | – | Entscheidung, kein offener Punkt |
-| offene-punkte.md:4295 | Vorgaben, Farben, Zahnrichtung sind eigene Festlegungen | P3-19 | offen (Farben: verschoben nach TP 29) |
-| offene-punkte.md:4296 | Beschneiden nach Skizzen-Code statt Abtastrezept der Spec | P3-19 | offen |
-| offene-punkte.md:4297 | Keine Mindestlänge der Zähne in Pixeln | P3-19 | offen |
+| offene-punkte.md:4295 | Vorgaben, Farben, Zahnrichtung sind eigene Festlegungen | P3-19 | Vorgaben: erledigt (TP 10 Paket 3, Task 12), F7 belegt: Anzahl 5 (getrennt je Richtung), Dichte 50, Maßstab 10 (ab 0), Kämme aus, U und V; gilt auch für den Krümmungskamm an Kanten, nicht für den Skizzenkamm; Zahnrichtung: bleibt eigene Festlegung; Farben: verschoben nach TP 29 |
+| offene-punkte.md:4296 | Beschneiden nach Skizzen-Code statt Abtastrezept der Spec | P3-19 | erledigt (TP 10 Paket 3, Task 12): gleichwertig, belegt mit `clip_matches_the_sampling_recipe`, Begründung in `docs/funktionen.md`; dabei Fehler im Nachschärfen (`refine`) behoben |
+| offene-punkte.md:4297 | Keine Mindestlänge der Zähne in Pixeln | P3-19 | bleibt eigene Festlegung (Task 12, F8 nicht belegt) |
 | offene-punkte.md:4298 | Isokurven nicht in der Plugin-Schnittstelle 1.0 | – | verschoben nach Plug-in-Schnittstelle (nach 1.1) |
 | offene-punkte.md:4302 | Beide Richtungen laden das Netz zweimal hoch | – | erledigt (vor Paket 3) |
 | offene-punkte.md:4303 | Dialogcode für Entformschräge und Zugänglichkeit doppelt | – | erledigt (vor Paket 3) |
@@ -89,20 +89,20 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (Zebra 10e ab Z. 4216,
 | offene-punkte.md:4307 | Maßstabänderung am Kamm rechnet Kantentabellen im Hauptthread | – | erledigt (vor Paket 3) |
 | offene-punkte.md:4308 | Ziele werden auf dem UI-Faden mehrfach aufgelöst | – | erledigt (vor Paket 3) |
 | offene-punkte.md:4309 | Doppelte beim Laden quadratisch entfernt | – | erledigt (vor Paket 3) |
-| offene-punkte.md:4313 | Fensterumrisse bei 1000 Flächen oder Kanten ohne Zwischenspeicher | P3-20 | offen |
-| offene-punkte.md:4314 | Jeder fertige Isokurven-Job baut alle Darstellungen neu | P3-20 | offen |
+| offene-punkte.md:4313 | Fensterumrisse bei 1000 Flächen oder Kanten ohne Zwischenspeicher | P3-20 | erledigt (TP 10 Paket 3, Task 12): Umrisse je Fläche und Stand der Körper im `IsoCache` gemerkt |
+| offene-punkte.md:4314 | Jeder fertige Isokurven-Job baut alle Darstellungen neu | P3-20 | erledigt (TP 10 Paket 3, Task 12): Ergebnisstand je Analyse |
 | offene-punkte.md:4315 | Strichkosten bei sehr großen Zielen messen | P3-24 | offen |
-| offene-punkte.md:4316 | Isokurven-Auftrag kopiert den ganzen Körper | P3-20 | offen |
-| offene-punkte.md:4317 | clip fällt bei leerem Schnitt auf die Hülle zurück | P3-21 | offen |
-| offene-punkte.md:4318 | sample_span fragt den Abbruch nicht ab | P3-21 | offen |
-| offene-punkte.md:4319 | Pfeilhöhen-Test prüft nur den Sehnenmittelpunkt | P3-21 | offen |
-| offene-punkte.md:4320 | Gerade NURBS-Kante kann Rauschzähne tragen | P3-21 | offen |
-| offene-punkte.md:4321 | Bogenlänge der Isokurve ist eine Sehnensumme | P3-21 | offen |
-| offene-punkte.md:4322 | Verworfene Kennungen zählen nicht in der Doppelprüfung | P3-21 | offen |
-| offene-punkte.md:4323 | Abbruch gilt je Auftrag, nicht je Fläche | P3-20 | offen |
+| offene-punkte.md:4316 | Isokurven-Auftrag kopiert den ganzen Körper | P3-20 | erledigt (TP 10 Paket 3, Task 12): der Auftrag teilt das `Arc<Solid>` des Körpers |
+| offene-punkte.md:4317 | clip fällt bei leerem Schnitt auf die Hülle zurück | P3-21 | erledigt (TP 10 Paket 3, Task 12): leerer Schnitt: keine Linie |
+| offene-punkte.md:4318 | sample_span fragt den Abbruch nicht ab | P3-21 | erledigt (TP 10 Paket 3, Task 12): Abbruch je Verfeinerungsschritt |
+| offene-punkte.md:4319 | Pfeilhöhen-Test prüft nur den Sehnenmittelpunkt | P3-21 | erledigt (TP 10 Paket 3, Task 12): Prüfung bei 1/4, 1/2, 3/4 |
+| offene-punkte.md:4320 | Gerade NURBS-Kante kann Rauschzähne tragen | P3-21 | erledigt (TP 10 Paket 3, Task 12): Krümmung unter 1e-6/L zählt als 0 |
+| offene-punkte.md:4321 | Bogenlänge der Isokurve ist eine Sehnensumme | P3-21 | erledigt (TP 10 Paket 3, Task 12): Gauß-Legendre mit 5 Punkten je Teilstück |
+| offene-punkte.md:4322 | Verworfene Kennungen zählen nicht in der Doppelprüfung | P3-21 | erledigt (TP 10 Paket 3, Task 12): verworfene Kennungen zählen mit |
+| offene-punkte.md:4323 | Abbruch gilt je Auftrag, nicht je Fläche | P3-20 | erledigt (TP 10 Paket 3, Task 12): Ergebnis je Fläche, fertige Flächen bleiben beim Abbruch |
 | offene-punkte.md:4324 | Zugänglichkeit: Neuversuch dauert bis etwa 10 s | P3-18 | erledigt (TP 10 Paket 3, Task 11): Freigabe im selben Bild, nach dem zweiten Fehlschlag kein Neuzeichnen alle 5 s mehr; der eine automatische Neuversuch wartet weiter 5 bis 10 s |
 | offene-punkte.md:4325 | Isokurven und Kämme ignorieren die Schnittebene | P3-22 | offen |
-| offene-punkte.md:4326 | Alte Parameterergebnisse bleiben im Zwischenspeicher | P3-20 | offen |
+| offene-punkte.md:4326 | Alte Parameterergebnisse bleiben im Zwischenspeicher | P3-20 | erledigt (TP 10 Paket 3, Task 12): Ergebnisse ohne sichtbaren Bedarf fallen weg |
 | offene-punkte.md:4327 | Ausgeblendete Analyse mit verlorenem Ziel ohne Warnzeichen | P3-23 | offen |
 | offene-punkte.md:4328 | Grau nach fehlgeschlagenem Neuversuch der Textur | P3-18 | erledigt (TP 10 Paket 3, Task 11): Knopf „Erneut versuchen“ in Fenster und Kontextmenü der Zeile |
 
@@ -122,7 +122,7 @@ Belege und Quellen: `docs/superpowers/tp10-abschluss-paket3-fusion.md` (Stand 20
 - F4: Ursprungsachsen als Richtung im Fenster der Zugänglichkeit (P3-16).
 - F5: Verdecken nicht gewählter Körper bei der Zugänglichkeit (P3-16). Gebaut nach der Spec (Task 11): alle sichtbaren Körper verdecken; im Handtest gegen Fusion prüfen.
 - F6: Wirkung einer sichtbaren Querschnittanalyse auf die Zugänglichkeit (Z-10g-1).
-- F8: Mindestlänge der Kammzähne in Pixeln beim Herauszoomen (P3-19).
+- F8: Mindestlänge der Kammzähne in Pixeln beim Herauszoomen (P3-19). Task 12: bleibt eigene Festlegung (keine Mindestlänge); im Handtest gegen Fusion prüfen.
 - F9: Schnittebene bei Isokurven und Krümmungskamm (P3-22).
 - F10: Einheit der Radien in der Minimalradius-Analyse; die API nennt nur Zentimeter (S-10f-2).
 - F12: Minimalradius an einer Kegelspitze (S-10f-1).
@@ -160,7 +160,7 @@ Belegt (so gebaut): F2 (keine Skizzenlinien als Richtung), F3 (Toleranz der Entf
 - [ ] Knopf „Erneut versuchen“ nach zu wenig Grafikspeicher (P3-18)
   - Worauf achten:
 - [ ] Isokurven-Vorgaben und Mindestlänge der Zähne (P3-19)
-  - Worauf achten:
+  - Worauf achten: Neue Isokurven- und Krümmungskammanalyse zeigen Dichte 50 und Maßstab 10 (Maßstab 10 ergibt lange Zähne, bis etwa 1,5-fache Länge des längsten Stücks); eine gespeicherte Analyse behält beim Laden ihre Werte; beim Herauszoomen werden die Zähne klein (keine Mindestlänge, F8).
 - [ ] Isokurven am Querschnitt (P3-22)
   - Worauf achten:
 - [ ] Warnzeichen bei ausgeblendeter Analyse mit verlorenem Ziel (P3-23)
@@ -175,6 +175,6 @@ Belegt (so gebaut): F2 (keine Skizzenlinien als Richtung), F3 (Toleranz der Entf
 - offene-punkte.md:4257: Keine Färbung in Zeichnung, Export, Vorschaubild (Entscheidung, kein offener Punkt (Exporte: verschoben nach Zeichnungen Stufe 2))
 - offene-punkte.md:4280: Entformung nicht in der Plugin-Schnittstelle 1.0 (verschoben nach Plug-in-Schnittstelle (nach 1.1))
 - offene-punkte.md:4282: Eigene Farben und Verläufe der Entformung (verschoben nach TP 29 (Entformungsfarben))
-- offene-punkte.md:4295: Vorgaben, Farben, Zahnrichtung sind eigene Festlegungen (offen (Farben: verschoben nach TP 29))
+- offene-punkte.md:4295: Vorgaben, Farben, Zahnrichtung sind eigene Festlegungen (Farben: verschoben nach TP 29; Vorgaben erledigt in Task 12)
 - offene-punkte.md:4298: Isokurven nicht in der Plugin-Schnittstelle 1.0 (verschoben nach Plug-in-Schnittstelle (nach 1.1))
 - Plug-in-Schnittstelle (nach 1.1): offene-punkte.md:4220, offene-punkte.md:4238, offene-punkte.md:4280, offene-punkte.md:4298 (Analysen gehören nicht zur Schnittstelle 1.0).
