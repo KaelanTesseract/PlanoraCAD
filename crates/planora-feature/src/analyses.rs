@@ -327,11 +327,13 @@ impl MinRadiusDef {
 /// ([`analysis_comb_valid`]).
 pub type CombDef = CombSettings;
 
-/// Vorgabe des Kamms einer neuen Isokurven- oder Krümmungskamm-Analyse: Dichte 50, Maßstab 10
-/// (Fusion, `IsoCurveAnalysisInput`). Der Skizzenkamm behält [`CombSettings::default`].
+/// Vorgabe des Kamms einer neuen Isokurven- oder Krümmungskamm-Analyse: Dichte 50 (Fusion,
+/// `IsoCurveAnalysisInput`), Maßstab 1. Fusions Maßstab-Vorgabe 10 ist belegt, aber ihre Einheit
+/// ist mit unserer (längster Zahn = 0,15 · Länge · Maßstab) nicht vergleichbar: eigene Vorgabe.
+/// Der Skizzenkamm behält [`CombSettings::default`].
 pub const ANALYSIS_COMB_DEFAULT: CombDef = CombSettings {
     density: 50,
-    scale: 10.0,
+    scale: 1.0,
 };
 
 /// Kleinster Maßstab des Kamms einer Analyse (Fusion: ab 0). Die Obergrenze ist die der Skizze
@@ -410,7 +412,7 @@ pub struct CombAnalysisDef {
 }
 
 impl CombAnalysisDef {
-    /// Vorgaben des Kamms wie bei den Isokurven: [`ANALYSIS_COMB_DEFAULT`] (Dichte 50, Maßstab 10).
+    /// Vorgaben des Kamms wie bei den Isokurven: [`ANALYSIS_COMB_DEFAULT`] (Dichte 50, Maßstab 1).
     pub fn new(edges: Vec<EdgeRef>) -> CombAnalysisDef {
         CombAnalysisDef {
             edges: unique_edges(edges),

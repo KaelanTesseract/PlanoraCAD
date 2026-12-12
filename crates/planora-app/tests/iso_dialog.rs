@@ -477,14 +477,14 @@ fn defaults_shown() {
     let f = a.click_text(&tr("iso-combs"));
     assert!(f.has(&tr("sketch-comb-density")), "{:?}", f.all());
     assert!(f.has(&tr("sketch-comb-scale")));
-    // Kamm-Vorgaben nach Fusion (F7): Dichte 50, Maßstab 10.
-    assert!(f.has("50") && f.has("10.00"), "{:?}", f.all());
+    // Kamm-Vorgaben nach Fusion (F7): Dichte 50; Maßstab bleibt 1 (eigene Festlegung).
+    assert!(f.has("50") && f.has("1.00"), "{:?}", f.all());
     let d = a.dialog().unwrap();
     assert_eq!(
         d.def.comb,
         Some(CombSettings {
             density: 50,
-            scale: 10.0
+            scale: 1.0
         })
     );
     assert_eq!(d.comb_form, planora_feature::ANALYSIS_COMB_DEFAULT);

@@ -124,9 +124,9 @@ fn comb_bumps_to_34() {
     assert!(m.get("isokurven").is_none());
     let e = list[0].as_object().unwrap();
     assert!(!e.contains_key("aus"));
-    // Vorgaben nach Fusion (F7, Task 12).
+    // Dichte nach Fusion (F7, Task 12), Maßstab eigene Vorgabe 1.
     assert_eq!(e["dichte"], 50);
-    assert_eq!(e["massstab"], 10.0);
+    assert_eq!(e["massstab"], 1.0);
     assert_eq!(e["kanten"].as_array().unwrap().len(), 1);
 }
 

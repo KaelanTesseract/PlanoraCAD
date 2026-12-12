@@ -412,13 +412,13 @@ fn defaults_shown() {
     ] {
         assert!(f.has(&tr(t)), "{t} in {:?}", f.all());
     }
-    // Vorgaben wie die Isokurven (Fusion, F7): Dichte 50, Maßstab 10.
-    assert!(f.has("50") && f.has("10.00"), "{:?}", f.all());
+    // Vorgaben wie die Isokurven (Fusion, F7): Dichte 50; Maßstab bleibt 1 (eigene Festlegung).
+    assert!(f.has("50") && f.has("1.00"), "{:?}", f.all());
     assert_eq!(
         a.dialog().unwrap().def.comb,
         CombSettings {
             density: 50,
-            scale: 10.0
+            scale: 1.0
         }
     );
     // Geklemmt: Dichte 2 bis 100, Maßstab 0 bis 100.

@@ -85,7 +85,7 @@ fn known_spots<'a>(state: &'a AppState, edges: &[EdgeRef]) -> Option<&'a [EdgeSp
 // ---- Eingaben ---------------------------------------------------------------------------------
 
 impl CombDialog {
-    /// Neues Fenster mit der Vorauswahl `edges` und den Vorgaben (Dichte 50, Maßstab 10).
+    /// Neues Fenster mit der Vorauswahl `edges` und den Vorgaben (Dichte 50, Maßstab 1).
     pub fn new(edges: Vec<EdgeRef>) -> CombDialog {
         CombDialog {
             def: CombAnalysisDef::new(edges),

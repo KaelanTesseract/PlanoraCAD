@@ -77,7 +77,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (Zebra 10e ab Z. 4216,
 | offene-punkte.md:4289 | Keine Färbung in Zeichnung, Export, Vorschaubild | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4290 | Menüeinträge unter „Prüfen“ ohne Standardtaste | P3-11 | erledigt (TP 10 Paket 3, Task 9) |
 | offene-punkte.md:4294 | Dateiformat 34 für Isokurven und Krümmungskamm | – | Entscheidung, kein offener Punkt |
-| offene-punkte.md:4295 | Vorgaben, Farben, Zahnrichtung sind eigene Festlegungen | P3-19 | Vorgaben: erledigt (TP 10 Paket 3, Task 12), F7 belegt: Anzahl 5 (getrennt je Richtung), Dichte 50, Maßstab 10 (ab 0), Kämme aus, U und V; gilt auch für den Krümmungskamm an Kanten, nicht für den Skizzenkamm; Zahnrichtung: bleibt eigene Festlegung; Farben: verschoben nach TP 29 |
+| offene-punkte.md:4295 | Vorgaben, Farben, Zahnrichtung sind eigene Festlegungen | P3-19 | Vorgaben: erledigt (TP 10 Paket 3, Task 12), F7 belegt: Anzahl 5 (getrennt je Richtung), Dichte 50, Maßstab ab 0, Kämme aus, U und V; Maßstab-Vorgabe: bleibt eigene Festlegung (1), Fusion-Vorgabe 10 belegt, aber Maßstab-Einheit nicht vergleichbar → eigene Vorgabe 1 bleibt; gilt auch für den Krümmungskamm an Kanten, nicht für den Skizzenkamm; Zahnrichtung: bleibt eigene Festlegung; Farben: verschoben nach TP 29 |
 | offene-punkte.md:4296 | Beschneiden nach Skizzen-Code statt Abtastrezept der Spec | P3-19 | erledigt (TP 10 Paket 3, Task 12): gleichwertig, belegt mit `clip_matches_the_sampling_recipe`, Begründung in `docs/funktionen.md`; dabei Fehler im Nachschärfen (`refine`) behoben |
 | offene-punkte.md:4297 | Keine Mindestlänge der Zähne in Pixeln | P3-19 | bleibt eigene Festlegung (Task 12, F8 nicht belegt) |
 | offene-punkte.md:4298 | Isokurven nicht in der Plugin-Schnittstelle 1.0 | – | verschoben nach Plug-in-Schnittstelle (nach 1.1) |
@@ -123,13 +123,14 @@ Belege und Quellen: `docs/superpowers/tp10-abschluss-paket3-fusion.md` (Stand 20
 - F5: Verdecken nicht gewählter Körper bei der Zugänglichkeit (P3-16). Gebaut nach der Spec (Task 11): alle sichtbaren Körper verdecken; im Handtest gegen Fusion prüfen.
 - F6: Wirkung einer sichtbaren Querschnittanalyse auf die Zugänglichkeit (Z-10g-1).
 - F8: Mindestlänge der Kammzähne in Pixeln beim Herauszoomen (P3-19). Task 12: bleibt eigene Festlegung (keine Mindestlänge); im Handtest gegen Fusion prüfen.
+- F7, Rest: Was bedeutet Fusions Kamm-Maßstab 10 in Zahnlänge? Fusion-Vorgabe 10 belegt, aber Maßstab-Einheit nicht vergleichbar → eigene Vorgabe 1 bleibt (P3-19, Task 12: bleibt eigene Festlegung).
 - F9: Schnittebene bei Isokurven und Krümmungskamm (P3-22).
 - F10: Einheit der Radien in der Minimalradius-Analyse; die API nennt nur Zentimeter (S-10f-2).
 - F12: Minimalradius an einer Kegelspitze (S-10f-1).
 - Z-10f-2, offener Rest: Skalenformel der Gauß-Karte, Zahl der Bänder, Verlauf zwischen Grün und Rot und Vorgabewerte der Krümmungskarte. Die Farbfolge und das Gauß-Produkt sind bestätigt (F11).
 - Festlegungen von 10e zum Gegenlesen: Streifenbild und „Hohe Qualität“ der Zebra-Analyse (Spec Z. 286); nicht in Fusion belegt, Gegenlesen im Handtest.
 
-Belegt (so gebaut): F2 (keine Skizzenlinien als Richtung), F3 (Toleranz der Entformschräge: Versatz ±0,5°, Eingabe bis 5°, Winkel bis ±15°, Anzeige an; Task 11) und F7 (Vorgaben der Isokurven 5, 50, 10).
+Belegt (so gebaut): F2 (keine Skizzenlinien als Richtung), F3 (Toleranz der Entformschräge: Versatz ±0,5°, Eingabe bis 5°, Winkel bis ±15°, Anzeige an; Task 11) und F7 (Vorgaben der Isokurven 5, 50; Maßstab 10 nicht übernommen, Einheit nicht vergleichbar, eigene Vorgabe 1).
 
 ## Handtest Paket 3
 
@@ -160,7 +161,7 @@ Belegt (so gebaut): F2 (keine Skizzenlinien als Richtung), F3 (Toleranz der Entf
 - [ ] Knopf „Erneut versuchen“ nach zu wenig Grafikspeicher (P3-18)
   - Worauf achten:
 - [ ] Isokurven-Vorgaben und Mindestlänge der Zähne (P3-19)
-  - Worauf achten: Neue Isokurven- und Krümmungskammanalyse zeigen Dichte 50 und Maßstab 10 (Maßstab 10 ergibt lange Zähne, bis etwa 1,5-fache Länge des längsten Stücks); eine gespeicherte Analyse behält beim Laden ihre Werte; beim Herauszoomen werden die Zähne klein (keine Mindestlänge, F8).
+  - Worauf achten: Neue Isokurven- und Krümmungskammanalyse zeigen Dichte 50 und Maßstab 1; Zahnlänge mit Fusion (Vorgabe 10) vergleichen; eine gespeicherte Analyse behält beim Laden ihre Werte; beim Herauszoomen werden die Zähne klein (keine Mindestlänge, F8).
 - [ ] Isokurven am Querschnitt (P3-22)
   - Worauf achten:
 - [ ] Warnzeichen bei ausgeblendeter Analyse mit verlorenem Ziel (P3-23)

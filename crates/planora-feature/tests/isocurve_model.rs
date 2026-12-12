@@ -70,11 +70,12 @@ fn iso_defaults() {
 
 #[test]
 fn comb_defaults() {
-    // Fusion (F7, IsoCurveAnalysisInput): Kamm-Dichte 50, Maßstab 10. Der Krümmungskamm an Kanten
+    // Fusion (F7, IsoCurveAnalysisInput): Kamm-Dichte 50; der Maßstab bleibt 1 (Fusions 10 hat eine
+    // andere Einheit, eigene Festlegung). Der Krümmungskamm an Kanten
     // nimmt dieselben Vorgaben; der Skizzenkamm behält seine eigenen (20, 1).
     let d = CombAnalysisDef::new(vec![edge(1)]);
     assert_eq!(d.comb.density, 50);
-    assert_eq!(d.comb.scale, 10.0);
+    assert_eq!(d.comb.scale, 1.0);
     assert_eq!(d.comb, ANALYSIS_COMB_DEFAULT);
     assert!(d.is_valid());
     assert_eq!(
