@@ -270,6 +270,13 @@ pub fn access_attempt(failed: Option<&AccessFailure>, key: u64, now: Instant) ->
     }
 }
 
+/// Ob nach einem Bild ohne Wartezeit gleich noch eines angefordert wird: nur für den einen
+/// Neuversuch und nur bei sichtbarem Fenster. Ein minimiertes Fenster malt nicht, der Zustand
+/// `Retry` bliebe also stehen, und die Anforderung wäre eine Dauerschleife.
+pub fn access_retry_repaint(attempt: AccessAttempt, minimized: bool) -> bool {
+    attempt == AccessAttempt::Retry && !minimized
+}
+
 /// Einträge der Bind-Gruppe 1 der Analyse: 0 Parameter, bei `exact` 1..=3 die Speicherpuffer
 /// der Flächenauswertung, immer 4 die Tiefenkarten (`texture_depth_2d_array`) und 5 ihr Uniform,
 /// ohne `exact` dazu 6 die Eckenwerte des Rückfalls (`texture_2d_array<f32>`, nur
@@ -2076,6 +2083,16 @@ mod tests {
         }
         // Neue Karten (anderer Schlüssel): normal versuchen.
         assert_eq!(access_attempt(Some(&failed), 2, t0), AccessAttempt::Try);
+    }
+
+    // N10.3: Der Neuversuch wird nur bei sichtbarem Fenster angestoßen.
+    #[test]
+    fn retry_repaint_only_while_window_visible() {
+        use super::{AccessAttempt, access_retry_repaint};
+        assert!(access_retry_repaint(AccessAttempt::Retry, false));
+        assert!(!access_retry_repaint(AccessAttempt::Retry, true));
+        assert!(!access_retry_repaint(AccessAttempt::Try, false));
+        assert!(!access_retry_repaint(AccessAttempt::Skip, false));
     }
 
     // Prüfbericht Minor 6: Ohne gezeichnete Karten und ohne Textur sind Fehlschlag und gesenkte
