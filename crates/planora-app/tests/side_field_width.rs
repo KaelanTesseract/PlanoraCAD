@@ -7,6 +7,7 @@
 mod common;
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use egui::epaint::{ClippedShape, Shape};
 use egui::{Pos2, Rect, Vec2, vec2};
@@ -71,18 +72,42 @@ fn texts_of(shapes: &[ClippedShape]) -> Vec<Seen> {
     texts
 }
 
-/// Einige Bilder ohne Eingaben; liefert die Texte des letzten.
-fn settle(c: &egui::Context, app: &mut PlanoraApp, size: Vec2) -> Vec<Seen> {
-    let mut texts = Vec::new();
-    for _ in 0..4 {
-        let out = c.run_ui(input(size), |ui| {
-            let free = shell_panels::show_fields(ui.ctx(), app);
-            viewport::show_in(ui, &mut app.ws_mut().active_tab_mut().state, Some(free));
-        });
-        texts = texts_of(&out.shapes);
-        out.drop_without_applying_deltas();
-    }
+/// Ein Bild ohne Eingaben; liefert seine Texte.
+fn frame(c: &egui::Context, app: &mut PlanoraApp, size: Vec2) -> Vec<Seen> {
+    let out = c.run_ui(input(size), |ui| {
+        let free = shell_panels::show_fields(ui.ctx(), app);
+        viewport::show_in(ui, &mut app.ws_mut().active_tab_mut().state, Some(free));
+    });
+    let texts = texts_of(&out.shapes);
+    out.drop_without_applying_deltas();
     texts
+}
+
+/// Längste Wartezeit auf die Masseneigenschaften im Hintergrund.
+const MASS_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Einige Bilder ohne Eingaben; liefert die Texte des letzten. Die Masseneigenschaften eines
+/// gewählten Körpers rechnen im Hintergrund (`mass_cache`), bis dahin steht „rechnet …“ im
+/// Feld: Es wird weiter gezeichnet, bis ein Bild ohne laufenden Auftrag begonnen und beendet
+/// ist (das zeigt die fertigen Werte), höchstens `MASS_TIMEOUT` lang.
+fn settle(c: &egui::Context, app: &mut PlanoraApp, size: Vec2) -> Vec<Seen> {
+    for _ in 0..4 {
+        frame(c, app, size);
+    }
+    let deadline = Instant::now() + MASS_TIMEOUT;
+    loop {
+        // `busy` holt fertige Ergebnisse ab; das folgende Bild zeigt sie.
+        let idle_before = !app.ws_mut().active_tab_mut().state.mass_cache.busy();
+        let texts = frame(c, app, size);
+        if idle_before && !app.ws_mut().active_tab_mut().state.mass_cache.busy() {
+            return texts;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "mass properties still computing after {MASS_TIMEOUT:?}"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }
 
 fn library_ws() -> Workspace {

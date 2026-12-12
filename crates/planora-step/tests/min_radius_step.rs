@@ -117,12 +117,14 @@ fn step_nurbs_never_exceeds_fine_sampling() {
             let fine = fine_radius(&solid, id);
             match (got, fine) {
                 (Some(r), Some(fine)) => {
-                    assert!(
-                        r.radius <= fine * (1.0 + 1e-9) && r.radius >= 0.5 * fine,
-                        "face {id:?}: radius {} vs fine {fine}",
-                        r.radius
-                    );
-                    checked += 1;
+                    // Eine Spitze (`Sharp`) hat keinen Radius zum Vergleichen.
+                    if let Some(radius) = r.radius() {
+                        assert!(
+                            radius <= fine * (1.0 + 1e-9) && radius >= 0.5 * fine,
+                            "face {id:?}: radius {radius} vs fine {fine}"
+                        );
+                        checked += 1;
+                    }
                 }
                 (None, Some(fine)) => panic!("face {id:?}: flat, fine {fine}"),
                 // Feinraster ohne Punkt innerhalb bzw. eben: nichts zu vergleichen.

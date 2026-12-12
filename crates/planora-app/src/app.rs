@@ -45,7 +45,7 @@ use planora_kernel::BoolOp;
 use planora_plugin_host::command_places::CommandPlace;
 use planora_project::config::WindowState;
 use planora_render::ViewFace;
-use planora_render::gpu::{ACCESS_RETRY_AFTER, GpuScene};
+use planora_render::gpu::{AccessAttempt, GpuScene, access_attempt, access_repaint_after};
 use planora_update::Update;
 use planora_update::check::{CheckOutcome, HttpSource, NetError, ReleaseSource, due};
 use planora_update::install::{
@@ -326,6 +326,8 @@ impl PlanoraApp {
         let library = planora_project::library::Library::open(&root).ok();
         let mut ws = Workspace::new(library, config);
         ws.analysis_exact = analysis_exact;
+        ws.analysis_limits =
+            planora_render::analysis::AnalysisLimits::for_device(&render_state.device.limits());
         // Nur hier laufen die Plug-ins aus den Fundorten des Programms (Tests nehmen Temp-Ordner).
         ws.plugins =
             crate::plugins::Plugins::new(planora_plugin_host::places::Places::system(), &ws.config);
@@ -594,19 +596,45 @@ impl PlanoraApp {
 
     /// Kartentextur der Zugänglichkeit: freigeben, wenn das vorige Bild die Modellansicht zeigte
     /// und nun ein anderer Tab aktiv oder die Modellansicht weg ist ([`access_release_due`]).
-    /// Solange eine Zugänglichkeitsanalyse gezeichnet wird, kommt spätestens nach
-    /// [`ACCESS_RETRY_AFTER`] ein Bild (für den einen neuen Versuch nach einem Speicherfehler).
+    /// Gibt einen Klick auf „Erneut versuchen“ an die Grafikkarte weiter und übernimmt deren
+    /// Stand ([`crate::access_layers::set_gpu_status`]). Solange eine Zugänglichkeitsanalyse
+    /// gezeichnet wird, kommt spätestens nach
+    /// [`planora_render::gpu::ACCESS_RETRY_AFTER`] ein Bild (für den einen
+    /// neuen Versuch nach einem Speicherfehler); nach dem zweiten Fehlschlag nicht mehr
+    /// ([`access_repaint_after`]).
     fn access_tick(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         let state = &self.ws.active_tab().state;
         let now = (self.ws.active, state.drawing_ui.area == WorkArea::Model);
+        let render_state = frame.wgpu_render_state();
         if access_release_due(self.access_view, now)
-            && let Some(render_state) = frame.wgpu_render_state()
+            && let Some(render_state) = render_state
         {
             GpuScene::release_access(render_state);
         }
         self.access_view = now;
-        if now.1 && crate::access_layers::access_maps(state).is_some() {
-            ctx.request_repaint_after(ACCESS_RETRY_AFTER);
+        let mut failure = None;
+        if let Some(render_state) = render_state {
+            let retry = crate::access_layers::take_retry_request(state);
+            let (failed, layer_limit) = GpuScene::access_status(render_state, retry);
+            failure = failed;
+            crate::access_layers::set_gpu_status(
+                state,
+                crate::access_layers::AccessGpu {
+                    layer_limit,
+                    needs_retry: failed.filter(|f| f.needs_retry(f.key())).map(|f| f.key()),
+                },
+            );
+        }
+        if now.1
+            && let Some(maps) = crate::access_layers::access_maps(state)
+            && let Some(after) = access_repaint_after(failure.as_ref(), maps.key)
+        {
+            ctx.request_repaint_after(after);
+            // Der eine neue Versuch läuft im Malen dieses Bildes: gleich danach noch ein Bild,
+            // damit ein erneuter Fehlschlag den Knopf sofort zeigt und nicht erst nach 5 s.
+            if access_attempt(failure.as_ref(), maps.key, Instant::now()) == AccessAttempt::Retry {
+                ctx.request_repaint();
+            }
         }
     }
 
@@ -2921,7 +2949,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     // Zebra-Analyse (10e): ohne Standardtaste wie in Fusion, nach „Interferenz“. Legt eine
     // Analyse an, ist also in der Zeichnung und in alten Versionen gesperrt.
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::ZebraAnalysis);
-    let source = icons::IconSource::Font(icons::Icon::Distance);
+    let source = crate::zebra_dialog::menu_icon();
     if icons::source_entry_keys(
         ui,
         source,
@@ -2937,7 +2965,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     // Entformschräge (10g): ohne Standardtaste wie in Fusion, nach „Zebra-Analyse“; legt eine
     // Analyse an, ist also in der Zeichnung und in alten Versionen gesperrt.
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::DraftAnalysis);
-    let source = icons::IconSource::Font(icons::Icon::Distance);
+    let source = crate::draft_dialog::menu_icon();
     if icons::source_entry_keys(
         ui,
         source,
@@ -2953,7 +2981,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     // Krümmungskarte (10f): ohne Standardtaste wie in Fusion, nach „Entformschräge“; legt eine
     // Analyse an, ist also in der Zeichnung und in alten Versionen gesperrt.
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::CurvatureMap);
-    let source = icons::IconSource::Font(icons::Icon::Distance);
+    let source = crate::curvature_map_dialog::menu_icon();
     if icons::source_entry_keys(
         ui,
         source,
@@ -2969,7 +2997,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     // Minimalradius (10f): ohne Standardtaste wie in Fusion, nach „Krümmungskarte“; legt eine
     // Analyse an, ist also in der Zeichnung und in alten Versionen gesperrt.
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::MinimumRadius);
-    let source = icons::IconSource::Font(icons::Icon::Distance);
+    let source = crate::min_radius_dialog::menu_icon();
     if icons::source_entry_keys(
         ui,
         source,
@@ -2985,7 +3013,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     // Isokurvenanalyse (10h): ohne Standardtaste wie in Fusion, nach „Minimalradius“; legt eine
     // Analyse an, ist also in der Zeichnung und in alten Versionen gesperrt.
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::IsocurveAnalysis);
-    let source = icons::IconSource::Font(icons::Icon::Distance);
+    let source = crate::iso_dialog::menu_icon();
     if icons::source_entry_keys(
         ui,
         source,
@@ -3001,7 +3029,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     // Krümmungskammanalyse (10h): ohne Standardtaste wie in Fusion, nach „Isokurvenanalyse“;
     // legt eine Analyse an, ist also in der Zeichnung und in alten Versionen gesperrt.
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::CurvatureCombAnalysis);
-    let source = icons::IconSource::Font(icons::Icon::Distance);
+    let source = crate::comb_dialog::menu_icon();
     if icons::source_entry_keys(
         ui,
         source,
@@ -3017,7 +3045,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     // Zugänglichkeit (10g): ohne Standardtaste wie in Fusion, nach „Krümmungskammanalyse“; legt eine
     // Analyse an, ist also in der Zeichnung und in alten Versionen gesperrt.
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::AccessibilityAnalysis);
-    let source = icons::IconSource::Font(icons::Icon::Distance);
+    let source = crate::access_dialog::menu_icon();
     if icons::source_entry_keys(
         ui,
         source,
@@ -3800,8 +3828,15 @@ impl eframe::App for PlanoraApp {
             .and_then(crate::canvas::registry::name)
             .and_then(|(p, _)| crate::plugin_tree::package_dir(&self.ws.plugins.host, &p));
         crate::canvas::view::set_package_dir(&ctx, package_dir);
+        // Rückfall ohne Speicherpuffer: die Analyse braucht die Eckenwerte (TP 10 Paket 3); dazu
+        // die Grenzen der Grafikkarte (Grad, Steuerpunkte, Puffer).
+        let limits = planora_render::analysis::AnalysisLimits {
+            vertex_evals: !self.ws.analysis_exact,
+            ..self.ws.analysis_limits
+        };
         egui::CentralPanel::no_frame().show(ui, |ui| {
             let state = &mut self.ws.active_tab_mut().state;
+            state.zebra_memo.limits = limits;
             match state.drawing_ui.area {
                 WorkArea::Model => viewport::show_in(ui, state, Some(free)),
                 WorkArea::Drawing(_) => drawing_view::show_with(ui, state, enabled),

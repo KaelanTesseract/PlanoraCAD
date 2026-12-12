@@ -28,6 +28,9 @@ use planora_i18n::{DisplayUnit, current_unit, parse_num, tr};
 pub struct MinRadiusDialog {
     pub def: MinRadiusDef,
     pub editing: Option<u32>,
+    /// Hinweiszeile, nachdem die bearbeitete Analyse verschwunden ist
+    /// ([`crate::inspect_windows::edited_gone`]).
+    pub gone_message: Option<String>,
 }
 
 /// Länge von mm in die Anzeigeeinheit (mm oder in).
@@ -55,6 +58,7 @@ impl MinRadiusDialog {
         MinRadiusDialog {
             def: MinRadiusDef::new(bodies),
             editing: None,
+            gone_message: None,
         }
     }
 
@@ -63,6 +67,7 @@ impl MinRadiusDialog {
         MinRadiusDialog {
             def,
             editing: Some(id),
+            gone_message: None,
         }
     }
 
@@ -125,6 +130,7 @@ impl MinRadiusDialog {
     /// Zeigt das Fenster; liefert `Some(true)` bei OK, `Some(false)` bei Abbrechen und `None`,
     /// solange es offen bleibt. `exact`: die Grafikkarte kann die Krümmung berechnen.
     fn show(&mut self, ctx: &egui::Context, state: &mut AppState, exact: bool) -> Option<bool> {
+        let gone_message = self.gone_message.clone();
         let names: Vec<(BodyKey, String)> = self
             .def
             .bodies
@@ -147,6 +153,8 @@ impl MinRadiusDialog {
             ctx.request_repaint();
         }
         let smallest = min_radius_cache::radius_text(status);
+        let failed = status == RadiusStatus::Failed;
+        let mut retry = false;
         let mut remove = None;
         let (mut ok, mut cancel, mut esc) = (false, false, false);
         let mut open = true;
@@ -198,9 +206,13 @@ impl MinRadiusDialog {
                     ui.horizontal(|ui| {
                         ui.label(tr!("min-radius-smallest"));
                         ui.label(theme::value(smallest.clone()));
+                        // Gescheiterter Auftrag (Z-10f-1): neu starten ohne neuen Stand.
+                        if failed && ui.button(tr!("analysis-retry")).clicked() {
+                            retry = true;
+                        }
                     });
                     let hints = [
-                        (!exact, tr!("curvature-unsupported")),
+                        (!exact, tr!("curvature-vertex-fallback")),
                         (has_mesh, tr!("curvature-mesh-bodies")),
                     ];
                     for (shown, text) in hints {
@@ -209,6 +221,8 @@ impl MinRadiusDialog {
                             ui.add(egui::Label::new(egui::RichText::new(text).weak()).wrap());
                         }
                     }
+                    crate::inspect_windows::show_gone_hint(ui, gone_message.as_deref());
+                    crate::zebra::show_upload_hints(ui, state);
                     if !popup_open && crate::dialog::escape_pressed(ui, true) {
                         esc = true;
                     }
@@ -233,6 +247,12 @@ impl MinRadiusDialog {
             );
         if let Some(k) = remove {
             self.toggle(k);
+        }
+        if retry {
+            min_radius_cache::retry(state, &self.def.bodies);
+            // Der neue Auftrag läuft: gleich neu zeichnen, damit das Ergebnis ohne Mausbewegung
+            // erscheint.
+            ctx.request_repaint();
         }
         self.set_opacity(opacity);
         self.set_sharp_edges(sharp);
@@ -288,6 +308,11 @@ pub fn paint_row_glyph(p: &egui::Painter, rect: Rect, dark: bool) {
     let [_, _, red] = theme::analysis_glyph_colors();
     p.add(Shape::line(arc(r * 0.9), Stroke::new(r * 0.45, red)));
     p.add(Shape::line(arc(r * 1.5), Stroke::new(1.2, ink)));
+}
+
+/// Symbol des Menüeintrags in „Prüfen“: dieselbe Zeichnung wie die Zeile im Ordner „Analyse“.
+pub fn menu_icon() -> crate::icons::IconSource {
+    crate::icons::IconSource::Hand(crate::icons::HandIcon::MinRadius)
 }
 
 // ---- Auswahl im Befehlsfenster ----------------------------------------------------------------
@@ -372,8 +397,8 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
         close(tab);
         return;
     }
-    // Die bearbeitete Analyse gibt es nicht mehr (Rückgängig, gelöscht): Fenster zu, Eingaben
-    // verworfen, mit Meldung in der Statuszeile statt still.
+    // Die bearbeitete Analyse gibt es nicht mehr (Rückgängig, gelöscht): Das Fenster bleibt mit
+    // seinen Eingaben offen und legt bei OK neu an; die Vorschau folgt dem neuen Stand.
     let gone = dialog.editing.is_some_and(|id| {
         tab.state
             .document
@@ -382,9 +407,7 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
             .is_none()
     });
     if gone {
-        close(tab);
-        tab.state.message = Some(tr!("min-radius-gone"));
-        return;
+        crate::inspect_windows::edited_gone(&mut dialog.editing, &mut dialog.gone_message);
     }
     // Klicks auf Körper aus Ansicht und Browser.
     inspect_windows::sync_body_pick(&mut tab.state, pick_mode, &mut dialog.def.bodies);

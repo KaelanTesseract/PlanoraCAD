@@ -13,7 +13,7 @@ use crate::refs::{EdgeRef, FaceRef};
 use planora_drawing::BodyKey;
 use planora_i18n::tr;
 use planora_math::{DQuat, DVec3, Frame};
-use planora_sketch::comb::CombSettings;
+use planora_sketch::comb::{COMB_DENSITY, COMB_SCALE_MAX, CombSettings};
 use std::collections::HashSet;
 
 /// Höchstzahl der Analysen (alle Arten zusammen).
@@ -224,8 +224,15 @@ pub enum CurvatureStyle {
 
 /// Vorgabe des Entformwinkels in Grad (Start −2°, Stopp +2°, wie Fusion).
 pub const DRAFT_ANGLE_DEFAULT: f64 = 2.0;
-/// Vorgabe der Toleranzzone in Grad (Start −3°, Stopp +3°, wie Fusion).
-pub const DRAFT_TOLERANCE_DEFAULT: f64 = 3.0;
+/// Vorgabe der Toleranzzone in Grad als Versatz zum Winkel (Toleranz-Start = Start − 0,5°,
+/// Toleranz-Stopp = Stopp + 0,5°, wie Fusion; TP 10 Paket 3, Task 11). Gespeichert werden
+/// weiter die absoluten Winkel, ältere Dateien behalten ihre Werte (früher ±3° absolut).
+pub const DRAFT_TOLERANCE_DEFAULT: f64 = 0.5;
+/// Größter Versatz der Toleranz zum Winkel in Grad bei der Eingabe (wie Fusion).
+pub const DRAFT_TOLERANCE_OFFSET_MAX: f64 = 5.0;
+/// Größter Winkelbetrag bei der Eingabe im Fenster in Grad (wie Fusion). Gespeicherte Werte bis
+/// [`DRAFT_ANGLE_MAX`] bleiben gültig.
+pub const DRAFT_ANGLE_INPUT_MAX: f64 = 15.0;
 /// Größter Winkelbetrag der Entformschräge in Grad.
 pub const DRAFT_ANGLE_MAX: f64 = 90.0;
 
@@ -315,8 +322,31 @@ impl MinRadiusDef {
     }
 }
 
-/// Einstellungen des Kamms einer Analyse: dieselben Felder, Bereiche und Vorgaben wie in der Skizze.
+/// Einstellungen des Kamms einer Analyse: dieselben Felder wie in der Skizze, aber eigene
+/// Vorgaben ([`ANALYSIS_COMB_DEFAULT`]) und ein Maßstab ab [`ANALYSIS_COMB_SCALE_MIN`]
+/// ([`analysis_comb_valid`]).
 pub type CombDef = CombSettings;
+
+/// Vorgabe des Kamms einer neuen Isokurven- oder Krümmungskamm-Analyse: Dichte 50 (Fusion,
+/// `IsoCurveAnalysisInput`), Maßstab 1. Fusions Maßstab-Vorgabe 10 ist belegt, aber ihre Einheit
+/// ist mit unserer (längster Zahn = 0,15 · Länge · Maßstab) nicht vergleichbar: eigene Vorgabe.
+/// Der Skizzenkamm behält [`CombSettings::default`].
+pub const ANALYSIS_COMB_DEFAULT: CombDef = CombSettings {
+    density: 50,
+    scale: 1.0,
+};
+
+/// Kleinster Maßstab des Kamms einer Analyse (Fusion: ab 0). Die Obergrenze ist die der Skizze
+/// ([`COMB_SCALE_MAX`]).
+pub const ANALYSIS_COMB_SCALE_MIN: f64 = 0.0;
+
+/// Liegt der Kamm einer Analyse in seinen Bereichen? Dichte wie in der Skizze
+/// ([`COMB_DENSITY`]), Maßstab von [`ANALYSIS_COMB_SCALE_MIN`] bis [`COMB_SCALE_MAX`].
+pub fn analysis_comb_valid(c: &CombDef) -> bool {
+    COMB_DENSITY.contains(&c.density)
+        && c.scale.is_finite()
+        && (ANALYSIS_COMB_SCALE_MIN..=COMB_SCALE_MAX).contains(&c.scale)
+}
 
 /// Ein Ziel der Isokurven: ein ganzer Körper oder eine einzelne Fläche.
 #[derive(Clone, Debug, PartialEq)]
@@ -367,7 +397,7 @@ impl IsocurveDef {
             .count();
         let faces = self.targets.len() - bodies;
         (ISO_COUNT_MIN..=ISO_COUNT_MAX).contains(&self.count)
-            && self.comb.is_none_or(|c| c.is_valid())
+            && self.comb.is_none_or(|c| analysis_comb_valid(&c))
             && bodies <= MAX_ANALYSIS_BODIES
             && faces <= MAX_ANALYSIS_FACES
     }
@@ -382,17 +412,17 @@ pub struct CombAnalysisDef {
 }
 
 impl CombAnalysisDef {
-    /// Vorgaben des Kamms: Dichte 20, Maßstab 1.
+    /// Vorgaben des Kamms wie bei den Isokurven: [`ANALYSIS_COMB_DEFAULT`] (Dichte 50, Maßstab 1).
     pub fn new(edges: Vec<EdgeRef>) -> CombAnalysisDef {
         CombAnalysisDef {
             edges: unique_edges(edges),
-            comb: CombDef::default(),
+            comb: ANALYSIS_COMB_DEFAULT,
         }
     }
 
-    /// Kamm gültig, nicht zu viele Kanten.
+    /// Kamm gültig ([`analysis_comb_valid`]), nicht zu viele Kanten.
     pub fn is_valid(&self) -> bool {
-        self.comb.is_valid() && self.edges.len() <= MAX_ANALYSIS_EDGES
+        analysis_comb_valid(&self.comb) && self.edges.len() <= MAX_ANALYSIS_EDGES
     }
 }
 
@@ -420,16 +450,17 @@ pub struct DraftDef {
 }
 
 impl DraftDef {
-    /// Vorgaben: −2° bis +2°, Toleranzzone aus (−3° bis +3°), Deckkraft 100 %, normale Qualität.
+    /// Vorgaben wie Fusion: −2° bis +2°, Toleranzzone an mit 0,5° Versatz (−2,5° bis +2,5°),
+    /// Deckkraft 100 %, normale Qualität.
     pub fn new(bodies: Vec<BodyKey>, direction: PullDirection) -> DraftDef {
         DraftDef {
             bodies: unique_bodies(bodies),
             direction,
             angle_neg: -DRAFT_ANGLE_DEFAULT,
             angle_pos: DRAFT_ANGLE_DEFAULT,
-            tolerance: false,
-            tolerance_neg: -DRAFT_TOLERANCE_DEFAULT,
-            tolerance_pos: DRAFT_TOLERANCE_DEFAULT,
+            tolerance: true,
+            tolerance_neg: -DRAFT_ANGLE_DEFAULT - DRAFT_TOLERANCE_DEFAULT,
+            tolerance_pos: DRAFT_ANGLE_DEFAULT + DRAFT_TOLERANCE_DEFAULT,
             opacity_pct: ZEBRA_OPACITY_DEFAULT,
             high_quality: false,
         }

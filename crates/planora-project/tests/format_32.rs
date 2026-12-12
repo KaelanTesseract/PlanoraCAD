@@ -94,16 +94,18 @@ fn draft_bumps_to_32() {
     for other in ["analysen", "zebras", "kruemmungen", "zugaenglichkeiten"] {
         assert!(m.get(other).is_none(), "{other} written: {m}");
     }
-    // Vorgaben stehen nicht in der Datei; Winkel stehen immer da.
+    // Ausgeschaltetes steht nicht in der Datei; Winkel stehen immer da. Die Toleranzzone ist ab
+    // Werk an (TP 10 Paket 3, Task 11, wie Fusion) und steht deshalb drin.
     let e = list[0].as_object().unwrap();
-    for key in ["umkehren", "toleranz", "hohe_qualitaet", "aus"] {
+    for key in ["umkehren", "hohe_qualitaet", "aus"] {
         assert!(!e.contains_key(key), "default draft writes {key}: {e:?}");
     }
+    assert_eq!(e["toleranz"], true);
     assert_eq!(e["richtung"], serde_json::json!({"achse": "z"}));
     assert_eq!(e["winkel_start"], -2.0);
     assert_eq!(e["winkel_stopp"], 2.0);
-    assert_eq!(e["toleranz_start"], -3.0);
-    assert_eq!(e["toleranz_stopp"], 3.0);
+    assert_eq!(e["toleranz_start"], -2.5);
+    assert_eq!(e["toleranz_stopp"], 2.5);
     assert_eq!(e["deckkraft"], 100);
     assert_eq!(e["koerper"].as_array().unwrap().len(), 1);
 }
@@ -354,4 +356,30 @@ fn format_31_file_with_new_kinds_is_rejected() {
     let e = load_err(&v).to_string();
     assert!(e.contains("32"), "{e}");
     assert!(e.contains("Zugänglichkeitsanalysen"), "{e}");
+}
+
+// TP 10 Paket 3 Task 11: Die Vorgaben der Toleranz sind jetzt wie Fusion (Versatz 0,5°, an);
+// eine ältere Datei mit Winkel 20° und Toleranz 3° darüber (Schalter aus) lädt unverändert und
+// schreibt sich bytegleich wieder.
+#[test]
+fn old_wide_draft_loads_and_saves_unchanged() {
+    let mut v = one_draft_value();
+    let e = &mut v["materialien"]["entformungen"][0];
+    e["winkel_stopp"] = 20.0.into();
+    e["toleranz_stopp"] = 23.0.into();
+    e["toleranz_start"] = (-5.0).into();
+    e.as_object_mut().unwrap().remove("toleranz");
+    let snap = decode_version(&v.to_string(), "x.json").unwrap();
+    let got = snap.materials.analyses[0].draft().unwrap().clone();
+    assert_eq!((got.angle_neg, got.angle_pos), (-2.0, 20.0));
+    assert_eq!((got.tolerance_neg, got.tolerance_pos), (-5.0, 23.0));
+    assert!(!got.tolerance, "a stored switch stays as it was");
+    let text = encode_version(&snap).unwrap();
+    assert_eq!(
+        format_of(&text),
+        v["format"].as_u64().unwrap(),
+        "format unchanged"
+    );
+    let again = encode_version(&decode_version(&text, "x.json").unwrap()).unwrap();
+    assert_eq!(again, text);
 }

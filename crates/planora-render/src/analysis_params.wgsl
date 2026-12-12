@@ -30,5 +30,30 @@ struct CurvEval {
     valid: bool,
 }
 
+// Eckpunkt nach dem Flächenmodul (`vertex_surface`): Normale und `uv`, die der Fragment-Shader
+// interpoliert bekommt. Exakter Weg: unverändert; Ersatz ohne Speicherpuffer: exakte Normale der
+// Ecke und in `uv` die Hauptkrümmungen (k1, k2).
+struct VertexSurface {
+    normal: vec3<f32>,
+    uv: vec2<f32>,
+}
+
+// Krümmung einer Ecke ohne Wert (Rand eines Netzkörpers, Kegelspitze, Ecke außerhalb der
+// Textur): so groß, dass `k1 · k2` überall im Dreieck (bis auf Gewichte unter 1e-11) nicht
+// endlich ist, also grau. Gleich `analysis::VERTEX_INVALID_K`.
+const VERTEX_INVALID_K: f32 = 1e30;
+
+// Krümmung aus den über das Dreieck interpolierten Hauptkrümmungen der Ecken `k` (k1 ≥ k2, nach
+// außen, Vorzeichen schon angewandt): Ersatzmodul und Netzkörper-Zeilen des exakten Wegs.
+// Ungültig, wenn eine Ecke ohne Wert beiträgt (Produkt nicht endlich).
+fn vertex_curvature(k: vec2<f32>) -> CurvEval {
+    let g = k.x * k.y;
+    let valid = g == g && abs(g) < 3.0e38 && abs(k.x) < 1.0e29 && abs(k.y) < 1.0e29;
+    if !valid {
+        return CurvEval(0.0, 0.0, 0.0, false);
+    }
+    return CurvEval(k.x, k.y, g, true);
+}
+
 // Unterpunkte der hohen Qualität in Pixeln (gedrehtes 4er-Raster), für Zebra und Krümmung.
 const SUBSAMPLE_OFFSETS = array<vec2<f32>, 4>(vec2(-0.125, -0.375), vec2(0.375, -0.125), vec2(0.125, 0.375), vec2(-0.375, 0.125));

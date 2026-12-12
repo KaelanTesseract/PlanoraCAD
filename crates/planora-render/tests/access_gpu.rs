@@ -41,7 +41,7 @@ const DOWN: Vec3 = Vec3::NEG_Z;
 #[test]
 fn access_params_layout() {
     assert_eq!(ANALYSIS_ACCESS, 6.0);
-    assert_eq!(MAX_ACCESS_LAYERS, 4);
+    assert_eq!(MAX_ACCESS_LAYERS, 8);
     assert_eq!(ACCESS_MAP_SIZE, 4096);
     assert_eq!(ACCESS_MAP_MARGIN, 0.02);
     assert_eq!(ACCESS_NORMAL_OFFSET_TEXELS, 1.5);
@@ -61,14 +61,15 @@ fn access_params_layout() {
         opacity: 1.0,
     });
     assert_eq!(both.mode, [ANALYSIS_ACCESS, 0.0, 3.0, 1.0]);
-    // Uniform `AccessMaps`: 4 Matrizen + 4 vec4.
-    assert_eq!(std::mem::size_of::<AccessMapsUniform>(), 4 * 64 + 4 * 16);
+    // Uniform `AccessMaps`: 8 Matrizen + 8 vec4.
+    assert_eq!(std::mem::size_of::<AccessMapsUniform>(), 8 * 64 + 8 * 16);
     // Dieselben Zahlen im Shader.
     for line in [
         "const ACCESS_NORMAL_OFFSET_TEXELS: f32 = 1.5;",
         "const ACCESS_DEPTH_BIAS_TEXELS: f32 = 1.0;",
-        "view_proj: array<mat4x4<f32>, 4>,",
-        "scale: array<vec4<f32>, 4>,",
+        "view_proj: array<mat4x4<f32>, 8>,",
+        "scale: array<vec4<f32>, 8>,",
+        "const ACCESS_MAX_LAYERS: i32 = 8;",
     ] {
         assert!(ACCESS_WGSL.contains(line), "access.wgsl lacks `{line}`");
     }

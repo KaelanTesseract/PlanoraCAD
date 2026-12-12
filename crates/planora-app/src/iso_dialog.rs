@@ -20,13 +20,13 @@ use crate::workspace::{DocTab, Workspace};
 use egui::{Rect, Shape, Stroke};
 use planora_drawing::BodyKey;
 use planora_feature::{
-    CombDef, FaceRef, ISO_COUNT_MAX, ISO_COUNT_MIN, IsoUv, IsocurveDef, MAX_ANALYSIS_FACES,
-    SurfaceTarget, resolve_face,
+    ANALYSIS_COMB_DEFAULT, ANALYSIS_COMB_SCALE_MIN, CombDef, FaceRef, ISO_COUNT_MAX, ISO_COUNT_MIN,
+    IsoUv, IsocurveDef, MAX_ANALYSIS_FACES, SurfaceTarget, resolve_face,
 };
 use planora_i18n::tr;
 use planora_kernel::{Face, Id, Solid};
 use planora_render::Pick;
-use planora_sketch::comb::{COMB_DENSITY, COMB_SCALE_MAX, COMB_SCALE_MIN};
+use planora_sketch::comb::{COMB_DENSITY, COMB_SCALE_MAX};
 use std::cell::Cell;
 
 thread_local! {
@@ -76,6 +76,9 @@ pub struct IsoDialog {
     pub def: IsocurveDef,
     pub comb_form: CombDef,
     pub editing: Option<u32>,
+    /// Hinweiszeile, nachdem die bearbeitete Analyse verschwunden ist
+    /// ([`crate::inspect_windows::edited_gone`]).
+    pub gone_message: Option<String>,
 }
 
 // ---- Ziele ------------------------------------------------------------------------------------
@@ -193,17 +196,20 @@ impl IsoDialog {
     pub fn new(targets: Vec<SurfaceTarget>) -> IsoDialog {
         IsoDialog {
             def: IsocurveDef::new(targets),
-            comb_form: CombDef::default(),
+            comb_form: ANALYSIS_COMB_DEFAULT,
             editing: None,
+            gone_message: None,
         }
     }
 
     /// Fenster zum Bearbeiten der Analyse `id` mit ihren gespeicherten Eingaben.
     pub fn edit(id: u32, def: IsocurveDef) -> IsoDialog {
         IsoDialog {
-            comb_form: def.comb.unwrap_or_default(),
+            // Geladene Werte bleiben; ohne Kamm stehen die Vorgaben für das Einschalten bereit.
+            comb_form: def.comb.unwrap_or(ANALYSIS_COMB_DEFAULT),
             def,
             editing: Some(id),
+            gone_message: None,
         }
     }
 
@@ -250,10 +256,10 @@ impl IsoDialog {
         self.sync_comb();
     }
 
-    /// Maßstab des Kamms, geklemmt auf 0,01 bis 100; keine Zahl lässt den Wert.
+    /// Maßstab des Kamms, geklemmt auf 0 bis 100; keine Zahl lässt den Wert.
     pub fn set_scale(&mut self, scale: f64) {
         if scale.is_finite() {
-            self.comb_form.scale = scale.clamp(COMB_SCALE_MIN, COMB_SCALE_MAX);
+            self.comb_form.scale = scale.clamp(ANALYSIS_COMB_SCALE_MIN, COMB_SCALE_MAX);
             self.sync_comb();
         }
     }
@@ -347,6 +353,7 @@ impl IsoDialog {
     /// Zeigt das Fenster; liefert `Some(true)` bei OK, `Some(false)` bei Abbrechen und `None`,
     /// solange es offen bleibt. `spots`: die aufgelösten Ziele (für die Namen der Liste).
     fn show(&mut self, ctx: &egui::Context, state: &AppState, spots: &[Spot]) -> Option<bool> {
+        let gone_message = self.gone_message.clone();
         let rows: Vec<String> = self
             .def
             .targets
@@ -402,7 +409,8 @@ impl IsoDialog {
                     theme::field(
                         ui,
                         egui::DragValue::new(&mut count)
-                            .range(i64::from(ISO_COUNT_MIN)..=i64::from(ISO_COUNT_MAX)),
+                            .range(i64::from(ISO_COUNT_MIN)..=i64::from(ISO_COUNT_MAX))
+                            .clamp_existing_to_range(false),
                     );
                     ui.add_space(theme::SPACE_1);
                     ui.checkbox(&mut comb_on, tr!("iso-combs"));
@@ -411,18 +419,22 @@ impl IsoDialog {
                             ui.label(tr!("sketch-comb-density"));
                             theme::field(
                                 ui,
-                                egui::DragValue::new(&mut density).range(COMB_DENSITY),
+                                egui::DragValue::new(&mut density)
+                                    .range(COMB_DENSITY)
+                                    .clamp_existing_to_range(false),
                             );
                             ui.label(tr!("sketch-comb-scale"));
                             theme::field(
                                 ui,
                                 egui::DragValue::new(&mut scale)
-                                    .range(COMB_SCALE_MIN..=COMB_SCALE_MAX)
+                                    .range(ANALYSIS_COMB_SCALE_MIN..=COMB_SCALE_MAX)
+                                    .clamp_existing_to_range(false)
                                     .speed(0.01)
                                     .max_decimals(2),
                             );
                         });
                     }
+                    crate::inspect_windows::show_gone_hint(ui, gone_message.as_deref());
                     if !popup_open && crate::dialog::escape_pressed(ui, true) {
                         esc = true;
                     }
@@ -524,6 +536,11 @@ pub fn paint_row_glyph(p: &egui::Painter, rect: Rect, dark: bool) {
     ] {
         p.add(Shape::line(line(from, to), edge));
     }
+}
+
+/// Symbol des Menüeintrags in „Prüfen“: dieselbe Zeichnung wie die Zeile im Ordner „Analyse“.
+pub fn menu_icon() -> crate::icons::IconSource {
+    crate::icons::IconSource::Hand(crate::icons::HandIcon::Isocurves)
 }
 
 // ---- Auswahl im Befehlsfenster ----------------------------------------------------------------
@@ -690,8 +707,8 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
         close(tab);
         return;
     }
-    // Die bearbeitete Analyse gibt es nicht mehr (Rückgängig, gelöscht): Fenster zu, Eingaben
-    // verworfen, mit Meldung in der Statuszeile statt still.
+    // Die bearbeitete Analyse gibt es nicht mehr (Rückgängig, gelöscht): Das Fenster bleibt mit
+    // seinen Eingaben offen und legt bei OK neu an; die Vorschau folgt dem neuen Stand.
     let gone = dialog.editing.is_some_and(|id| {
         tab.state
             .document
@@ -700,9 +717,7 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
             .is_none()
     });
     if gone {
-        close(tab);
-        tab.state.message = Some(tr!("iso-gone"));
-        return;
+        crate::inspect_windows::edited_gone(&mut dialog.editing, &mut dialog.gone_message);
     }
     // Klicks aus Ansicht und Browser.
     let clicks = tab

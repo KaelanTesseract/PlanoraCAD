@@ -477,16 +477,35 @@ fn defaults_shown() {
     let f = a.click_text(&tr("iso-combs"));
     assert!(f.has(&tr("sketch-comb-density")), "{:?}", f.all());
     assert!(f.has(&tr("sketch-comb-scale")));
-    assert!(f.has("20") && f.has("1.00"), "{:?}", f.all());
+    // Kamm-Vorgaben nach Fusion (F7): Dichte 50; Maßstab bleibt 1 (eigene Festlegung).
+    assert!(f.has("50") && f.has("1.00"), "{:?}", f.all());
     let d = a.dialog().unwrap();
     assert_eq!(
         d.def.comb,
         Some(CombSettings {
-            density: 20,
+            density: 50,
             scale: 1.0
         })
     );
-    assert_eq!(d.comb_form, CombSettings::default());
+    assert_eq!(d.comb_form, planora_feature::ANALYSIS_COMB_DEFAULT);
+}
+
+#[test]
+fn edit_keeps_loaded_values() {
+    // Geladene Werte bleiben, wie sie sind (keine neuen Vorgaben, kein stilles Klemmen); ohne
+    // Kamm stehen für das Einschalten die Vorgaben bereit.
+    let mut def = IsocurveDef::new(vec![]);
+    def.count = 3;
+    def.comb = Some(CombSettings {
+        density: 7,
+        scale: 0.005,
+    });
+    let d = IsoDialog::edit(4, def.clone());
+    assert_eq!(d.def, def);
+    assert_eq!(d.comb_form, def.comb.unwrap());
+    def.comb = None;
+    let d = IsoDialog::edit(4, def);
+    assert_eq!(d.comb_form, planora_feature::ANALYSIS_COMB_DEFAULT);
 }
 
 #[test]
@@ -541,7 +560,7 @@ fn density_and_scale_clamped() {
         assert_eq!(d.comb_form.density, want, "input {input}");
         assert_eq!(d.def.comb.unwrap().density, want, "def follows");
     }
-    for (input, want) in [(0.0, 0.01), (-3.0, 0.01), (2.5, 2.5), (1e9, 100.0)] {
+    for (input, want) in [(0.0, 0.0), (-3.0, 0.0), (2.5, 2.5), (1e9, 100.0)] {
         a.dialog_mut().set_scale(input);
         let d = a.dialog().unwrap();
         assert_eq!(d.comb_form.scale, want, "input {input}");
@@ -902,10 +921,10 @@ fn edit_replaces_in_one_step() {
     assert_eq!(a.steps(), steps + 1);
 }
 
-/// Die bearbeitete Analyse verschwindet, während ihr Fenster offen ist: Fenster zu, Eingaben
-/// verworfen, Meldung in der Statuszeile.
+/// Die bearbeitete Analyse verschwindet, während ihr Fenster offen ist: Das Fenster bleibt mit
+/// seinen Eingaben offen, bearbeitet nichts mehr (OK legt neu an) und zeigt eine Hinweiszeile.
 #[test]
-fn edited_analysis_gone_closes_with_message() {
+fn edited_analysis_gone_keeps_the_window() {
     let mut a = App::cubes("planora-iso-weg-rueckgaengig", 2);
     let id = a.make(&[0]);
     iso_dialog::open_edit(a.app.ws_mut(), id);
@@ -913,19 +932,23 @@ fn edited_analysis_gone_closes_with_message() {
     a.dialog_mut().set_count(9);
     a.settle(1);
     a.app.ws_mut().active_tab_mut().undo().unwrap();
-    a.settle(2);
+    let f = a.settle(2);
     assert!(a.analyses().is_empty());
-    assert!(a.dialog().is_none(), "window closed");
-    assert!(a.st().iso_preview.is_none() && a.st().iso_pick.is_none());
-    assert_eq!(a.st().message, Some(tr("iso-gone")));
+    let d = a.dialog().expect("window stays open");
+    assert_eq!(d.editing, None);
+    assert_eq!(d.def.count, 9, "inputs kept");
+    assert!(f.has(&tr("analysis-gone-recreate")), "{:?}", f.all());
     assert_eq!(
-        tr("iso-gone"),
-        "Die Isokurvenanalyse gibt es nicht mehr; die Eingaben wurden verworfen."
+        tr("analysis-gone-recreate"),
+        "Die Analyse wurde rückgängig gemacht. OK legt sie neu an."
     );
-    assert!(
-        visible_iso(a.st()).is_empty(),
-        "the discarded inputs draw nothing"
+    assert_eq!(a.st().message, None, "no status message");
+    assert_eq!(
+        a.st().iso_preview.as_ref().map(|p| p.editing),
+        Some(None),
+        "preview stays, as a new analysis"
     );
+    assert!(!visible_iso(a.st()).is_empty(), "the preview still draws");
 
     let mut a = App::cubes("planora-iso-weg-geloescht", 2);
     let id = a.make(&[0, 1]);
@@ -933,15 +956,15 @@ fn edited_analysis_gone_closes_with_message() {
     a.settle(2);
     assert_eq!(a.dialog().map(|d| d.editing), Some(Some(id)));
     a.state().document.delete_analysis(id);
-    a.settle(2);
-    assert!(a.dialog().is_none());
-    assert_eq!(a.st().message, Some(tr("iso-gone")));
-    // Ein neues Fenster bleibt davon unberührt.
-    a.state().message = None;
-    a.open_via_menu(&[0]);
-    a.settle(2);
+    let f = a.settle(2);
+    assert_eq!(a.dialog().map(|d| d.editing), Some(None));
+    assert!(f.has(&tr("analysis-gone-recreate")), "{:?}", f.all());
+    a.click_text(&tr("analysis-ok"));
+    assert_eq!(a.analyses().len(), 1, "OK creates it again");
+    // Ein neues Fenster zeigt keinen Hinweis.
+    let f = a.open_via_menu(&[0]);
     assert!(a.dialog().is_some());
-    assert_eq!(a.st().message, None);
+    assert!(!f.has(&tr("analysis-gone-recreate")), "{:?}", f.all());
 }
 
 #[test]

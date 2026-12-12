@@ -13,7 +13,7 @@ use crate::mass_cache::body_index;
 use crate::state::{AppState, BodyKind};
 use planora_drawing::BodyKey;
 use planora_i18n::{fmt_len, tr};
-use planora_kernel::curvature::min_radius;
+use planora_kernel::curvature::{MinRadiusHit, min_radius};
 use planora_kernel::{Face, Id, Solid};
 use planora_math::DVec2;
 use std::collections::{BTreeSet, HashMap};
@@ -32,13 +32,15 @@ pub enum RadiusStatus {
     Flat,
     /// Kleinster Radius in mm über alle Körper.
     Radius(f64),
+    /// Kein echter Radius, aber eine Spitze (Kegelspitze): wie eine scharfe Kante.
+    Sharp,
     /// Der Auftrag für mindestens einen Körper ist gescheitert (Panik im Thread); ein neuer
-    /// Stand der Körper versucht es erneut.
+    /// Stand der Körper oder „Erneut versuchen“ ([`retry`]) versucht es erneut.
     Failed,
 }
 
-/// Ergebnis eines Auftrags: kleinster Radius in mm, `None` = eben.
-type Found = Option<f64>;
+/// Ergebnis eines Auftrags: kleinster Radius in mm oder Spitze, `None` = eben.
+type Found = Option<MinRadiusHit>;
 
 /// Netz-Startwerte je Fläche.
 type Seeds = Vec<(Id<Face>, Vec<DVec2>)>;
@@ -99,14 +101,14 @@ impl MinRadiusCache {
                     }
                     // Abgebrochen wird nur beim Verwerfen, dann ist der Eintrag schon fort. Ein
                     // verlorener Thread (Panik) liefert keinen Wert; „eben“ wäre falsch, also
-                    // zeigt das Feld einen Fehler bis zum nächsten Stand der Körper (kein
-                    // Neustart und kein Neuzeichnen je Bild).
+                    // zeigt das Feld einen Fehler bis zum nächsten Stand der Körper oder bis
+                    // „Erneut versuchen“ ([`retry`]); kein Neustart und kein Neuzeichnen je Bild.
                     Poll::Ready(None) | Poll::Lost => {
                         e.job = None;
                         e.failed = true;
                         crate::diag::warn(&format!(
                             "Minimum radius job failed for body {key:?} at body revision {rev}; \
-                             retrying after the next geometry change"
+                             try again from the window or the properties, or change the geometry"
                         ));
                     }
                 }
@@ -185,7 +187,7 @@ impl MinRadiusCache {
             } else {
                 min_radius(&solid, &seeds, &cancel)
                     .ok()
-                    .map(|r| r.map(|r| r.radius))
+                    .map(|r| r.map(|r| r.hit))
             };
             match out {
                 Some(_) => computed.fetch_add(1, Ordering::SeqCst),
@@ -226,6 +228,18 @@ pub fn update(state: &mut AppState) -> bool {
     busy
 }
 
+/// „Erneut versuchen“ (Z-10f-1): verwirft die gescheiterten Aufträge der Körper `bodies` am
+/// aktuellen Stand und startet sie sofort neu ([`update`]); Ergebnisse und laufende Aufträge
+/// bleiben. Ohne gescheiterten Auftrag ändert sich nichts.
+pub fn retry(state: &mut AppState, bodies: &[BodyKey]) {
+    let rev = state.bodies_revision;
+    state
+        .min_radius_cache
+        .entries
+        .retain(|&(k, r), e| !(r == rev && e.failed && bodies.contains(&k)));
+    update(state);
+}
+
 /// Wie [`update`], wartet danach auf alle laufenden Aufträge (für Tests).
 pub fn settle(state: &mut AppState) {
     update(state);
@@ -240,6 +254,7 @@ pub fn status(state: &AppState, bodies: &[BodyKey]) -> RadiusStatus {
     let mut computing = false;
     let mut failed = false;
     let mut best: Option<f64> = None;
+    let mut sharp = false;
     for &k in bodies {
         let Some(i) = body_index(state, k) else {
             continue;
@@ -251,9 +266,13 @@ pub fn status(state: &AppState, bodies: &[BodyKey]) -> RadiusStatus {
         match state.min_radius_cache.entries.get(&(k, rev)) {
             Some(e) if e.failed => failed = true,
             Some(Entry {
-                result: Some(Some(r)),
+                result: Some(Some(MinRadiusHit::Radius(r))),
                 ..
             }) => best = Some(best.map_or(*r, |b| b.min(*r))),
+            Some(Entry {
+                result: Some(Some(MinRadiusHit::Sharp)),
+                ..
+            }) => sharp = true,
             Some(Entry {
                 result: Some(None), ..
             }) => {}
@@ -266,16 +285,22 @@ pub fn status(state: &AppState, bodies: &[BodyKey]) -> RadiusStatus {
         RadiusStatus::Computing
     } else if failed {
         RadiusStatus::Failed
+    } else if let Some(r) = best {
+        // Ein echter Radius gewinnt gegen eine Spitze.
+        RadiusStatus::Radius(r)
+    } else if sharp {
+        RadiusStatus::Sharp
     } else {
-        best.map_or(RadiusStatus::Flat, RadiusStatus::Radius)
+        RadiusStatus::Flat
     }
 }
 
-/// Text des Felds „Kleinster Radius“: Länge, „–“ (eben, keine Körper), „wird berechnet …“ oder
-/// der Hinweis auf eine gescheiterte Rechnung.
+/// Text des Felds „Kleinster Radius“: Länge, „scharf“ (nur eine Spitze), „–“ (eben, keine
+/// Körper), „wird berechnet …“ oder der Hinweis auf eine gescheiterte Rechnung.
 pub fn radius_text(status: RadiusStatus) -> String {
     match status {
         RadiusStatus::Radius(r) => fmt_len(r),
+        RadiusStatus::Sharp => tr!("min-radius-value-sharp"),
         RadiusStatus::Flat | RadiusStatus::NoBodies => "–".to_string(),
         RadiusStatus::Computing => tr!("min-radius-computing"),
         RadiusStatus::Failed => tr!("min-radius-failed"),

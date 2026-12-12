@@ -21,12 +21,21 @@ fn stripe_reflect(world: vec3<f32>, n: vec3<f32>, p: AnalysisParams) -> vec3<f32
 // Streifenkoordinate der Spiegelrichtung `r`: Wiederholungen · Anteil am vollen Umlauf um die
 // Oben-Achse (senkrecht) bzw. am halben Kreis des Höhenwinkels (waagerecht). Ganze Zahlen
 // liegen mitten im weißen Streifen.
+//
+// Nahe der Oben-Achse gut konditioniert (P3-8): Der Höhenwinkel kommt aus dem Abstand `rho`
+// zur Achse, `atan2(y, rho)`, nicht aus `asin(y)`, dessen Ableitung `1/rho` dort jeden
+// Rundungsfehler von `y` vervielfacht. Beide sind mathematisch gleich, darum gibt es keinen
+// Wechsel der Formel und keine Naht. Genau auf der Achse ist der Umlaufwinkel nicht festgelegt
+// (alle senkrechten Streifen laufen dort zusammen); dann gilt die Richtung `back`, sodass
+// `atan2` nie bei `(0, 0)` rechnet.
 fn stripe_coordinate(r: vec3<f32>, p: AnalysisParams) -> f32 {
     let x = dot(r, p.right.xyz);
     let y = dot(r, p.up.xyz);
     let z = dot(r, p.back.xyz);
-    let azimuth = atan2(x, z) / STRIPE_TAU + 0.5;
-    let elevation = asin(clamp(y, -1.0, 1.0)) / STRIPE_PI + 0.5;
+    let rho = length(vec2<f32>(x, z));
+    let h = select(vec2<f32>(x, z), vec2<f32>(0.0, 1.0), rho <= 0.0);
+    let azimuth = atan2(h.x, h.y) / STRIPE_TAU + 0.5;
+    let elevation = atan2(y, rho) / STRIPE_PI + 0.5;
     return p.mode.z * select(azimuth, elevation, p.mode.y > 0.5);
 }
 

@@ -450,7 +450,7 @@ fn smallest_radius_text() {
     let mut a = App::cubes("planora-minradius-wert", 1);
     let cyl = a.cylinder(5.0);
     let f = a.open_via_menu(&[0]);
-    assert!(!f.has(&tr("curvature-unsupported")), "{:?}", f.all());
+    assert!(!f.has(&tr("curvature-vertex-fallback")), "{:?}", f.all());
     min_radius_cache::settle(a.state());
     let f = a.settle(2);
     assert!(f.has("–"), "cube is flat: {:?}", f.all());
@@ -462,7 +462,7 @@ fn smallest_radius_text() {
     let f = a.settle(2);
     let want = planora_i18n::fmt_len(5.0);
     assert!(f.has(&want), "{want:?} in {:?}", f.all());
-    assert!(f.has(&tr("curvature-unsupported")), "{:?}", f.all());
+    assert!(f.has(&tr("curvature-vertex-fallback")), "{:?}", f.all());
 }
 
 #[test]
@@ -876,10 +876,10 @@ fn row_warns_when_no_body_is_left() {
     assert!(a.dialog().is_none());
 }
 
-/// Die bearbeitete Analyse verschwindet, während ihr Fenster offen ist: Fenster zu, Eingaben
-/// verworfen, Meldung in der Statuszeile.
+/// Die bearbeitete Analyse verschwindet, während ihr Fenster offen ist: Das Fenster bleibt mit
+/// seinen Eingaben offen, bearbeitet nichts mehr (OK legt neu an) und zeigt eine Hinweiszeile.
 #[test]
-fn edited_analysis_gone_closes_the_window_with_a_message() {
+fn edited_analysis_gone_keeps_the_window() {
     let mut a = App::cubes("planora-minradius-weg-rueckgaengig", 2);
     let id = a.make(&[0]);
     min_radius_dialog::open_edit(a.app.ws_mut(), id);
@@ -887,12 +887,19 @@ fn edited_analysis_gone_closes_the_window_with_a_message() {
     a.dialog_mut().set_opacity(7);
     a.settle(1);
     a.app.ws_mut().active_tab_mut().undo().unwrap();
-    a.settle(2);
+    let f = a.settle(2);
     assert!(a.analyses().is_empty());
-    assert!(a.dialog().is_none(), "window closed");
-    assert!(a.st().min_radius_preview.is_none() && a.st().min_radius_pick.is_none());
-    assert_eq!(a.st().message, Some(tr("min-radius-gone")));
-    assert!(draw(a.st()).is_none(), "the discarded inputs draw nothing");
+    let d = a.dialog().expect("window stays open");
+    assert_eq!(d.editing, None);
+    assert_eq!(d.def.opacity_pct, 7, "inputs kept");
+    assert!(f.has(&tr("analysis-gone-recreate")), "{:?}", f.all());
+    assert_eq!(a.st().message, None, "no status message");
+    assert_eq!(
+        a.st().min_radius_preview.as_ref().map(|p| p.editing),
+        Some(None),
+        "preview stays, as a new analysis"
+    );
+    assert!(draw(a.st()).is_some(), "the preview still draws");
 
     let mut a = App::cubes("planora-minradius-weg-geloescht", 2);
     let id = a.make(&[0, 1]);
@@ -900,16 +907,16 @@ fn edited_analysis_gone_closes_the_window_with_a_message() {
     a.settle(2);
     assert_eq!(a.dialog().map(|d| d.editing), Some(Some(id)));
     a.state().document.delete_analysis(id);
-    a.settle(2);
-    assert!(a.dialog().is_none());
-    assert_eq!(a.st().message, Some(tr("min-radius-gone")));
+    let f = a.settle(2);
+    assert_eq!(a.dialog().map(|d| d.editing), Some(None));
+    assert!(f.has(&tr("analysis-gone-recreate")), "{:?}", f.all());
+    a.click_text(&tr("analysis-ok"));
+    assert_eq!(a.analyses().len(), 1, "OK creates it again");
 
-    // Ein neues Fenster (keine bearbeitete Analyse) bleibt davon unberührt.
-    a.state().message = None;
-    a.open_via_menu(&[0]);
-    a.settle(2);
+    // Ein neues Fenster (keine bearbeitete Analyse) zeigt keinen Hinweis.
+    let f = a.open_via_menu(&[0]);
     assert!(a.dialog().is_some());
-    assert_eq!(a.st().message, None);
+    assert!(!f.has(&tr("analysis-gone-recreate")), "{:?}", f.all());
 }
 
 #[test]
@@ -924,6 +931,60 @@ fn deleting_a_body_while_the_window_is_open() {
     assert!(a.dialog().is_some(), "window stays open");
     let left = planora_app::mass_cache::body_index(a.st(), k1).unwrap();
     assert_eq!(draw(a.st()).unwrap().data.bodies, vec![left]);
+}
+
+/// TP 10 Paket 3 Task 10 (Z-10f-1): Ein gescheiterter Auftrag (Panik im Thread, Test-Schalter
+/// `fail`) zeigt im Fenster und in der Zeile der Eigenschaften „Erneut versuchen“; ein Klick
+/// startet genau einen neuen Auftrag, ohne neuen Stand der Körper.
+#[test]
+fn failed_job_offers_retry_and_retry_starts_a_job() {
+    use planora_i18n::fmt_len;
+    let mut a = App::cubes("planora-minradius-erneut", 1);
+    let cyl = a.cylinder(5.0);
+    a.state().min_radius_cache.fail = true;
+    a.open_via_menu(&[cyl]);
+    min_radius_cache::settle(a.state());
+    let f = a.settle(2);
+    assert!(f.has(&tr("min-radius-failed")), "{:?}", f.all());
+    assert!(f.has(&tr("analysis-retry")), "{:?}", f.all());
+    // Ohne Klick kein Neustart je Bild.
+    let started = a.st().min_radius_cache.started;
+    a.settle(3);
+    assert_eq!(a.st().min_radius_cache.started, started);
+
+    // Fenster: Klick startet genau einen Auftrag, der diesmal klappt.
+    a.state().min_radius_cache.fail = false;
+    let revision = a.st().bodies_revision;
+    a.click_text(&tr("analysis-retry"));
+    assert_eq!(a.st().min_radius_cache.started, started + 1);
+    assert_eq!(a.st().bodies_revision, revision, "no new body state");
+    min_radius_cache::settle(a.state());
+    let f = a.settle(2);
+    assert!(f.has(&fmt_len(5.0)), "{:?}", f.all());
+    assert!(!f.has(&tr("analysis-retry")), "{:?}", f.all());
+    assert_eq!(a.st().min_radius_cache.started, started + 1);
+
+    // Zeile in den Eigenschaften: Analyse anlegen, ihr Auftrag scheitert nach einer Änderung.
+    a.click_text(&tr("analysis-ok"));
+    a.settle(3);
+    let id = a.analyses()[0].id;
+    a.state().min_radius_cache.fail = true;
+    let cyl2 = a.cylinder(4.0);
+    assert_ne!(cyl2, cyl);
+    min_radius_cache::settle(a.state());
+    a.click(a.row(&min_radius_name(id)));
+    assert_eq!(a.st().selected_analysis_id(), Some(id));
+    let f = a.settle(3);
+    assert!(f.has(&tr("min-radius-failed")), "{:?}", f.all());
+    assert!(f.has(&tr("analysis-retry")), "{:?}", f.all());
+    let started = a.st().min_radius_cache.started;
+    a.state().min_radius_cache.fail = false;
+    a.click_text(&tr("analysis-retry"));
+    assert_eq!(a.st().min_radius_cache.started, started + 1);
+    min_radius_cache::settle(a.state());
+    let f = a.settle(3);
+    assert!(f.has(&fmt_len(5.0)), "{:?}", f.all());
+    assert!(!f.has(&tr("analysis-retry")), "{:?}", f.all());
 }
 
 #[test]

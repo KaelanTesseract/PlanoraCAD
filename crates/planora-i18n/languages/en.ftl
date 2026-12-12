@@ -4743,16 +4743,28 @@ section-contour-partial = Exact contour not available for { $n ->
 section-contour-pending = Calculating exact contour …
 min-radius-computing = computing …
 min-radius-failed = calculation failed
+analysis-retry = Try again
+min-radius-value-sharp = sharp
 analysis-title = Center of Mass
 analysis-bodies = Bodies
 analysis-pick-bodies = Click bodies in the view or in the browser.
 analysis-remove = Remove
 analysis-ok = OK
 analysis-body-gone = (body no longer exists)
+analysis-gone-recreate = The analysis was undone. OK creates it again.
 analysis-no-bodies = No bodies left
 analysis-limit-reached = There are already { $max } analyses; no more can be added.
 draft-direction-gone = Direction missing
 access-too-many = Too many accessibility analyses visible
+access-out-of-memory = Not enough graphics memory for the accessibility depth maps
+analysis-too-large = { $n ->
+    [one] 1 body too large for the graphics card
+   *[other] { $n } bodies too large for the graphics card
+}
+analysis-face-over-limit = { $n ->
+    [one] 1 face over the graphics limit
+   *[other] { $n } faces over the graphics limit
+}
 tree-folder-analysis = Analysis
 tree-analysis-hint = Center of mass analysis: click selects it; double-click opens "Edit"; right-click shows more commands.
 props-analysis-coords = Coordinates (world)
@@ -4928,7 +4940,6 @@ zebra-opacity = Opacity
 zebra-fix = Lock stripes
 zebra-high-quality = High quality
 zebra-approx = This graphics card does not support the exact display; the stripes are approximated.
-zebra-gone = The zebra analysis no longer exists; the changes were discarded.
 tree-zebra-hint = Zebra analysis: click selects it; double-click opens "Edit"; right-click shows more commands.
 undo-zebra-add = Create zebra analysis
 undo-zebra-edit = Edit zebra analysis
@@ -4948,9 +4959,8 @@ curvature-upper-limit = Upper limit
 curvature-lower-limit = Lower limit
 analysis-opacity = Opacity
 analysis-high-quality = High quality
-curvature-unsupported = This graphics card does not support the curvature analysis.
-curvature-mesh-bodies = Mesh bodies have no surface equation and appear grey.
-curvature-gone = The curvature map no longer exists; the changes were discarded.
+curvature-vertex-fallback = This graphics card shows curvature simplified from the mesh corners.
+curvature-mesh-bodies = Mesh bodies have no surface equation; their curvature is estimated from the mesh, open edges appear grey.
 tree-curvature-hint = Curvature map: click selects it; double-click opens "Edit"; right-click shows more commands.
 ## Command "Minimum Radius" (Inspect, 10f)
 menu-inspect-min-radius = Minimum Radius …
@@ -4960,7 +4970,6 @@ min-radius-tool = Largest tool radius
 min-radius-min = Minimum radius
 min-radius-sharp = Sharp edges
 min-radius-smallest = Smallest radius
-min-radius-gone = The minimum radius analysis no longer exists; the changes were discarded.
 tree-min-radius-hint = Minimum radius analysis: click selects it; double-click opens "Edit"; right-click shows more commands.
 undo-curvature-add = Create curvature map
 undo-curvature-edit = Edit curvature map
@@ -4985,7 +4994,6 @@ draft-start = Start
 draft-stop = Stop
 draft-tolerance = Tolerance Zone
 draft-pick-direction = Click an edge, face, plane or origin plane in the view, or an origin plane or axis in the "Origin" folder.
-draft-gone = The draft analysis no longer exists; the changes were discarded.
 tree-draft-hint = Draft analysis: click selects it; double-click opens "Edit"; right-click shows more commands.
 tree-direction-pick-hint = A click takes it as the direction in the open window.
 
@@ -4998,7 +5006,6 @@ access-sides = Change Direction
 access-one = Direction 1
 access-flipped = Direction 2 (Flipped)
 access-both = Both
-access-gone = The accessibility analysis no longer exists; the changes were discarded.
 tree-access-hint = Accessibility analysis: click selects it; double-click opens "Edit"; right-click shows more commands.
 
 ## Isocurve Analysis command (Inspect, 10h)
@@ -5016,7 +5023,6 @@ iso-curves = Isocurves
 iso-combs = Curvature Combs
 iso-mesh-only = Only for bodies with faces
 iso-too-many-faces = At most 1000 faces
-iso-gone = The isocurve analysis no longer exists; the changes were discarded.
 
 ## Curvature Comb Analysis command (Inspect, 10h)
 menu-inspect-comb = Curvature Comb Analysis…
@@ -5029,4 +5035,3 @@ comb-edges-count = { $count ->
    *[other] { $count } edges selected
 }
 comb-too-many-edges = At most 1000 edges
-comb-gone = The curvature comb analysis no longer exists; the changes were discarded.

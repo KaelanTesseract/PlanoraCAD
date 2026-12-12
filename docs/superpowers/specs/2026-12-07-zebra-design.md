@@ -72,7 +72,7 @@ Die Streifen hängen an der Flächennormale. Die Anzeige kennt die Normale heute
   - Flächenparameter `(u, v)` aus der Vernetzung.
   - Die bisherige Netznormale als Rückfall.
   Die GPU interpoliert `(u, v)` und die Weltlage je Pixel.
-- **Nachbessern von `(u, v)` je Pixel** (Festlegung von Claude nach der Umsetzerprüfung): Lineares Interpolieren über die Dreiecke hätte an jeder Dreieckskante einen feinen Knick in der Zuordnung, genau dort, wo man G1 und G2 unterscheiden will. Darum macht der Shader **einen Newton-Schritt**, der die interpolierte Weltlage auf die Fläche projiziert (nächster Punkt, mit `S_u` und `S_v`, die er ohnehin rechnet). Der Parameterfehler wird so von der Größe der Sehnenabweichung auf deren Quadrat gedrückt, und das Ergebnis hängt nicht mehr sichtbar am Netz.
+- **Nachbessern von `(u, v)` je Pixel** (Festlegung von Claude nach der Umsetzerprüfung): Lineares Interpolieren über die Dreiecke hätte an jeder Dreieckskante einen feinen Knick in der Zuordnung, genau dort, wo man G1 und G2 unterscheiden will. Darum macht der Shader **zwei Newton-Schritte**, die die interpolierte Weltlage auf die Fläche projizieren (nächster Punkt, mit `S_u` und `S_v`, die er ohnehin rechnet). Der Parameterfehler wird so von der Größe der Sehnenabweichung auf deren Quadrat gedrückt, und das Ergebnis hängt nicht mehr sichtbar am Netz. Berichtigt in TP 10 Paket 3 (P3-7): Ein Schritt ließ am Kegelstumpf noch 5,7e-4 Parameterfehler, zwei Schritte drücken ihn auf etwa 1e-6.
   - Kosten: eine zusätzliche Flächenauswertung je Pixel. Das ist mit dem Anti-Ziel „flüssig“ vereinbar.
   - Bleibt der Schritt außerhalb des Parameterbereichs oder ist er nicht endlich, gilt das interpolierte `(u, v)`.
   - Test: Für Punkte auf Sehnen (Mitten von Dreieckskanten des echten Netzes) liefert der Schritt eine Normale, die um weniger als 1e-4 rad von der exakten Normale am nächsten Flächenpunkt abweicht. Ohne den Schritt schlägt derselbe Test fehl.
@@ -127,7 +127,7 @@ Die Streifen hängen an der Flächennormale. Die Anzeige kennt die Normale heute
 - „Hohe Qualität“ = 4 Unterabtastungen der Streifenfunktion je Pixel.
 - Mehrere Zebra-Analysen gleichzeitig sichtbar; bei Überschneidung gilt die zuletzt angelegte.
 - „Fixieren“ speichert Augenpunkt und Basis der Kamera.
-- Ein Newton-Schritt je Pixel gegen Knicke an Dreieckskanten.
+- Zwei Newton-Schritte je Pixel gegen Knicke an Dreieckskanten (ein Schritt ließ 5,7e-4 Parameterfehler, zwei etwa 1e-6).
 - Rückfall auf die Netznormale samt Hinweis bei Grafikkarten ohne Speicherpuffer im Fragment-Shader.
 
 ## Dem Plan überlassen

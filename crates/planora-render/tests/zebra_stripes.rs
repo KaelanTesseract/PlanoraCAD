@@ -217,7 +217,16 @@ fn vertical_ignores_elevation_and_horizontal_ignores_azimuth() {
     let frame = StripeFrame::from_camera(&camera(2.0, -0.3, 120.0));
     let (right, up, back) = axes(&frame);
     let reps = 7;
-    let dirs = fibonacci_sphere(1000);
+    // Fibonacci-Kugel und dazu Richtungen dicht an der Oben-Achse (`|y|` bis 0,9999, P3-8).
+    let mut dirs = fibonacci_sphere(1000);
+    for (k, y) in [0.96, 0.99, 0.999, 0.9999].into_iter().enumerate() {
+        for j in 0..8 {
+            let azimuth = 0.4 + 0.785 * j as f64 + 0.1 * k as f64;
+            for sign in [1.0, -1.0] {
+                dirs.push(direction_in(&frame, azimuth, sign * f64::asin(y)));
+            }
+        }
+    }
     // Senkrecht: gleicher Winkel um die Oben-Achse, Höhenwinkel halbiert.
     // Waagerecht: gleicher Höhenwinkel, Winkel um die Oben-Achse um 1 rad gedreht.
     let mut queries = Vec::new();
@@ -229,13 +238,10 @@ fn vertical_ignores_elevation_and_horizontal_ignores_azimuth() {
         let p = AnalysisParams::zebra(&look(frame, direction, reps));
         for d in &dirs {
             let (x, y, z) = (d.dot(right), d.dot(up), d.dot(back));
-            // Nahe der Oben-Achse sind `atan2` und `asin` in `f32` schlecht konditioniert (ein
-            // Rundungsfehler der Richtung verschiebt `s` dort um mehr als 1e-5).
-            if y.abs() > 0.95 {
-                continue;
-            }
             let azimuth = x.atan2(z);
-            let elevation = y.clamp(-1.0, 1.0).asin();
+            // Wie im Shader nahe der Achse: `asin(y)` würde die kleine Abweichung der
+            // `f32`-Basis von orthonormal am Pol vervielfachen.
+            let elevation = y.atan2(x.hypot(z));
             let moved = if changed {
                 direction_in(&frame, azimuth + 1.0, elevation)
             } else {
@@ -253,6 +259,102 @@ fn vertical_ignores_elevation_and_horizontal_ignores_azimuth() {
     for (i, pair) in out.chunks(2).enumerate() {
         let d = s_distance(pair[0].s, pair[1].s, reps as f32);
         assert!(d <= 1e-5, "query {i}: s {} vs {}", pair[0].s, pair[1].s);
+    }
+}
+
+/// Richtung `d` um den Winkel `angle` in Richtung der Tangente `t` gedreht (`t` senkrecht zu `d`
+/// gemacht).
+fn tilted(d: DVec3, t: DVec3, angle: f64) -> DVec3 {
+    let t = (t - d * d.dot(t)).normalize();
+    (d * angle.cos() + t * angle.sin()).normalize()
+}
+
+#[test]
+fn stripes_are_continuous_across_the_second_axis_band() {
+    // P3-8: Nahe der Oben-Achse rechnet `stripe_coordinate` den Höhenwinkel über `atan2` statt
+    // `asin` (Name aus dem Plan, der dort eine zweite Formel ab `|y| > 0,9` vorsah). Nachbarn im
+    // Winkelabstand 1e-3 über das Band 0,85 < |y| < 0,99 dürfen keinen Sprung zeigen.
+    let frame = StripeFrame::from_camera(&camera(0.9, 0.5, 70.0));
+    let (right, up, back) = axes(&frame);
+    let reps = 7;
+    let golden = std::f64::consts::PI * (3.0 - 5.0_f64.sqrt());
+    let mut queries = Vec::new();
+    let mut params = Vec::new();
+    for direction in [StripeDirection::Vertical, StripeDirection::Horizontal] {
+        let p = AnalysisParams::zebra(&look(frame, direction, reps));
+        for i in 0..1000 {
+            let t = (i as f64 + 0.5) / 1000.0;
+            let sign = if i % 2 == 0 { 1.0 } else { -1.0 };
+            let y = sign * (0.85 + 0.14 * t);
+            let azimuth = golden * i as f64;
+            let d = direction_in(&frame, azimuth, y.asin());
+            // Tangente gemischt aus Höhen- und Umlaufrichtung, Mischung je Richtung anders.
+            let (sm, cm) = (golden * 3.0 * i as f64).sin_cos();
+            let n = tilted(
+                d,
+                up * cm + (right * azimuth.cos() - back * azimuth.sin()) * sm,
+                1e-3,
+            );
+            queries.push(direct(d, SHARP));
+            queries.push(direct(n, SHARP));
+            params.push(p);
+            params.push(p);
+        }
+        // Genau auf der Achse: endliche Streifenkoordinate im gültigen Bereich.
+        for pole in [up, -up] {
+            queries.push(direct(pole, SHARP));
+            queries.push(direct(pole, SHARP));
+            params.push(p);
+            params.push(p);
+        }
+    }
+    let Some(out) = probe(&params, &queries) else {
+        return;
+    };
+    for (i, pair) in out.chunks(2).enumerate() {
+        assert!(
+            pair[0].s.is_finite() && (0.0..=reps as f32).contains(&pair[0].s),
+            "query {i}: s {} out of range",
+            pair[0].s
+        );
+        let d = s_distance(pair[0].s, pair[1].s, reps as f32);
+        assert!(d < 1e-2, "query {i}: s {} vs {}", pair[0].s, pair[1].s);
+    }
+}
+
+#[test]
+fn horizontal_stripes_stay_exact_next_to_the_up_axis() {
+    // P3-8: Nahe der Oben-Achse vervielfacht `asin(y)` jeden Rundungsfehler von `y` um `1/rho`.
+    // Die zweite Formel rechnet den Höhenwinkel aus `atan2(y, rho)` und bleibt genau.
+    let frame = StripeFrame::from_camera(&camera(-0.6, 0.8, 90.0));
+    let (right, up, back) = axes(&frame);
+    let reps = 100;
+    let p = AnalysisParams::zebra(&look(frame, StripeDirection::Horizontal, reps));
+    let mut queries = Vec::new();
+    let mut expected = Vec::new();
+    for (k, y) in [0.9999, 0.99999, 0.999999].into_iter().enumerate() {
+        for j in 0..16 {
+            let azimuth = 0.25 + 0.39 * j as f64 + 0.05 * k as f64;
+            for sign in [1.0, -1.0] {
+                let d = direction_in(&frame, azimuth, sign * f64::asin(y));
+                // Erwartung aus der Richtung, wie die Probe sie in `f32` bekommt.
+                let r = Vec3::from_slice(&f4(d)[..3]).as_dvec3();
+                let (x, y, z) = (r.dot(right), r.dot(up), r.dot(back));
+                let elevation = y.atan2(x.hypot(z));
+                expected.push(reps as f64 * (elevation / std::f64::consts::PI + 0.5));
+                queries.push(direct(d, SHARP));
+            }
+        }
+    }
+    let Some(out) = probe(&vec![p; queries.len()], &queries) else {
+        return;
+    };
+    for (i, (a, want)) in out.iter().zip(&expected).enumerate() {
+        assert!(
+            (f64::from(a.s) - want).abs() <= 1e-4,
+            "query {i}: s {} expected {want}",
+            a.s
+        );
     }
 }
 

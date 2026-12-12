@@ -16,11 +16,13 @@ use crate::state::{AppState, PickFilter};
 use crate::theme;
 use crate::workspace::{DocTab, Workspace};
 use egui::{Rect, Shape, Stroke};
-use planora_feature::{CombAnalysisDef, EdgeRef, MAX_ANALYSIS_EDGES, resolve_edge};
+use planora_feature::{
+    ANALYSIS_COMB_SCALE_MIN, CombAnalysisDef, EdgeRef, MAX_ANALYSIS_EDGES, resolve_edge,
+};
 use planora_i18n::tr;
 use planora_kernel::{Edge, Id, Solid};
 use planora_render::Pick;
-use planora_sketch::comb::{COMB_DENSITY, COMB_SCALE_MAX, COMB_SCALE_MIN};
+use planora_sketch::comb::{COMB_DENSITY, COMB_SCALE_MAX};
 use std::cell::Cell;
 
 thread_local! {
@@ -56,6 +58,9 @@ pub struct CombPick {
 pub struct CombDialog {
     pub def: CombAnalysisDef,
     pub editing: Option<u32>,
+    /// Hinweiszeile, nachdem die bearbeitete Analyse verschwunden ist
+    /// ([`crate::inspect_windows::edited_gone`]).
+    pub gone_message: Option<String>,
 }
 
 /// Körperindex und Kante, auf die `r` verweist.
@@ -80,11 +85,12 @@ fn known_spots<'a>(state: &'a AppState, edges: &[EdgeRef]) -> Option<&'a [EdgeSp
 // ---- Eingaben ---------------------------------------------------------------------------------
 
 impl CombDialog {
-    /// Neues Fenster mit der Vorauswahl `edges` und den Vorgaben (Dichte 20, Maßstab 1).
+    /// Neues Fenster mit der Vorauswahl `edges` und den Vorgaben (Dichte 50, Maßstab 1).
     pub fn new(edges: Vec<EdgeRef>) -> CombDialog {
         CombDialog {
             def: CombAnalysisDef::new(edges),
             editing: None,
+            gone_message: None,
         }
     }
 
@@ -93,6 +99,7 @@ impl CombDialog {
         CombDialog {
             def,
             editing: Some(id),
+            gone_message: None,
         }
     }
 
@@ -110,10 +117,10 @@ impl CombDialog {
         self.def.comb.density = u32::try_from(n).unwrap_or(*COMB_DENSITY.start());
     }
 
-    /// Maßstab des Kamms, geklemmt auf 0,01 bis 100; keine Zahl lässt den Wert.
+    /// Maßstab des Kamms, geklemmt auf 0 bis 100; keine Zahl lässt den Wert.
     pub fn set_scale(&mut self, scale: f64) {
         if scale.is_finite() {
-            self.def.comb.scale = scale.clamp(COMB_SCALE_MIN, COMB_SCALE_MAX);
+            self.def.comb.scale = scale.clamp(ANALYSIS_COMB_SCALE_MIN, COMB_SCALE_MAX);
         }
     }
 
@@ -188,6 +195,7 @@ impl CombDialog {
     /// Zeigt das Fenster; liefert `Some(true)` bei OK, `Some(false)` bei Abbrechen und `None`,
     /// solange es offen bleibt.
     fn show(&mut self, ctx: &egui::Context) -> Option<bool> {
+        let gone_message = self.gone_message.clone();
         let (mut ok, mut cancel, mut esc) = (false, false, false);
         let mut open = true;
         let popup_open = egui::Popup::is_any_open(ctx);
@@ -211,16 +219,23 @@ impl CombDialog {
                     ui.add_space(theme::SPACE_1);
                     ui.horizontal(|ui| {
                         ui.label(tr!("sketch-comb-density"));
-                        theme::field(ui, egui::DragValue::new(&mut density).range(COMB_DENSITY));
+                        theme::field(
+                            ui,
+                            egui::DragValue::new(&mut density)
+                                .range(COMB_DENSITY)
+                                .clamp_existing_to_range(false),
+                        );
                         ui.label(tr!("sketch-comb-scale"));
                         theme::field(
                             ui,
                             egui::DragValue::new(&mut scale)
-                                .range(COMB_SCALE_MIN..=COMB_SCALE_MAX)
+                                .range(ANALYSIS_COMB_SCALE_MIN..=COMB_SCALE_MAX)
+                                .clamp_existing_to_range(false)
                                 .speed(0.01)
                                 .max_decimals(2),
                         );
                     });
+                    crate::inspect_windows::show_gone_hint(ui, gone_message.as_deref());
                     if !popup_open && crate::dialog::escape_pressed(ui, true) {
                         esc = true;
                     }
@@ -291,6 +306,11 @@ pub fn paint_row_glyph(p: &egui::Painter, rect: Rect, dark: bool) {
     ));
     let curve: Vec<egui::Pos2> = (0..=16).map(|i| at(i as f32 / 16.0)).collect();
     p.add(Shape::line(curve, Stroke::new(1.6, ink)));
+}
+
+/// Symbol des Menüeintrags in „Prüfen“: dieselbe Zeichnung wie die Zeile im Ordner „Analyse“.
+pub fn menu_icon() -> crate::icons::IconSource {
+    crate::icons::IconSource::Hand(crate::icons::HandIcon::CurvatureComb)
 }
 
 // ---- Auswahl im Befehlsfenster ----------------------------------------------------------------
@@ -450,8 +470,8 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
         close(tab);
         return;
     }
-    // Die bearbeitete Analyse gibt es nicht mehr (Rückgängig, gelöscht): Fenster zu, Eingaben
-    // verworfen, mit Meldung in der Statuszeile statt still.
+    // Die bearbeitete Analyse gibt es nicht mehr (Rückgängig, gelöscht): Das Fenster bleibt mit
+    // seinen Eingaben offen und legt bei OK neu an; die Vorschau folgt dem neuen Stand.
     let gone = dialog.editing.is_some_and(|id| {
         tab.state
             .document
@@ -460,9 +480,7 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
             .is_none()
     });
     if gone {
-        close(tab);
-        tab.state.message = Some(tr!("comb-gone"));
-        return;
+        crate::inspect_windows::edited_gone(&mut dialog.editing, &mut dialog.gone_message);
     }
     // Klicks aus der Ansicht.
     let clicks = tab

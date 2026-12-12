@@ -14,6 +14,7 @@ use crate::theme;
 use crate::workspace::DocTab;
 use egui::{Rect, Shape, Stroke};
 use planora_drawing::BodyKey;
+use planora_i18n::tr;
 
 /// Ein Befehlsfenster unter „Prüfen“.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,6 +140,23 @@ pub fn interrupted(tab: &DocTab, own: InspectWindow) -> bool {
         || s.edge_picking
         || s.measure_pick.is_some()
         || other_picking(s, own)
+}
+
+/// Die bearbeitete Analyse gibt es nicht mehr (Rückgängig ihres Anlegens, gelöscht): Das
+/// Fenster bleibt mit seinen Eingaben offen und bearbeitet nichts mehr (`editing` wird `None`,
+/// OK legt die Analyse neu an); `message` hält die Hinweiszeile des Fensters. Kommt die Analyse
+/// durch Wiederholen zurück, bleibt es dabei (keine stille Umschaltung).
+pub fn edited_gone(editing: &mut Option<u32>, message: &mut Option<String>) {
+    *editing = None;
+    *message = Some(tr!("analysis-gone-recreate"));
+}
+
+/// Zeigt die Hinweiszeile aus [`edited_gone`] (schwach, umbrechend), falls es eine gibt.
+pub fn show_gone_hint(ui: &mut egui::Ui, message: Option<&str>) {
+    if let Some(text) = message {
+        ui.add_space(theme::SPACE_1);
+        ui.add(egui::Label::new(egui::RichText::new(text).weak()).wrap());
+    }
 }
 
 /// Nimmt den Körper `key` in `bodies` auf oder heraus.

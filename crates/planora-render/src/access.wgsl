@@ -4,11 +4,15 @@
 
 // Lage wie `AccessMapsUniform` in `access_map.rs` (Test `access_params_layout`). Je Ebene die
 // Abbildung Welt → Karte und `scale = [Texel (mm), s_max − s_min (mm), 0, 0]`; eine Ebene mit
-// `scale.y = 0` ist nicht gerendert.
+// `scale.y = 0` ist nicht gerendert (auch Ebenen jenseits der Textur, wenn der Speicher nur für
+// die frühere Grenze reichte).
 struct AccessMaps {
-    view_proj: array<mat4x4<f32>, 4>,
-    scale: array<vec4<f32>, 4>,
+    view_proj: array<mat4x4<f32>, 8>,
+    scale: array<vec4<f32>, 8>,
 }
+
+// Wie `MAX_ACCESS_LAYERS` in `access_map.rs`.
+const ACCESS_MAX_LAYERS: i32 = 8;
 
 // Immer gebunden; ohne Zugänglichkeitsanalyse eine Platzhaltertextur.
 @group(1) @binding(4) var access_depth: texture_depth_2d_array;
@@ -28,7 +32,7 @@ const ACCESS_GREY = vec3<f32>(0.5, 0.5, 0.5);
 // einem leeren Texel gilt er als erreichbar, sonst wenn er höchstens 1 Texel unter der
 // Kartentiefe liegt. Nächstes Texel über `textureLoad`, ohne Vergleichs-Sampler.
 fn access_visible(world: vec3<f32>, n: vec3<f32>, layer: i32) -> bool {
-    if layer < 0 || layer >= 4 {
+    if layer < 0 || layer >= ACCESS_MAX_LAYERS {
         return true;
     }
     let scale = access_maps.scale[layer];
@@ -52,7 +56,9 @@ fn access_visible(world: vec3<f32>, n: vec3<f32>, layer: i32) -> bool {
 }
 
 // Farbe der Zugänglichkeit: `mode = [6, Ebene A, Ebene B, Deckkraft]`, −1 = keine Ebene. Grün,
-// wenn A oder B den Punkt erreicht, sonst rot; ohne Ebene grau.
+// wenn A oder B den Punkt erreicht, sonst rot; ohne Ebene grau. `n` ist die Normale aus
+// `face_normal`: genau mit Speicherpuffern, im Rückfall ohne sie die Normale der Eckentextur
+// (`vertex_surface` in `surface_stub.wgsl`), nur ohne gültigen Eckenwert die Netznormale.
 fn access_pixel(world: vec3<f32>, n: vec3<f32>, p: AnalysisParams) -> vec3<f32> {
     let a = i32(round(p.mode.y));
     let b = i32(round(p.mode.z));
@@ -60,7 +66,7 @@ fn access_pixel(world: vec3<f32>, n: vec3<f32>, p: AnalysisParams) -> vec3<f32> 
         return ACCESS_GREY;
     }
     // Ohne Karten (Speicher voll, Maßstab 0) ist nichts zu entscheiden: grau.
-    if (a >= 0 && a < 4 && access_maps.scale[a].y <= 0.0) || (b >= 0 && b < 4 && access_maps.scale[b].y <= 0.0) {
+    if (a >= 0 && a < ACCESS_MAX_LAYERS && access_maps.scale[a].y <= 0.0) || (b >= 0 && b < ACCESS_MAX_LAYERS && access_maps.scale[b].y <= 0.0) {
         return ACCESS_GREY;
     }
     let seen = (a >= 0 && access_visible(world, n, a)) || (b >= 0 && access_visible(world, n, b));

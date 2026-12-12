@@ -7,9 +7,11 @@ use crate::edge_comb::{Jet, comb_piece};
 use crate::isoparametric::{FULL_TURN, IsoDirection, IsoLine, IsoRange, aligned_polys, range_of};
 use crate::surface_project::ProjectError;
 use planora_kernel::boolean::{FaceGeom, face_geom, face_polys};
+use planora_kernel::curvature::torus_on_axis;
 use planora_kernel::topology::Face;
 use planora_kernel::{Id, Solid, Surface, UvRect};
-use planora_math::{DVec3, Frame, Tolerance};
+use planora_math::quadrature::gauss_legendre;
+use planora_math::{DVec2, DVec3, Frame, Tolerance};
 use planora_sketch::comb::CombPiece;
 
 /// Kleinste Pfeilhöhe der Polylinie (Abweichung von der Fläche) in mm.
@@ -21,6 +23,8 @@ const ISO_SAG_REL: f64 = 1e-4;
 const ISO_MAX_POINTS: usize = 4096;
 /// Gleichmäßige Schritte je Abschnitt vor dem Verfeinern.
 const ISO_BASE_STEPS: usize = 64;
+/// Gauß-Legendre-Punkte je Polyliniensegment für die Bogenlänge.
+const ISO_ARC_POINTS: usize = 5;
 
 /// Welche Richtungen gezeichnet werden.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -76,28 +80,159 @@ pub fn iso_fractions(n: u8, closed: bool) -> Vec<f64> {
     }
 }
 
-/// Schneidet die Spanne `(lo, hi)` mit `(a, b)`; bleibt nichts übrig, gilt `(lo, hi)`.
-fn clip(span: (f64, f64), patch: (f64, f64)) -> (f64, f64) {
+/// Schneidet die Spanne `(lo, hi)` mit `(a, b)`; `None`, wenn nichts übrig bleibt.
+fn clip(span: (f64, f64), patch: (f64, f64)) -> Option<(f64, f64)> {
     let (lo, hi) = (span.0.max(patch.0), span.1.min(patch.1));
-    if hi > lo { (lo, hi) } else { span }
+    (hi > lo).then_some((lo, hi))
 }
 
 /// Linienbereich: Hülle der Randschleifen, geschnitten mit dem Flächenbereich `patch`. Eine
 /// Richtung, deren Hülle die volle Periode deckt, bleibt unverändert (voller Umlauf ab der Naht).
-fn line_range(geom: &FaceGeom, hull: IsoRange, patch: Option<UvRect>) -> IsoRange {
-    let Some(p) = patch else { return hull };
+/// `None`, wenn der Schnitt in einer Richtung leer ist: Dann gibt es keine Linie.
+fn line_range(geom: &FaceGeom, hull: IsoRange, patch: Option<UvRect>) -> Option<IsoRange> {
+    let Some(p) = patch else { return Some(hull) };
     let one = |span: (f64, f64), period: Option<f64>, patch: (f64, f64)| match period {
-        Some(t) if span.1 - span.0 >= t * FULL_TURN => span,
+        Some(t) if span.1 - span.0 >= t * FULL_TURN => Some(span),
         _ => clip(span, patch),
     };
-    IsoRange {
-        u: one(hull.u, geom.surface.u_period(), (p.u0, p.u1)),
-        v: one(hull.v, geom.surface.v_period(), (p.v0, p.v1)),
+    Some(IsoRange {
+        u: one(hull.u, geom.surface.u_period(), (p.u0, p.u1))?,
+        v: one(hull.v, geom.surface.v_period(), (p.v0, p.v1))?,
+    })
+}
+
+/// Fensterumrisse einer Fläche: ihre Geometrie samt den Randschleifen als Polygone im
+/// Parameterraum ([`face_polys`], an der Naht ausgerichtet), dazu Linienbereich und Pfeilhöhe.
+/// Teuer bei vielen Kanten, daher einmal je Fläche und Stand der Körper gebaut und für alle
+/// Einstellungen ([`IsoParams`]) wiederverwendet.
+#[derive(Clone, Debug)]
+pub struct FaceOutline {
+    pub geom: FaceGeom,
+    pub polys: Vec<Vec<DVec2>>,
+    /// Linienbereich; `None`: leerer Schnitt mit dem Flächenbereich.
+    range: Option<IsoRange>,
+    /// Zulässige Pfeilhöhe ([`sag_of`]).
+    sag: f64,
+}
+
+/// Die Fensterumrisse der Fläche `face` von `solid`.
+pub fn face_outline(solid: &Solid, face: Id<Face>) -> Result<FaceOutline, IsoError> {
+    let f = solid
+        .faces
+        .get(face)
+        .ok_or_else(|| IsoError::Failed("face not found".into()))?;
+    let geom = face_geom(solid, face);
+    let polys = aligned_polys(&geom, face_polys(&geom));
+    let range = line_range(&geom, range_of(&geom, &polys), f.patch);
+    let sag = range.map_or(ISO_SAG_MM, |r| sag_of(&geom.surface, r));
+    Ok(FaceOutline {
+        geom,
+        polys,
+        range,
+        sag,
+    })
+}
+
+impl FaceOutline {
+    /// Linienbereich der Fläche; `None`, wenn der Flächenbereich die Hülle nicht schneidet.
+    pub fn range(&self) -> Option<IsoRange> {
+        self.range
+    }
+
+    /// Die Linie `dir` beim Anteil `value` (`None` ohne Linienbereich).
+    fn line(&self, dir: IsoDirection, value: f64) -> Option<IsoLine<'_>> {
+        Some(IsoLine::new(&self.geom, dir, self.range?, value))
+    }
+
+    /// `(u, v)` der Linie `dir` beim Anteil `value` und Laufparameter `t`; ohne Linienbereich
+    /// `(NaN, NaN)`.
+    pub fn line_uv(&self, dir: IsoDirection, value: f64, t: f64) -> (f64, f64) {
+        self.line(dir, value)
+            .map_or((f64::NAN, f64::NAN), |l| l.uv(t))
+    }
+
+    /// Abschnitte `(t0, t1)` der Linie `dir` beim Anteil `value` innerhalb der Fläche, in
+    /// Laufrichtung; leer ohne Linienbereich.
+    pub fn line_spans(
+        &self,
+        dir: IsoDirection,
+        value: f64,
+        tol: &Tolerance,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<Vec<(f64, f64)>, IsoError> {
+        let Some(line) = self.line(dir, value) else {
+            return Ok(Vec::new());
+        };
+        line.spans(&self.polys, tol, cancel).map_err(|e| match e {
+            ProjectError::TooSlow => IsoError::Cancelled,
+            other => IsoError::Failed(format!("{other:?}")),
+        })
+    }
+
+    /// Polylinie (samt Kamm bei `density`) des Abschnitts `span` der Linie `dir` beim Anteil
+    /// `value`; `cancel` wird je Verfeinerungsschritt geprüft.
+    pub fn sample_line(
+        &self,
+        dir: IsoDirection,
+        value: f64,
+        span: (f64, f64),
+        density: Option<u32>,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<IsoPiece, IsoError> {
+        let line = self
+            .line(dir, value)
+            .ok_or_else(|| IsoError::Failed("empty isocurve range".into()))?;
+        sample_span(
+            &self.geom.surface,
+            &line,
+            dir,
+            span,
+            density,
+            self.sag,
+            cancel,
+        )
+    }
+
+    /// Alle Isokurven der Fläche für `params`. `cancel` wird während des Beschneidens und je
+    /// Verfeinerungsschritt der Polylinien geprüft.
+    pub fn isocurves(
+        &self,
+        params: IsoParams,
+        tol: &Tolerance,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<FaceIso, IsoError> {
+        if cancel() {
+            return Err(IsoError::Cancelled);
+        }
+        let Some(range) = self.range else {
+            return Ok(FaceIso::default());
+        };
+        let dirs: &[IsoDirection] = match params.uv {
+            IsoUv::Both => &[IsoDirection::U, IsoDirection::V],
+            IsoUv::U => &[IsoDirection::U],
+            IsoUv::V => &[IsoDirection::V],
+        };
+        let surface = &self.geom.surface;
+        let mut pieces = Vec::new();
+        for &dir in dirs {
+            let (fixed, fixed_period) = match dir {
+                IsoDirection::U => (range.u, surface.u_period()),
+                IsoDirection::V => (range.v, surface.v_period()),
+            };
+            let closed = fixed_period.is_some_and(|t| fixed.1 - fixed.0 >= t * FULL_TURN);
+            for value in iso_fractions(params.count, closed) {
+                for span in self.line_spans(dir, value, tol, cancel)? {
+                    pieces.push(self.sample_line(dir, value, span, params.density, cancel)?);
+                }
+            }
+        }
+        Ok(FaceIso { pieces })
     }
 }
 
-/// Isokurven der Fläche `face` von `solid`. `cancel` wird zu Beginn und während des
-/// Beschneidens geprüft.
+/// Isokurven der Fläche `face` von `solid` (baut die Fensterumrisse dafür neu; mit gemerkten
+/// Umrissen [`FaceOutline::isocurves`]). `cancel` wird zu Beginn, während des Beschneidens und
+/// beim Abtasten geprüft.
 pub fn face_isocurves(
     solid: &Solid,
     face: Id<Face>,
@@ -108,45 +243,7 @@ pub fn face_isocurves(
     if cancel() {
         return Err(IsoError::Cancelled);
     }
-    let f = solid
-        .faces
-        .get(face)
-        .ok_or_else(|| IsoError::Failed("face not found".into()))?;
-    let geom = face_geom(solid, face);
-    let polys = aligned_polys(&geom, face_polys(&geom));
-    let range = line_range(&geom, range_of(&geom, &polys), f.patch);
-    let dirs: &[IsoDirection] = match params.uv {
-        IsoUv::Both => &[IsoDirection::U, IsoDirection::V],
-        IsoUv::U => &[IsoDirection::U],
-        IsoUv::V => &[IsoDirection::V],
-    };
-    let sag = sag_of(&geom.surface, range);
-    let mut pieces = Vec::new();
-    for &dir in dirs {
-        let (fixed, fixed_period) = match dir {
-            IsoDirection::U => (range.u, geom.surface.u_period()),
-            IsoDirection::V => (range.v, geom.surface.v_period()),
-        };
-        let closed = fixed_period.is_some_and(|t| fixed.1 - fixed.0 >= t * FULL_TURN);
-        for value in iso_fractions(params.count, closed) {
-            let line = IsoLine::new(&geom, dir, range, value);
-            let spans = line.spans(&polys, tol, cancel).map_err(|e| match e {
-                ProjectError::TooSlow => IsoError::Cancelled,
-                other => IsoError::Failed(format!("{other:?}")),
-            })?;
-            for (t0, t1) in spans {
-                pieces.push(sample_span(
-                    &geom.surface,
-                    &line,
-                    dir,
-                    (t0, t1),
-                    params.density,
-                    sag,
-                )?);
-            }
-        }
-    }
-    Ok(FaceIso { pieces })
+    face_outline(solid, face)?.isocurves(params, tol, cancel)
 }
 
 /// Zulässige Pfeilhöhe einer Fläche: `max(ISO_SAG_MM, ISO_SAG_REL · Diagonale)`, die Diagonale
@@ -175,9 +272,29 @@ fn sag_of(surface: &Surface, range: IsoRange) -> f64 {
     }
 }
 
-/// Polylinie einer Spanne: gleichmäßig, dann wird jedes Segment halbiert, solange die
-/// Flächenmitte mehr als `sag` von der Sehnenmitte abweicht. Mit `density` kommt der
-/// Kamm dazu: Bogenlänge aus der Polylinie, Ableitungen analytisch ([`iso_jet`]).
+/// Abweichung der Sehne `(t, p)–(tb, pb)` von der Fläche: größter Abstand der Linienpunkte bei
+/// 1/4, 1/2 und 3/4 der Sehne von den Sehnenpunkten. Die Mitte allein übersähe eine S-förmige
+/// Welle, die dort die Sehne kreuzt. `None` bei nicht endlichen Punkten.
+fn chord_sag(
+    at: &dyn Fn(f64) -> DVec3,
+    (t, p): (f64, DVec3),
+    (tb, pb): (f64, DVec3),
+) -> Option<f64> {
+    let mut worst: f64 = 0.0;
+    for q in [0.25, 0.5, 0.75] {
+        let on = at(t + (tb - t) * q);
+        if !on.is_finite() {
+            return None;
+        }
+        worst = worst.max(on.distance(p.lerp(pb, q)));
+    }
+    Some(worst)
+}
+
+/// Polylinie einer Spanne: gleichmäßig, dann wird jedes Segment halbiert, solange die Fläche
+/// mehr als `sag` von der Sehne abweicht ([`chord_sag`]). Mit `density` kommt der Kamm dazu:
+/// Bogenlänge per Gauß-Legendre über `|C'|` je Segment, Ableitungen analytisch ([`iso_jet`]).
+/// `cancel` wird vor jedem Verfeinerungsschritt geprüft.
 fn sample_span(
     surface: &Surface,
     line: &IsoLine<'_>,
@@ -185,11 +302,13 @@ fn sample_span(
     (t0, t1): (f64, f64),
     density: Option<u32>,
     sag: f64,
+    cancel: &dyn Fn() -> bool,
 ) -> Result<IsoPiece, IsoError> {
     let at = |t: f64| {
         let (u, v) = line.uv(t);
         surface.point(u, v)
     };
+    let non_finite = || IsoError::Failed("non-finite isocurve point".into());
     // (Parameter, Punkt, Segment ab hier fertig)
     let mut pts: Vec<(f64, DVec3, bool)> = (0..=ISO_BASE_STEPS)
         .map(|i| {
@@ -198,9 +317,12 @@ fn sample_span(
         })
         .collect();
     if pts.iter().any(|p| !p.1.is_finite()) {
-        return Err(IsoError::Failed("non-finite isocurve point".into()));
+        return Err(non_finite());
     }
     loop {
+        if cancel() {
+            return Err(IsoError::Cancelled);
+        }
         let mut next = Vec::with_capacity(pts.len() * 2);
         let mut room = ISO_MAX_POINTS.saturating_sub(pts.len());
         let mut changed = false;
@@ -212,18 +334,15 @@ fn sample_span(
             if done {
                 continue;
             }
-            let tm = 0.5 * (t + tb);
-            let pm = at(tm);
-            if !pm.is_finite() {
-                return Err(IsoError::Failed("non-finite isocurve point".into()));
-            }
-            if pm.distance(0.5 * (p + pb)) > sag && room > 0 {
+            let off = chord_sag(&at, (t, p), (tb, pb)).ok_or_else(non_finite)?;
+            if off > sag && room > 0 {
                 room -= 1;
                 changed = true;
                 // Die erste Hälfte wird im nächsten Durchgang erneut geprüft.
                 let last = next.len() - 1;
                 next[last].2 = false;
-                next.push((tm, pm, false));
+                let tm = 0.5 * (t + tb);
+                next.push((tm, at(tm), false));
             } else {
                 let last = next.len() - 1;
                 next[last].2 = true;
@@ -235,21 +354,28 @@ fn sample_span(
         }
     }
     let closed = line.run_period.is_some_and(|t| t1 - t0 >= t * FULL_TURN);
-    let comb = density.and_then(|n| {
-        // Bogenlängentabelle über alle Punkte; beim vollen Umlauf schließt der letzte die Runde.
-        let mut s = 0.0;
-        let table: Vec<(f64, f64)> = pts
-            .iter()
-            .enumerate()
-            .map(|(i, &(t, p, _))| {
+    let comb = match density {
+        Some(n) => {
+            // Bogenlängentabelle über alle Punkte (beim vollen Umlauf schließt der letzte die
+            // Runde): je Segment Gauß-Legendre mit 5 Punkten über `|C'|`, wie bei den Kanten
+            // (`curve_comb_piece`). Wo `C'` nicht endlich ist (Pol), gilt die Sehne.
+            let rule =
+                gauss_legendre(ISO_ARC_POINTS).map_err(|e| IsoError::Failed(format!("{e:?}")))?;
+            let speed = |t: f64| iso_jet(surface, dir, line.uv(t)).1.length();
+            let mut s = 0.0;
+            let mut table = Vec::with_capacity(pts.len());
+            for (i, &(t, p, _)) in pts.iter().enumerate() {
                 if i > 0 {
-                    s += p.distance(pts[i - 1].1);
+                    let (ta, pa, _) = pts[i - 1];
+                    let arc = rule.integrate(ta, t, speed).abs();
+                    s += if arc.is_finite() { arc } else { p.distance(pa) };
                 }
-                (t, s)
-            })
-            .collect();
-        comb_piece(&table, closed, n, |t| iso_jet(surface, dir, line.uv(t)))
-    });
+                table.push((t, s));
+            }
+            comb_piece(&table, closed, n, |t| iso_jet(surface, dir, line.uv(t)))
+        }
+        None => None,
+    };
     let mut points: Vec<DVec3> = pts.into_iter().map(|p| p.1).collect();
     if closed {
         points.pop();
@@ -324,9 +450,16 @@ fn iso_jet(surface: &Surface, dir: IsoDirection, (u, v): (f64, f64)) -> Jet {
         } => {
             let (r, (sin, cos)) = (radial(frame, u), v.sin_cos());
             let w = major + minor * cos;
+            // Spindeltorus auf der Achse: entartet, die Kammstelle entfällt (nicht endliche
+            // Tangente, siehe `comb_piece`).
+            let su = if torus_on_axis(*major, *minor, v) {
+                DVec3::NAN
+            } else {
+                around(frame, u) * w
+            };
             (
                 surface.point(u, v),
-                around(frame, u) * w,
+                su,
                 (frame.z * cos - r * sin) * *minor,
                 -r * w,
                 -(r * cos + frame.z * sin) * *minor,

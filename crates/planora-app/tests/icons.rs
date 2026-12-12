@@ -253,6 +253,20 @@ fn every_hand_drawn_icon_draws_with_the_theme_width() {
     }
     for (name, w) in all {
         assert!(!w.is_empty(), "{name} zeichnet nichts");
+        // Die sieben Flächenanalysen zeichnen die Zeilensymbole der Fenstermodule (eigene
+        // Farben, Strichbreite nach Größe); ihr Bild prüft `inspect_menu_icon_matches_browser_row`.
+        if matches!(
+            name.as_str(),
+            "Zebra"
+                | "CurvatureMap"
+                | "MinRadius"
+                | "Draft"
+                | "Accessibility"
+                | "Isocurves"
+                | "CurvatureComb"
+        ) {
+            continue;
+        }
         assert!(
             w.contains(&1.5),
             "{name}: keine Linie der Breite 1,5: {w:?}"
@@ -527,6 +541,82 @@ fn center_of_mass_has_its_own_icon() {
     for &h in HAND_DRAWN {
         if h != HandIcon::CenterOfMass {
             assert_ne!(shapes(h), own, "{h:?} draws the same");
+        }
+    }
+}
+
+/// Die sieben Flächenanalysen im Menü „Prüfen“: Symbol je Modul, mit Menü- und Zeilenvariante.
+fn inspect_menu_sources() -> Vec<(&'static str, icons::IconSource)> {
+    vec![
+        ("zebra", planora_app::zebra_dialog::menu_icon()),
+        ("curvature", planora_app::curvature_map_dialog::menu_icon()),
+        ("min_radius", planora_app::min_radius_dialog::menu_icon()),
+        ("draft", planora_app::draft_dialog::menu_icon()),
+        ("access", planora_app::access_dialog::menu_icon()),
+        ("iso", planora_app::iso_dialog::menu_icon()),
+        ("comb", planora_app::comb_dialog::menu_icon()),
+    ]
+}
+
+#[test]
+fn inspect_menu_entries_have_their_own_icons() {
+    use icons::IconSource;
+    let sources = inspect_menu_sources();
+    for (i, (name, src)) in sources.iter().enumerate() {
+        assert_ne!(
+            *src,
+            IconSource::Font(Icon::Distance),
+            "{name} uses Distance"
+        );
+        match src {
+            IconSource::Hand(h) => {
+                assert!(HAND_DRAWN.contains(h), "{name}: {h:?} not in HAND_DRAWN")
+            }
+            other => panic!("{name}: expected a hand icon, got {other:?}"),
+        }
+        for (other, o) in &sources[..i] {
+            assert_ne!(src, o, "{name} and {other} share an icon");
+        }
+    }
+}
+
+#[test]
+fn inspect_menu_icon_matches_browser_row() {
+    type RowGlyph = fn(&egui::Painter, Rect, bool);
+    let rows: [(&str, RowGlyph); 7] = [
+        ("zebra", planora_app::zebra_dialog::paint_row_glyph),
+        (
+            "curvature",
+            planora_app::curvature_map_dialog::paint_row_glyph,
+        ),
+        (
+            "min_radius",
+            planora_app::min_radius_dialog::paint_row_glyph,
+        ),
+        ("draft", planora_app::draft_dialog::paint_row_glyph),
+        ("access", planora_app::access_dialog::paint_row_glyph),
+        ("iso", planora_app::iso_dialog::paint_row_glyph),
+        ("comb", planora_app::comb_dialog::paint_row_glyph),
+    ];
+    let sources = inspect_menu_sources();
+    for dark in [false, true] {
+        let color = icons::stroke_color(dark, true);
+        for ((name, row), (_, src)) in rows.iter().zip(&sources) {
+            let paint = |f: &dyn Fn(&egui::Painter, Rect)| {
+                let ctx = egui::Context::default();
+                let mut o = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(16.0, 16.0));
+                    f(ui.painter(), rect);
+                });
+                o.textures_delta.clear();
+                format!(
+                    "{:?}",
+                    o.shapes.iter().map(|c| &c.shape).collect::<Vec<_>>()
+                )
+            };
+            let menu = paint(&|p, r| icons::paint_source(p, r, *src, color));
+            let browser = paint(&|p, r| row(p, r, dark));
+            assert_eq!(menu, browser, "{name} (dark={dark}) differs from its row");
         }
     }
 }

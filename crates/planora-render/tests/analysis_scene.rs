@@ -648,8 +648,9 @@ fn glam_zero() -> glam::Vec3 {
     glam::Vec3::ZERO
 }
 
-/// Krümmung Task 5: Flächen mit entarteter Krümmung an mindestens einem Netzpunkt (NURBS-Pol,
-/// Kegelspitze). Analytische Kugelpole sind nicht entartet; Netzkörper zählen nicht.
+/// Krümmung Task 5: Flächen mit entarteter Krümmung an mindestens einem Netzpunkt (Kegelspitze).
+/// Analytische Kugelpole sind nicht entartet, NURBS-Pole seit TP 10 Paket 3 Task 5 auch nicht
+/// mehr (Grenzwert aus der Nachbarschaft); Netzkörper zählen nicht.
 #[test]
 fn degenerate_curvature_faces_counts_poles_and_apex() {
     let count = |solid: &Solid| {
@@ -661,7 +662,11 @@ fn degenerate_curvature_faces_counts_poles_and_apex() {
             slot: 0,
         })
     };
-    assert_eq!(count(&nurbs_sphere_solid(6.0)), 1, "NURBS sphere poles");
+    assert_eq!(
+        count(&nurbs_sphere_solid(6.0)),
+        0,
+        "NURBS sphere poles have a limit"
+    );
     assert_eq!(count(&k().make_cone(4.0, 6.0).unwrap()), 1, "cone apex");
     assert_eq!(count(&k().make_sphere(5.0).unwrap()), 0, "analytic sphere");
     assert_eq!(count(&k().make_cylinder(2.0, 3.0).unwrap()), 0, "cylinder");
@@ -675,4 +680,392 @@ fn degenerate_curvature_faces_counts_poles_and_apex() {
         slot: 0,
     });
     assert_eq!(mesh_body, 0, "mesh bodies have no exact curvature");
+}
+
+/// TP 10 Paket 3 Task 5 (P3-3): Eckenwerte nur für den Rückfall ohne Speicherpuffer; dann je
+/// Eckpunkt (auch die Kopien an den Polen) die exakte Normale nach außen und die Krümmung, an
+/// den NURBS-Polen der Grenzwert (Achse, 1/R).
+#[test]
+fn vertex_evals_only_for_fallback_and_exact_at_poles() {
+    let r = 6.0;
+    let sphere = nurbs_sphere_solid(r);
+    let mesh = mesh_of(&sphere);
+    assert!(
+        analyse(&sphere, &mesh).vertex_evals.is_empty(),
+        "exact path keeps none"
+    );
+    let data = analyse_with(
+        &sphere,
+        &mesh,
+        &AnalysisLimits {
+            vertex_evals: true,
+            ..AnalysisLimits::default()
+        },
+    );
+    assert_eq!(data.vertex_evals.len(), data.vertices.len());
+    assert!(!data.vertex_copies.is_empty());
+    for (v, e) in data.vertices.iter().zip(&data.vertex_evals) {
+        let p = glam::Vec3::from(v.position);
+        let n = glam::Vec3::from(e.normal);
+        assert!(
+            n.cross(p.normalize()).length() <= 1e-5 && n.dot(p) > 0.0,
+            "vertex normal {n} at {p}"
+        );
+        for k in [e.k1, e.k2] {
+            assert!(
+                (k - 1.0 / r as f32).abs() <= 1e-5,
+                "vertex curvature {e:?} at {p}"
+            );
+        }
+    }
+    // Kegelspitze: keine Normale (Netznormale), Krümmung NaN (grau).
+    let cone = k().make_cone(4.0, 6.0).unwrap();
+    let cone_mesh = mesh_of(&cone);
+    let data = analyse_with(
+        &cone,
+        &cone_mesh,
+        &AnalysisLimits {
+            vertex_evals: true,
+            ..AnalysisLimits::default()
+        },
+    );
+    let (copy, _) = data.vertex_copies[0];
+    let apex = data.vertex_evals[copy as usize];
+    assert_eq!(apex.normal, [0.0; 3], "apex has no limit normal");
+    assert!(
+        apex.k1.is_nan() && apex.k2.is_nan(),
+        "apex curvature: {apex:?}"
+    );
+}
+
+/// Größe der Eckenwert-Textur: Breite 4096 oder die Grenze des Geräts, sonst grau.
+#[test]
+fn vertex_eval_texture_size_follows_device_limits() {
+    use planora_render::gpu::{vertex_eval_size, vertex_eval_texels};
+    assert_eq!(vertex_eval_size(0, 8192), Some((4096, 1)));
+    assert_eq!(vertex_eval_size(4097, 8192), Some((4096, 2)));
+    assert_eq!(vertex_eval_size(5000, 2048), Some((2048, 3)));
+    assert_eq!(vertex_eval_size(2048 * 2048 + 1, 2048), None);
+    let evals = [
+        planora_render::analysis::VertexEval {
+            normal: [0.0, 0.0, 1.0],
+            k1: 0.5,
+            k2: -0.25,
+        },
+        planora_render::analysis::VertexEval::NONE,
+    ];
+    let texels = vertex_eval_texels(&evals, 2, 2);
+    assert_eq!(texels.len(), 8);
+    assert_eq!(texels[0], [0.0, 0.0, 1.0, 0.5]);
+    assert_eq!(texels[4], [-0.25, 1.0, 0.0, 0.0]);
+    assert_eq!(texels[1], [0.0; 4]);
+    assert_eq!(texels[5], [0.0; 4], "no curvature: invalid flag");
+}
+
+/// Zeile der Fläche `face` (Index in `mesh.face_ranges` = Zeile bei einem Körper).
+fn row_of(
+    mesh: &Mesh,
+    data: &AnalysisData,
+    face: planora_kernel::Id<planora_kernel::Face>,
+) -> GpuFace {
+    let i = mesh
+        .face_ranges
+        .iter()
+        .position(|r| r.face == face)
+        .expect("face in the mesh");
+    data.faces[i]
+}
+
+/// TP 10 Paket 3 Task 6 (P3-4): Grad 9 × 3 (höchster Grad des Kernels) läuft exakt auf der
+/// Grafikkarte, keine Fläche über der Grenze.
+#[test]
+fn degree_nine_nurbs_is_exact() {
+    let (solid, id) = analysis_common::degree_nine_box();
+    let mesh = mesh_of(&solid);
+    let data = analyse(&solid, &mesh);
+    let row = row_of(&mesh, &data, id);
+    assert_eq!(row.kind, FACE_NURBS);
+    assert_eq!(row.nurbs_dims, [9, 3, 10, 4]);
+    assert_eq!(data.fallback_faces, 0);
+    assert!(
+        data.over_limit_faces.is_empty(),
+        "{:?}",
+        data.over_limit_faces
+    );
+}
+
+/// TP 10 Paket 3 Task 6 (P3-4): über dem Grad der Grenze (Test-Grenze 8) rechnet die Fläche mit
+/// der Netznormale und steht mit Körper und Kennung in `over_limit_faces` (Meldung je Fläche).
+#[test]
+fn degree_over_limit_falls_back_with_face_message() {
+    let (solid, id) = analysis_common::degree_nine_box();
+    let mesh = mesh_of(&solid);
+    let limits = AnalysisLimits {
+        max_degree: 8,
+        ..AnalysisLimits::default()
+    };
+    let data = analyse_with(&solid, &mesh, &limits);
+    assert_eq!(row_of(&mesh, &data, id).kind, FACE_MESH);
+    assert_eq!(data.fallback_faces, 1);
+    assert_eq!(data.over_limit_faces, vec![(0, id)]);
+}
+
+/// TP 10 Paket 3 Task 6 (P3-4): jede Fläche, die der Kernel bauen kann, passt vom Grad her auf
+/// die Grafikkarte; eine spätere Anhebung im Kernel läuft so nicht still auf die GPU-Grenze.
+/// Die Felder der de-Boor-Auswertung im Shader haben `MAX_GPU_DEGREE + 1` Plätze.
+#[test]
+fn gpu_degree_covers_the_kernel() {
+    use planora_render::analysis::{MAX_GPU_DEGREE, SURFACE_EVAL_WGSL};
+    let gpu = std::hint::black_box(MAX_GPU_DEGREE);
+    let kernel = planora_math::nurbs::MAX_DEGREE;
+    assert!(
+        gpu >= kernel,
+        "GPU degree {gpu} below kernel degree {kernel}"
+    );
+    assert_eq!(gpu, 10);
+    assert!(SURFACE_EVAL_WGSL.contains(&format!("const MAX_GPU_DEGREE: u32 = {MAX_GPU_DEGREE}u;")));
+    let slots = format!("array<f32, {}>", MAX_GPU_DEGREE + 1);
+    assert!(
+        SURFACE_EVAL_WGSL.contains(&slots),
+        "surface_eval.wgsl needs `{slots}`"
+    );
+    assert!(
+        !SURFACE_EVAL_WGSL.contains("array<f32, 8>"),
+        "no array sized for the old degree 7"
+    );
+}
+
+/// TP 10 Paket 3 Task 6 (P3-6): passt die Analyse nicht ganz auf die Grafikkarte, kommen die
+/// Körper in ihrer Reihenfolge hoch, bis ein Puffer voll ist; die übrigen sind „zu groß“. Das
+/// Gekürzte ist ein Anfang aller Puffer: die Rückfall-Textur (`vertex_evals`) bleibt Ecke für
+/// Ecke bei ihren Eckpunkten, Indizes und Steuerpunkt-Verweise bleiben gültig.
+#[test]
+fn upload_plan_takes_the_bodies_that_fit_in_order() {
+    use planora_render::analysis::plan_upload;
+    let sphere = nurbs_sphere_solid(6.0);
+    let (nine, nine_face) = analysis_common::degree_nine_box();
+    let cube = centered_box();
+    let solids = [&sphere, &nine, &cube];
+    let meshes: Vec<Mesh> = solids.iter().map(|s| mesh_of(s)).collect();
+    let bodies: Vec<AnalysisBody> = solids
+        .iter()
+        .zip(&meshes)
+        .enumerate()
+        .map(|(i, (s, mesh))| AnalysisBody {
+            body: i,
+            mesh,
+            solid: Some(*s),
+            slot: 0,
+        })
+        .collect();
+    let build = |limits: &AnalysisLimits| {
+        build_analysis(
+            &bodies,
+            &Highlight::default(),
+            &[],
+            &[],
+            &Palette::dark(),
+            limits,
+        )
+    };
+    // Grad-Grenze 8: die Deckfläche des zweiten Körpers ist über der Grenze.
+    let limits = AnalysisLimits {
+        max_degree: 8,
+        vertex_evals: true,
+        ..AnalysisLimits::default()
+    };
+    let full = build(&limits);
+    assert_eq!(full.bodies, vec![0, 1, 2]);
+    assert_eq!(full.body_ends.len(), 3);
+    assert_eq!(full.vertex_evals.len(), full.vertices.len());
+    let all = plan_upload(&full, &limits);
+    assert_eq!(all.uploaded, vec![0, 1, 2]);
+    assert!(all.too_large.is_empty());
+    assert_eq!(all.over_limit_faces, vec![(1, nine_face)]);
+    // Grenze genau so groß, dass die ersten zwei Körper passen.
+    let two = full.body_ends[1];
+    let vertex_bytes = two.vertices * std::mem::size_of::<AnalysisVertex>();
+    let index_bytes = two.indices * 4;
+    let small = AnalysisLimits {
+        max_buffer_size: vertex_bytes.max(index_bytes) as u64,
+        ..limits
+    };
+    let report = plan_upload(&full, &small);
+    assert_eq!(report.uploaded, vec![0, 1]);
+    assert_eq!(report.too_large, vec![2]);
+    assert_eq!(report.over_limit_faces, vec![(1, nine_face)]);
+    let mut cut = full.clone();
+    cut.keep_bodies(report.uploaded.len());
+    assert_eq!(cut.bodies, vec![0, 1]);
+    assert_eq!(cut.body_fallbacks, full.body_fallbacks[..2].to_vec());
+    assert_eq!(cut.body_ends, full.body_ends[..2].to_vec());
+    assert_eq!(cut.vertices.len(), two.vertices);
+    assert_eq!(cut.indices.len(), two.indices);
+    assert_eq!(cut.faces.len(), two.faces);
+    assert_eq!(cut.vertex_evals, full.vertex_evals[..two.vertices].to_vec());
+    assert!(
+        cut.indices
+            .iter()
+            .all(|&i| (i as usize) < cut.vertices.len())
+    );
+    assert!(
+        cut.vertex_copies
+            .iter()
+            .all(|&(c, o)| (c as usize) < cut.vertices.len() && (o as usize) < cut.vertices.len())
+    );
+    assert!(
+        cut.vertices
+            .iter()
+            .all(|v| (v.face as usize) < cut.faces.len())
+    );
+    for f in cut.faces.iter().filter(|f| f.kind == FACE_NURBS) {
+        let n = (f.nurbs_dims[2] * f.nurbs_dims[3]) as usize;
+        assert!(f.nurbs[0] as usize + n <= cut.controls.len());
+        assert!((f.nurbs[2] as usize) < cut.knots.len());
+    }
+    assert_eq!(cut.over_limit_faces, vec![(1, nine_face)]);
+    assert_eq!(plan_upload(&cut, &small).uploaded, vec![0, 1]);
+    // Nicht einmal der erste Körper passt: nichts hoch, alle zu groß.
+    let none = plan_upload(
+        &full,
+        &AnalysisLimits {
+            max_buffer_size: 16,
+            ..limits
+        },
+    );
+    assert!(none.uploaded.is_empty());
+    assert_eq!(none.too_large, vec![0, 1, 2]);
+    assert!(none.over_limit_faces.is_empty());
+}
+
+/// Netzkugel ohne Flächenparameter (Netzkörper wie nach einem Import: gemeinsame Ecken, nach
+/// außen gewendet) mit Radius `r`, 48 Segmente, 24 Ringe.
+fn mesh_sphere(r: f64) -> Mesh {
+    let (segments, rings) = (48u32, 24u32);
+    let mut positions = vec![DVec3::new(0.0, 0.0, r)];
+    for i in 1..rings {
+        let theta = std::f64::consts::PI * f64::from(i) / f64::from(rings);
+        for j in 0..segments {
+            let phi = std::f64::consts::TAU * f64::from(j) / f64::from(segments);
+            positions.push(
+                r * DVec3::new(
+                    theta.sin() * phi.cos(),
+                    theta.sin() * phi.sin(),
+                    theta.cos(),
+                ),
+            );
+        }
+    }
+    positions.push(DVec3::new(0.0, 0.0, -r));
+    let south = (positions.len() - 1) as u32;
+    let ring = |i: u32, j: u32| 1 + (i - 1) * segments + j % segments;
+    let mut indices = Vec::new();
+    for j in 0..segments {
+        indices.extend([0, ring(1, j), ring(1, j + 1)]);
+        indices.extend([south, ring(rings - 1, j + 1), ring(rings - 1, j)]);
+    }
+    for i in 1..rings - 1 {
+        for j in 0..segments {
+            let (a, b) = (ring(i, j), ring(i, j + 1));
+            let (c, d) = (ring(i + 1, j), ring(i + 1, j + 1));
+            indices.extend([a, c, b, b, c, d]);
+        }
+    }
+    Mesh {
+        normals: positions.iter().map(|p| p.normalize()).collect(),
+        positions,
+        indices,
+        ..Mesh::default()
+    }
+}
+
+fn analyse_mesh(mesh: &Mesh, limits: &AnalysisLimits) -> AnalysisData {
+    build_analysis(
+        &[AnalysisBody {
+            body: 0,
+            mesh,
+            solid: None,
+            slot: 0,
+        }],
+        &Highlight::default(),
+        &[],
+        &[],
+        &Palette::dark(),
+        limits,
+    )
+}
+
+fn median(mut v: Vec<f32>) -> f32 {
+    v.sort_by(f32::total_cmp);
+    v[v.len() / 2]
+}
+
+/// TP 10 Paket 3 Task 10 (P3-14): Netzkörper tragen auf dem exakten Weg die diskreten
+/// Hauptkrümmungen ihrer Ecken in `uv` (Zeile `FACE_MESH` mit `a = MESH_VERTEX_CURVATURE`); die
+/// Normale bleibt die Netznormale.
+#[test]
+fn mesh_body_vertices_carry_discrete_curvature() {
+    use planora_render::analysis::{MESH_VERTEX_CURVATURE, VERTEX_INVALID_K};
+    let mesh = mesh_sphere(5.0);
+    let data = analyse_mesh(&mesh, &AnalysisLimits::default());
+    assert_eq!(data.faces.len(), 1);
+    assert_eq!(data.faces[0].kind, FACE_MESH);
+    assert_eq!(data.faces[0].a, MESH_VERTEX_CURVATURE);
+    assert!(data.vertex_evals.is_empty(), "no texture on the exact path");
+    assert_eq!(data.vertices.len(), mesh.positions.len());
+    let want = planora_kernel::mesh_curvature::vertex_curvatures(&mesh.positions, &tris(&mesh));
+    for (v, c) in data.vertices.iter().zip(&want) {
+        if c.is_finite() {
+            assert_eq!(v.uv, [c.k1 as f32, c.k2 as f32]);
+        } else {
+            assert_eq!(v.uv, [VERTEX_INVALID_K; 2]);
+        }
+    }
+    let valid: Vec<&AnalysisVertex> = data
+        .vertices
+        .iter()
+        .filter(|v| v.uv[0] < VERTEX_INVALID_K)
+        .collect();
+    assert_eq!(valid.len(), data.vertices.len(), "closed sphere");
+    let k1 = median(valid.iter().map(|v| v.uv[0]).collect());
+    let k2 = median(valid.iter().map(|v| v.uv[1]).collect());
+    assert!(
+        (k1 - 0.2).abs() < 0.02 && (k2 - 0.2).abs() < 0.02,
+        "{k1} {k2}"
+    );
+    for (v, n) in data.vertices.iter().zip(&mesh.normals) {
+        assert_eq!(v.normal, f3(*n));
+    }
+}
+
+/// Im Rückfall ohne Speicherpuffer kommen dieselben Werte in die Eckentextur (`vertex_evals`),
+/// Randecken ohne Wert (grau).
+#[test]
+fn mesh_body_vertex_evals_hold_discrete_curvature() {
+    let mesh = mesh_sphere(5.0);
+    let limits = AnalysisLimits {
+        vertex_evals: true,
+        ..AnalysisLimits::default()
+    };
+    let data = analyse_mesh(&mesh, &limits);
+    assert_eq!(data.vertex_evals.len(), data.vertices.len());
+    let want = planora_kernel::mesh_curvature::vertex_curvatures(&mesh.positions, &tris(&mesh));
+    for (e, c) in data.vertex_evals.iter().zip(&want) {
+        assert_eq!(e.normal, [0.0; 3], "mesh normal");
+        if c.is_finite() {
+            assert_eq!((e.k1, e.k2), (c.k1 as f32, c.k2 as f32));
+        } else {
+            assert!(e.k1.is_nan() && e.k2.is_nan());
+        }
+    }
+    assert!(want.iter().all(|c| c.is_finite()), "closed sphere");
+    // Offenes Netz: die Randecken bleiben ohne Wert.
+    let mut open = mesh.clone();
+    open.indices.truncate(open.indices.len() - 3);
+    let data = analyse_mesh(&open, &limits);
+    assert!(data.vertex_evals.iter().any(|e| e.k1.is_nan()));
+}
+
+fn tris(mesh: &Mesh) -> Vec<[u32; 3]> {
+    mesh.indices.as_chunks::<3>().0.to_vec()
 }

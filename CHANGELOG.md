@@ -6,6 +6,11 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ### Neu
 
+- Die sieben Flächenanalysen (Zebra, Krümmungskarte, Minimalradius, Entformschräge, Zugänglichkeit, Isokurven, Krümmungskamm) haben im Menü „Prüfen“ eigene Symbole.
+- Krümmungskarte: Netzkörper (zum Beispiel aus STL-Dateien) sind jetzt nach ihrer Krümmung gefärbt statt grau, auch auf sehr alten Grafikkarten.
+- Isokurven und Krümmungskamm enden an der Ebene einer sichtbaren Querschnittanalyse; was weggeschnitten ist, wird nicht gezeichnet.
+- Zugänglichkeit: Bis zu 8 Analysen können zugleich gefärbt sein (vorher 4), und es verdecken jetzt alle sichtbaren Körper, nicht nur die gewählten.
+- Zugänglichkeit und Minimalradius haben den Knopf „Erneut versuchen“, wenn die Rechnung oder der Grafikspeicher nicht gereicht hat.
 - Zusatzmodule, Schnittstelle 1.1: Ein Modul kann zusammengesetzte Körper setzen (`insert-compound`, `replace-compound`): Formteile aus Extrusion oder Drehung, verknüpft (vereinen, abziehen, schneiden), als Muster vervielfältigt und verrundet oder gefast, in einem Rückgängig-Schritt. Flächen behalten ihre Rolle nach dem Schlüssel des Schritts, darum halten Bezüge aus Skizzen und Features beim Bearbeiten, auch wenn sich Maße oder Lochzahl ändern. Module für 1.0 laufen unverändert; ein Modul mit `api = "1.1"` lädt erst ab PlanoraCAD 1.1. Dateien mit solchen Körpern haben das Dateiformat 33.
 - Das SDK `planora-plugin` hat dafür den Bauer `Compound` und, mit dem Merkmal `kern` (nur im Repository, Kern unter GPL-3.0-only, am besten als Entwicklungs-Abhängigkeit), einen Test-Host, der den Körper wirklich baut und das Volumen setzt. Das neue Beispiel-Modul „Beispiel-Block“ („Block mit Tasche“: Breite, Tiefe, Höhe, Taschentiefe, Lochzahl und Rundung) zeigt es; die Beschreibung steht in `docs/plugins/entwickler.md`.
 - Extrudieren hat das Feld „Verjüngungswinkel“ (Taper Angle) wie Fusion: Ein positiver Winkel macht den Querschnitt entlang der Richtung größer, Löcher werden kleiner. Dateien mit einer verjüngten Extrusion haben das Dateiformat 33.
@@ -22,6 +27,15 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ### Geändert
 
+- Entformschräge: Die Toleranz ist jetzt wie in Fusion ein Versatz zum Winkel (vorgegeben 0,5°, einstellbar von 0 bis 5°), und die Toleranzanzeige ist für neue Analysen eingeschaltet. Winkel kannst du nur noch bis ±15° eingeben. Ältere Dateien behalten ihre Werte.
+- Isokurven und Krümmungskamm: Neue Analysen starten mit 5 Linien je Richtung, Dichte 50, Maßstab 1, ohne Kämme und mit „U und V“. Gespeicherte Analysen behalten ihre Werte.
+- Krümmungskamm: Ein Maßstab von 0 ist jetzt erlaubt. Ältere Programmversionen lassen solche Analysen beim Öffnen einer Datei weg und weisen darauf hin.
+- Isokurven und Krümmungskamm bleiben auch mit 1000 Flächen und Kanten flüssig; das Zeichnen der geraden Linien dauert nicht mehr 60, sondern unter 1 Millisekunde je Bild.
+- Minimalradius: Ein spitzer Kegel meldet „scharf“ statt 0 mm. Bei Freiformflächen prüft das Programm den kleinsten Radius jetzt mit einer Schranke nach, statt nur zu probieren.
+- Zebra und Krümmungskarte: Am Pol einer Kugel oder an einer Kegelspitze entstehen keine grauen Stellen mehr, und die Streifen laufen dort durch, wo die Spiegelung genau nach oben zeigt.
+- Zebra und andere Flächenanalysen: Ist eine Analyse für die Grafikkarte zu groß, lädt das Programm so viele Körper hoch, wie passen; die übrigen erscheinen normal gezeichnet. Freiformflächen mit höherem Grad werden genauer gerechnet.
+- Bearbeitest du eine ältere Zebra-Analyse, zeigt die Vorschau ihre Streifen auch dann, wenn eine neuere Analyse denselben Körper deckt.
+- Rückgängig im Hauptfenster schließt das offene Analysefenster nicht mehr. Es weist darauf hin, dass die Analyse weg ist, und „OK“ legt eine neue an.
 - Boolesche Operationen (Vereinen, Abziehen, Schneiden) rechnen deutlich schneller, große zusammengesetzte Körper bauen in rund 1 s statt bis zu 25 s, mit demselben Ergebnis. Ein schräger Schnitt durch einen Kegel ergibt jetzt eine exakte Ellipse statt einer Freiformkante.
 - Die Beispiel-Module stehen auf der Schnittstelle 1.1 und haben darum höhere Versionen: „Beispiel-Hallo“ 0.3.0, „Beispiel-Fläche“ 0.4.0, „Beispiel-Zahnrad“ 0.2.0. Ein Programm mit 1.0 bekommt so kein Paket unter alter Nummer, das es nicht laden kann.
 - Zugänglichkeit und Entformschräge: „Beide“ lädt das Netz nur noch einmal hoch, weil beide Richtungen sich einen Puffer teilen. Die beiden Dialoge nutzen einen gemeinsamen Dialogteil. Ein Neuversuch nach zu wenig Grafikspeicher läuft einmal nach 5 Sekunden und danach erst wieder nach einer Änderung am Modell. Die Textur wird freigegeben, sobald keine Zugänglichkeitsanalyse mehr sichtbar ist.
@@ -42,6 +56,8 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ### Behoben
 
+- Isokurven: Ein Fehler beim Nachschärfen an einer Ecke ist behoben. Gerade NURBS-Kanten tragen keine Rauschzähne mehr am Krümmungskamm, und ein leerer Schnitt zeichnet keine Linie mehr.
+- Isokurven und Krümmungskamm: Eine ausgeblendete Analyse zeigt das Warnzeichen, wenn ihr Ziel verloren ist. Ein Abbruch behält die schon fertigen Flächen.
 - Messen: Beim kürzesten Abstand fehlten manche Fußpunkte, streifende Berührungen von Körpern wurden nicht sicher erkannt, und über der Spitze eines Kegels stimmten die Werte nicht. Das ist behoben.
 - Messen erkennt Kreise und Zylinder aus STEP-Dateien auch dann, wenn sie als NURBS gespeichert sind: Radius, Durchmesser und Abstand zweier Kreise werden angezeigt.
 - Messen: Eine nicht ebene oder entartete Auswahl liefert einen Hinweis („Das Profil ist nicht eben.“, „Richtung nicht bestimmbar“) statt falscher Zahlen. Ein Profil ohne Tiefe zeigt „Das Profil hat keine Tiefe.“.

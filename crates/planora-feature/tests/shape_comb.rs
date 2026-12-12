@@ -317,3 +317,31 @@ fn large_and_small_longest_tooth() {
         }
     }
 }
+
+/// P3-21: Eine gerade NURBS-Kante (Grad 3, 32 Steuerpunkte auf 1 mm) mit Rauschen 1e-12 in den
+/// Steuerpunkten trägt keine Zähne: Krümmungen unter `1e-6 / L` zählen als null.
+#[test]
+fn straight_nurbs_edge_has_no_teeth() {
+    let n = 32;
+    let inner = n - 4;
+    let mut knots = vec![0.0; 4];
+    knots.extend((1..=inner).map(|i| i as f64 / (inner + 1) as f64));
+    knots.extend([1.0; 4]);
+    let control: Vec<DVec3> = (0..n)
+        .map(|i| {
+            let noise = if i % 2 == 0 { 1e-12 } else { -1e-12 };
+            DVec3::new(i as f64 / (n - 1) as f64, noise, -noise)
+        })
+        .collect();
+    let curve = Curve::nurbs(
+        planora_math::nurbs::NurbsCurve::new(3, knots, control, vec![1.0; n]).expect("nurbs"),
+    );
+    let p = curve_comb_piece(&curve, 0.0, 1.0, 50).expect("piece");
+    assert!((p.length - 1.0).abs() < 1e-6, "length {}", p.length);
+    let d = comb_drawing(&[&p], 10.0);
+    assert!(
+        d.teeth.is_empty() && d.hulls.is_empty(),
+        "{} noise teeth",
+        d.teeth.len()
+    );
+}

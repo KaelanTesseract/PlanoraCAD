@@ -7,6 +7,7 @@ use crate::blend::topo::outward_normal;
 use crate::boolean::{
     Containment, FaceGeom, face_geom, face_polys, on_face_boundary, winding_containment,
 };
+use crate::curvature_bound::{BOUND_MAX_CELLS, BOUND_REL, nurbs_max};
 use crate::geometry::Surface;
 use crate::ids::Id;
 use crate::nurbs_surface::NurbsSurfaceData;
@@ -187,9 +188,20 @@ pub fn pole_scale(d: &NurbsSurfaceData) -> f64 {
     (hi - lo).length().max(far.max_element())
 }
 
+/// Krümmung einer NURBS-Fläche; am Pol der Grenzwert aus der Nachbarschaft
+/// ([`limit_curvature`]).
 fn nurbs_curvature(d: &NurbsSurfaceData, u: f64, v: f64) -> Curvature {
     let (u, v) = d.wrap(u, v);
-    let s = d.surface().derivs(u, v, 2);
+    let c = nurbs_curvature_of(d, &d.surface().derivs(u, v, 2));
+    if c.is_finite() {
+        return c;
+    }
+    nurbs_limit_curvature(d, u, v)
+}
+
+/// Krümmung einer NURBS-Fläche aus ihren Ableitungen `s[k][l]` bis zur zweiten Ordnung an einer
+/// Stelle (mit Pol-Test wie [`Surface::curvature`]).
+pub(crate) fn nurbs_curvature_of(d: &NurbsSurfaceData, s: &[Vec<DVec3>]) -> Curvature {
     let (su, sv) = (s[1][0], s[0][1]);
     // Pol: eine Tangente im Rundungsrauschen (nicht an `S_u × S_v` allein erkennbar).
     let ((u0, u1), (v0, v1)) = d.surface().domain();
@@ -202,10 +214,212 @@ fn nurbs_curvature(d: &NurbsSurfaceData, u: f64, v: f64) -> Curvature {
     from_derivatives(su, sv, s[2][0], s[1][1], s[0][2])
 }
 
+/// Anteil des Wegs zur Bereichsmitte, um den die Grenzwert-Regel der Krümmung an einem
+/// entarteten Punkt verschiebt (Ring im Kernel, Auswertestelle im Shader). Klein genug für den
+/// Grenzwert, groß genug, dass `f32` im Shader dort noch rechnen kann (Kugel R 5 am Pol: bei
+/// 1e-4 Krümmung um ein Vielfaches daneben, bei 1e-3 um 10 %, bei 1e-2 unter 0,5 %). Steht
+/// gleichlautend als `LIMIT_STEP` in `planora_render::analysis` und `surface_eval.wgsl`.
+pub const LIMIT_STEP: f64 = 1e-2;
+
+/// Punkte des Rings um einen entarteten Punkt (Grenzwert-Regel).
+const LIMIT_RING: usize = 8;
+
+/// Größter Winkel (rad) einer Ring-Normale zur mittleren Normale; größere Abweichungen sind
+/// Ausreißer. Laufen mehr als die Hälfte auseinander (Kegelspitze), gibt es keinen Grenzwert.
+/// Der Shader prüft mit derselben Schwelle zwei Punkte der Pollinie gegeneinander (steht
+/// gleichlautend als `LIMIT_NORMAL_SPREAD` in `planora_render::analysis` und
+/// `surface_eval.wgsl`).
+pub const LIMIT_NORMAL_SPREAD: f64 = 1e-3;
+
+/// Größte relative Abweichung einer Ring-Krümmung vom Median (bezogen auf den größeren Betrag
+/// der Mediane); größere sind Ausreißer.
+const LIMIT_CURVATURE_SPREAD: f64 = 1e-2;
+
+/// Welche Tangente am entarteten NURBS-Punkt `(u, v)` zusammenfällt: `Some(true)` für `S_u`
+/// (Pol bei festem `v`), `Some(false)` für `S_v`, `None` bei parallelen, aber endlichen
+/// Tangenten. Dieselbe Reichweiten-Regel wie [`nurbs_curvature_of`].
+fn collapsed_u(d: &NurbsSurfaceData, su: DVec3, sv: DVec3) -> Option<bool> {
+    let ((u0, u1), (v0, v1)) = d.surface().domain();
+    let limit = POLE_TANGENT_RATIO * pole_scale(d);
+    let (ru, rv) = (su.length() * (u1 - u0), sv.length() * (v1 - v0));
+    match (ru < limit, rv < limit) {
+        (true, false) => Some(true),
+        (false, true) => Some(false),
+        (true, true) => Some(ru <= rv),
+        (false, false) => None,
+    }
+}
+
+/// Ist der NURBS-Punkt `(u, v)` regulär (Pol- und Winkeltest wie [`nurbs_curvature_of`])?
+fn nurbs_regular(d: &NurbsSurfaceData, su: DVec3, sv: DVec3) -> bool {
+    collapsed_u(d, su, sv).is_none()
+        && su.cross(sv).length() > DEGENERATE_SIN * su.length() * sv.length()
+}
+
+/// Ring der Parameter um den entarteten Punkt `(u, v)`. Fällt `S_u` zusammen (Pol bei festem
+/// `v`), laufen die Punkte über den ganzen `u`-Bereich, um [`LIMIT_STEP`] des Wegs zur
+/// Bereichsmitte in `v` verschoben (entsprechend für `S_v`). Sonst ein kleiner Kreis um den
+/// Punkt, in den Bereich geklemmt.
+fn limit_ring(d: &NurbsSurfaceData, u: f64, v: f64, collapsed: Option<bool>) -> Vec<(f64, f64)> {
+    let ((u0, u1), (v0, v1)) = d.surface().domain();
+    let (uc, vc) = (0.5 * (u0 + u1), 0.5 * (v0 + v1));
+    let at = |a: f64, b: f64, j: usize| a + (b - a) * (j as f64 + 0.5) / LIMIT_RING as f64;
+    (0..LIMIT_RING)
+        .map(|j| match collapsed {
+            Some(true) => (at(u0, u1, j), v + (vc - v) * LIMIT_STEP),
+            Some(false) => (u + (uc - u) * LIMIT_STEP, at(v0, v1, j)),
+            None => {
+                let a = TAU * j as f64 / LIMIT_RING as f64;
+                (
+                    (u + LIMIT_STEP * (u1 - u0) * a.cos()).clamp(u0, u1),
+                    (v + LIMIT_STEP * (v1 - v0) * a.sin()).clamp(v0, v1),
+                )
+            }
+        })
+        .collect()
+}
+
+/// Mittel der Einheitsvektoren `ns` ohne Ausreißer (Winkel zur Mitte über
+/// [`LIMIT_NORMAL_SPREAD`]); `None`, wenn nicht mehr als die Hälfte übrig bleibt.
+fn limit_mean(ns: &[DVec3]) -> Option<DVec3> {
+    let mean = ns.iter().copied().sum::<DVec3>().normalize_or_zero();
+    if mean == DVec3::ZERO {
+        return None;
+    }
+    let keep: Vec<DVec3> = ns
+        .iter()
+        .copied()
+        .filter(|n| n.cross(mean).length() <= LIMIT_NORMAL_SPREAD && n.dot(mean) > 0.0)
+        .collect();
+    if 2 * keep.len() <= ns.len() {
+        return None;
+    }
+    let m = keep.iter().copied().sum::<DVec3>().normalize_or_zero();
+    (m != DVec3::ZERO).then_some(m)
+}
+
+/// Grenz-Normale einer NURBS-Fläche am entarteten Punkt `(u, v)`. Fällt `S_u` zusammen, ist
+/// `S_u(u, v + t) ≈ t · S_uv`, die Normale also `±(S_uv × S_v)` (Vorzeichen der Richtung in
+/// den Bereich hinein); je Ringpunkt über den ganzen `u`-Bereich, dann gemittelt mit
+/// Ausreißerprüfung. Sonst Mittel der Normalen auf einem kleinen Kreis um den Punkt.
+fn nurbs_limit_normal(d: &NurbsSurfaceData, u: f64, v: f64) -> Option<DVec3> {
+    let s = d.surface().derivs(u, v, 2);
+    let collapsed = collapsed_u(d, s[1][0], s[0][1]);
+    let ((u0, u1), (v0, v1)) = d.surface().domain();
+    let ns: Vec<DVec3> = match collapsed {
+        Some(along_u) => {
+            // Richtung in den Bereich hinein (zur Mitte).
+            let t = if along_u {
+                (0.5 * (v0 + v1) - v).signum()
+            } else {
+                (0.5 * (u0 + u1) - u).signum()
+            };
+            limit_ring(d, u, v, collapsed)
+                .into_iter()
+                .map(|(a, b)| {
+                    // Auf der entarteten Linie selbst: `v` (bzw. `u`) bleibt.
+                    let (a, b) = if along_u { (a, v) } else { (u, b) };
+                    let e = d.surface().derivs(a, b, 2);
+                    let n = if along_u {
+                        e[1][1].cross(e[0][1])
+                    } else {
+                        e[1][0].cross(e[1][1])
+                    };
+                    (n * t).normalize_or_zero()
+                })
+                .filter(|n| *n != DVec3::ZERO)
+                .collect()
+        }
+        None => limit_ring(d, u, v, None)
+            .into_iter()
+            .map(|(a, b)| d.surface().normal(a, b))
+            .filter(|n| *n != DVec3::ZERO)
+            .collect(),
+    };
+    if ns.is_empty() {
+        return None;
+    }
+    limit_mean(&ns)
+}
+
+/// Grenz-Krümmung einer NURBS-Fläche am entarteten Punkt `(u, v)`: Krümmungen auf dem Ring
+/// [`limit_ring`] (ohne Pol-Test, in `f64` dort regulär), Ausreißer gegen den Median verworfen,
+/// der Rest gemittelt. Kein Grenzwert der Normale (Kegelspitze) → [`Curvature::nan`].
+fn nurbs_limit_curvature(d: &NurbsSurfaceData, u: f64, v: f64) -> Curvature {
+    if nurbs_limit_normal(d, u, v).is_none() {
+        return Curvature::nan();
+    }
+    let s = d.surface().derivs(u, v, 1);
+    let collapsed = collapsed_u(d, s[1][0], s[0][1]);
+    let ring: Vec<Curvature> = limit_ring(d, u, v, collapsed)
+        .into_iter()
+        .map(|(a, b)| {
+            let e = d.surface().derivs(a, b, 2);
+            from_derivatives(e[1][0], e[0][1], e[2][0], e[1][1], e[0][2])
+        })
+        .filter(Curvature::is_finite)
+        .collect();
+    if ring.is_empty() {
+        return Curvature::nan();
+    }
+    let median = |f: fn(&Curvature) -> f64| {
+        let mut xs: Vec<f64> = ring.iter().map(f).collect();
+        xs.sort_by(f64::total_cmp);
+        xs[xs.len() / 2]
+    };
+    let (m1, m2) = (median(|c| c.k1), median(|c| c.k2));
+    let tol = LIMIT_CURVATURE_SPREAD * m1.abs().max(m2.abs());
+    let keep: Vec<&Curvature> = ring
+        .iter()
+        .filter(|c| (c.k1 - m1).abs() <= tol && (c.k2 - m2).abs() <= tol)
+        .collect();
+    if 2 * keep.len() <= ring.len() {
+        return Curvature::nan();
+    }
+    let n = keep.len() as f64;
+    let k1 = keep.iter().map(|c| c.k1).sum::<f64>() / n;
+    let k2 = keep.iter().map(|c| c.k2).sum::<f64>() / n;
+    Curvature::from_principal(k1, keep[0].d1, k2, keep[0].d2)
+}
+
+/// Natürliche Einheitsnormale bei `(u, v)`, an einem entarteten Punkt der Grenzwert aus der
+/// Nachbarschaft (NURBS-Pol: [`nurbs_limit_normal`]). Kegelspitze und Torus auf der Achse: die
+/// Normalen laufen auseinander, kein Grenzwert (`None`).
+pub fn limit_normal(surface: &Surface, u: f64, v: f64) -> Option<DVec3> {
+    match surface {
+        Surface::Cone { radius, slope, .. } => {
+            let rho = radius + slope * v;
+            let regular = rho.abs() > APEX_RATIO * radius.abs().max(1.0);
+            regular.then(|| surface.normal(u, v))
+        }
+        Surface::Torus { major, minor, .. } => {
+            (!torus_on_axis(*major, *minor, v)).then(|| surface.normal(u, v))
+        }
+        Surface::Nurbs(d) => {
+            let (u, v) = d.wrap(u, v);
+            let s = d.surface().derivs(u, v, 1);
+            if nurbs_regular(d, s[1][0], s[0][1]) {
+                let n = s[1][0].cross(s[0][1]).normalize_or_zero();
+                return (n != DVec3::ZERO).then_some(n);
+            }
+            nurbs_limit_normal(d, u, v)
+        }
+        _ => Some(surface.normal(u, v)),
+    }
+}
+
+/// Krümmung bei `(u, v)` wie [`Surface::curvature`], an einem entarteten Punkt mit eindeutigem
+/// Grenzwert (NURBS-Pol) der Grenzwert aus der Nachbarschaft; sonst (Kegelspitze, Torus auf der
+/// Achse) [`Curvature::nan`].
+pub fn limit_curvature(surface: &Surface, u: f64, v: f64) -> Curvature {
+    surface.curvature(u, v)
+}
+
 impl Surface {
     /// Krümmung bei `(u, v)` bezogen auf die natürliche Normale (konvex positiv). Analytische
-    /// Flächen geschlossen, NURBS aus den Ableitungen bis zur zweiten Ordnung. An entarteten
-    /// Stellen (Kegelspitze, NURBS-Pol) sind die Krümmungen NaN.
+    /// Flächen geschlossen, NURBS aus den Ableitungen bis zur zweiten Ordnung. Am NURBS-Pol der
+    /// Grenzwert aus der Nachbarschaft ([`limit_curvature`]); an entarteten Stellen ohne
+    /// Grenzwert (Kegelspitze, auch als NURBS, Torus auf der Achse) sind die Krümmungen NaN.
     pub fn curvature(&self, u: f64, v: f64) -> Curvature {
         match self {
             Surface::Plane { frame } => Curvature::from_principal(0.0, frame.x, 0.0, frame.y),
@@ -238,6 +452,11 @@ impl Surface {
                 major,
                 minor,
             } => {
+                // Spindel-/Horntorus: Auf der Achse verschwindet der Nenner, der Punkt ist
+                // entartet wie eine Kegelspitze.
+                if torus_on_axis(*major, *minor, v) {
+                    return Curvature::nan();
+                }
                 let n = radial(frame, u) * v.cos() + frame.z * v.sin();
                 let tube = around(frame, u).cross(n);
                 Curvature::from_principal(
@@ -288,13 +507,58 @@ const GOLDEN_STEPS: usize = 40;
 /// Mustersuche endet, wenn der Schritt unter `REFINE_STOP · Spanne` fällt.
 const REFINE_STOP: f64 = 1e-9;
 
+/// Was an der Stelle des kleinsten Radius gefunden wurde.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MinRadiusHit {
+    /// Krümmungsradius in mm (konvex und konkav gleich gezählt).
+    Radius(f64),
+    /// Spitze ohne Krümmungsradius (Kegelspitze): Sie gilt wie eine scharfe Kante, gewinnt über
+    /// mehrere Flächen nicht gegen einen echten Radius, wird aber gemeldet, wenn es keinen gibt.
+    Sharp,
+}
+
 /// Kleinster Krümmungsradius einer Fläche oder eines Körpers mit der Stelle, an der er liegt.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MinRadius {
-    /// Radius in mm (konvex und konkav gleich gezählt).
-    pub radius: f64,
+    pub hit: MinRadiusHit,
     pub face: Id<Face>,
     pub point: DVec3,
+}
+
+impl MinRadius {
+    /// Radius in mm; `None` bei einer Spitze.
+    pub fn radius(&self) -> Option<f64> {
+        match self.hit {
+            MinRadiusHit::Radius(r) => Some(r),
+            MinRadiusHit::Sharp => None,
+        }
+    }
+
+    /// Schlägt `self` das bisher beste Ergebnis `best`? Ein echter Radius schlägt eine Spitze,
+    /// unter Radien gewinnt der kleinere, unter Spitzen bleibt die erste.
+    fn beats(&self, best: &MinRadius) -> bool {
+        match (self.hit, best.hit) {
+            (MinRadiusHit::Radius(a), MinRadiusHit::Radius(b)) => a < b,
+            (MinRadiusHit::Radius(_), MinRadiusHit::Sharp) => true,
+            (MinRadiusHit::Sharp, _) => false,
+        }
+    }
+}
+
+/// Spindeltorus (auch Horntorus): Das Rohr reicht bis an die Achse oder über sie hinaus
+/// (`|minor| ≥ |major|`). Dort, wo `major + minor·cos v` verschwindet, ist die Fläche entartet.
+pub fn spindle_torus(major: f64, minor: f64) -> bool {
+    minor.abs() >= major.abs()
+}
+
+/// Liegt der Torus-Parameter `v` auf der Achse, also
+/// `|major + minor·cos v| ≤ DEGENERATE_SIN · (|major| + |minor|)`? Dort gehört der Punkt zu allen
+/// `u`, die Krümmung ist entartet (dieselbe Regel wie im Shader, `surface_eval.wgsl`). Beim
+/// Ringtorus nie. Der Vergleich ist so geschrieben, dass NaN ebenfalls entartet.
+pub fn torus_on_axis(major: f64, minor: f64, v: f64) -> bool {
+    let w = major + minor * v.cos();
+    let regular = w.abs() > DEGENERATE_SIN * (major.abs() + minor.abs());
+    !regular
 }
 
 /// Die Berechnung wurde über `cancel()` abgebrochen.
@@ -302,8 +566,9 @@ pub struct MinRadius {
 pub struct Cancelled;
 
 /// Kleinster Radius eines Körpers: Minimum über alle Flächen. `seeds` sind je Fläche die
-/// Netzpunkte `(u, v)` (nur für NURBS genutzt, NURBS-Parameter unverschoben). `Ok(None)`: alle
-/// Flächen sind eben.
+/// Netzpunkte `(u, v)` (nur für NURBS genutzt, NURBS-Parameter unverschoben). Eine Spitze
+/// ([`MinRadiusHit::Sharp`]) zählt wie eine scharfe Kante: Sie gewinnt nicht gegen einen echten
+/// Radius, wird aber gemeldet, wenn es keinen gibt. `Ok(None)`: alle Flächen sind eben.
 pub fn min_radius(
     solid: &Solid,
     seeds: &[(Id<Face>, Vec<DVec2>)],
@@ -316,7 +581,7 @@ pub fn min_radius(
             .find(|(f, _)| *f == id)
             .map_or(&[][..], |(_, s)| s.as_slice());
         if let Some(r) = face_min_radius(solid, id, face_seeds, cancel)?
-            && best.is_none_or(|b| r.radius < b.radius)
+            && best.is_none_or(|b| r.beats(&b))
         {
             best = Some(r);
         }
@@ -325,9 +590,12 @@ pub fn min_radius(
 }
 
 /// Kleinster Radius einer Fläche, nur innerhalb der begrenzten Fläche (Rand zählt mit).
-/// Ebene: keiner; Zylinder und Kugel: Radius; Torus: geschlossen über den v-Bereich; Kegel: über
-/// die Randkanten; NURBS: Raster und Netz-Startwerte `seeds`, danach Mustersuche. `Ok(None)`:
-/// die Fläche ist eben (`max|k| ≤ FLAT_CURVATURE`).
+/// Ebene: keiner; Zylinder und Kugel: Radius; Torus: geschlossen über die `v`-Werte der Fläche
+/// (aus den Randkanten); Kegel: über die Randkanten, die Spitze als [`MinRadiusHit::Sharp`];
+/// NURBS: Raster und Netz-Startwerte `seeds`, danach Mustersuche als Startwert der Schrankensuche
+/// ([`crate::curvature_bound`]): Der wahre kleinste Radius liegt höchstens `BOUND_REL` (1 %)
+/// unter dem gemeldeten (oder die Suche hat `BOUND_MAX_CELLS` erreicht). `Ok(None)`: die Fläche
+/// ist eben (`max|k| ≤ FLAT_CURVATURE`).
 pub fn face_min_radius(
     solid: &Solid,
     face: Id<Face>,
@@ -339,22 +607,27 @@ pub fn face_min_radius(
     }
     let f = &solid.faces[face];
     let geom = face_geom(solid, face);
+    let radius = |found: Option<(f64, DVec3)>| found.map(|(r, p)| (MinRadiusHit::Radius(r), p));
     let found = match &f.surface {
         Surface::Plane { .. } => None,
         Surface::Cylinder { radius, .. } | Surface::Sphere { radius, .. } => {
-            Some((radius.abs(), any_point(&geom)))
+            Some((MinRadiusHit::Radius(radius.abs()), any_point(&geom)))
         }
-        Surface::Torus { major, minor, .. } => Some(torus_min_radius(f, *major, *minor, &geom)),
+        Surface::Torus { major, minor, .. } => {
+            radius(Some(torus_min_radius(f, *major, *minor, &geom)))
+        }
         Surface::Cone { radius, slope, .. } => cone_min_radius(&geom, *radius, *slope),
-        Surface::Nurbs(d) => NurbsSearch::new(f, d, geom).run(seeds, cancel)?,
+        Surface::Nurbs(d) => {
+            let found = nurbs_max(&geom, d, seeds, BOUND_REL, BOUND_MAX_CELLS, cancel)?;
+            radius(found.map(|b| (1.0 / b.value, f.surface.point(b.at.0, b.at.1))))
+        }
     };
     Ok(found
-        .filter(|(r, _)| 1.0 / r > FLAT_CURVATURE)
-        .map(|(radius, point)| MinRadius {
-            radius,
-            face,
-            point,
-        }))
+        .filter(|(hit, _)| match hit {
+            MinRadiusHit::Radius(r) => 1.0 / r > FLAT_CURVATURE,
+            MinRadiusHit::Sharp => true,
+        })
+        .map(|(hit, point)| MinRadius { hit, face, point }))
 }
 
 /// Irgendein Punkt der Fläche (Anfang der ersten Randkante).
@@ -372,10 +645,31 @@ fn angle_in(c: f64, lo: f64, hi: f64) -> bool {
 }
 
 /// Torus: `min(|minor|, 1/max|k_u|)` mit `k_u = cos v/(major + minor·cos v)`. `k_u` ist in
-/// `cos v` monoton, also liegt das Maximum bei `cos v = ±1` (wenn 0 bzw. π im v-Bereich liegt)
-/// oder an den Enden des Bereichs.
+/// `cos v` monoton, also liegt das Maximum bei `cos v = ±1` (wenn 0 bzw. π auf der Fläche liegt)
+/// oder auf dem Rand der Fläche. Die Kandidaten kommen aus den echten Randkanten (je Kante
+/// `EDGE_SAMPLES` Punkte, `(u, v)` aus der Projektion) und aus 0 und π, wenn ein Punkt
+/// `(u, 0)` bzw. `(u, π)` laut Enthaltensein-Test auf der Fläche liegt. Ohne Kanten (Volltorus
+/// ohne Rand) gilt `patch`. Punkte auf der Achse (Spindeltorus, [`torus_on_axis`]) sind entartet
+/// und zählen nicht.
 fn torus_min_radius(f: &Face, major: f64, minor: f64, geom: &FaceGeom) -> (f64, DVec3) {
-    let (u_mid, mut candidates) = match f.patch {
+    let candidates = torus_edge_candidates(geom).unwrap_or_else(|| torus_patch_candidates(f));
+    let k_u = |v: f64| (v.cos() / (major + minor * v.cos())).abs();
+    let best = candidates
+        .into_iter()
+        .filter(|&(_, v)| !torus_on_axis(major, minor, v))
+        .map(|(u, v)| (k_u(v), u, v))
+        .filter(|(k, _, _)| k.is_finite())
+        .max_by(|a, b| a.0.total_cmp(&b.0));
+    match best {
+        Some((k, u, v)) if minor.abs() > 1.0 / k => (1.0 / k, f.surface.point(u, v)),
+        _ => (minor.abs(), any_point(geom)),
+    }
+}
+
+/// `(u, v)`-Kandidaten aus `patch`: Enden des v-Bereichs, dazu 0 und π, wenn sie darin liegen;
+/// `u` ist die Mitte des u-Bereichs.
+fn torus_patch_candidates(f: &Face) -> Vec<(f64, f64)> {
+    let (u_mid, vs) = match f.patch {
         Some(p) if p.v1 - p.v0 < TAU => {
             let mut c = vec![p.v0, p.v1];
             for a in [0.0, std::f64::consts::PI] {
@@ -388,20 +682,44 @@ fn torus_min_radius(f: &Face, major: f64, minor: f64, geom: &FaceGeom) -> (f64, 
         Some(p) => (0.5 * (p.u0 + p.u1), vec![0.0, std::f64::consts::PI]),
         None => (0.0, vec![0.0, std::f64::consts::PI]),
     };
-    let k_u = |v: f64| (v.cos() / (major + minor * v.cos())).abs();
-    candidates.sort_by(|a, b| k_u(*b).total_cmp(&k_u(*a)));
-    let v = candidates[0];
-    let circ = 1.0 / k_u(v);
-    if minor.abs() <= circ {
-        return (minor.abs(), any_point(geom));
+    vs.into_iter().map(|v| (u_mid, v)).collect()
+}
+
+/// `(u, v)`-Kandidaten aus den Randkanten der Fläche; `None` ohne Kanten.
+fn torus_edge_candidates(geom: &FaceGeom) -> Option<Vec<(f64, f64)>> {
+    let segs: Vec<_> = geom.loops.iter().flatten().collect();
+    if segs.is_empty() {
+        return None;
     }
-    (circ, f.surface.point(u_mid, v))
+    let mut c: Vec<(f64, f64)> = Vec::with_capacity(segs.len() * (EDGE_SAMPLES + 1) + 2);
+    for s in &segs {
+        for k in 0..=EDGE_SAMPLES {
+            c.push(geom.surface.project(s.at(k as f64 / EDGE_SAMPLES as f64)));
+        }
+    }
+    // Äquatoren v = 0 und v = π: auf der Fläche, wenn ein Punkt darauf innerhalb liegt. Geprüft
+    // werden die u-Werte der Randpunkte und ein gleichmäßiges Raster.
+    let polys = face_polys(geom);
+    let tol = Tolerance::default();
+    let mut us: Vec<f64> = c.iter().map(|&(u, _)| u).collect();
+    us.extend((0..EDGE_SAMPLES).map(|i| TAU * i as f64 / EDGE_SAMPLES as f64));
+    for a in [0.0, std::f64::consts::PI] {
+        let on_face = us.iter().copied().find(|&u| {
+            winding_containment(geom, &polys, (u, a)) == Containment::Inside
+                || on_face_boundary(geom, geom.surface.point(u, a), &tol)
+        });
+        if let Some(u) = on_face {
+            c.push((u, a));
+        }
+    }
+    Some(c)
 }
 
 /// Kegel: Radius `|ρ|·sqrt(1 + slope²)` mit `ρ = radius + slope·v`; wächst linear entlang der
 /// Achse, also liegt das Minimum auf dem Rand. Je Randkante `EDGE_SAMPLES` Punkte, um den besten
-/// Punkt Goldener Schnitt.
-fn cone_min_radius(geom: &FaceGeom, radius: f64, slope: f64) -> Option<(f64, DVec3)> {
+/// Punkt Goldener Schnitt. Liegt das Minimum an der Spitze (`|ρ| ≤ APEX_RATIO · max(|radius|, 1)`,
+/// dieselbe Schwelle wie [`Surface::curvature`]), ist das Ergebnis [`MinRadiusHit::Sharp`].
+fn cone_min_radius(geom: &FaceGeom, radius: f64, slope: f64) -> Option<(MinRadiusHit, DVec3)> {
     let sec = (1.0 + slope * slope).sqrt();
     let at = |s: &crate::boolean::Seg, t: f64| {
         let p = s.at(t);
@@ -433,37 +751,48 @@ fn cone_min_radius(geom: &FaceGeom, radius: f64, slope: f64) -> Option<(f64, DVe
         }
     }
     // Bester Punkt: Abtastwert oder Ergebnis des Goldenen Schnitts, je nachdem was kleiner ist.
-    [at(s, t), at(s, 0.5 * (a + b))]
+    let (r, p) = [at(s, t), at(s, 0.5 * (a + b))]
         .into_iter()
         .filter(|(r, _)| r.is_finite())
-        .min_by(|x, y| x.0.total_cmp(&y.0))
+        .min_by(|x, y| x.0.total_cmp(&y.0))?;
+    let apex = r / sec <= APEX_RATIO * radius.abs().max(1.0);
+    Some((
+        if apex {
+            MinRadiusHit::Sharp
+        } else {
+            MinRadiusHit::Radius(r)
+        },
+        p,
+    ))
 }
 
 /// Suche des kleinsten Radius auf einer NURBS-Fläche: größtes `max(|k1|, |k2|)` innerhalb der
-/// Fläche.
-struct NurbsSearch<'a> {
-    surface: &'a Surface,
-    data: &'a NurbsSurfaceData,
-    geom: FaceGeom,
-    polys: Vec<Vec<DVec2>>,
+/// Fläche. Die Rastersuche liefert den Startwert der Schrankensuche
+/// ([`crate::curvature_bound`]).
+pub(crate) struct NurbsSearch<'a> {
+    pub(crate) surface: &'a Surface,
+    pub(crate) data: &'a NurbsSurfaceData,
+    pub(crate) geom: &'a FaceGeom,
+    pub(crate) polys: Vec<Vec<DVec2>>,
     tol: Tolerance,
     /// Suchbereich: `face.patch` bzw. der Flächenbereich.
-    lo: DVec2,
-    hi: DVec2,
+    pub(crate) lo: DVec2,
+    pub(crate) hi: DVec2,
     /// Bisher größte Krümmung innerhalb der Fläche und ihre Stelle.
-    best: Option<(f64, DVec2)>,
+    pub(crate) best: Option<(f64, DVec2)>,
 }
 
 impl<'a> NurbsSearch<'a> {
-    fn new(f: &'a Face, data: &'a NurbsSurfaceData, geom: FaceGeom) -> Self {
+    /// Suche auf der NURBS-Fläche `data` von `geom` (`geom.surface` ist `Surface::Nurbs(data)`).
+    pub(crate) fn new(data: &'a NurbsSurfaceData, geom: &'a FaceGeom) -> Self {
         let ((u0, u1), (v0, v1)) = data.surface().domain();
-        let (lo, hi) = match f.patch {
+        let (lo, hi) = match geom.domain {
             Some(p) => (DVec2::new(p.u0, p.v0), DVec2::new(p.u1, p.v1)),
             None => (DVec2::new(u0, v0), DVec2::new(u1, v1)),
         };
-        let polys = face_polys(&geom);
+        let polys = face_polys(geom);
         NurbsSearch {
-            surface: &f.surface,
+            surface: &geom.surface,
             data,
             geom,
             polys,
@@ -490,9 +819,9 @@ impl<'a> NurbsSearch<'a> {
     /// die genaue Randprüfung nur, wenn der Wert den bisher besten schlägt. Merkt den besten.
     fn counts(&mut self, uv: DVec2, k: f64) -> bool {
         let beats = self.best.is_none_or(|b| k > b.0);
-        let inside = winding_containment(&self.geom, &self.polys, (uv.x, uv.y))
+        let inside = winding_containment(self.geom, &self.polys, (uv.x, uv.y))
             == Containment::Inside
-            || (beats && on_face_boundary(&self.geom, self.surface.point(uv.x, uv.y), &self.tol));
+            || (beats && on_face_boundary(self.geom, self.surface.point(uv.x, uv.y), &self.tol));
         if inside && beats {
             self.best = Some((k, uv));
         }
@@ -561,11 +890,12 @@ impl<'a> NurbsSearch<'a> {
         }
     }
 
-    fn run(
-        mut self,
+    /// Rastersuche mit Startwerten `seeds`, danach Mustersuche; das Ergebnis steht in `best`.
+    pub(crate) fn run(
+        &mut self,
         seeds: &[DVec2],
         cancel: &dyn Fn() -> bool,
-    ) -> Result<Option<(f64, DVec3)>, Cancelled> {
+    ) -> Result<(), Cancelled> {
         let mut starts = self.raster_starts(cancel)?;
         let mut seeded: Vec<(DVec2, f64)> = seeds.iter().filter_map(|&uv| self.value(uv)).collect();
         seeded.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -599,9 +929,7 @@ impl<'a> NurbsSearch<'a> {
                 }
             }
         }
-        Ok(self
-            .best
-            .map(|(k, uv)| (1.0 / k, self.surface.point(uv.x, uv.y))))
+        Ok(())
     }
 
     /// Lokale Maxima der Krümmung auf dem Raster (nur Punkte innerhalb), die größten zuerst,
@@ -621,8 +949,7 @@ impl<'a> NurbsSearch<'a> {
                         span.y * j as f64 / (n - 1) as f64,
                     );
                 let inside = self.value(uv).filter(|(uv, _)| {
-                    winding_containment(&self.geom, &self.polys, (uv.x, uv.y))
-                        == Containment::Inside
+                    winding_containment(self.geom, &self.polys, (uv.x, uv.y)) == Containment::Inside
                 });
                 grid.push(inside);
             }

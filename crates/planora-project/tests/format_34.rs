@@ -124,7 +124,8 @@ fn comb_bumps_to_34() {
     assert!(m.get("isokurven").is_none());
     let e = list[0].as_object().unwrap();
     assert!(!e.contains_key("aus"));
-    assert_eq!(e["dichte"], 20);
+    // Dichte nach Fusion (F7, Task 12), Maßstab eigene Vorgabe 1.
+    assert_eq!(e["dichte"], 50);
     assert_eq!(e["massstab"], 1.0);
     assert_eq!(e["kanten"].as_array().unwrap().len(), 1);
 }
@@ -276,12 +277,18 @@ fn invalid_ranges_are_dropped() {
     WARNINGS.lock().unwrap().clear();
     let list = analyses_of(&v);
     let ids: Vec<u32> = list.iter().map(|a| a.id).collect();
-    assert_eq!(ids, vec![1, 9, 10, 11, 15], "only valid entries stay");
-    let got = list[1].isocurve().unwrap();
+    // Maßstab 0 ist gültig (Fusion, F7: ab 0; Task 12): 6 und 13 bleiben.
+    assert_eq!(
+        ids,
+        vec![1, 6, 9, 10, 11, 13, 15],
+        "only valid entries stay"
+    );
+    assert_eq!(list[1].isocurve().unwrap().comb.unwrap().scale, 0.0);
+    let got = list[2].isocurve().unwrap();
     assert_eq!(got.count, 20);
-    assert_eq!(list[2].isocurve().unwrap().comb.unwrap().density, 2);
-    // Eine Warnung je verworfenem Eintrag: sieben Isokurven-, drei Krümmungskamm-Analysen.
-    assert_eq!(WARNINGS.lock().unwrap().len(), 10);
+    assert_eq!(list[3].isocurve().unwrap().comb.unwrap().density, 2);
+    // Eine Warnung je verworfenem Eintrag: sechs Isokurven-, zwei Krümmungskamm-Analysen.
+    assert_eq!(WARNINGS.lock().unwrap().len(), 8);
 }
 
 #[test]
@@ -321,6 +328,43 @@ fn duplicate_ids_across_lists_rejected() {
         .unwrap()
         .push(first);
     assert!(load_err(&v).to_string().contains("ungültige Kennung"));
+}
+
+#[test]
+fn discarded_analysis_ids_still_count_as_duplicates() {
+    let _g = serial();
+    planora_project::protokoll::set_sink(record_warning);
+    // Zwei Isokurven mit Kennung 1, die zweite ungültig (Anzahl 0): Sie wird verworfen, ihre
+    // Kennung zählt aber in der Doppelprüfung.
+    let mut v = one_iso_value();
+    let mut second = v["materialien"]["isokurven"][0].clone();
+    second["anzahl"] = 0.into();
+    v["materialien"]["isokurven"]
+        .as_array_mut()
+        .unwrap()
+        .push(second);
+    assert!(load_err(&v).to_string().contains("ungültige Kennung"));
+    // Auch wenn alle Einträge verworfen werden (alle Listen danach leer).
+    let mut v = one_iso_value();
+    v["materialien"]["isokurven"][0]["anzahl"] = 0.into();
+    let mut twin = v["materialien"]["isokurven"][0].clone();
+    twin["anzahl"] = 21.into();
+    v["materialien"]["isokurven"]
+        .as_array_mut()
+        .unwrap()
+        .push(twin);
+    assert!(load_err(&v).to_string().contains("ungültige Kennung"));
+    // Über die Listen hinweg: verworfener Krümmungskamm mit der Kennung einer gültigen Isokurve.
+    let mut v = one_iso_value();
+    v["materialien"]["kruemmungskaemme"] = serde_json::json!([{
+        "kennung": 1, "name": "K1", "kanten": [],
+        "dichte": 1, "massstab": 1.0
+    }]);
+    assert!(load_err(&v).to_string().contains("ungültige Kennung"));
+    // Ohne Doppel lädt der verworfene Eintrag weiter nur mit Hinweis.
+    let mut v = one_iso_value();
+    v["materialien"]["isokurven"][0]["anzahl"] = 0.into();
+    assert!(analyses_of(&v).is_empty());
 }
 
 #[test]

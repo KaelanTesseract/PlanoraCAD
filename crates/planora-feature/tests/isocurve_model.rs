@@ -64,17 +64,27 @@ fn iso_defaults() {
             density: None
         }
     );
-    let c = iso(|d| d.comb = Some(CombDef::default()));
-    assert_eq!(c.params().density, Some(20));
+    let c = iso(|d| d.comb = Some(ANALYSIS_COMB_DEFAULT));
+    assert_eq!(c.params().density, Some(50));
 }
 
 #[test]
 fn comb_defaults() {
+    // Fusion (F7, IsoCurveAnalysisInput): Kamm-Dichte 50; der Maßstab bleibt 1 (Fusions 10 hat eine
+    // andere Einheit, eigene Festlegung). Der Krümmungskamm an Kanten
+    // nimmt dieselben Vorgaben; der Skizzenkamm behält seine eigenen (20, 1).
     let d = CombAnalysisDef::new(vec![edge(1)]);
-    assert_eq!(d.comb.density, 20);
+    assert_eq!(d.comb.density, 50);
     assert_eq!(d.comb.scale, 1.0);
-    assert_eq!(d.comb, CombDef::default());
+    assert_eq!(d.comb, ANALYSIS_COMB_DEFAULT);
     assert!(d.is_valid());
+    assert_eq!(
+        CombSettings::default(),
+        CombSettings {
+            density: 20,
+            scale: 1.0
+        }
+    );
 }
 
 #[test]
@@ -92,11 +102,15 @@ fn iso_validity_bounds() {
     assert!(with(100, 1.0).is_valid());
     assert!(!with(1, 1.0).is_valid());
     assert!(!with(101, 1.0).is_valid());
-    assert!(!with(20, 0.009).is_valid());
+    // Maßstab ab 0 (Fusion, F7); die Obergrenze 100 bleibt.
+    assert!(with(20, 0.009).is_valid());
+    assert!(with(20, 0.0).is_valid());
+    assert!(!with(20, -0.001).is_valid());
     assert!(!with(20, 100.1).is_valid());
     assert!(!with(20, f64::NAN).is_valid());
     assert!(with(20, 0.01).is_valid());
     assert!(with(20, 100.0).is_valid());
+    assert_eq!(ANALYSIS_COMB_SCALE_MIN, 0.0);
     let mut d = IsocurveDef::new(faces(1000));
     assert!(d.is_valid());
     d.targets.push(SurfaceTarget::Face(face(5000)));
@@ -111,6 +125,8 @@ fn comb_validity_bounds() {
     assert!(!CombAnalysisDef::new(edges(1001)).is_valid());
     assert!(!comb(|d| d.comb.density = 0).is_valid());
     assert!(!comb(|d| d.comb.scale = f64::NAN).is_valid());
+    assert!(comb(|d| d.comb.scale = 0.0).is_valid());
+    assert!(!comb(|d| d.comb.scale = -1.0).is_valid());
     assert_eq!(MAX_ANALYSIS_EDGES, 1000);
 }
 
@@ -188,7 +204,7 @@ fn edit_same_is_noop() {
     );
     // Ungültig: nichts.
     doc.edit_isocurve(i, iso(|d| d.count = 0));
-    doc.edit_curvature_comb(c, comb(|d| d.comb.scale = 0.0));
+    doc.edit_curvature_comb(c, comb(|d| d.comb.scale = -1.0));
     assert_eq!(doc.edit_count(), edits + 2);
 }
 
@@ -211,7 +227,7 @@ fn edit_other_kind_is_noop() {
             .unwrap()
             .comb
             .density,
-        20
+        ANALYSIS_COMB_DEFAULT.density
     );
 }
 

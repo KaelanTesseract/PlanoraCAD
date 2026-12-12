@@ -8,8 +8,12 @@ use egui_wgpu::wgpu::util::DeviceExt as _;
 use glam::{DVec3, Mat4, Vec3};
 use std::sync::Arc;
 
-/// Höchstens so viele Ebenen (Zugänglichkeitsanalysen je Richtung) zugleich.
-pub const MAX_ACCESS_LAYERS: usize = 4;
+/// Höchstens so viele Ebenen (Zugänglichkeitsanalysen je Richtung) zugleich, wenn der
+/// Grafikspeicher reicht (TP 10 Paket 3, P3-17).
+pub const MAX_ACCESS_LAYERS: usize = 8;
+/// Frühere Grenze: so viele Ebenen, wenn die Textur mit mehr Ebenen auch in der kleinsten
+/// Kantenlänge nicht angelegt werden kann ([`access_layer_attempts`]).
+pub const ACCESS_FALLBACK_LAYERS: usize = 4;
 /// Kantenlänge der Karte in Texeln, höchstens `max_texture_dimension_2d` ([`access_map_size`]).
 pub const ACCESS_MAP_SIZE: u32 = 4096;
 /// Rand der Karte je Seite als Anteil der größeren Kante (dazu 2 Texel).
@@ -171,6 +175,18 @@ pub fn access_fallback_sizes(size: u32) -> Vec<u32> {
     let mut sizes = vec![size];
     sizes.extend([2048, 1024].into_iter().filter(|&s| s < size));
     sizes
+}
+
+/// Ebenenzahlen der Kartentextur, die nacheinander versucht werden (je mit allen Kantenlängen
+/// aus [`access_fallback_sizes`]): erst `layers`, bei mehr als [`ACCESS_FALLBACK_LAYERS`] danach
+/// diese frühere Grenze.
+pub fn access_layer_attempts(layers: u32) -> Vec<u32> {
+    let fallback = ACCESS_FALLBACK_LAYERS as u32;
+    if layers > fallback {
+        vec![layers, fallback]
+    } else {
+        vec![layers]
+    }
 }
 
 /// Speicher der Karten in Byte: `layers × size² × 4` (`Depth32Float`).

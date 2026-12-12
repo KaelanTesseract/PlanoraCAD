@@ -8,6 +8,7 @@ use eframe::App as _;
 use egui::epaint::Shape;
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2};
 use planora_app::access_dialog::{self, AccessDialog};
+use planora_app::access_layers::{self, AccessGpu};
 use planora_app::app::PlanoraApp;
 use planora_app::browser::{self, AnalysisRow};
 use planora_app::commands;
@@ -23,6 +24,7 @@ use planora_math::DVec3;
 use planora_project::config::Config;
 use planora_project::library::Library;
 use planora_render::OrbitCamera;
+use planora_render::access_map::MAX_ACCESS_LAYERS;
 
 const VIEW: glam::Vec2 = glam::Vec2::new(1920.0, 1080.0);
 const SCREEN: Rect = Rect {
@@ -471,8 +473,8 @@ fn cancel_leaves_nothing() {
 
 #[test]
 fn too_many_hint_in_browser_row() {
-    let mut a = App::cubes("planora-zugang-zuviele", 5);
-    let ids: Vec<u32> = (0..5)
+    let mut a = App::cubes("planora-zugang-zuviele", 9);
+    let ids: Vec<u32> = (0..9)
         .map(|i| {
             let def = AccessibilityDef::new(vec![key_of(a.st(), i)], up());
             let id = a.state().document.add_accessibility(def);
@@ -492,10 +494,55 @@ fn too_many_hint_in_browser_row() {
             .iter()
             .any(|(n, _)| *n == first.name)
     );
-    let newest = a.analyses().into_iter().find(|x| x.id == ids[4]).unwrap();
-    let (warn, hint) = browser::analysis_row_hint(a.st(), ids[4], AnalysisRow::of(&newest));
+    let newest = a.analyses().into_iter().find(|x| x.id == ids[8]).unwrap();
+    let (warn, hint) = browser::analysis_row_hint(a.st(), ids[8], AnalysisRow::of(&newest));
     assert!(!warn);
     assert_eq!(hint, tr("tree-access-hint"));
+}
+
+// TP 10 Paket 3 Task 11 (P3-18): Scheitert auch der automatische neue Versuch der Kartentextur,
+// zeigen Fenster und Browserzeile „Erneut versuchen“; ein Klick versucht genau einmal neu.
+#[test]
+fn retry_button_tries_exactly_once() {
+    let mut a = App::cubes("planora-zugang-neuversuch", 1);
+    let id = a.make(&[0]);
+    a.state().access_edit_request = Some(id);
+    let f = a.settle(3);
+    assert!(a.dialog().is_some(), "edit window open");
+    assert!(!f.has(&tr("analysis-retry")), "no failure, no button");
+    let row = |a: &App| {
+        let x = a.analyses().into_iter().find(|x| x.id == id).unwrap();
+        browser::analysis_row_hint(a.st(), id, AnalysisRow::of(&x))
+    };
+    assert_eq!(row(&a).1, tr("tree-access-hint"));
+
+    // Die Grafikkarte meldet: auch der neue Versuch für diese Karten ist gescheitert.
+    let key = access_layers::access_maps(a.st()).expect("maps").key;
+    access_layers::set_gpu_status(
+        a.st(),
+        AccessGpu {
+            layer_limit: MAX_ACCESS_LAYERS,
+            needs_retry: Some(key),
+        },
+    );
+    let f = a.settle(2);
+    assert!(f.has(&tr("analysis-retry")), "{:?}", f.all());
+    assert!(access_layers::needs_retry(a.st()));
+    let (warn, hint) = row(&a);
+    assert!(!warn, "a hint, not a warning");
+    assert_eq!(hint, tr("access-out-of-memory"));
+
+    a.click_text(&tr("analysis-retry"));
+    assert!(access_layers::take_retry_request(a.st()), "one retry");
+    assert!(!access_layers::take_retry_request(a.st()), "exactly once");
+    let f = a.settle(3);
+    assert!(
+        !f.has(&tr("analysis-retry")),
+        "button gone until the GPU fails again: {:?}",
+        f.all()
+    );
+    assert!(!access_layers::needs_retry(a.st()));
+    assert!(!access_layers::take_retry_request(a.st()));
 }
 
 #[test]

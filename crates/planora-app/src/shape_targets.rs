@@ -9,7 +9,9 @@
 use crate::mass_cache::body_index;
 use crate::state::{AppState, BodyKind};
 use crate::zebra::Owner;
-use planora_feature::{CombAnalysisDef, IsocurveDef, SurfaceTarget, resolve_edge, resolve_face};
+use planora_feature::{
+    Analysis, CombAnalysisDef, IsocurveDef, SurfaceTarget, resolve_edge, resolve_face,
+};
 use planora_kernel::{Edge, Face, Id, Solid};
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -187,4 +189,33 @@ pub fn visible_comb(state: &AppState) -> Vec<(Owner, &CombAnalysisDef)> {
         out.push((Owner::Preview, &p.def));
     }
     out
+}
+
+/// Zahl der Ziele der Isokurven- oder Kamm-Analyse `analysis`, die sich am aktuellen Stand nicht
+/// auflösen lassen (P3-23); andere Analysen: 0. Rechnet aus dem Dokument, nicht aus der
+/// gemerkten Zeichnung, und gilt damit auch für ausgeblendete Analysen. Dieselben Regeln wie
+/// [`resolve_iso`] und [`resolve_comb`] (verlorene Fläche, Kante oder Körper), ohne die Flächen
+/// der Körper aufzuzählen.
+pub fn missing_targets(state: &AppState, analysis: &Analysis) -> usize {
+    let solids = || -> Vec<&Solid> { state.bodies.iter().map(|b| &*b.solid).collect() };
+    if let Some(def) = analysis.isocurve() {
+        let solids = solids();
+        def.targets
+            .iter()
+            .filter(|t| match t {
+                SurfaceTarget::Body(key) => body_index(state, *key).is_none(),
+                SurfaceTarget::Face(r) => {
+                    resolve_face(&solids, r, &state.kernel.tolerance).is_err()
+                }
+            })
+            .count()
+    } else if let Some(def) = analysis.curvature_comb() {
+        let solids = solids();
+        def.edges
+            .iter()
+            .filter(|r| resolve_edge(&solids, r, &state.kernel.tolerance).is_err())
+            .count()
+    } else {
+        0
+    }
 }

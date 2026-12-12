@@ -7,9 +7,9 @@ use planora_render::analysis::{
     ANALYSIS_LIGHT, ANALYSIS_PARAMS_WGSL, ANALYSIS_WGSL, ANALYSIS_ZEBRA, AnalysisParams,
     CURVATURE_GREY, CURVATURE_PALETTE, CURVATURE_WGSL, DEGENERATE_SIN, DRAFT_WGSL, FACE_CONE,
     FACE_CYLINDER, FACE_MESH, FACE_NURBS, FACE_PLANE, FACE_SPHERE, FACE_TORUS, GpuFace,
-    MAX_ANALYSIS_SLOTS, MAX_GPU_DEGREE, NEWTON_STEPS, POLE_TANGENT_RATIO, STRIPES_WGSL,
-    SURFACE_EVAL_WGSL, SURFACE_STUB_WGSL, StripeDirection, StripeFrame, UV_MARGIN, ZebraLook,
-    analysis_shader_source,
+    LIMIT_NORMAL_SPREAD, LIMIT_STEP, MAX_ANALYSIS_SLOTS, MAX_GPU_DEGREE, NEWTON_STEPS,
+    POLE_TANGENT_RATIO, STRIPES_WGSL, SURFACE_EVAL_WGSL, SURFACE_STUB_WGSL, StripeDirection,
+    StripeFrame, UV_MARGIN, ZebraLook, analysis_shader_source,
 };
 use planora_render::gpu::viewport_shader_source;
 
@@ -152,6 +152,27 @@ fn constants_match_cpu() {
     }
 }
 
+/// TP 10 Paket 3 Task 10: Kennung der Netzkörper-Zeile und Wert „Ecke ohne Krümmung“ stehen je
+/// einmal im WGSL (Wert ohne Ecke im Parametermodul, das genau und Ersatz teilen).
+#[test]
+fn mesh_curvature_constants_match_cpu() {
+    use planora_render::analysis::{MESH_VERTEX_CURVATURE, VERTEX_INVALID_K};
+    assert_eq!(VERTEX_INVALID_K, 1e30);
+    let invalid = format!("const VERTEX_INVALID_K: f32 = {VERTEX_INVALID_K:e};");
+    assert!(
+        ANALYSIS_PARAMS_WGSL.contains(&invalid),
+        "analysis_params.wgsl needs `{invalid}`"
+    );
+    for module in [SURFACE_EVAL_WGSL, SURFACE_STUB_WGSL] {
+        assert!(!module.contains("const VERTEX_INVALID_K"), "defined once");
+    }
+    let flag = format!("const MESH_VERTEX_CURVATURE: f32 = {MESH_VERTEX_CURVATURE:?};");
+    assert!(
+        SURFACE_EVAL_WGSL.contains(&flag),
+        "surface_eval.wgsl needs `{flag}`"
+    );
+}
+
 /// Krümmung Task 5: die Entartungsschwellen des Shaders sind die des Kernels (Pol, Winkel,
 /// Kegelspitze), damit GPU und Kernel dieselben Punkte grau zeichnen bzw. zählen.
 #[test]
@@ -159,7 +180,14 @@ fn curvature_constants_match_kernel() {
     use planora_kernel::curvature as kc;
     assert_eq!(DEGENERATE_SIN, kc::DEGENERATE_SIN as f32);
     assert_eq!(POLE_TANGENT_RATIO, kc::POLE_TANGENT_RATIO as f32);
+    assert_eq!(LIMIT_STEP, kc::LIMIT_STEP as f32);
+    assert_eq!(LIMIT_NORMAL_SPREAD, kc::LIMIT_NORMAL_SPREAD as f32);
     for line in [
+        format!("const LIMIT_STEP: f32 = {};", kc::LIMIT_STEP as f32),
+        format!(
+            "const LIMIT_NORMAL_SPREAD: f32 = {};",
+            kc::LIMIT_NORMAL_SPREAD as f32
+        ),
         format!("const DEGENERATE_SIN: f32 = {};", kc::DEGENERATE_SIN as f32),
         format!(
             "const POLE_TANGENT_RATIO: f32 = {};",
@@ -321,8 +349,12 @@ fn curvature_module_has_no_globals() {
         "{SURFACE_STUB_WGSL}\n{CURVATURE_WGSL}"
     )));
     validate(&module);
-    assert!(
-        module.global_variables.is_empty(),
+    // Nur die Eckenwert-Textur des Ersatzmoduls (TP 10 Paket 3 Task 5), nichts aus
+    // curvature.wgsl.
+    let stub = parse(&with_params(SURFACE_STUB_WGSL));
+    assert_eq!(
+        module.global_variables.len(),
+        stub.global_variables.len(),
         "curvature.wgsl must not declare global variables"
     );
     for name in [

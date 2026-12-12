@@ -555,6 +555,10 @@ pub struct AppState {
     /// ([`crate::shape_view::sync`]); nie im Dokument.
     pub(crate) shape_memo:
         std::collections::HashMap<crate::zebra::Owner, crate::shape_view::ShapeMemoEntry>,
+    /// Zahl nicht gefundener Ziele je ausgeblendeter Isokurven- oder Kamm-Analyse, je Stand der
+    /// Körper und Eingaben ([`crate::shape_view::has_warning`]); nie im Dokument.
+    pub(crate) missing_memo:
+        RefCell<std::collections::HashMap<u32, crate::shape_view::MissingMemo>>,
     /// Gewählte Schwerpunkt-Analyse (Klick auf das Symbol oder die Zeile im Ordner „Analyse“);
     /// gelesen über [`AppState::selected_analysis_id`].
     selected_analysis: Option<u32>,
@@ -1361,6 +1365,7 @@ impl AppState {
             analysis_look_version: 0,
             zebra_memo: Default::default(),
             shape_memo: Default::default(),
+            missing_memo: Default::default(),
             selected_analysis: None,
             com_pick: None,
             interference_pick: None,

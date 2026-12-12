@@ -235,6 +235,7 @@ Dazu der Torus-Schnitt, die Kollision an Torus und Freiform und die Liste „In 
    - Für die übrigen erscheint ein Hinweis.
 7. **Newton-Schritte:** Es bleiben zwei Schritte. Ein Schritt gab laut 10e einen Fehler von 5,7e-4, zwei Schritte etwa 1e-6. Nur die Spec 10e und die Doku werden berichtigt.
 8. **Streifenwinkel nahe der Hochachse:** Statt sie zu überspringen, wird mit einer zweiten Bezugsachse gerechnet.
+   *Vermerk (Paket 3, Task 7): Gebaut ohne zweite Bezugsachse. Der Höhenwinkel wird über `atan2(y, ρ)` statt `asin(y)` gerechnet, auf der Achse selbst gilt ein fester Wert. Die Variante mit zweiter Bezugsachse ließ den Grafiktreiber abstürzen (device lost).*
 9. **Rückgängig bei offenem Fenster:**
    - Das Fenster bleibt offen.
    - Die Eingaben bleiben erhalten.

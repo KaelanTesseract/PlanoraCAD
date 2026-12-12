@@ -338,15 +338,17 @@ fn defaults_shown() {
     assert!(f.has("°"), "{:?}", f.all());
     assert_eq!(f.value_after(&tr("draft-start"), 0), "-2");
     assert_eq!(f.value_after(&tr("draft-stop"), 0), "2");
-    // Toleranzzone aus: nur ein Paar Start/Stopp.
-    assert_eq!(f.count(&tr("draft-start")), 1, "{:?}", f.all());
-    assert!(!f.has("-3") && !f.has("3"), "{:?}", f.all());
+    // Toleranzzone an wie Fusion (TP 10 Paket 3, Task 11): das zweite Paar zeigt den Versatz
+    // zum Winkel, −0,5° und +0,5°.
+    assert_eq!(f.count(&tr("draft-start")), 2, "{:?}", f.all());
+    assert_eq!(f.value_after(&tr("draft-start"), 1), "-0,5");
+    assert_eq!(f.value_after(&tr("draft-stop"), 1), "0,5");
     let d = a.dialog().unwrap();
     assert_eq!(d.form.direction, None);
     assert!(!d.form.flip);
     assert_eq!((d.form.angle_neg, d.form.angle_pos), (-2.0, 2.0));
-    assert!(!d.form.tolerance);
-    assert_eq!((d.form.tolerance_neg, d.form.tolerance_pos), (-3.0, 3.0));
+    assert!(d.form.tolerance);
+    assert_eq!((d.form.tolerance_neg, d.form.tolerance_pos), (-2.5, 2.5));
     assert_eq!(d.form.opacity_pct, 100);
     assert!(!d.form.high_quality);
     // Mit Vorauswahl wartet das Feld „Richtung“ auf den Klick.
@@ -355,12 +357,12 @@ fn defaults_shown() {
         a.st().pull_pick.as_ref().map(|p| p.field),
         Some(PickField::Direction)
     );
-    // Toleranzzone an: −3° und +3° erscheinen.
+    // Toleranzzone aus: nur ein Paar Start/Stopp.
     a.click_text(&tr("draft-tolerance"));
     let f = a.settle(2);
-    assert!(a.dialog().unwrap().form.tolerance);
-    assert_eq!(f.count(&tr("draft-start")), 2, "{:?}", f.all());
-    assert!(f.has("-3") && f.has("3"), "{:?}", f.all());
+    assert!(!a.dialog().unwrap().form.tolerance);
+    assert_eq!(f.count(&tr("draft-start")), 1, "{:?}", f.all());
+    assert!(!f.has("-0,5") && !f.has("0,5"), "{:?}", f.all());
     assert!(a.analyses().is_empty(), "nothing created yet");
 }
 
@@ -441,27 +443,28 @@ fn ok_disabled_for_bad_angles() {
     assert!(!a.dialog().unwrap().can_apply());
     a.click_text(&tr("analysis-ok"));
     assert!(a.analyses().is_empty(), "bad tolerance creates nothing");
-    // Die Setter klemmen auf die Grenzen.
+    // Die Setter klemmen auf die Grenzen der Eingabe (±15° wie Fusion); die Toleranz folgt
+    // mit ihrem Versatz.
     let form = &mut a.dialog_mut().form;
+    form.tolerance_neg = -2.5;
     form.set_angle_neg(5.0);
     assert_eq!(form.angle_neg, 0.0);
+    assert_eq!(form.tolerance_neg, -0.5, "tolerance start keeps its offset");
     form.set_angle_neg(-120.0);
-    assert_eq!(form.angle_neg, -90.0);
-    assert_eq!(
-        form.tolerance_neg, -90.0,
-        "tolerance start follows the start"
-    );
+    assert_eq!(form.angle_neg, -15.0);
+    assert_eq!(form.tolerance_neg, -15.5);
     form.set_angle_pos(-1.0);
     assert_eq!(form.angle_pos, 0.0);
+    assert_eq!(form.tolerance_pos, 0.5);
     form.set_angle_pos(100.0);
-    assert_eq!(form.angle_pos, 90.0);
-    assert_eq!(form.tolerance_pos, 90.0, "tolerance stop follows the stop");
+    assert_eq!(form.angle_pos, 15.0);
+    assert_eq!(form.tolerance_pos, 15.5, "tolerance stop follows the stop");
     form.set_angle_neg(-2.0);
-    form.set_tolerance_neg(-1.0);
-    assert_eq!(form.tolerance_neg, -2.0, "clamped to the start");
+    form.set_tolerance_neg(1.0);
+    assert_eq!(form.tolerance_neg, -2.0, "offset clamped to 0");
     form.set_angle_pos(2.0);
-    form.set_tolerance_pos(1.0);
-    assert_eq!(form.tolerance_pos, 2.0, "clamped to the stop");
+    form.set_tolerance_pos(-1.0);
+    assert_eq!(form.tolerance_pos, 2.0, "offset clamped to 0");
     form.set_angle_neg(f64::NAN);
     assert_eq!(form.angle_neg, -2.0, "not a number keeps the value");
     a.settle(2);
@@ -627,33 +630,33 @@ fn tolerance_toggle_keeps_values() {
     let mut a = App::cubes("planora-entform-toleranz", 1);
     a.open_via_menu(&[0]);
     a.dialog_mut().form.direction = Some(up());
-    a.click_text(&tr("draft-tolerance"));
     let form = &mut a.dialog_mut().form;
-    assert!(form.tolerance);
-    form.set_tolerance_neg(-5.0);
-    form.set_tolerance_pos(6.0);
+    assert!(form.tolerance, "on by default");
+    // Versatz −4° und +3° zum Winkel ±2°.
+    form.set_tolerance_neg(-4.0);
+    form.set_tolerance_pos(3.0);
     let f = a.settle(2);
-    assert!(f.has("-5") && f.has("6"), "{:?}", f.all());
+    assert!(f.has("-4") && f.has("3"), "{:?}", f.all());
     // Aus: Felder weg, Werte bleiben.
     a.click_text(&tr("draft-tolerance"));
     let f = a.settle(2);
     let d = a.dialog().unwrap();
     assert!(!d.form.tolerance);
-    assert_eq!((d.form.tolerance_neg, d.form.tolerance_pos), (-5.0, 6.0));
-    assert!(!f.has("-5") && !f.has("6"), "{:?}", f.all());
+    assert_eq!((d.form.tolerance_neg, d.form.tolerance_pos), (-6.0, 5.0));
+    assert!(!f.has("-4") && !f.has("3"), "{:?}", f.all());
     let p = a.st().draft_preview.clone().expect("preview");
     assert!(!p.def.tolerance);
-    assert_eq!((p.def.tolerance_neg, p.def.tolerance_pos), (-5.0, 6.0));
+    assert_eq!((p.def.tolerance_neg, p.def.tolerance_pos), (-6.0, 5.0));
     // Wieder an: dieselben Werte.
     a.click_text(&tr("draft-tolerance"));
     let f = a.settle(2);
-    assert!(f.has("-5") && f.has("6"), "{:?}", f.all());
+    assert!(f.has("-4") && f.has("3"), "{:?}", f.all());
     // Gespeichert werden sie auch ausgeschaltet.
     a.click_text(&tr("draft-tolerance"));
     a.click_text(&tr("analysis-ok"));
     let def = a.analyses()[0].draft().unwrap().clone();
     assert!(!def.tolerance);
-    assert_eq!((def.tolerance_neg, def.tolerance_pos), (-5.0, 6.0));
+    assert_eq!((def.tolerance_neg, def.tolerance_pos), (-6.0, 5.0));
 }
 
 #[test]
@@ -909,4 +912,78 @@ fn origin_plane_and_axis_from_the_browser() {
             .iter()
             .any(|(n, _)| *n == tr("plane-axis-x"))
     );
+}
+
+// TP 10 Paket 3 Task 11: Die Toleranzfelder zeigen den Versatz zum Winkel wie Fusion, 0 bis 5°;
+// er bleibt, wenn sich der Winkel ändert.
+#[test]
+fn tolerance_offset_follows_angle_and_is_limited() {
+    let mut a = App::cubes("planora-entform-versatz", 1);
+    a.open_via_menu(&[0]);
+    let form = &mut a.dialog_mut().form;
+    assert_eq!(
+        (form.tolerance_offset_neg(), form.tolerance_offset_pos()),
+        (-0.5, 0.5)
+    );
+    form.set_angle_neg(-4.0);
+    form.set_angle_pos(6.0);
+    assert_eq!((form.tolerance_neg, form.tolerance_pos), (-4.5, 6.5));
+    form.set_tolerance_neg(-8.0);
+    form.set_tolerance_pos(7.0);
+    assert_eq!(
+        (form.tolerance_offset_neg(), form.tolerance_offset_pos()),
+        (-5.0, 5.0),
+        "offset at most 5°"
+    );
+    assert_eq!((form.tolerance_neg, form.tolerance_pos), (-9.0, 11.0));
+    form.set_tolerance_neg(2.0);
+    form.set_tolerance_pos(-2.0);
+    assert_eq!((form.tolerance_neg, form.tolerance_pos), (-4.0, 6.0));
+    let f = a.settle(2);
+    assert_eq!(f.value_after(&tr("draft-start"), 1), "0");
+    assert_eq!(f.value_after(&tr("draft-stop"), 1), "0");
+}
+
+// TP 10 Paket 3 Task 11: Eine ältere Analyse mit Stopp 20° (über der Eingabegrenze 15°) und
+// Toleranz 3° darüber öffnet unverändert; erst eine Eingabe klemmt.
+#[test]
+fn old_wide_draft_opens_unchanged() {
+    let mut a = App::cubes("planora-entform-alt", 1);
+    let k = key_of(a.st(), 0);
+    let mut def = DraftDef::new(
+        vec![k],
+        PullDirection {
+            reference: up(),
+            flip: false,
+        },
+    );
+    def.angle_pos = 20.0;
+    def.tolerance = false;
+    def.tolerance_neg = -5.0;
+    def.tolerance_pos = 23.0;
+    assert!(def.is_valid());
+    let id = a.state().document.add_draft(def.clone());
+    a.settle(3);
+    draft_dialog::open_edit(a.app.ws_mut(), id);
+    let f = a.settle(3);
+    assert_eq!(f.value_after(&tr("draft-stop"), 0), "20");
+    let d = a.dialog().expect("edit window open");
+    assert_eq!(
+        d.form.to_def(),
+        Some(def.clone()),
+        "opening changes nothing"
+    );
+    a.click_text(&tr("analysis-ok"));
+    assert_eq!(
+        a.analyses()[0].draft(),
+        Some(&def),
+        "OK keeps the old values"
+    );
+    // Eine neue Eingabe klemmt auf ±15°.
+    draft_dialog::open_edit(a.app.ws_mut(), id);
+    a.settle(2);
+    let form = &mut a.dialog_mut().form;
+    form.set_angle_pos(30.0);
+    assert_eq!(form.angle_pos, 15.0);
+    assert_eq!(form.tolerance_pos, 18.0, "offset 3° kept");
 }

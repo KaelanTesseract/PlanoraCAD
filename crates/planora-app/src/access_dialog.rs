@@ -81,6 +81,9 @@ impl AccessForm {
 pub struct AccessDialog {
     pub form: AccessForm,
     pub editing: Option<u32>,
+    /// Hinweiszeile, nachdem die bearbeitete Analyse verschwunden ist
+    /// ([`crate::inspect_windows::edited_gone`]).
+    pub gone_message: Option<String>,
     pub pick: PickField,
 }
 
@@ -101,6 +104,7 @@ impl AccessDialog {
             pick: first_field(&form),
             form,
             editing: None,
+            gone_message: None,
         }
     }
 
@@ -115,6 +119,7 @@ impl AccessDialog {
             pick: first_field(&form),
             form,
             editing: Some(id),
+            gone_message: None,
         }
     }
 
@@ -149,6 +154,7 @@ impl AccessDialog {
     /// Zeigt das Fenster; liefert `Some(true)` bei OK, `Some(false)` bei Abbrechen und `None`,
     /// solange es offen bleibt.
     fn show(&mut self, ctx: &egui::Context, state: &AppState) -> Option<bool> {
+        let gone_message = self.gone_message.clone();
         let names = pull_dialog::body_names(state, &self.form.bodies);
         let direction_text = self
             .form
@@ -184,6 +190,22 @@ impl AccessDialog {
                 ui.radio_value(&mut sides, AccessSides::Both, tr!("access-both"));
                 // 4. Deckkraft.
                 pull_dialog::opacity_row(ui, &mut opacity);
+                crate::inspect_windows::show_gone_hint(ui, gone_message.as_deref());
+                crate::zebra::show_upload_hints(ui, state);
+                // Auch der automatische neue Versuch der Kartentextur ist gescheitert (P3-18):
+                // ein Klick versucht genau einmal neu.
+                if crate::access_layers::needs_retry(state) {
+                    ui.add_space(theme::SPACE_1);
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(tr!("access-out-of-memory")).weak())
+                            .wrap(),
+                    );
+                    if ui.button(tr!("analysis-retry")).clicked() {
+                        crate::access_layers::request_retry(state);
+                        // Sofort neu zeichnen: sonst käme ein erneuter Fehlschlag erst nach 5 s.
+                        ui.ctx().request_repaint();
+                    }
+                }
             },
         );
         self.pick = edits.apply(&mut self.form.bodies, &mut self.form.direction);
@@ -227,6 +249,11 @@ pub fn paint_row_glyph(p: &egui::Painter, rect: Rect, dark: bool) {
         [tip, tip + egui::vec2(r * 0.3, -r * 0.3)],
         Stroke::new(1.2, ink),
     );
+}
+
+/// Symbol des Menüeintrags in „Prüfen“: dieselbe Zeichnung wie die Zeile im Ordner „Analyse“.
+pub fn menu_icon() -> crate::icons::IconSource {
+    crate::icons::IconSource::Hand(crate::icons::HandIcon::Accessibility)
 }
 
 // ---- Auswahl im Befehlsfenster ----------------------------------------------------------------
@@ -324,8 +351,8 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
         close(tab);
         return;
     }
-    // Die bearbeitete Analyse gibt es nicht mehr (Rückgängig, gelöscht): Fenster zu, Eingaben
-    // verworfen, mit Meldung in der Statuszeile statt still.
+    // Die bearbeitete Analyse gibt es nicht mehr (Rückgängig, gelöscht): Das Fenster bleibt mit
+    // seinen Eingaben offen und legt bei OK neu an; die Vorschau folgt dem neuen Stand.
     let gone = dialog.editing.is_some_and(|id| {
         tab.state
             .document
@@ -334,9 +361,7 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
             .is_none()
     });
     if gone {
-        close(tab);
-        tab.state.message = Some(tr!("access-gone"));
-        return;
+        crate::inspect_windows::edited_gone(&mut dialog.editing, &mut dialog.gone_message);
     }
     // Klicks auf Körper aus Ansicht und Browser zählen nur im Feld „Körper“.
     pull_dialog::drop_body_clicks(dialog.pick, tab.state.access_pick.as_mut());

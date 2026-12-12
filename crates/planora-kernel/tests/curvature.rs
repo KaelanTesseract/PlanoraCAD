@@ -214,12 +214,16 @@ fn weighted_nurbs_sphere_matches_radius() {
         assert_close(c.k2, k, k.abs(), "NURBS sphere k2");
         assert_close(c.gauss, k * k, k * k, "NURBS sphere gauss");
     }
-    // Pole: Tangente im Rundungsrauschen, entartet (nicht endlich falsch).
+    // Pole: Tangente im Rundungsrauschen; die Krümmung ist der Grenzwert aus der
+    // Nachbarschaft (TP 10 Paket 3 Task 5), also wieder 1/r.
     let (u0, u1, v0, v1) = nurbs_range(&s);
     for v in [v0, v1] {
         for f in [0.1, 0.4, 0.8] {
             let u = u0 + (u1 - u0) * f;
-            assert!(!s.curvature(u, v).is_finite(), "NURBS pole at ({u}, {v})");
+            let c = s.curvature(u, v);
+            assert!(c.is_finite(), "NURBS pole at ({u}, {v})");
+            assert!((c.k1.abs() - 1.0 / r).abs() <= 1e-6, "pole k1 {}", c.k1);
+            assert!((c.k2.abs() - 1.0 / r).abs() <= 1e-6, "pole k2 {}", c.k2);
         }
     }
 }
@@ -324,4 +328,124 @@ fn degenerate_points_are_not_finite() {
     assert!(c.is_finite());
     assert!(c.max_abs() >= c.min_abs());
     assert!(!cone().curvature(0.0, -CONE_RADIUS / CONE_SLOPE).is_finite());
+}
+
+#[test]
+fn spindle_torus_curvature_is_finite_or_nan_never_inf() {
+    // Spindeltorus (major 2 < minor 3) und Horntorus (major = minor = 3, bei v = π genau auf der
+    // Achse): Wo `major + minor·cos v` verschwindet, ist der Punkt entartet (NaN), sonst endlich.
+    for (major, minor) in [(2.0, 3.0), (3.0, 3.0)] {
+        let torus = Surface::Torus {
+            frame: oblique_frame(),
+            major,
+            minor,
+        };
+        // 99 Rasterpunkte und genau die Stelle auf der Achse (Horntorus: v = π).
+        let mut points: Vec<(f64, f64)> = (0..99)
+            .map(|i| (0.37 * i as f64, -PI + 2.0 * PI * (i % 33) as f64 / 33.0))
+            .collect();
+        points.push((0.3, (-major / minor).acos()));
+        points.push((0.3, PI));
+        for (u, v) in points {
+            let c = torus.curvature(u, v);
+            for (name, k) in [
+                ("k1", c.k1),
+                ("k2", c.k2),
+                ("gauss", c.gauss),
+                ("mean", c.mean),
+            ] {
+                assert!(
+                    !k.is_infinite(),
+                    "{name} infinite at ({u}, {v}) on torus {major}/{minor}: {c:?}"
+                );
+            }
+            let w = major + minor * v.cos();
+            if w.abs() <= 1e-6 * (major + minor) {
+                assert!(
+                    !c.is_finite(),
+                    "degenerate point ({u}, {v}) must be NaN: {c:?}"
+                );
+            }
+        }
+    }
+}
+
+// TP 10 Paket 3 Task 5 (P3-1): Grenzwert an Polen.
+
+#[test]
+fn nurbs_sphere_pole_has_limit_normal_and_curvature() {
+    use planora_kernel::curvature::{limit_curvature, limit_normal};
+    let center = DVec3::new(3.0, -2.0, 5.0);
+    let r = 5.0;
+    let s = nurbs_sphere_surface(center, r);
+    let (u0, u1, v0, _) = nurbs_range(&s);
+    // Pol bei v = v0 (unterer Pol, Achse z): Richtung der natürlichen Normale aus einem Punkt
+    // dicht daneben, dann auf die Achse gelegt.
+    let near = s.normal(u0 + 0.3 * (u1 - u0), v0 + 1e-3 * (u1 - u0));
+    let axis = DVec3::Z * near.z.signum();
+    for f in [0.0, 0.1, 0.37, 0.8] {
+        let u = u0 + (u1 - u0) * f;
+        let n = limit_normal(&s, u, v0).expect("sphere pole has a limit normal");
+        assert!(
+            n.cross(axis).length() <= 1e-6 && n.dot(axis) > 0.0,
+            "limit normal {n} vs axis {axis} at u {u}"
+        );
+        let c = limit_curvature(&s, u, v0);
+        let k = outward_sign(&s, center, u0 + 0.3 * (u1 - u0), v0 + 1e-3 * (u1 - u0)) / r;
+        assert!(c.is_finite(), "pole curvature must be finite: {c:?}");
+        assert!((c.k1 - k).abs() <= 1e-4, "k1 {} vs {k}", c.k1);
+        assert!((c.k2 - k).abs() <= 1e-4, "k2 {} vs {k}", c.k2);
+        // `Surface::curvature` nimmt am Pol denselben Grenzwert.
+        let d = s.curvature(u, v0);
+        assert!((d.k1 - c.k1).abs() <= 1e-12 && (d.k2 - c.k2).abs() <= 1e-12);
+    }
+}
+
+#[test]
+fn cone_apex_has_no_limit_normal() {
+    use planora_kernel::curvature::{limit_curvature, limit_normal};
+    let s = cone();
+    let apex = -CONE_RADIUS / CONE_SLOPE;
+    for u in [0.0, 1.0, 4.0] {
+        assert_eq!(limit_normal(&s, u, apex), None, "apex at u {u}");
+        assert!(!limit_curvature(&s, u, apex).is_finite());
+    }
+    // Neben der Spitze gibt es die gewöhnliche Normale.
+    let n = limit_normal(&s, 1.0, 0.5).expect("regular cone point");
+    assert!((n - s.normal(1.0, 0.5)).length() <= 1e-12);
+}
+
+/// NURBS-Kegel (Drehfläche einer Strecke von der Spitze auf der Achse zum Rand): An der Spitze
+/// laufen die Normalen auseinander, es gibt keinen Grenzwert (wie beim analytischen Kegel).
+#[test]
+fn nurbs_cone_apex_has_no_limit() {
+    use planora_kernel::curvature::{limit_curvature, limit_normal};
+    use planora_math::nurbs::{NurbsCurve, NurbsSurface};
+    let line = NurbsCurve::new(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![DVec3::new(0.0, 0.0, 6.0), DVec3::new(4.0, 0.0, 0.0)],
+        vec![1.0; 2],
+    )
+    .expect("line");
+    let ns = NurbsSurface::revolve(&line, DVec3::ZERO, DVec3::Z, 0.0, std::f64::consts::TAU)
+        .expect("NURBS cone");
+    let s = Surface::nurbs(ns, true, false).expect("NURBS cone surface");
+    let (u0, u1, v0, v1) = nurbs_range(&s);
+    // Spitze am Rand des Bereichs, an dem der Punkt auf der Achse liegt.
+    let apex_v = if s.point(u0, v0).truncate().length() < 1e-9 {
+        v0
+    } else {
+        v1
+    };
+    for f in [0.0, 0.3, 0.7] {
+        let u = u0 + (u1 - u0) * f;
+        assert!(
+            s.point(u, apex_v).truncate().length() < 1e-9,
+            "apex on the axis"
+        );
+        assert_eq!(limit_normal(&s, u, apex_v), None, "apex at u {u}");
+        assert!(!limit_curvature(&s, u, apex_v).is_finite());
+        assert!(!s.curvature(u, apex_v).is_finite());
+    }
 }

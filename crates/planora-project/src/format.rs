@@ -762,7 +762,7 @@ pub struct KruemmungskammDto {
     pub kanten: Vec<EdgeRefDto>,
     /// Zähne je Kurve, 2 bis 100.
     pub dichte: u32,
-    /// Maßstab der Zahnlänge, 0,01 bis 100.
+    /// Maßstab der Zahnlänge, 0 bis 100 (bis Task 12 von TP 10 Paket 3: 0,01 bis 100).
     pub massstab: f64,
 }
 

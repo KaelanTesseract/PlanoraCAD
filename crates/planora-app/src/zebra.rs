@@ -14,10 +14,10 @@ use planora_i18n::tr;
 use planora_render::OrbitCamera;
 use planora_render::analysis::{
     AnalysisBody, AnalysisData, AnalysisLimits, AnalysisParams, MAX_ANALYSIS_SLOTS,
-    StripeDirection, StripeFrame, ZebraLook, build_analysis, degenerate_curvature_faces,
-    restyle_analysis, stripe_frame,
+    StripeDirection, StripeFrame, UploadReport, ZebraLook, build_analysis,
+    degenerate_curvature_faces, plan_upload, restyle_analysis, stripe_frame,
 };
-use planora_render::gpu::AnalysisDraw;
+use planora_render::gpu::{AnalysisDraw, report_too_large};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -80,8 +80,13 @@ fn colours(state: &AppState, def: SurfaceRef<'_>) -> bool {
 
 /// Schlüssel des Baus: `bodies_revision`, Zuordnung der sichtbaren analysierten Körper und die
 /// Art der Vorschau (eine Vorschau kann bei gleicher Zuordnung die Art wechseln; das Protokoll
-/// hängt an der Art).
-type SyncKey = (u64, Vec<(usize, Owner)>, Option<SurfaceKind>);
+/// hängt an der Art) und die Grenzen der Grafikkarte ([`ZebraMemo::limits`]).
+type SyncKey = (
+    u64,
+    Vec<(usize, Owner)>,
+    Option<SurfaceKind>,
+    AnalysisLimits,
+);
 
 /// Merker der letzten Abstimmung ([`sync`]): Schlüssel der Geometrie, Szenenstand, Plätze und
 /// was schon protokolliert ist.
@@ -98,6 +103,16 @@ pub struct ZebraMemo {
     logged: Logged,
     /// Zuletzt gebaute Tiefenkarten der Zugänglichkeit ([`crate::access_layers::access_maps`]).
     pub(crate) access: crate::access_layers::AccessMemo,
+    /// Grenzen der Grafikkarte für den Bau (`Workspace::analysis_limits`). Darin der Rückfall
+    /// ohne Speicherpuffer (die Grafikkarte rechnet nicht exakt, `analysis_exact` falsch): beim
+    /// Bau je Netzecke die exakten Werte mitbauen (`AnalysisLimits::vertex_evals`). Setzt die
+    /// App vor jedem Bild; eine Änderung baut neu.
+    pub(crate) limits: AnalysisLimits,
+    /// Was beim letzten Bau auf die Grafikkarte passt ([`plan_upload`], TP 10 Paket 3, P3-6):
+    /// hochgeladene und zu große Körper, Flächen über den NURBS-Grenzen.
+    upload: UploadReport,
+    /// `analysis_geometry_version`, für die „zu groß“ schon im Protokoll steht.
+    too_large_reported: Option<u64>,
 }
 
 /// Zuletzt protokollierte Zahlen (nur Änderungen werden protokolliert).
@@ -166,9 +181,10 @@ pub fn active_preview(state: &AppState) -> Option<(Option<u32>, SurfaceRef<'_>)>
 
 /// Je vorhandenem Körper (Index in `state.bodies`, aufsteigend) seine Flächenanalyse (Zebra,
 /// Krümmungskarte, Minimalradius, Entformschräge oder Zugänglichkeit, gemeinsam): die zuletzt
-/// angelegte sichtbare (größte Kennung). Die Vorschau ([`active_preview`]) ohne `editing` gilt
-/// als neueste; mit `editing` ersetzt sie diese Analyse (auch wenn sie ausgeblendet ist) und hat
-/// deren Alter.
+/// angelegte sichtbare (größte Kennung). Die Vorschau ([`active_preview`]) gilt als neueste,
+/// solange ein Fenster offen ist, auch beim Bearbeiten einer älteren Analyse (P3-10); mit
+/// `editing` ersetzt sie diese Analyse (auch wenn sie ausgeblendet ist), die bearbeitete
+/// Analyse selbst nimmt nicht teil. Nach dem Schließen gilt wieder die größte Kennung.
 /// Gelöschte oder zurückgerollte Körper fehlen; ausgeblendete Körper sind dabei.
 pub fn assignment(state: &AppState) -> Vec<(usize, Owner)> {
     // Wie `mass_cache::body_index` (erster Treffer), einmal für alle Körper.
@@ -196,8 +212,8 @@ pub fn assignment(state: &AppState) -> Vec<(usize, Owner)> {
             offer(def.bodies(), u64::from(a.id), Owner::Analysis(a.id));
         }
     }
-    if let Some((editing, def)) = preview.filter(|&(_, d)| colours(state, d)) {
-        offer(def.bodies(), preview_rank(editing), Owner::Preview);
+    if let Some((_, def)) = preview.filter(|&(_, d)| colours(state, d)) {
+        offer(def.bodies(), preview_rank(), Owner::Preview);
     }
     best.into_iter()
         .enumerate()
@@ -205,16 +221,16 @@ pub fn assignment(state: &AppState) -> Vec<(usize, Owner)> {
         .collect()
 }
 
-/// Alter der Vorschau: ohne `editing` die neueste, sonst das Alter der bearbeiteten Analyse.
-fn preview_rank(editing: Option<u32>) -> u64 {
-    editing.map_or(u64::MAX, u64::from)
+/// Alter der Vorschau: immer die neueste, ob neue Analyse oder Bearbeiten einer älteren (P3-10).
+fn preview_rank() -> u64 {
+    u64::MAX
 }
 
 /// Alter des Besitzers `owner` wie in [`assignment`] (größer = neuer).
-pub(crate) fn rank(state: &AppState, owner: Owner) -> u64 {
+pub(crate) fn rank(owner: Owner) -> u64 {
     match owner {
         Owner::Analysis(id) => u64::from(id),
-        Owner::Preview => preview_rank(active_preview(state).and_then(|(editing, _)| editing)),
+        Owner::Preview => preview_rank(),
     }
 }
 
@@ -239,7 +255,9 @@ pub(crate) fn visible_assignment(state: &AppState) -> Vec<(usize, Owner)> {
 }
 
 /// Plätze: die verschiedenen Besitzer nach Kennung (Vorschau zuletzt); über
-/// [`MAX_ANALYSIS_SLOTS`] fallen die ältesten weg. Liefert die Plätze und die Zahl verworfener.
+/// [`MAX_ANALYSIS_SLOTS`] fallen die ältesten weg. Die Grenze gilt je sichtbarer Analyse:
+/// `assigned` kommt aus [`visible_assignment`], ausgeblendete Analysen und ausgeblendete Körper
+/// belegen keinen Platz (TP 10 Paket 3, P3-5). Liefert die Plätze und die Zahl verworfener.
 fn slots_of(assigned: &[(usize, Owner)]) -> (Vec<Owner>, usize) {
     let mut owners: Vec<Owner> = assigned.iter().map(|&(_, o)| o).collect();
     owners.sort_unstable();
@@ -315,7 +333,8 @@ fn params_for(
 }
 
 /// Eingaben für [`build_analysis`]: Netz, Körper (`None` bei Netzkörpern, deren Flächen keine
-/// Flächenparameter haben) und Platz.
+/// Flächenparameter haben; die Krümmungskarte färbt sie mit der diskreten Krümmung ihrer Ecken,
+/// TP 10 Paket 3, P3-14) und Platz.
 fn analysis_bodies<'a>(bodies: &'a [Body], entries: &[(usize, u32)]) -> Vec<AnalysisBody<'a>> {
     entries
         .iter()
@@ -340,6 +359,7 @@ pub fn sync(state: &mut AppState) {
         state.bodies_revision,
         visible_assignment(state),
         preview_kind,
+        state.zebra_memo.limits,
     );
     if state.zebra_memo.key.as_ref() != Some(&key) {
         rebuild(state, key);
@@ -411,7 +431,8 @@ fn rebuild(state: &mut AppState, key: SyncKey) {
             Some((i, slot as u32))
         })
         .collect();
-    let data = (!entries.is_empty()).then(|| {
+    let limits = state.zebra_memo.limits;
+    let mut data = (!entries.is_empty()).then(|| {
         let (highlight, marked) = state.scene_marks();
         let styles = state.body_styles();
         let palette = state.scene_palette();
@@ -421,9 +442,17 @@ fn rebuild(state: &mut AppState, key: SyncKey) {
             &marked,
             &styles,
             &palette,
-            &AnalysisLimits::default(),
+            &limits,
         )
     });
+    // Zu groß für die Grafikkarte (P3-6): nur die Körper, die passen; die übrigen normal.
+    let upload = data
+        .as_ref()
+        .map(|d| plan_upload(d, &limits))
+        .unwrap_or_default();
+    if let Some(d) = data.as_mut() {
+        d.keep_bodies(upload.uploaded.len());
+    }
     let now = counts_of(state, &slots, &entries, data.as_ref(), dropped);
     let memo = &mut state.zebra_memo;
     log_changes(&mut memo.logged, now);
@@ -434,6 +463,58 @@ fn rebuild(state: &mut AppState, key: SyncKey) {
     state.analysis = data.filter(|d| !d.bodies.is_empty()).map(Arc::new);
     state.analysis_geometry_version = next_version();
     state.analysis_look_version = next_version();
+    // Ins Programmprotokoll einmal je Geometrie-Stand (wie der Renderer).
+    if !upload.too_large.is_empty() {
+        report_too_large(
+            &mut state.zebra_memo.too_large_reported,
+            state.analysis_geometry_version,
+        );
+    }
+    state.zebra_memo.upload = upload;
+}
+
+/// Hinweiszeilen für das Fenster der offenen Analyse (Zebra, Krümmungskarte, Minimalradius,
+/// Entformschräge, Zugänglichkeit; TP 10 Paket 3, P3-4/P3-6): ihre Körper, die nicht auf die
+/// Grafikkarte passen, und ihre Flächen über den NURBS-Grenzen. Gezählt wird bei den Körpern
+/// der Vorschau; die bearbeitete Analyse zählt über sie, denn [`assignment`] gibt ihre Körper
+/// der Vorschau, nie ihr selbst. Leer ohne offenes Fenster oder ohne Befund.
+pub fn upload_hints(state: &AppState) -> Vec<String> {
+    if active_preview(state).is_none() {
+        return Vec::new();
+    }
+    let memo = &state.zebra_memo;
+    let mine = |body: usize| {
+        memo.entries.iter().any(|&(b, slot)| {
+            b == body
+                && memo
+                    .slots
+                    .get(slot as usize)
+                    .is_some_and(|&o| o == Owner::Preview)
+        })
+    };
+    let bodies = memo.upload.too_large.iter().filter(|&&b| mine(b)).count();
+    let faces = memo
+        .upload
+        .over_limit_faces
+        .iter()
+        .filter(|&&(b, _)| mine(b))
+        .count();
+    let mut hints = Vec::new();
+    if bodies > 0 {
+        hints.push(tr!("analysis-too-large", n = bodies));
+    }
+    if faces > 0 {
+        hints.push(tr!("analysis-face-over-limit", n = faces));
+    }
+    hints
+}
+
+/// Zeigt [`upload_hints`] als schwache Zeilen im Fenster (unter den übrigen Hinweisen).
+pub(crate) fn show_upload_hints(ui: &mut egui::Ui, state: &AppState) {
+    for text in upload_hints(state) {
+        ui.add_space(crate::theme::SPACE_1);
+        ui.add(egui::Label::new(egui::RichText::new(text).weak()).wrap());
+    }
 }
 
 fn restyle(state: &mut AppState) {
@@ -534,7 +615,8 @@ fn no_body_left(state: &AppState, def: SurfaceRef<'_>) -> bool {
 }
 
 /// Hinweis zur Zeile im Browser: bei einer Warnung „keine Körper“ oder „Richtung fehlt“; bei
-/// einer Zugänglichkeit ohne freie Ebene „zu viele sichtbar“ (keine Warnung); sonst leer.
+/// einer Zugänglichkeit ohne freie Ebene „zu viele sichtbar“, mit Ebene, aber nach dem zweiten
+/// Speicherfehler der Karten „zu wenig Grafikspeicher“ (beides keine Warnung); sonst leer.
 pub fn row_hint(state: &AppState, id: u32) -> String {
     let Some(def) = state.document.analysis(id).and_then(|a| a.surface()) else {
         return String::new();
@@ -545,6 +627,8 @@ pub fn row_hint(state: &AppState, id: u32) -> String {
         tr!("draft-direction-gone")
     } else if crate::access_layers::lacks_layer(state, id) {
         tr!("access-too-many")
+    } else if crate::access_layers::needs_retry_for(state, id) {
+        tr!("access-out-of-memory")
     } else {
         String::new()
     }
