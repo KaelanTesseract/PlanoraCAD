@@ -2923,7 +2923,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     // Zebra-Analyse (10e): ohne Standardtaste wie in Fusion, nach „Interferenz“. Legt eine
     // Analyse an, ist also in der Zeichnung und in alten Versionen gesperrt.
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::ZebraAnalysis);
-    let source = icons::IconSource::Font(icons::Icon::Distance);
+    let source = crate::zebra_dialog::menu_icon();
     if icons::source_entry_keys(
         ui,
         source,
@@ -2939,7 +2939,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     // Entformschräge (10g): ohne Standardtaste wie in Fusion, nach „Zebra-Analyse“; legt eine
     // Analyse an, ist also in der Zeichnung und in alten Versionen gesperrt.
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::DraftAnalysis);
-    let source = icons::IconSource::Font(icons::Icon::Distance);
+    let source = crate::draft_dialog::menu_icon();
     if icons::source_entry_keys(
         ui,
         source,
@@ -2955,7 +2955,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     // Krümmungskarte (10f): ohne Standardtaste wie in Fusion, nach „Entformschräge“; legt eine
     // Analyse an, ist also in der Zeichnung und in alten Versionen gesperrt.
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::CurvatureMap);
-    let source = icons::IconSource::Font(icons::Icon::Distance);
+    let source = crate::curvature_map_dialog::menu_icon();
     if icons::source_entry_keys(
         ui,
         source,
@@ -2971,7 +2971,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     // Minimalradius (10f): ohne Standardtaste wie in Fusion, nach „Krümmungskarte“; legt eine
     // Analyse an, ist also in der Zeichnung und in alten Versionen gesperrt.
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::MinimumRadius);
-    let source = icons::IconSource::Font(icons::Icon::Distance);
+    let source = crate::min_radius_dialog::menu_icon();
     if icons::source_entry_keys(
         ui,
         source,
@@ -2987,7 +2987,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     // Isokurvenanalyse (10h): ohne Standardtaste wie in Fusion, nach „Minimalradius“; legt eine
     // Analyse an, ist also in der Zeichnung und in alten Versionen gesperrt.
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::IsocurveAnalysis);
-    let source = icons::IconSource::Font(icons::Icon::Distance);
+    let source = crate::iso_dialog::menu_icon();
     if icons::source_entry_keys(
         ui,
         source,
@@ -3003,7 +3003,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     // Krümmungskammanalyse (10h): ohne Standardtaste wie in Fusion, nach „Isokurvenanalyse“;
     // legt eine Analyse an, ist also in der Zeichnung und in alten Versionen gesperrt.
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::CurvatureCombAnalysis);
-    let source = icons::IconSource::Font(icons::Icon::Distance);
+    let source = crate::comb_dialog::menu_icon();
     if icons::source_entry_keys(
         ui,
         source,
@@ -3019,7 +3019,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     // Zugänglichkeit (10g): ohne Standardtaste wie in Fusion, nach „Krümmungskammanalyse“; legt eine
     // Analyse an, ist also in der Zeichnung und in alten Versionen gesperrt.
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::AccessibilityAnalysis);
-    let source = icons::IconSource::Font(icons::Icon::Distance);
+    let source = crate::access_dialog::menu_icon();
     if icons::source_entry_keys(
         ui,
         source,

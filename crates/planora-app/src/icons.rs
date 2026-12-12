@@ -1148,6 +1148,20 @@ pub enum HandIcon {
     /// Schwerpunkt (P1-14): ein Kreis mit dünnem Achsenkreuz, zwei gegenüberliegende Viertel
     /// gefüllt (das übliche Zeichen für einen Massenmittelpunkt).
     CenterOfMass,
+    /// Zebra-Analyse (10e): runder Ausschnitt mit drei schrägen Streifen (Menü „Prüfen“, TP 10 Paket 3).
+    Zebra,
+    /// Krümmungsanalyse: dieselbe Zeichnung wie die Zeile im Ordner „Analyse“ (Menü „Prüfen“, TP 10 Paket 3).
+    CurvatureMap,
+    /// Minimalradius: dieselbe Zeichnung wie die Zeile im Ordner „Analyse“ (Menü „Prüfen“, TP 10 Paket 3).
+    MinRadius,
+    /// Entformungsanalyse: dieselbe Zeichnung wie die Zeile im Ordner „Analyse“ (Menü „Prüfen“, TP 10 Paket 3).
+    Draft,
+    /// Zugänglichkeitsanalyse: dieselbe Zeichnung wie die Zeile im Ordner „Analyse“ (Menü „Prüfen“, TP 10 Paket 3).
+    Accessibility,
+    /// Isokurven: dieselbe Zeichnung wie die Zeile im Ordner „Analyse“ (Menü „Prüfen“, TP 10 Paket 3).
+    Isocurves,
+    /// Krümmungskamm: dieselbe Zeichnung wie die Zeile im Ordner „Analyse“ (Menü „Prüfen“, TP 10 Paket 3).
+    CurvatureComb,
 }
 
 /// Alle gezeichneten Symbole aus [`HandIcon`].
@@ -1191,6 +1205,13 @@ pub const HAND_DRAWN: &[HandIcon] = &[
     HandIcon::ExplodeText,
     HandIcon::RestartSelection,
     HandIcon::CenterOfMass,
+    HandIcon::Zebra,
+    HandIcon::CurvatureMap,
+    HandIcon::MinRadius,
+    HandIcon::Draft,
+    HandIcon::Accessibility,
+    HandIcon::Isocurves,
+    HandIcon::CurvatureComb,
 ];
 
 /// Zeichnet ein [`HandIcon`] in `rect` (Strichbreite 1,5, runde Enden).
@@ -1787,6 +1808,33 @@ pub fn paint_hand_icon(painter: &Painter, rect: Rect, icon: HandIcon, color: Col
             let reach = r * 1.2;
             painter.line_segment([c + vec2(-reach, 0.0), c + vec2(reach, 0.0)], thin);
             painter.line_segment([c + vec2(0.0, -reach), c + vec2(0.0, reach)], thin);
+        }
+        // Die sieben Flächenanalysen zeichnen die Zeilensymbole der Fenstermodule: Menü und
+        // Feature-Baum zeigen dasselbe Bild. Die Zeichnung hat eigene Farben und braucht nur das
+        // Thema; es folgt aus der Helligkeit der Strichfarbe (helle Schrift = dunkles Thema).
+        HandIcon::Zebra
+        | HandIcon::CurvatureMap
+        | HandIcon::MinRadius
+        | HandIcon::Draft
+        | HandIcon::Accessibility
+        | HandIcon::Isocurves
+        | HandIcon::CurvatureComb => {
+            let dark = u32::from(color.r()) + u32::from(color.g()) + u32::from(color.b()) > 3 * 128;
+            match icon {
+                HandIcon::Zebra => crate::zebra_dialog::paint_row_glyph(painter, rect, dark),
+                HandIcon::CurvatureMap => {
+                    crate::curvature_map_dialog::paint_row_glyph(painter, rect, dark);
+                }
+                HandIcon::MinRadius => {
+                    crate::min_radius_dialog::paint_row_glyph(painter, rect, dark)
+                }
+                HandIcon::Draft => crate::draft_dialog::paint_row_glyph(painter, rect, dark),
+                HandIcon::Accessibility => {
+                    crate::access_dialog::paint_row_glyph(painter, rect, dark)
+                }
+                HandIcon::Isocurves => crate::iso_dialog::paint_row_glyph(painter, rect, dark),
+                _ => crate::comb_dialog::paint_row_glyph(painter, rect, dark),
+            }
         }
         HandIcon::Centerline => {
             seg(

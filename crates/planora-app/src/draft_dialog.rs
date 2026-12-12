@@ -357,6 +357,11 @@ pub fn paint_row_glyph(p: &egui::Painter, rect: Rect, dark: bool) {
     );
 }
 
+/// Symbol des Menüeintrags in „Prüfen“: dieselbe Zeichnung wie die Zeile im Ordner „Analyse“.
+pub fn menu_icon() -> crate::icons::IconSource {
+    crate::icons::IconSource::Hand(crate::icons::HandIcon::Draft)
+}
+
 // ---- Auswahl im Befehlsfenster ----------------------------------------------------------------
 
 /// Eingabe der Ansicht, solange das Befehlsfenster offen ist. Feld „Körper“: wie bei der

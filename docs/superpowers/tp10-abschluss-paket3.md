@@ -33,7 +33,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (Zebra 10e ab Z. 4216,
 | offene-punkte.md:4229 | Streifenwinkel nahe der Hochachse wird übersprungen | P3-8 | erledigt (TP 10 Paket 3, Task 7) |
 | offene-punkte.md:4230 | Rückgängig bei offenem Fenster schließt das Fenster | P3-9 | erledigt (TP 10 Paket 3, Task 8) |
 | offene-punkte.md:4231 | Ältere Zebra-Analyse bearbeiten: Vorschau bei Überschneidung leer | P3-10 | erledigt (TP 10 Paket 3, Task 7) |
-| offene-punkte.md:4232 | Menüeintrag Zebra nutzt das Symbol Distance | P3-11 | offen |
+| offene-punkte.md:4232 | Menüeintrag Zebra nutzt das Symbol Distance | P3-11 | erledigt (TP 10 Paket 3, Task 9) |
 | offene-punkte.md:4233 | Festlegungen der Spec zum Gegenlesen (Streifenbild, Qualität) | Handtest Paket 3 | Entscheidung, kein offener Punkt (Gegenlesen im Handtest) |
 | offene-punkte.md:4237 | Spitzer Kegel meldet 0 mm statt „scharf“ | S-10f-1 | erledigt (TP 10 Paket 3, Task 3) |
 | offene-punkte.md:4238 | Krümmungsanalysen nicht in der Plugin-Schnittstelle 1.0 | – | verschoben nach Plug-in-Schnittstelle (nach 1.1) |
@@ -56,7 +56,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (Zebra 10e ab Z. 4216,
 | offene-punkte.md:4255 | Gemeinsame Protokollmeldungen „Surface analysis …“ | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4256 | Dateiformat 31 für Krümmung und Minimalradius | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4257 | Keine Färbung in Zeichnung, Export, Vorschaubild | – | Entscheidung, kein offener Punkt (Exporte: verschoben nach Zeichnungen Stufe 2) |
-| offene-punkte.md:4258 | Menüeinträge unter „Prüfen“ ohne Standardtaste | P3-11 | offen |
+| offene-punkte.md:4258 | Menüeinträge unter „Prüfen“ ohne Standardtaste | P3-11 | erledigt (TP 10 Paket 3, Task 9) |
 | offene-punkte.md:4259 | Restfälle der GPU-Ausnahmeliste: keine | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4275 | Dateiformat 32 für Entformschräge und Zugänglichkeit | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4276 | Höchstens 4 Tiefenkarten zugleich | P3-17 | offen |
@@ -73,7 +73,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (Zebra 10e ab Z. 4216,
 | offene-punkte.md:4287 | GL-Rückfall: Punkt und Normale aus dem Netz, gröber | P3-17 | offen |
 | offene-punkte.md:4288 | Höchstens 32 Flächenanalysen zugleich, gemeinsam gezählt | P3-5 | erledigt (TP 10 Paket 3, Task 6) |
 | offene-punkte.md:4289 | Keine Färbung in Zeichnung, Export, Vorschaubild | – | Entscheidung, kein offener Punkt |
-| offene-punkte.md:4290 | Menüeinträge unter „Prüfen“ ohne Standardtaste | P3-11 | offen |
+| offene-punkte.md:4290 | Menüeinträge unter „Prüfen“ ohne Standardtaste | P3-11 | erledigt (TP 10 Paket 3, Task 9) |
 | offene-punkte.md:4294 | Dateiformat 34 für Isokurven und Krümmungskamm | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4295 | Vorgaben, Farben, Zahnrichtung sind eigene Festlegungen | P3-19 | offen (Farben: verschoben nach TP 29) |
 | offene-punkte.md:4296 | Beschneiden nach Skizzen-Code statt Abtastrezept der Spec | P3-19 | offen |

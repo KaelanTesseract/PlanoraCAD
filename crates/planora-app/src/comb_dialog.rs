@@ -300,6 +300,11 @@ pub fn paint_row_glyph(p: &egui::Painter, rect: Rect, dark: bool) {
     p.add(Shape::line(curve, Stroke::new(1.6, ink)));
 }
 
+/// Symbol des Menüeintrags in „Prüfen“: dieselbe Zeichnung wie die Zeile im Ordner „Analyse“.
+pub fn menu_icon() -> crate::icons::IconSource {
+    crate::icons::IconSource::Hand(crate::icons::HandIcon::CurvatureComb)
+}
+
 // ---- Auswahl im Befehlsfenster ----------------------------------------------------------------
 
 /// Nur Kanten zählen als Ziel.
