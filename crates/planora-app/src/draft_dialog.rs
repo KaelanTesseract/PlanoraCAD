@@ -24,7 +24,10 @@ use crate::workspace::{DocTab, Workspace};
 use egui::{Rect, Shape, Stroke};
 use planora_drawing::BodyKey;
 use planora_feature::planes::StdAxis;
-use planora_feature::{DRAFT_ANGLE_MAX, DirectionRef, DraftDef, PullDirection, ZEBRA_OPACITY_MAX};
+use planora_feature::{
+    DRAFT_ANGLE_INPUT_MAX, DRAFT_ANGLE_MAX, DRAFT_TOLERANCE_OFFSET_MAX, DirectionRef, DraftDef,
+    PullDirection, ZEBRA_OPACITY_MAX,
+};
 use planora_i18n::{parse_num, tr};
 use std::ops::RangeInclusive;
 
@@ -103,34 +106,48 @@ impl DraftForm {
         def.is_valid().then_some(def)
     }
 
-    /// Start der Schräge, geklemmt auf −90° bis 0°; ein Toleranz-Start darüber geht mit (sonst
-    /// sperrte ein ausgeblendeter Wert OK).
+    /// Versatz des Toleranz-Starts zum Start (≤ 0), so zeigt ihn das Fenster (wie Fusion).
+    pub fn tolerance_offset_neg(&self) -> f64 {
+        self.tolerance_neg - self.angle_neg
+    }
+
+    /// Versatz des Toleranz-Stopps zum Stopp (≥ 0).
+    pub fn tolerance_offset_pos(&self) -> f64 {
+        self.tolerance_pos - self.angle_pos
+    }
+
+    /// Start der Schräge, geklemmt auf −15° bis 0° (Eingabegrenze wie Fusion); der Toleranz-Start
+    /// wandert mit seinem Versatz mit (höchstens bis −90°).
     pub fn set_angle_neg(&mut self, deg: f64) {
         if deg.is_finite() {
-            self.angle_neg = deg.clamp(-DRAFT_ANGLE_MAX, 0.0);
-            self.tolerance_neg = self.tolerance_neg.min(self.angle_neg);
+            let offset = self.tolerance_offset_neg().min(0.0);
+            self.angle_neg = deg.clamp(-DRAFT_ANGLE_INPUT_MAX, 0.0);
+            self.tolerance_neg = (self.angle_neg + offset).max(-DRAFT_ANGLE_MAX);
         }
     }
 
-    /// Stopp der Schräge, geklemmt auf 0° bis 90°; ein Toleranz-Stopp darunter geht mit.
+    /// Stopp der Schräge, geklemmt auf 0° bis 15°; der Toleranz-Stopp wandert mit.
     pub fn set_angle_pos(&mut self, deg: f64) {
         if deg.is_finite() {
-            self.angle_pos = deg.clamp(0.0, DRAFT_ANGLE_MAX);
-            self.tolerance_pos = self.tolerance_pos.max(self.angle_pos);
+            let offset = self.tolerance_offset_pos().max(0.0);
+            self.angle_pos = deg.clamp(0.0, DRAFT_ANGLE_INPUT_MAX);
+            self.tolerance_pos = (self.angle_pos + offset).min(DRAFT_ANGLE_MAX);
         }
     }
 
-    /// Start der Toleranzzone, geklemmt auf −90° bis Start der Schräge.
-    pub fn set_tolerance_neg(&mut self, deg: f64) {
-        if deg.is_finite() {
-            self.tolerance_neg = deg.clamp(-DRAFT_ANGLE_MAX, self.angle_neg.min(0.0));
+    /// Versatz des Toleranz-Starts zum Start, geklemmt auf −5° bis 0°.
+    pub fn set_tolerance_neg(&mut self, offset: f64) {
+        if offset.is_finite() {
+            let offset = offset.clamp(-DRAFT_TOLERANCE_OFFSET_MAX, 0.0);
+            self.tolerance_neg = (self.angle_neg + offset).max(-DRAFT_ANGLE_MAX);
         }
     }
 
-    /// Stopp der Toleranzzone, geklemmt auf Stopp der Schräge bis 90°.
-    pub fn set_tolerance_pos(&mut self, deg: f64) {
-        if deg.is_finite() {
-            self.tolerance_pos = deg.clamp(self.angle_pos.max(0.0), DRAFT_ANGLE_MAX);
+    /// Versatz des Toleranz-Stopps zum Stopp, geklemmt auf 0° bis 5°.
+    pub fn set_tolerance_pos(&mut self, offset: f64) {
+        if offset.is_finite() {
+            let offset = offset.clamp(0.0, DRAFT_TOLERANCE_OFFSET_MAX);
+            self.tolerance_pos = (self.angle_pos + offset).min(DRAFT_ANGLE_MAX);
         }
     }
 
@@ -230,11 +247,12 @@ impl DraftDialog {
         let can_apply = self.can_apply();
         let mut edits = Edits::new(self.pick);
         let mut flip = self.form.flip;
+        // Die Toleranz zeigt das Fenster als Versatz zum Winkel (wie Fusion).
         let shown = (
             self.form.angle_neg,
             self.form.angle_pos,
-            self.form.tolerance_neg,
-            self.form.tolerance_pos,
+            self.form.tolerance_offset_neg(),
+            self.form.tolerance_offset_pos(),
         );
         let (mut a_neg, mut a_pos, mut t_neg, mut t_pos) = shown;
         let mut tolerance = self.form.tolerance;
@@ -261,9 +279,20 @@ impl DraftDialog {
                 // 3. Entformschräge.
                 ui.add_space(theme::SPACE_1);
                 ui.label(egui::RichText::new(tr!("draft-angle")).strong());
-                angle_row(ui, tr!("draft-start"), &mut a_neg, -DRAFT_ANGLE_MAX..=0.0);
-                angle_row(ui, tr!("draft-stop"), &mut a_pos, 0.0..=DRAFT_ANGLE_MAX);
-                // 4. Toleranzzone (Winkel nur bei eingeschaltetem Schalter sichtbar).
+                // Eingabe bis ±15° wie Fusion; ältere, größere Werte bleiben sichtbar stehen.
+                angle_row(
+                    ui,
+                    tr!("draft-start"),
+                    &mut a_neg,
+                    -DRAFT_ANGLE_INPUT_MAX..=0.0,
+                );
+                angle_row(
+                    ui,
+                    tr!("draft-stop"),
+                    &mut a_pos,
+                    0.0..=DRAFT_ANGLE_INPUT_MAX,
+                );
+                // 4. Toleranzzone (Versatz nur bei eingeschaltetem Schalter sichtbar).
                 ui.add_space(theme::SPACE_1);
                 ui.checkbox(&mut tolerance, tr!("draft-tolerance"));
                 if tolerance {
@@ -271,9 +300,14 @@ impl DraftDialog {
                         ui,
                         tr!("draft-start"),
                         &mut t_neg,
-                        -DRAFT_ANGLE_MAX..=shown.0,
+                        -DRAFT_TOLERANCE_OFFSET_MAX..=0.0,
                     );
-                    angle_row(ui, tr!("draft-stop"), &mut t_pos, shown.1..=DRAFT_ANGLE_MAX);
+                    angle_row(
+                        ui,
+                        tr!("draft-stop"),
+                        &mut t_pos,
+                        0.0..=DRAFT_TOLERANCE_OFFSET_MAX,
+                    );
                 }
                 // 5. Deckkraft, 6. Hohe Qualität.
                 pull_dialog::opacity_row(ui, &mut opacity);

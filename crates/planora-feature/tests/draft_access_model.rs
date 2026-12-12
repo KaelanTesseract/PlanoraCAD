@@ -39,14 +39,17 @@ fn draft_defaults_match_fusion() {
     assert_eq!(d.direction, dir());
     assert_eq!(d.angle_neg, -2.0);
     assert_eq!(d.angle_pos, 2.0);
-    assert!(!d.tolerance);
-    assert_eq!(d.tolerance_neg, -3.0);
-    assert_eq!(d.tolerance_pos, 3.0);
+    // TP 10 Paket 3 Task 11: Toleranz wie Fusion, Versatz 0,5° zum Winkel, Anzeige an.
+    assert!(d.tolerance);
+    assert_eq!(d.tolerance_neg, -2.5);
+    assert_eq!(d.tolerance_pos, 2.5);
     assert_eq!(d.opacity_pct, 100);
     assert!(!d.high_quality);
     assert!(d.is_valid());
     assert_eq!(DRAFT_ANGLE_DEFAULT, 2.0);
-    assert_eq!(DRAFT_TOLERANCE_DEFAULT, 3.0);
+    assert_eq!(DRAFT_TOLERANCE_DEFAULT, 0.5);
+    assert_eq!(DRAFT_TOLERANCE_OFFSET_MAX, 5.0);
+    assert_eq!(DRAFT_ANGLE_INPUT_MAX, 15.0);
     assert_eq!(DRAFT_ANGLE_MAX, 90.0);
 }
 

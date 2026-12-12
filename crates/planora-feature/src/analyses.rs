@@ -224,8 +224,15 @@ pub enum CurvatureStyle {
 
 /// Vorgabe des Entformwinkels in Grad (Start −2°, Stopp +2°, wie Fusion).
 pub const DRAFT_ANGLE_DEFAULT: f64 = 2.0;
-/// Vorgabe der Toleranzzone in Grad (Start −3°, Stopp +3°, wie Fusion).
-pub const DRAFT_TOLERANCE_DEFAULT: f64 = 3.0;
+/// Vorgabe der Toleranzzone in Grad als Versatz zum Winkel (Toleranz-Start = Start − 0,5°,
+/// Toleranz-Stopp = Stopp + 0,5°, wie Fusion; TP 10 Paket 3, Task 11). Gespeichert werden
+/// weiter die absoluten Winkel, ältere Dateien behalten ihre Werte (früher ±3° absolut).
+pub const DRAFT_TOLERANCE_DEFAULT: f64 = 0.5;
+/// Größter Versatz der Toleranz zum Winkel in Grad bei der Eingabe (wie Fusion).
+pub const DRAFT_TOLERANCE_OFFSET_MAX: f64 = 5.0;
+/// Größter Winkelbetrag bei der Eingabe im Fenster in Grad (wie Fusion). Gespeicherte Werte bis
+/// [`DRAFT_ANGLE_MAX`] bleiben gültig.
+pub const DRAFT_ANGLE_INPUT_MAX: f64 = 15.0;
 /// Größter Winkelbetrag der Entformschräge in Grad.
 pub const DRAFT_ANGLE_MAX: f64 = 90.0;
 
@@ -420,16 +427,17 @@ pub struct DraftDef {
 }
 
 impl DraftDef {
-    /// Vorgaben: −2° bis +2°, Toleranzzone aus (−3° bis +3°), Deckkraft 100 %, normale Qualität.
+    /// Vorgaben wie Fusion: −2° bis +2°, Toleranzzone an mit 0,5° Versatz (−2,5° bis +2,5°),
+    /// Deckkraft 100 %, normale Qualität.
     pub fn new(bodies: Vec<BodyKey>, direction: PullDirection) -> DraftDef {
         DraftDef {
             bodies: unique_bodies(bodies),
             direction,
             angle_neg: -DRAFT_ANGLE_DEFAULT,
             angle_pos: DRAFT_ANGLE_DEFAULT,
-            tolerance: false,
-            tolerance_neg: -DRAFT_TOLERANCE_DEFAULT,
-            tolerance_pos: DRAFT_TOLERANCE_DEFAULT,
+            tolerance: true,
+            tolerance_neg: -DRAFT_ANGLE_DEFAULT - DRAFT_TOLERANCE_DEFAULT,
+            tolerance_pos: DRAFT_ANGLE_DEFAULT + DRAFT_TOLERANCE_DEFAULT,
             opacity_pct: ZEBRA_OPACITY_DEFAULT,
             high_quality: false,
         }

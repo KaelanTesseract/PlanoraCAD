@@ -179,13 +179,10 @@ fn draft_body_gets_slot_and_params() {
     let d = draw(a.st()).expect("draft draws");
     assert_eq!(d.params.len(), 1);
     let p = &d.params[0];
-    assert_eq!(p.mode, [5.0, 0.0, 0.0, 1.0]);
+    // Toleranzzone ab Werk an wie Fusion (TP 10 Paket 3, Task 11): ±0,5° über den Winkeln.
+    assert_eq!(p.mode, [5.0, 1.0, 0.0, 1.0]);
     assert_eq!(p.flags, [0.0; 4]);
-    assert_eq!(
-        p.eye,
-        [-2.0, 2.0, -2.0, 2.0],
-        "zone off: tolerance = angles"
-    );
+    assert_eq!(p.eye, [-2.0, 2.0, -2.5, 2.5], "zone on: 0.5° offset");
     assert_eq!(p.right, [0.0, 0.0, 1.0, 0.0], "pull direction +Z");
     assert!(d.data.vertices.iter().all(|v| v.slot == 0));
 }

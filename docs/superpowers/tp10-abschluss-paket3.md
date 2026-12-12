@@ -64,7 +64,9 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (Zebra 10e ab Z. 4216,
 | offene-punkte.md:4278 | Kein Werkzeugdurchmesser, nur Sichtlinie | P3-16 | bleibt eigene Festlegung (Task 11, F1 nicht belegt) |
 | offene-punkte.md:4279 | Keine Skizzenlinien als Richtung | P3-16 | erledigt (bestätigt, Task 11): F2 belegt, Fusion nennt keine Skizzenlinien |
 | offene-punkte.md:4280 | Entformung nicht in der Plugin-Schnittstelle 1.0 | – | verschoben nach Plug-in-Schnittstelle (nach 1.1) |
-| offene-punkte.md:4281 | Toleranz-Vorgabe ±3°, von Fusion nicht bestätigt | P3-16 | offen (Task 11: Die Zugänglichkeit hat keine Toleranz, F3 nicht belegt, nichts gebaut. Die ±3° sind `DRAFT_TOLERANCE_DEFAULT` der Entformschräge; laut F3-Beleg gibt Fusion dort 0,5° vor. Rückfrage an die Steuerung) |
+| offene-punkte.md:4281 | Toleranz-Vorgabe ±3°, von Fusion nicht bestätigt | P3-16 | erledigt (TP 10 Paket 3, Task 11): Vorgabe ±0,5° Versatz zum Winkel wie Fusion, Felder zeigen den Versatz (0 bis 5°); gespeichert weiter absolut, alte Dateien unverändert |
+| tp10-abschluss-paket3-fusion.md:F3 | Entformwinkel bei der Eingabe auf ±15° begrenzt (ältere größere Werte bleiben) | P3-16 | erledigt (TP 10 Paket 3, Task 11) |
+| tp10-abschluss-paket3-fusion.md:F3 | Toleranzanzeige der Entformschräge ab Werk an (nur neue Analysen) | P3-16 | erledigt (TP 10 Paket 3, Task 11) |
 | offene-punkte.md:4282 | Eigene Farben und Verläufe der Entformung | – | verschoben nach TP 29 (Entformungsfarben) |
 | offene-punkte.md:4283 | Ursprungsachsen nur im Ursprung-Ordner wählbar | P3-16 | bleibt eigene Festlegung (Task 11, F4 nicht belegt) |
 | offene-punkte.md:4284 | Vorzeichen der Richtung in der Doku belegen | S-10g-1 | offen |
@@ -117,7 +119,6 @@ Einträge aus der Spec (Z. 74 bis 77), die zu diesem Paket gehören:
 Belege und Quellen: `docs/superpowers/tp10-abschluss-paket3-fusion.md` (Stand 2026-12-12). Folgende Fragen sind in der Fusion-Hilfe und API-Doku nicht belegt; die Tasks 3, 10, 11, 12 und 13 tragen den Status ihrer Punkte ein („bleibt eigene Festlegung“) und lesen nur die Spalte Ergebnis.
 
 - F1: Werkzeugdurchmesser der Zugänglichkeit (P3-16).
-- F3: Winkeltoleranz der Zugänglichkeit und ihr Vorgabewert (P3-16). Die Zugänglichkeit hat heute keine Toleranz; die ±3° gehören zur Entformschräge (siehe Zeile 4281).
 - F4: Ursprungsachsen als Richtung im Fenster der Zugänglichkeit (P3-16).
 - F5: Verdecken nicht gewählter Körper bei der Zugänglichkeit (P3-16). Gebaut nach der Spec (Task 11): alle sichtbaren Körper verdecken; im Handtest gegen Fusion prüfen.
 - F6: Wirkung einer sichtbaren Querschnittanalyse auf die Zugänglichkeit (Z-10g-1).
@@ -128,7 +129,7 @@ Belege und Quellen: `docs/superpowers/tp10-abschluss-paket3-fusion.md` (Stand 20
 - Z-10f-2, offener Rest: Skalenformel der Gauß-Karte, Zahl der Bänder, Verlauf zwischen Grün und Rot und Vorgabewerte der Krümmungskarte. Die Farbfolge und das Gauß-Produkt sind bestätigt (F11).
 - Festlegungen von 10e zum Gegenlesen: Streifenbild und „Hohe Qualität“ der Zebra-Analyse (Spec Z. 286); nicht in Fusion belegt, Gegenlesen im Handtest.
 
-Belegt (so gebaut): F2 (keine Skizzenlinien als Richtung) und F7 (Vorgaben der Isokurven 5, 50, 10).
+Belegt (so gebaut): F2 (keine Skizzenlinien als Richtung), F3 (Toleranz der Entformschräge: Versatz ±0,5°, Eingabe bis 5°, Winkel bis ±15°, Anzeige an; Task 11) und F7 (Vorgaben der Isokurven 5, 50, 10).
 
 ## Handtest Paket 3
 
