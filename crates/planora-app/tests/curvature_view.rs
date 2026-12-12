@@ -324,13 +324,15 @@ fn preview_of_each_dialog_wins() {
     assert_eq!(editing, None);
     assert!(matches!(surface, planora_feature::SurfaceRef::Curvature(_)));
 
-    // Vorschau der bearbeiteten Analyse 2 hat deren Alter: A bleibt bei 3, B bei der Vorschau.
+    // Vorschau der bearbeiteten Analyse 2 gilt als neueste (P3-10): sie schlägt auch die
+    // neuere Analyse 3 an A; B hat ebenfalls die Vorschau.
     a.app.ws_mut().active_tab_mut().curvature_map_dialog = Some(CurvatureMapDialog {
         def: CurvatureDef::new(keys_ab.clone()),
         editing: Some(c),
     });
     a.settle(1);
-    assert_eq!(a.owner(0), Some(Owner::Analysis(m)));
+    assert_eq!(a.owner(0), Some(Owner::Preview));
+    assert_ne!(a.owner(0), Some(Owner::Analysis(m)));
     assert_eq!(a.owner(1), Some(Owner::Preview));
 
     // Minimalradius-Vorschau: ebenso; ohne Vorschau wieder die Analysen.

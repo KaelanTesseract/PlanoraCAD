@@ -181,9 +181,10 @@ pub fn active_preview(state: &AppState) -> Option<(Option<u32>, SurfaceRef<'_>)>
 
 /// Je vorhandenem Körper (Index in `state.bodies`, aufsteigend) seine Flächenanalyse (Zebra,
 /// Krümmungskarte, Minimalradius, Entformschräge oder Zugänglichkeit, gemeinsam): die zuletzt
-/// angelegte sichtbare (größte Kennung). Die Vorschau ([`active_preview`]) ohne `editing` gilt
-/// als neueste; mit `editing` ersetzt sie diese Analyse (auch wenn sie ausgeblendet ist) und hat
-/// deren Alter.
+/// angelegte sichtbare (größte Kennung). Die Vorschau ([`active_preview`]) gilt als neueste,
+/// solange ein Fenster offen ist, auch beim Bearbeiten einer älteren Analyse (P3-10); mit
+/// `editing` ersetzt sie diese Analyse (auch wenn sie ausgeblendet ist), die bearbeitete
+/// Analyse selbst nimmt nicht teil. Nach dem Schließen gilt wieder die größte Kennung.
 /// Gelöschte oder zurückgerollte Körper fehlen; ausgeblendete Körper sind dabei.
 pub fn assignment(state: &AppState) -> Vec<(usize, Owner)> {
     // Wie `mass_cache::body_index` (erster Treffer), einmal für alle Körper.
@@ -211,8 +212,8 @@ pub fn assignment(state: &AppState) -> Vec<(usize, Owner)> {
             offer(def.bodies(), u64::from(a.id), Owner::Analysis(a.id));
         }
     }
-    if let Some((editing, def)) = preview.filter(|&(_, d)| colours(state, d)) {
-        offer(def.bodies(), preview_rank(editing), Owner::Preview);
+    if let Some((_, def)) = preview.filter(|&(_, d)| colours(state, d)) {
+        offer(def.bodies(), preview_rank(), Owner::Preview);
     }
     best.into_iter()
         .enumerate()
@@ -220,16 +221,16 @@ pub fn assignment(state: &AppState) -> Vec<(usize, Owner)> {
         .collect()
 }
 
-/// Alter der Vorschau: ohne `editing` die neueste, sonst das Alter der bearbeiteten Analyse.
-fn preview_rank(editing: Option<u32>) -> u64 {
-    editing.map_or(u64::MAX, u64::from)
+/// Alter der Vorschau: immer die neueste, ob neue Analyse oder Bearbeiten einer älteren (P3-10).
+fn preview_rank() -> u64 {
+    u64::MAX
 }
 
 /// Alter des Besitzers `owner` wie in [`assignment`] (größer = neuer).
-pub(crate) fn rank(state: &AppState, owner: Owner) -> u64 {
+pub(crate) fn rank(owner: Owner) -> u64 {
     match owner {
         Owner::Analysis(id) => u64::from(id),
-        Owner::Preview => preview_rank(active_preview(state).and_then(|(editing, _)| editing)),
+        Owner::Preview => preview_rank(),
     }
 }
 
@@ -474,18 +475,20 @@ fn rebuild(state: &mut AppState, key: SyncKey) {
 /// Hinweiszeilen für das Fenster der offenen Analyse (Zebra, Krümmungskarte, Minimalradius,
 /// Entformschräge, Zugänglichkeit; TP 10 Paket 3, P3-4/P3-6): ihre Körper, die nicht auf die
 /// Grafikkarte passen, und ihre Flächen über den NURBS-Grenzen. Gezählt wird bei den Körpern
-/// der Vorschau (und der bearbeiteten Analyse); leer ohne offenes Fenster oder ohne Befund.
+/// der Vorschau; die bearbeitete Analyse zählt über sie, denn [`assignment`] gibt ihre Körper
+/// der Vorschau, nie ihr selbst. Leer ohne offenes Fenster oder ohne Befund.
 pub fn upload_hints(state: &AppState) -> Vec<String> {
-    let Some((editing, _)) = active_preview(state) else {
+    if active_preview(state).is_none() {
         return Vec::new();
-    };
+    }
     let memo = &state.zebra_memo;
     let mine = |body: usize| {
         memo.entries.iter().any(|&(b, slot)| {
             b == body
-                && memo.slots.get(slot as usize).is_some_and(|&o| {
-                    o == Owner::Preview || editing.is_some_and(|id| o == Owner::Analysis(id))
-                })
+                && memo
+                    .slots
+                    .get(slot as usize)
+                    .is_some_and(|&o| o == Owner::Preview)
         })
     };
     let bodies = memo.upload.too_large.iter().filter(|&&b| mine(b)).count();

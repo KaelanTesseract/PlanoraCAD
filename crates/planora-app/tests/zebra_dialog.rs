@@ -898,11 +898,52 @@ fn editing_preview_replaces_its_analysis_even_when_hidden() {
     let d = draw(a.st()).unwrap();
     assert_eq!(d.params.len(), 1, "the old values are gone");
     assert_eq!(d.params[0].mode[2], 9.0);
-    // Mit dem Alter der bearbeiteten Analyse: eine neuere Analyse am selben Körper gewinnt.
+    // Solange das Fenster offen ist, gewinnt die Vorschau auch gegen eine neuere Analyse am
+    // selben Körper (P3-10).
     let newer = def_on(a.st(), &[0], 40);
     let newer = a.state().document.add_zebra(newer);
     a.settle(2);
-    assert_eq!(owner_of(a.st(), 0), Some(Owner::Analysis(newer)));
+    assert_eq!(owner_of(a.st(), 0), Some(Owner::Preview));
+    assert_ne!(owner_of(a.st(), 0), Some(Owner::Analysis(newer)));
+}
+
+#[test]
+fn editing_an_older_analysis_previews_over_a_newer_one() {
+    let mut a = App::cubes("planora-zebra-aeltere-bearbeiten", 2);
+    let first = def_on(a.st(), &[0], 30);
+    let first = a.state().document.add_zebra(first);
+    let second = def_on(a.st(), &[0], 40);
+    let second = a.state().document.add_zebra(second);
+    assert!(first < second);
+    a.settle(2);
+    assert_eq!(owner_of(a.st(), 0), Some(Owner::Analysis(second)));
+    // Analyse 1 bearbeiten und die Werte ändern: der Körper zeigt die Vorschau.
+    let edited = def_on(a.st(), &[0], 9);
+    window(&mut a, Some(first), edited);
+    a.settle(2);
+    a.dialog_mut().set_repetitions(11);
+    a.settle(2);
+    assert_eq!(owner_of(a.st(), 0), Some(Owner::Preview));
+    let d = draw(a.st()).unwrap();
+    assert_eq!(d.params.len(), 1, "only the preview draws");
+    assert_eq!(d.params[0].mode[2], 11.0);
+    // Abbrechen: wieder die neuere Analyse 2 mit ihren Werten.
+    a.click_text(&tr("common-cancel"));
+    assert!(a.dialog().is_none());
+    a.settle(2);
+    assert_eq!(owner_of(a.st(), 0), Some(Owner::Analysis(second)));
+    let d = draw(a.st()).unwrap();
+    assert_eq!(d.params.len(), 1);
+    assert_eq!(d.params[0].mode[2], 40.0);
+    assert_eq!(
+        a.analyses()
+            .iter()
+            .find(|x| x.id == first)
+            .and_then(|x| x.zebra())
+            .map(|z| z.repetitions),
+        Some(30),
+        "cancel keeps the saved values"
+    );
 }
 
 #[test]

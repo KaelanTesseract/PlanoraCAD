@@ -54,7 +54,7 @@ fn drawn(state: &AppState) -> Vec<Drawn<'_>> {
             };
             let direction = crate::direction_cache::resolved_direction(state, &def.direction)?;
             Some((
-                zebra::rank(state, owner),
+                zebra::rank(owner),
                 Drawn {
                     owner,
                     def,
