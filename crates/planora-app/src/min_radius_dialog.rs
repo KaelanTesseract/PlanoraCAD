@@ -200,7 +200,7 @@ impl MinRadiusDialog {
                         ui.label(theme::value(smallest.clone()));
                     });
                     let hints = [
-                        (!exact, tr!("curvature-unsupported")),
+                        (!exact, tr!("curvature-vertex-fallback")),
                         (has_mesh, tr!("curvature-mesh-bodies")),
                     ];
                     for (shown, text) in hints {

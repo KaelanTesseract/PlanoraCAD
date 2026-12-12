@@ -267,7 +267,7 @@ impl CurvatureMapDialog {
                     ui.add_space(theme::SPACE_1);
                     ui.checkbox(&mut high_quality, tr!("analysis-high-quality"));
                     let hints = [
-                        (!exact, tr!("curvature-unsupported")),
+                        (!exact, tr!("curvature-vertex-fallback")),
                         (has_mesh, tr!("curvature-mesh-bodies")),
                     ];
                     for (shown, text) in hints {

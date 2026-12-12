@@ -450,7 +450,7 @@ fn smallest_radius_text() {
     let mut a = App::cubes("planora-minradius-wert", 1);
     let cyl = a.cylinder(5.0);
     let f = a.open_via_menu(&[0]);
-    assert!(!f.has(&tr("curvature-unsupported")), "{:?}", f.all());
+    assert!(!f.has(&tr("curvature-vertex-fallback")), "{:?}", f.all());
     min_radius_cache::settle(a.state());
     let f = a.settle(2);
     assert!(f.has("–"), "cube is flat: {:?}", f.all());
@@ -462,7 +462,7 @@ fn smallest_radius_text() {
     let f = a.settle(2);
     let want = planora_i18n::fmt_len(5.0);
     assert!(f.has(&want), "{want:?} in {:?}", f.all());
-    assert!(f.has(&tr("curvature-unsupported")), "{:?}", f.all());
+    assert!(f.has(&tr("curvature-vertex-fallback")), "{:?}", f.all());
 }
 
 #[test]

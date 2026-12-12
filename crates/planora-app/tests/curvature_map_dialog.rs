@@ -620,14 +620,18 @@ fn enter_without_change_in_inches_keeps_the_limits() {
 }
 
 #[test]
-fn unsupported_hint_only_without_fragment_storage() {
+fn vertex_fallback_hint_only_without_fragment_storage() {
+    // TP 10 Paket 3 Task 5: Der Rückfall färbt die Krümmung aus den Netzecken; der Hinweis sagt
+    // „vereinfacht“, nicht mehr „nicht unterstützt“.
     let mut a = App::cubes("planora-kruemmung-ohne-gpu", 1);
     a.app.ws_mut().analysis_exact = false;
     let f = a.open_via_menu(&[0]);
-    assert!(f.has(&tr("curvature-unsupported")), "{:?}", f.all());
+    assert!(f.has(&tr("curvature-vertex-fallback")), "{:?}", f.all());
+    assert!(!f.has("This graphics card does not support the curvature analysis."));
+    assert!(!f.has("Diese Grafikkarte unterstützt die Krümmungsanalyse nicht."));
     a.app.ws_mut().analysis_exact = true;
     let f = a.settle(2);
-    assert!(!f.has(&tr("curvature-unsupported")));
+    assert!(!f.has(&tr("curvature-vertex-fallback")));
     assert!(f.has(&tr("curvature-title")));
 }
 
