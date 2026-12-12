@@ -22,7 +22,7 @@ use planora_math::nurbs::{NurbsCurve, NurbsSurface};
 use planora_math::{DVec3, TAU};
 use planora_project::config::Config;
 use planora_project::library::Library;
-use planora_render::analysis::{ANALYSIS_GAUSS, gauss_factor};
+use planora_render::analysis::{ANALYSIS_GAUSS, gauss_factor, mesh_curvature_runs};
 use planora_render::gpu::{AnalysisDraw, analysed_for_paint};
 use planora_render::{FaceRef, OrbitCamera, Pick};
 use std::sync::Arc;
@@ -489,6 +489,87 @@ fn mesh_body_gets_discrete_curvature_colours() {
     for (e, k) in d.data.vertex_evals.iter().zip(&exact) {
         assert_eq!([e.k1, e.k2], *k, "same values as on the exact path");
     }
+}
+
+/// Mittlere erste Hauptkrümmung der Ecken der Analyse.
+fn mean_k1(s: &AppState) -> f32 {
+    let d = draw(s).unwrap();
+    let n = d.data.vertices.len() as f32;
+    d.data.vertices.iter().map(|v| v.uv[0]).sum::<f32>() / n
+}
+
+fn mesh_index(a: &App) -> usize {
+    (0..a.st().bodies.len())
+        .find(|&i| a.st().is_mesh(i))
+        .expect("mesh body")
+}
+
+/// TP 10 Nacharbeit Task 7 (N6): Ohne Krümmungskarte rechnet ein Netzkörper keine Krümmung.
+#[test]
+fn zebra_on_a_mesh_body_computes_no_curvature() {
+    let mut a = App::cubes("curv-mesh-zebra", 1);
+    a.state()
+        .import_mesh("Mesh", Arc::new(sphere_mesh(5.0)), 10.0)
+        .unwrap();
+    a.settle(1);
+    let mesh = mesh_index(&a);
+    a.zebra_on(&[mesh]);
+    assert_eq!(mesh_curvature_runs(), 0);
+}
+
+/// Ein zweiter Neubau mit demselben Netz nimmt die Krümmung aus dem Zwischenspeicher.
+#[test]
+fn two_curvature_rebuilds_compute_once() {
+    let mut a = App::cubes("curv-mesh-cache", 2);
+    a.state()
+        .import_mesh("Mesh", Arc::new(sphere_mesh(5.0)), 10.0)
+        .unwrap();
+    a.settle(1);
+    let mesh = mesh_index(&a);
+    a.curvature_on(&[mesh]);
+    assert_eq!(mesh_curvature_runs(), 1);
+    let before = a.st().analysis_geometry_version;
+    // Zweite Analyse eines Würfels ein- und ausblenden: jedes Mal ein Neubau.
+    let other = a.curvature_on(&[0]);
+    a.state().document.set_analysis_visible(other, false);
+    a.settle(2);
+    assert_ne!(a.st().analysis_geometry_version, before, "rebuilt");
+    assert_eq!(mesh_curvature_runs(), 1);
+    let d = draw(a.st()).unwrap();
+    for v in d.data.vertices.iter() {
+        assert!(v.uv[0] > 0.0 && v.uv[1] > 0.0, "convex: {:?}", v.uv);
+    }
+}
+
+/// Review Focus 5: Ein anderer Maßstab ist ein anderer Stand, die alte Krümmung gilt nicht mehr.
+#[test]
+fn scaled_mesh_body_does_not_reuse_stale_curvature() {
+    use planora_exchange::MeshTransform;
+    let mut a = App::cubes("curv-mesh-scale", 1);
+    a.state()
+        .import_mesh("Mesh", Arc::new(sphere_mesh(5.0)), 10.0)
+        .unwrap();
+    a.settle(1);
+    let mesh = mesh_index(&a);
+    a.curvature_on(&[mesh]);
+    let first = mean_k1(a.st());
+    a.state()
+        .set_mesh_transform(
+            mesh,
+            MeshTransform {
+                // Der Import mit Einheit 10 hat Maßstab 10; doppelt so groß ist 20.
+                scale: 20.0,
+                ..MeshTransform::IDENTITY
+            },
+        )
+        .unwrap();
+    a.settle(2);
+    assert_eq!(mesh_curvature_runs(), 2);
+    let second = mean_k1(a.st());
+    assert!(
+        (second / first - 0.5).abs() < 0.1,
+        "k halves with double radius: {first} -> {second}"
+    );
 }
 
 #[test]

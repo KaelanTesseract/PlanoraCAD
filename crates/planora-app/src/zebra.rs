@@ -9,13 +9,14 @@ use crate::curvature_map::{
 };
 use crate::state::{AppState, Body, BodyKind};
 use planora_drawing::BodyKey;
-use planora_feature::{SurfaceRef, ZebraDef, ZebraDirection, ZebraView};
+use planora_feature::{BodyRef, SurfaceRef, ZebraDef, ZebraDirection, ZebraView};
 use planora_i18n::tr;
 use planora_render::OrbitCamera;
 use planora_render::analysis::{
-    AnalysisBody, AnalysisData, AnalysisLimits, AnalysisParams, MAX_ANALYSIS_SLOTS,
+    AnalysisBody, AnalysisData, AnalysisLimits, AnalysisParams, MAX_ANALYSIS_SLOTS, MeshCurvatures,
     StripeDirection, StripeFrame, UploadReport, ZebraLook, build_analysis,
-    degenerate_curvature_faces, plan_upload, restyle_analysis, stripe_frame,
+    degenerate_curvature_faces, mesh_vertex_curvatures, plan_upload, restyle_analysis,
+    stripe_frame,
 };
 use planora_render::gpu::{AnalysisDraw, report_too_large};
 use std::collections::HashMap;
@@ -113,6 +114,10 @@ pub struct ZebraMemo {
     upload: UploadReport,
     /// `analysis_geometry_version`, für die „zu groß“ schon im Protokoll steht.
     too_large_reported: Option<u64>,
+    /// Diskrete Krümmung der Netzkörper (Schlüssel: Quelle und Stand des Körpers). Nach jedem
+    /// Neubau bleiben nur die Einträge der gebauten Körper; ein anderer Stand (z. B. anderer
+    /// Maßstab) ist ein anderer Schlüssel und verwirft den alten Eintrag.
+    mesh_curvatures: HashMap<(BodyRef, u64), MeshCurvatures>,
 }
 
 /// Zuletzt protokollierte Zahlen (nur Änderungen werden protokolliert).
@@ -335,16 +340,40 @@ fn params_for(
 /// Eingaben für [`build_analysis`]: Netz, Körper (`None` bei Netzkörpern, deren Flächen keine
 /// Flächenparameter haben; die Krümmungskarte färbt sie mit der diskreten Krümmung ihrer Ecken,
 /// TP 10 Paket 3, P3-14) und Platz.
-fn analysis_bodies<'a>(bodies: &'a [Body], entries: &[(usize, u32)]) -> Vec<AnalysisBody<'a>> {
+///
+/// Die diskrete Krümmung ([`AnalysisBody::curvature`]) bekommen nur Netzkörper, deren Platz eine
+/// Krümmungskarte oder ein Minimalradius ist (`kinds[slot]`); sie kommt aus `cache` und wird
+/// dort bei Bedarf einmal gerechnet. Mit `None` als `cache` (Neufärben, Zählen) bleibt sie leer.
+fn analysis_bodies<'a>(
+    bodies: &'a [Body],
+    entries: &[(usize, u32)],
+    kinds: &[SurfaceKind],
+    mut cache: Option<&mut HashMap<(BodyRef, u64), MeshCurvatures>>,
+) -> Vec<AnalysisBody<'a>> {
     entries
         .iter()
         .filter_map(|&(i, slot)| {
             let b = bodies.get(i)?;
+            let needs = b.kind == BodyKind::Mesh
+                && matches!(
+                    kinds.get(slot as usize),
+                    Some(SurfaceKind::Curvature | SurfaceKind::MinRadius)
+                );
+            let curvature = match cache.as_deref_mut() {
+                Some(cache) if needs => Some(
+                    cache
+                        .entry((b.source, b.stamp))
+                        .or_insert_with(|| mesh_vertex_curvatures(&b.mesh))
+                        .clone(),
+                ),
+                _ => None,
+            };
             Some(AnalysisBody {
                 body: i,
                 mesh: &b.mesh,
                 solid: (b.kind != BodyKind::Mesh).then_some(&b.solid),
                 slot,
+                curvature,
             })
         })
         .collect()
@@ -414,7 +443,7 @@ fn counts_of(
             )
         })
         .collect();
-    now.degenerate_faces = analysis_bodies(&state.bodies, &curvature_entries)
+    now.degenerate_faces = analysis_bodies(&state.bodies, &curvature_entries, &kinds, None)
         .iter()
         .map(degenerate_curvature_faces)
         .sum();
@@ -432,12 +461,17 @@ fn rebuild(state: &mut AppState, key: SyncKey) {
         })
         .collect();
     let limits = state.zebra_memo.limits;
+    let kinds: Vec<SurfaceKind> = slots
+        .iter()
+        .map(|&o| def_of(state, o).map_or(SurfaceKind::Zebra, kind_of))
+        .collect();
+    let mut curvatures = std::mem::take(&mut state.zebra_memo.mesh_curvatures);
     let mut data = (!entries.is_empty()).then(|| {
         let (highlight, marked) = state.scene_marks();
         let styles = state.body_styles();
         let palette = state.scene_palette();
         build_analysis(
-            &analysis_bodies(&state.bodies, &entries),
+            &analysis_bodies(&state.bodies, &entries, &kinds, Some(&mut curvatures)),
             &highlight,
             &marked,
             &styles,
@@ -445,6 +479,13 @@ fn rebuild(state: &mut AppState, key: SyncKey) {
             &limits,
         )
     });
+    // Nur Einträge der gebauten Körper behalten (ein anderer Stand ist ein anderer Schlüssel).
+    let built: std::collections::HashSet<(BodyRef, u64)> = entries
+        .iter()
+        .filter_map(|&(i, _)| state.bodies.get(i).map(|b| (b.source, b.stamp)))
+        .collect();
+    curvatures.retain(|key, _| built.contains(key));
+    state.zebra_memo.mesh_curvatures = curvatures;
     // Zu groß für die Grafikkarte (P3-6): nur die Körper, die passen; die übrigen normal.
     let upload = data
         .as_ref()
@@ -525,7 +566,7 @@ fn restyle(state: &mut AppState) {
     let (highlight, marked) = state.scene_marks();
     let styles = state.body_styles();
     let palette = state.scene_palette();
-    let bodies = analysis_bodies(&state.bodies, &state.zebra_memo.entries);
+    let bodies = analysis_bodies(&state.bodies, &state.zebra_memo.entries, &[], None);
     if let Some(data) = state.analysis.as_mut() {
         restyle_analysis(
             Arc::make_mut(data),
