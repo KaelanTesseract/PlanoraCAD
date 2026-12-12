@@ -334,9 +334,11 @@ impl MeasureBodies {
 /// Was ein Klick an `cursor` (Pixel, Ursprung oben links im Viewport der Größe `viewport`) mit
 /// dem Filter `filter` wählt. Fangpunkte nur bei [`MeasureFilter::FaceEdgeVertex`] und
 /// `snap_on`: Ohne Taste wählt ein Klick innerhalb von [`PICK_VERTEX_PX`] eines Fangpunkts des
-/// Elements unter dem Zeiger oder einer Nachbarkante diesen Punkt; Strg nimmt zusätzlich den
-/// nächsten Fangpunkt des Elements unter dem Zeiger, egal wie weit, und Nachbarn bis
-/// [`SNAP_NEIGHBOUR_PX`]; Sichtbares geht Verdecktem vor ([`choose_snap`]); Umschalt nie einen. Netz-Körper werden immer als ganzer Körper gewählt (Spec §12.3).
+/// Elements unter dem Zeiger oder einer Nachbarkante diesen Punkt (Nachbarn bis
+/// [`PICK_VERTEX_PX`]); Strg nimmt zusätzlich den nächsten Fangpunkt des Elements unter dem
+/// Zeiger, egal wie weit, und Nachbarn bis [`SNAP_NEIGHBOUR_PX`] (12 px). Sichtbares geht
+/// Verdecktem vor ([`choose_snap`]); Umschalt nie einen. Netz-Körper werden immer als ganzer
+/// Körper gewählt (Spec §12.3).
 ///
 /// Bei offener Skizze (Task 8, Spec §12.1) gehen deren Punkte und Kurven über ihren eigenen
 /// Treffertest ([`crate::sketch_view::sketch_item_under`], wie ein Klick im Auswahlwerkzeug)
@@ -796,6 +798,9 @@ const SNAP_TIE_PX: f32 = 0.5;
 /// So viele gleich verteilte Punkte eines Kreises prüfen, ob seine Mitte sichtbar ist.
 const CIRCLE_VISIBILITY_SAMPLES: usize = 16;
 
+/// Spielraum (Pixel) zwischen der Kurve einer NURBS-Kante und ihrem Linienzug im Bild.
+const SNAP_CURVE_MARGIN_PX: f32 = 1.0;
+
 /// Ein Fangkandidat für die Wahl in [`choose_snap`]: Bildabstand zum Zeiger, ob der Punkt zu sehen
 /// ist, und seine Tiefe (Strahllänge vom Auge, kleiner = näher an der Kamera).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1024,7 +1029,41 @@ fn snapped_near(
         if b.kind == BodyKind::Mesh || state.is_body_hidden(body) {
             continue;
         }
+        // Zeilen je Kante, erst bei der ersten NURBS-Kante gebaut.
+        let mut lines_of: Option<HashMap<Id<Edge>, Vec<usize>>> = None;
         for edge in edges_near(&b.mesh, &state.camera, viewport, cursor, near, cuts) {
+            // Die Mitte einer NURBS-Kante kostet 512 Abtastungen. Alle ihre Fangpunkte liegen
+            // auf der Kante; kommt deren Linienzug dem Zeiger nicht nahe, entfällt sie.
+            let nurbs = solid_of(state, body)
+                .and_then(|s| s.edges.get(edge))
+                .is_some_and(|e| matches!(e.curve, Curve::Nurbs(_)));
+            if nurbs {
+                let lines = lines_of.get_or_insert_with(|| {
+                    let mut m: HashMap<Id<Edge>, Vec<usize>> = HashMap::new();
+                    for (i, l) in b.mesh.edge_lines.iter().enumerate() {
+                        m.entry(l.edge).or_default().push(i);
+                    }
+                    m
+                });
+                let close = lines.get(&edge).is_some_and(|ix| {
+                    ix.iter().any(|&i| {
+                        let pts = &b.mesh.edge_lines[i].points;
+                        let screen: Vec<Option<Vec2>> = pts
+                            .iter()
+                            .map(|p| state.camera.project(p.as_vec3(), viewport))
+                            .collect();
+                        screen.windows(2).any(|w| match (w[0], w[1]) {
+                            (Some(a), Some(c)) => {
+                                segment_distance(cursor, a, c).0 <= near + SNAP_CURVE_MARGIN_PX
+                            }
+                            _ => false,
+                        })
+                    })
+                });
+                if !close {
+                    continue;
+                }
+            }
             let r = EdgeRef { body, edge };
             let list = snap_candidates(state, &MeasureTarget::Edge(r));
             pool.add(list, near, Some(cuts), |k| edge_presence(state, r, k));

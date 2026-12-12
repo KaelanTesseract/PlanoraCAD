@@ -231,6 +231,7 @@ pub fn edges_near(
     }
     // Hülle je Kante (min, max); eine Kante kann aus mehreren Linienzügen bestehen.
     let mut hulls: Vec<(Id<Edge>, Vec2, Vec2)> = Vec::new();
+    let mut index: std::collections::HashMap<Id<Edge>, usize> = std::collections::HashMap::new();
     for line in &mesh.edge_lines {
         for &p in &line.points {
             if cuts.cuts(p) {
@@ -242,12 +243,21 @@ pub fn edges_near(
             if !s.is_finite() {
                 continue;
             }
-            match hulls.iter_mut().find(|h| h.0 == line.edge) {
-                Some(h) => {
-                    h.1 = h.1.min(s);
-                    h.2 = h.2.max(s);
+            // Die Punkte einer Kante liegen in `edge_lines` zusammenhängend: meist ist es die
+            // zuletzt begonnene Hülle; sonst gibt der Index (O(1)) die frühere.
+            let slot = match hulls.last() {
+                Some(h) if h.0 == line.edge => Some(hulls.len() - 1),
+                _ => index.get(&line.edge).copied(),
+            };
+            match slot {
+                Some(i) => {
+                    hulls[i].1 = hulls[i].1.min(s);
+                    hulls[i].2 = hulls[i].2.max(s);
                 }
-                None => hulls.push((line.edge, s, s)),
+                None => {
+                    index.insert(line.edge, hulls.len());
+                    hulls.push((line.edge, s, s));
+                }
             }
         }
     }
