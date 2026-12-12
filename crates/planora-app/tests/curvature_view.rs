@@ -316,6 +316,7 @@ fn preview_of_each_dialog_wins() {
     a.app.ws_mut().active_tab_mut().curvature_map_dialog = Some(CurvatureMapDialog {
         def: CurvatureDef::new(keys_a.clone()),
         editing: None,
+        gone_message: None,
     });
     a.settle(1);
     assert_eq!(a.owner(0), Some(Owner::Preview));
@@ -329,6 +330,7 @@ fn preview_of_each_dialog_wins() {
     a.app.ws_mut().active_tab_mut().curvature_map_dialog = Some(CurvatureMapDialog {
         def: CurvatureDef::new(keys_ab.clone()),
         editing: Some(c),
+        gone_message: None,
     });
     a.settle(1);
     assert_eq!(a.owner(0), Some(Owner::Preview));
@@ -340,6 +342,7 @@ fn preview_of_each_dialog_wins() {
     a.app.ws_mut().active_tab_mut().min_radius_dialog = Some(MinRadiusDialog {
         def: MinRadiusDef::new(keys_ab),
         editing: None,
+        gone_message: None,
     });
     a.settle(1);
     assert_eq!(a.owner(0), Some(Owner::Preview));
@@ -350,6 +353,7 @@ fn preview_of_each_dialog_wins() {
     a.app.ws_mut().active_tab_mut().min_radius_dialog = Some(MinRadiusDialog {
         def: MinRadiusDef::new(Vec::new()),
         editing: Some(m),
+        gone_message: None,
     });
     a.settle(1);
     assert_eq!(

@@ -632,9 +632,10 @@ fn row_edit_opens_the_comb_window_in_one_step_and_own_glyph() {
     );
 }
 
-/// Die bearbeitete Analyse verschwindet, während ihr Fenster offen ist: Fenster zu, Meldung.
+/// Die bearbeitete Analyse verschwindet, während ihr Fenster offen ist: Das Fenster bleibt,
+/// bearbeitet nichts mehr (OK legt neu an) und zeigt eine Hinweiszeile.
 #[test]
-fn edited_analysis_gone_closes_with_message() {
+fn edited_analysis_gone_keeps_the_window() {
     let mut a = App::cubes("planora-kamm-weg");
     let e = nth_edge(a.st(), 0, 0);
     let id = a.make(&[(0, e)]);
@@ -642,14 +643,22 @@ fn edited_analysis_gone_closes_with_message() {
     a.settle(2);
     assert_eq!(a.dialog().map(|d| d.editing), Some(Some(id)));
     a.state().document.delete_analysis(id);
-    a.settle(2);
-    assert!(a.dialog().is_none(), "window closed");
-    assert!(a.st().comb_preview.is_none() && a.st().comb_pick.is_none());
-    assert_eq!(a.st().message, Some(tr("comb-gone")));
+    let f = a.settle(2);
+    let d = a.dialog().expect("window stays open");
+    assert_eq!(d.editing, None);
+    assert_eq!(d.def.edges.len(), 1, "inputs kept");
+    assert!(f.has(&tr("analysis-gone-recreate")), "{:?}", f.all());
     assert_eq!(
-        tr("comb-gone"),
-        "Die Krümmungskammanalyse gibt es nicht mehr; die Eingaben wurden verworfen."
+        tr("analysis-gone-recreate"),
+        "Die Analyse wurde rückgängig gemacht. OK legt sie neu an."
     );
+    assert_eq!(
+        a.st().comb_preview.as_ref().map(|p| p.editing),
+        Some(None),
+        "preview stays, as a new analysis"
+    );
+    a.click_text(&tr("analysis-ok"));
+    assert_eq!(a.analyses().len(), 1, "OK creates it again");
 }
 
 /// Zurückrollen nimmt eine der Kanten weg: Die übrigen zeichnen weiter, die Zeile warnt.

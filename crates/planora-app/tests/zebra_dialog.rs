@@ -686,10 +686,10 @@ fn row_warns_when_no_body_is_left() {
 }
 
 /// Die bearbeitete Analyse verschwindet, während ihr Fenster offen ist (Rückgängig ihres
-/// Anlegens oder Löschen): Das Fenster schließt, die Eingaben sind verworfen und die
-/// Statuszeile sagt es, statt still zu schließen.
+/// Anlegens oder Löschen): Das Fenster bleibt mit seinen Eingaben offen, bearbeitet nichts mehr
+/// (OK legt neu an) und sagt es in einer Hinweiszeile; die Vorschau zeichnet weiter.
 #[test]
-fn edited_analysis_gone_closes_the_window_with_a_message() {
+fn edited_analysis_gone_keeps_the_window() {
     // Rückgängig nimmt das Anlegen zurück.
     let mut a = App::cubes("planora-zebra-weg-rueckgaengig", 2);
     let id = a.make(&[0]);
@@ -698,12 +698,17 @@ fn edited_analysis_gone_closes_the_window_with_a_message() {
     a.dialog_mut().set_repetitions(7);
     a.settle(1);
     a.app.ws_mut().active_tab_mut().undo().unwrap();
-    a.settle(2);
+    let f = a.settle(2);
     assert!(a.analyses().is_empty());
-    assert!(a.dialog().is_none(), "window closed");
-    assert!(a.st().zebra_preview.is_none() && a.st().zebra_pick.is_none());
-    assert_eq!(a.st().message, Some(tr("zebra-gone")));
-    assert!(draw(a.st()).is_none(), "the discarded inputs draw nothing");
+    let d = a.dialog().expect("window stays open");
+    assert_eq!(d.editing, None);
+    assert_eq!(d.def.repetitions, 7, "inputs kept");
+    assert!(f.has(&tr("analysis-gone-recreate")), "{:?}", f.all());
+    assert_eq!(a.st().message, None, "no status message");
+    let p = a.st().zebra_preview.as_ref().expect("preview stays");
+    assert_eq!(p.editing, None);
+    assert_eq!(owner_of(a.st(), 0), Some(Owner::Preview));
+    assert_eq!(draw(a.st()).unwrap().data.bodies, vec![0]);
 
     // Löschen aus dem Dokument, während das Fenster offen ist.
     let mut a = App::cubes("planora-zebra-weg-geloescht", 2);
@@ -712,16 +717,16 @@ fn edited_analysis_gone_closes_the_window_with_a_message() {
     a.settle(2);
     assert_eq!(a.dialog().map(|d| d.editing), Some(Some(id)));
     a.state().document.delete_analysis(id);
-    a.settle(2);
-    assert!(a.dialog().is_none());
-    assert_eq!(a.st().message, Some(tr("zebra-gone")));
+    let f = a.settle(2);
+    assert_eq!(a.dialog().map(|d| d.editing), Some(None));
+    assert!(f.has(&tr("analysis-gone-recreate")), "{:?}", f.all());
+    a.click_text(&tr("analysis-ok"));
+    assert_eq!(a.analyses().len(), 1, "OK creates it again");
 
-    // Ein neues Fenster (keine bearbeitete Analyse) bleibt davon unberührt.
-    a.state().message = None;
-    a.open_via_menu(&[0]);
-    a.settle(2);
+    // Ein neues Fenster (keine bearbeitete Analyse) zeigt keinen Hinweis.
+    let f = a.open_via_menu(&[0]);
     assert!(a.dialog().is_some());
-    assert_eq!(a.st().message, None);
+    assert!(!f.has(&tr("analysis-gone-recreate")), "{:?}", f.all());
 }
 
 /// Review Focus 1: ein Körper des offenen Fensters wird gelöscht.
@@ -861,7 +866,11 @@ fn def_on(s: &AppState, bodies: &[usize], repetitions: u32) -> ZebraDef {
 /// Offenes Fenster mit den Eingaben `def` (neu oder Bearbeiten von `editing`); es schreibt die
 /// Vorschau im nächsten Bild.
 fn window(a: &mut App, editing: Option<u32>, def: ZebraDef) {
-    a.app.ws_mut().active_tab_mut().zebra_dialog = Some(ZebraDialog { def, editing });
+    a.app.ws_mut().active_tab_mut().zebra_dialog = Some(ZebraDialog {
+        def,
+        editing,
+        gone_message: None,
+    });
 }
 
 #[test]

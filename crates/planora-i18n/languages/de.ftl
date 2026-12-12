@@ -4731,6 +4731,7 @@ analysis-pick-bodies = Körper in der Ansicht oder im Browser anklicken.
 analysis-remove = Entfernen
 analysis-ok = OK
 analysis-body-gone = (Körper nicht mehr vorhanden)
+analysis-gone-recreate = Die Analyse wurde rückgängig gemacht. OK legt sie neu an.
 analysis-no-bodies = Keine Körper mehr vorhanden
 analysis-limit-reached = Es gibt schon { $max } Analysen; mehr gehen nicht.
 draft-direction-gone = Richtung fehlt
@@ -4918,7 +4919,6 @@ zebra-opacity = Deckkraft
 zebra-fix = Streifen fixieren
 zebra-high-quality = Hohe Qualität
 zebra-approx = Diese Grafikkarte unterstützt die genaue Darstellung nicht; die Streifen sind genähert.
-zebra-gone = Die Zebra-Analyse gibt es nicht mehr; die Eingaben wurden verworfen.
 tree-zebra-hint = Zebra-Analyse: Klick wählt sie; Doppelklick öffnet „Bearbeiten“; Rechtsklick zeigt weitere Befehle.
 undo-zebra-add = Zebra-Analyse anlegen
 undo-zebra-edit = Zebra-Analyse bearbeiten
@@ -4940,7 +4940,6 @@ analysis-opacity = Deckkraft
 analysis-high-quality = Hohe Qualität
 curvature-vertex-fallback = Diese Grafikkarte zeigt die Krümmung vereinfacht aus den Netzecken.
 curvature-mesh-bodies = Netzkörper haben keine Flächengleichung und erscheinen grau.
-curvature-gone = Die Krümmungskarte gibt es nicht mehr; die Eingaben wurden verworfen.
 tree-curvature-hint = Krümmungskarte: Klick wählt sie; Doppelklick öffnet „Bearbeiten“; Rechtsklick zeigt weitere Befehle.
 ## Befehl „Minimalradius“ (Prüfen, 10f)
 menu-inspect-min-radius = Minimalradius …
@@ -4950,7 +4949,6 @@ min-radius-tool = Größter Werkzeugradius
 min-radius-min = Minimalradius
 min-radius-sharp = Scharfe Kanten
 min-radius-smallest = Kleinster Radius
-min-radius-gone = Die Minimalradius-Analyse gibt es nicht mehr; die Eingaben wurden verworfen.
 tree-min-radius-hint = Minimalradius-Analyse: Klick wählt sie; Doppelklick öffnet „Bearbeiten“; Rechtsklick zeigt weitere Befehle.
 undo-curvature-add = Krümmungskarte anlegen
 undo-curvature-edit = Krümmungskarte bearbeiten
@@ -4975,7 +4973,6 @@ draft-start = Start
 draft-stop = Stopp
 draft-tolerance = Toleranzzone
 draft-pick-direction = Kante, Fläche, Ebene oder Grundebene in der Ansicht anklicken, oder eine Grundebene bzw. Achse im Ordner „Ursprung“.
-draft-gone = Die Entformschräge-Analyse gibt es nicht mehr; die Eingaben wurden verworfen.
 tree-draft-hint = Entformschräge-Analyse: Klick wählt sie; Doppelklick öffnet „Bearbeiten“; Rechtsklick zeigt weitere Befehle.
 tree-direction-pick-hint = Ein Klick übernimmt sie als Richtung in das offene Fenster.
 
@@ -4988,7 +4985,6 @@ access-sides = Richtung ändern
 access-one = Richtung 1
 access-flipped = Richtung 2 (umgekehrt)
 access-both = Beide
-access-gone = Die Zugänglichkeitsanalyse gibt es nicht mehr; die Eingaben wurden verworfen.
 tree-access-hint = Zugänglichkeitsanalyse: Klick wählt sie; Doppelklick öffnet „Bearbeiten“; Rechtsklick zeigt weitere Befehle.
 
 ## Befehl „Isokurvenanalyse“ (Prüfen, 10h)
@@ -5006,7 +5002,6 @@ iso-curves = Isokurven
 iso-combs = Krümmungskämme
 iso-mesh-only = Nur für Körper mit Flächen
 iso-too-many-faces = Höchstens 1000 Flächen
-iso-gone = Die Isokurvenanalyse gibt es nicht mehr; die Eingaben wurden verworfen.
 
 ## Befehl „Krümmungskammanalyse“ (Prüfen, 10h)
 menu-inspect-comb = Krümmungskammanalyse …
@@ -5019,4 +5014,3 @@ comb-edges-count = { $count ->
    *[other] { $count } Kanten gewählt
 }
 comb-too-many-edges = Höchstens 1000 Kanten
-comb-gone = Die Krümmungskammanalyse gibt es nicht mehr; die Eingaben wurden verworfen.

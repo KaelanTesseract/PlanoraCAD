@@ -18,6 +18,8 @@ mod access_dialog;
 mod access_layers;
 #[path = "addins_window.rs"]
 mod addins_window;
+#[path = "analysis_undo.rs"]
+mod analysis_undo;
 #[path = "app_perf_timing.rs"]
 mod app_perf_timing;
 #[path = "appearance_dialog.rs"]

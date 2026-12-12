@@ -76,6 +76,9 @@ pub struct IsoDialog {
     pub def: IsocurveDef,
     pub comb_form: CombDef,
     pub editing: Option<u32>,
+    /// Hinweiszeile, nachdem die bearbeitete Analyse verschwunden ist
+    /// ([`crate::inspect_windows::edited_gone`]).
+    pub gone_message: Option<String>,
 }
 
 // ---- Ziele ------------------------------------------------------------------------------------
@@ -195,6 +198,7 @@ impl IsoDialog {
             def: IsocurveDef::new(targets),
             comb_form: CombDef::default(),
             editing: None,
+            gone_message: None,
         }
     }
 
@@ -204,6 +208,7 @@ impl IsoDialog {
             comb_form: def.comb.unwrap_or_default(),
             def,
             editing: Some(id),
+            gone_message: None,
         }
     }
 
@@ -347,6 +352,7 @@ impl IsoDialog {
     /// Zeigt das Fenster; liefert `Some(true)` bei OK, `Some(false)` bei Abbrechen und `None`,
     /// solange es offen bleibt. `spots`: die aufgelösten Ziele (für die Namen der Liste).
     fn show(&mut self, ctx: &egui::Context, state: &AppState, spots: &[Spot]) -> Option<bool> {
+        let gone_message = self.gone_message.clone();
         let rows: Vec<String> = self
             .def
             .targets
@@ -423,6 +429,7 @@ impl IsoDialog {
                             );
                         });
                     }
+                    crate::inspect_windows::show_gone_hint(ui, gone_message.as_deref());
                     if !popup_open && crate::dialog::escape_pressed(ui, true) {
                         esc = true;
                     }
@@ -690,8 +697,8 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
         close(tab);
         return;
     }
-    // Die bearbeitete Analyse gibt es nicht mehr (Rückgängig, gelöscht): Fenster zu, Eingaben
-    // verworfen, mit Meldung in der Statuszeile statt still.
+    // Die bearbeitete Analyse gibt es nicht mehr (Rückgängig, gelöscht): Das Fenster bleibt mit
+    // seinen Eingaben offen und legt bei OK neu an; die Vorschau folgt dem neuen Stand.
     let gone = dialog.editing.is_some_and(|id| {
         tab.state
             .document
@@ -700,9 +707,7 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
             .is_none()
     });
     if gone {
-        close(tab);
-        tab.state.message = Some(tr!("iso-gone"));
-        return;
+        crate::inspect_windows::edited_gone(&mut dialog.editing, &mut dialog.gone_message);
     }
     // Klicks aus Ansicht und Browser.
     let clicks = tab

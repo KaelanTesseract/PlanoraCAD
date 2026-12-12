@@ -56,6 +56,9 @@ pub struct CombPick {
 pub struct CombDialog {
     pub def: CombAnalysisDef,
     pub editing: Option<u32>,
+    /// Hinweiszeile, nachdem die bearbeitete Analyse verschwunden ist
+    /// ([`crate::inspect_windows::edited_gone`]).
+    pub gone_message: Option<String>,
 }
 
 /// Körperindex und Kante, auf die `r` verweist.
@@ -85,6 +88,7 @@ impl CombDialog {
         CombDialog {
             def: CombAnalysisDef::new(edges),
             editing: None,
+            gone_message: None,
         }
     }
 
@@ -93,6 +97,7 @@ impl CombDialog {
         CombDialog {
             def,
             editing: Some(id),
+            gone_message: None,
         }
     }
 
@@ -188,6 +193,7 @@ impl CombDialog {
     /// Zeigt das Fenster; liefert `Some(true)` bei OK, `Some(false)` bei Abbrechen und `None`,
     /// solange es offen bleibt.
     fn show(&mut self, ctx: &egui::Context) -> Option<bool> {
+        let gone_message = self.gone_message.clone();
         let (mut ok, mut cancel, mut esc) = (false, false, false);
         let mut open = true;
         let popup_open = egui::Popup::is_any_open(ctx);
@@ -221,6 +227,7 @@ impl CombDialog {
                                 .max_decimals(2),
                         );
                     });
+                    crate::inspect_windows::show_gone_hint(ui, gone_message.as_deref());
                     if !popup_open && crate::dialog::escape_pressed(ui, true) {
                         esc = true;
                     }
@@ -450,8 +457,8 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
         close(tab);
         return;
     }
-    // Die bearbeitete Analyse gibt es nicht mehr (Rückgängig, gelöscht): Fenster zu, Eingaben
-    // verworfen, mit Meldung in der Statuszeile statt still.
+    // Die bearbeitete Analyse gibt es nicht mehr (Rückgängig, gelöscht): Das Fenster bleibt mit
+    // seinen Eingaben offen und legt bei OK neu an; die Vorschau folgt dem neuen Stand.
     let gone = dialog.editing.is_some_and(|id| {
         tab.state
             .document
@@ -460,9 +467,7 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
             .is_none()
     });
     if gone {
-        close(tab);
-        tab.state.message = Some(tr!("comb-gone"));
-        return;
+        crate::inspect_windows::edited_gone(&mut dialog.editing, &mut dialog.gone_message);
     }
     // Klicks aus der Ansicht.
     let clicks = tab
