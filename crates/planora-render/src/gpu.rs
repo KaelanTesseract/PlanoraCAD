@@ -159,6 +159,13 @@ pub fn access_step_within(
     }
 }
 
+/// Ob die Zugänglichkeit ruht: keine Karten mit Ebenen zu zeichnen und keine Textur (mehr).
+/// Dann sind ein gemerkter Speicherfehler und die gesenkte Ebenengrenze zu vergessen, damit der
+/// nächste Versuch frisch beginnt.
+pub fn access_bookkeeping_idle(maps: Option<&AccessMaps>, texture_layers: Option<u32>) -> bool {
+    maps.is_none_or(|m| m.layers.is_empty()) && texture_layers.is_none()
+}
+
 /// Legt die Kartentextur neu an: die alte (`old`) gibt `release` vorher frei (Textur und die
 /// Bind-Gruppe, die sie hält), im selben Bild, damit ihr Speicher dem neuen Versuch `create`
 /// schon zur Verfügung steht (P3-18).
@@ -690,16 +697,23 @@ impl GpuScene {
     }
 
     /// Gibt die Kartentextur frei und vergisst ihren Schlüssel: dieselben Karten entstehen im
-    /// nächsten Bild der Modellansicht neu. Ein Speicherfehler bleibt gemerkt (nur ein neuer
-    /// Versuch, [`access_attempt`]). Die Analyse bleibt hochgeladen (ihre Bind-Gruppe bindet
-    /// danach den Platzhalter).
+    /// nächsten Bild der Modellansicht neu. Ein gemerkter Speicherfehler und die gesenkte
+    /// Ebenengrenze werden vergessen: der nächste Versuch beginnt frisch. Die Analyse bleibt
+    /// hochgeladen (ihre Bind-Gruppe bindet danach den Platzhalter).
     pub fn release_access_maps(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        self.reset_access_bookkeeping();
         if self.access_maps.is_none() && self.access_key.is_none() {
             return;
         }
         self.drop_access_texture(queue);
         // Die Bind-Gruppe hielte die Textur sonst am Leben.
         self.rebind_analysis(device);
+    }
+
+    /// Vergisst den Speicherfehler der Karten und senkt die Ebenengrenze nicht mehr.
+    fn reset_access_bookkeeping(&mut self) {
+        self.access_failed = None;
+        self.access_layer_limit = MAX_ACCESS_LAYERS;
     }
 
     /// Kartentextur und Schlüssel weg, Uniform auf 0 (die Bind-Gruppe baut der Aufrufer neu).
@@ -1246,6 +1260,10 @@ impl GpuScene {
         maps: Option<&AccessMaps>,
     ) -> (bool, Option<wgpu::CommandBuffer>) {
         let have_layers = self.access_maps.as_ref().map(|t| t.layers);
+        if access_bookkeeping_idle(maps, have_layers) {
+            // Nichts zu zeichnen und keine Textur (Zweig ohne Karten): frisch beginnen.
+            self.reset_access_bookkeeping();
+        }
         let attempt =
             maps.map(|m| access_attempt(self.access_failed.as_ref(), m.key, Instant::now()));
         if attempt == Some(AccessAttempt::Skip) {
@@ -1265,9 +1283,8 @@ impl GpuScene {
             (AccessStep::Nothing, _) | (AccessStep::Render { .. }, None) => (false, None),
             (AccessStep::Release, _) => {
                 self.drop_access_texture(queue);
-                self.access_failed = None;
                 // Ohne Karten darf der nächste Versuch wieder alle Ebenen anlegen.
-                self.access_layer_limit = MAX_ACCESS_LAYERS;
+                self.reset_access_bookkeeping();
                 (true, None)
             }
             (AccessStep::Render { create }, Some(maps)) => {
@@ -2059,6 +2076,23 @@ mod tests {
         }
         // Neue Karten (anderer Schlüssel): normal versuchen.
         assert_eq!(access_attempt(Some(&failed), 2, t0), AccessAttempt::Try);
+    }
+
+    // Prüfbericht Minor 6: Ohne gezeichnete Karten und ohne Textur sind Fehlschlag und gesenkte
+    // Ebenengrenze zu vergessen; mit Karten oder Textur nicht.
+    #[test]
+    fn access_bookkeeping_resets_only_when_idle() {
+        use super::{AccessMaps, access_bookkeeping_idle};
+        let empty = AccessMaps {
+            key: 1,
+            layers: Vec::new(),
+        };
+        // Keine Karten, keine Textur: zurücksetzen.
+        assert!(access_bookkeeping_idle(None, None));
+        // Karten ohne Ebenen zählen als „nichts zu zeichnen“.
+        assert!(access_bookkeeping_idle(Some(&empty), None));
+        // Noch eine Textur da: das Freigeben erledigt der Zweig `Release`.
+        assert!(!access_bookkeeping_idle(None, Some(2)));
     }
 
     // TP 10 Paket 3 Task 11 (P3-18): Der zweite Fehlschlag zeigt „Erneut versuchen“ und beendet

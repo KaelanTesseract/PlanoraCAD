@@ -29,6 +29,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 - Entformschräge: Die Toleranz ist jetzt wie in Fusion ein Versatz zum Winkel (vorgegeben 0,5°, einstellbar von 0 bis 5°), und die Toleranzanzeige ist für neue Analysen eingeschaltet. Winkel kannst du nur noch bis ±15° eingeben. Ältere Dateien behalten ihre Werte.
 - Isokurven und Krümmungskamm: Neue Analysen starten mit 5 Linien je Richtung, Dichte 50, Maßstab 1, ohne Kämme und mit „U und V“. Gespeicherte Analysen behalten ihre Werte.
+- Krümmungskamm: Ein Maßstab von 0 ist jetzt erlaubt. Ältere Programmversionen lassen solche Analysen beim Öffnen einer Datei weg und weisen darauf hin.
 - Isokurven und Krümmungskamm bleiben auch mit 1000 Flächen und Kanten flüssig; das Zeichnen der geraden Linien dauert nicht mehr 60, sondern unter 1 Millisekunde je Bild.
 - Minimalradius: Ein spitzer Kegel meldet „scharf“ statt 0 mm. Bei Freiformflächen prüft das Programm den kleinsten Radius jetzt mit einer Schranke nach, statt nur zu probieren.
 - Zebra und Krümmungskarte: Am Pol einer Kugel oder an einer Kegelspitze entstehen keine grauen Stellen mehr, und die Streifen laufen dort durch, wo die Spiegelung genau nach oben zeigt.

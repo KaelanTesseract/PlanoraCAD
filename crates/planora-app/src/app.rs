@@ -45,7 +45,7 @@ use planora_kernel::BoolOp;
 use planora_plugin_host::command_places::CommandPlace;
 use planora_project::config::WindowState;
 use planora_render::ViewFace;
-use planora_render::gpu::{GpuScene, access_repaint_after};
+use planora_render::gpu::{AccessAttempt, GpuScene, access_attempt, access_repaint_after};
 use planora_update::Update;
 use planora_update::check::{CheckOutcome, HttpSource, NetError, ReleaseSource, due};
 use planora_update::install::{
@@ -630,6 +630,11 @@ impl PlanoraApp {
             && let Some(after) = access_repaint_after(failure.as_ref(), maps.key)
         {
             ctx.request_repaint_after(after);
+            // Der eine neue Versuch läuft im Malen dieses Bildes: gleich danach noch ein Bild,
+            // damit ein erneuter Fehlschlag den Knopf sofort zeigt und nicht erst nach 5 s.
+            if access_attempt(failure.as_ref(), maps.key, Instant::now()) == AccessAttempt::Retry {
+                ctx.request_repaint();
+            }
         }
     }
 

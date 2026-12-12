@@ -202,6 +202,8 @@ impl AccessDialog {
                     );
                     if ui.button(tr!("analysis-retry")).clicked() {
                         crate::access_layers::request_retry(state);
+                        // Sofort neu zeichnen: sonst käme ein erneuter Fehlschlag erst nach 5 s.
+                        ui.ctx().request_repaint();
                     }
                 }
             },

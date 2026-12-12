@@ -119,7 +119,7 @@ Zusatzpunkte nach der Lücken-Regel (10h):
 
 | Quelle (Datei:Zeile) | Kurztext | Paket-Punkt | Status |
 |---|---|---|---|
-| Bericht Task 3, Bedenken (vorbestehend, nicht Teil von P3-2) | Ein Spindeltorus, der die Achse berührt, bekommt keine V-Isolinien, weil `pole_vs` den Torus nicht kennt; ein Eintrag `±acos(−major/minor)` wäre nötig, `pole_vs` wird aber von Boolean, Blend und STEP-Import genutzt | Z-10h-1 | verschoben (Folgearbeit, Z-10h-1): eigener Kernel-Punkt, in `offene-punkte.md` unter Isokurven (10h) als „offen (Folgearbeit)“ geführt |
+| Bericht Task 3, Bedenken (vorbestehend, nicht Teil von P3-2) | Ein Spindeltorus, der die Achse berührt, bekommt keine V-Isolinien, weil `pole_vs` den Torus nicht kennt; ein Eintrag `±acos(−major/minor)` wäre nötig, `pole_vs` wird aber von Boolean, Blend und STEP-Import genutzt | Z-10h-1 | verschoben (Folgearbeit, Z-10h-1): eigener Kernel-Punkt, in `offene-punkte.md` unter Isokurven (10h) ebenfalls als „verschoben (Folgearbeit, Z-10h-1)“ geführt |
 
 ## In Fusion nachsehen
 
@@ -164,8 +164,10 @@ Belegt (so gebaut): F2 (keine Skizzenlinien als Richtung), F3 (Toleranz der Entf
   - Worauf achten: Menü „Prüfen“: Zebra, Krümmungskarte, Minimalradius, Entformschräge, Zugänglichkeit, Isokurven und Krümmungskamm haben je ein eigenes Symbol, passend zum Browser, in hellem und dunklem Aussehen und in beiden Schriftgrößen scharf und ohne den Text zu berühren.
 - [ ] Krümmung auf Netzkörpern statt Grau (P3-14)
   - Worauf achten: STL-Netzkörper mit der Krümmungskarte (Gauß und Hauptkrümmungen): Verlauf statt Grau; nur an offenen Rändern oder scharfen Ecken darf es grau bleiben. Ein Körper ohne Rand (zum Beispiel eine Kugel aus Dreiecken) zeigt ein glattes Bild ohne Dreiecksmuster.
-- [ ] Zugänglichkeit: Richtung, Toleranz, Verdeckung, Tiefenkarten (P3-16, P3-17)
-  - Worauf achten: Richtung wählen (Fläche, Kante, Ursprungsebene), „Umkehren“ und „Beide“; ein nicht gewählter sichtbarer Körper im Weg verdeckt (F5, mit Fusion vergleichen); neun sichtbare Analysen: die neunte ist grau mit Hinweis. Entformschräge: Toleranz ist ein Versatz zum Winkel (Vorgabe 0,5°, Felder 0 bis 5°), Toleranzanzeige bei neuen Analysen an, Winkel nur bis ±15° eingebbar; eine ältere Datei behält ihre Werte. Vorzeichen: Oberseite eines Quaders gegen die Richtung nach oben ist +90°.
+- [ ] Zugänglichkeit: Richtung, Verdeckung, Tiefenkarten (P3-16, P3-17)
+  - Worauf achten: Richtung wählen (Fläche, Kante, Ursprungsebene), „Umkehren“ und „Beide“; ein nicht gewählter sichtbarer Körper im Weg verdeckt (F5, mit Fusion vergleichen); neun sichtbare Analysen: die neunte ist grau mit Hinweis.
+- [ ] Entformschräge: Toleranz, Winkelfelder, Vorzeichen (F3, S-10g-1)
+  - Worauf achten: Toleranz ist ein Versatz zum Winkel (Vorgabe 0,5°, Felder 0 bis 5°), Toleranzanzeige bei neuen Analysen an, Winkel nur bis ±15° eingebbar; eine ältere Datei behält ihre Werte. Vorzeichen bei Zugrichtung nach oben: die Oberseite eines Quaders zeigt +90°.
 - [ ] Knopf „Erneut versuchen“ nach zu wenig Grafikspeicher (P3-18)
   - Worauf achten: Wenig Grafikspeicher lässt sich kaum erzwingen. Sichtprüfung: Knopf im Fenster und Eintrag im Kontextmenü der Zeile sind da; Näheres im nächsten Kästchen. Beim Minimalradius: nach einem Fehlschlag zeigt das Fenster „Erneut versuchen“ neben dem Wert.
 - [ ] Isokurven-Vorgaben und Mindestlänge der Zähne (P3-19)

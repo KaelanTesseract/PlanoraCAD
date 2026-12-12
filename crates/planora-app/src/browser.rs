@@ -2907,6 +2907,8 @@ fn analyses(ui: &mut egui::Ui, state: &AppState, read_only: bool, action: &mut O
                 && ui.button(tr!("analysis-retry")).clicked()
             {
                 crate::access_layers::request_retry(state);
+                // Sofort neu zeichnen: sonst käme ein erneuter Fehlschlag erst nach 5 s.
+                ui.ctx().request_repaint();
                 ui.close();
             }
             ui.add_enabled_ui(!read_only, |ui| {

@@ -363,7 +363,14 @@ fn clip_path(path: &[DVec3], closed: bool, cut: (DVec3, DVec3)) -> Vec<Vec<DVec3
     }
     pieces.retain(|piece| piece.len() >= 2);
     // Geschlossen und am Anfang (= Ende) nicht geschnitten: letztes und erstes Stück verbinden.
-    if closed && pieces.len() >= 2 && path.first().is_some_and(|&p| side(p) <= 0.0) {
+    // Nur, wenn das erste Stück wirklich am Anfang beginnt und das letzte am Ende endet; fiel das
+    // erste Stück weg (zu kurz), wäre ein mittleres Stück sonst falsch angehängt.
+    if closed
+        && pieces.len() >= 2
+        && path.first().is_some_and(|&p| side(p) <= 0.0)
+        && pieces[0].first() == path.first()
+        && pieces.last().and_then(|p| p.last()) == path.last()
+    {
         let first = pieces.remove(0);
         let last = pieces.last_mut().expect("at least one piece left");
         last.extend(first.into_iter().skip(1));
@@ -476,12 +483,27 @@ fn missing_memoized(state: &AppState, a: &Analysis) -> usize {
         return *n;
     }
     let n = missing_targets(state, a);
-    // Gelöschte Analysen sollen den Speicher nicht dauerhaft füllen.
-    if memo.len() > 256 {
-        memo.clear();
-    }
+    trim_missing_memo(&mut memo, state.bodies_revision, |id| {
+        state.document.analysis(id).is_some()
+    });
     memo.insert(a.id, (state.bodies_revision, def, n));
     n
+}
+
+/// Ab dieser Zahl Einträge kürzt [`trim_missing_memo`] das Memo.
+const MISSING_MEMO_LIMIT: usize = 256;
+
+/// Kürzt das Memo ab [`MISSING_MEMO_LIMIT`] Einträgen auf die veralteten (anderer Stand der
+/// Körper) und die gelöschten Analysen (`alive` ist falsch); die gültigen bleiben, damit das
+/// Memo auch bei sehr vielen ausgeblendeten Analysen wirkt.
+fn trim_missing_memo(
+    memo: &mut std::collections::HashMap<u32, MissingMemo>,
+    revision: u64,
+    alive: impl Fn(u32) -> bool,
+) {
+    if memo.len() > MISSING_MEMO_LIMIT {
+        memo.retain(|&id, (rev, _, _)| *rev == revision && alive(id));
+    }
 }
 
 /// Hinweis der Zeile der Analyse `id`: „Ziel nicht gefunden“, sonst leer.
@@ -547,5 +569,112 @@ pub fn strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeVertex>)
         for hull in &d.comb.hulls {
             push_path(out, view, hull, theme::COMB_HULL_WIDTH, comb_color);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Abstand von der Ebene, positiv auf der weggeschnittenen Seite.
+    fn dist(p: DVec3, cut: (DVec3, DVec3)) -> f64 {
+        (p - cut.0).dot(cut.1)
+    }
+
+    /// Kreis in der XY-Ebene als geschlossener Zug (erster Punkt am Ende wiederholt).
+    fn circle(n: usize) -> Vec<DVec3> {
+        let mut pts: Vec<DVec3> = (0..n)
+            .map(|k| {
+                let a = std::f64::consts::TAU * k as f64 / n as f64;
+                DVec3::new(a.cos(), a.sin(), 0.0)
+            })
+            .collect();
+        pts.push(pts[0]);
+        pts
+    }
+
+    // Prüfbericht Minor 3: Ein geschlossener Kreis, von einer schrägen Ebene geschnitten, bleibt
+    // ein einziges Stück; beide Enden liegen auf der Ebene, keine Strecke liegt auf der
+    // weggeschnittenen Seite.
+    #[test]
+    fn clip_path_closed_circle_oblique_plane_is_one_piece() {
+        let cut = (
+            DVec3::new(0.5, 0.0, 0.0),
+            DVec3::new(-1.0, 0.3, 0.2).normalize(),
+        );
+        let path = circle(64);
+        let pieces = clip_path(&path, true, cut);
+        assert_eq!(pieces.len(), 1, "one piece across the closed start");
+        let piece = &pieces[0];
+        assert!(dist(piece[0], cut).abs() < 1e-6, "start on the plane");
+        assert!(
+            dist(*piece.last().unwrap(), cut).abs() < 1e-6,
+            "end on the plane"
+        );
+        for w in piece.windows(2) {
+            assert!(
+                dist((w[0] + w[1]) * 0.5, cut) <= 1e-6,
+                "segment midpoint on the cut-away side"
+            );
+        }
+    }
+
+    // Randfall: Der Anfangspunkt liegt genau am Rand der Toleranz, das erste Stück hat nur einen
+    // Punkt und fällt weg. Das mittlere Stück darf dann nicht ans Ende gehängt werden.
+    #[test]
+    fn clip_path_start_on_plane_does_not_join_wrong_piece() {
+        let cut = (DVec3::ZERO, DVec3::new(0.0, 1.0, 0.0));
+        // Genau SECTION_CUT_EPS hinter der Ebene: side(a) == 0.0, bleibt stehen.
+        let a = DVec3::new(1.0, SECTION_CUT_EPS, 0.0);
+        let b = DVec3::new(0.5, 1.0, 0.0);
+        let c = DVec3::new(0.0, -1.0, 0.0);
+        let e = DVec3::new(-0.5, 1.0, 0.0);
+        let f = DVec3::new(0.5, -1.0, 0.0);
+        let path = [a, b, c, e, f, a];
+        let pieces = clip_path(&path, true, cut);
+        assert_eq!(pieces.len(), 2);
+        assert!(
+            !pieces
+                .iter()
+                .any(|p| p.windows(2).any(|w| w[0] == a && w[1] == c)),
+            "the middle piece must not be glued to the end"
+        );
+        assert_eq!(pieces[0].first().map(|p| p.x < 0.5), Some(true));
+    }
+
+    // Prüfbericht Minor 4: Ab 256 Einträgen fliegen nur die veralteten und die der gelöschten
+    // Analysen raus; die gültigen bleiben, auch wenn es mehr als 256 sind.
+    #[test]
+    fn missing_memo_trim_keeps_valid_entries() {
+        let def = ShapeDef::Iso(IsocurveDef::new(Vec::new()));
+        let mut memo: std::collections::HashMap<u32, MissingMemo> =
+            std::collections::HashMap::new();
+        // 300 gültige Analysen (Stand 7), dazu 20 veraltete (Stand 6) und 20 gelöschte.
+        for id in 0..300u32 {
+            memo.insert(id, (7, def.clone(), 1));
+        }
+        for id in 300..320u32 {
+            memo.insert(id, (6, def.clone(), 1));
+        }
+        for id in 320..340u32 {
+            memo.insert(id, (7, def.clone(), 1));
+        }
+        let alive = |id: u32| id < 320;
+        trim_missing_memo(&mut memo, 7, alive);
+        assert_eq!(
+            memo.len(),
+            300,
+            "only the 300 current, existing entries stay"
+        );
+        assert!(memo.contains_key(&0) && memo.contains_key(&299));
+        // Ein zweiter Aufruf ändert nichts: das Memo bleibt wirksam.
+        trim_missing_memo(&mut memo, 7, alive);
+        assert_eq!(memo.len(), 300);
+        // Unter der Grenze wird nichts angefasst.
+        let mut small: std::collections::HashMap<u32, MissingMemo> =
+            std::collections::HashMap::new();
+        small.insert(1, (6, def, 1));
+        trim_missing_memo(&mut small, 7, alive);
+        assert_eq!(small.len(), 1);
     }
 }

@@ -150,6 +150,9 @@ fn analysis(ui: &mut egui::Ui, state: &mut AppState, id: u32) {
     }
     if let Some(bodies) = retry {
         crate::min_radius_cache::retry(state, &bodies);
+        // Der neue Auftrag läuft: gleich neu zeichnen, damit „Wird berechnet“ und das Ergebnis
+        // ohne Mausbewegung erscheinen.
+        ui.ctx().request_repaint();
     }
 }
 

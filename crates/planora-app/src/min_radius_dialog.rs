@@ -250,6 +250,9 @@ impl MinRadiusDialog {
         }
         if retry {
             min_radius_cache::retry(state, &self.def.bodies);
+            // Der neue Auftrag läuft: gleich neu zeichnen, damit das Ergebnis ohne Mausbewegung
+            // erscheint.
+            ctx.request_repaint();
         }
         self.set_opacity(opacity);
         self.set_sharp_edges(sharp);
