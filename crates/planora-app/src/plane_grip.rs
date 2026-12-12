@@ -5,7 +5,7 @@
 //! Wert über [`PlaneGrip::moved`], den das Fenster als Zahl in sein Feld übernimmt.
 
 use crate::state::AppState;
-use crate::theme::{lighten, sketch_colors};
+use crate::theme::{lighten, sketch_colors, with_alpha};
 use egui::{PointerButton, Pos2, Rect, Shape, Stroke, pos2};
 use glam::Vec2;
 use planora_math::DVec3;
@@ -379,15 +379,7 @@ fn paint_one(painter: &egui::Painter, rect: Rect, state: &AppState, g: PlaneGrip
         col.selected
     };
     let stroke = Stroke::new(look.width, color);
-    let halo = Stroke::new(
-        look.halo_width,
-        egui::Color32::from_rgba_unmultiplied(
-            col.selected.r(),
-            col.selected.g(),
-            col.selected.b(),
-            HALO_ALPHA,
-        ),
-    );
+    let halo = Stroke::new(look.halo_width, with_alpha(col.selected, HALO_ALPHA));
     let head = |painter: &egui::Painter, tip: Pos2, from: Pos2| {
         let v = (tip - from).normalized();
         let n = egui::vec2(-v.y, v.x);
