@@ -2900,6 +2900,15 @@ fn analyses(ui: &mut egui::Ui, state: &AppState, read_only: bool, action: &mut O
                 *action = Some(Action::ToggleAnalysis(id));
                 ui.close();
             }
+            // Zugänglichkeit nach dem zweiten Speicherfehler der Karten (P3-18): genau ein
+            // neuer Versuch je Klick.
+            if kind == AnalysisRow::Accessibility
+                && crate::access_layers::needs_retry_for(state, id)
+                && ui.button(tr!("analysis-retry")).clicked()
+            {
+                crate::access_layers::request_retry(state);
+                ui.close();
+            }
             ui.add_enabled_ui(!read_only, |ui| {
                 if ui.button(tr!("tree-edit")).clicked() {
                     *action = Some(Action::EditAnalysis(id));

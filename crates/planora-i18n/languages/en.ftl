@@ -4756,6 +4756,7 @@ analysis-no-bodies = No bodies left
 analysis-limit-reached = There are already { $max } analyses; no more can be added.
 draft-direction-gone = Direction missing
 access-too-many = Too many accessibility analyses visible
+access-out-of-memory = Not enough graphics memory for the accessibility depth maps
 analysis-too-large = { $n ->
     [one] 1 body too large for the graphics card
    *[other] { $n } bodies too large for the graphics card

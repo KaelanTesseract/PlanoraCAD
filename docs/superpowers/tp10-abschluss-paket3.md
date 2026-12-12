@@ -59,18 +59,18 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (Zebra 10e ab Z. 4216,
 | offene-punkte.md:4258 | Menüeinträge unter „Prüfen“ ohne Standardtaste | P3-11 | erledigt (TP 10 Paket 3, Task 9) |
 | offene-punkte.md:4259 | Restfälle der GPU-Ausnahmeliste: keine | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4275 | Dateiformat 32 für Entformschräge und Zugänglichkeit | – | Entscheidung, kein offener Punkt |
-| offene-punkte.md:4276 | Höchstens 4 Tiefenkarten zugleich | P3-17 | offen |
-| offene-punkte.md:4277 | Grafikspeicher der Tiefenkarten, Rückfall auf kleinere Größe | P3-17, P3-18 | offen |
-| offene-punkte.md:4278 | Kein Werkzeugdurchmesser, nur Sichtlinie | P3-16 | offen |
-| offene-punkte.md:4279 | Keine Skizzenlinien als Richtung | P3-16 | offen |
+| offene-punkte.md:4276 | Höchstens 4 Tiefenkarten zugleich | P3-17 | erledigt (TP 10 Paket 3, Task 11): bis 8 Ebenen, bei Speichermangel die frühere Grenze 4 |
+| offene-punkte.md:4277 | Grafikspeicher der Tiefenkarten, Rückfall auf kleinere Größe | P3-17, P3-18 | erledigt (TP 10 Paket 3, Task 11) |
+| offene-punkte.md:4278 | Kein Werkzeugdurchmesser, nur Sichtlinie | P3-16 | bleibt eigene Festlegung (Task 11, F1 nicht belegt) |
+| offene-punkte.md:4279 | Keine Skizzenlinien als Richtung | P3-16 | erledigt (bestätigt, Task 11): F2 belegt, Fusion nennt keine Skizzenlinien |
 | offene-punkte.md:4280 | Entformung nicht in der Plugin-Schnittstelle 1.0 | – | verschoben nach Plug-in-Schnittstelle (nach 1.1) |
-| offene-punkte.md:4281 | Toleranz-Vorgabe ±3°, von Fusion nicht bestätigt | P3-16 | offen |
+| offene-punkte.md:4281 | Toleranz-Vorgabe ±3°, von Fusion nicht bestätigt | P3-16 | offen (Task 11: Die Zugänglichkeit hat keine Toleranz, F3 nicht belegt, nichts gebaut. Die ±3° sind `DRAFT_TOLERANCE_DEFAULT` der Entformschräge; laut F3-Beleg gibt Fusion dort 0,5° vor. Rückfrage an die Steuerung) |
 | offene-punkte.md:4282 | Eigene Farben und Verläufe der Entformung | – | verschoben nach TP 29 (Entformungsfarben) |
-| offene-punkte.md:4283 | Ursprungsachsen nur im Ursprung-Ordner wählbar | P3-16 | offen |
+| offene-punkte.md:4283 | Ursprungsachsen nur im Ursprung-Ordner wählbar | P3-16 | bleibt eigene Festlegung (Task 11, F4 nicht belegt) |
 | offene-punkte.md:4284 | Vorzeichen der Richtung in der Doku belegen | S-10g-1 | offen |
-| offene-punkte.md:4285 | Nur gewählte Körper verdecken; Querschnitt wirkt nicht auf Tiefenkarte | P3-16, Z-10g-1 | offen |
+| offene-punkte.md:4285 | Nur gewählte Körper verdecken; Querschnitt wirkt nicht auf Tiefenkarte | P3-16, Z-10g-1 | Verdeckung: erledigt (TP 10 Paket 3, Task 11), alle sichtbaren Körper verdecken wie in der Spec; Querschnitt (Z-10g-1): bleibt eigene Festlegung (Task 11, F6 nicht belegt) |
 | offene-punkte.md:4286 | Netzkörper: Netznormale bei Entformschräge, verdecken bei Zugänglichkeit | – | Entscheidung, kein offener Punkt |
-| offene-punkte.md:4287 | GL-Rückfall: Punkt und Normale aus dem Netz, gröber | P3-17 | offen |
+| offene-punkte.md:4287 | GL-Rückfall: Punkt und Normale aus dem Netz, gröber | P3-17 | erledigt (TP 10 Paket 3, Task 11): die Zugänglichkeit nimmt im Rückfall die Normale der Eckentextur (Task 5), der Punkt bleibt aus dem Netz |
 | offene-punkte.md:4288 | Höchstens 32 Flächenanalysen zugleich, gemeinsam gezählt | P3-5 | erledigt (TP 10 Paket 3, Task 6) |
 | offene-punkte.md:4289 | Keine Färbung in Zeichnung, Export, Vorschaubild | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4290 | Menüeinträge unter „Prüfen“ ohne Standardtaste | P3-11 | erledigt (TP 10 Paket 3, Task 9) |
@@ -98,11 +98,11 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (Zebra 10e ab Z. 4216,
 | offene-punkte.md:4321 | Bogenlänge der Isokurve ist eine Sehnensumme | P3-21 | offen |
 | offene-punkte.md:4322 | Verworfene Kennungen zählen nicht in der Doppelprüfung | P3-21 | offen |
 | offene-punkte.md:4323 | Abbruch gilt je Auftrag, nicht je Fläche | P3-20 | offen |
-| offene-punkte.md:4324 | Zugänglichkeit: Neuversuch dauert bis etwa 10 s | P3-18 | offen |
+| offene-punkte.md:4324 | Zugänglichkeit: Neuversuch dauert bis etwa 10 s | P3-18 | erledigt (TP 10 Paket 3, Task 11): Freigabe im selben Bild, nach dem zweiten Fehlschlag kein Neuzeichnen alle 5 s mehr; der eine automatische Neuversuch wartet weiter 5 bis 10 s |
 | offene-punkte.md:4325 | Isokurven und Kämme ignorieren die Schnittebene | P3-22 | offen |
 | offene-punkte.md:4326 | Alte Parameterergebnisse bleiben im Zwischenspeicher | P3-20 | offen |
 | offene-punkte.md:4327 | Ausgeblendete Analyse mit verlorenem Ziel ohne Warnzeichen | P3-23 | offen |
-| offene-punkte.md:4328 | Grau nach fehlgeschlagenem Neuversuch der Textur | P3-18 | offen |
+| offene-punkte.md:4328 | Grau nach fehlgeschlagenem Neuversuch der Textur | P3-18 | erledigt (TP 10 Paket 3, Task 11): Knopf „Erneut versuchen“ in Fenster und Kontextmenü der Zeile |
 
 Einträge aus der Spec (Z. 74 bis 77), die zu diesem Paket gehören:
 
@@ -117,9 +117,9 @@ Einträge aus der Spec (Z. 74 bis 77), die zu diesem Paket gehören:
 Belege und Quellen: `docs/superpowers/tp10-abschluss-paket3-fusion.md` (Stand 2026-12-12). Folgende Fragen sind in der Fusion-Hilfe und API-Doku nicht belegt; die Tasks 3, 10, 11, 12 und 13 tragen den Status ihrer Punkte ein („bleibt eigene Festlegung“) und lesen nur die Spalte Ergebnis.
 
 - F1: Werkzeugdurchmesser der Zugänglichkeit (P3-16).
-- F3: Winkeltoleranz der Zugänglichkeit und ihr Vorgabewert, heute ±3° (P3-16).
+- F3: Winkeltoleranz der Zugänglichkeit und ihr Vorgabewert (P3-16). Die Zugänglichkeit hat heute keine Toleranz; die ±3° gehören zur Entformschräge (siehe Zeile 4281).
 - F4: Ursprungsachsen als Richtung im Fenster der Zugänglichkeit (P3-16).
-- F5: Verdecken nicht gewählter Körper bei der Zugänglichkeit (P3-16).
+- F5: Verdecken nicht gewählter Körper bei der Zugänglichkeit (P3-16). Gebaut nach der Spec (Task 11): alle sichtbaren Körper verdecken; im Handtest gegen Fusion prüfen.
 - F6: Wirkung einer sichtbaren Querschnittanalyse auf die Zugänglichkeit (Z-10g-1).
 - F8: Mindestlänge der Kammzähne in Pixeln beim Herauszoomen (P3-19).
 - F9: Schnittebene bei Isokurven und Krümmungskamm (P3-22).

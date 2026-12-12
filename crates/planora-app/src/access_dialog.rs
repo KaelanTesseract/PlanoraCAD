@@ -192,6 +192,18 @@ impl AccessDialog {
                 pull_dialog::opacity_row(ui, &mut opacity);
                 crate::inspect_windows::show_gone_hint(ui, gone_message.as_deref());
                 crate::zebra::show_upload_hints(ui, state);
+                // Auch der automatische neue Versuch der Kartentextur ist gescheitert (P3-18):
+                // ein Klick versucht genau einmal neu.
+                if crate::access_layers::needs_retry(state) {
+                    ui.add_space(theme::SPACE_1);
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(tr!("access-out-of-memory")).weak())
+                            .wrap(),
+                    );
+                    if ui.button(tr!("analysis-retry")).clicked() {
+                        crate::access_layers::request_retry(state);
+                    }
+                }
             },
         );
         self.pick = edits.apply(&mut self.form.bodies, &mut self.form.direction);

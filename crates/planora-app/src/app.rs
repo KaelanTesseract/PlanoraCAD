@@ -45,7 +45,7 @@ use planora_kernel::BoolOp;
 use planora_plugin_host::command_places::CommandPlace;
 use planora_project::config::WindowState;
 use planora_render::ViewFace;
-use planora_render::gpu::{ACCESS_RETRY_AFTER, GpuScene};
+use planora_render::gpu::{GpuScene, access_repaint_after};
 use planora_update::Update;
 use planora_update::check::{CheckOutcome, HttpSource, NetError, ReleaseSource, due};
 use planora_update::install::{
@@ -596,19 +596,40 @@ impl PlanoraApp {
 
     /// Kartentextur der Zugänglichkeit: freigeben, wenn das vorige Bild die Modellansicht zeigte
     /// und nun ein anderer Tab aktiv oder die Modellansicht weg ist ([`access_release_due`]).
-    /// Solange eine Zugänglichkeitsanalyse gezeichnet wird, kommt spätestens nach
-    /// [`ACCESS_RETRY_AFTER`] ein Bild (für den einen neuen Versuch nach einem Speicherfehler).
+    /// Gibt einen Klick auf „Erneut versuchen“ an die Grafikkarte weiter und übernimmt deren
+    /// Stand ([`crate::access_layers::set_gpu_status`]). Solange eine Zugänglichkeitsanalyse
+    /// gezeichnet wird, kommt spätestens nach
+    /// [`planora_render::gpu::ACCESS_RETRY_AFTER`] ein Bild (für den einen
+    /// neuen Versuch nach einem Speicherfehler); nach dem zweiten Fehlschlag nicht mehr
+    /// ([`access_repaint_after`]).
     fn access_tick(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         let state = &self.ws.active_tab().state;
         let now = (self.ws.active, state.drawing_ui.area == WorkArea::Model);
+        let render_state = frame.wgpu_render_state();
         if access_release_due(self.access_view, now)
-            && let Some(render_state) = frame.wgpu_render_state()
+            && let Some(render_state) = render_state
         {
             GpuScene::release_access(render_state);
         }
         self.access_view = now;
-        if now.1 && crate::access_layers::access_maps(state).is_some() {
-            ctx.request_repaint_after(ACCESS_RETRY_AFTER);
+        let mut failure = None;
+        if let Some(render_state) = render_state {
+            let retry = crate::access_layers::take_retry_request(state);
+            let (failed, layer_limit) = GpuScene::access_status(render_state, retry);
+            failure = failed;
+            crate::access_layers::set_gpu_status(
+                state,
+                crate::access_layers::AccessGpu {
+                    layer_limit,
+                    needs_retry: failed.filter(|f| f.needs_retry(f.key())).map(|f| f.key()),
+                },
+            );
+        }
+        if now.1
+            && let Some(maps) = crate::access_layers::access_maps(state)
+            && let Some(after) = access_repaint_after(failure.as_ref(), maps.key)
+        {
+            ctx.request_repaint_after(after);
         }
     }
 

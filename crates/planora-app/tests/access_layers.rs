@@ -7,7 +7,9 @@ mod common;
 
 use eframe::App as _;
 use egui::{Rect, pos2};
-use planora_app::access_layers::{access_maps, allocate_layers, lacks_layer};
+use planora_app::access_layers::{
+    AccessGpu, access_maps, allocate_layers, lacks_layer, set_gpu_status,
+};
 use planora_app::app::PlanoraApp;
 use planora_app::browser::{AnalysisRow, analysis_row_hint};
 use planora_app::state::AppState;
@@ -23,6 +25,7 @@ use planora_math::DVec3;
 use planora_project::config::Config;
 use planora_project::library::Library;
 use planora_render::OrbitCamera;
+use planora_render::access_map::{ACCESS_FALLBACK_LAYERS, MAX_ACCESS_LAYERS};
 use planora_render::gpu::AnalysisDraw;
 
 const VIEW: glam::Vec2 = glam::Vec2::new(1920.0, 1080.0);
@@ -168,31 +171,27 @@ fn analysis(id: u32) -> Owner {
     Owner::Analysis(id)
 }
 
+// TP 10 Paket 3 Task 11 (P3-17): bis zu acht Ebenen, wenn der Grafikspeicher reicht.
 #[test]
-fn four_single_layers_fit() {
-    let order = [
-        (analysis(4), AccessSides::One),
-        (analysis(3), AccessSides::Flipped),
-        (analysis(2), AccessSides::One),
-        (Owner::Preview, AccessSides::Flipped),
-    ];
-    assert_eq!(
-        allocate_layers(&order),
-        [
-            (analysis(4), [0, -1]),
-            (analysis(3), [1, -1]),
-            (analysis(2), [2, -1]),
-            (Owner::Preview, [3, -1]),
-        ]
-    );
+fn eight_single_layers_fit_when_memory_allows() {
+    assert_eq!(MAX_ACCESS_LAYERS, 8);
+    let order: Vec<(Owner, AccessSides)> = (1..=8)
+        .rev()
+        .map(|id| (analysis(id), AccessSides::One))
+        .collect();
+    let got = allocate_layers(&order);
+    for (n, &(owner, layers)) in got.iter().enumerate() {
+        assert_eq!(owner, analysis(8 - n as u32));
+        assert_eq!(layers, [n as i32, -1]);
+    }
 
-    let mut a = App::cubes("access-four", 4);
-    let ids: Vec<u32> = (0..4)
+    let mut a = App::cubes("access-eight", 8);
+    let ids: Vec<u32> = (0..8)
         .map(|i| a.access_on(&[i], AccessSides::One))
         .collect();
     a.settle(1);
     let maps = access_maps(a.st()).expect("maps");
-    assert_eq!(maps.layers.len(), 4);
+    assert_eq!(maps.layers.len(), 8);
     // Neueste zuerst: die zuletzt angelegte bekommt Ebene 0.
     for (n, &id) in ids.iter().rev().enumerate() {
         assert_eq!(a.layers_of(id), [n as i32, -1]);
@@ -201,21 +200,21 @@ fn four_single_layers_fit() {
 }
 
 #[test]
-fn fifth_is_grey() {
-    let order: Vec<(Owner, AccessSides)> = (1..=5)
+fn ninth_is_grey() {
+    let order: Vec<(Owner, AccessSides)> = (1..=9)
         .rev()
         .map(|id| (analysis(id), AccessSides::One))
         .collect();
     let got = allocate_layers(&order);
-    assert_eq!(got[3], (analysis(2), [3, -1]));
-    assert_eq!(got[4], (analysis(1), NONE), "oldest gets no layer");
+    assert_eq!(got[7], (analysis(2), [7, -1]));
+    assert_eq!(got[8], (analysis(1), NONE), "oldest gets no layer");
 
-    let mut a = App::cubes("access-fifth", 5);
-    let ids: Vec<u32> = (0..5)
+    let mut a = App::cubes("access-ninth", 9);
+    let ids: Vec<u32> = (0..9)
         .map(|i| a.access_on(&[i], AccessSides::One))
         .collect();
     a.settle(1);
-    assert_eq!(access_maps(a.st()).unwrap().layers.len(), 4);
+    assert_eq!(access_maps(a.st()).unwrap().layers.len(), 8);
     assert_eq!(a.layers_of(ids[0]), NONE, "oldest is grey");
     assert!(lacks_layer(a.st(), ids[0]));
     assert!(
@@ -227,9 +226,37 @@ fn fifth_is_grey() {
     assert_ne!(a.hint(ids[1]), planora_i18n::t("access-too-many"));
 }
 
+// P3-17: Reicht der Grafikspeicher nicht für acht Ebenen, meldet die Grafikkarte die frühere
+// Grenze (vier); dann ist schon die fünfte grau.
+#[test]
+fn fifth_is_grey_when_memory_is_short() {
+    let mut a = App::cubes("access-short", 5);
+    let ids: Vec<u32> = (0..5)
+        .map(|i| a.access_on(&[i], AccessSides::One))
+        .collect();
+    a.settle(1);
+    assert_eq!(access_maps(a.st()).unwrap().layers.len(), 5);
+    set_gpu_status(
+        a.st(),
+        AccessGpu {
+            layer_limit: ACCESS_FALLBACK_LAYERS,
+            needs_retry: None,
+        },
+    );
+    a.settle(1);
+    assert_eq!(access_maps(a.st()).unwrap().layers.len(), 4);
+    assert_eq!(a.layers_of(ids[0]), NONE, "oldest is grey");
+    assert_eq!(a.hint(ids[0]), planora_i18n::t("access-too-many"));
+    assert_eq!(a.layers_of(ids[1]), [3, -1]);
+}
+
 #[test]
 fn both_needs_two_and_stays_grey_with_one_left() {
     let order = [
+        (analysis(9), AccessSides::One),
+        (analysis(8), AccessSides::One),
+        (analysis(7), AccessSides::One),
+        (analysis(6), AccessSides::One),
         (analysis(5), AccessSides::One),
         (analysis(4), AccessSides::Both),
         (analysis(3), AccessSides::Both),
@@ -239,32 +266,36 @@ fn both_needs_two_and_stays_grey_with_one_left() {
     assert_eq!(
         allocate_layers(&order),
         [
-            (analysis(5), [0, -1]),
-            (analysis(4), [1, 2]),
+            (analysis(9), [0, -1]),
+            (analysis(8), [1, -1]),
+            (analysis(7), [2, -1]),
+            (analysis(6), [3, -1]),
+            (analysis(5), [4, -1]),
+            (analysis(4), [5, 6]),
             (analysis(3), NONE),
-            (analysis(2), [3, -1]),
+            (analysis(2), [7, -1]),
             (analysis(1), NONE),
         ],
         "both with one layer left is grey; a later single one still fits"
     );
 
-    let mut a = App::cubes("access-both-grey", 4);
+    let mut a = App::cubes("access-both-grey", 8);
     let both = a.access_on(&[0], AccessSides::Both);
-    for i in 1..4 {
+    for i in 1..8 {
         a.access_on(&[i], AccessSides::One);
     }
     a.settle(1);
     assert_eq!(a.layers_of(both), NONE, "completely grey");
     assert!(lacks_layer(a.st(), both));
     assert_eq!(a.hint(both), planora_i18n::t("access-too-many"));
-    assert_eq!(access_maps(a.st()).unwrap().layers.len(), 3);
+    assert_eq!(access_maps(a.st()).unwrap().layers.len(), 7);
 }
 
 #[test]
 fn freed_layer_recolours_after_delete() {
-    let mut a = App::cubes("access-freed", 4);
+    let mut a = App::cubes("access-freed", 8);
     let both = a.access_on(&[0], AccessSides::Both);
-    let ones: Vec<u32> = (1..4)
+    let ones: Vec<u32> = (1..8)
         .map(|i| a.access_on(&[i], AccessSides::One))
         .collect();
     a.settle(1);
@@ -273,14 +304,101 @@ fn freed_layer_recolours_after_delete() {
 
     a.state().document.delete_analysis(ones[1]);
     a.settle(2);
-    assert_eq!(a.layers_of(both), [2, 3], "both gets the two free layers");
+    assert_eq!(a.layers_of(both), [6, 7], "both gets the two free layers");
     assert!(!lacks_layer(a.st(), both));
     assert_ne!(a.hint(both), planora_i18n::t("access-too-many"));
     let maps = access_maps(a.st()).unwrap();
-    assert_eq!(maps.layers.len(), 4);
+    assert_eq!(maps.layers.len(), 8);
     assert_ne!(maps.key, key, "maps rebuilt");
-    assert_eq!(maps.layers[2].direction, glam::Vec3::Z);
-    assert_eq!(maps.layers[3].direction, -glam::Vec3::Z);
+    assert_eq!(maps.layers[6].direction, glam::Vec3::Z);
+    assert_eq!(maps.layers[7].direction, -glam::Vec3::Z);
+}
+
+/// Höchster Punkt von Körper `i` (z) und Mitte seiner Oberseite.
+fn top_centre(s: &AppState, i: usize) -> DVec3 {
+    let p = &s.bodies[i].mesh.positions;
+    let lo = p.iter().fold(DVec3::splat(f64::MAX), |a, &b| a.min(b));
+    let hi = p.iter().fold(DVec3::splat(f64::MIN), |a, &b| a.max(b));
+    DVec3::new((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0, hi.z)
+}
+
+/// Liegt über `p` (entlang `layer.direction`) ein Dreieck der Verdecker? Dann erreicht das
+/// Werkzeug `p` aus dieser Richtung nicht (dieselbe Frage wie die Tiefenkarte).
+fn covered(layer: &planora_render::access_map::AccessLayerInput, p: DVec3) -> bool {
+    let d = layer.direction.as_dvec3();
+    let right = d.any_orthonormal_vector();
+    let up = d.cross(right);
+    let flat = |q: DVec3| glam::DVec2::new(q.dot(right), q.dot(up));
+    let at = flat(p);
+    layer.indices.chunks(3).any(|t| {
+        let v: Vec<DVec3> = t
+            .iter()
+            .map(|&k| glam::Vec3::from(layer.positions[k as usize]).as_dvec3())
+            .collect();
+        let (a, b, c) = (flat(v[0]), flat(v[1]), flat(v[2]));
+        let cross = |o: glam::DVec2, x: glam::DVec2, y: glam::DVec2| (x - o).perp_dot(y - o);
+        let (s1, s2, s3) = (cross(a, b, at), cross(b, c, at), cross(c, a, at));
+        let inside = (s1 >= 0.0 && s2 >= 0.0 && s3 >= 0.0) || (s1 <= 0.0 && s2 <= 0.0 && s3 <= 0.0);
+        let above = v.iter().map(|q| q.dot(d)).fold(f64::MIN, f64::max) > p.dot(d) + 1.0;
+        inside && above && cross(a, b, c).abs() > 1e-9
+    })
+}
+
+/// Zwei Würfel, Würfel 1 über Würfel 0 geschoben (Abstand 10 mm).
+fn stacked(prefix: &str) -> App {
+    let mut a = App::cubes(prefix, 2);
+    let lo = |s: &AppState, i: usize| {
+        s.bodies[i]
+            .mesh
+            .positions
+            .iter()
+            .fold(DVec3::splat(f64::MAX), |a, &b| a.min(b))
+    };
+    let (l0, l1) = (lo(a.st(), 0), lo(a.st(), 1));
+    let offset = DVec3::new(l0.x - l1.x, l0.y - l1.y, l0.z - l1.z + 20.0);
+    a.state().move_body(1, offset).expect("body moved");
+    a.settle(3);
+    a
+}
+
+// TP 10 Paket 3 Task 11 (P3-16, F5): Auch ein sichtbarer, nicht gewählter Körper verdeckt.
+#[test]
+fn unselected_visible_bodies_occlude() {
+    let mut a = stacked("access-unselected");
+    a.access_on(&[0], AccessSides::One);
+    a.settle(1);
+    let n0 = a.st().bodies[0].mesh.positions.len();
+    let n1 = a.st().bodies[1].mesh.positions.len();
+    let maps = access_maps(a.st()).expect("maps");
+    assert_eq!(maps.layers.len(), 1);
+    assert_eq!(
+        maps.layers[0].positions.len(),
+        n0 + n1,
+        "the unselected body is an occluder"
+    );
+    let top = top_centre(a.st(), 0);
+    assert!(
+        covered(&maps.layers[0], top),
+        "body 1 hides the top of body 0 from +Z"
+    );
+    // Nur Körper 0 ist gewählt: Körper 1 wird nicht eingefärbt.
+    let owners: Vec<usize> = zebra::assignment(a.st()).iter().map(|&(b, _)| b).collect();
+    assert_eq!(owners, [0]);
+}
+
+#[test]
+fn hidden_unselected_body_does_not_occlude() {
+    let mut a = stacked("access-unselected-hidden");
+    a.access_on(&[0], AccessSides::One);
+    a.state().set_body_hidden(1, true);
+    a.settle(2);
+    let maps = access_maps(a.st()).expect("maps");
+    assert_eq!(
+        maps.layers[0].positions.len(),
+        a.st().bodies[0].mesh.positions.len(),
+        "hidden bodies do not occlude"
+    );
+    assert!(!covered(&maps.layers[0], top_centre(a.st(), 0)));
 }
 
 #[test]

@@ -615,7 +615,8 @@ fn no_body_left(state: &AppState, def: SurfaceRef<'_>) -> bool {
 }
 
 /// Hinweis zur Zeile im Browser: bei einer Warnung „keine Körper“ oder „Richtung fehlt“; bei
-/// einer Zugänglichkeit ohne freie Ebene „zu viele sichtbar“ (keine Warnung); sonst leer.
+/// einer Zugänglichkeit ohne freie Ebene „zu viele sichtbar“, mit Ebene, aber nach dem zweiten
+/// Speicherfehler der Karten „zu wenig Grafikspeicher“ (beides keine Warnung); sonst leer.
 pub fn row_hint(state: &AppState, id: u32) -> String {
     let Some(def) = state.document.analysis(id).and_then(|a| a.surface()) else {
         return String::new();
@@ -626,6 +627,8 @@ pub fn row_hint(state: &AppState, id: u32) -> String {
         tr!("draft-direction-gone")
     } else if crate::access_layers::lacks_layer(state, id) {
         tr!("access-too-many")
+    } else if crate::access_layers::needs_retry_for(state, id) {
+        tr!("access-out-of-memory")
     } else {
         String::new()
     }

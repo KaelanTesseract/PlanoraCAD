@@ -1,6 +1,6 @@
 use crate::access_map::{
-    AccessDepthPass, AccessMaps, AccessMapsUniform, MAX_ACCESS_LAYERS, access_map_size,
-    access_texture_view, create_access_texture, create_access_texture_checked,
+    AccessDepthPass, AccessMaps, AccessMapsUniform, MAX_ACCESS_LAYERS, access_layer_attempts,
+    access_map_size, access_texture_view, create_access_texture, create_access_texture_checked,
 };
 use crate::analysis::{
     AnalysisData, AnalysisLimits, AnalysisParams, AnalysisVertex, MAX_ANALYSIS_SLOTS, UploadReport,
@@ -127,38 +127,112 @@ pub fn access_texture_layers(needed: usize) -> u32 {
     needed.clamp(2, MAX_ACCESS_LAYERS) as u32
 }
 
-/// Schritt der Tiefenkarten aus den Ebenen der vorhandenen Textur (`None`: keine), dem Schlüssel
-/// der gerenderten Karten und den Karten dieses Bildes: die Textur gibt es nur, solange Karten
-/// mit Ebenen gezeichnet werden; sie wächst, wenn mehr Ebenen gebraucht werden (kleiner wird sie
-/// nicht); gerendert wird nur bei neuem Schlüssel.
+/// Wie [`access_step_within`] ohne gesenkte Grenze ([`MAX_ACCESS_LAYERS`]).
 pub fn access_step(
     texture_layers: Option<u32>,
     rendered_key: Option<u64>,
     maps: Option<&AccessMaps>,
 ) -> AccessStep {
+    access_step_within(texture_layers, rendered_key, maps, MAX_ACCESS_LAYERS as u32)
+}
+
+/// Schritt der Tiefenkarten aus den Ebenen der vorhandenen Textur (`None`: keine), dem Schlüssel
+/// der gerenderten Karten, den Karten dieses Bildes und der Grenze `limit` der Ebenen (nach
+/// Speichermangel die frühere, [`crate::access_map::ACCESS_FALLBACK_LAYERS`]): die Textur gibt
+/// es nur, solange Karten mit Ebenen gezeichnet werden; sie wächst, wenn mehr Ebenen gebraucht
+/// werden und die Grenze es erlaubt (kleiner wird sie nicht); gerendert wird nur bei neuem
+/// Schlüssel.
+pub fn access_step_within(
+    texture_layers: Option<u32>,
+    rendered_key: Option<u64>,
+    maps: Option<&AccessMaps>,
+    limit: u32,
+) -> AccessStep {
+    let wanted = |m: &AccessMaps| access_texture_layers(m.layers.len()).min(limit.max(2));
     match (maps.filter(|m| !m.layers.is_empty()), texture_layers) {
         (None, Some(_)) => AccessStep::Release,
         (None, None) => AccessStep::Nothing,
         (Some(_), None) => AccessStep::Render { create: true },
-        (Some(m), Some(have)) if have < access_texture_layers(m.layers.len()) => {
-            AccessStep::Render { create: true }
-        }
+        (Some(m), Some(have)) if have < wanted(m) => AccessStep::Render { create: true },
         (Some(m), Some(_)) if rendered_key != Some(m.key) => AccessStep::Render { create: false },
         (Some(_), Some(_)) => AccessStep::Nothing,
     }
+}
+
+/// Legt die Kartentextur neu an: die alte (`old`) gibt `release` vorher frei (Textur und die
+/// Bind-Gruppe, die sie hält), im selben Bild, damit ihr Speicher dem neuen Versuch `create`
+/// schon zur Verfügung steht (P3-18).
+pub fn replace_access_texture<T>(
+    old: Option<T>,
+    release: impl FnOnce(T),
+    create: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    if let Some(old) = old {
+        release(old);
+    }
+    create()
 }
 
 /// Nach einem Speicherfehler der Kartentextur wird einmal neu versucht, frühestens nach dieser
 /// Zeit (Festlegung 10h).
 pub const ACCESS_RETRY_AFTER: Duration = Duration::from_secs(5);
 
-/// Letzter Speicherfehler der Kartentextur: Schlüssel der Karten, Zeitpunkt und ob der eine neue
-/// Versuch schon lief.
+/// Letzter Speicherfehler der Kartentextur für die Karten mit Schlüssel `key`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AccessFailure {
-    pub key: u64,
-    pub at: Instant,
-    pub retried: bool,
+pub enum AccessFailure {
+    /// Gescheitert zur Zeit `at`; der eine automatische neue Versuch nach
+    /// [`ACCESS_RETRY_AFTER`] steht noch aus.
+    Waiting { key: u64, at: Instant },
+    /// Auch der neue Versuch ist gescheitert: grau, Knopf „Erneut versuchen“, kein Neuzeichnen
+    /// mehr ([`access_repaint_after`]).
+    NeedsRetry { key: u64 },
+    /// „Erneut versuchen“ geklickt: genau ein neuer Versuch im nächsten Bild.
+    RetryRequested { key: u64 },
+}
+
+impl AccessFailure {
+    /// Schlüssel der gescheiterten Karten.
+    pub fn key(&self) -> u64 {
+        match *self {
+            AccessFailure::Waiting { key, .. }
+            | AccessFailure::NeedsRetry { key }
+            | AccessFailure::RetryRequested { key } => key,
+        }
+    }
+
+    /// Braucht es für die Karten `key` den Knopf „Erneut versuchen“?
+    pub fn needs_retry(&self, key: u64) -> bool {
+        *self == AccessFailure::NeedsRetry { key }
+    }
+
+    /// Nach dem Klick auf „Erneut versuchen“: aus [`AccessFailure::NeedsRetry`] wird
+    /// [`AccessFailure::RetryRequested`]; sonst bleibt alles.
+    pub fn retry_requested(self) -> AccessFailure {
+        match self {
+            AccessFailure::NeedsRetry { key } => AccessFailure::RetryRequested { key },
+            other => other,
+        }
+    }
+}
+
+/// Fehlschlag nach dem Versuch `attempt` für die Karten `key` zur Zeit `now`: nach einem
+/// neuen Versuch (automatisch oder geklickt) der Knopf, sonst warten auf den einen
+/// automatischen neuen Versuch.
+pub fn access_failure_after(attempt: AccessAttempt, key: u64, now: Instant) -> AccessFailure {
+    match attempt {
+        AccessAttempt::Retry => AccessFailure::NeedsRetry { key },
+        AccessAttempt::Try | AccessAttempt::Skip => AccessFailure::Waiting { key, at: now },
+    }
+}
+
+/// Wann die App für die Karten `key` spätestens wieder zeichnet (für den einen neuen Versuch
+/// und damit ein Fehlschlag in der Ansicht ankommt): nach [`ACCESS_RETRY_AFTER`]; nach dem
+/// zweiten Fehlschlag dieser Karten nicht mehr (`None`, bis „Erneut versuchen“).
+pub fn access_repaint_after(failed: Option<&AccessFailure>, key: u64) -> Option<Duration> {
+    match failed {
+        Some(f) if f.needs_retry(key) => None,
+        _ => Some(ACCESS_RETRY_AFTER),
+    }
 }
 
 /// Ob die Karten mit Schlüssel `key` in diesem Bild versucht werden ([`access_attempt`]).
@@ -166,7 +240,7 @@ pub struct AccessFailure {
 pub enum AccessAttempt {
     /// Normal: kein Fehlschlag für diese Karten.
     Try,
-    /// Der eine neue Versuch nach [`ACCESS_RETRY_AFTER`].
+    /// Der eine neue Versuch nach [`ACCESS_RETRY_AFTER`] oder nach „Erneut versuchen“.
     Retry,
     /// Nicht versuchen (zu früh oder schon neu versucht): grau.
     Skip,
@@ -175,15 +249,17 @@ pub enum AccessAttempt {
 /// Versuch für die Karten `key` zur Zeit `now` nach dem letzten Fehlschlag `failed`.
 pub fn access_attempt(failed: Option<&AccessFailure>, key: u64, now: Instant) -> AccessAttempt {
     match failed {
-        Some(f) if f.key == key && f.retried => AccessAttempt::Skip,
-        Some(f) if f.key == key => {
-            if now.saturating_duration_since(f.at) >= ACCESS_RETRY_AFTER {
+        Some(f) if f.key() != key => AccessAttempt::Try,
+        Some(AccessFailure::Waiting { at, .. }) => {
+            if now.saturating_duration_since(*at) >= ACCESS_RETRY_AFTER {
                 AccessAttempt::Retry
             } else {
                 AccessAttempt::Skip
             }
         }
-        _ => AccessAttempt::Try,
+        Some(AccessFailure::NeedsRetry { .. }) => AccessAttempt::Skip,
+        Some(AccessFailure::RetryRequested { .. }) => AccessAttempt::Retry,
+        None => AccessAttempt::Try,
     }
 }
 
@@ -584,6 +660,9 @@ pub struct GpuScene {
     /// Letzter Speicherfehler der Kartentextur: für diese Karten wird nur einmal nach
     /// [`ACCESS_RETRY_AFTER`] neu versucht ([`access_attempt`]), sonst bleibt die Analyse grau.
     access_failed: Option<AccessFailure>,
+    /// Höchstens so viele Ebenen legt die Kartentextur an: [`MAX_ACCESS_LAYERS`], nach
+    /// Speichermangel die frühere Grenze, bis keine Karten mehr gezeichnet werden (P3-17).
+    access_layer_limit: usize,
     /// (`geometry_version`, `look_version`) der zuletzt behandelten Analyse, auch wenn sie zu
     /// groß war (dann warnt sie nur einmal je Geometrie).
     analysis_uploaded: Option<(u64, u64)>,
@@ -620,11 +699,7 @@ impl GpuScene {
         }
         self.drop_access_texture(queue);
         // Die Bind-Gruppe hielte die Textur sonst am Leben.
-        if let Some(a) = self.analysis.take() {
-            let bind_group =
-                self.analysis_bind_group(device, &a.storage_buffers, a.vertex_evals.as_ref());
-            self.analysis = Some(AnalysisGpu { bind_group, ..a });
-        }
+        self.rebind_analysis(device);
     }
 
     /// Kartentextur und Schlüssel weg, Uniform auf 0 (die Bind-Gruppe baut der Aufrufer neu).
@@ -641,6 +716,41 @@ impl GpuScene {
     /// Ob gerade eine Kartentextur der Zugänglichkeit besteht.
     pub fn has_access_texture(&self) -> bool {
         self.access_maps.is_some()
+    }
+
+    /// Letzter Speicherfehler der Kartentextur (`None`: keiner oder behoben).
+    pub fn access_failure(&self) -> Option<AccessFailure> {
+        self.access_failed
+    }
+
+    /// Höchstzahl der Ebenen auf diesem Gerät gerade ([`MAX_ACCESS_LAYERS`] oder nach
+    /// Speichermangel die frühere Grenze).
+    pub fn access_layer_limit(&self) -> usize {
+        self.access_layer_limit
+    }
+
+    /// „Erneut versuchen“: nach dem zweiten Fehlschlag genau ein neuer Versuch im nächsten Bild
+    /// ([`AccessFailure::retry_requested`]); sonst nichts.
+    pub fn retry_access(&mut self) {
+        self.access_failed = self.access_failed.map(AccessFailure::retry_requested);
+    }
+
+    /// Stand der Kartentextur für die App: letzter Speicherfehler und Höchstzahl der Ebenen.
+    /// Bei `retry` vorher „Erneut versuchen“ ([`GpuScene::retry_access`]).
+    pub fn access_status(
+        render_state: &egui_wgpu::RenderState,
+        retry: bool,
+    ) -> (Option<AccessFailure>, usize) {
+        let mut renderer = render_state.renderer.write();
+        match renderer.callback_resources.get_mut::<GpuScene>() {
+            Some(scene) => {
+                if retry {
+                    scene.retry_access();
+                }
+                (scene.access_failed, scene.access_layer_limit)
+            }
+            None => (None, MAX_ACCESS_LAYERS),
+        }
     }
 
     /// Nur für Tests öffentlich; das Programm nimmt [`GpuScene::install`].
@@ -1060,6 +1170,7 @@ impl GpuScene {
             access_maps: None,
             access_key: None,
             access_failed: None,
+            access_layer_limit: MAX_ACCESS_LAYERS,
             analysis_uploaded: None,
             too_large_reported: None,
         }
@@ -1126,7 +1237,7 @@ impl GpuScene {
     }
 
     /// Legt die Kartentextur an, rendert die Karten oder gibt die Textur frei
-    /// ([`access_step`]). Liefert, ob sich die gebundene Textur geändert hat, und den
+    /// ([`access_step_within`]). Liefert, ob sich die gebundene Textur geändert hat, und den
     /// Tiefendurchgang (vor dem Hauptdurchgang abzuschicken).
     fn update_access(
         &mut self,
@@ -1140,12 +1251,14 @@ impl GpuScene {
         if attempt == Some(AccessAttempt::Skip) {
             return (false, None);
         }
-        let mut step = access_step(have_layers, self.access_key, maps);
+        let mut step = access_step_within(
+            have_layers,
+            self.access_key,
+            maps,
+            self.access_layer_limit as u32,
+        );
         if attempt == Some(AccessAttempt::Retry) {
             // Der eine neue Versuch: auf dem normalen Weg mit neuer Textur.
-            if let Some(f) = self.access_failed.as_mut() {
-                f.retried = true;
-            }
             step = AccessStep::Render { create: true };
         }
         match (step, maps) {
@@ -1153,33 +1266,55 @@ impl GpuScene {
             (AccessStep::Release, _) => {
                 self.drop_access_texture(queue);
                 self.access_failed = None;
+                // Ohne Karten darf der nächste Versuch wieder alle Ebenen anlegen.
+                self.access_layer_limit = MAX_ACCESS_LAYERS;
                 (true, None)
             }
             (AccessStep::Render { create }, Some(maps)) => {
                 let target = match self.access_maps.take() {
                     Some(t) if !create => t,
-                    _ => {
-                        let layers = access_texture_layers(maps.layers.len());
+                    old => {
+                        let wanted = access_texture_layers(maps.layers.len())
+                            .min(self.access_layer_limit.max(2) as u32);
                         let size = access_map_size(&device.limits());
-                        let Some((texture, size)) =
-                            create_access_texture_checked(device, size, layers)
-                        else {
+                        // Die alte Textur ist vor dem Versuch frei, im selben Bild (P3-18).
+                        let created = replace_access_texture(
+                            old.map(|t| (t.texture, t.size, t.layers)),
+                            |old| {
+                                drop(old);
+                                self.drop_access_texture(queue);
+                                self.rebind_analysis(device);
+                            },
+                            || {
+                                // Erst alle Ebenen, sonst die frühere Grenze (P3-17).
+                                access_layer_attempts(wanted)
+                                    .into_iter()
+                                    .find_map(|layers| {
+                                        create_access_texture_checked(device, size, layers)
+                                            .map(|(texture, size)| (texture, size, layers))
+                                    })
+                            },
+                        );
+                        let Some((texture, size, layers)) = created else {
                             // Kein Speicher für die Karten: grau zeichnen; ein neuer Versuch
-                            // nach ACCESS_RETRY_AFTER, nach dessen Scheitern keiner mehr.
+                            // nach ACCESS_RETRY_AFTER, nach dessen Scheitern „Erneut versuchen“.
                             crate::protokoll::warn(
                                 "accessibility maps: out of GPU memory, analysis stays grey",
                             );
-                            let retried = self
-                                .access_failed
-                                .is_some_and(|f| f.key == maps.key && f.retried);
-                            self.access_failed = Some(AccessFailure {
-                                key: maps.key,
-                                at: Instant::now(),
-                                retried,
-                            });
+                            self.access_failed = Some(access_failure_after(
+                                attempt.unwrap_or(AccessAttempt::Try),
+                                maps.key,
+                                Instant::now(),
+                            ));
                             self.drop_access_texture(queue);
                             return (true, None);
                         };
+                        if layers < wanted {
+                            crate::protokoll::warn(&format!(
+                                "accessibility maps: only {layers} of {wanted} layers fit in GPU memory"
+                            ));
+                            self.access_layer_limit = layers as usize;
+                        }
                         let view = access_texture_view(&texture);
                         AccessTexture {
                             texture,
@@ -1205,6 +1340,16 @@ impl GpuScene {
                 self.access_failed = None;
                 (create, Some(encoder.finish()))
             }
+        }
+    }
+
+    /// Baut die Bind-Gruppe der hochgeladenen Analyse neu (mit der aktuellen Kartentextur oder
+    /// dem Platzhalter): die alte hielte eine freigegebene Textur sonst am Leben.
+    fn rebind_analysis(&mut self, device: &wgpu::Device) {
+        if let Some(a) = self.analysis.take() {
+            let bind_group =
+                self.analysis_bind_group(device, &a.storage_buffers, a.vertex_evals.as_ref());
+            self.analysis = Some(AnalysisGpu { bind_group, ..a });
         }
     }
 
@@ -1883,17 +2028,16 @@ mod tests {
 
     #[test]
     fn oom_retries_once_after_5s() {
-        use super::{ACCESS_RETRY_AFTER, AccessAttempt, AccessFailure, access_attempt};
+        use super::{
+            ACCESS_RETRY_AFTER, AccessAttempt, AccessFailure, access_attempt, access_failure_after,
+        };
         use std::time::{Duration, Instant};
         assert_eq!(ACCESS_RETRY_AFTER, Duration::from_secs(5));
         let t0 = Instant::now();
         // Ohne Fehlschlag: normal versuchen.
         assert_eq!(access_attempt(None, 1, t0), AccessAttempt::Try);
-        let mut failed = AccessFailure {
-            key: 1,
-            at: t0,
-            retried: false,
-        };
+        let failed = access_failure_after(AccessAttempt::Try, 1, t0);
+        assert_eq!(failed, AccessFailure::Waiting { key: 1, at: t0 });
         // Vor Ablauf der 5 s: nichts, danach genau ein neuer Versuch.
         assert_eq!(access_attempt(Some(&failed), 1, t0), AccessAttempt::Skip);
         assert_eq!(
@@ -1904,9 +2048,8 @@ mod tests {
             access_attempt(Some(&failed), 1, t0 + Duration::from_secs(5)),
             AccessAttempt::Retry
         );
-        // Nach dem neuen Versuch (wieder gescheitert): nie mehr, auch viel später nicht.
-        failed.retried = true;
-        failed.at = t0 + Duration::from_secs(5);
+        // Nach dem neuen Versuch (wieder gescheitert): von selbst nie mehr, auch viel später nicht.
+        let failed = access_failure_after(AccessAttempt::Retry, 1, t0 + Duration::from_secs(5));
         for s in [5, 10, 11, 3600] {
             assert_eq!(
                 access_attempt(Some(&failed), 1, t0 + Duration::from_secs(s)),
@@ -1916,6 +2059,99 @@ mod tests {
         }
         // Neue Karten (anderer Schlüssel): normal versuchen.
         assert_eq!(access_attempt(Some(&failed), 2, t0), AccessAttempt::Try);
+    }
+
+    // TP 10 Paket 3 Task 11 (P3-18): Der zweite Fehlschlag zeigt „Erneut versuchen“ und beendet
+    // das Neuzeichnen alle 5 s; ein Klick versucht genau einmal neu.
+    #[test]
+    fn second_failure_shows_retry_and_stops_repainting() {
+        use super::{
+            ACCESS_RETRY_AFTER, AccessAttempt, AccessFailure, access_attempt, access_failure_after,
+            access_repaint_after,
+        };
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let t5 = t0 + ACCESS_RETRY_AFTER;
+        // Ohne Fehlschlag: ein Bild spätestens nach 5 s (ein erster Fehlschlag soll auffallen).
+        assert_eq!(access_repaint_after(None, 1), Some(ACCESS_RETRY_AFTER));
+        // Erster Fehlschlag: warten auf den einen automatischen neuen Versuch.
+        let first = access_failure_after(AccessAttempt::Try, 1, t0);
+        assert!(!first.needs_retry(1));
+        assert_eq!(
+            access_repaint_after(Some(&first), 1),
+            Some(ACCESS_RETRY_AFTER)
+        );
+        assert_eq!(access_attempt(Some(&first), 1, t5), AccessAttempt::Retry);
+        // Zweiter Fehlschlag: Knopf, kein Neuzeichnen mehr.
+        let second = access_failure_after(AccessAttempt::Retry, 1, t5);
+        assert_eq!(second, AccessFailure::NeedsRetry { key: 1 });
+        assert!(second.needs_retry(1));
+        assert!(!second.needs_retry(2), "only for these maps");
+        assert_eq!(access_repaint_after(Some(&second), 1), None);
+        // Andere Karten: wie ohne Fehlschlag.
+        assert_eq!(
+            access_repaint_after(Some(&second), 2),
+            Some(ACCESS_RETRY_AFTER)
+        );
+        // Klick auf „Erneut versuchen“: genau ein neuer Versuch, dann wieder der Knopf.
+        let clicked = second.retry_requested();
+        assert_eq!(clicked, AccessFailure::RetryRequested { key: 1 });
+        assert!(!clicked.needs_retry(1));
+        assert_eq!(access_attempt(Some(&clicked), 1, t5), AccessAttempt::Retry);
+        assert_eq!(
+            access_repaint_after(Some(&clicked), 1),
+            Some(ACCESS_RETRY_AFTER)
+        );
+        let again = access_failure_after(AccessAttempt::Retry, 1, t5 + Duration::from_secs(1));
+        assert_eq!(again, AccessFailure::NeedsRetry { key: 1 });
+        assert_eq!(
+            access_attempt(Some(&again), 1, t5 + Duration::from_secs(3600)),
+            AccessAttempt::Skip
+        );
+        // Ein Klick ohne zweiten Fehlschlag ändert nichts.
+        assert_eq!(first.retry_requested(), first);
+    }
+
+    // TP 10 Paket 3 Task 11 (P3-18): Muss die Kartentextur neu angelegt werden, ist die alte schon
+    // vor dem neuen Versuch frei (im selben `prepare`, nicht erst im nächsten Bild).
+    #[test]
+    fn oom_releases_in_the_same_frame() {
+        use super::replace_access_texture;
+        use std::cell::Cell;
+        use std::rc::Rc;
+        struct Texture(Rc<Cell<u32>>);
+        impl Drop for Texture {
+            fn drop(&mut self) {
+                self.0.set(self.0.get() + 1);
+            }
+        }
+        let dropped = Rc::new(Cell::new(0));
+        let released = Cell::new(0);
+        let tries = Cell::new(0);
+        // Speichermangel: alte Textur und ihre Bind-Gruppe sind vor dem Versuch fort.
+        let got = replace_access_texture(
+            Some(Texture(dropped.clone())),
+            |old| {
+                drop(old);
+                released.set(released.get() + 1);
+            },
+            || {
+                tries.set(tries.get() + 1);
+                assert_eq!(dropped.get(), 1, "old texture freed before the new attempt");
+                assert_eq!(released.get(), 1, "released before the new attempt");
+                None
+            },
+        );
+        assert!(got.is_none());
+        assert_eq!((dropped.get(), released.get(), tries.get()), (1, 1, 1));
+        // Ohne alte Textur: nichts freizugeben.
+        let got = replace_access_texture(
+            None,
+            |_| released.set(released.get() + 1),
+            || Some(Texture(dropped.clone())),
+        );
+        assert!(got.is_some());
+        assert_eq!(released.get(), 1);
     }
 
     #[test]
@@ -1943,7 +2179,25 @@ mod tests {
         assert_eq!(access_texture_layers(2), 2);
         assert_eq!(access_texture_layers(3), 3);
         assert_eq!(access_texture_layers(4), 4);
-        assert_eq!(access_texture_layers(9), 4);
+        assert_eq!(access_texture_layers(8), 8);
+        assert_eq!(access_texture_layers(9), 8);
+        // P3-17: Passen acht Ebenen nicht, die frühere Grenze (vier).
+        use crate::access_map::{ACCESS_FALLBACK_LAYERS, access_layer_attempts};
+        assert_eq!(ACCESS_FALLBACK_LAYERS, 4);
+        assert_eq!(access_layer_attempts(8), vec![8, 4]);
+        assert_eq!(access_layer_attempts(5), vec![5, 4]);
+        assert_eq!(access_layer_attempts(4), vec![4]);
+        assert_eq!(access_layer_attempts(2), vec![2]);
+        // Mit der früheren Grenze reicht eine Textur mit vier Ebenen auch für mehr Karten.
+        use super::access_step_within;
+        assert_eq!(
+            access_step_within(Some(4), Some(1), Some(&maps(2, 8)), 4),
+            AccessStep::Render { create: false }
+        );
+        assert_eq!(
+            access_step_within(Some(4), Some(2), Some(&maps(2, 8)), 4),
+            AccessStep::Nothing
+        );
         // Mehr Ebenen als die Textur hat: neu anlegen, auch bei gleichem Schlüssel.
         assert_eq!(
             access_step(Some(2), Some(1), Some(&maps(1, 3))),
