@@ -31,7 +31,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (Zebra 10e ab Z. 4216,
 | offene-punkte.md:4226 | Höchstens 32 Zebra-Analysen zugleich, die neuesten zählen | P3-5 | erledigt (TP 10 Paket 3, Task 6) |
 | offene-punkte.md:4227 | Analyse zu groß für die Grafikkarte, nichts hochgeladen | P3-6 | erledigt (TP 10 Paket 3, Task 6) |
 | offene-punkte.md:4228 | Zwei Newton-Schritte je Pixel statt einem; Spec berichtigen | P3-7 | erledigt (TP 10 Paket 3, Task 7) |
-| offene-punkte.md:4229 | Streifenwinkel nahe der Hochachse wird übersprungen | P3-8 | erledigt (TP 10 Paket 3, Task 7) |
+| offene-punkte.md:4229 | Streifenwinkel nahe der Hochachse wird übersprungen | P3-8 | erledigt (TP 10 Paket 3, Task 7): gebaut ohne zweite Bezugsachse; Höhenwinkel über `atan2(y, ρ)` statt `asin(y)`, auf der Achse ein fester Wert; die Variante mit zweiter Bezugsachse ließ den Grafiktreiber abstürzen (device lost) |
 | offene-punkte.md:4230 | Rückgängig bei offenem Fenster schließt das Fenster | P3-9 | erledigt (TP 10 Paket 3, Task 8) |
 | offene-punkte.md:4231 | Ältere Zebra-Analyse bearbeiten: Vorschau bei Überschneidung leer | P3-10 | erledigt (TP 10 Paket 3, Task 7) |
 | offene-punkte.md:4232 | Menüeintrag Zebra nutzt das Symbol Distance | P3-11 | erledigt (TP 10 Paket 3, Task 9) |
@@ -132,6 +132,7 @@ Belege und Quellen: `docs/superpowers/tp10-abschluss-paket3-fusion.md` (Stand 20
 - F8: Mindestlänge der Kammzähne in Pixeln beim Herauszoomen (P3-19). Task 12: bleibt eigene Festlegung (keine Mindestlänge); im Handtest gegen Fusion prüfen.
 - F7, Rest: Was bedeutet Fusions Kamm-Maßstab 10 in Zahnlänge? Fusion-Vorgabe 10 belegt, aber Maßstab-Einheit nicht vergleichbar → eigene Vorgabe 1 bleibt (P3-19, Task 12: bleibt eigene Festlegung).
 - F9: Schnittebene bei Isokurven und Krümmungskamm (P3-22). Task 13: bleibt eigene Festlegung (Isokurven, Hüllen und Zähne enden an der Ebene des sichtbaren Querschnitts, Skizzen nicht); im Handtest gegen Fusion prüfen.
+- F13: Zahnrichtung des Krümmungskamms (P3-19): In welche Richtung zeigen die Kammzähne in Fusion, zur Krümmungsmitte hin oder von ihr weg? Keine Seite gefunden, nicht belegt; Task 12: bleibt eigene Festlegung; im Handtest gegen Fusion prüfen.
 - F10: Einheit der Radien in der Minimalradius-Analyse; die API nennt nur Zentimeter (S-10f-2).
 - F12: Minimalradius an einer Kegelspitze (S-10f-1).
 - Z-10f-2, offener Rest: Skalenformel der Gauß-Karte, Zahl der Bänder, Verlauf zwischen Grün und Rot und Vorgabewerte der Krümmungskarte. Die Farbfolge und das Gauß-Produkt sind bestätigt (F11).
