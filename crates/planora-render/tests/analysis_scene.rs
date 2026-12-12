@@ -938,6 +938,71 @@ fn upload_plan_takes_the_bodies_that_fit_in_order() {
     assert!(none.over_limit_faces.is_empty());
 }
 
+/// TP 10 Nacharbeit Task 6 (N7): der Rückfall legt die Eckenwerte in eine Textur; passt sie nicht
+/// unter `max_texture_dimension_2d`, ist der Körper „zu groß“, statt grau zu werden.
+#[test]
+fn upload_plan_respects_the_vertex_texture_limit() {
+    use planora_render::analysis::plan_upload;
+    use planora_render::gpu::vertex_eval_size;
+    let sphere = nurbs_sphere_solid(6.0);
+    let (nine, _) = analysis_common::degree_nine_box();
+    // Dritter Körper groß genug, dass die Textur um mindestens eine Zeile wachsen muss.
+    let solids = [&sphere, &nine, &sphere];
+    let meshes: Vec<Mesh> = solids.iter().map(|s| mesh_of(s)).collect();
+    let bodies: Vec<AnalysisBody> = solids
+        .iter()
+        .zip(&meshes)
+        .enumerate()
+        .map(|(i, (s, mesh))| AnalysisBody {
+            body: i,
+            mesh,
+            solid: Some(*s),
+            slot: 0,
+        })
+        .collect();
+    let limits = AnalysisLimits {
+        max_degree: 8,
+        vertex_evals: true,
+        ..AnalysisLimits::default()
+    };
+    let full = build_analysis(
+        &bodies,
+        &Highlight::default(),
+        &[],
+        &[],
+        &Palette::dark(),
+        &limits,
+    );
+    let two = full.body_ends[1].vertices;
+    let dim = (1..=u32::MAX)
+        .find(|&d| vertex_eval_size(two, d).is_some())
+        .unwrap();
+    assert!(
+        vertex_eval_size(full.body_ends[2].vertices, dim).is_none(),
+        "test needs a limit between body 2 and 3"
+    );
+    let small = AnalysisLimits {
+        max_texture_dimension_2d: dim,
+        ..limits
+    };
+    let report = plan_upload(&full, &small);
+    assert_eq!(report.uploaded, vec![0, 1]);
+    assert_eq!(report.too_large, vec![2]);
+    let mut cut = full.clone();
+    cut.keep_bodies(report.uploaded.len());
+    // Keiner wird grau: die Eckenwerte der behaltenen Körper passen in die Textur.
+    assert!(vertex_eval_size(cut.vertex_evals.len(), dim).is_some());
+    // Ohne Rückfall ändert die Grenze nichts (keine Textur).
+    let no_fallback = plan_upload(
+        &full,
+        &AnalysisLimits {
+            vertex_evals: false,
+            ..small
+        },
+    );
+    assert_eq!(no_fallback.uploaded, vec![0, 1, 2]);
+}
+
 /// Netzkugel ohne Flächenparameter (Netzkörper wie nach einem Import: gemeinsame Ecken, nach
 /// außen gewendet) mit Radius `r`, 48 Segmente, 24 Ringe.
 fn mesh_sphere(r: f64) -> Mesh {

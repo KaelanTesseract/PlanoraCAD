@@ -573,6 +573,10 @@ pub struct AnalysisLimits {
     /// Größte Bindung eines Speicherpuffers in Byte
     /// (`wgpu::Limits::max_storage_buffer_binding_size`); ohne Gerät unbegrenzt.
     pub max_storage_binding: u64,
+    /// Größte Kantenlänge einer 2D-Textur (`wgpu::Limits::max_texture_dimension_2d`): die
+    /// Eckenwert-Textur des Rückfalls ([`crate::gpu::vertex_eval_size`]) muss darunter passen;
+    /// ohne Gerät unbegrenzt.
+    pub max_texture_dimension_2d: u32,
 }
 
 impl Default for AnalysisLimits {
@@ -586,6 +590,7 @@ impl Default for AnalysisLimits {
             vertex_evals: false,
             max_buffer_size: u64::MAX,
             max_storage_binding: u64::MAX,
+            max_texture_dimension_2d: u32::MAX,
         }
     }
 }
@@ -599,6 +604,7 @@ impl AnalysisLimits {
         let base = AnalysisLimits {
             max_buffer_size: limits.max_buffer_size,
             max_storage_binding: limits.max_storage_buffer_binding_size,
+            max_texture_dimension_2d: limits.max_texture_dimension_2d,
             ..AnalysisLimits::default()
         };
         let doubled = AnalysisLimits {
@@ -705,12 +711,17 @@ impl AnalysisData {
 /// Plan des Hochladens (TP 10 Paket 3, P3-6): die Körper kommen in der Reihenfolge des Baus,
 /// solange alle Puffer bis einschließlich des Körpers unter die Grenzen aus `limits` passen
 /// ([`crate::gpu::analysis_fits`]); ab dem ersten, der nicht mehr passt, sind alle übrigen zu
-/// groß. Speicherpuffer zählen nur ohne Rückfall (`limits.vertex_evals == false`).
+/// groß. Speicherpuffer zählen nur ohne Rückfall (`limits.vertex_evals == false`); mit Rückfall
+/// muss stattdessen die Eckenwert-Textur der Körper unter `limits.max_texture_dimension_2d`
+/// passen, sonst würde sie grau.
 pub fn plan_upload(data: &AnalysisData, limits: &AnalysisLimits) -> UploadReport {
     let storage = !limits.vertex_evals;
     let ok = |ends: &BufferEnds| {
         let (vertices, indices, storages) = AnalysisData::bytes_until(ends, storage);
         u32::try_from(ends.indices).is_ok()
+            && (!limits.vertex_evals
+                || crate::gpu::vertex_eval_size(ends.vertices, limits.max_texture_dimension_2d)
+                    .is_some())
             && crate::gpu::analysis_fits(
                 vertices,
                 indices,
