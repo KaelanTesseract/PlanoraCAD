@@ -317,6 +317,7 @@ fn preview_of_each_dialog_wins() {
         def: CurvatureDef::new(keys_a.clone()),
         editing: None,
         gone_message: None,
+        gone_id: None,
     });
     a.settle(1);
     assert_eq!(a.owner(0), Some(Owner::Preview));
@@ -331,6 +332,7 @@ fn preview_of_each_dialog_wins() {
         def: CurvatureDef::new(keys_ab.clone()),
         editing: Some(c),
         gone_message: None,
+        gone_id: None,
     });
     a.settle(1);
     assert_eq!(a.owner(0), Some(Owner::Preview));
@@ -343,6 +345,7 @@ fn preview_of_each_dialog_wins() {
         def: MinRadiusDef::new(keys_ab),
         editing: None,
         gone_message: None,
+        gone_id: None,
     });
     a.settle(1);
     assert_eq!(a.owner(0), Some(Owner::Preview));
@@ -354,6 +357,7 @@ fn preview_of_each_dialog_wins() {
         def: MinRadiusDef::new(Vec::new()),
         editing: Some(m),
         gone_message: None,
+        gone_id: None,
     });
     a.settle(1);
     assert_eq!(

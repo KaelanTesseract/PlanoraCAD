@@ -870,6 +870,7 @@ fn window(a: &mut App, editing: Option<u32>, def: ZebraDef) {
         def,
         editing,
         gone_message: None,
+        gone_id: None,
     });
 }
 

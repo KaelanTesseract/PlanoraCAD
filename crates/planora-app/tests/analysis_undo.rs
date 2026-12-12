@@ -378,26 +378,52 @@ fn undo_removing_the_edited_analysis_keeps_window_and_inputs() {
     }
 }
 
-/// Wiederholen bei offenem Fenster: Die Analyse kommt zurück, das Fenster schaltet nicht still
-/// wieder auf Bearbeiten um; OK legt eine zweite an.
+/// Wiederholen bei offenem Fenster: Die Analyse kommt zurück, das Fenster bearbeitet sie wieder
+/// (Hinweis weg, Eingaben bleiben); OK legt keine zweite an, sondern speichert die Änderung.
 #[test]
-fn redo_after_undo_keeps_the_window_new() {
-    let w = &WINDOWS[0];
-    let mut a = App::cube("planora-analyse-redo");
-    let id = (w.add)(a.state());
-    a.tab().observe_history(false);
-    a.settle(2);
-    (w.open_edit)(a.app.ws_mut(), id);
-    a.settle(2);
-    (w.change)(a.tab());
-    a.undo_key();
-    assert_eq!((w.editing)(a.t()), Some(None));
-    a.redo_key();
-    assert_eq!(a.analyses().len(), 1, "redo brought the analysis back");
-    assert_eq!((w.editing)(a.t()), Some(None), "no silent switch back");
-    assert!((w.changed)(a.t()));
-    a.click_text(&tr("analysis-ok"));
-    assert_eq!(a.analyses().len(), 2, "OK creates a new analysis");
+fn redo_after_undo_relinks_the_window() {
+    for w in WINDOWS.iter() {
+        let mut a = App::cube("planora-analyse-redo");
+        let id = (w.add)(a.state());
+        a.tab().observe_history(false);
+        a.settle(2);
+        (w.open_edit)(a.app.ws_mut(), id);
+        a.settle(2);
+        (w.change)(a.tab());
+        a.undo_key();
+        assert_eq!(
+            (w.editing)(a.t()),
+            Some(None),
+            "{}: gone after undo",
+            w.name
+        );
+        let f = a.redo_key();
+        assert_eq!(a.analyses().len(), 1, "{}: redo brought it back", w.name);
+        assert_eq!(
+            (w.editing)(a.t()),
+            Some(Some(id)),
+            "{}: window edits it again",
+            w.name
+        );
+        assert!(
+            !f.has(&tr("analysis-gone-recreate")),
+            "{}: hint gone",
+            w.name
+        );
+        assert!((w.changed)(a.t()), "{}: input kept", w.name);
+        a.click_text(&tr("analysis-ok"));
+        assert_eq!(
+            a.analyses().len(),
+            1,
+            "{}: OK creates no second analysis",
+            w.name
+        );
+        assert!(
+            (w.stored_changed)(&a.analyses()[0]),
+            "{}: OK stores the edit",
+            w.name
+        );
+    }
 }
 
 /// Neues Zebra-Fenster auf dem Würfel und einem extrudierten Körper; Strg+Z nimmt die
