@@ -1469,6 +1469,7 @@ fn frame_with(draw: planora_render::gpu::AnalysisDraw) -> planora_render::gpu::V
         canvases: Vec::new(),
         canvas_textures: Vec::new(),
         strokes: Vec::new(),
+        world_strokes: None,
         slice: None,
         section: None,
         overlay: Default::default(),

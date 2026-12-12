@@ -12,6 +12,7 @@ use crate::cap::{BodyRange, CapVertex, cap_vertices};
 use crate::overlay::OverlayDraw;
 use crate::scene::{FaceVertex, LineVertex, SceneData};
 use crate::stroke::StrokeVertex;
+use crate::world_stroke::{WorldSegment, WorldStrokeDraw, WorldStrokeUniform};
 use bytemuck::{Pod, Zeroable};
 use egui_wgpu::wgpu::util::DeviceExt as _;
 use egui_wgpu::{self, wgpu};
@@ -611,6 +612,8 @@ pub struct GpuScene {
     line_pipeline: wgpu::RenderPipeline,
     grid_pipeline: wgpu::RenderPipeline,
     stroke_pipeline: wgpu::RenderPipeline,
+    /// Weltstriche mit Breite im Shader (N8): Instanzpuffer + eigene Bind-Gruppe mit dem Uniform.
+    world_stroke: WorldStrokeGpu,
     /// Überlagerung der Kollisionsergebnisse (10d): Dreiecke und Kanten, ohne Tiefentest.
     overlay_triangle_pipeline: wgpu::RenderPipeline,
     overlay_line_pipeline: wgpu::RenderPipeline,
@@ -1152,6 +1155,7 @@ impl GpuScene {
             line_pipeline,
             grid_pipeline,
             stroke_pipeline,
+            world_stroke: WorldStrokeGpu::new(device, target_format, multisample),
             cap_mark_pipeline,
             cap_fill_pipeline,
             cap_reset_pipeline,
@@ -1641,6 +1645,8 @@ impl GpuScene {
         self.upload_caps(device, queue, cb.section.as_ref());
         self.upload_grid(device, queue, &cb.grid);
         self.upload_strokes(device, queue, &cb.strokes);
+        self.world_stroke
+            .update(device, queue, cb.world_strokes.as_ref());
         self.overlay_triangles
             .upload(device, queue, &cb.overlay.triangles, 3);
         self.overlay_lines
@@ -1764,6 +1770,12 @@ impl GpuScene {
         }
     }
 
+    /// Wie oft der Instanzpuffer der Weltstriche beschrieben wurde (für Tests).
+    #[doc(hidden)]
+    pub fn world_stroke_uploads(&self) -> u32 {
+        self.world_stroke.uploads
+    }
+
     /// Ist gerade eine Analyse hochgeladen (für Tests)?
     pub fn has_analysis(&self) -> bool {
         self.analysis.is_some()
@@ -1836,6 +1848,9 @@ impl GpuScene {
         }
         // Leinwände nach Flächen und Linien; die Skizzen zeichnet egui ohnehin darüber.
         self.canvases.paint(render_pass);
+        // Weltstriche (Kämme, Hüllen, Isolinien) vor den CPU-Strichen, damit Skizzen und
+        // Messlinien darüber liegen.
+        self.world_stroke.paint(render_pass);
         // Skizzenlinien zuletzt: sie mischen sich über Flächen, Kanten und Leinwände.
         if let (Some(svb), true) = (&self.stroke_vertex_buffer, self.stroke_vertex_count > 0) {
             render_pass.set_pipeline(&self.stroke_pipeline);
@@ -1948,6 +1963,189 @@ fn buffer_fits(bytes: usize, max_buffer_size: u64) -> bool {
     u64::try_from(bytes).is_ok_and(|b| b <= max_buffer_size)
 }
 
+/// GPU-Seite der Weltstriche ([`crate::world_stroke`]): Pipeline, Uniform und der Instanzpuffer,
+/// der nur bei neuer `version` der Strecken neu geschrieben wird (das Uniform jedes Bild).
+struct WorldStrokeGpu {
+    pipeline: wgpu::RenderPipeline,
+    uniform_buffer: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+    instance_buffer: Option<wgpu::Buffer>,
+    /// Platz des Instanzpuffers in Strecken.
+    capacity: u32,
+    /// Zuletzt hochgeladene `version` (die Strecken im Puffer).
+    version: Option<u64>,
+    /// Zahl der Strecken im Puffer.
+    count: u32,
+    /// Wird in diesem Bild gezeichnet (es gab `world_strokes`)?
+    active: bool,
+    limit_warned: bool,
+    /// Anzahl der Beschreibungen des Instanzpuffers (für Tests).
+    uploads: u32,
+}
+
+impl WorldStrokeGpu {
+    fn new(
+        device: &wgpu::Device,
+        target_format: wgpu::TextureFormat,
+        multisample: wgpu::MultisampleState,
+    ) -> Self {
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("planora-world-strokes"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("world_stroke.wgsl").into()),
+        });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("planora-world-strokes"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("planora-world-strokes"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("planora-world-stroke-uniform"),
+            size: std::mem::size_of::<WorldStrokeUniform>() as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::UNIFORM,
+            mapped_at_creation: false,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("planora-world-strokes"),
+            layout: &layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform_buffer.as_entire_binding(),
+            }],
+        });
+        // Tiefe und Mischung wie die CPU-Striche: LessEqual ohne Schreiben, Alphamischung.
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("planora-world-strokes"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_world_stroke"),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<WorldSegment>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &wgpu::vertex_attr_array![
+                        0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32, 4 => Uint32
+                    ],
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_world_stroke"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: target_format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: no_stencil(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample,
+            multiview_mask: None,
+            cache: None,
+        });
+        Self {
+            pipeline,
+            uniform_buffer,
+            bind_group,
+            instance_buffer: None,
+            capacity: 0,
+            version: None,
+            count: 0,
+            active: false,
+            limit_warned: false,
+            uploads: 0,
+        }
+    }
+
+    /// Schreibt das Uniform dieses Bildes und, nur bei neuer `version`, die Strecken.
+    fn update(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        draw: Option<&WorldStrokeDraw>,
+    ) {
+        self.active = false;
+        let Some(draw) = draw else {
+            return;
+        };
+        queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&draw.uniform));
+        if self.version != Some(draw.strokes.version) {
+            self.upload(device, queue, &draw.strokes.segments);
+            self.version = Some(draw.strokes.version);
+        }
+        self.active = self.count > 0;
+    }
+
+    fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, segments: &[WorldSegment]) {
+        self.count = 0;
+        let bytes_each = std::mem::size_of::<WorldSegment>() as u64;
+        // Passt nicht alles in einen Puffer, wird teilweise gezeichnet statt gar nicht.
+        let max_count =
+            u32::try_from(device.limits().max_buffer_size / bytes_each).unwrap_or(u32::MAX);
+        let wanted = u32::try_from(segments.len()).unwrap_or(u32::MAX);
+        let count = wanted.min(max_count);
+        if count < wanted && !self.limit_warned {
+            self.limit_warned = true;
+            let text = format!(
+                "too many surface lines for the graphics card, only the first {count} of {wanted} segments are drawn"
+            );
+            eprintln!("Warning: {text}");
+            crate::protokoll::warn(&text);
+        }
+        if count == 0 {
+            return;
+        }
+        if self.instance_buffer.is_none() || count > self.capacity {
+            let capacity = count.next_power_of_two().max(1024).min(max_count);
+            self.instance_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("planora-world-stroke-instances"),
+                size: u64::from(capacity) * bytes_each,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+            self.capacity = capacity;
+        }
+        if let Some(buffer) = &self.instance_buffer {
+            queue.write_buffer(buffer, 0, bytemuck::cast_slice(&segments[..count as usize]));
+            self.count = count;
+            self.uploads += 1;
+        }
+    }
+
+    fn paint(&self, render_pass: &mut wgpu::RenderPass<'_>) {
+        if let (Some(buffer), true) = (&self.instance_buffer, self.active) {
+            render_pass.set_pipeline(&self.pipeline);
+            render_pass.set_bind_group(0, &self.bind_group, &[]);
+            render_pass.set_vertex_buffer(0, buffer.slice(..));
+            render_pass.draw(0..6, 0..self.count);
+        }
+    }
+}
+
 /// Wird pro Frame mit `egui_wgpu::Callback::new_paint_callback(rect, …)` in egui eingehängt.
 pub struct ViewportCallback {
     pub view_proj: [[f32; 4]; 4],
@@ -1967,6 +2165,9 @@ pub struct ViewportCallback {
     pub canvas_textures: Vec<CanvasTexture>,
     /// Skizzenlinien und -flächen dieses Bildes (Skizzen 12), fertig projiziert, mit Tiefenprüfung.
     pub strokes: Vec<StrokeVertex>,
+    /// Weltstriche mit Breite im Shader (Kämme, Hüllen, Isolinien; N8), vor den `strokes`
+    /// gezeichnet. `None` = keine. Der Instanzpuffer wird nur bei neuer `version` beschrieben.
+    pub world_strokes: Option<WorldStrokeDraw>,
     /// Schnittebene von Slice (Skizzen 12, [`crate::slice_plane`]); `None` = kein Schnitt. Wirkt
     /// nur auf Flächen und Kanten der Körper, nicht auf Raster, Leinwände und Skizzenlinien.
     pub slice: Option<[f32; 4]>,
@@ -2472,6 +2673,23 @@ mod tests {
             .map(|e| e.name.as_str())
             .collect();
         for name in ["vs_stroke", "fs_stroke"] {
+            assert!(entries.contains(&name), "Einstiegspunkt {name} fehlt");
+        }
+    }
+
+    #[test]
+    fn world_stroke_shader_is_valid_wgsl() {
+        let module = naga::front::wgsl::parse_str(include_str!("world_stroke.wgsl"))
+            .expect("WGSL muss sich parsen lassen");
+        Validator::new(ValidationFlags::all(), Capabilities::empty())
+            .validate(&module)
+            .expect("WGSL muss die Validierung bestehen");
+        let entries: Vec<_> = module
+            .entry_points
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
+        for name in ["vs_world_stroke", "fs_world_stroke"] {
             assert!(entries.contains(&name), "Einstiegspunkt {name} fehlt");
         }
     }

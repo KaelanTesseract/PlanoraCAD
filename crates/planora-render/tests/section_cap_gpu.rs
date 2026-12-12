@@ -209,6 +209,7 @@ fn frame(
         canvases: Vec::new(),
         canvas_textures: Vec::new(),
         strokes: Vec::new(),
+        world_strokes: None,
         slice: None,
         section: Some(SectionDraw {
             plane: section_plane(origin, normal),

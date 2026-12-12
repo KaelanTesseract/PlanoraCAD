@@ -13,6 +13,7 @@ pub mod protokoll;
 mod scene;
 mod stroke;
 mod viewcube;
+pub mod world_stroke;
 
 pub use camera::OrbitCamera;
 pub use canvas::{CanvasDraw, CanvasTexture, CanvasVertex, canvas_hit, quad_vertices};
@@ -40,4 +41,8 @@ pub use stroke::{
 pub use viewcube::{
     CubePiece, CubeRegion, INSET, ISO_VIEW, ViewFace, all_regions, cube_pieces_visible,
     current_region, face_text_frame, pieces_hit_test,
+};
+pub use world_stroke::{
+    SEGMENT_KEEP_CUT, WORLD_CUT_EPS, WorldSegment, WorldStrokeDraw, WorldStrokeUniform,
+    WorldStrokes, expand_cpu,
 };

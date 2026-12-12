@@ -56,6 +56,8 @@ mod slice;
 mod stroke;
 #[path = "viewcube_regions.rs"]
 mod viewcube_regions;
+#[path = "world_stroke.rs"]
+mod world_stroke;
 #[path = "zebra_stripes.rs"]
 mod zebra_stripes;
 // --- END Testliste ---
