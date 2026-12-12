@@ -10,6 +10,7 @@ pub mod extrude_taper;
 pub mod geometry;
 pub mod ids;
 pub mod kernel;
+pub mod mesh_curvature;
 pub mod nurbs_surface;
 pub mod primitives;
 pub mod profile;

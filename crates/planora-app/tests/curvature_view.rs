@@ -406,30 +406,48 @@ fn min_radius_params_hold_inverse_radii() {
     assert_eq!(d.params[0].flags, [0.0; 4]);
 }
 
-fn cube_mesh() -> ExchangeMesh {
-    ExchangeMesh {
-        positions: vec![
-            [0.0, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [1.0, 1.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, 1.0],
-            [1.0, 0.0, 1.0],
-            [1.0, 1.0, 1.0],
-            [0.0, 1.0, 1.0],
-        ],
-        indices: vec![
-            0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7,
-            3, 1, 2, 6, 1, 6, 5,
-        ],
+/// Netzkugel (gemeinsame Ecken, nach außen gewendet) mit Radius `r`, 32 Segmente, 16 Ringe.
+fn sphere_mesh(r: f32) -> ExchangeMesh {
+    let (segments, rings) = (32u32, 16u32);
+    let mut positions = vec![[0.0, 0.0, r]];
+    for i in 1..rings {
+        let theta = std::f32::consts::PI * i as f32 / rings as f32;
+        for j in 0..segments {
+            let phi = std::f32::consts::TAU * j as f32 / segments as f32;
+            positions.push([
+                r * theta.sin() * phi.cos(),
+                r * theta.sin() * phi.sin(),
+                r * theta.cos(),
+            ]);
+        }
     }
+    positions.push([0.0, 0.0, -r]);
+    let south = (positions.len() - 1) as u32;
+    let ring = |i: u32, j: u32| 1 + (i - 1) * segments + j % segments;
+    let mut indices = Vec::new();
+    for j in 0..segments {
+        indices.extend([0, ring(1, j), ring(1, j + 1)]);
+        indices.extend([south, ring(rings - 1, j + 1), ring(rings - 1, j)]);
+    }
+    for i in 1..rings - 1 {
+        for j in 0..segments {
+            let (a, b) = (ring(i, j), ring(i, j + 1));
+            let (c, d) = (ring(i + 1, j), ring(i + 1, j + 1));
+            indices.extend([a, c, b, b, c, d]);
+        }
+    }
+    ExchangeMesh { positions, indices }
 }
 
+/// TP 10 Paket 3 Task 10 (P3-14): Ein Netzkörper in der Krümmungskarte bekommt diskrete
+/// Krümmungen je Ecke, auf dem exakten Weg in `uv` (Zeile mit `MESH_VERTEX_CURVATURE`), im
+/// Rückfall in der Eckentextur. Eine geschlossene Netzkugel hat keine grau gezeichnete Ecke.
 #[test]
-fn mesh_body_stays_in_the_analysis() {
+fn mesh_body_gets_discrete_curvature_colours() {
+    use planora_render::analysis::{FACE_MESH, MESH_VERTEX_CURVATURE, VERTEX_INVALID_K};
     let mut a = App::cubes("curv-mesh", 1);
     a.state()
-        .import_mesh("Mesh", Arc::new(cube_mesh()), 10.0)
+        .import_mesh("Mesh", Arc::new(sphere_mesh(5.0)), 10.0)
         .unwrap();
     a.settle(1);
     let mesh = (0..a.st().bodies.len())
@@ -437,9 +455,36 @@ fn mesh_body_stays_in_the_analysis() {
         .expect("mesh body");
     a.curvature_on(&[mesh]);
     let d = draw(a.st()).unwrap();
-    assert_eq!(d.data.bodies, vec![mesh], "drawn grey, not invisible");
+    assert_eq!(d.data.bodies, vec![mesh], "drawn, not invisible");
     assert_eq!(analysed_for_paint(false, &d.data.bodies), None);
     assert_eq!(analysed_for_paint(true, &d.data.bodies), Some(&[mesh][..]));
+    assert_eq!(d.data.faces.len(), 1);
+    assert_eq!(d.data.faces[0].kind, FACE_MESH);
+    assert_eq!(d.data.faces[0].a, MESH_VERTEX_CURVATURE);
+    assert!(!d.data.vertices.is_empty());
+    assert!(
+        d.data.vertex_evals.is_empty(),
+        "exact path needs no texture"
+    );
+    // Kugel r ≈ 5 (die Einheit des Imports zählt nicht): alle Ecken mit Wert, konvex.
+    for v in d.data.vertices.iter() {
+        assert!(
+            v.uv[0] < VERTEX_INVALID_K && v.uv[1] < VERTEX_INVALID_K,
+            "{:?}",
+            v.uv
+        );
+        assert!(v.uv[0] > 0.0 && v.uv[1] > 0.0, "convex: {:?}", v.uv);
+    }
+
+    // Rückfall ohne Speicherpuffer: dieselben Werte in der Eckentextur.
+    let exact: Vec<[f32; 2]> = d.data.vertices.iter().map(|v| v.uv).collect();
+    a.app.ws_mut().analysis_exact = false;
+    a.settle(2);
+    let d = draw(a.st()).unwrap();
+    assert_eq!(d.data.vertex_evals.len(), d.data.vertices.len());
+    for (e, k) in d.data.vertex_evals.iter().zip(&exact) {
+        assert_eq!([e.k1, e.k2], *k, "same values as on the exact path");
+    }
 }
 
 #[test]

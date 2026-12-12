@@ -937,3 +937,135 @@ fn upload_plan_takes_the_bodies_that_fit_in_order() {
     assert_eq!(none.too_large, vec![0, 1, 2]);
     assert!(none.over_limit_faces.is_empty());
 }
+
+/// Netzkugel ohne Flächenparameter (Netzkörper wie nach einem Import: gemeinsame Ecken, nach
+/// außen gewendet) mit Radius `r`, 48 Segmente, 24 Ringe.
+fn mesh_sphere(r: f64) -> Mesh {
+    let (segments, rings) = (48u32, 24u32);
+    let mut positions = vec![DVec3::new(0.0, 0.0, r)];
+    for i in 1..rings {
+        let theta = std::f64::consts::PI * f64::from(i) / f64::from(rings);
+        for j in 0..segments {
+            let phi = std::f64::consts::TAU * f64::from(j) / f64::from(segments);
+            positions.push(
+                r * DVec3::new(
+                    theta.sin() * phi.cos(),
+                    theta.sin() * phi.sin(),
+                    theta.cos(),
+                ),
+            );
+        }
+    }
+    positions.push(DVec3::new(0.0, 0.0, -r));
+    let south = (positions.len() - 1) as u32;
+    let ring = |i: u32, j: u32| 1 + (i - 1) * segments + j % segments;
+    let mut indices = Vec::new();
+    for j in 0..segments {
+        indices.extend([0, ring(1, j), ring(1, j + 1)]);
+        indices.extend([south, ring(rings - 1, j + 1), ring(rings - 1, j)]);
+    }
+    for i in 1..rings - 1 {
+        for j in 0..segments {
+            let (a, b) = (ring(i, j), ring(i, j + 1));
+            let (c, d) = (ring(i + 1, j), ring(i + 1, j + 1));
+            indices.extend([a, c, b, b, c, d]);
+        }
+    }
+    Mesh {
+        normals: positions.iter().map(|p| p.normalize()).collect(),
+        positions,
+        indices,
+        ..Mesh::default()
+    }
+}
+
+fn analyse_mesh(mesh: &Mesh, limits: &AnalysisLimits) -> AnalysisData {
+    build_analysis(
+        &[AnalysisBody {
+            body: 0,
+            mesh,
+            solid: None,
+            slot: 0,
+        }],
+        &Highlight::default(),
+        &[],
+        &[],
+        &Palette::dark(),
+        limits,
+    )
+}
+
+fn median(mut v: Vec<f32>) -> f32 {
+    v.sort_by(f32::total_cmp);
+    v[v.len() / 2]
+}
+
+/// TP 10 Paket 3 Task 10 (P3-14): Netzkörper tragen auf dem exakten Weg die diskreten
+/// Hauptkrümmungen ihrer Ecken in `uv` (Zeile `FACE_MESH` mit `a = MESH_VERTEX_CURVATURE`); die
+/// Normale bleibt die Netznormale.
+#[test]
+fn mesh_body_vertices_carry_discrete_curvature() {
+    use planora_render::analysis::{MESH_VERTEX_CURVATURE, VERTEX_INVALID_K};
+    let mesh = mesh_sphere(5.0);
+    let data = analyse_mesh(&mesh, &AnalysisLimits::default());
+    assert_eq!(data.faces.len(), 1);
+    assert_eq!(data.faces[0].kind, FACE_MESH);
+    assert_eq!(data.faces[0].a, MESH_VERTEX_CURVATURE);
+    assert!(data.vertex_evals.is_empty(), "no texture on the exact path");
+    assert_eq!(data.vertices.len(), mesh.positions.len());
+    let want = planora_kernel::mesh_curvature::vertex_curvatures(&mesh.positions, &tris(&mesh));
+    for (v, c) in data.vertices.iter().zip(&want) {
+        if c.is_finite() {
+            assert_eq!(v.uv, [c.k1 as f32, c.k2 as f32]);
+        } else {
+            assert_eq!(v.uv, [VERTEX_INVALID_K; 2]);
+        }
+    }
+    let valid: Vec<&AnalysisVertex> = data
+        .vertices
+        .iter()
+        .filter(|v| v.uv[0] < VERTEX_INVALID_K)
+        .collect();
+    assert_eq!(valid.len(), data.vertices.len(), "closed sphere");
+    let k1 = median(valid.iter().map(|v| v.uv[0]).collect());
+    let k2 = median(valid.iter().map(|v| v.uv[1]).collect());
+    assert!(
+        (k1 - 0.2).abs() < 0.02 && (k2 - 0.2).abs() < 0.02,
+        "{k1} {k2}"
+    );
+    for (v, n) in data.vertices.iter().zip(&mesh.normals) {
+        assert_eq!(v.normal, f3(*n));
+    }
+}
+
+/// Im Rückfall ohne Speicherpuffer kommen dieselben Werte in die Eckentextur (`vertex_evals`),
+/// Randecken ohne Wert (grau).
+#[test]
+fn mesh_body_vertex_evals_hold_discrete_curvature() {
+    let mesh = mesh_sphere(5.0);
+    let limits = AnalysisLimits {
+        vertex_evals: true,
+        ..AnalysisLimits::default()
+    };
+    let data = analyse_mesh(&mesh, &limits);
+    assert_eq!(data.vertex_evals.len(), data.vertices.len());
+    let want = planora_kernel::mesh_curvature::vertex_curvatures(&mesh.positions, &tris(&mesh));
+    for (e, c) in data.vertex_evals.iter().zip(&want) {
+        assert_eq!(e.normal, [0.0; 3], "mesh normal");
+        if c.is_finite() {
+            assert_eq!((e.k1, e.k2), (c.k1 as f32, c.k2 as f32));
+        } else {
+            assert!(e.k1.is_nan() && e.k2.is_nan());
+        }
+    }
+    assert!(want.iter().all(|c| c.is_finite()), "closed sphere");
+    // Offenes Netz: die Randecken bleiben ohne Wert.
+    let mut open = mesh.clone();
+    open.indices.truncate(open.indices.len() - 3);
+    let data = analyse_mesh(&open, &limits);
+    assert!(data.vertex_evals.iter().any(|e| e.k1.is_nan()));
+}
+
+fn tris(mesh: &Mesh) -> Vec<[u32; 3]> {
+    mesh.indices.as_chunks::<3>().0.to_vec()
+}

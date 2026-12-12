@@ -933,6 +933,60 @@ fn deleting_a_body_while_the_window_is_open() {
     assert_eq!(draw(a.st()).unwrap().data.bodies, vec![left]);
 }
 
+/// TP 10 Paket 3 Task 10 (Z-10f-1): Ein gescheiterter Auftrag (Panik im Thread, Test-Schalter
+/// `fail`) zeigt im Fenster und in der Zeile der Eigenschaften „Erneut versuchen“; ein Klick
+/// startet genau einen neuen Auftrag, ohne neuen Stand der Körper.
+#[test]
+fn failed_job_offers_retry_and_retry_starts_a_job() {
+    use planora_i18n::fmt_len;
+    let mut a = App::cubes("planora-minradius-erneut", 1);
+    let cyl = a.cylinder(5.0);
+    a.state().min_radius_cache.fail = true;
+    a.open_via_menu(&[cyl]);
+    min_radius_cache::settle(a.state());
+    let f = a.settle(2);
+    assert!(f.has(&tr("min-radius-failed")), "{:?}", f.all());
+    assert!(f.has(&tr("analysis-retry")), "{:?}", f.all());
+    // Ohne Klick kein Neustart je Bild.
+    let started = a.st().min_radius_cache.started;
+    a.settle(3);
+    assert_eq!(a.st().min_radius_cache.started, started);
+
+    // Fenster: Klick startet genau einen Auftrag, der diesmal klappt.
+    a.state().min_radius_cache.fail = false;
+    let revision = a.st().bodies_revision;
+    a.click_text(&tr("analysis-retry"));
+    assert_eq!(a.st().min_radius_cache.started, started + 1);
+    assert_eq!(a.st().bodies_revision, revision, "no new body state");
+    min_radius_cache::settle(a.state());
+    let f = a.settle(2);
+    assert!(f.has(&fmt_len(5.0)), "{:?}", f.all());
+    assert!(!f.has(&tr("analysis-retry")), "{:?}", f.all());
+    assert_eq!(a.st().min_radius_cache.started, started + 1);
+
+    // Zeile in den Eigenschaften: Analyse anlegen, ihr Auftrag scheitert nach einer Änderung.
+    a.click_text(&tr("analysis-ok"));
+    a.settle(3);
+    let id = a.analyses()[0].id;
+    a.state().min_radius_cache.fail = true;
+    let cyl2 = a.cylinder(4.0);
+    assert_ne!(cyl2, cyl);
+    min_radius_cache::settle(a.state());
+    a.click(a.row(&min_radius_name(id)));
+    assert_eq!(a.st().selected_analysis_id(), Some(id));
+    let f = a.settle(3);
+    assert!(f.has(&tr("min-radius-failed")), "{:?}", f.all());
+    assert!(f.has(&tr("analysis-retry")), "{:?}", f.all());
+    let started = a.st().min_radius_cache.started;
+    a.state().min_radius_cache.fail = false;
+    a.click_text(&tr("analysis-retry"));
+    assert_eq!(a.st().min_radius_cache.started, started + 1);
+    min_radius_cache::settle(a.state());
+    let f = a.settle(3);
+    assert!(f.has(&fmt_len(5.0)), "{:?}", f.all());
+    assert!(!f.has(&tr("analysis-retry")), "{:?}", f.all());
+}
+
 #[test]
 fn properties_show_smallest_radius() {
     use planora_i18n::{fmt_len, with_unit};

@@ -1228,6 +1228,54 @@ fn stub_curvature_reads_vertex_values() {
     }
 }
 
+/// TP 10 Paket 3 Task 10 (P3-14): Auf dem exakten Weg liest eine Netzkörper-Zeile
+/// (`FACE_MESH`, `a = MESH_VERTEX_CURVATURE`) die diskreten Hauptkrümmungen aus `uv`, genau wie
+/// das Ersatzmodul; eine Ecke ohne Wert macht das Pixel grau. Eine Rückfall-Zeile über den
+/// Grenzen (`a = 0`) bleibt ungültig.
+#[test]
+fn mesh_row_reads_vertex_curvature() {
+    use planora_render::analysis::{MESH_VERTEX_CURVATURE, VERTEX_INVALID_K};
+    let world = DVec3::new(1.0, 2.0, 3.0);
+    let mut table = Table::default();
+    for a in [MESH_VERTEX_CURVATURE, 0.0] {
+        table.faces.push(GpuFace {
+            kind: FACE_MESH,
+            sign: 1.0,
+            a,
+            ..GpuFace::zeroed()
+        });
+    }
+    let big = f64::from(VERTEX_INVALID_K);
+    let valid = [(0.2, 0.0), (0.25, -0.1), (0.0, 0.0)];
+    let invalid = [(big, big), (0.01 * big + 0.99 * 0.2, 0.01 * big)];
+    let mut queries = Vec::new();
+    for row in [0, 1] {
+        for (i, &(k1, k2)) in valid.iter().chain(&invalid).enumerate() {
+            queries.push(curv_query(row, i % 2 == 1, DVec2::new(k1, k2), world));
+        }
+    }
+    let Some(exact) = probe_curvature_with(SURFACE_EVAL_WGSL, &table, &queries) else {
+        return;
+    };
+    let stub = probe_curvature_with(SURFACE_STUB_WGSL, &Table::default(), &queries[..5]).unwrap();
+    let n = valid.len() + invalid.len();
+    for (i, (a, s)) in exact[..n].iter().zip(&stub).enumerate() {
+        assert_eq!(a.valid, s.valid, "query {i}: {a:?} vs stub {s:?}");
+        if i < valid.len() {
+            let (k1, k2) = valid[i];
+            assert!(a.valid, "{a:?}");
+            assert!(
+                (a.k1 - k1).abs() <= 1e-6 && (a.k2 - k2).abs() <= 1e-6,
+                "{a:?}"
+            );
+            assert!((a.gauss - k1 * k2).abs() <= 1e-6, "{a:?}");
+        }
+    }
+    for a in &exact[n..] {
+        assert!(!a.valid, "fallback mesh row stays grey: {a:?}");
+    }
+}
+
 // Krümmung Task 6 (Pre-flight F12): hohe Qualität der Krümmung über `curvature_pixel`.
 
 /// Anfrage an `cs_curvature_pixel` (Layout wie `struct PixelQuery` in `probe_curvature.wgsl`).

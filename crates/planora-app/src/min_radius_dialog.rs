@@ -153,6 +153,8 @@ impl MinRadiusDialog {
             ctx.request_repaint();
         }
         let smallest = min_radius_cache::radius_text(status);
+        let failed = status == RadiusStatus::Failed;
+        let mut retry = false;
         let mut remove = None;
         let (mut ok, mut cancel, mut esc) = (false, false, false);
         let mut open = true;
@@ -204,6 +206,10 @@ impl MinRadiusDialog {
                     ui.horizontal(|ui| {
                         ui.label(tr!("min-radius-smallest"));
                         ui.label(theme::value(smallest.clone()));
+                        // Gescheiterter Auftrag (Z-10f-1): neu starten ohne neuen Stand.
+                        if failed && ui.button(tr!("analysis-retry")).clicked() {
+                            retry = true;
+                        }
                     });
                     let hints = [
                         (!exact, tr!("curvature-vertex-fallback")),
@@ -241,6 +247,9 @@ impl MinRadiusDialog {
             );
         if let Some(k) = remove {
             self.toggle(k);
+        }
+        if retry {
+            min_radius_cache::retry(state, &self.def.bodies);
         }
         self.set_opacity(opacity);
         self.set_sharp_edges(sharp);

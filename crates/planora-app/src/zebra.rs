@@ -333,7 +333,8 @@ fn params_for(
 }
 
 /// Eingaben für [`build_analysis`]: Netz, Körper (`None` bei Netzkörpern, deren Flächen keine
-/// Flächenparameter haben) und Platz.
+/// Flächenparameter haben; die Krümmungskarte färbt sie mit der diskreten Krümmung ihrer Ecken,
+/// TP 10 Paket 3, P3-14) und Platz.
 fn analysis_bodies<'a>(bodies: &'a [Body], entries: &[(usize, u32)]) -> Vec<AnalysisBody<'a>> {
     entries
         .iter()

@@ -4743,6 +4743,7 @@ section-contour-partial = Exact contour not available for { $n ->
 section-contour-pending = Calculating exact contour …
 min-radius-computing = computing …
 min-radius-failed = calculation failed
+analysis-retry = Try again
 min-radius-value-sharp = sharp
 analysis-title = Center of Mass
 analysis-bodies = Bodies
@@ -4958,7 +4959,7 @@ curvature-lower-limit = Lower limit
 analysis-opacity = Opacity
 analysis-high-quality = High quality
 curvature-vertex-fallback = This graphics card shows curvature simplified from the mesh corners.
-curvature-mesh-bodies = Mesh bodies have no surface equation and appear grey.
+curvature-mesh-bodies = Mesh bodies have no surface equation; their curvature is estimated from the mesh, open edges appear grey.
 tree-curvature-hint = Curvature map: click selects it; double-click opens "Edit"; right-click shows more commands.
 ## Command "Minimum Radius" (Inspect, 10f)
 menu-inspect-min-radius = Minimum Radius …

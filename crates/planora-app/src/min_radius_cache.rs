@@ -35,7 +35,7 @@ pub enum RadiusStatus {
     /// Kein echter Radius, aber eine Spitze (Kegelspitze): wie eine scharfe Kante.
     Sharp,
     /// Der Auftrag für mindestens einen Körper ist gescheitert (Panik im Thread); ein neuer
-    /// Stand der Körper versucht es erneut.
+    /// Stand der Körper oder „Erneut versuchen“ ([`retry`]) versucht es erneut.
     Failed,
 }
 
@@ -101,14 +101,14 @@ impl MinRadiusCache {
                     }
                     // Abgebrochen wird nur beim Verwerfen, dann ist der Eintrag schon fort. Ein
                     // verlorener Thread (Panik) liefert keinen Wert; „eben“ wäre falsch, also
-                    // zeigt das Feld einen Fehler bis zum nächsten Stand der Körper (kein
-                    // Neustart und kein Neuzeichnen je Bild).
+                    // zeigt das Feld einen Fehler bis zum nächsten Stand der Körper oder bis
+                    // „Erneut versuchen“ ([`retry`]); kein Neustart und kein Neuzeichnen je Bild.
                     Poll::Ready(None) | Poll::Lost => {
                         e.job = None;
                         e.failed = true;
                         crate::diag::warn(&format!(
                             "Minimum radius job failed for body {key:?} at body revision {rev}; \
-                             retrying after the next geometry change"
+                             try again from the window or the properties, or change the geometry"
                         ));
                     }
                 }
@@ -226,6 +226,18 @@ pub fn update(state: &mut AppState) -> bool {
     let busy = cache.poll(false);
     state.min_radius_cache = cache;
     busy
+}
+
+/// „Erneut versuchen“ (Z-10f-1): verwirft die gescheiterten Aufträge der Körper `bodies` am
+/// aktuellen Stand und startet sie sofort neu ([`update`]); Ergebnisse und laufende Aufträge
+/// bleiben. Ohne gescheiterten Auftrag ändert sich nichts.
+pub fn retry(state: &mut AppState, bodies: &[BodyKey]) {
+    let rev = state.bodies_revision;
+    state
+        .min_radius_cache
+        .entries
+        .retain(|&(k, r), e| !(r == rev && e.failed && bodies.contains(&k)));
+    update(state);
 }
 
 /// Wie [`update`], wartet danach auf alle laufenden Aufträge (für Tests).

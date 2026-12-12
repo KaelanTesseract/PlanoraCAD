@@ -9,6 +9,7 @@ use bytemuck::{Pod, Zeroable};
 use egui_wgpu::wgpu;
 use glam::Vec3;
 use planora_kernel::curvature::{limit_normal, spindle_torus, torus_on_axis};
+use planora_kernel::mesh_curvature::vertex_curvatures;
 use planora_kernel::{Face, Id, NurbsSurfaceData, Solid, Surface};
 use planora_math::{DVec2, DVec3, Frame};
 use planora_mesh::Mesh;
@@ -22,7 +23,20 @@ pub const FACE_SPHERE: u32 = 3;
 pub const FACE_TORUS: u32 = 4;
 pub const FACE_NURBS: u32 = 5;
 /// Keine exakte Fläche: der Shader nimmt die Netznormale (Netzkörper, Rückfall über Grenzen).
+/// Krümmung: bei Netzkörpern die diskreten Eckenwerte ([`MESH_VERTEX_CURVATURE`]), sonst grau.
 pub const FACE_MESH: u32 = 6;
+
+/// [`GpuFace::a`] einer [`FACE_MESH`]-Zeile eines Netzkörpers (TP 10 Paket 3, P3-14): `uv` seiner
+/// Ecken trägt auf dem exakten Weg die diskreten Hauptkrümmungen `(k1, k2)` aus
+/// [`planora_kernel::mesh_curvature::vertex_curvatures`]; der Shader liest sie wie das
+/// Ersatzmodul. Rückfall-Zeilen über den Grenzen haben `a = 0` und bleiben grau. Steht
+/// gleichlautend in `surface_eval.wgsl`.
+pub const MESH_VERTEX_CURVATURE: f32 = 1.0;
+
+/// Krümmung einer Ecke ohne Wert (Rand eines Netzkörpers, Kegelspitze, Ecke außerhalb der
+/// Textur): so groß, dass `k1 · k2` überall im Dreieck (bis auf Gewichte unter 1e-11) nicht
+/// endlich ist, also grau. Steht gleichlautend in `analysis_params.wgsl`.
+pub const VERTEX_INVALID_K: f32 = 1e30;
 
 /// Höchster NURBS-Grad je Richtung, den der Shader auswertet (Felder der de-Boor-Auswertung in
 /// `surface_eval.wgsl` mit `MAX_GPU_DEGREE + 1` Plätzen). 10 nach der Spec (TP 10 Paket 3, P3-4):
@@ -505,12 +519,21 @@ pub struct VertexEval {
 }
 
 impl VertexEval {
-    /// Ecke ohne exakte Werte (Netzkörper, fehlende Fläche): Netznormale, grau.
+    /// Ecke ohne Wert (Rand eines Netzkörpers, fehlende Fläche): Netznormale, grau.
     pub const NONE: VertexEval = VertexEval {
         normal: [0.0; 3],
         k1: f32::NAN,
         k2: f32::NAN,
     };
+
+    /// Diskrete Hauptkrümmungen einer Netzkörper-Ecke (P3-14): Netznormale, `k1`, `k2`.
+    pub fn mesh((k1, k2): (f32, f32)) -> VertexEval {
+        VertexEval {
+            normal: [0.0; 3],
+            k1,
+            k2,
+        }
+    }
 
     /// Exakte Werte der Fläche `face` am Kernel-Parameter `uv`: Normale über
     /// [`limit_normal`], Krümmung über `Face::curvature` (an NURBS-Polen der Grenzwert).
@@ -915,7 +938,8 @@ fn nurbs_face(
 }
 
 /// Der Körper hat keine exakten Flächen in der Analyse: Netzkörper (ohne Körper oder ohne
-/// Flächenparameter) bekommen eine einzige [`FACE_MESH`]-Zeile.
+/// Flächenparameter) bekommen eine einzige [`FACE_MESH`]-Zeile mit diskreter Krümmung je Ecke
+/// ([`MESH_VERTEX_CURVATURE`]).
 fn is_mesh_body(entry: &AnalysisBody<'_>) -> bool {
     let mesh = entry.mesh;
     entry.solid.is_none()
@@ -987,6 +1011,9 @@ pub fn build_analysis(
         let mut indices: Vec<u32> = mesh.indices.iter().map(|i| i + vertex_base).collect();
         let first_copy = data.vertex_copies.len();
         let counted = (data.fallback_faces, data.pole_faces);
+        // Netzkörper: diskrete Krümmung je Ecke (P3-14), exakt in `uv`, im Rückfall in der
+        // Eckentextur.
+        let mut discrete = None;
         match entry.solid {
             Some(solid) if !is_mesh_body(entry) => {
                 add_faces(
@@ -999,7 +1026,19 @@ pub fn build_analysis(
                     limits,
                 );
             }
-            _ => data.faces.push(mesh_face(1.0, (DVec2::ZERO, DVec2::ZERO))),
+            _ => {
+                let k = mesh_vertex_curvatures(mesh);
+                if !limits.vertex_evals {
+                    for (v, k) in data.vertices[vertex_base as usize..].iter_mut().zip(&k) {
+                        v.uv = k.map_or([VERTEX_INVALID_K; 2], |(k1, k2)| [k1, k2]);
+                    }
+                }
+                data.faces.push(GpuFace {
+                    a: MESH_VERTEX_CURVATURE,
+                    ..mesh_face(1.0, (DVec2::ZERO, DVec2::ZERO))
+                });
+                discrete = Some(k);
+            }
         }
         data.indices.extend(indices);
         data.bodies.push(entry.body);
@@ -1024,11 +1063,41 @@ pub fn build_analysis(
         );
         copy_looks(&mut data.vertices, &data.vertex_copies[first_copy..]);
         if limits.vertex_evals {
-            let solid = entry.solid.filter(|_| !is_mesh_body(entry));
-            add_vertex_evals(&mut data, solid, mesh, vertex_base, first_face, first_copy);
+            match discrete {
+                Some(k) => {
+                    data.vertex_evals
+                        .resize(vertex_base as usize, VertexEval::NONE);
+                    data.vertex_evals.extend(
+                        k.iter()
+                            .map(|k| k.map_or(VertexEval::NONE, VertexEval::mesh)),
+                    );
+                }
+                None => add_vertex_evals(
+                    &mut data,
+                    entry.solid,
+                    mesh,
+                    vertex_base,
+                    first_face,
+                    first_copy,
+                ),
+            }
         }
     }
     data
+}
+
+/// Diskrete Hauptkrümmungen `(k1, k2)` je Netzpunkt eines Netzkörpers
+/// ([`planora_kernel::mesh_curvature::vertex_curvatures`]); `None` am Rand und wo das Netz
+/// keinen Wert hergibt (grau).
+fn mesh_vertex_curvatures(mesh: &Mesh) -> Vec<Option<(f32, f32)>> {
+    let (triangles, _) = mesh.indices.as_chunks::<3>();
+    vertex_curvatures(&mesh.positions, triangles)
+        .iter()
+        .map(|c| {
+            let k = (c.k1 as f32, c.k2 as f32);
+            (k.0.is_finite() && k.1.is_finite()).then_some(k)
+        })
+        .collect()
 }
 
 /// Exakte Werte ([`VertexEval`]) aller Eckpunkte eines Körpers ab `vertex_base` (Netzpunkte,

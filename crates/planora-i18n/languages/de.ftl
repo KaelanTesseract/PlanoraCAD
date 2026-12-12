@@ -4724,6 +4724,7 @@ section-contour-partial = Genaue Kontur für { $n ->
 section-contour-pending = Genaue Kontur wird berechnet …
 min-radius-computing = wird berechnet …
 min-radius-failed = Berechnung fehlgeschlagen
+analysis-retry = Erneut versuchen
 min-radius-value-sharp = scharf
 analysis-title = Schwerpunkt
 analysis-bodies = Körper
@@ -4939,7 +4940,7 @@ curvature-lower-limit = Mindestgrenze
 analysis-opacity = Deckkraft
 analysis-high-quality = Hohe Qualität
 curvature-vertex-fallback = Diese Grafikkarte zeigt die Krümmung vereinfacht aus den Netzecken.
-curvature-mesh-bodies = Netzkörper haben keine Flächengleichung und erscheinen grau.
+curvature-mesh-bodies = Netzkörper haben keine Flächengleichung; ihre Krümmung wird aus dem Netz geschätzt, offene Ränder erscheinen grau.
 tree-curvature-hint = Krümmungskarte: Klick wählt sie; Doppelklick öffnet „Bearbeiten“; Rechtsklick zeigt weitere Befehle.
 ## Befehl „Minimalradius“ (Prüfen, 10f)
 menu-inspect-min-radius = Minimalradius …

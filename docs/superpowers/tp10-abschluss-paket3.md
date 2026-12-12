@@ -43,14 +43,14 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (Zebra 10e ab Z. 4216,
 | offene-punkte.md:4242 | Vorzeichen der Krümmung bezogen auf die Außennormale | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4243 | Minimalradius-Regel mit Rot, Gelb, Grün | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4244 | Eingabegrenzen von 1e-6 bis 1e6 | – | Entscheidung, kein offener Punkt |
-| offene-punkte.md:4245 | Radien in Dokumenteinheit statt mm (Abweichung von der Spec) | S-10f-2 | offen |
+| offene-punkte.md:4245 | Radien in Dokumenteinheit statt mm (Abweichung von der Spec) | S-10f-2 | bleibt eigene Festlegung (Task 10; F10 nicht belegt, Anzeige in der Dokumenteinheit wie bisher) |
 | offene-punkte.md:4246 | Vorgaben der Krümmungskarte (Gauß, Glatt, Skala 50) | – | Entscheidung, kein offener Punkt |
-| offene-punkte.md:4247 | Scharfe Kanten: Prüfpunkte, evtl. nicht asynchron gerechnet | P3-15 | offen |
+| offene-punkte.md:4247 | Scharfe Kanten: Prüfpunkte, evtl. nicht asynchron gerechnet | P3-15 | erledigt (bestätigt im Code, Task 10) |
 | offene-punkte.md:4248 | NURBS-Pol je Pixel grau, wie beim Zebra | P3-1 | erledigt (TP 10 Paket 3, Task 5) |
 | offene-punkte.md:4249 | Kleinster Radius bei NURBS nur über Raster, ohne Schranke | P3-12 | erledigt (TP 10 Paket 3, Task 4) |
-| offene-punkte.md:4250 | Gescheiterter Minimalradius-Auftrag zeigt Fehler bis zur Modelländerung | Z-10f-1 | offen |
+| offene-punkte.md:4250 | Gescheiterter Minimalradius-Auftrag zeigt Fehler bis zur Modelländerung | Z-10f-1 | erledigt (TP 10 Paket 3, Task 10) |
 | offene-punkte.md:4251 | Torus-Radius zählt nur Kandidaten im Flächenbereich | P3-13 | erledigt (TP 10 Paket 3, Task 3) |
-| offene-punkte.md:4252 | GL-Rückfall und Netzkörper zeigen die Krümmung grau | P3-3, P3-14 | P3-3 (GL-Rückfall) erledigt (TP 10 Paket 3, Task 5); P3-14 (Netzkörper) offen |
+| offene-punkte.md:4252 | GL-Rückfall und Netzkörper zeigen die Krümmung grau | P3-3, P3-14 | P3-3 (GL-Rückfall) erledigt (TP 10 Paket 3, Task 5); P3-14 (Netzkörper) erledigt (TP 10 Paket 3, Task 10) |
 | offene-punkte.md:4253 | Kleinster Radius auch bei ausgeblendeter Analyse sichtbar | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4254 | Höchstens 32 Flächenanalysen zugleich, gemeinsam gezählt | P3-5 | erledigt (TP 10 Paket 3, Task 6) |
 | offene-punkte.md:4255 | Gemeinsame Protokollmeldungen „Surface analysis …“ | – | Entscheidung, kein offener Punkt |
@@ -109,7 +109,7 @@ Einträge aus der Spec (Z. 74 bis 77), die zu diesem Paket gehören:
 | Quelle (Datei:Zeile) | Kurztext | Paket-Punkt | Status |
 |---|---|---|---|
 | tp10-abschluss-design.md:75 | Spitzer Kegel meldet „scharf“ statt 0 mm | S-10f-1 | erledigt (TP 10 Paket 3, Task 3) |
-| tp10-abschluss-design.md:76 | Radien in Dokumenteinheit, nach der Fusion-Regel | S-10f-2 | offen |
+| tp10-abschluss-design.md:76 | Radien in Dokumenteinheit, nach der Fusion-Regel | S-10f-2 | bleibt eigene Festlegung (Task 10) |
 | tp10-abschluss-design.md:77 | Vorzeichenregeln der Richtung in der Doku belegt | S-10g-1 | offen |
 
 ## In Fusion nachsehen

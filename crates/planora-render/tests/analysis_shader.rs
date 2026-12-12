@@ -152,6 +152,27 @@ fn constants_match_cpu() {
     }
 }
 
+/// TP 10 Paket 3 Task 10: Kennung der Netzkörper-Zeile und Wert „Ecke ohne Krümmung“ stehen je
+/// einmal im WGSL (Wert ohne Ecke im Parametermodul, das genau und Ersatz teilen).
+#[test]
+fn mesh_curvature_constants_match_cpu() {
+    use planora_render::analysis::{MESH_VERTEX_CURVATURE, VERTEX_INVALID_K};
+    assert_eq!(VERTEX_INVALID_K, 1e30);
+    let invalid = format!("const VERTEX_INVALID_K: f32 = {VERTEX_INVALID_K:e};");
+    assert!(
+        ANALYSIS_PARAMS_WGSL.contains(&invalid),
+        "analysis_params.wgsl needs `{invalid}`"
+    );
+    for module in [SURFACE_EVAL_WGSL, SURFACE_STUB_WGSL] {
+        assert!(!module.contains("const VERTEX_INVALID_K"), "defined once");
+    }
+    let flag = format!("const MESH_VERTEX_CURVATURE: f32 = {MESH_VERTEX_CURVATURE:?};");
+    assert!(
+        SURFACE_EVAL_WGSL.contains(&flag),
+        "surface_eval.wgsl needs `{flag}`"
+    );
+}
+
 /// Krümmung Task 5: die Entartungsschwellen des Shaders sind die des Kernels (Pol, Winkel,
 /// Kegelspitze), damit GPU und Kernel dieselben Punkte grau zeichnen bzw. zählen.
 #[test]

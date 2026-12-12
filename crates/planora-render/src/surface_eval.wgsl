@@ -12,6 +12,9 @@ const FACE_SPHERE: u32 = 3u;
 const FACE_TORUS: u32 = 4u;
 const FACE_NURBS: u32 = 5u;
 const FACE_MESH: u32 = 6u;
+// `a` einer Netzkörper-Zeile: `uv` der Ecken trägt die diskreten Hauptkrümmungen (k1, k2).
+// Gleich `analysis::MESH_VERTEX_CURVATURE`.
+const MESH_VERTEX_CURVATURE: f32 = 1.0;
 
 // Entartet: |S_u × S_v| ≤ DEGENERATE_SIN · |S_u| · |S_v| (wie `analysis::DEGENERATE_SIN` und
 // `planora_kernel::curvature::DEGENERATE_SIN`, Test `curvature_constants_match_kernel`).
@@ -583,7 +586,9 @@ fn wrap_angle(a: f32) -> f32 {
 // zeigende Normale. Analytisch geschlossen; NURBS aus dem Formoperator I⁻¹·II (Eigenwerte wie im
 // Kernel, nicht über H² − K: das löscht sich an Nabelpunkten in f32 zu stark aus). Pol- und
 // Winkeltest wie `normal_of`, dort die Grenzwert-Regel (`limit_uv`); Kegelspitze wie
-// `APEX_RATIO`, Torus auf der Achse wie `DEGENERATE_SIN`; Netzzeilen sind ungültig.
+// `APEX_RATIO`, Torus auf der Achse wie `DEGENERATE_SIN`. Netzkörper-Zeilen
+// (`a = MESH_VERTEX_CURVATURE`) lesen die interpolierten Eckenwerte aus `uv` (wie das
+// Ersatzmodul); andere Netzzeilen (Rückfall über Grenzen) sind ungültig.
 fn curvature_of(f: GpuFace, uv: vec2<f32>) -> CurvEval {
     switch f.kind {
         case FACE_PLANE: {
@@ -626,6 +631,12 @@ fn curvature_of(f: GpuFace, uv: vec2<f32>) -> CurvEval {
                 return curv_invalid();
             }
             return nurbs_curvature_at(f, limit_uv(f, uv, nurbs_collapsed(nurbs_eval(f, uv))));
+        }
+        case FACE_MESH: {
+            if f.a == MESH_VERTEX_CURVATURE {
+                return vertex_curvature(uv);
+            }
+            return curv_invalid();
         }
         default: {
             return curv_invalid();

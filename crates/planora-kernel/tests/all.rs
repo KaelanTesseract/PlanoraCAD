@@ -68,6 +68,8 @@ mod imprint;
 mod input_hardening;
 #[path = "kernel_speaks_english.rs"]
 mod kernel_speaks_english;
+#[path = "mesh_curvature.rs"]
+mod mesh_curvature;
 #[path = "min_radius.rs"]
 mod min_radius;
 #[path = "min_radius_timing.rs"]

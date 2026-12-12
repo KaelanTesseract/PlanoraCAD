@@ -126,14 +126,19 @@ pub fn show_content(ui: &mut egui::Ui, state: &mut AppState) {
 
 /// Gewählte Analyse: ein Querschnitt zeigt seine Eingaben ([`section`]), eine Zebra-Analyse
 /// ebenso ([`zebra`]), ein Schwerpunkt ([`center_of_mass`]) Koordinaten und Gesamtmasse.
-fn analysis(ui: &mut egui::Ui, state: &AppState, id: u32) {
+fn analysis(ui: &mut egui::Ui, state: &mut AppState, id: u32) {
     use planora_feature::AnalysisKind;
+    let mut retry = None;
     match state.document.analysis(id).map(|a| &a.kind) {
         Some(AnalysisKind::Section(def)) => section(ui, state, id, def),
         Some(AnalysisKind::Zebra(def)) => zebra(ui, state, id, def),
         Some(AnalysisKind::CenterOfMass { .. }) => center_of_mass(ui, state, id),
         Some(AnalysisKind::Curvature(def)) => curvature(ui, state, id, def),
-        Some(AnalysisKind::MinRadius(def)) => min_radius(ui, state, id, def),
+        Some(AnalysisKind::MinRadius(def)) => {
+            if min_radius(ui, state, id, def) {
+                retry = Some(def.bodies.clone());
+            }
+        }
         // Eigene Eigenschaften der Entformschräge und Zugänglichkeit folgen mit ihren Fenstern.
         Some(
             AnalysisKind::Draft(_)
@@ -142,6 +147,9 @@ fn analysis(ui: &mut egui::Ui, state: &AppState, id: u32) {
             | AnalysisKind::CurvatureComb(_),
         )
         | None => {}
+    }
+    if let Some(bodies) = retry {
+        crate::min_radius_cache::retry(state, &bodies);
     }
 }
 
@@ -252,8 +260,14 @@ fn curvature(ui: &mut egui::Ui, state: &AppState, id: u32, def: &planora_feature
 
 /// Minimalradius (10f): Name, größter Werkzeugradius und Minimalradius (in der
 /// Dokumenteinheit), Deckkraft, „Scharfe Kanten“ und der kleinste Radius der Körper (auch bei
-/// ausgeblendeter Analyse); ohne vorhandene Körper der Hinweis dazu.
-fn min_radius(ui: &mut egui::Ui, state: &AppState, id: u32, def: &planora_feature::MinRadiusDef) {
+/// ausgeblendeter Analyse); ohne vorhandene Körper der Hinweis dazu. Nach einem gescheiterten
+/// Auftrag der Knopf „Erneut versuchen“; `true` = geklickt.
+fn min_radius(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    id: u32,
+    def: &planora_feature::MinRadiusDef,
+) -> bool {
     let yes_no = |b: bool| if b { tr!("props-yes") } else { tr!("props-no") };
     row(
         ui,
@@ -292,6 +306,9 @@ fn min_radius(ui: &mut egui::Ui, state: &AppState, id: u32, def: &planora_featur
         &tr!("min-radius-smallest"),
         theme::value(crate::min_radius_cache::radius_text(status)),
     );
+    // Gescheiterter Auftrag (Z-10f-1): neu starten ohne neuen Stand der Körper.
+    status == crate::min_radius_cache::RadiusStatus::Failed
+        && ui.button(tr!("analysis-retry")).clicked()
 }
 
 /// Querschnittanalyse (10c): Name, Ebene (bei ungültigem Bezug mit Hinweis), Abstand, Winkel,
