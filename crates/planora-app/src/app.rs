@@ -326,6 +326,8 @@ impl PlanoraApp {
         let library = planora_project::library::Library::open(&root).ok();
         let mut ws = Workspace::new(library, config);
         ws.analysis_exact = analysis_exact;
+        ws.analysis_limits =
+            planora_render::analysis::AnalysisLimits::for_device(&render_state.device.limits());
         // Nur hier laufen die Plug-ins aus den Fundorten des Programms (Tests nehmen Temp-Ordner).
         ws.plugins =
             crate::plugins::Plugins::new(planora_plugin_host::places::Places::system(), &ws.config);
@@ -3800,11 +3802,15 @@ impl eframe::App for PlanoraApp {
             .and_then(crate::canvas::registry::name)
             .and_then(|(p, _)| crate::plugin_tree::package_dir(&self.ws.plugins.host, &p));
         crate::canvas::view::set_package_dir(&ctx, package_dir);
-        let vertex_evals = !self.ws.analysis_exact;
+        // Rückfall ohne Speicherpuffer: die Analyse braucht die Eckenwerte (TP 10 Paket 3); dazu
+        // die Grenzen der Grafikkarte (Grad, Steuerpunkte, Puffer).
+        let limits = planora_render::analysis::AnalysisLimits {
+            vertex_evals: !self.ws.analysis_exact,
+            ..self.ws.analysis_limits
+        };
         egui::CentralPanel::no_frame().show(ui, |ui| {
             let state = &mut self.ws.active_tab_mut().state;
-            // Rückfall ohne Speicherpuffer: die Analyse braucht die Eckenwerte (TP 10 Paket 3).
-            state.zebra_memo.vertex_evals = vertex_evals;
+            state.zebra_memo.limits = limits;
             match state.drawing_ui.area {
                 WorkArea::Model => viewport::show_in(ui, state, Some(free)),
                 WorkArea::Drawing(_) => drawing_view::show_with(ui, state, enabled),

@@ -453,3 +453,81 @@ fn too_large_analysis_is_logged_once_per_geometry() {
     }
     assert_eq!(count(), before + 2);
 }
+
+/// Alle Texte eines Bildes (wie `scan` in `curvature_map_dialog.rs`).
+fn texts_of(out: &egui::FullOutput) -> Vec<String> {
+    fn walk(shape: &egui::Shape, texts: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Vec(s) => s.iter().for_each(|x| walk(x, texts)),
+            egui::Shape::Text(t) => texts.push(t.galley.text().to_string()),
+            _ => {}
+        }
+    }
+    let mut texts = Vec::new();
+    for c in &out.shapes {
+        walk(&c.shape, &mut texts);
+    }
+    texts
+}
+
+/// TP 10 Paket 3 Task 6 (P3-6): passt die Analyse nicht ganz auf die Grafikkarte (künstlich
+/// kleine Puffergrenze über `Workspace::analysis_limits`), kommen die Körper hoch, die passen;
+/// der übrige erscheint normal. Das Fenster nennt die Zahl, das Protokoll einmal je
+/// Geometrie-Stand, nicht je Bild.
+#[test]
+fn oversized_analysis_uploads_what_fits_and_names_the_rest() {
+    use planora_app::diag;
+    use planora_render::analysis::{AnalysisLimits, AnalysisVertex, GpuFace};
+    use planora_render::gpu::TOO_LARGE_WARNING;
+    diag::connect_sinks();
+    let count = || {
+        diag::recent_lines(diag::RING_LINES)
+            .iter()
+            .filter(|l| l.contains(TOO_LARGE_WARNING))
+            .count()
+    };
+    let mut a = App::cubes("zebra-too-large", 3);
+    a.state().set_body_selection(vec![0, 1, 2]);
+    planora_app::zebra_dialog::open(a.app.ws_mut());
+    a.settle(2);
+    let full = draw(a.st()).expect("Vorschau gezeichnet");
+    assert_eq!(full.data.bodies, vec![0, 1, 2]);
+    // Grenze: genau die ersten zwei Körper passen.
+    let two = full.data.body_ends[1];
+    let bytes = [
+        two.vertices * std::mem::size_of::<AnalysisVertex>(),
+        two.indices * 4,
+        two.faces * std::mem::size_of::<GpuFace>(),
+        16,
+    ];
+    let before = count();
+    a.app.ws_mut().analysis_limits = AnalysisLimits {
+        max_buffer_size: *bytes.iter().max().unwrap() as u64,
+        ..AnalysisLimits::default()
+    };
+    let mut seen = Vec::new();
+    for _ in 0..10 {
+        a.time += 0.05;
+        let raw = egui::RawInput {
+            screen_rect: Some(SCREEN),
+            time: Some(a.time),
+            ..Default::default()
+        };
+        let mut f = eframe::Frame::_new_kittest();
+        let app = &mut a.app;
+        let out = a.ctx.run_ui(raw, |ui| app.ui(ui, &mut f));
+        seen = texts_of(&out);
+        out.drop_without_applying_deltas();
+    }
+    let d = draw(a.st()).expect("Analyse gezeichnet");
+    assert_eq!(
+        d.data.bodies,
+        vec![0, 1],
+        "zwei Körper gefärbt, einer normal"
+    );
+    let hint = planora_i18n::t_args("analysis-too-large", &[("n", 1i64.into())]);
+    assert!(seen.contains(&hint), "{hint:?} not in {seen:?}");
+    let faces = planora_i18n::t_args("analysis-face-over-limit", &[("n", 1i64.into())]);
+    assert!(!seen.contains(&faces));
+    assert_eq!(count(), before + 1, "{:?}", diag::recent_lines(20));
+}

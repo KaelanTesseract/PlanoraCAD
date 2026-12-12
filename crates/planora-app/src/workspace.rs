@@ -1522,6 +1522,10 @@ pub struct Workspace {
     /// Die Grafikkarte rechnet die Normalen der Analyse (Zebra) genau aus der Fläche
     /// ([`planora_render::gpu::GpuScene::install`]); sonst nimmt sie die Netznormale.
     pub analysis_exact: bool,
+    /// Grenzen der Grafikkarte für die Analyse (TP 10 Paket 3, P3-4/P3-6:
+    /// [`planora_render::analysis::AnalysisLimits::for_device`], beim Start gesetzt; Tests
+    /// setzen sie künstlich klein). Ohne Gerät die festen Werte.
+    pub analysis_limits: planora_render::analysis::AnalysisLimits,
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -1586,6 +1590,7 @@ impl Workspace {
             untitled: 0,
             text_memory: Default::default(),
             analysis_exact: true,
+            analysis_limits: Default::default(),
         };
         w.new_tab();
         if !w.config.dark() {

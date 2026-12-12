@@ -276,6 +276,7 @@ impl CurvatureMapDialog {
                             ui.add(egui::Label::new(egui::RichText::new(text).weak()).wrap());
                         }
                     }
+                    crate::zebra::show_upload_hints(ui, state);
                     if !popup_open && crate::dialog::escape_pressed(ui, true) {
                         esc = true;
                     }

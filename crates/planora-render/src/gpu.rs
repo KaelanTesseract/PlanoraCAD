@@ -3,8 +3,9 @@ use crate::access_map::{
     access_texture_view, create_access_texture, create_access_texture_checked,
 };
 use crate::analysis::{
-    AnalysisData, AnalysisParams, AnalysisVertex, MAX_ANALYSIS_SLOTS, VERTEX_EVAL_WIDTH,
-    VertexEval, analysis_shader_source, exact_from, face_draw_ranges,
+    AnalysisData, AnalysisLimits, AnalysisParams, AnalysisVertex, MAX_ANALYSIS_SLOTS, UploadReport,
+    VERTEX_EVAL_WIDTH, VertexEval, analysis_shader_source, exact_from, face_draw_ranges,
+    plan_upload,
 };
 use crate::canvas::{CanvasDraw, CanvasGpu, CanvasTexture};
 use crate::cap::{BodyRange, CapVertex, cap_vertices};
@@ -1090,17 +1091,27 @@ impl GpuScene {
         match upload_plan(self.analysis_uploaded, next) {
             Upload::Nothing => {}
             Upload::VerticesOnly => match &self.analysis {
-                Some(a) if a.vertex_count == draw.data.vertices.len() => queue.write_buffer(
-                    &a.vertex_buffer,
-                    0,
-                    bytemuck::cast_slice(&draw.data.vertices),
-                ),
-                // Andere Eckpunktzahl (sollte bei reinem Aussehen nicht vorkommen): alles neu.
-                Some(_) => self.analysis = self.upload_analysis(device, queue, draw),
+                // Nur ein Teil hochgeladen (P3-6): dessen Eckpunkte sind der Anfang des Puffers.
+                Some(a)
+                    if draw.data.bodies.starts_with(&a.bodies)
+                        && a.vertex_count <= draw.data.vertices.len() =>
+                {
+                    queue.write_buffer(
+                        &a.vertex_buffer,
+                        0,
+                        bytemuck::cast_slice(&draw.data.vertices[..a.vertex_count]),
+                    )
+                }
+                // Andere Körper (sollte bei reinem Aussehen nicht vorkommen): alles neu.
+                Some(_) => {
+                    self.upload_analysis(device, queue, draw);
+                }
                 // Nicht hochgeladen (leer oder zu groß): bleibt so bis zur nächsten Geometrie.
                 None => {}
             },
-            Upload::All => self.analysis = self.upload_analysis(device, queue, draw),
+            Upload::All => {
+                self.upload_analysis(device, queue, draw);
+            }
         }
         self.analysis_uploaded = Some(next);
         // Andere Kartentextur (angelegt oder freigegeben): Bind-Gruppe neu. Nur dann die
@@ -1243,16 +1254,45 @@ impl GpuScene {
         })
     }
 
-    /// Legt die Puffer der Analyse an. `None`, wenn nichts zu zeichnen ist oder ein Puffer die
-    /// Grenzen des Geräts überschreitet (dann mit Warnung im Protokoll, einmal je
-    /// `geometry_version`; die Körper erscheinen normal).
+    /// Lädt die Analyse hoch, soweit sie passt (TP 10 Paket 3, P3-6, [`plan_upload`]): die
+    /// Körper in der Reihenfolge des Baus, bis ein Puffer die Grenzen des Geräts überschritte.
+    /// Die übrigen erscheinen normal, mit Warnung im Protokoll (einmal je `geometry_version`).
+    /// Die App plant mit denselben Grenzen ([`AnalysisLimits::for_device`]) schon beim Bau;
+    /// hier ist es die Sicherung. Liefert, was hochkam.
     fn upload_analysis(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         draw: &AnalysisDraw,
+    ) -> UploadReport {
+        let limits = AnalysisLimits {
+            vertex_evals: !self.exact,
+            ..AnalysisLimits::for_device(&device.limits())
+        };
+        let report = plan_upload(&draw.data, &limits);
+        let cut;
+        let data = if report.too_large.is_empty() {
+            &*draw.data
+        } else {
+            report_too_large(&mut self.too_large_reported, draw.geometry_version);
+            let mut part = (*draw.data).clone();
+            part.keep_bodies(report.uploaded.len());
+            cut = part;
+            &cut
+        };
+        self.analysis = self.create_analysis(device, queue, data, draw.geometry_version);
+        report
+    }
+
+    /// Legt die Puffer für `data` an (alles passt, [`plan_upload`]); `None`, wenn nichts zu
+    /// zeichnen ist.
+    fn create_analysis(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        data: &AnalysisData,
+        geometry_version: u64,
     ) -> Option<AnalysisGpu> {
-        let data = &*draw.data;
         if data.indices.is_empty() || data.vertices.is_empty() {
             return None;
         }
@@ -1286,7 +1326,7 @@ impl GpuScene {
         );
         let index_count = u32::try_from(data.indices.len());
         let (true, Ok(index_count)) = (fits, index_count) else {
-            report_too_large(&mut self.too_large_reported, draw.geometry_version);
+            report_too_large(&mut self.too_large_reported, geometry_version);
             return None;
         };
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1318,7 +1358,7 @@ impl GpuScene {
                 queue,
                 data,
                 &mut self.vertex_evals_reported,
-                draw.geometry_version,
+                geometry_version,
             )
         };
         let bind_group = self.analysis_bind_group(device, &storage_buffers, vertex_evals.as_ref());
@@ -1719,8 +1759,7 @@ pub fn analysis_fits(
 }
 
 /// Zeile im Protokoll, wenn eine Analyse nicht auf die Grafikkarte passt.
-pub const TOO_LARGE_WARNING: &str =
-    "Surface analysis too large for the graphics card; the bodies are drawn without analysis";
+pub const TOO_LARGE_WARNING: &str = "Surface analysis too large for the graphics card; the bodies that do not fit are drawn without analysis";
 
 /// Meldet „Analyse zu groß“ ins Programmprotokoll ([`crate::protokoll`]), aber nur einmal je
 /// `geometry_version` (nicht je Bild und nicht erneut beim Neuladen derselben Geometrie).
@@ -1940,6 +1979,47 @@ mod tests {
         assert!(!super::analysis_fits(1001, 10, &[], buf, bind));
         assert!(!super::analysis_fits(10, 1001, &[], buf, bind));
         assert!(!super::analysis_fits(10, 10, &[16, 101], buf, bind));
+    }
+
+    /// TP 10 Paket 3 Task 6 (P3-4): die Steuerpunkt- und Knotengrenzen verdoppeln sich nur, wenn
+    /// die doppelten Speicherpuffer auf das Gerät passen; sonst die alten Werte. Die
+    /// Puffergrenzen des Geräts kommen mit.
+    #[test]
+    fn limits_double_only_when_the_device_allows() {
+        use crate::analysis::{AnalysisLimits, MAX_GPU_DEGREE};
+        use egui_wgpu::wgpu;
+        let small = wgpu::Limits {
+            max_storage_buffer_binding_size: 64 << 20,
+            max_buffer_size: 256 << 20,
+            ..wgpu::Limits::default()
+        };
+        let old = AnalysisLimits::for_device(&small);
+        assert_eq!(old.max_degree, MAX_GPU_DEGREE);
+        assert_eq!(old.max_face_controls, 65_536);
+        assert_eq!(old.max_total_controls, 4_194_304);
+        assert_eq!(old.max_total_knots, 1_048_576);
+        assert_eq!(old.max_buffer_size, 256 << 20);
+        assert_eq!(old.max_storage_binding, 64 << 20);
+        assert!(!old.vertex_evals);
+        let large = wgpu::Limits {
+            max_storage_buffer_binding_size: 128 << 20,
+            max_buffer_size: 256 << 20,
+            ..wgpu::Limits::default()
+        };
+        let doubled = AnalysisLimits::for_device(&large);
+        assert_eq!(doubled.max_face_controls, 131_072);
+        assert_eq!(doubled.max_total_controls, 8_388_608);
+        assert_eq!(doubled.max_total_knots, 2_097_152);
+        assert_eq!(doubled.max_storage_binding, 128 << 20);
+        // Puffergröße allein zu klein: alte Werte.
+        let narrow = wgpu::Limits {
+            max_buffer_size: 64 << 20,
+            ..large
+        };
+        assert_eq!(
+            AnalysisLimits::for_device(&narrow).max_total_controls,
+            4_194_304
+        );
     }
 
     /// „Analyse zu groß“ kommt einmal je Geometrie-Version ins Protokoll, nicht je Bild und

@@ -761,3 +761,179 @@ fn vertex_eval_texture_size_follows_device_limits() {
     assert_eq!(texels[1], [0.0; 4]);
     assert_eq!(texels[5], [0.0; 4], "no curvature: invalid flag");
 }
+
+/// Zeile der Fläche `face` (Index in `mesh.face_ranges` = Zeile bei einem Körper).
+fn row_of(
+    mesh: &Mesh,
+    data: &AnalysisData,
+    face: planora_kernel::Id<planora_kernel::Face>,
+) -> GpuFace {
+    let i = mesh
+        .face_ranges
+        .iter()
+        .position(|r| r.face == face)
+        .expect("face in the mesh");
+    data.faces[i]
+}
+
+/// TP 10 Paket 3 Task 6 (P3-4): Grad 9 × 3 (höchster Grad des Kernels) läuft exakt auf der
+/// Grafikkarte, keine Fläche über der Grenze.
+#[test]
+fn degree_nine_nurbs_is_exact() {
+    let (solid, id) = analysis_common::degree_nine_box();
+    let mesh = mesh_of(&solid);
+    let data = analyse(&solid, &mesh);
+    let row = row_of(&mesh, &data, id);
+    assert_eq!(row.kind, FACE_NURBS);
+    assert_eq!(row.nurbs_dims, [9, 3, 10, 4]);
+    assert_eq!(data.fallback_faces, 0);
+    assert!(
+        data.over_limit_faces.is_empty(),
+        "{:?}",
+        data.over_limit_faces
+    );
+}
+
+/// TP 10 Paket 3 Task 6 (P3-4): über dem Grad der Grenze (Test-Grenze 8) rechnet die Fläche mit
+/// der Netznormale und steht mit Körper und Kennung in `over_limit_faces` (Meldung je Fläche).
+#[test]
+fn degree_over_limit_falls_back_with_face_message() {
+    let (solid, id) = analysis_common::degree_nine_box();
+    let mesh = mesh_of(&solid);
+    let limits = AnalysisLimits {
+        max_degree: 8,
+        ..AnalysisLimits::default()
+    };
+    let data = analyse_with(&solid, &mesh, &limits);
+    assert_eq!(row_of(&mesh, &data, id).kind, FACE_MESH);
+    assert_eq!(data.fallback_faces, 1);
+    assert_eq!(data.over_limit_faces, vec![(0, id)]);
+}
+
+/// TP 10 Paket 3 Task 6 (P3-4): jede Fläche, die der Kernel bauen kann, passt vom Grad her auf
+/// die Grafikkarte; eine spätere Anhebung im Kernel läuft so nicht still auf die GPU-Grenze.
+/// Die Felder der de-Boor-Auswertung im Shader haben `MAX_GPU_DEGREE + 1` Plätze.
+#[test]
+fn gpu_degree_covers_the_kernel() {
+    use planora_render::analysis::{MAX_GPU_DEGREE, SURFACE_EVAL_WGSL};
+    let gpu = std::hint::black_box(MAX_GPU_DEGREE);
+    let kernel = planora_math::nurbs::MAX_DEGREE;
+    assert!(
+        gpu >= kernel,
+        "GPU degree {gpu} below kernel degree {kernel}"
+    );
+    assert_eq!(gpu, 10);
+    assert!(SURFACE_EVAL_WGSL.contains(&format!("const MAX_GPU_DEGREE: u32 = {MAX_GPU_DEGREE}u;")));
+    let slots = format!("array<f32, {}>", MAX_GPU_DEGREE + 1);
+    assert!(
+        SURFACE_EVAL_WGSL.contains(&slots),
+        "surface_eval.wgsl needs `{slots}`"
+    );
+    assert!(
+        !SURFACE_EVAL_WGSL.contains("array<f32, 8>"),
+        "no array sized for the old degree 7"
+    );
+}
+
+/// TP 10 Paket 3 Task 6 (P3-6): passt die Analyse nicht ganz auf die Grafikkarte, kommen die
+/// Körper in ihrer Reihenfolge hoch, bis ein Puffer voll ist; die übrigen sind „zu groß“. Das
+/// Gekürzte ist ein Anfang aller Puffer: die Rückfall-Textur (`vertex_evals`) bleibt Ecke für
+/// Ecke bei ihren Eckpunkten, Indizes und Steuerpunkt-Verweise bleiben gültig.
+#[test]
+fn upload_plan_takes_the_bodies_that_fit_in_order() {
+    use planora_render::analysis::plan_upload;
+    let sphere = nurbs_sphere_solid(6.0);
+    let (nine, nine_face) = analysis_common::degree_nine_box();
+    let cube = centered_box();
+    let solids = [&sphere, &nine, &cube];
+    let meshes: Vec<Mesh> = solids.iter().map(|s| mesh_of(s)).collect();
+    let bodies: Vec<AnalysisBody> = solids
+        .iter()
+        .zip(&meshes)
+        .enumerate()
+        .map(|(i, (s, mesh))| AnalysisBody {
+            body: i,
+            mesh,
+            solid: Some(*s),
+            slot: 0,
+        })
+        .collect();
+    let build = |limits: &AnalysisLimits| {
+        build_analysis(
+            &bodies,
+            &Highlight::default(),
+            &[],
+            &[],
+            &Palette::dark(),
+            limits,
+        )
+    };
+    // Grad-Grenze 8: die Deckfläche des zweiten Körpers ist über der Grenze.
+    let limits = AnalysisLimits {
+        max_degree: 8,
+        vertex_evals: true,
+        ..AnalysisLimits::default()
+    };
+    let full = build(&limits);
+    assert_eq!(full.bodies, vec![0, 1, 2]);
+    assert_eq!(full.body_ends.len(), 3);
+    assert_eq!(full.vertex_evals.len(), full.vertices.len());
+    let all = plan_upload(&full, &limits);
+    assert_eq!(all.uploaded, vec![0, 1, 2]);
+    assert!(all.too_large.is_empty());
+    assert_eq!(all.over_limit_faces, vec![(1, nine_face)]);
+    // Grenze genau so groß, dass die ersten zwei Körper passen.
+    let two = full.body_ends[1];
+    let vertex_bytes = two.vertices * std::mem::size_of::<AnalysisVertex>();
+    let index_bytes = two.indices * 4;
+    let small = AnalysisLimits {
+        max_buffer_size: vertex_bytes.max(index_bytes) as u64,
+        ..limits
+    };
+    let report = plan_upload(&full, &small);
+    assert_eq!(report.uploaded, vec![0, 1]);
+    assert_eq!(report.too_large, vec![2]);
+    assert_eq!(report.over_limit_faces, vec![(1, nine_face)]);
+    let mut cut = full.clone();
+    cut.keep_bodies(report.uploaded.len());
+    assert_eq!(cut.bodies, vec![0, 1]);
+    assert_eq!(cut.body_fallbacks, full.body_fallbacks[..2].to_vec());
+    assert_eq!(cut.body_ends, full.body_ends[..2].to_vec());
+    assert_eq!(cut.vertices.len(), two.vertices);
+    assert_eq!(cut.indices.len(), two.indices);
+    assert_eq!(cut.faces.len(), two.faces);
+    assert_eq!(cut.vertex_evals, full.vertex_evals[..two.vertices].to_vec());
+    assert!(
+        cut.indices
+            .iter()
+            .all(|&i| (i as usize) < cut.vertices.len())
+    );
+    assert!(
+        cut.vertex_copies
+            .iter()
+            .all(|&(c, o)| (c as usize) < cut.vertices.len() && (o as usize) < cut.vertices.len())
+    );
+    assert!(
+        cut.vertices
+            .iter()
+            .all(|v| (v.face as usize) < cut.faces.len())
+    );
+    for f in cut.faces.iter().filter(|f| f.kind == FACE_NURBS) {
+        let n = (f.nurbs_dims[2] * f.nurbs_dims[3]) as usize;
+        assert!(f.nurbs[0] as usize + n <= cut.controls.len());
+        assert!((f.nurbs[2] as usize) < cut.knots.len());
+    }
+    assert_eq!(cut.over_limit_faces, vec![(1, nine_face)]);
+    assert_eq!(plan_upload(&cut, &small).uploaded, vec![0, 1]);
+    // Nicht einmal der erste Körper passt: nichts hoch, alle zu groß.
+    let none = plan_upload(
+        &full,
+        &AnalysisLimits {
+            max_buffer_size: 16,
+            ..limits
+        },
+    );
+    assert!(none.uploaded.is_empty());
+    assert_eq!(none.too_large, vec![0, 1, 2]);
+    assert!(none.over_limit_faces.is_empty());
+}

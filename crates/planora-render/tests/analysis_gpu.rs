@@ -364,6 +364,39 @@ fn exact_normals_match_kernel_on_all_kinds() {
     }
 }
 
+/// TP 10 Paket 3 Task 6 (P3-4): Grad 9 × 3 (höchster Grad des Kernels, rational) kommt als
+/// NURBS-Zeile auf die Grafikkarte; die Normale des Shaders gleicht der des Kernels auf 1e-4.
+#[test]
+fn degree_nine_nurbs_normal_matches_kernel() {
+    let surface = analysis_common::degree_nine_surface();
+    let mut table = Table::default();
+    let row = table.push(&surface, true, (DVec2::ZERO, DVec2::ONE));
+    assert_eq!(table.faces[row as usize].kind, FACE_NURBS);
+    assert_eq!(table.faces[row as usize].nurbs_dims[..2], [9, 3]);
+    let steps = [0.0, 0.07, 0.31, 0.5, 0.77, 1.0];
+    let mut uvs = Vec::new();
+    let mut queries = Vec::new();
+    for &u in &steps {
+        for &v in &steps {
+            let uv = DVec2::new(u, v);
+            let world = surface.point(u, v);
+            uvs.push(uv);
+            queries.push(query(row, false, uv, world, DVec3::Z));
+        }
+    }
+    let Some(normals) = probe(&table, &queries) else {
+        return;
+    };
+    for (uv, n) in uvs.iter().zip(&normals) {
+        let want = surface.normal(uv.x, uv.y);
+        let err = angle(*n, want);
+        assert!(
+            err < MAX_ANGLE,
+            "angle {err:e} rad at uv {uv}: {n} vs {want}"
+        );
+    }
+}
+
 #[test]
 fn reversed_faces_flip_the_normal() {
     let cases = cases();

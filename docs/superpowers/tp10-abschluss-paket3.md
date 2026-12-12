@@ -26,9 +26,9 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (Zebra 10e ab Z. 4216,
 | offene-punkte.md:4222 | Spindeltorus hat keine eigene Entartungsprüfung | P3-2 | erledigt (TP 10 Paket 3, Task 3) |
 | offene-punkte.md:4223 | Name „Zebra{n}“ zählt gemeinsam mit anderen Analysen | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4224 | Ohne Speicherpuffer wird die Normale nur genähert gelesen | P3-3 | erledigt (TP 10 Paket 3, Task 5) |
-| offene-punkte.md:4225 | NURBS-Auswertung: Grad, Steuerpunkte und Knoten begrenzt | P3-4 | offen |
-| offene-punkte.md:4226 | Höchstens 32 Zebra-Analysen zugleich, die neuesten zählen | P3-5 | offen |
-| offene-punkte.md:4227 | Analyse zu groß für die Grafikkarte, nichts hochgeladen | P3-6 | offen |
+| offene-punkte.md:4225 | NURBS-Auswertung: Grad, Steuerpunkte und Knoten begrenzt | P3-4 | erledigt (TP 10 Paket 3, Task 6) |
+| offene-punkte.md:4226 | Höchstens 32 Zebra-Analysen zugleich, die neuesten zählen | P3-5 | erledigt (TP 10 Paket 3, Task 6) |
+| offene-punkte.md:4227 | Analyse zu groß für die Grafikkarte, nichts hochgeladen | P3-6 | erledigt (TP 10 Paket 3, Task 6) |
 | offene-punkte.md:4228 | Zwei Newton-Schritte je Pixel statt einem; Spec berichtigen | P3-7 | offen |
 | offene-punkte.md:4229 | Streifenwinkel nahe der Hochachse wird übersprungen | P3-8 | offen |
 | offene-punkte.md:4230 | Rückgängig bei offenem Fenster schließt das Fenster | P3-9 | offen |
@@ -52,7 +52,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (Zebra 10e ab Z. 4216,
 | offene-punkte.md:4251 | Torus-Radius zählt nur Kandidaten im Flächenbereich | P3-13 | erledigt (TP 10 Paket 3, Task 3) |
 | offene-punkte.md:4252 | GL-Rückfall und Netzkörper zeigen die Krümmung grau | P3-3, P3-14 | P3-3 (GL-Rückfall) erledigt (TP 10 Paket 3, Task 5); P3-14 (Netzkörper) offen |
 | offene-punkte.md:4253 | Kleinster Radius auch bei ausgeblendeter Analyse sichtbar | – | Entscheidung, kein offener Punkt |
-| offene-punkte.md:4254 | Höchstens 32 Flächenanalysen zugleich, gemeinsam gezählt | P3-5 | offen |
+| offene-punkte.md:4254 | Höchstens 32 Flächenanalysen zugleich, gemeinsam gezählt | P3-5 | erledigt (TP 10 Paket 3, Task 6) |
 | offene-punkte.md:4255 | Gemeinsame Protokollmeldungen „Surface analysis …“ | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4256 | Dateiformat 31 für Krümmung und Minimalradius | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4257 | Keine Färbung in Zeichnung, Export, Vorschaubild | – | Entscheidung, kein offener Punkt (Exporte: verschoben nach Zeichnungen Stufe 2) |
@@ -71,7 +71,7 @@ Diese Tabelle führt jeden Eintrag aus `offene-punkte.md` (Zebra 10e ab Z. 4216,
 | offene-punkte.md:4285 | Nur gewählte Körper verdecken; Querschnitt wirkt nicht auf Tiefenkarte | P3-16, Z-10g-1 | offen |
 | offene-punkte.md:4286 | Netzkörper: Netznormale bei Entformschräge, verdecken bei Zugänglichkeit | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4287 | GL-Rückfall: Punkt und Normale aus dem Netz, gröber | P3-17 | offen |
-| offene-punkte.md:4288 | Höchstens 32 Flächenanalysen zugleich, gemeinsam gezählt | P3-5 | offen |
+| offene-punkte.md:4288 | Höchstens 32 Flächenanalysen zugleich, gemeinsam gezählt | P3-5 | erledigt (TP 10 Paket 3, Task 6) |
 | offene-punkte.md:4289 | Keine Färbung in Zeichnung, Export, Vorschaubild | – | Entscheidung, kein offener Punkt |
 | offene-punkte.md:4290 | Menüeinträge unter „Prüfen“ ohne Standardtaste | P3-11 | offen |
 | offene-punkte.md:4294 | Dateiformat 34 für Isokurven und Krümmungskamm | – | Entscheidung, kein offener Punkt |

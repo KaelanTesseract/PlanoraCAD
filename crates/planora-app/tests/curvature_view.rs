@@ -505,7 +505,11 @@ fn degree8_cylinder(r: f64, h: f64) -> Solid {
 fn over_limit_nurbs_face_is_logged_for_curvature() {
     const CURVATURE: &str = "Curvature analysis: 1 faces exceed GPU limits and are drawn grey";
     const ZEBRA: &str = "Zebra analysis: 1 faces exceed GPU limits and use mesh normals";
-    let mut a = App::with(workspace("curv-over-limit"));
+    // Seit TP 10 Paket 3 Task 6 wertet die GPU jeden Kernel-Grad aus: Test-Grenze Grad 7 über
+    // die Grenzen der App (`Workspace::analysis_limits`).
+    let mut ws = workspace("curv-over-limit");
+    ws.analysis_limits.max_degree = 7;
+    let mut a = App::with(ws);
     a.add_step_body(degree8_cylinder(5.0, 10.0));
     assert_eq!(a.st().bodies.len(), 1);
     let c = a.curvature_on(&[0]);
@@ -577,4 +581,39 @@ fn rolled_back_body_is_skipped() {
         a.settle(1);
         assert_eq!(draw(a.st()).unwrap().data.bodies, vec![0, 1], "{kind}");
     }
+}
+
+/// TP 10 Paket 3 Task 6 (P3-5): die 32 Plätze gelten je sichtbarer Analyse. 40 Analysen, die
+/// 8 neuesten ausgeblendet: die 32 sichtbaren (auch die ältesten) bekommen alle einen Platz,
+/// keine fällt weg, kein Protokoll über verworfene Plätze.
+#[test]
+fn hidden_analyses_take_no_slot() {
+    let mut a = App::cubes("curv-40-hidden", 40);
+    assert_eq!(a.st().bodies.len(), 40);
+    let mut ids = Vec::new();
+    for i in 0..40 {
+        let key = key_of(a.st(), i);
+        let id = if i % 2 == 0 {
+            a.state().document.add_zebra(ZebraDef::new(vec![key]))
+        } else {
+            a.state()
+                .document
+                .add_curvature(CurvatureDef::new(vec![key]))
+        };
+        assert_ne!(id, 0);
+        ids.push(id);
+    }
+    for &id in &ids[32..] {
+        a.state().document.set_analysis_visible(id, false);
+    }
+    a.settle(3);
+    let d = draw(a.st()).unwrap();
+    assert_eq!(d.params.len(), 32);
+    assert_eq!(d.data.bodies, (0..32).collect::<Vec<_>>());
+    assert!(d.data.vertices.iter().all(|v| (v.slot as usize) < 32));
+    assert!(
+        log_hits("slots; the oldest are not shown").is_empty(),
+        "{:?}",
+        log_hits("slots")
+    );
 }

@@ -36,8 +36,8 @@ const LIMIT_NORMAL_SPREAD: f32 = 0.001;
 const UV_MARGIN: f32 = 0.001;
 // Newton-Schritte je Pixel (wie `analysis::NEWTON_STEPS`).
 const NEWTON_STEPS: u32 = 2u;
-// Höchster NURBS-Grad je Richtung (wie `analysis::MAX_GPU_DEGREE`); Felder unten haben 8 Plätze.
-const MAX_GPU_DEGREE: u32 = 7u;
+// Höchster NURBS-Grad je Richtung (wie `analysis::MAX_GPU_DEGREE`); Felder unten haben 11 Plätze.
+const MAX_GPU_DEGREE: u32 = 10u;
 
 const SURFACE_TAU: f32 = 6.283185307179586;
 
@@ -131,9 +131,9 @@ fn find_span(off: u32, p: u32, n: u32, t: f32) -> u32 {
 
 // Basisfunktionen der Spanne `span` und ihre Ableitungen bis zur zweiten Ordnung.
 struct Basis2 {
-    n: array<f32, 8>,
-    d: array<f32, 8>,
-    dd: array<f32, 8>,
+    n: array<f32, 11>,
+    d: array<f32, 11>,
+    dd: array<f32, 11>,
 }
 
 // Quotient der Basisrekursion; Nenner 0 (wiederholte Knoten) ergibt 0.
@@ -145,9 +145,9 @@ fn knot_div(a: f32, b: f32) -> f32 {
 // unten die Knotenabstände, oben die Basisfunktionen aller Grade bis p; `a` die Koeffizienten
 // der k-ten Ableitung in zwei Zeilen im Wechsel.
 fn basis_d2(off: u32, span: u32, p: u32, t: f32) -> Basis2 {
-    var ndu: array<array<f32, 8>, 8>;
-    var left: array<f32, 8>;
-    var right: array<f32, 8>;
+    var ndu: array<array<f32, 11>, 11>;
+    var left: array<f32, 11>;
+    var right: array<f32, 11>;
     ndu[0][0] = 1.0;
     for (var j = 1u; j <= p; j++) {
         left[j] = t - knots[off + span + 1u - j];
@@ -166,7 +166,7 @@ fn basis_d2(off: u32, span: u32, p: u32, t: f32) -> Basis2 {
         b.n[j] = ndu[j][p];
     }
     let top = min(p, 2u);
-    var a: array<array<f32, 8>, 2>;
+    var a: array<array<f32, 11>, 2>;
     for (var r = 0u; r <= p; r++) {
         var s1 = 0u;
         var s2 = 1u;

@@ -4754,6 +4754,14 @@ analysis-no-bodies = No bodies left
 analysis-limit-reached = There are already { $max } analyses; no more can be added.
 draft-direction-gone = Direction missing
 access-too-many = Too many accessibility analyses visible
+analysis-too-large = { $n ->
+    [one] 1 body too large for the graphics card
+   *[other] { $n } bodies too large for the graphics card
+}
+analysis-face-over-limit = { $n ->
+    [one] 1 face over the graphics limit
+   *[other] { $n } faces over the graphics limit
+}
 tree-folder-analysis = Analysis
 tree-analysis-hint = Center of mass analysis: click selects it; double-click opens "Edit"; right-click shows more commands.
 props-analysis-coords = Coordinates (world)

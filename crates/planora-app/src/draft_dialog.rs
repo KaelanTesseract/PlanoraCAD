@@ -273,6 +273,7 @@ impl DraftDialog {
                 pull_dialog::opacity_row(ui, &mut opacity);
                 ui.add_space(theme::SPACE_1);
                 ui.checkbox(&mut high_quality, tr!("analysis-high-quality"));
+                crate::zebra::show_upload_hints(ui, state);
             },
         );
         self.pick = edits.apply(&mut self.form.bodies, &mut self.form.direction);

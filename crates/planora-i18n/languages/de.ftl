@@ -4735,6 +4735,14 @@ analysis-no-bodies = Keine Körper mehr vorhanden
 analysis-limit-reached = Es gibt schon { $max } Analysen; mehr gehen nicht.
 draft-direction-gone = Richtung fehlt
 access-too-many = Zu viele Zugänglichkeitsanalysen sichtbar
+analysis-too-large = { $n ->
+    [one] 1 Körper zu groß für die Grafikkarte
+   *[other] { $n } Körper zu groß für die Grafikkarte
+}
+analysis-face-over-limit = { $n ->
+    [one] 1 Fläche über der Grafikgrenze
+   *[other] { $n } Flächen über der Grafikgrenze
+}
 tree-folder-analysis = Analyse
 tree-analysis-hint = Schwerpunkt-Analyse: Klick wählt sie; Doppelklick öffnet „Bearbeiten“; Rechtsklick zeigt weitere Befehle.
 props-analysis-coords = Koordinaten (Welt)

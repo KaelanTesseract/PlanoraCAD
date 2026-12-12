@@ -184,6 +184,7 @@ impl AccessDialog {
                 ui.radio_value(&mut sides, AccessSides::Both, tr!("access-both"));
                 // 4. Deckkraft.
                 pull_dialog::opacity_row(ui, &mut opacity);
+                crate::zebra::show_upload_hints(ui, state);
             },
         );
         self.pick = edits.apply(&mut self.form.bodies, &mut self.form.direction);

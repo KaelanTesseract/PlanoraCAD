@@ -9,7 +9,7 @@ use bytemuck::{Pod, Zeroable};
 use egui_wgpu::wgpu;
 use glam::Vec3;
 use planora_kernel::curvature::{limit_normal, spindle_torus, torus_on_axis};
-use planora_kernel::{Face, NurbsSurfaceData, Solid, Surface};
+use planora_kernel::{Face, Id, NurbsSurfaceData, Solid, Surface};
 use planora_math::{DVec2, DVec3, Frame};
 use planora_mesh::Mesh;
 use std::ops::Range;
@@ -24,8 +24,12 @@ pub const FACE_NURBS: u32 = 5;
 /// Keine exakte Fläche: der Shader nimmt die Netznormale (Netzkörper, Rückfall über Grenzen).
 pub const FACE_MESH: u32 = 6;
 
-/// Höchster NURBS-Grad je Richtung, den der Shader auswertet.
-pub const MAX_GPU_DEGREE: usize = 7;
+/// Höchster NURBS-Grad je Richtung, den der Shader auswertet (Felder der de-Boor-Auswertung in
+/// `surface_eval.wgsl` mit `MAX_GPU_DEGREE + 1` Plätzen). 10 nach der Spec (TP 10 Paket 3, P3-4):
+/// damit liegt die GPU über dem Kernel (`planora_math::nurbs::MAX_DEGREE` = 9), jede Fläche, die
+/// der Kernel bauen kann, läuft vom Grad her exakt; über der Grenze bleiben nur Steuerpunkte und
+/// Knoten. Ein Test hält `MAX_GPU_DEGREE >= MAX_DEGREE` fest.
+pub const MAX_GPU_DEGREE: usize = 10;
 
 /// Entartete NURBS-Normale: `|S_u × S_v| ≤ DEGENERATE_SIN · |S_u| · |S_v|` nimmt die
 /// Grenzwert-Regel ([`LIMIT_STEP`]), erst danach die Netznormale (Pol, zusammenfallende
@@ -538,10 +542,18 @@ pub struct AnalysisLimits {
     pub max_total_knots: usize,
     /// Rückfall ohne Speicherpuffer (`exact == false` in `GpuScene::new`): je Netzecke die
     /// exakten Werte ([`VertexEval`]) mitbauen. Sonst bleibt [`AnalysisData::vertex_evals`] leer.
+    /// Dann gibt es auch keine Speicherpuffer, die [`plan_upload`] prüfen müsste.
     pub vertex_evals: bool,
+    /// Größter Puffer des Geräts in Byte (`wgpu::Limits::max_buffer_size`) für
+    /// [`plan_upload`]; ohne Gerät unbegrenzt.
+    pub max_buffer_size: u64,
+    /// Größte Bindung eines Speicherpuffers in Byte
+    /// (`wgpu::Limits::max_storage_buffer_binding_size`); ohne Gerät unbegrenzt.
+    pub max_storage_binding: u64,
 }
 
 impl Default for AnalysisLimits {
+    /// Die festen Grenzen ohne Gerät (vor TP 10 Paket 3 die einzigen), Puffer unbegrenzt.
     fn default() -> Self {
         Self {
             max_degree: MAX_GPU_DEGREE,
@@ -549,7 +561,166 @@ impl Default for AnalysisLimits {
             max_total_controls: 4_194_304,
             max_total_knots: 1_048_576,
             vertex_evals: false,
+            max_buffer_size: u64::MAX,
+            max_storage_binding: u64::MAX,
         }
+    }
+}
+
+impl AnalysisLimits {
+    /// Grenzen für das Gerät mit `limits` (TP 10 Paket 3, P3-4): Steuerpunkte und Knoten doppelt
+    /// so viele wie ohne Gerät, wenn die doppelten Speicherpuffer (Steuerpunkte `vec4<f32>`,
+    /// Knoten `f32`) nach [`crate::gpu::analysis_fits`] auf das Gerät passen; sonst die festen
+    /// Werte. Die Puffergrenzen des Geräts kommen für [`plan_upload`] mit.
+    pub fn for_device(limits: &wgpu::Limits) -> AnalysisLimits {
+        let base = AnalysisLimits {
+            max_buffer_size: limits.max_buffer_size,
+            max_storage_binding: limits.max_storage_buffer_binding_size,
+            ..AnalysisLimits::default()
+        };
+        let doubled = AnalysisLimits {
+            max_face_controls: base.max_face_controls * 2,
+            max_total_controls: base.max_total_controls * 2,
+            max_total_knots: base.max_total_knots * 2,
+            ..base
+        };
+        let storage = [
+            doubled.max_total_controls * std::mem::size_of::<[f32; 4]>(),
+            doubled.max_total_knots * std::mem::size_of::<f32>(),
+        ];
+        if crate::gpu::analysis_fits(
+            0,
+            0,
+            &storage,
+            base.max_buffer_size,
+            base.max_storage_binding,
+        ) {
+            doubled
+        } else {
+            base
+        }
+    }
+}
+
+/// Pufferenden nach einem Körper ([`AnalysisData::body_ends`]): Längen von `vertices`,
+/// `indices`, `faces`, `controls`, `knots`, `vertex_copies` und `over_limit_faces`, nachdem
+/// der Körper angehängt ist.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BufferEnds {
+    pub vertices: usize,
+    pub indices: usize,
+    pub faces: usize,
+    pub controls: usize,
+    pub knots: usize,
+    pub copies: usize,
+    pub over_limit: usize,
+}
+
+/// Was von einer Analyse auf die Grafikkarte kommt ([`plan_upload`]): die Körper, die passen
+/// (in der Reihenfolge des Baus), die übrigen (zu groß, normal gezeichnet) und die Flächen der
+/// hochgeladenen Körper, die über den NURBS-Grenzen mit der Netznormale rechnen (Körper,
+/// Fläche).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UploadReport {
+    pub uploaded: Vec<usize>,
+    pub too_large: Vec<usize>,
+    pub over_limit_faces: Vec<(usize, Id<Face>)>,
+}
+
+impl AnalysisData {
+    /// Byte der Puffer, wenn die ersten Körper bis `ends` hochkommen: Eckpunkte, Indizes und
+    /// (mit `storage`) die drei Speicherpuffer, leere als 16-Byte-Platzhalter wie beim
+    /// Hochladen.
+    fn bytes_until(ends: &BufferEnds, storage: bool) -> (usize, usize, Vec<usize>) {
+        let vertices = ends
+            .vertices
+            .saturating_mul(std::mem::size_of::<AnalysisVertex>());
+        let indices = ends.indices.saturating_mul(std::mem::size_of::<u32>());
+        let placeholder = |b: usize| if b == 0 { 16 } else { b };
+        let storages = if storage {
+            vec![
+                placeholder(ends.faces.saturating_mul(std::mem::size_of::<GpuFace>())),
+                placeholder(
+                    ends.controls
+                        .saturating_mul(std::mem::size_of::<[f32; 4]>()),
+                ),
+                placeholder(ends.knots.saturating_mul(std::mem::size_of::<f32>())),
+            ]
+        } else {
+            Vec::new()
+        };
+        (vertices, indices, storages)
+    }
+
+    /// Behält nur die ersten `n` Körper (ein Anfang aller Puffer, [`BufferEnds`]); die
+    /// Rückfall-Textur (`vertex_evals`) bleibt so Ecke für Ecke bei ihren Eckpunkten.
+    pub fn keep_bodies(&mut self, n: usize) {
+        if n >= self.bodies.len() {
+            return;
+        }
+        let ends = n
+            .checked_sub(1)
+            .map_or(BufferEnds::default(), |last| self.body_ends[last]);
+        self.vertices.truncate(ends.vertices);
+        self.indices.truncate(ends.indices);
+        self.faces.truncate(ends.faces);
+        self.controls.truncate(ends.controls);
+        self.knots.truncate(ends.knots);
+        self.vertex_copies.truncate(ends.copies);
+        self.over_limit_faces.truncate(ends.over_limit);
+        if !self.vertex_evals.is_empty() {
+            self.vertex_evals.truncate(ends.vertices);
+        }
+        self.bodies.truncate(n);
+        self.body_ends.truncate(n);
+        self.body_fallbacks.truncate(n);
+        self.fallback_faces = self.body_fallbacks.iter().map(|f| f.0).sum();
+        self.pole_faces = self.body_fallbacks.iter().map(|f| f.1).sum();
+    }
+}
+
+/// Plan des Hochladens (TP 10 Paket 3, P3-6): die Körper kommen in der Reihenfolge des Baus,
+/// solange alle Puffer bis einschließlich des Körpers unter die Grenzen aus `limits` passen
+/// ([`crate::gpu::analysis_fits`]); ab dem ersten, der nicht mehr passt, sind alle übrigen zu
+/// groß. Speicherpuffer zählen nur ohne Rückfall (`limits.vertex_evals == false`).
+pub fn plan_upload(data: &AnalysisData, limits: &AnalysisLimits) -> UploadReport {
+    let storage = !limits.vertex_evals;
+    let ok = |ends: &BufferEnds| {
+        let (vertices, indices, storages) = AnalysisData::bytes_until(ends, storage);
+        u32::try_from(ends.indices).is_ok()
+            && crate::gpu::analysis_fits(
+                vertices,
+                indices,
+                &storages,
+                limits.max_buffer_size,
+                limits.max_storage_binding,
+            )
+    };
+    // Ohne Enden je Körper (Puffer nicht aus `build_analysis`): alles oder nichts.
+    let whole = BufferEnds {
+        vertices: data.vertices.len(),
+        indices: data.indices.len(),
+        faces: data.faces.len(),
+        controls: data.controls.len(),
+        knots: data.knots.len(),
+        copies: data.vertex_copies.len(),
+        over_limit: data.over_limit_faces.len(),
+    };
+    let (fits, over_limit) = if data.body_ends.len() == data.bodies.len() {
+        let fits = data.body_ends.iter().take_while(|e| ok(e)).count();
+        let over = fits
+            .checked_sub(1)
+            .map_or(0, |last| data.body_ends[last].over_limit);
+        (fits, over)
+    } else if ok(&whole) {
+        (data.bodies.len(), whole.over_limit)
+    } else {
+        (0, 0)
+    };
+    UploadReport {
+        uploaded: data.bodies[..fits].to_vec(),
+        too_large: data.bodies[fits..].to_vec(),
+        over_limit_faces: data.over_limit_faces[..over_limit].to_vec(),
     }
 }
 
@@ -590,6 +761,13 @@ pub struct AnalysisData {
     /// Rückfall ohne Speicherpuffer: je Eintrag in `vertices` die exakten Werte (nur mit
     /// [`AnalysisLimits::vertex_evals`], sonst leer).
     pub vertex_evals: Vec<VertexEval>,
+    /// Je Eintrag in `bodies`: die Pufferenden nach diesem Körper. Die Körper liegen
+    /// nacheinander in allen Puffern, die ersten `n` Körper sind also ein Anfang jedes Puffers
+    /// ([`AnalysisData::keep_bodies`], [`plan_upload`]).
+    pub body_ends: Vec<BufferEnds>,
+    /// NURBS-Flächen über den Grenzen aus [`AnalysisLimits`] (Grad, Steuerpunkte, Knoten), die
+    /// mit der Netznormale rechnen: (Körperindex, Fläche), in der Reihenfolge des Baus.
+    pub over_limit_faces: Vec<(usize, Id<Face>)>,
 }
 
 fn f4(v: DVec3) -> [f32; 4] {
@@ -811,12 +989,29 @@ pub fn build_analysis(
         let counted = (data.fallback_faces, data.pole_faces);
         match entry.solid {
             Some(solid) if !is_mesh_body(entry) => {
-                add_faces(&mut data, solid, mesh, vertex_base, &mut indices, limits);
+                add_faces(
+                    &mut data,
+                    entry.body,
+                    solid,
+                    mesh,
+                    vertex_base,
+                    &mut indices,
+                    limits,
+                );
             }
             _ => data.faces.push(mesh_face(1.0, (DVec2::ZERO, DVec2::ZERO))),
         }
         data.indices.extend(indices);
         data.bodies.push(entry.body);
+        data.body_ends.push(BufferEnds {
+            vertices: data.vertices.len(),
+            indices: data.indices.len(),
+            faces: data.faces.len(),
+            controls: data.controls.len(),
+            knots: data.knots.len(),
+            copies: data.vertex_copies.len(),
+            over_limit: data.over_limit_faces.len(),
+        });
         data.body_fallbacks
             .push((data.fallback_faces - counted.0, data.pole_faces - counted.1));
         paint(
@@ -887,6 +1082,7 @@ fn add_vertex_evals(
 /// Parameter-Entartung werden je Dreieck durch eine Kopie ersetzt ([`split_singular_corners`]).
 fn add_faces(
     data: &mut AnalysisData,
+    body: usize,
     solid: &Solid,
     mesh: &Mesh,
     vertex_base: u32,
@@ -941,6 +1137,7 @@ fn add_faces(
         if let Surface::Nurbs(d) = &face.surface {
             if gpu.kind == FACE_MESH {
                 data.fallback_faces += 1;
+                data.over_limit_faces.push((body, range.face));
             } else if corners.iter().any(|&i| {
                 let uv = mesh.uvs[i];
                 d.surface().normal(uv.x, uv.y) == DVec3::ZERO

@@ -282,3 +282,75 @@ pub fn torus_solid(major: f64, minor: f64) -> planora_kernel::Solid {
     validate(&s).expect("valid torus");
     s
 }
+
+/// TP 10 Paket 3 Task 6: rationale Fläche vom Grad 9 × 3 (9 ist der höchste Grad des Kernels,
+/// `planora_math::nurbs::MAX_DEGREE`) über dem Quadrat [0, 10]² mit einer Beule
+/// z = 10 + c·x(10 − x)·y(10 − y) (Bernstein-Koeffizienten), Gewichte innen 1,25. Die Ränder
+/// hängen nur an den Randpunkten: sie sind die geraden Kanten des Quadrats auf z = 10.
+pub fn degree_nine_surface() -> planora_kernel::Surface {
+    use planora_math::DVec3;
+    use planora_math::nurbs::NurbsSurface;
+    let (p, q) = (9usize, 3usize);
+    let (nu, nv) = (p + 1, q + 1);
+    let bump = 0.002;
+    let mut control = Vec::new();
+    let mut weights = Vec::new();
+    for i in 0..nu {
+        for j in 0..nv {
+            let (fi, fj) = (i as f64, j as f64);
+            let bx = 100.0 * fi * (p as f64 - fi) / (p * (p - 1)) as f64;
+            let by = 100.0 * fj * (q as f64 - fj) / (q * (q - 1)) as f64;
+            control.push(DVec3::new(
+                10.0 * fi / p as f64,
+                10.0 * fj / q as f64,
+                10.0 + bump * bx * by,
+            ));
+            let inner = i > 0 && i < p && j > 0 && j < q;
+            weights.push(if inner { 1.25 } else { 1.0 });
+        }
+    }
+    let clamped = |d: usize| -> Vec<f64> {
+        std::iter::repeat_n(0.0, d + 1)
+            .chain(std::iter::repeat_n(1.0, d + 1))
+            .collect()
+    };
+    let ns = NurbsSurface::new(p, q, clamped(p), clamped(q), nu, nv, control, weights)
+        .expect("degree 9 x 3 surface");
+    planora_kernel::Surface::nurbs(ns, false, false).expect("degree 9 x 3 face")
+}
+
+/// Würfel 10 ab dem Ursprung, dessen Deckfläche (z = 10) [`degree_nine_surface`] ist; dazu die
+/// Kennung dieser Fläche.
+pub fn degree_nine_box() -> (
+    planora_kernel::Solid,
+    planora_kernel::Id<planora_kernel::Face>,
+) {
+    use planora_kernel::{Surface, UvRect};
+    use planora_math::DVec3;
+    let mut solid = box_solid(DVec3::splat(10.0), DVec3::ZERO);
+    let id = solid
+        .faces
+        .iter()
+        .find(|(_, f)| {
+            matches!(&f.surface, Surface::Plane { frame }
+                if (frame.origin.z - 10.0).abs() < 1e-9 && frame.z.z.abs() > 0.99)
+        })
+        .map(|(id, _)| id)
+        .expect("top face of the box");
+    let surface = degree_nine_surface();
+    let f = &solid.faces[id];
+    let at = DVec3::new(5.0, 5.0, 10.0);
+    let (ou, ov) = f.surface.project(at);
+    let outward = f.surface.normal(ou, ov) * if f.same_sense { 1.0 } else { -1.0 };
+    let same_sense = surface.normal(0.5, 0.5).dot(outward) > 0.0;
+    let f = &mut solid.faces[id];
+    f.surface = surface;
+    f.same_sense = same_sense;
+    f.patch = Some(UvRect {
+        u0: 0.0,
+        u1: 1.0,
+        v0: 0.0,
+        v1: 1.0,
+    });
+    (solid, id)
+}
