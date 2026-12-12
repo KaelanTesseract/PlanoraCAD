@@ -8,6 +8,10 @@
   Mit -Linux:    prueft den aktuellen Commit (HEAD) in WSL Ubuntu (Benutzer ci) in einem
                  frischen Klon; das erledigt tools/pruefung.sh, danach wird dort aufgeraeumt.
 
+  Speicher: tools/speicherwaechter.ps1 laeuft mit und haelt den Lauf an, solange Windows ueber
+  -Speichergrenze (80 %) Arbeitsspeicher belegt; ab 72 % geht es weiter. Die Zusammenfassung
+  nennt Spitze und Pausen.
+
   Nur ein Lauf je System gleichzeitig: weitere Laeufe warten, bis der vorige fertig ist.
   Die letzte Zeile lautet "ERGEBNIS: GRUEN" oder "ERGEBNIS: ROT"; das vollstaendige Protokoll
   liegt in %USERPROFILE%\pruefung-logs (Windows) bzw. ~/pruefung-logs (WSL).
@@ -21,12 +25,32 @@ param(
     [switch]$Linux,
     [string]$Stand = "",
     [int]$Jobs = 16,
+    [int]$Speichergrenze = 80,
     [switch]$Aufraeumen
 )
 
 $ErrorActionPreference = "Stop"
 $Repo = Split-Path -Parent $PSScriptRoot
 Set-Location $Repo
+
+$logDir = Join-Path $env:USERPROFILE "pruefung-logs"
+New-Item -ItemType Directory -Force $logDir | Out-Null
+$ordner = Split-Path -Leaf $Repo
+
+# Speicherwaechter (eigener Prozess): haelt den Lauf an, solange Windows ueber der Grenze liegt.
+function Start-Waechter([string]$Protokoll) {
+    $argumente = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$PSScriptRoot\speicherwaechter.ps1`"",
+        "-Wachen", $PID, "-Protokoll", "`"$Protokoll`"", "-Grenze", $Speichergrenze, "-Frei", ($Speichergrenze - 8))
+    if ($Linux) { $argumente += "-Linux" }
+    Start-Process powershell.exe -ArgumentList $argumente -WindowStyle Hidden -PassThru
+}
+function Stop-Waechter($Prozess, [string]$Protokoll) {
+    New-Item -ItemType File -Force "$Protokoll.stopp" | Out-Null
+    $Prozess | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue
+    Remove-Item "$Protokoll.stopp" -ErrorAction SilentlyContinue
+    $zeile = Select-String -Path "$Protokoll.speicher" -Pattern "ENDE " -ErrorAction SilentlyContinue | Select-Object -Last 1
+    if ($zeile) { "Speicher: " + ($zeile.Line -replace '^.*ENDE ', '') } else { "Speicher: Waechter ohne Bericht" }
+}
 
 if ($Linux) {
     if ($Stand -eq "") {
@@ -41,8 +65,16 @@ if ($Linux) {
     $toWsl = { param($p) $p = $p -replace '\\', '/'; "/mnt/" + $p.Substring(0, 1).ToLower() + $p.Substring(2) }
     $skript = & $toWsl (Join-Path $Repo "tools/pruefung.sh")
     $quelle = & $toWsl $haupt
-    wsl.exe -d Ubuntu -u ci --exec bash $skript $Stand --jobs $Jobs --quelle $quelle
-    exit $LASTEXITCODE
+    $wLog = Join-Path $logDir ("{0}-wsl-{1}" -f (Get-Date -Format "yyyyMMdd-HHmmss"), $ordner)
+    $waechter = Start-Waechter $wLog
+    try {
+        wsl.exe -d Ubuntu -u ci --exec bash $skript $Stand --jobs $Jobs --quelle $quelle
+        $rc = $LASTEXITCODE
+    } finally {
+        Write-Host (Stop-Waechter $waechter $wLog)
+        Write-Host "Speicher-Protokoll: $wLog.speicher"
+    }
+    exit $rc
 }
 
 $env:CARGO_INCREMENTAL = "0"
@@ -52,9 +84,6 @@ $env:CARGO_PROFILE_RELEASE_DEBUG = "0"
 $env:CARGO_BUILD_JOBS = "$Jobs"
 $env:CARGO_TERM_COLOR = "never"
 
-$logDir = Join-Path $env:USERPROFILE "pruefung-logs"
-New-Item -ItemType Directory -Force $logDir | Out-Null
-$ordner = Split-Path -Leaf $Repo
 $log = Join-Path $logDir ("{0}-{1}.log" -f (Get-Date -Format "yyyyMMdd-HHmmss"), $ordner)
 
 # Sperre: nur ein Windows-Lauf gleichzeitig (Platte und Kerne).
@@ -89,6 +118,8 @@ function Invoke-Schritt([string]$Titel, [string[]]$Befehle) {
 }
 
 $gesamt = Get-Date
+$waechter = Start-Waechter $log
+$speicher = "Speicher: Waechter ohne Bericht"
 try {
     Set-Content -Path $log -Value ("Stand: " + (git log --oneline -1)) -Encoding utf8
     # `cargo fmt --all` bricht unter Windows mit "os error 206" ab, darum je Crate.
@@ -120,6 +151,7 @@ try {
         "cd sdk && cargo test --locked --workspace --no-fail-fast",
         "cd sdk && cargo deny check")
 } finally {
+    $speicher = Stop-Waechter $waechter $log
     $sperre.Close()
 }
 
@@ -129,7 +161,7 @@ if ($Aufraeumen) {
 
 $dauer = (Get-Date) - $gesamt
 $tests = Select-String -Path $log -Pattern "^\s*Summary \[" | ForEach-Object { "Tests: " + $_.Line.Trim() }
-$ende = @("", "=== ZUSAMMENFASSUNG ($ordner)") + $zusammenfassung + $tests +
+$ende = @("", "=== ZUSAMMENFASSUNG ($ordner)") + $zusammenfassung + $tests + $speicher +
     ("Gesamt: {0} min {1} s" -f [int][math]::Floor($dauer.TotalMinutes), $dauer.Seconds) +
     $(if ($rot) { "ERGEBNIS: ROT" } else { "ERGEBNIS: GRUEN" })
 Add-Content -Path $log -Value $ende -Encoding utf8
