@@ -281,7 +281,7 @@ pub fn access_retry_repaint(attempt: AccessAttempt, minimized: bool) -> bool {
 }
 
 /// Einträge der Bind-Gruppe 1 der Analyse: 0 Parameter, bei `exact` 1..=3 die Speicherpuffer
-/// der Flächenauswertung, immer 4 die Tiefenkarten (`texture_depth_2d_array`) und 5 ihr Uniform,
+/// der Flächenauswertung, immer 4 die Tiefenkarten (`texture_2d_array<f32>`) und 5 ihr Uniform,
 /// ohne `exact` dazu 6 die Eckenwerte des Rückfalls (`texture_2d_array<f32>`, nur
 /// `textureLoad` im Eckpunkt-Shader, also ohne Filterung).
 pub fn analysis_layout_entries(exact: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
@@ -303,7 +303,7 @@ pub fn analysis_layout_entries(exact: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
         binding: 4,
         visibility: wgpu::ShaderStages::FRAGMENT,
         ty: wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Depth,
+            sample_type: crate::access_map::ACCESS_SAMPLE_TYPE,
             view_dimension: wgpu::TextureViewDimension::D2Array,
             multisampled: false,
         },

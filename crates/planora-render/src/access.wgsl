@@ -14,8 +14,11 @@ struct AccessMaps {
 // Wie `MAX_ACCESS_LAYERS` in `access_map.rs`.
 const ACCESS_MAX_LAYERS: i32 = 8;
 
-// Immer gebunden; ohne Zugänglichkeitsanalyse eine Platzhaltertextur.
-@group(1) @binding(4) var access_depth: texture_depth_2d_array;
+// Immer gebunden; ohne Zugänglichkeitsanalyse eine Platzhaltertextur. Die Tiefentextur
+// (`Depth32Float`) ist als ungefilterte Gleitkommatextur gebunden, nicht als
+// `texture_depth_2d_array`: `textureLoad` aus Tiefentexturen kann naga nicht nach GLSL
+// übersetzen (OpenGL-Rechner ohne Vulkan); gelesen wird derselbe Tiefenwert.
+@group(1) @binding(4) var access_depth: texture_2d_array<f32>;
 @group(1) @binding(5) var<uniform> access_maps: AccessMaps;
 
 // Wie `ACCESS_NORMAL_OFFSET_TEXELS` und `ACCESS_DEPTH_BIAS_TEXELS` in `access_map.rs`.
@@ -48,7 +51,7 @@ fn access_visible(world: vec3<f32>, n: vec3<f32>, layer: i32) -> bool {
     }
     let size = vec2<i32>(textureDimensions(access_depth));
     let texel = min(vec2<i32>(uv * vec2<f32>(size)), size - vec2<i32>(1));
-    let map = textureLoad(access_depth, texel, layer, 0);
+    let map = textureLoad(access_depth, texel, layer, 0).r;
     if map >= 1.0 {
         return true;
     }
