@@ -943,3 +943,135 @@ fn clip_matches_the_sampling_recipe() {
         }
     }
 }
+
+// ---- TP 10 Zweig 2 (Z-10h-1) ----
+
+/// Spindeltorus-Körper (major 10, minor 15; horn: major = minor = 10) wie in
+/// `planora-kernel/tests/common/mod.rs`, mit dem Helfer `revolved` von oben gedreht.
+fn spindle_body(which: &str) -> Solid {
+    let pv = (-10.0f64 / 15.0).acos();
+    let h = 15.0 * pv.sin();
+    let centre = DVec2::new(10.0, 0.0);
+    match which {
+        // beide Profilenden auf der Achse
+        "apple" => revolved(
+            DVec2::new(0.0, -h),
+            vec![Segment::Arc {
+                center: centre,
+                sweep: 2.0 * pv,
+            }],
+        ),
+        // nur das Bogenende auf der Achse (Z-10h-1)
+        "half_spindle" => revolved(
+            DVec2::ZERO,
+            vec![
+                Segment::Line {
+                    to: DVec2::new(25.0, 0.0),
+                },
+                Segment::Arc {
+                    center: centre,
+                    sweep: pv,
+                },
+            ],
+        ),
+        _ => revolved(
+            DVec2::ZERO,
+            vec![
+                Segment::Line {
+                    to: DVec2::new(20.0, 0.0),
+                },
+                Segment::Arc {
+                    center: centre,
+                    sweep: PI,
+                },
+            ],
+        ),
+    }
+}
+
+#[test]
+fn spindle_pole_face_iso_lines_as_today() {
+    // Z-10h-1: Auf der Spindeltorus-Fläche gibt es heute nur die Stücke in Richtung U (je 65
+    // Punkte, offen); Stücke in Richtung V fehlen ganz (0 Stücke, auch mit `IsoUv::V` allein).
+    // Beim Apfel gibt es gar keine Stücke (die Randschleife hat zwei Halbkanten, keinen Umriss).
+    // ÄNDERT SICH IN TASK 2 (V-Linien erscheinen). gemessen auf master b43afdaa
+    // Stücke je Richtung (U, V) bei count 3, 5, 7 und mit nur einer Richtung bei count 5.
+    let want = [
+        ("apple", [(0, 0), (0, 0), (0, 0)], 0, 0),
+        ("half_spindle", [(3, 0), (5, 0), (7, 0)], 5, 0),
+        ("horn", [(3, 0), (5, 0), (7, 0)], 5, 0),
+    ];
+    for (name, counts, only_u, only_v) in want {
+        let s = spindle_body(name);
+        let f = face_of_kind(&s, SurfaceKind::Torus);
+        for (n, (wu, wv)) in [3u8, 5, 7].into_iter().zip(counts) {
+            let it = iso(&s, f, params(IsoUv::Both, n));
+            let (u, v) = (of_dir(&it, IsoDirection::U), of_dir(&it, IsoDirection::V));
+            assert_eq!((u.len(), v.len()), (wu, wv), "{name} count {n}");
+            // jedes U-Stück: offene Linie mit 65 Punkten
+            assert!(
+                u.iter().all(|p| p.points.len() == 65 && !p.closed),
+                "{name} count {n}"
+            );
+        }
+        assert_eq!(
+            iso(&s, f, params(IsoUv::U, 5)).pieces.len(),
+            only_u,
+            "{name}: nur U"
+        );
+        assert_eq!(
+            iso(&s, f, params(IsoUv::V, 5)).pieces.len(),
+            only_v,
+            "{name}: nur V"
+        );
+    }
+}
+
+#[test]
+fn spindle_mesh_closedness_as_today() {
+    // Netz mit dem Netzbau der App (`tessellate`, Sehne 0,01): Heute ist keines der drei Netze
+    // geschlossen; der Apfel ergibt gar keine Dreiecke. Der Kernel kann nicht vernetzen,
+    // darum liegt der Test hier. ÄNDERT SICH IN TASK 2 (die Netze dürfen geschlossen werden;
+    // Dreiecks- und Eckenzahl ändern sich dann mit). gemessen auf master b43afdaa
+    // (Dreiecke, Ecken, geschlossen)
+    let want = [
+        ("apple", (0, 83, false)),
+        ("half_spindle", (261, 266, false)),
+        ("horn", (246, 251, false)),
+    ];
+    for (name, (tris, verts, closed)) in want {
+        let s = spindle_body(name);
+        let mesh = planora_mesh::tessellate(
+            &s,
+            &planora_mesh::TessellationOptions {
+                chord_tolerance: 0.01,
+            },
+        )
+        .expect("Netz");
+        let p = planora_mesh::mass_properties(&mesh);
+        assert_eq!(
+            (mesh.indices.len() / 3, mesh.positions.len(), p.closed),
+            (tris, verts, closed),
+            "{name}"
+        );
+        assert!(
+            !planora_mesh::is_watertight(&mesh, 1e-6),
+            "{name}: nicht dicht"
+        );
+    }
+    // Volumen und Fläche der offenen Netze (zur Kontrolle, dass sich nach Task 2 etwas bewegt).
+    let (v, a) = {
+        let s = spindle_body("half_spindle");
+        let m = planora_mesh::tessellate(
+            &s,
+            &planora_mesh::TessellationOptions {
+                chord_tolerance: 0.01,
+            },
+        )
+        .unwrap();
+        let p = planora_mesh::mass_properties(&m);
+        (p.volume, p.surface_area)
+    };
+    assert!((v - 550.2842296648889).abs() < 1e-6 * 550.0, "{v}");
+    assert!((a - 4096.023287610855).abs() < 1e-6 * 4096.0, "{a}");
+}

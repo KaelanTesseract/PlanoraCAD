@@ -259,3 +259,109 @@ pub fn fd_normal_curvature(s: &Surface, u: f64, v: f64, d: DVec3) -> f64 {
     let b = (e * dv - f * du) / det;
     (a * a * l + 2.0 * a * b * m + b * b * n) / (a * a * e + 2.0 * a * b * f + b * b * g)
 }
+
+// ---- TP 10 Zweig 2 (Z-10h-1): Spindeltorus-Körper ----------------------------------------------
+// Drehkörper in der XZ-Profilebene (`DVec2(x = Abstand zur Achse, y = Höhe)`), große Achse 10,
+// kleiner Radius 15 (Spindeltorus). Der Pol liegt bei `cos v = −10/15`.
+
+/// Parameter `v` des Pols: `acos(−major/minor)`.
+pub fn spindle_pole_v() -> f64 {
+    (-10.0f64 / 15.0).acos()
+}
+
+/// Höhe des Pols über der Mittelebene: `15·sin(pv)`.
+pub fn spindle_pole_h() -> f64 {
+    15.0 * spindle_pole_v().sin()
+}
+
+/// Profil des Apfels: Bogen um `(10, 0)` über außen von `(0, −h)` nach `(0, h)`; beide Enden
+/// auf der Achse.
+pub fn apple_profile() -> planora_kernel::ProfileLoop {
+    let h = spindle_pole_h();
+    planora_kernel::ProfileLoop {
+        start: planora_math::DVec2::new(0.0, -h),
+        segments: vec![planora_kernel::Segment::Arc {
+            center: planora_math::DVec2::new(10.0, 0.0),
+            sweep: 2.0 * spindle_pole_v(),
+        }],
+    }
+}
+
+/// Profil der halben Spindel: Boden `(0,0) → (25,0)`, Bogen bis `(0, h)`; nur das Bogenende auf
+/// der Achse (der Fall aus Z-10h-1).
+pub fn half_spindle_profile() -> planora_kernel::ProfileLoop {
+    planora_kernel::ProfileLoop {
+        start: planora_math::DVec2::ZERO,
+        segments: vec![
+            planora_kernel::Segment::Line {
+                to: planora_math::DVec2::new(25.0, 0.0),
+            },
+            planora_kernel::Segment::Arc {
+                center: planora_math::DVec2::new(10.0, 0.0),
+                sweep: spindle_pole_v(),
+            },
+        ],
+    }
+}
+
+/// Profil des Hornrings (`major = minor = 10`): Boden `(0,0) → (20,0)`, Halbkreis zurück auf
+/// die Achse.
+pub fn horn_profile() -> planora_kernel::ProfileLoop {
+    planora_kernel::ProfileLoop {
+        start: planora_math::DVec2::ZERO,
+        segments: vec![
+            planora_kernel::Segment::Line {
+                to: planora_math::DVec2::new(20.0, 0.0),
+            },
+            planora_kernel::Segment::Arc {
+                center: planora_math::DVec2::new(10.0, 0.0),
+                sweep: PI,
+            },
+        ],
+    }
+}
+
+/// Profil der Zitrone: Bogen um `(−10, 0)` (Radius 15), bauchig nach außen, von `(0, −h)` nach
+/// `(0, h)`.
+pub fn lemon_profile() -> planora_kernel::ProfileLoop {
+    let h = spindle_pole_h();
+    planora_kernel::ProfileLoop {
+        start: planora_math::DVec2::new(0.0, -h),
+        segments: vec![planora_kernel::Segment::Arc {
+            center: planora_math::DVec2::new(-10.0, 0.0),
+            sweep: 2.0 * h.atan2(10.0),
+        }],
+    }
+}
+
+fn revolved_profile(
+    p: &planora_kernel::ProfileLoop,
+) -> Result<planora_kernel::Solid, planora_kernel::KernelError> {
+    use planora_kernel::Kernel;
+    planora_kernel::AnalyticKernel::default().revolve(p, &Frame::WORLD)
+}
+
+/// Apfel: beide Profilenden auf der Achse, eine Torusfläche mit Pol an beiden Spitzen.
+pub fn apple() -> planora_kernel::Solid {
+    revolved_profile(&apple_profile()).expect("apple")
+}
+
+/// Halbe Spindel: nur ein Ende auf der Achse (Z-10h-1).
+pub fn half_spindle() -> planora_kernel::Solid {
+    revolved_profile(&half_spindle_profile()).expect("half_spindle")
+}
+
+/// Hornring (`major = minor`).
+pub fn horn() -> planora_kernel::Solid {
+    revolved_profile(&horn_profile()).expect("horn")
+}
+
+/// Zitrone; `None` und der Fehler, wenn `revolve` sie ablehnt (siehe `spindle_torus.rs`).
+pub fn lemon() -> Option<planora_kernel::Solid> {
+    revolved_profile(&lemon_profile()).ok()
+}
+
+/// Fehler von `revolve` für die Zitrone (für den Test, der genau das festhält).
+pub fn lemon_result() -> Result<planora_kernel::Solid, planora_kernel::KernelError> {
+    revolved_profile(&lemon_profile())
+}

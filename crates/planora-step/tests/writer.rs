@@ -1,6 +1,7 @@
 //! Schreiber für ebene Körper: Kopf, Kontext, Teile, Topologie (Teilprojekt 10, Task 3).
 
 use planora_exchange::Progress;
+use planora_i18n::tr;
 use planora_kernel::{AnalyticKernel, Kernel, Solid, validate};
 use planora_math::DVec3;
 use planora_step::*;
@@ -347,4 +348,281 @@ fn cancelling_before_writing_is_a_named_error() {
         write_step(&bodies, &opts(), &mut out, &p),
         Err(StepError::Cancelled)
     );
+}
+
+// ---- TP 10 Zweig 2 (Z-10h-1) ----
+
+/// Halbe Spindel von Hand als STEP: Boden-Scheibe R 25 (Normale −z) und die Torusfläche
+/// 10/15 vom Kreis R 25 (v = 0) bis zum Pol bei (0, 0, 11,18). Der Rand ist ein voller Kreis ohne
+/// Naht; der Pol liegt im Inneren der Fläche.
+fn half_spindle_step() -> String {
+    "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('halbe Spindel'),'2;1');\n\
+FILE_NAME('spindel.step','2026-12-13T00:00:00',('PlanoraCAD'),(''),'von Hand','von Hand','');\n\
+FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n\
+#9=ADVANCED_BREP_SHAPE_REPRESENTATION('Spindel',(#20),#105);\n\
+#100=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));\n\
+#101=(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.));\n\
+#102=(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT());\n\
+#103=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-06),#100,'distance_accuracy_value','');\n\
+#105=(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#103))\n\
+GLOBAL_UNIT_ASSIGNED_CONTEXT((#100,#101,#102))REPRESENTATION_CONTEXT('',''));\n\
+#901=DIRECTION('',(1.,0.,0.));\n#903=DIRECTION('',(0.,0.,1.));\n\
+#20=MANIFOLD_SOLID_BREP('Spindel',#21);\n#21=CLOSED_SHELL('',(#71,#72));\n\
+#31=CARTESIAN_POINT('',(0.,0.,0.));\n#34=CARTESIAN_POINT('',(25.,0.,0.));\n\
+#41=VERTEX_POINT('',#34);\n#51=AXIS2_PLACEMENT_3D('',#31,#903,#901);\n\
+#56=CIRCLE('',#51,25.);\n#61=EDGE_CURVE('',#41,#41,#56,.T.);\n\
+#66=PLANE('',#51);\n#69=TOROIDAL_SURFACE('',#51,10.,15.);\n\
+#71=ADVANCED_FACE('',(#75),#66,.F.);\n#75=FACE_OUTER_BOUND('',#76,.T.);\n\
+#76=EDGE_LOOP('',(#77));\n#77=ORIENTED_EDGE('',*,*,#61,.F.);\n\
+#72=ADVANCED_FACE('',(#78),#69,.T.);\n#78=FACE_OUTER_BOUND('',#79,.T.);\n\
+#79=EDGE_LOOP('',(#80));\n#80=ORIENTED_EDGE('',*,*,#61,.T.);\n\
+ENDSEC;\nEND-ISO-10303-21;\n"
+        .to_string()
+}
+
+/// Gedrehter Körper mit Spindel- oder Horntorus: Profil in der XZ-Ebene wie in den Kerntests.
+fn spindle_solid(which: &str) -> Solid {
+    use planora_kernel::{ProfileLoop, Segment};
+    use planora_math::{DVec2, Frame, PI};
+    let pv = (-10.0f64 / 15.0).acos();
+    let h = 15.0 * pv.sin();
+    let centre = DVec2::new(10.0, 0.0);
+    let profile = match which {
+        "apple" => ProfileLoop {
+            start: DVec2::new(0.0, -h),
+            segments: vec![Segment::Arc {
+                center: centre,
+                sweep: 2.0 * pv,
+            }],
+        },
+        "half_spindle" => ProfileLoop {
+            start: DVec2::ZERO,
+            segments: vec![
+                Segment::Line {
+                    to: DVec2::new(25.0, 0.0),
+                },
+                Segment::Arc {
+                    center: centre,
+                    sweep: pv,
+                },
+            ],
+        },
+        _ => ProfileLoop {
+            start: DVec2::ZERO,
+            segments: vec![
+                Segment::Line {
+                    to: DVec2::new(20.0, 0.0),
+                },
+                Segment::Arc {
+                    center: centre,
+                    sweep: PI,
+                },
+            ],
+        },
+    };
+    k().revolve(&profile, &Frame::WORLD).unwrap()
+}
+
+#[test]
+fn revolved_spindle_body_export_is_unchanged() {
+    // Gedrehte Körper mit Spindel-/Horntorus-Fläche schreibt der Schreiber heute nicht: Jeder
+    // wird mit dem Grund „Torus mit kleinem Radius ≥ großem“ abgelehnt, `write_step` ergibt
+    // `NothingToExport`. Muss nach Task 2 gleich bleiben. gemessen auf master b43afdaa
+    for name in ["apple", "half_spindle", "horn"] {
+        let s = spindle_solid(name);
+        validate(&s).unwrap();
+        let list = [body(name, &s)];
+        match check_body(&list[0], &opts(), &Progress::new()) {
+            Err(StepError::InvalidBody { name: n, reason }) => {
+                assert_eq!(n, name);
+                assert_eq!(reason, tr!("step-w-torus-self-intersecting"), "{name}");
+            }
+            other => panic!("{name}: {other:?}"),
+        }
+        let mut out = Vec::new();
+        assert!(matches!(
+            write_step(&list, &opts(), &mut out, &Progress::new()),
+            Err(StepError::NothingToExport)
+        ));
+        assert!(out.is_empty(), "{name}: nichts geschrieben");
+    }
+    // Ein Ring-Torus (minor < major) mit Pol-freier Fläche wird weiter geschrieben: fester
+    // Zeitpunkt, feste Namen, Zahl der Einträge, Länge und Schlüsselzeilen. Das fängt jede
+    // Änderung am Torusweg des Schreibers (Task 2 darf ihn nicht berühren).
+    // gemessen auf master b43afdaa
+    let ring = {
+        use planora_kernel::{ProfileLoop, Segment};
+        use planora_math::{DVec2, Frame};
+        // Boden R 8, Rundung r 2 um (8, 2) (Torus 8/2), Wand R 10, Deckel: ein Ring-Torus.
+        let profile = ProfileLoop {
+            start: DVec2::ZERO,
+            segments: vec![
+                Segment::Line {
+                    to: DVec2::new(8.0, 0.0),
+                },
+                Segment::Arc {
+                    center: DVec2::new(8.0, 2.0),
+                    sweep: std::f64::consts::FRAC_PI_2,
+                },
+                Segment::Line {
+                    to: DVec2::new(10.0, 8.0),
+                },
+                Segment::Line {
+                    to: DVec2::new(0.0, 8.0),
+                },
+            ],
+        };
+        k().revolve(&profile, &Frame::WORLD).unwrap()
+    };
+    let (text, report) = export(&[body("Ring", &ring)]);
+    let tori: Vec<String> = entities(&text)
+        .into_iter()
+        .filter(|(_, b)| b.starts_with("TOROIDAL_SURFACE("))
+        .map(|(_, b)| b)
+        .collect();
+    // FNV-1a 64 über den ganzen Text (keine Abhängigkeit nötig).
+    let fnv = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+    });
+    assert_eq!(report.entities, 99);
+    assert_eq!(text.len(), 4089);
+    assert_eq!(count(&text, "ADVANCED_FACE"), 4);
+    assert_eq!(tori, ["TOROIDAL_SURFACE('',#30,8.,2.)"]);
+    assert_eq!(fnv, 0x98bf_ce95_bd5c_9811);
+}
+
+#[test]
+fn spindle_torus_step_import_is_skipped_as_today() {
+    // Der Import sieht heute keine Spindeltori: Die halbe Spindel von Hand (Torus 10/15,
+    // Pol im Inneren der Fläche) wird mit dem Grund „Torus mit kleinem Radius ≥ großem“
+    // ausgelassen; `seam.rs`, `topo.rs` und `weld.rs` kommen mit ihr nicht in Berührung.
+    // Muss nach Task 2 gleich bleiben. gemessen auf master b43afdaa
+    let file = StepFile::parse(
+        half_spindle_step().into_bytes(),
+        &ReadLimits::DEFAULT,
+        &Progress::new(),
+    )
+    .expect("Datei lädt");
+    let imp = import_bodies(&file, &ImportOptions::default(), &Progress::new()).expect("Import");
+    assert_eq!(imp.bodies.len(), 1);
+    let b = &imp.bodies[0];
+    assert_eq!((b.name.as_str(), b.faces), ("Spindel", 2));
+    assert!(b.bounds.is_none());
+    assert!(b.warnings.is_empty());
+    assert_eq!(
+        b.outcome.as_ref().err().map(String::as_str),
+        Some(tr!("step-r-torus-self-intersecting").as_str())
+    );
+}
+
+#[test]
+fn step_test_files_read_as_today() {
+    // Alle STEP-Testdateien lesen heute so (Körper, Flächen, Kanten, Ecken, Geschlecht); der
+    // Validator ist grün. Muss nach Task 2 gleich bleiben (die Pole des Torus dürfen nichts
+    // ändern, weil keine Datei einen Spindeltorus enthält). gemessen auf master b43afdaa
+    let want: [(&str, &[&str]); 14] = [
+        ("bore_halves.step", &["Ring:ok f6 e12 v8 g1"]),
+        ("bore_seam.step", &["Ring:ok f4 e6 v4 g1"]),
+        ("box_ap214.step", &["Würfel:ok f6 e12 v8 g0"]),
+        (
+            "freiform_platte_500.step",
+            &["Freiformplatte:ok f490 e1464 v976 g484"],
+        ),
+        (
+            "inch_assembly.step",
+            &[
+                "Block:ok f6 e12 v8 g0",
+                "Block (2):ok f6 e12 v8 g0",
+                "Stift:ok f3 e3 v2 g0",
+            ],
+        ),
+        (
+            "mapped_item.step",
+            &["Teil:ok f6 e12 v8 g0", "Teil (2):ok f6 e12 v8 g0"],
+        ),
+        (
+            "rational_bspline.step",
+            &["Viertelzylinder:ok f5 e9 v6 g0", "Flansch:ok f3 e3 v2 g0"],
+        ),
+        (
+            "revolution_extrusion.step",
+            &[
+                "Welle:ok f3 e3 v2 g0",
+                "Kegelstumpf:ok f3 e3 v2 g0",
+                "Profil:ok f6 e12 v8 g0",
+            ],
+        ),
+        (
+            "seamless.step",
+            &[
+                "Zylinder:ok f3 e5 v4 g0",
+                "Kugel:ok f1 e1 v2 g0",
+                "Ring:ok f1 e2 v1 g1",
+                "Kegel:ok f2 e2 v2 g0",
+                "Kappe:ok f2 e2 v2 g0",
+                "Haube:ok f2 e2 v2 g0",
+                "Schale:ok f2 e2 v2 g0",
+            ],
+        ),
+        (
+            "seamless_torus.step",
+            &[
+                "Welle:ok f4 e7 v5 g0",
+                "Kehle:ok f4 e8 v6 g1",
+                "Bogen:ok f3 e3 v2 g0",
+            ],
+        ),
+        (
+            "seamless_torus_reverse.step",
+            &[
+                "Fuss:ok f6 e11 v8 g0",
+                "Rohr:ok f4 e6 v4 g1",
+                "Hohl:ok f2 e3 v3 g1",
+                "Meridian:ok f1 e2 v1 g1",
+            ],
+        ),
+        (
+            "sphere_vertex_loop.step",
+            &["Kugel:ok f1 e1 v2 g0", "Kuppel:ok f3 e4 v3 g0"],
+        ),
+        ("split_vertices.step", &["Quader:ok f6 e12 v8 g0"]),
+        (
+            "void_box.step",
+            &[
+                "Hohlquader:ok f7 e13 v10 g0",
+                "Zwei Quader:ok f12 e24 v16 g0",
+                "Ringhöhle:ok f7 e14 v9 g1",
+            ],
+        ),
+    ];
+    let dir: std::path::PathBuf = [env!("CARGO_MANIFEST_DIR"), "tests", "data"]
+        .iter()
+        .collect();
+    let mut on_disk: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    on_disk.sort();
+    let listed: Vec<&str> = want.iter().map(|(n, _)| *n).collect();
+    assert_eq!(on_disk, listed, "Liste der Testdateien");
+    for (name, bodies) in want {
+        let bytes = std::fs::read(dir.join(name)).unwrap();
+        let file = StepFile::parse(bytes, &ReadLimits::DEFAULT, &Progress::new())
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let imp = import_bodies(&file, &ImportOptions::default(), &Progress::new())
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let got: Vec<String> = imp
+            .bodies
+            .iter()
+            .map(|b| {
+                let n = b.outcome.as_ref().unwrap_or_else(|e| panic!("{name}: {e}"));
+                let r = validate(&n.solid).unwrap_or_else(|e| panic!("{name}: {e}"));
+                format!(
+                    "{}:ok f{} e{} v{} g{}",
+                    b.name, r.faces, r.edges, r.vertices, r.genus
+                )
+            })
+            .collect();
+        assert_eq!(got, bodies, "{name}");
+    }
 }
