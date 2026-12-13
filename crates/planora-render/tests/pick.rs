@@ -534,7 +534,7 @@ fn edge_boxes_match_unfiltered() {
         kernel.make_cylinder(1.0, 2.0).unwrap(),
         kernel.make_sphere(1.0).unwrap(),
     ];
-    let viewport = Vec2::new(800.0, 600.0);
+    let viewport = Vec2::new(1920.0, 1080.0);
     let cuts_list = [
         Cuts::default(),
         Cuts {
@@ -557,7 +557,7 @@ fn edge_boxes_match_unfiltered() {
             cam.set_viewport(viewport.x, viewport.y);
             let mut rng = Rng(99);
             for k in 0..500 {
-                let cursor = Vec2::new(rng.range(-50.0, 850.0), rng.range(-50.0, 650.0));
+                let cursor = Vec2::new(rng.range(-50.0, 1970.0), rng.range(-50.0, 1130.0));
                 let max_px = if k % 2 == 0 { 6.0 } else { 14.0 };
                 let occluder = [None, Some(rng.range(0.5, 12.0))][k % 2];
                 let cuts = cuts_list[k % 2];

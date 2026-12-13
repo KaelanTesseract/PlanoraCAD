@@ -6822,7 +6822,7 @@ pub(crate) fn body_stamp(mesh: &Mesh, solid: &Solid) -> u64 {
 }
 
 /// Bitmuster-Hash des Körpernetzes (Positionen, Indizes, FaceRanges mit Flächen-Id, Kanten-Ids
-/// der edge_lines). Gleich ⇔ Geometrie und Nummerierung unverändert (bis auf Hash-Kollision).
+/// und Punkte der edge_lines). Gleich ⇔ Geometrie und Nummerierung unverändert (bis auf Hash-Kollision).
 pub(crate) fn mesh_stamp(mesh: &Mesh) -> u64 {
     let mut h = StampHasher::new();
     // Längen vorweg, damit sich Abschnitte nicht gegeneinander verschieben können.
@@ -6843,8 +6843,16 @@ pub(crate) fn mesh_stamp(mesh: &Mesh) -> u64 {
         h.word(r.face.index() as u64);
         h.word(u64::from(r.first_index) | (u64::from(r.index_count) << 32));
     }
+    // Auch die Punkte der Kantenlinien: An ihnen hängen die Hüllboxen der Kanten
+    // (`EdgeBoxes`), die bei gleichem Stempel geteilt werden. Kosten O(Punkte).
     for e in &mesh.edge_lines {
         h.word(e.edge.index() as u64);
+        h.word(e.points.len() as u64);
+        for p in &e.points {
+            h.word(p.x.to_bits());
+            h.word(p.y.to_bits());
+            h.word(p.z.to_bits());
+        }
     }
     h.finish()
 }
@@ -7572,5 +7580,21 @@ mod stamp_tests {
         );
         solid.faces[f].tag = None;
         assert_ne!(before, body_stamp(&mesh, &solid), "missing tag differs");
+    }
+
+    /// Schlussprüfung M5-1: Ändern sich nur die Punkte einer Kantenlinie (Dreiecke gleich),
+    /// ändert sich der Stempel; sonst teilte der neue Körper die Hüllboxen des alten.
+    #[test]
+    fn edge_line_points_change_the_stamp() {
+        let tol = planora_math::Tolerance::default();
+        let solid = planora_kernel::primitives::make_box(DVec3::splat(10.0), &tol).unwrap();
+        let mut mesh = tessellate(&solid, &TessellationOptions::default()).unwrap();
+        let before = mesh_stamp(&mesh);
+        mesh.edge_lines[0].points[0].x += 0.5;
+        assert_ne!(before, mesh_stamp(&mesh), "a moved edge point");
+        mesh.edge_lines[0].points[0].x -= 0.5;
+        assert_eq!(before, mesh_stamp(&mesh), "back to the same stamp");
+        mesh.edge_lines[0].points.push(DVec3::ZERO);
+        assert_ne!(before, mesh_stamp(&mesh), "an extra edge point");
     }
 }

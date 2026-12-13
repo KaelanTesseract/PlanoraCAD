@@ -153,9 +153,11 @@ fn dish_in_a_plate_keeps_the_plate_and_a_ring_still_widens() {
         .unwrap();
     let joined = boolean(&dished, &ring, BoolOp::Union, &tol).unwrap();
     let b = exact_bounds(&joined, &[], &tol).unwrap();
+    // Oberkante des Rings: Mitte 9 + Rohrradius 2 = 11, genau (Torusachse längs der Weltachse).
     assert!(
-        b.max.z > 10.0 + 1e-6,
-        "ring top must widen, max {:?}",
+        (b.max.z - 11.0).abs() < 1e-9,
+        "ring top must widen to 11, max {:?}",
         b.max
     );
+    assert!(b.exact, "a world-axis torus gives a tight box");
 }

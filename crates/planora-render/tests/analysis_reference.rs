@@ -131,7 +131,9 @@ fn reference_images_match_current_shader() {
             share > 0.2,
             "mode {mode}: scene covers only {share:.2} of the image"
         );
-        failures.extend(compare(mode, &got, "current shader", true));
+        // Nie schreiben: Die Referenzen stammen vom alten Über-Shader (vor Task 4); entstünde
+        // eine fehlende hier aus dem geprüften Shader, prüfte sie nichts mehr.
+        failures.extend(compare(mode, &got, "current shader", false));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

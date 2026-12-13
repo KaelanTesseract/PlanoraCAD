@@ -235,7 +235,9 @@ pub(crate) fn cusp_pole(face: &FaceGeom, p: DVec3, tol: &Tolerance) -> Option<f6
     }
     // Spindeltorus: zwei Pole ≠ π; Horntorus: genau `[π]`.
     match face.surface.pole_vs()[..] {
-        [pv] if pv == PI && pole_point(&face.surface, pv).distance(p) <= tol.linear * 4.0 => {
+        [pv] if pv == PI
+            && pole_point(&face.surface, pv).distance(p) <= tol.linear * NODE_MERGE_FACTOR =>
+        {
             Some(pv)
         }
         _ => None,

@@ -59,7 +59,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Die Krümmung von Netzkörpern wird nur noch für die Krümmungskarte und den Minimalradius berechnet und je Netz gemerkt.
 - Auf älterer Grafik lässt der Rückfall bei zu großen Modellen hintere Körper weg, statt alles grau zu zeichnen.
 - Der Start ist schnell, auch beim ersten Start nach einer Grafiktreiber-Aktualisierung. Die Analyse wird im Hintergrund vorbereitet, solange steht in der Statuszeile und im Analysefenster „Analyse wird vorbereitet …“ und die Körper werden normal gezeichnet. Kann die Grafikkarte die Analyse nicht darstellen, steht dort „Analyse auf dieser Grafikkarte nicht verfügbar“.
-- Nach einem Kaltstart, etwa nach einer Grafiktreiber-Aktualisierung, ist die erste Analyse (Zebra) nach rund 2 s bereit statt nach rund 67 s. Die übrigen Analysen werden danach nacheinander im Hintergrund vorbereitet.
+- Die Analyse, die gerade geöffnet ist, wird zuerst vorbereitet. Nach einem Kaltstart, etwa nach einer Grafiktreiber-Aktualisierung, ist Zebra nach rund 2 s bereit statt nach rund 67 s. Die übrigen Analysen folgen danach im Hintergrund.
 - Die Auswahl unter der Maus ist bei großen Modellen deutlich schneller.
 - Die genauen Abmessungen eines Körpers sind schneller berechnet: Bei einem großen Körper mit vielen gekrümmten Flächen dauert es 61 ms statt 938 ms.
 

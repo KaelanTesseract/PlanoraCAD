@@ -2474,6 +2474,107 @@ fn analysis_build_with_a_panic_is_reported_as_failed() {
     failed_build_is_reported(planora_render::gpu::AnalysisBuildFault::Panic);
 }
 
+/// Schlussprüfung F3: Scheitert eine Gruppe (hier die Krümmung, gewünscht und darum zuerst
+/// gebaut), baut der Faden die übrigen weiter, mit einem `on_ready` je Gruppe. „Nicht verfügbar“
+/// gilt nur, solange eine gewünschte Art zur gescheiterten Gruppe gehört; Zebra bleibt nutzbar.
+#[test]
+fn a_failed_group_leaves_the_other_groups_usable() {
+    use egui_wgpu::CallbackTrait;
+    use planora_render::analysis::AnalysisGroup;
+    use planora_render::analysis_build_running;
+    use planora_render::gpu::{
+        AnalysisBuildFault, analysis_kind_ready, analysis_pipeline_failed,
+        analysis_pipeline_waiting,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let Some((adapter, device, queue)) = gpu() else {
+        return;
+    };
+    let _serial = gpu_lock();
+    let exact = exact_from(&adapter, &device);
+    let mut scene = GpuScene::new_cached(&device, wgpu::TextureFormat::Rgba8UnormSrgb, exact, None);
+    scene.inject_analysis_fault(
+        &device,
+        AnalysisBuildFault::PanicInGroup(AnalysisGroup::Curvature),
+    );
+    let calls = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let (open, gate) = std::sync::mpsc::channel();
+    scene.spawn_analysis_build_gated(
+        &device,
+        gate,
+        std::sync::Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }),
+    );
+    // Gewünscht ist die Gauß-Krümmung (Stufe 1): ihre Gruppe wird zuerst gebaut und scheitert.
+    scene.prefer_analysis_kinds(&[1]);
+    open.send(()).expect("the build thread is waiting");
+    // Fertig: mindestens ein `on_ready`, und der Faden läuft nicht mehr (er meldet „läuft“
+    // vor dem ersten und nimmt es vor dem letzten `on_ready` zurück).
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
+    while calls.load(Ordering::SeqCst) == 0 || analysis_build_running() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "analysis build did not finish"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 4, "one on_ready per group");
+    for kind in [0, 5, 6] {
+        assert!(
+            analysis_kind_ready(kind),
+            "kind {kind} built after the failure"
+        );
+    }
+    for kind in 1..=4 {
+        assert!(!analysis_kind_ready(kind), "curvature kind {kind} failed");
+    }
+    let mut resources = egui_wgpu::CallbackResources::default();
+    resources.insert(scene);
+    let screen = egui_wgpu::ScreenDescriptor {
+        size_in_pixels: [64, 64],
+        pixels_per_point: 1.0,
+    };
+    let frame_of = |mode: f32| {
+        let data = AnalysisData {
+            vertices: vec![bytemuck::Zeroable::zeroed(); 3],
+            indices: vec![0, 1, 2],
+            bodies: vec![0],
+            body_fallbacks: vec![(0, 0)],
+            ..AnalysisData::default()
+        };
+        let mut params: AnalysisParams = bytemuck::Zeroable::zeroed();
+        params.mode[0] = mode;
+        frame_with(planora_render::gpu::AnalysisDraw {
+            data: std::sync::Arc::new(data),
+            geometry_version: 1,
+            look_version: 1,
+            params: vec![params],
+            access: None,
+        })
+    };
+    let submit = |resources: &mut egui_wgpu::CallbackResources, mode: f32| {
+        let frame = frame_of(mode);
+        let mut encoder =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        let extra = frame.prepare(&device, &queue, &screen, &mut encoder, resources);
+        queue.submit(extra.into_iter().chain([encoder.finish()]));
+    };
+    submit(&mut resources, 1.0);
+    assert!(analysis_pipeline_failed(), "the wanted curvature failed");
+    assert!(!analysis_pipeline_waiting(), "failed, not waiting");
+    submit(&mut resources, 0.0);
+    assert!(!analysis_pipeline_failed(), "zebra works: no hint");
+    assert!(!analysis_pipeline_waiting(), "zebra is ready");
+    let scene = resources.get::<GpuScene>().expect("scene resource");
+    assert!(scene.has_analysis_pipeline(), "zebra taken over");
+    submit(&mut resources, 6.0);
+    assert!(!analysis_pipeline_failed(), "access works: no hint");
+    submit(&mut resources, 3.0);
+    assert!(analysis_pipeline_failed(), "minimum radius is curvature");
+}
+
 /// Task 12 Fix 4: Eine kaputte oder fremde Cache-Datei darf nie einen Panic auslösen; es gibt
 /// dann einen leeren Cache. Nur mit einem Vulkan-Adapter, der Pipeline-Caches kann.
 #[test]

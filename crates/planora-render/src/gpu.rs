@@ -613,25 +613,38 @@ struct Uniforms {
 /// Ein Bild wollte eine Analyse zeichnen, deren Pipeline noch im Hintergrund entsteht.
 static ANALYSIS_WAITING: AtomicBool = AtomicBool::new(false);
 
-/// Der Hintergrund-Bau der Analyse-Pipeline ist gescheitert (Fehler der Grafikkarte, Panik oder
-/// kein Faden): die Analyse ist auf dieser Grafikkarte nicht verfügbar.
+/// Eine gewünschte Analyseart ist nicht verfügbar: der Bau ihrer Gruppe ist gescheitert (Fehler
+/// der Grafikkarte, Panik oder kein Faden). Setzt jedes Bild aus den gewünschten Arten und
+/// [`ANALYSIS_GROUPS_FAILED`] neu, der Faden beim Scheitern einer gewünschten Gruppe.
 static ANALYSIS_FAILED: AtomicBool = AtomicBool::new(false);
+
+/// Gruppen, deren Bau gescheitert ist (Bitmaske, [`group_bit`]); die übrigen baut der Faden
+/// weiter.
+static ANALYSIS_GROUPS_FAILED: AtomicU8 = AtomicU8::new(0);
 
 /// Wartet die Analyse gerade auf ihre Pipeline? Die App zeigt dann einen Hinweis.
 pub fn analysis_pipeline_waiting() -> bool {
     ANALYSIS_WAITING.load(Ordering::Relaxed)
 }
 
-/// Ist der Bau der Analyse-Pipeline gescheitert? Die App zeigt dann „nicht verfügbar“.
+/// Ist der Bau der Gruppe einer gewünschten Analyseart gescheitert? Die App zeigt dann „nicht
+/// verfügbar“. Eine gescheiterte Gruppe, die gerade keiner will, zählt nicht.
 pub fn analysis_pipeline_failed() -> bool {
-    ANALYSIS_FAILED.load(Ordering::Relaxed)
+    ANALYSIS_FAILED.load(Ordering::SeqCst)
 }
 
-/// Merkt den gescheiterten Bau: nicht mehr „wartet“, sondern „fehlgeschlagen“.
-fn mark_analysis_failed(reason: &str) {
+/// Merkt die gescheiterten Gruppen `groups` (Bitmaske). `wanted`: Gruppen der gewünschten Arten;
+/// ist eine davon gescheitert, „fehlgeschlagen“. „Wartet“ endet, wenn keine gewünschte Gruppe
+/// mehr offen ist (fertig oder gescheitert).
+fn mark_groups_failed(groups: u8, wanted: u8, reason: &str) {
     crate::protokoll::warn(&format!("analysis pipelines not available: {reason}"));
-    ANALYSIS_FAILED.store(true, Ordering::Relaxed);
-    ANALYSIS_WAITING.store(false, Ordering::Relaxed);
+    let failed = ANALYSIS_GROUPS_FAILED.fetch_or(groups, Ordering::SeqCst) | groups;
+    if wanted & failed != 0 {
+        ANALYSIS_FAILED.store(true, Ordering::SeqCst);
+    }
+    if wanted & !(failed | ANALYSIS_GROUPS_READY.load(Ordering::SeqCst)) == 0 {
+        ANALYSIS_WAITING.store(false, Ordering::SeqCst);
+    }
 }
 
 /// Absichtlicher Fehler im Hintergrund-Bau (nur Tests, [`GpuScene::inject_analysis_fault`]).
@@ -642,6 +655,8 @@ pub enum AnalysisBuildFault {
     InvalidShader,
     /// Der Bau bricht mit einer Panik ab.
     Panic,
+    /// Nur der Bau dieser Gruppe bricht mit einer Panik ab; die übrigen gelingen.
+    PanicInGroup(AnalysisGroup),
 }
 
 /// Neuzeichnen anfordern, wenn der Hintergrund-Bau endet (fertig oder gescheitert).
@@ -700,7 +715,9 @@ fn cache_version_path(path: &std::path::Path) -> std::path::PathBuf {
 fn process_alive(pid: u32) -> bool {
     #[cfg(windows)]
     {
-        use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+        use windows_sys::Win32::Foundation::{
+            CloseHandle, ERROR_INVALID_PARAMETER, GetLastError, STILL_ACTIVE,
+        };
         use windows_sys::Win32::System::Threading::{
             GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
         };
@@ -708,7 +725,10 @@ fn process_alive(pid: u32) -> bool {
         unsafe {
             let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
             if handle.is_null() {
-                return false;
+                // Nur „ungültiger Parameter“ heißt: keinen Prozess mit dieser Nummer. Andere
+                // Fehler (etwa „Zugriff verweigert“ bei einem Prozess eines anderen Nutzers)
+                // heißen, dass er läuft.
+                return GetLastError() != ERROR_INVALID_PARAMETER;
             }
             let mut code = 0u32;
             let ok = GetExitCodeProcess(handle, &mut code) != 0;
@@ -1277,6 +1297,9 @@ pub struct GpuScene {
     analysis_build_started: bool,
     /// Nur Tests: der Hintergrund-Bau bricht mit einer Panik ab ([`AnalysisBuildFault::Panic`]).
     analysis_panic_for_tests: bool,
+    /// Nur Tests: der Bau dieser Gruppe bricht mit einer Panik ab
+    /// ([`AnalysisBuildFault::PanicInGroup`]).
+    analysis_panic_group_for_tests: Option<AnalysisGroup>,
     /// Nur Tests: hält den Hintergrund-Bau an (siehe [`GpuScene::hold_analysis_build_for_tests`]).
     /// In einer Sperre, weil `Receiver` nicht `Sync` ist.
     analysis_hold_for_tests: Option<Mutex<std::sync::mpsc::Receiver<()>>>,
@@ -1905,6 +1928,7 @@ impl GpuScene {
             analysis_build_started: false,
             analysis_panic_for_tests: false,
             analysis_hold_for_tests: None,
+            analysis_panic_group_for_tests: None,
             cap_pipelines: None,
             pipeline_cache,
             uniform_buffer,
@@ -2410,16 +2434,24 @@ impl GpuScene {
         } else {
             None
         };
+        // „Nicht verfügbar“ nur, wenn eine gewünschte Art zu einer gescheiterten Gruppe gehört;
+        // die übrigen Gruppen bleiben nutzbar. Gescheiterte Gruppen zählen als erledigt.
+        let settled = || {
+            ANALYSIS_GROUPS_READY.load(Ordering::SeqCst)
+                | ANALYSIS_GROUPS_FAILED.load(Ordering::SeqCst)
+        };
+        let failed = wanted & ANALYSIS_GROUPS_FAILED.load(Ordering::SeqCst) != 0;
+        ANALYSIS_FAILED.store(failed, Ordering::SeqCst);
         let waiting = analysis_waiting(
             cb.analysis.is_some(),
             wanted & !have == 0,
-            wanted & !ANALYSIS_GROUPS_READY.load(Ordering::SeqCst) == 0,
-            analysis_pipeline_failed(),
+            wanted & !settled() == 0,
+            failed,
         );
         ANALYSIS_WAITING.store(waiting, Ordering::SeqCst);
         // Wurde der Faden zwischen Lesen und Merken fertig, hat er „wartet“ schon zurückgenommen
         // und dieses Bild hätte es wieder gesetzt: noch einmal prüfen.
-        if waiting && wanted & !ANALYSIS_GROUPS_READY.load(Ordering::SeqCst) == 0 {
+        if waiting && wanted & !settled() == 0 {
             ANALYSIS_WAITING.store(false, Ordering::SeqCst);
         }
         let access_commands = self.update_analysis(device, queue, draw);
@@ -2678,6 +2710,9 @@ impl GpuScene {
                     Some("@compute @workgroup_size(1) fn unused() {}".into());
             }
             AnalysisBuildFault::Panic => self.analysis_panic_for_tests = true,
+            AnalysisBuildFault::PanicInGroup(group) => {
+                self.analysis_panic_group_for_tests = Some(group);
+            }
         }
     }
 
@@ -2697,13 +2732,15 @@ impl GpuScene {
         if self.analysis_build_started {
             return;
         }
-        ANALYSIS_FAILED.store(false, Ordering::Relaxed);
+        ANALYSIS_FAILED.store(false, Ordering::SeqCst);
+        ANALYSIS_GROUPS_FAILED.store(0, Ordering::SeqCst);
         ANALYSIS_GROUPS_READY.store(0, Ordering::SeqCst);
         let (source, device) = (self.lazy_source.clone(), device.clone());
         let file = self.pipeline_cache.clone();
         let slot = Arc::clone(&self.analysis_slot);
         let preferred = Arc::clone(&self.analysis_preferred);
         let panic_for_tests = self.analysis_panic_for_tests;
+        let panic_group_for_tests = self.analysis_panic_group_for_tests;
         let mut hold_for_tests = self
             .analysis_hold_for_tests
             .take()
@@ -2733,7 +2770,9 @@ impl GpuScene {
                     if analysis_exit_requested() {
                         break;
                     }
-                    let built_mask = ANALYSIS_GROUPS_READY.load(Ordering::SeqCst);
+                    // Gescheiterte Gruppen zählen als erledigt: kein zweiter Versuch.
+                    let built_mask = ANALYSIS_GROUPS_READY.load(Ordering::SeqCst)
+                        | ANALYSIS_GROUPS_FAILED.load(Ordering::SeqCst);
                     let built = AnalysisGroup::ALL.map(|g| built_mask & group_bit(g) != 0);
                     let wanted = preferred.lock().unwrap_or_else(|e| e.into_inner()).clone();
                     let Some(group) = next_analysis_group(&wanted, &built) else {
@@ -2744,41 +2783,50 @@ impl GpuScene {
                         &device,
                         group,
                         file.as_ref(),
-                        panic_for_tests,
+                        panic_for_tests || panic_group_for_tests == Some(group),
                         hold_for_tests.take().as_ref(),
                     );
-                    let built = match result {
-                        Ok(built) => built,
+                    let wanted = kinds_mask(&preferred.lock().unwrap_or_else(|e| e.into_inner()));
+                    let built_ok = match result {
+                        Ok(built) => {
+                            slot.lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .put(group, built);
+                            let done = ANALYSIS_GROUPS_READY
+                                .fetch_or(group_bit(group), Ordering::SeqCst)
+                                | group_bit(group);
+                            // Das nächste Bild übernimmt sie; ist damit keine gewünschte Gruppe
+                            // mehr offen, keinen Hinweis mehr (sonst bliebe er etwa im
+                            // Zeichnungs-Tab stehen, wo kein Bild der Modellansicht ihn
+                            // zurücknimmt).
+                            let failed = ANALYSIS_GROUPS_FAILED.load(Ordering::SeqCst);
+                            if wanted & !(done | failed) == 0 {
+                                ANALYSIS_WAITING.store(false, Ordering::SeqCst);
+                            }
+                            true
+                        }
                         Err(reason) => {
-                            // Eine gescheiterte Gruppe: die Analyse gilt auf dieser Grafikkarte
-                            // als nicht verfügbar, keine weiteren Versuche.
-                            ANALYSIS_RUNNING.store(false, Ordering::SeqCst);
-                            mark_analysis_failed(&format!("{} group: {reason}", group.name()));
-                            ready();
-                            return;
+                            // Nur diese Gruppe ist auf dieser Grafikkarte nicht verfügbar (kein
+                            // zweiter Versuch); die übrigen werden weiter gebaut.
+                            mark_groups_failed(
+                                group_bit(group),
+                                wanted,
+                                &format!("{} group: {reason}", group.name()),
+                            );
+                            false
                         }
                     };
-                    slot.lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .put(group, built);
-                    let done = ANALYSIS_GROUPS_READY.fetch_or(group_bit(group), Ordering::SeqCst)
-                        | group_bit(group);
-                    // Das nächste Bild übernimmt sie; sind damit alle gewünschten Gruppen da,
-                    // keinen Hinweis mehr (sonst bliebe er etwa im Zeichnungs-Tab stehen, wo
-                    // kein Bild der Modellansicht ihn zurücknimmt).
-                    let wanted = kinds_mask(&preferred.lock().unwrap_or_else(|e| e.into_inner()));
-                    if wanted & !done == 0 {
-                        ANALYSIS_WAITING.store(false, Ordering::SeqCst);
-                    }
                     if analysis_exit_requested() {
                         // Nach `prepare_exit` nicht mehr speichern (die Sperre hält es ohnehin)
                         // und keine weitere Gruppe bauen.
                         break;
                     }
-                    if let Some(file) = file.as_ref() {
+                    if built_ok && let Some(file) = file.as_ref() {
                         file.save();
                     }
-                    if done == all_groups_mask() {
+                    let settled = ANALYSIS_GROUPS_READY.load(Ordering::SeqCst)
+                        | ANALYSIS_GROUPS_FAILED.load(Ordering::SeqCst);
+                    if settled == all_groups_mask() {
                         break;
                     }
                     ready();
@@ -2791,7 +2839,12 @@ impl GpuScene {
             Err(e) => {
                 // Ohne Faden gibt es keine Analyse; nicht bei jedem Bild neu versuchen.
                 self.analysis_build_started = true;
-                mark_analysis_failed(&format!("thread not started: {e}"));
+                // Alle Gruppen gescheitert: jede gewünschte Art ist „nicht verfügbar“.
+                mark_groups_failed(
+                    all_groups_mask(),
+                    all_groups_mask(),
+                    &format!("thread not started: {e}"),
+                );
                 on_ready();
             }
         }
@@ -3240,6 +3293,17 @@ impl egui_wgpu::CallbackTrait for ViewportCallback {
 
 #[cfg(test)]
 mod tests {
+    /// Schlussprüfung M1-1: Der eigene Prozess läuft, eine nie vergebene Nummer nicht. Unter
+    /// Windows gilt auch ein Prozess, den dieser Nutzer nicht öffnen darf, als laufend (der
+    /// Systemprozess, Nummer 4).
+    #[test]
+    fn process_alive_only_dead_for_unknown_pids() {
+        assert!(super::process_alive(std::process::id()));
+        assert!(!super::process_alive(4_000_000_000));
+        #[cfg(windows)]
+        assert!(super::process_alive(4), "System process");
+    }
+
     /// Task 12 Fix 5: Die Temp-Datei trägt die Prozessnummer, und geschrieben wird nur bei
     /// geändertem Inhalt.
     #[test]
