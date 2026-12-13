@@ -2659,3 +2659,118 @@ fn tmp_of_running_process_survives_cleanup() {
     assert!(other.exists(), "other files stay");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// --- TP 10 Rest Task 2: Beenden während des Kaltbaus ---
+// Diese Tests setzen prozessweite Zustände (Abbruch-Flag, dauerhaft gehaltene Speichersperre
+// aus `prepare_exit`). Sie verlassen sich darauf, dass cargo-nextest jeden Test in einem eigenen
+// Prozess startet; mit `cargo test` (ein Prozess) würden sie sich gegenseitig stören.
+
+/// Szene mit Pipeline-Cache in einem frischen Ordner; liefert Gerät, Szene, Pfad der Cache-Datei
+/// und Ordner oder `None` ohne Vulkan-Adapter mit Pipeline-Cache.
+fn exit_test_scene(
+    tag: &str,
+) -> Option<(
+    wgpu::Device,
+    GpuScene,
+    std::path::PathBuf,
+    std::path::PathBuf,
+)> {
+    use planora_render::gpu::{PipelineCacheFile, pipeline_cache_path};
+    let (device, info) = cache_test_device()?;
+    let base = std::env::temp_dir().join(format!("planora-exit-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let path = pipeline_cache_path(&info, &base).expect("Vulkan path");
+    let file = PipelineCacheFile::open(&device, &info, &base, "0.0.1").expect("cache");
+    let scene = GpuScene::new_cached(
+        &device,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        false,
+        Some(file),
+    );
+    Some((device, scene, path, base))
+}
+
+/// Gesetzt vom `on_ready` des Hintergrund-Baus.
+fn ready_flag() -> (
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+    planora_render::gpu::OnReady,
+) {
+    let ready = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = ready.clone();
+    let on_ready: planora_render::gpu::OnReady =
+        std::sync::Arc::new(move || flag.store(true, std::sync::atomic::Ordering::SeqCst));
+    (ready, on_ready)
+}
+
+/// Wartet (höchstens 120 s), bis `cond` gilt.
+fn wait_until(cond: impl Fn() -> bool, what: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while !cond() {
+        if std::time::Instant::now() > deadline {
+            panic!("timed out: {what}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn exit_while_build_runs_is_hard() {
+    use planora_render::{ExitMode, analysis_build_running, prepare_exit};
+    let Some((device, mut scene, path, base)) = exit_test_scene("hard") else {
+        return;
+    };
+    let _serial = gpu_lock();
+    // Der Faden bleibt im Bau stehen, bis der Test `hold` freigibt.
+    let (release, hold) = std::sync::mpsc::channel();
+    scene.hold_analysis_build_for_tests(hold);
+    let (open, gate) = std::sync::mpsc::channel();
+    let (ready, on_ready) = ready_flag();
+    scene.spawn_analysis_build_gated(&device, gate, on_ready);
+    assert!(!analysis_build_running(), "still waiting at the gate");
+    open.send(()).expect("the build thread is waiting");
+    wait_until(analysis_build_running, "thread enters the build");
+    assert_eq!(prepare_exit(), ExitMode::Hard);
+    release.send(()).expect("the build is held");
+    wait_for(&ready);
+    assert!(!analysis_build_running(), "the build is over");
+    assert!(!path.exists(), "no cache written after the exit request");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn exit_before_build_started_is_normal() {
+    use planora_render::{ExitMode, analysis_build_running, prepare_exit};
+    let Some((device, mut scene, path, base)) = exit_test_scene("before") else {
+        return;
+    };
+    let _serial = gpu_lock();
+    let (open, gate) = std::sync::mpsc::channel();
+    let (ready, on_ready) = ready_flag();
+    scene.spawn_analysis_build_gated(&device, gate, on_ready);
+    // Der Faden hängt noch im `recv` des Tors.
+    assert_eq!(prepare_exit(), ExitMode::Normal);
+    open.send(()).expect("the build thread is waiting");
+    wait_for(&ready);
+    assert!(!analysis_build_running());
+    assert!(!path.exists(), "no cache written after the exit request");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn exit_after_build_is_normal() {
+    use planora_render::{ExitMode, analysis_build_running, prepare_exit};
+    let Some((device, mut scene, path, base)) = exit_test_scene("after") else {
+        return;
+    };
+    let _serial = gpu_lock();
+    let (open, gate) = std::sync::mpsc::channel();
+    let (ready, on_ready) = ready_flag();
+    scene.spawn_analysis_build_gated(&device, gate, on_ready);
+    open.send(()).expect("the build thread is waiting");
+    wait_for(&ready);
+    assert!(!analysis_build_running());
+    assert!(path.exists(), "a finished build saves the cache");
+    assert_eq!(prepare_exit(), ExitMode::Normal);
+    let _ = std::fs::remove_dir_all(&base);
+}

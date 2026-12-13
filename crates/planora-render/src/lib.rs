@@ -21,6 +21,7 @@ pub use cap::{
     BodyRange, CapVertex, HATCH_DARKEN, HATCH_SPACING_PX, SECTION_DARKEN, SectionDraw, SectionFill,
     cap_bodies, cap_quad, cap_vertices, hatch_on,
 };
+pub use gpu::{ExitMode, analysis_build_running, prepare_exit};
 pub use grid::{
     axis_half_length, axis_lines, exact_step, grid_lines, grid_radius, grid_step, line_weight,
 };

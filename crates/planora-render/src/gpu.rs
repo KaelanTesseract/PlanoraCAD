@@ -1073,6 +1073,9 @@ pub struct GpuScene {
     analysis_build_started: bool,
     /// Nur Tests: der Hintergrund-Bau bricht mit einer Panik ab ([`AnalysisBuildFault::Panic`]).
     analysis_panic_for_tests: bool,
+    /// Nur Tests: hält den Hintergrund-Bau an (siehe [`GpuScene::hold_analysis_build_for_tests`]).
+    /// In einer Sperre, weil `Receiver` nicht `Sync` ist.
+    analysis_hold_for_tests: Option<Mutex<std::sync::mpsc::Receiver<()>>>,
     /// Querschnitts-Pipelines, im ersten Bild mit Schnitt gebaut.
     cap_pipelines: Option<CapPipelines>,
     /// Pipeline-Cache auf der Platte (nur Vulkan, [`PipelineCacheFile`]).
@@ -1169,6 +1172,57 @@ pub fn analysis_panic_caught() -> bool {
 /// Der Hintergrund-Faden hat die Analyse-Pipelines in den Slot gelegt.
 static ANALYSIS_READY: AtomicBool = AtomicBool::new(false);
 
+/// Der Hintergrund-Faden steckt im Bau der Analyse-Pipelines (siehe [`analysis_build_running`]).
+static ANALYSIS_RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Das Programm wird beendet: der Hintergrund-Faden baut nichts Neues mehr und speichert nicht.
+static ANALYSIS_EXIT: AtomicBool = AtomicBool::new(false);
+
+/// [`prepare_exit`] hält die Speichersperre [`SAVE`] schon (nur einmal nehmen).
+static EXIT_SAVE_HELD: AtomicBool = AtomicBool::new(false);
+
+/// Wie das Programm nach [`prepare_exit`] endet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExitMode {
+    /// Gewöhnlich: `main` kehrt zurück, alles wird abgebaut.
+    Normal,
+    /// Sofort und ohne Abbau: der Hintergrund-Faden steckt im Bau der Analyse-Pipelines, der
+    /// Treiber bräuchte sonst bis zu einer Minute (Kaltbau), bevor das Gerät freigegeben ist.
+    Hard,
+}
+
+/// Steckt der Hintergrund-Faden gerade im Bau der Analyse-Pipelines? Gilt vom Eintritt in den
+/// Bau bis zu seinem Ende, auch wenn er später mehrere Pipelines nacheinander baut.
+pub fn analysis_build_running() -> bool {
+    ANALYSIS_RUNNING.load(Ordering::SeqCst)
+}
+
+/// Hat [`prepare_exit`] das Ende angekündigt? Der Hintergrund-Faden fragt das vor jedem Bau
+/// und vor dem Speichern.
+pub(crate) fn analysis_exit_requested() -> bool {
+    ANALYSIS_EXIT.load(Ordering::SeqCst)
+}
+
+/// Bereitet das Programmende vor: der Hintergrund-Faden baut und speichert nichts mehr, und die
+/// Speichersperre des Pipeline-Caches bleibt bis zum Prozessende genommen. So ist beim Beenden
+/// kein Cache halb geschrieben (ein laufendes Speichern wird erst abgewartet). Liefert
+/// [`ExitMode::Hard`], wenn der Faden gerade baut; dann soll das Programm sofort enden.
+pub fn prepare_exit() -> ExitMode {
+    // Reihenfolge wie im Faden (dort erst `ANALYSIS_RUNNING`, dann `ANALYSIS_EXIT`), beides
+    // `SeqCst`: mindestens eine Seite sieht die andere. Entweder der Faden baut gar nicht erst,
+    // oder hier steht `Hard`.
+    ANALYSIS_EXIT.store(true, Ordering::SeqCst);
+    if !EXIT_SAVE_HELD.swap(true, Ordering::SeqCst) {
+        // Absichtlich nie freigegeben: bis zum Prozessende speichert niemand mehr.
+        std::mem::forget(SAVE.lock().unwrap_or_else(|e| e.into_inner()));
+    }
+    if analysis_build_running() {
+        ExitMode::Hard
+    } else {
+        ExitMode::Normal
+    }
+}
+
 /// Soll die App „Analyse wird vorbereitet …“ zeigen? `wants`: das Bild will eine Analyse,
 /// `have`: ihre Pipelines sind übernommen, `ready`/`failed`: der Faden ist fertig bzw. gescheitert.
 #[doc(hidden)]
@@ -1184,7 +1238,12 @@ fn build_analysis_guarded(
     device: &wgpu::Device,
     file: Option<&PipelineCacheFile>,
     panic_for_tests: bool,
+    hold_for_tests: Option<&std::sync::mpsc::Receiver<()>>,
 ) -> Result<AnalysisPipelines, String> {
+    // Nur Tests: im Bau stehen bleiben, bis der Test freigibt.
+    if let Some(hold) = hold_for_tests {
+        let _ = hold.recv();
+    }
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
     let built = catch_analysis_panic(|| {
@@ -1611,6 +1670,7 @@ impl GpuScene {
             analysis_slot: Arc::new(Mutex::new(None)),
             analysis_build_started: false,
             analysis_panic_for_tests: false,
+            analysis_hold_for_tests: None,
             cap_pipelines: None,
             pipeline_cache,
             uniform_buffer,
@@ -2338,6 +2398,13 @@ impl GpuScene {
         }
     }
 
+    /// Nur Tests: der folgende Hintergrund-Bau bleibt in [`build_analysis_guarded`] stehen
+    /// (dann gilt [`analysis_build_running`]), bis `hold` etwas empfängt.
+    #[doc(hidden)]
+    pub fn hold_analysis_build_for_tests(&mut self, hold: std::sync::mpsc::Receiver<()>) {
+        self.analysis_hold_for_tests = Some(Mutex::new(hold));
+    }
+
     fn spawn_inner(
         &mut self,
         device: &wgpu::Device,
@@ -2353,14 +2420,36 @@ impl GpuScene {
         let file = self.pipeline_cache.clone();
         let slot = Arc::clone(&self.analysis_slot);
         let panic_for_tests = self.analysis_panic_for_tests;
+        let hold_for_tests = self
+            .analysis_hold_for_tests
+            .take()
+            .map(|m| m.into_inner().unwrap_or_else(|e| e.into_inner()));
         let ready = Arc::clone(&on_ready);
+        // Der Faden wird nie abgewartet: beim Beenden mitten im Bau endet der Prozess sofort
+        // (`prepare_exit` → `ExitMode::Hard`), sonst baut und speichert er nach dem Abbruch-Flag
+        // nichts mehr.
         let spawned = std::thread::Builder::new()
             .name("planora-analysis-pipelines".into())
             .spawn(move || {
                 if let Some(gate) = gate {
                     let _ = gate.recv();
                 }
-                match build_analysis_guarded(&source, &device, file.as_ref(), panic_for_tests) {
+                // Erst „baut“ melden, dann nach dem Ende fragen (Gegenstück in `prepare_exit`).
+                ANALYSIS_RUNNING.store(true, Ordering::SeqCst);
+                if analysis_exit_requested() {
+                    ANALYSIS_RUNNING.store(false, Ordering::SeqCst);
+                    ready();
+                    return;
+                }
+                let built = build_analysis_guarded(
+                    &source,
+                    &device,
+                    file.as_ref(),
+                    panic_for_tests,
+                    hold_for_tests.as_ref(),
+                );
+                ANALYSIS_RUNNING.store(false, Ordering::SeqCst);
+                match built {
                     Ok(built) => {
                         *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(built);
                         // Das nächste Bild übernimmt sie; bis dahin keinen Hinweis mehr (sonst
@@ -2368,7 +2457,8 @@ impl GpuScene {
                         // ihn zurücknimmt).
                         ANALYSIS_READY.store(true, Ordering::SeqCst);
                         ANALYSIS_WAITING.store(false, Ordering::SeqCst);
-                        if let Some(file) = &file {
+                        // Nach `prepare_exit` nicht mehr speichern (die Sperre hält es ohnehin).
+                        if let Some(file) = file.as_ref().filter(|_| !analysis_exit_requested()) {
                             file.save();
                         }
                     }

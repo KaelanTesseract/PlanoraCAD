@@ -3734,6 +3734,12 @@ impl eframe::App for PlanoraApp {
         }
         // Was nach einem Schreibfehler noch im Speicher wartet, kommt jetzt in die Datei.
         crate::diag::flush();
+        // Steckt der Hintergrund-Faden noch im Kaltbau der Analyse-Pipelines, endet das Programm
+        // hier sofort (alles ist gespeichert); sonst wartete der Abbau bis zu einer Minute auf
+        // den Treiber.
+        crate::exit::finish(planora_render::prepare_exit(), |code| {
+            crate::exit::hard_exit(code)
+        });
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
