@@ -43,6 +43,6 @@ pub use viewcube::{
     current_region, face_text_frame, pieces_hit_test,
 };
 pub use world_stroke::{
-    SEGMENT_KEEP_CUT, WORLD_CUT_EPS, WorldSegment, WorldStrokeDraw, WorldStrokeUniform,
-    WorldStrokes, expand_cpu,
+    SEGMENT_CUT_BY_A, SEGMENT_KEEP_CUT, WORLD_CUT_EPS, WorldSegment, WorldStrokeDraw,
+    WorldStrokeUniform, WorldStrokes, expand_cpu,
 };

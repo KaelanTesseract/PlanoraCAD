@@ -11,10 +11,13 @@ const W_EPSILON: f32 = 0.0001;
 const WORLD_CUT_EPS: f32 = 0.001;
 // Muss zu SEGMENT_KEEP_CUT in world_stroke.rs passen.
 const SEGMENT_KEEP_CUT: u32 = 1u;
+// Muss zu SEGMENT_CUT_BY_A in world_stroke.rs passen.
+const SEGMENT_CUT_BY_A: u32 = 2u;
 
 struct WorldUniform {
     view_proj: mat4x4<f32>,
-    // Wie section_plane (stroke.rs): [n, -n·o - SLICE_EPS]. Die Seite mit n·p + d > WORLD_CUT_EPS wird verworfen.
+    // Wie section_plane (stroke.rs): [n, -n·o - SLICE_EPS]. Die Seite mit
+    // n·p + d > WORLD_CUT_EPS wird verworfen.
     cut: vec4<f32>,
     size_px: vec2<f32>,
     pixels_per_point: f32,
@@ -93,6 +96,11 @@ fn vs_world_stroke(@builtin(vertex_index) index: u32, seg: SegmentIn) -> WorldOu
     out.flags = seg.flags;
     // Leeres Dreieck, falls nichts zu zeichnen ist (alle Ecken am selben Punkt außerhalb).
     out.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+
+    // Kammzahn mit Fuß `a` auf der weggeschnittenen Seite: ganz weg (sonst bleibt er ganz).
+    if (seg.flags & SEGMENT_CUT_BY_A) != 0u && dot(u.cut.xyz, seg.a) + u.cut.w > WORLD_CUT_EPS {
+        return out;
+    }
 
     var ca = u.view_proj * vec4<f32>(seg.a, 1.0);
     var cb = u.view_proj * vec4<f32>(seg.b, 1.0);

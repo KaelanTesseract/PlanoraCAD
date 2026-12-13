@@ -186,10 +186,13 @@ fn sketches_are_not_clipped() {
 }
 
 /// Die Weltstriche folgen `cut_drawn`: Linien und Hüllen bleiben ungeschnitten (der Shader
-/// schneidet), Zähne mit Fuß auf der weggeschnittenen Seite fallen weg, die übrigen tragen
-/// `SEGMENT_KEEP_CUT`. Eine neue Schnittebene gibt eine neue Version.
+/// schneidet), Zähne tragen `SEGMENT_KEEP_CUT | SEGMENT_CUT_BY_A` und fallen im Shader weg, wenn
+/// ihr Fuß auf der weggeschnittenen Seite liegt (hier über `expand_cpu`, den CPU-Spiegel des
+/// Shaders). Schlussreview B: Die Schnittebene gehört nicht zum Stand, ein neuer Schnitt baut
+/// nichts neu.
 #[test]
 fn world_teeth_follow_cut_drawn() {
+    use planora_render::{SEGMENT_CUT_BY_A, SEGMENT_KEEP_CUT, WorldStrokeUniform, expand_cpu};
     let mut s = cylinder_state();
     let refs: Vec<EdgeRef> = s.bodies[0]
         .solid
@@ -205,30 +208,82 @@ fn world_teeth_follow_cut_drawn() {
     frame(&mut s);
     let whole = cut_of(&s, id);
     let before = shape_view::world_strokes(&s).unwrap();
-    let keep = |w: &planora_render::WorldStrokes| {
+    let teeth = |w: &planora_render::WorldStrokes| -> Vec<planora_render::WorldSegment> {
         w.segments
             .iter()
-            .filter(|g| g.flags & planora_render::SEGMENT_KEEP_CUT != 0)
+            .filter(|g| g.flags == SEGMENT_KEEP_CUT | SEGMENT_CUT_BY_A)
+            .copied()
+            .collect()
+    };
+    // Was der Shader von den Zähnen zeichnet: Strecken, die `expand_cpu` nicht verwirft.
+    let drawn_teeth = |s: &AppState, w: &planora_render::WorldStrokes| {
+        let u = WorldStrokeUniform::new(&stroke_view(s, SCREEN, 1.0), shape_view::section_cut(s));
+        teeth(w)
+            .iter()
+            .filter(|g| expand_cpu(g, &u).is_some())
             .count()
     };
-    assert_eq!(keep(&before), whole.comb.teeth.len(), "all teeth before");
+    assert_eq!(teeth(&before).len(), whole.comb.teeth.len(), "all teeth");
+    assert_eq!(
+        drawn_teeth(&s, &before),
+        whole.comb.teeth.len(),
+        "all drawn"
+    );
     add_half_section(&mut s);
     frame(&mut s);
     let cut = cut_of(&s, id);
     let after = shape_view::world_strokes(&s).unwrap();
-    assert_ne!(before.version, after.version, "a new cut is a new state");
+    assert_eq!(before.version, after.version, "a new cut builds nothing");
     assert!(cut.comb.teeth.len() < whole.comb.teeth.len());
-    assert_eq!(keep(&after), cut.comb.teeth.len());
+    assert_eq!(
+        drawn_teeth(&s, &after),
+        cut.comb.teeth.len(),
+        "the shader drops the teeth of cut_drawn"
+    );
     let hull_segments: usize = whole.comb.hulls.iter().map(|h| h.len() - 1).sum();
     assert_eq!(
-        after.segments.len() - keep(&after),
+        after.segments.len() - teeth(&after).len(),
         hull_segments,
         "hulls stay whole for the shader"
     );
-    // Ohne Änderung bleibt es dieselbe Version.
-    shape_view::sync(&mut s);
-    assert_eq!(
-        shape_view::world_strokes(&s).unwrap().version,
-        after.version
-    );
+}
+
+/// Schlussreview B: Schnitt verschieben (Abstand ändern) und Schnitt aus behalten die Version der
+/// Weltstriche; nur eine geänderte Zeichnung gibt eine neue.
+#[test]
+fn moving_the_cut_keeps_the_world_version() {
+    let mut s = cylinder_state();
+    let mut def = IsocurveDef::new(vec![SurfaceTarget::Body(
+        s.document.body_key(s.bodies[0].source),
+    )]);
+    def.comb = Some(CombDef::default());
+    assert_ne!(s.document.add_isocurve(def), 0);
+    frame(&mut s);
+    let first = shape_view::world_strokes(&s).unwrap().version;
+    let base = SectionDef::new(PlaneBase::Standard(StandardPlane::XY));
+    let section = s.document.add_section(SectionDef {
+        offset_mm: 5.0,
+        ..base.clone()
+    });
+    assert_ne!(section, 0);
+    frame(&mut s);
+    assert_eq!(shape_view::world_strokes(&s).unwrap().version, first);
+    for offset in [2.0, 7.5, 9.0] {
+        let def = SectionDef {
+            offset_mm: offset,
+            ..base.clone()
+        };
+        s.document.edit_section(section, def);
+        let cut = shape_view::section_cut(&s).expect("section is active");
+        assert!((cut.0.z - offset).abs() < 1e-9, "the cut moved: {cut:?}");
+        frame(&mut s);
+        assert_eq!(
+            shape_view::world_strokes(&s).unwrap().version,
+            first,
+            "offset {offset}"
+        );
+    }
+    s.document.set_analysis_visible(section, false);
+    frame(&mut s);
+    assert_eq!(shape_view::world_strokes(&s).unwrap().version, first);
 }

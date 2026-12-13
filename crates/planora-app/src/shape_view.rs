@@ -22,7 +22,9 @@ use planora_feature::{
     Analysis, CombAnalysisDef, EdgeRef, FaceIso, IsoDirection, IsocurveDef, edge_comb_piece,
 };
 use planora_math::DVec3;
-use planora_render::{SEGMENT_KEEP_CUT, StrokeVertex, StrokeView, WorldStrokes, push_stroke};
+use planora_render::{
+    SEGMENT_CUT_BY_A, SEGMENT_KEEP_CUT, StrokeVertex, StrokeView, WorldStrokes, push_stroke,
+};
 use planora_sketch::comb::{CombDrawing, CombPiece, comb_drawing};
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -316,18 +318,17 @@ fn next_world_version() -> u64 {
 }
 
 /// Wovon die Weltstriche abhängen: die gemerkten Zeichnungen (nach Besitzer sortiert, verglichen
-/// per Zeiger), die Schnittebene (sie entscheidet über die Zähne) und die Farbwelt des Kamms.
+/// per Zeiger) und die Farbwelt des Kamms. Die Schnittebene nicht: Sie wirkt erst im Shader
+/// (auch auf die Zähne, [`SEGMENT_CUT_BY_A`]), Schnitt verschieben baut also nichts neu.
 #[derive(Clone, Debug)]
 pub(crate) struct WorldKey {
     drawn: Vec<(Owner, Arc<ShapeDrawn>)>,
-    cut: Option<(DVec3, DVec3)>,
     dark: bool,
 }
 
 impl WorldKey {
-    fn is_for(&self, state: &AppState, cut: Option<(DVec3, DVec3)>) -> bool {
-        self.cut == cut
-            && self.dark == state.dark
+    fn is_for(&self, state: &AppState) -> bool {
+        self.dark == state.dark
             && self.drawn.len() == state.shape_memo.len()
             && self.drawn.iter().all(|(o, d)| {
                 state
@@ -338,19 +339,18 @@ impl WorldKey {
     }
 }
 
-/// Baut die Weltstriche neu, wenn sich Zeichnungen, Schnittebene oder Farbwelt geändert haben;
-/// sonst bleibt der alte Stand (und seine Version) stehen. Je Bild nur ein Vergleich.
+/// Baut die Weltstriche neu, wenn sich Zeichnungen oder Farbwelt geändert haben; sonst bleibt
+/// der alte Stand (und seine Version) stehen. Je Bild nur ein Vergleich.
 fn sync_world(state: &mut AppState) {
     if state.shape_memo.is_empty() {
         state.shape_world = None;
         state.shape_world_key = None;
         return;
     }
-    let cut = section_cut(state);
     if state
         .shape_world_key
         .as_ref()
-        .is_some_and(|k| k.is_for(state, cut))
+        .is_some_and(|k| k.is_for(state))
     {
         return;
     }
@@ -376,18 +376,15 @@ fn sync_world(state: &mut AppState) {
                 out.push_path(path, theme::ISOCURVE_WIDTH, color, 0);
             }
         }
-        // Zähne entscheiden über ihren Fuß (wie `cut_drawn`); die übrigen schneidet der Shader
-        // nicht an.
+        // Zähne entscheiden über ihren Fuß (wie `cut_drawn`): Der Shader verwirft den ganzen
+        // Zahn, wenn der Fuß weggeschnitten ist, und schneidet die übrigen nicht an.
         for &(foot, tip) in &d.comb.teeth {
-            let kept = cut.is_none_or(|(o, n)| (foot - o).dot(n) <= SECTION_CUT_EPS);
-            if kept {
-                out.push_path(
-                    &[foot, tip],
-                    theme::COMB_TOOTH_WIDTH,
-                    comb_color,
-                    SEGMENT_KEEP_CUT,
-                );
-            }
+            out.push_path(
+                &[foot, tip],
+                theme::COMB_TOOTH_WIDTH,
+                comb_color,
+                SEGMENT_KEEP_CUT | SEGMENT_CUT_BY_A,
+            );
         }
         for hull in &d.comb.hulls {
             out.push_path(hull, theme::COMB_HULL_WIDTH, comb_color, 0);
@@ -396,7 +393,6 @@ fn sync_world(state: &mut AppState) {
     state.shape_world = Some(Arc::new(out));
     state.shape_world_key = Some(WorldKey {
         drawn,
-        cut,
         dark: state.dark,
     });
 }

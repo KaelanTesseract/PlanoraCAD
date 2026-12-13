@@ -3217,6 +3217,10 @@ mod tests {
                 "const SEGMENT_KEEP_CUT: u32 = {}u;",
                 crate::SEGMENT_KEEP_CUT
             ),
+            format!(
+                "const SEGMENT_CUT_BY_A: u32 = {}u;",
+                crate::SEGMENT_CUT_BY_A
+            ),
         ] {
             assert!(source.contains(&line), "world_stroke.wgsl braucht `{line}`");
         }

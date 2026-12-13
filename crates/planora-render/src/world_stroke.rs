@@ -20,6 +20,12 @@ use crate::stroke::{
 /// Sichtbarkeit entscheidet).
 pub const SEGMENT_KEEP_CUT: u32 = 1;
 
+/// Flag einer Strecke: Liegt ihr Punkt `a` auf der weggeschnittenen Seite, fällt sie ganz weg
+/// (Kammzähne: `a` ist der Fuß). Mit [`SEGMENT_KEEP_CUT`] zusammen bleibt sonst der ganze Zahn,
+/// auch über die Ebene hinaus. Der Schnitt gehört so nicht zum Stand der Strecken: Schnitt
+/// verschieben baut nichts neu.
+pub const SEGMENT_CUT_BY_A: u32 = 2;
+
 /// Toleranz der Schnittebene in mm, dieselbe wie bei Flächen und Kanten ([`SLICE_EPS`]): Der
 /// Shader rechnet `n·p + d` in f32 mit interpolierter Weltposition, 1e-4 reichte bei Koordinaten
 /// um 1 m nicht (Flackern). Zusammen mit dem Versatz der Ebene in [`crate::section_plane`] bleibt,
@@ -37,7 +43,7 @@ pub struct WorldSegment {
     pub color: [f32; 4],
     /// Breite in logischen Punkten; der Shader multipliziert mit `pixels_per_point`.
     pub width_pt: f32,
-    /// [`SEGMENT_KEEP_CUT`] oder 0.
+    /// [`SEGMENT_KEEP_CUT`], [`SEGMENT_CUT_BY_A`] (verknüpft) oder 0.
     pub flags: u32,
 }
 
@@ -72,8 +78,8 @@ impl WorldStrokes {
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct WorldStrokeUniform {
     pub view_proj: [[f32; 4]; 4],
-    /// Schnittebene wie [`crate::section_plane`] (`[n, −n·o − SLICE_EPS]`); `n` zeigt zur weggeschnittenen Seite. Ohne Schnitt
-    /// `[0, 0, 0, −1]` (nie überschritten).
+    /// Schnittebene wie [`crate::section_plane`] (`[n, −n·o − SLICE_EPS]`); `n` zeigt zur
+    /// weggeschnittenen Seite. Ohne Schnitt `[0, 0, 0, −1]` (nie überschritten).
     pub cut: [f32; 4],
     pub size_px: [f32; 2],
     pub pixels_per_point: f32,
@@ -106,8 +112,15 @@ pub struct WorldStrokeDraw {
 
 /// CPU-Spiegel von `vs_world_stroke` (für Tests): die sechs Ecken der zwei Dreiecke einer Strecke
 /// in der Reihenfolge des Shaders. `None`, wenn die Strecke ganz hinter der Kamera liegt (oder in
-/// Bildschirmrichtung entartet ist); der Shader zeichnet dann ein leeres Dreieck.
+/// Bildschirmrichtung entartet ist) oder mit [`SEGMENT_CUT_BY_A`] ihr Punkt `a` weggeschnitten
+/// ist; der Shader zeichnet dann ein leeres Dreieck.
 pub fn expand_cpu(seg: &WorldSegment, u: &WorldStrokeUniform) -> Option<[StrokeVertex; 6]> {
+    let cut = glam::Vec4::from(u.cut);
+    if seg.flags & SEGMENT_CUT_BY_A != 0
+        && cut.truncate().dot(Vec3::from(seg.a)) + cut.w > WORLD_CUT_EPS
+    {
+        return None;
+    }
     let view = StrokeView {
         view_proj: Mat4::from_cols_array_2d(&u.view_proj),
         size_px: Vec2::from(u.size_px),

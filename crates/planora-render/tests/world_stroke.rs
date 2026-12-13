@@ -359,6 +359,76 @@ fn cut_plane_discards_only_unflagged_segments() {
     );
 }
 
+/// Schlussreview B: Mit `SEGMENT_CUT_BY_A` fällt die ganze Strecke weg, wenn ihr Punkt `a`
+/// (Fuß eines Kammzahns) auf der weggeschnittenen Seite liegt; sonst bleibt sie ganz, auch über
+/// die Ebene hinaus (mit `SEGMENT_KEEP_CUT`). Zwei Strecken über x = 0, weggeschnitten wird x > 0.
+fn foot_cut_segments() -> (WorldSegment, WorldSegment) {
+    let flags = SEGMENT_KEEP_CUT | SEGMENT_CUT_BY_A;
+    // Oben: Fuß rechts (weggeschnitten), Spitze links.
+    let foot_cut = WorldSegment {
+        color: GREEN,
+        flags,
+        ..segment([0.8, 0.4, 0.5], [-0.8, 0.4, 0.5], 4.0)
+    };
+    // Unten: Fuß links (bleibt), Spitze rechts hinter der Ebene.
+    let foot_kept = WorldSegment {
+        color: GREEN,
+        flags,
+        ..segment([-0.8, -0.4, 0.5], [0.8, -0.4, 0.5], 4.0)
+    };
+    (foot_cut, foot_kept)
+}
+
+#[test]
+fn cut_by_a_drops_the_whole_segment_on_the_cpu() {
+    let (foot_cut, foot_kept) = foot_cut_segments();
+    let cut = Some((DVec3::ZERO, DVec3::X));
+    let u = WorldStrokeUniform::new(&flat_view(), cut);
+    assert!(expand_cpu(&foot_cut, &u).is_none(), "foot on the cut side");
+    assert!(
+        expand_cpu(&foot_kept, &u).is_some(),
+        "foot on the kept side"
+    );
+    // Ohne Schnitt bleiben beide.
+    let whole = WorldStrokeUniform::new(&flat_view(), None);
+    assert!(expand_cpu(&foot_cut, &whole).is_some());
+    // Ohne das Flag entscheidet `a` nicht.
+    let plain = WorldSegment {
+        flags: SEGMENT_KEEP_CUT,
+        ..foot_cut
+    };
+    assert!(expand_cpu(&plain, &u).is_some());
+}
+
+#[test]
+fn cut_by_a_drops_the_whole_segment_on_the_gpu() {
+    let Some((_, device, queue)) = gpu() else {
+        return;
+    };
+    let _serial = gpu_lock();
+    let mut resources = scene_resources(&device);
+    let (foot_cut, foot_kept) = foot_cut_segments();
+    let cut = Some((DVec3::ZERO, DVec3::X));
+    let cb = frame(
+        Some(draw(vec![foot_cut, foot_kept], 1, &flat_view(), cut)),
+        Vec::new(),
+    );
+    let pixels = render(&device, &queue, &mut resources, &cb);
+    // NDC y = ±0,4 liegt in Zeile 19 und 44.
+    for x in [16, 48] {
+        assert_eq!(
+            at(&pixels, (x, 19))[..3],
+            [0, 0, 0],
+            "foot cut away: the whole segment drops ({x})"
+        );
+        assert!(
+            is_green(at(&pixels, (x, 44))),
+            "foot kept: the whole segment stays ({x}): {:?}",
+            at(&pixels, (x, 44))
+        );
+    }
+}
+
 #[test]
 fn instances_upload_only_on_new_version() {
     let Some((_, device, queue)) = gpu() else {
