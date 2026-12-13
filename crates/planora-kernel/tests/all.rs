@@ -50,6 +50,8 @@ mod boolean_cancel;
 mod boolean_thin_wall;
 #[path = "bounds.rs"]
 mod bounds;
+#[path = "bounds_timing.rs"]
+mod bounds_timing;
 #[path = "classify.rs"]
 mod classify;
 #[path = "contact.rs"]

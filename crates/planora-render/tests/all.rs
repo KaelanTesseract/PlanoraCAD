@@ -62,6 +62,8 @@ mod stroke;
 mod viewcube_regions;
 #[path = "world_stroke.rs"]
 mod world_stroke;
+#[path = "world_stroke_gpu_timing.rs"]
+mod world_stroke_gpu_timing;
 #[path = "zebra_stripes.rs"]
 mod zebra_stripes;
 // --- END Testliste ---

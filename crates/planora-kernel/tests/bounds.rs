@@ -128,3 +128,34 @@ fn mesh_points_widen_the_hull_and_empty_solid_has_none() {
     assert!((b.max.x - 12.0).abs() < 1e-12);
     assert!(exact_bounds(&Solid::new(), &[], &tol).is_none());
 }
+
+/// Task 7: Die Hülle springt über Flächen, deren Extrempunkte schon in der Hülle liegen, ohne
+/// Auswertung. Eine Mulde (Kugel, deren Pole abgeschnitten sind) darf die Hülle der Platte nicht
+/// ändern, und ein Torus, dessen Äußerstes im Körper liegt, muss es weiter erweitern.
+#[test]
+fn dish_in_a_plate_keeps_the_plate_and_a_ring_still_widens() {
+    use planora_kernel::boolean::{BoolOp, boolean};
+    let tol = tol();
+    let plate = make_box(DVec3::new(40.0, 40.0, 10.0), &tol).unwrap();
+    let at = |x: f64, y: f64, z: f64| planora_math::DMat4::from_translation(DVec3::new(x, y, z));
+    let sphere = make_sphere(6.0, &tol)
+        .unwrap()
+        .transformed(&at(20.0, 20.0, 10.0))
+        .unwrap();
+    let dished = boolean(&plate, &sphere, BoolOp::Difference, &tol).unwrap();
+    let b = exact_bounds(&dished, &[], &tol).unwrap();
+    assert!(b.min.abs().max_element() < 1e-9, "min {:?}", b.min);
+    assert!((b.max - DVec3::new(40.0, 40.0, 10.0)).abs().max_element() < 1e-9);
+    assert!(b.exact);
+    // Ein Ring um die Mulde, dessen Außenkreis über die Platte hinausragt: Union erweitert.
+    let ring = make_torus(6.0, 2.0)
+        .transformed(&at(20.0, 20.0, 9.0))
+        .unwrap();
+    let joined = boolean(&dished, &ring, BoolOp::Union, &tol).unwrap();
+    let b = exact_bounds(&joined, &[], &tol).unwrap();
+    assert!(
+        b.max.z > 10.0 + 1e-6,
+        "ring top must widen, max {:?}",
+        b.max
+    );
+}
