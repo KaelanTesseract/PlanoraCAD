@@ -1033,47 +1033,66 @@ fn spindle_mesh_closedness() {
     // darum liegt der Test hier. Task 2: Alle drei Netze sind geschlossen und dicht.
     // alt (master b43afdaa): apple (0, 83, offen), half_spindle (261, 266, offen),
     // horn (246, 251, offen).
-    // (Dreiecke, Ecken, geschlossen)
+    // Plattformfest: Dreiecks- und Eckenzahl nur auf ±2 % (gemessen unter Windows), Volumen und
+    // Fläche gegen Pappus. Das Netz liegt innen an der Fläche (Sehnen), also etwas darunter; der
+    // Volumenfehler ist höchstens Sehnenhöhe mal Fläche (0,01 · A).
+    let pv = (-10.0f64 / 15.0).acos();
+    // Pappus der halben Spindel: π ∫₀^pv (10 + 15 cos θ)² · 15 cos θ dθ
+    let (s1, s2) = (pv.sin(), (2.0 * pv).sin());
+    let half_vol =
+        PI * (1500.0 * s1 + 4500.0 * (pv / 2.0 + s2 / 4.0) + 3375.0 * (s1 - s1.powi(3) / 3.0));
+    let half_torus_area = TAU * 15.0 * (10.0 * pv + 15.0 * s1);
+    // (Name, Dreiecke, Ecken, Volumen, Fläche)
     let want = [
-        ("apple", (18144, 9379, true)),
-        ("half_spindle", (9182, 4858, true)),
-        ("horn", (9998, 5251, true)),
+        (
+            "apple",
+            18144.0,
+            9379.0,
+            2.0 * half_vol,
+            2.0 * half_torus_area,
+        ),
+        (
+            "half_spindle",
+            9182.0,
+            4858.0,
+            half_vol,
+            half_torus_area + PI * 625.0,
+        ),
+        (
+            "horn",
+            9998.0,
+            5251.0,
+            1000.0 * PI * PI,
+            200.0 * PI * PI + PI * 400.0,
+        ),
     ];
-    for (name, (tris, verts, closed)) in want {
+    let chord = 0.01;
+    for (name, tris, verts, vol, area) in want {
         let s = spindle_body(name);
         let mesh = planora_mesh::tessellate(
             &s,
             &planora_mesh::TessellationOptions {
-                chord_tolerance: 0.01,
+                chord_tolerance: chord,
             },
         )
         .expect("Netz");
         let p = planora_mesh::mass_properties(&mesh);
-        assert_eq!(
-            (mesh.indices.len() / 3, mesh.positions.len(), p.closed),
-            (tris, verts, closed),
-            "{name}"
-        );
+        assert!(p.closed, "{name}: geschlossen");
         assert!(planora_mesh::is_watertight(&mesh, 1e-6), "{name}: dicht");
+        let (t, e) = ((mesh.indices.len() / 3) as f64, mesh.positions.len() as f64);
+        assert!((t - tris).abs() <= 0.02 * tris, "{name}: {t} Dreiecke");
+        assert!((e - verts).abs() <= 0.02 * verts, "{name}: {e} Ecken");
+        assert!(
+            p.volume < vol && vol - p.volume <= chord * area,
+            "{name}: Volumen {} statt {vol}",
+            p.volume
+        );
+        assert!(
+            ((p.surface_area - area) / area).abs() < 2e-3,
+            "{name}: Fläche {} statt {area}",
+            p.surface_area
+        );
     }
-    // Volumen und Fläche des Netzes der halben Spindel (alt, offen: 550,2842296648889 und
-    // 4096,023287610855). Jetzt nahe Pappus (22700,859; Fläche 5185,410), etwas darunter, weil
-    // das Netz die gekrümmte Fläche mit Sehnen nähert.
-    let (v, a) = {
-        let s = spindle_body("half_spindle");
-        let m = planora_mesh::tessellate(
-            &s,
-            &planora_mesh::TessellationOptions {
-                chord_tolerance: 0.01,
-            },
-        )
-        .unwrap();
-        let p = planora_mesh::mass_properties(&m);
-        (p.volume, p.surface_area)
-    };
-    assert!((v - 22676.283190080154).abs() < 1e-6 * 22676.0, "{v}");
-    assert!((a - 5182.66402534165).abs() < 1e-6 * 5182.0, "{a}");
-    assert!(((v - 22700.859303508387) / 22700.0).abs() < 2e-3, "{v}");
 }
 
 #[test]

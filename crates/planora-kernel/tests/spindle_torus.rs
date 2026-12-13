@@ -13,8 +13,9 @@
 //! unabhängige Flächenintegration geprüft.
 //!
 //! Zur Reichweite: Die Fälle mit Torus/Ebene scheitern weiter vor den Aufrufern von `pole_vs`
-//! (kein Flächenschnitt Torus/Ebene für Spindeln). Darum werden `uv.rs` (`points_to_uv_indexed`) und `split.rs` (`split_face`)
-//! zusätzlich direkt aufgerufen. `breaks.rs` und `blend/overlap.rs` sind nicht öffentlich und
+//! (kein Flächenschnitt Torus/Ebene für Spindeln). Darum werden `uv.rs`
+//! (`points_to_uv_indexed`) und `split.rs` (`split_face`) zusätzlich direkt aufgerufen.
+//! `breaks.rs` und `blend/overlap.rs` sind nicht öffentlich und
 //! über Körper nicht erreichbar; sie sind über `imprint`, `boolean` und `blend` mit abgedeckt,
 //! deren Ergebnis hier festgehalten ist.
 
@@ -209,8 +210,8 @@ fn boolean_with_spindle_bodies() {
         &k().make_box(DVec3::splat(8.0)).unwrap(),
         DVec3::new(-4.0, -4.0, 0.0),
     );
-    // Quader 4×4×4 an (−2, −2, h − 2): genau durch die obere Polspitze von apple und half_spindle (beim Horn liegt der Pol bei
-    // (0, 0, 0) und wird nicht getroffen).
+    // Quader 4×4×4 an (−2, −2, h − 2): genau durch die obere Polspitze von apple und
+    // half_spindle (beim Horn liegt der Pol bei (0, 0, 0) und wird nicht getroffen).
     let tip = moved(
         &k().make_box(DVec3::splat(4.0)).unwrap(),
         DVec3::new(-2.0, -2.0, h - 2.0),
@@ -342,7 +343,7 @@ fn boolean_with_spindle_bodies() {
 }
 
 #[test]
-fn imprint_split_and_uv_with_spindle_bodies_as_today() {
+fn imprint_split_and_uv_with_spindle_bodies() {
     let big = moved(
         &k().make_box(DVec3::splat(8.0)).unwrap(),
         DVec3::new(-4.0, -4.0, 0.0),
@@ -364,8 +365,8 @@ fn imprint_split_and_uv_with_spindle_bodies_as_today() {
             unreachable!()
         };
         let pole_v = (-major / minor).acos();
-        // split_face (split.rs: Knotenrahmen am Pol): ein Meridian vom Rand (v = 0, bei apple im Inneren der Fläche) zum Pol
-        // (u = π/2, Mittelpunkt (0, major, 0)). `AmbiguousContact` bei allen drei, auch nach
+        // split_face (split.rs: Knotenrahmen am Pol): ein Meridian vom Rand (v = 0, bei apple
+        // im Inneren der Fläche) zum Pol (u = π/2, Mittelpunkt (0, major, 0)). `AmbiguousContact` bei allen drei, auch nach
         // Task 2 unverändert (ein einzelner offener Meridian teilt die Fläche nicht).
         // gemessen auf master b43afdaa
         let frame = Frame {
@@ -424,7 +425,10 @@ fn imprint_split_and_uv_with_spindle_bodies_as_today() {
     }
 }
 
-/// Kurzname des Rundungsergebnisses (ohne sprachabhängigen Text).
+/// Kurzname des Rundungsergebnisses: die Fehlerart mit dem Flächennamen aus dem Fehler. Die
+/// Flächennamen („Fläche 2“, „Wand 1“) und der Text bei `Unsupported` sind übersetzt; die
+/// Erwartungen gelten für die Testsprache Deutsch. Bei Erfolg nur „Ok“, die Volumenschätzung
+/// liefert [`blend_change`].
 fn blend_outcome(s: &Solid, edge: Id<Edge>, radius: f64) -> String {
     let req = BlendRequest {
         edges: vec![BlendEdge {
@@ -435,7 +439,7 @@ fn blend_outcome(s: &Solid, edge: Id<Edge>, radius: f64) -> String {
         tangent_chain: false,
     };
     match k().blend(s, &req) {
-        Ok(b) => format!("Ok {:.9}", b.volume_change),
+        Ok(_) => "Ok".to_string(),
         Err(BlendError::TooLarge { face }) => format!("TooLarge {face}"),
         Err(BlendError::CurvatureTooSmall { face }) => format!("CurvatureTooSmall {face}"),
         Err(BlendError::SeamEdge) => "SeamEdge".to_string(),
@@ -484,6 +488,19 @@ fn bottom_fillet_removed(r0: f64, rm: f64, rho: f64) -> f64 {
     PI * (outer + fillet)
 }
 
+/// `volume_change` der gelungenen Rundung (Schätzung des Kernels, mm³).
+fn blend_change(s: &Solid, edge: Id<Edge>, radius: f64) -> f64 {
+    let req = BlendRequest {
+        edges: vec![BlendEdge {
+            edge,
+            first_face: None,
+        }],
+        kind: BlendKind::Fillet { radius },
+        tangent_chain: false,
+    };
+    k().blend(s, &req).expect("Rundung").volume_change
+}
+
 #[test]
 fn blend_near_spindle() {
     // Die Nahtkante (Kante 1) und die einzige Kante des Apfels: `SeamEdge`; die Bodenkante
@@ -495,13 +512,14 @@ fn blend_near_spindle() {
     // verliert genau das Volumen aus `bottom_fillet_removed`. `volume_change` ist die
     // Schätzung der Rundung (kleiner als das echte Volumen, weil die Torusfläche nach innen
     // wegkrümmt).
+    // gemessen unter Windows; als Zahl mit 1e-6 relativ (plattformfest)
     let estimate = |name: &str, r: f64| match (name, r) {
-        ("half_spindle", 0.5) => "Ok -8.728541956",
-        ("half_spindle", 1.0) => "Ok -36.175239734",
-        ("half_spindle", 2.0) => "Ok -155.676602625",
-        ("horn", 0.5) => "Ok -7.115628331",
-        ("horn", 1.0) => "Ok -30.083853396",
-        _ => "Ok -135.138535395",
+        ("half_spindle", 0.5) => -8.728541956,
+        ("half_spindle", 1.0) => -36.175239734,
+        ("half_spindle", 2.0) => -155.676602625,
+        ("horn", 0.5) => -7.115628331,
+        ("horn", 1.0) => -30.083853396,
+        _ => -135.138535395,
     };
     for (name, s) in bodies() {
         let ids: Vec<Id<Edge>> = s.edges.iter().map(|(id, _)| id).collect();
@@ -509,10 +527,15 @@ fn blend_near_spindle() {
             for (i, &e) in ids.iter().enumerate() {
                 let want = match (name, i, r) {
                     ("apple", _, _) | (_, 1, _) => "SeamEdge".to_string(),
-                    (_, 0, r) if r < 10.0 => estimate(name, r).to_string(),
+                    (_, 0, r) if r < 10.0 => "Ok".to_string(),
                     _ => "CurvatureTooSmall Fläche 2".to_string(),
                 };
                 assert_eq!(blend_outcome(&s, e, r), want, "{name} Kante {i} r {r}");
+                if want == "Ok" {
+                    let c = blend_change(&s, e, r);
+                    let w = estimate(name, r);
+                    assert!(close(c, w, 1e-6), "{name} Kante {i} r {r}: {c} statt {w}");
+                }
             }
         }
     }
@@ -555,10 +578,45 @@ fn blend_near_spindle() {
     assert_eq!(circles.len(), 2);
     let near_axis = format!("Unsupported {}", tr!("kernel-blend-ball-near-axis"));
     for &e in &circles {
-        assert_eq!(blend_outcome(&cyl, e, 5.0), "Ok -805.378388425");
+        assert_eq!(blend_outcome(&cyl, e, 5.0), "Ok");
+        let c = blend_change(&cyl, e, 5.0);
+        assert!(close(c, -805.378388425, 1e-6), "{c}");
         assert_eq!(blend_outcome(&cyl, e, 15.0), near_axis);
         assert_eq!(blend_outcome(&cyl, e, 20.0), near_axis);
         // r 30 (größer als der Zylinder): nicht „nahe der Achse“, sondern zu kleine Krümmung.
         assert_eq!(blend_outcome(&cyl, e, 30.0), "CurvatureTooSmall Wand 1");
     }
+}
+
+#[test]
+fn nearly_touching_arc_becomes_a_horn_torus() {
+    // Bogen um (10, 0) mit Radius 10 − 1e-8: Das Bogenende liegt 1e-8 neben der Achse, also
+    // innerhalb der Längentoleranz. `revolve` macht daraus einen Horntorus (major == minor) mit
+    // Pol bei π statt eines Ringtorus ohne Pol (sonst falsches Volumen, offenes Netz).
+    let r = 10.0 - 1e-8;
+    let s = k()
+        .revolve(
+            &ProfileLoop {
+                start: DVec2::ZERO,
+                segments: vec![
+                    Segment::Line {
+                        to: DVec2::new(10.0 + r, 0.0),
+                    },
+                    Segment::Arc {
+                        center: DVec2::new(10.0, 0.0),
+                        sweep: PI,
+                    },
+                ],
+            },
+            &Frame::WORLD,
+        )
+        .unwrap();
+    validate(&s).unwrap();
+    let Surface::Torus { major, minor, .. } = &s.faces[torus_face(&s)].surface else {
+        unreachable!()
+    };
+    assert_eq!(major, minor, "Horntorus");
+    assert_eq!(s.faces[torus_face(&s)].surface.pole_vs(), vec![PI]);
+    let m = mass(&s).unwrap();
+    assert!(close(m.volume, 1000.0 * PI * PI, 1e-9), "{}", m.volume);
 }

@@ -219,7 +219,16 @@ pub fn revolve(chain: &ProfileLoop, frame: &Frame, tol: &Tolerance) -> Result<So
                         same_sense: None,
                     }
                 } else if center.x > tol.linear {
-                    // Mittelpunkt neben der Achse → Torus
+                    // Mittelpunkt neben der Achse → Torus. Reicht der Bogen bis auf
+                    // `tol.linear` an die Achse heran (Profilenden dort gelten als auf der
+                    // Achse), wird er ein Horntorus (minor = major) mit Pol bei π; sonst
+                    // entstünde ein Ringtorus ohne Pol (falsches Volumen, offenes Netz).
+                    let gap = center.x - radius;
+                    let radius = if gap > 0.0 && gap <= tol.linear {
+                        center.x
+                    } else {
+                        radius
+                    };
                     Curved {
                         surface: Surface::Torus {
                             frame: shifted,

@@ -34,7 +34,11 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 /// Abschnitte, über die die Länge einer Kante gemessen wird.
 const LENGTH_SECTIONS: usize = 16;
 
-/// Abstand (relativ), unter dem `v` auf einem Pol liegt; wie `boolean::points_to_uv`.
+/// Abstand (relativ), unter dem `v` auf einem Pol liegt; wie `boolean::points_to_uv`. Der Kernel
+/// vergleicht bei periodischem `v` zusätzlich modulo `v_period` (Horntorus: Pol π, projiziert
+/// als −π). Hier reicht der direkte Vergleich: Der STEP-Leser lehnt Tori mit `minor ≥ major`
+/// ab (`geom.rs`, `spline.rs`: `step-r-torus-self-intersecting`), also gibt es keine Torus-Pole,
+/// und Kugel- und Kegelpole liegen in nicht periodischem `v`.
 const POLE_REL: f64 = 1e-7;
 
 fn linear() -> f64 {
@@ -65,6 +69,7 @@ fn pole_points(s: &Surface) -> Vec<(f64, DVec3)> {
         .collect()
 }
 
+/// Liegt `v` auf dem Pol `pv`? Direkter Vergleich, Begründung bei [`POLE_REL`].
 fn at_pole(v: f64, pv: f64) -> bool {
     (v - pv).abs() < POLE_REL * (1.0 + pv.abs())
 }
