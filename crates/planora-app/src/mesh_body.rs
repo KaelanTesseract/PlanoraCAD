@@ -84,6 +84,8 @@ pub fn make_body(
     );
     let (display, preview) = display_mesh(mesh, t, max_triangles);
     let stamp = mesh_stamp(&display);
+    let pick_index = Arc::new(planora_render::PickBvh::build(&display));
+    let edge_boxes = Arc::new(planora_render::EdgeBoxes::build(&display));
     Body {
         name,
         kind: BodyKind::Mesh,
@@ -91,6 +93,8 @@ pub fn make_body(
         solid: Arc::new(Solid::default()),
         stamp,
         mesh: display,
+        pick_index,
+        edge_boxes,
         mass,
         bounds,
         exact_bounds: None,

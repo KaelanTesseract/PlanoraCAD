@@ -279,3 +279,317 @@ fn hidden_edges_are_not_picked_with_a_realistic_camera() {
         assert!(rejected > 0, "Faktor {factor}");
     }
 }
+
+// --- Suchbaum der Auswahl (TP 10 Rest, Task 5) ---
+
+/// Kleiner fester Zufallsgenerator (LCG), damit die Strahlen bei jedem Lauf gleich sind.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> f32 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        ((self.0 >> 40) as f32) / ((1u64 << 24) as f32)
+    }
+
+    fn range(&mut self, lo: f32, hi: f32) -> f32 {
+        lo + (hi - lo) * self.next()
+    }
+}
+
+/// Gitternetz über `[-1, 1]²` mit Höhe `height(x, y)`, in Flächenbereichen zu je 16 Zeilen.
+fn grid_mesh(n: usize, height: impl Fn(f64, f64) -> f64) -> Mesh {
+    let mut mesh = Mesh::default();
+    for j in 0..=n {
+        for i in 0..=n {
+            let (x, y) = (
+                -1.0 + 2.0 * i as f64 / n as f64,
+                -1.0 + 2.0 * j as f64 / n as f64,
+            );
+            mesh.positions.push(DVec3::new(x, y, height(x, y)));
+        }
+    }
+    let w = (n + 1) as u32;
+    for band in (0..n).step_by(16) {
+        let first = mesh.indices.len() as u32;
+        for j in band..(band + 16).min(n) {
+            for i in 0..n {
+                let a = j as u32 * w + i as u32;
+                mesh.indices
+                    .extend_from_slice(&[a, a + 1, a + w, a + 1, a + w + 1, a + w]);
+            }
+        }
+        mesh.face_ranges.push(FaceRange {
+            face: Id::from_index(band / 16),
+            first_index: first,
+            index_count: mesh.indices.len() as u32 - first,
+        });
+    }
+    mesh
+}
+
+/// UV-Kugel mit mehr als 20 000 Dreiecken.
+fn sphere_mesh() -> Mesh {
+    let (rings, segs) = (100usize, 120usize);
+    let mut mesh = Mesh::default();
+    for r in 0..=rings {
+        let th = std::f64::consts::PI * r as f64 / rings as f64;
+        for s in 0..=segs {
+            let ph = std::f64::consts::TAU * s as f64 / segs as f64;
+            mesh.positions.push(DVec3::new(
+                th.sin() * ph.cos(),
+                th.sin() * ph.sin(),
+                th.cos(),
+            ));
+        }
+    }
+    let w = (segs + 1) as u32;
+    for band in (0..rings).step_by(10) {
+        let first = mesh.indices.len() as u32;
+        for r in band..(band + 10).min(rings) {
+            for s in 0..segs {
+                let a = r as u32 * w + s as u32;
+                mesh.indices
+                    .extend_from_slice(&[a, a + 1, a + w, a + 1, a + w + 1, a + w]);
+            }
+        }
+        mesh.face_ranges.push(FaceRange {
+            face: Id::from_index(band / 10),
+            first_index: first,
+            index_count: mesh.indices.len() as u32 - first,
+        });
+    }
+    assert!(mesh.indices.len() / 3 >= 20_000);
+    mesh
+}
+
+fn same_hit(a: Option<FaceHit>, b: Option<FaceHit>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.face == b.face && a.distance.to_bits() == b.distance.to_bits(),
+        _ => false,
+    }
+}
+
+#[test]
+fn bvh_matches_brute_force_on_random_rays() {
+    let plate = grid_mesh(60, |x, y| 0.3 * (4.0 * x).sin() * (3.0 * y).cos());
+    let meshes = [
+        ("Quader", box_mesh().1),
+        ("Platte", plate),
+        ("Kugel", sphere_mesh()),
+    ];
+    for (name, mesh) in &meshes {
+        let index = PickBvh::build(mesh);
+        assert!(!index.is_empty(), "{name}");
+        let mut rng = Rng(0x5eed_0001);
+        let mut hits = 0;
+        for k in 0..2200 {
+            let origin = Vec3::new(
+                rng.range(-3.0, 3.0),
+                rng.range(-3.0, 3.0),
+                rng.range(-3.0, 3.0),
+            );
+            let target = Vec3::new(
+                rng.range(-1.2, 2.2),
+                rng.range(-1.2, 2.2),
+                rng.range(-1.2, 2.2),
+            );
+            let dir = (target - origin).normalize_or_zero();
+            let brute = pick_face(mesh, origin, dir);
+            let fast = pick_face_indexed(mesh, &index, origin, dir);
+            assert!(
+                same_hit(brute, fast),
+                "{name}, Strahl {k}: {brute:?} gegen {fast:?}"
+            );
+            if k < 2000 {
+                hits += usize::from(brute.is_some());
+            } else {
+                // Mit Slice-Versatz, wie in `AppState::nearest_face_along`.
+                let skip = rng.range(0.0, 4.0);
+                let start = origin + dir * skip;
+                assert!(
+                    same_hit(
+                        pick_face(mesh, start, dir),
+                        pick_face_indexed(mesh, &index, start, dir)
+                    ),
+                    "{name}, Versatz {k}"
+                );
+            }
+        }
+        assert!(
+            hits > 100,
+            "{name}: zu wenige Treffer ({hits}) für den Test"
+        );
+    }
+}
+
+#[test]
+fn bvh_handles_empty_and_degenerate() {
+    let empty = Mesh::default();
+    let index = PickBvh::build(&empty);
+    assert!(index.is_empty());
+    assert!(pick_face_indexed(&empty, &index, Vec3::ZERO, Vec3::Z).is_none());
+
+    // Dreiecke ohne Fläche, mit nicht endlicher Ecke, mit fehlender Ecke, ein Bereich über das
+    // Ende der Indizes hinaus; dazu zwei gleiche Dreiecke in zwei Flächen (Gleichstand).
+    let mut mesh = Mesh::default();
+    mesh.positions.extend([
+        DVec3::new(0.0, 0.0, 0.0),
+        DVec3::new(1.0, 0.0, 0.0),
+        DVec3::new(0.0, 1.0, 0.0),
+        DVec3::new(0.5, 0.5, 0.5),
+        DVec3::new(0.5, 0.5, 0.5),
+        DVec3::new(0.5, 0.5, 0.5),
+        DVec3::new(f64::NAN, 0.0, 0.0),
+        DVec3::new(f64::INFINITY, 0.0, 0.0),
+    ]);
+    let tris: [[u32; 3]; 5] = [[3, 4, 5], [0, 1, 2], [0, 1, 6], [0, 7, 2], [0, 1, 99]];
+    for (i, t) in tris.iter().enumerate() {
+        mesh.indices.extend_from_slice(t);
+        mesh.face_ranges.push(FaceRange {
+            face: Id::from_index(i),
+            first_index: 3 * i as u32,
+            index_count: 3,
+        });
+    }
+    // Das gleiche Dreieck noch einmal, als spätere Fläche.
+    mesh.indices.extend_from_slice(&[0, 1, 2]);
+    mesh.face_ranges.push(FaceRange {
+        face: Id::from_index(5),
+        first_index: 15,
+        index_count: 3,
+    });
+    mesh.face_ranges.push(FaceRange {
+        face: Id::from_index(6),
+        first_index: 1000,
+        index_count: 30,
+    });
+    let index = PickBvh::build(&mesh);
+    let mut rng = Rng(7);
+    for _ in 0..300 {
+        let origin = Vec3::new(rng.range(-0.2, 1.0), rng.range(-0.2, 1.0), 3.0);
+        for dir in [
+            Vec3::NEG_Z,
+            Vec3::new(0.01, 0.02, -1.0),
+            Vec3::ZERO,
+            Vec3::NAN,
+        ] {
+            assert!(same_hit(
+                pick_face(&mesh, origin, dir),
+                pick_face_indexed(&mesh, &index, origin, dir)
+            ));
+        }
+    }
+    // Gleichstand: das Dreieck, das in `pick_face` zuerst kommt (Fläche 1), nicht Fläche 5.
+    let hit = pick_face_indexed(&mesh, &index, Vec3::new(0.2, 0.2, 3.0), Vec3::NEG_Z).unwrap();
+    assert_eq!(hit.face, Id::from_index(1));
+}
+
+#[test]
+fn bvh_with_zero_area_triangles_matches_brute_force() {
+    // Ein Gitter mit lauter entarteten Dreiecken (gleiche Ecken auf einer Linie).
+    let mut mesh = Mesh::default();
+    for i in 0..400 {
+        let x = i as f64 * 0.01;
+        mesh.positions.push(DVec3::new(x, 0.0, 0.0));
+        mesh.positions.push(DVec3::new(x + 0.005, 0.0, 0.0));
+        mesh.positions.push(DVec3::new(x + 0.01, 0.0, 0.0));
+        mesh.indices
+            .extend_from_slice(&[3 * i as u32, 3 * i as u32 + 1, 3 * i as u32 + 2]);
+    }
+    mesh.face_ranges.push(FaceRange {
+        face: Id::from_index(0),
+        first_index: 0,
+        index_count: mesh.indices.len() as u32,
+    });
+    let index = PickBvh::build(&mesh);
+    let mut rng = Rng(11);
+    for _ in 0..500 {
+        let o = Vec3::new(
+            rng.range(0.0, 4.0),
+            rng.range(-1.0, 1.0),
+            rng.range(-1.0, 1.0),
+        );
+        let d = Vec3::new(
+            rng.range(-0.2, 0.2),
+            rng.range(-1.0, 1.0),
+            rng.range(-1.0, 1.0),
+        )
+        .normalize_or_zero();
+        assert!(same_hit(
+            pick_face(&mesh, o, d),
+            pick_face_indexed(&mesh, &index, o, d)
+        ));
+    }
+}
+
+#[test]
+fn edge_boxes_match_unfiltered() {
+    let kernel = AnalyticKernel::default();
+    let solids = [
+        kernel.make_box(DVec3::new(2.0, 2.0, 2.0)).unwrap(),
+        kernel.make_cylinder(1.0, 2.0).unwrap(),
+        kernel.make_sphere(1.0).unwrap(),
+    ];
+    let viewport = Vec2::new(1920.0, 1080.0);
+    let cuts_list = [
+        Cuts::default(),
+        Cuts {
+            slice: Some(slice_plane(
+                DVec3::new(0.0, 0.0, 0.5),
+                DVec3::Z,
+                DVec3::new(5.0, 5.0, 5.0),
+            )),
+            section: None,
+        },
+    ];
+    for solid in &solids {
+        let mesh = tessellate(solid, &TessellationOptions::default()).unwrap();
+        let boxes = EdgeBoxes::build(&mesh);
+        for (yaw, dist) in [(0.0f32, 1.0f32), (1.1, 0.3), (2.5, 0.05)] {
+            let mut cam = OrbitCamera::default();
+            cam.frame_bounds(Vec3::splat(-1.0), Vec3::splat(2.0));
+            cam.orbit(yaw * 40.0, 0.0);
+            cam.zoom(dist - 1.0);
+            cam.set_viewport(viewport.x, viewport.y);
+            let mut rng = Rng(99);
+            for k in 0..500 {
+                let cursor = Vec2::new(rng.range(-50.0, 1970.0), rng.range(-50.0, 1130.0));
+                let max_px = if k % 2 == 0 { 6.0 } else { 14.0 };
+                let occluder = [None, Some(rng.range(0.5, 12.0))][k % 2];
+                let cuts = cuts_list[k % 2];
+                assert_eq!(
+                    pick_edge_sliced(&mesh, &cam, viewport, cursor, max_px, occluder, cuts),
+                    pick_edge_boxed(
+                        &mesh, &boxes, &cam, viewport, cursor, max_px, occluder, cuts
+                    ),
+                    "Kante {k}"
+                );
+                assert_eq!(
+                    pick_vertex_sliced(
+                        &[(3, &mesh)],
+                        &cam,
+                        viewport,
+                        cursor,
+                        max_px,
+                        occluder,
+                        cuts
+                    ),
+                    pick_vertex_boxed(
+                        &[(3, &mesh, &boxes)],
+                        &cam,
+                        viewport,
+                        cursor,
+                        max_px,
+                        occluder,
+                        cuts
+                    ),
+                    "Ecke {k}"
+                );
+            }
+        }
+    }
+}

@@ -59,6 +59,9 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Die Krümmung von Netzkörpern wird nur noch für die Krümmungskarte und den Minimalradius berechnet und je Netz gemerkt.
 - Auf älterer Grafik lässt der Rückfall bei zu großen Modellen hintere Körper weg, statt alles grau zu zeichnen.
 - Der Start ist schnell, auch beim ersten Start nach einer Grafiktreiber-Aktualisierung. Die Analyse wird im Hintergrund vorbereitet, solange steht in der Statuszeile und im Analysefenster „Analyse wird vorbereitet …“ und die Körper werden normal gezeichnet. Kann die Grafikkarte die Analyse nicht darstellen, steht dort „Analyse auf dieser Grafikkarte nicht verfügbar“.
+- Die Analyse, die gerade geöffnet ist, wird zuerst vorbereitet. Nach einem Kaltstart, etwa nach einer Grafiktreiber-Aktualisierung, ist Zebra nach rund 2 s bereit statt nach rund 67 s. Die übrigen Analysen folgen danach im Hintergrund.
+- Die Auswahl unter der Maus ist bei großen Modellen deutlich schneller.
+- Die genauen Abmessungen eines Körpers sind schneller berechnet: Bei einem großen Körper mit vielen gekrümmten Flächen dauert es 61 ms statt 938 ms.
 
 ### Behoben
 
@@ -78,6 +81,8 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Strg-Fang: Sichtbare Punkte gewinnen vor verdeckten, wenn sie fast gleich weit vom Zeiger liegen. Bei einem Rohr mit Schnitt von oben rastet der Zeiger auf dem Schnittkreis ein statt auf dem verdeckten Bodenkreis.
 - Netz importieren: Ist eine andere Datei markiert, verschwindet die alte Prüfung. Wird eine Datei geändert und im offenen Fenster erneut gewählt, liest und prüft das Programm sie neu.
 - Analysefenster: Holst du eine gelöschte Analyse mit Rückgängig oder Wiederholen zurück, während ihr Fenster offen ist, findet das Fenster sie wieder. Der Hinweis „gelöscht“ verschwindet, und OK legt keine zweite Analyse an.
+- Beenden, während die Analyse noch vorbereitet wird, hängt nicht mehr. Das Programm schließt sofort, und was gespeichert werden muss, wird vorher gespeichert.
+- Nach einem Update nutzt PlanoraCAD keine Grafikvorbereitung der alten Version mehr. Übrig gebliebene temporäre Dateien davon werden beim Start aufgeräumt.
 
 ## 0.0.2-dev.6
 

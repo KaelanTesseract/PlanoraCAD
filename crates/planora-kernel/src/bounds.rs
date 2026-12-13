@@ -6,7 +6,7 @@
 //! Freiformflächen und -kanten bleibt nur eine Näherung von innen; das meldet
 //! `exact == false`.
 
-use crate::boolean::uv::{Containment, face_geom, face_polys, point_in_face_at};
+use crate::boolean::uv::{Containment, FaceAccel, face_geom, point_in_face_at_with};
 use crate::geometry::{Curve, Surface};
 use crate::topology::Solid;
 use planora_math::{DVec3, Frame, PI, TAU, Tolerance};
@@ -37,22 +37,22 @@ pub fn exact_bounds(solid: &Solid, points: &[DVec3], tol: &Tolerance) -> Option<
     let mut lo = DVec3::splat(f64::INFINITY);
     let mut hi = DVec3::splat(f64::NEG_INFINITY);
     let mut exact = true;
-    let mut add = |p: DVec3| {
-        lo = lo.min(p);
-        hi = hi.max(p);
+    let add = |lo: &mut DVec3, hi: &mut DVec3, p: DVec3| {
+        *lo = lo.min(p);
+        *hi = hi.max(p);
     };
     for (_, v) in solid.vertices.iter() {
-        add(v.point);
+        add(&mut lo, &mut hi, v.point);
     }
     for p in points {
-        add(*p);
+        add(&mut lo, &mut hi, *p);
     }
     for (_, e) in solid.edges.iter() {
         if let Curve::Nurbs(_) = e.curve {
             exact = false;
         }
         for p in curve_extremes(&e.curve, e.t0, e.t1) {
-            add(p);
+            add(&mut lo, &mut hi, p);
         }
     }
     for (id, f) in solid.faces.iter() {
@@ -69,20 +69,26 @@ pub fn exact_bounds(solid: &Solid, points: &[DVec3], tol: &Tolerance) -> Option<
             }
             Surface::Plane { .. } | Surface::Cylinder { .. } | Surface::Cone { .. } => continue,
         };
-        let geom = face_geom(solid, id);
-        let polys = face_polys(&geom);
-        let inside = |p: DVec3| {
-            let uv = geom.surface.project(p);
-            point_in_face_at(&geom, &polys, p, uv, tol) != Containment::Outside
-        };
+        // Fläche und Hilfen (Randpolygone, Kantenindex) sind teuer; sie entstehen erst, wenn eine Gruppe die Hülle
+        // überhaupt erweitern könnte.
+        let mut prepared = None;
         for group in candidates {
+            // Liegen alle Punkte der Gruppe schon in der Hülle, ändert sie weder die Hülle noch
+            // die Genauigkeit: Alle Punkte einer Gruppe haben denselben Wert in ihrer
+            // Richtung, und der reicht nicht über die Hülle hinaus.
+            if group.iter().all(|p| p.cmpge(lo).all() && p.cmple(hi).all()) {
+                continue;
+            }
+            let (geom, accel) =
+                prepared.get_or_insert_with(|| (face_geom(solid, id), FaceAccel::new()));
             // Eine Gruppe beschreibt dasselbe Extrem (gleicher Wert längs der Achse). Tastet sie
             // einen ganzen Extremkreis ab und trifft keiner ihrer Punkte die Fläche, kann das
             // Extrem trotzdem zwischen ihnen in der Fläche liegen: dann nicht genau.
             let mut hit = false;
             for p in &group {
-                if inside(*p) {
-                    add(*p);
+                let uv = geom.surface.project(*p);
+                if point_in_face_at_with(geom, accel, *p, uv, tol) != Containment::Outside {
+                    add(&mut lo, &mut hi, *p);
                     hit = true;
                 }
             }

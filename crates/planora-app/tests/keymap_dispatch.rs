@@ -164,11 +164,17 @@ impl Rig {
                 ui.ctx().request_discard("Test: zweiter Durchgang");
             }
             app.ui(ui, &mut f);
-            left_over = ui.input(|i| {
-                i.events
-                    .iter()
-                    .any(|e| matches!(e, Event::Key { pressed: true, .. }))
-            });
+            // Nur der erste Durchgang bekommt die rohen Ereignisse; ob eine Taste liegen blieb,
+            // entscheidet sich also dort. Ein weiterer Durchgang (etwa weil ein Dialog seine
+            // Höhe ändert, sobald ein Hintergrundauftrag fertig ist) sieht keine Taste mehr und
+            // darf das Ergebnis nicht überschreiben.
+            if ui.ctx().current_pass_index() == 0 {
+                left_over = ui.input(|i| {
+                    i.events
+                        .iter()
+                        .any(|e| matches!(e, Event::Key { pressed: true, .. }))
+                });
+            }
         });
         self.left_over = left_over;
         self.passes = passes;
@@ -604,6 +610,27 @@ fn undo_redo_stay_blocked_by_open_windows_and_pressed_mouse_button() {
             rig.press(Key::N, Modifiers::COMMAND);
             assert_eq!(rig.tabs(), 2, "„Über“ offen: Strg+N wirkt");
         }
+    }
+}
+
+/// Ursache des früher wackeligen Tests oben: Kam das Ergebnis eines Hintergrundauftrags (Fall 1:
+/// das Vernetzen des Export-Fensters) genau im Bild mit der Taste an, wuchs der Dialog und egui
+/// verwarf den Durchgang. Der zweite Durchgang sieht keine Ereignisse; „liegen geblieben“ muss
+/// trotzdem aus dem ersten kommen. Hier fest mit einem erzwungenen zweiten Durchgang.
+#[test]
+fn blocked_undo_key_stays_left_over_when_the_frame_needs_a_second_pass() {
+    let mut rig = box_sphere_undone();
+    rig.ws().about_open = true;
+    rig.settle();
+    for (k, m) in [
+        (Key::Z, Modifiers::COMMAND),
+        (Key::Y, Modifiers::COMMAND),
+        (Key::Z, SHIFT_COMMAND),
+    ] {
+        rig.run(vec![key(k, m)], true);
+        assert_eq!(rig.passes, 2);
+        assert!(rig.left_over, "{k:?} bleibt unverbraucht");
+        assert_eq!((rig.bodies(), rig.undo_len(), rig.redo_len()), (1, 1, 1));
     }
 }
 

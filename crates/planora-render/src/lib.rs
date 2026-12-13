@@ -9,6 +9,7 @@ pub mod gpu;
 mod grid;
 mod overlay;
 mod pick;
+mod pick_bvh;
 pub mod protokoll;
 mod scene;
 mod stroke;
@@ -21,14 +22,16 @@ pub use cap::{
     BodyRange, CapVertex, HATCH_DARKEN, HATCH_SPACING_PX, SECTION_DARKEN, SectionDraw, SectionFill,
     cap_bodies, cap_quad, cap_vertices, hatch_on,
 };
+pub use gpu::{ExitMode, analysis_build_running, prepare_exit};
 pub use grid::{
     axis_half_length, axis_lines, exact_step, grid_lines, grid_radius, grid_step, line_weight,
 };
 pub use overlay::{OverlayDraw, overlay_edges, overlay_triangles};
 pub use pick::{
-    EdgeHit, FaceHit, PlaneRect, Ray, edges_near, pick_edge, pick_edge_sliced, pick_face,
-    pick_plane, pick_vertex, pick_vertex_sliced,
+    EdgeHit, FaceHit, PlaneRect, Ray, edges_near, pick_edge, pick_edge_boxed, pick_edge_sliced,
+    pick_face, pick_face_indexed, pick_plane, pick_vertex, pick_vertex_boxed, pick_vertex_sliced,
 };
+pub use pick_bvh::{EdgeBoxes, PickBvh};
 pub use scene::{
     BodyStyle, EdgeRef, FaceRef, FaceVertex, Highlight, LineVertex, Look, Palette, Pick, SceneData,
     build_scene, build_scene_marked, build_scene_styled, gloss_value,

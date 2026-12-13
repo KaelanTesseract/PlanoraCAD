@@ -9,8 +9,9 @@ use planora_render::analysis::{
     FACE_CYLINDER, FACE_MESH, FACE_NURBS, FACE_PLANE, FACE_SPHERE, FACE_TORUS, GpuFace,
     LIMIT_NORMAL_SPREAD, LIMIT_STEP, MAX_ANALYSIS_SLOTS, MAX_GPU_DEGREE, NEWTON_STEPS,
     POLE_TANGENT_RATIO, STRIPES_WGSL, SURFACE_EVAL_WGSL, SURFACE_STUB_WGSL, StripeDirection,
-    StripeFrame, UV_MARGIN, ZebraLook, analysis_shader_source,
+    StripeFrame, UV_MARGIN, ZebraLook,
 };
+use planora_render::analysis::{AnalysisGroup, analysis_fragment_wgsl, analysis_group_source};
 use planora_render::gpu::viewport_shader_source;
 
 const PROBE_NORMALS_WGSL: &str = include_str!("probe_normals.wgsl");
@@ -250,7 +251,10 @@ fn subsample_offsets_exist_once() {
         ("analysis.wgsl", ANALYSIS_WGSL),
         ("curvature.wgsl", CURVATURE_WGSL),
         ("draft.wgsl", DRAFT_WGSL),
-    ] {
+    ]
+    .into_iter()
+    .chain(fragments())
+    {
         assert!(
             !alone.contains("-0.375"),
             "{name} must use SUBSAMPLE_OFFSETS"
@@ -260,8 +264,7 @@ fn subsample_offsets_exist_once() {
             "{name} must not define AnalysisParams"
         );
     }
-    for exact in [true, false] {
-        let source = analysis_shader_source(exact);
+    for (name, source) in composed() {
         for part in [
             "const SUBSAMPLE_OFFSETS",
             "struct AnalysisParams",
@@ -270,21 +273,21 @@ fn subsample_offsets_exist_once() {
             assert_eq!(
                 source.matches(part).count(),
                 1,
-                "exact {exact}: `{part}` must appear exactly once"
+                "{name}: `{part}` must appear exactly once"
             );
         }
     }
     assert!(
-        STRIPES_WGSL.contains("SUBSAMPLE_OFFSETS["),
-        "stripe_value must read SUBSAMPLE_OFFSETS"
+        STRIPES_WGSL.contains("var offsets = SUBSAMPLE_OFFSETS;"),
+        "stripe_value must loop over SUBSAMPLE_OFFSETS"
     );
     assert!(
-        CURVATURE_WGSL.contains("SUBSAMPLE_OFFSETS["),
-        "curvature_pixel must read SUBSAMPLE_OFFSETS"
+        CURVATURE_WGSL.contains("var offsets = SUBSAMPLE_OFFSETS;"),
+        "curvature_pixel must loop over SUBSAMPLE_OFFSETS"
     );
     assert!(
-        DRAFT_WGSL.contains("SUBSAMPLE_OFFSETS["),
-        "draft_pixel must read SUBSAMPLE_OFFSETS"
+        DRAFT_WGSL.contains("var offsets = SUBSAMPLE_OFFSETS;"),
+        "draft_pixel must loop over SUBSAMPLE_OFFSETS"
     );
 }
 
@@ -309,11 +312,14 @@ fn has_entry(module: &naga::Module, name: &str) -> bool {
 
 #[test]
 fn analysis_shaders_are_valid_wgsl() {
-    for exact in [true, false] {
-        let module = parse(&analysis_shader_source(exact));
+    for (name, source) in composed() {
+        let module = parse(&source);
         validate(&module);
-        for name in ["vs_analysis", "fs_analysis"] {
-            assert!(has_entry(&module, name), "entry point {name} missing");
+        for entry in ["vs_analysis", "fs_analysis"] {
+            assert!(
+                has_entry(&module, entry),
+                "{name}: entry point {entry} missing"
+            );
         }
     }
     let viewport = parse(&viewport_shader_source());
@@ -388,7 +394,6 @@ fn colors_match_cpu() {
             palette.join(", ")
         ),
         format!("const CURVATURE_GREY = {};", rgb(CURVATURE_GREY)),
-        format!("const ANALYSIS_LIGHT: f32 = {};", ANALYSIS_LIGHT),
     ];
     for line in lines {
         assert!(
@@ -396,6 +401,13 @@ fn colors_match_cpu() {
             "curvature.wgsl needs `{line}`"
         );
     }
+    // Gilt für alle Gruppen, darum im gemeinsamen Teil (nicht in `curvature.wgsl`).
+    let light = format!("const ANALYSIS_LIGHT: f32 = {};", ANALYSIS_LIGHT);
+    assert!(
+        ANALYSIS_WGSL.contains(&light),
+        "analysis.wgsl needs `{light}`"
+    );
+    assert!(!CURVATURE_WGSL.contains("ANALYSIS_LIGHT"));
 }
 
 #[test]
@@ -407,11 +419,10 @@ fn common_parts_exist_once() {
         "fn clipped(",
         "fn lit(",
     ];
-    let composed = [
-        ("viewport", viewport_shader_source()),
-        ("analysis exact", analysis_shader_source(true)),
-        ("analysis stub", analysis_shader_source(false)),
-    ];
+    let composed: Vec<(String, String)> = [("viewport".to_owned(), viewport_shader_source())]
+        .into_iter()
+        .chain(composed())
+        .collect();
     for (name, source) in &composed {
         for part in parts {
             assert_eq!(
@@ -424,7 +435,10 @@ fn common_parts_exist_once() {
     for (name, alone) in [
         ("shader.wgsl", SHADER_WGSL),
         ("analysis.wgsl", ANALYSIS_WGSL),
-    ] {
+    ]
+    .into_iter()
+    .chain(fragments())
+    {
         for part in parts {
             assert!(!alone.contains(part), "{name} must not define `{part}`");
         }
@@ -434,13 +448,14 @@ fn common_parts_exist_once() {
 #[test]
 fn faces_and_analysis_share_clipped() {
     let viewport = viewport_shader_source();
-    let analysis = analysis_shader_source(true);
-    let bodies = [
-        ("fs_face", wgsl_fn_body(&viewport, "fs_face")),
-        ("fs_line", wgsl_fn_body(&viewport, "fs_line")),
-        ("fs_analysis", wgsl_fn_body(&analysis, "fs_analysis")),
+    let mut bodies = vec![
+        ("fs_face".to_owned(), wgsl_fn_body(&viewport, "fs_face")),
+        ("fs_line".to_owned(), wgsl_fn_body(&viewport, "fs_line")),
     ];
-    for (name, body) in bodies {
+    for (name, fragment) in fragments() {
+        bodies.push((name.to_owned(), wgsl_fn_body(fragment, "fs_analysis")));
+    }
+    for (name, body) in &bodies {
         assert!(
             body.contains("clipped(input.world)"),
             "{name} must discard via clipped(input.world):\n{body}"
@@ -453,41 +468,60 @@ fn faces_and_analysis_share_clipped() {
             !body.contains("sectioned("),
             "{name} must use clipped:\n{body}"
         );
+        assert!(
+            name == "fs_line" || body.contains("lit("),
+            "{name} must call lit"
+        );
     }
-    assert!(bodies[0].1.contains("lit("), "fs_face must call lit");
-    assert!(bodies[2].1.contains("lit("), "fs_analysis must call lit");
-    // Krümmung Task 6: alle Ableitungen vor `discard`, der Krümmungszweig dahinter.
-    let fs = bodies[2].1;
-    let at = |part: &str| {
-        fs.find(part)
-            .unwrap_or_else(|| panic!("fs_analysis needs `{part}`:\n{fs}"))
-    };
-    let discard = at("discard;");
-    assert!(at("clipped(input.world)") < discard);
-    for part in [
-        "dpdx(r)",
-        "dpdy(r)",
-        "fwidth(s)",
+    // Krümmung Task 6: alle Ableitungen vor `discard`, die Analysefarbe dahinter; je Gruppe nur
+    // die Ableitungen, die sie braucht (TP 10 Rest Task 4).
+    let uv_world = [
         "dpdx(input.uv)",
         "dpdy(input.uv)",
         "dpdx(input.world)",
         "dpdy(input.world)",
-    ] {
-        assert!(at(part) < discard, "`{part}` must come before discard");
+    ];
+    for group in AnalysisGroup::ALL {
+        let fs = wgsl_fn_body(analysis_fragment_wgsl(group), "fs_analysis");
+        let at = |part: &str| {
+            fs.find(part)
+                .unwrap_or_else(|| panic!("{group:?}: fs_analysis needs `{part}`:\n{fs}"))
+        };
+        let discard = at("discard;");
+        assert!(at("clipped(input.world)") < discard);
+        let (before, after): (&[&str], &[&str]) = match group {
+            AnalysisGroup::Zebra => (&["dpdx(r)", "dpdy(r)", "fwidth(s)"], &["stripe_value("]),
+            AnalysisGroup::Curvature => (&uv_world, &["curvature_pixel(", "analysed_rgb("]),
+            AnalysisGroup::Draft => (&uv_world, &["draft_pixel(", "analysed_rgb("]),
+            AnalysisGroup::Access => (&[], &["access_pixel(", "analysed_rgb("]),
+        };
+        for part in before {
+            assert!(
+                at(part) < discard,
+                "{group:?}: `{part}` must come before discard"
+            );
+        }
+        for part in after {
+            assert!(
+                at(part) > discard,
+                "{group:?}: `{part}` must come after discard"
+            );
+        }
     }
-    for part in ["curvature_pixel(", "stripe_value(", "ANALYSIS_LIGHT"] {
-        assert!(at(part) > discard, "`{part}` must come after discard");
-    }
+    // Die Mischung mit `ANALYSIS_LIGHT` steht einmal, im gemeinsamen Teil.
+    assert!(wgsl_fn_body(ANALYSIS_WGSL, "analysed_rgb").contains("ANALYSIS_LIGHT"));
 }
 
 #[test]
 fn fs_analysis_reads_no_camera_uniform() {
-    let body = wgsl_fn_body(ANALYSIS_WGSL, "fs_analysis");
-    assert!(!body.contains("u.eye"), "fs_analysis must not read u.eye");
-    assert!(
-        !body.contains("u.view_proj"),
-        "fs_analysis must not read u.view_proj"
-    );
+    for (name, fragment) in fragments() {
+        let body = wgsl_fn_body(fragment, "fs_analysis");
+        assert!(!body.contains("u.eye"), "{name} must not read u.eye");
+        assert!(
+            !body.contains("u.view_proj"),
+            "{name} must not read u.view_proj"
+        );
+    }
     let stripes = parse(&with_params(STRIPES_WGSL));
     validate(&stripes);
     assert!(
@@ -527,7 +561,7 @@ fn params_match_wgsl_layout() {
     assert_eq!(at("up"), offset_of!(AnalysisParams, up));
     assert_eq!(at("back"), offset_of!(AnalysisParams, back));
     const { assert!(size_of::<AnalysisParams>() * MAX_ANALYSIS_SLOTS <= 16_384) };
-    let module = parse(&analysis_shader_source(true));
+    let module = parse(&analysis_group_source(AnalysisGroup::Zebra, true));
     let (handle, _) = module
         .types
         .iter()
@@ -581,4 +615,26 @@ fn zebra_params_pack_the_look() {
     });
     assert_eq!(plain.mode[1], 0.0);
     assert_eq!(plain.flags[0], 0.0);
+}
+
+/// Fragment-Shader je Gruppe (`analysis_<gruppe>.wgsl`).
+fn fragments() -> Vec<(&'static str, &'static str)> {
+    AnalysisGroup::ALL
+        .into_iter()
+        .map(|g| (g.name(), analysis_fragment_wgsl(g)))
+        .collect()
+}
+
+/// Zusammengesetzte Quellen aller Gruppen, mit und ohne genaue Flächenauswertung.
+fn composed() -> Vec<(String, String)> {
+    AnalysisGroup::ALL
+        .into_iter()
+        .flat_map(|g| [(g, true), (g, false)])
+        .map(|(g, exact)| {
+            (
+                format!("analysis {} exact {exact}", g.name()),
+                analysis_group_source(g, exact),
+            )
+        })
+        .collect()
 }

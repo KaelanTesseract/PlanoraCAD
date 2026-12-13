@@ -117,9 +117,161 @@ pub const DRAFT_WGSL: &str = include_str!("draft.wgsl");
 /// ([`crate::access_map`]), Bindungen 4 und 5 der Gruppe 1.
 pub const ACCESS_WGSL: &str = include_str!("access.wgsl");
 
-/// WGSL-Modul der Analyse-Pipeline (`vs_analysis`, `fs_analysis`, Parameter in Gruppe 1,
-/// Bindung 0).
+/// Gemeinsamer Teil der Analyse-Pipelines (`vs_analysis`, `analysed_rgb`, `ANALYSIS_LIGHT`,
+/// Parameter in Gruppe 1, Bindung 0); `fs_analysis` steht je Gruppe in
+/// [`analysis_fragment_wgsl`].
 pub const ANALYSIS_WGSL: &str = include_str!("analysis.wgsl");
+
+/// Zahl der Analysearten = Modusstufen in [`AnalysisParams::mode`]`[0]` (0 Zebra, 1–4
+/// Krümmung, 5 Entformschräge, 6 Zugänglichkeit).
+pub const ANALYSIS_KINDS: usize = 7;
+
+/// Zahl der Pipeline-Gruppen ([`AnalysisGroup`]).
+pub const ANALYSIS_GROUPS: usize = 4;
+
+/// Pipeline-Gruppe der Analyse: je Gruppe eine eigene Pipeline aus eigener, gekürzter Quelle
+/// ([`analysis_group_source`]), im Hintergrund nacheinander gebaut. Die vier Krümmungsarten
+/// teilen sich eine Pipeline (getrennt kostete jede kalt über 30 s, TP 10 Rest Task 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AnalysisGroup {
+    /// Stufe 0.
+    Zebra,
+    /// Stufen 1–4 (Gauß, Minimum, Maximum, Minimalradius), Verzweigung nach `p.mode.x`.
+    Curvature,
+    /// Stufe 5.
+    Draft,
+    /// Stufe 6, mit dem Tiefendurchgang der Zugänglichkeit.
+    Access,
+}
+
+impl AnalysisGroup {
+    /// Alle Gruppen in der Reihenfolge von [`AnalysisGroup::index`].
+    pub const ALL: [AnalysisGroup; ANALYSIS_GROUPS] = [
+        AnalysisGroup::Zebra,
+        AnalysisGroup::Curvature,
+        AnalysisGroup::Draft,
+        AnalysisGroup::Access,
+    ];
+
+    /// Bau-Reihenfolge nach den gewünschten Arten ([`next_analysis_group`]): die billigen
+    /// zuerst, die Krümmung (kalt rund 35 s) zuletzt.
+    pub const BUILD_ORDER: [AnalysisGroup; ANALYSIS_GROUPS] = [
+        AnalysisGroup::Zebra,
+        AnalysisGroup::Access,
+        AnalysisGroup::Draft,
+        AnalysisGroup::Curvature,
+    ];
+
+    /// Platz in [`AnalysisGroup::ALL`] (und in Feldern je Gruppe).
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    /// Gruppe der Modusstufe `kind`; unbekannte Stufen zeichnet die Krümmung grau.
+    pub fn of_kind(kind: u32) -> AnalysisGroup {
+        match kind {
+            0 => AnalysisGroup::Zebra,
+            5 => AnalysisGroup::Draft,
+            6 => AnalysisGroup::Access,
+            _ => AnalysisGroup::Curvature,
+        }
+    }
+
+    /// Gruppe des Werts `mode[0]` mit den Schwellen des Shaders (`< 0.5` Zebra, `< 4.5`
+    /// Krümmung, `< 5.5` Entformschräge, `< 6.5` Zugänglichkeit).
+    pub fn of_mode(mode: f32) -> AnalysisGroup {
+        AnalysisGroup::of_kind(kind_of_mode(mode))
+    }
+
+    /// Englischer Name (Protokoll, Messung).
+    pub fn name(self) -> &'static str {
+        match self {
+            AnalysisGroup::Zebra => "zebra",
+            AnalysisGroup::Curvature => "curvature",
+            AnalysisGroup::Draft => "draft",
+            AnalysisGroup::Access => "access",
+        }
+    }
+}
+
+/// Modusstufe des Werts `mode[0]`: gerundet wie die Schwellen des Shaders (`x.5` gehört zur
+/// höheren Stufe), negative Werte sind Zebra.
+pub fn kind_of_mode(mode: f32) -> u32 {
+    // `as` sättigt: NaN wird 0, sehr große Werte `u32::MAX` (Krümmung, grau).
+    (mode.max(0.0) + 0.5).floor() as u32
+}
+
+/// Nächste zu bauende Gruppe: zuerst die der gewünschten Arten `preferred` (Modusstufen, in
+/// ihrer Reihenfolge), dann [`AnalysisGroup::BUILD_ORDER`]; `built` je Gruppe
+/// ([`AnalysisGroup::index`]). `None`, wenn alle gebaut sind.
+pub fn next_analysis_group(
+    preferred: &[u32],
+    built: &[bool; ANALYSIS_GROUPS],
+) -> Option<AnalysisGroup> {
+    preferred
+        .iter()
+        .map(|&kind| AnalysisGroup::of_kind(kind))
+        .chain(AnalysisGroup::BUILD_ORDER)
+        .find(|g| !built[g.index()])
+}
+
+/// Ein Körper (oder mehrere) im gemeinsamen Analysepuffer: Indexbereich, Platz im
+/// Parameterfeld und die Körper als Bereich in [`AnalysisData::bodies`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnalysisBodyDraw {
+    pub indices: std::ops::Range<u32>,
+    pub slot: u32,
+    pub bodies: std::ops::Range<usize>,
+}
+
+/// Je Körper von `data` sein Indexbereich (aus [`AnalysisData::body_ends`]) und sein Platz (der
+/// Eckpunkt seines ersten Index). Ohne passende `body_ends` (von Hand gebaute Daten) ein
+/// Eintrag für den ganzen Puffer mit dem Platz des ersten Eckpunkts.
+pub fn analysis_body_draws(data: &AnalysisData) -> Vec<AnalysisBodyDraw> {
+    let index_count = u32::try_from(data.indices.len()).unwrap_or(u32::MAX);
+    let at = |i: usize| u32::try_from(i).unwrap_or(u32::MAX).min(index_count);
+    let slot_at = |first: u32| {
+        data.indices
+            .get(first as usize)
+            .and_then(|&v| data.vertices.get(v as usize))
+            .map_or(0, |v| v.slot)
+    };
+    if data.body_ends.len() != data.bodies.len() {
+        if data.bodies.is_empty() {
+            return Vec::new();
+        }
+        return vec![AnalysisBodyDraw {
+            indices: 0..index_count,
+            slot: slot_at(0),
+            bodies: 0..data.bodies.len(),
+        }];
+    }
+    let mut start = 0;
+    data.body_ends
+        .iter()
+        .enumerate()
+        .map(|(i, ends)| {
+            let end = at(ends.indices).max(start);
+            let draw = AnalysisBodyDraw {
+                indices: start..end,
+                slot: slot_at(start),
+                bodies: i..i + 1,
+            };
+            start = end;
+            draw
+        })
+        .collect()
+}
+
+/// `fs_analysis` der Gruppe `group` (eigene Datei je Gruppe).
+pub fn analysis_fragment_wgsl(group: AnalysisGroup) -> &'static str {
+    match group {
+        AnalysisGroup::Zebra => include_str!("analysis_zebra.wgsl"),
+        AnalysisGroup::Curvature => include_str!("analysis_curvature.wgsl"),
+        AnalysisGroup::Draft => include_str!("analysis_draft.wgsl"),
+        AnalysisGroup::Access => include_str!("analysis_access.wgsl"),
+    }
+}
 
 /// Art der Analyse in [`AnalysisParams::mode`]`[0]`.
 pub const ANALYSIS_ZEBRA: f32 = 0.0;
@@ -157,7 +309,8 @@ pub const CURVATURE_PALETTE: [[f32; 3]; 7] = [
 /// Netzflächen); NURBS-Pole nehmen den Grenzwert.
 pub const CURVATURE_GREY: [f32; 3] = [0.5, 0.5, 0.5];
 
-/// Anteil der Beleuchtung an der Analysefarbe: `mix(farbe, lit(farbe, …), ANALYSIS_LIGHT)`.
+/// Anteil der Beleuchtung an der Analysefarbe: `mix(farbe, lit(farbe, …), ANALYSIS_LIGHT)`
+/// (`analysed_rgb` in `analysis.wgsl`).
 pub const ANALYSIS_LIGHT: f32 = 0.5;
 
 /// Farbe scharfer Kanten beim Minimalradius (Linienliste, RGBA).
@@ -189,17 +342,25 @@ pub fn exact_from(adapter: &wgpu::Adapter, device: &wgpu::Device) -> bool {
     )
 }
 
-/// Vollständige WGSL-Quelle der Analyse: gemeinsame Teile, Parameter, Flächenauswertung
-/// (`exact`: mit Speicherpuffern, sonst Ersatz mit Eckenwert-Textur), Streifen, Krümmungsfarben,
-/// Entformschräge, Zugänglichkeit, Pipeline.
-pub fn analysis_shader_source(exact: bool) -> String {
+/// WGSL-Quelle der Pipeline-Gruppe `group`: gemeinsame Teile, Parameter, Flächenauswertung
+/// (`exact`: mit Speicherpuffern, sonst Ersatz mit Eckenwert-Textur), nur das Modul der Gruppe
+/// (Streifen, Krümmungsfarben, Entformschräge oder Zugänglichkeit), der gemeinsame Teil der
+/// Pipeline und `fs_analysis` der Gruppe. Jede Konstante steht in genau einem Modul.
+pub fn analysis_group_source(group: AnalysisGroup, exact: bool) -> String {
     let surface = if exact {
         SURFACE_EVAL_WGSL
     } else {
         SURFACE_STUB_WGSL
     };
+    let module = match group {
+        AnalysisGroup::Zebra => STRIPES_WGSL,
+        AnalysisGroup::Curvature => CURVATURE_WGSL,
+        AnalysisGroup::Draft => DRAFT_WGSL,
+        AnalysisGroup::Access => ACCESS_WGSL,
+    };
+    let fragment = analysis_fragment_wgsl(group);
     format!(
-        "{}\n{ANALYSIS_PARAMS_WGSL}\n{surface}\n{STRIPES_WGSL}\n{CURVATURE_WGSL}\n{DRAFT_WGSL}\n{ACCESS_WGSL}\n{ANALYSIS_WGSL}",
+        "{}\n{ANALYSIS_PARAMS_WGSL}\n{surface}\n{module}\n{ANALYSIS_WGSL}\n{fragment}",
         crate::gpu::COMMON_WGSL
     )
 }

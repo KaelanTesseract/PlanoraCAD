@@ -1962,15 +1962,12 @@ fn render_analysis(
     params: AnalysisParams,
     cam: &planora_render::OrbitCamera,
 ) -> Vec<[u8; 4]> {
-    use egui_wgpu::CallbackTrait;
-    use planora_render::gpu::{DEPTH_FORMAT, MSAA_SAMPLES};
-    let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut resources = egui_wgpu::CallbackResources::default();
-    resources.insert(GpuScene::new(device, format, exact));
-    let screen = egui_wgpu::ScreenDescriptor {
-        size_in_pixels: [RENDER_SIZE, RENDER_SIZE],
-        pixels_per_point: 1.0,
-    };
+    resources.insert(GpuScene::new(
+        device,
+        wgpu::TextureFormat::Rgba8Unorm,
+        exact,
+    ));
     let cb = planora_render::gpu::ViewportCallback {
         view_proj: cam.view_proj().to_cols_array_2d(),
         light_dir: cam.light_dir().to_array(),
@@ -1982,6 +1979,25 @@ fn render_analysis(
             params: vec![params],
             access: None,
         })
+    };
+    render_frame(device, queue, &mut resources, &cb)
+}
+
+/// Zeichnet ein Bild `cb` mit der Szene aus `resources` in ein Rgba8Unorm-Ziel
+/// (`RENDER_SIZE`², MSAA wie das Programm) und liest die Pixel zurück (Zeilen von oben,
+/// schwarzer Hintergrund).
+fn render_frame(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    resources: &mut egui_wgpu::CallbackResources,
+    cb: &planora_render::gpu::ViewportCallback,
+) -> Vec<[u8; 4]> {
+    use egui_wgpu::CallbackTrait;
+    use planora_render::gpu::{DEPTH_FORMAT, MSAA_SAMPLES};
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let screen = egui_wgpu::ScreenDescriptor {
+        size_in_pixels: [RENDER_SIZE, RENDER_SIZE],
+        pixels_per_point: 1.0,
     };
     let texture = |label: &str, format, samples, usage| {
         device.create_texture(&wgpu::TextureDescriptor {
@@ -2021,7 +2037,7 @@ fn render_analysis(
     let (color_view, resolved_view, depth_view) = (view(&color), view(&resolved), view(&depth));
     let mut encoder =
         device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
-    let extra = cb.prepare(device, queue, &screen, &mut encoder, &mut resources);
+    let extra = cb.prepare(device, queue, &screen, &mut encoder, resources);
     {
         let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("analysis test"),
@@ -2057,7 +2073,7 @@ fn render_analysis(
             pixels_per_point: 1.0,
             screen_size_px: [RENDER_SIZE, RENDER_SIZE],
         };
-        cb.paint(info, &mut pass.forget_lifetime(), &resources);
+        cb.paint(info, &mut pass.forget_lifetime(), resources);
     }
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("analysis readback"),
@@ -2458,6 +2474,107 @@ fn analysis_build_with_a_panic_is_reported_as_failed() {
     failed_build_is_reported(planora_render::gpu::AnalysisBuildFault::Panic);
 }
 
+/// Schlussprüfung F3: Scheitert eine Gruppe (hier die Krümmung, gewünscht und darum zuerst
+/// gebaut), baut der Faden die übrigen weiter, mit einem `on_ready` je Gruppe. „Nicht verfügbar“
+/// gilt nur, solange eine gewünschte Art zur gescheiterten Gruppe gehört; Zebra bleibt nutzbar.
+#[test]
+fn a_failed_group_leaves_the_other_groups_usable() {
+    use egui_wgpu::CallbackTrait;
+    use planora_render::analysis::AnalysisGroup;
+    use planora_render::analysis_build_running;
+    use planora_render::gpu::{
+        AnalysisBuildFault, analysis_kind_ready, analysis_pipeline_failed,
+        analysis_pipeline_waiting,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let Some((adapter, device, queue)) = gpu() else {
+        return;
+    };
+    let _serial = gpu_lock();
+    let exact = exact_from(&adapter, &device);
+    let mut scene = GpuScene::new_cached(&device, wgpu::TextureFormat::Rgba8UnormSrgb, exact, None);
+    scene.inject_analysis_fault(
+        &device,
+        AnalysisBuildFault::PanicInGroup(AnalysisGroup::Curvature),
+    );
+    let calls = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let (open, gate) = std::sync::mpsc::channel();
+    scene.spawn_analysis_build_gated(
+        &device,
+        gate,
+        std::sync::Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }),
+    );
+    // Gewünscht ist die Gauß-Krümmung (Stufe 1): ihre Gruppe wird zuerst gebaut und scheitert.
+    scene.prefer_analysis_kinds(&[1]);
+    open.send(()).expect("the build thread is waiting");
+    // Fertig: mindestens ein `on_ready`, und der Faden läuft nicht mehr (er meldet „läuft“
+    // vor dem ersten und nimmt es vor dem letzten `on_ready` zurück).
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
+    while calls.load(Ordering::SeqCst) == 0 || analysis_build_running() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "analysis build did not finish"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 4, "one on_ready per group");
+    for kind in [0, 5, 6] {
+        assert!(
+            analysis_kind_ready(kind),
+            "kind {kind} built after the failure"
+        );
+    }
+    for kind in 1..=4 {
+        assert!(!analysis_kind_ready(kind), "curvature kind {kind} failed");
+    }
+    let mut resources = egui_wgpu::CallbackResources::default();
+    resources.insert(scene);
+    let screen = egui_wgpu::ScreenDescriptor {
+        size_in_pixels: [64, 64],
+        pixels_per_point: 1.0,
+    };
+    let frame_of = |mode: f32| {
+        let data = AnalysisData {
+            vertices: vec![bytemuck::Zeroable::zeroed(); 3],
+            indices: vec![0, 1, 2],
+            bodies: vec![0],
+            body_fallbacks: vec![(0, 0)],
+            ..AnalysisData::default()
+        };
+        let mut params: AnalysisParams = bytemuck::Zeroable::zeroed();
+        params.mode[0] = mode;
+        frame_with(planora_render::gpu::AnalysisDraw {
+            data: std::sync::Arc::new(data),
+            geometry_version: 1,
+            look_version: 1,
+            params: vec![params],
+            access: None,
+        })
+    };
+    let submit = |resources: &mut egui_wgpu::CallbackResources, mode: f32| {
+        let frame = frame_of(mode);
+        let mut encoder =
+            device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        let extra = frame.prepare(&device, &queue, &screen, &mut encoder, resources);
+        queue.submit(extra.into_iter().chain([encoder.finish()]));
+    };
+    submit(&mut resources, 1.0);
+    assert!(analysis_pipeline_failed(), "the wanted curvature failed");
+    assert!(!analysis_pipeline_waiting(), "failed, not waiting");
+    submit(&mut resources, 0.0);
+    assert!(!analysis_pipeline_failed(), "zebra works: no hint");
+    assert!(!analysis_pipeline_waiting(), "zebra is ready");
+    let scene = resources.get::<GpuScene>().expect("scene resource");
+    assert!(scene.has_analysis_pipeline(), "zebra taken over");
+    submit(&mut resources, 6.0);
+    assert!(!analysis_pipeline_failed(), "access works: no hint");
+    submit(&mut resources, 3.0);
+    assert!(analysis_pipeline_failed(), "minimum radius is curvature");
+}
+
 /// Task 12 Fix 4: Eine kaputte oder fremde Cache-Datei darf nie einen Panic auslösen; es gibt
 /// dann einen leeren Cache. Nur mit einem Vulkan-Adapter, der Pipeline-Caches kann.
 #[test]
@@ -2491,7 +2608,7 @@ fn bad_pipeline_cache_files_are_ignored() {
     let path = pipeline_cache_path(&info, &base).expect("Vulkan path");
     // Eine echte Datei mit zerstörtem Kopf (falls der Treiber Daten liefert) und reiner Müll.
     let mut files: Vec<Vec<u8>> = vec![b"garbage".to_vec(), vec![0; 4096], vec![0xff; 200]];
-    if let Some(file) = PipelineCacheFile::open(&device, &info, &base) {
+    if let Some(file) = PipelineCacheFile::open(&device, &info, &base, "0.0.1") {
         let _scene = GpuScene::new_cached(
             &device,
             wgpu::TextureFormat::Rgba8UnormSrgb,
@@ -2509,8 +2626,496 @@ fn bad_pipeline_cache_files_are_ignored() {
     }
     for bytes in files {
         std::fs::write(&path, &bytes).unwrap();
-        let file = PipelineCacheFile::open(&device, &info, &base);
+        let file = PipelineCacheFile::open(&device, &info, &base, "0.0.1");
         assert!(file.is_some(), "an empty cache must replace the bad file");
     }
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Öffnet ein Gerät mit Pipeline-Cache oder `None` (übersprungen) ohne Vulkan-Adapter.
+fn cache_test_device() -> Option<(wgpu::Device, wgpu::AdapterInfo)> {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::VULKAN,
+        flags: wgpu::InstanceFlags::from_build_config().with_env(),
+        backend_options: wgpu::BackendOptions::from_env_or_default(),
+        memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+        display: None,
+    });
+    let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+        eprintln!("skipped: no Vulkan adapter");
+        return None;
+    };
+    if !adapter.features().contains(wgpu::Features::PIPELINE_CACHE) {
+        eprintln!("skipped: no pipeline cache support");
+        return None;
+    }
+    let (device, _queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("cache test"),
+        required_features: wgpu::Features::PIPELINE_CACHE,
+        ..Default::default()
+    }))
+    .expect("device with pipeline cache");
+    Some((device, adapter.get_info()))
+}
+
+/// Öffnet mit `first`, baut etwas, speichert, öffnet mit `second`; liefert die zweite Datei,
+/// den Cache-Pfad und den Ordner.
+fn reopen_with_versions(
+    device: &wgpu::Device,
+    info: &wgpu::AdapterInfo,
+    tag: &str,
+    first: &str,
+    second: &str,
+) -> (
+    planora_render::gpu::PipelineCacheFile,
+    std::path::PathBuf,
+    std::path::PathBuf,
+) {
+    use planora_render::gpu::{PipelineCacheFile, pipeline_cache_path};
+    let base = std::env::temp_dir().join(format!("planora-cache-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let path = pipeline_cache_path(info, &base).expect("Vulkan path");
+    let file = PipelineCacheFile::open(device, info, &base, first).expect("cache");
+    let _scene = GpuScene::new_cached(
+        device,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        false,
+        Some(file.clone()),
+    );
+    file.save();
+    let again = PipelineCacheFile::open(device, info, &base, second).expect("cache");
+    (again, path, base)
+}
+
+fn version_file(path: &std::path::Path) -> std::path::PathBuf {
+    let mut name = path.file_name().unwrap().to_os_string();
+    name.push(".version");
+    path.with_file_name(name)
+}
+
+#[test]
+fn cache_of_other_version_is_discarded() {
+    let Some((device, info)) = cache_test_device() else {
+        return;
+    };
+    let _serial = gpu_lock();
+    let (again, path, base) = reopen_with_versions(&device, &info, "other", "0.0.1", "0.0.2");
+    if path.exists() {
+        assert!(again.loaded_for_tests().is_none());
+        // Nach dem Speichern steht die neue Version im Sidecar.
+        let _scene = GpuScene::new_cached(
+            &device,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            false,
+            Some(again.clone()),
+        );
+        again.save();
+        assert_eq!(
+            std::fs::read_to_string(version_file(&path)).unwrap(),
+            "0.0.2"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn cache_of_same_version_is_kept() {
+    let Some((device, info)) = cache_test_device() else {
+        return;
+    };
+    let _serial = gpu_lock();
+    let (again, path, base) = reopen_with_versions(&device, &info, "same", "0.0.2", "0.0.2");
+    if path.exists() {
+        assert!(again.loaded_for_tests().is_some());
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn missing_version_file_counts_as_other_version() {
+    let Some((device, info)) = cache_test_device() else {
+        return;
+    };
+    let _serial = gpu_lock();
+    let (_, path, base) = reopen_with_versions(&device, &info, "nover", "0.0.2", "0.0.2");
+    if path.exists() {
+        std::fs::remove_file(version_file(&path)).unwrap();
+        let again =
+            planora_render::gpu::PipelineCacheFile::open(&device, &info, &base, "0.0.2").unwrap();
+        assert!(again.loaded_for_tests().is_none());
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn tmp_of_running_process_survives_cleanup() {
+    use std::time::{Duration, SystemTime};
+    let dir = std::env::temp_dir().join(format!("planora-tmp-clean-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let pid = std::process::id();
+    let own = dir.join(format!("x.{pid}.tmp"));
+    let dead = dir.join("y.4000000000.tmp");
+    let old = dir.join(format!("z.{pid}.tmp"));
+    let other = dir.join("keep.txt");
+    for f in [&own, &dead, &old, &other] {
+        std::fs::write(f, b"x").unwrap();
+    }
+    let two_hours_ago = SystemTime::now() - Duration::from_secs(2 * 3600);
+    std::fs::File::options()
+        .write(true)
+        .open(&old)
+        .unwrap()
+        .set_modified(two_hours_ago)
+        .unwrap();
+    planora_render::gpu::cleanup_stale_tmp(&dir, SystemTime::now());
+    assert!(own.exists(), "fresh tmp of a running process stays");
+    assert!(!dead.exists(), "tmp of a dead process goes");
+    assert!(!old.exists(), "tmp older than 1 h goes");
+    assert!(other.exists(), "other files stay");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// --- TP 10 Rest Task 2: Beenden während des Kaltbaus ---
+// Diese Tests setzen prozessweite Zustände (Abbruch-Flag, dauerhaft gehaltene Speichersperre
+// aus `prepare_exit`). Sie verlassen sich darauf, dass cargo-nextest jeden Test in einem eigenen
+// Prozess startet; mit `cargo test` (ein Prozess) würden sie sich gegenseitig stören.
+
+/// Szene mit Pipeline-Cache in einem frischen Ordner; liefert Gerät, Szene, Pfad der Cache-Datei
+/// und Ordner oder `None` ohne Vulkan-Adapter mit Pipeline-Cache.
+fn exit_test_scene(
+    tag: &str,
+) -> Option<(
+    wgpu::Device,
+    GpuScene,
+    std::path::PathBuf,
+    std::path::PathBuf,
+)> {
+    use planora_render::gpu::{PipelineCacheFile, pipeline_cache_path};
+    let (device, info) = cache_test_device()?;
+    let base = std::env::temp_dir().join(format!("planora-exit-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let path = pipeline_cache_path(&info, &base).expect("Vulkan path");
+    let file = PipelineCacheFile::open(&device, &info, &base, "0.0.1").expect("cache");
+    let scene = GpuScene::new_cached(
+        &device,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        false,
+        Some(file),
+    );
+    Some((device, scene, path, base))
+}
+
+/// Gesetzt vom `on_ready` des Hintergrund-Baus.
+fn ready_flag() -> (
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+    planora_render::gpu::OnReady,
+) {
+    let ready = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = ready.clone();
+    let on_ready: planora_render::gpu::OnReady =
+        std::sync::Arc::new(move || flag.store(true, std::sync::atomic::Ordering::SeqCst));
+    (ready, on_ready)
+}
+
+/// Wartet (höchstens 120 s), bis `cond` gilt.
+fn wait_until(cond: impl Fn() -> bool, what: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while !cond() {
+        if std::time::Instant::now() > deadline {
+            panic!("timed out: {what}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn exit_while_build_runs_is_hard() {
+    use planora_render::{ExitMode, analysis_build_running, prepare_exit};
+    let Some((device, mut scene, path, base)) = exit_test_scene("hard") else {
+        return;
+    };
+    let _serial = gpu_lock();
+    // Der Faden bleibt im Bau stehen, bis der Test `hold` freigibt.
+    let (release, hold) = std::sync::mpsc::channel();
+    scene.hold_analysis_build_for_tests(hold);
+    let (open, gate) = std::sync::mpsc::channel();
+    let (ready, on_ready) = ready_flag();
+    scene.spawn_analysis_build_gated(&device, gate, on_ready);
+    assert!(!analysis_build_running(), "still waiting at the gate");
+    open.send(()).expect("the build thread is waiting");
+    wait_until(analysis_build_running, "thread enters the build");
+    assert_eq!(prepare_exit(), ExitMode::Hard);
+    release.send(()).expect("the build is held");
+    wait_for(&ready);
+    assert!(!analysis_build_running(), "the build is over");
+    assert!(!path.exists(), "no cache written after the exit request");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn exit_before_build_started_is_normal() {
+    use planora_render::{ExitMode, analysis_build_running, prepare_exit};
+    let Some((device, mut scene, path, base)) = exit_test_scene("before") else {
+        return;
+    };
+    let _serial = gpu_lock();
+    let (open, gate) = std::sync::mpsc::channel();
+    let (ready, on_ready) = ready_flag();
+    scene.spawn_analysis_build_gated(&device, gate, on_ready);
+    // Der Faden hängt noch im `recv` des Tors.
+    assert_eq!(prepare_exit(), ExitMode::Normal);
+    open.send(()).expect("the build thread is waiting");
+    wait_for(&ready);
+    assert!(!analysis_build_running());
+    assert!(!path.exists(), "no cache written after the exit request");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn exit_after_build_is_normal() {
+    use planora_render::{ExitMode, analysis_build_running, prepare_exit};
+    let Some((device, mut scene, path, base)) = exit_test_scene("after") else {
+        return;
+    };
+    let _serial = gpu_lock();
+    let (open, gate) = std::sync::mpsc::channel();
+    let (ready, on_ready) = ready_flag();
+    scene.spawn_analysis_build_gated(&device, gate, on_ready);
+    open.send(()).expect("the build thread is waiting");
+    wait_for(&ready);
+    // TP 10 Rest Task 4: `on_ready` kommt nach jeder Gruppe; der Bau ist erst nach der letzten
+    // vorbei (kalt bis zu einigen Minuten).
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
+    while analysis_build_running() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the build did not end"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(path.exists(), "a finished build saves the cache");
+    assert_eq!(prepare_exit(), ExitMode::Normal);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// --- TP 10 Rest Task 4: Pipelines je Analysegruppe, nacheinander im Hintergrund ---
+
+/// Zwei Quader nebeneinander: Körper 0 mit Zebra (Platz 0), Körper 1 mit Entformschräge
+/// (Platz 1); dazu die normalen Flächen beider Körper, Kamera und die Bildspalte, die beide
+/// trennt (mit der Seite des Zebra-Körpers).
+struct MixedScene {
+    data: AnalysisData,
+    scene: planora_render::SceneData,
+    cam: planora_render::OrbitCamera,
+    params: Vec<AnalysisParams>,
+    split: usize,
+    zebra_left: bool,
+}
+
+fn mixed_scene() -> MixedScene {
+    use analysis_common::render::reference_params;
+    let tol = analysis_common::tol();
+    let zebra = planora_kernel::primitives::make_box(DVec3::splat(10.0), &tol).expect("box");
+    let draft = zebra
+        .transformed(&DMat4::from_translation(DVec3::new(20.0, 0.0, 0.0)))
+        .expect("moved box");
+    let meshes: Vec<_> = [&zebra, &draft]
+        .iter()
+        .map(|s| tessellate(s, &opts(0.05)).expect("tessellation"))
+        .collect();
+    let data = build_analysis(
+        &[
+            AnalysisBody {
+                body: 0,
+                mesh: &meshes[0],
+                solid: Some(&zebra),
+                slot: 0,
+                curvature: None,
+            },
+            AnalysisBody {
+                body: 1,
+                mesh: &meshes[1],
+                solid: Some(&draft),
+                slot: 1,
+                curvature: None,
+            },
+        ],
+        &Highlight::default(),
+        &[],
+        &[],
+        &Palette::dark(),
+        &AnalysisLimits::default(),
+    );
+    let scene = planora_render::build_scene(
+        &[&meshes[0], &meshes[1]],
+        &Highlight::default(),
+        &Palette::dark(),
+    );
+    let mut cam = planora_render::OrbitCamera::default();
+    cam.set_viewport(RENDER_SIZE as f32, RENDER_SIZE as f32);
+    cam.look_along(glam::Vec3::new(0.3, -1.0, 0.6), glam::Vec3::Z);
+    cam.frame_bounds(glam::Vec3::ZERO, glam::Vec3::new(30.0, 10.0, 10.0));
+    let column = |p: glam::Vec3| {
+        let c = cam.view_proj() * p.extend(1.0);
+        (c.x / c.w * 0.5 + 0.5) * RENDER_SIZE as f32
+    };
+    let (a, b) = (
+        column(glam::Vec3::new(5.0, 5.0, 5.0)),
+        column(glam::Vec3::new(25.0, 5.0, 5.0)),
+    );
+    let params = vec![reference_params(0, &cam), reference_params(5, &cam)];
+    MixedScene {
+        data,
+        scene,
+        cam,
+        params,
+        split: (0.5 * (a + b)) as usize,
+        zebra_left: a < b,
+    }
+}
+
+/// Bild der gemischten Szene; `analysed = false` zeichnet sie ohne Analyse (normale Flächen).
+fn render_mixed(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    resources: &mut egui_wgpu::CallbackResources,
+    mixed: &MixedScene,
+    analysed: bool,
+) -> Vec<[u8; 4]> {
+    let cam = &mixed.cam;
+    let mut cb = frame_with(planora_render::gpu::AnalysisDraw {
+        data: std::sync::Arc::new(mixed.data.clone()),
+        geometry_version: 1,
+        look_version: 1,
+        params: mixed.params.clone(),
+        access: None,
+    });
+    cb.view_proj = cam.view_proj().to_cols_array_2d();
+    cb.light_dir = cam.light_dir().to_array();
+    cb.eye = cam.eye().to_array();
+    cb.scene = std::sync::Arc::new(mixed.scene.clone());
+    if !analysed {
+        cb.analysis = None;
+    }
+    render_frame(device, queue, resources, &cb)
+}
+
+/// Pixel einer Bildseite (`zebra_side`: die des Zebra-Körpers) gleich (je Kanal ≤ 1)?
+/// Liefert die Zahl abweichender Pixel.
+fn side_differs(mixed: &MixedScene, a: &[[u8; 4]], b: &[[u8; 4]], zebra_side: bool) -> usize {
+    let size = RENDER_SIZE as usize;
+    (0..size * size)
+        .filter(|&i| ((i % size) < mixed.split) == (mixed.zebra_left == zebra_side))
+        .filter(|&i| a[i].iter().zip(&b[i]).any(|(x, y)| x.abs_diff(*y) > 1))
+        .count()
+}
+
+/// Brief Task 4: Zebra auf Körper A, Entformschräge auf Körper B. Solange die Gruppe der
+/// Entformschräge fehlt, erscheint B normal und A schon als Zebra; danach beide wie mit allen
+/// Pipelines.
+#[test]
+fn mixed_kinds_draw_with_their_own_pipeline() {
+    let Some((adapter, device, queue)) = gpu() else {
+        return;
+    };
+    let _serial = gpu_lock();
+    let exact = exact_from(&adapter, &device);
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mixed = mixed_scene();
+    let mut full = egui_wgpu::CallbackResources::default();
+    full.insert(GpuScene::new(&device, format, exact));
+    let all = render_mixed(&device, &queue, &mut full, &mixed, true);
+    let plain = render_mixed(&device, &queue, &mut full, &mixed, false);
+    assert!(
+        side_differs(&mixed, &all, &plain, true) > 100,
+        "zebra must change body A"
+    );
+    assert!(
+        side_differs(&mixed, &all, &plain, false) > 100,
+        "draft must change body B"
+    );
+
+    let mut partial = egui_wgpu::CallbackResources::default();
+    let mut scene = GpuScene::new_cached(&device, format, exact, None);
+    scene.build_analysis_kinds_for_tests(&device, &[0]);
+    partial.insert(scene);
+    let before = render_mixed(&device, &queue, &mut partial, &mixed, true);
+    assert_eq!(
+        side_differs(&mixed, &before, &all, true),
+        0,
+        "body A is zebra before draft is ready"
+    );
+    assert_eq!(
+        side_differs(&mixed, &before, &plain, false),
+        0,
+        "body B is drawn normally while draft is missing"
+    );
+
+    partial
+        .get_mut::<GpuScene>()
+        .expect("scene resource")
+        .build_analysis_kinds_for_tests(&device, &[5]);
+    let after = render_mixed(&device, &queue, &mut partial, &mixed, true);
+    for zebra_side in [true, false] {
+        assert_eq!(
+            side_differs(&mixed, &after, &all, zebra_side),
+            0,
+            "after the build both bodies match (zebra side {zebra_side})"
+        );
+    }
+}
+
+/// Brief Task 4 (R1): die gewünschte Art (hier Entformschräge, 5) entsteht zuerst, danach die
+/// übrigen Gruppen in der Reihenfolge Zebra, Zugänglichkeit, Krümmung (1–4 zusammen). Nach
+/// jeder Gruppe läuft `on_ready`.
+#[test]
+fn kinds_become_ready_in_order() {
+    use planora_render::analysis_build_running;
+    use planora_render::gpu::analysis_kind_ready;
+    let Some((adapter, device, _queue)) = gpu() else {
+        return;
+    };
+    let _serial = gpu_lock();
+    let exact = exact_from(&adapter, &device);
+    let mut scene = GpuScene::new_cached(&device, wgpu::TextureFormat::Rgba8UnormSrgb, exact, None);
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<[bool; 7]>::new()));
+    let log = seen.clone();
+    let (open, gate) = std::sync::mpsc::channel();
+    scene.spawn_analysis_build_gated(
+        &device,
+        gate,
+        std::sync::Arc::new(move || {
+            let ready = std::array::from_fn(|k| analysis_kind_ready(k as u32));
+            log.lock().unwrap().push(ready);
+        }),
+    );
+    scene.prefer_analysis_kinds(&[5]);
+    assert!(
+        (0..7).all(|k| !analysis_kind_ready(k)),
+        "nothing is ready before the gate opens"
+    );
+    open.send(()).expect("the build thread is waiting");
+    // Kalt kann der ganze Bau mehrere Minuten dauern.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
+    while analysis_build_running() || seen.lock().unwrap().len() < 4 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "analysis build did not finish"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let (f, t) = (false, true);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![
+            [f, f, f, f, f, t, f],
+            [t, f, f, f, f, t, f],
+            [t, f, f, f, f, t, t],
+            [t, t, t, t, t, t, t],
+        ],
+        "draft first, then zebra, access, curvature; one on_ready per group"
+    );
 }

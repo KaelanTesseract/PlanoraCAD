@@ -3,9 +3,9 @@
 //! Algorithmus: ebener Graph aus Randstücken (nur in Flächenrichtung) und Schnittstücken (beide
 //! Richtungen). Umläufe entstehen über das Drehsystem an jedem Knoten: Die nächste Halbkante ist
 //! die im Uhrzeigersinn erste nach der Gegenkante, gemessen in der Tangentialebene um die
-//! Außennormale (an Kugelpolen und der Kegelspitze um `±frame.z`). Positive Umläufe (orientierte
-//! Fläche im Parameterraum) sind Außenkonturen, negative Löcher; ein Loch gehört zum kleinsten
-//! positiven Umlauf, der es umschließt.
+//! Außennormale (an Kugelpolen, der Kegelspitze und dem Spitzen-Pol des Horntorus um
+//! `±frame.z`). Positive Umläufe (orientierte Fläche im Parameterraum) sind Außenkonturen,
+//! negative Löcher; ein Loch gehört zum kleinsten positiven Umlauf, der es umschließt.
 //!
 //! Naht periodischer Flächen: Sie ist eine gewöhnliche, doppelt durchlaufene Kante der
 //! Randschleife. Schnitte werden dort, wo sie die Naht kreuzen, geteilt. Trennt die Naht danach
@@ -24,7 +24,7 @@ use super::uv::{
 use super::{face_is_freeform, pipeline_tol, seg_is_freeform};
 use crate::geometry::Surface;
 use planora_i18n::tr;
-use planora_math::{DVec2, DVec3, TAU, Tolerance};
+use planora_math::{DVec2, DVec3, PI, TAU, Tolerance};
 
 /// Ein zusammenhängendes Flächenstück: eine äußere Schleife und beliebig viele Löcher.
 #[derive(Clone, Debug)]
@@ -225,11 +225,92 @@ fn node_of(nodes: &mut Vec<DVec3>, p: DVec3, tol: &Tolerance) -> usize {
     nodes.len() - 1
 }
 
+/// Pol `v` (= π), wenn `p` der Spitzen-Pol eines Horntorus ist (`minor == major` nach
+/// [`Surface::pole_vs`]). Dort berührt das Rohr die Achse: Alle abgehenden Kurven haben die
+/// Achse als Tangente, und `normal(u, π)` steht quer zur Achse (ihr Anteil längs der Achse ist
+/// nur `sin π`, also Rundung).
+pub(crate) fn cusp_pole(face: &FaceGeom, p: DVec3, tol: &Tolerance) -> Option<f64> {
+    if !matches!(face.surface, Surface::Torus { .. }) {
+        return None;
+    }
+    // Spindeltorus: zwei Pole ≠ π; Horntorus: genau `[π]`.
+    match face.surface.pole_vs()[..] {
+        [pv] if pv == PI
+            && pole_point(&face.surface, pv).distance(p) <= tol.linear * NODE_MERGE_FACTOR =>
+        {
+            Some(pv)
+        }
+        _ => None,
+    }
+}
+
+/// Seite der Ersatznormale am Spitzen-Pol `pv`: `+1`, wenn die Fläche auf der Schale `v < π`
+/// liegt (Abgänge längs `+frame.z`), `−1` auf der Schale `v > π` (längs `−frame.z`, etwa nach
+/// Spiegeln: `transform` behält den Rahmen und spiegelt `v`). Aus dem Parameterbereich der
+/// Fläche; ohne Bereich (oder mittig auf dem Pol) `+1`.
+fn cusp_side(face: &FaceGeom, pv: f64) -> f64 {
+    match face.domain {
+        Some(r) if wrap_period(0.5 * (r.v0 + r.v1) - pv, TAU) > 0.0 => -1.0,
+        _ => 1.0,
+    }
+}
+
+/// Bogenlänge des Probepunkts hinter dem Abgang am Spitzen-Pol, in `tol.linear`.
+const CUSP_PROBE_FACTOR: f64 = 10.0;
+
+/// Richtung eines am Spitzen-Pol abgehenden Stücks für [`angle`]: von der Achse (`origin`,
+/// `axis`) zum Kurvenpunkt in Bogenlänge `CUSP_PROBE_FACTOR · tol.linear` hinter dem Abgang,
+/// senkrecht zur Achse projiziert. Die Tangente liegt dort längs der Achse und ordnet nichts; der
+/// Probepunkt liegt beim Winkel `u` seines Abgangs um die Achse. Von der Achse statt vom Knoten
+/// gemessen, weil der Knoten bis `NODE_MERGE_FACTOR · tol.linear` neben dem Pol liegen darf, der
+/// Probepunkt aber nur ~`ε² / 2r` neben der Achse.
+fn cusp_dir(s: &Seg, (origin, axis): (DVec3, DVec3), tol: &Tolerance) -> DVec3 {
+    // Bahngeschwindigkeit nach dem Bruchteil f am Abgang
+    let speed = s.tangent_at(0.0).length() * (s.t1 - s.t0).abs();
+    let f = if speed > 0.0 && speed.is_finite() {
+        (CUSP_PROBE_FACTOR * tol.linear / speed).min(0.5)
+    } else {
+        0.5
+    };
+    let q = s.at(f) - origin;
+    q - axis * q.dot(axis)
+}
+
+/// Richtung von `s` am Knoten für [`angle`], die einzige Stelle dafür (Drehsystem von
+/// [`split_face`] und [`order_at_node_for_tests`]). `twin`: `s` endet am Knoten, gemeint ist die
+/// Gegenrichtung (rückwärts über `s` vom Knoten weg); sonst beginnt `s` dort. Ohne Spitzen-Pol
+/// die Tangente, für `twin` als `-s.tangent_at(1.0)` (bitgleich wie bisher; `s.reversed()
+/// .tangent_at(0.0)` wiche ab: `t0 + (t1 − t0)` ist nicht immer `t1`); am Spitzen-Pol
+/// [`cusp_dir`] des vom Knoten abgehenden Stücks.
+fn out_dir(s: &Seg, twin: bool, cusp: Option<(DVec3, DVec3)>, tol: &Tolerance) -> DVec3 {
+    match (cusp, twin) {
+        (Some(axis), true) => cusp_dir(&s.reversed(), axis, tol),
+        (Some(axis), false) => cusp_dir(s, axis, tol),
+        (None, true) => -s.tangent_at(1.0),
+        (None, false) => s.tangent_at(0.0),
+    }
+}
+
+/// Achse (`origin`, `z`) des Horntorus, wenn `p` sein Spitzen-Pol ist (siehe [`cusp_dir`]).
+fn cusp_axis(face: &FaceGeom, p: DVec3, tol: &Tolerance) -> Option<(DVec3, DVec3)> {
+    cusp_pole(face, p, tol).map(|_| {
+        let fr = face.surface.frame();
+        (fr.origin, fr.z)
+    })
+}
+
 /// Außennormale der Fläche am Knoten und eine Bezugsrichtung `e1` in der Tangentialebene.
-/// An Polen (Kugelpole, Kegelspitze) ist die Normale `±frame.z`: Dort ordnen sich die
-/// abgehenden Kurven nach ihrem Winkel um die Achse.
+/// An Polen (Kugelpole, Kegelspitze, Spitzen-Pol des Horntorus) ist die Normale `±frame.z`:
+/// Dort ordnen sich die abgehenden Kurven nach ihrem Winkel um die Achse (am Spitzen-Pol nach
+/// dem Probepunkt von [`cusp_dir`]).
 fn node_frame(face: &FaceGeom, p: DVec3, tol: &Tolerance) -> (DVec3, DVec3) {
     let sgn = if face.same_sense { 1.0 } else { -1.0 };
+    // Spitzen-Pol: Die Seite folgt aus `same_sense` und der Schale der Fläche, nicht aus
+    // `normal(0, π) · z = sin π` (Rundung, Vorzeichen zufällig).
+    if let Some(pv) = cusp_pole(face, p, tol) {
+        let n = face.surface.frame().z * (cusp_side(face, pv) * sgn);
+        return (n, n.any_orthonormal_vector());
+    }
     let pole = face
         .surface
         .pole_vs()
@@ -257,6 +338,37 @@ fn node_frame(face: &FaceGeom, p: DVec3, tol: &Tolerance) -> (DVec3, DVec3) {
         }
     };
     (n, n.any_orthonormal_vector())
+}
+
+/// Nur für Tests (`tests/spindle_torus.rs`): der Rahmen `(n, e1)` von [`node_frame`].
+#[doc(hidden)]
+pub fn node_frame_for_tests(face: &FaceGeom, p: DVec3, tol: &Tolerance) -> (DVec3, DVec3) {
+    node_frame(face, p, tol)
+}
+
+/// Nur für Tests (`tests/spindle_torus.rs`): Reihenfolge der abgehenden Stücke `outgoing` am
+/// Knoten `p` nach steigendem Winkel um `n` (wie im Drehsystem von [`split_face`]), beginnend
+/// mit `outgoing[0]`.
+#[doc(hidden)]
+pub fn order_at_node_for_tests(
+    face: &FaceGeom,
+    p: DVec3,
+    outgoing: &[Seg],
+    tol: &Tolerance,
+) -> Vec<usize> {
+    let (n, e1) = node_frame(face, p, tol);
+    let cusp = cusp_axis(face, p, tol);
+    let a: Vec<f64> = outgoing
+        .iter()
+        .map(|s| angle(n, e1, out_dir(s, false, cusp, tol)))
+        .collect();
+    let mut order: Vec<usize> = (0..outgoing.len()).collect();
+    order.sort_by(|&i, &j| {
+        (a[i] - a[0])
+            .rem_euclid(TAU)
+            .total_cmp(&(a[j] - a[0]).rem_euclid(TAU))
+    });
+    order
 }
 
 fn angle(n: DVec3, e1: DVec3, t: DVec3) -> f64 {
@@ -522,12 +634,16 @@ pub fn split_face(
         out_of[h.from].push(i);
     }
     let frames: Vec<(DVec3, DVec3)> = nodes.iter().map(|p| node_frame(face, *p, tol)).collect();
+    // Spitzen-Pole: Dort ersetzt der Probepunkt die Tangente (siehe `cusp_dir`).
+    let cusps: Vec<Option<(DVec3, DVec3)>> =
+        nodes.iter().map(|p| cusp_axis(face, *p, tol)).collect();
 
     // Nachfolger jeder Halbkante über das Drehsystem
     let mut next = vec![usize::MAX; hes.len()];
     for (h, he) in hes.iter().enumerate() {
         let (n, e1) = frames[he.to];
-        let ang_twin = angle(n, e1, -he.seg.tangent_at(1.0));
+        let cusp = cusps[he.to];
+        let ang_twin = angle(n, e1, out_dir(&he.seg, true, cusp, tol));
         // Krümmung der Gegenrichtung (rückwärts über `he` vom Knoten weg)
         let k_twin = turn(n, &he.seg.reversed(), 0.0);
         // Bestes Stück: kleinster Winkelabstand `d`; bei gleichem Winkel (tangential
@@ -536,7 +652,7 @@ pub fn split_face(
         let mut best: Option<(usize, f64, Turn)> = None;
         let mut tie = false;
         for &o in &out_of[he.to] {
-            let ang_o = angle(n, e1, hes[o].seg.tangent_at(0.0));
+            let ang_o = angle(n, e1, out_dir(&hes[o].seg, false, cusp, tol));
             let k_o = turn(n, &hes[o].seg, 0.0);
             let mut d = (ang_twin - ang_o).rem_euclid(TAU);
             // Richtung der Gegenkante: Die Gegenkante selbst kommt erst nach einer vollen

@@ -1,4 +1,5 @@
 use crate::camera::OrbitCamera;
+use crate::pick_bvh::{EdgeBoxes, PickBvh};
 use crate::stroke::{Cuts, SLICE_EPS};
 use glam::{Vec2, Vec3};
 use planora_kernel::{Edge, Face, Id};
@@ -17,12 +18,12 @@ pub struct EdgeHit {
     pub pixel_distance: f32,
 }
 
-fn to_vec3(p: DVec3) -> Vec3 {
+pub(crate) fn to_vec3(p: DVec3) -> Vec3 {
     Vec3::new(p.x as f32, p.y as f32, p.z as f32)
 }
 
 /// Möller–Trumbore, beidseitig. Liefert die Strahllänge bis zum Treffer.
-fn ray_triangle(o: Vec3, d: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<f32> {
+pub(crate) fn ray_triangle(o: Vec3, d: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<f32> {
     let e1 = b - a;
     let e2 = c - a;
     let p = d.cross(e2);
@@ -73,6 +74,15 @@ pub fn pick_face(mesh: &Mesh, origin: Vec3, dir: Vec3) -> Option<FaceHit> {
         }
     }
     best
+}
+
+/// Wie [`pick_face`], aber über den Suchbaum `index` ([`PickBvh::build`] für dasselbe Netz): Gleiche
+/// Fläche und bitgleicher Abstand, bei Gleichstand das Dreieck, das in `pick_face` zuerst käme.
+/// `pick_face` bleibt die Vergleichsimplementierung.
+pub fn pick_face_indexed(mesh: &Mesh, index: &PickBvh, origin: Vec3, dir: Vec3) -> Option<FaceHit> {
+    let (range, distance) = index.nearest(origin, dir)?;
+    let face = mesh.face_ranges.get(range as usize)?.face;
+    Some(FaceHit { face, distance })
 }
 
 fn closest_on_segment(p: Vec2, a: Vec2, b: Vec2) -> (Vec2, f32) {
@@ -164,6 +174,46 @@ pub fn pick_edge_sliced(
     occluder: Option<f32>,
     cuts: Cuts,
 ) -> Option<EdgeHit> {
+    pick_edge_impl(mesh, None, camera, viewport, cursor, max_px, occluder, cuts)
+}
+
+/// Wie [`pick_edge_sliced`], aber Linien, deren Hüllbox ([`EdgeBoxes::build`] für dasselbe Netz)
+/// weiter als `max_px` vom Zeiger abgebildet wird, werden gar nicht erst gerechnet. Gleiches
+/// Ergebnis wie ohne Vorfilter.
+#[allow(clippy::too_many_arguments)]
+pub fn pick_edge_boxed(
+    mesh: &Mesh,
+    boxes: &EdgeBoxes,
+    camera: &OrbitCamera,
+    viewport: Vec2,
+    cursor: Vec2,
+    max_px: f32,
+    occluder: Option<f32>,
+    cuts: Cuts,
+) -> Option<EdgeHit> {
+    pick_edge_impl(
+        mesh,
+        Some(boxes),
+        camera,
+        viewport,
+        cursor,
+        max_px,
+        occluder,
+        cuts,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pick_edge_impl(
+    mesh: &Mesh,
+    boxes: Option<&EdgeBoxes>,
+    camera: &OrbitCamera,
+    viewport: Vec2,
+    cursor: Vec2,
+    max_px: f32,
+    occluder: Option<f32>,
+    cuts: Cuts,
+) -> Option<EdgeHit> {
     if !(viewport.x >= 1.0 && viewport.y >= 1.0 && viewport.is_finite() && cursor.is_finite()) {
         return None;
     }
@@ -173,8 +223,12 @@ pub fn pick_edge_sliced(
         1.0 - 2.0 * cursor.y / viewport.y,
     );
     let (ray_origin, ray_dir) = camera.ray(ndc);
+    let view_proj = camera.view_proj();
     let mut best: Option<EdgeHit> = None;
-    for line in &mesh.edge_lines {
+    for (li, line) in mesh.edge_lines.iter().enumerate() {
+        if boxes.is_some_and(|b| b.rejects(li, &view_proj, viewport, cursor, max_px)) {
+            continue;
+        }
         for seg in line.points.windows(2) {
             let Some((da, db)) = keep_segment(cuts, seg[0], seg[1]) else {
                 continue;
@@ -352,6 +406,47 @@ pub fn pick_vertex_sliced(
     occluder: Option<f32>,
     cuts: Cuts,
 ) -> Option<(usize, Id<Edge>, bool)> {
+    pick_vertex_impl(
+        meshes.iter().map(|&(body, mesh)| (body, mesh, None)),
+        camera,
+        viewport,
+        cursor,
+        max_px,
+        occluder,
+        cuts,
+    )
+}
+
+/// Wie [`pick_vertex_sliced`], mit dem Vorfilter [`EdgeBoxes`] je Netz (gleiches Ergebnis).
+pub fn pick_vertex_boxed(
+    meshes: &[(usize, &Mesh, &EdgeBoxes)],
+    camera: &OrbitCamera,
+    viewport: Vec2,
+    cursor: Vec2,
+    max_px: f32,
+    occluder: Option<f32>,
+    cuts: Cuts,
+) -> Option<(usize, Id<Edge>, bool)> {
+    pick_vertex_impl(
+        meshes.iter().map(|&(body, mesh, b)| (body, mesh, Some(b))),
+        camera,
+        viewport,
+        cursor,
+        max_px,
+        occluder,
+        cuts,
+    )
+}
+
+fn pick_vertex_impl<'a>(
+    meshes: impl Iterator<Item = (usize, &'a Mesh, Option<&'a EdgeBoxes>)>,
+    camera: &OrbitCamera,
+    viewport: Vec2,
+    cursor: Vec2,
+    max_px: f32,
+    occluder: Option<f32>,
+    cuts: Cuts,
+) -> Option<(usize, Id<Edge>, bool)> {
     if !(viewport.x >= 1.0 && viewport.y >= 1.0 && viewport.is_finite() && cursor.is_finite()) {
         return None;
     }
@@ -362,8 +457,12 @@ pub fn pick_vertex_sliced(
     let (ray_origin, ray_dir) = camera.ray(ndc);
     // Bester Treffer: Körper, Kante, Ende und Abstand in Pixeln.
     let mut best: Option<(usize, Id<Edge>, bool, f32)> = None;
-    for &(body, mesh) in meshes {
-        for line in &mesh.edge_lines {
+    let view_proj = camera.view_proj();
+    for (body, mesh, boxes) in meshes {
+        for (li, line) in mesh.edge_lines.iter().enumerate() {
+            if boxes.is_some_and(|b| b.rejects(li, &view_proj, viewport, cursor, max_px)) {
+                continue;
+            }
             let (Some(first), Some(last)) = (line.points.first(), line.points.last()) else {
                 continue;
             };

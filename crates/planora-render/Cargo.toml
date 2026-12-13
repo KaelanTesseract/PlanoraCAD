@@ -23,6 +23,10 @@ egui.workspace = true
 egui-wgpu.workspace = true
 pollster = "1"
 
+# Prüft, ob ein Prozess noch läuft (Aufräumen alter Temp-Dateien); gleiche Version wie in planora-app.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
 [dev-dependencies]
 naga = { version = "30", features = ["wgsl-in"] }
 

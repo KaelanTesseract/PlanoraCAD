@@ -7,8 +7,11 @@ use planora_render::BodyRange;
 use planora_render::analysis::{
     ANALYSIS_GAUSS, ANALYSIS_MIN_RADIUS, ANALYSIS_PRINCIPAL_MAX, ANALYSIS_PRINCIPAL_MIN,
     ANALYSIS_ZEBRA, AnalysisParams, AnalysisVertex, CurvatureLook, CurvatureMode, StripeDirection,
-    StripeFrame, ZebraLook, analysis_shader_source, exact_normals_supported, face_draw_ranges,
+    StripeFrame, ZebraLook, analysis_group_source, exact_normals_supported, face_draw_ranges,
     gauss_factor,
+};
+use planora_render::analysis::{
+    ANALYSIS_GROUPS, ANALYSIS_KINDS, AnalysisGroup, next_analysis_group,
 };
 use planora_render::gpu::{
     ANALYSIS_ATTRIBUTES, Upload, analysed_for_paint, face_ranges_for, upload_plan,
@@ -66,10 +69,13 @@ fn analysis_attributes_match_vs_analysis() {
         assert_eq!(attr.format, format, "format of location {location}");
     }
 
-    // Beide Varianten des Shaders haben dieselben Eingänge.
-    for exact in [true, false] {
-        let module = naga::front::wgsl::parse_str(&analysis_shader_source(exact))
-            .unwrap_or_else(|e| panic!("WGSL must parse: {e}"));
+    // Alle Gruppen und beide Flächenmodule haben dieselben Eingänge.
+    for (group, exact) in AnalysisGroup::ALL
+        .into_iter()
+        .flat_map(|g| [(g, true), (g, false)])
+    {
+        let module = naga::front::wgsl::parse_str(&analysis_group_source(group, exact))
+            .unwrap_or_else(|e| panic!("WGSL of {group:?} must parse: {e}"));
         let vs = module
             .entry_points
             .iter()
@@ -93,7 +99,7 @@ fn analysis_attributes_match_vs_analysis() {
             .iter()
             .map(|a| (a.shader_location, wgpu_input(a.format)))
             .collect();
-        assert_eq!(inputs, attributes, "exact = {exact}");
+        assert_eq!(inputs, attributes, "{group:?}, exact = {exact}");
     }
 }
 
@@ -232,4 +238,55 @@ fn curvature_params_layout() {
     assert_eq!(zebra.mode, [ANALYSIS_ZEBRA, 1.0, 12.0, 0.5]);
     assert_eq!(zebra.flags, [1.0, 0.0, 0.0, 0.0]);
     assert_eq!(zebra.eye, [1.0, 2.0, 3.0, 1.0]);
+}
+
+/// TP 10 Rest Task 4: Arten (Modusstufen wie `p.mode.x`) und ihre Pipeline-Gruppen.
+#[test]
+fn kinds_map_to_groups() {
+    assert_eq!(ANALYSIS_KINDS, 7);
+    assert_eq!(ANALYSIS_GROUPS, 4);
+    let groups: Vec<AnalysisGroup> = (0..ANALYSIS_KINDS as u32)
+        .map(AnalysisGroup::of_kind)
+        .collect();
+    use AnalysisGroup::{Access, Curvature, Draft, Zebra};
+    assert_eq!(
+        groups,
+        [
+            Zebra, Curvature, Curvature, Curvature, Curvature, Draft, Access
+        ]
+    );
+    // Wie die Schwellen des Shaders (`p.mode.x < 0.5` usw.).
+    assert_eq!(AnalysisGroup::of_mode(ANALYSIS_ZEBRA), Zebra);
+    assert_eq!(AnalysisGroup::of_mode(ANALYSIS_GAUSS), Curvature);
+    assert_eq!(AnalysisGroup::of_mode(ANALYSIS_MIN_RADIUS), Curvature);
+    assert_eq!(AnalysisGroup::of_mode(5.0), Draft);
+    assert_eq!(AnalysisGroup::of_mode(6.0), Access);
+    // Unbekannte Stufen zeichnet die Krümmungsgruppe grau.
+    assert_eq!(AnalysisGroup::of_mode(7.0), Curvature);
+    for (i, group) in AnalysisGroup::ALL.into_iter().enumerate() {
+        assert_eq!(group.index(), i);
+    }
+}
+
+/// TP 10 Rest Task 4 (R1): erst die Gruppen der gewünschten Arten, dann Zebra,
+/// Zugänglichkeit, Entformschräge, Krümmung; Fertiges nie zweimal.
+#[test]
+fn build_order_prefers_wanted_kinds() {
+    use AnalysisGroup::{Access, Curvature, Draft, Zebra};
+    let none = [false; ANALYSIS_GROUPS];
+    assert_eq!(next_analysis_group(&[], &none), Some(Zebra));
+    assert_eq!(next_analysis_group(&[5], &none), Some(Draft));
+    assert_eq!(next_analysis_group(&[3, 6], &none), Some(Curvature));
+    let mut built = none;
+    let mut order = Vec::new();
+    while let Some(group) = next_analysis_group(&[5], &built) {
+        order.push(group);
+        built[group.index()] = true;
+    }
+    assert_eq!(order, [Draft, Zebra, Access, Curvature]);
+    let mut built = none;
+    built[Zebra.index()] = true;
+    assert_eq!(next_analysis_group(&[0, 2], &built), Some(Curvature));
+    assert_eq!(next_analysis_group(&[0], &built), Some(Access));
+    assert_eq!(next_analysis_group(&[], &[true; ANALYSIS_GROUPS]), None);
 }

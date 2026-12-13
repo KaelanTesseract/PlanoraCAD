@@ -44,7 +44,7 @@ pub use section::{
 pub use seg::{Seg, reverse_loop};
 pub use select::{Piece, Side, select_piece};
 pub use sew::sew;
-pub use split::{Region, split_face};
+pub use split::{Region, node_frame_for_tests, order_at_node_for_tests, split_face};
 pub use surfsurf::{SurfaceIntersection, intersect_surfaces, surface_label, surface_name};
 pub use uv::{
     Containment, FaceGeom, face_geom, face_polys, loop_points, oriented_area, point_in_face,

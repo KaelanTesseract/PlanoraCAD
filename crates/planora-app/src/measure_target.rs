@@ -16,7 +16,7 @@ use planora_kernel::{Curve, Edge, Id, ProfileLoop, Segment, Solid, Surface, segm
 use planora_math::{DVec2, DVec3, Frame, TAU, Tolerance};
 use planora_measure::{Element, SectionContour, rings_contain};
 use planora_mesh::Mesh;
-use planora_render::{EdgeRef, FaceRef, Pick, PlaneRect, edges_near, pick_edge_sliced};
+use planora_render::{EdgeRef, FaceRef, Pick, PlaneRect, edges_near, pick_edge_boxed};
 use planora_sketch::ExtractedProfiles;
 use planora_sketch::model::{CurveId, PointId, Sketch};
 use std::cell::{Cell, RefCell};
@@ -461,8 +461,9 @@ fn section_edge_wins(section_px: f32, model_px: Option<f32>) -> bool {
 /// Bildabstand des Zeigers zur Modellkante `r`.
 fn model_edge_distance(state: &AppState, cursor: Vec2, viewport: Vec2, r: EdgeRef) -> Option<f32> {
     let b = state.bodies.get(r.body)?;
-    pick_edge_sliced(
+    pick_edge_boxed(
         &b.mesh,
+        &b.edge_boxes,
         &state.camera,
         viewport,
         cursor,

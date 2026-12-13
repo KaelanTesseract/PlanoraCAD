@@ -1,6 +1,6 @@
 // Zebra-Streifen (Spec Zebra, Darstellung der Streifen). Bindungsfrei: keine globalen
 // Variablen, alles kommt über die Argumente; `AnalysisParams` und `SUBSAMPLE_OFFSETS` stehen
-// davor in `analysis_params.wgsl`. So nutzen der Analyse-Shader (`analysis.wgsl`) und
+// davor in `analysis_params.wgsl`. So nutzen der Analyse-Shader (`analysis_zebra.wgsl`) und
 // die Compute-Probe der Tests (`tests/probe_stripes.wgsl`) dieselbe Formel; einen CPU-Zwilling
 // gibt es nicht.
 
@@ -59,9 +59,11 @@ fn stripe_value(r: vec3<f32>, r_dx: vec3<f32>, r_dy: vec3<f32>, w: f32, p: Analy
         return stripe_band(stripe_coordinate(r, p), w);
     }
     let h = 0.5 * w;
-    let sum = stripe_sample(r, r_dx, r_dy, SUBSAMPLE_OFFSETS[0], h, p)
-        + stripe_sample(r, r_dx, r_dy, SUBSAMPLE_OFFSETS[1], h, p)
-        + stripe_sample(r, r_dx, r_dy, SUBSAMPLE_OFFSETS[2], h, p)
-        + stripe_sample(r, r_dx, r_dy, SUBSAMPLE_OFFSETS[3], h, p);
+    // Wie `curvature_pixel`: Schleife über eine Kopie der Versätze, Summe ab 0.
+    var offsets = SUBSAMPLE_OFFSETS;
+    var sum = 0.0;
+    for (var i = 0u; i < 4u; i++) {
+        sum += stripe_sample(r, r_dx, r_dy, offsets[i], h, p);
+    }
     return 0.25 * sum;
 }

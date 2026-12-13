@@ -298,10 +298,14 @@ impl PlanoraApp {
         // Gleich zu Beginn, damit die Liste möglichst früh da ist; der Start wartet nicht darauf.
         let font_state = crate::fonts_library::start(&cc.egui_ctx);
         // Ob die Analyse (Zebra) genaue Normalen rechnet; der Dialog weist sonst darauf hin.
-        let analysis_exact = GpuScene::install(render_state, {
-            let ctx = cc.egui_ctx.clone();
-            std::sync::Arc::new(move || ctx.request_repaint())
-        });
+        let analysis_exact = GpuScene::install(
+            render_state,
+            {
+                let ctx = cc.egui_ctx.clone();
+                std::sync::Arc::new(move || ctx.request_repaint())
+            },
+            crate::RUNNING_VERSION,
+        );
         crate::build_info::set_gpu(crate::build_info::gpu_from_adapter(
             &render_state.adapter.get_info(),
         ));
@@ -3724,12 +3728,22 @@ impl eframe::App for PlanoraApp {
             crate::main_window::save(&self.ws.config_path, w);
         }
         self.projects.shutdown(EXIT_WAIT);
+        // Nach allem Speichern: Plug-ins beenden (`on-shutdown`, je Plug-in mit Frist) und die
+        // Sperren der offenen Dokumente lösen, auf beiden Wegen. Das harte Ende unten überspränge
+        // die Destruktoren, die das sonst täten; auf dem normalen Weg finden sie nichts mehr.
+        crate::exit::release(&mut self.ws);
         // Sauberes Ende: der Laufmarker geht (ein Absturz lässt ihn liegen).
         if let Some(marker) = self.run_marker.take() {
             marker.finish();
         }
         // Was nach einem Schreibfehler noch im Speicher wartet, kommt jetzt in die Datei.
         crate::diag::flush();
+        // Steckt der Hintergrund-Faden noch im Kaltbau der Analyse-Pipelines, endet das Programm
+        // hier sofort (alles ist gespeichert); sonst wartete der Abbau bis zu einer Minute auf
+        // den Treiber.
+        crate::exit::finish(planora_render::prepare_exit(), |code| {
+            crate::exit::hard_exit(code)
+        });
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {

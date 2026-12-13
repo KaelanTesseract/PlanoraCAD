@@ -19,7 +19,7 @@ use planora_mesh::{
 };
 use planora_render::{
     BodyStyle, EdgeRef, FaceRef, Highlight, OrbitCamera, Palette, Pick, PlaneRect, Ray, SceneData,
-    build_scene_styled, pick_edge_sliced, pick_face, pick_plane, pick_vertex_sliced,
+    build_scene_styled, pick_edge_boxed, pick_face_indexed, pick_plane, pick_vertex_boxed,
 };
 use planora_sketch::constraint::ConstraintKind;
 use planora_sketch::helpers::Included;
@@ -201,6 +201,10 @@ pub struct Body {
     /// Flächenmarken unverändert.
     pub stamp: u64,
     pub mesh: Mesh,
+    /// Suchbaum der Dreiecke und Hüllboxen der Kanten für die Auswahl (aus `mesh`); bei gleichem
+    /// [`Body::stamp`] geteilt mit dem alten Körper.
+    pub pick_index: Arc<planora_render::PickBvh>,
+    pub edge_boxes: Arc<planora_render::EdgeBoxes>,
     pub mass: MassProperties,
     /// Achsenparallele Hülle `(min, max)` in Millimetern, aus dem Netz (Zeichnen, Bildausschnitt,
     /// Auswahl). Position und Abmessungen nehmen [`AppState::body_extent`].
@@ -1572,16 +1576,18 @@ impl AppState {
             .retain(|id, _| self.document.mesh(*id).is_some());
         // Unveränderte Körper (gleiche Quelle, gleicher Stempel) behalten ihren geteilten exakten
         // Körper: Zwischenspeicher, die an seiner Identität hängen, gelten weiter.
-        let kept: std::collections::HashMap<BodyRef, (u64, &Arc<Solid>)> = self
+        let kept: std::collections::HashMap<BodyRef, (u64, &Body)> = self
             .bodies
             .iter()
-            .map(|b| (b.source, (b.stamp, &b.solid)))
+            .map(|b| (b.source, (b.stamp, b)))
             .collect();
         for b in &mut bodies {
-            if let Some(&(stamp, solid)) = kept.get(&b.source)
+            if let Some(&(stamp, old)) = kept.get(&b.source)
                 && stamp == b.stamp
             {
-                b.solid = Arc::clone(solid);
+                b.solid = Arc::clone(&old.solid);
+                b.pick_index = Arc::clone(&old.pick_index);
+                b.edge_boxes = Arc::clone(&old.edge_boxes);
             }
         }
         drop(kept);
@@ -3208,6 +3214,8 @@ impl AppState {
         let exact_bounds = exact_bounds(&solid, &mesh.positions, &self.kernel.tolerance);
         let mesh_inexact = !mesh.inexact_faces.is_empty() || !is_watertight(&mesh, WATERTIGHT_EPS);
         let stamp = body_stamp(&mesh, &solid);
+        let pick_index = Arc::new(planora_render::PickBvh::build(&mesh));
+        let edge_boxes = Arc::new(planora_render::EdgeBoxes::build(&mesh));
         Ok(Body {
             name,
             kind,
@@ -3215,6 +3223,8 @@ impl AppState {
             solid: Arc::new(solid),
             stamp,
             mesh,
+            pick_index,
+            edge_boxes,
             mass,
             bounds,
             exact_bounds,
@@ -3667,8 +3677,9 @@ impl AppState {
                 .filter(|(j, _)| !self.is_body_hidden(*j))
         };
         if filter.vertices {
-            let meshes: Vec<(usize, &Mesh)> = shown().map(|(j, b)| (j, &b.mesh)).collect();
-            if let Some((body, edge, end)) = pick_vertex_sliced(
+            let meshes: Vec<(usize, &Mesh, &planora_render::EdgeBoxes)> =
+                shown().map(|(j, b)| (j, &b.mesh, &*b.edge_boxes)).collect();
+            if let Some((body, edge, end)) = pick_vertex_boxed(
                 &meshes,
                 &self.camera,
                 viewport,
@@ -3682,8 +3693,9 @@ impl AppState {
         }
         let mut best_edge: Option<(usize, planora_render::EdgeHit)> = None;
         for (body, b) in shown().filter(|_| filter.edges) {
-            if let Some(hit) = pick_edge_sliced(
+            if let Some(hit) = pick_edge_boxed(
                 &b.mesh,
+                &b.edge_boxes,
                 &self.camera,
                 viewport,
                 cursor,
@@ -4011,7 +4023,7 @@ impl AppState {
             if self.is_body_hidden(body) {
                 continue;
             }
-            if let Some(mut hit) = pick_face(&b.mesh, start, dir) {
+            if let Some(mut hit) = pick_face_indexed(&b.mesh, &b.pick_index, start, dir) {
                 hit.distance += skip;
                 let at = (origin + dir * hit.distance).as_dvec3();
                 if cuts.cuts(at) {
@@ -6810,7 +6822,7 @@ pub(crate) fn body_stamp(mesh: &Mesh, solid: &Solid) -> u64 {
 }
 
 /// Bitmuster-Hash des Körpernetzes (Positionen, Indizes, FaceRanges mit Flächen-Id, Kanten-Ids
-/// der edge_lines). Gleich ⇔ Geometrie und Nummerierung unverändert (bis auf Hash-Kollision).
+/// und Punkte der edge_lines). Gleich ⇔ Geometrie und Nummerierung unverändert (bis auf Hash-Kollision).
 pub(crate) fn mesh_stamp(mesh: &Mesh) -> u64 {
     let mut h = StampHasher::new();
     // Längen vorweg, damit sich Abschnitte nicht gegeneinander verschieben können.
@@ -6831,8 +6843,16 @@ pub(crate) fn mesh_stamp(mesh: &Mesh) -> u64 {
         h.word(r.face.index() as u64);
         h.word(u64::from(r.first_index) | (u64::from(r.index_count) << 32));
     }
+    // Auch die Punkte der Kantenlinien: An ihnen hängen die Hüllboxen der Kanten
+    // (`EdgeBoxes`), die bei gleichem Stempel geteilt werden. Kosten O(Punkte).
     for e in &mesh.edge_lines {
         h.word(e.edge.index() as u64);
+        h.word(e.points.len() as u64);
+        for p in &e.points {
+            h.word(p.x.to_bits());
+            h.word(p.y.to_bits());
+            h.word(p.z.to_bits());
+        }
     }
     h.finish()
 }
@@ -7560,5 +7580,21 @@ mod stamp_tests {
         );
         solid.faces[f].tag = None;
         assert_ne!(before, body_stamp(&mesh, &solid), "missing tag differs");
+    }
+
+    /// Schlussprüfung M5-1: Ändern sich nur die Punkte einer Kantenlinie (Dreiecke gleich),
+    /// ändert sich der Stempel; sonst teilte der neue Körper die Hüllboxen des alten.
+    #[test]
+    fn edge_line_points_change_the_stamp() {
+        let tol = planora_math::Tolerance::default();
+        let solid = planora_kernel::primitives::make_box(DVec3::splat(10.0), &tol).unwrap();
+        let mut mesh = tessellate(&solid, &TessellationOptions::default()).unwrap();
+        let before = mesh_stamp(&mesh);
+        mesh.edge_lines[0].points[0].x += 0.5;
+        assert_ne!(before, mesh_stamp(&mesh), "a moved edge point");
+        mesh.edge_lines[0].points[0].x -= 0.5;
+        assert_eq!(before, mesh_stamp(&mesh), "back to the same stamp");
+        mesh.edge_lines[0].points.push(DVec3::ZERO);
+        assert_ne!(before, mesh_stamp(&mesh), "an extra edge point");
     }
 }

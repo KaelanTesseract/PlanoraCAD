@@ -1,6 +1,6 @@
 // Gemeinsame Teile der Ansicht (`shader.wgsl`) und der Analyse (`analysis.wgsl`): Uniforms der
 // Kamera, Slice, Querschnitt und Beleuchtung der Körper. Wird beiden Quellen vorangestellt
-// (`gpu::viewport_shader_source`, `analysis::analysis_shader_source`), damit beide Wege
+// (`gpu::viewport_shader_source`, `analysis::analysis_group_source`), damit beide Wege
 // dieselben Bildpunkte verwerfen und gleich beleuchten.
 
 struct Uniforms {

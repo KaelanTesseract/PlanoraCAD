@@ -140,6 +140,8 @@ mod drawing_units;
 mod drawings_english;
 #[path = "exchange_infra.rs"]
 mod exchange_infra;
+#[path = "exit_during_build.rs"]
+mod exit_during_build;
 #[path = "export_dialog.rs"]
 mod export_dialog;
 #[path = "export_dimensions.rs"]

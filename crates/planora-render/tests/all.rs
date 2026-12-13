@@ -16,6 +16,8 @@ mod access_gpu;
 mod analysis_gpu;
 #[path = "analysis_pipeline.rs"]
 mod analysis_pipeline;
+#[path = "analysis_reference.rs"]
+mod analysis_reference;
 #[path = "analysis_scene.rs"]
 mod analysis_scene;
 #[path = "analysis_shader.rs"]
@@ -60,6 +62,8 @@ mod stroke;
 mod viewcube_regions;
 #[path = "world_stroke.rs"]
 mod world_stroke;
+#[path = "world_stroke_gpu_timing.rs"]
+mod world_stroke_gpu_timing;
 #[path = "zebra_stripes.rs"]
 mod zebra_stripes;
 // --- END Testliste ---

@@ -76,9 +76,11 @@ fn draft_pixel(face: u32, uv: vec2<f32>, world: vec3<f32>, n: vec3<f32>, fallbac
     if p.flags.x < 0.5 {
         return draft_rgb(draft_angle(n, p), p);
     }
-    let sum = draft_sample(face, uv, world, fallback, uv_dx, uv_dy, w_dx, w_dy, SUBSAMPLE_OFFSETS[0], p)
-        + draft_sample(face, uv, world, fallback, uv_dx, uv_dy, w_dx, w_dy, SUBSAMPLE_OFFSETS[1], p)
-        + draft_sample(face, uv, world, fallback, uv_dx, uv_dy, w_dx, w_dy, SUBSAMPLE_OFFSETS[2], p)
-        + draft_sample(face, uv, world, fallback, uv_dx, uv_dy, w_dx, w_dy, SUBSAMPLE_OFFSETS[3], p);
+    // Wie `curvature_pixel`: Schleife über eine Kopie der Versätze, Summe ab 0.
+    var offsets = SUBSAMPLE_OFFSETS;
+    var sum = vec3<f32>(0.0);
+    for (var i = 0u; i < 4u; i++) {
+        sum += draft_sample(face, uv, world, fallback, uv_dx, uv_dy, w_dx, w_dy, offsets[i], p);
+    }
     return 0.25 * sum;
 }

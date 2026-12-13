@@ -71,9 +71,15 @@ crc32fast = "=1.5.5"
 
 # Windows-Version über RtlGetVersion, Rücksprungadressen im Absturzbericht (crash_addr), Install-Modus
 # aus der Registry, Start des Installers (install_mode, update_install) und Sprachen der
-# Oberfläche von Windows (system_language; windows-sys ist über andere Pakete ohnehin im Baum).
+# Oberfläche von Windows (system_language; windows-sys ist über andere Pakete ohnehin im Baum),
+# sofortiges Programmende mitten im Kaltbau (exit.rs, TerminateProcess).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "=0.61.2", features = ["Wdk_System_SystemServices", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Globalization", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "=0.61.2", features = ["Wdk_System_SystemServices", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Globalization", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+# Sofortiges Programmende mitten im Kaltbau (exit.rs, `_exit`). libc ist über andere Pakete
+# ohnehin im Baum (MIT OR Apache-2.0), Version wie in Cargo.lock.
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.191"
 
 [dev-dependencies]
 # Zeichentabellen der Schriftdateien lesen (Zeichentest in tests/fonts.rs); skrifa zieht egui ohnehin.

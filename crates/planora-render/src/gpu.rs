@@ -3,9 +3,10 @@ use crate::access_map::{
     access_map_size, access_texture_view, create_access_texture, create_access_texture_checked,
 };
 use crate::analysis::{
-    AnalysisData, AnalysisLimits, AnalysisParams, AnalysisVertex, MAX_ANALYSIS_SLOTS, UploadReport,
-    VERTEX_EVAL_WIDTH, VertexEval, analysis_shader_source, exact_from, face_draw_ranges,
-    plan_upload,
+    ANALYSIS_GROUPS, AnalysisBodyDraw, AnalysisData, AnalysisGroup, AnalysisLimits, AnalysisParams,
+    AnalysisVertex, MAX_ANALYSIS_SLOTS, UploadReport, VERTEX_EVAL_WIDTH, VertexEval,
+    analysis_body_draws, analysis_group_source, exact_from, face_draw_ranges, kind_of_mode,
+    next_analysis_group, plan_upload,
 };
 use crate::canvas::{CanvasDraw, CanvasGpu, CanvasTexture};
 use crate::cap::{BodyRange, CapVertex, cap_vertices};
@@ -17,7 +18,7 @@ use bytemuck::{Pod, Zeroable};
 use egui_wgpu::wgpu::util::DeviceExt as _;
 use egui_wgpu::{self, wgpu};
 use std::ops::Range;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -473,14 +474,16 @@ struct AnalysisGpu {
     /// Zahl der Eckpunkte im Puffer: nur bei gleicher Zahl schreibt `VerticesOnly` hinein.
     vertex_count: usize,
     index_buffer: wgpu::Buffer,
-    index_count: u32,
     /// Speicherpuffer der Flächenauswertung (nur bei `exact`), für neue Bind-Gruppen.
     storage_buffers: Vec<wgpu::Buffer>,
     /// Eckenwerte des Rückfalls (nur ohne `exact`), für neue Bind-Gruppen.
     vertex_evals: Option<wgpu::TextureView>,
     bind_group: wgpu::BindGroup,
-    /// Körperindizes, die die Analyse zeichnet (der normale Flächenweg lässt sie aus).
+    /// Hochgeladene Körperindizes (in Pufferreihenfolge).
     bodies: Vec<usize>,
+    /// Je Körper Indexbereich und Platz ([`analysis_body_draws`]): danach wählt jedes Bild die
+    /// Pipeline-Gruppe aus dem Modus des Platzes.
+    body_draws: Vec<AnalysisBodyDraw>,
 }
 
 /// Tiefenkarten der Zugänglichkeit: `size × size × layers` ([`access_texture_layers`]).
@@ -610,25 +613,38 @@ struct Uniforms {
 /// Ein Bild wollte eine Analyse zeichnen, deren Pipeline noch im Hintergrund entsteht.
 static ANALYSIS_WAITING: AtomicBool = AtomicBool::new(false);
 
-/// Der Hintergrund-Bau der Analyse-Pipeline ist gescheitert (Fehler der Grafikkarte, Panik oder
-/// kein Faden): die Analyse ist auf dieser Grafikkarte nicht verfügbar.
+/// Eine gewünschte Analyseart ist nicht verfügbar: der Bau ihrer Gruppe ist gescheitert (Fehler
+/// der Grafikkarte, Panik oder kein Faden). Setzt jedes Bild aus den gewünschten Arten und
+/// [`ANALYSIS_GROUPS_FAILED`] neu, der Faden beim Scheitern einer gewünschten Gruppe.
 static ANALYSIS_FAILED: AtomicBool = AtomicBool::new(false);
+
+/// Gruppen, deren Bau gescheitert ist (Bitmaske, [`group_bit`]); die übrigen baut der Faden
+/// weiter.
+static ANALYSIS_GROUPS_FAILED: AtomicU8 = AtomicU8::new(0);
 
 /// Wartet die Analyse gerade auf ihre Pipeline? Die App zeigt dann einen Hinweis.
 pub fn analysis_pipeline_waiting() -> bool {
     ANALYSIS_WAITING.load(Ordering::Relaxed)
 }
 
-/// Ist der Bau der Analyse-Pipeline gescheitert? Die App zeigt dann „nicht verfügbar“.
+/// Ist der Bau der Gruppe einer gewünschten Analyseart gescheitert? Die App zeigt dann „nicht
+/// verfügbar“. Eine gescheiterte Gruppe, die gerade keiner will, zählt nicht.
 pub fn analysis_pipeline_failed() -> bool {
-    ANALYSIS_FAILED.load(Ordering::Relaxed)
+    ANALYSIS_FAILED.load(Ordering::SeqCst)
 }
 
-/// Merkt den gescheiterten Bau: nicht mehr „wartet“, sondern „fehlgeschlagen“.
-fn mark_analysis_failed(reason: &str) {
+/// Merkt die gescheiterten Gruppen `groups` (Bitmaske). `wanted`: Gruppen der gewünschten Arten;
+/// ist eine davon gescheitert, „fehlgeschlagen“. „Wartet“ endet, wenn keine gewünschte Gruppe
+/// mehr offen ist (fertig oder gescheitert).
+fn mark_groups_failed(groups: u8, wanted: u8, reason: &str) {
     crate::protokoll::warn(&format!("analysis pipelines not available: {reason}"));
-    ANALYSIS_FAILED.store(true, Ordering::Relaxed);
-    ANALYSIS_WAITING.store(false, Ordering::Relaxed);
+    let failed = ANALYSIS_GROUPS_FAILED.fetch_or(groups, Ordering::SeqCst) | groups;
+    if wanted & failed != 0 {
+        ANALYSIS_FAILED.store(true, Ordering::SeqCst);
+    }
+    if wanted & !(failed | ANALYSIS_GROUPS_READY.load(Ordering::SeqCst)) == 0 {
+        ANALYSIS_WAITING.store(false, Ordering::SeqCst);
+    }
 }
 
 /// Absichtlicher Fehler im Hintergrund-Bau (nur Tests, [`GpuScene::inject_analysis_fault`]).
@@ -639,6 +655,8 @@ pub enum AnalysisBuildFault {
     InvalidShader,
     /// Der Bau bricht mit einer Panik ab.
     Panic,
+    /// Nur der Bau dieser Gruppe bricht mit einer Panik ab; die übrigen gelingen.
+    PanicInGroup(AnalysisGroup),
 }
 
 /// Neuzeichnen anfordern, wenn der Hintergrund-Bau endet (fertig oder gescheitert).
@@ -681,6 +699,78 @@ pub struct PipelineCacheFile {
     path: std::path::PathBuf,
     /// Inhalt der Datei beim Öffnen; unverändert wird nicht neu geschrieben.
     loaded: Option<Vec<u8>>,
+    /// Programmversion, an die der Cache gebunden ist (Datei `<Schlüssel>.version`).
+    version: String,
+}
+
+/// Datei neben dem Cache, in der die Programmversion steht, die ihn geschrieben hat.
+fn cache_version_path(path: &std::path::Path) -> std::path::PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".version");
+    path.with_file_name(name)
+}
+
+/// Läuft der Prozess `pid` noch? Wo das nicht prüfbar ist, gilt er als laufend (dann greift nur
+/// die Stundengrenze).
+fn process_alive(pid: u32) -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{
+            CloseHandle, ERROR_INVALID_PARAMETER, GetLastError, STILL_ACTIVE,
+        };
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        // SAFETY: Das Handle wird nur hier benutzt und gleich wieder geschlossen.
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                // Nur „ungültiger Parameter“ heißt: keinen Prozess mit dieser Nummer. Andere
+                // Fehler (etwa „Zugriff verweigert“ bei einem Prozess eines anderen Nutzers)
+                // heißen, dass er läuft.
+                return GetLastError() != ERROR_INVALID_PARAMETER;
+            }
+            let mut code = 0u32;
+            let ok = GetExitCodeProcess(handle, &mut code) != 0;
+            CloseHandle(handle);
+            !ok || code == STILL_ACTIVE as u32
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::path::Path::new(&format!("/proc/{pid}")).exists()
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = pid;
+        true
+    }
+}
+
+/// Räumt in `dir` Temp-Dateien (`<Name>.<pid>.tmp`) ab, die ein abgestürzter Lauf liegen ließ:
+/// die eines nicht mehr laufenden Prozesses und alle, die älter als eine Stunde sind.
+pub fn cleanup_stale_tmp(dir: &std::path::Path, now: std::time::SystemTime) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(stem) = name.to_str().and_then(|n| n.strip_suffix(".tmp")) else {
+            continue;
+        };
+        let Some(pid) = stem.rsplit('.').next().and_then(|p| p.parse::<u32>().ok()) else {
+            continue;
+        };
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| now.duration_since(t).ok())
+            .is_some_and(|age| age > std::time::Duration::from_secs(3600));
+        if old || !process_alive(pid) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Name der Temp-Datei neben `path`, je Prozess eigen (zwei laufende Programme stören sich
@@ -705,12 +795,20 @@ impl PipelineCacheFile {
         device: &wgpu::Device,
         info: &wgpu::AdapterInfo,
         base: &std::path::Path,
+        version: &str,
     ) -> Option<Self> {
         if !device.features().contains(wgpu::Features::PIPELINE_CACHE) {
             return None;
         }
         let path = pipeline_cache_path(info, base)?;
-        let loaded = std::fs::read(&path).ok();
+        // Ein Cache anderer (oder unbekannter) Programmversion wird nicht geladen.
+        let same_version =
+            std::fs::read(cache_version_path(&path)).is_ok_and(|v| v == version.as_bytes());
+        let loaded = if same_version {
+            std::fs::read(&path).ok()
+        } else {
+            None
+        };
         let create = |data: Option<&[u8]>| {
             let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
             // SAFETY: Die Daten stammen aus unserer eigenen Datei, die nur `save` aus
@@ -745,7 +843,14 @@ impl PipelineCacheFile {
             cache,
             path,
             loaded,
+            version: version.to_owned(),
         })
+    }
+
+    /// Die beim Öffnen geladenen Daten (nur für Tests).
+    #[doc(hidden)]
+    pub fn loaded_for_tests(&self) -> Option<&[u8]> {
+        self.loaded.as_deref()
     }
 
     /// Die Daten des Caches (für Tests und [`PipelineCacheFile::save`]).
@@ -770,7 +875,10 @@ impl PipelineCacheFile {
             }
             let tmp = cache_tmp_path(&self.path, std::process::id());
             std::fs::write(&tmp, &data)?;
-            std::fs::rename(&tmp, &self.path)
+            std::fs::rename(&tmp, &self.path)?;
+            let tmp = cache_tmp_path(&cache_version_path(&self.path), std::process::id());
+            std::fs::write(&tmp, self.version.as_bytes())?;
+            std::fs::rename(&tmp, cache_version_path(&self.path))
         })();
         if let Err(e) = result {
             crate::protokoll::warn(&format!("pipeline cache not written: {e}"));
@@ -785,19 +893,224 @@ impl PipelineCacheFile {
 struct LazySource {
     shader: wgpu::ShaderModule,
     pipeline_layout: wgpu::PipelineLayout,
-    analysis_shader: wgpu::ShaderModule,
+    /// Flächenmodul der Analyse: genaue Auswertung oder Ersatz ([`analysis_group_source`]).
+    exact: bool,
+    /// Nur Tests: WGSL-Quelle für jede Gruppe statt [`analysis_group_source`]
+    /// ([`GpuScene::new_with_analysis_source`], [`AnalysisBuildFault::InvalidShader`]).
+    analysis_source_for_tests: Option<String>,
     analysis_pipeline_layout: wgpu::PipelineLayout,
     target_format: wgpu::TextureFormat,
     multisample: wgpu::MultisampleState,
 }
 
-/// Die Pipelines der Analyse: der Über-Shader mit der Flächenauswertung braucht kalt auf
-/// NVIDIA/Vulkan rund 54 s, darum entstehen sie nie im Bild ([`GpuScene::spawn_analysis_build`]).
+/// Die Pipelines der Analyse, je Gruppe eine ([`AnalysisGroup`]): mit der Flächenauswertung
+/// braucht jede kalt auf NVIDIA/Vulkan Sekunden (Krümmung über 30 s), darum entstehen sie nie
+/// im Bild, sondern nacheinander im Hintergrund ([`GpuScene::spawn_analysis_build`]). Was
+/// fehlt, ist `None`; Körper dieser Gruppen erscheinen normal.
+#[derive(Default)]
 struct AnalysisPipelines {
-    /// Analyse (Zebra): Flächen analysierter Körper mit Streifen.
-    analysis: wgpu::RenderPipeline,
-    /// Tiefendurchgang der Zugänglichkeit.
-    access_pass: AccessDepthPass,
+    /// Flächen analysierter Körper, je Gruppe ([`AnalysisGroup::index`]).
+    groups: [Option<wgpu::RenderPipeline>; ANALYSIS_GROUPS],
+    /// Tiefendurchgang der Zugänglichkeit (entsteht mit [`AnalysisGroup::Access`]).
+    access_pass: Option<AccessDepthPass>,
+}
+
+impl AnalysisPipelines {
+    /// Vorhandene Gruppen als Bitmaske ([`group_bit`]).
+    fn mask(&self) -> u8 {
+        AnalysisGroup::ALL
+            .into_iter()
+            .filter(|g| self.groups[g.index()].is_some())
+            .fold(0, |m, g| m | group_bit(g))
+    }
+
+    /// Legt eine fertige Gruppe ab.
+    fn put(&mut self, group: AnalysisGroup, built: GroupBuild) {
+        self.groups[group.index()] = Some(built.pipeline);
+        if let Some(pass) = built.access_pass {
+            self.access_pass = Some(pass);
+        }
+    }
+
+    /// Übernimmt alles, was in `from` liegt (`from` ist danach leer).
+    fn take_from(&mut self, from: &mut AnalysisPipelines) {
+        for (mine, theirs) in self.groups.iter_mut().zip(from.groups.iter_mut()) {
+            if theirs.is_some() {
+                *mine = theirs.take();
+            }
+        }
+        if from.access_pass.is_some() {
+            self.access_pass = from.access_pass.take();
+        }
+    }
+}
+
+/// Ergebnis des Baus einer Gruppe.
+struct GroupBuild {
+    pipeline: wgpu::RenderPipeline,
+    /// Nur bei [`AnalysisGroup::Access`].
+    access_pass: Option<AccessDepthPass>,
+}
+
+/// Bit der Gruppe `group` in Masken je Gruppe.
+fn group_bit(group: AnalysisGroup) -> u8 {
+    1 << group.index()
+}
+
+/// Alle Gruppen als Bitmaske.
+fn all_groups_mask() -> u8 {
+    AnalysisGroup::ALL
+        .into_iter()
+        .fold(0, |m, g| m | group_bit(g))
+}
+
+/// Analysearten (Modusstufen), die `draw` zeichnen will: je Körper der Modus seines Platzes,
+/// ohne Doppelte, in Körperreihenfolge. Ohne Körper (die App schickt dann keine Analyse) die
+/// Arten aller belegten Plätze.
+fn wanted_kinds(draw: &AnalysisDraw) -> Vec<u32> {
+    let bodies = analysis_body_draws(&draw.data);
+    let modes: Vec<f32> = if bodies.is_empty() {
+        draw.params.iter().map(|p| p.mode[0]).collect()
+    } else {
+        bodies
+            .iter()
+            .map(|b| draw.params.get(b.slot as usize).map_or(0.0, |p| p.mode[0]))
+            .collect()
+    };
+    let mut kinds = Vec::new();
+    for kind in modes.into_iter().map(kind_of_mode) {
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+    }
+    kinds
+}
+
+/// Gruppen der Arten `kinds` als Bitmaske.
+fn kinds_mask(kinds: &[u32]) -> u8 {
+    kinds
+        .iter()
+        .fold(0, |m, &k| m | group_bit(AnalysisGroup::of_kind(k)))
+}
+
+/// Bezeichnung der Pipeline einer Gruppe (Grafik-Debugger, Fehlermeldungen von wgpu).
+fn group_label(group: AnalysisGroup) -> &'static str {
+    match group {
+        AnalysisGroup::Zebra => "planora-analysis-zebra",
+        AnalysisGroup::Curvature => "planora-analysis-curvature",
+        AnalysisGroup::Draft => "planora-analysis-draft",
+        AnalysisGroup::Access => "planora-analysis-access",
+    }
+}
+
+/// Render-Pipeline der Analyse (`vs_analysis`/`fs_analysis` aus `module`): Tiefe, MSAA und Cull
+/// wie die Flächen, ohne Mischung. `constants` = Override-Konstanten des Fragment-Shaders
+/// (das Programm übergibt keine).
+#[allow(clippy::too_many_arguments)]
+fn create_analysis_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    target_format: wgpu::TextureFormat,
+    multisample: wgpu::MultisampleState,
+    constants: &[(&str, f64)],
+    cache: Option<&wgpu::PipelineCache>,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("planora-analysis"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_analysis"),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<AnalysisVertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &ANALYSIS_ATTRIBUTES,
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_analysis"),
+            targets: &[Some(target_format.into())],
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants,
+                ..Default::default()
+            },
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(face_depth_stencil()),
+        multisample,
+        multiview_mask: None,
+        cache,
+    })
+}
+
+/// Bind-Gruppe 0 der Szene: ein Uniform für Eckpunkt- und Fragment-Shader.
+fn viewport_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("planora-viewport"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }],
+    })
+}
+
+/// Layout der Analyse-Pipeline: Gruppe 0 der Szene, Gruppe 1 [`analysis_layout_entries`].
+fn analysis_pipeline_layout(
+    device: &wgpu::Device,
+    viewport: &wgpu::BindGroupLayout,
+    analysis: &wgpu::BindGroupLayout,
+) -> wgpu::PipelineLayout {
+    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("planora-analysis"),
+        bind_group_layouts: &[Some(viewport), Some(analysis)],
+        immediate_size: 0,
+    })
+}
+
+/// Nur Messungen (`pipeline_timing::cold_build_per_kind`): baut die Analyse-Pipeline genau wie
+/// das Programm (Layout, Eckpunkte, Tiefe, MSAA), aber aus `module` und mit den
+/// Override-Konstanten `constants`.
+#[doc(hidden)]
+pub fn analysis_pipeline_for_timing(
+    device: &wgpu::Device,
+    target_format: wgpu::TextureFormat,
+    exact: bool,
+    module: &wgpu::ShaderModule,
+    constants: &[(&str, f64)],
+    cache: Option<&wgpu::PipelineCache>,
+) -> wgpu::RenderPipeline {
+    let viewport = viewport_bind_group_layout(device);
+    let analysis = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("planora-analysis"),
+        entries: &analysis_layout_entries(exact),
+    });
+    let layout = analysis_pipeline_layout(device, &viewport, &analysis);
+    let multisample = wgpu::MultisampleState {
+        count: MSAA_SAMPLES,
+        ..Default::default()
+    };
+    create_analysis_pipeline(
+        device,
+        &layout,
+        module,
+        target_format,
+        multisample,
+        constants,
+        cache,
+    )
 }
 
 /// Pipelines des Querschnitts; billig, sie entstehen im ersten Bild mit Schnitt.
@@ -810,48 +1123,35 @@ struct CapPipelines {
 }
 
 impl LazySource {
-    fn build_analysis(
+    /// Baut die Pipeline der Gruppe `group` aus ihrer eigenen Quelle (das Shader-Modul entsteht
+    /// hier, im Faden des Baus); mit der Zugänglichkeit auch deren Tiefendurchgang.
+    fn build_analysis_group(
         &self,
         device: &wgpu::Device,
+        group: AnalysisGroup,
         cache_ref: Option<&wgpu::PipelineCache>,
-    ) -> AnalysisPipelines {
-        let analysis_shader = &self.analysis_shader;
-        let analysis_pipeline_layout = &self.analysis_pipeline_layout;
-        let target_format = self.target_format;
-        let multisample = self.multisample;
-        let analysis_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("planora-analysis"),
-            layout: Some(analysis_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: analysis_shader,
-                entry_point: Some("vs_analysis"),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<AnalysisVertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &ANALYSIS_ATTRIBUTES,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: analysis_shader,
-                entry_point: Some("fs_analysis"),
-                targets: &[Some(target_format.into())],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(face_depth_stencil()),
-            multisample,
-            multiview_mask: None,
-            cache: cache_ref,
+    ) -> GroupBuild {
+        let source = self
+            .analysis_source_for_tests
+            .clone()
+            .unwrap_or_else(|| analysis_group_source(group, self.exact));
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(group_label(group)),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
         });
-
-        let access_pass = AccessDepthPass::new_cached(device, cache_ref);
-        AnalysisPipelines {
-            analysis: analysis_pipeline,
+        let pipeline = create_analysis_pipeline(
+            device,
+            &self.analysis_pipeline_layout,
+            &module,
+            self.target_format,
+            self.multisample,
+            &[],
+            cache_ref,
+        );
+        let access_pass = (group == AnalysisGroup::Access)
+            .then(|| AccessDepthPass::new_cached(device, cache_ref));
+        GroupBuild {
+            pipeline,
             access_pass,
         }
     }
@@ -980,14 +1280,29 @@ pub struct GpuScene {
     /// Was die späten Pipelines zum Bauen brauchen, und sie selbst (erst ab dem ersten Bild mit
     /// Analyse oder Schnitt, [`GpuScene::ensure_caps`], [`GpuScene::spawn_analysis_build`]).
     lazy_source: LazySource,
-    /// Fertige Analyse-Pipelines, aus dem Hintergrund übernommen ([`GpuScene::poll_analysis`]).
-    analysis_pipelines: Option<AnalysisPipelines>,
-    /// Übergabe vom Hintergrund-Faden an das nächste Bild.
-    analysis_slot: Arc<Mutex<Option<AnalysisPipelines>>>,
+    /// Fertige Analyse-Pipelines je Gruppe, aus dem Hintergrund übernommen
+    /// ([`GpuScene::poll_analysis`]).
+    analysis_pipelines: AnalysisPipelines,
+    /// Übergabe vom Hintergrund-Faden an das nächste Bild (je fertiger Gruppe sofort).
+    analysis_slot: Arc<Mutex<AnalysisPipelines>>,
+    /// Gewünschte Analysearten des letzten Bildes ([`GpuScene::prefer_analysis_kinds`]): der
+    /// Faden baut ihre Gruppen zuerst.
+    analysis_preferred: Arc<Mutex<Vec<u32>>>,
+    /// Dieses Bild: Indexbereiche des Analysepuffers je Gruppe, deren Pipeline da ist.
+    analysis_plan: Vec<(AnalysisGroup, Range<u32>)>,
+    /// Dieses Bild: Körper, die die Analyse zeichnet (der normale Flächenweg lässt sie aus);
+    /// Körper einer noch fehlenden Gruppe erscheinen normal.
+    analysis_painted: Vec<usize>,
     /// Der Hintergrund-Bau läuft, ist fertig oder gescheitert (nur einmal starten).
     analysis_build_started: bool,
     /// Nur Tests: der Hintergrund-Bau bricht mit einer Panik ab ([`AnalysisBuildFault::Panic`]).
     analysis_panic_for_tests: bool,
+    /// Nur Tests: der Bau dieser Gruppe bricht mit einer Panik ab
+    /// ([`AnalysisBuildFault::PanicInGroup`]).
+    analysis_panic_group_for_tests: Option<AnalysisGroup>,
+    /// Nur Tests: hält den Hintergrund-Bau an (siehe [`GpuScene::hold_analysis_build_for_tests`]).
+    /// In einer Sperre, weil `Receiver` nicht `Sync` ist.
+    analysis_hold_for_tests: Option<Mutex<std::sync::mpsc::Receiver<()>>>,
     /// Querschnitts-Pipelines, im ersten Bild mit Schnitt gebaut.
     cap_pipelines: Option<CapPipelines>,
     /// Pipeline-Cache auf der Platte (nur Vulkan, [`PipelineCacheFile`]).
@@ -1081,11 +1396,69 @@ pub fn analysis_panic_caught() -> bool {
     CAUGHT.try_with(|c| c.get() > 0).unwrap_or(false)
 }
 
-/// Der Hintergrund-Faden hat die Analyse-Pipelines in den Slot gelegt.
-static ANALYSIS_READY: AtomicBool = AtomicBool::new(false);
+/// Gruppen, die der Hintergrund-Faden schon in den Slot gelegt hat (Bitmaske, [`group_bit`]).
+static ANALYSIS_GROUPS_READY: AtomicU8 = AtomicU8::new(0);
+
+/// Hat der Hintergrund-Faden die Pipeline der Analyseart `kind` (Modusstufe 0..=6, wie
+/// `p.mode.x`) schon gebaut? Arten einer Gruppe werden zusammen fertig ([`AnalysisGroup`]).
+pub fn analysis_kind_ready(kind: u32) -> bool {
+    ANALYSIS_GROUPS_READY.load(Ordering::SeqCst) & group_bit(AnalysisGroup::of_kind(kind)) != 0
+}
+
+/// Der Hintergrund-Faden steckt im Bau der Analyse-Pipelines (siehe [`analysis_build_running`]).
+static ANALYSIS_RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Das Programm wird beendet: der Hintergrund-Faden baut nichts Neues mehr und speichert nicht.
+static ANALYSIS_EXIT: AtomicBool = AtomicBool::new(false);
+
+/// [`prepare_exit`] hält die Speichersperre [`SAVE`] schon (nur einmal nehmen).
+static EXIT_SAVE_HELD: AtomicBool = AtomicBool::new(false);
+
+/// Wie das Programm nach [`prepare_exit`] endet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExitMode {
+    /// Gewöhnlich: `main` kehrt zurück, alles wird abgebaut.
+    Normal,
+    /// Sofort und ohne Abbau: der Hintergrund-Faden steckt im Bau der Analyse-Pipelines, der
+    /// Treiber bräuchte sonst bis zu einer Minute (Kaltbau), bevor das Gerät freigegeben ist.
+    Hard,
+}
+
+/// Steckt der Hintergrund-Faden gerade im Bau der Analyse-Pipelines? Gilt vom Eintritt in den
+/// Bau bis zu seinem Ende, auch wenn er später mehrere Pipelines nacheinander baut.
+pub fn analysis_build_running() -> bool {
+    ANALYSIS_RUNNING.load(Ordering::SeqCst)
+}
+
+/// Hat [`prepare_exit`] das Ende angekündigt? Der Hintergrund-Faden fragt das vor jedem Bau
+/// und vor dem Speichern.
+pub(crate) fn analysis_exit_requested() -> bool {
+    ANALYSIS_EXIT.load(Ordering::SeqCst)
+}
+
+/// Bereitet das Programmende vor: der Hintergrund-Faden baut und speichert nichts mehr, und die
+/// Speichersperre des Pipeline-Caches bleibt bis zum Prozessende genommen. So ist beim Beenden
+/// kein Cache halb geschrieben (ein laufendes Speichern wird erst abgewartet). Liefert
+/// [`ExitMode::Hard`], wenn der Faden gerade baut; dann soll das Programm sofort enden.
+pub fn prepare_exit() -> ExitMode {
+    // Reihenfolge wie im Faden (dort erst `ANALYSIS_RUNNING`, dann `ANALYSIS_EXIT`), beides
+    // `SeqCst`: mindestens eine Seite sieht die andere. Entweder der Faden baut gar nicht erst,
+    // oder hier steht `Hard`.
+    ANALYSIS_EXIT.store(true, Ordering::SeqCst);
+    if !EXIT_SAVE_HELD.swap(true, Ordering::SeqCst) {
+        // Absichtlich nie freigegeben: bis zum Prozessende speichert niemand mehr.
+        std::mem::forget(SAVE.lock().unwrap_or_else(|e| e.into_inner()));
+    }
+    if analysis_build_running() {
+        ExitMode::Hard
+    } else {
+        ExitMode::Normal
+    }
+}
 
 /// Soll die App „Analyse wird vorbereitet …“ zeigen? `wants`: das Bild will eine Analyse,
-/// `have`: ihre Pipelines sind übernommen, `ready`/`failed`: der Faden ist fertig bzw. gescheitert.
+/// `have`: die Pipelines aller gewünschten Gruppen sind übernommen, `ready`: der Faden hat sie
+/// alle gebaut, `failed`: er ist gescheitert.
 #[doc(hidden)]
 pub fn analysis_waiting(wants: bool, have: bool, ready: bool, failed: bool) -> bool {
     wants && !have && !ready && !failed
@@ -1097,16 +1470,22 @@ pub fn analysis_waiting(wants: bool, have: bool, ready: bool, failed: bool) -> b
 fn build_analysis_guarded(
     source: &LazySource,
     device: &wgpu::Device,
+    group: AnalysisGroup,
     file: Option<&PipelineCacheFile>,
     panic_for_tests: bool,
-) -> Result<AnalysisPipelines, String> {
+    hold_for_tests: Option<&std::sync::mpsc::Receiver<()>>,
+) -> Result<GroupBuild, String> {
+    // Nur Tests: im Bau stehen bleiben, bis der Test freigibt.
+    if let Some(hold) = hold_for_tests {
+        let _ = hold.recv();
+    }
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
     let built = catch_analysis_panic(|| {
         if panic_for_tests {
             panic!("injected analysis build panic (test)");
         }
-        source.build_analysis(device, file.map(|c| &c.cache))
+        source.build_analysis_group(device, group, file.map(|c| &c.cache))
     });
     // Umgekehrte Reihenfolge des Anlegens.
     let memory = pollster::block_on(memory.pop());
@@ -1129,13 +1508,15 @@ impl GpuScene {
     /// Legt die Start-Pipelines an, hinterlegt sie in den Callback-Ressourcen von egui und startet
     /// den Hintergrund-Bau der Analyse (`repaint` meldet dessen Ende). Liefert, ob die Analyse
     /// genaue Normalen rechnet ([`exact_from`]).
-    pub fn install(render_state: &egui_wgpu::RenderState, repaint: OnReady) -> bool {
+    pub fn install(render_state: &egui_wgpu::RenderState, repaint: OnReady, version: &str) -> bool {
         let exact = exact_from(&render_state.adapter, &render_state.device);
         let cache = pipeline_cache_dir().and_then(|base| {
+            cleanup_stale_tmp(&base, std::time::SystemTime::now());
             PipelineCacheFile::open(
                 &render_state.device,
                 &render_state.adapter.get_info(),
                 &base,
+                version,
             )
         });
         let mut gpu = Self::new_cached(
@@ -1147,7 +1528,8 @@ impl GpuScene {
         if let Some(file) = &gpu.pipeline_cache {
             file.save();
         }
-        // Der Über-Shader der Analyse braucht kalt Sekunden bis Minuten: im Hintergrund vorbauen,
+        // Die Analyse-Pipelines brauchen kalt Sekunden (Krümmung über 30 s): je Gruppe im
+        // Hintergrund vorbauen, gewünschte Arten zuerst ([`GpuScene::prefer_analysis_kinds`]);
         // das Bild wartet nie darauf.
         gpu.spawn_analysis_build(&render_state.device, repaint);
         render_state.renderer.write().callback_resources.insert(gpu);
@@ -1239,7 +1621,44 @@ impl GpuScene {
     pub fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat, exact: bool) -> Self {
         let mut scene = Self::new_cached(device, target_format, exact, None);
         // Tests wollen die Analyse sofort; das Programm baut sie im Hintergrund.
-        scene.analysis_pipelines = Some(scene.lazy_source.build_analysis(device, None));
+        scene.build_groups_now(device, &AnalysisGroup::ALL);
+        scene.analysis_build_started = true;
+        scene
+    }
+
+    /// Baut die fehlenden Gruppen `groups` sofort, in diesem Faden (nur Tests).
+    fn build_groups_now(&mut self, device: &wgpu::Device, groups: &[AnalysisGroup]) {
+        for &group in groups {
+            if self.analysis_pipelines.groups[group.index()].is_none() {
+                let built = self.lazy_source.build_analysis_group(device, group, None);
+                self.analysis_pipelines.put(group, built);
+            }
+        }
+    }
+
+    /// Nur Tests: baut die Gruppen der Analysearten `kinds` (Modusstufen) sofort, in diesem
+    /// Faden; die übrigen fehlen weiter (so wie mitten im Hintergrund-Bau).
+    #[doc(hidden)]
+    pub fn build_analysis_kinds_for_tests(&mut self, device: &wgpu::Device, kinds: &[u32]) {
+        let groups: Vec<AnalysisGroup> = kinds.iter().map(|&k| AnalysisGroup::of_kind(k)).collect();
+        self.build_groups_now(device, &groups);
+        self.analysis_build_started = true;
+    }
+
+    /// Nur Tests (Referenzbilder der Analyse): eine Szene, in der nur die Gruppe `group` da
+    /// ist, gebaut aus der WGSL-Quelle `source` statt aus [`analysis_group_source`]. Bindungen
+    /// und Eckpunkte müssen zu denen des Programms passen.
+    #[doc(hidden)]
+    pub fn new_with_analysis_source(
+        device: &wgpu::Device,
+        target_format: wgpu::TextureFormat,
+        exact: bool,
+        group: AnalysisGroup,
+        source: &str,
+    ) -> Self {
+        let mut scene = Self::new_cached(device, target_format, exact, None);
+        scene.lazy_source.analysis_source_for_tests = Some(source.to_owned());
+        scene.build_groups_now(device, &[group]);
         scene.analysis_build_started = true;
         scene
     }
@@ -1261,19 +1680,7 @@ impl GpuScene {
             source: wgpu::ShaderSource::Wgsl(viewport_shader_source().into()),
         });
 
-        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("planora-viewport"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
+        let bind_group_layout = viewport_bind_group_layout(device);
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("planora-viewport"),
@@ -1357,15 +1764,7 @@ impl GpuScene {
             entries: &analysis_entries,
         });
         let analysis_pipeline_layout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("planora-analysis"),
-                bind_group_layouts: &[Some(&bind_group_layout), Some(&analysis_layout)],
-                immediate_size: 0,
-            });
-        let analysis_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("planora-analysis"),
-            source: wgpu::ShaderSource::Wgsl(analysis_shader_source(exact).into()),
-        });
+            analysis_pipeline_layout(device, &bind_group_layout, &analysis_layout);
         let analysis_params = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("planora-analysis-params"),
             size: ANALYSIS_PARAMS_SIZE as u64,
@@ -1515,15 +1914,21 @@ impl GpuScene {
             lazy_source: LazySource {
                 shader,
                 pipeline_layout,
-                analysis_shader,
+                exact,
+                analysis_source_for_tests: None,
                 analysis_pipeline_layout,
                 target_format,
                 multisample,
             },
-            analysis_pipelines: None,
-            analysis_slot: Arc::new(Mutex::new(None)),
+            analysis_pipelines: AnalysisPipelines::default(),
+            analysis_slot: Arc::new(Mutex::new(AnalysisPipelines::default())),
+            analysis_preferred: Arc::new(Mutex::new(Vec::new())),
+            analysis_plan: Vec::new(),
+            analysis_painted: Vec::new(),
             analysis_build_started: false,
             analysis_panic_for_tests: false,
+            analysis_hold_for_tests: None,
+            analysis_panic_group_for_tests: None,
             cap_pipelines: None,
             pipeline_cache,
             uniform_buffer,
@@ -1657,6 +2062,13 @@ impl GpuScene {
         }
         match (step, maps) {
             (AccessStep::Nothing, _) | (AccessStep::Render { .. }, None) => (false, None),
+            // Ohne Tiefendurchgang (Gruppe Zugänglichkeit noch im Bau) keine Textur anlegen;
+            // ein späteres Bild rendert die Karten, sobald er da ist.
+            (AccessStep::Render { .. }, Some(_))
+                if self.analysis_pipelines.access_pass.is_none() =>
+            {
+                (false, None)
+            }
             (AccessStep::Release, _) => {
                 self.drop_access_texture(queue);
                 // Ohne Karten darf der nächste Versuch wieder alle Ebenen anlegen.
@@ -1717,20 +2129,15 @@ impl GpuScene {
                         }
                     }
                 };
-                // Ohne Analyse-Pipeline lädt `update` keine Analyse hoch, also auch keine Karten.
-                let Some(lazy) = &self.analysis_pipelines else {
+                // Oben geprüft; ohne Tiefendurchgang keine Karten.
+                let Some(access_pass) = &self.analysis_pipelines.access_pass else {
                     return (false, None);
                 };
                 let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("planora-access-depth"),
                 });
-                let uniform = lazy.access_pass.encode(
-                    device,
-                    &mut encoder,
-                    maps,
-                    target.size,
-                    &target.texture,
-                );
+                let uniform =
+                    access_pass.encode(device, &mut encoder, maps, target.size, &target.texture);
                 queue.write_buffer(&self.access_uniform, 0, bytemuck::bytes_of(&uniform));
                 self.access_maps = Some(target);
                 self.access_key = Some(maps.key);
@@ -1867,7 +2274,7 @@ impl GpuScene {
             limits.max_storage_buffer_binding_size,
         );
         let index_count = u32::try_from(data.indices.len());
-        let (true, Ok(index_count)) = (fits, index_count) else {
+        let (true, Ok(_)) = (fits, index_count) else {
             report_too_large(&mut self.too_large_reported, geometry_version);
             return None;
         };
@@ -1908,11 +2315,11 @@ impl GpuScene {
             vertex_buffer,
             vertex_count: data.vertices.len(),
             index_buffer,
-            index_count,
             storage_buffers,
             vertex_evals,
             bind_group,
             bodies: data.bodies.clone(),
+            body_draws: analysis_body_draws(data),
         })
     }
 
@@ -2013,28 +2420,42 @@ impl GpuScene {
         if cb.section.is_some() {
             self.ensure_caps(device);
         }
-        // Die Analyse-Pipeline kommt aus dem Hintergrund ([`GpuScene::install`]); bis dahin
-        // zeichnet das Bild alle Körper normal und die App zeigt einen Hinweis. Nie warten. Ist
-        // der Bau gescheitert, bleibt es dabei und der Hinweis lautet „nicht verfügbar“.
+        // Die Analyse-Pipelines kommen je Gruppe aus dem Hintergrund ([`GpuScene::install`]);
+        // der Faden baut die gewünschten Arten zuerst. Bis eine Gruppe da ist, zeichnet das Bild
+        // ihre Körper normal und die App zeigt einen Hinweis. Nie warten. Ist der Bau
+        // gescheitert, bleibt es dabei und der Hinweis lautet „nicht verfügbar“.
         self.poll_analysis();
-        let draw = if self.analysis_pipelines.is_some() {
+        let wanted = cb.analysis.as_ref().map(wanted_kinds).unwrap_or_default();
+        self.prefer_analysis_kinds(&wanted);
+        let wanted = kinds_mask(&wanted);
+        let have = self.analysis_pipelines.mask();
+        let draw = if wanted & have != 0 {
             cb.analysis.as_ref()
         } else {
             None
         };
+        // „Nicht verfügbar“ nur, wenn eine gewünschte Art zu einer gescheiterten Gruppe gehört;
+        // die übrigen Gruppen bleiben nutzbar. Gescheiterte Gruppen zählen als erledigt.
+        let settled = || {
+            ANALYSIS_GROUPS_READY.load(Ordering::SeqCst)
+                | ANALYSIS_GROUPS_FAILED.load(Ordering::SeqCst)
+        };
+        let failed = wanted & ANALYSIS_GROUPS_FAILED.load(Ordering::SeqCst) != 0;
+        ANALYSIS_FAILED.store(failed, Ordering::SeqCst);
         let waiting = analysis_waiting(
             cb.analysis.is_some(),
-            self.analysis_pipelines.is_some(),
-            ANALYSIS_READY.load(Ordering::SeqCst),
-            analysis_pipeline_failed(),
+            wanted & !have == 0,
+            wanted & !settled() == 0,
+            failed,
         );
         ANALYSIS_WAITING.store(waiting, Ordering::SeqCst);
         // Wurde der Faden zwischen Lesen und Merken fertig, hat er „wartet“ schon zurückgenommen
         // und dieses Bild hätte es wieder gesetzt: noch einmal prüfen.
-        if waiting && ANALYSIS_READY.load(Ordering::SeqCst) {
+        if waiting && wanted & !settled() == 0 {
             ANALYSIS_WAITING.store(false, Ordering::SeqCst);
         }
         let access_commands = self.update_analysis(device, queue, draw);
+        self.plan_analysis(draw.map_or(&[], |d| d.params.as_slice()));
         self.upload_caps(device, queue, cb.section.as_ref());
         self.upload_grid(device, queue, &cb.grid);
         self.upload_strokes(device, queue, &cb.strokes);
@@ -2174,10 +2595,10 @@ impl GpuScene {
         self.analysis.is_some()
     }
 
-    /// Nur für Tests: Sind die Analyse-Pipelines (Analyse, Zugänglichkeit) schon übernommen?
+    /// Nur für Tests: Ist mindestens eine Gruppe der Analyse-Pipelines schon übernommen?
     #[doc(hidden)]
     pub fn has_analysis_pipeline(&self) -> bool {
-        self.analysis_pipelines.is_some()
+        self.analysis_pipelines.mask() != 0
     }
 
     /// Nur für Tests: Sind die Querschnitts-Pipelines schon gebaut?
@@ -2206,17 +2627,63 @@ impl GpuScene {
         }
     }
 
-    /// Übernimmt die Analyse-Pipelines, sobald der Hintergrund-Faden sie abgegeben hat.
+    /// Übernimmt die Gruppen der Analyse-Pipelines, die der Hintergrund-Faden schon abgegeben
+    /// hat.
     fn poll_analysis(&mut self) {
-        if self.analysis_pipelines.is_none() {
+        if self.analysis_pipelines.mask() != all_groups_mask() {
             let mut slot = self.analysis_slot.lock().unwrap_or_else(|e| e.into_inner());
-            self.analysis_pipelines = slot.take();
+            self.analysis_pipelines.take_from(&mut slot);
         }
     }
 
-    /// Startet den Bau der Analyse- und Zugänglichkeits-Pipeline in einem Hintergrund-Faden
-    /// (einmal). `on_ready` läuft danach im Faden und fordert das Neuzeichnen an, auch wenn der
-    /// Bau scheitert. Der Cache wird ebenfalls dort geschrieben, nie im Bild.
+    /// Merkt die Analysearten (Modusstufen wie `p.mode.x`), die gerade gezeichnet werden
+    /// sollen: der Hintergrund-Faden baut ihre Gruppen vor den übrigen
+    /// ([`next_analysis_group`]). Das Bild ruft das in jedem `update`; leer = keine Vorliebe.
+    pub fn prefer_analysis_kinds(&self, kinds: &[u32]) {
+        let mut preferred = self
+            .analysis_preferred
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if preferred.as_slice() != kinds {
+            preferred.clear();
+            preferred.extend_from_slice(kinds);
+        }
+    }
+
+    /// Plant die Analyse dieses Bildes: je hochgeladenem Körper die Gruppe aus dem Modus seines
+    /// Platzes (`params`); nur Gruppen mit Pipeline zeichnet die Analyse, die übrigen Körper
+    /// bleiben dem normalen Flächenweg.
+    fn plan_analysis(&mut self, params: &[AnalysisParams]) {
+        self.analysis_plan.clear();
+        self.analysis_painted.clear();
+        let Some(a) = &self.analysis else {
+            return;
+        };
+        for body in &a.body_draws {
+            let mode = params.get(body.slot as usize).map_or(0.0, |p| p.mode[0]);
+            let group = AnalysisGroup::of_mode(mode);
+            if self.analysis_pipelines.groups[group.index()].is_none() {
+                continue;
+            }
+            self.analysis_painted
+                .extend_from_slice(&a.bodies[body.bodies.clone()]);
+            if body.indices.is_empty() {
+                continue;
+            }
+            match self.analysis_plan.last_mut() {
+                Some((g, range)) if *g == group && range.end == body.indices.start => {
+                    range.end = body.indices.end;
+                }
+                _ => self.analysis_plan.push((group, body.indices.clone())),
+            }
+        }
+    }
+
+    /// Startet den Bau der Analyse-Pipelines in einem Hintergrund-Faden (einmal): die Gruppen
+    /// nacheinander, zuerst die der gewünschten Arten ([`GpuScene::prefer_analysis_kinds`]),
+    /// dann Zebra, Zugänglichkeit (mit Tiefendurchgang), Entformschräge, Krümmung. `on_ready`
+    /// läuft nach jeder Gruppe im Faden und fordert das Neuzeichnen an, auch wenn der Bau
+    /// scheitert. Der Cache wird nach jeder Gruppe ebenfalls dort geschrieben, nie im Bild.
     pub fn spawn_analysis_build(&mut self, device: &wgpu::Device, on_ready: OnReady) {
         self.spawn_inner(device, None, on_ready);
     }
@@ -2235,20 +2702,25 @@ impl GpuScene {
 
     /// Nur Tests: lässt den folgenden Hintergrund-Bau absichtlich scheitern.
     #[doc(hidden)]
-    pub fn inject_analysis_fault(&mut self, device: &wgpu::Device, fault: AnalysisBuildFault) {
+    pub fn inject_analysis_fault(&mut self, _device: &wgpu::Device, fault: AnalysisBuildFault) {
         match fault {
             AnalysisBuildFault::InvalidShader => {
-                // Gültiges WGSL, aber ohne `vs_analysis`/`fs_analysis`.
-                self.lazy_source.analysis_shader =
-                    device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                        label: Some("planora-analysis-broken"),
-                        source: wgpu::ShaderSource::Wgsl(
-                            "@compute @workgroup_size(1) fn unused() {}".into(),
-                        ),
-                    });
+                // Gültiges WGSL, aber ohne `vs_analysis`/`fs_analysis` (für jede Gruppe).
+                self.lazy_source.analysis_source_for_tests =
+                    Some("@compute @workgroup_size(1) fn unused() {}".into());
             }
             AnalysisBuildFault::Panic => self.analysis_panic_for_tests = true,
+            AnalysisBuildFault::PanicInGroup(group) => {
+                self.analysis_panic_group_for_tests = Some(group);
+            }
         }
+    }
+
+    /// Nur Tests: der folgende Hintergrund-Bau bleibt in [`build_analysis_guarded`] stehen
+    /// (dann gilt [`analysis_build_running`]), bis `hold` etwas empfängt.
+    #[doc(hidden)]
+    pub fn hold_analysis_build_for_tests(&mut self, hold: std::sync::mpsc::Receiver<()>) {
+        self.analysis_hold_for_tests = Some(Mutex::new(hold));
     }
 
     fn spawn_inner(
@@ -2260,33 +2732,106 @@ impl GpuScene {
         if self.analysis_build_started {
             return;
         }
-        ANALYSIS_FAILED.store(false, Ordering::Relaxed);
-        ANALYSIS_READY.store(false, Ordering::SeqCst);
+        ANALYSIS_FAILED.store(false, Ordering::SeqCst);
+        ANALYSIS_GROUPS_FAILED.store(0, Ordering::SeqCst);
+        ANALYSIS_GROUPS_READY.store(0, Ordering::SeqCst);
         let (source, device) = (self.lazy_source.clone(), device.clone());
         let file = self.pipeline_cache.clone();
         let slot = Arc::clone(&self.analysis_slot);
+        let preferred = Arc::clone(&self.analysis_preferred);
         let panic_for_tests = self.analysis_panic_for_tests;
+        let panic_group_for_tests = self.analysis_panic_group_for_tests;
+        let mut hold_for_tests = self
+            .analysis_hold_for_tests
+            .take()
+            .map(|m| m.into_inner().unwrap_or_else(|e| e.into_inner()));
         let ready = Arc::clone(&on_ready);
+        // Der Faden wird nie abgewartet: beim Beenden mitten im Bau endet der Prozess sofort
+        // (`prepare_exit` → `ExitMode::Hard`), sonst baut und speichert er nach dem Abbruch-Flag
+        // nichts mehr. Er baut die Gruppen nacheinander, je Gruppe: in den Slot, Cache
+        // speichern, `on_ready`. `ANALYSIS_RUNNING` gilt über die ganze Folge.
         let spawned = std::thread::Builder::new()
             .name("planora-analysis-pipelines".into())
             .spawn(move || {
                 if let Some(gate) = gate {
                     let _ = gate.recv();
                 }
-                match build_analysis_guarded(&source, &device, file.as_ref(), panic_for_tests) {
-                    Ok(built) => {
-                        *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(built);
-                        // Das nächste Bild übernimmt sie; bis dahin keinen Hinweis mehr (sonst
-                        // bliebe er etwa im Zeichnungs-Tab stehen, wo kein Bild der Modellansicht
-                        // ihn zurücknimmt).
-                        ANALYSIS_READY.store(true, Ordering::SeqCst);
-                        ANALYSIS_WAITING.store(false, Ordering::SeqCst);
-                        if let Some(file) = &file {
-                            file.save();
-                        }
-                    }
-                    Err(reason) => mark_analysis_failed(&reason),
+                // Erst „baut“ melden, dann nach dem Ende fragen (Gegenstück in `prepare_exit`).
+                ANALYSIS_RUNNING.store(true, Ordering::SeqCst);
+                if analysis_exit_requested() {
+                    ANALYSIS_RUNNING.store(false, Ordering::SeqCst);
+                    // Kein `ANALYSIS_GROUPS_READY`, und `ANALYSIS_WAITING` bleibt, wie es ist
+                    // (Review M2-3): das Programm endet gerade, es kommt kein Bild mehr, das den
+                    // Hinweis zeigen könnte. `ready` nur, damit Wartende nicht hängen.
+                    ready();
+                    return;
                 }
+                loop {
+                    if analysis_exit_requested() {
+                        break;
+                    }
+                    // Gescheiterte Gruppen zählen als erledigt: kein zweiter Versuch.
+                    let built_mask = ANALYSIS_GROUPS_READY.load(Ordering::SeqCst)
+                        | ANALYSIS_GROUPS_FAILED.load(Ordering::SeqCst);
+                    let built = AnalysisGroup::ALL.map(|g| built_mask & group_bit(g) != 0);
+                    let wanted = preferred.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    let Some(group) = next_analysis_group(&wanted, &built) else {
+                        break;
+                    };
+                    let result = build_analysis_guarded(
+                        &source,
+                        &device,
+                        group,
+                        file.as_ref(),
+                        panic_for_tests || panic_group_for_tests == Some(group),
+                        hold_for_tests.take().as_ref(),
+                    );
+                    let wanted = kinds_mask(&preferred.lock().unwrap_or_else(|e| e.into_inner()));
+                    let built_ok = match result {
+                        Ok(built) => {
+                            slot.lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .put(group, built);
+                            let done = ANALYSIS_GROUPS_READY
+                                .fetch_or(group_bit(group), Ordering::SeqCst)
+                                | group_bit(group);
+                            // Das nächste Bild übernimmt sie; ist damit keine gewünschte Gruppe
+                            // mehr offen, keinen Hinweis mehr (sonst bliebe er etwa im
+                            // Zeichnungs-Tab stehen, wo kein Bild der Modellansicht ihn
+                            // zurücknimmt).
+                            let failed = ANALYSIS_GROUPS_FAILED.load(Ordering::SeqCst);
+                            if wanted & !(done | failed) == 0 {
+                                ANALYSIS_WAITING.store(false, Ordering::SeqCst);
+                            }
+                            true
+                        }
+                        Err(reason) => {
+                            // Nur diese Gruppe ist auf dieser Grafikkarte nicht verfügbar (kein
+                            // zweiter Versuch); die übrigen werden weiter gebaut.
+                            mark_groups_failed(
+                                group_bit(group),
+                                wanted,
+                                &format!("{} group: {reason}", group.name()),
+                            );
+                            false
+                        }
+                    };
+                    if analysis_exit_requested() {
+                        // Nach `prepare_exit` nicht mehr speichern (die Sperre hält es ohnehin)
+                        // und keine weitere Gruppe bauen.
+                        break;
+                    }
+                    if built_ok && let Some(file) = file.as_ref() {
+                        file.save();
+                    }
+                    let settled = ANALYSIS_GROUPS_READY.load(Ordering::SeqCst)
+                        | ANALYSIS_GROUPS_FAILED.load(Ordering::SeqCst);
+                    if settled == all_groups_mask() {
+                        break;
+                    }
+                    ready();
+                }
+                ANALYSIS_RUNNING.store(false, Ordering::SeqCst);
                 ready();
             });
         match spawned {
@@ -2294,7 +2839,12 @@ impl GpuScene {
             Err(e) => {
                 // Ohne Faden gibt es keine Analyse; nicht bei jedem Bild neu versuchen.
                 self.analysis_build_started = true;
-                mark_analysis_failed(&format!("thread not started: {e}"));
+                // Alle Gruppen gescheitert: jede gewünschte Art ist „nicht verfügbar“.
+                mark_groups_failed(
+                    all_groups_mask(),
+                    all_groups_mask(),
+                    &format!("thread not started: {e}"),
+                );
                 on_ready();
             }
         }
@@ -2302,11 +2852,9 @@ impl GpuScene {
 
     fn paint(&self, render_pass: &mut wgpu::RenderPass<'_>) {
         render_pass.set_bind_group(0, &self.bind_group, &[]);
-        // Analysierte Körper zeichnet nur die Analyse, und nur wenn sie hochgeladen ist.
-        let analysed = analysed_for_paint(
-            self.analysis.is_some(),
-            self.analysis.as_ref().map_or(&[], |a| a.bodies.as_slice()),
-        );
+        // Analysierte Körper zeichnet nur die Analyse, und nur wenn sie hochgeladen ist und die
+        // Pipeline ihrer Gruppe da ist ([`GpuScene::plan_analysis`]).
+        let analysed = analysed_for_paint(self.analysis.is_some(), &self.analysis_painted);
         if let (Some(vb), Some(ib)) = (&self.face_vertex_buffer, &self.face_index_buffer) {
             render_pass.set_pipeline(&self.face_pipeline);
             render_pass.set_vertex_buffer(0, vb.slice(..));
@@ -2315,12 +2863,20 @@ impl GpuScene {
                 render_pass.draw_indexed(range, 0, 0..1);
             }
         }
-        if let (Some(a), Some(lazy)) = (&self.analysis, &self.analysis_pipelines) {
-            render_pass.set_pipeline(&lazy.analysis);
+        if let Some(a) = &self.analysis
+            && !self.analysis_plan.is_empty()
+        {
             render_pass.set_bind_group(1, &a.bind_group, &[]);
             render_pass.set_vertex_buffer(0, a.vertex_buffer.slice(..));
             render_pass.set_index_buffer(a.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            render_pass.draw_indexed(0..a.index_count, 0, 0..1);
+            // Je Gruppe ihre Pipeline; Bereiche hintereinander liegender Körper derselben Gruppe
+            // sind zusammengefasst.
+            for (group, range) in &self.analysis_plan {
+                if let Some(pipeline) = &self.analysis_pipelines.groups[group.index()] {
+                    render_pass.set_pipeline(pipeline);
+                    render_pass.draw_indexed(range.clone(), 0, 0..1);
+                }
+            }
         }
         if let (Some(vb), Some(ib)) = (&self.face_vertex_buffer, &self.face_index_buffer) {
             // Querschnitt: je Körper markieren, füllen, Stencil zurücksetzen ([`cap_steps`]).
@@ -2737,6 +3293,17 @@ impl egui_wgpu::CallbackTrait for ViewportCallback {
 
 #[cfg(test)]
 mod tests {
+    /// Schlussprüfung M1-1: Der eigene Prozess läuft, eine nie vergebene Nummer nicht. Unter
+    /// Windows gilt auch ein Prozess, den dieser Nutzer nicht öffnen darf, als laufend (der
+    /// Systemprozess, Nummer 4).
+    #[test]
+    fn process_alive_only_dead_for_unknown_pids() {
+        assert!(super::process_alive(std::process::id()));
+        assert!(!super::process_alive(4_000_000_000));
+        #[cfg(windows)]
+        assert!(super::process_alive(4), "System process");
+    }
+
     /// Task 12 Fix 5: Die Temp-Datei trägt die Prozessnummer, und geschrieben wird nur bei
     /// geändertem Inhalt.
     #[test]
