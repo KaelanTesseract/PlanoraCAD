@@ -4388,7 +4388,8 @@ Quelle ist der Entwurf `docs/superpowers/specs/2026-12-12-tp10-nacharbeit-design
 
 ### Offen
 
-- **Auswahl (`pick_with`) kostet je Mausbewegung etwa 3,75 ms** bei `freiform_platte_500` (Flächentreffer über das ganze Netz; mit Strg-Fang 5,16 ms je Bewegung, davon der Fang etwa 1,4 ms). Vorbestehend, in Task 9 gemessen. — *offen*
+- **Auswahl (`pick_with`) kostet je Mausbewegung etwa 3,75 ms** bei `freiform_platte_500` (Flächentreffer über das ganze Netz; mit Strg-Fang 5,16 ms je Bewegung, davon der Fang etwa 1,4 ms). Vorbestehend, in Task 9 gemessen. — *erledigt (TP 10 Rest Task 5)*
+  - *Messung TP 10 Rest Task 5 (2026-12-13, Release, `snap_timing::snap_cost_freeform_plate_500`):* Auswahlziel allein (`pick_with` auf `freiform_platte_500`) vorher 3,81 ms, jetzt 0,146 ms je Mausbewegung (Suchbaum `PickBvh` über die Dreiecke, `pick_face_indexed`, bitgleiches Ergebnis wie `pick_face`). Gesamt je Bewegung mit Strg-Fang 6,23 ms auf 1,62 ms. Der Fang (`edges_near`, ~1,6 ms) ist jetzt der größte Anteil; er hat noch keinen Vorfilter. Kanten und Ecken (`pick_edge_boxed`, `pick_vertex_boxed`) filtern vorab mit einer Hüllbox je Kantenlinie.
 - **Pipeline-Cache-Datei wächst über App-Versionen:** Der Treiber hängt neue Pipelines an; Einträge alter Programmversionen bleiben in der Datei stehen, bis der Treiber-Schlüssel wechselt. Aufräumen (etwa Datei verwerfen, wenn die Programmversion wechselt) fehlt. — *offen*
 - **Handtest-Tor: Schließen während des Kaltbaus** der Analyse-Pipeline (erster Start nach Treiber-Aktualisierung, Hintergrund-Faden läuft noch) auf Windows und WSL prüfen: Das Programm muss sauber beenden. — *offen (Handtest)*
 - **Test `keymap_dispatch::undo_redo_stay_blocked_by_open_windows_and_pressed_mouse_button`** war im Vollauf einmal rot, einzeln grün. Verdacht: flaky (Task 12). — *offen*

@@ -9,6 +9,7 @@ pub mod gpu;
 mod grid;
 mod overlay;
 mod pick;
+mod pick_bvh;
 pub mod protokoll;
 mod scene;
 mod stroke;
@@ -27,9 +28,10 @@ pub use grid::{
 };
 pub use overlay::{OverlayDraw, overlay_edges, overlay_triangles};
 pub use pick::{
-    EdgeHit, FaceHit, PlaneRect, Ray, edges_near, pick_edge, pick_edge_sliced, pick_face,
-    pick_plane, pick_vertex, pick_vertex_sliced,
+    EdgeHit, FaceHit, PlaneRect, Ray, edges_near, pick_edge, pick_edge_boxed, pick_edge_sliced,
+    pick_face, pick_face_indexed, pick_plane, pick_vertex, pick_vertex_boxed, pick_vertex_sliced,
 };
+pub use pick_bvh::{EdgeBoxes, PickBvh};
 pub use scene::{
     BodyStyle, EdgeRef, FaceRef, FaceVertex, Highlight, LineVertex, Look, Palette, Pick, SceneData,
     build_scene, build_scene_marked, build_scene_styled, gloss_value,

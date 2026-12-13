@@ -19,7 +19,7 @@ use planora_mesh::{
 };
 use planora_render::{
     BodyStyle, EdgeRef, FaceRef, Highlight, OrbitCamera, Palette, Pick, PlaneRect, Ray, SceneData,
-    build_scene_styled, pick_edge_sliced, pick_face, pick_plane, pick_vertex_sliced,
+    build_scene_styled, pick_edge_boxed, pick_face_indexed, pick_plane, pick_vertex_boxed,
 };
 use planora_sketch::constraint::ConstraintKind;
 use planora_sketch::helpers::Included;
@@ -201,6 +201,10 @@ pub struct Body {
     /// Flächenmarken unverändert.
     pub stamp: u64,
     pub mesh: Mesh,
+    /// Suchbaum der Dreiecke und Hüllboxen der Kanten für die Auswahl (aus `mesh`); bei gleichem
+    /// [`Body::stamp`] geteilt mit dem alten Körper.
+    pub pick_index: Arc<planora_render::PickBvh>,
+    pub edge_boxes: Arc<planora_render::EdgeBoxes>,
     pub mass: MassProperties,
     /// Achsenparallele Hülle `(min, max)` in Millimetern, aus dem Netz (Zeichnen, Bildausschnitt,
     /// Auswahl). Position und Abmessungen nehmen [`AppState::body_extent`].
@@ -1572,16 +1576,18 @@ impl AppState {
             .retain(|id, _| self.document.mesh(*id).is_some());
         // Unveränderte Körper (gleiche Quelle, gleicher Stempel) behalten ihren geteilten exakten
         // Körper: Zwischenspeicher, die an seiner Identität hängen, gelten weiter.
-        let kept: std::collections::HashMap<BodyRef, (u64, &Arc<Solid>)> = self
+        let kept: std::collections::HashMap<BodyRef, (u64, &Body)> = self
             .bodies
             .iter()
-            .map(|b| (b.source, (b.stamp, &b.solid)))
+            .map(|b| (b.source, (b.stamp, b)))
             .collect();
         for b in &mut bodies {
-            if let Some(&(stamp, solid)) = kept.get(&b.source)
+            if let Some(&(stamp, old)) = kept.get(&b.source)
                 && stamp == b.stamp
             {
-                b.solid = Arc::clone(solid);
+                b.solid = Arc::clone(&old.solid);
+                b.pick_index = Arc::clone(&old.pick_index);
+                b.edge_boxes = Arc::clone(&old.edge_boxes);
             }
         }
         drop(kept);
@@ -3208,6 +3214,8 @@ impl AppState {
         let exact_bounds = exact_bounds(&solid, &mesh.positions, &self.kernel.tolerance);
         let mesh_inexact = !mesh.inexact_faces.is_empty() || !is_watertight(&mesh, WATERTIGHT_EPS);
         let stamp = body_stamp(&mesh, &solid);
+        let pick_index = Arc::new(planora_render::PickBvh::build(&mesh));
+        let edge_boxes = Arc::new(planora_render::EdgeBoxes::build(&mesh));
         Ok(Body {
             name,
             kind,
@@ -3215,6 +3223,8 @@ impl AppState {
             solid: Arc::new(solid),
             stamp,
             mesh,
+            pick_index,
+            edge_boxes,
             mass,
             bounds,
             exact_bounds,
@@ -3667,8 +3677,9 @@ impl AppState {
                 .filter(|(j, _)| !self.is_body_hidden(*j))
         };
         if filter.vertices {
-            let meshes: Vec<(usize, &Mesh)> = shown().map(|(j, b)| (j, &b.mesh)).collect();
-            if let Some((body, edge, end)) = pick_vertex_sliced(
+            let meshes: Vec<(usize, &Mesh, &planora_render::EdgeBoxes)> =
+                shown().map(|(j, b)| (j, &b.mesh, &*b.edge_boxes)).collect();
+            if let Some((body, edge, end)) = pick_vertex_boxed(
                 &meshes,
                 &self.camera,
                 viewport,
@@ -3682,8 +3693,9 @@ impl AppState {
         }
         let mut best_edge: Option<(usize, planora_render::EdgeHit)> = None;
         for (body, b) in shown().filter(|_| filter.edges) {
-            if let Some(hit) = pick_edge_sliced(
+            if let Some(hit) = pick_edge_boxed(
                 &b.mesh,
+                &b.edge_boxes,
                 &self.camera,
                 viewport,
                 cursor,
@@ -4011,7 +4023,7 @@ impl AppState {
             if self.is_body_hidden(body) {
                 continue;
             }
-            if let Some(mut hit) = pick_face(&b.mesh, start, dir) {
+            if let Some(mut hit) = pick_face_indexed(&b.mesh, &b.pick_index, start, dir) {
                 hit.distance += skip;
                 let at = (origin + dir * hit.distance).as_dvec3();
                 if cuts.cuts(at) {
