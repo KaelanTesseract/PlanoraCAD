@@ -657,6 +657,16 @@ fn old_icon_textures_freed_after_update() {
     assert_eq!(t.size(), [4, 4]);
     drop(t);
     std::fs::write(dir.join("a.png"), png(8, 8)).unwrap();
+    // Ein echtes Update ersetzt die Datei viel später. Hier folgen beide Schreibvorgänge
+    // unmittelbar, und unter Windows haben sie oft dieselbe Änderungszeit (Zeitgeber-Takt);
+    // die beiden PNGs sind zudem gleich groß (88 Byte). Darum die Zeit des Updates ausdrücklich.
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(2);
+    std::fs::File::options()
+        .write(true)
+        .open(dir.join("a.png"))
+        .unwrap()
+        .set_modified(later)
+        .unwrap();
     planora_app::plugin_tree::note_package_stand(&ctx, 2);
     let t = planora_app::canvas::view::image_of(&ctx, Some(&dir), "a.png").unwrap();
     assert_eq!(t.size(), [8, 8], "neue Datei nach dem Update");
