@@ -5,9 +5,15 @@
 //! Werte, die sich durch die Pole ändern dürfen, tragen `// ÄNDERT SICH IN TASK 2`; alle
 //! übrigen müssen danach gleich bleiben.
 //!
-//! Zur Reichweite: Heute scheitert jede Boolesche Operation und jede Rundung mit diesen Körpern
-//! schon vor den Aufrufern von `pole_vs` (kein Flächenschnitt Torus/Ebene für Spindeln, kein
-//! Rundungsweg). Darum werden `uv.rs` (`points_to_uv_indexed`) und `split.rs` (`split_face`)
+//! Task 2 hat die Werte mit `ÄNDERT SICH IN TASK 2` auf das neue Ergebnis gestellt (alt → neu
+//! im Kommentar). Befund aus Task 2: Der koaxiale Zylinder (Boolesche Operation) und die
+//! Bodenkante (Rundung) scheiterten nicht vor, sondern in einem Aufrufer von `pole_vs`
+//! (`points_to_uv_indexed`: ohne Polstrecke schließt die Schleife der Torusfläche in (u, v)
+//! nicht). Mit den Polen gelingen sie; die Ergebnisse sind unten gegen Pappus bzw. eine
+//! unabhängige Flächenintegration geprüft.
+//!
+//! Zur Reichweite: Die Fälle mit Torus/Ebene scheitern weiter vor den Aufrufern von `pole_vs`
+//! (kein Flächenschnitt Torus/Ebene für Spindeln). Darum werden `uv.rs` (`points_to_uv_indexed`) und `split.rs` (`split_face`)
 //! zusätzlich direkt aufgerufen. `breaks.rs` und `blend/overlap.rs` sind nicht öffentlich und
 //! über Körper nicht erreichbar; sie sind über `imprint`, `boolean` und `blend` mit abgedeckt,
 //! deren Ergebnis hier festgehalten ist.
@@ -100,13 +106,21 @@ fn spindle_bodies_build_and_validate() {
 }
 
 #[test]
-fn spindle_pole_vs_is_empty_today() {
-    // ÄNDERT SICH IN TASK 2: Spindel (apple, half_spindle) bekommt zwei Pole, das Horn einen
-    // bei v = π. gemessen auf master b43afdaa
+fn spindle_pole_vs() {
+    // Task 2 (alt: alle drei `[]`): Spindel (apple, half_spindle) hat zwei Pole ±acos(−2/3),
+    // das Horn einen bei v = π.
+    let pv = spindle_pole_v();
     for (name, s) in bodies() {
+        let want = if name == "horn" {
+            vec![PI]
+        } else {
+            vec![-pv, pv]
+        };
+        let got = s.faces[torus_face(&s)].surface.pole_vs();
+        assert_eq!(got.len(), want.len(), "{name}");
         assert!(
-            s.faces[torus_face(&s)].surface.pole_vs().is_empty(),
-            "{name}"
+            got.iter().zip(&want).all(|(a, b)| (a - b).abs() < 1e-12),
+            "{name}: {got:?}"
         );
     }
     // Der Ring (minor < major) bleibt ohne Pole; das muss nach Task 2 so bleiben.
@@ -130,30 +144,46 @@ fn lemon_is_rejected_by_revolve_today() {
     ));
 }
 
+/// Pappus-Fläche der Torusfläche der halben Spindel: `2π ∫₀^pv (10 + 15 cos θ) · 15 dθ`.
+fn half_spindle_torus_area() -> f64 {
+    let pv = spindle_pole_v();
+    TAU * 15.0 * (10.0 * pv + 15.0 * pv.sin())
+}
+
 #[test]
-fn spindle_body_volumes_as_today() {
-    // gemessen auf master b43afdaa
-    // apple: das Massenmodul kennt den Körper nicht als massiv.
-    assert!(
-        matches!(mass(&apple()), Err(planora_measure::MassError::NotSolid)),
-        "apple"
-    );
-    // half_spindle: Volumen, Fläche und `reached` heute. Der Pappus-Wert ist ein ganz anderer;
-    // der heutige Wert ist falsch (Torus mit Pol, aber ohne Polstrecke im Parameterbereich).
-    // ÄNDERT SICH IN TASK 2 (darf sich dem Pappus-Wert nähern).
-    let m = mass(&half_spindle()).unwrap();
-    assert!(close(m.volume, 4910.7289616688095, 1e-9), "{}", m.volume);
-    assert!(close(m.area, 1963.7342613449102, 1e-9), "{}", m.area);
-    assert!(!m.reached);
+fn spindle_body_volumes() {
+    // Task 2: Mit den Polen stimmen Volumen und Fläche mit Pappus überein (1e-9 relativ).
     let pappus = half_spindle_pappus();
     assert!(close(pappus, 22700.0, 5e-3), "Pappus {pappus}");
-    assert!((m.volume - pappus).abs() > 0.5 * pappus);
-    // horn: Pappus des Halbkreises 1000 π² ≈ 9869,6; heute ein anderer Wert.
-    // ÄNDERT SICH IN TASK 2
+    let disk = |r: f64| PI * r * r;
+    // apple (alt: `Err(NotSolid)`): zwei halbe Spindeln, Fläche zweimal die Torusfläche.
+    let m = mass(&apple()).unwrap();
+    assert!(close(m.volume, 2.0 * pappus, 1e-9), "{}", m.volume);
+    assert!(
+        close(m.area, 2.0 * half_spindle_torus_area(), 1e-9),
+        "{}",
+        m.area
+    );
+    assert!(m.reached);
+    // half_spindle (alt: Volumen 4910,7289616688095, Fläche 1963,7342613449102, nicht erreicht)
+    let m = mass(&half_spindle()).unwrap();
+    assert!(close(m.volume, pappus, 1e-9), "{}", m.volume);
+    assert!(
+        close(m.area, half_spindle_torus_area() + disk(25.0), 1e-9),
+        "{}",
+        m.area
+    );
+    assert!(m.reached);
+    // horn: Pappus des Halbkreises 1000 π², Fläche 200 π² + Boden π·20²
+    // (alt: Volumen 2095,264908137794, Fläche 1256,7675322969758, nicht erreicht)
     let m = mass(&horn()).unwrap();
-    assert!(close(m.volume, 2095.264908137794, 1e-9), "{}", m.volume);
-    assert!(close(m.area, 1256.7675322969758, 1e-9), "{}", m.area);
-    assert!(!m.reached);
+    assert!(close(m.volume, 1000.0 * PI * PI, 1e-9), "{}", m.volume);
+    assert!(
+        close(m.area, 200.0 * PI * PI + disk(20.0), 1e-9),
+        "{}",
+        m.area
+    );
+    assert!(m.reached);
 }
 
 /// Ergebnis einer Booleschen Operation als Zeichenkette (ohne sprachabhängigen Text).
@@ -172,7 +202,7 @@ fn boolean_outcome(a: &Solid, b: &Solid, op: BoolOp) -> String {
 }
 
 #[test]
-fn boolean_with_spindle_bodies_as_today() {
+fn boolean_with_spindle_bodies() {
     let h = spindle_pole_h();
     // Quader 8×8×8 an (−4, −4, 0): schneidet durch die Achse, beim apple nicht durch den Pol.
     let big = moved(
@@ -194,16 +224,13 @@ fn boolean_with_spindle_bodies_as_today() {
         &k().make_box(DVec3::splat(40.0)).unwrap(),
         DVec3::new(0.0, -20.0, -20.0),
     );
-    // Heute scheitert jede Operation vor dem Teilen der Flächen: Torus/Ebene ist für den
-    // Spindeltorus nicht lösbar, der koaxiale Zylinder ergibt `AmbiguousContact`.
-    // Muss nach Task 2 gleich bleiben (scheitert vor jedem pole_vs-Aufrufer); eine Änderung ist
-    // als Befund zu begründen. gemessen auf master b43afdaa
+    // Torus/Ebene ist für den Spindeltorus nicht lösbar: Diese Fälle scheitern vor dem Teilen
+    // der Flächen und bleiben unverändert. gemessen auf master b43afdaa
     let plane = "UnsupportedIntersection Torus/Ebene";
     for (name, s) in bodies() {
         for (cut_name, cut, want) in [
             ("Quader 8", &big, plane),
             ("Polspitze", &tip, plane),
-            ("Zylinder", &cyl, "AmbiguousContact"),
             ("Halbraum", &half_space, plane),
         ] {
             for op in [BoolOp::Difference, BoolOp::Union, BoolOp::Intersection] {
@@ -214,6 +241,103 @@ fn boolean_with_spindle_bodies_as_today() {
                 );
             }
         }
+    }
+    // Befund Task 2: Der koaxiale Zylinder r 3 (z −5 bis 25) ergab `AmbiguousContact`, weil
+    // die Torusfläche ohne Polstrecke in (u, v) nicht teilbar war. Mit den Polen gelingt jede
+    // Operation; (Ecken, Kanten, Flächen, Geschlecht) und Volumen sind geprüft. Der Kern
+    // r < 3 über z = 0 bis zur Fläche ist `core` (unabhängig integriert, oben
+    // z(r) = 15·√(1 − ((r − 10)/15)²)).
+    let core = {
+        let n = 200_000;
+        (0..n)
+            .map(|i| {
+                let r = 3.0 * (f64::from(i) + 0.5) / f64::from(n);
+                let c = (r - 10.0) / 15.0;
+                TAU * r * 15.0 * (1.0 - c * c).sqrt() * 3.0 / f64::from(n)
+            })
+            .sum::<f64>()
+    };
+    let pappus = half_spindle_pappus();
+    let cyl_vol = PI * 9.0 * 30.0;
+    // Kern beim Horn: z(r) = √(100 − (r − 10)²)
+    let horn_core = {
+        let n = 200_000;
+        (0..n)
+            .map(|i| {
+                let r = 3.0 * (f64::from(i) + 0.5) / f64::from(n);
+                TAU * r * (100.0 - (r - 10.0).powi(2)).sqrt() * 3.0 / f64::from(n)
+            })
+            .sum::<f64>()
+    };
+    let horn_full = 1000.0 * PI * PI;
+    // (Körper, Operation, Topologie, Volumen); apple: Zylinder endet bei z = −5 im Inneren.
+    let want = [
+        (
+            "apple",
+            BoolOp::Difference,
+            (3, 4, 3, 0),
+            2.0 * pappus - core - PI * 9.0 * 5.0,
+        ),
+        (
+            "apple",
+            BoolOp::Union,
+            (3, 4, 3, 0),
+            2.0 * pappus + PI * 9.0 * (30.0 - 5.0) - core,
+        ),
+        (
+            "apple",
+            BoolOp::Intersection,
+            (3, 4, 3, 0),
+            core + PI * 9.0 * 5.0,
+        ),
+        (
+            "half_spindle",
+            BoolOp::Difference,
+            (3, 5, 3, 1),
+            pappus - core,
+        ),
+        (
+            "half_spindle",
+            BoolOp::Union,
+            (5, 8, 6, 0),
+            pappus + cyl_vol - core,
+        ),
+        ("half_spindle", BoolOp::Intersection, (3, 4, 3, 0), core),
+        (
+            "horn",
+            BoolOp::Difference,
+            (3, 5, 3, 1),
+            horn_full - horn_core,
+        ),
+        (
+            "horn",
+            BoolOp::Union,
+            (5, 8, 6, 0),
+            horn_full + cyl_vol - horn_core,
+        ),
+        ("horn", BoolOp::Intersection, (3, 4, 3, 0), horn_core),
+    ];
+    for (name, op, topo, vol) in want {
+        let s = match name {
+            "apple" => apple(),
+            "half_spindle" => half_spindle(),
+            _ => horn(),
+        };
+        let r = k()
+            .boolean(&s, &cyl, op)
+            .unwrap_or_else(|e| panic!("{name} {op:?}: {e:?}"));
+        let v = validate(&r).unwrap();
+        assert_eq!(
+            (v.vertices, v.edges, v.faces, v.genus),
+            topo,
+            "{name} {op:?}"
+        );
+        let m = mass(&r).unwrap();
+        assert!(
+            close(m.volume, vol, 1e-8),
+            "{name} {op:?}: {} statt {vol}",
+            m.volume
+        );
     }
 }
 
@@ -241,8 +365,9 @@ fn imprint_split_and_uv_with_spindle_bodies_as_today() {
         };
         let pole_v = (-major / minor).acos();
         // split_face (split.rs: Knotenrahmen am Pol): ein Meridian vom Rand (v = 0, bei apple im Inneren der Fläche) zum Pol
-        // (u = π/2, Mittelpunkt (0, major, 0)). Heute `AmbiguousContact` bei allen drei.
-        // ÄNDERT SICH IN TASK 2 möglich; gemessen auf master b43afdaa
+        // (u = π/2, Mittelpunkt (0, major, 0)). `AmbiguousContact` bei allen drei, auch nach
+        // Task 2 unverändert (ein einzelner offener Meridian teilt die Fläche nicht).
+        // gemessen auf master b43afdaa
         let frame = Frame {
             origin: DVec3::new(0.0, major, 0.0),
             x: DVec3::Y,
@@ -272,24 +397,30 @@ fn imprint_split_and_uv_with_spindle_bodies_as_today() {
             "{name}: split_face"
         );
         // points_to_uv_indexed (uv.rs): sieben Punkte auf dem Meridian u = 1 von v = 0 bis zum Pol.
-        // Heute liefert es genau die sieben Punkte, alle mit Eingangsindex (keine Polstrecke).
-        // ÄNDERT SICH IN TASK 2: mit Pol kommen Polpunkte ohne Eingangsindex dazu.
+        // Task 2 (alt: 7 Einträge, alle mit Eingangsindex; u am Pol apple/horn 0,0,
+        // half_spindle 1,0): Die ersten sechs Punkte behalten ihren Index, der Polpunkt wird zur
+        // Polstrecke (zwei Einträge ohne Index bei v = Pol): von u = 1 einen vollen Umlauf
+        // zurück auf u = 1 − 2π (die Folge endet am Pol und schließt zum Anfangspunkt).
         let pts: Vec<DVec3> = (0..=6)
             .map(|i| g.surface.point(1.0, pole_v * f64::from(i) / 6.0))
             .collect();
         let uv = points_to_uv_indexed(&g.surface, g.same_sense, &pts);
-        assert_eq!(uv.len(), 7, "{name}");
+        assert_eq!(uv.len(), 8, "{name}");
         assert!(
-            uv.iter().enumerate().all(|(i, (_, idx))| *idx == Some(i)),
+            uv[..6]
+                .iter()
+                .enumerate()
+                .all(|(i, (p, idx))| *idx == Some(i) && (p.x - 1.0).abs() < 1e-9),
             "{name}"
         );
-        // am Pol selbst ist u beliebig: apple und horn 0,0; half_spindle behält u = 1
-        let last_u = uv[6].0.x;
-        let want_last_u = if name == "half_spindle" { 1.0 } else { 0.0 };
         assert!(
-            (last_u - want_last_u).abs() < 1e-9,
-            "{name}: u am Pol {last_u}"
+            uv[6..]
+                .iter()
+                .all(|(p, idx)| idx.is_none() && (p.y - pole_v).abs() < 1e-9),
+            "{name}: {uv:?}"
         );
+        assert!((uv[6].0.x - 1.0).abs() < 1e-9, "{name}");
+        assert!((uv[7].0.x - (1.0 - TAU)).abs() < 1e-9, "{name}");
     }
 }
 
@@ -313,25 +444,102 @@ fn blend_outcome(s: &Solid, edge: Id<Edge>, radius: f64) -> String {
     }
 }
 
+/// Volumen, das die Rundung r an der Bodenkante wegnimmt: Profil aus Boden `z = 0` und Bogen
+/// um `(r0, 0)` mit Radius `rm` (Kante bei `(r0 + rm, 0)`), Rundungskreis berührt beide.
+/// Pappus über `V = π ∮ x² dz` am Rand des weggenommenen Stücks (Simpson auf den beiden Bögen).
+fn bottom_fillet_removed(r0: f64, rm: f64, rho: f64) -> f64 {
+    let (cx, cz) = (r0 + ((rm - rho).powi(2) - rho * rho).sqrt(), rho);
+    // Berührpunkt auf dem Bogen: Winkel um (r0, 0) und um den Rundungsmittelpunkt
+    let t_top = cz.atan2(cx - r0);
+    let simpson = |f: &dyn Fn(f64) -> f64, a: f64, b: f64| {
+        let n = 2000;
+        let h = (b - a) / f64::from(n);
+        (0..=n)
+            .map(|i| {
+                let w = if i == 0 || i == n {
+                    1.0
+                } else if i % 2 == 1 {
+                    4.0
+                } else {
+                    2.0
+                };
+                w * f(a + h * f64::from(i))
+            })
+            .sum::<f64>()
+            * h
+            / 3.0
+    };
+    // äußerer Bogen nach oben: x = r0 + rm cos t, dz = rm cos t dt
+    let outer = simpson(
+        &|t: f64| (r0 + rm * t.cos()).powi(2) * rm * t.cos(),
+        0.0,
+        t_top,
+    );
+    // Rundungsbogen zurück nach unten: x = cx + ρ cos s, dz = ρ cos s ds, s von t_top bis −π/2
+    let fillet = simpson(
+        &|s: f64| (cx + rho * s.cos()).powi(2) * rho * s.cos(),
+        t_top,
+        -PI / 2.0,
+    );
+    PI * (outer + fillet)
+}
+
 #[test]
-fn blend_near_spindle_as_today() {
-    // Heute gelingt keine Rundung an den Spindelkörpern: Die Kreiskante zwischen Boden und
-    // Torus (half_spindle, horn: Kante 0) scheitert mit `TooLarge` (r 0,5 bis 2) bzw.
-    // `CurvatureTooSmall` (r 30) an der Torusfläche (`Fläche 2`), die Nahtkante (Kante 1) und
-    // die einzige Kante des Apfels mit `SeamEdge`. gemessen auf master b43afdaa
-    // Muss nach Task 2 gleich bleiben (scheitert vor jedem pole_vs-Aufrufer); eine Änderung ist
-    // als Befund zu begründen.
+fn blend_near_spindle() {
+    // Die Nahtkante (Kante 1) und die einzige Kante des Apfels: `SeamEdge`; die Bodenkante
+    // (Kante 0) bei r 30: `CurvatureTooSmall Fläche 2`. Unverändert, gemessen auf master
+    // b43afdaa.
+    // Befund Task 2: Die Bodenkante (half_spindle, horn: Kante 0) bei r 0,5 bis 2 ergab
+    // `TooLarge Fläche 2`, weil die Torusfläche ohne Polstrecke in (u, v) nicht beschnitten
+    // werden konnte (`points_to_uv_indexed`). Mit den Polen gelingt die Rundung; der Körper
+    // verliert genau das Volumen aus `bottom_fillet_removed`. `volume_change` ist die
+    // Schätzung der Rundung (kleiner als das echte Volumen, weil die Torusfläche nach innen
+    // wegkrümmt).
+    let estimate = |name: &str, r: f64| match (name, r) {
+        ("half_spindle", 0.5) => "Ok -8.728541956",
+        ("half_spindle", 1.0) => "Ok -36.175239734",
+        ("half_spindle", 2.0) => "Ok -155.676602625",
+        ("horn", 0.5) => "Ok -7.115628331",
+        ("horn", 1.0) => "Ok -30.083853396",
+        _ => "Ok -135.138535395",
+    };
     for (name, s) in bodies() {
         let ids: Vec<Id<Edge>> = s.edges.iter().map(|(id, _)| id).collect();
         for r in [0.5, 1.0, 2.0, 30.0] {
             for (i, &e) in ids.iter().enumerate() {
                 let want = match (name, i, r) {
                     ("apple", _, _) | (_, 1, _) => "SeamEdge".to_string(),
-                    (_, 0, r) if r < 10.0 => "TooLarge Fläche 2".to_string(),
+                    (_, 0, r) if r < 10.0 => estimate(name, r).to_string(),
                     _ => "CurvatureTooSmall Fläche 2".to_string(),
                 };
                 assert_eq!(blend_outcome(&s, e, r), want, "{name} Kante {i} r {r}");
             }
+        }
+    }
+    for (name, s, rm) in [
+        ("half_spindle", half_spindle(), 15.0),
+        ("horn", horn(), 10.0),
+    ] {
+        let base = mass(&s).unwrap().volume;
+        let edge = s.edges.iter().map(|(id, _)| id).next().unwrap();
+        for r in [0.5, 1.0, 2.0] {
+            let req = BlendRequest {
+                edges: vec![BlendEdge {
+                    edge,
+                    first_face: None,
+                }],
+                kind: BlendKind::Fillet { radius: r },
+                tangent_chain: false,
+            };
+            let b = k().blend(&s, &req).unwrap();
+            let v = validate(&b.solid).unwrap();
+            assert_eq!((v.vertices, v.edges, v.faces), (3, 4, 3), "{name} r {r}");
+            let removed = base - mass(&b.solid).unwrap().volume;
+            let want = bottom_fillet_removed(10.0, rm, r);
+            assert!(
+                close(removed, want, 1e-6),
+                "{name} r {r}: {removed} statt {want}"
+            );
         }
     }
     // Eine Rundung neben Kugel- und Torusfläche, die nicht am Spindeltorus liegt, bleibt: der
