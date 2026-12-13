@@ -18,7 +18,7 @@ mod select;
 mod sew;
 mod split;
 mod surfsurf;
-mod uv;
+pub(crate) mod uv;
 
 pub use budget::{
     CancelAtCheckGuard, MAX_FREEFORM_EVALUATIONS, cancel_at_check_for_tests, cancelled,

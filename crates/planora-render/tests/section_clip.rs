@@ -144,6 +144,52 @@ fn pick_edge_ignores_hidden_side() {
 }
 
 #[test]
+fn edges_near_uses_the_screen_hull_of_the_uncut_points() {
+    let solid = AnalyticKernel::default()
+        .make_box(DVec3::new(2.0, 2.0, 2.0))
+        .unwrap();
+    let mesh = tessellate(&solid, &TessellationOptions::default()).unwrap();
+    let mut cam = OrbitCamera::default();
+    cam.frame_bounds(Vec3::ZERO, Vec3::splat(2.0));
+    let viewport = Vec2::new(1920.0, 1080.0);
+    cam.set_viewport(viewport.x, viewport.y);
+    let line = |z: f64| {
+        mesh.edge_lines
+            .iter()
+            .find(|l| l.points.iter().all(|p| (p.z - z).abs() < 1e-9))
+            .expect("Kante auf der Höhe")
+    };
+    let at = |p: DVec3| cam.project(p.as_vec3(), viewport).unwrap();
+    let (top, bottom) = (line(2.0), line(0.0));
+    let top_at = at((top.points[0] + *top.points.last().unwrap()) / 2.0);
+    let bottom_at = at((bottom.points[0] + *bottom.points.last().unwrap()) / 2.0);
+    let all = edges_near(&mesh, &cam, viewport, top_at, 4.0, Cuts::default());
+    assert!(all.contains(&top.edge), "ohne Schnitt dabei");
+    let mut unique = all.clone();
+    unique.dedup();
+    assert_eq!(unique.len(), all.len(), "jede Kante nur einmal");
+    // Schnitt bei z = 1: Die obere Kante hat keine Punkte mehr, die untere bleibt.
+    let cuts = Cuts {
+        slice: None,
+        section: Some(section_plane(DVec3::new(0.0, 0.0, 1.0), DVec3::Z)),
+    };
+    let cut = edges_near(&mesh, &cam, viewport, top_at, 0.5, cuts);
+    assert!(!cut.contains(&top.edge), "obere Kante ist weg");
+    let cut = edges_near(&mesh, &cam, viewport, bottom_at, 4.0, cuts);
+    assert!(cut.contains(&bottom.edge), "untere Kante bleibt");
+    // Weit weg vom Körper: nichts.
+    let far = edges_near(
+        &mesh,
+        &cam,
+        viewport,
+        Vec2::new(5.0, 5.0),
+        12.0,
+        Cuts::default(),
+    );
+    assert!(far.is_empty(), "{far:?}");
+}
+
+#[test]
 fn wgsl_has_section_uniform_and_still_validates() {
     let src = planora_render::gpu::viewport_shader_source();
     let module = naga::front::wgsl::parse_str(&src).expect("WGSL parst");

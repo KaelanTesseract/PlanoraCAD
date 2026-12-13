@@ -870,6 +870,7 @@ fn window(a: &mut App, editing: Option<u32>, def: ZebraDef) {
         def,
         editing,
         gone_message: None,
+        gone_id: None,
     });
 }
 
@@ -1197,4 +1198,28 @@ fn each_kind_keeps_its_own_row_edit_and_undo_text() {
     assert_eq!(a.undo_label(), Some(tr("undo-analysis-visible")));
     a.click(a.eye(&names[1]));
     assert_eq!(a.undo_label(), Some(tr("undo-section-visible")));
+}
+
+/// Schlussreview A1/A4: Hinweis zur Analyse-Pipeline in Statuszeile und Analysefenster;
+/// „nicht verfügbar“ geht vor „wird vorbereitet“, sonst keiner.
+#[test]
+fn pipeline_hint_reports_waiting_and_failed() {
+    assert_eq!(zebra::pipeline_hint(false, false), None);
+    assert_eq!(
+        zebra::pipeline_hint(true, false),
+        Some(tr("status-analysis-preparing"))
+    );
+    assert_eq!(
+        zebra::pipeline_hint(false, true),
+        Some(tr("status-analysis-unavailable"))
+    );
+    assert_eq!(
+        zebra::pipeline_hint(true, true),
+        Some(tr("status-analysis-unavailable"))
+    );
+    assert_ne!(
+        tr("status-analysis-unavailable"),
+        "status-analysis-unavailable",
+        "the key exists"
+    );
 }

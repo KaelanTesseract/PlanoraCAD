@@ -142,16 +142,31 @@ pub fn interrupted(tab: &DocTab, own: InspectWindow) -> bool {
         || other_picking(s, own)
 }
 
-/// Die bearbeitete Analyse gibt es nicht mehr (Rückgängig ihres Anlegens, gelöscht): Das
-/// Fenster bleibt mit seinen Eingaben offen und bearbeitet nichts mehr (`editing` wird `None`,
-/// OK legt die Analyse neu an); `message` hält die Hinweiszeile des Fensters. Kommt die Analyse
-/// durch Wiederholen zurück, bleibt es dabei (keine stille Umschaltung).
-pub fn edited_gone(editing: &mut Option<u32>, message: &mut Option<String>) {
-    *editing = None;
-    *message = Some(tr!("analysis-gone-recreate"));
+/// Stimmt das Fenster mit der bearbeiteten Analyse ab (jedes Bild): verschwindet sie (Rückgängig
+/// ihres Anlegens, gelöscht), merkt `gone` ihre Kennung, `editing` wird `None` und `message` hält
+/// den Hinweis (das Fenster bleibt mit seinen Eingaben offen, OK legt neu an); kommt sie durch
+/// Wiederholen oder Rückgängig zurück, wird wieder sie bearbeitet und der Hinweis verschwindet.
+/// Die Eingaben und die Vorschau des Fensters bleiben dabei unberührt.
+pub fn track_edited(
+    editing: &mut Option<u32>,
+    gone: &mut Option<u32>,
+    message: &mut Option<String>,
+    exists: impl Fn(u32) -> bool,
+) {
+    if let Some(id) = *editing {
+        if !exists(id) {
+            *gone = Some(id);
+            *editing = None;
+            *message = Some(tr!("analysis-gone-recreate"));
+        }
+    } else if let Some(id) = gone.filter(|&id| exists(id)) {
+        *editing = Some(id);
+        *gone = None;
+        *message = None;
+    }
 }
 
-/// Zeigt die Hinweiszeile aus [`edited_gone`] (schwach, umbrechend), falls es eine gibt.
+/// Zeigt die Hinweiszeile aus [`track_edited`] (schwach, umbrechend), falls es eine gibt.
 pub fn show_gone_hint(ui: &mut egui::Ui, message: Option<&str>) {
     if let Some(text) = message {
         ui.add_space(theme::SPACE_1);

@@ -315,6 +315,32 @@ fn expected_panic_writes_no_report() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Schlussreview r2: Eine Panik im abgefangenen Bau der Analyse-Pipeline (planora-render) ist
+/// kein Absturz: kein Bericht, nur [`crash::CAUGHT_LINE`]; danach gilt wieder alles wie sonst.
+#[test]
+fn caught_analysis_build_panic_writes_no_report() {
+    let dir = temp_dir("analyse-bau");
+    let diag = leaked_diag();
+    let calls = with_hook(&dir, diag, || {
+        panic_in_thread("analyse-bau", || {
+            let caught = planora_render::gpu::catch_analysis_panic(|| -> () {
+                panic!("abgefangene Panik im Analyse-Bau")
+            });
+            assert!(caught.is_err());
+            assert!(!planora_render::gpu::analysis_panic_caught());
+            panic!("echte Testpanik");
+        });
+    });
+    assert_eq!(calls, 2, "der vorherige Hook läuft bei beiden");
+    let files = reports(&dir);
+    assert_eq!(files.len(), 1, "nur die echte Panik: {files:?}");
+    let text = std::fs::read_to_string(&files[0]).expect("lesbar");
+    assert!(text.contains("echte Testpanik"), "{text}");
+    let lines = diag.lock().unwrap().recent_lines(50).join("\n");
+    assert!(lines.contains(crash::CAUGHT_LINE), "{lines}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // ---- Nacharbeit E3: ohne Benutzernamen, Begleitdatei, gekürzter Ablauf ------------------------
 
 fn mask() -> crash::UserMask {

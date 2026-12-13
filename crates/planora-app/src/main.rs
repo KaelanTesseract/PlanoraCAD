@@ -60,7 +60,7 @@ fn main() -> eframe::Result {
     if let Some(icon) = planora_app::logo::window_icon() {
         viewport = viewport.with_icon(icon);
     }
-    let options = eframe::NativeOptions {
+    let mut options = eframe::NativeOptions {
         viewport,
         renderer: eframe::Renderer::Wgpu,
         multisampling: MSAA_SAMPLES as u16,
@@ -68,6 +68,24 @@ fn main() -> eframe::Result {
         stencil_buffer: STENCIL_BUFFER_BITS,
         ..Default::default()
     };
+    // Pipeline-Cache (nur wo wgpu ihn kann: Vulkan): das Gerät bekommt die Fähigkeit, wenn der
+    // Adapter sie hat. Sonst bleibt die Geräteeinstellung von egui-wgpu unverändert.
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+        let standard = std::sync::Arc::clone(&setup.device_descriptor);
+        setup.device_descriptor = std::sync::Arc::new(move |adapter| {
+            let mut descriptor = standard(adapter);
+            let feature = eframe::wgpu::Features::PIPELINE_CACHE;
+            let vulkan = planora_render::gpu::pipeline_cache_path(
+                &adapter.get_info(),
+                std::path::Path::new(""),
+            )
+            .is_some();
+            if vulkan && adapter.features().contains(feature) {
+                descriptor.required_features |= feature;
+            }
+            descriptor
+        });
+    }
     let marker_file = marker.is_some().then(|| {
         planora_project::config::Config::config_path()
             .parent()

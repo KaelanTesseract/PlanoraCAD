@@ -45,7 +45,7 @@ use planora_kernel::BoolOp;
 use planora_plugin_host::command_places::CommandPlace;
 use planora_project::config::WindowState;
 use planora_render::ViewFace;
-use planora_render::gpu::{AccessAttempt, GpuScene, access_attempt, access_repaint_after};
+use planora_render::gpu::{GpuScene, access_attempt, access_repaint_after, access_retry_repaint};
 use planora_update::Update;
 use planora_update::check::{CheckOutcome, HttpSource, NetError, ReleaseSource, due};
 use planora_update::install::{
@@ -298,7 +298,10 @@ impl PlanoraApp {
         // Gleich zu Beginn, damit die Liste möglichst früh da ist; der Start wartet nicht darauf.
         let font_state = crate::fonts_library::start(&cc.egui_ctx);
         // Ob die Analyse (Zebra) genaue Normalen rechnet; der Dialog weist sonst darauf hin.
-        let analysis_exact = GpuScene::install(render_state);
+        let analysis_exact = GpuScene::install(render_state, {
+            let ctx = cc.egui_ctx.clone();
+            std::sync::Arc::new(move || ctx.request_repaint())
+        });
         crate::build_info::set_gpu(crate::build_info::gpu_from_adapter(
             &render_state.adapter.get_info(),
         ));
@@ -475,8 +478,9 @@ impl PlanoraApp {
     }
 
     /// Einstellungen des egui-Kontexts, die nicht vom Aussehen abhängen. Kein Tastatur-Zoom
-    /// (Strg und Plus oder Minus): Die Felder sind in Punkten auf die Mindestgröße 800 × 600
-    /// ausgelegt, ein Zoom ließe sie dort nicht mehr hineinpassen.
+    /// (Strg und Plus oder Minus): Die Felder sind in Punkten auf die Prüfauflösung 1920 × 1080
+    /// ausgelegt und müssen auch in kleineren Fenstern passen; ein Zoom ließe sie dort nicht mehr
+    /// hineinpassen.
     #[doc(hidden)]
     pub fn setup_context(ctx: &egui::Context) {
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
@@ -601,7 +605,8 @@ impl PlanoraApp {
     /// gezeichnet wird, kommt spätestens nach
     /// [`planora_render::gpu::ACCESS_RETRY_AFTER`] ein Bild (für den einen
     /// neuen Versuch nach einem Speicherfehler); nach dem zweiten Fehlschlag nicht mehr
-    /// ([`access_repaint_after`]).
+    /// ([`access_repaint_after`]). Das sofortige Folgebild nach dem Neuversuch gibt es nur bei
+    /// sichtbarem Fenster; minimiert bleibt der Zustand `Retry` stehen, bis wieder gemalt wird.
     fn access_tick(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         let state = &self.ws.active_tab().state;
         let now = (self.ws.active, state.drawing_ui.area == WorkArea::Model);
@@ -632,7 +637,11 @@ impl PlanoraApp {
             ctx.request_repaint_after(after);
             // Der eine neue Versuch läuft im Malen dieses Bildes: gleich danach noch ein Bild,
             // damit ein erneuter Fehlschlag den Knopf sofort zeigt und nicht erst nach 5 s.
-            if access_attempt(failure.as_ref(), maps.key, Instant::now()) == AccessAttempt::Retry {
+            // Minimiert wird nicht gemalt: Der Zustand `Retry` bleibt stehen, bis wieder gemalt
+            // wird, und es gibt keine Dauerschleife ([`access_retry_repaint`]).
+            let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
+            let attempt = access_attempt(failure.as_ref(), maps.key, Instant::now());
+            if access_retry_repaint(attempt, minimized) {
                 ctx.request_repaint();
             }
         }

@@ -93,6 +93,7 @@ pub fn make_body(
         mesh: display,
         mass,
         bounds,
+        exact_bounds: None,
         mesh_inexact: false,
         mesh_report: Some(report),
         preview,

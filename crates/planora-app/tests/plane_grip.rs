@@ -345,3 +345,13 @@ fn tangent_grip_on_a_sphere_turns_about_its_axis() {
         "um die Achse der Kugel: {axis:?}"
     );
 }
+
+#[test]
+fn hot_grip_is_wider_larger_and_has_a_halo() {
+    let (cold, hot) = (plane_grip::grip_look(false), plane_grip::grip_look(true));
+    assert_eq!((cold.width, hot.width), (2.0, 4.0));
+    assert!((hot.head_len - cold.head_len * 1.4).abs() < 1e-6);
+    assert!((hot.disc - cold.disc * 1.4).abs() < 1e-6);
+    assert_eq!(cold.halo_width, 0.0);
+    assert!(hot.halo_width > hot.width);
+}

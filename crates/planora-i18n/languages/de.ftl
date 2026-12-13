@@ -992,6 +992,7 @@ props-volume = Volumen
 props-surface = Oberfläche
 props-centroid = Schwerpunkt
 props-dimensions = Abmessungen
+props-dimensions-approx = ≈ { $size }
 props-faces-edges = Flächen / Kanten
 props-faces = Flächen
 props-faces-in-file = Flächen in der Datei
@@ -4104,6 +4105,8 @@ status-history-empty = Noch keine Meldungen.
 status-progress-more = +{ $count }
 status-cancel-job = Abbrechen
 status-button-stopped = Das Plug-in läuft nicht mehr.
+status-analysis-preparing = Analyse wird vorbereitet …
+status-analysis-unavailable = Analyse auf dieser Grafikkarte nicht verfügbar
 
 ## Plug-in-Pakete und -Laufzeit (planora-exchange zip_read, planora-plugin-host)
 zip-read-bad = Die Datei ist keine gültige ZIP-Datei.

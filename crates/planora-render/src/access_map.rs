@@ -233,6 +233,14 @@ pub struct AccessDepthPass {
 
 impl AccessDepthPass {
     pub fn new(device: &wgpu::Device) -> AccessDepthPass {
+        Self::new_cached(device, None)
+    }
+
+    /// Wie [`AccessDepthPass::new`], mit einem Pipeline-Cache.
+    pub fn new_cached(
+        device: &wgpu::Device,
+        cache: Option<&wgpu::PipelineCache>,
+    ) -> AccessDepthPass {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("planora-access-depth"),
             source: wgpu::ShaderSource::Wgsl(ACCESS_DEPTH_WGSL.into()),
@@ -287,7 +295,7 @@ impl AccessDepthPass {
             }),
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
-            cache: None,
+            cache,
         });
         AccessDepthPass { pipeline, layout }
     }

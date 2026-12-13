@@ -13,7 +13,9 @@ use planora_kernel::mesh_curvature::vertex_curvatures;
 use planora_kernel::{Face, Id, NurbsSurfaceData, Solid, Surface};
 use planora_math::{DVec2, DVec3, Frame};
 use planora_mesh::Mesh;
+use std::cell::Cell;
 use std::ops::Range;
+use std::sync::Arc;
 
 /// Art einer Zeile der Flächentabelle ([`GpuFace::kind`]).
 pub const FACE_PLANE: u32 = 0;
@@ -573,6 +575,10 @@ pub struct AnalysisLimits {
     /// Größte Bindung eines Speicherpuffers in Byte
     /// (`wgpu::Limits::max_storage_buffer_binding_size`); ohne Gerät unbegrenzt.
     pub max_storage_binding: u64,
+    /// Größte Kantenlänge einer 2D-Textur (`wgpu::Limits::max_texture_dimension_2d`): die
+    /// Eckenwert-Textur des Rückfalls ([`crate::gpu::vertex_eval_size`]) muss darunter passen;
+    /// ohne Gerät unbegrenzt.
+    pub max_texture_dimension_2d: u32,
 }
 
 impl Default for AnalysisLimits {
@@ -586,6 +592,7 @@ impl Default for AnalysisLimits {
             vertex_evals: false,
             max_buffer_size: u64::MAX,
             max_storage_binding: u64::MAX,
+            max_texture_dimension_2d: u32::MAX,
         }
     }
 }
@@ -599,6 +606,7 @@ impl AnalysisLimits {
         let base = AnalysisLimits {
             max_buffer_size: limits.max_buffer_size,
             max_storage_binding: limits.max_storage_buffer_binding_size,
+            max_texture_dimension_2d: limits.max_texture_dimension_2d,
             ..AnalysisLimits::default()
         };
         let doubled = AnalysisLimits {
@@ -705,12 +713,17 @@ impl AnalysisData {
 /// Plan des Hochladens (TP 10 Paket 3, P3-6): die Körper kommen in der Reihenfolge des Baus,
 /// solange alle Puffer bis einschließlich des Körpers unter die Grenzen aus `limits` passen
 /// ([`crate::gpu::analysis_fits`]); ab dem ersten, der nicht mehr passt, sind alle übrigen zu
-/// groß. Speicherpuffer zählen nur ohne Rückfall (`limits.vertex_evals == false`).
+/// groß. Speicherpuffer zählen nur ohne Rückfall (`limits.vertex_evals == false`); mit Rückfall
+/// muss stattdessen die Eckenwert-Textur der Körper unter `limits.max_texture_dimension_2d`
+/// passen, sonst würde sie grau.
 pub fn plan_upload(data: &AnalysisData, limits: &AnalysisLimits) -> UploadReport {
     let storage = !limits.vertex_evals;
     let ok = |ends: &BufferEnds| {
         let (vertices, indices, storages) = AnalysisData::bytes_until(ends, storage);
         u32::try_from(ends.indices).is_ok()
+            && (!limits.vertex_evals
+                || crate::gpu::vertex_eval_size(ends.vertices, limits.max_texture_dimension_2d)
+                    .is_some())
             && crate::gpu::analysis_fits(
                 vertices,
                 indices,
@@ -754,6 +767,23 @@ pub struct AnalysisBody<'a> {
     pub mesh: &'a Mesh,
     pub solid: Option<&'a Solid>,
     pub slot: u32,
+    /// Diskrete Krümmung des Netzes (nur Netzkörper, nur wenn die Ansicht sie braucht); `None`
+    /// macht die Ecken ungültig grau, `build_analysis` rechnet sie nie selbst.
+    pub curvature: Option<MeshCurvatures>,
+}
+
+/// Diskrete Hauptkrümmungen je Netzpunkt, geteilt zwischen Neubauten.
+pub type MeshCurvatures = Arc<[Option<(f32, f32)>]>;
+
+thread_local! {
+    /// Zahl der Krümmungsberechnungen dieses Fadens (für Tests).
+    static MESH_CURVATURE_RUNS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Wie oft dieser Faden bisher Netzkrümmungen gerechnet hat (für Tests).
+#[doc(hidden)]
+pub fn mesh_curvature_runs() -> usize {
+    MESH_CURVATURE_RUNS.with(Cell::get)
 }
 
 /// Fertige Puffer der Analyse für die Grafikkarte.
@@ -1027,10 +1057,13 @@ pub fn build_analysis(
                 );
             }
             _ => {
-                let k = mesh_vertex_curvatures(mesh);
+                let k = entry.curvature.clone();
                 if !limits.vertex_evals {
-                    for (v, k) in data.vertices[vertex_base as usize..].iter_mut().zip(&k) {
-                        v.uv = k.map_or([VERTEX_INVALID_K; 2], |(k1, k2)| [k1, k2]);
+                    for (i, v) in data.vertices[vertex_base as usize..].iter_mut().enumerate() {
+                        v.uv = k
+                            .as_ref()
+                            .and_then(|k| k.get(i).copied().flatten())
+                            .map_or([VERTEX_INVALID_K; 2], |(k1, k2)| [k1, k2]);
                     }
                 }
                 data.faces.push(GpuFace {
@@ -1067,10 +1100,11 @@ pub fn build_analysis(
                 Some(k) => {
                     data.vertex_evals
                         .resize(vertex_base as usize, VertexEval::NONE);
-                    data.vertex_evals.extend(
-                        k.iter()
-                            .map(|k| k.map_or(VertexEval::NONE, VertexEval::mesh)),
-                    );
+                    data.vertex_evals.extend((0..mesh.positions.len()).map(|i| {
+                        k.as_ref()
+                            .and_then(|k| k.get(i).copied().flatten())
+                            .map_or(VertexEval::NONE, VertexEval::mesh)
+                    }));
                 }
                 None => add_vertex_evals(
                     &mut data,
@@ -1089,7 +1123,8 @@ pub fn build_analysis(
 /// Diskrete Hauptkrümmungen `(k1, k2)` je Netzpunkt eines Netzkörpers
 /// ([`planora_kernel::mesh_curvature::vertex_curvatures`]); `None` am Rand und wo das Netz
 /// keinen Wert hergibt (grau).
-fn mesh_vertex_curvatures(mesh: &Mesh) -> Vec<Option<(f32, f32)>> {
+pub fn mesh_vertex_curvatures(mesh: &Mesh) -> MeshCurvatures {
+    MESH_CURVATURE_RUNS.with(|n| n.set(n.get() + 1));
     let (triangles, _) = mesh.indices.as_chunks::<3>();
     vertex_curvatures(&mesh.positions, triangles)
         .iter()
@@ -1097,7 +1132,8 @@ fn mesh_vertex_curvatures(mesh: &Mesh) -> Vec<Option<(f32, f32)>> {
             let k = (c.k1 as f32, c.k2 as f32);
             (k.0.is_finite() && k.1.is_finite()).then_some(k)
         })
-        .collect()
+        .collect::<Vec<_>>()
+        .into()
 }
 
 /// Exakte Werte ([`VertexEval`]) aller Eckpunkte eines Körpers ab `vertex_base` (Netzpunkte,

@@ -44,6 +44,8 @@ mod blend_marks;
 mod blend_state;
 #[path = "blend_ui.rs"]
 mod blend_ui;
+#[path = "body_extent.rs"]
+mod body_extent;
 #[path = "boolean_state.rs"]
 mod boolean_state;
 #[path = "boolean_ui.rs"]
@@ -602,6 +604,8 @@ mod sketch_under_list;
 mod sketch_view;
 #[path = "sketch_view_3d.rs"]
 mod sketch_view_3d;
+#[path = "snap_timing.rs"]
+mod snap_timing;
 #[path = "state.rs"]
 mod state;
 #[path = "step_import_ui.rs"]

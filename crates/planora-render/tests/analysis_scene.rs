@@ -37,6 +37,7 @@ fn analyse_with(solid: &Solid, mesh: &Mesh, limits: &AnalysisLimits) -> Analysis
             mesh,
             solid: Some(solid),
             slot: 0,
+            curvature: None,
         }],
         &Highlight::default(),
         &[],
@@ -87,6 +88,7 @@ fn only_analysed_bodies_enter_the_analysis() {
             mesh: &meshes[1],
             solid: Some(&solids[1]),
             slot: 3,
+            curvature: None,
         }],
         &Highlight::default(),
         &[],
@@ -318,6 +320,7 @@ fn mesh_body_uses_mesh_normals() {
             mesh: &mesh,
             solid: None,
             slot: 0,
+            curvature: None,
         }],
         &Highlight::default(),
         &[],
@@ -386,6 +389,7 @@ fn selected_face_gets_tint_not_color() {
             mesh: &mesh,
             solid: Some(&solid),
             slot: 0,
+            curvature: None,
         }],
         &highlight,
         &[],
@@ -461,6 +465,7 @@ fn restyle_changes_only_colors() {
             mesh: &meshes[n],
             solid: Some(&solids[n]),
             slot: n as u32,
+            curvature: None,
         })
         .collect();
     let styles = [
@@ -619,6 +624,7 @@ fn restyle_reaches_pole_copies() {
         mesh: &mesh,
         solid: Some(&solid),
         slot: 0,
+        curvature: None,
     }];
     let palette = Palette::dark();
     let highlight = Highlight {
@@ -660,6 +666,7 @@ fn degenerate_curvature_faces_counts_poles_and_apex() {
             mesh: &mesh,
             solid: Some(solid),
             slot: 0,
+            curvature: None,
         })
     };
     assert_eq!(
@@ -678,8 +685,35 @@ fn degenerate_curvature_faces_counts_poles_and_apex() {
         mesh: &mesh,
         solid: None,
         slot: 0,
+        curvature: None,
     });
     assert_eq!(mesh_body, 0, "mesh bodies have no exact curvature");
+}
+
+/// TP 10 Nacharbeit Task 7 (N6): Ein Netzkörper ohne mitgegebene Krümmung bekommt ungültige
+/// Werte an allen Ecken; `build_analysis` rechnet die Krümmung nie selbst.
+#[test]
+fn mesh_body_without_curvature_gets_invalid_k() {
+    use planora_render::analysis::{VERTEX_INVALID_K, mesh_curvature_runs};
+    let cone = k().make_cone(4.0, 6.0).unwrap();
+    let mesh = mesh_of(&cone);
+    let data = build_analysis(
+        &[AnalysisBody {
+            body: 0,
+            mesh: &mesh,
+            solid: None,
+            slot: 0,
+            curvature: None,
+        }],
+        &Highlight::default(),
+        &[],
+        &[],
+        &Palette::dark(),
+        &AnalysisLimits::default(),
+    );
+    assert!(!data.vertices.is_empty());
+    assert!(data.vertices.iter().all(|v| v.uv == [VERTEX_INVALID_K; 2]));
+    assert_eq!(mesh_curvature_runs(), 0);
 }
 
 /// TP 10 Paket 3 Task 5 (P3-3): Eckenwerte nur für den Rückfall ohne Speicherpuffer; dann je
@@ -856,6 +890,7 @@ fn upload_plan_takes_the_bodies_that_fit_in_order() {
             mesh,
             solid: Some(*s),
             slot: 0,
+            curvature: None,
         })
         .collect();
     let build = |limits: &AnalysisLimits| {
@@ -938,6 +973,73 @@ fn upload_plan_takes_the_bodies_that_fit_in_order() {
     assert!(none.over_limit_faces.is_empty());
 }
 
+/// TP 10 Nacharbeit Task 6 (N7): der Rückfall legt die Eckenwerte in eine Textur; passt sie nicht
+/// unter `max_texture_dimension_2d`, ist der Körper „zu groß“, statt grau zu werden.
+#[test]
+fn upload_plan_respects_the_vertex_texture_limit() {
+    use planora_render::analysis::plan_upload;
+    use planora_render::gpu::vertex_eval_size;
+    let sphere = nurbs_sphere_solid(6.0);
+    let (nine, _) = analysis_common::degree_nine_box();
+    // Dritter Körper (zweite Kugel): Mit seinen Eckenwerten passen alle drei nicht mehr unter die
+    // kleinste Texturgrenze `dim`, unter die die ersten beiden passen (geprüft unten).
+    let solids = [&sphere, &nine, &sphere];
+    let meshes: Vec<Mesh> = solids.iter().map(|s| mesh_of(s)).collect();
+    let bodies: Vec<AnalysisBody> = solids
+        .iter()
+        .zip(&meshes)
+        .enumerate()
+        .map(|(i, (s, mesh))| AnalysisBody {
+            body: i,
+            mesh,
+            solid: Some(*s),
+            slot: 0,
+            curvature: None,
+        })
+        .collect();
+    let limits = AnalysisLimits {
+        max_degree: 8,
+        vertex_evals: true,
+        ..AnalysisLimits::default()
+    };
+    let full = build_analysis(
+        &bodies,
+        &Highlight::default(),
+        &[],
+        &[],
+        &Palette::dark(),
+        &limits,
+    );
+    let two = full.body_ends[1].vertices;
+    let dim = (1..=u32::MAX)
+        .find(|&d| vertex_eval_size(two, d).is_some())
+        .unwrap();
+    assert!(
+        vertex_eval_size(full.body_ends[2].vertices, dim).is_none(),
+        "test needs a limit between body 2 and 3"
+    );
+    let small = AnalysisLimits {
+        max_texture_dimension_2d: dim,
+        ..limits
+    };
+    let report = plan_upload(&full, &small);
+    assert_eq!(report.uploaded, vec![0, 1]);
+    assert_eq!(report.too_large, vec![2]);
+    let mut cut = full.clone();
+    cut.keep_bodies(report.uploaded.len());
+    // Keiner wird grau: die Eckenwerte der behaltenen Körper passen in die Textur.
+    assert!(vertex_eval_size(cut.vertex_evals.len(), dim).is_some());
+    // Ohne Rückfall ändert die Grenze nichts (keine Textur).
+    let no_fallback = plan_upload(
+        &full,
+        &AnalysisLimits {
+            vertex_evals: false,
+            ..small
+        },
+    );
+    assert_eq!(no_fallback.uploaded, vec![0, 1, 2]);
+}
+
 /// Netzkugel ohne Flächenparameter (Netzkörper wie nach einem Import: gemeinsame Ecken, nach
 /// außen gewendet) mit Radius `r`, 48 Segmente, 24 Ringe.
 fn mesh_sphere(r: f64) -> Mesh {
@@ -986,6 +1088,7 @@ fn analyse_mesh(mesh: &Mesh, limits: &AnalysisLimits) -> AnalysisData {
             mesh,
             solid: None,
             slot: 0,
+            curvature: Some(planora_render::analysis::mesh_vertex_curvatures(mesh)),
         }],
         &Highlight::default(),
         &[],

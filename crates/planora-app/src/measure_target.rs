@@ -13,10 +13,10 @@ use crate::state::{AppState, BodyKind, PICK_EDGE_PX, PICK_VERTEX_PX, PickFilter}
 use glam::Vec2;
 use planora_feature::{BodyRef, FeatureId};
 use planora_kernel::{Curve, Edge, Id, ProfileLoop, Segment, Solid, Surface, segment_end};
-use planora_math::{DVec2, DVec3, Frame, Tolerance};
+use planora_math::{DVec2, DVec3, Frame, TAU, Tolerance};
 use planora_measure::{Element, SectionContour, rings_contain};
 use planora_mesh::Mesh;
-use planora_render::{EdgeRef, FaceRef, Pick, PlaneRect, pick_edge_sliced};
+use planora_render::{EdgeRef, FaceRef, Pick, PlaneRect, edges_near, pick_edge_sliced};
 use planora_sketch::ExtractedProfiles;
 use planora_sketch::model::{CurveId, PointId, Sketch};
 use std::cell::{Cell, RefCell};
@@ -334,8 +334,11 @@ impl MeasureBodies {
 /// Was ein Klick an `cursor` (Pixel, Ursprung oben links im Viewport der Größe `viewport`) mit
 /// dem Filter `filter` wählt. Fangpunkte nur bei [`MeasureFilter::FaceEdgeVertex`] und
 /// `snap_on`: Ohne Taste wählt ein Klick innerhalb von [`PICK_VERTEX_PX`] eines Fangpunkts des
-/// Elements unter dem Zeiger diesen Punkt; Strg nimmt den nächsten Fangpunkt, egal wie weit;
-/// Umschalt nie einen. Netz-Körper werden immer als ganzer Körper gewählt (Spec §12.3).
+/// Elements unter dem Zeiger oder einer Nachbarkante diesen Punkt (Nachbarn bis
+/// [`PICK_VERTEX_PX`]); Strg nimmt zusätzlich den nächsten Fangpunkt des Elements unter dem
+/// Zeiger, egal wie weit, und Nachbarn bis [`SNAP_NEIGHBOUR_PX`] (12 px). Sichtbares geht
+/// Verdecktem vor ([`choose_snap`]); Umschalt nie einen. Netz-Körper werden immer als ganzer
+/// Körper gewählt (Spec §12.3).
 ///
 /// Bei offener Skizze (Task 8, Spec §12.1) gehen deren Punkte und Kurven über ihren eigenen
 /// Treffertest ([`crate::sketch_view::sketch_item_under`], wie ein Klick im Auswahlwerkzeug)
@@ -566,11 +569,17 @@ fn with_snap(
     snap_on: bool,
     mods: Mods,
 ) -> Option<MeasureTarget> {
+    if !snap_on || mods.shift {
+        return target;
+    }
     match target {
-        Some(t) if snap_on && !mods.shift => {
-            Some(snapped(state, cursor, viewport, &t, mods.ctrl).unwrap_or(t))
-        }
-        t => t,
+        // Kante, Fläche, Schnittkante oder nichts: dazu zählen Nachbarkandidaten (N2).
+        None
+        | Some(
+            MeasureTarget::Edge(_) | MeasureTarget::Face(_) | MeasureTarget::SectionEdge { .. },
+        ) => snapped_near(state, cursor, viewport, target.as_ref(), mods.ctrl).or(target),
+        // Skizzenkurve, Profil, Symbol und so weiter: nur das Element selbst.
+        Some(t) => Some(snapped(state, cursor, viewport, &t, mods.ctrl).unwrap_or(t)),
     }
 }
 
@@ -778,6 +787,333 @@ fn snapped(
         })
 }
 
+/// Reichweite der Nachbarkandidaten mit Strg (Pixel); ohne Strg gilt [`PICK_VERTEX_PX`].
+const SNAP_NEIGHBOUR_PX: f32 = 12.0;
+/// Um so viele Pixel darf ein sichtbarer Kandidat weiter vom Zeiger liegen als der beste und
+/// gewinnt trotzdem vor einem verdeckten.
+const SNAP_VISIBLE_SLACK_PX: f32 = 4.0;
+/// Liegen zwei Kandidaten im Bild höchstens so viele Pixel auseinander (Abstand zum Zeiger),
+/// gelten sie als übereinander (z. B. Kreismitten von Boden und Schnitt in einer perspektivischen
+/// Draufsicht); dann gewinnt der näher zur Kamera. Unter [`SNAP_VISIBLE_SLACK_PX`] gewählt, damit
+/// zwei bewusst nebeneinander liegende Punkte (Ecke und Mitte einer kurzen Kante) nicht
+/// verwechselt werden. Handtest 2026-12-13.
+const SNAP_STACKED_PX: f32 = 3.0;
+/// So viele gleich verteilte Punkte eines Kreises prüfen, ob seine Mitte sichtbar ist.
+const CIRCLE_VISIBILITY_SAMPLES: usize = 16;
+
+/// Spielraum (Pixel) zwischen der Kurve einer NURBS-Kante und ihrem Linienzug im Bild.
+const SNAP_CURVE_MARGIN_PX: f32 = 1.0;
+
+/// Ein Fangkandidat für die Wahl in [`choose_snap`]: Bildabstand zum Zeiger, ob der Punkt zu sehen
+/// ist, und seine Tiefe (Strahllänge vom Auge, kleiner = näher an der Kamera).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SnapCandidate {
+    pub px: f32,
+    pub visible: bool,
+    pub depth: f64,
+}
+
+/// Der gewählte Kandidat (Index in `c`). Bester = kleinster `px`; unter allen mit
+/// `px <= best + 4` gewinnen die sichtbaren; darunter gewinnt der kleinste `px`, bei einem
+/// Unterschied von höchstens 3 px (fast übereinander) der mit kleinerem `depth`. Ist im Fenster keiner sichtbar,
+/// gilt derselbe Vergleich über alle darin (ein einzelner verdeckter Punkt bleibt fangbar).
+#[doc(hidden)]
+pub fn choose_snap(c: &[SnapCandidate]) -> Option<usize> {
+    let best = c
+        .iter()
+        .map(|x| x.px)
+        .filter(|p| p.is_finite())
+        .min_by(f32::total_cmp)?;
+    let window: Vec<usize> = (0..c.len())
+        .filter(|&i| c[i].px.is_finite() && c[i].px <= best + SNAP_VISIBLE_SLACK_PX)
+        .collect();
+    let visible: Vec<usize> = window.iter().copied().filter(|&i| c[i].visible).collect();
+    let pool = if visible.is_empty() { window } else { visible };
+    let nearest = pool.iter().map(|&i| c[i].px).min_by(f32::total_cmp)?;
+    pool.into_iter()
+        .filter(|&i| c[i].px <= nearest + SNAP_STACKED_PX)
+        .min_by(|&a, &b| c[a].depth.total_cmp(&c[b].depth))
+}
+
+/// Woher ein Fangpunkt seine Sichtbarkeit nimmt.
+enum Presence {
+    /// Punkt einer Schnittkante: liegt auf der Schnittfläche und gilt als sichtbar.
+    Always,
+    /// Punkt auf der Geometrie (Ende, Mitte): wird an sich selbst geprüft.
+    Point,
+    /// Mittelpunkt eines Kreises oder Bogens: sichtbar, wenn einer von
+    /// [`CIRCLE_VISIBILITY_SAMPLES`] gleich verteilten Punkten der Kurve (Parameter `t0..t1`)
+    /// sichtbar ist.
+    Circle(Curve, f64, f64),
+}
+
+/// Ein Fangpunkt im Rennen um den Zeiger, mit seiner Lage im Bild.
+struct SnapCand {
+    at: DVec3,
+    kind: SnapKind,
+    origin: Option<PointOrigin>,
+    presence: Presence,
+    px: f32,
+}
+
+/// Die Fangpunkte, unter denen [`snapped_near`] wählt.
+struct SnapPool<'a> {
+    state: &'a AppState,
+    cursor: Vec2,
+    viewport: Vec2,
+    out: Vec<SnapCand>,
+}
+
+impl SnapPool<'_> {
+    /// Nimmt die Fangpunkte `list` auf, deren Bildabstand zum Zeiger höchstens `reach` ist. Mit
+    /// `cuts` fallen weggeschnittene Punkte weg; schon vorhandene Herkunft kommt nicht doppelt.
+    fn add(
+        &mut self,
+        list: Vec<(DVec3, SnapKind, Option<PointOrigin>)>,
+        reach: f32,
+        cuts: Option<planora_render::Cuts>,
+        presence: impl Fn(SnapKind) -> Presence,
+    ) {
+        for (at, kind, origin) in list {
+            if cuts.is_some_and(|c| c.cuts(at)) {
+                continue;
+            }
+            let Some(s) = self.state.camera.project(at.as_vec3(), self.viewport) else {
+                continue;
+            };
+            let px = s.distance(self.cursor);
+            if !px.is_finite() || px > reach {
+                continue;
+            }
+            if origin.is_some() && self.out.iter().any(|c| c.origin == origin) {
+                continue;
+            }
+            self.out.push(SnapCand {
+                at,
+                kind,
+                origin,
+                presence: presence(kind),
+                px,
+            });
+        }
+    }
+}
+
+/// Sichtbarkeit eines Kreismittelpunkts: die Kurve der Kante, sonst nur der Punkt selbst.
+fn edge_presence(state: &AppState, r: EdgeRef, kind: SnapKind) -> Presence {
+    if kind != SnapKind::Center {
+        return Presence::Point;
+    }
+    solid_of(state, r.body)
+        .and_then(|s| s.edges.get(r.edge))
+        .map_or(Presence::Point, |e| {
+            Presence::Circle(e.curve.clone(), e.t0, e.t1)
+        })
+}
+
+/// Sichtbarkeit der Mitte einer Kreisfläche: über ihren Randkreis.
+fn face_presence(state: &AppState, r: FaceRef, kind: SnapKind) -> Presence {
+    if kind != SnapKind::Center {
+        return Presence::Point;
+    }
+    solid_of(state, r.body)
+        .and_then(|s| circular_face_circle(s, r))
+        .map_or(Presence::Point, |(frame, radius)| {
+            Presence::Circle(Curve::Circle { frame, radius }, 0.0, TAU)
+        })
+}
+
+/// Liegt der Bildpunkt von `p` in einem Rechteck um die Bildpunkte `points`, um `reach` erweitert,
+/// das den Zeiger enthält? (Dieselbe Hüllenregel wie [`planora_render::edges_near`].)
+fn hull_contains(
+    state: &AppState,
+    viewport: Vec2,
+    cursor: Vec2,
+    reach: f32,
+    points: &[DVec3],
+) -> bool {
+    let mut hull: Option<(Vec2, Vec2)> = None;
+    for p in points {
+        let Some(s) = state.camera.project(p.as_vec3(), viewport) else {
+            continue;
+        };
+        if !s.is_finite() {
+            continue;
+        }
+        hull = Some(hull.map_or((s, s), |(lo, hi)| (lo.min(s), hi.max(s))));
+    }
+    hull.is_some_and(|(lo, hi)| {
+        cursor.x >= lo.x - reach
+            && cursor.x <= hi.x + reach
+            && cursor.y >= lo.y - reach
+            && cursor.y <= hi.y + reach
+    })
+}
+
+/// Ob `c` zu sehen ist, und seine Tiefe. Der Sehstrahl geht durch den Bildpunkt des Punkts (nicht
+/// durch den Zeiger); sichtbar wie in [`section_edge_under`]: `t <= front + depth_tolerance(t)`.
+fn snap_visibility(
+    state: &AppState,
+    viewport: Vec2,
+    c: &SnapCand,
+    cuts: planora_render::Cuts,
+) -> (bool, f64) {
+    // Strahl durch den Bildpunkt von `p`, die Tiefe von `p` darauf und die erste Körperfläche.
+    let along = |p: DVec3| -> Option<(DVec3, DVec3, f64)> {
+        let s = state.camera.project(p.as_vec3(), viewport)?;
+        let (o, d) = ray(state, s, viewport)?;
+        Some((o, d, (p - o).dot(d) / d.length_squared()))
+    };
+    let seen = |p: DVec3| -> bool {
+        along(p).is_some_and(|(o, d, t)| {
+            let front = state.body_hit_distance(o, d, cuts).unwrap_or(f64::INFINITY);
+            t > 0.0 && t <= front + depth_tolerance(t)
+        })
+    };
+    let depth = along(c.at).map_or(f64::INFINITY, |(_, _, t)| t);
+    let visible = match &c.presence {
+        Presence::Always => true,
+        Presence::Point => seen(c.at),
+        Presence::Circle(curve, t0, t1) => (0..CIRCLE_VISIBILITY_SAMPLES).any(|i| {
+            let u = t0 + (t1 - t0) * (i as f64 + 0.5) / CIRCLE_VISIBILITY_SAMPLES as f64;
+            let p = curve.point(u);
+            !cuts.cuts(p) && seen(p)
+        }),
+    };
+    (visible, depth)
+}
+
+/// Fangpunkt für `target` (Kante, Fläche, Schnittkante oder nichts unter dem Zeiger) mit
+/// Nachbarkandidaten: Dazu zählen die Fangpunkte des Elements unter dem Zeiger (mit Strg ohne
+/// Reichweite) und die aller Modellkanten und Schnittkanten, deren Bildhülle den Zeiger umfasst
+/// und deren Fangpunkt höchstens [`SNAP_NEIGHBOUR_PX`] (ohne Strg [`PICK_VERTEX_PX`]) entfernt
+/// ist. Gewählt wird nach [`choose_snap`]. `None`, wenn kein Kandidat in Reichweite liegt.
+fn snapped_near(
+    state: &AppState,
+    cursor: Vec2,
+    viewport: Vec2,
+    target: Option<&MeasureTarget>,
+    ctrl: bool,
+) -> Option<MeasureTarget> {
+    let own_reach = if ctrl { f32::INFINITY } else { PICK_VERTEX_PX };
+    let near = if ctrl {
+        SNAP_NEIGHBOUR_PX
+    } else {
+        PICK_VERTEX_PX
+    };
+    let cuts = state.active_cuts();
+    let mut pool = SnapPool {
+        state,
+        cursor,
+        viewport,
+        out: Vec::new(),
+    };
+    // Das Element unter dem Zeiger.
+    match target {
+        Some(&t @ MeasureTarget::Edge(r)) => {
+            pool.add(snap_candidates(state, &t), own_reach, Some(cuts), |k| {
+                edge_presence(state, r, k)
+            })
+        }
+        Some(&t @ MeasureTarget::Face(r)) => {
+            pool.add(snap_candidates(state, &t), own_reach, Some(cuts), |k| {
+                face_presence(state, r, k)
+            })
+        }
+        Some(&t @ MeasureTarget::SectionEdge { .. }) => {
+            pool.add(snap_candidates(state, &t), own_reach, None, |_| {
+                Presence::Always
+            });
+        }
+        _ => {}
+    }
+    // Nachbarn: Kanten sichtbarer B-Rep-Körper, deren Hülle den Zeiger umfasst.
+    for (body, b) in state.bodies.iter().enumerate() {
+        if b.kind == BodyKind::Mesh || state.is_body_hidden(body) {
+            continue;
+        }
+        // Zeilen je Kante, erst bei der ersten NURBS-Kante gebaut.
+        let mut lines_of: Option<HashMap<Id<Edge>, Vec<usize>>> = None;
+        for edge in edges_near(&b.mesh, &state.camera, viewport, cursor, near, cuts) {
+            // Die Mitte einer NURBS-Kante kostet 512 Abtastungen. Alle ihre Fangpunkte liegen
+            // auf der Kante; kommt deren Linienzug dem Zeiger nicht nahe, entfällt sie.
+            let nurbs = solid_of(state, body)
+                .and_then(|s| s.edges.get(edge))
+                .is_some_and(|e| matches!(e.curve, Curve::Nurbs(_)));
+            if nurbs {
+                let lines = lines_of.get_or_insert_with(|| {
+                    let mut m: HashMap<Id<Edge>, Vec<usize>> = HashMap::new();
+                    for (i, l) in b.mesh.edge_lines.iter().enumerate() {
+                        m.entry(l.edge).or_default().push(i);
+                    }
+                    m
+                });
+                let close = lines.get(&edge).is_some_and(|ix| {
+                    ix.iter().any(|&i| {
+                        let pts = &b.mesh.edge_lines[i].points;
+                        let screen: Vec<Option<Vec2>> = pts
+                            .iter()
+                            .map(|p| state.camera.project(p.as_vec3(), viewport))
+                            .collect();
+                        screen.windows(2).any(|w| match (w[0], w[1]) {
+                            (Some(a), Some(c)) => {
+                                segment_distance(cursor, a, c).0 <= near + SNAP_CURVE_MARGIN_PX
+                            }
+                            _ => false,
+                        })
+                    })
+                });
+                if !close {
+                    continue;
+                }
+            }
+            let r = EdgeRef { body, edge };
+            let list = snap_candidates(state, &MeasureTarget::Edge(r));
+            pool.add(list, near, Some(cuts), |k| edge_presence(state, r, k));
+        }
+    }
+    // Nachbarn: Schnittkanten (liegen auf der Schnittfläche, nie weggeschnitten).
+    if let Some(result) = state.section_cache.result() {
+        for &body in result.bodies.keys() {
+            for (edge, path) in state.section_cache.edge_paths(body).iter().enumerate() {
+                if !hull_contains(state, viewport, cursor, near, path) {
+                    continue;
+                }
+                let t = MeasureTarget::SectionEdge { body, edge };
+                pool.add(snap_candidates(state, &t), near, None, |_| Presence::Always);
+            }
+        }
+    }
+    let pool = pool.out;
+    let best = pool.iter().map(|c| c.px).min_by(f32::total_cmp)?;
+    let window: Vec<usize> = (0..pool.len())
+        .filter(|&i| pool[i].px <= best + SNAP_VISIBLE_SLACK_PX)
+        .collect();
+    // Sichtprüfung nur im Fenster (sie braucht je Punkt einen Strahl durch alle Körper).
+    let pick = if let [only] = window[..] {
+        only
+    } else {
+        let cands: Vec<SnapCandidate> = window
+            .iter()
+            .map(|&i| {
+                let (visible, depth) = snap_visibility(state, viewport, &pool[i], cuts);
+                SnapCandidate {
+                    px: pool[i].px,
+                    visible,
+                    depth,
+                }
+            })
+            .collect();
+        window[choose_snap(&cands)?]
+    };
+    let c = &pool[pick];
+    Some(MeasureTarget::Point {
+        at: c.at,
+        snap: Some(c.kind),
+        origin: c.origin,
+    })
+}
+
 /// Die Fangpunkte von `t` wie [`snap_points`], je mit ihrer Herkunft.
 fn snap_candidates(
     state: &AppState,
@@ -905,26 +1241,32 @@ fn center_of(c: &Curve) -> Option<DVec3> {
 /// Mitte einer ebenen Fläche, deren Außenrand nur aus Kreisstücken um denselben Mittelpunkt mit
 /// demselben Radius besteht.
 fn circular_face_center(solid: &Solid, r: FaceRef) -> Option<DVec3> {
+    circular_face_circle(solid, r).map(|(frame, _)| frame.origin)
+}
+
+/// Der Randkreis einer ebenen kreisförmigen Fläche (Lage und Radius), siehe
+/// [`circular_face_center`].
+fn circular_face_circle(solid: &Solid, r: FaceRef) -> Option<(Frame, f64)> {
     let f = solid.faces.get(r.face)?;
     let Surface::Plane { .. } = f.surface else {
         return None;
     };
-    let mut circle: Option<(DVec3, f64)> = None;
+    let mut circle: Option<(Frame, f64)> = None;
     for he in &f.outer.half_edges {
         let Curve::Circle { frame, radius } = &solid.edges.get(he.edge)?.curve else {
             return None;
         };
         match circle {
-            None => circle = Some((frame.origin, *radius)),
+            None => circle = Some((*frame, *radius)),
             Some((c, rr)) => {
                 let tol = 1.0e-9 * (1.0 + rr);
-                if c.distance(frame.origin) > tol || (rr - radius).abs() > tol {
+                if c.origin.distance(frame.origin) > tol || (rr - radius).abs() > tol {
                     return None;
                 }
             }
         }
     }
-    circle.map(|(c, _)| c)
+    circle
 }
 
 /// Parameter der Mitte nach Bogenlänge zwischen `t0` und `t1` (Gerade und Kreis genau, sonst
@@ -1192,5 +1534,48 @@ mod section_priority_tests {
     #[test]
     fn without_model_distance_section_edge_stays() {
         assert!(section_edge_wins(5.0, None));
+    }
+}
+
+#[cfg(test)]
+mod choose_snap_tests {
+    use super::{SnapCandidate, choose_snap};
+
+    fn c(px: f32, visible: bool, depth: f64) -> SnapCandidate {
+        SnapCandidate { px, visible, depth }
+    }
+
+    #[test]
+    fn choose_snap_prefers_visible_within_four_pixels() {
+        // Sichtbarer innerhalb von 4 px über dem besten gewinnt.
+        assert_eq!(
+            choose_snap(&[c(1.0, false, 1.0), c(4.5, true, 9.0)]),
+            Some(1)
+        );
+        // Weiter weg als 4 px: der nähere verdeckte bleibt.
+        assert_eq!(
+            choose_snap(&[c(1.0, false, 1.0), c(5.5, true, 9.0)]),
+            Some(0)
+        );
+        // Fast übereinander im Bild (Unterschied höchstens 3 px): der näher zur Kamera.
+        assert_eq!(
+            choose_snap(&[c(2.0, true, 9.0), c(2.3, true, 3.0)]),
+            Some(1)
+        );
+        assert_eq!(
+            choose_snap(&[c(2.0, true, 9.0), c(4.9, true, 3.0)]),
+            Some(1)
+        );
+        // Mehr als 3 px Unterschied: der kleinere Bildabstand.
+        assert_eq!(
+            choose_snap(&[c(2.0, true, 9.0), c(5.5, true, 3.0)]),
+            Some(0)
+        );
+        // Nur Verdeckte: der kleinste Bildabstand.
+        assert_eq!(
+            choose_snap(&[c(5.0, false, 1.0), c(1.5, false, 9.0)]),
+            Some(1)
+        );
+        assert_eq!(choose_snap(&[]), None);
     }
 }

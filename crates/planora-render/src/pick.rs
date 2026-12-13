@@ -213,6 +213,66 @@ pub fn pick_edge_sliced(
     best
 }
 
+/// Kanten, deren Bildschirmhülle den Zeiger enthält: das Rechteck um alle nicht weggeschnittenen
+/// Punkte von `mesh.edge_lines` im Bild (Abbildung in Pixeln, Ursprung oben links), um `reach_px`
+/// erweitert. Die Hülle ist grob (eine Kreiskante umfasst auch ihre Mitte); wer die Kanten weiter
+/// prüft, rechnet ihre eigenen Punkte nach. Ohne Sichtprüfung: Verdeckte Kanten zählen mit.
+/// Reihenfolge wie in `edge_lines`, jede Kante höchstens einmal.
+pub fn edges_near(
+    mesh: &Mesh,
+    camera: &OrbitCamera,
+    viewport: Vec2,
+    cursor: Vec2,
+    reach_px: f32,
+    cuts: Cuts,
+) -> Vec<Id<Edge>> {
+    if !(viewport.x >= 1.0 && viewport.y >= 1.0 && viewport.is_finite() && cursor.is_finite()) {
+        return Vec::new();
+    }
+    // Hülle je Kante (min, max); eine Kante kann aus mehreren Linienzügen bestehen.
+    let mut hulls: Vec<(Id<Edge>, Vec2, Vec2)> = Vec::new();
+    let mut index: std::collections::HashMap<Id<Edge>, usize> = std::collections::HashMap::new();
+    for line in &mesh.edge_lines {
+        for &p in &line.points {
+            if cuts.cuts(p) {
+                continue;
+            }
+            let Some(s) = camera.project(to_vec3(p), viewport) else {
+                continue;
+            };
+            if !s.is_finite() {
+                continue;
+            }
+            // Die Punkte einer Kante liegen in `edge_lines` zusammenhängend: meist ist es die
+            // zuletzt begonnene Hülle; sonst gibt der Index (O(1)) die frühere.
+            let slot = match hulls.last() {
+                Some(h) if h.0 == line.edge => Some(hulls.len() - 1),
+                _ => index.get(&line.edge).copied(),
+            };
+            match slot {
+                Some(i) => {
+                    hulls[i].1 = hulls[i].1.min(s);
+                    hulls[i].2 = hulls[i].2.max(s);
+                }
+                None => {
+                    index.insert(line.edge, hulls.len());
+                    hulls.push((line.edge, s, s));
+                }
+            }
+        }
+    }
+    hulls
+        .into_iter()
+        .filter(|&(_, lo, hi)| {
+            cursor.x >= lo.x - reach_px
+                && cursor.x <= hi.x + reach_px
+                && cursor.y >= lo.y - reach_px
+                && cursor.y <= hi.y + reach_px
+        })
+        .map(|(edge, _, _)| edge)
+        .collect()
+}
+
 /// Strahl in Weltkoordinaten; `dir` muss nicht normiert sein (Abstände gelten in Vielfachen von
 /// `dir`, bei normiertem `dir` also in mm wie [`FaceHit::distance`]).
 #[derive(Clone, Copy, Debug, PartialEq)]

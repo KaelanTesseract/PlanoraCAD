@@ -34,6 +34,8 @@ mod draft_gpu;
 mod overlay;
 #[path = "pick.rs"]
 mod pick;
+#[path = "pipeline_timing.rs"]
+mod pipeline_timing;
 #[path = "plane_pick.rs"]
 mod plane_pick;
 #[path = "render_speaks_english.rs"]
@@ -56,6 +58,8 @@ mod slice;
 mod stroke;
 #[path = "viewcube_regions.rs"]
 mod viewcube_regions;
+#[path = "world_stroke.rs"]
+mod world_stroke;
 #[path = "zebra_stripes.rs"]
 mod zebra_stripes;
 // --- END Testliste ---

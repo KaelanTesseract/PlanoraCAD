@@ -1581,15 +1581,16 @@ fn status_line_of(app: &PlanoraApp, now: f64) -> (String, egui::Color32) {
             crate::plugin_status::level_color(e.level, p),
         );
     }
-    status_line(state, state.dark)
+    status_line(state, state.dark, crate::zebra::current_pipeline_hint())
 }
 
 /// Text und Farbe der Statuszeile. Vorrang: letzte Meldung (Fehlerfarbe), Hinweis eines
 /// Wahlmodus ([`crate::state::PendingPick`]), Hinweis `info`
 /// (text_secondary; im Skizzen-Modus hinter der Zeile „Skizzen-Modus: …“, damit diese sichtbar
-/// bleibt), Skizzen-Modus (text_secondary), erstes Feature mit Fehler (Fehlerfarbe), Körperzahl
-/// (mit Hinweis bei ungenauem Netz in der Warnfarbe, sonst text_secondary).
-fn status_line(state: &AppState, dark: bool) -> (String, egui::Color32) {
+/// bleibt), Skizzen-Modus (text_secondary), erstes Feature mit Fehler (Fehlerfarbe), bei aktiver
+/// Analyse der Hinweis `pipeline` zu ihrer Pipeline (text_secondary), Körperzahl (mit Hinweis bei
+/// ungenauem Netz in der Warnfarbe, sonst text_secondary).
+fn status_line(state: &AppState, dark: bool, pipeline: Option<String>) -> (String, egui::Color32) {
     let p = theme::palette(dark);
     // Über der Fläche eines Plug-ins: Koordinaten und Hinweis am Zeiger.
     if state.message.is_none()
@@ -1633,6 +1634,11 @@ fn status_line(state: &AppState, dark: bool) -> (String, egui::Color32) {
             p.text_secondary,
         ),
         (None, None, Some(e)) => (e, p.error),
+        // Hinweis zur Analyse-Pipeline (wird vorbereitet / nicht verfügbar) nur bei aktiver
+        // Analyse und nach allen anderen Hinweisen; das Analysefenster zeigt ihn immer.
+        (None, None, None) if let Some(hint) = pipeline.filter(|_| state.analysis.is_some()) => {
+            (hint, p.text_secondary)
+        }
         (None, None, None) => match state.mesh_note() {
             Some(note) => (
                 tr!("shell-bodies-note", count = state.bodies.len(), note = note),
@@ -1681,19 +1687,19 @@ mod tests {
         let p = theme::palette(true);
         let mut s = AppState::new();
         s.message = Some("Hallo".into());
-        assert_eq!(status_line(&s, true).1, p.error);
+        assert_eq!(status_line(&s, true, None).1, p.error);
         for (level, color) in [
             (Level::Info, p.text_secondary),
             (Level::Warning, p.warning),
             (Level::Error, p.error),
         ] {
             s.plugin_message = Some(("Hallo".into(), level));
-            assert_eq!(status_line(&s, true).1, color, "{level:?}");
+            assert_eq!(status_line(&s, true, None).1, color, "{level:?}");
         }
         // Eine spätere andere Meldung erbt die Stufe nicht.
         s.plugin_message = Some(("Hallo".into(), Level::Info));
         s.message = Some("Anderes".into());
-        assert_eq!(status_line(&s, true).1, p.error);
+        assert_eq!(status_line(&s, true, None).1, p.error);
     }
 
     /// Skizzen 6, Task 13: Im Wahlmodus „Skizzenebene neu festlegen“ sagt die Statuszeile, was
@@ -1706,12 +1712,46 @@ mod tests {
             .unwrap();
         s.info = Some("Hinweis".into());
         s.start_redefine_sketch_plane(id).unwrap();
-        assert_eq!(status_line(&s, true).0, tr!("state-pick-sketch-plane"));
+        assert_eq!(
+            status_line(&s, true, None).0,
+            tr!("state-pick-sketch-plane")
+        );
         s.message = Some("Meldung".into());
-        assert_eq!(status_line(&s, true).0, "Meldung");
+        assert_eq!(status_line(&s, true, None).0, "Meldung");
         s.message = None;
         s.cancel_pending_pick();
-        assert_eq!(status_line(&s, true).0, "Hinweis");
+        assert_eq!(status_line(&s, true, None).0, "Hinweis");
+    }
+
+    /// Schlussreview r2: Der Hinweis zur Analyse-Pipeline steht nur, solange eine Analyse aktiv
+    /// ist, und erst nach Wahlmodus, Skizzen-Modus und Meldungen.
+    #[test]
+    fn pipeline_hint_only_with_an_analysis_and_after_other_hints() {
+        let hint = || Some("Analyse nicht verfügbar".to_string());
+        let mut s = AppState::new();
+        let normal = status_line(&s, true, None);
+        assert_eq!(status_line(&s, true, hint()), normal, "no analysis");
+        s.analysis = Some(std::sync::Arc::new(Default::default()));
+        assert_eq!(status_line(&s, true, hint()).0, "Analyse nicht verfügbar");
+        let id = s
+            .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+            .unwrap();
+        s.start_redefine_sketch_plane(id).unwrap();
+        assert_eq!(
+            status_line(&s, true, hint()).0,
+            tr!("state-pick-sketch-plane"),
+            "a pick mode wins"
+        );
+        s.cancel_pending_pick();
+        s.message = Some("Meldung".into());
+        assert_eq!(status_line(&s, true, hint()).0, "Meldung");
+        s.message = None;
+        s.open_sketch(id).unwrap();
+        assert_ne!(
+            status_line(&s, true, hint()).0,
+            "Analyse nicht verfügbar",
+            "the sketch mode wins"
+        );
     }
 
     /// Skizzen 9, Task 14: Beim Kalibrieren sagt die Statuszeile die Stufe.
@@ -1720,13 +1760,13 @@ mod tests {
         let mut s = AppState::new();
         let mut c = crate::insert::calibrate::Calibrate::new(planora_feature::FeatureId(1));
         s.calibrate = Some(c.clone());
-        assert_eq!(status_line(&s, true).0, tr!("calibrate-first"));
+        assert_eq!(status_line(&s, true, None).0, tr!("calibrate-first"));
         c.first = Some(planora_math::DVec2::ZERO);
         s.calibrate = Some(c.clone());
-        assert_eq!(status_line(&s, true).0, tr!("calibrate-second"));
+        assert_eq!(status_line(&s, true, None).0, tr!("calibrate-second"));
         c.second = Some(planora_math::DVec2::X);
         s.calibrate = Some(c);
-        assert_eq!(status_line(&s, true).0, tr!("calibrate-distance"));
+        assert_eq!(status_line(&s, true, None).0, tr!("calibrate-distance"));
         s.cancel_pending_pick();
         assert!(
             s.calibrate.is_none(),

@@ -59,8 +59,10 @@ pub struct CombDialog {
     pub def: CombAnalysisDef,
     pub editing: Option<u32>,
     /// Hinweiszeile, nachdem die bearbeitete Analyse verschwunden ist
-    /// ([`crate::inspect_windows::edited_gone`]).
+    /// ([`crate::inspect_windows::track_edited`]).
     pub gone_message: Option<String>,
+    /// Kennung der verschwundenen bearbeiteten Analyse (zum Wiederverbinden nach Wiederholen).
+    pub gone_id: Option<u32>,
 }
 
 /// Körperindex und Kante, auf die `r` verweist.
@@ -91,6 +93,7 @@ impl CombDialog {
             def: CombAnalysisDef::new(edges),
             editing: None,
             gone_message: None,
+            gone_id: None,
         }
     }
 
@@ -100,6 +103,7 @@ impl CombDialog {
             def,
             editing: Some(id),
             gone_message: None,
+            gone_id: None,
         }
     }
 
@@ -472,16 +476,18 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
     }
     // Die bearbeitete Analyse gibt es nicht mehr (Rückgängig, gelöscht): Das Fenster bleibt mit
     // seinen Eingaben offen und legt bei OK neu an; die Vorschau folgt dem neuen Stand.
-    let gone = dialog.editing.is_some_and(|id| {
-        tab.state
-            .document
-            .analysis(id)
-            .and_then(|a| a.curvature_comb())
-            .is_none()
-    });
-    if gone {
-        crate::inspect_windows::edited_gone(&mut dialog.editing, &mut dialog.gone_message);
-    }
+    crate::inspect_windows::track_edited(
+        &mut dialog.editing,
+        &mut dialog.gone_id,
+        &mut dialog.gone_message,
+        |id| {
+            tab.state
+                .document
+                .analysis(id)
+                .and_then(|a| a.curvature_comb())
+                .is_some()
+        },
+    );
     // Klicks aus der Ansicht.
     let clicks = tab
         .state

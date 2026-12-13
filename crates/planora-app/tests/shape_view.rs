@@ -644,3 +644,72 @@ fn straight_iso_lines_of_planar_faces_keep_only_their_ends() {
     let cd = drawn_of(&c, cid);
     assert!(cd.u_lines.iter().chain(&cd.v_lines).any(|l| l.len() > 8));
 }
+
+/// Weltstriche entstehen einmal je Geometriestand, nicht je Bild: Die Kamera ändert nichts
+/// (das Uniform trägt sie), ein neuer Kamm-Maßstab gibt eine neue Version.
+#[test]
+fn world_strokes_are_built_once_per_geometry_state() {
+    let mut s = cylinder_state();
+    let mut def = IsocurveDef::new(vec![SurfaceTarget::Body(key_of(&s, 0))]);
+    def.comb = Some(planora_feature::CombDef::default());
+    let id = add_iso(&mut s, def.clone());
+    frame(&mut s);
+    let a = shape_view::world_strokes(&s).expect("world strokes");
+    assert!(!a.segments.is_empty());
+    s.camera.yaw += 0.3;
+    shape_view::sync(&mut s);
+    assert!(
+        Arc::ptr_eq(&a, &shape_view::world_strokes(&s).unwrap()),
+        "a moved camera builds nothing"
+    );
+    def.comb.as_mut().unwrap().scale = 2.0;
+    s.document.edit_isocurve(id, def);
+    frame(&mut s);
+    let b = shape_view::world_strokes(&s).unwrap();
+    assert!(!Arc::ptr_eq(&a, &b));
+    assert_ne!(
+        a.version, b.version,
+        "a new geometry state has a new version"
+    );
+    // Ohne sichtbare Analyse gibt es keine Striche.
+    s.document.set_analysis_visible(id, false);
+    frame(&mut s);
+    assert!(shape_view::world_strokes(&s).is_none());
+}
+
+/// Je Farbe so viele Strecken, wie die gezeichneten Linien, Zähne und Hüllen hergeben.
+#[test]
+fn world_segments_match_the_drawn_lines() {
+    let mut s = cylinder_state();
+    let mut def = IsocurveDef::new(vec![SurfaceTarget::Body(key_of(&s, 0))]);
+    def.comb = Some(planora_feature::CombDef::default());
+    let id = add_iso(&mut s, def);
+    frame(&mut s);
+    let d = drawn_of(&s, id);
+    let w = shape_view::world_strokes(&s).unwrap();
+    let count = |c: [f32; 4]| w.segments.iter().filter(|g| g.color == c).count();
+    let segs = |lines: &[Vec<planora_math::DVec3>]| -> usize {
+        lines.iter().map(|l| l.len().saturating_sub(1)).sum()
+    };
+    assert!(segs(&d.u_lines) > 0 && segs(&d.v_lines) > 0);
+    assert_eq!(count(stroke_rgba(theme::ISOCURVE_U)), segs(&d.u_lines));
+    assert_eq!(count(stroke_rgba(theme::ISOCURVE_V)), segs(&d.v_lines));
+    let comb = stroke_rgba(theme::sketch_colors(s.dark).comb);
+    assert!(!d.comb.teeth.is_empty() && !d.comb.hulls.is_empty());
+    assert_eq!(count(comb), d.comb.teeth.len() + segs(&d.comb.hulls));
+    // Breiten wie beim CPU-Weg.
+    let (tooth, hull) = (theme::COMB_TOOTH_WIDTH, theme::COMB_HULL_WIDTH);
+    let of_width = |wd: f32| {
+        w.segments
+            .iter()
+            .filter(move |g| g.color == comb && g.width_pt == wd)
+    };
+    assert_eq!(of_width(tooth).count(), d.comb.teeth.len());
+    assert_eq!(of_width(hull).count(), segs(&d.comb.hulls));
+    assert!(
+        w.segments
+            .iter()
+            .filter(|g| g.color != comb)
+            .all(|g| g.width_pt == theme::ISOCURVE_WIDTH && g.flags == 0)
+    );
+}

@@ -108,7 +108,7 @@ impl Cuts {
 }
 
 /// Kleinster erlaubter `w`-Wert; davor wird abgeschnitten.
-const W_EPSILON: f32 = 1e-4;
+pub(crate) const W_EPSILON: f32 = 1e-4;
 
 /// Kleinste Musterlänge (Strich + Lücke) in Pixeln; kürzer wird durchgezogen gezeichnet.
 const MIN_DASH_PERIOD_PX: f32 = 0.5;
@@ -160,7 +160,7 @@ impl StrokeView {
     }
 
     /// Bildschirmpunkt in Pixeln (Mitte = Ursprung) und Tiefe.
-    fn screen(&self, c: Vec4) -> (Vec2, f32) {
+    pub(crate) fn screen(&self, c: Vec4) -> (Vec2, f32) {
         let ndc = c.truncate() / c.w;
         (
             Vec2::new(ndc.x * self.size_px.x * 0.5, ndc.y * self.size_px.y * 0.5),
@@ -178,7 +178,7 @@ impl StrokeView {
         d - k / (1.0 - k) * (1.0 - d).max(0.0)
     }
 
-    fn vertex(&self, px: Vec2, z: f32, color: [f32; 4], edge: f32) -> StrokeVertex {
+    pub(crate) fn vertex(&self, px: Vec2, z: f32, color: [f32; 4], edge: f32) -> StrokeVertex {
         StrokeVertex {
             ndc: [px.x * 2.0 / self.size_px.x, px.y * 2.0 / self.size_px.y, z],
             color,
@@ -193,7 +193,7 @@ fn plane_distances(c: Vec4) -> [f32; 2] {
 }
 
 /// Schneidet eine Strecke im Clip-Raum an `w = ε` und an der Nahebene ab.
-fn clip_segment(mut a: Vec4, mut b: Vec4) -> Option<(Vec4, Vec4)> {
+pub(crate) fn clip_segment(mut a: Vec4, mut b: Vec4) -> Option<(Vec4, Vec4)> {
     for plane in 0..2 {
         let da = plane_distances(a)[plane];
         let db = plane_distances(b)[plane];

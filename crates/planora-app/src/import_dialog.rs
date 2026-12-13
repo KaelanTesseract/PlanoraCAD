@@ -88,6 +88,9 @@ struct Reading {
 
 pub struct ImportDialog {
     chooser: FileChooser,
+    /// Markierung der Dateiauswahl (Ordner, Name) beim Anstoßen des Lesens. Weicht sie davon
+    /// ab, gehört die Prüfung nicht mehr zur Markierung und wird verworfen.
+    mark: (PathBuf, String),
     reading: Option<Reading>,
     pub loaded: Option<Loaded>,
     pub name: String,
@@ -111,6 +114,7 @@ impl ImportDialog {
     pub fn new(dir: PathBuf) -> ImportDialog {
         ImportDialog {
             chooser: FileChooser::open(dir, vec!["stl", "obj"]),
+            mark: (PathBuf::new(), String::new()),
             reading: None,
             loaded: None,
             name: String::new(),
@@ -134,6 +138,7 @@ impl ImportDialog {
     fn start(&mut self, path: PathBuf, edits: Option<u64>) {
         self.error = None;
         self.loaded = None;
+        self.mark = self.current_mark();
         let source = path.clone();
         // Ein noch laufendes Lesen wird hier fallengelassen und damit abgebrochen.
         self.reading = Some(Reading {
@@ -196,6 +201,25 @@ impl ImportDialog {
         }
     }
 
+    /// Ordner und markierter Name der Dateiauswahl.
+    fn current_mark(&self) -> (PathBuf, String) {
+        (
+            self.chooser.dir().to_path_buf(),
+            self.chooser.file_name.clone(),
+        )
+    }
+
+    /// Wie Fusion liest erst „Öffnen“ (oder ein Doppelklick); ein Klick markiert nur. Ist
+    /// seit dem Lesen etwas anderes markiert, wird die Prüfung verworfen (samt Name, Einheit
+    /// und „Importieren“), auch wenn danach wieder dieselbe Datei markiert wird: Ein veralteter
+    /// Prüfstand steht nie neben einer anderen Markierung.
+    fn drop_if_unmarked(&mut self) {
+        if (self.loaded.is_some() || self.reading.is_some()) && self.current_mark() != self.mark {
+            self.loaded = None;
+            self.reading = None;
+        }
+    }
+
     /// Ist das gelesene Netz noch zum Dokument passend? Sonst wird es verworfen.
     fn drop_if_stale(&mut self, state: &AppState) {
         if let Some(l) = &self.loaded
@@ -237,6 +261,7 @@ impl ImportDialog {
     ) -> bool {
         self.tick(false);
         self.drop_if_stale(state);
+        self.drop_if_unmarked();
         let (mut open, mut close, mut cancel, mut import) = (true, false, false, false);
         let name_enter = std::cell::Cell::new(false);
         let mut chosen = None;

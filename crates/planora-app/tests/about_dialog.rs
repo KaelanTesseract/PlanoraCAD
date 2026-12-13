@@ -1,7 +1,7 @@
 //! Programmlogo und Dialog „Über PlanoraCAD“: eingebettete Bilder lesbar, Fenstersymbol fällt bei
 //! einem Fehler still weg, Menüeintrag im Menü „Hilfe“, Inhalt des Dialogs, kleines Zeichen im
-//! oberen Feld (Größe, Lage, Feldbreite bei 800 × 600 und 1100 × 700). Ohne Fenster:
-//! Rohereignisse je Bild gegen einen egui-Kontext.
+//! oberen Feld (Größe, Lage, Feldbreite bei der Prüfauflösung 1920 × 1080 und absichtlich bei
+//! 1100 × 700 und 800 × 600). Ohne Fenster: Rohereignisse je Bild gegen einen egui-Kontext.
 
 mod common;
 

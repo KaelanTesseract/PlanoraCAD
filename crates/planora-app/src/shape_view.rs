@@ -22,11 +22,14 @@ use planora_feature::{
     Analysis, CombAnalysisDef, EdgeRef, FaceIso, IsoDirection, IsocurveDef, edge_comb_piece,
 };
 use planora_math::DVec3;
-use planora_render::{StrokeVertex, StrokeView, push_stroke};
+use planora_render::{
+    SEGMENT_CUT_BY_A, SEGMENT_KEEP_CUT, StrokeVertex, StrokeView, WorldStrokes, push_stroke,
+};
 use planora_sketch::comb::{CombDrawing, CombPiece, comb_drawing};
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 thread_local! {
     /// Zahl der gerechneten Kammstücke von Kanten dieses Fadens (für Tests: ein neuer Maßstab
@@ -304,6 +307,99 @@ pub fn sync(state: &mut AppState) {
     }
     memo.retain(|owner, _| live.contains(owner));
     state.shape_memo = memo;
+    sync_world(state);
+}
+
+/// Nächste Version der Weltstriche; über alle Tabs eindeutig, weil die GPU nur an ihr erkennt,
+/// dass der Instanzpuffer neu geschrieben werden muss.
+fn next_world_version() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Wovon die Weltstriche abhängen: die gemerkten Zeichnungen (nach Besitzer sortiert, verglichen
+/// per Zeiger) und die Farbwelt des Kamms. Die Schnittebene nicht: Sie wirkt erst im Shader
+/// (auch auf die Zähne, [`SEGMENT_CUT_BY_A`]), Schnitt verschieben baut also nichts neu.
+#[derive(Clone, Debug)]
+pub(crate) struct WorldKey {
+    drawn: Vec<(Owner, Arc<ShapeDrawn>)>,
+    dark: bool,
+}
+
+impl WorldKey {
+    fn is_for(&self, state: &AppState) -> bool {
+        self.dark == state.dark
+            && self.drawn.len() == state.shape_memo.len()
+            && self.drawn.iter().all(|(o, d)| {
+                state
+                    .shape_memo
+                    .get(o)
+                    .is_some_and(|e| Arc::ptr_eq(&e.drawn, d))
+            })
+    }
+}
+
+/// Baut die Weltstriche neu, wenn sich Zeichnungen oder Farbwelt geändert haben; sonst bleibt
+/// der alte Stand (und seine Version) stehen. Je Bild nur ein Vergleich.
+fn sync_world(state: &mut AppState) {
+    if state.shape_memo.is_empty() {
+        state.shape_world = None;
+        state.shape_world_key = None;
+        return;
+    }
+    if state
+        .shape_world_key
+        .as_ref()
+        .is_some_and(|k| k.is_for(state))
+    {
+        return;
+    }
+    let mut owners: Vec<Owner> = state.shape_memo.keys().copied().collect();
+    owners.sort();
+    let drawn: Vec<(Owner, Arc<ShapeDrawn>)> = owners
+        .into_iter()
+        .map(|o| (o, state.shape_memo[&o].drawn.clone()))
+        .collect();
+    let comb_color = stroke_rgba(theme::sketch_colors(state.dark).comb);
+    let (u_color, v_color) = (
+        stroke_rgba(theme::ISOCURVE_U),
+        stroke_rgba(theme::ISOCURVE_V),
+    );
+    let mut out = WorldStrokes {
+        segments: Vec::new(),
+        version: next_world_version(),
+    };
+    for (_, d) in &drawn {
+        // Linien und Hüllen ungeschnitten: Den Schnitt macht der Shader.
+        for (paths, color) in [(&d.u_lines, u_color), (&d.v_lines, v_color)] {
+            for path in paths {
+                out.push_path(path, theme::ISOCURVE_WIDTH, color, 0);
+            }
+        }
+        // Zähne entscheiden über ihren Fuß (wie `cut_drawn`): Der Shader verwirft den ganzen
+        // Zahn, wenn der Fuß weggeschnitten ist, und schneidet die übrigen nicht an.
+        for &(foot, tip) in &d.comb.teeth {
+            out.push_path(
+                &[foot, tip],
+                theme::COMB_TOOTH_WIDTH,
+                comb_color,
+                SEGMENT_KEEP_CUT | SEGMENT_CUT_BY_A,
+            );
+        }
+        for hull in &d.comb.hulls {
+            out.push_path(hull, theme::COMB_HULL_WIDTH, comb_color, 0);
+        }
+    }
+    state.shape_world = Some(Arc::new(out));
+    state.shape_world_key = Some(WorldKey {
+        drawn,
+        dark: state.dark,
+    });
+}
+
+/// Die Weltstriche aller sichtbaren Analysen nach dem letzten [`sync`] (`None` ohne Striche).
+pub fn world_strokes(state: &AppState) -> Option<Arc<WorldStrokes>> {
+    state.shape_world.clone()
 }
 
 /// Zeichnung der Analyse `owner` nach dem letzten [`sync`].
@@ -319,7 +415,7 @@ const SECTION_CUT_EPS: f64 = 1e-7;
 /// Schnittebene der sichtbaren Querschnittanalyse (oder der Vorschau ihres Fensters) als Punkt
 /// und Normale der weggeschnittenen Seite; dieselbe Quelle wie
 /// [`crate::section_analysis::section_draw`].
-fn section_cut(state: &AppState) -> Option<(DVec3, DVec3)> {
+pub fn section_cut(state: &AppState) -> Option<(DVec3, DVec3)> {
     let a = state.active_section()?;
     let n = a.hidden.normalize_or_zero();
     (n != DVec3::ZERO).then_some((a.frame.origin, n))

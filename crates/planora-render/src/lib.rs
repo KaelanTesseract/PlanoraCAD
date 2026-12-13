@@ -13,6 +13,7 @@ pub mod protokoll;
 mod scene;
 mod stroke;
 mod viewcube;
+pub mod world_stroke;
 
 pub use camera::OrbitCamera;
 pub use canvas::{CanvasDraw, CanvasTexture, CanvasVertex, canvas_hit, quad_vertices};
@@ -25,8 +26,8 @@ pub use grid::{
 };
 pub use overlay::{OverlayDraw, overlay_edges, overlay_triangles};
 pub use pick::{
-    EdgeHit, FaceHit, PlaneRect, Ray, pick_edge, pick_edge_sliced, pick_face, pick_plane,
-    pick_vertex, pick_vertex_sliced,
+    EdgeHit, FaceHit, PlaneRect, Ray, edges_near, pick_edge, pick_edge_sliced, pick_face,
+    pick_plane, pick_vertex, pick_vertex_sliced,
 };
 pub use scene::{
     BodyStyle, EdgeRef, FaceRef, FaceVertex, Highlight, LineVertex, Look, Palette, Pick, SceneData,
@@ -40,4 +41,8 @@ pub use stroke::{
 pub use viewcube::{
     CubePiece, CubeRegion, INSET, ISO_VIEW, ViewFace, all_regions, cube_pieces_visible,
     current_region, face_text_frame, pieces_hit_test,
+};
+pub use world_stroke::{
+    SEGMENT_CUT_BY_A, SEGMENT_KEEP_CUT, WORLD_CUT_EPS, WorldSegment, WorldStrokeDraw,
+    WorldStrokeUniform, WorldStrokes, expand_cpu,
 };

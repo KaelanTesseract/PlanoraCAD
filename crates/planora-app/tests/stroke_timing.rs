@@ -23,7 +23,7 @@ use planora_feature::{
 };
 use planora_kernel::{AnalyticKernel, Kernel, Profile, ProfileLoop};
 use planora_math::{DVec2, DVec3, Frame};
-use planora_render::{OrbitCamera, StrokeVertex, StrokeView};
+use planora_render::{OrbitCamera, StrokeVertex, StrokeView, WorldStrokeUniform};
 use planora_step::normalize;
 use std::hint::black_box;
 use std::sync::Arc;
@@ -302,6 +302,76 @@ fn stroke_cost_curved_combs() {
     let after = stroke_frame(&s);
     assert!(after > 0, "strokes were drawn with the section");
     measure("strokes curved combs with section", || stroke_frame(&s));
+}
+
+/// Ein Bild des Shader-Wegs: Geometrie abstimmen, Weltstriche holen, Uniform der Ansicht bauen
+/// (alles, was die CPU je Bild leistet; das Zeichnen selbst macht die GPU). Liefert die Zahl der
+/// Strecken.
+fn world_frame(s: &mut AppState) -> usize {
+    shape_view::sync(s);
+    let strokes = shape_view::world_strokes(s).expect("world strokes");
+    let uniform = WorldStrokeUniform::new(&view_of(s), shape_view::section_cut(s));
+    black_box(&uniform);
+    strokes.segments.len()
+}
+
+/// Wie `stroke_cost_curved_combs` über Weltstriche: stehende Ansicht und Drehen (die Kamera
+/// ändert sich jedes Bild), je ohne und mit Querschnitt bei z = 5, dazu Schnitt verschieben (der
+/// Abstand ändert sich jedes Bild). Gemessen wird nur die CPU-Seite (Ausgabe „(CPU)“); zum
+/// Vergleich läuft `stroke_cost_curved_combs` mit dem alten CPU-Weg.
+#[test]
+#[ignore = "Laufzeit, nur im Release"]
+fn stroke_world_curved_combs() {
+    let mut s = scene_of(true);
+    add_analyses_of(&mut s, true);
+    assert!(world_frame(&mut s) > 0, "segments were built");
+    measure("world strokes curved combs, standing (CPU)", || {
+        world_frame(&mut s)
+    });
+    measure("world strokes curved combs, rotating (CPU)", || {
+        s.camera.yaw += 0.01;
+        world_frame(&mut s)
+    });
+    let mut def = SectionDef::new(PlaneBase::Standard(StandardPlane::XY));
+    def.offset_mm = 5.0;
+    let section = s.document.add_section(def.clone());
+    assert_ne!(section, 0);
+    assert!(
+        world_frame(&mut s) > 0,
+        "segments were built with the section"
+    );
+    measure(
+        "world strokes curved combs with section, standing (CPU)",
+        || world_frame(&mut s),
+    );
+    measure(
+        "world strokes curved combs with section, rotating (CPU)",
+        || {
+            s.camera.yaw += 0.01;
+            world_frame(&mut s)
+        },
+    );
+    let version = shape_view::world_strokes(&s)
+        .expect("world strokes")
+        .version;
+    let mut frame_no = 0u32;
+    measure(
+        "world strokes curved combs, moving the section (CPU)",
+        || {
+            frame_no += 1;
+            // Abstand je Bild anders, zwischen 4 und 6 mm.
+            def.offset_mm = 4.0 + f64::from(frame_no % 20) * 0.1;
+            s.document.edit_section(section, def.clone());
+            world_frame(&mut s)
+        },
+    );
+    assert_eq!(
+        shape_view::world_strokes(&s)
+            .expect("world strokes")
+            .version,
+        version,
+        "moving the section builds nothing"
+    );
 }
 
 #[test]

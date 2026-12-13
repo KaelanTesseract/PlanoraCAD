@@ -254,3 +254,186 @@ fn choosing_another_file_replaces_the_pending_reading() {
     assert!(d.loaded.is_some() && d.error.is_none());
     let _ = fs::remove_dir_all(&dir);
 }
+
+fn tr(id: &str) -> String {
+    planora_i18n::t(id)
+}
+
+/// Ein gezeichneter Text mit Rechteck.
+struct Seen {
+    text: String,
+    rect: egui::Rect,
+}
+
+fn walk(shape: &egui::epaint::Shape, out: &mut Vec<Seen>) {
+    match shape {
+        egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+        egui::epaint::Shape::Text(t) => out.push(Seen {
+            text: t.galley.text().to_string(),
+            rect: egui::Rect::from_min_size(t.pos, t.galley.size()),
+        }),
+        _ => {}
+    }
+}
+
+/// Fenster ohne Bildschirm, ein Kontext über alle Bilder (Klicks und Doppelklicks zählen
+/// wie in der App).
+struct Rig {
+    ctx: egui::Context,
+    dir: Option<PathBuf>,
+    places: planora_app::places::Places,
+}
+
+impl Rig {
+    fn new() -> Rig {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts::definitions());
+        Rig {
+            ctx,
+            dir: None,
+            places: planora_app::places::Places {
+                drives: Some(vec![]),
+                ..Default::default()
+            },
+        }
+    }
+
+    fn frame(
+        &mut self,
+        d: &mut ImportDialog,
+        s: &mut AppState,
+        events: Vec<egui::Event>,
+    ) -> Vec<Seen> {
+        self.run(d, s, events, 0.05)
+    }
+
+    /// Ein Bild `dt` Sekunden nach dem vorigen.
+    fn run(
+        &mut self,
+        d: &mut ImportDialog,
+        s: &mut AppState,
+        events: Vec<egui::Event>,
+        dt: f64,
+    ) -> Vec<Seen> {
+        let time = self.ctx.input(|i| i.time) + dt;
+        let raw = egui::RawInput {
+            events,
+            time: Some(time),
+            ..wide()
+        };
+        let (dir, places) = (&mut self.dir, &mut self.places);
+        let out = self.ctx.run_ui(raw, |ui| {
+            assert!(d.show_in(ui.ctx(), s, dir, places));
+        });
+        let mut seen = Vec::new();
+        for c in &out.shapes {
+            walk(&c.shape, &mut seen);
+        }
+        out.drop_without_applying_deltas();
+        seen
+    }
+
+    fn settle(&mut self, d: &mut ImportDialog, s: &mut AppState) -> Vec<Seen> {
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            seen = self.frame(d, s, vec![]);
+        }
+        seen
+    }
+
+    /// `n` Klicks auf den Text `text` (2 = Doppelklick); davor eine Pause, damit frühere
+    /// Klicks nicht mitzählen.
+    fn clicks(&mut self, d: &mut ImportDialog, s: &mut AppState, text: &str, n: usize) {
+        let seen = self.settle(d, s);
+        let at = seen
+            .iter()
+            .find(|v| v.text == text)
+            .unwrap_or_else(|| panic!("„{text}“ not drawn"))
+            .rect
+            .center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        self.run(d, s, vec![egui::Event::PointerMoved(at)], 1.0);
+        for _ in 0..n {
+            self.frame(d, s, vec![button(true)]);
+            self.frame(d, s, vec![button(false)]);
+        }
+        self.settle(d, s);
+    }
+}
+
+#[test]
+fn choosing_the_same_file_again_rechecks_it() {
+    let dir = temp_dir("nochmal");
+    let mut s = AppState::new();
+    let mut open = cube();
+    open.indices.truncate(33);
+    // Doppelklick auf den Eintrag und Einfachklick mit „Öffnen“.
+    for twice in [true, false] {
+        write_stl(&dir, "teil.stl", cube());
+        let mut d = ImportDialog::new(dir.clone());
+        let mut rig = Rig::new();
+        let choose = |rig: &mut Rig, d: &mut ImportDialog, s: &mut AppState| {
+            if twice {
+                rig.clicks(d, s, "teil.stl", 2);
+            } else {
+                rig.clicks(d, s, "teil.stl", 1);
+                rig.clicks(d, s, &tr("chooser-open"), 1);
+            }
+            d.tick(true);
+            rig.settle(d, s);
+        };
+        choose(&mut rig, &mut d, &mut s);
+        assert!(d.loaded.as_ref().expect("read").report.closed);
+        write_stl(&dir, "teil.stl", open.clone());
+        choose(&mut rig, &mut d, &mut s);
+        let l = d.loaded.as_ref().expect("read again");
+        assert!(!l.report.closed, "the check shows the new file state");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Sind Prüfkarte und „Importieren“ gezeichnet?
+fn shows_check(seen: &[Seen]) -> bool {
+    let (check, import) = (tr("meshimport-check"), tr("import-import"));
+    let has = |t: &str| seen.iter().any(|v| v.text == t);
+    assert_eq!(has(&check), has(&import), "card and button go together");
+    has(&check)
+}
+
+#[test]
+fn a_check_is_hidden_once_another_file_is_marked() {
+    let dir = temp_dir("markiert");
+    let mut s = AppState::new();
+    write_stl(&dir, "teil.stl", cube());
+    write_stl(&dir, "anders.stl", cube());
+    let mut d = ImportDialog::new(dir.clone());
+    let mut rig = Rig::new();
+    rig.clicks(&mut d, &mut s, "teil.stl", 2);
+    d.tick(true);
+    assert!(
+        shows_check(&rig.settle(&mut d, &mut s)),
+        "opened file is checked"
+    );
+    let mut open = cube();
+    open.indices.truncate(33);
+    write_stl(&dir, "teil.stl", open);
+    // Nur markieren liest nicht: die Prüfung der anderen Datei verschwindet.
+    rig.clicks(&mut d, &mut s, "anders.stl", 1);
+    assert!(
+        !shows_check(&rig.settle(&mut d, &mut s)),
+        "no check next to another marked file"
+    );
+    // Wieder die gelesene Datei markiert: der alte Stand kommt nicht zurück.
+    rig.clicks(&mut d, &mut s, "teil.stl", 1);
+    assert!(!shows_check(&rig.settle(&mut d, &mut s)), "no stale check");
+    rig.clicks(&mut d, &mut s, "teil.stl", 2);
+    d.tick(true);
+    assert!(shows_check(&rig.settle(&mut d, &mut s)), "opened again");
+    assert!(!d.loaded.as_ref().expect("read again").report.closed);
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -48,6 +48,8 @@ mod boolean_basic;
 mod boolean_cancel;
 #[path = "boolean_thin_wall.rs"]
 mod boolean_thin_wall;
+#[path = "bounds.rs"]
+mod bounds;
 #[path = "classify.rs"]
 mod classify;
 #[path = "contact.rs"]

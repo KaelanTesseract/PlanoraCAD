@@ -53,6 +53,12 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Interferenz: Zeigt öfter ein Volumen und erkennt jetzt auch Berührungen an Rundungen und Freiformflächen.
 - Interferenz: Netzkörper und ausgeblendete Körper werden mitgeprüft.
 - Interferenz: Ab welcher Größe eine Überlappung zählt, wächst mit der gemeinsamen Fläche der Körper.
+- Eigenschaften: Abmessungen und Position eines Körpers kommen aus seiner genauen Form. Ein Zylinder mit Radius 15 zeigt jetzt 30 statt 29,95. Bei Freiformflächen steht „≈“ vor den Abmessungen.
+- Griffe unter der Maus sind deutlich zu erkennen: dickere Linie, größere Pfeile und Scheiben und ein heller Schein in der Auswahlfarbe, im hellen wie im dunklen Erscheinungsbild.
+- Krümmungskämme und Isokurven ruckeln bei vielen Flächen nicht mehr. Sie liegen jetzt unter den Umrissen der Ebenen und den Schnittkonturen.
+- Die Krümmung von Netzkörpern wird nur noch für die Krümmungskarte und den Minimalradius berechnet und je Netz gemerkt.
+- Auf älterer Grafik lässt der Rückfall bei zu großen Modellen hintere Körper weg, statt alles grau zu zeichnen.
+- Der Start ist schnell, auch beim ersten Start nach einer Grafiktreiber-Aktualisierung. Die Analyse wird im Hintergrund vorbereitet, solange steht in der Statuszeile und im Analysefenster „Analyse wird vorbereitet …“ und die Körper werden normal gezeichnet. Kann die Grafikkarte die Analyse nicht darstellen, steht dort „Analyse auf dieser Grafikkarte nicht verfügbar“.
 
 ### Behoben
 
@@ -66,6 +72,10 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Wenn eine Einstellung oder ein Material nicht gespeichert werden konnte (zum Beispiel weil die Datei nicht beschreibbar ist), meldet PlanoraCAD das jetzt, statt es zu verschweigen.
 - Querschnittanalyse: Eine Freiformfläche, die sich nicht schneiden lässt, ließ vorher die ganze Kontur des Körpers wegfallen.
 - 3D-Skizzen fangen nicht mehr an Körperecken, die im Querschnitt weggeschnitten sind.
+- Eigenschaften: Wer die Position eines Körpers setzt, bekommt ihn genau dort, ohne Versatz von etwa 0,025 mm.
+- Strg-Fang: Sichtbare Punkte gewinnen vor verdeckten, wenn sie fast gleich weit vom Zeiger liegen. Bei einem Rohr mit Schnitt von oben rastet der Zeiger auf dem Schnittkreis ein statt auf dem verdeckten Bodenkreis.
+- Netz importieren: Ist eine andere Datei markiert, verschwindet die alte Prüfung. Wird eine Datei geändert und im offenen Fenster erneut gewählt, liest und prüft das Programm sie neu.
+- Analysefenster: Holst du eine gelöschte Analyse mit Rückgängig oder Wiederholen zurück, während ihr Fenster offen ist, findet das Fenster sie wieder. Der Hinweis „gelöscht“ verschwindet, und OK legt keine zweite Analyse an.
 
 ## 0.0.2-dev.6
 
