@@ -274,6 +274,21 @@ fn cusp_dir(s: &Seg, (origin, axis): (DVec3, DVec3), tol: &Tolerance) -> DVec3 {
     q - axis * q.dot(axis)
 }
 
+/// Richtung von `s` am Knoten für [`angle`], die einzige Stelle dafür (Drehsystem von
+/// [`split_face`] und [`order_at_node_for_tests`]). `twin`: `s` endet am Knoten, gemeint ist die
+/// Gegenrichtung (rückwärts über `s` vom Knoten weg); sonst beginnt `s` dort. Ohne Spitzen-Pol
+/// die Tangente, für `twin` als `-s.tangent_at(1.0)` (bitgleich wie bisher; `s.reversed()
+/// .tangent_at(0.0)` wiche ab: `t0 + (t1 − t0)` ist nicht immer `t1`); am Spitzen-Pol
+/// [`cusp_dir`] des vom Knoten abgehenden Stücks.
+fn out_dir(s: &Seg, twin: bool, cusp: Option<(DVec3, DVec3)>, tol: &Tolerance) -> DVec3 {
+    match (cusp, twin) {
+        (Some(axis), true) => cusp_dir(&s.reversed(), axis, tol),
+        (Some(axis), false) => cusp_dir(s, axis, tol),
+        (None, true) => -s.tangent_at(1.0),
+        (None, false) => s.tangent_at(0.0),
+    }
+}
+
 /// Achse (`origin`, `z`) des Horntorus, wenn `p` sein Spitzen-Pol ist (siehe [`cusp_dir`]).
 fn cusp_axis(face: &FaceGeom, p: DVec3, tol: &Tolerance) -> Option<(DVec3, DVec3)> {
     cusp_pole(face, p, tol).map(|_| {
@@ -343,13 +358,7 @@ pub fn order_at_node_for_tests(
     let cusp = cusp_axis(face, p, tol);
     let a: Vec<f64> = outgoing
         .iter()
-        .map(|s| {
-            let t = match cusp {
-                Some(axis) => cusp_dir(s, axis, tol),
-                None => s.tangent_at(0.0),
-            };
-            angle(n, e1, t)
-        })
+        .map(|s| angle(n, e1, out_dir(s, false, cusp, tol)))
         .collect();
     let mut order: Vec<usize> = (0..outgoing.len()).collect();
     order.sort_by(|&i, &j| {
@@ -632,11 +641,7 @@ pub fn split_face(
     for (h, he) in hes.iter().enumerate() {
         let (n, e1) = frames[he.to];
         let cusp = cusps[he.to];
-        let t_twin = match cusp {
-            Some(axis) => cusp_dir(&he.seg.reversed(), axis, tol),
-            None => -he.seg.tangent_at(1.0),
-        };
-        let ang_twin = angle(n, e1, t_twin);
+        let ang_twin = angle(n, e1, out_dir(&he.seg, true, cusp, tol));
         // Krümmung der Gegenrichtung (rückwärts über `he` vom Knoten weg)
         let k_twin = turn(n, &he.seg.reversed(), 0.0);
         // Bestes Stück: kleinster Winkelabstand `d`; bei gleichem Winkel (tangential
@@ -645,11 +650,7 @@ pub fn split_face(
         let mut best: Option<(usize, f64, Turn)> = None;
         let mut tie = false;
         for &o in &out_of[he.to] {
-            let t_o = match cusp {
-                Some(axis) => cusp_dir(&hes[o].seg, axis, tol),
-                None => hes[o].seg.tangent_at(0.0),
-            };
-            let ang_o = angle(n, e1, t_o);
+            let ang_o = angle(n, e1, out_dir(&hes[o].seg, false, cusp, tol));
             let k_o = turn(n, &hes[o].seg, 0.0);
             let mut d = (ang_twin - ang_o).rem_euclid(TAU);
             // Richtung der Gegenkante: Die Gegenkante selbst kommt erst nach einer vollen

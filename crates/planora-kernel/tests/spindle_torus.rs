@@ -778,3 +778,26 @@ fn horn_cusp_normal_side_ignores_sin_pi() {
         }
     }
 }
+
+#[test]
+fn horn_cusp_split_face_three_meridians() {
+    // Drei Meridiane vom Spitzen-Pol bis zum Rand (v = 0, Radius 2r) teilen die Torusfläche des
+    // Horn-Halbkörpers in drei Stücke. Geht durch das Drehsystem von `split_face` (Gegenkante
+    // und abgehende Kanten am Pol), auch gespiegelt und mit umgekehrter Reihenfolge der Schnitte.
+    for (s, up) in [(horn(), true), (horn_mirrored(), false)] {
+        let (g, frame, r) = horn_geom(&s);
+        let mut cuts: Vec<Seg> = [30.0, 150.0, 270.0]
+            .iter()
+            .map(|&az| {
+                let b = cusp_branch(&frame, r, az, up, 0.0, 0.0);
+                Seg::new(b.curve, 0.0, PI)
+            })
+            .collect();
+        for _ in 0..2 {
+            let regions = split_face(&g, &cuts, &tol()).expect("split_face am Spitzen-Pol");
+            assert_eq!(regions.len(), 3, "up {up}");
+            assert!(regions.iter().all(|r| r.holes.is_empty()));
+            cuts.reverse();
+        }
+    }
+}
