@@ -114,19 +114,23 @@ impl Rig {
                 ui.ctx().request_discard("Test: zweiter Durchgang");
             }
             app.ui(ui, &mut f);
-            left_over = ui.input(|i| {
-                i.events.iter().any(|e| {
-                    matches!(
-                        e,
-                        Event::Key {
-                            key: Key::Z | Key::Y,
-                            pressed: true,
-                            modifiers,
-                            ..
-                        } if modifiers.command
-                    )
-                })
-            });
+            // Nur der erste Durchgang bekommt die rohen Ereignisse (siehe
+            // `keymap_dispatch::blocked_undo_key_stays_left_over_when_the_frame_needs_a_second_pass`).
+            if ui.ctx().current_pass_index() == 0 {
+                left_over = ui.input(|i| {
+                    i.events.iter().any(|e| {
+                        matches!(
+                            e,
+                            Event::Key {
+                                key: Key::Z | Key::Y,
+                                pressed: true,
+                                modifiers,
+                                ..
+                            } if modifiers.command
+                        )
+                    })
+                });
+            }
         });
         self.left_over = left_over;
         self.passes = passes;

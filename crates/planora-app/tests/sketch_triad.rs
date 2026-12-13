@@ -531,18 +531,22 @@ impl Rig {
         self.ctx
             .run_ui(raw, |ui| {
                 app.ui(ui, &mut f);
-                left = ui.input(|i| {
-                    i.events.iter().any(|e| {
-                        matches!(
-                            e,
-                            Event::Key {
-                                key: Key::Tab,
-                                pressed: true,
-                                ..
-                            }
-                        )
-                    })
-                });
+                // Nur der erste Durchgang bekommt die rohen Ereignisse (siehe
+                // `keymap_dispatch::blocked_undo_key_stays_left_over_when_the_frame_needs_a_second_pass`).
+                if ui.ctx().current_pass_index() == 0 {
+                    left = ui.input(|i| {
+                        i.events.iter().any(|e| {
+                            matches!(
+                                e,
+                                Event::Key {
+                                    key: Key::Tab,
+                                    pressed: true,
+                                    ..
+                                }
+                            )
+                        })
+                    });
+                }
             })
             .drop_without_applying_deltas();
         self.tab_left = left;
