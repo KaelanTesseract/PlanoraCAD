@@ -1,7 +1,10 @@
-// Analyse-Pipeline (Zebra, Krümmungskarte, Minimalradius, Entformschräge, Zugänglichkeit):
-// Flächen analysierter Körper. Davor stehen `common.wgsl`, `analysis_params.wgsl`, die
-// Flächenauswertung (`surface_eval.wgsl` oder `surface_stub.wgsl`), `stripes.wgsl`,
-// `curvature.wgsl`, `draft.wgsl` und `access.wgsl` (`analysis::analysis_shader_source`).
+// Analyse-Pipelines (Zebra, Krümmungskarte, Minimalradius, Entformschräge, Zugänglichkeit):
+// Flächen analysierter Körper, gemeinsamer Teil aller Gruppen. Davor stehen `common.wgsl`,
+// `analysis_params.wgsl`, die Flächenauswertung (`surface_eval.wgsl` oder `surface_stub.wgsl`)
+// und das Modul der Gruppe (`stripes.wgsl`, `curvature.wgsl`, `draft.wgsl` oder `access.wgsl`);
+// dahinter `fs_analysis` der Gruppe (`analysis_<gruppe>.wgsl`,
+// `analysis::analysis_group_source`). Je Gruppe eine eigene Pipeline: ein Über-Shader für alle
+// Arten brauchte kalt auf NVIDIA rund 67 s (TP 10 Rest Task 3/4).
 
 // Parameter je Analyse-Platz; Zahl der Plätze = `MAX_ANALYSIS_SLOTS` in `analysis.rs` (Test).
 @group(1) @binding(0) var<uniform> params: array<AnalysisParams, 32>;
@@ -46,49 +49,13 @@ fn vs_analysis(
     return out;
 }
 
-// Analysefarbe über der beleuchteten Körperfarbe, gemischt nach Deckkraft; darüber der
-// Auswahlton. Zebra (`mode.x < 0.5`): Streifen; Blickrichtung und Basis der Streifen kommen nur
-// aus `params` (aktuelle oder fixierte Kamera). Sonst Krümmungskarte oder Minimalradius
-// (1..4, `curvature.wgsl`), Entformschräge (5, `draft.wgsl`) oder Zugänglichkeit (6,
-// `access.wgsl`), zur Hälfte beleuchtet (`ANALYSIS_LIGHT`).
-@fragment
-fn fs_analysis(input: AnalysisOut) -> @location(0) vec4<f32> {
-    let p = params[input.slot];
-    let n = face_normal(input.face, input.uv, input.world, input.normal);
-    let r = stripe_reflect(input.world, n, p);
-    let s = stripe_coordinate(r, p);
-    // Alle Ableitungen hier: vor `discard` und außerhalb von Verzweigungen über Pixelwerte. Die
-    // zweite Breite misst über die Naht von `atan2` hinweg (dort springt `s` um die
-    // Wiederholungen), so entsteht an der Naht keine graue Zeile.
-    let r_dx = dpdx(r);
-    let r_dy = dpdy(r);
-    let w = min(fwidth(s), fwidth(fract(s + 0.5)));
-    let uv_dx = dpdx(input.uv);
-    let uv_dy = dpdy(input.uv);
-    let w_dx = dpdx(input.world);
-    let w_dy = dpdy(input.world);
-    if clipped(input.world) {
-        discard;
-    }
-    let shaded = lit(input.color.rgb, input.gloss, n, input.world);
-    var rgb: vec3<f32>;
-    if p.mode.x < 0.5 {
-        let stripe = stripe_value(r, r_dx, r_dy, w, p);
-        rgb = mix(shaded, vec3<f32>(stripe), p.mode.w);
-    } else {
-        var a: vec3<f32>;
-        if p.mode.x < 4.5 {
-            a = curvature_pixel(input.face, input.uv, input.world, uv_dx, uv_dy, w_dx, w_dy, p);
-        } else if p.mode.x < 5.5 {
-            a = draft_pixel(input.face, input.uv, input.world, n, input.normal, uv_dx, uv_dy, w_dx, w_dy, p);
-        } else if p.mode.x < 6.5 {
-            a = access_pixel(input.world, n, p);
-        } else {
-            // Unbekannte Art: grau.
-            a = CURVATURE_GREY;
-        }
-        let analysed = mix(a, lit(a, 0.0, n, input.world), ANALYSIS_LIGHT);
-        rgb = mix(shaded, analysed, p.mode.w);
-    }
-    return vec4<f32>(mix(rgb, input.tint.rgb, input.tint.a), 1.0);
+// Anteil der Beleuchtung an der Analysefarbe (Krümmung, Entformschräge, Zugänglichkeit).
+// Gleichlautend mit `ANALYSIS_LIGHT` in `analysis.rs` (Test `colors_match_cpu`).
+const ANALYSIS_LIGHT: f32 = 0.5;
+
+// Analysefarbe `a` zur Hälfte beleuchtet (`ANALYSIS_LIGHT`) und nach Deckkraft `p.mode.w` über
+// die beleuchtete Körperfarbe `shaded` gemischt. Der Auswahlton kommt danach in `fs_analysis`.
+fn analysed_rgb(a: vec3<f32>, shaded: vec3<f32>, n: vec3<f32>, world: vec3<f32>, p: AnalysisParams) -> vec3<f32> {
+    let analysed = mix(a, lit(a, 0.0, n, world), ANALYSIS_LIGHT);
+    return mix(shaded, analysed, p.mode.w);
 }

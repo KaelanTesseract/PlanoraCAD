@@ -2,7 +2,8 @@
 //! 1–4 Krümmung, 5 Entformschräge, 6 Zugänglichkeit) wird in der festen Szene aus
 //! `analysis_common::render` gezeichnet und mit `analysis_common/reference/mode_<n>.rgba`
 //! verglichen (rohes RGBA8, 128×128, Zeilen von oben); je Kanal höchstens 1/255 Abweichung.
-//! Die Dateien entstanden mit dem Über-Shader vor der Aufteilung je Art (Task 4).
+//! Die Dateien entstanden mit dem Über-Shader vor der Aufteilung (Task 3); seit Task 4 zeichnet
+//! jede Stufe die Pipeline ihrer Gruppe (`analysis_group_source`).
 //!
 //! Fehlt eine Datei, schreibt der Test sie bei `PLANORA_WRITE_REFERENCE=1`, sonst schlägt er
 //! fehl. Die Bilder gelten nur für die Grafikkarte, mit der sie entstanden (`adapter.txt`
@@ -12,11 +13,11 @@
 
 mod analysis_common;
 
-use analysis_common::kinds::{KIND_COUNT, override_source, trimmed_source};
+use analysis_common::kinds::KIND_COUNT;
 use analysis_common::render::{
     REFERENCE_SIZE, adapter_label, exact_supported, render_analysis_mode,
 };
-use planora_render::analysis::analysis_shader_source;
+use planora_render::analysis::{AnalysisGroup, analysis_group_source};
 use std::path::PathBuf;
 
 /// Größte erlaubte Abweichung je Kanal (in Stufen von 1/255).
@@ -64,7 +65,7 @@ fn usable() -> bool {
 }
 
 /// Vergleicht das Bild `got` mit der Referenz der Stufe `mode`; Text des Fehlers oder `None`.
-/// Nur mit `may_write` (Bild des Über-Shaders) darf eine fehlende Referenz entstehen.
+/// Nur mit `may_write` darf eine fehlende Referenz entstehen.
 fn compare(mode: u32, got: &[u8], what: &str, may_write: bool) -> Option<String> {
     let path = reference_path(mode);
     let expected = match std::fs::read(&path) {
@@ -121,10 +122,10 @@ fn reference_images_match_current_shader() {
     if !usable() {
         return;
     }
-    let source = analysis_shader_source(true);
     let mut failures = Vec::new();
     for mode in 0..KIND_COUNT {
-        let got = render_analysis_mode(mode, &source);
+        let group = AnalysisGroup::of_kind(mode);
+        let got = render_analysis_mode(mode, &analysis_group_source(group, true));
         let share = covered(&got);
         assert!(
             share > 0.2,
@@ -153,24 +154,4 @@ fn reference_modes_differ() {
             );
         }
     }
-}
-
-/// Die Varianten je Art für Task 4 (b: `override KIND`, c: gekürzte Quelle) zeichnen wie der
-/// Über-Shader. Baut 14 Pipelines, darum nur auf Abruf:
-/// `cargo nextest run --release -p planora-render --run-ignored only
-/// -E 'test(/^analysis_reference::kind_variants_match_reference/)'`
-#[test]
-#[ignore = "baut 14 Pipelines, nur auf Abruf"]
-fn kind_variants_match_reference() {
-    if !usable() {
-        return;
-    }
-    let mut failures = Vec::new();
-    for mode in 0..KIND_COUNT {
-        let b = render_analysis_mode(mode, &override_source(mode));
-        failures.extend(compare(mode, &b, "override KIND", false));
-        let c = render_analysis_mode(mode, &trimmed_source(mode));
-        failures.extend(compare(mode, &c, "trimmed source", false));
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

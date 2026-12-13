@@ -1962,15 +1962,12 @@ fn render_analysis(
     params: AnalysisParams,
     cam: &planora_render::OrbitCamera,
 ) -> Vec<[u8; 4]> {
-    use egui_wgpu::CallbackTrait;
-    use planora_render::gpu::{DEPTH_FORMAT, MSAA_SAMPLES};
-    let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut resources = egui_wgpu::CallbackResources::default();
-    resources.insert(GpuScene::new(device, format, exact));
-    let screen = egui_wgpu::ScreenDescriptor {
-        size_in_pixels: [RENDER_SIZE, RENDER_SIZE],
-        pixels_per_point: 1.0,
-    };
+    resources.insert(GpuScene::new(
+        device,
+        wgpu::TextureFormat::Rgba8Unorm,
+        exact,
+    ));
     let cb = planora_render::gpu::ViewportCallback {
         view_proj: cam.view_proj().to_cols_array_2d(),
         light_dir: cam.light_dir().to_array(),
@@ -1982,6 +1979,25 @@ fn render_analysis(
             params: vec![params],
             access: None,
         })
+    };
+    render_frame(device, queue, &mut resources, &cb)
+}
+
+/// Zeichnet ein Bild `cb` mit der Szene aus `resources` in ein Rgba8Unorm-Ziel
+/// (`RENDER_SIZE`², MSAA wie das Programm) und liest die Pixel zurück (Zeilen von oben,
+/// schwarzer Hintergrund).
+fn render_frame(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    resources: &mut egui_wgpu::CallbackResources,
+    cb: &planora_render::gpu::ViewportCallback,
+) -> Vec<[u8; 4]> {
+    use egui_wgpu::CallbackTrait;
+    use planora_render::gpu::{DEPTH_FORMAT, MSAA_SAMPLES};
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let screen = egui_wgpu::ScreenDescriptor {
+        size_in_pixels: [RENDER_SIZE, RENDER_SIZE],
+        pixels_per_point: 1.0,
     };
     let texture = |label: &str, format, samples, usage| {
         device.create_texture(&wgpu::TextureDescriptor {
@@ -2021,7 +2037,7 @@ fn render_analysis(
     let (color_view, resolved_view, depth_view) = (view(&color), view(&resolved), view(&depth));
     let mut encoder =
         device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
-    let extra = cb.prepare(device, queue, &screen, &mut encoder, &mut resources);
+    let extra = cb.prepare(device, queue, &screen, &mut encoder, resources);
     {
         let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("analysis test"),
@@ -2057,7 +2073,7 @@ fn render_analysis(
             pixels_per_point: 1.0,
             screen_size_px: [RENDER_SIZE, RENDER_SIZE],
         };
-        cb.paint(info, &mut pass.forget_lifetime(), &resources);
+        cb.paint(info, &mut pass.forget_lifetime(), resources);
     }
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("analysis readback"),
@@ -2769,8 +2785,236 @@ fn exit_after_build_is_normal() {
     scene.spawn_analysis_build_gated(&device, gate, on_ready);
     open.send(()).expect("the build thread is waiting");
     wait_for(&ready);
-    assert!(!analysis_build_running());
+    // TP 10 Rest Task 4: `on_ready` kommt nach jeder Gruppe; der Bau ist erst nach der letzten
+    // vorbei (kalt bis zu einigen Minuten).
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
+    while analysis_build_running() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the build did not end"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     assert!(path.exists(), "a finished build saves the cache");
     assert_eq!(prepare_exit(), ExitMode::Normal);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+// --- TP 10 Rest Task 4: Pipelines je Analysegruppe, nacheinander im Hintergrund ---
+
+/// Zwei Quader nebeneinander: Körper 0 mit Zebra (Platz 0), Körper 1 mit Entformschräge
+/// (Platz 1); dazu die normalen Flächen beider Körper, Kamera und die Bildspalte, die beide
+/// trennt (mit der Seite des Zebra-Körpers).
+struct MixedScene {
+    data: AnalysisData,
+    scene: planora_render::SceneData,
+    cam: planora_render::OrbitCamera,
+    params: Vec<AnalysisParams>,
+    split: usize,
+    zebra_left: bool,
+}
+
+fn mixed_scene() -> MixedScene {
+    use analysis_common::render::reference_params;
+    let tol = analysis_common::tol();
+    let zebra = planora_kernel::primitives::make_box(DVec3::splat(10.0), &tol).expect("box");
+    let draft = zebra
+        .transformed(&DMat4::from_translation(DVec3::new(20.0, 0.0, 0.0)))
+        .expect("moved box");
+    let meshes: Vec<_> = [&zebra, &draft]
+        .iter()
+        .map(|s| tessellate(s, &opts(0.05)).expect("tessellation"))
+        .collect();
+    let data = build_analysis(
+        &[
+            AnalysisBody {
+                body: 0,
+                mesh: &meshes[0],
+                solid: Some(&zebra),
+                slot: 0,
+                curvature: None,
+            },
+            AnalysisBody {
+                body: 1,
+                mesh: &meshes[1],
+                solid: Some(&draft),
+                slot: 1,
+                curvature: None,
+            },
+        ],
+        &Highlight::default(),
+        &[],
+        &[],
+        &Palette::dark(),
+        &AnalysisLimits::default(),
+    );
+    let scene = planora_render::build_scene(
+        &[&meshes[0], &meshes[1]],
+        &Highlight::default(),
+        &Palette::dark(),
+    );
+    let mut cam = planora_render::OrbitCamera::default();
+    cam.set_viewport(RENDER_SIZE as f32, RENDER_SIZE as f32);
+    cam.look_along(glam::Vec3::new(0.3, -1.0, 0.6), glam::Vec3::Z);
+    cam.frame_bounds(glam::Vec3::ZERO, glam::Vec3::new(30.0, 10.0, 10.0));
+    let column = |p: glam::Vec3| {
+        let c = cam.view_proj() * p.extend(1.0);
+        (c.x / c.w * 0.5 + 0.5) * RENDER_SIZE as f32
+    };
+    let (a, b) = (
+        column(glam::Vec3::new(5.0, 5.0, 5.0)),
+        column(glam::Vec3::new(25.0, 5.0, 5.0)),
+    );
+    let params = vec![reference_params(0, &cam), reference_params(5, &cam)];
+    MixedScene {
+        data,
+        scene,
+        cam,
+        params,
+        split: (0.5 * (a + b)) as usize,
+        zebra_left: a < b,
+    }
+}
+
+/// Bild der gemischten Szene; `analysed = false` zeichnet sie ohne Analyse (normale Flächen).
+fn render_mixed(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    resources: &mut egui_wgpu::CallbackResources,
+    mixed: &MixedScene,
+    analysed: bool,
+) -> Vec<[u8; 4]> {
+    let cam = &mixed.cam;
+    let mut cb = frame_with(planora_render::gpu::AnalysisDraw {
+        data: std::sync::Arc::new(mixed.data.clone()),
+        geometry_version: 1,
+        look_version: 1,
+        params: mixed.params.clone(),
+        access: None,
+    });
+    cb.view_proj = cam.view_proj().to_cols_array_2d();
+    cb.light_dir = cam.light_dir().to_array();
+    cb.eye = cam.eye().to_array();
+    cb.scene = std::sync::Arc::new(mixed.scene.clone());
+    if !analysed {
+        cb.analysis = None;
+    }
+    render_frame(device, queue, resources, &cb)
+}
+
+/// Pixel einer Bildseite (`zebra_side`: die des Zebra-Körpers) gleich (je Kanal ≤ 1)?
+/// Liefert die Zahl abweichender Pixel.
+fn side_differs(mixed: &MixedScene, a: &[[u8; 4]], b: &[[u8; 4]], zebra_side: bool) -> usize {
+    let size = RENDER_SIZE as usize;
+    (0..size * size)
+        .filter(|&i| ((i % size) < mixed.split) == (mixed.zebra_left == zebra_side))
+        .filter(|&i| a[i].iter().zip(&b[i]).any(|(x, y)| x.abs_diff(*y) > 1))
+        .count()
+}
+
+/// Brief Task 4: Zebra auf Körper A, Entformschräge auf Körper B. Solange die Gruppe der
+/// Entformschräge fehlt, erscheint B normal und A schon als Zebra; danach beide wie mit allen
+/// Pipelines.
+#[test]
+fn mixed_kinds_draw_with_their_own_pipeline() {
+    let Some((adapter, device, queue)) = gpu() else {
+        return;
+    };
+    let _serial = gpu_lock();
+    let exact = exact_from(&adapter, &device);
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mixed = mixed_scene();
+    let mut full = egui_wgpu::CallbackResources::default();
+    full.insert(GpuScene::new(&device, format, exact));
+    let all = render_mixed(&device, &queue, &mut full, &mixed, true);
+    let plain = render_mixed(&device, &queue, &mut full, &mixed, false);
+    assert!(
+        side_differs(&mixed, &all, &plain, true) > 100,
+        "zebra must change body A"
+    );
+    assert!(
+        side_differs(&mixed, &all, &plain, false) > 100,
+        "draft must change body B"
+    );
+
+    let mut partial = egui_wgpu::CallbackResources::default();
+    let mut scene = GpuScene::new_cached(&device, format, exact, None);
+    scene.build_analysis_kinds_for_tests(&device, &[0]);
+    partial.insert(scene);
+    let before = render_mixed(&device, &queue, &mut partial, &mixed, true);
+    assert_eq!(
+        side_differs(&mixed, &before, &all, true),
+        0,
+        "body A is zebra before draft is ready"
+    );
+    assert_eq!(
+        side_differs(&mixed, &before, &plain, false),
+        0,
+        "body B is drawn normally while draft is missing"
+    );
+
+    partial
+        .get_mut::<GpuScene>()
+        .expect("scene resource")
+        .build_analysis_kinds_for_tests(&device, &[5]);
+    let after = render_mixed(&device, &queue, &mut partial, &mixed, true);
+    for zebra_side in [true, false] {
+        assert_eq!(
+            side_differs(&mixed, &after, &all, zebra_side),
+            0,
+            "after the build both bodies match (zebra side {zebra_side})"
+        );
+    }
+}
+
+/// Brief Task 4 (R1): die gewünschte Art (hier Entformschräge, 5) entsteht zuerst, danach die
+/// übrigen Gruppen in der Reihenfolge Zebra, Zugänglichkeit, Krümmung (1–4 zusammen). Nach
+/// jeder Gruppe läuft `on_ready`.
+#[test]
+fn kinds_become_ready_in_order() {
+    use planora_render::analysis_build_running;
+    use planora_render::gpu::analysis_kind_ready;
+    let Some((adapter, device, _queue)) = gpu() else {
+        return;
+    };
+    let _serial = gpu_lock();
+    let exact = exact_from(&adapter, &device);
+    let mut scene = GpuScene::new_cached(&device, wgpu::TextureFormat::Rgba8UnormSrgb, exact, None);
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<[bool; 7]>::new()));
+    let log = seen.clone();
+    let (open, gate) = std::sync::mpsc::channel();
+    scene.spawn_analysis_build_gated(
+        &device,
+        gate,
+        std::sync::Arc::new(move || {
+            let ready = std::array::from_fn(|k| analysis_kind_ready(k as u32));
+            log.lock().unwrap().push(ready);
+        }),
+    );
+    scene.prefer_analysis_kinds(&[5]);
+    assert!(
+        (0..7).all(|k| !analysis_kind_ready(k)),
+        "nothing is ready before the gate opens"
+    );
+    open.send(()).expect("the build thread is waiting");
+    // Kalt kann der ganze Bau mehrere Minuten dauern.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
+    while analysis_build_running() || seen.lock().unwrap().len() < 4 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "analysis build did not finish"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let (f, t) = (false, true);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![
+            [f, f, f, f, f, t, f],
+            [t, f, f, f, f, t, f],
+            [t, f, f, f, f, t, t],
+            [t, t, t, t, t, t, t],
+        ],
+        "draft first, then zebra, access, curvature; one on_ready per group"
+    );
 }

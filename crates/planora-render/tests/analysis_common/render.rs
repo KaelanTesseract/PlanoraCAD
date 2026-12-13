@@ -13,8 +13,9 @@ use planora_mesh::{Mesh, tessellate};
 use planora_render::OrbitCamera;
 use planora_render::access_map::{AccessLayerInput, AccessMaps};
 use planora_render::analysis::{
-    AccessLook, AnalysisBody, AnalysisData, AnalysisLimits, AnalysisParams, CurvatureLook,
-    CurvatureMode, DraftLook, StripeDirection, StripeFrame, ZebraLook, build_analysis, exact_from,
+    AccessLook, AnalysisBody, AnalysisData, AnalysisGroup, AnalysisLimits, AnalysisParams,
+    CurvatureLook, CurvatureMode, DraftLook, StripeDirection, StripeFrame, ZebraLook,
+    build_analysis, exact_from,
 };
 use planora_render::gpu::{AnalysisDraw, DEPTH_FORMAT, GpuScene, MSAA_SAMPLES, ViewportCallback};
 use planora_render::{Highlight, Palette};
@@ -159,8 +160,8 @@ pub fn adapter_label() -> Option<String> {
     Some(format!("{} ({:?})", info.name, info.backend))
 }
 
-/// Zeichnet die feste Szene mit der Modusstufe `mode` und dem Analyse-Shader aus `source`
-/// (exakter Weg) und gibt die Pixel zurück: RGBA8, Zeilen von oben, 128×128×4 Byte, schwarzer
+/// Zeichnet die feste Szene mit der Modusstufe `mode` und dem Analyse-Shader aus `source` als
+/// Pipeline der Gruppe von `mode` (exakter Weg) und gibt die Pixel zurück: RGBA8, Zeilen von oben, 128×128×4 Byte, schwarzer
 /// Hintergrund. Leer ohne GPU (`PLANORA_NO_GPU=1`).
 pub fn render_analysis_mode(mode: u32, source: &str) -> Vec<u8> {
     use egui_wgpu::CallbackTrait;
@@ -173,7 +174,11 @@ pub fn render_analysis_mode(mode: u32, source: &str) -> Vec<u8> {
     let size = REFERENCE_SIZE;
     let mut resources = egui_wgpu::CallbackResources::default();
     resources.insert(GpuScene::new_with_analysis_source(
-        &device, format, true, source,
+        &device,
+        format,
+        true,
+        AnalysisGroup::of_kind(mode),
+        source,
     ));
     let screen = egui_wgpu::ScreenDescriptor {
         size_in_pixels: [size, size],

@@ -1,6 +1,6 @@
 // Zugänglichkeit (Entformung Task 6): Prüfung je Pixel gegen die Tiefenkarten wie bei einer
 // Schattenkarte. Steht hinter `analysis_params.wgsl` und vor `analysis.wgsl`
-// (`analysis::analysis_shader_source`); die Karten entstehen in `access_map.rs`.
+// (`analysis::analysis_group_source`); die Karten entstehen in `access_map.rs`.
 
 // Lage wie `AccessMapsUniform` in `access_map.rs` (Test `access_params_layout`). Je Ebene die
 // Abbildung Welt → Karte und `scale = [Texel (mm), s_max − s_min (mm), 0, 0]`; eine Ebene mit

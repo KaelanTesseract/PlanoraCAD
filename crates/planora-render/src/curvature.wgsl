@@ -10,8 +10,6 @@
 const CURVATURE_PALETTE = array<vec3<f32>, 7>(vec3<f32>(0.55, 0.15, 0.75), vec3<f32>(0.3, 0.2, 0.7), vec3<f32>(0.1, 0.4, 0.9), vec3<f32>(0.1, 0.7, 0.2), vec3<f32>(0.95, 0.85, 0.1), vec3<f32>(0.95, 0.5, 0.1), vec3<f32>(0.9, 0.1, 0.1));
 // Entartete oder nicht auswertbare Punkte.
 const CURVATURE_GREY = vec3<f32>(0.5, 0.5, 0.5);
-// Anteil der Beleuchtung an der Analysefarbe (in `fs_analysis`).
-const ANALYSIS_LIGHT: f32 = 0.5;
 const CURVATURE_PI: f32 = 3.141592653589793;
 // Relative Toleranz der Minimalradius-Grenzen: `1/radius` auf der GPU und der Kehrwert der CPU
 // können um wenige ULP abweichen; eine Rundung mit genau dem Minimalradius bleibt gelb.
@@ -105,9 +103,12 @@ fn curvature_pixel(face: u32, uv: vec2<f32>, world: vec3<f32>, uv_dx: vec2<f32>,
     if p.flags.x < 0.5 {
         return curvature_rgb(face_curvature(face, uv, world), p);
     }
-    let sum = curvature_sample(face, uv, world, uv_dx, uv_dy, w_dx, w_dy, SUBSAMPLE_OFFSETS[0], p)
-        + curvature_sample(face, uv, world, uv_dx, uv_dy, w_dx, w_dy, SUBSAMPLE_OFFSETS[1], p)
-        + curvature_sample(face, uv, world, uv_dx, uv_dy, w_dx, w_dy, SUBSAMPLE_OFFSETS[2], p)
-        + curvature_sample(face, uv, world, uv_dx, uv_dy, w_dx, w_dy, SUBSAMPLE_OFFSETS[3], p);
+    // Kopie in eine Variable: naga indiziert konstante Felder nicht mit Laufzeitwerten. Die
+    // Summe beginnt bei 0, die Reihenfolge der Additionen ist dieselbe wie ausgeschrieben.
+    var offsets = SUBSAMPLE_OFFSETS;
+    var sum = vec3<f32>(0.0);
+    for (var i = 0u; i < 4u; i++) {
+        sum += curvature_sample(face, uv, world, uv_dx, uv_dy, w_dx, w_dy, offsets[i], p);
+    }
     return 0.25 * sum;
 }

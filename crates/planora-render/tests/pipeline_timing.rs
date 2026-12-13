@@ -7,10 +7,11 @@
 
 mod analysis_common;
 
-use analysis_common::kinds::{KIND_COUNT, KIND_NAMES, override_source, trimmed_source, with_nonce};
+use analysis_common::kinds::with_nonce;
 use egui_wgpu::wgpu;
-use planora_render::analysis::{analysis_shader_source, exact_from};
-use planora_render::gpu::{GpuScene, analysis_pipeline_for_timing};
+use planora_render::access_map::AccessDepthPass;
+use planora_render::analysis::{AnalysisGroup, analysis_group_source, exact_from};
+use planora_render::gpu::{GpuScene, analysis_kind_ready, analysis_pipeline_for_timing};
 use std::time::Instant;
 
 /// Instanz, Adapter und Gerät wie egui-wgpu 0.37 beim Start; `features` zusätzlich, soweit der
@@ -62,7 +63,8 @@ fn scene_pipelines_build_time() {
     let caps = Instant::now();
     scene.ensure_caps(&device);
     let caps_ms = caps.elapsed().as_secs_f64() * 1000.0;
-    // Analyse und Zugänglichkeit: im Hintergrund-Faden, hier bis zum Ende abgewartet.
+    // Analyse und Zugänglichkeit: im Hintergrund-Faden, je Gruppe ein `on_ready`; hier bis zum
+    // Ende abgewartet.
     let (done, wait) = std::sync::mpsc::channel();
     let analysis = Instant::now();
     scene.spawn_analysis_build(
@@ -71,25 +73,36 @@ fn scene_pipelines_build_time() {
             let _ = done.send(());
         }),
     );
-    wait.recv().expect("the analysis build ended");
+    let mut first_ms = None;
+    while wait.recv().is_ok() {
+        first_ms.get_or_insert(analysis.elapsed().as_secs_f64() * 1000.0);
+        if !planora_render::analysis_build_running() {
+            break;
+        }
+    }
+    assert!((0..7).all(analysis_kind_ready), "all analysis kinds built");
     let analysis_ms = analysis.elapsed().as_secs_f64() * 1000.0;
     drop(scene);
     eprintln!(
         "pipelines: backend {:?}, adapter {}, start {:.1} ms (UI thread), \
          caps {:.1} ms (UI thread, first section frame), \
-         analysis {:.1} ms (background thread)",
-        info.backend, info.name, start_ms, caps_ms, analysis_ms
+         analysis: first group {:.1} ms, all {:.1} ms (background thread)",
+        info.backend,
+        info.name,
+        start_ms,
+        caps_ms,
+        first_ms.unwrap_or(0.0),
+        analysis_ms
     );
 }
 
-// ------------------------------------------------------------------ Kaltbau je Analyseart
+// ------------------------------------------------------------------ Kaltbau je Analysegruppe
 //
-// TP 10 Rest Task 3: Wie lange braucht der Bau der Analyse-Pipeline kalt, heute (ein
-// Über-Shader) und aufgeteilt je Art? Gemessen werden drei Varianten:
-// - a: die Pipeline von heute (`analysis_shader_source(true)`, Verzweigung nach `p.mode.x`);
-// - b: 7 Pipelines aus EINEM Modul mit `override KIND: u32`, gesetzt über
-//   `PipelineCompilationOptions::constants`;
-// - c: 7 Pipelines aus je einer gekürzten Quelle.
+// TP 10 Rest Task 3 maß drei Varianten (a: ein Über-Shader, b: `override KIND`, c: gekürzte
+// Quelle je Art); seit Task 4 baut das Programm vier Gruppen (Zebra, Krümmung 1–4 in einer
+// Pipeline, Entformschräge, Zugänglichkeit samt Tiefendurchgang) aus
+// `analysis_group_source`. Gemessen wird diese Variante `p` in der Bau-Reihenfolge des
+// Programms ohne Vorliebe (Zebra, Zugänglichkeit, Entformschräge, Krümmung).
 //
 // „Kalt“ heißt: kein wgpu-Cache (frischer `wgpu::PipelineCache` ohne Daten, keine Datei) und
 // kein Treiber-Cache. Der Treiber (NVIDIA) hält einen eigenen Shader-Cache auf der Platte. Den
@@ -105,8 +118,8 @@ fn scene_pipelines_build_time() {
 // Elternprozess, ob der Treiber in den neuen Ordner geschrieben hat, und löscht nur diesen.
 //
 // Aufruf: `cargo nextest run --release -p planora-render --run-ignored only
-// -E 'test(/^pipeline_timing::cold_build_per_kind/)' --no-capture`; Auswahl der Varianten mit
-// `PLANORA_TIMING_VARIANTS` (Vorgabe `abc`).
+// -E 'test(/^pipeline_timing::cold_build_per_kind/)' --no-capture`; mehrere Läufe nacheinander
+// mit `PLANORA_TIMING_VARIANTS` (Vorgabe `p`, etwa `pp` für zwei Läufe).
 
 /// Name dieses Tests im Testprogramm `all` (für den Kindprozess).
 const COLD_TEST: &str = "pipeline_timing::cold_build_per_kind";
@@ -118,7 +131,7 @@ fn cold_build_per_kind() {
         cold_child(&variant);
         return;
     }
-    let variants = std::env::var("PLANORA_TIMING_VARIANTS").unwrap_or_else(|_| "abc".into());
+    let variants = std::env::var("PLANORA_TIMING_VARIANTS").unwrap_or_else(|_| "p".into());
     let mode = std::env::var("PLANORA_COLD_MODE").unwrap_or_else(|_| "path".into());
     assert!(
         ["path", "off", "none"].contains(&mode.as_str()),
@@ -204,8 +217,9 @@ fn folder_size(dir: &std::path::Path) -> (u64, u64) {
     total
 }
 
-/// Kindprozess: baut die Variante `variant` (a, b oder c) kalt und schreibt je Pipeline eine
-/// Zeile `timing: <Variante> <Art> <ms>`.
+/// Kindprozess: baut die Variante `variant` (nur `p`, die Gruppen des Programms) kalt und
+/// schreibt je Gruppe eine Zeile `timing: <Variante> <Gruppe> <ms>` sowie die Zeit ab Beginn,
+/// bis die Gruppe fertig wäre.
 fn cold_child(variant: &str) {
     let Some((adapter, device)) = timing_device(wgpu::Features::PIPELINE_CACHE) else {
         return;
@@ -267,35 +281,26 @@ fn cold_child(variant: &str) {
         "timing: {variant} device {} {:?} driver {} {}",
         info.name, info.backend, info.driver, info.driver_info
     );
+    assert_eq!(variant, "p", "unknown variant {variant}");
     let mut total = 0.0;
-    match variant {
-        "a" => {
-            let (m, module_ms) = module(&mark(analysis_shader_source(true)));
-            let ms = build(&m, &[]);
-            total += ms;
-            println!("timing: a all-kinds {ms:.0} ms (module {module_ms:.0} ms)");
+    for group in AnalysisGroup::BUILD_ORDER {
+        let (m, module_ms) = module(&mark(analysis_group_source(group, true)));
+        let mut ms = module_ms + build(&m, &[]);
+        let mut extra = String::new();
+        if group == AnalysisGroup::Access {
+            // Der Tiefendurchgang entsteht im Programm mit der Gruppe.
+            let start = Instant::now();
+            let pass = AccessDepthPass::new_cached(&device, cache.as_ref());
+            let pass_ms = start.elapsed().as_secs_f64() * 1000.0;
+            drop(pass);
+            ms += pass_ms;
+            extra = format!(", depth pass {pass_ms:.0} ms");
         }
-        "b" => {
-            let (m, module_ms) = module(&mark(override_source(0)));
-            println!("timing: b module {module_ms:.0} ms");
-            for kind in 0..KIND_COUNT {
-                let ms = build(&m, &[("KIND", f64::from(kind))]);
-                total += ms;
-                println!("timing: b {} {ms:.0} ms", KIND_NAMES[kind as usize]);
-            }
-        }
-        "c" => {
-            for kind in 0..KIND_COUNT {
-                let (m, module_ms) = module(&mark(trimmed_source(kind)));
-                let ms = build(&m, &[]);
-                total += ms;
-                println!(
-                    "timing: c {} {ms:.0} ms (module {module_ms:.0} ms)",
-                    KIND_NAMES[kind as usize]
-                );
-            }
-        }
-        other => panic!("unknown variant {other}"),
+        total += ms;
+        println!(
+            "timing: p {} {ms:.0} ms (module {module_ms:.0} ms{extra}), ready after {total:.0} ms",
+            group.name()
+        );
     }
     println!("timing: {variant} total {total:.0} ms");
 }

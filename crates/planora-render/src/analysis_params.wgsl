@@ -1,7 +1,7 @@
 // Gemeinsame, bindungsfreie Teile der Analyse (Zebra, Krümmung, Minimalradius): Parameter je
 // Platz, Krümmung je Pixel und die Unterpunkte der hohen Qualität. Steht vor dem Flächenmodul
 // (`surface_eval.wgsl` oder `surface_stub.wgsl`), den Streifen und dem Analyse-Shader
-// (`analysis::analysis_shader_source`) sowie vor den Compute-Proben der Tests.
+// (`analysis::analysis_group_source`) sowie vor den Compute-Proben der Tests.
 
 // Parameter einer Analyse (ein Platz im Uniform-Feld). Lage wie `AnalysisParams` in
 // `analysis.rs` (Test `params_match_wgsl_layout`).
