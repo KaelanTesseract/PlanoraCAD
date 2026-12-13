@@ -2,8 +2,9 @@
 //!
 //! Anders als die Netzhülle (die Sehnen des Netzes liegen innen, ein Zylinder r 15 wäre
 //! 29,95 breit) erreicht diese Hülle die wahren Extremwerte: Kanten über ihre genaue Hülle,
-//! Kugel und Torus über ihre analytischen Extrempunkte im Inneren der Fläche. Bei Freiformflächen
-//! und -kanten bleibt nur eine Näherung von innen; das meldet `exact == false`.
+//! Kugel und Torus über ihre analytischen Extrempunkte im Inneren der Fläche. Bei
+//! Freiformflächen und -kanten bleibt nur eine Näherung von innen; das meldet
+//! `exact == false`.
 
 use crate::boolean::uv::{Containment, face_geom, face_polys, point_in_face_at};
 use crate::geometry::{Curve, Surface};
@@ -29,8 +30,9 @@ pub struct ExactBounds {
 /// `exact == false`, sobald eine NURBS-Fläche oder NURBS-Kante beteiligt ist.
 ///
 /// Ebene, Zylinder und Kegel erreichen ihr Äußerstes immer am Rand und liefern keine Innenpunkte.
-/// Alle Punkte liegen auf dem Körper: Die Hülle ist nie zu groß. `None` bei leerem Körper oder
-/// nicht endlichen Werten.
+/// Alle Punkte liegen auf dem Körper, Netzpunkte höchstens um den Sehnenfehler des Netzes
+/// daneben: Die Hülle ist nie merklich zu groß. `None` bei leerem Körper oder nicht endlichen
+/// Werten.
 pub fn exact_bounds(solid: &Solid, points: &[DVec3], tol: &Tolerance) -> Option<ExactBounds> {
     let mut lo = DVec3::splat(f64::INFINITY);
     let mut hi = DVec3::splat(f64::NEG_INFINITY);
@@ -96,8 +98,8 @@ pub fn exact_bounds(solid: &Solid, points: &[DVec3], tol: &Tolerance) -> Option<
     })
 }
 
-/// Punkte, deren Hülle die Hülle des Kurvenstücks `t0 … t1` ist: Geraden über ihre Enden, Kreis
-/// und Ellipse über Enden und Scheitel im Bereich (genau), Freiformkurven über
+/// Punkte, deren Hülle die Hülle des Kurvenstücks `t0 … t1` ist: Geraden über ihre Enden,
+/// Kreis und Ellipse über Enden und Scheitel im Bereich (genau), Freiformkurven über
 /// [`NURBS_EDGE_SAMPLES`] Kurvenpunkte (von innen genähert; die Kontrollpunkte lägen außen).
 fn curve_extremes(curve: &Curve, t0: f64, t1: f64) -> Vec<DVec3> {
     let mut out = vec![curve.point(t0), curve.point(t1)];
@@ -115,7 +117,8 @@ fn curve_extremes(curve: &Curve, t0: f64, t1: f64) -> Vec<DVec3> {
             return out;
         }
     };
-    // Koordinate k: o + ax·x[k]·cos t + ay·y[k]·sin t = o + A·cos(t − φ); Scheitel bei t = φ + mπ.
+    // Koordinate k: o + ax·x[k]·cos t + ay·y[k]·sin t = o + A·cos(t − φ);
+    // Scheitel bei t = φ + mπ.
     let (tmin, tmax) = (t0.min(t1), t0.max(t1));
     let full = tmax - tmin >= TAU;
     for k in 0..3 {
@@ -142,9 +145,9 @@ fn sphere_extremes(frame: &Frame, radius: f64) -> Vec<Vec<DVec3>> {
     directions().map(|d| vec![frame.origin + d * r]).collect()
 }
 
-/// Torus mit Achse `z`: Für die Richtung `d` liegt das Äußerste bei `origin + R·d⊥/|d⊥| + r·d`
-/// (`d⊥` = Anteil von `d` quer zur Achse). Ist `d` parallel zur Achse, ist es ein ganzer Kreis;
-/// dann [`TORUS_RING_SAMPLES`] gleich verteilte Punkte darauf.
+/// Torus mit Achse `z`: Für die Richtung `d` liegt das Äußerste bei
+/// `origin + R·d⊥/|d⊥| + r·d` (`d⊥` = Anteil von `d` quer zur Achse). Ist `d` parallel zur
+/// Achse, ist es ein ganzer Kreis; dann [`TORUS_RING_SAMPLES`] gleich verteilte Punkte darauf.
 fn torus_extremes(frame: &Frame, major: f64, minor: f64) -> Vec<Vec<DVec3>> {
     let (big, small) = (major.abs(), minor.abs());
     directions()

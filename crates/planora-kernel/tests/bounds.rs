@@ -94,6 +94,32 @@ fn nurbs_face_is_not_exact() {
     assert!(!b.exact);
 }
 
+/// Schlussreview C: Ein Quader, dessen eine Kante eine NURBS-Kurve ist (die Flächen bleiben
+/// eben), ist ebenfalls nicht genau.
+#[test]
+fn box_with_one_nurbs_edge_is_not_exact() {
+    use planora_math::nurbs::NurbsCurve;
+    let tol = tol();
+    let mut s = make_box(DVec3::splat(10.0), &tol).unwrap();
+    assert!(exact_bounds(&s, &[], &tol).unwrap().exact, "plain box");
+    let id = s.edges.iter().next().map(|(id, _)| id).unwrap();
+    let e = &s.edges[id];
+    let (a, b) = (e.curve.point(e.t0), e.curve.point(e.t1));
+    let line = NurbsCurve::new(1, vec![0.0, 0.0, 1.0, 1.0], vec![a, b], vec![1.0; 2]).unwrap();
+    let e = &mut s.edges[id];
+    e.curve = Curve::nurbs(line);
+    (e.t0, e.t1) = (0.0, 1.0);
+    assert!(
+        s.faces
+            .iter()
+            .all(|(_, f)| !matches!(f.surface, Surface::Nurbs(_))),
+        "no NURBS face"
+    );
+    let b = exact_bounds(&s, &[], &tol).unwrap();
+    assert!(!b.exact);
+    assert_size(&b, DVec3::splat(10.0));
+}
+
 #[test]
 fn mesh_points_widen_the_hull_and_empty_solid_has_none() {
     let tol = tol();

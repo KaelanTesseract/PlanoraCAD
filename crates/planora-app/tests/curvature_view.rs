@@ -529,7 +529,8 @@ fn two_curvature_rebuilds_compute_once() {
     a.curvature_on(&[mesh]);
     assert_eq!(mesh_curvature_runs(), 1);
     let before = a.st().analysis_geometry_version;
-    // Zweite Analyse eines Würfels ein- und ausblenden: jedes Mal ein Neubau.
+    // Eine zweite Analyse auf einem Würfel anlegen und wieder ausblenden: beides baut die Analyse
+    // neu; die Krümmung des Netzes kommt dabei aus dem Zwischenspeicher.
     let other = a.curvature_on(&[0]);
     a.state().document.set_analysis_visible(other, false);
     a.settle(2);

@@ -3,7 +3,8 @@
 //! dem Rechner des Entwicklers.
 //!
 //! Nur von Hand im Release-Build:
-//! `cargo nextest run -p planora-app --cargo-profile release --run-ignored only -E 'test(/^snap_timing::/)' --no-capture`
+//! `cargo nextest run -p planora-app --cargo-profile release --run-ignored only`
+//! `-E 'test(/^snap_timing::/)' --no-capture` (eine Zeile)
 //!
 //! Je Fall 5 Läufe zu 20 Bewegungen; berichtet wird der Median je Bewegung, dazu der Anteil von
 //! `edges_near` und die Grundkosten des Auswahlziels (`pick_with`) ohne Fang.
@@ -135,7 +136,8 @@ fn snap_cost_prism_6000_edges() {
         .expect("im Bild");
     let (all, hull, base) = median_move(&s, centre);
     eprintln!(
-        "prism: {edges} Kanten, je Bewegung {all:?} (davon edges_near {hull:?}, Auswahlziel allein {base:?})"
+        "prism: {edges} Kanten, je Bewegung {all:?} \
+         (davon edges_near {hull:?}, Auswahlziel allein {base:?})"
     );
 }
 
@@ -191,6 +193,7 @@ fn snap_cost_freeform_plate_500() {
         .expect("im Bild");
     let (all, hull, base) = median_move(&s, centre);
     eprintln!(
-        "platte: {edges} Kanten ({nurbs} NURBS), je Bewegung {all:?} (davon edges_near {hull:?}, Auswahlziel allein {base:?})"
+        "platte: {edges} Kanten ({nurbs} NURBS), je Bewegung {all:?} \
+         (davon edges_near {hull:?}, Auswahlziel allein {base:?})"
     );
 }

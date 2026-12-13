@@ -2587,7 +2587,8 @@ impl WorldStrokeGpu {
         if count < wanted && !self.limit_warned {
             self.limit_warned = true;
             let text = format!(
-                "too many surface lines for the graphics card, only the first {count} of {wanted} segments are drawn"
+                "too many surface lines for the graphics card, \
+                 only the first {count} of {wanted} segments are drawn"
             );
             eprintln!("Warning: {text}");
             crate::protokoll::warn(&text);

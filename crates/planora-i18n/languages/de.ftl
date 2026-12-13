@@ -992,6 +992,7 @@ props-volume = Volumen
 props-surface = Oberfläche
 props-centroid = Schwerpunkt
 props-dimensions = Abmessungen
+props-dimensions-approx = ≈ { $size }
 props-faces-edges = Flächen / Kanten
 props-faces = Flächen
 props-faces-in-file = Flächen in der Datei

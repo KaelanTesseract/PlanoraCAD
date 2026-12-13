@@ -972,7 +972,8 @@ fn keyboard_zoom_is_off_after_setup() {
     let ctx = context();
     PlanoraApp::setup_context(&ctx);
     assert!(!ctx.options(|o| o.zoom_with_keyboard));
-    // Strg und Plus ändert den Zoom nicht (die Felder sind in Punkten ausgelegt; ein Zoom ließe sie in kleinen Fenstern nicht passen).
+    // Strg und Plus ändert den Zoom nicht (die Felder sind in Punkten ausgelegt; ein Zoom ließe
+    // sie in kleinen Fenstern nicht passen).
     let mods = Modifiers::COMMAND;
     for key in [Key::Plus, Key::Equals, Key::Minus] {
         let out = ctx.run_ui(

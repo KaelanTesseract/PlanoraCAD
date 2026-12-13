@@ -62,7 +62,9 @@ fn scene_pipelines_build_time() {
     let analysis_ms = analysis.elapsed().as_secs_f64() * 1000.0;
     drop(scene);
     eprintln!(
-        "pipelines: backend {:?}, adapter {}, start {:.1} ms (UI thread), caps {:.1} ms (UI thread, first section frame), analysis {:.1} ms (background thread)",
+        "pipelines: backend {:?}, adapter {}, start {:.1} ms (UI thread), \
+         caps {:.1} ms (UI thread, first section frame), \
+         analysis {:.1} ms (background thread)",
         info.backend, info.name, start_ms, caps_ms, analysis_ms
     );
 }

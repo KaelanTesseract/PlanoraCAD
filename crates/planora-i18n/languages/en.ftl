@@ -1000,6 +1000,7 @@ props-volume = Volume
 props-surface = Surface area
 props-centroid = Center of mass
 props-dimensions = Dimensions
+props-dimensions-approx = ≈ { $size }
 props-faces-edges = Faces / edges
 props-faces = Faces
 props-faces-in-file = Faces in the file

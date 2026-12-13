@@ -981,7 +981,8 @@ fn upload_plan_respects_the_vertex_texture_limit() {
     use planora_render::gpu::vertex_eval_size;
     let sphere = nurbs_sphere_solid(6.0);
     let (nine, _) = analysis_common::degree_nine_box();
-    // Dritter Körper groß genug, dass die Textur um mindestens eine Zeile wachsen muss.
+    // Dritter Körper (zweite Kugel): Mit seinen Eckenwerten passen alle drei nicht mehr unter die
+    // kleinste Texturgrenze `dim`, unter die die ersten beiden passen (geprüft unten).
     let solids = [&sphere, &nine, &sphere];
     let meshes: Vec<Mesh> = solids.iter().map(|s| mesh_of(s)).collect();
     let bodies: Vec<AnalysisBody> = solids

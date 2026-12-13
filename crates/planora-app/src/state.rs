@@ -2881,8 +2881,8 @@ impl AppState {
 
     /// Genaue Hülle des Körpers `index` für Position und Abmessungen (TP 10 Nacharbeit N1).
     /// B-Rep-Körper: aus der genauen Geometrie ([`Body::exact_bounds`]); fehlt sie, die
-    /// Netzhülle als Näherung (`exact == false`). Netzkörper: die Netzhülle, denn ihr Netz ist die
-    /// Geometrie (`exact == true`).
+    /// Netzhülle als Näherung (`exact == false`). Netzkörper: die Netzhülle, denn ihr Netz ist
+    /// die Geometrie (`exact == true`).
     pub fn body_extent(&self, index: usize) -> Option<ExactBounds> {
         let body = self.bodies.get(index)?;
         let (min, max) = body.bounds;

@@ -728,19 +728,33 @@ fn body_filter_picks_whole_bodies_only() {
 }
 
 /// Ein einzelner verdeckter Fangpunkt bleibt fangbar (N2): Zeiger auf dem Bild der verdeckten
-/// Ecke (0, 10, 0), Strg; das Ziel ist hier die davorliegende Fläche, die Ecke ein Nachbarkandidat.
+/// Ecke (0, 10, 0), Strg; das Ziel ist hier die davorliegende Fläche, die Ecke ein
+/// Nachbarkandidat.
 #[test]
 fn a_lone_hidden_point_is_still_snapped() {
     let s = cube();
     let hidden = DVec3::new(0.0, 10.0, 0.0);
     let p = at(&s, hidden);
+    // Kein anderer Fangpunkt des Würfels (Ecken und Kantenmitten, ob sichtbar oder nicht) liegt
+    // im Umkreis von 12 px: die verdeckte Ecke ist der einzige Kandidat.
+    let others: Vec<DVec3> = (0..27)
+        .map(|i| DVec3::new((i % 3) as f64, ((i / 3) % 3) as f64, (i / 9) as f64) * 5.0)
+        .filter(|q| [q.x, q.y, q.z].iter().filter(|&&c| c == 5.0).count() <= 1)
+        .filter(|&q| q != hidden)
+        .collect();
+    assert_eq!(others.len(), 7 + 12, "corners and edge midpoints");
+    assert!(
+        others.iter().all(|&q| at(&s, q).distance(p) > 12.0),
+        "no other candidate within 12 px"
+    );
     let (q, snap) = point_of(pick(&s, p, MeasureFilter::FaceEdgeVertex, CTRL));
     assert_eq!(snap, Some(SnapKind::End));
     assert!(q.distance(hidden) < 1e-9, "{q}");
 }
 
 /// Nachbarkandidaten gelten nur für Kante, Fläche, Schnittkante und leere Stelle: Ein Profil
-/// unter dem Zeiger bleibt auch mit Strg das Ziel (Aufbau wie `edge_behind_a_profile_does_not_win`).
+/// unter dem Zeiger bleibt auch mit Strg das Ziel (Aufbau wie
+/// `edge_behind_a_profile_does_not_win`).
 #[test]
 fn neighbour_snaps_do_not_override_a_profile_under_the_cursor() {
     let mut s = AppState::new();

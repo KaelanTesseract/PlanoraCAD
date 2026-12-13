@@ -48,3 +48,15 @@ fn sphere_r20_is_40_cubed_in_the_app() {
     );
     assert!(e.exact);
 }
+
+/// Schlussreview C: Das „≈ “ vor genäherten Abmessungen kommt aus der Übersetzung, in beiden
+/// Sprachen.
+#[test]
+fn approx_dimensions_are_translated() {
+    for lang in [planora_i18n::german(), planora_i18n::english()] {
+        let text = planora_i18n::with_lang(&lang, || {
+            planora_i18n::tr!("props-dimensions-approx", size = "30 × 30 × 10")
+        });
+        assert_eq!(text, "≈ 30 × 30 × 10", "{}", lang.id());
+    }
+}

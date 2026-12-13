@@ -1055,7 +1055,7 @@ fn body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
         let dimensions = if extent.exact {
             times(size)
         } else {
-            format!("≈ {}", times(size))
+            tr!("props-dimensions-approx", size = times(size))
         };
         row(ui, &tr!("props-dimensions"), theme::value(dimensions));
         let (faces, edges) = state.kernel.counts(&body.solid);
