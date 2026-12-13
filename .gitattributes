@@ -16,3 +16,4 @@ crates/planora-plugin-host/tests/data/*.paket-sha256 text eol=lf
 tools/build-plugins.sh text eol=lf
 crates/planora-project/tests/fixtures_plugin_1_0/*.json text eol=lf
 tools/pruefung.sh text eol=lf
+crates/planora-render/tests/analysis_common/reference/*.rgba binary

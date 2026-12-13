@@ -4336,6 +4336,20 @@ Grenzen der ersten Fassung und eigene Festlegungen (zum Gegenlesen):
 - **Bau der Pipelines beim Start blockiert den UI-Faden:** Kalt dauert er im Debug-Testbuild etwa 2 Minuten. Erst im Release kalt messen, dann den Bau in den Hintergrund legen oder einen Pipeline-Cache verwenden. — *TP 10 Paket 3: offen (Folgearbeit)* — *TP 10 Nacharbeit: Messung und Entscheid aus Task 12, siehe Unterpunkt „Messung“ und Punkt „Analyse-Über-Shader“ darunter: Start kalt 54,7 s auf 129 ms, die Analyse entsteht im Hintergrund*
   - *Messung TP 10 Nacharbeit Task 12 (Release, Vulkan, NVIDIA GeForce RTX 5080):* Vor dem Umbau baute der Start alles im UI-Faden: kalt 54,7 s, warm 33 ms (WSL, Vulkan/llvmpipe: 29,7 s). Danach: Start im UI-Faden kalt 129 ms, warm 32 ms; Kappen im ersten Schnittbild 47 ms kalt, 0,4 ms warm; die Analyse-Pipeline entsteht im Hintergrund-Faden gleich nach dem Start, kalt 53,0 s, warm 8 ms. Solange sie fehlt, zeichnet die Modellansicht die Körper normal und die Statuszeile zeigt „Analyse wird vorbereitet …“. Ursache der 53 s: der Über-Shader der Analyse (`analysis_shader_source(true)` mit `surface_eval.wgsl`).
 - **Analyse-Über-Shader kompiliert auf NVIDIA/Vulkan kalt ~54 s:** Folgearbeit: Shader je Analyseart oder weniger abgerollte Schleifen. Der Hintergrund-Bau und der Pipeline-Cache fangen es nur ab (erste Analyse nach frischem Treiber-Cache dauert, danach nicht). — *TP 10 Nacharbeit Task 12: offen*
+  - *Messung TP 10 Rest Task 3 (2026-12-13, Release, Vulkan, NVIDIA GeForce RTX 5080, Treiber 621.14), Test `pipeline_timing::cold_build_per_kind`:* Kalt heißt frischer `wgpu::PipelineCache` ohne Daten und ein frischer, leerer Treiber-Cache-Ordner über `__GL_SHADER_DISK_CACHE_PATH` im Kindprozess (der Treiber schreibt nachweislich dorthin, 2 Dateien, 0,4–1,5 MB; ohne die Variable und ohne Kennung war der zweite Lauf warm, 51 ms). Zwei Läufe, Zeiten in s (Lauf 1 / Lauf 2):
+
+    | Art | a heute (ein Über-Shader) | b `override KIND` | c getrennte Quelle |
+    |---|---|---|---|
+    | Zebra | – | 7,0 / 7,6 | 2,3 / 2,9 |
+    | Gauß | – | 39,9 / 37,9 | 33,0 / 38,1 |
+    | Hauptkrümmung Minimum | – | 39,8 / 40,2 | 33,7 / 37,1 |
+    | Hauptkrümmung Maximum | – | 35,4 / 39,3 | 36,0 / 37,1 |
+    | Minimalradius | – | 39,1 / 40,9 | 30,9 / 34,9 |
+    | Entformschräge | – | 15,9 / 23,2 | 11,6 / 13,8 |
+    | Zugänglichkeit | – | 5,7 / 6,5 | 1,7 / 2,4 |
+    | Summe | 67,7 / 66,3 | 182,8 / 195,6 | 149,2 / 166,4 |
+
+    Entscheid für Task 4: **getrennt** (c). Sie baut die erste Art (Zebra) schneller als b und ist in jeder Art und in der Summe schneller. Die Bedingung „Summe ≤ heute“ hält keine Variante: Die vier Krümmungsarten kosten je 31–38 s, weil jede die volle Krümmungsauswertung enthält; zusammen sind das mehr als der ganze Über-Shader. Ziel „erste nutzbare Analyse kalt ≤ 15 s“: erfüllt für Zebra, Entformschräge und Zugänglichkeit, verfehlt für die Krümmungsarten (31–38 s statt heute 66–68 s für alles). Folgerung für Task 4: nur die gewählte Art bauen (nicht alle nacheinander), die Krümmungsarten 1–4 möglichst in einer Pipeline lassen. Bilder: beide Varianten zeichnen je Kanal höchstens 1/255 abweichend von den Referenzbildern (`analysis_reference::kind_variants_match_reference`).
 
 ## TP 10 Nacharbeit (2026-12-12, Zweig feature/tp10-nacharbeit)
 

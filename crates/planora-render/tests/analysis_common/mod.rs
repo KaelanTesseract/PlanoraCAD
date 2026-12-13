@@ -10,6 +10,11 @@ mod nurbs_common;
 
 pub use nurbs_common::*;
 
+/// Quellen des Analyse-Shaders je Art (Messung und Vergleich, TP 10 Rest Task 3).
+pub mod kinds;
+/// Feste Szene der Referenzbilder ([`render::render_analysis_mode`]).
+pub mod render;
+
 use egui_wgpu::wgpu;
 use egui_wgpu::wgpu::util::DeviceExt as _;
 

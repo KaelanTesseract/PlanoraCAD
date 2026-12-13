@@ -5,14 +5,17 @@
 //! `cargo nextest run -p planora-render --cargo-profile release --run-ignored only --no-capture
 //! -E 'test(=pipeline_timing::scene_pipelines_build_time)'`
 
+mod analysis_common;
+
+use analysis_common::kinds::{KIND_COUNT, KIND_NAMES, override_source, trimmed_source, with_nonce};
 use egui_wgpu::wgpu;
-use planora_render::analysis::exact_from;
-use planora_render::gpu::GpuScene;
+use planora_render::analysis::{analysis_shader_source, exact_from};
+use planora_render::gpu::{GpuScene, analysis_pipeline_for_timing};
 use std::time::Instant;
 
-#[test]
-#[ignore = "Laufzeit, nur im Release"]
-fn scene_pipelines_build_time() {
+/// Instanz, Adapter und Gerät wie egui-wgpu 0.37 beim Start; `features` zusätzlich, soweit der
+/// Adapter sie kann. `None` ohne Adapter bei `PLANORA_NO_GPU=1`.
+fn timing_device(features: wgpu::Features) -> Option<(wgpu::Adapter, wgpu::Device)> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends: wgpu::Backends::from_env()
             .unwrap_or(wgpu::Backends::PRIMARY | wgpu::Backends::GL),
@@ -29,16 +32,26 @@ fn scene_pipelines_build_time() {
         Ok(adapter) => adapter,
         Err(_) if std::env::var("PLANORA_NO_GPU").as_deref() == Ok("1") => {
             eprintln!("skipped: no GPU adapter");
-            return;
+            return None;
         }
         Err(e) => panic!("no GPU adapter ({e}); set PLANORA_NO_GPU=1 to skip"),
     };
     let (device, _queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("pipeline timing"),
+        required_features: features & adapter.features(),
         required_limits: adapter.limits(),
         ..Default::default()
     }))
     .expect("GPU device for the timing");
+    Some((adapter, device))
+}
+
+#[test]
+#[ignore = "Laufzeit, nur im Release"]
+fn scene_pipelines_build_time() {
+    let Some((adapter, device)) = timing_device(wgpu::Features::empty()) else {
+        return;
+    };
     let info = adapter.get_info();
     let exact = exact_from(&adapter, &device);
     // Start: nur das, was das Programm beim Start im UI-Faden baut.
@@ -67,4 +80,222 @@ fn scene_pipelines_build_time() {
          analysis {:.1} ms (background thread)",
         info.backend, info.name, start_ms, caps_ms, analysis_ms
     );
+}
+
+// ------------------------------------------------------------------ Kaltbau je Analyseart
+//
+// TP 10 Rest Task 3: Wie lange braucht der Bau der Analyse-Pipeline kalt, heute (ein
+// Über-Shader) und aufgeteilt je Art? Gemessen werden drei Varianten:
+// - a: die Pipeline von heute (`analysis_shader_source(true)`, Verzweigung nach `p.mode.x`);
+// - b: 7 Pipelines aus EINEM Modul mit `override KIND: u32`, gesetzt über
+//   `PipelineCompilationOptions::constants`;
+// - c: 7 Pipelines aus je einer gekürzten Quelle.
+//
+// „Kalt“ heißt: kein wgpu-Cache (frischer `wgpu::PipelineCache` ohne Daten, keine Datei) und
+// kein Treiber-Cache. Der Treiber (NVIDIA) hält einen eigenen Shader-Cache auf der Platte. Den
+// echten Cache-Ordner des Benutzers fasst der Test nie an; stattdessen läuft jede Variante in
+// einem eigenen Kindprozess (dieses Testprogramm noch einmal), dem vor dem Start
+//   - `__GL_SHADER_DISK_CACHE_PATH` = ein neuer, leerer Ordner im Temp-Verzeichnis und
+//   - je nach `PLANORA_COLD_MODE`: `path` (Vorgabe, nur der Ordner), `off` (dazu
+//     `__GL_SHADER_DISK_CACHE=0`), `none` (keins von beiden, zum Gegenprüfen)
+// mitgegeben werden (im eigenen Prozess gesetzt sähe sie der Treiber unter Windows nicht
+// sicher, er liest die Umgebung über die C-Laufzeit). Zusätzlich bekommt jede Quelle eine
+// Kennung je Lauf ([`with_nonce`]), so dass ihre SPIR-V neu ist, selbst wenn der Treiber die
+// Variablen nicht beachtet; `PLANORA_COLD_NONCE=0` schaltet das ab. Nach dem Lauf meldet der
+// Elternprozess, ob der Treiber in den neuen Ordner geschrieben hat, und löscht nur diesen.
+//
+// Aufruf: `cargo nextest run --release -p planora-render --run-ignored only
+// -E 'test(/^pipeline_timing::cold_build_per_kind/)' --no-capture`; Auswahl der Varianten mit
+// `PLANORA_TIMING_VARIANTS` (Vorgabe `abc`).
+
+/// Name dieses Tests im Testprogramm `all` (für den Kindprozess).
+const COLD_TEST: &str = "pipeline_timing::cold_build_per_kind";
+
+#[test]
+#[ignore = "nur im Release"]
+fn cold_build_per_kind() {
+    if let Ok(variant) = std::env::var("PLANORA_COLD_CHILD") {
+        cold_child(&variant);
+        return;
+    }
+    let variants = std::env::var("PLANORA_TIMING_VARIANTS").unwrap_or_else(|_| "abc".into());
+    let mode = std::env::var("PLANORA_COLD_MODE").unwrap_or_else(|_| "path".into());
+    assert!(
+        ["path", "off", "none"].contains(&mode.as_str()),
+        "PLANORA_COLD_MODE must be path, off or none"
+    );
+    let nonce_on = std::env::var("PLANORA_COLD_NONCE").as_deref() != Ok("0");
+    let exe = std::env::current_exe().expect("test program path");
+    let mut rows = Vec::new();
+    for variant in variants.chars() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "planora-cold-cache-{}-{variant}-{stamp}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("fresh driver cache folder");
+        let mut child = std::process::Command::new(&exe);
+        child
+            .args([
+                COLD_TEST,
+                "--exact",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("PLANORA_COLD_CHILD", variant.to_string())
+            .env(
+                "PLANORA_COLD_NONCE_VALUE",
+                if nonce_on {
+                    (stamp % 1_000_000 + 1).to_string()
+                } else {
+                    "0".into()
+                },
+            )
+            .env_remove("__GL_SHADER_DISK_CACHE_PATH")
+            .env_remove("__GL_SHADER_DISK_CACHE");
+        if mode != "none" {
+            child.env("__GL_SHADER_DISK_CACHE_PATH", &dir);
+            child.env("__GL_SHADER_DISK_CACHE_SKIP_CLEANUP", "1");
+        }
+        if mode == "off" {
+            child.env("__GL_SHADER_DISK_CACHE", "0");
+        }
+        let out = child.output().expect("start the measuring child");
+        let text = String::from_utf8_lossy(&out.stdout).into_owned()
+            + &String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "variant {variant} failed:\n{text}");
+        rows.extend(
+            text.lines()
+                .filter_map(|l| l.strip_prefix("timing: "))
+                .map(str::to_owned),
+        );
+        // Was der Treiber in den neuen Ordner geschrieben hat (Beleg, dass er ihn nimmt).
+        let (files, bytes) = folder_size(&dir);
+        rows.push(format!(
+            "{variant} driver-cache-folder files {files} bytes {bytes} (mode {mode}, nonce {nonce_on})"
+        ));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+    eprintln!("cold build per kind:");
+    for row in &rows {
+        eprintln!("  {row}");
+    }
+}
+
+/// Dateien und Bytes unter `dir` (rekursiv).
+fn folder_size(dir: &std::path::Path) -> (u64, u64) {
+    let mut total = (0, 0);
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            let (f, b) = folder_size(&path);
+            total = (total.0 + f, total.1 + b);
+        } else {
+            total = (
+                total.0 + 1,
+                total.1 + entry.metadata().map(|m| m.len()).unwrap_or(0),
+            );
+        }
+    }
+    total
+}
+
+/// Kindprozess: baut die Variante `variant` (a, b oder c) kalt und schreibt je Pipeline eine
+/// Zeile `timing: <Variante> <Art> <ms>`.
+fn cold_child(variant: &str) {
+    let Some((adapter, device)) = timing_device(wgpu::Features::PIPELINE_CACHE) else {
+        return;
+    };
+    assert!(
+        exact_from(&adapter, &device),
+        "the measurement needs the exact analysis path"
+    );
+    let info = adapter.get_info();
+    let nonce: u32 = std::env::var("PLANORA_COLD_NONCE_VALUE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let mark = |source: String| {
+        if nonce == 0 {
+            source
+        } else {
+            with_nonce(&source, nonce)
+        }
+    };
+    // Frischer wgpu-Cache ohne Daten (wie das Programm beim ersten Start), keine Datei.
+    let cache = device
+        .features()
+        .contains(wgpu::Features::PIPELINE_CACHE)
+        .then(|| {
+            // SAFETY: ohne Daten legt wgpu einen leeren Cache an; nichts wird geladen.
+            unsafe {
+                device.create_pipeline_cache(&wgpu::PipelineCacheDescriptor {
+                    label: Some("cold timing"),
+                    data: None,
+                    fallback: true,
+                })
+            }
+        });
+    let format = wgpu::TextureFormat::Bgra8Unorm;
+    let module = |source: &str| {
+        let start = Instant::now();
+        let m = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("cold timing"),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+        (m, start.elapsed().as_secs_f64() * 1000.0)
+    };
+    let build = |m: &wgpu::ShaderModule, constants: &[(&str, f64)]| {
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let start = Instant::now();
+        let pipeline =
+            analysis_pipeline_for_timing(&device, format, true, m, constants, cache.as_ref());
+        let ms = start.elapsed().as_secs_f64() * 1000.0;
+        if let Some(e) = pollster::block_on(scope.pop()) {
+            panic!("pipeline of variant {variant} invalid: {e}");
+        }
+        drop(pipeline);
+        ms
+    };
+    // Leere Zeile zuerst: libtest schreibt „test … ...“ ohne Zeilenende davor.
+    println!();
+    println!(
+        "timing: {variant} device {} {:?} driver {} {}",
+        info.name, info.backend, info.driver, info.driver_info
+    );
+    let mut total = 0.0;
+    match variant {
+        "a" => {
+            let (m, module_ms) = module(&mark(analysis_shader_source(true)));
+            let ms = build(&m, &[]);
+            total += ms;
+            println!("timing: a all-kinds {ms:.0} ms (module {module_ms:.0} ms)");
+        }
+        "b" => {
+            let (m, module_ms) = module(&mark(override_source(0)));
+            println!("timing: b module {module_ms:.0} ms");
+            for kind in 0..KIND_COUNT {
+                let ms = build(&m, &[("KIND", f64::from(kind))]);
+                total += ms;
+                println!("timing: b {} {ms:.0} ms", KIND_NAMES[kind as usize]);
+            }
+        }
+        "c" => {
+            for kind in 0..KIND_COUNT {
+                let (m, module_ms) = module(&mark(trimmed_source(kind)));
+                let ms = build(&m, &[]);
+                total += ms;
+                println!(
+                    "timing: c {} {ms:.0} ms (module {module_ms:.0} ms)",
+                    KIND_NAMES[kind as usize]
+                );
+            }
+        }
+        other => panic!("unknown variant {other}"),
+    }
+    println!("timing: {variant} total {total:.0} ms");
 }

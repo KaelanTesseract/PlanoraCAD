@@ -885,6 +885,116 @@ struct AnalysisPipelines {
     access_pass: AccessDepthPass,
 }
 
+/// Render-Pipeline der Analyse (`vs_analysis`/`fs_analysis` aus `module`): Tiefe, MSAA und Cull
+/// wie die Flächen, ohne Mischung. `constants` = Override-Konstanten des Fragment-Shaders
+/// (das Programm übergibt keine).
+#[allow(clippy::too_many_arguments)]
+fn create_analysis_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    target_format: wgpu::TextureFormat,
+    multisample: wgpu::MultisampleState,
+    constants: &[(&str, f64)],
+    cache: Option<&wgpu::PipelineCache>,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("planora-analysis"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("vs_analysis"),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<AnalysisVertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &ANALYSIS_ATTRIBUTES,
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("fs_analysis"),
+            targets: &[Some(target_format.into())],
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants,
+                ..Default::default()
+            },
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            cull_mode: None,
+            ..Default::default()
+        },
+        depth_stencil: Some(face_depth_stencil()),
+        multisample,
+        multiview_mask: None,
+        cache,
+    })
+}
+
+/// Bind-Gruppe 0 der Szene: ein Uniform für Eckpunkt- und Fragment-Shader.
+fn viewport_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("planora-viewport"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }],
+    })
+}
+
+/// Layout der Analyse-Pipeline: Gruppe 0 der Szene, Gruppe 1 [`analysis_layout_entries`].
+fn analysis_pipeline_layout(
+    device: &wgpu::Device,
+    viewport: &wgpu::BindGroupLayout,
+    analysis: &wgpu::BindGroupLayout,
+) -> wgpu::PipelineLayout {
+    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("planora-analysis"),
+        bind_group_layouts: &[Some(viewport), Some(analysis)],
+        immediate_size: 0,
+    })
+}
+
+/// Nur Messungen (`pipeline_timing::cold_build_per_kind`): baut die Analyse-Pipeline genau wie
+/// das Programm (Layout, Eckpunkte, Tiefe, MSAA), aber aus `module` und mit den
+/// Override-Konstanten `constants`.
+#[doc(hidden)]
+pub fn analysis_pipeline_for_timing(
+    device: &wgpu::Device,
+    target_format: wgpu::TextureFormat,
+    exact: bool,
+    module: &wgpu::ShaderModule,
+    constants: &[(&str, f64)],
+    cache: Option<&wgpu::PipelineCache>,
+) -> wgpu::RenderPipeline {
+    let viewport = viewport_bind_group_layout(device);
+    let analysis = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("planora-analysis"),
+        entries: &analysis_layout_entries(exact),
+    });
+    let layout = analysis_pipeline_layout(device, &viewport, &analysis);
+    let multisample = wgpu::MultisampleState {
+        count: MSAA_SAMPLES,
+        ..Default::default()
+    };
+    create_analysis_pipeline(
+        device,
+        &layout,
+        module,
+        target_format,
+        multisample,
+        constants,
+        cache,
+    )
+}
+
 /// Pipelines des Querschnitts; billig, sie entstehen im ersten Bild mit Schnitt.
 struct CapPipelines {
     /// Körper im Stencil markieren, dann das Rechteck füllen ([`crate::cap`]).
@@ -900,39 +1010,15 @@ impl LazySource {
         device: &wgpu::Device,
         cache_ref: Option<&wgpu::PipelineCache>,
     ) -> AnalysisPipelines {
-        let analysis_shader = &self.analysis_shader;
-        let analysis_pipeline_layout = &self.analysis_pipeline_layout;
-        let target_format = self.target_format;
-        let multisample = self.multisample;
-        let analysis_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("planora-analysis"),
-            layout: Some(analysis_pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: analysis_shader,
-                entry_point: Some("vs_analysis"),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<AnalysisVertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &ANALYSIS_ATTRIBUTES,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: analysis_shader,
-                entry_point: Some("fs_analysis"),
-                targets: &[Some(target_format.into())],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(face_depth_stencil()),
-            multisample,
-            multiview_mask: None,
-            cache: cache_ref,
-        });
+        let analysis_pipeline = create_analysis_pipeline(
+            device,
+            &self.analysis_pipeline_layout,
+            &self.analysis_shader,
+            self.target_format,
+            self.multisample,
+            &[],
+            cache_ref,
+        );
 
         let access_pass = AccessDepthPass::new_cached(device, cache_ref);
         AnalysisPipelines {
@@ -1390,6 +1476,27 @@ impl GpuScene {
         scene
     }
 
+    /// Nur Tests (Referenzbilder der Analyse): wie [`GpuScene::new`], aber die Analyse-Pipeline
+    /// entsteht aus der WGSL-Quelle `source` statt aus [`analysis_shader_source`]. Bindungen
+    /// und Eckpunkte müssen zu denen des Programms passen.
+    #[doc(hidden)]
+    pub fn new_with_analysis_source(
+        device: &wgpu::Device,
+        target_format: wgpu::TextureFormat,
+        exact: bool,
+        source: &str,
+    ) -> Self {
+        let mut scene = Self::new_cached(device, target_format, exact, None);
+        scene.lazy_source.analysis_shader =
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("planora-analysis-test"),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            });
+        scene.analysis_pipelines = Some(scene.lazy_source.build_analysis(device, None));
+        scene.analysis_build_started = true;
+        scene
+    }
+
     /// Wie [`GpuScene::new`], mit einem Pipeline-Cache für alle Pipelines (Start und spät).
     /// Die Pipelines der Analyse und Zugänglichkeit baut [`GpuScene::spawn_analysis_build`] im
     /// Hintergrund, die der Kappen [`GpuScene::ensure_caps`] im ersten Bild mit Schnitt;
@@ -1407,19 +1514,7 @@ impl GpuScene {
             source: wgpu::ShaderSource::Wgsl(viewport_shader_source().into()),
         });
 
-        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("planora-viewport"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
-        });
+        let bind_group_layout = viewport_bind_group_layout(device);
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("planora-viewport"),
@@ -1503,11 +1598,7 @@ impl GpuScene {
             entries: &analysis_entries,
         });
         let analysis_pipeline_layout =
-            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("planora-analysis"),
-                bind_group_layouts: &[Some(&bind_group_layout), Some(&analysis_layout)],
-                immediate_size: 0,
-            });
+            analysis_pipeline_layout(device, &bind_group_layout, &analysis_layout);
         let analysis_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("planora-analysis"),
             source: wgpu::ShaderSource::Wgsl(analysis_shader_source(exact).into()),

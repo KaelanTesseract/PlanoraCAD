@@ -16,6 +16,8 @@ mod access_gpu;
 mod analysis_gpu;
 #[path = "analysis_pipeline.rs"]
 mod analysis_pipeline;
+#[path = "analysis_reference.rs"]
+mod analysis_reference;
 #[path = "analysis_scene.rs"]
 mod analysis_scene;
 #[path = "analysis_shader.rs"]
