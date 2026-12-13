@@ -4335,7 +4335,7 @@ Grenzen der ersten Fassung und eigene Festlegungen (zum Gegenlesen):
 - **Eckpunkte der Striche werden je Bild neu gebildet:** Bei 1000 gekrümmten Kämmen kostet das 31 ms je Bild. Besser: die Eckpunkte je Ansicht zwischenspeichern oder auf der GPU erzeugen. — *TP 10 Paket 3: offen (Folgearbeit)* — *TP 10 Nacharbeit: erledigt (Task 10/11): Striche liegen als Weltstriche im Grafikspeicher, die Breite rechnet der Shader; CPU je Bild vorher 36,0 ms, jetzt 0,005 ms (1000 gekrümmte Kämme, 359 020 Strecken); GPU-Zeit nicht gemessen, Handtest*
 - **Bau der Pipelines beim Start blockiert den UI-Faden:** Kalt dauert er im Debug-Testbuild etwa 2 Minuten. Erst im Release kalt messen, dann den Bau in den Hintergrund legen oder einen Pipeline-Cache verwenden. — *TP 10 Paket 3: offen (Folgearbeit)* — *TP 10 Nacharbeit: Messung und Entscheid aus Task 12, siehe Unterpunkt „Messung“ und Punkt „Analyse-Über-Shader“ darunter: Start kalt 54,7 s auf 129 ms, die Analyse entsteht im Hintergrund*
   - *Messung TP 10 Nacharbeit Task 12 (Release, Vulkan, NVIDIA GeForce RTX 5080):* Vor dem Umbau baute der Start alles im UI-Faden: kalt 54,7 s, warm 33 ms (WSL, Vulkan/llvmpipe: 29,7 s). Danach: Start im UI-Faden kalt 129 ms, warm 32 ms; Kappen im ersten Schnittbild 47 ms kalt, 0,4 ms warm; die Analyse-Pipeline entsteht im Hintergrund-Faden gleich nach dem Start, kalt 53,0 s, warm 8 ms. Solange sie fehlt, zeichnet die Modellansicht die Körper normal und die Statuszeile zeigt „Analyse wird vorbereitet …“. Ursache der 53 s: der Über-Shader der Analyse (`analysis_shader_source(true)` mit `surface_eval.wgsl`).
-- **Analyse-Über-Shader kompiliert auf NVIDIA/Vulkan kalt ~54 s:** Folgearbeit: Shader je Analyseart oder weniger abgerollte Schleifen. Der Hintergrund-Bau und der Pipeline-Cache fangen es nur ab (erste Analyse nach frischem Treiber-Cache dauert, danach nicht). — *TP 10 Nacharbeit Task 12: offen*
+- **Analyse-Über-Shader kompiliert auf NVIDIA/Vulkan kalt ~54 s:** Folgearbeit: Shader je Analyseart oder weniger abgerollte Schleifen. Der Hintergrund-Bau und der Pipeline-Cache fangen es nur ab (erste Analyse nach frischem Treiber-Cache dauert, danach nicht). — *TP 10 Nacharbeit Task 12: offen* — *TP 10 Rest Task 4: erledigt, siehe Messung Task 4 unten*
   - *Messung TP 10 Rest Task 3 (2026-12-13, Release, Vulkan, NVIDIA GeForce RTX 5080, Treiber 621.14), Test `pipeline_timing::cold_build_per_kind`:* Kalt heißt frischer `wgpu::PipelineCache` ohne Daten und ein frischer, leerer Treiber-Cache-Ordner über `__GL_SHADER_DISK_CACHE_PATH` im Kindprozess (der Treiber schreibt nachweislich dorthin, 2 Dateien, 0,4–1,5 MB; ohne die Variable und ohne Kennung war der zweite Lauf warm, 51 ms). Zwei Läufe, Zeiten in s (Lauf 1 / Lauf 2):
 
     | Art | a heute (ein Über-Shader) | b `override KIND` | c getrennte Quelle |
@@ -4350,6 +4350,17 @@ Grenzen der ersten Fassung und eigene Festlegungen (zum Gegenlesen):
     | Summe | 67,7 / 66,3 | 182,8 / 195,6 | 149,2 / 166,4 |
 
     Entscheid für Task 4: **getrennt** (c). Sie baut die erste Art (Zebra) schneller als b und ist in jeder Art und in der Summe schneller. Die Bedingung „Summe ≤ heute“ hält keine Variante: Die vier Krümmungsarten kosten je 31–38 s, weil jede die volle Krümmungsauswertung enthält; zusammen sind das mehr als der ganze Über-Shader. Ziel „erste nutzbare Analyse kalt ≤ 15 s“: erfüllt für Zebra, Entformschräge und Zugänglichkeit, verfehlt für die Krümmungsarten (31–38 s statt heute 66–68 s für alles). Folgerung für Task 4: nur die gewählte Art bauen (nicht alle nacheinander), die Krümmungsarten 1–4 möglichst in einer Pipeline lassen. Bilder: beide Varianten zeichnen je Kanal höchstens 1/255 abweichend von den Referenzbildern (`analysis_reference::kind_variants_match_reference`).
+  - *Messung TP 10 Rest Task 4 (2026-12-13, Release, Vulkan, NVIDIA GeForce RTX 5080, Treiber 621.14), gleicher Test, kalt wie Task 3 (frischer Treiber-Cache-Ordner, 2 Dateien, 0,56 MB, Kennung je Lauf):* Gebaut werden jetzt vier Gruppen aus je eigener Quelle (`analysis_group_source`): Zebra, Zugänglichkeit (mit Tiefendurchgang, 6 ms), Entformschräge, Krümmung (Stufen 1–4 in einer Pipeline, Verzweigung nach `p.mode.x`). Reihenfolge ohne Vorliebe wie im Programm; gewünschte Arten baut der Faden zuerst (`GpuScene::prefer_analysis_kinds`). Zeiten in s (Lauf 1 / Lauf 2), je Gruppe samt Shader-Modul:
+
+    | Gruppe | Bau | fertig nach |
+    |---|---|---|
+    | Zebra | 2,0 / 1,7 | 2,0 / 1,7 |
+    | Zugänglichkeit | 1,7 / 1,8 | 3,7 / 3,5 |
+    | Entformschräge | 4,1 / 4,0 | 7,8 / 7,6 |
+    | Krümmung (1–4) | 9,6 / 9,5 | 17,4 / 17,0 |
+    | Summe | 17,4 / 17,0 | |
+
+    Ergebnis: Zebra ist kalt nach rund 2 s nutzbar, jede Gruppe allein bleibt unter 15 s (auch die Krümmung, wenn sie gewünscht ist und zuerst gebaut wird: 9,5 s), alles zusammen 17 s statt 66–68 s. Dass Krümmung und Entformschräge so viel schneller sind als in Task 3 (31–38 s bzw. 12–14 s), liegt sehr wahrscheinlich an der Unterabtastung als Schleife: früher stand die ganze Flächenauswertung viermal ausgeschrieben im Shader, jetzt einmal im Schleifenrumpf. Bilder: alle 7 Stufen je Kanal höchstens 1/255 abweichend von den Referenzbildern (`analysis_reference::reference_images_match_current_shader`).
 
 ## TP 10 Nacharbeit (2026-12-12, Zweig feature/tp10-nacharbeit)
 
