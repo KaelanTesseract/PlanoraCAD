@@ -151,6 +151,14 @@ pub fn exact_supported() -> Option<bool> {
     Some(exact_from(&adapter, &device))
 }
 
+/// Grafikkarte und Schnittstelle des Testgeräts, z. B. `NVIDIA GeForce RTX 5080 (Vulkan)`;
+/// `None` ohne GPU.
+pub fn adapter_label() -> Option<String> {
+    let (adapter, _, _) = gpu()?;
+    let info = adapter.get_info();
+    Some(format!("{} ({:?})", info.name, info.backend))
+}
+
 /// Zeichnet die feste Szene mit der Modusstufe `mode` und dem Analyse-Shader aus `source`
 /// (exakter Weg) und gibt die Pixel zurück: RGBA8, Zeilen von oben, 128×128×4 Byte, schwarzer
 /// Hintergrund. Leer ohne GPU (`PLANORA_NO_GPU=1`).

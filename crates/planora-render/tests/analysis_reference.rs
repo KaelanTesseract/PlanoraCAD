@@ -5,13 +5,17 @@
 //! Die Dateien entstanden mit dem Über-Shader vor der Aufteilung je Art (Task 4).
 //!
 //! Fehlt eine Datei, schreibt der Test sie bei `PLANORA_WRITE_REFERENCE=1`, sonst schlägt er
-//! fehl. Läuft nur mit Grafikkarte und exaktem Weg; ohne Adapter scheitert er, außer
+//! fehl. Die Bilder gelten nur für die Grafikkarte, mit der sie entstanden (`adapter.txt`
+//! daneben); auf anderen Geräten (z. B. llvmpipe unter Linux) runden Rasterung und
+//! Gleitkomma anders, dort wird der Vergleich übersprungen. Läuft nur mit Grafikkarte und exaktem Weg; ohne Adapter scheitert er, außer
 //! `PLANORA_NO_GPU=1`.
 
 mod analysis_common;
 
 use analysis_common::kinds::{KIND_COUNT, override_source, trimmed_source};
-use analysis_common::render::{REFERENCE_SIZE, exact_supported, render_analysis_mode};
+use analysis_common::render::{
+    REFERENCE_SIZE, adapter_label, exact_supported, render_analysis_mode,
+};
 use planora_render::analysis::analysis_shader_source;
 use std::path::PathBuf;
 
@@ -27,12 +31,35 @@ fn reference_path(mode: u32) -> PathBuf {
 /// Ob der Test laufen kann: GPU da und exakter Weg möglich (die Referenzen gelten nur dafür).
 fn usable() -> bool {
     match exact_supported() {
-        None => false,
-        Some(true) => true,
+        None => return false,
+        Some(true) => {}
         Some(false) => {
             eprintln!("skipped: device has no exact analysis path");
+            return false;
+        }
+    }
+    let Some(label) = adapter_label() else {
+        return false;
+    };
+    let path = reference_path(0).with_file_name("adapter.txt");
+    match std::fs::read_to_string(&path) {
+        Ok(made_on) if made_on.trim() == label => true,
+        Ok(made_on) => {
+            eprintln!(
+                "skipped: references were made on {}, this device is {label}",
+                made_on.trim()
+            );
             false
         }
+        Err(_) if std::env::var("PLANORA_WRITE_REFERENCE").as_deref() == Ok("1") => {
+            std::fs::create_dir_all(path.parent().unwrap()).expect("reference folder");
+            std::fs::write(&path, format!("{label}\n")).expect("write adapter.txt");
+            true
+        }
+        Err(e) => panic!(
+            "{} missing ({e}); set PLANORA_WRITE_REFERENCE=1",
+            path.display()
+        ),
     }
 }
 
