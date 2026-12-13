@@ -58,7 +58,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Krümmungskämme und Isokurven ruckeln bei vielen Flächen nicht mehr. Sie liegen jetzt unter den Umrissen der Ebenen und den Schnittkonturen.
 - Die Krümmung von Netzkörpern wird nur noch für die Krümmungskarte und den Minimalradius berechnet und je Netz gemerkt.
 - Auf älterer Grafik lässt der Rückfall bei zu großen Modellen hintere Körper weg, statt alles grau zu zeichnen.
-- Der Start ist auch bei leerem Treiber-Speicher schnell. Die Analyse wird im Hintergrund vorbereitet, solange steht in der Statuszeile „Analyse wird vorbereitet …“ und die Körper werden normal gezeichnet.
+- Der Start ist schnell, auch beim ersten Start nach einer Grafiktreiber-Aktualisierung. Die Analyse wird im Hintergrund vorbereitet, solange steht in der Statuszeile und im Analysefenster „Analyse wird vorbereitet …“ und die Körper werden normal gezeichnet. Kann die Grafikkarte die Analyse nicht darstellen, steht dort „Analyse auf dieser Grafikkarte nicht verfügbar“.
 
 ### Behoben
 
@@ -74,7 +74,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - 3D-Skizzen fangen nicht mehr an Körperecken, die im Querschnitt weggeschnitten sind.
 - Eigenschaften: Wer die Position eines Körpers setzt, bekommt ihn genau dort, ohne Versatz von etwa 0,025 mm.
 - Strg-Fang: Sichtbare Punkte gewinnen vor verdeckten, wenn sie fast gleich weit vom Zeiger liegen. Bei einem Rohr mit Schnitt von oben rastet der Zeiger auf dem Schnittkreis ein statt auf dem verdeckten Bodenkreis.
-- Netz importieren: Wird eine Datei geändert und im offenen Fenster erneut gewählt, liest und prüft das Programm sie neu. Ist eine andere Datei markiert, verschwindet die alte Prüfung.
+- Netz importieren: Ist eine andere Datei markiert, verschwindet die alte Prüfung. Wird eine Datei geändert und im offenen Fenster erneut gewählt, liest und prüft das Programm sie neu.
 - Analysefenster: Holst du eine gelöschte Analyse mit Rückgängig oder Wiederholen zurück, während ihr Fenster offen ist, findet das Fenster sie wieder. Der Hinweis „gelöscht“ verschwindet, und OK legt keine zweite Analyse an.
 
 ## 0.0.2-dev.6
