@@ -102,6 +102,8 @@ mod section_cone;
 mod seg_closest;
 #[path = "spindle_project.rs"]
 mod spindle_project;
+#[path = "spindle_torus.rs"]
+mod spindle_torus;
 #[path = "split.rs"]
 mod split;
 #[path = "surface_ops.rs"]

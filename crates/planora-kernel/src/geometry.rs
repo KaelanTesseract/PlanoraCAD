@@ -467,10 +467,26 @@ impl Surface {
     }
 
     /// Werte von `v`, bei denen die u-Linie zu einem Punkt zusammenfällt (Kugelpole, Kegelspitze).
+    ///
+    /// Torus: Beim Spindeltorus (`minor > major`) schneidet das Rohr die Achse bei
+    /// `major + minor·cos v = 0`, also `v = ±acos(−major/minor)`; beim Horntorus
+    /// (`minor = major`, Grenze `1e-12 · max(major, minor)`) berührt es sie bei `v = π`. Der
+    /// Ringtorus hat keine Pole.
     pub fn pole_vs(&self) -> Vec<f64> {
         match self {
             Surface::Sphere { .. } => vec![-PI / 2.0, PI / 2.0],
             Surface::Cone { radius, slope, .. } if slope.abs() > 1e-12 => vec![-radius / slope],
+            Surface::Torus { major, minor, .. } => {
+                let eps = 1e-12 * major.max(*minor);
+                if (minor - major).abs() <= eps {
+                    vec![PI]
+                } else if *minor > major + eps {
+                    let a = (-major / minor).acos();
+                    vec![-a, a]
+                } else {
+                    vec![]
+                }
+            }
             Surface::Nurbs(d) => d.poles_v().to_vec(),
             _ => vec![],
         }

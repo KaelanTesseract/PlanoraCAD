@@ -62,6 +62,8 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ### Behoben
 
+- Isokurven auf Drehflächen, deren Profilbogen auf der Achse endet (Spindeltorus), jetzt auch in der zweiten Richtung.
+- Körper aus einem Bogen, der bis an die Drehachse reicht (Spindeltorus): Volumen und Oberfläche stimmen jetzt, die Darstellung ist geschlossen. Boolesche Operationen mit einem Zylinder um die Achse und Rundungen an der Bodenkante gelingen jetzt.
 - Isokurven: Ein Fehler beim Nachschärfen an einer Ecke ist behoben. Gerade NURBS-Kanten tragen keine Rauschzähne mehr am Krümmungskamm, und ein leerer Schnitt zeichnet keine Linie mehr.
 - Isokurven und Krümmungskamm: Eine ausgeblendete Analyse zeigt das Warnzeichen, wenn ihr Ziel verloren ist. Ein Abbruch behält die schon fertigen Flächen.
 - Messen: Beim kürzesten Abstand fehlten manche Fußpunkte, streifende Berührungen von Körpern wurden nicht sicher erkannt, und über der Spitze eines Kegels stimmten die Werte nicht. Das ist behoben.

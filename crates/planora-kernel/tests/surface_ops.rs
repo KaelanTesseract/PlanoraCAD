@@ -128,6 +128,50 @@ fn periodicity_and_poles() {
 }
 
 #[test]
+fn spindle_and_horn_torus_have_poles() {
+    let f = Frame::WORLD;
+    let spindle = Surface::Torus {
+        frame: f,
+        major: 10.0,
+        minor: 15.0,
+    };
+    let p = spindle.pole_vs();
+    let a = (-10.0_f64 / 15.0).acos();
+    assert_eq!(p.len(), 2);
+    assert!((p[0] + a).abs() < 1e-12 && (p[1] - a).abs() < 1e-12);
+    // Polpunkt liegt auf der Achse
+    for pv in &p {
+        let q = spindle.point(0.7, *pv);
+        assert!(q.x.hypot(q.y) < 1e-9);
+    }
+    let h = Surface::Torus {
+        frame: f,
+        major: 10.0,
+        minor: 10.0,
+    }
+    .pole_vs();
+    assert_eq!(h, vec![PI]);
+    assert!(
+        Surface::Torus {
+            frame: f,
+            major: 10.0,
+            minor: 10.0 * (1.0 - 1e-9)
+        }
+        .pole_vs()
+        .is_empty()
+    );
+    assert!(
+        Surface::Torus {
+            frame: f,
+            major: 3.0,
+            minor: 1.0
+        }
+        .pole_vs()
+        .is_empty()
+    );
+}
+
+#[test]
 fn curve_project_inverts_point() {
     let f = frame();
     let curves = [

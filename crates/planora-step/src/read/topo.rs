@@ -63,7 +63,11 @@ const MAX_PERIOD_SLACK: f64 = 1e-3;
 const SPEED_STEP: f64 = 1e-6;
 
 /// Abstand (relativ), unter dem `v` auf einem Pol der Fläche liegt (dort ist `u` beliebig);
-/// derselbe Wert wie in `planora_kernel::boolean::points_to_uv`.
+/// derselbe Wert wie in `planora_kernel::boolean::points_to_uv`. Der Kernel vergleicht bei
+/// periodischem `v` zusätzlich modulo `v_period` (Horntorus: Pol π, projiziert als −π); hier
+/// nicht nötig, weil der STEP-Leser Tori mit `minor ≥ major` ablehnt
+/// (`step-r-torus-self-intersecting`): Torus-Pole kommen nicht vor, Kugel- und Kegelpole liegen
+/// in nicht periodischem `v`.
 const POLE_REL: f64 = 1e-7;
 
 /// Grund aus [`derive_patch_sensed`], wenn ein Rand am Pol zur falschen Seite springt (Rand und
@@ -777,6 +781,7 @@ fn derive_patch_impl(
     };
     let poles = surface.pole_vs();
     let pole_points: Vec<DVec3> = poles.iter().map(|&pv| surface.point(base[0], pv)).collect();
+    // Direkter Vergleich ohne Periode, Begründung bei `POLE_REL`.
     let param_pole = |v: f64| {
         poles
             .iter()

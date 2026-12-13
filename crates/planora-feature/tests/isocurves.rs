@@ -943,3 +943,184 @@ fn clip_matches_the_sampling_recipe() {
         }
     }
 }
+
+// ---- TP 10 Zweig 2 (Z-10h-1) ----
+
+/// Spindeltorus-Körper (major 10, minor 15; horn: major = minor = 10) wie in
+/// `planora-kernel/tests/common/mod.rs`, mit dem Helfer `revolved` von oben gedreht.
+fn spindle_body(which: &str) -> Solid {
+    let pv = (-10.0f64 / 15.0).acos();
+    let h = 15.0 * pv.sin();
+    let centre = DVec2::new(10.0, 0.0);
+    match which {
+        // beide Profilenden auf der Achse
+        "apple" => revolved(
+            DVec2::new(0.0, -h),
+            vec![Segment::Arc {
+                center: centre,
+                sweep: 2.0 * pv,
+            }],
+        ),
+        // nur das Bogenende auf der Achse (Z-10h-1)
+        "half_spindle" => revolved(
+            DVec2::ZERO,
+            vec![
+                Segment::Line {
+                    to: DVec2::new(25.0, 0.0),
+                },
+                Segment::Arc {
+                    center: centre,
+                    sweep: pv,
+                },
+            ],
+        ),
+        _ => revolved(
+            DVec2::ZERO,
+            vec![
+                Segment::Line {
+                    to: DVec2::new(20.0, 0.0),
+                },
+                Segment::Arc {
+                    center: centre,
+                    sweep: PI,
+                },
+            ],
+        ),
+    }
+}
+
+#[test]
+fn spindle_pole_face_iso_lines() {
+    // Z-10h-1, Task 2: Auf der Spindeltorus-Fläche gibt es Stücke in beiden Richtungen: U
+    // (Meridiane, je 65 Punkte, offen) und V (Breitenkreise, geschlossen). Stücke je Richtung
+    // (U, V) bei count 3, 5, 7 und mit nur einer Richtung bei count 5.
+    // alt (master b43afdaa): apple (0, 0) überall und 0/0; half_spindle und horn (n, 0), 5/0.
+    let want = [
+        ("apple", [(3, 3), (5, 5), (7, 7)], 5, 5),
+        ("half_spindle", [(3, 3), (5, 5), (7, 7)], 5, 5),
+        ("horn", [(3, 3), (5, 5), (7, 7)], 5, 5),
+    ];
+    for (name, counts, only_u, only_v) in want {
+        let s = spindle_body(name);
+        let f = face_of_kind(&s, SurfaceKind::Torus);
+        for (n, (wu, wv)) in [3u8, 5, 7].into_iter().zip(counts) {
+            let it = iso(&s, f, params(IsoUv::Both, n));
+            let (u, v) = (of_dir(&it, IsoDirection::U), of_dir(&it, IsoDirection::V));
+            assert_eq!((u.len(), v.len()), (wu, wv), "{name} count {n}");
+            // jedes U-Stück: offene Linie mit 65 Punkten; jedes V-Stück geschlossen
+            assert!(
+                u.iter().all(|p| p.points.len() == 65 && !p.closed),
+                "{name} count {n}"
+            );
+            assert!(v.iter().all(|p| p.closed), "{name} count {n}");
+        }
+        assert_eq!(
+            iso(&s, f, params(IsoUv::U, 5)).pieces.len(),
+            only_u,
+            "{name}: nur U"
+        );
+        assert_eq!(
+            iso(&s, f, params(IsoUv::V, 5)).pieces.len(),
+            only_v,
+            "{name}: nur V"
+        );
+    }
+}
+
+#[test]
+fn spindle_mesh_closedness() {
+    // Netz mit dem Netzbau der App (`tessellate`, Sehne 0,01). Der Kernel kann nicht vernetzen,
+    // darum liegt der Test hier. Task 2: Alle drei Netze sind geschlossen und dicht.
+    // alt (master b43afdaa): apple (0, 83, offen), half_spindle (261, 266, offen),
+    // horn (246, 251, offen).
+    // Plattformfest: Dreiecks- und Eckenzahl nur auf ±2 % (gemessen unter Windows), Volumen und
+    // Fläche gegen Pappus. Das Netz liegt innen an der Fläche (Sehnen), also etwas darunter; der
+    // Volumenfehler ist höchstens Sehnenhöhe mal Fläche (0,01 · A).
+    let pv = (-10.0f64 / 15.0).acos();
+    // Pappus der halben Spindel: π ∫₀^pv (10 + 15 cos θ)² · 15 cos θ dθ
+    let (s1, s2) = (pv.sin(), (2.0 * pv).sin());
+    let half_vol =
+        PI * (1500.0 * s1 + 4500.0 * (pv / 2.0 + s2 / 4.0) + 3375.0 * (s1 - s1.powi(3) / 3.0));
+    let half_torus_area = TAU * 15.0 * (10.0 * pv + 15.0 * s1);
+    // (Name, Dreiecke, Ecken, Volumen, Fläche)
+    let want = [
+        (
+            "apple",
+            18144.0,
+            9379.0,
+            2.0 * half_vol,
+            2.0 * half_torus_area,
+        ),
+        (
+            "half_spindle",
+            9182.0,
+            4858.0,
+            half_vol,
+            half_torus_area + PI * 625.0,
+        ),
+        (
+            "horn",
+            9998.0,
+            5251.0,
+            1000.0 * PI * PI,
+            200.0 * PI * PI + PI * 400.0,
+        ),
+    ];
+    let chord = 0.01;
+    for (name, tris, verts, vol, area) in want {
+        let s = spindle_body(name);
+        let mesh = planora_mesh::tessellate(
+            &s,
+            &planora_mesh::TessellationOptions {
+                chord_tolerance: chord,
+            },
+        )
+        .expect("Netz");
+        let p = planora_mesh::mass_properties(&mesh);
+        assert!(p.closed, "{name}: geschlossen");
+        assert!(planora_mesh::is_watertight(&mesh, 1e-6), "{name}: dicht");
+        let (t, e) = ((mesh.indices.len() / 3) as f64, mesh.positions.len() as f64);
+        assert!((t - tris).abs() <= 0.02 * tris, "{name}: {t} Dreiecke");
+        assert!((e - verts).abs() <= 0.02 * verts, "{name}: {e} Ecken");
+        assert!(
+            p.volume < vol && vol - p.volume <= chord * area,
+            "{name}: Volumen {} statt {vol}",
+            p.volume
+        );
+        assert!(
+            ((p.surface_area - area) / area).abs() < 2e-3,
+            "{name}: Fläche {} statt {area}",
+            p.surface_area
+        );
+    }
+}
+
+#[test]
+fn spindle_pole_face_has_iso_lines_in_both_directions() {
+    // Z-10h-1: Die Torusfläche, deren Profilbogen auf der Achse endet, hat Isolinien in beiden
+    // Richtungen.
+    for name in ["half_spindle", "apple", "horn"] {
+        let s = spindle_body(name);
+        let f = face_of_kind(&s, SurfaceKind::Torus);
+        let it = iso(&s, f, params(IsoUv::Both, 5));
+        let (u, v) = (of_dir(&it, IsoDirection::U), of_dir(&it, IsoDirection::V));
+        assert!(
+            !u.is_empty() && !v.is_empty(),
+            "{name}: U {} V {}",
+            u.len(),
+            v.len()
+        );
+        for p in &it.pieces {
+            assert!(p.points.iter().all(|q| q.is_finite()), "{name}");
+        }
+        // Offene Stücke (die Meridiane) enden auf der Achse oder auf dem Rand (Ebene z = 0).
+        for p in it.pieces.iter().filter(|p| !p.closed) {
+            for e in [p.points[0], *p.points.last().unwrap()] {
+                assert!(
+                    xy_radius(e) < 1e-6 || e.z.abs() < 1e-6,
+                    "{name}: Linie endet bei {e:?}"
+                );
+            }
+        }
+    }
+}

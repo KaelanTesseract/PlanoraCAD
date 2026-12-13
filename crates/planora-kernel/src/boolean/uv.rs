@@ -203,11 +203,19 @@ pub fn points_to_uv_indexed(
     let s = if same_sense { 1.0 } else { -1.0 };
     let u_period = surface.u_period();
     let v_period = surface.v_period();
+    // Pol zum Parameter `v`. Bei periodischem `v` (Horntorus: Pol bei π, auch als −π
+    // projiziert) zählt der Abstand modulo der Periode.
     let pole_of = |v: f64| {
-        poles
-            .iter()
-            .copied()
-            .find(|pv| (v - pv).abs() < 1e-7 * (1.0 + pv.abs()))
+        poles.iter().copied().find(|pv| {
+            let d = match v_period {
+                Some(t) => {
+                    let d = (v - pv).rem_euclid(t);
+                    d.min(t - d)
+                }
+                None => (v - pv).abs(),
+            };
+            d < 1e-7 * (1.0 + pv.abs())
+        })
     };
     // Liegt der Punkt (u, v), auf `u_at` gedreht, im Raum noch bei sich selbst?
     let reached = |u_at: f64, u: f64, v: f64| {
@@ -232,6 +240,12 @@ pub fn points_to_uv_indexed(
         if let Some(pv) = pole_of(v0) {
             if pole.is_none() {
                 let before = prev.unwrap_or(DVec2::new(0.0, 0.0));
+                // Bei periodischem `v` liegt der Pol auf der Seite, von der die Schleife kommt
+                // (Horntorus: v = −π statt π); sonst stimmten Polstrecke und `pole_dir` nicht.
+                let pv = match (v_period, prev) {
+                    (Some(t), Some(p)) => unwrap_near(pv, p.y, t),
+                    _ => pv,
+                };
                 pole = Some((pv, before.y, before.x));
             }
             continue;
@@ -782,6 +796,7 @@ pub(crate) mod begleiter_tests {
 #[cfg(test)]
 mod pole_tests {
     use super::*;
+    use planora_math::PI;
 
     /// C15: Kommt die Schleife an der Naht zum Pol und beginnt sie (genähert) knapp daneben,
     /// geht der Sprung über den Pol einen vollen Umlauf, nicht nur den winzigen Rest.
@@ -822,5 +837,42 @@ mod pole_tests {
         };
         let best = span(true).min(span(false));
         assert!(best < 1e-3, "kleinster Umfang in u: {best}");
+    }
+
+    /// Horntorus (Pol bei v = π): Ein Sektor auf der unteren Hälfte (v in [−π, −π/2]) erreicht
+    /// den Pol von oben, über v = −π. Der Pol ist derselbe wie bei v = π; die Polstrecke muss
+    /// bei v = −π liegen und in Richtung zunehmender u laufen (Fläche links).
+    #[test]
+    fn a_horn_pole_reached_over_minus_pi_lies_on_that_side() {
+        let horn = Surface::Torus {
+            frame: planora_math::Frame::WORLD,
+            major: 10.0,
+            minor: 10.0,
+        };
+        let n = 8;
+        let mut pts = Vec::new();
+        // Meridian u = 0 von v = −π/2 zum Pol, Meridian u = 1 zurück, Breitenkreis zurück zu u = 0.
+        for i in 0..=n {
+            let v = -PI / 2.0 - PI / 2.0 * f64::from(i) / f64::from(n);
+            pts.push(horn.point(0.0, v));
+        }
+        for i in 1..=n {
+            let v = -PI + PI / 2.0 * f64::from(i) / f64::from(n);
+            pts.push(horn.point(1.0, v));
+        }
+        for i in 1..n {
+            pts.push(horn.point(1.0 - f64::from(i) / f64::from(n), -PI / 2.0));
+        }
+        let uv = points_to_uv_indexed(&horn, true, &pts);
+        let pole: Vec<DVec2> = uv
+            .iter()
+            .filter(|(_, i)| i.is_none())
+            .map(|(p, _)| *p)
+            .collect();
+        assert_eq!(pole.len(), 2, "{uv:?}");
+        assert!(pole.iter().all(|p| (p.y + PI).abs() < 1e-9), "{pole:?}");
+        let poly: Vec<DVec2> = uv.iter().map(|(p, _)| *p).collect();
+        let area = oriented_area(&poly, true);
+        assert!((area - PI / 2.0).abs() < 1e-6, "Fläche {area}");
     }
 }
