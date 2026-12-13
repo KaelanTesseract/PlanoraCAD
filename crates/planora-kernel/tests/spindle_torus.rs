@@ -620,3 +620,161 @@ fn nearly_touching_arc_becomes_a_horn_torus() {
     let m = mass(&s).unwrap();
     assert!(close(m.volume, 1000.0 * PI * PI, 1e-9), "{}", m.volume);
 }
+
+// TP 10 Rest Task 8 (Z-10h-1a): Ordnung am Spitzen-Pol des Horntorus (v = π). Die Boolesche
+// Operation erreicht den Punkt nicht (kein Flächenschnitt Torus/Ebene), darum direkt über die
+// Testzugänge von `split.rs`.
+
+/// Torusfläche des Horn-Halbkörpers (obere Schale, v ∈ [0, π]) und ihr Rahmen.
+fn horn_geom(s: &Solid) -> (FaceGeom, Frame, f64) {
+    let g = face_geom(s, torus_face(s));
+    let Surface::Torus {
+        frame,
+        major,
+        minor,
+    } = g.surface.clone()
+    else {
+        unreachable!()
+    };
+    assert_eq!(major, minor, "Horntorus");
+    (g, frame, major)
+}
+
+/// Horn-Halbkörper an der XY-Ebene gespiegelt (untere Schale, Abgänge längs `−z`).
+fn horn_mirrored() -> Solid {
+    k().transform(&horn(), &DMat4::from_scale(DVec3::new(1.0, 1.0, -1.0)))
+        .unwrap()
+}
+
+/// Meridian des Horntorus vom Spitzen-Pol weg: Rohrkreis beim Winkel `az_deg` um die Achse,
+/// Mittelpunkt im Abstand `r` von der Achse. `up`: Abgang längs `+frame.z` (obere Schale),
+/// sonst längs `−frame.z`. Die Tangente am Pol ist genau die Achse; `noise` kippt sie um
+/// diesen Winkel in Richtung `noise_deg` (Winkel um die Achse, unabhängig vom Abgang).
+fn cusp_branch(frame: &Frame, r: f64, az_deg: f64, up: bool, noise: f64, noise_deg: f64) -> Seg {
+    let rad = |deg: f64| {
+        let a = deg.to_radians();
+        frame.x * a.cos() + frame.y * a.sin()
+    };
+    let radial = rad(az_deg);
+    let axis = if up { frame.z } else { -frame.z };
+    let y = (axis + rad(noise_deg) * noise).normalize();
+    let x = (-radial - y * (-radial).dot(y)).normalize();
+    let circle = Frame {
+        origin: frame.origin + radial * r,
+        x,
+        y,
+        z: x.cross(y),
+    };
+    Seg::new(
+        Curve::Circle {
+            frame: circle,
+            radius: r,
+        },
+        0.0,
+        PI / 2.0,
+    )
+}
+
+/// Die drei Abgänge bei 30°, 150°, 270°; Rauschen je Abgang in verschiedene Richtungen, deren
+/// Reihenfolge (0°, 240°, 120°) der Azimut-Reihenfolge widerspricht.
+fn three_branches(frame: &Frame, r: f64, up: bool, noise: f64) -> Vec<Seg> {
+    [(30.0, 0.0), (150.0, 240.0), (270.0, 120.0)]
+        .iter()
+        .map(|&(az, nd)| cusp_branch(frame, r, az, up, noise, nd))
+        .collect()
+}
+
+fn flipped(g: &FaceGeom) -> FaceGeom {
+    FaceGeom {
+        same_sense: !g.same_sense,
+        ..g.clone()
+    }
+}
+
+#[test]
+fn horn_cusp_orders_branches_by_azimuth() {
+    let (g, frame, r) = horn_geom(&horn());
+    let pole = g.surface.point(0.0, PI);
+    let segs = three_branches(&frame, r, true, 0.0);
+    for s in &segs {
+        assert!(s.start().distance(pole) < 1e-12);
+        let t = s.tangent_at(0.0).normalize();
+        assert!(t.distance(frame.z) < 1e-15, "Tangente längs der Achse: {t}");
+    }
+    // Steigender Winkel um n: same_sense → 30 → 150 → 270 (steigendes u), sonst umgekehrt.
+    let sgn = if g.same_sense { 1.0 } else { -1.0 };
+    let (fwd, back) = (vec![0, 1, 2], vec![0, 2, 1]);
+    let expect = |same: bool| if same { fwd.clone() } else { back.clone() };
+    assert_eq!(
+        order_at_node_for_tests(&g, pole, &segs, &tol()),
+        expect(sgn > 0.0)
+    );
+    assert_eq!(
+        order_at_node_for_tests(&flipped(&g), pole, &segs, &tol()),
+        expect(sgn < 0.0)
+    );
+}
+
+#[test]
+fn horn_cusp_order_is_stable_under_noise() {
+    let (g, frame, r) = horn_geom(&horn());
+    let pole = g.surface.point(0.0, PI);
+    let clean = three_branches(&frame, r, true, 0.0);
+    for noise in [1e-12, -1e-12] {
+        let noisy = three_branches(&frame, r, true, noise);
+        for face in [g.clone(), flipped(&g)] {
+            assert_eq!(
+                order_at_node_for_tests(&face, pole, &noisy, &tol()),
+                order_at_node_for_tests(&face, pole, &clean, &tol()),
+                "noise {noise}, same_sense {}",
+                face.same_sense
+            );
+        }
+    }
+}
+
+#[test]
+fn horn_cusp_order_mirrors() {
+    let (g, frame, r) = horn_geom(&horn());
+    let (gm, frame_m, rm) = horn_geom(&horn_mirrored());
+    assert_eq!(g.same_sense, gm.same_sense);
+    let pole = g.surface.point(0.0, PI);
+    let pole_m = gm.surface.point(0.0, PI);
+    let segs = three_branches(&frame, r, true, 0.0);
+    // Gespiegelte Abgänge: gleiche Azimute, Abgang längs −z (untere Schale der gespiegelten
+    // Fläche). Spiegeln kehrt die Orientierung um, also die Reihenfolge.
+    let mirror = DMat4::from_scale(DVec3::new(1.0, 1.0, -1.0));
+    let segs_m = three_branches(&frame_m, rm, false, 0.0);
+    for (s, sm) in segs.iter().zip(&segs_m) {
+        for f in [0.0, 0.3, 1.0] {
+            assert!(mirror.transform_point3(s.at(f)).distance(sm.at(f)) < 1e-12);
+        }
+    }
+    for (a, b) in [(g.clone(), gm.clone()), (flipped(&g), flipped(&gm))] {
+        let mut o = order_at_node_for_tests(&a, pole, &segs, &tol());
+        o[1..].reverse();
+        assert_eq!(
+            order_at_node_for_tests(&b, pole_m, &segs_m, &tol()),
+            o,
+            "same_sense {}",
+            a.same_sense
+        );
+    }
+}
+
+#[test]
+fn horn_cusp_normal_side_ignores_sin_pi() {
+    for (s, side) in [(horn(), 1.0), (horn_mirrored(), -1.0)] {
+        let (g, frame, _) = horn_geom(&s);
+        for face in [g.clone(), flipped(&g)] {
+            let sgn = if face.same_sense { 1.0 } else { -1.0 };
+            for u in [0.0, 1.0] {
+                for v in [PI, PI + 1e-15, PI - 1e-15] {
+                    let (n, e1) = node_frame_for_tests(&face, face.surface.point(u, v), &tol());
+                    assert_eq!(n, frame.z * (side * sgn), "u {u}, v {v}");
+                    assert!(e1.dot(n).abs() < 1e-15);
+                }
+            }
+        }
+    }
+}
