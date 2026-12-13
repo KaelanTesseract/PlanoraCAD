@@ -179,7 +179,8 @@ fn boolean_with_spindle_bodies_as_today() {
         &k().make_box(DVec3::splat(8.0)).unwrap(),
         DVec3::new(-4.0, -4.0, 0.0),
     );
-    // Quader 4×4×4 an (−2, −2, h − 2): genau durch die Polspitze (oben).
+    // Quader 4×4×4 an (−2, −2, h − 2): genau durch die obere Polspitze von apple und half_spindle (beim Horn liegt der Pol bei
+    // (0, 0, 0) und wird nicht getroffen).
     let tip = moved(
         &k().make_box(DVec3::splat(4.0)).unwrap(),
         DVec3::new(-2.0, -2.0, h - 2.0),
@@ -195,8 +196,8 @@ fn boolean_with_spindle_bodies_as_today() {
     );
     // Heute scheitert jede Operation vor dem Teilen der Flächen: Torus/Ebene ist für den
     // Spindeltorus nicht lösbar, der koaxiale Zylinder ergibt `AmbiguousContact`.
-    // ÄNDERT SICH IN TASK 2 möglich (Fehler bleibt oder die Operation gelingt); gemessen auf
-    // master b43afdaa
+    // Muss nach Task 2 gleich bleiben (scheitert vor jedem pole_vs-Aufrufer); eine Änderung ist
+    // als Befund zu begründen. gemessen auf master b43afdaa
     let plane = "UnsupportedIntersection Torus/Ebene";
     for (name, s) in bodies() {
         for (cut_name, cut, want) in [
@@ -239,7 +240,7 @@ fn imprint_split_and_uv_with_spindle_bodies_as_today() {
             unreachable!()
         };
         let pole_v = (-major / minor).acos();
-        // split_face (split.rs: Knotenrahmen am Pol): ein Meridian von der Randkante zum Pol
+        // split_face (split.rs: Knotenrahmen am Pol): ein Meridian vom Rand (v = 0, bei apple im Inneren der Fläche) zum Pol
         // (u = π/2, Mittelpunkt (0, major, 0)). Heute `AmbiguousContact` bei allen drei.
         // ÄNDERT SICH IN TASK 2 möglich; gemessen auf master b43afdaa
         let frame = Frame {
@@ -318,7 +319,8 @@ fn blend_near_spindle_as_today() {
     // Torus (half_spindle, horn: Kante 0) scheitert mit `TooLarge` (r 0,5 bis 2) bzw.
     // `CurvatureTooSmall` (r 30) an der Torusfläche (`Fläche 2`), die Nahtkante (Kante 1) und
     // die einzige Kante des Apfels mit `SeamEdge`. gemessen auf master b43afdaa
-    // ÄNDERT SICH IN TASK 2 möglich (nur wenn die Pole den Weg freigeben).
+    // Muss nach Task 2 gleich bleiben (scheitert vor jedem pole_vs-Aufrufer); eine Änderung ist
+    // als Befund zu begründen.
     for (name, s) in bodies() {
         let ids: Vec<Id<Edge>> = s.edges.iter().map(|(id, _)| id).collect();
         for r in [0.5, 1.0, 2.0, 30.0] {
