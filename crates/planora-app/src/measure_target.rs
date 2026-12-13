@@ -792,9 +792,12 @@ const SNAP_NEIGHBOUR_PX: f32 = 12.0;
 /// Um so viele Pixel darf ein sichtbarer Kandidat weiter vom Zeiger liegen als der beste und
 /// gewinnt trotzdem vor einem verdeckten.
 const SNAP_VISIBLE_SLACK_PX: f32 = 4.0;
-/// Bildabstände, die sich um höchstens so viel unterscheiden, gelten als gleich (dann gewinnt der
-/// näher zur Kamera).
-const SNAP_TIE_PX: f32 = 0.5;
+/// Liegen zwei Kandidaten im Bild höchstens so viele Pixel auseinander (Abstand zum Zeiger),
+/// gelten sie als übereinander (z. B. Kreismitten von Boden und Schnitt in einer perspektivischen
+/// Draufsicht); dann gewinnt der näher zur Kamera. Unter [`SNAP_VISIBLE_SLACK_PX`] gewählt, damit
+/// zwei bewusst nebeneinander liegende Punkte (Ecke und Mitte einer kurzen Kante) nicht
+/// verwechselt werden. Handtest 2026-12-13.
+const SNAP_STACKED_PX: f32 = 3.0;
 /// So viele gleich verteilte Punkte eines Kreises prüfen, ob seine Mitte sichtbar ist.
 const CIRCLE_VISIBILITY_SAMPLES: usize = 16;
 
@@ -812,7 +815,7 @@ pub struct SnapCandidate {
 
 /// Der gewählte Kandidat (Index in `c`). Bester = kleinster `px`; unter allen mit
 /// `px <= best + 4` gewinnen die sichtbaren; darunter gewinnt der kleinste `px`, bei einem
-/// Unterschied von höchstens 0,5 px der mit kleinerem `depth`. Ist im Fenster keiner sichtbar,
+/// Unterschied von höchstens 3 px (fast übereinander) der mit kleinerem `depth`. Ist im Fenster keiner sichtbar,
 /// gilt derselbe Vergleich über alle darin (ein einzelner verdeckter Punkt bleibt fangbar).
 #[doc(hidden)]
 pub fn choose_snap(c: &[SnapCandidate]) -> Option<usize> {
@@ -828,7 +831,7 @@ pub fn choose_snap(c: &[SnapCandidate]) -> Option<usize> {
     let pool = if visible.is_empty() { window } else { visible };
     let nearest = pool.iter().map(|&i| c[i].px).min_by(f32::total_cmp)?;
     pool.into_iter()
-        .filter(|&i| c[i].px <= nearest + SNAP_TIE_PX)
+        .filter(|&i| c[i].px <= nearest + SNAP_STACKED_PX)
         .min_by(|&a, &b| c[a].depth.total_cmp(&c[b].depth))
 }
 
@@ -1554,19 +1557,23 @@ mod choose_snap_tests {
             choose_snap(&[c(1.0, false, 1.0), c(5.5, true, 9.0)]),
             Some(0)
         );
-        // Gleichstand unter sichtbaren (Unterschied höchstens 0,5 px): der näher zur Kamera.
+        // Fast übereinander im Bild (Unterschied höchstens 3 px): der näher zur Kamera.
         assert_eq!(
             choose_snap(&[c(2.0, true, 9.0), c(2.3, true, 3.0)]),
             Some(1)
         );
-        // Mehr als 0,5 px Unterschied: der kleinere Bildabstand.
         assert_eq!(
-            choose_snap(&[c(2.0, true, 9.0), c(2.6, true, 3.0)]),
+            choose_snap(&[c(2.0, true, 9.0), c(4.9, true, 3.0)]),
+            Some(1)
+        );
+        // Mehr als 3 px Unterschied: der kleinere Bildabstand.
+        assert_eq!(
+            choose_snap(&[c(2.0, true, 9.0), c(5.5, true, 3.0)]),
             Some(0)
         );
         // Nur Verdeckte: der kleinste Bildabstand.
         assert_eq!(
-            choose_snap(&[c(3.0, false, 1.0), c(1.5, false, 9.0)]),
+            choose_snap(&[c(5.0, false, 1.0), c(1.5, false, 9.0)]),
             Some(1)
         );
         assert_eq!(choose_snap(&[]), None);
