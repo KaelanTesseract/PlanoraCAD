@@ -681,6 +681,73 @@ pub struct PipelineCacheFile {
     path: std::path::PathBuf,
     /// Inhalt der Datei beim Öffnen; unverändert wird nicht neu geschrieben.
     loaded: Option<Vec<u8>>,
+    /// Programmversion, an die der Cache gebunden ist (Datei `<Schlüssel>.version`).
+    version: String,
+}
+
+/// Datei neben dem Cache, in der die Programmversion steht, die ihn geschrieben hat.
+fn cache_version_path(path: &std::path::Path) -> std::path::PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".version");
+    path.with_file_name(name)
+}
+
+/// Läuft der Prozess `pid` noch? Wo das nicht prüfbar ist, gilt er als laufend (dann greift nur
+/// die Stundengrenze).
+fn process_alive(pid: u32) -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        // SAFETY: Das Handle wird nur hier benutzt und gleich wieder geschlossen.
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return false;
+            }
+            let mut code = 0u32;
+            let ok = GetExitCodeProcess(handle, &mut code) != 0;
+            CloseHandle(handle);
+            !ok || code == STILL_ACTIVE as u32
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::path::Path::new(&format!("/proc/{pid}")).exists()
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        let _ = pid;
+        true
+    }
+}
+
+/// Räumt in `dir` Temp-Dateien (`<Name>.<pid>.tmp`) ab, die ein abgestürzter Lauf liegen ließ:
+/// die eines nicht mehr laufenden Prozesses und alle, die älter als eine Stunde sind.
+pub fn cleanup_stale_tmp(dir: &std::path::Path, now: std::time::SystemTime) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(stem) = name.to_str().and_then(|n| n.strip_suffix(".tmp")) else {
+            continue;
+        };
+        let Some(pid) = stem.rsplit('.').next().and_then(|p| p.parse::<u32>().ok()) else {
+            continue;
+        };
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| now.duration_since(t).ok())
+            .is_some_and(|age| age > std::time::Duration::from_secs(3600));
+        if old || !process_alive(pid) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Name der Temp-Datei neben `path`, je Prozess eigen (zwei laufende Programme stören sich
@@ -705,12 +772,20 @@ impl PipelineCacheFile {
         device: &wgpu::Device,
         info: &wgpu::AdapterInfo,
         base: &std::path::Path,
+        version: &str,
     ) -> Option<Self> {
         if !device.features().contains(wgpu::Features::PIPELINE_CACHE) {
             return None;
         }
         let path = pipeline_cache_path(info, base)?;
-        let loaded = std::fs::read(&path).ok();
+        // Ein Cache anderer (oder unbekannter) Programmversion wird nicht geladen.
+        let same_version =
+            std::fs::read(cache_version_path(&path)).is_ok_and(|v| v == version.as_bytes());
+        let loaded = if same_version {
+            std::fs::read(&path).ok()
+        } else {
+            None
+        };
         let create = |data: Option<&[u8]>| {
             let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
             // SAFETY: Die Daten stammen aus unserer eigenen Datei, die nur `save` aus
@@ -745,7 +820,14 @@ impl PipelineCacheFile {
             cache,
             path,
             loaded,
+            version: version.to_owned(),
         })
+    }
+
+    /// Die beim Öffnen geladenen Daten (nur für Tests).
+    #[doc(hidden)]
+    pub fn loaded_for_tests(&self) -> Option<&[u8]> {
+        self.loaded.as_deref()
     }
 
     /// Die Daten des Caches (für Tests und [`PipelineCacheFile::save`]).
@@ -770,7 +852,10 @@ impl PipelineCacheFile {
             }
             let tmp = cache_tmp_path(&self.path, std::process::id());
             std::fs::write(&tmp, &data)?;
-            std::fs::rename(&tmp, &self.path)
+            std::fs::rename(&tmp, &self.path)?;
+            let tmp = cache_tmp_path(&cache_version_path(&self.path), std::process::id());
+            std::fs::write(&tmp, self.version.as_bytes())?;
+            std::fs::rename(&tmp, cache_version_path(&self.path))
         })();
         if let Err(e) = result {
             crate::protokoll::warn(&format!("pipeline cache not written: {e}"));
@@ -1129,13 +1214,15 @@ impl GpuScene {
     /// Legt die Start-Pipelines an, hinterlegt sie in den Callback-Ressourcen von egui und startet
     /// den Hintergrund-Bau der Analyse (`repaint` meldet dessen Ende). Liefert, ob die Analyse
     /// genaue Normalen rechnet ([`exact_from`]).
-    pub fn install(render_state: &egui_wgpu::RenderState, repaint: OnReady) -> bool {
+    pub fn install(render_state: &egui_wgpu::RenderState, repaint: OnReady, version: &str) -> bool {
         let exact = exact_from(&render_state.adapter, &render_state.device);
         let cache = pipeline_cache_dir().and_then(|base| {
+            cleanup_stale_tmp(&base, std::time::SystemTime::now());
             PipelineCacheFile::open(
                 &render_state.device,
                 &render_state.adapter.get_info(),
                 &base,
+                version,
             )
         });
         let mut gpu = Self::new_cached(

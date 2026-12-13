@@ -3588,6 +3588,7 @@ dependencies = [
  "planora-mesh",
  "planora-sketch",
  "pollster",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

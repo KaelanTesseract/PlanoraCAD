@@ -2491,7 +2491,7 @@ fn bad_pipeline_cache_files_are_ignored() {
     let path = pipeline_cache_path(&info, &base).expect("Vulkan path");
     // Eine echte Datei mit zerstörtem Kopf (falls der Treiber Daten liefert) und reiner Müll.
     let mut files: Vec<Vec<u8>> = vec![b"garbage".to_vec(), vec![0; 4096], vec![0xff; 200]];
-    if let Some(file) = PipelineCacheFile::open(&device, &info, &base) {
+    if let Some(file) = PipelineCacheFile::open(&device, &info, &base, "0.0.1") {
         let _scene = GpuScene::new_cached(
             &device,
             wgpu::TextureFormat::Rgba8UnormSrgb,
@@ -2509,8 +2509,153 @@ fn bad_pipeline_cache_files_are_ignored() {
     }
     for bytes in files {
         std::fs::write(&path, &bytes).unwrap();
-        let file = PipelineCacheFile::open(&device, &info, &base);
+        let file = PipelineCacheFile::open(&device, &info, &base, "0.0.1");
         assert!(file.is_some(), "an empty cache must replace the bad file");
     }
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Öffnet ein Gerät mit Pipeline-Cache oder `None` (übersprungen) ohne Vulkan-Adapter.
+fn cache_test_device() -> Option<(wgpu::Device, wgpu::AdapterInfo)> {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::VULKAN,
+        flags: wgpu::InstanceFlags::from_build_config().with_env(),
+        backend_options: wgpu::BackendOptions::from_env_or_default(),
+        memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+        display: None,
+    });
+    let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+        eprintln!("skipped: no Vulkan adapter");
+        return None;
+    };
+    if !adapter.features().contains(wgpu::Features::PIPELINE_CACHE) {
+        eprintln!("skipped: no pipeline cache support");
+        return None;
+    }
+    let (device, _queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("cache test"),
+        required_features: wgpu::Features::PIPELINE_CACHE,
+        ..Default::default()
+    }))
+    .expect("device with pipeline cache");
+    Some((device, adapter.get_info()))
+}
+
+/// Öffnet mit `first`, baut etwas, speichert, öffnet mit `second`; liefert die zweite Datei,
+/// den Cache-Pfad und den Ordner.
+fn reopen_with_versions(
+    device: &wgpu::Device,
+    info: &wgpu::AdapterInfo,
+    tag: &str,
+    first: &str,
+    second: &str,
+) -> (
+    planora_render::gpu::PipelineCacheFile,
+    std::path::PathBuf,
+    std::path::PathBuf,
+) {
+    use planora_render::gpu::{PipelineCacheFile, pipeline_cache_path};
+    let base = std::env::temp_dir().join(format!("planora-cache-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let path = pipeline_cache_path(info, &base).expect("Vulkan path");
+    let file = PipelineCacheFile::open(device, info, &base, first).expect("cache");
+    let _scene = GpuScene::new_cached(
+        device,
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        false,
+        Some(file.clone()),
+    );
+    file.save();
+    let again = PipelineCacheFile::open(device, info, &base, second).expect("cache");
+    (again, path, base)
+}
+
+fn version_file(path: &std::path::Path) -> std::path::PathBuf {
+    let mut name = path.file_name().unwrap().to_os_string();
+    name.push(".version");
+    path.with_file_name(name)
+}
+
+#[test]
+fn cache_of_other_version_is_discarded() {
+    let Some((device, info)) = cache_test_device() else {
+        return;
+    };
+    let _serial = gpu_lock();
+    let (again, path, base) = reopen_with_versions(&device, &info, "other", "0.0.1", "0.0.2");
+    if path.exists() {
+        assert!(again.loaded_for_tests().is_none());
+        // Nach dem Speichern steht die neue Version im Sidecar.
+        let _scene = GpuScene::new_cached(
+            &device,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            false,
+            Some(again.clone()),
+        );
+        again.save();
+        assert_eq!(
+            std::fs::read_to_string(version_file(&path)).unwrap(),
+            "0.0.2"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn cache_of_same_version_is_kept() {
+    let Some((device, info)) = cache_test_device() else {
+        return;
+    };
+    let _serial = gpu_lock();
+    let (again, path, base) = reopen_with_versions(&device, &info, "same", "0.0.2", "0.0.2");
+    if path.exists() {
+        assert!(again.loaded_for_tests().is_some());
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn missing_version_file_counts_as_other_version() {
+    let Some((device, info)) = cache_test_device() else {
+        return;
+    };
+    let _serial = gpu_lock();
+    let (_, path, base) = reopen_with_versions(&device, &info, "nover", "0.0.2", "0.0.2");
+    if path.exists() {
+        std::fs::remove_file(version_file(&path)).unwrap();
+        let again =
+            planora_render::gpu::PipelineCacheFile::open(&device, &info, &base, "0.0.2").unwrap();
+        assert!(again.loaded_for_tests().is_none());
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn tmp_of_running_process_survives_cleanup() {
+    use std::time::{Duration, SystemTime};
+    let dir = std::env::temp_dir().join(format!("planora-tmp-clean-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let pid = std::process::id();
+    let own = dir.join(format!("x.{pid}.tmp"));
+    let dead = dir.join("y.4000000000.tmp");
+    let old = dir.join(format!("z.{pid}.tmp"));
+    let other = dir.join("keep.txt");
+    for f in [&own, &dead, &old, &other] {
+        std::fs::write(f, b"x").unwrap();
+    }
+    let two_hours_ago = SystemTime::now() - Duration::from_secs(2 * 3600);
+    std::fs::File::options()
+        .write(true)
+        .open(&old)
+        .unwrap()
+        .set_modified(two_hours_ago)
+        .unwrap();
+    planora_render::gpu::cleanup_stale_tmp(&dir, SystemTime::now());
+    assert!(own.exists(), "fresh tmp of a running process stays");
+    assert!(!dead.exists(), "tmp of a dead process goes");
+    assert!(!old.exists(), "tmp older than 1 h goes");
+    assert!(other.exists(), "other files stay");
+    let _ = std::fs::remove_dir_all(&dir);
 }
