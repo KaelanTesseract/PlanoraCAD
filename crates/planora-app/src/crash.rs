@@ -937,7 +937,8 @@ pub fn report_document(text: &str) -> Option<PathBuf> {
 }
 
 /// Protokollzeile statt eines Berichts bei einer abgefangenen Panik ([`expected_panics`]).
-pub const CAUGHT_LINE: &str = "Caught an error while reading a file or building a preview";
+pub const CAUGHT_LINE: &str =
+    "Caught an error (reading a file, building a preview or preparing graphics)";
 
 thread_local! {
     /// Wie tief dieser Faden gerade in [`expected_panics`] steckt.
@@ -963,9 +964,11 @@ pub fn expected_panics<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
-/// Steckt dieser Faden gerade in [`expected_panics`]?
+/// Steckt dieser Faden gerade in [`expected_panics`] oder im abgefangenen Bau der
+/// Analyse-Pipeline ([`planora_render::gpu::catch_analysis_panic`])?
 fn panic_expected() -> bool {
     EXPECTED.try_with(|c| c.get() > 0).unwrap_or(false)
+        || planora_render::gpu::analysis_panic_caught()
 }
 
 #[cfg(test)]

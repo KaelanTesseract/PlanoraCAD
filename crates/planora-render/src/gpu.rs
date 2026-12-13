@@ -1051,6 +1051,46 @@ pub struct GpuScene {
     too_large_reported: Option<u64>,
 }
 
+thread_local! {
+    /// Wie tief dieser Faden gerade in [`catch_analysis_panic`] steckt.
+    static CAUGHT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Setzt [`CAUGHT`] beim Verlassen zurück, auch nach einer Panik.
+struct CaughtGuard;
+
+impl Drop for CaughtGuard {
+    fn drop(&mut self) {
+        let _ = CAUGHT.try_with(|c| c.set(c.get().saturating_sub(1)));
+    }
+}
+
+/// Führt `f` aus und fängt seine Panik (Bau der Analyse-Pipeline). Solange `f` läuft, meldet
+/// [`analysis_panic_caught`] diesem Faden „abgefangen“: Der Panik-Hook der App schreibt dann
+/// keinen Absturzbericht (Rust ruft den Hook vor dem Abwickeln).
+#[doc(hidden)]
+pub fn catch_analysis_panic<R>(f: impl FnOnce() -> R) -> std::thread::Result<R> {
+    let _ = CAUGHT.try_with(|c| c.set(c.get().saturating_add(1)));
+    let _guard = CaughtGuard;
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+}
+
+/// Steckt dieser Faden gerade in [`catch_analysis_panic`]?
+#[doc(hidden)]
+pub fn analysis_panic_caught() -> bool {
+    CAUGHT.try_with(|c| c.get() > 0).unwrap_or(false)
+}
+
+/// Der Hintergrund-Faden hat die Analyse-Pipelines in den Slot gelegt.
+static ANALYSIS_READY: AtomicBool = AtomicBool::new(false);
+
+/// Soll die App „Analyse wird vorbereitet …“ zeigen? `wants`: das Bild will eine Analyse,
+/// `have`: ihre Pipelines sind übernommen, `ready`/`failed`: der Faden ist fertig bzw. gescheitert.
+#[doc(hidden)]
+pub fn analysis_waiting(wants: bool, have: bool, ready: bool, failed: bool) -> bool {
+    wants && !have && !ready && !failed
+}
+
 /// Baut die Analyse-Pipelines im Hintergrund-Faden. Fehler der Grafikkarte fängt ein eigener
 /// Fehlerbereich (sonst bräche der Standard-Fehlerhandler das Programm ab), eine Panik fängt
 /// `catch_unwind`; beides kommt als englischer Text zurück.
@@ -1062,12 +1102,12 @@ fn build_analysis_guarded(
 ) -> Result<AnalysisPipelines, String> {
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-    let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let built = catch_analysis_panic(|| {
         if panic_for_tests {
             panic!("injected analysis build panic (test)");
         }
         source.build_analysis(device, file.map(|c| &c.cache))
-    }));
+    });
     // Umgekehrte Reihenfolge des Anlegens.
     let memory = pollster::block_on(memory.pop());
     let validation = pollster::block_on(validation.pop());
@@ -1982,12 +2022,18 @@ impl GpuScene {
         } else {
             None
         };
-        ANALYSIS_WAITING.store(
-            cb.analysis.is_some()
-                && self.analysis_pipelines.is_none()
-                && !analysis_pipeline_failed(),
-            Ordering::Relaxed,
+        let waiting = analysis_waiting(
+            cb.analysis.is_some(),
+            self.analysis_pipelines.is_some(),
+            ANALYSIS_READY.load(Ordering::SeqCst),
+            analysis_pipeline_failed(),
         );
+        ANALYSIS_WAITING.store(waiting, Ordering::SeqCst);
+        // Wurde der Faden zwischen Lesen und Merken fertig, hat er „wartet“ schon zurückgenommen
+        // und dieses Bild hätte es wieder gesetzt: noch einmal prüfen.
+        if waiting && ANALYSIS_READY.load(Ordering::SeqCst) {
+            ANALYSIS_WAITING.store(false, Ordering::SeqCst);
+        }
         let access_commands = self.update_analysis(device, queue, draw);
         self.upload_caps(device, queue, cb.section.as_ref());
         self.upload_grid(device, queue, &cb.grid);
@@ -2215,6 +2261,7 @@ impl GpuScene {
             return;
         }
         ANALYSIS_FAILED.store(false, Ordering::Relaxed);
+        ANALYSIS_READY.store(false, Ordering::SeqCst);
         let (source, device) = (self.lazy_source.clone(), device.clone());
         let file = self.pipeline_cache.clone();
         let slot = Arc::clone(&self.analysis_slot);
@@ -2232,7 +2279,8 @@ impl GpuScene {
                         // Das nächste Bild übernimmt sie; bis dahin keinen Hinweis mehr (sonst
                         // bliebe er etwa im Zeichnungs-Tab stehen, wo kein Bild der Modellansicht
                         // ihn zurücknimmt).
-                        ANALYSIS_WAITING.store(false, Ordering::Relaxed);
+                        ANALYSIS_READY.store(true, Ordering::SeqCst);
+                        ANALYSIS_WAITING.store(false, Ordering::SeqCst);
                         if let Some(file) = &file {
                             file.save();
                         }

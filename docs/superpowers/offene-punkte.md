@@ -44,7 +44,7 @@ Stand: 2026-10-09. Bewusst offen gelassen; Fehlerfälle liefern einen benannten 
 
 **Oberfläche**
 - Beim Ziehen am Feld „Position“ wird der Körper in jedem Bild neu vernetzt (später das Netz nur verschieben).
-- „Position“ zeigt die untere Ecke der genauen Hülle (Freiform genähert), siehe TP 10 Nacharbeit N1, nicht einen Bezugspunkt des Körpers.
+- „Position“ zeigt die untere Ecke der genauen Hülle (bei Freiformflächen genähert, siehe TP 10 Nacharbeit N1), nicht einen Bezugspunkt des Körpers.
 - Ein Ergebnis ersetzt beide Ausgangskörper. (Damals: kein Rückgängig; seit dem Teilprojekt „Rückgängig und Wiederholen“ holt ein Rückgängig beide Ausgangskörper zurück.)
 - Der Dialog „Boolesche Operation“ merkt sich die Körper als Listenplatz; wird ein Körper gelöscht, während der Dialog offen ist, zeigt er auf einen anderen.
 
@@ -4352,7 +4352,7 @@ Quelle ist der Entwurf `docs/superpowers/specs/2026-12-12-tp10-nacharbeit-design
 
 - **N6, Krümmung der Netze nur bei Bedarf:** erledigt (Task 7). Abweichung vom Plan: Die Netzkrümmung wird auch für den Minimalradius berechnet, nicht nur für die Krümmungskarte.
 - **N7, Rückfall und Texturgrenze:** erledigt (Task 6).
-- **N8, Kämme und Isokurven ohne Ruckeln:** erledigt (Task 10 und 11). Abweichung vom Plan: Isokurven und Kämme zeichnen jetzt unter den Ebenenumrissen und Schnittkonturen (vorher darüber). Die Schnittgrenze der Striche hat dieselbe Toleranz wie `SLICE_EPS` (1e-3, vorher 1e-4), Linien knapp hinter der Ebene bleiben sichtbar. Schlussreview-Fixwelle: Zähne mit Fuß auf der weggeschnittenen Seite fallen jetzt im Shader weg (`SEGMENT_CUT_BY_A`); Schnittziehen baut die Weltstriche nicht mehr neu.
+- **N8, Kämme und Isokurven ohne Ruckeln:** erledigt (Task 10 und 11). Abweichung vom Plan: Isokurven und Kämme zeichnen jetzt unter den Ebenenumrissen und Schnittkonturen (vorher darüber). Die Schnittgrenze der Striche hat dieselbe Toleranz wie `SLICE_EPS` (1e-3, vorher 1e-4), Linien knapp hinter der Ebene bleiben sichtbar. Schlussreview-Fixwelle: Zähne mit Fuß auf der weggeschnittenen Seite fallen jetzt im Shader weg (`SEGMENT_CUT_BY_A`); Schnittziehen baut die Weltstriche nicht mehr neu (früher offener Punkt „Schnitt verschieben: Jedes Bild baut alle Kammstriche neu“, damit erledigt; Messung „moving the section“ in `stroke_world_curved_combs`).
 - **N9, Pipeline-Bau beim Start:** umgebaut (Task 12). Messung und Entscheid siehe Vermerk am Punkt „Bau der Pipelines beim Start …“ in 10h. Die Analyse-Pipeline entsteht im Hintergrund, die Kappen beim ersten Schnitt; der neue Punkt „Analyse-Über-Shader kompiliert … kalt ~54 s“ steht ebenfalls in 10h. Hier nicht doppelt geführt.
 - **N10.1, Analysefenster nach Wiederholen:** erledigt (Task 3).
 - **N10.2, veraltete Auftragsparameter:** Entscheidung, kein offener Punkt, siehe 10h.
@@ -4363,7 +4363,6 @@ Quelle ist der Entwurf `docs/superpowers/specs/2026-12-12-tp10-nacharbeit-design
 ### Offen
 
 - **Auswahl (`pick_with`) kostet je Mausbewegung etwa 3,75 ms** bei `freiform_platte_500` (Flächentreffer über das ganze Netz; mit Strg-Fang 5,16 ms je Bewegung, davon der Fang etwa 1,4 ms). Vorbestehend, in Task 9 gemessen. — *offen*
-- **Schnitt verschieben: Jedes Bild baut alle Kammstriche neu** (etwa 314 000 Strecken, etwa 15 MB Upload). Die Kosten sind nicht beziffert, die CPU-Messung gilt nur für den stehenden Schnitt. Prüfung im Handtest (Task 11). — *erledigt (Schlussreview-Fixwelle): Der Schnitt gehört nicht mehr zum Stand der Weltstriche; Zähne fallen im Shader weg. Messung „Schnitt verschieben“ in `stroke_world_curved_combs`*
 - **Pipeline-Cache-Datei wächst über App-Versionen:** Der Treiber hängt neue Pipelines an; Einträge alter Programmversionen bleiben in der Datei stehen, bis der Treiber-Schlüssel wechselt. Aufräumen (etwa Datei verwerfen, wenn die Programmversion wechselt) fehlt. — *offen*
 - **Handtest-Tor: Schließen während des Kaltbaus** der Analyse-Pipeline (erster Start nach Treiber-Aktualisierung, Hintergrund-Faden läuft noch) auf Windows und WSL prüfen: Das Programm muss sauber beenden. — *offen (Handtest)*
 - **Test `keymap_dispatch::undo_redo_stay_blocked_by_open_windows_and_pressed_mouse_button`** war im Vollauf einmal rot, einzeln grün. Verdacht: flaky (Task 12). — *offen*

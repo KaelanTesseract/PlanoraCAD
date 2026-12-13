@@ -2429,6 +2429,25 @@ fn failed_build_is_reported(fault: planora_render::gpu::AnalysisBuildFault) {
     );
 }
 
+/// Schlussreview r2: „wartet“ nur, solange eine Analyse gezeichnet werden soll, ihre Pipeline
+/// fehlt und der Faden weder fertig noch gescheitert ist (der Faden meldet „fertig“ selbst, so
+/// bleibt der Hinweis nicht stehen, wenn er zwischen Abholen und Merken fertig wird).
+#[test]
+fn analysis_waiting_rule() {
+    use planora_render::gpu::analysis_waiting;
+    assert!(analysis_waiting(true, false, false, false));
+    assert!(!analysis_waiting(false, false, false, false), "no analysis");
+    assert!(
+        !analysis_waiting(true, true, false, false),
+        "pipelines there"
+    );
+    assert!(
+        !analysis_waiting(true, false, true, false),
+        "thread is done"
+    );
+    assert!(!analysis_waiting(true, false, false, true), "failed");
+}
+
 #[test]
 fn analysis_build_with_a_gpu_error_is_reported_as_failed() {
     failed_build_is_reported(planora_render::gpu::AnalysisBuildFault::InvalidShader);

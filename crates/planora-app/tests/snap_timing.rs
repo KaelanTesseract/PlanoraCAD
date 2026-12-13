@@ -3,8 +3,10 @@
 //! dem Rechner des Entwicklers.
 //!
 //! Nur von Hand im Release-Build:
-//! `cargo nextest run -p planora-app --cargo-profile release --run-ignored only`
-//! `-E 'test(/^snap_timing::/)' --no-capture` (eine Zeile)
+//! ```text
+//! cargo nextest run -p planora-app --cargo-profile release --run-ignored only \
+//!     -E 'test(/^snap_timing::/)' --no-capture
+//! ```
 //!
 //! Je Fall 5 Läufe zu 20 Bewegungen; berichtet wird der Median je Bewegung, dazu der Anteil von
 //! `edges_near` und die Grundkosten des Auswahlziels (`pick_with`) ohne Fang.
