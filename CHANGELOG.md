@@ -90,6 +90,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Analysefenster: Holst du eine gelöschte Analyse mit Rückgängig oder Wiederholen zurück, während ihr Fenster offen ist, findet das Fenster sie wieder. Der Hinweis „gelöscht“ verschwindet, und OK legt keine zweite Analyse an.
 - Beenden, während die Analyse noch vorbereitet wird, hängt nicht mehr. Das Programm schließt sofort, und was gespeichert werden muss, wird vorher gespeichert.
 - Nach einem Update nutzt PlanoraCAD keine Grafikvorbereitung der alten Version mehr. Übrig gebliebene temporäre Dateien davon werden beim Start aufgeräumt.
+- Rechner ohne Vulkan: Unter Windows (Grafik über DirectX 12, etwa ältere Intel-Grafik, virtuelle Maschinen oder Fernzugriff) waren Zebra, Krümmungskarte, Entformschräge und Zugänglichkeit „nicht verfügbar“, unter Linux (Grafik über OpenGL) die Zugänglichkeit. Sie werden dort jetzt gezeichnet.
 
 ## 0.0.2-dev.6
 

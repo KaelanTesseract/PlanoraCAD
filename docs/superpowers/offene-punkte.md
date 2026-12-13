@@ -4421,3 +4421,15 @@ Weitere offene Punkte aus Paket 1:
 - **TP 29:** Schraffurabstand in physischen Pixeln; Tiefenpuffer mit 24 Bit; Füllung an der Nahebene der Kamera; Farben der Interferenz-Überschneidungen.
 - **Plug-in-Schnittstelle (nach 1.1):** `model.interference` auf `check_pair` umstellen.
 - **Zeichnungen Stufe 2:** Schnitt in Zeichnungen und Exporten.
+
+## Grafik ohne Vulkan (Release 0.0.2-dev.7, Zweig fix/gpu-portabilitaet)
+
+Stand: 2026-12-14. Anlass: CI-Lauf 49165227374 (GitHub-Rechner ohne GPU: Windows über DX12/WARP mit FXC, Ubuntu über OpenGL/llvmpipe). Behoben: FXC brach beim exakten Analyse-Shader ab (zu viele eingebettete NURBS-Auswertungen, jetzt eine Aufrufstelle in `nurbs_walk`), `textureLoad` aus der Tiefenkarte der Zugänglichkeit gab es unter GLSL nicht (jetzt als ungefilterte Gleitkommatextur gebunden), und ein Übersetzungsfehler im Treiber kam als `Error::Internal` am Fehlerbereich des Analyse-Baus vorbei (jetzt eigener Bereich). Lokal grün: `planora-render` unter Vulkan (RTX 5080, lavapipe), DX12/FXC (RTX 5080 und WARP), DX12 mit Compiler-Vorgabe und OpenGL (llvmpipe).
+
+Nebenwirkung, gemessen mit `pipeline_timing::cold_build_per_kind` (Release, Vulkan, RTX 5080, Treiber 621.14, kalt wie TP 10 Rest Task 3, zwei Läufe): Zebra 1,63–1,69 → 0,22–0,24 s, Zugänglichkeit 1,55–1,65 → 0,20–0,22 s, Entformschräge 3,8–4,0 → 0,36–0,38 s, Krümmung 9,0–9,5 → 0,61–0,62 s, alle vier 16,3–16,5 → 1,39–1,44 s. Der Start im UI-Faden bleibt bei rund 35 ms (warm). Die Laufzeit je Bild der Analyse ist nicht eigens gemessen.
+
+Offen:
+- **OpenGL im Programm nur mit WebGL2-Grenzen:** egui-wgpu 0.37 fordert unter GL die Grenzen von WebGL2 an (keine Speicherpuffer). Die Analysen laufen dort darum im Rückfall über Eckenwerte (wie auf sehr alten Grafikkarten), nicht mit genauen Normalen, obwohl Mesa mehr könnte. Folgearbeit: unter GL die Grenzen des Adapters anfordern (`device_descriptor` in `main.rs`) und die Analysen dort dann auch so prüfen.
+- **Start-Pipelines ohne Fehlerbereich:** Modellansicht, Linien und Kappen entstehen im UI-Faden ohne Fehlerbereich. Scheitert ihre Übersetzung auf einem unbekannten Treiber, löst wgpus Standard-Handler eine Panik aus (Absturzbericht). Auf Vulkan, DX12 (FXC, WARP) und OpenGL (llvmpipe) übersetzen sie.
+- **Mehrere GL-Geräte in einem Testprozess:** Unter llvmpipe/OpenGL stürzt `cargo test` mit mehreren Testfäden in einem Prozess ab (SIGSEGV); `cargo nextest` (ein Prozess je Test, wie CI und `tools/pruefung.ps1`) läuft.
+- **Programmstart unter DX12 und OpenGL nicht von Hand geprüft:** belegt sind die Pipelines und Analysen über die Tests, nicht das laufende Programm.
