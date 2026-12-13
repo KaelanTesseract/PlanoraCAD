@@ -448,7 +448,11 @@ fn draft_angle_from_exact_normal() {
     };
     for (got, (name, same_sense, uv, alpha)) in out.iter().zip(&samples) {
         let err = (got[3] as f64 - alpha).abs();
-        let limit = 1e-3 * (1.0 + alpha.abs());
+        // Die Normale des Shaders gilt auf 1e-4 rad (wie `MAX_ANGLE` der Normalen-Tests in
+        // `analysis_gpu.rs`), um so viel darf sich auch der Winkel verschieben. Mit 1e-3° allein
+        // (1,7e-5 rad) bestand nur Vulkan; DX12 (FXC, RTX wie WARP) lag am Zylinder bei 3,9e-3°
+        // (6,8e-5 rad), innerhalb dieser Zusage (WGSL selbst sagt für `sin`/`cos` nur 2⁻¹¹ zu).
+        let limit = 1e-4f64.to_degrees() + 1e-3 * alpha.abs();
         assert!(
             err <= limit,
             "{name} (same_sense {same_sense}) at uv {uv}: GPU angle {}, CPU {alpha} (error {err:e})",
