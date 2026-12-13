@@ -4172,25 +4172,37 @@ impl PluginHost {
             kind,
         });
     }
-}
 
-impl Drop for PluginHost {
-    /// Beendet alle laufenden Instanzen (`on-shutdown`, Frist: Oberfläche) und verwirft ihre offenen
-    /// Anhänge im Datenordner.
-    fn drop(&mut self) {
+    /// Programmende: beendet alle laufenden Instanzen (`on-shutdown`, je Instanz mit der Frist
+    /// der Oberfläche, also höchstens [`CallKind::max_wall`] lang) und verwirft ihre offenen
+    /// Anhänge im Datenordner. Liefert die Zahl der beendeten Instanzen. Ein zweiter Aufruf (auch
+    /// der aus `Drop`) findet keine Instanz mehr und tut nichts. Danach ist der Host nur noch
+    /// zum Fallenlassen da.
+    pub fn shutdown_all(&mut self) -> usize {
+        let mut ended = 0;
         for slot in &mut self.slots {
             // Jobs zuerst: sie schreiben vielleicht noch in den Datenordner.
             let jobs = slot.mailbox.as_ref().and_then(|mb| lock(mb).jobs.take());
             if let Some(j) = jobs {
                 j.kill_all();
             }
-            if let Some(inst) = slot.instance.as_mut() {
+            // Herausnehmen: so ruft ein zweiter Aufruf `on-shutdown` nicht noch einmal.
+            if let Some(mut inst) = slot.instance.take() {
                 inst.shutdown();
+                ended += 1;
             }
             if let Some(mb) = &slot.mailbox {
                 end_data(mb);
             }
         }
+        ended
+    }
+}
+
+impl Drop for PluginHost {
+    /// Wie [`PluginHost::shutdown_all`] (nach einem früheren Aufruf ohne Wirkung).
+    fn drop(&mut self) {
+        self.shutdown_all();
     }
 }
 

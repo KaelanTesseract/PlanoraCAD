@@ -3728,6 +3728,10 @@ impl eframe::App for PlanoraApp {
             crate::main_window::save(&self.ws.config_path, w);
         }
         self.projects.shutdown(EXIT_WAIT);
+        // Nach allem Speichern: Plug-ins beenden (`on-shutdown`, je Plug-in mit Frist) und die
+        // Sperren der offenen Dokumente lösen, auf beiden Wegen. Das harte Ende unten überspränge
+        // die Destruktoren, die das sonst täten; auf dem normalen Weg finden sie nichts mehr.
+        crate::exit::release(&mut self.ws);
         // Sauberes Ende: der Laufmarker geht (ein Absturz lässt ihn liegen).
         if let Some(marker) = self.run_marker.take() {
             marker.finish();
