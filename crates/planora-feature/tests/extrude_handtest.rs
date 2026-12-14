@@ -352,3 +352,199 @@ fn two_sides_cancel_is_named_error() {
     let (d, e) = two_sides(10.0, 0.0, -10.0);
     assert_error(&d, e, &tr!("extrude-sides-cancel"));
 }
+
+// ---------------------------------------------------------------------------------------------
+// F2: Ausschneiden, das einen Körper ganz entfernt (Fusion: kein Fehler, der Körper verschwindet)
+// ---------------------------------------------------------------------------------------------
+
+/// Quader 10³ im Ursprung (B) und einer bei x = 50 (A); Ausschnitt-Werkzeug über ganz B ab
+/// z = −5 mit Höhe `height`.
+fn cut_doc(height: f64, participants: Participants) -> (Document, [FeatureId; 3]) {
+    let mut d = Document::new();
+    let a = d
+        .add_feature(
+            "Quader 1",
+            FeatureKind::Box {
+                size: DVec3::splat(10.0),
+                origin: DVec3::new(50.0, 0.0, 0.0),
+            },
+        )
+        .unwrap();
+    let b = d
+        .add_feature(
+            "Quader 2",
+            FeatureKind::Box {
+                size: DVec3::splat(10.0),
+                origin: DVec3::ZERO,
+            },
+        )
+        .unwrap();
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    sk.add_rectangle(DVec2::splat(-1.0), DVec2::splat(11.0))
+        .unwrap();
+    let refs = sk.profiles().refs;
+    let s = add_sketch(&mut d, sk);
+    let o = ExtrudeOptions {
+        start: ExtrudeStart::Offset(-5.0),
+        op: BodyOp::Cut,
+        participants: match participants {
+            Participants::Fixed(_) => Participants::Fixed(vec![BodyRef {
+                feature: b,
+                index: 0,
+            }]),
+            p => p,
+        },
+        ..Default::default()
+    };
+    let e = extrude(
+        &mut d,
+        "Extrusion 1",
+        s,
+        ProfileSel::Refs(refs),
+        height,
+        0.0,
+        Some(o),
+    );
+    (d, [a, b, e])
+}
+
+#[test]
+fn cut_removing_whole_body_is_valid_and_body_disappears() {
+    for p in [Participants::Auto, Participants::Fixed(vec![])] {
+        let (d, [a, b, e]) = cut_doc(20.0, p.clone());
+        assert_eq!(d.feature(e).unwrap().status, FeatureStatus::Ok, "{p:?}");
+        let vis: Vec<BodyRef> = d.visible_bodies().into_iter().map(|v| v.body).collect();
+        assert_eq!(
+            vis,
+            vec![BodyRef {
+                feature: a,
+                index: 0
+            }],
+            "{p:?}"
+        );
+        // Der Platz ist verbraucht.
+        assert!(
+            d.consumed_by(e).contains(&BodyRef {
+                feature: b,
+                index: 0
+            }),
+            "{p:?}"
+        );
+    }
+}
+
+/// Die Berührungsprobe des Fensters zählt einen ganz verschluckten Körper als berührt.
+#[test]
+fn swallowed_body_counts_as_touched() {
+    let (d, [_, b, e]) = cut_doc(20.0, Participants::Auto);
+    let kind = d.feature(e).unwrap().kind.clone();
+    let touched = extrude_touched_bodies(&d, &kind, Some(e)).unwrap();
+    assert_eq!(
+        touched,
+        vec![BodyRef {
+            feature: b,
+            index: 0
+        }]
+    );
+}
+
+/// Ein späterer Bezug auf den ganz entfernten Körper ist ein Fehler, nie still ein anderer.
+#[test]
+fn later_ref_to_removed_body_is_error() {
+    let (mut d, [_, _, e]) = cut_doc(8.0, Participants::Auto);
+    let m = d
+        .add_feature(
+            "Verschieben 1",
+            FeatureKind::Move {
+                body: BodyRef {
+                    feature: e,
+                    index: 0,
+                },
+                delta: DVec3::new(0.0, 0.0, 100.0),
+            },
+        )
+        .unwrap();
+    assert_eq!(d.feature(m).unwrap().status, FeatureStatus::Ok);
+    d.update(e, |k| {
+        if let FeatureKind::Extrude { height, .. } = k {
+            *height = 20.0;
+        }
+    })
+    .unwrap();
+    assert_eq!(d.feature(e).unwrap().status, FeatureStatus::Ok);
+    assert!(
+        matches!(d.feature(m).unwrap().status, FeatureStatus::Error(_)),
+        "{:?}",
+        d.feature(m).unwrap().status
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// F1: Dünn mit negativem Konus (Handtest: Rechteck 16 × 12, Wand 1, Abstand 10, ab −3° abgelehnt)
+// ---------------------------------------------------------------------------------------------
+
+/// Rechteck 16 × 12 als Skizzenprofil, dünn mit Wand `wall` (Seite 1), Abstand 10, Konus `deg`.
+fn thin_rect(wall: f64, deg: f64) -> (Document, FeatureId) {
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    sk.add_rectangle(DVec2::ZERO, DVec2::new(16.0, 12.0))
+        .unwrap();
+    let refs = sk.profiles().refs;
+    let mut d = Document::new();
+    let s = add_sketch(&mut d, sk);
+    let o = ExtrudeOptions {
+        thin: Some(Thin {
+            thickness: wall,
+            location: WallLocation::Side1,
+            tangent_chain: true,
+        }),
+        ..Default::default()
+    };
+    let e = extrude(
+        &mut d,
+        "Extrusion 1",
+        s,
+        ProfileSel::Refs(refs),
+        10.0,
+        deg,
+        Some(o),
+    );
+    (d, e)
+}
+
+/// Die Wand neigt sich als Ganzes (beide Wandlinien mit demselben Winkel in dieselbe
+/// Richtung); die Wandstärke quer bleibt, die Grenze hängt nicht an ihr.
+#[test]
+fn thin_negative_taper_beyond_half_wall() {
+    for deg in [-3.0f64, -4.5, -10.0] {
+        let (d, e) = thin_rect(1.0, deg);
+        let s = one_body(&d, e);
+        let g = deg.to_radians().tan();
+        // Querschnitt (16 + 2gz)(12 + 2gz) − (14 + 2gz)(10 + 2gz) = 52 + 8gz, über z 0..10.
+        assert_volume(s, 520.0 + 400.0 * g, 0.05);
+        let (lo, hi) = range(s, |p| p.x);
+        assert!(
+            close(lo, 0.0, 1e-6) && close(hi, 16.0, 1e-6),
+            "{deg}°: x {lo}..{hi}"
+        );
+    }
+}
+
+/// Positiver Konus: gleiche Regel, die Wand neigt sich nach außen.
+#[test]
+fn thin_positive_taper_keeps_wall() {
+    let (d, e) = thin_rect(1.0, 5.0);
+    let s = one_body(&d, e);
+    let g = 5f64.to_radians().tan();
+    assert_volume(s, 520.0 + 400.0 * g, 0.05);
+}
+
+/// Abgelehnt wird erst, wenn das Profil selbst zusammenfällt (das Loch bei 10 mm und
+/// atan(5/10) ≈ 26,6°).
+#[test]
+fn thin_taper_rejected_only_when_profile_collapses() {
+    let (d, e) = thin_rect(1.0, -30.0);
+    assert!(matches!(
+        d.feature(e).unwrap().status,
+        FeatureStatus::Error(_)
+    ));
+}

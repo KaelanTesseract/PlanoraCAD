@@ -28,7 +28,8 @@ pub(crate) struct Combined {
     pub bodies: Vec<Solid>,
     /// Beteiligte mit eigenem Platz: `bodies[i]` gehört zu `participants[i]`.
     pub participants: Vec<BodyRef>,
-    /// Beim Verbinden in einem anderen Platz aufgegangene Beteiligte (ebenfalls verbraucht).
+    /// Beim Verbinden in einem anderen Platz aufgegangene oder beim Ausschneiden ganz entfernte
+    /// Beteiligte (ohne eigenen Platz, ebenfalls verbraucht).
     pub absorbed: Vec<BodyRef>,
     /// Platz der Vereinigung beim Verbinden (dorthin folgen Bezüge auf `absorbed`).
     pub joined: Option<usize>,
@@ -190,6 +191,8 @@ enum Outcome {
     Changed(Solid),
     /// Beim Verbinden in die Vereinigung aufgenommen.
     Joined,
+    /// Beim Ausschneiden ganz entfernt (Fusion: kein Fehler, der Körper verschwindet).
+    Removed,
 }
 
 /// Verrechnet die Werkzeuge `tools` der Extrusion `id` mit der Operation `op` (Neuer Körper
@@ -266,16 +269,22 @@ pub(crate) fn combine(
     let mut united: Option<Solid> = None;
     match bool_op {
         BoolOp::Difference => {
-            for (_, s, hull) in &candidates {
+            'candidate: for (_, s, hull) in &candidates {
                 let mut current: Option<Solid> = None;
                 for (t, th) in tools.iter().zip(&tool_hulls) {
                     if !hull.meets(th) {
                         continue;
                     }
                     let before = current.as_ref().unwrap_or(s);
-                    let cut = kernel
-                        .boolean(before, t, BoolOp::Difference)
-                        .map_err(|e| boolean_error(before, t, &e))?;
+                    let cut = match kernel.boolean(before, t, BoolOp::Difference) {
+                        Ok(cut) => cut,
+                        // Ganz verschluckt: berührt und entfernt (Handtest F2).
+                        Err(BooleanError::EmptyResult) => {
+                            results.push(Outcome::Removed);
+                            continue 'candidate;
+                        }
+                        Err(e) => return Err(boolean_error(before, t, &e)),
+                    };
                     // Ohne Fläche des Werkzeugs im Ergebnis hat es den Körper nicht berührt
                     // (nur Fläche an Fläche oder gar nicht); auch ein winziger Schnitt zählt.
                     if current.is_none() && !has_origin(&cut, id) {
@@ -362,6 +371,12 @@ pub(crate) fn combine(
                 absorbed.push(*r);
                 continue;
             }
+            // Ganz weggeschnitten: Der Platz ist verbraucht, es gibt kein Ergebnis dafür. Ohne
+            // Vereinigung (`joined` bleibt leer) wird ein späterer Bezug darauf ein Fehler.
+            Outcome::Removed => {
+                absorbed.push(*r);
+                continue;
+            }
             Outcome::Joined => {
                 // Die Vereinigung kommt an den Platz des ersten berührten Körpers.
                 joined = Some(slots.len());
@@ -396,7 +411,7 @@ pub(crate) fn combine(
             extra.push(piece);
         }
     }
-    if bool_op != BoolOp::Union && untouched.len() == slots.len() {
+    if bool_op != BoolOp::Union && untouched.len() == slots.len() && absorbed.is_empty() {
         return Err(no_target());
     }
     bodies.extend(extra);

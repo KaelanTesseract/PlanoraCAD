@@ -31,6 +31,8 @@ struct Arm {
     second: bool,
     /// Schräges Ziel: das Werkzeug wird an dieser Ebene abgeschnitten (Normale vom Profil weg).
     clip: Option<Frame>,
+    /// Dünne Extrusion: Ein Rohr (Profil mit Loch) neigt sich mit Konus als Ganzes.
+    thin: bool,
 }
 
 /// Rahmen des Profils nach dem Start: Profilebene `base`, Versatz oder Ebene eines Objekts. Eine
@@ -155,11 +157,45 @@ fn build_arm(
     frame: &Frame,
     a: &Arm,
 ) -> Result<Solid, FeatureError> {
-    let s = build_straight(kernel, profile, frame, a)?;
+    let s = if a.thin && a.taper != 0.0 && !profile.holes.is_empty() {
+        thin_tapered(kernel, profile, frame, a)?
+    } else {
+        build_straight(kernel, profile, frame, a)?
+    };
     match &a.clip {
         None => Ok(s),
         Some(plane) => clip_at(kernel, s, plane, end_role(a)),
     }
+}
+
+/// Dünnes Rohr mit Konus (Handtest F1, wie Fusion): Außen- und Lochschleife verjüngen sich mit
+/// demselben Winkel in dieselbe Richtung, die Wand neigt sich als Ganzes und behält ihre Stärke
+/// quer zur Richtung. Gebaut als Außenkörper minus je Loch ein eigener Körper mit demselben Konus;
+/// abgelehnt wird nur, wenn eine Schleife selbst zusammenfällt (wie beim Volumenkörper).
+fn thin_tapered(
+    kernel: &AnalyticKernel,
+    profile: &Profile,
+    frame: &Frame,
+    a: &Arm,
+) -> Result<Solid, FeatureError> {
+    let outer = Profile {
+        outer: profile.outer.clone(),
+        holes: vec![],
+    };
+    let mut s = build_straight(kernel, &outer, frame, a)?;
+    for (j, h) in profile.holes.iter().enumerate() {
+        let hole = Profile {
+            outer: h.try_reversed().map_err(kernel_err)?,
+            holes: vec![],
+        };
+        let mut hs = build_straight(kernel, &hole, frame, a)?;
+        // Die Wände des Lochkörpers werden die Lochwände des Rohrs (Rollen wie beim Kernel).
+        planora_compound::rename_roles(&mut hs, |r| format!("Loch {}, {r}", j + 1));
+        s = kernel
+            .boolean(&s, &hs, BoolOp::Difference)
+            .map_err(|e| boolean_error(&s, &hs, &e))?;
+    }
+    Ok(s)
 }
 
 /// Rolle der Endfläche einer Hälfte (wie `build_straight` sie vergibt): Seite 1 nach oben
@@ -286,6 +322,7 @@ fn side_arm(
         taper,
         second,
         clip,
+        thin: false,
     })
 }
 
@@ -327,6 +364,7 @@ fn arms(
                     taper,
                     second: false,
                     clip: None,
+                    thin: false,
                 },
                 Arm {
                     dir: -1.0,
@@ -334,6 +372,7 @@ fn arms(
                     taper,
                     second: true,
                     clip: None,
+                    thin: false,
                 },
             ]
         }
@@ -345,6 +384,7 @@ fn arms(
                 taper,
                 second: true,
                 clip: a.clip.map(|p| mirror_plane(&p, frame)),
+                thin: false,
             };
             vec![a, b]
         }
@@ -361,6 +401,7 @@ fn arms(
                     taper: s2.taper,
                     second: true,
                     clip: None,
+                    thin: false,
                 }
             } else {
                 side_arm(
@@ -422,7 +463,10 @@ pub(crate) fn tools(
         }
     };
     let frame = profile_frame(doc, base, &options.start, visible)?;
-    let arms = arms(doc, &frame, *height, *taper, options, visible, &profiles)?;
+    let mut arms = arms(doc, &frame, *height, *taper, options, visible, &profiles)?;
+    for a in &mut arms {
+        a.thin = options.thin.is_some();
+    }
     let opposite = arms.len() == 2
         && arms[0].dir != arms[1].dir
         && arms.iter().all(|a| a.taper == 0.0 && a.clip.is_none());

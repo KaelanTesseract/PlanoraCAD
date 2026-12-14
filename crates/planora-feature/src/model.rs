@@ -874,8 +874,8 @@ pub(crate) struct FeatureResult {
     /// gehört zum beteiligten Körper `participants[i]` (Kennung und Namen folgen ihm); weitere
     /// Ergebnisse sind neue Körper. Sonst leer.
     pub(crate) participants: Vec<BodyRef>,
-    /// Beim Verbinden in ein anderes Ergebnis aufgegangene Beteiligte (ohne eigenen Platz);
-    /// verbraucht wie `participants`.
+    /// Beim Verbinden in ein anderes Ergebnis aufgegangene oder beim Ausschneiden ganz
+    /// entfernte Beteiligte (ohne eigenen Platz); verbraucht wie `participants`.
     pub(crate) absorbed: Vec<BodyRef>,
     /// Platz der Vereinigung beim Verbinden (dorthin folgen Bezüge auf `absorbed`).
     pub(crate) joined: Option<usize>,
