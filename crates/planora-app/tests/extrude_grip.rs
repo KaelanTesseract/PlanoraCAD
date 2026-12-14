@@ -808,3 +808,59 @@ fn replaced_body_is_not_drawn_but_its_selected_face_is() {
     s.rebuild_scene();
     assert_eq!(s.scene.bodies[0].index_count as usize, full);
 }
+
+// ---- Abschluss-Fixwelle I1: negativer Abstand bei „Neuer Körper, Eine Seite, Abstand“ -------
+
+fn free_rect() -> (AppState, FeatureId) {
+    let mut s = AppState::new();
+    let sk = rect_sketch(
+        &mut s,
+        SketchPlane::Standard(StandardPlane::XY),
+        DVec2::ZERO,
+        DVec2::new(4.0, 3.0),
+    );
+    look_at(&mut s, glam::Vec3::new(2.0, 1.5, 0.0));
+    (s, sk)
+}
+
+/// Der neue Körper der Extrusion reicht von z = −5 bis 0.
+fn assert_reversed_body(s: &AppState) {
+    let f = s.document.features().last().unwrap();
+    assert!(matches!(f.kind, FeatureKind::Extrude { height, .. } if height == -5.0));
+    let solid = s
+        .document
+        .body(planora_feature::BodyRef {
+            feature: f.id,
+            index: 0,
+        })
+        .unwrap();
+    let (lo, hi) = solid
+        .vertices
+        .iter()
+        .map(|(_, v)| v.point.z)
+        .fold((f64::MAX, f64::MIN), |(lo, hi), z| (lo.min(z), hi.max(z)));
+    assert!((lo + 5.0).abs() < 1e-9 && hi.abs() < 1e-9, "[{lo}, {hi}]");
+}
+
+#[test]
+fn negative_distance_typed_in_window_creates_reversed_body() {
+    let (mut s, sk) = free_rect();
+    let mut f = ExtrudeForm::new_create(&s, sk, None);
+    assert!(f.set_text(FieldKey::Hoehe, "-5"));
+    let spec = f.spec(&s).unwrap();
+    assert_eq!((spec.height, spec.options.op), (-5.0, BodyOp::NewBody));
+    assert!(f.run(&mut s), "{:?} {:?}", f.error(), s.message);
+    assert_reversed_body(&s);
+}
+
+#[test]
+fn negative_distance_by_grip_creates_reversed_body() {
+    let (mut s, sk) = free_rect();
+    let mut f = ExtrudeForm::new_create(&s, sk, None);
+    f.publish_grip(&mut s);
+    assert_eq!(drag(&mut s, 0, -5.0), Some(GripMove::Side1(-5.0)));
+    assert!(f.take_grip(&mut s));
+    assert_eq!(f.spec(&s).unwrap().height, -5.0);
+    assert!(f.run(&mut s), "{:?} {:?}", f.error(), s.message);
+    assert_reversed_body(&s);
+}

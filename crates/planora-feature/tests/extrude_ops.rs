@@ -1188,3 +1188,179 @@ fn cut_to_new_body_pins_unremembered_consumer() {
     assert_error_contains(&d, m, &tr!("feature-body-key-lost", name = "Quader 2"));
     assert_eq!(move_body(&d, m), body(ext, 1));
 }
+
+// --- Abschluss-Fixwelle I2: ausdrückliche Neuwahl ersetzt die gemerkte Kennung ------------
+
+/// Feste Beteiligte B → A: Das spätere Verschieben auf (E, 0) meinte B und wird ein Fehler. Ein
+/// Bearbeiten ohne Berühren des Bezugs lässt den Fehler stehen; wählt der Nutzer (E, 0)
+/// ausdrücklich neu, meint der Bezug den Körper dort (A) und rechnet.
+#[test]
+fn explicit_repick_of_same_slot_replaces_lost_key() {
+    let mut d = Document::new();
+    let a = quader(
+        &mut d,
+        "Quader 1",
+        DVec3::splat(10.0),
+        DVec3::new(0.0, 20.0, 0.0),
+    );
+    let b = quader(&mut d, "Quader 2", DVec3::splat(10.0), DVec3::ZERO);
+    let (s, refs) = skizze(&mut d, &[rect(2.0, 2.0, 4.0, 24.0)]);
+    let ext = extrusion(
+        &mut d,
+        s,
+        refs,
+        30.0,
+        BodyOp::Cut,
+        Participants::Fixed(vec![body(b, 0)]),
+    );
+    let m = verschieben(&mut d, body(ext, 0), DVec3::new(0.0, 0.0, 100.0));
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    set_op(
+        &mut d,
+        ext,
+        BodyOp::Cut,
+        Participants::Fixed(vec![body(a, 0)]),
+    );
+    let lost = tr!("feature-body-key-lost", name = "Quader 2");
+    assert_error_contains(&d, m, &lost);
+    // Bearbeiten ohne Berühren des Bezugs (nur der Weg): der Fehler bleibt.
+    let set_delta = |k: &mut FeatureKind| {
+        if let FeatureKind::Move { delta, .. } = k {
+            *delta = DVec3::new(0.0, 0.0, 50.0);
+        }
+    };
+    d.update(m, set_delta).unwrap();
+    assert_error_contains(&d, m, &lost);
+    d.update_with_formulas_repicked(m, |_| {}, Formulas::default(), &[])
+        .unwrap();
+    assert_error_contains(&d, m, &lost);
+    // Ausdrückliche Neuwahl desselben Platzes: Ok auf A.
+    d.update_with_formulas_repicked(
+        m,
+        |k| {
+            if let FeatureKind::Move { body: r, .. } = k {
+                *r = body(ext, 0);
+            }
+        },
+        Formulas::default(),
+        &[body(ext, 0)],
+    )
+    .unwrap();
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    assert_eq!(move_body(&d, m), body(ext, 0));
+    assert_eq!(
+        d.remembered_body_key(m, body(ext, 0)),
+        Some(d.body_key(body(a, 0)))
+    );
+    // A verschoben: z ∈ [50, 60].
+    let moved = d.body(body(m, 0)).unwrap();
+    let zs: Vec<f64> = moved.vertices.iter().map(|(_, v)| v.point.z).collect();
+    let lo = zs.iter().cloned().fold(f64::MAX, f64::min);
+    assert!((lo - 50.0).abs() < 1e-9, "{lo}");
+    let ys = moved.vertices.iter().map(|(_, v)| v.point.y);
+    assert!(ys.fold(f64::MAX, f64::min) >= 20.0 - 1e-9, "A, nicht B");
+    d.recompute();
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+}
+
+// --- Abschluss-Fixwelle I3: berührte Körper topologisch statt über die Hülle --------------
+
+/// Ring (Quader 30 × 30 × 10 mit Loch 10 × 10) und eine zweite Skizze; liefert Dokument, Ring
+/// und Skizze mit dem Rechteck `inner`.
+fn ring_with_sketch(
+    inner: (DVec2, DVec2),
+) -> (
+    Document,
+    BodyRef,
+    FeatureId,
+    Vec<planora_sketch::ProfileRef>,
+) {
+    let mut d = Document::new();
+    let q = quader(
+        &mut d,
+        "Quader 1",
+        DVec3::new(30.0, 30.0, 10.0),
+        DVec3::ZERO,
+    );
+    let (s, refs) = skizze(&mut d, &[rect(10.0, 10.0, 20.0, 20.0)]);
+    let hole = extrusion(
+        &mut d,
+        s,
+        refs,
+        30.0,
+        BodyOp::Cut,
+        Participants::Fixed(vec![body(q, 0)]),
+    );
+    assert_eq!(status(&d, hole), FeatureStatus::Ok);
+    let (s2, refs2) = skizze(&mut d, &[inner]);
+    (d, body(hole, 0), s2, refs2)
+}
+
+fn probe_kind(s: FeatureId, refs: Vec<planora_sketch::ProfileRef>, op: BodyOp) -> FeatureKind {
+    FeatureKind::Extrude {
+        sketch: s,
+        profiles: ProfileSel::Refs(refs),
+        height: 30.0,
+        taper: 0.0,
+        options: Some(Box::new(ExtrudeOptions {
+            start: ExtrudeStart::Offset(-5.0),
+            op,
+            ..Default::default()
+        })),
+    }
+}
+
+/// Das Werkzeug läuft frei durch das Loch: Die Hüllen treffen sich, berührt ist der Ring nicht.
+#[test]
+fn ring_around_tool_in_its_hole_is_not_touched() {
+    let (d, ring, s, refs) = ring_with_sketch(rect(12.0, 12.0, 18.0, 18.0));
+    for op in [
+        BodyOp::NewBody,
+        BodyOp::Join,
+        BodyOp::Cut,
+        BodyOp::Intersect,
+    ] {
+        let kind = probe_kind(s, refs.clone(), op);
+        let (lo, hi) = extrude_tool_bounds(&d, &kind, None).unwrap();
+        assert!(lo.x > 0.0 && hi.x < 30.0, "Hülle liegt im Ring");
+        assert_eq!(
+            extrude_touched_bodies(&d, &kind, None).unwrap(),
+            Vec::<BodyRef>::new(),
+            "{op:?}: {ring:?} nicht berührt"
+        );
+    }
+}
+
+/// Greift das Werkzeug in den Ring, ist er berührt.
+#[test]
+fn tool_cutting_into_ring_touches_it() {
+    let (d, ring, s, refs) = ring_with_sketch(rect(5.0, 12.0, 15.0, 18.0));
+    for op in [
+        BodyOp::NewBody,
+        BodyOp::Join,
+        BodyOp::Cut,
+        BodyOp::Intersect,
+    ] {
+        assert_eq!(
+            extrude_touched_bodies(&d, &probe_kind(s, refs.clone(), op), None).unwrap(),
+            vec![ring],
+            "{op:?}"
+        );
+    }
+}
+
+/// Fläche an Fläche: Beim Verbinden zählt die Berührung, beim Ausschneiden nicht (nichts wird
+/// weggenommen).
+#[test]
+fn face_contact_touches_for_join_but_not_for_cut() {
+    let (d, ring, s, refs) = ring_with_sketch(rect(10.0, 12.0, 15.0, 18.0));
+    assert_eq!(
+        extrude_touched_bodies(&d, &probe_kind(s, refs.clone(), BodyOp::Join), None).unwrap(),
+        vec![ring]
+    );
+    assert!(
+        extrude_touched_bodies(&d, &probe_kind(s, refs, BodyOp::Cut), None)
+            .unwrap()
+            .is_empty()
+    );
+}

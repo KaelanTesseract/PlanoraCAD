@@ -447,8 +447,19 @@ impl Document {
             }
             FeatureKind::Plane(p) => p.reads_bodies(),
             FeatureKind::Canvas(c) => matches!(c.base, crate::canvas::CanvasBase::Face(_)),
-            // Mit Operation verrechnet die Extrusion vorhandene Körper (bei `Auto` die berührten).
-            FeatureKind::Extrude { .. } => kind.combines_bodies(),
+            // Mit Optionen (Operation, Start „Objekt“, „Auf Objekt“, „Alle“) oder mit Flächen bzw.
+            // Kurven als Profil liest die Extrusion vorhandene Körper; ändert sich einer, muss
+            // sie neu rechnen (auch bei „Neuer Körper“). Alte Extrusionen ohne Optionen mit
+            // Skizzenprofil lesen keine Körper und bleiben unberührt.
+            FeatureKind::Extrude {
+                profiles, options, ..
+            } => {
+                options.is_some()
+                    || matches!(
+                        profiles,
+                        crate::model::ProfileSel::Faces(_) | crate::model::ProfileSel::Curves(_)
+                    )
+            }
             _ => false,
         }
     }

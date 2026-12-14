@@ -268,3 +268,112 @@ fn huge_values_through_the_document_and_create_do_not_panic() {
     assert!(s.create_cylinder(1e300, 1.0).is_err());
     assert!(s.create_sphere(2e9).is_err());
 }
+
+/// Abschluss-Fixwelle I2: Die Extrusion schneidet erst B, dann A (feste Beteiligte). Das spätere
+/// Kombinieren auf (Extrusion, 0) meinte B und wird ein Fehler. Übernehmen ohne neue Wahl lässt
+/// ihn stehen; wählt der Nutzer in der Liste denselben Platz ausdrücklich neu, rechnet es mit A.
+#[test]
+fn repicking_the_same_body_in_the_boolean_dialog_clears_a_lost_key() {
+    use planora_feature::{
+        BodyOp, BodyRef, ExtrudeOptions, ExtrudeStart, Participants, ProfileSel, SketchFeature,
+        SketchPlane, StandardPlane,
+    };
+    use planora_kernel::BoolOp;
+    use planora_math::{DVec2, Frame, Tolerance};
+    let mut s = AppState::new();
+    let doc = &mut s.document;
+    let boxed = |doc: &mut planora_feature::Document, name: &str, size: f64, at: DVec3| {
+        doc.add_feature(
+            name,
+            FeatureKind::Box {
+                size: DVec3::splat(size),
+                origin: at,
+            },
+        )
+        .unwrap()
+    };
+    let a = boxed(doc, "Quader 1", 10.0, DVec3::new(0.0, 20.0, 0.0));
+    let b = boxed(doc, "Quader 2", 10.0, DVec3::ZERO);
+    let c = boxed(doc, "Quader 3", 4.0, DVec3::new(8.0, 28.0, 8.0));
+    let mut sk = planora_sketch::model::Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    sk.add_rectangle(DVec2::new(2.0, 2.0), DVec2::new(4.0, 24.0))
+        .unwrap();
+    let refs = sk.profiles().refs;
+    let skf = doc
+        .add_feature(
+            "Skizze 1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let options = |on: planora_feature::FeatureId| ExtrudeOptions {
+        start: ExtrudeStart::Offset(-5.0),
+        op: BodyOp::Cut,
+        participants: Participants::Fixed(vec![BodyRef {
+            feature: on,
+            index: 0,
+        }]),
+        ..Default::default()
+    };
+    let e = doc
+        .add_feature(
+            "Extrusion 1",
+            FeatureKind::Extrude {
+                sketch: skf,
+                profiles: ProfileSel::Refs(refs),
+                height: 30.0,
+                taper: 0.0,
+                options: Some(Box::new(options(b))),
+            },
+        )
+        .unwrap();
+    let slot = BodyRef {
+        feature: e,
+        index: 0,
+    };
+    let k = doc
+        .add_feature(
+            "Kombinieren 1",
+            FeatureKind::Boolean {
+                target: slot,
+                tool: BodyRef {
+                    feature: c,
+                    index: 0,
+                },
+                op: BoolOp::Union,
+            },
+        )
+        .unwrap();
+    doc.update(e, |kind| {
+        if let FeatureKind::Extrude { options: o, .. } = kind {
+            *o = Some(Box::new(options(a)));
+        }
+    })
+    .unwrap();
+    s.refresh();
+    let lost = |s: &AppState| {
+        matches!(&s.document.feature(k).unwrap().status, FeatureStatus::Error(m)
+            if m.contains("Quader 2"))
+    };
+    assert!(lost(&s), "{:?}", s.document.feature(k).unwrap().status);
+    // Übernehmen ohne neue Wahl: der Fehler bleibt.
+    FeatureDialog::new(&s, k).unwrap().apply(&mut s).unwrap();
+    assert!(lost(&s));
+    // Denselben Platz ausdrücklich neu wählen: Ok mit A.
+    let mut d = FeatureDialog::new(&s, k).unwrap();
+    d.pick_boolean_body(false, slot);
+    d.apply(&mut s).unwrap();
+    assert_eq!(s.document.feature(k).unwrap().status, FeatureStatus::Ok);
+    assert_eq!(
+        s.document.remembered_body_key(k, slot),
+        Some(s.document.body_key(BodyRef {
+            feature: a,
+            index: 0
+        }))
+    );
+}

@@ -511,3 +511,148 @@ fn undo_redo_of_new_body_to_cut() {
     assert!(is_lost(s), "{:?}", status(s, m));
     assert_eq!(move_body(s, m), body(e, 0));
 }
+
+// ---- Abschluss-Fixwelle I1: negativer Abstand bei Vorgaben ------------------------------------
+
+fn z_range_of(s: &AppState, e: FeatureId) -> (f64, f64) {
+    let solid = s.document.body(body(e, 0)).unwrap();
+    solid
+        .vertices
+        .iter()
+        .map(|(_, v)| v.point.z)
+        .fold((f64::MAX, f64::MIN), |(lo, hi), z| (lo.min(z), hi.max(z)))
+}
+
+/// „Neuer Körper, Eine Seite, Abstand −5“ (nur Vorgaben): Der Körper wächst nach unten, die
+/// Datei bleibt im alten Format (keine Optionen).
+#[test]
+fn negative_distance_with_defaults_reverses_direction() {
+    let mut s = AppState::new();
+    let (sk, profiles) = skizze(&mut s, xy(), DVec2::ZERO, DVec2::new(4.0, 3.0));
+    let sp = spec(sk, profiles, -5.0, ExtrudeOptions::default());
+    assert_eq!(check_extrude(&sp, Tolerance::default().linear), Ok(()));
+    let e = s.create_extrude(sp).expect("negativer Abstand geht");
+    assert_eq!(status(&s, e), FeatureStatus::Ok);
+    match &s.document.feature(e).unwrap().kind {
+        FeatureKind::Extrude {
+            height, options, ..
+        } => {
+            assert_eq!(*height, -5.0);
+            assert!(options.is_none(), "altes Format");
+        }
+        k => panic!("{k:?}"),
+    }
+    let (lo, hi) = z_range_of(&s, e);
+    assert!((lo + 5.0).abs() < 1e-9 && hi.abs() < 1e-9, "[{lo}, {hi}]");
+}
+
+/// Negativer Abstand der Seite 1 mit Zwei Seiten: Seite 2 läuft gegen Seite 1 (nach oben).
+#[test]
+fn negative_distance_with_two_sides() {
+    let mut s = AppState::new();
+    let (sk, profiles) = skizze(&mut s, xy(), DVec2::ZERO, DVec2::new(4.0, 3.0));
+    let o = ExtrudeOptions {
+        direction: planora_feature::ExtrudeDirection2::TwoSides(planora_feature::Side2 {
+            extent: planora_feature::Extent::Distance,
+            distance: 3.0,
+            taper: 0.0,
+        }),
+        ..Default::default()
+    };
+    let e = s.create_extrude(spec(sk, profiles, -5.0, o)).unwrap();
+    assert_eq!(status(&s, e), FeatureStatus::Ok);
+    let (lo, hi) = z_range_of(&s, e);
+    assert!(
+        (lo + 5.0).abs() < 1e-9 && (hi - 3.0).abs() < 1e-9,
+        "[{lo}, {hi}]"
+    );
+}
+
+/// Abstand 0 bleibt ein Fehler: auf Seite 1 (auch mit Vorgaben) und auf Seite 2.
+#[test]
+fn zero_distance_is_refused_on_both_sides() {
+    let mut s = AppState::new();
+    let (sk, profiles) = skizze(&mut s, xy(), DVec2::ZERO, DVec2::new(4.0, 3.0));
+    let tol = Tolerance::default().linear;
+    let zero = spec(sk, profiles.clone(), 0.0, ExtrudeOptions::default());
+    assert_eq!(
+        check_extrude(&zero, tol),
+        Err(tr!("state-extrude-distance-zero"))
+    );
+    let o = ExtrudeOptions {
+        direction: planora_feature::ExtrudeDirection2::TwoSides(planora_feature::Side2 {
+            extent: planora_feature::Extent::Distance,
+            distance: 0.0,
+            taper: 0.0,
+        }),
+        ..Default::default()
+    };
+    let side2 = spec(sk, profiles, -5.0, o);
+    assert_eq!(
+        check_extrude(&side2, tol),
+        Err(tr!("state-extrude-distance-zero"))
+    );
+    let n = s.document.features().len();
+    assert!(s.create_extrude(side2).is_err());
+    assert_eq!(s.document.features().len(), n, "nichts angelegt");
+}
+
+// ---- Abschluss-Fixwelle I3: Vorschlag und Liste nur aus echter Berührung ----------------------
+
+/// Ring (30 × 30 × 10 mit Loch 10 × 10) und eine Skizze mit dem Rechteck `a`–`b`.
+fn ring_state(a: DVec2, b: DVec2) -> (AppState, BodyRef, FeatureId, ProfileSel) {
+    let mut s = AppState::new();
+    let q = s
+        .document
+        .add_feature(
+            "Quader 1",
+            FeatureKind::Box {
+                size: DVec3::new(30.0, 30.0, 10.0),
+                origin: DVec3::ZERO,
+            },
+        )
+        .unwrap();
+    s.refresh();
+    let (sk, profiles) = skizze(&mut s, xy(), DVec2::new(10.0, 10.0), DVec2::new(20.0, 20.0));
+    let hole = s
+        .create_extrude(spec(
+            sk,
+            profiles,
+            30.0,
+            through(BodyOp::Cut, Participants::Fixed(vec![body(q, 0)])),
+        ))
+        .unwrap();
+    let (sk2, profiles2) = skizze(&mut s, xy(), a, b);
+    (s, body(hole, 0), sk2, profiles2)
+}
+
+#[test]
+fn ring_around_the_tool_is_neither_suggested_nor_checked() {
+    let (s, ring, sk, profiles) = ring_state(DVec2::new(12.0, 12.0), DVec2::new(18.0, 18.0));
+    let sp = spec(
+        sk,
+        profiles,
+        30.0,
+        through(BodyOp::NewBody, Participants::default()),
+    );
+    assert!(s.document.body_shown(ring));
+    assert_eq!(suggest_op(&s, &sp, None), BodyOp::NewBody);
+    let f = planora_app::extrude_dialog::ExtrudeForm::new_create(&s, sk, None);
+    assert_eq!(f.op(), BodyOp::NewBody);
+    assert!(f.body_list(&s).is_empty(), "{:?}", f.body_list(&s));
+}
+
+#[test]
+fn touched_ring_is_suggested_and_checked() {
+    let (s, ring, sk, profiles) = ring_state(DVec2::new(5.0, 12.0), DVec2::new(15.0, 18.0));
+    let sp = spec(
+        sk,
+        profiles,
+        30.0,
+        through(BodyOp::NewBody, Participants::default()),
+    );
+    assert_eq!(suggest_op(&s, &sp, None), BodyOp::Join);
+    let f = planora_app::extrude_dialog::ExtrudeForm::new_create(&s, sk, None);
+    assert_eq!(f.op(), BodyOp::Join);
+    assert_eq!(f.body_list(&s), vec![(ring, true)]);
+}

@@ -877,8 +877,23 @@ impl Document {
         f: impl FnOnce(&mut FeatureKind),
         formulas: Formulas,
     ) -> Result<crate::RecomputeReport, FeatureError> {
+        self.update_with_formulas_repicked(id, f, formulas, &[])
+    }
+
+    /// Wie [`Document::update_with_formulas`]; dazu hat der Nutzer in diesem Bearbeiten die
+    /// Körperbezüge `repicked` ausdrücklich gewählt (Auswahlliste, Häkchen), auch wenn es derselbe
+    /// Platz wie vorher ist. Deren gemerkte Kennung (Spec §6.1) entfällt: Ein Bezug, dessen Körper
+    /// „nicht mehr vorhanden“ war, meint danach den Körper, der heute an diesem Platz liegt. Nur
+    /// eine ausdrückliche Wahl ersetzt den Eintrag, nie ein bloßes Übernehmen.
+    pub fn update_with_formulas_repicked(
+        &mut self,
+        id: FeatureId,
+        f: impl FnOnce(&mut FeatureKind),
+        formulas: Formulas,
+        repicked: &[crate::model::BodyRef],
+    ) -> Result<crate::RecomputeReport, FeatureError> {
         let (idx, kind) = self.updated_kind(id, f)?;
         check_keys(&kind, &formulas)?;
-        self.commit_update(idx, kind, formulas)
+        self.commit_update(idx, kind, formulas, repicked)
     }
 }

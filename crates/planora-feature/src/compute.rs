@@ -408,10 +408,13 @@ fn compute_unchecked(
             taper,
             options,
         } => {
-            // Ohne Optionen der alte Weg (bitgleich); mit Optionen oder mit Flächen bzw. Kurven
-            // als Profil (`sketch` ist dann ggf. ein Körper-Feature) baut `extrude_build` die
+            // Ohne Optionen mit positiver Höhe der alte Weg (bitgleich); mit Optionen, mit
+            // Flächen bzw. Kurven als Profil (`sketch` ist dann ggf. ein Körper-Feature) oder mit
+            // negativer Höhe (umgekehrte Richtung, Spec §4.4) baut `extrude_build` die
             // Werkzeugkörper (Start, Richtung, Abstand und Konus je Seite, Dünn).
-            if options.is_some() || matches!(profiles, ProfileSel::Faces(_) | ProfileSel::Curves(_))
+            if options.is_some()
+                || *height < 0.0
+                || matches!(profiles, ProfileSel::Faces(_) | ProfileSel::Curves(_))
             {
                 let tools = crate::extrude_build::tools(doc, kernel, id, &feature.kind, visible)?;
                 // Neuer Körper: die Werkzeuge selbst; sonst mit den beteiligten Körpern

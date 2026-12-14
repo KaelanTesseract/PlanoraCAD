@@ -522,3 +522,232 @@ fn extend_mode_is_stored_and_both_modes_compute_same_for_planes() {
     assert_eq!(ranges[0], ranges[1]);
     assert!(close(ranges[0].1, 12.0));
 }
+
+// ---------------------------------------------------------------------------------------------
+// Abschluss-Fixwelle C2, M1, M2
+// ---------------------------------------------------------------------------------------------
+
+/// Ebene `angle` Grad um die x-Achse geneigt (steigt mit y um `tan(angle)`), durch `through`.
+fn tilted_plane(d: &mut Document, angle: f64, through: DVec3) -> (FeatureId, Frame) {
+    let a = d
+        .add_feature(
+            "Ebene 1",
+            FeatureKind::Plane(PlaneFeature {
+                def: PlaneDef::Angle {
+                    axis: AxisRef::Standard(StdAxis::X),
+                    angle,
+                },
+            }),
+        )
+        .unwrap();
+    let fa = d.plane_frame(a).unwrap();
+    let dist = (through - fa.origin).dot(fa.z);
+    let p = d
+        .add_feature(
+            "Ebene 2",
+            FeatureKind::Plane(PlaneFeature {
+                def: PlaneDef::Offset {
+                    base: PlaneBase::Plane(a),
+                    distance: dist,
+                },
+            }),
+        )
+        .unwrap();
+    (p, d.plane_frame(p).unwrap())
+}
+
+fn sketch_feature(d: &mut Document, sk: Sketch) -> (FeatureId, Vec<planora_sketch::ProfileRef>) {
+    let refs = sk.profiles().refs;
+    let s = d
+        .add_feature(
+            "Skizze 1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    (s, refs)
+}
+
+/// Höchster Punkt des Körpers (genaue Hülle; NURBS-Kanten über Kurvenpunkte).
+fn top_z(s: &Solid) -> f64 {
+    planora_kernel::bounds::exact_bounds(s, &[], &Tolerance::default())
+        .unwrap()
+        .max
+        .z
+}
+
+/// Großer Bogen (R = 200, 206°, durch eine Sehne geschlossen) bis zu einer um 80° geneigten
+/// Ebene: Der höchste Punkt des Bogens (y = R) liegt zwischen zwei Abtastpunkten; das Werkzeug
+/// muss trotzdem bis in die Ebene reichen.
+#[test]
+fn large_arc_to_steep_plane_reaches_the_plane() {
+    let r = 200.0;
+    let mut d = Document::new();
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    let at = |deg: f64| DVec2::new(r * deg.to_radians().cos(), r * deg.to_radians().sin());
+    let c = sk.add_point(0.0, 0.0).unwrap();
+    let (a, b) = (at(-13.0), at(193.0));
+    let pa = sk.add_point(a.x, a.y).unwrap();
+    let pb = sk.add_point(b.x, b.y).unwrap();
+    sk.add_arc(c, pa, pb).unwrap();
+    sk.add_line(pb, pa).unwrap();
+    let (s, refs) = sketch_feature(&mut d, sk);
+    let z0 = 300.0;
+    let (p, fp) = tilted_plane(&mut d, 80.0, DVec3::new(0.0, 0.0, z0));
+    let e = extrude(
+        &mut d,
+        s,
+        refs,
+        to_object(ExtentTarget::Base(PlaneBase::Plane(p)), 0.0),
+    );
+    let body = body_of(&d, e);
+    assert_no_flat_top(body);
+    let want = z0 + r * 80f64.to_radians().tan();
+    let got = top_z(body);
+    assert!(
+        (got - want).abs() < 1e-3,
+        "höchster Punkt {got} statt {want}"
+    );
+    // Nichts ragt über die Zielebene hinaus.
+    let side = (DVec3::ZERO - fp.origin).dot(fp.z).signum();
+    for (_, v) in body.vertices.iter() {
+        assert!(
+            (v.point - fp.origin).dot(fp.z) * side > -1e-6,
+            "{:?}",
+            v.point
+        );
+    }
+}
+
+/// Großer Spline (Bogen aus Kontrollpunkten, × 100) bis zu einer um 89° geneigten Ebene: Die
+/// obere Schranke kommt aus den Kontrollpunkten, das Werkzeug reicht bis in die Ebene.
+#[test]
+fn large_spline_to_steep_plane_reaches_the_plane() {
+    let k = 100.0;
+    let mut d = Document::new();
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    let p: Vec<_> = [
+        (0.0, 0.0),
+        (2.0, 5.0),
+        (5.0, 7.0),
+        (9.0, 6.0),
+        (12.0, 3.0),
+        (14.0, 0.0),
+    ]
+    .iter()
+    .map(|&(x, y)| sk.add_point(x * k, y * k).unwrap())
+    .collect();
+    let curve = sk.add_control_spline(&p, 3).unwrap();
+    sk.add_line(p[5], p[0]).unwrap();
+    // Höchster Punkt der Kurve, dicht abgetastet.
+    let (lo, hi) = sk.curve_domain(curve).unwrap();
+    let n = 200_000;
+    let ymax = (0..=n)
+        .map(|i| {
+            sk.curve_eval(curve, lo + (hi - lo) * i as f64 / n as f64)
+                .unwrap()
+                .y
+        })
+        .fold(f64::MIN, f64::max);
+    let (s, refs) = sketch_feature(&mut d, sk);
+    let z0 = 100.0;
+    let (pl, _) = tilted_plane(&mut d, 89.0, DVec3::new(0.0, 0.0, z0));
+    let e = extrude(
+        &mut d,
+        s,
+        refs,
+        to_object(ExtentTarget::Base(PlaneBase::Plane(pl)), 0.0),
+    );
+    let want = z0 + ymax * 89f64.to_radians().tan();
+    let body = body_of(&d, e);
+    assert_no_flat_top(body);
+    // Das feine Netz reicht bis an den höchsten Punkt der Schnittkurve (die genaue Hülle tastet
+    // NURBS-Kanten nur ab und taugt hier nicht als Maß).
+    let options = planora_mesh::TessellationOptions {
+        chord_tolerance: 0.2,
+    };
+    let mesh = planora_mesh::tessellate(body, &options).unwrap();
+    let got = mesh.positions.iter().map(|p| p.z).fold(f64::MIN, f64::max);
+    assert!(got > want - 2.0, "höchster Punkt {got} statt {want}");
+}
+
+/// Ein zu kurzes Werkzeug ließe neben der geneigten Zielfläche einen Rest seines ebenen Deckels
+/// (Normale ±z) stehen; außer dem Boden darf es keine solche Fläche geben.
+fn assert_no_flat_top(body: &Solid) {
+    for (_, f) in body.faces.iter() {
+        let role = f.tag.as_ref().map(|t| t.role.clone()).unwrap_or_default();
+        if let planora_kernel::Surface::Plane { frame } = &f.surface
+            && role != "Boden"
+        {
+            assert!(
+                frame.z.z.abs() < 1.0 - 1e-9,
+                "ebene Fläche „{role}“ quer zur Richtung bei z = {}",
+                frame.origin.z
+            );
+        }
+    }
+}
+
+#[test]
+fn tilted_plane_behind_start_is_error() {
+    let (mut d, s, refs) = base();
+    let (p, _) = tilted_plane(&mut d, 30.0, DVec3::new(0.0, 0.0, -50.0));
+    let e = extrude(
+        &mut d,
+        s,
+        refs,
+        to_object(ExtentTarget::Base(PlaneBase::Plane(p)), 0.0),
+    );
+    assert_error(&d, e, &tr!("extrude-target-behind"));
+}
+
+/// Konus 20° und Ziel 60° geneigt (k = tan 20° · tan 60° ≈ 0,63): eigener, benannter Grund.
+#[test]
+fn taper_and_steep_target_is_named_error() {
+    let (mut d, s, refs) = base();
+    let (p, _) = tilted_plane(&mut d, 60.0, DVec3::new(0.0, 0.0, 10.0));
+    let e = d
+        .add_feature(
+            "Extrusion 1",
+            FeatureKind::Extrude {
+                sketch: s,
+                profiles: ProfileSel::Refs(refs),
+                height: 10.0,
+                taper: 20.0,
+                options: Some(Box::new(to_object(
+                    ExtentTarget::Base(PlaneBase::Plane(p)),
+                    0.0,
+                ))),
+            },
+        )
+        .unwrap();
+    assert_error(&d, e, &tr!("extrude-target-too-steep"));
+}
+
+/// „Alle“ nimmt die genaue Hülle: Durch eine Kugel (oben bei z = 50) endet das Werkzeug genau
+/// 1 mm über ihr, nicht am Netz.
+#[test]
+fn all_uses_exact_bounds_of_curved_bodies() {
+    let (mut d, s, refs) = base();
+    d.add_feature(
+        "Kugel 1",
+        FeatureKind::Sphere {
+            radius: 20.0,
+            origin: DVec3::new(5.0, 10.0, 30.0),
+        },
+    )
+    .unwrap();
+    let o = ExtrudeOptions {
+        extent: Extent::All { flip: false },
+        ..Default::default()
+    };
+    let e = extrude(&mut d, s, refs, o);
+    let (lo, hi) = z_range(body_of(&d, e));
+    assert!(close(lo, 0.0), "{lo}");
+    assert!((hi - 51.0).abs() < 1e-9, "{hi}");
+}

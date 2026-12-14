@@ -8,7 +8,7 @@ use crate::formulas::{
     same_values,
 };
 use crate::model::{
-    CopySource, CopyTarget, Document, FeatureId, FeatureKind, FeatureStatus, ProfileSel,
+    BodyRef, CopySource, CopyTarget, Document, FeatureId, FeatureKind, FeatureStatus, ProfileSel,
     SketchFeature, SketchPlane,
 };
 use crate::recompute::RecomputeReport;
@@ -50,7 +50,7 @@ impl Document {
             .filter(|(k, _)| keys.contains(k) && same_fields(&old.kind, &kind, **k))
             .map(|(k, t)| (*k, t.clone()))
             .collect();
-        self.commit_update(idx, kind, formulas)
+        self.commit_update(idx, kind, formulas, &[])
     }
 
     /// Wendet `f` auf eine Kopie der Art an und prüft Variante und Verweise.
@@ -73,11 +73,17 @@ impl Document {
     /// Prüft die Formeln des Kandidaten streng (P3) und übernimmt erst dann Art und Formeln:
     /// neue Version, eine Änderung, Neuberechnung. Bei Skizzen entfallen vorher die Formeln an
     /// Abhängigkeiten, die keine haben können.
+    ///
+    /// `repicked`: Körperbezüge, die der Nutzer in diesem Bearbeiten ausdrücklich gewählt hat
+    /// (auch denselben Platz wie vorher). Ihre gemerkte Kennung (Spec §6.1) entfällt, der Bezug
+    /// meint ab jetzt den Körper, der heute dort liegt, und wird nach der Rechnung neu gemerkt.
+    /// Alle übrigen Einträge bleiben (nie pauschal verwerfen, sonst still ein anderer Körper).
     pub(crate) fn commit_update(
         &mut self,
         idx: usize,
         mut kind: FeatureKind,
         formulas: Formulas,
+        repicked: &[BodyRef],
     ) -> Result<RecomputeReport, FeatureError> {
         prune_sketch(&mut kind);
         let f = &self.features[idx];
@@ -95,7 +101,11 @@ impl Document {
             self.pin_body_keys_before_edit(idx);
         }
         let version = self.bump();
+        let refs = crate::timeline::body_refs(&kind);
         let feature = &mut self.features[idx];
+        feature
+            .body_keys
+            .retain(|(r, _)| !(repicked.contains(r) && refs.contains(r)));
         feature.kind = kind;
         feature.formulas = formulas;
         feature.version = version;
@@ -144,7 +154,7 @@ impl Document {
         self.check_references(&kind, idx)?;
         // Die Formeln der Skizzenmaße stehen in der Art; Feldformeln bleiben wie sie sind.
         let formulas = self.features[idx].formulas.clone();
-        self.commit_update(idx, kind, formulas).map(|_| ())
+        self.commit_update(idx, kind, formulas, &[]).map(|_| ())
     }
 
     /// Setzt alle Texte aller Skizzen mit `shaper` neu (Spec G4): nach dem Laden, sobald die

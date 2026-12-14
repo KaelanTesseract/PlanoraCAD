@@ -658,3 +658,109 @@ fn thin_spline_chain() {
         assert_volume(body_of(&d, e), len * 2.0 * 10.0, 2e-2);
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Abschluss-Fixwelle C1: Extrusionen, die Körper lesen, rechnen nach deren Änderung neu
+// ---------------------------------------------------------------------------------------------
+
+/// Quader 10 × 20 × 10, verschoben um z + 20, Extrusion 5 mm aus der Deckfläche (Neuer Körper);
+/// danach das Verschieben auf z + 100 geändert: Die Extrusion folgt der Fläche.
+#[test]
+fn face_profile_follows_later_changed_body() {
+    let mut d = Document::new();
+    let cube = d
+        .add_feature(
+            "Quader 1",
+            FeatureKind::Box {
+                size: DVec3::new(10.0, 20.0, 10.0),
+                origin: DVec3::ZERO,
+            },
+        )
+        .unwrap();
+    let m = d
+        .add_feature(
+            "Verschieben 1",
+            FeatureKind::Move {
+                body: BodyRef {
+                    feature: cube,
+                    index: 0,
+                },
+                delta: DVec3::new(0.0, 0.0, 20.0),
+            },
+        )
+        .unwrap();
+    let face = FaceRef {
+        origin: cube.0,
+        role: "Deckel".into(),
+        hint: DVec3::new(5.0, 10.0, 30.0),
+    };
+    let e = extrude_faces(&mut d, vec![face], 5.0);
+    assert_range(body_of(&d, e), |p| p.z, 30.0, 35.0);
+    d.update(m, |k| {
+        if let FeatureKind::Move { delta, .. } = k {
+            *delta = DVec3::new(0.0, 0.0, 100.0);
+        }
+    })
+    .unwrap();
+    assert_ok(&d, e);
+    assert_range(body_of(&d, e), |p| p.z, 110.0, 115.0);
+}
+
+/// „Alle“ (Neuer Körper) durch einen Quader bis z = 30; wird der Quader danach bis z = 80
+/// vergrößert, reicht die Extrusion bis knapp darüber.
+#[test]
+fn extent_all_follows_grown_body() {
+    let mut d = Document::new();
+    let cube = d
+        .add_feature(
+            "Quader 1",
+            FeatureKind::Box {
+                size: DVec3::new(40.0, 40.0, 25.0),
+                origin: DVec3::new(-15.0, -15.0, 5.0),
+            },
+        )
+        .unwrap();
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    sk.add_rectangle(DVec2::new(0.0, 0.0), DVec2::new(10.0, 20.0))
+        .unwrap();
+    let refs = sk.profiles().refs;
+    let s = d
+        .add_feature(
+            "Skizze 1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let e = d
+        .add_feature(
+            "Extrusion 1",
+            FeatureKind::Extrude {
+                sketch: s,
+                profiles: ProfileSel::Refs(refs),
+                height: 10.0,
+                taper: 0.0,
+                options: Some(Box::new(ExtrudeOptions {
+                    extent: Extent::All { flip: false },
+                    ..Default::default()
+                })),
+            },
+        )
+        .unwrap();
+    let (_, hi) = range(body_of(&d, e), |p| p.z);
+    assert!(hi > 30.0 && hi <= 31.0 + 1e-9, "{hi}");
+    d.update(cube, |k| {
+        if let FeatureKind::Box { size, .. } = k {
+            size.z = 75.0;
+        }
+    })
+    .unwrap();
+    assert_ok(&d, e);
+    let (lo, hi) = range(body_of(&d, e), |p| p.z);
+    assert!(close(lo, 0.0, 1e-6), "{lo}");
+    assert!(hi > 80.0 && hi <= 81.0 + 1e-9, "{hi}");
+}

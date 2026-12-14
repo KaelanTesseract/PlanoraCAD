@@ -46,6 +46,10 @@ pub struct FeatureDialog {
     profiles: ProfileChoice,
     /// Bei einer Extrusion zeigt sich das Fenster „Extrudieren“ ([`ExtrudeForm`], TP 5a).
     extrude: Option<Box<ExtrudeForm>>,
+    /// Körper, die der Nutzer in diesem Dialog ausdrücklich gewählt hat (auch denselben Platz wie
+    /// vorher): Beim Übernehmen entfällt deren gemerkte Kennung (Spec §6.1), ein Bezug „nicht
+    /// mehr vorhanden“ meint danach den Körper an diesem Platz.
+    repicked: Vec<BodyRef>,
 }
 
 /// Profilwahl des Dialogs: anfangs die Flächen, die die gespeicherten Verweise heute treffen.
@@ -328,6 +332,7 @@ impl FeatureDialog {
             unit: current_unit(),
             profiles: ProfileChoice::of(state, &f.kind),
             extrude: ExtrudeForm::edit(state, id).map(Box::new),
+            repicked: Vec::new(),
         })
     }
 
@@ -583,6 +588,18 @@ impl FeatureDialog {
         }
     }
 
+    /// Wählt bei einer Booleschen Operation das Ziel (`tool == false`) bzw. das Werkzeug
+    /// ausdrücklich (wie die Auswahlliste), auch denselben Körper wie vorher.
+    pub fn pick_boolean_body(&mut self, tool: bool, r: BodyRef) {
+        if let FeatureKind::Boolean {
+            target, tool: t, ..
+        } = &mut self.kind
+        {
+            *(if tool { t } else { target }) = r;
+            self.repicked.push(r);
+        }
+    }
+
     /// Operation einer Booleschen Operation.
     pub fn set_boolean_op(&mut self, new: BoolOp) {
         if let FeatureKind::Boolean { op, .. } = &mut self.kind {
@@ -738,10 +755,12 @@ impl FeatureDialog {
         }
         state.end_sketch_for(None).map_err(Msg::Raw)?;
         state.message = None;
-        if let Err(e) = state
-            .document
-            .update_with_formulas(self.id, |k| *k = kind, formulas)
-        {
+        if let Err(e) = state.document.update_with_formulas_repicked(
+            self.id,
+            |k| *k = kind,
+            formulas,
+            &self.repicked,
+        ) {
             return fail(state, crate::msg!("edit-rejected", error = e.to_string()));
         }
         state.refresh();
@@ -930,6 +949,7 @@ impl FeatureDialog {
         let own = state.document.index_of(self.id).unwrap_or(0);
         let choices = self.body_choices(state);
         let (mut switch, mut add, mut face) = (None, false, None);
+        let mut picked = Vec::new();
         match &mut self.kind {
             FeatureKind::Extrude { sketch, .. } => {
                 if sketch_choice(ui, state, own, sketch) {
@@ -980,7 +1000,10 @@ impl FeatureDialog {
                         .selected_text(current)
                         .show_ui(ui, |ui| {
                             for (r, name) in &choices {
-                                ui.selectable_value(slot, *r, name);
+                                // Auch ein Klick auf den bisherigen Körper ist eine Wahl.
+                                if ui.selectable_value(slot, *r, name).clicked() {
+                                    picked.push(*r);
+                                }
                             }
                         });
                 }
@@ -1055,6 +1078,7 @@ impl FeatureDialog {
         if let Some(role) = face {
             self.set_first_face(&role);
         }
+        self.repicked.extend(picked);
     }
 }
 

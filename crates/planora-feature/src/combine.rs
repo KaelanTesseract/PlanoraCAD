@@ -83,6 +83,13 @@ impl Hull {
     }
 }
 
+/// Achsparallele Hülle `(min, max)` des Körpers `s` wie beim Kombinieren ([`Hull::of`]): genau
+/// aus Ecken, Kanten und Flächen-Extrempunkten, nur bei Freiformflächen zusätzlich aus dem Netz.
+/// Für den Grenztyp „Alle“; `None`, wenn sich keine Hülle bilden lässt.
+pub(crate) fn body_bounds(doc: &Document, s: &Solid) -> Option<(DVec3, DVec3)> {
+    Hull::of(doc, &doc.kernel, s).ok().map(|h| (h.lo, h.hi))
+}
+
 /// Stelle der Zeitleiste für eine noch nicht (so) angelegte Extrusion: vor dem Feature
 /// `before`, ohne es am Marker.
 fn end_before(doc: &Document, before: Option<FeatureId>) -> usize {
@@ -130,23 +137,49 @@ pub fn extrude_tool_bounds(
 }
 
 /// Die an der Stelle vor `before` (ohne: am Marker) vorhandenen, nicht verbrauchten Körper,
-/// deren Hülle die Hülle eines Werkzeugkörpers der Extrusion `kind` schneidet oder berührt
-/// (wie die Vorauswahl bei `Participants::Auto`), in der Reihenfolge der Zeitleiste.
+/// die ein Werkzeugkörper der Extrusion `kind` wirklich berührt (Spec §6), in der Reihenfolge
+/// der Zeitleiste: für die Liste der beteiligten Körper und den Vorschlag der Operation.
+///
+/// Geprüft wird wie beim Kombinieren mit `Participants::Auto` (Hülle als Vorfilter, dann
+/// topologisch): bei Ausschneiden, ob das Werkzeug etwas wegnimmt; bei Schnittmenge, ob etwas
+/// gemeinsam ist; sonst (Verbinden, Neuer Körper), ob Körper und Werkzeug zu einem Stück
+/// zusammenhängen (auch Fläche an Fläche). Ein Ring um das Werkzeug, eine L-Form oder ein
+/// Nachbarteil, deren Hülle das Werkzeug nur trifft, zählen nicht.
 pub fn extrude_touched_bodies(
     doc: &Document,
     kind: &FeatureKind,
     before: Option<FeatureId>,
 ) -> Result<Vec<BodyRef>, FeatureError> {
-    let hulls = tool_hulls(doc, kind, before)?;
-    let mut out = Vec::new();
-    for r in doc.visible_at(end_before(doc, before)) {
-        let Some(s) = doc.body(r) else { continue };
-        let h = Hull::of(doc, &doc.kernel, s)?;
-        if hulls.iter().any(|t| t.meets(&h)) {
-            out.push(r);
-        }
-    }
-    Ok(out)
+    let FeatureKind::Extrude { options, .. } = kind else {
+        return Err(FeatureError::InvalidInput(tr!("feature-kind-fixed")));
+    };
+    let op = match options.as_deref().map(|o| o.op) {
+        Some(BodyOp::Cut) => BodyOp::Cut,
+        Some(BodyOp::Intersect) => BodyOp::Intersect,
+        _ => BodyOp::Join,
+    };
+    let visible = doc.visible_at(end_before(doc, before));
+    // Die Herkunft der Werkzeugflächen ist eine Kennung, die kein Feature hat (Probe).
+    let id = before.unwrap_or(FeatureId(u64::MAX));
+    let tools = crate::extrude_build::tools(doc, &doc.kernel, id, kind, &visible)?;
+    let probe = match combine(
+        doc,
+        &doc.kernel,
+        id,
+        op,
+        tools,
+        &Participants::Auto,
+        &visible,
+    ) {
+        Ok(c) => c,
+        // Ausschneiden bzw. Schnittmenge ohne jede Berührung.
+        Err(e) if e == no_target() => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    Ok(visible
+        .into_iter()
+        .filter(|r| probe.participants.contains(r) || probe.absorbed.contains(r))
+        .collect())
 }
 
 /// Ausgang je Kandidat.

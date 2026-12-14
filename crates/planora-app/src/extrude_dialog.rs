@@ -17,7 +17,7 @@ use crate::formula_field::{FormulaField, names_hint, resolve_kept, stored_text};
 use crate::msg::Msg;
 use crate::plane_dialog::{PlaneClick, PlanePick, SlotValue, base_of_click, describe};
 use crate::profile_pick;
-use crate::state::{AppState, ExtrudeSpec, PickFilter, affected_later_steps, suggest_op};
+use crate::state::{AppState, ExtrudeSpec, PickFilter, affected_later_steps, suggest_op_with};
 use planora_feature::planes::{PlaneBase, PointRef, resolve_plane_base};
 use planora_feature::{
     BodyOp, BodyRef, EdgeRef, ExtendMode, Extent, ExtentTarget, ExtrudeDirection2, ExtrudeOptions,
@@ -818,7 +818,8 @@ impl ExtrudeForm {
         Ok(sel)
     }
 
-    /// Alle Körper der Liste „Objekte zum Ausschneiden“ mit Häkchen: die berührten, beim
+    /// Alle Körper der Liste „Objekte zum Ausschneiden“ mit Häkchen: die vom Werkzeug wirklich
+    /// berührten ([`planora_feature::extrude_touched_bodies`], nicht nur über die Hülle), beim
     /// Bearbeiten dazu die gespeicherten. Anfangs angehakt: beim Anlegen die mit dem Auge
     /// eingeblendeten, beim Bearbeiten die gespeicherten.
     ///
@@ -914,12 +915,32 @@ impl ExtrudeForm {
         let Ok(base) = self.base_spec(state) else {
             return;
         };
-        let key = (base.kind(), state.document.model_edit_count());
-        if self.touch.as_ref().is_none_or(|t| t.key != key) {
+        // Berührt wird je nach gewählter Operation geprüft: Ausschneiden und Schnittmenge
+        // brauchen gemeinsames Volumen; sonst zählt auch Fläche an Fläche (Verbinden).
+        let mut probe = base.clone();
+        if self.op_chosen && matches!(self.op, BodyOp::Cut | BodyOp::Intersect) {
+            probe.options.op = self.op;
+        }
+        let key = (probe.kind(), state.document.model_edit_count());
+        // Beim Ziehen am Griff bleiben die berührten Körper vom letzten Stand (die Probe rechnet
+        // Boolesche Operationen), nur der Vorschlag folgt der Richtung; nach dem Loslassen
+        // rechnet das nächste Bild neu (der Schlüssel bleibt bis dahin der alte).
+        let dragging = state
+            .extrude_grip
+            .as_ref()
+            .is_some_and(ExtrudeGrips::dragging);
+        let stale = self.touch.as_ref().is_none_or(|t| t.key != key);
+        if stale
+            && dragging
+            && let Some(t) = self.touch.as_mut()
+        {
+            let touched = t.touched.clone();
+            t.suggestion = suggest_op_with(state, &base, || touched);
+        } else if stale {
             let editing = self.editing();
             let touched = planora_feature::extrude_touched_bodies(&state.document, &key.0, editing)
                 .unwrap_or_default();
-            let suggestion = suggest_op(state, &base, editing);
+            let suggestion = suggest_op_with(state, &base, || touched.clone());
             self.touch = Some(Touch {
                 key,
                 touched,
@@ -1239,9 +1260,18 @@ impl ExtrudeForm {
                     return false;
                 }
                 let id = e.id;
-                state.apply_extrude_edit(id, spec).map(|_| {
-                    state.end_edit_of(id);
-                })
+                // Ausdrücklich angehakte Körper sind eine neue Wahl (Spec §6.1).
+                let repicked: Vec<BodyRef> = self
+                    .overrides
+                    .iter()
+                    .filter(|(_, on)| *on)
+                    .map(|(r, _)| *r)
+                    .collect();
+                state
+                    .apply_extrude_edit_repicked(id, spec, &repicked)
+                    .map(|_| {
+                        state.end_edit_of(id);
+                    })
             }
         };
         match result {

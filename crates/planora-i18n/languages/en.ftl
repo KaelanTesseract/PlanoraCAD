@@ -2428,6 +2428,7 @@ revolve-profile-kind-not-ready = Faces and curves as the profile of a revolve ar
 extrude-target-behind = The object does not lie fully ahead of the profile in the extrude direction
 extrude-target-parallel = The object is parallel to the extrude direction; the extrusion cannot end there
 extrude-target-unsupported = Only planes, planar faces and vertices are computed as ‘To Object’ targets
+extrude-target-too-steep = The taper angle and the tilt of the target are too large; the extrusion cannot reliably reach the target plane
 extrude-all-no-bodies = There is no body in the extrude direction for ‘All’
 extrude-body-untouched = The extrusion does not touch the body ‘{ $name }’; it stays unchanged
 extrude-no-target = The extrusion does not touch any body; Cut and Intersect need at least one

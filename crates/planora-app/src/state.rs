@@ -6825,6 +6825,18 @@ impl AppState {
         id: FeatureId,
         spec: ExtrudeSpec,
     ) -> Result<EditOutcome, String> {
+        self.apply_extrude_edit_repicked(id, spec, &[])
+    }
+
+    /// Wie [`AppState::apply_extrude_edit`]; `repicked` sind die beteiligten Körper, die der
+    /// Nutzer in diesem Bearbeiten ausdrücklich angehakt hat. Deren gemerkte Kennung entfällt
+    /// ([`planora_feature::Document::update_with_formulas_repicked`]).
+    pub fn apply_extrude_edit_repicked(
+        &mut self,
+        id: FeatureId,
+        spec: ExtrudeSpec,
+        repicked: &[BodyRef],
+    ) -> Result<EditOutcome, String> {
         if !matches!(
             self.document.feature(id).map(|f| &f.kind),
             Some(FeatureKind::Extrude { .. })
@@ -6850,9 +6862,9 @@ impl AppState {
             .collect();
         let kind = spec.kind();
         self.message = None;
-        if let Err(e) = self
-            .document
-            .update_with_formulas(id, |k| *k = kind, spec.formulas)
+        if let Err(e) =
+            self.document
+                .update_with_formulas_repicked(id, |k| *k = kind, spec.formulas, repicked)
         {
             return self.fail(tr!("edit-rejected", error = e.to_string()));
         }
@@ -6957,13 +6969,17 @@ pub fn check_extrude(spec: &ExtrudeSpec, tol: f64) -> Result<(), String> {
     if !spec.taper.is_finite() {
         return Err(tr!("feature-what-extrude-taper"));
     }
-    if spec.options.is_default() {
-        // Wie bisher: eine Seite ab der Profilebene, positive Höhe.
-        if !(spec.height.is_finite() && spec.height > tol) {
-            return Err(tr!("state-height-positive"));
-        }
-    } else if !spec.height.is_finite()
+    // Ein negativer Abstand kehrt die Richtung um (Spec §4.4), auch mit Vorgaben allein; nur der
+    // Abstand 0 ist ein Fehler.
+    if !spec.height.is_finite()
         || (spec.options.extent == planora_feature::Extent::Distance && spec.height.abs() <= tol)
+    {
+        return Err(tr!("state-extrude-distance-zero"));
+    }
+    // Ebenso auf Seite 2 (Zwei Seiten, Abstand).
+    if let planora_feature::ExtrudeDirection2::TwoSides(s2) = &spec.options.direction
+        && s2.extent == planora_feature::Extent::Distance
+        && !(s2.distance.is_finite() && s2.distance.abs() > tol)
     {
         return Err(tr!("state-extrude-distance-zero"));
     }
@@ -7047,11 +7063,29 @@ pub struct EditOutcome {
 /// Vorschlag der Operation beim Öffnen (Spec §6, Fusion-Verhalten aus der Praxis): Liegt das
 /// Profil auf einer Körperfläche (Skizze auf einer Fläche oder Flächen als Profil) und geht die
 /// Extrusion eine Seite um einen Abstand ab der Profilebene, entscheidet die Richtung entlang
-/// der Außennormale: heraus Verbinden, hinein Ausschneiden. Sonst Verbinden, wenn die Hülle
-/// des Werkzeugs einen vorhandenen, eingeblendeten Körper schneidet oder berührt, sonst Neuer
-/// Körper. Gerechnet an der Stelle vor der bearbeiteten Extrusion `editing` (ihr eigenes
-/// Ergebnis und alles danach zählt nicht), beim Anlegen (`None`) am Marker.
+/// der Außennormale: heraus Verbinden, hinein Ausschneiden. Sonst Verbinden, wenn das Werkzeug
+/// einen vorhandenen, eingeblendeten Körper wirklich berührt
+/// ([`planora_feature::extrude_touched_bodies`], nicht nur die Hülle), sonst Neuer Körper.
+/// Gerechnet an der Stelle vor der bearbeiteten Extrusion `editing` (ihr eigenes Ergebnis und
+/// alles danach zählt nicht), beim Anlegen (`None`) am Marker.
 pub fn suggest_op(state: &AppState, spec: &ExtrudeSpec, editing: Option<FeatureId>) -> BodyOp {
+    suggest_op_with(state, spec, || {
+        // Berührt im Sinne von Verbinden (auch Fläche an Fläche), unabhängig von der Operation.
+        let mut probe = spec.clone();
+        probe.options.op = BodyOp::NewBody;
+        probe.options.participants = planora_feature::Participants::default();
+        planora_feature::extrude_touched_bodies(&state.document, &probe.kind(), editing)
+            .unwrap_or_default()
+    })
+}
+
+/// Wie [`suggest_op`] mit den schon bekannten berührten Körpern (`touched` wird nur gerufen,
+/// wenn die Richtung allein nicht entscheidet).
+pub fn suggest_op_with(
+    state: &AppState,
+    spec: &ExtrudeSpec,
+    touched: impl FnOnce() -> Vec<BodyRef>,
+) -> BodyOp {
     let doc = &state.document;
     let on_face = match &spec.profiles {
         ProfileSel::Faces(f) => !f.is_empty(),
@@ -7075,9 +7109,10 @@ pub fn suggest_op(state: &AppState, spec: &ExtrudeSpec, editing: Option<FeatureI
             BodyOp::Cut
         };
     }
-    match planora_feature::extrude_touched_bodies(doc, &spec.kind(), editing) {
-        Ok(touched) if touched.iter().any(|r| doc.body_shown(*r)) => BodyOp::Join,
-        _ => BodyOp::NewBody,
+    if touched().iter().any(|r| doc.body_shown(*r)) {
+        BodyOp::Join
+    } else {
+        BodyOp::NewBody
     }
 }
 

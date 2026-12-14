@@ -2411,6 +2411,7 @@ revolve-profile-kind-not-ready = Flächen und Kurven als Profil einer Drehung we
 extrude-target-behind = Das Objekt liegt nicht vollständig in Extrusionsrichtung vor dem Profil
 extrude-target-parallel = Das Objekt liegt parallel zur Extrusionsrichtung; die Extrusion kann dort nicht enden
 extrude-target-unsupported = Als Ziel ‚Auf Objekt‘ werden nur Ebenen, ebene Flächen und Eckpunkte berechnet
+extrude-target-too-steep = Konuswinkel und Neigung des Ziels sind zu groß; die Extrusion kann die Zielebene nicht sicher erreichen
 extrude-all-no-bodies = Für ‚Alle‘ liegt in Extrusionsrichtung kein Körper
 extrude-body-untouched = Die Extrusion berührt den Körper ‚{ $name }‘ nicht; er bleibt unverändert
 extrude-no-target = Die Extrusion berührt keinen Körper; Ausschneiden und Schnittmenge brauchen mindestens einen

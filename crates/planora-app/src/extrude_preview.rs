@@ -361,11 +361,11 @@ fn compute(
         let Some(r) = meshes_of(&real, id, progress)? else {
             return gone();
         };
+        // Bei „Neuer Körper“ spielt die Liste keine Rolle; mit Vorgaben allein (auch bei
+        // negativem Abstand) rechnet das Werkzeug wie eine Extrusion ohne Optionen.
         let mut alone = spec.clone();
         alone.options.op = BodyOp::NewBody;
-        // „Automatisch“ statt der Vorgabe: Mit Vorgaben allein ginge keine negative Höhe
-        // (altes Dateiformat); bei „Neuer Körper“ spielt die Liste keine Rolle.
-        alone.options.participants = Participants::Auto;
+        alone.options.participants = Participants::default();
         let tool = extrude_on_copy(doc, tol, &alone, editing, &cancelled);
         if cancelled() {
             return gone();
