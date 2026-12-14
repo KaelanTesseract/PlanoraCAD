@@ -4436,7 +4436,7 @@ Offen:
 
 ## TP 5a – Extrudieren
 
-Stand: 2026-12-14. Alle Punkte stehen einmal hier; bei Widerspruch zwischen früheren Notizen gilt der Code. Nach „Offen“ folgen die bewussten Abweichungen von Fusion und zuletzt die Liste für den Handtest gegen Fusion.
+Stand: 2026-12-14. Alle Punkte stehen einmal hier; bei Widerspruch zwischen früheren Notizen gilt der Code. Nach „Abweichungen und Lücken“ folgen die bewussten Abweichungen von Fusion und zuletzt die Liste für den Handtest gegen Fusion.
 
 ### Abweichungen und Lücken gegenüber Fusion
 

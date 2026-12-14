@@ -45,6 +45,8 @@ Die Texte stammen aus der Entwicklung und sind entsprechend genau. Viele Abschni
 
 ## Grundkörper und Boolesche Operationen
 
+Hinweis: Der Befehl für Vereinigen, Abziehen und Schneiden heißt jetzt „Kombinieren“. Wo hier noch „Boolesche Operation“ steht, ist derselbe Befehl gemeint.
+
 **Status:** frühe Entwicklung (Fundament, Kernel-Basis, Boolesche Operationen, Skizzen mit Constraint-Solver, Feature-Baum, Speichern mit Projekten und Versionen, Freiformflächen, Rundungen und Fasen, Netz-Austausch, STEP-Export, STEP-Import, Zeichnungen mit Ansichten, Zeichnungsblatt, Stückliste und Positionsnummern, PDF-Ausgabe, Schnittansichten, Rückgängig und Wiederholen, benannte Parameter mit Formeln).
 
 Erste Version: Quader, Zylinder, Kugel, Kegel, Extrusion und Rotation von Skizzen, 3D-Ansicht mit Auswahl, Körper verschieben (Feld „Position“) sowie Boolesche Operationen (Vereinigen, Abziehen, Schneiden) für Körper mit Flächen aus Ebenen, Zylindern, Kegeln, Kugeln und Tori (Stufe A) und für Körper mit Freiformflächen aus Ellipsen und Splines (siehe „Freiformflächen“).
@@ -916,7 +918,7 @@ Offene Punkte stehen in `docs/superpowers/offene-punkte.md` (Abschnitte „Mater
 
 ## Feature-Baum
 
-Alles, was du baust, steht als Liste von Schritten im Dokument: Quader, Skizze, Extrusion, Drehung, Boolesche Operation, Verschiebung. Die Reihenfolge ist die Reihenfolge der Entstehung. Der Feature-Baum links zeigt eine Zeile je Körper (mit Auge und Farbquadrat), dazu die Ordner Skizzen, Zeichnungen und Ursprung; alle Schritte stehen in der Zeitleiste unten.
+Alles, was du baust, steht als Liste von Schritten im Dokument: Quader, Skizze, Extrusion, Drehung, Kombinieren, Verschiebung. Die Reihenfolge ist die Reihenfolge der Entstehung. Der Feature-Baum links zeigt eine Zeile je Körper (mit Auge und Farbquadrat), dazu die Ordner Skizzen, Zeichnungen und Ursprung; alle Schritte stehen in der Zeitleiste unten.
 
 **Was geht**
 - Zeitleiste: Jeder Schritt baut auf den früheren auf. Ein Schritt kann mit Rechtsklick umbenannt, bearbeitet oder gelöscht werden.
@@ -1132,9 +1134,9 @@ Das Programm hat ein neues, ruhigeres Aussehen bekommen: dunkelgraue Flächen, d
 
 **Fase:** Die Fase hat ein eigenes Symbol (eine gerade Schräge). Das Symbol für Verrunden ist unverändert.
 
-**Dialoge:** Alle Fenster, die sich öffnen (zum Beispiel Exportieren, Verrunden, Boolesche Operation, Umbenennen und die Rückfragen), sehen jetzt gleich aus und erscheinen in der Mitte des Fensters.
+**Dialoge:** Alle Fenster, die sich öffnen (zum Beispiel Exportieren, Verrunden, Kombinieren, Umbenennen und die Rückfragen), sehen jetzt gleich aus und erscheinen in der Mitte des Fensters.
 
-- Es gibt drei Breiten: schmal für Rückfragen und Umbenennen, mittel für Körper anlegen, Verrunden und Boolesche Operation, breit für Exportieren, Netz importieren, Neue Zeichnung und Maß bearbeiten.
+- Es gibt drei Breiten: schmal für Rückfragen und Umbenennen, mittel für Körper anlegen, Verrunden und Kombinieren, breit für Exportieren, Netz importieren, Neue Zeichnung und Maß bearbeiten.
 - Oben steht der Titel, rechts ein kleines Kreuz zum Schließen. Kein Kreuz haben die Fragen beim Speichern und Öffnen (zum Beispiel „Änderungen speichern?“, „Speichern unter“, „Dokument gesperrt“), die kleinen Fenster des Fensters „Projekte“ (zum Beispiel „Neuer Ordner“, „Umbenennen“) und im Bereich „Versionen“ („Kommentar ändern“, „Löschen“). Dort schließt du mit den Knöpfen.
 - Die meisten Dialoge lassen sich verschieben, zum Beispiel beim Verrunden, damit du Kanten neben dem Dialog anklicken kannst. Auch am Titel kannst du sie greifen. Die eben genannten Fenster ohne Kreuz bleiben fest in der Mitte. Die Rückfrage beim Löschen im Feature-Baum, in der Maßliste und in der Zeichnungsliste hat dagegen ein Kreuz und lässt sich verschieben.
 - Ein Dialog ist so hoch wie sein Inhalt. Erst wenn der Inhalt nicht ins Fenster passt, lässt er sich innen nach unten rollen; der Titel mit dem Kreuz bleibt dabei oben stehen. Auch bei 800 × 600 bleibt er ganz im Fenster.

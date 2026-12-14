@@ -2753,7 +2753,7 @@ impl AppState {
         )
     }
 
-    /// Legt eine Boolesche Operation `a op b` (Körperindizes) an. Das Ergebnis ersetzt beide
+    /// Legt eine Kombinieren `a op b` (Körperindizes) an. Das Ergebnis ersetzt beide
     /// Körper an der Stelle des vorderen und wird gewählt. Schlägt die Operation fehl, wird das
     /// Feature wieder entfernt: Dokument und Körper bleiben unverändert, die Meldung steht in
     /// `message`.
@@ -2769,7 +2769,7 @@ impl AppState {
             tool: self.bodies[b].source,
             op,
         };
-        // Name nach der Art („Boolesche Operation N“); die Operation zeigen Baum und
+        // Name nach der Art („Kombinieren N“); die Operation zeigen Baum und
         // Eigenschaften.
         let id = self.add_checked(&kind.label(), kind)?;
         self.hover = None;

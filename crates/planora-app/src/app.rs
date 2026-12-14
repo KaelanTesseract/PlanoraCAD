@@ -2846,7 +2846,7 @@ pub fn do_create(ws: &mut Workspace, kind: CreateKind) {
     }
 }
 
-/// Öffnet den Dialog „Boolesche Operation“ mit vorgewählter Operation (Menü und Chips).
+/// Öffnet den Dialog „Kombinieren“ mit vorgewählter Operation (Menü und Chips).
 pub fn open_boolean(ws: &mut Workspace, op: BoolOp) {
     let name = match op {
         BoolOp::Union => "Union",

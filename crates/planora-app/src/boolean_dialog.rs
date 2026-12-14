@@ -4,7 +4,7 @@ use crate::state::AppState;
 use planora_i18n::tr;
 use planora_kernel::boolean::BoolOp;
 
-/// Offener Dialog „Boolesche Operation“: Körper A, Körper B und die Operation.
+/// Offener Dialog „Kombinieren“: Körper A, Körper B und die Operation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BooleanDialog {
     pub a: usize,
