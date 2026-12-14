@@ -15,6 +15,7 @@ pub mod expr;
 mod extent;
 mod extrude_build;
 pub mod extrude_options;
+mod extrude_thin;
 pub mod formulas;
 pub mod georef;
 mod include;

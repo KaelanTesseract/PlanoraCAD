@@ -1,4 +1,5 @@
-//! Werkzeugkörper der Extrusion wie in Fusion (TP 5a, Spec §4.3 bis §4.5): Start, Richtung,
+//! Werkzeugkörper der Extrusion wie in Fusion (TP 5a, Spec §4.1 bis §4.5): Profile aus der
+//! Skizze, aus ebenen Körperflächen oder als dünne Wand aus Skizzenkurven; Start, Richtung,
 //! Abstand und Konuswinkel je Seite. Das Ergebnis sind die Werkzeugkörper als neue Körper (eine
 //! je Profilgruppe); Operation und beteiligte Körper kommen später.
 
@@ -8,12 +9,16 @@ use crate::compute::{
 use crate::error::FeatureError;
 use crate::extent::{SideLength, mirror_plane, side_length, travel_sign};
 use crate::extrude_options::{Extent, ExtrudeDirection2, ExtrudeOptions, ExtrudeStart};
-use crate::model::{BodyRef, FeatureId, FeatureKind};
+use crate::extrude_thin::thin_profiles;
+use crate::model::{BodyRef, FeatureId, FeatureKind, ProfileSel};
 use crate::planes::PlaneBase;
+use crate::refs::{FaceRef, resolve_face};
 use planora_i18n::tr;
-use planora_kernel::{AnalyticKernel, BoolOp, Kernel, Profile, Solid};
-use planora_math::Frame;
-use planora_sketch::model::Sketch;
+use planora_kernel::{
+    AnalyticKernel, BoolOp, Kernel, KernelError, Profile, ProfileLoop, Segment, Solid,
+    planar_face_profile,
+};
+use planora_math::{DVec2, Frame};
 
 /// Eine Hälfte des Werkzeugs: von der Profilebene aus in Richtung `dir` (+1: entlang der
 /// Normalen, −1: dagegen) um `dist` (> 0), mit Konuswinkel `taper` (positiv: der Querschnitt
@@ -28,16 +33,16 @@ struct Arm {
     clip: Option<Frame>,
 }
 
-/// Rahmen des Profils nach dem Start: Profilebene, Versatz oder Ebene eines Objekts. Eine Ebene,
-/// die nicht parallel zur Skizzenebene liegt, ist eine benannte Ablehnung; sonst wandert das
-/// Profil entlang der Normalen in diese Ebene.
+/// Rahmen des Profils nach dem Start: Profilebene `base`, Versatz oder Ebene eines Objekts. Eine
+/// Ebene, die nicht parallel zur Profilebene liegt, ist eine benannte Ablehnung; sonst wandert
+/// das Profil entlang der Normalen in diese Ebene.
 pub(crate) fn profile_frame(
     doc: &crate::model::Document,
-    sk: &Sketch,
+    base: Frame,
     start: &ExtrudeStart,
     visible: &[BodyRef],
 ) -> Result<Frame, FeatureError> {
-    let mut f = *sk.frame();
+    let mut f = base;
     match start {
         ExtrudeStart::ProfilePlane => {}
         ExtrudeStart::Offset(d) => f.origin += f.z * *d,
@@ -62,6 +67,85 @@ pub(crate) fn profile_frame(
 
 fn kernel_err(e: impl std::fmt::Display) -> FeatureError {
     FeatureError::Kernel(e.to_string())
+}
+
+/// Ebene Körperflächen als Profile, alle im Rahmen der ersten Fläche (Normale aus dem Körper
+/// heraus: positiver Abstand geht nach außen). Eine Fläche, die es nicht mehr gibt (Körper
+/// verschwunden oder verbraucht), ist ein Fehler am Feature ([`FeatureError::FaceNotFound`]),
+/// keine Warnung (Spec §6.1). Flächen, die nicht in derselben Ebene mit derselben Außennormale
+/// liegen, sind eine benannte Ablehnung. Jede Fläche ergibt einen eigenen Körper.
+fn face_profiles(
+    doc: &crate::model::Document,
+    faces: &[FaceRef],
+    visible: &[BodyRef],
+) -> Result<(Frame, Vec<Profile>), FeatureError> {
+    let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
+    let tol = &doc.kernel.tolerance;
+    let mut base: Option<Frame> = None;
+    let mut out = Vec::with_capacity(faces.len());
+    for r in faces {
+        let found = resolve_face(&solids, r, tol)?;
+        let (p, f) =
+            planar_face_profile(solids[found.body], found.face, tol).map_err(|e| match e {
+                KernelError::FaceNotPlanar => {
+                    FeatureError::InvalidInput(tr!("extrude-face-not-planar"))
+                }
+                e => kernel_err(e),
+            })?;
+        let Some(b) = base else {
+            base = Some(f);
+            out.push(p);
+            continue;
+        };
+        let same_plane =
+            f.z.dot(b.z) >= 1.0 - 1e-9 && (f.origin - b.origin).dot(b.z).abs() <= tol.linear;
+        if !same_plane {
+            return Err(FeatureError::InvalidInput(tr!(
+                "extrude-profiles-not-coplanar"
+            )));
+        }
+        out.push(transfer_profile(&p, &f, &b)?);
+    }
+    let base = base.ok_or_else(|| FeatureError::InvalidInput(tr!("feature-profile-lost")))?;
+    Ok((base, out))
+}
+
+/// Profil `p` aus dem Rahmen `from` in den Rahmen `to` derselben Ebene (gleiche Normale).
+fn transfer_profile(p: &Profile, from: &Frame, to: &Frame) -> Result<Profile, FeatureError> {
+    let map = |q: DVec2| {
+        let l = to.to_local(from.point_2d(q));
+        DVec2::new(l.x, l.y)
+    };
+    let lp = |l: &ProfileLoop| -> Result<ProfileLoop, FeatureError> {
+        let segments = l
+            .segments
+            .iter()
+            .map(|s| {
+                Ok(match s {
+                    Segment::Line { to } => Segment::Line { to: map(*to) },
+                    Segment::Arc { center, sweep } => Segment::Arc {
+                        center: map(*center),
+                        sweep: *sweep,
+                    },
+                    Segment::Nurbs { curve } => Segment::Nurbs {
+                        curve: std::sync::Arc::new(
+                            curve
+                                .transformed(|q| map(DVec2::new(q.x, q.y)).extend(0.0))
+                                .map_err(kernel_err)?,
+                        ),
+                    },
+                })
+            })
+            .collect::<Result<Vec<_>, FeatureError>>()?;
+        Ok(ProfileLoop {
+            start: map(l.start),
+            segments,
+        })
+    };
+    Ok(Profile {
+        outer: lp(&p.outer)?,
+        holes: p.holes.iter().map(lp).collect::<Result<_, _>>()?,
+    })
 }
 
 /// Baut eine Hälfte; mit Schnittebene wird sie dort abgeschnitten.
@@ -309,20 +393,25 @@ pub(crate) fn tools(
     };
     let default = ExtrudeOptions::default();
     let options = options.as_deref().unwrap_or(&default);
-    if options.thin.is_some() {
-        return Err(FeatureError::InvalidInput(tr!("extrude-thin-not-ready")));
-    }
-    if matches!(
-        profiles,
-        crate::model::ProfileSel::Faces(_) | crate::model::ProfileSel::Curves(_)
-    ) {
-        return Err(FeatureError::InvalidInput(tr!(
-            "extrude-profile-kind-not-ready"
-        )));
-    }
-    let sk = input_sketch(doc, *sketch)?;
-    let frame = profile_frame(doc, sk, &options.start, visible)?;
-    let profiles = selected_profiles(sk, profiles)?;
+    let (base, profiles) = match (profiles, &options.thin) {
+        (ProfileSel::Curves(curves), Some(thin)) => {
+            let sk = input_sketch(doc, *sketch)?;
+            (*sk.frame(), thin_profiles(sk, curves, thin)?)
+        }
+        (ProfileSel::Curves(_), None) => {
+            return Err(FeatureError::InvalidInput(tr!("extrude-curves-need-thin")));
+        }
+        // Dünn nimmt nur Kurven (die Wand entsteht aus dem Versatz von Skizzenkurven).
+        (_, Some(_)) => {
+            return Err(FeatureError::InvalidInput(tr!("extrude-thin-needs-curves")));
+        }
+        (ProfileSel::Faces(faces), None) => face_profiles(doc, faces, visible)?,
+        (sel, None) => {
+            let sk = input_sketch(doc, *sketch)?;
+            (*sk.frame(), selected_profiles(sk, sel)?)
+        }
+    };
+    let frame = profile_frame(doc, base, &options.start, visible)?;
     let arms = arms(doc, &frame, *height, *taper, options, visible, &profiles)?;
     let opposite = arms.len() == 2
         && arms[0].dir != arms[1].dir

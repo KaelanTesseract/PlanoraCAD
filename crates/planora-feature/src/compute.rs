@@ -399,18 +399,13 @@ fn compute_unchecked(
             taper,
             options,
         } => {
-            // Ohne Optionen der alte Weg (bitgleich); mit Optionen baut `extrude_build` die
-            // Werkzeugkörper (Start, Richtung, Abstand und Konus je Seite).
-            if options.is_some() {
+            // Ohne Optionen der alte Weg (bitgleich); mit Optionen oder mit Flächen bzw. Kurven
+            // als Profil (`sketch` ist dann ggf. ein Körper-Feature) baut `extrude_build` die
+            // Werkzeugkörper (Start, Richtung, Abstand und Konus je Seite, Dünn).
+            if options.is_some() || matches!(profiles, ProfileSel::Faces(_) | ProfileSel::Curves(_))
+            {
                 let bodies = crate::extrude_build::tools(doc, kernel, id, &feature.kind, visible)?;
                 return Ok(Computed::bodies(bodies));
-            }
-            // Vorläufig (Task 5 ersetzt das): Flächen und Kurven als Profil rechnet noch nichts;
-            // die Prüfung steht vor der Skizze, weil `sketch` dann ein Körper-Feature ist.
-            if matches!(profiles, ProfileSel::Faces(_) | ProfileSel::Curves(_)) {
-                return Err(FeatureError::InvalidInput(tr!(
-                    "extrude-profile-kind-not-ready"
-                )));
             }
             let sk = input_sketch(doc, *sketch)?;
             let mut bodies = Vec::new();
@@ -807,9 +802,10 @@ pub(crate) fn selected_profiles(
             }
             Err(no_profile(&extracted, *n))
         }
-        // Vorläufig (Task 5): noch nicht berechenbar.
+        // Die Extrusion rechnet Flächen und Kurven in `extrude_build`; hierher kommt damit nur
+        // noch die Drehung, die beides erst mit TP 5b kann.
         ProfileSel::Faces(_) | ProfileSel::Curves(_) => Err(FeatureError::InvalidInput(tr!(
-            "extrude-profile-kind-not-ready"
+            "revolve-profile-kind-not-ready"
         ))),
     }
 }

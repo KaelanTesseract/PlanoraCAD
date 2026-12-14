@@ -50,6 +50,8 @@ mod extrude_directions;
 mod extrude_extent;
 #[path = "extrude_model.rs"]
 mod extrude_model;
+#[path = "extrude_profiles.rs"]
+mod extrude_profiles;
 #[path = "extrude_taper.rs"]
 mod extrude_taper;
 #[path = "feature_speaks_english.rs"]
