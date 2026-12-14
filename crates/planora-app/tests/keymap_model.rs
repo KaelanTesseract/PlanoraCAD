@@ -241,12 +241,35 @@ fn bottom_button(ctx: &egui::Context, label: &str) -> Rect {
         .1
 }
 
-/// Ist `d` das Fenster „Extrudieren“ zur Skizze aus [`sketch_ws`] mit ihrem einzigen Profil
-/// (dem Rechteck) vorgewählt?
-fn assert_extrude(d: &Option<CreateDialog>, sk: FeatureId) {
+/// Ist `d` das Fenster „Extrudieren“ zur Skizze aus [`sketch_ws`] mit den Vorgaben: einziges
+/// Profil (das Rechteck) gewählt, Abstand 10 mm, Konus 0°, alle übrigen Optionen wie
+/// vorgegeben (Eine Seite, Neuer Körper), keine Formeln.
+fn assert_extrude(d: &Option<CreateDialog>, state: &AppState, sk: FeatureId) {
     let d = d.as_ref().expect("Fenster „Extrudieren“ offen");
-    assert!(matches!(d, CreateDialog::Extrude(_)), "{d:?}");
+    let CreateDialog::Extrude(form) = d else {
+        panic!("kein Fenster „Extrudieren“: {d:?}");
+    };
     assert_eq!(d.profile_choice(), Some((sk, &[0usize][..])));
+    let expected = planora_app::state::ExtrudeSpec {
+        sketch: sk,
+        profiles: planora_feature::ProfileSel::Refs(vec![
+            state.document.sketch_of(sk).unwrap().profiles().refs[0].clone(),
+        ]),
+        height: 10.0,
+        taper: 0.0,
+        options: planora_feature::extrude_options::ExtrudeOptions::default(),
+        formulas: Default::default(),
+    };
+    let mut spec = form.spec(state).expect("Eingaben vollständig");
+    // Die Operation folgt dem Vorschlag (trifft das Profil einen Körper: Verbinden).
+    assert_eq!(
+        spec.options.op,
+        planora_app::state::suggest_op(state, &spec, None)
+    );
+    spec.options.op = expected.options.op;
+    spec.options.participants = expected.options.participants.clone();
+    assert_eq!(spec, expected);
+    assert!(!form.is_thin());
 }
 
 /// Eine Skizze mit Rechteck (geschlossenes Profil), im Baum gewählt.
@@ -412,7 +435,7 @@ fn each_model_key_runs_its_command() {
     let (mut twin, _) = sketch_ws();
     commands::run_action(&mut twin, Action::ExtrudeSketch);
     assert_eq!(by_key, twin.active_tab().dialog);
-    assert_extrude(&by_key, sk);
+    assert_extrude(&by_key, &rig.ws().active_tab().state, sk);
 
     // F: wie „Bearbeiten → Verrunden …“.
     let (w, _) = box_ws();
@@ -603,7 +626,8 @@ fn space_repeats_the_last_command_via_menu_and_via_key() {
     // Die Leertaste startet Extrudieren wieder wie das Menü (ohne gewählte Skizze: die letzte).
     rig.st().selected_feature = None;
     rig.press(Key::Space, NONE);
-    assert_extrude(&rig.ws().active_tab().dialog, sk);
+    let tab = rig.ws().active_tab();
+    assert_extrude(&tab.dialog, &tab.state, sk);
 
     // Über den Menüweg (`run_action`, wie „Bearbeiten → Verrunden …“).
     let (w, _) = box_ws();
@@ -722,7 +746,8 @@ fn space_after_clicking_a_history_step_repeats_and_does_not_press_the_marker() {
         !rig.left_over,
         "Leertaste vor dem Marker verbraucht (kein Ersatzklick)"
     );
-    assert_extrude(&rig.ws().active_tab().dialog, sk);
+    let tab = rig.ws().active_tab();
+    assert_extrude(&tab.dialog, &tab.state, sk);
     assert_eq!(rig.st().selected_feature, Some(e), "Auswahl unverändert");
 }
 
@@ -887,14 +912,16 @@ fn erzeugen_menu_extrude_is_remembered_and_space_repeats_it() {
     let mut rig = Rig::new(w);
     rig.menu("Erzeugen", &app::CreateKind::Extrusion.label());
     // Der Menüeintrag öffnet das Fenster.
-    assert_extrude(&rig.ws().active_tab().dialog, sk);
+    let tab = rig.ws().active_tab();
+    assert_extrude(&tab.dialog, &tab.state, sk);
     assert_eq!(rig.last(), None, "erst beim Abschluss");
     rig.click_text("Erzeugen");
     assert!(rig.ws().active_tab().dialog.is_none(), "erzeugt");
     assert_eq!(rig.last(), Some(Action::ExtrudeSketch));
     rig.st().selected_feature = None;
     rig.press(Key::Space, NONE);
-    assert_extrude(&rig.ws().active_tab().dialog, sk);
+    let tab = rig.ws().active_tab();
+    assert_extrude(&tab.dialog, &tab.state, sk);
 }
 
 #[test]
@@ -919,7 +946,8 @@ fn tree_context_menu_extrude_is_remembered() {
     rig.st()
         .request_sketch_dialog(planora_app::state::SketchRequest::Extrude(sk));
     rig.settle();
-    assert_extrude(&rig.ws().active_tab().dialog, sk);
+    let tab = rig.ws().active_tab();
+    assert_extrude(&tab.dialog, &tab.state, sk);
     rig.click_text("Erzeugen");
     assert_eq!(rig.last(), Some(Action::ExtrudeSketch));
 }

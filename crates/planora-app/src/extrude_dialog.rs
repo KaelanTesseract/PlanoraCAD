@@ -295,6 +295,9 @@ pub struct ExtrudeForm {
     active: ActiveField,
     /// Zuletzt gesehener Klick im Browser (eine dort gewählte Skizze nimmt alle Profile).
     seen_select: Option<(u64, FeatureId)>,
+    /// Zuletzt gesehene Körperwahl: Nur eine neu getroffene Wahl zählt als Ziel (eine alte
+    /// Wahl von vor dem Umschalten auf „Auf Objekt“ löst keine Meldung aus).
+    seen_body: Option<usize>,
     /// Lage der Fläche, die beim Öffnen als Profil gewählt war (für den Griff).
     face_frame: Option<Frame>,
     touch: Option<Touch>,
@@ -345,6 +348,7 @@ impl ExtrudeForm {
             overrides: Vec::new(),
             active: ActiveField::Profiles,
             seen_select: state.browser_select,
+            seen_body: state.selected_body,
             face_frame: None,
             touch: None,
             frame: None,
@@ -590,6 +594,14 @@ impl ExtrudeForm {
         self.auto
     }
 
+    /// Setzt die Wahl der Skizzenprofile (Indizes in `profiles()` der Skizze).
+    pub fn set_sketch_profiles(&mut self, picked: &[usize]) {
+        if let ProfileInput::Sketch(sel) = &mut self.profiles {
+            *sel = picked.to_vec();
+            self.profiles_changed = true;
+        }
+    }
+
     /// Schaltet Skizzenprofil `i` einzeln um (wie ein Häkchen in der Liste).
     pub fn toggle_sketch_profile(&mut self, i: usize) {
         if let ProfileInput::Sketch(sel) = &mut self.profiles {
@@ -803,17 +815,18 @@ impl ExtrudeForm {
     /// Alle Körper der Liste „Objekte zum Ausschneiden“ mit Häkchen: die berührten, beim
     /// Bearbeiten dazu die gespeicherten. Anfangs angehakt: beim Anlegen die mit dem Auge
     /// eingeblendeten, beim Bearbeiten die gespeicherten.
+    ///
+    /// Beim Bearbeiten stehen die gespeicherten Körper in ihrer Reihenfolge vorn und neu berührte
+    /// hinten: Öffnen und Übernehmen ordnet die Beteiligten (und damit ihre Plätze) nicht um.
     pub fn body_list(&self, state: &AppState) -> Vec<(BodyRef, bool)> {
         let mut list: Vec<BodyRef> = self
-            .touch
+            .editing
             .as_ref()
-            .map(|t| t.touched.clone())
+            .map(|e| e.stored.clone())
             .unwrap_or_default();
-        if let Some(e) = &self.editing {
-            for r in &e.stored {
-                if !list.contains(r) {
-                    list.push(*r);
-                }
+        for r in self.touch.iter().flat_map(|t| &t.touched) {
+            if !list.contains(r) {
+                list.push(*r);
             }
         }
         list.into_iter()
@@ -1026,11 +1039,15 @@ impl ExtrudeForm {
             }
         }
         // Ein ganzer Körper (Browser) ist kein Objekt für „Auf Objekt“ (Ruling 10).
-        if let ActiveField::Target(_) = self.active
-            && state.selected_body.is_some()
-        {
-            state.selected_body = None;
-            self.error = Some(crate::msg!("extrude-target-unsupported"));
+        if state.selected_body != self.seen_body {
+            self.seen_body = state.selected_body;
+            if let ActiveField::Target(_) = self.active
+                && state.selected_body.is_some()
+            {
+                state.selected_body = None;
+                self.seen_body = None;
+                self.error = Some(crate::msg!("extrude-target-unsupported"));
+            }
         }
     }
 

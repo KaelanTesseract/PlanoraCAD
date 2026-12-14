@@ -10,7 +10,10 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2, vec2};
 use planora_app::app::{self, CreateKind, PlanoraApp};
 use planora_app::create_dialog::CreateDialog;
 use planora_app::detach::DIALOG_KEYS;
-use planora_app::extrude_dialog::{DirectionKind, ExtrudeForm, ProfileInput};
+use planora_app::extrude_dialog::{
+    ActiveField, DirectionKind, ExtentKind, ExtrudeForm, ProfileInput, StartKind,
+};
+use planora_app::plane_dialog::PlaneClick;
 use planora_app::state::*;
 use planora_app::workspace::*;
 use planora_app::{fonts, theme};
@@ -820,4 +823,225 @@ fn spec_reads_formulas_only_for_shown_fields() {
         f.spec(&s).unwrap_err().text(),
         planora_i18n::tr!("extrude-pick-start-object")
     );
+}
+
+// ---- Fix-Runde 1 ------------------------------------------------------------------------------
+
+fn edit_form(rig: &mut Rig) -> ExtrudeForm {
+    rig.tab()
+        .feature_dialog
+        .as_ref()
+        .and_then(|d| d.extrude_form())
+        .expect("Fenster „Extrudieren“ (Bearbeiten) offen")
+        .clone()
+}
+
+/// Gespeichert `[b1, b2]`, die Hülle berührt nur `b2`: Öffnen und sofort Übernehmen ändert
+/// Reihenfolge und Plätze der Beteiligten nicht.
+#[test]
+fn edit_keeps_stored_participant_order() {
+    let mut w = ws();
+    let s = &mut w.active_tab_mut().state;
+    let q1 = quader(s, "Quader 1", DVec3::new(0.0, 0.0, -5.0));
+    let q2 = quader(s, "Quader 2", DVec3::new(20.0, 0.0, -5.0));
+    // Nur über dem zweiten Quader.
+    let sk = rect_sketch(s, &[(DVec2::new(22.0, 2.0), DVec2::new(28.0, 6.0))]);
+    let refs = s.document.sketch_of(sk).unwrap().profiles().refs;
+    let b1 = BodyRef {
+        feature: q1,
+        index: 0,
+    };
+    let b2 = BodyRef {
+        feature: q2,
+        index: 0,
+    };
+    let e = s
+        .create_extrude(ExtrudeSpec {
+            sketch: sk,
+            profiles: ProfileSel::Refs(vec![refs[0].clone()]),
+            height: 3.0,
+            taper: 0.0,
+            options: ExtrudeOptions {
+                op: BodyOp::Cut,
+                participants: Participants::Fixed(vec![b1, b2]),
+                ..Default::default()
+            },
+            formulas: Formulas::new(),
+        })
+        .unwrap();
+    w.observe_history(false);
+    let mut rig = Rig::new(w);
+    rig.tab().open_edit(e);
+    let seen = rig.settle();
+    let title = seen
+        .iter()
+        .find(|s| s.text.ends_with("bearbeiten"))
+        .map(|s| s.text.clone())
+        .unwrap_or_else(|| panic!("Titel fehlt: {}", all(&seen)));
+    let form = edit_form(&mut rig);
+    let state = &rig.tab().state;
+    assert_eq!(
+        form.body_list(state),
+        vec![(b1, true), (b2, true)],
+        "gespeicherte zuerst"
+    );
+    let spec = form.spec(state).unwrap();
+    assert_eq!(spec.options.participants, Participants::Fixed(vec![b1, b2]));
+    assert_eq!(affected_later_steps(state, e, &spec), 0);
+    rig.click_text(&title, "Übernehmen");
+    rig.settle();
+    let kind = rig.st().document.feature(e).unwrap().kind.clone();
+    assert_eq!(
+        options(&kind).participants,
+        Participants::Fixed(vec![b1, b2])
+    );
+}
+
+/// Ein Zylinder (gewölbte Mantelfläche) und eine Skizze daneben.
+fn cylinder_ws() -> (
+    Workspace,
+    FeatureId,
+    usize,
+    planora_kernel::Id<planora_kernel::Face>,
+) {
+    let mut w = ws();
+    let s = &mut w.active_tab_mut().state;
+    let c = s
+        .document
+        .add_feature(
+            "Zylinder",
+            FeatureKind::Cylinder {
+                radius: 5.0,
+                height: 20.0,
+                origin: DVec3::new(40.0, 0.0, 0.0),
+            },
+        )
+        .unwrap();
+    s.refresh();
+    let sk = rect_sketch(s, &[(DVec2::new(0.0, 0.0), DVec2::new(10.0, 5.0))]);
+    let body = s.bodies.iter().position(|b| b.source.feature == c).unwrap();
+    let solid = &s.bodies[body].solid;
+    let curved = solid
+        .faces
+        .iter()
+        .map(|(id, _)| id)
+        .find(|id| planora_sketch::plane_of_face(solid, *id).is_none())
+        .expect("Mantelfläche");
+    s.selected_feature = Some(sk);
+    w.observe_history(false);
+    (w, sk, body, curved)
+}
+
+fn face_click(body: usize, face: planora_kernel::Id<planora_kernel::Face>) -> PlaneClick {
+    PlaneClick::View(Pick::Face(planora_render::FaceRef { body, face }))
+}
+
+/// Ruling 10: Eine gewölbte Fläche als Ziel von „Auf Objekt“ wird benannt abgelehnt; als
+/// Startobjekt ebenso („Die Fläche ist nicht eben.“).
+#[test]
+fn curved_face_as_target_or_start_object_is_refused() {
+    let (w, sk, body, curved) = cylinder_ws();
+    let s = &w.active_tab().state;
+    let mut f = ExtrudeForm::new_create(s, sk, None);
+    f.set_extent(0, ExtentKind::ToObject);
+    f.set_active(ActiveField::Target(0));
+    f.take_click(s, face_click(body, curved));
+    let err = f.error().expect("abgelehnt");
+    assert!(err.contains("Als Ziel ‚Auf Objekt‘"), "{err}");
+    assert_eq!(f.active(), ActiveField::Target(0), "Feld bleibt aktiv");
+    assert!(f.spec(s).is_err(), "kein Ziel übernommen");
+
+    let mut f = ExtrudeForm::new_create(s, sk, None);
+    f.set_start(StartKind::Object);
+    f.set_active(ActiveField::StartObject);
+    f.take_click(s, face_click(body, curved));
+    assert_eq!(f.error().as_deref(), Some("Die Fläche ist nicht eben."));
+    assert!(f.spec(s).is_err(), "kein Startobjekt übernommen");
+}
+
+/// Ruling 10: Ein im Browser gewählter ganzer Körper bei aktivem Zielfeld wird abgelehnt; eine
+/// Körperwahl von vor dem Umschalten auf „Auf Objekt“ löst keine Meldung aus.
+#[test]
+fn whole_body_as_target_is_refused_but_old_selection_is_not() {
+    let (w, sk, _, _) = cylinder_ws();
+    let mut rig = Rig::new(w);
+    // Alte Wahl: Körper vor dem Öffnen gewählt.
+    rig.st().selected_feature = Some(sk);
+    rig.press(Key::E);
+    rig.st().selected_body = Some(0);
+    rig.settle();
+    rig.form().set_extent(0, ExtentKind::ToObject);
+    rig.form().set_active(ActiveField::Target(0));
+    rig.settle();
+    assert_eq!(rig.form().error(), None, "alte Wahl zählt nicht");
+    assert_eq!(rig.st().selected_body, Some(0));
+    // Neue Wahl eines ganzen Körpers bei aktivem Zielfeld.
+    rig.st().selected_body = None;
+    rig.settle();
+    rig.st().selected_body = Some(0);
+    rig.settle();
+    let err = rig.form().error().expect("abgelehnt");
+    assert!(err.contains("Als Ziel ‚Auf Objekt‘"), "{err}");
+    assert_eq!(rig.st().selected_body, None, "Wahl verworfen");
+}
+
+/// Die Formeln aller übrigen Felder werden gespeichert, wenn ihr Feld gezeigt wird.
+#[test]
+fn formulas_of_all_fields_are_stored() {
+    let (mut w, sk) = sketch_ws();
+    let s = &mut w.active_tab_mut().state;
+    param(s, "t", "2 mm");
+    let s = &w.active_tab().state;
+    // Zwei Seiten: Abstand 2 und Konus 2, Seite 1 auf eine Ebene mit Versatz, Seite 2 ebenso.
+    let mut f = ExtrudeForm::new_create(s, sk, None);
+    f.set_direction(DirectionKind::TwoSides);
+    f.set_text(FieldKey::Abstand2, "t * 3");
+    f.set_text(FieldKey::Verjuengung2, "2 * 3");
+    let spec = f.spec(s).unwrap();
+    assert_eq!(
+        spec.formulas.get(&FieldKey::Abstand2).map(|t| t.as_str()),
+        Some("t * 3")
+    );
+    assert_eq!(
+        spec.formulas
+            .get(&FieldKey::Verjuengung2)
+            .map(|t| t.as_str()),
+        Some("2 * 3")
+    );
+    for side in 0..2 {
+        f.set_extent(side, ExtentKind::ToObject);
+        f.set_target(
+            side,
+            planora_feature::ExtentTarget::Base(planora_feature::planes::PlaneBase::Standard(
+                StandardPlane::XY,
+            )),
+        );
+    }
+    f.set_text(FieldKey::ZielVersatz, "t + 1");
+    f.set_text(FieldKey::ZielVersatz2, "t + 2");
+    let spec = f.spec(s).unwrap();
+    assert_eq!(
+        spec.formulas
+            .get(&FieldKey::ZielVersatz)
+            .map(|t| t.as_str()),
+        Some("t + 1")
+    );
+    assert_eq!(
+        spec.formulas
+            .get(&FieldKey::ZielVersatz2)
+            .map(|t| t.as_str()),
+        Some("t + 2")
+    );
+    // Dünn: Wandstärke.
+    let mut f = ExtrudeForm::new_create(s, sk, None);
+    f.set_thin(true);
+    f.set_text(FieldKey::Wandstaerke, "t / 2");
+    let spec = f.spec(s).unwrap();
+    assert_eq!(
+        spec.formulas
+            .get(&FieldKey::Wandstaerke)
+            .map(|t| t.as_str()),
+        Some("t / 2")
+    );
+    assert_eq!(spec.options.thin.map(|t| t.thickness), Some(1.0));
 }

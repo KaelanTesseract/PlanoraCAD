@@ -677,6 +677,23 @@ impl FeatureDialog {
     /// Felder ersetzen die des Features (Zahl statt Formel: nur diese Formel entfällt).
     /// Übernommen kehrt der Marker der Bearbeitung zurück (Spec §4.10).
     pub fn apply(&self, state: &mut AppState) -> Result<(), String> {
+        // Eine Extrusion übernimmt das Fenster „Extrudieren“ (mit den Texten der Felder).
+        if let Some(form) = &self.extrude {
+            let mut form = (**form).clone();
+            for n in &self.numbers {
+                if let Some(key) = n.key {
+                    form.set_text(key, &n.text);
+                }
+            }
+            if self.profiles.changed {
+                form.set_sketch_profiles(&self.profiles.picked);
+            }
+            return if form.run(state) {
+                Ok(())
+            } else {
+                Err(form.error().or(state.message.clone()).unwrap_or_default())
+            };
+        }
         self.apply_msg(state).map_err(|m| m.text())?;
         state.end_edit_of(self.id);
         Ok(())
@@ -697,11 +714,9 @@ impl FeatureDialog {
         if let Some(e) = self.profiles.problem() {
             return fail(state, e);
         }
+        // Extrusionen laufen über das Fenster „Extrudieren“ ([`FeatureDialog::apply`]).
         if self.profiles.changed
-            && let FeatureKind::Extrude {
-                sketch, profiles, ..
-            }
-            | FeatureKind::Revolve {
+            && let FeatureKind::Revolve {
                 sketch, profiles, ..
             } = &mut kind
         {
