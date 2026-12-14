@@ -546,7 +546,9 @@ fn negative_distance_with_defaults_reverses_direction() {
     assert!((lo + 5.0).abs() < 1e-9 && hi.abs() < 1e-9, "[{lo}, {hi}]");
 }
 
-/// Negativer Abstand der Seite 1 mit Zwei Seiten: Seite 2 läuft gegen Seite 1 (nach oben).
+/// Negativer Abstand der Seite 1 mit Zwei Seiten: Seite 2 hängt nur an ihrem eigenen Abstand
+/// (Handtest S2, wie in Fusion gemessen) und läuft ebenfalls nach unten; es bleibt die Strecke
+/// zwischen den Enden, z −5..−3.
 #[test]
 fn negative_distance_with_two_sides() {
     let mut s = AppState::new();
@@ -563,7 +565,7 @@ fn negative_distance_with_two_sides() {
     assert_eq!(status(&s, e), FeatureStatus::Ok);
     let (lo, hi) = z_range_of(&s, e);
     assert!(
-        (lo + 5.0).abs() < 1e-9 && (hi - 3.0).abs() < 1e-9,
+        (lo + 5.0).abs() < 1e-9 && (hi + 3.0).abs() < 1e-9,
         "[{lo}, {hi}]"
     );
 }

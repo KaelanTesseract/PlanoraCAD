@@ -864,3 +864,32 @@ fn negative_distance_by_grip_creates_reversed_body() {
     assert!(f.run(&mut s), "{:?} {:?}", f.error(), s.message);
     assert_reversed_body(&s);
 }
+
+/// Handtest F5: der Konusgriff zählt vom aktuellen Wert weiter (auch negativ) und bleibt im
+/// gültigen Bereich; ein Wert außerhalb (−89°, 89°) im Feld ist ein benannter Fehler.
+#[test]
+fn taper_handle_continues_from_value_and_stays_in_range() {
+    let (mut s, mut f, _) = on_face();
+    assert_eq!(drag(&mut s, 2, 40.0), Some(GripMove::Taper(40.0)));
+    assert!(f.take_grip(&mut s));
+    f.publish_grip(&mut s);
+    assert_eq!(drag(&mut s, 2, 60.0), Some(GripMove::Taper(60.0)));
+    assert!(f.take_grip(&mut s));
+    f.publish_grip(&mut s);
+    assert_eq!(drag(&mut s, 2, -20.0), Some(GripMove::Taper(-20.0)));
+    assert!(f.take_grip(&mut s));
+    f.publish_grip(&mut s);
+    if let Some(GripMove::Taper(v)) = drag(&mut s, 2, 88.9) {
+        assert!(v.abs() <= 88.5, "{v}");
+    }
+    for bad in ["95", "-89", "89"] {
+        assert!(f.set_text(FieldKey::Verjuengung, bad));
+        let e = f.spec(&s).unwrap_err().text();
+        assert!(
+            e.contains(&planora_i18n::tr!("extrude-taper-range")),
+            "{bad}: {e}"
+        );
+    }
+    assert!(f.set_text(FieldKey::Verjuengung, "88"));
+    assert_eq!(f.spec(&s).unwrap().taper, 88.0);
+}

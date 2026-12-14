@@ -288,7 +288,8 @@ fn every_variant() -> Base {
         Some(ExtrudeOptions {
             start: ExtrudeStart::Object(PlaneBase::Standard(StandardPlane::XZ)),
             extent: Extent::All { flip: true },
-            direction: ExtrudeDirection2::Symmetric { full_length: true },
+            // Symmetrisch gibt es nur mit Abstand (Handtest D2); hier Eine Seite.
+            direction: ExtrudeDirection2::OneSide,
             thin: Some(Thin {
                 thickness: 0.5,
                 location: WallLocation::Center,
@@ -329,7 +330,7 @@ fn every_variant() -> Base {
     b.extrude(
         "E",
         Some(ExtrudeOptions {
-            direction: ExtrudeDirection2::Symmetric { full_length: false },
+            direction: ExtrudeDirection2::Symmetric { full_length: true },
             ..Default::default()
         }),
     );

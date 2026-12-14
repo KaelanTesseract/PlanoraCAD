@@ -214,18 +214,22 @@ fn start_object_parallel_plane() {
     assert_z(one_body(&d, e), 7.0, 17.0);
 }
 
+/// Handtest D6 (wie Fusion): eine schräge Startebene ist erlaubt; das Werkzeug hat das Volumen
+/// des geraden Prismas. Nur eine Ebene längs der Normalen bleibt eine benannte Ablehnung.
 #[test]
-fn start_object_tilted_is_named_rejection() {
+fn start_object_tilted_is_accepted_like_fusion() {
     let (d, e) = plane_doc(0.0, true);
-    match &d.feature(e).unwrap().status {
-        FeatureStatus::Error(m) => {
-            assert!(
-                m.contains(&planora_i18n::tr!("extrude-start-not-parallel")),
-                "{m}"
-            )
-        }
-        s => panic!("{s:?}"),
-    }
+    let straight = {
+        let (d, e) = plane_doc(0.0, false);
+        mass(one_body(&d, e))
+    };
+    let tilted = mass(one_body(&d, e));
+    assert!((tilted - straight).abs() < 1e-3, "{tilted} {straight}");
+}
+
+fn mass(s: &Solid) -> f64 {
+    let m = planora_mesh::tessellate(s, &planora_mesh::TessellationOptions::default()).unwrap();
+    planora_mesh::mass_properties(&m).volume
 }
 
 fn roles(s: &Solid) -> Vec<String> {

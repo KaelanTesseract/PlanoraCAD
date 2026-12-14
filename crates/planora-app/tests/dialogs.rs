@@ -773,6 +773,17 @@ fn every_dialog_has_its_size_class() {
     for_all(|case, rig, _, rect, _| {
         // Dateifenster: 55 % der Fensterbreite, mindestens 720 (bei 800 also 720, bei 1400 770);
         // die anderen Klassen sind fest.
+        // „Extrudieren“ ist so breit wie sein Inhalt (Handtest D3), höchstens „Normal“.
+        if case.name == "Extrudieren" {
+            assert!(
+                (planora_app::dialog::FIT_MIN_WIDTH - 1.0..=DialogSize::Normal.width() + 1.0)
+                    .contains(&rect.width()),
+                "{}: Breite {}",
+                case.name,
+                rect.width()
+            );
+            return;
+        }
         let want = match (case.class, rig.size.x) {
             (DialogSize::File, 800.0) => 720.0,
             (DialogSize::File, 1400.0) => 770.0,

@@ -122,6 +122,14 @@ impl CreateDialog {
         CreateDialog::extrude_with(state, sketch, None)
     }
 
+    /// Fenster „Extrudieren“ für die ganz gewählte Skizze `sketch` (im Browser oder in der
+    /// Zeitleiste): alle ihre Profile sind gewählt (Spec §4.2, Handtest A3).
+    pub fn extrude_whole_sketch(state: &AppState, sketch: FeatureId) -> Self {
+        let mut f = ExtrudeForm::new_create(state, sketch, None);
+        f.take_whole_sketch(state, sketch);
+        CreateDialog::Extrude(Box::new(f))
+    }
+
     /// Fenster „Extrudieren“ für die Skizze `sketch`; `picked` ist die Auswahl beim Öffnen
     /// (ebene Fläche oder Skizzenkurve als Profil, [`ExtrudeForm::new_create`]).
     pub fn extrude_with(

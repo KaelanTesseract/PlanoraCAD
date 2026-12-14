@@ -212,6 +212,13 @@ fn every_hand_drawn_icon_draws_with_the_theme_width() {
             widths(|p, r| icons::paint_view_icon(p, r, color)),
         ),
     ];
+    // TP 5a (Handtest D4): die Symbole der Auswahllisten von „Extrudieren“.
+    for e in icons::ExtrudeIcon::ALL {
+        all.push((
+            format!("{e:?}"),
+            widths(|p, r| icons::paint_source(p, r, icons::IconSource::Extrude(e), color)),
+        ));
+    }
     // Skizzen 6: die Konstruktionsebene und die fünf Befehle des Menüs „Konstruieren“.
     for cmd in planora_app::plane_dialog::PlaneCommand::ALL {
         all.push((
@@ -353,7 +360,8 @@ fn every_sketch_tool_and_action_has_an_icon_source() {
             IconSource::Feature(_)
             | IconSource::Body(_)
             | IconSource::Dimension(_)
-            | IconSource::Plane(_) => {}
+            | IconSource::Plane(_)
+            | IconSource::Extrude(_) => {}
         }
     }
     // Kegel: wie im Feature-Baum gezeichnet

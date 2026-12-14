@@ -43,7 +43,8 @@ pub(crate) fn travel_sign(extent: &Extent, distance: f64) -> f64 {
 }
 
 /// Länge einer Seite, die vom Profilrahmen `frame` in Richtung `travel_sign(extent, distance)
-/// · frame.z` läuft. `profiles` sind die Profile in Koordinaten von `frame`; `taper` (Grad)
+/// · frame.z` läuft, und ein Faktor ±1 für diese Richtung: Liegt das Ziel von „Auf Objekt“ ganz
+/// hinter dem Start, dreht die Seite wie in Fusion selbst um (−1, Handtest D1). `profiles` sind die Profile in Koordinaten von `frame`; `taper` (Grad)
 /// verlängert das Werkzeug bei schrägem Ziel so, dass auch der gewachsene Querschnitt die
 /// Ebene erreicht. `visible` sind die Körper vor dem Feature (Ziel-Auflösung und „Alle“).
 pub(crate) fn side_length(
@@ -54,12 +55,12 @@ pub(crate) fn side_length(
     visible: &[BodyRef],
     profiles: &[Profile],
     taper: f64,
-) -> Result<SideLength, FeatureError> {
+) -> Result<(f64, SideLength), FeatureError> {
     let u = frame.z * travel_sign(extent, distance);
     let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
     let tol = doc.kernel.tolerance;
     match extent {
-        Extent::Distance => Ok(SideLength::Exact(distance.abs())),
+        Extent::Distance => Ok((1.0, SideLength::Exact(distance.abs()))),
         Extent::All { .. } => {
             if solids.is_empty() {
                 return Err(FeatureError::InvalidInput(tr!("extrude-all-no-bodies")));
@@ -83,7 +84,7 @@ pub(crate) fn side_length(
             if far <= tol.linear {
                 return Err(FeatureError::InvalidInput(tr!("extrude-all-no-bodies")));
             }
-            Ok(SideLength::Exact(far + MARGIN))
+            Ok((1.0, SideLength::Exact(far + MARGIN)))
         }
         Extent::ToObject { target, offset, .. } => {
             let (origin, normal) = match target {
@@ -106,14 +107,26 @@ pub(crate) fn side_length(
                     (p, frame.z)
                 }
             };
-            to_plane(
-                frame, u, origin, normal, *offset, profiles, taper, tol.linear,
-            )
+            let reach = |u| {
+                to_plane(
+                    frame, u, origin, normal, *offset, profiles, taper, tol.linear,
+                )
+            };
+            match reach(u)? {
+                Some(l) => Ok((1.0, l)),
+                // Ziel ganz hinter dem Start: Fusion dreht die Richtung selbst um.
+                None => match reach(-u)? {
+                    Some(l) => Ok((-1.0, l)),
+                    None => Err(FeatureError::InvalidInput(tr!("extrude-target-behind"))),
+                },
+            }
         }
     }
 }
 
-/// Länge bis zur Ebene (`origin`, `normal`), um `offset` vom Profil weg verschoben.
+/// Länge bis zur Ebene (`origin`, `normal`), um `offset` vom Profil weg verschoben. `None`, wenn
+/// die Ebene ganz hinter dem Profil liegt (dann geht es in Gegenrichtung); ein Ziel, das das
+/// Profil schneidet oder berührt, ist ein Fehler (`extrude-target-behind`).
 #[allow(clippy::too_many_arguments)]
 fn to_plane(
     frame: &Frame,
@@ -124,7 +137,7 @@ fn to_plane(
     profiles: &[Profile],
     taper: f64,
     linear: f64,
-) -> Result<SideLength, FeatureError> {
+) -> Result<Option<SideLength>, FeatureError> {
     let normal = normal.normalize();
     let c = normal.dot(u);
     if c.abs() < PARALLEL_EPS {
@@ -136,10 +149,13 @@ fn to_plane(
     let o = origin + away * offset;
     if normal.cross(frame.z).length() < PARALLEL_EPS {
         let h = (o - frame.origin).dot(u);
+        if h < -linear {
+            return Ok(None);
+        }
         if h <= linear {
             return Err(FeatureError::InvalidInput(tr!("extrude-target-behind")));
         }
-        return Ok(SideLength::Exact(h));
+        return Ok(Some(SideLength::Exact(h)));
     }
     // Schräg: Abstand jedes Profilpunkts entlang der Richtung bis zur Ebene. `lo` aus Punkten
     // auf dem Umriss (Prüfung „dahinter“); `hi` als sichere obere Schranke je Segment
@@ -157,6 +173,9 @@ fn to_plane(
             hi = hi.max(h(q));
         }
     }
+    if hi.is_finite() && hi < -linear {
+        return Ok(None);
+    }
     if lo.is_nan() || lo <= linear || !hi.is_finite() {
         return Err(FeatureError::InvalidInput(tr!("extrude-target-behind")));
     }
@@ -167,10 +186,10 @@ fn to_plane(
     if k >= 0.5 {
         return Err(FeatureError::InvalidInput(tr!("extrude-target-too-steep")));
     }
-    Ok(SideLength::ClipToPlane {
+    Ok(Some(SideLength::ClipToPlane {
         length: (hi + MARGIN) / (1.0 - k),
         plane: Frame::from_origin_normal(o, away),
-    })
+    }))
 }
 
 /// Punkte, über die eine in Richtung `grad` wachsende lineare Funktion auf der Schleife `l` ihr
@@ -212,12 +231,4 @@ fn far_points(l: &ProfileLoop, grad: DVec2) -> Vec<DVec2> {
         from = to;
     }
     out
-}
-
-/// Spiegelt eine Schnittebene an der Profilebene `frame` (Symmetrisch: Seite 2).
-pub(crate) fn mirror_plane(plane: &Frame, frame: &Frame) -> Frame {
-    let z = frame.z;
-    let origin = plane.origin - z * (2.0 * (plane.origin - frame.origin).dot(z));
-    let normal = plane.z - z * (2.0 * plane.z.dot(z));
-    Frame::from_origin_normal(origin, normal)
 }

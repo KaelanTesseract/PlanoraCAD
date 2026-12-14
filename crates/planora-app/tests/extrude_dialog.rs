@@ -689,6 +689,8 @@ fn picking_whole_sketch_in_browser_takes_all_profiles() {
             (DVec2::new(10.0, 0.0), DVec2::new(14.0, 3.0)),
         ],
     );
+    // Ohne Auswahl (eine gewählte Skizze nähme alle Profile, Handtest A3).
+    s.selected_feature = None;
     w.observe_history(false);
     let mut rig = Rig::new(w);
     // Über das Menü (ohne Auswahl): die letzte Skizze, zwei Profile, keins vorgewählt.
@@ -1044,4 +1046,243 @@ fn formulas_of_all_fields_are_stored() {
         Some("t / 2")
     );
     assert_eq!(spec.options.thin.map(|t| t.thickness), Some(1.0));
+}
+
+// ---- Handtest-Nacharbeit (Abschnitt C) -------------------------------------------------------
+
+/// Fläche des Körpers 0 mit der Normalen +z.
+fn top_pick(s: &AppState) -> Pick {
+    let solid = &s.bodies[0].solid;
+    let face = solid
+        .faces
+        .iter()
+        .map(|(id, _)| id)
+        .find(|f| {
+            planora_sketch::plane_of_face(solid, *f).is_some_and(|fr| fr.z.dot(DVec3::Z) > 0.999)
+        })
+        .expect("Deckel");
+    Pick::Face(planora_render::FaceRef { body: 0, face })
+}
+
+/// Fensterfläche des Extrudieren-Fensters und die Texte darin (ohne Aufklappmenüs).
+fn window_and_texts(rig: &mut Rig, lang: &planora_i18n::Lang) -> (Rect, Vec<Seen>) {
+    let seen = with_lang(lang, || {
+        rig.settle();
+        rig.settle()
+    });
+    let id = rig.form().window_id();
+    let rect = rig
+        .ctx
+        .memory(|m| m.area_rect(id))
+        .expect("Fenster gezeichnet");
+    let inside: Vec<Seen> = seen
+        .into_iter()
+        .filter(|s| rect.contains(s.rect.center()))
+        .collect();
+    (rect, inside)
+}
+
+/// Handtest D3: Das Fenster ist so breit wie sein Inhalt (keine leere rechte Hälfte), in beiden
+/// Sprachen und in allen Zuständen; nichts ragt hinaus, die Felder stehen bündig.
+#[test]
+fn dialog_width_fits_its_content_in_both_languages_and_all_states() {
+    let (mut w, _) = sketch_ws();
+    // Ein Körper unter dem Profil: Körperliste bei „Verbinden“/„Ausschneiden“.
+    quader(
+        &mut w.active_tab_mut().state,
+        "Quader 1",
+        DVec3::new(-1.0, -1.0, -10.0),
+    );
+    let mut rig = Rig::new(w);
+    rig.press(Key::E);
+    type Setup = fn(&mut ExtrudeForm);
+    let states: [(&str, Setup); 4] = [
+        ("Vorgabe", |_| {}),
+        ("Dünn", |f| f.set_thin(true)),
+        ("Zwei Seiten", |f| f.set_direction(DirectionKind::TwoSides)),
+        ("Körperliste", |f| f.set_op(BodyOp::Cut)),
+    ];
+    for (lang, labels) in [
+        (german(), ["Start", "Grenztyp", "Operation"]),
+        (english(), ["Start", "Extent Type", "Operation"]),
+    ] {
+        for (name, setup) in states {
+            setup(rig.form());
+            let (rect, texts) = window_and_texts(&mut rig, &lang);
+            assert!(
+                rect.width() < 470.0,
+                "{name}: Breite {} (früher fest 480)",
+                rect.width()
+            );
+            let right = texts.iter().map(|t| t.rect.right()).fold(0.0, f32::max);
+            assert!(right <= rect.right() + 0.5, "{name}: ragt hinaus");
+            assert!(
+                rect.right() - right < 90.0,
+                "{name}: rechts {} px leer ({})",
+                rect.right() - right,
+                all(&texts)
+            );
+            // Felder bündig: Die Auswahllisten der Raster beginnen auf einer Linie.
+            let starts: Vec<f32> = labels
+                .iter()
+                .filter_map(|l| {
+                    let lr = texts.iter().find(|t| t.text == *l)?.rect;
+                    texts
+                        .iter()
+                        .filter(|t| {
+                            // Schriftsymbole (ein Zeichen) vor dem Text zählen nicht.
+                            t.text.chars().count() > 1
+                                && t.rect.left() > lr.right()
+                                && (t.rect.center().y - lr.center().y).abs() < 6.0
+                        })
+                        .map(|t| t.rect.left())
+                        .min_by(f32::total_cmp)
+                })
+                .collect();
+            assert!(starts.len() >= 2, "{name}: {}", all(&texts));
+            assert!(
+                starts.windows(2).all(|w| (w[0] - w[1]).abs() < 1.0),
+                "{name}: nicht bündig {starts:?}"
+            );
+        }
+    }
+}
+
+/// Handtest A3: E auf eine Skizze mit mehreren Profilen (Skizze gewählt) nimmt alle Profile.
+#[test]
+fn e_on_selected_sketch_with_several_profiles_takes_all() {
+    let mut w = ws();
+    let s = &mut w.active_tab_mut().state;
+    let sk = rect_sketch(
+        s,
+        &[
+            (DVec2::ZERO, DVec2::new(4.0, 3.0)),
+            (DVec2::new(10.0, 0.0), DVec2::new(14.0, 3.0)),
+        ],
+    );
+    s.selected_feature = Some(sk);
+    w.observe_history(false);
+    let mut rig = Rig::new(w);
+    rig.press(Key::E);
+    assert_eq!(rig.form().sketch_profiles(), Some((sk, &[0usize, 1][..])));
+}
+
+/// Handtest A1: Griff und Pfeil sitzen in der Mitte der gewählten Profile, nicht am
+/// Skizzenursprung.
+#[test]
+fn grip_sits_at_the_profile_centroid() {
+    let (w, sk) = sketch_ws();
+    let s = &w.active_tab().state;
+    let f = ExtrudeForm::new_create(s, sk, None);
+    let g = f.grip().expect("Griff");
+    assert!(
+        (g.origin - DVec3::new(2.0, 1.5, 0.0)).length() < 1e-6,
+        "{:?}",
+        g.origin
+    );
+}
+
+/// Handtest A5: Zwei Extrusionen derselben Skizze heißen verschieden; eine Extrusion von
+/// Flächen einer Extrusion hat den Vorsatz nur einmal.
+#[test]
+fn extrusion_names_are_unique_without_doubled_prefix() {
+    let (mut w, sk) = sketch_ws();
+    let s = &mut w.active_tab_mut().state;
+    let mut names = Vec::new();
+    for _ in 0..2 {
+        let f = ExtrudeForm::new_create(s, sk, None);
+        let id = s.create_extrude(f.spec(s).unwrap()).unwrap();
+        names.push(s.document.feature(id).unwrap().name.clone());
+    }
+    assert_ne!(names[0], names[1], "{names:?}");
+    let n = extrusion_name(&s.document, &names[0]);
+    assert_eq!(n.matches(&names[0]).count(), 1, "{n}");
+    assert!(!n.contains(": Extrusion"), "doppelter Vorsatz: {n}");
+    assert_ne!(n, names[0]);
+    assert_ne!(n, names[1]);
+}
+
+/// Handtest A2: Die Kamera bleibt nach „Erzeugen“ und beim Öffnen von „Bearbeiten“.
+#[test]
+fn camera_stays_on_create_and_on_edit() {
+    let (w, _) = sketch_ws();
+    let mut rig = Rig::new(w);
+    let cam = rig.st().camera;
+    rig.press(Key::E);
+    rig.press(Key::Enter);
+    assert!(rig.tab().dialog.is_none());
+    assert_eq!(rig.st().camera, cam, "nach Erzeugen");
+    let (id, _, _) = rig.last_feature();
+    planora_app::browser::open_editor(rig.st(), id);
+    rig.settle();
+    assert_eq!(rig.st().camera, cam, "beim Öffnen von Bearbeiten");
+}
+
+/// Handtest A6: Bei Skizzenprofilen nimmt ein Klick auf eine ebene Fläche diese als Profil (mit
+/// gewähltem Skizzenprofil: benannte Meldung statt Mischen); Startobjekt nach Zurückschalten auf
+/// „Objekt“ ist leer.
+#[test]
+fn face_click_with_sketch_profiles_and_start_object_reset() {
+    let (mut w, sk) = sketch_ws();
+    let s = &mut w.active_tab_mut().state;
+    quader(s, "Quader 1", DVec3::new(20.0, 0.0, 0.0));
+    let s = &w.active_tab().state;
+    let top = top_pick(s);
+    let mut f = ExtrudeForm::new_create(s, sk, None);
+    assert_eq!(f.sketch_profiles(), Some((sk, &[0usize][..])));
+    f.take_click(s, PlaneClick::View(top));
+    assert!(f.error().is_some(), "Mischen wird gemeldet");
+    assert!(matches!(f.profiles(), ProfileInput::Sketch(_)));
+    f.set_sketch_profiles(&[]);
+    f.take_click(s, PlaneClick::View(top));
+    assert!(
+        matches!(f.profiles(), ProfileInput::Faces(v) if v.len() == 1),
+        "{:?}",
+        f.profiles()
+    );
+    // Startobjekt: gewählt, weg geschaltet, wieder „Objekt“ → leer und aktiv.
+    f.set_start(StartKind::Object);
+    f.set_start_object(planora_feature::planes::PlaneBase::Standard(
+        StandardPlane::XY,
+    ));
+    f.set_start(StartKind::ProfilePlane);
+    f.set_start(StartKind::Object);
+    assert!(f.start_object().is_none());
+    assert_eq!(f.active(), ActiveField::StartObject);
+}
+
+/// Handtest A7: „Verbinden“ ohne Körper sagt, dass ein neuer Körper entsteht.
+#[test]
+fn join_without_bodies_shows_new_body_hint() {
+    let (w, _) = sketch_ws();
+    let mut rig = Rig::new(w);
+    rig.press(Key::E);
+    rig.form().set_op(BodyOp::Join);
+    let seen = rig.settle();
+    let hint = planora_i18n::tr!("extrude-join-makes-new-body");
+    assert!(has(&seen, &hint), "{}", all(&seen));
+    rig.form().set_op(BodyOp::NewBody);
+    assert!(!has(&rig.settle(), &hint));
+}
+
+/// Handtest D2: Bei „Symmetrisch“ gibt es keinen Grenztyp, nur den Abstand (wie Fusion).
+#[test]
+fn symmetric_offers_no_extent_type() {
+    let (w, _) = sketch_ws();
+    let mut rig = Rig::new(w);
+    rig.press(Key::E);
+    rig.form().set_extent(0, ExtentKind::All);
+    rig.form().set_direction(DirectionKind::Symmetric);
+    let seen = rig.settle();
+    assert!(!has(&seen, "Grenztyp"), "{}", all(&seen));
+    assert!(has(&seen, "Abstand"));
+    let tab = rig.app.ws_mut().active_tab_mut();
+    let Some(CreateDialog::Extrude(f)) = tab.dialog.as_ref() else {
+        panic!("kein Fenster");
+    };
+    let spec = f.spec(&tab.state).unwrap();
+    assert!(matches!(
+        spec.options.extent,
+        planora_feature::Extent::Distance
+    ));
 }

@@ -279,21 +279,6 @@ fn to_tilted_plane_with_taper_ends_in_plane() {
     assert_in_plane(s, "Boden", &Frame::WORLD);
 }
 
-#[test]
-fn symmetric_to_tilted_plane_mirrors_the_plane() {
-    let (d, e, fp) = tilted_with(0.0, ExtrudeDirection2::Symmetric { full_length: false });
-    let s = body_of(&d, e);
-    assert_in_plane(s, "Deckel", &fp);
-    // Seite 2 endet an der an XY gespiegelten Ebene und heißt dort „Boden“.
-    let mirrored = Frame::from_origin_normal(
-        DVec3::new(fp.origin.x, fp.origin.y, -fp.origin.z),
-        DVec3::new(fp.z.x, fp.z.y, -fp.z.z),
-    );
-    assert_in_plane(s, "Boden", &mirrored);
-    let (lo, hi) = z_range(s);
-    assert!(close(lo, -hi), "{lo} {hi}");
-}
-
 fn face_points(s: &Solid, role: &str) -> Vec<Vec<DVec3>> {
     s.faces
         .iter()
@@ -345,10 +330,12 @@ fn to_tilted_plane_ends_in_plane() {
     );
 }
 
+/// Handtest D1 (wie Fusion): Liegt das Ziel hinter dem Start, dreht die Richtung selbst um.
 #[test]
-fn to_plane_behind_start_is_error() {
-    let (d, e) = plane_target(-5.0, 0.0);
-    assert_error(&d, e, &tr!("extrude-target-behind"));
+fn to_plane_behind_start_flips_direction() {
+    // Fusion: Ebene z = −20, Richtung positiv → Körper z −20..0.
+    let (d, e) = plane_target(-20.0, 0.0);
+    assert_z(body_of(&d, e), -20.0, 0.0);
 }
 
 #[test]
@@ -466,14 +453,39 @@ fn two_sides_to_plane_and_all() {
     assert!((-21.0 - 1e-9..-20.0).contains(&lo), "{lo}");
 }
 
+/// Handtest D2 (wie Fusion, `setSymmetricExtent`): Symmetrisch gibt es nur mit Abstand; das
+/// Modell lehnt „Auf Objekt“ und „Alle“ dazu ab (Ruling 9 aufgehoben).
 #[test]
-fn symmetric_to_plane_mirrors_length() {
+fn symmetric_needs_distance() {
     let (mut d, s, refs) = base();
     let p = offset_plane(&mut d, 12.0);
-    let mut o = to_object(ExtentTarget::Base(PlaneBase::Plane(p)), 0.0);
-    o.direction = ExtrudeDirection2::Symmetric { full_length: false };
-    let e = extrude(&mut d, s, refs, o);
-    assert_z(body_of(&d, e), -12.0, 12.0);
+    let mut to = to_object(ExtentTarget::Base(PlaneBase::Plane(p)), 0.0);
+    to.direction = ExtrudeDirection2::Symmetric { full_length: false };
+    let all = ExtrudeOptions {
+        extent: Extent::All { flip: false },
+        direction: ExtrudeDirection2::Symmetric { full_length: true },
+        ..Default::default()
+    };
+    for o in [to, all] {
+        let r = d.add_feature(
+            "Extrusion 1",
+            FeatureKind::Extrude {
+                sketch: s,
+                profiles: ProfileSel::Refs(refs.clone()),
+                height: 10.0,
+                taper: 0.0,
+                options: Some(Box::new(o)),
+            },
+        );
+        match r {
+            Err(e) => assert!(
+                e.to_string()
+                    .contains(&tr!("extrude-symmetric-needs-distance")),
+                "{e}"
+            ),
+            Ok(_) => panic!("Symmetrisch ohne Abstand angenommen"),
+        }
+    }
 }
 
 #[test]
@@ -693,10 +705,37 @@ fn assert_no_flat_top(body: &Solid) {
     }
 }
 
+/// Handtest D1: auch ein schräges Ziel ganz hinter dem Start dreht die Richtung um; das Werkzeug
+/// endet an der Zielebene unter dem Profil.
 #[test]
-fn tilted_plane_behind_start_is_error() {
+fn tilted_plane_behind_start_flips_direction() {
     let (mut d, s, refs) = base();
-    let (p, _) = tilted_plane(&mut d, 30.0, DVec3::new(0.0, 0.0, -50.0));
+    let (p, fp) = tilted_plane(&mut d, 30.0, DVec3::new(0.0, 0.0, -50.0));
+    let e = extrude(
+        &mut d,
+        s,
+        refs,
+        to_object(ExtentTarget::Base(PlaneBase::Plane(p)), 0.0),
+    );
+    let b = body_of(&d, e);
+    let (lo, hi) = z_range(b);
+    assert!(close(hi, 0.0) && lo < -40.0, "z {lo}..{hi}");
+    // Nichts ragt über die Zielebene hinaus (auf der Seite des Profils bleiben).
+    let side = (DVec3::ZERO - fp.origin).dot(fp.z).signum();
+    for (_, v) in b.vertices.iter() {
+        assert!(
+            (v.point - fp.origin).dot(fp.z) * side > -1e-9,
+            "{:?}",
+            v.point
+        );
+    }
+}
+
+/// Schneidet die Zielebene das Profil, gibt es keine eindeutige Richtung: benannter Fehler.
+#[test]
+fn tilted_plane_through_profile_is_error() {
+    let (mut d, s, refs) = base();
+    let (p, _) = tilted_plane(&mut d, 30.0, DVec3::new(0.0, 10.0, 0.0));
     let e = extrude(
         &mut d,
         s,

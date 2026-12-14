@@ -2832,6 +2832,9 @@ pub fn do_create(ws: &mut Workspace, kind: CreateKind) {
             tab.state.cancel_pending_pick();
             tab.dialog = Some(if kind == CreateKind::Revolution {
                 CreateDialog::revolve_sketch(&tab.state, i)
+            } else if picked.is_none() && tab.state.selected_feature == Some(i) {
+                // Ganze Skizze gewählt (Browser, Zeitleiste): alle Profile (Spec §4.2, A3).
+                CreateDialog::extrude_whole_sketch(&tab.state, i)
             } else {
                 CreateDialog::extrude_with(&tab.state, i, picked.map(|(_, p)| p))
             });

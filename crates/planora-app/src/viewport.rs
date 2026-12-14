@@ -1104,6 +1104,22 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                 pick.clicked = Some((i, modifiers));
             }
         }
+        // Daneben wählt „Extrudieren“ ebene Flächen und Skizzenkurven (Handtest A6).
+        if at.is_none()
+            && state.extrude_view_pick
+            && let Some(filter) = state.plane_pick.as_ref().map(|p| p.filter)
+            && let Some(p) = response.hover_pos()
+        {
+            let cursor = Vec2::new(p.x - rect.left(), p.y - rect.top());
+            let viewport = Vec2::new(rect.width(), rect.height());
+            let hit = state.plane_click_at(cursor, viewport, filter);
+            hover_plane_click(state, hit);
+            if response.clicked()
+                && let (Some(h), Some(pp)) = (hit, state.plane_pick.as_mut())
+            {
+                pp.clicked = Some(h);
+            }
+        }
     } else if !sketching && state.pending_pick.is_some() {
         // Wahlmodus „Skizzenebene neu festlegen“ (Skizzen 6): Flächen und Ebenen, keine Kanten.
         // Ein Klick setzt die Skizze; Esc oder Rechtsklick beenden ohne Änderung.

@@ -7,7 +7,7 @@ use crate::compute::{
     BaseRef, boolean_error, checked, input_sketch, resolve_base_frame, selected_profiles,
 };
 use crate::error::FeatureError;
-use crate::extent::{SideLength, mirror_plane, side_length, travel_sign};
+use crate::extent::{SideLength, side_length, travel_sign};
 use crate::extrude_options::{Extent, ExtrudeDirection2, ExtrudeOptions, ExtrudeStart};
 use crate::extrude_thin::{thin_profiles, thin_profiles_from_loops};
 use crate::model::{BodyRef, FeatureId, FeatureKind, ProfileSel};
@@ -36,14 +36,16 @@ struct Arm {
 }
 
 /// Rahmen des Profils nach dem Start: Profilebene `base`, Versatz oder Ebene eines Objekts. Eine
-/// Ebene, die nicht parallel zur Profilebene liegt, ist eine benannte Ablehnung; sonst wandert
-/// das Profil entlang der Normalen in diese Ebene.
+/// parallele Ebene: Das Profil wandert entlang der Normalen in sie. Eine schräge Ebene (wie
+/// Fusion, Handtest D6): Der Rahmen bleibt, die Ebene kommt als zweiter Wert zurück; jeder Punkt
+/// des Profils startet dann auf ihr ([`slanted_start`]). Eine Ebene längs der Normalen ist eine
+/// benannte Ablehnung.
 pub(crate) fn profile_frame(
     doc: &crate::model::Document,
     base: Frame,
     start: &ExtrudeStart,
     visible: &[BodyRef],
-) -> Result<Frame, FeatureError> {
+) -> Result<(Frame, Option<Frame>), FeatureError> {
     let mut f = base;
     match start {
         ExtrudeStart::ProfilePlane => {}
@@ -57,15 +59,51 @@ pub(crate) fn profile_frame(
             };
             let (pf, _) = resolve_base_frame(doc, b, &solids, || tr!("feature-face-not-flat"))?;
             if pf.z.cross(f.z).length() > 1e-6 {
-                return Err(FeatureError::InvalidInput(tr!(
-                    "extrude-start-not-parallel"
-                )));
+                if pf.z.dot(f.z).abs() < 1e-3 {
+                    return Err(FeatureError::InvalidInput(tr!(
+                        "extrude-start-not-parallel"
+                    )));
+                }
+                return Ok((f, Some(pf)));
             }
             f.origin += f.z * (pf.origin - f.origin).dot(f.z);
         }
     }
-    Ok(f)
+    Ok((f, None))
 }
+
+/// Werkzeug mit schräger Startebene `start` (Handtest D6, wie Fusion): Jeder Punkt des Profils
+/// wird entlang der Normalen auf die Ebene gelegt; das Werkzeug reicht von dort um die Strecke
+/// `[t_lo, t_hi]` entlang der Normalen (Volumen wie das gerade Prisma). Gebaut als Prisma über
+/// die ganze Höhe, an den beiden verschobenen Ebenen abgeschnitten.
+fn slanted_start(
+    kernel: &AnalyticKernel,
+    profile: &Profile,
+    frame: &Frame,
+    start: &Frame,
+    (t_lo, t_hi): (f64, f64),
+) -> Result<Solid, FeatureError> {
+    let z = frame.z;
+    let k = z.dot(start.z);
+    // Höhe der Startebene über dem Profilpunkt `q` entlang der Normalen.
+    let height = |q: DVec2| (start.origin - frame.point_2d(q)).dot(start.z) / k;
+    let hs: Vec<f64> = profile.outer.sample(64).into_iter().map(height).collect();
+    let h_lo = hs.iter().copied().fold(f64::INFINITY, f64::min);
+    let h_hi = hs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let mut f = *frame;
+    f.origin += z * (h_lo + t_lo - MARGIN_SLANT);
+    let len = (h_hi - h_lo) + (t_hi - t_lo) + 2.0 * MARGIN_SLANT;
+    let prism = kernel.extrude(profile, &f, len).map_err(kernel_err)?;
+    // Normale der Schnittebene vom Werkzeug weg: unten gegen, oben mit der Richtung.
+    let up = if k > 0.0 { start.z } else { -start.z };
+    let lower = Frame::from_origin_normal(start.origin + z * t_lo, -up);
+    let upper = Frame::from_origin_normal(start.origin + z * t_hi, up);
+    let s = clip_at(kernel, prism, &lower, "Boden")?;
+    clip_at(kernel, s, &upper, "Deckel")
+}
+
+/// Zuschlag über die Schnittebenen hinaus beim schrägen Start (mm).
+const MARGIN_SLANT: f64 = 1.0;
 
 fn kernel_err(e: impl std::fmt::Display) -> FeatureError {
     FeatureError::Kernel(e.to_string())
@@ -311,8 +349,9 @@ fn side_arm(
     visible: &[BodyRef],
     profiles: &[Profile],
 ) -> Result<Arm, FeatureError> {
-    let dir = travel_sign(extent, distance);
-    let (dist, clip) = match side_length(doc, frame, extent, distance, visible, profiles, taper)? {
+    let (turn, length) = side_length(doc, frame, extent, distance, visible, profiles, taper)?;
+    let dir = travel_sign(extent, distance) * turn;
+    let (dist, clip) = match length {
         SideLength::Exact(l) => (l, None),
         SideLength::ClipToPlane { length, plane } => (length, Some(plane)),
     };
@@ -326,8 +365,7 @@ fn side_arm(
     })
 }
 
-/// Die Hälften der Richtung. Bei Symmetrisch mit „Auf Objekt“ oder „Alle“ gilt die Länge der
-/// Seite 1 gespiegelt auch für Seite 2.
+/// Die Hälften der Richtung (Symmetrisch nur mit Abstand).
 fn arms(
     doc: &crate::model::Document,
     frame: &Frame,
@@ -376,18 +414,8 @@ fn arms(
                 },
             ]
         }
-        ExtrudeDirection2::Symmetric { .. } => {
-            let a = first(false)?;
-            let b = Arm {
-                dir: -a.dir,
-                dist: a.dist,
-                taper,
-                second: true,
-                clip: a.clip.map(|p| mirror_plane(&p, frame)),
-                thin: false,
-            };
-            vec![a, b]
-        }
+        // Symmetrisch gibt es nur mit Abstand (wie Fusion; das Modell lässt anderes nicht zu).
+        ExtrudeDirection2::Symmetric { .. } => return Err(symmetric_needs_distance()),
         ExtrudeDirection2::TwoSides(s2) => {
             // Wie Fusion: Seite 2 läuft immer gegen die Profilnormale (Strecke 0..d2 entlang
             // −n), ein negativer Abstand dreht sie nach +n, unabhängig vom Vorzeichen der
@@ -462,10 +490,44 @@ pub(crate) fn tools(
             }
         }
     };
-    let frame = profile_frame(doc, base, &options.start, visible)?;
+    let (frame, slant) = profile_frame(doc, base, &options.start, visible)?;
     let mut arms = arms(doc, &frame, *height, *taper, options, visible, &profiles)?;
     for a in &mut arms {
         a.thin = options.thin.is_some();
+    }
+    if let Some(start) = slant {
+        // Schräger Start: gerade Seiten mit Abstand (Konus und „Auf Objekt“ hier nicht).
+        let distance_only = options.extent == Extent::Distance
+            && match &options.direction {
+                ExtrudeDirection2::TwoSides(s2) => s2.extent == Extent::Distance,
+                _ => true,
+            };
+        if !distance_only || arms.iter().any(|a| a.taper != 0.0 || a.clip.is_some()) {
+            return Err(FeatureError::InvalidInput(tr!(
+                "extrude-start-slanted-limits"
+            )));
+        }
+        let ends: Vec<f64> = arms.iter().map(|a| a.dir * a.dist).collect();
+        let range = if arms.len() == 2 && arms[0].dir == arms[1].dir {
+            // Zwei Seiten in dieselbe Richtung: die Strecke zwischen den Enden.
+            (ends[0].min(ends[1]), ends[0].max(ends[1]))
+        } else {
+            let lo = ends.iter().copied().fold(0.0, f64::min);
+            let hi = ends.iter().copied().fold(0.0, f64::max);
+            (lo, hi)
+        };
+        if range.1 - range.0 <= kernel.tolerance.linear {
+            return Err(sides_cancel());
+        }
+        let mut out = Vec::new();
+        for p in &profiles {
+            let solid = slanted_start(kernel, p, &frame, &start, range)?;
+            out.push(checked(doc, solid, id.0)?);
+        }
+        if matches!(profiles_sel(kind), Some(ProfileSel::Faces(_))) && out.len() > 1 {
+            out = merge_touching(kernel, out);
+        }
+        return Ok(out);
     }
     let opposite = arms.len() == 2
         && arms[0].dir != arms[1].dir
@@ -497,7 +559,46 @@ pub(crate) fn tools(
         };
         out.push(checked(doc, solid, id.0)?);
     }
+    // Angrenzende Flächen einer Auswahl ergeben wie in Fusion ein Werkzeug (Handtest D5).
+    if matches!(profiles_sel(kind), Some(ProfileSel::Faces(_))) && out.len() > 1 {
+        out = merge_touching(kernel, out);
+    }
     Ok(out)
+}
+
+/// Die Profilwahl einer Extrusion.
+fn profiles_sel(kind: &FeatureKind) -> Option<&ProfileSel> {
+    match kind {
+        FeatureKind::Extrude { profiles, .. } => Some(profiles),
+        _ => None,
+    }
+}
+
+/// Vereinigt Werkzeuge, die sich berühren (die Vereinigung ist ein zusammenhängender Körper);
+/// getrennte bleiben eigene Körper, in der Reihenfolge der Auswahl.
+fn merge_touching(kernel: &AnalyticKernel, tools: Vec<Solid>) -> Vec<Solid> {
+    let mut out: Vec<Solid> = Vec::with_capacity(tools.len());
+    for t in tools {
+        let mut cur = t;
+        let mut i = 0;
+        while i < out.len() {
+            match kernel.boolean(&out[i], &cur, BoolOp::Union) {
+                Ok(u) if u.shells.len() == 1 => {
+                    cur = u;
+                    out.remove(i);
+                    i = 0;
+                }
+                _ => i += 1,
+            }
+        }
+        out.push(cur);
+    }
+    out
+}
+
+/// Fehler „Symmetrisch nur mit Grenztyp Abstand“ (Handtest D2, wie Fusion).
+pub(crate) fn symmetric_needs_distance() -> FeatureError {
+    FeatureError::InvalidInput(tr!("extrude-symmetric-needs-distance"))
 }
 
 /// Fehler „Die beiden Seiten heben sich auf“.

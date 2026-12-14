@@ -541,6 +541,15 @@ impl Document {
         {
             return Err(crate::canvas::image_missing(c.image));
         }
+        // Wie Fusion (`setSymmetricExtent`): Symmetrisch gibt es nur mit Abstand (Handtest D2).
+        if let FeatureKind::Extrude {
+            options: Some(o), ..
+        } = kind
+            && matches!(o.direction, crate::ExtrudeDirection2::Symmetric { .. })
+            && o.extent != crate::Extent::Distance
+        {
+            return Err(crate::extrude_build::symmetric_needs_distance());
+        }
         Ok(())
     }
 

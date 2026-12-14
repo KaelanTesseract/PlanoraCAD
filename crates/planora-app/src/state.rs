@@ -2347,7 +2347,9 @@ impl AppState {
             self.message = Some(e.to_string());
             return;
         }
-        self.refresh();
+        // Die Kamera bleibt beim Sprung (Öffnen und Ende des Bearbeitens), wie in Fusion
+        // (Handtest A2).
+        self.refresh_with(None, false);
     }
 
     /// Warum die Zeitleiste gerade gesperrt ist, weil ein Schritt bearbeitet wird (Spec §4.10:
@@ -6807,11 +6809,11 @@ impl AppState {
             return self.fail(tr!("state-sketch-not-found"));
         };
         let kind = spec.kind();
-        self.add_body_from_sketch(
-            tr!("state-extrusion-name", name = source),
-            kind,
-            spec.formulas,
-        )
+        let id =
+            self.add_checked_named(extrusion_name(&self.document, &source), kind, spec.formulas)?;
+        // Die Kamera bleibt nach dem Erzeugen, wie in Fusion (Handtest A2).
+        self.refresh_with(None, false);
+        Ok(id)
     }
 
     /// Übernimmt die bearbeitete Extrusion `id` (ein Rückgängig-Schritt). Spätere Körperbezüge
@@ -6868,7 +6870,8 @@ impl AppState {
         {
             return self.fail(tr!("edit-rejected", error = e.to_string()));
         }
-        self.refresh();
+        // Die Kamera bleibt, wie in Fusion (Handtest A2).
+        self.refresh_with(None, false);
         if let Some(f) = self.document.feature(id)
             && let FeatureStatus::Error(e) = &f.status
         {
@@ -6995,6 +6998,32 @@ pub fn check_extrude(spec: &ExtrudeSpec, tol: f64) -> Result<(), String> {
     Ok(())
 }
 
+/// Name einer neuen Extrusion aus dem Namen ihrer Quelle (Skizze oder Feature der gewählten
+/// Flächen): „Extrusion: Quelle“. Ist die Quelle selbst eine Extrusion, steht der Vorsatz nur
+/// einmal da; gibt es den Namen schon, kommt eine Nummer dazu, „Extrusion: Skizze 2 (2)“
+/// (Handtest A5).
+pub fn extrusion_name(doc: &Document, source: &str) -> String {
+    // Vorsatz aus der Übersetzung ermitteln (Platzhalter durch eine Marke ersetzen).
+    const MARK: &str = "\u{E000}";
+    let pattern = tr!("state-extrusion-name", name = MARK);
+    let (pre, post) = pattern.split_once(MARK).unwrap_or((pattern.as_str(), ""));
+    let mut inner = source;
+    while let Some(rest) = inner.strip_prefix(pre).and_then(|r| r.strip_suffix(post))
+        && !rest.is_empty()
+    {
+        inner = rest;
+    }
+    let base = tr!("state-extrusion-name", name = inner);
+    let taken = |n: &str| doc.features().iter().any(|f| f.name == n);
+    if !taken(&base) {
+        return base;
+    }
+    (2_u64..)
+        .map(|k| format!("{base} ({k})"))
+        .find(|n| !taken(n))
+        .unwrap_or(base)
+}
+
 /// Rechnet `spec` auf einer Kopie des Dokuments wie [`AppState::create_extrude`] (beim Anlegen)
 /// bzw. [`AppState::apply_extrude_edit`] (mit `editing`) und liefert die Kopie samt Kennung des
 /// Features; mit derselben Meldung wie dort, wenn es sich nicht rechnen lässt. Das Dokument
@@ -7020,7 +7049,7 @@ pub fn extrude_on_copy(
             };
             let id = doc
                 .add_feature_with_formulas(
-                    tr!("state-extrusion-name", name = source),
+                    extrusion_name(&doc, &source),
                     kind,
                     spec.formulas.clone(),
                 )

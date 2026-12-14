@@ -703,28 +703,39 @@ fn lost_body_key_is_an_error_at_the_later_feature() {
     );
     let m = verschieben(&mut d, body(ext, 0), DVec3::new(0.0, 0.0, 100.0));
     assert_eq!(status(&d, m), FeatureStatus::Ok);
-    d.update(ext, |k| {
-        if let FeatureKind::Extrude {
-            options: Some(o), ..
-        } = k
-        {
-            o.participants = Participants::Fixed(vec![body(a, 0)]);
-        }
-    })
-    .unwrap();
+    let to_a = |d: &mut Document| {
+        d.update(ext, |k| {
+            if let FeatureKind::Extrude {
+                options: Some(o), ..
+            } = k
+            {
+                o.participants = Participants::Fixed(vec![body(a, 0)]);
+            }
+        })
+        .unwrap();
+    };
+    // Handtest F4 (wie Fusion): B liegt wieder unverändert vor der Extrusion, der Bezug folgt B.
+    let mut follow = d.clone();
+    to_a(&mut follow);
+    assert_eq!(status(&follow, ext), FeatureStatus::Ok);
+    assert_eq!(status(&follow, m), FeatureStatus::Ok);
+    assert_eq!(
+        move_body(&follow, m),
+        body(b, 0),
+        "folgt dem freien Ausgangskörper"
+    );
+    // Gibt es B an dieser Stelle gar nicht (unterdrückt), ist das ein Fehler am späteren
+    // Feature, nie still A.
+    d.set_suppressed(b, true).unwrap();
+    to_a(&mut d);
     assert_eq!(status(&d, ext), FeatureStatus::Ok);
     assert_error_contains(&d, m, &tr!("feature-body-key-lost", name = "Quader 2"));
     assert_eq!(move_body(&d, m), body(ext, 0), "nichts still umgehängt");
     // Auch beim nächsten Rechnen bleibt der Fehler (kein stilles Weiterrechnen).
     d.recompute();
     assert!(matches!(status(&d, m), FeatureStatus::Error(_)));
-    // Wählt der Nutzer den Körper neu, rechnet es wieder.
-    d.update(m, |k| {
-        if let FeatureKind::Move { body: r, .. } = k {
-            *r = body(b, 0);
-        }
-    })
-    .unwrap();
+    // Ist B wieder da, rechnet es wieder.
+    d.set_suppressed(b, false).unwrap();
     assert_eq!(status(&d, m), FeatureStatus::Ok);
 }
 
@@ -919,6 +930,8 @@ fn changing_one_ref_keeps_the_lost_other_as_error() {
         )
         .unwrap();
     assert_eq!(status(&d, u), FeatureStatus::Ok);
+    // B gibt es an dieser Stelle gar nicht (unterdrückt; sonst folgte das Ziel B, Handtest F4).
+    d.set_suppressed(b, true).unwrap();
     d.update(ext, |k| {
         if let FeatureKind::Extrude {
             options: Some(o), ..
@@ -1046,7 +1059,7 @@ fn new_body_switched_to_cut_after_rebuild_never_moves_another_body() {
 
 /// Umgekehrt: Aus Ausschneiden wird „Neuer Körper“. Der spätere Bezug meinte den
 /// ausgeschnittenen Quader und nimmt nie still den neuen Werkzeugkörper an Platz 0, auch nach
-/// dem Laden nicht.
+/// dem Laden nicht: Er folgt dem nun unveränderten Quader (Handtest F4, wie Fusion).
 #[test]
 fn cut_switched_to_new_body_never_retargets_silently() {
     let mut d = Document::new();
@@ -1064,18 +1077,11 @@ fn cut_switched_to_new_body_never_retargets_silently() {
     assert_eq!(status(&d, m), FeatureStatus::Ok);
     set_op(&mut d, ext, BodyOp::NewBody, Participants::default());
     assert_eq!(status(&d, ext), FeatureStatus::Ok);
-    let lost = tr!("feature-body-key-lost", name = "Quader 1");
-    assert_error_contains(&d, m, &lost);
-    let mut d = Document::from_snapshot(d.snapshot(), 0.05).unwrap();
-    assert_error_contains(&d, m, &lost);
-    // Neu gewählt rechnet es wieder.
-    d.update(m, |k| {
-        if let FeatureKind::Move { body: r, .. } = k {
-            *r = body(b, 0);
-        }
-    })
-    .unwrap();
     assert_eq!(status(&d, m), FeatureStatus::Ok);
+    assert_eq!(move_body(&d, m), body(b, 0), "nie der neue Werkzeugkörper");
+    let d = Document::from_snapshot(d.snapshot(), 0.05).unwrap();
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    assert_eq!(move_body(&d, m), body(b, 0));
 }
 
 /// Hülle des Werkzeugs und berührte Körper für den Vorschlag der Operation.
@@ -1179,14 +1185,15 @@ fn reordered_participants_pin_unremembered_consumer() {
     assert_eq!(d.body_key(body(m, 0)), d.body_key(body(b, 0)));
 }
 
-/// Operation → Neuer Körper ohne Eintrag: M wird ein Fehler, nie still der neue Werkzeugkörper.
+/// Operation → Neuer Körper ohne Eintrag: M folgt B (vor der Änderung gemerkt), nie still dem
+/// neuen Werkzeugkörper an Platz 1.
 #[test]
 fn cut_to_new_body_pins_unremembered_consumer() {
-    let (mut d, [_, _, ext, m]) = unpinned_consumer_model();
+    let (mut d, [_, b, ext, m]) = unpinned_consumer_model();
     set_op(&mut d, ext, BodyOp::NewBody, Participants::default());
     d.set_suppressed(m, false).unwrap();
-    assert_error_contains(&d, m, &tr!("feature-body-key-lost", name = "Quader 2"));
-    assert_eq!(move_body(&d, m), body(ext, 1));
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    assert_eq!(move_body(&d, m), body(b, 0));
 }
 
 // --- Abschluss-Fixwelle I2: ausdrückliche Neuwahl ersetzt die gemerkte Kennung ------------
@@ -1215,6 +1222,8 @@ fn explicit_repick_of_same_slot_replaces_lost_key() {
     );
     let m = verschieben(&mut d, body(ext, 0), DVec3::new(0.0, 0.0, 100.0));
     assert_eq!(status(&d, m), FeatureStatus::Ok);
+    // B gibt es an dieser Stelle gar nicht (unterdrückt; sonst folgte der Bezug B, Handtest F4).
+    d.set_suppressed(b, true).unwrap();
     set_op(
         &mut d,
         ext,

@@ -632,6 +632,15 @@ impl Document {
                             feature: r.feature,
                             index: into,
                         })
+                })
+                // Nicht mehr beteiligt (Umstellen auf „Neuer Körper“, aus der festen Liste
+                // genommen): Der Körper mit der gemerkten Kennung liegt wieder unverändert vor
+                // der Extrusion, der Bezug folgt ihm (Handtest F4, wie Fusion; so stimmt auch
+                // der Hinweis „wird umgehängt“ im Fenster).
+                .or_else(|| {
+                    self.visible_at(idx)
+                        .into_iter()
+                        .find(|c| c.feature != r.feature && self.body_key(*c) == key)
                 });
             match found {
                 Some(c) => new_refs[i] = c,

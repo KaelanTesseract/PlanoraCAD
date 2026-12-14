@@ -548,3 +548,247 @@ fn thin_taper_rejected_only_when_profile_collapses() {
         FeatureStatus::Error(_)
     ));
 }
+
+// ---------------------------------------------------------------------------------------------
+// F4: Verbinden → Neuer Körper; der spätere Bezug folgt dem wieder freien Ausgangskörper
+// ---------------------------------------------------------------------------------------------
+
+/// Extrusion 1 verbindet ein Werkzeug mit Quader 1; ein späteres Verschieben meint das Ergebnis
+/// (Kennung von Quader 1). Nach dem Umstellen auf „Neuer Körper“ liegt Quader 1 wieder
+/// unverändert da: Der Bezug folgt ihm (wie das Fenster ankündigt: „wird umgehängt“), statt zu
+/// melden, Quader 1 sei nicht mehr vorhanden.
+#[test]
+fn join_to_new_body_later_ref_follows_original_body() {
+    let mut d = Document::new();
+    let q = d
+        .add_feature(
+            "Quader 1",
+            FeatureKind::Box {
+                size: DVec3::splat(10.0),
+                origin: DVec3::ZERO,
+            },
+        )
+        .unwrap();
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    sk.add_rectangle(DVec2::splat(2.0), DVec2::splat(4.0))
+        .unwrap();
+    let refs = sk.profiles().refs;
+    let s = add_sketch(&mut d, sk);
+    let o = ExtrudeOptions {
+        start: ExtrudeStart::Offset(10.0),
+        op: BodyOp::Join,
+        participants: Participants::Fixed(vec![BodyRef {
+            feature: q,
+            index: 0,
+        }]),
+        ..Default::default()
+    };
+    let e = extrude(
+        &mut d,
+        "Extrusion 1",
+        s,
+        ProfileSel::Refs(refs),
+        5.0,
+        0.0,
+        Some(o),
+    );
+    assert_eq!(d.feature(e).unwrap().status, FeatureStatus::Ok);
+    let m = d
+        .add_feature(
+            "Verschieben 1",
+            FeatureKind::Move {
+                body: BodyRef {
+                    feature: e,
+                    index: 0,
+                },
+                delta: DVec3::new(100.0, 0.0, 0.0),
+            },
+        )
+        .unwrap();
+    assert_eq!(d.feature(m).unwrap().status, FeatureStatus::Ok);
+    d.update(e, |k| {
+        if let FeatureKind::Extrude {
+            options: Some(o), ..
+        } = k
+        {
+            o.op = BodyOp::NewBody;
+        }
+    })
+    .unwrap();
+    assert_eq!(d.feature(m).unwrap().status, FeatureStatus::Ok);
+    match &d.feature(m).unwrap().kind {
+        FeatureKind::Move { body, .. } => assert_eq!(
+            *body,
+            BodyRef {
+                feature: q,
+                index: 0
+            }
+        ),
+        k => panic!("{k:?}"),
+    }
+    // Verschoben ist Quader 1 (Volumen 1000), das Werkzeug bleibt als eigener Körper stehen.
+    let moved = bodies_of(&d, m);
+    assert_eq!(moved.len(), 1);
+    assert_volume(moved[0], 1000.0, 1e-3);
+    assert_eq!(bodies_of(&d, e).len(), 1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// D5: angrenzende ebene Flächen ergeben einen Körper; D6: schräge Startebene (in Fusion gemessen)
+// ---------------------------------------------------------------------------------------------
+
+/// Handtest D5 (Fusion): zwei Quader 20×20×10 nebeneinander, beide Deckflächen als Profil,
+/// Neuer Körper, Abstand 5 → ein Körper x 0..40, z 10..15.
+#[test]
+fn adjacent_faces_make_one_body() {
+    let mut d = Document::new();
+    let mut ids = Vec::new();
+    for x in [0.0, 20.0] {
+        let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+        sk.add_rectangle(DVec2::new(x, 0.0), DVec2::new(x + 20.0, 20.0))
+            .unwrap();
+        let refs = sk.profiles().refs;
+        let s = add_sketch(&mut d, sk);
+        ids.push(extrude(
+            &mut d,
+            "Quader",
+            s,
+            ProfileSel::Refs(refs),
+            10.0,
+            0.0,
+            None,
+        ));
+    }
+    let faces = vec![
+        top_of(ids[0], DVec3::new(10.0, 10.0, 10.0)),
+        top_of(ids[1], DVec3::new(30.0, 10.0, 10.0)),
+    ];
+    let e = extrude(
+        &mut d,
+        "Flächen",
+        ids[0],
+        ProfileSel::Faces(faces),
+        5.0,
+        0.0,
+        Some(ExtrudeOptions {
+            op: BodyOp::NewBody,
+            ..Default::default()
+        }),
+    );
+    let b = one_body(&d, e);
+    assert_volume(b, 4000.0, 1e-6);
+    assert_z(b, 10.0, 15.0);
+    let (lo, hi) = range(b, |p| p.x);
+    assert!(
+        close(lo, 0.0, 1e-6) && close(hi, 40.0, 1e-6),
+        "x {lo}..{hi}"
+    );
+}
+
+/// Getrennte Flächen bleiben eigene Körper.
+#[test]
+fn separate_faces_stay_separate_bodies() {
+    let mut d = Document::new();
+    let mut ids = Vec::new();
+    for x in [0.0, 30.0] {
+        let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+        sk.add_rectangle(DVec2::new(x, 0.0), DVec2::new(x + 20.0, 20.0))
+            .unwrap();
+        let refs = sk.profiles().refs;
+        let s = add_sketch(&mut d, sk);
+        ids.push(extrude(
+            &mut d,
+            "Quader",
+            s,
+            ProfileSel::Refs(refs),
+            10.0,
+            0.0,
+            None,
+        ));
+    }
+    let faces = vec![
+        top_of(ids[0], DVec3::new(10.0, 10.0, 10.0)),
+        top_of(ids[1], DVec3::new(40.0, 10.0, 10.0)),
+    ];
+    let e = extrude(
+        &mut d,
+        "Flächen",
+        ids[0],
+        ProfileSel::Faces(faces),
+        5.0,
+        0.0,
+        Some(ExtrudeOptions {
+            op: BodyOp::NewBody,
+            ..Default::default()
+        }),
+    );
+    assert_eq!(bodies_of(&d, e).len(), 2);
+}
+
+/// Ebene `angle` Grad um die x-Achse durch den Ursprung gekippt.
+fn tilted(d: &mut Document, angle: f64) -> FeatureId {
+    d.add_feature(
+        "Ebene 1",
+        FeatureKind::Plane(planes::PlaneFeature {
+            def: planes::PlaneDef::Angle {
+                axis: planes::AxisRef::Standard(planes::StdAxis::X),
+                angle,
+            },
+        }),
+    )
+    .unwrap()
+}
+
+/// Handtest D6 (Fusion): Rechteck 40×20 auf XY von (0,10) bis (40,30), Startebene um die
+/// x-Achse 20° gekippt, Abstand 10 → Volumen 8000, z 3,64..20,919.
+#[test]
+fn slanted_start_plane_like_fusion() {
+    let mut d = Document::new();
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    sk.add_rectangle(DVec2::new(0.0, 10.0), DVec2::new(40.0, 30.0))
+        .unwrap();
+    let refs = sk.profiles().refs;
+    let s = add_sketch(&mut d, sk);
+    let p = tilted(&mut d, 20.0);
+    let e = extrude(
+        &mut d,
+        "E",
+        s,
+        ProfileSel::Refs(refs),
+        10.0,
+        0.0,
+        Some(ExtrudeOptions {
+            start: ExtrudeStart::Object(planes::PlaneBase::Plane(p)),
+            ..Default::default()
+        }),
+    );
+    let b = one_body(&d, e);
+    assert_volume(b, 8000.0, 1e-3);
+    let t = 20f64.to_radians().tan();
+    assert_z(b, 10.0 * t, 30.0 * t + 10.0);
+}
+
+/// Schräger Start mit Konus: benannte Ablehnung statt eines falschen Körpers.
+#[test]
+fn slanted_start_with_taper_is_named_error() {
+    let mut d = Document::new();
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    sk.add_rectangle(DVec2::new(0.0, 10.0), DVec2::new(40.0, 30.0))
+        .unwrap();
+    let refs = sk.profiles().refs;
+    let s = add_sketch(&mut d, sk);
+    let p = tilted(&mut d, 20.0);
+    let e = extrude(
+        &mut d,
+        "E",
+        s,
+        ProfileSel::Refs(refs),
+        10.0,
+        5.0,
+        Some(ExtrudeOptions {
+            start: ExtrudeStart::Object(planes::PlaneBase::Plane(p)),
+            ..Default::default()
+        }),
+    );
+    assert_error(&d, e, &tr!("extrude-start-slanted-limits"));
+}

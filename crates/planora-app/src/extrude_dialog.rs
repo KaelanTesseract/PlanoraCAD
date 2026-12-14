@@ -14,10 +14,12 @@ use crate::browser::error_color;
 use crate::dialog::{Dialog, DialogSize};
 use crate::extrude_grip::{ExtrudeGripSpec, ExtrudeGrips, GripMove};
 use crate::formula_field::{FormulaField, names_hint, resolve_kept, stored_text};
+use crate::icons::{self, ExtrudeIcon, Icon, IconSource};
 use crate::msg::Msg;
 use crate::plane_dialog::{PlaneClick, PlanePick, SlotValue, base_of_click, describe};
 use crate::profile_pick;
 use crate::state::{AppState, ExtrudeSpec, PickFilter, affected_later_steps, suggest_op_with};
+use egui::IntoAtoms as _;
 use planora_feature::planes::{PlaneBase, PointRef, resolve_plane_base};
 use planora_feature::{
     BodyOp, BodyRef, EdgeRef, ExtendMode, Extent, ExtentTarget, ExtrudeDirection2, ExtrudeOptions,
@@ -25,7 +27,7 @@ use planora_feature::{
     Participants, ProfileSel, Side2, Thin, VertexRef, WallLocation, field_keys,
 };
 use planora_i18n::tr;
-use planora_math::Frame;
+use planora_math::{DVec2, DVec3, Frame};
 use planora_render::Pick;
 use planora_sketch::model::CurveId;
 use planora_sketch::plane_of_face;
@@ -94,6 +96,20 @@ impl Num {
             self.formula.as_deref(),
         )
         .map_err(|e| Msg::Raw(tr!("field-error", label = label_of(self.key), error = e)))
+    }
+}
+
+/// Konuswinkel nur in (−89°, 89°) (Handtest F5); sonst eine eigene Meldung am Feld statt der
+/// Meldung des Kernels.
+fn taper_in_range(n: &Num, v: f64) -> Result<f64, Msg> {
+    if v.abs() < crate::extrude_grip::TAPER_LIMIT {
+        Ok(v)
+    } else {
+        Err(Msg::Raw(tr!(
+            "field-error",
+            label = label_of(n.key),
+            error = tr!("extrude-taper-range")
+        )))
     }
 }
 
@@ -298,6 +314,8 @@ pub struct ExtrudeForm {
     touch: Option<Touch>,
     /// Lage der Profilebene zum letzten Stand ([`ExtrudeForm::grip`]).
     frame: Option<Frame>,
+    /// Mitte der gewählten Profile (Griff, Handtest A1); ohne: Ursprung der Profilebene.
+    center: Option<DVec3>,
     /// Zuletzt gültige Abstände je Seite (für den Griff).
     shown: [Option<f64>; 2],
     /// Zuletzt gültiger Startversatz (für den Griff).
@@ -321,6 +339,14 @@ const NOTHING: PickFilter = PickFilter {
     faces: false,
     sketch_points: false,
     sketch_curves: false,
+};
+
+/// Was ein Klick bei Skizzenprofilen außerhalb der Profile trifft: ebene Flächen und
+/// Skizzenkurven (Handtest A6).
+pub const PROFILE_EXTRA: PickFilter = PickFilter {
+    faces: true,
+    sketch_curves: true,
+    ..NOTHING
 };
 
 impl ExtrudeForm {
@@ -355,6 +381,7 @@ impl ExtrudeForm {
             face_frame: None,
             touch: None,
             frame: None,
+            center: None,
             shown: [Some(DEFAULT_DISTANCE), None],
             shown_start: 0.0,
             shown_taper: 0.0,
@@ -557,9 +584,18 @@ impl ExtrudeForm {
 
     pub fn set_direction(&mut self, d: DirectionKind) {
         self.direction = d;
+        if d == DirectionKind::Symmetric {
+            self.sides[0].extent = ExtentKind::Distance;
+        }
     }
 
+    /// Setzt den Start wie die Auswahlliste: neu auf „Objekt“ ist die Auswahl leer und das Feld
+    /// aktiv (wie Fusion, Handtest A6).
     pub fn set_start(&mut self, s: StartKind) {
+        if s == StartKind::Object && self.start != StartKind::Object {
+            self.start_object = None;
+            self.active = ActiveField::StartObject;
+        }
         self.start = s;
     }
 
@@ -575,6 +611,11 @@ impl ExtrudeForm {
         if let Some(s) = self.sides.get_mut(side) {
             s.target = Some(t);
         }
+    }
+
+    /// Das gewählte Startobjekt (bei Start „Objekt“).
+    pub fn start_object(&self) -> Option<&PlaneBase> {
+        self.start_object.as_ref()
     }
 
     pub fn set_start_object(&mut self, b: PlaneBase) {
@@ -726,7 +767,7 @@ impl ExtrudeForm {
             Ok(v)
         };
         let height = value(&self.sides[0].distance)?;
-        let taper = value(&self.sides[0].taper)?;
+        let taper = taper_in_range(&self.sides[0].taper, value(&self.sides[0].taper)?)?;
         let start = match self.start {
             StartKind::ProfilePlane => ExtrudeStart::ProfilePlane,
             StartKind::Offset => ExtrudeStart::Offset(value(&self.start_offset)?),
@@ -736,7 +777,12 @@ impl ExtrudeForm {
                     .ok_or_else(|| crate::msg!("extrude-pick-start-object"))?,
             ),
         };
-        let extent = self.sides[0].extent(value(&self.sides[0].offset)?)?;
+        let extent = if self.direction == DirectionKind::Symmetric {
+            // Wie Fusion: Symmetrisch nur mit Abstand (Handtest D2).
+            Extent::Distance
+        } else {
+            self.sides[0].extent(value(&self.sides[0].offset)?)?
+        };
         let direction = match self.direction {
             DirectionKind::OneSide => ExtrudeDirection2::OneSide,
             DirectionKind::TwoSides => {
@@ -744,7 +790,7 @@ impl ExtrudeForm {
                 ExtrudeDirection2::TwoSides(Side2 {
                     extent: s.extent(value(&s.offset)?)?,
                     distance: value(&s.distance)?,
-                    taper: value(&s.taper)?,
+                    taper: taper_in_range(&s.taper, value(&s.taper)?)?,
                 })
             }
             DirectionKind::Symmetric => ExtrudeDirection2::Symmetric {
@@ -906,10 +952,16 @@ impl ExtrudeForm {
             }
             _ => state.document.sketch_of(self.sketch).map(|sk| *sk.frame()),
         };
+        self.center = self.profile_center(state);
         self.object_shift = match (self.start, &self.start_object, self.frame) {
+            // Auch eine schräge Startebene (wie Fusion, Handtest D6): Der Griff steht dort, wo
+            // die Normale durch die Profilmitte die Ebene trifft.
             (StartKind::Object, Some(base), Some(f)) => base_frame(state, base, self.editing())
-                .filter(|pf| pf.z.cross(f.z).length() <= 1e-6)
-                .map(|pf| (pf.origin - f.origin).dot(f.z)),
+                .filter(|pf| pf.z.dot(f.z).abs() >= 1e-3)
+                .map(|pf| {
+                    let c = self.center.unwrap_or(f.origin);
+                    (pf.origin - c).dot(pf.z) / f.z.dot(pf.z)
+                }),
             _ => None,
         };
         let Ok(base) = self.base_spec(state) else {
@@ -938,14 +990,30 @@ impl ExtrudeForm {
             t.suggestion = suggest_op_with(state, &base, || touched);
         } else if stale {
             let editing = self.editing();
-            let touched = planora_feature::extrude_touched_bodies(&state.document, &key.0, editing)
-                .unwrap_or_default();
-            let suggestion = suggest_op_with(state, &base, || touched.clone());
-            self.touch = Some(Touch {
-                key,
-                touched,
-                suggestion,
-            });
+            match planora_feature::extrude_touched_bodies(&state.document, &key.0, editing) {
+                Ok(touched) => {
+                    let suggestion = suggest_op_with(state, &base, || touched.clone());
+                    self.touch = Some(Touch {
+                        key,
+                        touched,
+                        suggestion,
+                    });
+                }
+                // Das Werkzeug lässt sich nicht bauen (etwa Konus zu groß): Liste und Vorschlag
+                // bleiben vom letzten Stand, statt still auf „Neuer Körper“ zu springen
+                // (Handtest F1); die Meldung zeigt die Vorschau.
+                Err(_) => match self.touch.as_mut() {
+                    Some(t) => t.key = key,
+                    None => {
+                        let suggestion = suggest_op_with(state, &base, Vec::new);
+                        self.touch = Some(Touch {
+                            key,
+                            touched: Vec::new(),
+                            suggestion,
+                        });
+                    }
+                },
+            }
         }
         if !self.op_chosen
             && let Some(t) = &self.touch
@@ -966,8 +1034,12 @@ impl ExtrudeForm {
             StartKind::Object => self.object_shift?,
         };
         let side1 = self.shown[0]?;
+        // Der Griff sitzt in der Mitte der Profile (auf die Profilebene gelegt), wie in Fusion.
+        let base = self.center.map_or(frame.origin, |c| {
+            c - frame.z * (c - frame.origin).dot(frame.z)
+        });
         Some(ExtrudeGripSpec {
-            origin: frame.origin + frame.z * shift,
+            origin: base + frame.z * shift,
             dir: frame.z,
             side1,
             side2: (self.direction == DirectionKind::TwoSides)
@@ -976,6 +1048,33 @@ impl ExtrudeForm {
             taper_handle: true,
             taper: self.shown_taper,
         })
+    }
+
+    /// Mitte der gewählten Profile: Flächenschwerpunkt der Skizzenprofile (Außenrand), bei
+    /// Flächen der Mittelwert ihrer Prüfpunkte; `None` ohne Wahl und bei Kurven.
+    fn profile_center(&self, state: &AppState) -> Option<DVec3> {
+        match &self.profiles {
+            ProfileInput::Sketch(sel) => {
+                let sk = state.document.sketch_of(self.sketch)?;
+                let extracted = state.profile_cache.get(sk);
+                let (mut area, mut sum) = (0.0, DVec2::ZERO);
+                for p in sel.iter().filter_map(|&i| extracted.profiles.get(i)) {
+                    let (a, c) = loop_centroid(&p.outer.sample(64));
+                    area += a;
+                    sum += c * a;
+                }
+                if area.abs() < 1e-12 {
+                    return None;
+                }
+                let c = sum / area;
+                let f = sk.frame();
+                Some(f.origin + f.x * c.x + f.y * c.y)
+            }
+            ProfileInput::Faces(refs) if !refs.is_empty() => {
+                Some(refs.iter().map(|r| r.hint).sum::<DVec3>() / refs.len() as f64)
+            }
+            _ => None,
+        }
     }
 
     /// Meldet die Lage der Ziehgriffe an die Ansicht (jedes Bild, nach Neuberechnung der Lage).
@@ -1095,6 +1194,25 @@ impl ExtrudeForm {
 
     /// Schaltet eine Fläche bzw. Kurve der Profilwahl um.
     fn toggle_profile(&mut self, state: &AppState, click: PlaneClick) -> Result<(), Msg> {
+        // Bei Skizzenprofilen nimmt ein Klick auf eine ebene Fläche oder eine Kurve diese als
+        // Profil (Handtest A6). Mischen geht nicht: erst die Skizzenprofile abwählen.
+        if let (
+            ProfileInput::Sketch(sel),
+            PlaneClick::View(Pick::Face(_) | Pick::SketchCurve { .. }),
+        ) = (&self.profiles, click)
+        {
+            if !sel.is_empty() {
+                return Err(crate::msg!("extrude-profile-mix"));
+            }
+            self.profiles = match click {
+                PlaneClick::View(Pick::Face(_)) => ProfileInput::Faces(Vec::new()),
+                _ => {
+                    // Offene Kurven gehen nur dünn (wie Fusion).
+                    self.thin = true;
+                    ProfileInput::Curves(Vec::new())
+                }
+            };
+        }
         match (&mut self.profiles, click) {
             (ProfileInput::Faces(v), PlaneClick::View(Pick::Face(p))) => {
                 let b = state
@@ -1206,10 +1324,16 @@ impl ExtrudeForm {
                 if let ProfileInput::Sketch(sel) = &self.profiles {
                     profile_pick::publish(state, self.sketch, sel);
                 }
-                if state.extrude_view_pick {
-                    state.plane_pick = None;
-                    state.extrude_view_pick = false;
-                }
+                // Neben den Skizzenprofilen wählt ein Klick neben ein Profil eine ebene Fläche
+                // oder eine Skizzenkurve (Handtest A6, [`PROFILE_EXTRA`]).
+                state.plane_pick = Some(PlanePick {
+                    filter: PROFILE_EXTRA,
+                    clicked: None,
+                    preview: None,
+                    grip: None,
+                    second: None,
+                });
+                state.extrude_view_pick = true;
             }
             Some(filter) => {
                 state.profile_pick = None;
@@ -1315,7 +1439,14 @@ impl ExtrudeForm {
         let mut ready = false;
         let st: &AppState = state;
         let scope = st.document.param_scope();
-        Dialog::new(self.title(), DialogSize::Normal)
+        // Breite nach Inhalt (Handtest D3): gemessen im vorigen Durchgang, siehe unten.
+        let fit_id = self.window_id().with("breite-nach-inhalt");
+        let size = ctx
+            .data(|d| d.get_temp::<DialogSize>(fit_id))
+            .unwrap_or(DialogSize::Normal);
+        let label_keys = self.label_texts();
+        let mut used: f32 = 0.0;
+        Dialog::new(self.title(), size)
             .dock_key(self.dock_key())
             .id(self.window_id())
             .open(&mut open)
@@ -1323,12 +1454,30 @@ impl ExtrudeForm {
                 // Abgedockt läuft der Inhalt mehrmals je Bild: neu sammeln.
                 errors.clear();
                 field_enter = false;
-                self.type_row(ui);
+                used = 0.0;
+                // Alle Raster mit derselben Breite der Beschriftungen: Felder stehen bündig.
+                let font = egui::TextStyle::Body.resolve(ui.style());
+                let label_w = label_keys
+                    .iter()
+                    .map(|t| {
+                        ui.painter()
+                            .layout_no_wrap(t.clone(), font.clone(), egui::Color32::PLACEHOLDER)
+                            .size()
+                            .x
+                    })
+                    .fold(0.0_f32, f32::max);
+                used = used.max(ui.scope(|ui| self.type_row(ui)).response.rect.width());
                 ui.add_space(4.0);
-                self.profile_rows(ui, st);
+                used = used.max(
+                    ui.scope(|ui| self.profile_rows(ui, st))
+                        .response
+                        .rect
+                        .width(),
+                );
                 ui.add_space(4.0);
-                egui::Grid::new(("extrude-grid", self.editing()))
+                let g = egui::Grid::new(("extrude-grid", self.editing()))
                     .num_columns(2)
+                    .min_col_width(label_w)
                     .spacing([8.0, 6.0])
                     .show(ui, |ui| {
                         if self.thin {
@@ -1339,6 +1488,7 @@ impl ExtrudeForm {
                         self.start_rows(ui, st, &scope, &mut errors, &mut field_enter);
                         self.direction_rows(ui);
                     });
+                used = used.max(g.response.rect.width());
                 let two = self.direction == DirectionKind::TwoSides;
                 for side in 0..if two { 2 } else { 1 } {
                     if two {
@@ -1349,51 +1499,88 @@ impl ExtrudeForm {
                             tr!("extrude-side-2")
                         });
                     }
-                    egui::Grid::new(("extrude-side", side, self.editing()))
+                    let g = egui::Grid::new(("extrude-side", side, self.editing()))
                         .num_columns(2)
+                        .min_col_width(label_w)
                         .spacing([8.0, 6.0])
                         .show(ui, |ui| {
                             self.side_rows(ui, st, side, &scope, &mut errors, &mut field_enter);
                         });
+                    used = used.max(g.response.rect.width());
                 }
-                egui::Grid::new(("extrude-tail", self.editing()))
+                let g = egui::Grid::new(("extrude-tail", self.editing()))
                     .num_columns(2)
+                    .min_col_width(label_w)
                     .spacing([8.0, 6.0])
                     .show(ui, |ui| {
                         if self.thin {
                             number_row(ui, &mut self.wall, &scope, &mut errors, &mut field_enter);
                             ui.label(tr!("extrude-wall-location"));
-                            combo(
+                            icon_combo(
                                 ui,
                                 "extrude-wall-location",
                                 &mut self.location,
                                 &[
-                                    (WallLocation::Side1, tr!("extrude-side-1")),
-                                    (WallLocation::Side2, tr!("extrude-side-2")),
-                                    (WallLocation::Center, tr!("extrude-wall-center")),
+                                    (
+                                        WallLocation::Side1,
+                                        Some(IconSource::Extrude(ExtrudeIcon::WallSide1)),
+                                        tr!("extrude-side-1"),
+                                    ),
+                                    (
+                                        WallLocation::Side2,
+                                        Some(IconSource::Extrude(ExtrudeIcon::WallSide2)),
+                                        tr!("extrude-side-2"),
+                                    ),
+                                    (
+                                        WallLocation::Center,
+                                        Some(IconSource::Extrude(ExtrudeIcon::WallCenter)),
+                                        tr!("extrude-wall-center"),
+                                    ),
                                 ],
                             );
                             ui.end_row();
                         }
                         ui.label(tr!("extrude-operation"));
                         let mut op = self.op;
-                        if combo(
+                        if icon_combo(
                             ui,
                             "extrude-operation",
                             &mut op,
                             &[
-                                (BodyOp::Join, tr!("extrude-op-join")),
-                                (BodyOp::Cut, tr!("extrude-op-cut")),
-                                (BodyOp::Intersect, tr!("extrude-op-intersect")),
-                                (BodyOp::NewBody, tr!("extrude-op-new-body")),
+                                (
+                                    BodyOp::Join,
+                                    Some(IconSource::Font(Icon::Union)),
+                                    tr!("extrude-op-join"),
+                                ),
+                                (
+                                    BodyOp::Cut,
+                                    Some(IconSource::Font(Icon::Subtract)),
+                                    tr!("extrude-op-cut"),
+                                ),
+                                (
+                                    BodyOp::Intersect,
+                                    Some(IconSource::Font(Icon::Intersect)),
+                                    tr!("extrude-op-intersect"),
+                                ),
+                                (
+                                    BodyOp::NewBody,
+                                    Some(IconSource::Font(Icon::Box)),
+                                    tr!("extrude-op-new-body"),
+                                ),
                             ],
                         ) {
                             self.set_op(op);
                         }
                         ui.end_row();
                     });
+                used = used.max(g.response.rect.width());
                 if self.op != BodyOp::NewBody {
-                    self.body_rows(ui, &bodies);
+                    used = used.max(
+                        ui.scope(|ui| self.body_rows(ui, &bodies))
+                            .response
+                            .rect
+                            .width(),
+                    );
                 }
                 if let Some(hint) = names_hint(&scope) {
                     ui.add_space(4.0);
@@ -1444,6 +1631,15 @@ impl ExtrudeForm {
                 run |= enter || (field_enter && ready);
                 cancel |= esc && !esc_taken;
             });
+        // Neue Breite nach Inhalt merken; weicht sie ab, wird dieses Bild verworfen und mit ihr
+        // neu gezeichnet (kein sichtbares Springen).
+        if used > 0.0 {
+            let want = DialogSize::fit(used, ctx.global_style().visuals.dark_mode);
+            if want != size {
+                ctx.data_mut(|d| d.insert_temp(fit_id, want));
+                ctx.request_discard("Extrudieren: Breite nach Inhalt");
+            }
+        }
         self.publish(state);
         self.publish_grip(state);
         self.sync_preview(state);
@@ -1534,18 +1730,31 @@ impl ExtrudeForm {
         field_enter: &mut bool,
     ) {
         ui.label(tr!("extrude-start"));
-        if combo(
+        if icon_combo(
             ui,
             "extrude-start",
             &mut self.start,
             &[
-                (StartKind::ProfilePlane, tr!("extrude-start-profile-plane")),
-                (StartKind::Offset, tr!("extrude-start-offset")),
-                (StartKind::Object, tr!("extrude-start-object")),
+                (
+                    StartKind::ProfilePlane,
+                    Some(IconSource::Extrude(ExtrudeIcon::StartProfile)),
+                    tr!("extrude-start-profile-plane"),
+                ),
+                (
+                    StartKind::Offset,
+                    Some(IconSource::Extrude(ExtrudeIcon::StartOffset)),
+                    tr!("extrude-start-offset"),
+                ),
+                (
+                    StartKind::Object,
+                    Some(IconSource::Extrude(ExtrudeIcon::StartObject)),
+                    tr!("extrude-start-object"),
+                ),
             ],
         ) && self.start == StartKind::Object
-            && self.start_object.is_none()
         {
+            // Wie Fusion: neu auf „Objekt“ geschaltet ist die Auswahl leer (Handtest A6).
+            self.start_object = None;
             self.active = ActiveField::StartObject;
         }
         ui.end_row();
@@ -1570,20 +1779,59 @@ impl ExtrudeForm {
         }
     }
 
+    /// Beschriftungen der linken Spalte der Raster (für ihre gemeinsame Breite).
+    fn label_texts(&self) -> Vec<String> {
+        let mut v = vec![
+            tr!("extrude-tangent-chain"),
+            tr!("extrude-start"),
+            tr!("extrude-object"),
+            tr!("extrude-direction"),
+            tr!("extrude-measurement"),
+            tr!("extrude-extent"),
+            tr!("extrude-extend"),
+            tr!("extrude-flip"),
+            tr!("extrude-wall-location"),
+            tr!("extrude-operation"),
+        ];
+        v.push(label_of(self.start_offset.key));
+        v.push(label_of(self.wall.key));
+        for s in &self.sides {
+            for n in [&s.distance, &s.offset, &s.taper] {
+                v.push(label_of(n.key));
+            }
+        }
+        v
+    }
+
     /// Richtung (+ Messung bei Symmetrisch).
     fn direction_rows(&mut self, ui: &mut egui::Ui) {
         ui.label(tr!("extrude-direction"));
-        combo(
+        icon_combo(
             ui,
             "extrude-direction",
             &mut self.direction,
             &[
-                (DirectionKind::OneSide, tr!("extrude-direction-one")),
-                (DirectionKind::TwoSides, tr!("extrude-direction-two")),
-                (DirectionKind::Symmetric, tr!("extrude-direction-symmetric")),
+                (
+                    DirectionKind::OneSide,
+                    Some(IconSource::Extrude(ExtrudeIcon::OneSide)),
+                    tr!("extrude-direction-one"),
+                ),
+                (
+                    DirectionKind::TwoSides,
+                    Some(IconSource::Extrude(ExtrudeIcon::TwoSides)),
+                    tr!("extrude-direction-two"),
+                ),
+                (
+                    DirectionKind::Symmetric,
+                    Some(IconSource::Extrude(ExtrudeIcon::Symmetric)),
+                    tr!("extrude-direction-symmetric"),
+                ),
             ],
         );
         ui.end_row();
+        if self.direction == DirectionKind::Symmetric {
+            self.sides[0].extent = ExtentKind::Distance;
+        }
         if self.direction == DirectionKind::Symmetric {
             ui.label(tr!("extrude-measurement"));
             combo(
@@ -1611,19 +1859,39 @@ impl ExtrudeForm {
         field_enter: &mut bool,
     ) {
         let active = self.active == ActiveField::Target(side);
+        // Symmetrisch gibt es wie in Fusion nur mit Abstand: kein Grenztyp (Handtest D2).
+        let symmetric = self.direction == DirectionKind::Symmetric;
         let s = &mut self.sides[side];
-        ui.label(tr!("extrude-extent"));
-        let chosen = combo(
-            ui,
-            ("extrude-extent", side),
-            &mut s.extent,
-            &[
-                (ExtentKind::Distance, ExtentKind::Distance.label()),
-                (ExtentKind::ToObject, ExtentKind::ToObject.label()),
-                (ExtentKind::All, ExtentKind::All.label()),
-            ],
-        );
-        ui.end_row();
+        let chosen = if symmetric {
+            s.extent = ExtentKind::Distance;
+            false
+        } else {
+            ui.label(tr!("extrude-extent"));
+            let chosen = icon_combo(
+                ui,
+                ("extrude-extent", side),
+                &mut s.extent,
+                &[
+                    (
+                        ExtentKind::Distance,
+                        Some(IconSource::Extrude(ExtrudeIcon::ExtentDistance)),
+                        ExtentKind::Distance.label(),
+                    ),
+                    (
+                        ExtentKind::ToObject,
+                        Some(IconSource::Extrude(ExtrudeIcon::ExtentToObject)),
+                        ExtentKind::ToObject.label(),
+                    ),
+                    (
+                        ExtentKind::All,
+                        Some(IconSource::Extrude(ExtrudeIcon::ExtentAll)),
+                        ExtentKind::All.label(),
+                    ),
+                ],
+            );
+            ui.end_row();
+            chosen
+        };
         let mut activate = chosen && s.extent == ExtentKind::ToObject && s.target.is_none();
         match s.extent {
             ExtentKind::Distance => number_row(ui, &mut s.distance, scope, errors, field_enter),
@@ -1679,6 +1947,10 @@ impl ExtrudeForm {
                 return;
             }
         }
+        // Verbinden ohne Körper ergibt wie in Fusion einen neuen Körper: sagen (Handtest A7).
+        if self.op == BodyOp::Join && !bodies.iter().any(|(_, _, on)| *on) {
+            ui.weak(tr!("extrude-join-makes-new-body"));
+        }
         if bodies.is_empty() {
             ui.weak(tr!("extrude-no-body-touched"));
             return;
@@ -1708,17 +1980,36 @@ fn combo<T: Copy + PartialEq>(
     value: &mut T,
     choices: &[(T, String)],
 ) -> bool {
+    let with: Vec<(T, Option<IconSource>, String)> =
+        choices.iter().map(|(v, l)| (*v, None, l.clone())).collect();
+    icon_combo(ui, salt, value, &with)
+}
+
+/// Auswahlliste mit Symbol vor jedem Eintrag, im Feld und in der Liste (wie Fusion, Handtest
+/// D4); `true`, wenn der Nutzer gewählt hat.
+fn icon_combo<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    value: &mut T,
+    choices: &[(T, Option<IconSource>, String)],
+) -> bool {
     let before = *value;
+    let entry = |icon: Option<IconSource>, label: &str| -> egui::Atoms<'static> {
+        match icon {
+            Some(i) => (icons::source_atom(i), label.to_owned()).into_atoms(),
+            None => label.to_owned().into_atoms(),
+        }
+    };
     let current = choices
         .iter()
-        .find(|(v, _)| v == value)
-        .map(|(_, l)| l.clone())
+        .find(|(v, _, _)| v == value)
+        .map(|(_, i, l)| entry(*i, l))
         .unwrap_or_default();
     egui::ComboBox::from_id_salt(salt)
         .selected_text(current)
         .show_ui(ui, |ui| {
-            for (v, label) in choices {
-                ui.selectable_value(value, *v, label);
+            for (v, icon, label) in choices {
+                ui.selectable_value(value, *v, entry(*icon, label));
             }
         });
     *value != before
@@ -1829,4 +2120,21 @@ fn base_frame(state: &AppState, base: &PlaneBase, editing: Option<FeatureId>) ->
         )
         .ok(),
     }
+}
+
+/// Vorzeichenbehaftete Fläche und Schwerpunkt eines geschlossenen Polygons.
+fn loop_centroid(pts: &[DVec2]) -> (f64, DVec2) {
+    let n = pts.len();
+    let (mut a, mut c) = (0.0, DVec2::ZERO);
+    for i in 0..n {
+        let (p, q) = (pts[i], pts[(i + 1) % n]);
+        let w = p.perp_dot(q);
+        a += w;
+        c += (p + q) * w;
+    }
+    if a.abs() < 1e-12 {
+        let mean = pts.iter().copied().sum::<DVec2>() / n.max(1) as f64;
+        return (0.0, mean);
+    }
+    (a / 2.0, c / (3.0 * a))
 }

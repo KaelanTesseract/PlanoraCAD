@@ -600,6 +600,16 @@ impl FeatureDialog {
         }
     }
 
+    /// Wählt bei Verschieben und Verrunden den Körper ausdrücklich (Auswahlliste bei einem
+    /// verlorenen Körper, Handtest I2-Rest), auch denselben Platz wie vorher.
+    pub fn pick_body(&mut self, r: BodyRef) {
+        if let FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } = &mut self.kind
+        {
+            *body = r;
+            self.repicked.push(r);
+        }
+    }
+
     /// Operation einer Booleschen Operation.
     pub fn set_boolean_op(&mut self, new: BoolOp) {
         if let FeatureKind::Boolean { op, .. } = &mut self.kind {
@@ -948,6 +958,29 @@ impl FeatureDialog {
     fn choices(&mut self, ui: &mut egui::Ui, state: &AppState) {
         let own = state.document.index_of(self.id).unwrap_or(0);
         let choices = self.body_choices(state);
+        // Verschieben und Verrunden mit Fehler (etwa „Körper nicht mehr vorhanden“): Der Körper
+        // lässt sich in einer Liste neu wählen (wie Ziel und Werkzeug beim Kombinieren).
+        let failed = matches!(
+            state.document.feature(self.id).map(|f| &f.status),
+            Some(planora_feature::FeatureStatus::Error(_))
+        );
+        let body_combo = |ui: &mut egui::Ui, slot: &mut BodyRef, picked: &mut Vec<BodyRef>| {
+            let current = choices
+                .iter()
+                .find(|(r, _)| r == slot)
+                .map(|(_, n)| n.clone())
+                .unwrap_or_else(|| state.body_ref_name(*slot));
+            egui::ComboBox::from_label(tr!("edit-body-choose"))
+                .selected_text(current)
+                .show_ui(ui, |ui| {
+                    for (r, name) in &choices {
+                        // Auch ein Klick auf den bisherigen Körper ist eine Wahl.
+                        if ui.selectable_value(slot, *r, name).clicked() {
+                            picked.push(*r);
+                        }
+                    }
+                });
+        };
         let (mut switch, mut add, mut face) = (None, false, None);
         let mut picked = Vec::new();
         match &mut self.kind {
@@ -1013,7 +1046,11 @@ impl FeatureDialog {
                 ui.add_space(4.0);
             }
             FeatureKind::Move { body, .. } => {
-                ui.label(tr!("edit-body", name = state.body_ref_name(*body)));
+                if failed {
+                    body_combo(ui, body, &mut picked);
+                } else {
+                    ui.label(tr!("edit-body", name = state.body_ref_name(*body)));
+                }
                 ui.add_space(4.0);
             }
             FeatureKind::Verrunden {
@@ -1022,7 +1059,11 @@ impl FeatureDialog {
                 art,
                 tangentenkette,
             } => {
-                ui.label(tr!("edit-body", name = state.body_ref_name(*body)));
+                if failed {
+                    body_combo(ui, body, &mut picked);
+                } else {
+                    ui.label(tr!("edit-body", name = state.body_ref_name(*body)));
+                }
                 ui.label(tr!("edit-edges", n = edges.len()));
                 let current = ArtChoice::of(art);
                 let options: &[ArtChoice] = if art.is_chamfer() {
