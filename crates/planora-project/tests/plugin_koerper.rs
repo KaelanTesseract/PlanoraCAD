@@ -85,6 +85,7 @@ fn feature(id: u64, name: &str, suppressed: bool, kind: PluginBody) -> SnapshotF
         suppressed,
         kind: FeatureKind::PluginBody(Box::new(kind)),
         formulas: Default::default(),
+        body_keys: Vec::new(),
     }
 }
 

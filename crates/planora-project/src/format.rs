@@ -1367,6 +1367,19 @@ pub struct FeatureDto {
         deserialize_with = "de_formula_map"
     )]
     pub formeln: BTreeMap<String, String>,
+    /// Gemerkte Körperkennungen der Bezüge auf eine Extrusion mit Operation (ab Format 35, TP 5a
+    /// Spec §6.1). Leer heißt: fehlt (alle anderen Dateien Byte für Byte).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub koerperkennungen: Vec<KoerperKennungDto>,
+}
+
+/// Ein Körperbezug mit der Kennung (`body_key`) seines Körpers bei der letzten gelungenen
+/// Berechnung.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct KoerperKennungDto {
+    pub bezug: BodyRefDto,
+    pub feature: u64,
+    pub index: u32,
 }
 
 pub type V3 = [f64; 3];

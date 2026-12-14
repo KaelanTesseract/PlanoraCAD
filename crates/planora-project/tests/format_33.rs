@@ -362,6 +362,7 @@ fn compound_snapshot(r: CompoundRecipe, suppressed: bool) -> Snapshot {
         suppressed,
         kind: FeatureKind::PluginBody(Box::new(compound_body(r))),
         formulas: Default::default(),
+        body_keys: Vec::new(),
     }];
     s.marker = 1;
     s.next_id = 2;

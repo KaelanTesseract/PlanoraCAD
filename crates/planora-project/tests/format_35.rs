@@ -522,3 +522,132 @@ fn invalid_numbers_in_the_options_are_refused() {
     }
     assert!(matches!(load_err(&v), ProjectError::Corrupt { .. }));
 }
+
+// --- TP 5a Task 6 Fix-Runde 2: gemerkte Körperkennungen ----------------------------------
+
+fn body(feature: FeatureId, index: usize) -> BodyRef {
+    BodyRef { feature, index }
+}
+
+fn move_body(d: &Document, m: FeatureId) -> BodyRef {
+    match &d.feature(m).unwrap().kind {
+        FeatureKind::Move { body, .. } => *body,
+        k => panic!("{k:?}"),
+    }
+}
+
+/// A, B, Ausschneiden mit `Auto` (trifft nur B), Verschieben M auf das Ergebnis; M unterdrückt,
+/// dann rückt A unter das Werkzeug (M wird nicht gerechnet, nicht umgehängt).
+fn keyed_document() -> (Document, [FeatureId; 4]) {
+    let mut d = Document::new();
+    let cube = |d: &mut Document, name: &str, at: DVec3| {
+        d.add_feature(
+            name,
+            FeatureKind::Box {
+                size: DVec3::splat(10.0),
+                origin: at,
+            },
+        )
+        .unwrap()
+    };
+    let a = cube(&mut d, "Quader 1", DVec3::new(50.0, 0.0, 0.0));
+    let b = cube(&mut d, "Quader 2", DVec3::ZERO);
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    sk.add_rectangle(DVec2::new(2.0, 2.0), DVec2::new(4.0, 4.0))
+        .unwrap();
+    let refs = sk.profiles().refs;
+    let s = d
+        .add_feature(
+            "Skizze 1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let ext = d
+        .add_feature(
+            "Extrusion 1",
+            FeatureKind::Extrude {
+                sketch: s,
+                profiles: ProfileSel::Refs(refs),
+                height: 30.0,
+                taper: 0.0,
+                options: Some(Box::new(ExtrudeOptions {
+                    start: ExtrudeStart::Offset(-5.0),
+                    op: BodyOp::Cut,
+                    participants: Participants::Auto,
+                    ..Default::default()
+                })),
+            },
+        )
+        .unwrap();
+    let m = d
+        .add_feature(
+            "Verschieben 1",
+            FeatureKind::Move {
+                body: body(ext, 0),
+                delta: DVec3::new(0.0, 0.0, 100.0),
+            },
+        )
+        .unwrap();
+    assert_eq!(d.feature(m).unwrap().status, FeatureStatus::Ok);
+    d.set_suppressed(m, true).unwrap();
+    d.update(a, |k| {
+        if let FeatureKind::Box { origin, .. } = k {
+            *origin = DVec3::new(1.0, 1.0, 0.0);
+        }
+    })
+    .unwrap();
+    (d, [a, b, ext, m])
+}
+
+/// Der stille Pfad aus der Nachprüfung über Speichern und Laden: Eingeschaltet folgt M weiter B.
+#[test]
+fn body_keys_round_trip_and_keep_the_later_ref_on_its_body() {
+    let (d, [_, b, ext, m]) = keyed_document();
+    let snap = d.snapshot();
+    assert_eq!(required_format(&snap), 35);
+    let text = encode_version(&snap).unwrap();
+    let v = value(&text);
+    let saved = v["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["id"] == m.0)
+        .unwrap();
+    assert_eq!(saved["koerperkennungen"].as_array().unwrap().len(), 1);
+    let back = decode_version(&text, "x.json").unwrap();
+    assert_eq!(
+        encode_version(&back).unwrap(),
+        text,
+        "bytegleich beim zweiten Schreiben"
+    );
+    let mut d2 = Document::from_snapshot(back, 0.05).unwrap();
+    d2.set_suppressed(m, false).unwrap();
+    assert_eq!(d2.feature(m).unwrap().status, FeatureStatus::Ok);
+    assert_eq!(move_body(&d2, m), body(ext, 1), "M folgt B");
+    assert_eq!(d2.body_key(body(m, 0)), d2.body_key(body(b, 0)));
+}
+
+#[test]
+fn an_old_file_with_body_keys_is_refused() {
+    let (d, _) = keyed_document();
+    let text = encode_version(&d.snapshot()).unwrap();
+    let mut v = value(&text);
+    v["format"] = 34.into();
+    // Nur die Kennungen sind neu: Optionen der Extrusion entfernen, damit genau sie greifen.
+    for f in v["features"].as_array_mut().unwrap() {
+        if let Some(a) = f["art"].as_object_mut() {
+            a.remove("optionen");
+        }
+    }
+    assert!(
+        matches!(load_err(&v), ProjectError::Corrupt { .. }),
+        "{:?}",
+        load_err(&v)
+    );
+}

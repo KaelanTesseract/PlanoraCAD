@@ -98,7 +98,7 @@ impl Document {
                 formulas,
                 issue: None,
                 warning: None,
-                body_keys: None,
+                body_keys: Vec::new(),
             },
         );
         if behind {

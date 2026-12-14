@@ -906,9 +906,10 @@ pub struct Feature {
     /// Skizzenkurven); wird nur gerechnet, nicht gespeichert und zählt nicht zum Stand.
     pub(crate) warning: Option<String>,
     /// Je Körperbezug der Art die Kennung (`body_key`) bei der letzten gelungenen Berechnung
-    /// (Spec §6.1, [`Document::follow_body_keys`]); nur gerechnet, nicht gespeichert, und bei
-    /// einem Fehler behalten, damit ein verlorener Bezug nicht später still weiterrechnet.
-    pub(crate) body_keys: Option<Vec<(BodyRef, planora_drawing::parts::BodyKey)>>,
+    /// (Spec §6.1, [`Document::follow_body_keys`]). Bei einem Fehler behalten, damit ein
+    /// verlorener Bezug nicht später still weiterrechnet; die Einträge für Bezüge auf eine
+    /// Extrusion mit Operation stehen im Bild und in der Datei (Rückgängig, Laden).
+    pub(crate) body_keys: Vec<(BodyRef, planora_drawing::parts::BodyKey)>,
 }
 
 impl Feature {

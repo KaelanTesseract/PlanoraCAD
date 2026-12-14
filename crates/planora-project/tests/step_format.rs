@@ -997,6 +997,7 @@ fn import_and_save_at_limit(n: usize, limit: usize) {
             shape: StepShapeId(99),
         },
         formulas: Default::default(),
+        body_keys: Vec::new(),
     });
     s.next_id = 100;
     let m = encode_version(&s).unwrap_err().to_string();

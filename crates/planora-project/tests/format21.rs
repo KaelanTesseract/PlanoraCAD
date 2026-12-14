@@ -465,6 +465,7 @@ fn weak_source_behind_the_sketch_needs_format_21() {
             origin: planora_math::DVec3::ZERO,
         },
         formulas: Default::default(),
+        body_keys: Vec::new(),
     };
     let mut behind = snap.clone();
     behind.features.push(source.clone());

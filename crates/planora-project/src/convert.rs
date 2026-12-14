@@ -246,7 +246,7 @@ fn needs_format_35(f: &SnapshotFeature) -> bool {
         FeatureKind::Revolve { profiles, .. } => new_profile(profiles),
         _ => false,
     };
-    own || f.formulas.keys().any(|k| is_format_35_key(*k))
+    own || !f.body_keys.is_empty() || f.formulas.keys().any(|k| is_format_35_key(*k))
 }
 
 /// Ist `k` ein Formelfeld, das es erst ab Format 35 gibt?
@@ -6098,6 +6098,15 @@ pub fn encode_version(s: &Snapshot) -> Result<String> {
                         .iter()
                         .map(|(k, t)| (k.file_key().to_string(), t.clone()))
                         .collect(),
+                    koerperkennungen: f
+                        .body_keys
+                        .iter()
+                        .map(|(r, k)| KoerperKennungDto {
+                            bezug: body_to(r),
+                            feature: k.feature,
+                            index: k.index,
+                        })
+                        .collect(),
                 })
             })
             .collect::<Result<_>>()?,
@@ -6612,9 +6621,10 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
     // Format 35 ebenso.
     if file.format < 35
         && file.features.iter().any(|f| {
-            f.formeln
-                .keys()
-                .any(|k| FieldKey::from_file_key(k).is_some_and(is_format_35_key))
+            !f.koerperkennungen.is_empty()
+                || f.formeln
+                    .keys()
+                    .any(|k| FieldKey::from_file_key(k).is_some_and(is_format_35_key))
                 || match &f.art {
                     KindDto::Extrusion {
                         flaechen,
@@ -6777,6 +6787,19 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
             suppressed: f.unterdrueckt,
             kind,
             formulas,
+            body_keys: f
+                .koerperkennungen
+                .iter()
+                .map(|k| {
+                    (
+                        body_from(&k.bezug),
+                        BodyKey {
+                            feature: k.feature,
+                            index: k.index,
+                        },
+                    )
+                })
+                .collect(),
         });
     }
     migrate_profiles(origin, &mut features)?;

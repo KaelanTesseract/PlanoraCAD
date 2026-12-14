@@ -43,6 +43,9 @@ pub(crate) struct Combined {
 struct Hull {
     lo: DVec3,
     hi: DVec3,
+    /// Spielraum beim Vergleich: die lineare Toleranz, bei einer von innen genäherten Hülle
+    /// (Freiform) mindestens die Sehnentoleranz des Netzes.
+    slack: f64,
 }
 
 impl Hull {
@@ -54,6 +57,7 @@ impl Hull {
             return Ok(Hull {
                 lo: b.min,
                 hi: b.max,
+                slack: kernel.tolerance.linear,
             });
         }
         let options = TessellationOptions {
@@ -65,11 +69,16 @@ impl Hull {
             lo = lo.min(b.min);
             hi = hi.max(b.max);
         }
-        Ok(Hull { lo, hi })
+        Ok(Hull {
+            lo,
+            hi,
+            slack: kernel.tolerance.linear.max(doc.chord_tolerance),
+        })
     }
 
-    /// Schneiden oder berühren sich die Hüllen (mit Spielraum `eps`)?
-    fn meets(&self, other: &Hull, eps: f64) -> bool {
+    /// Schneiden oder berühren sich die Hüllen (mit dem größeren Spielraum der beiden)?
+    fn meets(&self, other: &Hull) -> bool {
+        let eps = self.slack.max(other.slack);
         (0..3).all(|k| self.lo[k] <= other.hi[k] + eps && other.lo[k] <= self.hi[k] + eps)
     }
 }
@@ -120,7 +129,6 @@ pub(crate) fn combine(
         BodyOp::Intersect => BoolOp::Intersection,
     };
     let auto = matches!(participants, Participants::Auto);
-    let eps = kernel.tolerance.linear;
     let tool_hulls = tools
         .iter()
         .map(|t| Hull::of(doc, kernel, t))
@@ -138,7 +146,7 @@ pub(crate) fn combine(
                     continue; // Netz-Körper nehmen nicht teil.
                 };
                 let hull = Hull::of(doc, kernel, s)?;
-                if tool_hulls.iter().any(|th| hull.meets(th, eps)) {
+                if tool_hulls.iter().any(|th| hull.meets(th)) {
                     candidates.push((*r, s, hull));
                 }
             }
@@ -162,7 +170,7 @@ pub(crate) fn combine(
             for (_, s, hull) in &candidates {
                 let mut current: Option<Solid> = None;
                 for (t, th) in tools.iter().zip(&tool_hulls) {
-                    if !hull.meets(th, eps) {
+                    if !hull.meets(th) {
                         continue;
                     }
                     let before = current.as_ref().unwrap_or(s);
@@ -183,7 +191,7 @@ pub(crate) fn combine(
         BoolOp::Intersection => {
             let (all, _) = unite(doc, kernel, &tools)?;
             for (_, s, hull) in &candidates {
-                if !tool_hulls.iter().any(|th| hull.meets(th, eps)) {
+                if !tool_hulls.iter().any(|th| hull.meets(th)) {
                     results.push(Outcome::Untouched);
                     continue;
                 }
@@ -205,7 +213,7 @@ pub(crate) fn combine(
             let (all, all_lumps) = unite(doc, kernel, &tools)?;
             let mut acc: Option<Solid> = None;
             for (_, s, hull) in &candidates {
-                if !tool_hulls.iter().any(|th| hull.meets(th, eps)) {
+                if !tool_hulls.iter().any(|th| hull.meets(th)) {
                     results.push(Outcome::Untouched);
                     continue;
                 }
@@ -327,9 +335,12 @@ fn lumps(kernel: &AnalyticKernel, s: &Solid) -> usize {
 }
 
 /// Feste Kennung des `n`-ten abgetrennten Stücks des Beteiligten `owner` (FNV-1a über Feature,
-/// Beteiligten und Nummer, oberes Bit gesetzt): Sie hängt nicht vom Platz in der Liste ab,
-/// darum landet ein späterer Bezug nie still auf einem anderen Stück. Bei einem Zusammenstoß
-/// innerhalb des Features weicht sie auf die nächste freie Zahl aus.
+/// Beteiligten und Nummer, oberes Bit gesetzt): Sie hängt nicht vom Platz in der Liste ab, ein
+/// Bezug bleibt also beim Stück desselben Beteiligten, auch wenn andere Beteiligte sich ändern.
+/// Die Nummer folgt der Größenfolge der Stücke (Spec §6.1: das größte bleibt am Platz, die
+/// übrigen dahinter); tauschen zwei Stücke desselben Körpers ihre Größenfolge, tauschen sie
+/// auch ihre Kennung (vermerkt in offene-punkte.md). Bei einem Zusammenstoß innerhalb des
+/// Features weicht sie auf die nächste freie Zahl aus.
 fn piece_key(id: FeatureId, owner: BodyKey, n: usize, taken: &[BodyKey]) -> BodyKey {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let words = [id.0, owner.feature, u64::from(owner.index), n as u64];
@@ -461,19 +472,20 @@ impl Document {
     /// letzten gelungenen Berechnung geändert hat, weil eine Extrusion mit Operation ihre Plätze
     /// neu verteilt hat (Spec §6.1): auf das Ergebnis derselben Extrusion mit der gemerkten
     /// Kennung, bei einem beim Verbinden aufgegangenen Körper auf die Vereinigung. Gibt es keins,
-    /// ist das ein Fehler mit dem Namen des Körpers, nie still ein anderer Körper. Ein vom
-    /// Nutzer geänderter Bezug wird nicht umgehängt, sondern neu gemerkt.
+    /// ist das ein Fehler mit dem Namen des Körpers, nie still ein anderer Körper. Verglichen wird
+    /// je Bezug: Nur ein vom Nutzer geänderter Bezug hat keinen gemerkten Eintrag und wird nach
+    /// der nächsten gelungenen Berechnung neu gemerkt; die übrigen werden weiter geprüft.
     pub(crate) fn follow_body_keys(&mut self, idx: usize) -> Result<(), FeatureError> {
         let f = &self.features[idx];
-        let Some(saved) = &f.body_keys else {
-            return Ok(());
-        };
-        let refs = crate::timeline::body_refs(&f.kind);
-        if saved.len() != refs.len() || saved.iter().zip(&refs).any(|((s, _), r)| s != r) {
+        if f.body_keys.is_empty() {
             return Ok(());
         }
+        let refs = crate::timeline::body_refs(&f.kind);
         let mut new_refs = refs.clone();
-        for (i, (r, key)) in saved.iter().enumerate() {
+        for (i, r) in refs.iter().enumerate() {
+            let Some(key) = f.body_keys.iter().find(|(s, _)| s == r).map(|(_, k)| *k) else {
+                continue;
+            };
             let Some(producer) = self.feature(r.feature) else {
                 continue;
             };
@@ -483,7 +495,7 @@ impl Document {
             let Some(res) = producer.result.as_ref() else {
                 continue; // Fehler oder unterdrückt: meldet der normale Weg.
             };
-            if r.index < res.bodies.len() && self.body_key(*r) == *key {
+            if r.index < res.bodies.len() && self.body_key(*r) == key {
                 continue;
             }
             let found = (0..res.bodies.len())
@@ -491,12 +503,12 @@ impl Document {
                     feature: r.feature,
                     index,
                 })
-                .find(|c| self.body_key(*c) == *key)
+                .find(|c| self.body_key(*c) == key)
                 .or_else(|| {
                     let into = res.joined?;
                     res.absorbed
                         .iter()
-                        .any(|a| self.body_key(*a) == *key)
+                        .any(|a| self.body_key(*a) == key)
                         .then_some(BodyRef {
                             feature: r.feature,
                             index: into,
@@ -533,31 +545,46 @@ impl Document {
             *slot = *new;
         }
         f.version = version;
-        // Die gemerkten Kennungen bleiben (auch nach dem Folgen in eine Vereinigung).
-        if let Some(saved) = &mut f.body_keys {
-            for ((r, _), new) in saved.iter_mut().zip(&new_refs) {
-                *r = *new;
+        // Die gemerkten Kennungen bleiben (auch nach dem Folgen in eine Vereinigung); nur der
+        // Bezug des Eintrags wandert mit.
+        for (old, new) in refs.iter().zip(&new_refs) {
+            if old != new
+                && let Some(e) = f.body_keys.iter_mut().find(|(s, _)| s == old)
+            {
+                e.0 = *new;
             }
         }
         Ok(())
     }
 
     /// Merkt nach einer gelungenen Berechnung je Körperbezug des Features an `idx` dessen
-    /// Kennung (nur gerechnet, nicht gespeichert). Schon gemerkte Kennungen bleiben, solange
-    /// die Bezüge dieselben sind.
+    /// Kennung. Schon gemerkte Einträge bleiben (je Bezug verglichen), Einträge für nicht mehr
+    /// vorhandene Bezüge fallen weg. Gespeichert (Bild, Datei) werden davon nur die Einträge für
+    /// Bezüge auf Extrusionen mit Operation ([`Document::stored_body_keys`]).
     pub(crate) fn remember_body_keys(&mut self, idx: usize) {
         let refs = crate::timeline::body_refs(&self.features[idx].kind);
-        if let Some(saved) = &self.features[idx].body_keys
-            && saved.len() == refs.len()
-            && saved.iter().zip(&refs).all(|((s, _), r)| s == r)
-        {
-            return;
-        }
-        let keys = if refs.is_empty() {
-            None
-        } else {
-            Some(refs.iter().map(|r| (*r, self.body_key(*r))).collect())
-        };
+        let old = &self.features[idx].body_keys;
+        let keys: Vec<(BodyRef, BodyKey)> = refs
+            .iter()
+            .map(|r| match old.iter().find(|(s, _)| s == r) {
+                Some(e) => *e,
+                None => (*r, self.body_key(*r)),
+            })
+            .collect();
         self.features[idx].body_keys = keys;
+    }
+
+    /// Die gemerkten Kennungen des Features `f`, die ins Bild und in die Datei gehören: nur für
+    /// Bezüge auf eine Extrusion mit Operation (nur dort verteilen sich Plätze neu). Alte
+    /// Dokumente haben solche Bezüge nicht und bleiben bytegleich.
+    pub(crate) fn stored_body_keys(&self, f: &crate::model::Feature) -> Vec<(BodyRef, BodyKey)> {
+        f.body_keys
+            .iter()
+            .filter(|(r, _)| {
+                self.feature(r.feature)
+                    .is_some_and(|p| p.kind.combines_bodies())
+            })
+            .copied()
+            .collect()
     }
 }

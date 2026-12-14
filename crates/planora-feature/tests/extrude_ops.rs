@@ -801,3 +801,190 @@ fn join_does_not_depend_on_order() {
         }
     }
 }
+
+// --- Fix-Runde 2 ---------------------------------------------------------------------------
+
+/// Der stille Pfad aus der Nachprüfung: Verschieben M (auf B) ist unterdrückt, während A unter
+/// das Werkzeug rückt; danach gehen die Kennungen über das Bild (Laden bzw. Rückgängig über den
+/// vollen Weg). Eingeschaltet folgt M weiter B.
+fn suppressed_consumer_model() -> (Document, [FeatureId; 4]) {
+    let mut d = Document::new();
+    let a = quader(
+        &mut d,
+        "Quader 1",
+        DVec3::splat(10.0),
+        DVec3::new(50.0, 0.0, 0.0),
+    );
+    let b = quader(&mut d, "Quader 2", DVec3::splat(10.0), DVec3::ZERO);
+    let (s, refs) = skizze(&mut d, &[rect(2.0, 2.0, 4.0, 4.0)]);
+    let ext = extrusion(&mut d, s, refs, 30.0, BodyOp::Cut, Participants::Auto);
+    let m = verschieben(&mut d, body(ext, 0), DVec3::new(0.0, 0.0, 100.0));
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    d.set_suppressed(m, true).unwrap();
+    set_origin(&mut d, a, DVec3::new(1.0, 1.0, 0.0));
+    assert_eq!(d.body_key(body(ext, 0)), d.body_key(body(a, 0)));
+    assert_eq!(
+        move_body(&d, m),
+        body(ext, 0),
+        "unterdrückt: nicht umgehängt"
+    );
+    (d, [a, b, ext, m])
+}
+
+fn assert_follows_b(d: &mut Document, [_, b, ext, m]: [FeatureId; 4]) {
+    d.set_suppressed(m, false).unwrap();
+    assert_eq!(status(d, m), FeatureStatus::Ok);
+    assert_eq!(move_body(d, m), body(ext, 1), "M folgt B");
+    assert_eq!(d.body_key(body(m, 0)), d.body_key(body(b, 0)));
+}
+
+#[test]
+fn body_keys_survive_a_rebuild_from_the_snapshot() {
+    let (d, ids) = suppressed_consumer_model();
+    let snap = d.snapshot();
+    let m = snap.features.iter().find(|f| f.id == ids[3]).unwrap();
+    assert_eq!(m.body_keys.len(), 1, "Kennung steht im Bild");
+    let mut d2 = Document::from_snapshot(snap, 0.05).unwrap();
+    assert_follows_b(&mut d2, ids);
+}
+
+#[test]
+fn body_keys_survive_undo_and_redo() {
+    let (mut d, ids) = suppressed_consumer_model();
+    let before = d.snapshot();
+    // Eine Modelländerung und zurück über den vollen Weg (Rückgängig/Wiederholen).
+    d.update(ids[0], |k| {
+        if let FeatureKind::Box { size, .. } = k {
+            *size = DVec3::splat(11.0);
+        }
+    })
+    .unwrap();
+    let after = d.snapshot();
+    assert_eq!(d.restore(before).unwrap(), RestoreKind::Full);
+    assert_eq!(d.restore(after.clone()).unwrap(), RestoreKind::Full);
+    assert_follows_b(&mut d, ids);
+    // Alte Dokumente ohne Bezug auf eine Extrusion mit Operation haben keine Kennungen im Bild.
+    let mut plain = Document::new();
+    let q = quader(&mut plain, "Quader 1", DVec3::splat(10.0), DVec3::ZERO);
+    verschieben(&mut plain, body(q, 0), DVec3::X);
+    assert!(
+        plain
+            .snapshot()
+            .features
+            .iter()
+            .all(|f| f.body_keys.is_empty())
+    );
+}
+
+/// Nachprüfung Punkt 2: Ändert der Nutzer nur einen Bezug, bleibt der verlorene andere ein Fehler.
+#[test]
+fn changing_one_ref_keeps_the_lost_other_as_error() {
+    let mut d = Document::new();
+    let a = quader(
+        &mut d,
+        "Quader 1",
+        DVec3::splat(10.0),
+        DVec3::new(0.0, 20.0, 0.0),
+    );
+    let b = quader(&mut d, "Quader 2", DVec3::splat(10.0), DVec3::ZERO);
+    let c = quader(
+        &mut d,
+        "Quader 3",
+        DVec3::splat(4.0),
+        DVec3::new(8.0, 8.0, 8.0),
+    );
+    let e = quader(
+        &mut d,
+        "Quader 4",
+        DVec3::splat(4.0),
+        DVec3::new(8.0, 0.0, 8.0),
+    );
+    let (s, refs) = skizze(&mut d, &[rect(2.0, 2.0, 4.0, 24.0)]);
+    let ext = extrusion(
+        &mut d,
+        s,
+        refs,
+        30.0,
+        BodyOp::Cut,
+        Participants::Fixed(vec![body(b, 0)]),
+    );
+    let u = d
+        .add_feature(
+            "Kombinieren 1",
+            FeatureKind::Boolean {
+                target: body(ext, 0),
+                tool: body(c, 0),
+                op: BoolOp::Union,
+            },
+        )
+        .unwrap();
+    assert_eq!(status(&d, u), FeatureStatus::Ok);
+    d.update(ext, |k| {
+        if let FeatureKind::Extrude {
+            options: Some(o), ..
+        } = k
+        {
+            o.participants = Participants::Fixed(vec![body(a, 0)]);
+        }
+    })
+    .unwrap();
+    let lost = tr!("feature-body-key-lost", name = "Quader 2");
+    assert_error_contains(&d, u, &lost);
+    // Nur das Werkzeug wird neu gewählt: Das Ziel bleibt ein Fehler.
+    d.update(u, |k| {
+        if let FeatureKind::Boolean { tool, .. } = k {
+            *tool = body(e, 0);
+        }
+    })
+    .unwrap();
+    assert_error_contains(&d, u, &lost);
+    d.recompute();
+    assert_error_contains(&d, u, &lost);
+}
+
+/// Nachprüfung Punkt 5: Platzwechsel beim Verbinden mit fester Liste. Erst berührt nur B (A
+/// bleibt mit Warnung auf Platz 0, die Vereinigung mit B liegt auf Platz 1); rückt A unter das
+/// Werkzeug, liegt die Vereinigung auf Platz 0 und B ist darin aufgegangen. Der Bezug folgt.
+#[test]
+fn later_ref_follows_join_slot_change_with_fixed_list() {
+    let mut d = Document::new();
+    let a = quader(
+        &mut d,
+        "Quader 1",
+        DVec3::splat(10.0),
+        DVec3::new(-60.0, 0.0, 0.0),
+    );
+    let b = quader(
+        &mut d,
+        "Quader 2",
+        DVec3::splat(10.0),
+        DVec3::new(20.0, 0.0, 0.0),
+    );
+    let (s, refs) = skizze(&mut d, &[rect(5.0, 2.0, 25.0, 8.0)]);
+    let ext = extrusion(
+        &mut d,
+        s,
+        refs,
+        30.0,
+        BodyOp::Join,
+        Participants::Fixed(vec![body(a, 0), body(b, 0)]),
+    );
+    assert!(d.feature(ext).unwrap().warning().is_some());
+    assert_eq!(d.body_key(body(ext, 1)), d.body_key(body(b, 0)));
+    let m = verschieben(&mut d, body(ext, 1), DVec3::new(0.0, 0.0, 100.0));
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    set_origin(&mut d, a, DVec3::ZERO);
+    assert!(d.feature(ext).unwrap().warning().is_none());
+    assert_eq!(visible(&d), vec![body(m, 0)]);
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    assert_eq!(
+        move_body(&d, m),
+        body(ext, 0),
+        "B ist in der Vereinigung aufgegangen"
+    );
+    assert_volume(d.body(body(m, 0)).unwrap(), 5000.0);
+    // A wieder weg: zurück auf Platz 1 (B).
+    set_origin(&mut d, a, DVec3::new(-60.0, 0.0, 0.0));
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    assert_eq!(move_body(&d, m), body(ext, 1));
+}
