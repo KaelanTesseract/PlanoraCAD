@@ -800,6 +800,19 @@ impl OldTexts {
     }
 }
 
+/// Kann die Änderung von `old` auf `new` die Plätze einer Extrusion neu verteilen (Operation
+/// oder Beteiligte anders, mindestens eine Seite mit Operation)?
+fn slots_may_move(old: &FeatureKind, new: &FeatureKind) -> bool {
+    let parts = |k: &FeatureKind| match k {
+        FeatureKind::Extrude {
+            options: Some(o), ..
+        } if k.combines_bodies() => Some((o.op, o.participants.clone())),
+        _ => None,
+    };
+    let (a, b) = (parts(old), parts(new));
+    (a.is_some() || b.is_some()) && a != b
+}
+
 #[cfg(test)]
 mod tests {
     use crate::model::{Document, FeatureKind, FeatureStatus};
@@ -899,17 +912,4 @@ mod tests {
         ));
         check(&d, "has a formula issue but status");
     }
-}
-
-/// Kann die Änderung von `old` auf `new` die Plätze einer Extrusion neu verteilen (Operation
-/// oder Beteiligte anders, mindestens eine Seite mit Operation)?
-fn slots_may_move(old: &FeatureKind, new: &FeatureKind) -> bool {
-    let parts = |k: &FeatureKind| match k {
-        FeatureKind::Extrude {
-            options: Some(o), ..
-        } if k.combines_bodies() => Some((o.op, o.participants.clone())),
-        _ => None,
-    };
-    let (a, b) = (parts(old), parts(new));
-    (a.is_some() || b.is_some()) && a != b
 }
