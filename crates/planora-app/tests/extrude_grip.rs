@@ -649,9 +649,19 @@ fn cut_preview_shows_result_with_hole_and_hides_the_participant() {
     };
     assert_eq!(pv.hidden(), &[r][..]);
     // Der Körper wird nicht gezeichnet, solange die Vorschau da ist.
-    assert!(!s.is_body_hidden(0));
     s.extrude_preview = Some(pv);
-    assert!(s.is_body_hidden(0));
+    // Nur gezeichnet wird er nicht: Wählen, Fangen, Messen und der Baum sehen ihn weiter.
+    assert!(!s.is_body_hidden(0), "Baum und Wählen sehen den Körper");
+    s.rebuild_scene();
+    let at = planora_app::plane_grip::screen_of(&s, RECT, DVec3::new(5.0, 5.0, 10.0)).unwrap();
+    let picked = s.pick(
+        glam::Vec2::new(at.x, at.y),
+        glam::Vec2::new(RECT.width(), RECT.height()),
+    );
+    assert!(
+        matches!(picked, Some(planora_render::Pick::Face(f)) if f.body == 0),
+        "{picked:?}"
+    );
     ExtrudeForm::finish(&mut s);
     assert!(!s.is_body_hidden(0));
     // Verbinden: kein Körper verschwindet, aber das Ergebnis erscheint auch.
@@ -702,4 +712,34 @@ fn a_drag_changes_neither_features_nor_undo_state() {
     assert_eq!(s.document.features().len(), features);
     assert_eq!(s.document.model_edit_count(), count);
     assert_eq!(s.document.edit_count(), edits);
+}
+
+#[test]
+fn tool_color_follows_the_result_not_the_new_request() {
+    let mut s = AppState::new();
+    let q = quader(&mut s, DVec3::ZERO);
+    let face = top_face(&s, q);
+    let sk = rect_sketch(
+        &mut s,
+        SketchPlane::OnFace(face),
+        DVec2::new(2.0, 2.0),
+        DVec2::new(8.0, 8.0),
+    );
+    let mut f = ExtrudeForm::new_create(&s, sk, None);
+    let mut pv = ExtrudePreview::new();
+    pv.request(&s, f.spec(&s).unwrap(), None);
+    pv.settle(&s);
+    let eye = DVec3::new(50.0, 50.0, 50.0);
+    let red = planora_app::extrude_preview::color_of(BodyOp::Cut, true);
+    f.set_text(FieldKey::Hoehe, "-3");
+    f.publish_grip(&mut s);
+    pv.request(&s, f.spec(&s).unwrap(), None);
+    pv.tick(&s, false);
+    // Der neue Auftrag läuft noch: die alten Netze behalten ihre alte Farbe.
+    let o = pv.overlay(true, eye);
+    assert!(!o.triangles.is_empty());
+    assert!(o.triangles.iter().all(|v| v.color[..3] != red[..3]));
+    pv.settle(&s);
+    let o = pv.overlay(true, eye);
+    assert!(o.triangles.iter().any(|v| v.color[..3] == red[..3]));
 }

@@ -69,6 +69,8 @@ pub struct ExtrudePreview {
     shown: Shown,
     /// Operation der gezeigten Netze (Farbe).
     op: Option<BodyOp>,
+    /// Operation des laufenden Auftrags (gilt für die Netze erst mit seinem Ergebnis).
+    run_op: Option<BodyOp>,
     error: Option<String>,
     started: usize,
 }
@@ -126,7 +128,7 @@ impl ExtrudePreview {
         self.retire_run();
         self.wanted = None;
         self.key = Some(key);
-        self.op = Some(op);
+        self.run_op = Some(op);
         self.started += 1;
         self.run = Some(Job::spawn(work));
     }
@@ -161,6 +163,7 @@ impl ExtrudePreview {
                     match result {
                         Ok(shown) => {
                             self.shown = shown;
+                            self.op = self.run_op;
                             self.error = None;
                         }
                         Err(e) => {
@@ -182,7 +185,7 @@ impl ExtrudePreview {
             let doc = state.document.clone();
             let tol = state.kernel.tolerance.linear;
             let (spec, editing) = (w.key.spec.clone(), w.key.editing);
-            self.op = Some(spec.options.op);
+            self.run_op = Some(spec.options.op);
             self.started += 1;
             self.run = Some(Job::spawn(move |progress| {
                 compute(&doc, tol, &spec, editing, progress)

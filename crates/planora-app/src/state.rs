@@ -1698,11 +1698,12 @@ impl AppState {
     pub fn is_body_hidden(&self, j: usize) -> bool {
         self.bodies.get(j).is_some() && self.document.visibility().folders.bodies
             || self.own_body_hidden(j)
-            || self.preview_hides(j)
     }
 
     /// Ersetzt die Vorschau des Fensters „Extrudieren“ den Körper `j` (beteiligter Körper bzw.
-    /// altes Ergebnis beim Bearbeiten)? Nur solange sie gültig ist.
+    /// altes Ergebnis beim Bearbeiten)? Nur solange sie gültig ist. Das gilt allein fürs
+    /// Zeichnen der Szene ([`AppState::rebuild_scene`]); Wählen, Fangen, Messen und der Baum
+    /// sehen den echten Körper weiter.
     fn preview_hides(&self, j: usize) -> bool {
         self.extrude_preview
             .as_ref()
@@ -3470,19 +3471,28 @@ impl AppState {
         // Ausgeblendete Körper behalten ihren Platz (die Indizes der Auswahl bleiben gültig),
         // tragen aber kein Netz bei.
         let empty = Mesh::default();
+        let (highlight, marked) = self.scene_marks();
+        // Ein von der Vorschau ersetzter Körper wird nicht gezeichnet, außer er trägt eine
+        // gewählte oder hervorgehobene Fläche bzw. Kante (sie bliebe sonst unsichtbar).
+        let marked_bodies: Vec<usize> = [highlight.hover, highlight.selected]
+            .into_iter()
+            .flatten()
+            .chain(marked.iter().copied())
+            .filter_map(pick_body)
+            .collect();
         let meshes: Vec<&Mesh> = self
             .bodies
             .iter()
             .enumerate()
             .map(|(j, b)| {
-                if self.is_body_hidden(j) {
+                if self.is_body_hidden(j) || (self.preview_hides(j) && !marked_bodies.contains(&j))
+                {
                     &empty
                 } else {
                     &b.mesh
                 }
             })
             .collect();
-        let (highlight, marked) = self.scene_marks();
         self.scene_body_marks = self.body_mark_key();
         let styles = self.body_styles();
         self.scene_look = SceneLook::of(&self.document);
