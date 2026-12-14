@@ -27,7 +27,7 @@ const POLE_TANGENT_RATIO: f32 = 0.0001;
 // `planora_kernel::curvature::APEX_RATIO`).
 const APEX_RATIO: f32 = 0.000001;
 // Grenzwert-Regel an einem entarteten NURBS-Punkt (Pol, Winkeltest), wie
-// `planora_kernel::curvature`: Normale aus den Ableitungen am Pol (`nurbs_limit_normal`),
+// `planora_kernel::curvature`: Normale aus den Ableitungen am Pol (in `nurbs_walk`),
 // Krümmung um LIMIT_STEP des Wegs zur Flächenmitte verschoben (wie `analysis::LIMIT_STEP` und
 // `planora_kernel::curvature::LIMIT_STEP`); scheitert auch das, Netznormale bzw. grau.
 const LIMIT_STEP: f32 = 0.01;
