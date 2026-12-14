@@ -63,11 +63,7 @@ impl Document {
                     index: 1,
                 })
                 .is_some();
-        Some(if several {
-            format!("{} {}", f.name, r.index + 1)
-        } else {
-            f.name.clone()
-        })
+        Some(numbered_body_name(&f.name, r.index, several))
     }
 
     /// Kennung des Körpers über Änderungen am Teil hinweg: Verschieben und Verrunden führen zum
@@ -284,5 +280,15 @@ impl Document {
         self.parts_overrides.insert(key, o);
         self.drawing_edits += 1;
         Ok(())
+    }
+}
+
+/// Anzeigename des Körpers `index` eines Features namens `name`: mit laufender Nummer, wenn das
+/// Feature mehrere Körper erzeugt ([`Document::body_display_name`]).
+pub(crate) fn numbered_body_name(name: &str, index: usize, several: bool) -> String {
+    if several {
+        format!("{name} {}", index + 1)
+    } else {
+        name.to_string()
     }
 }

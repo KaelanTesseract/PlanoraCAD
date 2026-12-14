@@ -6797,8 +6797,8 @@ impl AppState {
             } else if has_key(now, key) {
                 // unverändert
             } else if (0..produced).any(|index| has_key(BodyRef { feature: id, index }, key)) {
-                // Noch nicht gerechnet (unterdrückt, hinter dem Marker): folgt beim Rechnen.
-                out.remapped += 1;
+                // Noch nicht gerechnet (unterdrückt, hinter dem Marker): folgt erst beim Rechnen,
+                // ist also noch nicht umgehängt und auch nicht verloren.
             } else {
                 out.lost += 1;
             }
@@ -6910,8 +6910,9 @@ pub struct EditOutcome {
 /// Extrusion eine Seite um einen Abstand ab der Profilebene, entscheidet die Richtung entlang
 /// der Außennormale: heraus Verbinden, hinein Ausschneiden. Sonst Verbinden, wenn die Hülle
 /// des Werkzeugs einen vorhandenen, eingeblendeten Körper schneidet oder berührt, sonst Neuer
-/// Körper. Gerechnet am Marker.
-pub fn suggest_op(state: &AppState, spec: &ExtrudeSpec) -> BodyOp {
+/// Körper. Gerechnet an der Stelle vor der bearbeiteten Extrusion `editing` (ihr eigenes
+/// Ergebnis und alles danach zählt nicht), beim Anlegen (`None`) am Marker.
+pub fn suggest_op(state: &AppState, spec: &ExtrudeSpec, editing: Option<FeatureId>) -> BodyOp {
     let doc = &state.document;
     let on_face = match &spec.profiles {
         ProfileSel::Faces(f) => !f.is_empty(),
@@ -6935,7 +6936,7 @@ pub fn suggest_op(state: &AppState, spec: &ExtrudeSpec) -> BodyOp {
             BodyOp::Cut
         };
     }
-    match planora_feature::extrude_touched_bodies(doc, &spec.kind(), None) {
+    match planora_feature::extrude_touched_bodies(doc, &spec.kind(), editing) {
         Ok(touched) if touched.iter().any(|r| doc.body_shown(*r)) => BodyOp::Join,
         _ => BodyOp::NewBody,
     }

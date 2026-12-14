@@ -1125,3 +1125,66 @@ fn tool_bounds_and_touched_bodies() {
         .is_err()
     );
 }
+
+// --- Task 7 Fix-Runde 1: Gegenrichtung ohne gemerkte Kennung -----------------------------
+
+/// Ausschneiden mit fester Liste `[A, B]`, Verschieben M auf B (Platz 1), unterdrückt; im Bild
+/// fehlt M die gemerkte Kennung (nie gelungen gerechnet bzw. ältere Datei). Liefert das aus dem
+/// Bild neu gebaute Dokument.
+fn unpinned_consumer_model() -> (Document, [FeatureId; 4]) {
+    let mut d = Document::new();
+    let a = quader(
+        &mut d,
+        "Quader 1",
+        DVec3::splat(10.0),
+        DVec3::new(0.0, 20.0, 0.0),
+    );
+    let b = quader(&mut d, "Quader 2", DVec3::splat(10.0), DVec3::ZERO);
+    let (s, refs) = skizze(&mut d, &[rect(2.0, 2.0, 4.0, 24.0)]);
+    let ext = extrusion(
+        &mut d,
+        s,
+        refs,
+        30.0,
+        BodyOp::Cut,
+        Participants::Fixed(vec![body(a, 0), body(b, 0)]),
+    );
+    let m = verschieben(&mut d, body(ext, 1), DVec3::new(0.0, 0.0, 100.0));
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    d.set_suppressed(m, true).unwrap();
+    let mut snap = d.snapshot();
+    snap.features
+        .iter_mut()
+        .find(|f| f.id == m)
+        .unwrap()
+        .body_keys
+        .clear();
+    (Document::from_snapshot(snap, 0.05).unwrap(), [a, b, ext, m])
+}
+
+/// Andere Reihenfolge der Beteiligten: Ohne Eintrag nähme M still A (jetzt Platz 1); mit der vor
+/// der Änderung gemerkten Kennung folgt M B auf Platz 0.
+#[test]
+fn reordered_participants_pin_unremembered_consumer() {
+    let (mut d, [a, b, ext, m]) = unpinned_consumer_model();
+    set_op(
+        &mut d,
+        ext,
+        BodyOp::Cut,
+        Participants::Fixed(vec![body(b, 0), body(a, 0)]),
+    );
+    d.set_suppressed(m, false).unwrap();
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    assert_eq!(move_body(&d, m), body(ext, 0), "M folgt B");
+    assert_eq!(d.body_key(body(m, 0)), d.body_key(body(b, 0)));
+}
+
+/// Operation → Neuer Körper ohne Eintrag: M wird ein Fehler, nie still der neue Werkzeugkörper.
+#[test]
+fn cut_to_new_body_pins_unremembered_consumer() {
+    let (mut d, [_, _, ext, m]) = unpinned_consumer_model();
+    set_op(&mut d, ext, BodyOp::NewBody, Participants::default());
+    d.set_suppressed(m, false).unwrap();
+    assert_error_contains(&d, m, &tr!("feature-body-key-lost", name = "Quader 2"));
+    assert_eq!(move_body(&d, m), body(ext, 1));
+}

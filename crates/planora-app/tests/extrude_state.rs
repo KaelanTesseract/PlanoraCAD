@@ -198,7 +198,7 @@ fn suggest_cut_when_pushing_into_face() {
         DVec2::new(3.0, 3.0),
     );
     let sp = spec(sk, profiles, -3.0, ExtrudeOptions::default());
-    assert_eq!(suggest_op(&s, &sp), BodyOp::Cut);
+    assert_eq!(suggest_op(&s, &sp, None), BodyOp::Cut);
     // Fläche als Profil: ebenso nach der Außennormale.
     let sp = spec(
         q,
@@ -206,7 +206,7 @@ fn suggest_cut_when_pushing_into_face() {
         -3.0,
         ExtrudeOptions::default(),
     );
-    assert_eq!(suggest_op(&s, &sp), BodyOp::Cut);
+    assert_eq!(suggest_op(&s, &sp, None), BodyOp::Cut);
 }
 
 #[test]
@@ -221,14 +221,14 @@ fn suggest_join_when_pulling_out_of_face() {
         DVec2::new(3.0, 3.0),
     );
     let sp = spec(sk, profiles, 3.0, ExtrudeOptions::default());
-    assert_eq!(suggest_op(&s, &sp), BodyOp::Join);
+    assert_eq!(suggest_op(&s, &sp, None), BodyOp::Join);
     let sp = spec(
         q,
         ProfileSel::Faces(vec![face]),
         3.0,
         ExtrudeOptions::default(),
     );
-    assert_eq!(suggest_op(&s, &sp), BodyOp::Join);
+    assert_eq!(suggest_op(&s, &sp, None), BodyOp::Join);
 }
 
 #[test]
@@ -237,13 +237,21 @@ fn suggest_new_body_in_free_space() {
     quader(&mut s, "Quader 1", DVec3::ZERO);
     let (sk, profiles) = skizze(&mut s, xy(), DVec2::new(50.0, 0.0), DVec2::new(60.0, 10.0));
     assert_eq!(
-        suggest_op(&s, &spec(sk, profiles, 5.0, ExtrudeOptions::default())),
+        suggest_op(
+            &s,
+            &spec(sk, profiles, 5.0, ExtrudeOptions::default()),
+            None
+        ),
         BodyOp::NewBody
     );
     // Freie Skizze, deren Werkzeug den Quader schneidet: Verbinden.
     let (sk, profiles) = skizze(&mut s, xy(), DVec2::new(2.0, 2.0), DVec2::new(4.0, 4.0));
     assert_eq!(
-        suggest_op(&s, &spec(sk, profiles, 5.0, ExtrudeOptions::default())),
+        suggest_op(
+            &s,
+            &spec(sk, profiles, 5.0, ExtrudeOptions::default()),
+            None
+        ),
         BodyOp::Join
     );
     // Ein mit dem Auge ausgeblendeter Körper zählt nicht.
@@ -253,7 +261,11 @@ fn suggest_new_body_in_free_space() {
     s.document.set_visibility(v);
     let (sk, profiles) = skizze(&mut s, xy(), DVec2::new(2.0, 2.0), DVec2::new(4.0, 4.0));
     assert_eq!(
-        suggest_op(&s, &spec(sk, profiles, 5.0, ExtrudeOptions::default())),
+        suggest_op(
+            &s,
+            &spec(sk, profiles, 5.0, ExtrudeOptions::default()),
+            None
+        ),
         BodyOp::NewBody
     );
 }
@@ -445,4 +457,57 @@ fn old_extrude_api_still_works() {
         Err(tr!("state-height-positive"))
     );
     assert_eq!(s.document.features().len(), n);
+}
+
+/// Fix-Runde 1: Beim Bearbeiten zählt das eigene Ergebnis der Extrusion nicht.
+#[test]
+fn editing_a_free_extrusion_does_not_suggest_join_with_itself() {
+    let mut s = AppState::new();
+    quader(&mut s, "Quader 1", DVec3::ZERO);
+    let (sk, profiles) = skizze(&mut s, xy(), DVec2::new(50.0, 0.0), DVec2::new(60.0, 10.0));
+    let sp = spec(sk, profiles, 5.0, ExtrudeOptions::default());
+    let e = s.create_extrude(sp.clone()).unwrap();
+    assert_eq!(
+        suggest_op(&s, &sp, None),
+        BodyOp::Join,
+        "am Marker: sie selbst"
+    );
+    assert_eq!(suggest_op(&s, &sp, Some(e)), BodyOp::NewBody);
+}
+
+/// Fix-Runde 1: Rückgängig und Wiederholen des Wechsels Neuer Körper → Ausschneiden.
+#[test]
+fn undo_redo_of_new_body_to_cut() {
+    let mut w = ws();
+    let s = &mut w.active_tab_mut().state;
+    let q = quader(s, "Quader 1", DVec3::ZERO);
+    let (sk, profiles) = skizze(s, xy(), DVec2::new(2.0, 2.0), DVec2::new(4.0, 4.0));
+    let sp = spec(
+        sk,
+        profiles,
+        30.0,
+        through(BodyOp::NewBody, Participants::default()),
+    );
+    let e = s.create_extrude(sp.clone()).unwrap();
+    let m = move_of(s, body(e, 0));
+    w.observe_history(false);
+    let cut = ExtrudeSpec {
+        options: through(BodyOp::Cut, Participants::Fixed(vec![body(q, 0)])),
+        ..sp
+    };
+    w.active_tab_mut().state.apply_extrude_edit(e, cut).unwrap();
+    w.observe_history(false);
+    let is_lost = |s: &AppState| matches!(status(s, m), FeatureStatus::Error(ref msg) if msg.contains(&tr!("feature-body-key-lost", name = "Extrusion: Skizze 1")));
+    assert!(is_lost(&w.active_tab().state));
+
+    w.active_tab_mut().undo().unwrap();
+    let s = &w.active_tab().state;
+    assert_eq!(status(s, m), FeatureStatus::Ok);
+    assert_eq!(move_body(s, m), body(e, 0));
+    assert_eq!(options_of(s, e).unwrap().op, BodyOp::NewBody);
+
+    w.active_tab_mut().redo().unwrap();
+    let s = &w.active_tab().state;
+    assert!(is_lost(s), "{:?}", status(s, m));
+    assert_eq!(move_body(s, m), body(e, 0));
 }

@@ -591,12 +591,11 @@ impl Document {
                     let own = key.feature == r.feature.0 && key.index & PIECE_KEY_BIT == 0;
                     let name = if own {
                         // Ein Körper aus der Zeit als „Neuer Körper“: sein Platz gehört jetzt
-                        // einem Beteiligten, der Name kommt darum von der Extrusion selbst.
-                        let name = producer.name.clone();
-                        match key.index {
-                            0 => name,
-                            i => format!("{name} {}", u64::from(i) + 1),
-                        }
+                        // einem Beteiligten, der Name kommt darum von der Extrusion selbst (wie
+                        // `body_display_name`; ob es damals mehrere Körper gab, ist nicht mehr
+                        // bekannt, darum Nummer ab dem zweiten Platz).
+                        let index = key.index as usize;
+                        crate::parts::numbered_body_name(&producer.name, index, index > 0)
                     } else {
                         self.body_display_name(BodyRef {
                             feature: FeatureId(key.feature),
@@ -710,19 +709,42 @@ impl Document {
             .map(|(_, k)| *k)
     }
 
-    /// Vor dem Umstellen der Extrusion an `idx` von „Neuer Körper“ auf eine Operation: Jeder
-    /// spätere Bezug auf sie ohne gemerkte Kennung bekommt die Kennung aus der Zeit als neuer
-    /// Körper (`(Extrusion, Index)`, ohne Rechnung bekannt). Sonst nähme ein Bezug, der seit dem
-    /// Laden oder Rückgängig nicht gerechnet wurde (unterdrückt, hinter dem Marker), still den
-    /// neuen Inhalt seines Platzes (Ledger-Entscheidung 19). Die Kennung geht mit Bild und Datei.
-    pub(crate) fn pin_new_body_keys(&mut self, idx: usize) {
-        let id = self.features[idx].id;
-        for f in &mut self.features[idx + 1..] {
+    /// Vor einer Änderung der Extrusion an `idx`, die Plätze neu verteilen kann (Operation oder
+    /// Beteiligte): Jeder spätere Bezug auf sie ohne gemerkte Kennung bekommt die Kennung, die er
+    /// jetzt meint. Sonst nähme ein Bezug, der seit dem Laden oder Rückgängig nicht gerechnet wurde
+    /// (unterdrückt, hinter dem Marker), still den neuen Inhalt seines Platzes (Ledger-Entscheidung
+    /// 19 und Gegenrichtung). Bei „Neuer Körper“ ist das der Platz selbst (`(Extrusion, Index)`,
+    /// ohne Rechnung bekannt); bei einer Operation die Kennung des aktuellen Ergebnisses. Hat die
+    /// Extrusion mit Operation kein Ergebnis (Fehler, unterdrückt), lässt sich nicht sagen, welchen
+    /// Körper der Bezug meint; dann bleibt er ohne Eintrag (Vermerk in offene-punkte.md). Die
+    /// Kennung geht mit Bild und Datei.
+    pub(crate) fn pin_body_keys_before_edit(&mut self, idx: usize) {
+        let producer = &self.features[idx];
+        let id = producer.id;
+        let combining = producer.kind.combines_bodies();
+        let slots = producer.result.as_ref().map(|r| r.bodies.len());
+        if combining && slots.is_none() {
+            return;
+        }
+        let mut pins: Vec<(usize, BodyRef, BodyKey)> = Vec::new();
+        for (k, f) in self.features.iter().enumerate().skip(idx + 1) {
             for r in crate::timeline::body_refs(&f.kind) {
-                if r.feature == id && !f.body_keys.iter().any(|(s, _)| *s == r) {
-                    f.body_keys.push((r, natural_key(r)));
+                if r.feature != id || f.body_keys.iter().any(|(s, _)| *s == r) {
+                    continue;
                 }
+                let key = if combining {
+                    if r.index >= slots.unwrap_or(0) {
+                        continue; // Kein Körper an diesem Platz: meldet der normale Weg.
+                    }
+                    self.body_key(r)
+                } else {
+                    natural_key(r)
+                };
+                pins.push((k, r, key));
             }
+        }
+        for (k, r, key) in pins {
+            self.features[k].body_keys.push((r, key));
         }
     }
 }

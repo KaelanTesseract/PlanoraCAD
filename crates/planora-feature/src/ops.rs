@@ -89,10 +89,10 @@ impl Document {
             &self.param_scope(),
             &self.broken_set(None),
         )?;
-        // Extrusion von „Neuer Körper“ auf eine Operation: spätere Bezüge ohne gemerkte Kennung
-        // bekommen vorher die bisherige (Spec §6.1, nie still ein anderer Körper).
-        if !self.features[idx].kind.combines_bodies() && kind.combines_bodies() {
-            self.pin_new_body_keys(idx);
+        // Extrusion mit geänderter Operation oder geänderten Beteiligten: spätere Bezüge ohne
+        // gemerkte Kennung bekommen vorher die bisherige (Spec §6.1, nie still ein anderer Körper).
+        if slots_may_move(&self.features[idx].kind, &kind) {
+            self.pin_body_keys_before_edit(idx);
         }
         let version = self.bump();
         let feature = &mut self.features[idx];
@@ -899,4 +899,17 @@ mod tests {
         ));
         check(&d, "has a formula issue but status");
     }
+}
+
+/// Kann die Änderung von `old` auf `new` die Plätze einer Extrusion neu verteilen (Operation
+/// oder Beteiligte anders, mindestens eine Seite mit Operation)?
+fn slots_may_move(old: &FeatureKind, new: &FeatureKind) -> bool {
+    let parts = |k: &FeatureKind| match k {
+        FeatureKind::Extrude {
+            options: Some(o), ..
+        } if k.combines_bodies() => Some((o.op, o.participants.clone())),
+        _ => None,
+    };
+    let (a, b) = (parts(old), parts(new));
+    (a.is_some() || b.is_some()) && a != b
 }
