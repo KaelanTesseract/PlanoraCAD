@@ -184,16 +184,16 @@ fn s3_symmetrisch() -> Sample {
 
 fn s4_zwei_seiten() -> Sample {
     let t = 15.0 * 5.0_f64.to_radians().tan();
-    let (a, b) = (40.0 + 2.0 * t, 20.0 + 2.0 * t);
-    let (a1, a2) = (800.0, a * b);
-    let expected = 15.0 / 3.0 * (a1 + a2 + (a1 * a2).sqrt()) + 40.0 * 20.0 * 5.0;
+    // Querschnitt in Höhe z: (40 + 2s)(20 + 2s) mit s = z tan 5°, über z = 0..15 integriert.
+    // (Die Pyramidenstumpf-Formel gilt nur für ähnliche Flächen; ein aufgeweitetes Rechteck ist keine.)
+    let expected = 15.0 * (800.0 + 120.0 * t / 2.0 + 4.0 * t * t / 3.0) + 40.0 * 20.0 * 5.0;
     simple(
         "04_Zwei_Seiten",
         "Zwei Seiten",
         &format!(
             "{SKETCH_40_20} Extrusion: Richtung Zwei Seiten. Seite 1: Abstand 15 mm, Konuswinkel 5 Grad (positiver Winkel, Planora macht den Körper nach oben breiter). Seite 2: Abstand 5 mm, Konuswinkel 0. Neuer Körper."
         ),
-        "Seite 1 Pyramidenstumpf h/3 (A1 + A2 + Wurzel(A1 A2)) mit h = 15, A1 = 40 x 20, A2 = (40 + 2 t) x (20 + 2 t), t = 15 tan 5 Grad (ca. 1,312 mm); Seite 2 Quader 40 x 20 x 5. Die Bibliothek weicht hier um rund 2 mm³ (unter 0,02 %) von der Formel ab.",
+        "Seite 1: Querschnitt (40 + 2s) x (20 + 2s) mit s = z tan 5 Grad, über die Höhe 15 aufsummiert = 15 x (800 + 60 t + 4/3 t²), t = 15 tan 5 Grad (ca. 1,312 mm); Seite 2 Quader 40 x 20 x 5.",
         expected,
         "EIN Körper: unten (z -5 bis 0) ein gerader Quader 40 x 20, darüber (z 0 bis 15) ein sich nach oben aufweitender Stumpf; die Deckfläche misst etwa 42,62 x 22,62 mm (oben breiter). Macht Fusion bei +5 Grad den Stumpf stattdessen schmaler (Deckfläche etwa 37,38 x 17,38 mm), bitte melden: dann ist das Vorzeichen des Konuswinkels anders als in Fusion.",
         Document::new(),
