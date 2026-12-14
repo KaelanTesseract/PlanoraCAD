@@ -34,7 +34,7 @@
 PlanoraCAD is a free program for designing parts in 3D on your computer: brackets, housings, spare parts or parts for 3D printing. You draw a sketch with dimensions, turn it into a solid and derive a technical drawing from it. Every step is recorded. If you change a dimension later, the program recalculates everything that builds on it.
 
 > [!NOTE]
-> **Early test version.** The current version is `0.0.2-dev.6` (developer channel). Windows (64-bit) gets a ready-made installer; on Ubuntu you build the program yourself. It is meant for trying out, not yet for everyday work. Expect bugs and keep extra copies of important projects. All [feedback](#reporting-bugs-and-wishes) is welcome.
+> **Early test version.** The current version is `0.0.2-dev.7` (developer channel). Windows (64-bit) gets a ready-made installer; on Ubuntu you build the program yourself. It is meant for trying out, not yet for everyday work. Expect bugs and keep extra copies of important projects. All [feedback](#reporting-bugs-and-wishes) is welcome.
 
 ## Contents
 
@@ -65,7 +65,7 @@ PlanoraCAD is a free program for designing parts in 3D on your computer: bracket
 - Organize sketches in groups and choose per sketch what is shown. Solids hide the sketch behind them, and "Slice" cuts away what is in front.
 
 **Solids**
-- Extrude sketches or revolve them around an axis. Box, cylinder, sphere and cone are built in.
+- Extrude sketches, optionally with a taper angle, or revolve them around an axis. Box, cylinder, sphere and cone are built in.
 - Join solids, subtract one from another or keep only the overlap.
 - Round or chamfer edges.
 - Parameters with formulas: dimensions get a name such as "Width = 40", and other dimensions calculate with it.
@@ -100,7 +100,7 @@ PlanoraCAD is a free program for designing parts in 3D on your computer: bracket
 - A timeline shows every step of the document. You can jump back to any step, reorder steps and combine them into groups.
 - Undo and redo for every change.
 - Keyboard shortcuts like in common CAD programs, all changeable in the settings.
-- Light or dark, millimeters or inches, German or English.
+- Light or dark, millimeters, centimeters, meters or inches, German or English.
 - Undock panels and columns into their own windows, for example on a second screen. The program opens at the size and position you closed it in.
 - Extend it with add-ins (plug-ins), for example from the catalog inside the program. Add-ins bring their own commands, windows and workspaces and can put solids into the model, such as a gear. An add-in may only do what you allow.
 
@@ -198,7 +198,7 @@ Differences from Windows:
 
 ## Plug-ins
 
-PlanoraCAD can be extended with plug-ins (Windows and Ubuntu). A plug-in is a small WebAssembly program that runs in a sandbox and may only do what you allow. You manage plug-ins in the window **File → Add-Ins → Manage …** and install them there from the **catalog** (the "Catalog" tab, a curated list), from a file (`.pcplugin`) or via the developer's GitHub link; their commands are under **File → Add-Ins** and can be bound to keys. Plug-ins can store their own data in the document (with undo, in versions and autosave), show nodes in the model browser, open dialogs with formula fields, import and export files through the file dialog and, if you allow it, use a folder or read sketch profiles. Data of a plug-in you do not have stays unchanged while you edit. Plug-ins must use a GPL-3.0-compatible license. More: [Using plug-ins](docs/plug-ins.md) and [Developing plug-ins](docs/plugins/entwickler.md) (both in German). The interface is version 1.0 and frozen from the release on: PlanoraCAD 1.y loads every plug-in for 1.x with x ≤ y, a break comes only with 2.0; plug-ins for 0.x must be rebuilt. If you write plug-ins yourself (Rust, on Windows and Ubuntu, without the PlanoraCAD source), the SDK `planora-plugin` and the Cargo command `cargo planora` are in the folder `sdk/` (not on crates.io yet); a developer mode with reload and a log helps you try them out. If you build on Ubuntu yourself, you also need `libssl-dev` and `pkg-config`.
+PlanoraCAD can be extended with plug-ins (Windows and Ubuntu). A plug-in is a small WebAssembly program that runs in a sandbox and may only do what you allow. You manage plug-ins in the window **File → Add-Ins → Manage …** and install them there from the **catalog** (the "Catalog" tab, a curated list), from a file (`.pcplugin`) or via the developer's GitHub link; their commands are under **File → Add-Ins** and can be bound to keys. Plug-ins can store their own data in the document (with undo, in versions and autosave), show nodes in the model browser, open dialogs with formula fields, import and export files through the file dialog and, if you allow it, use a folder or read sketch profiles. Data of a plug-in you do not have stays unchanged while you edit. Plug-ins must use a GPL-3.0-compatible license. More: [Using plug-ins](docs/plug-ins.md) and [Developing plug-ins](docs/plugins/entwickler.md) (both in German). The interface is version 1.1 (frozen since 1.0): PlanoraCAD 1.y loads every plug-in for 1.x with x ≤ y, a break comes only with 2.0; plug-ins for 0.x must be rebuilt. With 1.1, plug-ins can insert compound solids, such as a block with a pocket, holes and fillets in one step. If you write plug-ins yourself (Rust, on Windows and Ubuntu, without the PlanoraCAD source), the SDK `planora-plugin` and the Cargo command `cargo planora` are in the folder `sdk/` (not on crates.io yet); a developer mode with reload and a log helps you try them out. If you build on Ubuntu yourself, you also need `libssl-dev` and `pkg-config`.
 
 ## Reporting bugs and wishes
 
