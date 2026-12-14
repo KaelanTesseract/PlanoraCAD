@@ -89,6 +89,11 @@ impl Document {
             &self.param_scope(),
             &self.broken_set(None),
         )?;
+        // Extrusion von „Neuer Körper“ auf eine Operation: spätere Bezüge ohne gemerkte Kennung
+        // bekommen vorher die bisherige (Spec §6.1, nie still ein anderer Körper).
+        if !self.features[idx].kind.combines_bodies() && kind.combines_bodies() {
+            self.pin_new_body_keys(idx);
+        }
         let version = self.bump();
         let feature = &mut self.features[idx];
         feature.kind = kind;

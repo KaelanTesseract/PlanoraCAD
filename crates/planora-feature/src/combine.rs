@@ -83,6 +83,72 @@ impl Hull {
     }
 }
 
+/// Stelle der Zeitleiste für eine noch nicht (so) angelegte Extrusion: vor dem Feature
+/// `before`, ohne es am Marker.
+fn end_before(doc: &Document, before: Option<FeatureId>) -> usize {
+    before
+        .and_then(|id| doc.index_of(id))
+        .unwrap_or_else(|| doc.marker())
+}
+
+/// Hüllen der Werkzeugkörper der Extrusion `kind` vor `before` (dort sichtbare Körper für
+/// Flächenprofile und Grenzen).
+fn tool_hulls(
+    doc: &Document,
+    kind: &FeatureKind,
+    before: Option<FeatureId>,
+) -> Result<Vec<Hull>, FeatureError> {
+    if !matches!(kind, FeatureKind::Extrude { .. }) {
+        return Err(FeatureError::InvalidInput(tr!("feature-kind-fixed")));
+    }
+    let visible = doc.visible_at(end_before(doc, before));
+    // Die Herkunft der Werkzeugflächen spielt für die Hülle keine Rolle.
+    let id = before.unwrap_or(FeatureId(u64::MAX));
+    let tools = crate::extrude_build::tools(doc, &doc.kernel, id, kind, &visible)?;
+    tools
+        .iter()
+        .map(|t| Hull::of(doc, &doc.kernel, t))
+        .collect()
+}
+
+/// Achsparallele Hülle `(min, max)` der Werkzeugkörper der Extrusion `kind`, gerechnet an der
+/// Stelle vor dem Feature `before` (beim Bearbeiten die Extrusion selbst), ohne `before` am
+/// Marker. Für den Vorschlag der Operation (Spec §6).
+pub fn extrude_tool_bounds(
+    doc: &Document,
+    kind: &FeatureKind,
+    before: Option<FeatureId>,
+) -> Result<(DVec3, DVec3), FeatureError> {
+    let hulls = tool_hulls(doc, kind, before)?;
+    if hulls.is_empty() {
+        return Err(FeatureError::InvalidInput(tr!("feature-profile-lost")));
+    }
+    Ok(hulls.iter().fold(
+        (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)),
+        |(lo, hi), h| (lo.min(h.lo), hi.max(h.hi)),
+    ))
+}
+
+/// Die an der Stelle vor `before` (ohne: am Marker) vorhandenen, nicht verbrauchten Körper,
+/// deren Hülle die Hülle eines Werkzeugkörpers der Extrusion `kind` schneidet oder berührt
+/// (wie die Vorauswahl bei `Participants::Auto`), in der Reihenfolge der Zeitleiste.
+pub fn extrude_touched_bodies(
+    doc: &Document,
+    kind: &FeatureKind,
+    before: Option<FeatureId>,
+) -> Result<Vec<BodyRef>, FeatureError> {
+    let hulls = tool_hulls(doc, kind, before)?;
+    let mut out = Vec::new();
+    for r in doc.visible_at(end_before(doc, before)) {
+        let Some(s) = doc.body(r) else { continue };
+        let h = Hull::of(doc, &doc.kernel, s)?;
+        if hulls.iter().any(|t| t.meets(&h)) {
+            out.push(r);
+        }
+    }
+    Ok(out)
+}
+
 /// Ausgang je Kandidat.
 enum Outcome {
     /// Das Werkzeug berührt den Körper nicht.
@@ -489,7 +555,12 @@ impl Document {
             let Some(producer) = self.feature(r.feature) else {
                 continue;
             };
-            if !producer.kind.combines_bodies() {
+            // Eine Extrusion „Neuer Körper“ verteilt keine Plätze um; nur eine Kennung aus der
+            // Zeit mit Operation (danach umgestellt) wird dort geprüft, damit der Bezug nicht
+            // still den neuen Körper an seinem Platz nimmt.
+            let new_body_after_op =
+                matches!(producer.kind, FeatureKind::Extrude { .. }) && key != natural_key(*r);
+            if !producer.kind.combines_bodies() && !new_body_after_op {
                 continue;
             }
             let Some(res) = producer.result.as_ref() else {
@@ -517,15 +588,25 @@ impl Document {
             match found {
                 Some(c) => new_refs[i] = c,
                 None => {
-                    let name = self
-                        .body_display_name(BodyRef {
+                    let own = key.feature == r.feature.0 && key.index & PIECE_KEY_BIT == 0;
+                    let name = if own {
+                        // Ein Körper aus der Zeit als „Neuer Körper“: sein Platz gehört jetzt
+                        // einem Beteiligten, der Name kommt darum von der Extrusion selbst.
+                        let name = producer.name.clone();
+                        match key.index {
+                            0 => name,
+                            i => format!("{name} {}", u64::from(i) + 1),
+                        }
+                    } else {
+                        self.body_display_name(BodyRef {
                             feature: FeatureId(key.feature),
                             index: key.index as usize,
                         })
                         .unwrap_or_else(|| {
                             self.feature(r.feature)
                                 .map_or_else(String::new, |f| f.name.clone())
-                        });
+                        })
+                    };
                     return Err(FeatureError::InvalidInput(tr!(
                         "feature-body-key-lost",
                         name = name
@@ -580,11 +661,76 @@ impl Document {
     pub(crate) fn stored_body_keys(&self, f: &crate::model::Feature) -> Vec<(BodyRef, BodyKey)> {
         f.body_keys
             .iter()
-            .filter(|(r, _)| {
-                self.feature(r.feature)
-                    .is_some_and(|p| p.kind.combines_bodies())
+            .filter(|(r, k)| {
+                self.feature(r.feature).is_some_and(|p| {
+                    p.kind.combines_bodies()
+                        // Nach dem Umstellen auf „Neuer Körper“: eine Kennung aus der Zeit mit
+                        // Operation muss bleiben, sonst nähme der Bezug nach dem Laden still den
+                        // neuen Körper an seinem Platz.
+                        || (matches!(p.kind, FeatureKind::Extrude { .. })
+                            && *k != natural_key(*r))
+                })
             })
             .copied()
             .collect()
+    }
+
+    /// Die Körperbezüge späterer Features auf Ergebnisse des Features `id`: je Eintrag das
+    /// spätere Feature, die Stelle des Bezugs in dessen Bezügen und der Bezug. Für den Hinweis
+    /// im Bearbeiten-Fenster und den Vergleich vor/nach einer Änderung (Spec §6.1).
+    pub fn later_body_refs_to(&self, id: FeatureId) -> Vec<(FeatureId, usize, BodyRef)> {
+        let Some(idx) = self.index_of(id) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for f in &self.features[idx + 1..] {
+            for (pos, r) in crate::timeline::body_refs(&f.kind).into_iter().enumerate() {
+                if r.feature == id {
+                    out.push((f.id, pos, r));
+                }
+            }
+        }
+        out
+    }
+
+    /// Die Körperbezüge des Features `id` in fester Reihenfolge (wie
+    /// [`Document::later_body_refs_to`] sie zählt); leer für ein unbekanntes Feature.
+    pub fn body_refs_of(&self, id: FeatureId) -> Vec<BodyRef> {
+        self.feature(id)
+            .map(|f| crate::timeline::body_refs(&f.kind))
+            .unwrap_or_default()
+    }
+
+    /// Die gemerkte Kennung des Bezugs `r` am Feature `consumer` (Spec §6.1), falls es eine gibt.
+    pub fn remembered_body_key(&self, consumer: FeatureId, r: BodyRef) -> Option<BodyKey> {
+        self.feature(consumer)?
+            .body_keys
+            .iter()
+            .find(|(s, _)| *s == r)
+            .map(|(_, k)| *k)
+    }
+
+    /// Vor dem Umstellen der Extrusion an `idx` von „Neuer Körper“ auf eine Operation: Jeder
+    /// spätere Bezug auf sie ohne gemerkte Kennung bekommt die Kennung aus der Zeit als neuer
+    /// Körper (`(Extrusion, Index)`, ohne Rechnung bekannt). Sonst nähme ein Bezug, der seit dem
+    /// Laden oder Rückgängig nicht gerechnet wurde (unterdrückt, hinter dem Marker), still den
+    /// neuen Inhalt seines Platzes (Ledger-Entscheidung 19). Die Kennung geht mit Bild und Datei.
+    pub(crate) fn pin_new_body_keys(&mut self, idx: usize) {
+        let id = self.features[idx].id;
+        for f in &mut self.features[idx + 1..] {
+            for r in crate::timeline::body_refs(&f.kind) {
+                if r.feature == id && !f.body_keys.iter().any(|(s, _)| *s == r) {
+                    f.body_keys.push((r, natural_key(r)));
+                }
+            }
+        }
+    }
+}
+
+/// Kennung des Ergebnisses `r` einer Extrusion „Neuer Körper“: der Platz selbst.
+fn natural_key(r: BodyRef) -> BodyKey {
+    BodyKey {
+        feature: r.feature.0,
+        index: u32::try_from(r.index).unwrap_or(u32::MAX),
     }
 }

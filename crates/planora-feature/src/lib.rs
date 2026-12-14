@@ -73,6 +73,7 @@ pub use canvas::{
     MIN_CANVAS_SCALE, image_hash,
 };
 pub use clipboard::{ClipFormula, ClipSlot, FeatureClip, PasteReport, copy_selection, paste_clip};
+pub use combine::{extrude_tool_bounds, extrude_touched_bodies};
 pub use compute::MAX_COORD_MM;
 pub use dimensions::{
     MAX_DECIMALS, MAX_DIM_TEXT_CHARS, MAX_FIT_CHARS, MAX_HINT_MM, MAX_ROLE_CHARS, MAX_TOL_MM,

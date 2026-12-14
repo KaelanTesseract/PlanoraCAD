@@ -988,3 +988,140 @@ fn later_ref_follows_join_slot_change_with_fixed_list() {
     assert_eq!(status(&d, m), FeatureStatus::Ok);
     assert_eq!(move_body(&d, m), body(ext, 1));
 }
+
+// --- Task 7: Umstellen der Operation ------------------------------------------------------
+
+fn set_op(d: &mut Document, ext: FeatureId, op: BodyOp, participants: Participants) {
+    d.update(ext, |k| {
+        if let FeatureKind::Extrude {
+            options: Some(o), ..
+        } = k
+        {
+            o.op = op;
+            o.participants = participants;
+        }
+    })
+    .unwrap();
+}
+
+/// Ledger-Entscheidung 19: Verschieben M auf den neuen Körper der Extrusion ist unterdrückt und
+/// geht über das Bild (Laden bzw. voller Neubau). Wird die Extrusion danach zu Ausschneiden, ist
+/// M eingeschaltet ein Fehler und verschiebt nie den ausgeschnittenen Quader.
+#[test]
+fn new_body_switched_to_cut_after_rebuild_never_moves_another_body() {
+    let mut d = Document::new();
+    let b = quader(&mut d, "Quader 1", DVec3::splat(10.0), DVec3::ZERO);
+    let (s, refs) = skizze(&mut d, &[rect(2.0, 2.0, 4.0, 4.0)]);
+    let ext = extrusion(
+        &mut d,
+        s,
+        refs,
+        30.0,
+        BodyOp::NewBody,
+        Participants::default(),
+    );
+    let m = verschieben(&mut d, body(ext, 0), DVec3::new(0.0, 0.0, 100.0));
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    d.set_suppressed(m, true).unwrap();
+    let snap = d.snapshot();
+    let ms = snap.features.iter().find(|f| f.id == m).unwrap();
+    assert!(ms.body_keys.is_empty(), "alte Dokumente bleiben bytegleich");
+    let mut d = Document::from_snapshot(snap, 0.05).unwrap();
+    set_op(
+        &mut d,
+        ext,
+        BodyOp::Cut,
+        Participants::Fixed(vec![body(b, 0)]),
+    );
+    assert_eq!(status(&d, ext), FeatureStatus::Ok);
+    // Die Kennung aus der Zeit als neuer Körper geht mit Bild und Datei.
+    let snap = d.snapshot();
+    let ms = snap.features.iter().find(|f| f.id == m).unwrap();
+    assert_eq!(ms.body_keys.len(), 1);
+    let mut d = Document::from_snapshot(snap, 0.05).unwrap();
+    d.set_suppressed(m, false).unwrap();
+    assert_error_contains(&d, m, &tr!("feature-body-key-lost", name = "Extrusion 1"));
+    assert_eq!(move_body(&d, m), body(ext, 0), "nichts still umgehängt");
+}
+
+/// Umgekehrt: Aus Ausschneiden wird „Neuer Körper“. Der spätere Bezug meinte den
+/// ausgeschnittenen Quader und nimmt nie still den neuen Werkzeugkörper an Platz 0, auch nach
+/// dem Laden nicht.
+#[test]
+fn cut_switched_to_new_body_never_retargets_silently() {
+    let mut d = Document::new();
+    let b = quader(&mut d, "Quader 1", DVec3::splat(10.0), DVec3::ZERO);
+    let (s, refs) = skizze(&mut d, &[rect(2.0, 2.0, 4.0, 4.0)]);
+    let ext = extrusion(
+        &mut d,
+        s,
+        refs,
+        30.0,
+        BodyOp::Cut,
+        Participants::Fixed(vec![body(b, 0)]),
+    );
+    let m = verschieben(&mut d, body(ext, 0), DVec3::new(0.0, 0.0, 100.0));
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    set_op(&mut d, ext, BodyOp::NewBody, Participants::default());
+    assert_eq!(status(&d, ext), FeatureStatus::Ok);
+    let lost = tr!("feature-body-key-lost", name = "Quader 1");
+    assert_error_contains(&d, m, &lost);
+    let mut d = Document::from_snapshot(d.snapshot(), 0.05).unwrap();
+    assert_error_contains(&d, m, &lost);
+    // Neu gewählt rechnet es wieder.
+    d.update(m, |k| {
+        if let FeatureKind::Move { body: r, .. } = k {
+            *r = body(b, 0);
+        }
+    })
+    .unwrap();
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+}
+
+/// Hülle des Werkzeugs und berührte Körper für den Vorschlag der Operation.
+#[test]
+fn tool_bounds_and_touched_bodies() {
+    let mut d = Document::new();
+    let b = quader(&mut d, "Quader 1", DVec3::splat(10.0), DVec3::ZERO);
+    quader(
+        &mut d,
+        "Quader 2",
+        DVec3::splat(10.0),
+        DVec3::new(50.0, 0.0, 0.0),
+    );
+    let (s, refs) = skizze(&mut d, &[rect(2.0, 2.0, 4.0, 4.0)]);
+    let kind = FeatureKind::Extrude {
+        sketch: s,
+        profiles: ProfileSel::Refs(refs),
+        height: 30.0,
+        taper: 0.0,
+        options: Some(Box::new(ExtrudeOptions {
+            start: ExtrudeStart::Offset(-5.0),
+            ..Default::default()
+        })),
+    };
+    let (lo, hi) = extrude_tool_bounds(&d, &kind, None).unwrap();
+    assert!((lo - DVec3::new(2.0, 2.0, -5.0)).length() < 1e-6, "{lo:?}");
+    assert!((hi - DVec3::new(4.0, 4.0, 25.0)).length() < 1e-6, "{hi:?}");
+    assert_eq!(
+        extrude_touched_bodies(&d, &kind, None).unwrap(),
+        vec![body(b, 0)]
+    );
+    // Vor dem ersten Quader gibt es keinen Körper.
+    assert!(
+        extrude_touched_bodies(&d, &kind, Some(b))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        extrude_tool_bounds(
+            &d,
+            &FeatureKind::Box {
+                size: DVec3::ONE,
+                origin: DVec3::ZERO
+            },
+            None
+        )
+        .is_err()
+    );
+}
