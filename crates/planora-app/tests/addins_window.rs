@@ -1299,6 +1299,71 @@ fn catalog_tab_lists_entries() {
     assert!(!has(&seen, "Hallo-Beispiel"), "{}", join(&seen));
 }
 
+/// Der Reiter „Installiert“ zeigt die Beschreibung aus dem Katalog in der Sprache der Oberfläche
+/// (`plugin.toml` hat nur eine); ohne Katalogeintrag bleibt die aus dem Manifest.
+#[test]
+fn installed_description_follows_ui_language() {
+    let _g = netz_anfang();
+    katalog_text(&format!(
+        "{{\"format\":1,\"eintraege\":[{{\"id\":\"{HALLO}\",\
+         \"name\":{{\"de\":\"Hallo-Beispiel\",\"en\":\"Hello example\"}},\
+         \"beschreibung\":{{\"de\":\"Sagt auf Deutsch Hallo\",\"en\":\"Says hello in English\"}},\
+         \"kategorie\":\"beispiele\",\"repo\":\"{HALLO_REPO}\"}}]}}"
+    ));
+    let mut h = katalog_harness_mit(
+        "kat-sprache",
+        orte("kat-sprache", &[], &["beispiel-hallo"]),
+        netz,
+    );
+    let manifest = h.ws.plugins.host.entries()[0].found[0]
+        .manifest
+        .description
+        .clone();
+    assert!(!manifest.is_empty());
+    // Hier steht „Installiert“ auch als Knopf in den Katalogdetails: den Reiter direkt wählen.
+    h.w.open_at(AddinsTab::Installed);
+    assert_eq!(h.w.tab(), AddinsTab::Installed);
+    waehlen(&mut h, HALLO);
+    // Englische Oberfläche: der englische Katalogtext, nicht der deutsche aus dem Manifest.
+    planora_i18n::with_lang(&planora_i18n::english(), || {
+        let seen = bild(&mut h, vec![]);
+        assert!(
+            in_details(&h, &seen, "Says hello in English"),
+            "{}",
+            join(&seen)
+        );
+        assert!(!has(&seen, "Sagt auf Deutsch Hallo"), "{}", join(&seen));
+        assert!(!has(&seen, &manifest), "{}", join(&seen));
+    });
+    // Deutsche Oberfläche: der deutsche Katalogtext.
+    let seen = bild(&mut h, vec![]);
+    assert!(
+        in_details(&h, &seen, "Sagt auf Deutsch Hallo"),
+        "{}",
+        join(&seen)
+    );
+    assert!(!has(&seen, "Says hello in English"), "{}", join(&seen));
+}
+
+/// Ohne Katalog zeigt der Reiter „Installiert“ die Beschreibung aus dem Manifest.
+#[test]
+fn installed_description_without_catalog_uses_manifest() {
+    let mut h = harness(
+        "kat-ohne",
+        orte("kat-ohne", &[], &["beispiel-hallo"]),
+        Config::default(),
+    );
+    let manifest = h.ws.plugins.host.entries()[0].found[0]
+        .manifest
+        .description
+        .clone();
+    waehlen(&mut h, HALLO);
+    planora_i18n::with_lang(&planora_i18n::english(), || {
+        let seen = bild(&mut h, vec![]);
+        assert!(in_details(&h, &seen, &manifest), "{}", join(&seen));
+    });
+}
+
 #[test]
 fn switching_to_catalog_requests_it() {
     let _g = netz_anfang();
