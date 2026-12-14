@@ -123,7 +123,8 @@ pub fn bounded_nurbs(s: &Surface, pts: &[DVec3]) -> Option<Surface> {
             major,
             minor,
         } => {
-            // Spindel- und Horntorus schnitten sich selbst; die gibt es im Kernel nicht.
+            // Spindel- und Horntorus (Rohr bis an oder über die Achse) gibt es im Kernel, aber ihre
+            // volle Drehfläche durchdringt sich selbst; darum keine NURBS für den Schnittrechner.
             if minor >= major {
                 return None;
             }
