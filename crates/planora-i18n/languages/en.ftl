@@ -2928,6 +2928,7 @@ kernel-revolve-axis-zero = The axis of revolution has no length.
 kernel-revolve-no-axis-edge = The profile has no edge on the axis of revolution.
 kernel-revolve-both-sides = The profile lies on both sides of the axis of revolution.
 kernel-face-not-planar = The face is not planar.
+kernel-face-not-found = The face does not exist in the solid.
 kernel-invalid-curve = The freeform curve is invalid: { $msg }
 kernel-revolve-arc-negative-side = Circular arc with its center on the negative side of the axis
 kernel-boolean-cancelled = Cancelled

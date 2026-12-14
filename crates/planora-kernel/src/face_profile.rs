@@ -1,18 +1,13 @@
 //! Ebene Fläche eines Körpers als Profil (für Extrudieren von Flächen).
 
 use crate::error::KernelError;
-use crate::geometry::{Curve, Surface, nurbs_divisions};
+use crate::geometry::{Curve, Surface};
 use crate::ids::Id;
 use crate::profile::{Profile, ProfileLoop, Segment};
 use crate::topology::{Face, Loop, Solid};
 use planora_math::nurbs::{NurbsCurve, NurbsError};
-use planora_math::{DVec2, DVec3, Frame, TAU, Tolerance};
+use planora_math::{DVec2, DVec3, Frame, Tolerance};
 use std::sync::Arc;
-
-/// Stützstellen je Vollkreis bei der Näherung eines Teilstücks einer Freiformkante.
-const PIECE_STEPS_PER_TURN: f64 = 64.0;
-/// Höchstzahl Stützstellen dafür (der Spline darf nicht mehr Punkte bekommen, als er verträgt).
-const MAX_PIECE_POINTS: usize = 1024;
 
 /// Profil einer ebenen Fläche samt Rahmen.
 ///
@@ -22,14 +17,14 @@ const MAX_PIECE_POINTS: usize = 1024;
 /// Freiformkanten `Nurbs`. Die Schleife mit dem größten Flächeninhalt ist die äußere, die
 /// übrigen sind Löcher; das Ergebnis ist ausgerichtet (außen gegen, Löcher im Uhrzeigersinn).
 ///
-/// Fehler: `FaceNotPlanar`, wenn die Fläche keine Ebene ist, sonst die Fehler beim Aufbau der
+/// Fehler: `FaceNotFound`, wenn es die Fläche nicht gibt; `FaceNotPlanar`, wenn sie keine Ebene ist, sonst die Fehler beim Aufbau der
 /// Schleifen.
 pub fn planar_face_profile(
     s: &Solid,
     face: Id<Face>,
-    _tol: &Tolerance,
+    tol: &Tolerance,
 ) -> Result<(Profile, Frame), KernelError> {
-    let f = s.faces.get(face).ok_or(KernelError::DegenerateSegment)?;
+    let f = s.faces.get(face).ok_or(KernelError::FaceNotFound)?;
     let Surface::Plane { frame: plane } = &f.surface else {
         return Err(KernelError::FaceNotPlanar);
     };
@@ -42,7 +37,7 @@ pub fn planar_face_profile(
     };
     let mut loops = Vec::new();
     for lp in std::iter::once(&f.outer).chain(f.inner.iter()) {
-        loops.push(loop_to_profile(s, lp, &frame)?);
+        loops.push(loop_to_profile(s, lp, &frame, tol)?);
     }
     let big = loops
         .iter()
@@ -69,7 +64,12 @@ fn nurbs_err(e: NurbsError) -> KernelError {
 }
 
 /// Schleife der Fläche in Koordinaten des Rahmens.
-fn loop_to_profile(s: &Solid, lp: &Loop, frame: &Frame) -> Result<ProfileLoop, KernelError> {
+fn loop_to_profile(
+    s: &Solid,
+    lp: &Loop,
+    frame: &Frame,
+    tol: &Tolerance,
+) -> Result<ProfileLoop, KernelError> {
     let first = lp
         .half_edges
         .first()
@@ -115,7 +115,7 @@ fn loop_to_profile(s: &Solid, lp: &Loop, frame: &Frame) -> Result<ProfileLoop, K
                 Segment::Nurbs { curve: Arc::new(c) }
             }
             Curve::Nurbs(c) => Segment::Nurbs {
-                curve: Arc::new(nurbs_piece(c, e.t0, e.t1, he.forward, frame)?),
+                curve: Arc::new(nurbs_piece(c, (e.t0, e.t1), he.forward, frame, tol)?),
             },
         };
         segments.push(seg);
@@ -124,38 +124,36 @@ fn loop_to_profile(s: &Solid, lp: &Loop, frame: &Frame) -> Result<ProfileLoop, K
 }
 
 /// Freiformkante `t0 … t1` als ebene Kurve im Rahmen (`z = 0`), in Durchlaufrichtung. Die ganze
-/// Kurve wird genau umgerechnet (Kontrollpunkte); ein Teilstück wird durch einen natürlichen
-/// kubischen Spline durch Kurvenpunkte angenähert.
+/// Kurve wird über ihre Kontrollpunkte umgerechnet, ein Teilstück zuerst exakt ausgeschnitten
+/// ([`NurbsCurve::sub_curve`], Knoteneinfügung) und dann umgerechnet. Die Parameter des
+/// Ergebnisses sind die der Quellkurve (bei umgekehrtem Durchlauf gespiegelt).
 fn nurbs_piece(
     c: &NurbsCurve,
-    t0: f64,
-    t1: f64,
+    (t0, t1): (f64, f64),
     forward: bool,
     frame: &Frame,
+    tol: &Tolerance,
 ) -> Result<NurbsCurve, KernelError> {
     let flat = |p: DVec3| {
         let l = frame.to_local(p);
         DVec3::new(l.x, l.y, 0.0)
     };
     let (d0, d1) = c.domain();
-    let eps = 1e-9 * (d1 - d0);
-    let whole = (t0 - d0).abs() <= eps && (t1 - d1).abs() <= eps;
-    let curve = if whole {
-        let flat_curve = c.transformed(flat).map_err(nurbs_err)?;
-        if forward {
-            flat_curve
-        } else {
-            flat_curve.reversed().map_err(nurbs_err)?
-        }
+    let (lo, hi) = (t0.min(t1), t0.max(t1));
+    // Läuft die Kante gegen den Kurvenparameter, kehrt sich der Durchlauf um.
+    let forward = forward == (t0 <= t1);
+    // Ganze Kurve, wenn beide Enden der Kante innerhalb der Längentoleranz auf denen der Kurve liegen.
+    let whole = c.point(lo).distance(c.point(d0)) <= tol.linear
+        && c.point(hi).distance(c.point(d1)) <= tol.linear;
+    let piece = if whole {
+        c.clone()
     } else {
-        let n = nurbs_divisions(c, t0, t1, TAU / PIECE_STEPS_PER_TURN).clamp(2, MAX_PIECE_POINTS);
-        let at = |i: usize| {
-            let k = if forward { i } else { n - i };
-            t0 + (t1 - t0) * k as f64 / n as f64
-        };
-        let points: Vec<DVec3> = (0..=n).map(|i| flat(c.point(at(i)))).collect();
-        let params: Vec<f64> = (0..=n).map(|i| i as f64 / n as f64).collect();
-        NurbsCurve::natural_cubic(&points, &params).map_err(nurbs_err)?
+        c.sub_curve(lo, hi).map_err(nurbs_err)?
     };
-    Ok(curve)
+    let flat_curve = piece.transformed(flat).map_err(nurbs_err)?;
+    if forward {
+        Ok(flat_curve)
+    } else {
+        flat_curve.reversed().map_err(nurbs_err)
+    }
 }

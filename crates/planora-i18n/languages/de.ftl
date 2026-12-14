@@ -2911,6 +2911,7 @@ kernel-revolve-axis-zero = Die Drehachse hat keine Länge.
 kernel-revolve-no-axis-edge = Das Profil hat keine Kante auf der Drehachse.
 kernel-revolve-both-sides = Das Profil liegt auf beiden Seiten der Drehachse.
 kernel-face-not-planar = Die Fläche ist nicht eben.
+kernel-face-not-found = Die Fläche gibt es im Körper nicht.
 kernel-invalid-curve = Die Freiformkurve ist ungültig: { $msg }
 kernel-revolve-arc-negative-side = Kreisbogen mit Mittelpunkt auf der negativen Seite der Achse
 kernel-boolean-cancelled = Abgebrochen
