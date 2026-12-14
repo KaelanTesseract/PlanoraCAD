@@ -12,19 +12,20 @@
 
 use crate::browser::error_color;
 use crate::dialog::{Dialog, DialogSize};
+use crate::extrude_grip::{ExtrudeGripSpec, ExtrudeGrips, GripMove};
 use crate::formula_field::{FormulaField, names_hint, resolve_kept, stored_text};
 use crate::msg::Msg;
 use crate::plane_dialog::{PlaneClick, PlanePick, SlotValue, base_of_click, describe};
 use crate::profile_pick;
 use crate::state::{AppState, ExtrudeSpec, PickFilter, affected_later_steps, suggest_op};
-use planora_feature::planes::{PlaneBase, PointRef};
+use planora_feature::planes::{PlaneBase, PointRef, resolve_plane_base};
 use planora_feature::{
     BodyOp, BodyRef, EdgeRef, ExtendMode, Extent, ExtentTarget, ExtrudeDirection2, ExtrudeOptions,
     ExtrudeStart, FaceRef, FeatureId, FeatureKind, FieldKey, Formulas, ParamScope, ParamUnit,
     Participants, ProfileSel, Side2, Thin, VertexRef, WallLocation, field_keys,
 };
 use planora_i18n::tr;
-use planora_math::{DVec3, Frame};
+use planora_math::Frame;
 use planora_render::Pick;
 use planora_sketch::model::CurveId;
 use planora_sketch::plane_of_face;
@@ -35,19 +36,6 @@ pub const DEFAULT_DISTANCE: f64 = crate::create_dialog::DEFAULT_SKETCH_HEIGHT;
 pub const DEFAULT_WALL: f64 = 1.0;
 /// Höhe der Körperliste, ab der sie rollt.
 const BODY_LIST_HEIGHT: f32 = 140.0;
-
-/// Lage und Länge des Pfeils zum Ziehen (für den Griff in der Ansicht, Task 9): Ursprung und
-/// Richtung der Profilebene (bei „Versatz“ verschoben), dazu die Abstände der Seiten, soweit
-/// ihr Grenztyp „Abstand“ ist.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ExtrudeGripSpec {
-    pub origin: DVec3,
-    pub direction: DVec3,
-    /// Abstand der Seite 1 (bei „Symmetrisch“ wie eingegeben).
-    pub distance: Option<f64>,
-    /// Abstand der Seite 2 bei „Zwei Seiten“ (entgegen `direction`).
-    pub distance2: Option<f64>,
-}
 
 /// Einheit einer Formel im Feld `key` (Konuswinkel: Winkel, sonst Länge).
 fn unit_of(key: FieldKey) -> ParamUnit {
@@ -87,6 +75,13 @@ impl Num {
             value,
             formula,
         }
+    }
+
+    /// Setzt einen gezogenen Wert: Er ersetzt die Formel (wie beim Ebenen-Griff).
+    fn set_value(&mut self, v: f64, scope: &ParamScope) {
+        self.value = v;
+        self.formula = None;
+        self.text = stored_text(v, None, unit_of(self.key), scope);
     }
 
     /// Wert und Formel wie getippt; sonst die Meldung „Abstand: …“.
@@ -307,6 +302,14 @@ pub struct ExtrudeForm {
     shown: [Option<f64>; 2],
     /// Zuletzt gültiger Startversatz (für den Griff).
     shown_start: f64,
+    /// Zuletzt gültiger Konuswinkel der Seite 1 (für den Griff).
+    shown_taper: f64,
+    /// Lage des Startobjekts entlang der Profilnormalen, von der Profilebene aus (für den Griff
+    /// bei Start „Objekt“); `None`, solange sie sich nicht auflösen lässt.
+    object_shift: Option<f64>,
+    /// Das Feld, das ein Zug am Griff gerade überschreibt, in seinem Stand vor dem Zug (Esc
+    /// stellt es samt Formel zurück).
+    grip_backup: Option<(usize, Num)>,
     error: Option<Msg>,
 }
 
@@ -354,6 +357,9 @@ impl ExtrudeForm {
             frame: None,
             shown: [Some(DEFAULT_DISTANCE), None],
             shown_start: 0.0,
+            shown_taper: 0.0,
+            object_shift: None,
+            grip_backup: None,
             error: None,
         }
     }
@@ -884,9 +890,26 @@ impl ExtrudeForm {
         if let Ok((v, _)) = self.start_offset.read(&scope) {
             self.shown_start = v;
         }
+        if let Ok((v, _)) = self.sides[0].taper.read(&scope) {
+            self.shown_taper = v;
+        }
         self.frame = match &self.profiles {
-            ProfileInput::Faces(_) => self.face_frame,
+            ProfileInput::Faces(refs) => {
+                // Beim Bearbeiten steht die Lage der Fläche noch nicht fest: aus dem Körper lösen.
+                if self.face_frame.is_none() {
+                    self.face_frame = refs
+                        .first()
+                        .and_then(|r| base_frame(state, &PlaneBase::Face(r.clone())));
+                }
+                self.face_frame
+            }
             _ => state.document.sketch_of(self.sketch).map(|sk| *sk.frame()),
+        };
+        self.object_shift = match (self.start, &self.start_object, self.frame) {
+            (StartKind::Object, Some(base), Some(f)) => base_frame(state, base)
+                .filter(|pf| pf.z.cross(f.z).length() <= 1e-6)
+                .map(|pf| (pf.origin - f.origin).dot(f.z)),
+            _ => None,
         };
         let Ok(base) = self.base_spec(state) else {
             return;
@@ -910,24 +933,96 @@ impl ExtrudeForm {
         }
     }
 
-    /// Lage des Pfeils zum Ziehen (Task 9); `None`, solange die Lage nicht bekannt ist.
+    /// Lage der Ziehgriffe ([`crate::extrude_grip`]): Ursprung der Extrusion (Profilebene, bei
+    /// „Versatz“ bzw. „Objekt“ verschoben), Richtung, Abstände und Konuswinkel; `None`, solange
+    /// die Lage oder der Abstand der Seite 1 nicht feststeht (auch bei Grenztyp „Auf Objekt“
+    /// und „Alle“, die keinen Abstand haben).
     pub fn grip(&self) -> Option<ExtrudeGripSpec> {
         let frame = self.frame?;
-        let offset = match self.start {
+        let shift = match self.start {
+            StartKind::ProfilePlane => 0.0,
             StartKind::Offset => self.shown_start,
-            _ => 0.0,
+            StartKind::Object => self.object_shift?,
         };
-        if self.start == StartKind::Object {
-            return None;
-        }
+        let side1 = self.shown[0]?;
         Some(ExtrudeGripSpec {
-            origin: frame.origin + frame.z * offset,
-            direction: frame.z,
-            distance: self.shown[0],
-            distance2: (self.direction == DirectionKind::TwoSides)
+            origin: frame.origin + frame.z * shift,
+            dir: frame.z,
+            side1,
+            side2: (self.direction == DirectionKind::TwoSides)
                 .then_some(self.shown[1])
                 .flatten(),
+            taper_handle: true,
+            taper: self.shown_taper,
         })
+    }
+
+    /// Meldet die Lage der Ziehgriffe an die Ansicht (jedes Bild, nach Neuberechnung der Lage).
+    pub fn publish_grip(&mut self, state: &mut AppState) {
+        self.refresh(state);
+        state.extrude_grip = self
+            .grip()
+            .map(|spec| ExtrudeGrips::follow(state.extrude_grip, spec));
+    }
+
+    fn grip_num(&mut self, i: usize) -> &mut Num {
+        match i {
+            0 => &mut self.sides[0].distance,
+            1 => &mut self.sides[1].distance,
+            _ => &mut self.sides[0].taper,
+        }
+    }
+
+    /// Übernimmt den Wert eines Zugs am Griff in sein Feld (die Zahl ersetzt eine Formel) und
+    /// rechnet Vorschlag und Lage neu; Esc stellt das Feld samt Formel zurück. `true`, wenn
+    /// sich ein Feld geändert hat.
+    pub fn take_grip(&mut self, state: &mut AppState) -> bool {
+        let Some(g) = state.extrude_grip.as_mut() else {
+            return false;
+        };
+        let cancelled = g.take_cancel();
+        let moved = g.take_move();
+        let dragging = g.dragging();
+        let mut changed = false;
+        if cancelled && let Some((i, old)) = self.grip_backup.take() {
+            *self.grip_num(i) = old;
+            changed = true;
+        } else if let Some(mv) = moved {
+            let (i, v) = match mv {
+                GripMove::Side1(v) => (0, v),
+                GripMove::Side2(v) => (1, v),
+                GripMove::Taper(v) => (2, v),
+            };
+            if self.grip_backup.is_none() {
+                self.grip_backup = Some((i, self.grip_num(i).clone()));
+            }
+            let scope = state.document.param_scope();
+            self.grip_num(i).set_value(v, &scope);
+            self.error = None;
+            changed = true;
+        }
+        if !dragging {
+            self.grip_backup = None;
+        }
+        if changed {
+            self.refresh(state);
+        }
+        changed
+    }
+
+    /// Hält die Vorschau zu den Eingaben: neue Eingaben brechen den laufenden Auftrag ab und
+    /// starten einen neuen, ein fertiges Ergebnis wird abgeholt (jedes Bild). Ohne gültige
+    /// Eingaben gibt es keine Vorschau.
+    pub fn sync_preview(&self, state: &mut AppState) {
+        let mut pv = state.extrude_preview.take().unwrap_or_default();
+        match self.spec(state) {
+            Ok(spec) => {
+                pv.request(state, spec, self.editing());
+            }
+            Err(_) => pv.clear(),
+        }
+        pv.poll();
+        state.extrude_preview = Some(pv);
     }
 
     /// Wie viele spätere Schritte das Übernehmen umhängt (nur beim Bearbeiten).
@@ -1107,6 +1202,8 @@ impl ExtrudeForm {
 
     /// Beendet den Wahlmodus des Fensters (geschlossen).
     pub fn finish(state: &mut AppState) {
+        state.extrude_grip = None;
+        state.extrude_preview = None;
         if state.extrude_view_pick {
             state.plane_pick = None;
             state.extrude_view_pick = false;
@@ -1163,7 +1260,13 @@ impl ExtrudeForm {
             ExtrudeForm::finish(state);
             return false;
         }
+        // Hat Esc in diesem Bild nur einen Zug am Griff abgebrochen, bleibt das Fenster offen.
+        let esc_taken = state
+            .extrude_grip
+            .as_ref()
+            .is_some_and(ExtrudeGrips::esc_taken);
         self.take_clicks(state);
+        self.take_grip(state);
         self.refresh(state);
         let later = self.later_steps(state);
         let bodies: Vec<(BodyRef, String, bool)> = self
@@ -1281,6 +1384,11 @@ impl ExtrudeForm {
                 }
                 if let Some(e) = &self.error {
                     ui.colored_label(error_color(dark), e.text());
+                } else if check.is_ok()
+                    && let Some(e) = st.extrude_preview.as_ref().and_then(|p| p.error())
+                {
+                    // Dieselbe Meldung wie beim Übernehmen.
+                    ui.colored_label(error_color(dark), e);
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
@@ -1300,9 +1408,14 @@ impl ExtrudeForm {
                 // Feld tippt; abgedockt zählt auch Esc im Hauptfenster.
                 let (enter, esc) = crate::surface_project_dialog::keys(ui, ready);
                 run |= enter || (field_enter && ready);
-                cancel |= esc;
+                cancel |= esc && !esc_taken;
             });
         self.publish(state);
+        self.publish_grip(state);
+        self.sync_preview(state);
+        if state.extrude_preview.as_ref().is_some_and(|p| p.running()) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(30));
+        }
         if run {
             if self.run(state) {
                 ExtrudeForm::finish(state);
@@ -1661,4 +1774,16 @@ fn target_of_click(state: &AppState, click: PlaneClick) -> Result<ExtentTarget, 
         }
         PlaneClick::View(_) => Err(crate::msg!("extrude-target-unsupported")),
     }
+}
+
+/// Bezugsrahmen von `base` im aktuellen Stand (Grundebene, ebene Fläche, Konstruktionsebene);
+/// `None`, wenn er sich nicht auflösen lässt.
+fn base_frame(state: &AppState, base: &PlaneBase) -> Option<Frame> {
+    resolve_plane_base(
+        &state.document,
+        base,
+        &crate::plane_dialog::solids(state),
+        &state.kernel.tolerance,
+    )
+    .ok()
 }

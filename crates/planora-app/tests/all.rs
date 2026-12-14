@@ -158,6 +158,8 @@ mod export_pdf;
 mod export_step;
 #[path = "extrude_dialog.rs"]
 mod extrude_dialog;
+#[path = "extrude_grip.rs"]
+mod extrude_grip;
 #[path = "extrude_state.rs"]
 mod extrude_state;
 #[path = "extrude_taper.rs"]

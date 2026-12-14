@@ -468,6 +468,11 @@ pub struct AppState {
     /// Profil): Schließt es auf einem anderen Weg, endet der Wahlmodus mit ihm
     /// ([`crate::app::clear_profile_pick_without_dialog`]).
     pub extrude_view_pick: bool,
+    /// Ziehgriffe des Fensters „Extrudieren“ (Abstand je Seite, Konuswinkel;
+    /// [`crate::extrude_grip`]).
+    pub extrude_grip: Option<crate::extrude_grip::ExtrudeGrips>,
+    /// Vorschau der Extrusion im Hintergrund ([`crate::extrude_preview`]).
+    pub extrude_preview: Option<crate::extrude_preview::ExtrudePreview>,
     /// Letzter Klick auf ein Feature im Browser mit fortlaufender Nummer (auch derselbe Eintrag
     /// zählt erneut): Das Fenster „Extrudieren“ nimmt eine so gewählte Skizze ganz.
     pub browser_select: Option<(u64, FeatureId)>,
@@ -1350,6 +1355,8 @@ impl AppState {
             chain_marking: true,
             plane_pick: None,
             extrude_view_pick: false,
+            extrude_grip: None,
+            extrude_preview: None,
             browser_select: None,
             measure_pick: None,
             measure_view: None,
@@ -6817,31 +6824,7 @@ impl AppState {
 
     /// Prüft die Eingaben einer Extrusion vor dem Anlegen oder Übernehmen.
     fn check_extrude_spec(&self, spec: &ExtrudeSpec) -> Result<(), String> {
-        if !spec.taper.is_finite() {
-            return Err(tr!("feature-what-extrude-taper"));
-        }
-        let tol = self.kernel.tolerance.linear;
-        if spec.options.is_default() {
-            // Wie bisher: eine Seite ab der Profilebene, positive Höhe.
-            if !(spec.height.is_finite() && spec.height > tol) {
-                return Err(tr!("state-height-positive"));
-            }
-        } else if !spec.height.is_finite()
-            || (spec.options.extent == planora_feature::Extent::Distance
-                && spec.height.abs() <= tol)
-        {
-            return Err(tr!("state-extrude-distance-zero"));
-        }
-        let empty = match &spec.profiles {
-            ProfileSel::Index(_) => false,
-            ProfileSel::Refs(r) => r.is_empty(),
-            ProfileSel::Faces(f) => f.is_empty(),
-            ProfileSel::Curves(c) => c.is_empty(),
-        };
-        if empty {
-            return Err(tr!("create-pick-profile"));
-        }
-        Ok(())
+        check_extrude(spec, self.kernel.tolerance.linear)
     }
 
     /// Dreht Profil `profile` des Skizzen-Features `sketch` um die Linie `axis` (Kurzform von
@@ -6902,6 +6885,86 @@ impl ExtrudeSpec {
             height: self.height,
             taper: self.taper,
             options: (!self.options.is_default()).then(|| Box::new(self.options.clone())),
+        }
+    }
+}
+
+/// Prüft die Eingaben einer Extrusion vor dem Anlegen, Übernehmen und der Vorschau (`tol`:
+/// lineare Toleranz des Kerns in mm).
+pub fn check_extrude(spec: &ExtrudeSpec, tol: f64) -> Result<(), String> {
+    if !spec.taper.is_finite() {
+        return Err(tr!("feature-what-extrude-taper"));
+    }
+    if spec.options.is_default() {
+        // Wie bisher: eine Seite ab der Profilebene, positive Höhe.
+        if !(spec.height.is_finite() && spec.height > tol) {
+            return Err(tr!("state-height-positive"));
+        }
+    } else if !spec.height.is_finite()
+        || (spec.options.extent == planora_feature::Extent::Distance && spec.height.abs() <= tol)
+    {
+        return Err(tr!("state-extrude-distance-zero"));
+    }
+    let empty = match &spec.profiles {
+        ProfileSel::Index(_) => false,
+        ProfileSel::Refs(r) => r.is_empty(),
+        ProfileSel::Faces(f) => f.is_empty(),
+        ProfileSel::Curves(c) => c.is_empty(),
+    };
+    if empty {
+        return Err(tr!("create-pick-profile"));
+    }
+    Ok(())
+}
+
+/// Rechnet `spec` auf einer Kopie des Dokuments wie [`AppState::create_extrude`] (beim Anlegen)
+/// bzw. [`AppState::apply_extrude_edit`] (mit `editing`) und liefert die Kopie samt Kennung des
+/// Features; mit derselben Meldung wie dort, wenn es sich nicht rechnen lässt. Das Dokument
+/// selbst bleibt unberührt (Vorschau im Hintergrund, TP 5a Task 9).
+pub fn extrude_on_copy(
+    doc: &Document,
+    tol: f64,
+    spec: &ExtrudeSpec,
+    editing: Option<FeatureId>,
+) -> Result<(Document, FeatureId), String> {
+    check_extrude(spec, tol)?;
+    let mut doc = doc.clone();
+    let kind = spec.kind();
+    match editing {
+        None => {
+            let Some(source) = doc.feature(spec.sketch).map(|f| f.name.clone()) else {
+                return Err(tr!("state-sketch-not-found"));
+            };
+            let id = doc
+                .add_feature_with_formulas(
+                    tr!("state-extrusion-name", name = source),
+                    kind,
+                    spec.formulas.clone(),
+                )
+                .map_err(|e| e.to_string())?;
+            match doc.feature(id).map(|f| f.status.clone()) {
+                Some(FeatureStatus::Ok) => Ok((doc, id)),
+                status => Err(status_message(status)),
+            }
+        }
+        Some(id) => {
+            if !matches!(
+                doc.feature(id).map(|f| &f.kind),
+                Some(FeatureKind::Extrude { .. })
+            ) {
+                return Err(FeatureError::UnknownFeature.to_string());
+            }
+            doc.update_with_formulas(id, |k| *k = kind, spec.formulas.clone())
+                .map_err(|e| tr!("edit-rejected", error = e.to_string()))?;
+            match doc.feature(id) {
+                Some(f) => match &f.status {
+                    FeatureStatus::Error(e) => {
+                        Err(tr!("tree-status-line", name = &f.name, error = e))
+                    }
+                    _ => Ok((doc, id)),
+                },
+                None => Err(FeatureError::UnknownFeature.to_string()),
+            }
         }
     }
 }

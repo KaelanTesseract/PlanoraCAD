@@ -973,7 +973,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         .filter(|p| !cube.contains(*p) && !home.contains(*p));
     let grips_busy = !sketching
         && (sketch_view::insert_grips_input(ui, rect, state, grip_hover)
-            | crate::plane_grip::input(ui, rect, state, grip_hover));
+            | crate::plane_grip::input(ui, rect, state, grip_hover)
+            | crate::extrude_grip::input(ui, rect, state, grip_hover));
     if sketching {
         // Das Overlay rechnet im ganzen Bereich (Auswahl und Fangen mit der vollen Größe) und
         // ruft selbst `set_viewport`; danach das freie Rechteck erneut setzen.
@@ -1360,7 +1361,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                 slice: state.active_slice(),
                 section: crate::section_analysis::section_draw(state),
                 // Überschneidungen der Interferenz: durchscheinend über dem Modell.
-                overlay: crate::interference::overlay_of(state, cam.eye().as_dvec3()),
+                overlay: overlay_with_extrude(state, cam.eye().as_dvec3()),
                 // Zebra-Analysen der Modellansicht (nie Zeichnungen, Exporte, Vorschaubilder).
                 analysis: crate::zebra::draw(state, &cam),
             },
@@ -1424,6 +1425,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     // Ziehgriff eines Ebenen-Fensters (Abstand oder Winkel).
     if !sketching {
         crate::plane_grip::paint(&painter, rect, state);
+        // Griffe des Fensters „Extrudieren“ (Abstand je Seite, Konuswinkel).
+        crate::extrude_grip::paint(&painter, rect, state);
         // Pfeil der Zugrichtung des Fensters „Entformschräge“ (10g).
         crate::draft_dialog::paint_arrow(&painter, rect, state);
     }
@@ -1506,3 +1509,15 @@ pub(crate) fn measure_input(
 #[cfg(test)]
 #[path = "viewport_cube_tests.rs"]
 mod cube_tests;
+
+/// Überlagerung des Bildes: die Überschneidungen der Interferenz, dazu die Vorschau des
+/// Fensters „Extrudieren“ (durchscheinend über dem Modell).
+fn overlay_with_extrude(state: &AppState, eye: glam::DVec3) -> planora_render::OverlayDraw {
+    let mut out = crate::interference::overlay_of(state, eye);
+    if let Some(pv) = state.extrude_preview.as_ref() {
+        let more = pv.overlay(state.dark, eye);
+        out.triangles.extend(more.triangles);
+        out.lines.extend(more.lines);
+    }
+    out
+}
