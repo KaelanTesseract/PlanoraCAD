@@ -160,7 +160,7 @@ impl Document {
         let consumed: HashSet<FeatureId> = self
             .features
             .iter()
-            .flat_map(|f| f.kind.consumed_bodies())
+            .flat_map(|f| self.consumed_by(f.id))
             .map(|r| r.feature)
             .collect();
         self.features
@@ -185,6 +185,8 @@ impl Document {
             if needed.contains(&f.id) {
                 needed.extend(f.kind.dependencies());
                 needed.extend(weak_before(&f.kind, idx, &pos));
+                // Verbrauchte Körper ohne gespeicherten Bezug (Extrusion mit `Auto`).
+                needed.extend(self.consumed_by(f.id).into_iter().map(|r| r.feature));
             }
         }
         self.features[..=end]
@@ -463,6 +465,9 @@ impl Document {
         for (idx, f) in self.features.iter().enumerate() {
             let mut p = f.kind.dependencies();
             p.extend(weak_before(&f.kind, idx, &pos));
+            // Verbrauchte Körper sind Eltern, auch ohne gespeicherten Bezug (Extrusion mit `Auto`).
+            let consumed = self.consumed_by(f.id);
+            p.extend(consumed.iter().map(|r| r.feature));
             if let FeatureKind::Sketch(s) = &f.kind {
                 p.extend(
                     s.copies
@@ -475,13 +480,14 @@ impl Document {
             p.sort();
             p.dedup();
             parents.push((f.id, p));
-            for b in f.kind.consumed_bodies() {
-                consumers.entry(b).or_default().push(f.id);
+            for b in &consumed {
+                consumers.entry(*b).or_default().push(f.id);
             }
             let read: Vec<BodyRef> = match &f.kind {
                 FeatureKind::Boolean { .. }
                 | FeatureKind::Move { .. }
-                | FeatureKind::Verrunden { .. } => f.kind.consumed_bodies(),
+                | FeatureKind::Verrunden { .. } => consumed,
+                kind if kind.combines_bodies() => consumed,
                 kind if Document::reads_visible(kind) => {
                     // Nur Körper erzeugende Herkünfte: Eine Skizzenebene auf einer
                     // Konstruktionsebene liest keinen Körper.
@@ -527,7 +533,7 @@ impl Document {
         let mut todo = vec![feature];
         while let Some(id) = todo.pop() {
             let Some(&i) = pos.get(&id) else { continue };
-            for r in self.features[i].kind.consumed_bodies() {
+            for r in self.consumed_by(self.features[i].id) {
                 if line.insert(r.feature) {
                     todo.push(r.feature);
                 }
@@ -578,12 +584,18 @@ fn violations(facts: &OrderFacts, order: &[FeatureId]) -> BTreeSet<Violation> {
 }
 
 /// Die Körperbezüge (`BodyRef`) einer Art zum Umschreiben; dieselben wie in
-/// [`FeatureKind::consumed_bodies`]. Vollständig ausgeschrieben, damit eine neue Art mit
-/// Körperbezug hier auffällt.
+/// [`FeatureKind::consumed_bodies`], bei der Extrusion die feste Liste der Beteiligten.
+/// Vollständig ausgeschrieben, damit eine neue Art mit Körperbezug hier auffällt.
 fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
     match kind {
         FeatureKind::Boolean { target, tool, .. } => vec![target, tool],
         FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![body],
+        FeatureKind::Extrude {
+            options: Some(o), ..
+        } => match &mut o.participants {
+            crate::extrude_options::Participants::Fixed(list) => list.iter_mut().collect(),
+            crate::extrude_options::Participants::Auto => Vec::new(),
+        },
         FeatureKind::Sketch(_)
         | FeatureKind::Box { .. }
         | FeatureKind::Cylinder { .. }

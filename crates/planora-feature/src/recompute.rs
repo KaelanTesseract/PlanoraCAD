@@ -407,7 +407,7 @@ impl Document {
                 feature: f.id,
                 index,
             });
-            let used = f.kind.consumed_bodies();
+            let used = self.consumed_by(f.id);
             let consumed = |r: &BodyRef| used.contains(r);
             // Die erste verbrauchte Stelle bleibt beim Entfernen gleich (nur Spätere fallen weg).
             let at = visible.iter().position(consumed).unwrap_or(visible.len());
@@ -429,6 +429,8 @@ impl Document {
             }
             FeatureKind::Plane(p) => p.reads_bodies(),
             FeatureKind::Canvas(c) => matches!(c.base, crate::canvas::CanvasBase::Face(_)),
+            // Mit Operation verrechnet die Extrusion vorhandene Körper (bei `Auto` die berührten).
+            FeatureKind::Extrude { .. } => kind.combines_bodies(),
             _ => false,
         }
     }
@@ -556,6 +558,8 @@ impl Document {
             plane,
             canvas,
             canvas_face,
+            participants,
+            absorbed,
         } = computed;
         // Der Rückfall nach einem vollen Neubau gilt bis zur ersten Berechnung (Ruling T17-1).
         let id = self.features[idx].id;
@@ -571,6 +575,8 @@ impl Document {
             locked,
             plane,
             canvas,
+            participants,
+            absorbed,
         });
         if let (Some(h), FeatureKind::Sketch(sf)) = (hints, &mut f.kind) {
             sf.plane = h.plane;

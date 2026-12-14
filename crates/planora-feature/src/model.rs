@@ -735,7 +735,8 @@ impl FeatureKind {
 
     /// Körper, die diese Art verbraucht (ersetzt): Ziel und Werkzeug einer Booleschen
     /// Operation, der Körper von Verschieben und Verrunden. Grundlage der Sichtbarkeit und der
-    /// Körperspitzen ([`Document::body_tips`]).
+    /// Körperspitzen ([`Document::body_tips`]). Eine Extrusion mit Operation verbraucht Körper
+    /// erst nach ihrer Berechnung; das liefert [`Document::consumed_by`], hier ist sie leer.
     pub fn consumed_bodies(&self) -> Vec<BodyRef> {
         match self {
             FeatureKind::Boolean { target, tool, .. } => vec![*target, *tool],
@@ -753,6 +754,16 @@ impl FeatureKind {
             | FeatureKind::Plane(_)
             | FeatureKind::Canvas(_) => Vec::new(),
         }
+    }
+
+    /// Eine Extrusion mit Verbinden, Ausschneiden oder Schnittmenge (TP 5a, Spec §6): Sie
+    /// verrechnet ihre Werkzeuge mit vorhandenen Körpern und ersetzt diese.
+    pub fn combines_bodies(&self) -> bool {
+        matches!(
+            self,
+            FeatureKind::Extrude { options: Some(o), .. }
+                if o.op != crate::extrude_options::BodyOp::NewBody
+        )
     }
 
     /// Form der Formtabelle, auf die das Feature verweist (STEP-Körper und Plug-in-Körper
@@ -859,6 +870,13 @@ pub(crate) struct FeatureResult {
     /// Koordinatensystem des Trägers einer Leinwand (siehe [`Document::canvas_frame`]); bei
     /// verlorener Fläche die letzte Lage.
     pub(crate) canvas: Option<Frame>,
+    /// Extrusion mit Verbinden, Ausschneiden oder Schnittmenge (TP 5a, Spec §6.1): Ergebnis `i`
+    /// gehört zum beteiligten Körper `participants[i]` (Kennung und Namen folgen ihm); weitere
+    /// Ergebnisse sind neue Körper. Sonst leer.
+    pub(crate) participants: Vec<BodyRef>,
+    /// Beim Verbinden in ein anderes Ergebnis aufgegangene Beteiligte (ohne eigenen Platz);
+    /// verbraucht wie `participants`.
+    pub(crate) absorbed: Vec<BodyRef>,
 }
 
 #[derive(Clone, Debug)]

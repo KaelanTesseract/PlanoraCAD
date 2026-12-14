@@ -32,7 +32,8 @@ pub(crate) fn check_overrides(o: &BTreeMap<BodyKey, RowOverride>) -> Result<(), 
 
 impl Document {
     /// Folgt einer Kette von Verschiebungen und Verrundungen bis zu dem Körper, den ein anderes
-    /// Feature erzeugt hat (Ursprung für Benennung und Art).
+    /// Feature erzeugt hat (Ursprung für Benennung und Art). Das Ergebnis `i` einer Extrusion mit
+    /// Operation folgt seinem beteiligten Körper (Spec §6.1).
     pub fn naming_origin(&self, mut r: BodyRef) -> BodyRef {
         // Verweise zeigen nur nach vorn: spätestens nach so vielen Schritten ist die Kette zu Ende.
         for _ in 0..self.features().len() {
@@ -40,6 +41,10 @@ impl Document {
                 Some(FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. }) => {
                     r = *body
                 }
+                Some(FeatureKind::Extrude { .. }) => match self.participant_of(r) {
+                    Some(p) => r = p,
+                    None => break,
+                },
                 _ => break,
             }
         }
@@ -67,7 +72,9 @@ impl Document {
 
     /// Kennung des Körpers über Änderungen am Teil hinweg: Verschieben und Verrunden führen zum
     /// bearbeiteten Körper, eine Boolesche Operation (Ergebnis 0) zu ihrem Ziel; weitere
-    /// Ergebnisse einer Booleschen Operation sind eigene Körper.
+    /// Ergebnisse einer Booleschen Operation sind eigene Körper. Bei einer Extrusion mit
+    /// Operation führt Ergebnis `i` zum `i`-ten beteiligten Körper mit eigenem Platz; abgetrennte
+    /// Stücke dahinter sind eigene Körper (Spec §6.1).
     pub fn body_key(&self, mut r: BodyRef) -> BodyKey {
         for _ in 0..self.features().len() {
             match self.feature(r.feature).map(|f| &f.kind) {
@@ -75,6 +82,10 @@ impl Document {
                     r = *body
                 }
                 Some(FeatureKind::Boolean { target, .. }) if r.index == 0 => r = *target,
+                Some(FeatureKind::Extrude { .. }) => match self.participant_of(r) {
+                    Some(p) => r = p,
+                    None => break,
+                },
                 _ => break,
             }
         }

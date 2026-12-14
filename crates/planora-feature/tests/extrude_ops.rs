@@ -1,0 +1,550 @@
+//! Operation und beteiligte Körper der Extrusion (TP 5a, Task 6, Spec §6 und §6.1): Verbinden,
+//! Ausschneiden, Schnittmenge, feste und automatische Beteiligte, Kennung und Namen der
+//! Ergebnisse, Zeitleiste und spätere Bezüge.
+//!
+//! Profile liegen in der XY-Skizze; die Extrusion beginnt mit Startversatz −5 (nie in einer
+//! Ebene mit den Quaderflächen bei z = 0).
+
+use planora_feature::*;
+use planora_i18n::tr;
+use planora_kernel::blend::topo::{edge_uses, face_name};
+use planora_kernel::{BoolOp, Edge, Id, Solid};
+use planora_math::{DVec2, DVec3, Frame, Tolerance};
+use planora_mesh::{TessellationOptions, mass_properties, tessellate};
+use planora_sketch::model::Sketch;
+
+fn volume(s: &Solid) -> f64 {
+    let options = TessellationOptions {
+        chord_tolerance: 1e-3,
+    };
+    mass_properties(&tessellate(s, &options).unwrap()).volume
+}
+
+fn assert_volume(s: &Solid, expected: f64) {
+    let v = volume(s);
+    assert!(
+        (v - expected).abs() <= 1e-3 * expected.max(1.0),
+        "Volumen {v} statt {expected}"
+    );
+}
+
+fn body(feature: FeatureId, index: usize) -> BodyRef {
+    BodyRef { feature, index }
+}
+
+fn status(d: &Document, id: FeatureId) -> FeatureStatus {
+    d.feature(id).unwrap().status.clone()
+}
+
+fn visible(d: &Document) -> Vec<BodyRef> {
+    d.visible_bodies().into_iter().map(|v| v.body).collect()
+}
+
+fn quader(d: &mut Document, name: &str, size: DVec3, origin: DVec3) -> FeatureId {
+    d.add_feature(name, FeatureKind::Box { size, origin })
+        .unwrap()
+}
+
+/// Skizze auf XY mit je einem Rechteck je Eckenpaar.
+fn skizze(
+    d: &mut Document,
+    rects: &[(DVec2, DVec2)],
+) -> (FeatureId, Vec<planora_sketch::ProfileRef>) {
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    for (a, b) in rects {
+        sk.add_rectangle(*a, *b).unwrap();
+    }
+    let refs = sk.profiles().refs;
+    let s = d
+        .add_feature(
+            "Skizze 1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    (s, refs)
+}
+
+/// Extrusion von z = −5 um `height` mit Operation und Beteiligten.
+fn extrusion(
+    d: &mut Document,
+    s: FeatureId,
+    refs: Vec<planora_sketch::ProfileRef>,
+    height: f64,
+    op: BodyOp,
+    participants: Participants,
+) -> FeatureId {
+    d.add_feature(
+        "Extrusion 1",
+        FeatureKind::Extrude {
+            sketch: s,
+            profiles: ProfileSel::Refs(refs),
+            height,
+            taper: 0.0,
+            options: Some(Box::new(ExtrudeOptions {
+                start: ExtrudeStart::Offset(-5.0),
+                op,
+                participants,
+                ..Default::default()
+            })),
+        },
+    )
+    .unwrap()
+}
+
+fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> (DVec2, DVec2) {
+    (DVec2::new(x0, y0), DVec2::new(x1, y1))
+}
+
+fn assert_error_contains(d: &Document, id: FeatureId, text: &str) {
+    match status(d, id) {
+        FeatureStatus::Error(m) => assert!(m.contains(text), "{m}"),
+        s => panic!("{s:?}"),
+    }
+}
+
+#[test]
+fn join_two_boxes_one_body_keeps_first_key() {
+    let mut d = Document::new();
+    let a = quader(&mut d, "Quader 1", DVec3::splat(10.0), DVec3::ZERO);
+    let b = quader(
+        &mut d,
+        "Quader 2",
+        DVec3::splat(10.0),
+        DVec3::new(20.0, 0.0, 0.0),
+    );
+    let (s, refs) = skizze(&mut d, &[rect(5.0, 2.0, 25.0, 8.0)]);
+    let e = extrusion(
+        &mut d,
+        s,
+        refs,
+        30.0,
+        BodyOp::Join,
+        Participants::Fixed(vec![body(a, 0), body(b, 0)]),
+    );
+    assert_eq!(status(&d, e), FeatureStatus::Ok);
+    assert_eq!(visible(&d), vec![body(e, 0)]);
+    // 2 × 1000 + Steg 20 × 6 × 30 − 2 × Überlappung 5 × 6 × 10.
+    assert_volume(d.body(body(e, 0)).unwrap(), 5000.0);
+    assert_eq!(d.body_key(body(e, 0)), d.body_key(body(a, 0)));
+    assert_eq!(d.body_display_name(body(e, 0)).unwrap(), "Quader 1");
+    let mut used = d.consumed_by(e);
+    used.sort_by_key(|r| r.feature);
+    assert_eq!(used, vec![body(a, 0), body(b, 0)]);
+    d.check_invariants().unwrap();
+}
+
+#[test]
+fn cut_hole_keeps_name_and_key_of_target() {
+    let mut d = Document::new();
+    let cube = quader(&mut d, "Quader 1", DVec3::splat(20.0), DVec3::ZERO);
+    let (s, refs) = skizze(&mut d, &[rect(5.0, 5.0, 10.0, 10.0)]);
+    let ext = extrusion(
+        &mut d,
+        s,
+        refs,
+        30.0,
+        BodyOp::Cut,
+        Participants::Fixed(vec![body(cube, 0)]),
+    );
+    assert_eq!(status(&d, ext), FeatureStatus::Ok);
+    assert_eq!(visible(&d), vec![body(ext, 0)]);
+    assert_volume(d.body(body(ext, 0)).unwrap(), 8000.0 - 25.0 * 20.0);
+    assert_eq!(d.body_key(body(ext, 0)), d.body_key(body(cube, 0)));
+    assert_eq!(d.naming_origin(body(ext, 0)), body(cube, 0));
+    assert_eq!(d.body_display_name(body(ext, 0)).unwrap(), "Quader 1");
+    assert!(d.feature(ext).unwrap().warning().is_none());
+    d.check_invariants().unwrap();
+}
+
+/// Plan Review Focus 2: Ein Schlitz teilt den Quader; das größte Stück behält Platz und
+/// Kennung, das andere ist ein neuer Körper dahinter.
+#[test]
+fn cut_through_middle_gives_two_bodies_largest_keeps_key() {
+    let mut d = Document::new();
+    let cube = quader(
+        &mut d,
+        "Quader 1",
+        DVec3::new(100.0, 20.0, 20.0),
+        DVec3::ZERO,
+    );
+    let (s, refs) = skizze(&mut d, &[rect(28.0, -5.0, 30.0, 25.0)]);
+    let ext = extrusion(
+        &mut d,
+        s,
+        refs,
+        30.0,
+        BodyOp::Cut,
+        Participants::Fixed(vec![body(cube, 0)]),
+    );
+    assert_eq!(status(&d, ext), FeatureStatus::Ok);
+    assert_eq!(visible(&d), vec![body(ext, 0), body(ext, 1)]);
+    assert_volume(d.body(body(ext, 0)).unwrap(), 70.0 * 400.0);
+    assert_volume(d.body(body(ext, 1)).unwrap(), 28.0 * 400.0);
+    assert_eq!(d.body_key(body(ext, 0)), d.body_key(body(cube, 0)));
+    let k1 = d.body_key(body(ext, 1));
+    assert_eq!(
+        (k1.feature, k1.index),
+        (ext.0, 1),
+        "Stück 2 ist ein neuer Körper"
+    );
+    assert_ne!(k1, d.body_key(body(cube, 0)));
+    // Jedes Stück ist ein eigener Körper mit einer Schale.
+    for i in 0..2 {
+        assert_eq!(d.body(body(ext, i)).unwrap().shells.len(), 1);
+    }
+    d.check_invariants().unwrap();
+}
+
+/// Ein hohler Körper (Hohlraum-Schale) bleibt beim Ausschneiden, das den Hohlraum nicht
+/// berührt, ein Körper mit seinem Hohlraum (Garantie von `split_lumps`, Task 1).
+#[test]
+fn hollow_body_cut_keeps_its_void() {
+    let mut d = Document::new();
+    let outer = quader(&mut d, "Quader 1", DVec3::splat(40.0), DVec3::ZERO);
+    let inner = quader(&mut d, "Quader 2", DVec3::splat(10.0), DVec3::splat(15.0));
+    let hollow = d
+        .add_feature(
+            "Kombinieren 1",
+            FeatureKind::Boolean {
+                target: body(outer, 0),
+                tool: body(inner, 0),
+                op: BoolOp::Difference,
+            },
+        )
+        .unwrap();
+    assert_eq!(status(&d, hollow), FeatureStatus::Ok);
+    assert_eq!(d.body(body(hollow, 0)).unwrap().shells.len(), 2);
+    let (s, refs) = skizze(&mut d, &[rect(2.0, 2.0, 6.0, 6.0)]);
+    let ext = extrusion(
+        &mut d,
+        s,
+        refs,
+        50.0,
+        BodyOp::Cut,
+        Participants::Fixed(vec![body(hollow, 0)]),
+    );
+    assert_eq!(status(&d, ext), FeatureStatus::Ok);
+    assert_eq!(visible(&d), vec![body(ext, 0)]);
+    let solid = d.body(body(ext, 0)).unwrap();
+    assert_eq!(solid.shells.len(), 2, "Hohlraum bleibt beim Körper");
+    assert_volume(solid, 64000.0 - 1000.0 - 16.0 * 40.0);
+    assert_eq!(d.body_key(body(ext, 0)), d.body_key(body(outer, 0)));
+}
+
+#[test]
+fn intersect_keeps_common_part() {
+    let mut d = Document::new();
+    let cube = quader(&mut d, "Quader 1", DVec3::splat(20.0), DVec3::ZERO);
+    let (s, refs) = skizze(&mut d, &[rect(10.0, 10.0, 30.0, 30.0)]);
+    let ext = extrusion(
+        &mut d,
+        s,
+        refs,
+        30.0,
+        BodyOp::Intersect,
+        Participants::Fixed(vec![body(cube, 0)]),
+    );
+    assert_eq!(status(&d, ext), FeatureStatus::Ok);
+    assert_eq!(visible(&d), vec![body(ext, 0)]);
+    assert_volume(d.body(body(ext, 0)).unwrap(), 10.0 * 10.0 * 20.0);
+    assert_eq!(d.body_key(body(ext, 0)), d.body_key(body(cube, 0)));
+}
+
+#[test]
+fn fixed_untouched_body_passes_with_warning() {
+    let mut d = Document::new();
+    let a = quader(&mut d, "Quader 1", DVec3::splat(10.0), DVec3::ZERO);
+    let b = quader(
+        &mut d,
+        "Quader 2",
+        DVec3::splat(10.0),
+        DVec3::new(50.0, 0.0, 0.0),
+    );
+    let (s, refs) = skizze(&mut d, &[rect(2.0, 2.0, 4.0, 4.0)]);
+    let ext = extrusion(
+        &mut d,
+        s,
+        refs,
+        30.0,
+        BodyOp::Cut,
+        Participants::Fixed(vec![body(a, 0), body(b, 0)]),
+    );
+    assert_eq!(status(&d, ext), FeatureStatus::Ok);
+    let warning = d.feature(ext).unwrap().warning().unwrap().to_string();
+    assert_eq!(warning, tr!("extrude-body-untouched", name = "Quader 2"));
+    assert_eq!(visible(&d), vec![body(ext, 0), body(ext, 1)]);
+    assert_volume(d.body(body(ext, 0)).unwrap(), 1000.0 - 4.0 * 10.0);
+    assert_volume(d.body(body(ext, 1)).unwrap(), 1000.0);
+    assert_eq!(d.body_key(body(ext, 1)), d.body_key(body(b, 0)));
+    assert_eq!(d.body_display_name(body(ext, 1)).unwrap(), "Quader 2");
+}
+
+#[test]
+fn fixed_consumed_body_is_error() {
+    let mut d = Document::new();
+    let a = quader(&mut d, "Quader 1", DVec3::splat(10.0), DVec3::ZERO);
+    let b = quader(
+        &mut d,
+        "Quader 2",
+        DVec3::splat(10.0),
+        DVec3::new(5.0, 0.0, 0.0),
+    );
+    let u = d
+        .add_feature(
+            "Kombinieren 1",
+            FeatureKind::Boolean {
+                target: body(a, 0),
+                tool: body(b, 0),
+                op: BoolOp::Union,
+            },
+        )
+        .unwrap();
+    assert_eq!(status(&d, u), FeatureStatus::Ok);
+    let (s, refs) = skizze(&mut d, &[rect(2.0, 2.0, 4.0, 4.0)]);
+    let ext = extrusion(
+        &mut d,
+        s,
+        refs,
+        30.0,
+        BodyOp::Cut,
+        Participants::Fixed(vec![body(a, 0)]),
+    );
+    let expected = FeatureError::BodyNotFound {
+        feature: a.0,
+        index: 0,
+    }
+    .to_string();
+    assert_error_contains(&d, ext, &expected);
+    // Der Fehler lässt die Körper unberührt.
+    assert_eq!(visible(&d), vec![body(u, 0)]);
+}
+
+#[test]
+fn cut_without_any_contact_is_error() {
+    for (op, participants) in [
+        (BodyOp::Cut, None),
+        (BodyOp::Intersect, None),
+        (BodyOp::Cut, Some(Participants::Auto)),
+        (BodyOp::Intersect, Some(Participants::Auto)),
+        (BodyOp::Cut, Some(Participants::Fixed(vec![]))),
+    ] {
+        let mut d = Document::new();
+        let cube = quader(&mut d, "Quader 1", DVec3::splat(10.0), DVec3::ZERO);
+        let (s, refs) = skizze(&mut d, &[rect(50.0, 50.0, 60.0, 60.0)]);
+        let participants = participants.unwrap_or_else(|| Participants::Fixed(vec![body(cube, 0)]));
+        let ext = extrusion(&mut d, s, refs, 30.0, op, participants.clone());
+        assert_error_contains(&d, ext, &tr!("extrude-no-target"));
+        assert_eq!(visible(&d), vec![body(cube, 0)], "{op:?} {participants:?}");
+    }
+}
+
+/// Verbinden ohne Berührung (leere feste Liste): wie Fusion ein neuer Körper, nichts verbraucht.
+#[test]
+fn join_without_contact_makes_a_new_body() {
+    let mut d = Document::new();
+    let cube = quader(&mut d, "Quader 1", DVec3::splat(10.0), DVec3::ZERO);
+    let (s, refs) = skizze(&mut d, &[rect(50.0, 50.0, 60.0, 60.0)]);
+    let ext = extrusion(
+        &mut d,
+        s,
+        refs,
+        30.0,
+        BodyOp::Join,
+        Participants::Fixed(vec![]),
+    );
+    assert_eq!(status(&d, ext), FeatureStatus::Ok);
+    assert_eq!(visible(&d), vec![body(cube, 0), body(ext, 0)]);
+    assert!(d.consumed_by(ext).is_empty());
+    assert_eq!(d.body_key(body(ext, 0)).feature, ext.0);
+}
+
+#[test]
+fn auto_picks_touching_bodies_only() {
+    let mut d = Document::new();
+    let a = quader(&mut d, "Quader 1", DVec3::splat(10.0), DVec3::ZERO);
+    let b = quader(
+        &mut d,
+        "Quader 2",
+        DVec3::splat(10.0),
+        DVec3::new(50.0, 0.0, 0.0),
+    );
+    // Zylinder um (100, 0) mit Radius 10: Seine Hülle trifft das zweite Werkzeug, er selbst nicht.
+    let c = d
+        .add_feature(
+            "Zylinder 1",
+            FeatureKind::Cylinder {
+                radius: 10.0,
+                height: 10.0,
+                origin: DVec3::new(100.0, 0.0, 0.0),
+            },
+        )
+        .unwrap();
+    let (s, refs) = skizze(
+        &mut d,
+        &[rect(2.0, 2.0, 4.0, 4.0), rect(108.0, 8.0, 110.0, 10.0)],
+    );
+    let ext = extrusion(&mut d, s, refs, 30.0, BodyOp::Cut, Participants::Auto);
+    assert_eq!(status(&d, ext), FeatureStatus::Ok);
+    assert!(
+        d.feature(ext).unwrap().warning().is_none(),
+        "Auto warnt nicht"
+    );
+    assert_eq!(d.consumed_by(ext), vec![body(a, 0)]);
+    assert_eq!(visible(&d), vec![body(ext, 0), body(b, 0), body(c, 0)]);
+    assert_volume(d.body(body(ext, 0)).unwrap(), 1000.0 - 4.0 * 10.0);
+    assert_eq!(d.body_key(body(ext, 0)), d.body_key(body(a, 0)));
+    // Der Quader 2 rückt unter das Werkzeug: Auto nimmt ihn bei der nächsten Rechnung mit.
+    d.update(b, |k| {
+        if let FeatureKind::Box { origin, .. } = k {
+            *origin = DVec3::new(3.0, 3.0, 0.0);
+        }
+    })
+    .unwrap();
+    assert_eq!(status(&d, ext), FeatureStatus::Ok);
+    assert_eq!(d.consumed_by(ext), vec![body(a, 0), body(b, 0)]);
+    assert_eq!(visible(&d), vec![body(ext, 0), body(ext, 1), body(c, 0)]);
+}
+
+#[test]
+fn consumed_bodies_disappear_from_visible_list() {
+    let mut d = Document::new();
+    let cube = quader(&mut d, "Quader 1", DVec3::splat(20.0), DVec3::ZERO);
+    let (s, refs) = skizze(&mut d, &[rect(5.0, 5.0, 10.0, 10.0)]);
+    let neu = extrusion(
+        &mut d,
+        s,
+        refs.clone(),
+        30.0,
+        BodyOp::NewBody,
+        Participants::Fixed(vec![body(cube, 0)]),
+    );
+    assert!(
+        d.consumed_by(neu).is_empty(),
+        "Neuer Körper verbraucht nichts"
+    );
+    assert_eq!(visible(&d), vec![body(cube, 0), body(neu, 0)]);
+    let cut = extrusion(
+        &mut d,
+        s,
+        refs,
+        30.0,
+        BodyOp::Cut,
+        Participants::Fixed(vec![body(cube, 0)]),
+    );
+    assert_eq!(d.consumed_by(cut), vec![body(cube, 0)]);
+    assert_eq!(visible(&d), vec![body(cut, 0), body(neu, 0)]);
+    assert!(d.visible_bodies().iter().all(|v| v.body != body(cube, 0)));
+    // Für andere Arten dieselbe Liste wie `consumed_bodies`.
+    let u = d
+        .add_feature(
+            "Kombinieren 1",
+            FeatureKind::Boolean {
+                target: body(cut, 0),
+                tool: body(neu, 0),
+                op: BoolOp::Union,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        d.consumed_by(u),
+        d.feature(u).unwrap().kind.consumed_bodies()
+    );
+    assert!(d.consumed_by(FeatureId(9999)).is_empty());
+}
+
+/// Rückrollstellen der Verlaufsleiste: Die Körperspitze des Quaders läuft über den
+/// Extrusionsschritt (auch bei `Auto` und hinter dem Marker).
+#[test]
+fn timeline_body_markers_follow_cut() {
+    for participants in [Participants::Auto, Participants::Fixed(vec![])] {
+        let mut d = Document::new();
+        let cube = quader(&mut d, "Quader 1", DVec3::splat(20.0), DVec3::ZERO);
+        let (s, refs) = skizze(&mut d, &[rect(5.0, 5.0, 10.0, 10.0)]);
+        let participants = match participants {
+            Participants::Auto => Participants::Auto,
+            Participants::Fixed(_) => Participants::Fixed(vec![body(cube, 0)]),
+        };
+        let ext = extrusion(&mut d, s, refs, 30.0, BodyOp::Cut, participants);
+        assert_eq!(status(&d, ext), FeatureStatus::Ok);
+        assert_eq!(d.body_tips(), vec![ext]);
+        assert_eq!(d.chain(ext), vec![cube, s, ext]);
+        // Zurückgerollt vor die Extrusion: Die Spitze bleibt (hängt nicht vom Status ab).
+        d.set_marker(2).unwrap();
+        assert_eq!(d.body_tips(), vec![ext]);
+        assert_eq!(visible(&d), vec![body(cube, 0)]);
+        d.set_marker(3).unwrap();
+        assert_eq!(visible(&d), vec![body(ext, 0)]);
+        // Die Extrusion vor den Quader zu schieben verstößt gegen die Körperlinie.
+        assert!(!d.order_violations(&[s, ext, cube]).is_empty());
+    }
+}
+
+fn edge_between(s: &Solid, a: &str, b: &str) -> Id<Edge> {
+    s.edges
+        .iter()
+        .map(|(id, _)| id)
+        .find(|&id| {
+            let n: Vec<String> = edge_uses(s, id)
+                .iter()
+                .map(|u| face_name(s, u.face))
+                .collect();
+            n.len() == 2 && ((n[0] == a && n[1] == b) || (n[0] == b && n[1] == a))
+        })
+        .unwrap_or_else(|| panic!("keine Kante zwischen {a} und {b}"))
+}
+
+/// Flächen- und Kantenbezüge auf das Ziel überstehen das Ausschneiden: Eine Verrundung an der
+/// Quaderkante nach dem Ausschnitt rechnet weiter, auch wenn sich das Loch ändert.
+#[test]
+fn face_refs_on_target_survive_cut() {
+    let mut d = Document::new();
+    let cube = quader(&mut d, "Quader 1", DVec3::splat(20.0), DVec3::ZERO);
+    let cube_solid = d.body(body(cube, 0)).unwrap();
+    let edge = EdgeRef::from_edge(
+        cube_solid,
+        edge_between(cube_solid, "Deckel", "Wand 1"),
+        &Tolerance::default(),
+    )
+    .unwrap();
+    let (s, refs) = skizze(&mut d, &[rect(5.0, 5.0, 10.0, 10.0)]);
+    let ext = extrusion(
+        &mut d,
+        s,
+        refs,
+        30.0,
+        BodyOp::Cut,
+        Participants::Fixed(vec![body(cube, 0)]),
+    );
+    let fillet = d
+        .add_feature(
+            "Rundung 1",
+            FeatureKind::Verrunden {
+                body: body(ext, 0),
+                edges: vec![edge],
+                art: BlendArt::Rundung { radius: 2.0 },
+                tangentenkette: true,
+            },
+        )
+        .unwrap();
+    assert_eq!(status(&d, fillet), FeatureStatus::Ok);
+    assert_eq!(visible(&d), vec![body(fillet, 0)]);
+    assert_eq!(d.body_key(body(fillet, 0)), d.body_key(body(cube, 0)));
+    let v_before = volume(d.body(body(fillet, 0)).unwrap());
+    // Tieferer Startversatz und längere Extrusion: das Loch bleibt durchgehend.
+    d.update(ext, |k| {
+        if let FeatureKind::Extrude { height, .. } = k {
+            *height = 40.0;
+        }
+    })
+    .unwrap();
+    assert_eq!(status(&d, ext), FeatureStatus::Ok);
+    assert_eq!(status(&d, fillet), FeatureStatus::Ok);
+    let v_after = volume(d.body(body(fillet, 0)).unwrap());
+    assert!((v_before - v_after).abs() < 1e-3, "{v_before} → {v_after}");
+}

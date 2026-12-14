@@ -1,6 +1,7 @@
 //! Berechnung eines einzelnen Features aus seinen Parametern und den sichtbaren Körpern.
 
 use crate::error::FeatureError;
+use crate::extrude_options::BodyOp;
 use crate::model::{
     BlendArt, BodyRef, CopySource, Document, EdgeCopy, FeatureId, FeatureKind, MAX_MESH_SCALE,
     MIN_MESH_SCALE, ProfileSel, ROTATION_NORM_TOL, SketchFeature, SketchPlane,
@@ -59,6 +60,10 @@ pub(crate) struct Computed {
     pub(crate) canvas: Option<planora_math::Frame>,
     /// Nachgeführter Hinweispunkt der Trägerfläche einer Leinwand.
     pub(crate) canvas_face: Option<FaceRef>,
+    /// Beteiligte Körper einer Extrusion mit Operation (siehe `FeatureResult::participants`).
+    pub(crate) participants: Vec<BodyRef>,
+    /// Beim Verbinden aufgegangene Beteiligte (siehe `FeatureResult::absorbed`).
+    pub(crate) absorbed: Vec<BodyRef>,
 }
 
 impl Computed {
@@ -404,8 +409,28 @@ fn compute_unchecked(
             // Werkzeugkörper (Start, Richtung, Abstand und Konus je Seite, Dünn).
             if options.is_some() || matches!(profiles, ProfileSel::Faces(_) | ProfileSel::Curves(_))
             {
-                let bodies = crate::extrude_build::tools(doc, kernel, id, &feature.kind, visible)?;
-                return Ok(Computed::bodies(bodies));
+                let tools = crate::extrude_build::tools(doc, kernel, id, &feature.kind, visible)?;
+                // Neuer Körper: die Werkzeuge selbst; sonst mit den beteiligten Körpern
+                // verrechnet (Spec §6).
+                let Some(o) = options.as_deref().filter(|o| o.op != BodyOp::NewBody) else {
+                    return Ok(Computed::bodies(tools));
+                };
+                let combined = crate::combine::combine(
+                    doc,
+                    kernel,
+                    id,
+                    o.op,
+                    tools,
+                    &o.participants,
+                    visible,
+                )?;
+                return Ok(Computed {
+                    bodies: combined.bodies,
+                    warning: combined.warning,
+                    participants: combined.participants,
+                    absorbed: combined.absorbed,
+                    ..Computed::default()
+                });
             }
             let sk = input_sketch(doc, *sketch)?;
             let mut bodies = Vec::new();
@@ -831,7 +856,7 @@ fn no_profile(extracted: &ExtractedProfiles, n: usize) -> FeatureError {
 }
 
 /// Der Körper `r`, sofern er vor dem Feature sichtbar ist.
-fn visible_body<'a>(
+pub(crate) fn visible_body<'a>(
     doc: &'a Document,
     visible: &[BodyRef],
     r: BodyRef,
@@ -848,7 +873,7 @@ fn visible_body<'a>(
 }
 
 /// Volumen über die Tessellierung bei der Sehnentoleranz des Dokuments.
-fn volume(doc: &Document, s: &Solid) -> Result<f64, FeatureError> {
+pub(crate) fn volume(doc: &Document, s: &Solid) -> Result<f64, FeatureError> {
     let options = TessellationOptions {
         chord_tolerance: doc.chord_tolerance,
     };
@@ -856,7 +881,7 @@ fn volume(doc: &Document, s: &Solid) -> Result<f64, FeatureError> {
     Ok(mass_properties(&mesh).volume)
 }
 
-fn check_volume(
+pub(crate) fn check_volume(
     doc: &Document,
     op: BoolOp,
     a: &Solid,

@@ -6,6 +6,7 @@ mod appearances;
 mod body_extent;
 pub mod canvas;
 pub mod clipboard;
+mod combine;
 mod compute;
 mod dimensions;
 mod drawings;
