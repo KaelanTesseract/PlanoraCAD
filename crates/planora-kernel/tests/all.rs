@@ -62,6 +62,8 @@ mod curvature;
 mod extrude;
 #[path = "extrude_taper.rs"]
 mod extrude_taper;
+#[path = "face_profile.rs"]
+mod face_profile;
 #[path = "geometry.rs"]
 mod geometry;
 #[path = "ids.rs"]
@@ -72,6 +74,8 @@ mod imprint;
 mod input_hardening;
 #[path = "kernel_speaks_english.rs"]
 mod kernel_speaks_english;
+#[path = "lumps.rs"]
+mod lumps;
 #[path = "mesh_curvature.rs"]
 mod mesh_curvature;
 #[path = "min_radius.rs"]
