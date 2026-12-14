@@ -185,6 +185,8 @@ struct BodyMarkKey {
     drop: Option<usize>,
     /// Mehrfachauswahl (ab zwei Körpern).
     selected: Vec<usize>,
+    /// Von der Vorschau des Fensters „Extrudieren“ ersetzte Körper.
+    preview_hidden: Vec<BodyRef>,
 }
 
 /// Sichtbarer Körper, abgeleitet aus dem Feature-Dokument (nie direkt verändert).
@@ -1696,6 +1698,16 @@ impl AppState {
     pub fn is_body_hidden(&self, j: usize) -> bool {
         self.bodies.get(j).is_some() && self.document.visibility().folders.bodies
             || self.own_body_hidden(j)
+            || self.preview_hides(j)
+    }
+
+    /// Ersetzt die Vorschau des Fensters „Extrudieren“ den Körper `j` (beteiligter Körper bzw.
+    /// altes Ergebnis beim Bearbeiten)? Nur solange sie gültig ist.
+    fn preview_hides(&self, j: usize) -> bool {
+        self.extrude_preview
+            .as_ref()
+            .zip(self.bodies.get(j))
+            .is_some_and(|(p, b)| p.hides(b.source))
     }
 
     /// Steht das Auge des Körpers `j` selbst auf „aus“ (ohne den Ordner)?
@@ -3435,6 +3447,12 @@ impl AppState {
             } else {
                 Vec::new()
             },
+            preview_hidden: self
+                .extrude_preview
+                .as_ref()
+                .filter(|p| p.error().is_none())
+                .map(|p| p.hidden().to_vec())
+                .unwrap_or_default(),
         }
     }
 
@@ -6920,14 +6938,19 @@ pub fn check_extrude(spec: &ExtrudeSpec, tol: f64) -> Result<(), String> {
 /// Rechnet `spec` auf einer Kopie des Dokuments wie [`AppState::create_extrude`] (beim Anlegen)
 /// bzw. [`AppState::apply_extrude_edit`] (mit `editing`) und liefert die Kopie samt Kennung des
 /// Features; mit derselben Meldung wie dort, wenn es sich nicht rechnen lässt. Das Dokument
-/// selbst bleibt unberührt (Vorschau im Hintergrund, TP 5a Task 9).
+/// selbst bleibt unberührt (Vorschau im Hintergrund, TP 5a Task 9). `cancelled` wird vor der
+/// Rechnung geprüft (Abbruch gibt eine leere Meldung).
 pub fn extrude_on_copy(
     doc: &Document,
     tol: f64,
     spec: &ExtrudeSpec,
     editing: Option<FeatureId>,
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<(Document, FeatureId), String> {
     check_extrude(spec, tol)?;
+    if cancelled() {
+        return Err(String::new());
+    }
     let mut doc = doc.clone();
     let kind = spec.kind();
     match editing {

@@ -8,11 +8,12 @@ mod common;
 
 use egui::{Pos2, Rect, pos2};
 use planora_app::extrude_dialog::{DirectionKind, ExtrudeForm, StartKind};
+use planora_app::extrude_grip::value_label;
 use planora_app::extrude_grip::{
     ANGLE_STEP, ExtrudeGripSpec, ExtrudeGrips, GripMove, LENGTH_STEP, Pointer, grip_input,
     grip_point, snap, world_for,
 };
-use planora_app::extrude_preview::{ExtrudePreview, PreviewKey};
+use planora_app::extrude_preview::{ExtrudePreview, PreviewKey, Shown};
 use planora_app::state::*;
 use planora_feature::planes::PlaneBase;
 use planora_feature::{
@@ -395,9 +396,9 @@ fn preview_is_cancelled_on_new_input() {
             std::thread::sleep(Duration::from_millis(5));
         }
         flag.store(progress.is_cancelled(), Ordering::SeqCst);
-        Ok(Vec::new())
+        Ok(Shown::default())
     });
-    assert!(pv.running());
+    assert!(pv.busy());
     // Neue Eingabe: der laufende Auftrag wird abgebrochen, ein neuer läuft.
     let mut spec2 = spec.clone();
     spec2.height = 25.0;
@@ -414,8 +415,8 @@ fn preview_is_cancelled_on_new_input() {
         "alter Auftrag abgebrochen"
     );
     assert_eq!(pv.key().unwrap().spec.height, 25.0);
-    pv.settle();
-    assert!(!pv.running());
+    pv.settle(&s);
+    assert!(!pv.busy());
     assert_eq!(pv.mesh_count(), 1, "nur die neue Rechnung zählt");
     assert!(pv.error().is_none());
     // Gleiche Eingabe am gleichen Stand: kein neuer Auftrag.
@@ -439,14 +440,25 @@ fn preview_shows_tool_in_body_color_for_join_and_red_for_cut() {
     let eye = DVec3::new(50.0, 50.0, 50.0);
     let mut pv = ExtrudePreview::new();
     pv.request(&s, spec.clone(), None);
-    pv.settle();
+    pv.settle(&s);
     assert!(pv.error().is_none(), "{:?}", pv.error());
     let join = pv.overlay(true, eye);
     assert!(!join.triangles.is_empty() && !join.lines.is_empty());
     assert!(
+        join.triangles.iter().all(|v| v.color[3] < 1.0),
+        "halbdurchsichtig"
+    );
+    assert!(
         join.triangles
             .iter()
-            .all(|v| (v.color[3] - 0.45).abs() < 1e-6)
+            .any(|v| (v.color[3] - 0.45).abs() < 1e-6),
+        "Werkzeug"
+    );
+    assert!(
+        join.triangles
+            .iter()
+            .any(|v| (v.color[3] - 0.35).abs() < 1e-6),
+        "Ergebnis"
     );
     let body = planora_app::extrude_preview::color_of(BodyOp::Join, true);
     assert_eq!(join.triangles[0].color[..3], body[..3], "Körperfarbe");
@@ -459,13 +471,19 @@ fn preview_shows_tool_in_body_color_for_join_and_red_for_cut() {
             index: 0,
         }]);
     pv.request(&s, spec, None);
-    pv.settle();
+    pv.settle(&s);
     assert!(pv.error().is_none(), "{:?}", pv.error());
     let cut = pv.overlay(true, eye);
     let red = planora_app::extrude_preview::color_of(BodyOp::Cut, true);
-    assert_eq!(cut.triangles[0].color[..3], red[..3]);
+    assert!(
+        cut.triangles.iter().any(|v| v.color[..3] == red[..3]),
+        "Werkzeug rot"
+    );
     assert!(red[0] > red[1] && red[0] > red[2], "rot");
-    assert!(cut.triangles[0].color[3] < 1.0, "halbdurchsichtig");
+    assert!(
+        cut.triangles.iter().all(|v| v.color[3] < 1.0),
+        "halbdurchsichtig"
+    );
 }
 
 #[test]
@@ -485,7 +503,7 @@ fn preview_failure_shows_message_in_dialog() {
     let spec = f.spec(&s).expect("Eingaben sind vollständig");
     let mut pv = ExtrudePreview::new();
     pv.request(&s, spec, None);
-    pv.settle();
+    pv.settle(&s);
     let preview_msg = pv.error().expect("Vorschau scheitert").to_string();
     assert!(!preview_msg.is_empty());
     assert_eq!(pv.mesh_count(), 0);
@@ -498,7 +516,9 @@ fn preview_failure_shows_message_in_dialog() {
     let mut f = ExtrudeForm::new_create(&s, sk, None);
     f.set_op(BodyOp::Cut);
     f.sync_preview(&mut s);
-    s.extrude_preview.as_mut().unwrap().settle();
+    let mut pv = s.extrude_preview.take().unwrap();
+    pv.settle(&s);
+    s.extrude_preview = Some(pv);
     let ctx = egui::Context::default();
     ctx.set_fonts(planora_app::fonts::definitions());
     planora_app::theme::apply(&ctx, true);
@@ -532,4 +552,154 @@ fn collect(shape: &egui::epaint::Shape, out: &mut String) {
         }
         _ => {}
     }
+}
+
+// ---- Fix-Runde 1 ------------------------------------------------------------------------------
+
+fn height_spec(base: &ExtrudeSpec, h: f64) -> ExtrudeSpec {
+    ExtrudeSpec {
+        height: h,
+        ..base.clone()
+    }
+}
+
+#[test]
+fn many_quick_inputs_run_at_most_one_job_and_end_at_the_last_value() {
+    let mut s = AppState::new();
+    let (_, base) = free_spec(&mut s);
+    let mut pv = ExtrudePreview::new();
+    // Beim Ziehen: viele Werte hintereinander, kein Bild bleibt stehen.
+    for i in 0..40 {
+        pv.request(&s, height_spec(&base, 5.0 + i as f64 * 0.1), None);
+        pv.tick(&s, true);
+        assert!(pv.live_jobs() <= 1, "Lauf {i}");
+    }
+    assert!(pv.started() <= 1, "Ruhe beim Ziehen: {}", pv.started());
+    // Ohne Ruhe-Wartezeit: Wunsch, Start, neuer Wunsch (bricht ab), Start erst nach dem Ende.
+    for i in 0..30 {
+        pv.request(&s, height_spec(&base, 20.0 + i as f64), None);
+        pv.tick(&s, false);
+        assert!(pv.live_jobs() <= 1, "Lauf {i}");
+    }
+    pv.settle(&s);
+    assert!(!pv.busy());
+    assert_eq!(pv.key().unwrap().spec.height, 49.0);
+    assert_eq!(pv.mesh_count(), 1);
+    assert!(pv.error().is_none());
+    // Die Vorschau gehört zum letzten Wert: Ihre Höhe ist 49 mm (Hülle des Werkzeugs).
+    let top = pv.overlay(true, DVec3::new(50.0, 50.0, 50.0));
+    let max_z = top
+        .lines
+        .iter()
+        .map(|v| v.position[2])
+        .fold(f32::MIN, f32::max);
+    assert!((max_z - 49.0).abs() < 1e-3, "{max_z}");
+    assert!(pv.started() < 30, "zusammengefasst: {}", pv.started());
+}
+
+#[test]
+fn old_message_is_dropped_when_a_new_request_comes() {
+    let mut s = AppState::new();
+    quader(&mut s, DVec3::new(100.0, 100.0, 100.0));
+    let (_, base) = free_spec(&mut s);
+    let mut bad = base.clone();
+    bad.options.op = BodyOp::Cut;
+    let mut pv = ExtrudePreview::new();
+    pv.request(&s, bad, None);
+    pv.settle(&s);
+    assert!(pv.error().is_some());
+    pv.request(&s, height_spec(&base, 7.0), None);
+    assert!(
+        pv.error().is_none(),
+        "alte Meldung weg, sobald neue Eingabe da ist"
+    );
+}
+
+#[test]
+fn cut_preview_shows_result_with_hole_and_hides_the_participant() {
+    let mut s = AppState::new();
+    let q = quader(&mut s, DVec3::ZERO);
+    let face = top_face(&s, q);
+    let sk = rect_sketch(
+        &mut s,
+        SketchPlane::OnFace(face),
+        DVec2::new(2.0, 2.0),
+        DVec2::new(8.0, 8.0),
+    );
+    look_at(&mut s, glam::Vec3::new(5.0, 5.0, 10.0));
+    let mut f = ExtrudeForm::new_create(&s, sk, None);
+    f.set_text(FieldKey::Hoehe, "-3");
+    f.publish_grip(&mut s);
+    assert_eq!(f.op(), BodyOp::Cut);
+    let mut pv = ExtrudePreview::new();
+    pv.request(&s, f.spec(&s).unwrap(), None);
+    pv.settle(&s);
+    assert!(pv.error().is_none(), "{:?}", pv.error());
+    assert_eq!(pv.result_count(), 1);
+    let original = s.bodies[0].mesh.indices.len() / 3;
+    assert!(
+        pv.result_triangles() > original,
+        "Loch: {} gegen {original}",
+        pv.result_triangles()
+    );
+    assert_eq!(pv.mesh_count(), 1, "Werkzeug");
+    let r = planora_feature::BodyRef {
+        feature: q,
+        index: 0,
+    };
+    assert_eq!(pv.hidden(), &[r][..]);
+    // Der Körper wird nicht gezeichnet, solange die Vorschau da ist.
+    assert!(!s.is_body_hidden(0));
+    s.extrude_preview = Some(pv);
+    assert!(s.is_body_hidden(0));
+    ExtrudeForm::finish(&mut s);
+    assert!(!s.is_body_hidden(0));
+    // Verbinden: kein Körper verschwindet, aber das Ergebnis erscheint auch.
+    let f = ExtrudeForm::new_create(&s, sk, None);
+    let mut pv = ExtrudePreview::new();
+    pv.request(&s, f.spec(&s).unwrap(), None);
+    pv.settle(&s);
+    assert_eq!(pv.result_count(), 1);
+    assert_eq!(pv.hidden(), &[r][..], "der beteiligte Körper wird ersetzt");
+}
+
+#[test]
+fn value_label_shows_number_and_unit() {
+    let spec = ExtrudeGripSpec {
+        origin: DVec3::ZERO,
+        dir: DVec3::Z,
+        side1: 12.3,
+        side2: Some(4.0),
+        taper_handle: true,
+        taper: 7.5,
+    };
+    assert_eq!(value_label(&spec, 0).as_deref(), Some("12,3 mm"));
+    assert_eq!(value_label(&spec, 1).as_deref(), Some("4 mm"));
+    assert_eq!(value_label(&spec, 2).as_deref(), Some("7,5°"));
+    let (mut s, mut f, _) = on_face();
+    let p0 = grip_point(&s, RECT, 0).unwrap();
+    assert!(s.extrude_grip.as_ref().unwrap().drag_index().is_none());
+    press(&mut s, p0);
+    assert_eq!(s.extrude_grip.as_ref().unwrap().drag_index(), Some(0));
+    f.publish_grip(&mut s);
+    assert_eq!(
+        s.extrude_grip.as_ref().unwrap().drag_index(),
+        Some(0),
+        "bleibt"
+    );
+}
+
+#[test]
+fn a_drag_changes_neither_features_nor_undo_state() {
+    let (mut s, mut f, _) = on_face();
+    let features = s.document.features().len();
+    let count = s.document.model_edit_count();
+    let edits = s.document.edit_count();
+    drag(&mut s, 0, 15.0);
+    f.take_grip(&mut s);
+    drag(&mut s, 2, 5.0);
+    f.take_grip(&mut s);
+    assert_eq!(s.document.features().len(), features);
+    assert_eq!(s.document.model_edit_count(), count);
+    assert_eq!(s.document.edit_count(), edits);
 }

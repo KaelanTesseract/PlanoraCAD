@@ -104,6 +104,13 @@ impl ExtrudeGrips {
         self.grips.iter().flatten().any(|g| g.drag.is_some())
     }
 
+    /// Der Griff, der gerade gezogen wird (0: Seite 1, 1: Seite 2, 2: Konuswinkel).
+    pub fn drag_index(&self) -> Option<usize> {
+        self.grips
+            .iter()
+            .position(|g| g.is_some_and(|g| g.drag.is_some()))
+    }
+
     /// Hat Esc in diesem Bild nur einen Zug abgebrochen (das Fenster schließt darauf nicht)?
     pub fn esc_taken(&self) -> bool {
         self.grips.iter().flatten().any(|g| g.esc_taken)
@@ -122,6 +129,27 @@ impl ExtrudeGrips {
     /// Der Griff `i` (0: Seite 1, 1: Seite 2, 2: Konuswinkel), soweit es ihn gibt.
     pub fn grip(&self, i: usize) -> Option<PlaneGrip> {
         self.grips.get(i).copied().flatten()
+    }
+}
+
+/// Text der Zahl am Zeiger beim Ziehen des Griffs `i`: der Wert wie im Feld, mit Einheit (mm
+/// bzw. die Anzeigeeinheit, Grad beim Konuswinkel).
+pub fn value_label(spec: &ExtrudeGripSpec, i: usize) -> Option<String> {
+    use crate::formula_field::value_field_text;
+    use planora_feature::ParamUnit;
+    let length = |v: f64| {
+        format!(
+            "{} {}",
+            value_field_text(v, ParamUnit::Length),
+            planora_i18n::current_unit().symbol()
+        )
+    };
+    match i {
+        0 => Some(length(spec.side1)),
+        1 => spec.side2.map(length),
+        _ => spec
+            .taper_handle
+            .then(|| format!("{}°", value_field_text(spec.taper, ParamUnit::Angle))),
     }
 }
 
@@ -320,6 +348,18 @@ pub fn paint(painter: &egui::Painter, rect: Rect, state: &AppState) {
             }
             paint_one(painter, rect, state, g);
         }
+    }
+    // Beim Ziehen die Zahl am Zeiger.
+    if let Some(i) = eg.drag_index()
+        && let Some(text) = value_label(&eg.spec, i)
+        && let Some(p) = painter.ctx().input(|i| i.pointer.latest_pos())
+    {
+        let galley =
+            painter.layout_no_wrap(text, egui::FontId::proportional(14.0), egui::Color32::WHITE);
+        let at = p + egui::vec2(16.0, -26.0);
+        let bg = Rect::from_min_size(at, galley.size()).expand(4.0);
+        painter.rect_filled(bg, 4.0, egui::Color32::from_black_alpha(200));
+        painter.galley(at, galley, egui::Color32::WHITE);
     }
 }
 

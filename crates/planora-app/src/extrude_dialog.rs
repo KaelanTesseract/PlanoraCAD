@@ -897,16 +897,16 @@ impl ExtrudeForm {
             ProfileInput::Faces(refs) => {
                 // Beim Bearbeiten steht die Lage der Fläche noch nicht fest: aus dem Körper lösen.
                 if self.face_frame.is_none() {
-                    self.face_frame = refs
-                        .first()
-                        .and_then(|r| base_frame(state, &PlaneBase::Face(r.clone())));
+                    self.face_frame = refs.first().and_then(|r| {
+                        base_frame(state, &PlaneBase::Face(r.clone()), self.editing())
+                    });
                 }
                 self.face_frame
             }
             _ => state.document.sketch_of(self.sketch).map(|sk| *sk.frame()),
         };
         self.object_shift = match (self.start, &self.start_object, self.frame) {
-            (StartKind::Object, Some(base), Some(f)) => base_frame(state, base)
+            (StartKind::Object, Some(base), Some(f)) => base_frame(state, base, self.editing())
                 .filter(|pf| pf.z.cross(f.z).length() <= 1e-6)
                 .map(|pf| (pf.origin - f.origin).dot(f.z)),
             _ => None,
@@ -1021,7 +1021,11 @@ impl ExtrudeForm {
             }
             Err(_) => pv.clear(),
         }
-        pv.poll();
+        let dragging = state
+            .extrude_grip
+            .as_ref()
+            .is_some_and(ExtrudeGrips::dragging);
+        pv.tick(state, dragging);
         state.extrude_preview = Some(pv);
     }
 
@@ -1413,7 +1417,7 @@ impl ExtrudeForm {
         self.publish(state);
         self.publish_grip(state);
         self.sync_preview(state);
-        if state.extrude_preview.as_ref().is_some_and(|p| p.running()) {
+        if state.extrude_preview.as_ref().is_some_and(|p| p.busy()) {
             ctx.request_repaint_after(std::time::Duration::from_millis(30));
         }
         if run {
@@ -1776,14 +1780,23 @@ fn target_of_click(state: &AppState, click: PlaneClick) -> Result<ExtentTarget, 
     }
 }
 
-/// Bezugsrahmen von `base` im aktuellen Stand (Grundebene, ebene Fläche, Konstruktionsebene);
-/// `None`, wenn er sich nicht auflösen lässt.
-fn base_frame(state: &AppState, base: &PlaneBase) -> Option<Frame> {
-    resolve_plane_base(
-        &state.document,
-        base,
-        &crate::plane_dialog::solids(state),
-        &state.kernel.tolerance,
-    )
-    .ok()
+/// Bezugsrahmen von `base` (Grundebene, ebene Fläche, Konstruktionsebene); beim Bearbeiten
+/// (`editing`) im Stand vor der Extrusion, sonst im aktuellen. `None`, wenn er sich nicht
+/// auflösen lässt.
+fn base_frame(state: &AppState, base: &PlaneBase, editing: Option<FeatureId>) -> Option<Frame> {
+    let tol = &state.kernel.tolerance;
+    match editing {
+        Some(id) => {
+            let before = state.document.visible_bodies_before(id);
+            let solids: Vec<&planora_kernel::Solid> = before.iter().map(|v| v.solid).collect();
+            resolve_plane_base(&state.document, base, &solids, tol).ok()
+        }
+        None => resolve_plane_base(
+            &state.document,
+            base,
+            &crate::plane_dialog::solids(state),
+            tol,
+        )
+        .ok(),
+    }
 }
