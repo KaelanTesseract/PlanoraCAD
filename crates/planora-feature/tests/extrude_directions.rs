@@ -282,3 +282,62 @@ fn unfinished_extents_are_named_rejections() {
     ));
     let _ = DVec3::ZERO;
 }
+
+#[test]
+fn side2_without_taper_renames_deckel_to_boden() {
+    // Seite 1 mit Konus, Seite 2 gerade: das Ergebnis ist eine Vereinigung; die Wände der
+    // Seite 2 heißen „unten“, der Deckel der Seite 2 heißt „Boden“, es bleibt ein einziger Deckel.
+    let (d, e) = run(10.0, 5.0, dir(two(4.0, 0.0)));
+    let r = roles(one_body(&d, e));
+    for n in 1..=4 {
+        assert!(r.contains(&format!("Wand {n}, unten")), "{r:?}");
+    }
+    assert_eq!(r.iter().filter(|x| *x == "Deckel").count(), 1, "{r:?}");
+    assert!(r.contains(&"Boden".to_string()), "{r:?}");
+}
+
+fn points_and_roles(s: &Solid) -> (Vec<[f64; 3]>, Vec<String>) {
+    (
+        s.vertices.iter().map(|(_, v)| v.point.to_array()).collect(),
+        roles(s),
+    )
+}
+
+/// `options: None` und Default-Optionen rechnen bitgleich wie der Kern direkt (vor TP 5a).
+#[test]
+fn none_and_default_options_equal_direct_kernel_call() {
+    for taper in [0.0, 5.0] {
+        let (d0, s, refs) = base();
+        let mut d = d0;
+        let mk = |options: Option<Box<ExtrudeOptions>>| FeatureKind::Extrude {
+            sketch: s,
+            profiles: ProfileSel::Refs(refs.clone()),
+            height: 10.0,
+            taper,
+            options,
+        };
+        let a = d.add_feature("A", mk(None)).unwrap();
+        let b = d.add_feature("B", mk(Some(Box::default()))).unwrap();
+        let sk = d.sketch_of(s).unwrap();
+        let ex = sk.profiles();
+        let idx = ex.resolve(&refs).unwrap();
+        let p = ex.merged(&idx).remove(0);
+        let k = planora_kernel::AnalyticKernel::default();
+        let direct = if taper == 0.0 {
+            planora_sketch::extrude_profile(&k, sk, &p, 10.0)
+        } else {
+            planora_sketch::extrude_profile_tapered(&k, sk, &p, 10.0, taper)
+        }
+        .unwrap();
+        let want = points_and_roles(&direct);
+        for id in [a, b] {
+            assert_eq!(d.feature(id).unwrap().status, FeatureStatus::Ok);
+            let body = d
+                .visible_bodies()
+                .into_iter()
+                .find(|v| v.body.feature == id)
+                .unwrap();
+            assert_eq!(points_and_roles(body.solid), want, "taper {taper}");
+        }
+    }
+}

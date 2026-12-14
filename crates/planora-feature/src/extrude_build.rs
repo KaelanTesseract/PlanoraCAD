@@ -69,12 +69,11 @@ fn build_arm(
     a: &Arm,
 ) -> Result<Solid, FeatureError> {
     let walls_down = |s: &mut Solid| {
-        planora_compound::rename_roles(s, |r| {
-            if r.starts_with("Wand ") || r.starts_with("Loch ") {
-                format!("{r}, unten")
-            } else {
-                r.into()
-            }
+        // Seite 2: Deckel heißt Boden, Wände und Löcher „…, unten“ (wie im Konus-Zweig).
+        planora_compound::rename_roles(s, |r| match r {
+            "Deckel" => "Boden".into(),
+            r if r.starts_with("Wand ") || r.starts_with("Loch ") => format!("{r}, unten"),
+            other => other.into(),
         });
     };
     if a.dir > 0.0 {
@@ -196,7 +195,8 @@ pub(crate) fn tools(
         options,
     } = kind
     else {
-        return Err(FeatureError::InvalidInput(String::new()));
+        // `compute_unchecked` ruft `tools` nur für `FeatureKind::Extrude` auf.
+        unreachable!("extrude_build::tools nur für Extrusionen");
     };
     let default = ExtrudeOptions::default();
     let options = options.as_deref().unwrap_or(&default);
