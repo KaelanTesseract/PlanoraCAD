@@ -34,7 +34,7 @@
 PlanoraCAD ist ein freies Programm, mit dem du Bauteile am Computer in 3D konstruierst: Halterungen, Gehäuse, Ersatzteile oder Teile für den 3D-Druck. Du zeichnest eine Skizze mit Maßen, machst daraus einen Körper und leitest davon eine technische Zeichnung ab. Jeder Schritt wird festgehalten. Änderst du später ein Maß, rechnet das Programm alles neu, was darauf aufbaut.
 
 > [!NOTE]
-> **Frühe Testversion.** Die aktuelle Version ist `0.0.2-dev.6` (Entwicklerkanal). Für Windows (64 Bit) gibt es einen fertigen Installer, unter Ubuntu baust du das Programm selbst. Sie ist zum Ausprobieren gedacht, noch nicht für den Alltag. Rechne mit Fehlern und sichere wichtige Projekte zusätzlich. Über jede [Rückmeldung](#fehler-melden-und-wünsche-äußern) freue ich mich.
+> **Frühe Testversion.** Die aktuelle Version ist `0.0.2-dev.7` (Entwicklerkanal). Für Windows (64 Bit) gibt es einen fertigen Installer, unter Ubuntu baust du das Programm selbst. Sie ist zum Ausprobieren gedacht, noch nicht für den Alltag. Rechne mit Fehlern und sichere wichtige Projekte zusätzlich. Über jede [Rückmeldung](#fehler-melden-und-wünsche-äußern) freue ich mich.
 
 ## Inhalt
 
@@ -65,7 +65,7 @@ PlanoraCAD ist ein freies Programm, mit dem du Bauteile am Computer in 3D konstr
 - Skizzen in Gruppen ordnen und je Skizze wählen, was angezeigt wird. Körper verdecken die Skizze, und „Slice“ schneidet weg, was davor liegt.
 
 **Körper**
-- Skizzen herausziehen (extrudieren) oder um eine Achse drehen. Dazu gibt es Quader, Zylinder, Kugel und Kegel.
+- Skizzen herausziehen (extrudieren), auf Wunsch mit Verjüngungswinkel, oder um eine Achse drehen. Dazu gibt es Quader, Zylinder, Kugel und Kegel.
 - Körper vereinigen, voneinander abziehen oder nur die Überschneidung behalten.
 - Kanten runden oder abschrägen.
 - Parameter mit Formeln: Maße bekommen einen Namen, etwa „Breite = 40“, und andere Maße rechnen damit.
@@ -100,7 +100,7 @@ PlanoraCAD ist ein freies Programm, mit dem du Bauteile am Computer in 3D konstr
 - Eine Zeitleiste zeigt alle Schritte des Dokuments. Du kannst zu jedem Schritt zurückspringen, Schritte umordnen und in Gruppen zusammenfassen.
 - Rückgängig und Wiederholen für jede Änderung.
 - Tastenkürzel wie in gängigen CAD-Programmen, alle in den Einstellungen änderbar.
-- Hell oder dunkel, Millimeter oder Zoll, Deutsch oder Englisch.
+- Hell oder dunkel, Millimeter, Zentimeter, Meter oder Zoll, Deutsch oder Englisch.
 - Felder und Spalten in eigene Fenster lösen, zum Beispiel auf einen zweiten Bildschirm. Das Programm öffnet sich in der Größe und Lage, in der du es geschlossen hast.
 - Mit Zusatzmodulen (Plug-ins) erweitern, zum Beispiel aus dem Katalog im Programm. Module bringen eigene Befehle, Fenster und Arbeitsbereiche mit und können Körper ins Modell setzen, etwa ein Zahnrad. Ein Modul darf nur, was du ihm erlaubst.
 
@@ -198,7 +198,7 @@ Unterschiede zu Windows:
 
 ## Plug-ins
 
-PlanoraCAD lässt sich mit Plug-ins erweitern (Windows und Ubuntu). Ein Plug-in ist ein kleines WebAssembly-Programm, das in einer Sandbox läuft und nur darf, was du erlaubst. Du verwaltest Plug-ins im Fenster **Datei → Zusatzmodule → Verwalten …** und installierst sie dort aus dem **Katalog** (Reiter „Katalog“, kuratierte Liste), aus einer Datei (`.pcplugin`) oder über den GitHub-Link des Entwicklers; die Befehle stehen unter **Datei → Zusatzmodule** und lassen sich mit Tasten belegen. Plug-ins können eigene Daten im Dokument speichern (mit Rückgängig, in Versionen und Autosicherung), Knoten im Modellbrowser zeigen, Dialoge mit Formelfeldern öffnen, Dateien über den Datei-Dialog importieren und exportieren und, wenn du es erlaubst, einen Ordner benutzen oder Skizzenprofile lesen. Daten eines Plug-ins, das bei dir fehlt, bleiben beim Bearbeiten unverändert erhalten. Plug-ins müssen unter einer GPL-3.0-verträglichen Lizenz stehen. Mehr dazu: [Plug-ins benutzen](docs/plug-ins.md) und [Plug-ins entwickeln](docs/plugins/entwickler.md). Die Schnittstelle ist Version 1.0 und ab dem Release festgeschrieben: PlanoraCAD 1.y lädt jedes Plug-in für 1.x mit x ≤ y, ein Bruch kommt nur mit 2.0; Plug-ins für 0.x müssen neu gebaut werden. Wer selbst Plug-ins baut (Rust, unter Windows und Ubuntu, ohne den Quellcode von PlanoraCAD), findet das SDK `planora-plugin` und den Cargo-Befehl `cargo planora` im Ordner `sdk/` (noch nicht auf crates.io); zum Ausprobieren gibt es einen Entwicklermodus mit Neu laden und Protokoll. Wer unter Ubuntu selbst baut, braucht dafür zusätzlich `libssl-dev` und `pkg-config`.
+PlanoraCAD lässt sich mit Plug-ins erweitern (Windows und Ubuntu). Ein Plug-in ist ein kleines WebAssembly-Programm, das in einer Sandbox läuft und nur darf, was du erlaubst. Du verwaltest Plug-ins im Fenster **Datei → Zusatzmodule → Verwalten …** und installierst sie dort aus dem **Katalog** (Reiter „Katalog“, kuratierte Liste), aus einer Datei (`.pcplugin`) oder über den GitHub-Link des Entwicklers; die Befehle stehen unter **Datei → Zusatzmodule** und lassen sich mit Tasten belegen. Plug-ins können eigene Daten im Dokument speichern (mit Rückgängig, in Versionen und Autosicherung), Knoten im Modellbrowser zeigen, Dialoge mit Formelfeldern öffnen, Dateien über den Datei-Dialog importieren und exportieren und, wenn du es erlaubst, einen Ordner benutzen oder Skizzenprofile lesen. Daten eines Plug-ins, das bei dir fehlt, bleiben beim Bearbeiten unverändert erhalten. Plug-ins müssen unter einer GPL-3.0-verträglichen Lizenz stehen. Mehr dazu: [Plug-ins benutzen](docs/plug-ins.md) und [Plug-ins entwickeln](docs/plugins/entwickler.md). Die Schnittstelle ist Version 1.1 (seit 1.0 festgeschrieben): PlanoraCAD 1.y lädt jedes Plug-in für 1.x mit x ≤ y, ein Bruch kommt nur mit 2.0; Plug-ins für 0.x müssen neu gebaut werden. Mit 1.1 können Plug-ins zusammengesetzte Körper setzen, etwa einen Block mit Tasche, Löchern und Rundungen in einem Schritt. Wer selbst Plug-ins baut (Rust, unter Windows und Ubuntu, ohne den Quellcode von PlanoraCAD), findet das SDK `planora-plugin` und den Cargo-Befehl `cargo planora` im Ordner `sdk/` (noch nicht auf crates.io); zum Ausprobieren gibt es einen Entwicklermodus mit Neu laden und Protokoll. Wer unter Ubuntu selbst baut, braucht dafür zusätzlich `libssl-dev` und `pkg-config`.
 
 ## Fehler melden und Wünsche äußern
 
