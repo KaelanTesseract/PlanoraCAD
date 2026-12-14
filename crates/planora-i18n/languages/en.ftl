@@ -956,8 +956,8 @@ edit-sketch-not-computed = The sketch has not been computed.
 edit-profile-lost = The selected profile no longer exists. Please select a profile.
 edit-profile-legacy = The feature uses profile { $n } from an older version; it matches no current area. Please select a profile to replace it.
 
-## Boolean operation
-boolean-title = Boolean operation
+## Combine
+boolean-title = Combine
 boolean-body-a = Body A
 boolean-body-b = Body B
 boolean-subtract = Subtract (A − B)
@@ -2753,7 +2753,7 @@ feature-parts-name-taken = There is already a drawing named "{ $name }".
 feature-parts-page-name-taken = There is already a drawing with a name like "{ $name }". Please rename it first so the continuation sheets of the parts list have room.
 feature-label-sketch = Sketch
 feature-label-plane = Plane
-feature-label-boolean = Boolean
+feature-label-boolean = Combine
 feature-label-move = Move
 feature-label-mesh = Mesh body
 feature-label-chamfer = Chamfer

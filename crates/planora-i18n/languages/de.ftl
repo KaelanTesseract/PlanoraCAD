@@ -948,8 +948,8 @@ edit-sketch-not-computed = Die Skizze ist nicht berechnet.
 edit-profile-lost = Das gewählte Profil ist nicht mehr vorhanden. Bitte ein Profil wählen.
 edit-profile-legacy = Das Feature nutzt Profil { $n } aus einer älteren Version; es entspricht keiner heutigen Fläche. Bitte ein Profil wählen, um es zu ersetzen.
 
-## Boolesche Operation
-boolean-title = Boolesche Operation
+## Kombinieren
+boolean-title = Kombinieren
 boolean-body-a = Körper A
 boolean-body-b = Körper B
 boolean-subtract = Abziehen (A − B)
@@ -2736,7 +2736,7 @@ feature-parts-name-taken = Es gibt schon eine Zeichnung mit dem Namen „{ $name
 feature-parts-page-name-taken = Es gibt schon eine Zeichnung mit einem Namen wie „{ $name }“. Bitte benenne sie zuerst um, damit die Folgeblätter der Stückliste Platz haben.
 feature-label-sketch = Skizze
 feature-label-plane = Ebene
-feature-label-boolean = Boolesche Operation
+feature-label-boolean = Kombinieren
 feature-label-move = Verschieben
 feature-label-mesh = Netz-Körper
 feature-label-chamfer = Fase

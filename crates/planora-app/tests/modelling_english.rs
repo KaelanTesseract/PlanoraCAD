@@ -795,7 +795,7 @@ fn boolean_dialog_speaks_english() {
             "Boolesch",
             &seen,
             &[
-                "Boolean operation",
+                "Combine",
                 "Body A",
                 "Body B",
                 "Union",

@@ -170,7 +170,7 @@ fn feature_kinds_report_their_dependencies_and_labels() {
         op: BoolOp::Union,
     };
     assert_eq!(k1.dependencies(), vec![a, b]);
-    assert_eq!(k1.label(), "Boolesche Operation");
+    assert_eq!(k1.label(), "Kombinieren");
     let k2 = FeatureKind::Box {
         size: DVec3::ONE,
         origin: DVec3::ZERO,

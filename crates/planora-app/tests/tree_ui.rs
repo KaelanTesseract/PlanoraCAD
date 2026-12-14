@@ -74,14 +74,14 @@ fn delete_with_consequences_asks_first_and_then_removes_everything() {
     s.add_boolean(0, 1, BoolOp::Union).unwrap();
     let plan = browser::delete_plan(&s, a);
     assert_eq!(plan.dependents.len(), 1);
-    assert!(plan.text().contains("Quader 1") && plan.text().contains("Boolesche Operation"));
+    assert!(plan.text().contains("Quader 1") && plan.text().contains("Kombinieren"));
     browser::apply_delete(&mut s, &plan).unwrap();
     assert!(s.document.feature(a).is_none());
     assert!(
         s.document
             .features()
             .iter()
-            .all(|f| f.name != "Boolesche Operation 1")
+            .all(|f| f.name != "Kombinieren 1")
     );
 }
 

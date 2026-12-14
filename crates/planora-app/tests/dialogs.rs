@@ -345,7 +345,7 @@ fn model_window_id(title: &str) -> Option<Id> {
         "Zylinder erzeugen" => Id::unique(("create_dialog", "cylinder")),
         "Extrudieren" => Id::unique(("create_dialog", "extrude")),
         "Skizze drehen" => Id::unique(("create_dialog", "revolve")),
-        "Boolesche Operation" => Id::unique("boolean_dialog"),
+        "Kombinieren" => Id::unique("boolean_dialog"),
         "Verrunden" => BlendDialog::fillet().window_id(),
         "Fase" => BlendDialog::chamfer().window_id(),
         _ => return None,
@@ -477,8 +477,8 @@ fn cases() -> Vec<Case> {
             |r| r.app.ws_mut().active_tab().dialog.is_some(),
         ),
         model_case(
-            "Boolesche Operation",
-            "Boolesche Operation",
+            "Kombinieren",
+            "Kombinieren",
             |r| {
                 let tab = r.app.ws_mut().active_tab_mut();
                 tab.boolean_dialog = Some(BooleanDialog::new(&tab.state))
