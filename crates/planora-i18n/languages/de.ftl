@@ -2420,6 +2420,7 @@ extrude-start-not-parallel = Der Startpunkt liegt nicht in einer Ebene parallel 
 extrude-sides-cancel = Die beiden Seiten heben sich auf; es bleibt kein Körper übrig
 extrude-symmetric-needs-distance = „Symmetrisch“ geht nur mit dem Grenztyp „Abstand“
 extrude-start-slanted-limits = Mit schräger Startebene gehen nur gerade Seiten mit Abstand (ohne Konus, nicht „Auf Objekt“ oder „Alle“)
+extrude-thin-open-taper-limits = Dünn mit Konuswinkel geht bei offenen Kurven nur mit einer einzelnen Linie
 extrude-taper-range = Der Konuswinkel muss zwischen −89° und 89° liegen
 extrude-taper = Verjüngungswinkel
 extrude-title = Extrudieren

@@ -485,6 +485,11 @@ fn later_ref_to_removed_body_is_error() {
 
 /// Rechteck 16 × 12 als Skizzenprofil, dünn mit Wand `wall` (Seite 1), Abstand 10, Konus `deg`.
 fn thin_rect(wall: f64, deg: f64) -> (Document, FeatureId) {
+    thin_rect_at(wall, deg, WallLocation::Side1)
+}
+
+/// Wie [`thin_rect`], mit Wandposition `location`.
+fn thin_rect_at(wall: f64, deg: f64, location: WallLocation) -> (Document, FeatureId) {
     let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
     sk.add_rectangle(DVec2::ZERO, DVec2::new(16.0, 12.0))
         .unwrap();
@@ -494,7 +499,7 @@ fn thin_rect(wall: f64, deg: f64) -> (Document, FeatureId) {
     let o = ExtrudeOptions {
         thin: Some(Thin {
             thickness: wall,
-            location: WallLocation::Side1,
+            location,
             tangent_chain: true,
         }),
         ..Default::default()
@@ -511,31 +516,90 @@ fn thin_rect(wall: f64, deg: f64) -> (Document, FeatureId) {
     (d, e)
 }
 
-/// Die Wand neigt sich als Ganzes (beide Wandlinien mit demselben Winkel in dieselbe
-/// Richtung); die Wandstärke quer bleibt, die Grenze hängt nicht an ihr.
+/// Handtest F1, in Fusion gemessen (Dünn, Abstand 10, Wand 1, Konus auf Seite 1; Rechteck
+/// 16 × 12): Die Wand neigt sich als Ganzes, waagerecht ist sie 1 / cos(Konus) stark, Boden und
+/// Deckel bleiben eben. Volumen auf 0,01 mm³ (Fusion zeigt zwei Nachkommastellen), Hülle auf
+/// 0,001 mm.
 #[test]
-fn thin_negative_taper_beyond_half_wall() {
-    for deg in [-3.0f64, -4.5, -10.0] {
-        let (d, e) = thin_rect(1.0, deg);
+fn thin_closed_taper_matches_fusion() {
+    let cases = [
+        (WallLocation::Side1, 5.0, 556.96, (-0.875, 16.875)),
+        (WallLocation::Side1, -5.0, 486.70, (0.0, 16.0)),
+        (WallLocation::Side1, 0.0, 520.0, (0.0, 16.0)),
+        (WallLocation::Side2, 5.0, 637.57, (-1.879, 17.879)),
+        (WallLocation::Side2, -5.0, 567.32, (-1.004, 17.004)),
+        (WallLocation::Side2, 0.0, 600.0, (-1.0, 17.0)),
+    ];
+    for (loc, deg, vol, (x0, x1)) in cases {
+        let (d, e) = thin_rect_at(1.0, deg, loc);
         let s = one_body(&d, e);
-        let g = deg.to_radians().tan();
-        // Querschnitt (16 + 2gz)(12 + 2gz) − (14 + 2gz)(10 + 2gz) = 52 + 8gz, über z 0..10.
-        assert_volume(s, 520.0 + 400.0 * g, 0.05);
+        let got = volume(s);
+        assert!(
+            close(got, vol, 0.01),
+            "{loc:?} {deg}°: Volumen {got} statt {vol}"
+        );
         let (lo, hi) = range(s, |p| p.x);
         assert!(
-            close(lo, 0.0, 1e-6) && close(hi, 16.0, 1e-6),
-            "{deg}°: x {lo}..{hi}"
+            close(lo, x0, 1e-3) && close(hi, x1, 1e-3),
+            "{loc:?} {deg}°: x {lo}..{hi} statt {x0}..{x1}"
         );
+        assert_z(s, 0.0, 10.0);
     }
 }
 
-/// Positiver Konus: gleiche Regel, die Wand neigt sich nach außen.
+/// Handtest F1, in Fusion gemessen: offene Linie (0,0)→(16,0), Wand Seite 1 (y 0..1), Abstand
+/// 10, Wand 1. Die Wand neigt sich als Ganzes (gleiches Volumen bei ±5°), Boden und Deckel
+/// stehen senkrecht zur Wand; keine Grenze an der Wandstärke.
 #[test]
-fn thin_positive_taper_keeps_wall() {
-    let (d, e) = thin_rect(1.0, 5.0);
-    let s = one_body(&d, e);
-    let g = 5f64.to_radians().tan();
-    assert_volume(s, 520.0 + 400.0 * g, 0.05);
+fn thin_open_line_taper_matches_fusion() {
+    for (deg, (y0, y1), (z0, z1)) in [
+        (5.0, (-0.875, 0.996), (0.0, 10.087)),
+        (-5.0, (0.0, 1.871), (-0.087, 10.0)),
+        // Nicht gemessen, aus derselben Regel: bei 30° keine Grenze an der Wandstärke.
+        (30.0, (-5.774, 0.866), (0.0, 10.5)),
+    ] {
+        let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+        let pa = sk.add_point(0.0, 0.0).unwrap();
+        let pb = sk.add_point(16.0, 0.0).unwrap();
+        let c = sk.add_line(pa, pb).unwrap();
+        let mut d = Document::new();
+        let s = add_sketch(&mut d, sk);
+        let o = ExtrudeOptions {
+            thin: Some(Thin {
+                thickness: 1.0,
+                location: WallLocation::Side1,
+                tangent_chain: true,
+            }),
+            ..Default::default()
+        };
+        let e = extrude(
+            &mut d,
+            "E",
+            s,
+            ProfileSel::Curves(vec![c]),
+            10.0,
+            deg,
+            Some(o),
+        );
+        let b = one_body(&d, e);
+        let want = 160.0 / f64::to_radians(deg).cos();
+        assert_volume(b, want, 0.01);
+        let (lo, hi) = range(b, |p| p.y);
+        assert!(
+            close(lo, y0, 1e-3) && close(hi, y1, 1e-3),
+            "{deg}°: y {lo}..{hi}"
+        );
+        let (lo, hi) = range(b, |p| p.z);
+        assert!(
+            close(lo, z0, 1e-3) && close(hi, z1, 1e-3),
+            "{deg}°: z {lo}..{hi}"
+        );
+        let (lo, hi) = range(b, |p| p.x);
+        assert!(
+            close(lo, 0.0, 1e-9) && close(hi, 16.0, 1e-9),
+            "x {lo}..{hi}"
+        );
+    }
 }
 
 /// Abgelehnt wird erst, wenn das Profil selbst zusammenfällt (das Loch bei 10 mm und

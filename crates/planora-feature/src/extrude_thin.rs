@@ -36,6 +36,61 @@ fn failed() -> FeatureError {
     FeatureError::InvalidInput(tr!("extrude-thin-failed"))
 }
 
+/// Art einer Kette der dünnen Extrusion (für den Konus, Handtest F1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ChainKind {
+    /// Geschlossene Kette (Wand mit Loch).
+    Closed,
+    /// Offene Kette aus genau einer Linie von `a` nach `b`; die Wand liegt quer zur Linie
+    /// zwischen `w0` und `w1` (positiv: links der Kettenrichtung, Seite 1).
+    Line {
+        a: DVec2,
+        b: DVec2,
+        w0: f64,
+        w1: f64,
+    },
+    /// Andere offene Kette (mehrere Stücke, Bögen, Freiform).
+    OpenOther,
+}
+
+/// Die Art jeder Kette, in derselben Reihenfolge wie [`thin_profiles`].
+pub(crate) fn chain_kinds(
+    sk: &Sketch,
+    curves: &[CurveId],
+    thin: &Thin,
+) -> Result<Vec<ChainKind>, FeatureError> {
+    let curves = if thin.tangent_chain {
+        with_tangent_chain(sk, curves)
+    } else {
+        curves.to_vec()
+    };
+    let chains = sk.ordered_chains(&curves).map_err(|_| failed())?;
+    let t = thin.thickness;
+    let (w0, w1) = match thin.location {
+        WallLocation::Side1 => (0.0, t),
+        WallLocation::Side2 => (-t, 0.0),
+        WallLocation::Center => (-t / 2.0, t / 2.0),
+    };
+    chains
+        .iter()
+        .map(|c| {
+            if c.closed {
+                return Ok(ChainKind::Closed);
+            }
+            let path = chain_path(sk, c).ok_or_else(failed)?;
+            Ok(match path.segments.as_slice() {
+                [Segment::Line { to }] => ChainKind::Line {
+                    a: path.start,
+                    b: *to,
+                    w0,
+                    w1,
+                },
+                _ => ChainKind::OpenOther,
+            })
+        })
+        .collect()
+}
+
 /// Die Wandprofile der dünnen Extrusion: eines je Kette der gewählten Kurven.
 pub(crate) fn thin_profiles(
     sk: &Sketch,

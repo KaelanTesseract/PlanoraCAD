@@ -2437,6 +2437,7 @@ extrude-start-not-parallel = The start plane is not parallel to the profile plan
 extrude-sides-cancel = The two sides cancel each other out; no body is left
 extrude-symmetric-needs-distance = ‘Symmetric’ only works with the extent type ‘Distance’
 extrude-start-slanted-limits = A slanted start plane only works with straight sides by distance (no taper, not ‘To Object’ or ‘All’)
+extrude-thin-open-taper-limits = Thin with a taper angle only works on a single line for open curves
 extrude-taper-range = The taper angle must be between −89° and 89°
 extrude-taper = Taper Angle
 extrude-title = Extrude

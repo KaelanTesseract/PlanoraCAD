@@ -8,8 +8,8 @@ use crate::compute::{
 };
 use crate::error::FeatureError;
 use crate::extent::{SideLength, side_length, travel_sign};
-use crate::extrude_options::{Extent, ExtrudeDirection2, ExtrudeOptions, ExtrudeStart};
-use crate::extrude_thin::{thin_profiles, thin_profiles_from_loops};
+use crate::extrude_options::{Extent, ExtrudeDirection2, ExtrudeOptions, ExtrudeStart, Thin};
+use crate::extrude_thin::{ChainKind, chain_kinds, thin_profiles, thin_profiles_from_loops};
 use crate::model::{BodyRef, FeatureId, FeatureKind, ProfileSel};
 use crate::planes::PlaneBase;
 use crate::refs::{FaceRef, resolve_face};
@@ -233,6 +233,71 @@ fn thin_tapered(
             .boolean(&s, &hs, BoolOp::Difference)
             .map_err(|e| boolean_error(&s, &hs, &e))?;
     }
+    Ok(s)
+}
+
+/// Wand einer offenen Linie `(p, q)` mit Konus (Handtest F1, wie Fusion gemessen): Der
+/// Querschnitt ist das Rechteck aus Wandlänge (Abstand / cos Konus) und Stärke (`w0..w1` quer,
+/// positiv links), um den Konuswinkel gegen die Senkrechte gedreht (positiv zur rechten Seite,
+/// Seite 2); Boden und Deckel stehen senkrecht zur Wand. Entlang der Linie extrudiert.
+fn open_line_wall(
+    kernel: &AnalyticKernel,
+    (p, q): (DVec2, DVec2),
+    (w0, w1): (f64, f64),
+    frame: &Frame,
+    a: &Arm,
+) -> Result<Solid, FeatureError> {
+    let (sin, cos) = a.taper.to_radians().sin_cos();
+    let along = q - p;
+    let len = along.length();
+    let e = along / len;
+    let left = DVec2::new(-e.y, e.x);
+    // Querschnitt: x quer (links), y in Extrusionsrichtung der Hälfte.
+    let d = DVec2::new(-sin, a.dir * cos);
+    let n = DVec2::new(cos, a.dir * sin);
+    let lw = a.dist / cos;
+    let at = |w: f64, l: f64| n * w + d * l;
+    let mut pts = vec![at(w0, 0.0), at(w1, 0.0), at(w1, lw), at(w0, lw)];
+    // Rollen je Kante (Kante i von Punkt i zu i + 1): Fuß, Wand bei w1, Ende, Wand bei w0.
+    let foot = if end_role(a) == "Deckel" {
+        "Boden"
+    } else {
+        "Deckel"
+    };
+    let mut roles = [foot, "Wand 1", end_role(a), "Wand 2"];
+    let area: f64 = (0..4).map(|i| pts[i].perp_dot(pts[(i + 1) % 4])).sum();
+    if area < 0.0 {
+        pts.reverse();
+        roles = [end_role(a), "Wand 1", foot, "Wand 2"];
+    }
+    let lp = ProfileLoop::polygon(&pts).map_err(kernel_err)?;
+    let cs = Frame {
+        origin: frame.point_2d(p),
+        x: frame.x * left.x + frame.y * left.y,
+        y: frame.z,
+        z: frame.x * e.x + frame.y * e.y,
+    };
+    let mut s = kernel
+        .extrude(
+            &Profile {
+                outer: lp,
+                holes: vec![],
+            },
+            &cs,
+            len,
+        )
+        .map_err(kernel_err)?;
+    planora_compound::rename_roles(&mut s, |r| match r {
+        "Boden" => "Anfang".into(),
+        "Deckel" => "Ende".into(),
+        r => match r
+            .strip_prefix("Wand ")
+            .and_then(|k| k.parse::<usize>().ok())
+        {
+            Some(k) if (1..=4).contains(&k) => roles[k - 1].into(),
+            _ => r.into(),
+        },
+    });
     Ok(s)
 }
 
@@ -464,9 +529,15 @@ pub(crate) fn tools(
     };
     let default = ExtrudeOptions::default();
     let options = options.as_deref().unwrap_or(&default);
+    let sel = profiles;
+    // Dünn: Art der Ketten (offene Linie?) und die Ausgangsprofile, um die Wand für den Konus
+    // mit anderer Stärke neu zu bauen (Handtest F1).
+    let mut kinds: Option<Vec<ChainKind>> = None;
+    let mut loops: Option<Vec<Profile>> = None;
     let (base, profiles) = match (profiles, &options.thin) {
         (ProfileSel::Curves(curves), Some(thin)) => {
             let sk = input_sketch(doc, *sketch)?;
+            kinds = Some(chain_kinds(sk, curves, thin)?);
             (*sk.frame(), thin_profiles(sk, curves, thin)?)
         }
         (ProfileSel::Curves(_), None) => {
@@ -482,10 +553,11 @@ pub(crate) fn tools(
             };
             // Dünn mit Skizzenprofil oder Fläche: Wand aus dem Versatz der Profilränder.
             match thin {
-                Some(t) => (
-                    base,
-                    thin_profiles_from_loops(&profiles, t, &doc.kernel.tolerance)?,
-                ),
+                Some(t) => {
+                    let walls = thin_profiles_from_loops(&profiles, t, &doc.kernel.tolerance)?;
+                    loops = Some(profiles);
+                    (base, walls)
+                }
                 None => (base, profiles),
             }
         }
@@ -532,10 +604,61 @@ pub(crate) fn tools(
     let opposite = arms.len() == 2
         && arms[0].dir != arms[1].dir
         && arms.iter().all(|a| a.taper == 0.0 && a.clip.is_none());
+    // Dünn mit Konus (Handtest F1, in Fusion gemessen): Die Wand neigt sich als Ganzes; ihre
+    // Stärke gilt quer zur geneigten Wand, waagerecht gemessen ist sie Stärke / cos(Konus).
+    // Geschlossene Wände bekommen dafür eigene Profile je Hälfte; eine offene Linie wird als
+    // gedrehter Wandquerschnitt entlang der Linie gebaut ([`open_line_wall`]).
+    let sets: Vec<Option<Vec<Profile>>> = arms
+        .iter()
+        .map(|a| match &options.thin {
+            Some(thin) if a.taper != 0.0 => {
+                let t = Thin {
+                    thickness: thin.thickness / a.taper.to_radians().cos(),
+                    ..thin.clone()
+                };
+                match (sel, &loops) {
+                    (ProfileSel::Curves(c), _) => {
+                        thin_profiles(input_sketch(doc, *sketch)?, c, &t).map(Some)
+                    }
+                    (_, Some(l)) => {
+                        thin_profiles_from_loops(l, &t, &doc.kernel.tolerance).map(Some)
+                    }
+                    _ => Ok(None),
+                }
+            }
+            _ => Ok(None),
+        })
+        .collect::<Result<_, _>>()?;
+    let kind_of = |i: usize| {
+        kinds
+            .as_ref()
+            .and_then(|k| k.get(i).copied())
+            .unwrap_or(ChainKind::Closed)
+    };
+    let arm_solid = |i: usize, k: usize| -> Result<Solid, FeatureError> {
+        let a = &arms[k];
+        let Some(set) = &sets[k] else {
+            return build_arm(kernel, &profiles[i], &frame, a);
+        };
+        match kind_of(i) {
+            ChainKind::Line { a: p, b: q, w0, w1 } => {
+                let s = open_line_wall(kernel, (p, q), (w0, w1), &frame, a)?;
+                match &a.clip {
+                    None => Ok(s),
+                    Some(plane) => clip_at(kernel, s, plane, end_role(a)),
+                }
+            }
+            ChainKind::OpenOther => Err(FeatureError::InvalidInput(tr!(
+                "extrude-thin-open-taper-limits"
+            ))),
+            ChainKind::Closed => build_arm(kernel, &set[i], &frame, a),
+        }
+    };
     let mut out = Vec::new();
-    for p in profiles {
+    for (i, p) in profiles.iter().enumerate() {
+        let p = p.clone();
         let solid = if arms.len() == 1 {
-            build_arm(kernel, &p, &frame, &arms[0])?
+            arm_solid(i, 0)?
         } else if opposite {
             // Beide Hälften gerade und gegenläufig: ein Körper über die Gesamtlänge.
             let (up, down) = if arms[0].dir > 0.0 {
@@ -549,10 +672,16 @@ pub(crate) fn tools(
                 .extrude(&p, &f, up.dist + down.dist)
                 .map_err(kernel_err)?
         } else if arms[0].dir == arms[1].dir {
-            same_direction(kernel, &p, &frame, &arms[0], &arms[1])?
+            if sets.iter().any(Option::is_some) && kind_of(i) != ChainKind::Closed {
+                return Err(FeatureError::InvalidInput(tr!(
+                    "extrude-thin-open-taper-limits"
+                )));
+            }
+            let q = sets.iter().flatten().next().map_or(&p, |s| &s[i]);
+            same_direction(kernel, q, &frame, &arms[0], &arms[1])?
         } else {
-            let a = build_arm(kernel, &p, &frame, &arms[0])?;
-            let b = build_arm(kernel, &p, &frame, &arms[1])?;
+            let a = arm_solid(i, 0)?;
+            let b = arm_solid(i, 1)?;
             kernel
                 .boolean(&a, &b, BoolOp::Union)
                 .map_err(|e| boolean_error(&a, &b, &e))?
