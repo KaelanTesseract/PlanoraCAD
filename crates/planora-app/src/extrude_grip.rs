@@ -354,12 +354,13 @@ pub fn paint(painter: &egui::Painter, rect: Rect, state: &AppState) {
         && let Some(text) = value_label(&eg.spec, i)
         && let Some(p) = painter.ctx().input(|i| i.pointer.latest_pos())
     {
-        let galley =
-            painter.layout_no_wrap(text, egui::FontId::proportional(14.0), egui::Color32::WHITE);
+        // Farben wie beim Maßtext (Theme), damit die Zahl in hell und dunkel lesbar bleibt.
+        let col = crate::theme::sketch_colors(state.dark);
+        let galley = painter.layout_no_wrap(text, egui::FontId::proportional(14.0), col.text);
         let at = p + egui::vec2(16.0, -26.0);
         let bg = Rect::from_min_size(at, galley.size()).expand(4.0);
-        painter.rect_filled(bg, 4.0, egui::Color32::from_black_alpha(200));
-        painter.galley(at, galley, egui::Color32::WHITE);
+        painter.rect_filled(bg, 4.0, col.label_bg);
+        painter.galley(at, galley, col.text);
     }
 }
 
