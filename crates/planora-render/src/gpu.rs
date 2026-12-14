@@ -281,7 +281,7 @@ pub fn access_retry_repaint(attempt: AccessAttempt, minimized: bool) -> bool {
 }
 
 /// Einträge der Bind-Gruppe 1 der Analyse: 0 Parameter, bei `exact` 1..=3 die Speicherpuffer
-/// der Flächenauswertung, immer 4 die Tiefenkarten (`texture_depth_2d_array`) und 5 ihr Uniform,
+/// der Flächenauswertung, immer 4 die Tiefenkarten (`texture_2d_array<f32>`) und 5 ihr Uniform,
 /// ohne `exact` dazu 6 die Eckenwerte des Rückfalls (`texture_2d_array<f32>`, nur
 /// `textureLoad` im Eckpunkt-Shader, also ohne Filterung).
 pub fn analysis_layout_entries(exact: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
@@ -303,7 +303,7 @@ pub fn analysis_layout_entries(exact: bool) -> Vec<wgpu::BindGroupLayoutEntry> {
         binding: 4,
         visibility: wgpu::ShaderStages::FRAGMENT,
         ty: wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Depth,
+            sample_type: crate::access_map::ACCESS_SAMPLE_TYPE,
             view_dimension: wgpu::TextureViewDimension::D2Array,
             multisampled: false,
         },
@@ -1479,7 +1479,12 @@ fn build_analysis_guarded(
     if let Some(hold) = hold_for_tests {
         let _ = hold.recv();
     }
+    // Drei Bereiche: Scheitert die Übersetzung im Treiber oder Shader-Compiler (etwa FXC unter
+    // DX12), meldet wgpu das als `Error::Internal`, nicht als Validierungsfehler (der Text
+    // beginnt trotzdem mit „Validation Error“); ohne eigenen Bereich ginge es an den
+    // Standard-Handler, und der löst eine Panik aus (CI-Lauf 49165227374).
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
     let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
     let built = catch_analysis_panic(|| {
         if panic_for_tests {
@@ -1489,6 +1494,7 @@ fn build_analysis_guarded(
     });
     // Umgekehrte Reihenfolge des Anlegens.
     let memory = pollster::block_on(memory.pop());
+    let internal = pollster::block_on(internal.pop());
     let validation = pollster::block_on(validation.pop());
     let built = built.map_err(|panic| {
         let text = panic
@@ -1498,7 +1504,7 @@ fn build_analysis_guarded(
             .unwrap_or_else(|| "unknown panic".to_string());
         format!("build panicked: {text}")
     })?;
-    match memory.or(validation) {
+    match memory.or(internal).or(validation) {
         Some(e) => Err(format!("GPU error: {e}")),
         None => Ok(built),
     }

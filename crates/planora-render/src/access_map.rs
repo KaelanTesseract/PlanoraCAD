@@ -30,6 +30,12 @@ const ACCESS_DEPTH_MARGIN_MIN: f64 = 1e-3;
 /// Format der Karten.
 pub const ACCESS_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
+/// Art der Bindung der Kartentextur im Analyse-Shader: ungefilterte Gleitkommatextur (WebGPU
+/// erlaubt dafür Tiefenformate). Mit `TextureSampleType::Depth` bräuchte der Shader
+/// `texture_depth_2d_array`, und `textureLoad` daraus gibt es unter OpenGL nicht.
+pub const ACCESS_SAMPLE_TYPE: wgpu::TextureSampleType =
+    wgpu::TextureSampleType::Float { filterable: false };
+
 /// WGSL des Tiefendurchgangs (nur Eckpunkte).
 pub const ACCESS_DEPTH_WGSL: &str = include_str!("access_depth.wgsl");
 
@@ -215,7 +221,7 @@ pub fn create_access_texture_checked(
     None
 }
 
-/// Ansicht der Kartentextur als `texture_depth_2d_array` (Bindung 4).
+/// Ansicht der Kartentextur als `texture_2d_array<f32>` (Bindung 4, [`ACCESS_SAMPLE_TYPE`]).
 pub fn access_texture_view(texture: &wgpu::Texture) -> wgpu::TextureView {
     texture.create_view(&wgpu::TextureViewDescriptor {
         label: Some("planora-access-maps"),

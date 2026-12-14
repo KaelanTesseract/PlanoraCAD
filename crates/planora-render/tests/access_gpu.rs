@@ -307,7 +307,7 @@ fn probe(maps: &AccessMaps, look: AccessLook, points: &[Point]) -> Option<Vec<An
                 binding: 4,
                 visibility: wgpu::ShaderStages::COMPUTE,
                 ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Depth,
+                    sample_type: planora_render::access_map::ACCESS_SAMPLE_TYPE,
                     view_dimension: wgpu::TextureViewDimension::D2Array,
                     multisampled: false,
                 },
@@ -695,44 +695,99 @@ fn render_depths(maps: &AccessMaps, size: u32) -> Option<(AccessMapsUniform, Vec
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Depth32Float,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     });
     let pass = AccessDepthPass::new(&device);
     let mut encoder = device.create_command_encoder(&Default::default());
     let uniform = pass.encode(&device, &mut encoder, maps, size, &texture);
-    // Zeilen auf 256 Byte ausgerichtet (Depth32Float: 4 Byte je Texel).
-    let row = (size * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-    let layer_bytes = u64::from(row * size);
+    // Lesen über `textureLoad` in einem Compute-Durchgang, gebunden wie im Programm
+    // (`ACCESS_SAMPLE_TYPE`): Tiefentexturen in Puffer kopieren können nicht alle Grafikkarten
+    // (`DownlevelFlags::DEPTH_TEXTURE_AND_BUFFER_COPIES` fehlt etwa unter OpenGL).
+    let texels = (size * size * layers) as usize;
+    let out_bytes = (texels * 4) as u64;
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("access depth readback"),
+        source: wgpu::ShaderSource::Wgsl(
+            "@group(0) @binding(0) var depth: texture_2d_array<f32>;
+@group(0) @binding(1) var<storage, read_write> out: array<f32>;
+@compute @workgroup_size(64)
+fn cs_read(@builtin(global_invocation_id) id: vec3<u32>) {
+    let dims = textureDimensions(depth);
+    let per_layer = dims.x * dims.y;
+    if id.x >= per_layer * textureNumLayers(depth) {
+        return;
+    }
+    let r = id.x % per_layer;
+    let xy = vec2<i32>(i32(r % dims.x), i32(r / dims.x));
+    out[id.x] = textureLoad(depth, xy, i32(id.x / per_layer), 0).r;
+}"
+            .into(),
+        ),
+    });
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("access depth readback"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::COMPUTE,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: planora_render::access_map::ACCESS_SAMPLE_TYPE,
+                    view_dimension: wgpu::TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            storage_entry(1, false),
+        ],
+    });
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("access depth readback"),
+        layout: Some(
+            &device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("access depth readback"),
+                bind_group_layouts: &[Some(&layout)],
+                immediate_size: 0,
+            }),
+        ),
+        module: &module,
+        entry_point: Some("cs_read"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    let out = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("access depth readback out"),
+        size: out_bytes,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: false,
+    });
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("access depth readback"),
-        size: layer_bytes * u64::from(layers),
+        size: out_bytes,
         usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
-    for k in 0..layers {
-        encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d { x: 0, y: 0, z: k },
-                aspect: wgpu::TextureAspect::DepthOnly,
+    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("access depth readback"),
+        layout: &layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&access_texture_view(&texture)),
             },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &readback,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: layer_bytes * u64::from(k),
-                    bytes_per_row: Some(row),
-                    rows_per_image: Some(size),
-                },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: out.as_entire_binding(),
             },
-            wgpu::Extent3d {
-                width: size,
-                height: size,
-                depth_or_array_layers: 1,
-            },
-        );
+        ],
+    });
+    {
+        let mut cpass = encoder.begin_compute_pass(&Default::default());
+        cpass.set_pipeline(&pipeline);
+        cpass.set_bind_group(0, &bind, &[]);
+        cpass.dispatch_workgroups(texels.div_ceil(64) as u32, 1, 1);
     }
+    encoder.copy_buffer_to_buffer(&out, 0, &readback, 0, out_bytes);
     queue.submit([encoder.finish()]);
     let slice = readback.slice(..);
     let (tx, rx) = std::sync::mpsc::channel();
@@ -747,17 +802,9 @@ fn render_depths(maps: &AccessMaps, size: u32) -> Option<(AccessMapsUniform, Vec
         .expect("depth readback mapped");
     let mapped = slice.get_mapped_range().expect("mapped depth readback");
     let all: &[f32] = bytemuck::cast_slice(&mapped);
-    let texels_per_row = (row / 4) as usize;
+    let per_layer = (size * size) as usize;
     let depths = (0..maps.layers.len())
-        .map(|k| {
-            let base = k * texels_per_row * size as usize;
-            (0..size as usize)
-                .flat_map(|y| {
-                    let start = base + y * texels_per_row;
-                    all[start..start + size as usize].iter().copied()
-                })
-                .collect()
-        })
+        .map(|k| all[k * per_layer..(k + 1) * per_layer].to_vec())
         .collect();
     drop(mapped);
     readback.unmap();

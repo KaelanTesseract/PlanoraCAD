@@ -27,7 +27,7 @@ const POLE_TANGENT_RATIO: f32 = 0.0001;
 // `planora_kernel::curvature::APEX_RATIO`).
 const APEX_RATIO: f32 = 0.000001;
 // Grenzwert-Regel an einem entarteten NURBS-Punkt (Pol, Winkeltest), wie
-// `planora_kernel::curvature`: Normale aus den Ableitungen am Pol (`nurbs_limit_normal`),
+// `planora_kernel::curvature`: Normale aus den Ableitungen am Pol (in `nurbs_walk`),
 // Krümmung um LIMIT_STEP des Wegs zur Flächenmitte verschoben (wie `analysis::LIMIT_STEP` und
 // `planora_kernel::curvature::LIMIT_STEP`); scheitert auch das, Netznormale bzw. grau.
 const LIMIT_STEP: f32 = 0.01;
@@ -329,53 +329,51 @@ fn nurbs_eval2(f: GpuFace, uv: vec2<f32>) -> NurbsEval2 {
     return nurbs_eval_order(f, uv, true);
 }
 
-// Punkt relativ zu `origin` und Ableitungen der Fläche bei `uv` (bei NURBS verschobene
-// Parameter). Netzzeilen haben keine Fläche: alles 0.
+// Punkt relativ zu `origin` und Ableitungen einer analytischen Fläche (Ebene, Zylinder, Kegel,
+// Kugel, Torus) bei `uv`. NURBS-Zeilen wertet nur `nurbs_walk` aus, Netzzeilen haben keine
+// Fläche: beide hier alles 0.
+//
+// Warum NURBS nicht hier: Der D3D12-Shaderübersetzer FXC bettet jeden Aufruf ein und gibt jeder
+// eingebetteten `basis_d2` eigene Registerfelder (eine Auswertung rund 300 der 4096 Register je
+// Shader). Mit einer Auswertung je Aufrufstelle (Newton, Normale, Grenzwert-Regel, Krümmung) lag
+// der Analyse-Shader weit darüber, FXC brach ab („compilation aborted unexpectedly“, X4505;
+// CI-Lauf 49165227374). Darum hat `nurbs_walk` genau eine Aufrufstelle von `nurbs_eval_order`
+// und rechnet die Schritte nacheinander in einer Schleife; die Rechnung ist dieselbe.
+// `if`-Ketten statt `switch`: FXC bricht auch bei Schleifen in `switch`-Zweigen ab.
 fn surf_eval(f: GpuFace, uv: vec2<f32>) -> SurfEval {
     var e: SurfEval;
     let u = uv.x;
     let v = uv.y;
-    switch f.kind {
-        case FACE_PLANE: {
-            e.p = f.x.xyz * u + f.y.xyz * v;
-            e.su = f.x.xyz;
-            e.sv = f.y.xyz;
-        }
-        case FACE_CYLINDER: {
-            e.p = radial(f, u) * f.a + f.z.xyz * v;
-            e.su = radial_du(f, u) * f.a;
-            e.sv = f.z.xyz;
-        }
-        case FACE_CONE: {
-            let r = f.a + f.b * v;
-            e.p = radial(f, u) * r + f.z.xyz * v;
-            e.su = radial_du(f, u) * r;
-            e.sv = radial(f, u) * f.b + f.z.xyz;
-        }
-        case FACE_SPHERE: {
-            let ru = radial(f, u);
-            e.p = (ru * cos(v) + f.z.xyz * sin(v)) * f.a;
-            e.su = radial_du(f, u) * (cos(v) * f.a);
-            e.sv = (f.z.xyz * cos(v) - ru * sin(v)) * f.a;
-        }
-        case FACE_TORUS: {
-            let ru = radial(f, u);
-            e.p = ru * (f.a + f.b * cos(v)) + f.z.xyz * (f.b * sin(v));
-            e.su = radial_du(f, u) * (f.a + f.b * cos(v));
-            e.sv = (f.z.xyz * cos(v) - ru * sin(v)) * f.b;
-        }
-        case FACE_NURBS: {
-            e = nurbs_eval(f, uv).e;
-        }
-        default: {}
+    if f.kind == FACE_PLANE {
+        e.p = f.x.xyz * u + f.y.xyz * v;
+        e.su = f.x.xyz;
+        e.sv = f.y.xyz;
+    } else if f.kind == FACE_CYLINDER {
+        e.p = radial(f, u) * f.a + f.z.xyz * v;
+        e.su = radial_du(f, u) * f.a;
+        e.sv = f.z.xyz;
+    } else if f.kind == FACE_CONE {
+        let r = f.a + f.b * v;
+        e.p = radial(f, u) * r + f.z.xyz * v;
+        e.su = radial_du(f, u) * r;
+        e.sv = radial(f, u) * f.b + f.z.xyz;
+    } else if f.kind == FACE_SPHERE {
+        let ru = radial(f, u);
+        e.p = (ru * cos(v) + f.z.xyz * sin(v)) * f.a;
+        e.su = radial_du(f, u) * (cos(v) * f.a);
+        e.sv = (f.z.xyz * cos(v) - ru * sin(v)) * f.a;
+    } else if f.kind == FACE_TORUS {
+        let ru = radial(f, u);
+        e.p = ru * (f.a + f.b * cos(v)) + f.z.xyz * (f.b * sin(v));
+        e.su = radial_du(f, u) * (f.a + f.b * cos(v));
+        e.sv = (f.z.xyz * cos(v) - ru * sin(v)) * f.b;
     }
     return e;
 }
 
-// Ein Newton-Schritt zum nächsten Flächenpunkt von `world`; außerhalb des erweiterten
-// uv-Bereichs oder bei entarteter Ableitung bleibt `uv`.
-fn newton_uv(f: GpuFace, uv: vec2<f32>, world: vec3<f32>) -> vec2<f32> {
-    let e = surf_eval(f, uv);
+// Ein Newton-Schritt ab `uv` zum nächsten Flächenpunkt von `world`, mit der Auswertung `e` bei
+// `uv`; außerhalb des erweiterten uv-Bereichs oder bei entarteter Ableitung bleibt `uv`.
+fn newton_from(f: GpuFace, uv: vec2<f32>, world: vec3<f32>, e: SurfEval) -> vec2<f32> {
     let d = (world - f.origin.xyz) - e.p;
     let a = dot(e.su, e.su);
     let b = dot(e.su, e.sv);
@@ -390,6 +388,11 @@ fn newton_uv(f: GpuFace, uv: vec2<f32>, world: vec3<f32>) -> vec2<f32> {
         return uv;
     }
     return next;
+}
+
+// Ein Newton-Schritt einer analytischen Fläche (`surf_eval`).
+fn newton_uv(f: GpuFace, uv: vec2<f32>, world: vec3<f32>) -> vec2<f32> {
+    return newton_from(f, uv, world, surf_eval(f, uv));
 }
 
 // Welche Tangente am entarteten Punkt zusammenfällt (wie `collapsed_u` in
@@ -424,11 +427,10 @@ fn limit_uv(f: GpuFace, uv: vec2<f32>, collapsed: u32) -> vec2<f32> {
     return shifted;
 }
 
-// Natürliche Einheitsnormale einer NURBS-Zeile bei `uv` als (n, 1); (0, 0, 0, 0) an einem
-// entarteten Punkt. Pol: eine Tangente im Rundungsrauschen (f32 rauscht dort in beliebiger
-// Richtung, der Winkeltest allein fängt das nicht).
-fn nurbs_normal_at(f: GpuFace, uv: vec2<f32>) -> vec4<f32> {
-    let ne = nurbs_eval(f, uv);
+// Natürliche Einheitsnormale einer NURBS-Zeile aus ihrer Auswertung `ne` als (n, 1);
+// (0, 0, 0, 0) an einem entarteten Punkt. Pol: eine Tangente im Rundungsrauschen (f32 rauscht
+// dort in beliebiger Richtung, der Winkeltest allein fängt das nicht).
+fn nurbs_normal_from(ne: NurbsEval) -> vec4<f32> {
     let e = ne.e;
     let reach = min(length(e.su) * ne.width.x, length(e.sv) * ne.width.y);
     if !(reach >= POLE_TANGENT_RATIO * ne.scale) {
@@ -442,10 +444,9 @@ fn nurbs_normal_at(f: GpuFace, uv: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(c / len, 1.0);
 }
 
-// Normale `±(S_uv × S_v)` (bzw. `±(S_u × S_uv)`) einer Ecke der Pollinie, Vorzeichen zur
-// Flächenmitte; (0, 0, 0) ohne Richtung.
-fn pole_line_normal(f: GpuFace, uv: vec2<f32>, collapsed: u32) -> vec3<f32> {
-    let ne = nurbs_eval2(f, uv);
+// Normale `±(S_uv × S_v)` (bzw. `±(S_u × S_uv)`) einer Ecke `uv` der Pollinie aus der Auswertung
+// `ne` bei `uv`, Vorzeichen zur Flächenmitte; (0, 0, 0) ohne Richtung.
+fn pole_line_from(f: GpuFace, uv: vec2<f32>, collapsed: u32, ne: NurbsEval2) -> vec3<f32> {
     let center = 0.5 * (f.uv_min + f.uv_max);
     var c: vec3<f32>;
     if collapsed == 1u {
@@ -460,78 +461,221 @@ fn pole_line_normal(f: GpuFace, uv: vec2<f32>, collapsed: u32) -> vec3<f32> {
     return c / len;
 }
 
-// Grenz-Normale einer NURBS-Zeile am entarteten Punkt `uv` als (n, 1), sonst (0, 0, 0, 0). Fällt
-// `S_u` zusammen (Pol bei festem v), ist `S_u(u, v + t) ≈ t · S_uv`, die Normale also
-// `±(S_uv × S_v)` mit dem Vorzeichen der Richtung zur Flächenmitte (entsprechend für `S_v`);
-// dieselbe Regel wie `planora_kernel::curvature::limit_normal`. Wie dort muss sie längs der
-// Pollinie übereinstimmen: geprüft am eigenen Parameter und um die halbe Spanne versetzt (die CPU
-// prüft einen Ring aus 8 Punkten); weichen beide um mehr als LIMIT_NORMAL_SPREAD ab
-// (Spitze eines NURBS-Kegels), gibt es keinen Grenzwert. Ohne zusammengefallene Tangente
-// (parallele Tangenten): Normale an `limit_uv`.
-fn nurbs_limit_normal(f: GpuFace, uv: vec2<f32>) -> vec4<f32> {
-    let collapsed = nurbs_collapsed(nurbs_eval(f, uv));
-    if collapsed == 0u {
-        return nurbs_normal_at(f, limit_uv(f, uv, 0u));
-    }
-    // Zweiter Punkt der Pollinie: halbe Spanne weiter, in den uv-Bereich gefaltet.
+// Zweiter Punkt der Pollinie zu `uv`: halbe Spanne weiter in der nicht entarteten Richtung, in
+// den uv-Bereich gefaltet.
+fn pole_other(f: GpuFace, uv: vec2<f32>, collapsed: u32) -> vec2<f32> {
     let k = select(1u, 0u, collapsed == 1u);
     let lo = f.uv_min[k];
     let span = f.uv_max[k] - lo;
     var other = uv;
     if span > 0.0 {
-        other[k] = lo + fract((uv[k] - lo) / span + 0.5) * span;
+        // Komponente über `select` statt `other[k] = …`: FXC kann einen Vektor nicht mit
+        // laufzeitabhängigem Index beschreiben (X3500, „not natively addressable“).
+        let moved = lo + fract((uv[k] - lo) / span + 0.5) * span;
+        other = select(vec2<f32>(uv.x, moved), vec2<f32>(moved, uv.y), k == 0u);
     }
-    let n1 = pole_line_normal(f, uv, collapsed);
-    let n2 = pole_line_normal(f, other, collapsed);
-    let agree = length(cross(n1, n2)) <= LIMIT_NORMAL_SPREAD && dot(n1, n2) > 0.0;
-    if !agree {
-        return vec4<f32>(0.0);
-    }
-    return vec4<f32>(n1, 1.0);
+    return other;
 }
 
-// Natürliche Einheitsnormale der Zeile `f` bei `uv` mal `sign`; Rückfall bei Netzzeilen,
-// entarteten oder nicht endlichen Normalen.
-fn normal_of(f: GpuFace, uv: vec2<f32>, fallback: vec3<f32>) -> vec3<f32> {
+// Krümmung einer NURBS-Zeile aus ihrer Auswertung `ne` (mit zweiten Ableitungen); Pol- und
+// Winkeltest wie `nurbs_normal_from`, dann ungültig.
+fn nurbs_curvature_from(f: GpuFace, ne: NurbsEval2) -> CurvEval {
+    let e = ne.n.e;
+    let reach = min(length(e.su) * ne.n.width.x, length(e.sv) * ne.n.width.y);
+    if !(reach >= POLE_TANGENT_RATIO * ne.n.scale) {
+        return curv_invalid();
+    }
+    let c = cross(e.su, e.sv);
+    let len = length(c);
+    if !(len > DEGENERATE_SIN * length(e.su) * length(e.sv)) {
+        return curv_invalid();
+    }
+    let n = c / len;
+    let fe = dot(e.su, e.su);
+    let ff = dot(e.su, e.sv);
+    let fg = dot(e.sv, e.sv);
+    let fl = -dot(ne.suu, n);
+    let fm = -dot(ne.suv, n);
+    let fn2 = -dot(ne.svv, n);
+    // EG − F² = |S_u × S_v|², so ohne Auslöschung in f32.
+    let det = len * len;
+    let a11 = (fl * fg - fm * ff) / det;
+    let a12 = (fm * fg - fn2 * ff) / det;
+    let a21 = (fm * fe - fl * ff) / det;
+    let a22 = (fn2 * fe - fm * ff) / det;
+    let h = 0.5 * (a11 + a22);
+    let half_diff = 0.5 * (a11 - a22);
+    let s = sqrt(max(half_diff * half_diff + a12 * a21, 0.0));
+    return curv_result(h + s, h - s, f.sign);
+}
+
+// Ergebnis von `nurbs_walk`: Normale als (n, 1) bzw. (0, 0, 0, 0), oder die Krümmung.
+struct NurbsWalk {
+    normal: vec4<f32>,
+    curv: CurvEval,
+}
+
+// Schritte von `nurbs_walk`; jeder wertet die Zeile genau einmal aus.
+const WALK_NEWTON: u32 = 0u;
+const WALK_POINT: u32 = 1u;
+const WALK_LIMIT: u32 = 2u;
+const WALK_POLE_1: u32 = 3u;
+const WALK_POLE_2: u32 = 4u;
+const WALK_CURV_LIMIT: u32 = 5u;
+
+// Normale (`curvature == false`) bzw. Krümmung einer NURBS-Zeile: erst `steps` Newton-Schritte
+// ab `uv` zum Flächenpunkt nächst `world` (Schutzregeln von `newton_from`), dann am Punkt `t`:
+//
+// - Normale: die natürliche Normale bei `t`; ist der Punkt entartet, die Grenz-Normale. Fällt
+//   `S_u` zusammen (Pol bei festem v), ist `S_u(u, v + t) ≈ t · S_uv`, die Normale also
+//   `±(S_uv × S_v)` mit dem Vorzeichen der Richtung zur Flächenmitte (entsprechend für `S_v`);
+//   dieselbe Regel wie `planora_kernel::curvature::limit_normal`. Wie dort muss sie längs der
+//   Pollinie übereinstimmen: geprüft bei `t` und um die halbe Spanne versetzt (`pole_other`; die
+//   CPU prüft einen Ring aus 8 Punkten); weichen beide um mehr als LIMIT_NORMAL_SPREAD ab
+//   (Spitze eines NURBS-Kegels), gibt es keinen Grenzwert. Ohne zusammengefallene Tangente
+//   (parallele Tangenten): Normale an `limit_uv`.
+// - Krümmung: die Krümmung bei `t`; ist der Punkt entartet, nur wenn es eine Grenz-Normale gibt
+//   (an einer Spitze bleibt sie ungültig, wie im Kernel), die Krümmung an `limit_uv`.
+//
+// Eine Schleife mit genau einer Auswertung (`nurbs_eval_order`) je Durchlauf, siehe `surf_eval`.
+// Die erste Ordnung einer Auswertung mit zweiten Ableitungen ist dieselbe Rechnung wie ohne.
+fn nurbs_walk(f: GpuFace, uv: vec2<f32>, world: vec3<f32>, steps: u32, curvature: bool) -> NurbsWalk {
+    var out: NurbsWalk;
+    out.normal = vec4<f32>(0.0);
+    out.curv = curv_invalid();
+    var stage = WALK_POINT;
+    if steps > 0u {
+        stage = WALK_NEWTON;
+    }
+    var done_steps = 0u;
+    var t = uv;
+    var collapsed = 0u;
+    var other = uv;
+    var n1 = vec3<f32>(0.0);
+    loop {
+        var at = t;
+        var second = false;
+        if stage == WALK_POINT {
+            second = curvature;
+        } else if stage == WALK_LIMIT {
+            at = limit_uv(f, t, 0u);
+        } else if stage == WALK_POLE_1 {
+            second = true;
+        } else if stage == WALK_POLE_2 {
+            at = other;
+            second = true;
+        } else if stage == WALK_CURV_LIMIT {
+            at = limit_uv(f, t, collapsed);
+            second = true;
+        }
+        let ne = nurbs_eval_order(f, at, second);
+        if stage == WALK_NEWTON {
+            t = newton_from(f, t, world, ne.n.e);
+            done_steps += 1u;
+            if done_steps >= steps {
+                stage = WALK_POINT;
+            }
+            continue;
+        }
+        if stage == WALK_POINT {
+            if curvature {
+                let c = nurbs_curvature_from(f, ne);
+                if c.valid {
+                    out.curv = c;
+                    break;
+                }
+            } else {
+                let r = nurbs_normal_from(ne.n);
+                if r.w >= 0.5 {
+                    out.normal = r;
+                    break;
+                }
+            }
+            // Entartet: Grenzwert-Regel.
+            collapsed = nurbs_collapsed(ne.n);
+            if collapsed == 0u {
+                stage = WALK_LIMIT;
+            } else {
+                other = pole_other(f, t, collapsed);
+                stage = WALK_POLE_1;
+            }
+            continue;
+        }
+        if stage == WALK_LIMIT {
+            let r = nurbs_normal_from(ne.n);
+            if !curvature {
+                out.normal = r;
+                break;
+            }
+            if r.w < 0.5 {
+                break;
+            }
+            stage = WALK_CURV_LIMIT;
+            continue;
+        }
+        if stage == WALK_POLE_1 {
+            n1 = pole_line_from(f, t, collapsed, ne);
+            stage = WALK_POLE_2;
+            continue;
+        }
+        if stage == WALK_POLE_2 {
+            let n2 = pole_line_from(f, other, collapsed, ne);
+            let agree = length(cross(n1, n2)) <= LIMIT_NORMAL_SPREAD && dot(n1, n2) > 0.0;
+            if !agree {
+                break;
+            }
+            if !curvature {
+                out.normal = vec4<f32>(n1, 1.0);
+                break;
+            }
+            stage = WALK_CURV_LIMIT;
+            continue;
+        }
+        // WALK_CURV_LIMIT
+        out.curv = nurbs_curvature_from(f, ne);
+        break;
+    }
+    return out;
+}
+
+// Natürliche Einheitsnormale der Zeile `f` mal `sign`, nach `steps` Newton-Schritten ab `uv` zum
+// Flächenpunkt nächst `world` (nur NURBS; analytische Flächen bekommen sie vorher über
+// `newton_steps`); Rückfall bei Netzzeilen, entarteten oder nicht endlichen Normalen.
+fn normal_after(f: GpuFace, uv: vec2<f32>, world: vec3<f32>, steps: u32, fallback: vec3<f32>) -> vec3<f32> {
     let u = uv.x;
     let v = uv.y;
     var n: vec3<f32>;
-    switch f.kind {
-        case FACE_PLANE: {
-            n = f.z.xyz;
-        }
-        case FACE_CYLINDER: {
-            n = radial(f, u);
-        }
-        case FACE_CONE: {
-            n = (radial(f, u) - f.z.xyz * f.b) / sqrt(1.0 + f.b * f.b);
-        }
-        case FACE_SPHERE, FACE_TORUS: {
-            n = radial(f, u) * cos(v) + f.z.xyz * sin(v);
-        }
-        case FACE_NURBS: {
-            if f.nurbs_dims.x > MAX_GPU_DEGREE || f.nurbs_dims.y > MAX_GPU_DEGREE {
-                return normalize(fallback);
-            }
-            // Entartet: Grenzwert-Regel, erst dann Netznormale.
-            var r = nurbs_normal_at(f, uv);
-            if r.w < 0.5 {
-                r = nurbs_limit_normal(f, uv);
-            }
-            if r.w < 0.5 {
-                return normalize(fallback);
-            }
-            n = r.xyz;
-        }
-        default: {
+    if f.kind == FACE_PLANE {
+        n = f.z.xyz;
+    } else if f.kind == FACE_CYLINDER {
+        n = radial(f, u);
+    } else if f.kind == FACE_CONE {
+        n = (radial(f, u) - f.z.xyz * f.b) / sqrt(1.0 + f.b * f.b);
+    } else if f.kind == FACE_SPHERE || f.kind == FACE_TORUS {
+        n = radial(f, u) * cos(v) + f.z.xyz * sin(v);
+    } else if f.kind == FACE_NURBS {
+        if f.nurbs_dims.x > MAX_GPU_DEGREE || f.nurbs_dims.y > MAX_GPU_DEGREE {
             return normalize(fallback);
         }
+        // Entartet: Grenzwert-Regel, erst dann Netznormale.
+        let r = nurbs_walk(f, uv, world, steps, false).normal;
+        if r.w < 0.5 {
+            return normalize(fallback);
+        }
+        n = r.xyz;
+    } else {
+        return normalize(fallback);
     }
     n = normalize(n);
     if !finite3(n) {
         return normalize(fallback);
     }
     return n * f.sign;
+}
+
+// Natürliche Einheitsnormale der Zeile `f` bei `uv` mal `sign` (ohne Newton-Schritt).
+fn normal_of(f: GpuFace, uv: vec2<f32>, fallback: vec3<f32>) -> vec3<f32> {
+    return normal_after(f, uv, vec3<f32>(0.0), 0u, fallback);
 }
 
 // Normale der Fläche `face` bei `uv` (ohne Newton-Schritt), mal `sign`, ohne Drehung zum
@@ -543,8 +687,9 @@ fn face_normal_raw(face: u32, uv: vec2<f32>, fallback: vec3<f32>) -> vec3<f32> {
     return normal_of(faces[face], uv, fallback);
 }
 
-// NEWTON_STEPS Newton-Schritte ab `uv` zum Flächenpunkt nächst `world`, jeder mit den
-// Schutzregeln von `newton_uv` (Normale und Krümmung nutzen dieselbe Schleife).
+// NEWTON_STEPS Newton-Schritte einer analytischen Fläche ab `uv` zum Flächenpunkt nächst
+// `world`, jeder mit den Schutzregeln von `newton_from` (NURBS: dieselbe Schleife in
+// `nurbs_walk`).
 fn newton_steps(f: GpuFace, uv: vec2<f32>, world: vec3<f32>) -> vec2<f32> {
     var t = uv;
     for (var i = 0u; i < NEWTON_STEPS; i++) {
@@ -553,17 +698,29 @@ fn newton_steps(f: GpuFace, uv: vec2<f32>, world: vec3<f32>) -> vec2<f32> {
     return t;
 }
 
-// Normale der Fläche `face` am Flächenpunkt nächst `world`: `newton_steps` ab dem
+// Ausgangspunkt der Auswertung bei `face_normal` und `face_curvature`: analytische Flächen nach
+// `newton_steps`, NURBS unverändert (ihre Schritte rechnet `nurbs_walk`), Ebenen und Netzzeilen
+// ohne Newton.
+fn newton_start(f: GpuFace, uv: vec2<f32>, world: vec3<f32>) -> vec2<f32> {
+    if f.kind == FACE_PLANE || f.kind >= FACE_NURBS {
+        return uv;
+    }
+    return newton_steps(f, uv, world);
+}
+
+// Newton-Schritte, die `nurbs_walk` selbst rechnet: NEWTON_STEPS bei NURBS, sonst keine.
+fn walk_steps(f: GpuFace) -> u32 {
+    return select(0u, NEWTON_STEPS, f.kind == FACE_NURBS);
+}
+
+// Normale der Fläche `face` am Flächenpunkt nächst `world`: NEWTON_STEPS Newton-Schritte ab dem
 // interpolierten `uv`, dann wie `face_normal_raw`. Ebenen und Netzzeilen ohne Newton.
 fn face_normal(face: u32, uv: vec2<f32>, world: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
     if face >= arrayLength(&faces) {
         return normalize(fallback);
     }
     let f = faces[face];
-    if f.kind == FACE_PLANE || f.kind > FACE_NURBS {
-        return normal_of(f, uv, fallback);
-    }
-    return normal_of(f, newton_steps(f, uv, world), fallback);
+    return normal_after(f, newton_start(f, uv, world), world, walk_steps(f), fallback);
 }
 
 // Krümmung (Krümmung Task 5): Formeln wie `planora_kernel::curvature` (Festlegungen des Plans).
@@ -599,99 +756,56 @@ fn wrap_angle(a: f32) -> f32 {
     return a - SURFACE_TAU * round(a / SURFACE_TAU);
 }
 
-// Krümmung der Zeile `f` bei `uv` (bei NURBS verschobene Parameter), bezogen auf die nach außen
-// zeigende Normale. Analytisch geschlossen; NURBS aus dem Formoperator I⁻¹·II (Eigenwerte wie im
-// Kernel, nicht über H² − K: das löscht sich an Nabelpunkten in f32 zu stark aus). Pol- und
-// Winkeltest wie `normal_of`, dort die Grenzwert-Regel (`limit_uv`); Kegelspitze wie
-// `APEX_RATIO`, Torus auf der Achse wie `DEGENERATE_SIN`. Netzkörper-Zeilen
+// Krümmung der Zeile `f`, bezogen auf die nach außen zeigende Normale, nach `steps`
+// Newton-Schritten ab `uv` (nur NURBS, wie `normal_after`). Analytisch geschlossen; NURBS aus
+// dem Formoperator I⁻¹·II (Eigenwerte wie im Kernel, nicht über H² − K: das löscht sich an
+// Nabelpunkten in f32 zu stark aus), Pol- und Winkeltest und Grenzwert-Regel in `nurbs_walk`;
+// Kegelspitze wie `APEX_RATIO`, Torus auf der Achse wie `DEGENERATE_SIN`. Netzkörper-Zeilen
 // (`a = MESH_VERTEX_CURVATURE`) lesen die interpolierten Eckenwerte aus `uv` (wie das
 // Ersatzmodul); andere Netzzeilen (Rückfall über Grenzen) sind ungültig.
-fn curvature_of(f: GpuFace, uv: vec2<f32>) -> CurvEval {
-    switch f.kind {
-        case FACE_PLANE: {
-            return curv_result(0.0, 0.0, f.sign);
-        }
-        case FACE_CYLINDER: {
-            return curv_result(1.0 / f.a, 0.0, f.sign);
-        }
-        case FACE_CONE: {
-            let rho = f.a + f.b * uv.y;
-            if !(abs(rho) > APEX_RATIO * max(abs(f.a), 1.0)) {
-                return curv_invalid();
-            }
-            return curv_result(1.0 / (rho * sqrt(1.0 + f.b * f.b)), 0.0, f.sign);
-        }
-        case FACE_SPHERE: {
-            return curv_result(1.0 / f.a, 1.0 / f.a, f.sign);
-        }
-        case FACE_TORUS: {
-            let c = cos(wrap_angle(uv.y));
-            let w = f.a + f.b * c;
-            // Spindel-/Horntorus auf der Achse: entartet wie die Kegelspitze (wie
-            // `planora_kernel::curvature::torus_on_axis`).
-            if !(abs(w) > DEGENERATE_SIN * (abs(f.a) + abs(f.b))) {
-                return curv_invalid();
-            }
-            return curv_result(1.0 / f.b, c / w, f.sign);
-        }
-        case FACE_NURBS: {
-            if f.nurbs_dims.x > MAX_GPU_DEGREE || f.nurbs_dims.y > MAX_GPU_DEGREE {
-                return curv_invalid();
-            }
-            // Entartet: Grenzwert-Regel wie in `normal_of`, nur wenn es eine Grenz-Normale gibt
-            // (an einer Spitze bleibt die Krümmung ungültig, wie im Kernel).
-            let c = nurbs_curvature_at(f, uv);
-            if c.valid {
-                return c;
-            }
-            if nurbs_limit_normal(f, uv).w < 0.5 {
-                return curv_invalid();
-            }
-            return nurbs_curvature_at(f, limit_uv(f, uv, nurbs_collapsed(nurbs_eval(f, uv))));
-        }
-        case FACE_MESH: {
-            if f.a == MESH_VERTEX_CURVATURE {
-                return vertex_curvature(uv);
-            }
-            return curv_invalid();
-        }
-        default: {
-            return curv_invalid();
-        }
+fn curvature_after(f: GpuFace, uv: vec2<f32>, world: vec3<f32>, steps: u32) -> CurvEval {
+    // `if`-Kette statt `switch` (siehe `surf_eval`).
+    if f.kind == FACE_PLANE {
+        return curv_result(0.0, 0.0, f.sign);
     }
+    if f.kind == FACE_CYLINDER {
+        return curv_result(1.0 / f.a, 0.0, f.sign);
+    }
+    if f.kind == FACE_CONE {
+        let rho = f.a + f.b * uv.y;
+        if !(abs(rho) > APEX_RATIO * max(abs(f.a), 1.0)) {
+            return curv_invalid();
+        }
+        return curv_result(1.0 / (rho * sqrt(1.0 + f.b * f.b)), 0.0, f.sign);
+    }
+    if f.kind == FACE_SPHERE {
+        return curv_result(1.0 / f.a, 1.0 / f.a, f.sign);
+    }
+    if f.kind == FACE_TORUS {
+        let c = cos(wrap_angle(uv.y));
+        let w = f.a + f.b * c;
+        // Spindel-/Horntorus auf der Achse: entartet wie die Kegelspitze (wie
+        // `planora_kernel::curvature::torus_on_axis`).
+        if !(abs(w) > DEGENERATE_SIN * (abs(f.a) + abs(f.b))) {
+            return curv_invalid();
+        }
+        return curv_result(1.0 / f.b, c / w, f.sign);
+    }
+    if f.kind == FACE_NURBS {
+        if f.nurbs_dims.x > MAX_GPU_DEGREE || f.nurbs_dims.y > MAX_GPU_DEGREE {
+            return curv_invalid();
+        }
+        return nurbs_walk(f, uv, world, steps, true).curv;
+    }
+    if f.kind == FACE_MESH && f.a == MESH_VERTEX_CURVATURE {
+        return vertex_curvature(uv);
+    }
+    return curv_invalid();
 }
 
-// Krümmung einer NURBS-Zeile bei `uv` (Pol- und Winkeltest wie `nurbs_normal_at`, dann
-// ungültig).
-fn nurbs_curvature_at(f: GpuFace, uv: vec2<f32>) -> CurvEval {
-    let ne = nurbs_eval2(f, uv);
-    let e = ne.n.e;
-    let reach = min(length(e.su) * ne.n.width.x, length(e.sv) * ne.n.width.y);
-    if !(reach >= POLE_TANGENT_RATIO * ne.n.scale) {
-        return curv_invalid();
-    }
-    let c = cross(e.su, e.sv);
-    let len = length(c);
-    if !(len > DEGENERATE_SIN * length(e.su) * length(e.sv)) {
-        return curv_invalid();
-    }
-    let n = c / len;
-    let fe = dot(e.su, e.su);
-    let ff = dot(e.su, e.sv);
-    let fg = dot(e.sv, e.sv);
-    let fl = -dot(ne.suu, n);
-    let fm = -dot(ne.suv, n);
-    let fn2 = -dot(ne.svv, n);
-    // EG − F² = |S_u × S_v|², so ohne Auslöschung in f32.
-    let det = len * len;
-    let a11 = (fl * fg - fm * ff) / det;
-    let a12 = (fm * fg - fn2 * ff) / det;
-    let a21 = (fm * fe - fl * ff) / det;
-    let a22 = (fn2 * fe - fm * ff) / det;
-    let h = 0.5 * (a11 + a22);
-    let half_diff = 0.5 * (a11 - a22);
-    let s = sqrt(max(half_diff * half_diff + a12 * a21, 0.0));
-    return curv_result(h + s, h - s, f.sign);
+// Krümmung der Zeile `f` bei `uv` (bei NURBS verschobene Parameter, ohne Newton-Schritt).
+fn curvature_of(f: GpuFace, uv: vec2<f32>) -> CurvEval {
+    return curvature_after(f, uv, vec3<f32>(0.0), 0u);
 }
 
 // Krümmung der Fläche `face` bei `uv` (ohne Newton-Schritt); Index außerhalb der Tabelle ist
@@ -703,17 +817,14 @@ fn face_curvature_raw(face: u32, uv: vec2<f32>) -> CurvEval {
     return curvature_of(faces[face], uv);
 }
 
-// Krümmung der Fläche `face` am Flächenpunkt nächst `world`: `newton_steps` ab dem
-// interpolierten `uv`, dann wie `face_curvature_raw`. Ebenen und Netzzeilen ohne Newton.
+// Krümmung der Fläche `face` am Flächenpunkt nächst `world`: NEWTON_STEPS Newton-Schritte ab
+// dem interpolierten `uv`, dann wie `face_curvature_raw`. Ebenen und Netzzeilen ohne Newton.
 fn face_curvature(face: u32, uv: vec2<f32>, world: vec3<f32>) -> CurvEval {
     if face >= arrayLength(&faces) {
         return curv_invalid();
     }
     let f = faces[face];
-    if f.kind == FACE_PLANE || f.kind > FACE_NURBS {
-        return curvature_of(f, uv);
-    }
-    return curvature_of(f, newton_steps(f, uv, world));
+    return curvature_after(f, newton_start(f, uv, world), world, walk_steps(f));
 }
 
 // Analyse-Eckpunkt: der exakte Weg nimmt Netznormale und Flächenparameter unverändert (der

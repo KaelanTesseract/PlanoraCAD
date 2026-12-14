@@ -40,9 +40,37 @@ pub fn gpu_lock() -> std::sync::MutexGuard<'static, ()> {
     GPU_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Instanz und Adapter wie egui-wgpu 0.37 beim Programmstart: Backends, Flags und
+/// DX12-Compiler aus der Umgebung (`WGPU_BACKEND`, `WGPU_DX12_COMPILER`, …), sonst
+/// Vulkan/DX12/Metal und GL, und die leistungsstarke Grafik (`WGPU_POWER_PREF` ändert das).
+/// So prüfen die Tests das Backend und die Karte, die auch das Programm nähme, und CI bzw. ein
+/// Entwickler kann sie fest wählen. Nur für Tests (das Programm wertet sie nicht aus):
+/// `WGPU_ADAPTER_NAME` wählt einen bestimmten Adapter, `WGPU_FORCE_FALLBACK_ADAPTER=1` den
+/// Software-Adapter (unter DX12: WARP).
 fn open_gpu() -> Option<Gpu> {
-    let instance = wgpu::Instance::default();
-    let adapter = match pollster::block_on(instance.request_adapter(&Default::default())) {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::from_env()
+            .unwrap_or(wgpu::Backends::PRIMARY | wgpu::Backends::GL),
+        flags: wgpu::InstanceFlags::from_build_config().with_env(),
+        backend_options: wgpu::BackendOptions::from_env_or_default(),
+        memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
+        display: None,
+    });
+    let fallback = std::env::var("WGPU_FORCE_FALLBACK_ADAPTER").as_deref() == Ok("1");
+    let chosen =
+        match pollster::block_on(wgpu::util::initialize_adapter_from_env(&instance, None)) {
+            Ok(named) if !fallback => Ok(named),
+            _ => pollster::block_on(
+                instance.request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::from_env()
+                        .unwrap_or(wgpu::PowerPreference::HighPerformance),
+                    force_fallback_adapter: fallback,
+                    compatible_surface: None,
+                    ..Default::default()
+                }),
+            ),
+        };
+    let adapter = match chosen {
         Ok(adapter) => adapter,
         Err(_) => {
             if std::env::var("PLANORA_NO_GPU").as_deref() == Ok("1") {
