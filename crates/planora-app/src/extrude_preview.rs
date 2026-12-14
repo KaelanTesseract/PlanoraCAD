@@ -140,6 +140,8 @@ impl ExtrudePreview {
         self.wanted = None;
         self.key = None;
         self.shown = Shown::default();
+        self.run_op = None;
+        self.op = None;
         self.error = None;
     }
 

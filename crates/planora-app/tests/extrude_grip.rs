@@ -743,3 +743,68 @@ fn tool_color_follows_the_result_not_the_new_request() {
     let o = pv.overlay(true, eye);
     assert!(o.triangles.iter().any(|v| v.color[..3] == red[..3]));
 }
+
+#[test]
+fn replaced_body_is_not_drawn_but_its_selected_face_is() {
+    let mut s = AppState::new();
+    let q = quader(&mut s, DVec3::ZERO);
+    let face = top_face(&s, q);
+    let sk = rect_sketch(
+        &mut s,
+        SketchPlane::OnFace(face),
+        DVec2::new(2.0, 2.0),
+        DVec2::new(8.0, 8.0),
+    );
+    let mut f = ExtrudeForm::new_create(&s, sk, None);
+    f.set_text(FieldKey::Hoehe, "-3");
+    f.publish_grip(&mut s);
+    let mut pv = ExtrudePreview::new();
+    pv.request(&s, f.spec(&s).unwrap(), None);
+    pv.settle(&s);
+    assert!(pv.error().is_none());
+    let (top, side) = {
+        let solid = &s.bodies[0].solid;
+        let ids: Vec<_> = solid
+            .faces
+            .iter()
+            .map(|(id, _)| (id, planora_sketch::plane_of_face(solid, id).unwrap().z))
+            .collect();
+        (
+            ids.iter().find(|(_, z)| z.dot(DVec3::Z) > 0.999).unwrap().0,
+            ids.iter().find(|(_, z)| z.dot(DVec3::X) > 0.999).unwrap().0,
+        )
+    };
+    let full = s.bodies[0].mesh.indices.len();
+    s.extrude_preview = Some(pv);
+    // Nichts gewählt: der ersetzte Körper ist nicht in der Szene.
+    s.rebuild_scene();
+    assert!(s.scene.bodies.is_empty(), "Original nicht gezeichnet");
+    // Gewählte Profilfläche: nur sie bleibt als Hervorhebung.
+    s.selection = Some(planora_render::Pick::Face(planora_render::FaceRef {
+        body: 0,
+        face: top,
+    }));
+    s.rebuild_scene();
+    assert_eq!(s.scene.bodies.len(), 1);
+    let one = s.scene.bodies[0].index_count as usize;
+    assert!(one > 0 && one < full, "{one} von {full}");
+    // Hover über einer anderen Fläche ändert nur die Hervorhebung, nie den Körper.
+    s.hover = Some(planora_render::Pick::Face(planora_render::FaceRef {
+        body: 0,
+        face: side,
+    }));
+    s.rebuild_scene();
+    assert_eq!(s.scene.bodies.len(), 1);
+    assert!(
+        (s.scene.bodies[0].index_count as usize) < full,
+        "nicht der ganze Körper"
+    );
+    s.hover = None;
+    s.selection = None;
+    s.rebuild_scene();
+    assert!(s.scene.bodies.is_empty());
+    // Ohne Vorschau ist er wieder ganz da.
+    ExtrudeForm::finish(&mut s);
+    s.rebuild_scene();
+    assert_eq!(s.scene.bodies[0].index_count as usize, full);
+}

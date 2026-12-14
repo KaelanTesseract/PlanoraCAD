@@ -3472,25 +3472,30 @@ impl AppState {
         // tragen aber kein Netz bei.
         let empty = Mesh::default();
         let (highlight, marked) = self.scene_marks();
-        // Ein von der Vorschau ersetzter Körper wird nicht gezeichnet, außer er trägt eine
-        // gewählte oder hervorgehobene Fläche bzw. Kante (sie bliebe sonst unsichtbar).
-        let marked_bodies: Vec<usize> = [highlight.hover, highlight.selected]
+        // Ein von der Vorschau ersetzter Körper wird nicht gezeichnet; nur seine gewählten,
+        // überfahrenen und markierten Flächen und Kanten bleiben als Hervorhebung stehen.
+        let picks: Vec<Pick> = [highlight.hover, highlight.selected]
             .into_iter()
             .flatten()
             .chain(marked.iter().copied())
-            .filter_map(pick_body)
+            .collect();
+        let only: Vec<Option<Mesh>> = self
+            .bodies
+            .iter()
+            .enumerate()
+            .map(|(j, b)| {
+                (!self.is_body_hidden(j) && self.preview_hides(j))
+                    .then(|| highlight_only(&b.mesh, j, &picks))
+            })
             .collect();
         let meshes: Vec<&Mesh> = self
             .bodies
             .iter()
             .enumerate()
-            .map(|(j, b)| {
-                if self.is_body_hidden(j) || (self.preview_hides(j) && !marked_bodies.contains(&j))
-                {
-                    &empty
-                } else {
-                    &b.mesh
-                }
+            .map(|(j, b)| match (&only[j], self.is_body_hidden(j)) {
+                (_, true) => &empty,
+                (Some(m), false) => m,
+                (None, false) => &b.mesh,
             })
             .collect();
         self.scene_body_marks = self.body_mark_key();
@@ -4198,6 +4203,35 @@ fn pick_body(p: Pick) -> Option<usize> {
         | Pick::Vertex { body, .. } => Some(body),
         Pick::Plane(_) | Pick::SketchCurve { .. } | Pick::SketchPoint { .. } => None,
     }
+}
+
+/// Vom Netz des Körpers `body` nur die Flächen und Kanten, die `picks` nennen (die Hervorhebung
+/// eines von der Vorschau ersetzten Körpers).
+fn highlight_only(mesh: &Mesh, body: usize, picks: &[Pick]) -> Mesh {
+    let faces = |f| picks.contains(&Pick::Face(FaceRef { body, face: f }));
+    let edges = |e| picks.contains(&Pick::Edge(EdgeRef { body, edge: e }));
+    let mut out = Mesh {
+        positions: mesh.positions.clone(),
+        normals: mesh.normals.clone(),
+        uvs: mesh.uvs.clone(),
+        ..Mesh::default()
+    };
+    for r in mesh.face_ranges.iter().filter(|r| faces(r.face)) {
+        let (a, n) = (r.first_index as usize, r.index_count as usize);
+        out.face_ranges.push(planora_mesh::FaceRange {
+            face: r.face,
+            first_index: out.indices.len() as u32,
+            index_count: r.index_count,
+        });
+        out.indices.extend_from_slice(&mesh.indices[a..a + n]);
+    }
+    out.edge_lines = mesh
+        .edge_lines
+        .iter()
+        .filter(|l| edges(l.edge))
+        .cloned()
+        .collect();
+    out
 }
 
 fn to_vec3(v: DVec3) -> Vec3 {
