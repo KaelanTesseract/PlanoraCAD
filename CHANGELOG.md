@@ -2,12 +2,6 @@
 
 Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht oben.
 
-## Unveröffentlicht
-
-### Behoben
-
-- Zusatzmodule: Der Reiter „Installiert“ zeigt die Beschreibung eines Plug-ins aus dem Katalog in der Sprache der Oberfläche (bisher immer den einen Text aus `plugin.toml`, etwa Deutsch bei englischer Oberfläche). Ohne Katalogeintrag und für Entwicklungsordner bleibt der Text aus `plugin.toml`.
-
 ## 0.0.2-dev.7
 
 ### Neu
