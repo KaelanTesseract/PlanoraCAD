@@ -52,8 +52,10 @@ pub enum FieldKey {
     Verjuengung,
     /// Versatz des Starts der Extrusion (mm).
     StartVersatz,
-    /// Versatz am Ziel „Auf Objekt“ (mm).
+    /// Versatz am Ziel „Auf Objekt“ der Seite 1 (mm).
     ZielVersatz,
+    /// Versatz am Ziel „Auf Objekt“ der Seite 2 (mm).
+    ZielVersatz2,
     /// Wandstärke der dünnwandigen Extrusion (mm).
     Wandstaerke,
     /// Verjüngungswinkel der zweiten Seite (Grad).
@@ -64,7 +66,7 @@ pub enum FieldKey {
 pub type Formulas = BTreeMap<FieldKey, String>;
 
 impl FieldKey {
-    const ALL: [FieldKey; 17] = [
+    const ALL: [FieldKey; 18] = [
         FieldKey::Breite,
         FieldKey::Tiefe,
         FieldKey::Hoehe,
@@ -80,6 +82,7 @@ impl FieldKey {
         FieldKey::Verjuengung,
         FieldKey::StartVersatz,
         FieldKey::ZielVersatz,
+        FieldKey::ZielVersatz2,
         FieldKey::Wandstaerke,
         FieldKey::Verjuengung2,
     ];
@@ -102,6 +105,7 @@ impl FieldKey {
             FieldKey::Verjuengung => "verjuengung",
             FieldKey::StartVersatz => "startversatz",
             FieldKey::ZielVersatz => "zielversatz",
+            FieldKey::ZielVersatz2 => "zielversatz2",
             FieldKey::Wandstaerke => "wandstaerke",
             FieldKey::Verjuengung2 => "verjuengung2",
         }
@@ -177,6 +181,7 @@ pub fn field_label(kind: &FeatureKind, key: FieldKey) -> String {
         (_, FieldKey::Verjuengung) => tr!("extrude-taper"),
         (_, FieldKey::StartVersatz) => tr!("extrude-field-start-offset"),
         (_, FieldKey::ZielVersatz) => tr!("extrude-field-target-offset"),
+        (_, FieldKey::ZielVersatz2) => tr!("extrude-field-target-offset-2"),
         (_, FieldKey::Wandstaerke) => tr!("extrude-field-wall"),
         (_, FieldKey::Verjuengung2) => tr!("extrude-field-taper-2"),
     }

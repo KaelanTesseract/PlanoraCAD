@@ -2399,6 +2399,7 @@ feature-what-extrude-height = Die Höhe der Extrusion
 feature-what-extrude-taper = Der Verjüngungswinkel der Extrusion
 extrude-field-start-offset = Startversatz
 extrude-field-target-offset = Zielversatz
+extrude-field-target-offset-2 = Zielversatz 2
 extrude-field-wall = Wandstärke
 extrude-field-taper-2 = Verjüngungswinkel 2
 extrude-profile-kind-not-ready = Flächen und Kurven als Profil einer Extrusion werden noch nicht berechnet

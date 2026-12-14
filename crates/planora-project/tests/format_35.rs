@@ -402,10 +402,14 @@ fn formulas_for_the_new_fields_round_trip() {
     assert_eq!(field_value(&f.kind, FieldKey::StartVersatz), Some(3.0));
 }
 
+fn name_of(p: &Path) -> String {
+    p.file_name().unwrap().to_string_lossy().into_owned()
+}
+
 #[test]
 fn old_documents_stay_byte_identical() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let mut seen = 0;
+    let mut compared = 0;
     for dir in std::fs::read_dir(&root).unwrap().flatten() {
         let name = dir.file_name().to_string_lossy().into_owned();
         if !(name.starts_with("fixtures") || name == "data") || !dir.path().is_dir() {
@@ -420,28 +424,31 @@ fn old_documents_stay_byte_identical() {
             let text = std::fs::read_to_string(&path)
                 .unwrap()
                 .replace("\r\n", "\n");
-            let Ok(snap) = decode_version(&text, "golden.json") else {
-                continue;
-            };
+            let shown = path.display();
+            // Jede Datei muss sich laden lassen (keine ist absichtlich kaputt).
+            let snap = decode_version(&text, "golden.json")
+                .unwrap_or_else(|e| panic!("{shown} lässt sich nicht mehr laden: {e:?}"));
             let written = format_of(&text);
-            let required = required_format(&snap);
-            assert!(required <= 34, "{}: Format {required}", path.display());
-            let again = encode_version(&snap).unwrap();
-            // Das Format wird nie höher als die Datei (sie war schon so alt oder älter).
-            assert!(format_of(&again) <= written.max(1), "{}", path.display());
-            // Dateien, die schon in ihrem kleinsten Format stehen, kommen bytegleich zurück.
-            if u64::from(required) == written {
+            // Das Format bleibt, was die Datei hat, und die Bytes sind gleich. Nur Dateien, die
+            // schon vor Format 35 in einem kleineren Format geschrieben werden (die Nummer 11
+            // gab es nur für Rückrollstellen), stehen mit ihrem erwarteten Format in der Liste.
+            let required = u64::from(required_format(&snap));
+            let expected = match name_of(&path).as_str() {
+                "format11_zwei_stellen.json" => 1,
+                _ => written,
+            };
+            assert_eq!(required, expected, "{shown}: Format");
+            if required == written {
                 assert_eq!(
-                    again,
+                    encode_version(&snap).unwrap(),
                     text.trim_end_matches('\n'),
-                    "{} nicht bytegleich",
-                    path.display()
+                    "{shown} nicht bytegleich"
                 );
+                compared += 1;
             }
-            seen += 1;
         }
     }
-    assert!(seen >= 10, "nur {seen} Golden-Dateien gefunden");
+    assert!(compared >= 21, "nur {compared} Golden-Dateien verglichen");
 }
 
 #[test]

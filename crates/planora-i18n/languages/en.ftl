@@ -2416,6 +2416,7 @@ feature-what-extrude-height = The height of the extrusion
 feature-what-extrude-taper = The taper angle of the extrusion
 extrude-field-start-offset = Start Offset
 extrude-field-target-offset = Target Offset
+extrude-field-target-offset-2 = Target Offset 2
 extrude-field-wall = Wall Thickness
 extrude-field-taper-2 = Taper Angle 2
 extrude-profile-kind-not-ready = Faces and curves as the profile of an extrusion are not computed yet

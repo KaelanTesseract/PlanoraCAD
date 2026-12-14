@@ -189,11 +189,16 @@ impl ExtrudeOptions {
         if matches!(self.start, ExtrudeStart::Offset(_)) {
             keys.push(FieldKey::StartVersatz);
         }
-        if self.target_offset().is_some() {
+        if matches!(self.extent, Extent::ToObject { .. }) {
             keys.push(FieldKey::ZielVersatz);
         }
-        if self.side2().is_some() {
-            keys.push(FieldKey::Abstand2);
+        if let Some(s) = self.side2() {
+            // Der Abstand gilt nur bei der Grenze „Abstand“; der Versatz nur bei „Auf Objekt“.
+            match s.extent {
+                Extent::Distance => keys.push(FieldKey::Abstand2),
+                Extent::ToObject { .. } => keys.push(FieldKey::ZielVersatz2),
+                Extent::All { .. } => {}
+            }
             keys.push(FieldKey::Verjuengung2);
         }
         if self.thin.is_some() {
@@ -202,11 +207,23 @@ impl ExtrudeOptions {
         keys
     }
 
-    /// Versatz der ersten „Auf Objekt“-Grenze (Seite 1, sonst Seite 2).
+    /// Versatz der „Auf Objekt“-Grenze der Seite 1.
     fn target_offset(&self) -> Option<&f64> {
-        if let Extent::ToObject { offset, .. } = &self.extent {
-            return Some(offset);
+        match &self.extent {
+            Extent::ToObject { offset, .. } => Some(offset),
+            _ => None,
         }
+    }
+
+    fn target_offset_mut(&mut self) -> Option<&mut f64> {
+        match &mut self.extent {
+            Extent::ToObject { offset, .. } => Some(offset),
+            _ => None,
+        }
+    }
+
+    /// Versatz der „Auf Objekt“-Grenze der Seite 2.
+    fn target_offset2(&self) -> Option<&f64> {
         match &self.direction {
             ExtrudeDirection2::TwoSides(Side2 {
                 extent: Extent::ToObject { offset, .. },
@@ -216,10 +233,7 @@ impl ExtrudeOptions {
         }
     }
 
-    fn target_offset_mut(&mut self) -> Option<&mut f64> {
-        if let Extent::ToObject { offset, .. } = &mut self.extent {
-            return Some(offset);
-        }
+    fn target_offset2_mut(&mut self) -> Option<&mut f64> {
         match &mut self.direction {
             ExtrudeDirection2::TwoSides(Side2 {
                 extent: Extent::ToObject { offset, .. },
@@ -237,7 +251,11 @@ impl ExtrudeOptions {
                 _ => None,
             },
             FieldKey::ZielVersatz => self.target_offset(),
-            FieldKey::Abstand2 => self.side2().map(|s| &s.distance),
+            FieldKey::ZielVersatz2 => self.target_offset2(),
+            FieldKey::Abstand2 => self
+                .side2()
+                .filter(|s| s.extent == Extent::Distance)
+                .map(|s| &s.distance),
             FieldKey::Verjuengung2 => self.side2().map(|s| &s.taper),
             FieldKey::Wandstaerke => self.thin.as_ref().map(|t| &t.thickness),
             _ => None,
@@ -252,8 +270,11 @@ impl ExtrudeOptions {
                 _ => None,
             },
             FieldKey::ZielVersatz => self.target_offset_mut(),
+            FieldKey::ZielVersatz2 => self.target_offset2_mut(),
             FieldKey::Abstand2 => match &mut self.direction {
-                ExtrudeDirection2::TwoSides(s) => Some(&mut s.distance),
+                ExtrudeDirection2::TwoSides(s) if s.extent == Extent::Distance => {
+                    Some(&mut s.distance)
+                }
                 _ => None,
             },
             FieldKey::Verjuengung2 => match &mut self.direction {

@@ -296,6 +296,52 @@ fn the_new_formula_fields_follow_the_options() {
 }
 
 #[test]
+fn side_2_offers_distance_or_target_offset_depending_on_its_extent() {
+    let (_, cube, sketch, refs) = base_document();
+    let side2 = |extent: Extent| {
+        extrude(
+            sketch,
+            refs.clone(),
+            Some(ExtrudeOptions {
+                direction: ExtrudeDirection2::TwoSides(Side2 {
+                    extent,
+                    distance: 4.0,
+                    taper: 6.0,
+                }),
+                ..Default::default()
+            }),
+        )
+    };
+    let to_object = Extent::ToObject {
+        target: ExtentTarget::Base(PlaneBase::Face(face(cube.0))),
+        extend: ExtendMode::SelectedFace,
+        offset: 1.25,
+    };
+    let mut k = side2(to_object);
+    let keys = field_keys(&k);
+    assert!(keys.contains(&FieldKey::ZielVersatz2) && keys.contains(&FieldKey::Verjuengung2));
+    assert!(!keys.contains(&FieldKey::Abstand2) && !keys.contains(&FieldKey::ZielVersatz));
+    assert_eq!(field_value(&k, FieldKey::ZielVersatz2), Some(1.25));
+    assert_eq!(field_value(&k, FieldKey::Abstand2), None);
+    assert!(set_field_value(&mut k, FieldKey::ZielVersatz2, -2.0));
+    assert_eq!(field_value(&k, FieldKey::ZielVersatz2), Some(-2.0));
+    assert!(!set_field_value(&mut k, FieldKey::Abstand2, 1.0));
+
+    let all = side2(Extent::All { flip: false });
+    let keys = field_keys(&all);
+    assert!(keys.contains(&FieldKey::Verjuengung2));
+    assert!(!keys.contains(&FieldKey::Abstand2) && !keys.contains(&FieldKey::ZielVersatz2));
+
+    let dist = side2(Extent::Distance);
+    let keys = field_keys(&dist);
+    assert!(keys.contains(&FieldKey::Abstand2) && !keys.contains(&FieldKey::ZielVersatz2));
+    assert_eq!(
+        FieldKey::from_file_key("zielversatz2"),
+        Some(FieldKey::ZielVersatz2)
+    );
+}
+
+#[test]
 fn faces_and_curves_as_profile_are_not_computed_yet() {
     let (mut d, cube, _, _) = base_document();
     let e = d

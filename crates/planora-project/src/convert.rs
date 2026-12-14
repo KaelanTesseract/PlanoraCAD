@@ -255,6 +255,7 @@ fn is_format_35_key(k: FieldKey) -> bool {
         k,
         FieldKey::StartVersatz
             | FieldKey::ZielVersatz
+            | FieldKey::ZielVersatz2
             | FieldKey::Wandstaerke
             | FieldKey::Verjuengung2
     )
