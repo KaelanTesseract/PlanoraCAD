@@ -186,6 +186,7 @@ fn lost_edge_keeps_geometry_and_warns() {
                 profiles: ProfileSel::Index(0),
                 height: 3.0,
                 taper: 0.0,
+                options: None,
             },
         )
         .unwrap();
@@ -519,6 +520,7 @@ fn extrude(d: &mut Document, s: FeatureId) -> FeatureId {
                 profiles: ProfileSel::Index(0),
                 height: 2.0,
                 taper: 0.0,
+                options: None,
             },
         )
         .unwrap();
@@ -711,6 +713,7 @@ fn body_with_fixed_spline() -> (Document, FeatureId, FeatureId, CurveId, PointId
             profiles: ProfileSel::Index(0),
             height: 4.0,
             taper: 0.0,
+            options: None,
         },
     )
     .unwrap();
@@ -871,6 +874,7 @@ fn closed_projection_makes_a_profile_and_extrudes() {
             profiles: ProfileSel::Index(0),
             height: 4.0,
             taper: 0.0,
+            options: None,
         },
     )
     .unwrap();
@@ -905,6 +909,7 @@ fn closed_projection_makes_a_profile_and_extrudes() {
                 profiles: ProfileSel::Index(0),
                 height: 2.0,
                 taper: 0.0,
+                options: None,
             },
         )
         .unwrap();

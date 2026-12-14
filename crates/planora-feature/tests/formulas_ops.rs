@@ -111,6 +111,7 @@ fn extrude_doc(h: &str) -> (Document, ParamId, FeatureId) {
                 profiles: ProfileSel::Index(0),
                 height: 1.0,
                 taper: 0.0,
+                options: None,
             },
             formulas(&[(Hoehe, "h*2")]),
         )
@@ -182,6 +183,7 @@ fn extrude_without_formula_keeps_old_validation() {
                 profiles: ProfileSel::Index(0),
                 height: 0.0,
                 taper: 0.0,
+                options: None,
             },
         )
         .unwrap();
@@ -531,6 +533,7 @@ fn keys_and_labels() {
         profiles: ProfileSel::Index(0),
         height: 1.0,
         taper: 0.0,
+        options: None,
     };
     let mv = FeatureKind::Move {
         body: BodyRef {
@@ -579,6 +582,7 @@ fn every_new_field_maps_to_its_own_field() {
         profiles: ProfileSel::Index(0),
         height: 1.0,
         taper: 0.0,
+        options: None,
     };
     assert!(set_field_value(&mut ext, Hoehe, 4.0));
     assert!(!set_field_value(&mut ext, X, 4.0));

@@ -377,7 +377,16 @@ fn compute_unchecked(
             profiles,
             height,
             taper,
+            // Die Optionen (TP 5a) werden erst von späteren Aufgaben berechnet.
+            options: _,
         } => {
+            // Vorläufig (Task 5 ersetzt das): Flächen und Kurven als Profil rechnet noch nichts;
+            // die Prüfung steht vor der Skizze, weil `sketch` dann ein Körper-Feature ist.
+            if matches!(profiles, ProfileSel::Faces(_) | ProfileSel::Curves(_)) {
+                return Err(FeatureError::InvalidInput(tr!(
+                    "extrude-profile-kind-not-ready"
+                )));
+            }
             let sk = input_sketch(doc, *sketch)?;
             let mut bodies = Vec::new();
             for p in selected_profiles(sk, profiles)? {
@@ -770,6 +779,10 @@ fn selected_profiles(
             }
             Err(no_profile(&extracted, *n))
         }
+        // Vorläufig (Task 5): noch nicht berechenbar.
+        ProfileSel::Faces(_) | ProfileSel::Curves(_) => Err(FeatureError::InvalidInput(tr!(
+            "extrude-profile-kind-not-ready"
+        ))),
     }
 }
 

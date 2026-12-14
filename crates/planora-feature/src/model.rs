@@ -1,5 +1,6 @@
 //! Datenmodell des Feature-Baums: Features, ihre Arten und das Dokument.
 
+use crate::extrude_options::ExtrudeOptions;
 use crate::isoparametric::IsoDirection;
 use crate::plugin_bodies::PluginRecipe;
 use crate::refs::{EdgeRef, FaceRef};
@@ -24,6 +25,13 @@ pub struct FeatureId(pub u64);
 pub struct BodyRef {
     pub feature: FeatureId,
     pub index: usize,
+}
+
+impl BodyRef {
+    /// Marke für einen Körper, der sich beim Umstellen von Operation oder Körperliste nicht
+    /// eindeutig zuordnen ließ: kein Körper hat diesen Index, das spätere Feature meldet dann
+    /// einen Fehler statt still einen anderen Körper zu nehmen (Spec §6.1).
+    pub const LOST_INDEX: usize = usize::MAX;
 }
 
 /// Kennung eines Netzes in der Netztabelle des Dokuments (ab 1); wird nie wiederverwendet.
@@ -529,6 +537,11 @@ pub enum ProfileSel {
     /// Verweise auf Flächen der Skizze ([`planora_sketch::ExtractedProfiles::find`]);
     /// nebeneinanderliegende Flächen ergeben einen Körper, getrennte je einen (wie Fusion).
     Refs(Vec<ProfileRef>),
+    /// Ebene Körperflächen als Profil (Extrusion ab Format 35); `sketch` des Features trägt dann
+    /// das Feature der ersten Fläche und dient nur als Abhängigkeit.
+    Faces(Vec<FaceRef>),
+    /// Kurven der Skizze (für „Dünn“, Extrusion ab Format 35).
+    Curves(Vec<CurveId>),
 }
 
 /// Art eines Features mit seinen Parametern (Maße in Millimetern).
@@ -563,6 +576,9 @@ pub enum FeatureKind {
         height: f64,
         /// Verjüngungswinkel in Grad (wie Fusion: positiv = Querschnitt wächst), Vorgabe 0.
         taper: f64,
+        /// Start, Grenztypen, Richtung, Dünn, Operation und Körper (TP 5a); `None` = alles
+        /// auf der Vorgabe (eine Seite, Abstand, neuer Körper).
+        options: Option<Box<ExtrudeOptions>>,
     },
     Revolve {
         sketch: FeatureId,
@@ -648,8 +664,29 @@ impl FeatureKind {
             | FeatureKind::MeshBody { .. }
             | FeatureKind::StepBody { .. }
             | FeatureKind::PluginBody(_) => Vec::new(),
-            FeatureKind::Extrude { sketch, .. } | FeatureKind::Revolve { sketch, .. } => {
-                vec![*sketch]
+            FeatureKind::Extrude {
+                sketch,
+                profiles,
+                options,
+                ..
+            } => {
+                let mut d = vec![*sketch];
+                if let ProfileSel::Faces(faces) = profiles {
+                    d.extend(faces.iter().map(|f| FeatureId(f.origin)));
+                }
+                if let Some(o) = options {
+                    o.dependencies(&mut d);
+                }
+                d
+            }
+            FeatureKind::Revolve {
+                sketch, profiles, ..
+            } => {
+                let mut d = vec![*sketch];
+                if let ProfileSel::Faces(faces) = profiles {
+                    d.extend(faces.iter().map(|f| FeatureId(f.origin)));
+                }
+                d
             }
             FeatureKind::Boolean { target, tool, .. } => vec![target.feature, tool.feature],
             FeatureKind::Move { body, .. } => vec![body.feature],

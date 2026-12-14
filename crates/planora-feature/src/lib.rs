@@ -12,6 +12,7 @@ mod drawings;
 mod edge_comb;
 pub mod error;
 pub mod expr;
+pub mod extrude_options;
 pub mod formulas;
 pub mod georef;
 mod include;
@@ -82,6 +83,10 @@ pub use error::FeatureError;
 pub use expr::{
     MAX_COMMENT_CHARS, MAX_FORMULA_CHARS, MAX_FORMULA_DEPTH, MAX_PARAM_NAME_CHARS, MAX_PARAMETERS,
     ParamUnit,
+};
+pub use extrude_options::{
+    BodyOp, ExtendMode, Extent, ExtentTarget, ExtrudeDirection2, ExtrudeOptions, ExtrudeStart,
+    Participants, Side2, Thin, WallLocation,
 };
 pub use formulas::{
     FieldKey, Formulas, constraint_unit, field_keys, field_label, field_unit, field_value,

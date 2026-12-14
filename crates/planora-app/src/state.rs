@@ -6624,6 +6624,8 @@ impl AppState {
                 Some(r) => r,
                 None => return Vec::new(),
             },
+            // Flächen und Kurven sind keine Skizzenprofile.
+            ProfileSel::Faces(_) | ProfileSel::Curves(_) => return Vec::new(),
         };
         self.profile_cache
             .get(sk)
@@ -6710,6 +6712,7 @@ impl AppState {
                 profiles: ProfileSel::Refs(refs),
                 height,
                 taper,
+                options: None,
             },
             formulas,
         )

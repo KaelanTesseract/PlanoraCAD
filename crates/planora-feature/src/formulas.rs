@@ -50,13 +50,21 @@ pub enum FieldKey {
     Massstab,
     /// Verjüngungswinkel der Extrusion (Grad).
     Verjuengung,
+    /// Versatz des Starts der Extrusion (mm).
+    StartVersatz,
+    /// Versatz am Ziel „Auf Objekt“ (mm).
+    ZielVersatz,
+    /// Wandstärke der dünnwandigen Extrusion (mm).
+    Wandstaerke,
+    /// Verjüngungswinkel der zweiten Seite (Grad).
+    Verjuengung2,
 }
 
 /// Formeln eines Features: Feld → Formeltext.
 pub type Formulas = BTreeMap<FieldKey, String>;
 
 impl FieldKey {
-    const ALL: [FieldKey; 13] = [
+    const ALL: [FieldKey; 17] = [
         FieldKey::Breite,
         FieldKey::Tiefe,
         FieldKey::Hoehe,
@@ -70,6 +78,10 @@ impl FieldKey {
         FieldKey::Winkel,
         FieldKey::Massstab,
         FieldKey::Verjuengung,
+        FieldKey::StartVersatz,
+        FieldKey::ZielVersatz,
+        FieldKey::Wandstaerke,
+        FieldKey::Verjuengung2,
     ];
 
     /// Schlüssel in der Projektdatei.
@@ -88,6 +100,10 @@ impl FieldKey {
             FieldKey::Winkel => "winkel",
             FieldKey::Massstab => "massstab",
             FieldKey::Verjuengung => "verjuengung",
+            FieldKey::StartVersatz => "startversatz",
+            FieldKey::ZielVersatz => "zielversatz",
+            FieldKey::Wandstaerke => "wandstaerke",
+            FieldKey::Verjuengung2 => "verjuengung2",
         }
     }
 
@@ -104,7 +120,13 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
         FeatureKind::Box { .. } => vec![Breite, Tiefe, Hoehe, X, Y, Z],
         FeatureKind::Cylinder { .. } | FeatureKind::Cone { .. } => vec![Radius, Hoehe, X, Y, Z],
         FeatureKind::Sphere { .. } => vec![Radius, X, Y, Z],
-        FeatureKind::Extrude { .. } => vec![Hoehe, Verjuengung],
+        FeatureKind::Extrude { options, .. } => {
+            let mut keys = vec![Hoehe, Verjuengung];
+            if let Some(o) = options {
+                keys.extend(o.field_keys());
+            }
+            keys
+        }
         FeatureKind::Move { .. } => vec![X, Y, Z],
         // Die Drehung bleibt ein Ziehfeld (P10).
         FeatureKind::MeshBody { .. } => vec![X, Y, Z, Massstab],
@@ -153,6 +175,10 @@ pub fn field_label(kind: &FeatureKind, key: FieldKey) -> String {
         (_, FieldKey::Winkel) => tr!("feature-unit-angle"),
         (_, FieldKey::Massstab) => tr!("props-scale"),
         (_, FieldKey::Verjuengung) => tr!("extrude-taper"),
+        (_, FieldKey::StartVersatz) => tr!("extrude-field-start-offset"),
+        (_, FieldKey::ZielVersatz) => tr!("extrude-field-target-offset"),
+        (_, FieldKey::Wandstaerke) => tr!("extrude-field-wall"),
+        (_, FieldKey::Verjuengung2) => tr!("extrude-field-taper-2"),
     }
 }
 
@@ -161,7 +187,7 @@ pub fn field_label(kind: &FeatureKind, key: FieldKey) -> String {
 /// Winkelformel ergibt Grad, der Wert wird ohne Umrechnung geschrieben.
 pub fn field_unit(_kind: &FeatureKind, key: FieldKey) -> ParamUnit {
     match key {
-        FieldKey::Winkel | FieldKey::Verjuengung => ParamUnit::Angle,
+        FieldKey::Winkel | FieldKey::Verjuengung | FieldKey::Verjuengung2 => ParamUnit::Angle,
         FieldKey::Massstab => ParamUnit::Number,
         _ => ParamUnit::Length,
     }
@@ -171,7 +197,7 @@ pub fn field_unit(_kind: &FeatureKind, key: FieldKey) -> ParamUnit {
 /// entstehen [`field_ref`] (Lesen) und [`field_mut`] (Schreiben), damit jedes Feld nur einmal
 /// eingetragen wird (Aufgaben 5–6 ergänzen hier).
 macro_rules! field_table {
-    ($kind:expr, $key:expr, $($r:tt)+) => {{
+    ($kind:expr, $key:expr, $opt:ident, $($r:tt)+) => {{
         use FieldKey::*;
         match $kind {
             FeatureKind::Box { size, origin } => match $key {
@@ -207,10 +233,18 @@ macro_rules! field_table {
                 Z => Some($($r)+ origin.z),
                 _ => None,
             },
-            FeatureKind::Extrude { height, taper, .. } => match $key {
+            FeatureKind::Extrude {
+                height,
+                taper,
+                options,
+                ..
+            } => match $key {
                 Hoehe => Some($($r)+ *height),
                 Verjuengung => Some($($r)+ *taper),
-                _ => None,
+                _ => match options {
+                    Some(o) => o.$opt($key),
+                    None => None,
+                },
             },
             FeatureKind::Move { delta, .. } => match $key {
                 X => Some($($r)+ delta.x),
@@ -247,12 +281,12 @@ macro_rules! field_table {
 
 /// Verweis auf das Feld; `None`, wenn die Art es nicht hat.
 fn field_ref(kind: &FeatureKind, key: FieldKey) -> Option<&f64> {
-    field_table!(kind, key, &)
+    field_table!(kind, key, number, &)
 }
 
 /// Veränderbarer Verweis auf das Feld; `None`, wenn die Art es nicht hat.
 fn field_mut(kind: &mut FeatureKind, key: FieldKey) -> Option<&mut f64> {
-    field_table!(kind, key, &mut)
+    field_table!(kind, key, number_mut, &mut)
 }
 
 /// Wert des Feldes; `None`, wenn die Art es nicht hat.
@@ -314,6 +348,7 @@ fn value_issue(kind: &FeatureKind, key: FieldKey, v: f64, tolerance: f64) -> Opt
         | FieldKey::Abstand
         | FieldKey::Abstand1
         | FieldKey::Abstand2
+        | FieldKey::Wandstaerke
             if v <= tolerance =>
         {
             Some(tr!(

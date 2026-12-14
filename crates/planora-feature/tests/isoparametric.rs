@@ -660,6 +660,7 @@ fn cylinder_slanted_hole_ends_on_edge() {
                 profiles: ProfileSel::Index(0),
                 height: 30.0,
                 taper: 0.0,
+                options: None,
             },
         )
         .unwrap();

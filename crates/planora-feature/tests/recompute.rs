@@ -189,6 +189,7 @@ fn suppressing_an_unrelated_box_recomputes_only_readers_of_the_visible_bodies() 
                 profiles: ProfileSel::Index(0),
                 height: 2.0,
                 taper: 0.0,
+                options: None,
             },
         )
         .unwrap();

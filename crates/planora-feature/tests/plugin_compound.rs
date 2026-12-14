@@ -257,6 +257,7 @@ fn tasche(d: &mut Document, p: FeatureId) -> [FeatureId; 4] {
                 profiles: ProfileSel::Index(0),
                 height: TASCHE_TIEFE,
                 taper: 0.0,
+                options: None,
             },
         )
         .unwrap();

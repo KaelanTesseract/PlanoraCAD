@@ -79,6 +79,7 @@ fn extrude_control_spline_profile_has_the_right_volume() {
                     profiles: ProfileSel::Refs(refs),
                     height: 3.0,
                     taper: 0.0,
+                    options: None,
                 },
             )
             .unwrap();
@@ -118,6 +119,7 @@ fn a_trimmed_control_spline_profile_extrudes_too() {
                 profiles: ProfileSel::Refs(vec![refs[0].clone()]),
                 height: 2.0,
                 taper: 0.0,
+                options: None,
             },
         )
         .unwrap();

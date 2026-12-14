@@ -433,6 +433,7 @@ fn l_profile(st: &mut AppState) -> FeatureId {
             profiles: ProfileSel::Index(0),
             height: 5.0,
             taper: 0.0,
+            options: None,
         },
     )
     .unwrap()

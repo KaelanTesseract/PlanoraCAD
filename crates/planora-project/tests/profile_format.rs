@@ -78,6 +78,7 @@ fn old_document() -> Document {
             profiles: ProfileSel::Index(0),
             height: 5.0,
             taper: 0.0,
+            options: None,
         },
     )
     .unwrap();
@@ -95,6 +96,7 @@ fn old_document() -> Document {
             profiles: ProfileSel::Index(1),
             height: 3.0,
             taper: 0.0,
+            options: None,
         },
     )
     .unwrap();
@@ -299,6 +301,7 @@ fn two_profiles_document() -> Document {
             profiles: ProfileSel::Refs(refs),
             height: 4.0,
             taper: 0.0,
+            options: None,
         },
     )
     .unwrap();
@@ -350,6 +353,7 @@ fn a_reference_to_an_old_profile_is_written_as_its_number() {
             profiles: ProfileSel::Refs(refs),
             height: 4.0,
             taper: 0.0,
+            options: None,
         },
     )
     .unwrap();
@@ -494,6 +498,7 @@ fn a_disc_bounded_by_a_circle_with_one_node_saves_and_loads() {
                     profiles: ProfileSel::Refs(vec![r.clone()]),
                     height: 5.0,
                     taper: 0.0,
+                    options: None,
                 },
             )
             .unwrap();
@@ -538,6 +543,7 @@ fn a_full_turn_piece_one_ulp_too_long_still_loads() {
             profiles: ProfileSel::Refs(vec![r]),
             height: 5.0,
             taper: 0.0,
+            options: None,
         },
     )
     .unwrap();

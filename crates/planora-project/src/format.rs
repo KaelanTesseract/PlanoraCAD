@@ -1438,6 +1438,164 @@ pub enum PlaneDto {
     Ebene { feature: u64 },
 }
 
+/// Optionen einer Extrusion (ab Format 35): jedes Feld fehlt, wenn es auf der Vorgabe steht.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct ExtrusionOptionenDto {
+    #[serde(default, skip_serializing_if = "StartDto::is_default")]
+    pub start: StartDto,
+    /// Grenztyp der Seite 1 (der Abstand steht in `hoehe`).
+    #[serde(default, skip_serializing_if = "GrenzeDto::is_default")]
+    pub grenze: GrenzeDto,
+    #[serde(default, skip_serializing_if = "ExtrRichtungDto::is_default")]
+    pub richtung: ExtrRichtungDto,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duenn: Option<DuennDto>,
+    #[serde(default, skip_serializing_if = "OperationDto::is_default")]
+    pub operation: OperationDto,
+    /// Die beteiligten Körper werden bei jeder Berechnung neu bestimmt (`Auto`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub automatisch: bool,
+    /// Feste beteiligte Körper (leer bei `automatisch`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beteiligte: Vec<BodyRefDto>,
+}
+
+/// Start der Extrusion (ab Format 35).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum StartDto {
+    #[default]
+    Profilebene,
+    Versatz {
+        abstand: f64,
+    },
+    Objekt {
+        basis: PlaneDto,
+    },
+}
+
+impl StartDto {
+    fn is_default(&self) -> bool {
+        *self == StartDto::Profilebene
+    }
+}
+
+/// Ziel von „Auf Objekt“ (ab Format 35).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum ExtrZielDto {
+    Basis { basis: PlaneDto },
+    Ecke { kante: EdgeRefDto, ende: bool },
+}
+
+/// Wie weit „Auf Objekt“ reicht (ab Format 35).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ErweiternDto {
+    #[default]
+    Gewaehlte,
+    Angrenzende,
+}
+
+impl ErweiternDto {
+    fn is_default(&self) -> bool {
+        *self == ErweiternDto::Gewaehlte
+    }
+}
+
+/// Grenztyp einer Seite (ab Format 35).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum GrenzeDto {
+    #[default]
+    Abstand,
+    Objekt {
+        ziel: ExtrZielDto,
+        #[serde(default, skip_serializing_if = "ErweiternDto::is_default")]
+        erweitern: ErweiternDto,
+        #[serde(default, skip_serializing_if = "is_zero_f64")]
+        versatz: f64,
+    },
+    Alle {
+        #[serde(default, skip_serializing_if = "is_false")]
+        umkehren: bool,
+    },
+}
+
+impl GrenzeDto {
+    fn is_default(&self) -> bool {
+        *self == GrenzeDto::Abstand
+    }
+}
+
+/// Richtung der Extrusion (ab Format 35).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum ExtrRichtungDto {
+    #[default]
+    EineSeite,
+    ZweiSeiten {
+        #[serde(default, skip_serializing_if = "GrenzeDto::is_default")]
+        grenze: GrenzeDto,
+        abstand: f64,
+        #[serde(default, skip_serializing_if = "is_zero_f64")]
+        verjuengung: f64,
+    },
+    Symmetrisch {
+        #[serde(default, skip_serializing_if = "is_false")]
+        gesamte_laenge: bool,
+    },
+}
+
+impl ExtrRichtungDto {
+    fn is_default(&self) -> bool {
+        *self == ExtrRichtungDto::EineSeite
+    }
+}
+
+/// Lage der Wand bei „Dünn“ (ab Format 35).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum WandLageDto {
+    #[default]
+    Seite1,
+    Seite2,
+    Mitte,
+}
+
+impl WandLageDto {
+    fn is_default(&self) -> bool {
+        *self == WandLageDto::Seite1
+    }
+}
+
+/// Dünnwandige Extrusion (ab Format 35).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct DuennDto {
+    pub wandstaerke: f64,
+    #[serde(default, skip_serializing_if = "WandLageDto::is_default")]
+    pub lage: WandLageDto,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub tangentenkette: bool,
+}
+
+/// Operation der Extrusion (ab Format 35).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum OperationDto {
+    #[default]
+    NeuerKoerper,
+    Verbinden,
+    Ausschneiden,
+    Schnittmenge,
+}
+
+impl OperationDto {
+    fn is_default(&self) -> bool {
+        *self == OperationDto::NeuerKoerper
+    }
+}
+
 /// Fläche und Nummer des Stücks einer Schnitt- oder Silhouettenprojektion (ab Format 16).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct FaceIndexDto {
@@ -2231,6 +2389,17 @@ pub enum KindDto {
         /// Verjüngungswinkel in Grad (ab Format 33), nur wenn ≠ 0.
         #[serde(default, skip_serializing_if = "is_zero_f64")]
         verjuengung: f64,
+        /// Ebene Körperflächen als Profil (ab Format 35); genau eins von `profil`, `profile`,
+        /// `flaechen` und `kurven`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        flaechen: Option<Vec<FaceRefDto>>,
+        /// Kurven der Skizze als Profil für „Dünn“ (ab Format 35).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kurven: Option<Vec<usize>>,
+        /// Start, Grenztypen, Richtung, Dünn, Operation und Körper (ab Format 35); fehlt, wenn
+        /// alles auf der Vorgabe steht.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        optionen: Option<Box<ExtrusionOptionenDto>>,
     },
     Rotation {
         skizze: u64,
@@ -2242,6 +2411,12 @@ pub enum KindDto {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         profile: Option<Vec<ProfilVerweisDto>>,
         achse: usize,
+        /// Ebene Körperflächen als Profil (ab Format 35).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        flaechen: Option<Vec<FaceRefDto>>,
+        /// Kurven der Skizze als Profil (ab Format 35).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kurven: Option<Vec<usize>>,
     },
     Boolesch {
         ziel: BodyRefDto,

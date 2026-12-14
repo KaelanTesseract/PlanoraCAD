@@ -633,6 +633,7 @@ fn bohrung_ueberlebt_replace() {
                 profiles: ProfileSel::Index(0),
                 height: 4.0,
                 taper: 0.0,
+                options: None,
             },
         )
         .unwrap();
@@ -712,6 +713,7 @@ fn weniger_segmente_verliert_bezug() {
                 profiles: ProfileSel::Index(0),
                 height: 4.0,
                 taper: 0.0,
+                options: None,
             },
         )
         .unwrap();

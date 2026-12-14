@@ -44,6 +44,10 @@ use planora_feature::{
     step_text_megabytes, step_text_sum_limit, validate_drawing,
 };
 use planora_feature::{
+    BodyOp, ExtendMode, Extent, ExtentTarget, ExtrudeDirection2, ExtrudeOptions, ExtrudeStart,
+    Participants, Side2, Thin, WallLocation,
+};
+use planora_feature::{
     ExtrudeDirection, IsoDirection, MAX_ANALYSIS_BODIES, MAX_ANALYSIS_EDGES, MAX_ANALYSIS_FACES,
     MAX_MATERIAL_TEXT_CHARS, MAX_PROFILE_POINTS, PluginBody, PluginRecipe, PluginSection,
     SectionColor, SectionData, SectionDef, SketchDisplay, SketchGroup, SketchGroupId, SketchGroups,
@@ -72,7 +76,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 34;
+pub const FORMAT_VERSION: u32 = 35;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -83,8 +87,9 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 34
-/// mit mindestens einer Isokurven- oder Krümmungskamm-Analyse (Isokurven 10h;
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 35
+/// mit einer Extrusion mit Optionen jenseits der Vorgabe oder mit Flächen oder Kurven als Profil
+/// einer Extrusion oder Rotation ([`needs_format_35`], TP 5a), 34 mit mindestens einer Isokurven- oder Krümmungskamm-Analyse (Isokurven 10h;
 /// [`needs_format_34`]), 33
 /// mit einer Extrusion mit Verjüngungswinkel ≠ 0 oder einer Formel dafür oder mit einem
 /// Verbund-Körper ([`needs_format_33`], Plug-in-Schnittstelle 1.1), 32
@@ -140,7 +145,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     // Isokurven- und Krümmungskamm-Analysen (34) stehen vor Verbund-Körpern und Verjüngung (33),
     // diese vor den Entformschrägen- und Zugänglichkeitsanalysen (32), diese vor den
     // Krümmungskarten und Minimalradius-Analysen (31), diese vor den Zebras (30).
-    if needs_format_34(s) {
+    if s.features.iter().any(needs_format_35) {
+        35
+    } else if needs_format_34(s) {
         34
     } else if s.features.iter().any(needs_format_33) {
         33
@@ -227,6 +234,32 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
         1
     }
 }
+/// Braucht das Feature Format 35? Eine Extrusion mit Optionen, die nicht alle auf der Vorgabe
+/// stehen (`Some` mit lauter Vorgaben wird als `None` geschrieben), mit Flächen oder Kurven als
+/// Profil (auch eine Rotation) oder mit einer Formel für eines der neuen Felder.
+fn needs_format_35(f: &SnapshotFeature) -> bool {
+    let new_profile = |p: &ProfileSel| matches!(p, ProfileSel::Faces(_) | ProfileSel::Curves(_));
+    let own = match &f.kind {
+        FeatureKind::Extrude {
+            profiles, options, ..
+        } => new_profile(profiles) || options.as_deref().is_some_and(|o| !o.is_default()),
+        FeatureKind::Revolve { profiles, .. } => new_profile(profiles),
+        _ => false,
+    };
+    own || f.formulas.keys().any(|k| is_format_35_key(*k))
+}
+
+/// Ist `k` ein Formelfeld, das es erst ab Format 35 gibt?
+fn is_format_35_key(k: FieldKey) -> bool {
+    matches!(
+        k,
+        FieldKey::StartVersatz
+            | FieldKey::ZielVersatz
+            | FieldKey::Wandstaerke
+            | FieldKey::Verjuengung2
+    )
+}
+
 /// Braucht der Stand Format 34? Mindestens eine Isokurven- oder Krümmungskamm-Analyse (Isokurven
 /// 10h); die Listen `isokurven` und `kruemmungskaemme` im Material-/Analyse-Teil kennen ältere
 /// Programme nicht.
@@ -1452,11 +1485,16 @@ fn plane_name(p: StandardPlane) -> &'static str {
 }
 
 /// Profilfelder einer Extrusion oder Rotation in der Datei: genau eins von `profil` (alte
-/// Profilnummer) und `profile` (Verweise, ab Format 13); bei anderen Features beide leer.
+/// Profilnummer), `profile` (Verweise, ab Format 13), `flaechen` und `kurven` (ab Format 35);
+/// bei anderen Features alle leer.
 #[derive(Clone, Debug, Default)]
 struct ProfileField {
     profil: Option<usize>,
     profile: Option<Vec<ProfilVerweisDto>>,
+    /// Ebene Körperflächen (ab Format 35).
+    flaechen: Option<Vec<FaceRefDto>>,
+    /// Kurven der Skizze (ab Format 35).
+    kurven: Option<Vec<usize>>,
 }
 
 /// Übergang alter Profilnummern je Skizzen-Feature, für einen Lade- oder Speichervorgang einmal
@@ -1498,16 +1536,24 @@ impl<'a> Migrations<'a> {
     fn field(&mut self, sketch: FeatureId, sel: &ProfileSel) -> ProfileField {
         let number = |n| ProfileField {
             profil: Some(n),
-            profile: None,
+            ..ProfileField::default()
         };
         match sel {
             ProfileSel::Index(n) => number(*n),
             ProfileSel::Refs(refs) => match self.of(sketch).and_then(|m| m.legacy_index_of(refs)) {
                 Some(n) => number(n),
                 None => ProfileField {
-                    profil: None,
                     profile: Some(refs.iter().map(profile_ref_to).collect()),
+                    ..ProfileField::default()
                 },
+            },
+            ProfileSel::Faces(faces) => ProfileField {
+                flaechen: Some(faces.iter().map(face_to).collect()),
+                ..ProfileField::default()
+            },
+            ProfileSel::Curves(curves) => ProfileField {
+                kurven: Some(curves.iter().map(|c| c.index()).collect()),
+                ..ProfileField::default()
             },
         }
     }
@@ -1549,13 +1595,34 @@ fn profile_sel_from(
     name: &str,
     profil: Option<usize>,
     profile: Option<&[ProfilVerweisDto]>,
+    flaechen: Option<&[FaceRefDto]>,
+    kurven: Option<&[usize]>,
 ) -> Result<ProfileSel> {
     let err = |msg: String| {
         ProjectError::corrupt(origin, tr!("proj-ctx-feature", name = name, msg = msg))
     };
-    let list = match (profil, profile) {
-        (Some(n), None) => return Ok(ProfileSel::Index(n)),
-        (None, Some(list)) => list,
+    let list = match (profil, profile, flaechen, kurven) {
+        (Some(n), None, None, None) => return Ok(ProfileSel::Index(n)),
+        (None, Some(list), None, None) => list,
+        (None, None, Some(faces), None) => {
+            check_len(origin, &|| tr!("proj-l-extrude-faces"), faces.len())?;
+            return Ok(ProfileSel::Faces(
+                faces
+                    .iter()
+                    .map(|f| face_from(origin, name, f))
+                    .collect::<Result<_>>()?,
+            ));
+        }
+        (None, None, None, Some(curves)) => {
+            check_len(origin, &|| tr!("proj-l-extrude-curves"), curves.len())?;
+            // Größer als jede erlaubte Liste: `from_index` träfe sonst keine Kurve.
+            if curves.iter().any(|&c| c >= MAX_LIST) {
+                return Err(err(tr!("proj-profile-piece-invalid")));
+            }
+            return Ok(ProfileSel::Curves(
+                curves.iter().map(|&c| CurveId::from_index(c)).collect(),
+            ));
+        }
         _ => return Err(err(tr!("proj-err-profile-field"))),
     };
     let pieces = list.iter().fold(list.len(), |sum, r| {
@@ -1643,6 +1710,9 @@ fn migrate_profiles(origin: &str, features: &mut [SnapshotFeature]) -> Result<()
                     replace.push((i, ProfileSel::Refs(refs.to_vec())));
                 }
             }
+            // Flächen und Kurven (ab Format 35) sind keine alten Profilnummern; ein Verweis auf
+            // fehlende Flächen oder Skizzen meldet `Document::from_snapshot`/die Berechnung.
+            ProfileSel::Faces(_) | ProfileSel::Curves(_) => {}
         }
     }
     drop(migrations);
@@ -1654,6 +1724,158 @@ fn migrate_profiles(origin: &str, features: &mut [SnapshotFeature]) -> Result<()
         }
     }
     Ok(())
+}
+
+// ---- Extrusionsoptionen (Format 35) ------------------------------------------------------
+
+fn extent_target_to(t: &ExtentTarget) -> ExtrZielDto {
+    match t {
+        ExtentTarget::Base(b) => ExtrZielDto::Basis { basis: base_to(b) },
+        ExtentTarget::Vertex(v) => ExtrZielDto::Ecke {
+            kante: edge_to(&v.edge),
+            ende: v.end,
+        },
+    }
+}
+
+fn extent_to(e: &Extent) -> GrenzeDto {
+    match e {
+        Extent::Distance => GrenzeDto::Abstand,
+        Extent::ToObject {
+            target,
+            extend,
+            offset,
+        } => GrenzeDto::Objekt {
+            ziel: extent_target_to(target),
+            erweitern: match extend {
+                ExtendMode::SelectedFace => ErweiternDto::Gewaehlte,
+                ExtendMode::AdjacentFaces => ErweiternDto::Angrenzende,
+            },
+            versatz: *offset,
+        },
+        Extent::All { flip } => GrenzeDto::Alle { umkehren: *flip },
+    }
+}
+
+fn options_to(o: &ExtrudeOptions) -> ExtrusionOptionenDto {
+    ExtrusionOptionenDto {
+        start: match &o.start {
+            ExtrudeStart::ProfilePlane => StartDto::Profilebene,
+            ExtrudeStart::Offset(d) => StartDto::Versatz { abstand: *d },
+            ExtrudeStart::Object(b) => StartDto::Objekt { basis: base_to(b) },
+        },
+        grenze: extent_to(&o.extent),
+        richtung: match &o.direction {
+            ExtrudeDirection2::OneSide => ExtrRichtungDto::EineSeite,
+            ExtrudeDirection2::TwoSides(s) => ExtrRichtungDto::ZweiSeiten {
+                grenze: extent_to(&s.extent),
+                abstand: s.distance,
+                verjuengung: s.taper,
+            },
+            ExtrudeDirection2::Symmetric { full_length } => ExtrRichtungDto::Symmetrisch {
+                gesamte_laenge: *full_length,
+            },
+        },
+        duenn: o.thin.as_ref().map(|t| DuennDto {
+            wandstaerke: t.thickness,
+            lage: match t.location {
+                WallLocation::Side1 => WandLageDto::Seite1,
+                WallLocation::Side2 => WandLageDto::Seite2,
+                WallLocation::Center => WandLageDto::Mitte,
+            },
+            tangentenkette: t.tangent_chain,
+        }),
+        operation: match o.op {
+            BodyOp::NewBody => OperationDto::NeuerKoerper,
+            BodyOp::Join => OperationDto::Verbinden,
+            BodyOp::Cut => OperationDto::Ausschneiden,
+            BodyOp::Intersect => OperationDto::Schnittmenge,
+        },
+        automatisch: matches!(o.participants, Participants::Auto),
+        beteiligte: match &o.participants {
+            Participants::Auto => Vec::new(),
+            Participants::Fixed(list) => list.iter().map(body_to).collect(),
+        },
+    }
+}
+
+fn extent_from(origin: &str, name: &str, d: &GrenzeDto) -> Result<Extent> {
+    let n = |label: Label, x: f64| num(origin, &|| field_label(name, label()), x);
+    Ok(match d {
+        GrenzeDto::Abstand => Extent::Distance,
+        GrenzeDto::Objekt {
+            ziel,
+            erweitern,
+            versatz,
+        } => Extent::ToObject {
+            target: match ziel {
+                ExtrZielDto::Basis { basis } => ExtentTarget::Base(base_from(origin, name, basis)?),
+                ExtrZielDto::Ecke { kante, ende } => ExtentTarget::Vertex(VertexRef {
+                    edge: edge_from(origin, name, kante)?,
+                    end: *ende,
+                }),
+            },
+            extend: match erweitern {
+                ErweiternDto::Gewaehlte => ExtendMode::SelectedFace,
+                ErweiternDto::Angrenzende => ExtendMode::AdjacentFaces,
+            },
+            offset: n(|| tr!("extrude-field-target-offset"), *versatz)?,
+        },
+        GrenzeDto::Alle { umkehren } => Extent::All { flip: *umkehren },
+    })
+}
+
+fn options_from(origin: &str, name: &str, d: &ExtrusionOptionenDto) -> Result<ExtrudeOptions> {
+    let n = |label: Label, x: f64| num(origin, &|| field_label(name, label()), x);
+    check_len(origin, &|| tr!("proj-l-extrude-bodies"), d.beteiligte.len())?;
+    Ok(ExtrudeOptions {
+        start: match &d.start {
+            StartDto::Profilebene => ExtrudeStart::ProfilePlane,
+            StartDto::Versatz { abstand } => {
+                ExtrudeStart::Offset(n(|| tr!("extrude-field-start-offset"), *abstand)?)
+            }
+            StartDto::Objekt { basis } => ExtrudeStart::Object(base_from(origin, name, basis)?),
+        },
+        extent: extent_from(origin, name, &d.grenze)?,
+        direction: match &d.richtung {
+            ExtrRichtungDto::EineSeite => ExtrudeDirection2::OneSide,
+            ExtrRichtungDto::ZweiSeiten {
+                grenze,
+                abstand,
+                verjuengung,
+            } => ExtrudeDirection2::TwoSides(Side2 {
+                extent: extent_from(origin, name, grenze)?,
+                distance: n(|| tr!("proj-l-distance-2"), *abstand)?,
+                taper: n(|| tr!("extrude-field-taper-2"), *verjuengung)?,
+            }),
+            ExtrRichtungDto::Symmetrisch { gesamte_laenge } => ExtrudeDirection2::Symmetric {
+                full_length: *gesamte_laenge,
+            },
+        },
+        thin: match &d.duenn {
+            Some(t) => Some(Thin {
+                thickness: n(|| tr!("extrude-field-wall"), t.wandstaerke)?,
+                location: match t.lage {
+                    WandLageDto::Seite1 => WallLocation::Side1,
+                    WandLageDto::Seite2 => WallLocation::Side2,
+                    WandLageDto::Mitte => WallLocation::Center,
+                },
+                tangent_chain: t.tangentenkette,
+            }),
+            None => None,
+        },
+        op: match d.operation {
+            OperationDto::NeuerKoerper => BodyOp::NewBody,
+            OperationDto::Verbinden => BodyOp::Join,
+            OperationDto::Ausschneiden => BodyOp::Cut,
+            OperationDto::Schnittmenge => BodyOp::Intersect,
+        },
+        participants: if d.automatisch {
+            Participants::Auto
+        } else {
+            Participants::Fixed(d.beteiligte.iter().map(body_from).collect())
+        },
+    })
 }
 
 /// Art eines Features für die Datei; `forms` ordnet jeder Formkennung des Dokuments die
@@ -1720,6 +1942,7 @@ fn kind_to(
             sketch,
             height,
             taper,
+            options,
             ..
         } => KindDto::Extrusion {
             skizze: sketch.0,
@@ -1727,12 +1950,21 @@ fn kind_to(
             profile: profile.profile,
             hoehe: *height,
             verjuengung: *taper,
+            flaechen: profile.flaechen,
+            kurven: profile.kurven,
+            // Lauter Vorgaben schreiben sich wie `None` (die Datei bleibt im alten Format).
+            optionen: options
+                .as_deref()
+                .filter(|o| !o.is_default())
+                .map(|o| Box::new(options_to(o))),
         },
         FeatureKind::Revolve { sketch, axis, .. } => KindDto::Rotation {
             skizze: sketch.0,
             profil: profile.profil,
             profile: profile.profile,
             achse: axis.index(),
+            flaechen: profile.flaechen,
+            kurven: profile.kurven,
         },
         FeatureKind::Boolean { target, tool, op } => KindDto::Boolesch {
             ziel: body_to(target),
@@ -3270,20 +3502,44 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
             profile,
             hoehe,
             verjuengung,
+            flaechen,
+            kurven,
+            optionen,
         } => FeatureKind::Extrude {
             sketch: FeatureId(*skizze),
-            profiles: profile_sel_from(origin, name, *profil, profile.as_deref())?,
+            profiles: profile_sel_from(
+                origin,
+                name,
+                *profil,
+                profile.as_deref(),
+                flaechen.as_deref(),
+                kurven.as_deref(),
+            )?,
             height: n(|| tr!("proj-l-height"), *hoehe)?,
             taper: n(|| tr!("extrude-taper"), *verjuengung)?,
+            options: match optionen {
+                Some(o) => Some(options_from(origin, name, o)?).filter(|o| !o.is_default()),
+                None => None,
+            }
+            .map(Box::new),
         },
         KindDto::Rotation {
             skizze,
             profil,
             profile,
             achse,
+            flaechen,
+            kurven,
         } => FeatureKind::Revolve {
             sketch: FeatureId(*skizze),
-            profiles: profile_sel_from(origin, name, *profil, profile.as_deref())?,
+            profiles: profile_sel_from(
+                origin,
+                name,
+                *profil,
+                profile.as_deref(),
+                flaechen.as_deref(),
+                kurven.as_deref(),
+            )?,
             axis: CurveId::from_index(sketch_index(origin, name, *achse)?),
         },
         KindDto::Boolesch {
@@ -6348,6 +6604,36 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
                 "proj-since-format",
                 what = tr!("proj-l-extrude-taper"),
                 format = "33"
+            ),
+        ));
+    }
+    // Extrusionsoptionen, Flächen oder Kurven als Profil und ihre Formelfelder in einer Datei vor
+    // Format 35 ebenso.
+    if file.format < 35
+        && file.features.iter().any(|f| {
+            f.formeln
+                .keys()
+                .any(|k| FieldKey::from_file_key(k).is_some_and(is_format_35_key))
+                || match &f.art {
+                    KindDto::Extrusion {
+                        flaechen,
+                        kurven,
+                        optionen,
+                        ..
+                    } => flaechen.is_some() || kurven.is_some() || optionen.is_some(),
+                    KindDto::Rotation {
+                        flaechen, kurven, ..
+                    } => flaechen.is_some() || kurven.is_some(),
+                    _ => false,
+                }
+        })
+    {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-l-extrude-options"),
+                format = "35"
             ),
         ));
     }

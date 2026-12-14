@@ -44,6 +44,8 @@ mod drawings;
 mod expr;
 #[path = "expr_units.rs"]
 mod expr_units;
+#[path = "extrude_model.rs"]
+mod extrude_model;
 #[path = "extrude_taper.rs"]
 mod extrude_taper;
 #[path = "feature_speaks_english.rs"]

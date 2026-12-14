@@ -158,6 +158,7 @@ fn sketch_model() -> (Document, FeatureId, FeatureId) {
                 profiles: ProfileSel::Index(0),
                 height: 10.0,
                 taper: 0.0,
+                options: None,
             },
         )
         .unwrap();

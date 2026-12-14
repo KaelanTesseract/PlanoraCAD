@@ -480,6 +480,7 @@ fn convex_and_concave_edges_in_one_feature_pass_the_volume_probe() {
                 profiles: ProfileSel::Index(0),
                 height: 5.0,
                 taper: 0.0,
+                options: None,
             },
         )
         .unwrap();

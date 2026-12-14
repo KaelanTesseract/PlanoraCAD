@@ -57,6 +57,7 @@ fn document(taper: f64) -> (Document, FeatureId) {
                 profiles: ProfileSel::Refs(refs),
                 height: 5.0,
                 taper,
+                options: None,
             },
         )
         .unwrap();

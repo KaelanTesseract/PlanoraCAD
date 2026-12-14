@@ -209,6 +209,7 @@ fn rich_document() -> Document {
                 profiles: ProfileSel::Index(0),
                 height: 10.0,
                 taper: 0.0,
+                options: None,
             },
         )
         .unwrap();

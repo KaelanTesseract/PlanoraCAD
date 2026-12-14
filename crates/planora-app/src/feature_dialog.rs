@@ -78,7 +78,10 @@ impl ProfileChoice {
             (true, Some(sk), ProfileSel::Index(n)) => {
                 Some((*n < state.profile_cache.legacy_count(sk)).then_some(*n))
             }
-            (true, Some(_), ProfileSel::Refs(_)) => Some(None),
+            // Flächen und Kurven als Profil bearbeitet erst das neue Extrudieren-Fenster (TP 5a).
+            (true, Some(_), ProfileSel::Refs(_) | ProfileSel::Faces(_) | ProfileSel::Curves(_)) => {
+                Some(None)
+            }
         };
         ProfileChoice {
             picked,
