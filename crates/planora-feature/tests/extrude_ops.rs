@@ -187,12 +187,10 @@ fn cut_through_middle_gives_two_bodies_largest_keeps_key() {
     assert_volume(d.body(body(ext, 0)).unwrap(), 70.0 * 400.0);
     assert_volume(d.body(body(ext, 1)).unwrap(), 28.0 * 400.0);
     assert_eq!(d.body_key(body(ext, 0)), d.body_key(body(cube, 0)));
+    // Stück 2 ist ein neuer Körper mit fester Kennung der Extrusion (nicht der Platz-Index).
     let k1 = d.body_key(body(ext, 1));
-    assert_eq!(
-        (k1.feature, k1.index),
-        (ext.0, 1),
-        "Stück 2 ist ein neuer Körper"
-    );
+    assert_eq!(k1.feature, ext.0);
+    assert_ne!(k1.index, 1);
     assert_ne!(k1, d.body_key(body(cube, 0)));
     // Jedes Stück ist ein eigener Körper mit einer Schale.
     for i in 0..2 {
@@ -547,4 +545,259 @@ fn face_refs_on_target_survive_cut() {
     assert_eq!(status(&d, fillet), FeatureStatus::Ok);
     let v_after = volume(d.body(body(fillet, 0)).unwrap());
     assert!((v_before - v_after).abs() < 1e-3, "{v_before} → {v_after}");
+}
+
+// --- Fix-Runde 1 ---------------------------------------------------------------------------
+
+fn verschieben(d: &mut Document, of: BodyRef, delta: DVec3) -> FeatureId {
+    d.add_feature("Verschieben 1", FeatureKind::Move { body: of, delta })
+        .unwrap()
+}
+
+fn move_body(d: &Document, m: FeatureId) -> BodyRef {
+    match &d.feature(m).unwrap().kind {
+        FeatureKind::Move { body, .. } => *body,
+        k => panic!("{k:?}"),
+    }
+}
+
+fn set_origin(d: &mut Document, f: FeatureId, to: DVec3) {
+    d.update(f, |k| {
+        if let FeatureKind::Box { origin, .. } = k {
+            *origin = to;
+        }
+    })
+    .unwrap();
+}
+
+/// Prüfbericht Punkt 1: A steht vor B; die Auto-Extrusion schneidet erst nur B, ein späteres
+/// Verschieben meint B. Trifft das Werkzeug danach auch A, wechseln die Plätze; der Bezug folgt
+/// der Kennung von B (nie still A).
+#[test]
+fn later_ref_follows_body_key_when_auto_slots_change() {
+    let mut d = Document::new();
+    let a = quader(
+        &mut d,
+        "Quader 1",
+        DVec3::splat(10.0),
+        DVec3::new(50.0, 0.0, 0.0),
+    );
+    let b = quader(&mut d, "Quader 2", DVec3::splat(10.0), DVec3::ZERO);
+    let (s, refs) = skizze(&mut d, &[rect(2.0, 2.0, 4.0, 4.0)]);
+    let ext = extrusion(&mut d, s, refs, 30.0, BodyOp::Cut, Participants::Auto);
+    assert_eq!(d.consumed_by(ext), vec![body(b, 0)]);
+    let m = verschieben(&mut d, body(ext, 0), DVec3::new(0.0, 0.0, 100.0));
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    let b_key = d.body_key(body(b, 0));
+    assert_eq!(d.body_key(body(m, 0)), b_key);
+    // A rückt unter das Werkzeug: Platz 0 ist jetzt A.
+    set_origin(&mut d, a, DVec3::new(1.0, 1.0, 0.0));
+    assert_eq!(d.consumed_by(ext), vec![body(a, 0), body(b, 0)]);
+    assert_eq!(d.body_key(body(ext, 0)), d.body_key(body(a, 0)));
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    assert_eq!(move_body(&d, m), body(ext, 1), "Bezug folgt B");
+    assert_eq!(d.body_key(body(m, 0)), b_key);
+    // Verschoben ist B (Ecke bei x = 0), A bleibt unten.
+    let moved = d.body(body(m, 0)).unwrap();
+    assert!(moved.vertices.iter().all(|(_, v)| v.point.z >= 99.0));
+    assert!(moved.vertices.iter().any(|(_, v)| v.point.x.abs() < 1e-9));
+    assert!(visible(&d).contains(&body(ext, 0)));
+    // Zurück: A wieder weg, der Bezug folgt B auf Platz 0.
+    set_origin(&mut d, a, DVec3::new(50.0, 0.0, 0.0));
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    assert_eq!(move_body(&d, m), body(ext, 0));
+    d.check_invariants().unwrap();
+}
+
+/// Verbinden mit `Auto`: Zuerst ist nur B beteiligt; kommt A (davor in der Zeitleiste) hinzu,
+/// geht B in der Vereinigung auf dem Platz von A auf. Der spätere Bezug folgt in die Vereinigung.
+#[test]
+fn later_ref_follows_into_join_when_slot_changes() {
+    let mut d = Document::new();
+    let a = quader(
+        &mut d,
+        "Quader 1",
+        DVec3::splat(10.0),
+        DVec3::new(-60.0, 0.0, 0.0),
+    );
+    let b = quader(
+        &mut d,
+        "Quader 2",
+        DVec3::splat(10.0),
+        DVec3::new(20.0, 0.0, 0.0),
+    );
+    let (s, refs) = skizze(&mut d, &[rect(5.0, 2.0, 25.0, 8.0)]);
+    let ext = extrusion(&mut d, s, refs, 30.0, BodyOp::Join, Participants::Auto);
+    assert_eq!(d.consumed_by(ext), vec![body(b, 0)]);
+    let m = verschieben(&mut d, body(ext, 0), DVec3::new(0.0, 0.0, 100.0));
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    set_origin(&mut d, a, DVec3::ZERO);
+    assert_eq!(d.consumed_by(ext), vec![body(a, 0), body(b, 0)]);
+    assert_eq!(d.body_key(body(ext, 0)), d.body_key(body(a, 0)));
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    assert_eq!(
+        move_body(&d, m),
+        body(ext, 0),
+        "B ist in der Vereinigung aufgegangen"
+    );
+    assert_volume(d.body(body(m, 0)).unwrap(), 5000.0);
+    // A wieder weg: Der Bezug meint weiter B.
+    set_origin(&mut d, a, DVec3::new(-60.0, 0.0, 0.0));
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    assert_eq!(d.body_key(body(m, 0)), d.body_key(body(b, 0)));
+}
+
+/// Abgetrennte Stücke haben eine feste Kennung: Zerfällt ein anderer Beteiligter nicht mehr,
+/// rutscht das Stück nach vorn, der spätere Bezug folgt ihm.
+#[test]
+fn later_ref_follows_cut_off_piece() {
+    let mut d = Document::new();
+    let size = DVec3::new(100.0, 20.0, 20.0);
+    let a = quader(&mut d, "Quader 1", size, DVec3::ZERO);
+    let b = quader(&mut d, "Quader 2", size, DVec3::new(0.0, 40.0, 0.0));
+    let (s, refs) = skizze(&mut d, &[rect(28.0, -5.0, 30.0, 65.0)]);
+    let ext = extrusion(
+        &mut d,
+        s,
+        refs,
+        30.0,
+        BodyOp::Cut,
+        Participants::Fixed(vec![body(a, 0), body(b, 0)]),
+    );
+    assert_eq!(visible(&d).len(), 4);
+    // Das Stück von B steht hinter dem Stück von A.
+    let piece_b = d.body_key(body(ext, 3));
+    assert_ne!(piece_b, d.body_key(body(ext, 2)));
+    let m = verschieben(&mut d, body(ext, 3), DVec3::new(0.0, 0.0, 100.0));
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    // A rückt aus dem Schlitz: A zerfällt nicht mehr (unverändert mit Warnung).
+    set_origin(&mut d, a, DVec3::new(200.0, 0.0, 0.0));
+    assert_eq!(status(&d, ext), FeatureStatus::Ok);
+    assert_eq!(visible(&d).len(), 3);
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    assert_eq!(move_body(&d, m), body(ext, 2));
+    assert_eq!(d.body_key(body(m, 0)), piece_b);
+    assert_volume(d.body(body(m, 0)).unwrap(), 28.0 * 400.0);
+}
+
+/// Gibt es die gemerkte Kennung unter den Ergebnissen nicht mehr, wird das spätere Feature
+/// rot, mit dem Namen des Körpers.
+#[test]
+fn lost_body_key_is_an_error_at_the_later_feature() {
+    let mut d = Document::new();
+    let a = quader(
+        &mut d,
+        "Quader 1",
+        DVec3::splat(10.0),
+        DVec3::new(0.0, 20.0, 0.0),
+    );
+    let b = quader(&mut d, "Quader 2", DVec3::splat(10.0), DVec3::ZERO);
+    let (s, refs) = skizze(&mut d, &[rect(2.0, 2.0, 4.0, 24.0)]);
+    let ext = extrusion(
+        &mut d,
+        s,
+        refs,
+        30.0,
+        BodyOp::Cut,
+        Participants::Fixed(vec![body(b, 0)]),
+    );
+    let m = verschieben(&mut d, body(ext, 0), DVec3::new(0.0, 0.0, 100.0));
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    d.update(ext, |k| {
+        if let FeatureKind::Extrude {
+            options: Some(o), ..
+        } = k
+        {
+            o.participants = Participants::Fixed(vec![body(a, 0)]);
+        }
+    })
+    .unwrap();
+    assert_eq!(status(&d, ext), FeatureStatus::Ok);
+    assert_error_contains(&d, m, &tr!("feature-body-key-lost", name = "Quader 2"));
+    assert_eq!(move_body(&d, m), body(ext, 0), "nichts still umgehängt");
+    // Auch beim nächsten Rechnen bleibt der Fehler (kein stilles Weiterrechnen).
+    d.recompute();
+    assert!(matches!(status(&d, m), FeatureStatus::Error(_)));
+    // Wählt der Nutzer den Körper neu, rechnet es wieder.
+    d.update(m, |k| {
+        if let FeatureKind::Move { body: r, .. } = k {
+            *r = body(b, 0);
+        }
+    })
+    .unwrap();
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+}
+
+/// Prüfbericht Punkt 2: Ein kleiner echter Schnitt (0,8 × 0,8 × 2 mm in 200 × 200 × 50) zählt.
+#[test]
+fn small_hole_in_large_body_is_cut() {
+    for auto in [true, false] {
+        let mut d = Document::new();
+        let big = quader(
+            &mut d,
+            "Quader 1",
+            DVec3::new(200.0, 200.0, 50.0),
+            DVec3::ZERO,
+        );
+        let (s, refs) = skizze(&mut d, &[rect(100.0, 100.0, 100.8, 100.8)]);
+        let participants = if auto {
+            Participants::Auto
+        } else {
+            Participants::Fixed(vec![body(big, 0)])
+        };
+        let ext = extrusion(&mut d, s, refs, 7.0, BodyOp::Cut, participants);
+        assert_eq!(status(&d, ext), FeatureStatus::Ok);
+        assert!(d.feature(ext).unwrap().warning().is_none());
+        assert_eq!(d.consumed_by(ext), vec![body(big, 0)]);
+        let v = volume(d.body(body(ext, 0)).unwrap());
+        assert!((2_000_000.0 - v - 1.28).abs() < 1e-3, "{v}");
+    }
+}
+
+/// Prüfbericht Punkt 4: Verbinden hängt nicht von der Reihenfolge ab. C berührt nur D, nicht
+/// das Werkzeug: Bei `Auto` bleibt C draußen, bei fester Liste bleibt C unverändert (Warnung).
+#[test]
+fn join_does_not_depend_on_order() {
+    for c_first in [true, false] {
+        for auto in [true, false] {
+            let mut d = Document::new();
+            let c_at = DVec3::new(8.0, 0.0, 0.0);
+            let (c, dd) = if c_first {
+                let c = quader(&mut d, "Quader C", DVec3::splat(10.0), c_at);
+                (
+                    c,
+                    quader(&mut d, "Quader D", DVec3::splat(10.0), DVec3::ZERO),
+                )
+            } else {
+                let dd = quader(&mut d, "Quader D", DVec3::splat(10.0), DVec3::ZERO);
+                (quader(&mut d, "Quader C", DVec3::splat(10.0), c_at), dd)
+            };
+            let (s, refs) = skizze(&mut d, &[rect(2.0, 2.0, 4.0, 4.0)]);
+            let participants = if auto {
+                Participants::Auto
+            } else if c_first {
+                Participants::Fixed(vec![body(c, 0), body(dd, 0)])
+            } else {
+                Participants::Fixed(vec![body(dd, 0), body(c, 0)])
+            };
+            let ext = extrusion(&mut d, s, refs, 30.0, BodyOp::Join, participants);
+            let case = format!("c_first {c_first} auto {auto}");
+            assert_eq!(status(&d, ext), FeatureStatus::Ok, "{case}");
+            let joined = (0..2)
+                .map(|i| body(ext, i))
+                .find(|r| d.body(*r).is_some() && d.body_key(*r) == d.body_key(body(dd, 0)))
+                .unwrap();
+            // D + Werkzeug 2 × 2 × 30 − Überlappung 2 × 2 × 10.
+            assert_volume(d.body(joined).unwrap(), 1000.0 + 80.0);
+            if auto {
+                assert_eq!(d.consumed_by(ext), vec![body(dd, 0)], "{case}");
+                assert!(visible(&d).contains(&body(c, 0)), "{case}");
+            } else {
+                assert!(d.feature(ext).unwrap().warning().is_some(), "{case}");
+                let other = (0..2).map(|i| body(ext, i)).find(|r| *r != joined).unwrap();
+                assert_eq!(d.body_key(other), d.body_key(body(c, 0)), "{case}");
+                assert_volume(d.body(other).unwrap(), 1000.0);
+            }
+        }
+    }
 }

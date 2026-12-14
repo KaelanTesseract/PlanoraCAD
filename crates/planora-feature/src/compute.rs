@@ -64,6 +64,10 @@ pub(crate) struct Computed {
     pub(crate) participants: Vec<BodyRef>,
     /// Beim Verbinden aufgegangene Beteiligte (siehe `FeatureResult::absorbed`).
     pub(crate) absorbed: Vec<BodyRef>,
+    /// Platz der Vereinigung (siehe `FeatureResult::joined`).
+    pub(crate) joined: Option<usize>,
+    /// Kennungen der abgetrennten Stücke (siehe `FeatureResult::piece_keys`).
+    pub(crate) piece_keys: Vec<planora_drawing::parts::BodyKey>,
 }
 
 impl Computed {
@@ -429,6 +433,8 @@ fn compute_unchecked(
                     warning: combined.warning,
                     participants: combined.participants,
                     absorbed: combined.absorbed,
+                    joined: combined.joined,
+                    piece_keys: combined.piece_keys,
                     ..Computed::default()
                 });
             }

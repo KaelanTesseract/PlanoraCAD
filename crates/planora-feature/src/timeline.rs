@@ -154,8 +154,12 @@ fn produces_body(kind: &FeatureKind) -> bool {
 
 impl Document {
     /// Schritte, die einen Körper erzeugen und von keinem späteren Schritt verbraucht werden
-    /// (Vereinigen, Verschieben, Verrunden), in Listenordnung. Hängt nur von den Arten ab, nicht
-    /// vom Status: Ein zurückgesetzter Körper behält seine Spitze.
+    /// (Vereinigen, Verschieben, Verrunden, Extrusion mit Operation), in Listenordnung. Hängt von
+    /// den Arten ab, nicht vom Status: Ein zurückgesetzter Körper behält seine Spitze (hinter dem
+    /// Marker bleibt das Ergebnis). Ausnahme bewusst: Eine Extrusion mit `Auto` verbraucht nur,
+    /// was ihre letzte gelungene Berechnung berührt hat ([`Document::consumed_by`]); nach einem
+    /// Fehler oder beim Unterdrücken (kein Ergebnis) verbraucht sie nichts, die Körper davor
+    /// sind dann wieder Spitzen, so wie sie auch sichtbar sind.
     pub fn body_tips(&self) -> Vec<FeatureId> {
         let consumed: HashSet<FeatureId> = self
             .features
@@ -269,6 +273,8 @@ impl Document {
 
     /// Die Verstöße der Reihenfolge `order` gegen die Regeln 1–3 (Spec §4.4). Eltern und gelesene
     /// Körper stammen aus der heutigen Reihenfolge; Schritte, die in `order` fehlen, zählen nicht.
+    /// Verbrauchte Körper einer Extrusion mit `Auto` zählen wie in [`Document::body_tips`] nur
+    /// nach einer gelungenen Berechnung.
     pub fn order_violations(&self, order: &[FeatureId]) -> BTreeSet<Violation> {
         violations(&self.order_facts(), order)
     }
@@ -586,7 +592,7 @@ fn violations(facts: &OrderFacts, order: &[FeatureId]) -> BTreeSet<Violation> {
 /// Die Körperbezüge (`BodyRef`) einer Art zum Umschreiben; dieselben wie in
 /// [`FeatureKind::consumed_bodies`], bei der Extrusion die feste Liste der Beteiligten.
 /// Vollständig ausgeschrieben, damit eine neue Art mit Körperbezug hier auffällt.
-fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
+pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
     match kind {
         FeatureKind::Boolean { target, tool, .. } => vec![target, tool],
         FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![body],
@@ -608,6 +614,21 @@ fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
         | FeatureKind::PluginBody(_)
         | FeatureKind::Plane(_)
         | FeatureKind::Canvas(_) => Vec::new(),
+    }
+}
+
+/// Die Körperbezüge einer Art in derselben Reihenfolge wie [`body_refs_mut`].
+pub(crate) fn body_refs(kind: &FeatureKind) -> Vec<BodyRef> {
+    match kind {
+        FeatureKind::Boolean { target, tool, .. } => vec![*target, *tool],
+        FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![*body],
+        FeatureKind::Extrude {
+            options: Some(o), ..
+        } => match &o.participants {
+            crate::extrude_options::Participants::Fixed(list) => list.clone(),
+            crate::extrude_options::Participants::Auto => Vec::new(),
+        },
+        _ => Vec::new(),
     }
 }
 

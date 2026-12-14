@@ -2671,6 +2671,7 @@ iso-pick-point = Point: please click a point on the selected face.
 iso-no-hit = The face gives no isoparametric curve for these values.
 iso-lost = The face of the isoparametric curve no longer exists.
 feature-err-body-not-found = Body { $index } of feature { $feature } does not exist
+feature-body-key-lost = The body ‘{ $name }’ no longer exists at this point; please select the body again
 feature-err-kernel = The kernel rejected the operation: { $detail }
 feature-err-sketch = Error in the sketch: { $detail }
 feature-err-implausible = The result is implausible (volume check failed)

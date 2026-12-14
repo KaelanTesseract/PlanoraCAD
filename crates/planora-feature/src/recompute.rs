@@ -98,6 +98,7 @@ impl Document {
                 formulas,
                 issue: None,
                 warning: None,
+                body_keys: None,
             },
         );
         if behind {
@@ -248,6 +249,21 @@ impl Document {
                 }
                 None => {}
             }
+            // Körperbezüge folgen ihrer Kennung, wenn eine Extrusion mit Operation ihre Plätze neu
+            // verteilt hat (Spec §6.1); geht das nicht, Fehler statt eines anderen Körpers.
+            if let Err(e) = self.follow_body_keys(idx) {
+                let message = e.to_string();
+                let f = &mut self.features[idx];
+                if f.status != FeatureStatus::Error(message.clone()) {
+                    report.computed.push(id);
+                } else {
+                    report.reused.push(id);
+                }
+                f.status = FeatureStatus::Error(message);
+                f.result = None;
+                f.failed = None;
+                continue;
+            }
             let visible = self.visible_at(idx);
             let key = self.cache_key(idx, &visible);
             if self.features[idx]
@@ -256,6 +272,7 @@ impl Document {
                 .is_some_and(|r| r.key == key)
             {
                 self.features[idx].status = FeatureStatus::Ok;
+                self.remember_body_keys(idx);
                 report.reused.push(id);
                 continue;
             }
@@ -282,6 +299,7 @@ impl Document {
                     self.store(idx, computed, key, result_version);
                     self.features[idx].status = FeatureStatus::Ok;
                     self.features[idx].failed = None;
+                    self.remember_body_keys(idx);
                 }
                 Err(FeatureError::Cancelled) => {
                     // Kein Eintrag in `failed`: gleiche Eingaben rechnen beim nächsten Mal neu.
@@ -560,6 +578,8 @@ impl Document {
             canvas_face,
             participants,
             absorbed,
+            joined,
+            piece_keys,
         } = computed;
         // Der Rückfall nach einem vollen Neubau gilt bis zur ersten Berechnung (Ruling T17-1).
         let id = self.features[idx].id;
@@ -577,6 +597,8 @@ impl Document {
             canvas,
             participants,
             absorbed,
+            joined,
+            piece_keys,
         });
         if let (Some(h), FeatureKind::Sketch(sf)) = (hints, &mut f.kind) {
             sf.plane = h.plane;

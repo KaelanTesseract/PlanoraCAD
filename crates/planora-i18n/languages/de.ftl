@@ -2654,6 +2654,7 @@ iso-pick-point = Punkt: bitte einen Punkt auf der gewählten Fläche anklicken.
 iso-no-hit = Die Fläche ergibt bei diesen Werten keine Isokurve.
 iso-lost = Die Fläche der Isokurve ist nicht mehr vorhanden.
 feature-err-body-not-found = Körper { $index } von Feature { $feature } ist nicht vorhanden
+feature-body-key-lost = Der Körper ‚{ $name }‘ ist an dieser Stelle nicht mehr vorhanden; bitte den Körper neu wählen
 feature-err-kernel = Der Kernel hat die Operation abgelehnt: { $detail }
 feature-err-sketch = Fehler in der Skizze: { $detail }
 feature-err-implausible = Das Ergebnis ist unplausibel (Volumenprobe fehlgeschlagen)

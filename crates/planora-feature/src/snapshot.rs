@@ -462,6 +462,7 @@ impl Document {
                 formulas: f.formulas,
                 issue: None,
                 warning: None,
+                body_keys: None,
             });
         }
         for idx in 0..doc.features.len() {

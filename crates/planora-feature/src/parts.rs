@@ -41,9 +41,9 @@ impl Document {
                 Some(FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. }) => {
                     r = *body
                 }
-                Some(FeatureKind::Extrude { .. }) => match self.participant_of(r) {
-                    Some(p) => r = p,
-                    None => break,
+                Some(FeatureKind::Extrude { .. }) => match self.owner_of(r) {
+                    Some(crate::combine::Owner::Participant(p)) => r = p,
+                    _ => break,
                 },
                 _ => break,
             }
@@ -74,7 +74,7 @@ impl Document {
     /// bearbeiteten Körper, eine Boolesche Operation (Ergebnis 0) zu ihrem Ziel; weitere
     /// Ergebnisse einer Booleschen Operation sind eigene Körper. Bei einer Extrusion mit
     /// Operation führt Ergebnis `i` zum `i`-ten beteiligten Körper mit eigenem Platz; abgetrennte
-    /// Stücke dahinter sind eigene Körper (Spec §6.1).
+    /// Stücke dahinter haben eine feste eigene Kennung, unabhängig von ihrem Platz (Spec §6.1).
     pub fn body_key(&self, mut r: BodyRef) -> BodyKey {
         for _ in 0..self.features().len() {
             match self.feature(r.feature).map(|f| &f.kind) {
@@ -82,8 +82,9 @@ impl Document {
                     r = *body
                 }
                 Some(FeatureKind::Boolean { target, .. }) if r.index == 0 => r = *target,
-                Some(FeatureKind::Extrude { .. }) => match self.participant_of(r) {
-                    Some(p) => r = p,
+                Some(FeatureKind::Extrude { .. }) => match self.owner_of(r) {
+                    Some(crate::combine::Owner::Participant(p)) => r = p,
+                    Some(crate::combine::Owner::Piece(key)) => return key,
                     None => break,
                 },
                 _ => break,

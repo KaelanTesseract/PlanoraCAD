@@ -877,6 +877,10 @@ pub(crate) struct FeatureResult {
     /// Beim Verbinden in ein anderes Ergebnis aufgegangene Beteiligte (ohne eigenen Platz);
     /// verbraucht wie `participants`.
     pub(crate) absorbed: Vec<BodyRef>,
+    /// Platz der Vereinigung beim Verbinden (dorthin folgen Bezüge auf `absorbed`).
+    pub(crate) joined: Option<usize>,
+    /// Feste Kennungen der neuen Körper hinter den Plätzen (abgetrennte Stücke).
+    pub(crate) piece_keys: Vec<planora_drawing::parts::BodyKey>,
 }
 
 #[derive(Clone, Debug)]
@@ -901,6 +905,10 @@ pub struct Feature {
     /// Warnung der letzten Berechnung bei Status `Ok` (etwa verlorene Bezüge projizierter
     /// Skizzenkurven); wird nur gerechnet, nicht gespeichert und zählt nicht zum Stand.
     pub(crate) warning: Option<String>,
+    /// Je Körperbezug der Art die Kennung (`body_key`) bei der letzten gelungenen Berechnung
+    /// (Spec §6.1, [`Document::follow_body_keys`]); nur gerechnet, nicht gespeichert, und bei
+    /// einem Fehler behalten, damit ein verlorener Bezug nicht später still weiterrechnet.
+    pub(crate) body_keys: Option<Vec<(BodyRef, planora_drawing::parts::BodyKey)>>,
 }
 
 impl Feature {
