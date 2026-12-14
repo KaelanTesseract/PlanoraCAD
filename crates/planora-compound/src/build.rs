@@ -461,7 +461,7 @@ fn build_extrude(
             let up = kernel
                 .extrude_tapered(profile, frame, depth, taper_deg)
                 .map_err(kernel_fail)?;
-            let mut down = mirror(kernel, &up, frame)?;
+            let mut down = mirror(kernel, &up, frame).map_err(kernel_fail)?;
             rename_roles(&mut down, |r| match r {
                 "Deckel" => "Boden".into(),
                 "Boden" => "Deckel".into(),
@@ -476,7 +476,7 @@ fn build_extrude(
             let up = kernel
                 .extrude_tapered(profile, frame, half, taper_deg)
                 .map_err(kernel_fail)?;
-            let mut down = mirror(kernel, &up, frame)?;
+            let mut down = mirror(kernel, &up, frame).map_err(kernel_fail)?;
             rename_roles(&mut down, |r| match r {
                 "Deckel" => "Boden".into(),
                 r if r.starts_with("Wand ") || r.starts_with("Loch ") => format!("{r}, unten"),
@@ -489,17 +489,17 @@ fn build_extrude(
 }
 
 /// Spiegelt `s` an der xy-Ebene von `frame`. Die Flächen behalten ihre Marken.
-fn mirror(kernel: &AnalyticKernel, s: &Solid, frame: &Frame) -> Result<Solid, Fail> {
+pub fn mirror(kernel: &AnalyticKernel, s: &Solid, frame: &Frame) -> Result<Solid, KernelError> {
     let n = frame.z;
     // Lineare Spiegelung I − 2·n·nᵀ (Spalten) und Verschiebung 2·n·(n·o).
     let col = |e: DVec3| (e - n * (2.0 * n.dot(e))).extend(0.0);
     let t = n * (2.0 * n.dot(frame.origin));
     let m = DMat4::from_cols(col(DVec3::X), col(DVec3::Y), col(DVec3::Z), t.extend(1.0));
-    kernel.transform(s, &m).map_err(kernel_fail)
+    kernel.transform(s, &m)
 }
 
 /// Benennt die noch nicht zugewiesenen Rollen (`origin == 0`) um.
-fn rename_roles(s: &mut Solid, f: impl Fn(&str) -> String) {
+pub fn rename_roles(s: &mut Solid, f: impl Fn(&str) -> String) {
     let ids: Vec<_> = s.faces.iter().map(|(id, _)| id).collect();
     for id in ids {
         if let Some(tag) = s.faces[id].tag.as_mut()

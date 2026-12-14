@@ -1,0 +1,284 @@
+//! Werkzeugkörper der Extrusion (TP 5a, Task 3): Start, Richtung, Abstand und Konus je Seite.
+//! Profil: Rechteck 10 × 20 auf XY.
+
+use planora_feature::planes::{PlaneBase, PlaneDef, PlaneFeature};
+use planora_feature::*;
+use planora_kernel::Solid;
+use planora_math::{DVec2, DVec3, Frame, Tolerance};
+use planora_mesh::{TessellationOptions, mass_properties, tessellate};
+use planora_sketch::model::Sketch;
+
+fn volume(s: &Solid) -> f64 {
+    let o = TessellationOptions {
+        chord_tolerance: 1e-3,
+    };
+    mass_properties(&tessellate(s, &o).unwrap()).volume
+}
+
+fn z_range(s: &Solid) -> (f64, f64) {
+    let zs: Vec<f64> = s.vertices.iter().map(|(_, v)| v.point.z).collect();
+    (
+        zs.iter().cloned().fold(f64::MAX, f64::min),
+        zs.iter().cloned().fold(f64::MIN, f64::max),
+    )
+}
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-6 * b.abs().max(1.0)
+}
+
+fn assert_z(s: &Solid, lo: f64, hi: f64) {
+    let (a, b) = z_range(s);
+    assert!(
+        close(a, lo) && close(b, hi),
+        "z ∈ [{a}, {b}] statt [{lo}, {hi}]"
+    );
+}
+
+fn assert_vol(s: &Solid, want: f64) {
+    let got = volume(s);
+    assert!(((got - want) / want).abs() < 1e-6, "{got} statt {want}");
+}
+
+/// Dokument mit Skizze; liefert Dokument und Skizzenfeature.
+fn base() -> (Document, FeatureId, Vec<planora_sketch::ProfileRef>) {
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    sk.add_rectangle(DVec2::new(0.0, 0.0), DVec2::new(10.0, 20.0))
+        .unwrap();
+    let refs = sk.profiles().refs;
+    let mut d = Document::new();
+    let s = d
+        .add_feature(
+            "Skizze 1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    (d, s, refs)
+}
+
+fn run(height: f64, taper: f64, options: ExtrudeOptions) -> (Document, FeatureId) {
+    let (mut d, s, refs) = base();
+    let e = d
+        .add_feature(
+            "Extrusion 1",
+            FeatureKind::Extrude {
+                sketch: s,
+                profiles: ProfileSel::Refs(refs),
+                height,
+                taper,
+                options: Some(Box::new(options)),
+            },
+        )
+        .unwrap();
+    (d, e)
+}
+
+fn one_body(d: &Document, e: FeatureId) -> &Solid {
+    assert_eq!(d.feature(e).unwrap().status, FeatureStatus::Ok);
+    let b = d.visible_bodies();
+    assert_eq!(b.len(), 1);
+    b[0].solid
+}
+
+fn dir(direction: ExtrudeDirection2) -> ExtrudeOptions {
+    ExtrudeOptions {
+        direction,
+        ..Default::default()
+    }
+}
+
+fn two(distance: f64, taper: f64) -> ExtrudeDirection2 {
+    ExtrudeDirection2::TwoSides(Side2 {
+        extent: Extent::Distance,
+        distance,
+        taper,
+    })
+}
+
+/// Volumen eines Rechtecks a × b, das auf der Höhe h um g = h·tan(Winkel) je Kante wächst
+/// (Integral über die Höhe; kein ähnlicher Stumpf, darum nicht die Stumpfformel).
+fn frustum(a: f64, b: f64, h: f64, deg: f64) -> f64 {
+    let g = h.abs() * deg.to_radians().tan();
+    h.abs() * (a * b + (a + b) * g + 4.0 * g * g / 3.0)
+}
+
+#[test]
+fn one_side_10() {
+    let (d, e) = run(10.0, 0.0, ExtrudeOptions::default());
+    let s = one_body(&d, e);
+    assert_vol(s, 2000.0);
+    assert_z(s, 0.0, 10.0);
+}
+
+#[test]
+fn negative_distance_goes_down() {
+    let (d, e) = run(-10.0, 0.0, ExtrudeOptions::default());
+    let s = one_body(&d, e);
+    assert_vol(s, 2000.0);
+    assert_z(s, -10.0, 0.0);
+}
+
+#[test]
+fn symmetric_half_length() {
+    let o = dir(ExtrudeDirection2::Symmetric { full_length: false });
+    let (d, e) = run(10.0, 0.0, o);
+    let s = one_body(&d, e);
+    assert_vol(s, 4000.0);
+    assert_z(s, -10.0, 10.0);
+}
+
+#[test]
+fn symmetric_full_length() {
+    let o = dir(ExtrudeDirection2::Symmetric { full_length: true });
+    let (d, e) = run(10.0, 0.0, o);
+    let s = one_body(&d, e);
+    assert_vol(s, 2000.0);
+    assert_z(s, -5.0, 5.0);
+}
+
+#[test]
+fn two_sides_own_distance_and_taper() {
+    let (d, e) = run(10.0, 5.0, dir(two(4.0, 0.0)));
+    let s = one_body(&d, e);
+    assert_z(s, -4.0, 10.0);
+    assert_vol(s, frustum(10.0, 20.0, 10.0, 5.0) + 200.0 * 4.0);
+}
+
+#[test]
+fn two_sides_untapered_is_one_prism() {
+    let (d, e) = run(10.0, 0.0, dir(two(4.0, 0.0)));
+    let s = one_body(&d, e);
+    assert_z(s, -4.0, 10.0);
+    assert_vol(s, 200.0 * 14.0);
+    // Eine einzige Wand je Kante, keine „unten“-Wand.
+    assert!(
+        s.faces
+            .iter()
+            .all(|(_, f)| !f.tag.as_ref().is_some_and(|t| t.role.ends_with("unten")))
+    );
+}
+
+#[test]
+fn start_offset_moves_profile() {
+    let o = ExtrudeOptions {
+        start: ExtrudeStart::Offset(3.0),
+        ..Default::default()
+    };
+    let (d, e) = run(10.0, 0.0, o);
+    assert_z(one_body(&d, e), 3.0, 13.0);
+}
+
+fn plane_doc(offset_z: f64, tilted: bool) -> (Document, FeatureId) {
+    let (mut d, s, refs) = base();
+    let def = if tilted {
+        PlaneDef::Angle {
+            axis: planora_feature::planes::AxisRef::Standard(planora_feature::planes::StdAxis::X),
+            angle: 30.0,
+        }
+    } else {
+        PlaneDef::Offset {
+            base: PlaneBase::Standard(StandardPlane::XY),
+            distance: offset_z,
+        }
+    };
+    let p = d
+        .add_feature("Ebene 1", FeatureKind::Plane(PlaneFeature { def }))
+        .unwrap();
+    let e = d
+        .add_feature(
+            "Extrusion 1",
+            FeatureKind::Extrude {
+                sketch: s,
+                profiles: ProfileSel::Refs(refs),
+                height: 10.0,
+                taper: 0.0,
+                options: Some(Box::new(ExtrudeOptions {
+                    start: ExtrudeStart::Object(PlaneBase::Plane(p)),
+                    ..Default::default()
+                })),
+            },
+        )
+        .unwrap();
+    (d, e)
+}
+
+#[test]
+fn start_object_parallel_plane() {
+    let (d, e) = plane_doc(7.0, false);
+    assert_z(one_body(&d, e), 7.0, 17.0);
+}
+
+#[test]
+fn start_object_tilted_is_named_rejection() {
+    let (d, e) = plane_doc(0.0, true);
+    match &d.feature(e).unwrap().status {
+        FeatureStatus::Error(m) => {
+            assert!(
+                m.contains(&planora_i18n::tr!("extrude-start-not-parallel")),
+                "{m}"
+            )
+        }
+        s => panic!("{s:?}"),
+    }
+}
+
+fn roles(s: &Solid) -> Vec<String> {
+    s.faces
+        .iter()
+        .filter_map(|(_, f)| f.tag.as_ref().map(|t| t.role.clone()))
+        .collect()
+}
+
+#[test]
+fn side2_walls_are_named_unten() {
+    let (d, e) = run(10.0, 5.0, dir(two(4.0, 5.0)));
+    let r = roles(one_body(&d, e));
+    for n in 1..=4 {
+        assert!(r.contains(&format!("Wand {n}")), "{r:?}");
+        assert!(r.contains(&format!("Wand {n}, unten")), "{r:?}");
+    }
+    assert!(
+        r.contains(&"Deckel".to_string()) && r.contains(&"Boden".to_string()),
+        "{r:?}"
+    );
+}
+
+#[test]
+fn face_origin_is_the_feature() {
+    let (d, e) = run(10.0, 5.0, dir(two(4.0, 5.0)));
+    let s = one_body(&d, e);
+    assert!(
+        s.faces
+            .iter()
+            .all(|(_, f)| f.tag.as_ref().is_none_or(|t| t.origin == e.0))
+    );
+}
+
+#[test]
+fn symmetric_taper_reuses_mirror_union() {
+    let o = dir(ExtrudeDirection2::Symmetric { full_length: false });
+    let (d, e) = run(10.0, 5.0, o);
+    let s = one_body(&d, e);
+    assert_z(s, -10.0, 10.0);
+    assert_vol(s, 2.0 * frustum(10.0, 20.0, 10.0, 5.0));
+}
+
+#[test]
+fn unfinished_extents_are_named_rejections() {
+    let o = ExtrudeOptions {
+        extent: Extent::All { flip: false },
+        ..Default::default()
+    };
+    let (d, e) = run(10.0, 0.0, o);
+    assert!(matches!(
+        d.feature(e).unwrap().status,
+        FeatureStatus::Error(_)
+    ));
+    let _ = DVec3::ZERO;
+}

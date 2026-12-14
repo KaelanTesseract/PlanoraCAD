@@ -135,12 +135,32 @@ pub(crate) fn check_parameters(kind: &FeatureKind) -> Result<(), FeatureError> {
                 return out(tr!("feature-what-sphere"));
             }
         }
-        FeatureKind::Extrude { height, taper, .. } => {
+        FeatureKind::Extrude {
+            height,
+            taper,
+            options,
+            ..
+        } => {
             if !in_range(*height) {
                 return out(tr!("feature-what-extrude-height"));
             }
             if !in_range(*taper) {
                 return out(tr!("feature-what-extrude-taper"));
+            }
+            if let Some(o) = options {
+                if let crate::extrude_options::ExtrudeDirection2::TwoSides(s2) = &o.direction {
+                    if !in_range(s2.distance) {
+                        return out(tr!("feature-what-extrude-height"));
+                    }
+                    if !in_range(s2.taper) {
+                        return out(tr!("feature-what-extrude-taper"));
+                    }
+                }
+                if let crate::extrude_options::ExtrudeStart::Offset(d) = &o.start
+                    && !in_range(*d)
+                {
+                    return out(tr!("feature-what-extrude-height"));
+                }
             }
         }
         FeatureKind::Move { delta, .. } => {
@@ -377,9 +397,14 @@ fn compute_unchecked(
             profiles,
             height,
             taper,
-            // Die Optionen (TP 5a) werden erst von späteren Aufgaben berechnet.
-            options: _,
+            options,
         } => {
+            // Ohne Optionen der alte Weg (bitgleich); mit Optionen baut `extrude_build` die
+            // Werkzeugkörper (Start, Richtung, Abstand und Konus je Seite).
+            if options.is_some() {
+                let bodies = crate::extrude_build::tools(doc, kernel, id, &feature.kind, visible)?;
+                return Ok(Computed::bodies(bodies));
+            }
             // Vorläufig (Task 5 ersetzt das): Flächen und Kurven als Profil rechnet noch nichts;
             // die Prüfung steht vor der Skizze, weil `sketch` dann ein Körper-Feature ist.
             if matches!(profiles, ProfileSel::Faces(_) | ProfileSel::Curves(_)) {
@@ -643,7 +668,7 @@ fn compute_canvas(
 /// trennen). Alle übrigen Fehler (etwa Ebene gegen Kegel, leeres oder ungültiges Ergebnis)
 /// behalten ihren Text, ebenso alles bei rein analytischen Körpern. Der Vorschlag folgt der Form
 /// der übrigen Meldungen („…; bitte …“) und entfällt, wenn die Ursache schon einen enthält.
-fn boolean_error(a: &Solid, b: &Solid, e: &BooleanError) -> FeatureError {
+pub(crate) fn boolean_error(a: &Solid, b: &Solid, e: &BooleanError) -> FeatureError {
     let freeform_body = is_freeform(a) || is_freeform(b);
     let hinted = e.is_freeform_limit()
         || matches!(
@@ -729,7 +754,7 @@ fn finish(doc: &Document, solid: Solid, id: u64) -> Result<Computed, FeatureErro
 }
 
 /// Wie [`finish`], liefert den einzelnen Körper.
-fn checked(doc: &Document, mut solid: Solid, id: u64) -> Result<Solid, FeatureError> {
+pub(crate) fn checked(doc: &Document, mut solid: Solid, id: u64) -> Result<Solid, FeatureError> {
     doc.kernel
         .validate(&solid)
         .map_err(|e| FeatureError::Kernel(e.to_string()))?;
@@ -742,7 +767,10 @@ fn sketch_error(e: planora_sketch::SketchError) -> FeatureError {
 }
 
 /// Berechnete Skizze des Eingangsfeatures einer Extrusion oder Rotation.
-fn input_sketch(doc: &Document, id: crate::model::FeatureId) -> Result<&Sketch, FeatureError> {
+pub(crate) fn input_sketch(
+    doc: &Document,
+    id: crate::model::FeatureId,
+) -> Result<&Sketch, FeatureError> {
     doc.sketch_of(id).ok_or_else(|| {
         let name = doc.feature(id).map_or_else(String::new, |f| f.name.clone());
         FeatureError::InvalidInput(tr!("feature-not-sketch", name = name.to_string()))
@@ -756,7 +784,7 @@ fn input_sketch(doc: &Document, id: crate::model::FeatureId) -> Result<&Sketch, 
 /// das nicht, gilt das alte Profil selbst (derselbe Körper wie früher). Gibt es auch das nicht,
 /// nennt die Meldung die Gründe der abgelehnten Kurvenzüge (etwa eine zu kleine Ellipse), damit
 /// die Ursache sichtbar bleibt. Ist ein Verweis verloren, meldet das `feature-profile-lost`.
-fn selected_profiles(
+pub(crate) fn selected_profiles(
     sk: &Sketch,
     sel: &ProfileSel,
 ) -> Result<Vec<planora_kernel::Profile>, FeatureError> {
