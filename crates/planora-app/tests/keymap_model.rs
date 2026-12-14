@@ -241,15 +241,12 @@ fn bottom_button(ctx: &egui::Context, label: &str) -> Rect {
         .1
 }
 
-/// Das Fenster „Skizze extrudieren“ zur Skizze aus [`sketch_ws`]: Ihr einziges Profil (das
-/// Rechteck) ist vorgewählt.
-fn extrude_dialog(sk: FeatureId) -> CreateDialog {
-    CreateDialog::ExtrudeSketch {
-        sketch: sk,
-        profiles: vec![0],
-        height: planora_app::create_dialog::DEFAULT_SKETCH_HEIGHT,
-        taper: 0.0,
-    }
+/// Ist `d` das Fenster „Extrudieren“ zur Skizze aus [`sketch_ws`] mit ihrem einzigen Profil
+/// (dem Rechteck) vorgewählt?
+fn assert_extrude(d: &Option<CreateDialog>, sk: FeatureId) {
+    let d = d.as_ref().expect("Fenster „Extrudieren“ offen");
+    assert!(matches!(d, CreateDialog::Extrude(_)), "{d:?}");
+    assert_eq!(d.profile_choice(), Some((sk, &[0usize][..])));
 }
 
 /// Eine Skizze mit Rechteck (geschlossenes Profil), im Baum gewählt.
@@ -415,7 +412,7 @@ fn each_model_key_runs_its_command() {
     let (mut twin, _) = sketch_ws();
     commands::run_action(&mut twin, Action::ExtrudeSketch);
     assert_eq!(by_key, twin.active_tab().dialog);
-    assert_eq!(by_key, Some(extrude_dialog(sk)));
+    assert_extrude(&by_key, sk);
 
     // F: wie „Bearbeiten → Verrunden …“.
     let (w, _) = box_ws();
@@ -606,7 +603,7 @@ fn space_repeats_the_last_command_via_menu_and_via_key() {
     // Die Leertaste startet Extrudieren wieder wie das Menü (ohne gewählte Skizze: die letzte).
     rig.st().selected_feature = None;
     rig.press(Key::Space, NONE);
-    assert_eq!(rig.ws().active_tab().dialog, Some(extrude_dialog(sk)));
+    assert_extrude(&rig.ws().active_tab().dialog, sk);
 
     // Über den Menüweg (`run_action`, wie „Bearbeiten → Verrunden …“).
     let (w, _) = box_ws();
@@ -725,7 +722,7 @@ fn space_after_clicking_a_history_step_repeats_and_does_not_press_the_marker() {
         !rig.left_over,
         "Leertaste vor dem Marker verbraucht (kein Ersatzklick)"
     );
-    assert_eq!(rig.ws().active_tab().dialog, Some(extrude_dialog(sk)));
+    assert_extrude(&rig.ws().active_tab().dialog, sk);
     assert_eq!(rig.st().selected_feature, Some(e), "Auswahl unverändert");
 }
 
@@ -889,18 +886,15 @@ fn erzeugen_menu_extrude_is_remembered_and_space_repeats_it() {
     let (w, sk) = sketch_ws();
     let mut rig = Rig::new(w);
     rig.menu("Erzeugen", &app::CreateKind::Extrusion.label());
-    assert_eq!(
-        rig.ws().active_tab().dialog,
-        Some(extrude_dialog(sk)),
-        "Menüeintrag öffnet das Fenster"
-    );
+    // Der Menüeintrag öffnet das Fenster.
+    assert_extrude(&rig.ws().active_tab().dialog, sk);
     assert_eq!(rig.last(), None, "erst beim Abschluss");
     rig.click_text("Erzeugen");
     assert!(rig.ws().active_tab().dialog.is_none(), "erzeugt");
     assert_eq!(rig.last(), Some(Action::ExtrudeSketch));
     rig.st().selected_feature = None;
     rig.press(Key::Space, NONE);
-    assert_eq!(rig.ws().active_tab().dialog, Some(extrude_dialog(sk)));
+    assert_extrude(&rig.ws().active_tab().dialog, sk);
 }
 
 #[test]
@@ -925,7 +919,7 @@ fn tree_context_menu_extrude_is_remembered() {
     rig.st()
         .request_sketch_dialog(planora_app::state::SketchRequest::Extrude(sk));
     rig.settle();
-    assert_eq!(rig.ws().active_tab().dialog, Some(extrude_dialog(sk)));
+    assert_extrude(&rig.ws().active_tab().dialog, sk);
     rig.click_text("Erzeugen");
     assert_eq!(rig.last(), Some(Action::ExtrudeSketch));
 }

@@ -877,7 +877,6 @@ create-box-title = Create box
 create-cylinder-title = Create cylinder
 create-sphere-title = Create sphere
 create-cone-title = Create cone
-create-extrude-title = Extrude sketch
 create-revolve-title = Revolve sketch
 create-field-width = Width (x)
 create-field-depth = Depth (y)
@@ -2434,6 +2433,69 @@ extrude-body-untouched = The extrusion does not touch the body ‘{ $name }’; 
 extrude-no-target = The extrusion does not touch any body; Cut and Intersect need at least one
 extrude-start-not-parallel = The start plane is not parallel to the profile plane
 extrude-taper = Taper Angle
+extrude-title = Extrude
+extrude-type = Type
+extrude-type-solid = Extrude
+extrude-type-thin = Thin Extrude
+extrude-profiles = Profiles
+extrude-faces-picked = { $n ->
+    [one] 1 face selected
+   *[other] { $n } faces selected
+}
+extrude-curves-picked = { $n ->
+    [one] 1 curve selected
+   *[other] { $n } curves selected
+}
+extrude-profiles-picked = { $n ->
+    [one] 1 profile selected
+   *[other] { $n } profiles selected
+}
+extrude-tangent-chain = Tangent Chain
+extrude-start = Start
+extrude-start-profile-plane = Profile Plane
+extrude-start-offset = Offset
+extrude-start-object = Object
+extrude-direction = Direction
+extrude-direction-one = One Side
+extrude-direction-two = Two Sides
+extrude-direction-symmetric = Symmetric
+extrude-measurement = Measurement
+extrude-half-length = Half Length
+extrude-whole-length = Whole Length
+extrude-side-1 = Side 1
+extrude-side-2 = Side 2
+extrude-extent = Extent Type
+extrude-extent-distance = Distance
+extrude-extent-to-object = To Object
+extrude-extent-all = All
+extrude-distance = Distance
+extrude-object = Object
+extrude-extend = Extend
+extrude-extend-selected = To Selected Face
+extrude-extend-adjacent = To Adjacent Faces
+extrude-offset = Offset
+extrude-flip = Flip
+extrude-taper-angle = Taper Angle
+extrude-wall-thickness = Wall Thickness
+extrude-wall-location = Wall Location
+extrude-wall-center = Center
+extrude-operation = Operation
+extrude-op-join = Join
+extrude-op-cut = Cut
+extrude-op-intersect = Intersect
+extrude-op-new-body = New Body
+extrude-objects-to-cut = Objects To Cut
+extrude-participants-auto = Select Automatically
+extrude-participants-fixed = Show Bodies
+extrude-no-body-touched = The tool touches no body.
+extrude-slot-empty = Select …
+extrude-slot-hint = Click the field, then pick in the view or the browser.
+extrude-pick-start-object = Please pick a start object (plane or planar face).
+extrude-pick-target = Please pick the object where the extrusion ends (plane, planar face or vertex).
+extrude-later-steps-affected = { $n ->
+    [one] 1 later step refers to bodies of this extrusion and will be remapped.
+   *[other] { $n } later steps refer to bodies of this extrusion and will be remapped.
+}
 feature-what-move = The move distance
 feature-no-edge = No edge is selected
 feature-too-many-edges = Too many edges (at most { $max })

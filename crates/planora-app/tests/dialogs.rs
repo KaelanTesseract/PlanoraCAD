@@ -343,7 +343,7 @@ fn model_window_id(title: &str) -> Option<Id> {
     Some(match title {
         "Quader erzeugen" => Id::unique(("create_dialog", "box")),
         "Zylinder erzeugen" => Id::unique(("create_dialog", "cylinder")),
-        "Skizze extrudieren" => Id::unique(("create_dialog", "extrude")),
+        "Extrudieren" => Id::unique(("create_dialog", "extrude")),
         "Skizze drehen" => Id::unique(("create_dialog", "revolve")),
         "Boolesche Operation" => Id::unique("boolean_dialog"),
         "Verrunden" => BlendDialog::fillet().window_id(),
@@ -458,7 +458,7 @@ fn cases() -> Vec<Case> {
         ),
         model_case(
             "Extrudieren",
-            "Skizze extrudieren",
+            "Extrudieren",
             |r| {
                 let sk = r.sketch;
                 let tab = r.app.ws_mut().active_tab_mut();

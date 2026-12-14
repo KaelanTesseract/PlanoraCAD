@@ -464,10 +464,8 @@ fn extrude_text_with_holes_gives_body_with_holes() {
     assert_eq!(picked(&d), sorted(vec![i.o, i.l]));
     assert!(d.create(&mut s), "{:?}", s.message);
     assert_eq!(s.bodies.len(), 2, "„o“ und „l“ getrennt");
-    let height = match &d {
-        CreateDialog::ExtrudeSketch { height, .. } => *height,
-        _ => unreachable!(),
-    };
+    // Das Fenster „Extrudieren“ legt mit dem Abstand der Seite 1 an.
+    let height = d.fields()[0].2;
     let volume: f64 = s.bodies.iter().map(|b| b.mass.volume).sum();
     // Je Zeichen 3 × 3,5 mm²; das Loch von „o“ 1 × 1,5 mm².
     let without_holes = 2.0 * 3.0 * 3.5 * height;

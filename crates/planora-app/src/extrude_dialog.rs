@@ -1,0 +1,1647 @@
+//! Fenster „Extrudieren“ wie Fusion (TP 5a, Spec §4.1–§4.5, §6, §7): Anlegen und Bearbeiten
+//! einer Extrusion mit Typ, Profilen, Start, Richtung, Grenztyp je Seite, Konuswinkel, dünner
+//! Wand, Operation und den Objekten zum Ausschneiden.
+//!
+//! Das Fenster hält nur Eingaben; angelegt bzw. übernommen wird über
+//! [`AppState::create_extrude`] und [`AppState::apply_extrude_edit`] (je ein Rückgängig-Schritt).
+//! Abbrechen (Esc, Knopf, Fenster zu) ändert nichts am Dokument.
+//!
+//! Klicks in die Ansicht gehen an das aktive Feld: Skizzenprofile über
+//! [`crate::profile_pick`], Flächen und Kurven als Profil, Start- und Zielobjekt über
+//! [`AppState::plane_pick`] (wie die Felder eines Ebenen-Fensters).
+
+use crate::browser::error_color;
+use crate::dialog::{Dialog, DialogSize};
+use crate::formula_field::{FormulaField, names_hint, resolve_kept, stored_text};
+use crate::msg::Msg;
+use crate::plane_dialog::{PlaneClick, PlanePick, SlotValue, base_of_click, describe};
+use crate::profile_pick;
+use crate::state::{AppState, ExtrudeSpec, PickFilter, affected_later_steps, suggest_op};
+use planora_feature::planes::{PlaneBase, PointRef};
+use planora_feature::{
+    BodyOp, BodyRef, EdgeRef, ExtendMode, Extent, ExtentTarget, ExtrudeDirection2, ExtrudeOptions,
+    ExtrudeStart, FaceRef, FeatureId, FeatureKind, FieldKey, Formulas, ParamScope, ParamUnit,
+    Participants, ProfileSel, Side2, Thin, VertexRef, WallLocation, field_keys,
+};
+use planora_i18n::tr;
+use planora_math::{DVec3, Frame};
+use planora_render::Pick;
+use planora_sketch::model::CurveId;
+use planora_sketch::plane_of_face;
+
+/// Vorgabe des Abstands (mm) beim Anlegen, wie bisher „Skizze extrudieren“.
+pub const DEFAULT_DISTANCE: f64 = crate::create_dialog::DEFAULT_SKETCH_HEIGHT;
+/// Vorgabe der Wandstärke (mm) einer dünnen Extrusion.
+pub const DEFAULT_WALL: f64 = 1.0;
+/// Höhe der Körperliste, ab der sie rollt.
+const BODY_LIST_HEIGHT: f32 = 140.0;
+
+/// Lage und Länge des Pfeils zum Ziehen (für den Griff in der Ansicht, Task 9): Ursprung und
+/// Richtung der Profilebene (bei „Versatz“ verschoben), dazu die Abstände der Seiten, soweit
+/// ihr Grenztyp „Abstand“ ist.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ExtrudeGripSpec {
+    pub origin: DVec3,
+    pub direction: DVec3,
+    /// Abstand der Seite 1 (bei „Symmetrisch“ wie eingegeben).
+    pub distance: Option<f64>,
+    /// Abstand der Seite 2 bei „Zwei Seiten“ (entgegen `direction`).
+    pub distance2: Option<f64>,
+}
+
+/// Einheit einer Formel im Feld `key` (Konuswinkel: Winkel, sonst Länge).
+fn unit_of(key: FieldKey) -> ParamUnit {
+    match key {
+        FieldKey::Verjuengung | FieldKey::Verjuengung2 => ParamUnit::Angle,
+        _ => ParamUnit::Length,
+    }
+}
+
+/// Bezeichnung eines Zahlenfelds (im Fenster und in Meldungen).
+fn label_of(key: FieldKey) -> String {
+    match key {
+        FieldKey::Verjuengung | FieldKey::Verjuengung2 => tr!("extrude-taper-angle"),
+        FieldKey::StartVersatz | FieldKey::ZielVersatz | FieldKey::ZielVersatz2 => {
+            tr!("extrude-offset")
+        }
+        FieldKey::Wandstaerke => tr!("extrude-wall-thickness"),
+        _ => tr!("extrude-distance"),
+    }
+}
+
+/// Ein Zahlenfeld: getippter Text samt gespeichertem Wert und gespeicherter Formel (ein
+/// unveränderter Text behält beide bitgenau, [`resolve_kept`]).
+#[derive(Clone, Debug, PartialEq)]
+struct Num {
+    key: FieldKey,
+    text: String,
+    value: f64,
+    formula: Option<String>,
+}
+
+impl Num {
+    fn new(key: FieldKey, value: f64, formula: Option<String>, scope: &ParamScope) -> Num {
+        Num {
+            key,
+            text: stored_text(value, formula.as_deref(), unit_of(key), scope),
+            value,
+            formula,
+        }
+    }
+
+    /// Wert und Formel wie getippt; sonst die Meldung „Abstand: …“.
+    fn read(&self, scope: &ParamScope) -> Result<(f64, Option<String>), Msg> {
+        resolve_kept(
+            &self.text,
+            unit_of(self.key),
+            scope,
+            self.value,
+            self.formula.as_deref(),
+        )
+        .map_err(|e| Msg::Raw(tr!("field-error", label = label_of(self.key), error = e)))
+    }
+}
+
+/// Grenztyp einer Seite im Fenster.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExtentKind {
+    Distance,
+    ToObject,
+    All,
+}
+
+impl ExtentKind {
+    fn label(self) -> String {
+        match self {
+            ExtentKind::Distance => tr!("extrude-extent-distance"),
+            ExtentKind::ToObject => tr!("extrude-extent-to-object"),
+            ExtentKind::All => tr!("extrude-extent-all"),
+        }
+    }
+}
+
+/// Eingaben einer Seite: Grenztyp mit Abstand bzw. Objekt, Dehnen und Versatz bzw. Umkehren,
+/// dazu der Konuswinkel.
+#[derive(Clone, Debug, PartialEq)]
+struct SideForm {
+    extent: ExtentKind,
+    distance: Num,
+    target: Option<ExtentTarget>,
+    extend: ExtendMode,
+    offset: Num,
+    flip: bool,
+    taper: Num,
+}
+
+impl SideForm {
+    fn new(second: bool, distance: f64, taper: f64, scope: &ParamScope) -> SideForm {
+        let (kd, kt, ko) = if second {
+            (
+                FieldKey::Abstand2,
+                FieldKey::Verjuengung2,
+                FieldKey::ZielVersatz2,
+            )
+        } else {
+            (
+                FieldKey::Hoehe,
+                FieldKey::Verjuengung,
+                FieldKey::ZielVersatz,
+            )
+        };
+        SideForm {
+            extent: ExtentKind::Distance,
+            distance: Num::new(kd, distance, None, scope),
+            target: None,
+            extend: ExtendMode::SelectedFace,
+            offset: Num::new(ko, 0.0, None, scope),
+            flip: false,
+            taper: Num::new(kt, taper, None, scope),
+        }
+    }
+
+    /// Übernimmt den gespeicherten Grenztyp `e` (mit den Formeln des Features).
+    fn load_extent(&mut self, e: &Extent, formulas: &Formulas, scope: &ParamScope) {
+        match e {
+            Extent::Distance => self.extent = ExtentKind::Distance,
+            Extent::ToObject {
+                target,
+                extend,
+                offset,
+            } => {
+                self.extent = ExtentKind::ToObject;
+                self.target = Some(target.clone());
+                self.extend = *extend;
+                let key = self.offset.key;
+                self.offset = Num::new(key, *offset, formulas.get(&key).cloned(), scope);
+            }
+            Extent::All { flip } => {
+                self.extent = ExtentKind::All;
+                self.flip = *flip;
+            }
+        }
+    }
+
+    /// Der Grenztyp für das Modell mit dem gelesenen Versatz `offset`.
+    fn extent(&self, offset: f64) -> Result<Extent, Msg> {
+        Ok(match self.extent {
+            ExtentKind::Distance => Extent::Distance,
+            ExtentKind::ToObject => Extent::ToObject {
+                target: self
+                    .target
+                    .clone()
+                    .ok_or_else(|| crate::msg!("extrude-pick-target"))?,
+                extend: self.extend,
+                offset,
+            },
+            ExtentKind::All => Extent::All { flip: self.flip },
+        })
+    }
+
+    /// Die sichtbaren Zahlenfelder der Seite.
+    fn numbers(&self) -> Vec<&Num> {
+        let mut out = Vec::new();
+        match self.extent {
+            ExtentKind::Distance => out.push(&self.distance),
+            ExtentKind::ToObject => out.push(&self.offset),
+            ExtentKind::All => {}
+        }
+        out.push(&self.taper);
+        out
+    }
+}
+
+/// Profilwahl: Skizzenprofile (Indizes in `profiles()` der berechneten Skizze), ebene
+/// Körperflächen oder Skizzenkurven (nur bei „Dünne Extrusion“).
+#[derive(Clone, Debug, PartialEq)]
+pub enum ProfileInput {
+    Sketch(Vec<usize>),
+    Faces(Vec<FaceRef>),
+    Curves(Vec<CurveId>),
+}
+
+/// Start der Extrusion im Fenster.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartKind {
+    ProfilePlane,
+    Offset,
+    Object,
+}
+
+/// Richtung im Fenster.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DirectionKind {
+    OneSide,
+    TwoSides,
+    Symmetric,
+}
+
+/// Das Feld, das Klicks in Ansicht und Browser bekommt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActiveField {
+    Profiles,
+    StartObject,
+    /// Objekt von „Auf Objekt“ der Seite 0 bzw. 1.
+    Target(usize),
+}
+
+/// Die bearbeitete Extrusion.
+#[derive(Clone, Debug, PartialEq)]
+struct Editing {
+    id: FeatureId,
+    name: String,
+    /// Stand des Features beim Öffnen ([`planora_feature::Feature::version`]).
+    version: u64,
+    /// Gespeicherte Profilwahl (bleibt, solange die Wahl nicht geändert wird).
+    profiles: ProfileSel,
+    /// Die gespeicherten festen Körper.
+    stored: Vec<BodyRef>,
+}
+
+/// Berührte Körper und Vorschlag der Operation zum letzten Stand der Eingaben.
+#[derive(Clone, Debug, PartialEq)]
+struct Touch {
+    key: (FeatureKind, u64),
+    touched: Vec<BodyRef>,
+    suggestion: BodyOp,
+}
+
+/// Das Fenster „Extrudieren“.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtrudeForm {
+    editing: Option<Editing>,
+    sketch: FeatureId,
+    profiles: ProfileInput,
+    /// Die Profilwahl wurde geändert (beim Bearbeiten: neu schreiben).
+    profiles_changed: bool,
+    /// Die gespeicherte Wahl trifft heute kein Profil (Bearbeiten).
+    profiles_lost: bool,
+    thin: bool,
+    tangent_chain: bool,
+    start: StartKind,
+    start_offset: Num,
+    start_object: Option<PlaneBase>,
+    direction: DirectionKind,
+    full_length: bool,
+    sides: [SideForm; 2],
+    wall: Num,
+    location: WallLocation,
+    op: BodyOp,
+    /// Der Nutzer hat die Operation selbst gewählt: kein Vorschlag mehr.
+    op_chosen: bool,
+    /// Beim Bearbeiten: „Automatisch auswählen“ statt der gespeicherten Körper.
+    auto: bool,
+    /// Häkchen, die der Nutzer gesetzt oder entfernt hat.
+    overrides: Vec<(BodyRef, bool)>,
+    active: ActiveField,
+    /// Zuletzt gesehener Klick im Browser (eine dort gewählte Skizze nimmt alle Profile).
+    seen_select: Option<(u64, FeatureId)>,
+    /// Lage der Fläche, die beim Öffnen als Profil gewählt war (für den Griff).
+    face_frame: Option<Frame>,
+    touch: Option<Touch>,
+    /// Lage der Profilebene zum letzten Stand ([`ExtrudeForm::grip`]).
+    frame: Option<Frame>,
+    /// Zuletzt gültige Abstände je Seite (für den Griff).
+    shown: [Option<f64>; 2],
+    /// Zuletzt gültiger Startversatz (für den Griff).
+    shown_start: f64,
+    error: Option<Msg>,
+}
+
+/// Filter der Ansicht ohne alles.
+const NOTHING: PickFilter = PickFilter {
+    planes: false,
+    vertices: false,
+    edges: false,
+    faces: false,
+    sketch_points: false,
+    sketch_curves: false,
+};
+
+impl ExtrudeForm {
+    fn blank(state: &AppState, sketch: FeatureId) -> ExtrudeForm {
+        let scope = state.document.param_scope();
+        ExtrudeForm {
+            editing: None,
+            sketch,
+            profiles: ProfileInput::Sketch(state.default_profiles(sketch)),
+            profiles_changed: false,
+            profiles_lost: false,
+            thin: false,
+            tangent_chain: true,
+            start: StartKind::ProfilePlane,
+            start_offset: Num::new(FieldKey::StartVersatz, 0.0, None, &scope),
+            start_object: None,
+            direction: DirectionKind::OneSide,
+            full_length: false,
+            sides: [
+                SideForm::new(false, DEFAULT_DISTANCE, 0.0, &scope),
+                SideForm::new(true, DEFAULT_DISTANCE, 0.0, &scope),
+            ],
+            wall: Num::new(FieldKey::Wandstaerke, DEFAULT_WALL, None, &scope),
+            location: WallLocation::Side1,
+            op: BodyOp::NewBody,
+            op_chosen: false,
+            auto: false,
+            overrides: Vec::new(),
+            active: ActiveField::Profiles,
+            seen_select: state.browser_select,
+            face_frame: None,
+            touch: None,
+            frame: None,
+            shown: [Some(DEFAULT_DISTANCE), None],
+            shown_start: 0.0,
+            error: None,
+        }
+    }
+
+    /// Fenster zum Anlegen aus der Skizze `sketch`. `picked` ist die Auswahl beim Öffnen: eine
+    /// ebene Körperfläche wird das Profil, eine Skizzenkurve ebenso (dann „Dünne Extrusion“,
+    /// wie Fusion bei offenen Kurven); sonst ist wie bisher ein einziges Profil vorgewählt.
+    pub fn new_create(state: &AppState, sketch: FeatureId, picked: Option<Pick>) -> ExtrudeForm {
+        let mut f = ExtrudeForm::blank(state, sketch);
+        match picked {
+            Some(Pick::Face(p)) if !state.is_mesh(p.body) => {
+                if let Some(b) = state.bodies.get(p.body)
+                    && let Some(frame) = plane_of_face(&b.solid, p.face)
+                    && let Ok(r) = FaceRef::from_face(&b.solid, p.face, &state.kernel.tolerance)
+                {
+                    f.sketch = b.source.feature;
+                    f.profiles = ProfileInput::Faces(vec![r]);
+                    f.face_frame = Some(frame);
+                }
+            }
+            Some(Pick::SketchCurve { sketch, curve }) => {
+                f.sketch = sketch;
+                f.profiles = ProfileInput::Curves(vec![curve]);
+                f.thin = true;
+            }
+            _ => {}
+        }
+        f.refresh(state);
+        f
+    }
+
+    /// Fenster wie das bisherige „Skizze extrudieren“ mit Profilen, Abstand und Konuswinkel
+    /// (für [`crate::create_dialog::CreateDialog::ExtrudeSketch`]).
+    pub fn seeded(
+        state: &AppState,
+        sketch: FeatureId,
+        profiles: &[usize],
+        height: f64,
+        taper: f64,
+    ) -> ExtrudeForm {
+        let scope = state.document.param_scope();
+        let mut f = ExtrudeForm::blank(state, sketch);
+        f.profiles = ProfileInput::Sketch(profiles.to_vec());
+        f.sides[0] = SideForm::new(false, height, taper, &scope);
+        f.shown[0] = Some(height);
+        f.refresh(state);
+        f
+    }
+
+    /// Fenster zum Bearbeiten der Extrusion `id` mit ihren gespeicherten Werten und Formeln;
+    /// `None`, wenn `id` keine Extrusion ist.
+    pub fn edit(state: &AppState, id: FeatureId) -> Option<ExtrudeForm> {
+        let feature = state.document.feature(id)?;
+        let FeatureKind::Extrude {
+            sketch,
+            profiles,
+            height,
+            taper,
+            options,
+        } = &feature.kind
+        else {
+            return None;
+        };
+        let scope = state.document.param_scope();
+        let formulas = feature.formulas();
+        let default = ExtrudeOptions::default();
+        let o = options.as_deref().unwrap_or(&default);
+        let mut f = ExtrudeForm::blank(state, *sketch);
+        f.profiles = match profiles {
+            ProfileSel::Faces(v) => ProfileInput::Faces(v.clone()),
+            ProfileSel::Curves(v) => ProfileInput::Curves(v.clone()),
+            ProfileSel::Index(_) | ProfileSel::Refs(_) => {
+                let picked = state.selected_profile_indices(*sketch, profiles);
+                f.profiles_lost = picked.is_empty();
+                ProfileInput::Sketch(picked)
+            }
+        };
+        let num = |key: FieldKey, v: f64| Num::new(key, v, formulas.get(&key).cloned(), &scope);
+        f.sides[0].distance = num(FieldKey::Hoehe, *height);
+        f.sides[0].taper = num(FieldKey::Verjuengung, *taper);
+        f.sides[0].load_extent(&o.extent, formulas, &scope);
+        match &o.start {
+            ExtrudeStart::ProfilePlane => {}
+            ExtrudeStart::Offset(v) => {
+                f.start = StartKind::Offset;
+                f.start_offset = num(FieldKey::StartVersatz, *v);
+            }
+            ExtrudeStart::Object(b) => {
+                f.start = StartKind::Object;
+                f.start_object = Some(b.clone());
+            }
+        }
+        match &o.direction {
+            ExtrudeDirection2::OneSide => {}
+            ExtrudeDirection2::TwoSides(s) => {
+                f.direction = DirectionKind::TwoSides;
+                f.sides[1].distance = num(FieldKey::Abstand2, s.distance);
+                f.sides[1].taper = num(FieldKey::Verjuengung2, s.taper);
+                f.sides[1].load_extent(&s.extent, formulas, &scope);
+            }
+            ExtrudeDirection2::Symmetric { full_length } => {
+                f.direction = DirectionKind::Symmetric;
+                f.full_length = *full_length;
+            }
+        }
+        if let Some(t) = &o.thin {
+            f.thin = true;
+            f.wall = num(FieldKey::Wandstaerke, t.thickness);
+            f.location = t.location;
+            f.tangent_chain = t.tangent_chain;
+        }
+        f.op = o.op;
+        f.op_chosen = true;
+        let stored = match &o.participants {
+            Participants::Auto => {
+                f.auto = true;
+                Vec::new()
+            }
+            Participants::Fixed(v) => v.clone(),
+        };
+        f.editing = Some(Editing {
+            id,
+            name: feature.name.clone(),
+            version: feature.version(),
+            profiles: profiles.clone(),
+            stored,
+        });
+        f.shown[0] = Some(*height);
+        f.refresh(state);
+        Some(f)
+    }
+
+    /// Die bearbeitete Extrusion (`None` beim Anlegen).
+    pub fn editing(&self) -> Option<FeatureId> {
+        self.editing.as_ref().map(|e| e.id)
+    }
+
+    pub fn title(&self) -> String {
+        match &self.editing {
+            Some(e) => tr!("edit-title", name = &e.name),
+            None => tr!("extrude-title"),
+        }
+    }
+
+    /// Platz zum Abdocken: eigene Plätze für Anlegen und Bearbeiten (wie die übrigen Fenster).
+    pub fn dock_key(&self) -> &'static str {
+        if self.editing.is_some() {
+            "edit_extrude"
+        } else {
+            "extrude"
+        }
+    }
+
+    /// Kennung des Fensters (dieselbe wie die bisherigen Fenster „Skizze extrudieren“ und
+    /// „bearbeiten“, damit Lage und Größe bleiben).
+    pub fn window_id(&self) -> egui::Id {
+        match &self.editing {
+            Some(e) => egui::Id::unique(("feature_dialog", e.id)),
+            None => egui::Id::unique(("create_dialog", "extrude")),
+        }
+    }
+
+    /// Skizze und gewählte Profile, solange Skizzenprofile gewählt werden.
+    pub fn sketch_profiles(&self) -> Option<(FeatureId, &[usize])> {
+        match &self.profiles {
+            ProfileInput::Sketch(sel) => Some((self.sketch, sel)),
+            _ => None,
+        }
+    }
+
+    pub fn profiles(&self) -> &ProfileInput {
+        &self.profiles
+    }
+
+    pub fn active(&self) -> ActiveField {
+        self.active
+    }
+
+    /// Macht `f` zum Feld, das Klicks bekommt.
+    pub fn set_active(&mut self, f: ActiveField) {
+        self.active = f;
+    }
+
+    pub fn is_thin(&self) -> bool {
+        self.thin
+    }
+
+    pub fn set_thin(&mut self, thin: bool) {
+        self.thin = thin;
+    }
+
+    pub fn direction(&self) -> DirectionKind {
+        self.direction
+    }
+
+    pub fn set_direction(&mut self, d: DirectionKind) {
+        self.direction = d;
+    }
+
+    pub fn set_start(&mut self, s: StartKind) {
+        self.start = s;
+    }
+
+    /// Setzt den Grenztyp der Seite `side` (0 oder 1).
+    pub fn set_extent(&mut self, side: usize, e: ExtentKind) {
+        if let Some(s) = self.sides.get_mut(side) {
+            s.extent = e;
+        }
+    }
+
+    /// Setzt das Objekt von „Auf Objekt“ der Seite `side`.
+    pub fn set_target(&mut self, side: usize, t: ExtentTarget) {
+        if let Some(s) = self.sides.get_mut(side) {
+            s.target = Some(t);
+        }
+    }
+
+    pub fn set_start_object(&mut self, b: PlaneBase) {
+        self.start_object = Some(b);
+    }
+
+    pub fn op(&self) -> BodyOp {
+        self.op
+    }
+
+    /// Wählt die Operation selbst (danach folgt sie keinem Vorschlag mehr).
+    pub fn set_op(&mut self, op: BodyOp) {
+        self.op = op;
+        self.op_chosen = true;
+    }
+
+    /// Beim Bearbeiten: „Automatisch auswählen“ (`true`) oder die gespeicherten Körper.
+    pub fn set_auto(&mut self, auto: bool) {
+        self.auto = auto;
+    }
+
+    pub fn is_auto(&self) -> bool {
+        self.auto
+    }
+
+    /// Schaltet Skizzenprofil `i` einzeln um (wie ein Häkchen in der Liste).
+    pub fn toggle_sketch_profile(&mut self, i: usize) {
+        if let ProfileInput::Sketch(sel) = &mut self.profiles {
+            profile_pick::toggle(sel, i);
+            self.profiles_changed = true;
+        }
+    }
+
+    /// Setzt das Häkchen am Körper `r` der Objekte zum Ausschneiden.
+    pub fn set_body_checked(&mut self, r: BodyRef, on: bool) {
+        self.overrides.retain(|(b, _)| *b != r);
+        self.overrides.push((r, on));
+    }
+
+    /// Die Felder des bisherigen „Skizze extrudieren“ (Abstand und Konuswinkel der Seite 1)
+    /// mit Bezeichnung und gespeichertem Wert ([`crate::create_dialog::CreateDialog::fields`]).
+    pub fn legacy_fields(&self) -> Vec<(FieldKey, String, f64)> {
+        let s = &self.sides[0];
+        vec![
+            (s.distance.key, label_of(s.distance.key), s.distance.value),
+            (s.taper.key, label_of(s.taper.key), s.taper.value),
+        ]
+    }
+
+    /// Der Abstand der Seite 1 wie eingegeben.
+    pub fn distance_text(&self) -> &str {
+        &self.sides[0].distance.text
+    }
+
+    /// Setzt den Text eines Zahlenfelds wie getippt; `false`, wenn das Fenster das Feld nicht hat.
+    pub fn set_text(&mut self, key: FieldKey, text: &str) -> bool {
+        match self.num_mut(key) {
+            Some(n) => {
+                n.text = text.to_string();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Der Text eines Zahlenfelds.
+    pub fn text(&self, key: FieldKey) -> Option<&str> {
+        self.all_numbers()
+            .into_iter()
+            .find(|n| n.key == key)
+            .map(|n| n.text.as_str())
+    }
+
+    fn num_mut(&mut self, key: FieldKey) -> Option<&mut Num> {
+        let [s1, s2] = &mut self.sides;
+        [
+            &mut s1.distance,
+            &mut s1.taper,
+            &mut s1.offset,
+            &mut s2.distance,
+            &mut s2.taper,
+            &mut s2.offset,
+            &mut self.start_offset,
+            &mut self.wall,
+        ]
+        .into_iter()
+        .find(|n| n.key == key)
+    }
+
+    fn all_numbers(&self) -> Vec<&Num> {
+        let [s1, s2] = &self.sides;
+        vec![
+            &s1.distance,
+            &s1.taper,
+            &s1.offset,
+            &s2.distance,
+            &s2.taper,
+            &s2.offset,
+            &self.start_offset,
+            &self.wall,
+        ]
+    }
+
+    /// Die Zahlenfelder, die das Fenster gerade zeigt (in seiner Reihenfolge).
+    fn visible_numbers(&self) -> Vec<&Num> {
+        let mut out = Vec::new();
+        if self.start == StartKind::Offset {
+            out.push(&self.start_offset);
+        }
+        out.extend(self.sides[0].numbers());
+        if self.direction == DirectionKind::TwoSides {
+            out.extend(self.sides[1].numbers());
+        }
+        if self.thin {
+            out.push(&self.wall);
+        }
+        out
+    }
+
+    /// Fehlermeldung des letzten Anlegens bzw. Übernehmens.
+    pub fn error(&self) -> Option<String> {
+        self.error.as_ref().map(Msg::text)
+    }
+
+    /// Die Eingaben ohne Operation und Körperliste (Grundlage für Vorschlag und Berührung).
+    fn base_spec(&self, state: &AppState) -> Result<ExtrudeSpec, Msg> {
+        let scope = state.document.param_scope();
+        let mut formulas = Formulas::new();
+        // Sichtbare Felder melden ihren Fehler; ein verborgenes mit Fehler behält den
+        // gespeicherten Wert und die gespeicherte Formel.
+        let visible: Vec<FieldKey> = self.visible_numbers().iter().map(|n| n.key).collect();
+        let mut value = |n: &Num| -> Result<f64, Msg> {
+            let (v, f) = match n.read(&scope) {
+                Ok(r) => r,
+                Err(e) if visible.contains(&n.key) => return Err(e),
+                Err(_) => (n.value, n.formula.clone()),
+            };
+            if let Some(f) = f {
+                formulas.insert(n.key, f);
+            }
+            Ok(v)
+        };
+        let height = value(&self.sides[0].distance)?;
+        let taper = value(&self.sides[0].taper)?;
+        let start = match self.start {
+            StartKind::ProfilePlane => ExtrudeStart::ProfilePlane,
+            StartKind::Offset => ExtrudeStart::Offset(value(&self.start_offset)?),
+            StartKind::Object => ExtrudeStart::Object(
+                self.start_object
+                    .clone()
+                    .ok_or_else(|| crate::msg!("extrude-pick-start-object"))?,
+            ),
+        };
+        let extent = self.sides[0].extent(value(&self.sides[0].offset)?)?;
+        let direction = match self.direction {
+            DirectionKind::OneSide => ExtrudeDirection2::OneSide,
+            DirectionKind::TwoSides => {
+                let s = &self.sides[1];
+                ExtrudeDirection2::TwoSides(Side2 {
+                    extent: s.extent(value(&s.offset)?)?,
+                    distance: value(&s.distance)?,
+                    taper: value(&s.taper)?,
+                })
+            }
+            DirectionKind::Symmetric => ExtrudeDirection2::Symmetric {
+                full_length: self.full_length,
+            },
+        };
+        let thin = if self.thin {
+            Some(Thin {
+                thickness: value(&self.wall)?,
+                location: self.location,
+                tangent_chain: self.tangent_chain,
+            })
+        } else {
+            None
+        };
+        let profiles = self.profile_sel(state)?;
+        let options = ExtrudeOptions {
+            start,
+            extent,
+            direction,
+            thin,
+            op: BodyOp::NewBody,
+            participants: Participants::default(),
+        };
+        let mut spec = ExtrudeSpec {
+            sketch: self.sketch,
+            profiles,
+            height,
+            taper,
+            options,
+            formulas: Formulas::new(),
+        };
+        // Nur Formeln der Felder, die die Extrusion hat (ein verborgenes Feld entfällt).
+        let keys = field_keys(&spec.kind());
+        spec.formulas = formulas
+            .into_iter()
+            .filter(|(k, _)| keys.contains(k))
+            .collect();
+        Ok(spec)
+    }
+
+    /// Die Profilwahl für das Modell.
+    fn profile_sel(&self, state: &AppState) -> Result<ProfileSel, Msg> {
+        if let Some(e) = &self.editing
+            && !self.profiles_changed
+        {
+            if matches!(self.profiles, ProfileInput::Curves(_)) && !self.thin {
+                return Err(crate::msg!("extrude-curves-need-thin"));
+            }
+            return Ok(e.profiles.clone());
+        }
+        let sel = match &self.profiles {
+            ProfileInput::Sketch(sel) => state.profiles_selection(self.sketch, sel),
+            ProfileInput::Faces(v) => ProfileSel::Faces(v.clone()),
+            ProfileInput::Curves(v) => {
+                if !self.thin {
+                    return Err(crate::msg!("extrude-curves-need-thin"));
+                }
+                ProfileSel::Curves(v.clone())
+            }
+        };
+        let empty = match &sel {
+            ProfileSel::Refs(r) => r.is_empty(),
+            ProfileSel::Faces(v) => v.is_empty(),
+            ProfileSel::Curves(v) => v.is_empty(),
+            ProfileSel::Index(_) => false,
+        };
+        if empty {
+            return Err(crate::msg!("create-pick-profile"));
+        }
+        Ok(sel)
+    }
+
+    /// Alle Körper der Liste „Objekte zum Ausschneiden“ mit Häkchen: die berührten, beim
+    /// Bearbeiten dazu die gespeicherten. Anfangs angehakt: beim Anlegen die mit dem Auge
+    /// eingeblendeten, beim Bearbeiten die gespeicherten.
+    pub fn body_list(&self, state: &AppState) -> Vec<(BodyRef, bool)> {
+        let mut list: Vec<BodyRef> = self
+            .touch
+            .as_ref()
+            .map(|t| t.touched.clone())
+            .unwrap_or_default();
+        if let Some(e) = &self.editing {
+            for r in &e.stored {
+                if !list.contains(r) {
+                    list.push(*r);
+                }
+            }
+        }
+        list.into_iter()
+            .map(|r| {
+                let on = match self.overrides.iter().find(|(b, _)| *b == r) {
+                    Some((_, on)) => *on,
+                    None => match &self.editing {
+                        Some(e) => e.stored.contains(&r),
+                        None => state.document.body_shown(r),
+                    },
+                };
+                (r, on)
+            })
+            .collect()
+    }
+
+    /// Die vollständigen Eingaben für [`AppState::create_extrude`] bzw.
+    /// [`AppState::apply_extrude_edit`]; sonst der Grund, warum es noch nicht geht.
+    pub fn spec(&self, state: &AppState) -> Result<ExtrudeSpec, Msg> {
+        let mut spec = self.base_spec(state)?;
+        let op = if self.op_chosen {
+            self.op
+        } else {
+            self.touch
+                .as_ref()
+                .map_or(BodyOp::NewBody, |t| t.suggestion)
+        };
+        spec.options.op = op;
+        spec.options.participants = if op == BodyOp::NewBody {
+            Participants::default()
+        } else if self.editing.is_some() && self.auto {
+            Participants::Auto
+        } else {
+            Participants::Fixed(
+                self.body_list(state)
+                    .into_iter()
+                    .filter(|(_, on)| *on)
+                    .map(|(r, _)| r)
+                    .collect(),
+            )
+        };
+        Ok(spec)
+    }
+
+    /// Rechnet Vorschlag, berührte Körper und Lage zum Stand der Eingaben neu (nur nach einer
+    /// Änderung der Eingaben oder des Modells).
+    fn refresh(&mut self, state: &AppState) {
+        let scope = state.document.param_scope();
+        for (i, s) in self.sides.iter().enumerate() {
+            self.shown[i] = match s.extent {
+                ExtentKind::Distance => s.distance.read(&scope).ok().map(|r| r.0).or(self.shown[i]),
+                _ => None,
+            };
+        }
+        if let Ok((v, _)) = self.start_offset.read(&scope) {
+            self.shown_start = v;
+        }
+        self.frame = match &self.profiles {
+            ProfileInput::Faces(_) => self.face_frame,
+            _ => state.document.sketch_of(self.sketch).map(|sk| *sk.frame()),
+        };
+        let Ok(base) = self.base_spec(state) else {
+            return;
+        };
+        let key = (base.kind(), state.document.model_edit_count());
+        if self.touch.as_ref().is_none_or(|t| t.key != key) {
+            let editing = self.editing();
+            let touched = planora_feature::extrude_touched_bodies(&state.document, &key.0, editing)
+                .unwrap_or_default();
+            let suggestion = suggest_op(state, &base, editing);
+            self.touch = Some(Touch {
+                key,
+                touched,
+                suggestion,
+            });
+        }
+        if !self.op_chosen
+            && let Some(t) = &self.touch
+        {
+            self.op = t.suggestion;
+        }
+    }
+
+    /// Lage des Pfeils zum Ziehen (Task 9); `None`, solange die Lage nicht bekannt ist.
+    pub fn grip(&self) -> Option<ExtrudeGripSpec> {
+        let frame = self.frame?;
+        let offset = match self.start {
+            StartKind::Offset => self.shown_start,
+            _ => 0.0,
+        };
+        if self.start == StartKind::Object {
+            return None;
+        }
+        Some(ExtrudeGripSpec {
+            origin: frame.origin + frame.z * offset,
+            direction: frame.z,
+            distance: self.shown[0],
+            distance2: (self.direction == DirectionKind::TwoSides)
+                .then_some(self.shown[1])
+                .flatten(),
+        })
+    }
+
+    /// Wie viele spätere Schritte das Übernehmen umhängt (nur beim Bearbeiten).
+    pub fn later_steps(&self, state: &AppState) -> usize {
+        match (&self.editing, self.spec(state)) {
+            (Some(e), Ok(spec)) => affected_later_steps(state, e.id, &spec),
+            _ => 0,
+        }
+    }
+
+    /// Filter der Ansicht für das aktive Feld; `None` bei Skizzenprofilen (Profilwahl).
+    fn view_filter(&self) -> Option<PickFilter> {
+        match (self.active, &self.profiles) {
+            (ActiveField::Profiles, ProfileInput::Sketch(_)) => None,
+            (ActiveField::Profiles, ProfileInput::Faces(_)) => Some(PickFilter::FACES),
+            (ActiveField::Profiles, ProfileInput::Curves(_)) => Some(PickFilter {
+                sketch_curves: true,
+                ..NOTHING
+            }),
+            (ActiveField::StartObject, _) => Some(PickFilter::BASES),
+            (ActiveField::Target(_), _) => Some(PickFilter {
+                planes: true,
+                vertices: true,
+                faces: true,
+                ..NOTHING
+            }),
+        }
+    }
+
+    /// Ein Klick in Ansicht oder Browser für das aktive Feld.
+    pub fn take_click(&mut self, state: &AppState, click: PlaneClick) {
+        let result = match self.active {
+            ActiveField::Profiles => self.toggle_profile(state, click),
+            ActiveField::StartObject => base_of_click(state, click).map(|b| {
+                self.start_object = Some(b);
+                self.active = ActiveField::Profiles;
+            }),
+            ActiveField::Target(i) => target_of_click(state, click).map(|t| {
+                self.sides[i.min(1)].target = Some(t);
+                self.active = ActiveField::Profiles;
+            }),
+        };
+        self.error = result.err();
+    }
+
+    /// Schaltet eine Fläche bzw. Kurve der Profilwahl um.
+    fn toggle_profile(&mut self, state: &AppState, click: PlaneClick) -> Result<(), Msg> {
+        match (&mut self.profiles, click) {
+            (ProfileInput::Faces(v), PlaneClick::View(Pick::Face(p))) => {
+                let b = state
+                    .bodies
+                    .get(p.body)
+                    .filter(|_| !state.is_mesh(p.body))
+                    .ok_or_else(|| crate::msg!("extrude-face-not-planar"))?;
+                if plane_of_face(&b.solid, p.face).is_none() {
+                    return Err(crate::msg!("extrude-face-not-planar"));
+                }
+                let r = FaceRef::from_face(&b.solid, p.face, &state.kernel.tolerance)
+                    .map_err(|e| Msg::Raw(e.to_string()))?;
+                match v.iter().position(|x| *x == r) {
+                    Some(i) => {
+                        v.remove(i);
+                    }
+                    None => v.push(r),
+                }
+                if v.len() == 1 {
+                    self.sketch = b.source.feature;
+                    self.face_frame = plane_of_face(&b.solid, p.face);
+                }
+            }
+            (ProfileInput::Curves(v), PlaneClick::View(Pick::SketchCurve { sketch, curve })) => {
+                if sketch != self.sketch {
+                    v.clear();
+                    self.sketch = sketch;
+                }
+                match v.iter().position(|c| *c == curve) {
+                    Some(i) => {
+                        v.remove(i);
+                    }
+                    None => v.push(curve),
+                }
+            }
+            _ => return Ok(()),
+        }
+        self.profiles_changed = true;
+        Ok(())
+    }
+
+    /// Holt Klicks aus Ansicht und Browser ab: Profile der Skizze, das gefüllte Feld; eine im
+    /// Browser neu gewählte Skizze nimmt alle ihre Profile (wie Fusion).
+    fn take_clicks(&mut self, state: &mut AppState) {
+        if let (ActiveField::Profiles, ProfileInput::Sketch(sel)) =
+            (self.active, &mut self.profiles)
+            && profile_pick::take_click(state, self.sketch, sel)
+        {
+            self.profiles_changed = true;
+        }
+        if state.extrude_view_pick
+            && let Some(click) = state.plane_pick.as_mut().and_then(|p| p.clicked.take())
+        {
+            self.take_click(state, click);
+        }
+        if state.browser_select != self.seen_select {
+            self.seen_select = state.browser_select;
+            if let Some((_, id)) = state.browser_select
+                && self.active == ActiveField::Profiles
+            {
+                self.take_whole_sketch(state, id);
+            }
+        }
+        // Ein ganzer Körper (Browser) ist kein Objekt für „Auf Objekt“ (Ruling 10).
+        if let ActiveField::Target(_) = self.active
+            && state.selected_body.is_some()
+        {
+            state.selected_body = None;
+            self.error = Some(crate::msg!("extrude-target-unsupported"));
+        }
+    }
+
+    /// Nimmt alle Profile der Skizze `id` (im Browser gewählt), wenn sie vor der bearbeiteten
+    /// Extrusion liegt.
+    pub fn take_whole_sketch(&mut self, state: &AppState, id: FeatureId) {
+        let Some(sk) = state.document.sketch_of(id) else {
+            return;
+        };
+        if !matches!(
+            state.document.feature(id).map(|f| &f.kind),
+            Some(FeatureKind::Sketch(_))
+        ) {
+            return;
+        }
+        if let Some(e) = &self.editing {
+            let (Some(a), Some(b)) = (state.document.index_of(id), state.document.index_of(e.id))
+            else {
+                return;
+            };
+            if a >= b {
+                return;
+            }
+        }
+        let n = state.profile_cache.get(sk).profiles.len();
+        self.sketch = id;
+        self.profiles = ProfileInput::Sketch((0..n).collect());
+        self.profiles_changed = true;
+        self.profiles_lost = false;
+    }
+
+    /// Meldet Profilwahl bzw. Wahlmodus der Ansicht für das aktive Feld an.
+    fn publish(&self, state: &mut AppState) {
+        match self.view_filter() {
+            None => {
+                if let ProfileInput::Sketch(sel) = &self.profiles {
+                    profile_pick::publish(state, self.sketch, sel);
+                }
+                if state.extrude_view_pick {
+                    state.plane_pick = None;
+                    state.extrude_view_pick = false;
+                }
+            }
+            Some(filter) => {
+                state.profile_pick = None;
+                state.plane_pick = Some(PlanePick {
+                    filter,
+                    clicked: None,
+                    preview: None,
+                    grip: None,
+                    second: None,
+                });
+                state.extrude_view_pick = true;
+            }
+        }
+    }
+
+    /// Beendet den Wahlmodus des Fensters (geschlossen).
+    pub fn finish(state: &mut AppState) {
+        if state.extrude_view_pick {
+            state.plane_pick = None;
+            state.extrude_view_pick = false;
+            state.set_hover(None);
+        }
+    }
+
+    /// Legt die Extrusion an bzw. übernimmt die Bearbeitung; `true` bei Erfolg (das Fenster
+    /// schließt), sonst steht der Grund im Fenster und in der Statuszeile.
+    pub fn run(&mut self, state: &mut AppState) -> bool {
+        self.refresh(state);
+        state.message = None;
+        let spec = match self.spec(state) {
+            Ok(s) => s,
+            Err(e) => {
+                state.message = Some(e.text());
+                self.error = Some(e);
+                return false;
+            }
+        };
+        let result = match &self.editing {
+            None => state.create_extrude(spec).map(|_| ()),
+            Some(e) => {
+                let current = state.document.feature(e.id).map(|f| f.version());
+                if current != Some(e.version) {
+                    let m = crate::feature_dialog::stale_message();
+                    state.message = Some(m.text());
+                    self.error = Some(m);
+                    return false;
+                }
+                let id = e.id;
+                state.apply_extrude_edit(id, spec).map(|_| {
+                    state.end_edit_of(id);
+                })
+            }
+        };
+        match result {
+            Ok(()) => {
+                self.error = None;
+                true
+            }
+            Err(e) => {
+                self.error = Some(Msg::Raw(e));
+                false
+            }
+        }
+    }
+
+    /// Zeigt das Fenster; `true`, solange es offen bleiben soll.
+    pub fn show(&mut self, ctx: &egui::Context, state: &mut AppState) -> bool {
+        if let Some(e) = &self.editing
+            && state.document.feature(e.id).is_none()
+        {
+            ExtrudeForm::finish(state);
+            return false;
+        }
+        self.take_clicks(state);
+        self.refresh(state);
+        let later = self.later_steps(state);
+        let bodies: Vec<(BodyRef, String, bool)> = self
+            .body_list(state)
+            .into_iter()
+            .map(|(r, on)| (r, state.body_ref_name(r), on))
+            .collect();
+        let mut open = true;
+        let (mut run, mut cancel) = (false, false);
+        let mut errors: Vec<String> = Vec::new();
+        let mut field_enter = false;
+        let mut ready = false;
+        let st: &AppState = state;
+        let scope = st.document.param_scope();
+        Dialog::new(self.title(), DialogSize::Normal)
+            .dock_key(self.dock_key())
+            .id(self.window_id())
+            .open(&mut open)
+            .show(ctx, |ui| {
+                // Abgedockt läuft der Inhalt mehrmals je Bild: neu sammeln.
+                errors.clear();
+                field_enter = false;
+                self.type_row(ui);
+                ui.add_space(4.0);
+                self.profile_rows(ui, st);
+                ui.add_space(4.0);
+                egui::Grid::new(("extrude-grid", self.editing()))
+                    .num_columns(2)
+                    .spacing([8.0, 6.0])
+                    .show(ui, |ui| {
+                        if self.thin {
+                            ui.label(tr!("extrude-tangent-chain"));
+                            ui.checkbox(&mut self.tangent_chain, "");
+                            ui.end_row();
+                        }
+                        self.start_rows(ui, st, &scope, &mut errors, &mut field_enter);
+                        self.direction_rows(ui);
+                    });
+                let two = self.direction == DirectionKind::TwoSides;
+                for side in 0..if two { 2 } else { 1 } {
+                    if two {
+                        ui.add_space(4.0);
+                        ui.strong(if side == 0 {
+                            tr!("extrude-side-1")
+                        } else {
+                            tr!("extrude-side-2")
+                        });
+                    }
+                    egui::Grid::new(("extrude-side", side, self.editing()))
+                        .num_columns(2)
+                        .spacing([8.0, 6.0])
+                        .show(ui, |ui| {
+                            self.side_rows(ui, st, side, &scope, &mut errors, &mut field_enter);
+                        });
+                }
+                egui::Grid::new(("extrude-tail", self.editing()))
+                    .num_columns(2)
+                    .spacing([8.0, 6.0])
+                    .show(ui, |ui| {
+                        if self.thin {
+                            number_row(ui, &mut self.wall, &scope, &mut errors, &mut field_enter);
+                            ui.label(tr!("extrude-wall-location"));
+                            combo(
+                                ui,
+                                "extrude-wall-location",
+                                &mut self.location,
+                                &[
+                                    (WallLocation::Side1, tr!("extrude-side-1")),
+                                    (WallLocation::Side2, tr!("extrude-side-2")),
+                                    (WallLocation::Center, tr!("extrude-wall-center")),
+                                ],
+                            );
+                            ui.end_row();
+                        }
+                        ui.label(tr!("extrude-operation"));
+                        let mut op = self.op;
+                        if combo(
+                            ui,
+                            "extrude-operation",
+                            &mut op,
+                            &[
+                                (BodyOp::Join, tr!("extrude-op-join")),
+                                (BodyOp::Cut, tr!("extrude-op-cut")),
+                                (BodyOp::Intersect, tr!("extrude-op-intersect")),
+                                (BodyOp::NewBody, tr!("extrude-op-new-body")),
+                            ],
+                        ) {
+                            self.set_op(op);
+                        }
+                        ui.end_row();
+                    });
+                if self.op != BodyOp::NewBody {
+                    self.body_rows(ui, &bodies);
+                }
+                if let Some(hint) = names_hint(&scope) {
+                    ui.add_space(4.0);
+                    ui.weak(hint);
+                }
+                if later > 0 {
+                    ui.add_space(4.0);
+                    ui.label(tr!("extrude-later-steps-affected", n = later));
+                }
+                let check = self.spec(st);
+                ready = errors.is_empty() && check.is_ok();
+                let dark = ui.visuals().dark_mode;
+                for e in &errors {
+                    ui.colored_label(error_color(dark), e);
+                }
+                // Fehlende Wahl (Profil steht schon unter der Liste) als Hinweis.
+                if errors.is_empty()
+                    && let Err(e) = &check
+                    && *e != crate::msg!("create-pick-profile")
+                {
+                    ui.weak(e.text());
+                }
+                if let Some(e) = &self.error {
+                    ui.colored_label(error_color(dark), e.text());
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let label = if self.editing.is_some() {
+                        tr!("tree-apply")
+                    } else {
+                        tr!("create-create")
+                    };
+                    if ui.add_enabled(ready, egui::Button::new(label)).clicked() {
+                        run = true;
+                    }
+                    if ui.button(tr!("common-cancel")).clicked() {
+                        cancel = true;
+                    }
+                });
+                // Wie in Fusion: Eingabe übernimmt (wenn bereit), Esc bricht ab, solange kein
+                // Feld tippt; abgedockt zählt auch Esc im Hauptfenster.
+                let (enter, esc) = crate::surface_project_dialog::keys(ui, ready);
+                run |= enter || (field_enter && ready);
+                cancel |= esc;
+            });
+        self.publish(state);
+        if run {
+            if self.run(state) {
+                ExtrudeForm::finish(state);
+                return false;
+            }
+            return true;
+        }
+        let stays = open && !cancel;
+        if !stays {
+            ExtrudeForm::finish(state);
+            // Abbrechen beim Bearbeiten: Der Marker kehrt zurück (Spec §4.10).
+            if let Some(id) = self.editing() {
+                state.end_edit_of(id);
+            }
+        }
+        stays
+    }
+
+    /// Typ: Extrusion oder Dünne Extrusion.
+    fn type_row(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(tr!("extrude-type"));
+            ui.selectable_value(&mut self.thin, false, tr!("extrude-type-solid"));
+            ui.selectable_value(&mut self.thin, true, tr!("extrude-type-thin"));
+        });
+    }
+
+    /// Profile: Feld (aktiv: Klicks wählen Profile), bei Skizzenprofilen Skizze und Liste.
+    fn profile_rows(&mut self, ui: &mut egui::Ui, state: &AppState) {
+        let summary = match &self.profiles {
+            ProfileInput::Sketch(sel) => tr!("extrude-profiles-picked", n = sel.len()),
+            ProfileInput::Faces(v) => tr!("extrude-faces-picked", n = v.len()),
+            ProfileInput::Curves(v) => tr!("extrude-curves-picked", n = v.len()),
+        };
+        ui.horizontal(|ui| {
+            ui.label(tr!("extrude-profiles"));
+            if ui
+                .selectable_label(self.active == ActiveField::Profiles, summary)
+                .clicked()
+            {
+                self.active = ActiveField::Profiles;
+            }
+        });
+        if let ProfileInput::Sketch(sel) = &mut self.profiles {
+            let own = self
+                .editing
+                .as_ref()
+                .and_then(|e| state.document.index_of(e.id))
+                .unwrap_or(state.document.features().len());
+            let before = self.sketch;
+            sketch_choice(ui, state, own, &mut self.sketch);
+            if self.sketch != before {
+                *sel = state.default_profiles(self.sketch);
+                self.profiles_changed = true;
+                self.profiles_lost = false;
+            }
+            match state.document.sketch_of(self.sketch) {
+                Some(sk) => {
+                    let groups = state.profile_cache.groups(sk);
+                    if profile_pick::list(ui, &state.profile_cache.get(sk), &groups, sk, sel) {
+                        self.profiles_changed = true;
+                        self.active = ActiveField::Profiles;
+                    }
+                }
+                None => {
+                    ui.weak(tr!("create-sketch-missing"));
+                }
+            }
+            if self.profiles_lost && !self.profiles_changed {
+                ui.weak(tr!("edit-profile-lost"));
+            }
+        }
+    }
+
+    /// Start mit Versatz bzw. Objekt.
+    fn start_rows(
+        &mut self,
+        ui: &mut egui::Ui,
+        state: &AppState,
+        scope: &ParamScope,
+        errors: &mut Vec<String>,
+        field_enter: &mut bool,
+    ) {
+        ui.label(tr!("extrude-start"));
+        if combo(
+            ui,
+            "extrude-start",
+            &mut self.start,
+            &[
+                (StartKind::ProfilePlane, tr!("extrude-start-profile-plane")),
+                (StartKind::Offset, tr!("extrude-start-offset")),
+                (StartKind::Object, tr!("extrude-start-object")),
+            ],
+        ) && self.start == StartKind::Object
+            && self.start_object.is_none()
+        {
+            self.active = ActiveField::StartObject;
+        }
+        ui.end_row();
+        match self.start {
+            StartKind::ProfilePlane => {}
+            StartKind::Offset => number_row(ui, &mut self.start_offset, scope, errors, field_enter),
+            StartKind::Object => {
+                ui.label(tr!("extrude-object"));
+                let text = self.start_object.as_ref().map_or_else(
+                    || tr!("extrude-slot-empty"),
+                    |b| describe(state, &SlotValue::Base(b.clone())),
+                );
+                if ui
+                    .selectable_label(self.active == ActiveField::StartObject, text)
+                    .on_hover_text(tr!("extrude-slot-hint"))
+                    .clicked()
+                {
+                    self.active = ActiveField::StartObject;
+                }
+                ui.end_row();
+            }
+        }
+    }
+
+    /// Richtung (+ Messung bei Symmetrisch).
+    fn direction_rows(&mut self, ui: &mut egui::Ui) {
+        ui.label(tr!("extrude-direction"));
+        combo(
+            ui,
+            "extrude-direction",
+            &mut self.direction,
+            &[
+                (DirectionKind::OneSide, tr!("extrude-direction-one")),
+                (DirectionKind::TwoSides, tr!("extrude-direction-two")),
+                (DirectionKind::Symmetric, tr!("extrude-direction-symmetric")),
+            ],
+        );
+        ui.end_row();
+        if self.direction == DirectionKind::Symmetric {
+            ui.label(tr!("extrude-measurement"));
+            combo(
+                ui,
+                "extrude-measurement",
+                &mut self.full_length,
+                &[
+                    (false, tr!("extrude-half-length")),
+                    (true, tr!("extrude-whole-length")),
+                ],
+            );
+            ui.end_row();
+        }
+    }
+
+    /// Grenztyp der Seite `side` mit Abstand bzw. Objekt, Dehnen und Versatz bzw. Umkehren;
+    /// dazu der Konuswinkel.
+    fn side_rows(
+        &mut self,
+        ui: &mut egui::Ui,
+        state: &AppState,
+        side: usize,
+        scope: &ParamScope,
+        errors: &mut Vec<String>,
+        field_enter: &mut bool,
+    ) {
+        let active = self.active == ActiveField::Target(side);
+        let s = &mut self.sides[side];
+        ui.label(tr!("extrude-extent"));
+        let chosen = combo(
+            ui,
+            ("extrude-extent", side),
+            &mut s.extent,
+            &[
+                (ExtentKind::Distance, ExtentKind::Distance.label()),
+                (ExtentKind::ToObject, ExtentKind::ToObject.label()),
+                (ExtentKind::All, ExtentKind::All.label()),
+            ],
+        );
+        ui.end_row();
+        let mut activate = chosen && s.extent == ExtentKind::ToObject && s.target.is_none();
+        match s.extent {
+            ExtentKind::Distance => number_row(ui, &mut s.distance, scope, errors, field_enter),
+            ExtentKind::ToObject => {
+                ui.label(tr!("extrude-object"));
+                let text = s
+                    .target
+                    .as_ref()
+                    .map_or_else(|| tr!("extrude-slot-empty"), |t| target_text(state, t));
+                if ui
+                    .selectable_label(active, text)
+                    .on_hover_text(tr!("extrude-slot-hint"))
+                    .clicked()
+                {
+                    activate = true;
+                }
+                ui.end_row();
+                ui.label(tr!("extrude-extend"));
+                combo(
+                    ui,
+                    ("extrude-extend", side),
+                    &mut s.extend,
+                    &[
+                        (ExtendMode::SelectedFace, tr!("extrude-extend-selected")),
+                        (ExtendMode::AdjacentFaces, tr!("extrude-extend-adjacent")),
+                    ],
+                );
+                ui.end_row();
+                number_row(ui, &mut s.offset, scope, errors, field_enter);
+            }
+            ExtentKind::All => {
+                ui.label(tr!("extrude-flip"));
+                ui.checkbox(&mut s.flip, "");
+                ui.end_row();
+            }
+        }
+        number_row(ui, &mut s.taper, scope, errors, field_enter);
+        if activate {
+            self.active = ActiveField::Target(side);
+        }
+    }
+
+    /// Objekte zum Ausschneiden: beim Bearbeiten der Umschalter, dann die Körper mit Häkchen.
+    fn body_rows(&mut self, ui: &mut egui::Ui, bodies: &[(BodyRef, String, bool)]) {
+        ui.add_space(4.0);
+        ui.label(tr!("extrude-objects-to-cut"));
+        if self.editing.is_some() {
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut self.auto, true, tr!("extrude-participants-auto"));
+                ui.radio_value(&mut self.auto, false, tr!("extrude-participants-fixed"));
+            });
+            if self.auto {
+                return;
+            }
+        }
+        if bodies.is_empty() {
+            ui.weak(tr!("extrude-no-body-touched"));
+            return;
+        }
+        let mut toggled = None;
+        egui::ScrollArea::vertical()
+            .id_salt(("extrude-bodies", self.editing()))
+            .max_height(BODY_LIST_HEIGHT)
+            .show(ui, |ui| {
+                for (r, name, on) in bodies {
+                    let mut v = *on;
+                    if ui.checkbox(&mut v, name).changed() {
+                        toggled = Some((*r, v));
+                    }
+                }
+            });
+        if let Some((r, v)) = toggled {
+            self.set_body_checked(r, v);
+        }
+    }
+}
+
+/// Auswahlliste mit festen Einträgen; `true`, wenn der Nutzer gewählt hat.
+fn combo<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    value: &mut T,
+    choices: &[(T, String)],
+) -> bool {
+    let before = *value;
+    let current = choices
+        .iter()
+        .find(|(v, _)| v == value)
+        .map(|(_, l)| l.clone())
+        .unwrap_or_default();
+    egui::ComboBox::from_id_salt(salt)
+        .selected_text(current)
+        .show_ui(ui, |ui| {
+            for (v, label) in choices {
+                ui.selectable_value(value, *v, label);
+            }
+        });
+    *value != before
+}
+
+/// Eine Zeile mit Bezeichnung und Formelfeld; Fehler gehen gesammelt unter das Raster.
+fn number_row(
+    ui: &mut egui::Ui,
+    n: &mut Num,
+    scope: &ParamScope,
+    errors: &mut Vec<String>,
+    field_enter: &mut bool,
+) {
+    let label = label_of(n.key);
+    ui.label(&label);
+    let out = FormulaField::new(("extrude-field", n.key), &mut n.text, unit_of(n.key))
+        .error_below(false)
+        .label(&label)
+        .show(ui, scope);
+    *field_enter |= crate::dialog::left_with_enter(ui, &out.response);
+    if let Some(e) = out.error {
+        errors.push(tr!("field-error", label = label, error = e));
+    }
+    ui.end_row();
+}
+
+/// Auswahl der Skizze (nur Skizzen vor dem Feature an Stelle `own`).
+fn sketch_choice(ui: &mut egui::Ui, state: &AppState, own: usize, sketch: &mut FeatureId) {
+    let sketches: Vec<(FeatureId, String)> = state.document.features()[..own]
+        .iter()
+        .filter(|f| matches!(f.kind, FeatureKind::Sketch(_)))
+        .map(|f| (f.id, f.name.clone()))
+        .collect();
+    let current = sketches
+        .iter()
+        .find(|(id, _)| id == sketch)
+        .map(|(_, n)| n.clone())
+        .unwrap_or_else(|| tr!("create-none"));
+    egui::ComboBox::from_label(tr!("create-sketch"))
+        .selected_text(current)
+        .show_ui(ui, |ui| {
+            for (id, name) in &sketches {
+                ui.selectable_value(sketch, *id, name);
+            }
+        });
+}
+
+/// Text des Ziels von „Auf Objekt“.
+fn target_text(state: &AppState, t: &ExtentTarget) -> String {
+    match t {
+        ExtentTarget::Base(b) => describe(state, &SlotValue::Base(b.clone())),
+        ExtentTarget::Vertex(v) => describe(
+            state,
+            &SlotValue::Point(PointRef::EdgeEnd {
+                edge: v.edge.clone(),
+                end: v.end,
+            }),
+        ),
+    }
+}
+
+/// Ziel von „Auf Objekt“ aus einem Klick: Ebene, ebene Fläche oder Eckpunkt. Gewölbte Flächen,
+/// Kanten und ganze Körper rechnet 5a nicht (Ruling 10): benannte Ablehnung.
+fn target_of_click(state: &AppState, click: PlaneClick) -> Result<ExtentTarget, Msg> {
+    match click {
+        PlaneClick::View(Pick::Vertex { body, edge, end }) => {
+            let b = state
+                .bodies
+                .get(body)
+                .filter(|_| !state.is_mesh(body))
+                .ok_or_else(|| crate::msg!("extrude-target-unsupported"))?;
+            let edge = EdgeRef::from_edge(&b.solid, edge, &state.kernel.tolerance)
+                .map_err(|e| Msg::Raw(e.to_string()))?;
+            Ok(ExtentTarget::Vertex(VertexRef { edge, end }))
+        }
+        PlaneClick::View(Pick::Face(p)) => {
+            let flat = state.bodies.get(p.body).is_some_and(|b| {
+                !state.is_mesh(p.body) && plane_of_face(&b.solid, p.face).is_some()
+            });
+            if !flat {
+                return Err(crate::msg!("extrude-target-unsupported"));
+            }
+            base_of_click(state, click).map(ExtentTarget::Base)
+        }
+        PlaneClick::View(Pick::Plane(_)) | PlaneClick::Standard(_) => {
+            base_of_click(state, click).map(ExtentTarget::Base)
+        }
+        PlaneClick::View(_) => Err(crate::msg!("extrude-target-unsupported")),
+    }
+}

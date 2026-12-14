@@ -68,7 +68,7 @@ fn the_create_window_has_the_taper_field_under_the_height() {
     let fields = CreateDialog::extrude_sketch(&s, sk).fields();
     let keys: Vec<FieldKey> = fields.iter().map(|f| f.0).collect();
     assert_eq!(keys, [FieldKey::Hoehe, FieldKey::Verjuengung]);
-    assert_eq!(fields[1].1, "Verjüngungswinkel");
+    assert_eq!(fields[1].1, "Konuswinkel");
     assert_eq!(fields[1].2, 0.0);
 }
 

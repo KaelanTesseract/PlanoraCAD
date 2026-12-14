@@ -502,7 +502,8 @@ fn editing_takes_a_click_into_the_view() {
         run(&mut s, events);
     }
     assert_eq!(d.picked_profiles(), [0, 1]);
-    d.apply(&mut s).unwrap();
+    // Übernommen wird über das Fenster „Extrudieren“ (TP 5a).
+    assert!(d.extrude_form_mut().unwrap().run(&mut s), "{:?}", s.message);
     assert_eq!(s.bodies.len(), 2);
 }
 

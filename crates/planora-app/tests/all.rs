@@ -156,6 +156,8 @@ mod export_language;
 mod export_pdf;
 #[path = "export_step.rs"]
 mod export_step;
+#[path = "extrude_dialog.rs"]
+mod extrude_dialog;
 #[path = "extrude_state.rs"]
 mod extrude_state;
 #[path = "extrude_taper.rs"]

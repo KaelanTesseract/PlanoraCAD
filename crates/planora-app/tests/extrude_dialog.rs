@@ -1,0 +1,823 @@
+//! Fenster „Extrudieren“ (TP 5a, Task 8, Spec §4.1–§4.5, §6, §7): Taste E öffnet es mit der
+//! Auswahl als Profil, Felder und Gruppen je Typ, Richtung und Grenztyp, Formeln je Feld,
+//! Objekte zum Ausschneiden, Bearbeiten mit „Automatisch auswählen“ und Esc ohne Spuren. Mit
+//! der ganzen App, echten Tasten (ein Zeichen je Bild) und Mausklicks.
+
+mod common;
+
+use eframe::App as _;
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2, vec2};
+use planora_app::app::{self, CreateKind, PlanoraApp};
+use planora_app::create_dialog::CreateDialog;
+use planora_app::detach::DIALOG_KEYS;
+use planora_app::extrude_dialog::{DirectionKind, ExtrudeForm, ProfileInput};
+use planora_app::state::*;
+use planora_app::workspace::*;
+use planora_app::{fonts, theme};
+use planora_feature::{
+    BodyOp, BodyRef, ExtrudeDirection2, ExtrudeOptions, ExtrudeStart, FeatureId, FeatureKind,
+    FeatureStatus, FieldKey, Formulas, ParamEdit, ParamUnit, Participants, ProfileSel, SketchPlane,
+    StandardPlane,
+};
+use planora_i18n::{english, german, with_lang};
+use planora_math::{DVec2, DVec3};
+use planora_project::config::Config;
+use planora_project::library::Library;
+use planora_render::Pick;
+
+const SIZE: Vec2 = vec2(1920.0, 1080.0);
+const NONE: Modifiers = Modifiers::NONE;
+
+// ---- Hilfen ---------------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+struct Seen {
+    text: String,
+    rect: Rect,
+}
+
+fn walk(shape: &egui::epaint::Shape, out: &mut Vec<Seen>) {
+    match shape {
+        egui::epaint::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+        egui::epaint::Shape::Text(t) => out.push(Seen {
+            text: t.galley.text().to_string(),
+            rect: Rect::from_min_size(t.pos, t.galley.size()),
+        }),
+        _ => {}
+    }
+}
+
+/// Die Bezeichnung `text` (ganz links; gleichnamige Werte in Auswahllisten stehen rechts).
+fn label_of(seen: &[Seen], text: &str) -> Rect {
+    seen.iter()
+        .filter(|s| s.text == text)
+        .min_by(|a, b| {
+            a.rect
+                .left()
+                .total_cmp(&b.rect.left())
+                .then(a.rect.top().total_cmp(&b.rect.top()))
+        })
+        .unwrap_or_else(|| panic!("„{text}“ fehlt: {}", all(seen)))
+        .rect
+}
+
+fn has(seen: &[Seen], text: &str) -> bool {
+    seen.iter().any(|s| s.text == text)
+}
+
+fn all(seen: &[Seen]) -> String {
+    seen.iter()
+        .map(|s| s.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
+fn key(k: Key, modifiers: Modifiers) -> Event {
+    Event::Key {
+        key: k,
+        physical_key: Some(k),
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }
+}
+
+fn button(p: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos: p,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: NONE,
+    }
+}
+
+fn ws() -> Workspace {
+    let root = common::temp_root("planora-extrude-dialog");
+    Workspace::new(Some(Library::open(&root).unwrap()), Config::default())
+}
+
+struct Rig {
+    ctx: egui::Context,
+    app: PlanoraApp,
+    time: f64,
+}
+
+impl Rig {
+    fn new(w: Workspace) -> Rig {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts::definitions());
+        theme::apply(&ctx, true);
+        PlanoraApp::setup_context(&ctx);
+        let mut rig = Rig {
+            ctx,
+            app: PlanoraApp::for_tests(w),
+            time: 0.0,
+        };
+        rig.settle();
+        rig
+    }
+
+    fn tab(&mut self) -> &mut DocTab {
+        self.app.ws_mut().active_tab_mut()
+    }
+
+    fn st(&mut self) -> &mut AppState {
+        &mut self.tab().state
+    }
+
+    fn frame(&mut self, events: Vec<Event>) -> Vec<Seen> {
+        self.time += 1.0 / 60.0;
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
+            time: Some(self.time),
+            events,
+            ..Default::default()
+        };
+        let mut f = eframe::Frame::_new_kittest();
+        let app = &mut self.app;
+        let out = self.ctx.run_ui(raw, |ui| app.ui(ui, &mut f));
+        let mut seen = Vec::new();
+        for c in &out.shapes {
+            walk(&c.shape, &mut seen);
+        }
+        out.drop_without_applying_deltas();
+        seen
+    }
+
+    fn settle(&mut self) -> Vec<Seen> {
+        self.frame(vec![]);
+        self.frame(vec![]);
+        self.frame(vec![])
+    }
+
+    fn press(&mut self, k: Key) {
+        self.frame(vec![key(k, NONE)]);
+        self.settle();
+    }
+
+    fn click(&mut self, p: Pos2) {
+        self.frame(vec![Event::PointerMoved(p)]);
+        self.frame(vec![button(p, true)]);
+        self.frame(vec![button(p, false)]);
+        self.frame(vec![]);
+    }
+
+    /// Der Text `text` unter dem Fenstertitel `title` (der zuletzt gezeichnete, also oben
+    /// liegende, etwa im Aufklappmenü).
+    fn in_window(&mut self, title: &str, text: &str) -> Option<Rect> {
+        let seen = self.settle();
+        let t = seen.iter().find(|s| s.text == title)?.rect;
+        seen.iter()
+            .rfind(|s| s.text == text && s.rect.top() > t.top() - 1.0)
+            .map(|s| s.rect)
+    }
+
+    fn click_text(&mut self, title: &str, text: &str) {
+        let r = self
+            .in_window(title, text)
+            .unwrap_or_else(|| panic!("„{text}“ fehlt in „{title}“: {}", all(&self.settle())));
+        self.click(r.center());
+    }
+
+    /// Wählt in der Auswahlliste, die gerade `current` zeigt, den Eintrag `choice`.
+    fn choose(&mut self, title: &str, current: &str, choice: &str) {
+        self.click_text(title, current);
+        self.click_text(title, choice);
+        self.settle();
+    }
+
+    /// Tippt `text` Zeichen für Zeichen (ein Zeichen je Bild) in das Feld rechts neben der
+    /// Bezeichnung `label` (alles ersetzt), ohne Enter.
+    fn type_beside(&mut self, title: &str, label: &str, text: &str) {
+        let seen = self.settle();
+        let t = seen.iter().find(|s| s.text == title).expect("Fenster").rect;
+        let below: Vec<Seen> = seen
+            .iter()
+            .filter(|s| s.rect.top() > t.top())
+            .cloned()
+            .collect();
+        let l = label_of(&below, label);
+        let field = seen
+            .iter()
+            .filter(|s| {
+                s.rect.left() > l.right() + 2.0 && (s.rect.center().y - l.center().y).abs() < 6.0
+            })
+            .min_by(|a, b| a.rect.left().total_cmp(&b.rect.left()))
+            .unwrap_or_else(|| panic!("kein Feld neben „{label}“"))
+            .rect;
+        self.click(field.center());
+        self.frame(vec![key(Key::A, Modifiers::COMMAND)]);
+        for c in text.chars() {
+            self.frame(vec![Event::Text(c.to_string())]);
+        }
+        self.frame(vec![]);
+    }
+
+    fn form(&mut self) -> &mut ExtrudeForm {
+        match self.tab().dialog.as_mut() {
+            Some(CreateDialog::Extrude(f)) => f,
+            d => panic!("kein Fenster „Extrudieren“: {d:?}"),
+        }
+    }
+
+    fn last_feature(&mut self) -> (FeatureId, FeatureKind, Formulas) {
+        let f = self.st().document.features().last().unwrap().clone();
+        (f.id, f.kind.clone(), f.formulas().clone())
+    }
+}
+
+/// Skizze mit Rechtecken (je eins ein Profil) auf der XY-Ebene.
+fn rect_sketch(s: &mut AppState, rects: &[(DVec2, DVec2)]) -> FeatureId {
+    let sk = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    s.open_sketch(sk).unwrap();
+    for (a, b) in rects {
+        s.session_sketch_mut()
+            .unwrap()
+            .1
+            .add_rectangle(*a, *b)
+            .unwrap();
+    }
+    s.close_sketch();
+    sk
+}
+
+fn quader(s: &mut AppState, name: &str, origin: DVec3) -> FeatureId {
+    let id = s
+        .document
+        .add_feature(
+            name,
+            FeatureKind::Box {
+                size: DVec3::splat(10.0),
+                origin,
+            },
+        )
+        .unwrap();
+    s.refresh();
+    id
+}
+
+/// Neuer Längen-Parameter über die App.
+fn param(s: &mut AppState, name: &str, formula: &str) {
+    let id = s.add_parameter().unwrap();
+    s.edit_parameter(
+        id,
+        ParamEdit {
+            name: name.into(),
+            formula: formula.into(),
+            unit: ParamUnit::Length,
+            comment: String::new(),
+        },
+    )
+    .unwrap();
+}
+
+fn options(kind: &FeatureKind) -> ExtrudeOptions {
+    match kind {
+        FeatureKind::Extrude { options, .. } => options.as_deref().cloned().unwrap_or_default(),
+        k => panic!("{k:?}"),
+    }
+}
+
+/// Arbeitsbereich mit einer Skizze (ein Rechteck), im Baum gewählt.
+fn sketch_ws() -> (Workspace, FeatureId) {
+    let mut w = ws();
+    let s = &mut w.active_tab_mut().state;
+    let sk = rect_sketch(s, &[(DVec2::ZERO, DVec2::new(4.0, 3.0))]);
+    s.selected_feature = Some(sk);
+    w.observe_history(false);
+    (w, sk)
+}
+
+const TITLE: &str = "Extrudieren";
+
+// ---- Tests ----------------------------------------------------------------------------------
+
+#[test]
+fn e_opens_extrude_with_profile_and_creates_on_enter() {
+    let (w, sk) = sketch_ws();
+    let mut rig = Rig::new(w);
+    let steps = rig.tab().history().undo_len();
+    rig.press(Key::E);
+    let seen = rig.settle();
+    assert!(has(&seen, TITLE), "{}", all(&seen));
+    // Felder in der Reihenfolge wie Fusion.
+    let order = [
+        "Typ",
+        "Profile",
+        "Start",
+        "Richtung",
+        "Grenztyp",
+        "Abstand",
+        "Konuswinkel",
+        "Operation",
+    ];
+    let tops: Vec<f32> = order.iter().map(|t| label_of(&seen, t).top()).collect();
+    assert!(tops.windows(2).all(|w| w[0] < w[1]), "{order:?} {tops:?}");
+    assert!(has(&seen, "Neuer Körper"), "frei im Raum: Neuer Körper");
+    assert!(!has(&seen, "Neue Komponente"), "kommt erst mit TP 17");
+    assert_eq!(rig.form().sketch_profiles(), Some((sk, &[0usize][..])));
+    rig.press(Key::Enter);
+    assert!(rig.tab().dialog.is_none(), "geschlossen");
+    let (_, kind, _) = rig.last_feature();
+    match &kind {
+        FeatureKind::Extrude {
+            sketch,
+            height,
+            options,
+            ..
+        } => {
+            assert_eq!(*sketch, sk);
+            assert_eq!(*height, 10.0);
+            assert!(options.is_none(), "Vorgaben: altes Dateiformat");
+        }
+        k => panic!("{k:?}"),
+    }
+    assert_eq!(rig.st().bodies.len(), 1);
+    assert_eq!(rig.tab().history().undo_len(), steps + 1, "ein Schritt");
+}
+
+#[test]
+fn switching_direction_shows_side_two_group() {
+    let (w, _) = sketch_ws();
+    let mut rig = Rig::new(w);
+    rig.press(Key::E);
+    let seen = rig.settle();
+    assert!(!has(&seen, "Seite 2"));
+    rig.choose(TITLE, "Eine Seite", "Zwei Seiten");
+    let seen = rig.settle();
+    assert!(
+        has(&seen, "Seite 1") && has(&seen, "Seite 2"),
+        "{}",
+        all(&seen)
+    );
+    let s1 = seen
+        .iter()
+        .find(|s| s.text == "Seite 1")
+        .unwrap()
+        .rect
+        .top();
+    let s2 = seen
+        .iter()
+        .find(|s| s.text == "Seite 2")
+        .unwrap()
+        .rect
+        .top();
+    assert!(s1 < s2);
+    // Je Seite ein eigener Grenztyp mit Abstand und Konuswinkel.
+    let between = |t: &str| {
+        seen.iter()
+            .filter(|s| s.text == t && s.rect.top() > s1)
+            .count()
+    };
+    assert_eq!(between("Grenztyp"), 2);
+    assert_eq!(between("Abstand"), 4, "Bezeichnung und Wahl je Seite");
+    assert_eq!(between("Konuswinkel"), 2);
+    assert_eq!(rig.form().direction(), DirectionKind::TwoSides);
+    // Symmetrisch: eine Gruppe, dazu die Messung.
+    rig.choose(TITLE, "Zwei Seiten", "Symmetrisch");
+    let seen = rig.settle();
+    assert!(!has(&seen, "Seite 2"));
+    assert!(has(&seen, "Messung") && has(&seen, "Halbe Länge"));
+    rig.press(Key::Enter);
+    let (_, kind, _) = rig.last_feature();
+    assert_eq!(
+        options(&kind).direction,
+        ExtrudeDirection2::Symmetric { full_length: false }
+    );
+}
+
+#[test]
+fn thin_shows_wall_fields_and_takes_open_curve() {
+    let mut w = ws();
+    let s = &mut w.active_tab_mut().state;
+    let sk = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    s.open_sketch(sk).unwrap();
+    let sketch = s.session_sketch_mut().unwrap().1;
+    let a = sketch.add_point(0.0, 0.0).unwrap();
+    let b = sketch.add_point(20.0, 0.0).unwrap();
+    let line = sketch.add_line(a, b).unwrap();
+    s.close_sketch();
+    s.selection = Some(Pick::SketchCurve {
+        sketch: sk,
+        curve: line,
+    });
+    w.observe_history(false);
+    let mut rig = Rig::new(w);
+    rig.press(Key::E);
+    let seen = rig.settle();
+    assert!(rig.form().is_thin(), "offene Kurve: Dünne Extrusion");
+    assert_eq!(rig.form().profiles(), &ProfileInput::Curves(vec![line]));
+    for t in ["Tangentenkette", "Wandstärke", "Wandposition", "Seite 1"] {
+        assert!(has(&seen, t), "„{t}“ fehlt: {}", all(&seen));
+    }
+    // Wandstärke 2 und mittig.
+    rig.type_beside(TITLE, "Wandstärke", "2");
+    rig.choose(TITLE, "Seite 1", "Mittelpunkt");
+    rig.press(Key::Enter);
+    assert!(rig.tab().dialog.is_none(), "{:?}", rig.st().message);
+    let (id, kind, _) = rig.last_feature();
+    assert!(
+        matches!(&kind, FeatureKind::Extrude { profiles: ProfileSel::Curves(c), .. } if c == &vec![line])
+    );
+    let thin = options(&kind).thin.expect("dünn");
+    assert_eq!(thin.thickness, 2.0);
+    assert_eq!(thin.location, planora_feature::WallLocation::Center);
+    assert_eq!(
+        rig.st().document.feature(id).unwrap().status,
+        FeatureStatus::Ok
+    );
+
+    // Ohne „Dünn“ ist eine Kurve kein Profil: benannte Meldung, nichts angelegt.
+    let n = rig.st().document.features().len();
+    rig.st().selection = Some(Pick::SketchCurve {
+        sketch: sk,
+        curve: line,
+    });
+    rig.press(Key::E);
+    rig.click_text(TITLE, "Extrusion");
+    let seen = rig.settle();
+    assert!(
+        has(&seen, &planora_i18n::tr!("extrude-curves-need-thin")),
+        "{}",
+        all(&seen)
+    );
+    rig.press(Key::Enter);
+    assert_eq!(rig.st().document.features().len(), n);
+    assert!(rig.tab().dialog.is_some(), "bleibt offen");
+}
+
+#[test]
+fn formula_in_start_offset_is_stored() {
+    let (mut w, _) = sketch_ws();
+    param(&mut w.active_tab_mut().state, "Breite", "40");
+    w.observe_history(false);
+    let mut rig = Rig::new(w);
+    rig.press(Key::E);
+    rig.choose(TITLE, "Profilebene", "Versatz");
+    rig.type_beside(TITLE, "Versatz", "Breite/8");
+    let seen = rig.settle();
+    assert!(has(&seen, "= 5,00 mm"), "{}", all(&seen));
+    rig.type_beside(TITLE, "Abstand", "Breite/4");
+    rig.press(Key::Enter);
+    assert!(rig.tab().dialog.is_none(), "{:?}", rig.st().message);
+    let (_, kind, formulas) = rig.last_feature();
+    assert_eq!(options(&kind).start, ExtrudeStart::Offset(5.0));
+    assert!(matches!(kind, FeatureKind::Extrude { height, .. } if height == 10.0));
+    assert_eq!(
+        formulas.get(&FieldKey::StartVersatz).map(String::as_str),
+        Some("Breite/8")
+    );
+    assert_eq!(
+        formulas.get(&FieldKey::Hoehe).map(String::as_str),
+        Some("Breite/4")
+    );
+}
+
+/// Zwei Quader nebeneinander, eine Skizze unter beiden; der zweite mit dem Auge ausgeblendet.
+fn two_boxes_ws() -> (Workspace, FeatureId, FeatureId, FeatureId) {
+    let mut w = ws();
+    let s = &mut w.active_tab_mut().state;
+    // Die Quader reichen von z = −5 bis 5: Die Skizze bei z = 0 liegt mitten darin.
+    let q1 = quader(s, "Quader 1", DVec3::new(0.0, 0.0, -5.0));
+    let q2 = quader(s, "Quader 2", DVec3::new(20.0, 0.0, -5.0));
+    let sk = rect_sketch(s, &[(DVec2::new(2.0, 2.0), DVec2::new(28.0, 6.0))]);
+    let j = s
+        .bodies
+        .iter()
+        .position(|b| b.source.feature == q2)
+        .unwrap();
+    s.set_body_hidden(j, true);
+    s.selected_feature = Some(sk);
+    w.observe_history(false);
+    (w, q1, q2, sk)
+}
+
+#[test]
+fn hidden_body_starts_unchecked_in_cut_list() {
+    let (w, q1, q2, _) = two_boxes_ws();
+    let mut rig = Rig::new(w);
+    rig.press(Key::E);
+    // Berührt einen eingeblendeten Körper: Vorschlag Verbinden.
+    assert_eq!(rig.form().op(), BodyOp::Join);
+    rig.choose(TITLE, "Verbinden", "Ausschneiden");
+    let seen = rig.settle();
+    assert!(has(&seen, "Objekte zum Ausschneiden"), "{}", all(&seen));
+    assert!(
+        has(&seen, "Quader 1") && has(&seen, "Quader 2"),
+        "{}",
+        all(&seen)
+    );
+    let b1 = BodyRef {
+        feature: q1,
+        index: 0,
+    };
+    let b2 = BodyRef {
+        feature: q2,
+        index: 0,
+    };
+    let form = rig.form().clone();
+    let list = form.body_list(&rig.tab().state);
+    assert_eq!(list, vec![(b1, true), (b2, false)]);
+    // Den ausgeblendeten Körper per Häkchen dazunehmen.
+    rig.click_text(TITLE, "Quader 2");
+    rig.press(Key::Enter);
+    assert!(rig.tab().dialog.is_none(), "{:?}", rig.st().message);
+    let (_, kind, _) = rig.last_feature();
+    let o = options(&kind);
+    assert_eq!(o.op, BodyOp::Cut);
+    assert_eq!(o.participants, Participants::Fixed(vec![b1, b2]));
+}
+
+#[test]
+fn edit_dialog_shows_saved_values_and_toggle_auto() {
+    let (mut w, q1, _, sk) = two_boxes_ws();
+    let s = &mut w.active_tab_mut().state;
+    let refs = s.document.sketch_of(sk).unwrap().profiles().refs;
+    let b1 = BodyRef {
+        feature: q1,
+        index: 0,
+    };
+    let e = s
+        .create_extrude(ExtrudeSpec {
+            sketch: sk,
+            profiles: ProfileSel::Refs(vec![refs[0].clone()]),
+            height: 7.0,
+            taper: 0.0,
+            options: ExtrudeOptions {
+                op: BodyOp::Cut,
+                participants: Participants::Fixed(vec![b1]),
+                ..Default::default()
+            },
+            formulas: Formulas::new(),
+        })
+        .unwrap();
+    w.observe_history(false);
+    let mut rig = Rig::new(w);
+    let steps = rig.tab().history().undo_len();
+    rig.tab().open_edit(e);
+    let seen = rig.settle();
+    let title = seen
+        .iter()
+        .find(|s| s.text.ends_with("bearbeiten"))
+        .map(|s| s.text.clone())
+        .unwrap_or_else(|| panic!("Titel fehlt: {}", all(&seen)));
+    for t in [
+        "7",
+        "Ausschneiden",
+        "Automatisch auswählen",
+        "Anz. Körper",
+        "Quader 1",
+    ] {
+        assert!(has(&seen, t), "„{t}“ fehlt: {}", all(&seen));
+    }
+    // Ändert die Körperliste: Hinweis auf betroffene spätere Schritte (hier keine).
+    assert!(!seen.iter().any(|s| s.text.contains("spätere")));
+    rig.click_text(&title, "Automatisch auswählen");
+    let auto = |rig: &mut Rig| {
+        rig.tab()
+            .feature_dialog
+            .as_ref()
+            .and_then(|d| d.extrude_form())
+            .map(ExtrudeForm::is_auto)
+    };
+    assert_eq!(auto(&mut rig), Some(true));
+    rig.click_text(&title, "Übernehmen");
+    assert!(rig.tab().feature_dialog.is_none(), "{:?}", rig.st().message);
+    let kind = rig.st().document.feature(e).unwrap().kind.clone();
+    assert_eq!(options(&kind).participants, Participants::Auto);
+    assert_eq!(rig.tab().history().undo_len(), steps + 1, "ein Schritt");
+}
+
+#[test]
+fn edit_dialog_names_affected_later_steps() {
+    let (mut w, _) = sketch_ws();
+    let s = &mut w.active_tab_mut().state;
+    let sk = s.selected_feature.unwrap();
+    let e = s.extrude_sketch(sk, 0, 5.0).unwrap();
+    // Ein späterer Schritt mit Körperbezug auf die Extrusion.
+    let body = BodyRef {
+        feature: e,
+        index: 0,
+    };
+    s.document
+        .add_feature(
+            "Verschieben 1",
+            FeatureKind::Move {
+                body,
+                delta: DVec3::new(1.0, 0.0, 0.0),
+            },
+        )
+        .unwrap();
+    s.refresh();
+    w.observe_history(false);
+    let mut rig = Rig::new(w);
+    rig.tab().open_edit(e);
+    let seen = rig.settle();
+    assert!(
+        !seen.iter().any(|s| s.text.contains("spätere")),
+        "unverändert"
+    );
+    let title = seen
+        .iter()
+        .find(|s| s.text.ends_with("bearbeiten"))
+        .map(|s| s.text.clone())
+        .unwrap();
+    rig.choose(&title, "Neuer Körper", "Verbinden");
+    let seen = rig.settle();
+    assert!(
+        has(
+            &seen,
+            "1 späterer Schritt bezieht sich auf Körper dieser Extrusion und wird umgehängt."
+        ),
+        "{}",
+        all(&seen)
+    );
+}
+
+#[test]
+fn escape_leaves_document_unchanged() {
+    let (w, _) = sketch_ws();
+    let mut rig = Rig::new(w);
+    let before = rig.st().document.features().len();
+    let steps = rig.tab().history().undo_len();
+    rig.press(Key::E);
+    rig.choose(TITLE, "Profilebene", "Objekt");
+    // Das Feld „Objekt“ wählt jetzt in der Ansicht.
+    assert!(rig.st().plane_pick.is_some());
+    rig.press(Key::Escape);
+    assert!(rig.tab().dialog.is_none());
+    assert!(rig.st().plane_pick.is_none(), "Wahlmodus beendet");
+    assert!(rig.st().profile_pick.is_none());
+    assert_eq!(rig.st().document.features().len(), before);
+    assert_eq!(rig.tab().history().undo_len(), steps);
+
+    // Beim Bearbeiten: geänderte Felder verfallen, der Marker kehrt zurück.
+    let sk = rig.st().selected_feature.unwrap();
+    let e = rig.st().extrude_sketch(sk, 0, 5.0).unwrap();
+    rig.app.ws_mut().observe_history(false);
+    let kind = rig.st().document.feature(e).unwrap().kind.clone();
+    let steps = rig.tab().history().undo_len();
+    rig.tab().open_edit(e);
+    let seen = rig.settle();
+    let title = seen
+        .iter()
+        .find(|s| s.text.ends_with("bearbeiten"))
+        .map(|s| s.text.clone())
+        .unwrap();
+    rig.choose(&title, "Eine Seite", "Zwei Seiten");
+    rig.press(Key::Escape);
+    assert!(rig.tab().feature_dialog.is_none());
+    assert_eq!(rig.st().document.feature(e).unwrap().kind, kind);
+    assert_eq!(rig.tab().history().undo_len(), steps);
+}
+
+#[test]
+fn picking_whole_sketch_in_browser_takes_all_profiles() {
+    let mut w = ws();
+    let s = &mut w.active_tab_mut().state;
+    let sk = rect_sketch(
+        s,
+        &[
+            (DVec2::ZERO, DVec2::new(4.0, 3.0)),
+            (DVec2::new(10.0, 0.0), DVec2::new(14.0, 3.0)),
+        ],
+    );
+    w.observe_history(false);
+    let mut rig = Rig::new(w);
+    // Über das Menü (ohne Auswahl): die letzte Skizze, zwei Profile, keins vorgewählt.
+    app::do_create(rig.app.ws_mut(), CreateKind::Extrusion);
+    rig.settle();
+    assert_eq!(rig.form().sketch_profiles(), Some((sk, &[][..])));
+    // Klick auf die Skizze im Browser (links neben dem Fenster).
+    let seen = rig.settle();
+    let row = seen
+        .iter()
+        .filter(|s| s.text == "Skizze 1")
+        .min_by(|a, b| a.rect.left().total_cmp(&b.rect.left()))
+        .expect("Skizze im Browser")
+        .rect;
+    rig.click(row.center());
+    rig.settle();
+    assert_eq!(rig.form().sketch_profiles(), Some((sk, &[0usize, 1][..])));
+    rig.press(Key::Enter);
+    assert_eq!(
+        rig.st().bodies.len(),
+        2,
+        "zwei getrennte Profile, zwei Körper"
+    );
+}
+
+#[test]
+fn english_labels_match_fusion_names() {
+    let (w, _) = sketch_ws();
+    let mut rig = Rig::new(w);
+    rig.press(Key::E);
+    rig.form().set_direction(DirectionKind::TwoSides);
+    rig.form().set_thin(true);
+    rig.form().set_op(BodyOp::Cut);
+    let expect = |lang, words: &[&str], rig: &mut Rig| {
+        let seen = with_lang(&lang, || rig.settle());
+        for w in words {
+            assert!(has(&seen, w), "„{w}“ fehlt: {}", all(&seen));
+        }
+    };
+    expect(
+        english(),
+        &[
+            "Extrude",
+            "Type",
+            "Thin Extrude",
+            "Profiles",
+            "Tangent Chain",
+            "Start",
+            "Profile Plane",
+            "Direction",
+            "Two Sides",
+            "Side 1",
+            "Side 2",
+            "Extent Type",
+            "Distance",
+            "Taper Angle",
+            "Wall Thickness",
+            "Wall Location",
+            "Operation",
+            "Cut",
+            "Objects To Cut",
+        ],
+        &mut rig,
+    );
+    expect(
+        german(),
+        &[
+            "Extrudieren",
+            "Typ",
+            "Dünne Extrusion",
+            "Profile",
+            "Tangentenkette",
+            "Profilebene",
+            "Richtung",
+            "Zwei Seiten",
+            "Seite 1",
+            "Seite 2",
+            "Grenztyp",
+            "Abstand",
+            "Konuswinkel",
+            "Wandstärke",
+            "Wandposition",
+            "Operation",
+            "Ausschneiden",
+            "Objekte zum Ausschneiden",
+        ],
+        &mut rig,
+    );
+}
+
+#[test]
+fn dialog_dock_keys_still_complete() {
+    // Anlegen und Bearbeiten haben je einen Platz zum Abdocken aus `DIALOG_KEYS`.
+    let mut s = AppState::new();
+    let sk = rect_sketch(&mut s, &[(DVec2::ZERO, DVec2::new(4.0, 3.0))]);
+    let create = ExtrudeForm::new_create(&s, sk, None);
+    let e = s.extrude_sketch(sk, 0, 2.0).unwrap();
+    let edit = ExtrudeForm::edit(&s, e).unwrap();
+    for f in [&create, &edit] {
+        assert!(DIALOG_KEYS.contains(&f.dock_key()), "{}", f.dock_key());
+    }
+    assert_ne!(create.dock_key(), edit.dock_key());
+    assert!(
+        ExtrudeForm::edit(&s, sk).is_none(),
+        "eine Skizze ist keine Extrusion"
+    );
+}
+
+#[test]
+fn spec_reads_formulas_only_for_shown_fields() {
+    let mut s = AppState::new();
+    param(&mut s, "Breite", "40");
+    let sk = rect_sketch(&mut s, &[(DVec2::ZERO, DVec2::new(4.0, 3.0))]);
+    let mut f = ExtrudeForm::new_create(&s, sk, None);
+    assert!(f.set_text(FieldKey::StartVersatz, "Breite/8"));
+    // Start „Profilebene“: der Versatz gehört nicht zur Extrusion.
+    let spec = f.spec(&s).unwrap();
+    assert!(spec.formulas.is_empty(), "{:?}", spec.formulas);
+    assert_eq!(spec.options.start, ExtrudeStart::ProfilePlane);
+    f.set_start(planora_app::extrude_dialog::StartKind::Offset);
+    let spec = f.spec(&s).unwrap();
+    assert_eq!(spec.options.start, ExtrudeStart::Offset(5.0));
+    assert_eq!(
+        spec.formulas
+            .get(&FieldKey::StartVersatz)
+            .map(String::as_str),
+        Some("Breite/8")
+    );
+    // Ohne Startobjekt: benannte Meldung statt eines Fehlers im Modell.
+    f.set_start(planora_app::extrude_dialog::StartKind::Object);
+    assert_eq!(
+        f.spec(&s).unwrap_err().text(),
+        planora_i18n::tr!("extrude-pick-start-object")
+    );
+}

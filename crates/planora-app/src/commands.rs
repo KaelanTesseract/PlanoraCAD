@@ -640,7 +640,11 @@ pub fn run_key_pressed(ws: &mut Workspace, a: Action) -> MenuRequest {
 /// nimmt ohne Wahl die geöffnete oder letzte Skizze.
 pub fn run_key(ws: &mut Workspace, a: Action) -> MenuRequest {
     let tab = ws.active_tab_mut();
-    if a == Action::ExtrudeSketch && !tab.read_only && !selected_sketch_has_profile(&tab.state) {
+    if a == Action::ExtrudeSketch
+        && !tab.read_only
+        && !selected_sketch_has_profile(&tab.state)
+        && app::extrude_pick(&tab.state).is_none()
+    {
         hint(&mut tab.state, &need_sketch());
         return MenuRequest::None;
     }
@@ -729,7 +733,10 @@ fn delete_selection(state: &mut AppState) {
 /// Ist das Fenster des Befehls `a` im Tab offen?
 fn window_open(tab: &DocTab, a: Action) -> bool {
     match a {
-        Action::ExtrudeSketch => matches!(tab.dialog, Some(CreateDialog::ExtrudeSketch { .. })),
+        Action::ExtrudeSketch => matches!(
+            tab.dialog,
+            Some(CreateDialog::ExtrudeSketch { .. } | CreateDialog::Extrude(_))
+        ),
         Action::Fillet => tab.blend_dialog.is_some(),
         Action::CreateSketch => matches!(
             tab.state.pending_pick,

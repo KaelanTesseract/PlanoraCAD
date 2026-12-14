@@ -869,7 +869,6 @@ create-box-title = Quader erzeugen
 create-cylinder-title = Zylinder erzeugen
 create-sphere-title = Kugel erzeugen
 create-cone-title = Kegel erzeugen
-create-extrude-title = Skizze extrudieren
 create-revolve-title = Skizze drehen
 create-field-width = Breite (x)
 create-field-depth = Tiefe (y)
@@ -2417,6 +2416,69 @@ extrude-body-untouched = Die Extrusion berührt den Körper ‚{ $name }‘ nich
 extrude-no-target = Die Extrusion berührt keinen Körper; Ausschneiden und Schnittmenge brauchen mindestens einen
 extrude-start-not-parallel = Der Startpunkt liegt nicht in einer Ebene parallel zur Profilebene
 extrude-taper = Verjüngungswinkel
+extrude-title = Extrudieren
+extrude-type = Typ
+extrude-type-solid = Extrusion
+extrude-type-thin = Dünne Extrusion
+extrude-profiles = Profile
+extrude-faces-picked = { $n ->
+    [one] 1 Fläche gewählt
+   *[other] { $n } Flächen gewählt
+}
+extrude-curves-picked = { $n ->
+    [one] 1 Kurve gewählt
+   *[other] { $n } Kurven gewählt
+}
+extrude-profiles-picked = { $n ->
+    [one] 1 Profil gewählt
+   *[other] { $n } Profile gewählt
+}
+extrude-tangent-chain = Tangentenkette
+extrude-start = Start
+extrude-start-profile-plane = Profilebene
+extrude-start-offset = Versatz
+extrude-start-object = Objekt
+extrude-direction = Richtung
+extrude-direction-one = Eine Seite
+extrude-direction-two = Zwei Seiten
+extrude-direction-symmetric = Symmetrisch
+extrude-measurement = Messung
+extrude-half-length = Halbe Länge
+extrude-whole-length = Gesamte Länge
+extrude-side-1 = Seite 1
+extrude-side-2 = Seite 2
+extrude-extent = Grenztyp
+extrude-extent-distance = Abstand
+extrude-extent-to-object = Auf Objekt
+extrude-extent-all = Alle
+extrude-distance = Abstand
+extrude-object = Objekt
+extrude-extend = Dehnen
+extrude-extend-selected = Zur ausgewählten Fläche
+extrude-extend-adjacent = Zu angrenzenden Flächen
+extrude-offset = Versatz
+extrude-flip = Umkehren
+extrude-taper-angle = Konuswinkel
+extrude-wall-thickness = Wandstärke
+extrude-wall-location = Wandposition
+extrude-wall-center = Mittelpunkt
+extrude-operation = Operation
+extrude-op-join = Verbinden
+extrude-op-cut = Ausschneiden
+extrude-op-intersect = Schnittmenge
+extrude-op-new-body = Neuer Körper
+extrude-objects-to-cut = Objekte zum Ausschneiden
+extrude-participants-auto = Automatisch auswählen
+extrude-participants-fixed = Anz. Körper
+extrude-no-body-touched = Das Werkzeug berührt keinen Körper.
+extrude-slot-empty = Auswählen …
+extrude-slot-hint = Feld anklicken, dann in der Ansicht oder im Browser wählen.
+extrude-pick-start-object = Bitte ein Startobjekt wählen (Ebene oder ebene Fläche).
+extrude-pick-target = Bitte das Objekt wählen, an dem die Extrusion endet (Ebene, ebene Fläche oder Eckpunkt).
+extrude-later-steps-affected = { $n ->
+    [one] 1 späterer Schritt bezieht sich auf Körper dieser Extrusion und wird umgehängt.
+   *[other] { $n } spätere Schritte beziehen sich auf Körper dieser Extrusion und werden umgehängt.
+}
 feature-what-move = Die Verschiebung
 feature-no-edge = Es ist keine Kante gewählt
 feature-too-many-edges = Zu viele Kanten (höchstens { $max })

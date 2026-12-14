@@ -8,6 +8,7 @@ use crate::blend_dialog::{
 use crate::browser::error_color;
 use crate::create_dialog::axis_candidates;
 use crate::dialog::{Dialog, DialogSize};
+use crate::extrude_dialog::ExtrudeForm;
 use crate::formula_field::{
     FieldInput, FormulaField, classify, exact_field_text, names_hint, resolve_kept, stored_text,
     value_field_text,
@@ -43,6 +44,8 @@ pub struct FeatureDialog {
     /// Profilwahl einer Extrusion oder Rotation (Indizes in `profiles()` der Skizze; siehe
     /// [`crate::profile_pick`]).
     profiles: ProfileChoice,
+    /// Bei einer Extrusion zeigt sich das Fenster „Extrudieren“ ([`ExtrudeForm`], TP 5a).
+    extrude: Option<Box<ExtrudeForm>>,
 }
 
 /// Profilwahl des Dialogs: anfangs die Flächen, die die gespeicherten Verweise heute treffen.
@@ -324,7 +327,18 @@ impl FeatureDialog {
             version: f.version(),
             unit: current_unit(),
             profiles: ProfileChoice::of(state, &f.kind),
+            extrude: ExtrudeForm::edit(state, id).map(Box::new),
         })
+    }
+
+    /// Das Fenster „Extrudieren“, wenn der Dialog eine Extrusion bearbeitet.
+    pub fn extrude_form(&self) -> Option<&ExtrudeForm> {
+        self.extrude.as_deref()
+    }
+
+    /// Wie [`FeatureDialog::extrude_form`], änderbar.
+    pub fn extrude_form_mut(&mut self) -> Option<&mut ExtrudeForm> {
+        self.extrude.as_deref_mut()
     }
 
     /// Wählt das Feature Profile einer Skizze (Extrusion, Rotation)?
@@ -344,6 +358,10 @@ impl FeatureDialog {
 
     /// Die gewählten Profile (Indizes in `profiles()` der Skizze; für Tests).
     pub fn picked_profiles(&self) -> &[usize] {
+        // Eine Extrusion wählt im Fenster „Extrudieren“.
+        if let Some(f) = &self.extrude {
+            return f.sketch_profiles().map_or(&[], |(_, sel)| sel);
+        }
         &self.profiles.picked
     }
 
@@ -352,6 +370,9 @@ impl FeatureDialog {
     pub fn toggle_profile(&mut self, i: usize) {
         crate::profile_pick::toggle(&mut self.profiles.picked, i);
         self.profiles.changed = true;
+        if let Some(f) = &mut self.extrude {
+            f.toggle_sketch_profile(i);
+        }
     }
 
     /// Lädt den aktuellen Stand des Features neu (Eingaben gehen verloren); `false`, wenn es
@@ -723,6 +744,10 @@ impl FeatureDialog {
         // sie mit dem neuen Zeichen zu zeigen.
         if self.unit != current_unit() && !self.reload(state) {
             return false;
+        }
+        // Extrusionen bearbeitet das Fenster „Extrudieren“ (TP 5a).
+        if let Some(form) = self.extrude.as_mut() {
+            return form.show(ctx, state);
         }
         let mut open = true;
         let (mut apply, mut cancel) = (false, false);

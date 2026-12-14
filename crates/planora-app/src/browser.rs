@@ -3298,6 +3298,8 @@ fn run(state: &mut AppState, action: Action) {
             }
         }
         Action::Select(id) => {
+            let n = state.browser_select.map_or(1, |(n, _)| n + 1);
+            state.browser_select = Some((n, id));
             // Nur eines ist hervorgehoben: Feature statt Körper bzw. 3D-Auswahl.
             state.selected_feature = Some(id);
             state.browser_sketches = vec![id];

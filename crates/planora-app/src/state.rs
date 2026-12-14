@@ -464,6 +464,13 @@ pub struct AppState {
     /// Offenes Fenster einer Konstruktionsebene (Skizzen 6): Klicks in der 3D-Ansicht und im
     /// Ordner „Ursprung“ füllen sein aktives Auswahlfeld statt zu wählen; dazu die Vorschau.
     pub plane_pick: Option<crate::plane_dialog::PlanePick>,
+    /// `plane_pick` stammt vom Fenster „Extrudieren“ (Start-, Zielobjekt, Flächen oder Kurven als
+    /// Profil): Schließt es auf einem anderen Weg, endet der Wahlmodus mit ihm
+    /// ([`crate::app::clear_profile_pick_without_dialog`]).
+    pub extrude_view_pick: bool,
+    /// Letzter Klick auf ein Feature im Browser mit fortlaufender Nummer (auch derselbe Eintrag
+    /// zählt erneut): Das Fenster „Extrudieren“ nimmt eine so gewählte Skizze ganz.
+    pub browser_select: Option<(u64, FeatureId)>,
     /// Offenes Fenster „Messen“ (10a): Klicks in der 3D-Ansicht füllen sein aktives Auswahlfeld
     /// statt zu wählen.
     pub measure_pick: Option<crate::measure_dialog::MeasurePick>,
@@ -1342,6 +1349,8 @@ impl AppState {
             edge_picking: false,
             chain_marking: true,
             plane_pick: None,
+            extrude_view_pick: false,
+            browser_select: None,
             measure_pick: None,
             measure_view: None,
             material_drag: None,

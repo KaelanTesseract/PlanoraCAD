@@ -1,4 +1,5 @@
 use crate::dialog::{Dialog, DialogSize};
+use crate::extrude_dialog::ExtrudeForm;
 use crate::formula_field::{FormulaField, names_hint, resolve_kept, value_field_text};
 use crate::profile_pick;
 use crate::sketch_view::format_length;
@@ -52,8 +53,9 @@ pub enum CreateDialog {
         radius: f64,
         height: f64,
     },
-    /// Profile `profiles` (Indizes in `Sketch::profiles()`) der Skizze `sketch` um `height`
-    /// entlang der Skizzennormalen extrudieren.
+    /// Vorbelegung des Fensters „Extrudieren“ wie das bisherige „Skizze extrudieren“: Profile
+    /// `profiles` (Indizes in `Sketch::profiles()`) der Skizze `sketch` um `height` entlang der
+    /// Skizzennormalen. Beim ersten Zeichnen wird daraus [`CreateDialog::Extrude`].
     ExtrudeSketch {
         sketch: FeatureId,
         profiles: Vec<usize>,
@@ -61,6 +63,8 @@ pub enum CreateDialog {
         /// Verjüngungswinkel in Grad (Vorgabe 0).
         taper: f64,
     },
+    /// Fenster „Extrudieren“ wie Fusion (TP 5a, [`crate::extrude_dialog`]).
+    Extrude(Box<ExtrudeForm>),
     /// Profile `profiles` der Skizze `sketch` um die Linie `axis` der Skizze drehen (360°).
     RevolveSketch {
         sketch: FeatureId,
@@ -115,12 +119,17 @@ impl CreateDialog {
     /// Dialog „Skizze extrudieren“ für die Skizze `sketch` mit voreingestellten Werten; ein
     /// einziges Profil ist vorgewählt, bei mehreren keins (wie Fusion).
     pub fn extrude_sketch(state: &AppState, sketch: FeatureId) -> Self {
-        CreateDialog::ExtrudeSketch {
-            sketch,
-            profiles: state.default_profiles(sketch),
-            height: DEFAULT_SKETCH_HEIGHT,
-            taper: 0.0,
-        }
+        CreateDialog::extrude_with(state, sketch, None)
+    }
+
+    /// Fenster „Extrudieren“ für die Skizze `sketch`; `picked` ist die Auswahl beim Öffnen
+    /// (ebene Fläche oder Skizzenkurve als Profil, [`ExtrudeForm::new_create`]).
+    pub fn extrude_with(
+        state: &AppState,
+        sketch: FeatureId,
+        picked: Option<planora_render::Pick>,
+    ) -> Self {
+        CreateDialog::Extrude(Box::new(ExtrudeForm::new_create(state, sketch, picked)))
     }
 
     /// Dialog „Skizze drehen“ für die Skizze `sketch`; als Achse ist die erste Konstruktionslinie
@@ -146,8 +155,14 @@ impl CreateDialog {
             | CreateDialog::RevolveSketch {
                 sketch, profiles, ..
             } => Some((*sketch, profiles)),
+            CreateDialog::Extrude(f) => f.sketch_profiles(),
             _ => None,
         }
+    }
+
+    /// Wählt das Fenster in der Ansicht (Profile, Flächen, Kurven, Start- oder Zielobjekt)?
+    pub fn picks_in_view(&self) -> bool {
+        matches!(self, CreateDialog::Extrude(_)) || self.profile_choice().is_some()
     }
 
     pub fn title(&self) -> String {
@@ -156,7 +171,7 @@ impl CreateDialog {
             CreateDialog::Cylinder { .. } => tr!("create-cylinder-title"),
             CreateDialog::Sphere { .. } => tr!("create-sphere-title"),
             CreateDialog::Cone { .. } => tr!("create-cone-title"),
-            CreateDialog::ExtrudeSketch { .. } => tr!("create-extrude-title"),
+            CreateDialog::ExtrudeSketch { .. } | CreateDialog::Extrude(_) => tr!("extrude-title"),
             CreateDialog::RevolveSketch { .. } => tr!("create-revolve-title"),
         }
     }
@@ -168,7 +183,7 @@ impl CreateDialog {
             CreateDialog::Cylinder { .. } => KEYS[1],
             CreateDialog::Sphere { .. } => KEYS[2],
             CreateDialog::Cone { .. } => KEYS[3],
-            CreateDialog::ExtrudeSketch { .. } => KEYS[4],
+            CreateDialog::ExtrudeSketch { .. } | CreateDialog::Extrude(_) => KEYS[4],
             CreateDialog::RevolveSketch { .. } => KEYS[5],
         }
     }
@@ -253,9 +268,10 @@ impl CreateDialog {
                 vec![(FieldKey::Radius, tr!("create-field-radius"), *radius)]
             }
             CreateDialog::ExtrudeSketch { height, taper, .. } => vec![
-                (FieldKey::Hoehe, tr!("create-field-height"), *height),
-                (FieldKey::Verjuengung, tr!("extrude-taper"), *taper),
+                (FieldKey::Hoehe, tr!("extrude-distance"), *height),
+                (FieldKey::Verjuengung, tr!("extrude-taper-angle"), *taper),
             ],
+            CreateDialog::Extrude(f) => f.legacy_fields(),
             CreateDialog::RevolveSketch { .. } => Vec::new(),
         }
     }
@@ -307,6 +323,21 @@ impl CreateDialog {
 
     /// Zeigt den Dialog. Gibt `true` zurück, solange er offen bleiben soll.
     pub fn show(&mut self, ctx: &egui::Context, state: &mut AppState) -> bool {
+        // „Skizze extrudieren“ öffnet das Fenster „Extrudieren“ (TP 5a).
+        if let CreateDialog::ExtrudeSketch {
+            sketch,
+            profiles,
+            height,
+            taper,
+        } = self
+        {
+            *self = CreateDialog::Extrude(Box::new(ExtrudeForm::seeded(
+                state, *sketch, profiles, *height, *taper,
+            )));
+        }
+        if let CreateDialog::Extrude(f) = self {
+            return f.show(ctx, state);
+        }
         let mut open = true;
         let mut create = false;
         let mut cancel = false;
@@ -323,10 +354,7 @@ impl CreateDialog {
         let fields = self.fields();
         let scope = state.document.param_scope();
         // Klick in die 3D-Ansicht schaltet ein Profil um (wie die Liste).
-        if let CreateDialog::ExtrudeSketch {
-            sketch, profiles, ..
-        }
-        | CreateDialog::RevolveSketch {
+        if let CreateDialog::RevolveSketch {
             sketch, profiles, ..
         } = self
         {
@@ -341,16 +369,10 @@ impl CreateDialog {
                     CreateDialog::Box { .. }
                     | CreateDialog::Cylinder { .. }
                     | CreateDialog::Sphere { .. }
-                    | CreateDialog::Cone { .. } => {}
-                    CreateDialog::ExtrudeSketch {
-                        sketch, profiles, ..
-                    } => {
-                        if Self::sketch_choice(ui, state, sketch) {
-                            *profiles = state.default_profiles(*sketch);
-                        }
-                        Self::profile_list(ui, state, *sketch, profiles);
-                        ui.add_space(4.0);
-                    }
+                    | CreateDialog::Cone { .. }
+                    // Oben schon an das Fenster „Extrudieren“ übergeben.
+                    | CreateDialog::ExtrudeSketch { .. }
+                    | CreateDialog::Extrude(_) => {}
                     CreateDialog::RevolveSketch {
                         sketch,
                         profiles,
@@ -453,6 +475,25 @@ impl CreateDialog {
     /// bestimmt ihr Feld. Liefert `true` bei Erfolg; sonst steht der Fehler in `state.message`
     /// („Breite (x): Den Namen „Breit“ gibt es nicht.“) und nichts wurde angelegt.
     pub fn create_with(&self, state: &mut AppState, texts: &BTreeMap<FieldKey, String>) -> bool {
+        // Extrusionen legt das Fenster „Extrudieren“ an (mit den getippten Texten).
+        let form = match self {
+            CreateDialog::ExtrudeSketch {
+                sketch,
+                profiles,
+                height,
+                taper,
+            } => Some(ExtrudeForm::seeded(
+                state, *sketch, profiles, *height, *taper,
+            )),
+            CreateDialog::Extrude(f) => Some((**f).clone()),
+            _ => None,
+        };
+        if let Some(mut form) = form {
+            for (key, text) in texts {
+                form.set_text(*key, text);
+            }
+            return form.run(state);
+        }
         state.message = None;
         let scope = state.document.param_scope();
         let mut values = Vec::new();
@@ -483,18 +524,7 @@ impl CreateDialog {
             (CreateDialog::Cylinder { .. }, [r, h]) => state.create_cylinder_with(*r, *h, formulas),
             (CreateDialog::Sphere { .. }, [r]) => state.create_sphere_with(*r, formulas),
             (CreateDialog::Cone { .. }, [r, h]) => state.create_cone_with(*r, *h, formulas),
-            // Körper aus Skizzen entstehen an Ort und Stelle; Fehler legt `AppState` ab.
-            (
-                CreateDialog::ExtrudeSketch {
-                    sketch, profiles, ..
-                },
-                [h, t],
-            ) => {
-                return state
-                    .extrude_profiles_tapered(*sketch, profiles, *h, *t, formulas)
-                    .is_ok();
-            }
-            (CreateDialog::ExtrudeSketch { .. }, _)
+            (CreateDialog::ExtrudeSketch { .. } | CreateDialog::Extrude(_), _)
             | (CreateDialog::Box { .. }, _)
             | (CreateDialog::Cylinder { .. }, _)
             | (CreateDialog::Sphere { .. }, _)
