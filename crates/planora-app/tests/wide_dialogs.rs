@@ -367,9 +367,16 @@ fn growing_status_keeps_the_dialog_in_place() {
     d.tick(&s, true);
     assert!(matches!(d.write_state(), WriteState::Failed(_)));
     step(&mut d, &mut s, &mut screen);
-    d.recompute();
-    d.tick(&s, false);
-    d.cancel();
+    // Abbrechen greift nur, solange das Vernetzen läuft. Der kleine Körper ist manchmal schon
+    // fertig, bevor `tick` ohne Warten nachsieht (CI-Lauf 49186882063); dann neu versuchen.
+    for _ in 0..50 {
+        d.recompute();
+        d.tick(&s, false);
+        d.cancel();
+        if matches!(d.status(&s), ExportStatus::Failed(_)) {
+            break;
+        }
+    }
     assert!(matches!(d.status(&s), ExportStatus::Failed(_)));
     step(&mut d, &mut s, &mut screen);
     for c in &centres {
