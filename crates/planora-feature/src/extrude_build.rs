@@ -6,6 +6,7 @@ use crate::compute::{
     BaseRef, boolean_error, checked, input_sketch, resolve_base_frame, selected_profiles,
 };
 use crate::error::FeatureError;
+use crate::extent::{SideLength, mirror_plane, side_length, travel_sign};
 use crate::extrude_options::{Extent, ExtrudeDirection2, ExtrudeOptions, ExtrudeStart};
 use crate::model::{BodyRef, FeatureId, FeatureKind};
 use crate::planes::PlaneBase;
@@ -23,6 +24,8 @@ struct Arm {
     taper: f64,
     /// Seite 2: Wände heißen „…, unten“.
     second: bool,
+    /// Schräges Ziel: das Werkzeug wird an dieser Ebene abgeschnitten (Normale vom Profil weg).
+    clip: Option<Frame>,
 }
 
 /// Rahmen des Profils nach dem Start: Profilebene, Versatz oder Ebene eines Objekts. Eine Ebene,
@@ -61,8 +64,65 @@ fn kernel_err(e: impl std::fmt::Display) -> FeatureError {
     FeatureError::Kernel(e.to_string())
 }
 
-/// Baut eine Hälfte.
+/// Baut eine Hälfte; mit Schnittebene wird sie dort abgeschnitten.
 fn build_arm(
+    kernel: &AnalyticKernel,
+    profile: &Profile,
+    frame: &Frame,
+    a: &Arm,
+) -> Result<Solid, FeatureError> {
+    let s = build_straight(kernel, profile, frame, a)?;
+    match &a.clip {
+        None => Ok(s),
+        Some(plane) => clip_at(kernel, s, plane, end_role(a)),
+    }
+}
+
+/// Rolle der Endfläche einer Hälfte (wie `build_straight` sie vergibt): Seite 1 nach oben
+/// „Deckel“, sonst „Boden“.
+fn end_role(a: &Arm) -> &'static str {
+    if a.dir > 0.0 && !a.second {
+        "Deckel"
+    } else {
+        "Boden"
+    }
+}
+
+/// Schneidet `s` an der Ebene `plane` ab (Normale vom Profil weg): Schnittmenge mit einem
+/// Quader (Kante 4 × Hüllendiagonale), dessen Boden in der Ebene liegt. Die Fläche in der Ebene
+/// heißt danach `role`; die übrigen Quaderflächen liegen weit außerhalb des Werkzeugs.
+fn clip_at(
+    kernel: &AnalyticKernel,
+    s: Solid,
+    plane: &Frame,
+    role: &str,
+) -> Result<Solid, FeatureError> {
+    let (lo, hi) = crate::plane_rect::solid_bounds(&s)
+        .ok_or_else(|| FeatureError::InvalidInput(tr!("extrude-target-unsupported")))?;
+    let edge = 4.0 * (hi - lo).length();
+    let center = (lo + hi) * 0.5;
+    let foot = center - plane.z * (center - plane.origin).dot(plane.z);
+    let bf = Frame::from_origin_normal(foot, -plane.z);
+    let half = edge / 2.0;
+    let rect = Profile {
+        outer: planora_kernel::ProfileLoop::rectangle(
+            planora_math::DVec2::splat(-half),
+            planora_math::DVec2::splat(half),
+        ),
+        holes: vec![],
+    };
+    let mut cutter = kernel.extrude(&rect, &bf, edge).map_err(kernel_err)?;
+    planora_compound::rename_roles(&mut cutter, |r| match r {
+        "Boden" => role.into(),
+        other => format!("Zielquader {other}"),
+    });
+    kernel
+        .boolean(&s, &cutter, BoolOp::Intersection)
+        .map_err(|e| boolean_error(&s, &cutter, &e))
+}
+
+/// Baut eine Hälfte über die volle Länge `a.dist`.
+fn build_straight(
     kernel: &AnalyticKernel,
     profile: &Profile,
     frame: &Frame,
@@ -119,21 +179,59 @@ fn build_arm(
     Ok(s)
 }
 
-/// Die Hälften der Richtung; Grenztypen, die noch nicht gerechnet werden, sind abgelehnt.
-fn arms(height: f64, taper: f64, options: &ExtrudeOptions) -> Result<Vec<Arm>, FeatureError> {
-    let not_ready = || FeatureError::InvalidInput(tr!("extrude-extent-not-ready"));
-    if options.extent != Extent::Distance {
-        return Err(not_ready());
-    }
+/// Eine Seite als Hälfte: Richtung und Länge aus dem Grenztyp (Abstand, Auf Objekt, Alle).
+#[allow(clippy::too_many_arguments)]
+fn side_arm(
+    doc: &crate::model::Document,
+    frame: &Frame,
+    extent: &Extent,
+    distance: f64,
+    taper: f64,
+    second: bool,
+    visible: &[BodyRef],
+    profiles: &[Profile],
+) -> Result<Arm, FeatureError> {
+    let dir = travel_sign(extent, distance);
+    let (dist, clip) = match side_length(doc, frame, extent, distance, visible, profiles, taper)? {
+        SideLength::Exact(l) => (l, None),
+        SideLength::ClipToPlane { length, plane } => (length, Some(plane)),
+    };
+    Ok(Arm {
+        dir,
+        dist,
+        taper,
+        second,
+        clip,
+    })
+}
+
+/// Die Hälften der Richtung. Bei Symmetrisch mit „Auf Objekt“ oder „Alle“ gilt die Länge der
+/// Seite 1 gespiegelt auch für Seite 2.
+fn arms(
+    doc: &crate::model::Document,
+    frame: &Frame,
+    height: f64,
+    taper: f64,
+    options: &ExtrudeOptions,
+    visible: &[BodyRef],
+    profiles: &[Profile],
+) -> Result<Vec<Arm>, FeatureError> {
     let s1 = if height < 0.0 { -1.0 } else { 1.0 };
-    Ok(match &options.direction {
-        ExtrudeDirection2::OneSide => vec![Arm {
-            dir: s1,
-            dist: height.abs(),
+    let first = |second| {
+        side_arm(
+            doc,
+            frame,
+            &options.extent,
+            height,
             taper,
-            second: false,
-        }],
-        ExtrudeDirection2::Symmetric { full_length } => {
+            second,
+            visible,
+            profiles,
+        )
+    };
+    Ok(match &options.direction {
+        ExtrudeDirection2::OneSide => vec![first(false)?],
+        ExtrudeDirection2::Symmetric { full_length } if options.extent == Extent::Distance => {
             let half = if *full_length {
                 height.abs() / 2.0
             } else {
@@ -145,34 +243,45 @@ fn arms(height: f64, taper: f64, options: &ExtrudeOptions) -> Result<Vec<Arm>, F
                     dist: half,
                     taper,
                     second: false,
+                    clip: None,
                 },
                 Arm {
                     dir: -1.0,
                     dist: half,
                     taper,
                     second: true,
+                    clip: None,
                 },
             ]
         }
+        ExtrudeDirection2::Symmetric { .. } => {
+            let a = first(false)?;
+            let b = Arm {
+                dir: -a.dir,
+                dist: a.dist,
+                taper,
+                second: true,
+                clip: a.clip.map(|p| mirror_plane(&p, frame)),
+            };
+            vec![a, b]
+        }
         ExtrudeDirection2::TwoSides(s2) => {
-            if s2.extent != Extent::Distance {
-                return Err(not_ready());
-            }
-            let d2 = if s2.distance < 0.0 { -1.0 } else { 1.0 };
-            vec![
-                Arm {
-                    dir: s1,
-                    dist: height.abs(),
-                    taper,
-                    second: false,
-                },
+            let b = if s2.extent == Extent::Distance {
+                let d2 = if s2.distance < 0.0 { -1.0 } else { 1.0 };
                 Arm {
                     dir: -s1 * d2,
                     dist: s2.distance.abs(),
                     taper: s2.taper,
                     second: true,
-                },
-            ]
+                    clip: None,
+                }
+            } else {
+                // Seite 2 läuft gegen die Grundrichtung der Seite 1.
+                side_arm(
+                    doc, frame, &s2.extent, -s1, s2.taper, true, visible, profiles,
+                )?
+            };
+            vec![first(false)?, b]
         }
     })
 }
@@ -196,7 +305,7 @@ pub(crate) fn tools(
     } = kind
     else {
         // `compute_unchecked` ruft `tools` nur für `FeatureKind::Extrude` auf.
-        unreachable!("extrude_build::tools nur für Extrusionen");
+        unreachable!("extrude_build::tools: only for extrusions");
     };
     let default = ExtrudeOptions::default();
     let options = options.as_deref().unwrap_or(&default);
@@ -211,13 +320,15 @@ pub(crate) fn tools(
             "extrude-profile-kind-not-ready"
         )));
     }
-    let arms = arms(*height, *taper, options)?;
     let sk = input_sketch(doc, *sketch)?;
     let frame = profile_frame(doc, sk, &options.start, visible)?;
-    let opposite =
-        arms.len() == 2 && arms[0].dir != arms[1].dir && arms.iter().all(|a| a.taper == 0.0);
+    let profiles = selected_profiles(sk, profiles)?;
+    let arms = arms(doc, &frame, *height, *taper, options, visible, &profiles)?;
+    let opposite = arms.len() == 2
+        && arms[0].dir != arms[1].dir
+        && arms.iter().all(|a| a.taper == 0.0 && a.clip.is_none());
     let mut out = Vec::new();
-    for p in selected_profiles(sk, profiles)? {
+    for p in profiles {
         let solid = if arms.len() == 1 {
             build_arm(kernel, &p, &frame, &arms[0])?
         } else if opposite {

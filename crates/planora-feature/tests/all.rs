@@ -46,6 +46,8 @@ mod expr;
 mod expr_units;
 #[path = "extrude_directions.rs"]
 mod extrude_directions;
+#[path = "extrude_extent.rs"]
+mod extrude_extent;
 #[path = "extrude_model.rs"]
 mod extrude_model;
 #[path = "extrude_taper.rs"]

@@ -270,16 +270,21 @@ fn symmetric_taper_reuses_mirror_union() {
 }
 
 #[test]
-fn unfinished_extents_are_named_rejections() {
+fn all_without_bodies_is_named_rejection() {
     let o = ExtrudeOptions {
         extent: Extent::All { flip: false },
         ..Default::default()
     };
     let (d, e) = run(10.0, 0.0, o);
-    assert!(matches!(
-        d.feature(e).unwrap().status,
-        FeatureStatus::Error(_)
-    ));
+    match &d.feature(e).unwrap().status {
+        FeatureStatus::Error(m) => {
+            assert!(
+                m.contains(&planora_i18n::tr!("extrude-all-no-bodies")),
+                "{m}"
+            )
+        }
+        s => panic!("{s:?}"),
+    }
     let _ = DVec3::ZERO;
 }
 

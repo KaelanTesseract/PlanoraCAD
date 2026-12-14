@@ -12,6 +12,7 @@ mod drawings;
 mod edge_comb;
 pub mod error;
 pub mod expr;
+mod extent;
 mod extrude_build;
 pub mod extrude_options;
 pub mod formulas;
