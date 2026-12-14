@@ -982,8 +982,10 @@ fn show_details(
                     }
                 });
                 ui.label(tr!("plugin-settings-author", author = m.author.as_str()));
-                if !m.description.is_empty() {
-                    ui.add(egui::Label::new(m.description.as_str()).wrap());
+                let lang = planora_i18n::current().id().to_string();
+                let description = installed_description(plugins, &e.id, f, &lang);
+                if !description.is_empty() {
+                    ui.add(egui::Label::new(description).wrap());
                 }
                 ui.add_space(theme::SPACE_2);
                 if m.rights.is_empty() {
@@ -1215,6 +1217,32 @@ fn category_text(key: &str) -> String {
         "werkzeuge" => tr!("catalog-category-werkzeuge"),
         "beispiele" => tr!("catalog-category-beispiele"),
         _ => tr!("catalog-category-other"),
+    }
+}
+
+/// Die Beschreibung eines installierten Plug-ins (Fundort `found`, Kennung `id`) in `lang`.
+///
+/// `plugin.toml` trägt nur eine Beschreibung, der Katalog eine je Sprache. Steht das Plug-in im
+/// geladenen Katalog (auch aus dem Zwischenspeicher) und hat es dort eine Beschreibung, gilt die
+/// Katalogfassung in `lang` (sonst Englisch, wie im Reiter „Katalog“). Sonst, und für einen
+/// Entwicklungsordner (dessen `plugin.toml` gerade bearbeitet wird), bleibt der Text aus dem
+/// Manifest.
+pub fn installed_description<'a>(
+    plugins: &'a Plugins,
+    id: &str,
+    found: &'a planora_plugin_host::places::Found,
+    lang: &str,
+) -> &'a str {
+    let manifest = found.manifest.description.as_str();
+    if found.origin == Origin::Dev {
+        return manifest;
+    }
+    let CatalogState::Ready { entries, .. } = plugins.catalog.state() else {
+        return manifest;
+    };
+    match entries.iter().find(|c| c.id == id) {
+        Some(c) if !c.description_in(lang).trim().is_empty() => c.description_in(lang),
+        _ => manifest,
     }
 }
 

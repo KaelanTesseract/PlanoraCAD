@@ -94,7 +94,7 @@ document-schema = 2
 | `api` | ja | Schnittstellenversion: `"1.0"` (ältere siehe [Ältere Plug-ins](#ältere-plug-ins)) |
 | `license` | ja | SPDX-Kennung, GPL-3.0-verträglich |
 | `author` | nein | Name des Autors; ändert er sich bei einem Update, fragt das Programm Rechte neu ab |
-| `description` | nein | Kurzbeschreibung |
+| `description` | nein | Kurzbeschreibung (nur eine Sprache; steht das Plug-in im Katalog, zeigt die Verwaltung auch im Reiter „Installiert“ die Katalogbeschreibung in der Sprache der Oberfläche) |
 | `rights` | nein | Liste aus `net`, `fs-folder`, `model-read`, `model-write` |
 | `net-hosts` | nur mit `net` | Rechnernamen, die das Plug-in abrufen darf (nur der Name, ohne `https://`, Pfad oder Port; keine IP-Adressen, auch nicht als Zahl wie `2130706433` oder `0x7f000001`) |
 | `memory-mb` | nein | Arbeitsspeicher für das ganze Plug-in, 1 bis 4096, Standard 512; gilt zusammen für die Hauptinstanz und alle Job-Instanzen. Mehr als 4096: das Manifest gilt als ungültig, das Plug-in lädt nicht |
