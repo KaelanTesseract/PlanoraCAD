@@ -350,8 +350,9 @@ fn none_and_default_options_equal_direct_kernel_call() {
 #[test]
 fn side2_going_up_without_taper_has_boden_at_its_end() {
     // Seite 1 nach unten mit Konus, Seite 2 nach oben und gerade (`dir > 0` bei Seite 2): die
-    // Endfläche der Seite 2 (z = 4) heißt „Boden“, einen „Deckel“ gibt es nicht mehr.
-    let (d, e) = run(-10.0, 5.0, dir(two(4.0, 0.0)));
+    // Endfläche der Seite 2 (z = 4) heißt „Boden“, einen „Deckel“ gibt es nicht mehr. Seite 2
+    // läuft wie in Fusion immer gegen die Normale; nach oben zeigt sie mit negativem Abstand.
+    let (d, e) = run(-10.0, 5.0, dir(two(-4.0, 0.0)));
     let s = one_body(&d, e);
     assert_z(s, -10.0, 4.0);
     let r = roles(s);

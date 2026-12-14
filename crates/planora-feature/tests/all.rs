@@ -50,6 +50,8 @@ mod extrude_directions;
 mod extrude_extent;
 #[path = "extrude_hand_samples.rs"]
 mod extrude_hand_samples;
+#[path = "extrude_handtest.rs"]
+mod extrude_handtest;
 #[path = "extrude_model.rs"]
 mod extrude_model;
 #[path = "extrude_ops.rs"]

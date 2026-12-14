@@ -100,6 +100,9 @@ impl Document {
         if slots_may_move(&self.features[idx].kind, &kind) {
             self.pin_body_keys_before_edit(idx);
         }
+        // Profilwechsel: spätere Flächenbezüge, deren Fläche aus einem anderen Profil käme,
+        // gelten als verloren (Handtest F3, nie still eine andere Fläche).
+        self.drop_face_refs_of_changed_profiles(idx, &kind);
         let version = self.bump();
         let refs = crate::timeline::body_refs(&kind);
         let feature = &mut self.features[idx];

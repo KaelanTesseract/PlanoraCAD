@@ -300,7 +300,6 @@ fn arms(
     visible: &[BodyRef],
     profiles: &[Profile],
 ) -> Result<Vec<Arm>, FeatureError> {
-    let s1 = if height < 0.0 { -1.0 } else { 1.0 };
     let first = |second| {
         side_arm(
             doc,
@@ -350,19 +349,22 @@ fn arms(
             vec![a, b]
         }
         ExtrudeDirection2::TwoSides(s2) => {
+            // Wie Fusion: Seite 2 läuft immer gegen die Profilnormale (Strecke 0..d2 entlang
+            // −n), ein negativer Abstand dreht sie nach +n, unabhängig vom Vorzeichen der
+            // Seite 1. Zeigen beide Seiten in dieselbe Richtung, fällt ihre Überlappung weg
+            // (`tools`).
             let b = if s2.extent == Extent::Distance {
                 let d2 = if s2.distance < 0.0 { -1.0 } else { 1.0 };
                 Arm {
-                    dir: -s1 * d2,
+                    dir: -d2,
                     dist: s2.distance.abs(),
                     taper: s2.taper,
                     second: true,
                     clip: None,
                 }
             } else {
-                // Seite 2 läuft gegen die Grundrichtung der Seite 1.
                 side_arm(
-                    doc, frame, &s2.extent, -s1, s2.taper, true, visible, profiles,
+                    doc, frame, &s2.extent, -1.0, s2.taper, true, visible, profiles,
                 )?
             };
             vec![first(false)?, b]
@@ -440,6 +442,8 @@ pub(crate) fn tools(
             kernel
                 .extrude(&p, &f, up.dist + down.dist)
                 .map_err(kernel_err)?
+        } else if arms[0].dir == arms[1].dir {
+            same_direction(kernel, &p, &frame, &arms[0], &arms[1])?
         } else {
             let a = build_arm(kernel, &p, &frame, &arms[0])?;
             let b = build_arm(kernel, &p, &frame, &arms[1])?;
@@ -450,4 +454,55 @@ pub(crate) fn tools(
         out.push(checked(doc, solid, id.0)?);
     }
     Ok(out)
+}
+
+/// Fehler „Die beiden Seiten heben sich auf“.
+fn sides_cancel() -> FeatureError {
+    FeatureError::InvalidInput(tr!("extrude-sides-cancel"))
+}
+
+/// Zwei Seiten in dieselbe Richtung (negativer Abstand auf einer Seite, wie in Fusion
+/// gemessen): Die Überlappung fällt weg, es bleibt die symmetrische Differenz der Hälften.
+/// Gerade Hälften ohne Ziel ergeben die Strecke vom kürzeren bis zum längeren Ende als ein
+/// Prisma; sonst Boolesche Differenzen in beide Richtungen, vereinigt. Bleibt nichts übrig
+/// (gleich lang), ist das ein benannter Fehler.
+fn same_direction(
+    kernel: &AnalyticKernel,
+    profile: &Profile,
+    frame: &Frame,
+    a: &Arm,
+    b: &Arm,
+) -> Result<Solid, FeatureError> {
+    let tol = kernel.tolerance.linear;
+    let straight = |x: &Arm| x.taper == 0.0 && x.clip.is_none();
+    if straight(a) && straight(b) {
+        let (short, long) = if a.dist <= b.dist { (a, b) } else { (b, a) };
+        let len = long.dist - short.dist;
+        if len <= tol {
+            return Err(sides_cancel());
+        }
+        // Rahmen am kürzeren Ende; Deckel oben, Boden unten wie bei einer Hälfte.
+        let mut f = *frame;
+        f.origin += frame.z * (a.dir * short.dist);
+        if a.dir < 0.0 {
+            f.origin -= frame.z * len;
+        }
+        return kernel.extrude(profile, &f, len).map_err(kernel_err);
+    }
+    let sa = build_arm(kernel, profile, frame, a)?;
+    let sb = build_arm(kernel, profile, frame, b)?;
+    let minus = |x: &Solid, y: &Solid| match kernel.boolean(x, y, BoolOp::Difference) {
+        Ok(s) => Ok(Some(s)),
+        Err(planora_kernel::BooleanError::EmptyResult) => Ok(None),
+        Err(e) => Err(boolean_error(x, y, &e)),
+    };
+    let ab = minus(&sa, &sb)?;
+    let ba = minus(&sb, &sa)?;
+    match (ab, ba) {
+        (Some(x), None) | (None, Some(x)) => Ok(x),
+        (Some(x), Some(y)) => kernel
+            .boolean(&x, &y, BoolOp::Union)
+            .map_err(|e| boolean_error(&x, &y, &e)),
+        (None, None) => Err(sides_cancel()),
+    }
 }
