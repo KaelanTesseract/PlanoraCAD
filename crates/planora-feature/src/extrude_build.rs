@@ -9,7 +9,7 @@ use crate::compute::{
 use crate::error::FeatureError;
 use crate::extent::{SideLength, mirror_plane, side_length, travel_sign};
 use crate::extrude_options::{Extent, ExtrudeDirection2, ExtrudeOptions, ExtrudeStart};
-use crate::extrude_thin::thin_profiles;
+use crate::extrude_thin::{thin_profiles, thin_profiles_from_loops};
 use crate::model::{BodyRef, FeatureId, FeatureKind, ProfileSel};
 use crate::planes::PlaneBase;
 use crate::refs::{FaceRef, resolve_face};
@@ -401,14 +401,22 @@ pub(crate) fn tools(
         (ProfileSel::Curves(_), None) => {
             return Err(FeatureError::InvalidInput(tr!("extrude-curves-need-thin")));
         }
-        // Dünn nimmt nur Kurven (die Wand entsteht aus dem Versatz von Skizzenkurven).
-        (_, Some(_)) => {
-            return Err(FeatureError::InvalidInput(tr!("extrude-thin-needs-curves")));
-        }
-        (ProfileSel::Faces(faces), None) => face_profiles(doc, faces, visible)?,
-        (sel, None) => {
-            let sk = input_sketch(doc, *sketch)?;
-            (*sk.frame(), selected_profiles(sk, sel)?)
+        (sel, thin) => {
+            let (base, profiles) = match sel {
+                ProfileSel::Faces(faces) => face_profiles(doc, faces, visible)?,
+                sel => {
+                    let sk = input_sketch(doc, *sketch)?;
+                    (*sk.frame(), selected_profiles(sk, sel)?)
+                }
+            };
+            // Dünn mit Skizzenprofil oder Fläche: Wand aus dem Versatz der Profilränder.
+            match thin {
+                Some(t) => (
+                    base,
+                    thin_profiles_from_loops(&profiles, t, &doc.kernel.tolerance)?,
+                ),
+                None => (base, profiles),
+            }
         }
     };
     let frame = profile_frame(doc, base, &options.start, visible)?;

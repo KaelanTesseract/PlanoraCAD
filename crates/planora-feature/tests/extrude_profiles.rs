@@ -456,12 +456,11 @@ fn thin_with_taper_builds_a_tapered_tube() {
 }
 
 #[test]
-fn curves_without_thin_and_thin_without_curves_are_named() {
+fn curves_without_thin_are_named() {
     let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
     let r = sk
         .add_rectangle(DVec2::ZERO, DVec2::new(20.0, 20.0))
         .unwrap();
-    let refs = sk.profiles().refs;
     let mut d = Document::new();
     let s = add_sketch(&mut d, sk);
     let e = extrude_curves(
@@ -473,17 +472,189 @@ fn curves_without_thin_and_thin_without_curves_are_named() {
         ExtrudeOptions::default(),
     );
     assert_error(&d, e, &tr!("extrude-curves-need-thin"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Dünn mit Skizzenprofil und Fläche (Fix-Runde 1)
+// ---------------------------------------------------------------------------------------------
+
+fn extrude_refs(
+    d: &mut Document,
+    s: FeatureId,
+    refs: Vec<planora_sketch::ProfileRef>,
+    options: ExtrudeOptions,
+) -> FeatureId {
+    d.add_feature(
+        "Extrusion 1",
+        FeatureKind::Extrude {
+            sketch: s,
+            profiles: ProfileSel::Refs(refs),
+            height: 10.0,
+            taper: 0.0,
+            options: Some(Box::new(options)),
+        },
+    )
+    .unwrap()
+}
+
+fn rect_profile(location: WallLocation) -> (Document, FeatureId) {
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    sk.add_rectangle(DVec2::ZERO, DVec2::new(20.0, 20.0))
+        .unwrap();
+    let refs = sk.profiles().refs;
+    let mut d = Document::new();
+    let s = add_sketch(&mut d, sk);
+    let e = extrude_refs(&mut d, s, refs, thin(2.0, location, false));
+    (d, e)
+}
+
+#[test]
+fn thin_sketch_profile_like_curve_rectangle() {
+    let (d, e) = rect_profile(WallLocation::Side1);
+    assert_ok(&d, e);
+    let s = body_of(&d, e);
+    assert_volume(s, (20.0 * 20.0 - 16.0 * 16.0) * 10.0, 1e-6);
+    assert_range(s, |p| p.x, 0.0, 20.0);
+    let (d, e) = rect_profile(WallLocation::Side2);
+    assert_ok(&d, e);
+    let s = body_of(&d, e);
+    assert_volume(s, (24.0 * 24.0 - 20.0 * 20.0) * 10.0, 1e-6);
+    assert_range(s, |p| p.x, -2.0, 22.0);
+}
+
+#[test]
+fn thin_face_profile_gives_tube() {
+    // Deckel des Quaders 10 × 20, Wand 2 nach innen, Abstand 5.
+    let (mut d, cube) = with_box();
     let e = d
         .add_feature(
-            "Extrusion 2",
+            "Extrusion 1",
             FeatureKind::Extrude {
-                sketch: s,
-                profiles: ProfileSel::Refs(refs),
-                height: 10.0,
+                sketch: cube,
+                profiles: ProfileSel::Faces(vec![top(cube)]),
+                height: 5.0,
                 taper: 0.0,
                 options: Some(Box::new(thin(2.0, WallLocation::Side1, false))),
             },
         )
         .unwrap();
-    assert_error(&d, e, &tr!("extrude-thin-needs-curves"));
+    assert_ok(&d, e);
+    let s = body_of(&d, e);
+    assert_volume(s, (10.0 * 20.0 - 6.0 * 16.0) * 5.0, 1e-6);
+    assert_range(s, |p| p.z, 30.0, 35.0);
+    assert_range(s, |p| p.x, 0.0, 10.0);
+}
+
+#[test]
+fn thin_ring_profile_gives_two_tubes() {
+    // Kreisring 5..10: Seite 1 geht in das Material, außen nach innen (8..10), am Loch nach
+    // außen (5..7).
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    let c = sk.add_point(0.0, 0.0).unwrap();
+    sk.add_circle(c, 10.0).unwrap();
+    sk.add_circle(c, 5.0).unwrap();
+    let ex = sk.profiles();
+    let ring = ex
+        .profiles
+        .iter()
+        .position(|p| !p.holes.is_empty())
+        .expect("Ring");
+    let refs = vec![ex.refs[ring].clone()];
+    let mut d = Document::new();
+    let s = add_sketch(&mut d, sk);
+    let e = extrude_refs(&mut d, s, refs, thin(2.0, WallLocation::Side1, false));
+    assert_ok(&d, e);
+    let b = bodies_of(&d, e);
+    assert_eq!(b.len(), 2);
+    let total: f64 = b.iter().map(|s| volume(s)).sum();
+    let pi = std::f64::consts::PI;
+    let want = (pi * (100.0 - 64.0) + pi * (49.0 - 25.0)) * 10.0;
+    assert!(close(total, want, 1e-3), "{total} statt {want}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Dünn an Kreis, Ellipse und Spline (Näherungsstücke)
+// ---------------------------------------------------------------------------------------------
+
+fn single_curve(
+    add: impl FnOnce(&mut Sketch) -> CurveId,
+    location: WallLocation,
+) -> (Document, FeatureId, Sketch) {
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    let c = add(&mut sk);
+    let copy = sk.clone();
+    let mut d = Document::new();
+    let s = add_sketch(&mut d, sk);
+    let e = extrude_curves(&mut d, s, vec![c], 10.0, 0.0, thin(2.0, location, false));
+    (d, e, copy)
+}
+
+fn circle(sk: &mut Sketch) -> CurveId {
+    let c = sk.add_point(0.0, 0.0).unwrap();
+    sk.add_circle(c, 10.0).unwrap()
+}
+
+fn ellipse(sk: &mut Sketch) -> CurveId {
+    let c = sk.add_point(0.0, 0.0).unwrap();
+    sk.add_ellipse(c, DVec2::new(10.0, 0.0), 5.0).unwrap()
+}
+
+fn spline(sk: &mut Sketch) -> CurveId {
+    let pts: Vec<_> = [(0.0, 0.0), (10.0, 5.0), (20.0, 0.0), (30.0, 5.0)]
+        .iter()
+        .map(|&(x, y)| sk.add_point(x, y).unwrap())
+        .collect();
+    sk.add_spline(&pts).unwrap()
+}
+
+#[test]
+fn thin_circle_chain() {
+    let pi = std::f64::consts::PI;
+    let (d, e, _) = single_curve(circle, WallLocation::Side1);
+    assert_ok(&d, e);
+    assert_volume(body_of(&d, e), pi * (100.0 - 64.0) * 10.0, 1e-3);
+    let (d, e, _) = single_curve(circle, WallLocation::Side2);
+    assert_ok(&d, e);
+    assert_volume(body_of(&d, e), pi * (144.0 - 100.0) * 10.0, 1e-3);
+}
+
+#[test]
+fn thin_ellipse_chain() {
+    // Parallelkurve einer konvexen Kurve: Fläche A ∓ P·t + π·t² (t = 2 < kleinster
+    // Krümmungsradius b²/a = 2,5). Umfang nach Ramanujan.
+    let pi = std::f64::consts::PI;
+    let (a, b, t) = (10.0_f64, 5.0_f64, 2.0_f64);
+    let p = pi * (3.0 * (a + b) - ((3.0 * a + b) * (a + 3.0 * b)).sqrt());
+    let (d, e, _) = single_curve(ellipse, WallLocation::Side1);
+    assert_ok(&d, e);
+    assert_volume(body_of(&d, e), (p * t - pi * t * t) * 10.0, 1e-2);
+    let (d, e, _) = single_curve(ellipse, WallLocation::Side2);
+    assert_ok(&d, e);
+    assert_volume(body_of(&d, e), (p * t + pi * t * t) * 10.0, 1e-2);
+}
+
+#[test]
+fn thin_spline_chain() {
+    // Mittige Wand um eine offene Kurve: Fläche = Länge · t (Enden senkrecht).
+    for location in [
+        WallLocation::Center,
+        WallLocation::Side1,
+        WallLocation::Side2,
+    ] {
+        let (d, e, sk) = single_curve(spline, location);
+        assert_ok(&d, e);
+        let c = sk.curves().next().unwrap().0;
+        let (lo, hi) = sk.curve_domain(c).unwrap();
+        let n = 4000;
+        let len: f64 = (0..n)
+            .map(|i| {
+                let p = |k: usize| {
+                    sk.curve_eval(c, lo + (hi - lo) * k as f64 / n as f64)
+                        .unwrap()
+                };
+                p(i).distance(p(i + 1))
+            })
+            .sum();
+        assert_volume(body_of(&d, e), len * 2.0 * 10.0, 2e-2);
+    }
 }

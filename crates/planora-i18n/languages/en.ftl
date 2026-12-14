@@ -2422,7 +2422,6 @@ extrude-field-taper-2 = Taper Angle 2
 extrude-profiles-not-coplanar = The selected faces do not lie in one plane
 extrude-face-not-planar = Only planar faces can be extruded as a profile
 extrude-thin-failed = The wall of the thin extrusion cannot be formed with this wall thickness
-extrude-thin-needs-curves = A thin extrusion needs sketch curves as its profile
 extrude-curves-need-thin = Sketch curves as the profile are only possible for a thin extrusion
 revolve-profile-kind-not-ready = Faces and curves as the profile of a revolve are not computed yet
 extrude-target-behind = The object does not lie fully ahead of the profile in the extrude direction

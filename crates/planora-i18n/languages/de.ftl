@@ -2405,7 +2405,6 @@ extrude-field-taper-2 = Verjüngungswinkel 2
 extrude-profiles-not-coplanar = Die gewählten Flächen liegen nicht in einer Ebene
 extrude-face-not-planar = Nur ebene Flächen können als Profil extrudiert werden
 extrude-thin-failed = Die Wand der dünnen Extrusion lässt sich mit dieser Wandstärke nicht bilden
-extrude-thin-needs-curves = Eine dünne Extrusion braucht Skizzenkurven als Profil
 extrude-curves-need-thin = Skizzenkurven als Profil gehen nur bei einer dünnen Extrusion
 revolve-profile-kind-not-ready = Flächen und Kurven als Profil einer Drehung werden noch nicht berechnet
 extrude-target-behind = Das Objekt liegt nicht vollständig in Extrusionsrichtung vor dem Profil
