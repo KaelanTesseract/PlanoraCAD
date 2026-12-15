@@ -47,7 +47,61 @@ fn edge_touching_union_mesh_is_watertight() {
     let s = edge_touching();
     let m = mesh_of(&s, 0.001);
     assert!(is_watertight(&m, 1e-6));
-    close(mass_properties(&m).volume, 2000.0);
+    let mp = mass_properties(&m);
+    close(mp.volume, 2000.0);
+    assert!(mp.closed);
+}
+
+fn tris(m: &Mesh) -> Vec<[u32; 3]> {
+    m.indices.as_chunks::<3>().0.to_vec()
+}
+
+fn with_tris(m: &Mesh, t: &[[u32; 3]]) -> Mesh {
+    let mut m = m.clone();
+    m.indices = t.iter().flatten().copied().collect();
+    m
+}
+
+#[test]
+fn imbalance_at_the_pinch_edge_is_not_watertight() {
+    let m = mesh_of(&edge_touching(), 0.001);
+    let on_edge = |i: u32| {
+        let p = m.positions[i as usize];
+        (p.x - 10.0).abs() < 1e-9 && (p.y - 10.0).abs() < 1e-9
+    };
+    let mut t = tris(&m);
+    let at = t
+        .iter()
+        .position(|tri| tri.iter().filter(|&&i| on_edge(i)).count() == 2)
+        .unwrap();
+    t.remove(at);
+    assert!(!is_watertight(&with_tris(&m, &t), 1e-6));
+}
+
+#[test]
+fn duplicated_shell_is_not_watertight() {
+    let m = mesh_of(&edge_touching(), 0.001);
+    let mut t = tris(&m);
+    t.extend(tris(&m));
+    assert!(!is_watertight(&with_tris(&m, &t), 1e-6));
+}
+
+#[test]
+fn shell_with_mirrored_copy_is_not_watertight() {
+    let m = mesh_of(&edge_touching(), 0.001);
+    let mut t = tris(&m);
+    t.extend(tris(&m).iter().map(|&[a, b, c]| [a, c, b]));
+    assert!(!is_watertight(&with_tris(&m, &t), 1e-6));
+}
+
+#[test]
+fn two_sided_fin_is_not_watertight() {
+    let m = mesh_of(&edge_touching(), 0.001);
+    let mut t = tris(&m);
+    let [a, b, c] = t[0];
+    t.push([a, b, c]);
+    t.push([a, c, b]);
+    assert!(!is_watertight(&with_tris(&m, &t), 1e-6));
 }
 
 #[test]
@@ -74,6 +128,13 @@ fn fine_tessellation_of_pinch_edge_stays_watertight() {
     for tol in [0.1, 0.01, 0.0005, 0.00005] {
         let m = mesh_of(&s, tol);
         assert!(is_watertight(&m, 1e-6), "tol {tol}");
+        // Das Vieleck liegt innerhalb des Kreises: Volumen höchstens um die Sehnenabweichung zu groß.
+        let v = mass_properties(&m).volume;
+        let expect = 2000.0 - std::f64::consts::PI * 4.0 * 10.0;
+        assert!(
+            v >= expect - 1e-6 && v - expect < 40.0 * tol * 20.0,
+            "{tol}: {v}"
+        );
     }
 }
 

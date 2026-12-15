@@ -1011,6 +1011,7 @@ pub fn sharp_edges(solid: &Solid, cancel: &dyn Fn() -> bool) -> Result<Vec<Id<Ed
             if distinct.len() >= 3 {
                 out.push(id);
             }
+            // Weniger als drei Flächen oder ungerade Nutzung (≥ 3): nie scharf (ungültige Körper).
             continue;
         }
         if uses.len() != 2 || uses[0] == uses[1] {
