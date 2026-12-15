@@ -34,6 +34,8 @@ mod section;
 mod values;
 #[path = "values_perf.rs"]
 mod values_perf;
+#[path = "vertex_loop.rs"]
+mod vertex_loop;
 // --- END Testliste ---
 
 /// Schlägt fehl, wenn eine Datei in `tests/` nicht in der Liste oben steht (sie liefe sonst

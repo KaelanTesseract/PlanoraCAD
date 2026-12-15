@@ -247,6 +247,10 @@ pub fn edge_strokes(
             if !(e.t0.is_finite() && e.t1.is_finite()) {
                 return Err(DrawError::NonFinite);
             }
+            // Kante einer Eckenschleife (Länge 0): kein Strich.
+            if e.is_point() {
+                continue;
+            }
             let faces = &uses[ei];
             if faces.len() < 2 {
                 return Err(DrawError::InvalidBody(tr!("drawing-err-edge-faces")));

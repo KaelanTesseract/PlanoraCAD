@@ -5,7 +5,6 @@ use super::error::BooleanError;
 use super::index::{Aabb, BoxIndex};
 use super::seg::{SOUND_BOX_SLACK, Seg};
 use super::select::Piece;
-use super::split::{Region, ray_hit, reach_beyond, split_face};
 use super::uv::{Containment, FaceGeom, point_in_face};
 use super::{pipeline_tol, seg_is_freeform};
 use crate::geometry::{Curve, Surface};
@@ -252,16 +251,15 @@ fn find(parent: &mut [usize], x: usize) -> usize {
     r
 }
 
-/// Teilt ebene Flächenstücke, in deren Innerem die Ecke eines anderen ebenen Stücks liegt (Ecke
-/// des anderen Körpers berührt die Fläche, TP 5a): Eine gerade Sehne durch die Ecke, ausgerichtet
-/// auf die nächste Randecke des Stücks, trennt das Stück; die Ecke wird so Ecke beider Teile, und
-/// die Körper hängen dort zusammen (eine Schale). Gekrümmte Stücke und Freiformbeteiligung bleiben
-/// unverändert, ebenso ein Stück, das sich so nicht teilen lässt. Erst hier (nach der Auswahl)
-/// geteilt, bleibt eine Fläche ohne den berührenden Körper (etwa beim Abziehen) ganz.
-fn cut_at_inner_corners(pieces: Vec<Piece>, tol: &Tolerance) -> Vec<Piece> {
-    // Nur Ecken zwischen geraden Kanten ebener Stücke: Eine gekrümmte Fläche, die eine Ebene in
-    // einem Punkt berührt (etwa die Spitze eines Horntorus auf seinem Boden), ist eine
-    // tangentiale Berührung und bleibt wie bisher.
+/// Ecken ebener Stücke, die im Inneren eines anderen ebenen Stücks liegen (Ecke des anderen
+/// Körpers berührt die Fläche, TP 5a), je Stück. Wie in Fusion bleibt die Fläche ganz; die Ecke
+/// wird ihr als Eckenschleife eingesetzt ([`Solid::is_vertex_loop`]), damit die Körper dort
+/// zusammenhängen (eine Schale). Erst nach der Auswahl bestimmt: Beim Abziehen bleibt nichts.
+///
+/// Nur Ecken zwischen geraden Kanten ebener Stücke: Eine gekrümmte Fläche, die eine Ebene in
+/// einem Punkt berührt (etwa die Spitze eines Horntorus auf seinem Boden), ist eine tangentiale
+/// Berührung und bleibt wie bisher.
+fn inner_corners(pieces: &[Piece], tol: &Tolerance) -> Vec<Vec<DVec3>> {
     let corners: Vec<DVec3> = pieces
         .iter()
         .filter(|p| matches!(p.surface, Surface::Plane { .. }))
@@ -272,83 +270,57 @@ fn cut_at_inner_corners(pieces: Vec<Piece>, tol: &Tolerance) -> Vec<Piece> {
         .collect();
     let boxes: Vec<Aabb> = corners.iter().map(|&p| (p, p)).collect();
     let idx = BoxIndex::new(&boxes);
+    let weld = tol.linear * 4.0;
     let mut near = Vec::new();
-    let mut out = Vec::with_capacity(pieces.len());
-    let mut todo: Vec<Piece> = pieces.into_iter().rev().collect();
-    while let Some(piece) = todo.pop() {
-        let Surface::Plane { frame } = &piece.surface else {
-            out.push(piece);
-            continue;
-        };
-        let geom = FaceGeom {
-            surface: piece.surface.clone(),
-            same_sense: piece.same_sense,
-            domain: piece.domain,
-            loops: std::iter::once(piece.outer.clone())
-                .chain(piece.holes.iter().cloned())
-                .collect(),
-            tag: piece.tag.clone(),
-        };
-        let segs: Vec<&Seg> = geom.loops.iter().flatten().collect();
-        let Some(bounds) = segs
-            .iter()
-            .map(|s| s.sound_box())
-            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
-        else {
-            out.push(piece);
-            continue;
-        };
-        idx.near_box(&bounds, tol.linear, &mut near);
-        let weld = tol.linear * 4.0;
-        // Randstücke nahe einer Ecke über einen Index (die meisten Ecken liegen auf dem Rand).
-        let seg_boxes: Vec<Aabb> = segs.iter().map(|s| s.sound_box()).collect();
-        let seg_idx = BoxIndex::new(&seg_boxes);
-        let mut close = Vec::new();
-        let inner = near.iter().map(|&i| corners[i]).find(|&c| {
-            if (c - frame.origin).dot(frame.z).abs() > tol.linear {
-                return false;
-            }
-            seg_idx.near_box(&(c, c), weld + SOUND_BOX_SLACK, &mut close);
-            close.iter().all(|&k| segs[k].closest(c).1 > weld)
-                && point_in_face(&geom, c, tol) == Containment::Inside
-        });
-        let Some(c) = inner else {
-            out.push(piece);
-            continue;
-        };
-        match chord_regions(&geom, &segs, c, tol) {
-            Some(regions) => todo.extend(regions.into_iter().rev().map(|r| Piece {
-                outer: r.outer,
-                holes: r.holes,
-                ..piece.clone()
-            })),
-            None => out.push(piece),
-        }
-    }
-    out
-}
-
-/// Teilt die ebene Fläche `geom` (Randstücke `segs`) mit einer Sehne durch den inneren Punkt `c`,
-/// gerichtet auf die nächste Randecke. `None`, wenn das nicht mindestens zwei Stücke ergibt.
-fn chord_regions(geom: &FaceGeom, segs: &[&Seg], c: DVec3, tol: &Tolerance) -> Option<Vec<Region>> {
-    let w = segs
+    let mut close = Vec::new();
+    pieces
         .iter()
-        .map(|s| s.start())
-        .min_by(|a, b| a.distance(c).total_cmp(&b.distance(c)))?;
-    let dir = (w - c).normalize_or_zero();
-    if dir == DVec3::ZERO {
-        return None;
-    }
-    let reach = reach_beyond(c, segs.iter().copied());
-    let ahead = ray_hit(c, dir, reach, segs, tol)?;
-    let behind = ray_hit(c, -dir, reach, segs, tol)?;
-    let line = Curve::Line { origin: c, dir };
-    let chord = [
-        Seg::new(line.clone(), -behind, 0.0),
-        Seg::new(line, 0.0, ahead),
-    ];
-    let regions = split_face(geom, &chord, tol).ok()?;
-    (regions.len() >= 2).then_some(regions)
+        .map(|piece| {
+            let mut found: Vec<DVec3> = Vec::new();
+            let Surface::Plane { frame } = &piece.surface else {
+                return found;
+            };
+            let segs: Vec<&Seg> = std::iter::once(&piece.outer)
+                .chain(piece.holes.iter())
+                .flatten()
+                .collect();
+            let Some(bounds) = segs
+                .iter()
+                .map(|s| s.sound_box())
+                .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+            else {
+                return found;
+            };
+            idx.near_box(&bounds, tol.linear, &mut near);
+            // Randstücke nahe einer Ecke über einen Index (die meisten Ecken liegen auf dem Rand).
+            let seg_boxes: Vec<Aabb> = segs.iter().map(|s| s.sound_box()).collect();
+            let seg_idx = BoxIndex::new(&seg_boxes);
+            let geom = FaceGeom {
+                surface: piece.surface.clone(),
+                same_sense: piece.same_sense,
+                domain: piece.domain,
+                loops: std::iter::once(piece.outer.clone())
+                    .chain(piece.holes.iter().cloned())
+                    .collect(),
+                tag: None,
+            };
+            for &i in &near {
+                let c = corners[i];
+                if (c - frame.origin).dot(frame.z).abs() > tol.linear
+                    || found.iter().any(|q| q.distance(c) <= weld)
+                {
+                    continue;
+                }
+                seg_idx.near_box(&(c, c), weld + SOUND_BOX_SLACK, &mut close);
+                if close.iter().all(|&k| segs[k].closest(c).1 > weld)
+                    && point_in_face(&geom, c, tol) == Containment::Inside
+                {
+                    found.push(c);
+                }
+            }
+            found
+        })
+        .collect()
 }
 
 /// Näht Flächenstücke zu einem `Solid` zusammen: Ecken und Kanten werden verschweißt, die Schalen
@@ -367,10 +339,10 @@ pub fn sew(pieces: Vec<Piece>, tol: &Tolerance) -> Result<Solid, BooleanError> {
     });
     let ptol = pipeline_tol(tol, freeform);
     let tol = &ptol;
-    let pieces = if freeform {
-        pieces
+    let touch_points = if freeform {
+        vec![Vec::new(); pieces.len()]
     } else {
-        cut_at_inner_corners(pieces, tol)
+        inner_corners(&pieces, tol)
     };
     let mut s = Sewer {
         solid: Solid::new(),
@@ -408,6 +380,25 @@ pub fn sew(pieces: Vec<Piece>, tol: &Tolerance) -> Result<Solid, BooleanError> {
                 s.loop_of(&h, i)
             })
             .collect();
+        let mut inner = inner;
+        if let Surface::Plane { frame } = &p.surface {
+            for &c in &touch_points[i] {
+                // Eckenschleife: eine Kante der Länge 0 an der (verschweißten) Ecke. Sie zählt
+                // nicht zu den Benutzungen, die geschlossen sein müssen.
+                let v = s.vertex(c);
+                let line = Curve::Line {
+                    origin: c,
+                    dir: frame.x,
+                };
+                let edge = s.solid.add_edge(line, 0.0, 0.0, v, v);
+                inner.push(Loop {
+                    half_edges: vec![HalfEdge {
+                        edge,
+                        forward: true,
+                    }],
+                });
+            }
+        }
         let patch = if matches!(p.surface, Surface::Plane { .. }) {
             None
         } else {

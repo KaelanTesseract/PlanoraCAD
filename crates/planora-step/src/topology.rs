@@ -114,7 +114,14 @@ impl<'s> TopoWriter<'s> {
         let outer = self.edge_loop(e, &f.outer)?;
         bounds.push(e.push(&format!("FACE_OUTER_BOUND('',#{outer},{along})"))?);
         for lp in &f.inner {
-            let inner = self.edge_loop(e, lp)?;
+            // Eckenschleife (Ecke eines anderen Bereichs im Inneren der Fläche): `VERTEX_LOOP`
+            // statt einer Kante der Länge 0.
+            let inner = if self.solid.is_vertex_loop(lp) {
+                let v = self.vertex(e, self.solid.edges[lp.half_edges[0].edge].start)?;
+                e.push(&format!("VERTEX_LOOP('',#{v})"))?
+            } else {
+                self.edge_loop(e, lp)?
+            };
             bounds.push(e.push(&format!("FACE_BOUND('',#{inner},{along})"))?);
         }
         let sense = logical(f.same_sense != reversed);

@@ -102,6 +102,10 @@ impl Discretizer {
     /// Linienzug einer Kante, beginnend und endend exakt an den Eckpunkten der Kante.
     pub fn edge_polyline(&self, solid: &Solid, id: Id<Edge>) -> Vec<DVec3> {
         let e = &solid.edges[id];
+        // Kante einer Eckenschleife (Länge 0): keine Linie (nicht zu zeichnen, nicht zu fangen).
+        if e.is_point() {
+            return Vec::new();
+        }
         let a = solid.vertices[e.start].point;
         let b = solid.vertices[e.end].point;
         match &e.curve {

@@ -626,3 +626,47 @@ fn step_test_files_read_as_today() {
         assert_eq!(got, bodies, "{name}");
     }
 }
+
+/// Eckenschleife (TP 5a, Ecke eines Körpers im Inneren einer Fläche): Die Fläche bekommt einen
+/// `FACE_BOUND` mit `VERTEX_LOOP` statt einer Kante der Länge 0.
+#[test]
+fn a_vertex_loop_is_written_as_vertex_loop() {
+    use planora_kernel::BoolOp;
+    use planora_math::{DMat4, DQuat};
+    let q = DQuat::from_rotation_arc(DVec3::ONE.normalize(), DVec3::X);
+    let tip = k().transform(&cube(10.0), &DMat4::from_quat(q)).unwrap();
+    let tip = k()
+        .transform(&tip, &DMat4::from_translation(DVec3::new(10.0, 5.0, 5.0)))
+        .unwrap();
+    let s = k().boolean(&cube(10.0), &tip, BoolOp::Union).unwrap();
+    let (text, report) = export(&[body("Spitze", &s)]);
+    assert!(report.rejected.is_empty(), "{:?}", report.rejected);
+    assert_eq!(report.faces, 12);
+    let es = entities(&text);
+    let vl: Vec<u64> = es
+        .iter()
+        .filter(|(_, t)| t.starts_with("VERTEX_LOOP("))
+        .map(|(n, _)| *n)
+        .collect();
+    assert_eq!(vl.len(), 1, "{text}");
+    assert!(
+        es.iter()
+            .any(|(_, t)| t.starts_with("FACE_BOUND(") && t.contains(&format!("#{},", vl[0])))
+    );
+    // Keine Kante der Länge 0 in der Datei: 24 Kanten der beiden Würfel.
+    assert_eq!(report.edges, 24);
+    // Zurückgelesen: wieder ein Körper mit einer Schale und der Eckenschleife.
+    let file = StepFile::parse(text.into_bytes(), &ReadLimits::DEFAULT, &Progress::new()).unwrap();
+    let imported = import_bodies(&file, &ImportOptions::default(), &Progress::new()).unwrap();
+    let back: Vec<&Solid> = imported
+        .bodies
+        .iter()
+        .map(|b| &b.outcome.as_ref().unwrap().solid)
+        .collect();
+    let sizes: Vec<_> = back
+        .iter()
+        .map(|b| (b.faces.len(), b.edges.len(), b.shells.len()))
+        .collect();
+    assert_eq!(sizes, [(12, 25, 1)]);
+    assert!(back.iter().all(|b| validate(b).is_ok()));
+}

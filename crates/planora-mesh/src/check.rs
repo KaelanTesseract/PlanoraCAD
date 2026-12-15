@@ -130,7 +130,9 @@ pub fn check_face_boundaries(solid: &Solid, mesh: &Mesh) -> Result<(), String> {
         };
         // Schleifenpunkte wie in `tessellate::loop_points`
         let mut rings: Vec<Vec<DVec3>> = Vec::new();
-        for lp in std::iter::once(&face.outer).chain(face.inner.iter()) {
+        for lp in std::iter::once(&face.outer)
+            .chain(face.inner.iter().filter(|l| !solid.is_vertex_loop(l)))
+        {
             let mut pts = Vec::new();
             for he in &lp.half_edges {
                 let Some(poly) = polyline(he.edge.index()) else {

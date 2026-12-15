@@ -483,7 +483,7 @@ fn find(parent: &mut [usize], mut x: usize) -> usize {
 }
 
 /// Reichweite für [`ray_hit`] von `p` aus: sicher über alle Stücke `segs` hinaus.
-pub(super) fn reach_beyond<'s>(p: DVec3, segs: impl IntoIterator<Item = &'s Seg>) -> f64 {
+fn reach_beyond<'s>(p: DVec3, segs: impl IntoIterator<Item = &'s Seg>) -> f64 {
     let far = segs
         .into_iter()
         .map(|s| {
@@ -497,13 +497,7 @@ pub(super) fn reach_beyond<'s>(p: DVec3, segs: impl IntoIterator<Item = &'s Seg>
 /// Erster Treffer des Strahls von `p` in Richtung `dir` (Einheitsvektor) mit einem der Stücke
 /// `segs`, weiter als `4 · tol.linear` von `p` entfernt und höchstens `reach` weit: Abstand längs
 /// des Strahls.
-pub(super) fn ray_hit(
-    p: DVec3,
-    dir: DVec3,
-    reach: f64,
-    segs: &[&Seg],
-    tol: &Tolerance,
-) -> Option<f64> {
+fn ray_hit(p: DVec3, dir: DVec3, reach: f64, segs: &[&Seg], tol: &Tolerance) -> Option<f64> {
     let ray = Seg::new(Curve::Line { origin: p, dir }, 0.0, reach);
     segs.iter()
         .flat_map(|s| seg_intersections(&ray, s, tol))
@@ -550,11 +544,11 @@ fn extend_free_ends(
             if dir == DVec3::ZERO {
                 continue;
             }
-            idx.near_box(&(p, p), tol.linear + SOUND_BOX_SLACK, &mut near);
-            if near
-                .iter()
-                .any(|&j| other(j) && all[j].closest(p).1 <= tol.linear)
-            {
+            // Frei nur, was weiter als der Knotenabstand von jedem Nachbarstück endet (wie
+            // `node_of`); so überspringt der Strahl nie einen nahen Rand.
+            let gap = tol.linear * NODE_MERGE_FACTOR;
+            idx.near_box(&(p, p), gap + SOUND_BOX_SLACK, &mut near);
+            if near.iter().any(|&j| other(j) && all[j].closest(p).1 <= gap) {
                 continue;
             }
             let others: Vec<&Seg> = (0..all.len())

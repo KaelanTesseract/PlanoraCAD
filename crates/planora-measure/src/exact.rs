@@ -326,8 +326,9 @@ impl FaceCtx {
                 sampled_curve_box(&e.curve, e.t0, e.t1)
             })
             .collect();
+        // Wie `geom.loops` ohne Eckenschleifen (gleiche Reihenfolge).
         let loop_boxes = std::iter::once(&f.outer)
-            .chain(f.inner.iter())
+            .chain(f.inner.iter().filter(|l| !solid.is_vertex_loop(l)))
             .map(|l| {
                 bounds(l.half_edges.iter().flat_map(|he| {
                     let i = edges.iter().position(|&e| e == he.edge).unwrap_or(0);

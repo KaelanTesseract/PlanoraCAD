@@ -475,7 +475,10 @@ fn integrate_body(
 fn closed(solid: &Solid) -> bool {
     let mut uses = vec![0usize; solid.edges.len()];
     for (_, f) in solid.faces.iter() {
-        for lp in std::iter::once(&f.outer).chain(&f.inner) {
+        // Eckenschleifen (Kante der Länge 0) schließen nichts ab.
+        for lp in
+            std::iter::once(&f.outer).chain(f.inner.iter().filter(|l| !solid.is_vertex_loop(l)))
+        {
             for he in &lp.half_edges {
                 match uses.get_mut(he.edge.index()) {
                     Some(n) => *n += 1,

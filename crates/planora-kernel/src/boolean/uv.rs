@@ -44,8 +44,9 @@ pub fn face_geom(solid: &Solid, id: Id<Face>) -> FaceGeom {
         surface: f.surface.clone(),
         same_sense: f.same_sense,
         domain: f.patch,
+        // Eckenschleifen begrenzen nichts; das Nähen setzt sie neu ein (`sew`).
         loops: std::iter::once(&f.outer)
-            .chain(f.inner.iter())
+            .chain(f.inner.iter().filter(|l| !solid.is_vertex_loop(l)))
             .map(to_loop)
             .collect(),
         tag: f.tag.clone(),

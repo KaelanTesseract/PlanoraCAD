@@ -74,6 +74,8 @@ mod tessellate_golden;
 mod transforms;
 #[path = "trimmed.rs"]
 mod trimmed;
+#[path = "vertex_loop.rs"]
+mod vertex_loop;
 // --- END Testliste ---
 
 /// Schlägt fehl, wenn eine Datei in `tests/` nicht in der Liste oben steht (sie liefe sonst

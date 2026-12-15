@@ -676,15 +676,30 @@ fn union_partial_edge_overlap() {
 
 #[test]
 fn union_edge_inside_foreign_face() {
+    // Fusion (gemessen): 13 Flächen, 26 Kanten, 16 Ecken; die Fläche x = 10 zerfällt in zwei
+    // Flächen zu je 50 mm².
     let s = union_one_shell(&cube(10.0), &diamond(10.0, 5.0, 0.0), 2000.0);
+    let r = validate(&s).unwrap();
+    assert_eq!((r.faces, r.edges, r.vertices), (13, 26, 16));
     let e = pinch_edge(&s);
     assert!((edge_length(&s, e) - 10.0).abs() < 1e-9);
     assert_eq!(faces_using(&s, e).len(), 4);
+    let mut on_x10: Vec<f64> = s
+        .faces
+        .iter()
+        .filter(|(_, f)| on_plane(f, DVec3::new(10.0, 5.0, 5.0), DVec3::X))
+        .map(|(id, _)| planar_area(&s, id))
+        .collect();
+    on_x10.sort_by(f64::total_cmp);
+    assert_eq!(on_x10.len(), 2, "{on_x10:?}");
+    assert!(on_x10.iter().all(|a| (a - 50.0).abs() < 1e-9), "{on_x10:?}");
 }
 
 #[test]
 fn union_edge_strictly_inside_foreign_face() {
     let s = union_one_shell(&cube(30.0), &diamond(30.0, 15.0, 10.0), 28000.0);
+    let r = validate(&s).unwrap();
+    assert_eq!((r.faces, r.edges, r.vertices), (13, 28, 18));
     let e = pinch_edge(&s);
     assert!((edge_length(&s, e) - 10.0).abs() < 1e-9);
 }
@@ -696,7 +711,9 @@ fn union_corner_on_foreign_edge() {
         &corner_first(DVec3::new(10.0, 10.0, 5.0)),
         2000.0,
     );
-    assert_eq!(validate(&s).unwrap().nonmanifold_vertices, 1);
+    let r = validate(&s).unwrap();
+    assert_eq!((r.faces, r.edges, r.vertices), (12, 25, 16));
+    assert_eq!(r.nonmanifold_vertices, 1);
 }
 
 #[test]
@@ -706,7 +723,213 @@ fn union_corner_inside_foreign_face() {
         &corner_first(DVec3::new(10.0, 5.0, 5.0)),
         2000.0,
     );
-    assert_eq!(validate(&s).unwrap().nonmanifold_vertices, 1);
+    // Wie Fusion: Die Fläche bleibt ganz und bekommt eine Eckenschleife (eine Kante der Länge 0).
+    let r = validate(&s).unwrap();
+    assert_eq!((r.faces, r.edges, r.vertices), (12, 25, 16));
+    assert_eq!(r.nonmanifold_vertices, 1);
+    let (fid, f) = s
+        .faces
+        .iter()
+        .find(|(_, f)| on_plane(f, DVec3::new(10.0, 5.0, 5.0), DVec3::X))
+        .unwrap();
+    assert_eq!(f.inner.len(), 1);
+    assert!(s.is_vertex_loop(&f.inner[0]));
+    assert!((planar_area(&s, fid) - 100.0).abs() < 1e-9);
+    // Als Profil (Skizze aus der Fläche): ohne Loch.
+    let (p, _) = planar_face_profile(&s, fid, &Tolerance::default()).unwrap();
+    assert!(p.holes.is_empty());
+}
+
+/// Umgedrehte quadratische Pyramide (Grundfläche 10 × 10 bei z = `top`), deren Spitze `apex`
+/// nach unten zeigt.
+fn inverted_pyramid(apex: DVec3, top: f64) -> Solid {
+    let c = DVec3::new(apex.x, apex.y, top);
+    let base = [(-5.0, -5.0), (5.0, -5.0), (5.0, 5.0), (-5.0, 5.0)]
+        .map(|(x, y)| c + DVec3::new(x, y, 0.0));
+    let pts = [base[0], base[1], base[2], base[3], apex];
+    convex(
+        &pts,
+        &[
+            &[0, 1, 2, 3],
+            &[0, 1, 4],
+            &[1, 2, 4],
+            &[2, 3, 4],
+            &[3, 0, 4],
+        ],
+    )
+}
+
+/// Konvexer Körper aus Ecken und Flächen (Indexlisten); jede Fläche wird nach außen gedreht.
+fn convex(p: &[DVec3], faces: &[&[usize]]) -> Solid {
+    let mut s = Solid::new();
+    let vs: Vec<Id<Vertex>> = p.iter().map(|&q| s.add_vertex(q)).collect();
+    let centre = p.iter().copied().sum::<DVec3>() / p.len() as f64;
+    let mut edges: HashMap<(usize, usize), Id<Edge>> = HashMap::new();
+    for f in faces {
+        let mut idx: Vec<usize> = f.to_vec();
+        let n = (p[idx[1]] - p[idx[0]]).cross(p[idx[2]] - p[idx[0]]);
+        if n.dot(p[idx[0]] - centre) < 0.0 {
+            idx.reverse();
+        }
+        let n = (p[idx[1]] - p[idx[0]]).cross(p[idx[2]] - p[idx[0]]);
+        let mut hes = Vec::new();
+        for k in 0..idx.len() {
+            let (a, b) = (idx[k], idx[(k + 1) % idx.len()]);
+            let key = (a.min(b), a.max(b));
+            let e = *edges.entry(key).or_insert_with(|| {
+                let len = p[key.0].distance(p[key.1]);
+                s.add_edge(
+                    Curve::Line {
+                        origin: p[key.0],
+                        dir: (p[key.1] - p[key.0]) / len,
+                    },
+                    0.0,
+                    len,
+                    vs[key.0],
+                    vs[key.1],
+                )
+            });
+            hes.push(HalfEdge {
+                edge: e,
+                forward: a < b,
+            });
+        }
+        s.add_face(Face {
+            surface: Surface::Plane {
+                frame: Frame::from_origin_normal(p[idx[0]], n),
+            },
+            same_sense: true,
+            outer: Loop { half_edges: hes },
+            inner: vec![],
+            patch: None,
+            tag: None,
+        });
+    }
+    s.seal();
+    s
+}
+
+/// Liegt die ebene Fläche `f` in der Ebene durch `p` mit Normale ±`n`?
+fn on_plane(f: &Face, p: DVec3, n: DVec3) -> bool {
+    match &f.surface {
+        Surface::Plane { frame } => {
+            frame.z.cross(n).length() < 1e-9 && (p - frame.origin).dot(frame.z).abs() < 1e-9
+        }
+        _ => false,
+    }
+}
+
+/// Inhalt einer ebenen Fläche mit geraden Kanten (Außenschleife minus Löcher).
+fn planar_area(s: &Solid, fid: Id<Face>) -> f64 {
+    let f = &s.faces[fid];
+    let Surface::Plane { frame } = &f.surface else {
+        panic!("keine Ebene")
+    };
+    let n = if f.same_sense { frame.z } else { -frame.z };
+    std::iter::once(&f.outer)
+        .chain(&f.inner)
+        .map(|lp| {
+            let pts: Vec<DVec3> = lp
+                .half_edges
+                .iter()
+                .map(|h| {
+                    let e = &s.edges[h.edge];
+                    s.vertices[if h.forward { e.start } else { e.end }].point
+                })
+                .collect();
+            (0..pts.len())
+                .map(|i| pts[i].cross(pts[(i + 1) % pts.len()]))
+                .sum::<DVec3>()
+                .dot(n)
+                / 2.0
+        })
+        .sum()
+}
+
+/// Fusion (gemessen): Würfel 10 und umgedrehte Pyramide, deren Spitze die Mitte der Deckfläche
+/// berührt, verbunden: 1 Körper, 1 Schale, 11 Flächen, 21 Kanten, 13 Ecken; die Deckfläche
+/// bleibt 100 mm² groß und hat zwei Schleifen, die innere ist eine Eckenschleife.
+#[test]
+fn union_pyramid_apex_on_top_face_gets_a_vertex_loop() {
+    let pyr = inverted_pyramid(DVec3::new(5.0, 5.0, 10.0), 20.0);
+    let s = union_one_shell(&cube(10.0), &pyr, 1000.0 + 1000.0 / 3.0);
+    let r = validate(&s).unwrap();
+    assert_eq!((r.faces, r.edges, r.vertices), (11, 21, 13));
+    assert_eq!((r.nonmanifold_vertices, r.genus), (1, 0));
+    let (fid, top) = s
+        .faces
+        .iter()
+        .find(|(_, f)| on_plane(f, DVec3::new(5.0, 5.0, 10.0), DVec3::Z))
+        .unwrap();
+    assert_eq!((top.outer.half_edges.len(), top.inner.len()), (4, 1));
+    assert!(s.is_vertex_loop(&top.inner[0]));
+    assert!((planar_area(&s, fid) - 100.0).abs() < 1e-9);
+    // Folge-Boolean mit einem fernen Würfel: Die Eckenschleife bleibt erhalten.
+    let far = moved(&cube(10.0), DVec3::new(50.0, 0.0, 0.0));
+    let t = k().boolean(&s, &far, BoolOp::Union).unwrap();
+    let r = validate(&t).unwrap();
+    assert_eq!((r.faces, r.edges, r.vertices), (17, 33, 21));
+    assert_eq!(t.shells.len(), 2);
+}
+
+/// Platte mit Durchgangsloch (Quader oder Zylinder); die Spitze berührt die Deckfläche weit weg
+/// vom Loch oder knapp daneben: immer eine Schale (Review I1).
+#[test]
+fn apex_on_a_plate_with_a_through_hole_is_one_shell() {
+    let plate = k().make_box(DVec3::new(30.0, 30.0, 10.0)).unwrap();
+    let square = moved(
+        &k().make_box(DVec3::new(6.0, 6.0, 20.0)).unwrap(),
+        DVec3::new(12.0, 12.0, -5.0),
+    );
+    let round = moved(
+        &k().make_cylinder(3.0, 20.0).unwrap(),
+        DVec3::new(15.0, 15.0, -5.0),
+    );
+    for hole in [square, round] {
+        let holed = k().boolean(&plate, &hole, BoolOp::Difference).unwrap();
+        for apex in [DVec3::new(3.0, 4.0, 10.0), DVec3::new(15.0, 19.0, 10.0)] {
+            let s = k()
+                .boolean(&holed, &inverted_pyramid(apex, 20.0), BoolOp::Union)
+                .unwrap_or_else(|e| panic!("{apex}: {e:?}"));
+            validate(&s).unwrap();
+            assert_eq!(s.shells.len(), 1, "{apex}");
+            assert_eq!(validate(&s).unwrap().nonmanifold_vertices, 1, "{apex}");
+        }
+    }
+}
+
+/// Ein Eckenschleifen-Kante darf nur als einzige Kante einer inneren Schleife vorkommen.
+#[test]
+fn a_vertex_loop_as_outer_loop_is_an_error() {
+    let mut s = Solid::new();
+    let v = s.add_vertex(DVec3::ZERO);
+    let e = s.add_edge(
+        Curve::Line {
+            origin: DVec3::ZERO,
+            dir: DVec3::X,
+        },
+        0.0,
+        0.0,
+        v,
+        v,
+    );
+    s.add_face(Face {
+        surface: Surface::Plane {
+            frame: Frame::WORLD,
+        },
+        same_sense: true,
+        outer: Loop {
+            half_edges: vec![HalfEdge {
+                edge: e,
+                forward: true,
+            }],
+        },
+        inner: vec![],
+        patch: None,
+        tag: None,
+    });
+    s.seal();
+    assert!(validate(&s).is_err());
 }
 
 /// Abziehen eines nur berührenden Körpers lässt einen gültigen Würfel mit vollem Volumen; die
@@ -719,18 +942,19 @@ fn subtracting_a_touching_body_keeps_the_cube() {
         corner_first(DVec3::new(10.0, 5.0, 5.0)),
         diamond(10.0, 5.0, 0.0),
         moved(&cube(10.0), DVec3::new(10.0, 10.0, 5.0)),
+        moved(&cube(10.0), DVec3::new(10.0, 3.0, 2.0)),
     ] {
+        // Wie Fusion (Abziehen mit nur berührendem Werkzeug ändert nichts): der Würfel bleibt.
         let s = k().boolean(&a, &b, BoolOp::Difference).unwrap();
-        validate(&s).unwrap();
+        let r = validate(&s).unwrap();
+        assert_eq!((r.faces, r.edges, r.vertices), (6, 12, 8));
         assert_eq!(s.shells.len(), 1);
         assert!((volume(&s) - 1000.0).abs() < 1e-6);
     }
+    // Kante strikt im Inneren einer Fläche: auch hier keine Teilung.
     let s = k()
-        .boolean(
-            &a,
-            &corner_first(DVec3::new(10.0, 5.0, 5.0)),
-            BoolOp::Difference,
-        )
+        .boolean(&cube(30.0), &diamond(30.0, 15.0, 10.0), BoolOp::Difference)
         .unwrap();
-    assert_eq!(s.faces.len(), 6);
+    let r = validate(&s).unwrap();
+    assert_eq!((r.faces, r.edges, r.vertices), (6, 12, 8));
 }

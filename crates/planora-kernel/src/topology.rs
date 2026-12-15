@@ -17,6 +17,14 @@ pub struct Edge {
     pub end: Id<Vertex>,
 }
 
+impl Edge {
+    /// Kante der Länge 0 an einer Ecke (`start == end`, `t0 == t1`): die einzige Kante einer
+    /// Eckenschleife ([`Solid::is_vertex_loop`]).
+    pub fn is_point(&self) -> bool {
+        self.start == self.end && self.t0 == self.t1
+    }
+}
+
 /// Durchlaufrichtung einer Kante innerhalb einer Schleife.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HalfEdge {
@@ -232,6 +240,13 @@ impl Solid {
     pub fn half_edge_end(&self, he: HalfEdge) -> Id<Vertex> {
         let e = &self.edges[he.edge];
         if he.forward { e.end } else { e.start }
+    }
+
+    /// Eckenschleife: eine innere Schleife aus genau einer Kante der Länge 0 ([`Edge::is_point`]).
+    /// So berührt eine Ecke eines anderen Bereichs das Innere einer Fläche (wie in Fusion: die
+    /// Fläche bleibt ganz). Sie trägt nichts zu Inhalt, Netz oder Rand der Fläche bei.
+    pub fn is_vertex_loop(&self, lp: &Loop) -> bool {
+        matches!(lp.half_edges.as_slice(), [he] if self.edges.get(he.edge).is_some_and(Edge::is_point))
     }
 
     /// Die Halbkante einer Benutzung.

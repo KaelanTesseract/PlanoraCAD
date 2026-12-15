@@ -220,6 +220,9 @@ fn run(
     let mut pieces: Vec<Piece> = Vec::new();
     // Liegt irgendein Flächenstück im Inneren des anderen Körpers, überlappen sich die Körper.
     let mut interiors_overlap = false;
+    // Gemeinsames Volumen: ein Stück im Inneren des anderen oder auf einer gleich gerichteten
+    // Fläche (die Körper liegen dort auf derselben Seite). Fehlt beides, berühren sie sich nur.
+    let mut shared_volume = false;
     for (side, solid, works, other, other_box, other_pre) in [
         (Side::A, a, &work_a, &faces_b, box_b, &pre_b),
         (Side::B, b, &work_b, &faces_a, box_a, &pre_a),
@@ -240,7 +243,13 @@ fn run(
                 groups: &groups,
                 tol,
             };
-            classify_side_parallel(handle, &side_ctx, &mut pieces, &mut interiors_overlap)?;
+            classify_side_parallel(
+                handle,
+                &side_ctx,
+                &mut pieces,
+                &mut interiors_overlap,
+                &mut shared_volume,
+            )?;
             continue;
         }
         let mut shared: Vec<Option<Class>> = vec![None; works.len()];
@@ -266,11 +275,17 @@ fn run(
                     c
                 };
                 interiors_overlap |= class == Class::Inside;
+                shared_volume |= matches!(class, Class::Inside | Class::OnSame);
                 if let Some(p) = select_piece(op, side, class, &w.geom, region) {
                     pieces.push(p);
                 }
             }
         }
+    }
+    // Wie Fusion: Ein Werkzeug, das den Körper nur berührt (kein gemeinsames Inneres), zieht
+    // nichts ab; der Körper bleibt unverändert (ohne Teilungen an der Berührstelle).
+    if op == BoolOp::Difference && !shared_volume {
+        return Ok(a.clone());
     }
     if pieces.is_empty() {
         return Err(BooleanError::EmptyResult);
@@ -320,7 +335,7 @@ type SplitDone = Result<(Vec<Region>, Option<(usize, BooleanError)>), BooleanErr
 ///    das erste nicht ferne Stück (seriell übernehmen alle späteren dessen Lage).
 /// 3. Diese Stücke parallel einordnen.
 /// 4. Seriell in Reihenfolge (Fläche, Stück) zusammenführen: Meldungen in dieser Reihenfolge
-///    (die erste gewinnt, wie seriell), Weitergabe, `interiors_overlap`, Auswahl der Stücke.
+///    (die erste gewinnt, wie seriell), Weitergabe, `interiors_overlap` und `shared_volume`, Auswahl der Stücke.
 ///
 /// Prüfstellen und NURBS-Auswertungen zählen ohne Meldung genau wie seriell (`par_map`).
 fn classify_side_parallel(
@@ -328,6 +343,7 @@ fn classify_side_parallel(
     c: &SideCtx<'_>,
     pieces: &mut Vec<Piece>,
     interiors_overlap: &mut bool,
+    shared_volume: &mut bool,
 ) -> Result<(), BooleanError> {
     let tol = c.tol;
     let faces: Vec<usize> = (0..c.works.len()).collect();
@@ -407,6 +423,7 @@ fn classify_side_parallel(
                 shared[g].expect("the first piece of the group came earlier")
             };
             *interiors_overlap |= class == Class::Inside;
+            *shared_volume |= matches!(class, Class::Inside | Class::OnSame);
             if let Some(p) = select_piece(c.op, c.side, class, &w.geom, region) {
                 pieces.push(p);
             }
@@ -561,7 +578,7 @@ mod tests {
             let parallel = with_lang(&lang, || {
                 let handle = &budget::ScopeHandle::detached();
                 let (mut pieces, mut overlap) = (Vec::new(), false);
-                classify_side_parallel(handle, &ctx, &mut pieces, &mut overlap)
+                classify_side_parallel(handle, &ctx, &mut pieces, &mut overlap, &mut false)
                     .unwrap_err()
                     .to_string()
             });

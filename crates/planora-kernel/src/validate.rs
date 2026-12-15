@@ -240,8 +240,13 @@ fn shell_genus(
             .chain(face.inner.iter())
             .enumerate()
         {
+            // Eckenschleife: Ecke und Ring zählen, die Kante wird beim Aufschneiden zum Punkt
+            // (keine Kante, keine Verbindung zu anderen Flächen über Kanten).
+            let point = solid.is_vertex_loop(lp);
             for (hi, he) in lp.half_edges.iter().enumerate() {
-                uses.entry(he.edge).or_default().push((fid, li, hi));
+                if !point {
+                    uses.entry(he.edge).or_default().push((fid, li, hi));
+                }
                 let e = &solid.edges[he.edge];
                 for v in [e.start, e.end] {
                     let j = *first_at.entry(v).or_insert(i);
@@ -308,6 +313,8 @@ pub fn validate_with(solid: &Solid, tol: &Tolerance) -> Result<ValidationReport,
     let n_edges = solid.edges.len();
     let mut forward = vec![0usize; n_edges];
     let mut backward = vec![0usize; n_edges];
+    // Benutzungen als Eckenschleife (siehe `Solid::is_vertex_loop`).
+    let mut as_vertex_loop = vec![0usize; n_edges];
     let mut inner_loops = 0;
 
     for (fid, face) in solid.faces.iter() {
@@ -315,9 +322,20 @@ pub fn validate_with(solid: &Solid, tol: &Tolerance) -> Result<ValidationReport,
             return Err(ValidationError::MissingPatch(fid.index()));
         }
         inner_loops += face.inner.len();
-        for lp in std::iter::once(&face.outer).chain(face.inner.iter()) {
+        for (li, lp) in std::iter::once(&face.outer)
+            .chain(face.inner.iter())
+            .enumerate()
+        {
             if lp.half_edges.is_empty() {
                 return Err(ValidationError::EmptyLoop(fid.index()));
+            }
+            // Eine Eckenschleife umschließt nichts: als äußere Schleife bliebe keine Fläche.
+            if solid.is_vertex_loop(lp) {
+                if li == 0 {
+                    return Err(ValidationError::EmptyLoop(fid.index()));
+                }
+                as_vertex_loop[lp.half_edges[0].edge.index()] += 1;
+                continue;
             }
             for (i, he) in lp.half_edges.iter().enumerate() {
                 if he.forward {
@@ -338,6 +356,13 @@ pub fn validate_with(solid: &Solid, tol: &Tolerance) -> Result<ValidationReport,
     // k Materialkeile berühren.
     for e in 0..n_edges {
         let total = forward[e] + backward[e];
+        // Die Kante einer Eckenschleife gehört genau dieser einen Schleife.
+        if as_vertex_loop[e] > 0 {
+            if as_vertex_loop[e] != 1 || total != 0 {
+                return Err(ValidationError::EdgeUseCount(e, total + as_vertex_loop[e]));
+            }
+            continue;
+        }
         if total < 2 || !total.is_multiple_of(2) {
             return Err(ValidationError::EdgeUseCount(e, total));
         }

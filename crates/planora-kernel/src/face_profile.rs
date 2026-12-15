@@ -36,7 +36,8 @@ pub fn planar_face_profile(
         z,
     };
     let mut loops = Vec::new();
-    for lp in std::iter::once(&f.outer).chain(f.inner.iter()) {
+    // Eckenschleifen (Kante der Länge 0) begrenzen nichts.
+    for lp in std::iter::once(&f.outer).chain(f.inner.iter().filter(|l| !s.is_vertex_loop(l))) {
         loops.push(loop_to_profile(s, lp, &frame, tol)?);
     }
     let big = loops

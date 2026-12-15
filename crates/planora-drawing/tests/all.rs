@@ -102,6 +102,8 @@ mod stage8_merge_series;
 mod stage9_sheet;
 #[path = "units.rs"]
 mod units;
+#[path = "vertex_loop.rs"]
+mod vertex_loop;
 // --- END Testliste ---
 
 /// Schlägt fehl, wenn eine Datei in `tests/` nicht in der Liste oben steht (sie liefe sonst

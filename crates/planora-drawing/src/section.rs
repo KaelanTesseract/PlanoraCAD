@@ -363,7 +363,7 @@ pub fn section_regions(cut: &Solid, body: usize) -> Vec<SectionRegion> {
         .map(|fid| {
             let face = &cut.faces[fid];
             let loops = std::iter::once(&face.outer)
-                .chain(face.inner.iter())
+                .chain(face.inner.iter().filter(|l| !cut.is_vertex_loop(l)))
                 .map(|l| loop_strokes(cut, l, body))
                 .collect();
             SectionRegion { body, loops }
