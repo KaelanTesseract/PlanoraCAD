@@ -103,6 +103,7 @@ fn validation_errors() -> Vec<ValidationError> {
     vec![
         ValidationError::EdgeUseCount(1, 3),
         ValidationError::EdgeOrientation(2),
+        ValidationError::EdgeWedges(10),
         ValidationError::OpenLoop(3),
         ValidationError::EmptyLoop(4),
         ValidationError::MissingPatch(5),

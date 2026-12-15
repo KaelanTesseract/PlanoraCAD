@@ -67,6 +67,14 @@ pub fn split_lumps(s: &Solid, tol: &Tolerance) -> Vec<Solid> {
         .collect()
 }
 
+/// Ob die Flächen `faces` von `s` (eine Schale oder ein Bereich einer Schale nach
+/// [`shell_regions`](crate::topology::shell_regions)) einen Hohlraum umschließen, also ihre
+/// Normalen in den umschlossenen Raum zeigen. `None`, wenn kein Prüfpunkt eindeutig war.
+pub(crate) fn region_is_void(s: &Solid, faces: &[Id<Face>], tol: &Tolerance) -> Option<bool> {
+    let faces = faces.to_vec();
+    shell_is_void(&copy_shells(s, &[&faces]), tol)
+}
+
 /// Ob die einzelne Schale ein Hohlraum ist (Normalen zeigen in den umschlossenen Raum statt aus
 /// ihm heraus). `None`, wenn kein Prüfpunkt eindeutig war.
 fn shell_is_void(sub: &Solid, tol: &Tolerance) -> Option<bool> {

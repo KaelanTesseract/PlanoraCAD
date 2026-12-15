@@ -15,7 +15,8 @@ use crate::boolean::{
 };
 use crate::geometry::{Curve, Surface, UvRect};
 use crate::ids::Id;
-use crate::topology::{Face, FaceTag, Solid, Vertex};
+use crate::lumps::region_is_void;
+use crate::topology::{Face, FaceTag, Shell, Solid, Vertex, shell_regions};
 use crate::validate::validate_with;
 use planora_i18n::tr;
 use planora_math::{DVec3, PI, Tolerance};
@@ -977,13 +978,39 @@ pub fn cavity() -> String {
     tr!("kernel-blend-cavity")
 }
 
-/// Hat der Körper mehr als eine Schale mit Flächen (Hohlraum oder getrennte Teile)? Eine solche
-/// Schale berührt keine Fläche der Kante; ob sie im abgetragenen Bereich liegt oder die neue
-/// Fläche schneidet, prüfen weder `check_holes` noch `check_piercing` sicher. Deshalb vorerst
-/// immer abgelehnt (auch Hohlräume weit weg von der Kante). Keine Schalenliste gilt wie bei
-/// `validate` als eine Schale. `blend` prüft das schon vor der Geometrie (billig zuerst).
-pub(crate) fn has_cavity(solid: &Solid) -> bool {
-    solid.shells.iter().filter(|s| !s.faces.is_empty()).count() > 1
+/// Hat der Körper mehr als eine Schale mit Flächen (Hohlraum oder getrennte Teile), oder einen
+/// Hohlraum, der die Außenhaut nur an einer Kante oder Ecke berührt? Eine solche Schale berührt
+/// keine Fläche der Kante; ob sie im abgetragenen Bereich liegt oder die neue Fläche schneidet,
+/// prüfen weder `check_holes` noch `check_piercing` sicher. Deshalb vorerst immer abgelehnt (auch
+/// Hohlräume weit weg von der Kante). Keine Schalenliste gilt wie bei `validate` als eine Schale.
+/// `blend` prüft das schon vor der Geometrie (billig zuerst).
+///
+/// Ein Hohlraum an einer Klemmstelle liegt in derselben Schale wie die Außenhaut
+/// ([`connected_shells`](crate::topology::connected_shells)). Er ist dann ein eigener Bereich der
+/// Schale ([`shell_regions`]), dessen Normalen in den umschlossenen Raum zeigen
+/// ([`region_is_void`]). Zwei Würfel Kante an Kante sind keiner.
+pub fn has_cavity(solid: &Solid) -> bool {
+    let shells: Vec<&Shell> = solid
+        .shells
+        .iter()
+        .filter(|s| !s.faces.is_empty())
+        .collect();
+    if shells.len() > 1 {
+        return true;
+    }
+    let faces: Vec<Id<Face>> = match shells.first() {
+        Some(sh) => sh.faces.clone(),
+        None => solid.faces.iter().map(|(id, _)| id).collect(),
+    };
+    let regions = shell_regions(solid, &faces);
+    if regions.len() < 2 {
+        return false;
+    }
+    let tol = Tolerance::default();
+    // Ohne eindeutige Lage vorsichtig: als Hohlraum ablehnen.
+    regions
+        .iter()
+        .any(|r| region_is_void(solid, r, &tol).unwrap_or(true))
 }
 
 /// Baut den neuen Körper: alle Flächen mit ersetzten und gekürzten Kanten, Abschlusskurven in den

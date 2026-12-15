@@ -444,6 +444,69 @@ pub fn edge_wedges(s: &Solid, eid: Id<Edge>, uses: &[EdgeUse]) -> Option<Vec<[us
     Some(pairs)
 }
 
+/// Paarung der Benutzungen einer Kante beim gedanklichen Aufschneiden: bei zwei Benutzungen
+/// diese beiden, bei mehr die Materialkeile aus [`edge_wedges`]. Jedes Paar läuft die Kante
+/// einmal vorwärts und einmal rückwärts. `None`, wenn es keine solche Paarung gibt.
+pub fn edge_pairs(s: &Solid, eid: Id<Edge>, uses: &[EdgeUse]) -> Option<Vec<[usize; 2]>> {
+    let pairs = if uses.len() == 2 {
+        vec![[0, 1]]
+    } else {
+        edge_wedges(s, eid, uses)?
+    };
+    let opposite =
+        |[a, b]: &[usize; 2]| s.half_edge_at(uses[*a]).forward != s.half_edge_at(uses[*b]).forward;
+    pairs.iter().all(opposite).then_some(pairs)
+}
+
+/// Die Bereiche einer Schale nach gedanklichem Aufschneiden an Klemmkanten und -ecken: Flächen,
+/// die über gepaarte Benutzungen ([`edge_pairs`]) zusammenhängen. Lässt sich eine Kante nicht
+/// paaren, hängen alle ihre Flächen zusammen. Flächen je Bereich in der Reihenfolge von `faces`,
+/// Bereiche nach ihrer ersten Fläche.
+pub fn shell_regions(s: &Solid, faces: &[Id<Face>]) -> Vec<Vec<Id<Face>>> {
+    let pos: std::collections::HashMap<Id<Face>, usize> =
+        faces.iter().enumerate().map(|(i, f)| (*f, i)).collect();
+    let mut uses: std::collections::BTreeMap<Id<Edge>, Vec<EdgeUse>> = Default::default();
+    for &fid in faces {
+        let face = &s.faces[fid];
+        for (li, lp) in std::iter::once(&face.outer)
+            .chain(face.inner.iter())
+            .enumerate()
+        {
+            for (hi, he) in lp.half_edges.iter().enumerate() {
+                uses.entry(he.edge).or_default().push((fid, li, hi));
+            }
+        }
+    }
+    let mut uf = UnionFind::new(faces.len());
+    for (&eid, us) in &uses {
+        match edge_pairs(s, eid, us) {
+            Some(pairs) => {
+                for [a, b] in pairs {
+                    uf.union(pos[&us[a].0], pos[&us[b].0]);
+                }
+            }
+            None => {
+                for u in us {
+                    uf.union(pos[&u.0], pos[&us[0].0]);
+                }
+            }
+        }
+    }
+    let mut regions: Vec<Vec<Id<Face>>> = Vec::new();
+    let mut region_of_root: Vec<Option<usize>> = vec![None; faces.len()];
+    for (i, &fid) in faces.iter().enumerate() {
+        let root = uf.find(i);
+        match region_of_root[root] {
+            Some(k) => regions[k].push(fid),
+            None => {
+                region_of_root[root] = Some(regions.len());
+                regions.push(vec![fid]);
+            }
+        }
+    }
+    regions
+}
+
 /// Die Flächenwinkel eines Körpers: je Schleife und Stelle `i` der Winkel an der Ecke zwischen
 /// Halbkante `i` und `i + 1`. Fortlaufend nummeriert.
 pub(crate) struct Corners {

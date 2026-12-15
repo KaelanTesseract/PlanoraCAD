@@ -1103,6 +1103,7 @@ fn invalid(solid: &Solid, e: &ValidationError) -> Skip {
         }
         V::EdgeUseCount(k, n) => tr!("step-r-edge-n-faces", place = edge_place(solid, k), n = n),
         V::EdgeOrientation(k) => tr!("step-r-edge-same-direction", place = edge_place(solid, k)),
+        V::EdgeWedges(k) => tr!("step-r-edge-wedges", place = edge_place(solid, k)),
         V::OpenLoop(f) => tr!("step-r-rim-open", face = face_name(solid, f)),
         V::EmptyLoop(f) => tr!("step-r-rim-empty", face = face_name(solid, f)),
         V::MissingPatch(f) => tr!("step-r-face-no-range", face = face_name(solid, f)),

@@ -166,11 +166,15 @@ fn odd_edge_use_is_still_an_error() {
         .find(|&&f| s.faces[f].tag.as_ref().unwrap().origin == 2)
         .unwrap();
     let open = without_face(&s, skip);
-    assert!(
-        matches!(validate(&open), Err(ValidationError::EdgeUseCount(_, n)) if n % 2 == 1),
-        "{:?}",
-        validate(&open)
-    );
+    assert_eq!(faces_using(&open, e).len(), 3);
+    // Gemeldet wird eine wirklich ungerade benutzte Kante mit ihrer echten Zahl.
+    match validate(&open) {
+        Err(ValidationError::EdgeUseCount(k, n)) => {
+            assert_eq!(n % 2, 1);
+            assert_eq!(faces_using(&open, Id::from_index(k)).len(), n);
+        }
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]
@@ -299,4 +303,207 @@ fn three_pinch_edges_meeting_in_a_corner_validate() {
     assert_eq!((r.faces, r.edges, r.vertices), (18, 33, 19));
     assert_eq!((r.nonmanifold_edges, r.nonmanifold_vertices), (3, 0));
     assert_eq!(r.genus, 0);
+}
+
+/// Ebenes Vieleck als Solid ohne Schale: eine Kante je Seite, die Fläche mit der Normale nach
+/// der Rechte-Hand-Regel und, mit `both`, dazu die Rückseite (ein Blatt ohne Dicke).
+fn polygon(pts: &[DVec3], both: bool) -> Solid {
+    let mut s = Solid::new();
+    let vs: Vec<Id<Vertex>> = pts.iter().map(|&p| s.add_vertex(p)).collect();
+    let n = pts.len();
+    let mut hes = Vec::new();
+    for i in 0..n {
+        let (a, b) = (pts[i], pts[(i + 1) % n]);
+        let len = a.distance(b);
+        let e = s.add_edge(
+            Curve::Line {
+                origin: a,
+                dir: (b - a) / len,
+            },
+            0.0,
+            len,
+            vs[i],
+            vs[(i + 1) % n],
+        );
+        hes.push(HalfEdge {
+            edge: e,
+            forward: true,
+        });
+    }
+    let normal = (pts[1] - pts[0]).cross(pts[2] - pts[0]).normalize();
+    let lp = Loop { half_edges: hes };
+    let face = |normal: DVec3, outer: Loop| Face {
+        surface: Surface::Plane {
+            frame: Frame::from_origin_normal(pts[0], normal),
+        },
+        same_sense: true,
+        outer,
+        inner: vec![],
+        patch: None,
+        tag: None,
+    };
+    s.add_face(face(normal, lp.clone()));
+    if both {
+        s.add_face(face(-normal, lp.reversed()));
+    }
+    s
+}
+
+/// Tetraeder mit nach außen zeigenden Normalen.
+fn tetra(p: [DVec3; 4]) -> Solid {
+    let mut s = Solid::new();
+    let vs: Vec<Id<Vertex>> = p.iter().map(|&q| s.add_vertex(q)).collect();
+    let mut edges: HashMap<(usize, usize), Id<Edge>> = HashMap::new();
+    for i in 0..4 {
+        for j in i + 1..4 {
+            let len = p[i].distance(p[j]);
+            let e = s.add_edge(
+                Curve::Line {
+                    origin: p[i],
+                    dir: (p[j] - p[i]) / len,
+                },
+                0.0,
+                len,
+                vs[i],
+                vs[j],
+            );
+            edges.insert((i, j), e);
+        }
+    }
+    let he = |a: usize, b: usize| HalfEdge {
+        edge: edges[&(a.min(b), a.max(b))],
+        forward: a < b,
+    };
+    for (i, j, k, l) in [(0, 1, 2, 3), (0, 1, 3, 2), (0, 2, 3, 1), (1, 2, 3, 0)] {
+        let (mut a, mut b, c) = (i, j, k);
+        let mut n = (p[b] - p[a]).cross(p[c] - p[a]);
+        if n.dot(p[l] - p[a]) > 0.0 {
+            std::mem::swap(&mut a, &mut b);
+            n = -n;
+        }
+        s.add_face(Face {
+            surface: Surface::Plane {
+                frame: Frame::from_origin_normal(p[a], n),
+            },
+            same_sense: true,
+            outer: Loop {
+                half_edges: vec![he(a, b), he(b, c), he(c, a)],
+            },
+            inner: vec![],
+            patch: None,
+            tag: None,
+        });
+    }
+    s.seal();
+    s
+}
+
+fn assert_wedge_error(s: &Solid) {
+    assert!(
+        matches!(validate(s), Err(ValidationError::EdgeWedges(_))),
+        "{:?}",
+        validate(s).map(|r| r.nonmanifold_edges)
+    );
+}
+
+#[test]
+fn face_to_face_cubes_keeping_both_inner_faces_are_an_error() {
+    let b = moved(&cube(10.0), DVec3::new(10.0, 0.0, 0.0));
+    assert_wedge_error(&glue(&[cube(10.0), b.clone()]));
+    assert_wedge_error(&glue(&[b, cube(10.0)]));
+}
+
+#[test]
+fn cube_with_inside_out_copy_is_an_error() {
+    assert_wedge_error(&glue(&[cube(10.0), cube(10.0).turned_inside_out()]));
+}
+
+#[test]
+fn cube_with_identical_copy_is_an_error() {
+    assert_wedge_error(&glue(&[cube(10.0), cube(10.0)]));
+}
+
+/// Ein Blatt ohne Dicke (beide Seiten) hängt an einer Würfelkante.
+#[test]
+fn fin_on_an_edge_is_an_error() {
+    let fin = polygon(
+        &[
+            DVec3::new(10.0, 0.0, 0.0),
+            DVec3::new(20.0, 0.0, 0.0),
+            DVec3::new(20.0, 0.0, 10.0),
+            DVec3::new(10.0, 0.0, 10.0),
+        ],
+        true,
+    );
+    let s = glue(&[cube(10.0), fin]);
+    assert_eq!(nonmanifold_edges(&s).len(), 1);
+    assert_wedge_error(&s);
+}
+
+/// Zweiter Würfel um 45° um die gemeinsame Kante gedreht: die Keile überlappen sich.
+#[test]
+fn overlapping_wedges_are_an_error() {
+    let axis = DVec3::new(10.0, 10.0, 0.0);
+    let turn = DMat4::from_translation(axis)
+        * DMat4::from_rotation_z(std::f64::consts::FRAC_PI_4)
+        * DMat4::from_translation(-axis);
+    let b = k().transform(&cube(10.0), &turn).unwrap();
+    let s = glue(&[cube(10.0), b]);
+    assert_eq!(nonmanifold_edges(&s).len(), 1);
+    assert_wedge_error(&s);
+}
+
+/// Hohlraum (Tetraeder), der die Außenhaut nur in der Würfelecke (0, 0, 0) berührt.
+fn cube_with_corner_touching_cavity() -> Solid {
+    let cavity = tetra([
+        DVec3::ZERO,
+        DVec3::new(10.0, 10.0, 4.0),
+        DVec3::new(4.0, 10.0, 10.0),
+        DVec3::new(10.0, 4.0, 10.0),
+    ]);
+    glue(&[cube(30.0), cavity.turned_inside_out()])
+}
+
+#[test]
+fn cavity_touching_the_skin_at_a_corner_is_one_shell_with_the_right_volume() {
+    let s = cube_with_corner_touching_cavity();
+    assert_eq!(s.shells.len(), 1);
+    let r = validate(&s).unwrap();
+    assert_eq!((r.nonmanifold_edges, r.nonmanifold_vertices), (0, 1));
+    assert_eq!(r.genus, 0);
+    let vol = planora_measure::mass_properties(&s, 1e-9, &|| false)
+        .unwrap()
+        .volume;
+    assert!((vol - (27000.0 - 144.0)).abs() < 1e-6, "{vol}");
+}
+
+#[test]
+fn blend_still_rejects_a_cavity_touching_the_skin_at_a_corner() {
+    let s = cube_with_corner_touching_cavity();
+    // Eine Außenkante weit weg von der Berührung: oben, x = 30, y von 0 bis 30.
+    let e = s
+        .edges
+        .iter()
+        .find(|(_, e)| {
+            let (a, b) = (s.vertices[e.start].point, s.vertices[e.end].point);
+            a.x == 30.0 && b.x == 30.0 && a.z == 30.0 && b.z == 30.0
+        })
+        .map(|(id, _)| id)
+        .unwrap();
+    let req = BlendRequest {
+        edges: vec![BlendEdge {
+            edge: e,
+            first_face: None,
+        }],
+        kind: BlendKind::Fillet { radius: 1.0 },
+        tangent_chain: false,
+    };
+    match k().blend(&s, &req) {
+        Err(BlendError::Unsupported(m)) => assert_eq!(m, planora_kernel::blend::build::cavity()),
+        other => panic!("{:?}", other.map(|_| ())),
+    }
+    // Zwei Würfel Kante an Kante sind kein Hohlraum.
+    assert!(!planora_kernel::blend::build::has_cavity(
+        &edge_sharing_cubes()
+    ));
 }
