@@ -295,3 +295,90 @@ fn sphere_on_box_corner_with_tangent_section_circles() {
         }
     }
 }
+
+fn block(min: DVec3, size: DVec3) -> Solid {
+    moved(&k().make_box(size).unwrap(), min)
+}
+
+/// Quader 40 × 30 × 20 mit einem Zapfen 16 × 12 × 10 obendrauf (ein Körper).
+fn block_with_boss() -> Solid {
+    let base = block(
+        DVec3::new(-20.0, -15.0, -20.0),
+        DVec3::new(40.0, 30.0, 20.0),
+    );
+    let boss = block(DVec3::new(-8.0, -6.0, 0.0), DVec3::new(16.0, 12.0, 10.0));
+    k().boolean(&base, &boss, BoolOp::Union).unwrap()
+}
+
+#[test]
+fn cut_below_boss_with_same_footprint_leaves_two_lumps_touching_at_edges() {
+    // Handtest 2, H2 b: Ausschneiden mit der Grundfläche des Zapfens nach unten. Seitenflächen
+    // von Werkzeug und Zapfen sind deckungsgleich; der Zapfen hängt danach nur noch an seinen
+    // vier Bodenkanten. Früher: „Kante N wird 4-mal verwendet“.
+    let body = block_with_boss();
+    let tool = block(DVec3::new(-8.0, -6.0, -10.0), DVec3::new(16.0, 12.0, 10.0));
+    let r = k()
+        .boolean(&body, &tool, BoolOp::Difference)
+        .unwrap_or_else(|e| panic!("{e}"));
+    validate(&r).unwrap();
+    assert_eq!(r.shells.len(), 2);
+    let lumps = split_lumps(&r, &k().tolerance);
+    assert_eq!(lumps.len(), 2);
+    for l in &lumps {
+        validate(l).unwrap();
+    }
+    // Ein Stück ist der Zapfen (z 0 … 10), das andere der Quader mit Tasche (z −20 … 0).
+    let z = |s: &Solid| {
+        s.vertices
+            .iter()
+            .map(|(_, v)| v.point.z)
+            .fold((f64::MAX, f64::MIN), |(a, b), z| (a.min(z), b.max(z)))
+    };
+    let mut ranges: Vec<(f64, f64)> = lumps.iter().map(z).collect();
+    ranges.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert_eq!(ranges, vec![(-20.0, 0.0), (0.0, 10.0)]);
+}
+
+#[test]
+fn union_overlapping_one_lump_and_edge_touching_another_is_valid() {
+    // H2 a im Kleinen: Das Werkzeug überlappt einen Körperteil und berührt einen zweiten nur an
+    // einer Kante. Das Ergebnis besteht aus zwei Stücken, die sich an der Kante berühren.
+    let two = k()
+        .boolean(
+            &block(DVec3::splat(-5.0), DVec3::splat(10.0)),
+            &block(DVec3::new(10.0, 10.0, 0.0), DVec3::splat(10.0)),
+            BoolOp::Union,
+        )
+        .unwrap();
+    assert_eq!(two.shells.len(), 2);
+    let tool = cube(10.0);
+    let r = k()
+        .boolean(&tool, &two, BoolOp::Union)
+        .unwrap_or_else(|e| panic!("{e}"));
+    validate(&r).unwrap();
+    assert_eq!(r.shells.len(), 2);
+    let r = k()
+        .boolean(&two, &tool, BoolOp::Union)
+        .unwrap_or_else(|e| panic!("{e}"));
+    validate(&r).unwrap();
+    assert_eq!(r.shells.len(), 2);
+}
+
+#[test]
+fn body_touching_itself_at_an_edge_stays_an_error() {
+    // Offener Rest von H2: Hängt das Ergebnis als EIN Stück zusammen und berührt es sich selbst
+    // an einer Kante, bliebe eine nicht mannigfaltige Ecke. Das bleibt ein Fehler.
+    let u = |a: &Solid, b: &Solid| k().boolean(a, b, BoolOp::Union).unwrap();
+    let hook = u(
+        &u(
+            &block(DVec3::new(10.0, 10.0, 0.0), DVec3::splat(10.0)),
+            &block(DVec3::new(2.0, 20.0, 0.0), DVec3::new(18.0, 5.0, 10.0)),
+        ),
+        &block(DVec3::new(2.0, 8.0, 0.0), DVec3::new(6.0, 17.0, 10.0)),
+    );
+    assert_eq!(hook.shells.len(), 1);
+    assert!(matches!(
+        k().boolean(&cube(10.0), &hook, BoolOp::Union),
+        Err(BooleanError::ResultInvalid(_))
+    ));
+}

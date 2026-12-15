@@ -339,6 +339,174 @@ pub fn sew(pieces: Vec<Piece>, tol: &Tolerance) -> Result<Solid, BooleanError> {
     Ok(s.solid)
 }
 
+/// Eine Benutzung einer Kante: Fläche, Schleife (0 = außen, i + 1 = Loch i), Stelle darin.
+type EdgeUse = (Id<Face>, usize, usize);
+
+/// Trennt Stücke eines Ergebnisses, die sich nur an Kanten berühren (Handtest 2, H2).
+///
+/// Berühren sich zwei Stücke des Ergebnisses nur längs einer Kante (etwa ein Zapfen, unter dem
+/// mit seiner Grundfläche ausgeschnitten wurde), benutzen vier Flächen dieselbe Kante. Um die
+/// Kante herum liegen dann zwei Materialkeile; jeder wird von zwei der vier Flächen begrenzt.
+/// Je Keil entsteht eine eigene Kante (gleiche Geometrie und Ecken), danach werden die Schalen
+/// neu bestimmt.
+///
+/// Liefert `None`, wenn das nicht eindeutig geht: eine Kante mit anderer Benutzung als 2 oder
+/// 4, zwei Flächen in gleicher Richtung um die Kante, oder ein Keil-Paar, das danach nicht in
+/// verschiedenen Schalen liegt (ein Stück, das sich selbst an einer Kante berührt, bliebe eine
+/// nicht mannigfaltige Ecke; das bleibt ein Fehler).
+pub(super) fn split_edge_touching_lumps(solid: &Solid) -> Option<Solid> {
+    let mut uses: HashMap<Id<Edge>, Vec<EdgeUse>> = HashMap::new();
+    for (fid, face) in solid.faces.iter() {
+        for (li, lp) in std::iter::once(&face.outer)
+            .chain(face.inner.iter())
+            .enumerate()
+        {
+            for (hi, he) in lp.half_edges.iter().enumerate() {
+                uses.entry(he.edge).or_default().push((fid, li, hi));
+            }
+        }
+    }
+    let mut multi: Vec<(Id<Edge>, Vec<EdgeUse>)> =
+        uses.into_iter().filter(|(_, u)| u.len() != 2).collect();
+    if multi.is_empty() || multi.iter().any(|(_, u)| u.len() != 4) {
+        return None;
+    }
+    multi.sort_by_key(|(e, _)| e.index());
+    let mut out = solid.clone();
+    // Je geteilter Kante die beiden Flächen des abgetrennten Keils.
+    let mut moved: Vec<[Id<Face>; 2]> = Vec::new();
+    for (eid, us) in &multi {
+        let pairs = wedge_pairs(solid, *eid, us)?;
+        let e = &solid.edges[*eid];
+        let copy = out.add_edge(e.curve.clone(), e.t0, e.t1, e.start, e.end);
+        let [p, q] = pairs[1];
+        for &(fid, li, hi) in [us[p], us[q]].iter() {
+            let face = &mut out.faces[fid];
+            let lp = if li == 0 {
+                &mut face.outer
+            } else {
+                &mut face.inner[li - 1]
+            };
+            lp.half_edges[hi].edge = copy;
+        }
+        moved.push([us[p].0, us[q].0]);
+        // Der erste Keil behält die Kante; seine Flächen müssen in einer anderen Schale liegen.
+        let [a, b] = pairs[0];
+        moved.push([us[a].0, us[b].0]);
+    }
+    // Schalen neu: Zusammenhang über Kanten mit genau zwei Benutzungen.
+    let face_ids: Vec<Id<Face>> = out.faces.iter().map(|(id, _)| id).collect();
+    let index: HashMap<Id<Face>, usize> = face_ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| (*id, i))
+        .collect();
+    let mut by_edge: HashMap<Id<Edge>, Vec<usize>> = HashMap::new();
+    for (i, id) in face_ids.iter().enumerate() {
+        let face = &out.faces[*id];
+        for lp in std::iter::once(&face.outer).chain(face.inner.iter()) {
+            for he in &lp.half_edges {
+                by_edge.entry(he.edge).or_default().push(i);
+            }
+        }
+    }
+    let mut parent: Vec<usize> = (0..face_ids.len()).collect();
+    for faces in by_edge.values() {
+        if faces.len() != 2 {
+            return None;
+        }
+        let (ra, rb) = (find(&mut parent, faces[0]), find(&mut parent, faces[1]));
+        parent[ra] = rb;
+    }
+    // Die beiden Keile jeder geteilten Kante liegen in verschiedenen Schalen.
+    for pair in moved.chunks(2) {
+        let root = |parent: &mut Vec<usize>, f: Id<Face>| find(parent, index[&f]);
+        let (w0, w1) = (pair[0], pair[1]);
+        if root(&mut parent, w0[0]) != root(&mut parent, w0[1])
+            || root(&mut parent, w1[0]) != root(&mut parent, w1[1])
+            || root(&mut parent, w0[0]) == root(&mut parent, w1[0])
+        {
+            return None;
+        }
+    }
+    let mut groups: HashMap<usize, Vec<Id<Face>>> = HashMap::new();
+    for (i, id) in face_ids.iter().enumerate() {
+        groups.entry(find(&mut parent, i)).or_default().push(*id);
+    }
+    let mut shells: Vec<Vec<Id<Face>>> = groups.into_values().collect();
+    shells.sort_by_key(|faces| faces[0].index());
+    out.shells = shells.into_iter().map(|faces| Shell { faces }).collect();
+    Some(out)
+}
+
+/// Die zwei Materialkeile um die Kante `eid` mit ihren vier Benutzungen `us`: je Keil die
+/// Indizes (in `us`) der beiden begrenzenden Flächen. `None`, wenn das nicht eindeutig ist.
+fn wedge_pairs(solid: &Solid, eid: Id<Edge>, us: &[EdgeUse]) -> Option<[[usize; 2]; 2]> {
+    let e = &solid.edges[eid];
+    let tm = 0.5 * (e.t0 + e.t1);
+    let m = e.curve.point(tm);
+    // Richtung der Kante von `start` nach `end` (der Parameter darf fallen).
+    let t = (e.curve.tangent(tm) * (e.t1 - e.t0).signum()).try_normalize()?;
+    // Je Benutzung: Richtung in die Fläche hinein (senkrecht zur Kante) und Normale nach außen.
+    let mut dirs: Vec<(DVec3, DVec3)> = Vec::with_capacity(us.len());
+    for &(fid, li, hi) in us {
+        let face = &solid.faces[fid];
+        let lp = if li == 0 {
+            &face.outer
+        } else {
+            &face.inner[li - 1]
+        };
+        let he = lp.half_edges[hi];
+        let (u, v) = face.surface.project(m);
+        let mut n = face.surface.normal(u, v);
+        if !face.same_sense {
+            n = -n;
+        }
+        let h = if he.forward { t } else { -t };
+        // Schleifen laufen links herum um die Außennormale: Die Fläche liegt links der Halbkante.
+        let d = n.cross(h);
+        let d = (d - t * d.dot(t)).try_normalize()?;
+        dirs.push((d, n));
+    }
+    let e1 = dirs[0].0;
+    let e2 = t.cross(e1);
+    let angle = |d: DVec3| {
+        let a = d.dot(e2).atan2(d.dot(e1));
+        if a < 0.0 {
+            a + std::f64::consts::TAU
+        } else {
+            a
+        }
+    };
+    let mut order: Vec<(f64, usize)> = dirs.iter().map(|(d, _)| angle(*d)).zip(0..).collect();
+    order.sort_by(|a, b| a.0.total_cmp(&b.0));
+    const MIN_GAP: f64 = 1e-6;
+    for i in 0..order.len() {
+        let (a, b) = (order[i].0, order[(i + 1) % order.len()].0);
+        let gap = (b - a).rem_euclid(std::f64::consts::TAU);
+        if gap < MIN_GAP {
+            return None;
+        }
+    }
+    // Material liegt bei −n. Zeigt es in Drehrichtung (wachsender Winkel), begrenzt die Fläche
+    // den Keil zur nächsten Fläche in Drehrichtung; die hat ihr Material entgegen der Drehrichtung.
+    let forward_material = |k: usize| {
+        let (d, n) = dirs[k];
+        (-n).dot(t.cross(d)) > 0.0
+    };
+    let start = usize::from(!forward_material(order[0].1));
+    let mut pairs = [[0usize; 2]; 2];
+    for (w, pair) in pairs.iter_mut().enumerate() {
+        let a = order[(start + 2 * w) % 4].1;
+        let b = order[(start + 2 * w + 1) % 4].1;
+        if !forward_material(a) || forward_material(b) {
+            return None;
+        }
+        *pair = [a, b];
+    }
+    Some(pairs)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::compare::legacy_paths_for_tests;

@@ -856,3 +856,60 @@ fn slanted_start_with_taper_is_named_error() {
     );
     assert_error(&d, e, &tr!("extrude-start-slanted-limits"));
 }
+
+// ---------------------------------------------------------------------------------------------
+// Handtest 2, H2 b: Ausschneiden mit der Grundfläche eines Zapfens nach unten
+// ---------------------------------------------------------------------------------------------
+
+/// Quader 40 × 30 × 20 (Deckfläche z = 0), Zapfen 16 × 12 × 10 mit Verbinden darauf, dann
+/// dieselbe Skizze 10 nach unten ausgeschnitten. Seitenflächen von Werkzeug und Zapfen sind
+/// deckungsgleich; der Zapfen hängt danach nur an seinen Bodenkanten. Früher: „Kante N wird
+/// 4-mal verwendet“. Jetzt: zwei Körper, die sich an den Kanten berühren.
+#[test]
+fn cut_below_boss_with_same_footprint_is_valid() {
+    let mut d = Document::new();
+    d.add_feature(
+        "Quader 1",
+        FeatureKind::Box {
+            size: DVec3::new(40.0, 30.0, 20.0),
+            origin: DVec3::new(-20.0, -15.0, -20.0),
+        },
+    )
+    .unwrap();
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    sk.add_rectangle(DVec2::new(-8.0, -6.0), DVec2::new(8.0, 6.0))
+        .unwrap();
+    let s = add_sketch(&mut d, sk);
+    let op = |op| ExtrudeOptions {
+        op,
+        participants: Participants::Auto,
+        ..Default::default()
+    };
+    let boss = extrude(
+        &mut d,
+        "Zapfen",
+        s,
+        ProfileSel::Index(0),
+        10.0,
+        0.0,
+        Some(op(BodyOp::Join)),
+    );
+    assert_eq!(d.feature(boss).unwrap().status, FeatureStatus::Ok);
+    let cut = extrude(
+        &mut d,
+        "Tasche",
+        s,
+        ProfileSel::Index(0),
+        -10.0,
+        0.0,
+        Some(op(BodyOp::Cut)),
+    );
+    assert_eq!(d.feature(cut).unwrap().status, FeatureStatus::Ok);
+    let mut bodies: Vec<&Solid> = d.visible_bodies().into_iter().map(|v| v.solid).collect();
+    assert_eq!(bodies.len(), 2);
+    bodies.sort_by(|a, b| range(a, |p| p.z).0.total_cmp(&range(b, |p| p.z).0));
+    assert_z(bodies[0], -20.0, 0.0);
+    assert_volume(bodies[0], 40.0 * 30.0 * 20.0 - 16.0 * 12.0 * 10.0, 1e-3);
+    assert_z(bodies[1], 0.0, 10.0);
+    assert_volume(bodies[1], 16.0 * 12.0 * 10.0, 1e-3);
+}

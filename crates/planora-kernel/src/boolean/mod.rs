@@ -276,8 +276,18 @@ fn run(
         return Err(BooleanError::EmptyResult);
     }
     budget::check()?;
-    let solid = sew(pieces, tol)?;
-    validate_with(&solid, tol).map_err(|e| result_error(e, interiors_overlap))?;
+    let mut solid = sew(pieces, tol)?;
+    if let Err(e) = validate_with(&solid, tol) {
+        // Überlappen sich die Körper und berühren sich Stücke des Ergebnisses nur an Kanten
+        // (Handtest 2, H2), werden diese Stücke getrennt; sonst bleibt es beim Fehler.
+        let split = match e {
+            ValidationError::EdgeUseCount(_, 4) if interiors_overlap => {
+                sew::split_edge_touching_lumps(&solid).filter(|s| validate_with(s, tol).is_ok())
+            }
+            _ => None,
+        };
+        solid = split.ok_or_else(|| result_error(e, interiors_overlap))?;
+    }
     if freeform {
         check_freeform_result(&solid, tol)?;
     }
