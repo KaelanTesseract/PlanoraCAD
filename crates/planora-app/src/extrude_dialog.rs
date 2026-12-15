@@ -647,6 +647,7 @@ impl ExtrudeForm {
             *sel = picked.to_vec();
             self.profiles_changed = true;
         }
+        self.drop_resolved_mix();
     }
 
     /// Schaltet Skizzenprofil `i` einzeln um (wie ein Häkchen in der Liste).
@@ -654,6 +655,16 @@ impl ExtrudeForm {
         if let ProfileInput::Sketch(sel) = &mut self.profiles {
             profile_pick::toggle(sel, i);
             self.profiles_changed = true;
+        }
+        self.drop_resolved_mix();
+    }
+
+    /// Nimmt die Meldung „lassen sich nicht mischen“ weg, sobald keine Skizzenprofile mehr
+    /// gewählt sind: Dann wird nichts mehr gemischt (Handtest 2, H3).
+    fn drop_resolved_mix(&mut self) {
+        let mixing = matches!(&self.profiles, ProfileInput::Sketch(sel) if !sel.is_empty());
+        if !mixing && self.error == Some(crate::msg!("extrude-profile-mix")) {
+            self.error = None;
         }
     }
 
@@ -927,6 +938,7 @@ impl ExtrudeForm {
     /// Rechnet Vorschlag, berührte Körper und Lage zum Stand der Eingaben neu (nur nach einer
     /// Änderung der Eingaben oder des Modells).
     fn refresh(&mut self, state: &AppState) {
+        self.drop_resolved_mix();
         let scope = state.document.param_scope();
         for (i, s) in self.sides.iter().enumerate() {
             self.shown[i] = match s.extent {
@@ -1050,31 +1062,73 @@ impl ExtrudeForm {
         })
     }
 
-    /// Mitte der gewählten Profile: Flächenschwerpunkt der Skizzenprofile (Außenrand), bei
-    /// Flächen der Mittelwert ihrer Prüfpunkte; `None` ohne Wahl und bei Kurven.
+    /// Mitte der gewählten Profile, auf dem Profil wie in Fusion (Handtest A1, Handtest 2 H4):
+    /// bei Skizzenprofilen und Flächen der Flächenschwerpunkt, liegt er nicht auf dem Material
+    /// (Ring: im Loch), der nächste Punkt mitten im Material ([`region_point`]); bei Kurven die
+    /// Mitte des Zugs ([`chain_middle`]). `None` ohne Wahl.
     fn profile_center(&self, state: &AppState) -> Option<DVec3> {
         match &self.profiles {
             ProfileInput::Sketch(sel) => {
                 let sk = state.document.sketch_of(self.sketch)?;
                 let extracted = state.profile_cache.get(sk);
-                let (mut area, mut sum) = (0.0, DVec2::ZERO);
-                for p in sel.iter().filter_map(|&i| extracted.profiles.get(i)) {
-                    let (a, c) = loop_centroid(&p.outer.sample(64));
-                    area += a;
-                    sum += c * a;
-                }
-                if area.abs() < 1e-12 {
-                    return None;
-                }
-                let c = sum / area;
+                let regions: Vec<Region> = sel
+                    .iter()
+                    .filter_map(|&i| extracted.profiles.get(i))
+                    .map(|p| {
+                        (
+                            p.outer.sample(64),
+                            p.holes.iter().map(|h| h.sample(64)).collect(),
+                        )
+                    })
+                    .collect();
+                let c = region_point(&regions)?;
                 let f = sk.frame();
                 Some(f.origin + f.x * c.x + f.y * c.y)
             }
-            ProfileInput::Faces(refs) if !refs.is_empty() => {
-                Some(refs.iter().map(|r| r.hint).sum::<DVec3>() / refs.len() as f64)
+            ProfileInput::Faces(refs) if !refs.is_empty() => self
+                .faces_center(state, refs)
+                .or_else(|| Some(refs.iter().map(|r| r.hint).sum::<DVec3>() / refs.len() as f64)),
+            ProfileInput::Curves(v) if !v.is_empty() => {
+                let sk = state.document.sketch_of(self.sketch)?;
+                let lines: Vec<Vec<DVec2>> =
+                    v.iter().filter_map(|c| sk.curve_polyline(*c, 64)).collect();
+                let c = chain_middle(lines)?;
+                let f = sk.frame();
+                Some(f.origin + f.x * c.x + f.y * c.y)
             }
             _ => None,
         }
+    }
+
+    /// Mitte gewählter ebener Flächen (in der Ebene der ersten, [`region_point`]); `None`, wenn
+    /// sich eine Fläche nicht lösen lässt.
+    fn faces_center(&self, state: &AppState, refs: &[FaceRef]) -> Option<DVec3> {
+        let frame = self.frame?;
+        let tol = &state.kernel.tolerance;
+        let before;
+        let solids: Vec<&planora_kernel::Solid> = match self.editing() {
+            Some(id) => {
+                before = state.document.visible_bodies_before(id);
+                before.iter().map(|v| v.solid).collect()
+            }
+            None => crate::plane_dialog::solids(state),
+        };
+        let to_plane = |pf: &Frame, q: DVec2| {
+            let p = pf.origin + pf.x * q.x + pf.y * q.y - frame.origin;
+            DVec2::new(p.dot(frame.x), p.dot(frame.y))
+        };
+        let mut regions: Vec<Region> = Vec::with_capacity(refs.len());
+        for r in refs {
+            let found = planora_feature::resolve_face(&solids, r, tol).ok()?;
+            let (profile, pf) =
+                planora_kernel::planar_face_profile(solids[found.body], found.face, tol).ok()?;
+            let map = |l: &planora_kernel::ProfileLoop| {
+                l.sample(64).into_iter().map(|q| to_plane(&pf, q)).collect()
+            };
+            regions.push((map(&profile.outer), profile.holes.iter().map(map).collect()));
+        }
+        let c = region_point(&regions)?;
+        Some(frame.origin + frame.x * c.x + frame.y * c.y)
     }
 
     /// Meldet die Lage der Ziehgriffe an die Ansicht (jedes Bild, nach Neuberechnung der Lage).
@@ -2120,6 +2174,163 @@ fn base_frame(state: &AppState, base: &PlaneBase, editing: Option<FeatureId>) ->
         )
         .ok(),
     }
+}
+
+/// Ein Bereich der Ebene: Außenrand und Löcher als geschlossene Polygone.
+type Region = (Vec<DVec2>, Vec<Vec<DVec2>>);
+
+/// Liegt `p` im Polygon `poly` (gerade-ungerade-Regel)?
+fn in_polygon(poly: &[DVec2], p: DVec2) -> bool {
+    let n = poly.len();
+    let mut inside = false;
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x) {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
+/// Liegt `p` im Material eines der Bereiche (im Außenrand, in keinem Loch)?
+fn in_regions(regions: &[Region], p: DVec2) -> bool {
+    regions
+        .iter()
+        .any(|(outer, holes)| in_polygon(outer, p) && !holes.iter().any(|h| in_polygon(h, p)))
+}
+
+/// Zahl der Strahlen, längs derer [`region_point`] vom Schwerpunkt aus Material sucht.
+const REGION_RAYS: usize = 72;
+
+/// Punkt für den Griff auf den Bereichen `regions`: der Flächenschwerpunkt (Löcher abgezogen),
+/// wenn er im Material liegt; sonst längs des Strahls vom Schwerpunkt, der am schnellsten auf
+/// Material trifft, die Mitte des ersten Materialstücks (bei einem Ring: mitten im Ring an
+/// seiner schmalsten Stelle, nicht im Loch und nicht am Rand). `None` ohne Fläche.
+fn region_point(regions: &[Region]) -> Option<DVec2> {
+    let (mut area, mut sum) = (0.0, DVec2::ZERO);
+    for (outer, holes) in regions {
+        let (a, c) = loop_centroid(outer);
+        area += a.abs();
+        sum += c * a.abs();
+        for h in holes {
+            let (a, c) = loop_centroid(h);
+            area -= a.abs();
+            sum -= c * a.abs();
+        }
+    }
+    if area.abs() < 1e-12 {
+        return None;
+    }
+    let c = sum / area;
+    if in_regions(regions, c) {
+        return Some(c);
+    }
+    let segments: Vec<(DVec2, DVec2)> = regions
+        .iter()
+        .flat_map(|(outer, holes)| std::iter::once(outer).chain(holes.iter()))
+        .flat_map(|l| (0..l.len()).map(move |i| (l[i], l[(i + 1) % l.len()])))
+        .collect();
+    let mut best: Option<(f64, DVec2)> = None;
+    for k in 0..REGION_RAYS {
+        let angle = std::f64::consts::TAU * k as f64 / REGION_RAYS as f64;
+        let d = DVec2::new(angle.cos(), angle.sin());
+        let mut ts: Vec<f64> = segments
+            .iter()
+            .filter_map(|&(a, b)| {
+                let e = b - a;
+                let den = d.perp_dot(e);
+                if den.abs() < 1e-15 {
+                    return None;
+                }
+                let t = (a - c).perp_dot(e) / den;
+                let u = (a - c).perp_dot(d) / den;
+                (t > 0.0 && (0.0..=1.0).contains(&u)).then_some(t)
+            })
+            .collect();
+        ts.sort_by(f64::total_cmp);
+        for w in ts.windows(2) {
+            if w[1] - w[0] < 1e-9 {
+                continue;
+            }
+            let m = c + d * (0.5 * (w[0] + w[1]));
+            if in_regions(regions, m) {
+                if best.is_none_or(|(t, _)| w[0] < t - 1e-9) {
+                    best = Some((w[0], m));
+                }
+                break;
+            }
+        }
+    }
+    Some(best.map_or(c, |(_, m)| m))
+}
+
+/// Mitte eines Kurvenzugs aus den Linienzügen `lines` (Reihenfolge und Richtung beliebig): Die
+/// Stücke werden an gemeinsamen Enden zu Zügen verbunden, beginnend an einem freien Ende; die
+/// Mitte ist der Punkt nach der halben Länge des längsten Zugs. `None` ohne Länge.
+fn chain_middle(lines: Vec<Vec<DVec2>>) -> Option<DVec2> {
+    const JOIN: f64 = 1e-6;
+    let mut rest: Vec<Vec<DVec2>> = lines.into_iter().filter(|l| l.len() >= 2).collect();
+    let ends = |l: &Vec<DVec2>| (l[0], l[l.len() - 1]);
+    let mut chains: Vec<Vec<DVec2>> = Vec::new();
+    while !rest.is_empty() {
+        // Ein Stück mit freiem Anfang (oder freiem Ende, dann umgedreht) beginnt den Zug.
+        let touches = |p: DVec2, skip: usize, rest: &[Vec<DVec2>]| {
+            rest.iter().enumerate().any(|(j, l)| {
+                let (a, b) = ends(l);
+                j != skip && (a.distance(p) <= JOIN || b.distance(p) <= JOIN)
+            })
+        };
+        let start = (0..rest.len())
+            .find_map(|i| {
+                let (a, b) = ends(&rest[i]);
+                if !touches(a, i, &rest) {
+                    Some((i, false))
+                } else if !touches(b, i, &rest) {
+                    Some((i, true))
+                } else {
+                    None
+                }
+            })
+            .unwrap_or((0, false));
+        let mut chain = rest.remove(start.0);
+        if start.1 {
+            chain.reverse();
+        }
+        while let Some((j, flip)) = rest.iter().enumerate().find_map(|(j, l)| {
+            let end = chain[chain.len() - 1];
+            let (a, b) = ends(l);
+            if a.distance(end) <= JOIN {
+                Some((j, false))
+            } else if b.distance(end) <= JOIN {
+                Some((j, true))
+            } else {
+                None
+            }
+        }) {
+            let mut next = rest.remove(j);
+            if flip {
+                next.reverse();
+            }
+            chain.extend(next.into_iter().skip(1));
+        }
+        chains.push(chain);
+    }
+    let length = |c: &Vec<DVec2>| c.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>();
+    let longest = chains
+        .into_iter()
+        .max_by(|a, b| length(a).total_cmp(&length(b)))?;
+    let mut left = 0.5 * length(&longest);
+    if left <= 0.0 {
+        return None;
+    }
+    for w in longest.windows(2) {
+        let l = w[0].distance(w[1]);
+        if l >= left {
+            return Some(w[0] + (w[1] - w[0]) * (left / l));
+        }
+        left -= l;
+    }
+    longest.last().copied()
 }
 
 /// Vorzeichenbehaftete Fläche und Schwerpunkt eines geschlossenen Polygons.

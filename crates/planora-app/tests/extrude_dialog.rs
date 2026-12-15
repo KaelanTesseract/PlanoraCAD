@@ -1286,3 +1286,125 @@ fn symmetric_offers_no_extent_type() {
         planora_feature::Extent::Distance
     ));
 }
+
+/// Handtest 2, H3: Die Meldung „lassen sich nicht mischen“ verschwindet, sobald keine
+/// Skizzenprofile mehr gewählt sind (nichts wird mehr gemischt).
+#[test]
+fn mix_message_disappears_after_deselecting_the_sketch_profile() {
+    let (mut w, sk) = sketch_ws();
+    let s = &mut w.active_tab_mut().state;
+    quader(s, "Quader 1", DVec3::new(20.0, 0.0, 0.0));
+    let s = &w.active_tab().state;
+    let top = top_pick(s);
+    let mut f = ExtrudeForm::new_create(s, sk, None);
+    f.take_click(s, PlaneClick::View(top));
+    assert!(f.error().is_some(), "Mischen wird gemeldet");
+    f.set_sketch_profiles(&[]);
+    assert_eq!(f.error(), None);
+
+    // Im laufenden Fenster: Klick auf die Fläche, dann das Skizzenprofil in der Ansicht abwählen.
+    let mut rig = Rig::new(w);
+    rig.press(Key::E);
+    let mix = planora_i18n::tr!("extrude-profile-mix");
+    rig.st().plane_pick.as_mut().expect("Wahlmodus").clicked = Some(PlaneClick::View(top));
+    assert!(has(&rig.settle(), &mix), "Mischen wird angezeigt");
+    rig.st().profile_pick.as_mut().expect("Profilwahl").clicked = Some((0, Modifiers::NONE));
+    let seen = rig.settle();
+    assert!(
+        matches!(rig.form().profiles(), ProfileInput::Sketch(v) if v.is_empty()),
+        "{:?}",
+        rig.form().profiles()
+    );
+    assert!(!has(&seen, &mix), "{}", all(&seen));
+}
+
+/// Liegt `p` im Material des Rings zwischen `outer` und `hole` (je kleinste und größte Ecke),
+/// mindestens `margin` von beiden Rändern entfernt?
+fn in_ring(p: DVec2, outer: (DVec2, DVec2), hole: (DVec2, DVec2), margin: f64) -> bool {
+    let inside = |p: DVec2, (lo, hi): (DVec2, DVec2), m: f64| {
+        p.x >= lo.x + m && p.y >= lo.y + m && p.x <= hi.x - m && p.y <= hi.y - m
+    };
+    inside(p, outer, margin) && !inside(p, hole, -margin)
+}
+
+const RING: [(DVec2, DVec2); 2] = [
+    (DVec2::new(0.0, 0.0), DVec2::new(30.0, 20.0)),
+    (DVec2::new(5.0, 5.0), DVec2::new(25.0, 15.0)),
+];
+
+/// Index des Ringprofils (das mit Loch) der Skizze `sk`.
+fn ring_profile(s: &AppState, sk: FeatureId) -> usize {
+    let sketch = s.document.sketch_of(sk).unwrap();
+    let ex = s.profile_cache.get(sketch);
+    ex.profiles
+        .iter()
+        .position(|p| !p.holes.is_empty())
+        .unwrap()
+}
+
+/// Handtest 2, H4 a: Bei einem Ring (Profil mit Loch) sitzt der Griff im Ringmaterial, nicht im
+/// Loch (Schwerpunkt) und nicht am Rand.
+#[test]
+fn grip_of_a_ring_profile_sits_in_the_ring_material() {
+    let mut w = ws();
+    let s = &mut w.active_tab_mut().state;
+    let sk = rect_sketch(s, &RING);
+    let ring = ring_profile(s, sk);
+    let mut f = ExtrudeForm::new_create(s, sk, None);
+    f.set_sketch_profiles(&[ring]);
+    f.publish_grip(s);
+    let o = f.grip().expect("Griff").origin;
+    assert!(o.z.abs() < 1e-9, "{o:?}");
+    assert!(in_ring(o.truncate(), RING[0], RING[1], 2.4), "{o:?}");
+}
+
+/// Handtest 2, H4 a: dasselbe für eine Fläche mit Loch (Deckfläche eines Rings).
+#[test]
+fn grip_of_a_face_with_hole_sits_in_the_ring_material() {
+    let mut w = ws();
+    let s = &mut w.active_tab_mut().state;
+    let sk = rect_sketch(s, &RING);
+    let ring = ring_profile(s, sk);
+    let mut f = ExtrudeForm::new_create(s, sk, None);
+    f.set_sketch_profiles(&[ring]);
+    s.create_extrude(f.spec(s).unwrap()).unwrap();
+    s.refresh();
+    let top = top_pick(s);
+    let mut f = ExtrudeForm::new_create(s, sk, None);
+    f.set_sketch_profiles(&[]);
+    f.take_click(s, PlaneClick::View(top));
+    assert!(matches!(f.profiles(), ProfileInput::Faces(v) if v.len() == 1));
+    f.publish_grip(s);
+    let o = f.grip().expect("Griff").origin;
+    let h = f.spec(s).unwrap().height;
+    assert!((o.z - h).abs() < 1e-9, "{o:?}");
+    assert!(in_ring(o.truncate(), RING[0], RING[1], 2.4), "{o:?}");
+}
+
+/// Handtest 2, H4 b: Bei einer offenen Kurve (L-Zug 20 + 10) sitzt der Griff in der Mitte des
+/// Zugs (nach 15 von 30), nicht am Skizzenursprung.
+#[test]
+fn grip_of_an_open_chain_sits_at_its_middle() {
+    let mut w = ws();
+    let s = &mut w.active_tab_mut().state;
+    let sk = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    s.open_sketch(sk).unwrap();
+    let sketch = s.session_sketch_mut().unwrap().1;
+    let a = sketch.add_point(10.0, 5.0).unwrap();
+    let b = sketch.add_point(30.0, 5.0).unwrap();
+    let c = sketch.add_point(30.0, 15.0).unwrap();
+    // Absichtlich in umgekehrter Reihenfolge angelegt und gewählt.
+    let second = sketch.add_line(c, b).unwrap();
+    let first = sketch.add_line(a, b).unwrap();
+    s.close_sketch();
+    let mut f = ExtrudeForm::new_create(s, sk, None);
+    for curve in [second, first] {
+        f.take_click(s, PlaneClick::View(Pick::SketchCurve { sketch: sk, curve }));
+    }
+    assert!(matches!(f.profiles(), ProfileInput::Curves(v) if v.len() == 2));
+    f.publish_grip(s);
+    let o = f.grip().expect("Griff").origin;
+    assert!((o - DVec3::new(25.0, 5.0, 0.0)).length() < 1e-6, "{o:?}");
+}
