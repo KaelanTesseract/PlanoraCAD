@@ -286,3 +286,33 @@ fn boolean_keeps_pieces_touching_at_edges_as_one_body() {
         .count();
     assert_eq!(n, 1);
 }
+
+/// Handtest 3 K8: Ein angelegtes, nicht rechenbares Feature wieder herausnehmen gibt auch seine
+/// Kennung frei; das Bild gleicht dem vor dem Anlegen (kein leerer Rückgängig-Schritt).
+#[test]
+fn discard_added_restores_the_snapshot_before() {
+    let mut d = Document::new();
+    boxed(&mut d, "Quader 1", 10.0);
+    let before = d.snapshot();
+    let id = d
+        .add_feature(
+            "Kaputt",
+            FeatureKind::Box {
+                size: DVec3::new(-1.0, 1.0, 1.0),
+                origin: DVec3::ZERO,
+            },
+        )
+        .unwrap();
+    assert!(matches!(
+        d.feature(id).unwrap().status,
+        FeatureStatus::Error(_)
+    ));
+    assert_eq!(d.discard_added(id).unwrap(), vec![id]);
+    assert!(d.snapshot().same_content(&before));
+    // Eine ältere Kennung gibt das Herausnehmen nicht frei.
+    let next = d.next_id();
+    let q2 = boxed(&mut d, "Quader 2", 5.0);
+    boxed(&mut d, "Quader 3", 5.0);
+    d.discard_added(q2).unwrap();
+    assert_eq!(d.next_id(), next + 2);
+}

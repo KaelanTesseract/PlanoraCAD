@@ -480,6 +480,18 @@ impl Document {
         self.delete_with_dependents(id).map(|_| ())
     }
 
+    /// Nimmt das gerade angelegte Feature `id` wieder heraus, das sich nicht rechnen ließ
+    /// (samt Abhängigen). War es das zuletzt vergebene, wird auch seine Kennung wieder frei:
+    /// Das Dokument gleicht dann dem Stand vor dem Anlegen, und der Fehlschlag ergibt keinen
+    /// Rückgängig-Schritt (Handtest 3 K8).
+    pub fn discard_added(&mut self, id: FeatureId) -> Result<Vec<FeatureId>, FeatureError> {
+        let removed = self.delete_with_dependents(id)?;
+        if removed == [id] && id.0 + 1 == self.next_id {
+            self.next_id = id.0;
+        }
+        Ok(removed)
+    }
+
     /// Löscht ein Feature samt allen abhängigen Features, passt den Rückrollmarker an und
     /// berechnet neu. Liefert die entfernten Ids in
     /// Zeitleistenreihenfolge.

@@ -164,3 +164,94 @@ fn a_failing_dialog_keeps_the_window_open_and_shows_the_message() {
     assert_eq!(s.document.features().len(), 1);
     assert!(s.message.as_deref().unwrap().contains("zu groß"));
 }
+
+/// Handtest 3 K8: Zwei Quader mit Kantenberührung vereinigt, dann scheitert das Verrunden der
+/// Klemmkante, danach wird eine ferne Kante verrundet. Der gescheiterte Versuch hinterlässt
+/// keinen Rückgängig-Schritt: das zweite Rückgängig nimmt das Vereinigen zurück, kein leeres
+/// „Ändern“.
+#[test]
+fn a_failed_blend_leaves_no_undo_step() {
+    use planora_feature::{BodyRef, FeatureId};
+    let mut ws =
+        planora_app::workspace::Workspace::new(None, planora_project::config::Config::default());
+    let tab = ws.active_tab_mut();
+    let s = &mut tab.state;
+    let quader = |s: &mut AppState, name: &str, origin: DVec3| -> FeatureId {
+        let id = s
+            .document
+            .add_feature(
+                name,
+                FeatureKind::Box {
+                    size: DVec3::new(20.0, 20.0, 10.0),
+                    origin,
+                },
+            )
+            .unwrap();
+        s.refresh();
+        id
+    };
+    let a = quader(s, "Quader 1", DVec3::ZERO);
+    tab.observe_history(false);
+    let s = &mut tab.state;
+    let b = quader(s, "Quader 2", DVec3::new(20.0, 20.0, 0.0));
+    tab.observe_history(false);
+    let s = &mut tab.state;
+    let body = |f: FeatureId| BodyRef {
+        feature: f,
+        index: 0,
+    };
+    let ia = s.body_index(body(a)).unwrap();
+    let ib = s.body_index(body(b)).unwrap();
+    s.add_boolean(ia, ib, planora_kernel::boolean::BoolOp::Union)
+        .unwrap();
+    tab.observe_history(false);
+    let joined = tab.state.document.features().len();
+    let after_join = tab.undo_label();
+
+    let s = &mut tab.state;
+    assert_eq!(s.bodies.len(), 1);
+    let solid = s.bodies[0].solid.clone();
+    let pinch = planora_kernel::topology::nonmanifold_edges(&solid)[0];
+    assert!(
+        s.add_blend(0, &[pinch], BlendArt::Rundung { radius: 1.0 }, true)
+            .is_err()
+    );
+    tab.observe_history(false);
+    assert_eq!(tab.state.document.features().len(), joined);
+    assert_eq!(
+        tab.undo_label(),
+        after_join,
+        "kein Schritt durch den Fehlschlag"
+    );
+
+    // Ferne Kante: Oberkante von Quader 1 bei y = 0.
+    let far = solid
+        .edges
+        .iter()
+        .map(|(id, _)| id)
+        .find(|&id| {
+            let e = &solid.edges[id];
+            let (p, q) = (solid.vertices[e.start].point, solid.vertices[e.end].point);
+            p.y.abs() < 1e-9
+                && q.y.abs() < 1e-9
+                && (p.z - 10.0).abs() < 1e-9
+                && (q.z - 10.0).abs() < 1e-9
+        })
+        .unwrap();
+    tab.state
+        .add_blend(0, &[far], BlendArt::Rundung { radius: 1.0 }, true)
+        .unwrap();
+    tab.observe_history(false);
+    tab.undo().unwrap();
+    assert_eq!(
+        tab.state.document.features().len(),
+        joined,
+        "Rundung zurück"
+    );
+    tab.undo().unwrap();
+    assert_eq!(
+        tab.state.document.features().len(),
+        joined - 1,
+        "das zweite Rückgängig nimmt das Vereinigen zurück"
+    );
+}

@@ -2910,7 +2910,7 @@ impl AppState {
             status => {
                 let restored = before.is_some_and(|b| self.document.restore(b).is_ok());
                 if !restored {
-                    let _ = self.document.delete_with_dependents(id);
+                    let _ = self.document.discard_added(id);
                 }
                 self.fail(status_message(status))
             }
@@ -4395,7 +4395,7 @@ impl AppState {
     /// Nimmt Features zurück, die ein Befehl im selben Bild angelegt hat (alles oder nichts).
     pub(crate) fn remove_features(&mut self, ids: &[FeatureId]) {
         for &id in ids.iter().rev() {
-            let _ = self.document.delete_with_dependents(id);
+            let _ = self.document.discard_added(id);
         }
     }
 
