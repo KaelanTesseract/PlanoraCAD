@@ -52,6 +52,8 @@ mod mass;
 mod mesh_speaks_english;
 #[path = "mesh_uv.rs"]
 mod mesh_uv;
+#[path = "nonmanifold_mesh.rs"]
+mod nonmanifold_mesh;
 #[path = "nurbs_boolean.rs"]
 mod nurbs_boolean;
 #[path = "nurbs_boolean_full.rs"]

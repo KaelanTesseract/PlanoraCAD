@@ -4,8 +4,9 @@ use planora_math::DVec3;
 use std::collections::HashMap;
 
 /// Wahr, wenn das Netz nach dem Verschweißen nahe beieinanderliegender Punkte (Abstand < `eps`)
-/// geschlossen und durchgängig orientiert ist: Jede gerichtete Kante kommt genau einmal vor,
-/// ebenso ihre Gegenkante. Entartete Dreiecke werden ignoriert.
+/// geschlossen und durchgängig orientiert ist: Jede gerichtete Kante kommt ebenso oft vor wie
+/// ihre Gegenkante (mindestens einmal). Mehrfach kommt das an Klemmkanten vor, an denen Körper
+/// nur an einer geraden Kante zusammenstoßen (TP 5a). Entartete Dreiecke werden ignoriert.
 pub fn is_watertight(mesh: &Mesh, eps: f64) -> bool {
     let mut ids: HashMap<(i64, i64, i64), usize> = HashMap::new();
     let remap: Vec<usize> = mesh
@@ -39,7 +40,7 @@ pub fn is_watertight(mesh: &Mesh, eps: f64) -> bool {
     !directed.is_empty()
         && directed
             .iter()
-            .all(|(&(p, q), &n)| n == 1 && directed.get(&(q, p)) == Some(&1))
+            .all(|(&(p, q), &n)| directed.get(&(q, p)) == Some(&n))
 }
 
 /// Relativer Abstand (bezogen auf die größte Koordinate der Fläche, mindestens 1), bis zu dem ein

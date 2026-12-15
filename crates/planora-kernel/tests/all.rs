@@ -84,6 +84,8 @@ mod min_radius;
 mod min_radius_timing;
 #[path = "nonmanifold.rs"]
 mod nonmanifold;
+#[path = "nonmanifold_sharp.rs"]
+mod nonmanifold_sharp;
 #[path = "nurbs_budget.rs"]
 mod nurbs_budget;
 #[path = "nurbs_geometry.rs"]
