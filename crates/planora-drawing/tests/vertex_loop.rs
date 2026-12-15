@@ -43,3 +43,35 @@ fn a_vertex_loop_draws_no_stroke() {
         );
     }
 }
+
+/// Quadratisches Prisma (Seite 5, Höhe `h`), um 45° um z gedreht, Kante bei (10, 5, `z`).
+fn prism(h: f64, z: f64) -> Solid {
+    let r = DMat4::from_rotation_z(std::f64::consts::FRAC_PI_4);
+    let b = k().make_box(DVec3::new(5.0, 5.0, h)).unwrap();
+    let c = k().transform(&b, &r).unwrap();
+    let corner = r.transform_point3(DVec3::new(0.0, 5.0, 0.0));
+    k().transform(
+        &c,
+        &DMat4::from_translation(DVec3::new(10.0, 5.0, z) - corner),
+    )
+    .unwrap()
+}
+
+/// Schlitz (TP 5a): Die Berührkante (4 Benutzungen in 3 Flächen) wird gezeichnet; die Ansichten
+/// lassen sich berechnen.
+#[test]
+fn a_slit_edge_is_drawn() {
+    for (h, z) in [(5.0, 2.0), (10.0, 5.0)] {
+        let s = k()
+            .boolean(&cube(10.0), &prism(h, z), BoolOp::Union)
+            .unwrap();
+        let bodies = [DrawBody {
+            name: "K".into(),
+            solid: &s,
+        }];
+        for kind in [ViewKind::Front, ViewKind::Right, ViewKind::Isometric] {
+            let v = compute_view(&bodies, kind, &Progress::new()).unwrap();
+            assert!(!v.strokes.is_empty());
+        }
+    }
+}

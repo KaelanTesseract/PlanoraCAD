@@ -471,9 +471,10 @@ fn integrate_body(
     })
 }
 
-/// Jede Kante gehört genau zweimal zu einem Rand (Nähte zweimal zur selben Fläche).
+/// Jede benutzte Kante wird gleich oft vorwärts wie rückwärts durchlaufen (Nähte zweimal von
+/// derselben Fläche; nicht-mannigfaltige Kanten und Schlitze, TP 5a, paarweise).
 fn closed(solid: &Solid) -> bool {
-    let mut uses = vec![0usize; solid.edges.len()];
+    let mut uses = vec![(0usize, 0usize); solid.edges.len()];
     for (_, f) in solid.faces.iter() {
         // Eckenschleifen (Kante der Länge 0) schließen nichts ab.
         for lp in
@@ -481,13 +482,14 @@ fn closed(solid: &Solid) -> bool {
         {
             for he in &lp.half_edges {
                 match uses.get_mut(he.edge.index()) {
-                    Some(n) => *n += 1,
+                    Some((fw, _)) if he.forward => *fw += 1,
+                    Some((_, bw)) => *bw += 1,
                     None => return false,
                 }
             }
         }
     }
-    uses.iter().all(|n| *n == 2 || *n == 0) && uses.contains(&2)
+    uses.iter().all(|(fw, bw)| fw == bw) && uses.iter().any(|(fw, _)| *fw > 0)
 }
 
 fn sum(it: impl Iterator<Item = [f64; N]>) -> [f64; N] {

@@ -36,9 +36,13 @@ pub fn planar_face_profile(
         z,
     };
     let mut loops = Vec::new();
-    // Eckenschleifen (Kante der Länge 0) begrenzen nichts.
+    // Eckenschleifen (Kante der Länge 0) und Schlitze (eine Kante hin und zurück) begrenzen
+    // nichts.
     for lp in std::iter::once(&f.outer).chain(f.inner.iter().filter(|l| !s.is_vertex_loop(l))) {
-        loops.push(loop_to_profile(s, lp, &frame, tol)?);
+        let lp = lp.without_slits();
+        if !lp.half_edges.is_empty() {
+            loops.push(loop_to_profile(s, &lp, &frame, tol)?);
+        }
     }
     let big = loops
         .iter()

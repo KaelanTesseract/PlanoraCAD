@@ -482,86 +482,18 @@ fn find(parent: &mut [usize], mut x: usize) -> usize {
     x
 }
 
-/// Reichweite für [`ray_hit`] von `p` aus: sicher über alle Stücke `segs` hinaus.
-fn reach_beyond<'s>(p: DVec3, segs: impl IntoIterator<Item = &'s Seg>) -> f64 {
-    let far = segs
-        .into_iter()
-        .map(|s| {
-            let (lo, hi) = s.sound_box();
-            p.distance(lo).max(p.distance(hi)) + lo.distance(hi)
+/// Besteht der Umlauf nur aus Stücken, die er auch gegenläufig durchläuft (Schlitz)?
+fn is_slit(walk: &[Seg], tol: &Tolerance) -> bool {
+    let close = |a: DVec3, b: DVec3| a.distance(b) <= tol.linear * NODE_MERGE_FACTOR;
+    walk.iter().enumerate().all(|(i, s)| {
+        walk.iter().enumerate().any(|(j, o)| {
+            j != i
+                && close(o.start(), s.end())
+                && close(o.end(), s.start())
+                && close(o.at(0.5), s.at(0.5))
+                && o.tangent_at(0.5).dot(s.tangent_at(0.5)) < 0.0
         })
-        .fold(0.0, f64::max);
-    2.0 * far + 1.0
-}
-
-/// Erster Treffer des Strahls von `p` in Richtung `dir` (Einheitsvektor) mit einem der Stücke
-/// `segs`, weiter als `4 · tol.linear` von `p` entfernt und höchstens `reach` weit: Abstand längs
-/// des Strahls.
-fn ray_hit(p: DVec3, dir: DVec3, reach: f64, segs: &[&Seg], tol: &Tolerance) -> Option<f64> {
-    let ray = Seg::new(Curve::Line { origin: p, dir }, 0.0, reach);
-    segs.iter()
-        .flat_map(|s| seg_intersections(&ray, s, tol))
-        .map(|(f, _)| f * reach)
-        .filter(|&t| t > tol.linear * 4.0)
-        .min_by(f64::total_cmp)
-}
-
-/// Verlängerungen freier Enden gerader Schnitte auf einer Ebene bis zum nächsten Rand- oder
-/// Schnittstück. Ein freies Ende entsteht, wenn eine gerade Kante des anderen Körpers im Inneren
-/// der Fläche endet (Berührung ohne Überlappung, TP 5a): Verlängert teilt die Kante die Fläche,
-/// und im Ergebnis benutzen beide Teile die Kante (vier Benutzungen mit den Flächen des anderen
-/// Körpers). Gekrümmte Flächen und Schnitte bleiben, wie sie sind (dort meldet das Teilen
-/// weiterhin `AmbiguousContact`).
-fn extend_free_ends(
-    face: &FaceGeom,
-    boundary: &[Seg],
-    sections: &[Seg],
-    tol: &Tolerance,
-) -> Vec<Seg> {
-    if !matches!(face.surface, Surface::Plane { .. }) {
-        return Vec::new();
-    }
-    // Alle Stücke (Rand, dann Schnitte) mit Index über ihre Quader: Die meisten Enden treffen ein
-    // Nachbarstück, und nur freie Enden brauchen den Strahl.
-    let all: Vec<&Seg> = boundary.iter().chain(sections).collect();
-    let boxes: Vec<Aabb> = all.iter().map(|s| s.sound_box()).collect();
-    let idx = BoxIndex::new(&boxes);
-    let mut near = Vec::new();
-    let mut out = Vec::new();
-    for (i, s) in sections.iter().enumerate() {
-        if !matches!(s.curve, Curve::Line { .. }) {
-            continue;
-        }
-        let me = boundary.len() + i;
-        // Doppel desselben Schnitts (von beiden Flächen an der Kante) zählen nicht als Nachbarn.
-        let other =
-            |j: usize| j != me && (j < boundary.len() || !same_piece(all[j], s, tol, false));
-        for (p, dir) in [
-            (s.start(), -s.tangent_at(0.0)),
-            (s.end(), s.tangent_at(1.0)),
-        ] {
-            let dir = dir.normalize_or_zero();
-            if dir == DVec3::ZERO {
-                continue;
-            }
-            // Frei nur, was weiter als der Knotenabstand von jedem Nachbarstück endet (wie
-            // `node_of`); so überspringt der Strahl nie einen nahen Rand.
-            let gap = tol.linear * NODE_MERGE_FACTOR;
-            idx.near_box(&(p, p), gap + SOUND_BOX_SLACK, &mut near);
-            if near.iter().any(|&j| other(j) && all[j].closest(p).1 <= gap) {
-                continue;
-            }
-            let others: Vec<&Seg> = (0..all.len())
-                .filter(|&j| other(j))
-                .map(|j| all[j])
-                .collect();
-            let reach = reach_beyond(p, boundary);
-            if let Some(t) = ray_hit(p, dir, reach, &others, tol) {
-                out.push(Seg::new(Curve::Line { origin: p, dir }, 0.0, t));
-            }
-        }
-    }
-    out
+    })
 }
 
 /// Teilt eine Fläche entlang von Schnittsegmenten. Algorithmus: ebener Graph aus Randstücken
@@ -599,17 +531,6 @@ pub fn split_face(
     }
 
     let boundary: Vec<Seg> = face.loops.iter().flatten().cloned().collect();
-    let extended: Vec<Seg>;
-    let sections = if freeform {
-        sections
-    } else {
-        extended = sections
-            .iter()
-            .cloned()
-            .chain(extend_free_ends(face, &boundary, sections, tol))
-            .collect();
-        &extended[..]
-    };
     let mut all_pts: Vec<DVec3> = boundary
         .iter()
         .chain(sections.iter())
@@ -731,6 +652,10 @@ pub fn split_face(
     let cusps: Vec<Option<(DVec3, DVec3)>> =
         nodes.iter().map(|p| cusp_axis(face, *p, tol)).collect();
 
+    // Schlitze nur für gerade Schnitte auf Ebenen ohne Freiform; gekrümmte freie Enden bleiben
+    // `AmbiguousContact` (tangentiale Berührungen).
+    let slits_allowed = !freeform && matches!(face.surface, Surface::Plane { .. });
+    let mut slit_end = vec![false; nodes.len()];
     // Nachfolger jeder Halbkante über das Drehsystem
     let mut next = vec![usize::MAX; hes.len()];
     for (h, he) in hes.iter().enumerate() {
@@ -776,8 +701,19 @@ pub fn split_face(
             }
         }
         match best {
-            // Rückkehr über das eigene Schnittstück: freies Ende im Inneren der Fläche
             Some((o, _, _)) if !tie && he.twin != Some(o) => next[h] = o,
+            // Rückkehr über das eigene Schnittstück: freies Ende im Inneren der Fläche. Bei einem
+            // geraden Schnitt auf einer Ebene (Kante des anderen Körpers liegt auf der Fläche,
+            // TP 5a) wie in Fusion ein Schlitz: Der Umlauf kehrt um und läuft zurück.
+            Some((o, _, _))
+                if slits_allowed
+                    && matches!(he.seg.curve, Curve::Line { .. })
+                    && out_of[he.to].len() == 1
+                    && he.twin == Some(o) =>
+            {
+                next[h] = o;
+                slit_end[he.to] = true;
+            }
             _ => return Err(BooleanError::AmbiguousContact),
         }
     }
@@ -852,7 +788,11 @@ pub fn split_face(
         degree[he.from] += 1;
         degree[he.to] += 1;
     }
-    if degree.contains(&1) {
+    if degree
+        .iter()
+        .zip(&slit_end)
+        .any(|(&d, &slit)| d == 1 && !slit)
+    {
         return Err(BooleanError::AmbiguousContact);
     }
 
@@ -899,9 +839,19 @@ pub fn split_face(
             return Err(BooleanError::AmbiguousContact);
         }
     }
+    // Ein Umlauf, der jedes Stück auch gegenläufig enthält, ist auf einer Ebene ein reiner
+    // Schlitz ohne Inhalt: ein Loch (Fläche 0), nie eine Außenkontur. (Auf gekrümmten Flächen
+    // ist das die doppelt durchlaufene Naht.)
     let areas: Vec<f64> = polys
         .iter()
-        .map(|p| oriented_area(p, face.same_sense))
+        .zip(&walks)
+        .map(|(p, w)| {
+            if slits_allowed && is_slit(w, tol) {
+                0.0
+            } else {
+                oriented_area(p, face.same_sense)
+            }
+        })
         .collect();
     let positive: Vec<usize> = (0..walks.len()).filter(|&i| areas[i] > 0.0).collect();
     if positive.is_empty() {

@@ -40,6 +40,47 @@ pub struct Loop {
 }
 
 impl Loop {
+    /// Die Schleife ohne Schlitze: Folgen zwei Halbkanten derselben Kante gegenläufig
+    /// aufeinander (Abstecher hin und zurück, auch über das Schleifenende hinweg), fallen beide
+    /// weg, bis keine solche Folge mehr bleibt. Eine reine Schlitzschleife wird leer.
+    pub fn without_slits(&self) -> Loop {
+        let mut out: Vec<HalfEdge> = Vec::with_capacity(self.half_edges.len());
+        let back = |a: &HalfEdge, b: &HalfEdge| a.edge == b.edge && a.forward != b.forward;
+        for &h in &self.half_edges {
+            match out.last() {
+                Some(l) if back(l, &h) => {
+                    out.pop();
+                }
+                _ => out.push(h),
+            }
+        }
+        // Über das Ende hinweg: Anfang und Ende heben sich auf.
+        let mut lo = 0;
+        while out.len() - lo >= 2 && back(&out[out.len() - 1], &out[lo]) {
+            out.pop();
+            lo += 1;
+        }
+        Loop {
+            half_edges: out.split_off(lo),
+        }
+    }
+
+    /// Schlitzschleife: Jede Kante läuft in der Schleife gleich oft vorwärts wie rückwärts (eine
+    /// Kante eines anderen Bereichs liegt im Inneren einer Ebene, wie in Fusion). Sie umschließt
+    /// nichts (Fläche 0); Netz und Inhalt der Fläche bleiben wie ohne sie.
+    pub fn is_slit(&self) -> bool {
+        !self.half_edges.is_empty()
+            && self.half_edges.iter().all(|h| {
+                let n = |fw: bool| {
+                    self.half_edges
+                        .iter()
+                        .filter(|o| o.edge == h.edge && o.forward == fw)
+                        .count()
+                };
+                n(true) == n(false)
+            })
+    }
+
     pub fn reversed(&self) -> Loop {
         Loop {
             half_edges: self

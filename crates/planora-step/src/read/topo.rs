@@ -1161,15 +1161,22 @@ fn winds(poly: &[DVec2], axis: usize, period: f64) -> bool {
 // Die negierten Vergleiche lehnen absichtlich auch NaN ab.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 fn check_face_loops(solid: &Solid) -> Result<(), Skip> {
+    // Schlitzschleifen (Fläche 0, TP 5a) umlaufen nichts und bleiben bei der Prüfung außen vor.
     let polys: Vec<(Id<Face>, Vec<Vec<DVec2>>)> = solid
         .faces
         .iter()
-        .map(|(id, _)| {
+        .map(|(id, f)| {
             let g = face_geom(solid, id);
+            let slit = std::iter::once(&f.outer)
+                .chain(f.inner.iter().filter(|l| !solid.is_vertex_loop(l)))
+                .map(Loop::is_slit);
             let polys = g
                 .loops
                 .iter()
-                .map(|lp| points_to_uv(&g.surface, g.same_sense, &loop_points(lp)))
+                .zip(slit)
+                .enumerate()
+                .filter(|(k, (_, slit))| *k == 0 || !slit)
+                .map(|(_, (lp, _))| points_to_uv(&g.surface, g.same_sense, &loop_points(lp)))
                 .collect();
             (id, polys)
         })

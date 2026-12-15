@@ -50,3 +50,43 @@ fn a_vertex_loop_adds_nothing_to_the_mesh() {
     assert!((p.volume - 2000.0).abs() < 1e-6, "{}", p.volume);
     assert!((p.surface_area - 1200.0).abs() < 1e-6, "{}", p.surface_area);
 }
+
+/// Quadratisches Prisma (Seite 5, Höhe `h`), um 45° um z gedreht, Kante bei (10, 5, `z`).
+fn prism(h: f64, z: f64) -> Solid {
+    let r = DMat4::from_rotation_z(std::f64::consts::FRAC_PI_4);
+    let b = k().make_box(DVec3::new(5.0, 5.0, h)).unwrap();
+    let c = k().transform(&b, &r).unwrap();
+    let corner = r.transform_point3(DVec3::new(0.0, 5.0, 0.0));
+    k().transform(
+        &c,
+        &DMat4::from_translation(DVec3::new(10.0, 5.0, z) - corner),
+    )
+    .unwrap()
+}
+
+/// Schlitze (TP 5a): Die Berührkante liegt im Inneren der Fläche x = 10 (Schlitzschleife) oder
+/// läuft vom Rand hinein (Abstecher in der äußeren Schleife). Der Schlitz trägt keine Dreiecke
+/// bei; das Netz ist dicht.
+#[test]
+fn a_slit_adds_nothing_to_the_mesh() {
+    for (h, z, vol, area) in [
+        (5.0, 2.0, 1125.0, 600.0 + 150.0),
+        (10.0, 5.0, 1250.0, 600.0 + 250.0),
+    ] {
+        let s = k()
+            .boolean(&cube(10.0), &prism(h, z), BoolOp::Union)
+            .unwrap();
+        let m = tessellate(
+            &s,
+            &TessellationOptions {
+                chord_tolerance: 0.001,
+            },
+        )
+        .unwrap();
+        assert!(is_watertight(&m, 1e-6));
+        check_face_boundaries(&s, &m).unwrap();
+        let p = mass_properties(&m);
+        assert!((p.volume - vol).abs() < 1e-6, "{}", p.volume);
+        assert!((p.surface_area - area).abs() < 1e-6, "{}", p.surface_area);
+    }
+}

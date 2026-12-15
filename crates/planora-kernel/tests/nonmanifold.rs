@@ -630,10 +630,28 @@ fn edge_length(s: &Solid, e: Id<Edge>) -> f64 {
 /// Würfel 10, um 45° um z gedreht und so verschoben, dass seine Kante (0, 10, z) bei
 /// (`x`, `y`, z + `z`) liegt; der Würfel liegt dann ganz bei x ≥ `x`.
 fn diamond(x: f64, y: f64, z: f64) -> Solid {
+    square_prism(10.0, 10.0, DVec3::new(x, y, z))
+}
+
+/// Quadratisches Prisma (Seite `side`, Höhe `h`), um 45° um z gedreht, mit seiner Kante
+/// (0, `side`, z) bei `at` + (0, 0, z); es liegt dann ganz bei x ≥ `at.x`.
+fn square_prism(side: f64, h: f64, at: DVec3) -> Solid {
     let r = DMat4::from_rotation_z(std::f64::consts::FRAC_PI_4);
-    let c = k().transform(&cube(10.0), &r).unwrap();
-    let corner = r.transform_point3(DVec3::new(0.0, 10.0, 0.0));
-    moved(&c, DVec3::new(x, y, z) - corner)
+    let b = k().make_box(DVec3::new(side, side, h)).unwrap();
+    let c = k().transform(&b, &r).unwrap();
+    let corner = r.transform_point3(DVec3::new(0.0, side, 0.0));
+    moved(&c, at - corner)
+}
+
+/// Die Schleifen der Fläche, die `e` benutzen, als (Schleife, Zahl der Benutzungen).
+fn loops_using(s: &Solid, f: &Face, e: Id<Edge>) -> Vec<(usize, usize)> {
+    let _ = s;
+    std::iter::once(&f.outer)
+        .chain(&f.inner)
+        .enumerate()
+        .map(|(i, l)| (i, l.half_edges.iter().filter(|h| h.edge == e).count()))
+        .filter(|&(_, n)| n > 0)
+        .collect()
 }
 
 /// Würfel 10, so gedreht, dass seine Raumdiagonale entlang +x zeigt, mit der Ecke (0, 0, 0) bei
@@ -697,11 +715,88 @@ fn union_edge_inside_foreign_face() {
 
 #[test]
 fn union_edge_strictly_inside_foreign_face() {
-    let s = union_one_shell(&cube(30.0), &diamond(30.0, 15.0, 10.0), 28000.0);
+    // Fusion (gemessen): Würfel 10 und Prisma (Seite 5, z = 2 … 7) mit der Kante auf x = 10:
+    // 1 Schale, 12 Flächen, 24 Kanten, 16 Ecken. Die Fläche x = 10 bleibt ganz (100 mm²) und hat
+    // eine innere Schlitzschleife aus der Berührkante (vor- und rückwärts).
+    let s = union_one_shell(
+        &cube(10.0),
+        &square_prism(5.0, 5.0, DVec3::new(10.0, 5.0, 2.0)),
+        1125.0,
+    );
     let r = validate(&s).unwrap();
-    assert_eq!((r.faces, r.edges, r.vertices), (13, 28, 18));
+    assert_eq!((r.faces, r.edges, r.vertices), (12, 24, 16));
     let e = pinch_edge(&s);
-    assert!((edge_length(&s, e) - 10.0).abs() < 1e-9);
+    assert!((edge_length(&s, e) - 5.0).abs() < 1e-9);
+    let users = faces_using(&s, e);
+    assert_eq!(users.len(), 4);
+    let mut distinct = users.clone();
+    distinct.sort();
+    distinct.dedup();
+    assert_eq!(distinct.len(), 3);
+    let (fid, f) = s
+        .faces
+        .iter()
+        .find(|(_, f)| on_plane(f, DVec3::new(10.0, 5.0, 5.0), DVec3::X))
+        .unwrap();
+    assert!((planar_area(&s, fid) - 100.0).abs() < 1e-9);
+    assert_eq!((f.outer.half_edges.len(), f.inner.len()), (4, 1));
+    assert_eq!(loops_using(&s, f, e), [(1, 2)]);
+    // Folge-Booleans: ein ferner Würfel dazu, eine Ecke weggeschnitten.
+    let far = moved(&cube(10.0), DVec3::new(50.0, 0.0, 0.0));
+    let t = k().boolean(&s, &far, BoolOp::Union).unwrap();
+    let r = validate(&t).unwrap();
+    assert_eq!((r.faces, r.edges, r.vertices), (18, 36, 24));
+    let notch = moved(&cube(2.0), DVec3::new(-1.0, -1.0, -1.0));
+    let t = k().boolean(&s, &notch, BoolOp::Difference).unwrap();
+    let r = validate(&t).unwrap();
+    assert_eq!((r.faces, r.nonmanifold_edges), (15, 1));
+    assert_eq!(t.shells.len(), 1);
+    assert!((volume(&t) - 1124.0).abs() < 1e-6);
+}
+
+/// Die Berührkante endet an einem Ende auf dem Rand der Fläche (Prisma z = 5 … 15 an x = 10):
+/// Sie wird ein Schlitz in der äußeren Schleife; 1 Schale, gültig.
+#[test]
+fn union_edge_from_the_rim_into_a_face_is_a_slit() {
+    let s = union_one_shell(
+        &cube(10.0),
+        &square_prism(5.0, 10.0, DVec3::new(10.0, 5.0, 5.0)),
+        1250.0,
+    );
+    let e = pinch_edge(&s);
+    assert!((edge_length(&s, e) - 5.0).abs() < 1e-9);
+    let (fid, f) = s
+        .faces
+        .iter()
+        .find(|(_, f)| on_plane(f, DVec3::new(10.0, 5.0, 5.0), DVec3::X))
+        .unwrap();
+    assert!((planar_area(&s, fid) - 100.0).abs() < 1e-9);
+    assert!(f.inner.is_empty());
+    assert_eq!(loops_using(&s, f, e), [(0, 2)]);
+    assert!(!f.outer.is_slit());
+}
+
+/// Skizze auf einer Fläche mit Schlitz: das Quadrat 10 × 10 ohne Loch (der Schlitz umschließt
+/// nichts), beim Schlitz im Inneren wie beim Abstecher vom Rand.
+#[test]
+fn the_profile_of_a_face_with_a_slit_is_the_plain_square() {
+    for (h, z) in [(5.0, 2.0), (10.0, 5.0)] {
+        let s = k()
+            .boolean(
+                &cube(10.0),
+                &square_prism(5.0, h, DVec3::new(10.0, 5.0, z)),
+                BoolOp::Union,
+            )
+            .unwrap();
+        let (fid, _) = s
+            .faces
+            .iter()
+            .find(|(_, f)| on_plane(f, DVec3::new(10.0, 5.0, 5.0), DVec3::X))
+            .unwrap();
+        let (p, _) = planar_face_profile(&s, fid, &Tolerance::default()).unwrap();
+        assert!(p.holes.is_empty());
+        assert!((p.outer.signed_area().abs() - 100.0).abs() < 1e-9);
+    }
 }
 
 #[test]
@@ -953,7 +1048,11 @@ fn subtracting_a_touching_body_keeps_the_cube() {
     }
     // Kante strikt im Inneren einer Fläche: auch hier keine Teilung.
     let s = k()
-        .boolean(&cube(30.0), &diamond(30.0, 15.0, 10.0), BoolOp::Difference)
+        .boolean(
+            &cube(10.0),
+            &square_prism(5.0, 5.0, DVec3::new(10.0, 5.0, 2.0)),
+            BoolOp::Difference,
+        )
         .unwrap();
     let r = validate(&s).unwrap();
     assert_eq!((r.faces, r.edges, r.vertices), (6, 12, 8));

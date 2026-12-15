@@ -670,3 +670,72 @@ fn a_vertex_loop_is_written_as_vertex_loop() {
     assert_eq!(sizes, [(12, 25, 1)]);
     assert!(back.iter().all(|b| validate(b).is_ok()));
 }
+
+/// Schlitz (TP 5a, Kante eines Körpers strikt im Inneren einer Fläche): Die Fläche x = 10 bekommt
+/// einen `FACE_BOUND` mit einem `EDGE_LOOP`, der dieselbe Kante hin und zurück benutzt; das
+/// Zurücklesen ergibt wieder einen gültigen Körper mit einer Schale.
+#[test]
+fn a_slit_is_written_as_an_edge_loop_with_the_edge_twice() {
+    use planora_kernel::BoolOp;
+    use planora_math::DMat4;
+    let r = DMat4::from_rotation_z(std::f64::consts::FRAC_PI_4);
+    for (h, z) in [(5.0, 2.0), (10.0, 5.0)] {
+        let b = k().make_box(DVec3::new(5.0, 5.0, h)).unwrap();
+        let c = k().transform(&b, &r).unwrap();
+        let corner = r.transform_point3(DVec3::new(0.0, 5.0, 0.0));
+        let p = k()
+            .transform(
+                &c,
+                &DMat4::from_translation(DVec3::new(10.0, 5.0, z) - corner),
+            )
+            .unwrap();
+        let s = k().boolean(&cube(10.0), &p, BoolOp::Union).unwrap();
+        let (faces, edges) = (s.faces.len(), s.edges.len());
+        let (text, report) = export(&[body("Schlitz", &s)]);
+        assert!(report.rejected.is_empty(), "{:?}", report.rejected);
+        assert_eq!((report.faces, report.edges), (faces, edges));
+        let es = entities(&text);
+        let twice = es.iter().any(|(_, t)| {
+            t.starts_with("EDGE_LOOP(") && {
+                let refs: Vec<&str> = t.split('#').skip(1).collect();
+                refs.len() >= 2 && {
+                    let oe = |r: &str| {
+                        r.trim_end_matches(|ch: char| !ch.is_ascii_digit())
+                            .to_string()
+                    };
+                    let ids: Vec<String> = refs.iter().map(|r| oe(r)).collect();
+                    // Zwei orientierte Kanten derselben Kante (verschiedene ORIENTED_EDGE).
+                    let edge_of = |id: &str| {
+                        es.iter()
+                            .find(|(n, _)| n.to_string() == id)
+                            .and_then(|(_, t)| {
+                                t.split('#')
+                                    .nth(1)
+                                    .map(|x| x.split(',').next().unwrap_or("").to_string())
+                            })
+                    };
+                    let mut e: Vec<_> = ids.iter().filter_map(|i| edge_of(i)).collect();
+                    let n = e.len();
+                    e.sort();
+                    e.dedup();
+                    e.len() < n
+                }
+            }
+        });
+        assert!(twice, "{text}");
+        let file =
+            StepFile::parse(text.into_bytes(), &ReadLimits::DEFAULT, &Progress::new()).unwrap();
+        let imported = import_bodies(&file, &ImportOptions::default(), &Progress::new()).unwrap();
+        let back: Vec<&Solid> = imported
+            .bodies
+            .iter()
+            .map(|b| &b.outcome.as_ref().unwrap().solid)
+            .collect();
+        let sizes: Vec<_> = back
+            .iter()
+            .map(|b| (b.faces.len(), b.edges.len(), b.shells.len()))
+            .collect();
+        assert_eq!(sizes, [(faces, edges, 1)]);
+        assert!(back.iter().all(|b| validate(b).is_ok()));
+    }
+}
