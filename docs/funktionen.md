@@ -51,7 +51,7 @@ Hinweis: Der Befehl für Vereinigen, Abziehen und Schneiden heißt jetzt „Komb
 
 Erste Version: Quader, Zylinder, Kugel, Kegel, Extrusion und Rotation von Skizzen, 3D-Ansicht mit Auswahl, Körper verschieben (Feld „Position“) sowie Boolesche Operationen (Vereinigen, Abziehen, Schneiden) für Körper mit Flächen aus Ebenen, Zylindern, Kegeln, Kugeln und Tori (Stufe A) und für Körper mit Freiformflächen aus Ellipsen und Splines (siehe „Freiformflächen“).
 
-Bekannte Grenzen: Bei Körpern aus einfachen Flächen werden Schnitte, die Raumkurven ergeben (z. B. zwei Zylinder mit gekreuzten Achsen), noch nicht unterstützt (mit Freiformflächen dagegen oft schon, siehe „Freiformflächen“); das Vereinigen von Körpern, die sich nur an einer Kante berühren, manche genau tangentialen Lagen und Kanten oder Ecken, die genau auf einer Fläche des anderen Körpers aufliegen, liefern eine Fehlermeldung statt eines Ergebnisses (bei Berührung nur an einer Ecke entsteht ein Körper aus zwei Teilen mit gemeinsamer Ecke). Details: `docs/superpowers/offene-punkte.md`.
+Bekannte Grenzen: Bei Körpern aus einfachen Flächen werden Schnitte, die Raumkurven ergeben (z. B. zwei Zylinder mit gekreuzten Achsen), noch nicht unterstützt (mit Freiformflächen dagegen oft schon, siehe „Freiformflächen“); manche genau tangentialen Lagen gekrümmter Flächen liefern eine Fehlermeldung statt eines Ergebnisses. Körper, die sich nur an einer geraden Kante oder an einer Ecke berühren (Kante an Kante, Kante oder Ecke auf einer Fläche des anderen Körpers, Ecke an Ecke), werden beim Vereinigen wie in Fusion ein gültiger Körper; Volumen, Netz und Eigenschaften stimmen. Die gemeinsame Kante gehört dann zu vier Flächen; sie lässt sich nicht verrunden oder fasen (eigene Meldung). Details: `docs/superpowers/offene-punkte.md`.
 
 ## Extrudieren
 
@@ -412,7 +412,7 @@ Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „Teilprojekt 9 �
 Körper lassen sich als STEP-Datei speichern. Andere CAD-Programme öffnen sie als echte Volumenkörper, nicht als Dreiecksnetz: Menü „Datei“ → „Exportieren …“ (Strg+Umschalt+E), Format „STEP – für andere CAD-Programme (exakt)“.
 
 - Rundungen, Bohrungen und Freiformflächen bleiben exakt. Deshalb gibt es bei STEP keine Auswahl der Qualität.
-- Mehrere Körper kommen in eine Datei, jeder als eigenes Teil mit seinem Namen aus dem Feature-Baum. Ein Körper mit Hohlraum bleibt ein Körper mit Hohlraum; getrennte Stücke eines Körpers bleiben ein Teil.
+- Mehrere Körper kommen in eine Datei, jeder als eigenes Teil mit seinem Namen aus dem Feature-Baum. Ein Körper mit Hohlraum bleibt ein Körper mit Hohlraum; getrennte Stücke eines Körpers bleiben ein Teil. Ein Körper, dessen Teile sich nur an einer Kante oder Ecke berühren, wird je Teil als eigener Volumenkörper geschrieben, damit andere Programme ihn lesen können.
 - Eingelesene Netz-Körper kann STEP nicht aufnehmen. Das Fenster nennt sie mit Namen; für sie STL, OBJ, 3MF oder glTF wählen.
 - Vor dem Schreiben prüft das Programm jeden Körper. Wer die Prüfung nicht besteht, wird ausgelassen und mit Grund genannt; die anderen werden geschrieben.
 - Das Fenster zeigt vorher, wie viele Körper und Flächen es werden. Das Schreiben läuft im Hintergrund mit Fortschrittsbalken und lässt sich abbrechen. Eine vorhandene Datei wird erst ersetzt, wenn alles geklappt hat.
@@ -441,7 +441,7 @@ Teile aus anderen CAD-Programmen lassen sich als echte Volumenkörper einlesen: 
 
 **Was gelesen wird**
 - STEP-Textdateien (`.step`, `.stp`) nach AP203, AP214 und AP242. Aus AP242 zählt nur die Form.
-- Körper und Körper mit Hohlräumen. Besteht ein Körper aus zwei getrennten Stücken, bleibt er ein Körper.
+- Körper und Körper mit Hohlräumen. Besteht ein Körper aus zwei getrennten Stücken, bleibt er ein Körper. Jeder Volumenkörper der Datei wird ein eigener Körper, auch wenn sich zwei an einer Kante oder Ecke berühren (wie Fusion).
 - Flächen: Ebenen, Zylinder, Kegel, Kugeln, Ringflächen (Torus), Freiformflächen (auch mit Gewichten, mit und ohne Knotenliste) sowie Dreh- und Strangflächen. Eine Dreh- oder Strangfläche wird, wo es genau geht, zu Ebene, Zylinder, Kegel, Kugel oder Torus, sonst zu einer Freiformfläche.
 - Kanten: Geraden, Kreise, Ellipsen und Freiformkurven.
 - Jeder gelesene Körper wird einmal mit dem eigenen STEP-Schreiber des Programms geschrieben und wieder gelesen; benutzt wird genau dieses Ergebnis. Körper, die der Schreiber nicht ausgeben kann (zum Beispiel Kegel, die über ihre Spitze hinausreichen), werden mit Grund ausgelassen.
@@ -857,6 +857,7 @@ Mehr dazu in `docs/superpowers/offene-punkte.md` (Abschnitt 10c).
 **Grenzen:**
 - Der Knopf „Zurück“ im Ergebnisfenster ist eine eigene Festlegung; ob Fusion ihn hat, ist nicht belegt (F3).
 - Bei Netzkörpern zeigt die Zeile nur „Netzüberschneidung“ ohne Volumen. Eine reine Berührung zweier Netzkörper zählt nicht als Überschneidung. Ob Fusion Netzkörper und ausgeblendete Körper prüft, ist nicht belegt (F4, F5).
+- Körper, die sich nur an einer Kante oder Ecke berühren, überschneiden sich nicht und haben keine Berührfläche; das Paar gilt als frei.
 - Berührungen an gekippten Rundungen gegeneinander werden nur mit einem Hinweis gemeldet. Beim Hinweis für Freiformflächen prüft das Programm ein Raster von 9 mal 9 Punkten; eine Freiformfläche, die nur in einem Bruchteil unter einem Achtel je Richtung an einer anderen Fläche anliegt, kann übersehen werden.
 - Der Ersatzweg über Differenz oder Vereinigung ist nur durch einen Einzeltest belegt; ein echtes Paar, das ihn braucht, ist nicht bekannt.
 - Paare aus einem exakten Körper und einem Netzkörper rechnen mit dem Anzeigenetz des exakten Körpers und sind deshalb leicht ungenau. Netzkörper werden mit ihrem vollen Netz geprüft, auch wenn die Anzeige gekürzt ist.

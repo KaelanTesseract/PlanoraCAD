@@ -75,3 +75,93 @@ fn a_slit_edge_is_drawn() {
         }
     }
 }
+
+/// Zwei 10-mm-Würfel, die sich nur entlang der Kante x = 10, y = 10 berühren (TP 5a): ein Körper
+/// mit Klemmkante.
+fn pinch_body() -> Solid {
+    let b = k()
+        .transform(
+            &cube(10.0),
+            &DMat4::from_translation(DVec3::new(10.0, 10.0, 0.0)),
+        )
+        .unwrap();
+    let s = k().boolean(&cube(10.0), &b, BoolOp::Union).unwrap();
+    assert_eq!(planora_kernel::topology::nonmanifold_edges(&s).len(), 1);
+    s
+}
+
+/// Schnitt quer durch die Klemmkante: Die Schnittfläche besteht aus den beiden Quadraten (zusammen
+/// 200 mm²), der geschnittene Körper ist gültig, und die Schnittansicht lässt sich rechnen.
+#[test]
+fn section_through_pinch_edge() {
+    use planora_drawing::section::*;
+    use planora_drawing::{Basis, compute_section};
+    let s = pinch_body();
+    let plane = SectionPlane {
+        kind: ViewKind::Top,
+        offset: 5.0,
+    };
+    let CutOutcome::Cut { solid, .. } = cut_body(&s, 0, &plane, &Tolerance::default()).unwrap()
+    else {
+        panic!("expected a cut");
+    };
+    planora_kernel::validate(&solid).unwrap();
+    let regions = section_regions(&solid, 0);
+    assert!(!regions.is_empty());
+    let basis = Basis::of(ViewKind::Top);
+    let area: f64 = regions
+        .iter()
+        .flat_map(|r| r.loops.iter())
+        .map(|l| polygon_area(&loop_polygon(l, &basis, 1e-4)))
+        .sum();
+    assert!((area - 200.0).abs() < 1e-6, "area {area}");
+    let bodies = [DrawBody {
+        name: "K".into(),
+        solid: &s,
+    }];
+    let out = compute_section(&bodies, &plane, compute_view, &Progress::new()).unwrap();
+    assert!(!out.lines.strokes.is_empty());
+}
+
+/// Schnittebene genau durch die Klemmkante (sie liegt in der Ebene): Der Schnitt gelingt (mit
+/// der üblichen Verschiebung neben die Ecken) und liefert eine Schnittfläche.
+#[test]
+fn section_plane_containing_the_pinch_edge() {
+    use planora_drawing::compute_section;
+    use planora_drawing::section::SectionPlane;
+    let s = pinch_body();
+    let bodies = [DrawBody {
+        name: "K".into(),
+        solid: &s,
+    }];
+    for kind in [ViewKind::Front, ViewKind::Right] {
+        let plane = SectionPlane { kind, offset: 10.0 };
+        let out = compute_section(&bodies, &plane, compute_view, &Progress::new()).unwrap();
+        assert!(!out.data.regions.is_empty(), "{kind:?}");
+    }
+}
+
+/// Ansichten eines Körpers mit Klemmkante lassen sich rechnen; isometrisch wird die Klemmkante
+/// gezeichnet.
+#[test]
+fn a_pinch_edge_is_drawn() {
+    let s = pinch_body();
+    let pinch = planora_kernel::topology::nonmanifold_edges(&s)[0].index();
+    let bodies = [DrawBody {
+        name: "K".into(),
+        solid: &s,
+    }];
+    for kind in [ViewKind::Front, ViewKind::Top, ViewKind::Isometric] {
+        let v = compute_view(&bodies, kind, &Progress::new()).unwrap();
+        assert!(!v.strokes.is_empty());
+        if kind != ViewKind::Isometric {
+            continue; // Gerade Ansichten: Die Klemmkante fällt auf einen Punkt oder andere Kanten.
+        }
+        assert!(
+            v.strokes
+                .iter()
+                .any(|st| matches!(st.origin, StrokeOrigin::Edge { edge, .. } if edge == pinch)),
+            "{kind:?}"
+        );
+    }
+}

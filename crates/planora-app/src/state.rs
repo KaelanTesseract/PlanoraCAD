@@ -4146,49 +4146,66 @@ fn section_error(e: &planora_kernel::SectionError, section: bool) -> Msg {
     }
 }
 
-/// Kanten, die in einer Fläche zweimal vorkommen (Nähte von Zylinder, Kegel und Kugel): Sie
-/// sind keine echten Ränder und werden nicht projiziert.
+/// Nähte von Zylinder, Kegel und Kugel: Kanten, deren Halbkanten alle in derselben Fläche liegen
+/// (wie in der Zeichnung). Sie sind keine echten Ränder und werden nicht projiziert. Eine
+/// Schlitzkante (TP 5a) liegt zweimal in einer Fläche und noch in den Flächen des anderen
+/// Bereichs: Sie ist eine echte Kante.
 fn seam_edges(solid: &Solid) -> std::collections::HashSet<Id<Edge>> {
-    let mut seams = std::collections::HashSet::new();
-    for (_, face) in solid.faces.iter() {
-        let mut seen = std::collections::HashSet::new();
+    let mut faces: std::collections::HashMap<Id<Edge>, Vec<Id<Face>>> =
+        std::collections::HashMap::new();
+    for (fid, face) in solid.faces.iter() {
         for he in std::iter::once(&face.outer)
             .chain(&face.inner)
             .flat_map(|l| &l.half_edges)
         {
-            if !seen.insert(he.edge) {
-                seams.insert(he.edge);
-            }
+            faces.entry(he.edge).or_default().push(fid);
         }
     }
-    seams
+    faces
+        .into_iter()
+        .filter(|(_, fs)| fs.len() >= 2 && fs.iter().all(|f| *f == fs[0]))
+        .map(|(e, _)| e)
+        .collect()
 }
 
-/// Die Kanten der Schleifen von `face` (außen, dann die Löcher), ohne Nähte und Wiederholung;
-/// `None`, wenn es die Fläche nicht gibt.
+/// Kanten, die nicht projiziert werden: Nähte und Kanten der Länge 0 von Eckenschleifen (TP 5a).
+fn skipped_edges(solid: &Solid) -> std::collections::HashSet<Id<Edge>> {
+    let mut out = seam_edges(solid);
+    out.extend(
+        solid
+            .edges
+            .iter()
+            .filter(|(_, e)| e.is_point())
+            .map(|(id, _)| id),
+    );
+    out
+}
+
+/// Die Kanten der Schleifen von `face` (außen, dann die Löcher), ohne Nähte, Kanten der Länge 0
+/// und Wiederholung; `None`, wenn es die Fläche nicht gibt.
 fn face_edges(solid: &Solid, face: Id<Face>) -> Option<Vec<Id<Edge>>> {
     let f = solid.faces.get(face)?;
-    let seams = seam_edges(solid);
+    let skipped = skipped_edges(solid);
     let mut out: Vec<Id<Edge>> = Vec::new();
     for he in std::iter::once(&f.outer)
         .chain(&f.inner)
         .flat_map(|l| &l.half_edges)
     {
-        if !seams.contains(&he.edge) && !out.contains(&he.edge) {
+        if !skipped.contains(&he.edge) && !out.contains(&he.edge) {
             out.push(he.edge);
         }
     }
     Some(out)
 }
 
-/// Alle Kanten des Körpers ohne Nähte.
+/// Alle Kanten des Körpers ohne Nähte und Kanten der Länge 0.
 fn body_edges(solid: &Solid) -> Vec<Id<Edge>> {
-    let seams = seam_edges(solid);
+    let skipped = skipped_edges(solid);
     solid
         .edges
         .iter()
         .map(|(id, _)| id)
-        .filter(|id| !seams.contains(id))
+        .filter(|id| !skipped.contains(id))
         .collect()
 }
 

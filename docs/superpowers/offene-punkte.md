@@ -26,15 +26,15 @@ Stand: 2026-10-09. Bewusst offen gelassen; Fehlerfälle liefern einen benannten 
 
 **Was nicht geht (benannter Fehler statt Ergebnis)**
 - Nur Stufe A: Schnitte von Ebene, Zylinder, Kegel, Kugel und Torus, soweit sie ebene Kurven oder Kreise ergeben. Andere Paare (Raumkurven, z. B. zwei Zylinder mit gekreuzten Achsen, schräge Kegel- oder Torus-Ebenenschnitte) liefern „Der Schnitt von … mit … wird noch nicht unterstützt“.
-- Berührung nur an einer Kante, ohne gemeinsame Fläche (zwei Quader, Kante an Kante): Vereinigen liefert „Die Körper berühren sich nur an einer Kante oder tangential …“ (früher „Kante N wird 4-mal verwendet“), Abziehen liefert A unverändert, Schneiden „Das Ergebnis ist leer“ (festgeschrieben in `boxes_touching_only_at_an_edge_do_not_panic`). Als Berührung gemeldet wird eine mehrfach benutzte Kante nur, wenn kein Flächenstück im Inneren des anderen Körpers liegt; sonst bleibt es „Das Ergebnis ist ungültig“, damit echte Fehler nicht verdeckt werden.
+- (Erledigt in TP 5a, nicht-mannigfaltige Kanten, 2026-12-15:) Berührung nur an einer Kante, ohne gemeinsame Fläche (zwei Quader, Kante an Kante): Vereinigen ergibt jetzt wie in Fusion einen gültigen Körper mit einer Klemmkante (die Kante gehört zu vier Flächen), Abziehen liefert A unverändert, Schneiden „Das Ergebnis ist leer“. Den Berührungsfehler gibt es nur noch für gekrümmte Flächen, die sich tangential berühren: „Die Körper berühren sich an gekrümmten Flächen nur tangential oder liegen zu knapp beieinander; diese Lage lässt sich nicht sicher auswerten“. Echte Fehler (Lücke, falsch gedrehte oder doppelte Fläche, ungerade Kantenbenutzung) bleiben „Das Ergebnis ist ungültig“.
 - Tangentialkontakt mit Polen auf Kanten: Eine Kugel (r = 5), geschnitten mit einem gleich großen Quader genau durch ihre Mitte, berührt die Schnittfläche an deren Randkanten, und die Pole liegen auf Quaderkanten. Das ergibt heute den Berührungsfehler (Test `half_sphere_by_a_box` erlaubt auch ein korrektes Ergebnis); mit einem etwas größeren Quader klappt derselbe Schnitt (`half_sphere_by_a_larger_box`). Bei CAD-typischen „genau passenden“ Maßen kann das häufiger vorkommen. Nicht jede Tangentiallage scheitert: ein Zylinder, der eine Quaderseite außen berührt, liefert beim Vereinigen und Abziehen ein gültiges Ergebnis.
 - Sehr dünne Bereiche: Findet die Einordnung auf ihrem 24×24-Raster keinen Innenpunkt eines Flächenstücks, endet die Operation mit „Die Lage eines Flächenstücks … ließ sich nicht sicher bestimmen“.
-- Ecke genau auf einer Fläche des anderen Körpers (z. B. ein um 45° gedrehter Quader, dessen Kante bzw. Ecke genau auf einer Quaderseite aufliegt): liefert heute den Berührungsfehler („Die Körper berühren sich so, dass die Toleranz keine sichere Entscheidung zulässt“).
+- (Erledigt in TP 5a, nicht-mannigfaltige Kanten:) Ecke oder Kante genau auf einer Fläche des anderen Körpers (z. B. ein um 45° gedrehter Quader, dessen Kante bzw. Ecke genau auf einer Quaderseite aufliegt): ergibt jetzt wie in Fusion einen Körper; die Fläche bleibt ganz und trägt einen Schlitz (Kante) bzw. eine Eckenschleife (Ecke).
 
 **Was geht, aber unschön ist**
 - Gedrehte Nähte koaxialer Zylinder: Geschlossene Kanten werden beim Zusammennähen über Startpunkt und Mittelpunkt zugeordnet. Mit gegeneinander verdrehten Nähten beobachtet funktionsfähig; gezielt geprüft nur für Nähte, die um 0,7 rad verdreht sind (Test `coaxial_cylinders_with_rotated_seams`: Vereinigen, Abziehen, Schneiden, auch bei gleichem Radius).
 - An einer Kegelspitze enthält das Netz flächenlose Dreiecke (Rasterpunkte einer Mantellinie liegen mit der Spitze auf einer Geraden). Sie halten das Netz geschlossen und ändern das Volumen nicht.
-- Berühren sich zwei Körper nur an einer Ecke, besteht die Vereinigung aus zwei Schalen mit einer gemeinsamen Ecke (nicht mannigfaltig; Volumen stimmt; bewusst akzeptiert).
+- (Geändert in TP 5a, nicht-mannigfaltige Kanten:) Berühren sich zwei Körper nur an einer Ecke, ist die Vereinigung ein Körper mit einer Schale (wie Fusion); Volumen und Netz stimmen.
 - Bündige Flächen werden nicht automatisch zusammengefasst (zusätzliche Kanten und Flächen nach dem Vereinigen).
 
 **Geschwindigkeit**
@@ -4485,3 +4485,21 @@ Je Punkt dieselbe Eingabe in Fusion und in PlanoraCAD, Ergebnis vergleichen:
 14. **Auge bei „Automatisch auswählen“:** ausgeblendeten Körper im Baum, der vom Werkzeug getroffen wird; Fusion rechnet nach aktueller Sichtbarkeit.
 15. **Dehnen** bei ebenem Ziel (Zur ausgewählten Fläche / Zu angrenzenden Flächen): ob Fusion dort etwas ändert.
 16. **Vorschau:** Ergebnis-Vorschau mit ausgeblendeten Beteiligten beim Ziehen, Zahl am Zeiger, Verhalten beim Schweben über einen Körper.
+
+## TP 5a – Nicht-mannigfaltige Kanten (Körper, die sich an Kanten oder Ecken berühren)
+
+Stand: 2026-12-15. Plan: `docs/superpowers/plans/2026-12-15-nichtmannigfaltige-kanten.md`.
+
+**Was jetzt geht (wie Fusion)**
+- Zwei Körper, die sich nur entlang einer geraden Kante oder in einem Punkt berühren, werden beim Vereinigen und beim Extrudieren ein gültiger Körper mit einer Schale. Die gemeinsame Kante heißt Klemmkante und gehört zu vier Flächen. Liegt eine Kante im Inneren einer fremden Fläche, bleibt die Fläche ganz und trägt einen Schlitz; liegt eine Ecke darin, trägt sie eine Eckenschleife (eine Kante der Länge 0).
+- Netz, Volumen und Eigenschaften stimmen; der Körper gilt nicht als „ungenau“.
+- Die Behelfe von früher sind weg: kein Berührungsfehler mehr bei geraden Berührungen.
+- STEP-Export schreibt einen solchen Körper je Teil als eigenen Volumenkörper; der STEP-Import macht aus jedem Volumenkörper der Datei einen eigenen Körper.
+- App: Zeichnung, Schnittansicht, Kollision, Messen und Projizieren kommen mit Klemmkanten, Schlitzen und Eckenschleifen zurecht. Eine Kante der Länge 0 wird nie gezeichnet, hervorgehoben oder projiziert. Eine Schlitzkante wird projiziert wie jede andere Kante (vorher galt sie als Naht und fiel weg).
+- Kollision: Kante an Kante oder Ecke an Ecke ist weder Überschneidung noch Berührfläche; das Paar gilt als frei.
+
+**Offen**
+- **Gekrümmte tangentiale Berührungen** (Zylinder an Zylinder entlang einer Linie, Kugel auf einer Fläche, Pole auf Kanten) bleiben beim Berührungsfehler „Die Körper berühren sich an gekrümmten Flächen nur tangential …“. Kommt später.
+- **Ältere Versionen:** Eine Projektdatei kann jetzt eingelesene STEP-Körper enthalten, deren gespeicherter Text Klemmkanten, Schlitze oder Eckenschleifen hat. Das Dateiformat ist gleich, aber ältere Versionen von PlanoraCAD lehnen solche Körper beim Öffnen ab. Gehört als Hinweis in die Release-Notizen.
+- **STEP-Export, Prüfung der Teile:** Jedes Teil wird vor dem Schreiben noch einmal geprüft; scheitert die Prüfung, wird der Körper mit Grund ausgelassen. Einen Fall, in dem das Trennen gelingt, die Prüfung aber scheitert, gibt es bisher nicht als Test.
+- Verrunden und Fasen an einer Klemmkante oder an einer Kante, die an einer Berührstelle endet, ergeben eine eigene Fehlermeldung statt eines Ergebnisses.
