@@ -84,6 +84,8 @@ pub struct FoundBody {
     pub items: Vec<u64>,
     /// `GEOMETRIC_REPRESENTATION_CONTEXT` der Darstellung (`None` bei freien Volumen-Einträgen).
     pub context: Option<u64>,
+    /// Die Darstellung, in der der Volumen-Eintrag steht (`None` bei freien Volumen-Einträgen).
+    pub rep: Option<u64>,
     /// Bewegung in mm (Einheitslage bei `placement_note`).
     pub placement: DMat4,
     pub placement_note: Option<String>,
@@ -1007,10 +1009,11 @@ impl<'a> Finder<'a> {
         let mut used: HashSet<String> = HashSet::new();
         let mut out = Vec::with_capacity(hits.len());
         for h in hits {
-            let (raw, context) = match h.rep {
+            let (raw, context, rep) = match h.rep {
                 Some(r) => (
                     self.raw_name(r, &members[group_of[r]], &h.items),
                     self.reps[r].context,
+                    Some(self.reps[r].id),
                 ),
                 None => (
                     clean_name(
@@ -1018,6 +1021,7 @@ impl<'a> Finder<'a> {
                             .first()
                             .map_or_else(String::new, |&s| self.solid_name(s)),
                     ),
+                    None,
                     None,
                 ),
             };
@@ -1031,6 +1035,7 @@ impl<'a> Finder<'a> {
                 name,
                 items: h.items,
                 context,
+                rep,
                 placement,
                 placement_note,
                 placement_guessed,

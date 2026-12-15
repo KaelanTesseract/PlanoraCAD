@@ -520,7 +520,7 @@ fn step_test_files_read_as_today() {
     // Alle STEP-Testdateien lesen heute so (Körper, Flächen, Kanten, Ecken, Geschlecht); der
     // Validator ist grün. Muss nach Task 2 gleich bleiben (die Pole des Torus dürfen nichts
     // ändern, weil keine Datei einen Spindeltorus enthält). gemessen auf master b43afdaa
-    let want: [(&str, &[&str]); 14] = [
+    let want: [(&str, &[&str]); 15] = [
         ("bore_halves.step", &["Ring:ok f6 e12 v8 g1"]),
         ("bore_seam.step", &["Ring:ok f4 e6 v4 g1"]),
         ("box_ap214.step", &["Würfel:ok f6 e12 v8 g0"]),
@@ -593,6 +593,14 @@ fn step_test_files_read_as_today() {
                 "Zwei Quader:ok f6 e12 v8 g0",
                 "Zwei Quader (2):ok f6 e12 v8 g0",
                 "Ringhöhle:ok f7 e14 v9 g1",
+            ],
+        ),
+        // Eigener normalisierter Text (c914784e) mit zwei Stücken: beim Import je MSB ein Körper.
+        (
+            "zwei_quader_normal_c914784e.step",
+            &[
+                "Zwei Quader:ok f6 e12 v8 g0",
+                "Zwei Quader (2):ok f6 e12 v8 g0",
             ],
         ),
     ];
