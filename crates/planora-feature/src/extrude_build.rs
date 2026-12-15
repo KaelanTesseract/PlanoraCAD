@@ -598,7 +598,7 @@ pub(crate) fn tools(
             out.push(checked(doc, solid, id.0)?);
         }
         if merges_touching_tools(kind) && out.len() > 1 {
-            out = merge_touching(doc, kernel, out)?;
+            out = merge_touching(doc, kernel, out);
         }
         return Ok(out);
     }
@@ -693,7 +693,7 @@ pub(crate) fn tools(
     // Skizzenprofile, die sich an einer Ecke berühren (ein Körper mit Klemmkante) oder deren
     // dünne Wände (auch offener Linien) sich treffen.
     if merges_touching_tools(kind) && out.len() > 1 {
-        out = merge_touching(doc, kernel, out)?;
+        out = merge_touching(doc, kernel, out);
     }
     Ok(out)
 }
@@ -709,13 +709,13 @@ fn merges_touching_tools(kind: &FeatureKind) -> bool {
 /// Vereinigung ist ein zusammenhängender Körper); getrennte bleiben eigene Körper in der
 /// Reihenfolge der Auswahl. Eine Vereinigung steht am Platz ihres ersten Werkzeugs. Werkzeuge,
 /// deren Hüllen sich nicht treffen, werden nicht erst vereinigt; die Hüllen werden je Werkzeug
-/// einmal gebildet. Eine gekrümmt tangentiale Berührung (`AmbiguousContact`) zählt nicht, andere
-/// Fehler des Kernels sind Fehler.
+/// einmal gebildet. Scheitert die Vereinigung (gekrümmt tangential, Grenze des Kernels), bleiben
+/// die beiden Werkzeuge getrennt wie vor dem Zusammenfassen.
 fn merge_touching(
     doc: &crate::model::Document,
     kernel: &AnalyticKernel,
     tools: Vec<Solid>,
-) -> Result<Vec<Solid>, FeatureError> {
+) -> Vec<Solid> {
     let hull = |s: &Solid| Hull::of(doc, kernel, s).ok();
     let meets = |a: &Option<Hull>, b: &Option<Hull>| match (a, b) {
         (Some(a), Some(b)) => a.meets(b),
@@ -741,8 +741,10 @@ fn merge_touching(
                     at = Some(at.map_or(i, |a| a.min(i)));
                     i = 0;
                 }
-                Ok(_) | Err(planora_kernel::BooleanError::AmbiguousContact) => i += 1,
-                Err(e) => return Err(boolean_error(&out[i].0, &cur, &e)),
+                // Getrennt oder nicht vereinbar (auch eine Grenze des Kernels, etwa bei
+                // Freiform): die Werkzeuge bleiben wie früher eigene Körper; das Zusammenfassen
+                // darf eine Extrusion nie scheitern lassen (Review M-a).
+                _ => i += 1,
             }
         }
         match at {
@@ -750,7 +752,7 @@ fn merge_touching(
             None => out.push((cur, cur_hull)),
         }
     }
-    Ok(out.into_iter().map(|(s, _)| s).collect())
+    out.into_iter().map(|(s, _)| s).collect()
 }
 
 /// Fehler „Symmetrisch nur mit Grenztyp Abstand“ (Handtest D2, wie Fusion).

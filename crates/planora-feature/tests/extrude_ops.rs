@@ -1785,8 +1785,9 @@ fn ordinary_models_keep_body_keys() {
     assert_eq!(got, expected);
 }
 
-/// Review M1: Profile A, B, C, nur A und C berühren sich an einer Ecke, B liegt frei in der
-/// gemeinsamen Hülle. Das vereinigte Werkzeug steht am Platz von A, B dahinter.
+/// Review M1: Profile A, B, C in dieser Auswahlfolge, nur A und C berühren sich an einer Ecke, B
+/// liegt frei in der gemeinsamen Hülle. Das vereinigte Werkzeug steht am Platz von A, B dahinter
+/// (früher hinten: [B, A ∪ C]).
 #[test]
 fn corner_merged_tool_keeps_the_place_of_its_first_profile() {
     let mut d = Document::new();
@@ -1795,22 +1796,25 @@ fn corner_merged_tool_keeps_the_place_of_its_first_profile() {
         &[
             &[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)],
             &[(11.0, 0.0), (20.0, 0.0), (20.0, 9.0), (11.0, 9.0)],
-            &[(10.0, 10.0), (20.0, 10.0), (20.0, 20.0), (10.0, 20.0)],
+            &[(10.0, 10.0), (22.0, 10.0), (22.0, 20.0), (10.0, 20.0)],
         ],
     );
-    let areas: Vec<f64> = profiles.iter().map(|(_, a)| *a).collect();
-    let refs = profiles.into_iter().map(|(r, _)| r).collect::<Vec<_>>();
-    assert_eq!(refs.len(), 3);
+    // Auswahl fest in der Folge A (100), B (81), C (120).
+    let pick = |area: f64| {
+        profiles
+            .iter()
+            .find(|(_, a)| (a - area).abs() < 1e-6)
+            .unwrap()
+            .0
+            .clone()
+    };
+    let refs = vec![pick(100.0), pick(81.0), pick(120.0)];
     let ext = extrusion(&mut d, s, refs, 10.0, BodyOp::NewBody, Participants::Auto);
     assert_eq!(status(&d, ext), FeatureStatus::Ok);
     assert_eq!(visible(&d), vec![body(ext, 0), body(ext, 1)]);
-    // Platz 0: A ∪ C (2000) dort, wo das erste der beiden Profile steht; B (810) am Platz,
-    // der seiner Stelle unter den übrigen Werkzeugen entspricht.
-    let b_first = areas.iter().position(|a| (a - 81.0).abs() < 1e-6).unwrap() == 0;
-    let (merged, free) = if b_first { (1, 0) } else { (0, 1) };
-    assert_volume(d.body(body(ext, merged)).unwrap(), 2000.0);
-    assert_volume(d.body(body(ext, free)).unwrap(), 810.0);
-    assert_eq!(d.body(body(ext, merged)).unwrap().shells.len(), 1);
+    assert_volume(d.body(body(ext, 0)).unwrap(), 2200.0);
+    assert_volume(d.body(body(ext, 1)).unwrap(), 810.0);
+    assert_eq!(d.body(body(ext, 0)).unwrap().shells.len(), 1);
 }
 
 fn thin_kind(s: FeatureId, refs: Vec<planora_sketch::ProfileRef>) -> FeatureKind {
@@ -1983,4 +1987,111 @@ fn thin_separate_lines_stay_two_bodies_in_order() {
     assert_eq!(status(&d, e), FeatureStatus::Ok);
     assert_eq!(visible(&d), vec![body(e, 0)]);
     assert_volume(d.body(body(e, 0)).unwrap(), 200.0);
+}
+
+/// Fusion gemessen (Runde 3): zwei Rechtecke 10 × 10 mit gemeinsamer Seite, dünn 1 mm Seite 1,
+/// 10 tief → ein Körper, 0,56 cm³.
+#[test]
+fn thin_profiles_sharing_a_side_are_one_body() {
+    let mut d = Document::new();
+    let (s, refs) = skizze(
+        &mut d,
+        &[rect(0.0, 0.0, 10.0, 10.0), rect(10.0, 0.0, 20.0, 10.0)],
+    );
+    let ext = d.add_feature("Extrusion 1", thin_kind(s, refs)).unwrap();
+    assert_eq!(status(&d, ext), FeatureStatus::Ok);
+    assert_eq!(visible(&d), vec![body(ext, 0)]);
+    let solid = d.body(body(ext, 0)).unwrap();
+    assert_eq!(solid.shells.len(), 1);
+    assert_volume(solid, 560.0);
+}
+
+/// Review M-a: Ein L-Profil und ein Kreis in seiner Ecke (Hüllen überlappen, 2 mm Spalt): wie
+/// bisher zwei Körper in der Auswahlfolge, kein Fehler.
+#[test]
+fn arc_profile_in_the_corner_of_an_l_stays_separate() {
+    let mut d = Document::new();
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    let corners = [
+        (0.0, 0.0),
+        (30.0, 0.0),
+        (30.0, 5.0),
+        (5.0, 5.0),
+        (5.0, 30.0),
+        (0.0, 30.0),
+    ];
+    let ids: Vec<_> = corners
+        .iter()
+        .map(|&(x, y)| sk.add_point(x, y).unwrap())
+        .collect();
+    for i in 0..ids.len() {
+        sk.add_line(ids[i], ids[(i + 1) % ids.len()]).unwrap();
+    }
+    let c = sk.add_point(12.0, 12.0).unwrap();
+    sk.add_circle(c, 5.0).unwrap();
+    let extracted = sk.profiles();
+    assert_eq!(extracted.refs.len(), 2);
+    // Das L zuerst gewählt (der Kreis hat die kleinere Fläche).
+    let mut refs: Vec<_> = extracted
+        .refs
+        .iter()
+        .cloned()
+        .zip(extracted.profiles.iter().map(|p| p.outer.segments.len()))
+        .collect();
+    refs.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    let refs: Vec<_> = refs.into_iter().map(|(r, _)| r).collect();
+    let s = d
+        .add_feature(
+            "Skizze 1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let ext = extrusion(&mut d, s, refs, 10.0, BodyOp::NewBody, Participants::Auto);
+    assert_eq!(status(&d, ext), FeatureStatus::Ok);
+    assert_eq!(visible(&d), vec![body(ext, 0), body(ext, 1)]);
+    assert_volume(d.body(body(ext, 0)).unwrap(), 2750.0);
+    assert_volume(
+        d.body(body(ext, 1)).unwrap(),
+        25.0 * std::f64::consts::PI * 10.0,
+    );
+}
+
+/// Review A4: Ausschneiden und Schnittmenge mit einem vereinigten Werkzeug, das eine Klemmkante
+/// hat (zwei Rechtecke Ecke an Ecke): gültiges Ergebnis, richtiges Volumen.
+#[test]
+fn cut_and_intersect_with_a_pinched_tool() {
+    for (op, expected) in [(BodyOp::Cut, 7000.0), (BodyOp::Intersect, 2000.0)] {
+        let mut d = Document::new();
+        let b = quader(
+            &mut d,
+            "Quader 1",
+            DVec3::new(30.0, 30.0, 10.0),
+            DVec3::new(-5.0, -5.0, 0.0),
+        );
+        let (s, refs) = skizze(
+            &mut d,
+            &[rect(0.0, 0.0, 10.0, 10.0), rect(10.0, 10.0, 20.0, 20.0)],
+        );
+        let ext = extrusion(
+            &mut d,
+            s,
+            refs,
+            20.0,
+            op,
+            Participants::Fixed(vec![body(b, 0)]),
+        );
+        assert_eq!(status(&d, ext), FeatureStatus::Ok, "{op:?}");
+        assert_eq!(visible(&d), vec![body(ext, 0)], "{op:?}");
+        let solid = d.body(body(ext, 0)).unwrap();
+        planora_kernel::validate(solid).unwrap();
+        assert_volume(solid, expected);
+        assert_eq!(d.body_key(body(ext, 0)), d.body_key(body(b, 0)), "{op:?}");
+        d.check_invariants().unwrap();
+    }
 }
