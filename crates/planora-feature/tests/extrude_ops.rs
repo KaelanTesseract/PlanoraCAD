@@ -1450,3 +1450,70 @@ fn join_with_edge_touching_neighbour_joins_only_the_face_contact() {
         assert_volume(joined.solid, 8000.0);
     }
 }
+
+/// Review I1: Eine Skizze mit zwei getrennten Rechtecken. Das eine sitzt Fläche an Fläche auf
+/// Quader 2, das andere liegt daneben und berührt Quader 2 nur an dessen oberer Kante (x = 20).
+/// Die Kante des einen Werkzeugs darf die Flächenberührung des anderen nicht verdecken.
+fn two_tools_model() -> (Document, FeatureId, FeatureKind) {
+    let mut d = Document::new();
+    let q2 = quader(
+        &mut d,
+        "Quader 2",
+        DVec3::new(20.0, 20.0, 10.0),
+        DVec3::new(0.0, 0.0, -10.0),
+    );
+    let (s, refs) = skizze(
+        &mut d,
+        &[rect(2.0, 2.0, 18.0, 18.0), rect(20.0, 0.0, 40.0, 20.0)],
+    );
+    assert_eq!(refs.len(), 2);
+    let kind = FeatureKind::Extrude {
+        sketch: s,
+        profiles: ProfileSel::Refs(refs),
+        height: 10.0,
+        taper: 0.0,
+        options: Some(Box::new(ExtrudeOptions {
+            op: BodyOp::Join,
+            participants: Participants::Auto,
+            ..Default::default()
+        })),
+    };
+    (d, q2, kind)
+}
+
+#[test]
+fn edge_contact_of_one_tool_does_not_hide_face_contact_of_another() {
+    let (d, q2, kind) = two_tools_model();
+    assert_eq!(
+        extrude_touched_bodies(&d, &kind, None).unwrap(),
+        vec![body(q2, 0)]
+    );
+}
+
+#[test]
+fn join_with_one_tool_on_the_face_and_one_at_the_edge() {
+    let (d0, q2, kind) = two_tools_model();
+    for participants in [Participants::Auto, Participants::Fixed(vec![body(q2, 0)])] {
+        let mut d = d0.clone();
+        let e = d
+            .add_feature(
+                "Extrusion 1",
+                with_participants(&kind, participants.clone()),
+            )
+            .unwrap();
+        assert_eq!(status(&d, e), FeatureStatus::Ok, "{participants:?}");
+        assert!(
+            d.feature(e).unwrap().warning().is_none(),
+            "{participants:?}"
+        );
+        let mut vols: Vec<f64> = d.visible_bodies().iter().map(|v| volume(v.solid)).collect();
+        vols.sort_by(f64::total_cmp);
+        // Werkzeug an der Kante als eigener Körper, Quader 2 mit dem anderen Werkzeug verbunden.
+        assert_eq!(vols.len(), 2, "{participants:?}: {vols:?}");
+        assert!((vols[0] - 4000.0).abs() < 1e-3, "{vols:?}");
+        assert!(
+            (vols[1] - (4000.0 + 16.0 * 16.0 * 10.0)).abs() < 1e-3,
+            "{vols:?}"
+        );
+    }
+}

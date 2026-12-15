@@ -207,3 +207,82 @@ fn inserting_at_the_marker_only_allows_earlier_references() {
     assert_eq!(d.index_of(m), Some(1));
     d.check_invariants().unwrap();
 }
+
+fn block(d: &mut Document, name: &str, size: DVec3, origin: DVec3) -> FeatureId {
+    d.add_feature(name, FeatureKind::Box { size, origin })
+        .unwrap()
+}
+
+fn boolean(
+    d: &mut Document,
+    name: &str,
+    target: FeatureId,
+    tool: FeatureId,
+    op: BoolOp,
+) -> FeatureId {
+    let r = |feature| BodyRef { feature, index: 0 };
+    d.add_feature(
+        name,
+        FeatureKind::Boolean {
+            target: r(target),
+            tool: r(tool),
+            op,
+        },
+    )
+    .unwrap()
+}
+
+/// Review M1: Stücke, die sich nur an Kanten berühren (Kernel, Handtest 2 H2), werden wie bei
+/// der Extrusion eigene Körper (das größte zuerst). Getrennte Stücke ohne Berührung bleiben wie
+/// bisher ein Körper.
+#[test]
+fn boolean_splits_pieces_touching_at_edges_into_bodies() {
+    let mut d = Document::new();
+    let base = block(
+        &mut d,
+        "A",
+        DVec3::new(40.0, 30.0, 20.0),
+        DVec3::new(-20.0, -15.0, -20.0),
+    );
+    let boss = block(
+        &mut d,
+        "B",
+        DVec3::new(16.0, 12.0, 10.0),
+        DVec3::new(-8.0, -6.0, 0.0),
+    );
+    let joined = boolean(&mut d, "U", base, boss, BoolOp::Union);
+    let pocket = block(
+        &mut d,
+        "C",
+        DVec3::new(16.0, 12.0, 10.0),
+        DVec3::new(-8.0, -6.0, -10.0),
+    );
+    let cut = boolean(&mut d, "D", joined, pocket, BoolOp::Difference);
+    assert_eq!(d.feature(cut).unwrap().status, FeatureStatus::Ok);
+    let bodies: Vec<_> = d
+        .visible_bodies()
+        .into_iter()
+        .filter(|v| v.body.feature == cut)
+        .collect();
+    assert_eq!(bodies.len(), 2);
+    let top = |s: &planora_kernel::Solid| {
+        s.vertices
+            .iter()
+            .map(|(_, v)| v.point.z)
+            .fold(f64::MIN, f64::max)
+    };
+    assert_eq!(top(bodies[0].solid), 0.0, "das größere Stück zuerst");
+    assert_eq!(top(bodies[1].solid), 10.0);
+
+    // Getrennte Stücke ohne Berührung: unverändert ein Körper.
+    let mut d = Document::new();
+    let a = block(&mut d, "A", DVec3::splat(10.0), DVec3::ZERO);
+    let b = block(&mut d, "B", DVec3::splat(10.0), DVec3::new(30.0, 0.0, 0.0));
+    let u = boolean(&mut d, "U", a, b, BoolOp::Union);
+    let n = d
+        .visible_bodies()
+        .into_iter()
+        .filter(|v| v.body.feature == u)
+        .count();
+    assert_eq!(n, 1);
+}

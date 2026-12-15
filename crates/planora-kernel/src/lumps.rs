@@ -120,6 +120,29 @@ fn diagonal_squared(s: &Solid) -> f64 {
 /// einmal kopiert, die Marken der Flächen bleiben.
 fn copy_shells(s: &Solid, shells: &[&Vec<Id<Face>>]) -> Solid {
     let mut out = Solid::new();
+    copy_shells_into(&mut out, s, shells);
+    out
+}
+
+/// Fasst die Körper `parts` ohne Boolesche Operation zu einem Körper mit allen ihren Schalen
+/// zusammen (Ecken und Kanten je Teil kopiert, nichts verschmolzen). Für Stücke, die sich nicht
+/// überlappen, etwa solche, die sich nur an einer Kante berühren.
+pub fn gather_lumps(parts: &[Solid]) -> Solid {
+    let mut out = Solid::new();
+    for part in parts {
+        let shells: Vec<Vec<Id<Face>>> = if part.shells.is_empty() {
+            vec![part.faces.iter().map(|(id, _)| id).collect()]
+        } else {
+            part.shells.iter().map(|sh| sh.faces.clone()).collect()
+        };
+        let refs: Vec<&Vec<Id<Face>>> = shells.iter().collect();
+        copy_shells_into(&mut out, part, &refs);
+    }
+    out
+}
+
+/// Kopiert die Flächen der Schalen `shells` von `s` als eigene Schalen nach `out`.
+fn copy_shells_into(out: &mut Solid, s: &Solid, shells: &[&Vec<Id<Face>>]) {
     let mut vmap: HashMap<usize, Id<Vertex>> = HashMap::new();
     let mut emap: HashMap<usize, Id<Edge>> = HashMap::new();
     for faces in shells {
@@ -158,5 +181,4 @@ fn copy_shells(s: &Solid, shells: &[&Vec<Id<Face>>]) -> Solid {
         }
         out.shells.push(Shell { faces: ids });
     }
-    out
 }

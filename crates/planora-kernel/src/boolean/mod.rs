@@ -502,8 +502,10 @@ fn check_freeform_result(s: &Solid, tol: &Tolerance) -> Result<(), BooleanError>
 /// wenn sich die Körper nur an einer Kante berühren (Spec-Nicht-Ziel). Das wird nur dann als
 /// `AmbiguousContact` gemeldet, wenn kein Flächenstück eines Körpers im Inneren des anderen
 /// liegt (`interiors_overlap == false`): Dann haben die Körper kein gemeinsames Volumen, und es
-/// gibt nichts zu verschneiden. Überlappen sie sich, bleibt es `ResultInvalid`, damit echte
-/// Fehler etwa beim Zusammennähen sichtbar bleiben.
+/// gibt nichts zu verschneiden. Überlappen sie sich, versucht `run` vorher, Stücke zu trennen,
+/// die sich nur an Kanten berühren (`sew::split_edge_touching_lumps`, Handtest 2, H2); erst wenn
+/// das nicht eindeutig geht, kommt dieser Fehler als `ResultInvalid`, damit echte Fehler etwa
+/// beim Zusammennähen sichtbar bleiben.
 fn result_error(e: ValidationError, interiors_overlap: bool) -> BooleanError {
     match e {
         ValidationError::EdgeUseCount(_, n) if n > 2 && !interiors_overlap => {

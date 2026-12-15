@@ -474,12 +474,13 @@ fn compute_unchecked(
             if target == tool {
                 return Err(FeatureError::InvalidInput(tr!("feature-target-tool")));
             }
-            let mut result = kernel
+            let result = kernel
                 .boolean(a, b, *op)
                 .map_err(|e| boolean_error(a, b, &e))?;
             check_volume(doc, *op, a, b, &result)?;
-            result.assign_origin(id.0);
-            Ok(Computed::bodies(vec![result]))
+            Ok(Computed::bodies(crate::combine::split_if_touching(
+                doc, kernel, id, result,
+            )?))
         }
         FeatureKind::Move { body, delta } => {
             let s = visible_body(doc, visible, *body)?;

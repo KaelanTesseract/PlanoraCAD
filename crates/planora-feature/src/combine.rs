@@ -14,7 +14,7 @@ use planora_drawing::parts::BodyKey;
 use planora_i18n::tr;
 use planora_kernel::boolean::BooleanError;
 use planora_kernel::bounds::exact_bounds;
-use planora_kernel::{AnalyticKernel, BoolOp, Kernel, Solid, split_lumps};
+use planora_kernel::{AnalyticKernel, BoolOp, Kernel, Solid, gather_lumps, split_lumps};
 use planora_math::DVec3;
 use planora_mesh::{TessellationOptions, mass_properties, tessellate};
 
@@ -322,44 +322,31 @@ pub(crate) fn combine(
         BoolOp::Union => {
             // Jeder Kandidat wird gegen die Werkzeuge geprüft, nicht gegen die wachsende
             // Vereinigung: Das Ergebnis hängt nicht von der Reihenfolge ab, und ein Körper, der
-            // nur einen anderen Beteiligten berührt, bleibt draußen.
-            let (all, all_lumps) = unite(doc, kernel, &tools)?;
-            let mut acc: Option<Solid> = None;
+            // nur einen anderen Beteiligten berührt, bleibt draußen. Die Vereinigung besteht aus
+            // Stücken, die sich höchstens an Kanten berühren (Handtest 2, H1 und Review I1).
+            let (all, _) = unite(doc, kernel, &tools)?;
+            let mut pieces: Option<Vec<Solid>> = None;
             for (_, s, hull) in &candidates {
                 if !tool_hulls.iter().any(|th| hull.meets(th)) {
                     results.push(Outcome::Untouched);
                     continue;
                 }
-                let with_tools = match kernel.boolean(&all, s, BoolOp::Union) {
-                    Ok(u) => u,
-                    // Berührt der Körper die Werkzeuge nur an einer Kante, zählt das wie in
-                    // Fusion nicht als Berührung; die übrigen Körper werden trotzdem erkannt
-                    // (Handtest 2, H1).
-                    Err(BooleanError::AmbiguousContact) => {
-                        results.push(Outcome::Untouched);
-                        continue;
-                    }
-                    Err(e) => return Err(boolean_error(&all, s, &e)),
-                };
-                if lumps(kernel, &with_tools) >= all_lumps + lumps(kernel, s) {
+                let Some(with_tools) = merge_piece(doc, kernel, vec![all.clone()], s)? else {
                     results.push(Outcome::Untouched);
                     continue;
-                }
-                check_volume(doc, BoolOp::Union, &all, s, &with_tools)?;
-                acc = Some(match acc {
+                };
+                pieces = Some(match pieces {
                     None => with_tools,
                     // Berührt das Werkzeug, berührt er auch die Vereinigung, die es enthält.
-                    Some(prev) => {
-                        let joined = kernel
-                            .boolean(&prev, s, BoolOp::Union)
-                            .map_err(|e| boolean_error(&prev, s, &e))?;
-                        check_volume(doc, BoolOp::Union, &prev, s, &joined)?;
-                        joined
-                    }
+                    Some(prev) => merge_piece(doc, kernel, prev, s)?
+                        .ok_or_else(|| boolean_error(s, s, &BooleanError::AmbiguousContact))?,
                 });
                 results.push(Outcome::Joined);
             }
-            united = Some(acc.unwrap_or(all));
+            united = Some(match pieces {
+                Some(p) => gather_lumps(&p),
+                None => all,
+            });
         }
     }
 
@@ -457,6 +444,54 @@ fn has_origin(s: &Solid, id: FeatureId) -> bool {
 }
 
 /// Zahl der getrennten Stücke eines Körpers.
+/// Vereinigt `s` mit den Stücken aus `pieces`, die er berührt (auch Fläche an Fläche), und gibt
+/// die Stücke danach zurück: die nicht berührten unverändert, dazu die Vereinigung. `None`, wenn
+/// `s` keines berührt.
+///
+/// Berührt `s` ein Stück nur an einer Kante (`AmbiguousContact`), zählt das wie in Fusion nicht als
+/// Berührung. Besteht ein solches Stück aus mehreren Teilen, wird jeder Teil einzeln geprüft: Ein
+/// Werkzeug, das `s` nur an einer Kante berührt, verdeckt so nicht die Flächenberührung eines
+/// anderen (Review I1). Andere Fehler des Kernels sind Fehler.
+fn merge_piece(
+    doc: &Document,
+    kernel: &AnalyticKernel,
+    pieces: Vec<Solid>,
+    s: &Solid,
+) -> Result<Option<Vec<Solid>>, FeatureError> {
+    let mut acc = s.clone();
+    let mut touched = false;
+    let mut kept: Vec<Solid> = Vec::new();
+    let mut work = pieces;
+    work.reverse();
+    while let Some(p) = work.pop() {
+        match kernel.boolean(&p, &acc, BoolOp::Union) {
+            Ok(u) => {
+                if lumps(kernel, &u) < lumps(kernel, &p) + lumps(kernel, &acc) {
+                    check_volume(doc, BoolOp::Union, &p, &acc, &u)?;
+                    acc = u;
+                    touched = true;
+                } else {
+                    kept.push(p);
+                }
+            }
+            Err(BooleanError::AmbiguousContact) => {
+                let parts = split_lumps(&p, &kernel.tolerance);
+                if parts.len() > 1 {
+                    work.extend(parts.into_iter().rev());
+                } else {
+                    kept.push(p);
+                }
+            }
+            Err(e) => return Err(boolean_error(&p, &acc, &e)),
+        }
+    }
+    if !touched {
+        return Ok(None);
+    }
+    kept.push(acc);
+    Ok(Some(kept))
+}
+
 fn lumps(kernel: &AnalyticKernel, s: &Solid) -> usize {
     split_lumps(s, &kernel.tolerance).len()
 }
@@ -514,9 +549,52 @@ fn unite(
     Ok((acc, acc_lumps))
 }
 
+/// Zerlegt das Ergebnis einer Booleschen Operation in Körper, wenn sich zwei seiner Stücke eine
+/// Kante teilen (deckungsgleiche Kanten, wie sie der Kernel beim Trennen an Kanten anlegt,
+/// Handtest 2 H2; Review M1): dann wie bei der Extrusion je Stück ein Körper, das größte zuerst.
+/// Sonst bleibt alles wie bisher ein Körper, auch getrennte oder sich nur berührende Stücke.
+pub(crate) fn split_if_touching(
+    doc: &Document,
+    kernel: &AnalyticKernel,
+    id: FeatureId,
+    mut solid: Solid,
+) -> Result<Vec<Solid>, FeatureError> {
+    let pieces = split_lumps(&solid, &kernel.tolerance);
+    let weld = kernel.tolerance.linear * 4.0;
+    // Je Stück die Kanten als (Anfang, Mitte, Ende).
+    let edges = |p: &Solid| {
+        p.edges
+            .iter()
+            .map(|(_, e)| {
+                (
+                    e.curve.point(e.t0),
+                    e.curve.point(0.5 * (e.t0 + e.t1)),
+                    e.curve.point(e.t1),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let same = |a: &(DVec3, DVec3, DVec3), b: &(DVec3, DVec3, DVec3)| {
+        a.1.distance(b.1) <= weld
+            && ((a.0.distance(b.0) <= weld && a.2.distance(b.2) <= weld)
+                || (a.0.distance(b.2) <= weld && a.2.distance(b.0) <= weld))
+    };
+    let all: Vec<Vec<(DVec3, DVec3, DVec3)>> = pieces.iter().map(edges).collect();
+    let shared = all.iter().enumerate().any(|(i, a)| {
+        all[i + 1..]
+            .iter()
+            .any(|b| a.iter().any(|x| b.iter().any(|y| same(x, y))))
+    });
+    if !shared {
+        solid.assign_origin(id.0);
+        return Ok(vec![solid]);
+    }
+    largest_first(doc, kernel, id, solid)
+}
+
 /// Zerlegt ein Ergebnis in seine Stücke (Hohlräume bleiben bei ihrem Stück), das größte zuerst;
 /// neue Flächen tragen die Herkunft der Extrusion.
-fn largest_first(
+pub(crate) fn largest_first(
     doc: &Document,
     kernel: &AnalyticKernel,
     id: FeatureId,
