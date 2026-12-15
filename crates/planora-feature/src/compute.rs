@@ -443,16 +443,26 @@ fn compute_unchecked(
             }
             let sk = input_sketch(doc, *sketch)?;
             let mut bodies = Vec::new();
-            for p in selected_profiles(sk, profiles)? {
+            let selected = selected_profiles(sk, profiles)?;
+            for p in &selected {
                 // Winkel 0 geht den alten Weg (bitgleich, auch für Kernel ohne Verjüngung).
                 let solid = if *taper == 0.0 {
-                    extrude_profile(kernel, sk, &p, *height)
+                    extrude_profile(kernel, sk, p, *height)
                 } else {
-                    extrude_profile_tapered(kernel, sk, &p, *height, *taper)
+                    extrude_profile_tapered(kernel, sk, p, *height, *taper)
                 }
                 .map_err(sketch_error)?;
                 bodies.push(checked(doc, solid, id.0)?);
             }
+            // Auch ohne Optionen (so legt die App eine Extrusion nur mit Vorgaben an) werden
+            // sich berührende Profile wie in Fusion ein Körper (Handtest 3 K4).
+            let bodies = crate::extrude_build::merge_profile_tools(
+                doc,
+                kernel,
+                bodies,
+                &selected,
+                *taper == 0.0,
+            );
             Ok(Computed::bodies(bodies))
         }
         FeatureKind::Revolve {

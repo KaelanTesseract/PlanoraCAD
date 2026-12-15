@@ -1621,6 +1621,83 @@ fn two_profiles_corner_to_corner_new_body_is_one_body() {
     d.check_invariants().unwrap();
 }
 
+/// Handtest 3 K4: Quader 40×40×10, Skizze auf seiner Deckfläche mit zwei Quadraten 20×20, die
+/// sich nur an einer Ecke berühren, „Neuer Körper“ +10 nur mit Vorgaben (ohne Optionen, so
+/// legt die App sie an). Fusion: ein Körper (8000 mm³). Gegenprobe: getrennte Quadrate zwei.
+fn corner_squares_on_top_face(second: (DVec2, DVec2)) -> (Document, FeatureId) {
+    let mut d = Document::new();
+    let q = quader(
+        &mut d,
+        "Quader 1",
+        DVec3::new(40.0, 40.0, 10.0),
+        DVec3::ZERO,
+    );
+    let solid = d.body(body(q, 0)).unwrap();
+    let (top, _) = solid
+        .faces
+        .iter()
+        .find(|(f, _)| {
+            planora_sketch::plane_of_face(solid, *f).is_some_and(|fr| fr.z.dot(DVec3::Z) > 0.999)
+        })
+        .unwrap();
+    let face = FaceRef::from_face(solid, top, &Tolerance::default()).unwrap();
+    let mut frame = Frame::WORLD;
+    frame.origin.z = 10.0;
+    let mut sk = Sketch::new(frame, "Skizze", Tolerance::default());
+    sk.add_rectangle(DVec2::new(0.0, 0.0), DVec2::new(20.0, 20.0))
+        .unwrap();
+    sk.add_rectangle(second.0, second.1).unwrap();
+    let refs = sk.profiles().refs;
+    assert_eq!(refs.len(), 2);
+    let s = d
+        .add_feature(
+            "Skizze 1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::OnFace(face),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let e = d
+        .add_feature(
+            "Extrusion 1",
+            FeatureKind::Extrude {
+                sketch: s,
+                profiles: ProfileSel::Refs(refs),
+                height: 10.0,
+                taper: 0.0,
+                options: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(status(&d, e), FeatureStatus::Ok);
+    (d, e)
+}
+
+#[test]
+fn corner_touching_profiles_without_options_are_one_body() {
+    let (d, e) = corner_squares_on_top_face(rect(20.0, 20.0, 40.0, 40.0));
+    let mine: Vec<_> = visible(&d).into_iter().filter(|b| b.feature == e).collect();
+    assert_eq!(mine, vec![body(e, 0)]);
+    let solid = d.body(body(e, 0)).unwrap();
+    assert_eq!(solid.shells.len(), 1);
+    assert_volume(solid, 8000.0);
+    d.check_invariants().unwrap();
+}
+
+#[test]
+fn separate_profiles_without_options_stay_two_bodies() {
+    let (d, e) = corner_squares_on_top_face(rect(25.0, 25.0, 40.0, 40.0));
+    let mine: Vec<_> = visible(&d).into_iter().filter(|b| b.feature == e).collect();
+    assert_eq!(mine, vec![body(e, 0), body(e, 1)]);
+    assert_volume(d.body(body(e, 0)).unwrap(), 4000.0);
+    assert_volume(d.body(body(e, 1)).unwrap(), 2250.0);
+    d.check_invariants().unwrap();
+}
+
 /// Skizze auf XY aus geschlossenen Vielecken; je Profil der Bezug und die Fläche (ohne Löcher).
 fn poly_sketch(
     d: &mut Document,

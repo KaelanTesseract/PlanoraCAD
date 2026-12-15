@@ -700,6 +700,28 @@ pub(crate) fn tools(
     Ok(out)
 }
 
+/// Vereinigt die Körper je Profil einer Extrusion ohne Optionen (alter Weg in `compute`) wie
+/// [`tools`]: sich berührende werden ein Körper (Handtest 3 K4). `straight`: ohne Konus, dann
+/// entscheiden die Grundrisse der Profile die Trennung (siehe [`straight_footprints`]).
+pub(crate) fn merge_profile_tools(
+    doc: &crate::model::Document,
+    kernel: &AnalyticKernel,
+    tools: Vec<Solid>,
+    profiles: &[Profile],
+    straight: bool,
+) -> Vec<Solid> {
+    if tools.len() < 2 {
+        return tools;
+    }
+    let prints: Option<Vec<Footprint>> = straight.then(|| {
+        profiles
+            .iter()
+            .map(|p| Footprint::new(p, &kernel.tolerance))
+            .collect()
+    });
+    merge_touching(doc, kernel, tools, prints.as_deref())
+}
+
 /// Werden sich berührende Werkzeuge der Extrusion zu einem vereinigt? Bei jeder Extrusion
 /// (Fusion gemessen: zwei Rechtecke Ecke an Ecke oder mit gemeinsamer Seite, auch dünn 1 mm,
 /// und zwei sich kreuzende offene Linien dünn ergeben einen Körper, getrennte zwei).

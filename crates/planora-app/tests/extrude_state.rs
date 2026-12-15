@@ -696,3 +696,52 @@ fn edge_touching_neighbour_is_in_the_list_too() {
         vec![(body(q2, 0), true), (body(q3, 0), true)]
     );
 }
+
+/// Handtest 3 K4: Quader 40×40×10, Skizze auf der Deckfläche mit zwei Quadraten 20×20, die sich
+/// nur an der Ecke (20, 20) berühren, „Neuer Körper“ +10 mit sonst Vorgaben (die Optionen fallen
+/// beim Anlegen weg). Fusion: ein Körper; getrennte Quadrate bleiben zwei.
+#[test]
+fn corner_touching_squares_on_a_face_extrude_to_one_new_body() {
+    for (second, bodies) in [(20.0, 1), (25.0, 2)] {
+        let mut w = ws();
+        let s = &mut w.active_tab_mut().state;
+        let q = s
+            .document
+            .add_feature(
+                "Quader 1",
+                FeatureKind::Box {
+                    size: DVec3::new(40.0, 40.0, 10.0),
+                    origin: DVec3::ZERO,
+                },
+            )
+            .unwrap();
+        s.refresh();
+        let sk = s.add_sketch(SketchPlane::OnFace(top_face(s, q))).unwrap();
+        let frame = *s.document.sketch_of(sk).unwrap().frame();
+        let local = |x: f64, y: f64| frame.to_local(DVec3::new(x, y, 10.0)).truncate();
+        s.open_sketch(sk).unwrap();
+        let skm = s.session_sketch_mut().unwrap().1;
+        skm.add_rectangle(local(0.0, 0.0), local(20.0, 20.0))
+            .unwrap();
+        skm.add_rectangle(local(second, second), local(40.0, 40.0))
+            .unwrap();
+        s.close_sketch();
+        let refs = s.document.sketch_of(sk).unwrap().profiles().refs;
+        assert_eq!(refs.len(), 2);
+        let options = ExtrudeOptions {
+            op: BodyOp::NewBody,
+            ..Default::default()
+        };
+        let e = s
+            .create_extrude(spec(sk, ProfileSel::Refs(refs), 10.0, options))
+            .unwrap();
+        assert_eq!(status(s, e), FeatureStatus::Ok);
+        let mine = s
+            .document
+            .visible_bodies()
+            .iter()
+            .filter(|b| b.body.feature == e)
+            .count();
+        assert_eq!(mine, bodies, "zweites Quadrat ab {second}");
+    }
+}
