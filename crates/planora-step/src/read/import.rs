@@ -687,12 +687,11 @@ fn one_representation(found: Vec<FoundBody>) -> Vec<FoundBody> {
     if rest.is_empty() || !same || !unique {
         return found;
     }
-    let mut found = found.into_iter();
-    let mut body = found.next().expect("mindestens ein Körper");
-    for b in found {
-        body.items.extend(b.items);
-    }
-    vec![body]
+    let items: Vec<u64> = found.iter().flat_map(|b| b.items.iter().copied()).collect();
+    let mut found = found;
+    found.truncate(1);
+    found[0].items = items;
+    found
 }
 
 #[cfg(test)]
