@@ -2416,7 +2416,6 @@ extrude-target-too-steep = Konuswinkel und Neigung des Ziels sind zu groß; die 
 extrude-all-no-bodies = Für ‚Alle‘ liegt in Extrusionsrichtung kein Körper
 extrude-body-untouched = Die Extrusion berührt den Körper ‚{ $name }‘ nicht; er bleibt unverändert
 extrude-no-target = Die Extrusion berührt keinen Körper; Ausschneiden und Schnittmenge brauchen mindestens einen
-extrude-self-touch-edge = Das Ergebnis würde sich an einer Kante selbst berühren (Fläche an Fläche und zugleich nur an einer Kante); das kann PlanoraCAD noch nicht
 extrude-start-not-parallel = Der Startpunkt liegt nicht in einer Ebene parallel zur Profilebene
 extrude-sides-cancel = Die beiden Seiten heben sich auf; es bleibt kein Körper übrig
 extrude-symmetric-needs-distance = „Symmetrisch“ geht nur mit dem Grenztyp „Abstand“

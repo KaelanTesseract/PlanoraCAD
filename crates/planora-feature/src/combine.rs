@@ -12,7 +12,7 @@ use crate::extrude_options::{BodyOp, Participants};
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind};
 use planora_drawing::parts::BodyKey;
 use planora_i18n::tr;
-use planora_kernel::boolean::{BooleanError, coincident_contacts};
+use planora_kernel::boolean::BooleanError;
 use planora_kernel::bounds::exact_bounds;
 use planora_kernel::{AnalyticKernel, BoolOp, Kernel, Solid, gather_lumps, split_lumps};
 use planora_math::DVec3;
@@ -81,6 +81,15 @@ impl Hull {
     fn meets(&self, other: &Hull) -> bool {
         let eps = self.slack.max(other.slack);
         (0..3).all(|k| self.lo[k] <= other.hi[k] + eps && other.lo[k] <= self.hi[k] + eps)
+    }
+}
+
+/// Treffen sich die Hüllen der Körper `a` und `b` (wie beim Kombinieren, [`Hull::meets`])? Ohne
+/// Hülle (Fehler beim Bilden) gilt: ja.
+pub(crate) fn hulls_meet(doc: &Document, a: &Solid, b: &Solid) -> bool {
+    match (Hull::of(doc, &doc.kernel, a), Hull::of(doc, &doc.kernel, b)) {
+        (Ok(ha), Ok(hb)) => ha.meets(&hb),
+        _ => true,
     }
 }
 
@@ -202,8 +211,8 @@ enum Outcome {
 ///
 /// Berührt heißt: Ausschneiden hinterlässt Flächen mit der Herkunft der Extrusion; die
 /// Schnittmenge ist nicht leer; beim Verbinden hängt der Körper mit einem Werkzeug zu einem
-/// Stück zusammen. Eine reine Kantenberührung (`AmbiguousContact` des Kernels) zählt wie in
-/// Fusion nicht als Berührung (Handtest 2, H1). Feste Liste: Ein verbrauchter oder fehlender
+/// Stück zusammen, auch nur an einer geraden Kante oder Ecke (wie Fusion, Handtest 2 H1); nur eine
+/// gekrümmte, tangentiale Berührung (`AmbiguousContact` des Kernels) zählt nicht. Feste Liste: Ein verbrauchter oder fehlender
 /// Körper ist ein Fehler (`BodyNotFound`); einen nicht berührten gibt es unverändert weiter, mit
 /// Warnung. Bei `Auto` fällt er weg. Ausschneiden und Schnittmenge ohne jede Berührung (auch bei
 /// leerer Liste) sind ein Fehler; Verbinden ohne Berührung legt wie Fusion neue Körper an.
@@ -284,7 +293,7 @@ pub(crate) fn combine(
                             results.push(Outcome::Removed);
                             continue 'candidate;
                         }
-                        // Nur an einer Kante (Handtest 2, H1): keine Berührung wie in Fusion.
+                        // Gekrümmt tangential: nichts weggenommen, keine Berührung.
                         Err(BooleanError::AmbiguousContact) => continue,
                         Err(e) => return Err(boolean_error(before, t, &e)),
                     };
@@ -313,7 +322,7 @@ pub(crate) fn combine(
                     }
                     // Nichts gemeinsam (auch nur Fläche an Fläche): nicht berührt.
                     Err(BooleanError::EmptyResult) => results.push(Outcome::Untouched),
-                    // Nur an einer Kante: nicht berührt (Handtest 2, H1).
+                    // Gekrümmt tangential: nichts gemeinsam, nicht berührt.
                     Err(BooleanError::AmbiguousContact) => results.push(Outcome::Untouched),
                     Err(e) => return Err(boolean_error(s, &all, &e)),
                 }
@@ -323,7 +332,7 @@ pub(crate) fn combine(
             // Jeder Kandidat wird gegen die Werkzeuge geprüft, nicht gegen die wachsende
             // Vereinigung: Das Ergebnis hängt nicht von der Reihenfolge ab, und ein Körper, der
             // nur einen anderen Beteiligten berührt, bleibt draußen. Die Vereinigung besteht aus
-            // Stücken, die sich höchstens an Kanten berühren (Handtest 2, H1 und Review I1).
+            // Stücken, die sich nicht berühren (höchstens gekrümmt tangential, Review I1).
             let (all, _) = unite(doc, kernel, &tools)?;
             let mut pieces: Option<Vec<Solid>> = None;
             for (_, s, hull) in &candidates {
@@ -456,18 +465,14 @@ fn has_origin(s: &Solid, id: FeatureId) -> bool {
         .any(|(_, f)| f.tag.as_ref().is_some_and(|t| t.origin == id.0))
 }
 
-/// Pfeilhöhe der Umrisse bei der Flächenberührprüfung in `merge_piece`, in Vielfachen der
-/// linearen Toleranz (die Umrisse werden nur auf „leer oder nicht“ geprüft).
-const CONTACT_CHORD: f64 = 100.0;
-
 /// Vereinigt `s` mit den Stücken aus `pieces`, die er berührt (auch Fläche an Fläche), und gibt
 /// die Stücke danach zurück: die nicht berührten unverändert, dazu die Vereinigung. Berührt `s`
 /// keines: `Err` mit den Stücken (unverändert, höchstens in Teile zerlegt).
 ///
-/// Berührt `s` ein Stück nur an einer Kante (`AmbiguousContact`), zählt das wie in Fusion nicht als
-/// Berührung. Besteht ein solches Stück aus mehreren Teilen, wird jeder Teil einzeln geprüft: Ein
-/// Werkzeug, das `s` nur an einer Kante berührt, verdeckt so nicht die Flächenberührung eines
-/// anderen (Review I1). Andere Fehler des Kernels sind Fehler.
+/// Berührung an einer geraden Kante oder Ecke zählt wie in Fusion (ein Körper mit Klemmkante).
+/// Nur eine gekrümmte, tangentiale Berührung (`AmbiguousContact`) zählt nicht; besteht ein solches
+/// Stück aus mehreren Teilen, wird jeder Teil einzeln geprüft, damit sie nicht die Berührung eines
+/// anderen Teils verdeckt (Review I1). Andere Fehler des Kernels sind Fehler.
 fn merge_piece(
     doc: &Document,
     kernel: &AnalyticKernel,
@@ -495,16 +500,6 @@ fn merge_piece(
                 if parts.len() > 1 {
                     work.extend(parts.into_iter().rev());
                     continue;
-                }
-                // Ein einziges Stück: Berührt es `acc` zugleich Fläche an Fläche, entstünde ein
-                // Körper, der sich an einer Kante selbst berührt (Fusion: ein Körper mit nicht
-                // mannigfaltiger Kante). Das kann der Kernel noch nicht; benannter Fehler statt
-                // still „nicht berührt“ (Review N1). Sonst ist es reine Kantenberührung.
-                let tol = &kernel.tolerance;
-                let contact = coincident_contacts(&p, &acc, tol, tol.linear * CONTACT_CHORD)
-                    .map_err(|e| boolean_error(&p, &acc, &e))?;
-                if !contact.outlines.is_empty() {
-                    return Err(FeatureError::InvalidInput(tr!("extrude-self-touch-edge")));
                 }
                 kept.push(p);
             }
@@ -574,49 +569,6 @@ fn unite(
         acc_lumps = n;
     }
     Ok((acc, acc_lumps))
-}
-
-/// Zerlegt das Ergebnis einer Booleschen Operation in Körper, wenn sich zwei seiner Stücke eine
-/// Kante teilen (deckungsgleiche Kanten, wie sie der Kernel beim Trennen an Kanten anlegt,
-/// Handtest 2 H2; Review M1): dann wie bei der Extrusion je Stück ein Körper, das größte zuerst.
-/// Sonst bleibt alles wie bisher ein Körper, auch getrennte oder sich nur berührende Stücke.
-pub(crate) fn split_if_touching(
-    doc: &Document,
-    kernel: &AnalyticKernel,
-    id: FeatureId,
-    mut solid: Solid,
-) -> Result<Vec<Solid>, FeatureError> {
-    let pieces = split_lumps(&solid, &kernel.tolerance);
-    let weld = kernel.tolerance.linear * 4.0;
-    // Je Stück die Kanten als (Anfang, Mitte, Ende).
-    let edges = |p: &Solid| {
-        p.edges
-            .iter()
-            .map(|(_, e)| {
-                (
-                    e.curve.point(e.t0),
-                    e.curve.point(0.5 * (e.t0 + e.t1)),
-                    e.curve.point(e.t1),
-                )
-            })
-            .collect::<Vec<_>>()
-    };
-    let same = |a: &(DVec3, DVec3, DVec3), b: &(DVec3, DVec3, DVec3)| {
-        a.1.distance(b.1) <= weld
-            && ((a.0.distance(b.0) <= weld && a.2.distance(b.2) <= weld)
-                || (a.0.distance(b.2) <= weld && a.2.distance(b.0) <= weld))
-    };
-    let all: Vec<Vec<(DVec3, DVec3, DVec3)>> = pieces.iter().map(edges).collect();
-    let shared = all.iter().enumerate().any(|(i, a)| {
-        all[i + 1..]
-            .iter()
-            .any(|b| a.iter().any(|x| b.iter().any(|y| same(x, y))))
-    });
-    if !shared {
-        solid.assign_origin(id.0);
-        return Ok(vec![solid]);
-    }
-    largest_first(doc, kernel, id, solid)
 }
 
 /// Zerlegt ein Ergebnis in seine Stücke (Hohlräume bleiben bei ihrem Stück), das größte zuerst;

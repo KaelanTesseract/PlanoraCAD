@@ -660,9 +660,9 @@ fn touched_ring_is_suggested_and_checked() {
 }
 
 /// Handtest 2, H1: Werkzeug Fläche an Fläche auf Quader 2, Quader 3 daneben (Deckfläche bündig)
-/// nur an einer Kante. Vorschlag Verbinden, in der Liste nur Quader 2 (angehakt).
+/// nur an einer Kante. Wie Fusion: Vorschlag Verbinden, in der Liste beide Quader (angehakt).
 #[test]
-fn edge_touching_neighbour_keeps_face_contact_in_the_list() {
+fn edge_touching_neighbour_is_in_the_list_too() {
     let mut s = AppState::new();
     let add = |s: &mut AppState, name: &str, x: f64| {
         s.document
@@ -676,7 +676,7 @@ fn edge_touching_neighbour_keeps_face_contact_in_the_list() {
             .unwrap()
     };
     let q2 = add(&mut s, "Quader 2", 0.0);
-    let _q3 = add(&mut s, "Quader 3", 20.0);
+    let q3 = add(&mut s, "Quader 3", 20.0);
     s.refresh();
     let (sk, profiles) = skizze(&mut s, xy(), DVec2::ZERO, DVec2::new(20.0, 20.0));
     let sp = spec(
@@ -691,5 +691,8 @@ fn edge_touching_neighbour_keeps_face_contact_in_the_list() {
     assert_eq!(suggest_op(&s, &sp, None), BodyOp::Join);
     let f = planora_app::extrude_dialog::ExtrudeForm::new_create(&s, sk, None);
     assert_eq!(f.op(), BodyOp::Join);
-    assert_eq!(f.body_list(&s), vec![(body(q2, 0), true)]);
+    assert_eq!(
+        f.body_list(&s),
+        vec![(body(q2, 0), true), (body(q3, 0), true)]
+    );
 }

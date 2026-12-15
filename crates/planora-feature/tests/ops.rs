@@ -232,11 +232,10 @@ fn boolean(
     .unwrap()
 }
 
-/// Review M1: Stücke, die sich nur an Kanten berühren (Kernel, Handtest 2 H2), werden wie bei
-/// der Extrusion eigene Körper (das größte zuerst). Getrennte Stücke ohne Berührung bleiben wie
-/// bisher ein Körper.
+/// Stücke, die sich nur an Kanten berühren (Handtest 2 H2), bleiben wie in Fusion ein Körper
+/// (nicht mannigfaltige Kanten). Getrennte Stücke ohne Berührung bleiben wie bisher ein Körper.
 #[test]
-fn boolean_splits_pieces_touching_at_edges_into_bodies() {
+fn boolean_keeps_pieces_touching_at_edges_as_one_body() {
     let mut d = Document::new();
     let base = block(
         &mut d,
@@ -264,15 +263,16 @@ fn boolean_splits_pieces_touching_at_edges_into_bodies() {
         .into_iter()
         .filter(|v| v.body.feature == cut)
         .collect();
-    assert_eq!(bodies.len(), 2);
-    let top = |s: &planora_kernel::Solid| {
-        s.vertices
-            .iter()
-            .map(|(_, v)| v.point.z)
-            .fold(f64::MIN, f64::max)
-    };
-    assert_eq!(top(bodies[0].solid), 0.0, "das größere Stück zuerst");
-    assert_eq!(top(bodies[1].solid), 10.0);
+    assert_eq!(bodies.len(), 1);
+    let s = bodies[0].solid;
+    assert_eq!(s.shells.len(), 1);
+    planora_kernel::validate(s).unwrap();
+    let zmax = s
+        .vertices
+        .iter()
+        .map(|(_, v)| v.point.z)
+        .fold(f64::MIN, f64::max);
+    assert_eq!(zmax, 10.0, "der Zapfen gehört zum Körper");
 
     // Getrennte Stücke ohne Berührung: unverändert ein Körper.
     let mut d = Document::new();

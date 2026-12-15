@@ -2433,7 +2433,6 @@ extrude-target-too-steep = The taper angle and the tilt of the target are too la
 extrude-all-no-bodies = There is no body in the extrude direction for ‘All’
 extrude-body-untouched = The extrusion does not touch the body ‘{ $name }’; it stays unchanged
 extrude-no-target = The extrusion does not touch any body; Cut and Intersect need at least one
-extrude-self-touch-edge = The result would touch itself along an edge (face to face and at the same time only along an edge); PlanoraCAD cannot do that yet
 extrude-start-not-parallel = The start plane is not parallel to the profile plane
 extrude-sides-cancel = The two sides cancel each other out; no body is left
 extrude-symmetric-needs-distance = ‘Symmetric’ only works with the extent type ‘Distance’

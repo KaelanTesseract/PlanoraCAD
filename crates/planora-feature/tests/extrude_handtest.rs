@@ -864,7 +864,7 @@ fn slanted_start_with_taper_is_named_error() {
 /// Quader 40 × 30 × 20 (Deckfläche z = 0), Zapfen 16 × 12 × 10 mit Verbinden darauf, dann
 /// dieselbe Skizze 10 nach unten ausgeschnitten. Seitenflächen von Werkzeug und Zapfen sind
 /// deckungsgleich; der Zapfen hängt danach nur an seinen Bodenkanten. Früher: „Kante N wird
-/// 4-mal verwendet“. Jetzt: zwei Körper, die sich an den Kanten berühren.
+/// 4-mal verwendet“. Jetzt wie Fusion: ein Körper mit nicht mannigfaltigen Kanten.
 #[test]
 fn cut_below_boss_with_same_footprint_is_valid() {
     let mut d = Document::new();
@@ -905,11 +905,10 @@ fn cut_below_boss_with_same_footprint_is_valid() {
         Some(op(BodyOp::Cut)),
     );
     assert_eq!(d.feature(cut).unwrap().status, FeatureStatus::Ok);
-    let mut bodies: Vec<&Solid> = d.visible_bodies().into_iter().map(|v| v.solid).collect();
-    assert_eq!(bodies.len(), 2);
-    bodies.sort_by(|a, b| range(a, |p| p.z).0.total_cmp(&range(b, |p| p.z).0));
-    assert_z(bodies[0], -20.0, 0.0);
-    assert_volume(bodies[0], 40.0 * 30.0 * 20.0 - 16.0 * 12.0 * 10.0, 1e-3);
-    assert_z(bodies[1], 0.0, 10.0);
-    assert_volume(bodies[1], 16.0 * 12.0 * 10.0, 1e-3);
+    let bodies: Vec<&Solid> = d.visible_bodies().into_iter().map(|v| v.solid).collect();
+    assert_eq!(bodies.len(), 1);
+    assert_eq!(bodies[0].shells.len(), 1);
+    assert_z(bodies[0], -20.0, 10.0);
+    // Die Tasche nimmt so viel weg, wie der Zapfen dazugibt.
+    assert_volume(bodies[0], 40.0 * 30.0 * 20.0, 1e-3);
 }

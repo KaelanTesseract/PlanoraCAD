@@ -1375,8 +1375,7 @@ fn face_contact_touches_for_join_but_not_for_cut() {
 }
 
 /// Handtest 2, H1: Das Werkzeug sitzt Fläche an Fläche auf Quader 2; Quader 3 daneben (Deckfläche
-/// bündig) berührt es nur an einer Kante. Wie Fusion zählt die Kante nicht als Berührung, darf
-/// aber die Erkennung von Quader 2 nicht verhindern.
+/// bündig) berührt es nur an einer Kante. Wie in Fusion zählt auch die Kante als Berührung.
 fn edge_neighbour_model() -> (Document, FeatureId, FeatureId, FeatureKind) {
     let mut d = Document::new();
     let size = DVec3::new(20.0, 20.0, 10.0);
@@ -1397,11 +1396,11 @@ fn edge_neighbour_model() -> (Document, FeatureId, FeatureId, FeatureKind) {
 }
 
 #[test]
-fn edge_contact_of_a_neighbour_does_not_hide_face_contact() {
-    let (d, q2, _, kind) = edge_neighbour_model();
+fn edge_contact_of_a_neighbour_counts_as_touch() {
+    let (d, q2, q3, kind) = edge_neighbour_model();
     assert_eq!(
         extrude_touched_bodies(&d, &kind, None).unwrap(),
-        vec![body(q2, 0)]
+        vec![body(q2, 0), body(q3, 0)]
     );
 }
 
@@ -1416,14 +1415,18 @@ fn with_participants(kind: &FeatureKind, participants: Participants) -> FeatureK
     kind
 }
 
+/// Fusion: Verbinden nimmt den Nachbarn an der Kante mit auf, ein Körper aus Quader 2, Quader 3
+/// und Werkzeug. Nur Quader 2 fest gewählt: Quader 3 bleibt, wie er ist.
 #[test]
-fn join_with_edge_touching_neighbour_joins_only_the_face_contact() {
+fn join_with_edge_touching_neighbour_joins_both() {
     let (d0, q2, q3, kind) = edge_neighbour_model();
-    for (participants, warned) in [
-        (Participants::Auto, false),
-        (Participants::Fixed(vec![body(q2, 0)]), false),
-        // Fest gewählt, aber nur an der Kante: unverändert weitergegeben, mit Warnung.
-        (Participants::Fixed(vec![body(q2, 0), body(q3, 0)]), true),
+    for (participants, volumes) in [
+        (Participants::Auto, vec![12000.0]),
+        (
+            Participants::Fixed(vec![body(q2, 0), body(q3, 0)]),
+            vec![12000.0],
+        ),
+        (Participants::Fixed(vec![body(q2, 0)]), vec![8000.0, 4000.0]),
     ] {
         let mut d = d0.clone();
         let e = d
@@ -1433,21 +1436,20 @@ fn join_with_edge_touching_neighbour_joins_only_the_face_contact() {
             )
             .unwrap();
         assert_eq!(status(&d, e), FeatureStatus::Ok, "{participants:?}");
-        assert_eq!(
-            d.feature(e).unwrap().warning().is_some(),
-            warned,
+        assert!(
+            d.feature(e).unwrap().warning().is_none(),
             "{participants:?}"
         );
-        let bodies = d.visible_bodies();
-        assert_eq!(bodies.len(), 2, "{participants:?}");
-        // Quader 2 ist mit dem Werkzeug verbunden (20 × 20 × 20), Quader 3 bleibt, wie er ist.
-        let q3_now = bodies
-            .iter()
-            .find(|v| v.solid.vertices.iter().any(|(_, p)| p.point.x > 30.0))
-            .unwrap();
-        assert_volume(q3_now.solid, 4000.0);
-        let joined = bodies.iter().find(|v| v.body != q3_now.body).unwrap();
-        assert_volume(joined.solid, 8000.0);
+        let mut vols: Vec<f64> = d.visible_bodies().iter().map(|v| volume(v.solid)).collect();
+        vols.sort_by(|a, b| b.total_cmp(a));
+        assert_eq!(vols.len(), volumes.len(), "{participants:?}: {vols:?}");
+        for (v, expected) in vols.iter().zip(&volumes) {
+            assert!((v - expected).abs() < 1e-3, "{participants:?}: {vols:?}");
+        }
+        // Der Körper mit dem Werkzeug behält die Kennung von Quader 2.
+        assert_eq!(d.body_key(body(e, 0)), d.body_key(body(q2, 0)));
+        assert_volume(d.body(body(e, 0)).unwrap(), volumes[0]);
+        d.check_invariants().unwrap();
     }
 }
 
@@ -1506,22 +1508,20 @@ fn join_with_one_tool_on_the_face_and_one_at_the_edge() {
             d.feature(e).unwrap().warning().is_none(),
             "{participants:?}"
         );
-        let mut vols: Vec<f64> = d.visible_bodies().iter().map(|v| volume(v.solid)).collect();
-        vols.sort_by(f64::total_cmp);
-        // Werkzeug an der Kante als eigener Körper, Quader 2 mit dem anderen Werkzeug verbunden.
-        assert_eq!(vols.len(), 2, "{participants:?}: {vols:?}");
-        assert!((vols[0] - 4000.0).abs() < 1e-3, "{vols:?}");
+        let vols: Vec<f64> = d.visible_bodies().iter().map(|v| volume(v.solid)).collect();
+        // Wie Fusion: Quader 2 mit beiden Werkzeugen ein Körper, auch das an der Kante.
+        assert_eq!(vols.len(), 1, "{participants:?}: {vols:?}");
         assert!(
-            (vols[1] - (4000.0 + 16.0 * 16.0 * 10.0)).abs() < 1e-3,
+            (vols[0] - (4000.0 + 16.0 * 16.0 * 10.0 + 4000.0)).abs() < 1e-3,
             "{vols:?}"
         );
+        assert_eq!(d.body_key(body(e, 0)), d.body_key(body(q2, 0)));
     }
 }
 
 /// Review N1: EIN zusammenhängendes Werkzeug (Haken-Profil), das Quader 2 Fläche an Fläche
-/// berührt und woanders nur an seinen oberen Kanten (x = 20 und y = 20). Das richtige Ergebnis
-/// (Fusion) ist ein Körper mit nicht mannigfaltiger Kante; das kann der Kernel noch nicht. Darum
-/// ein benannter Fehler statt still „nicht berührt“ bzw. eines neuen Körpers.
+/// berührt und woanders nur an seinen oberen Kanten (x = 20 und y = 20). Wie in Fusion ein Körper
+/// mit nicht mannigfaltigen Kanten.
 fn hook_tool_model() -> (Document, FeatureId, FeatureKind) {
     let mut d = Document::new();
     let q2 = quader(
@@ -1577,13 +1577,12 @@ fn hook_tool_model() -> (Document, FeatureId, FeatureKind) {
 }
 
 #[test]
-fn one_tool_touching_by_face_and_by_edge_is_a_named_error() {
+fn one_tool_touching_by_face_and_by_edge_is_one_body() {
     let (d0, q2, kind) = hook_tool_model();
-    let text = tr!("extrude-self-touch-edge");
-    match extrude_touched_bodies(&d0, &kind, None) {
-        Err(e) => assert!(e.to_string().contains(&text), "{e}"),
-        Ok(v) => panic!("still: {v:?}"),
-    }
+    assert_eq!(
+        extrude_touched_bodies(&d0, &kind, None).unwrap(),
+        vec![body(q2, 0)]
+    );
     for participants in [Participants::Auto, Participants::Fixed(vec![body(q2, 0)])] {
         let mut d = d0.clone();
         let e = d
@@ -1592,6 +1591,106 @@ fn one_tool_touching_by_face_and_by_edge_is_a_named_error() {
                 with_participants(&kind, participants.clone()),
             )
             .unwrap();
-        assert_error_contains(&d, e, &text);
+        assert_eq!(status(&d, e), FeatureStatus::Ok, "{participants:?}");
+        let bodies = d.visible_bodies();
+        assert_eq!(bodies.len(), 1, "{participants:?}");
+        // Quader 2 (4000) und das Haken-Profil (Fläche 578) 10 hoch.
+        assert_volume(bodies[0].solid, 4000.0 + 5780.0);
+        assert_eq!(bodies[0].solid.shells.len(), 1);
+        assert_eq!(d.body_key(body(e, 0)), d.body_key(body(q2, 0)));
+        d.check_invariants().unwrap();
     }
+}
+
+/// Fusion: Eine Skizze mit zwei Rechtecken, die sich nur an einer Ecke berühren, als neuer
+/// Körper 10 hoch: ein Körper (an der senkrechten Kante verbunden), 2000 mm³.
+#[test]
+fn two_profiles_edge_to_edge_new_body_is_one_body() {
+    let mut d = Document::new();
+    let (s, refs) = skizze(
+        &mut d,
+        &[rect(0.0, 0.0, 10.0, 10.0), rect(10.0, 10.0, 20.0, 20.0)],
+    );
+    assert_eq!(refs.len(), 2);
+    let ext = extrusion(&mut d, s, refs, 10.0, BodyOp::NewBody, Participants::Auto);
+    assert_eq!(status(&d, ext), FeatureStatus::Ok);
+    assert_eq!(visible(&d), vec![body(ext, 0)]);
+    let solid = d.body(body(ext, 0)).unwrap();
+    assert_eq!(solid.shells.len(), 1);
+    assert_volume(solid, 2000.0);
+    d.check_invariants().unwrap();
+}
+
+/// Global Constraint: Gewöhnliche Modelle (getrennte Stücke, keine Kanten- oder Eckberührung)
+/// behalten Körperzahl, Reihenfolge und Körper-Schlüssel. Die Erwartung ist festgehalten
+/// (Stand vor der Zusammenfassung an Kanten).
+#[test]
+fn ordinary_models_keep_body_keys() {
+    let mut d = Document::new();
+    let cube = quader(
+        &mut d,
+        "Quader 1",
+        DVec3::new(100.0, 20.0, 20.0),
+        DVec3::ZERO,
+    );
+    let _far = quader(
+        &mut d,
+        "Quader 2",
+        DVec3::splat(20.0),
+        DVec3::new(200.0, 0.0, 0.0),
+    );
+    // Zwei Schlitze: drei getrennte Stücke.
+    let (s, refs) = skizze(
+        &mut d,
+        &[rect(28.0, -5.0, 30.0, 25.0), rect(60.0, -5.0, 62.0, 25.0)],
+    );
+    let cut = extrusion(
+        &mut d,
+        s,
+        refs,
+        30.0,
+        BodyOp::Cut,
+        Participants::Fixed(vec![body(cube, 0)]),
+    );
+    // Verbinden ohne Berührung mit zwei getrennten Werkzeugen: neue Körper.
+    let (s, refs) = skizze(
+        &mut d,
+        &[rect(300.0, 0.0, 310.0, 10.0), rect(320.0, 0.0, 335.0, 10.0)],
+    );
+    let join = extrusion(&mut d, s, refs, 10.0, BodyOp::Join, Participants::Auto);
+    // Neuer Körper aus zwei getrennten Profilen.
+    let (s, refs) = skizze(
+        &mut d,
+        &[rect(400.0, 0.0, 410.0, 10.0), rect(420.0, 0.0, 440.0, 10.0)],
+    );
+    let new = extrusion(&mut d, s, refs, 10.0, BodyOp::NewBody, Participants::Auto);
+    for f in [cut, join, new] {
+        assert_eq!(status(&d, f), FeatureStatus::Ok);
+    }
+    let got: Vec<(u64, usize, u64, u32, i64)> = d
+        .visible_bodies()
+        .iter()
+        .map(|v| {
+            let k = d.body_key(v.body);
+            (
+                v.body.feature.0,
+                v.body.index,
+                k.feature,
+                k.index,
+                volume(v.solid).round() as i64,
+            )
+        })
+        .collect();
+    // (Feature, Platz, Schlüssel-Feature, Schlüssel-Index, Volumen)
+    let expected = vec![
+        (4, 0, 1, 0, 15200),
+        (4, 1, 4, 2_402_767_713, 12000),
+        (4, 2, 4, 2_586_221_954, 11200),
+        (2, 0, 2, 0, 8000),
+        (6, 0, 6, 4_066_131_457, 1500),
+        (6, 1, 6, 3_882_677_216, 1000),
+        (8, 0, 8, 0, 1000),
+        (8, 1, 8, 1, 2000),
+    ];
+    assert_eq!(got, expected);
 }

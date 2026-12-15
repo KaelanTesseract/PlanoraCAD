@@ -596,8 +596,8 @@ pub(crate) fn tools(
             let solid = slanted_start(kernel, p, &frame, &start, range)?;
             out.push(checked(doc, solid, id.0)?);
         }
-        if matches!(profiles_sel(kind), Some(ProfileSel::Faces(_))) && out.len() > 1 {
-            out = merge_touching(kernel, out);
+        if merges_touching_tools(kind, options) && out.len() > 1 {
+            out = merge_touching(doc, kernel, out);
         }
         return Ok(out);
     }
@@ -688,29 +688,46 @@ pub(crate) fn tools(
         };
         out.push(checked(doc, solid, id.0)?);
     }
-    // Angrenzende Flächen einer Auswahl ergeben wie in Fusion ein Werkzeug (Handtest D5).
-    if matches!(profiles_sel(kind), Some(ProfileSel::Faces(_))) && out.len() > 1 {
-        out = merge_touching(kernel, out);
+    // Angrenzende Flächen einer Auswahl ergeben wie in Fusion ein Werkzeug (Handtest D5), ebenso
+    // Skizzenprofile, die sich an einer Ecke berühren (ein Körper mit Klemmkante).
+    if merges_touching_tools(kind, options) && out.len() > 1 {
+        out = merge_touching(doc, kernel, out);
     }
     Ok(out)
 }
 
-/// Die Profilwahl einer Extrusion.
-fn profiles_sel(kind: &FeatureKind) -> Option<&ProfileSel> {
+/// Werden sich berührende Werkzeuge der Extrusion zu einem vereinigt? Bei Flächen immer, bei
+/// Skizzenprofilen ohne Dünn (dort sind angrenzende Bereiche schon im Profil vereinigt; übrig
+/// bleibt die Berührung an einer Ecke, Fusion: ein Körper). Dünne Wände getrennter Profile
+/// bleiben getrennt wie bisher.
+fn merges_touching_tools(kind: &FeatureKind, options: &ExtrudeOptions) -> bool {
     match kind {
-        FeatureKind::Extrude { profiles, .. } => Some(profiles),
-        _ => None,
+        FeatureKind::Extrude { profiles, .. } => match profiles {
+            ProfileSel::Faces(_) => true,
+            ProfileSel::Refs(_) | ProfileSel::Index(_) => options.thin.is_none(),
+            ProfileSel::Curves(_) => false,
+        },
+        _ => false,
     }
 }
 
-/// Vereinigt Werkzeuge, die sich berühren (die Vereinigung ist ein zusammenhängender Körper);
-/// getrennte bleiben eigene Körper, in der Reihenfolge der Auswahl.
-fn merge_touching(kernel: &AnalyticKernel, tools: Vec<Solid>) -> Vec<Solid> {
+/// Vereinigt Werkzeuge, die sich berühren, auch nur an einer Kante oder Ecke (die Vereinigung
+/// ist ein zusammenhängender Körper); getrennte bleiben eigene Körper, in der Reihenfolge der
+/// Auswahl. Werkzeuge, deren Hüllen sich nicht treffen, werden nicht erst vereinigt.
+fn merge_touching(
+    doc: &crate::model::Document,
+    kernel: &AnalyticKernel,
+    tools: Vec<Solid>,
+) -> Vec<Solid> {
     let mut out: Vec<Solid> = Vec::with_capacity(tools.len());
     for t in tools {
         let mut cur = t;
         let mut i = 0;
         while i < out.len() {
+            if !crate::combine::hulls_meet(doc, &out[i], &cur) {
+                i += 1;
+                continue;
+            }
             match kernel.boolean(&out[i], &cur, BoolOp::Union) {
                 Ok(u) if u.shells.len() == 1 => {
                     cur = u;
