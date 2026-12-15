@@ -1510,3 +1510,44 @@ fn grip_of_single_closed_and_branched_curves() {
         "{o:?}"
     );
 }
+
+/// Review N3: Holt Rückgängig/Wiederholen bei offenem Fenster einen anderen Stand der Skizze
+/// zurück (gleiche Kennungen, anderes Rechteck), rechnet der Griff neu, auch beim Zurückspringen
+/// auf den ersten Stand. Der Schlüssel enthält `model_edit_count`, und `Document::restore`
+/// erhöht ihn immer (nie Rückkehr zu einem früheren Wert).
+#[test]
+fn grip_follows_undo_and_redo_while_the_dialog_is_open() {
+    let (w, _) = sketch_ws();
+    let a = w.active_tab().state.document.snapshot();
+    let mut w2 = ws();
+    let s2 = &mut w2.active_tab_mut().state;
+    rect_sketch(s2, &[(DVec2::new(10.0, 10.0), DVec2::new(14.0, 13.0))]);
+    let b = s2.document.snapshot();
+
+    let mut rig = Rig::new(w);
+    rig.press(Key::E);
+    rig.settle();
+    let grip = |rig: &mut Rig| rig.form().grip().expect("Griff").origin;
+    let near = |p: DVec3, q: DVec3| (p - q).length() < 1e-6;
+    assert!(
+        near(grip(&mut rig), DVec3::new(2.0, 1.5, 0.0)),
+        "{:?}",
+        grip(&mut rig)
+    );
+    let mut counts = vec![rig.st().document.model_edit_count()];
+    for (snap, want) in [
+        (b.clone(), DVec3::new(12.0, 11.5, 0.0)),
+        (a, DVec3::new(2.0, 1.5, 0.0)),
+        (b, DVec3::new(12.0, 11.5, 0.0)),
+    ] {
+        rig.st().restore_document(snap).unwrap();
+        rig.settle();
+        assert!(
+            near(grip(&mut rig), want),
+            "{:?} statt {want:?}",
+            grip(&mut rig)
+        );
+        counts.push(rig.st().document.model_edit_count());
+    }
+    assert!(counts.windows(2).all(|w| w[0] < w[1]), "{counts:?}");
+}

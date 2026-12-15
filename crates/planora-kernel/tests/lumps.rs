@@ -81,3 +81,24 @@ fn face_tags_survive_the_split() {
         assert!(p.faces.iter().all(|(_, f)| f.tag.is_some()));
     }
 }
+
+/// Review N5: `gather_lumps` legt Teile (auch mit Hohlraum und an einer Kante berührend)
+/// zusammen; das Ergebnis ist gültig und zerfällt wieder in genau diese Teile.
+#[test]
+fn gathered_lumps_are_valid_and_split_back() {
+    let outer = cube(20.0);
+    let inner = moved(&cube(5.0), DVec3::splat(7.0));
+    let hollow = k().boolean(&outer, &inner, BoolOp::Difference).unwrap();
+    let edge = moved(&cube(10.0), DVec3::new(20.0, 20.0, 0.0));
+    let far = moved(&cube(10.0), DVec3::new(50.0, 0.0, 0.0));
+    let g = gather_lumps(&[hollow, edge, far]);
+    assert_eq!(g.shells.len(), 4);
+    let tol = Tolerance::default();
+    assert!(validate_with(&g, &tol).is_ok());
+    let parts = split_lumps(&g, &tol);
+    assert_eq!(parts.len(), 3);
+    let shells: Vec<usize> = parts.iter().map(|p| p.shells.len()).collect();
+    assert_eq!(shells.iter().sum::<usize>(), 4);
+    assert!(shells.contains(&2));
+    assert!(parts.iter().all(|p| validate(p).is_ok()));
+}

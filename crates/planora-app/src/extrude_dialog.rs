@@ -981,6 +981,8 @@ impl ExtrudeForm {
         let center_key = (
             self.profiles.clone(),
             self.sketch,
+            // Steigt bei jeder Änderung und auch bei Rückgängig/Wiederholen (`Document::restore`
+            // setzt ihn auf den laufenden Stand + 1, nie auf den des Bilds; Review N3).
             state.document.model_edit_count(),
             self.frame,
             self.editing(),

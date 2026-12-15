@@ -12,7 +12,7 @@ use crate::extrude_options::{BodyOp, Participants};
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind};
 use planora_drawing::parts::BodyKey;
 use planora_i18n::tr;
-use planora_kernel::boolean::BooleanError;
+use planora_kernel::boolean::{BooleanError, coincident_contacts};
 use planora_kernel::bounds::exact_bounds;
 use planora_kernel::{AnalyticKernel, BoolOp, Kernel, Solid, gather_lumps, split_lumps};
 use planora_math::DVec3;
@@ -331,20 +331,33 @@ pub(crate) fn combine(
                     results.push(Outcome::Untouched);
                     continue;
                 }
-                let Some(with_tools) = merge_piece(doc, kernel, vec![all.clone()], s)? else {
+                let Ok(with_tools) = merge_piece(doc, kernel, vec![all.clone()], s)? else {
                     results.push(Outcome::Untouched);
                     continue;
                 };
                 pieces = Some(match pieces {
                     None => with_tools,
                     // Berührt das Werkzeug, berührt er auch die Vereinigung, die es enthält.
-                    Some(prev) => merge_piece(doc, kernel, prev, s)?
-                        .ok_or_else(|| boolean_error(s, s, &BooleanError::AmbiguousContact))?,
+                    // Sonst wäre der Kernel uneins mit sich selbst: Fehler mit beiden Seiten
+                    // (Vereinigung bisher und Körper) statt stiller Wertung (Review N4).
+                    Some(prev) => merge_piece(doc, kernel, prev, s)?.map_err(|prev| {
+                        boolean_error(&gather_lumps(&prev), s, &BooleanError::AmbiguousContact)
+                    })?,
                 });
                 results.push(Outcome::Joined);
             }
             united = Some(match pieces {
-                Some(p) => gather_lumps(&p),
+                Some(p) => {
+                    let g = gather_lumps(&p);
+                    // Schutznetz (Review N5): Die Teile sind je für sich gültig und überlappen
+                    // nicht (sonst hätte `merge_piece` sie vereinigt); das Zusammenlegen darf
+                    // daran nichts ändern.
+                    debug_assert!(
+                        planora_kernel::validate_with(&g, &kernel.tolerance).is_ok(),
+                        "gather_lumps: invalid result"
+                    );
+                    g
+                }
                 None => all,
             });
         }
@@ -443,10 +456,13 @@ fn has_origin(s: &Solid, id: FeatureId) -> bool {
         .any(|(_, f)| f.tag.as_ref().is_some_and(|t| t.origin == id.0))
 }
 
-/// Zahl der getrennten Stücke eines Körpers.
+/// Pfeilhöhe der Umrisse bei der Flächenberührprüfung in `merge_piece`, in Vielfachen der
+/// linearen Toleranz (die Umrisse werden nur auf „leer oder nicht“ geprüft).
+const CONTACT_CHORD: f64 = 100.0;
+
 /// Vereinigt `s` mit den Stücken aus `pieces`, die er berührt (auch Fläche an Fläche), und gibt
-/// die Stücke danach zurück: die nicht berührten unverändert, dazu die Vereinigung. `None`, wenn
-/// `s` keines berührt.
+/// die Stücke danach zurück: die nicht berührten unverändert, dazu die Vereinigung. Berührt `s`
+/// keines: `Err` mit den Stücken (unverändert, höchstens in Teile zerlegt).
 ///
 /// Berührt `s` ein Stück nur an einer Kante (`AmbiguousContact`), zählt das wie in Fusion nicht als
 /// Berührung. Besteht ein solches Stück aus mehreren Teilen, wird jeder Teil einzeln geprüft: Ein
@@ -457,7 +473,7 @@ fn merge_piece(
     kernel: &AnalyticKernel,
     pieces: Vec<Solid>,
     s: &Solid,
-) -> Result<Option<Vec<Solid>>, FeatureError> {
+) -> Result<Result<Vec<Solid>, Vec<Solid>>, FeatureError> {
     let mut acc = s.clone();
     let mut touched = false;
     let mut kept: Vec<Solid> = Vec::new();
@@ -478,20 +494,31 @@ fn merge_piece(
                 let parts = split_lumps(&p, &kernel.tolerance);
                 if parts.len() > 1 {
                     work.extend(parts.into_iter().rev());
-                } else {
-                    kept.push(p);
+                    continue;
                 }
+                // Ein einziges Stück: Berührt es `acc` zugleich Fläche an Fläche, entstünde ein
+                // Körper, der sich an einer Kante selbst berührt (Fusion: ein Körper mit nicht
+                // mannigfaltiger Kante). Das kann der Kernel noch nicht; benannter Fehler statt
+                // still „nicht berührt“ (Review N1). Sonst ist es reine Kantenberührung.
+                let tol = &kernel.tolerance;
+                let contact = coincident_contacts(&p, &acc, tol, tol.linear * CONTACT_CHORD)
+                    .map_err(|e| boolean_error(&p, &acc, &e))?;
+                if !contact.outlines.is_empty() {
+                    return Err(FeatureError::InvalidInput(tr!("extrude-self-touch-edge")));
+                }
+                kept.push(p);
             }
             Err(e) => return Err(boolean_error(&p, &acc, &e)),
         }
     }
     if !touched {
-        return Ok(None);
+        return Ok(Err(kept));
     }
     kept.push(acc);
-    Ok(Some(kept))
+    Ok(Ok(kept))
 }
 
+/// Zahl der getrennten Stücke eines Körpers.
 fn lumps(kernel: &AnalyticKernel, s: &Solid) -> usize {
     split_lumps(s, &kernel.tolerance).len()
 }

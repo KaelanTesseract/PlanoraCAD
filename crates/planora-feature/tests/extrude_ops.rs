@@ -1517,3 +1517,81 @@ fn join_with_one_tool_on_the_face_and_one_at_the_edge() {
         );
     }
 }
+
+/// Review N1: EIN zusammenhängendes Werkzeug (Haken-Profil), das Quader 2 Fläche an Fläche
+/// berührt und woanders nur an seinen oberen Kanten (x = 20 und y = 20). Das richtige Ergebnis
+/// (Fusion) ist ein Körper mit nicht mannigfaltiger Kante; das kann der Kernel noch nicht. Darum
+/// ein benannter Fehler statt still „nicht berührt“ bzw. eines neuen Körpers.
+fn hook_tool_model() -> (Document, FeatureId, FeatureKind) {
+    let mut d = Document::new();
+    let q2 = quader(
+        &mut d,
+        "Quader 2",
+        DVec3::new(20.0, 20.0, 10.0),
+        DVec3::new(0.0, 0.0, -10.0),
+    );
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    let corners = [
+        (2.0, 2.0),
+        (18.0, 2.0),
+        (18.0, 20.0),
+        (20.0, 20.0),
+        (20.0, 5.0),
+        (30.0, 5.0),
+        (30.0, 25.0),
+        (2.0, 25.0),
+    ];
+    let ids: Vec<_> = corners
+        .iter()
+        .map(|&(x, y)| sk.add_point(x, y).unwrap())
+        .collect();
+    for i in 0..ids.len() {
+        sk.add_line(ids[i], ids[(i + 1) % ids.len()]).unwrap();
+    }
+    let refs = sk.profiles().refs;
+    assert_eq!(refs.len(), 1);
+    let s = d
+        .add_feature(
+            "Skizze 1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let kind = FeatureKind::Extrude {
+        sketch: s,
+        profiles: ProfileSel::Refs(refs),
+        height: 10.0,
+        taper: 0.0,
+        options: Some(Box::new(ExtrudeOptions {
+            op: BodyOp::Join,
+            participants: Participants::Auto,
+            ..Default::default()
+        })),
+    };
+    (d, q2, kind)
+}
+
+#[test]
+fn one_tool_touching_by_face_and_by_edge_is_a_named_error() {
+    let (d0, q2, kind) = hook_tool_model();
+    let text = tr!("extrude-self-touch-edge");
+    match extrude_touched_bodies(&d0, &kind, None) {
+        Err(e) => assert!(e.to_string().contains(&text), "{e}"),
+        Ok(v) => panic!("still: {v:?}"),
+    }
+    for participants in [Participants::Auto, Participants::Fixed(vec![body(q2, 0)])] {
+        let mut d = d0.clone();
+        let e = d
+            .add_feature(
+                "Extrusion 1",
+                with_participants(&kind, participants.clone()),
+            )
+            .unwrap();
+        assert_error_contains(&d, e, &text);
+    }
+}
