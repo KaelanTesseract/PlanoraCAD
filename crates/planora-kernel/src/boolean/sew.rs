@@ -8,7 +8,9 @@ use super::select::Piece;
 use super::{pipeline_tol, seg_is_freeform};
 use crate::geometry::Surface;
 use crate::ids::Id;
-use crate::topology::{Edge, Face, HalfEdge, Loop, Shell, Solid, Vertex};
+use crate::topology::{
+    Edge, EdgeUse, Face, HalfEdge, Loop, Shell, Solid, Vertex, connected_shells, edge_wedges,
+};
 use planora_math::{DVec3, Tolerance};
 use std::collections::HashMap;
 
@@ -249,7 +251,8 @@ fn find(parent: &mut [usize], x: usize) -> usize {
 }
 
 /// Näht Flächenstücke zu einem `Solid` zusammen: Ecken und Kanten werden verschweißt, die Schalen
-/// ergeben sich aus dem Zusammenhang über gemeinsame Kanten (Union-Find).
+/// ergeben sich aus dem Zusammenhang über gemeinsame Kanten oder Ecken
+/// ([`connected_shells`]).
 ///
 /// Mit Freiformflächen oder -kurven gilt für das Verschweißen die Toleranz
 /// [`pipeline_tol`](super::pipeline_tol): Schnittkurven liegen nur auf `NURBS_FIT_TOL` genau.
@@ -285,7 +288,6 @@ pub fn sew(pieces: Vec<Piece>, tol: &Tolerance) -> Result<Solid, BooleanError> {
         let boxes: Vec<Aabb> = corners.iter().map(|&p| (p, p)).collect();
         BoxIndex::new(&boxes)
     });
-    let mut face_ids: Vec<Id<Face>> = Vec::new();
     for (i, p) in pieces.iter().enumerate() {
         if p.outer.is_empty() || p.holes.iter().any(|h| h.is_empty()) {
             return Err(BooleanError::NotClosed);
@@ -305,42 +307,25 @@ pub fn sew(pieces: Vec<Piece>, tol: &Tolerance) -> Result<Solid, BooleanError> {
         } else {
             p.domain
         };
-        face_ids.push(s.solid.add_face(Face {
+        s.solid.add_face(Face {
             surface: p.surface.clone(),
             same_sense: p.same_sense,
             outer,
             inner,
             patch,
             tag: p.tag.clone(),
-        }));
+        });
     }
 
-    // Jede Kante muss von mindestens zwei Halbkanten benutzt werden (genau zwei und die
+    // Jede Kante muss von mindestens zwei Halbkanten benutzt werden (gerade Zahl und die
     // Richtungen prüft der Validator).
-    let mut parent: Vec<usize> = (0..pieces.len()).collect();
-    for faces in s.uses.values() {
-        if faces.len() < 2 {
-            return Err(BooleanError::NotClosed);
-        }
-        let first = faces[0];
-        for &f in &faces[1..] {
-            let (ra, rb) = (find(&mut parent, first), find(&mut parent, f));
-            parent[ra] = rb;
-        }
+    if s.uses.values().any(|faces| faces.len() < 2) {
+        return Err(BooleanError::NotClosed);
     }
-    let mut groups: HashMap<usize, Vec<Id<Face>>> = HashMap::new();
-    for (i, id) in face_ids.iter().enumerate() {
-        groups.entry(find(&mut parent, i)).or_default().push(*id);
-    }
-    // Reihenfolge der Schalen: nach der ersten Fläche (deterministisch, unabhängig vom HashMap).
-    let mut shells: Vec<Vec<Id<Face>>> = groups.into_values().collect();
-    shells.sort_by_key(|faces| faces[0].index());
-    s.solid.shells = shells.into_iter().map(|faces| Shell { faces }).collect();
+    // Schalen: Zusammenhang über gemeinsame Kanten oder Ecken, nach der ersten Fläche geordnet.
+    s.solid.shells = connected_shells(&s.solid);
     Ok(s.solid)
 }
-
-/// Eine Benutzung einer Kante: Fläche, Schleife (0 = außen, i + 1 = Loch i), Stelle darin.
-type EdgeUse = (Id<Face>, usize, usize);
 
 /// Trennt Stücke eines Ergebnisses, die sich nur an Kanten berühren (Handtest 2, H2).
 ///
@@ -442,69 +427,13 @@ pub(super) fn split_edge_touching_lumps(solid: &Solid) -> Option<Solid> {
 /// Die zwei Materialkeile um die Kante `eid` mit ihren vier Benutzungen `us`: je Keil die
 /// Indizes (in `us`) der beiden begrenzenden Flächen. `None`, wenn das nicht eindeutig ist.
 fn wedge_pairs(solid: &Solid, eid: Id<Edge>, us: &[EdgeUse]) -> Option<[[usize; 2]; 2]> {
-    let e = &solid.edges[eid];
-    let tm = 0.5 * (e.t0 + e.t1);
-    let m = e.curve.point(tm);
-    // Richtung der Kante von `start` nach `end` (der Parameter darf fallen).
-    let t = (e.curve.tangent(tm) * (e.t1 - e.t0).signum()).try_normalize()?;
-    // Je Benutzung: Richtung in die Fläche hinein (senkrecht zur Kante) und Normale nach außen.
-    let mut dirs: Vec<(DVec3, DVec3)> = Vec::with_capacity(us.len());
-    for &(fid, li, hi) in us {
-        let face = &solid.faces[fid];
-        let lp = if li == 0 {
-            &face.outer
-        } else {
-            &face.inner[li - 1]
-        };
-        let he = lp.half_edges[hi];
-        let (u, v) = face.surface.project(m);
-        let mut n = face.surface.normal(u, v);
-        if !face.same_sense {
-            n = -n;
-        }
-        let h = if he.forward { t } else { -t };
-        // Schleifen laufen links herum um die Außennormale: Die Fläche liegt links der Halbkante.
-        let d = n.cross(h);
-        let d = (d - t * d.dot(t)).try_normalize()?;
-        dirs.push((d, n));
+    if us.len() != 4 {
+        return None;
     }
-    let e1 = dirs[0].0;
-    let e2 = t.cross(e1);
-    let angle = |d: DVec3| {
-        let a = d.dot(e2).atan2(d.dot(e1));
-        if a < 0.0 {
-            a + std::f64::consts::TAU
-        } else {
-            a
-        }
-    };
-    let mut order: Vec<(f64, usize)> = dirs.iter().map(|(d, _)| angle(*d)).zip(0..).collect();
-    order.sort_by(|a, b| a.0.total_cmp(&b.0));
-    const MIN_GAP: f64 = 1e-6;
-    for i in 0..order.len() {
-        let (a, b) = (order[i].0, order[(i + 1) % order.len()].0);
-        let gap = (b - a).rem_euclid(std::f64::consts::TAU);
-        if gap < MIN_GAP {
-            return None;
-        }
+    match edge_wedges(solid, eid, us)?[..] {
+        [p, q] => Some([p, q]),
+        _ => None,
     }
-    // Material liegt bei −n. Zeigt es in Drehrichtung (wachsender Winkel), begrenzt die Fläche
-    // den Keil zur nächsten Fläche in Drehrichtung; die hat ihr Material entgegen der Drehrichtung.
-    let forward_material = |k: usize| {
-        let (d, n) = dirs[k];
-        (-n).dot(t.cross(d)) > 0.0
-    };
-    let start = usize::from(!forward_material(order[0].1));
-    let mut pairs = [[0usize; 2]; 2];
-    for (w, pair) in pairs.iter_mut().enumerate() {
-        let a = order[(start + 2 * w) % 4].1;
-        let b = order[(start + 2 * w + 1) % 4].1;
-        if !forward_material(a) || forward_material(b) {
-            return None;
-        }
-        *pair = [a, b];
-    }
-    Some(pairs)
 }
 
 #[cfg(test)]

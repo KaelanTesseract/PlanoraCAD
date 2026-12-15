@@ -1,9 +1,9 @@
 use crate::geometry::{Curve, Surface};
 use crate::ids::Id;
-use crate::topology::{Edge, Face, Solid, Vertex};
+use crate::topology::{Corners, Edge, EdgeUse, Face, Solid, UnionFind, Vertex, edge_wedges};
 use planora_i18n::tr;
 use planora_math::Tolerance;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
 /// Toleranz (mm), mit der eine Ecke oder Kante auf einer Fläche liegt, wenn Freiformkurven oder
@@ -185,8 +185,114 @@ pub struct ValidationReport {
     pub faces: usize,
     /// Zahl der inneren Schleifen (Löcher in Flächen).
     pub inner_loops: usize,
-    /// Zahl der „Henkel“ (Torus = 1).
+    /// Zahl der „Henkel“ (Torus = 1). Mit Klemmkanten oder -ecken: Summe über die Bereiche, die
+    /// sich beim gedanklichen Aufschneiden dort ergeben.
     pub genus: usize,
+    /// Zahl der Kanten mit mehr als zwei Benutzungen ([`nonmanifold_edges`]).
+    ///
+    /// [`nonmanifold_edges`]: crate::topology::nonmanifold_edges
+    pub nonmanifold_edges: usize,
+    /// Zahl der Ecken, an denen sich Bereiche nur punktförmig berühren
+    /// ([`nonmanifold_vertices`]).
+    ///
+    /// [`nonmanifold_vertices`]: crate::topology::nonmanifold_vertices
+    pub nonmanifold_vertices: usize,
+}
+
+/// Euler-Poincaré einer Schale; liefert ihre Henkelzahl und trägt ihre Ecken in `used` ein.
+///
+/// Klemmkanten und -ecken werden gedanklich aufgeschnitten: An einer Kante mit 2k Benutzungen
+/// bleiben je zwei Flächen desselben Materialkeils verbunden ([`edge_wedges`]; geht das nicht
+/// eindeutig, je eine Vorwärts- mit einer Rückwärtsbenutzung in Flächenreihenfolge), die Kante
+/// zählt k-mal. Eine Ecke zählt so oft, wie die Flächenwinkel um sie in Fächer zerfallen, die über
+/// die verbundenen Kanten zusammenhängen. Für die so entstehenden geschlossenen Bereiche (Zahl B)
+/// gilt V − E + F − R = 2B − 2g. Ohne Klemmstellen ist B = 1, und es ist die bisherige Formel.
+///
+/// Fehler ([`ValidationError::InvalidEulerCharacteristic`] mit V − E + F − R nach dem
+/// Aufschneiden): Die Schale hängt nicht über gemeinsame Kanten oder Ecken zusammen, eine Kante
+/// wird innerhalb der Schale ungleich benutzt (ihre übrigen Flächen liegen in einer anderen
+/// Schale), oder die Zahlen passen nicht zu geschlossenen Bereichen. Eine leere Schale hat keinen
+/// Henkel.
+fn shell_genus(
+    solid: &Solid,
+    faces: &[Id<Face>],
+    used: &mut HashSet<Id<Vertex>>,
+) -> Result<usize, ValidationError> {
+    if faces.is_empty() {
+        return Ok(0);
+    }
+    let pos: HashMap<Id<Face>, usize> = faces.iter().enumerate().map(|(i, f)| (*f, i)).collect();
+    let mut uses: BTreeMap<Id<Edge>, Vec<EdgeUse>> = BTreeMap::new();
+    let mut rings = 0i64;
+    // Zusammenhang über gemeinsame Kanten oder Ecken.
+    let mut touch = UnionFind::new(faces.len());
+    let mut first_at: HashMap<Id<Vertex>, usize> = HashMap::new();
+    for (i, &fid) in faces.iter().enumerate() {
+        let face = &solid.faces[fid];
+        rings += face.inner.len() as i64;
+        for (li, lp) in std::iter::once(&face.outer)
+            .chain(face.inner.iter())
+            .enumerate()
+        {
+            for (hi, he) in lp.half_edges.iter().enumerate() {
+                uses.entry(he.edge).or_default().push((fid, li, hi));
+                let e = &solid.edges[he.edge];
+                for v in [e.start, e.end] {
+                    let j = *first_at.entry(v).or_insert(i);
+                    touch.union(i, j);
+                }
+            }
+        }
+    }
+    used.extend(first_at.keys().copied());
+
+    let corners = Corners::of_faces(solid, faces.iter().copied());
+    let mut fans = UnionFind::new(corners.len());
+    let mut sheets = UnionFind::new(faces.len());
+    let mut cut_edges = 0i64;
+    let mut balanced = true;
+    for (&eid, us) in &uses {
+        let forward: Vec<usize> = (0..us.len())
+            .filter(|&k| solid.half_edge_at(us[k]).forward)
+            .collect();
+        if 2 * forward.len() != us.len() {
+            balanced = false;
+            continue;
+        }
+        cut_edges += (us.len() / 2) as i64;
+        let opposite = |[a, b]: &[usize; 2]| {
+            solid.half_edge_at(us[*a]).forward != solid.half_edge_at(us[*b]).forward
+        };
+        let pairs = if us.len() == 2 {
+            vec![[0, 1]]
+        } else {
+            edge_wedges(solid, eid, us)
+                .filter(|p| p.iter().all(opposite))
+                .unwrap_or_else(|| {
+                    let backward = (0..us.len()).filter(|k| !forward.contains(k));
+                    forward
+                        .iter()
+                        .copied()
+                        .zip(backward)
+                        .map(|(a, b)| [a, b])
+                        .collect()
+                })
+        };
+        for [a, b] in pairs {
+            let (ua, ub) = (us[a], us[b]);
+            fans.union(corners.at_end(ua), corners.at_start(ub));
+            fans.union(corners.at_start(ua), corners.at_end(ub));
+            sheets.union(pos[&ua.0], pos[&ub.0]);
+        }
+    }
+    let n_fans = fans.groups(0..corners.len()) as i64;
+    let n_sheets = sheets.groups(0..faces.len()) as i64;
+    let characteristic = n_fans - cut_edges + faces.len() as i64 - rings;
+    let twice_genus = 2 * n_sheets - characteristic;
+    if !balanced || touch.groups(0..faces.len()) != 1 || twice_genus < 0 || twice_genus % 2 != 0 {
+        return Err(ValidationError::InvalidEulerCharacteristic(characteristic));
+    }
+    Ok((twice_genus / 2) as usize)
 }
 
 /// Prüft Topologie und Orientierung. Dass die Normalen nach außen zeigen, wird nicht hier,
@@ -232,12 +338,15 @@ pub fn validate_with(solid: &Solid, tol: &Tolerance) -> Result<ValidationReport,
         }
     }
 
+    // Jede Kante wird gerade oft und mindestens zweimal benutzt, ebenso oft vorwärts wie
+    // rückwärts: zwei Flächen an einer gewöhnlichen Kante, 2k an einer Klemmkante, an der sich
+    // k Materialkeile berühren.
     for e in 0..n_edges {
         let total = forward[e] + backward[e];
-        if total != 2 {
+        if total < 2 || !total.is_multiple_of(2) {
             return Err(ValidationError::EdgeUseCount(e, total));
         }
-        if forward[e] != 1 || backward[e] != 1 {
+        if forward[e] != backward[e] {
             return Err(ValidationError::EdgeOrientation(e));
         }
     }
@@ -265,29 +374,7 @@ pub fn validate_with(solid: &Solid, tol: &Tolerance) -> Result<ValidationReport,
     let mut total_genus = 0usize;
     let mut used_all: HashSet<Id<Vertex>> = HashSet::new();
     for faces in &shell_faces {
-        let mut edges: HashSet<Id<Edge>> = HashSet::new();
-        let mut rings = 0usize;
-        for &fid in faces {
-            let face = &solid.faces[fid];
-            rings += face.inner.len();
-            for lp in std::iter::once(&face.outer).chain(face.inner.iter()) {
-                for he in &lp.half_edges {
-                    edges.insert(he.edge);
-                }
-            }
-        }
-        let verts: HashSet<Id<Vertex>> = edges
-            .iter()
-            .flat_map(|&e| [solid.edges[e].start, solid.edges[e].end])
-            .collect();
-        used_all.extend(verts.iter().copied());
-        let characteristic =
-            verts.len() as i64 - edges.len() as i64 + faces.len() as i64 - rings as i64;
-        let twice_genus = 2 - characteristic;
-        if twice_genus < 0 || twice_genus % 2 != 0 {
-            return Err(ValidationError::InvalidEulerCharacteristic(characteristic));
-        }
-        total_genus += (twice_genus / 2) as usize;
+        total_genus += shell_genus(solid, faces, &mut used_all)?;
     }
 
     check_holes_within_seams(solid)?;
@@ -298,5 +385,7 @@ pub fn validate_with(solid: &Solid, tol: &Tolerance) -> Result<ValidationReport,
         faces: solid.faces.len(),
         inner_loops,
         genus: total_genus,
+        nonmanifold_edges: crate::topology::nonmanifold_edges(solid).len(),
+        nonmanifold_vertices: crate::topology::nonmanifold_vertices(solid).len(),
     })
 }
