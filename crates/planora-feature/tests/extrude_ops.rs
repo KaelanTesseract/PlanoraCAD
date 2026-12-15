@@ -1785,6 +1785,56 @@ fn ordinary_models_keep_body_keys() {
     assert_eq!(got, expected);
 }
 
+/// Schriftähnliche Skizze (Review I1): 20 ineinandergreifende L-Profile mit 1 mm Spalt; die
+/// Hüllen benachbarter Werkzeuge treffen sich, die Profile nicht. Ergebnis: 20 getrennte Körper
+/// in Reihenfolge der Profile. Die Zeit wird ausgegeben (`--nocapture`).
+#[test]
+fn text_like_profiles_with_meeting_hulls_stay_separate() {
+    let mut d = Document::new();
+    let polys: Vec<Vec<(f64, f64)>> = (0..20)
+        .map(|k| {
+            let (x, y) = (10.0 * k as f64, 3.0 * k as f64);
+            vec![
+                (x, y),
+                (x + 15.0, y),
+                (x + 15.0, y + 2.0),
+                (x + 3.0, y + 2.0),
+                (x + 3.0, y + 20.0),
+                (x, y + 20.0),
+            ]
+        })
+        .collect();
+    let slices: Vec<&[(f64, f64)]> = polys.iter().map(Vec::as_slice).collect();
+    let (s, profiles) = poly_sketch(&mut d, &slices);
+    assert_eq!(profiles.len(), 20);
+    let refs: Vec<_> = profiles.into_iter().map(|(r, _)| r).collect();
+    let t = std::time::Instant::now();
+    let ext = extrusion(&mut d, s, refs, 10.0, BodyOp::NewBody, Participants::Auto);
+    eprintln!("20 L-Profile, Extrusion: {:?}", t.elapsed());
+    assert_eq!(status(&d, ext), FeatureStatus::Ok);
+    let bodies = visible(&d);
+    assert_eq!(bodies, (0..20).map(|i| body(ext, i)).collect::<Vec<_>>());
+    for b in bodies {
+        assert_volume(d.body(b).unwrap(), (15.0 * 2.0 + 3.0 * 18.0) * 10.0);
+    }
+    d.check_invariants().unwrap();
+    // Vergleich: dieselben Profile so weit auseinander, dass sich keine Hüllen treffen.
+    let mut d = Document::new();
+    let polys: Vec<Vec<(f64, f64)>> = polys
+        .iter()
+        .enumerate()
+        .map(|(k, p)| p.iter().map(|&(x, y)| (x + 10.0 * k as f64, y)).collect())
+        .collect();
+    let slices: Vec<&[(f64, f64)]> = polys.iter().map(Vec::as_slice).collect();
+    let (s, profiles) = poly_sketch(&mut d, &slices);
+    let refs: Vec<_> = profiles.into_iter().map(|(r, _)| r).collect();
+    let t = std::time::Instant::now();
+    let ext = extrusion(&mut d, s, refs, 10.0, BodyOp::NewBody, Participants::Auto);
+    eprintln!("20 L-Profile ohne Hüllentreffer: {:?}", t.elapsed());
+    assert_eq!(visible(&d).len(), 20);
+    assert_eq!(status(&d, ext), FeatureStatus::Ok);
+}
+
 /// Review M1: Profile A, B, C in dieser Auswahlfolge, nur A und C berühren sich an einer Ecke, B
 /// liegt frei in der gemeinsamen Hülle. Das vereinigte Werkzeug steht am Platz von A, B dahinter
 /// (früher hinten: [B, A ∪ C]).

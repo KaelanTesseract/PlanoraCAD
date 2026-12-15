@@ -16,10 +16,10 @@ use crate::planes::PlaneBase;
 use crate::refs::{FaceRef, resolve_face};
 use planora_i18n::tr;
 use planora_kernel::{
-    AnalyticKernel, BoolOp, Kernel, KernelError, Profile, ProfileLoop, Segment, Solid,
+    AnalyticKernel, BoolOp, Kernel, KernelError, Profile, ProfileLoop, SampledLoop, Segment, Solid,
     planar_face_profile,
 };
-use planora_math::{DVec2, Frame};
+use planora_math::{DVec2, Frame, Tolerance};
 
 /// Eine Hälfte des Werkzeugs: von der Profilebene aus in Richtung `dir` (+1: entlang der
 /// Normalen, −1: dagegen) um `dist` (> 0), mit Konuswinkel `taper` (positiv: der Querschnitt
@@ -598,7 +598,8 @@ pub(crate) fn tools(
             out.push(checked(doc, solid, id.0)?);
         }
         if merges_touching_tools(kind) && out.len() > 1 {
-            out = merge_touching(doc, kernel, out);
+            let prints = straight_footprints(&profiles, &arms, options, kernel);
+            out = merge_touching(doc, kernel, out, prints.as_deref());
         }
         return Ok(out);
     }
@@ -693,7 +694,8 @@ pub(crate) fn tools(
     // Skizzenprofile, die sich an einer Ecke berühren (ein Körper mit Klemmkante) oder deren
     // dünne Wände (auch offener Linien) sich treffen.
     if merges_touching_tools(kind) && out.len() > 1 {
-        out = merge_touching(doc, kernel, out);
+        let prints = straight_footprints(&profiles, &arms, options, kernel);
+        out = merge_touching(doc, kernel, out, prints.as_deref());
     }
     Ok(out)
 }
@@ -705,31 +707,118 @@ fn merges_touching_tools(kind: &FeatureKind) -> bool {
     matches!(kind, FeatureKind::Extrude { .. })
 }
 
+/// Abtastung je Vollkreis für [`Footprint`] (wie die Lageprüfung des Kernels).
+const FOOTPRINT_STEPS_PER_TURN: usize = 64;
+
+/// Grundriss eines Werkzeugs in der Profilebene für die billige Vorprüfung in
+/// [`merge_touching`] (Review I1): das abgetastete Profil mit Pfeilhöhen als sicherer Schranke.
+struct Footprint {
+    outer: SampledLoop,
+    holes: Vec<SampledLoop>,
+}
+
+impl Footprint {
+    fn new(profile: &Profile, tol: &Tolerance) -> Footprint {
+        let sample = |lp: &ProfileLoop| SampledLoop::new(lp, FOOTPRINT_STEPS_PER_TURN, tol);
+        Footprint {
+            outer: sample(&profile.outer),
+            holes: profile.holes.iter().map(sample).collect(),
+        }
+    }
+
+    fn loops(&self) -> impl Iterator<Item = &SampledLoop> {
+        std::iter::once(&self.outer).chain(&self.holes)
+    }
+
+    /// Liegt `q` (weiter als der Spielraum vom Rand) im Profil?
+    fn covers(&self, q: DVec2) -> bool {
+        self.outer.contains(q) && !self.holes.iter().any(|h| h.contains(q))
+    }
+
+    /// Sicher getrennt: Die Ränder sind weiter als `linear` plus die Pfeilhöhen voneinander
+    /// entfernt, und keines liegt im anderen. Dann liegt jede Schleife ganz innerhalb oder ganz
+    /// außerhalb des anderen Profils; es genügt je ein Punkt der Außenschleifen. Im Zweifel
+    /// (Berührung, Überlappung, knapper Abstand) `false`.
+    fn apart(&self, other: &Footprint, linear: f64) -> bool {
+        if !self.outer.boxes_near(&other.outer, linear) {
+            return true;
+        }
+        if self
+            .loops()
+            .any(|a| other.loops().any(|b| a.touches(b, linear)))
+        {
+            return false;
+        }
+        let first = |f: &Footprint| f.outer.points.first().copied();
+        match (first(self), first(other)) {
+            (Some(p), Some(q)) => !self.covers(q) && !other.covers(p),
+            _ => false,
+        }
+    }
+}
+
+/// Grundrisse der Werkzeuge (je Profil einer, gleiche Reihenfolge), wenn sie die Berührung
+/// genau entscheiden: Ohne Konus und ohne Dünn liegt jedes Werkzeug im geraden Zylinder über
+/// seinem Profil entlang der Normalen der Profilebene (zweite Seite, „Auf Objekt“ und schräger
+/// Start schneiden nur ab). Getrennte Profile ergeben darum getrennte Werkzeuge. Sonst `None`
+/// (Werkzeuge können sich erst durch Konus oder Wand treffen).
+fn straight_footprints(
+    profiles: &[Profile],
+    arms: &[Arm],
+    options: &ExtrudeOptions,
+    kernel: &AnalyticKernel,
+) -> Option<Vec<Footprint>> {
+    let straight = options.thin.is_none() && arms.iter().all(|a| a.taper == 0.0);
+    straight.then(|| {
+        profiles
+            .iter()
+            .map(|p| Footprint::new(p, &kernel.tolerance))
+            .collect()
+    })
+}
+
 /// Vereinigt Werkzeuge, die sich berühren oder überlappen, auch nur an einer Kante oder Ecke (die
 /// Vereinigung ist ein zusammenhängender Körper); getrennte bleiben eigene Körper in der
 /// Reihenfolge der Auswahl. Eine Vereinigung steht am Platz ihres ersten Werkzeugs. Werkzeuge,
 /// deren Hüllen sich nicht treffen, werden nicht erst vereinigt; die Hüllen werden je Werkzeug
-/// einmal gebildet. Scheitert die Vereinigung (gekrümmt tangential, Grenze des Kernels), bleiben
-/// die beiden Werkzeuge getrennt wie vor dem Zusammenfassen.
+/// einmal gebildet. Mit `prints` (je Werkzeug sein Grundriss, siehe [`straight_footprints`])
+/// entfällt die Vereinigung auch, wenn alle Grundrisse beider Seiten sicher getrennt sind (sie
+/// ergäbe zwei Schalen; Ergebnis gleich, nur ohne Boolean). Scheitert die Vereinigung (gekrümmt
+/// tangential, Grenze des Kernels), bleiben die beiden Werkzeuge getrennt wie vor dem
+/// Zusammenfassen.
 fn merge_touching(
     doc: &crate::model::Document,
     kernel: &AnalyticKernel,
     tools: Vec<Solid>,
+    prints: Option<&[Footprint]>,
 ) -> Vec<Solid> {
     let hull = |s: &Solid| Hull::of(doc, kernel, s).ok();
     let meets = |a: &Option<Hull>, b: &Option<Hull>| match (a, b) {
         (Some(a), Some(b)) => a.meets(b),
         _ => true,
     };
-    let mut out: Vec<(Solid, Option<Hull>)> = Vec::with_capacity(tools.len());
-    for t in tools {
+    // Sicher getrennte Grundrisse je Paar (nur bei passender Zahl, sonst nie getrennt).
+    let n = tools.len();
+    let apart: Vec<Vec<bool>> = match prints.filter(|p| p.len() == n) {
+        Some(p) => {
+            let lin = 2.0 * kernel.tolerance.linear;
+            (0..n)
+                .map(|a| (0..n).map(|b| a != b && p[a].apart(&p[b], lin)).collect())
+                .collect()
+        }
+        None => vec![vec![false; n]; n],
+    };
+    let separate = |x: &[usize], y: &[usize]| x.iter().all(|&a| y.iter().all(|&b| apart[a][b]));
+    let mut out: Vec<(Solid, Option<Hull>, Vec<usize>)> = Vec::with_capacity(n);
+    for (k, t) in tools.into_iter().enumerate() {
         let mut cur_hull = hull(&t);
         let mut cur = t;
+        let mut members = vec![k];
         // Platz der Vereinigung: der des ersten aufgenommenen Werkzeugs.
         let mut at: Option<usize> = None;
         let mut i = 0;
         while i < out.len() {
-            if !meets(&out[i].1, &cur_hull) {
+            if !meets(&out[i].1, &cur_hull) || separate(&out[i].2, &members) {
                 i += 1;
                 continue;
             }
@@ -737,7 +826,8 @@ fn merge_touching(
                 Ok(u) if u.shells.len() == 1 => {
                     cur_hull = hull(&u);
                     cur = u;
-                    out.remove(i);
+                    let (_, _, m) = out.remove(i);
+                    members.extend(m);
                     at = Some(at.map_or(i, |a| a.min(i)));
                     i = 0;
                 }
@@ -748,11 +838,11 @@ fn merge_touching(
             }
         }
         match at {
-            Some(a) => out.insert(a, (cur, cur_hull)),
-            None => out.push((cur, cur_hull)),
+            Some(a) => out.insert(a, (cur, cur_hull, members)),
+            None => out.push((cur, cur_hull, members)),
         }
     }
-    out.into_iter().map(|(s, _)| s).collect()
+    out.into_iter().map(|(s, _, _)| s).collect()
 }
 
 /// Fehler „Symmetrisch nur mit Grenztyp Abstand“ (Handtest D2, wie Fusion).
@@ -808,5 +898,107 @@ fn same_direction(
             .boolean(&x, &y, BoolOp::Union)
             .map_err(|e| boolean_error(&x, &y, &e)),
         (None, None) => Err(sides_cancel()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use planora_math::Tolerance;
+    use std::f64::consts::TAU;
+
+    fn poly(points: &[(f64, f64)]) -> ProfileLoop {
+        let p: Vec<DVec2> = points.iter().map(|&(x, y)| DVec2::new(x, y)).collect();
+        ProfileLoop::polygon(&p).unwrap()
+    }
+
+    fn print(outer: ProfileLoop, holes: Vec<ProfileLoop>) -> Footprint {
+        Footprint::new(&Profile { outer, holes }, &Tolerance::default())
+    }
+
+    fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Footprint {
+        print(
+            ProfileLoop::rectangle(DVec2::new(x0, y0), DVec2::new(x1, y1)),
+            vec![],
+        )
+    }
+
+    fn circle(cx: f64, cy: f64, r: f64) -> Footprint {
+        print(
+            ProfileLoop {
+                start: DVec2::new(cx + r, cy),
+                segments: vec![Segment::Arc {
+                    center: DVec2::new(cx, cy),
+                    sweep: TAU,
+                }],
+            },
+            vec![],
+        )
+    }
+
+    /// Nur sicher getrennte Grundrisse gelten als getrennt (Review I1): Berührung an Ecke, Seite
+    /// oder Bogen, Überlappung und Enthaltensein nicht; Spalt, Insel im Loch und weit weg schon.
+    #[test]
+    fn footprints_apart_only_when_surely_separate() {
+        let lin = Tolerance::default().linear;
+        let apart = |a: &Footprint, b: &Footprint| {
+            let ab = a.apart(b, lin);
+            assert_eq!(ab, b.apart(a, lin), "symmetrisch");
+            ab
+        };
+        let a = rect(0.0, 0.0, 10.0, 10.0);
+        assert!(!apart(&a, &rect(10.0, 10.0, 20.0, 20.0)), "Ecke an Ecke");
+        assert!(!apart(&a, &rect(10.0, 2.0, 20.0, 8.0)), "Seite an Seite");
+        assert!(!apart(&a, &rect(5.0, 5.0, 15.0, 15.0)), "überlappend");
+        assert!(!apart(&a, &rect(2.0, 2.0, 8.0, 8.0)), "enthalten");
+        assert!(!apart(&rect(2.0, 2.0, 8.0, 8.0), &a), "enthält");
+        assert!(apart(&a, &rect(10.5, 0.0, 20.0, 10.0)), "Spalt");
+        assert!(apart(&a, &rect(100.0, 0.0, 110.0, 10.0)), "weit weg");
+        // Ineinandergreifende L-Profile mit 1 mm Spalt: Hüllen überlappen, Profile nicht.
+        let l1 = print(
+            poly(&[
+                (0.0, 0.0),
+                (15.0, 0.0),
+                (15.0, 2.0),
+                (3.0, 2.0),
+                (3.0, 20.0),
+                (0.0, 20.0),
+            ]),
+            vec![],
+        );
+        let l2 = print(
+            poly(&[
+                (10.0, 3.0),
+                (25.0, 3.0),
+                (25.0, 5.0),
+                (13.0, 5.0),
+                (13.0, 23.0),
+                (10.0, 23.0),
+            ]),
+            vec![],
+        );
+        assert!(apart(&l1, &l2), "L-Profile");
+        // Ring mit Insel im Loch: getrennt; Insel, die den Ring berührt: nicht.
+        let ring = print(
+            ProfileLoop::rectangle(DVec2::ZERO, DVec2::splat(30.0)),
+            vec![
+                ProfileLoop::rectangle(DVec2::splat(5.0), DVec2::splat(25.0))
+                    .try_reversed()
+                    .unwrap(),
+            ],
+        );
+        assert!(apart(&ring, &rect(10.0, 10.0, 20.0, 20.0)), "Insel im Loch");
+        assert!(
+            !apart(&ring, &rect(5.0, 10.0, 20.0, 20.0)),
+            "Insel am Lochrand"
+        );
+        // Kreise: berührend (tangential) nicht getrennt, mit Spalt getrennt.
+        let c = circle(0.0, 0.0, 10.0);
+        assert!(!apart(&c, &circle(20.0, 0.0, 10.0)), "Kreise berühren sich");
+        assert!(apart(&c, &circle(20.5, 0.0, 10.0)), "Kreise mit Spalt");
+        assert!(
+            !apart(&c, &rect(10.0, -5.0, 20.0, 5.0)),
+            "Kreis an Rechteck"
+        );
     }
 }
