@@ -11,11 +11,12 @@ mod imprint;
 mod index;
 mod nurbs_ssi;
 mod propagate;
+mod remerge;
 mod roots;
 mod section;
 mod seg;
 mod select;
-mod sew;
+pub(crate) mod sew;
 mod split;
 mod surfsurf;
 pub(crate) mod uv;
@@ -54,7 +55,7 @@ pub(crate) use uv::{on_face_boundary, winding_containment};
 
 use crate::geometry::{Curve, Surface};
 use crate::topology::Solid;
-use crate::validate::{NURBS_EDGE_TOL, ValidationError, validate_with};
+use crate::validate::{NURBS_EDGE_TOL, validate_with};
 use planora_i18n::tr;
 use planora_math::{DVec3, Frame, Tolerance};
 use std::sync::atomic::AtomicBool;
@@ -218,8 +219,6 @@ fn run(
         classify::Prefilter::with_accel(&faces_b, work_b.iter().map(|w| w.bbox).collect(), accel_b);
 
     let mut pieces: Vec<Piece> = Vec::new();
-    // Liegt irgendein Flächenstück im Inneren des anderen Körpers, überlappen sich die Körper.
-    let mut interiors_overlap = false;
     // Gemeinsames Volumen: ein Stück im Inneren des anderen oder auf einer gleich gerichteten
     // Fläche (die Körper liegen dort auf derselben Seite). Fehlt beides, berühren sie sich nur.
     let mut shared_volume = false;
@@ -243,13 +242,7 @@ fn run(
                 groups: &groups,
                 tol,
             };
-            classify_side_parallel(
-                handle,
-                &side_ctx,
-                &mut pieces,
-                &mut interiors_overlap,
-                &mut shared_volume,
-            )?;
+            classify_side_parallel(handle, &side_ctx, &mut pieces, &mut shared_volume)?;
             continue;
         }
         let mut shared: Vec<Option<Class>> = vec![None; works.len()];
@@ -274,9 +267,9 @@ fn run(
                     }
                     c
                 };
-                interiors_overlap |= class == Class::Inside;
                 shared_volume |= matches!(class, Class::Inside | Class::OnSame);
-                if let Some(p) = select_piece(op, side, class, &w.geom, region) {
+                if let Some(mut p) = select_piece(op, side, class, &w.geom, region) {
+                    p.source = Some((side, i));
                     pieces.push(p);
                 }
             }
@@ -291,18 +284,16 @@ fn run(
         return Err(BooleanError::EmptyResult);
     }
     budget::check()?;
+    let sources: Vec<Option<(Side, usize)>> = pieces.iter().map(|p| p.source).collect();
     let mut solid = sew(pieces, tol)?;
-    if let Err(e) = validate_with(&solid, tol) {
-        // Überlappen sich die Körper und berühren sich Stücke des Ergebnisses nur an Kanten
-        // (Handtest 2, H2), werden diese Stücke getrennt; sonst bleibt es beim Fehler.
-        let split = match e {
-            ValidationError::EdgeUseCount(_, 4) if interiors_overlap => {
-                sew::split_edge_touching_lumps(&solid).filter(|s| validate_with(s, tol).is_ok())
-            }
-            _ => None,
-        };
-        solid = split.ok_or_else(|| result_error(e, interiors_overlap))?;
+    // Wie Fusion: Hälften einer Fläche, die eine Berührkante der Eingänge trennte, werden wieder
+    // eine Fläche, wenn an der Kante kein anderer Körper mehr anliegt.
+    if let Some(merged) = remerge::merge_contact_splits(&solid, &sources, [a, b])
+        && validate_with(&merged, tol).is_ok()
+    {
+        solid = merged;
     }
+    validate_with(&solid, tol).map_err(|e| BooleanError::ResultInvalid(e.to_string()))?;
     if freeform {
         check_freeform_result(&solid, tol)?;
     }
@@ -335,14 +326,13 @@ type SplitDone = Result<(Vec<Region>, Option<(usize, BooleanError)>), BooleanErr
 ///    das erste nicht ferne Stück (seriell übernehmen alle späteren dessen Lage).
 /// 3. Diese Stücke parallel einordnen.
 /// 4. Seriell in Reihenfolge (Fläche, Stück) zusammenführen: Meldungen in dieser Reihenfolge
-///    (die erste gewinnt, wie seriell), Weitergabe, `interiors_overlap` und `shared_volume`, Auswahl der Stücke.
+///    (die erste gewinnt, wie seriell), Weitergabe, `shared_volume`, Auswahl der Stücke.
 ///
 /// Prüfstellen und NURBS-Auswertungen zählen ohne Meldung genau wie seriell (`par_map`).
 fn classify_side_parallel(
     handle: &budget::ScopeHandle<'_>,
     c: &SideCtx<'_>,
     pieces: &mut Vec<Piece>,
-    interiors_overlap: &mut bool,
     shared_volume: &mut bool,
 ) -> Result<(), BooleanError> {
     let tol = c.tol;
@@ -422,9 +412,9 @@ fn classify_side_parallel(
                 let g = c.groups[i].expect("without a group every piece is classified");
                 shared[g].expect("the first piece of the group came earlier")
             };
-            *interiors_overlap |= class == Class::Inside;
             *shared_volume |= matches!(class, Class::Inside | Class::OnSame);
-            if let Some(p) = select_piece(c.op, c.side, class, &w.geom, region) {
+            if let Some(mut p) = select_piece(c.op, c.side, class, &w.geom, region) {
+                p.source = Some((c.side, i));
                 pieces.push(p);
             }
         }
@@ -513,25 +503,6 @@ fn check_freeform_result(s: &Solid, tol: &Tolerance) -> Result<(), BooleanError>
     Ok(())
 }
 
-/// Fehler für ein Ergebnis, das den Validator nicht besteht.
-///
-/// Kriterium für den Berührungsfall: Eine Kante, die mehr als zweimal benutzt wird, entsteht,
-/// wenn sich die Körper nur an einer Kante berühren (Spec-Nicht-Ziel). Das wird nur dann als
-/// `AmbiguousContact` gemeldet, wenn kein Flächenstück eines Körpers im Inneren des anderen
-/// liegt (`interiors_overlap == false`): Dann haben die Körper kein gemeinsames Volumen, und es
-/// gibt nichts zu verschneiden. Überlappen sie sich, versucht `run` vorher, Stücke zu trennen,
-/// die sich nur an Kanten berühren (`sew::split_edge_touching_lumps`, Handtest 2, H2); erst wenn
-/// das nicht eindeutig geht, kommt dieser Fehler als `ResultInvalid`, damit echte Fehler etwa
-/// beim Zusammennähen sichtbar bleiben.
-fn result_error(e: ValidationError, interiors_overlap: bool) -> BooleanError {
-    match e {
-        ValidationError::EdgeUseCount(_, n) if n > 2 && !interiors_overlap => {
-            BooleanError::AmbiguousContact
-        }
-        e => BooleanError::ResultInvalid(e.to_string()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -577,8 +548,8 @@ mod tests {
         for (lang, soll) in [(english(), &en), (german(), &de)] {
             let parallel = with_lang(&lang, || {
                 let handle = &budget::ScopeHandle::detached();
-                let (mut pieces, mut overlap) = (Vec::new(), false);
-                classify_side_parallel(handle, &ctx, &mut pieces, &mut overlap, &mut false)
+                let mut pieces = Vec::new();
+                classify_side_parallel(handle, &ctx, &mut pieces, &mut false)
                     .unwrap_err()
                     .to_string()
             });
@@ -607,28 +578,5 @@ mod tests {
             dir: DVec3::X,
         };
         assert!(nurbs_params_ok(&line, -1e6, 1e6));
-    }
-
-    #[test]
-    fn edge_use_count_is_contact_only_without_interior_overlap() {
-        let multi = ValidationError::EdgeUseCount(5, 4);
-        assert_eq!(
-            result_error(multi.clone(), false),
-            BooleanError::AmbiguousContact
-        );
-        // Überlappen sich die Körper, ist eine mehrfach benutzte Kante ein echter Fehler
-        // (z. B. beim Zusammennähen) und darf nicht als Berührung verdeckt werden.
-        assert!(matches!(
-            result_error(multi, true),
-            BooleanError::ResultInvalid(m) if m.contains("4-mal")
-        ));
-        assert!(matches!(
-            result_error(ValidationError::EdgeUseCount(5, 1), false),
-            BooleanError::ResultInvalid(_)
-        ));
-        assert!(matches!(
-            result_error(ValidationError::OpenLoop(1), false),
-            BooleanError::ResultInvalid(_)
-        ));
     }
 }

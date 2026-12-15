@@ -9,9 +9,7 @@ use super::uv::{Containment, FaceGeom, point_in_face};
 use super::{pipeline_tol, seg_is_freeform};
 use crate::geometry::{Curve, Surface};
 use crate::ids::Id;
-use crate::topology::{
-    Edge, EdgeUse, Face, HalfEdge, Loop, Shell, Solid, Vertex, connected_shells, edge_wedges,
-};
+use crate::topology::{Edge, Face, HalfEdge, Loop, Solid, Vertex, connected_shells};
 use planora_math::{DVec3, Tolerance};
 use std::collections::HashMap;
 
@@ -237,20 +235,6 @@ fn split_at_vertices(
     out
 }
 
-fn find(parent: &mut [usize], x: usize) -> usize {
-    let mut r = x;
-    while parent[r] != r {
-        r = parent[r];
-    }
-    let mut c = x;
-    while parent[c] != r {
-        let n = parent[c];
-        parent[c] = r;
-        c = n;
-    }
-    r
-}
-
 /// Ecken ebener Stücke, die im Inneren eines anderen ebenen Stücks liegen (Ecke des anderen
 /// Körpers berührt die Fläche, TP 5a), je Stück. Wie in Fusion bleibt die Fläche ganz; die Ecke
 /// wird ihr als Eckenschleife eingesetzt ([`Solid::is_vertex_loop`]), damit die Körper dort
@@ -430,7 +414,7 @@ pub fn sew(pieces: Vec<Piece>, tol: &Tolerance) -> Result<Solid, BooleanError> {
 /// an der Fläche liegt (etwa weggeschnitten). Wie Fusion bleibt davon nichts: Ihre Halbkanten
 /// fallen aus der Schleife, leere innere Schleifen und danach unbenutzte Kanten und Ecken fallen
 /// weg. Nähte gekrümmter Flächen (dieselbe Lage, aber periodisch) bleiben.
-fn drop_stale_slits(solid: Solid) -> Solid {
+pub(crate) fn drop_stale_slits(solid: Solid) -> Solid {
     let mut faces_of: HashMap<Id<Edge>, (Id<Face>, bool)> = HashMap::new();
     for (fid, f) in solid.faces.iter() {
         for lp in std::iter::once(&f.outer).chain(&f.inner) {
@@ -513,7 +497,7 @@ fn drop_stale_slits(solid: Solid) -> Solid {
 /// Treffen sich an der Ecke `v` genau zwei gerade Kanten auf einer Geraden, und folgen sie in
 /// jeder Schleife unmittelbar aufeinander, werden sie zu einer Kante (die Ecke fällt danach
 /// in [`without_unused`] weg). Sonst bleibt alles, wie es ist.
-fn merge_collinear_at(solid: &mut Solid, v: Id<Vertex>) {
+pub(crate) fn merge_collinear_at(solid: &mut Solid, v: Id<Vertex>) {
     let at_v: Vec<Id<Edge>> = {
         let mut used: Vec<Id<Edge>> = solid
             .faces
@@ -632,7 +616,7 @@ fn merge_collinear_at(solid: &mut Solid, v: Id<Vertex>) {
 
 /// Derselbe Körper ohne Kanten, die keine Schleife benutzt, und ohne Ecken, die keine Kante
 /// benutzt (Kennungen neu durchgezählt, Reihenfolge bleibt).
-fn without_unused(solid: &Solid) -> Solid {
+pub(crate) fn without_unused(solid: &Solid) -> Solid {
     let mut used_edge = vec![false; solid.edges.len()];
     for (_, f) in solid.faces.iter() {
         for lp in std::iter::once(&f.outer).chain(&f.inner) {
@@ -686,115 +670,6 @@ fn without_unused(solid: &Solid) -> Solid {
     }
     out.shells = solid.shells.clone();
     out
-}
-
-/// Trennt Stücke eines Ergebnisses, die sich nur an Kanten berühren (Handtest 2, H2).
-///
-/// Berühren sich zwei Stücke des Ergebnisses nur längs einer Kante (etwa ein Zapfen, unter dem
-/// mit seiner Grundfläche ausgeschnitten wurde), benutzen vier Flächen dieselbe Kante. Um die
-/// Kante herum liegen dann zwei Materialkeile; jeder wird von zwei der vier Flächen begrenzt.
-/// Je Keil entsteht eine eigene Kante (gleiche Geometrie und Ecken), danach werden die Schalen
-/// neu bestimmt.
-///
-/// Liefert `None`, wenn das nicht eindeutig geht: eine Kante mit anderer Benutzung als 2 oder
-/// 4, zwei Flächen in gleicher Richtung um die Kante, oder ein Keil-Paar, das danach nicht in
-/// verschiedenen Schalen liegt (ein Stück, das sich selbst an einer Kante berührt, bliebe eine
-/// nicht mannigfaltige Ecke; das bleibt ein Fehler).
-pub(super) fn split_edge_touching_lumps(solid: &Solid) -> Option<Solid> {
-    let mut uses: HashMap<Id<Edge>, Vec<EdgeUse>> = HashMap::new();
-    for (fid, face) in solid.faces.iter() {
-        for (li, lp) in std::iter::once(&face.outer)
-            .chain(face.inner.iter())
-            .enumerate()
-        {
-            for (hi, he) in lp.half_edges.iter().enumerate() {
-                uses.entry(he.edge).or_default().push((fid, li, hi));
-            }
-        }
-    }
-    let mut multi: Vec<(Id<Edge>, Vec<EdgeUse>)> =
-        uses.into_iter().filter(|(_, u)| u.len() != 2).collect();
-    if multi.is_empty() || multi.iter().any(|(_, u)| u.len() != 4) {
-        return None;
-    }
-    multi.sort_by_key(|(e, _)| e.index());
-    let mut out = solid.clone();
-    // Je geteilter Kante die beiden Flächen des abgetrennten Keils.
-    let mut moved: Vec<[Id<Face>; 2]> = Vec::new();
-    for (eid, us) in &multi {
-        let pairs = wedge_pairs(solid, *eid, us)?;
-        let e = &solid.edges[*eid];
-        let copy = out.add_edge(e.curve.clone(), e.t0, e.t1, e.start, e.end);
-        let [p, q] = pairs[1];
-        for &(fid, li, hi) in [us[p], us[q]].iter() {
-            let face = &mut out.faces[fid];
-            let lp = if li == 0 {
-                &mut face.outer
-            } else {
-                &mut face.inner[li - 1]
-            };
-            lp.half_edges[hi].edge = copy;
-        }
-        moved.push([us[p].0, us[q].0]);
-        // Der erste Keil behält die Kante; seine Flächen müssen in einer anderen Schale liegen.
-        let [a, b] = pairs[0];
-        moved.push([us[a].0, us[b].0]);
-    }
-    // Schalen neu: Zusammenhang über Kanten mit genau zwei Benutzungen.
-    let face_ids: Vec<Id<Face>> = out.faces.iter().map(|(id, _)| id).collect();
-    let index: HashMap<Id<Face>, usize> = face_ids
-        .iter()
-        .enumerate()
-        .map(|(i, id)| (*id, i))
-        .collect();
-    let mut by_edge: HashMap<Id<Edge>, Vec<usize>> = HashMap::new();
-    for (i, id) in face_ids.iter().enumerate() {
-        let face = &out.faces[*id];
-        for lp in std::iter::once(&face.outer).chain(face.inner.iter()) {
-            for he in &lp.half_edges {
-                by_edge.entry(he.edge).or_default().push(i);
-            }
-        }
-    }
-    let mut parent: Vec<usize> = (0..face_ids.len()).collect();
-    for faces in by_edge.values() {
-        if faces.len() != 2 {
-            return None;
-        }
-        let (ra, rb) = (find(&mut parent, faces[0]), find(&mut parent, faces[1]));
-        parent[ra] = rb;
-    }
-    // Die beiden Keile jeder geteilten Kante liegen in verschiedenen Schalen.
-    for pair in moved.chunks(2) {
-        let root = |parent: &mut Vec<usize>, f: Id<Face>| find(parent, index[&f]);
-        let (w0, w1) = (pair[0], pair[1]);
-        if root(&mut parent, w0[0]) != root(&mut parent, w0[1])
-            || root(&mut parent, w1[0]) != root(&mut parent, w1[1])
-            || root(&mut parent, w0[0]) == root(&mut parent, w1[0])
-        {
-            return None;
-        }
-    }
-    let mut groups: HashMap<usize, Vec<Id<Face>>> = HashMap::new();
-    for (i, id) in face_ids.iter().enumerate() {
-        groups.entry(find(&mut parent, i)).or_default().push(*id);
-    }
-    let mut shells: Vec<Vec<Id<Face>>> = groups.into_values().collect();
-    shells.sort_by_key(|faces| faces[0].index());
-    out.shells = shells.into_iter().map(|faces| Shell { faces }).collect();
-    Some(out)
-}
-
-/// Die zwei Materialkeile um die Kante `eid` mit ihren vier Benutzungen `us`: je Keil die
-/// Indizes (in `us`) der beiden begrenzenden Flächen. `None`, wenn das nicht eindeutig ist.
-fn wedge_pairs(solid: &Solid, eid: Id<Edge>, us: &[EdgeUse]) -> Option<[[usize; 2]; 2]> {
-    if us.len() != 4 {
-        return None;
-    }
-    match edge_wedges(solid, eid, us)?[..] {
-        [p, q] => Some([p, q]),
-        _ => None,
-    }
 }
 
 #[cfg(test)]

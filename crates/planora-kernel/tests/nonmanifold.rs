@@ -1218,3 +1218,255 @@ fn a_vertex_loop_at_a_loose_vertex_is_an_error() {
     });
     assert!(validate(&s).is_err());
 }
+
+// --- Task 3: Folge-Booleans auf Körpern mit Klemmkante ---
+
+/// Quader von `min` mit Kantenlängen `size`.
+fn block(min: DVec3, size: DVec3) -> Solid {
+    moved(&k().make_box(size).unwrap(), min)
+}
+
+/// Gewöhnliche Booleans (ohne Berührung an Kante oder Ecke) mit ihren Zahlen (Flächen, Kanten,
+/// Ecken) vor TP 5a Task 3.
+fn ordinary_cases() -> Vec<(&'static str, Solid, Solid, BoolOp)> {
+    let c = cube(10.0);
+    let o = moved(&cube(10.0), DVec3::splat(5.0));
+    vec![
+        ("overlap U", c.clone(), o.clone(), BoolOp::Union),
+        ("overlap D", c.clone(), o.clone(), BoolOp::Difference),
+        ("overlap I", c.clone(), o.clone(), BoolOp::Intersection),
+        (
+            "stacked",
+            c.clone(),
+            block(DVec3::new(2.0, 2.0, 10.0), DVec3::new(6.0, 6.0, 10.0)),
+            BoolOp::Union,
+        ),
+        (
+            "side by side",
+            c.clone(),
+            block(DVec3::new(10.0, 0.0, 0.0), DVec3::splat(10.0)),
+            BoolOp::Union,
+        ),
+        (
+            "flush inside",
+            c.clone(),
+            block(DVec3::new(2.0, 2.0, 5.0), DVec3::new(6.0, 6.0, 5.0)),
+            BoolOp::Union,
+        ),
+        (
+            "through hole",
+            c.clone(),
+            block(DVec3::new(3.0, 3.0, -5.0), DVec3::new(4.0, 4.0, 20.0)),
+            BoolOp::Difference,
+        ),
+        (
+            "pocket",
+            c.clone(),
+            block(DVec3::new(3.0, 3.0, 5.0), DVec3::new(4.0, 4.0, 10.0)),
+            BoolOp::Difference,
+        ),
+        (
+            "flush step cut",
+            c.clone(),
+            block(DVec3::new(0.0, 0.0, 5.0), DVec3::new(5.0, 10.0, 5.0)),
+            BoolOp::Difference,
+        ),
+        (
+            "cylinder hole",
+            c.clone(),
+            moved(
+                &k().make_cylinder(2.0, 20.0).unwrap(),
+                DVec3::new(5.0, 5.0, -5.0),
+            ),
+            BoolOp::Difference,
+        ),
+        (
+            "cylinder boss",
+            c.clone(),
+            moved(
+                &k().make_cylinder(2.0, 10.0).unwrap(),
+                DVec3::new(5.0, 5.0, 5.0),
+            ),
+            BoolOp::Union,
+        ),
+    ]
+}
+
+/// Gewöhnliche Modelle behalten ihre Zahlen (Stand vor TP 5a Task 3, Commit 64e516ee): Das
+/// Zusammenführen geteilter Flächen greift nur an früheren Berührkanten.
+#[test]
+fn ordinary_booleans_keep_their_counts() {
+    let expected = [
+        (12, 30, 20),
+        (9, 21, 14),
+        (6, 12, 8),
+        (11, 24, 16),
+        (10, 20, 12),
+        (7, 16, 12),
+        (10, 24, 16),
+        (11, 24, 16),
+        (8, 18, 12),
+        (7, 15, 10),
+        (8, 15, 10),
+    ];
+    let cases = ordinary_cases();
+    assert_eq!(cases.len(), expected.len());
+    for ((label, a, b, op), want) in cases.into_iter().zip(expected) {
+        let s = k().boolean(&a, &b, op).unwrap();
+        let r = validate(&s).unwrap();
+        assert_eq!((r.faces, r.edges, r.vertices), want, "{label}");
+    }
+}
+
+/// Würfel 10 und Prisma 45° Kante in der Fläche x = 10 (13/26/16); das Prisma wieder
+/// wegschneiden ergibt wie in Fusion den einfachen Würfel 6/12/8: Die beiden Hälften der Fläche
+/// x = 10 werden wieder eine Fläche.
+#[test]
+fn cutting_the_prism_away_merges_the_split_face() {
+    let u = union_one_shell(&cube(10.0), &diamond(10.0, 5.0, 0.0), 2000.0);
+    let s = k()
+        .boolean(
+            &u,
+            &block(DVec3::new(10.0, -10.0, -10.0), DVec3::new(20.0, 30.0, 30.0)),
+            BoolOp::Difference,
+        )
+        .unwrap();
+    let r = validate(&s).unwrap();
+    assert_eq!((r.faces, r.edges, r.vertices), (6, 12, 8));
+    assert!((volume(&s) - 1000.0).abs() < 1e-6);
+    assert!((planar_area(&s, face_x10(&s)) - 100.0).abs() < 1e-9);
+}
+
+/// Zwei Würfel Kante an Kante (x = y = 10).
+fn nm() -> Solid {
+    union_one_shell(
+        &cube(10.0),
+        &moved(&cube(10.0), DVec3::new(10.0, 10.0, 0.0)),
+        2000.0,
+    )
+}
+
+fn sorted_volumes(parts: &[Solid]) -> Vec<f64> {
+    let mut v: Vec<f64> = parts.iter().map(volume).collect();
+    v.sort_by(f64::total_cmp);
+    v
+}
+
+#[test]
+fn slot_through_one_cube() {
+    let s = k()
+        .boolean(
+            &nm(),
+            &block(DVec3::new(4.5, -10.0, -10.0), DVec3::new(1.0, 40.0, 30.0)),
+            BoolOp::Difference,
+        )
+        .unwrap();
+    validate(&s).unwrap();
+    let parts = split_lumps(&s, &k().tolerance);
+    assert_eq!(parts.len(), 2);
+    for p in &parts {
+        validate(p).unwrap();
+    }
+    let v = sorted_volumes(&parts);
+    assert!((v[0] - 450.0).abs() < 1e-6, "{v:?}");
+    assert!((v[1] - 1450.0).abs() < 1e-6, "{v:?}");
+    // Das größere Stück hängt über die Klemmkante zusammen.
+    let big = parts.iter().find(|p| volume(p) > 1000.0).unwrap();
+    assert_eq!(nonmanifold_edges(big).len(), 1);
+}
+
+#[test]
+fn cut_one_cube_away() {
+    let s = k()
+        .boolean(
+            &nm(),
+            &block(DVec3::new(10.0, 10.0, -10.0), DVec3::new(10.0, 10.0, 30.0)),
+            BoolOp::Difference,
+        )
+        .unwrap();
+    let r = validate(&s).unwrap();
+    assert_eq!(split_lumps(&s, &k().tolerance).len(), 1);
+    assert!((volume(&s) - 1000.0).abs() < 1e-6);
+    assert!(nonmanifold_edges(&s).is_empty());
+    assert!(nonmanifold_vertices(&s).is_empty());
+    assert_eq!((r.faces, r.edges, r.vertices), (6, 12, 8));
+}
+
+#[test]
+fn third_body_at_pinch_edge() {
+    for (a, b) in [
+        (nm(), moved(&cube(10.0), DVec3::new(0.0, 10.0, 0.0))),
+        (moved(&cube(10.0), DVec3::new(0.0, 10.0, 0.0)), nm()),
+    ] {
+        let s = union_one_shell(&a, &b, 3000.0);
+        assert!(nonmanifold_edges(&s).is_empty());
+    }
+}
+
+/// Prüft ein Teil aus [`split_into_manifold`]: gültig, ohne Klemmkanten und -ecken.
+fn manifold_part(p: &Solid) {
+    let r = validate(p).unwrap();
+    assert_eq!((r.nonmanifold_edges, r.nonmanifold_vertices), (0, 0));
+    assert!(nonmanifold_edges(p).is_empty());
+    assert!(nonmanifold_vertices(p).is_empty());
+    assert_eq!(p.shells.len(), 1);
+}
+
+#[test]
+fn split_into_manifold_gives_two_cubes() {
+    for s in [nm(), corner_sharing_cubes(), edge_sharing_cubes()] {
+        let parts = split_into_manifold(&s);
+        assert_eq!(parts.len(), 2);
+        for p in &parts {
+            manifold_part(p);
+            assert_eq!(validate(p).unwrap().faces, 6);
+        }
+        let v = sorted_volumes(&parts);
+        assert!(v.iter().all(|v| (v - 1000.0).abs() < 1e-6), "{v:?}");
+    }
+}
+
+#[test]
+fn split_into_manifold_drops_slits_and_vertex_loops() {
+    let slit = slit_body().0;
+    let apex = k()
+        .boolean(
+            &cube(10.0),
+            &corner_first(DVec3::new(10.0, 5.0, 5.0)),
+            BoolOp::Union,
+        )
+        .unwrap();
+    let split = union_one_shell(&cube(10.0), &diamond(10.0, 5.0, 0.0), 2000.0);
+    for (label, s, cube_faces) in [("slit", slit, 6), ("apex", apex, 6), ("split", split, 7)] {
+        let parts = split_into_manifold(&s);
+        assert_eq!(parts.len(), 2, "{label}");
+        for p in &parts {
+            manifold_part(p);
+        }
+        let c = parts
+            .iter()
+            .find(|p| (volume(p) - 1000.0).abs() < 1e-6)
+            .unwrap_or_else(|| panic!("{label}: {:?}", sorted_volumes(&parts)));
+        assert_eq!(validate(c).unwrap().faces, cube_faces, "{label}");
+    }
+}
+
+/// Ein Körper, der sich selbst an einer Kante berührt (Haken), zerfällt in ein Teil mit zwei
+/// getrennten Kanten an der Stelle.
+#[test]
+fn split_into_manifold_opens_a_self_touching_body() {
+    let u = |a: &Solid, b: &Solid| k().boolean(a, b, BoolOp::Union).unwrap();
+    let hook = u(
+        &u(
+            &block(DVec3::new(10.0, 10.0, 0.0), DVec3::splat(10.0)),
+            &block(DVec3::new(2.0, 20.0, 0.0), DVec3::new(18.0, 5.0, 10.0)),
+        ),
+        &block(DVec3::new(2.0, 8.0, 0.0), DVec3::new(6.0, 17.0, 10.0)),
+    );
+    let s = u(&cube(10.0), &hook);
+    validate(&s).unwrap();
+    let parts = split_into_manifold(&s);
+    assert_eq!(parts.len(), 1);
+    manifold_part(&parts[0]);
+    assert!((volume(&parts[0]) - volume(&s)).abs() < 1e-6);
+}

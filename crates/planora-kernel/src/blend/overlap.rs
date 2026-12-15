@@ -835,6 +835,7 @@ mod tests {
             outer: loops.next().unwrap_or_default(),
             holes: loops.collect(),
             tag: None,
+            source: None,
         }
     }
 

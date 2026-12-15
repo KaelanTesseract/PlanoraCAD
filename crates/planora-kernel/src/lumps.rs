@@ -1,8 +1,12 @@
 //! Trennt einen Körper mit mehreren getrennten Stücken in einzelne Körper.
 
+use crate::boolean::sew::{drop_stale_slits, without_unused};
 use crate::boolean::{Location, face_probe_point, solid_contains, solid_faces};
 use crate::ids::Id;
-use crate::topology::{Edge, Face, HalfEdge, Loop, Shell, Solid, Vertex};
+use crate::topology::{
+    Corners, Edge, Face, HalfEdge, Loop, Shell, Solid, UnionFind, Vertex, connected_shells,
+    edge_pairs, edge_uses, nonmanifold_edges, nonmanifold_vertices,
+};
 use planora_math::{DVec3, Tolerance};
 use std::collections::HashMap;
 
@@ -189,4 +193,114 @@ fn copy_shells_into(out: &mut Solid, s: &Solid, shells: &[&Vec<Id<Face>>]) {
         }
         out.shells.push(Shell { faces: ids });
     }
+}
+
+/// Trennt `s` an Klemmkanten und -ecken in mannigfaltige Teile (für den STEP-Export: wie Fusion
+/// je Volumen ein `MANIFOLD_SOLID_BREP`).
+///
+/// Jede Klemmkante bekommt je Materialkeil eine eigene Kante, jede Klemmecke je Gruppe von
+/// Flächenwinkeln eine eigene Ecke; Schlitze, Abstecher und Eckenschleifen (sie hängen nur an
+/// der Berührung) fallen weg. Danach teilt [`split_lumps`] in die Stücke. Jedes Teil ist ein
+/// eigener Körper mit eigenen Kennungen und ohne nicht-mannigfaltige Kanten oder Ecken; ein
+/// Stück, das sich selbst berührt, bleibt ein Teil (mit getrennten Kanten an der Stelle).
+/// Lassen sich die Keile einer Kante nicht eindeutig bestimmen, kommt `s` als einziges Teil
+/// zurück.
+pub fn split_into_manifold(s: &Solid) -> Vec<Solid> {
+    if nonmanifold_edges(s).is_empty()
+        && nonmanifold_vertices(s).is_empty()
+        && !s
+            .faces
+            .iter()
+            .any(|(_, f)| f.inner.iter().any(|l| s.is_vertex_loop(l)))
+    {
+        return vec![s.clone()];
+    }
+    match opened(s) {
+        Some(open) => split_lumps(&open, &Tolerance::default()),
+        None => vec![s.clone()],
+    }
+}
+
+/// `s` an Klemmkanten und -ecken aufgeschnitten (siehe [`split_into_manifold`]).
+fn opened(s: &Solid) -> Option<Solid> {
+    let mut t = s.clone();
+    for (fid, _) in s.faces.iter() {
+        t.faces[fid].inner.retain(|l| !s.is_vertex_loop(l));
+    }
+    // Je Materialkeil eine eigene Kante (der erste Keil behält die alte).
+    let uses = edge_uses(&t);
+    for (i, us) in uses.iter().enumerate() {
+        if us.len() <= 2 {
+            continue;
+        }
+        let eid: Id<Edge> = Id::from_index(i);
+        let pairs = edge_pairs(&t, eid, us)?;
+        for pair in &pairs[1..] {
+            let e = &t.edges[eid];
+            let copy = t.add_edge(e.curve.clone(), e.t0, e.t1, e.start, e.end);
+            for &k in pair {
+                let (fid, li, hi) = us[k];
+                let face = &mut t.faces[fid];
+                let lp = if li == 0 {
+                    &mut face.outer
+                } else {
+                    &mut face.inner[li - 1]
+                };
+                lp.half_edges[hi].edge = copy;
+            }
+        }
+    }
+    let mut t = drop_stale_slits(t);
+    // Je Gruppe von Flächenwinkeln an einer Ecke eine eigene Ecke.
+    let corners = Corners::new(&t);
+    let mut uf = UnionFind::new(corners.len());
+    let uses = edge_uses(&t);
+    for us in &uses {
+        if let [a, b] = us[..] {
+            let (ha, hb) = (t.half_edge_at(a), t.half_edge_at(b));
+            if ha.forward == hb.forward {
+                return None;
+            }
+            uf.union(corners.at_end(a), corners.at_start(b));
+            uf.union(corners.at_start(a), corners.at_end(b));
+        } else if !us.is_empty() {
+            return None;
+        }
+    }
+    let mut vertex_of_root: HashMap<usize, Id<Vertex>> = HashMap::new();
+    let mut taken: Vec<bool> = vec![false; t.vertices.len()];
+    let mut vertex_for = |t: &mut Solid, c: usize| -> Id<Vertex> {
+        let root = uf.find(c);
+        if let Some(&v) = vertex_of_root.get(&root) {
+            return v;
+        }
+        let v = corners.vertex(t, c);
+        let v = if std::mem::replace(&mut taken[v.index()], true) {
+            let p = t.vertices[v].point;
+            t.add_vertex(p)
+        } else {
+            v
+        };
+        vertex_of_root.insert(root, v);
+        v
+    };
+    for (i, us) in uses.iter().enumerate() {
+        let Some(&u) = us.first() else {
+            continue;
+        };
+        let eid: Id<Edge> = Id::from_index(i);
+        let (at_start, at_end) = (corners.at_start(u), corners.at_end(u));
+        let (s0, s1) = if t.half_edge_at(u).forward {
+            (at_start, at_end)
+        } else {
+            (at_end, at_start)
+        };
+        let (a, b) = (vertex_for(&mut t, s0), vertex_for(&mut t, s1));
+        let e = &mut t.edges[eid];
+        e.start = a;
+        e.end = b;
+    }
+    let mut t = without_unused(&t);
+    t.shells = connected_shells(&t);
+    Some(t)
 }

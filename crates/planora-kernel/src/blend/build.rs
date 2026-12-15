@@ -1124,6 +1124,7 @@ pub fn assemble(
             outer,
             holes: it.collect(),
             tag: face.tag.clone(),
+            source: None,
         });
         names.push(name);
     }
@@ -1147,6 +1148,7 @@ pub fn assemble(
                 origin: 0,
                 role: roles[i].clone(),
             }),
+            source: None,
         });
     }
     for (i, blend) in pieces[kept..].iter().enumerate() {

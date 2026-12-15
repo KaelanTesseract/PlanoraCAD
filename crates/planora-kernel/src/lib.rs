@@ -37,7 +37,7 @@ pub use face_profile::planar_face_profile;
 pub use geometry::{Curve, CurveKind, Surface, SurfaceKind, UvRect, nurbs_divisions};
 pub use ids::{Arena, Id};
 pub use kernel::{AnalyticKernel, Kernel};
-pub use lumps::{gather_lumps, split_lumps};
+pub use lumps::{gather_lumps, split_into_manifold, split_lumps};
 pub use nurbs_surface::NurbsSurfaceData;
 pub use profile::{MAX_SAMPLES_PER_ARC, Profile, ProfileLoop, SampledLoop, Segment, segment_end};
 pub use revolve::revolve;

@@ -25,6 +25,8 @@ pub struct Piece {
     pub holes: Vec<Vec<Seg>>,
     /// Marke der Quellfläche (auch bei umgedrehten Stücken unverändert).
     pub tag: Option<FaceTag>,
+    /// Quellfläche: Körper und Stelle in seiner Flächenliste (`solid_faces`), falls bekannt.
+    pub source: Option<(Side, usize)>,
 }
 
 /// Auswahltabelle (siehe Spec §6). Bündige Stücke werden nur von Körper A übernommen.
@@ -77,5 +79,6 @@ pub fn select_piece(
         outer,
         holes,
         tag: geom.tag.clone(),
+        source: None,
     })
 }
