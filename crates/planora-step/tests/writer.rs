@@ -590,7 +590,8 @@ fn step_test_files_read_as_today() {
             "void_box.step",
             &[
                 "Hohlquader:ok f7 e13 v10 g0",
-                "Zwei Quader:ok f12 e24 v16 g0",
+                "Zwei Quader:ok f6 e12 v8 g0",
+                "Zwei Quader (2):ok f6 e12 v8 g0",
                 "Ringhöhle:ok f7 e14 v9 g1",
             ],
         ),

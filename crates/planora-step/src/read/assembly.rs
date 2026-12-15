@@ -1,10 +1,11 @@
 //! Körper, Namen und Baugruppen-Lagen (STEP-Import, Aufgabe 8).
 //!
-//! **Was ein Körper ist (P2):** Je Vorkommen einer Darstellung mit mindestens einem
-//! `MANIFOLD_SOLID_BREP`/`BREP_WITH_VOIDS` ein Körper; alle Volumen-Einträge der Darstellung
-//! werden Schalen dieses einen Körpers (steht derselbe Volumen-Eintrag in zwei Darstellungen
+//! **Was ein Körper ist (P2):** Wie in Fusion ist je Vorkommen einer Darstellung jeder
+//! `MANIFOLD_SOLID_BREP`/`BREP_WITH_VOIDS` ein eigener Körper, in der Reihenfolge der Datei, ob
+//! sich die Volumen berühren oder nicht (steht derselbe Volumen-Eintrag in zwei Darstellungen
 //! desselben Raums, zählt er einmal). Volumen-Einträge, die in keiner Darstellung stehen, sind
-//! je ein eigener Körper. Ein Teil, das eine Baugruppe zweimal benutzt, ergibt zwei Körper.
+//! je ein eigener Körper. Ein Teil, das eine Baugruppe zweimal benutzt, ergibt die Körper
+//! zweimal.
 //!
 //! **Lagen (P3):** Die Baugruppe ist ein Graph aus Darstellungen. Kanten (Eltern → Kind, mit der
 //! Transformation von Kind- in Elternkoordinaten):
@@ -79,7 +80,7 @@ pub const MAX_BODY_NAME_CHARS: usize = 64;
 pub struct FoundBody {
     /// Nach P10 gekürzt und eindeutig; leer, wenn die Datei keinen Namen hat.
     pub name: String,
-    /// `MANIFOLD_SOLID_BREP` / `BREP_WITH_VOIDS`.
+    /// Der `MANIFOLD_SOLID_BREP` / `BREP_WITH_VOIDS` des Körpers (genau einer, P2).
     pub items: Vec<u64>,
     /// `GEOMETRIC_REPRESENTATION_CONTEXT` der Darstellung (`None` bei freien Volumen-Einträgen).
     pub context: Option<u64>,
@@ -890,20 +891,21 @@ impl<'a> Finder<'a> {
             members[g].push(i);
         }
         let groups = members.len();
-        // Körper je Gruppe: jeder Volumen-Eintrag einmal (Darstellungen in Dateireihenfolge).
+        // Körper je Gruppe: jeder Volumen-Eintrag einmal und als eigener Körper (wie Fusion;
+        // Darstellungen in Dateireihenfolge, darin die Einträge in ihrer Reihenfolge).
         let bodies: Vec<Vec<(usize, Vec<u64>)>> = members
             .iter()
             .map(|m| {
                 let mut seen: HashSet<u64> = HashSet::new();
                 m.iter()
-                    .filter_map(|&r| {
-                        let items: Vec<u64> = self.reps[r]
+                    .flat_map(|&r| {
+                        self.reps[r]
                             .solids
                             .iter()
                             .copied()
                             .filter(|s| seen.insert(*s))
-                            .collect();
-                        (!items.is_empty()).then_some((r, items))
+                            .map(|s| (r, vec![s]))
+                            .collect::<Vec<_>>()
                     })
                     .collect()
             })

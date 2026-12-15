@@ -111,8 +111,28 @@ pub fn check_mesh(mesh: &ExchangeMesh) -> MeshReport {
         non_manifold_edges: non_manifold,
         flipped_edges: flipped,
         degenerate_triangles: degenerate,
-        closed: edges > 0 && open == 0 && unbalanced == 0 && flipped == 0,
+        closed: edges > 0
+            && open == 0
+            && unbalanced == 0
+            && flipped == 0
+            && (non_manifold == 0 || !has_twin_triangles(tris)),
     }
+}
+
+/// Gibt es zwei Dreiecke über denselben drei Punkten (doppelte Schale, Blatt mit gegensinniger
+/// Kopie)? Dann sind auch alle Kanten ausgeglichen, das Netz ist aber nicht geschlossen.
+fn has_twin_triangles(tris: &[[u32; 3]]) -> bool {
+    let mut keys: Vec<[u32; 3]> = tris
+        .iter()
+        .map(|t| {
+            let mut k = *t;
+            k.sort_unstable();
+            k
+        })
+        .filter(|k| k[0] != k[1] && k[1] != k[2])
+        .collect();
+    keys.sort_unstable();
+    keys.windows(2).any(|w| w[0] == w[1])
 }
 
 fn edge_key(p: u32, q: u32) -> u64 {

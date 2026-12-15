@@ -1734,3 +1734,39 @@ fn plugin_koerper_am_marker_haengen_nichts_um() {
     assert_eq!(status(&d, m), FeatureStatus::Ok);
     d.check_invariants().unwrap();
 }
+
+/// Ein Körper aus mehreren Volumen (Kante an Kante oder getrennt) wird als STEP je Volumen ein
+/// `MANIFOLD_SOLID_BREP`; der Import macht daraus wie Fusion mehrere Körper, also ist er als
+/// Plug-in-Form ungültig (Anzahl 2 im Grund).
+#[test]
+fn step_bytes_mit_mehreren_volumen_sind_ungueltig() {
+    let k = kernel();
+    let cube = |at: DVec3| {
+        let b = k.make_box(DVec3::splat(10.0)).unwrap();
+        k.transform(&b, &DMat4::from_translation(at)).unwrap()
+    };
+    for (label, at) in [
+        ("Kante an Kante", DVec3::new(10.0, 10.0, 0.0)),
+        ("getrennt", DVec3::new(30.0, 0.0, 0.0)),
+    ] {
+        let s = k
+            .boolean(&cube(DVec3::ZERO), &cube(at), planora_kernel::BoolOp::Union)
+            .unwrap();
+        let mut out = Vec::new();
+        write_step(
+            &[StepBody {
+                name: "Zwei".into(),
+                solid: &s,
+            }],
+            &StepOptions::new("t.step"),
+            &mut out,
+            &planora_exchange::Progress::new(),
+        )
+        .unwrap();
+        match step_shape_from_bytes(&out) {
+            Err(RecipeError::Invalid(m)) => assert!(m.contains('2'), "{label}: {m}"),
+            Err(other) => panic!("{label}: {other:?}"),
+            Ok(_) => panic!("{label}: angenommen"),
+        }
+    }
+}

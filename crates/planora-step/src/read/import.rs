@@ -47,8 +47,7 @@ use crate::topology::{CLASSIFY_CHORD, Pinch};
 use crate::{StepBody, StepError, StepOptions, check_body_with, write_step_with};
 use planora_exchange::Progress;
 use planora_i18n::tr;
-use planora_kernel::boolean::{Location, solid_contains, solid_faces};
-use planora_kernel::{Solid, split_lumps};
+use planora_kernel::Solid;
 use planora_math::{DVec3, Tolerance};
 use planora_mesh::{TessellationOptions, mass_properties, tessellate};
 use std::time::UNIX_EPOCH;
@@ -270,7 +269,7 @@ pub fn import_bodies(
     let mut bodies = Vec::with_capacity(found.len());
     for (b, &(faces, steps)) in found.iter().zip(&counts) {
         cancelled()?;
-        bodies.extend(import_one(file, &units, b, faces, steps, progress)?);
+        bodies.push(import_one(file, &units, b, faces, steps, progress)?);
     }
     cancelled()?;
     if total == 0 {
@@ -302,10 +301,7 @@ fn file_unit(units: &FileUnits, found: &[FoundBody]) -> (LengthUnit, UnitState) 
     }
 }
 
-/// Ein Körper: Einheiten, Aufbau, Lage, Normalisieren. Berühren sich Stücke des Körpers (je
-/// `MANIFOLD_SOLID_BREP` ein Volumen, die sich an Kanten oder Ecken treffen, wie Fusion sie
-/// schreibt), wird wie in Fusion jedes Stück ein eigener Körper ([`separate_touching`]); sonst
-/// ist es genau ein Körper. `Err` nur beim Abbrechen.
+/// Ein Körper: Einheiten, Aufbau, Lage, Normalisieren. `Err` nur beim Abbrechen.
 fn import_one(
     file: &StepFile,
     units: &FileUnits,
@@ -313,7 +309,7 @@ fn import_one(
     faces: usize,
     steps: u64,
     progress: &Progress,
-) -> Result<Vec<ImportedBody>, StepReadError> {
+) -> Result<ImportedBody, StepReadError> {
     let shown = if b.name.is_empty() {
         unnamed_body()
     } else {
@@ -347,7 +343,7 @@ fn import_one(
             progress.advance(steps);
             body.warnings.extend(note);
             body.outcome = Err(e.to_string());
-            return Ok(vec![body]);
+            return Ok(body);
         }
     };
     body.tolerance_mm = u.weld_tol_mm();
@@ -364,83 +360,37 @@ fn import_one(
     if progress.is_cancelled() || matches!(&built, Err(Skip(m)) if m == "Abgebrochen") {
         return Err(StepReadError::Cancelled);
     }
-    let pieces = match built {
+    let mut bounds = None;
+    body.outcome = match built {
         Ok(built) => {
             body.warnings.extend(built.warnings);
             body.shell_turned = built.turned;
-            built
-                .solid
-                .transformed(&b.placement)
-                .map(|placed| separate_touching(&placed))
-                .map_err(|_| tr!("step-r-body-placement"))
+            match built.solid.transformed(&b.placement) {
+                Ok(placed) => {
+                    match normalize_outward(&placed, &b.name, &|| progress.is_cancelled()) {
+                        Ok((n, turned, hull)) => {
+                            body.shell_turned |= turned;
+                            bounds = Some(hull);
+                            Ok(n)
+                        }
+                        Err(Stop::Cancelled) => return Err(StepReadError::Cancelled),
+                        Err(Stop::Failed(m)) => Err(normal_failure(&m)),
+                    }
+                }
+                Err(_) => Err(tr!("step-r-body-placement")),
+            }
         }
         Err(Skip(m)) => Err(m),
     };
-    let finish = |mut body: ImportedBody, bounds: Option<(DVec3, DVec3)>| {
-        if body.shell_turned {
-            body.warnings.push(shell_turned_note(&shown));
-        }
-        body.warnings.extend(note.clone());
-        if let Ok(n) = &body.outcome {
-            body.faces = n.solid.faces.len();
-            body.bounds = bounds;
-        }
-        body
-    };
-    let pieces = match pieces {
-        Ok(pieces) => pieces,
-        Err(m) => {
-            body.outcome = Err(m);
-            return Ok(vec![finish(body, None)]);
-        }
-    };
-    let mut out = Vec::with_capacity(pieces.len());
-    for piece in &pieces {
-        let mut one = body.clone();
-        let mut bounds = None;
-        one.outcome = match normalize_outward(piece, &b.name, &|| progress.is_cancelled()) {
-            Ok((n, turned, hull)) => {
-                one.shell_turned |= turned;
-                bounds = Some(hull);
-                Ok(n)
-            }
-            Err(Stop::Cancelled) => return Err(StepReadError::Cancelled),
-            Err(Stop::Failed(m)) => Err(normal_failure(&m)),
-        };
-        out.push(finish(one, bounds));
+    if body.shell_turned {
+        body.warnings.push(shell_turned_note(&shown));
     }
-    Ok(out)
-}
-
-/// Die Stücke von `solid` als eigene Körper, wenn sich zwei davon berühren (eine Ecke des einen
-/// liegt auf dem Rand des anderen: Kante an Kante, Ecke an Ecke, Kante oder Ecke in einer
-/// Fläche); sonst `solid` unverändert als einziger Körper (getrennte Stücke ohne Berührung
-/// bleiben wie bisher ein Körper).
-fn separate_touching(solid: &Solid) -> Vec<Solid> {
-    if solid.shells.len() < 2 {
-        return vec![solid.clone()];
+    body.warnings.extend(note);
+    if let Ok(n) = &body.outcome {
+        body.faces = n.solid.faces.len();
+        body.bounds = bounds;
     }
-    let tol = Tolerance::default();
-    let pieces = split_lumps(solid, &tol);
-    if pieces.len() < 2 {
-        return vec![solid.clone()];
-    }
-    let geoms: Vec<_> = pieces.iter().map(solid_faces).collect();
-    let on_rim = |a: &Solid, b: usize| {
-        a.vertices.iter().any(|(_, v)| {
-            matches!(
-                solid_contains(&geoms[b], v.point, &tol),
-                Ok(Location::OnBoundary)
-            )
-        })
-    };
-    let touching =
-        (0..pieces.len()).any(|i| (0..pieces.len()).any(|j| i != j && on_rim(&pieces[i], j)));
-    if touching {
-        pieces
-    } else {
-        vec![solid.clone()]
-    }
+    Ok(body)
 }
 
 /// Meldung für eine nach innen gekehrte Schale, die beim Lesen gedreht wurde.

@@ -10,7 +10,7 @@ use planora_kernel::boolean::BoolOp;
 use planora_kernel::{AnalyticKernel, Kernel, Solid, validate};
 use planora_math::{DMat4, DQuat, DVec3};
 use planora_mesh::{TessellationOptions, mass_properties, tessellate};
-use planora_step::{ImportOptions, StepFile, import_bodies};
+use planora_step::{ImportOptions, ImportedBody, StepFile, import_bodies};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -78,15 +78,20 @@ fn volume(s: &Solid) -> f64 {
     mass_properties(&mesh).volume
 }
 
-fn import(text: &str) -> Vec<Solid> {
+fn import_all(text: &str) -> Vec<ImportedBody> {
     let file = StepFile::parse(
         text.as_bytes().to_vec(),
         &planora_step::ReadLimits::DEFAULT,
         &Progress::new(),
     )
     .expect("Datei lädt");
-    let r = import_bodies(&file, &ImportOptions::default(), &Progress::new()).expect("Import");
-    r.bodies
+    import_bodies(&file, &ImportOptions::default(), &Progress::new())
+        .expect("Import")
+        .bodies
+}
+
+fn import(text: &str) -> Vec<Solid> {
+    import_all(text)
         .iter()
         .map(|b| match &b.outcome {
             Ok(n) => n.solid.clone(),
@@ -155,16 +160,50 @@ fn slits_and_vertex_loops_vanish_in_the_exported_pieces() {
     }
 }
 
-/// Getrennte Stücke ohne Berührung bleiben beim Import wie bisher ein Körper.
+/// Wie Fusion: Jeder `MANIFOLD_SOLID_BREP` einer Darstellung wird ein eigener Körper, auch ohne
+/// Berührung; die Namen werden eindeutig („Name“, „Name (2)“).
 #[test]
-fn separate_pieces_without_contact_stay_one_body() {
+fn separate_pieces_without_contact_become_two_bodies() {
     let s = union(&cube(4.0), &moved(&cube(3.0), DVec3::X * 10.0));
     assert_eq!(s.shells.len(), 2);
     let (text, _) = export(&[("Zwei", &s)]);
     assert_eq!(text.matches("MANIFOLD_SOLID_BREP(").count(), 2);
+    let imported = import_all(&text);
+    let names: Vec<&str> = imported.iter().map(|b| b.name.as_str()).collect();
+    assert_eq!(names, ["Zwei", "Zwei (2)"]);
+    let volumes: Vec<f64> = imported
+        .iter()
+        .map(|b| volume(&b.outcome.as_ref().unwrap().solid).round())
+        .collect();
+    assert_eq!(volumes, [64.0, 27.0], "Reihenfolge der Datei");
+}
+
+/// Ein Körper mit Hohlraum bleibt ein Körper (`BREP_WITH_VOIDS` ist ein Eintrag).
+#[test]
+fn a_brep_with_voids_stays_one_body() {
+    let s = k()
+        .boolean(
+            &cube(10.0),
+            &moved(&cube(2.0), DVec3::splat(4.0)),
+            BoolOp::Difference,
+        )
+        .unwrap();
+    let (text, _) = export(&[("Hohl", &s)]);
     let bodies = import(&text);
     assert_eq!(bodies.len(), 1);
     assert_eq!(bodies[0].shells.len(), 2);
+}
+
+/// Viele Volumen in einer Darstellung: je eines ein Körper, ohne paarweise Prüfung.
+#[test]
+fn many_pieces_become_many_bodies() {
+    let mut s = cube(1.0);
+    for i in 1..12 {
+        s = union(&s, &moved(&cube(1.0), DVec3::X * (2.0 * i as f64)));
+    }
+    assert_eq!(s.shells.len(), 12);
+    let (text, _) = export(&[("Reihe", &s)]);
+    assert_eq!(import(&text).len(), 12);
 }
 
 /// Gewöhnliche Körper bleiben ein `MANIFOLD_SOLID_BREP` (der Text ändert sich nicht).

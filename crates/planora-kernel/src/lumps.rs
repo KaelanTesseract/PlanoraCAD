@@ -207,7 +207,7 @@ fn copy_shells_into(out: &mut Solid, s: &Solid, shells: &[&Vec<Id<Face>>]) {
 /// zurück.
 ///
 /// `None`, wenn sich die Keile einer Kante oder die Winkel einer Ecke nicht eindeutig bestimmen
-/// lassen oder ein Teil danach noch nicht mannigfaltig wäre: Der Aufrufer muss das als Fehler
+/// lassen oder ein Teil danach noch nicht mannigfaltig oder nicht gültig (`validate`) wäre: Der Aufrufer muss das als Fehler
 /// behandeln (nie den Körper ungetrennt weitergeben).
 pub fn split_into_manifold(s: &Solid) -> Option<Vec<Solid>> {
     if !needs_manifold_split(s) {
@@ -216,7 +216,7 @@ pub fn split_into_manifold(s: &Solid) -> Option<Vec<Solid>> {
     let parts = split_lumps(&opened(s)?, &Tolerance::default());
     parts
         .iter()
-        .all(|p| !needs_manifold_split(p))
+        .all(|p| !needs_manifold_split(p) && crate::validate::validate(p).is_ok())
         .then_some(parts)
 }
 

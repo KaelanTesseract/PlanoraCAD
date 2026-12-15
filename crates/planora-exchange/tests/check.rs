@@ -264,3 +264,19 @@ fn an_unbalanced_four_fold_edge_is_not_closed() {
     assert_eq!(r.non_manifold_edges, 1);
     assert!(!r.closed);
 }
+
+/// Würfel mit deckungsgleicher, umgekehrter Kopie: alle Kanten vierfach und ausgeglichen, aber
+/// nicht geschlossen (doppelte Dreiecke).
+#[test]
+fn a_cube_with_an_inverted_copy_is_not_closed() {
+    let mut m = cube();
+    let copy: Vec<u32> = m
+        .indices
+        .chunks(3)
+        .flat_map(|t| [t[0], t[2], t[1]])
+        .collect();
+    m.indices.extend(copy);
+    let r = check_mesh(&m);
+    assert_eq!(r.non_manifold_edges, 18);
+    assert!(!r.closed, "{r:?}");
+}
