@@ -459,8 +459,14 @@ mod nonmanifold_blend {
         let s = edge_touching_cubes();
         let e = nonmanifold_edges(&s)[0];
         for (lang, words) in [
-            (german(), "mehr als zwei Flächen"),
-            (english(), "more than two faces"),
+            (
+                german(),
+                "mehr als zwei Flächen und lässt sich nicht verrunden oder fasen.",
+            ),
+            (
+                english(),
+                "more than two faces and cannot be filleted or chamfered.",
+            ),
         ] {
             with_lang(&lang, || match edge_sides(&s, e, None) {
                 Err(BlendError::InvalidInput(m)) => {

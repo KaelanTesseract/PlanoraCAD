@@ -743,8 +743,12 @@ fn fillet_pinch_edge_is_named_error() {
         let f = d
             .add_feature(name, fillet(u, vec![r.clone()], art))
             .unwrap();
+        // Die Meldung nennt beide Arbeitsschritte (Review Task 8 M3).
         match status(&d, f) {
-            FeatureStatus::Error(e) => assert!(e.contains("mehr als zwei Flächen"), "{e}"),
+            FeatureStatus::Error(e) => assert!(
+                e.contains("mehr als zwei Flächen") && e.contains("verrunden oder fasen"),
+                "{e}"
+            ),
             s => panic!("{s:?}"),
         }
     }
