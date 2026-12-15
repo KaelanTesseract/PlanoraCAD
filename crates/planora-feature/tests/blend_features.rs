@@ -754,6 +754,38 @@ fn fillet_pinch_edge_is_named_error() {
     }
 }
 
+/// Handtest 3 K6: Die Meldung an der Klemmkante nennt den gültigen Körper nicht „ungültig“.
+#[test]
+fn pinch_edge_error_does_not_call_the_body_invalid() {
+    for (lang, want) in [
+        (
+            planora_i18n::german(),
+            "Der Kernel hat die Operation abgelehnt: Diese Kante grenzt an mehr als zwei Flächen \
+             und lässt sich nicht verrunden oder fasen.",
+        ),
+        (
+            planora_i18n::english(),
+            "The kernel rejected the operation: This edge borders more than two faces and \
+             cannot be filleted or chamfered.",
+        ),
+    ] {
+        planora_i18n::with_lang(&lang, || {
+            let (mut d, _, _, u) = edge_touching_boxes(10.0);
+            let s = d.body(u).unwrap();
+            let r = EdgeRef::from_edge(s, pinch(s), &Tolerance::default()).unwrap();
+            for (name, art) in [
+                ("Rundung 1", BlendArt::Rundung { radius: 1.0 }),
+                ("Fase 1", BlendArt::FaseGleich { abstand: 1.0 }),
+            ] {
+                let f = d
+                    .add_feature(name, fillet(u, vec![r.clone()], art))
+                    .unwrap();
+                assert_eq!(status(&d, f), FeatureStatus::Error(want.into()));
+            }
+        });
+    }
+}
+
 #[test]
 fn fillet_normal_edge_of_nm_body() {
     let (mut d, _, _, u) = edge_touching_boxes(10.0);

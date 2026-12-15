@@ -10,10 +10,20 @@ pub enum BlendError {
     NoEdges,
     EdgeNotFound,
     InvalidInput(String),
+    /// Die gewählte Kante eines gültigen Körpers lässt sich so nicht verrunden oder fasen (etwa
+    /// eine Klemmkante oder eine Kante, die an einer Berührstelle endet, wie Fusion); die
+    /// Meldung steht allein, ohne „Der Körper ist ungültig“ (Handtest 3 K6).
+    NotBlendable(String),
     SeamEdge,
-    NearlyTangent { angle_deg: f64 },
-    TooLarge { face: String },
-    CurvatureTooSmall { face: String },
+    NearlyTangent {
+        angle_deg: f64,
+    },
+    TooLarge {
+        face: String,
+    },
+    CurvatureTooSmall {
+        face: String,
+    },
     SpineLost,
     Unsupported(String),
     Corner(String),
@@ -28,6 +38,7 @@ impl fmt::Display for BlendError {
             BlendError::NoEdges => tr!("kernel-blend-no-edges"),
             BlendError::EdgeNotFound => tr!("kernel-blend-edge-not-found"),
             BlendError::InvalidInput(m) => tr!("kernel-blend-invalid-input", msg = m),
+            BlendError::NotBlendable(m) => m.clone(),
             BlendError::SeamEdge => tr!("kernel-blend-seam-edge"),
             BlendError::NearlyTangent { angle_deg } => tr!(
                 "kernel-blend-nearly-tangent",

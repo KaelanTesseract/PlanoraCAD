@@ -469,7 +469,9 @@ mod nonmanifold_blend {
             ),
         ] {
             with_lang(&lang, || match edge_sides(&s, e, None) {
-                Err(BlendError::InvalidInput(m)) => {
+                // Keine Eingabe eines ungültigen Körpers (Handtest 3 K6): die Meldung allein.
+                Err(err @ BlendError::NotBlendable(_)) => {
+                    let m = err.to_string();
                     assert!(m.contains(words), "{m}");
                     assert_eq!(m, tr!("kernel-blend-edge-used-times"));
                 }
@@ -484,8 +486,8 @@ mod nonmanifold_blend {
         let e = nonmanifold_edges(&s)[0];
         for kind in kinds() {
             with_lang(&german(), || match k().blend(&s, &request(e, kind)) {
-                Err(BlendError::InvalidInput(m)) => {
-                    assert!(m.contains("mehr als zwei Flächen"), "{m}")
+                Err(err @ BlendError::NotBlendable(_)) => {
+                    assert_eq!(err.to_string(), tr!("kernel-blend-edge-used-times"))
                 }
                 other => panic!("{:?}", other.map(|_| ())),
             });
@@ -538,7 +540,8 @@ mod nonmanifold_blend {
             for kind in kinds() {
                 for (lang, words) in [(german(), "nur berühren"), (english(), "only touch")] {
                     with_lang(&lang, || match k().blend(&s, &request(e, kind.clone())) {
-                        Err(BlendError::InvalidInput(m)) => {
+                        Err(err @ BlendError::NotBlendable(_)) => {
+                            let m = err.to_string();
                             assert!(m.contains(words), "{m}");
                             assert_eq!(m, tr!("kernel-blend-edge-ends-at-touch"));
                         }

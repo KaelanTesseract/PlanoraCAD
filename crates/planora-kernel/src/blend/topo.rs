@@ -83,7 +83,7 @@ pub fn edge_sides(
     // Klemmkante (Schlitzkanten eingeschlossen): Wie in Fusion lässt sie sich nicht verrunden;
     // eine Rundung bräuchte genau ein Flächenpaar.
     if uses.len() > 2 {
-        return Err(BlendError::InvalidInput(tr!(
+        return Err(BlendError::NotBlendable(tr!(
             "kernel-blend-edge-used-times"
         )));
     }

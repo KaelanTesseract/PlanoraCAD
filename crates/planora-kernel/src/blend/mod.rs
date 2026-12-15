@@ -326,7 +326,7 @@ fn check_touch_ends(solid: &Solid, chained: &[ChainedEdge]) -> Result<(), BlendE
         touch.contains(&e.start) || touch.contains(&e.end)
     });
     if ends_there {
-        return Err(BlendError::InvalidInput(tr!(
+        return Err(BlendError::NotBlendable(tr!(
             "kernel-blend-edge-ends-at-touch"
         )));
     }
