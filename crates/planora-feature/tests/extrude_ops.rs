@@ -1605,7 +1605,7 @@ fn one_tool_touching_by_face_and_by_edge_is_one_body() {
 /// Fusion: Eine Skizze mit zwei Rechtecken, die sich nur an einer Ecke berühren, als neuer
 /// Körper 10 hoch: ein Körper (an der senkrechten Kante verbunden), 2000 mm³.
 #[test]
-fn two_profiles_edge_to_edge_new_body_is_one_body() {
+fn two_profiles_corner_to_corner_new_body_is_one_body() {
     let mut d = Document::new();
     let (s, refs) = skizze(
         &mut d,
@@ -1619,6 +1619,50 @@ fn two_profiles_edge_to_edge_new_body_is_one_body() {
     assert_eq!(solid.shells.len(), 1);
     assert_volume(solid, 2000.0);
     d.check_invariants().unwrap();
+}
+
+/// Skizze auf XY aus geschlossenen Vielecken; je Profil der Bezug und die Fläche (ohne Löcher).
+fn poly_sketch(
+    d: &mut Document,
+    polys: &[&[(f64, f64)]],
+) -> (FeatureId, Vec<(planora_sketch::ProfileRef, f64)>) {
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    for poly in polys {
+        let ids: Vec<_> = poly
+            .iter()
+            .map(|&(x, y)| sk.add_point(x, y).unwrap())
+            .collect();
+        for i in 0..ids.len() {
+            sk.add_line(ids[i], ids[(i + 1) % ids.len()]).unwrap();
+        }
+    }
+    let extracted = sk.profiles();
+    let shoelace = |pts: &[DVec2]| {
+        let n = pts.len();
+        (0..n)
+            .map(|i| pts[i].perp_dot(pts[(i + 1) % n]))
+            .sum::<f64>()
+            .abs()
+            * 0.5
+    };
+    let areas = extracted.outlines.iter().map(|loops| {
+        let outer = shoelace(&loops[0]);
+        outer - loops[1..].iter().map(|l| shoelace(l)).sum::<f64>()
+    });
+    let profiles = extracted.refs.iter().cloned().zip(areas).collect();
+    let s = d
+        .add_feature(
+            "Skizze 1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    (s, profiles)
 }
 
 /// Global Constraint: Gewöhnliche Modelle (getrennte Stücke, keine Kanten- oder Eckberührung)
@@ -1664,7 +1708,49 @@ fn ordinary_models_keep_body_keys() {
         &[rect(400.0, 0.0, 410.0, 10.0), rect(420.0, 0.0, 440.0, 10.0)],
     );
     let new = extrusion(&mut d, s, refs, 10.0, BodyOp::NewBody, Participants::Auto);
-    for f in [cut, join, new] {
+    // Hüllen treffen sich, Werkzeuge berühren sich nicht (Review I2): Ring mit freier Insel im
+    // Loch, zwei ineinandergreifende L-Profile mit 1 mm Spalt.
+    let (s, profiles) = poly_sketch(
+        &mut d,
+        &[
+            &[(500.0, 0.0), (530.0, 0.0), (530.0, 30.0), (500.0, 30.0)],
+            &[(505.0, 5.0), (525.0, 5.0), (525.0, 25.0), (505.0, 25.0)],
+            &[(510.0, 10.0), (520.0, 10.0), (520.0, 20.0), (510.0, 20.0)],
+        ],
+    );
+    // Ring (500) und Insel (100), nicht der Spalt dazwischen (300).
+    let refs = profiles
+        .into_iter()
+        .filter(|(_, a)| (a - 300.0).abs() > 1e-6)
+        .map(|(r, _)| r)
+        .collect::<Vec<_>>();
+    assert_eq!(refs.len(), 2);
+    let ring = extrusion(&mut d, s, refs, 10.0, BodyOp::NewBody, Participants::Auto);
+    let (s, profiles) = poly_sketch(
+        &mut d,
+        &[
+            &[
+                (600.0, 0.0),
+                (620.0, 0.0),
+                (620.0, 5.0),
+                (605.0, 5.0),
+                (605.0, 20.0),
+                (600.0, 20.0),
+            ],
+            &[
+                (621.0, 1.0),
+                (625.0, 1.0),
+                (625.0, 25.0),
+                (606.0, 25.0),
+                (606.0, 21.0),
+                (621.0, 21.0),
+            ],
+        ],
+    );
+    let refs = profiles.into_iter().map(|(r, _)| r).collect::<Vec<_>>();
+    assert_eq!(refs.len(), 2);
+    let ls = extrusion(&mut d, s, refs, 10.0, BodyOp::NewBody, Participants::Auto);
+    for f in [cut, join, new, ring, ls] {
         assert_eq!(status(&d, f), FeatureStatus::Ok);
     }
     let got: Vec<(u64, usize, u64, u32, i64)> = d
@@ -1691,6 +1777,134 @@ fn ordinary_models_keep_body_keys() {
         (6, 1, 6, 3_882_677_216, 1000),
         (8, 0, 8, 0, 1000),
         (8, 1, 8, 1, 2000),
+        (10, 0, 10, 0, 5000),
+        (10, 1, 10, 1, 1000),
+        (12, 0, 12, 0, 1750),
+        (12, 1, 12, 1, 1560),
     ];
     assert_eq!(got, expected);
+}
+
+/// Review M1: Profile A, B, C, nur A und C berühren sich an einer Ecke, B liegt frei in der
+/// gemeinsamen Hülle. Das vereinigte Werkzeug steht am Platz von A, B dahinter.
+#[test]
+fn corner_merged_tool_keeps_the_place_of_its_first_profile() {
+    let mut d = Document::new();
+    let (s, profiles) = poly_sketch(
+        &mut d,
+        &[
+            &[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)],
+            &[(11.0, 0.0), (20.0, 0.0), (20.0, 9.0), (11.0, 9.0)],
+            &[(10.0, 10.0), (20.0, 10.0), (20.0, 20.0), (10.0, 20.0)],
+        ],
+    );
+    let areas: Vec<f64> = profiles.iter().map(|(_, a)| *a).collect();
+    let refs = profiles.into_iter().map(|(r, _)| r).collect::<Vec<_>>();
+    assert_eq!(refs.len(), 3);
+    let ext = extrusion(&mut d, s, refs, 10.0, BodyOp::NewBody, Participants::Auto);
+    assert_eq!(status(&d, ext), FeatureStatus::Ok);
+    assert_eq!(visible(&d), vec![body(ext, 0), body(ext, 1)]);
+    // Platz 0: A ∪ C (2000) dort, wo das erste der beiden Profile steht; B (810) am Platz,
+    // der seiner Stelle unter den übrigen Werkzeugen entspricht.
+    let b_first = areas.iter().position(|a| (a - 81.0).abs() < 1e-6).unwrap() == 0;
+    let (merged, free) = if b_first { (1, 0) } else { (0, 1) };
+    assert_volume(d.body(body(ext, merged)).unwrap(), 2000.0);
+    assert_volume(d.body(body(ext, free)).unwrap(), 810.0);
+    assert_eq!(d.body(body(ext, merged)).unwrap().shells.len(), 1);
+}
+
+fn thin_kind(s: FeatureId, refs: Vec<planora_sketch::ProfileRef>) -> FeatureKind {
+    FeatureKind::Extrude {
+        sketch: s,
+        profiles: ProfileSel::Refs(refs),
+        height: 10.0,
+        taper: 0.0,
+        options: Some(Box::new(ExtrudeOptions {
+            thin: Some(Thin {
+                thickness: 1.0,
+                location: WallLocation::Side1,
+                tangent_chain: true,
+            }),
+            ..Default::default()
+        })),
+    }
+}
+
+/// Fusion gemessen (Review I1): Dünn 1 mm Seite 1, zwei Rechtecke Ecke an Ecke, Neuer Körper,
+/// Abstand 10 → ein Körper; getrennte Rechtecke → zwei Körper in der Reihenfolge der Profile.
+#[test]
+fn thin_profiles_corner_to_corner_are_one_body() {
+    let mut d = Document::new();
+    let (s, refs) = skizze(
+        &mut d,
+        &[rect(0.0, 0.0, 10.0, 10.0), rect(10.0, 10.0, 20.0, 20.0)],
+    );
+    assert_eq!(refs.len(), 2);
+    let ext = d.add_feature("Extrusion 1", thin_kind(s, refs)).unwrap();
+    assert_eq!(status(&d, ext), FeatureStatus::Ok);
+    assert_eq!(visible(&d), vec![body(ext, 0)]);
+    let solid = d.body(body(ext, 0)).unwrap();
+    assert_eq!(solid.shells.len(), 1);
+    planora_kernel::validate(solid).unwrap();
+    d.check_invariants().unwrap();
+}
+
+#[test]
+fn thin_separate_profiles_stay_two_bodies_in_order() {
+    let mut d = Document::new();
+    let (s, refs) = skizze(
+        &mut d,
+        &[rect(0.0, 0.0, 10.0, 10.0), rect(30.0, 0.0, 50.0, 10.0)],
+    );
+    let ext = d.add_feature("Extrusion 1", thin_kind(s, refs)).unwrap();
+    assert_eq!(status(&d, ext), FeatureStatus::Ok);
+    assert_eq!(visible(&d), vec![body(ext, 0), body(ext, 1)]);
+    let max_x = |r: BodyRef| {
+        d.body(r)
+            .unwrap()
+            .vertices
+            .iter()
+            .map(|(_, v)| v.point.x)
+            .fold(f64::MIN, f64::max)
+    };
+    assert!(max_x(body(ext, 0)) < 20.0, "erst das linke Rechteck");
+    assert!(max_x(body(ext, 1)) > 40.0);
+}
+
+/// Entscheidung A1: Eine ältere Datei, deren Folge-Feature den zweiten Körper einer solchen
+/// Extrusion (Ecke an Ecke, früher zwei Körper) nutzt, lädt und meldet am Folge-Feature den
+/// klaren Fehler „Körper verloren“; kein Absturz, nie still ein anderer Körper.
+#[test]
+fn old_reference_to_second_corner_body_is_a_clear_error() {
+    let mut d = Document::new();
+    let (s, refs) = skizze(
+        &mut d,
+        &[rect(0.0, 0.0, 10.0, 10.0), rect(10.0, 10.0, 20.0, 20.0)],
+    );
+    let ext = extrusion(&mut d, s, refs, 10.0, BodyOp::NewBody, Participants::Auto);
+    assert_eq!(visible(&d), vec![body(ext, 0)]);
+    let m = verschieben(&mut d, body(ext, 0), DVec3::new(0.0, 0.0, 100.0));
+    // So hätte die alte Fassung gespeichert: Bezug auf den zweiten Körper; Kennungen für Bezüge
+    // auf „Neuer Körper“ stehen nicht in der Datei.
+    let mut snap = d.snapshot();
+    let f = snap.features.iter_mut().find(|f| f.id == m).unwrap();
+    if let FeatureKind::Move { body: b, .. } = &mut f.kind {
+        *b = body(ext, 1);
+    }
+    assert!(f.body_keys.is_empty());
+    let d2 = Document::from_snapshot(snap, 0.05).unwrap();
+    assert_eq!(status(&d2, ext), FeatureStatus::Ok);
+    match status(&d2, m) {
+        FeatureStatus::Error(msg) => {
+            // Der Satz bis zum Namen (der Name selbst hängt vom Körper ab).
+            let lost = tr!("feature-body-key-lost", name = "\u{1}");
+            let head = lost.split('\u{1}').next().unwrap();
+            let head = head.trim_end_matches('\u{2068}');
+            assert!(!head.is_empty() && msg.contains(head), "{msg}");
+        }
+        st => panic!("{st:?}"),
+    }
+    assert_eq!(move_body(&d2, m), body(ext, 1), "nichts still umgehängt");
+    // Der eine Körper der Extrusion bleibt unverändert sichtbar.
+    assert!(visible(&d2).contains(&body(ext, 0)));
 }

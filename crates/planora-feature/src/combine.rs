@@ -41,7 +41,7 @@ pub(crate) struct Combined {
 
 /// Achsparallele Hülle eines Körpers.
 #[derive(Clone, Copy, Debug)]
-struct Hull {
+pub(crate) struct Hull {
     lo: DVec3,
     hi: DVec3,
     /// Spielraum beim Vergleich: die lineare Toleranz, bei einer von innen genäherten Hülle
@@ -52,7 +52,11 @@ struct Hull {
 impl Hull {
     /// Genaue Hülle aus Ecken, Kanten und Flächen-Extrempunkten; nur mit Freiformflächen (dort
     /// ist sie von innen genähert) zusätzlich die Hülle des Netzes.
-    fn of(doc: &Document, kernel: &AnalyticKernel, s: &Solid) -> Result<Hull, FeatureError> {
+    pub(crate) fn of(
+        doc: &Document,
+        kernel: &AnalyticKernel,
+        s: &Solid,
+    ) -> Result<Hull, FeatureError> {
         let exact = exact_bounds(s, &[], &kernel.tolerance);
         if let Some(b) = exact.filter(|b| b.exact) {
             return Ok(Hull {
@@ -78,18 +82,9 @@ impl Hull {
     }
 
     /// Schneiden oder berühren sich die Hüllen (mit dem größeren Spielraum der beiden)?
-    fn meets(&self, other: &Hull) -> bool {
+    pub(crate) fn meets(&self, other: &Hull) -> bool {
         let eps = self.slack.max(other.slack);
         (0..3).all(|k| self.lo[k] <= other.hi[k] + eps && other.lo[k] <= self.hi[k] + eps)
-    }
-}
-
-/// Treffen sich die Hüllen der Körper `a` und `b` (wie beim Kombinieren, [`Hull::meets`])? Ohne
-/// Hülle (Fehler beim Bilden) gilt: ja.
-pub(crate) fn hulls_meet(doc: &Document, a: &Solid, b: &Solid) -> bool {
-    match (Hull::of(doc, &doc.kernel, a), Hull::of(doc, &doc.kernel, b)) {
-        (Ok(ha), Ok(hb)) => ha.meets(&hb),
-        _ => true,
     }
 }
 
@@ -661,29 +656,31 @@ impl Document {
     /// der nächsten gelungenen Berechnung neu gemerkt; die übrigen werden weiter geprüft.
     pub(crate) fn follow_body_keys(&mut self, idx: usize) -> Result<(), FeatureError> {
         let f = &self.features[idx];
-        if f.body_keys.is_empty() {
-            return Ok(());
-        }
         let refs = crate::timeline::body_refs(&f.kind);
         let mut new_refs = refs.clone();
         for (i, r) in refs.iter().enumerate() {
-            let Some(key) = f.body_keys.iter().find(|(s, _)| s == r).map(|(_, k)| *k) else {
+            let Some(producer) = self.feature(r.feature) else {
                 continue;
             };
-            let Some(producer) = self.feature(r.feature) else {
+            let extrude = matches!(producer.kind, FeatureKind::Extrude { .. });
+            let Some(res) = producer.result.as_ref() else {
+                continue; // Fehler oder unterdrückt: meldet der normale Weg.
+            };
+            let stored = f.body_keys.iter().find(|(s, _)| s == r).map(|(_, k)| *k);
+            // Bezug auf einen Körper einer Extrusion „Neuer Körper“, den es nicht mehr gibt (z. B.
+            // ältere Datei: zwei Profile Ecke an Ecke gaben früher zwei Körper, jetzt einen):
+            // dieselbe klare Meldung wie für eine verlorene Kennung (Entscheidung A1).
+            let gone = extrude && !producer.kind.combines_bodies() && r.index >= res.bodies.len();
+            let Some(key) = stored.or_else(|| gone.then(|| natural_key(*r))) else {
                 continue;
             };
             // Eine Extrusion „Neuer Körper“ verteilt keine Plätze um; nur eine Kennung aus der
             // Zeit mit Operation (danach umgestellt) wird dort geprüft, damit der Bezug nicht
             // still den neuen Körper an seinem Platz nimmt.
-            let new_body_after_op =
-                matches!(producer.kind, FeatureKind::Extrude { .. }) && key != natural_key(*r);
-            if !producer.kind.combines_bodies() && !new_body_after_op {
+            let new_body_after_op = extrude && key != natural_key(*r);
+            if !producer.kind.combines_bodies() && !new_body_after_op && !gone {
                 continue;
             }
-            let Some(res) = producer.result.as_ref() else {
-                continue; // Fehler oder unterdrückt: meldet der normale Weg.
-            };
             if r.index < res.bodies.len() && self.body_key(*r) == key {
                 continue;
             }

@@ -3,6 +3,7 @@
 //! Abstand und Konuswinkel je Seite. Das Ergebnis sind die Werkzeugkörper als neue Körper (eine
 //! je Profilgruppe); Operation und beteiligte Körper kommen später.
 
+use crate::combine::Hull;
 use crate::compute::{
     BaseRef, boolean_error, checked, input_sketch, resolve_base_frame, selected_profiles,
 };
@@ -506,8 +507,8 @@ fn arms(
     })
 }
 
-/// Werkzeugkörper der Extrusion `kind`: ein Körper je Profilgruppe, Flächen mit der Herkunft
-/// `id`. Ohne Konus und mit entgegengesetzten Hälften ein einziger Körper über die Gesamtlänge
+/// Werkzeugkörper der Extrusion `kind`: ein Körper je Profilgruppe, sich berührende Werkzeuge
+/// danach zu einem vereinigt ([`merge_touching`]), Flächen mit der Herkunft `id`. Ohne Konus und mit entgegengesetzten Hälften ein einziger Körper über die Gesamtlänge
 /// (keine Vereinigung); sonst werden die Hälften an der Profilebene vereinigt.
 pub(crate) fn tools(
     doc: &crate::model::Document,
@@ -596,8 +597,8 @@ pub(crate) fn tools(
             let solid = slanted_start(kernel, p, &frame, &start, range)?;
             out.push(checked(doc, solid, id.0)?);
         }
-        if merges_touching_tools(kind, options) && out.len() > 1 {
-            out = merge_touching(doc, kernel, out);
+        if merges_touching_tools(kind) && out.len() > 1 {
+            out = merge_touching(doc, kernel, out)?;
         }
         return Ok(out);
     }
@@ -689,57 +690,71 @@ pub(crate) fn tools(
         out.push(checked(doc, solid, id.0)?);
     }
     // Angrenzende Flächen einer Auswahl ergeben wie in Fusion ein Werkzeug (Handtest D5), ebenso
-    // Skizzenprofile, die sich an einer Ecke berühren (ein Körper mit Klemmkante).
-    if merges_touching_tools(kind, options) && out.len() > 1 {
-        out = merge_touching(doc, kernel, out);
+    // Skizzenprofile, die sich an einer Ecke berühren (ein Körper mit Klemmkante) oder deren
+    // dünne Wände sich treffen.
+    if merges_touching_tools(kind) && out.len() > 1 {
+        out = merge_touching(doc, kernel, out)?;
     }
     Ok(out)
 }
 
-/// Werden sich berührende Werkzeuge der Extrusion zu einem vereinigt? Bei Flächen immer, bei
-/// Skizzenprofilen ohne Dünn (dort sind angrenzende Bereiche schon im Profil vereinigt; übrig
-/// bleibt die Berührung an einer Ecke, Fusion: ein Körper). Dünne Wände getrennter Profile
-/// bleiben getrennt wie bisher.
-fn merges_touching_tools(kind: &FeatureKind, options: &ExtrudeOptions) -> bool {
+/// Werden sich berührende Werkzeuge der Extrusion zu einem vereinigt? Bei Flächen und bei
+/// Skizzenprofilen, auch dünn (Fusion gemessen: zwei Rechtecke Ecke an Ecke oder mit gemeinsamer
+/// Seite, Dünn 1 mm, ergeben einen Körper, getrennte zwei). Offene Linien (dünn) bleiben je
+/// Linie ein Werkzeug wie bisher.
+fn merges_touching_tools(kind: &FeatureKind) -> bool {
     match kind {
-        FeatureKind::Extrude { profiles, .. } => match profiles {
-            ProfileSel::Faces(_) => true,
-            ProfileSel::Refs(_) | ProfileSel::Index(_) => options.thin.is_none(),
-            ProfileSel::Curves(_) => false,
-        },
+        FeatureKind::Extrude { profiles, .. } => !matches!(profiles, ProfileSel::Curves(_)),
         _ => false,
     }
 }
 
-/// Vereinigt Werkzeuge, die sich berühren, auch nur an einer Kante oder Ecke (die Vereinigung
-/// ist ein zusammenhängender Körper); getrennte bleiben eigene Körper, in der Reihenfolge der
-/// Auswahl. Werkzeuge, deren Hüllen sich nicht treffen, werden nicht erst vereinigt.
+/// Vereinigt Werkzeuge, die sich berühren oder überlappen, auch nur an einer Kante oder Ecke (die
+/// Vereinigung ist ein zusammenhängender Körper); getrennte bleiben eigene Körper in der
+/// Reihenfolge der Auswahl. Eine Vereinigung steht am Platz ihres ersten Werkzeugs. Werkzeuge,
+/// deren Hüllen sich nicht treffen, werden nicht erst vereinigt; die Hüllen werden je Werkzeug
+/// einmal gebildet. Eine gekrümmt tangentiale Berührung (`AmbiguousContact`) zählt nicht, andere
+/// Fehler des Kernels sind Fehler.
 fn merge_touching(
     doc: &crate::model::Document,
     kernel: &AnalyticKernel,
     tools: Vec<Solid>,
-) -> Vec<Solid> {
-    let mut out: Vec<Solid> = Vec::with_capacity(tools.len());
+) -> Result<Vec<Solid>, FeatureError> {
+    let hull = |s: &Solid| Hull::of(doc, kernel, s).ok();
+    let meets = |a: &Option<Hull>, b: &Option<Hull>| match (a, b) {
+        (Some(a), Some(b)) => a.meets(b),
+        _ => true,
+    };
+    let mut out: Vec<(Solid, Option<Hull>)> = Vec::with_capacity(tools.len());
     for t in tools {
+        let mut cur_hull = hull(&t);
         let mut cur = t;
+        // Platz der Vereinigung: der des ersten aufgenommenen Werkzeugs.
+        let mut at: Option<usize> = None;
         let mut i = 0;
         while i < out.len() {
-            if !crate::combine::hulls_meet(doc, &out[i], &cur) {
+            if !meets(&out[i].1, &cur_hull) {
                 i += 1;
                 continue;
             }
-            match kernel.boolean(&out[i], &cur, BoolOp::Union) {
+            match kernel.boolean(&out[i].0, &cur, BoolOp::Union) {
                 Ok(u) if u.shells.len() == 1 => {
+                    cur_hull = hull(&u);
                     cur = u;
                     out.remove(i);
+                    at = Some(at.map_or(i, |a| a.min(i)));
                     i = 0;
                 }
-                _ => i += 1,
+                Ok(_) | Err(planora_kernel::BooleanError::AmbiguousContact) => i += 1,
+                Err(e) => return Err(boolean_error(&out[i].0, &cur, &e)),
             }
         }
-        out.push(cur);
+        match at {
+            Some(a) => out.insert(a, (cur, cur_hull)),
+            None => out.push((cur, cur_hull)),
+        }
     }
-    out
+    Ok(out.into_iter().map(|(s, _)| s).collect())
 }
 
 /// Fehler „Symmetrisch nur mit Grenztyp Abstand“ (Handtest D2, wie Fusion).
