@@ -207,7 +207,8 @@ pub struct EdgeRef {
 }
 
 impl EdgeRef {
-    /// Verweis auf `edge` von `solid` über die ersten beiden Flächen-Verwendungen der Kante.
+    /// Verweis auf `edge` von `solid` über die ersten beiden Flächen-Verwendungen der Kante; bei
+    /// einer Klemmkante über das Flächenpaar eines Materialkeils mit der kleinsten Flächenkennung.
     /// Weniger als zwei Verwendungen oder eine unmarkierte Fläche → [`FeatureError::UntaggedEdge`].
     pub fn from_edge(
         solid: &Solid,
@@ -243,12 +244,53 @@ impl EdgeRef {
                 hint: cache.face_probe(solid, face, tol).unwrap_or(hint),
             })
         };
+        let (fa, fb) = if faces.len() > 2 {
+            pinch_pair(solid, edge).unwrap_or((faces[0], faces[1]))
+        } else {
+            (faces[0], faces[1])
+        };
         Ok(EdgeRef {
-            a: face_ref(faces[0])?,
-            b: face_ref(faces[1])?,
+            a: face_ref(fa)?,
+            b: face_ref(fb)?,
             hint,
         })
     }
+}
+
+/// Flächenpaar einer Klemmkante (mehr als zwei Verwendungen) für ihren Bezug: das Paar desselben
+/// Materialkeils, das die kleinste stabile Flächenkennung (Herkunft, Rolle) enthält, mit dieser
+/// Fläche zuerst. Die Wahl hängt so nicht von der Flächennummerierung ab, die sich bei jeder
+/// Neuberechnung ändern kann; der Bezug trifft danach dieselbe Kante (über dasselbe Paar).
+/// `None` ohne Keilpaarung oder wenn eine Fläche keine zugewiesene Marke trägt.
+fn pinch_pair(solid: &Solid, edge: Id<Edge>) -> Option<(Id<Face>, Id<Face>)> {
+    let uses: Vec<planora_kernel::topology::EdgeUse> = solid
+        .faces
+        .iter()
+        .flat_map(|(fid, f)| {
+            std::iter::once(&f.outer)
+                .chain(f.inner.iter())
+                .enumerate()
+                .flat_map(move |(li, lp)| {
+                    lp.half_edges
+                        .iter()
+                        .enumerate()
+                        .filter(move |(_, he)| he.edge == edge)
+                        .map(move |(hi, _)| (fid, li, hi))
+                })
+        })
+        .collect();
+    let wedges = planora_kernel::topology::edge_wedges(solid, edge, &uses)?;
+    let key = |f: Id<Face>| assigned_tag(solid, f).map(|t| (t.origin, t.role.as_str()));
+    let mut best = None;
+    for [i, j] in wedges {
+        let (fi, fj) = (uses[i].0, uses[j].0);
+        let (ki, kj) = (key(fi)?, key(fj)?);
+        let candidate = if kj < ki { (kj, fj, fi) } else { (ki, fi, fj) };
+        if best.as_ref().is_none_or(|b: &(_, _, _)| candidate.0 < b.0) {
+            best = Some(candidate);
+        }
+    }
+    best.map(|(_, a, b)| (a, b))
 }
 
 /// Ergebnis von [`resolve_edge`]: Körperindex, Kante und der aktualisierte Hinweispunkt.
