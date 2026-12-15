@@ -1908,3 +1908,79 @@ fn old_reference_to_second_corner_body_is_a_clear_error() {
     // Der eine Körper der Extrusion bleibt unverändert sichtbar.
     assert!(visible(&d2).contains(&body(ext, 0)));
 }
+
+/// Offene Linie von Punkt zu Punkt.
+type Line = ((f64, f64), (f64, f64));
+
+/// Offene Linien dünn (Mitte, 1 mm), Neuer Körper, Abstand 10.
+fn thin_lines(lines: &[Line]) -> (Document, FeatureId) {
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    let mut curves = Vec::new();
+    for &((x0, y0), (x1, y1)) in lines {
+        let a = sk.add_point(x0, y0).unwrap();
+        let b = sk.add_point(x1, y1).unwrap();
+        curves.push(sk.add_line(a, b).unwrap());
+    }
+    let mut d = Document::new();
+    let s = d
+        .add_feature(
+            "Skizze 1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let e = d
+        .add_feature(
+            "Extrusion 1",
+            FeatureKind::Extrude {
+                sketch: s,
+                profiles: ProfileSel::Curves(curves),
+                height: 10.0,
+                taper: 0.0,
+                options: Some(Box::new(ExtrudeOptions {
+                    thin: Some(Thin {
+                        thickness: 1.0,
+                        location: WallLocation::Center,
+                        tangent_chain: true,
+                    }),
+                    ..Default::default()
+                })),
+            },
+        )
+        .unwrap();
+    (d, e)
+}
+
+/// Fusion gemessen (Runde 2): zwei sich kreuzende offene Linien dünn (Mitte, 1 mm), Neuer
+/// Körper, Abstand 10 → ein Körper, 0,39 cm³.
+#[test]
+fn thin_crossing_lines_are_one_body() {
+    let (d, e) = thin_lines(&[((0.0, 0.0), (20.0, 0.0)), ((10.0, -10.0), (10.0, 10.0))]);
+    assert_eq!(status(&d, e), FeatureStatus::Ok);
+    assert_eq!(visible(&d), vec![body(e, 0)]);
+    let solid = d.body(body(e, 0)).unwrap();
+    assert_eq!(solid.shells.len(), 1);
+    planora_kernel::validate(solid).unwrap();
+    assert_volume(solid, 390.0);
+}
+
+/// Getrennte parallele Linien bleiben zwei Körper in der Reihenfolge der Auswahl; eine einzelne
+/// Linie bleibt ein Körper wie bisher.
+#[test]
+fn thin_separate_lines_stay_two_bodies_in_order() {
+    let (d, e) = thin_lines(&[((0.0, 0.0), (20.0, 0.0)), ((0.0, 10.0), (30.0, 10.0))]);
+    assert_eq!(status(&d, e), FeatureStatus::Ok);
+    assert_eq!(visible(&d), vec![body(e, 0), body(e, 1)]);
+    assert_volume(d.body(body(e, 0)).unwrap(), 200.0);
+    assert_volume(d.body(body(e, 1)).unwrap(), 300.0);
+
+    let (d, e) = thin_lines(&[((0.0, 0.0), (20.0, 0.0))]);
+    assert_eq!(status(&d, e), FeatureStatus::Ok);
+    assert_eq!(visible(&d), vec![body(e, 0)]);
+    assert_volume(d.body(body(e, 0)).unwrap(), 200.0);
+}

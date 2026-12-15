@@ -691,22 +691,18 @@ pub(crate) fn tools(
     }
     // Angrenzende Flächen einer Auswahl ergeben wie in Fusion ein Werkzeug (Handtest D5), ebenso
     // Skizzenprofile, die sich an einer Ecke berühren (ein Körper mit Klemmkante) oder deren
-    // dünne Wände sich treffen.
+    // dünne Wände (auch offener Linien) sich treffen.
     if merges_touching_tools(kind) && out.len() > 1 {
         out = merge_touching(doc, kernel, out)?;
     }
     Ok(out)
 }
 
-/// Werden sich berührende Werkzeuge der Extrusion zu einem vereinigt? Bei Flächen und bei
-/// Skizzenprofilen, auch dünn (Fusion gemessen: zwei Rechtecke Ecke an Ecke oder mit gemeinsamer
-/// Seite, Dünn 1 mm, ergeben einen Körper, getrennte zwei). Offene Linien (dünn) bleiben je
-/// Linie ein Werkzeug wie bisher.
+/// Werden sich berührende Werkzeuge der Extrusion zu einem vereinigt? Bei jeder Extrusion
+/// (Fusion gemessen: zwei Rechtecke Ecke an Ecke oder mit gemeinsamer Seite, auch dünn 1 mm,
+/// und zwei sich kreuzende offene Linien dünn ergeben einen Körper, getrennte zwei).
 fn merges_touching_tools(kind: &FeatureKind) -> bool {
-    match kind {
-        FeatureKind::Extrude { profiles, .. } => !matches!(profiles, ProfileSel::Curves(_)),
-        _ => false,
-    }
+    matches!(kind, FeatureKind::Extrude { .. })
 }
 
 /// Vereinigt Werkzeuge, die sich berühren oder überlappen, auch nur an einer Kante oder Ecke (die
