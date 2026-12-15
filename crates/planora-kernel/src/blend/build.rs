@@ -16,7 +16,7 @@ use crate::boolean::{
 use crate::geometry::{Curve, Surface, UvRect};
 use crate::ids::Id;
 use crate::lumps::region_is_void;
-use crate::topology::{Face, FaceTag, Shell, Solid, Vertex, shell_regions};
+use crate::topology::{Face, FaceTag, Shell, Solid, Vertex, shell_skins};
 use crate::validate::validate_with;
 use planora_i18n::tr;
 use planora_math::{DVec3, PI, Tolerance};
@@ -986,9 +986,9 @@ pub fn cavity() -> String {
 /// `blend` prüft das schon vor der Geometrie (billig zuerst).
 ///
 /// Ein Hohlraum an einer Klemmstelle liegt in derselben Schale wie die Außenhaut
-/// ([`connected_shells`](crate::topology::connected_shells)). Er ist dann ein eigener Bereich der
-/// Schale ([`shell_regions`]), dessen Normalen in den umschlossenen Raum zeigen
-/// ([`region_is_void`]). Zwei Würfel Kante an Kante sind keiner.
+/// ([`connected_shells`](crate::topology::connected_shells)). Er ist dann eine eigene Haut der
+/// Schale ([`shell_skins`]: an Klemmkanten und -ecken getrennt), deren Normalen in den
+/// umschlossenen Raum zeigen ([`region_is_void`]). Zwei Würfel Kante an Kante sind keiner.
 pub fn has_cavity(solid: &Solid) -> bool {
     let shells: Vec<&Shell> = solid
         .shells
@@ -1002,13 +1002,13 @@ pub fn has_cavity(solid: &Solid) -> bool {
         Some(sh) => sh.faces.clone(),
         None => solid.faces.iter().map(|(id, _)| id).collect(),
     };
-    let regions = shell_regions(solid, &faces);
-    if regions.len() < 2 {
+    let skins = shell_skins(solid, &faces);
+    if skins.len() < 2 {
         return false;
     }
     let tol = Tolerance::default();
     // Ohne eindeutige Lage vorsichtig: als Hohlraum ablehnen.
-    regions
+    skins
         .iter()
         .any(|r| region_is_void(solid, r, &tol).unwrap_or(true))
 }

@@ -507,3 +507,81 @@ fn blend_still_rejects_a_cavity_touching_the_skin_at_a_corner() {
         &edge_sharing_cubes()
     ));
 }
+
+/// Hohlraum (Tetraeder), der die Außenhaut längs der Würfelkante x = y = 0 berührt.
+fn cube_with_edge_touching_cavity(cavity_first: bool) -> Solid {
+    let cavity = tetra([
+        DVec3::ZERO,
+        DVec3::new(0.0, 0.0, 30.0),
+        DVec3::new(10.0, 5.0, 15.0),
+        DVec3::new(5.0, 10.0, 15.0),
+    ])
+    .turned_inside_out();
+    if cavity_first {
+        glue(&[cavity, cube(30.0)])
+    } else {
+        glue(&[cube(30.0), cavity])
+    }
+}
+
+#[test]
+fn cavity_touching_the_skin_along_an_edge_is_still_a_cavity() {
+    for cavity_first in [false, true] {
+        let s = cube_with_edge_touching_cavity(cavity_first);
+        assert_eq!(s.shells.len(), 1);
+        let r = validate(&s).unwrap();
+        assert_eq!((r.nonmanifold_edges, r.nonmanifold_vertices), (1, 0));
+        assert_eq!(r.genus, 0);
+        assert!(planora_kernel::blend::build::has_cavity(&s));
+        let e = s
+            .edges
+            .iter()
+            .find(|(_, e)| {
+                let (a, b) = (s.vertices[e.start].point, s.vertices[e.end].point);
+                a.x == 30.0 && b.x == 30.0 && a.z == 30.0 && b.z == 30.0
+            })
+            .map(|(id, _)| id)
+            .unwrap();
+        let req = BlendRequest {
+            edges: vec![BlendEdge {
+                edge: e,
+                first_face: None,
+            }],
+            kind: BlendKind::Fillet { radius: 1.0 },
+            tangent_chain: false,
+        };
+        match k().blend(&s, &req) {
+            Err(BlendError::Unsupported(m)) => {
+                assert_eq!(m, planora_kernel::blend::build::cavity())
+            }
+            other => panic!("{:?}", other.map(|_| ())),
+        }
+    }
+}
+
+/// Dreiseitiges Prisma der Höhe 10 um die z-Achse zwischen den Winkeln `a` und `b` (Grad).
+fn prism(a: f64, b: f64) -> Solid {
+    let p = |deg: f64| DVec2::new(deg.to_radians().cos(), deg.to_radians().sin()) * 10.0;
+    let profile = Profile {
+        outer: ProfileLoop::polygon(&[DVec2::ZERO, p(a), p(b)]).unwrap(),
+        holes: vec![],
+    };
+    k().extrude(&profile, &Frame::WORLD, 10.0).unwrap()
+}
+
+#[test]
+fn three_wedges_around_one_edge_validate() {
+    let s = glue(&[prism(0.0, 60.0), prism(120.0, 180.0), prism(240.0, 300.0)]);
+    let e = pinch_edge(&s);
+    assert_eq!(faces_using(&s, e).len(), 6);
+    let r = validate(&s).unwrap();
+    assert_eq!(r.genus, 0);
+    assert!(!planora_kernel::blend::build::has_cavity(&s));
+}
+
+#[test]
+fn a_third_wedge_overlapping_another_is_an_error() {
+    let s = glue(&[prism(0.0, 60.0), prism(120.0, 180.0), prism(150.0, 210.0)]);
+    assert_eq!(faces_using(&s, pinch_edge(&s)).len(), 6);
+    assert_wedge_error(&s);
+}

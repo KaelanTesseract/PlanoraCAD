@@ -379,6 +379,11 @@ pub fn connected_shells(s: &Solid) -> Vec<Shell> {
 /// `None`, wenn das nicht eindeutig geht: Kante ohne Richtung, weniger als zwei oder eine
 /// ungerade Zahl von Benutzungen, zwei Flächen in gleicher Richtung um die Kante, oder Material
 /// und Leere wechseln sich nicht ab.
+///
+/// Bekannte Grenze: Geprüft wird nur im Mittelpunkt der Kante. Für gerade Kanten zwischen Ebenen
+/// ist das genau; bei gekrümmten Flächen oder Kanten könnten sich Keile, die in der Mitte
+/// getrennt sind, zu den Enden hin überschneiden (gekrümmte Berührungen liegen außerhalb des
+/// Umfangs von TP 5a).
 pub fn edge_wedges(s: &Solid, eid: Id<Edge>, uses: &[EdgeUse]) -> Option<Vec<[usize; 2]>> {
     if uses.len() < 2 || !uses.len().is_multiple_of(2) {
         return None;
@@ -458,53 +463,43 @@ pub fn edge_pairs(s: &Solid, eid: Id<Edge>, uses: &[EdgeUse]) -> Option<Vec<[usi
     pairs.iter().all(opposite).then_some(pairs)
 }
 
-/// Die Bereiche einer Schale nach gedanklichem Aufschneiden an Klemmkanten und -ecken: Flächen,
-/// die über gepaarte Benutzungen ([`edge_pairs`]) zusammenhängen. Lässt sich eine Kante nicht
-/// paaren, hängen alle ihre Flächen zusammen. Flächen je Bereich in der Reihenfolge von `faces`,
-/// Bereiche nach ihrer ersten Fläche.
-pub fn shell_regions(s: &Solid, faces: &[Id<Face>]) -> Vec<Vec<Id<Face>>> {
+/// Die Häute einer Schale: Flächen, die über gewöhnliche Kanten (genau zwei Benutzungen)
+/// zusammenhängen. Klemmkanten und -ecken trennen also jede Haut ab, ohne Keile zu paaren: Ein
+/// Hohlraum, der die Außenhaut nur an einer Kante oder Ecke berührt, ist eine eigene Haut (an
+/// der Klemmkante liegt jeder Materialkeil zwischen Außenhaut und Hohlraum, eine Keilpaarung
+/// würde beide verbinden). Flächen je Haut in der Reihenfolge von `faces`, Häute nach ihrer
+/// ersten Fläche.
+pub fn shell_skins(s: &Solid, faces: &[Id<Face>]) -> Vec<Vec<Id<Face>>> {
     let pos: std::collections::HashMap<Id<Face>, usize> =
         faces.iter().enumerate().map(|(i, f)| (*f, i)).collect();
-    let mut uses: std::collections::BTreeMap<Id<Edge>, Vec<EdgeUse>> = Default::default();
+    let mut uses: std::collections::BTreeMap<Id<Edge>, Vec<Id<Face>>> = Default::default();
     for &fid in faces {
         let face = &s.faces[fid];
-        for (li, lp) in std::iter::once(&face.outer)
-            .chain(face.inner.iter())
-            .enumerate()
-        {
-            for (hi, he) in lp.half_edges.iter().enumerate() {
-                uses.entry(he.edge).or_default().push((fid, li, hi));
+        for lp in std::iter::once(&face.outer).chain(face.inner.iter()) {
+            for he in &lp.half_edges {
+                uses.entry(he.edge).or_default().push(fid);
             }
         }
     }
     let mut uf = UnionFind::new(faces.len());
-    for (&eid, us) in &uses {
-        match edge_pairs(s, eid, us) {
-            Some(pairs) => {
-                for [a, b] in pairs {
-                    uf.union(pos[&us[a].0], pos[&us[b].0]);
-                }
-            }
-            None => {
-                for u in us {
-                    uf.union(pos[&u.0], pos[&us[0].0]);
-                }
-            }
+    for us in uses.values() {
+        if let [a, b] = us[..] {
+            uf.union(pos[&a], pos[&b]);
         }
     }
-    let mut regions: Vec<Vec<Id<Face>>> = Vec::new();
-    let mut region_of_root: Vec<Option<usize>> = vec![None; faces.len()];
+    let mut skins: Vec<Vec<Id<Face>>> = Vec::new();
+    let mut skin_of_root: Vec<Option<usize>> = vec![None; faces.len()];
     for (i, &fid) in faces.iter().enumerate() {
         let root = uf.find(i);
-        match region_of_root[root] {
-            Some(k) => regions[k].push(fid),
+        match skin_of_root[root] {
+            Some(k) => skins[k].push(fid),
             None => {
-                region_of_root[root] = Some(regions.len());
-                regions.push(vec![fid]);
+                skin_of_root[root] = Some(skins.len());
+                skins.push(vec![fid]);
             }
         }
     }
-    regions
+    skins
 }
 
 /// Die Flächenwinkel eines Körpers: je Schleife und Stelle `i` der Winkel an der Ecke zwischen
