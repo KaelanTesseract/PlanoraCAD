@@ -202,10 +202,11 @@ enum Outcome {
 ///
 /// Berührt heißt: Ausschneiden hinterlässt Flächen mit der Herkunft der Extrusion; die
 /// Schnittmenge ist nicht leer; beim Verbinden hängt der Körper mit einem Werkzeug zu einem
-/// Stück zusammen. Feste Liste: Ein verbrauchter oder fehlender Körper ist ein Fehler
-/// (`BodyNotFound`); einen nicht berührten gibt es unverändert weiter, mit Warnung. Bei `Auto`
-/// fällt er weg. Ausschneiden und Schnittmenge ohne jede Berührung (auch bei leerer Liste) sind
-/// ein Fehler; Verbinden ohne Berührung legt wie Fusion neue Körper an.
+/// Stück zusammen. Eine reine Kantenberührung (`AmbiguousContact` des Kernels) zählt wie in
+/// Fusion nicht als Berührung (Handtest 2, H1). Feste Liste: Ein verbrauchter oder fehlender
+/// Körper ist ein Fehler (`BodyNotFound`); einen nicht berührten gibt es unverändert weiter, mit
+/// Warnung. Bei `Auto` fällt er weg. Ausschneiden und Schnittmenge ohne jede Berührung (auch bei
+/// leerer Liste) sind ein Fehler; Verbinden ohne Berührung legt wie Fusion neue Körper an.
 pub(crate) fn combine(
     doc: &Document,
     kernel: &AnalyticKernel,
@@ -283,6 +284,8 @@ pub(crate) fn combine(
                             results.push(Outcome::Removed);
                             continue 'candidate;
                         }
+                        // Nur an einer Kante (Handtest 2, H1): keine Berührung wie in Fusion.
+                        Err(BooleanError::AmbiguousContact) => continue,
                         Err(e) => return Err(boolean_error(before, t, &e)),
                     };
                     // Ohne Fläche des Werkzeugs im Ergebnis hat es den Körper nicht berührt
@@ -310,6 +313,8 @@ pub(crate) fn combine(
                     }
                     // Nichts gemeinsam (auch nur Fläche an Fläche): nicht berührt.
                     Err(BooleanError::EmptyResult) => results.push(Outcome::Untouched),
+                    // Nur an einer Kante: nicht berührt (Handtest 2, H1).
+                    Err(BooleanError::AmbiguousContact) => results.push(Outcome::Untouched),
                     Err(e) => return Err(boolean_error(s, &all, &e)),
                 }
             }
@@ -325,9 +330,17 @@ pub(crate) fn combine(
                     results.push(Outcome::Untouched);
                     continue;
                 }
-                let with_tools = kernel
-                    .boolean(&all, s, BoolOp::Union)
-                    .map_err(|e| boolean_error(&all, s, &e))?;
+                let with_tools = match kernel.boolean(&all, s, BoolOp::Union) {
+                    Ok(u) => u,
+                    // Berührt der Körper die Werkzeuge nur an einer Kante, zählt das wie in
+                    // Fusion nicht als Berührung; die übrigen Körper werden trotzdem erkannt
+                    // (Handtest 2, H1).
+                    Err(BooleanError::AmbiguousContact) => {
+                        results.push(Outcome::Untouched);
+                        continue;
+                    }
+                    Err(e) => return Err(boolean_error(&all, s, &e)),
+                };
                 if lumps(kernel, &with_tools) >= all_lumps + lumps(kernel, s) {
                     results.push(Outcome::Untouched);
                     continue;

@@ -1373,3 +1373,80 @@ fn face_contact_touches_for_join_but_not_for_cut() {
             .is_empty()
     );
 }
+
+/// Handtest 2, H1: Das Werkzeug sitzt Fläche an Fläche auf Quader 2; Quader 3 daneben (Deckfläche
+/// bündig) berührt es nur an einer Kante. Wie Fusion zählt die Kante nicht als Berührung, darf
+/// aber die Erkennung von Quader 2 nicht verhindern.
+fn edge_neighbour_model() -> (Document, FeatureId, FeatureId, FeatureKind) {
+    let mut d = Document::new();
+    let size = DVec3::new(20.0, 20.0, 10.0);
+    let q2 = quader(&mut d, "Quader 2", size, DVec3::new(0.0, 0.0, -10.0));
+    let q3 = quader(&mut d, "Quader 3", size, DVec3::new(20.0, 0.0, -10.0));
+    let (s, refs) = skizze(&mut d, &[rect(0.0, 0.0, 20.0, 20.0)]);
+    let kind = FeatureKind::Extrude {
+        sketch: s,
+        profiles: ProfileSel::Refs(refs),
+        height: 10.0,
+        taper: 0.0,
+        options: Some(Box::new(ExtrudeOptions {
+            op: BodyOp::Join,
+            ..Default::default()
+        })),
+    };
+    (d, q2, q3, kind)
+}
+
+#[test]
+fn edge_contact_of_a_neighbour_does_not_hide_face_contact() {
+    let (d, q2, _, kind) = edge_neighbour_model();
+    assert_eq!(
+        extrude_touched_bodies(&d, &kind, None).unwrap(),
+        vec![body(q2, 0)]
+    );
+}
+
+fn with_participants(kind: &FeatureKind, participants: Participants) -> FeatureKind {
+    let mut kind = kind.clone();
+    if let FeatureKind::Extrude {
+        options: Some(o), ..
+    } = &mut kind
+    {
+        o.participants = participants;
+    }
+    kind
+}
+
+#[test]
+fn join_with_edge_touching_neighbour_joins_only_the_face_contact() {
+    let (d0, q2, q3, kind) = edge_neighbour_model();
+    for (participants, warned) in [
+        (Participants::Auto, false),
+        (Participants::Fixed(vec![body(q2, 0)]), false),
+        // Fest gewählt, aber nur an der Kante: unverändert weitergegeben, mit Warnung.
+        (Participants::Fixed(vec![body(q2, 0), body(q3, 0)]), true),
+    ] {
+        let mut d = d0.clone();
+        let e = d
+            .add_feature(
+                "Extrusion 1",
+                with_participants(&kind, participants.clone()),
+            )
+            .unwrap();
+        assert_eq!(status(&d, e), FeatureStatus::Ok, "{participants:?}");
+        assert_eq!(
+            d.feature(e).unwrap().warning().is_some(),
+            warned,
+            "{participants:?}"
+        );
+        let bodies = d.visible_bodies();
+        assert_eq!(bodies.len(), 2, "{participants:?}");
+        // Quader 2 ist mit dem Werkzeug verbunden (20 × 20 × 20), Quader 3 bleibt, wie er ist.
+        let q3_now = bodies
+            .iter()
+            .find(|v| v.solid.vertices.iter().any(|(_, p)| p.point.x > 30.0))
+            .unwrap();
+        assert_volume(q3_now.solid, 4000.0);
+        let joined = bodies.iter().find(|v| v.body != q3_now.body).unwrap();
+        assert_volume(joined.solid, 8000.0);
+    }
+}
