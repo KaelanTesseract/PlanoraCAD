@@ -4503,3 +4503,9 @@ Stand: 2026-12-15. Plan: `docs/superpowers/plans/2026-12-15-nichtmannigfaltige-k
 - **Ältere Versionen:** Eine Projektdatei kann jetzt eingelesene STEP-Körper enthalten, deren gespeicherter Text Klemmkanten, Schlitze oder Eckenschleifen hat. Das Dateiformat ist gleich, aber ältere Versionen von PlanoraCAD lehnen solche Körper beim Öffnen ab. Gehört als Hinweis in die Release-Notizen.
 - **STEP-Export, Prüfung der Teile:** Jedes Teil wird vor dem Schreiben noch einmal geprüft; scheitert die Prüfung, wird der Körper mit Grund ausgelassen. Einen Fall, in dem das Trennen gelingt, die Prüfung aber scheitert, gibt es bisher nicht als Test.
 - Verrunden und Fasen an einer Klemmkante oder an einer Kante, die an einer Berührstelle endet, ergeben eine eigene Fehlermeldung statt eines Ergebnisses.
+
+**Für die Release-Notizen (beim nächsten Release übernehmen)**
+- Ältere Versionen von PlanoraCAD können eingelesene STEP-Körper mit Klemmkanten, Schlitzen oder Eckenschleifen nicht öffnen. Wer eine Datei mit solchen Körpern speichert, sollte sie nur noch mit dieser oder einer neueren Version öffnen.
+- Eine fremde STEP-Datei, in der ein Teil aus mehreren getrennten Volumenkörpern besteht, öffnet jetzt wie in Fusion als mehrere Körper (vorher ein Körper mit mehreren Stücken). Schon gespeicherte Projekte mit solchen Körpern laden unverändert als ein Körper.
+- Extrudieren mit mehreren Profilen: Überlappen sich die Werkzeuge erst durch den Konuswinkel oder die Wandstärke (Dünn), entsteht jetzt ein Körper statt mehrerer. Bezüge auf die früheren einzelnen Körper können dabei verloren gehen.
+- Abziehen ohne gemeinsames Volumen (die Körper berühren sich nur an einer Fläche, Kante oder Ecke) gibt den Körper unverändert zurück, wie in Fusion. Bezüge auf eine frühere Einprägung an der Berührfläche lösen sich nicht mehr auf.
