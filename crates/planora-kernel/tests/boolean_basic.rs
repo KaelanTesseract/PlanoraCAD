@@ -91,14 +91,13 @@ fn identical_operands() {
 
 #[test]
 fn boxes_touching_only_at_an_edge_do_not_panic() {
-    // Heutiges, festgeschriebenes Verhalten bei reiner Kantenberührung (Spec-Nicht-Ziel):
-    // Vereinigen → Berührungsfehler, Abziehen → A unverändert, Schneiden → leer.
+    // Reine Kantenberührung (TP 5a, wie Fusion): Vereinigen → ein Körper mit Klemmkante,
+    // Abziehen → A unverändert, Schneiden → leer.
     let a = cube(10.0);
     let b = moved(&cube(10.0), DVec3::new(10.0, 10.0, 0.0));
-    assert_eq!(
-        k().boolean(&a, &b, BoolOp::Union).unwrap_err(),
-        BooleanError::AmbiguousContact
-    );
+    let u = k().boolean(&a, &b, BoolOp::Union).unwrap();
+    validate(&u).unwrap();
+    assert_eq!((u.shells.len(), u.faces.len()), (1, 12));
     let d = k().boolean(&a, &b, BoolOp::Difference).unwrap();
     validate(&d).unwrap();
     assert_eq!((d.shells.len(), d.faces.len()), (1, 6));
@@ -109,17 +108,15 @@ fn boxes_touching_only_at_an_edge_do_not_panic() {
 }
 
 #[test]
-fn edge_touch_union_is_reported_as_contact() {
-    // Kantenberührung ohne gemeinsame Fläche: klarer Berührungsfehler statt
-    // „Kante N wird 4-mal verwendet“ (ResultInvalid)
+fn edge_touch_union_is_one_shell() {
+    // Kantenberührung ohne gemeinsame Fläche: wie Fusion ein Körper (eine Schale, ein Stück)
+    // statt eines Berührungsfehlers.
     let a = cube(10.0);
     let b = moved(&cube(10.0), DVec3::new(10.0, 10.0, 0.0));
-    let e = k().boolean(&a, &b, BoolOp::Union).unwrap_err();
-    assert_eq!(e, BooleanError::AmbiguousContact);
-    let text = e.to_string();
-    assert!(text.contains("Kante"), "{text}");
-    // Eckberührung liefert einen (nicht mannigfaltigen) Körper, keinen Fehler: nicht nennen
-    assert!(!text.contains("Ecke"), "{text}");
+    let u = k().boolean(&a, &b, BoolOp::Union).unwrap();
+    validate(&u).unwrap();
+    assert_eq!(u.shells.len(), 1);
+    assert_eq!(split_lumps(&u, &k().tolerance).len(), 1);
 }
 
 #[test]
@@ -205,14 +202,13 @@ fn shells_must_cover_every_face_once() {
 }
 
 #[test]
-fn boxes_touching_only_at_a_corner_give_two_shells() {
-    // Eckberührung (Spec-Nicht-Ziel): kein Fehler, sondern ein Körper aus zwei Schalen mit
-    // gemeinsamer Ecke (nicht mannigfaltig, bewusst akzeptiert; siehe offene-punkte.md)
+fn boxes_touching_only_at_a_corner_give_one_shell() {
+    // Eckberührung (TP 5a, wie Fusion): ein Körper aus einer Schale mit Klemmecke.
     let a = cube(10.0);
     let b = moved(&cube(10.0), DVec3::splat(10.0));
     let u = k().boolean(&a, &b, BoolOp::Union).unwrap();
     validate(&u).unwrap();
-    assert_eq!((u.shells.len(), u.faces.len()), (2, 12));
+    assert_eq!((u.shells.len(), u.faces.len()), (1, 12));
 }
 
 fn invalid_message(r: Result<Solid, BooleanError>) -> String {
@@ -294,4 +290,92 @@ fn sphere_on_box_corner_with_tangent_section_circles() {
             near(v[0], p * v_sphere, &format!("{c} I"));
         }
     }
+}
+
+fn block(min: DVec3, size: DVec3) -> Solid {
+    moved(&k().make_box(size).unwrap(), min)
+}
+
+/// Quader 40 × 30 × 20 mit einem Zapfen 16 × 12 × 10 obendrauf (ein Körper).
+fn block_with_boss() -> Solid {
+    let base = block(
+        DVec3::new(-20.0, -15.0, -20.0),
+        DVec3::new(40.0, 30.0, 20.0),
+    );
+    let boss = block(DVec3::new(-8.0, -6.0, 0.0), DVec3::new(16.0, 12.0, 10.0));
+    k().boolean(&base, &boss, BoolOp::Union).unwrap()
+}
+
+#[test]
+fn cut_below_boss_with_same_footprint_stays_one_body() {
+    // Handtest 2, H2 b: Ausschneiden mit der Grundfläche des Zapfens nach unten. Seitenflächen
+    // von Werkzeug und Zapfen sind deckungsgleich; der Zapfen hängt danach nur noch an seinen
+    // vier Bodenkanten. Wie Fusion bleibt das ein Körper (eine Schale, vier Klemmkanten).
+    let body = block_with_boss();
+    let tool = block(DVec3::new(-8.0, -6.0, -10.0), DVec3::new(16.0, 12.0, 10.0));
+    let r = k()
+        .boolean(&body, &tool, BoolOp::Difference)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let report = validate(&r).unwrap();
+    assert_eq!(report.nonmanifold_edges, 4);
+    assert_eq!(r.shells.len(), 1);
+    assert_eq!(split_lumps(&r, &k().tolerance).len(), 1);
+    // In mannigfaltige Teile getrennt (STEP-Export): ein Stück ist der Zapfen (z 0 … 10), das andere der Quader mit Tasche (z −20 … 0).
+    let z = |s: &Solid| {
+        s.vertices
+            .iter()
+            .map(|(_, v)| v.point.z)
+            .fold((f64::MAX, f64::MIN), |(a, b), z| (a.min(z), b.max(z)))
+    };
+    let parts = split_into_manifold(&r).unwrap();
+    for p in &parts {
+        validate(p).unwrap();
+    }
+    let mut ranges: Vec<(f64, f64)> = parts.iter().map(z).collect();
+    ranges.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert_eq!(ranges, vec![(-20.0, 0.0), (0.0, 10.0)]);
+}
+
+#[test]
+fn union_overlapping_one_lump_and_edge_touching_another_is_valid() {
+    // H2 a im Kleinen: Das Werkzeug überlappt einen Körperteil und berührt einen zweiten nur an
+    // einer Kante. Das Ergebnis hängt wie in Fusion über die Klemmkante als eine Schale zusammen.
+    let two = k()
+        .boolean(
+            &block(DVec3::splat(-5.0), DVec3::splat(10.0)),
+            &block(DVec3::new(10.0, 10.0, 0.0), DVec3::splat(10.0)),
+            BoolOp::Union,
+        )
+        .unwrap();
+    assert_eq!(two.shells.len(), 2);
+    let tool = cube(10.0);
+    let r = k()
+        .boolean(&tool, &two, BoolOp::Union)
+        .unwrap_or_else(|e| panic!("{e}"));
+    validate(&r).unwrap();
+    assert_eq!(r.shells.len(), 1);
+    let r = k()
+        .boolean(&two, &tool, BoolOp::Union)
+        .unwrap_or_else(|e| panic!("{e}"));
+    validate(&r).unwrap();
+    assert_eq!(r.shells.len(), 1);
+}
+
+#[test]
+fn body_touching_itself_at_an_edge_is_valid() {
+    // Rest von H2: Hängt das Ergebnis als EIN Stück zusammen und berührt es sich selbst an einer
+    // Kante, ist das wie in Fusion ein gültiger Körper mit Klemmkante.
+    let u = |a: &Solid, b: &Solid| k().boolean(a, b, BoolOp::Union).unwrap();
+    let hook = u(
+        &u(
+            &block(DVec3::new(10.0, 10.0, 0.0), DVec3::splat(10.0)),
+            &block(DVec3::new(2.0, 20.0, 0.0), DVec3::new(18.0, 5.0, 10.0)),
+        ),
+        &block(DVec3::new(2.0, 8.0, 0.0), DVec3::new(6.0, 17.0, 10.0)),
+    );
+    assert_eq!(hook.shells.len(), 1);
+    let r = k().boolean(&cube(10.0), &hook, BoolOp::Union).unwrap();
+    let report = validate(&r).unwrap();
+    assert_eq!(report.nonmanifold_edges, 1);
+    assert_eq!(r.shells.len(), 1);
 }

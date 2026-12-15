@@ -46,6 +46,9 @@ pub struct SnapshotFeature {
     pub kind: FeatureKind,
     /// Formeln der Zahlenfelder; die Felder in `kind` tragen den zuletzt berechneten Wert.
     pub formulas: Formulas,
+    /// Gemerkte Kennungen der Körperbezüge auf Extrusionen mit Operation (Spec §6.1): Bezug →
+    /// `body_key` bei der letzten gelungenen Berechnung. Leer bei allen anderen Features.
+    pub body_keys: Vec<(crate::model::BodyRef, planora_drawing::parts::BodyKey)>,
 }
 
 #[derive(Clone, Debug)]
@@ -184,6 +187,7 @@ impl Document {
                     suppressed: f.suppressed,
                     kind: f.kind.clone(),
                     formulas: f.formulas.clone(),
+                    body_keys: self.stored_body_keys(f),
                 })
                 .collect(),
             marker: self.marker,
@@ -462,6 +466,7 @@ impl Document {
                 formulas: f.formulas,
                 issue: None,
                 warning: None,
+                body_keys: f.body_keys,
             });
         }
         for idx in 0..doc.features.len() {

@@ -127,6 +127,7 @@ fn extrude_of_text_keeps_profile_after_move() {
                 profiles: ProfileSel::Refs(refs),
                 height: 2.0,
                 taper: 0.0,
+                options: None,
             },
         )
         .unwrap();
@@ -187,6 +188,7 @@ fn missing_font_gives_warning_not_error() {
                 profiles: ProfileSel::Refs(refs),
                 height: 2.0,
                 taper: 0.0,
+                options: None,
             },
         )
         .unwrap();
@@ -263,6 +265,7 @@ fn reshape_after_load_same_font_is_unchanged() {
                 profiles: ProfileSel::Refs(refs),
                 height: 2.0,
                 taper: 0.0,
+                options: None,
             },
         )
         .unwrap();
@@ -493,6 +496,7 @@ fn text_that_cannot_be_set_keeps_curves_and_warns() {
                     profiles: ProfileSel::Refs(refs),
                     height: 2.0,
                     taper: 0.0,
+                    options: None,
                 },
             )
             .unwrap();

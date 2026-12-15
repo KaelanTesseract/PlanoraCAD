@@ -116,7 +116,7 @@ fn mesh_face(
     let first_index = index_u32(mesh.indices.len())?;
     match &face.surface {
         Surface::Plane { frame } => {
-            tessellate_planar(face, frame, polylines, mesh).map_err(|e| match e {
+            tessellate_planar(solid, face, frame, polylines, mesh).map_err(|e| match e {
                 PlanarError::Triangulation => MeshError::Triangulation(fid.index()),
                 PlanarError::Mesh(e) => e,
             })?;
@@ -141,7 +141,7 @@ fn mesh_face(
             // bleibt die Triangulierung im Parameterraum.
             let rings = || -> Vec<Vec<DVec3>> {
                 std::iter::once(&face.outer)
-                    .chain(face.inner.iter())
+                    .chain(face.inner.iter().filter(|l| !solid.is_vertex_loop(l)))
                     .map(|lp| loop_points(lp, polylines))
                     .collect()
             };
@@ -195,15 +195,22 @@ impl From<MeshError> for PlanarError {
 }
 
 fn tessellate_planar(
+    solid: &Solid,
     face: &Face,
     frame: &Frame,
     polylines: &[Vec<DVec3>],
     mesh: &mut Mesh,
 ) -> Result<(), PlanarError> {
     let normal = if face.same_sense { frame.z } else { -frame.z };
+    // Eckenschleifen (eine Kante der Länge 0) begrenzen nichts.
+    // Schlitze (eine Kante hin und zurück, TP 5a) begrenzen ebenfalls nichts: Sie werden aus den
+    // Ringen genommen, reine Schlitzschleifen fallen ganz weg.
     let rings: Vec<Vec<DVec3>> = std::iter::once(&face.outer)
-        .chain(face.inner.iter())
-        .map(|lp| loop_points(lp, polylines))
+        .chain(face.inner.iter().filter(|l| !solid.is_vertex_loop(l)))
+        .map(Loop::without_slits)
+        .enumerate()
+        .filter(|(i, lp)| *i == 0 || !lp.half_edges.is_empty())
+        .map(|(_, lp)| loop_points(&lp, polylines))
         .collect();
 
     let mut flat: Vec<f64> = Vec::new();

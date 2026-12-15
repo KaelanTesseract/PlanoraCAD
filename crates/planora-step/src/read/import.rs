@@ -43,13 +43,14 @@ use crate::read::geom::Skip;
 use crate::read::index::{StepFile, StepHeader};
 use crate::read::topo::{BuildOptions, build_solid, count_faces, probe_chord};
 use crate::read::units::{DEFAULT_FILE_TOL_MM, LengthUnit, Units, context_units};
-use crate::topology::CLASSIFY_CHORD;
-use crate::{StepBody, StepError, StepOptions, check_body, write_step};
+use crate::topology::{CLASSIFY_CHORD, Pinch};
+use crate::{StepBody, StepError, StepOptions, check_body_with, write_step_with};
 use planora_exchange::Progress;
 use planora_i18n::tr;
 use planora_kernel::Solid;
 use planora_math::{DVec3, Tolerance};
 use planora_mesh::{TessellationOptions, mass_properties, tessellate};
+use std::collections::HashSet;
 use std::time::UNIX_EPOCH;
 
 /// Dateiname im Kopf jedes normalisierten Textes.
@@ -501,9 +502,11 @@ fn write_normal(solid: &Solid, name: &str) -> Result<String, String> {
     };
     let quiet = Progress::new();
     // Erst prüfen: Bei nur einem Körper meldete `write_step` sonst nur „nichts auszugeben“.
-    check_body(&body, &opts, &quiet).map_err(writer_reason)?;
+    // Klemmkanten bleiben im eigenen Text erhalten (eine Schale), damit das Lesen wieder genau
+    // diesen Körper ergibt.
+    check_body_with(&body, &opts, &quiet, Pinch::Keep).map_err(writer_reason)?;
     let mut out = Vec::new();
-    write_step(&[body], &opts, &mut out, &quiet).map_err(writer_reason)?;
+    write_step_with(&[body], &opts, &mut out, &quiet, Pinch::Keep).map_err(writer_reason)?;
     String::from_utf8(out).map_err(|_| tr!("step-r-writer-no-text"))
 }
 
@@ -620,8 +623,9 @@ pub fn check_normal_header(text: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Liest einen normalisierten Text: Kopf wie [`check_normal_header`], genau ein Körper,
-/// Millimeter, Einheitslage; Marken „STEP-Fläche n“ (P7). Sonst `Err` mit Grund.
+/// Liest einen normalisierten Text: Kopf wie [`check_normal_header`], genau ein Körper (mehrere
+/// Volumen-Einträge derselben Darstellung sind seine Stücke), Millimeter, Einheitslage; Marken
+/// „STEP-Fläche n“ (P7). Sonst `Err` mit Grund.
 pub fn read_normal_body(text: &str) -> Result<Solid, String> {
     // Zeilen unseres eigenen Texts sagen dem Nutzer nichts (wie beim Import, I4).
     read_normal_inner(text).map_err(|m| without_line(&m).to_string())
@@ -637,6 +641,7 @@ fn read_normal_inner(text: &str) -> Result<Solid, String> {
         None => free_units(&file, None),
     };
     let found = find_bodies(&file, &units_of).map_err(|e| e.to_string())?;
+    let found = one_representation(found);
     let [body] = found.as_slice() else {
         return Err(tr!("step-r-text-body-count", n = found.len()));
     };
@@ -658,6 +663,35 @@ fn read_normal_inner(text: &str) -> Result<Solid, String> {
     )
     .map_err(|Skip(m)| m)?;
     Ok(built.solid)
+}
+
+/// Unser normalisierter Text schreibt einen Körper mit mehreren Stücken als mehrere
+/// `MANIFOLD_SOLID_BREP` in EINER Darstellung; [`find_bodies`] macht daraus (wie Fusion beim
+/// Import) je Stück einen Körper. Für den eigenen Text werden sie wieder ein Körper (wie vor
+/// „je MSB ein Körper“, damit gespeicherte Dokumente gleich laden): nur wenn alle aus derselben
+/// Darstellung an derselben Lage stammen und kein Eintrag doppelt vorkommt; sonst unverändert.
+fn one_representation(found: Vec<FoundBody>) -> Vec<FoundBody> {
+    let Some((first, rest)) = found.split_first() else {
+        return found;
+    };
+    let same = first.rep.is_some()
+        && rest.iter().all(|b| {
+            b.rep == first.rep
+                && b.context == first.context
+                && b.placement == first.placement
+                && b.placement_note == first.placement_note
+                && b.placement_guessed == first.placement_guessed
+        });
+    let mut seen = HashSet::new();
+    let unique = found.iter().flat_map(|b| &b.items).all(|i| seen.insert(*i));
+    if rest.is_empty() || !same || !unique {
+        return found;
+    }
+    let items: Vec<u64> = found.iter().flat_map(|b| b.items.iter().copied()).collect();
+    let mut found = found;
+    found.truncate(1);
+    found[0].items = items;
+    found
 }
 
 #[cfg(test)]

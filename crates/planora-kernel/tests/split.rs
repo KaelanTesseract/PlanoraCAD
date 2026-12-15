@@ -133,12 +133,41 @@ fn two_crossing_cuts_make_four_pieces() {
     }
 }
 
+/// Ein gerader Schnitt, der frei im Inneren einer Ebene endet (Kante des anderen Körpers liegt
+/// auf der Fläche, TP 5a), teilt die Fläche nicht (wie Fusion): Er wird ein Schlitz, vom Rand aus
+/// ein Abstecher in der äußeren Schleife, ganz innen eine Schlitzschleife (Loch ohne Inhalt).
 #[test]
-fn a_dangling_cut_is_an_error() {
+fn a_dangling_straight_cut_on_a_plane_becomes_a_slit() {
     let s = k().make_box(DVec3::new(10.0, 10.0, 10.0)).unwrap();
     let g = top_face(&s, 10.0);
-    let dangling = line(DVec3::new(5.0, 0.0, 10.0), DVec3::Y, 4.0); // endet frei im Inneren
-    assert!(split_face(&g, &[dangling], &tol()).is_err());
+    let from_rim = line(DVec3::new(5.0, 0.0, 10.0), DVec3::Y, 4.0); // endet frei im Inneren
+    let r = split_face(&g, &[from_rim], &tol()).unwrap();
+    assert_eq!(r.len(), 1);
+    assert!(r[0].holes.is_empty());
+    assert_eq!(r[0].outer.len(), 7);
+    close(region_area(&g, &r[0]), 100.0, 1e-9);
+    let inner = line(DVec3::new(5.0, 3.0, 10.0), DVec3::Y, 4.0);
+    let r = split_face(&g, &[inner], &tol()).unwrap();
+    assert_eq!(r.len(), 1);
+    assert_eq!(r[0].holes.len(), 1);
+    assert_eq!(r[0].holes[0].len(), 2);
+    close(region_area(&g, &r[0]), 100.0, 1e-9);
+}
+
+#[test]
+fn a_dangling_curved_cut_is_an_error() {
+    let s = k().make_box(DVec3::new(10.0, 10.0, 10.0)).unwrap();
+    let g = top_face(&s, 10.0);
+    let f = Frame::from_origin_normal(DVec3::new(5.0, 5.0, 10.0), DVec3::Z);
+    let arc = Seg::new(
+        Curve::Circle {
+            frame: f,
+            radius: 2.0,
+        },
+        0.0,
+        PI,
+    );
+    assert!(split_face(&g, &[arc], &tol()).is_err());
 }
 
 #[test]

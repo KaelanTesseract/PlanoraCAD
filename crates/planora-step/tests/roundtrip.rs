@@ -11,10 +11,10 @@ use planora_exchange::Progress;
 use planora_kernel::boolean::BoolOp;
 use planora_kernel::{
     AnalyticKernel, BlendEdge, BlendKind, BlendRequest, Curve, Edge, Face, Id, Kernel,
-    NURBS_EDGE_TOL, Solid, Surface, UvRect, validate,
+    NURBS_EDGE_TOL, Solid, Surface, UvRect, gather_lumps, split_lumps, validate,
 };
 use planora_math::nurbs::{NurbsCurve, NurbsSurface};
-use planora_math::{DMat4, DVec3, Frame, PI, TAU};
+use planora_math::{DMat4, DVec3, Frame, PI, TAU, Tolerance};
 use planora_mesh::{
     Mesh, TessellationOptions, boolean_volume_plausible, mass_properties, tessellate,
 };
@@ -437,26 +437,38 @@ fn round_trip(name: &str, s: &Solid, freeform: bool) -> Result<(), String> {
     same_body(&text, s, freeform)
 }
 
-/// Liest `text` (ein Körper) und vergleicht ihn mit `s`; `Err` mit Befund.
+/// Liest `text` (je Stück von `s` ein Körper, wie Fusion je `MANIFOLD_SOLID_BREP`) und
+/// vergleicht die Körper zusammen mit `s`; `Err` mit Befund.
 fn same_body(text: &str, s: &Solid, freeform: bool) -> Result<(), String> {
     let imp = import(text);
-    if imp.bodies.len() != 1 {
-        return Err(format!("{} Körper statt 1", imp.bodies.len()));
+    let pieces = split_lumps(s, &Tolerance::default()).len();
+    if imp.bodies.len() != pieces {
+        return Err(format!("{} Körper statt {pieces}", imp.bodies.len()));
     }
-    let n = imp.bodies[0]
-        .outcome
-        .as_ref()
-        .map_err(|e| format!("ausgelassen: {e}"))?;
+    let solids = imp
+        .bodies
+        .iter()
+        .map(|b| {
+            b.outcome
+                .as_ref()
+                .map(|n| n.solid.clone())
+                .map_err(|e| format!("ausgelassen: {e}"))
+        })
+        .collect::<Result<Vec<Solid>, String>>()?;
+    let joined = match solids.as_slice() {
+        [one] => one.clone(),
+        many => gather_lumps(many),
+    };
     let want = validate(s).map_err(|e| format!("Original ungültig: {e}"))?;
-    let got = validate(&n.solid).map_err(|e| format!("Import ungültig: {e}"))?;
+    let got = validate(&joined).map_err(|e| format!("Import ungültig: {e}"))?;
     if (got.faces, got.edges, got.vertices) != (want.faces, want.edges, want.vertices) {
         return Err(format!("Zahlen {got:?} statt {want:?}"));
     }
     let tol = if freeform { NURBS_EDGE_TOL } else { HULL_TOL };
     let (ma, ka) = measured(s, CHORD)?;
-    let (mb, kb) = measured(&n.solid, CHORD)?;
-    same_geometry(s, &n.solid, &ka, tol)?;
-    same_geometry(&n.solid, s, &kb, tol)?;
+    let (mb, kb) = measured(&joined, CHORD)?;
+    same_geometry(s, &joined, &ka, tol)?;
+    same_geometry(&joined, s, &kb, tol)?;
     // Netze hängen von der Parametrisierung ab (Lage der Naht, Bereich), die STEP nicht ganz
     // trägt: gleich, wo sie gleich ist; sonst höchstens ihr eigener Sehnenfehler.
     let rel = |x: f64, y: f64| ((x - y) / y).abs();
@@ -892,7 +904,9 @@ fn hand_samples() -> Vec<(&'static str, Vec<Want>)> {
             "void_box",
             vec![
                 Body("Hohlquader", 7, 8000.0 - 4.0 / 3.0 * PI * 125.0),
-                Body("Zwei Quader", 12, 2000.0),
+                // Je `MANIFOLD_SOLID_BREP` ein Körper (wie Fusion).
+                Body("Zwei Quader", 6, 1000.0),
+                Body("Zwei Quader (2)", 6, 1000.0),
                 Body("Ringhöhle", 7, 27_000.0 - 2.0 * PI * PI * 8.0 * 9.0),
             ],
         ),

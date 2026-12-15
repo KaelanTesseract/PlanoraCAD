@@ -8,6 +8,7 @@ use crate::blend_dialog::{
 use crate::browser::error_color;
 use crate::create_dialog::axis_candidates;
 use crate::dialog::{Dialog, DialogSize};
+use crate::extrude_dialog::ExtrudeForm;
 use crate::formula_field::{
     FieldInput, FormulaField, classify, exact_field_text, names_hint, resolve_kept, stored_text,
     value_field_text,
@@ -43,6 +44,12 @@ pub struct FeatureDialog {
     /// Profilwahl einer Extrusion oder Rotation (Indizes in `profiles()` der Skizze; siehe
     /// [`crate::profile_pick`]).
     profiles: ProfileChoice,
+    /// Bei einer Extrusion zeigt sich das Fenster „Extrudieren“ ([`ExtrudeForm`], TP 5a).
+    extrude: Option<Box<ExtrudeForm>>,
+    /// Körper, die der Nutzer in diesem Dialog ausdrücklich gewählt hat (auch denselben Platz wie
+    /// vorher): Beim Übernehmen entfällt deren gemerkte Kennung (Spec §6.1), ein Bezug „nicht
+    /// mehr vorhanden“ meint danach den Körper an diesem Platz.
+    repicked: Vec<BodyRef>,
 }
 
 /// Profilwahl des Dialogs: anfangs die Flächen, die die gespeicherten Verweise heute treffen.
@@ -78,7 +85,10 @@ impl ProfileChoice {
             (true, Some(sk), ProfileSel::Index(n)) => {
                 Some((*n < state.profile_cache.legacy_count(sk)).then_some(*n))
             }
-            (true, Some(_), ProfileSel::Refs(_)) => Some(None),
+            // Flächen und Kurven als Profil bearbeitet erst das neue Extrudieren-Fenster (TP 5a).
+            (true, Some(_), ProfileSel::Refs(_) | ProfileSel::Faces(_) | ProfileSel::Curves(_)) => {
+                Some(None)
+            }
         };
         ProfileChoice {
             picked,
@@ -321,7 +331,19 @@ impl FeatureDialog {
             version: f.version(),
             unit: current_unit(),
             profiles: ProfileChoice::of(state, &f.kind),
+            extrude: ExtrudeForm::edit(state, id).map(Box::new),
+            repicked: Vec::new(),
         })
+    }
+
+    /// Das Fenster „Extrudieren“, wenn der Dialog eine Extrusion bearbeitet.
+    pub fn extrude_form(&self) -> Option<&ExtrudeForm> {
+        self.extrude.as_deref()
+    }
+
+    /// Wie [`FeatureDialog::extrude_form`], änderbar.
+    pub fn extrude_form_mut(&mut self) -> Option<&mut ExtrudeForm> {
+        self.extrude.as_deref_mut()
     }
 
     /// Wählt das Feature Profile einer Skizze (Extrusion, Rotation)?
@@ -341,6 +363,10 @@ impl FeatureDialog {
 
     /// Die gewählten Profile (Indizes in `profiles()` der Skizze; für Tests).
     pub fn picked_profiles(&self) -> &[usize] {
+        // Eine Extrusion wählt im Fenster „Extrudieren“.
+        if let Some(f) = &self.extrude {
+            return f.sketch_profiles().map_or(&[], |(_, sel)| sel);
+        }
         &self.profiles.picked
     }
 
@@ -349,6 +375,9 @@ impl FeatureDialog {
     pub fn toggle_profile(&mut self, i: usize) {
         crate::profile_pick::toggle(&mut self.profiles.picked, i);
         self.profiles.changed = true;
+        if let Some(f) = &mut self.extrude {
+            f.toggle_sketch_profile(i);
+        }
     }
 
     /// Lädt den aktuellen Stand des Features neu (Eingaben gehen verloren); `false`, wenn es
@@ -559,6 +588,28 @@ impl FeatureDialog {
         }
     }
 
+    /// Wählt bei einer Booleschen Operation das Ziel (`tool == false`) bzw. das Werkzeug
+    /// ausdrücklich (wie die Auswahlliste), auch denselben Körper wie vorher.
+    pub fn pick_boolean_body(&mut self, tool: bool, r: BodyRef) {
+        if let FeatureKind::Boolean {
+            target, tool: t, ..
+        } = &mut self.kind
+        {
+            *(if tool { t } else { target }) = r;
+            self.repicked.push(r);
+        }
+    }
+
+    /// Wählt bei Verschieben und Verrunden den Körper ausdrücklich (Auswahlliste bei einem
+    /// verlorenen Körper, Handtest I2-Rest), auch denselben Platz wie vorher.
+    pub fn pick_body(&mut self, r: BodyRef) {
+        if let FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } = &mut self.kind
+        {
+            *body = r;
+            self.repicked.push(r);
+        }
+    }
+
     /// Operation einer Booleschen Operation.
     pub fn set_boolean_op(&mut self, new: BoolOp) {
         if let FeatureKind::Boolean { op, .. } = &mut self.kind {
@@ -653,6 +704,23 @@ impl FeatureDialog {
     /// Felder ersetzen die des Features (Zahl statt Formel: nur diese Formel entfällt).
     /// Übernommen kehrt der Marker der Bearbeitung zurück (Spec §4.10).
     pub fn apply(&self, state: &mut AppState) -> Result<(), String> {
+        // Eine Extrusion übernimmt das Fenster „Extrudieren“ (mit den Texten der Felder).
+        if let Some(form) = &self.extrude {
+            let mut form = (**form).clone();
+            for n in &self.numbers {
+                if let Some(key) = n.key {
+                    form.set_text(key, &n.text);
+                }
+            }
+            if self.profiles.changed {
+                form.set_sketch_profiles(&self.profiles.picked);
+            }
+            return if form.run(state) {
+                Ok(())
+            } else {
+                Err(form.error().or(state.message.clone()).unwrap_or_default())
+            };
+        }
         self.apply_msg(state).map_err(|m| m.text())?;
         state.end_edit_of(self.id);
         Ok(())
@@ -673,11 +741,9 @@ impl FeatureDialog {
         if let Some(e) = self.profiles.problem() {
             return fail(state, e);
         }
+        // Extrusionen laufen über das Fenster „Extrudieren“ ([`FeatureDialog::apply`]).
         if self.profiles.changed
-            && let FeatureKind::Extrude {
-                sketch, profiles, ..
-            }
-            | FeatureKind::Revolve {
+            && let FeatureKind::Revolve {
                 sketch, profiles, ..
             } = &mut kind
         {
@@ -699,10 +765,12 @@ impl FeatureDialog {
         }
         state.end_sketch_for(None).map_err(Msg::Raw)?;
         state.message = None;
-        if let Err(e) = state
-            .document
-            .update_with_formulas(self.id, |k| *k = kind, formulas)
-        {
+        if let Err(e) = state.document.update_with_formulas_repicked(
+            self.id,
+            |k| *k = kind,
+            formulas,
+            &self.repicked,
+        ) {
             return fail(state, crate::msg!("edit-rejected", error = e.to_string()));
         }
         state.refresh();
@@ -720,6 +788,10 @@ impl FeatureDialog {
         // sie mit dem neuen Zeichen zu zeigen.
         if self.unit != current_unit() && !self.reload(state) {
             return false;
+        }
+        // Extrusionen bearbeitet das Fenster „Extrudieren“ (TP 5a).
+        if let Some(form) = self.extrude.as_mut() {
+            return form.show(ctx, state);
         }
         let mut open = true;
         let (mut apply, mut cancel) = (false, false);
@@ -886,7 +958,31 @@ impl FeatureDialog {
     fn choices(&mut self, ui: &mut egui::Ui, state: &AppState) {
         let own = state.document.index_of(self.id).unwrap_or(0);
         let choices = self.body_choices(state);
+        // Verschieben und Verrunden mit Fehler (etwa „Körper nicht mehr vorhanden“): Der Körper
+        // lässt sich in einer Liste neu wählen (wie Ziel und Werkzeug beim Kombinieren).
+        let failed = matches!(
+            state.document.feature(self.id).map(|f| &f.status),
+            Some(planora_feature::FeatureStatus::Error(_))
+        );
+        let body_combo = |ui: &mut egui::Ui, slot: &mut BodyRef, picked: &mut Vec<BodyRef>| {
+            let current = choices
+                .iter()
+                .find(|(r, _)| r == slot)
+                .map(|(_, n)| n.clone())
+                .unwrap_or_else(|| state.body_ref_name(*slot));
+            egui::ComboBox::from_label(tr!("edit-body-choose"))
+                .selected_text(current)
+                .show_ui(ui, |ui| {
+                    for (r, name) in &choices {
+                        // Auch ein Klick auf den bisherigen Körper ist eine Wahl.
+                        if ui.selectable_value(slot, *r, name).clicked() {
+                            picked.push(*r);
+                        }
+                    }
+                });
+        };
         let (mut switch, mut add, mut face) = (None, false, None);
+        let mut picked = Vec::new();
         match &mut self.kind {
             FeatureKind::Extrude { sketch, .. } => {
                 if sketch_choice(ui, state, own, sketch) {
@@ -937,7 +1033,10 @@ impl FeatureDialog {
                         .selected_text(current)
                         .show_ui(ui, |ui| {
                             for (r, name) in &choices {
-                                ui.selectable_value(slot, *r, name);
+                                // Auch ein Klick auf den bisherigen Körper ist eine Wahl.
+                                if ui.selectable_value(slot, *r, name).clicked() {
+                                    picked.push(*r);
+                                }
                             }
                         });
                 }
@@ -947,7 +1046,11 @@ impl FeatureDialog {
                 ui.add_space(4.0);
             }
             FeatureKind::Move { body, .. } => {
-                ui.label(tr!("edit-body", name = state.body_ref_name(*body)));
+                if failed {
+                    body_combo(ui, body, &mut picked);
+                } else {
+                    ui.label(tr!("edit-body", name = state.body_ref_name(*body)));
+                }
                 ui.add_space(4.0);
             }
             FeatureKind::Verrunden {
@@ -956,7 +1059,11 @@ impl FeatureDialog {
                 art,
                 tangentenkette,
             } => {
-                ui.label(tr!("edit-body", name = state.body_ref_name(*body)));
+                if failed {
+                    body_combo(ui, body, &mut picked);
+                } else {
+                    ui.label(tr!("edit-body", name = state.body_ref_name(*body)));
+                }
                 ui.label(tr!("edit-edges", n = edges.len()));
                 let current = ArtChoice::of(art);
                 let options: &[ArtChoice] = if art.is_chamfer() {
@@ -1012,6 +1119,7 @@ impl FeatureDialog {
         if let Some(role) = face {
             self.set_first_face(&role);
         }
+        self.repicked.extend(picked);
     }
 }
 

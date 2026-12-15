@@ -7,6 +7,7 @@ Die Texte stammen aus der Entwicklung und sind entsprechend genau. Viele Abschni
 ## Inhalt
 
 - [Grundkörper und Boolesche Operationen](#grundkörper-und-boolesche-operationen)
+- [Extrudieren](#extrudieren)
 - [Skizzen](#skizzen)
 - [Freiformflächen](#freiformflächen)
 - [Rundungen und Fasen](#rundungen-und-fasen)
@@ -44,11 +45,31 @@ Die Texte stammen aus der Entwicklung und sind entsprechend genau. Viele Abschni
 
 ## Grundkörper und Boolesche Operationen
 
+Hinweis: Der Befehl für Vereinigen, Abziehen und Schneiden heißt jetzt „Kombinieren“. Wo hier noch „Boolesche Operation“ steht, ist derselbe Befehl gemeint.
+
 **Status:** frühe Entwicklung (Fundament, Kernel-Basis, Boolesche Operationen, Skizzen mit Constraint-Solver, Feature-Baum, Speichern mit Projekten und Versionen, Freiformflächen, Rundungen und Fasen, Netz-Austausch, STEP-Export, STEP-Import, Zeichnungen mit Ansichten, Zeichnungsblatt, Stückliste und Positionsnummern, PDF-Ausgabe, Schnittansichten, Rückgängig und Wiederholen, benannte Parameter mit Formeln).
 
 Erste Version: Quader, Zylinder, Kugel, Kegel, Extrusion und Rotation von Skizzen, 3D-Ansicht mit Auswahl, Körper verschieben (Feld „Position“) sowie Boolesche Operationen (Vereinigen, Abziehen, Schneiden) für Körper mit Flächen aus Ebenen, Zylindern, Kegeln, Kugeln und Tori (Stufe A) und für Körper mit Freiformflächen aus Ellipsen und Splines (siehe „Freiformflächen“).
 
-Bekannte Grenzen: Bei Körpern aus einfachen Flächen werden Schnitte, die Raumkurven ergeben (z. B. zwei Zylinder mit gekreuzten Achsen), noch nicht unterstützt (mit Freiformflächen dagegen oft schon, siehe „Freiformflächen“); das Vereinigen von Körpern, die sich nur an einer Kante berühren, manche genau tangentialen Lagen und Kanten oder Ecken, die genau auf einer Fläche des anderen Körpers aufliegen, liefern eine Fehlermeldung statt eines Ergebnisses (bei Berührung nur an einer Ecke entsteht ein Körper aus zwei Teilen mit gemeinsamer Ecke). Details: `docs/superpowers/offene-punkte.md`.
+Bekannte Grenzen: Bei Körpern aus einfachen Flächen werden Schnitte, die Raumkurven ergeben (z. B. zwei Zylinder mit gekreuzten Achsen), noch nicht unterstützt (mit Freiformflächen dagegen oft schon, siehe „Freiformflächen“); manche genau tangentialen Lagen gekrümmter Flächen liefern eine Fehlermeldung statt eines Ergebnisses. Körper, die sich nur an einer geraden Kante oder an einer Ecke berühren (Kante an Kante, Kante oder Ecke auf einer Fläche des anderen Körpers, Ecke an Ecke), werden beim Vereinigen wie in Fusion ein gültiger Körper; Volumen, Netz und Eigenschaften stimmen. Die gemeinsame Kante gehört dann zu vier Flächen; sie lässt sich nicht verrunden oder fasen (eigene Meldung). Details: `docs/superpowers/offene-punkte.md`.
+
+## Extrudieren
+
+Mit „Extrudieren“ (Taste E) machst du aus einer Skizze, einer Fläche oder einer Kurve einen Körper oder arbeitest etwas aus einem vorhandenen Körper heraus. Das Fenster heißt „Extrudieren“; du öffnest es mit der Taste E, über „Erzeugen“ oder mit Rechtsklick auf die Skizze. Es verhält sich wie Fusion. Wo es abweicht, steht es in `docs/superpowers/offene-punkte.md` im Abschnitt „TP 5a – Extrudieren“.
+
+- **Typ:** „Volumenkörper“ ist die Voreinstellung. Mit „Dünne Extrusion“ entsteht nur eine Wand mit der Stärke, die du einträgst („Wandstärke“, vorgegeben 1 mm). Die Wand legst du auf Seite 1, auf Seite 2 oder in die Mitte.
+- **Profile, Flächen, Kurven:** Du wählst, was extrudiert wird, durch Anklicken in der Ansicht oder in der Liste. Das können die Flächen einer Skizze sein, ebene Flächen eines Körpers oder, bei „Dünne Extrusion“, auch offene Linien und Bögen einer Skizze. Flächen, die aneinanderstoßen, werden ein Körper; getrennte Flächen werden eigene Körper. Ist die Skizze im Baum gewählt, wenn du E drückst, sind alle ihre Profile gewählt. Gemischt (zum Beispiel ein Profil und eine Fläche zugleich) geht es noch nicht: Wähle erst die Skizzenprofile ab, dann kannst du eine Fläche oder Kurve anklicken.
+- **Start:** Die Extrusion beginnt in der Ebene der Skizze („Profilebene“), in einem festen Abstand davon („Versatz“) oder an einer Ebene oder ebenen Fläche, die du wählst („Objekt“). Liegt das Objekt schräg, beginnt jede Stelle des Profils auf ihm (dann nur mit „Abstand“ und ohne Konus). Schaltest du später wieder auf „Objekt“, ist die Auswahl leer.
+- **Richtung:** „Eine Seite“, „Zwei Seiten“ (je Seite eigene Länge und eigener Winkel) oder „Symmetrisch“ (gleich weit nach beiden Seiten). Mit „Umkehren“ drehst du die Richtung um. Ein negativer Abstand wirkt wie eine umgekehrte Richtung. „Symmetrisch“ geht nur mit dem Grenztyp „Abstand“.
+- **Grenztyp:** „Abstand“ (eine Länge), „Auf Objekt“ (bis zu einer Ebene, einer ebenen Fläche oder einem Eckpunkt, mit „Versatz“ zum Ziel) oder „Alle“ (durch alles hindurch). Liegt das Ziel hinter dem Start, dreht die Richtung von selbst um. Körper und gewölbte Flächen als Ziel gehen noch nicht; das Programm sagt es. Das Feld „Dehnen“ ist da, ändert bei ebenen Zielen aber nichts.
+- **Konus:** Ein „Konuswinkel“ macht den Körper nach oben breiter oder schmaler. Bei zwei Seiten hat jede Seite ihren eigenen Winkel. Der Winkel liegt zwischen −89° und 89°. Bei einer dünnen Wand neigt sich die ganze Wand; ihre Stärke gilt quer zur geneigten Wand. Bei offenen Kurven geht das mit einer einzelnen Linie.
+- **Operation:** „Verbinden“, „Ausschneiden“, „Schnittmenge“ oder „Neuer Körper“. Beim Öffnen schlägt das Programm eine Operation vor: Liegt das Profil auf der Fläche eines Körpers und zeigt nach außen oder trifft die Extrusion einen sichtbaren Körper, ist es „Verbinden“, sonst „Neuer Körper“. Bei „Verbinden“ ohne Körper entsteht ein neuer Körper; das Fenster sagt es dir. „Neue Komponente“ und Extrudieren zu einer Fläche gibt es noch nicht.
+- **Körperliste:** Unter der Operation steht die Liste der Körper, auf die sich die Extrusion bezieht. Bei „Automatisch auswählen“ nimmt die Extrusion alle Körper, die sie berührt; du kannst die Körper auch von Hand abhaken. Ein Körper, den die Extrusion mit einem anderen vereint, geht in diesem auf. Schneidet eine Extrusion einen Körper ganz weg, verschwindet er.
+- **Griffe in der Ansicht:** Bei „Abstand“ ziehst du die Länge an einem Pfeil in der Mitte der Profile; die Spitze zeigt in die Richtung, in die extrudiert wird; bei zwei Seiten hat jede Seite ihren Pfeil. Beim Ziehen steht der Wert am Mauszeiger. Ein Griff für den Konuswinkel gibt es nur für Seite 1. Zahlen kannst du auch tippen, auch als Formel mit Parametern.
+- **Vorschau:** Solange das Fenster offen ist, zeigt die Ansicht das Ergebnis. Körper, die davon verändert werden, sind in dieser Zeit ausgeblendet.
+- **Bearbeiten:** Ein Doppelklick auf die Extrusion im Baum öffnet dasselbe Fenster. Ändert sich dabei die Operation oder die Körperliste, nennt das Fenster, wie viele spätere Schritte davon betroffen sind. Ein späterer Schritt, der sich auf einen Körper der Extrusion bezieht, folgt ihm auch dann, wenn sich dessen Platz ändert. Wird eine Extrusion von „Verbinden“ wieder auf „Neuer Körper“ gestellt, beziehen sich spätere Schritte wieder auf den ursprünglichen Körper. Die Ansicht bleibt beim Erzeugen und Bearbeiten, wo sie ist. Jede Extrusion hat einen eigenen Namen, etwa „Extrusion: Skizze 1 (2)“. Dateien, die diese neuen Möglichkeiten nutzen, haben das Dateiformat 35; andere Dateien bleiben unverändert.
+
+Der frühere Befehl „Boolesche Operation“ heißt jetzt „Kombinieren“ (Vereinigen, Abziehen, Schneiden). Er arbeitet wie bisher, nur der Name ist neu.
 
 ## Skizzen
 
@@ -391,7 +412,7 @@ Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „Teilprojekt 9 �
 Körper lassen sich als STEP-Datei speichern. Andere CAD-Programme öffnen sie als echte Volumenkörper, nicht als Dreiecksnetz: Menü „Datei“ → „Exportieren …“ (Strg+Umschalt+E), Format „STEP – für andere CAD-Programme (exakt)“.
 
 - Rundungen, Bohrungen und Freiformflächen bleiben exakt. Deshalb gibt es bei STEP keine Auswahl der Qualität.
-- Mehrere Körper kommen in eine Datei, jeder als eigenes Teil mit seinem Namen aus dem Feature-Baum. Ein Körper mit Hohlraum bleibt ein Körper mit Hohlraum; getrennte Stücke eines Körpers bleiben ein Teil.
+- Mehrere Körper kommen in eine Datei, jeder als eigenes Teil mit seinem Namen aus dem Feature-Baum. Ein Körper mit Hohlraum bleibt ein Körper mit Hohlraum; getrennte Stücke eines Körpers bleiben ein Teil. Ein Körper, dessen Teile sich nur an einer Kante oder Ecke berühren, wird je Teil als eigener Volumenkörper geschrieben, damit andere Programme ihn lesen können.
 - Eingelesene Netz-Körper kann STEP nicht aufnehmen. Das Fenster nennt sie mit Namen; für sie STL, OBJ, 3MF oder glTF wählen.
 - Vor dem Schreiben prüft das Programm jeden Körper. Wer die Prüfung nicht besteht, wird ausgelassen und mit Grund genannt; die anderen werden geschrieben.
 - Das Fenster zeigt vorher, wie viele Körper und Flächen es werden. Das Schreiben läuft im Hintergrund mit Fortschrittsbalken und lässt sich abbrechen. Eine vorhandene Datei wird erst ersetzt, wenn alles geklappt hat.
@@ -420,7 +441,7 @@ Teile aus anderen CAD-Programmen lassen sich als echte Volumenkörper einlesen: 
 
 **Was gelesen wird**
 - STEP-Textdateien (`.step`, `.stp`) nach AP203, AP214 und AP242. Aus AP242 zählt nur die Form.
-- Körper und Körper mit Hohlräumen. Besteht ein Körper aus zwei getrennten Stücken, bleibt er ein Körper.
+- Körper und Körper mit Hohlräumen. Besteht ein Körper aus zwei getrennten Stücken, bleibt er ein Körper. Jeder Volumenkörper der Datei wird ein eigener Körper, auch wenn sich zwei an einer Kante oder Ecke berühren (wie Fusion).
 - Flächen: Ebenen, Zylinder, Kegel, Kugeln, Ringflächen (Torus), Freiformflächen (auch mit Gewichten, mit und ohne Knotenliste) sowie Dreh- und Strangflächen. Eine Dreh- oder Strangfläche wird, wo es genau geht, zu Ebene, Zylinder, Kegel, Kugel oder Torus, sonst zu einer Freiformfläche.
 - Kanten: Geraden, Kreise, Ellipsen und Freiformkurven.
 - Jeder gelesene Körper wird einmal mit dem eigenen STEP-Schreiber des Programms geschrieben und wieder gelesen; benutzt wird genau dieses Ergebnis. Körper, die der Schreiber nicht ausgeben kann (zum Beispiel Kegel, die über ihre Spitze hinausreichen), werden mit Grund ausgelassen.
@@ -836,6 +857,7 @@ Mehr dazu in `docs/superpowers/offene-punkte.md` (Abschnitt 10c).
 **Grenzen:**
 - Der Knopf „Zurück“ im Ergebnisfenster ist eine eigene Festlegung; ob Fusion ihn hat, ist nicht belegt (F3).
 - Bei Netzkörpern zeigt die Zeile nur „Netzüberschneidung“ ohne Volumen. Eine reine Berührung zweier Netzkörper zählt nicht als Überschneidung. Ob Fusion Netzkörper und ausgeblendete Körper prüft, ist nicht belegt (F4, F5).
+- Körper, die sich nur an einer Kante oder Ecke berühren, überschneiden sich nicht und haben keine Berührfläche; das Paar gilt als frei.
 - Berührungen an gekippten Rundungen gegeneinander werden nur mit einem Hinweis gemeldet. Beim Hinweis für Freiformflächen prüft das Programm ein Raster von 9 mal 9 Punkten; eine Freiformfläche, die nur in einem Bruchteil unter einem Achtel je Richtung an einer anderen Fläche anliegt, kann übersehen werden.
 - Der Ersatzweg über Differenz oder Vereinigung ist nur durch einen Einzeltest belegt; ein echtes Paar, das ihn braucht, ist nicht bekannt.
 - Paare aus einem exakten Körper und einem Netzkörper rechnen mit dem Anzeigenetz des exakten Körpers und sind deshalb leicht ungenau. Netzkörper werden mit ihrem vollen Netz geprüft, auch wenn die Anzeige gekürzt ist.
@@ -897,7 +919,7 @@ Offene Punkte stehen in `docs/superpowers/offene-punkte.md` (Abschnitte „Mater
 
 ## Feature-Baum
 
-Alles, was du baust, steht als Liste von Schritten im Dokument: Quader, Skizze, Extrusion, Drehung, Boolesche Operation, Verschiebung. Die Reihenfolge ist die Reihenfolge der Entstehung. Der Feature-Baum links zeigt eine Zeile je Körper (mit Auge und Farbquadrat), dazu die Ordner Skizzen, Zeichnungen und Ursprung; alle Schritte stehen in der Zeitleiste unten.
+Alles, was du baust, steht als Liste von Schritten im Dokument: Quader, Skizze, Extrusion, Drehung, Kombinieren, Verschiebung. Die Reihenfolge ist die Reihenfolge der Entstehung. Der Feature-Baum links zeigt eine Zeile je Körper (mit Auge und Farbquadrat), dazu die Ordner Skizzen, Zeichnungen und Ursprung; alle Schritte stehen in der Zeitleiste unten.
 
 **Was geht**
 - Zeitleiste: Jeder Schritt baut auf den früheren auf. Ein Schritt kann mit Rechtsklick umbenannt, bearbeitet oder gelöscht werden.
@@ -1113,9 +1135,9 @@ Das Programm hat ein neues, ruhigeres Aussehen bekommen: dunkelgraue Flächen, d
 
 **Fase:** Die Fase hat ein eigenes Symbol (eine gerade Schräge). Das Symbol für Verrunden ist unverändert.
 
-**Dialoge:** Alle Fenster, die sich öffnen (zum Beispiel Exportieren, Verrunden, Boolesche Operation, Umbenennen und die Rückfragen), sehen jetzt gleich aus und erscheinen in der Mitte des Fensters.
+**Dialoge:** Alle Fenster, die sich öffnen (zum Beispiel Exportieren, Verrunden, Kombinieren, Umbenennen und die Rückfragen), sehen jetzt gleich aus und erscheinen in der Mitte des Fensters.
 
-- Es gibt drei Breiten: schmal für Rückfragen und Umbenennen, mittel für Körper anlegen, Verrunden und Boolesche Operation, breit für Exportieren, Netz importieren, Neue Zeichnung und Maß bearbeiten.
+- Es gibt drei Breiten: schmal für Rückfragen und Umbenennen, mittel für Körper anlegen, Verrunden und Kombinieren, breit für Exportieren, Netz importieren, Neue Zeichnung und Maß bearbeiten.
 - Oben steht der Titel, rechts ein kleines Kreuz zum Schließen. Kein Kreuz haben die Fragen beim Speichern und Öffnen (zum Beispiel „Änderungen speichern?“, „Speichern unter“, „Dokument gesperrt“), die kleinen Fenster des Fensters „Projekte“ (zum Beispiel „Neuer Ordner“, „Umbenennen“) und im Bereich „Versionen“ („Kommentar ändern“, „Löschen“). Dort schließt du mit den Knöpfen.
 - Die meisten Dialoge lassen sich verschieben, zum Beispiel beim Verrunden, damit du Kanten neben dem Dialog anklicken kannst. Auch am Titel kannst du sie greifen. Die eben genannten Fenster ohne Kreuz bleiben fest in der Mitte. Die Rückfrage beim Löschen im Feature-Baum, in der Maßliste und in der Zeichnungsliste hat dagegen ein Kreuz und lässt sich verschieben.
 - Ein Dialog ist so hoch wie sein Inhalt. Erst wenn der Inhalt nicht ins Fenster passt, lässt er sich innen nach unten rollen; der Titel mit dem Kreuz bleibt dabei oben stehen. Auch bei 800 × 600 bleibt er ganz im Fenster.

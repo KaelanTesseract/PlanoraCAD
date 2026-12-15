@@ -10,13 +10,16 @@ pub struct MeshReport {
     pub vertices: usize,
     /// Kanten, die nur zu einem Dreieck gehören.
     pub open_edges: usize,
-    /// Kanten, die zu mehr als zwei Dreiecken gehören.
+    /// Kanten, die zu mehr als zwei Dreiecken gehören (auch Klemmkanten von Körpern, die sich
+    /// nur an einer Kante berühren).
     pub non_manifold_edges: usize,
     /// Kanten zweier Dreiecke, die in derselben Richtung laufen (unstimmige Orientierung).
     pub flipped_edges: usize,
     /// Dreiecke mit doppeltem Punkt oder Flächeninhalt genau null (gezählt, nicht gelöscht).
     pub degenerate_triangles: usize,
-    /// Jede Kante gehört zu genau zwei Dreiecken in entgegengesetzter Richtung.
+    /// Jede Kante gehört zu gleich vielen Dreiecken in jeder Richtung, mindestens einem: genau
+    /// zwei in entgegengesetzter Richtung, an einer Klemmkante (Körper, die sich nur an einer
+    /// Kante berühren) etwa vier, zwei je Richtung.
     pub closed: bool,
 }
 
@@ -46,7 +49,8 @@ impl MeshReport {
 /// Jede Kante eines Dreiecks mit drei verschiedenen Punkten kommt in eine von zwei Listen:
 /// „vorwärts“ (kleinere Nummer zuerst) oder „rückwärts“. Nach dem Sortieren zählt je Kante:
 /// eins → offen, zwei in Gegenrichtung → in Ordnung, zwei in gleicher Richtung → falsch herum,
-/// mehr → an mehr als zwei Dreiecken.
+/// mehr → an mehr als zwei Dreiecken. Eine solche Kante hält das Netz trotzdem geschlossen, wenn
+/// sie in beiden Richtungen gleich oft vorkommt (Klemmkante); sonst nicht.
 pub fn check_mesh(mesh: &ExchangeMesh) -> MeshReport {
     let tris = mesh.indices.as_chunks::<3>().0;
     let mut forward: Vec<u64> = Vec::new();
@@ -77,7 +81,7 @@ pub fn check_mesh(mesh: &ExchangeMesh) -> MeshReport {
     forward.sort_unstable();
     backward.sort_unstable();
     let edges = forward.len() + backward.len();
-    let (mut open, mut non_manifold, mut flipped) = (0, 0, 0);
+    let (mut open, mut non_manifold, mut flipped, mut unbalanced) = (0, 0, 0, 0);
     let (mut i, mut j) = (0, 0);
     loop {
         let key = match (forward.get(i), backward.get(j)) {
@@ -92,7 +96,12 @@ pub fn check_mesh(mesh: &ExchangeMesh) -> MeshReport {
             (1, _) => open += 1,
             (2, 1) => {}
             (2, _) => flipped += 1,
-            _ => non_manifold += 1,
+            (n, f) => {
+                non_manifold += 1;
+                if 2 * f != n {
+                    unbalanced += 1;
+                }
+            }
         }
     }
     MeshReport {
@@ -102,8 +111,28 @@ pub fn check_mesh(mesh: &ExchangeMesh) -> MeshReport {
         non_manifold_edges: non_manifold,
         flipped_edges: flipped,
         degenerate_triangles: degenerate,
-        closed: edges > 0 && open == 0 && non_manifold == 0 && flipped == 0,
+        closed: edges > 0
+            && open == 0
+            && unbalanced == 0
+            && flipped == 0
+            && (non_manifold == 0 || !has_twin_triangles(tris)),
     }
+}
+
+/// Gibt es zwei Dreiecke über denselben drei Punkten (doppelte Schale, Blatt mit gegensinniger
+/// Kopie)? Dann sind auch alle Kanten ausgeglichen, das Netz ist aber nicht geschlossen.
+fn has_twin_triangles(tris: &[[u32; 3]]) -> bool {
+    let mut keys: Vec<[u32; 3]> = tris
+        .iter()
+        .map(|t| {
+            let mut k = *t;
+            k.sort_unstable();
+            k
+        })
+        .filter(|k| k[0] != k[1] && k[1] != k[2])
+        .collect();
+    keys.sort_unstable();
+    keys.windows(2).any(|w| w[0] == w[1])
 }
 
 fn edge_key(p: u32, q: u32) -> u64 {

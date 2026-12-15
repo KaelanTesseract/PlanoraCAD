@@ -1,6 +1,7 @@
 //! Berechnung eines einzelnen Features aus seinen Parametern und den sichtbaren Körpern.
 
 use crate::error::FeatureError;
+use crate::extrude_options::BodyOp;
 use crate::model::{
     BlendArt, BodyRef, CopySource, Document, EdgeCopy, FeatureId, FeatureKind, MAX_MESH_SCALE,
     MIN_MESH_SCALE, ProfileSel, ROTATION_NORM_TOL, SketchFeature, SketchPlane,
@@ -59,6 +60,14 @@ pub(crate) struct Computed {
     pub(crate) canvas: Option<planora_math::Frame>,
     /// Nachgeführter Hinweispunkt der Trägerfläche einer Leinwand.
     pub(crate) canvas_face: Option<FaceRef>,
+    /// Beteiligte Körper einer Extrusion mit Operation (siehe `FeatureResult::participants`).
+    pub(crate) participants: Vec<BodyRef>,
+    /// Beim Verbinden aufgegangene Beteiligte (siehe `FeatureResult::absorbed`).
+    pub(crate) absorbed: Vec<BodyRef>,
+    /// Platz der Vereinigung (siehe `FeatureResult::joined`).
+    pub(crate) joined: Option<usize>,
+    /// Kennungen der abgetrennten Stücke (siehe `FeatureResult::piece_keys`).
+    pub(crate) piece_keys: Vec<planora_drawing::parts::BodyKey>,
 }
 
 impl Computed {
@@ -135,12 +144,32 @@ pub(crate) fn check_parameters(kind: &FeatureKind) -> Result<(), FeatureError> {
                 return out(tr!("feature-what-sphere"));
             }
         }
-        FeatureKind::Extrude { height, taper, .. } => {
+        FeatureKind::Extrude {
+            height,
+            taper,
+            options,
+            ..
+        } => {
             if !in_range(*height) {
                 return out(tr!("feature-what-extrude-height"));
             }
             if !in_range(*taper) {
                 return out(tr!("feature-what-extrude-taper"));
+            }
+            if let Some(o) = options {
+                if let crate::extrude_options::ExtrudeDirection2::TwoSides(s2) = &o.direction {
+                    if !in_range(s2.distance) {
+                        return out(tr!("feature-what-extrude-height"));
+                    }
+                    if !in_range(s2.taper) {
+                        return out(tr!("feature-what-extrude-taper"));
+                    }
+                }
+                if let crate::extrude_options::ExtrudeStart::Offset(d) = &o.start
+                    && !in_range(*d)
+                {
+                    return out(tr!("feature-what-extrude-height"));
+                }
             }
         }
         FeatureKind::Move { delta, .. } => {
@@ -377,19 +406,63 @@ fn compute_unchecked(
             profiles,
             height,
             taper,
+            options,
         } => {
+            // Ohne Optionen mit positiver Höhe der alte Weg (bitgleich); mit Optionen, mit
+            // Flächen bzw. Kurven als Profil (`sketch` ist dann ggf. ein Körper-Feature) oder mit
+            // negativer Höhe (umgekehrte Richtung, Spec §4.4) baut `extrude_build` die
+            // Werkzeugkörper (Start, Richtung, Abstand und Konus je Seite, Dünn).
+            if options.is_some()
+                || *height < 0.0
+                || matches!(profiles, ProfileSel::Faces(_) | ProfileSel::Curves(_))
+            {
+                let tools = crate::extrude_build::tools(doc, kernel, id, &feature.kind, visible)?;
+                // Neuer Körper: die Werkzeuge selbst; sonst mit den beteiligten Körpern
+                // verrechnet (Spec §6).
+                let Some(o) = options.as_deref().filter(|o| o.op != BodyOp::NewBody) else {
+                    return Ok(Computed::bodies(tools));
+                };
+                let combined = crate::combine::combine(
+                    doc,
+                    kernel,
+                    id,
+                    o.op,
+                    tools,
+                    &o.participants,
+                    visible,
+                )?;
+                return Ok(Computed {
+                    bodies: combined.bodies,
+                    warning: combined.warning,
+                    participants: combined.participants,
+                    absorbed: combined.absorbed,
+                    joined: combined.joined,
+                    piece_keys: combined.piece_keys,
+                    ..Computed::default()
+                });
+            }
             let sk = input_sketch(doc, *sketch)?;
             let mut bodies = Vec::new();
-            for p in selected_profiles(sk, profiles)? {
+            let selected = selected_profiles(sk, profiles)?;
+            for p in &selected {
                 // Winkel 0 geht den alten Weg (bitgleich, auch für Kernel ohne Verjüngung).
                 let solid = if *taper == 0.0 {
-                    extrude_profile(kernel, sk, &p, *height)
+                    extrude_profile(kernel, sk, p, *height)
                 } else {
-                    extrude_profile_tapered(kernel, sk, &p, *height, *taper)
+                    extrude_profile_tapered(kernel, sk, p, *height, *taper)
                 }
                 .map_err(sketch_error)?;
                 bodies.push(checked(doc, solid, id.0)?);
             }
+            // Auch ohne Optionen (so legt die App eine Extrusion nur mit Vorgaben an) werden
+            // sich berührende Profile wie in Fusion ein Körper (Handtest 3 K4).
+            let bodies = crate::extrude_build::merge_profile_tools(
+                doc,
+                kernel,
+                bodies,
+                &selected,
+                *taper == 0.0,
+            );
             Ok(Computed::bodies(bodies))
         }
         FeatureKind::Revolve {
@@ -411,6 +484,7 @@ fn compute_unchecked(
             if target == tool {
                 return Err(FeatureError::InvalidInput(tr!("feature-target-tool")));
             }
+            // Ein Körper, auch wenn sich Stücke nur an Kanten berühren (Fusion).
             let mut result = kernel
                 .boolean(a, b, *op)
                 .map_err(|e| boolean_error(a, b, &e))?;
@@ -634,7 +708,7 @@ fn compute_canvas(
 /// trennen). Alle übrigen Fehler (etwa Ebene gegen Kegel, leeres oder ungültiges Ergebnis)
 /// behalten ihren Text, ebenso alles bei rein analytischen Körpern. Der Vorschlag folgt der Form
 /// der übrigen Meldungen („…; bitte …“) und entfällt, wenn die Ursache schon einen enthält.
-fn boolean_error(a: &Solid, b: &Solid, e: &BooleanError) -> FeatureError {
+pub(crate) fn boolean_error(a: &Solid, b: &Solid, e: &BooleanError) -> FeatureError {
     let freeform_body = is_freeform(a) || is_freeform(b);
     let hinted = e.is_freeform_limit()
         || matches!(
@@ -720,7 +794,7 @@ fn finish(doc: &Document, solid: Solid, id: u64) -> Result<Computed, FeatureErro
 }
 
 /// Wie [`finish`], liefert den einzelnen Körper.
-fn checked(doc: &Document, mut solid: Solid, id: u64) -> Result<Solid, FeatureError> {
+pub(crate) fn checked(doc: &Document, mut solid: Solid, id: u64) -> Result<Solid, FeatureError> {
     doc.kernel
         .validate(&solid)
         .map_err(|e| FeatureError::Kernel(e.to_string()))?;
@@ -733,7 +807,10 @@ fn sketch_error(e: planora_sketch::SketchError) -> FeatureError {
 }
 
 /// Berechnete Skizze des Eingangsfeatures einer Extrusion oder Rotation.
-fn input_sketch(doc: &Document, id: crate::model::FeatureId) -> Result<&Sketch, FeatureError> {
+pub(crate) fn input_sketch(
+    doc: &Document,
+    id: crate::model::FeatureId,
+) -> Result<&Sketch, FeatureError> {
     doc.sketch_of(id).ok_or_else(|| {
         let name = doc.feature(id).map_or_else(String::new, |f| f.name.clone());
         FeatureError::InvalidInput(tr!("feature-not-sketch", name = name.to_string()))
@@ -747,7 +824,7 @@ fn input_sketch(doc: &Document, id: crate::model::FeatureId) -> Result<&Sketch, 
 /// das nicht, gilt das alte Profil selbst (derselbe Körper wie früher). Gibt es auch das nicht,
 /// nennt die Meldung die Gründe der abgelehnten Kurvenzüge (etwa eine zu kleine Ellipse), damit
 /// die Ursache sichtbar bleibt. Ist ein Verweis verloren, meldet das `feature-profile-lost`.
-fn selected_profiles(
+pub(crate) fn selected_profiles(
     sk: &Sketch,
     sel: &ProfileSel,
 ) -> Result<Vec<planora_kernel::Profile>, FeatureError> {
@@ -770,6 +847,11 @@ fn selected_profiles(
             }
             Err(no_profile(&extracted, *n))
         }
+        // Die Extrusion rechnet Flächen und Kurven in `extrude_build`; hierher kommt damit nur
+        // noch die Drehung, die beides erst mit TP 5b kann.
+        ProfileSel::Faces(_) | ProfileSel::Curves(_) => Err(FeatureError::InvalidInput(tr!(
+            "revolve-profile-kind-not-ready"
+        ))),
     }
 }
 
@@ -794,7 +876,7 @@ fn no_profile(extracted: &ExtractedProfiles, n: usize) -> FeatureError {
 }
 
 /// Der Körper `r`, sofern er vor dem Feature sichtbar ist.
-fn visible_body<'a>(
+pub(crate) fn visible_body<'a>(
     doc: &'a Document,
     visible: &[BodyRef],
     r: BodyRef,
@@ -811,7 +893,7 @@ fn visible_body<'a>(
 }
 
 /// Volumen über die Tessellierung bei der Sehnentoleranz des Dokuments.
-fn volume(doc: &Document, s: &Solid) -> Result<f64, FeatureError> {
+pub(crate) fn volume(doc: &Document, s: &Solid) -> Result<f64, FeatureError> {
     let options = TessellationOptions {
         chord_tolerance: doc.chord_tolerance,
     };
@@ -819,7 +901,7 @@ fn volume(doc: &Document, s: &Solid) -> Result<f64, FeatureError> {
     Ok(mass_properties(&mesh).volume)
 }
 
-fn check_volume(
+pub(crate) fn check_volume(
     doc: &Document,
     op: BoolOp,
     a: &Solid,

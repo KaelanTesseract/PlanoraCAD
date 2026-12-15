@@ -44,6 +44,20 @@ mod drawings;
 mod expr;
 #[path = "expr_units.rs"]
 mod expr_units;
+#[path = "extrude_directions.rs"]
+mod extrude_directions;
+#[path = "extrude_extent.rs"]
+mod extrude_extent;
+#[path = "extrude_hand_samples.rs"]
+mod extrude_hand_samples;
+#[path = "extrude_handtest.rs"]
+mod extrude_handtest;
+#[path = "extrude_model.rs"]
+mod extrude_model;
+#[path = "extrude_ops.rs"]
+mod extrude_ops;
+#[path = "extrude_profiles.rs"]
+mod extrude_profiles;
 #[path = "extrude_taper.rs"]
 mod extrude_taper;
 #[path = "feature_speaks_english.rs"]

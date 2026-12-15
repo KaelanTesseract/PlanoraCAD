@@ -100,6 +100,8 @@ mod format_32;
 mod format_33;
 #[path = "format_34.rs"]
 mod format_34;
+#[path = "format_35.rs"]
+mod format_35;
 #[path = "format_voll.rs"]
 mod format_voll;
 #[path = "fsutil.rs"]

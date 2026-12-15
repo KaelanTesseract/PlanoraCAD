@@ -315,11 +315,12 @@ fn create_dialogs_speak_english() {
             "Extrudieren",
             &seen,
             &[
-                "Extrude sketch",
+                "Extrude",
                 "Sketch",
                 "Profile",
                 "Profile 1: 50.00 mm²",
-                "Height",
+                "Distance",
+                "Taper Angle",
             ],
         );
         let mut revolve = CreateDialog::revolve_sketch(&s, sk);
@@ -794,7 +795,7 @@ fn boolean_dialog_speaks_english() {
             "Boolesch",
             &seen,
             &[
-                "Boolean operation",
+                "Combine",
                 "Body A",
                 "Body B",
                 "Union",

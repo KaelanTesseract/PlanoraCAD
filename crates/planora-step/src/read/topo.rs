@@ -194,8 +194,10 @@ impl RawBody {
         pts
     }
 
-    /// Der Körper des Kernels (Ids = Indizes der Rohform).
-    fn to_solid(&self) -> Solid {
+    /// Der Körper des Kernels (Ids = Indizes der Rohform). Ein `VERTEX_LOOP` auf einer Ebene,
+    /// dessen Punkt (bis `tol`) eine Ecke des Körpers ist, wird eine Eckenschleife
+    /// ([`Solid::is_vertex_loop`]: eine Ecke eines anderen Bereichs berührt das Innere der Fläche).
+    fn to_solid(&self, tol: f64) -> Solid {
         let mut solid = Solid::new();
         for p in &self.vertices {
             solid.add_vertex(*p);
@@ -219,6 +221,27 @@ impl RawBody {
                 .collect(),
         };
         for f in &self.faces {
+            let mut inner: Vec<Loop> = f.loops.iter().skip(1).map(|l| kernel_loop(l)).collect();
+            if let Surface::Plane { frame } = &f.surface {
+                for &m in &f.pole_marks {
+                    let Some(v) = self.vertices.iter().position(|p| p.distance(m) <= tol) else {
+                        continue;
+                    };
+                    let p = self.vertices[v];
+                    let line = Curve::Line {
+                        origin: p,
+                        dir: frame.x,
+                    };
+                    let v = Id::from_index(v);
+                    let edge = solid.add_edge(line, 0.0, 0.0, v, v);
+                    inner.push(Loop {
+                        half_edges: vec![HalfEdge {
+                            edge,
+                            forward: true,
+                        }],
+                    });
+                }
+            }
             solid.add_face(Face {
                 surface: f.surface.clone(),
                 same_sense: f.same_sense,
@@ -226,7 +249,7 @@ impl RawBody {
                     .loops
                     .first()
                     .map_or(Loop { half_edges: vec![] }, |l| kernel_loop(l)),
-                inner: f.loops.iter().skip(1).map(|l| kernel_loop(l)).collect(),
+                inner,
                 patch: f.patch,
                 tag: Some(f.tag.clone()),
             });
@@ -1103,6 +1126,7 @@ fn invalid(solid: &Solid, e: &ValidationError) -> Skip {
         }
         V::EdgeUseCount(k, n) => tr!("step-r-edge-n-faces", place = edge_place(solid, k), n = n),
         V::EdgeOrientation(k) => tr!("step-r-edge-same-direction", place = edge_place(solid, k)),
+        V::EdgeWedges(k) => tr!("step-r-edge-wedges", place = edge_place(solid, k)),
         V::OpenLoop(f) => tr!("step-r-rim-open", face = face_name(solid, f)),
         V::EmptyLoop(f) => tr!("step-r-rim-empty", face = face_name(solid, f)),
         V::MissingPatch(f) => tr!("step-r-face-no-range", face = face_name(solid, f)),
@@ -1137,15 +1161,22 @@ fn winds(poly: &[DVec2], axis: usize, period: f64) -> bool {
 // Die negierten Vergleiche lehnen absichtlich auch NaN ab.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 fn check_face_loops(solid: &Solid) -> Result<(), Skip> {
+    // Schlitzschleifen (Fläche 0, TP 5a) umlaufen nichts und bleiben bei der Prüfung außen vor.
     let polys: Vec<(Id<Face>, Vec<Vec<DVec2>>)> = solid
         .faces
         .iter()
-        .map(|(id, _)| {
+        .map(|(id, f)| {
             let g = face_geom(solid, id);
+            let slit = std::iter::once(&f.outer)
+                .chain(f.inner.iter().filter(|l| !solid.is_vertex_loop(l)))
+                .map(Loop::is_slit);
             let polys = g
                 .loops
                 .iter()
-                .map(|lp| points_to_uv(&g.surface, g.same_sense, &loop_points(lp)))
+                .zip(slit)
+                .enumerate()
+                .filter(|(k, (_, slit))| *k == 0 || !slit)
+                .map(|(_, (lp, _))| points_to_uv(&g.surface, g.same_sense, &loop_points(lp)))
                 .collect();
             (id, polys)
         })
@@ -2148,7 +2179,7 @@ pub fn build_solid(
     weld::check_open_edges(&raw, tol)?;
     let owners: Vec<Option<usize>> = raw.shells.iter().map(|s| s.owner).collect();
     let guessed: Vec<bool> = raw.faces.iter().map(|f| f.side_guessed).collect();
-    let mut solid = raw.to_solid();
+    let mut solid = raw.to_solid(tol);
     stop()?;
     // Erst prüfen, dann vernetzen: Das Netz für das Volumen setzt gültige Topologie voraus. Die
     // Prüfung am Ende (nach dem Umdrehen) verlangt der Ablauf des Plans; sie ist billig.

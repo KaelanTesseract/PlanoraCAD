@@ -16,7 +16,7 @@ pub use error::BlendError;
 
 use crate::boolean::{Containment, face_geom, pipeline_tol, point_in_face};
 use crate::ids::Id;
-use crate::topology::{Edge, Face, Solid};
+use crate::topology::{Edge, Face, Solid, Vertex};
 use crate::validate::validate_with;
 use analytic::{EdgeGeom, SectionKind, VolumeModel, analytic_geom};
 use build::{EndCut, EndPlan, assemble, cavity, end_cuts, has_cavity};
@@ -306,6 +306,33 @@ fn section_kind(kind: &BlendKind) -> Option<SectionKind> {
     })
 }
 
+/// Endet eine Kante der Anfrage an einer Stelle, an der sich Körper nur berühren (Ende einer
+/// Klemmkante oder Klemmecke), ist das ein benannter Fehler: Dort treffen mehr Flächen zusammen,
+/// als ein Eckstück verbinden kann. Fusion (gemessen) rundet und fast dort ebenfalls nicht.
+fn check_touch_ends(solid: &Solid, chained: &[ChainedEdge]) -> Result<(), BlendError> {
+    let mut touch: std::collections::HashSet<Id<Vertex>> =
+        crate::topology::nonmanifold_vertices(solid)
+            .into_iter()
+            .collect();
+    for e in crate::topology::nonmanifold_edges(solid) {
+        let e = &solid.edges[e];
+        touch.extend([e.start, e.end]);
+    }
+    if touch.is_empty() {
+        return Ok(());
+    }
+    let ends_there = chained.iter().any(|ce| {
+        let e = &solid.edges[ce.edge.edge];
+        touch.contains(&e.start) || touch.contains(&e.end)
+    });
+    if ends_there {
+        return Err(BlendError::NotBlendable(tr!(
+            "kernel-blend-edge-ends-at-touch"
+        )));
+    }
+    Ok(())
+}
+
 /// Analytische Geometrie einer Kante (Einheitstest `build::tests::chain_plan`); Kanten ohne
 /// analytische Klasse rechnet [`chained_geom`] über die Bahn.
 #[cfg(test)]
@@ -513,6 +540,7 @@ pub fn blend_limited(
             Ok(g)
         })
         .collect::<Result<Vec<_>, BlendError>>()?;
+    check_touch_ends(solid, &chained)?;
     let plan = end_cuts(solid, &geoms, tol)?;
     march::check_budget()?;
     check_contacts(solid, &geoms, &plan, tol)?;

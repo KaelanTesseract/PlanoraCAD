@@ -8,7 +8,7 @@ use crate::formulas::{
     same_values,
 };
 use crate::model::{
-    CopySource, CopyTarget, Document, FeatureId, FeatureKind, FeatureStatus, ProfileSel,
+    BodyRef, CopySource, CopyTarget, Document, FeatureId, FeatureKind, FeatureStatus, ProfileSel,
     SketchFeature, SketchPlane,
 };
 use crate::recompute::RecomputeReport;
@@ -50,7 +50,7 @@ impl Document {
             .filter(|(k, _)| keys.contains(k) && same_fields(&old.kind, &kind, **k))
             .map(|(k, t)| (*k, t.clone()))
             .collect();
-        self.commit_update(idx, kind, formulas)
+        self.commit_update(idx, kind, formulas, &[])
     }
 
     /// Wendet `f` auf eine Kopie der Art an und prüft Variante und Verweise.
@@ -73,11 +73,17 @@ impl Document {
     /// Prüft die Formeln des Kandidaten streng (P3) und übernimmt erst dann Art und Formeln:
     /// neue Version, eine Änderung, Neuberechnung. Bei Skizzen entfallen vorher die Formeln an
     /// Abhängigkeiten, die keine haben können.
+    ///
+    /// `repicked`: Körperbezüge, die der Nutzer in diesem Bearbeiten ausdrücklich gewählt hat
+    /// (auch denselben Platz wie vorher). Ihre gemerkte Kennung (Spec §6.1) entfällt, der Bezug
+    /// meint ab jetzt den Körper, der heute dort liegt, und wird nach der Rechnung neu gemerkt.
+    /// Alle übrigen Einträge bleiben (nie pauschal verwerfen, sonst still ein anderer Körper).
     pub(crate) fn commit_update(
         &mut self,
         idx: usize,
         mut kind: FeatureKind,
         formulas: Formulas,
+        repicked: &[BodyRef],
     ) -> Result<RecomputeReport, FeatureError> {
         prune_sketch(&mut kind);
         let f = &self.features[idx];
@@ -89,8 +95,20 @@ impl Document {
             &self.param_scope(),
             &self.broken_set(None),
         )?;
+        // Extrusion mit geänderter Operation oder geänderten Beteiligten: spätere Bezüge ohne
+        // gemerkte Kennung bekommen vorher die bisherige (Spec §6.1, nie still ein anderer Körper).
+        if slots_may_move(&self.features[idx].kind, &kind) {
+            self.pin_body_keys_before_edit(idx);
+        }
+        // Profilwechsel: spätere Flächenbezüge, deren Fläche aus einem anderen Profil käme,
+        // gelten als verloren (Handtest F3, nie still eine andere Fläche).
+        self.drop_face_refs_of_changed_profiles(idx, &kind);
         let version = self.bump();
+        let refs = crate::timeline::body_refs(&kind);
         let feature = &mut self.features[idx];
+        feature
+            .body_keys
+            .retain(|(r, _)| !(repicked.contains(r) && refs.contains(r)));
         feature.kind = kind;
         feature.formulas = formulas;
         feature.version = version;
@@ -139,7 +157,7 @@ impl Document {
         self.check_references(&kind, idx)?;
         // Die Formeln der Skizzenmaße stehen in der Art; Feldformeln bleiben wie sie sind.
         let formulas = self.features[idx].formulas.clone();
-        self.commit_update(idx, kind, formulas).map(|_| ())
+        self.commit_update(idx, kind, formulas, &[]).map(|_| ())
     }
 
     /// Setzt alle Texte aller Skizzen mit `shaper` neu (Spec G4): nach dem Laden, sobald die
@@ -462,6 +480,18 @@ impl Document {
         self.delete_with_dependents(id).map(|_| ())
     }
 
+    /// Nimmt das gerade angelegte Feature `id` wieder heraus, das sich nicht rechnen ließ
+    /// (samt Abhängigen). War es das zuletzt vergebene, wird auch seine Kennung wieder frei:
+    /// Das Dokument gleicht dann dem Stand vor dem Anlegen, und der Fehlschlag ergibt keinen
+    /// Rückgängig-Schritt (Handtest 3 K8).
+    pub fn discard_added(&mut self, id: FeatureId) -> Result<Vec<FeatureId>, FeatureError> {
+        let removed = self.delete_with_dependents(id)?;
+        if removed == [id] && id.0 + 1 == self.next_id {
+            self.next_id = id.0;
+        }
+        Ok(removed)
+    }
+
     /// Löscht ein Feature samt allen abhängigen Features, passt den Rückrollmarker an und
     /// berechnet neu. Liefert die entfernten Ids in
     /// Zeitleistenreihenfolge.
@@ -522,6 +552,15 @@ impl Document {
             && !self.images.contains_key(&c.image)
         {
             return Err(crate::canvas::image_missing(c.image));
+        }
+        // Wie Fusion (`setSymmetricExtent`): Symmetrisch gibt es nur mit Abstand (Handtest D2).
+        if let FeatureKind::Extrude {
+            options: Some(o), ..
+        } = kind
+            && matches!(o.direction, crate::ExtrudeDirection2::Symmetric { .. })
+            && o.extent != crate::Extent::Distance
+        {
+            return Err(crate::extrude_build::symmetric_needs_distance());
         }
         Ok(())
     }
@@ -793,6 +832,19 @@ impl OldTexts {
         let (t, curves) = self.0.iter().find(|(_, c)| c.contains(&first))?;
         edges.all(|c| curves.contains(&c)).then_some(*t)
     }
+}
+
+/// Kann die Änderung von `old` auf `new` die Plätze einer Extrusion neu verteilen (Operation
+/// oder Beteiligte anders, mindestens eine Seite mit Operation)?
+fn slots_may_move(old: &FeatureKind, new: &FeatureKind) -> bool {
+    let parts = |k: &FeatureKind| match k {
+        FeatureKind::Extrude {
+            options: Some(o), ..
+        } if k.combines_bodies() => Some((o.op, o.participants.clone())),
+        _ => None,
+    };
+    let (a, b) = (parts(old), parts(new));
+    (a.is_some() || b.is_some()) && a != b
 }
 
 #[cfg(test)]

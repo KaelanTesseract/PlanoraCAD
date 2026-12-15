@@ -2,6 +2,13 @@
 
 Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht oben.
 
+## 0.0.2-dev.8
+
+### Neu
+
+- Extrudieren wie in Fusion (Taste E): Das Fenster kennt jetzt Start (Profilebene, Versatz, Objekt), Richtung (eine Seite, zwei Seiten, symmetrisch) und Grenztyp (Abstand, Auf Objekt, Alle) mit eigenem Konuswinkel je Seite. Neben Skizzenprofilen lassen sich ebene Flächen und, bei der dünnen Extrusion, offene Kurven extrudieren; die Wand legst du auf Seite 1, Seite 2 oder in die Mitte. Als Operation gibt es Verbinden, Ausschneiden, Schnittmenge und Neuer Körper mit einer Liste der betroffenen Körper; das Programm schlägt beim Öffnen eine Operation vor. Die Länge ziehst du an einem Pfeil in der Ansicht, die Vorschau zeigt das Ergebnis. Beim Bearbeiten folgen spätere Schritte dem Körper der Extrusion. Noch nicht möglich: Körper und gewölbte Flächen als Ziel, „Neue Komponente“ und Extrudieren zu einer Fläche. Dateien, die diese Möglichkeiten nutzen, haben das Dateiformat 35; ältere Programmversionen können sie nicht öffnen.
+- Der Befehl „Boolesche Operation“ heißt jetzt „Kombinieren“ (englisch „Combine“), wie in Fusion.
+
 ## 0.0.2-dev.7
 
 ### Neu

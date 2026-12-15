@@ -1,0 +1,384 @@
+//! Vorschau der Extrusion im Fenster „Extrudieren“ (TP 5a, Task 9, Spec §7): Ein Hintergrundauftrag
+//! ([`crate::jobs::Job`]) rechnet die Eingaben ([`ExtrudeSpec`]) auf einer Kopie des Dokuments und
+//! liefert das Werkzeug als Netze; die Ansicht zeigt sie halbdurchsichtig über dem Modell
+//! ([`ExtrudePreview::overlay`], wie die Interferenz): Verbinden und Neuer Körper in
+//! Körperfarbe, Ausschneiden rot; dazu bei Verbinden, Ausschneiden und Schnittmenge das
+//! verrechnete Ergebnis (die Körper nach der Operation), während die beteiligten Körper
+//! ausgeblendet sind ([`ExtrudePreview::hides`]). Höchstens ein Auftrag läuft zugleich: Neue
+//! Eingaben brechen ihn ab und überschreiben nur den nächsten Wunsch, der startet, sobald der
+//! alte beendet ist (beim Ziehen erst nach einer kurzen Ruhe). Lässt sich die Extrusion nicht
+//! rechnen, steht dieselbe Meldung wie beim Übernehmen im Fenster ([`ExtrudePreview::error`]).
+
+use crate::jobs::{Job, Poll};
+use crate::state::{AppState, CHORD_TOLERANCE, ExtrudeSpec, extrude_on_copy};
+use planora_exchange::Progress;
+use planora_feature::{BodyOp, BodyRef, Document, FeatureId, Participants};
+use planora_math::DVec3;
+use planora_mesh::{Mesh, TessellationOptions, tessellate};
+use planora_render::{OverlayDraw, Palette, overlay_edges, overlay_triangles};
+use std::time::{Duration, Instant};
+
+/// Deckkraft der Flächen des Werkzeugs.
+const FACE_ALPHA: f32 = 0.45;
+/// Deckkraft der Flächen des Ergebnisses.
+const RESULT_ALPHA: f32 = 0.35;
+/// Rot des Werkzeugs beim Ausschneiden.
+const CUT_RGB: [f32; 3] = [0.90, 0.22, 0.20];
+/// Ruhe nach der letzten Eingabe, ehe beim Ziehen ein Auftrag startet.
+pub const QUIET: Duration = Duration::from_millis(120);
+
+/// Was ein Auftrag liefert: Netze des Werkzeugs und des Ergebnisses, dazu die Körper, die
+/// solange nicht gezeichnet werden.
+#[derive(Clone, Debug, Default)]
+pub struct Shown {
+    pub tool: Vec<Mesh>,
+    /// Die Körper nach der Operation (leer bei „Neuer Körper“: dort ist das Werkzeug das Ergebnis).
+    pub result: Vec<Mesh>,
+    /// Beteiligte Körper bzw. beim Bearbeiten das alte Ergebnis der Extrusion.
+    pub hidden: Vec<BodyRef>,
+}
+
+/// Ergebnis eines Auftrags oder die Meldung des Scheiterns.
+pub type Outcome = Result<Shown, String>;
+
+/// Woran sich ein Wunsch erkennen lässt: gleiche Eingaben am gleichen Modellstand brauchen
+/// keinen neuen Auftrag.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PreviewKey {
+    pub spec: ExtrudeSpec,
+    pub editing: Option<FeatureId>,
+    /// Stand des Modells ([`Document::model_edit_count`]).
+    pub model: u64,
+}
+
+/// Der nächste Wunsch, noch nicht gestartet.
+struct Wish {
+    key: PreviewKey,
+    at: Instant,
+}
+
+/// Die Vorschau samt laufendem Auftrag.
+#[derive(Default)]
+pub struct ExtrudePreview {
+    /// Der neueste Wunsch (laufend, wartend oder fertig).
+    key: Option<PreviewKey>,
+    wanted: Option<Wish>,
+    run: Option<Job<Outcome>>,
+    /// Ein abgebrochener Auftrag, dessen Thread noch ausläuft: bis dahin startet kein neuer.
+    retiring: Option<Job<Outcome>>,
+    shown: Shown,
+    /// Operation der gezeigten Netze (Farbe).
+    op: Option<BodyOp>,
+    /// Operation des laufenden Auftrags (gilt für die Netze erst mit seinem Ergebnis).
+    run_op: Option<BodyOp>,
+    error: Option<String>,
+    started: usize,
+}
+
+impl ExtrudePreview {
+    pub fn new() -> ExtrudePreview {
+        ExtrudePreview::default()
+    }
+
+    /// Verlangt die Vorschau für `spec` (beim Bearbeiten von `editing`). Gleiche Eingaben am
+    /// gleichen Modellstand tun nichts; neue brechen den laufenden Auftrag ab und werden der
+    /// nächste Wunsch ([`ExtrudePreview::tick`] startet ihn). `true` bei einem neuen Wunsch.
+    pub fn request(
+        &mut self,
+        state: &AppState,
+        spec: ExtrudeSpec,
+        editing: Option<FeatureId>,
+    ) -> bool {
+        let key = PreviewKey {
+            spec,
+            editing,
+            model: state.document.model_edit_count(),
+        };
+        if self.key.as_ref() == Some(&key) {
+            return false;
+        }
+        self.retire_run();
+        self.key = Some(key.clone());
+        self.wanted = Some(Wish {
+            key,
+            at: Instant::now(),
+        });
+        // Die alte Meldung gehört zu alten Eingaben.
+        self.error = None;
+        true
+    }
+
+    /// Bricht den laufenden Auftrag ab; sein Thread läuft aus, bevor ein neuer startet.
+    fn retire_run(&mut self) {
+        if let Some(job) = self.run.take() {
+            job.cancel();
+            // Ein noch auslaufender älterer Auftrag fällt hier weg (auch er ist abgebrochen).
+            self.retiring = Some(job);
+        }
+    }
+
+    /// Wie [`ExtrudePreview::request`], aber mit eigener Rechnung `work`, die sofort läuft (für
+    /// Tests des Abbrechens). Der bisherige Auftrag wird abgebrochen.
+    pub fn request_with(
+        &mut self,
+        key: PreviewKey,
+        op: BodyOp,
+        work: impl FnOnce(&Progress) -> Outcome + Send + 'static,
+    ) {
+        self.retire_run();
+        self.wanted = None;
+        self.key = Some(key);
+        self.run_op = Some(op);
+        self.started += 1;
+        self.run = Some(Job::spawn(work));
+    }
+
+    /// Keine Vorschau (die Eingaben ergeben keine Extrusion): Auftrag, Wunsch, Netze und
+    /// Meldung fallen weg.
+    pub fn clear(&mut self) {
+        self.retire_run();
+        self.wanted = None;
+        self.key = None;
+        self.shown = Shown::default();
+        self.run_op = None;
+        self.op = None;
+        self.error = None;
+    }
+
+    /// Einmal je Bild: holt ein fertiges Ergebnis ab und startet den nächsten Wunsch, wenn
+    /// kein Auftrag mehr läuft (beim Ziehen erst nach [`QUIET`] ohne neue Eingabe). `true`, wenn
+    /// sich die Anzeige geändert hat.
+    pub fn tick(&mut self, state: &AppState, dragging: bool) -> bool {
+        if let Some(j) = &self.retiring
+            && !matches!(j.poll(), Poll::Pending)
+        {
+            self.retiring = None;
+        }
+        let mut changed = false;
+        if let Some(job) = &self.run {
+            match job.poll() {
+                Poll::Pending => {}
+                Poll::Lost => self.run = None,
+                Poll::Ready(result) => {
+                    self.run = None;
+                    changed = true;
+                    match result {
+                        Ok(shown) => {
+                            self.shown = shown;
+                            self.op = self.run_op;
+                            self.error = None;
+                        }
+                        Err(e) => {
+                            self.shown = Shown::default();
+                            self.error = Some(e);
+                        }
+                    }
+                }
+            }
+        }
+        if self.run.is_none()
+            && self.retiring.is_none()
+            && self
+                .wanted
+                .as_ref()
+                .is_some_and(|w| !dragging || w.at.elapsed() >= QUIET)
+            && let Some(w) = self.wanted.take()
+        {
+            let doc = state.document.clone();
+            let tol = state.kernel.tolerance.linear;
+            let (spec, editing) = (w.key.spec.clone(), w.key.editing);
+            self.run_op = Some(spec.options.op);
+            self.started += 1;
+            self.run = Some(Job::spawn(move |progress| {
+                compute(&doc, tol, &spec, editing, progress)
+            }));
+        }
+        changed
+    }
+
+    /// Wartet, bis alles gerechnet ist (Tests und Abläufe ohne Fenster).
+    pub fn settle(&mut self, state: &AppState) {
+        let start = Instant::now();
+        loop {
+            self.tick(state, false);
+            if !self.busy() || start.elapsed() > Duration::from_secs(60) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Läuft oder wartet noch etwas?
+    pub fn busy(&self) -> bool {
+        self.run.is_some() || self.retiring.is_some() || self.wanted.is_some()
+    }
+
+    /// Wie viele Auftragsthreads leben (laufend oder auslaufend); höchstens einer.
+    pub fn live_jobs(&self) -> usize {
+        usize::from(self.run.is_some()) + usize::from(self.retiring.is_some())
+    }
+
+    /// Wie viele Aufträge seit dem Anlegen gestartet wurden.
+    pub fn started(&self) -> usize {
+        self.started
+    }
+
+    /// Die Meldung, wenn sich die Extrusion nicht rechnen ließ (wie beim Übernehmen).
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    /// Anzahl der gezeigten Netze des Werkzeugs.
+    pub fn mesh_count(&self) -> usize {
+        self.shown.tool.len()
+    }
+
+    /// Anzahl der gezeigten Netze des Ergebnisses.
+    pub fn result_count(&self) -> usize {
+        self.shown.result.len()
+    }
+
+    /// Die Dreiecke des gezeigten Ergebnisses (für Tests).
+    pub fn result_triangles(&self) -> usize {
+        self.shown.result.iter().map(|m| m.indices.len() / 3).sum()
+    }
+
+    /// Die Körper, die bei gültiger Vorschau nicht gezeichnet werden.
+    pub fn hidden(&self) -> &[BodyRef] {
+        &self.shown.hidden
+    }
+
+    /// Wird der Körper `r` durch die Vorschau ersetzt (nicht zeichnen)?
+    pub fn hides(&self, r: BodyRef) -> bool {
+        self.error.is_none() && self.shown.hidden.contains(&r)
+    }
+
+    /// Die Eingaben des neuesten Wunsches.
+    pub fn key(&self) -> Option<&PreviewKey> {
+        self.key.as_ref()
+    }
+
+    /// Die durchscheinende Überlagerung für ein Auge bei `eye`: Werkzeug (Verbinden und Neuer
+    /// Körper in Körperfarbe, Ausschneiden rot) und Ergebnis (Körperfarbe).
+    pub fn overlay(&self, dark: bool, eye: DVec3) -> OverlayDraw {
+        let mut out = OverlayDraw::default();
+        if self.shown.tool.is_empty() && self.shown.result.is_empty() {
+            return out;
+        }
+        let op = self.op.unwrap_or(BodyOp::NewBody);
+        let tool = color_of(op, dark);
+        let body = color_of(BodyOp::NewBody, dark);
+        let mut faces: Vec<(&Mesh, [f32; 4])> = Vec::new();
+        for m in &self.shown.tool {
+            faces.push((m, [tool[0], tool[1], tool[2], FACE_ALPHA]));
+        }
+        for m in &self.shown.result {
+            faces.push((m, [body[0], body[1], body[2], RESULT_ALPHA]));
+        }
+        out.triangles = overlay_triangles(&faces, eye);
+        for m in &self.shown.tool {
+            out.lines.extend(overlay_edges(m, tool));
+        }
+        for m in &self.shown.result {
+            out.lines.extend(overlay_edges(m, body));
+        }
+        out
+    }
+}
+
+/// Farbe (RGBA, voll deckend) der Vorschau zur Operation.
+pub fn color_of(op: BodyOp, dark: bool) -> [f32; 4] {
+    match op {
+        BodyOp::Cut => [CUT_RGB[0], CUT_RGB[1], CUT_RGB[2], 1.0],
+        _ => {
+            let p = if dark {
+                Palette::dark()
+            } else {
+                Palette::light()
+            };
+            let c = p.face_base;
+            [c[0], c[1], c[2], 1.0]
+        }
+    }
+}
+
+fn meshes_of(
+    doc: &Document,
+    id: FeatureId,
+    progress: &Progress,
+) -> Result<Option<Vec<Mesh>>, String> {
+    let mut meshes = Vec::new();
+    for index in 0.. {
+        if progress.is_cancelled() {
+            return Ok(None);
+        }
+        let Some(solid) = doc.body(BodyRef { feature: id, index }) else {
+            break;
+        };
+        let mesh = tessellate(
+            solid,
+            &TessellationOptions {
+                chord_tolerance: CHORD_TOLERANCE,
+            },
+        )
+        .map_err(|e| planora_i18n::tr!("state-tessellation-failed", error = e.to_string()))?;
+        meshes.push(mesh);
+    }
+    Ok(Some(meshes))
+}
+
+/// Die Rechnung des Auftrags: erst die Extrusion mit ihrer Operation (scheitert sie, steht die
+/// Meldung des Übernehmens im Ergebnis; das Ergebnis sind die Körper des Features), dann das
+/// Werkzeug allein. Zwischen den Stufen wird der Abbruch geprüft; ein abgebrochener Auftrag
+/// liefert leere Netze (sie werden nicht mehr abgeholt).
+fn compute(
+    doc: &Document,
+    tol: f64,
+    spec: &ExtrudeSpec,
+    editing: Option<FeatureId>,
+    progress: &Progress,
+) -> Outcome {
+    let cancelled = || progress.is_cancelled();
+    let gone = || Ok(Shown::default());
+    let real = extrude_on_copy(doc, tol, spec, editing, &cancelled);
+    if cancelled() {
+        return gone();
+    }
+    let (real, id) = real?;
+    let new_body = spec.options.op == BodyOp::NewBody;
+    let before: Vec<BodyRef> = doc.visible_bodies().iter().map(|v| v.body).collect();
+    let after: Vec<BodyRef> = real.visible_bodies().iter().map(|v| v.body).collect();
+    let hidden = before
+        .into_iter()
+        .filter(|r| !after.contains(r) || editing == Some(r.feature))
+        .collect();
+    let (result, tool) = if new_body {
+        let Some(t) = meshes_of(&real, id, progress)? else {
+            return gone();
+        };
+        (Vec::new(), t)
+    } else {
+        let Some(r) = meshes_of(&real, id, progress)? else {
+            return gone();
+        };
+        // Bei „Neuer Körper“ spielt die Liste keine Rolle; mit Vorgaben allein (auch bei
+        // negativem Abstand) rechnet das Werkzeug wie eine Extrusion ohne Optionen.
+        let mut alone = spec.clone();
+        alone.options.op = BodyOp::NewBody;
+        alone.options.participants = Participants::default();
+        let tool = extrude_on_copy(doc, tol, &alone, editing, &cancelled);
+        if cancelled() {
+            return gone();
+        }
+        let (tool_doc, tool_id) = tool?;
+        let Some(t) = meshes_of(&tool_doc, tool_id, progress)? else {
+            return gone();
+        };
+        (r, t)
+    };
+    Ok(Shown {
+        tool,
+        result,
+        hidden,
+    })
+}

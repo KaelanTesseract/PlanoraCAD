@@ -57,6 +57,7 @@ fn document(taper: f64) -> (Document, FeatureId) {
                 profiles: ProfileSel::Refs(refs),
                 height: 5.0,
                 taper,
+                options: None,
             },
         )
         .unwrap();
@@ -361,6 +362,7 @@ fn compound_snapshot(r: CompoundRecipe, suppressed: bool) -> Snapshot {
         suppressed,
         kind: FeatureKind::PluginBody(Box::new(compound_body(r))),
         formulas: Default::default(),
+        body_keys: Vec::new(),
     }];
     s.marker = 1;
     s.next_id = 2;

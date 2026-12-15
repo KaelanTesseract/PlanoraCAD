@@ -5,10 +5,11 @@ use super::error::BooleanError;
 use super::index::{Aabb, BoxIndex};
 use super::seg::{SOUND_BOX_SLACK, Seg};
 use super::select::Piece;
+use super::uv::{Containment, FaceGeom, point_in_face};
 use super::{pipeline_tol, seg_is_freeform};
-use crate::geometry::Surface;
+use crate::geometry::{Curve, Surface};
 use crate::ids::Id;
-use crate::topology::{Edge, Face, HalfEdge, Loop, Shell, Solid, Vertex};
+use crate::topology::{Edge, Face, HalfEdge, Loop, Solid, Vertex, connected_shells};
 use planora_math::{DVec3, Tolerance};
 use std::collections::HashMap;
 
@@ -234,22 +235,81 @@ fn split_at_vertices(
     out
 }
 
-fn find(parent: &mut [usize], x: usize) -> usize {
-    let mut r = x;
-    while parent[r] != r {
-        r = parent[r];
-    }
-    let mut c = x;
-    while parent[c] != r {
-        let n = parent[c];
-        parent[c] = r;
-        c = n;
-    }
-    r
+/// Ecken ebener Stücke, die im Inneren eines anderen ebenen Stücks liegen (Ecke des anderen
+/// Körpers berührt die Fläche, TP 5a), je Stück. Wie in Fusion bleibt die Fläche ganz; die Ecke
+/// wird ihr als Eckenschleife eingesetzt ([`Solid::is_vertex_loop`]), damit die Körper dort
+/// zusammenhängen (eine Schale). Erst nach der Auswahl bestimmt: Beim Abziehen bleibt nichts.
+///
+/// Nur Ecken zwischen geraden Kanten ebener Stücke: Eine gekrümmte Fläche, die eine Ebene in
+/// einem Punkt berührt (etwa die Spitze eines Horntorus auf seinem Boden), ist eine tangentiale
+/// Berührung und bleibt wie bisher.
+fn inner_corners(pieces: &[Piece], tol: &Tolerance) -> Vec<Vec<DVec3>> {
+    let corners: Vec<DVec3> = pieces
+        .iter()
+        .filter(|p| matches!(p.surface, Surface::Plane { .. }))
+        .flat_map(|p| std::iter::once(&p.outer).chain(p.holes.iter()))
+        .flatten()
+        .filter(|s| matches!(s.curve, Curve::Line { .. }))
+        .map(Seg::start)
+        .collect();
+    let boxes: Vec<Aabb> = corners.iter().map(|&p| (p, p)).collect();
+    let idx = BoxIndex::new(&boxes);
+    let weld = tol.linear * 4.0;
+    let mut near = Vec::new();
+    let mut close = Vec::new();
+    pieces
+        .iter()
+        .map(|piece| {
+            let mut found: Vec<DVec3> = Vec::new();
+            let Surface::Plane { frame } = &piece.surface else {
+                return found;
+            };
+            let segs: Vec<&Seg> = std::iter::once(&piece.outer)
+                .chain(piece.holes.iter())
+                .flatten()
+                .collect();
+            let Some(bounds) = segs
+                .iter()
+                .map(|s| s.sound_box())
+                .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+            else {
+                return found;
+            };
+            idx.near_box(&bounds, tol.linear, &mut near);
+            // Randstücke nahe einer Ecke über einen Index (die meisten Ecken liegen auf dem Rand).
+            let seg_boxes: Vec<Aabb> = segs.iter().map(|s| s.sound_box()).collect();
+            let seg_idx = BoxIndex::new(&seg_boxes);
+            let geom = FaceGeom {
+                surface: piece.surface.clone(),
+                same_sense: piece.same_sense,
+                domain: piece.domain,
+                loops: std::iter::once(piece.outer.clone())
+                    .chain(piece.holes.iter().cloned())
+                    .collect(),
+                tag: None,
+            };
+            for &i in &near {
+                let c = corners[i];
+                if (c - frame.origin).dot(frame.z).abs() > tol.linear
+                    || found.iter().any(|q| q.distance(c) <= weld)
+                {
+                    continue;
+                }
+                seg_idx.near_box(&(c, c), weld + SOUND_BOX_SLACK, &mut close);
+                if close.iter().all(|&k| segs[k].closest(c).1 > weld)
+                    && point_in_face(&geom, c, tol) == Containment::Inside
+                {
+                    found.push(c);
+                }
+            }
+            found
+        })
+        .collect()
 }
 
 /// Näht Flächenstücke zu einem `Solid` zusammen: Ecken und Kanten werden verschweißt, die Schalen
-/// ergeben sich aus dem Zusammenhang über gemeinsame Kanten (Union-Find).
+/// ergeben sich aus dem Zusammenhang über gemeinsame Kanten oder Ecken
+/// ([`connected_shells`]).
 ///
 /// Mit Freiformflächen oder -kurven gilt für das Verschweißen die Toleranz
 /// [`pipeline_tol`](super::pipeline_tol): Schnittkurven liegen nur auf `NURBS_FIT_TOL` genau.
@@ -263,6 +323,11 @@ pub fn sew(pieces: Vec<Piece>, tol: &Tolerance) -> Result<Solid, BooleanError> {
     });
     let ptol = pipeline_tol(tol, freeform);
     let tol = &ptol;
+    let touch_points = if freeform {
+        vec![Vec::new(); pieces.len()]
+    } else {
+        inner_corners(&pieces, tol)
+    };
     let mut s = Sewer {
         solid: Solid::new(),
         verts: Vec::new(),
@@ -285,7 +350,6 @@ pub fn sew(pieces: Vec<Piece>, tol: &Tolerance) -> Result<Solid, BooleanError> {
         let boxes: Vec<Aabb> = corners.iter().map(|&p| (p, p)).collect();
         BoxIndex::new(&boxes)
     });
-    let mut face_ids: Vec<Id<Face>> = Vec::new();
     for (i, p) in pieces.iter().enumerate() {
         if p.outer.is_empty() || p.holes.iter().any(|h| h.is_empty()) {
             return Err(BooleanError::NotClosed);
@@ -300,43 +364,312 @@ pub fn sew(pieces: Vec<Piece>, tol: &Tolerance) -> Result<Solid, BooleanError> {
                 s.loop_of(&h, i)
             })
             .collect();
+        let mut inner = inner;
+        if let Surface::Plane { frame } = &p.surface {
+            for &c in &touch_points[i] {
+                // Eckenschleife: eine Kante der Länge 0 an der (verschweißten) Ecke. Sie zählt
+                // nicht zu den Benutzungen, die geschlossen sein müssen.
+                let v = s.vertex(c);
+                let line = Curve::Line {
+                    origin: c,
+                    dir: frame.x,
+                };
+                let edge = s.solid.add_edge(line, 0.0, 0.0, v, v);
+                inner.push(Loop {
+                    half_edges: vec![HalfEdge {
+                        edge,
+                        forward: true,
+                    }],
+                });
+            }
+        }
         let patch = if matches!(p.surface, Surface::Plane { .. }) {
             None
         } else {
             p.domain
         };
-        face_ids.push(s.solid.add_face(Face {
+        s.solid.add_face(Face {
             surface: p.surface.clone(),
             same_sense: p.same_sense,
             outer,
             inner,
             patch,
             tag: p.tag.clone(),
-        }));
+        });
     }
 
-    // Jede Kante muss von mindestens zwei Halbkanten benutzt werden (genau zwei und die
+    // Jede Kante muss von mindestens zwei Halbkanten benutzt werden (gerade Zahl und die
     // Richtungen prüft der Validator).
-    let mut parent: Vec<usize> = (0..pieces.len()).collect();
-    for faces in s.uses.values() {
-        if faces.len() < 2 {
-            return Err(BooleanError::NotClosed);
-        }
-        let first = faces[0];
-        for &f in &faces[1..] {
-            let (ra, rb) = (find(&mut parent, first), find(&mut parent, f));
-            parent[ra] = rb;
+    if s.uses.values().any(|faces| faces.len() < 2) {
+        return Err(BooleanError::NotClosed);
+    }
+    let mut solid = drop_stale_slits(std::mem::take(&mut s.solid));
+    // Schalen: Zusammenhang über gemeinsame Kanten oder Ecken, nach der ersten Fläche geordnet.
+    solid.shells = connected_shells(&solid);
+    Ok(solid)
+}
+
+/// Schlitze und Abstecher ohne anliegenden Körper (TP 5a): Eine Kante, die nur eine einzige
+/// (ebene) Fläche hin und zurück benutzt, stammt von einem Körper, der im Ergebnis nicht mehr
+/// an der Fläche liegt (etwa weggeschnitten). Wie Fusion bleibt davon nichts: Ihre Halbkanten
+/// fallen aus der Schleife, leere innere Schleifen und danach unbenutzte Kanten und Ecken fallen
+/// weg. Nähte gekrümmter Flächen (dieselbe Lage, aber periodisch) bleiben.
+pub(crate) fn drop_stale_slits(solid: Solid) -> Solid {
+    let mut faces_of: HashMap<Id<Edge>, (Id<Face>, bool)> = HashMap::new();
+    for (fid, f) in solid.faces.iter() {
+        for lp in std::iter::once(&f.outer).chain(&f.inner) {
+            for he in &lp.half_edges {
+                faces_of
+                    .entry(he.edge)
+                    .and_modify(|(first, single)| *single &= *first == fid)
+                    .or_insert((fid, true));
+            }
         }
     }
-    let mut groups: HashMap<usize, Vec<Id<Face>>> = HashMap::new();
-    for (i, id) in face_ids.iter().enumerate() {
-        groups.entry(find(&mut parent, i)).or_default().push(*id);
+    let stale = |e: Id<Edge>| faces_of.get(&e).is_some_and(|(_, single)| *single);
+    let mut out = solid.clone();
+    let mut changed = false;
+    // Fußpunkte entfernter Abstecher: Dort kann eine gerade Kante unnötig geteilt bleiben.
+    let mut feet: Vec<Id<Vertex>> = Vec::new();
+    for (fid, f) in solid.faces.iter() {
+        if !matches!(f.surface, Surface::Plane { .. }) {
+            continue;
+        }
+        let strip = |lp: &Loop| -> Loop {
+            let back = |a: &HalfEdge, b: &HalfEdge| {
+                a.edge == b.edge && a.forward != b.forward && stale(a.edge)
+            };
+            let mut kept: Vec<HalfEdge> = Vec::with_capacity(lp.half_edges.len());
+            for &h in &lp.half_edges {
+                match kept.last() {
+                    Some(l) if back(l, &h) => {
+                        kept.pop();
+                    }
+                    _ => kept.push(h),
+                }
+            }
+            let mut lo = 0;
+            while kept.len() - lo >= 2 && back(&kept[kept.len() - 1], &kept[lo]) {
+                kept.pop();
+                lo += 1;
+            }
+            Loop {
+                half_edges: kept.split_off(lo),
+            }
+        };
+        let outer = strip(&f.outer);
+        if outer.half_edges.is_empty() {
+            continue;
+        }
+        let inner: Vec<Loop> = f
+            .inner
+            .iter()
+            .map(strip)
+            .filter(|l| !l.half_edges.is_empty())
+            .collect();
+        let before =
+            f.outer.half_edges.len() + f.inner.iter().map(|l| l.half_edges.len()).sum::<usize>();
+        let after =
+            outer.half_edges.len() + inner.iter().map(|l| l.half_edges.len()).sum::<usize>();
+        if after != before {
+            changed = true;
+            for lp in std::iter::once(&f.outer).chain(&f.inner) {
+                for he in lp.half_edges.iter().filter(|h| stale(h.edge)) {
+                    let e = &solid.edges[he.edge];
+                    feet.extend([e.start, e.end]);
+                }
+            }
+            out.faces[fid].outer = outer;
+            out.faces[fid].inner = inner;
+        }
     }
-    // Reihenfolge der Schalen: nach der ersten Fläche (deterministisch, unabhängig vom HashMap).
-    let mut shells: Vec<Vec<Id<Face>>> = groups.into_values().collect();
-    shells.sort_by_key(|faces| faces[0].index());
-    s.solid.shells = shells.into_iter().map(|faces| Shell { faces }).collect();
-    Ok(s.solid)
+    if !changed {
+        return out;
+    }
+    feet.sort_by_key(|v| v.index());
+    feet.dedup();
+    for v in feet {
+        merge_collinear_at(&mut out, v);
+    }
+    without_unused(&out)
+}
+
+/// Treffen sich an der Ecke `v` genau zwei gerade Kanten auf einer Geraden, und folgen sie in
+/// jeder Schleife unmittelbar aufeinander, werden sie zu einer Kante (die Ecke fällt danach
+/// in [`without_unused`] weg). Sonst bleibt alles, wie es ist.
+pub(crate) fn merge_collinear_at(solid: &mut Solid, v: Id<Vertex>) {
+    let at_v: Vec<Id<Edge>> = {
+        let mut used: Vec<Id<Edge>> = solid
+            .faces
+            .iter()
+            .flat_map(|(_, f)| std::iter::once(&f.outer).chain(&f.inner))
+            .flat_map(|lp| lp.half_edges.iter().map(|h| h.edge))
+            .filter(|&e| {
+                let e = &solid.edges[e];
+                e.start == v || e.end == v
+            })
+            .collect();
+        used.sort_by_key(|e| e.index());
+        used.dedup();
+        used
+    };
+    let [e1, e2] = at_v[..] else {
+        return;
+    };
+    let far = |e: Id<Edge>| {
+        let e = &solid.edges[e];
+        if e.start == v { e.end } else { e.start }
+    };
+    let (a, b) = (far(e1), far(e2));
+    let (pa, pv, pb) = (
+        solid.vertices[a].point,
+        solid.vertices[v].point,
+        solid.vertices[b].point,
+    );
+    let lines = [e1, e2]
+        .iter()
+        .all(|&e| matches!(solid.edges[e].curve, Curve::Line { .. }) && !solid.edges[e].is_point());
+    let (da, db) = (pv - pa, pb - pv);
+    if !lines || a == b || da.length() == 0.0 || db.length() == 0.0 {
+        return;
+    }
+    if da.normalize().dot(db.normalize()) < 1.0 - 1e-12 {
+        return;
+    }
+    let len = (pb - pa).length();
+    let merged = solid.add_edge(
+        Curve::Line {
+            origin: pa,
+            dir: (pb - pa) / len,
+        },
+        0.0,
+        len,
+        a,
+        b,
+    );
+    // Halbkante von e läuft auf v zu?
+    let into_v = |s: &Solid, h: &HalfEdge| s.half_edge_end(*h) == v;
+    let mut faces = std::mem::take(&mut solid.faces);
+    let mut ok = true;
+    let mut patched: Vec<(Id<Face>, usize, Loop)> = Vec::new();
+    for (fid, f) in faces.iter() {
+        for (li, lp) in std::iter::once(&f.outer).chain(&f.inner).enumerate() {
+            if !lp.half_edges.iter().any(|h| h.edge == e1 || h.edge == e2) {
+                continue;
+            }
+            // Beginnt die Schleife mitten im Paar (mit der Kante, die v verlässt), eins drehen.
+            let mut hs = lp.half_edges.clone();
+            if (hs[0].edge == e1 || hs[0].edge == e2) && !into_v(solid, &hs[0]) {
+                hs.rotate_right(1);
+            }
+            let n = hs.len();
+            let mut out: Vec<HalfEdge> = Vec::with_capacity(n);
+            let mut skip_first = false;
+            let mut i = 0;
+            while i < n {
+                let h = hs[i];
+                if h.edge == e1 || h.edge == e2 {
+                    let j = (i + 1) % n;
+                    let g = hs[j];
+                    let pair = (g.edge == e1 || g.edge == e2) && g.edge != h.edge;
+                    if !pair || !into_v(solid, &h) {
+                        ok = false;
+                        break;
+                    }
+                    out.push(HalfEdge {
+                        edge: merged,
+                        forward: solid.half_edge_start(h) == a,
+                    });
+                    if j == 0 {
+                        skip_first = true;
+                    }
+                    i += 2;
+                } else {
+                    out.push(h);
+                    i += 1;
+                }
+            }
+            if !ok {
+                break;
+            }
+            if skip_first {
+                out.remove(0);
+            }
+            patched.push((fid, li, Loop { half_edges: out }));
+        }
+        if !ok {
+            break;
+        }
+    }
+    if ok {
+        for (fid, li, lp) in patched {
+            let f = &mut faces[fid];
+            if li == 0 {
+                f.outer = lp;
+            } else {
+                f.inner[li - 1] = lp;
+            }
+        }
+    }
+    solid.faces = faces;
+}
+
+/// Derselbe Körper ohne Kanten, die keine Schleife benutzt, und ohne Ecken, die keine Kante
+/// benutzt (Kennungen neu durchgezählt, Reihenfolge bleibt).
+pub(crate) fn without_unused(solid: &Solid) -> Solid {
+    let mut used_edge = vec![false; solid.edges.len()];
+    for (_, f) in solid.faces.iter() {
+        for lp in std::iter::once(&f.outer).chain(&f.inner) {
+            for he in &lp.half_edges {
+                used_edge[he.edge.index()] = true;
+            }
+        }
+    }
+    let mut used_vertex = vec![false; solid.vertices.len()];
+    for (eid, e) in solid.edges.iter() {
+        if used_edge[eid.index()] {
+            used_vertex[e.start.index()] = true;
+            used_vertex[e.end.index()] = true;
+        }
+    }
+    let mut out = Solid::default();
+    let mut vmap = vec![None; solid.vertices.len()];
+    for (vid, v) in solid.vertices.iter() {
+        if used_vertex[vid.index()] {
+            vmap[vid.index()] = Some(out.add_vertex(v.point));
+        }
+    }
+    let mut emap = vec![None; solid.edges.len()];
+    for (eid, e) in solid.edges.iter() {
+        if let (true, Some(a), Some(b)) = (
+            used_edge[eid.index()],
+            vmap[e.start.index()],
+            vmap[e.end.index()],
+        ) {
+            emap[eid.index()] = Some(out.add_edge(e.curve.clone(), e.t0, e.t1, a, b));
+        }
+    }
+    let remap = |lp: &Loop| Loop {
+        half_edges: lp
+            .half_edges
+            .iter()
+            .filter_map(|h| {
+                emap[h.edge.index()].map(|edge| HalfEdge {
+                    edge,
+                    forward: h.forward,
+                })
+            })
+            .collect(),
+    };
+    for (_, f) in solid.faces.iter() {
+        out.add_face(Face {
+            outer: remap(&f.outer),
+            inner: f.inner.iter().map(remap).collect(),
+            ..f.clone()
+        });
+    }
+    out.shells = solid.shells.clone();
+    out
 }
 
 #[cfg(test)]

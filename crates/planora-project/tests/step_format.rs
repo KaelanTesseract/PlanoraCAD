@@ -332,7 +332,7 @@ const NEW_KEYS: [&str; 2] = ["\"step_formen\"", "step_koerper"];
 
 #[test]
 fn roundtrip_keeps_text_and_tolerance() {
-    assert_eq!(FORMAT_VERSION, 34); // seit Skizzen 10 (3D-Skizze)
+    assert_eq!(FORMAT_VERSION, 35); // seit Skizzen 10 (3D-Skizze)
     let (d, [q, w]) = two_bodies();
     let snap = d.snapshot();
     assert_eq!(required_format(&snap), 10);
@@ -603,8 +603,8 @@ fn old_files_unchanged() {
     let s = decode_version(&ten, "x.json").unwrap();
     assert!(s.step_shapes.is_empty());
     assert!(matches!(
-        bad(&text.replacen("\"format\": 9", "\"format\": 35", 1)),
-        ProjectError::TooNew { found: 35, .. }
+        bad(&text.replacen("\"format\": 9", "\"format\": 36", 1)),
+        ProjectError::TooNew { found: 36, .. }
     ));
 }
 
@@ -640,6 +640,7 @@ fn reopen_keeps_sketch_on_imported_face() {
                 profiles: ProfileSel::Index(0),
                 height: 5.0,
                 taper: 0.0,
+                options: None,
             },
         )
         .unwrap();
@@ -791,8 +792,8 @@ fn hostile_step_data() {
     }));
     msg(&edited(&good, |v| v["step_formen"] = json!("ganz anders")));
     // Zu neu.
-    let e = bad(&good.replacen("\"format\": 10", "\"format\": 35", 1));
-    assert!(matches!(e, ProjectError::TooNew { found: 35, .. }), "{e:?}");
+    let e = bad(&good.replacen("\"format\": 10", "\"format\": 36", 1));
+    assert!(matches!(e, ProjectError::TooNew { found: 36, .. }), "{e:?}");
 
     // Gültiger Kopf, kaputter Körper: die Datei lädt, nur der STEP-Körper hat den Fehler (P14).
     let broken = edited(&good, |v| {
@@ -996,6 +997,7 @@ fn import_and_save_at_limit(n: usize, limit: usize) {
             shape: StepShapeId(99),
         },
         formulas: Default::default(),
+        body_keys: Vec::new(),
     });
     s.next_id = 100;
     let m = encode_version(&s).unwrap_err().to_string();

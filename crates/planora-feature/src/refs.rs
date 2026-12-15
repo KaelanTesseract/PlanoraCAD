@@ -207,7 +207,8 @@ pub struct EdgeRef {
 }
 
 impl EdgeRef {
-    /// Verweis auf `edge` von `solid` über die ersten beiden Flächen-Verwendungen der Kante.
+    /// Verweis auf `edge` von `solid` über die ersten beiden Flächen-Verwendungen der Kante; bei
+    /// einer Klemmkante über ein Flächenpaar quer über zwei Materialkeile (nur dort benachbart).
     /// Weniger als zwei Verwendungen oder eine unmarkierte Fläche → [`FeatureError::UntaggedEdge`].
     pub fn from_edge(
         solid: &Solid,
@@ -243,11 +244,63 @@ impl EdgeRef {
                 hint: cache.face_probe(solid, face, tol).unwrap_or(hint),
             })
         };
+        let (fa, fb) = if faces.len() > 2 {
+            pinch_pair(solid, edge).unwrap_or((faces[0], faces[1]))
+        } else {
+            (faces[0], faces[1])
+        };
         Ok(EdgeRef {
-            a: face_ref(faces[0])?,
-            b: face_ref(faces[1])?,
+            a: face_ref(fa)?,
+            b: face_ref(fb)?,
             hint,
         })
+    }
+}
+
+/// Flächenpaar einer Klemmkante (mehr als zwei Verwendungen) für ihren Bezug: quer über zwei
+/// Materialkeile, je Keil seine Fläche mit der kleinsten stabilen Kennung (Herkunft, Rolle), die
+/// kleinere zuerst. Ein solches Paar grenzt nur an die Klemmkante; ein Paar desselben Keils
+/// grenzt dagegen auch an eine gewöhnliche Verlängerung der Kante, wenn ein Körper dort höher ist
+/// (Review I1). Die Keile werden nach (kleinste Kennung, Kennung der Partnerfläche) geordnet und
+/// die beiden ersten genommen; die Wahl hängt so nicht von der Flächennummerierung ab.
+/// Flächen ohne zugewiesene Marke zählen nicht. `None` ohne Keilpaarung oder mit weniger als
+/// zwei Keilen, die eine markierte Fläche haben.
+fn pinch_pair(solid: &Solid, edge: Id<Edge>) -> Option<(Id<Face>, Id<Face>)> {
+    let uses: Vec<planora_kernel::topology::EdgeUse> = solid
+        .faces
+        .iter()
+        .flat_map(|(fid, f)| {
+            std::iter::once(&f.outer)
+                .chain(f.inner.iter())
+                .enumerate()
+                .flat_map(move |(li, lp)| {
+                    lp.half_edges
+                        .iter()
+                        .enumerate()
+                        .filter(move |(_, he)| he.edge == edge)
+                        .map(move |(hi, _)| (fid, li, hi))
+                })
+        })
+        .collect();
+    let wedges = planora_kernel::topology::edge_wedges(solid, edge, &uses)?;
+    let key = |f: Id<Face>| assigned_tag(solid, f).map(|t| (t.origin, t.role.as_str()));
+    // Je Keil: (kleinste Kennung, Kennung der Partnerfläche, Fläche mit der kleinsten Kennung).
+    let mut ranked: Vec<_> = wedges
+        .iter()
+        .filter_map(|&[i, j]| {
+            let (fi, fj) = (uses[i].0, uses[j].0);
+            match (key(fi), key(fj)) {
+                (Some(ki), Some(kj)) if kj < ki => Some((kj, Some(ki), fj)),
+                (Some(ki), kj) => Some((ki, kj, fi)),
+                (None, Some(kj)) => Some((kj, None, fj)),
+                (None, None) => None,
+            }
+        })
+        .collect();
+    ranked.sort_by(|x, y| (x.0, x.1).cmp(&(y.0, y.1)));
+    match ranked.as_slice() {
+        [first, second, ..] => Some((first.2, second.2)),
+        _ => None,
     }
 }
 

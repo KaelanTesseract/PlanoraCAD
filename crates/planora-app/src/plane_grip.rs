@@ -95,9 +95,9 @@ impl PlaneGrip {
 }
 
 /// Abbildung zwischen Welt und Bildschirm der Ansicht `rect`.
-struct Map<'a> {
-    state: &'a AppState,
-    rect: Rect,
+pub(crate) struct Map<'a> {
+    pub(crate) state: &'a AppState,
+    pub(crate) rect: Rect,
 }
 
 impl Map<'_> {
@@ -105,13 +105,13 @@ impl Map<'_> {
         Vec2::new(self.rect.width(), self.rect.height())
     }
 
-    fn to_screen(&self, p: DVec3) -> Option<Pos2> {
+    pub(crate) fn to_screen(&self, p: DVec3) -> Option<Pos2> {
         let v = self.state.camera.project(p.as_vec3(), self.size())?;
         Some(pos2(self.rect.left() + v.x, self.rect.top() + v.y))
     }
 
     /// Strahl (Ursprung, Richtung) durch den Bildschirmpunkt `p`.
-    fn ray(&self, p: Pos2) -> (DVec3, DVec3) {
+    pub(crate) fn ray(&self, p: Pos2) -> (DVec3, DVec3) {
         let s = self.size();
         let ndc = Vec2::new(
             (p.x - self.rect.left()) / s.x * 2.0 - 1.0,
@@ -122,7 +122,7 @@ impl Map<'_> {
     }
 
     /// Weltlänge, die an `at` in Richtung `dir` `px` Pixel lang erscheint.
-    fn world_len(&self, at: DVec3, dir: DVec3, px: f32) -> Option<f64> {
+    pub(crate) fn world_len(&self, at: DVec3, dir: DVec3, px: f32) -> Option<f64> {
         let a = self.to_screen(at)?;
         let b = self.to_screen(at + dir)?;
         let per_mm = a.distance(b) as f64;
@@ -162,7 +162,7 @@ fn signed_deg(a: DVec3, b: DVec3, axis: DVec3) -> f64 {
 }
 
 /// Pfeil auf dem Bildschirm: Fuß und Spitze; `None`, wenn er nicht zu sehen ist.
-fn arrow(map: &Map, at: DVec3, dir: DVec3) -> Option<(Pos2, Pos2)> {
+pub(crate) fn arrow(map: &Map, at: DVec3, dir: DVec3) -> Option<(Pos2, Pos2)> {
     let len = map.world_len(at, dir, ARROW_PX)?;
     Some((map.to_screen(at)?, map.to_screen(at + dir * len)?))
 }
@@ -206,7 +206,7 @@ fn dist_to_grip(map: &Map, shape: GripShape, p: Pos2) -> Option<f32> {
 
 /// Welcher Griff liegt unter dem Zeiger `p`? Bei zweien gilt der näher am Zeiger, bei
 /// Gleichstand der erste.
-fn nearest(map: &Map, grips: &[Option<PlaneGrip>; 2], p: Pos2) -> Option<usize> {
+pub(crate) fn nearest(map: &Map, grips: &[Option<PlaneGrip>], p: Pos2) -> Option<usize> {
     let mut best: Option<(usize, f32)> = None;
     for (i, g) in grips.iter().enumerate() {
         if let Some(d) = g.and_then(|g| dist_to_grip(map, g.shape, p))
@@ -220,7 +220,7 @@ fn nearest(map: &Map, grips: &[Option<PlaneGrip>; 2], p: Pos2) -> Option<usize> 
 }
 
 /// Lage des Zeigers für den Zug: Punkt auf dem Pfeil oder Richtung um die Achse.
-fn grab(map: &Map, shape: GripShape, p: Pos2) -> Option<DVec3> {
+pub(crate) fn grab(map: &Map, shape: GripShape, p: Pos2) -> Option<DVec3> {
     let ray = map.ray(p);
     match shape {
         GripShape::Distance { at, dir, .. } => line_param(at, dir, ray).map(|t| at + dir * t),
@@ -229,7 +229,7 @@ fn grab(map: &Map, shape: GripShape, p: Pos2) -> Option<DVec3> {
 }
 
 /// Wert aus dem Zug bis zum Zeiger `p`.
-fn dragged(map: &Map, d: GripDrag, p: Pos2) -> Option<f64> {
+pub(crate) fn dragged(map: &Map, d: GripDrag, p: Pos2) -> Option<f64> {
     let now = grab(map, d.shape, p)?;
     Some(match d.shape {
         GripShape::Distance { dir, .. } => d.start_value + (now - d.start).dot(dir),
@@ -367,7 +367,7 @@ pub fn grip_look(busy: bool) -> GripLook {
     }
 }
 
-fn paint_one(painter: &egui::Painter, rect: Rect, state: &AppState, g: PlaneGrip) {
+pub(crate) fn paint_one(painter: &egui::Painter, rect: Rect, state: &AppState, g: PlaneGrip) {
     let map = Map { state, rect };
     let col = sketch_colors(state.dark);
     let busy = g.busy();

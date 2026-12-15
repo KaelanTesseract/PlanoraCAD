@@ -520,7 +520,7 @@ fn step_test_files_read_as_today() {
     // Alle STEP-Testdateien lesen heute so (Körper, Flächen, Kanten, Ecken, Geschlecht); der
     // Validator ist grün. Muss nach Task 2 gleich bleiben (die Pole des Torus dürfen nichts
     // ändern, weil keine Datei einen Spindeltorus enthält). gemessen auf master b43afdaa
-    let want: [(&str, &[&str]); 14] = [
+    let want: [(&str, &[&str]); 15] = [
         ("bore_halves.step", &["Ring:ok f6 e12 v8 g1"]),
         ("bore_seam.step", &["Ring:ok f4 e6 v4 g1"]),
         ("box_ap214.step", &["Würfel:ok f6 e12 v8 g0"]),
@@ -590,8 +590,17 @@ fn step_test_files_read_as_today() {
             "void_box.step",
             &[
                 "Hohlquader:ok f7 e13 v10 g0",
-                "Zwei Quader:ok f12 e24 v16 g0",
+                "Zwei Quader:ok f6 e12 v8 g0",
+                "Zwei Quader (2):ok f6 e12 v8 g0",
                 "Ringhöhle:ok f7 e14 v9 g1",
+            ],
+        ),
+        // Eigener normalisierter Text (c914784e) mit zwei Stücken: beim Import je MSB ein Körper.
+        (
+            "zwei_quader_normal_c914784e.step",
+            &[
+                "Zwei Quader:ok f6 e12 v8 g0",
+                "Zwei Quader (2):ok f6 e12 v8 g0",
             ],
         ),
     ];
@@ -624,5 +633,117 @@ fn step_test_files_read_as_today() {
             })
             .collect();
         assert_eq!(got, bodies, "{name}");
+    }
+}
+
+/// Eckenschleife (TP 5a, Ecke eines Körpers im Inneren einer Fläche): Im eigenen
+/// normalisierten Text (eine Schale, Klemmecke erhalten) bekommt die Fläche einen `FACE_BOUND`
+/// mit `VERTEX_LOOP` statt einer Kante der Länge 0. Der Export trennt den Körper dagegen wie
+/// Fusion in zwei Volumen (siehe `nonmanifold.rs`).
+#[test]
+fn a_vertex_loop_is_written_as_vertex_loop() {
+    use planora_kernel::BoolOp;
+    use planora_math::{DMat4, DQuat};
+    let q = DQuat::from_rotation_arc(DVec3::ONE.normalize(), DVec3::X);
+    let tip = k().transform(&cube(10.0), &DMat4::from_quat(q)).unwrap();
+    let tip = k()
+        .transform(&tip, &DMat4::from_translation(DVec3::new(10.0, 5.0, 5.0)))
+        .unwrap();
+    let s = k().boolean(&cube(10.0), &tip, BoolOp::Union).unwrap();
+    let n = normalize(&s, "Spitze").unwrap_or_else(|e| panic!("{e}"));
+    let text = n.text;
+    assert_eq!(text.matches("ADVANCED_FACE(").count(), 12);
+    let es = entities(&text);
+    let vl: Vec<u64> = es
+        .iter()
+        .filter(|(_, t)| t.starts_with("VERTEX_LOOP("))
+        .map(|(n, _)| *n)
+        .collect();
+    assert_eq!(vl.len(), 1, "{text}");
+    assert!(
+        es.iter()
+            .any(|(_, t)| t.starts_with("FACE_BOUND(") && t.contains(&format!("#{},", vl[0])))
+    );
+    // Keine Kante der Länge 0 in der Datei: 24 Kanten der beiden Würfel.
+    assert_eq!(text.matches("EDGE_CURVE(").count(), 24);
+    // Zurückgelesen: wieder ein Körper mit einer Schale und der Eckenschleife.
+    let back = read_normal_body(&text).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        (back.faces.len(), back.edges.len(), back.shells.len()),
+        (12, 25, 1)
+    );
+    assert!(validate(&back).is_ok());
+}
+
+/// Schlitz (TP 5a, Kante eines Körpers strikt im Inneren einer Fläche): Im eigenen
+/// normalisierten Text bekommt die Fläche x = 10 einen `FACE_BOUND` mit einem `EDGE_LOOP`, der
+/// dieselbe Kante hin und zurück benutzt; das Zurücklesen ergibt wieder einen gültigen Körper
+/// mit einer Schale. Der Export trennt den Körper wie Fusion (siehe `nonmanifold.rs`).
+#[test]
+fn a_slit_is_written_as_an_edge_loop_with_the_edge_twice() {
+    use planora_kernel::BoolOp;
+    use planora_math::DMat4;
+    let r = DMat4::from_rotation_z(std::f64::consts::FRAC_PI_4);
+    for (h, z) in [(5.0, 2.0), (10.0, 5.0)] {
+        let b = k().make_box(DVec3::new(5.0, 5.0, h)).unwrap();
+        let c = k().transform(&b, &r).unwrap();
+        let corner = r.transform_point3(DVec3::new(0.0, 5.0, 0.0));
+        let p = k()
+            .transform(
+                &c,
+                &DMat4::from_translation(DVec3::new(10.0, 5.0, z) - corner),
+            )
+            .unwrap();
+        let s = k().boolean(&cube(10.0), &p, BoolOp::Union).unwrap();
+        let (faces, edges) = (s.faces.len(), s.edges.len());
+        let text = normalize(&s, "Schlitz")
+            .unwrap_or_else(|e| panic!("{e}"))
+            .text;
+        assert_eq!(
+            (
+                text.matches("ADVANCED_FACE(").count(),
+                text.matches("EDGE_CURVE(").count()
+            ),
+            (faces, edges)
+        );
+        let es = entities(&text);
+        let twice = es.iter().any(|(_, t)| {
+            t.starts_with("EDGE_LOOP(") && {
+                let refs: Vec<&str> = t.split('#').skip(1).collect();
+                refs.len() >= 2 && {
+                    let oe = |r: &str| {
+                        r.trim_end_matches(|ch: char| !ch.is_ascii_digit())
+                            .to_string()
+                    };
+                    let ids: Vec<String> = refs.iter().map(|r| oe(r)).collect();
+                    // Zwei orientierte Kanten derselben Kante (verschiedene ORIENTED_EDGE).
+                    let edge_of = |id: &str| {
+                        es.iter()
+                            .find(|(n, _)| n.to_string() == id)
+                            .and_then(|(_, t)| {
+                                t.split('#')
+                                    .nth(1)
+                                    .map(|x| x.split(',').next().unwrap_or("").to_string())
+                            })
+                    };
+                    let mut e: Vec<_> = ids.iter().filter_map(|i| edge_of(i)).collect();
+                    let n = e.len();
+                    e.sort();
+                    e.dedup();
+                    e.len() < n
+                }
+            }
+        });
+        assert!(twice, "{text}");
+        let back = read_normal_body(&text).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            (back.faces.len(), back.edges.len(), back.shells.len()),
+            (faces, edges, 1)
+        );
+        assert!(validate(&back).is_ok());
+        // Folge-Boolean auf dem zurückgelesenen Körper: Prisma wieder weg, Schlitz weg (6/12/8).
+        let cut = k().boolean(&back, &p, BoolOp::Difference).unwrap();
+        let r = validate(&cut).unwrap();
+        assert_eq!((r.faces, r.edges, r.vertices), (6, 12, 8), "h = {h}");
     }
 }

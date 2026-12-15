@@ -64,6 +64,7 @@ fn extrude(d: &mut Document, name: &str, s: FeatureId) -> FeatureId {
             profiles: ProfileSel::Index(0),
             height: 2.0,
             taper: 0.0,
+            options: None,
         },
     )
     .unwrap()

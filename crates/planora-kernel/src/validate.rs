@@ -1,9 +1,11 @@
 use crate::geometry::{Curve, Surface};
 use crate::ids::Id;
-use crate::topology::{Edge, Face, Solid, Vertex};
+use crate::topology::{
+    Corners, Edge, EdgeUse, Face, Solid, UnionFind, Vertex, edge_pairs, edge_uses,
+};
 use planora_i18n::tr;
 use planora_math::Tolerance;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
 /// Toleranz (mm), mit der eine Ecke oder Kante auf einer Fläche liegt, wenn Freiformkurven oder
@@ -63,6 +65,9 @@ fn check_freeform_edges(solid: &Solid, tol: &Tolerance) -> Result<(), Validation
 pub enum ValidationError {
     EdgeUseCount(usize, usize),
     EdgeOrientation(usize),
+    /// Die Benutzungen einer Kante mit mehr als zwei Flächen bilden keine getrennten
+    /// Materialkeile (Flächen aufeinander, überlappende Keile, lose Fläche an der Kante).
+    EdgeWedges(usize),
     OpenLoop(usize),
     EmptyLoop(usize),
     MissingPatch(usize),
@@ -81,6 +86,7 @@ impl fmt::Display for ValidationError {
             ValidationError::EdgeOrientation(e) => {
                 tr!("kernel-validate-edge-orientation", edge = *e)
             }
+            ValidationError::EdgeWedges(e) => tr!("kernel-validate-edge-wedges", edge = *e),
             ValidationError::OpenLoop(fc) => tr!("kernel-validate-open-loop", face = *fc),
             ValidationError::EmptyLoop(fc) => tr!("kernel-validate-empty-loop", face = *fc),
             ValidationError::MissingPatch(fc) => tr!("kernel-validate-missing-patch", face = *fc),
@@ -185,8 +191,103 @@ pub struct ValidationReport {
     pub faces: usize,
     /// Zahl der inneren Schleifen (Löcher in Flächen).
     pub inner_loops: usize,
-    /// Zahl der „Henkel“ (Torus = 1).
+    /// Zahl der „Henkel“ (Torus = 1). Mit Klemmkanten oder -ecken: Summe über die Bereiche, die
+    /// sich beim gedanklichen Aufschneiden dort ergeben.
     pub genus: usize,
+    /// Zahl der Kanten mit mehr als zwei Benutzungen ([`nonmanifold_edges`]).
+    ///
+    /// [`nonmanifold_edges`]: crate::topology::nonmanifold_edges
+    pub nonmanifold_edges: usize,
+    /// Zahl der Ecken, an denen sich Bereiche nur punktförmig berühren
+    /// ([`nonmanifold_vertices`]).
+    ///
+    /// [`nonmanifold_vertices`]: crate::topology::nonmanifold_vertices
+    pub nonmanifold_vertices: usize,
+}
+
+/// Euler-Poincaré einer Schale; liefert ihre Henkelzahl und trägt ihre Ecken in `used` ein.
+///
+/// Klemmkanten und -ecken werden gedanklich aufgeschnitten: An einer Kante mit 2k Benutzungen
+/// bleiben je zwei Flächen desselben Materialkeils verbunden ([`edge_pairs`]; gibt es keine
+/// solche Paarung, ist das [`ValidationError::EdgeWedges`]), die Kante zählt k-mal. Eine Ecke zählt so oft, wie die Flächenwinkel um sie in Fächer zerfallen, die über
+/// die verbundenen Kanten zusammenhängen. Für die so entstehenden geschlossenen Bereiche (Zahl B)
+/// gilt V − E + F − R = 2B − 2g. Ohne Klemmstellen ist B = 1, und es ist die bisherige Formel.
+///
+/// Fehler ([`ValidationError::InvalidEulerCharacteristic`] mit V − E + F − R nach dem
+/// Aufschneiden): Die Schale hängt nicht über gemeinsame Kanten oder Ecken zusammen, eine Kante
+/// wird innerhalb der Schale ungleich benutzt (ihre übrigen Flächen liegen in einer anderen
+/// Schale). Die Prüfung „2B − (V − E + F − R) gerade und ≥ 0“ bleibt als Absicherung; bei
+/// geschlossenen Schleifen und ausgeglichenen Kanten ist sie immer erfüllt (das Aufschneiden
+/// ergibt geschlossene, orientierbare Flächen). Eine leere Schale hat keinen Henkel.
+fn shell_genus(
+    solid: &Solid,
+    faces: &[Id<Face>],
+    used: &mut HashSet<Id<Vertex>>,
+) -> Result<usize, ValidationError> {
+    if faces.is_empty() {
+        return Ok(0);
+    }
+    let pos: HashMap<Id<Face>, usize> = faces.iter().enumerate().map(|(i, f)| (*f, i)).collect();
+    let mut uses: BTreeMap<Id<Edge>, Vec<EdgeUse>> = BTreeMap::new();
+    let mut rings = 0i64;
+    // Zusammenhang über gemeinsame Kanten oder Ecken.
+    let mut touch = UnionFind::new(faces.len());
+    let mut first_at: HashMap<Id<Vertex>, usize> = HashMap::new();
+    for (i, &fid) in faces.iter().enumerate() {
+        let face = &solid.faces[fid];
+        rings += face.inner.len() as i64;
+        for (li, lp) in std::iter::once(&face.outer)
+            .chain(face.inner.iter())
+            .enumerate()
+        {
+            // Eckenschleife: Ecke und Ring zählen, die Kante wird beim Aufschneiden zum Punkt
+            // (keine Kante, keine Verbindung zu anderen Flächen über Kanten).
+            let point = solid.is_vertex_loop(lp);
+            for (hi, he) in lp.half_edges.iter().enumerate() {
+                if !point {
+                    uses.entry(he.edge).or_default().push((fid, li, hi));
+                }
+                let e = &solid.edges[he.edge];
+                for v in [e.start, e.end] {
+                    let j = *first_at.entry(v).or_insert(i);
+                    touch.union(i, j);
+                }
+            }
+        }
+    }
+    used.extend(first_at.keys().copied());
+
+    let corners = Corners::of_faces(solid, faces.iter().copied());
+    let mut fans = UnionFind::new(corners.len());
+    let mut sheets = UnionFind::new(faces.len());
+    let mut cut_edges = 0i64;
+    let mut balanced = true;
+    for (&eid, us) in &uses {
+        let forward = us
+            .iter()
+            .filter(|&&u| solid.half_edge_at(u).forward)
+            .count();
+        if 2 * forward != us.len() {
+            balanced = false;
+            continue;
+        }
+        cut_edges += (us.len() / 2) as i64;
+        let pairs = edge_pairs(solid, eid, us).ok_or(ValidationError::EdgeWedges(eid.index()))?;
+        for [a, b] in pairs {
+            let (ua, ub) = (us[a], us[b]);
+            fans.union(corners.at_end(ua), corners.at_start(ub));
+            fans.union(corners.at_start(ua), corners.at_end(ub));
+            sheets.union(pos[&ua.0], pos[&ub.0]);
+        }
+    }
+    let n_fans = fans.groups(0..corners.len()) as i64;
+    let n_sheets = sheets.groups(0..faces.len()) as i64;
+    let characteristic = n_fans - cut_edges + faces.len() as i64 - rings;
+    let twice_genus = 2 * n_sheets - characteristic;
+    if !balanced || touch.groups(0..faces.len()) != 1 || twice_genus < 0 || twice_genus % 2 != 0 {
+        return Err(ValidationError::InvalidEulerCharacteristic(characteristic));
+    }
+    Ok((twice_genus / 2) as usize)
 }
 
 /// Prüft Topologie und Orientierung. Dass die Normalen nach außen zeigen, wird nicht hier,
@@ -196,9 +297,70 @@ pub struct ValidationReport {
 /// den Flächen liegt, die sie begrenzt (Abstand höchstens [`edge_surface_tol`], also
 /// [`NURBS_EDGE_TOL`]); rein analytische Körper werden wie bisher nur topologisch geprüft.
 ///
+/// Jede Schale wird für sich geprüft: Zwei gespeicherte Schalen, die sich nur an einer Ecke
+/// berühren, gelten weiter als gültig (keine Prüfung über Schalengrenzen hinweg); neue Ergebnisse
+/// fassen solche Flächen nach [`connected_shells`](crate::topology::connected_shells) in eine
+/// Schale.
+///
 /// Mit der Standardtoleranz; [`validate_with`] nimmt die Toleranz des Kernels.
 pub fn validate(solid: &Solid) -> Result<ValidationReport, ValidationError> {
     validate_with(solid, &Tolerance::default())
+}
+
+/// Schlitze und Eckenschleifen (TP 5a) brauchen einen anliegenden Körper: Eine Kante, die nur
+/// eine einzige Ebene benutzt (hin und zurück), ist ein frei stehender Schlitz; die Ecke einer
+/// Eckenschleife muss eine echte Kante einer anderen Fläche berühren. Sonst `EdgeUseCount`.
+fn check_slits_and_vertex_loops(solid: &Solid) -> Result<(), ValidationError> {
+    // Erste Fläche und ob weitere Flächen dazukommen, je Kante und je Ecke (echte Kanten).
+    let mut edge_faces: Vec<Option<(Id<Face>, bool)>> = vec![None; solid.edges.len()];
+    let mut vertex_faces: Vec<Option<(Id<Face>, bool)>> = vec![None; solid.vertices.len()];
+    let note = |slot: &mut Option<(Id<Face>, bool)>, fid: Id<Face>| match slot {
+        Some((first, single)) => *single &= *first == fid,
+        None => *slot = Some((fid, true)),
+    };
+    for (fid, face) in solid.faces.iter() {
+        for lp in std::iter::once(&face.outer).chain(&face.inner) {
+            if solid.is_vertex_loop(lp) {
+                continue;
+            }
+            for he in &lp.half_edges {
+                note(&mut edge_faces[he.edge.index()], fid);
+                let e = &solid.edges[he.edge];
+                for v in [e.start, e.end] {
+                    if let Some(slot) = vertex_faces.get_mut(v.index()) {
+                        note(slot, fid);
+                    }
+                }
+            }
+        }
+    }
+    for (fid, face) in solid.faces.iter() {
+        let plane = matches!(face.surface, Surface::Plane { .. });
+        for lp in std::iter::once(&face.outer).chain(&face.inner) {
+            if solid.is_vertex_loop(lp) {
+                let e = lp.half_edges[0].edge;
+                let v = solid.edges[e].start;
+                let touched = vertex_faces
+                    .get(v.index())
+                    .copied()
+                    .flatten()
+                    .is_some_and(|(first, single)| !single || first != fid);
+                if !touched {
+                    return Err(ValidationError::EdgeUseCount(e.index(), 1));
+                }
+                continue;
+            }
+            if !plane {
+                continue;
+            }
+            for he in &lp.half_edges {
+                if edge_faces[he.edge.index()].is_some_and(|(_, single)| single) {
+                    return Err(ValidationError::EdgeUseCount(he.edge.index(), 2));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Wie [`validate`], mit vorgegebener Toleranz für die Lage der Kanten auf Freiformflächen
@@ -207,6 +369,8 @@ pub fn validate_with(solid: &Solid, tol: &Tolerance) -> Result<ValidationReport,
     let n_edges = solid.edges.len();
     let mut forward = vec![0usize; n_edges];
     let mut backward = vec![0usize; n_edges];
+    // Benutzungen als Eckenschleife (siehe `Solid::is_vertex_loop`).
+    let mut as_vertex_loop = vec![0usize; n_edges];
     let mut inner_loops = 0;
 
     for (fid, face) in solid.faces.iter() {
@@ -214,9 +378,25 @@ pub fn validate_with(solid: &Solid, tol: &Tolerance) -> Result<ValidationReport,
             return Err(ValidationError::MissingPatch(fid.index()));
         }
         inner_loops += face.inner.len();
-        for lp in std::iter::once(&face.outer).chain(face.inner.iter()) {
+        for (li, lp) in std::iter::once(&face.outer)
+            .chain(face.inner.iter())
+            .enumerate()
+        {
             if lp.half_edges.is_empty() {
                 return Err(ValidationError::EmptyLoop(fid.index()));
+            }
+            // Ein Schlitz (TP 5a) umschließt ebenso nichts. Nur auf Ebenen: Auf gekrümmten
+            // Flächen sieht eine Schleife allein aus einer Naht hin und zurück gleich aus.
+            if li == 0 && matches!(face.surface, Surface::Plane { .. }) && lp.is_slit() {
+                return Err(ValidationError::EmptyLoop(fid.index()));
+            }
+            // Eine Eckenschleife umschließt nichts: als äußere Schleife bliebe keine Fläche.
+            if solid.is_vertex_loop(lp) {
+                if li == 0 {
+                    return Err(ValidationError::EmptyLoop(fid.index()));
+                }
+                as_vertex_loop[lp.half_edges[0].edge.index()] += 1;
+                continue;
             }
             for (i, he) in lp.half_edges.iter().enumerate() {
                 if he.forward {
@@ -232,13 +412,32 @@ pub fn validate_with(solid: &Solid, tol: &Tolerance) -> Result<ValidationReport,
         }
     }
 
+    // Jede Kante wird gerade oft und mindestens zweimal benutzt, ebenso oft vorwärts wie
+    // rückwärts: zwei Flächen an einer gewöhnlichen Kante, 2k an einer Klemmkante, an der sich
+    // k Materialkeile berühren.
     for e in 0..n_edges {
         let total = forward[e] + backward[e];
-        if total != 2 {
+        // Die Kante einer Eckenschleife gehört genau dieser einen Schleife.
+        if as_vertex_loop[e] > 0 {
+            if as_vertex_loop[e] != 1 || total != 0 {
+                return Err(ValidationError::EdgeUseCount(e, total + as_vertex_loop[e]));
+            }
+            continue;
+        }
+        if total < 2 || !total.is_multiple_of(2) {
             return Err(ValidationError::EdgeUseCount(e, total));
         }
-        if forward[e] != 1 || backward[e] != 1 {
+        if forward[e] != backward[e] {
             return Err(ValidationError::EdgeOrientation(e));
+        }
+    }
+    check_slits_and_vertex_loops(solid)?;
+    // Mehr als zwei Benutzungen: Die Flächen müssen sich um die Kante zu getrennten
+    // Materialkeilen ordnen (keine aufeinanderliegenden Flächen, keine überlappenden Keile,
+    // keine lose Fläche).
+    for (e, us) in edge_uses(solid).iter().enumerate() {
+        if us.len() > 2 && edge_pairs(solid, Id::from_index(e), us).is_none() {
+            return Err(ValidationError::EdgeWedges(e));
         }
     }
 
@@ -265,29 +464,7 @@ pub fn validate_with(solid: &Solid, tol: &Tolerance) -> Result<ValidationReport,
     let mut total_genus = 0usize;
     let mut used_all: HashSet<Id<Vertex>> = HashSet::new();
     for faces in &shell_faces {
-        let mut edges: HashSet<Id<Edge>> = HashSet::new();
-        let mut rings = 0usize;
-        for &fid in faces {
-            let face = &solid.faces[fid];
-            rings += face.inner.len();
-            for lp in std::iter::once(&face.outer).chain(face.inner.iter()) {
-                for he in &lp.half_edges {
-                    edges.insert(he.edge);
-                }
-            }
-        }
-        let verts: HashSet<Id<Vertex>> = edges
-            .iter()
-            .flat_map(|&e| [solid.edges[e].start, solid.edges[e].end])
-            .collect();
-        used_all.extend(verts.iter().copied());
-        let characteristic =
-            verts.len() as i64 - edges.len() as i64 + faces.len() as i64 - rings as i64;
-        let twice_genus = 2 - characteristic;
-        if twice_genus < 0 || twice_genus % 2 != 0 {
-            return Err(ValidationError::InvalidEulerCharacteristic(characteristic));
-        }
-        total_genus += (twice_genus / 2) as usize;
+        total_genus += shell_genus(solid, faces, &mut used_all)?;
     }
 
     check_holes_within_seams(solid)?;
@@ -298,5 +475,7 @@ pub fn validate_with(solid: &Solid, tol: &Tolerance) -> Result<ValidationReport,
         faces: solid.faces.len(),
         inner_loops,
         genus: total_genus,
+        nonmanifold_edges: crate::topology::nonmanifold_edges(solid).len(),
+        nonmanifold_vertices: crate::topology::nonmanifold_vertices(solid).len(),
     })
 }

@@ -17,6 +17,14 @@ pub struct Edge {
     pub end: Id<Vertex>,
 }
 
+impl Edge {
+    /// Kante der Länge 0 an einer Ecke (`start == end`, `t0 == t1`): die einzige Kante einer
+    /// Eckenschleife ([`Solid::is_vertex_loop`]).
+    pub fn is_point(&self) -> bool {
+        self.start == self.end && self.t0 == self.t1
+    }
+}
+
 /// Durchlaufrichtung einer Kante innerhalb einer Schleife.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HalfEdge {
@@ -32,6 +40,47 @@ pub struct Loop {
 }
 
 impl Loop {
+    /// Die Schleife ohne Schlitze: Folgen zwei Halbkanten derselben Kante gegenläufig
+    /// aufeinander (Abstecher hin und zurück, auch über das Schleifenende hinweg), fallen beide
+    /// weg, bis keine solche Folge mehr bleibt. Eine reine Schlitzschleife wird leer.
+    pub fn without_slits(&self) -> Loop {
+        let mut out: Vec<HalfEdge> = Vec::with_capacity(self.half_edges.len());
+        let back = |a: &HalfEdge, b: &HalfEdge| a.edge == b.edge && a.forward != b.forward;
+        for &h in &self.half_edges {
+            match out.last() {
+                Some(l) if back(l, &h) => {
+                    out.pop();
+                }
+                _ => out.push(h),
+            }
+        }
+        // Über das Ende hinweg: Anfang und Ende heben sich auf.
+        let mut lo = 0;
+        while out.len() - lo >= 2 && back(&out[out.len() - 1], &out[lo]) {
+            out.pop();
+            lo += 1;
+        }
+        Loop {
+            half_edges: out.split_off(lo),
+        }
+    }
+
+    /// Schlitzschleife: Jede Kante läuft in der Schleife gleich oft vorwärts wie rückwärts (eine
+    /// Kante eines anderen Bereichs liegt im Inneren einer Ebene, wie in Fusion). Sie umschließt
+    /// nichts (Fläche 0); Netz und Inhalt der Fläche bleiben wie ohne sie.
+    pub fn is_slit(&self) -> bool {
+        !self.half_edges.is_empty()
+            && self.half_edges.iter().all(|h| {
+                let n = |fw: bool| {
+                    self.half_edges
+                        .iter()
+                        .filter(|o| o.edge == h.edge && o.forward == fw)
+                        .count()
+                };
+                n(true) == n(false)
+            })
+    }
+
     pub fn reversed(&self) -> Loop {
         Loop {
             half_edges: self
@@ -144,6 +193,9 @@ impl Solid {
     /// Alle Kanten, deren eine Nachbarfläche `a` und deren andere `b` erfüllt (in beliebiger
     /// Reihenfolge), aufsteigend nach Id, ohne Doppelte. Eine Naht (dieselbe Fläche auf beiden
     /// Seiten) zählt, wenn diese Fläche `a` und `b` erfüllt. Flächen ohne Marke erfüllen nichts.
+    ///
+    /// An einer Klemmkante (mehr als zwei Benutzungen) zählt jedes Paar zweier verschiedener
+    /// Benutzungen, also auch die beiden Flächen jedes einzelnen Materialkeils.
     pub fn edges_between(
         &self,
         a: impl Fn(&FaceTag) -> bool,
@@ -163,14 +215,14 @@ impl Solid {
         self.edges
             .iter()
             .filter(|(eid, _)| {
-                let u = &uses[eid.index()];
-                let [f1, f2] = u[..] else {
-                    return false;
-                };
-                let (Some(t1), Some(t2)) = (tag(f1), tag(f2)) else {
-                    return false;
-                };
-                (a(t1) && b(t2)) || (b(t1) && a(t2))
+                let tags: Vec<Option<&FaceTag>> =
+                    uses[eid.index()].iter().map(|&f| tag(f)).collect();
+                tags.iter().enumerate().any(|(i, t1)| {
+                    tags[i + 1..].iter().any(|t2| match (t1, t2) {
+                        (Some(t1), Some(t2)) => (a(t1) && b(t2)) || (b(t1) && a(t2)),
+                        _ => false,
+                    })
+                })
             })
             .map(|(id, _)| id)
             .collect()
@@ -229,5 +281,376 @@ impl Solid {
     pub fn half_edge_end(&self, he: HalfEdge) -> Id<Vertex> {
         let e = &self.edges[he.edge];
         if he.forward { e.end } else { e.start }
+    }
+
+    /// Eckenschleife: eine innere Schleife aus genau einer Kante der Länge 0 ([`Edge::is_point`]).
+    /// So berührt eine Ecke eines anderen Bereichs das Innere einer Fläche (wie in Fusion: die
+    /// Fläche bleibt ganz). Sie trägt nichts zu Inhalt, Netz oder Rand der Fläche bei.
+    pub fn is_vertex_loop(&self, lp: &Loop) -> bool {
+        matches!(lp.half_edges.as_slice(), [he] if self.edges.get(he.edge).is_some_and(Edge::is_point))
+    }
+
+    /// Die Halbkante einer Benutzung.
+    pub fn half_edge_at(&self, (fid, li, hi): EdgeUse) -> HalfEdge {
+        let face = &self.faces[fid];
+        let lp = if li == 0 {
+            &face.outer
+        } else {
+            &face.inner[li - 1]
+        };
+        lp.half_edges[hi]
+    }
+}
+
+/// Eine Benutzung einer Kante: Fläche, Schleife (0 = außen, i + 1 = Loch i), Stelle darin.
+pub type EdgeUse = (Id<Face>, usize, usize);
+
+/// Alle Benutzungen je Kante (Index = Kanten-Index), in Flächen-, Schleifen- und
+/// Stellenreihenfolge. Halbkanten mit unbekannter Kante werden übergangen.
+pub fn edge_uses(s: &Solid) -> Vec<Vec<EdgeUse>> {
+    let mut uses: Vec<Vec<EdgeUse>> = vec![Vec::new(); s.edges.len()];
+    for (fid, face) in s.faces.iter() {
+        for (li, lp) in std::iter::once(&face.outer)
+            .chain(face.inner.iter())
+            .enumerate()
+        {
+            for (hi, he) in lp.half_edges.iter().enumerate() {
+                if let Some(u) = uses.get_mut(he.edge.index()) {
+                    u.push((fid, li, hi));
+                }
+            }
+        }
+    }
+    uses
+}
+
+/// Nicht-mannigfaltige Kanten („Klemmkanten“): Kanten mit mehr als zwei Benutzungen, etwa die
+/// gemeinsame Kante zweier Würfel, die sich nur an ihr berühren. Aufsteigend nach Id.
+pub fn nonmanifold_edges(s: &Solid) -> Vec<Id<Edge>> {
+    edge_uses(s)
+        .iter()
+        .enumerate()
+        .filter(|(_, u)| u.len() > 2)
+        .map(|(i, _)| Id::from_index(i))
+        .collect()
+}
+
+/// Nicht-mannigfaltige Ecken („Klemmecken“): Ecken, an denen sich Bereiche nur punktförmig
+/// berühren. Die Flächenwinkel an einer Ecke zerfallen dort in mehrere Gruppen, die über keine
+/// an der Ecke endende Kante zusammenhängen (zwei Würfel Ecke an Ecke). Die Enden einer
+/// Klemmkante zählen nicht, solange ihre Bereiche über diese Kante zusammenhängen.
+/// Aufsteigend nach Id.
+pub fn nonmanifold_vertices(s: &Solid) -> Vec<Id<Vertex>> {
+    let corners = Corners::new(s);
+    let mut uf = UnionFind::new(corners.len());
+    for us in edge_uses(s) {
+        // Alle Benutzungen einer Kante verbinden ihre Winkel an beiden Enden.
+        for w in us.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let (ha, hb) = (s.half_edge_at(a), s.half_edge_at(b));
+            let (a_end, a_start) = (corners.at_end(a), corners.at_start(a));
+            let (b_end, b_start) = (corners.at_end(b), corners.at_start(b));
+            if ha.forward == hb.forward {
+                uf.union(a_end, b_end);
+                uf.union(a_start, b_start);
+            } else {
+                uf.union(a_end, b_start);
+                uf.union(a_start, b_end);
+            }
+        }
+    }
+    // Gruppen je Ecke zählen.
+    let mut groups: Vec<Vec<usize>> = vec![Vec::new(); s.vertices.len()];
+    for c in 0..corners.len() {
+        let v = corners.vertex(s, c);
+        if let Some(g) = groups.get_mut(v.index()) {
+            let root = uf.find(c);
+            if !g.contains(&root) {
+                g.push(root);
+            }
+        }
+    }
+    groups
+        .iter()
+        .enumerate()
+        .filter(|(_, g)| g.len() > 1)
+        .map(|(i, _)| Id::from_index(i))
+        .collect()
+}
+
+/// Schalen aus dem Zusammenhang: Flächen, die eine Kante **oder eine Ecke** gemeinsam haben,
+/// liegen in derselben Schale (zwei Würfel Kante an Kante oder Ecke an Ecke sind eine Schale;
+/// ein frei schwebender Hohlraum bleibt eine eigene). Flächen je Schale aufsteigend nach Id,
+/// Schalen nach ihrer ersten Fläche.
+pub fn connected_shells(s: &Solid) -> Vec<Shell> {
+    let face_ids: Vec<Id<Face>> = s.faces.iter().map(|(id, _)| id).collect();
+    let mut uf = UnionFind::new(face_ids.len());
+    // Erste Fläche (Position in `face_ids`) je Ecke.
+    let mut first_at: Vec<Option<usize>> = vec![None; s.vertices.len()];
+    let mut first_on: Vec<Option<usize>> = vec![None; s.edges.len()];
+    for (i, id) in face_ids.iter().enumerate() {
+        let face = &s.faces[*id];
+        for lp in std::iter::once(&face.outer).chain(face.inner.iter()) {
+            for he in &lp.half_edges {
+                if let Some(slot) = first_on.get_mut(he.edge.index()) {
+                    match *slot {
+                        Some(j) => uf.union(i, j),
+                        None => *slot = Some(i),
+                    }
+                }
+                let Some(e) = s.edges.get(he.edge) else {
+                    continue;
+                };
+                for v in [e.start, e.end] {
+                    if let Some(slot) = first_at.get_mut(v.index()) {
+                        match *slot {
+                            Some(j) => uf.union(i, j),
+                            None => *slot = Some(i),
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut shells: Vec<Shell> = Vec::new();
+    let mut shell_of_root: Vec<Option<usize>> = vec![None; face_ids.len()];
+    for (i, id) in face_ids.iter().enumerate() {
+        let root = uf.find(i);
+        match shell_of_root[root] {
+            Some(k) => shells[k].faces.push(*id),
+            None => {
+                shell_of_root[root] = Some(shells.len());
+                shells.push(Shell { faces: vec![*id] });
+            }
+        }
+    }
+    shells
+}
+
+/// Materialkeile um eine Kante: Paare von Benutzungen (Indizes in `uses`), die zusammen einen
+/// Keil begrenzen, also beim gedanklichen Aufschneiden der Kante zusammenbleiben. Die
+/// Benutzungen werden nach ihrem Winkel um die Kante geordnet; zwischen zwei Nachbarn liegt
+/// abwechselnd Material und Leere.
+///
+/// `None`, wenn das nicht eindeutig geht: Kante ohne Richtung, weniger als zwei oder eine
+/// ungerade Zahl von Benutzungen, zwei Flächen in gleicher Richtung um die Kante, oder Material
+/// und Leere wechseln sich nicht ab.
+///
+/// Bekannte Grenze: Geprüft wird nur im Mittelpunkt der Kante. Für gerade Kanten zwischen Ebenen
+/// ist das genau; bei gekrümmten Flächen oder Kanten könnten sich Keile, die in der Mitte
+/// getrennt sind, zu den Enden hin überschneiden (gekrümmte Berührungen liegen außerhalb des
+/// Umfangs von TP 5a).
+pub fn edge_wedges(s: &Solid, eid: Id<Edge>, uses: &[EdgeUse]) -> Option<Vec<[usize; 2]>> {
+    if uses.len() < 2 || !uses.len().is_multiple_of(2) {
+        return None;
+    }
+    let e = s.edges.get(eid)?;
+    let tm = 0.5 * (e.t0 + e.t1);
+    let m = e.curve.point(tm);
+    // Richtung der Kante von `start` nach `end` (der Parameter darf fallen).
+    let t = (e.curve.tangent(tm) * (e.t1 - e.t0).signum()).try_normalize()?;
+    // Je Benutzung: Richtung in die Fläche hinein (senkrecht zur Kante) und Normale nach außen.
+    let mut dirs: Vec<(DVec3, DVec3)> = Vec::with_capacity(uses.len());
+    for &u in uses {
+        let face = &s.faces[u.0];
+        let he = s.half_edge_at(u);
+        let (pu, pv) = face.surface.project(m);
+        let mut n = face.surface.normal(pu, pv);
+        if !face.same_sense {
+            n = -n;
+        }
+        let h = if he.forward { t } else { -t };
+        // Schleifen laufen links herum um die Außennormale: Die Fläche liegt links der Halbkante.
+        let d = n.cross(h);
+        let d = (d - t * d.dot(t)).try_normalize()?;
+        dirs.push((d, n));
+    }
+    let e1 = dirs[0].0;
+    let e2 = t.cross(e1);
+    let angle = |d: DVec3| {
+        let a = d.dot(e2).atan2(d.dot(e1));
+        if a < 0.0 {
+            a + std::f64::consts::TAU
+        } else {
+            a
+        }
+    };
+    let mut order: Vec<(f64, usize)> = dirs.iter().map(|(d, _)| angle(*d)).zip(0..).collect();
+    order.sort_by(|a, b| a.0.total_cmp(&b.0));
+    const MIN_GAP: f64 = 1e-6;
+    for i in 0..order.len() {
+        let (a, b) = (order[i].0, order[(i + 1) % order.len()].0);
+        let gap = (b - a).rem_euclid(std::f64::consts::TAU);
+        if gap < MIN_GAP {
+            return None;
+        }
+    }
+    // Material liegt bei −n. Zeigt es in Drehrichtung (wachsender Winkel), begrenzt die Fläche
+    // den Keil zur nächsten Fläche in Drehrichtung; die hat ihr Material entgegen der Drehrichtung.
+    let forward_material = |k: usize| {
+        let (d, n) = dirs[k];
+        (-n).dot(t.cross(d)) > 0.0
+    };
+    let start = usize::from(!forward_material(order[0].1));
+    let n = order.len();
+    let mut pairs = Vec::with_capacity(n / 2);
+    for w in 0..n / 2 {
+        let a = order[(start + 2 * w) % n].1;
+        let b = order[(start + 2 * w + 1) % n].1;
+        if !forward_material(a) || forward_material(b) {
+            return None;
+        }
+        pairs.push([a, b]);
+    }
+    Some(pairs)
+}
+
+/// Paarung der Benutzungen einer Kante beim gedanklichen Aufschneiden: bei zwei Benutzungen
+/// diese beiden, bei mehr die Materialkeile aus [`edge_wedges`]. Jedes Paar läuft die Kante
+/// einmal vorwärts und einmal rückwärts. `None`, wenn es keine solche Paarung gibt.
+pub fn edge_pairs(s: &Solid, eid: Id<Edge>, uses: &[EdgeUse]) -> Option<Vec<[usize; 2]>> {
+    let pairs = if uses.len() == 2 {
+        vec![[0, 1]]
+    } else {
+        edge_wedges(s, eid, uses)?
+    };
+    let opposite =
+        |[a, b]: &[usize; 2]| s.half_edge_at(uses[*a]).forward != s.half_edge_at(uses[*b]).forward;
+    pairs.iter().all(opposite).then_some(pairs)
+}
+
+/// Die Häute einer Schale: Flächen, die über gewöhnliche Kanten (genau zwei Benutzungen)
+/// zusammenhängen. Klemmkanten und -ecken trennen also jede Haut ab, ohne Keile zu paaren: Ein
+/// Hohlraum, der die Außenhaut nur an einer Kante oder Ecke berührt, ist eine eigene Haut (an
+/// der Klemmkante liegt jeder Materialkeil zwischen Außenhaut und Hohlraum, eine Keilpaarung
+/// würde beide verbinden). Flächen je Haut in der Reihenfolge von `faces`, Häute nach ihrer
+/// ersten Fläche.
+pub fn shell_skins(s: &Solid, faces: &[Id<Face>]) -> Vec<Vec<Id<Face>>> {
+    let pos: std::collections::HashMap<Id<Face>, usize> =
+        faces.iter().enumerate().map(|(i, f)| (*f, i)).collect();
+    let mut uses: std::collections::BTreeMap<Id<Edge>, Vec<Id<Face>>> = Default::default();
+    for &fid in faces {
+        let face = &s.faces[fid];
+        for lp in std::iter::once(&face.outer).chain(face.inner.iter()) {
+            for he in &lp.half_edges {
+                uses.entry(he.edge).or_default().push(fid);
+            }
+        }
+    }
+    let mut uf = UnionFind::new(faces.len());
+    for us in uses.values() {
+        if let [a, b] = us[..] {
+            uf.union(pos[&a], pos[&b]);
+        }
+    }
+    let mut skins: Vec<Vec<Id<Face>>> = Vec::new();
+    let mut skin_of_root: Vec<Option<usize>> = vec![None; faces.len()];
+    for (i, &fid) in faces.iter().enumerate() {
+        let root = uf.find(i);
+        match skin_of_root[root] {
+            Some(k) => skins[k].push(fid),
+            None => {
+                skin_of_root[root] = Some(skins.len());
+                skins.push(vec![fid]);
+            }
+        }
+    }
+    skins
+}
+
+/// Die Flächenwinkel eines Körpers: je Schleife und Stelle `i` der Winkel an der Ecke zwischen
+/// Halbkante `i` und `i + 1`. Fortlaufend nummeriert.
+pub(crate) struct Corners {
+    /// Erste Nummer je Fläche (Position in `faces.iter()`) und Schleife.
+    base: std::collections::HashMap<(Id<Face>, usize), usize>,
+    lens: std::collections::HashMap<(Id<Face>, usize), usize>,
+    /// Halbkante vor dem Winkel, je Nummer.
+    before: Vec<HalfEdge>,
+    total: usize,
+}
+
+impl Corners {
+    pub(crate) fn new(s: &Solid) -> Self {
+        Self::of_faces(s, s.faces.iter().map(|(id, _)| id))
+    }
+
+    pub(crate) fn of_faces(s: &Solid, faces: impl IntoIterator<Item = Id<Face>>) -> Self {
+        let mut base = std::collections::HashMap::new();
+        let mut lens = std::collections::HashMap::new();
+        let mut before = Vec::new();
+        for fid in faces {
+            let face = &s.faces[fid];
+            for (li, lp) in std::iter::once(&face.outer)
+                .chain(face.inner.iter())
+                .enumerate()
+            {
+                base.insert((fid, li), before.len());
+                lens.insert((fid, li), lp.half_edges.len());
+                before.extend(lp.half_edges.iter().copied());
+            }
+        }
+        let total = before.len();
+        Corners {
+            base,
+            lens,
+            before,
+            total,
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.total
+    }
+
+    /// Der Winkel am Ende der Halbkante der Benutzung `u`.
+    pub(crate) fn at_end(&self, (fid, li, hi): EdgeUse) -> usize {
+        self.base[&(fid, li)] + hi
+    }
+
+    /// Der Winkel am Anfang der Halbkante der Benutzung `u` (Ende der vorigen Halbkante).
+    pub(crate) fn at_start(&self, (fid, li, hi): EdgeUse) -> usize {
+        let n = self.lens[&(fid, li)];
+        self.base[&(fid, li)] + (hi + n - 1) % n
+    }
+
+    /// Die Ecke des Winkels `c`.
+    pub(crate) fn vertex(&self, s: &Solid, c: usize) -> Id<Vertex> {
+        s.half_edge_end(self.before[c])
+    }
+}
+
+/// Einfache Vereinigungs-Suche über `0..n`.
+pub(crate) struct UnionFind {
+    parent: Vec<usize>,
+}
+
+impl UnionFind {
+    pub(crate) fn new(n: usize) -> Self {
+        UnionFind {
+            parent: (0..n).collect(),
+        }
+    }
+
+    pub(crate) fn find(&mut self, mut x: usize) -> usize {
+        while self.parent[x] != x {
+            self.parent[x] = self.parent[self.parent[x]];
+            x = self.parent[x];
+        }
+        x
+    }
+
+    pub(crate) fn union(&mut self, a: usize, b: usize) {
+        let (ra, rb) = (self.find(a), self.find(b));
+        if ra != rb {
+            self.parent[ra] = rb;
+        }
+    }
+
+    /// Zahl der Gruppen unter den Elementen `items`.
+    pub(crate) fn groups(&mut self, items: impl IntoIterator<Item = usize>) -> usize {
+        let mut roots: Vec<usize> = items.into_iter().map(|x| self.find(x)).collect();
+        roots.sort_unstable();
+        roots.dedup();
+        roots.len()
     }
 }

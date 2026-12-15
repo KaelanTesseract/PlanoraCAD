@@ -207,3 +207,112 @@ fn inserting_at_the_marker_only_allows_earlier_references() {
     assert_eq!(d.index_of(m), Some(1));
     d.check_invariants().unwrap();
 }
+
+fn block(d: &mut Document, name: &str, size: DVec3, origin: DVec3) -> FeatureId {
+    d.add_feature(name, FeatureKind::Box { size, origin })
+        .unwrap()
+}
+
+fn boolean(
+    d: &mut Document,
+    name: &str,
+    target: FeatureId,
+    tool: FeatureId,
+    op: BoolOp,
+) -> FeatureId {
+    let r = |feature| BodyRef { feature, index: 0 };
+    d.add_feature(
+        name,
+        FeatureKind::Boolean {
+            target: r(target),
+            tool: r(tool),
+            op,
+        },
+    )
+    .unwrap()
+}
+
+/// Stücke, die sich nur an Kanten berühren (Handtest 2 H2), bleiben wie in Fusion ein Körper
+/// (nicht mannigfaltige Kanten). Getrennte Stücke ohne Berührung bleiben wie bisher ein Körper.
+#[test]
+fn boolean_keeps_pieces_touching_at_edges_as_one_body() {
+    let mut d = Document::new();
+    let base = block(
+        &mut d,
+        "A",
+        DVec3::new(40.0, 30.0, 20.0),
+        DVec3::new(-20.0, -15.0, -20.0),
+    );
+    let boss = block(
+        &mut d,
+        "B",
+        DVec3::new(16.0, 12.0, 10.0),
+        DVec3::new(-8.0, -6.0, 0.0),
+    );
+    let joined = boolean(&mut d, "U", base, boss, BoolOp::Union);
+    let pocket = block(
+        &mut d,
+        "C",
+        DVec3::new(16.0, 12.0, 10.0),
+        DVec3::new(-8.0, -6.0, -10.0),
+    );
+    let cut = boolean(&mut d, "D", joined, pocket, BoolOp::Difference);
+    assert_eq!(d.feature(cut).unwrap().status, FeatureStatus::Ok);
+    let bodies: Vec<_> = d
+        .visible_bodies()
+        .into_iter()
+        .filter(|v| v.body.feature == cut)
+        .collect();
+    assert_eq!(bodies.len(), 1);
+    let s = bodies[0].solid;
+    assert_eq!(s.shells.len(), 1);
+    planora_kernel::validate(s).unwrap();
+    let zmax = s
+        .vertices
+        .iter()
+        .map(|(_, v)| v.point.z)
+        .fold(f64::MIN, f64::max);
+    assert_eq!(zmax, 10.0, "der Zapfen gehört zum Körper");
+
+    // Getrennte Stücke ohne Berührung: unverändert ein Körper.
+    let mut d = Document::new();
+    let a = block(&mut d, "A", DVec3::splat(10.0), DVec3::ZERO);
+    let b = block(&mut d, "B", DVec3::splat(10.0), DVec3::new(30.0, 0.0, 0.0));
+    let u = boolean(&mut d, "U", a, b, BoolOp::Union);
+    let n = d
+        .visible_bodies()
+        .into_iter()
+        .filter(|v| v.body.feature == u)
+        .count();
+    assert_eq!(n, 1);
+}
+
+/// Handtest 3 K8: Ein angelegtes, nicht rechenbares Feature wieder herausnehmen gibt auch seine
+/// Kennung frei; das Bild gleicht dem vor dem Anlegen (kein leerer Rückgängig-Schritt).
+#[test]
+fn discard_added_restores_the_snapshot_before() {
+    let mut d = Document::new();
+    boxed(&mut d, "Quader 1", 10.0);
+    let before = d.snapshot();
+    let id = d
+        .add_feature(
+            "Kaputt",
+            FeatureKind::Box {
+                size: DVec3::new(-1.0, 1.0, 1.0),
+                origin: DVec3::ZERO,
+            },
+        )
+        .unwrap();
+    assert!(matches!(
+        d.feature(id).unwrap().status,
+        FeatureStatus::Error(_)
+    ));
+    assert_eq!(d.discard_added(id).unwrap(), vec![id]);
+    assert!(d.snapshot().same_content(&before));
+    // Eine ältere Kennung gibt das Herausnehmen nicht frei.
+    let next = d.next_id();
+    let q2 = boxed(&mut d, "Quader 2", 5.0);
+    boxed(&mut d, "Quader 3", 5.0);
+    d.discard_added(q2).unwrap();
+    assert_eq!(d.next_id(), next + 2);
+}

@@ -380,6 +380,7 @@ fn with_sketch(sf: SketchFeature) -> Snapshot {
         suppressed: false,
         kind: FeatureKind::Sketch(sf),
         formulas: Default::default(),
+        body_keys: Vec::new(),
     });
     s
 }

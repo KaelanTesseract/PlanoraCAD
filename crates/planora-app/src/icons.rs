@@ -1884,6 +1884,8 @@ pub enum IconSource {
     Dimension(planora_drawing::dimension::DimKind),
     /// Befehl des Menüs „Konstruieren“ (Skizzen 6).
     Plane(crate::plane_dialog::PlaneCommand),
+    /// Eintrag einer Auswahlliste des Fensters „Extrudieren“ (TP 5a, Handtest D4).
+    Extrude(ExtrudeIcon),
 }
 
 /// Symbol zu einer Körperart (Menü „Erzeugen“, Feature-Baum): wo Phosphor ein passendes Symbol
@@ -2000,6 +2002,171 @@ pub fn paint_source(painter: &Painter, rect: Rect, source: IconSource, color: Co
         IconSource::Body(k) => paint_body_icon(painter, rect, k, color),
         IconSource::Dimension(k) => paint_dimension_icon(k)(painter, rect, color),
         IconSource::Plane(cmd) => paint_plane_icon(painter, rect, Some(cmd), color),
+        IconSource::Extrude(e) => paint_extrude_icon(painter, rect, e, color),
+    }
+}
+
+/// Symbol als Baustein eines Knopfs oder einer Auswahlliste (16 px): Schriftsymbole als Text,
+/// gezeichnete in der Strichfarbe der Symbole (Theme).
+pub fn source_atom<'a>(source: IconSource) -> egui::Atom<'a> {
+    if let IconSource::Font(icon) = source {
+        return atom(icon).into();
+    }
+    egui::Atom::paint(
+        vec2(LABEL_ICON_SIZE, LABEL_ICON_SIZE),
+        move |ui: &egui::Ui, args: egui::AtomPaintArgs| {
+            paint_source(
+                ui.painter(),
+                args.rect,
+                source,
+                stroke_color(ui.visuals().dark_mode, false),
+            );
+        },
+    )
+}
+
+// ---------------------------------------------------------------------------------------------
+// Symbole der Auswahllisten von „Extrudieren“ (eigene Zeichnung, Handtest D4)
+// ---------------------------------------------------------------------------------------------
+
+/// Symbole der Auswahllisten Richtung, Start, Grenztyp und Wandposition des Fensters
+/// „Extrudieren“. Schlicht gezeichnet: eine waagerechte Linie ist die Profilebene, der Pfeil die
+/// Extrusionsrichtung. (Die Operationen nutzen die Schriftsymbole von „Kombinieren“.)
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ExtrudeIcon {
+    /// Richtung: Eine Seite (ein Pfeil nach oben).
+    OneSide,
+    /// Richtung: Zwei Seiten (langer Pfeil nach oben, kurzer nach unten).
+    TwoSides,
+    /// Richtung: Symmetrisch (gleich lange Pfeile nach oben und unten).
+    Symmetric,
+    /// Start: Profilebene (Pfeil beginnt auf der Linie).
+    StartProfile,
+    /// Start: Versatz (Pfeil beginnt über der Linie, gestrichelter Abstand).
+    StartOffset,
+    /// Start: Objekt (Pfeil beginnt auf einem Körper).
+    StartObject,
+    /// Grenztyp: Abstand (Pfeil mit Maßstrich).
+    ExtentDistance,
+    /// Grenztyp: Auf Objekt (Pfeil endet an einer Zielebene).
+    ExtentToObject,
+    /// Grenztyp: Alle (Pfeil durch zwei Körper).
+    ExtentAll,
+    /// Wandposition: Seite 1 (Wand auf einer Seite der Kurve).
+    WallSide1,
+    /// Wandposition: Seite 2.
+    WallSide2,
+    /// Wandposition: Mittig.
+    WallCenter,
+}
+
+impl ExtrudeIcon {
+    /// Alle Symbole (für Tests).
+    pub const ALL: [ExtrudeIcon; 12] = [
+        ExtrudeIcon::OneSide,
+        ExtrudeIcon::TwoSides,
+        ExtrudeIcon::Symmetric,
+        ExtrudeIcon::StartProfile,
+        ExtrudeIcon::StartOffset,
+        ExtrudeIcon::StartObject,
+        ExtrudeIcon::ExtentDistance,
+        ExtrudeIcon::ExtentToObject,
+        ExtrudeIcon::ExtentAll,
+        ExtrudeIcon::WallSide1,
+        ExtrudeIcon::WallSide2,
+        ExtrudeIcon::WallCenter,
+    ];
+}
+
+/// Zeichnet ein [`ExtrudeIcon`] in `rect` (Strichbreite [`STROKE_WIDTH`], runde Enden).
+pub fn paint_extrude_icon(painter: &Painter, rect: Rect, icon: ExtrudeIcon, color: Color32) {
+    let stroke = Stroke::new(STROKE_WIDTH, color);
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.42;
+    let p = |x: f32, y: f32| c + vec2(x * r, y * r);
+    // Pfeil von `a` nach `b` mit Spitze bei `b`.
+    let arrow = |a: Pos2, b: Pos2| {
+        seg(painter, [a, b], stroke);
+        let d = (b - a).normalized() * (r * 0.45);
+        let n = vec2(-d.y, d.x) * 0.8;
+        seg(painter, [b, b - d + n], stroke);
+        seg(painter, [b, b - d - n], stroke);
+    };
+    let line = |a: Pos2, b: Pos2| seg(painter, [a, b], stroke);
+    let dashed = |a: Pos2, b: Pos2| {
+        for k in 0..3 {
+            let t0 = k as f32 / 3.0;
+            let t1 = t0 + 1.0 / 6.0;
+            painter.line_segment([a + (b - a) * t0, a + (b - a) * t1], stroke);
+        }
+    };
+    let rect_at = |min: Pos2, max: Pos2| {
+        painter.rect_stroke(
+            Rect::from_min_max(min, max),
+            0.0,
+            stroke,
+            egui::StrokeKind::Middle,
+        );
+    };
+    match icon {
+        ExtrudeIcon::OneSide => {
+            line(p(-1.0, 0.8), p(1.0, 0.8));
+            arrow(p(0.0, 0.8), p(0.0, -1.0));
+        }
+        ExtrudeIcon::TwoSides => {
+            line(p(-1.0, 0.3), p(1.0, 0.3));
+            arrow(p(0.0, 0.3), p(0.0, -1.0));
+            arrow(p(0.0, 0.3), p(0.0, 1.0));
+        }
+        ExtrudeIcon::Symmetric => {
+            line(p(-1.0, 0.0), p(1.0, 0.0));
+            arrow(p(0.0, 0.0), p(0.0, -1.0));
+            arrow(p(0.0, 0.0), p(0.0, 1.0));
+        }
+        ExtrudeIcon::StartProfile => {
+            line(p(-1.0, 0.8), p(1.0, 0.8));
+            arrow(p(0.0, 0.8), p(0.0, -1.0));
+            // Der Startpunkt liegt auf der Profilebene.
+            painter.circle_filled(p(0.0, 0.8), STROKE_WIDTH * 1.6, color);
+        }
+        ExtrudeIcon::StartOffset => {
+            line(p(-1.0, 0.9), p(1.0, 0.9));
+            dashed(p(-0.6, 0.9), p(-0.6, 0.2));
+            line(p(-1.0, 0.2), p(1.0, 0.2));
+            arrow(p(0.4, 0.2), p(0.4, -1.0));
+        }
+        ExtrudeIcon::StartObject => {
+            rect_at(p(-1.0, 0.4), p(1.0, 1.0));
+            arrow(p(0.0, 0.4), p(0.0, -1.0));
+        }
+        ExtrudeIcon::ExtentDistance => {
+            line(p(-1.0, 0.9), p(0.4, 0.9));
+            arrow(p(-0.3, 0.9), p(-0.3, -0.9));
+            // Maßlinie mit Enden rechts daneben.
+            line(p(0.8, 0.9), p(0.8, -0.9));
+            line(p(0.55, -0.9), p(1.05, -0.9));
+            line(p(0.55, 0.9), p(1.05, 0.9));
+        }
+        ExtrudeIcon::ExtentToObject => {
+            line(p(-1.0, 0.9), p(1.0, 0.9));
+            line(p(-1.0, -0.9), p(1.0, -0.9));
+            arrow(p(0.0, 0.9), p(0.0, -0.75));
+        }
+        ExtrudeIcon::ExtentAll => {
+            rect_at(p(-0.9, -0.55), p(0.9, -0.15));
+            rect_at(p(-0.9, 0.15), p(0.9, 0.55));
+            arrow(p(0.0, 1.0), p(0.0, -1.0));
+        }
+        ExtrudeIcon::WallSide1 | ExtrudeIcon::WallSide2 | ExtrudeIcon::WallCenter => {
+            // Die Kurve senkrecht in der Mitte, die Wand als Rechteck daneben bzw. mittig.
+            let (x0, x1) = match icon {
+                ExtrudeIcon::WallSide1 => (-0.9, 0.0),
+                ExtrudeIcon::WallSide2 => (0.0, 0.9),
+                _ => (-0.45, 0.45),
+            };
+            rect_at(p(x0, -0.9), p(x1, 0.9));
+            dashed(p(0.0, -1.1), p(0.0, 1.1));
+        }
     }
 }
 

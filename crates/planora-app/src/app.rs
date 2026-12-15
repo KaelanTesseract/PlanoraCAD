@@ -44,8 +44,8 @@ use planora_i18n::tr;
 use planora_kernel::BoolOp;
 use planora_plugin_host::command_places::CommandPlace;
 use planora_project::config::WindowState;
-use planora_render::ViewFace;
 use planora_render::gpu::{GpuScene, access_attempt, access_repaint_after, access_retry_repaint};
+use planora_render::{Pick, ViewFace};
 use planora_update::Update;
 use planora_update::check::{CheckOutcome, HttpSource, NetError, ReleaseSource, due};
 use planora_update::install::{
@@ -2769,11 +2769,27 @@ fn sketch_target(state: &AppState) -> Option<planora_feature::FeatureId> {
         .or(sketches.last().map(|(id, _)| *id))
 }
 
+/// Gewählte ebene Körperfläche oder Skizzenkurve, die „Extrudieren“ als Profil nimmt (TP 5a,
+/// wie Fusion): Feature (Körper bzw. Skizze) und die Wahl.
+pub fn extrude_pick(state: &AppState) -> Option<(planora_feature::FeatureId, Pick)> {
+    match state.selection? {
+        Pick::Face(f) if !state.is_mesh(f.body) => {
+            let b = state.bodies.get(f.body)?;
+            planora_sketch::plane_of_face(&b.solid, f.face)?;
+            Some((b.source.feature, Pick::Face(f)))
+        }
+        Pick::SketchCurve { sketch, curve } => Some((sketch, Pick::SketchCurve { sketch, curve })),
+        _ => None,
+    }
+}
+
 /// Grund, warum `kind` gerade nicht geht (Menü und Befehlsfeld); `None`: erlaubt.
 /// Extrusion und Drehung brauchen eine Skizze; freistehende Grundkörper gehen immer.
 pub fn create_blocked(ws: &Workspace, kind: CreateKind) -> Option<String> {
     let state = &ws.active_tab().state;
     match kind {
+        // Eine gewählte ebene Fläche oder Skizzenkurve ist selbst das Profil (wie Fusion).
+        CreateKind::Extrusion if extrude_pick(state).is_some() => None,
         CreateKind::Extrusion | CreateKind::Revolution => sketch_target(state)
             .is_none()
             .then(|| tr!("menu-create-need-sketch")),
@@ -2802,7 +2818,11 @@ pub fn do_create(ws: &mut Workspace, kind: CreateKind) {
             height: 40.0,
         },
         CreateKind::Extrusion | CreateKind::Revolution => {
-            let Some(i) = sketch_target(&tab.state) else {
+            let picked = (kind == CreateKind::Extrusion)
+                .then(|| extrude_pick(&tab.state))
+                .flatten();
+            let Some(i) = picked.map_or_else(|| sketch_target(&tab.state), |(sk, _)| Some(sk))
+            else {
                 return;
             };
             if tab.state.try_close_sketch().is_err() {
@@ -2812,8 +2832,11 @@ pub fn do_create(ws: &mut Workspace, kind: CreateKind) {
             tab.state.cancel_pending_pick();
             tab.dialog = Some(if kind == CreateKind::Revolution {
                 CreateDialog::revolve_sketch(&tab.state, i)
+            } else if picked.is_none() && tab.state.selected_feature == Some(i) {
+                // Ganze Skizze gewählt (Browser, Zeitleiste): alle Profile (Spec §4.2, A3).
+                CreateDialog::extrude_whole_sketch(&tab.state, i)
             } else {
-                CreateDialog::extrude_sketch(&tab.state, i)
+                CreateDialog::extrude_with(&tab.state, i, picked.map(|(_, p)| p))
             });
             return;
         }
@@ -2826,7 +2849,7 @@ pub fn do_create(ws: &mut Workspace, kind: CreateKind) {
     }
 }
 
-/// Öffnet den Dialog „Boolesche Operation“ mit vorgewählter Operation (Menü und Chips).
+/// Öffnet den Dialog „Kombinieren“ mit vorgewählter Operation (Menü und Chips).
 pub fn open_boolean(ws: &mut Workspace, op: BoolOp) {
     let name = match op {
         BoolOp::Union => "Union",
@@ -3651,16 +3674,23 @@ pub fn drop_dialogs_in_sketch_mode(
 /// Ohne offenen Dialog mit Profilwahl (Extrudieren, Drehen, Bearbeiten einer Extrusion oder
 /// Rotation) zeigt die 3D-Ansicht keine Profile zum Anklicken.
 pub fn clear_profile_pick_without_dialog(tab: &mut crate::workspace::DocTab) {
-    let picking = tab
-        .dialog
-        .as_ref()
-        .is_some_and(|d| d.profile_choice().is_some())
+    let picking = tab.dialog.as_ref().is_some_and(CreateDialog::picks_in_view)
         || tab
             .feature_dialog
             .as_ref()
             .is_some_and(FeatureDialog::picks_profiles);
     if !picking {
         tab.state.profile_pick = None;
+    }
+    // Das Fenster „Extrudieren“ ist auf einem anderen Weg zu (Rückgängig, anderer Befehl):
+    // sein Wahlmodus endet mit ihm.
+    let extruding = matches!(tab.dialog, Some(CreateDialog::Extrude(_)))
+        || tab
+            .feature_dialog
+            .as_ref()
+            .is_some_and(|d| d.extrude_form().is_some());
+    if !extruding {
+        crate::extrude_dialog::ExtrudeForm::finish(&mut tab.state);
     }
 }
 
@@ -3981,6 +4011,8 @@ impl eframe::App for PlanoraApp {
             && tab.svg_dialog.is_none()
             && tab.canvas_dialog.is_none()
             && tab.section_dialog.is_none()
+            // Das Fenster „Extrudieren“ beendet seinen Wahlmodus selbst.
+            && !tab.state.extrude_view_pick
             && tab.state.plane_pick.is_some()
         {
             PlaneDialog::finish(&mut tab.state);

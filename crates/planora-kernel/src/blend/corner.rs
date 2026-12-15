@@ -351,6 +351,7 @@ pub fn corner_three(
             origin: 0,
             role: format!("Ecke {index}"),
         }),
+        source: None,
     };
     let volume = -corner_cell_volume(solid, geoms, v, list, &faces, n, center, r);
     Ok((cuts, piece, volume))

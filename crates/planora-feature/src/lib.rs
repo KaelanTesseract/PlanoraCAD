@@ -6,12 +6,18 @@ mod appearances;
 mod body_extent;
 pub mod canvas;
 pub mod clipboard;
+mod combine;
 mod compute;
 mod dimensions;
 mod drawings;
 mod edge_comb;
 pub mod error;
 pub mod expr;
+mod extent;
+mod extrude_build;
+pub mod extrude_options;
+mod extrude_thin;
+mod face_refs;
 pub mod formulas;
 pub mod georef;
 mod include;
@@ -68,6 +74,7 @@ pub use canvas::{
     MIN_CANVAS_SCALE, image_hash,
 };
 pub use clipboard::{ClipFormula, ClipSlot, FeatureClip, PasteReport, copy_selection, paste_clip};
+pub use combine::{extrude_tool_bounds, extrude_touched_bodies};
 pub use compute::MAX_COORD_MM;
 pub use dimensions::{
     MAX_DECIMALS, MAX_DIM_TEXT_CHARS, MAX_FIT_CHARS, MAX_HINT_MM, MAX_ROLE_CHARS, MAX_TOL_MM,
@@ -82,6 +89,10 @@ pub use error::FeatureError;
 pub use expr::{
     MAX_COMMENT_CHARS, MAX_FORMULA_CHARS, MAX_FORMULA_DEPTH, MAX_PARAM_NAME_CHARS, MAX_PARAMETERS,
     ParamUnit,
+};
+pub use extrude_options::{
+    BodyOp, ExtendMode, Extent, ExtentTarget, ExtrudeDirection2, ExtrudeOptions, ExtrudeStart,
+    Participants, Side2, Thin, WallLocation,
 };
 pub use formulas::{
     FieldKey, Formulas, constraint_unit, field_keys, field_label, field_unit, field_value,

@@ -588,7 +588,7 @@ fn commands_and_places_speak_english() {
     with_lang(&english(), || {
         assert_eq!(
             commands::need_sketch(),
-            "Choose a sketch with a closed profile first."
+            "Choose a sketch with a profile or curves first."
         );
         assert_eq!(commands::need_body(), "Choose a body first.");
         assert_eq!(commands::need_selection(), "Choose a body or step first.");

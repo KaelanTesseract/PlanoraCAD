@@ -432,6 +432,7 @@ fn features(before: &Snapshot, after: &Snapshot) -> Option<String> {
                 FeatureKind::Sketch(_) => tr!("undo-sketch-edit"),
                 FeatureKind::Plane(_) => tr!("undo-plane-edit"),
                 FeatureKind::Canvas(_) => tr!("undo-canvas-edit"),
+                FeatureKind::Extrude { .. } => tr!("undo-extrude-edit"),
                 _ => tr!("undo-feature-change"),
             },
         });

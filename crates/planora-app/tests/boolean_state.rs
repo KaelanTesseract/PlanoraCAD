@@ -49,8 +49,8 @@ fn boolean_replaces_both_bodies_with_the_result() {
         "{vol}"
     );
     // Seit Task 9 heißen Boolesche Features nach ihrer Art (Brief-Test des Feature-Baums
-    // verlangt „Boolesche Operation 1“); vorher „Abzug N“.
-    assert!(s.bodies[0].name.contains("Boolesche Operation"));
+    // verlangt „Kombinieren 1“); vorher „Abzug N“.
+    assert!(s.bodies[0].name.contains("Kombinieren"));
 }
 
 #[test]
@@ -150,7 +150,7 @@ fn boolean_result_takes_the_lower_index_and_is_selected() {
     assert_eq!(s.bodies.len(), 2);
     assert_eq!(s.bodies[0].name, "Erster");
     // Seit Task 9 heißen Boolesche Features nach ihrer Art (Brief-Test des Feature-Baums).
-    assert_eq!(s.bodies[1].name, "Boolesche Operation 1");
+    assert_eq!(s.bodies[1].name, "Kombinieren 1");
     assert_eq!(s.bodies[1].kind, BodyKind::Combined);
     assert_eq!(s.selected_body, Some(1));
     assert!(s.selection.is_none() && s.hover.is_none());

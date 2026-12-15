@@ -69,8 +69,8 @@ pub fn edge_uses(solid: &Solid, edge: Id<Edge>) -> Vec<EdgeUse> {
 }
 
 /// Die beiden Seiten der Kante. `first_face` legt Fläche 1 fest (sonst die erste Verwendung).
-/// Fehler: Kante nicht im Körper, nicht genau zwei Verwendungen, Naht (beide Seiten dieselbe
-/// Fläche) oder `first_face` grenzt nicht an die Kante.
+/// Fehler: Kante nicht im Körper oder an keinem Flächenpaar, Klemmkante (mehr als zwei
+/// Verwendungen), Naht (beide Seiten dieselbe Fläche) oder `first_face` grenzt nicht an die Kante.
 pub fn edge_sides(
     solid: &Solid,
     edge: Id<Edge>,
@@ -80,11 +80,17 @@ pub fn edge_sides(
         return Err(BlendError::EdgeNotFound);
     }
     let uses = edge_uses(solid, edge);
-    if uses.len() != 2 {
-        return Err(BlendError::InvalidInput(tr!(
-            "kernel-blend-edge-used-times",
-            n = uses.len()
+    // Klemmkante (Schlitzkanten eingeschlossen): Wie in Fusion lässt sie sich nicht verrunden;
+    // eine Rundung bräuchte genau ein Flächenpaar.
+    if uses.len() > 2 {
+        return Err(BlendError::NotBlendable(tr!(
+            "kernel-blend-edge-used-times"
         )));
+    }
+    // Eine Verwendung: Punktkante einer Eckenschleife (kein Flächenrand zum Verrunden). Offene
+    // Kanten unvollständiger Körper erreichen diese Stelle nicht: `blend` prüft den Körper vorher.
+    if uses.len() < 2 {
+        return Err(BlendError::EdgeNotFound);
     }
     if uses[0].face == uses[1].face {
         return Err(BlendError::SeamEdge);

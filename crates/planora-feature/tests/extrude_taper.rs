@@ -42,6 +42,7 @@ fn doc_with(side: f64, h: f64, taper: f64) -> (Document, FeatureId) {
                 profiles: ProfileSel::Refs(refs),
                 height: h,
                 taper,
+                options: None,
             },
         )
         .unwrap();

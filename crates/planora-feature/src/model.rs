@@ -1,5 +1,6 @@
 //! Datenmodell des Feature-Baums: Features, ihre Arten und das Dokument.
 
+use crate::extrude_options::ExtrudeOptions;
 use crate::isoparametric::IsoDirection;
 use crate::plugin_bodies::PluginRecipe;
 use crate::refs::{EdgeRef, FaceRef};
@@ -24,6 +25,13 @@ pub struct FeatureId(pub u64);
 pub struct BodyRef {
     pub feature: FeatureId,
     pub index: usize,
+}
+
+impl BodyRef {
+    /// Marke für einen Körper, der sich beim Umstellen von Operation oder Körperliste nicht
+    /// eindeutig zuordnen ließ: kein Körper hat diesen Index, das spätere Feature meldet dann
+    /// einen Fehler statt still einen anderen Körper zu nehmen (Spec §6.1).
+    pub const LOST_INDEX: usize = usize::MAX;
 }
 
 /// Kennung eines Netzes in der Netztabelle des Dokuments (ab 1); wird nie wiederverwendet.
@@ -529,6 +537,11 @@ pub enum ProfileSel {
     /// Verweise auf Flächen der Skizze ([`planora_sketch::ExtractedProfiles::find`]);
     /// nebeneinanderliegende Flächen ergeben einen Körper, getrennte je einen (wie Fusion).
     Refs(Vec<ProfileRef>),
+    /// Ebene Körperflächen als Profil (Extrusion ab Format 35); `sketch` des Features trägt dann
+    /// das Feature der ersten Fläche und dient nur als Abhängigkeit.
+    Faces(Vec<FaceRef>),
+    /// Kurven der Skizze (für „Dünn“, Extrusion ab Format 35).
+    Curves(Vec<CurveId>),
 }
 
 /// Art eines Features mit seinen Parametern (Maße in Millimetern).
@@ -563,6 +576,9 @@ pub enum FeatureKind {
         height: f64,
         /// Verjüngungswinkel in Grad (wie Fusion: positiv = Querschnitt wächst), Vorgabe 0.
         taper: f64,
+        /// Start, Grenztypen, Richtung, Dünn, Operation und Körper (TP 5a); `None` = alles
+        /// auf der Vorgabe (eine Seite, Abstand, neuer Körper).
+        options: Option<Box<ExtrudeOptions>>,
     },
     Revolve {
         sketch: FeatureId,
@@ -648,8 +664,29 @@ impl FeatureKind {
             | FeatureKind::MeshBody { .. }
             | FeatureKind::StepBody { .. }
             | FeatureKind::PluginBody(_) => Vec::new(),
-            FeatureKind::Extrude { sketch, .. } | FeatureKind::Revolve { sketch, .. } => {
-                vec![*sketch]
+            FeatureKind::Extrude {
+                sketch,
+                profiles,
+                options,
+                ..
+            } => {
+                let mut d = vec![*sketch];
+                if let ProfileSel::Faces(faces) = profiles {
+                    d.extend(faces.iter().map(|f| FeatureId(f.origin)));
+                }
+                if let Some(o) = options {
+                    o.dependencies(&mut d);
+                }
+                d
+            }
+            FeatureKind::Revolve {
+                sketch, profiles, ..
+            } => {
+                let mut d = vec![*sketch];
+                if let ProfileSel::Faces(faces) = profiles {
+                    d.extend(faces.iter().map(|f| FeatureId(f.origin)));
+                }
+                d
             }
             FeatureKind::Boolean { target, tool, .. } => vec![target.feature, tool.feature],
             FeatureKind::Move { body, .. } => vec![body.feature],
@@ -698,7 +735,8 @@ impl FeatureKind {
 
     /// Körper, die diese Art verbraucht (ersetzt): Ziel und Werkzeug einer Booleschen
     /// Operation, der Körper von Verschieben und Verrunden. Grundlage der Sichtbarkeit und der
-    /// Körperspitzen ([`Document::body_tips`]).
+    /// Körperspitzen ([`Document::body_tips`]). Eine Extrusion mit Operation verbraucht Körper
+    /// erst nach ihrer Berechnung; das liefert [`Document::consumed_by`], hier ist sie leer.
     pub fn consumed_bodies(&self) -> Vec<BodyRef> {
         match self {
             FeatureKind::Boolean { target, tool, .. } => vec![*target, *tool],
@@ -716,6 +754,16 @@ impl FeatureKind {
             | FeatureKind::Plane(_)
             | FeatureKind::Canvas(_) => Vec::new(),
         }
+    }
+
+    /// Eine Extrusion mit Verbinden, Ausschneiden oder Schnittmenge (TP 5a, Spec §6): Sie
+    /// verrechnet ihre Werkzeuge mit vorhandenen Körpern und ersetzt diese.
+    pub fn combines_bodies(&self) -> bool {
+        matches!(
+            self,
+            FeatureKind::Extrude { options: Some(o), .. }
+                if o.op != crate::extrude_options::BodyOp::NewBody
+        )
     }
 
     /// Form der Formtabelle, auf die das Feature verweist (STEP-Körper und Plug-in-Körper
@@ -822,6 +870,17 @@ pub(crate) struct FeatureResult {
     /// Koordinatensystem des Trägers einer Leinwand (siehe [`Document::canvas_frame`]); bei
     /// verlorener Fläche die letzte Lage.
     pub(crate) canvas: Option<Frame>,
+    /// Extrusion mit Verbinden, Ausschneiden oder Schnittmenge (TP 5a, Spec §6.1): Ergebnis `i`
+    /// gehört zum beteiligten Körper `participants[i]` (Kennung und Namen folgen ihm); weitere
+    /// Ergebnisse sind neue Körper. Sonst leer.
+    pub(crate) participants: Vec<BodyRef>,
+    /// Beim Verbinden in ein anderes Ergebnis aufgegangene oder beim Ausschneiden ganz
+    /// entfernte Beteiligte (ohne eigenen Platz); verbraucht wie `participants`.
+    pub(crate) absorbed: Vec<BodyRef>,
+    /// Platz der Vereinigung beim Verbinden (dorthin folgen Bezüge auf `absorbed`).
+    pub(crate) joined: Option<usize>,
+    /// Feste Kennungen der neuen Körper hinter den Plätzen (abgetrennte Stücke).
+    pub(crate) piece_keys: Vec<planora_drawing::parts::BodyKey>,
 }
 
 #[derive(Clone, Debug)]
@@ -846,6 +905,11 @@ pub struct Feature {
     /// Warnung der letzten Berechnung bei Status `Ok` (etwa verlorene Bezüge projizierter
     /// Skizzenkurven); wird nur gerechnet, nicht gespeichert und zählt nicht zum Stand.
     pub(crate) warning: Option<String>,
+    /// Je Körperbezug der Art die Kennung (`body_key`) bei der letzten gelungenen Berechnung
+    /// (Spec §6.1, [`Document::follow_body_keys`]). Bei einem Fehler behalten, damit ein
+    /// verlorener Bezug nicht später still weiterrechnet; die Einträge für Bezüge auf eine
+    /// Extrusion mit Operation stehen im Bild und in der Datei (Rückgängig, Laden).
+    pub(crate) body_keys: Vec<(BodyRef, planora_drawing::parts::BodyKey)>,
 }
 
 impl Feature {

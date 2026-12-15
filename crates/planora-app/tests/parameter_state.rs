@@ -244,6 +244,7 @@ fn bytes_grow() {
         suppressed: false,
         kind: FeatureKind::Sketch(sf.clone()),
         formulas: Formulas::new(),
+        body_keys: Vec::new(),
     });
     let mut sk_snap_with = sk_snap.clone();
     sk_snap_with.features[0].kind = FeatureKind::Sketch(sf_with);

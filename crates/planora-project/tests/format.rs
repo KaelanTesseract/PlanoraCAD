@@ -94,6 +94,7 @@ fn full_document() -> Document {
             profiles: ProfileSel::Index(0),
             height: 4.0,
             taper: 0.0,
+            options: None,
         },
     )
     .unwrap();
@@ -241,6 +242,7 @@ fn profile_refs_are_written_as_the_old_number_or_as_references() {
                 profiles,
                 height: 4.0,
                 taper: 0.0,
+                options: None,
             },
         )
         .unwrap();

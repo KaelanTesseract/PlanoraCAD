@@ -45,6 +45,7 @@ fn extrude_a_parabola_profile_has_the_exact_volume() {
                 profiles: ProfileSel::Refs(refs),
                 height: 3.0,
                 taper: 0.0,
+                options: None,
             },
         )
         .unwrap();

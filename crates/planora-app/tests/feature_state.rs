@@ -181,7 +181,7 @@ fn deleting_features_removes_their_bodies_and_reports_dependents() {
     s.create_cylinder(1.0, 4.0).unwrap();
     let _ = s.add_boolean(0, 1, BoolOp::Union);
     let e = s.delete_feature(a).unwrap_err();
-    assert!(e.contains("Quader 1") || e.contains("Boolesche"), "{e}");
+    assert!(e.contains("Quader 1") || e.contains("Kombinieren"), "{e}");
     let removed = s.delete_feature_with_dependents(a).unwrap();
     assert!(!removed.is_empty());
     assert!(s.selected_body.is_none() || s.selected_body.unwrap() < s.bodies.len());
@@ -255,8 +255,8 @@ fn deleting_a_moved_body_removes_its_moves_but_a_combined_input_is_protected() {
     s.add_boolean(0, 1, BoolOp::Union).unwrap();
     let a = s.document.features()[0].id;
     let e = s.delete_feature(a).unwrap_err();
-    // Seit Task 9 heißen Boolesche Features nach ihrer Art („Boolesche Operation N“).
-    assert!(e.contains("Boolesche Operation"), "{e}");
+    // Seit Task 9 heißen Boolesche Features nach ihrer Art („Kombinieren N“).
+    assert!(e.contains("Kombinieren"), "{e}");
     assert_eq!(s.message.as_deref(), Some(e.as_str()));
 }
 

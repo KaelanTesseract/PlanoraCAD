@@ -1,0 +1,221 @@
+//! Flächenbezüge nach einem Profilwechsel der Extrusion (TP 5a, Handtest F3).
+//!
+//! Ein Flächenbezug trägt nur Herkunft, Rolle und Prüfpunkt; bei mehreren Profilen haben alle
+//! Werkzeugkörper dieselben Rollen. Wechselt das Profil, fände die Auflösung über den nächsten
+//! Prüfpunkt still die gleichnamige Fläche eines anderen Profils. Darum prüft das Bearbeiten
+//! vor dem Übernehmen jeden späteren Bezug auf die Extrusion: Stammt die Fläche vorher und nachher
+//! aus demselben Werkzeugkörper (gleiche Geometrie), folgt der Bezug; sonst wird er als
+//! verloren markiert (Rolle mit [`DROPPED_PREFIX`]) und das spätere Feature meldet einen Fehler
+//! (Spec: nie still eine andere Fläche). Rückgängig stellt den alten Bezug über das Bild her.
+
+use crate::model::{CopySource, Document, FeatureId, FeatureKind, IncludeRef, VertexRef};
+use crate::planes::{AxisRef, PlaneBase, PlaneDef, PointRef};
+use crate::refs::{EdgeRef, FaceRef, resolve_face};
+use planora_kernel::Solid;
+
+/// Vorsatz der Rolle eines verlorenen Flächenbezugs. Keine Fläche trägt ihn, der Bezug löst
+/// darum nie mehr auf; die Meldung nennt die Rolle ohne Vorsatz.
+pub const DROPPED_PREFIX: &str = "\u{2205}";
+
+/// Rolle ohne den Vorsatz eines verlorenen Bezugs; `true`, wenn er da war.
+pub fn strip_dropped(role: &str) -> (&str, bool) {
+    match role.strip_prefix(DROPPED_PREFIX) {
+        Some(r) => (r, true),
+        None => (role, false),
+    }
+}
+
+fn edge(e: &mut EdgeRef, out: &mut dyn FnMut(&mut FaceRef)) {
+    out(&mut e.a);
+    out(&mut e.b);
+}
+
+fn extent(e: &mut crate::extrude_options::Extent, out: &mut dyn FnMut(&mut FaceRef)) {
+    if let crate::extrude_options::Extent::ToObject { target, .. } = e {
+        match target {
+            crate::extrude_options::ExtentTarget::Base(b) => base(b, out),
+            crate::extrude_options::ExtentTarget::Vertex(v) => edge(&mut v.edge, out),
+        }
+    }
+}
+
+fn base(b: &mut PlaneBase, out: &mut dyn FnMut(&mut FaceRef)) {
+    if let PlaneBase::Face(r) = b {
+        out(r);
+    }
+}
+
+/// Alle harten Flächenbezüge der Art (auch die beiden Flächen jedes Kantenbezugs) und die
+/// einfachen Kopien einer Skizze (Kante, Schnitt, Umriss, Einbeziehen, isoparametrische Kurve).
+fn collect(kind: &mut FeatureKind, out: &mut dyn FnMut(&mut FaceRef)) {
+    match kind {
+        FeatureKind::Sketch(s) => {
+            if let crate::model::SketchPlane::OnFace(r) = &mut s.plane {
+                out(r);
+            }
+            for c in &mut s.copies {
+                match &mut c.source {
+                    CopySource::Edge(e) => edge(e, out),
+                    CopySource::Section { face, .. }
+                    | CopySource::Silhouette { face, .. }
+                    | CopySource::Isoparametric { face, .. } => out(face),
+                    CopySource::Include(i) => match i {
+                        IncludeRef::Edge(e) | IncludeRef::Vertex(VertexRef { edge: e, .. }) => {
+                            edge(e, out)
+                        }
+                        IncludeRef::FaceBoundary(f) => out(f),
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            }
+        }
+        FeatureKind::Extrude {
+            profiles, options, ..
+        } => {
+            if let crate::model::ProfileSel::Faces(faces) = profiles {
+                faces.iter_mut().for_each(&mut *out);
+            }
+            if let Some(o) = options {
+                if let crate::extrude_options::ExtrudeStart::Object(b) = &mut o.start {
+                    base(b, out);
+                }
+                extent(&mut o.extent, out);
+                if let crate::extrude_options::ExtrudeDirection2::TwoSides(s2) = &mut o.direction {
+                    extent(&mut s2.extent, out);
+                }
+            }
+        }
+        FeatureKind::Revolve {
+            profiles: crate::model::ProfileSel::Faces(faces),
+            ..
+        } => faces.iter_mut().for_each(&mut *out),
+        FeatureKind::Verrunden { edges, .. } => {
+            for e in edges {
+                edge(e, out);
+            }
+        }
+        FeatureKind::Plane(p) => match &mut p.def {
+            PlaneDef::Offset { base: b, .. } => base(b, out),
+            PlaneDef::Angle { axis, .. } => {
+                if let AxisRef::Edge(e) = axis {
+                    edge(e, out);
+                }
+            }
+            PlaneDef::Mid { a, b } => {
+                base(a, out);
+                base(b, out);
+            }
+            PlaneDef::ThreePoints(points) => {
+                for p in points {
+                    if let PointRef::EdgeEnd { edge: e, .. } = p {
+                        edge(e, out);
+                    }
+                }
+            }
+            PlaneDef::Tangent { face, base: b, .. } => {
+                out(face);
+                base(b, out);
+            }
+        },
+        FeatureKind::Canvas(c) => {
+            if let crate::canvas::CanvasBase::Face(r) = &mut c.base {
+                out(r);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Ruft `f` für jeden Flächenbezug der Art auf (siehe [`collect`]), stets in derselben
+/// Reihenfolge.
+pub(crate) fn for_each_face_ref(kind: &mut FeatureKind, f: &mut dyn FnMut(&mut FaceRef)) {
+    collect(kind, f);
+}
+
+/// Gleiche Geometrie zweier Werkzeugkörper (gleiche Eckpunkte in gleicher Reihenfolge). Die
+/// Rechnung ist deterministisch: ein unverändertes Profil ergibt dieselben Punkte.
+fn same_tool(a: &Solid, b: &Solid, linear: f64) -> bool {
+    let pa: Vec<_> = a.vertices.iter().map(|(_, v)| v.point).collect();
+    let pb: Vec<_> = b.vertices.iter().map(|(_, v)| v.point).collect();
+    pa.len() == pb.len() && pa.iter().zip(&pb).all(|(p, q)| p.distance(*q) <= linear)
+}
+
+impl Document {
+    /// Vor dem Übernehmen einer Extrusion `idx` mit der neuen Art `new`: Hat sich die Profilwahl
+    /// geändert, werden spätere Flächenbezüge auf diese Extrusion, deren Fläche nachher aus einem
+    /// anderen Werkzeugkörper käme, als verloren markiert ([`DROPPED_PREFIX`]). Lässt sich vorher
+    /// oder nachher kein Werkzeug rechnen, bleibt alles, wie es ist (der Fehler zeigt sich dann
+    /// an der Extrusion selbst).
+    pub(crate) fn drop_face_refs_of_changed_profiles(&mut self, idx: usize, new: &FeatureKind) {
+        let f = &self.features[idx];
+        let id: FeatureId = f.id;
+        let (
+            FeatureKind::Extrude {
+                sketch: s_old,
+                profiles: p_old,
+                ..
+            },
+            FeatureKind::Extrude {
+                sketch: s_new,
+                profiles: p_new,
+                ..
+            },
+        ) = (&f.kind, new)
+        else {
+            return;
+        };
+        if s_old == s_new && p_old == p_new {
+            return;
+        }
+        let refers = |k: &FeatureKind| {
+            let mut k = k.clone();
+            let mut hit = false;
+            for_each_face_ref(&mut k, &mut |r| hit |= r.origin == id.0);
+            hit
+        };
+        if !self.features.iter().skip(idx + 1).any(|g| refers(&g.kind)) {
+            return;
+        }
+        let visible = self.visible_at(idx);
+        let tools = |kind: &FeatureKind| {
+            crate::extrude_build::tools(self, &self.kernel, id, kind, &visible).ok()
+        };
+        let (Some(old), Some(now)) = (tools(&f.kind), tools(new)) else {
+            return;
+        };
+        let tol = self.kernel.tolerance;
+        let old_refs: Vec<&Solid> = old.iter().collect();
+        let new_refs: Vec<&Solid> = now.iter().collect();
+        let mut drop: Vec<(usize, usize)> = Vec::new();
+        for (k, g) in self.features.iter().enumerate().skip(idx + 1) {
+            let mut kind = g.kind.clone();
+            let mut n = 0;
+            for_each_face_ref(&mut kind, &mut |r| {
+                let this = n;
+                n += 1;
+                if r.origin != id.0 || strip_dropped(&r.role).1 {
+                    return;
+                }
+                let Ok(before) = resolve_face(&old_refs, r, &tol) else {
+                    return;
+                };
+                let kept = resolve_face(&new_refs, r, &tol).is_ok_and(|after| {
+                    same_tool(old_refs[before.body], new_refs[after.body], tol.linear)
+                });
+                if !kept {
+                    drop.push((k, this));
+                }
+            });
+        }
+        for (k, at) in drop {
+            let mut n = 0;
+            for_each_face_ref(&mut self.features[k].kind, &mut |r| {
+                if n == at {
+                    r.role = format!("{DROPPED_PREFIX}{}", r.role);
+                }
+                n += 1;
+            });
+        }
+    }
+}

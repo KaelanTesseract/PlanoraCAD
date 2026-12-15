@@ -691,6 +691,7 @@ fn clip_with_fixed_spline() -> planora_feature::FeatureClip {
             profiles: ProfileSel::Index(0),
             height: 4.0,
             taper: 0.0,
+            options: None,
         },
     )
     .unwrap();

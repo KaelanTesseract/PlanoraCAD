@@ -83,8 +83,12 @@ fn sample(curve: &Curve, t0: f64, t1: f64) -> Vec<DVec3> {
 /// keinen (siehe [`target_paths`]).
 pub fn element_paths(e: &Element) -> Vec<Vec<DVec3>> {
     match e {
+        // Kante einer Eckenschleife (Länge 0): kein Linienzug.
         Element::Edge { solid, edge } => {
             let ed = &solid.edges[*edge];
+            if ed.is_point() {
+                return Vec::new();
+            }
             vec![sample(&ed.curve, ed.t0, ed.t1)]
         }
         Element::Curve { curve, t0, t1 } => vec![sample(curve, *t0, *t1)],
@@ -94,7 +98,7 @@ pub fn element_paths(e: &Element) -> Vec<Vec<DVec3>> {
             std::iter::once(&f.outer)
                 .chain(f.inner.iter())
                 .flat_map(|l| l.half_edges.iter())
-                .filter(|he| seen.insert(he.edge))
+                .filter(|he| seen.insert(he.edge) && !solid.edges[he.edge].is_point())
                 .map(|he| {
                     let ed = &solid.edges[he.edge];
                     sample(&ed.curve, ed.t0, ed.t1)

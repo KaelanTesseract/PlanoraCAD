@@ -179,6 +179,10 @@ pub fn face_centroid(solid: &Solid, face: Id<Face>) -> Option<DVec3> {
     for lp in std::iter::once(&f.outer).chain(f.inner.iter()) {
         for he in &lp.half_edges {
             let e = solid.edges.get(he.edge)?;
+            // Kante einer Eckenschleife (Länge 0): kein Rand.
+            if e.is_point() {
+                continue;
+            }
             for i in 0..BOUNDARY_SAMPLES {
                 let s = (i as f64 + 0.5) / BOUNDARY_SAMPLES as f64;
                 sum += e.curve.point(e.t0 + (e.t1 - e.t0) * s);

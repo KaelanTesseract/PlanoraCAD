@@ -603,6 +603,7 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
             profiles,
             height,
             taper,
+            ..
         } => {
             let mut rows = vec![
                 (tr!("props-sketch"), feature_name(*sketch)),

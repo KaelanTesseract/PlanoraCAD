@@ -8,7 +8,8 @@ mod types;
 
 pub use build::{
     BlendCheck, CancelAfterGuard, PROBE_CHORD_TOLERANCE, StepDelayGuard, blend_volume_check, build,
-    build_observed, cancel_after_steps_for_tests, delay_steps_for_tests, step_delay_for_tests,
+    build_observed, cancel_after_steps_for_tests, delay_steps_for_tests, mirror, rename_roles,
+    step_delay_for_tests,
 };
 pub use check::check_structure;
 pub use types::{

@@ -1148,6 +1148,34 @@ fn read_normal_body_wants_unit_placement_and_millimetre() {
     read_normal_body(&g.file()).expect("Quader");
 }
 
+/// Gespeicherte Dokumente laden gleich (C1): Vor „je MSB ein Körper“ wurde „Zwei Quader“ aus
+/// `void_box.step` EIN Körper mit zwei Stücken; sein normalisierter Text (vom Schreiber auf
+/// c914784e, unverändert übernommen) hat zwei `MANIFOLD_SOLID_BREP` in einer Darstellung und
+/// muss wieder genau diesen einen Körper ergeben. Der Import der Fremddatei bleibt je MSB ein
+/// Körper.
+#[test]
+fn saved_text_with_two_solids_in_one_representation_loads_as_one_body() {
+    let text = data("zwei_quader_normal_c914784e.step");
+    assert_eq!(text.matches("MANIFOLD_SOLID_BREP(").count(), 2);
+    let solid = read_normal_body(&text).unwrap_or_else(|e| panic!("lädt nicht: {e}"));
+    assert_eq!(solid.shells.len(), 2, "zwei Stücke in einem Körper");
+    assert_eq!(solid.faces.len(), 12);
+    // Wieder geschrieben ergibt er denselben Text (Sitzung = Neuladen).
+    let n = normalize(&solid, "Zwei Quader").expect("normalisiert");
+    assert_eq!(n.text, text);
+    // Die Fremddatei öffnet weiter als ein Körper je MSB (Ruling 10).
+    let imp = import(&data("void_box.step"));
+    let names: Vec<&str> = imp.bodies.iter().map(|b| b.name.as_str()).collect();
+    assert_eq!(
+        names
+            .iter()
+            .filter(|n| n.starts_with("Zwei Quader"))
+            .count(),
+        2,
+        "{names:?}"
+    );
+}
+
 #[test]
 fn slack_of_kept_directions_is_tight() {
     let text = wrap(&format!(

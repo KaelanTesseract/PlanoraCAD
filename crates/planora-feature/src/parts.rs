@@ -32,7 +32,8 @@ pub(crate) fn check_overrides(o: &BTreeMap<BodyKey, RowOverride>) -> Result<(), 
 
 impl Document {
     /// Folgt einer Kette von Verschiebungen und Verrundungen bis zu dem Körper, den ein anderes
-    /// Feature erzeugt hat (Ursprung für Benennung und Art).
+    /// Feature erzeugt hat (Ursprung für Benennung und Art). Das Ergebnis `i` einer Extrusion mit
+    /// Operation folgt seinem beteiligten Körper (Spec §6.1).
     pub fn naming_origin(&self, mut r: BodyRef) -> BodyRef {
         // Verweise zeigen nur nach vorn: spätestens nach so vielen Schritten ist die Kette zu Ende.
         for _ in 0..self.features().len() {
@@ -40,6 +41,10 @@ impl Document {
                 Some(FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. }) => {
                     r = *body
                 }
+                Some(FeatureKind::Extrude { .. }) => match self.owner_of(r) {
+                    Some(crate::combine::Owner::Participant(p)) => r = p,
+                    _ => break,
+                },
                 _ => break,
             }
         }
@@ -58,16 +63,14 @@ impl Document {
                     index: 1,
                 })
                 .is_some();
-        Some(if several {
-            format!("{} {}", f.name, r.index + 1)
-        } else {
-            f.name.clone()
-        })
+        Some(numbered_body_name(&f.name, r.index, several))
     }
 
     /// Kennung des Körpers über Änderungen am Teil hinweg: Verschieben und Verrunden führen zum
     /// bearbeiteten Körper, eine Boolesche Operation (Ergebnis 0) zu ihrem Ziel; weitere
-    /// Ergebnisse einer Booleschen Operation sind eigene Körper.
+    /// Ergebnisse einer Booleschen Operation sind eigene Körper. Bei einer Extrusion mit
+    /// Operation führt Ergebnis `i` zum `i`-ten beteiligten Körper mit eigenem Platz; abgetrennte
+    /// Stücke dahinter haben eine feste eigene Kennung, unabhängig von ihrem Platz (Spec §6.1).
     pub fn body_key(&self, mut r: BodyRef) -> BodyKey {
         for _ in 0..self.features().len() {
             match self.feature(r.feature).map(|f| &f.kind) {
@@ -75,6 +78,11 @@ impl Document {
                     r = *body
                 }
                 Some(FeatureKind::Boolean { target, .. }) if r.index == 0 => r = *target,
+                Some(FeatureKind::Extrude { .. }) => match self.owner_of(r) {
+                    Some(crate::combine::Owner::Participant(p)) => r = p,
+                    Some(crate::combine::Owner::Piece(key)) => return key,
+                    None => break,
+                },
                 _ => break,
             }
         }
@@ -272,5 +280,15 @@ impl Document {
         self.parts_overrides.insert(key, o);
         self.drawing_edits += 1;
         Ok(())
+    }
+}
+
+/// Anzeigename des Körpers `index` eines Features namens `name`: mit laufender Nummer, wenn das
+/// Feature mehrere Körper erzeugt ([`Document::body_display_name`]).
+pub(crate) fn numbered_body_name(name: &str, index: usize, several: bool) -> String {
+    if several {
+        format!("{name} {}", index + 1)
+    } else {
+        name.to_string()
     }
 }

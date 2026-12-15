@@ -4,8 +4,12 @@ use planora_math::DVec3;
 use std::collections::HashMap;
 
 /// Wahr, wenn das Netz nach dem Verschweißen nahe beieinanderliegender Punkte (Abstand < `eps`)
-/// geschlossen und durchgängig orientiert ist: Jede gerichtete Kante kommt genau einmal vor,
-/// ebenso ihre Gegenkante. Entartete Dreiecke werden ignoriert.
+/// geschlossen und durchgängig orientiert ist: Jede gerichtete Kante kommt ebenso oft vor wie
+/// ihre Gegenkante (mindestens einmal). Mehrfach kommt das an Klemmkanten vor, an denen Körper
+/// nur an einer geraden Kante zusammenstoßen (TP 5a). Doppelte Dreiecke (gleiche Eckpunkte,
+/// gleich oder entgegengesetzt orientiert) machen das Netz nie dicht: ein doppelt abgelegtes
+/// Netz, eine gespiegelte Kopie und eine zweiseitige Flosse wären sonst „geschlossen“.
+/// Entartete Dreiecke werden ignoriert.
 pub fn is_watertight(mesh: &Mesh, eps: f64) -> bool {
     let mut ids: HashMap<(i64, i64, i64), usize> = HashMap::new();
     let remap: Vec<usize> = mesh
@@ -23,6 +27,7 @@ pub fn is_watertight(mesh: &Mesh, eps: f64) -> bool {
         .collect();
 
     let mut directed: HashMap<(usize, usize), u32> = HashMap::new();
+    let mut seen: std::collections::HashSet<[usize; 3]> = std::collections::HashSet::new();
     for t in mesh.indices.as_chunks::<3>().0 {
         let (a, b, c) = (
             remap[t[0] as usize],
@@ -32,6 +37,11 @@ pub fn is_watertight(mesh: &Mesh, eps: f64) -> bool {
         if a == b || b == c || a == c {
             continue;
         }
+        let mut key = [a, b, c];
+        key.sort_unstable();
+        if !seen.insert(key) {
+            return false;
+        }
         for edge in [(a, b), (b, c), (c, a)] {
             *directed.entry(edge).or_insert(0) += 1;
         }
@@ -39,7 +49,7 @@ pub fn is_watertight(mesh: &Mesh, eps: f64) -> bool {
     !directed.is_empty()
         && directed
             .iter()
-            .all(|(&(p, q), &n)| n == 1 && directed.get(&(q, p)) == Some(&1))
+            .all(|(&(p, q), &n)| directed.get(&(q, p)) == Some(&n))
 }
 
 /// Relativer Abstand (bezogen auf die größte Koordinate der Fläche, mindestens 1), bis zu dem ein
@@ -130,7 +140,9 @@ pub fn check_face_boundaries(solid: &Solid, mesh: &Mesh) -> Result<(), String> {
         };
         // Schleifenpunkte wie in `tessellate::loop_points`
         let mut rings: Vec<Vec<DVec3>> = Vec::new();
-        for lp in std::iter::once(&face.outer).chain(face.inner.iter()) {
+        for lp in std::iter::once(&face.outer)
+            .chain(face.inner.iter().filter(|l| !solid.is_vertex_loop(l)))
+        {
             let mut pts = Vec::new();
             for he in &lp.half_edges {
                 let Some(poly) = polyline(he.edge.index()) else {

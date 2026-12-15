@@ -156,6 +156,12 @@ mod export_language;
 mod export_pdf;
 #[path = "export_step.rs"]
 mod export_step;
+#[path = "extrude_dialog.rs"]
+mod extrude_dialog;
+#[path = "extrude_grip.rs"]
+mod extrude_grip;
+#[path = "extrude_state.rs"]
+mod extrude_state;
 #[path = "extrude_taper.rs"]
 mod extrude_taper;
 #[path = "feature_dialog.rs"]
@@ -302,6 +308,8 @@ mod no_raw_text_edits;
 mod no_raw_windows;
 #[path = "no_root_word.rs"]
 mod no_root_word;
+#[path = "nonmanifold_app.rs"]
+mod nonmanifold_app;
 #[path = "nurbs_app.rs"]
 mod nurbs_app;
 #[path = "open_sketch_strokes.rs"]

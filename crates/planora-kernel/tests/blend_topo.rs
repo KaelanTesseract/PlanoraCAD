@@ -369,3 +369,244 @@ fn the_sphere_seam_is_named() {
     let (id, _) = s.edges.iter().next().unwrap();
     assert_eq!(edge_sides(&s, id, None), Err(BlendError::SeamEdge));
 }
+
+/// Verrunden an Körpern mit Klemmkanten, Schlitzen und Eckenschleifen (TP 5a, Task 5).
+/// Fusion (gemessen): Die Kante an vier Flächen lässt sich nicht verrunden (benannter Fehler),
+/// eine gewöhnliche Kante desselben Körpers schon.
+mod nonmanifold_blend {
+    use super::k;
+    use planora_i18n::{english, german, tr, with_lang};
+    use planora_kernel::blend::BlendError;
+    use planora_kernel::blend::topo::edge_sides;
+    use planora_kernel::topology::nonmanifold_edges;
+    use planora_kernel::*;
+    use planora_math::{DMat4, DQuat, DVec3};
+
+    fn cube(size: f64) -> Solid {
+        k().make_box(DVec3::splat(size)).unwrap()
+    }
+
+    fn moved(s: &Solid, v: DVec3) -> Solid {
+        k().transform(s, &DMat4::from_translation(v)).unwrap()
+    }
+
+    /// Zwei Würfel 10, Kante an Kante bei x = y = 10 verbunden.
+    fn edge_touching_cubes() -> Solid {
+        let s = k()
+            .boolean(
+                &cube(10.0),
+                &moved(&cube(10.0), DVec3::new(10.0, 10.0, 0.0)),
+                BoolOp::Union,
+            )
+            .unwrap();
+        assert_eq!(nonmanifold_edges(&s).len(), 1);
+        s
+    }
+
+    /// Die gerade Kante zwischen den Punkten `a` und `b` (Richtung egal).
+    fn edge_at(s: &Solid, a: DVec3, b: DVec3) -> Id<Edge> {
+        let near = |p: DVec3, q: DVec3| p.distance(q) < 1e-9;
+        s.edges
+            .iter()
+            .find(|(_, e)| {
+                let (p, q) = (s.vertices[e.start].point, s.vertices[e.end].point);
+                (near(p, a) && near(q, b)) || (near(p, b) && near(q, a))
+            })
+            .map(|(id, _)| id)
+            .unwrap_or_else(|| panic!("keine Kante {a} – {b}"))
+    }
+
+    fn request(edge: Id<Edge>, kind: BlendKind) -> BlendRequest {
+        BlendRequest {
+            edges: vec![BlendEdge {
+                edge,
+                first_face: None,
+            }],
+            kind,
+            tangent_chain: false,
+        }
+    }
+
+    fn kinds() -> [BlendKind; 2] {
+        [
+            BlendKind::Fillet { radius: 1.0 },
+            BlendKind::ChamferEqual { distance: 1.0 },
+        ]
+    }
+
+    fn volume(s: &Solid) -> f64 {
+        planora_measure::mass_properties(s, 1e-9, &|| false)
+            .unwrap()
+            .volume
+    }
+
+    /// Ergebnis ist ein gültiger Körper mit einer Schale, oder ein Fehler mit lesbarer Meldung.
+    fn valid_or_clear(what: &str, r: Result<Blended, BlendError>) {
+        match r.map(|b| b.solid) {
+            Ok(s) => {
+                validate(&s).unwrap_or_else(|e| panic!("{what}: Prüfung: {e:?}"));
+                assert_eq!(s.shells.len(), 1, "{what}");
+            }
+            Err(e) => {
+                let text = e.to_string();
+                assert!(!text.trim().is_empty(), "{what}: leere Meldung {e:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_pinch_edge_has_no_two_sides_and_says_so() {
+        let s = edge_touching_cubes();
+        let e = nonmanifold_edges(&s)[0];
+        for (lang, words) in [
+            (
+                german(),
+                "mehr als zwei Flächen und lässt sich nicht verrunden oder fasen.",
+            ),
+            (
+                english(),
+                "more than two faces and cannot be filleted or chamfered.",
+            ),
+        ] {
+            with_lang(&lang, || match edge_sides(&s, e, None) {
+                // Keine Eingabe eines ungültigen Körpers (Handtest 3 K6): die Meldung allein.
+                Err(err @ BlendError::NotBlendable(_)) => {
+                    let m = err.to_string();
+                    assert!(m.contains(words), "{m}");
+                    assert_eq!(m, tr!("kernel-blend-edge-used-times"));
+                }
+                other => panic!("{other:?}"),
+            });
+        }
+    }
+
+    #[test]
+    fn blending_the_pinch_edge_is_a_named_error() {
+        let s = edge_touching_cubes();
+        let e = nonmanifold_edges(&s)[0];
+        for kind in kinds() {
+            with_lang(&german(), || match k().blend(&s, &request(e, kind)) {
+                Err(err @ BlendError::NotBlendable(_)) => {
+                    assert_eq!(err.to_string(), tr!("kernel-blend-edge-used-times"))
+                }
+                other => panic!("{:?}", other.map(|_| ())),
+            });
+        }
+    }
+
+    #[test]
+    fn fillet_a_normal_edge_of_the_edge_touching_body() {
+        let s = edge_touching_cubes();
+        // Oberste freie Kante von Würfel 1 bei x = 0, weit weg von der Klemmkante.
+        let e = edge_at(&s, DVec3::new(0.0, 0.0, 10.0), DVec3::new(0.0, 10.0, 10.0));
+        let r = k()
+            .blend(&s, &request(e, BlendKind::Fillet { radius: 1.0 }))
+            .unwrap_or_else(|e| panic!("{e:?}"))
+            .solid;
+        validate(&r).unwrap();
+        assert_eq!(r.shells.len(), 1);
+        assert_eq!(nonmanifold_edges(&r).len(), 1);
+        let removed = (1.0 - std::f64::consts::PI / 4.0) * 10.0;
+        let v = volume(&r);
+        assert!((v - (2000.0 - removed)).abs() < 1e-3, "{v}");
+        // Fase derselben Kante.
+        let c = k()
+            .blend(&s, &request(e, BlendKind::ChamferEqual { distance: 1.0 }))
+            .unwrap_or_else(|e| panic!("{e:?}"))
+            .solid;
+        validate(&c).unwrap();
+        assert!((volume(&c) - 1995.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn blend_an_edge_ending_at_the_pinch_vertex() {
+        let s = edge_touching_cubes();
+        // Oberkante von Würfel 1 auf x = 10, sie endet in der Klemmecke (10, 10, 10); dazu die
+        // Kante von Würfel 2 auf y = 10, die dort ebenfalls endet.
+        let edges = [
+            edge_at(
+                &s,
+                DVec3::new(10.0, 0.0, 10.0),
+                DVec3::new(10.0, 10.0, 10.0),
+            ),
+            edge_at(
+                &s,
+                DVec3::new(10.0, 10.0, 10.0),
+                DVec3::new(20.0, 10.0, 10.0),
+            ),
+        ];
+        // Fusion (gemessen): Rundung und Fase schlagen dort fehl; eigene, klare Meldung.
+        for e in edges {
+            for kind in kinds() {
+                for (lang, words) in [(german(), "nur berühren"), (english(), "only touch")] {
+                    with_lang(&lang, || match k().blend(&s, &request(e, kind.clone())) {
+                        Err(err @ BlendError::NotBlendable(_)) => {
+                            let m = err.to_string();
+                            assert!(m.contains(words), "{m}");
+                            assert_eq!(m, tr!("kernel-blend-edge-ends-at-touch"));
+                        }
+                        other => panic!("{:?}", other.map(|_| ())),
+                    });
+                }
+            }
+        }
+    }
+
+    /// Quadratisches Prisma (Seite `side`), um 45° um z gedreht, dessen senkrechte Kante bei
+    /// (10, 5, `z0` … `z0` + `side`) die Fläche x = 10 von Würfel 10 berührt (Schlitz).
+    fn slit_body(side: f64, z0: f64) -> Solid {
+        let r = DMat4::from_rotation_z(std::f64::consts::FRAC_PI_4);
+        let b = k().make_box(DVec3::splat(side)).unwrap();
+        let c = k().transform(&b, &r).unwrap();
+        let corner = r.transform_point3(DVec3::new(0.0, side, 0.0));
+        let p = moved(&c, DVec3::new(10.0, 5.0, z0) - corner);
+        k().boolean(&cube(10.0), &p, BoolOp::Union).unwrap()
+    }
+
+    /// Würfel 10 und ein zweiter, gedreht, der mit einer Ecke die Mitte der Fläche x = 10 berührt
+    /// (Eckenschleife).
+    fn vertex_loop_body() -> Solid {
+        let q = DQuat::from_rotation_arc(DVec3::ONE.normalize(), DVec3::X);
+        let c = k().transform(&cube(10.0), &DMat4::from_quat(q)).unwrap();
+        let c = moved(&c, DVec3::new(10.0, 5.0, 5.0));
+        k().boolean(&cube(10.0), &c, BoolOp::Union).unwrap()
+    }
+
+    /// Kanten von Würfel 1, die an seine Fläche x = 10 grenzen: oben (z = 10) und vorn (y = 0),
+    /// auch wenn sie dort geteilt sind.
+    fn rim_edges_of_x10(s: &Solid) -> Vec<Id<Edge>> {
+        let on =
+            |p: DVec3| (p.x - 10.0).abs() < 1e-9 && ((p.z - 10.0).abs() < 1e-9 || p.y.abs() < 1e-9);
+        let same_line = |p: DVec3, q: DVec3| {
+            ((p.z - 10.0).abs() < 1e-9 && (q.z - 10.0).abs() < 1e-9)
+                || (p.y.abs() < 1e-9 && q.y.abs() < 1e-9)
+        };
+        s.edges
+            .iter()
+            .filter(|(_, e)| {
+                let (p, q) = (s.vertices[e.start].point, s.vertices[e.end].point);
+                on(p) && on(q) && same_line(p, q) && p.distance(q) > 1e-9
+            })
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    #[test]
+    fn blend_edges_of_a_face_with_a_slit_or_vertex_loop() {
+        for (what, s, n) in [
+            ("Schlitz innen", slit_body(5.0, 2.0), 2),
+            // Die Berührkante läuft z = 5 … 15 und endet auf der Oberkante, die sie teilt.
+            ("Schlitz vom Rand", slit_body(10.0, 5.0), 3),
+            ("Eckenschleife", vertex_loop_body(), 2),
+        ] {
+            validate(&s).unwrap();
+            let edges = rim_edges_of_x10(&s);
+            assert_eq!(edges.len(), n, "{what}");
+            for e in edges {
+                for kind in kinds() {
+                    valid_or_clear(what, k().blend(&s, &request(e, kind)));
+                }
+            }
+        }
+    }
+}

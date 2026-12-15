@@ -981,7 +981,9 @@ impl<'a> NurbsSearch<'a> {
 
 /// Scharfe Kanten: An mindestens einer Stelle von `SHARP_EDGE_PROBES` weichen die Außennormalen
 /// der beiden Nachbarflächen um mehr als `CHAIN_ANGLE` ab. Kanten mit ≠ 2 Nutzungen und Nähte
-/// (beide Seiten dieselbe Fläche) sind nie scharf. Aufsteigend nach Kennung. `cancel` wird je
+/// (beide Seiten dieselbe Fläche) sind nie scharf; Klemmkanten (gerade Zahl ≥ 4 Nutzungen
+/// durch mindestens drei verschiedene Flächen, TP 5a) sind immer scharf: Dort stoßen
+/// Körperteile zusammen. Aufsteigend nach Kennung. `cancel` wird je
 /// Kante gefragt; liefert es `true`, endet die Suche mit [`Cancelled`].
 pub fn sharp_edges(solid: &Solid, cancel: &dyn Fn() -> bool) -> Result<Vec<Id<Edge>>, Cancelled> {
     // Die Nutzungen aller Kanten einmal vorab (ein Lauf über alle Halbkanten) statt `edge_uses`
@@ -1002,6 +1004,16 @@ pub fn sharp_edges(solid: &Solid, cancel: &dyn Fn() -> bool) -> Result<Vec<Id<Ed
         let Some(uses) = uses_of.get(&id) else {
             continue;
         };
+        if uses.len() >= 4 && uses.len() % 2 == 0 {
+            let mut distinct = uses.clone();
+            distinct.sort();
+            distinct.dedup();
+            if distinct.len() >= 3 {
+                out.push(id);
+            }
+            // Weniger als drei Flächen oder ungerade Nutzung (≥ 3): nie scharf (ungültige Körper).
+            continue;
+        }
         if uses.len() != 2 || uses[0] == uses[1] {
             continue;
         }

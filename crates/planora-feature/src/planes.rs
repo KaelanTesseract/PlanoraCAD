@@ -78,7 +78,7 @@ pub struct PlaneFeature {
 }
 
 impl PlaneBase {
-    fn dependencies(&self, out: &mut Vec<FeatureId>) {
+    pub(crate) fn dependencies(&self, out: &mut Vec<FeatureId>) {
         match self {
             PlaneBase::Standard(_) => {}
             PlaneBase::Face(r) => out.push(FeatureId(r.origin)),
@@ -91,7 +91,7 @@ impl PlaneBase {
     }
 }
 
-fn edge_dependencies(e: &EdgeRef, out: &mut Vec<FeatureId>) {
+pub(crate) fn edge_dependencies(e: &EdgeRef, out: &mut Vec<FeatureId>) {
     out.push(FeatureId(e.a.origin));
     out.push(FeatureId(e.b.origin));
 }

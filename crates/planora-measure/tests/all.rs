@@ -26,6 +26,8 @@ mod mass;
 mod mass_passes;
 #[path = "mass_perf.rs"]
 mod mass_perf;
+#[path = "nonmanifold_mass.rs"]
+mod nonmanifold_mass;
 #[path = "point_distance.rs"]
 mod point_distance;
 #[path = "section.rs"]
@@ -34,6 +36,8 @@ mod section;
 mod values;
 #[path = "values_perf.rs"]
 mod values_perf;
+#[path = "vertex_loop.rs"]
+mod vertex_loop;
 // --- END Testliste ---
 
 /// Schlägt fehl, wenn eine Datei in `tests/` nicht in der Liste oben steht (sie liefe sonst

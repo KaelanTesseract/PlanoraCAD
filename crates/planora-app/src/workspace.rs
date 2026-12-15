@@ -1168,9 +1168,10 @@ impl DocTab {
         if self
             .dialog
             .as_ref()
-            .is_some_and(|d| d.profile_choice().is_some())
+            .is_some_and(CreateDialog::picks_in_view)
         {
             self.dialog = None;
+            crate::extrude_dialog::ExtrudeForm::finish(&mut self.state);
         }
         if self
             .feature_dialog

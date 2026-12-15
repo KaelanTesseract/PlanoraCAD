@@ -85,6 +85,7 @@ fn feature(id: u64, name: &str, suppressed: bool, kind: PluginBody) -> SnapshotF
         suppressed,
         kind: FeatureKind::PluginBody(Box::new(kind)),
         formulas: Default::default(),
+        body_keys: Vec::new(),
     }
 }
 
@@ -219,7 +220,7 @@ fn alte_dateien_bleiben_bytegleich() {
 
 #[test]
 fn format_26_nur_mit_plugin_koerper() {
-    assert_eq!(FORMAT_VERSION, 34);
+    assert_eq!(FORMAT_VERSION, 35);
     // Ohne Plug-in-Körper bleibt es bei dem, was die Inhalte verlangen (unter 26).
     let empty = Document::new().snapshot();
     assert_eq!(required_format(&empty), 1);

@@ -22,7 +22,7 @@ use super::uv::{
     FaceGeom, check_segs_on_surface, loop_points, oriented_area, points_to_uv, winding,
 };
 use super::{face_is_freeform, pipeline_tol, seg_is_freeform};
-use crate::geometry::Surface;
+use crate::geometry::{Curve, Surface};
 use planora_i18n::tr;
 use planora_math::{DVec2, DVec3, PI, TAU, Tolerance};
 
@@ -482,6 +482,20 @@ fn find(parent: &mut [usize], mut x: usize) -> usize {
     x
 }
 
+/// Besteht der Umlauf nur aus Stücken, die er auch gegenläufig durchläuft (Schlitz)?
+fn is_slit(walk: &[Seg], tol: &Tolerance) -> bool {
+    let close = |a: DVec3, b: DVec3| a.distance(b) <= tol.linear * NODE_MERGE_FACTOR;
+    walk.iter().enumerate().all(|(i, s)| {
+        walk.iter().enumerate().any(|(j, o)| {
+            j != i
+                && close(o.start(), s.end())
+                && close(o.end(), s.start())
+                && close(o.at(0.5), s.at(0.5))
+                && o.tangent_at(0.5).dot(s.tangent_at(0.5)) < 0.0
+        })
+    })
+}
+
 /// Teilt eine Fläche entlang von Schnittsegmenten. Algorithmus: ebener Graph aus Randstücken
 /// (nur in Flächenrichtung) und Schnittstücken (beide Richtungen); Umläufe werden über das
 /// Drehsystem an jedem Knoten gebildet (nächste Halbkante = im Uhrzeigersinn erste nach der
@@ -638,6 +652,10 @@ pub fn split_face(
     let cusps: Vec<Option<(DVec3, DVec3)>> =
         nodes.iter().map(|p| cusp_axis(face, *p, tol)).collect();
 
+    // Schlitze nur für gerade Schnitte auf Ebenen ohne Freiform; gekrümmte freie Enden bleiben
+    // `AmbiguousContact` (tangentiale Berührungen).
+    let slits_allowed = !freeform && matches!(face.surface, Surface::Plane { .. });
+    let mut slit_end = vec![false; nodes.len()];
     // Nachfolger jeder Halbkante über das Drehsystem
     let mut next = vec![usize::MAX; hes.len()];
     for (h, he) in hes.iter().enumerate() {
@@ -683,8 +701,19 @@ pub fn split_face(
             }
         }
         match best {
-            // Rückkehr über das eigene Schnittstück: freies Ende im Inneren der Fläche
             Some((o, _, _)) if !tie && he.twin != Some(o) => next[h] = o,
+            // Rückkehr über das eigene Schnittstück: freies Ende im Inneren der Fläche. Bei einem
+            // geraden Schnitt auf einer Ebene (Kante des anderen Körpers liegt auf der Fläche,
+            // TP 5a) wie in Fusion ein Schlitz: Der Umlauf kehrt um und läuft zurück.
+            Some((o, _, _))
+                if slits_allowed
+                    && matches!(he.seg.curve, Curve::Line { .. })
+                    && out_of[he.to].len() == 1
+                    && he.twin == Some(o) =>
+            {
+                next[h] = o;
+                slit_end[he.to] = true;
+            }
             _ => return Err(BooleanError::AmbiguousContact),
         }
     }
@@ -759,7 +788,11 @@ pub fn split_face(
         degree[he.from] += 1;
         degree[he.to] += 1;
     }
-    if degree.contains(&1) {
+    if degree
+        .iter()
+        .zip(&slit_end)
+        .any(|(&d, &slit)| d == 1 && !slit)
+    {
         return Err(BooleanError::AmbiguousContact);
     }
 
@@ -806,9 +839,19 @@ pub fn split_face(
             return Err(BooleanError::AmbiguousContact);
         }
     }
+    // Ein Umlauf, der jedes Stück auch gegenläufig enthält, ist auf einer Ebene ein reiner
+    // Schlitz ohne Inhalt: ein Loch (Fläche 0), nie eine Außenkontur. (Auf gekrümmten Flächen
+    // ist das die doppelt durchlaufene Naht.)
     let areas: Vec<f64> = polys
         .iter()
-        .map(|p| oriented_area(p, face.same_sense))
+        .zip(&walks)
+        .map(|(p, w)| {
+            if slits_allowed && is_slit(w, tol) {
+                0.0
+            } else {
+                oriented_area(p, face.same_sense)
+            }
+        })
         .collect();
     let positive: Vec<usize> = (0..walks.len()).filter(|&i| areas[i] > 0.0).collect();
     if positive.is_empty() {

@@ -1597,6 +1597,7 @@ fn extruded_plate(r: &mut Rig) -> planora_feature::FeatureId {
                 profiles: ProfileSel::Index(0),
                 height: 5.0,
                 taper: 0.0,
+                options: None,
             },
         )
         .unwrap();

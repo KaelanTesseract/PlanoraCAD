@@ -138,6 +138,9 @@ pub enum DialogSize {
     /// Fenster mit Dateiauswahl (Exportieren, Netz und STEP importieren): mindestens so breit
     /// wie [`DialogSize::Wide`], in großen Fenstern breiter (siehe [`limits`]).
     File,
+    /// So breit wie der Inhalt (Außenbreite in Punkten, siehe [`DialogSize::fit`]); höchstens
+    /// [`DialogSize::Normal`].
+    Fit(u16),
 }
 
 impl DialogSize {
@@ -147,9 +150,26 @@ impl DialogSize {
             DialogSize::Prompt => 440.0,
             DialogSize::Normal => 480.0,
             DialogSize::Wide | DialogSize::File => 720.0,
+            DialogSize::Fit(w) => w as f32,
         }
     }
+
+    /// Breite für einen Inhalt, der `content` Punkte breit ist: Rand des Dialogs und Platz für
+    /// die Rollleiste dazu, mindestens [`FIT_MIN_WIDTH`], höchstens [`DialogSize::Normal`]
+    /// (Fenster „Extrudieren“, Handtest D3).
+    pub fn fit(content: f32, dark: bool) -> DialogSize {
+        let margin = theme::panel_frame(dark).total_margin().sum().x + FIT_SCROLL_RESERVE;
+        let w = (content + margin)
+            .ceil()
+            .clamp(FIT_MIN_WIDTH, DialogSize::Normal.width());
+        DialogSize::Fit(w as u16)
+    }
 }
+
+/// Kleinste Breite eines Dialogs nach Inhalt (Kopfzeile, Knöpfe unten).
+pub const FIT_MIN_WIDTH: f32 = 320.0;
+/// Platz rechts für die Rollleiste, wenn der Inhalt höher als das Fenster ist.
+const FIT_SCROLL_RESERVE: f32 = 12.0;
 
 /// Anteil der Fensterbreite, den ein Dateifenster einnimmt.
 pub const FILE_WIDTH_SHARE: f32 = 0.55;

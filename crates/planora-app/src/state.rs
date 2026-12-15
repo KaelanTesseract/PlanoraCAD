@@ -5,9 +5,10 @@ use glam::{Vec2, Vec3};
 use planora_exchange::{ExchangeMesh, MeshReport, MeshTransform, check_mesh};
 use planora_feature::planes::{PlaneBase, PlaneDef};
 use planora_feature::{
-    BlendArt, BodyRef, CopySource, CopyTarget, Document, EdgeCopy, FeatureError, FeatureId,
-    FeatureKind, FeatureStatus, FieldKey, Formulas, MeshId, NewStepBody, ParamEdit, ParamId,
-    ProfileSel, RestoreKind, SketchFeature, SketchPlane, StepShape, mesh_locked,
+    BlendArt, BodyOp, BodyRef, CopySource, CopyTarget, Document, EdgeCopy, ExtrudeOptions,
+    FeatureError, FeatureId, FeatureKind, FeatureStatus, FieldKey, Formulas, MeshId, NewStepBody,
+    ParamEdit, ParamId, ProfileSel, RestoreKind, SketchFeature, SketchPlane, StepShape,
+    mesh_locked,
 };
 use planora_i18n::tr;
 use planora_kernel::boolean::BoolOp;
@@ -184,6 +185,8 @@ struct BodyMarkKey {
     drop: Option<usize>,
     /// Mehrfachauswahl (ab zwei Körpern).
     selected: Vec<usize>,
+    /// Von der Vorschau des Fensters „Extrudieren“ ersetzte Körper.
+    preview_hidden: Vec<BodyRef>,
 }
 
 /// Sichtbarer Körper, abgeleitet aus dem Feature-Dokument (nie direkt verändert).
@@ -463,6 +466,18 @@ pub struct AppState {
     /// Offenes Fenster einer Konstruktionsebene (Skizzen 6): Klicks in der 3D-Ansicht und im
     /// Ordner „Ursprung“ füllen sein aktives Auswahlfeld statt zu wählen; dazu die Vorschau.
     pub plane_pick: Option<crate::plane_dialog::PlanePick>,
+    /// `plane_pick` stammt vom Fenster „Extrudieren“ (Start-, Zielobjekt, Flächen oder Kurven als
+    /// Profil): Schließt es auf einem anderen Weg, endet der Wahlmodus mit ihm
+    /// ([`crate::app::clear_profile_pick_without_dialog`]).
+    pub extrude_view_pick: bool,
+    /// Ziehgriffe des Fensters „Extrudieren“ (Abstand je Seite, Konuswinkel;
+    /// [`crate::extrude_grip`]).
+    pub extrude_grip: Option<crate::extrude_grip::ExtrudeGrips>,
+    /// Vorschau der Extrusion im Hintergrund ([`crate::extrude_preview`]).
+    pub extrude_preview: Option<crate::extrude_preview::ExtrudePreview>,
+    /// Letzter Klick auf ein Feature im Browser mit fortlaufender Nummer (auch derselbe Eintrag
+    /// zählt erneut): Das Fenster „Extrudieren“ nimmt eine so gewählte Skizze ganz.
+    pub browser_select: Option<(u64, FeatureId)>,
     /// Offenes Fenster „Messen“ (10a): Klicks in der 3D-Ansicht füllen sein aktives Auswahlfeld
     /// statt zu wählen.
     pub measure_pick: Option<crate::measure_dialog::MeasurePick>,
@@ -1341,6 +1356,10 @@ impl AppState {
             edge_picking: false,
             chain_marking: true,
             plane_pick: None,
+            extrude_view_pick: false,
+            extrude_grip: None,
+            extrude_preview: None,
+            browser_select: None,
             measure_pick: None,
             measure_view: None,
             material_drag: None,
@@ -1679,6 +1698,17 @@ impl AppState {
     pub fn is_body_hidden(&self, j: usize) -> bool {
         self.bodies.get(j).is_some() && self.document.visibility().folders.bodies
             || self.own_body_hidden(j)
+    }
+
+    /// Ersetzt die Vorschau des Fensters „Extrudieren“ den Körper `j` (beteiligter Körper bzw.
+    /// altes Ergebnis beim Bearbeiten)? Nur solange sie gültig ist. Das gilt allein fürs
+    /// Zeichnen der Szene ([`AppState::rebuild_scene`]); Wählen, Fangen, Messen und der Baum
+    /// sehen den echten Körper weiter.
+    fn preview_hides(&self, j: usize) -> bool {
+        self.extrude_preview
+            .as_ref()
+            .zip(self.bodies.get(j))
+            .is_some_and(|(p, b)| p.hides(b.source))
     }
 
     /// Steht das Auge des Körpers `j` selbst auf „aus“ (ohne den Ordner)?
@@ -2317,7 +2347,9 @@ impl AppState {
             self.message = Some(e.to_string());
             return;
         }
-        self.refresh();
+        // Die Kamera bleibt beim Sprung (Öffnen und Ende des Bearbeitens), wie in Fusion
+        // (Handtest A2).
+        self.refresh_with(None, false);
     }
 
     /// Warum die Zeitleiste gerade gesperrt ist, weil ein Schritt bearbeitet wird (Spec §4.10:
@@ -2723,7 +2755,7 @@ impl AppState {
         )
     }
 
-    /// Legt eine Boolesche Operation `a op b` (Körperindizes) an. Das Ergebnis ersetzt beide
+    /// Legt eine Kombinieren `a op b` (Körperindizes) an. Das Ergebnis ersetzt beide
     /// Körper an der Stelle des vorderen und wird gewählt. Schlägt die Operation fehl, wird das
     /// Feature wieder entfernt: Dokument und Körper bleiben unverändert, die Meldung steht in
     /// `message`.
@@ -2739,7 +2771,7 @@ impl AppState {
             tool: self.bodies[b].source,
             op,
         };
-        // Name nach der Art („Boolesche Operation N“); die Operation zeigen Baum und
+        // Name nach der Art („Kombinieren N“); die Operation zeigen Baum und
         // Eigenschaften.
         let id = self.add_checked(&kind.label(), kind)?;
         self.hover = None;
@@ -2878,7 +2910,7 @@ impl AppState {
             status => {
                 let restored = before.is_some_and(|b| self.document.restore(b).is_ok());
                 if !restored {
-                    let _ = self.document.delete_with_dependents(id);
+                    let _ = self.document.discard_added(id);
                 }
                 self.fail(status_message(status))
             }
@@ -3418,6 +3450,12 @@ impl AppState {
             } else {
                 Vec::new()
             },
+            preview_hidden: self
+                .extrude_preview
+                .as_ref()
+                .filter(|p| p.error().is_none())
+                .map(|p| p.hidden().to_vec())
+                .unwrap_or_default(),
         }
     }
 
@@ -3435,19 +3473,33 @@ impl AppState {
         // Ausgeblendete Körper behalten ihren Platz (die Indizes der Auswahl bleiben gültig),
         // tragen aber kein Netz bei.
         let empty = Mesh::default();
-        let meshes: Vec<&Mesh> = self
+        let (highlight, marked) = self.scene_marks();
+        // Ein von der Vorschau ersetzter Körper wird nicht gezeichnet; nur seine gewählten,
+        // überfahrenen und markierten Flächen und Kanten bleiben als Hervorhebung stehen.
+        let picks: Vec<Pick> = [highlight.hover, highlight.selected]
+            .into_iter()
+            .flatten()
+            .chain(marked.iter().copied())
+            .collect();
+        let only: Vec<Option<Mesh>> = self
             .bodies
             .iter()
             .enumerate()
             .map(|(j, b)| {
-                if self.is_body_hidden(j) {
-                    &empty
-                } else {
-                    &b.mesh
-                }
+                (!self.is_body_hidden(j) && self.preview_hides(j))
+                    .then(|| highlight_only(&b.mesh, j, &picks))
             })
             .collect();
-        let (highlight, marked) = self.scene_marks();
+        let meshes: Vec<&Mesh> = self
+            .bodies
+            .iter()
+            .enumerate()
+            .map(|(j, b)| match (&only[j], self.is_body_hidden(j)) {
+                (_, true) => &empty,
+                (Some(m), false) => m,
+                (None, false) => &b.mesh,
+            })
+            .collect();
         self.scene_body_marks = self.body_mark_key();
         let styles = self.body_styles();
         self.scene_look = SceneLook::of(&self.document);
@@ -4094,49 +4146,66 @@ fn section_error(e: &planora_kernel::SectionError, section: bool) -> Msg {
     }
 }
 
-/// Kanten, die in einer Fläche zweimal vorkommen (Nähte von Zylinder, Kegel und Kugel): Sie
-/// sind keine echten Ränder und werden nicht projiziert.
+/// Nähte von Zylinder, Kegel und Kugel: Kanten, deren Halbkanten alle in derselben Fläche liegen
+/// (wie in der Zeichnung). Sie sind keine echten Ränder und werden nicht projiziert. Eine
+/// Schlitzkante (TP 5a) liegt zweimal in einer Fläche und noch in den Flächen des anderen
+/// Bereichs: Sie ist eine echte Kante.
 fn seam_edges(solid: &Solid) -> std::collections::HashSet<Id<Edge>> {
-    let mut seams = std::collections::HashSet::new();
-    for (_, face) in solid.faces.iter() {
-        let mut seen = std::collections::HashSet::new();
+    let mut faces: std::collections::HashMap<Id<Edge>, Vec<Id<Face>>> =
+        std::collections::HashMap::new();
+    for (fid, face) in solid.faces.iter() {
         for he in std::iter::once(&face.outer)
             .chain(&face.inner)
             .flat_map(|l| &l.half_edges)
         {
-            if !seen.insert(he.edge) {
-                seams.insert(he.edge);
-            }
+            faces.entry(he.edge).or_default().push(fid);
         }
     }
-    seams
+    faces
+        .into_iter()
+        .filter(|(_, fs)| fs.len() >= 2 && fs.iter().all(|f| *f == fs[0]))
+        .map(|(e, _)| e)
+        .collect()
 }
 
-/// Die Kanten der Schleifen von `face` (außen, dann die Löcher), ohne Nähte und Wiederholung;
-/// `None`, wenn es die Fläche nicht gibt.
+/// Kanten, die nicht projiziert werden: Nähte und Kanten der Länge 0 von Eckenschleifen (TP 5a).
+fn skipped_edges(solid: &Solid) -> std::collections::HashSet<Id<Edge>> {
+    let mut out = seam_edges(solid);
+    out.extend(
+        solid
+            .edges
+            .iter()
+            .filter(|(_, e)| e.is_point())
+            .map(|(id, _)| id),
+    );
+    out
+}
+
+/// Die Kanten der Schleifen von `face` (außen, dann die Löcher), ohne Nähte, Kanten der Länge 0
+/// und Wiederholung; `None`, wenn es die Fläche nicht gibt.
 fn face_edges(solid: &Solid, face: Id<Face>) -> Option<Vec<Id<Edge>>> {
     let f = solid.faces.get(face)?;
-    let seams = seam_edges(solid);
+    let skipped = skipped_edges(solid);
     let mut out: Vec<Id<Edge>> = Vec::new();
     for he in std::iter::once(&f.outer)
         .chain(&f.inner)
         .flat_map(|l| &l.half_edges)
     {
-        if !seams.contains(&he.edge) && !out.contains(&he.edge) {
+        if !skipped.contains(&he.edge) && !out.contains(&he.edge) {
             out.push(he.edge);
         }
     }
     Some(out)
 }
 
-/// Alle Kanten des Körpers ohne Nähte.
+/// Alle Kanten des Körpers ohne Nähte und Kanten der Länge 0.
 fn body_edges(solid: &Solid) -> Vec<Id<Edge>> {
-    let seams = seam_edges(solid);
+    let skipped = skipped_edges(solid);
     solid
         .edges
         .iter()
         .map(|(id, _)| id)
-        .filter(|id| !seams.contains(id))
+        .filter(|id| !skipped.contains(id))
         .collect()
 }
 
@@ -4153,6 +4222,35 @@ fn pick_body(p: Pick) -> Option<usize> {
         | Pick::Vertex { body, .. } => Some(body),
         Pick::Plane(_) | Pick::SketchCurve { .. } | Pick::SketchPoint { .. } => None,
     }
+}
+
+/// Vom Netz des Körpers `body` nur die Flächen und Kanten, die `picks` nennen (die Hervorhebung
+/// eines von der Vorschau ersetzten Körpers).
+fn highlight_only(mesh: &Mesh, body: usize, picks: &[Pick]) -> Mesh {
+    let faces = |f| picks.contains(&Pick::Face(FaceRef { body, face: f }));
+    let edges = |e| picks.contains(&Pick::Edge(EdgeRef { body, edge: e }));
+    let mut out = Mesh {
+        positions: mesh.positions.clone(),
+        normals: mesh.normals.clone(),
+        uvs: mesh.uvs.clone(),
+        ..Mesh::default()
+    };
+    for r in mesh.face_ranges.iter().filter(|r| faces(r.face)) {
+        let (a, n) = (r.first_index as usize, r.index_count as usize);
+        out.face_ranges.push(planora_mesh::FaceRange {
+            face: r.face,
+            first_index: out.indices.len() as u32,
+            index_count: r.index_count,
+        });
+        out.indices.extend_from_slice(&mesh.indices[a..a + n]);
+    }
+    out.edge_lines = mesh
+        .edge_lines
+        .iter()
+        .filter(|l| edges(l.edge))
+        .cloned()
+        .collect();
+    out
 }
 
 fn to_vec3(v: DVec3) -> Vec3 {
@@ -4297,7 +4395,7 @@ impl AppState {
     /// Nimmt Features zurück, die ein Befehl im selben Bild angelegt hat (alles oder nichts).
     pub(crate) fn remove_features(&mut self, ids: &[FeatureId]) {
         for &id in ids.iter().rev() {
-            let _ = self.document.delete_with_dependents(id);
+            let _ = self.document.discard_added(id);
         }
     }
 
@@ -6608,6 +6706,20 @@ impl AppState {
         }
     }
 
+    /// Kurven (ohne Konstruktionslinien) der Skizze `sketch`, wenn sie kein geschlossenes Profil
+    /// hat: „Extrudieren“ nimmt sie dann wie Fusion als offene Kurven für die dünne Extrusion
+    /// (Handtest 3 K5). Leer bei einer Skizze mit Profil oder ohne Kurven.
+    pub fn open_extrude_curves(&self, sketch: FeatureId) -> Vec<CurveId> {
+        match self.document.sketch_of(sketch) {
+            Some(sk) if self.profile_cache.get(sk).profiles.is_empty() => sk
+                .curves()
+                .filter(|(_, c)| !c.construction)
+                .map(|(id, _)| id)
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Indizes (in `profiles()` der berechneten Skizze `sketch`) der Profile, die `sel` heute
     /// wählt; leer, wenn die Skizze nicht berechnet ist oder kein Profil (mehr) passt.
     pub(crate) fn selected_profile_indices(
@@ -6624,6 +6736,8 @@ impl AppState {
                 Some(r) => r,
                 None => return Vec::new(),
             },
+            // Flächen und Kurven sind keine Skizzenprofile.
+            ProfileSel::Faces(_) | ProfileSel::Curves(_) => return Vec::new(),
         };
         self.profile_cache
             .get(sk)
@@ -6699,20 +6813,126 @@ impl AppState {
         if !(height.is_finite() && height > self.kernel.tolerance.linear) {
             return self.fail(tr!("state-height-positive"));
         }
-        let (name, refs) = match self.check_profiles(sketch, sel) {
-            Ok(r) => r,
+        let refs = match self.check_profiles(sketch, sel) {
+            Ok((_, refs)) => refs,
             Err(e) => return self.fail(e),
         };
-        self.add_body_from_sketch(
-            tr!("state-extrusion-name", name = name),
-            FeatureKind::Extrude {
-                sketch,
-                profiles: ProfileSel::Refs(refs),
-                height,
-                taper,
-            },
+        self.create_extrude(ExtrudeSpec {
+            sketch,
+            profiles: ProfileSel::Refs(refs),
+            height,
+            taper,
+            options: ExtrudeOptions::default(),
             formulas,
-        )
+        })
+    }
+
+    /// Legt eine Extrusion mit allen Optionen an (TP 5a): ein Rückgängig-Schritt „Extrudieren“.
+    /// Optionen nur mit Vorgaben stehen nicht im Feature (altes Dateiformat). Lässt sie sich
+    /// nicht berechnen, bleibt das Dokument unverändert und die Meldung steht in `message`. Eine
+    /// offene Skizze wird vorher beendet.
+    pub fn create_extrude(&mut self, spec: ExtrudeSpec) -> Result<FeatureId, String> {
+        self.try_close_sketch()?;
+        if let Err(e) = self.check_extrude_spec(&spec) {
+            return self.fail(e);
+        }
+        let Some(source) = self.document.feature(spec.sketch).map(|f| f.name.clone()) else {
+            return self.fail(tr!("state-sketch-not-found"));
+        };
+        let kind = spec.kind();
+        let id =
+            self.add_checked_named(extrusion_name(&self.document, &source), kind, spec.formulas)?;
+        // Die Kamera bleibt nach dem Erzeugen, wie in Fusion (Handtest A2).
+        self.refresh_with(None, false);
+        Ok(id)
+    }
+
+    /// Übernimmt die bearbeitete Extrusion `id` (ein Rückgängig-Schritt). Spätere Körperbezüge
+    /// folgen ihrer Kennung (Spec §6.1, [`planora_feature::Document::later_body_refs_to`]); was
+    /// sich nicht eindeutig umhängen lässt, wird am späteren Feature ein Fehler, nie still ein
+    /// anderer Körper. Das Ergebnis zählt die umgehängten und die verlorenen Bezüge. Ein Fehler
+    /// an der Extrusion selbst steht in `message` (wie im Bearbeiten-Fenster), die Änderung
+    /// bleibt.
+    pub fn apply_extrude_edit(
+        &mut self,
+        id: FeatureId,
+        spec: ExtrudeSpec,
+    ) -> Result<EditOutcome, String> {
+        self.apply_extrude_edit_repicked(id, spec, &[])
+    }
+
+    /// Wie [`AppState::apply_extrude_edit`]; `repicked` sind die beteiligten Körper, die der
+    /// Nutzer in diesem Bearbeiten ausdrücklich angehakt hat. Deren gemerkte Kennung entfällt
+    /// ([`planora_feature::Document::update_with_formulas_repicked`]).
+    pub fn apply_extrude_edit_repicked(
+        &mut self,
+        id: FeatureId,
+        spec: ExtrudeSpec,
+        repicked: &[BodyRef],
+    ) -> Result<EditOutcome, String> {
+        if !matches!(
+            self.document.feature(id).map(|f| &f.kind),
+            Some(FeatureKind::Extrude { .. })
+        ) {
+            return self.fail(FeatureError::UnknownFeature.to_string());
+        }
+        self.end_sketch_for(None)?;
+        if let Err(e) = self.check_extrude_spec(&spec) {
+            return self.fail(e);
+        }
+        // Vorher: je späteren Bezug die Kennung, die er meint.
+        let before: Vec<(FeatureId, usize, BodyRef, planora_drawing::BodyKey)> = self
+            .document
+            .later_body_refs_to(id)
+            .into_iter()
+            .map(|(f, pos, r)| {
+                let key = self
+                    .document
+                    .remembered_body_key(f, r)
+                    .unwrap_or_else(|| self.document.body_key(r));
+                (f, pos, r, key)
+            })
+            .collect();
+        let kind = spec.kind();
+        self.message = None;
+        if let Err(e) =
+            self.document
+                .update_with_formulas_repicked(id, |k| *k = kind, spec.formulas, repicked)
+        {
+            return self.fail(tr!("edit-rejected", error = e.to_string()));
+        }
+        // Die Kamera bleibt, wie in Fusion (Handtest A2).
+        self.refresh_with(None, false);
+        if let Some(f) = self.document.feature(id)
+            && let FeatureStatus::Error(e) = &f.status
+        {
+            self.message = Some(tr!("tree-status-line", name = &f.name, error = e));
+        }
+        let doc = &self.document;
+        let produced = (0..)
+            .take_while(|&index| doc.body(BodyRef { feature: id, index }).is_some())
+            .count();
+        let has_key = |r: BodyRef, key| doc.body(r).is_some() && doc.body_key(r) == key;
+        let mut out = EditOutcome::default();
+        for (f, pos, old, key) in before {
+            let now = doc.body_refs_of(f).get(pos).copied().unwrap_or(old);
+            if now != old {
+                out.remapped += 1;
+            } else if has_key(now, key) {
+                // unverändert
+            } else if (0..produced).any(|index| has_key(BodyRef { feature: id, index }, key)) {
+                // Noch nicht gerechnet (unterdrückt, hinter dem Marker): folgt erst beim Rechnen,
+                // ist also noch nicht umgehängt und auch nicht verloren.
+            } else {
+                out.lost += 1;
+            }
+        }
+        Ok(out)
+    }
+
+    /// Prüft die Eingaben einer Extrusion vor dem Anlegen oder Übernehmen.
+    fn check_extrude_spec(&self, spec: &ExtrudeSpec) -> Result<(), String> {
+        check_extrude(spec, self.kernel.tolerance.linear)
     }
 
     /// Dreht Profil `profile` des Skizzen-Features `sketch` um die Linie `axis` (Kurzform von
@@ -6750,6 +6970,240 @@ impl AppState {
             Formulas::new(),
         )
     }
+}
+
+/// Eingaben einer Extrusion zum Anlegen oder Bearbeiten (TP 5a): Profil, Abstand und Konus
+/// der Seite 1, alle übrigen Optionen und die Formeln der Felder.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtrudeSpec {
+    pub sketch: FeatureId,
+    pub profiles: ProfileSel,
+    pub height: f64,
+    pub taper: f64,
+    pub options: ExtrudeOptions,
+    pub formulas: Formulas,
+}
+
+impl ExtrudeSpec {
+    /// Die Art des Features; Optionen nur mit Vorgaben entfallen (altes Dateiformat).
+    pub fn kind(&self) -> FeatureKind {
+        FeatureKind::Extrude {
+            sketch: self.sketch,
+            profiles: self.profiles.clone(),
+            height: self.height,
+            taper: self.taper,
+            options: (!self.options.is_default()).then(|| Box::new(self.options.clone())),
+        }
+    }
+}
+
+/// Prüft die Eingaben einer Extrusion vor dem Anlegen, Übernehmen und der Vorschau (`tol`:
+/// lineare Toleranz des Kerns in mm).
+pub fn check_extrude(spec: &ExtrudeSpec, tol: f64) -> Result<(), String> {
+    if !spec.taper.is_finite() {
+        return Err(tr!("feature-what-extrude-taper"));
+    }
+    // Ein negativer Abstand kehrt die Richtung um (Spec §4.4), auch mit Vorgaben allein; nur der
+    // Abstand 0 ist ein Fehler.
+    if !spec.height.is_finite()
+        || (spec.options.extent == planora_feature::Extent::Distance && spec.height.abs() <= tol)
+    {
+        return Err(tr!("state-extrude-distance-zero"));
+    }
+    // Ebenso auf Seite 2 (Zwei Seiten, Abstand).
+    if let planora_feature::ExtrudeDirection2::TwoSides(s2) = &spec.options.direction
+        && s2.extent == planora_feature::Extent::Distance
+        && !(s2.distance.is_finite() && s2.distance.abs() > tol)
+    {
+        return Err(tr!("state-extrude-distance-zero"));
+    }
+    let empty = match &spec.profiles {
+        ProfileSel::Index(_) => false,
+        ProfileSel::Refs(r) => r.is_empty(),
+        ProfileSel::Faces(f) => f.is_empty(),
+        ProfileSel::Curves(c) => c.is_empty(),
+    };
+    if empty {
+        return Err(tr!("create-pick-profile"));
+    }
+    Ok(())
+}
+
+/// Name einer neuen Extrusion aus dem Namen ihrer Quelle (Skizze oder Feature der gewählten
+/// Flächen): „Extrusion: Quelle“. Ist die Quelle selbst eine Extrusion, steht der Vorsatz nur
+/// einmal da; gibt es den Namen schon, kommt eine Nummer dazu, „Extrusion: Skizze 2 (2)“
+/// (Handtest A5).
+pub fn extrusion_name(doc: &Document, source: &str) -> String {
+    // Vorsatz aus der Übersetzung ermitteln (Platzhalter durch eine Marke ersetzen).
+    const MARK: &str = "\u{E000}";
+    let pattern = tr!("state-extrusion-name", name = MARK);
+    let (pre, post) = pattern.split_once(MARK).unwrap_or((pattern.as_str(), ""));
+    let mut inner = source;
+    while let Some(rest) = inner.strip_prefix(pre).and_then(|r| r.strip_suffix(post))
+        && !rest.is_empty()
+    {
+        inner = rest;
+    }
+    let base = tr!("state-extrusion-name", name = inner);
+    let taken = |n: &str| doc.features().iter().any(|f| f.name == n);
+    if !taken(&base) {
+        return base;
+    }
+    (2_u64..)
+        .map(|k| format!("{base} ({k})"))
+        .find(|n| !taken(n))
+        .unwrap_or(base)
+}
+
+/// Rechnet `spec` auf einer Kopie des Dokuments wie [`AppState::create_extrude`] (beim Anlegen)
+/// bzw. [`AppState::apply_extrude_edit`] (mit `editing`) und liefert die Kopie samt Kennung des
+/// Features; mit derselben Meldung wie dort, wenn es sich nicht rechnen lässt. Das Dokument
+/// selbst bleibt unberührt (Vorschau im Hintergrund, TP 5a Task 9). `cancelled` wird vor der
+/// Rechnung geprüft (Abbruch gibt eine leere Meldung).
+pub fn extrude_on_copy(
+    doc: &Document,
+    tol: f64,
+    spec: &ExtrudeSpec,
+    editing: Option<FeatureId>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(Document, FeatureId), String> {
+    check_extrude(spec, tol)?;
+    if cancelled() {
+        return Err(String::new());
+    }
+    let mut doc = doc.clone();
+    let kind = spec.kind();
+    match editing {
+        None => {
+            let Some(source) = doc.feature(spec.sketch).map(|f| f.name.clone()) else {
+                return Err(tr!("state-sketch-not-found"));
+            };
+            let id = doc
+                .add_feature_with_formulas(
+                    extrusion_name(&doc, &source),
+                    kind,
+                    spec.formulas.clone(),
+                )
+                .map_err(|e| e.to_string())?;
+            match doc.feature(id).map(|f| f.status.clone()) {
+                Some(FeatureStatus::Ok) => Ok((doc, id)),
+                status => Err(status_message(status)),
+            }
+        }
+        Some(id) => {
+            if !matches!(
+                doc.feature(id).map(|f| &f.kind),
+                Some(FeatureKind::Extrude { .. })
+            ) {
+                return Err(FeatureError::UnknownFeature.to_string());
+            }
+            doc.update_with_formulas(id, |k| *k = kind, spec.formulas.clone())
+                .map_err(|e| tr!("edit-rejected", error = e.to_string()))?;
+            match doc.feature(id) {
+                Some(f) => match &f.status {
+                    FeatureStatus::Error(e) => {
+                        Err(tr!("tree-status-line", name = &f.name, error = e))
+                    }
+                    _ => Ok((doc, id)),
+                },
+                None => Err(FeatureError::UnknownFeature.to_string()),
+            }
+        }
+    }
+}
+
+/// Wie viele spätere Körperbezüge eine übernommene Bearbeitung umgehängt hat und wie viele sich
+/// nicht umhängen ließen (am späteren Feature ein Fehler, Spec §6.1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EditOutcome {
+    pub remapped: usize,
+    pub lost: usize,
+}
+
+/// Vorschlag der Operation beim Öffnen (Spec §6, Fusion-Verhalten aus der Praxis): Liegt das
+/// Profil auf einer Körperfläche (Skizze auf einer Fläche oder Flächen als Profil) und geht die
+/// Extrusion eine Seite um einen Abstand ab der Profilebene, entscheidet die Richtung entlang
+/// der Außennormale: heraus Verbinden, hinein Ausschneiden. Sonst Verbinden, wenn das Werkzeug
+/// einen vorhandenen, eingeblendeten Körper wirklich berührt
+/// ([`planora_feature::extrude_touched_bodies`], nicht nur die Hülle), sonst Neuer Körper.
+/// Gerechnet an der Stelle vor der bearbeiteten Extrusion `editing` (ihr eigenes Ergebnis und
+/// alles danach zählt nicht), beim Anlegen (`None`) am Marker.
+pub fn suggest_op(state: &AppState, spec: &ExtrudeSpec, editing: Option<FeatureId>) -> BodyOp {
+    suggest_op_with(state, spec, || {
+        // Berührt im Sinne von Verbinden (auch Fläche an Fläche), unabhängig von der Operation.
+        let mut probe = spec.clone();
+        probe.options.op = BodyOp::NewBody;
+        probe.options.participants = planora_feature::Participants::default();
+        planora_feature::extrude_touched_bodies(&state.document, &probe.kind(), editing)
+            .unwrap_or_default()
+    })
+}
+
+/// Wie [`suggest_op`] mit den schon bekannten berührten Körpern (`touched` wird nur gerufen,
+/// wenn die Richtung allein nicht entscheidet).
+pub fn suggest_op_with(
+    state: &AppState,
+    spec: &ExtrudeSpec,
+    touched: impl FnOnce() -> Vec<BodyRef>,
+) -> BodyOp {
+    let doc = &state.document;
+    let on_face = match &spec.profiles {
+        ProfileSel::Faces(f) => !f.is_empty(),
+        _ => matches!(
+            doc.feature(spec.sketch).map(|f| &f.kind),
+            Some(FeatureKind::Sketch(sf)) if matches!(sf.plane, SketchPlane::OnFace(_))
+        ),
+    };
+    let o = &spec.options;
+    // Der Rahmen einer Skizze auf einer Fläche und der eines Flächenprofils zeigt mit `z` aus
+    // dem Körper heraus (`plane_of_face`).
+    if on_face
+        && o.direction == planora_feature::ExtrudeDirection2::OneSide
+        && o.extent == planora_feature::Extent::Distance
+        && o.start == planora_feature::ExtrudeStart::ProfilePlane
+        && spec.height != 0.0
+    {
+        return if spec.height > 0.0 {
+            BodyOp::Join
+        } else {
+            BodyOp::Cut
+        };
+    }
+    if touched().iter().any(|r| doc.body_shown(*r)) {
+        BodyOp::Join
+    } else {
+        BodyOp::NewBody
+    }
+}
+
+/// Wie viele spätere Features die Bearbeitung der Extrusion `id` mit `spec` betrifft (Hinweis
+/// im Fenster vor dem Übernehmen, Spec §6.1): Features mit Körperbezug auf die Extrusion, wenn
+/// sich Operation oder beteiligte Körper ändern (bei Neuer Körper auch die Profile, denn sie
+/// bestimmen die Plätze). Sonst 0.
+pub fn affected_later_steps(state: &AppState, id: FeatureId, spec: &ExtrudeSpec) -> usize {
+    let doc = &state.document;
+    let Some(FeatureKind::Extrude {
+        profiles, options, ..
+    }) = doc.feature(id).map(|f| &f.kind)
+    else {
+        return 0;
+    };
+    let default = ExtrudeOptions::default();
+    let old = options.as_deref().unwrap_or(&default);
+    let new = &spec.options;
+    let slots_change = old.op != new.op
+        || old.participants != new.participants
+        || (new.op == BodyOp::NewBody && *profiles != spec.profiles);
+    if !slots_change {
+        return 0;
+    }
+    let mut later: Vec<FeatureId> = doc
+        .later_body_refs_to(id)
+        .into_iter()
+        .map(|(f, _, _)| f)
+        .collect();
+    later.dedup();
+    later.len()
 }
 
 fn bounds_of(mesh: &Mesh) -> (DVec3, DVec3) {
