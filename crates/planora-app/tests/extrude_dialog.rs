@@ -1408,3 +1408,105 @@ fn grip_of_an_open_chain_sits_at_its_middle() {
     let o = f.grip().expect("Griff").origin;
     assert!((o - DVec3::new(25.0, 5.0, 0.0)).length() < 1e-6, "{o:?}");
 }
+
+/// Deckfläche (Normale +z) des Körpers `body`.
+fn top_of_body(s: &AppState, body: usize) -> Pick {
+    let solid = &s.bodies[body].solid;
+    let face = solid
+        .faces
+        .iter()
+        .map(|(id, _)| id)
+        .find(|f| {
+            planora_sketch::plane_of_face(solid, *f).is_some_and(|fr| fr.z.dot(DVec3::Z) > 0.999)
+        })
+        .expect("Deckel");
+    Pick::Face(planora_render::FaceRef { body, face })
+}
+
+/// Review M4: Flächen in verschiedenen Ebenen; der Griff bleibt auf der ersten Fläche (in deren
+/// Ebene er steht), statt verzerrt zwischen die Flächen projiziert zu werden.
+#[test]
+fn grip_of_faces_in_two_planes_stays_on_the_first_face() {
+    let (mut w, sk) = sketch_ws();
+    let s = &mut w.active_tab_mut().state;
+    quader(s, "Quader 1", DVec3::new(0.0, 0.0, 0.0));
+    quader(s, "Quader 2", DVec3::new(20.0, 0.0, 5.0));
+    let mut f = ExtrudeForm::new_create(s, sk, None);
+    f.set_sketch_profiles(&[]);
+    let (a, b) = (top_of_body(s, 0), top_of_body(s, 1));
+    f.take_click(s, PlaneClick::View(a));
+    f.take_click(s, PlaneClick::View(b));
+    assert!(matches!(f.profiles(), ProfileInput::Faces(v) if v.len() == 2));
+    f.publish_grip(s);
+    let o = f.grip().expect("Griff").origin;
+    assert!((o - DVec3::new(5.0, 5.0, 10.0)).length() < 1e-6, "{o:?}");
+}
+
+/// Skizze mit Linien (je Punktpaar) und der Form dazu.
+fn lines_form(segments: &[(DVec2, DVec2)]) -> DVec3 {
+    let mut w = ws();
+    let s = &mut w.active_tab_mut().state;
+    let sk = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    s.open_sketch(sk).unwrap();
+    let sketch = s.session_sketch_mut().unwrap().1;
+    let mut curves = Vec::new();
+    let mut pts: Vec<(DVec2, planora_sketch::model::PointId)> = Vec::new();
+    for &(a, b) in segments {
+        let mut point = |p: DVec2| match pts.iter().find(|(q, _)| q.distance(p) < 1e-9) {
+            Some((_, id)) => *id,
+            None => {
+                let id = sketch.add_point(p.x, p.y).unwrap();
+                pts.push((p, id));
+                id
+            }
+        };
+        let (pa, pb) = (point(a), point(b));
+        curves.push(sketch.add_line(pa, pb).unwrap());
+    }
+    s.close_sketch();
+    let mut f = ExtrudeForm::new_create(s, sk, None);
+    f.set_sketch_profiles(&[]);
+    for curve in curves {
+        f.take_click(s, PlaneClick::View(Pick::SketchCurve { sketch: sk, curve }));
+    }
+    assert!(
+        matches!(f.profiles(), ProfileInput::Curves(_)),
+        "{:?}",
+        f.profiles()
+    );
+    f.publish_grip(s);
+    f.grip().expect("Griff").origin
+}
+
+/// Review M6: einzelne Linie, geschlossener Zug und T-Verzweigung.
+#[test]
+fn grip_of_single_closed_and_branched_curves() {
+    let v = DVec2::new;
+    // Einzelne Linie: ihre Mitte.
+    let o = lines_form(&[(v(2.0, 1.0), v(12.0, 1.0))]);
+    assert!((o - DVec3::new(7.0, 1.0, 0.0)).length() < 1e-6, "{o:?}");
+    // Geschlossenes Rechteck 20 × 10: Mitte einer langen Seite (dem Schwerpunkt am nächsten).
+    let o = lines_form(&[
+        (v(0.0, 0.0), v(20.0, 0.0)),
+        (v(20.0, 0.0), v(20.0, 10.0)),
+        (v(20.0, 10.0), v(0.0, 10.0)),
+        (v(0.0, 10.0), v(0.0, 0.0)),
+    ]);
+    assert!(
+        (o.x - 10.0).abs() < 1e-6 && (o.y.abs() < 1e-6 || (o.y - 10.0).abs() < 1e-6),
+        "{o:?}"
+    );
+    // T: zwei Arme auf der x-Achse, ein Stiel nach oben; der Griff liegt auf dem Stiel nahe dem
+    // Längenschwerpunkt (10; 32/28).
+    let o = lines_form(&[
+        (v(0.0, 0.0), v(10.0, 0.0)),
+        (v(10.0, 0.0), v(20.0, 0.0)),
+        (v(10.0, 0.0), v(10.0, 8.0)),
+    ]);
+    assert!(
+        (o - DVec3::new(10.0, 32.0 / 28.0, 0.0)).length() < 1e-6,
+        "{o:?}"
+    );
+}

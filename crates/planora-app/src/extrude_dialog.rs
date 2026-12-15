@@ -221,6 +221,16 @@ impl SideForm {
     }
 }
 
+/// Stand der Griffmitte: Profilwahl, Skizze, Modellstand, Lage der Profilebene, bearbeitetes
+/// Feature.
+type CenterKey = (
+    ProfileInput,
+    FeatureId,
+    u64,
+    Option<Frame>,
+    Option<FeatureId>,
+);
+
 /// Profilwahl: Skizzenprofile (Indizes in `profiles()` der berechneten Skizze), ebene
 /// Körperflächen oder Skizzenkurven (nur bei „Dünne Extrusion“).
 #[derive(Clone, Debug, PartialEq)]
@@ -316,6 +326,9 @@ pub struct ExtrudeForm {
     frame: Option<Frame>,
     /// Mitte der gewählten Profile (Griff, Handtest A1); ohne: Ursprung der Profilebene.
     center: Option<DVec3>,
+    /// Stand, zu dem `center` gerechnet wurde (Wahl, Skizze, Modellstand, Lage, Bearbeitung): Die
+    /// Mitte wird nur bei einer Änderung neu gerechnet, nicht in jedem Bild (Review M3).
+    center_key: Option<CenterKey>,
     /// Zuletzt gültige Abstände je Seite (für den Griff).
     shown: [Option<f64>; 2],
     /// Zuletzt gültiger Startversatz (für den Griff).
@@ -382,6 +395,7 @@ impl ExtrudeForm {
             touch: None,
             frame: None,
             center: None,
+            center_key: None,
             shown: [Some(DEFAULT_DISTANCE), None],
             shown_start: 0.0,
             shown_taper: 0.0,
@@ -964,7 +978,17 @@ impl ExtrudeForm {
             }
             _ => state.document.sketch_of(self.sketch).map(|sk| *sk.frame()),
         };
-        self.center = self.profile_center(state);
+        let center_key = (
+            self.profiles.clone(),
+            self.sketch,
+            state.document.model_edit_count(),
+            self.frame,
+            self.editing(),
+        );
+        if self.center_key.as_ref() != Some(&center_key) {
+            self.center = self.profile_center(state);
+            self.center_key = Some(center_key);
+        }
         self.object_shift = match (self.start, &self.start_object, self.frame) {
             // Auch eine schräge Startebene (wie Fusion, Handtest D6): Der Griff steht dort, wo
             // die Normale durch die Profilmitte die Ebene trifft.
@@ -1100,8 +1124,8 @@ impl ExtrudeForm {
         }
     }
 
-    /// Mitte gewählter ebener Flächen (in der Ebene der ersten, [`region_point`]); `None`, wenn
-    /// sich eine Fläche nicht lösen lässt.
+    /// Mitte gewählter ebener Flächen in der Ebene der ersten ([`region_point`]; Flächen in
+    /// anderen Ebenen zählen nicht mit); `None`, wenn sich eine Fläche nicht lösen lässt.
     fn faces_center(&self, state: &AppState, refs: &[FaceRef]) -> Option<DVec3> {
         let frame = self.frame?;
         let tol = &state.kernel.tolerance;
@@ -1122,6 +1146,13 @@ impl ExtrudeForm {
             let found = planora_feature::resolve_face(&solids, r, tol).ok()?;
             let (profile, pf) =
                 planora_kernel::planar_face_profile(solids[found.body], found.face, tol).ok()?;
+            // Nur Flächen in der Ebene des Griffs (der ersten Fläche) zählen; eine Fläche in einer
+            // anderen Ebene würde verzerrt hineinprojiziert (Review M4).
+            let coplanar = pf.z.dot(frame.z).abs() >= 1.0 - 1e-9
+                && (pf.origin - frame.origin).dot(frame.z).abs() <= tol.linear * 4.0;
+            if !coplanar {
+                continue;
+            }
             let map = |l: &planora_kernel::ProfileLoop| {
                 l.sample(64).into_iter().map(|q| to_plane(&pf, q)).collect()
             };
@@ -2265,8 +2296,10 @@ fn region_point(regions: &[Region]) -> Option<DVec2> {
 }
 
 /// Mitte eines Kurvenzugs aus den Linienzügen `lines` (Reihenfolge und Richtung beliebig): Die
-/// Stücke werden an gemeinsamen Enden zu Zügen verbunden, beginnend an einem freien Ende; die
-/// Mitte ist der Punkt nach der halben Länge des längsten Zugs. `None` ohne Länge.
+/// Stücke werden an gemeinsamen Enden zu Zügen verbunden, beginnend an einem freien Ende. Bei
+/// einem offenen Zug ist die Mitte der Punkt nach der halben Länge; sonst (geschlossen,
+/// verzweigt, mehrere Züge) der Punkt auf den Kurven nächst dem Längenschwerpunkt. `None` ohne
+/// Länge.
 fn chain_middle(lines: Vec<Vec<DVec2>>) -> Option<DVec2> {
     const JOIN: f64 = 1e-6;
     let mut rest: Vec<Vec<DVec2>> = lines.into_iter().filter(|l| l.len() >= 2).collect();
@@ -2316,21 +2349,47 @@ fn chain_middle(lines: Vec<Vec<DVec2>>) -> Option<DVec2> {
         chains.push(chain);
     }
     let length = |c: &Vec<DVec2>| c.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>();
-    let longest = chains
-        .into_iter()
-        .max_by(|a, b| length(a).total_cmp(&length(b)))?;
-    let mut left = 0.5 * length(&longest);
-    if left <= 0.0 {
+    let total: f64 = chains.iter().map(length).sum();
+    if total <= 0.0 {
         return None;
     }
-    for w in longest.windows(2) {
-        let l = w[0].distance(w[1]);
-        if l >= left {
-            return Some(w[0] + (w[1] - w[0]) * (left / l));
+    // Ein offener Zug: der Punkt nach der halben Länge.
+    if let [chain] = chains.as_slice()
+        && chain[0].distance(chain[chain.len() - 1]) > JOIN
+    {
+        let mut left = 0.5 * total;
+        for w in chain.windows(2) {
+            let l = w[0].distance(w[1]);
+            if l >= left && l > 0.0 {
+                return Some(w[0] + (w[1] - w[0]) * (left / l));
+            }
+            left -= l;
         }
-        left -= l;
+        return chain.last().copied();
     }
-    longest.last().copied()
+    // Geschlossen, verzweigt oder mehrere Züge (Review M6): der Punkt auf den Kurven, der dem
+    // Längenschwerpunkt aller Stücke am nächsten liegt (Gleichstand: das zuerst gewählte Stück).
+    let centroid = chains
+        .iter()
+        .flat_map(|c| c.windows(2))
+        .map(|w| (w[0] + w[1]) * 0.5 * w[0].distance(w[1]))
+        .sum::<DVec2>()
+        / total;
+    let mut best: Option<(f64, DVec2)> = None;
+    for w in chains.iter().flat_map(|c| c.windows(2)) {
+        let e = w[1] - w[0];
+        let f = if e.length_squared() > 0.0 {
+            ((centroid - w[0]).dot(e) / e.length_squared()).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let q = w[0] + e * f;
+        let d = q.distance(centroid);
+        if best.is_none_or(|(b, _)| d < b - 1e-9) {
+            best = Some((d, q));
+        }
+    }
+    best.map(|(_, q)| q)
 }
 
 /// Vorzeichenbehaftete Fläche und Schwerpunkt eines geschlossenen Polygons.
