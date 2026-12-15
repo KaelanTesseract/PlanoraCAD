@@ -737,5 +737,9 @@ fn a_slit_is_written_as_an_edge_loop_with_the_edge_twice() {
             .collect();
         assert_eq!(sizes, [(faces, edges, 1)]);
         assert!(back.iter().all(|b| validate(b).is_ok()));
+        // Folge-Boolean auf dem zurückgelesenen Körper: Prisma wieder weg, Schlitz weg (6/12/8).
+        let cut = k().boolean(back[0], &p, BoolOp::Difference).unwrap();
+        let r = validate(&cut).unwrap();
+        assert_eq!((r.faces, r.edges, r.vertices), (6, 12, 8), "h = {h}");
     }
 }

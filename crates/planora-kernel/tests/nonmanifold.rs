@@ -1057,3 +1057,164 @@ fn subtracting_a_touching_body_keeps_the_cube() {
     let r = validate(&s).unwrap();
     assert_eq!((r.faces, r.edges, r.vertices), (6, 12, 8));
 }
+
+/// Würfel 10 mit Schlitz (Prisma z = 2 … 7 an x = 10) und das Prisma selbst.
+fn slit_body() -> (Solid, Solid) {
+    let p = square_prism(5.0, 5.0, DVec3::new(10.0, 5.0, 2.0));
+    (k().boolean(&cube(10.0), &p, BoolOp::Union).unwrap(), p)
+}
+
+/// Würfel 10 mit Kreuzschlitz auf x = 10: das senkrechte Prisma und ein liegendes, dessen Kante
+/// bei z = 5 von y = 7,5 nach y = 2,5 läuft.
+fn cross_slit_body() -> Solid {
+    let (b, _) = slit_body();
+    let lying = k()
+        .transform(
+            &square_prism(5.0, 5.0, DVec3::ZERO),
+            &DMat4::from_rotation_x(std::f64::consts::FRAC_PI_2),
+        )
+        .unwrap();
+    let lying = moved(&lying, DVec3::new(10.0, 7.5, 5.0));
+    k().boolean(&b, &lying, BoolOp::Union).unwrap()
+}
+
+/// Keine Kante gehört nur einer Fläche (kein Schlitz ohne anliegenden Körper).
+fn no_stale_slit(s: &Solid) {
+    for (e, _) in s.edges.iter() {
+        let mut fs = faces_using(s, e);
+        fs.sort();
+        fs.dedup();
+        assert!(
+            fs.len() >= 2 || s.edges[e].is_point(),
+            "Kante {} nur in Fläche {:?}",
+            e.index(),
+            fs
+        );
+    }
+}
+
+/// Fällt der berührende Körper in einem Folge-Boolean weg, verschwindet auch sein Schlitz:
+/// wieder der einfache Würfel 6/12/8 (wie die Eckenschleife).
+#[test]
+fn removing_the_touching_body_removes_the_slit() {
+    let (b, p) = slit_body();
+    let right = moved(&cube(20.0), DVec3::new(10.0, -5.0, -5.0));
+    for (label, s) in [
+        ("B − Prisma", k().boolean(&b, &p, BoolOp::Difference)),
+        (
+            "B − Quader x ≥ 10",
+            k().boolean(&b, &right, BoolOp::Difference),
+        ),
+        (
+            "B ∩ Würfel",
+            k().boolean(&b, &cube(10.0), BoolOp::Intersection),
+        ),
+        (
+            "X − Quader x ≥ 10",
+            k().boolean(&cross_slit_body(), &right, BoolOp::Difference),
+        ),
+        ("Abstecher − Prisma", {
+            let q = square_prism(5.0, 10.0, DVec3::new(10.0, 5.0, 5.0));
+            let spur = k().boolean(&cube(10.0), &q, BoolOp::Union).unwrap();
+            k().boolean(&spur, &q, BoolOp::Difference)
+        }),
+    ] {
+        let s = s.unwrap();
+        let r = validate(&s).unwrap();
+        assert_eq!((r.faces, r.edges, r.vertices), (6, 12, 8), "{label}");
+        assert!((volume(&s) - 1000.0).abs() < 1e-6, "{label}");
+    }
+}
+
+/// Fällt nur die obere Hälfte des Prismas weg (z ≥ 4,5), bleibt der Schlitz nur, wo noch Körper
+/// anliegt: z = 2 … 4,5.
+#[test]
+fn removing_half_of_the_touching_body_shortens_the_slit() {
+    let (b, _) = slit_body();
+    let upper = moved(&cube(20.0), DVec3::new(10.0, -5.0, 4.5));
+    let s = k().boolean(&b, &upper, BoolOp::Difference).unwrap();
+    validate(&s).unwrap();
+    no_stale_slit(&s);
+    let e = pinch_edge(&s);
+    assert!((edge_length(&s, e) - 2.5).abs() < 1e-9);
+    assert_eq!(s.shells.len(), 1);
+}
+
+/// Die Fläche x = 10 (Normale ±x durch (10, 5, 5)).
+fn face_x10(s: &Solid) -> Id<Face> {
+    s.faces
+        .iter()
+        .find(|(_, f)| on_plane(f, DVec3::new(10.0, 5.0, 5.0), DVec3::X))
+        .unwrap()
+        .0
+}
+
+/// Ein Schlitz umschließt nichts: als äußere Schleife (Rollen getauscht) ist er ein Fehler.
+#[test]
+fn a_slit_as_outer_loop_is_an_error() {
+    let (mut s, _) = slit_body();
+    let fid = face_x10(&s);
+    let f = &mut s.faces[fid];
+    let slit = f.inner.remove(0);
+    let outer = std::mem::replace(&mut f.outer, slit);
+    f.inner.push(outer);
+    assert!(validate(&s).is_err());
+}
+
+/// Ein frei stehender Schlitz (an dem keine andere Fläche liegt) ist ein Fehler.
+#[test]
+fn a_free_standing_slit_is_an_error() {
+    let mut s = cube(10.0);
+    let fid = face_x10(&s);
+    let a = s.add_vertex(DVec3::new(10.0, 3.0, 3.0));
+    let b = s.add_vertex(DVec3::new(10.0, 3.0, 7.0));
+    let e = s.add_edge(
+        Curve::Line {
+            origin: DVec3::new(10.0, 3.0, 3.0),
+            dir: DVec3::Z,
+        },
+        0.0,
+        4.0,
+        a,
+        b,
+    );
+    s.faces[fid].inner.push(Loop {
+        half_edges: vec![
+            HalfEdge {
+                edge: e,
+                forward: true,
+            },
+            HalfEdge {
+                edge: e,
+                forward: false,
+            },
+        ],
+    });
+    assert!(validate(&s).is_err());
+}
+
+/// Eine Eckenschleife an einer Ecke, die keine andere Fläche benutzt, ist ein Fehler.
+#[test]
+fn a_vertex_loop_at_a_loose_vertex_is_an_error() {
+    let mut s = cube(10.0);
+    let fid = face_x10(&s);
+    let p = DVec3::new(10.0, 5.0, 5.0);
+    let v = s.add_vertex(p);
+    let e = s.add_edge(
+        Curve::Line {
+            origin: p,
+            dir: DVec3::Y,
+        },
+        0.0,
+        0.0,
+        v,
+        v,
+    );
+    s.faces[fid].inner.push(Loop {
+        half_edges: vec![HalfEdge {
+            edge: e,
+            forward: true,
+        }],
+    });
+    assert!(validate(&s).is_err());
+}

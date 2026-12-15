@@ -183,35 +183,6 @@ fn loop_points(lp: &Loop, polylines: &[Vec<DVec3>]) -> Vec<DVec3> {
     pts
 }
 
-/// Nimmt Hin- und Rückläufe (Schlitze) aus einem geschlossenen Ring: Solange ein Punkt zwischen
-/// zwei gleichen Nachbarn liegt (… a, b, a …), fallen `b` und das zweite `a` weg. Ein Ring, der
-/// nur aus einem Schlitz besteht, wird leer.
-fn without_slits(mut ring: Vec<DVec3>) -> Vec<DVec3> {
-    let same = |a: DVec3, b: DVec3| a.distance(b) <= 1e-9 * a.abs().max_element().max(1.0);
-    let mut i = 0;
-    let mut stale = 0;
-    while ring.len() >= 3 && stale < ring.len() {
-        let n = ring.len();
-        let (prev, next) = ((i + n - 1) % n, (i + 1) % n);
-        if same(ring[prev], ring[next]) {
-            // `ring[i]` ist die Spitze; der Rückkehrpunkt `next` ist doppelt.
-            let (hi, lo) = if i > next { (i, next) } else { (next, i) };
-            ring.remove(hi);
-            ring.remove(lo);
-            i = prev.min(ring.len().saturating_sub(1));
-            stale = 0;
-        } else {
-            i = (i + 1) % n;
-            stale += 1;
-        }
-    }
-    // Zwei Punkte bleiben von einer geraden Kante hin und zurück (reiner Schlitz).
-    if ring.len() == 2 {
-        ring.clear();
-    }
-    ring
-}
-
 enum PlanarError {
     Triangulation,
     Mesh(MeshError),
@@ -236,10 +207,10 @@ fn tessellate_planar(
     // Ringen genommen, reine Schlitzschleifen fallen ganz weg.
     let rings: Vec<Vec<DVec3>> = std::iter::once(&face.outer)
         .chain(face.inner.iter().filter(|l| !solid.is_vertex_loop(l)))
-        .map(|lp| without_slits(loop_points(lp, polylines)))
+        .map(Loop::without_slits)
         .enumerate()
-        .filter(|(i, r)| *i == 0 || !r.is_empty())
-        .map(|(_, r)| r)
+        .filter(|(i, lp)| *i == 0 || !lp.half_edges.is_empty())
+        .map(|(_, lp)| loop_points(&lp, polylines))
         .collect();
 
     let mut flat: Vec<f64> = Vec::new();

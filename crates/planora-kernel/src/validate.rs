@@ -307,6 +307,62 @@ pub fn validate(solid: &Solid) -> Result<ValidationReport, ValidationError> {
     validate_with(solid, &Tolerance::default())
 }
 
+/// Schlitze und Eckenschleifen (TP 5a) brauchen einen anliegenden Körper: Eine Kante, die nur
+/// eine einzige Ebene benutzt (hin und zurück), ist ein frei stehender Schlitz; die Ecke einer
+/// Eckenschleife muss eine echte Kante einer anderen Fläche berühren. Sonst `EdgeUseCount`.
+fn check_slits_and_vertex_loops(solid: &Solid) -> Result<(), ValidationError> {
+    // Erste Fläche und ob weitere Flächen dazukommen, je Kante und je Ecke (echte Kanten).
+    let mut edge_faces: Vec<Option<(Id<Face>, bool)>> = vec![None; solid.edges.len()];
+    let mut vertex_faces: Vec<Option<(Id<Face>, bool)>> = vec![None; solid.vertices.len()];
+    let note = |slot: &mut Option<(Id<Face>, bool)>, fid: Id<Face>| match slot {
+        Some((first, single)) => *single &= *first == fid,
+        None => *slot = Some((fid, true)),
+    };
+    for (fid, face) in solid.faces.iter() {
+        for lp in std::iter::once(&face.outer).chain(&face.inner) {
+            if solid.is_vertex_loop(lp) {
+                continue;
+            }
+            for he in &lp.half_edges {
+                note(&mut edge_faces[he.edge.index()], fid);
+                let e = &solid.edges[he.edge];
+                for v in [e.start, e.end] {
+                    if let Some(slot) = vertex_faces.get_mut(v.index()) {
+                        note(slot, fid);
+                    }
+                }
+            }
+        }
+    }
+    for (fid, face) in solid.faces.iter() {
+        let plane = matches!(face.surface, Surface::Plane { .. });
+        for lp in std::iter::once(&face.outer).chain(&face.inner) {
+            if solid.is_vertex_loop(lp) {
+                let e = lp.half_edges[0].edge;
+                let v = solid.edges[e].start;
+                let touched = vertex_faces
+                    .get(v.index())
+                    .copied()
+                    .flatten()
+                    .is_some_and(|(first, single)| !single || first != fid);
+                if !touched {
+                    return Err(ValidationError::EdgeUseCount(e.index(), 1));
+                }
+                continue;
+            }
+            if !plane {
+                continue;
+            }
+            for he in &lp.half_edges {
+                if edge_faces[he.edge.index()].is_some_and(|(_, single)| single) {
+                    return Err(ValidationError::EdgeUseCount(he.edge.index(), 2));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Wie [`validate`], mit vorgegebener Toleranz für die Lage der Kanten auf Freiformflächen
 /// ([`edge_surface_tol`]; die topologischen Prüfungen brauchen keine).
 pub fn validate_with(solid: &Solid, tol: &Tolerance) -> Result<ValidationReport, ValidationError> {
@@ -327,6 +383,11 @@ pub fn validate_with(solid: &Solid, tol: &Tolerance) -> Result<ValidationReport,
             .enumerate()
         {
             if lp.half_edges.is_empty() {
+                return Err(ValidationError::EmptyLoop(fid.index()));
+            }
+            // Ein Schlitz (TP 5a) umschließt ebenso nichts. Nur auf Ebenen: Auf gekrümmten
+            // Flächen sieht eine Schleife allein aus einer Naht hin und zurück gleich aus.
+            if li == 0 && matches!(face.surface, Surface::Plane { .. }) && lp.is_slit() {
                 return Err(ValidationError::EmptyLoop(fid.index()));
             }
             // Eine Eckenschleife umschließt nichts: als äußere Schleife bliebe keine Fläche.
@@ -370,6 +431,7 @@ pub fn validate_with(solid: &Solid, tol: &Tolerance) -> Result<ValidationReport,
             return Err(ValidationError::EdgeOrientation(e));
         }
     }
+    check_slits_and_vertex_loops(solid)?;
     // Mehr als zwei Benutzungen: Die Flächen müssen sich um die Kante zu getrennten
     // Materialkeilen ordnen (keine aufeinanderliegenden Flächen, keine überlappenden Keile,
     // keine lose Fläche).

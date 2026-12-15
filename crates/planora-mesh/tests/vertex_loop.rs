@@ -90,3 +90,46 @@ fn a_slit_adds_nothing_to_the_mesh() {
         assert!((p.surface_area - area).abs() < 1e-6, "{}", p.surface_area);
     }
 }
+
+/// Ein Ring aus zwei verschiedenen geraden Kanten zwischen denselben zwei Ecken ist kein Schlitz
+/// und umschließt nichts: ein Fehler, kein stilles Weglassen.
+#[test]
+fn a_two_point_ring_that_is_not_a_slit_is_an_error() {
+    let mut s = cube(10.0);
+    let fid = s
+        .faces
+        .iter()
+        .find(|(_, f)| matches!(&f.surface, Surface::Plane { frame } if frame.z.x.abs() > 0.99 && (frame.origin.x - 10.0).abs() < 1e-9))
+        .unwrap()
+        .0;
+    let (p, q) = (DVec3::new(10.0, 3.0, 3.0), DVec3::new(10.0, 3.0, 7.0));
+    let a = s.add_vertex(p);
+    let b = s.add_vertex(q);
+    let line = || Curve::Line {
+        origin: p,
+        dir: DVec3::Z,
+    };
+    let up = s.add_edge(line(), 0.0, 4.0, a, b);
+    let down = s.add_edge(line(), 4.0, 0.0, b, a);
+    s.faces[fid].inner.push(Loop {
+        half_edges: vec![
+            HalfEdge {
+                edge: up,
+                forward: true,
+            },
+            HalfEdge {
+                edge: down,
+                forward: true,
+            },
+        ],
+    });
+    assert!(
+        tessellate(
+            &s,
+            &TessellationOptions {
+                chord_tolerance: 0.001
+            }
+        )
+        .is_err()
+    );
+}
