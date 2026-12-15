@@ -686,8 +686,8 @@ fn edge_mid(s: &Solid, e: Id<Edge>) -> DVec3 {
     e.curve.point(0.5 * (e.t0 + e.t1))
 }
 
-/// Fusion (gemessen): Die Klemmkante grenzt an vier Flächen. Ihr Bezug nimmt das Flächenpaar
-/// eines Keils (des Quaders mit der kleineren Flächenkennung) und trifft nach Neuberechnung
+/// Fusion (gemessen): Die Klemmkante grenzt an vier Flächen. Ihr Bezug nimmt je Quader die Fläche
+/// mit der kleinsten Kennung (Paar quer über beide Keile) und trifft nach Neuberechnung
 /// dieselbe Kante, auch wenn eine Rundung an einer Nachbarkante und ein geänderter Quader dazwischen
 /// liegen.
 #[test]
@@ -696,9 +696,8 @@ fn pinch_edge_ref_survives_recompute() {
     let tol = Tolerance::default();
     let s = d.body(u).unwrap();
     let r = EdgeRef::from_edge(s, pinch(s), &tol).unwrap();
-    // Beide Flächen von Quader 1 (kleinere Kennung), die kleinere zuerst.
-    assert_eq!((r.a.origin, r.b.origin), (a.0, a.0), "{r:?}");
-    assert!(r.a.role < r.b.role, "{r:?}");
+    // Je eine Fläche beider Quader, die von Quader 1 (kleinere Kennung) zuerst.
+    assert_eq!((r.a.origin, r.b.origin), (a.0, b.0), "{r:?}");
     // Rundung an einer gewöhnlichen Nachbarkante (oben, x = 0, Quader 1).
     let near = EdgeRef::from_edge(
         s,
@@ -779,6 +778,8 @@ fn fillet_normal_edge_of_nm_body() {
     d.check_invariants().unwrap();
 }
 
+/// Fusion (gemessen): Eine Kante, die an der Klemmecke endet, lässt sich weder runden noch fasen;
+/// eigene Meldung (Review I2).
 #[test]
 fn fillet_edge_ending_at_pinch_vertex() {
     let (mut d, _, _, u) = edge_touching_boxes(10.0);
@@ -786,20 +787,55 @@ fn fillet_edge_ending_at_pinch_vertex() {
     // Oberkante von Quader 1 auf x = 10; sie endet in der Klemmecke (10, 10, 10).
     let e = edge_at(s, DVec3::new(10.0, 0.0, 10.0), DVec3::new(10.0, 10.0, 10.0));
     let r = EdgeRef::from_edge(s, e, &Tolerance::default()).unwrap();
+    for (name, art) in [
+        ("Rundung 1", BlendArt::Rundung { radius: 1.0 }),
+        ("Fase 1", BlendArt::FaseGleich { abstand: 1.0 }),
+    ] {
+        let f = d
+            .add_feature(name, fillet(u, vec![r.clone()], art))
+            .unwrap();
+        match status(&d, f) {
+            FeatureStatus::Error(e) => assert!(
+                e.contains("endet an einer Stelle, an der sich Körper nur berühren"),
+                "{e}"
+            ),
+            s => panic!("{s:?}"),
+        }
+    }
+    d.check_invariants().unwrap();
+}
+
+/// Review I1: Quader 2 wird niedriger als Quader 1. Die senkrechte Kante von Quader 1 ist dann
+/// geteilt: Klemmteil z = 0 … 2 und gewöhnlicher Rest z = 2 … 10, beide an denselben zwei Flächen
+/// von Quader 1. Der Bezug (bei Höhe 10 gesetzt) muss auf der Klemmkante bleiben, die Rundung
+/// bleibt der benannte Fehler – auch nach der Rückkehr auf Höhe 10.
+#[test]
+fn pinch_edge_ref_stays_on_the_pinch_when_the_second_box_gets_lower() {
+    let (mut d, _, b, u) = edge_touching_boxes(10.0);
+    let tol = Tolerance::default();
+    let s = d.body(u).unwrap();
+    let r = EdgeRef::from_edge(s, pinch(s), &tol).unwrap();
     let f = d
         .add_feature(
             "Rundung 1",
-            fillet(u, vec![r], BlendArt::Rundung { radius: 1.0 }),
+            fillet(u, vec![r.clone()], BlendArt::Rundung { radius: 1.0 }),
         )
         .unwrap();
-    match status(&d, f) {
-        FeatureStatus::Ok => {
-            let v = d.visible_bodies();
-            let s = v.iter().find(|v| v.body.feature == f).unwrap().solid;
-            planora_kernel::validate(s).unwrap();
-        }
-        FeatureStatus::Error(e) => assert!(!e.trim().is_empty()),
+    let named = |d: &Document| match status(d, f) {
+        FeatureStatus::Error(e) => assert!(e.contains("mehr als zwei Flächen"), "{e}"),
         s => panic!("{s:?}"),
+    };
+    named(&d);
+    for h in [2.0, 10.0] {
+        d.update(b, |k| {
+            if let FeatureKind::Box { size, .. } = k {
+                *size = DVec3::new(10.0, 10.0, h);
+            }
+        })
+        .unwrap();
+        let s = d.body(u).unwrap();
+        let hit = resolve_edge(&[s], &r, &tol).unwrap();
+        assert_eq!(hit.edge, pinch(s), "Höhe {h}");
+        named(&d);
     }
-    d.check_invariants().unwrap();
 }

@@ -2928,6 +2928,7 @@ kernel-blend-corner-not-found-name = The corner of the face "{ $name }" was not 
 kernel-blend-what-face-name = The face "{ $name }"
 kernel-blend-chain-edge-missing = An edge of the chain is missing from the selection
 kernel-blend-edge-used-times = This edge borders more than two faces and cannot be filleted.
+kernel-blend-edge-ends-at-touch = The edge ends where bodies only touch; it cannot be filleted or chamfered there.
 kernel-blend-first-face-not-adjacent = The chosen first face does not border the edge
 kernel-blend-edge-convex-concave = The edge changes between convex and concave; this is not supported
 kernel-blend-chamfer-angle-misfit = The chamfer angle does not suit this edge (the chamfer does not reach the second face)

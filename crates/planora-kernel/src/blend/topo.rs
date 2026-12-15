@@ -87,7 +87,8 @@ pub fn edge_sides(
             "kernel-blend-edge-used-times"
         )));
     }
-    // Keine Kante eines Flächenrands (Eckenschleife) oder ein unvollständiger Körper.
+    // Eine Verwendung: Punktkante einer Eckenschleife (kein Flächenrand zum Verrunden). Offene
+    // Kanten unvollständiger Körper erreichen diese Stelle nicht: `blend` prüft den Körper vorher.
     if uses.len() < 2 {
         return Err(BlendError::EdgeNotFound);
     }

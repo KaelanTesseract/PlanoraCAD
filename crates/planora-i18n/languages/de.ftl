@@ -2911,6 +2911,7 @@ kernel-blend-corner-not-found-name = Die Ecke der Fläche „{ $name }“ wurde 
 kernel-blend-what-face-name = Die Fläche „{ $name }“
 kernel-blend-chain-edge-missing = Eine Kante der Kette fehlt in der Auswahl
 kernel-blend-edge-used-times = Diese Kante grenzt an mehr als zwei Flächen und lässt sich nicht verrunden.
+kernel-blend-edge-ends-at-touch = Die Kante endet an einer Stelle, an der sich Körper nur berühren; dort lässt sie sich nicht verrunden oder fasen.
 kernel-blend-first-face-not-adjacent = Die gewählte erste Fläche grenzt nicht an die Kante
 kernel-blend-edge-convex-concave = Die Kante wechselt zwischen konvex und konkav; das wird nicht unterstützt
 kernel-blend-chamfer-angle-misfit = Der Winkel der Fase passt nicht zu dieser Kante (die Fase trifft die zweite Fläche nicht)

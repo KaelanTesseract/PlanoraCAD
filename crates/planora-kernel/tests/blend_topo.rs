@@ -527,9 +527,18 @@ mod nonmanifold_blend {
                 DVec3::new(20.0, 10.0, 10.0),
             ),
         ];
+        // Fusion (gemessen): Rundung und Fase schlagen dort fehl; eigene, klare Meldung.
         for e in edges {
             for kind in kinds() {
-                valid_or_clear("Kante an der Klemmecke", k().blend(&s, &request(e, kind)));
+                for (lang, words) in [(german(), "nur berühren"), (english(), "only touch")] {
+                    with_lang(&lang, || match k().blend(&s, &request(e, kind.clone())) {
+                        Err(BlendError::InvalidInput(m)) => {
+                            assert!(m.contains(words), "{m}");
+                            assert_eq!(m, tr!("kernel-blend-edge-ends-at-touch"));
+                        }
+                        other => panic!("{:?}", other.map(|_| ())),
+                    });
+                }
             }
         }
     }

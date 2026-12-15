@@ -208,7 +208,7 @@ pub struct EdgeRef {
 
 impl EdgeRef {
     /// Verweis auf `edge` von `solid` über die ersten beiden Flächen-Verwendungen der Kante; bei
-    /// einer Klemmkante über das Flächenpaar eines Materialkeils mit der kleinsten Flächenkennung.
+    /// einer Klemmkante über ein Flächenpaar quer über zwei Materialkeile (nur dort benachbart).
     /// Weniger als zwei Verwendungen oder eine unmarkierte Fläche → [`FeatureError::UntaggedEdge`].
     pub fn from_edge(
         solid: &Solid,
@@ -257,11 +257,14 @@ impl EdgeRef {
     }
 }
 
-/// Flächenpaar einer Klemmkante (mehr als zwei Verwendungen) für ihren Bezug: das Paar desselben
-/// Materialkeils, das die kleinste stabile Flächenkennung (Herkunft, Rolle) enthält, mit dieser
-/// Fläche zuerst. Die Wahl hängt so nicht von der Flächennummerierung ab, die sich bei jeder
-/// Neuberechnung ändern kann; der Bezug trifft danach dieselbe Kante (über dasselbe Paar).
-/// `None` ohne Keilpaarung oder wenn eine Fläche keine zugewiesene Marke trägt.
+/// Flächenpaar einer Klemmkante (mehr als zwei Verwendungen) für ihren Bezug: quer über zwei
+/// Materialkeile, je Keil seine Fläche mit der kleinsten stabilen Kennung (Herkunft, Rolle), die
+/// kleinere zuerst. Ein solches Paar grenzt nur an die Klemmkante; ein Paar desselben Keils
+/// grenzt dagegen auch an eine gewöhnliche Verlängerung der Kante, wenn ein Körper dort höher ist
+/// (Review I1). Die Keile werden nach (kleinste Kennung, Kennung der Partnerfläche) geordnet und
+/// die beiden ersten genommen; die Wahl hängt so nicht von der Flächennummerierung ab.
+/// Flächen ohne zugewiesene Marke zählen nicht. `None` ohne Keilpaarung oder mit weniger als
+/// zwei Keilen, die eine markierte Fläche haben.
 fn pinch_pair(solid: &Solid, edge: Id<Edge>) -> Option<(Id<Face>, Id<Face>)> {
     let uses: Vec<planora_kernel::topology::EdgeUse> = solid
         .faces
@@ -281,16 +284,24 @@ fn pinch_pair(solid: &Solid, edge: Id<Edge>) -> Option<(Id<Face>, Id<Face>)> {
         .collect();
     let wedges = planora_kernel::topology::edge_wedges(solid, edge, &uses)?;
     let key = |f: Id<Face>| assigned_tag(solid, f).map(|t| (t.origin, t.role.as_str()));
-    let mut best = None;
-    for [i, j] in wedges {
-        let (fi, fj) = (uses[i].0, uses[j].0);
-        let (ki, kj) = (key(fi)?, key(fj)?);
-        let candidate = if kj < ki { (kj, fj, fi) } else { (ki, fi, fj) };
-        if best.as_ref().is_none_or(|b: &(_, _, _)| candidate.0 < b.0) {
-            best = Some(candidate);
-        }
+    // Je Keil: (kleinste Kennung, Kennung der Partnerfläche, Fläche mit der kleinsten Kennung).
+    let mut ranked: Vec<_> = wedges
+        .iter()
+        .filter_map(|&[i, j]| {
+            let (fi, fj) = (uses[i].0, uses[j].0);
+            match (key(fi), key(fj)) {
+                (Some(ki), Some(kj)) if kj < ki => Some((kj, Some(ki), fj)),
+                (Some(ki), kj) => Some((ki, kj, fi)),
+                (None, Some(kj)) => Some((kj, None, fj)),
+                (None, None) => None,
+            }
+        })
+        .collect();
+    ranked.sort_by(|x, y| (x.0, x.1).cmp(&(y.0, y.1)));
+    match ranked.as_slice() {
+        [first, second, ..] => Some((first.2, second.2)),
+        _ => None,
     }
-    best.map(|(_, a, b)| (a, b))
 }
 
 /// Ergebnis von [`resolve_edge`]: Körperindex, Kante und der aktualisierte Hinweispunkt.
