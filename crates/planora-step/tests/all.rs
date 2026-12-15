@@ -26,6 +26,8 @@ mod gate;
 mod min_radius_step;
 #[path = "model.rs"]
 mod model;
+#[path = "nonmanifold.rs"]
+mod nonmanifold;
 #[path = "read_assembly.rs"]
 mod read_assembly;
 #[path = "read_geometry.rs"]

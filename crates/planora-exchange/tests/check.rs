@@ -220,3 +220,47 @@ fn unrepresentable_points_and_bad_indices_are_named() {
         Err(ExchangeError::Corrupt(_))
     ));
 }
+
+/// Zwei Würfel, die sich nur an einer Kante berühren (ein Körper mit Klemmkante): Die Kante
+/// gehört zu vier Dreiecken, zwei je Richtung. Sie wird als nicht-mannigfaltig gezählt, der
+/// Körper ist aber geschlossen.
+#[test]
+fn an_edge_touching_body_is_closed() {
+    let k = AnalyticKernel::default();
+    let a = k.make_box(DVec3::splat(10.0)).unwrap();
+    let b = k
+        .transform(
+            &k.make_box(DVec3::splat(10.0)).unwrap(),
+            &planora_math::DMat4::from_translation(DVec3::new(10.0, 10.0, 0.0)),
+        )
+        .unwrap();
+    let solid = k
+        .boolean(&a, &b, planora_kernel::boolean::BoolOp::Union)
+        .unwrap();
+    assert_eq!(solid.shells.len(), 1);
+    let mesh = tessellate(&solid, &TessellationOptions::default()).unwrap();
+    let body = collect_body(&SolidSource {
+        name: "Klemme",
+        mesh: &mesh,
+    })
+    .unwrap();
+    let r = check_mesh(&body.mesh);
+    assert_eq!((r.open_edges, r.flipped_edges), (0, 0));
+    assert!(r.non_manifold_edges >= 1, "{r:?}");
+    assert!(r.closed, "{r:?}");
+    let v = body.mesh.mass(&MeshTransform::IDENTITY).volume;
+    assert!((v - 2000.0).abs() < 1e-3, "{v}");
+}
+
+/// Vier Dreiecke an einer Kante, drei davon in derselben Richtung: nicht geschlossen.
+#[test]
+fn an_unbalanced_four_fold_edge_is_not_closed() {
+    let mut m = cube();
+    m.positions.push([0.5, -1.0, 0.0]); // Punkt 8
+    m.positions.push([0.5, -1.0, 1.0]); // Punkt 9
+    // Zwei weitere Dreiecke an der Kante 0–1, beide in Richtung 0 → 1.
+    m.indices.extend_from_slice(&[0, 1, 8, 0, 1, 9]);
+    let r = check_mesh(&m);
+    assert_eq!(r.non_manifold_edges, 1);
+    assert!(!r.closed);
+}

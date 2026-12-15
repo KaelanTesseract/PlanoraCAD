@@ -202,23 +202,32 @@ fn copy_shells_into(out: &mut Solid, s: &Solid, shells: &[&Vec<Id<Face>>]) {
 /// Flächenwinkeln eine eigene Ecke; Schlitze, Abstecher und Eckenschleifen (sie hängen nur an
 /// der Berührung) fallen weg. Danach teilt [`split_lumps`] in die Stücke. Jedes Teil ist ein
 /// eigener Körper mit eigenen Kennungen und ohne nicht-mannigfaltige Kanten oder Ecken; ein
-/// Stück, das sich selbst berührt, bleibt ein Teil (mit getrennten Kanten an der Stelle).
-/// Lassen sich die Keile einer Kante nicht eindeutig bestimmen, kommt `s` als einziges Teil
+/// Stück, das sich selbst berührt, bleibt ein Teil (mit getrennten Kanten an der Stelle). Ein
+/// Körper ohne Berührung (siehe [`needs_manifold_split`]) kommt unverändert als einziges Teil
 /// zurück.
-pub fn split_into_manifold(s: &Solid) -> Vec<Solid> {
-    if nonmanifold_edges(s).is_empty()
-        && nonmanifold_vertices(s).is_empty()
-        && !s
-            .faces
+///
+/// `None`, wenn sich die Keile einer Kante oder die Winkel einer Ecke nicht eindeutig bestimmen
+/// lassen oder ein Teil danach noch nicht mannigfaltig wäre: Der Aufrufer muss das als Fehler
+/// behandeln (nie den Körper ungetrennt weitergeben).
+pub fn split_into_manifold(s: &Solid) -> Option<Vec<Solid>> {
+    if !needs_manifold_split(s) {
+        return Some(vec![s.clone()]);
+    }
+    let parts = split_lumps(&opened(s)?, &Tolerance::default());
+    parts
+        .iter()
+        .all(|p| !needs_manifold_split(p))
+        .then_some(parts)
+}
+
+/// Hat `s` Klemmkanten, Klemmecken oder Eckenschleifen, muss also für den STEP-Export mit
+/// [`split_into_manifold`] getrennt werden?
+pub fn needs_manifold_split(s: &Solid) -> bool {
+    !nonmanifold_edges(s).is_empty()
+        || !nonmanifold_vertices(s).is_empty()
+        || s.faces
             .iter()
             .any(|(_, f)| f.inner.iter().any(|l| s.is_vertex_loop(l)))
-    {
-        return vec![s.clone()];
-    }
-    match opened(s) {
-        Some(open) => split_lumps(&open, &Tolerance::default()),
-        None => vec![s.clone()],
-    }
 }
 
 /// `s` an Klemmkanten und -ecken aufgeschnitten (siehe [`split_into_manifold`]).

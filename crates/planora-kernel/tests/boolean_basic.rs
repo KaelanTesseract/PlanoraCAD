@@ -327,7 +327,7 @@ fn cut_below_boss_with_same_footprint_stays_one_body() {
             .map(|(_, v)| v.point.z)
             .fold((f64::MAX, f64::MIN), |(a, b), z| (a.min(z), b.max(z)))
     };
-    let parts = split_into_manifold(&r);
+    let parts = split_into_manifold(&r).unwrap();
     for p in &parts {
         validate(p).unwrap();
     }

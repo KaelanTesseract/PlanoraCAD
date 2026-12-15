@@ -1415,7 +1415,7 @@ fn manifold_part(p: &Solid) {
 #[test]
 fn split_into_manifold_gives_two_cubes() {
     for s in [nm(), corner_sharing_cubes(), edge_sharing_cubes()] {
-        let parts = split_into_manifold(&s);
+        let parts = split_into_manifold(&s).unwrap();
         assert_eq!(parts.len(), 2);
         for p in &parts {
             manifold_part(p);
@@ -1438,7 +1438,7 @@ fn split_into_manifold_drops_slits_and_vertex_loops() {
         .unwrap();
     let split = union_one_shell(&cube(10.0), &diamond(10.0, 5.0, 0.0), 2000.0);
     for (label, s, cube_faces) in [("slit", slit, 6), ("apex", apex, 6), ("split", split, 7)] {
-        let parts = split_into_manifold(&s);
+        let parts = split_into_manifold(&s).unwrap();
         assert_eq!(parts.len(), 2, "{label}");
         for p in &parts {
             manifold_part(p);
@@ -1465,8 +1465,41 @@ fn split_into_manifold_opens_a_self_touching_body() {
     );
     let s = u(&cube(10.0), &hook);
     validate(&s).unwrap();
-    let parts = split_into_manifold(&s);
+    let parts = split_into_manifold(&s).unwrap();
     assert_eq!(parts.len(), 1);
     manifold_part(&parts[0]);
     assert!((volume(&parts[0]) - volume(&s)).abs() < 1e-6);
+}
+
+/// Gewöhnliche Körper brauchen keine Trennung und kommen unverändert zurück.
+#[test]
+fn split_into_manifold_keeps_an_ordinary_body() {
+    let c = cube(10.0);
+    assert!(!needs_manifold_split(&c));
+    let parts = split_into_manifold(&c).unwrap();
+    assert_eq!(parts.len(), 1);
+    assert_eq!(format!("{:?}", parts[0]), format!("{c:?}"));
+    assert!(needs_manifold_split(&edge_sharing_cubes()));
+}
+
+/// Lassen sich die Keile nicht bestimmen (Blatt, deckungsgleiche Kopie), gibt es kein Ergebnis
+/// statt des ungetrennten Körpers (Task-3-Nachtrag: kein stilles Zurückfallen).
+#[test]
+fn split_into_manifold_fails_visibly_without_clear_wedges() {
+    let fin = polygon(
+        &[
+            DVec3::new(10.0, 0.0, 0.0),
+            DVec3::new(20.0, 0.0, 0.0),
+            DVec3::new(20.0, 0.0, 10.0),
+            DVec3::new(10.0, 0.0, 10.0),
+        ],
+        true,
+    );
+    for (label, s) in [
+        ("Blatt", glue(&[cube(10.0), fin])),
+        ("Kopie", glue(&[cube(10.0), cube(10.0)])),
+    ] {
+        assert!(needs_manifold_split(&s), "{label}");
+        assert!(split_into_manifold(&s).is_none(), "{label}");
+    }
 }

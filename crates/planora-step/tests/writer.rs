@@ -627,8 +627,10 @@ fn step_test_files_read_as_today() {
     }
 }
 
-/// Eckenschleife (TP 5a, Ecke eines Körpers im Inneren einer Fläche): Die Fläche bekommt einen
-/// `FACE_BOUND` mit `VERTEX_LOOP` statt einer Kante der Länge 0.
+/// Eckenschleife (TP 5a, Ecke eines Körpers im Inneren einer Fläche): Im eigenen
+/// normalisierten Text (eine Schale, Klemmecke erhalten) bekommt die Fläche einen `FACE_BOUND`
+/// mit `VERTEX_LOOP` statt einer Kante der Länge 0. Der Export trennt den Körper dagegen wie
+/// Fusion in zwei Volumen (siehe `nonmanifold.rs`).
 #[test]
 fn a_vertex_loop_is_written_as_vertex_loop() {
     use planora_kernel::BoolOp;
@@ -639,9 +641,9 @@ fn a_vertex_loop_is_written_as_vertex_loop() {
         .transform(&tip, &DMat4::from_translation(DVec3::new(10.0, 5.0, 5.0)))
         .unwrap();
     let s = k().boolean(&cube(10.0), &tip, BoolOp::Union).unwrap();
-    let (text, report) = export(&[body("Spitze", &s)]);
-    assert!(report.rejected.is_empty(), "{:?}", report.rejected);
-    assert_eq!(report.faces, 12);
+    let n = normalize(&s, "Spitze").unwrap_or_else(|e| panic!("{e}"));
+    let text = n.text;
+    assert_eq!(text.matches("ADVANCED_FACE(").count(), 12);
     let es = entities(&text);
     let vl: Vec<u64> = es
         .iter()
@@ -654,26 +656,20 @@ fn a_vertex_loop_is_written_as_vertex_loop() {
             .any(|(_, t)| t.starts_with("FACE_BOUND(") && t.contains(&format!("#{},", vl[0])))
     );
     // Keine Kante der Länge 0 in der Datei: 24 Kanten der beiden Würfel.
-    assert_eq!(report.edges, 24);
+    assert_eq!(text.matches("EDGE_CURVE(").count(), 24);
     // Zurückgelesen: wieder ein Körper mit einer Schale und der Eckenschleife.
-    let file = StepFile::parse(text.into_bytes(), &ReadLimits::DEFAULT, &Progress::new()).unwrap();
-    let imported = import_bodies(&file, &ImportOptions::default(), &Progress::new()).unwrap();
-    let back: Vec<&Solid> = imported
-        .bodies
-        .iter()
-        .map(|b| &b.outcome.as_ref().unwrap().solid)
-        .collect();
-    let sizes: Vec<_> = back
-        .iter()
-        .map(|b| (b.faces.len(), b.edges.len(), b.shells.len()))
-        .collect();
-    assert_eq!(sizes, [(12, 25, 1)]);
-    assert!(back.iter().all(|b| validate(b).is_ok()));
+    let back = read_normal_body(&text).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        (back.faces.len(), back.edges.len(), back.shells.len()),
+        (12, 25, 1)
+    );
+    assert!(validate(&back).is_ok());
 }
 
-/// Schlitz (TP 5a, Kante eines Körpers strikt im Inneren einer Fläche): Die Fläche x = 10 bekommt
-/// einen `FACE_BOUND` mit einem `EDGE_LOOP`, der dieselbe Kante hin und zurück benutzt; das
-/// Zurücklesen ergibt wieder einen gültigen Körper mit einer Schale.
+/// Schlitz (TP 5a, Kante eines Körpers strikt im Inneren einer Fläche): Im eigenen
+/// normalisierten Text bekommt die Fläche x = 10 einen `FACE_BOUND` mit einem `EDGE_LOOP`, der
+/// dieselbe Kante hin und zurück benutzt; das Zurücklesen ergibt wieder einen gültigen Körper
+/// mit einer Schale. Der Export trennt den Körper wie Fusion (siehe `nonmanifold.rs`).
 #[test]
 fn a_slit_is_written_as_an_edge_loop_with_the_edge_twice() {
     use planora_kernel::BoolOp;
@@ -691,9 +687,16 @@ fn a_slit_is_written_as_an_edge_loop_with_the_edge_twice() {
             .unwrap();
         let s = k().boolean(&cube(10.0), &p, BoolOp::Union).unwrap();
         let (faces, edges) = (s.faces.len(), s.edges.len());
-        let (text, report) = export(&[body("Schlitz", &s)]);
-        assert!(report.rejected.is_empty(), "{:?}", report.rejected);
-        assert_eq!((report.faces, report.edges), (faces, edges));
+        let text = normalize(&s, "Schlitz")
+            .unwrap_or_else(|e| panic!("{e}"))
+            .text;
+        assert_eq!(
+            (
+                text.matches("ADVANCED_FACE(").count(),
+                text.matches("EDGE_CURVE(").count()
+            ),
+            (faces, edges)
+        );
         let es = entities(&text);
         let twice = es.iter().any(|(_, t)| {
             t.starts_with("EDGE_LOOP(") && {
@@ -723,22 +726,14 @@ fn a_slit_is_written_as_an_edge_loop_with_the_edge_twice() {
             }
         });
         assert!(twice, "{text}");
-        let file =
-            StepFile::parse(text.into_bytes(), &ReadLimits::DEFAULT, &Progress::new()).unwrap();
-        let imported = import_bodies(&file, &ImportOptions::default(), &Progress::new()).unwrap();
-        let back: Vec<&Solid> = imported
-            .bodies
-            .iter()
-            .map(|b| &b.outcome.as_ref().unwrap().solid)
-            .collect();
-        let sizes: Vec<_> = back
-            .iter()
-            .map(|b| (b.faces.len(), b.edges.len(), b.shells.len()))
-            .collect();
-        assert_eq!(sizes, [(faces, edges, 1)]);
-        assert!(back.iter().all(|b| validate(b).is_ok()));
+        let back = read_normal_body(&text).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            (back.faces.len(), back.edges.len(), back.shells.len()),
+            (faces, edges, 1)
+        );
+        assert!(validate(&back).is_ok());
         // Folge-Boolean auf dem zurückgelesenen Körper: Prisma wieder weg, Schlitz weg (6/12/8).
-        let cut = k().boolean(back[0], &p, BoolOp::Difference).unwrap();
+        let cut = k().boolean(&back, &p, BoolOp::Difference).unwrap();
         let r = validate(&cut).unwrap();
         assert_eq!((r.faces, r.edges, r.vertices), (6, 12, 8), "h = {h}");
     }

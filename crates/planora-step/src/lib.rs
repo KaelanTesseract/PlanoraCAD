@@ -36,6 +36,7 @@ use planora_kernel::{Curve, NURBS_EDGE_TOL, Solid, Surface, validate_with};
 use planora_math::Tolerance;
 use std::io::Write;
 use std::time::SystemTime;
+use topology::Pinch;
 
 /// Ein Körper für die Ausgabe: Name aus dem Feature-Baum und der exakte Körper des Kernels.
 #[derive(Clone, Debug)]
@@ -107,6 +108,16 @@ pub fn check_body(
     opts: &StepOptions,
     progress: &Progress,
 ) -> Result<BodyStats, StepError> {
+    check_body_with(body, opts, progress, Pinch::Split)
+}
+
+/// [`check_body`] mit der Wahl, wie Klemmkanten geschrieben werden.
+pub(crate) fn check_body_with(
+    body: &StepBody,
+    opts: &StepOptions,
+    progress: &Progress,
+    pinch: Pinch,
+) -> Result<BodyStats, StepError> {
     let named = |reason: String| StepError::InvalidBody {
         name: body.name.clone(),
         reason,
@@ -117,7 +128,7 @@ pub fn check_body(
     validate_with(body.solid, &opts.tolerance).map_err(|e| named(e.to_string()))?;
     let mut sink = std::io::sink();
     let mut e = Entities::probe(&mut sink, progress);
-    match topology::write_solid(&mut e, "''", body.solid) {
+    match topology::write_solid(&mut e, "''", body.solid, pinch) {
         Ok(w) => Ok(BodyStats {
             faces: w.faces,
             edges: w.edges,
@@ -162,6 +173,17 @@ pub fn write_step(
     out: &mut dyn Write,
     progress: &Progress,
 ) -> Result<StepReport, StepError> {
+    write_step_with(bodies, opts, out, progress, Pinch::Split)
+}
+
+/// [`write_step`] mit der Wahl, wie Klemmkanten geschrieben werden.
+pub(crate) fn write_step_with(
+    bodies: &[StepBody],
+    opts: &StepOptions,
+    out: &mut dyn Write,
+    progress: &Progress,
+    pinch: Pinch,
+) -> Result<StepReport, StepError> {
     let mut report = StepReport::default();
     let mut accepted: Vec<(String, &Solid, BodyStats)> = Vec::new();
     for (i, b) in bodies.iter().enumerate() {
@@ -173,7 +195,7 @@ pub fn write_step(
             name: name.clone(),
             solid: b.solid,
         };
-        match check_body(&checked, opts, progress) {
+        match check_body_with(&checked, opts, progress, pinch) {
             Ok(stats) => accepted.push((name, b.solid, stats)),
             Err(e @ StepError::InvalidBody { .. }) => report.rejected.push(e),
             Err(e) => return Err(e),
@@ -193,7 +215,7 @@ pub fn write_step(
         if text.shortened {
             report.shortened_names.push(name.clone());
         }
-        let w = topology::write_solid(&mut e, &text.text, solid)?;
+        let w = topology::write_solid(&mut e, &text.text, solid, pinch)?;
         product::product(&mut e, &ctx, &text.text, &w.items)?;
         report.bodies += 1;
         report.faces += w.faces;

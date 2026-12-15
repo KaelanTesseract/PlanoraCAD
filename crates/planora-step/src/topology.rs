@@ -6,7 +6,9 @@ use crate::entity::{Entities, logical, refs};
 use crate::error::StepError;
 use crate::geometry::{self, reject};
 use planora_i18n::tr;
-use planora_kernel::{Edge, Face, Id, Loop, Solid, Vertex};
+use planora_kernel::{
+    Edge, Face, Id, Loop, Solid, Vertex, needs_manifold_split, split_into_manifold,
+};
 use planora_math::DVec3;
 use planora_mesh::{TessellationOptions, tessellate};
 
@@ -145,6 +147,16 @@ impl<'s> TopoWriter<'s> {
     }
 }
 
+/// Wie ein Körper mit Klemmkanten oder -ecken geschrieben wird.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pinch {
+    /// Je Volumen ein gültiges `MANIFOLD_SOLID_BREP` (Export, wie Fusion).
+    Split,
+    /// Unverändert als eine Schale mit mehrfach benutzten Kanten: nur für den eigenen
+    /// normalisierten Text, den der Leser wieder genau zu diesem Körper liest.
+    Keep,
+}
+
 /// Ein zusammenhängendes Stück: äußere Schale und die Hohlräume darin (Indizes in
 /// [`shell_faces`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -246,11 +258,34 @@ pub(crate) fn lumps(solid: &Solid) -> Result<Vec<Lump>, StepError> {
 /// Schreibt den Körper (Spec §3): je Stück ein `MANIFOLD_SOLID_BREP`, mit Hohlräumen ein
 /// `BREP_WITH_VOIDS` (Hohlräume als `ORIENTED_CLOSED_SHELL` mit `.F.`; ihre Schale wird dafür
 /// umgekehrt geschrieben). `name` ist schon eine STEP-Zeichenkette.
+///
+/// Mit [`Pinch::Split`] wird ein Körper, der sich an geraden Kanten oder Ecken berührt, wie in
+/// Fusion vorher in mannigfaltige Teile getrennt ([`split_into_manifold`]; Schlitze und
+/// Eckenschleifen fallen dabei weg), je Volumen ein `MANIFOLD_SOLID_BREP`. Lässt er sich nicht
+/// trennen, wird er abgelehnt (nie ein ungültiges `MANIFOLD_SOLID_BREP`). Gewöhnliche Körper
+/// werden unverändert geschrieben.
 pub(crate) fn write_solid(
     e: &mut Entities,
     name: &str,
     solid: &Solid,
+    pinch: Pinch,
 ) -> Result<WrittenSolid, StepError> {
+    if pinch == Pinch::Keep || !needs_manifold_split(solid) {
+        return write_manifold(e, name, solid);
+    }
+    let parts = split_into_manifold(solid).ok_or_else(|| reject(tr!("step-w-nonmanifold")))?;
+    let mut total = WrittenSolid::default();
+    for part in &parts {
+        let w = write_manifold(e, name, part)?;
+        total.items.extend(w.items);
+        total.faces += w.faces;
+        total.edges += w.edges;
+    }
+    Ok(total)
+}
+
+/// [`write_solid`] für einen Körper ohne Klemmkanten und -ecken.
+fn write_manifold(e: &mut Entities, name: &str, solid: &Solid) -> Result<WrittenSolid, StepError> {
     let shells = shell_faces(solid);
     // ISO 10303-42: eine Hülle braucht mindestens eine Fläche.
     if shells.is_empty() || shells.iter().any(Vec::is_empty) {
