@@ -411,7 +411,7 @@ shell-bodies =
 shell-old-version-banner = Old version v{ $n } – read-only. In the "Versions" area you can restore it or branch from it.
 
 ## Befehle
-cmd-need-sketch = Choose a sketch with a closed profile first.
+cmd-need-sketch = Choose a sketch with a profile or curves first.
 cmd-need-body = Choose a body first.
 cmd-need-visible = Choose a body, sketch or plane first.
 cmd-need-any-sketch = Choose a sketch first.

@@ -403,7 +403,7 @@ shell-bodies = { $count } Körper
 shell-old-version-banner = Alte Version v{ $n } – schreibgeschützt. Im Bereich „Versionen“ lässt sie sich wiederherstellen oder abzweigen.
 
 ## Befehle
-cmd-need-sketch = Zuerst eine Skizze mit geschlossenem Profil wählen.
+cmd-need-sketch = Zuerst eine Skizze mit Profil oder Kurven wählen.
 cmd-need-body = Zuerst einen Körper wählen.
 cmd-need-visible = Zuerst einen Körper, eine Skizze oder eine Ebene wählen.
 cmd-need-any-sketch = Zuerst eine Skizze wählen.

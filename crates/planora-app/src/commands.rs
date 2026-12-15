@@ -636,13 +636,13 @@ pub fn run_key_pressed(ws: &mut Workspace, a: Action) -> MenuRequest {
 }
 
 /// Wie [`run_action`], über eine Taste: „Skizze extrudieren“ braucht dann eine gewählte Skizze
-/// mit geschlossenem Profil (sonst ein Hinweis in der Statuszeile und nichts weiter); das Menü
-/// nimmt ohne Wahl die geöffnete oder letzte Skizze.
+/// mit geschlossenem Profil oder offenen Kurven (dünn, wie Fusion; sonst ein Hinweis in der
+/// Statuszeile und nichts weiter); das Menü nimmt ohne Wahl die geöffnete oder letzte Skizze.
 pub fn run_key(ws: &mut Workspace, a: Action) -> MenuRequest {
     let tab = ws.active_tab_mut();
     if a == Action::ExtrudeSketch
         && !tab.read_only
-        && !selected_sketch_has_profile(&tab.state)
+        && !selected_sketch_extrudable(&tab.state)
         && app::extrude_pick(&tab.state).is_none()
     {
         hint(&mut tab.state, &need_sketch());
@@ -651,12 +651,15 @@ pub fn run_key(ws: &mut Workspace, a: Action) -> MenuRequest {
     run_action(ws, a)
 }
 
-/// Ist eine Skizze gewählt, die ein geschlossenes Profil hat?
-fn selected_sketch_has_profile(state: &AppState) -> bool {
-    state
-        .selected_feature
-        .and_then(|id| state.document.sketch_of(id))
-        .is_some_and(|sk| !state.profile_cache.get(sk).profiles.is_empty())
+/// Ist eine Skizze gewählt, die ein geschlossenes Profil oder offene Kurven hat (Handtest 3 K5)?
+fn selected_sketch_extrudable(state: &AppState) -> bool {
+    state.selected_feature.is_some_and(|id| {
+        state
+            .document
+            .sketch_of(id)
+            .is_some_and(|sk| !state.profile_cache.get(sk).profiles.is_empty())
+            || !state.open_extrude_curves(id).is_empty()
+    })
 }
 
 /// Hinweis in der Statuszeile (normale Farbe), ohne etwas zu ändern.

@@ -453,6 +453,96 @@ fn thin_shows_wall_fields_and_takes_open_curve() {
     assert!(rig.tab().dialog.is_some(), "bleibt offen");
 }
 
+/// Skizze auf XY mit zwei sich kreuzenden Linien (kein geschlossenes Profil); gewählt im
+/// Browser, wenn `selected`.
+fn crossing_lines(
+    w: &mut Workspace,
+    selected: bool,
+) -> (FeatureId, Vec<planora_sketch::model::CurveId>) {
+    let s = &mut w.active_tab_mut().state;
+    let sk = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    s.open_sketch(sk).unwrap();
+    let sketch = s.session_sketch_mut().unwrap().1;
+    let mut lines = Vec::new();
+    for (a, b) in [((0.0, 0.0), (20.0, 20.0)), ((0.0, 20.0), (20.0, 0.0))] {
+        let p = sketch.add_point(a.0, a.1).unwrap();
+        let q = sketch.add_point(b.0, b.1).unwrap();
+        lines.push(sketch.add_line(p, q).unwrap());
+    }
+    s.close_sketch();
+    s.selection = None;
+    s.selected_feature = selected.then_some(sk);
+    (sk, lines)
+}
+
+/// Handtest 3 K5: Eine gewählte Skizze nur mit offenen Linien (zwei sich kreuzende) öffnet mit
+/// Taste E das Fenster wie in Fusion: ihre Kurven als Profil, „Dünne Extrusion“ an; Enter legt
+/// einen Körper an (die Wände treffen sich).
+#[test]
+fn key_e_on_sketch_with_only_open_lines_opens_thin_extrude() {
+    let mut w = ws();
+    let (sk, lines) = crossing_lines(&mut w, true);
+    w.observe_history(false);
+    let mut rig = Rig::new(w);
+    rig.press(Key::E);
+    rig.settle();
+    assert!(rig.tab().dialog.is_some(), "{:?}", rig.st().info);
+    assert!(rig.form().is_thin(), "offene Kurven: Dünne Extrusion");
+    assert_eq!(rig.form().profiles(), &ProfileInput::Curves(lines.clone()));
+    rig.press(Key::Enter);
+    assert!(rig.tab().dialog.is_none(), "{:?}", rig.st().message);
+    let (id, kind, _) = rig.last_feature();
+    assert!(matches!(
+        &kind,
+        FeatureKind::Extrude { sketch, profiles: ProfileSel::Curves(c), .. } if *sketch == sk && c == &lines
+    ));
+    assert_eq!(
+        rig.st().document.feature(id).unwrap().status,
+        FeatureStatus::Ok
+    );
+    assert_eq!(rig.st().bodies.len(), 1, "kreuzende Wände: ein Körper");
+}
+
+/// Derselbe Fall über das Menü: mit der gewählten Skizze ihre Kurven, dünn; ohne Auswahl öffnet
+/// das Fenster für die letzte Skizze ohne Vorwahl, ein Klick auf eine Kurve nimmt sie dünn.
+#[test]
+fn menu_extrude_on_sketch_with_only_open_lines_takes_its_curves() {
+    let mut w = ws();
+    let (sk, lines) = crossing_lines(&mut w, true);
+    w.observe_history(false);
+    let mut rig = Rig::new(w);
+    assert_eq!(
+        app::create_blocked(rig.app.ws_mut(), CreateKind::Extrusion),
+        None
+    );
+    app::do_create(rig.app.ws_mut(), CreateKind::Extrusion);
+    rig.settle();
+    assert!(rig.form().is_thin());
+    assert_eq!(rig.form().profiles(), &ProfileInput::Curves(lines.clone()));
+
+    rig.tab().dialog = None;
+    rig.st().selected_feature = None;
+    assert_eq!(
+        app::create_blocked(rig.app.ws_mut(), CreateKind::Extrusion),
+        None
+    );
+    app::do_create(rig.app.ws_mut(), CreateKind::Extrusion);
+    rig.settle();
+    assert_eq!(rig.form().sketch_profiles(), Some((sk, &[][..])));
+    let mut f = rig.form().clone();
+    f.take_click(
+        rig.st(),
+        PlaneClick::View(Pick::SketchCurve {
+            sketch: sk,
+            curve: lines[0],
+        }),
+    );
+    assert!(f.is_thin());
+    assert_eq!(f.profiles(), &ProfileInput::Curves(vec![lines[0]]));
+}
+
 #[test]
 fn formula_in_start_offset_is_stored() {
     let (mut w, _) = sketch_ws();

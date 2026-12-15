@@ -6706,6 +6706,20 @@ impl AppState {
         }
     }
 
+    /// Kurven (ohne Konstruktionslinien) der Skizze `sketch`, wenn sie kein geschlossenes Profil
+    /// hat: „Extrudieren“ nimmt sie dann wie Fusion als offene Kurven für die dünne Extrusion
+    /// (Handtest 3 K5). Leer bei einer Skizze mit Profil oder ohne Kurven.
+    pub fn open_extrude_curves(&self, sketch: FeatureId) -> Vec<CurveId> {
+        match self.document.sketch_of(sketch) {
+            Some(sk) if self.profile_cache.get(sk).profiles.is_empty() => sk
+                .curves()
+                .filter(|(_, c)| !c.construction)
+                .map(|(id, _)| id)
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Indizes (in `profiles()` der berechneten Skizze `sketch`) der Profile, die `sel` heute
     /// wählt; leer, wenn die Skizze nicht berechnet ist oder kein Profil (mehr) passt.
     pub(crate) fn selected_profile_indices(

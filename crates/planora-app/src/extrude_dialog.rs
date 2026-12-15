@@ -432,6 +432,17 @@ impl ExtrudeForm {
         f
     }
 
+    /// Hat die Skizze `sketch` kein Profil, aber Kurven, werden diese das Profil und „Dünne
+    /// Extrusion“ geht an (wie Fusion bei offenen Kurven, Handtest 3 K5).
+    fn take_open_curves(&mut self, state: &AppState, sketch: FeatureId) {
+        let curves = state.open_extrude_curves(sketch);
+        if !curves.is_empty() {
+            self.sketch = sketch;
+            self.profiles = ProfileInput::Curves(curves);
+            self.thin = true;
+        }
+    }
+
     /// Fenster wie das bisherige „Skizze extrudieren“ mit Profilen, Abstand und Konuswinkel
     /// (für [`crate::create_dialog::CreateDialog::ExtrudeSketch`]).
     pub fn seeded(
@@ -1400,6 +1411,8 @@ impl ExtrudeForm {
         let n = state.profile_cache.get(sk).profiles.len();
         self.sketch = id;
         self.profiles = ProfileInput::Sketch((0..n).collect());
+        // Ohne Profil die offenen Kurven (dünn, Handtest 3 K5).
+        self.take_open_curves(state, id);
         self.profiles_changed = true;
         self.profiles_lost = false;
     }
