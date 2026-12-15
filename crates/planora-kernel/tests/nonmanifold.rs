@@ -585,3 +585,152 @@ fn a_third_wedge_overlapping_another_is_an_error() {
     assert_eq!(faces_using(&s, pinch_edge(&s)).len(), 6);
     assert_wedge_error(&s);
 }
+
+// --- Task 2: Boolean an geraden Berührungen ---
+
+/// Volumen eines Körpers aus ebenen Flächen mit geraden Kanten (Gaußscher Satz über die
+/// Schleifen). `planora_measure` lehnt Kanten mit mehr als zwei Benutzungen noch ab (Task 4).
+fn volume(s: &Solid) -> f64 {
+    let mut v = 0.0;
+    for (_, f) in s.faces.iter() {
+        for lp in std::iter::once(&f.outer).chain(&f.inner) {
+            let pts: Vec<DVec3> = lp
+                .half_edges
+                .iter()
+                .map(|h| {
+                    let e = &s.edges[h.edge];
+                    s.vertices[if h.forward { e.start } else { e.end }].point
+                })
+                .collect();
+            for i in 1..pts.len().saturating_sub(1) {
+                v += pts[0].dot(pts[i].cross(pts[i + 1])) / 6.0;
+            }
+        }
+    }
+    v
+}
+
+/// Vereinigung, die ein gültiges `Solid` mit einer Schale und dem Volumen `vol` sein muss.
+fn union_one_shell(a: &Solid, b: &Solid, vol: f64) -> Solid {
+    let s = k()
+        .boolean(a, b, BoolOp::Union)
+        .unwrap_or_else(|e| panic!("Vereinigung: {e:?}"));
+    validate(&s).unwrap_or_else(|e| panic!("Prüfung: {e:?}"));
+    assert_eq!(s.shells.len(), 1);
+    let v = volume(&s);
+    assert!((v - vol).abs() < 1e-6, "{v}");
+    s
+}
+
+fn edge_length(s: &Solid, e: Id<Edge>) -> f64 {
+    let e = &s.edges[e];
+    s.vertices[e.start].point.distance(s.vertices[e.end].point)
+}
+
+/// Würfel 10, um 45° um z gedreht und so verschoben, dass seine Kante (0, 10, z) bei
+/// (`x`, `y`, z + `z`) liegt; der Würfel liegt dann ganz bei x ≥ `x`.
+fn diamond(x: f64, y: f64, z: f64) -> Solid {
+    let r = DMat4::from_rotation_z(std::f64::consts::FRAC_PI_4);
+    let c = k().transform(&cube(10.0), &r).unwrap();
+    let corner = r.transform_point3(DVec3::new(0.0, 10.0, 0.0));
+    moved(&c, DVec3::new(x, y, z) - corner)
+}
+
+/// Würfel 10, so gedreht, dass seine Raumdiagonale entlang +x zeigt, mit der Ecke (0, 0, 0) bei
+/// `p`; der Würfel liegt dann ganz bei x ≥ `p.x` und berührt die Ebene x = `p.x` nur in `p`.
+fn corner_first(p: DVec3) -> Solid {
+    let q = DQuat::from_rotation_arc(DVec3::ONE.normalize(), DVec3::X);
+    let c = k().transform(&cube(10.0), &DMat4::from_quat(q)).unwrap();
+    moved(&c, p)
+}
+
+#[test]
+fn union_edge_on_edge() {
+    let s = union_one_shell(
+        &cube(10.0),
+        &moved(&cube(10.0), DVec3::new(10.0, 10.0, 0.0)),
+        2000.0,
+    );
+    let r = validate(&s).unwrap();
+    assert_eq!((r.faces, r.edges, r.vertices), (12, 23, 14));
+    assert_eq!(r.nonmanifold_edges, 1);
+}
+
+#[test]
+fn union_corner_on_corner() {
+    let s = union_one_shell(&cube(10.0), &moved(&cube(10.0), DVec3::splat(10.0)), 2000.0);
+    assert_eq!(validate(&s).unwrap().nonmanifold_vertices, 1);
+}
+
+#[test]
+fn union_partial_edge_overlap() {
+    let s = union_one_shell(
+        &cube(10.0),
+        &moved(&cube(10.0), DVec3::new(10.0, 10.0, 5.0)),
+        2000.0,
+    );
+    let e = pinch_edge(&s);
+    assert!((edge_length(&s, e) - 5.0).abs() < 1e-9);
+    assert_eq!(faces_using(&s, e).len(), 4);
+}
+
+#[test]
+fn union_edge_inside_foreign_face() {
+    let s = union_one_shell(&cube(10.0), &diamond(10.0, 5.0, 0.0), 2000.0);
+    let e = pinch_edge(&s);
+    assert!((edge_length(&s, e) - 10.0).abs() < 1e-9);
+    assert_eq!(faces_using(&s, e).len(), 4);
+}
+
+#[test]
+fn union_edge_strictly_inside_foreign_face() {
+    let s = union_one_shell(&cube(30.0), &diamond(30.0, 15.0, 10.0), 28000.0);
+    let e = pinch_edge(&s);
+    assert!((edge_length(&s, e) - 10.0).abs() < 1e-9);
+}
+
+#[test]
+fn union_corner_on_foreign_edge() {
+    let s = union_one_shell(
+        &cube(10.0),
+        &corner_first(DVec3::new(10.0, 10.0, 5.0)),
+        2000.0,
+    );
+    assert_eq!(validate(&s).unwrap().nonmanifold_vertices, 1);
+}
+
+#[test]
+fn union_corner_inside_foreign_face() {
+    let s = union_one_shell(
+        &cube(10.0),
+        &corner_first(DVec3::new(10.0, 5.0, 5.0)),
+        2000.0,
+    );
+    assert_eq!(validate(&s).unwrap().nonmanifold_vertices, 1);
+}
+
+/// Abziehen eines nur berührenden Körpers lässt einen gültigen Würfel mit vollem Volumen; die
+/// Ecke in der Fläche hinterlässt keine Teilung (sie wird erst beim Nähen eingeprägt).
+#[test]
+fn subtracting_a_touching_body_keeps_the_cube() {
+    let a = cube(10.0);
+    for b in [
+        corner_first(DVec3::new(10.0, 10.0, 5.0)),
+        corner_first(DVec3::new(10.0, 5.0, 5.0)),
+        diamond(10.0, 5.0, 0.0),
+        moved(&cube(10.0), DVec3::new(10.0, 10.0, 5.0)),
+    ] {
+        let s = k().boolean(&a, &b, BoolOp::Difference).unwrap();
+        validate(&s).unwrap();
+        assert_eq!(s.shells.len(), 1);
+        assert!((volume(&s) - 1000.0).abs() < 1e-6);
+    }
+    let s = k()
+        .boolean(
+            &a,
+            &corner_first(DVec3::new(10.0, 5.0, 5.0)),
+            BoolOp::Difference,
+        )
+        .unwrap();
+    assert_eq!(s.faces.len(), 6);
+}

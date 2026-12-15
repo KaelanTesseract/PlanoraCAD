@@ -133,12 +133,39 @@ fn two_crossing_cuts_make_four_pieces() {
     }
 }
 
+/// Ein gerader Schnitt, der frei im Inneren einer Ebene endet (Kante des anderen Körpers liegt
+/// auf der Fläche, TP 5a), wird bis zum Rand verlängert und teilt die Fläche.
 #[test]
-fn a_dangling_cut_is_an_error() {
+fn a_dangling_straight_cut_on_a_plane_is_extended_to_the_rim() {
     let s = k().make_box(DVec3::new(10.0, 10.0, 10.0)).unwrap();
     let g = top_face(&s, 10.0);
     let dangling = line(DVec3::new(5.0, 0.0, 10.0), DVec3::Y, 4.0); // endet frei im Inneren
-    assert!(split_face(&g, &[dangling], &tol()).is_err());
+    let r = split_face(&g, &[dangling], &tol()).unwrap();
+    assert_eq!(r.len(), 2);
+    for x in sorted_areas(&g, &r) {
+        close(x, 50.0, 1e-6);
+    }
+    // Beide Enden frei: ebenso, der Schnitt bleibt dabei an seinen Enden geteilt.
+    let inner = line(DVec3::new(5.0, 3.0, 10.0), DVec3::Y, 4.0);
+    let r = split_face(&g, &[inner], &tol()).unwrap();
+    assert_eq!(r.len(), 2);
+    assert!(r.iter().all(|x| x.outer.len() == 6));
+}
+
+#[test]
+fn a_dangling_curved_cut_is_an_error() {
+    let s = k().make_box(DVec3::new(10.0, 10.0, 10.0)).unwrap();
+    let g = top_face(&s, 10.0);
+    let f = Frame::from_origin_normal(DVec3::new(5.0, 5.0, 10.0), DVec3::Z);
+    let arc = Seg::new(
+        Curve::Circle {
+            frame: f,
+            radius: 2.0,
+        },
+        0.0,
+        PI,
+    );
+    assert!(split_face(&g, &[arc], &tol()).is_err());
 }
 
 #[test]

@@ -22,7 +22,7 @@ use super::uv::{
     FaceGeom, check_segs_on_surface, loop_points, oriented_area, points_to_uv, winding,
 };
 use super::{face_is_freeform, pipeline_tol, seg_is_freeform};
-use crate::geometry::Surface;
+use crate::geometry::{Curve, Surface};
 use planora_i18n::tr;
 use planora_math::{DVec2, DVec3, PI, TAU, Tolerance};
 
@@ -482,6 +482,94 @@ fn find(parent: &mut [usize], mut x: usize) -> usize {
     x
 }
 
+/// Reichweite für [`ray_hit`] von `p` aus: sicher über alle Stücke `segs` hinaus.
+pub(super) fn reach_beyond<'s>(p: DVec3, segs: impl IntoIterator<Item = &'s Seg>) -> f64 {
+    let far = segs
+        .into_iter()
+        .map(|s| {
+            let (lo, hi) = s.sound_box();
+            p.distance(lo).max(p.distance(hi)) + lo.distance(hi)
+        })
+        .fold(0.0, f64::max);
+    2.0 * far + 1.0
+}
+
+/// Erster Treffer des Strahls von `p` in Richtung `dir` (Einheitsvektor) mit einem der Stücke
+/// `segs`, weiter als `4 · tol.linear` von `p` entfernt und höchstens `reach` weit: Abstand längs
+/// des Strahls.
+pub(super) fn ray_hit(
+    p: DVec3,
+    dir: DVec3,
+    reach: f64,
+    segs: &[&Seg],
+    tol: &Tolerance,
+) -> Option<f64> {
+    let ray = Seg::new(Curve::Line { origin: p, dir }, 0.0, reach);
+    segs.iter()
+        .flat_map(|s| seg_intersections(&ray, s, tol))
+        .map(|(f, _)| f * reach)
+        .filter(|&t| t > tol.linear * 4.0)
+        .min_by(f64::total_cmp)
+}
+
+/// Verlängerungen freier Enden gerader Schnitte auf einer Ebene bis zum nächsten Rand- oder
+/// Schnittstück. Ein freies Ende entsteht, wenn eine gerade Kante des anderen Körpers im Inneren
+/// der Fläche endet (Berührung ohne Überlappung, TP 5a): Verlängert teilt die Kante die Fläche,
+/// und im Ergebnis benutzen beide Teile die Kante (vier Benutzungen mit den Flächen des anderen
+/// Körpers). Gekrümmte Flächen und Schnitte bleiben, wie sie sind (dort meldet das Teilen
+/// weiterhin `AmbiguousContact`).
+fn extend_free_ends(
+    face: &FaceGeom,
+    boundary: &[Seg],
+    sections: &[Seg],
+    tol: &Tolerance,
+) -> Vec<Seg> {
+    if !matches!(face.surface, Surface::Plane { .. }) {
+        return Vec::new();
+    }
+    // Alle Stücke (Rand, dann Schnitte) mit Index über ihre Quader: Die meisten Enden treffen ein
+    // Nachbarstück, und nur freie Enden brauchen den Strahl.
+    let all: Vec<&Seg> = boundary.iter().chain(sections).collect();
+    let boxes: Vec<Aabb> = all.iter().map(|s| s.sound_box()).collect();
+    let idx = BoxIndex::new(&boxes);
+    let mut near = Vec::new();
+    let mut out = Vec::new();
+    for (i, s) in sections.iter().enumerate() {
+        if !matches!(s.curve, Curve::Line { .. }) {
+            continue;
+        }
+        let me = boundary.len() + i;
+        // Doppel desselben Schnitts (von beiden Flächen an der Kante) zählen nicht als Nachbarn.
+        let other =
+            |j: usize| j != me && (j < boundary.len() || !same_piece(all[j], s, tol, false));
+        for (p, dir) in [
+            (s.start(), -s.tangent_at(0.0)),
+            (s.end(), s.tangent_at(1.0)),
+        ] {
+            let dir = dir.normalize_or_zero();
+            if dir == DVec3::ZERO {
+                continue;
+            }
+            idx.near_box(&(p, p), tol.linear + SOUND_BOX_SLACK, &mut near);
+            if near
+                .iter()
+                .any(|&j| other(j) && all[j].closest(p).1 <= tol.linear)
+            {
+                continue;
+            }
+            let others: Vec<&Seg> = (0..all.len())
+                .filter(|&j| other(j))
+                .map(|j| all[j])
+                .collect();
+            let reach = reach_beyond(p, boundary);
+            if let Some(t) = ray_hit(p, dir, reach, &others, tol) {
+                out.push(Seg::new(Curve::Line { origin: p, dir }, 0.0, t));
+            }
+        }
+    }
+    out
+}
+
 /// Teilt eine Fläche entlang von Schnittsegmenten. Algorithmus: ebener Graph aus Randstücken
 /// (nur in Flächenrichtung) und Schnittstücken (beide Richtungen); Umläufe werden über das
 /// Drehsystem an jedem Knoten gebildet (nächste Halbkante = im Uhrzeigersinn erste nach der
@@ -517,6 +605,17 @@ pub fn split_face(
     }
 
     let boundary: Vec<Seg> = face.loops.iter().flatten().cloned().collect();
+    let extended: Vec<Seg>;
+    let sections = if freeform {
+        sections
+    } else {
+        extended = sections
+            .iter()
+            .cloned()
+            .chain(extend_free_ends(face, &boundary, sections, tol))
+            .collect();
+        &extended[..]
+    };
     let mut all_pts: Vec<DVec3> = boundary
         .iter()
         .chain(sections.iter())
