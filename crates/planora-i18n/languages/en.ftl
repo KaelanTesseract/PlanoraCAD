@@ -2558,6 +2558,7 @@ feature-axis-point-off-face = The point does not lie on the face
 feature-axis-parallel-planes = The two planes are parallel and share no line
 feature-axis-same-point = The two points coincide
 feature-axis-edge-kind = The edge is neither a straight line nor a circle or circular arc
+feature-axis-curve-missing = The sketch curve was not found
 feature-what-mesh-position = The position of the mesh body
 feature-mesh-scale-range = The scale must be between 0.000001 and 1,000,000
 feature-mesh-rotation = The rotation of the mesh body is invalid

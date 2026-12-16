@@ -2541,6 +2541,7 @@ feature-axis-point-off-face = Der Punkt liegt nicht auf der Fläche
 feature-axis-parallel-planes = Die beiden Ebenen sind parallel und haben keine gemeinsame Gerade
 feature-axis-same-point = Die beiden Punkte fallen zusammen
 feature-axis-edge-kind = Die Kante ist weder eine Gerade noch ein Kreis oder Kreisbogen
+feature-axis-curve-missing = Die Kurve der Skizze wurde nicht gefunden
 feature-what-mesh-position = Die Position des Netz-Körpers
 feature-mesh-scale-range = Der Maßstab muss zwischen 0,000001 und 1 000 000 liegen
 feature-mesh-rotation = Die Drehung des Netz-Körpers ist ungültig

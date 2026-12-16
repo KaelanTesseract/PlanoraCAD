@@ -10,7 +10,8 @@
 use crate::error::FeatureError;
 use crate::model::{Document, FeatureId, FeatureStatus};
 use crate::planes::{
-    PlaneBase, PointRef, computed_sketch, edge_dependencies, resolve_plane_base, resolve_point,
+    PlaneBase, PointRef, computed_sketch, edge_dependencies, fusion_normal, resolve_plane_base,
+    resolve_point, sketch_fusion_normal,
 };
 use crate::refs::{EdgeRef, FaceRef, resolve_edge, resolve_face};
 use planora_i18n::tr;
@@ -157,9 +158,17 @@ pub fn compute_axis(
             // Punkt der Schnittgeraden, der dem Ursprung am nächsten liegt.
             let (ca, cb) = (fa.z.dot(fa.origin), fb.z.dot(fb.origin));
             let point = (fb.z.cross(d) * ca + d.cross(fa.z) * cb) / d.length_squared();
+            // Richtung wie in Fusion: Fusion-Normale der ersten × der zweiten Ebene (bei uns hat XZ
+            // den Rahmen-z −Y, Fusion +Y).
+            let dir = fusion_normal(doc, a, solids, tol)?
+                .cross(fusion_normal(doc, b, solids, tol)?)
+                .normalize_or_zero();
+            if dir == DVec3::ZERO {
+                return Err(invalid(tr!("feature-axis-parallel-planes")));
+            }
             Ok(AxisLine {
                 point,
-                dir: d.normalize(),
+                dir,
                 span: None,
             })
         }
@@ -178,7 +187,7 @@ pub fn compute_axis(
         }
         AxisDef::Edge(AxisEdgeRef::Body(e)) => body_edge_axis(e, solids, tol),
         AxisDef::Edge(AxisEdgeRef::Sketch { sketch, curve }) => {
-            sketch_curve_axis(doc, *sketch, *curve)
+            sketch_curve_axis(doc, *sketch, *curve, solids, tol)
         }
         AxisDef::PerpToFace { plane, point } => {
             let frame = resolve_plane_base(doc, plane, solids, tol)?;
@@ -186,7 +195,7 @@ pub fn compute_axis(
             let foot = p - frame.z * (p - frame.origin).dot(frame.z);
             Ok(AxisLine {
                 point: foot,
-                dir: frame.z,
+                dir: fusion_normal(doc, plane, solids, tol)?,
                 span: None,
             })
         }
@@ -317,9 +326,13 @@ fn sketch_curve_axis(
     doc: &Document,
     sketch: FeatureId,
     curve: CurveId,
+    solids: &[&Solid],
+    tol: &Tolerance,
 ) -> Result<AxisLine, FeatureError> {
     let sk = computed_sketch(doc, sketch)?;
     let frame = *sk.frame();
+    // Richtung von Kreis und Bogen: Fusion-Skizzennormale (Annahme, nicht messbar).
+    let normal = || sketch_fusion_normal(doc, sketch, solids, tol);
     let at = |p| -> Result<DVec3, FeatureError> {
         let xy = sk
             .point_xy(p)
@@ -330,9 +343,10 @@ fn sketch_curve_axis(
         Some(CurveKind::Line { a, b }) => line_axis(at(a)?, at(b)?),
         Some(CurveKind::Circle { center, .. } | CurveKind::Arc { center, .. }) => Ok(AxisLine {
             point: at(center)?,
-            dir: frame.z,
+            dir: normal()?,
             span: None,
         }),
+        None => Err(invalid(tr!("feature-axis-curve-missing"))),
         _ => Err(invalid(tr!("feature-axis-edge-kind"))),
     }
 }
