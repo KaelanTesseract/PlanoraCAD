@@ -169,8 +169,8 @@ fn shell_speaks_english() {
                 "Sphere …",
                 "Cone …",
                 "Create Sketch",
-                "Extrude sketch …",
-                "Revolve sketch …",
+                "Extrude …",
+                "Revolve …",
                 "E",
             ],
         );
@@ -596,7 +596,7 @@ fn commands_and_places_speak_english() {
         assert_eq!(app::projects_entry(), "Projects …");
         assert_eq!(app::undo_menu_text(Some("Box")), "Undo: Box");
         assert_eq!(app::redo_menu_text(None), "Redo");
-        assert_eq!(CreateKind::Revolution.label(), "Revolve sketch …");
+        assert_eq!(CreateKind::Revolution.label(), "Revolve …");
         let root = common::temp_root("planora-cmd-english");
         let ws = Workspace::new(Some(Library::open(&root).unwrap()), Config::default());
         assert_eq!(

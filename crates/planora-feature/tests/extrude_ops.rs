@@ -2222,3 +2222,119 @@ fn cut_and_intersect_with_a_pinched_tool() {
         d.check_invariants().unwrap();
     }
 }
+
+// --- TP 5c Task 4: Belege --------------------------------------------------------------------
+
+/// Gemessen in Fusion (M4): Quadrat 40 × 40 mit Kreis r 10 in der Mitte, dünn 2 mm, Seite 1,
+/// Höhe 10 gibt zwei Körper: den Rahmen (3040 mm³) und den Ring um das Loch (44π·10 mm³).
+/// Beleg ohne Verhaltensänderung.
+#[test]
+fn fusion_thin_with_hole_gives_one_body_per_loop() {
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    sk.add_rectangle(DVec2::new(-20.0, -20.0), DVec2::new(20.0, 20.0))
+        .unwrap();
+    let c = sk.add_point(0.0, 0.0).unwrap();
+    sk.add_circle(c, 10.0).unwrap();
+    let ex = sk.profiles();
+    let with_hole = ex
+        .profiles
+        .iter()
+        .position(|p| !p.holes.is_empty())
+        .expect("Quadrat mit Loch");
+    let refs = vec![ex.refs[with_hole].clone()];
+    let mut d = Document::new();
+    let s = d
+        .add_feature(
+            "Skizze 1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let e = d
+        .add_feature(
+            "Extrusion 1",
+            FeatureKind::Extrude {
+                sketch: s,
+                profiles: ProfileSel::Refs(refs),
+                height: 10.0,
+                taper: 0.0,
+                options: Some(Box::new(ExtrudeOptions {
+                    thin: Some(Thin {
+                        thickness: 2.0,
+                        location: WallLocation::Side1,
+                        tangent_chain: false,
+                    }),
+                    ..Default::default()
+                })),
+            },
+        )
+        .unwrap();
+    assert_eq!(status(&d, e), FeatureStatus::Ok);
+    let mut volumes: Vec<f64> = d
+        .visible_bodies()
+        .into_iter()
+        .filter(|v| v.body.feature == e)
+        .map(|v| volume(v.solid))
+        .collect();
+    assert_eq!(volumes.len(), 2, "ein Körper je Schleife");
+    volumes.sort_by(f64::total_cmp);
+    let ring = 44.0 * std::f64::consts::PI * 10.0;
+    assert!((volumes[0] - ring).abs() <= 1e-3 * ring, "{}", volumes[0]);
+    assert!(
+        (volumes[1] - 3040.0).abs() <= 1e-3 * 3040.0,
+        "{}",
+        volumes[1]
+    );
+}
+
+/// Der Bezug eines späteren Features auf eine Extrusion, die beim Merken „Neuer Körper“ war,
+/// ist nach dem Laden so geschützt wie in der Sitzung: dieselbe Änderung der Extrusion gibt in
+/// beiden Wegen denselben Status und denselben Körper.
+#[test]
+fn body_ref_to_new_body_extrusion_is_protected_after_reload_like_in_session() {
+    let build = || {
+        let mut d = Document::new();
+        let b = quader(&mut d, "Quader 1", DVec3::splat(10.0), DVec3::ZERO);
+        let (s, refs) = skizze(&mut d, &[rect(2.0, 2.0, 4.0, 4.0)]);
+        let e = extrusion(
+            &mut d,
+            s,
+            refs,
+            30.0,
+            BodyOp::NewBody,
+            Participants::default(),
+        );
+        let f = verschieben(&mut d, body(e, 0), DVec3::new(0.0, 0.0, 100.0));
+        assert_eq!(status(&d, f), FeatureStatus::Ok);
+        (d, b, e, f)
+    };
+    let outcome = |d: &Document, f: FeatureId| match status(d, f) {
+        FeatureStatus::Ok => (true, Some(move_body(d, f))),
+        _ => (false, None),
+    };
+    // Weg 1: in der Sitzung auf Verbinden mit dem Quader umstellen.
+    let (mut d1, b, e, f) = build();
+    set_op(
+        &mut d1,
+        e,
+        BodyOp::Join,
+        Participants::Fixed(vec![body(b, 0)]),
+    );
+    // Weg 2: erst Bild, Datei und wieder Bild, dann dieselbe Änderung.
+    let (d2, b2, e2, f2) = build();
+    let snap = d2.snapshot();
+    let mut d2 = Document::from_snapshot(snap, 0.05).unwrap();
+    set_op(
+        &mut d2,
+        e2,
+        BodyOp::Join,
+        Participants::Fixed(vec![body(b2, 0)]),
+    );
+    assert_eq!(outcome(&d1, f), outcome(&d2, f2));
+    assert_eq!(status(&d1, f), status(&d2, f2));
+}

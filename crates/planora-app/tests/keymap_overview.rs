@@ -372,12 +372,12 @@ fn search_finds_by_action_and_by_key_text_and_shows_empty_text() {
     let mut r = rig();
     r.press(Key::S, NONE);
     r.set_filter("Extrudieren");
-    assert!(r.sees("Skizze extrudieren"), "{:?}", r.texts());
+    assert!(r.sees("Extrudieren"), "{:?}", r.texts());
     assert!(!r.sees("Speichern"));
     assert!(!r.sees(&nothing_found()));
     r.set_filter("Strg+S");
     assert!(r.sees("Speichern"), "{:?}", r.texts());
-    assert!(!r.sees("Skizze extrudieren"));
+    assert!(!r.sees("Extrudieren"));
     assert!(!r.sees("Rückgängig"));
     // Nach der Taste „E“: auch die Aktion mit E findet sich.
     r.set_filter("E");

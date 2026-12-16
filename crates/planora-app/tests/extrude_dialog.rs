@@ -1685,3 +1685,69 @@ fn a_curved_profile_face_changes_nothing_and_its_message_goes_on_an_empty_click(
     assert!(!has(&seen, &not_planar), "{}", all(&seen));
     assert_eq!(rig.form().error(), None);
 }
+
+// ---- TP 5c Task 4 -----------------------------------------------------------------------------
+
+/// M3: Wer beim Bearbeiten auf „Neuer Körper“ umstellt, hinterlässt beim Übernehmen keine
+/// feste Beteiligtenliste (sie bindet sonst an fremde Körper).
+#[test]
+fn switching_to_new_body_clears_the_participant_list_on_ok() {
+    let (mut w, q1, _, sk) = two_boxes_ws();
+    let s = &mut w.active_tab_mut().state;
+    let refs = s.document.sketch_of(sk).unwrap().profiles().refs;
+    let b1 = BodyRef {
+        feature: q1,
+        index: 0,
+    };
+    let e = s
+        .create_extrude(ExtrudeSpec {
+            sketch: sk,
+            profiles: ProfileSel::Refs(vec![refs[0].clone()]),
+            height: 7.0,
+            taper: 0.0,
+            options: ExtrudeOptions {
+                op: BodyOp::Join,
+                participants: Participants::Fixed(vec![b1]),
+                ..Default::default()
+            },
+            formulas: Formulas::new(),
+        })
+        .unwrap();
+    w.observe_history(false);
+    let mut rig = Rig::new(w);
+    rig.tab().open_edit(e);
+    let seen = rig.settle();
+    let title = seen
+        .iter()
+        .find(|s| s.text.ends_with("bearbeiten"))
+        .map(|s| s.text.clone())
+        .unwrap_or_else(|| panic!("Titel fehlt: {}", all(&seen)));
+    rig.choose(&title, "Verbinden", "Neuer Körper");
+    rig.click_text(&title, "Übernehmen");
+    assert!(rig.tab().feature_dialog.is_none(), "{:?}", rig.st().message);
+    let kind = rig.st().document.feature(e).unwrap().kind.clone();
+    let o = options(&kind);
+    assert_eq!(o.op, BodyOp::NewBody);
+    assert_eq!(o.participants, Participants::default());
+}
+
+/// Die Befehle heißen wie in Fusion: „Extrudieren“ und „Drehen“ (nur die Texte; die
+/// Befehlskennungen bleiben).
+#[test]
+fn commands_are_named_like_fusion() {
+    use planora_i18n::tr;
+    with_lang(&german(), || {
+        assert_eq!(tr!("action-extrude-sketch"), "Extrudieren");
+        assert_eq!(tr!("action-revolve-sketch"), "Drehen");
+        assert_eq!(tr!("menu-create-extrude"), "Extrudieren …");
+        assert_eq!(tr!("menu-create-revolve"), "Drehen …");
+        assert_eq!(tr!("create-revolve-title"), "Drehen");
+    });
+    with_lang(&english(), || {
+        assert_eq!(tr!("action-extrude-sketch"), "Extrude");
+        assert_eq!(tr!("action-revolve-sketch"), "Revolve");
+        assert_eq!(tr!("menu-create-extrude"), "Extrude …");
+        assert_eq!(tr!("menu-create-revolve"), "Revolve …");
+        assert_eq!(tr!("create-revolve-title"), "Revolve");
+    });
+}

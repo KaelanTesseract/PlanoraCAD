@@ -274,3 +274,25 @@ fn only_revolves_with_an_operation_have_combine_data() {
             .is_none()
     );
 }
+
+#[test]
+fn new_body_does_not_depend_on_a_stored_participant_list() {
+    let list = Participants::Fixed(vec![BodyRef {
+        feature: FeatureId(2),
+        index: 0,
+    }]);
+    // Neuer Körper: die gespeicherte Liste bindet nicht an Feature 2.
+    let new_body = RevolveOptions {
+        op: BodyOp::NewBody,
+        participants: list.clone(),
+        ..Default::default()
+    };
+    assert_eq!(deps(new_body), vec![FeatureId(1)]);
+    // Verbinden mit derselben Liste: Feature 2 ist ein harter Bezug.
+    let join = RevolveOptions {
+        op: BodyOp::Join,
+        participants: list,
+        ..Default::default()
+    };
+    assert_eq!(deps(join), vec![FeatureId(1), FeatureId(2)]);
+}
