@@ -702,6 +702,27 @@ fn zwei_getrennte_teile_bleiben_splits() {
 }
 
 #[test]
+fn hohlraum_koerper_plus_getrenntes_teil_bleibt_splits() {
+    // Körper mit Hohlraum (drei Schalen mit dem zweiten Teil): zwei getrennte Teile.
+    let mut p = rect(10.0, 0.0, 30.0, 20.0);
+    p.holes = vec![ProfileLoop::rectangle(
+        DVec2::new(15.0, 5.0),
+        DVec2::new(25.0, 15.0),
+    )];
+    let mut zweite = revolve_step(rect(40.0, 0.0, 50.0, 10.0), 360.0);
+    zweite.key = "zweite".into();
+    zweite.op = StepOp::Join;
+    let e = build(
+        &k(),
+        &recipe(vec![revolve_step(p, 360.0), zweite]),
+        None,
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Splits, "{e:?}");
+}
+
+#[test]
 fn ring_ohne_achskante_dreht_jetzt() {
     // r 10..20, z 0..10, voll: 3000π, vier Flächen.
     let s = ok(vec![revolve_step(rect(10.0, 0.0, 20.0, 10.0), 360.0)]);

@@ -812,7 +812,7 @@ Die Werte stehen auch in `planora_plugin::limits::LIMITS` (`compound-steps`, `co
 | Kennung | Wann |
 | --- | --- |
 | `invalid-recipe: Schritt 37 (magnete): …` | die Anleitung verletzt eine Regel: erster Schritt nicht `new`, späteres `new`, Schlüssel ungültig oder doppelt, Zahl außerhalb der Grenzen, kein Treffer für eine Kante (`keine Kante gefunden`), ein Schritt zerlegt den Körper oder lässt ihn verschwinden, zu große Verjüngung (`Verjüngung zu groß`) |
-| `unsupported: Schritt 37 (magnete): …` | die Anleitung ist gültig, aber der Kern kann sie (noch) nicht bauen: eine Drehung unter 360 Grad oder mit Loch, ein Verrunden oder Fasen, das der Kern nicht rechnen kann, eine Verjüngung an einer Ecke, die der Kern nicht verjüngen kann |
+| `unsupported: Schritt 37 (magnete): …` | die Anleitung ist gültig, aber der Kern kann sie (noch) nicht bauen: eine Drehung, die der Kern ablehnt (etwa ein Profil auf beiden Seiten der Achse), ein Verrunden oder Fasen, das der Kern nicht rechnen kann, eine Verjüngung an einer Ecke, die der Kern nicht verjüngen kann |
 
 Vergleiche wie sonst nur den Anfang bis zum ersten Doppelpunkt; die Schrittangabe dahinter ist für den Nutzer gedacht. Der Fehler kommt aus `insert-compound` selbst, nicht erst aus `commit`.
 
