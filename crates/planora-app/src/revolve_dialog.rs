@@ -141,6 +141,9 @@ pub struct RevolveForm {
     /// Feld und Inhalt vor einem Zug am Griff (Esc stellt es samt Formel zurück).
     grip_backup: Option<(usize, Num)>,
     error: Option<Msg>,
+    /// Die Eingaben beim letzten Neurechnen (`None`: noch keine vollständigen); ändern sie sich,
+    /// gilt die Meldung `error` nicht mehr (Handtest Befund 3).
+    inputs: Option<Option<FeatureKind>>,
 }
 
 /// Woran sich die Lage der Achse erkennen lässt: Profilwahl, Achse, Projektion und Modellstand.
@@ -195,6 +198,7 @@ impl RevolveForm {
             shown: [None; 2],
             grip_backup: None,
             error: None,
+            inputs: None,
         }
     }
 
@@ -701,6 +705,14 @@ impl RevolveForm {
     /// der Eingaben oder des Modells).
     fn refresh(&mut self, state: &AppState) {
         self.drop_resolved_mix();
+        // Die Meldung des letzten Anlegens oder Klicks gehört zu den Eingaben von damals.
+        let inputs = Some(self.base_spec(state).ok().map(|b| b.kind()));
+        if self.inputs != inputs {
+            if self.inputs.is_some() {
+                self.error = None;
+            }
+            self.inputs = inputs;
+        }
         let scope = state.document.param_scope();
         self.shown[0] = self.angle.read(&scope).ok().map(|r| r.0).or(self.shown[0]);
         self.shown[1] = self

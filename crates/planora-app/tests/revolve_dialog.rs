@@ -1015,3 +1015,75 @@ fn long_red_message_wraps_inside_the_window() {
     // Handtest wie abgeschnitten aussah.
     assert!(e.ends_with("mindestens einen Körper berühren."), "{e}");
 }
+
+/// Arbeitsbereich mit einer Skizze, deren Rechteck (x −10…20, y 0…10) die erste
+/// Konstruktionslinie (die y-Achse) kreuzt: Mit ihr als Achse liegt das Profil auf beiden Seiten.
+fn crossing_ws() -> Workspace {
+    let mut w = ws();
+    let s = &mut w.active_tab_mut().state;
+    let sk = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    s.open_sketch(sk).unwrap();
+    {
+        let session = s.session_sketch_mut().unwrap().1;
+        session
+            .add_rectangle(DVec2::new(-10.0, 0.0), DVec2::new(20.0, 10.0))
+            .unwrap();
+        let a = session.add_point(0.0, -2.0).unwrap();
+        let b = session.add_point(0.0, 12.0).unwrap();
+        let axis = session.add_line(a, b).unwrap();
+        session.set_construction(axis, true).unwrap();
+    }
+    s.close_sketch();
+    s.selected_feature = Some(sk);
+    w.observe_history(false);
+    w
+}
+
+/// Steht `text` im Fenster „Drehen“ (nicht etwa in der Statuszeile)?
+fn in_dialog(seen: &[Seen], text: &str) -> bool {
+    let Some(t) = seen.iter().find(|s| s.text == TITLE) else {
+        return false;
+    };
+    seen.iter().any(|s| {
+        s.text == text
+            && s.rect.top() > t.rect.top()
+            && s.clip.left() >= t.clip.left() - 1.0
+            && s.clip.right() <= t.clip.right() + 1.0
+    })
+}
+
+fn x_axis() -> AxisChoice {
+    AxisChoice::Other(RevolveAxisRef::Axis(AxisRef::Standard(
+        planora_feature::planes::StdAxis::X,
+    )))
+}
+
+#[test]
+fn old_red_message_goes_once_the_axis_is_valid_again() {
+    // Handtest Befund 3: Nach dem Fehler blieb die rote Meldung stehen, obwohl die neue Achse
+    // gültig war.
+    let mut rig = Rig::new(crossing_ws());
+    open(&mut rig);
+    rig.settle_preview();
+    // Anlegen trotz Fehler (etwa bevor die Vorschau fertig ist): Die Meldung steht im Fenster.
+    let ok = {
+        let tab = rig.tab();
+        match tab.dialog.as_mut() {
+            Some(CreateDialog::Revolve(f)) => f.run(&mut tab.state),
+            d => panic!("{d:?}"),
+        }
+    };
+    assert!(!ok);
+    let old = rig
+        .with(|f, s| f.error(s))
+        .expect("Meldung nach dem Anlegen");
+    assert!(in_dialog(&rig.settle(), &old), "{old}");
+    // Gültige Achse (x-Achse: das Profil liegt ganz auf einer Seite): Die Meldung verschwindet.
+    rig.form().set_axis(x_axis());
+    let seen = rig.settle_preview();
+    assert!(!in_dialog(&seen, &old), "veraltet: {}", all(&seen));
+    assert_eq!(rig.with(|f, s| f.error(s)), None);
+    assert_eq!(rig.preview_error(), None);
+}
