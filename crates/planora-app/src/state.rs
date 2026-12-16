@@ -7,8 +7,8 @@ use planora_feature::planes::{PlaneBase, PlaneDef};
 use planora_feature::{
     BlendArt, BodyOp, BodyRef, CopySource, CopyTarget, Document, EdgeCopy, ExtrudeOptions,
     FeatureError, FeatureId, FeatureKind, FeatureStatus, FieldKey, Formulas, MeshId, NewStepBody,
-    ParamEdit, ParamId, ProfileSel, RestoreKind, SketchFeature, SketchPlane, StepShape,
-    mesh_locked,
+    ParamEdit, ParamId, ProfileSel, RestoreKind, RevolveDirection, RevolveExtent, RevolveOptions,
+    SketchFeature, SketchPlane, StepShape, mesh_locked,
 };
 use planora_i18n::tr;
 use planora_kernel::boolean::BoolOp;
@@ -6745,19 +6745,6 @@ impl AppState {
             .unwrap_or_default()
     }
 
-    /// Legt ein Körper-Feature aus einer Skizze an (Name ohne Zähler). Lässt es sich nicht
-    /// berechnen, wird es wieder entfernt; sonst wird die Körperliste aktualisiert.
-    fn add_body_from_sketch(
-        &mut self,
-        name: String,
-        kind: FeatureKind,
-        formulas: Formulas,
-    ) -> Result<FeatureId, String> {
-        let id = self.add_checked_named(name, kind, formulas)?;
-        self.refresh();
-        Ok(id)
-    }
-
     /// Extrudiert Profil `profile` des Skizzen-Features `sketch` um `height` entlang der
     /// Skizzennormalen (Kurzform von [`AppState::extrude_profiles`] für ein Profil).
     pub fn extrude_sketch(
@@ -6836,12 +6823,25 @@ impl AppState {
         if let Err(e) = self.check_extrude_spec(&spec) {
             return self.fail(e);
         }
-        let Some(source) = self.document.feature(spec.sketch).map(|f| f.name.clone()) else {
+        let kind = spec.kind();
+        self.create_from_sketch(spec.sketch, kind, spec.formulas, extrusion_name)
+    }
+
+    /// Legt das Körper-Feature `kind` (Extrusion oder Drehung) zur Skizze `sketch` an, mit dem
+    /// Namen aus `name_of(Dokument, Name der Quelle)`. Gemeinsamer Rumpf von
+    /// [`AppState::create_extrude`] und [`AppState::create_revolve`]: Lässt es sich nicht
+    /// berechnen, bleibt das Dokument unverändert ([`AppState::add_checked_named`]).
+    fn create_from_sketch(
+        &mut self,
+        sketch: FeatureId,
+        kind: FeatureKind,
+        formulas: Formulas,
+        name_of: fn(&Document, &str) -> String,
+    ) -> Result<FeatureId, String> {
+        let Some(source) = self.document.feature(sketch).map(|f| f.name.clone()) else {
             return self.fail(tr!("state-sketch-not-found"));
         };
-        let kind = spec.kind();
-        let id =
-            self.add_checked_named(extrusion_name(&self.document, &source), kind, spec.formulas)?;
+        let id = self.add_checked_named(name_of(&self.document, &source), kind, formulas)?;
         // Die Kamera bleibt nach dem Erzeugen, wie in Fusion (Handtest A2).
         self.refresh_with(None, false);
         Ok(id)
@@ -6880,6 +6880,19 @@ impl AppState {
         if let Err(e) = self.check_extrude_spec(&spec) {
             return self.fail(e);
         }
+        self.apply_kind_edit(id, spec.kind(), spec.formulas, repicked)
+    }
+
+    /// Übernimmt die neue Art `kind` des Körper-Features `id` (Extrusion oder Drehung) mit
+    /// Umhängen der späteren Körperbezüge über ihre Kennung. Gemeinsamer Rumpf von
+    /// [`AppState::apply_extrude_edit_repicked`] und [`AppState::apply_revolve_edit`].
+    fn apply_kind_edit(
+        &mut self,
+        id: FeatureId,
+        kind: FeatureKind,
+        formulas: Formulas,
+        repicked: &[BodyRef],
+    ) -> Result<EditOutcome, String> {
         // Vorher: je späteren Bezug die Kennung, die er meint.
         let before: Vec<(FeatureId, usize, BodyRef, planora_drawing::BodyKey)> = self
             .document
@@ -6893,11 +6906,10 @@ impl AppState {
                 (f, pos, r, key)
             })
             .collect();
-        let kind = spec.kind();
         self.message = None;
         if let Err(e) =
             self.document
-                .update_with_formulas_repicked(id, |k| *k = kind, spec.formulas, repicked)
+                .update_with_formulas_repicked(id, |k| *k = kind, formulas, repicked)
         {
             return self.fail(tr!("edit-rejected", error = e.to_string()));
         }
@@ -6948,7 +6960,8 @@ impl AppState {
 
     /// Dreht die Profile `sel` (Indizes in `profiles()`) des Skizzen-Features `sketch` um die
     /// Linie `axis` (360°); der Körper entsteht an Ort und Stelle. Eine offene Skizze wird
-    /// vorher beendet. Bei einem Fehler bleibt das Dokument unverändert.
+    /// vorher beendet. Bei einem Fehler bleibt das Dokument unverändert. Kurzform von
+    /// [`AppState::create_revolve`] mit Vorgaben.
     pub fn revolve_profiles(
         &mut self,
         sketch: FeatureId,
@@ -6956,21 +6969,134 @@ impl AppState {
         axis: CurveId,
     ) -> Result<FeatureId, String> {
         self.try_close_sketch()?;
-        let (name, refs) = match self.check_profiles(sketch, sel) {
-            Ok(r) => r,
+        let refs = match self.check_profiles(sketch, sel) {
+            Ok((_, refs)) => refs,
             Err(e) => return self.fail(e),
         };
-        self.add_body_from_sketch(
-            tr!("state-revolve-name", name = name),
-            FeatureKind::Revolve {
-                sketch,
-                profiles: ProfileSel::Refs(refs),
-                axis,
-                options: None,
-            },
-            Formulas::new(),
-        )
+        self.create_revolve(RevolveSpec {
+            sketch,
+            profiles: ProfileSel::Refs(refs),
+            axis,
+            options: RevolveOptions::default(),
+            formulas: Formulas::new(),
+        })
     }
+
+    /// Legt eine Drehung mit allen Optionen an (TP 5b): ein Rückgängig-Schritt „Drehen“.
+    /// Optionen nur mit Vorgaben stehen nicht im Feature (altes Dateiformat). Lässt sie sich
+    /// nicht berechnen, bleibt das Dokument unverändert (auch der Rückgängig-Stapel) und die
+    /// Meldung steht in `message`. Eine offene Skizze wird vorher beendet.
+    pub fn create_revolve(&mut self, spec: RevolveSpec) -> Result<FeatureId, String> {
+        self.try_close_sketch()?;
+        if let Err(e) = check_revolve(&spec, self.kernel.tolerance.linear) {
+            return self.fail(e);
+        }
+        let kind = spec.kind();
+        self.create_from_sketch(spec.sketch, kind, spec.formulas, revolve_name)
+    }
+
+    /// Übernimmt die bearbeitete Drehung `id` (ein Rückgängig-Schritt). Spätere Körperbezüge
+    /// folgen ihrer Kennung wie bei [`AppState::apply_extrude_edit`]; was sich nicht eindeutig
+    /// umhängen lässt, wird am späteren Feature ein Fehler, nie still ein anderer Körper.
+    pub fn apply_revolve_edit(
+        &mut self,
+        id: FeatureId,
+        spec: RevolveSpec,
+    ) -> Result<EditOutcome, String> {
+        self.apply_revolve_edit_repicked(id, spec, &[])
+    }
+
+    /// Wie [`AppState::apply_revolve_edit`]; `repicked` sind die ausdrücklich neu angehakten
+    /// beteiligten Körper (ihre gemerkte Kennung entfällt).
+    pub fn apply_revolve_edit_repicked(
+        &mut self,
+        id: FeatureId,
+        spec: RevolveSpec,
+        repicked: &[BodyRef],
+    ) -> Result<EditOutcome, String> {
+        if !matches!(
+            self.document.feature(id).map(|f| &f.kind),
+            Some(FeatureKind::Revolve { .. })
+        ) {
+            return self.fail(FeatureError::UnknownFeature.to_string());
+        }
+        self.end_sketch_for(None)?;
+        if let Err(e) = check_revolve(&spec, self.kernel.tolerance.linear) {
+            return self.fail(e);
+        }
+        self.apply_kind_edit(id, spec.kind(), spec.formulas, repicked)
+    }
+}
+
+/// Eingaben einer Drehung zum Anlegen oder Bearbeiten (TP 5b): Profil, Achse (Kurve der
+/// Skizze; `options.axis` überschreibt sie), alle übrigen Optionen und die Formeln der Felder.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RevolveSpec {
+    pub sketch: FeatureId,
+    pub profiles: ProfileSel,
+    pub axis: CurveId,
+    pub options: RevolveOptions,
+    pub formulas: Formulas,
+}
+
+impl RevolveSpec {
+    /// Die Art des Features; Optionen nur mit Vorgaben entfallen (altes Dateiformat). Bei voller
+    /// Drehung gelten Richtung und Winkel nicht ([`RevolveOptions::normalized`]).
+    pub fn kind(&self) -> FeatureKind {
+        let options = self.options.clone().normalized();
+        FeatureKind::Revolve {
+            sketch: self.sketch,
+            profiles: self.profiles.clone(),
+            axis: self.axis,
+            options: (!options.is_default()).then(|| Box::new(options)),
+        }
+    }
+}
+
+/// Prüft die Eingaben einer Drehung vor dem Anlegen, Übernehmen und der Vorschau (`tol`:
+/// lineare Toleranz des Kerns in mm; die Winkel prüft der Kern genauer).
+pub fn check_revolve(spec: &RevolveSpec, _tol: f64) -> Result<(), String> {
+    let empty = match &spec.profiles {
+        ProfileSel::Index(_) => false,
+        ProfileSel::Refs(r) => r.is_empty(),
+        ProfileSel::Faces(f) => f.is_empty(),
+        ProfileSel::Curves(c) => c.is_empty(),
+    };
+    if empty {
+        return Err(tr!("create-pick-profile"));
+    }
+    let o = &spec.options;
+    // Bei voller Drehung gelten Richtung und Winkel nicht.
+    if o.extent == RevolveExtent::Full {
+        return Ok(());
+    }
+    let angle = |a: f64| -> Result<(), String> {
+        if !a.is_finite() {
+            Err(tr!("revolve-angle-invalid"))
+        } else if a == 0.0 {
+            Err(tr!("revolve-angle-zero"))
+        } else {
+            Ok(())
+        }
+    };
+    if o.extent == RevolveExtent::Angle {
+        angle(o.angle)?;
+    }
+    match &o.direction {
+        RevolveDirection::OneSide => {}
+        RevolveDirection::Symmetric => {
+            if o.extent != RevolveExtent::Angle {
+                return Err(tr!("revolve-symmetric-needs-angle"));
+            }
+        }
+        RevolveDirection::TwoSides(s2) => match &s2.extent {
+            // Seite 2 kennt nur Winkel und „Bis Objekt“.
+            RevolveExtent::Full => return Err(tr!("revolve-angle-invalid")),
+            RevolveExtent::Angle => angle(s2.angle)?,
+            RevolveExtent::ToObject(_) => {}
+        },
+    }
+    Ok(())
 }
 
 /// Eingaben einer Extrusion zum Anlegen oder Bearbeiten (TP 5a): Profil, Abstand und Konus
@@ -7035,17 +7161,29 @@ pub fn check_extrude(spec: &ExtrudeSpec, tol: f64) -> Result<(), String> {
 /// einmal da; gibt es den Namen schon, kommt eine Nummer dazu, „Extrusion: Skizze 2 (2)“
 /// (Handtest A5).
 pub fn extrusion_name(doc: &Document, source: &str) -> String {
+    unique_name(doc, source, |name| tr!("state-extrusion-name", name = name))
+}
+
+/// Name einer neuen Drehung wie [`extrusion_name`]: „Rotation: Quelle“ mit Nummer bei Doppelten.
+pub fn revolve_name(doc: &Document, source: &str) -> String {
+    unique_name(doc, source, |name| tr!("state-revolve-name", name = name))
+}
+
+/// Name aus dem Muster `pattern(Quelle)` (Vorsatz höchstens einmal) und Nummer bei Doppelten.
+fn unique_name(doc: &Document, source: &str, pattern: fn(&str) -> String) -> String {
     // Vorsatz aus der Übersetzung ermitteln (Platzhalter durch eine Marke ersetzen).
     const MARK: &str = "\u{E000}";
-    let pattern = tr!("state-extrusion-name", name = MARK);
-    let (pre, post) = pattern.split_once(MARK).unwrap_or((pattern.as_str(), ""));
+    let pattern_text = pattern(MARK);
+    let (pre, post) = pattern_text
+        .split_once(MARK)
+        .unwrap_or((pattern_text.as_str(), ""));
     let mut inner = source;
     while let Some(rest) = inner.strip_prefix(pre).and_then(|r| r.strip_suffix(post))
         && !rest.is_empty()
     {
         inner = rest;
     }
-    let base = tr!("state-extrusion-name", name = inner);
+    let base = pattern(inner);
     let taken = |n: &str| doc.features().iter().any(|f| f.name == n);
     if !taken(&base) {
         return base;
@@ -7069,22 +7207,64 @@ pub fn extrude_on_copy(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(Document, FeatureId), String> {
     check_extrude(spec, tol)?;
+    spec_on_copy(
+        doc,
+        spec.sketch,
+        spec.kind(),
+        &spec.formulas,
+        extrusion_name,
+        |k| matches!(k, FeatureKind::Extrude { .. }),
+        editing,
+        cancelled,
+    )
+}
+
+/// Wie [`extrude_on_copy`] für die Drehung (Vorschau im Hintergrund, TP 5b Task 9): rechnet
+/// `spec` auf einer Kopie wie [`AppState::create_revolve`] bzw. [`AppState::apply_revolve_edit`],
+/// mit denselben Meldungen und leerer Meldung bei Abbruch.
+pub fn revolve_on_copy(
+    doc: &Document,
+    tol: f64,
+    spec: &RevolveSpec,
+    editing: Option<FeatureId>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(Document, FeatureId), String> {
+    check_revolve(spec, tol)?;
+    spec_on_copy(
+        doc,
+        spec.sketch,
+        spec.kind(),
+        &spec.formulas,
+        revolve_name,
+        |k| matches!(k, FeatureKind::Revolve { .. }),
+        editing,
+        cancelled,
+    )
+}
+
+/// Gemeinsamer Rumpf von [`extrude_on_copy`] und [`revolve_on_copy`] (Eingaben schon geprüft).
+#[allow(clippy::too_many_arguments)]
+fn spec_on_copy(
+    doc: &Document,
+    sketch: FeatureId,
+    kind: FeatureKind,
+    formulas: &Formulas,
+    name_of: fn(&Document, &str) -> String,
+    is_kind: fn(&FeatureKind) -> bool,
+    editing: Option<FeatureId>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(Document, FeatureId), String> {
     if cancelled() {
         return Err(String::new());
     }
     let mut doc = doc.clone();
-    let kind = spec.kind();
     match editing {
         None => {
-            let Some(source) = doc.feature(spec.sketch).map(|f| f.name.clone()) else {
+            let Some(source) = doc.feature(sketch).map(|f| f.name.clone()) else {
                 return Err(tr!("state-sketch-not-found"));
             };
             let id = doc
-                .add_feature_with_formulas(
-                    extrusion_name(&doc, &source),
-                    kind,
-                    spec.formulas.clone(),
-                )
+                .add_feature_with_formulas(name_of(&doc, &source), kind, formulas.clone())
                 .map_err(|e| e.to_string())?;
             match doc.feature(id).map(|f| f.status.clone()) {
                 Some(FeatureStatus::Ok) => Ok((doc, id)),
@@ -7092,13 +7272,10 @@ pub fn extrude_on_copy(
             }
         }
         Some(id) => {
-            if !matches!(
-                doc.feature(id).map(|f| &f.kind),
-                Some(FeatureKind::Extrude { .. })
-            ) {
+            if !doc.feature(id).is_some_and(|f| is_kind(&f.kind)) {
                 return Err(FeatureError::UnknownFeature.to_string());
             }
-            doc.update_with_formulas(id, |k| *k = kind, spec.formulas.clone())
+            doc.update_with_formulas(id, |k| *k = kind, formulas.clone())
                 .map_err(|e| tr!("edit-rejected", error = e.to_string()))?;
             match doc.feature(id) {
                 Some(f) => match &f.status {
@@ -7190,6 +7367,73 @@ pub fn affected_later_steps(state: &AppState, id: FeatureId, spec: &ExtrudeSpec)
         return 0;
     };
     let default = ExtrudeOptions::default();
+    let old = options.as_deref().unwrap_or(&default);
+    let new = &spec.options;
+    let slots_change = old.op != new.op
+        || old.participants != new.participants
+        || (new.op == BodyOp::NewBody && *profiles != spec.profiles);
+    if !slots_change {
+        return 0;
+    }
+    let mut later: Vec<FeatureId> = doc
+        .later_body_refs_to(id)
+        .into_iter()
+        .map(|(f, _, _)| f)
+        .collect();
+    later.dedup();
+    later.len()
+}
+
+/// Vorschlag der Operation für die Drehung (Spec §6, wie [`suggest_op`]): Berührt das Werkzeug
+/// keinen eingeblendeten Körper, Neuer Körper; sonst Verbinden. Liegt das Profil auf einer
+/// Körperfläche (Flächen als Profil oder Skizze auf einer Fläche) und überstreicht die Drehung
+/// den Körper in sich hinein (das Werkzeug nimmt als Ausschneiden etwas weg), Ausschneiden.
+/// Gerechnet an der Stelle vor der bearbeiteten Drehung `editing`, beim Anlegen (`None`) am
+/// Marker.
+pub fn suggest_op_revolve(
+    state: &AppState,
+    spec: &RevolveSpec,
+    editing: Option<FeatureId>,
+) -> BodyOp {
+    let doc = &state.document;
+    let touched_with = |op: BodyOp| -> Vec<BodyRef> {
+        let mut probe = spec.clone();
+        probe.options.op = op;
+        probe.options.participants = planora_feature::Participants::default();
+        planora_feature::extrude_touched_bodies(doc, &probe.kind(), editing).unwrap_or_default()
+    };
+    let on_face = match &spec.profiles {
+        ProfileSel::Faces(f) => !f.is_empty(),
+        _ => matches!(
+            doc.feature(spec.sketch).map(|f| &f.kind),
+            Some(FeatureKind::Sketch(sf)) if matches!(sf.plane, SketchPlane::OnFace(_))
+        ),
+    };
+    if on_face && touched_with(BodyOp::Cut).iter().any(|r| doc.body_shown(*r)) {
+        return BodyOp::Cut;
+    }
+    if touched_with(BodyOp::Join)
+        .iter()
+        .any(|r| doc.body_shown(*r))
+    {
+        BodyOp::Join
+    } else {
+        BodyOp::NewBody
+    }
+}
+
+/// Wie viele spätere Features die Bearbeitung der Drehung `id` mit `spec` betrifft (wie
+/// [`affected_later_steps`]): Features mit Körperbezug auf die Drehung, wenn sich Operation
+/// oder beteiligte Körper ändern (bei Neuer Körper auch die Profile). Sonst 0.
+pub fn affected_later_steps_revolve(state: &AppState, id: FeatureId, spec: &RevolveSpec) -> usize {
+    let doc = &state.document;
+    let Some(FeatureKind::Revolve {
+        profiles, options, ..
+    }) = doc.feature(id).map(|f| &f.kind)
+    else {
+        return 0;
+    };
+    let default = RevolveOptions::default();
     let old = options.as_deref().unwrap_or(&default);
     let new = &spec.options;
     let slots_change = old.op != new.op

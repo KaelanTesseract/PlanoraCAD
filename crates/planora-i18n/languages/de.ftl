@@ -540,6 +540,7 @@ undo-sketch-create = Skizze anlegen
 undo-extrude = Extrudieren
 undo-extrude-edit = Extrusion bearbeiten
 undo-revolve = Drehen
+undo-revolve-edit = Drehen bearbeiten
 undo-union = Vereinigen
 undo-subtract = Abziehen
 undo-intersect = Schneiden

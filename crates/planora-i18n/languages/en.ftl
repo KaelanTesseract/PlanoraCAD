@@ -548,6 +548,7 @@ undo-sketch-create = Create sketch
 undo-extrude = Extrude
 undo-extrude-edit = Edit Extrude
 undo-revolve = Revolve
+undo-revolve-edit = Edit Revolve
 undo-union = Union
 undo-subtract = Subtract
 undo-intersect = Intersect
