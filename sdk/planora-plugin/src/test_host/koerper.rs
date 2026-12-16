@@ -126,7 +126,8 @@ pub(super) fn ungueltig(text: String) -> String {
     with_text(kennung("invalid-recipe"), &text)
 }
 
-/// `unsupported: <text>`.
+/// `unsupported: <text>` (nur der echte Bau mit Merkmal `kern` meldet das).
+#[cfg(feature = "kern")]
 pub(super) fn nicht_gebaut(text: String) -> String {
     with_text(kennung("unsupported"), &text)
 }
