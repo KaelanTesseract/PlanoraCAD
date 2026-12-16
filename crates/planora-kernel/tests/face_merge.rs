@@ -56,3 +56,64 @@ fn a_seam_is_not_counted_as_an_edge() {
     assert_eq!(faces, 3);
     assert_eq!(edges, 2);
 }
+
+/// Gibt allen Flächen von `s` die Herkunft `origin` (Rolle: Index der Fläche).
+fn tagged(mut s: Solid, origin: u64) -> Solid {
+    let ids: Vec<_> = s.faces.iter().map(|(id, _)| id).collect();
+    for (i, id) in ids.into_iter().enumerate() {
+        s.faces[id].tag = Some(FaceTag {
+            origin,
+            role: format!("f{i}"),
+        });
+    }
+    s
+}
+
+fn origins(s: &Solid, origin: u64) -> usize {
+    s.faces
+        .iter()
+        .filter(|(_, f)| f.tag.as_ref().is_some_and(|t| t.origin == origin))
+        .count()
+}
+
+#[test]
+fn merging_at_the_tool_leaves_far_faces_and_their_tags_alone() {
+    // Fix-Runde 1 (I1): Quader 1 und 2 sind früher ohne Zusammenführen verbunden (geteilte
+    // Seitenflächen bei x = 10). Quader 3 (Werkzeug, Herkunft 3) kommt bei x = 20 dazu: Nur seine
+    // Seiten und die von Quader 2 werden eins, mit der Marke von Quader 2; Quader 1 bleibt.
+    let c = k().make_box(DVec3::splat(10.0)).unwrap();
+    let a = tagged(c.clone(), 1);
+    let b = tagged(moved(&c, DVec3::new(10.0, 0.0, 0.0)), 2);
+    let t = tagged(moved(&c, DVec3::new(20.0, 0.0, 0.0)), 3);
+    let ab = k().boolean(&a, &b, BoolOp::Union).unwrap();
+    assert_eq!(ab.faces.len(), 10);
+    let all = k().boolean(&ab, &t, BoolOp::Union).unwrap();
+    assert_eq!(all.faces.len(), 14);
+    let m = merge_same_faces_at(&all, &k().tolerance, Some(3)).expect("Berührung mit Werkzeug");
+    assert_eq!(m.faces.len(), 10);
+    assert_eq!(origins(&m, 1), 5, "Quader 1 unverändert");
+    assert_eq!(origins(&m, 2), 4, "Marke des Zielkörpers");
+    assert_eq!(origins(&m, 3), 1, "nur die freie Stirnfläche des Werkzeugs");
+    // Die Flächen von Quader 1 sind dieselben wie vorher (Marken und Anzahl).
+    let tags = |s: &Solid| {
+        let mut v: Vec<String> = s
+            .faces
+            .iter()
+            .filter_map(|(_, f)| {
+                f.tag
+                    .as_ref()
+                    .filter(|t| t.origin == 1)
+                    .map(|t| t.role.clone())
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(tags(&m), tags(&all));
+    validate(&m).unwrap();
+    // Ohne Grenze würde alles eins (6 Flächen).
+    assert_eq!(
+        merge_same_faces(&all, &k().tolerance).unwrap().faces.len(),
+        6
+    );
+}

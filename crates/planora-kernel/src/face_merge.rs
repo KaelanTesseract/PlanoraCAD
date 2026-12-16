@@ -37,6 +37,18 @@ enum Carrier {
 /// Führt gleiche Flächen von `solid` zusammen; `None`, wenn es nichts zusammenzuführen gibt oder
 /// das Ergebnis nicht gültig wäre.
 pub fn merge_same_faces(solid: &Solid, tol: &Tolerance) -> Option<Solid> {
+    merge_same_faces_at(solid, tol, None)
+}
+
+/// Wie [`merge_same_faces`]; mit `tool = Some(o)` nur an der Berührung des Werkzeugs (Flächen mit
+/// der Herkunft `o`) mit dem übrigen Körper (Fix-Runde 1, I1): Eine Kante fällt nur weg, wenn
+/// genau eine ihrer beiden Flächen vom Werkzeug stammt; Flächen ohne Werkzeug-Anteil bleiben
+/// unberührt. Die zusammengeführte Fläche trägt die Marke ihrer ersten Fläche, die nicht vom
+/// Werkzeug stammt – Bezüge auf den Zielkörper bleiben so auflösbar.
+pub fn merge_same_faces_at(solid: &Solid, tol: &Tolerance, tool: Option<u64>) -> Option<Solid> {
+    let from_tool = |f: Id<Face>| {
+        tool.is_some_and(|o| solid.faces[f].tag.as_ref().is_some_and(|t| t.origin == o))
+    };
     let face_ids: Vec<Id<Face>> = solid.faces.iter().map(|(id, _)| id).collect();
     let pos = |f: Id<Face>| face_ids.iter().position(|&x| x == f);
     let uses = edge_uses(solid);
@@ -53,6 +65,9 @@ pub fn merge_same_faces(solid: &Solid, tol: &Tolerance) -> Option<Solid> {
         }
         let (ha, hb) = (solid.half_edge_at(ua), solid.half_edge_at(ub));
         if ha.forward == hb.forward {
+            continue;
+        }
+        if tool.is_some() && from_tool(fa) == from_tool(fb) {
             continue;
         }
         let Some(c) = same_carrier(&solid.faces[fa], &solid.faces[fb], tol) else {
@@ -88,6 +103,28 @@ pub fn merge_same_faces(solid: &Solid, tol: &Tolerance) -> Option<Solid> {
         }
     }
 
+    // Trennt eine Kante zwei Flächen derselben Gruppe, fällt sie mit weg (sonst stünde sie mitten
+    // in der zusammengeführten Fläche); das betrifft nur Flächen, die ohnehin eins werden.
+    if tool.is_some() {
+        for (eid, edge) in solid.edges.iter() {
+            let [ua, ub] = uses[eid.index()][..] else {
+                continue;
+            };
+            let (Some(ia), Some(ib)) = (pos(ua.0), pos(ub.0)) else {
+                continue;
+            };
+            if ia != ib
+                && uf.find(ia) == uf.find(ib)
+                && !edge.is_point()
+                && solid.half_edge_at(ua).forward != solid.half_edge_at(ub).forward
+                && (carrier[ia] != Some(Carrier::Revolved)
+                    || matches!(edge.curve, Curve::Line { .. }))
+            {
+                removed.insert(eid);
+            }
+        }
+    }
+
     let mut merged: Vec<Option<Face>> = vec![None; groups.len()];
     let mut kept_seams: HashSet<Id<Edge>> = HashSet::new();
     let mut any = false;
@@ -111,6 +148,13 @@ pub fn merge_same_faces(solid: &Solid, tol: &Tolerance) -> Option<Solid> {
             }),
             None => None,
         };
+        // Marke: die erste Fläche, die nicht vom Werkzeug stammt (Bezüge auf den Zielkörper).
+        let face = face.map(|mut f| {
+            if let Some(&keep) = faces.iter().find(|&&m| !from_tool(m)) {
+                f.tag = solid.faces[keep].tag.clone();
+            }
+            f
+        });
         if face.is_some() {
             any = true;
         }
