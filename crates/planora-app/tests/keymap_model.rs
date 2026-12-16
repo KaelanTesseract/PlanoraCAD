@@ -266,8 +266,14 @@ fn assert_extrude(d: &Option<CreateDialog>, state: &AppState, sk: FeatureId) {
         spec.options.op,
         planora_app::state::suggest_op(state, &spec, None)
     );
+    // Der Merker „gleiche Flächen zusammenführen“ folgt der Operation (Verbinden: ja).
+    assert_eq!(
+        spec.options.merge_faces,
+        spec.options.op == planora_feature::BodyOp::Join
+    );
     spec.options.op = expected.options.op;
     spec.options.participants = expected.options.participants.clone();
+    spec.options.merge_faces = expected.options.merge_faces;
     assert_eq!(spec, expected);
     assert!(!form.is_thin());
 }

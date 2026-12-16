@@ -240,6 +240,7 @@ enum Outcome {
 /// es unverändert weiter, mit Warnung. Bei `Auto` fällt er weg. Ausschneiden und Schnittmenge ohne
 /// jede Berührung (auch bei leerer Liste) sind ein Fehler; Verbinden ohne Berührung legt wie Fusion
 /// neue Körper an.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn combine(
     doc: &Document,
     kernel: &AnalyticKernel,
