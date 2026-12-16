@@ -269,9 +269,11 @@ fn construction_axis_references_roundtrip() {
     // Die Bezüge stehen als eigene Schlüssel in der Datei.
     let v = value(&text);
     let flat = v.to_string();
-    // Achsbezug (`typ`) in Ebene, Drehoptionen und Drehprofil; Zugrichtung als eigener Schlüssel.
-    assert!(
-        flat.matches(r#""typ":"konstruktionsachse""#).count() >= 3,
+    // Achse selbst, Ebene unter Winkel, Drehoptionen und Drehprofil; die Zugrichtungen stehen als
+    // eigener Schlüssel (unten).
+    assert_eq!(
+        flat.matches(r#""typ":"konstruktionsachse""#).count(),
+        4,
         "{flat}"
     );
     assert_eq!(
