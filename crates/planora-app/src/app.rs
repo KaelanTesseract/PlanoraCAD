@@ -2835,8 +2835,18 @@ pub fn do_create(ws: &mut Workspace, kind: CreateKind) {
             if tab.state.try_close_sketch().is_err() {
                 return;
             }
-            // Die Profilwahl wählt in der Ansicht: ein Wahlmodus endet.
+            // Die Profilwahl wählt in der Ansicht: ein Wahlmodus endet. Ein anderes Fenster mit
+            // Profilwahl (Bearbeiten einer Extrusion oder Drehung) schließt sich dabei: ein
+            // Befehl zur Zeit.
             tab.state.cancel_pending_pick();
+            if tab
+                .feature_dialog
+                .as_ref()
+                .is_some_and(FeatureDialog::picks_profiles)
+                && let Some(d) = tab.feature_dialog.take()
+            {
+                d.close_from_outside(&mut tab.state);
+            }
             tab.dialog = Some(if kind == CreateKind::Revolution {
                 if picked.is_none() && tab.state.selected_feature == Some(i) {
                     CreateDialog::revolve_whole_sketch(&tab.state, i)

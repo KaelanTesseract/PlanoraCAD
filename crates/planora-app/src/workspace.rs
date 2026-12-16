@@ -1228,6 +1228,20 @@ impl DocTab {
             // Das Bearbeiten-Fenster kann Profile wählen: ein Wahlmodus endet.
             self.state.cancel_pending_pick();
             self.feature_dialog = FeatureDialog::new(&self.state, id);
+            // Wählt es Profile, schließt sich ein offenes Fenster „Extrudieren“ bzw. „Drehen“
+            // (Anlegen): ein Befehl zur Zeit.
+            if self
+                .feature_dialog
+                .as_ref()
+                .is_some_and(FeatureDialog::picks_profiles)
+                && self
+                    .dialog
+                    .as_ref()
+                    .is_some_and(CreateDialog::picks_in_view)
+            {
+                self.dialog = None;
+                crate::extrude_dialog::ExtrudeForm::finish(&mut self.state);
+            }
         }
     }
 

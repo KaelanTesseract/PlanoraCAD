@@ -1343,6 +1343,8 @@ impl ExtrudeForm {
     /// Beendet den Wahlmodus des Fensters (geschlossen).
     pub fn finish(state: &mut AppState) {
         state.extrude_grip = None;
+        // Auch die Winkelgriffe des Fensters „Drehen“ (gemeinsamer Aufräumpfad).
+        state.revolve_grip = None;
         state.extrude_preview = None;
         if state.extrude_view_pick {
             state.plane_pick = None;

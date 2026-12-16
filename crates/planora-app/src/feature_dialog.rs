@@ -360,6 +360,13 @@ impl FeatureDialog {
         self.revolve.as_deref_mut()
     }
 
+    /// Schließt das Fenster von außen (ein anderes Fenster mit Profilwahl öffnet): Wahlmodus,
+    /// Griffe und Vorschau enden, der Marker der Bearbeitung kehrt zurück; ohne Spuren im Modell.
+    pub fn close_from_outside(&self, state: &mut AppState) {
+        crate::extrude_dialog::ExtrudeForm::finish(state);
+        state.end_edit_of(self.id);
+    }
+
     /// Wählt das Feature Profile einer Skizze (Extrusion, Rotation)?
     pub fn picks_profiles(&self) -> bool {
         self.profile_sketch().is_some()

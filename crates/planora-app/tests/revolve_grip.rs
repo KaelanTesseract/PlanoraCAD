@@ -476,3 +476,102 @@ fn a_drag_changes_neither_features_nor_undo_state() {
     RevolveForm::finish(&mut s);
     assert!(s.revolve_grip.is_none() && s.extrude_preview.is_none());
 }
+
+// ---- Ein Befehl zur Zeit, Aufräumen ----------------------------------------------------------
+
+fn workspace() -> planora_app::workspace::Workspace {
+    use planora_project::config::Config;
+    use planora_project::library::Library;
+    let root = common::temp_root("planora-revolve-grip");
+    planora_app::workspace::Workspace::new(Some(Library::open(&root).unwrap()), Config::default())
+}
+
+/// Arbeitsbereich mit einer Drehung und einer Extrusion (beide aus Skizzen).
+fn ws_with_both() -> (planora_app::workspace::Workspace, FeatureId, FeatureId) {
+    let mut w = workspace();
+    let s = &mut w.active_tab_mut().state;
+    let sk = sketch(s, DVec2::new(5.0, 0.0), DVec2::new(8.0, 4.0));
+    let (profiles, axis) = profile0(s, sk);
+    let rev = s.create_revolve(spec_with(sk, profiles, axis)).unwrap();
+    let sk2 = sketch(s, DVec2::new(5.0, 0.0), DVec2::new(8.0, 4.0));
+    let f = planora_app::extrude_dialog::ExtrudeForm::new_create(s, sk2, None);
+    let ext = s.create_extrude(f.spec(s).unwrap()).unwrap();
+    s.selected_feature = Some(sk2);
+    (w, rev, ext)
+}
+
+#[test]
+fn opening_extrude_closes_a_revolve_edit_window_without_traces() {
+    use planora_app::app::{self, CreateKind};
+    let (mut w, rev, _) = ws_with_both();
+    w.active_tab_mut().open_edit(rev);
+    assert!(w.active_tab().feature_dialog.is_some());
+    let features = w.active_tab().state.document.features().len();
+    app::do_create(&mut w, CreateKind::Extrusion);
+    let tab = w.active_tab();
+    assert!(tab.feature_dialog.is_none(), "Bearbeiten-Fenster zu");
+    assert!(tab.dialog.is_some(), "Extrudieren offen");
+    assert!(tab.state.edit_marker.is_none(), "Marker zurück");
+    assert!(tab.state.revolve_grip.is_none());
+    assert_eq!(tab.state.document.features().len(), features);
+}
+
+#[test]
+fn opening_a_revolve_edit_closes_the_extrude_create_window() {
+    use planora_app::app::{self, CreateKind};
+    let (mut w, rev, _) = ws_with_both();
+    app::do_create(&mut w, CreateKind::Extrusion);
+    assert!(w.active_tab().dialog.is_some());
+    w.active_tab_mut().open_edit(rev);
+    let tab = w.active_tab();
+    assert!(tab.dialog.is_none(), "Extrudieren zu");
+    assert!(tab.feature_dialog.is_some(), "Bearbeiten offen");
+}
+
+#[test]
+fn opening_an_extrude_edit_closes_the_revolve_create_window_and_its_grips() {
+    use planora_app::app::{self, CreateKind};
+    let (mut w, _, ext) = ws_with_both();
+    app::do_create(&mut w, CreateKind::Revolution);
+    assert!(w.active_tab().dialog.is_some());
+    // Griffe und Vorschau des Drehen-Fensters stehen.
+    {
+        let s = &mut w.active_tab_mut().state;
+        let (mut s2, mut f) = partial();
+        f.publish_grip(&mut s2);
+        s.revolve_grip = s2.revolve_grip;
+        assert!(s.revolve_grip.is_some());
+    }
+    w.active_tab_mut().open_edit(ext);
+    let tab = w.active_tab();
+    assert!(tab.dialog.is_none(), "Drehen zu");
+    assert!(tab.feature_dialog.is_some(), "Bearbeiten offen");
+    assert!(tab.state.revolve_grip.is_none(), "Winkelgriffe weg");
+    assert!(tab.state.extrude_preview.is_none());
+}
+
+#[test]
+fn opening_revolve_over_an_extrude_edit_closes_it() {
+    use planora_app::app::{self, CreateKind};
+    let (mut w, _, ext) = ws_with_both();
+    w.active_tab_mut().open_edit(ext);
+    assert!(w.active_tab().feature_dialog.is_some());
+    app::do_create(&mut w, CreateKind::Revolution);
+    let tab = w.active_tab();
+    assert!(tab.feature_dialog.is_none());
+    assert!(tab.dialog.is_some());
+    assert!(tab.state.edit_marker.is_none());
+}
+
+#[test]
+fn grips_do_not_survive_a_window_closed_on_another_way() {
+    let (mut w, _, _) = ws_with_both();
+    let (mut s2, mut f) = partial();
+    f.publish_grip(&mut s2);
+    let tab = w.active_tab_mut();
+    tab.state.revolve_grip = s2.revolve_grip;
+    assert!(tab.state.revolve_grip.is_some());
+    // Kein Fenster mehr offen (Rückgängig, Skizze öffnen, Tabwechsel …): der Aufräumpfad greift.
+    planora_app::app::clear_profile_pick_without_dialog(tab);
+    assert!(tab.state.revolve_grip.is_none());
+}
