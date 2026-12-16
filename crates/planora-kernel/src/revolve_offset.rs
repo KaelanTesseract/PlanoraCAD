@@ -458,7 +458,11 @@ fn add_loop(
                 }
                 solid.add_face(Face {
                     surface: Surface::Cylinder {
-                        frame: sys.circle_frame(p, start),
+                        // Ursprung bei t = 0, damit v der absoluten Achslage entspricht.
+                        frame: Frame {
+                            origin: sys.p,
+                            ..sys.circle_frame(p, start)
+                        },
                         radius: sys.radius(p),
                     },
                     same_sense,

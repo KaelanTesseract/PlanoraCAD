@@ -242,3 +242,57 @@ fn opposite_axis_direction_swings_to_the_other_side() {
     let (lo, hi) = hull(&s);
     assert!(hi.z < 10.0 + 1e-6 && lo.z < 0.0, "{lo:?} {hi:?}");
 }
+
+/// Jeder Eckpunkt, der auf einer Fläche mit Patch liegt, muss im Patch liegen (v relativ zum
+/// Flächenrahmen, nicht zur Achse).
+fn assert_vertices_inside_patches(s: &Solid) {
+    let mut checked = 0;
+    for (_, f) in s.faces.iter() {
+        let Some(patch) = f.patch else { continue };
+        for (_, v) in s.vertices.iter() {
+            let (u, w) = f.surface.project(v.point);
+            if (f.surface.point(u, w) - v.point).length() > 1e-6 {
+                continue; // Punkt liegt nicht auf dieser Fläche
+            }
+            checked += 1;
+            let u = if u > patch.u1 + 1e-6 { u - TAU } else { u };
+            assert!(
+                u >= patch.u0 - 1e-6 && u <= patch.u1 + 1e-6,
+                "u {u} außerhalb {}..{}",
+                patch.u0,
+                patch.u1
+            );
+            assert!(
+                w >= patch.v0 - 1e-6 && w <= patch.v1 + 1e-6,
+                "v {w} außerhalb {}..{}",
+                patch.v0,
+                patch.v1
+            );
+        }
+    }
+    assert!(checked >= 4, "zu wenige Eckpunkte geprüft: {checked}");
+}
+
+#[test]
+fn patches_contain_the_edges_of_their_faces() {
+    let s = run(&plain(10.0, 0.0, 20.0, 10.0), PI / 2.0).unwrap();
+    assert_vertices_inside_patches(&s);
+    let p = Profile {
+        outer: rect(10.0, 0.0, 30.0, 10.0),
+        holes: vec![rect(15.0, 2.0, 25.0, 8.0)],
+    };
+    assert_vertices_inside_patches(&run(&p, PI / 2.0).unwrap());
+}
+
+#[test]
+fn full_turn_with_hole_makes_a_cavity() {
+    let p = Profile {
+        outer: rect(10.0, 0.0, 30.0, 10.0),
+        holes: vec![rect(15.0, 2.0, 25.0, 8.0)],
+    };
+    let s = run(&p, TAU).unwrap();
+    assert!(validate(&s).is_ok(), "{:?}", validate(&s));
+    assert_eq!(s.shells.len(), 2);
+    // V = 2π · ∫x dA = 2π · 2800
+    assert_vol(&s, 2.0 * PI * 2800.0);
+}
