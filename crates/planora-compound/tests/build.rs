@@ -639,29 +639,99 @@ fn drehung() {
     );
 }
 
+/// Drehschritt um die y-Achse der Ebene (Profil: x = Radius, y = Höhe).
+fn revolve_step(profile: Profile, angle_deg: f64) -> ShapeStep {
+    ShapeStep {
+        key: "welle".into(),
+        op: StepOp::New,
+        shape: Shape::Revolve {
+            frame: Frame::WORLD,
+            profile,
+            axis: (DVec2::ZERO, DVec2::new(0.0, 1.0)),
+            angle_deg,
+        },
+        copies: Copies::Once,
+    }
+}
+
 #[test]
-fn teildrehung_ist_grenze() {
-    let e = build(
-        &k(),
-        &recipe(vec![ShapeStep {
-            key: "welle".into(),
-            op: StepOp::New,
-            shape: Shape::Revolve {
-                frame: Frame::WORLD,
-                profile: rect(0.0, 0.0, 2.0, 5.0),
-                axis: (DVec2::ZERO, DVec2::new(0.0, 1.0)),
-                angle_deg: 90.0,
-            },
-            copies: Copies::Once,
-        }]),
-        None,
-        None,
+fn teildrehung_90_grad_gelingt() {
+    // Rechteck r 0..20 × z 0..50, Viertel: π·20²·50/4 = 5000π.
+    let s = ok(vec![revolve_step(rect(0.0, 0.0, 20.0, 50.0), 90.0)]);
+    assert!(rel(vol(&s), 5000.0 * PI) < 1e-3, "{}", vol(&s));
+}
+
+#[test]
+fn profil_mit_loch_dreht_jetzt() {
+    // r 10..30, z 0..20 mit Loch r 15..25, z 5..15, voll: 12000π. Der Drehkörper hat einen
+    // Hohlraum (zwei Schalen); der Zusammensetzer lässt nur eine Schale zu (`Splits`), der
+    // Drehschritt selbst baut aber (Volumen am Kernergebnis geprüft).
+    let mut p = rect(10.0, 0.0, 30.0, 20.0);
+    p.holes = vec![ProfileLoop::rectangle(
+        DVec2::new(15.0, 5.0),
+        DVec2::new(25.0, 15.0),
+    )];
+    let (chain, frame) = planora_kernel::axis_profile(
+        &p,
+        DVec2::ZERO,
+        DVec2::new(0.0, 1.0),
+        &Frame::WORLD,
+        k().tolerance.linear,
     )
-    .unwrap_err();
-    assert!(
-        matches!(e.kind, ErrorKind::Kernel(_)) && e.unsupported,
-        "{e:?}"
-    );
+    .unwrap();
+    let direct =
+        planora_kernel::revolve_sweep(&chain, &frame, 0.0, 2.0 * PI, &k().tolerance).unwrap();
+    assert!(rel(vol(&direct), 12000.0 * PI) < 1e-3, "{}", vol(&direct));
+    let e = build(&k(), &recipe(vec![revolve_step(p, 360.0)]), None, None).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Splits, "{e:?}");
+}
+
+#[test]
+fn ring_ohne_achskante_dreht_jetzt() {
+    // r 10..20, z 0..10, voll: 3000π, vier Flächen.
+    let s = ok(vec![revolve_step(rect(10.0, 0.0, 20.0, 10.0), 360.0)]);
+    assert!(rel(vol(&s), 3000.0 * PI) < 1e-3, "{}", vol(&s));
+    assert_eq!(s.faces.iter().count(), 4);
+}
+
+#[test]
+fn winkel_null_ueber_360_und_nan_bleiben_ungueltig() {
+    for a in [0.0, 360.1, f64::NAN] {
+        let e = build(
+            &k(),
+            &recipe(vec![revolve_step(rect(0.0, 0.0, 2.0, 5.0), a)]),
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(e.kind, ErrorKind::Kernel(_)) && !e.unsupported,
+            "{a}: {e:?}"
+        );
+    }
+}
+
+#[test]
+fn voll_mit_achskante_bleibt_bitgleich_alter_weg() {
+    let profile = rect(0.0, 0.0, 2.0, 5.0);
+    let s = ok(vec![revolve_step(profile.clone(), 360.0)]);
+    let (chain, frame) = planora_kernel::revolve_chain(
+        &profile,
+        DVec2::ZERO,
+        DVec2::new(0.0, 1.0),
+        &Frame::WORLD,
+        k().tolerance.linear,
+    )
+    .unwrap();
+    let old = planora_kernel::Kernel::revolve(&k(), &chain, &frame).unwrap();
+    let want: BTreeSet<String> = old
+        .faces
+        .iter()
+        .filter_map(|(_, f)| f.tag.as_ref())
+        .map(|t| format!("welle/{}", t.role))
+        .collect();
+    assert_eq!(roles(&s), want);
+    assert_eq!(vol(&s), vol(&old));
 }
 
 #[test]

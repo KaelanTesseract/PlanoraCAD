@@ -36,8 +36,6 @@ const NETZ_INDEX: usize = 4;
 const PROFIL_PUNKT: usize = 16;
 /// Toleranz der starren Lage und der senkrechten Ebene (wie im Programm).
 const LAGE_EPS: f64 = 1e-6;
-/// Bis hierhin unter 360 Grad gilt eine Drehung als voll.
-const VOLLE_DREHUNG_EPS: f64 = 1e-9;
 /// Die lineare Toleranz des Kerns im Programm (mm): Tiefe, Achsenlänge, geschlossene Kontur.
 const TOLERANZ_MM: f64 = 1e-6;
 /// Größte Lücke zwischen zwei Segmenten eines Profils (mm, wie im Programm).
@@ -508,13 +506,6 @@ fn anleitung_pruefen(recipe: &BodyRecipe) -> Result<()> {
                 return Err(ungueltig(t("koerper-achse", &[])));
             }
             geschlossen_pruefen(&schleifen)?;
-            // Was der Kern des Programms noch nicht kann.
-            if !d.profile.holes.is_empty() {
-                return Err(nicht_gebaut(t("koerper-loch", &[])));
-            }
-            if 360.0 - w > VOLLE_DREHUNG_EPS {
-                return Err(nicht_gebaut(t("koerper-teilweise", &[])));
-            }
         }
         BodyRecipe::Step(s) => {
             lage_pruefen(&s.pose)?;

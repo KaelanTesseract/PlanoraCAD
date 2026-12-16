@@ -10,7 +10,7 @@ use planora_kernel::boolean::{boolean, boolean_cancellable};
 use planora_kernel::{
     AnalyticKernel, BlendEdge, BlendError, BlendKind, BlendRequest, Blended, BoolOp, BooleanError,
     Curve, Face, HalfEdge, Kernel, KernelError, Loop, Profile, Shell, Solid, Surface,
-    revolve_chain,
+    revolve_about_line,
 };
 use planora_math::{DMat4, DVec2, DVec3, Frame};
 use std::cell::Cell;
@@ -510,7 +510,7 @@ pub fn rename_roles(s: &mut Solid, f: impl Fn(&str) -> String) {
     }
 }
 
-/// Drehung wie im Programm (1.0): nur volle Umdrehung und ohne Löcher.
+/// Drehung wie im Programm: Teilwinkel (Anfang 0°), Löcher und Profile ohne Achskante gehen.
 fn build_revolve(
     kernel: &AnalyticKernel,
     frame: &Frame,
@@ -529,25 +529,28 @@ fn build_revolve(
     if !(axis.0.is_finite() && axis.1.is_finite()) || axis.0.distance(axis.1) <= tol {
         return Err(Fail::invalid(ErrorKind::BadAxis));
     }
-    if 360.0 - angle_deg > FULL_TURN_EPS_DEG {
-        return Err(Fail {
-            kind: ErrorKind::Kernel(tr!("feature-plugin-body-angle-partial")),
-            unsupported: true,
-        });
-    }
-    // Wie im Programm: Loch, fehlende Achskante und beidseitiges Profil sind Grenzen des
-    // Programms, eine nicht umrechenbare Freiformkurve ist ungültig.
-    let (chain, axis_frame) = revolve_chain(profile, axis.0, axis.1, frame, tol).map_err(|e| {
+    // Ab hier entscheidet der Kern: Teilwinkel, Löcher und Profile ohne Achskante gehen; was er
+    // ablehnt, ist eine Grenze des Programms, eine nicht umrechenbare Freiformkurve ungültig.
+    let sweep = if 360.0 - angle_deg <= FULL_TURN_EPS_DEG {
+        std::f64::consts::TAU
+    } else {
+        angle_deg.to_radians()
+    };
+    revolve_about_line(
+        profile,
+        axis.0,
+        axis.1,
+        frame,
+        0.0,
+        sweep,
+        &kernel.tolerance,
+    )
+    .map_err(|e| {
         let unsupported = !matches!(e, KernelError::InvalidCurve(_));
         Fail {
             kind: ErrorKind::Kernel(e.to_string()),
             unsupported,
         }
-    })?;
-    // Wie im Programm: Was der Drehkern ablehnt, ist eine Grenze des Programms.
-    kernel.revolve(&chain, &axis_frame).map_err(|e| Fail {
-        kind: ErrorKind::Kernel(e.to_string()),
-        unsupported: true,
     })
 }
 

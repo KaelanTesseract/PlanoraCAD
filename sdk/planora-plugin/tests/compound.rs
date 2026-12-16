@@ -715,16 +715,16 @@ mod mit_kern {
             "{kennung}"
         );
         assert_eq!(schritt, Some((1, "spitze".to_string())));
-        // Teildrehung kann der Kern noch nicht: `unsupported` mit Schritt.
+        // Profil auf beiden Seiten der Achse lehnt der Kern ab: `unsupported` mit Schritt.
         let mut c = Compound::new();
         c.shape(
             "welle",
             StepOp::New,
             Shape::revolve(
                 xy(0.0),
-                rechteck(0.0, 0.0, 2.0, 5.0),
+                rechteck(-1.0, 0.0, 2.0, 5.0),
                 (0.0, 0.0, 0.0, 1.0),
-                90.0,
+                360.0,
             ),
         );
         assert_eq!(

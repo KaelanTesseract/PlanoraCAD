@@ -191,43 +191,27 @@ fn drehen_wie_der_kern() {
 #[test]
 fn drehen_ausserhalb_der_kerngrenzen_ist_unsupported() {
     let k = kernel();
-    let unsupported = |r: NewRecipe| match build_recipe(&k, &r, 0, None) {
-        Err(RecipeError::Unsupported(m)) => assert!(!m.is_empty()),
-        other => panic!("erwartet Unsupported, bekam {:?}", other.map(|_| ())),
-    };
     let full = Profile {
         outer: rect(0.0, 3.0, 5.0),
         holes: vec![],
     };
-    // Loch
-    unsupported(revolve(
-        Profile {
-            outer: rect(0.0, 6.0, 5.0),
-            holes: vec![ProfileLoop::circle(DVec2::new(3.0, 2.5), 1.0)],
-        },
-        AXIS,
-        360.0,
-    ));
-    // Teildrehung
-    unsupported(revolve(full.clone(), AXIS, 180.0));
-    // Profil neben der Achse (kein Linienstück darauf)
-    unsupported(revolve(
-        Profile {
-            outer: rect(2.0, 5.0, 5.0),
-            holes: vec![],
-        },
-        AXIS,
-        360.0,
-    ));
     // Profil auf beiden Seiten der Achse
-    unsupported(revolve(
-        Profile {
-            outer: rect(-2.0, 3.0, 5.0),
-            holes: vec![],
-        },
-        AXIS,
-        360.0,
-    ));
+    match build_recipe(
+        &k,
+        &revolve(
+            Profile {
+                outer: rect(-2.0, 3.0, 5.0),
+                holes: vec![],
+            },
+            AXIS,
+            360.0,
+        ),
+        0,
+        None,
+    ) {
+        Err(RecipeError::Unsupported(m)) => assert!(!m.is_empty()),
+        other => panic!("erwartet Unsupported, bekam {:?}", other.map(|_| ())),
+    }
     // Ungültige Winkel
     for a in [0.0, 400.0, -10.0, f64::NAN] {
         invalid(build_recipe(&k, &revolve(full.clone(), AXIS, a), 0, None));
@@ -239,6 +223,94 @@ fn drehen_ausserhalb_der_kerngrenzen_ist_unsupported() {
         0,
         None,
     ));
+}
+
+/// Achse y von 0 bis 1 (Profil: x = Radius, y = Höhe).
+const Y_AXIS: (DVec2, DVec2) = (DVec2::ZERO, DVec2::new(0.0, 1.0));
+
+fn rel_err(a: f64, b: f64) -> f64 {
+    (a - b).abs() / b.abs()
+}
+
+/// Legt das Rezept als Körper ins Dokument und liefert Körper und Kennung.
+fn revolve_in_document(profile: Profile, angle_deg: f64) -> (Solid, FeatureId) {
+    let mut d = Document::new();
+    let id = insert(
+        &mut d,
+        "Dreh",
+        new_body(revolve(profile, Y_AXIS, angle_deg)),
+    );
+    assert_eq!(status(&d, id), FeatureStatus::Ok);
+    (d.body(first(id)).unwrap().clone(), id)
+}
+
+fn y_rect(r0: f64, r1: f64, h: f64) -> Profile {
+    Profile {
+        outer: rect(r0, r1, h),
+        holes: vec![],
+    }
+}
+
+#[test]
+fn teildrehung_90_grad_gelingt() {
+    let (s, _) = revolve_in_document(y_rect(0.0, 20.0, 50.0), 90.0);
+    kernel().validate(&s).unwrap();
+    assert!(rel_err(volume(&s), 5000.0 * std::f64::consts::PI) < 1e-3);
+}
+
+#[test]
+fn profil_mit_loch_dreht_jetzt() {
+    let mut p = y_rect(10.0, 30.0, 20.0);
+    p.holes = vec![ProfileLoop::rectangle(
+        DVec2::new(15.0, 5.0),
+        DVec2::new(25.0, 15.0),
+    )];
+    let (s, _) = revolve_in_document(p, 360.0);
+    kernel().validate(&s).unwrap();
+    assert!(rel_err(volume(&s), 12000.0 * std::f64::consts::PI) < 1e-3);
+}
+
+#[test]
+fn ring_ohne_achskante_dreht_jetzt() {
+    let (s, _) = revolve_in_document(y_rect(10.0, 20.0, 10.0), 360.0);
+    assert!(rel_err(volume(&s), 3000.0 * std::f64::consts::PI) < 1e-3);
+    assert_eq!(s.faces.iter().count(), 4);
+}
+
+#[test]
+fn winkel_null_ueber_360_und_nan_bleiben_ungueltig() {
+    for a in [0.0, 360.1, f64::NAN] {
+        invalid(build_recipe(
+            &kernel(),
+            &revolve(y_rect(0.0, 2.0, 5.0), Y_AXIS, a),
+            0,
+            None,
+        ));
+    }
+}
+
+#[test]
+fn voll_mit_achskante_bleibt_bitgleich_alter_weg() {
+    let profile = y_rect(0.0, 2.0, 5.0);
+    let s = built(&revolve(profile.clone(), Y_AXIS, 360.0), 0);
+    let k = kernel();
+    let (chain, frame) = planora_kernel::revolve_chain(
+        &profile,
+        Y_AXIS.0,
+        Y_AXIS.1,
+        &Frame::WORLD,
+        k.tolerance.linear,
+    )
+    .unwrap();
+    let old = k.revolve(&chain, &frame).unwrap();
+    let roles = |s: &Solid| -> Vec<String> {
+        s.faces
+            .iter()
+            .filter_map(|(_, f)| f.tag.as_ref().map(|t| t.role.clone()))
+            .collect()
+    };
+    assert_eq!(roles(&s), roles(&old));
+    assert_eq!(volume(&s), volume(&old));
 }
 
 fn rows_of(rot: [[f64; 3]; 3], t: [f64; 3]) -> [[f64; 4]; 3] {
