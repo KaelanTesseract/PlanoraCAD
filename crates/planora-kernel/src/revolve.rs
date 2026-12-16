@@ -36,10 +36,9 @@ fn invalid_curve(e: NurbsError) -> KernelError {
 /// Profilkurve `rz` in der (r, z)-Halbebene)? Aus der Geometrie bestimmt: an mehreren Stellen der
 /// Kurve wird die Flächennormale mit der Außenrichtung verglichen, die Radialrichtung kommt aus dem
 /// Flächenpunkt selbst (u ist nur an den Segmentgrenzen der Winkel). Die Normale ist an Polen null
-/// und trägt dort nichts bei.
-fn nurbs_same_sense(surface: &Surface, rz: &NurbsCurve, frame: &Frame) -> bool {
+/// und trägt dort nichts bei. Geprüft beim Drehwinkel `u` (innerhalb der Fläche).
+fn nurbs_same_sense(surface: &Surface, rz: &NurbsCurve, frame: &Frame, u: f64) -> bool {
     let (a, b) = rz.domain();
-    let u = std::f64::consts::PI;
     let sum: f64 = (1..=SENSE_SAMPLES)
         .map(|k| {
             let v = a + (b - a) * k as f64 / (SENSE_SAMPLES + 1) as f64;
@@ -95,7 +94,7 @@ pub fn revolve(chain: &ProfileLoop, frame: &Frame, tol: &Tolerance) -> Result<So
         .iter()
         .enumerate()
         .map(|(i, s)| match s {
-            Segment::Nurbs { curve } => prepare_rz(curve, i == 0, i + 1 == m, tol).map(Some),
+            Segment::Nurbs { curve } => prepare_rz(curve, i == 0, i + 1 == m, false, tol).map(Some),
             _ => Ok(None),
         })
         .collect::<Result<_, _>>()?;
@@ -358,7 +357,7 @@ pub(crate) fn segment_surface(
             }
         }
         Segment::Nurbs { .. } => match prepared {
-            Some(rz) => nurbs_curved(rz, frame)?,
+            Some(rz) => nurbs_curved(rz, frame, TAU, false)?,
             None => return Err(KernelError::DegenerateSegment),
         },
     };
@@ -494,16 +493,18 @@ fn from_bezier_pieces(pieces: &[BezierSegment]) -> Result<NurbsCurve, KernelErro
 /// zugehörige End-Kontrollpunkt exakt auf die Achse gelegt (Abweichung höchstens `tol.linear`),
 /// damit die Fläche dort einen Pol hat (wie die Kugel; die entartete Kante entfällt). Im Inneren
 /// muss die Kurve echt neben der Achse liegen ([`axis_pieces`]); eine in sich geschlossene Kurve
-/// ist entartet. Liegt ein innerer Kontrollpunkt auf oder nahe der Achse (die Kurve selbst aber
-/// nicht), entstünde ein innerer Pol der Fläche; dann wird die Kurve aus den geprüften
-/// Bézier-Stücken neu aufgebaut, deren Kontrollpunkte neben der Achse liegen.
-fn prepare_rz(
+/// ist entartet, außer sie ist die ganze Schleife (`whole_loop`, etwa eine Vollellipse). Liegt
+/// ein innerer Kontrollpunkt auf oder nahe der Achse (die Kurve selbst aber nicht), entstünde ein
+/// innerer Pol der Fläche; dann wird die Kurve aus den geprüften Bézier-Stücken neu aufgebaut,
+/// deren Kontrollpunkte neben der Achse liegen.
+pub(crate) fn prepare_rz(
     curve: &NurbsCurve,
     first: bool,
     last: bool,
+    whole_loop: bool,
     tol: &Tolerance,
 ) -> Result<NurbsCurve, KernelError> {
-    if curve.is_closed(tol.linear) {
+    if !whole_loop && curve.is_closed(tol.linear) {
         return Err(KernelError::DegenerateSegment);
     }
     let cp = curve.control_points();
@@ -539,18 +540,25 @@ fn prepare_rz(
 }
 
 /// Freiformsegment der Kette (schon mit [`prepare_rz`] vorbereitet) → exakte rationale Drehfläche
-/// (volle Drehung, `periodic_u`). Die Kurve liegt in der (r, z)-Halbebene (`x = r`, `y = z`) und
-/// wird in die xz-Ebene von `frame` gebracht.
-fn nurbs_curved(rz: &NurbsCurve, frame: &Frame) -> Result<Curved, KernelError> {
+/// über den Winkel `span` ab `frame.x` (u 0..`span`; volle Drehung `TAU` mit `periodic_u`;
+/// `closed`: die Kurve ist eine ganze geschlossene Schleife, dann `periodic_v`). Die Kurve liegt in
+/// der (r, z)-Halbebene (`x = r`, `y = z`) und wird in die xz-Ebene von `frame` gebracht.
+pub(crate) fn nurbs_curved(
+    rz: &NurbsCurve,
+    frame: &Frame,
+    span: f64,
+    closed: bool,
+) -> Result<Curved, KernelError> {
     let meridian = rz
         .transformed(|p| frame.origin + frame.x * p.x + frame.z * p.y)
         .map_err(invalid_curve)?;
     let surface = Surface::nurbs(
-        NurbsSurface::revolve(&meridian, frame.origin, frame.z, 0.0, TAU).map_err(invalid_curve)?,
-        true,
-        false,
+        NurbsSurface::revolve(&meridian, frame.origin, frame.z, 0.0, span)
+            .map_err(invalid_curve)?,
+        span == TAU,
+        closed,
     )?;
-    let same_sense = nurbs_same_sense(&surface, rz, frame);
+    let same_sense = nurbs_same_sense(&surface, rz, frame, 0.5 * span);
     let (a, b) = rz.domain();
     Ok(Curved {
         surface,

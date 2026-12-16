@@ -7,7 +7,9 @@
 //! in `revolve`), Parallelkreise bzw. Kreisbögen nur an Punkten neben der Achse. Bei voller
 //! Drehung ist jedes Band geschlossen und hat eine Naht als Meridiankante (wie `revolve` und der
 //! STEP-Import), bei Teilwinkel hat jede Seitenfläche zwei Meridiankanten (bei `start` und
-//! `start + sweep`), die sie mit den Stirnflächen „Anfang“ und „Ende“ teilt.
+//! `start + sweep`), die sie mit den Stirnflächen „Anfang“ und „Ende“ teilt. Ein Profil aus einem
+//! einzigen Kreis wird eine Torusfläche mit zwei Nähten wie `make_torus`; ein Loch wird bei
+//! voller Drehung ein eingeschlossener Hohlraum (eigene Schale).
 
 use crate::error::KernelError;
 use crate::geometry::{Curve, Surface, UvRect};
@@ -17,10 +19,11 @@ use crate::profile::{
     segment_end,
 };
 use crate::revolve::{
-    Curved, SegmentSurface, add_planar_face, outward_same_sense, segment_surface,
+    Curved, SegmentSurface, add_planar_face, nurbs_curved, outward_same_sense, prepare_rz, revolve,
+    segment_surface,
 };
-use crate::revolve_chain::{AxisMap, SIDE_CHECK_STEPS_PER_TURN};
-use crate::topology::{Edge, Face, FaceTag, HalfEdge, Loop, Solid, Vertex};
+use crate::revolve_chain::{AxisMap, SIDE_CHECK_STEPS_PER_TURN, revolve_chain};
+use crate::topology::{Edge, Face, FaceTag, HalfEdge, Loop, Solid, Vertex, connected_shells};
 use crate::validate::validate;
 use planora_i18n::tr;
 use planora_math::{DVec2, DVec3, Frame, TAU, Tolerance};
@@ -67,6 +70,40 @@ pub fn axis_profile(
     Ok((Profile { outer, holes }, map.frame(frame)))
 }
 
+/// Dreht `profile` (in der Ebene `frame`) um die Strecke `pa`–`pb` von `start` um `sweep`
+/// (Bogenmaß, Rechtsdrehung um die Achsrichtung `pa` → `pb`). Einstieg für Feature und Plug-ins.
+///
+/// Wo der alte Weg ging (volle Drehung, `start == 0`, kein Loch, genau eine Linie auf der Achse:
+/// [`crate::revolve_chain`] gelingt), entsteht der Körper wie bisher über [`crate::revolve`]
+/// (bitgleich, alte Dokumente bleiben gleich). Meldet `revolve_chain` `RevolveHole` oder
+/// `RevolveNoAxisEdge`, geht es über [`axis_profile`] und [`revolve_sweep`] weiter; jeder andere
+/// Fehler des alten Wegs wird unverändert zurückgegeben. Alle übrigen Fälle (Teilwinkel,
+/// Startwinkel) nehmen gleich den neuen Weg.
+pub fn revolve_about_line(
+    profile: &Profile,
+    pa: DVec2,
+    pb: DVec2,
+    frame: &Frame,
+    start: f64,
+    sweep: f64,
+    tol: &Tolerance,
+) -> Result<Solid, KernelError> {
+    if start == 0.0 && sweep <= TAU && is_full(sweep, tol) {
+        match revolve_chain(profile, pa, pb, frame, tol.linear) {
+            Ok((chain, axis_frame)) => return revolve(&chain, &axis_frame, tol),
+            Err(KernelError::RevolveHole | KernelError::RevolveNoAxisEdge) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    let (rz, axis_frame) = axis_profile(profile, pa, pb, frame, tol.linear)?;
+    revolve_sweep(&rz, &axis_frame, start, sweep, tol)
+}
+
+/// Gilt `sweep` als volle Drehung? (nahtlose Bänder, keine Stirnflächen)
+fn is_full(sweep: f64, tol: &Tolerance) -> bool {
+    sweep >= TAU - tol.angular
+}
+
 /// `frame` um seine z-Achse um `angle` gedreht (Rechtsdrehung).
 fn rotated(frame: &Frame, angle: f64) -> Frame {
     let (sin, cos) = angle.sin_cos();
@@ -96,10 +133,11 @@ fn cap_plane(frame: &Frame) -> Surface {
     }
 }
 
-/// Kanten einer Profilschleife in den beiden Stirnflächen (bei voller Drehung leer).
+/// Halbkanten einer Profilschleife in den beiden Stirnflächen, in Laufrichtung der orientierten
+/// Schleife (bei voller Drehung leer).
 struct CapEdges {
-    start: Vec<Id<Edge>>,
-    end: Vec<Id<Edge>>,
+    start: Vec<HalfEdge>,
+    end: Vec<HalfEdge>,
 }
 
 /// Dreht das Profil `profile` in der (r, z)-Halbebene (x = r ≥ 0, y = z) um die z-Achse von
@@ -114,9 +152,13 @@ struct CapEdges {
 /// Fehler: `RevolveAngle` für einen Winkel außerhalb (0, TAU] oder nicht endlich (auch für
 /// `sweep ≤ tol.angular` und nicht endliches `start`, weil daraus entartete Bögen entstünden),
 /// `ProfileCrossesAxis`, wenn das Profil links der Achse (r < 0) liegt, sonst die Fehler der
-/// Profilprüfung wie beim Extrudieren. Vorläufig (bis Löcher, Freiform und Hohlräume gebaut
-/// werden) benannt abgelehnt: Freiformsegmente, Löcher bei voller Drehung und jeder Körper, der
-/// `validate` nicht besteht (`UnsupportedSegment`).
+/// Profilprüfung wie beim Extrudieren und der Freiform-Vorbereitung wie in `revolve`. Als
+/// Sicherheitsnetz wird jeder Körper, der `validate` nicht besteht, benannt abgelehnt
+/// (`UnsupportedSegment`).
+///
+/// Löcher bekommen eigene Seitenflächen; bei Teilwinkel sind sie Löcher der Stirnflächen, bei
+/// voller Drehung eingeschlossene Hohlräume (je eine eigene Schale). Freiformsegmente werden zu
+/// exakten rationalen Drehflächen; ihre Enden auf der Achse rasten dort ein (Pol).
 // Die negierten Vergleiche lehnen absichtlich auch NaN ab.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn revolve_sweep(
@@ -138,15 +180,6 @@ pub fn revolve_sweep(
         check_loop_input(lp, tol)?;
         if !lp.is_closed(tol) {
             return Err(KernelError::ProfileNotClosed);
-        }
-        if lp
-            .segments
-            .iter()
-            .any(|s| matches!(s, Segment::Nurbs { .. }))
-        {
-            return Err(KernelError::UnsupportedSegment(tr!(
-                "kernel-revolve-sweep-freeform"
-            )));
         }
         if lp
             .sample(SIDE_CHECK_STEPS_PER_TURN)
@@ -174,14 +207,7 @@ pub fn revolve_sweep(
         }
     }
 
-    let full = sweep >= TAU - tol.angular;
-    // Ein Loch wird bei voller Drehung zum eingeschlossenen Hohlraum (zweite Schale); den baut
-    // diese Fassung noch nicht, darum benannt ablehnen statt einen ungültigen Körper zu liefern.
-    if full && !oriented.holes.is_empty() {
-        return Err(KernelError::UnsupportedSegment(tr!(
-            "kernel-revolve-sweep-full-hole"
-        )));
-    }
+    let full = is_full(sweep, tol);
     let f0 = rotated(frame, start);
     let f1 = rotated(frame, start + sweep);
     let mut solid = Solid::new();
@@ -200,14 +226,8 @@ pub fn revolve_sweep(
     }
 
     if !full {
-        let as_loop = |edges: &[Id<Edge>]| Loop {
-            half_edges: edges
-                .iter()
-                .map(|&edge| HalfEdge {
-                    edge,
-                    forward: true,
-                })
-                .collect(),
+        let as_loop = |edges: &[HalfEdge]| Loop {
+            half_edges: edges.to_vec(),
         };
         // Anfang: natürliche Normale −y bei `start` zeigt nach außen; die Schleifen laufen wie
         // das orientierte Profil (außen gegen den Uhrzeigersinn, Löcher im Uhrzeigersinn).
@@ -239,7 +259,8 @@ pub fn revolve_sweep(
         });
     }
 
-    solid.seal();
+    // Schalen aus dem Zusammenhang: bei voller Drehung ist jedes Loch ein eigener Hohlraum.
+    solid.shells = connected_shells(&solid);
     // Sicherheitsnetz: Ein Körper, der die Prüfung nicht besteht, verlässt den Kernel nicht.
     if validate(&solid).is_err() {
         return Err(KernelError::UnsupportedSegment(tr!(
@@ -274,6 +295,14 @@ impl Sweeper<'_> {
     ) -> Result<CapEdges, KernelError> {
         let (f0, f1, tol) = (self.f0, self.f1, self.tol);
         let m = lp.segments.len();
+        // Kreisprofil (ein einziger Vollkreis): Torusfläche mit zwei Nähten wie `make_torus`.
+        if let [Segment::Arc { center, sweep }] = lp.segments.as_slice()
+            && sweep.abs() >= TAU - tol.angular
+        {
+            let radius = (lp.start - *center).length();
+            return self.add_circle_loop(solid, *center, radius, *sweep > 0.0, first_number);
+        }
+        let span = if self.full { TAU } else { self.sweep };
         let raw = lp.chain_points();
         // Punkte auf der Achse genau auf r = 0 legen (dort Pol bzw. Kegelspitze).
         let on_axis: Vec<bool> = raw[..m].iter().map(|p| p.x <= tol.linear).collect();
@@ -297,7 +326,6 @@ impl Sweeper<'_> {
             })
             .collect();
         // Parallelkreise (voll) bzw. Kreisbögen von `start` bis `start + sweep` neben der Achse.
-        let span = if self.full { TAU } else { self.sweep };
         let parallels: Vec<Option<Id<Edge>>> = (0..m)
             .map(|i| {
                 (!on_axis[i]).then(|| {
@@ -359,39 +387,177 @@ impl Sweeper<'_> {
                         v0[i],
                         v0[j],
                     );
-                    cap.start.push(e);
-                    cap.end.push(e);
+                    cap.start.push(forward(e));
+                    cap.end.push(forward(e));
                 }
                 continue;
             }
 
-            match segment_surface(seg, p, q, f0, None, tol)? {
+            // Freiformsegment: Enden auf der Achse einrasten (Pol), im Inneren echt neben der
+            // Achse (wie `revolve`). Eine geschlossene Kurve als ganze Schleife (etwa eine
+            // Vollellipse) wird ein in v geschlossenes Band wie der Torus.
+            let whole_loop = m == 1;
+            let prepared = match seg {
+                Segment::Nurbs { curve } => {
+                    Some(prepare_rz(curve, on_axis[i], on_axis[j], whole_loop, tol)?)
+                }
+                _ => None,
+            };
+            let surface_at = |f: &Frame| match &prepared {
+                Some(rz) => Ok(SegmentSurface::Curved(Box::new(nurbs_curved(
+                    rz, f, span, whole_loop,
+                )?))),
+                None => segment_surface(seg, p, q, f, None, tol),
+            };
+            match surface_at(f0)? {
                 SegmentSurface::Planar if self.full => {
                     add_planar_face(solid, f0, &[parallels[i], parallels[j]], 0, p, q, tag);
                 }
                 SegmentSurface::Planar => {
                     let (s, e) = self.add_sector(solid, p, q, &ends, tag);
-                    cap.start.push(s);
-                    cap.end.push(e);
+                    cap.start.push(forward(s));
+                    cap.end.push(forward(e));
                 }
                 SegmentSurface::Curved(curved) => {
                     let end_meridian = if self.full {
                         None
                     } else {
-                        match segment_surface(seg, p, q, f1, None, tol)? {
+                        match surface_at(f1)? {
                             SegmentSurface::Curved(c) => Some((c.meridian, c.t0, c.t1)),
                             SegmentSurface::Planar => return Err(KernelError::DegenerateSegment),
                         }
                     };
                     let (s, e) = self.add_band(solid, *curved, end_meridian, &ends, tag);
                     if let (Some(s), Some(e)) = (s, e) {
-                        cap.start.push(s);
-                        cap.end.push(e);
+                        cap.start.push(forward(s));
+                        cap.end.push(forward(e));
                     }
                 }
             }
         }
         Ok(cap)
+    }
+
+    /// Kreisprofil (Mitte `center` neben der Achse, Radius `radius`, `ccw`: gegen den
+    /// Uhrzeigersinn, also Außenschleife; `first_number`: Segmente der Schleifen davor) → Torus
+    /// bzw. Torusstück. Wie `make_torus`, unabhängig
+    /// vom Anfangspunkt des Kreises: eine Ecke am äußeren Parallelkreis (v = 0), Meridiankreis bei
+    /// u = 0 und äußerer Parallelkreis als Nähte. Bei Teilwinkel ein zweiter Meridiankreis bei
+    /// `start + sweep`; die Meridiankreise sind die Ränder der beiden Kreisscheiben. Berührt der
+    /// Kreis die Achse bis auf `tol.linear`, rastet er ein (Horntorus, minor = major).
+    // Die negierten Vergleiche lehnen absichtlich auch NaN ab.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    fn add_circle_loop(
+        &self,
+        solid: &mut Solid,
+        center: DVec2,
+        radius: f64,
+        ccw: bool,
+        first_number: usize,
+    ) -> Result<CapEdges, KernelError> {
+        let (f0, f1, tol) = (self.f0, self.f1, self.tol);
+        let gap = center.x - radius;
+        if !(radius > tol.linear) {
+            return Err(KernelError::DegenerateSegment);
+        }
+        if !(gap >= -tol.linear) {
+            return Err(KernelError::ProfileCrossesAxis);
+        }
+        let minor = if gap <= tol.linear { center.x } else { radius };
+        let span = if self.full { TAU } else { self.sweep };
+        let outer = DVec2::new(center.x + minor, center.y);
+        let v0 = solid.add_vertex(to3(f0, outer));
+        let v1 = if self.full {
+            v0
+        } else {
+            solid.add_vertex(to3(f1, outer))
+        };
+        // Meridiankreis in der Lage `f`: Punkt(t) = Torus(u = 0 in `f`, v = t).
+        let mut meridian = |f: &Frame, v: Id<Vertex>| {
+            solid.add_edge(
+                Curve::Circle {
+                    frame: Frame {
+                        origin: to3(f, center),
+                        x: f.x,
+                        y: f.z,
+                        z: f.x.cross(f.z),
+                    },
+                    radius: minor,
+                },
+                0.0,
+                TAU,
+                v,
+                v,
+            )
+        };
+        let start_edge = meridian(f0, v0);
+        let end_edge = if self.full {
+            start_edge
+        } else {
+            meridian(f1, v1)
+        };
+        let shifted = Frame {
+            origin: f0.origin + f0.z * center.y,
+            ..*f0
+        };
+        // Äußerer Parallelkreis bzw. -bogen bei v = 0: Punkt(t) = Torus(u = t, v = 0).
+        let parallel = solid.add_edge(
+            Curve::Circle {
+                frame: shifted,
+                radius: center.x + minor,
+            },
+            0.0,
+            span,
+            v0,
+            v1,
+        );
+        // Kanonische Schleife wie `make_torus`: unten vorwärts, Ende nach +v, oben rückwärts,
+        // Anfang nach −v. Die natürliche Normale zeigt aus dem Rohr heraus: für die
+        // Außenschleife nach außen, für ein Loch umgekehrt.
+        let he = |edge: Id<Edge>, forward: bool| HalfEdge { edge, forward };
+        let mut outer_loop = Loop {
+            half_edges: vec![
+                he(parallel, true),
+                he(end_edge, true),
+                he(parallel, false),
+                he(start_edge, false),
+            ],
+        };
+        if !ccw {
+            outer_loop = outer_loop.reversed();
+        }
+        solid.add_face(Face {
+            surface: Surface::Torus {
+                frame: shifted,
+                major: center.x,
+                minor,
+            },
+            same_sense: ccw,
+            outer: outer_loop,
+            inner: vec![],
+            patch: Some(UvRect {
+                u0: 0.0,
+                u1: span,
+                v0: 0.0,
+                v1: TAU,
+            }),
+            tag: Some(FaceTag {
+                origin: 0,
+                role: format!("Fläche {}", first_number + 1),
+            }),
+        });
+        // Die Meridiankreise laufen in der Stirnebene (Achsen x, z) gegen den Uhrzeigersinn.
+        Ok(if self.full {
+            CapEdges {
+                start: vec![],
+                end: vec![],
+            }
+        } else {
+            CapEdges {
+                start: vec![he(start_edge, ccw)],
+                end: vec![he(end_edge, ccw)],
+            }
+        })
     }
 
     /// Gekrümmte Seitenfläche eines Segments. Voll: geschlossenes Band mit einer Naht; sonst mit
@@ -547,6 +713,14 @@ impl Sweeper<'_> {
             tag,
         });
         (start_edge, end_edge)
+    }
+}
+
+/// Halbkante in Kantenrichtung.
+fn forward(edge: Id<Edge>) -> HalfEdge {
+    HalfEdge {
+        edge,
+        forward: true,
     }
 }
 

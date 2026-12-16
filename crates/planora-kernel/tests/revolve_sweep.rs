@@ -309,17 +309,300 @@ fn holed() -> Profile {
 }
 
 #[test]
-fn hole_profile_full_turn_is_named_rejection_not_invalid_body() {
-    // Der Hohlraum (zweite Schale) fehlt noch: benannt ablehnen statt Ok(ungültig).
+fn hole_profile_180_has_ten_faces() {
+    // r 10..30, z 0..20, Loch r 15..25, z 5..15; Fusion 18,8496 cm³
+    let s = k().revolve_sweep(&holed(), &Frame::WORLD, 0.0, PI).unwrap();
+    assert!(validate(&s).is_ok());
+    assert_eq!(faces(&s), 10);
+    assert_vol(&s, 6000.0 * PI); // 18849.56 mm³
+}
+
+#[test]
+fn hole_profile_full_has_eight_faces() {
+    // Volle Drehung: das Loch wird zum eingeschlossenen Hohlraum (zweite Schale).
     for sw in [TAU, TAU - 1e-12] {
-        let r = k().revolve_sweep(&holed(), &Frame::WORLD, 0.0, sw);
-        match r {
-            Err(e @ KernelError::UnsupportedSegment(_)) => assert!(!e.to_string().is_empty()),
-            other => panic!("Winkel {sw}: erwartet benannte Ablehnung, bekam {other:?}"),
+        let s = sweep(&holed(), 0.0, sw);
+        assert_eq!(faces(&s), 8);
+        assert_eq!(s.shells.len(), 2);
+        assert!(is_watertight(&mesh(&s), 1e-6));
+        assert_vol(&s, 12000.0 * PI); // 37699.11 mm³
+    }
+}
+
+#[test]
+fn hole_touching_the_outer_edge_is_rejected_without_panic() {
+    // Loch r 10..20, z 5..15 im Profil r 10..30, z 0..20: der Lochrand fällt auf den Außenrand.
+    let p = Profile {
+        outer: ProfileLoop::rectangle(DVec2::new(10.0, 0.0), DVec2::new(30.0, 20.0)),
+        holes: vec![ProfileLoop::rectangle(
+            DVec2::new(10.0, 5.0),
+            DVec2::new(20.0, 15.0),
+        )],
+    };
+    for sw in [PI / 2.0, TAU] {
+        match k().revolve_sweep(&p, &Frame::WORLD, 0.0, sw) {
+            Err(e) => assert!(!e.to_string().is_empty()),
+            Ok(s) => panic!("Winkel {sw}: erwartet Fehler, bekam {} Flächen", faces(&s)),
         }
     }
-    // Mit Teilwinkel öffnet sich das Loch zu den Stirnflächen: gültiger Körper.
-    let s = sweep(&holed(), 0.0, PI);
-    assert_eq!(faces(&s), 10);
-    assert_vol(&s, 6000.0 * PI);
+}
+
+fn circle(center: DVec2, r: f64) -> Profile {
+    Profile {
+        outer: ProfileLoop::circle(center, r),
+        holes: vec![],
+    }
+}
+
+#[test]
+fn circle_profile_full_is_a_torus_with_one_face() {
+    // Kreis Mitte (30, 0), Radius 10; Volumen 2π²·R·r²
+    let s = sweep(&circle(DVec2::new(30.0, 0.0), 10.0), 0.0, TAU);
+    assert_eq!(faces(&s), 1);
+    assert_eq!(count_kind(&s, SurfaceKind::Torus), 1);
+    assert!(is_watertight(&mesh(&s), 1e-6));
+    assert_vol(&s, 6000.0 * PI * PI); // 59217.63 mm³, gleich make_torus(30, 10)
+    let reference =
+        mass_properties(&mesh(&planora_kernel::primitives::make_torus(30.0, 10.0))).volume;
+    let got = mass_properties(&mesh(&s)).volume;
+    assert!(
+        ((got - reference) / reference).abs() < 1e-3,
+        "{got} != {reference}"
+    );
+    // Zwei Nähte wie `make_torus`: eine Ecke, zwei geschlossene Kanten.
+    assert_eq!(s.vertices.iter().count(), 1);
+    assert_eq!(s.edges.iter().count(), 2);
+}
+
+#[test]
+fn circle_profile_off_center_height_and_hole_direction() {
+    // Beliebiger Mittelpunkt (auch z ≠ 0) und Kreis im Uhrzeigersinn: dasselbe Volumen.
+    let mut p = circle(DVec2::new(30.0, 7.0), 10.0);
+    p.outer = p.outer.try_reversed().unwrap();
+    let s = sweep(&p, 0.0, TAU);
+    assert_eq!(faces(&s), 1);
+    assert_vol(&s, 6000.0 * PI * PI);
+}
+
+#[test]
+fn circle_profile_90_degrees_is_torus_patch_with_two_discs() {
+    let s = sweep(&circle(DVec2::new(30.0, 0.0), 10.0), 0.0, PI / 2.0);
+    assert_eq!(faces(&s), 3);
+    assert_eq!(count_kind(&s, SurfaceKind::Torus), 1);
+    assert_eq!(count_kind(&s, SurfaceKind::Plane), 2);
+    assert!(is_watertight(&mesh(&s), 1e-6));
+    assert_vol(&s, 1500.0 * PI * PI); // 14804.41 mm³
+}
+
+#[test]
+fn ring_with_circular_hole_full_and_partial() {
+    // Rechteck r 10..50, z −20..20 mit kreisrundem Loch Mitte (30, 0), r 10.
+    let p = Profile {
+        outer: ProfileLoop::rectangle(DVec2::new(10.0, -20.0), DVec2::new(50.0, 20.0)),
+        holes: vec![ProfileLoop::circle(DVec2::new(30.0, 0.0), 10.0)],
+    };
+    // 2π · 30 · (40·40 − π·100) = 60π · (1600 − 100π)
+    let full = 60.0 * PI * (1600.0 - 100.0 * PI);
+    let s = sweep(&p, 0.0, TAU);
+    assert_eq!(faces(&s), 5);
+    assert_eq!(s.shells.len(), 2);
+    assert!(is_watertight(&mesh(&s), 1e-6));
+    assert_vol(&s, full);
+    let s = sweep(&p, 0.0, PI / 2.0);
+    assert_eq!(faces(&s), 7);
+    assert!(is_watertight(&mesh(&s), 1e-6));
+    assert_vol(&s, full / 4.0);
+}
+
+#[test]
+fn circle_tangent_to_the_axis_is_a_valid_horn_torus() {
+    // Mitte (10, 0), r 10: berührt die Achse in einem Punkt (Horntorus).
+    let s = sweep(&circle(DVec2::new(10.0, 0.0), 10.0), 0.0, TAU);
+    let got = mass_properties(&mesh(&s)).volume;
+    let want = 2000.0 * PI * PI; // 19739.21 mm³
+    assert!(
+        ((got - want) / want).abs() < 1e-3,
+        "Volumen {got}, erwartet {want}"
+    );
+}
+
+#[test]
+fn circle_profile_start_point_does_not_matter() {
+    // Derselbe Kreis, beginnend innen, oben oder (Horntorus) im Berührpunkt der Achse: immer
+    // eine Torusfläche mit Naht am äußeren Parallelkreis, eine Ecke, Volumen 2π²·R·r².
+    for (center, start) in [
+        (DVec2::new(30.0, 0.0), DVec2::new(20.0, 0.0)),
+        (DVec2::new(30.0, 0.0), DVec2::new(30.0, 10.0)),
+        (DVec2::new(10.0, 0.0), DVec2::new(0.0, 0.0)),
+        (DVec2::new(10.0, 0.0), DVec2::new(10.0, -10.0)),
+    ] {
+        let p = Profile {
+            outer: ProfileLoop {
+                start,
+                segments: vec![Segment::Arc { center, sweep: TAU }],
+            },
+            holes: vec![],
+        };
+        let want = 2.0 * PI * PI * center.x * 100.0;
+        for sw in [TAU, PI / 2.0] {
+            let s = sweep(&p, 0.0, sw);
+            assert_eq!(
+                faces(&s),
+                if sw == TAU { 1 } else { 3 },
+                "{center:?} {start:?}"
+            );
+            assert!(is_watertight(&mesh(&s), 1e-6), "{center:?} {start:?} {sw}");
+            let got = mass_properties(&mesh(&s)).volume;
+            let w = want * sw / TAU;
+            assert!(
+                ((got - w) / w).abs() < 1e-3,
+                "{center:?} {start:?} {sw}: {got} != {w}"
+            );
+            if sw == TAU {
+                let v: Vec<DVec3> = s.vertices.iter().map(|(_, v)| v.point).collect();
+                assert_eq!(v.len(), 1);
+                assert!(v[0].distance(DVec3::new(center.x + 10.0, 0.0, center.y)) < 1e-9);
+            }
+        }
+    }
+}
+
+#[test]
+fn half_disc_on_the_axis_full_is_a_sphere_90_has_three_faces() {
+    // Halbe Kreisscheibe r 10 an der Achse: Bogen von (0, −10) über (10, 0) nach (0, 10).
+    let p = Profile {
+        outer: ProfileLoop {
+            start: DVec2::new(0.0, -10.0),
+            segments: vec![
+                Segment::Arc {
+                    center: DVec2::ZERO,
+                    sweep: PI,
+                },
+                Segment::Line {
+                    to: DVec2::new(0.0, -10.0),
+                },
+            ],
+        },
+        holes: vec![],
+    };
+    let s_full = sweep(&p, 0.0, TAU);
+    assert_eq!(faces(&s_full), 1);
+    assert_vol(&s_full, 4000.0 * PI / 3.0); // 4188.79 mm³
+    let s_90 = sweep(&p, 0.0, PI / 2.0);
+    assert_eq!(faces(&s_90), 3);
+    assert!(is_watertight(&mesh(&s_90), 1e-6));
+    assert_vol(&s_90, 1000.0 * PI / 3.0);
+}
+
+#[test]
+fn ring_with_arc_corner_has_a_torus_patch() {
+    let s = sweep(&ring_with_arc_corner(), 0.0, TAU);
+    assert_eq!(count_kind(&s, SurfaceKind::Torus), 1);
+    let v = mass_properties(&mesh(&s)).volume;
+    // 3000π minus 2π·r̄·1,9314 mit r̄ ∈ [17, 20]
+    assert!(v > 9182.1 && v < 9218.5, "Volumen {v}");
+}
+
+fn about(p: &Profile, start: f64, sw: f64) -> Result<Solid, KernelError> {
+    revolve_about_line(
+        p,
+        DVec2::new(0.0, 0.0),
+        DVec2::new(0.0, 10.0),
+        &Frame::WORLD,
+        start,
+        sw,
+        &Tolerance::default(),
+    )
+}
+
+fn roles(s: &Solid) -> Vec<String> {
+    s.faces
+        .iter()
+        .map(|(_, f)| f.tag.as_ref().map(|t| t.role.clone()).unwrap_or_default())
+        .collect()
+}
+
+#[test]
+fn about_line_old_path_is_used_where_it_used_to_work() {
+    let p = touching();
+    let new = about(&p, 0.0, TAU).unwrap();
+    let (chain, frame) = revolve_chain(
+        &p,
+        DVec2::new(0.0, 0.0),
+        DVec2::new(0.0, 10.0),
+        &Frame::WORLD,
+        1e-6,
+    )
+    .unwrap();
+    let old = k().revolve(&chain, &frame).unwrap();
+    assert_eq!(roles(&new), roles(&old));
+    // Bitgleich: dieselben Ecken, Kanten und Flächen in derselben Reihenfolge.
+    assert_eq!(format!("{new:?}"), format!("{old:?}"));
+    assert_vol(&new, 4000.0 * PI); // 12566.37
+}
+
+#[test]
+fn sweep_exactly_at_the_full_threshold_is_full() {
+    // Grenze `sweep ≥ TAU − tol.angular` gilt noch als volle Drehung (neuer und alter Weg).
+    let sw = TAU - Tolerance::default().angular;
+    let s = sweep(&holed(), 0.0, sw);
+    assert_eq!(faces(&s), 8);
+    assert_eq!(s.shells.len(), 2);
+    let old = about(&touching(), 0.0, TAU).unwrap();
+    let at = about(&touching(), 0.0, sw).unwrap();
+    assert_eq!(format!("{at:?}"), format!("{old:?}"));
+}
+
+#[test]
+fn about_line_partial_with_axis_edge_uses_the_new_path() {
+    let s = about(&touching(), 0.0, PI / 2.0).unwrap();
+    assert!(validate(&s).is_ok());
+    assert_eq!(faces(&s), 5);
+    assert_vol(&s, 1000.0 * PI);
+}
+
+#[test]
+fn about_line_ring_without_axis_edge_works_where_old_chain_failed() {
+    assert!(matches!(
+        revolve_chain(
+            &ring(),
+            DVec2::new(0.0, 0.0),
+            DVec2::new(0.0, 10.0),
+            &Frame::WORLD,
+            1e-6
+        ),
+        Err(KernelError::RevolveNoAxisEdge)
+    ));
+    let s = about(&ring(), 0.0, TAU).unwrap();
+    assert!(validate(&s).is_ok());
+    assert_eq!(faces(&s), 4);
+    assert_vol(&s, 3000.0 * PI);
+    // Loch: der alte Weg meldet `RevolveHole`, der neue baut den Körper.
+    let s = about(&holed(), 0.0, TAU).unwrap();
+    assert_eq!(faces(&s), 8);
+    assert_vol(&s, 12000.0 * PI);
+}
+
+#[test]
+fn about_line_forwards_both_sides_error_of_the_old_path() {
+    let p = Profile {
+        outer: ProfileLoop::polygon(&[
+            DVec2::new(0.0, 0.0),
+            DVec2::new(10.0, 0.0),
+            DVec2::new(10.0, 20.0),
+            DVec2::new(0.0, 20.0),
+            DVec2::new(0.0, 12.0),
+            DVec2::new(-5.0, 10.0),
+            DVec2::new(0.0, 8.0),
+        ])
+        .unwrap(),
+        holes: vec![],
+    };
+    for (start, sw) in [(0.0, TAU), (0.0, PI)] {
+        let r = about(&p, start, sw);
+        assert!(
+            matches!(r, Err(KernelError::RevolveBothSides)),
+            "{start}/{sw}: {r:?}"
+        );
+    }
 }

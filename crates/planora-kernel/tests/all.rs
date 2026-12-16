@@ -104,6 +104,8 @@ mod properties;
 mod revolve;
 #[path = "revolve_sweep.rs"]
 mod revolve_sweep;
+#[path = "revolve_sweep_freeform.rs"]
+mod revolve_sweep_freeform;
 #[path = "roles.rs"]
 mod roles;
 #[path = "roots.rs"]

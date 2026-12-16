@@ -43,7 +43,7 @@ pub use nurbs_surface::NurbsSurfaceData;
 pub use profile::{MAX_SAMPLES_PER_ARC, Profile, ProfileLoop, SampledLoop, Segment, segment_end};
 pub use revolve::revolve;
 pub use revolve_chain::revolve_chain;
-pub use revolve_sweep::{axis_profile, revolve_sweep};
+pub use revolve_sweep::{axis_profile, revolve_about_line, revolve_sweep};
 pub use topology::{Edge, Face, FaceTag, HalfEdge, Loop, Shell, Solid, Vertex};
 pub use validate::{
     NURBS_EDGE_TOL, ValidationError, ValidationReport, edge_surface_tol, point_surface_tol,
