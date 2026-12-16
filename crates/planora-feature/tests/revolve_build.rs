@@ -691,9 +691,11 @@ fn curves_as_revolve_profile_are_refused_by_name() {
     assert_error(&d, r, &tr!("revolve-profile-curves-unsupported"));
 }
 
-#[test]
-fn touching_profiles_merge_into_one_body() {
-    // Zwei Profile r 10..15 und r 15..20, z 0..10 (gemeinsame Kante).
+/// Skizze mit zwei Rechtecken (Achse y); liefert Dokument, Skizze, Achse und alle Profil-Verweise.
+fn two_rects(
+    a: (f64, f64, f64, f64),
+    b: (f64, f64, f64, f64),
+) -> (Document, FeatureId, CurveId, ProfileSel) {
     let mut d = Document::new();
     let mut sk = Sketch::new(Frame::WORLD, "S", Tolerance::default());
     let (p, q) = (
@@ -702,21 +704,86 @@ fn touching_profiles_merge_into_one_body() {
     );
     let axis = sk.add_line(p, q).unwrap();
     sk.set_construction(axis, true).unwrap();
-    sk.add_rectangle(DVec2::new(10.0, 0.0), DVec2::new(15.0, 10.0))
-        .unwrap();
-    sk.add_rectangle(DVec2::new(15.0, 0.0), DVec2::new(20.0, 10.0))
-        .unwrap();
+    for r in [a, b] {
+        sk.add_rectangle(DVec2::new(r.0, r.2), DVec2::new(r.1, r.3))
+            .unwrap();
+    }
     let refs = sk.profiles().refs;
-    assert_eq!(refs.len(), 2);
+    assert_eq!(refs.len(), 2, "zwei getrennte Profile in der Skizze");
     let s = add_sketch(&mut d, sk);
+    (d, s, axis, ProfileSel::Refs(refs))
+}
+
+fn bodies_of(d: &Document, e: FeatureId) -> Vec<&Solid> {
+    assert_eq!(d.feature(e).unwrap().status, FeatureStatus::Ok);
+    d.visible_bodies()
+        .into_iter()
+        .filter(|v| v.body.feature == e)
+        .map(|v| v.solid)
+        .collect()
+}
+
+#[test]
+fn profiles_touching_at_a_corner_merge_into_one_body() {
+    // r 10..15 / z 0..5 und r 15..20 / z 5..10 berühren sich nur an der Ecke (r 15, z 5): wie bei
+    // der Extrusion ein Körper (Fusion). Volumen: π·(15²−10²)·5 + π·(20²−15²)·5 = 625π + 875π.
+    let (mut d, s, axis, sel) = two_rects((10.0, 15.0, 0.0, 5.0), (15.0, 20.0, 5.0, 10.0));
     let r = d
-        .add_feature(
-            "Drehen 1",
-            revolve_kind(s, axis, ProfileSel::Refs(refs), None),
-        )
+        .add_feature("Drehen 1", revolve_kind(s, axis, sel, None))
         .unwrap();
-    let b = body_of(&d, r);
-    assert_vol(b, 3000.0 * PI);
+    let bodies = bodies_of(&d, r);
+    assert_eq!(bodies.len(), 1);
+    assert_vol(bodies[0], 1500.0 * PI);
+}
+
+#[test]
+fn separate_profiles_stay_separate_bodies() {
+    let (mut d, s, axis, sel) = two_rects((10.0, 15.0, 0.0, 10.0), (20.0, 25.0, 0.0, 10.0));
+    let r = d
+        .add_feature("Drehen 1", revolve_kind(s, axis, sel, None))
+        .unwrap();
+    let bodies = bodies_of(&d, r);
+    assert_eq!(bodies.len(), 2);
+    assert_vol(bodies[0], 1250.0 * PI);
+    assert_vol(bodies[1], 2250.0 * PI);
+}
+
+#[test]
+fn second_side_with_full_extent_is_a_named_error() {
+    let (mut d, s, axis) = base();
+    let o = RevolveOptions {
+        direction: RevolveDirection::TwoSides(RevolveSide2 {
+            extent: RevolveExtent::Full,
+            angle: 0.0,
+        }),
+        ..angle(90.0)
+    };
+    let r = revolve(&mut d, s, axis, Some(o));
+    assert_error(&d, r, &tr!("revolve-angle-invalid"));
+}
+
+#[test]
+fn zero_length_axis_in_the_options_is_the_kernel_message() {
+    let mut d = Document::new();
+    let mut sk = Sketch::new(Frame::WORLD, "S", Tolerance::default());
+    let p = sk.add_point(0.0, 0.0).unwrap();
+    let q = sk.add_point(0.0, 5.0).unwrap();
+    let line = sk.add_line(p, q).unwrap();
+    sk.set_construction(line, true).unwrap();
+    sk.set_point_xy(q, 0.0, 0.0).unwrap();
+    sk.add_rectangle(DVec2::new(10.0, 0.0), DVec2::new(20.0, 10.0))
+        .unwrap();
+    let s = add_sketch(&mut d, sk);
+    let o = option_axis(
+        AxisRef::SketchLine {
+            sketch: s,
+            curve: line,
+        },
+        true,
+        90.0,
+    );
+    let r = revolve(&mut d, s, line, Some(o));
+    assert_error(&d, r, &tr!("kernel-revolve-axis-zero"));
 }
 
 #[test]

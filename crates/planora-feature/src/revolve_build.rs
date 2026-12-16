@@ -8,7 +8,7 @@ use crate::error::FeatureError;
 use crate::extrude_build::{face_profiles, merge_profile_tools};
 use crate::extrude_options::ExtentTarget;
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind, ProfileSel};
-use crate::planes::{PlaneBase, resolve_axis};
+use crate::planes::{AxisRef, PlaneBase, resolve_axis};
 use crate::refs::{resolve_edge, resolve_face};
 use crate::revolve_options::{RevolveAxisRef, RevolveDirection, RevolveExtent, RevolveOptions};
 use planora_i18n::tr;
@@ -82,6 +82,14 @@ fn option_axis(
     let lost = || invalid(tr!("revolve-axis-lost", name = feature_name(doc, id)));
     match axis {
         RevolveAxisRef::Axis(a) => {
+            // Eine Skizzenlinie der Länge 0 meldet wie die Linie der Skizze selbst der Kernel.
+            if let AxisRef::SketchLine { sketch, curve } = a
+                && let Some(sk) = doc.sketch_of(*sketch)
+                && let Ok((pa, pb)) = sketch_axis(sk, *curve)
+                && pa.distance(pb) <= tol.linear
+            {
+                return Err(kernel_err(planora_kernel::KernelError::RevolveAxisZero));
+            }
             let (p, d, _) = resolve_axis(doc, a, solids, tol).map_err(|_| lost())?;
             Ok((p, d))
         }
@@ -224,7 +232,8 @@ fn angle_span(
     let end = |extent: &RevolveExtent, angle: f64, side: f64| -> Result<f64, FeatureError> {
         let sigma = side * ROTATION_SIGN;
         match extent {
-            RevolveExtent::Full => Ok(0.0),
+            // Seite 2 kennt nur Winkel und „Auf Objekt“; „Vollständig“ würde still 0° ergeben.
+            RevolveExtent::Full => Err(invalid(tr!("revolve-angle-invalid"))),
             RevolveExtent::Angle => {
                 if angle.is_finite() {
                     Ok(sigma * angle)
