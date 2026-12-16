@@ -296,3 +296,30 @@ fn face_roles_name_sides_and_caps() {
         ]
     );
 }
+
+/// r 10..30, z 0..20 mit Loch r 15..25, z 5..15.
+fn holed() -> Profile {
+    Profile {
+        outer: ProfileLoop::rectangle(DVec2::new(10.0, 0.0), DVec2::new(30.0, 20.0)),
+        holes: vec![ProfileLoop::rectangle(
+            DVec2::new(15.0, 5.0),
+            DVec2::new(25.0, 15.0),
+        )],
+    }
+}
+
+#[test]
+fn hole_profile_full_turn_is_named_rejection_not_invalid_body() {
+    // Der Hohlraum (zweite Schale) fehlt noch: benannt ablehnen statt Ok(ungültig).
+    for sw in [TAU, TAU - 1e-12] {
+        let r = k().revolve_sweep(&holed(), &Frame::WORLD, 0.0, sw);
+        match r {
+            Err(e @ KernelError::UnsupportedSegment(_)) => assert!(!e.to_string().is_empty()),
+            other => panic!("Winkel {sw}: erwartet benannte Ablehnung, bekam {other:?}"),
+        }
+    }
+    // Mit Teilwinkel öffnet sich das Loch zu den Stirnflächen: gültiger Körper.
+    let s = sweep(&holed(), 0.0, PI);
+    assert_eq!(faces(&s), 10);
+    assert_vol(&s, 6000.0 * PI);
+}

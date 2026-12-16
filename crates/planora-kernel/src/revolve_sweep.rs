@@ -21,6 +21,7 @@ use crate::revolve::{
 };
 use crate::revolve_chain::{AxisMap, SIDE_CHECK_STEPS_PER_TURN};
 use crate::topology::{Edge, Face, FaceTag, HalfEdge, Loop, Solid, Vertex};
+use crate::validate::validate;
 use planora_i18n::tr;
 use planora_math::{DVec2, DVec3, Frame, TAU, Tolerance};
 
@@ -110,9 +111,12 @@ struct CapEdges {
 /// Außenschleife, dann die Löcher, jeweils in der Eingabereihenfolge; Segmente auf der Achse
 /// zählen mit, ergeben aber keine Fläche).
 ///
-/// Fehler: `RevolveAngle` für einen Winkel außerhalb (0, TAU] oder nicht endlich,
+/// Fehler: `RevolveAngle` für einen Winkel außerhalb (0, TAU] oder nicht endlich (auch für
+/// `sweep ≤ tol.angular` und nicht endliches `start`, weil daraus entartete Bögen entstünden),
 /// `ProfileCrossesAxis`, wenn das Profil links der Achse (r < 0) liegt, sonst die Fehler der
-/// Profilprüfung wie beim Extrudieren.
+/// Profilprüfung wie beim Extrudieren. Vorläufig (bis Löcher, Freiform und Hohlräume gebaut
+/// werden) benannt abgelehnt: Freiformsegmente, Löcher bei voller Drehung und jeder Körper, der
+/// `validate` nicht besteht (`UnsupportedSegment`).
 // Die negierten Vergleiche lehnen absichtlich auch NaN ab.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn revolve_sweep(
@@ -171,6 +175,13 @@ pub fn revolve_sweep(
     }
 
     let full = sweep >= TAU - tol.angular;
+    // Ein Loch wird bei voller Drehung zum eingeschlossenen Hohlraum (zweite Schale); den baut
+    // diese Fassung noch nicht, darum benannt ablehnen statt einen ungültigen Körper zu liefern.
+    if full && !oriented.holes.is_empty() {
+        return Err(KernelError::UnsupportedSegment(tr!(
+            "kernel-revolve-sweep-full-hole"
+        )));
+    }
     let f0 = rotated(frame, start);
     let f1 = rotated(frame, start + sweep);
     let mut solid = Solid::new();
@@ -229,6 +240,12 @@ pub fn revolve_sweep(
     }
 
     solid.seal();
+    // Sicherheitsnetz: Ein Körper, der die Prüfung nicht besteht, verlässt den Kernel nicht.
+    if validate(&solid).is_err() {
+        return Err(KernelError::UnsupportedSegment(tr!(
+            "kernel-revolve-sweep-invalid"
+        )));
+    }
     Ok(solid)
 }
 
