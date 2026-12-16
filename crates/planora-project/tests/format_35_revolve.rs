@@ -505,3 +505,77 @@ fn invalid_numbers_in_the_revolve_options_are_refused() {
         );
     }
 }
+
+/// Quader weit weg, dann Drehung 270° als neuer Körper und −90° mit Verbinden (füllt die Lücke);
+/// `merge`: Merker „gleiche Flächen zusammenführen“.
+fn ring_and_gap(merge: bool) -> Base {
+    let mut b = base();
+    let with = |op: BodyOp, angle: f64| RevolveOptions {
+        op,
+        extent: RevolveExtent::Angle,
+        angle,
+        participants: Participants::Auto,
+        merge_faces: merge && op == BodyOp::Join,
+        ..Default::default()
+    };
+    b.revolve("Rotation 1", Some(with(BodyOp::NewBody, 270.0)));
+    b.revolve("Rotation 2", Some(with(BodyOp::Join, -90.0)));
+    b
+}
+
+/// Flächenzahl des Körpers der Drehungen nach dem Laden aus `text`.
+fn faces_after_load(text: &str) -> usize {
+    let snap = decode_version(text, "x.json").unwrap();
+    let d = Document::from_snapshot(snap, 0.05).unwrap();
+    let bodies: Vec<_> = d
+        .visible_bodies()
+        .into_iter()
+        .map(|v| v.body)
+        .filter(|r| r.feature != FeatureId(1))
+        .collect();
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    d.body(bodies[0]).unwrap().faces.len()
+}
+
+#[test]
+fn merge_marker_is_written_only_for_a_new_join_and_round_trips() {
+    // Fix-Runde 1 (I1): Neue Verbinden-Schritte tragen den Merker in der Datei.
+    let b = ring_and_gap(true);
+    let text = encode_version(&b.doc.snapshot()).unwrap();
+    assert_eq!(format_of(&text), 35);
+    let v = value(&text);
+    let a = arts(&v);
+    assert!(a[0]["optionen"].get("flaechen_zusammenfuehren").is_none());
+    assert_eq!(a[1]["optionen"]["flaechen_zusammenfuehren"], true);
+    let back = decode_version(&text, "x.json").unwrap();
+    assert_eq!(encode_version(&back).unwrap(), text);
+    // Die Rotationen kommen mit gleichen Optionen zurück (samt Merker).
+    let kinds = |fs: &[SnapshotFeature]| -> Vec<FeatureKind> {
+        fs.iter()
+            .filter(|f| matches!(f.kind, FeatureKind::Revolve { .. }))
+            .map(|f| f.kind.clone())
+            .collect()
+    };
+    assert_eq!(kinds(&back.features), kinds(&b.doc.snapshot().features));
+}
+
+#[test]
+fn an_older_file_without_the_marker_recomputes_without_merging() {
+    // Fix-Runde 1 (I1): Eine Datei ohne Merker (geschrieben vor dem Zusammenführen) rechnet wie
+    // bisher; erst der Merker führt die gleichen Flächen zusammen. Format 34 (Release) kennt
+    // kein Verbinden (`optionen` brauchen Format 35, siehe `an_old_file_with_revolve_options_is_refused`).
+    let old = encode_version(&ring_and_gap(false).doc.snapshot()).unwrap();
+    assert!(!old.contains("flaechen_zusammenfuehren"));
+    let new = encode_version(&ring_and_gap(true).doc.snapshot()).unwrap();
+    let (before, after) = (faces_after_load(&old), faces_after_load(&new));
+    // Wie vor dem Zusammenführen gerechnet: dieselbe Flächenzahl wie das Dokument ohne Merker.
+    let doc = ring_and_gap(false).doc;
+    let direct: Vec<_> = doc
+        .visible_bodies()
+        .into_iter()
+        .map(|v| v.body)
+        .filter(|r| r.feature != FeatureId(1))
+        .collect();
+    assert_eq!(before, doc.body(direct[0]).unwrap().faces.len());
+    assert!(after < before, "{after} / {before}");
+}

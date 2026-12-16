@@ -1150,3 +1150,56 @@ fn body_list_heading_follows_the_operation() {
         assert_eq!(tr!("extrude-objects-to-join"), "Objects To Join");
     });
 }
+
+#[test]
+fn new_join_merges_faces_and_a_stored_join_keeps_its_marker() {
+    // Fix-Runde 1 (I1): Ein neues Verbinden führt gleiche Flächen zusammen; ein gespeichertes
+    // ohne Merker (ältere Datei) behält beim Bearbeiten das alte Verhalten.
+    let mut w = ws();
+    let s = &mut w.active_tab_mut().state;
+    small_box(s, "Teil 1", DVec3::new(0.5, 1.0, -0.5), 1.0);
+    let sk = revolve_sketch(s);
+    s.selected_feature = Some(sk);
+    w.observe_history(false);
+    let mut rig = Rig::new(w);
+    open(&mut rig);
+    rig.form().set_op(BodyOp::Join);
+    assert!(rig.spec().unwrap().options.merge_faces);
+    rig.form().set_op(BodyOp::Cut);
+    assert!(!rig.spec().unwrap().options.merge_faces);
+
+    // Gespeichertes Verbinden ohne Merker.
+    let (mut w, sk) = sketch_ws();
+    let s = &mut w.active_tab_mut().state;
+    small_box(s, "Teil 1", DVec3::new(0.5, 1.0, -0.5), 1.0);
+    let refs = s.document.sketch_of(sk).unwrap().profiles().refs;
+    let axis = first_axis(s, sk);
+    let e = s
+        .create_revolve(RevolveSpec {
+            sketch: sk,
+            profiles: ProfileSel::Refs(vec![refs[0].clone()]),
+            axis,
+            options: RevolveOptions {
+                op: BodyOp::Join,
+                participants: Participants::Auto,
+                merge_faces: false,
+                ..Default::default()
+            },
+            formulas: Formulas::new(),
+        })
+        .unwrap();
+    w.observe_history(false);
+    let mut rig = Rig::new(w);
+    rig.tab().open_edit(e);
+    rig.settle();
+    let form = rig
+        .tab()
+        .feature_dialog
+        .as_ref()
+        .and_then(|d| d.revolve_form())
+        .expect("Fenster „Drehen“ (Bearbeiten)")
+        .clone();
+    let spec = form.spec(&rig.tab().state).unwrap();
+    assert_eq!(spec.options.op, BodyOp::Join);
+    assert!(!spec.options.merge_faces);
+}

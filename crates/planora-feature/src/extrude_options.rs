@@ -131,6 +131,10 @@ pub struct ExtrudeOptions {
     pub thin: Option<Thin>,
     pub op: BodyOp,
     pub participants: Participants,
+    /// Beim Verbinden gleiche Flächen an der Berührung zusammenführen (wie Fusion, Handtest
+    /// Drehen Befund 5). Neue Features setzen das; gespeicherte ohne Merker rechnen wie bisher
+    /// ohne Zusammenführen (Fix-Runde 1, I1).
+    pub merge_faces: bool,
 }
 
 impl Default for ExtrudeOptions {
@@ -142,6 +146,7 @@ impl Default for ExtrudeOptions {
             thin: None,
             op: BodyOp::NewBody,
             participants: Participants::default(),
+            merge_faces: false,
         }
     }
 }

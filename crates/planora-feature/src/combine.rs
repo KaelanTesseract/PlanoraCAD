@@ -190,6 +190,7 @@ pub fn extrude_touched_bodies(
         tools,
         &Participants::Auto,
         &visible,
+        false,
     ) {
         Ok(c) => c,
         // Ausschneiden bzw. Schnittmenge ohne jede Berührung.
@@ -247,6 +248,7 @@ pub(crate) fn combine(
     tools: Vec<Solid>,
     participants: &Participants,
     visible: &[BodyRef],
+    merge_faces: bool,
 ) -> Result<Combined, FeatureError> {
     let bool_op = match op {
         BodyOp::NewBody => {
@@ -378,10 +380,16 @@ pub(crate) fn combine(
                 });
                 results.push(Outcome::Joined);
             }
-            // Gleiche Flächen der Stücke werden wie in Fusion eine (keine Naht, Handtest Drehen
-            // Befund 5); lässt sich das nicht sauber machen, bleibt die Vereinigung, wie sie ist.
-            let merged =
-                |s: Solid| planora_kernel::merge_same_faces(&s, &kernel.tolerance).unwrap_or(s);
+            // Gleiche Flächen an der Berührung von Werkzeug und Körper werden wie in Fusion eine
+            // (keine Naht, Handtest Drehen Befund 5); nur bei neuen Features (`merge_faces`) und
+            // nur an der Berührung (Fix-Runde 1, I1). Lässt sich das nicht sauber machen, bleibt
+            // die Vereinigung, wie sie ist.
+            let merged = |s: Solid| {
+                if !merge_faces {
+                    return s;
+                }
+                planora_kernel::merge_same_faces_at(&s, &kernel.tolerance, Some(id.0)).unwrap_or(s)
+            };
             united = Some(merged(match pieces {
                 Some(p) => {
                     let g = gather_lumps(&p);

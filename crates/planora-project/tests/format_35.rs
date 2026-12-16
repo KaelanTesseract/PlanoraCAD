@@ -281,6 +281,7 @@ fn every_variant() -> Base {
             }),
             op: BodyOp::Cut,
             participants: Participants::Auto,
+            merge_faces: false,
         }),
     );
     b.extrude(
@@ -303,6 +304,7 @@ fn every_variant() -> Base {
                     index: BodyRef::LOST_INDEX,
                 },
             ]),
+            merge_faces: false,
         }),
     );
     b.extrude(

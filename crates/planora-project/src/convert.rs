@@ -1803,6 +1803,8 @@ fn options_to(o: &ExtrudeOptions) -> ExtrusionOptionenDto {
             BodyOp::Intersect => OperationDto::Schnittmenge,
         },
         automatisch: matches!(o.participants, Participants::Auto),
+        // Nur beim Verbinden von Bedeutung.
+        flaechen_zusammenfuehren: o.merge_faces && o.op == BodyOp::Join,
         beteiligte: match &o.participants {
             Participants::Auto => Vec::new(),
             Participants::Fixed(list) => list.iter().map(body_to).collect(),
@@ -1904,6 +1906,8 @@ fn revolve_options_to(o: &RevolveOptions) -> RotationOptionenDto {
             BodyOp::Intersect => OperationDto::Schnittmenge,
         },
         automatisch: matches!(o.participants, Participants::Auto),
+        // Nur beim Verbinden von Bedeutung.
+        flaechen_zusammenfuehren: o.merge_faces && o.op == BodyOp::Join,
         beteiligte: match &o.participants {
             Participants::Auto => Vec::new(),
             Participants::Fixed(list) => list.iter().map(body_to).collect(),
@@ -1958,6 +1962,7 @@ fn revolve_options_from(
         } else {
             Participants::Fixed(d.beteiligte.iter().map(body_from).collect())
         },
+        merge_faces: d.flaechen_zusammenfuehren,
     })
 }
 
@@ -2011,6 +2016,7 @@ fn options_from(origin: &str, name: &str, d: &ExtrusionOptionenDto) -> Result<Ex
         } else {
             Participants::Fixed(d.beteiligte.iter().map(body_from).collect())
         },
+        merge_faces: d.flaechen_zusammenfuehren,
     })
 }
 

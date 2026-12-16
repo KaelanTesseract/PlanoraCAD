@@ -431,6 +431,7 @@ fn compute_unchecked(
                     tools,
                     &o.participants,
                     visible,
+                    o.merge_faces,
                 )?;
                 return Ok(Computed {
                     bodies: combined.bodies,
@@ -475,8 +476,16 @@ fn compute_unchecked(
             let Some(o) = options.as_ref().filter(|o| o.op != BodyOp::NewBody) else {
                 return Ok(Computed::bodies(tools));
             };
-            let combined =
-                crate::combine::combine(doc, kernel, id, o.op, tools, &o.participants, visible)?;
+            let combined = crate::combine::combine(
+                doc,
+                kernel,
+                id,
+                o.op,
+                tools,
+                &o.participants,
+                visible,
+                o.merge_faces,
+            )?;
             Ok(Computed {
                 bodies: combined.bodies,
                 warning: combined.warning,

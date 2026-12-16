@@ -283,6 +283,9 @@ struct Editing {
     profiles: ProfileSel,
     /// Die gespeicherten festen Körper.
     stored: Vec<BodyRef>,
+    /// Merker „gleiche Flächen zusammenführen“ eines gespeicherten Verbindens; `None`, wenn das
+    /// Feature nicht verbunden hat (dann gilt wie beim Anlegen: zusammenführen).
+    merge_faces: Option<bool>,
 }
 
 /// Das Fenster „Extrudieren“.
@@ -525,6 +528,7 @@ impl ExtrudeForm {
             version: feature.version(),
             profiles: profiles.clone(),
             stored,
+            merge_faces: (o.op == BodyOp::Join).then_some(o.merge_faces),
         });
         f.shown[0] = Some(*height);
         f.refresh(state);
@@ -834,6 +838,8 @@ impl ExtrudeForm {
             thin,
             op: BodyOp::NewBody,
             participants: Participants::default(),
+            // Setzt `spec` zur gewählten Operation.
+            merge_faces: false,
         };
         let mut spec = ExtrudeSpec {
             sketch: self.sketch,
@@ -911,6 +917,14 @@ impl ExtrudeForm {
         spec.options.participants =
             self.choice
                 .participants(op, self.editing.is_some(), self.body_list(state));
+        // Neues Verbinden führt gleiche Flächen zusammen; ein gespeichertes behält seinen Merker
+        // (alte Dateien rechnen wie bisher, Fix-Runde 1 I1).
+        spec.options.merge_faces = op == BodyOp::Join
+            && self
+                .editing
+                .as_ref()
+                .and_then(|e| e.merge_faces)
+                .unwrap_or(true);
         Ok(spec)
     }
 

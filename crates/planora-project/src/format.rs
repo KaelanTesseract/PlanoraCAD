@@ -1471,6 +1471,10 @@ pub struct ExtrusionOptionenDto {
     /// Feste beteiligte Körper (leer bei `automatisch`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub beteiligte: Vec<BodyRefDto>,
+    /// Beim Verbinden gleiche Flächen an der Berührung zusammenführen (TP 5b, Fix-Runde 1 I1);
+    /// fehlt bei älteren Dateien: Sie rechnen wie bisher ohne Zusammenführen.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub flaechen_zusammenfuehren: bool,
 }
 
 /// Start der Extrusion (ab Format 35).
@@ -1634,6 +1638,10 @@ pub struct RotationOptionenDto {
     /// Feste beteiligte Körper (leer bei `automatisch`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub beteiligte: Vec<BodyRefDto>,
+    /// Beim Verbinden gleiche Flächen an der Berührung zusammenführen (TP 5b, Fix-Runde 1 I1);
+    /// fehlt bei älteren Dateien: Sie rechnen wie bisher ohne Zusammenführen.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub flaechen_zusammenfuehren: bool,
 }
 
 /// Grenztyp der Seite 1 einer Rotation (ab Format 35).
