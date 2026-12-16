@@ -86,7 +86,7 @@ fn one_section_value() -> serde_json::Value {
 
 #[test]
 fn newest_format_is_29() {
-    assert_eq!(FORMAT_VERSION, 35);
+    assert_eq!(FORMAT_VERSION, 36);
 }
 
 #[test]
@@ -388,6 +388,6 @@ fn too_many_sections_are_rejected_before_decoding() {
 #[test]
 fn older_program_message() {
     let mut v = one_section_value();
-    v["format"] = 36.into();
-    assert!(load_err(&v).to_string().contains("36"));
+    v["format"] = 37.into();
+    assert!(load_err(&v).to_string().contains("37"));
 }

@@ -655,6 +655,8 @@ pub enum RichtungDto {
     Ebene(PlaneDto),
     Kante(EdgeRefDto),
     Flaeche(FaceRefDto),
+    /// Berechnete Konstruktionsachse (Feature, ab Format 36).
+    Konstruktionsachse(u64),
 }
 
 /// Eine Entformschrägen-Analyse (ab Format 32). Winkel in Grad, auch bei ausgeschalteter
@@ -1907,6 +1909,10 @@ pub enum AchseDto {
     Zylinderflaeche {
         flaeche: FaceRefDto,
     },
+    /// Berechnete Achse eines früheren Features „Achse“ (ab Format 36).
+    Konstruktionsachse {
+        achse: u64,
+    },
 }
 
 /// Punkt einer Ebene durch drei Punkte (ab Format 16): Ursprung, Anfang (`ende == false`) oder
@@ -1917,6 +1923,45 @@ pub enum PunktDto {
     Ursprung,
     Kantenende { kante: EdgeRefDto, ende: bool },
     Skizzenpunkt { skizze: u64, punkt: usize },
+}
+
+/// Kante als Quelle einer Konstruktionsachse (ab Format 36): Körperkante oder Kurve einer Skizze.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum AchsKanteDto {
+    Koerper { kante: EdgeRefDto },
+    Skizze { skizze: u64, kurve: usize },
+}
+
+/// Konstruktionsachse (ab Format 36): Art und Eingaben, Längen in mm.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "steht in `KindDto` schon in einer Box; die Felder bleiben so lesbar wie im Modell"
+)]
+#[serde(tag = "art", rename_all = "snake_case")]
+pub enum AxisFeatureDto {
+    Rotationsflaeche {
+        flaeche: FaceRefDto,
+    },
+    SenkrechtAnPunkt {
+        flaeche: FaceRefDto,
+        punkt: [f64; 3],
+    },
+    ZweiEbenen {
+        a: PlaneDto,
+        b: PlaneDto,
+    },
+    ZweiPunkte {
+        punkte: [PunktDto; 2],
+    },
+    Kante {
+        kante: AchsKanteDto,
+    },
+    SenkrechtZurFlaeche {
+        ebene: PlaneDto,
+        punkt: PunktDto,
+    },
 }
 
 /// Konstruktionsebene (ab Format 16): Art und Eingaben, Längen in mm, Winkel in Grad.
@@ -2572,6 +2617,8 @@ pub enum KindDto {
     },
     /// Konstruktionsebene (ab Format 16, Skizzen 6).
     Konstruktionsebene(Box<PlaneFeatureDto>),
+    /// Konstruktionsachse (ab Format 36, TP 5c).
+    Konstruktionsachse(Box<AxisFeatureDto>),
     /// Leinwand (ab Format 19, Skizzen 9).
     Leinwand(Box<LeinwandDto>),
     /// Körper eines Plug-ins (ab Format 26, Plug-ins Etappe 6).

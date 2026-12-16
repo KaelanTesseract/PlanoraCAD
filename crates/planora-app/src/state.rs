@@ -7632,6 +7632,8 @@ fn spun_axis_include(axis: &planora_feature::SpunAxis) -> Option<planora_feature
             sketch: *sketch,
             curve: *curve,
         }),
+        // Eine Konstruktionsachse lässt sich noch nicht einziehen (TP 5c Task 9).
+        SpunAxis::Ref(AxisRef::Construction(_)) => None,
     }
 }
 

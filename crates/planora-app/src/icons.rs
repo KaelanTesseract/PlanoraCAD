@@ -702,7 +702,8 @@ impl FeatureIcon {
             K::MeshBody { .. } => FeatureIcon::Body(BodyKind::Mesh),
             K::StepBody { .. } => FeatureIcon::Body(BodyKind::Step),
             K::PluginBody(b) => FeatureIcon::Body(crate::plugin_look::recipe_kind(&b.recipe)),
-            K::Plane(_) => FeatureIcon::Plane,
+            // Eigenes Symbol der Achse: TP 5c Task 8; bis dahin das der Ebene.
+            K::Plane(_) | K::Axis(_) => FeatureIcon::Plane,
             K::Canvas(_) => FeatureIcon::Canvas,
         }
     }

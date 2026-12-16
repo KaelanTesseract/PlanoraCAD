@@ -3731,6 +3731,7 @@ proj-l-revolve-options = Optionen des Drehens (Achse, Grenze, Richtung, Operatio
 proj-l-revolve-bodies = beteiligte Körper des Drehens
 proj-l-angle-2 = Winkel 2
 proj-l-plugin-compound = Verbund-Körper
+proj-l-axes = Konstruktionsachsen oder Verweise darauf (Achse, Drehachse, Zugrichtung)
 proj-l-material-drafts = Entformschrägen-Analysen
 proj-l-material-accesses = Zugänglichkeitsanalysen
 proj-l-material-analysis-bodies = Körper einer Schwerpunkt-Analyse

@@ -525,6 +525,8 @@ fn axis_label(state: &AppState, a: &SpunAxis) -> String {
             "plane-value-sketch-line",
             name = feature_name(state, *sketch)
         ),
+        // Das Wählen einer Konstruktionsachse kommt mit TP 5c Task 9.
+        SpunAxis::Ref(AxisRef::Construction(id)) => feature_name(state, *id),
     }
 }
 

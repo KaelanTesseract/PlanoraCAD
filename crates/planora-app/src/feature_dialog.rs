@@ -303,6 +303,7 @@ pub fn dock_key_of(kind: &FeatureKind) -> &'static str {
         | FeatureKind::StepBody { .. }
         | FeatureKind::PluginBody(_)
         | FeatureKind::Plane(_)
+        | FeatureKind::Axis(_)
         | FeatureKind::Canvas(_) => "edit_feature",
     }
 }
@@ -321,6 +322,8 @@ impl FeatureDialog {
                 | FeatureKind::StepBody { .. }
                 | FeatureKind::PluginBody(_)
                 | FeatureKind::Plane(_)
+                // Das Fenster für Konstruktionsachsen kommt mit TP 5c Task 8.
+                | FeatureKind::Axis(_)
         ) {
             return None;
         }

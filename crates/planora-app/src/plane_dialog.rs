@@ -292,6 +292,9 @@ pub fn describe(state: &AppState, v: &SlotValue) -> String {
             "plane-value-sketch-line",
             name = feature_name(state, *sketch)
         ),
+        // Das Wählen einer Konstruktionsachse im Fenster kommt mit TP 5c Task 8; der Text ist
+        // schon der Name des Features.
+        SlotValue::Axis(AxisRef::Construction(id)) => feature_name(state, *id),
         SlotValue::Point(PointRef::Origin) => tr!("plane-value-origin"),
         SlotValue::Point(PointRef::EdgeEnd { edge, .. }) => tr!(
             "plane-value-vertex",

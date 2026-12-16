@@ -3748,6 +3748,7 @@ proj-l-revolve-options = options of the revolve (axis, extent, direction, operat
 proj-l-revolve-bodies = participating bodies of the revolve
 proj-l-angle-2 = angle 2
 proj-l-plugin-compound = compound bodies
+proj-l-axes = construction axes or references to them (axis, revolve axis, pull direction)
 proj-l-material-drafts = draft analyses
 proj-l-material-accesses = accessibility analyses
 proj-l-material-analysis-bodies = Bodies of a center of mass analysis
