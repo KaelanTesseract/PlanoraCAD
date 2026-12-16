@@ -760,12 +760,12 @@ fn pinch_edge_error_does_not_call_the_body_invalid() {
     for (lang, want) in [
         (
             planora_i18n::german(),
-            "Der Kernel hat die Operation abgelehnt: Diese Kante grenzt an mehr als zwei Flächen \
+            "So lässt sich die Form nicht bilden: Diese Kante grenzt an mehr als zwei Flächen \
              und lässt sich nicht verrunden oder fasen.",
         ),
         (
             planora_i18n::english(),
-            "The kernel rejected the operation: This edge borders more than two faces and \
+            "The shape cannot be made this way: This edge borders more than two faces and \
              cannot be filleted or chamfered.",
         ),
     ] {

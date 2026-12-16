@@ -1238,29 +1238,17 @@ impl RevolveForm {
                     .as_ref()
                     .ok()
                     .and_then(|s| check_revolve(s, st.kernel.tolerance.linear).err());
-                ready = errors.is_empty() && check.is_ok() && problem.is_none();
-                for e in &errors {
-                    operation_ui::error_text(ui, used, e);
-                }
-                // Fehlende Wahl (Profil steht schon unter der Liste) als Hinweis.
-                if errors.is_empty()
-                    && let Err(e) = &check
-                    && *e != crate::msg!("create-pick-profile")
-                {
-                    ui.weak(e.text());
-                }
-                if let Some(e) = &problem {
-                    operation_ui::error_text(ui, used, e);
-                }
-                if let Some(e) = &self.error {
-                    operation_ui::error_text(ui, used, &e.text());
-                } else if check.is_ok()
-                    && problem.is_none()
-                    && let Some(e) = st.extrude_preview.as_ref().and_then(|p| p.error())
-                {
-                    // Dieselbe Meldung wie beim Übernehmen.
-                    operation_ui::error_text(ui, used, e);
-                }
+                ready = operation_ui::notes(
+                    ui,
+                    used,
+                    operation_ui::Notes {
+                        field_errors: &errors,
+                        inputs: check.as_ref().map(|_| ()),
+                        problem,
+                        own: self.error.as_ref(),
+                        preview: st.extrude_preview.as_ref().and_then(|p| p.error()),
+                    },
+                );
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     let label = if self.editing.is_some() {

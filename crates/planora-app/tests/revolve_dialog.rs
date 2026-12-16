@@ -1087,3 +1087,37 @@ fn old_red_message_goes_once_the_axis_is_valid_again() {
     assert_eq!(rig.with(|f, s| f.error(s)), None);
     assert_eq!(rig.preview_error(), None);
 }
+
+#[test]
+fn preview_error_is_plain_and_blocks_create() {
+    // Handtest Befund 4: „Der Kernel hat die Operation abgelehnt …“ und „Erzeugen“ blieb frei.
+    let mut rig = Rig::new(crossing_ws());
+    let features = rig.st().document.features().len();
+    let steps = rig.undo_len();
+    open(&mut rig);
+    let seen = rig.settle_preview();
+    let e = rig.preview_error().expect("Meldung der Vorschau");
+    assert!(e.contains(&tr!("kernel-revolve-both-sides")), "{e}");
+    assert!(!e.to_lowercase().contains("kernel"), "{e}");
+    assert!(in_dialog(&seen, &e), "{}", all(&seen));
+    with_lang(&english(), || {
+        let en = tr!(
+            "feature-err-kernel",
+            detail = tr!("kernel-revolve-both-sides")
+        );
+        assert!(!en.to_lowercase().contains("kernel"), "{en}");
+    });
+    // Weder Eingabe noch Klick auf „Erzeugen“ legen etwas an oder melden etwas.
+    rig.press(Key::Enter);
+    rig.click_text(TITLE, &tr!("create-create"));
+    assert!(rig.tab().dialog.is_some());
+    assert_eq!(rig.st().document.features().len(), features);
+    assert_eq!(rig.undo_len(), steps);
+    assert_eq!(rig.st().message, None);
+    // Gültige Achse: „Erzeugen“ ist wieder frei.
+    rig.form().set_axis(x_axis());
+    rig.settle_preview();
+    rig.press(Key::Enter);
+    assert!(rig.tab().dialog.is_none());
+    assert_eq!(rig.st().document.features().len(), features + 1);
+}

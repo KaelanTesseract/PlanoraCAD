@@ -7,6 +7,7 @@
 //! selbst (je nach Werkzeug) und reichen sie hier hinein.
 
 use crate::icons::{self, Icon, IconSource};
+use crate::msg::Msg;
 use crate::state::AppState;
 use egui::IntoAtoms as _;
 use planora_feature::{BodyOp, BodyRef, FeatureKind, Participants};
@@ -273,6 +274,47 @@ pub fn error_text(ui: &mut egui::Ui, width: f32, text: &str) {
         ui.set_max_width(width);
         ui.add(egui::Label::new(egui::RichText::new(text).color(color)).wrap());
     });
+}
+
+/// Was unter den Eingaben der Fenster „Extrudieren“ und „Drehen“ stehen kann.
+pub struct Notes<'a> {
+    /// Fehler der Zahlenfelder.
+    pub field_errors: &'a [String],
+    /// Ergebnis der Eingaben: `Err` mit dem, was noch fehlt (grauer Hinweis, „Profil wählen“
+    /// steht schon unter der Liste).
+    pub inputs: Result<(), &'a Msg>,
+    /// Ein Grund, aus dem die vollständigen Eingaben nicht taugen (rot).
+    pub problem: Option<String>,
+    /// Die Meldung des letzten Anlegens bzw. Übernehmens oder Klicks des Fensters.
+    pub own: Option<&'a Msg>,
+    /// Die Meldung der Vorschau (dieselbe wie beim Anlegen).
+    pub preview: Option<&'a str>,
+}
+
+/// Zeigt die Meldungen unter den Eingaben (rot, auf `width` umgebrochen) und sagt, ob
+/// „Erzeugen“/„Übernehmen“ frei ist: nur mit vollständigen, tauglichen Eingaben und ohne Fehler
+/// der Vorschau – sie rechnet genau, was das Anlegen rechnen würde (Handtest Drehen Befund 4).
+pub fn notes(ui: &mut egui::Ui, width: f32, n: Notes<'_>) -> bool {
+    for e in n.field_errors {
+        error_text(ui, width, e);
+    }
+    if n.field_errors.is_empty()
+        && let Err(e) = n.inputs
+        && *e != crate::msg!("create-pick-profile")
+    {
+        ui.weak(e.text());
+    }
+    if let Some(e) = &n.problem {
+        error_text(ui, width, e);
+    }
+    let usable = n.field_errors.is_empty() && n.inputs.is_ok() && n.problem.is_none();
+    let preview = n.preview.filter(|_| usable);
+    if let Some(e) = n.own {
+        error_text(ui, width, &e.text());
+    } else if let Some(e) = preview {
+        error_text(ui, width, e);
+    }
+    usable && preview.is_none()
 }
 
 /// Hinweis, wie viele spätere Schritte das Übernehmen umhängt (nichts bei 0).
