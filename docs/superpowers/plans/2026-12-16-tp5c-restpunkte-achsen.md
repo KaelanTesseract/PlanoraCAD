@@ -15,7 +15,7 @@
 - Verhalten wie Fusion und die Messwerte der Spec; jede Abweichung mit Vermerk in `docs/superpowers/offene-punkte.md`, neuer Abschnitt „TP 5c – Restpunkte und Konstruktionsachsen“.
 - Keine Änderung unter `crates/planora-kernel/src/boolean/**` und an den geschützten Netz-Pfaden (`planora-mesh` tessellate/trimmed/discretize/check). Aufrufen ist erlaubt (z. B. `face_geom`, `point_in_face_at`), Ändern nicht. Neue Kernel-Dateien außerhalb davon sind erlaubt.
 - Dateiformat: `FORMAT_VERSION` = 36, geschrieben **nur**, wenn das Dokument ein `FeatureKind::Axis` enthält. Alle anderen Dokumente werden bytegleich wie bisher geschrieben und rechnen gleich (Golden-Dateien unverändert). Ältere Programmstände melden bei 36 „zu neu“.
-- Drehsinn: Ein positiver Winkel schwenkt das Profil zuerst zur Drehnormalen (Task 1). `ROTATION_SIGN = −1.0` bleibt die einzige Vorzeichenstelle. Volle Drehungen (`Span::Full`) werden nie umorientiert. Plug-in-Rezepte (Kernel `revolve_about_line` direkt) bleiben unverändert (Rechtsdrehung um ihre Achsrichtung).
+- Drehsinn: Ein positiver Winkel schwenkt das Profil zuerst zur Drehnormalen (Task 1) = Fusion-Skizzennormale (`fusion_normal`); die Ebenenrahmen selbst werden nicht umgelegt. `ROTATION_SIGN = −1.0` bleibt die einzige Vorzeichenstelle. Volle Drehungen (`Span::Full`) werden nie umorientiert. Plug-in-Rezepte (Kernel `revolve_about_line` direkt) bleiben unverändert (Rechtsdrehung um ihre Achsrichtung).
 - Texte nur über `tr!`/`msg!`, Schlüssel in `crates/planora-i18n/languages/de.ftl` und `en.ftl`; keine deutschen Literale im Code, keine Farb-Literale (neue Farben im Thema `crates/planora-app/src/theme.rs` neben `plane_edge`). Namen wie die deutsche/englische Fusion; die englischen Befehlsnamen vor dem Festschreiben gegen die Fusion-Hilfe prüfen.
 - Kein Text aus Autodesk-Material, keine Fusion-Meldungen übernehmen; jede Fehlermeldung hat einen eigenen Schlüssel und eigenen Wortlaut. Lizenzen: `cargo deny check` grün, keine neuen Abhängigkeiten.
 - Ein Befehl = ein Schritt im Verlauf = ein Rückgängig-Schritt; Esc/Abbrechen/Werkzeugwechsel hinterlassen nichts.
@@ -40,7 +40,7 @@
 
 | Datei | Aufgabe |
 |---|---|
-| `crates/planora-feature/src/revolve_build.rs` | Drehnormale, Ausrichtung der Achse je Profil, Raumachse bei Projektion aus |
+| `crates/planora-feature/src/planes.rs`, `revolve_build.rs` | Fusion-Normale der Ebenen, Drehnormale, Ausrichtung der Achse je Profil, Raumachse bei Projektion aus |
 | `crates/planora-kernel/src/revolve_offset.rs` (neu) | Drehen um eine Achse parallel zur Profilebene |
 | `crates/planora-kernel/src/error.rs`, `lib.rs` | neue `KernelError`-Varianten, Export |
 | `crates/planora-feature/src/extrude_options.rs`, `revolve_options.rs` | M3: Beteiligte bei Neuer Körper keine Abhängigkeit; `AxisRef::Construction` in den Abhängigkeiten |
@@ -60,23 +60,42 @@
 ### Task 1: Drehsinn nach der Skizzennormalen (Spec §5.1, §5.3)
 
 **Files:**
-- Modify: `crates/planora-feature/src/revolve_build.rs` (`profile_and_axis`, `tools`, `axis_geometry`, Doku von `ROTATION_SIGN`)
-- Test: `crates/planora-feature/tests/revolve_extent.rs` (neue `fusion_…`-Tests), `crates/planora-feature/tests/revolve_build.rs`
+- Modify: `crates/planora-feature/src/planes.rs` (`fusion_normal`), `crates/planora-feature/src/revolve_build.rs` (`profile_and_axis`, `tools`, `axis_geometry`, Doku von `ROTATION_SIGN`)
+- Test: `crates/planora-feature/tests/planes.rs` (Fusion-Normalen), `crates/planora-feature/tests/revolve_extent.rs` (neue `fusion_…`-Tests), `crates/planora-feature/tests/revolve_build.rs`
 
 **Interfaces:**
 - Produces (privat in `revolve_build.rs`, Task 3 nutzt sie):
-  - `fn turn_normal(doc: &Document, sketch: Option<FeatureId>, frame: &Frame) -> DVec3` – die Drehnormale: bei einem Profil aus Flächen `frame.z` (Außennormale, wie `face_profiles` sie liefert); bei einer Skizze auf der Grundebene XZ oder auf einer Versatzebene, deren Bezugskette (`PlaneDef::Offset`) bei XZ endet, **+Y** (Fusion-Messung „Skizze auf XZ, Normale +y“; unser XZ-Rahmen hat `z = −Y`); sonst `frame.z`.
+  - In `planes.rs`: `pub fn fusion_normal(doc: &Document, base: &PlaneBase, solids: &[&Solid], tol: &Tolerance) -> Result<DVec3, FeatureError>` – die Skizzennormale, die Fusion für diese Ebene hat (gemessen über die API, n = xDirection × yDirection). Unsere Rahmen bleiben unverändert (alte Dateien); nur der Drehsinn nutzt diese Normale. Regeln:
+    - Grundebenen: XY (0,0,1), XZ **(0,1,0)** (unser Rahmen: z = −Y), YZ (1,0,0). Ebene Körperfläche: Außennormale.
+    - `PlaneDef::Offset`: Normale der Basis.
+    - `PlaneDef::Angle`: wie `angle_frame`, aber mit der Fusion-Normalen der Bezugsebene als `reference` (`StdAxis::X`/`Y` → XY, `StdAxis::Z` → XZ, also +Y statt −Y; Skizzenlinie → `fusion_normal` der Skizzenebene; Körperkante → Außennormale der angrenzenden ebenen Fläche wie heute; Konstruktionsachse → die Bezugsregel aus Task 6), um die Achse um den Winkel gedreht.
+    - `PlaneDef::Mid { a, b }`: parallel → Fusion-Normale von `a`; schneidend → Winkelhalbierende wie `mid_frame`, gerechnet mit den Fusion-Normalen von `a` und `b` (Seite von `a`).
+    - `PlaneDef::ThreePoints`: `normalize((p2 − p1) × (p3 − p1))` (gleich unserem Rahmen-z; Fusions x-Richtung ist −(p2 − p1), unsere +(p2 − p1), für die Normale ohne Belang).
+    - `PlaneDef::Tangent`: Rahmen-z.
+  - `fn turn_normal(doc: &Document, sketch: Option<FeatureId>, frame: &Frame) -> DVec3` (privat in `revolve_build.rs`) – die Drehnormale: bei einem Profil aus Flächen `frame.z` (Außennormale, wie `face_profiles` sie liefert); bei einer Skizze `fusion_normal` ihrer Ebene (`SketchPlane::Standard`/`OnFace`/`OnPlane` → `PlaneBase`).
   - `fn oriented(p: &Profile, pa: DVec2, pb: DVec2, frame: &Frame, normal: DVec3, tol: f64) -> Result<(DVec2, DVec2), FeatureError>` – liefert `(pa, pb)` oder `(pb, pa)`, sodass mit dem Achssystem `af` aus `axis_profile` gilt: `ROTATION_SIGN * af.y.dot(normal) > 0` (`af.y = af.z × af.x`).
 - `tools`: je Profil wird `oriented` nur angewandt, wenn `angle_span` `Span::Part` ergibt (also auch für „Auf Objekt“ und beide Seiten); bei `Span::Full` gehen `pa`, `pb` unverändert an `revolve_about_line` (bitgleich, alte Dateien vor Format 35 kennen nur volle Drehungen). Für „Auf Objekt“ wird `af` aus der orientierten Achse gebildet, bevor `target_angle` rechnet.
 - `axis_geometry` liefert `axis_dir` der orientierten Achse des ersten Profils (Griffe und Vorschau folgen), außer die Optionen ergeben eine volle Drehung.
 
-- [ ] **Step 1: Failing tests** (Profil wie `base()` in `revolve_extent.rs`: Rechteck x 10..20, y 0..10 auf XY; `angle(90.0)`; Volumen 750π = 2356,19 mm³)
+- [ ] **Step 1: Failing tests** – zuerst `fusion_normal` mit den Fusion-Messwerten (Versätze in mm statt cm, Toleranz 1e-9):
+
+```rust
+// planes.rs (Tests)
+#[test] fn fusion_normal_of_the_standard_planes() { /* XY (0,0,1), XZ (0,1,0), YZ (1,0,0) */ }
+#[test] fn fusion_normal_of_offset_planes_is_the_base_normal() { /* XY +10, XZ +10, YZ +10: wie die Basis */ }
+#[test] fn fusion_normal_of_angle_planes() { /* 30° um X ab XZ (Skizzenlinie entlang X in einer Skizze auf XZ): (0; 0,866; 0,5); 30° um Z (StdAxis::Z, Bezug XZ): (−0,5; 0,866; 0); 30° um X (StdAxis::X, Bezug XY): (0; −0,5; 0,866); 30° um Y ab YZ (Skizzenlinie entlang Welt-Y in einer Skizze auf YZ): (0,866; 0; −0,5) */ }
+#[test] fn fusion_normal_of_a_midplane_is_the_first_normal() { /* Mitte XZ / XZ +20: (0,1,0) */ }
+#[test] fn fusion_normal_of_three_points() { /* (0,0,0), (10,0,0), (0,0,10): (0,−1,0) */ }
+```
+
+Dann die Drehtests (Profil wie `base()` in `revolve_extent.rs`: Rechteck x 10..20, y 0..10 auf XY; `angle(90.0)`; Volumen 750π = 2356,19 mm³)
 
 ```rust
 // revolve_extent.rs
 #[test] fn fusion_reversed_axis_line_still_turns_towards_plus_z() { /* Achslinie (0,10)→(0,0): z 0..20 */ }
 #[test] fn fusion_profile_left_of_the_axis_turns_towards_plus_z() { /* Rechteck x −20..−10: z 0..20, x −20..0 */ }
 #[test] fn fusion_sketch_on_xz_turns_towards_plus_y() { /* Skizze auf XZ, Rechteck Skizze x 10..20, y 0..10 (Welt x 10..20, z 0..10), Achse Skizzen-y (Welt z): Welt y 0..20, V 2356,19 */ }
+#[test] fn sketch_on_an_xz_offset_plane_turns_towards_plus_y() { /* Skizze auf Versatzebene XZ +10, sonst wie oben: Welt y 0..20 (Rahmen-z wäre −Y) */ }
 #[test] fn fusion_sketch_on_yz_turns_towards_plus_x() { /* Skizze auf YZ, Rechteck Skizze x 10..20, y 0..10, Achse Skizzen-y: Welt x 0..20 */ }
 #[test] fn fusion_axis_x_turns_towards_plus_z() { /* XY, Rechteck x 0..10, y 10..20, Achslinie (0,0)→(10,0): z 0..20 */ }
 #[test] fn face_profile_turns_towards_its_outer_normal() { /* Würfel 0..20, Deckfläche z=20 als Profil, Achse obere Kante x=0, z=20 (y-Richtung): z 20..40, x 0..20, V 2000π = 6283,19 */ }
@@ -88,8 +107,8 @@
 #[test] fn grips_follow_the_oriented_axis() { /* axis_geometry bei Achslinie abwärts, Teilwinkel: start_direction(90.0) ≈ +Z */ }
 ```
 
-- [ ] **Step 2:** `python tools/bundle-tests.py`, dann `cargo nextest run -p planora-feature -E 'test(/^(revolve_extent|revolve_build)::/)'`. Erwartet: FAIL bei Linie abwärts, Profil links, XZ, Achse X und dem Eckpunkt bei abwärts gezeichneter Linie.
-- [ ] **Step 3:** `turn_normal` und `oriented` implementieren, in `tools` und `axis_geometry` einsetzen; die Doku von `ROTATION_SIGN` um die Regel „zuerst zur Drehnormalen“ ergänzen. Bestehende Tests, die eine Teildrehung mit umgekehrter Linie oder linkem Profil auf der alten Seite erwarten, auf die Fusion-Seite umstellen (im Commit nennen).
+- [ ] **Step 2:** `python tools/bundle-tests.py`, dann `cargo nextest run -p planora-feature -E 'test(/^(revolve_extent|revolve_build)::/)'`. dazu `-E 'test(/^planes::/)'`. Erwartet: FAIL bei `fusion_normal` (fehlt), Linie abwärts, Profil links, XZ, Achse X und dem Eckpunkt bei abwärts gezeichneter Linie.
+- [ ] **Step 3:** `fusion_normal`, `turn_normal` und `oriented` implementieren, in `tools` und `axis_geometry` einsetzen; die Doku von `ROTATION_SIGN` um die Regel „zuerst zur Drehnormalen“ ergänzen. Bestehende Tests, die eine Teildrehung mit umgekehrter Linie oder linkem Profil auf der alten Seite erwarten, auf die Fusion-Seite umstellen (im Commit nennen).
 - [ ] **Step 4:** Tests grün, dazu `cargo nextest run -p planora-feature -E 'test(/revolve/)'`.
 - [ ] **Step 5: Commit** `TP 5c Task 1: Drehsinn zur Skizzennormalen wie Fusion`
 
@@ -421,7 +440,7 @@
 - [ ] **Step 1:** `offene-punkte.md`, neuer Abschnitt „TP 5c – Restpunkte und Konstruktionsachsen“ und Umschreiben der Einträge in „TP 5a“ und „TP 5b“:
   - TP 5a: M3 erledigt (Abhängigkeit, Leeren beim Übernehmen); M4 „gegen Fusion bestätigt“ (2 Körper, 3,0400 und 1,3823 cm³); `body_creator` und `rewire_consumers` erledigt (Pieces → das Feature, nicht eindeutig → `BodyNotFound`); Bezug auf Neuer-Körper-Extrusion: Ergebnis aus Task 4; „Menüeintrag heißt weiter Skizze extrudieren“ erledigt.
   - TP 5b: „Konstruktionsachsen fehlen“ erledigt; Projektionsachse aus: Drehung um die Raumachse, nur Profile aus Linien parallel/senkrecht zur Achse, Profil ganz auf einer Seite der Fußlinie, keine schräge Achse, kein „Auf Objekt“ (offen, Ziel TP 6 oder Kernel-TP); Eckpunkt in der Halbebene „gegen Fusion bestätigt“ (180° = 4,7124 cm³, 45° = 1,1781 cm³); Kamera beim Menüweg „gegen Fusion bestätigt, bleibt stehen“; Drehrichtung: Regel „zuerst zur Skizzennormalen“, Linienrichtung egal.
-  - TP 5c neu: Drehnormale bei XZ = +Y (Messung), bei Ebenen unter Winkel/Mitte/drei Punkte = Rahmen-z (ungeprüft, Handtest); Teildrehungen in Dateien mit Format 35 (unveröffentlicht) mit abwärts gezeichneter Linie oder Profil links drehen jetzt auf die Fusion-Seite; Name „Achse 1“ mit Leerzeichen wie „Ebene 1“; Nicht-Ziele aus Spec §2 (Konstruktionspunkte, Achse in Skizze projizieren, Kreismuster, Boolesch-Themen) mit Ziel-TP; ältere Programmstände öffnen Format 36 nicht.
+  - TP 5c neu: Drehsinn folgt der Fusion-Skizzennormale (`fusion_normal`, gegen Fusion gemessen 2026-12-16, alle Ebenenarten); unsere Rahmen weichen bei XZ und davon abgeleiteten Ebenen ab (z = −Y statt +Y) und bleiben wegen alter Dateien so; Teildrehungen in Dateien mit Format 35 (unveröffentlicht) mit abwärts gezeichneter Linie oder Profil links drehen jetzt auf die Fusion-Seite; Name „Achse 1“ mit Leerzeichen wie „Ebene 1“ in der App (Fusion schreibt „Achse1“; Entscheidung 2026-12-16); Nicht-Ziele aus Spec §2 (Konstruktionspunkte, Achse in Skizze projizieren, Kreismuster, Boolesch-Themen) mit Ziel-TP; ältere Programmstände öffnen Format 36 nicht.
   - Liste für den Handtest: alle sechs Achsarten, Achse als Drehachse, Bearbeiten und Löschen mit Bezügen, Drehsinn bei umgekehrter Linie, Projektionsachse aus, M3.
 - [ ] **Step 2:** `funktionen.md` ergänzen (Konstruktionsachsen und wo sie gehen; Drehen: Drehsinn, Raumachse; Extrudieren/Drehen heißen jetzt so). `CHANGELOG.md` unter `## 0.0.2-dev.8`: Konstruktionsachsen, Drehsinn wie Fusion, Projektionsachse aus, neue Namen; Hinweise für Nutzer: ältere Programmstände öffnen Format 35/36 nicht, mehrere sich berührende Profile ergeben einen Körper, Abziehen ohne Volumen (aus den vorhandenen Vermerken). Version in `Cargo.toml` bleibt (das macht das Release).
 - [ ] **Step 3:** `cargo nextest run -p planora-i18n -p planora-app -E 'test(/english|ftl/)'` grün; keine deutschen Literale, keine unbenutzten Schlüssel; `cargo deny check` grün.
