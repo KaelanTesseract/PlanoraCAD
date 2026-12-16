@@ -88,7 +88,7 @@ impl Num {
     }
 
     /// Setzt einen gezogenen Wert: Er ersetzt die Formel (wie beim Ebenen-Griff).
-    fn set_value(&mut self, v: f64, scope: &ParamScope) {
+    pub(crate) fn set_value(&mut self, v: f64, scope: &ParamScope) {
         self.value = v;
         self.formula = None;
         self.text = stored_text(v, None, unit_of(self.key), scope);

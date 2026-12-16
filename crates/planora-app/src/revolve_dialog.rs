@@ -25,7 +25,7 @@ use crate::operation_ui::{self, OpChoice, Touch, combo, icon_combo_enabled};
 use crate::plane_dialog::{PlaneClick, SlotValue, axis_label, describe};
 use crate::profile_pick;
 use crate::profile_pick_ui;
-use crate::revolve_grip::RevolveGripSpec;
+use crate::revolve_grip::{RevolveGripMove, RevolveGripSpec, RevolveGrips};
 use crate::state::suggest_op_revolve;
 use crate::state::{
     AppState, PickFilter, RevolveSpec, affected_later_steps_revolve, check_revolve,
@@ -33,8 +33,8 @@ use crate::state::{
 use planora_feature::planes::{AxisRef, StdAxis};
 use planora_feature::{
     BodyOp, BodyRef, EdgeRef, ExtentTarget, FaceRef, FeatureId, FeatureKind, FieldKey, Formulas,
-    Participants, ProfileSel, RevolveAxisRef, RevolveDirection, RevolveExtent, RevolveOptions,
-    RevolveSide2, field_keys,
+    Participants, ProfileSel, RevolveAxisGeometry, RevolveAxisRef, RevolveDirection, RevolveExtent,
+    RevolveOptions, RevolveSide2, field_keys,
 };
 use planora_i18n::tr;
 use planora_kernel::{Curve, Surface};
@@ -134,8 +134,18 @@ pub struct RevolveForm {
     /// Zuletzt gesehene Körperwahl: Nur eine neu getroffene Wahl zählt als Ziel.
     seen_body: Option<usize>,
     touch: Option<Touch>,
+    /// Lage der Achse und Profilseite für die Griffe, gerechnet zum Stand von `geo_key`.
+    geo: Option<RevolveAxisGeometry>,
+    geo_key: Option<GeoKey>,
+    /// Zuletzt gültig gelesene Winkel der Seiten 1 und 2 (Wert der Griffe).
+    shown: [Option<f64>; 2],
+    /// Feld und Inhalt vor einem Zug am Griff (Esc stellt es samt Formel zurück).
+    grip_backup: Option<(usize, Num)>,
     error: Option<Msg>,
 }
+
+/// Woran sich die Lage der Achse erkennen lässt: Profilwahl, Achse, Projektion und Modellstand.
+type GeoKey = (ProfileSel, CurveId, Option<RevolveAxisRef>, bool, u64);
 
 /// Die erste Linie der Skizze, die als Achse taugt (Konstruktionslinien zuerst).
 fn default_axis(state: &AppState, sketch: FeatureId) -> AxisChoice {
@@ -181,6 +191,10 @@ impl RevolveForm {
             seen_select: state.browser_select,
             seen_body: state.selected_body,
             touch: None,
+            geo: None,
+            geo_key: None,
+            shown: [None; 2],
+            grip_backup: None,
             error: None,
         }
     }
@@ -688,9 +702,36 @@ impl RevolveForm {
     /// der Eingaben oder des Modells).
     fn refresh(&mut self, state: &AppState) {
         self.drop_resolved_mix();
+        let scope = state.document.param_scope();
+        self.shown[0] = self.angle.read(&scope).ok().map(|r| r.0).or(self.shown[0]);
+        self.shown[1] = self
+            .side2
+            .angle
+            .read(&scope)
+            .ok()
+            .map(|r| r.0)
+            .or(self.shown[1]);
         let Ok(base) = self.base_spec(state) else {
+            self.geo = None;
+            self.geo_key = None;
             return;
         };
+        let geo_key: GeoKey = (
+            base.profiles.clone(),
+            base.axis,
+            base.options.axis.clone(),
+            base.options.project_axis,
+            state.document.model_edit_count(),
+        );
+        if self.geo_key.as_ref() != Some(&geo_key) {
+            self.geo = planora_feature::revolve_axis_geometry(
+                &state.document,
+                &base.kind(),
+                self.editing(),
+            )
+            .ok();
+            self.geo_key = Some(geo_key);
+        }
         // Berührt wird je nach gewählter Operation geprüft: Ausschneiden und Schnittmenge
         // brauchen gemeinsames Volumen; sonst zählt auch Fläche an Fläche (Verbinden).
         let mut probe = base.clone();
@@ -728,10 +769,94 @@ impl RevolveForm {
         }
     }
 
-    /// Lage der Winkelgriffe ([`crate::revolve_grip`]); das Fenster meldet sie mit den Griffen
-    /// (TP 5b, Task 9), bis dahin gibt es keine.
+    /// Lage der Winkelgriffe ([`crate::revolve_grip`]): Achse, Nullrichtung, Radius und die
+    /// Winkel; nur beim Typ „Teilweise“ (Seite 2 bei „Zwei Seiten“ mit Winkel), sonst `None`
+    /// (auch solange Achse oder Profil keine Lage ergeben).
     pub fn grip(&self) -> Option<RevolveGripSpec> {
-        None
+        if self.kind != RevolveKind::Angle {
+            return None;
+        }
+        let geo = self.geo?;
+        let angle2 = (self.direction == RevolveDirectionKind::TwoSides
+            && self.side2.kind == RevolveKind::Angle)
+            .then_some(self.shown[1])
+            .flatten();
+        Some(RevolveGripSpec {
+            axis_origin: geo.origin,
+            axis_dir: geo.axis_dir,
+            zero_dir: geo.zero_dir,
+            radius: geo.radius,
+            angle1: self.shown[0]?,
+            angle2,
+        })
+    }
+
+    /// Meldet die Lage der Winkelgriffe an die Ansicht (jedes Bild, nach Neuberechnung der Lage).
+    pub fn publish_grip(&mut self, state: &mut AppState) {
+        self.refresh(state);
+        state.revolve_grip = self
+            .grip()
+            .map(|spec| RevolveGrips::follow(state.revolve_grip, spec));
+    }
+
+    fn grip_num(&mut self, i: usize) -> &mut Num {
+        if i == 0 {
+            &mut self.angle
+        } else {
+            &mut self.side2.angle
+        }
+    }
+
+    /// Übernimmt den Winkel eines Zugs am Griff in sein Feld (die Zahl ersetzt eine Formel) und
+    /// rechnet die Lage neu; Esc stellt das Feld samt Formel zurück. `true`, wenn sich ein Feld
+    /// geändert hat.
+    pub fn take_grip(&mut self, state: &mut AppState) -> bool {
+        let Some(g) = state.revolve_grip.as_mut() else {
+            return false;
+        };
+        let cancelled = g.take_cancel();
+        let moved = g.take_move();
+        let dragging = g.dragging();
+        let mut changed = false;
+        if cancelled && let Some((i, old)) = self.grip_backup.take() {
+            *self.grip_num(i) = old;
+            changed = true;
+        } else if let Some((which, v)) = moved {
+            let i = usize::from(which == RevolveGripMove::Angle2);
+            if self.grip_backup.is_none() {
+                self.grip_backup = Some((i, self.grip_num(i).clone()));
+            }
+            let scope = state.document.param_scope();
+            self.grip_num(i).set_value(v, &scope);
+            self.error = None;
+            changed = true;
+        }
+        if !dragging {
+            self.grip_backup = None;
+        }
+        if changed {
+            self.refresh(state);
+        }
+        changed
+    }
+
+    /// Hält die Vorschau zu den Eingaben: neue Eingaben brechen den laufenden Auftrag ab und
+    /// starten einen neuen, ein fertiges Ergebnis wird abgeholt (jedes Bild). Ohne gültige
+    /// Eingaben gibt es keine Vorschau.
+    pub fn sync_preview(&self, state: &mut AppState) {
+        let mut pv = state.extrude_preview.take().unwrap_or_default();
+        match self.spec(state) {
+            Ok(spec) => {
+                pv.request(state, spec, self.editing());
+            }
+            Err(_) => pv.clear(),
+        }
+        let dragging = state
+            .revolve_grip
+            .as_ref()
+            .is_some_and(RevolveGrips::dragging);
+        pv.tick(state, dragging);
+        state.extrude_preview = Some(pv);
     }
 
     /// Filter der Ansicht für das aktive Feld; `None` bei Skizzenprofilen (Profilwahl).
@@ -933,6 +1058,7 @@ impl RevolveForm {
 
     /// Beendet den Wahlmodus des Fensters (geschlossen).
     pub fn finish(state: &mut AppState) {
+        state.revolve_grip = None;
         ExtrudeForm::finish(state);
     }
 
@@ -985,7 +1111,13 @@ impl RevolveForm {
             RevolveForm::finish(state);
             return false;
         }
+        // Hat Esc in diesem Bild nur einen Zug am Griff abgebrochen, bleibt das Fenster offen.
+        let esc_taken = state
+            .revolve_grip
+            .as_ref()
+            .is_some_and(RevolveGrips::esc_taken);
         self.take_clicks(state);
+        self.take_grip(state);
         self.refresh(state);
         let later = self.later_steps(state);
         let bodies: Vec<(BodyRef, String, bool)> = self
@@ -1109,6 +1241,12 @@ impl RevolveForm {
                 }
                 if let Some(e) = &self.error {
                     ui.colored_label(error_color(dark), e.text());
+                } else if check.is_ok()
+                    && problem.is_none()
+                    && let Some(e) = st.extrude_preview.as_ref().and_then(|p| p.error())
+                {
+                    // Dieselbe Meldung wie beim Übernehmen.
+                    ui.colored_label(error_color(dark), e);
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
@@ -1128,7 +1266,7 @@ impl RevolveForm {
                 // Feld tippt; abgedockt zählt auch Esc im Hauptfenster.
                 let (enter, esc) = crate::surface_project_dialog::keys(ui, ready);
                 run |= enter || (field_enter && ready);
-                cancel |= esc;
+                cancel |= esc && !esc_taken;
             });
         // Neue Breite nach Inhalt merken; weicht sie ab, wird dieses Bild verworfen und mit ihr
         // neu gezeichnet (kein sichtbares Springen).
@@ -1140,6 +1278,11 @@ impl RevolveForm {
             }
         }
         self.publish(state);
+        self.publish_grip(state);
+        self.sync_preview(state);
+        if state.extrude_preview.as_ref().is_some_and(|p| p.busy()) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(30));
+        }
         if run {
             if self.run(state) {
                 RevolveForm::finish(state);

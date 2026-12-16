@@ -202,6 +202,18 @@ pub fn extrude_touched_bodies(
         .collect())
 }
 
+/// Achse und Profilseite der Drehung `kind` für die Winkelgriffe (Drehen); `before` wie bei
+/// [`extrude_touched_bodies`].
+pub fn revolve_axis_geometry(
+    doc: &Document,
+    kind: &FeatureKind,
+    before: Option<FeatureId>,
+) -> Result<crate::revolve_build::RevolveAxisGeometry, FeatureError> {
+    let visible = doc.visible_at(end_before(doc, before));
+    let id = before.unwrap_or(FeatureId(u64::MAX));
+    crate::revolve_build::axis_geometry(doc, &doc.kernel, id, kind, &visible)
+}
+
 /// Ausgang je Kandidat.
 enum Outcome {
     /// Das Werkzeug berührt den Körper nicht.

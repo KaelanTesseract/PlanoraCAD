@@ -473,6 +473,9 @@ pub struct AppState {
     /// Ziehgriffe des Fensters „Extrudieren“ (Abstand je Seite, Konuswinkel;
     /// [`crate::extrude_grip`]).
     pub extrude_grip: Option<crate::extrude_grip::ExtrudeGrips>,
+    /// Winkelgriffe des Fensters „Drehen“ ([`crate::revolve_grip`]); die Vorschau teilt sich das
+    /// Fenster mit `extrude_preview`.
+    pub revolve_grip: Option<crate::revolve_grip::RevolveGrips>,
     /// Vorschau der Extrusion im Hintergrund ([`crate::extrude_preview`]).
     pub extrude_preview: Option<crate::extrude_preview::ExtrudePreview>,
     /// Letzter Klick auf ein Feature im Browser mit fortlaufender Nummer (auch derselbe Eintrag
@@ -1358,6 +1361,7 @@ impl AppState {
             plane_pick: None,
             extrude_view_pick: false,
             extrude_grip: None,
+            revolve_grip: None,
             extrude_preview: None,
             browser_select: None,
             measure_pick: None,

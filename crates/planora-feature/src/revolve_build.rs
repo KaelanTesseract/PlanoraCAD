@@ -272,6 +272,92 @@ fn needs_axis_frame(o: &RevolveOptions) -> bool {
             .is_some_and(|s| matches!(s.extent, RevolveExtent::ToObject(_)))
 }
 
+/// Profile, ihre Ebene und die Drehachse in dieser Ebene (gemeinsamer Anfang von [`tools`] und
+/// [`axis_geometry`]).
+#[allow(clippy::too_many_arguments)]
+fn profile_and_axis(
+    doc: &Document,
+    id: FeatureId,
+    sketch: FeatureId,
+    profiles: &ProfileSel,
+    axis: CurveId,
+    options: &RevolveOptions,
+    visible: &[BodyRef],
+    solids: &[&Solid],
+) -> Result<(Frame, Vec<Profile>, DVec2, DVec2), FeatureError> {
+    let (frame, profiles, sk): (Frame, Vec<Profile>, Option<&Sketch>) = match profiles {
+        ProfileSel::Faces(faces) => {
+            let (frame, ps) = face_profiles(doc, faces, visible)?;
+            (frame, ps, None)
+        }
+        ProfileSel::Curves(_) => {
+            return Err(invalid(tr!("revolve-profile-curves-unsupported")));
+        }
+        sel => {
+            let sk = input_sketch(doc, sketch)?;
+            (*sk.frame(), selected_profiles(sk, sel)?, Some(sk))
+        }
+    };
+    let (pa, pb) = plane_axis(doc, id, &frame, options, sk.map(|s| (s, axis)), solids)?;
+    Ok((frame, profiles, pa, pb))
+}
+
+/// Lage der Drehachse für die Winkelgriffe des Fensters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RevolveAxisGeometry {
+    /// Ein Punkt der Achse im Raum.
+    pub origin: DVec3,
+    /// Einheitsvektor der Achse.
+    pub axis_dir: DVec3,
+    /// Einheitsvektor senkrecht zur Achse zur Seite des Profils (Winkel 0).
+    pub zero_dir: DVec3,
+    /// Größter Abstand des Profils von der Achse.
+    pub radius: f64,
+}
+
+/// Achse und Profilseite der Drehung `kind` mit denselben Regeln wie [`tools`] (für die Griffe).
+pub(crate) fn axis_geometry(
+    doc: &Document,
+    kernel: &AnalyticKernel,
+    id: FeatureId,
+    kind: &FeatureKind,
+    visible: &[BodyRef],
+) -> Result<RevolveAxisGeometry, FeatureError> {
+    let FeatureKind::Revolve {
+        sketch,
+        profiles,
+        axis,
+        options,
+    } = kind
+    else {
+        return Err(invalid(tr!("feature-kind-fixed")));
+    };
+    let default = RevolveOptions::default();
+    let options = options.as_deref().unwrap_or(&default);
+    let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
+    let (frame, profiles, pa, pb) =
+        profile_and_axis(doc, id, *sketch, profiles, *axis, options, visible, &solids)?;
+    let tol = kernel.tolerance.linear;
+    let mut found: Option<Frame> = None;
+    let mut radius = 0.0_f64;
+    for p in &profiles {
+        let (mapped, af) = axis_profile(p, pa, pb, &frame, tol).map_err(kernel_err)?;
+        for lp in std::iter::once(&mapped.outer).chain(mapped.holes.iter()) {
+            for q in lp.sample(64) {
+                radius = radius.max(q.x.abs());
+            }
+        }
+        found.get_or_insert(af);
+    }
+    let af = found.ok_or_else(|| invalid(tr!("create-pick-profile")))?;
+    Ok(RevolveAxisGeometry {
+        origin: af.origin,
+        axis_dir: af.z,
+        zero_dir: af.x,
+        radius,
+    })
+}
+
 /// Die Werkzeugkörper der Drehung `kind` (ein Körper je Profil bzw. je Gruppe sich berührender
 /// Profile, Reihenfolge der Auswahl); `visible` sind die Körper vor dem Feature.
 pub(crate) fn tools(
@@ -295,20 +381,8 @@ pub(crate) fn tools(
     let options = options.as_deref().unwrap_or(&default);
     check_options(options)?;
     let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
-    let (frame, profiles, sk): (Frame, Vec<Profile>, Option<&Sketch>) = match profiles {
-        ProfileSel::Faces(faces) => {
-            let (frame, ps) = face_profiles(doc, faces, visible)?;
-            (frame, ps, None)
-        }
-        ProfileSel::Curves(_) => {
-            return Err(invalid(tr!("revolve-profile-curves-unsupported")));
-        }
-        sel => {
-            let sk = input_sketch(doc, *sketch)?;
-            (*sk.frame(), selected_profiles(sk, sel)?, Some(sk))
-        }
-    };
-    let (pa, pb) = plane_axis(doc, id, &frame, options, sk.map(|s| (s, *axis)), &solids)?;
+    let (frame, profiles, pa, pb) =
+        profile_and_axis(doc, id, *sketch, profiles, *axis, options, visible, &solids)?;
     let tol = &kernel.tolerance;
     let mut out = Vec::with_capacity(profiles.len());
     for p in &profiles {
