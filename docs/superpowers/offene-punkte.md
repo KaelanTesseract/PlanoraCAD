@@ -4533,8 +4533,8 @@ Stand: 2026-12-16. Plan: `docs/superpowers/plans/2026-12-16-tp5b-drehen.md`. Das
 
 ### Liste für den Handtest gegen Fusion
 
-1. **Drehrichtung:** Ist positiv (`ROTATION_SIGN`) dieselbe Richtung wie in Fusion, auch bei einem negativen Winkel (die Richtung wird in „Drehen“ nur über das Vorzeichen umgekehrt, es gibt keine Schaltfläche „Umkehren“; prüfen, ob Fusion einen eigenen Umschalter hat)?
-2. **Schräge Ebene:** Eine Ebene 60° gegen XY als Ziel ergibt einen Winkel von 120° (Gegenwinkel prüfen).
+1. **Drehrichtung:** Erledigt, gegen Fusion gemessen (2026-12-16): Profil x 10..20 mm auf XY, Achse y-Achse, +90° ergibt z 0..+20 mm, −90° z −20..0. Das ist gegen die Rechtsdrehung um die Achsrichtung, darum `ROTATION_SIGN = −1` (Test `fusion_partial_plus_90_turns_towards_plus_z`). Offen bleibt nur, ob Fusion bei einer Skizzenlinie als Achse deren Richtung (Anfang → Ende) nimmt; gemessen ist nur die y-Achse.
+2. **Schräge Ebene:** Erledigt, gegen Fusion gemessen: „Ebene unter Winkel“ +60° um die y-Achse hat die Normale (0,866; 0; 0,5) (stimmte bei uns schon); als Ziel ergibt sie 120° (3,1416 cm³, x −10..20, z 0..20 mm), die −60°-Ebene 60° (1,5708 cm³). Tests in `revolve_extent.rs` (`fusion_…`).
 3. **Projektionsachse aus** mit einer Achse außerhalb der Ebene: Fusion zeigt dasselbe wie projiziert; bei uns kommt eine Meldung.
 4. **Operationsvorschlag** beim Öffnen (Verbinden, Ausschneiden, Neuer Körper) gegen Fusion.
 5. **Mehrere Profile:** Sich berührende Profile ergeben einen Körper, getrennte mehrere.

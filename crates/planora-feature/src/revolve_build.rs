@@ -17,9 +17,9 @@ use planora_math::{DVec2, DVec3, Frame, TAU};
 use planora_sketch::{CurveId, CurveKind, Sketch};
 
 /// Drehsinn eines positiven Winkels gegenüber der Rechtsdrehung um die Achsrichtung (+1: gleich,
-/// −1: umgekehrt). Fusion lässt sich nur am Bild prüfen; der Handtest bestätigt das Vorzeichen,
-/// und nur hier muss es dann geändert werden.
-pub const ROTATION_SIGN: f64 = 1.0;
+/// −1: umgekehrt). Gegen Fusion gemessen (2026-12-16): Profil x 10..20 mm auf XY, Achse +y,
+/// +90° ergibt z 0..+20 mm – also gegen die Rechtsdrehung (die bei +y nach −z dreht).
+pub const ROTATION_SIGN: f64 = -1.0;
 
 /// Winkelspanne (Grad), ab der die Drehung als voll gilt, und kleinste Spanne, die noch ein
 /// Körper ist.

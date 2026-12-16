@@ -138,8 +138,8 @@ fn partial_90_has_six_faces_and_minus_90_has_the_same_volume() {
     assert_eq!(faces(b), 6);
     assert_vol(b, 750.0 * PI);
     assert_vol(b_neg, 750.0 * PI);
-    // +90°: Rechtsdrehung um +y bringt +x nach −z; −90° liegt auf der anderen Seite.
-    assert!(centre_z(b) < 0.0 && centre_z(b_neg) > 0.0);
+    // +90° dreht wie in Fusion (gemessen) von +x nach +z; −90° liegt auf der anderen Seite.
+    assert!(centre_z(b) > 0.0 && centre_z(b_neg) < 0.0);
     assert!((centre_z(b).abs() - centre_z(b_neg).abs()).abs() < 1e-6);
 }
 

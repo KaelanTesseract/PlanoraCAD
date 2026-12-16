@@ -293,3 +293,77 @@ fn to_object_with_two_sides_uses_opposite_directions() {
     let r = revolve(&mut d, s, axis, o);
     assert_vol(body_of(&d, r), 1250.0 * PI);
 }
+
+/// Kleinster und größter Punkt des Netzes (die Bogenmitte ist keine Ecke des Körpers).
+fn bounds(s: &Solid) -> (DVec3, DVec3) {
+    let options = TessellationOptions {
+        chord_tolerance: 1e-3,
+    };
+    let mesh = tessellate(s, &options).unwrap();
+    mesh.positions.iter().fold(
+        (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)),
+        |(lo, hi), p| (lo.min(*p), hi.max(*p)),
+    )
+}
+
+fn assert_near(got: f64, want: f64, what: &str) {
+    assert!((got - want).abs() <= 0.05, "{what}: {got} statt {want}");
+}
+
+fn angle(deg: f64) -> RevolveOptions {
+    RevolveOptions {
+        extent: RevolveExtent::Angle,
+        angle: deg,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn fusion_partial_plus_90_turns_towards_plus_z() {
+    // In Fusion gemessen (2026-12-16): +90° um die y-Achse ergibt z 0..+20 mm, −90° z −20..0.
+    let (mut d, s, axis) = base();
+    let plus = revolve(&mut d, s, axis, angle(90.0));
+    let (lo, hi) = bounds(body_of(&d, plus));
+    assert_near(lo.z, 0.0, "+90° z min");
+    assert_near(hi.z, 20.0, "+90° z max");
+
+    let (mut d, s, axis) = base();
+    let minus = revolve(&mut d, s, axis, angle(-90.0));
+    let (lo, hi) = bounds(body_of(&d, minus));
+    assert_near(lo.z, -20.0, "−90° z min");
+    assert_near(hi.z, 0.0, "−90° z max");
+}
+
+#[test]
+fn fusion_plane_at_plus_60_about_y_has_the_measured_normal() {
+    // In Fusion gemessen: „Ebene unter Winkel“ +60° um die y-Achse, Bezug XY, Normale
+    // (0,866; 0; 0,5).
+    let (mut d, _, _) = base();
+    let p = plane_about_y(&mut d, 60.0);
+    let n = d.plane_frame(p).unwrap().z;
+    let want = DVec3::new(60f64.to_radians().sin(), 0.0, 0.5);
+    assert!((n - want).length() < 1e-9, "{n:?}");
+}
+
+#[test]
+fn fusion_to_object_plus_60_plane_gives_120_degrees_on_the_plus_z_side() {
+    // In Fusion gemessen: Ebene +60° ⇒ 3,1416 cm³ (120°), x −10..20, z 0..20 mm;
+    // Ebene −60° ⇒ 1,5708 cm³ (60°), z 0..17,32 mm.
+    let (mut d, s, axis) = base();
+    let plus = plane_about_y(&mut d, 60.0);
+    let a = revolve(&mut d, s, axis, to_object(plane_target(plus)));
+    assert_vol(body_of(&d, a), 3141.59);
+    let (lo, hi) = bounds(body_of(&d, a));
+    assert_near(lo.x, -10.0, "+60 x min");
+    assert_near(hi.x, 20.0, "+60 x max");
+    assert_near(lo.z, 0.0, "+60 z min");
+    assert_near(hi.z, 20.0, "+60 z max");
+
+    let (mut d, s, axis) = base();
+    let minus = plane_about_y(&mut d, -60.0);
+    let b = revolve(&mut d, s, axis, to_object(plane_target(minus)));
+    assert_vol(body_of(&d, b), 1570.80);
+    let (lo, hi) = bounds(body_of(&d, b));
+    assert_near(lo.z, 0.0, "−60 z min");
+    assert_near(hi.z, 20.0 * 60f64.to_radians().sin(), "−60 z max");
+}

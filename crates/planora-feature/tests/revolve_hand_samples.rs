@@ -281,9 +281,9 @@ fn s8() -> Sample {
 fn s9() -> Sample {
     let mut doc = Document::new();
     let (s, refs, axis) = rechteck(&mut doc, (10.0, 20.0, 0.0, 10.0));
-    // Welche Halbebene zuerst kommt, hängt vom Vorzeichen der Drehrichtung ab: Gewählt wird die
-    // Ebene, die 120° (nicht 60°) ergibt.
-    let angle = if ROTATION_SIGN > 0.0 { -60.0 } else { 60.0 };
+    // Ebene +60° um die y-Achse (Normale (0,866; 0; 0,5)): In Fusion gemessen ergibt sie 120°
+    // (3,1416 cm³, Körper bei z 0..20 mm).
+    let angle = 60.0;
     let plane = doc
         .add_feature(
             "Ebene 1",
@@ -312,9 +312,8 @@ fn s9() -> Sample {
                 60° gegen die Profilebene geneigt. Gedreht wird bis zur Halbebene bei 120°.",
         formula: "3000 π · 120/360 = 1000 π",
         expected: 1000.0 * PI,
-        check: "Ein 120°-Ring. In Fusion: gleiche Ebene durch die y-Achse (Winkel 60° zur \
-                Skizzenebene) als Ziel wählen; die Drehrichtung bestimmt, welche Halbebene \
-                zuerst erreicht wird.",
+        check: "Ein 120°-Ring bei z ≥ 0. In Fusion: Ebene unter Winkel +60° um die y-Achse \
+                (Bezug XY) als Ziel wählen; gemessen 3,1416 cm³.",
         doc,
     }
 }
