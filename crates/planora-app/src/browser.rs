@@ -3313,12 +3313,17 @@ fn run(state: &mut AppState, action: Action) {
         Action::Select(id)
             if is_axis_feature(state, id)
                 && (crate::pull_pick::picking_direction(state)
-                    || state.plane_pick.is_some()
+                    || state.plane_pick.as_ref().is_some_and(|p| p.filter.axes)
                     || crate::spun_profile_dialog::wants_own_axis(state)) =>
         {
             if crate::pull_pick::picking_direction(state) {
+                // Wie der Klick in der Ansicht: Eine Achse ohne Gerade wird mit Meldung abgelehnt.
+                let found = crate::pull_pick::direction_from_pick(state, Pick::Axis(id));
                 if let Some(p) = state.pull_pick.as_mut() {
-                    p.clicked = Some(DirectionRef::ConstructionAxis(id));
+                    p.rejected = found.is_none();
+                    if found.is_some() {
+                        p.clicked = found;
+                    }
                 }
             } else if let Some(p) = state.plane_pick.as_mut() {
                 p.clicked = Some(PlaneClick::View(Pick::Axis(id)));

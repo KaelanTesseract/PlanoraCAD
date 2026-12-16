@@ -911,7 +911,9 @@ fn revolve_about_a_failed_axis_reports_the_axis() {
         FeatureStatus::Error(_)
     ));
     match &d.feature(r).unwrap().status {
-        FeatureStatus::Skipped(m) => assert!(m.contains("Achse 1"), "{m}"),
+        FeatureStatus::Skipped(m) => {
+            assert_eq!(m, &tr!("feature-dep-error", name = "Achse 1"))
+        }
         s => panic!("{s:?}"),
     }
     assert!(

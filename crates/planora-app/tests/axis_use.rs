@@ -495,6 +495,16 @@ fn tree_click_on_an_axis_fills_the_active_axis_field() {
         Some(DirectionRef::ConstructionAxis(a))
     );
 
+    // Eine Achse mit Fehler wird im Baum wie in der Ansicht abgelehnt: kein Eintrag, Meldung.
+    let mut s = AppState::new();
+    let _ = failed_axis(&mut s);
+    s.pull_pick = Some(PullPick::new(PickField::Direction));
+    let mut t = Tree::new();
+    t.click_row(&mut s, "Achse X");
+    assert_eq!(s.pull_pick.as_ref().unwrap().clicked, None);
+    assert_eq!(s.message, Some(tr!("pull-direction-bad")));
+    assert_eq!(s.pull_pick.as_ref().map(|p| p.rejected), Some(true));
+
     // Achsfeld eines Ebenen-Fensters (Ebene unter Winkel): Der Klick geht als `Pick::Axis`
     // ans Fenster, das ihn wie einen Klick in der Ansicht nimmt.
     let mut s = AppState::new();
@@ -507,6 +517,29 @@ fn tree_click_on_an_axis_fills_the_active_axis_field() {
     let mut d = PlaneDialog::new(PlaneCommand::Angle);
     assert!(d.take_click(&s, click.unwrap()));
     assert_eq!(d.slot(0), Some(&SlotValue::Axis(AxisRef::Construction(a))));
+
+    // Achsfeld des Fensters „Drehen“: derselbe Weg über `plane_pick`, das Formular nimmt den Klick.
+    let mut s = AppState::new();
+    let sk = revolve_sketch(&mut s);
+    let a = y_axis(&mut s);
+    let mut f = RevolveForm::new_create(&s, sk, None);
+    f.set_active(RevolveField::Axis);
+    s.plane_pick = Some(pick_state(PickFilter {
+        edges: true,
+        faces: true,
+        sketch_curves: true,
+        axes: true,
+        ..PickFilter::VERTICES
+    }));
+    let mut t = Tree::new();
+    t.click_row(&mut s, "Achse 1");
+    let click = s.plane_pick.as_ref().unwrap().clicked.expect("Klick");
+    f.take_click(&s, click);
+    assert_eq!(f.error(&s), None);
+    assert_eq!(
+        *f.axis(),
+        AxisChoice::Other(RevolveAxisRef::Axis(AxisRef::Construction(a)))
+    );
 
     // Achsfeld des Drehprofils.
     let (mut s, body, axis) = spun_rig();
