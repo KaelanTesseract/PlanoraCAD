@@ -324,6 +324,8 @@ fn turn_normal(
     solids: &[&Solid],
     tol: &Tolerance,
 ) -> DVec3 {
+    // Ein Fehler hier ist harmlos: Ist die Ebene der Skizze nicht auflösbar, ist die Skizze selbst
+    // fehlerhaft und `profile_and_axis` ist an `input_sketch` schon gescheitert; es gilt der Rahmen.
     sketch
         .and_then(|s| sketch_fusion_normal(doc, s, solids, tol).ok())
         .unwrap_or(frame.z)

@@ -698,3 +698,63 @@ fn fusion_normal_of_three_points() {
         .unwrap();
     assert_near(fusion_n(&d, PlaneBase::Plane(id)), -DVec3::Y);
 }
+
+#[test]
+fn fusion_normal_of_intersecting_midplanes_matches_the_fusion_measurements() {
+    // Gemessen in Fusion (n = xDirection × yDirection); Mittelebene (a, b) = normalize(n_a − n_b)
+    // mit den Fusion-Normalen der Grundebenen (XY z, XZ y, YZ x), nicht mit unseren Rahmen.
+    let s = std::f64::consts::FRAC_1_SQRT_2;
+    let cases = [
+        (StandardPlane::XZ, StandardPlane::XY, DVec3::new(0.0, s, -s)),
+        (StandardPlane::XY, StandardPlane::XZ, DVec3::new(0.0, -s, s)),
+        (StandardPlane::XY, StandardPlane::YZ, DVec3::new(-s, 0.0, s)),
+        (StandardPlane::YZ, StandardPlane::XZ, DVec3::new(s, -s, 0.0)),
+    ];
+    for (a, b, want) in cases {
+        let mut d = Document::new();
+        let id = d
+            .add_feature(
+                "Ebene1",
+                plane(PlaneDef::Mid {
+                    a: PlaneBase::Standard(a),
+                    b: PlaneBase::Standard(b),
+                }),
+            )
+            .unwrap();
+        assert_near(fusion_n(&d, PlaneBase::Plane(id)), want);
+    }
+}
+
+#[test]
+fn sketch_on_a_box_face_has_the_outer_normal_on_all_six_faces() {
+    let mut d = Document::new();
+    let cube = add_box(&mut d, DVec3::new(10.0, 20.0, 30.0));
+    for n in [
+        DVec3::X,
+        -DVec3::X,
+        DVec3::Y,
+        -DVec3::Y,
+        DVec3::Z,
+        -DVec3::Z,
+    ] {
+        let face = face_with_normal(solid(&d, cube), n);
+        let sk = Sketch::new(Frame::WORLD, "S", Tolerance::default());
+        let s = d
+            .add_feature(
+                "Skizze1",
+                FeatureKind::Sketch(SketchFeature {
+                    sketch: sk,
+                    plane: SketchPlane::OnFace(face.clone()),
+                    copies: vec![],
+                    formulas: Default::default(),
+                    text_formulas: Default::default(),
+                }),
+            )
+            .unwrap();
+        assert_near(d.sketch_of(s).unwrap().frame().z, n);
+        let solids = [solid(&d, cube)];
+        let got = planes::fusion_normal(&d, &PlaneBase::Face(face), &solids, &Tolerance::default())
+            .unwrap();
+        assert_near(got, n);
+    }
+}

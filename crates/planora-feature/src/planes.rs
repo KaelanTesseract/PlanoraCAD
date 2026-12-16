@@ -360,6 +360,7 @@ fn fusion_def_normal(
                     fusion_standard_normal(StandardPlane::XY)
                 }
                 AxisRef::Standard(StdAxis::Z) => fusion_standard_normal(StandardPlane::XZ),
+                // Kante: Bezug ist die Außennormale der angrenzenden ebenen Fläche, in Fusion wie bei uns.
                 AxisRef::Edge(_) => frame_reference,
                 AxisRef::SketchLine { sketch, .. } => {
                     sketch_fusion_normal(doc, *sketch, solids, tol)?
