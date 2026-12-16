@@ -12,7 +12,6 @@
 //! und das Ziel über [`AppState::plane_pick`] (wie die Felder des Fensters „Extrudieren“). Die
 //! Ursprungsachsen stehen in der Liste der Achse.
 
-use crate::browser::error_color;
 use crate::create_dialog::axis_candidates;
 use crate::dialog::{Dialog, DialogSize};
 use crate::extrude_dialog::{
@@ -26,7 +25,7 @@ use crate::plane_dialog::{PlaneClick, SlotValue, axis_label, describe};
 use crate::profile_pick;
 use crate::profile_pick_ui;
 use crate::revolve_grip::{RevolveGripMove, RevolveGripSpec, RevolveGrips};
-use crate::state::suggest_op_revolve;
+use crate::state::suggest_op_revolve_with;
 use crate::state::{
     AppState, PickFilter, RevolveSpec, affected_later_steps_revolve, check_revolve,
 };
@@ -743,7 +742,8 @@ impl RevolveForm {
             let editing = self.editing();
             match planora_feature::extrude_touched_bodies(&state.document, &key.0, editing) {
                 Ok(touched) => {
-                    let suggestion = suggest_op_revolve(state, &base, editing);
+                    let suggestion =
+                        suggest_op_revolve_with(state, &base, editing, || touched.clone());
                     self.touch = Some(Touch {
                         key,
                         touched,
@@ -755,10 +755,11 @@ impl RevolveForm {
                 Err(_) => match self.touch.as_mut() {
                     Some(t) => t.key = key,
                     None => {
+                        let suggestion = suggest_op_revolve_with(state, &base, editing, Vec::new);
                         self.touch = Some(Touch {
                             key,
                             touched: Vec::new(),
-                            suggestion: BodyOp::NewBody,
+                            suggestion,
                         });
                     }
                 },
@@ -1226,9 +1227,8 @@ impl RevolveForm {
                     .ok()
                     .and_then(|s| check_revolve(s, st.kernel.tolerance.linear).err());
                 ready = errors.is_empty() && check.is_ok() && problem.is_none();
-                let dark = ui.visuals().dark_mode;
                 for e in &errors {
-                    ui.colored_label(error_color(dark), e);
+                    operation_ui::error_text(ui, used, e);
                 }
                 // Fehlende Wahl (Profil steht schon unter der Liste) als Hinweis.
                 if errors.is_empty()
@@ -1238,16 +1238,16 @@ impl RevolveForm {
                     ui.weak(e.text());
                 }
                 if let Some(e) = &problem {
-                    ui.colored_label(error_color(dark), e);
+                    operation_ui::error_text(ui, used, e);
                 }
                 if let Some(e) = &self.error {
-                    ui.colored_label(error_color(dark), e.text());
+                    operation_ui::error_text(ui, used, &e.text());
                 } else if check.is_ok()
                     && problem.is_none()
                     && let Some(e) = st.extrude_preview.as_ref().and_then(|p| p.error())
                 {
                     // Dieselbe Meldung wie beim Übernehmen.
-                    ui.colored_label(error_color(dark), e);
+                    operation_ui::error_text(ui, used, e);
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {

@@ -313,6 +313,18 @@ pub struct RevolveAxisGeometry {
     pub zero_dir: DVec3,
     /// Größter Abstand des Profils von der Achse.
     pub radius: f64,
+    /// Normale der Profilebene; bei einer Skizze auf einer Körperfläche und bei Flächenprofilen
+    /// zeigt sie aus dem Körper heraus.
+    pub profile_normal: DVec3,
+}
+
+impl RevolveAxisGeometry {
+    /// Richtung, in die sich das Profil am Anfang einer Drehung um den Winkel `angle` (Grad,
+    /// Seite 1, mit Vorzeichen) bewegt; Null bei Winkel 0.
+    pub fn start_direction(&self, angle: f64) -> DVec3 {
+        let sign = if angle == 0.0 { 0.0 } else { angle.signum() };
+        self.axis_dir.cross(self.zero_dir) * (ROTATION_SIGN * sign)
+    }
 }
 
 /// Achse und Profilseite der Drehung `kind` mit denselben Regeln wie [`tools`] (für die Griffe).
@@ -355,6 +367,7 @@ pub(crate) fn axis_geometry(
         axis_dir: af.z,
         zero_dir: af.x,
         radius,
+        profile_normal: frame.z,
     })
 }
 

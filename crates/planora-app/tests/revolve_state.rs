@@ -8,8 +8,8 @@ use planora_app::state::*;
 use planora_app::workspace::*;
 use planora_feature::{
     BodyOp, BodyRef, Document, FeatureId, FeatureKind, FeatureStatus, Formulas, Participants,
-    ProfileSel, RevolveDirection, RevolveExtent, RevolveOptions, RevolveSide2, SketchPlane,
-    StandardPlane,
+    ProfileSel, RevolveAxisRef, RevolveDirection, RevolveExtent, RevolveOptions, RevolveSide2,
+    SketchPlane, StandardPlane,
 };
 use planora_i18n::tr;
 use planora_math::{DVec2, DVec3};
@@ -295,19 +295,82 @@ fn suggest_op_join_when_the_tool_touches_a_body() {
 }
 
 #[test]
-fn suggest_op_cut_when_revolving_into_the_body_from_a_face() {
+fn suggest_op_from_a_face_follows_the_start_direction_like_extrude() {
+    // Wie beim Extrudieren: Profil auf einer Körperfläche, eine Seite mit Winkel – die
+    // Anfangsrichtung der Drehung entscheidet (aus dem Körper heraus Verbinden, hinein
+    // Ausschneiden). Voll gedreht geht es in beide Richtungen: Berührung ⇒ Verbinden.
     let mut s = AppState::new();
     let q = quader(&mut s, "Quader 1", DVec3::ZERO);
     let face = top_face(&s, q);
-    // Profil auf der Deckfläche, Achse in der Fläche: die Drehung geht durch den Stab hindurch.
     let (sk, profiles, axis) = skizze(
         &mut s,
         SketchPlane::OnFace(face),
         rect(1.0, 1.0, 3.0, 3.0),
         y_axis(),
     );
-    let sp = spec(sk, profiles, axis, RevolveOptions::default());
-    assert_eq!(suggest_op_revolve(&s, &sp, None), BodyOp::Cut);
+    let full = spec(sk, profiles.clone(), axis, RevolveOptions::default());
+    assert_eq!(suggest_op_revolve(&s, &full, None), BodyOp::Join);
+    let plus = suggest_op_revolve(&s, &spec(sk, profiles.clone(), axis, angle(90.0)), None);
+    let minus = suggest_op_revolve(&s, &spec(sk, profiles, axis, angle(-90.0)), None);
+    let mut both = [plus, minus];
+    both.sort_by_key(|o| format!("{o:?}"));
+    assert_eq!(both, [BodyOp::Cut, BodyOp::Join], "{plus:?} / {minus:?}");
+}
+
+/// Ring 270° um die y-Achse (Profil x 10..20, y 0..10 auf XY) und die Stirnfläche an der Lücke
+/// als Flächenprofil (ihre Außennormale zeigt in die Lücke).
+fn ring_gap(s: &mut AppState) -> (FeatureId, CurveId, planora_feature::FaceRef) {
+    let (sk, profiles, axis) = ring(s);
+    let r = s
+        .create_revolve(spec(sk, profiles, axis, angle(270.0)))
+        .unwrap();
+    let solid = s.document.body(body(r, 0)).unwrap();
+    let (id, _) = solid
+        .faces
+        .iter()
+        .find(|(f, _)| {
+            // Die Stirnfläche bei 270° liegt in der Ebene x = 0.
+            planora_sketch::plane_of_face(solid, *f)
+                .is_some_and(|fr| fr.z.dot(DVec3::X).abs() > 0.999)
+        })
+        .unwrap();
+    let face = planora_feature::FaceRef::from_face(solid, id, &planora_math::Tolerance::default())
+        .unwrap();
+    (sk, axis, face)
+}
+
+#[test]
+fn suggest_op_filling_the_gap_of_a_ring_is_join() {
+    // Handtest Befund 2: Die Lücke eines 270°-Rings füllen schlug „Ausschneiden“ vor.
+    let mut s = AppState::new();
+    let (sk, axis, face) = ring_gap(&mut s);
+    let y = RevolveAxisRef::Axis(planora_feature::planes::AxisRef::Standard(
+        planora_feature::planes::StdAxis::Y,
+    ));
+    let with = |o: RevolveOptions| {
+        spec(
+            sk,
+            ProfileSel::Faces(vec![face.clone()]),
+            axis,
+            RevolveOptions {
+                axis: Some(y.clone()),
+                ..o
+            },
+        )
+    };
+    // +90° dreht aus der Stirnfläche heraus in die Lücke, −90° in den Ring hinein.
+    assert_eq!(
+        suggest_op_revolve(&s, &with(angle(90.0)), None),
+        BodyOp::Join
+    );
+    assert_eq!(
+        suggest_op_revolve(&s, &with(angle(-90.0)), None),
+        BodyOp::Cut
+    );
+    assert_eq!(
+        suggest_op_revolve(&s, &with(RevolveOptions::default()), None),
+        BodyOp::Join
+    );
 }
 
 #[test]

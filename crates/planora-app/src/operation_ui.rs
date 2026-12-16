@@ -260,6 +260,21 @@ pub fn body_rows(
     }
 }
 
+/// Rote Meldung unter den Eingaben, auf die Breite des Inhalts `width` umgebrochen (sonst
+/// schnitte der Fensterrand eine lange Meldung ab, Handtest Drehen Befund 2).
+pub fn error_text(ui: &mut egui::Ui, width: f32, text: &str) {
+    let color = crate::browser::error_color(ui.visuals().dark_mode);
+    let width = if width > 0.0 {
+        width
+    } else {
+        ui.available_width()
+    };
+    ui.scope(|ui| {
+        ui.set_max_width(width);
+        ui.add(egui::Label::new(egui::RichText::new(text).color(color)).wrap());
+    });
+}
+
 /// Hinweis, wie viele spätere Schritte das Übernehmen umhängt (nichts bei 0).
 pub fn later_steps_note(ui: &mut egui::Ui, n: usize) {
     if n > 0 {

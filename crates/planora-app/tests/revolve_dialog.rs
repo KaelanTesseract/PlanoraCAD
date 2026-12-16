@@ -967,3 +967,51 @@ fn formula_names_resolve_in_the_angle_field() {
     f.set_kind(RevolveKind::ToObject);
     assert_eq!(f.spec(&s).unwrap_err().text(), tr!("revolve-pick-target"));
 }
+
+impl Rig {
+    /// Zeichnet, bis die Vorschau fertig gerechnet hat (ihre Meldung steht dann im Fenster).
+    fn settle_preview(&mut self) -> Vec<Seen> {
+        for _ in 0..3 {
+            self.settle();
+            let st = self.st();
+            if let Some(mut pv) = st.extrude_preview.take() {
+                pv.settle(st);
+                st.extrude_preview = Some(pv);
+            }
+        }
+        self.settle()
+    }
+
+    fn preview_error(&mut self) -> Option<String> {
+        self.st()
+            .extrude_preview
+            .as_ref()
+            .and_then(|p| p.error())
+            .map(str::to_string)
+    }
+}
+
+#[test]
+fn long_red_message_wraps_inside_the_window() {
+    // Handtest Befund 2: Die rote Meldung war am Fensterrand abgeschnitten.
+    let (w, _) = sketch_ws();
+    let mut rig = Rig::new(w);
+    open(&mut rig);
+    // Ausschneiden ohne Körper: Die Vorschau meldet, dass das Werkzeug nichts trifft.
+    rig.form().set_op(BodyOp::Cut);
+    let seen = rig.settle_preview();
+    let e = rig.preview_error().expect("Meldung der Vorschau");
+    let shown = seen
+        .iter()
+        .find(|s| s.text == e)
+        .unwrap_or_else(|| panic!("„{e}“ fehlt: {}", all(&seen)));
+    assert!(
+        shown.rect.right() <= shown.clip.right() + 0.5,
+        "abgeschnitten: {:?} in {:?}",
+        shown.rect,
+        shown.clip
+    );
+    // Der Satz endet nicht mehr mitten im Gedanken („… brauchen mindestens einen“), was im
+    // Handtest wie abgeschnitten aussah.
+    assert!(e.ends_with("mindestens einen Körper berühren."), "{e}");
+}

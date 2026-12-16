@@ -10,7 +10,6 @@
 //! [`crate::profile_pick`], Flächen und Kurven als Profil, Start- und Zielobjekt über
 //! [`AppState::plane_pick`] (wie die Felder eines Ebenen-Fensters).
 
-use crate::browser::error_color;
 use crate::dialog::{Dialog, DialogSize};
 use crate::extrude_grip::{ExtrudeGripSpec, ExtrudeGrips, GripMove};
 use crate::formula_field::{FormulaField, names_hint, resolve_kept, stored_text};
@@ -1537,9 +1536,8 @@ impl ExtrudeForm {
                 operation_ui::later_steps_note(ui, later);
                 let check = self.spec(st);
                 ready = errors.is_empty() && check.is_ok();
-                let dark = ui.visuals().dark_mode;
                 for e in &errors {
-                    ui.colored_label(error_color(dark), e);
+                    operation_ui::error_text(ui, used, e);
                 }
                 // Fehlende Wahl (Profil steht schon unter der Liste) als Hinweis.
                 if errors.is_empty()
@@ -1549,12 +1547,12 @@ impl ExtrudeForm {
                     ui.weak(e.text());
                 }
                 if let Some(e) = &self.error {
-                    ui.colored_label(error_color(dark), e.text());
+                    operation_ui::error_text(ui, used, &e.text());
                 } else if check.is_ok()
                     && let Some(e) = st.extrude_preview.as_ref().and_then(|p| p.error())
                 {
                     // Dieselbe Meldung wie beim Übernehmen.
-                    ui.colored_label(error_color(dark), e);
+                    operation_ui::error_text(ui, used, e);
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {

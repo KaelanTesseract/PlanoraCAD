@@ -7329,27 +7329,41 @@ pub fn suggest_op_with(
     touched: impl FnOnce() -> Vec<BodyRef>,
 ) -> BodyOp {
     let doc = &state.document;
-    let on_face = match &spec.profiles {
-        ProfileSel::Faces(f) => !f.is_empty(),
-        _ => matches!(
-            doc.feature(spec.sketch).map(|f| &f.kind),
-            Some(FeatureKind::Sketch(sf)) if matches!(sf.plane, SketchPlane::OnFace(_))
-        ),
-    };
     let o = &spec.options;
     // Der Rahmen einer Skizze auf einer Fläche und der eines Flächenprofils zeigt mit `z` aus
-    // dem Körper heraus (`plane_of_face`).
-    if on_face
+    // dem Körper heraus (`plane_of_face`): Die Höhe ist die Richtung entlang der Außennormale.
+    let outward = (profile_on_face(doc, spec.sketch, &spec.profiles)
         && o.direction == planora_feature::ExtrudeDirection2::OneSide
         && o.extent == planora_feature::Extent::Distance
-        && o.start == planora_feature::ExtrudeStart::ProfilePlane
-        && spec.height != 0.0
-    {
-        return if spec.height > 0.0 {
-            BodyOp::Join
-        } else {
-            BodyOp::Cut
-        };
+        && o.start == planora_feature::ExtrudeStart::ProfilePlane)
+        .then_some(spec.height);
+    suggest_by_rule(doc, outward, touched)
+}
+
+/// Liegt das Profil auf einer Körperfläche (Flächen als Profil oder Skizze auf einer Fläche)?
+fn profile_on_face(doc: &Document, sketch: FeatureId, profiles: &ProfileSel) -> bool {
+    match profiles {
+        ProfileSel::Faces(f) => !f.is_empty(),
+        _ => matches!(
+            doc.feature(sketch).map(|f| &f.kind),
+            Some(FeatureKind::Sketch(sf)) if matches!(sf.plane, SketchPlane::OnFace(_))
+        ),
+    }
+}
+
+/// Gemeinsame Regel des Vorschlags (Extrudieren und Drehen): `outward` ist die Anfangsrichtung
+/// des Werkzeugs entlang der Außennormale der Profilfläche, wenn sie allein entscheidet (heraus
+/// Verbinden, hinein Ausschneiden); sonst Verbinden, wenn das Werkzeug einen eingeblendeten
+/// Körper berührt, sonst Neuer Körper.
+fn suggest_by_rule(
+    doc: &Document,
+    outward: Option<f64>,
+    touched: impl FnOnce() -> Vec<BodyRef>,
+) -> BodyOp {
+    match outward {
+        Some(d) if d > 0.0 => return BodyOp::Join,
+        Some(d) if d < 0.0 => return BodyOp::Cut,
+        _ => {}
     }
     if touched().iter().any(|r| doc.body_shown(*r)) {
         BodyOp::Join
@@ -7388,42 +7402,48 @@ pub fn affected_later_steps(state: &AppState, id: FeatureId, spec: &ExtrudeSpec)
     later.len()
 }
 
-/// Vorschlag der Operation für die Drehung (Spec §6, wie [`suggest_op`]): Berührt das Werkzeug
-/// keinen eingeblendeten Körper, Neuer Körper; sonst Verbinden. Liegt das Profil auf einer
-/// Körperfläche (Flächen als Profil oder Skizze auf einer Fläche) und überstreicht die Drehung
-/// den Körper in sich hinein (das Werkzeug nimmt als Ausschneiden etwas weg), Ausschneiden.
-/// Gerechnet an der Stelle vor der bearbeiteten Drehung `editing`, beim Anlegen (`None`) am
-/// Marker.
+/// Vorschlag der Operation für die Drehung mit derselben Regel wie [`suggest_op`]: Liegt das
+/// Profil auf einer Körperfläche und dreht es eine Seite um einen Teilwinkel, entscheidet die
+/// Anfangsrichtung der Drehung entlang der Außennormale (heraus Verbinden, hinein
+/// Ausschneiden); sonst Verbinden, wenn das Werkzeug einen eingeblendeten Körper berührt, sonst
+/// Neuer Körper. Gerechnet an der Stelle vor der bearbeiteten Drehung `editing`, beim Anlegen
+/// (`None`) am Marker.
 pub fn suggest_op_revolve(
     state: &AppState,
     spec: &RevolveSpec,
     editing: Option<FeatureId>,
 ) -> BodyOp {
-    let doc = &state.document;
-    let touched_with = |op: BodyOp| -> Vec<BodyRef> {
+    suggest_op_revolve_with(state, spec, editing, || {
+        // Berührt im Sinne von Verbinden (auch Fläche an Fläche), unabhängig von der Operation.
         let mut probe = spec.clone();
-        probe.options.op = op;
+        probe.options.op = BodyOp::Join;
         probe.options.participants = planora_feature::Participants::default();
-        planora_feature::extrude_touched_bodies(doc, &probe.kind(), editing).unwrap_or_default()
-    };
-    let on_face = match &spec.profiles {
-        ProfileSel::Faces(f) => !f.is_empty(),
-        _ => matches!(
-            doc.feature(spec.sketch).map(|f| &f.kind),
-            Some(FeatureKind::Sketch(sf)) if matches!(sf.plane, SketchPlane::OnFace(_))
-        ),
-    };
-    if on_face && touched_with(BodyOp::Cut).iter().any(|r| doc.body_shown(*r)) {
-        return BodyOp::Cut;
-    }
-    if touched_with(BodyOp::Join)
-        .iter()
-        .any(|r| doc.body_shown(*r))
-    {
-        BodyOp::Join
-    } else {
-        BodyOp::NewBody
-    }
+        planora_feature::extrude_touched_bodies(&state.document, &probe.kind(), editing)
+            .unwrap_or_default()
+    })
+}
+
+/// Wie [`suggest_op_revolve`] mit den schon bekannten berührten Körpern (`touched` wird nur
+/// gerufen, wenn die Richtung allein nicht entscheidet).
+pub fn suggest_op_revolve_with(
+    state: &AppState,
+    spec: &RevolveSpec,
+    editing: Option<FeatureId>,
+    touched: impl FnOnce() -> Vec<BodyRef>,
+) -> BodyOp {
+    let doc = &state.document;
+    let o = &spec.options;
+    let partial = o.direction == planora_feature::RevolveDirection::OneSide
+        && o.extent == planora_feature::RevolveExtent::Angle
+        && o.angle.is_finite()
+        && o.angle.abs() < 360.0;
+    let outward = (partial && profile_on_face(doc, spec.sketch, &spec.profiles))
+        .then(|| planora_feature::revolve_axis_geometry(doc, &spec.kind(), editing).ok())
+        .flatten()
+        .map(|g| g.start_direction(o.angle).dot(g.profile_normal))
+        // Eine Achse senkrecht zur Fläche entscheidet nichts (Bewegung in der Fläche).
+        .filter(|d| d.abs() > 1e-9);
+    suggest_by_rule(doc, outward, touched)
 }
 
 /// Wie viele spätere Features die Bearbeitung der Drehung `id` mit `spec` betrifft (wie
