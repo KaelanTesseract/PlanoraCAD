@@ -361,6 +361,7 @@ pub fn measure_pick(
                 faces: true,
                 sketch_points: false,
                 sketch_curves: false,
+                axes: false,
             };
             match state.pick_with(cursor, viewport, bodies)? {
                 Pick::Face(FaceRef { body, .. })
@@ -603,6 +604,8 @@ fn from_pick(state: &AppState, pick: Pick) -> Option<MeasureTarget> {
         Pick::Edge(r) => MeasureTarget::Edge(r),
         Pick::Face(r) => MeasureTarget::Face(r),
         Pick::Plane(id) => MeasureTarget::Plane(id),
+        // Konstruktionsachsen misst „Messen“ nicht (der Filter wählt sie nicht).
+        Pick::Axis(_) => return None,
         Pick::SketchCurve { sketch, curve } => MeasureTarget::SketchCurve {
             sketch: SketchSource::Finished(sketch),
             curve,

@@ -20,7 +20,8 @@ use planora_mesh::{
 };
 use planora_render::{
     BodyStyle, EdgeRef, FaceRef, Highlight, OrbitCamera, Palette, Pick, PlaneRect, Ray, SceneData,
-    build_scene_styled, pick_edge_boxed, pick_face_indexed, pick_plane, pick_vertex_boxed,
+    build_scene_styled, pick_axis, pick_edge_boxed, pick_face_indexed, pick_plane,
+    pick_vertex_boxed,
 };
 use planora_sketch::constraint::ConstraintKind;
 use planora_sketch::helpers::Included;
@@ -1103,6 +1104,8 @@ fn sketch_label() -> String {
 }
 /// Fangweite für Kanten (auch die Schnittkanten von „Messen“, 10c).
 pub(crate) const PICK_EDGE_PX: f32 = 6.0;
+/// Fangweite für Konstruktionsachsen in Bildpunkten (TP 5c).
+pub(crate) const AXIS_PICK_PX: f64 = 6.0;
 /// Fangweite für Eckpunkte bei der Punktwahl (Skizzen 6, „Ebene durch drei Punkte“) und für
 /// die Fangpunkte von „Messen“.
 pub const PICK_VERTEX_PX: f32 = 8.0;
@@ -1123,6 +1126,8 @@ pub struct PickFilter {
     pub sketch_points: bool,
     /// Kurven fertiger, sichtbarer Skizzen (Skizzen 12); normale Auswahl und Achsenfelder.
     pub sketch_curves: bool,
+    /// Konstruktionsachsen (TP 5c); normale Auswahl und Achsfelder (Kanten, Drehen, Zugrichtung).
+    pub axes: bool,
 }
 
 impl PickFilter {
@@ -1135,6 +1140,7 @@ impl PickFilter {
         faces: true,
         sketch_points: true,
         sketch_curves: true,
+        axes: true,
     };
     /// Nur Flächen und Kanten (Projizieren und Schneiden im Skizzen-Modus).
     pub const GEOMETRY: PickFilter = PickFilter {
@@ -1144,6 +1150,7 @@ impl PickFilter {
         faces: true,
         sketch_points: false,
         sketch_curves: false,
+        axes: false,
     };
     /// Punktwahl: Eckpunkte vor allem anderen, dann Kanten und Flächen. Ebenen zählen nicht
     /// und verdecken keine Ecken (die Punkte liegen oft hinter einer schon gezeichneten Ebene).
@@ -1154,6 +1161,7 @@ impl PickFilter {
         faces: true,
         sketch_points: false,
         sketch_curves: false,
+        axes: false,
     };
     /// „3D-Geometrie einbeziehen“ (Skizzen 10): Ecken, Kanten, Flächen und Ebenen.
     pub const INCLUDE: PickFilter = PickFilter {
@@ -1163,6 +1171,7 @@ impl PickFilter {
         faces: true,
         sketch_points: false,
         sketch_curves: false,
+        axes: false,
     };
     /// „Im Modell wählen“ einer Skizze (Plug-in-Dialog): nur Kurven und Punkte fertiger Skizzen
     /// (Körper verdecken sie weiter).
@@ -1173,6 +1182,7 @@ impl PickFilter {
         faces: false,
         sketch_points: true,
         sketch_curves: true,
+        axes: false,
     };
     /// Bezug eines Ebenen-Fensters: Flächen und Ebenen, keine Kanten.
     pub const BASES: PickFilter = PickFilter {
@@ -1182,6 +1192,7 @@ impl PickFilter {
         faces: true,
         sketch_points: false,
         sketch_curves: false,
+        axes: false,
     };
     /// Nur Flächen (Tangentialebene).
     pub const FACES: PickFilter = PickFilter {
@@ -1191,6 +1202,7 @@ impl PickFilter {
         faces: true,
         sketch_points: false,
         sketch_curves: false,
+        axes: false,
     };
     /// Nur Kanten (Achse der Ebene unter Winkel).
     pub const EDGES: PickFilter = PickFilter {
@@ -1200,6 +1212,7 @@ impl PickFilter {
         faces: false,
         sketch_points: false,
         sketch_curves: false,
+        axes: true,
     };
     /// Nur Eckpunkte („Ebene durch drei Punkte“).
     pub const VERTICES: PickFilter = PickFilter {
@@ -1209,6 +1222,7 @@ impl PickFilter {
         faces: false,
         sketch_points: false,
         sketch_curves: false,
+        axes: false,
     };
     /// Alles, was „Messen“ wählt (Teilprojekt 10a): Ebenen, Ecken, Kanten, Flächen,
     /// Skizzenpunkte und -kurven.
@@ -1219,6 +1233,7 @@ impl PickFilter {
         faces: true,
         sketch_points: true,
         sketch_curves: true,
+        axes: false,
     };
 }
 const BODY_GAP_MM: f64 = 10.0;
@@ -1683,6 +1698,8 @@ impl AppState {
             }
             // Eine Ebene hängt an keinem Körper; sie bleibt, solange sie gezeichnet wird.
             Pick::Plane(id) => self.plane_rect(id).map(|_| pick),
+            // Ebenso eine Konstruktionsachse.
+            Pick::Axis(id) => self.axis_segment(id).map(|_| pick),
             // Eine Skizzenkurve oder ein Skizzenpunkt bleibt, solange es sie gibt.
             Pick::SketchCurve { sketch, curve } => self
                 .document
@@ -1750,7 +1767,7 @@ impl AppState {
         // Zwischenspeicher des Dokuments (Skizzen 12, Task 12).
         let (folder, sketch) = match self.document.feature(id).map(|f| &f.kind) {
             Some(FeatureKind::Sketch(_)) => (v.folders.sketches, true),
-            Some(FeatureKind::Plane(_)) => (v.folders.planes, false),
+            Some(FeatureKind::Plane(_) | FeatureKind::Axis(_)) => (v.folders.planes, false),
             Some(FeatureKind::Canvas(_)) => (v.folders.canvases, false),
             _ => (false, false),
         };
@@ -1963,7 +1980,10 @@ impl AppState {
         let hideable = self.document.feature(id).is_some_and(|f| {
             matches!(
                 f.kind,
-                FeatureKind::Sketch(_) | FeatureKind::Plane(_) | FeatureKind::Canvas(_)
+                FeatureKind::Sketch(_)
+                    | FeatureKind::Plane(_)
+                    | FeatureKind::Axis(_)
+                    | FeatureKind::Canvas(_)
             )
         });
         if !hideable || (hidden && self.open_sketch_id() == Some(id)) {
@@ -2102,7 +2122,7 @@ impl AppState {
     /// die Szene wird neu gebaut.
     fn sync_visibility(&mut self) {
         let hidden = |s: &Self, p: Option<Pick>| match p {
-            Some(Pick::Plane(id)) => s.is_feature_hidden(id),
+            Some(Pick::Plane(id) | Pick::Axis(id)) => s.is_feature_hidden(id),
             Some(Pick::SketchCurve { sketch, .. } | Pick::SketchPoint { sketch, .. }) => {
                 s.is_feature_hidden(sketch)
             }
@@ -2191,7 +2211,10 @@ impl AppState {
             self.document.feature(*id).is_some_and(|f| {
                 matches!(
                     f.kind,
-                    FeatureKind::Sketch(_) | FeatureKind::Plane(_) | FeatureKind::Canvas(_)
+                    FeatureKind::Sketch(_)
+                        | FeatureKind::Plane(_)
+                        | FeatureKind::Axis(_)
+                        | FeatureKind::Canvas(_)
                 )
             })
         });
@@ -3565,7 +3588,7 @@ impl AppState {
             self.selection = selection;
             // Eine Ebene wählt ihr Feature (wie ein Klick im Browser), alles andere den Körper.
             match selection {
-                Some(Pick::Plane(id)) => {
+                Some(Pick::Plane(id) | Pick::Axis(id)) => {
                     self.selected_feature = Some(id);
                     self.selected_body = None;
                 }
@@ -3791,6 +3814,14 @@ impl AppState {
                 return Some(hit);
             }
         }
+        // Konstruktionsachse (TP 5c): wie eine Kante nach Pixelabstand, was Fläche oder Ebene
+        // verdeckt, zählt nicht.
+        if filter.axes
+            && let Some((id, t)) = self.nearest_axis_hit(cursor, viewport)
+            && occluder.is_none_or(|o| t <= f64::from(o))
+        {
+            return Some(Pick::Axis(id));
+        }
         match (nearest_face, nearest_plane) {
             (Some((_, f)), Some((id, p))) if p < f.distance as f64 => Some(Pick::Plane(id)),
             (None, Some((id, _))) => Some(Pick::Plane(id)),
@@ -3819,6 +3850,86 @@ impl AppState {
             .into_iter()
             .filter_map(|(id, rect)| pick_plane(&ray, &rect).map(|t| (id, t)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
+    /// Die vorderste sichtbare Konstruktionsachse unter dem Zeiger (höchstens [`AXIS_PICK_PX`]
+    /// Bildpunkte daneben) und die Strahllänge bis zu ihr.
+    fn nearest_axis_hit(&self, cursor: Vec2, viewport: Vec2) -> Option<(FeatureId, f64)> {
+        let ndc = Vec2::new(
+            2.0 * cursor.x / viewport.x - 1.0,
+            1.0 - 2.0 * cursor.y / viewport.y,
+        );
+        let (origin, dir) = self.camera.ray(ndc);
+        let ray = Ray {
+            origin: origin.as_dvec3(),
+            dir: dir.as_dvec3(),
+        };
+        self.axis_segments()
+            .into_iter()
+            .filter_map(|(id, a, b, _)| {
+                // Tiefe der Achse unter dem Zeiger bestimmen, dort das Weltmaß der Pixel nehmen.
+                let t0 = pick_axis(&ray, a, b, 1e30)?;
+                let per_px = self.world_per_px(ray.origin + ray.dir * t0, viewport)?;
+                pick_axis(&ray, a, b, AXIS_PICK_PX * per_px).map(|t| (id, t))
+            })
+            .min_by(|x, y| x.1.total_cmp(&y.1))
+    }
+
+    /// Weltmaß eines Bildpunkts quer zum Blick an der Stelle `p`; `None` hinter der Kamera.
+    fn world_per_px(&self, p: DVec3, viewport: Vec2) -> Option<f64> {
+        let s = self.camera.project(p.as_vec3(), viewport)?;
+        let ndc = Vec2::new(
+            2.0 * (s.x + 1.0) / viewport.x - 1.0,
+            1.0 - 2.0 * s.y / viewport.y,
+        );
+        let (o, d) = self.camera.ray(ndc);
+        let u = (p - o.as_dvec3()).cross(d.as_dvec3()).length();
+        (u.is_finite() && u > 0.0).then_some(u)
+    }
+
+    /// Halbe Anzeigelänge einer Achse ohne begrenzte Quelle: wie die Ebenen.
+    fn axis_half(&self) -> f64 {
+        planora_feature::plane_rect::plane_half_for_bounds(
+            self.bodies
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| !self.is_body_hidden(*j))
+                .map(|(_, b)| b.bounds),
+        )
+    }
+
+    /// Die Strecke, als die die Konstruktionsachse `id` gezeichnet und angeklickt wird
+    /// ([`planora_feature::display_segment`]); `None` für unterdrückte, fehlerhafte und
+    /// zurückgerollte Achsen und andere Features.
+    pub fn axis_segment(&self, id: FeatureId) -> Option<(DVec3, DVec3)> {
+        if !self.document.is_active(id) {
+            return None;
+        }
+        let line = self.document.axis_line(id)?;
+        let (a, b) = planora_feature::display_segment(&line, self.axis_half());
+        (a.is_finite() && b.is_finite()).then_some((a, b))
+    }
+
+    /// Alle sichtbaren, berechneten Konstruktionsachsen in der Reihenfolge des Verlaufs mit
+    /// ihrer Anzeigestrecke und ob sie hervorgehoben sind ([`AppState::axis_highlighted`]).
+    pub fn axis_segments(&self) -> Vec<(FeatureId, DVec3, DVec3, bool)> {
+        self.document
+            .features()
+            .iter()
+            .filter(|f| matches!(f.kind, FeatureKind::Axis(_)))
+            .filter(|f| !self.is_feature_hidden(f.id))
+            .filter_map(|f| {
+                let (a, b) = self.axis_segment(f.id)?;
+                Some((f.id, a, b, self.axis_highlighted(f.id)))
+            })
+            .collect()
+    }
+
+    /// Wird die Achse `id` hervorgehoben gezeichnet? Gewählt in der Ansicht, im Browser
+    /// (`selected_feature`) oder unter dem Mauszeiger.
+    pub fn axis_highlighted(&self, id: FeatureId) -> bool {
+        let this = Some(Pick::Axis(id));
+        self.selection == this || self.hover == this || self.selected_feature == Some(id)
     }
 
     /// Alle gezeichneten Konstruktionsebenen in der Reihenfolge des Verlaufs (siehe
@@ -4224,7 +4335,9 @@ fn pick_body(p: Pick) -> Option<usize> {
         Pick::Face(FaceRef { body, .. })
         | Pick::Edge(EdgeRef { body, .. })
         | Pick::Vertex { body, .. } => Some(body),
-        Pick::Plane(_) | Pick::SketchCurve { .. } | Pick::SketchPoint { .. } => None,
+        Pick::Plane(_) | Pick::Axis(_) | Pick::SketchCurve { .. } | Pick::SketchPoint { .. } => {
+            None
+        }
     }
 }
 
@@ -4443,6 +4556,47 @@ impl AppState {
         self.try_close_sketch()?;
         let kind = FeatureKind::Plane(planora_feature::planes::PlaneFeature { def });
         self.add_feature_with(None, kind, formulas)
+    }
+
+    /// Legt eine Konstruktionsachse „Achse N“ mit der Definition `def` am Marker an (TP 5c). Ein
+    /// Schritt; lässt sich die Achse nicht berechnen, bleibt sie mit Fehlerstatus stehen (wie
+    /// die Ebenen) und die Meldung steht in `message`.
+    pub fn add_axis(&mut self, def: planora_feature::AxisDef) -> Result<FeatureId, String> {
+        self.try_close_sketch()?;
+        let kind = FeatureKind::Axis(planora_feature::AxisFeature { def });
+        self.add_feature_with(None, kind, Formulas::new())
+    }
+
+    /// Ändert die Konstruktionsachse `id` auf `def` (Fenster „Bearbeiten“): ein Schritt. Lässt
+    /// sich die Achse danach nicht berechnen, steht der Grund in `message` und im Baum.
+    pub fn update_axis(
+        &mut self,
+        id: FeatureId,
+        def: planora_feature::AxisDef,
+    ) -> Result<(), String> {
+        if !self
+            .document
+            .feature(id)
+            .is_some_and(|f| matches!(f.kind, FeatureKind::Axis(_)))
+        {
+            return self.fail(tr!("state-axis-not-found"));
+        }
+        self.end_sketch_for(None)?;
+        let kind = FeatureKind::Axis(planora_feature::AxisFeature { def });
+        if let Err(e) = self
+            .document
+            .update_with_formulas(id, |k| *k = kind, Formulas::new())
+        {
+            return self.fail(tr!("edit-rejected", error = e.to_string()));
+        }
+        self.message = None;
+        self.refresh();
+        if let Some(f) = self.document.feature(id)
+            && let FeatureStatus::Error(e) = &f.status
+        {
+            self.message = Some(tr!("tree-status-line", name = &f.name, error = e));
+        }
+        Ok(())
     }
 
     /// Ändert die Konstruktionsebene `id` auf `def` mit `formulas` (Fenster „Bearbeiten“): ein

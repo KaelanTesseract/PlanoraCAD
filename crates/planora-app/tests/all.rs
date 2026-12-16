@@ -26,6 +26,8 @@ mod app_perf_timing;
 mod appearance_dialog;
 #[path = "appearance_render.rs"]
 mod appearance_render;
+#[path = "axis_state.rs"]
+mod axis_state;
 #[path = "balloon_browser.rs"]
 mod balloon_browser;
 #[path = "balloon_tool.rs"]

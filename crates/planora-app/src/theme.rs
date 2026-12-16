@@ -871,6 +871,10 @@ pub struct SketchColors {
     pub plane_edge: Color32,
     /// Rand einer gewählten Ebene oder der Ebene unter dem Mauszeiger (heller).
     pub plane_edge_active: Color32,
+    /// Linie einer Konstruktionsachse in der 3D-Ansicht (TP 5c), wie die Ebenen orange.
+    pub axis_line: Color32,
+    /// Linie einer gewählten Achse oder der Achse unter dem Mauszeiger (heller).
+    pub axis_line_active: Color32,
 }
 
 /// Skizzenfarben des Themas. Linien erreichen auf dem Viewport mindestens 3 : 1. Dunkel: Auswahl,
@@ -906,6 +910,8 @@ pub fn sketch_colors(dark: bool) -> SketchColors {
             plane_fill_active: with_alpha(rgb(0xffbf73), 0xa0),
             plane_edge: rgb(0xe8963c),
             plane_edge_active: rgb(0xffe2b8),
+            axis_line: rgb(0xe8963c),
+            axis_line_active: rgb(0xffe2b8),
         }
     } else {
         SketchColors {
@@ -935,6 +941,8 @@ pub fn sketch_colors(dark: bool) -> SketchColors {
             plane_fill_active: with_alpha(rgb(0xf59a3a), 0x90),
             plane_edge: rgb(0xd06e00),
             plane_edge_active: rgb(0xa84f00),
+            axis_line: rgb(0xd06e00),
+            axis_line_active: rgb(0xa84f00),
         }
     }
 }

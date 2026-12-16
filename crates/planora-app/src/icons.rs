@@ -671,6 +671,8 @@ pub enum FeatureIcon {
     Chamfer,
     /// Konstruktionsebene (Skizzen 6).
     Plane,
+    /// Konstruktionsachse (TP 5c): eine Gerade mit zwei Endpunkten.
+    Axis,
     /// Leinwand (Skizzen 9): ein Bild im Rahmen.
     Canvas,
 }
@@ -702,8 +704,8 @@ impl FeatureIcon {
             K::MeshBody { .. } => FeatureIcon::Body(BodyKind::Mesh),
             K::StepBody { .. } => FeatureIcon::Body(BodyKind::Step),
             K::PluginBody(b) => FeatureIcon::Body(crate::plugin_look::recipe_kind(&b.recipe)),
-            // Eigenes Symbol der Achse: TP 5c Task 8; bis dahin das der Ebene.
-            K::Plane(_) | K::Axis(_) => FeatureIcon::Plane,
+            K::Plane(_) => FeatureIcon::Plane,
+            K::Axis(_) => FeatureIcon::Axis,
             K::Canvas(_) => FeatureIcon::Canvas,
         }
     }
@@ -733,6 +735,7 @@ pub fn paint_feature_icon(painter: &Painter, rect: Rect, icon: FeatureIcon, colo
         FeatureIcon::Blend => paint_blend_icon(painter, rect, color),
         FeatureIcon::Chamfer => paint_chamfer_icon(painter, rect, color),
         FeatureIcon::Plane => paint_plane_icon(painter, rect, None, color),
+        FeatureIcon::Axis => paint_axis_icon(painter, rect, color),
         FeatureIcon::Canvas => paint_canvas_icon(painter, rect, color),
     }
 }
@@ -763,6 +766,17 @@ pub fn paint_plugin_icon(painter: &Painter, rect: Rect, color: Color32) {
         ],
         stroke,
     );
+}
+
+/// Symbol einer Konstruktionsachse: eine schräge Gerade mit Punkten an beiden Enden.
+fn paint_axis_icon(painter: &Painter, rect: Rect, color: Color32) {
+    let stroke = Stroke::new(STROKE_WIDTH, color);
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.42;
+    let (a, b) = (c + vec2(-r, r * 0.8), c + vec2(r, -r * 0.8));
+    painter.line_segment([a, b], stroke);
+    painter.circle_filled(a, STROKE_WIDTH * 1.2, color);
+    painter.circle_filled(b, STROKE_WIDTH * 1.2, color);
 }
 
 /// Leinwand: ein Bilderrahmen mit Berg und Sonne (selbst gezeichnet).

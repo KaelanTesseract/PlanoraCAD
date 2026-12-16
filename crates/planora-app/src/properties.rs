@@ -555,8 +555,7 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
             .map_or_else(|| tr!("state-feature-n", n = id.0), |f| f.name.clone())
     };
     match kind {
-        // Parameter der Konstruktionsachse: TP 5c Task 8.
-        FeatureKind::Axis(_) => Vec::new(),
+        FeatureKind::Axis(af) => crate::axis_info::property_rows(state, &af.def),
         FeatureKind::Sketch(s) => {
             let plane = match &s.plane {
                 SketchPlane::Standard(StandardPlane::XY) => tr!("tree-plane-xy"),

@@ -5192,3 +5192,21 @@ comb-edges-count = { $count ->
    *[other] { $count } edges selected
 }
 comb-too-many-edges = At most 1000 edges
+
+axis-cmd-revolved = Through Cylinder/Cone/Torus
+axis-cmd-perp-at-point = Perpendicular at Point
+axis-cmd-two-planes = Through Two Planes
+axis-cmd-two-points = Through Two Points
+axis-cmd-edge = Through Edge
+axis-cmd-perp-to-face = Perpendicular to Face at Point
+axis-slot-point = Point
+axis-slot-edge = Edge
+props-axis-command = Command
+undo-axis-revolved = Create axis through cylinder, cone or torus
+undo-axis-perp-at-point = Create axis perpendicular at point
+undo-axis-two-planes = Create axis through two planes
+undo-axis-two-points = Create axis through two points
+undo-axis-edge = Create axis through edge
+undo-axis-perp-to-face = Create axis perpendicular to face at point
+undo-axis-edit = Change axis
+state-axis-not-found = The construction axis was not found.

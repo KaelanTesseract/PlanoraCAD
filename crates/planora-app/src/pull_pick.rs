@@ -55,7 +55,11 @@ impl PullPick {
 /// Auswahl, die Richtung nur Ebenen, Kanten und Flächen (keine Skizzenelemente).
 pub fn filter_for(field: PickField) -> PickFilter {
     match field {
-        PickField::Bodies => PickFilter::SELECT,
+        // Körperwahl: keine Achsen (Achsen sind nur in Achsfeldern wählbar).
+        PickField::Bodies => PickFilter {
+            axes: false,
+            ..PickFilter::SELECT
+        },
         PickField::Direction => PickFilter {
             planes: true,
             vertices: false,
@@ -63,6 +67,7 @@ pub fn filter_for(field: PickField) -> PickFilter {
             faces: true,
             sketch_points: false,
             sketch_curves: false,
+            axes: true,
         },
     }
 }
@@ -137,6 +142,8 @@ fn convert(state: &AppState, pick: Pick) -> Option<DirectionRef> {
     };
     match pick {
         Pick::Plane(id) => Some(DirectionRef::Plane(PlaneBase::Plane(id))),
+        // Konstruktionsachse als Zugrichtung: TP 5c Task 10.
+        Pick::Axis(_) => None,
         Pick::Face(f) => {
             let solid = solid_of(f.body)?;
             if !direction_kind_ok(solid, f.face) {

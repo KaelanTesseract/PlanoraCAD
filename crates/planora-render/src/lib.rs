@@ -28,8 +28,9 @@ pub use grid::{
 };
 pub use overlay::{OverlayDraw, overlay_edges, overlay_triangles};
 pub use pick::{
-    EdgeHit, FaceHit, PlaneRect, Ray, edges_near, pick_edge, pick_edge_boxed, pick_edge_sliced,
-    pick_face, pick_face_indexed, pick_plane, pick_vertex, pick_vertex_boxed, pick_vertex_sliced,
+    EdgeHit, FaceHit, PlaneRect, Ray, edges_near, pick_axis, pick_edge, pick_edge_boxed,
+    pick_edge_sliced, pick_face, pick_face_indexed, pick_plane, pick_vertex, pick_vertex_boxed,
+    pick_vertex_sliced,
 };
 pub use pick_bvh::{EdgeBoxes, PickBvh};
 pub use scene::{

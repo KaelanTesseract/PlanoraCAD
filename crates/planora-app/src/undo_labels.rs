@@ -431,6 +431,7 @@ fn features(before: &Snapshot, after: &Snapshot) -> Option<String> {
                 FeatureKind::Move { .. } | FeatureKind::MeshBody { .. } => tr!("undo-move"),
                 FeatureKind::Sketch(_) => tr!("undo-sketch-edit"),
                 FeatureKind::Plane(_) => tr!("undo-plane-edit"),
+                FeatureKind::Axis(_) => tr!("undo-axis-edit"),
                 FeatureKind::Canvas(_) => tr!("undo-canvas-edit"),
                 FeatureKind::Extrude { .. } => tr!("undo-extrude-edit"),
                 FeatureKind::Revolve { .. } => tr!("undo-revolve-edit"),
@@ -468,8 +469,8 @@ fn created_label(kind: &FeatureKind) -> String {
         // Plug-in-Körper legt die Oberfläche selbst an (Etappe 6, Task 6); bis dahin die Art.
         FeatureKind::PluginBody(_) => tr!("feature-label-plugin-body"),
         FeatureKind::Canvas(_) => tr!("undo-canvas"),
-        // Eigener Text je Achsart: TP 5c Task 8; bis dahin die Art.
-        FeatureKind::Axis(_) => tr!("feature-label-axis"),
+        // Eigener Text je Achsart (wie die Ebenen).
+        FeatureKind::Axis(af) => crate::axis_info::AxisCommand::of(&af.def).undo_label(),
         // Skizzen 6: nach dem Befehl des Menüs „Konstruieren“.
         FeatureKind::Plane(pf) => {
             use planora_feature::planes::PlaneDef;

@@ -896,6 +896,7 @@ impl RevolveForm {
                 edges: true,
                 faces: true,
                 sketch_curves: true,
+                axes: true,
                 ..NOTHING
             }),
             (RevolveField::Target(_), _) => Some(PickFilter {

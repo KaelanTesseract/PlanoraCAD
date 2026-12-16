@@ -1,0 +1,421 @@
+//! TP 5c, Task 8: Konstruktionsachsen im App-Zustand, im Baum (Ordner „Konstruktion“) und in der
+//! Ansicht: Anlegen als ein Schritt, Auge, Auswahl, Löschen mit Bezügen, Anzeigestrecke, Symbol,
+//! Rückgängig-Texte und Eigenschaften (1920×1080, ohne Fenster).
+
+mod common;
+
+use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2};
+use glam::{Vec2, Vec3};
+use planora_app::axis_info::AxisCommand;
+use planora_app::icons::FeatureIcon;
+use planora_app::state::{AppState, PickFilter, StandardPlane};
+use planora_app::testing::axis_strokes;
+use planora_app::workspace::Workspace;
+use planora_app::{browser, fonts, properties, theme};
+use planora_feature::planes::{AxisRef, PlaneBase, PlaneDef, PlaneFeature, PointRef};
+use planora_feature::{
+    AxisDef, AxisEdgeRef, AxisFeature, EdgeRef, FaceRef, FeatureId, FeatureKind, FeatureStatus,
+};
+use planora_math::{DVec3, Tolerance};
+use planora_project::config::Config;
+use planora_project::library::Library;
+use planora_render::{OrbitCamera, Pick};
+
+const SCREEN: Rect = Rect {
+    min: pos2(0.0, 0.0),
+    max: pos2(1920.0, 1080.0),
+};
+const VIEW: Vec2 = Vec2::new(1920.0, 1080.0);
+
+fn ws() -> Workspace {
+    let root = common::temp_root("planora-axis-state");
+    Workspace::new(Some(Library::open(&root).unwrap()), Config::default())
+}
+
+/// Achse durch die Ebenen XY und XZ: die x-Achse, ohne Körper mit fester Anzeigelänge.
+fn x_axis_def() -> AxisDef {
+    AxisDef::TwoPlanes(
+        PlaneBase::Standard(StandardPlane::XY),
+        PlaneBase::Standard(StandardPlane::XZ),
+    )
+}
+
+fn look_from_above(s: &mut AppState) {
+    s.camera = OrbitCamera {
+        target: Vec3::ZERO,
+        distance: 120.0,
+        pitch: 1.2,
+        ..OrbitCamera::default()
+    };
+    s.camera.set_viewport(VIEW.x, VIEW.y);
+}
+
+fn screen(s: &AppState, p: Vec3) -> Vec2 {
+    s.camera.project(p, VIEW).unwrap()
+}
+
+fn undo_len(w: &Workspace) -> usize {
+    w.active_tab().history().undo_len()
+}
+
+/// Kante des Körpers 0 zwischen `p` und `q` mit dem Ende, das bei `p` liegt.
+fn edge_end_at(s: &AppState, p: DVec3) -> PointRef {
+    let solid = &s.bodies[0].solid;
+    let tol = Tolerance::default();
+    for (id, e) in solid.edges.iter() {
+        for (end, v) in [(false, e.start), (true, e.end)] {
+            if solid.vertices[v].point.distance(p) < 1e-9 {
+                let edge = EdgeRef::from_edge(solid, id, &tol).unwrap();
+                return PointRef::EdgeEnd { edge, end };
+            }
+        }
+    }
+    panic!("Ecke fehlt");
+}
+
+#[test]
+fn add_axis_is_one_step_named_axis_n() {
+    let mut w = ws();
+    w.observe_history(false);
+    let before = undo_len(&w);
+    let a = w.active_tab_mut().state.add_axis(x_axis_def()).unwrap();
+    w.observe_history(false);
+    assert_eq!(undo_len(&w), before + 1);
+    assert_eq!(
+        w.active_tab().undo_label().as_deref(),
+        Some("Achse durch zwei Ebenen anlegen")
+    );
+    let b = w
+        .active_tab_mut()
+        .state
+        .add_axis(AxisDef::TwoPlanes(
+            PlaneBase::Standard(StandardPlane::XY),
+            PlaneBase::Standard(StandardPlane::YZ),
+        ))
+        .unwrap();
+    w.observe_history(false);
+    assert_eq!(undo_len(&w), before + 2);
+    let s = &w.active_tab().state;
+    assert_eq!(s.document.feature(a).unwrap().name, "Achse 1");
+    assert_eq!(s.document.feature(b).unwrap().name, "Achse 2");
+    // Ein Rückgängig entfernt genau die zweite.
+    w.active_tab_mut().undo().unwrap();
+    let s = &w.active_tab().state;
+    assert!(s.document.feature(a).is_some());
+    assert!(s.document.feature(b).is_none());
+}
+
+#[test]
+fn update_axis_is_one_step_and_a_missing_axis_is_refused() {
+    let mut w = ws();
+    let id = w.active_tab_mut().state.add_axis(x_axis_def()).unwrap();
+    w.observe_history(false);
+    let before = undo_len(&w);
+    let other = AxisDef::TwoPlanes(
+        PlaneBase::Standard(StandardPlane::XY),
+        PlaneBase::Standard(StandardPlane::YZ),
+    );
+    w.active_tab_mut()
+        .state
+        .update_axis(id, other.clone())
+        .unwrap();
+    w.observe_history(false);
+    assert_eq!(undo_len(&w), before + 1);
+    assert_eq!(w.active_tab().undo_label().as_deref(), Some("Achse ändern"));
+    let s = &mut w.active_tab_mut().state;
+    assert!(matches!(
+        &s.document.feature(id).unwrap().kind,
+        FeatureKind::Axis(AxisFeature { def }) if *def == other
+    ));
+    assert!(s.update_axis(FeatureId(9999), other).is_err());
+}
+
+#[test]
+fn axis_segment_uses_the_display_rule() {
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    let to = edge_end_at(&s, DVec3::new(10.0, 0.0, 0.0));
+    let id = s
+        .add_axis(AxisDef::TwoPoints(PointRef::Origin, to))
+        .unwrap();
+    assert_eq!(s.document.feature(id).unwrap().status, FeatureStatus::Ok);
+    // Quelle (0,0,0) → (10,0,0): je Ende um max(1, 2) mm verlängert, also −2 … 12 auf x.
+    let segs = s.axis_segments();
+    assert_eq!(segs.len(), 1);
+    let (sid, a, b, lit) = segs[0];
+    assert_eq!(sid, id);
+    assert!(a.distance(DVec3::new(-2.0, 0.0, 0.0)) < 1e-9, "{a:?}");
+    assert!(b.distance(DVec3::new(12.0, 0.0, 0.0)) < 1e-9, "{b:?}");
+    // Das Anlegen wählt die Achse (wie bei Ebenen: im Baum markiert).
+    assert_eq!(lit, s.axis_highlighted(id));
+}
+
+#[test]
+fn hidden_axis_is_neither_drawn_nor_picked() {
+    let mut s = AppState::new();
+    look_from_above(&mut s);
+    let id = s.add_axis(x_axis_def()).unwrap();
+    s.selected_feature = None;
+    let at = screen(&s, Vec3::new(5.0, 0.0, 0.0));
+    assert_eq!(s.pick(at, VIEW), Some(Pick::Axis(id)));
+    // Mit dem Filter ohne Achsen (etwa „Messen“, Körperwahl) zählt sie nicht.
+    assert_eq!(s.pick_with(at, VIEW, PickFilter::MEASURE), None);
+    assert_eq!(s.pick_with(at, VIEW, PickFilter::GEOMETRY), None);
+    // 20 Bildpunkte daneben: kein Treffer.
+    assert_eq!(s.pick(at + Vec2::new(0.0, 20.0), VIEW), None);
+    assert!(!axis_strokes(&s, SCREEN).is_empty());
+    s.set_selection(Some(Pick::Axis(id)));
+    s.set_hover(Some(Pick::Axis(id)));
+    s.set_feature_hidden(id, true);
+    assert!(s.is_feature_hidden(id));
+    assert!(s.axis_segments().is_empty());
+    assert!(axis_strokes(&s, SCREEN).is_empty(), "wird nicht gezeichnet");
+    assert_eq!(s.pick(at, VIEW), None, "nicht mehr anklickbar");
+    assert_eq!(s.selection, None, "Auswahl auf ihr entfällt");
+    assert_eq!(s.hover, None);
+    s.set_feature_hidden(id, false);
+    assert_eq!(s.pick(at, VIEW), Some(Pick::Axis(id)));
+}
+
+#[test]
+fn a_selected_axis_is_drawn_highlighted() {
+    let mut s = AppState::new();
+    look_from_above(&mut s);
+    let id = s.add_axis(x_axis_def()).unwrap();
+    s.selected_feature = None;
+    let normal: Vec<[f32; 4]> = axis_strokes(&s, SCREEN).iter().map(|v| v.color).collect();
+    assert!(!normal.is_empty());
+    s.set_selection(Some(Pick::Axis(id)));
+    assert_eq!(s.selected_feature, Some(id));
+    assert_eq!(s.selected_body, None);
+    let lit: Vec<[f32; 4]> = axis_strokes(&s, SCREEN).iter().map(|v| v.color).collect();
+    assert_ne!(normal, lit, "gewählt: andere (hellere) Farbe");
+}
+
+#[test]
+fn an_axis_behind_a_body_is_not_picked() {
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    look_from_above(&mut s);
+    // Achse unter dem Quader (z −5), mittig unter ihm: Der Sehstrahl geht erst durch den Quader.
+    let low = s
+        .add_plane(PlaneDef::Offset {
+            base: PlaneBase::Standard(StandardPlane::XY),
+            distance: -5.0,
+        })
+        .unwrap();
+    let mid = s
+        .add_plane(PlaneDef::Offset {
+            base: PlaneBase::Standard(StandardPlane::XZ),
+            distance: -5.0,
+        })
+        .unwrap();
+    let axis = s
+        .add_axis(AxisDef::TwoPlanes(
+            PlaneBase::Plane(low),
+            PlaneBase::Plane(mid),
+        ))
+        .unwrap();
+    let (_, a, b, _) = s.axis_segments()[0];
+    let c = (a + b) / 2.0;
+    assert!(
+        c.z < -4.0 && (c.y - 5.0).abs() < 1e-6 || (c.y + 5.0).abs() < 1e-6,
+        "{c:?}"
+    );
+    let under = screen(&s, Vec3::new(5.0, c.y as f32, -5.0));
+    let hit = s.pick_with(under, VIEW, PickFilter::SELECT);
+    assert_ne!(
+        hit,
+        Some(Pick::Axis(axis)),
+        "die Fläche des Quaders verdeckt sie"
+    );
+}
+
+/// Baum mit Augen, wie in `visibility.rs`.
+struct Tree {
+    ctx: egui::Context,
+    time: f64,
+}
+
+impl Tree {
+    fn new() -> Tree {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts::definitions());
+        theme::apply(&ctx, true);
+        Tree { ctx, time: 0.0 }
+    }
+
+    fn frame(&mut self, s: &mut AppState, events: Vec<Event>) {
+        self.time += 0.05;
+        let raw = egui::RawInput {
+            screen_rect: Some(SCREEN),
+            time: Some(self.time),
+            events,
+            ..Default::default()
+        };
+        let out = self.ctx.run_ui(raw, |ui| browser::show(ui, s));
+        out.drop_without_applying_deltas();
+    }
+
+    fn settle(&mut self, s: &mut AppState) {
+        self.frame(s, vec![]);
+        self.frame(s, vec![]);
+    }
+
+    fn click(&mut self, s: &mut AppState, p: Pos2) {
+        let button = |pressed| Event::PointerButton {
+            pos: p,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        for events in [
+            vec![Event::PointerMoved(p)],
+            vec![button(true)],
+            vec![button(false)],
+            vec![],
+        ] {
+            self.frame(s, events);
+        }
+    }
+
+    fn eye(&self, name: &str) -> Option<Rect> {
+        browser::eye_rects(&self.ctx)
+            .into_iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, r)| r)
+    }
+}
+
+#[test]
+fn axis_shows_in_the_construction_folder_and_hides_with_the_eye() {
+    let mut s = AppState::new();
+    look_from_above(&mut s);
+    let mut t = Tree::new();
+    t.settle(&mut s);
+    assert!(t.eye("Achse 1").is_none(), "ohne Achse kein Ordner");
+    let id = s.add_axis(x_axis_def()).unwrap();
+    t.settle(&mut s);
+    let eye = t
+        .eye("Achse 1")
+        .expect("Zeile der Achse im Ordner „Konstruktion“");
+    assert!(!s.is_feature_hidden(id));
+    t.click(&mut s, eye.center());
+    assert!(s.is_feature_hidden(id));
+    assert!(axis_strokes(&s, SCREEN).is_empty());
+    t.settle(&mut s);
+    let eye = t.eye("Achse 1").unwrap();
+    t.click(&mut s, eye.center());
+    assert!(!s.is_feature_hidden(id));
+    assert!(!axis_strokes(&s, SCREEN).is_empty());
+    // Taste V schaltet die gewählte Achse um.
+    s.selected_feature = Some(id);
+    assert!(s.toggle_selected_visibility());
+    assert!(s.is_feature_hidden(id));
+}
+
+#[test]
+fn deleting_an_axis_used_by_a_plane_follows_the_plane_rules() {
+    let mut s = AppState::new();
+    let axis = s.add_axis(x_axis_def()).unwrap();
+    let plane = s
+        .add_plane(PlaneDef::Angle {
+            axis: AxisRef::Construction(axis),
+            angle: 30.0,
+        })
+        .unwrap();
+    assert_eq!(s.document.feature(plane).unwrap().status, FeatureStatus::Ok);
+    // Wie bei einer Ebene mit Nutzer: Löschen ohne Nutzer abzuweisen, nennt die Nutzer.
+    let err = s.delete_feature(axis).unwrap_err();
+    assert!(err.contains("Achse 1") && err.contains("Ebene 1"), "{err}");
+    assert!(s.document.feature(axis).is_some());
+    assert!(s.document.feature(plane).is_some());
+    // Mit allen Nutzern gehen beide.
+    let removed = s.delete_feature_with_dependents(axis).unwrap();
+    assert!(removed.contains(&axis) && removed.contains(&plane));
+    assert!(s.document.feature(axis).is_none());
+    // Eine Achse ohne Nutzer lässt sich einfach löschen.
+    let lone = s.add_axis(x_axis_def()).unwrap();
+    s.delete_feature(lone).unwrap();
+    assert!(s.axis_segments().is_empty());
+}
+
+#[test]
+fn the_axis_has_its_own_icon_and_every_kind_its_own_undo_text() {
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    let solid = &s.bodies[0].solid;
+    let tol = Tolerance::default();
+    let (face_id, _) = solid.faces.iter().next().unwrap();
+    let face = FaceRef::from_face(solid, face_id, &tol).unwrap();
+    let (edge_id, _) = solid.edges.iter().next().unwrap();
+    let edge = EdgeRef::from_edge(solid, edge_id, &tol).unwrap();
+    let defs = [
+        (
+            AxisDef::Revolved(face.clone()),
+            "Achse durch Zylinder, Kegel oder Torus anlegen",
+        ),
+        (
+            AxisDef::PerpAtPoint {
+                face: face.clone(),
+                at: DVec3::new(1.0, 2.0, 3.0),
+            },
+            "Achse senkrecht an Punkt anlegen",
+        ),
+        (x_axis_def(), "Achse durch zwei Ebenen anlegen"),
+        (
+            AxisDef::TwoPoints(
+                PointRef::Origin,
+                edge_end_at(&s, DVec3::new(10.0, 0.0, 0.0)),
+            ),
+            "Achse durch zwei Punkte anlegen",
+        ),
+        (
+            AxisDef::Edge(AxisEdgeRef::Body(edge)),
+            "Achse durch Kante anlegen",
+        ),
+        (
+            AxisDef::PerpToFace {
+                plane: PlaneBase::Standard(StandardPlane::XY),
+                point: PointRef::Origin,
+            },
+            "Achse senkrecht zur Fläche an Punkt anlegen",
+        ),
+    ];
+    let mut w = ws();
+    w.active_tab_mut().state = s;
+    w.observe_history(false);
+    for (def, text) in defs {
+        let kind = FeatureKind::Axis(AxisFeature { def: def.clone() });
+        // Symbol: eigenes, nicht das der Ebene.
+        assert_eq!(FeatureIcon::of(&kind), FeatureIcon::Axis);
+        assert_ne!(FeatureIcon::of(&kind), FeatureIcon::Plane);
+        assert_eq!(AxisCommand::of(&def).undo_label(), text);
+        // Eine Achse mit Fehlerstatus bleibt trotzdem ein Schritt mit dem Text der Art.
+        let before = undo_len(&w);
+        w.active_tab_mut().state.add_axis(def.clone()).unwrap();
+        w.observe_history(false);
+        assert_eq!(undo_len(&w), before + 1, "{text}");
+        assert_eq!(w.active_tab().undo_label().as_deref(), Some(text));
+        // Eigenschaften: Befehl und mindestens ein Bezug.
+        let rows = properties::parameter_rows(&w.active_tab().state, &kind);
+        assert_eq!(
+            rows[0],
+            ("Befehl".to_string(), AxisCommand::of(&def).label()),
+            "{text}"
+        );
+        assert!(rows.len() >= 2, "{text}: {rows:?}");
+        assert!(
+            rows.iter().all(|(k, v)| !k.is_empty() && !v.is_empty()),
+            "{rows:?}"
+        );
+    }
+    // Die Ebene behält ihr Symbol.
+    let plane = FeatureKind::Plane(PlaneFeature {
+        def: PlaneDef::Offset {
+            base: PlaneBase::Standard(StandardPlane::XY),
+            distance: 1.0,
+        },
+    });
+    assert_eq!(FeatureIcon::of(&plane), FeatureIcon::Plane);
+}

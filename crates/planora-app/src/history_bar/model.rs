@@ -126,9 +126,10 @@ impl Colors {
             return crate::theme::STEP_NEUTRAL;
         };
         match &f.kind {
-            FeatureKind::Sketch(_) | FeatureKind::Plane(_) | FeatureKind::Canvas(_) => {
-                crate::theme::STEP_NEUTRAL
-            }
+            FeatureKind::Sketch(_)
+            | FeatureKind::Plane(_)
+            | FeatureKind::Axis(_)
+            | FeatureKind::Canvas(_) => crate::theme::STEP_NEUTRAL,
             // Netz-Plug-in-Körper sind keine Körperspitze: eigene Farbe aus der Reihe.
             FeatureKind::PluginBody(b) if matches!(b.recipe, PluginRecipe::Mesh { .. }) => {
                 let colors = &crate::theme::BODY_COLORS;
@@ -412,7 +413,10 @@ pub fn find_in_browser(state: &mut AppState, ids: &[FeatureId]) {
         };
         let own_row = matches!(
             f.kind,
-            FeatureKind::Sketch(_) | FeatureKind::Plane(_) | FeatureKind::Canvas(_)
+            FeatureKind::Sketch(_)
+                | FeatureKind::Plane(_)
+                | FeatureKind::Axis(_)
+                | FeatureKind::Canvas(_)
         );
         let row = if own_row {
             *id
@@ -475,8 +479,13 @@ pub fn body_root(state: &AppState, tip: FeatureId) -> Option<FeatureId> {
         .into_iter()
         .filter(|id| {
             doc.feature(*id)
-                // Konstruktionsebenen (Skizzen 6) erzeugen wie Skizzen keinen Körper.
-                .is_some_and(|f| !matches!(f.kind, FeatureKind::Sketch(_) | FeatureKind::Plane(_)))
+                // Konstruktionsebenen (Skizzen 6) und -achsen erzeugen wie Skizzen keinen Körper.
+                .is_some_and(|f| {
+                    !matches!(
+                        f.kind,
+                        FeatureKind::Sketch(_) | FeatureKind::Plane(_) | FeatureKind::Axis(_)
+                    )
+                })
         })
         .min()
 }

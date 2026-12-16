@@ -1279,7 +1279,7 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, read_only: bool) {
     });
     indented(ui, |ui| {
         for folder in Folder::ALL {
-            if (folder == Folder::Construction && !has_planes(state))
+            if (folder == Folder::Construction && !has_construction(state))
                 || (folder == Folder::Canvases && !state.has_canvases())
                 || (folder == Folder::Analysis && state.document.materials().analyses.is_empty())
             {
@@ -2459,28 +2459,32 @@ fn origin_axes(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>)
     }
 }
 
-/// Gibt es eine Konstruktionsebene (dann steht der Ordner „Konstruktion“ im Baum)?
-fn has_planes(state: &AppState) -> bool {
+/// Gibt es eine Konstruktionsebene oder -achse (dann steht der Ordner „Konstruktion“ im Baum)?
+pub(crate) fn has_construction(state: &AppState) -> bool {
     state
         .document
         .features()
         .iter()
-        .any(|f| matches!(f.kind, FeatureKind::Plane(_)))
+        .any(|f| matches!(f.kind, FeatureKind::Plane(_) | FeatureKind::Axis(_)))
 }
 
-/// Ordner „Konstruktion“: je Konstruktionsebene eine Zeile mit Status und Kontextmenü
-/// (Bearbeiten, Skizze erstellen, Umbenennen, Unterdrücken, Löschen).
+/// Ordner „Konstruktion“: je Konstruktionsebene und -achse (in der Reihenfolge des Verlaufs)
+/// eine Zeile mit Status und Kontextmenü (Bearbeiten, Skizze erstellen nur bei Ebenen,
+/// Umbenennen, Unterdrücken, Löschen).
 fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
     let weak = ui.visuals().weak_text_color();
     prime_status_words(ui);
-    let rows: Vec<(FeatureId, String, bool, FeatureStatus)> = state
+    let rows: Vec<(FeatureId, String, bool, FeatureStatus, bool)> = state
         .document
         .features()
         .iter()
-        .filter(|f| matches!(f.kind, FeatureKind::Plane(_)))
-        .map(|f| (f.id, f.name.clone(), f.suppressed, f.status.clone()))
+        .filter(|f| matches!(f.kind, FeatureKind::Plane(_) | FeatureKind::Axis(_)))
+        .map(|f| {
+            let axis = matches!(f.kind, FeatureKind::Axis(_));
+            (f.id, f.name.clone(), f.suppressed, f.status.clone(), axis)
+        })
         .collect();
-    for (id, name, suppressed, status) in rows {
+    for (id, name, suppressed, status, axis) in rows {
         let selected = state.selected_feature == Some(id);
         let hidden = state.is_feature_hidden(id);
         let (status, mut color, reason) = status_view(&status, weak, row_error(ui));
@@ -2496,18 +2500,30 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
             color,
             status.as_deref().zip(color),
             None,
-            |p, rect, c| paint_feature_icon(p, rect, FeatureIcon::Plane, c),
+            |p, rect, c| {
+                let icon = if axis {
+                    FeatureIcon::Axis
+                } else {
+                    FeatureIcon::Plane
+                };
+                paint_feature_icon(p, rect, icon, c);
+            },
         )
         .on_hover_text(reason.unwrap_or_else(|| tr!("tree-construction-hint")));
         let texts = (tr!("tree-show-item"), tr!("tree-hide-item"));
         let eye = (state.own_feature_hidden(id), hidden);
-        if eye_button(ui, resp.rect, ("eye-plane", id), &name, eye, texts) {
+        let eye_key = if axis { "eye-axis" } else { "eye-plane" };
+        if eye_button(ui, resp.rect, (eye_key, id), &name, eye, texts) {
             *action = Some(Action::ToggleFeatureHidden(id));
         }
         if resp.double_clicked() {
             *action = Some(Action::Edit(id));
         } else if resp.clicked() {
             *action = Some(Action::Select(id));
+        }
+        if axis {
+            resp.context_menu(|ui| axis_menu(ui, action, id, suppressed));
+            continue;
         }
         // „Skizze erstellen“ nur auf einer berechneten Ebene.
         let sketch_block = state
@@ -3018,6 +3034,16 @@ fn canvas_menu(
         *action = Some(Action::Rename(id));
         ui.close();
     }
+    delete_entry(ui, action, id);
+}
+
+/// Kontextmenü einer Konstruktionsachse.
+fn axis_menu(ui: &mut egui::Ui, action: &mut Option<Action>, id: FeatureId, suppressed: bool) {
+    if ui.button(tr!("tree-edit")).clicked() {
+        *action = Some(Action::Edit(id));
+        ui.close();
+    }
+    rename_and_suppress(ui, action, id, suppressed);
     delete_entry(ui, action, id);
 }
 

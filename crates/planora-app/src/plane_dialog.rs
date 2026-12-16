@@ -167,6 +167,7 @@ impl SlotKind {
             // ein Klick nahe dem Linienende die Linie.
             SlotKind::Axis => PickFilter {
                 sketch_curves: true,
+                axes: true,
                 ..PickFilter::EDGES
             },
             SlotKind::Face => PickFilter::FACES,
