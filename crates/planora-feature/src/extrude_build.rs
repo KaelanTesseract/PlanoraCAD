@@ -115,7 +115,7 @@ fn kernel_err(e: impl std::fmt::Display) -> FeatureError {
 /// verschwunden oder verbraucht), ist ein Fehler am Feature ([`FeatureError::FaceNotFound`]),
 /// keine Warnung (Spec §6.1). Flächen, die nicht in derselben Ebene mit derselben Außennormale
 /// liegen, sind eine benannte Ablehnung. Jede Fläche ergibt einen eigenen Körper.
-fn face_profiles(
+pub(crate) fn face_profiles(
     doc: &crate::model::Document,
     faces: &[FaceRef],
     visible: &[BodyRef],

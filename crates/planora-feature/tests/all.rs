@@ -126,6 +126,10 @@ mod ref_cache;
 mod refs;
 #[path = "restore.rs"]
 mod restore;
+#[path = "revolve_build.rs"]
+mod revolve_build;
+#[path = "revolve_extent.rs"]
+mod revolve_extent;
 #[path = "revolve_model.rs"]
 mod revolve_model;
 #[path = "section_analysis.rs"]

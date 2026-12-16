@@ -21,8 +21,7 @@ use planora_mesh::{
     mass_properties, tessellate, tessellate_with,
 };
 use planora_sketch::{
-    ExtractedProfiles, Sketch, SolveStatus, extrude_profile, extrude_profile_tapered,
-    plane_of_face, revolve_profile,
+    ExtractedProfiles, Sketch, SolveStatus, extrude_profile, extrude_profile_tapered, plane_of_face,
 };
 use std::sync::atomic::AtomicBool;
 
@@ -262,10 +261,12 @@ pub(crate) fn check_parameters(kind: &FeatureKind) -> Result<(), FeatureError> {
                 }
             }
         }
-        FeatureKind::Sketch(_)
-        | FeatureKind::Revolve { .. }
-        | FeatureKind::Boolean { .. }
-        | FeatureKind::StepBody { .. } => {}
+        FeatureKind::Revolve { options, .. } => {
+            if let Some(o) = options {
+                crate::revolve_build::check_options(o)?;
+            }
+        }
+        FeatureKind::Sketch(_) | FeatureKind::Boolean { .. } | FeatureKind::StepBody { .. } => {}
     }
     Ok(())
 }
@@ -465,19 +466,12 @@ fn compute_unchecked(
             );
             Ok(Computed::bodies(bodies))
         }
-        FeatureKind::Revolve {
-            sketch,
-            profiles,
-            axis,
-            ..
-        } => {
-            let sk = input_sketch(doc, *sketch)?;
-            let mut bodies = Vec::new();
-            for p in selected_profiles(sk, profiles)? {
-                let solid = revolve_profile(kernel, sk, &p, *axis).map_err(sketch_error)?;
-                bodies.push(checked(doc, solid, id.0)?);
-            }
-            Ok(Computed::bodies(bodies))
+        FeatureKind::Revolve { .. } => {
+            // Auch ohne Optionen (volle Drehung um die Skizzenlinie) baut `revolve_build` die
+            // Werkzeuge; der alte Weg des Kernels bleibt dort bitgleich erhalten. Die Operation
+            // und die beteiligten Körper kommen mit TP 5b Task 6.
+            let tools = crate::revolve_build::tools(doc, kernel, id, &feature.kind, visible)?;
+            Ok(Computed::bodies(tools))
         }
         FeatureKind::Boolean { target, tool, op } => {
             let a = visible_body(doc, visible, *target)?;
@@ -848,10 +842,11 @@ pub(crate) fn selected_profiles(
             }
             Err(no_profile(&extracted, *n))
         }
-        // Die Extrusion rechnet Flächen und Kurven in `extrude_build`; hierher kommt damit nur
-        // noch die Drehung, die beides erst mit TP 5b kann.
-        ProfileSel::Faces(_) | ProfileSel::Curves(_) => Err(FeatureError::InvalidInput(tr!(
-            "revolve-profile-kind-not-ready"
+        // Flächen rechnen `extrude_build` und `revolve_build` selbst, Kurven nur die dünne
+        // Extrusion; hierher kommt nichts davon (Kurven einer Drehung: benannte Ablehnung).
+        ProfileSel::Faces(_) => Err(FeatureError::InvalidInput(tr!("feature-profile-lost"))),
+        ProfileSel::Curves(_) => Err(FeatureError::InvalidInput(tr!(
+            "revolve-profile-curves-unsupported"
         ))),
     }
 }

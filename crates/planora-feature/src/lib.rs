@@ -38,6 +38,7 @@ mod plugin_sections;
 mod pull_direction;
 pub mod recompute;
 pub mod refs;
+mod revolve_build;
 pub mod revolve_options;
 mod sketch_display;
 pub mod sketch_dxf;
@@ -146,6 +147,7 @@ pub use refs::{
     EdgeRef, FaceRef, RefCache, ResolvedEdge, ResolvedFace, face_probe_calls, first_face,
     resolve_edge, resolve_face,
 };
+pub use revolve_build::ROTATION_SIGN;
 pub use revolve_options::{
     RevolveAxisRef, RevolveDirection, RevolveExtent, RevolveOptions, RevolveSide2,
 };
