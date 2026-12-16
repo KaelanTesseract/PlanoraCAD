@@ -439,7 +439,7 @@ fn edit_op_never_retargets_silently() {
     assert_eq!(status(&s, r), FeatureStatus::Ok);
     match status(&s, m) {
         FeatureStatus::Error(msg) => assert!(
-            msg.contains(&tr!("feature-body-key-lost", name = "Rotation: Skizze 1")),
+            msg.contains(&tr!("feature-body-key-lost", name = "Drehen: Skizze 1")),
             "{msg}"
         ),
         st => panic!("Verschieben darf den Quader nicht still nehmen: {st:?}"),
@@ -580,6 +580,6 @@ fn revolve_profiles_short_form_still_works() {
         FeatureKind::Revolve { options, .. } => assert_eq!(*options, None),
         k => panic!("{k:?}"),
     }
-    assert_eq!(s.document.feature(r).unwrap().name, "Rotation: Skizze 1");
+    assert_eq!(s.document.feature(r).unwrap().name, "Drehen: Skizze 1");
     assert_eq!(s.bodies.len(), 1);
 }

@@ -7344,7 +7344,7 @@ pub fn extrusion_name(doc: &Document, source: &str) -> String {
     unique_name(doc, source, |name| tr!("state-extrusion-name", name = name))
 }
 
-/// Name einer neuen Drehung wie [`extrusion_name`]: „Rotation: Quelle“ mit Nummer bei Doppelten.
+/// Name einer neuen Drehung wie [`extrusion_name`]: „Drehen: Quelle“ mit Nummer bei Doppelten.
 pub fn revolve_name(doc: &Document, source: &str) -> String {
     unique_name(doc, source, |name| tr!("state-revolve-name", name = name))
 }
