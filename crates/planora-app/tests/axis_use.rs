@@ -553,3 +553,27 @@ fn tree_click_on_an_axis_fills_the_active_axis_field() {
         Some(SpunAxis::Ref(AxisRef::Construction(axis)))
     );
 }
+
+/// Handtest TP 5c, Befund A: Ist schon eine Achse gewählt (Fenster wieder bei den Profilen),
+/// ersetzt ein Klick auf eine andere Konstruktionsachse sie, wie in Fusion. Eine Achse ist nie
+/// ein Profil; Baumzeile und Ansicht melden sie daher auch bei der Profilwahl an.
+#[test]
+fn revolve_construction_axis_replaces_chosen_axis() {
+    let mut s = AppState::new();
+    let sk = revolve_sketch(&mut s);
+    let a = y_axis(&mut s);
+    let b = z_axis(&mut s);
+    let mut f = RevolveForm::new_create(&s, sk, None);
+    f.set_active(RevolveField::Axis);
+    f.take_click(&s, PlaneClick::View(Pick::Axis(a)));
+    assert_eq!(f.active(), RevolveField::Profiles);
+    f.publish(&mut s);
+    assert!(s.plane_pick.as_ref().is_some_and(|p| p.filter.axes));
+    f.take_click(&s, PlaneClick::View(Pick::Axis(b)));
+    assert_eq!(f.error(&s), None);
+    assert_eq!(
+        *f.axis(),
+        AxisChoice::Other(RevolveAxisRef::Axis(AxisRef::Construction(b)))
+    );
+    assert_eq!(f.active(), RevolveField::Profiles);
+}

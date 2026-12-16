@@ -891,7 +891,12 @@ impl RevolveForm {
     fn view_filter(&self) -> Option<PickFilter> {
         match (self.active, &self.profiles) {
             (RevolveField::Profiles, ProfileInput::Sketch(_)) => None,
-            (RevolveField::Profiles, _) => Some(PickFilter::FACES),
+            // Eine Konstruktionsachse ist nie ein Profil: Ihr Klick ersetzt die Achse (Handtest
+            // TP 5c, Befund A).
+            (RevolveField::Profiles, _) => Some(PickFilter {
+                axes: true,
+                ..PickFilter::FACES
+            }),
             (RevolveField::Axis, _) => Some(PickFilter {
                 edges: true,
                 faces: true,
@@ -911,6 +916,9 @@ impl RevolveForm {
     /// Ein Klick in Ansicht oder Browser für das aktive Feld.
     pub fn take_click(&mut self, state: &AppState, click: PlaneClick) {
         let result = match self.active {
+            RevolveField::Profiles if matches!(click, PlaneClick::View(Pick::Axis(_))) => {
+                self.axis_of_click(state, click).map(|a| self.axis = a)
+            }
             RevolveField::Profiles => self.toggle_profile(state, click),
             RevolveField::Axis => self.axis_of_click(state, click).map(|a| {
                 self.axis = a;
@@ -1090,10 +1098,12 @@ impl RevolveForm {
         }
     }
 
-    /// Meldet Profilwahl bzw. Wahlmodus der Ansicht für das aktive Feld an.
-    fn publish(&self, state: &mut AppState) {
+    /// Meldet Profilwahl bzw. Wahlmodus der Ansicht für das aktive Feld an. Bei der Profilwahl
+    /// gehören die Konstruktionsachsen dazu: Ihr Klick ersetzt die Achse.
+    pub fn publish(&self, state: &mut AppState) {
         let extra = PickFilter {
             faces: true,
+            axes: true,
             ..NOTHING
         };
         profile_pick_ui::publish(
