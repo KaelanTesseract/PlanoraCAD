@@ -3,7 +3,7 @@
 //! ([`Document::check_move`], [`Document::move_steps`], Spec Zeitleiste wie Fusion §4.4, §5.4).
 
 use crate::error::FeatureError;
-use crate::model::{BodyRef, Document, FeatureId, FeatureKind};
+use crate::model::{BodyRef, Document, FeatureId, FeatureKind, FeatureStatus};
 use crate::recompute::RecomputeReport;
 use crate::timeline_groups::{TimelineGroupId, TimelineGroups};
 use planora_i18n::tr;
@@ -258,6 +258,67 @@ impl Document {
             for r in body_refs_mut(&mut self.features[idx].kind) {
                 if map.contains(r) {
                     *r = result;
+                    hit = true;
+                }
+            }
+            if hit {
+                let v = self.bump();
+                let f = &mut self.features[idx];
+                f.version = v;
+                changed.push(f.id);
+            }
+        }
+        changed
+    }
+
+    /// Wie [`Document::rewire_consumers`] für eine eben an `at` eingefügte Extrusion oder Drehung
+    /// mit Operation (Spec TP 5c §6); erst nach ihrer Berechnung, denn erst dann steht fest, welche
+    /// Körper beteiligt sind. Ist sie `Ok`, zeigt hinter `at` ein Bezug auf `participants[i]`
+    /// danach auf `(N, i)` und einer auf einen beim Verbinden aufgegangenen Körper auf den Platz
+    /// der Vereinigung. Ein weggeschnittener Körper (ohne Vereinigung) wird nicht umgehängt: Der
+    /// spätere Bezug bleibt ein benannter Fehler, nie still ein anderer Körper. Liefert die
+    /// geänderten Features (je neue Version).
+    pub(crate) fn rewire_combined_consumers(&mut self, at: usize) -> Vec<FeatureId> {
+        let Some(new) = self.features.get(at) else {
+            return Vec::new();
+        };
+        if !new.kind.combines_bodies() || new.status != FeatureStatus::Ok {
+            return Vec::new();
+        }
+        let Some(res) = new.result.as_ref() else {
+            return Vec::new();
+        };
+        // Alter Stand → neuer Stand.
+        let mut map: Vec<(BodyRef, BodyRef)> = res
+            .participants
+            .iter()
+            .enumerate()
+            .map(|(index, p)| {
+                (
+                    *p,
+                    BodyRef {
+                        feature: new.id,
+                        index,
+                    },
+                )
+            })
+            .collect();
+        if let Some(joined) = res.joined {
+            let into = BodyRef {
+                feature: new.id,
+                index: joined,
+            };
+            map.extend(res.absorbed.iter().map(|a| (*a, into)));
+        }
+        if map.is_empty() {
+            return Vec::new();
+        }
+        let mut changed = Vec::new();
+        for idx in at + 1..self.features.len() {
+            let mut hit = false;
+            for r in body_refs_mut(&mut self.features[idx].kind) {
+                if let Some((_, to)) = map.iter().find(|(from, _)| from == r) {
+                    *r = *to;
                     hit = true;
                 }
             }

@@ -1125,20 +1125,29 @@ impl Document {
     }
 
     /// Das Feature, das den Körper `body` angelegt hat: folgt Verschieben/Verrunden (`body`) und
-    /// Boolesch (`target`) rückwärts (Festlegung 2).
+    /// Boolesch (`target`) rückwärts (Festlegung 2), bei einer Extrusion oder Drehung mit
+    /// Operation dem Beteiligten des Platzes; ein abgetrenntes Stück ist ein neuer Körper, sein
+    /// Anleger ist die Extrusion selbst (Spec TP 5c §6).
     pub fn body_creator(&self, body: BodyRef) -> FeatureId {
-        let mut current = body.feature;
+        let mut current = body;
         // Verweise zeigen nur nach vorn; die Begrenzung schützt trotzdem vor einer Schleife.
         for _ in 0..=self.features.len() {
-            match self.feature(current).map(|f| &f.kind) {
+            match self.feature(current.feature).map(|f| &f.kind) {
                 Some(FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. }) => {
-                    current = body.feature;
+                    current = *body;
                 }
-                Some(FeatureKind::Boolean { target, .. }) => current = target.feature,
+                Some(FeatureKind::Boolean { target, .. }) => current = *target,
+                Some(FeatureKind::Extrude { .. } | FeatureKind::Revolve { .. }) => {
+                    match self.owner_of(current) {
+                        Some(crate::combine::Owner::Participant(p)) => current = p,
+                        // Abgetrenntes Stück oder „Neuer Körper“: Anleger ist das Feature selbst.
+                        Some(crate::combine::Owner::Piece(_)) | None => break,
+                    }
+                }
                 _ => break,
             }
         }
-        current
+        current.feature
     }
 
     /// Die sichtbaren Körper, die `creator` angelegt hat (leer, wenn verrechnet oder gelöscht).

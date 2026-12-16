@@ -107,6 +107,12 @@ impl Document {
         self.marker += 1;
         self.edits += 1;
         self.recompute();
+        // Eine Extrusion oder Drehung mit Operation weiß erst nach der Rechnung, welche Körper sie
+        // verbraucht; dann die Bezüge dahinter umhängen und nur bei einer Änderung noch einmal
+        // rechnen (Spec TP 5c §6). Derselbe Schritt, `edits` steigt nicht noch einmal.
+        if behind && !self.rewire_combined_consumers(at).is_empty() {
+            self.recompute();
+        }
         Ok(id)
     }
 
