@@ -138,7 +138,7 @@ fn plane_axis(
     }
 }
 
-/// Winkel (Bogenmaß, in Drehrichtung `sigma`, ∈ (0, π] bzw. (0, 2π)) von der Profilhalbebene bis
+/// Winkel (Bogenmaß, in Drehrichtung `sigma`, ∈ (0, π) bei einer Ebene, (0, 2π) bei einem Eckpunkt) von der Profilhalbebene bis
 /// zum Ziel. `af` ist das Achssystem des Profils (z = Achse, x = Seite des Profils).
 #[allow(clippy::too_many_arguments)]
 fn target_angle(

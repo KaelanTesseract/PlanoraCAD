@@ -136,9 +136,9 @@ fn tool_hulls(
         .collect()
 }
 
-/// Achsparallele Hülle `(min, max)` der Werkzeugkörper der Extrusion `kind`, gerechnet an der
-/// Stelle vor dem Feature `before` (beim Bearbeiten die Extrusion selbst), ohne `before` am
-/// Marker. Für den Vorschlag der Operation (Spec §6).
+/// Achsparallele Hülle `(min, max)` der Werkzeugkörper der Extrusion oder Drehung `kind`, gerechnet
+/// an der Stelle vor dem Feature `before` (beim Bearbeiten die Extrusion oder Drehung selbst), ohne
+/// `before` am Marker. Für den Vorschlag der Operation (Spec §6).
 pub fn extrude_tool_bounds(
     doc: &Document,
     kind: &FeatureKind,
@@ -154,8 +154,8 @@ pub fn extrude_tool_bounds(
     ))
 }
 
-/// Die an der Stelle vor `before` (ohne: am Marker) vorhandenen, nicht verbrauchten Körper,
-/// die ein Werkzeugkörper der Extrusion `kind` wirklich berührt (Spec §6), in der Reihenfolge
+/// Die an der Stelle vor `before` (ohne: am Marker) vorhandenen, nicht verbrauchten Körper, die ein
+/// Werkzeugkörper der Extrusion oder Drehung `kind` wirklich berührt (Spec §6), in der Reihenfolge
 /// der Zeitleiste: für die Liste der beteiligten Körper und den Vorschlag der Operation.
 ///
 /// Geprüft wird wie beim Kombinieren mit `Participants::Auto` (Hülle als Vorfilter, dann
@@ -226,18 +226,19 @@ enum Outcome {
     Removed,
 }
 
-/// Verrechnet die Werkzeuge `tools` der Extrusion `id` mit der Operation `op` (Neuer Körper
-/// liefert die Werkzeuge unverändert). `participants`: feste Liste oder `Auto` (alle vor dem
-/// Feature vorhandenen, nicht verbrauchten Körper aus `visible`, die ein Werkzeug selbst
-/// berührt, in Reihenfolge der Zeitleiste; das Auge im Baum spielt keine Rolle, Spec §6.1).
+/// Verrechnet die Werkzeuge `tools` der Extrusion oder Drehung `id` mit der Operation `op` (Neuer
+/// Körper liefert die Werkzeuge unverändert). `participants`: feste Liste oder `Auto` (alle vor dem
+/// Feature vorhandenen, nicht verbrauchten Körper aus `visible`, die ein Werkzeug selbst berührt,
+/// in Reihenfolge der Zeitleiste; das Auge im Baum spielt keine Rolle, Spec §6.1).
 ///
-/// Berührt heißt: Ausschneiden hinterlässt Flächen mit der Herkunft der Extrusion; die
-/// Schnittmenge ist nicht leer; beim Verbinden hängt der Körper mit einem Werkzeug zu einem
-/// Stück zusammen, auch nur an einer geraden Kante oder Ecke (wie Fusion, Handtest 2 H1); nur eine
-/// gekrümmte, tangentiale Berührung (`AmbiguousContact` des Kernels) zählt nicht. Feste Liste: Ein verbrauchter oder fehlender
-/// Körper ist ein Fehler (`BodyNotFound`); einen nicht berührten gibt es unverändert weiter, mit
-/// Warnung. Bei `Auto` fällt er weg. Ausschneiden und Schnittmenge ohne jede Berührung (auch bei
-/// leerer Liste) sind ein Fehler; Verbinden ohne Berührung legt wie Fusion neue Körper an.
+/// Berührt heißt: Ausschneiden hinterlässt Flächen mit der Herkunft der Extrusion oder Drehung; die
+/// Schnittmenge ist nicht leer; beim Verbinden hängt der Körper mit einem Werkzeug zu einem Stück
+/// zusammen, auch nur an einer geraden Kante oder Ecke (wie Fusion, Handtest 2 H1); nur eine
+/// gekrümmte, tangentiale Berührung (`AmbiguousContact` des Kernels) zählt nicht. Feste Liste: Ein
+/// verbrauchter oder fehlender Körper ist ein Fehler (`BodyNotFound`); einen nicht berührten gibt
+/// es unverändert weiter, mit Warnung. Bei `Auto` fällt er weg. Ausschneiden und Schnittmenge ohne
+/// jede Berührung (auch bei leerer Liste) sind ein Fehler; Verbinden ohne Berührung legt wie Fusion
+/// neue Körper an.
 pub(crate) fn combine(
     doc: &Document,
     kernel: &AnalyticKernel,
@@ -594,7 +595,7 @@ fn unite(
 }
 
 /// Zerlegt ein Ergebnis in seine Stücke (Hohlräume bleiben bei ihrem Stück), das größte zuerst;
-/// neue Flächen tragen die Herkunft der Extrusion.
+/// neue Flächen tragen die Herkunft der Extrusion oder Drehung.
 pub(crate) fn largest_first(
     doc: &Document,
     kernel: &AnalyticKernel,
@@ -615,7 +616,7 @@ pub(crate) fn largest_first(
     Ok(sized.into_iter().map(|(_, p)| p).collect())
 }
 
-/// Wem ein Ergebnis einer Extrusion mit Operation gehört.
+/// Wem ein Ergebnis einer Extrusion oder Drehung mit Operation gehört.
 pub(crate) enum Owner {
     /// Platz eines beteiligten Körpers.
     Participant(BodyRef),
@@ -624,11 +625,10 @@ pub(crate) enum Owner {
 }
 
 impl Document {
-    /// Körper, die das Feature `id` verbraucht (ersetzt): wie
-    /// [`FeatureKind::consumed_bodies`], bei einer Extrusion mit Operation die beteiligten
-    /// Körper ihrer letzten gelungenen Berechnung. Ohne Ergebnis (Fehler, unterdrückt) gilt bei
-    /// fester Liste diese, bei `Auto` nichts: Ohne Rechnung weiß niemand, was `Auto` berührt.
-    /// Für ein unbekanntes Feature leer.
+    /// Körper, die das Feature `id` verbraucht (ersetzt): wie [`FeatureKind::consumed_bodies`], bei
+    /// einer Extrusion oder Drehung mit Operation die beteiligten Körper ihrer letzten gelungenen
+    /// Berechnung. Ohne Ergebnis (Fehler, unterdrückt) gilt bei fester Liste diese, bei `Auto`
+    /// nichts: Ohne Rechnung weiß niemand, was `Auto` berührt. Für ein unbekanntes Feature leer.
     pub fn consumed_by(&self, id: FeatureId) -> Vec<BodyRef> {
         let Some(f) = self.feature(id) else {
             return Vec::new();
@@ -653,8 +653,8 @@ impl Document {
         }
     }
 
-    /// Wem das Ergebnis `r` einer Extrusion mit Operation gehört (Spec §6.1); `None` für andere
-    /// Arten, ohne Ergebnis und für einen Index außerhalb.
+    /// Wem das Ergebnis `r` einer Extrusion oder Drehung mit Operation gehört (Spec §6.1); `None`
+    /// für andere Arten, ohne Ergebnis und für einen Index außerhalb.
     pub(crate) fn owner_of(&self, r: BodyRef) -> Option<Owner> {
         let f = self.feature(r.feature)?;
         if !f.kind.combines_bodies() {
@@ -670,12 +670,13 @@ impl Document {
     }
 
     /// Hängt die Körperbezüge des Features an `idx` um, deren Kennung (`body_key`) sich seit der
-    /// letzten gelungenen Berechnung geändert hat, weil eine Extrusion mit Operation ihre Plätze
-    /// neu verteilt hat (Spec §6.1): auf das Ergebnis derselben Extrusion mit der gemerkten
-    /// Kennung, bei einem beim Verbinden aufgegangenen Körper auf die Vereinigung. Gibt es keins,
-    /// ist das ein Fehler mit dem Namen des Körpers, nie still ein anderer Körper. Verglichen wird
-    /// je Bezug: Nur ein vom Nutzer geänderter Bezug hat keinen gemerkten Eintrag und wird nach
-    /// der nächsten gelungenen Berechnung neu gemerkt; die übrigen werden weiter geprüft.
+    /// letzten gelungenen Berechnung geändert hat, weil eine Extrusion oder Drehung mit Operation
+    /// ihre Plätze neu verteilt hat (Spec §6.1): auf das Ergebnis derselben Extrusion mit der
+    /// gemerkten Kennung, bei einem beim Verbinden aufgegangenen Körper auf die Vereinigung. Gibt
+    /// es keins, ist das ein Fehler mit dem Namen des Körpers, nie still ein anderer Körper.
+    /// Verglichen wird je Bezug: Nur ein vom Nutzer geänderter Bezug hat keinen gemerkten Eintrag
+    /// und wird nach der nächsten gelungenen Berechnung neu gemerkt; die übrigen werden weiter
+    /// geprüft.
     pub(crate) fn follow_body_keys(&mut self, idx: usize) -> Result<(), FeatureError> {
         let f = &self.features[idx];
         let refs = crate::timeline::body_refs(&f.kind);
@@ -789,7 +790,7 @@ impl Document {
     /// Merkt nach einer gelungenen Berechnung je Körperbezug des Features an `idx` dessen
     /// Kennung. Schon gemerkte Einträge bleiben (je Bezug verglichen), Einträge für nicht mehr
     /// vorhandene Bezüge fallen weg. Gespeichert (Bild, Datei) werden davon nur die Einträge für
-    /// Bezüge auf Extrusionen mit Operation ([`Document::stored_body_keys`]).
+    /// Bezüge auf Extrusionen und Drehungen mit Operation ([`Document::stored_body_keys`]).
     pub(crate) fn remember_body_keys(&mut self, idx: usize) {
         let refs = crate::timeline::body_refs(&self.features[idx].kind);
         let old = &self.features[idx].body_keys;
@@ -804,8 +805,8 @@ impl Document {
     }
 
     /// Die gemerkten Kennungen des Features `f`, die ins Bild und in die Datei gehören: nur für
-    /// Bezüge auf eine Extrusion mit Operation (nur dort verteilen sich Plätze neu). Alte
-    /// Dokumente haben solche Bezüge nicht und bleiben bytegleich.
+    /// Bezüge auf eine Extrusion oder Drehung mit Operation (nur dort verteilen sich Plätze neu).
+    /// Alte Dokumente haben solche Bezüge nicht und bleiben bytegleich.
     pub(crate) fn stored_body_keys(&self, f: &crate::model::Feature) -> Vec<(BodyRef, BodyKey)> {
         f.body_keys
             .iter()
@@ -860,15 +861,15 @@ impl Document {
             .map(|(_, k)| *k)
     }
 
-    /// Vor einer Änderung der Extrusion an `idx`, die Plätze neu verteilen kann (Operation oder
-    /// Beteiligte): Jeder spätere Bezug auf sie ohne gemerkte Kennung bekommt die Kennung, die er
-    /// jetzt meint. Sonst nähme ein Bezug, der seit dem Laden oder Rückgängig nicht gerechnet wurde
-    /// (unterdrückt, hinter dem Marker), still den neuen Inhalt seines Platzes (Ledger-Entscheidung
-    /// 19 und Gegenrichtung). Bei „Neuer Körper“ ist das der Platz selbst (`(Extrusion, Index)`,
-    /// ohne Rechnung bekannt); bei einer Operation die Kennung des aktuellen Ergebnisses. Hat die
-    /// Extrusion mit Operation kein Ergebnis (Fehler, unterdrückt), lässt sich nicht sagen, welchen
-    /// Körper der Bezug meint; dann bleibt er ohne Eintrag (Vermerk in offene-punkte.md). Die
-    /// Kennung geht mit Bild und Datei.
+    /// Vor einer Änderung der Extrusion oder Drehung an `idx`, die Plätze neu verteilen kann
+    /// (Operation oder Beteiligte): Jeder spätere Bezug auf sie ohne gemerkte Kennung bekommt die
+    /// Kennung, die er jetzt meint. Sonst nähme ein Bezug, der seit dem Laden oder Rückgängig nicht
+    /// gerechnet wurde (unterdrückt, hinter dem Marker), still den neuen Inhalt seines Platzes
+    /// (Ledger-Entscheidung 19 und Gegenrichtung). Bei „Neuer Körper“ ist das der Platz selbst
+    /// (`(Extrusion, Index)`, ohne Rechnung bekannt); bei einer Operation die Kennung des aktuellen
+    /// Ergebnisses. Hat die Extrusion oder Drehung mit Operation kein Ergebnis (Fehler,
+    /// unterdrückt), lässt sich nicht sagen, welchen Körper der Bezug meint; dann bleibt er ohne
+    /// Eintrag (Vermerk in offene-punkte.md). Die Kennung geht mit Bild und Datei.
     pub(crate) fn pin_body_keys_before_edit(&mut self, idx: usize) {
         let producer = &self.features[idx];
         let id = producer.id;
@@ -900,7 +901,7 @@ impl Document {
     }
 }
 
-/// Kennung des Ergebnisses `r` einer Extrusion „Neuer Körper“: der Platz selbst.
+/// Kennung des Ergebnisses `r` einer Extrusion oder Drehung „Neuer Körper“: der Platz selbst.
 fn natural_key(r: BodyRef) -> BodyKey {
     BodyKey {
         feature: r.feature.0,

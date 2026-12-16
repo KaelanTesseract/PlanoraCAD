@@ -242,8 +242,9 @@ fn numbered_role(role: &str) -> Option<String> {
 }
 
 /// Anzeigename einer Flächenmarke (`FaceTag.role`) in der aktuellen Sprache. Die Marke selbst
-/// ist ein gespeicherter Bezeichner und bleibt deutsch („Deckel“, „Boden“, „Anfang“, „Ende“ (Stirnflächen einer Teildrehung), „Wand n“, „Fläche n“,
-/// „Ecke n“, „STEP-Fläche n“, „Rundung n“, „Fase n“, „Loch k, Wand n“); nur wo sie angezeigt
+/// ist ein gespeicherter Bezeichner und bleibt deutsch („Deckel“, „Boden“, „Anfang“, „Ende“
+/// (Stirnflächen einer Teildrehung), „Wand n“, „Fläche n“, „Ecke n“, „STEP-Fläche n“,
+/// „Rundung n“, „Fase n“, „Loch k, Wand n“); nur wo sie angezeigt
 /// wird, geht sie durch diese Funktion. Unbekannte Marken bleiben unverändert.
 pub fn role_label(role: &str) -> String {
     match role {

@@ -788,6 +788,7 @@ impl RevolveForm {
             radius: geo.radius,
             angle1: self.shown[0]?,
             angle2,
+            symmetric: self.direction == RevolveDirectionKind::Symmetric,
         })
     }
 

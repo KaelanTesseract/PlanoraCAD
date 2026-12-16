@@ -41,6 +41,7 @@ fn spec_y() -> RevolveGripSpec {
         radius: 10.0,
         angle1: 0.0,
         angle2: None,
+        symmetric: false,
     }
 }
 
@@ -177,6 +178,35 @@ fn pointer_beyond_a_full_turn_keeps_counting_and_negative_flips_direction() {
     let spec = spec_y();
     let got = angle_from_pointer(&spec, RevolveGripMove::Angle1, ray_at(&spec, -90.0));
     assert_eq!(got, Some(-90.0));
+}
+
+#[test]
+fn symmetric_pointer_never_goes_below_zero() {
+    let spec = RevolveGripSpec {
+        symmetric: true,
+        angle1: 30.0,
+        ..spec_y()
+    };
+    // Gegen die Drehrichtung wäre −90°; bei „Symmetrisch“ bleibt es bei 0°.
+    let got = angle_from_pointer(&spec, RevolveGripMove::Angle1, ray_at(&spec, -90.0));
+    assert_eq!(got, Some(0.0));
+    // In Drehrichtung zählt der Winkel weiter wie sonst.
+    let got = angle_from_pointer(&spec, RevolveGripMove::Angle1, ray_at(&spec, 60.0));
+    assert_eq!(got, Some(60.0));
+}
+
+#[test]
+fn symmetric_drag_past_zero_stays_at_zero_and_label_shows_no_minus() {
+    let (mut s, mut f) = partial();
+    f.set_direction(RevolveDirectionKind::Symmetric);
+    assert!(f.set_text(FieldKey::Winkel, "30"));
+    f.publish_grip(&mut s);
+    assert!(f.grip().unwrap().symmetric);
+    let m = drag(&mut s, 0, -60.0);
+    assert_eq!(m, Some((RevolveGripMove::Angle1, 0.0)));
+    assert!(f.take_grip(&mut s));
+    assert_eq!(f.spec(&s).unwrap().options.angle, 0.0);
+    assert_eq!(value_label(&f.grip().unwrap(), 0).as_deref(), Some("0°"));
 }
 
 #[test]

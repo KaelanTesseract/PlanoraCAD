@@ -4523,6 +4523,7 @@ Stand: 2026-12-16. Plan: `docs/superpowers/plans/2026-12-16-tp5b-drehen.md`. Das
 - **Geschlossene Freiform-Schleifen lassen sich drehen** (Profile aus Splines, auch ohne Linie auf der Achse).
 - **Plug-in-Rezepte** drehen jetzt Teilwinkel und Löcher; die frühere Grenze steht nicht mehr unter `unsupported`. `taper` und `symmetric` gibt es für die Drehung weiter nicht.
 - **Alte Programmstände:** Eine Datei mit Ring-Drehung (Profil ohne Kante auf der Achse) oder mit den neuen Optionen der Drehung (Dateiformat 35) öffnen ältere Programmstände mit ihrer alten Meldung („zu neu“ bzw. die alte Meldung zum Drehen); Daten gehen dabei nicht verloren. Drehungen ohne neue Optionen bleiben Byte für Byte unverändert.
+- **Mehrere sich berührende Drehprofile ergeben jetzt einen Körper statt mehrerer** (`merge_profile_tools`, gleiche Entscheidung wie beim Extrudieren in TP 5a). Alte Dateien mit solchen Profilen liefern darum weniger Körper; spätere Bezüge auf einen weggefallenen Körper werden ein benannter Fehler (`BodyNotFound`) und müssen neu gesetzt werden.
 - **Flächenrollen „Anfang“ und „Ende“:** Die beiden Stirnflächen einer Teildrehung heißen so und werden in der Oberfläche angezeigt (deutsch „Anfang“ und „Ende“, englisch „Start“ und „End“); gespeichert bleibt das deutsche Wort wie bei „Deckel“ und „Boden“.
 - **Operationsvorschlag „Ausschneiden“** beim Öffnen ist eine Heuristik von uns (`suggest_op_revolve`: Profil auf der Fläche eines Körpers und die Drehung nimmt dort etwas weg; sonst Verbinden bei Berührung, sonst Neuer Körper); Fusion schlägt anders vor oder fragt nicht. Im Handtest prüfen.
 - **Projektionsachse „aus“:** Liegt die Achse außerhalb der Profilebene und ist die Projektion aus, melden wir `revolve-axis-not-in-plane`. Fusion projiziert vermutlich einfach (zeigt dasselbe wie mit Projektion). Handtest gegen Fusion.
@@ -4532,7 +4533,7 @@ Stand: 2026-12-16. Plan: `docs/superpowers/plans/2026-12-16-tp5b-drehen.md`. Das
 
 ### Liste für den Handtest gegen Fusion
 
-1. **Drehrichtung:** Ist positiv (`ROTATION_SIGN`) dieselbe Richtung wie in Fusion, auch bei „Richtung umkehren“?
+1. **Drehrichtung:** Ist positiv (`ROTATION_SIGN`) dieselbe Richtung wie in Fusion, auch bei einem negativen Winkel (die Richtung wird in „Drehen“ nur über das Vorzeichen umgekehrt, es gibt keine Schaltfläche „Umkehren“; prüfen, ob Fusion einen eigenen Umschalter hat)?
 2. **Schräge Ebene:** Eine Ebene 60° gegen XY als Ziel ergibt einen Winkel von 120° (Gegenwinkel prüfen).
 3. **Projektionsachse aus** mit einer Achse außerhalb der Ebene: Fusion zeigt dasselbe wie projiziert; bei uns kommt eine Meldung.
 4. **Operationsvorschlag** beim Öffnen (Verbinden, Ausschneiden, Neuer Körper) gegen Fusion.

@@ -30,6 +30,10 @@ pub struct RevolveGripSpec {
     pub angle1: f64,
     /// Winkel der Seite 2 bei „Zwei Seiten“ in Grad.
     pub angle2: Option<f64>,
+    /// „Symmetrisch“: der Winkel gilt je Seite und wird mit seinem Betrag gebaut; der Zug bleibt
+    /// darum bei 0° und geht nicht ins Negative (sonst zeigte Griff und Zahl einen Wert, der gar
+    /// nicht gebaut wird).
+    pub symmetric: bool,
 }
 
 /// Welcher Winkel gezogen wird.
@@ -87,6 +91,11 @@ fn raw_deg(spec: &RevolveGripSpec, which: RevolveGripMove, v: DVec3) -> f64 {
     which.sign() * y.atan2(x).to_degrees()
 }
 
+/// Bei „Symmetrisch“ auf mindestens 0° begrenzt, sonst unverändert.
+fn limited(spec: &RevolveGripSpec, v: f64) -> f64 {
+    if spec.symmetric { v.max(0.0) } else { v }
+}
+
 /// Auf (−180°, 180°] gebracht.
 fn wrap(d: f64) -> f64 {
     (d + 540.0).rem_euclid(360.0) - 180.0
@@ -110,7 +119,10 @@ pub fn angle_from_pointer(
 ) -> Option<f64> {
     let near = value_of(spec, which)?;
     let v = plane_vector(spec, ray)?;
-    Some(snap(near_to(raw_deg(spec, which, v), near), ANGLE_STEP))
+    Some(limited(
+        spec,
+        snap(near_to(raw_deg(spec, which, v), near), ANGLE_STEP),
+    ))
 }
 
 /// Text der Zahl am Zeiger beim Ziehen des Griffs `i`: der Winkel wie im Feld, in Grad.
@@ -216,7 +228,10 @@ fn drag_value(map: &Map, spec: &RevolveGripSpec, i: usize, d: GripDrag, q: Pos2)
     let offset = wrap(raw_deg(spec, which, d.start) - d.start_value);
     let now = plane_vector(spec, map.ray(q))?;
     let near = value_of(spec, which)? + offset;
-    Some(near_to(raw_deg(spec, which, now), near) - offset)
+    Some(limited(
+        spec,
+        near_to(raw_deg(spec, which, now), near) - offset,
+    ))
 }
 
 /// Ein Bild der Griffe: Zeiger und Tasten rein, neuer Winkel raus. Zieht einer, gilt nur er; sonst
