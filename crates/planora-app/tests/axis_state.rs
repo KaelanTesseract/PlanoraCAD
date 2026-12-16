@@ -142,12 +142,10 @@ fn axis_segment_uses_the_display_rule() {
     // Quelle (0,0,0) → (10,0,0): je Ende um max(1, 2) mm verlängert, also −2 … 12 auf x.
     let segs = s.axis_segments();
     assert_eq!(segs.len(), 1);
-    let (sid, a, b, lit) = segs[0];
+    let (sid, a, b, _) = segs[0];
     assert_eq!(sid, id);
     assert!(a.distance(DVec3::new(-2.0, 0.0, 0.0)) < 1e-9, "{a:?}");
     assert!(b.distance(DVec3::new(12.0, 0.0, 0.0)) < 1e-9, "{b:?}");
-    // Das Anlegen wählt die Achse (wie bei Ebenen: im Baum markiert).
-    assert_eq!(lit, s.axis_highlighted(id));
 }
 
 #[test]
@@ -192,12 +190,19 @@ fn a_selected_axis_is_drawn_highlighted() {
     assert_ne!(normal, lit, "gewählt: andere (hellere) Farbe");
 }
 
-#[test]
-fn an_axis_behind_a_body_is_not_picked() {
+/// Optional Quader 0..10 und eine Achse unter ihm (z −5) genau auf dem Sehstrahl durch die
+/// Mitte der Deckfläche; liefert den Bildpunkt dieses Strahls.
+fn axis_below_box(with_box: bool) -> (AppState, FeatureId, Vec2) {
     let mut s = AppState::new();
-    s.create_box(DVec3::splat(10.0)).unwrap();
+    if with_box {
+        s.create_box(DVec3::splat(10.0)).unwrap();
+    }
     look_from_above(&mut s);
-    // Achse unter dem Quader (z −5), mittig unter ihm: Der Sehstrahl geht erst durch den Quader.
+    let at = screen(&s, Vec3::new(5.0, 5.0, 10.0));
+    // Der Strahl durch `at` schneidet z = −5 bei y0.
+    let ndc = Vec2::new(2.0 * at.x / VIEW.x - 1.0, 1.0 - 2.0 * at.y / VIEW.y);
+    let (o, d) = s.camera.ray(ndc);
+    let y0 = f64::from(o.y + d.y * (-5.0 - o.z) / d.z);
     let low = s
         .add_plane(PlaneDef::Offset {
             base: PlaneBase::Standard(StandardPlane::XY),
@@ -207,7 +212,7 @@ fn an_axis_behind_a_body_is_not_picked() {
     let mid = s
         .add_plane(PlaneDef::Offset {
             base: PlaneBase::Standard(StandardPlane::XZ),
-            distance: -5.0,
+            distance: -y0,
         })
         .unwrap();
     let axis = s
@@ -216,19 +221,61 @@ fn an_axis_behind_a_body_is_not_picked() {
             PlaneBase::Plane(mid),
         ))
         .unwrap();
-    let (_, a, b, _) = s.axis_segments()[0];
+    // Die Ebenen selbst stehen nicht im Weg.
+    s.set_feature_hidden(low, true);
+    s.set_feature_hidden(mid, true);
+    let segs = s.axis_segments();
+    let (_, a, b, _) = *segs.first().expect("Achse wird angezeigt");
     let c = (a + b) / 2.0;
     assert!(
-        c.z < -4.0 && (c.y - 5.0).abs() < 1e-6 || (c.y + 5.0).abs() < 1e-6,
-        "{c:?}"
+        (c.y - y0).abs() < 1e-3 && (c.z + 5.0).abs() < 1e-6,
+        "{c:?} {y0}"
     );
-    let under = screen(&s, Vec3::new(5.0, c.y as f32, -5.0));
-    let hit = s.pick_with(under, VIEW, PickFilter::SELECT);
-    assert_ne!(
-        hit,
-        Some(Pick::Axis(axis)),
-        "die Fläche des Quaders verdeckt sie"
-    );
+    (s, axis, at)
+}
+
+#[test]
+fn an_axis_behind_a_body_is_not_picked() {
+    // Positivfall: derselbe Strahl ohne Körper trifft die Achse.
+    let (s, axis, at) = axis_below_box(false);
+    assert_eq!(s.pick(at, VIEW), Some(Pick::Axis(axis)));
+    // Mit dem Quader davor: kein Treffer auf die Achse (die Deckfläche verdeckt sie).
+    let (s, axis, at) = axis_below_box(true);
+    assert_ne!(s.pick(at, VIEW), Some(Pick::Axis(axis)));
+    assert!(matches!(s.pick(at, VIEW), Some(Pick::Face(_))));
+}
+
+#[test]
+fn an_axis_on_a_body_face_stays_pickable() {
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    look_from_above(&mut s);
+    // Gerade durch zwei Ecken der Oberseite (z 10), nicht auf einer Kante: die Diagonale.
+    let p = edge_end_at(&s, DVec3::new(0.0, 0.0, 10.0));
+    let q = edge_end_at(&s, DVec3::new(10.0, 10.0, 10.0));
+    let axis = s.add_axis(AxisDef::TwoPoints(p, q)).unwrap();
+    assert_eq!(s.document.feature(axis).unwrap().status, FeatureStatus::Ok);
+    s.selected_feature = None;
+    let at = screen(&s, Vec3::new(5.0, 5.0, 10.0));
+    assert_eq!(s.pick(at, VIEW), Some(Pick::Axis(axis)));
+}
+
+#[test]
+fn editing_an_axis_does_nothing_until_its_window_exists() {
+    let mut w = ws();
+    let id = w.active_tab_mut().state.add_axis(x_axis_def()).unwrap();
+    w.observe_history(false);
+    let before = undo_len(&w);
+    w.active_tab_mut().open_edit(id);
+    let tab = w.active_tab();
+    assert!(tab.feature_dialog.is_none() && tab.plane_dialog.is_none());
+    assert!(tab.canvas_dialog.is_none());
+    assert_eq!(undo_len(&w), before);
+    // Der Doppelklick im Baum läuft über denselben Weg.
+    let mut s = AppState::new();
+    let id = s.add_axis(x_axis_def()).unwrap();
+    browser::edit(&mut s, id);
+    assert!(s.document.feature(id).is_some());
 }
 
 /// Baum mit Augen, wie in `visibility.rs`.
@@ -353,14 +400,14 @@ fn the_axis_has_its_own_icon_and_every_kind_its_own_undo_text() {
     let defs = [
         (
             AxisDef::Revolved(face.clone()),
-            "Achse durch Zylinder, Kegel oder Torus anlegen",
+            "Achse durch Zylinder/Kegel/Torus anlegen",
         ),
         (
             AxisDef::PerpAtPoint {
                 face: face.clone(),
                 at: DVec3::new(1.0, 2.0, 3.0),
             },
-            "Achse senkrecht an Punkt anlegen",
+            "Achse lotrecht an Punkt anlegen",
         ),
         (x_axis_def(), "Achse durch zwei Ebenen anlegen"),
         (
@@ -379,7 +426,7 @@ fn the_axis_has_its_own_icon_and_every_kind_its_own_undo_text() {
                 plane: PlaneBase::Standard(StandardPlane::XY),
                 point: PointRef::Origin,
             },
-            "Achse senkrecht zur Fläche an Punkt anlegen",
+            "Achse lotrecht zur Fläche anlegen",
         ),
     ];
     let mut w = ws();

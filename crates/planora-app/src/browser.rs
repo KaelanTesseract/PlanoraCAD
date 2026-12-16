@@ -2509,7 +2509,13 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
                 paint_feature_icon(p, rect, icon, c);
             },
         )
-        .on_hover_text(reason.unwrap_or_else(|| tr!("tree-construction-hint")));
+        .on_hover_text(reason.unwrap_or_else(|| {
+            if axis {
+                tr!("tree-axis-hint")
+            } else {
+                tr!("tree-construction-hint")
+            }
+        }));
         let texts = (tr!("tree-show-item"), tr!("tree-hide-item"));
         let eye = (state.own_feature_hidden(id), hidden);
         let eye_key = if axis { "eye-axis" } else { "eye-plane" };

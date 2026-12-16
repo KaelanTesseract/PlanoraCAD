@@ -3818,7 +3818,7 @@ impl AppState {
         // verdeckt, zählt nicht.
         if filter.axes
             && let Some((id, t)) = self.nearest_axis_hit(cursor, viewport)
-            && occluder.is_none_or(|o| t <= f64::from(o))
+            && occluder.is_none_or(|o| self.axis_in_front(t, f64::from(o), viewport))
         {
             return Some(Pick::Axis(id));
         }
@@ -3873,6 +3873,15 @@ impl AppState {
                 pick_axis(&ray, a, b, AXIS_PICK_PX * per_px).map(|t| (id, t))
             })
             .min_by(|x, y| x.1.total_cmp(&y.1))
+    }
+
+    /// Liegt die Achse in der Strahltiefe `t` nicht hinter dem Verdecker in der Tiefe `o`? Mit
+    /// derselben Toleranz wie bei Kanten (relativ, plus die Pixelweite in der Tiefe), damit eine
+    /// Achse auf einer Körperfläche oder in einer sichtbaren Ebene wählbar bleibt.
+    fn axis_in_front(&self, t: f64, o: f64, viewport: Vec2) -> bool {
+        let pixel_world =
+            2.0 * o * (f64::from(self.camera.fov_y) * 0.5).tan() / f64::from(viewport.y);
+        t <= o + 1.0e-3 * o + 2.0 * AXIS_PICK_PX * pixel_world + 0.01
     }
 
     /// Weltmaß eines Bildpunkts quer zum Blick an der Stelle `p`; `None` hinter der Kamera.
