@@ -356,11 +356,26 @@ fn create_dialogs_speak_english() {
             dialog.show(ctx, &mut empty);
         });
         check("Kein Profil", &seen, &["The sketch has no closed profile."]);
-        let mut dialog = CreateDialog::revolve_sketch(&empty, sk);
+        // Mit Profil, aber ohne gewählte Achse: der erklärende Satz steht im Fenster.
+        let mut with_profile = AppState::new();
+        let sk2 = closed_sketch(&mut with_profile);
+        let mut dialog = CreateDialog::RevolveSketch {
+            sketch: sk2,
+            profiles: vec![0],
+            axis: None,
+        };
         let seen = d.show(&mut |ctx| {
-            dialog.show(ctx, &mut empty);
+            dialog.show(ctx, &mut with_profile);
         });
-        check("Keine Achse", &seen, &["Axis", "Select …"]);
+        check(
+            "Keine Achse",
+            &seen,
+            &[
+                "Axis",
+                "Select …",
+                "Please choose an axis of revolution (a line of the sketch).",
+            ],
+        );
 
         // Meldungen beim Erzeugen.
         let mut s = AppState::new();

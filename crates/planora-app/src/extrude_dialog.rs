@@ -17,8 +17,9 @@ use crate::formula_field::{FormulaField, names_hint, resolve_kept, stored_text};
 use crate::icons::{ExtrudeIcon, IconSource};
 use crate::msg::Msg;
 use crate::operation_ui::{self, OpChoice, Touch, combo, icon_combo};
-use crate::plane_dialog::{PlaneClick, PlanePick, SlotValue, base_of_click, describe};
+use crate::plane_dialog::{PlaneClick, SlotValue, base_of_click, describe};
 use crate::profile_pick;
+use crate::profile_pick_ui;
 use crate::state::{AppState, ExtrudeSpec, PickFilter, affected_later_steps, suggest_op_with};
 use planora_feature::planes::{PlaneBase, PointRef, resolve_plane_base};
 use planora_feature::{
@@ -673,8 +674,7 @@ impl ExtrudeForm {
     /// Nimmt die Meldung „lassen sich nicht mischen“ weg, sobald keine Skizzenprofile mehr
     /// gewählt sind: Dann wird nichts mehr gemischt (Handtest 2, H3).
     fn drop_resolved_mix(&mut self) {
-        let mixing = matches!(&self.profiles, ProfileInput::Sketch(sel) if !sel.is_empty());
-        if !mixing && self.error == Some(crate::msg!("extrude-profile-mix")) {
+        if profile_pick_ui::mix_resolved(&self.profiles, &self.error) {
             self.error = None;
         }
     }
@@ -1266,25 +1266,9 @@ impl ExtrudeForm {
         }
         match (&mut self.profiles, click) {
             (ProfileInput::Faces(v), PlaneClick::View(Pick::Face(p))) => {
-                let b = state
-                    .bodies
-                    .get(p.body)
-                    .filter(|_| !state.is_mesh(p.body))
-                    .ok_or_else(|| crate::msg!("extrude-face-not-planar"))?;
-                if plane_of_face(&b.solid, p.face).is_none() {
-                    return Err(crate::msg!("extrude-face-not-planar"));
-                }
-                let r = FaceRef::from_face(&b.solid, p.face, &state.kernel.tolerance)
-                    .map_err(|e| Msg::Raw(e.to_string()))?;
-                match v.iter().position(|x| *x == r) {
-                    Some(i) => {
-                        v.remove(i);
-                    }
-                    None => v.push(r),
-                }
-                if v.len() == 1 {
-                    self.sketch = b.source.feature;
-                    self.face_frame = plane_of_face(&b.solid, p.face);
+                if let Some((feature, frame)) = profile_pick_ui::toggle_face(state, v, p)? {
+                    self.sketch = feature;
+                    self.face_frame = frame;
                 }
             }
             (ProfileInput::Curves(v), PlaneClick::View(Pick::SketchCurve { sketch, curve })) => {
@@ -1314,54 +1298,29 @@ impl ExtrudeForm {
         {
             self.profiles_changed = true;
         }
-        if state.extrude_view_pick
-            && let Some(click) = state.plane_pick.as_mut().and_then(|p| p.clicked.take())
-        {
+        if let Some(click) = profile_pick_ui::take_view_click(state) {
             self.take_click(state, click);
         }
-        if state.browser_select != self.seen_select {
-            self.seen_select = state.browser_select;
-            if let Some((_, id)) = state.browser_select
-                && self.active == ActiveField::Profiles
-            {
-                self.take_whole_sketch(state, id);
-            }
+        if let Some(id) = profile_pick_ui::new_browser_sketch(state, &mut self.seen_select)
+            && self.active == ActiveField::Profiles
+        {
+            self.take_whole_sketch(state, id);
         }
         // Ein ganzer Körper (Browser) ist kein Objekt für „Auf Objekt“ (Ruling 10).
-        if state.selected_body != self.seen_body {
-            self.seen_body = state.selected_body;
-            if let ActiveField::Target(_) = self.active
-                && state.selected_body.is_some()
-            {
-                state.selected_body = None;
-                self.seen_body = None;
-                self.error = Some(crate::msg!("extrude-target-unsupported"));
-            }
+        let target = matches!(self.active, ActiveField::Target(_));
+        if profile_pick_ui::reject_body_as_target(state, &mut self.seen_body, target) {
+            self.error = Some(crate::msg!("extrude-target-unsupported"));
         }
     }
 
     /// Nimmt alle Profile der Skizze `id` (im Browser gewählt), wenn sie vor der bearbeiteten
     /// Extrusion liegt.
     pub fn take_whole_sketch(&mut self, state: &AppState, id: FeatureId) {
-        let Some(sk) = state.document.sketch_of(id) else {
+        let Some(n) =
+            profile_pick_ui::whole_sketch_count(state, id, self.editing.as_ref().map(|e| e.id))
+        else {
             return;
         };
-        if !matches!(
-            state.document.feature(id).map(|f| &f.kind),
-            Some(FeatureKind::Sketch(_))
-        ) {
-            return;
-        }
-        if let Some(e) = &self.editing {
-            let (Some(a), Some(b)) = (state.document.index_of(id), state.document.index_of(e.id))
-            else {
-                return;
-            };
-            if a >= b {
-                return;
-            }
-        }
-        let n = state.profile_cache.get(sk).profiles.len();
         self.sketch = id;
         self.profiles = ProfileInput::Sketch((0..n).collect());
         // Ohne Profil die offenen Kurven (dünn, Handtest 3 K5).
@@ -1372,34 +1331,13 @@ impl ExtrudeForm {
 
     /// Meldet Profilwahl bzw. Wahlmodus der Ansicht für das aktive Feld an.
     fn publish(&self, state: &mut AppState) {
-        match self.view_filter() {
-            None => {
-                if let ProfileInput::Sketch(sel) = &self.profiles {
-                    profile_pick::publish(state, self.sketch, sel);
-                }
-                // Neben den Skizzenprofilen wählt ein Klick neben ein Profil eine ebene Fläche
-                // oder eine Skizzenkurve (Handtest A6, [`PROFILE_EXTRA`]).
-                state.plane_pick = Some(PlanePick {
-                    filter: PROFILE_EXTRA,
-                    clicked: None,
-                    preview: None,
-                    grip: None,
-                    second: None,
-                });
-                state.extrude_view_pick = true;
-            }
-            Some(filter) => {
-                state.profile_pick = None;
-                state.plane_pick = Some(PlanePick {
-                    filter,
-                    clicked: None,
-                    preview: None,
-                    grip: None,
-                    second: None,
-                });
-                state.extrude_view_pick = true;
-            }
-        }
+        profile_pick_ui::publish(
+            state,
+            self.sketch,
+            &self.profiles,
+            self.view_filter(),
+            PROFILE_EXTRA,
+        );
     }
 
     /// Beendet den Wahlmodus des Fensters (geschlossen).
@@ -1426,36 +1364,18 @@ impl ExtrudeForm {
                 return false;
             }
         };
-        let result = match &self.editing {
-            None => state.create_extrude(spec).map(|_| ()),
-            Some(e) => {
-                let current = state.document.feature(e.id).map(|f| f.version());
-                if current != Some(e.version) {
-                    let m = crate::feature_dialog::stale_message();
-                    state.message = Some(m.text());
-                    self.error = Some(m);
-                    return false;
-                }
-                let id = e.id;
-                // Ausdrücklich angehakte Körper sind eine neue Wahl (Spec §6.1).
-                let repicked: Vec<BodyRef> = self.choice.repicked();
-                state
-                    .apply_extrude_edit_repicked(id, spec, &repicked)
-                    .map(|_| {
-                        state.end_edit_of(id);
-                    })
-            }
-        };
-        match result {
-            Ok(()) => {
-                self.error = None;
-                true
-            }
-            Err(e) => {
-                self.error = Some(Msg::Raw(e));
-                false
-            }
-        }
+        let editing = self.editing.as_ref().map(|e| (e.id, e.version));
+        // Ausdrücklich angehakte Körper sind eine neue Wahl (Spec §6.1).
+        let repicked = self.choice.repicked();
+        profile_pick_ui::finish_run(
+            state,
+            spec,
+            &mut self.error,
+            editing,
+            repicked,
+            |st, spec| st.create_extrude(spec).map(|_| ()),
+            |st, spec, id, picked| st.apply_extrude_edit_repicked(id, spec, picked).map(|_| ()),
+        )
     }
 
     /// Zeigt das Fenster; `true`, solange es offen bleiben soll.
@@ -1698,48 +1618,29 @@ impl ExtrudeForm {
 
     /// Profile: Feld (aktiv: Klicks wählen Profile), bei Skizzenprofilen Skizze und Liste.
     fn profile_rows(&mut self, ui: &mut egui::Ui, state: &AppState) {
-        let summary = match &self.profiles {
-            ProfileInput::Sketch(sel) => tr!("extrude-profiles-picked", n = sel.len()),
-            ProfileInput::Faces(v) => tr!("extrude-faces-picked", n = v.len()),
-            ProfileInput::Curves(v) => tr!("extrude-curves-picked", n = v.len()),
-        };
-        ui.horizontal(|ui| {
-            ui.label(tr!("extrude-profiles"));
-            if ui
-                .selectable_label(self.active == ActiveField::Profiles, summary)
-                .clicked()
-            {
-                self.active = ActiveField::Profiles;
-            }
-        });
-        if let ProfileInput::Sketch(sel) = &mut self.profiles {
-            let own = self
-                .editing
-                .as_ref()
-                .and_then(|e| state.document.index_of(e.id))
-                .unwrap_or(state.document.features().len());
-            let before = self.sketch;
-            sketch_choice(ui, state, own, &mut self.sketch);
-            if self.sketch != before {
-                *sel = state.default_profiles(self.sketch);
-                self.profiles_changed = true;
-                self.profiles_lost = false;
-            }
-            match state.document.sketch_of(self.sketch) {
-                Some(sk) => {
-                    let groups = state.profile_cache.groups(sk);
-                    if profile_pick::list(ui, &state.profile_cache.get(sk), &groups, sk, sel) {
-                        self.profiles_changed = true;
-                        self.active = ActiveField::Profiles;
-                    }
-                }
-                None => {
-                    ui.weak(tr!("create-sketch-missing"));
-                }
-            }
-            if self.profiles_lost && !self.profiles_changed {
-                ui.weak(tr!("edit-profile-lost"));
-            }
+        let own = self
+            .editing
+            .as_ref()
+            .and_then(|e| state.document.index_of(e.id))
+            .unwrap_or(state.document.features().len());
+        let out = profile_pick_ui::profile_rows(
+            ui,
+            state,
+            tr!("extrude-profiles"),
+            self.active == ActiveField::Profiles,
+            &mut self.profiles,
+            &mut self.sketch,
+            own,
+            self.profiles_lost && !self.profiles_changed,
+        );
+        if out.activated || out.list_changed {
+            self.active = ActiveField::Profiles;
+        }
+        if out.sketch_changed || out.list_changed {
+            self.profiles_changed = true;
+        }
+        if out.sketch_changed {
+            self.profiles_lost = false;
         }
     }
 

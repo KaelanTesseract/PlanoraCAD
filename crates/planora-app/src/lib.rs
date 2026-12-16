@@ -111,6 +111,7 @@ pub mod plugin_tree;
 pub mod plugin_watch;
 pub mod plugins;
 pub mod profile_pick;
+pub mod profile_pick_ui;
 pub mod project_actions;
 pub mod project_tiles;
 pub mod projects_window;

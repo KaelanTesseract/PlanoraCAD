@@ -16,15 +16,15 @@ use crate::browser::error_color;
 use crate::create_dialog::axis_candidates;
 use crate::dialog::{Dialog, DialogSize};
 use crate::extrude_dialog::{
-    ExtrudeForm, NOTHING, Num, ProfileInput, number_row, sketch_choice, target_of_click,
-    target_text,
+    ExtrudeForm, NOTHING, Num, ProfileInput, number_row, target_of_click, target_text,
 };
 use crate::formula_field::names_hint;
 use crate::icons::{ExtrudeIcon, IconSource};
 use crate::msg::Msg;
 use crate::operation_ui::{self, OpChoice, Touch, combo, icon_combo_enabled};
-use crate::plane_dialog::{PlaneClick, PlanePick, SlotValue, axis_label, describe};
+use crate::plane_dialog::{PlaneClick, SlotValue, axis_label, describe};
 use crate::profile_pick;
+use crate::profile_pick_ui;
 use crate::revolve_grip::RevolveGripSpec;
 use crate::state::suggest_op_revolve;
 use crate::state::{
@@ -484,8 +484,7 @@ impl RevolveForm {
     /// Nimmt die Meldung „lassen sich nicht mischen“ weg, sobald keine Skizzenprofile mehr
     /// gewählt sind.
     fn drop_resolved_mix(&mut self) {
-        let mixing = matches!(&self.profiles, ProfileInput::Sketch(sel) if !sel.is_empty());
-        if !mixing && self.error == Some(crate::msg!("extrude-profile-mix")) {
+        if profile_pick_ui::mix_resolved(&self.profiles, &self.error) {
             self.error = None;
         }
     }
@@ -854,32 +853,16 @@ impl RevolveForm {
         let PlaneClick::View(Pick::Face(p)) = click else {
             return Ok(());
         };
-        let b = state
-            .bodies
-            .get(p.body)
-            .filter(|_| !state.is_mesh(p.body))
-            .ok_or_else(|| crate::msg!("extrude-face-not-planar"))?;
-        if plane_of_face(&b.solid, p.face).is_none() {
-            return Err(crate::msg!("extrude-face-not-planar"));
-        }
-        let r = FaceRef::from_face(&b.solid, p.face, &state.kernel.tolerance)
-            .map_err(|e| Msg::Raw(e.to_string()))?;
-        if let ProfileInput::Faces(v) = &mut self.profiles {
-            match v.iter().position(|x| *x == r) {
-                Some(i) => {
-                    v.remove(i);
-                }
-                None => v.push(r),
+        if let ProfileInput::Faces(v) = &mut self.profiles
+            && let Some((feature, _)) = profile_pick_ui::toggle_face(state, v, p)?
+        {
+            self.sketch = feature;
+            // Eine Linie der alten Skizze gilt für die Fläche nicht mehr.
+            if matches!(self.axis, AxisChoice::Sketch(_)) {
+                self.axis = AxisChoice::None;
             }
-            if v.len() == 1 {
-                self.sketch = b.source.feature;
-                // Eine Linie der alten Skizze gilt für die Fläche nicht mehr.
-                if matches!(self.axis, AxisChoice::Sketch(_)) {
-                    self.axis = AxisChoice::None;
-                }
-                if self.axis == AxisChoice::None {
-                    self.active = RevolveField::Axis;
-                }
+            if self.axis == AxisChoice::None {
+                self.active = RevolveField::Axis;
             }
         }
         self.profiles_changed = true;
@@ -895,54 +878,29 @@ impl RevolveForm {
         {
             self.profiles_changed = true;
         }
-        if state.extrude_view_pick
-            && let Some(click) = state.plane_pick.as_mut().and_then(|p| p.clicked.take())
-        {
+        if let Some(click) = profile_pick_ui::take_view_click(state) {
             self.take_click(state, click);
         }
-        if state.browser_select != self.seen_select {
-            self.seen_select = state.browser_select;
-            if let Some((_, id)) = state.browser_select
-                && self.active == RevolveField::Profiles
-            {
-                self.take_whole_sketch(state, id);
-            }
+        if let Some(id) = profile_pick_ui::new_browser_sketch(state, &mut self.seen_select)
+            && self.active == RevolveField::Profiles
+        {
+            self.take_whole_sketch(state, id);
         }
         // Ein ganzer Körper (Browser) ist kein Objekt für „Auf Objekt“.
-        if state.selected_body != self.seen_body {
-            self.seen_body = state.selected_body;
-            if let RevolveField::Target(_) = self.active
-                && state.selected_body.is_some()
-            {
-                state.selected_body = None;
-                self.seen_body = None;
-                self.error = Some(crate::msg!("extrude-target-unsupported"));
-            }
+        let target = matches!(self.active, RevolveField::Target(_));
+        if profile_pick_ui::reject_body_as_target(state, &mut self.seen_body, target) {
+            self.error = Some(crate::msg!("extrude-target-unsupported"));
         }
     }
 
     /// Nimmt alle Profile der Skizze `id` (im Browser gewählt), wenn sie vor der bearbeiteten
     /// Drehung liegt.
     pub fn take_whole_sketch(&mut self, state: &AppState, id: FeatureId) {
-        let Some(sk) = state.document.sketch_of(id) else {
+        let Some(n) =
+            profile_pick_ui::whole_sketch_count(state, id, self.editing.as_ref().map(|e| e.id))
+        else {
             return;
         };
-        if !matches!(
-            state.document.feature(id).map(|f| &f.kind),
-            Some(FeatureKind::Sketch(_))
-        ) {
-            return;
-        }
-        if let Some(e) = &self.editing {
-            let (Some(a), Some(b)) = (state.document.index_of(id), state.document.index_of(e.id))
-            else {
-                return;
-            };
-            if a >= b {
-                return;
-            }
-        }
-        let n = state.profile_cache.get(sk).profiles.len();
         self.set_sketch(state, id);
         self.profiles = ProfileInput::Sketch((0..n).collect());
         self.profiles_changed = true;
@@ -960,36 +918,17 @@ impl RevolveForm {
 
     /// Meldet Profilwahl bzw. Wahlmodus der Ansicht für das aktive Feld an.
     fn publish(&self, state: &mut AppState) {
-        match self.view_filter() {
-            None => {
-                if let ProfileInput::Sketch(sel) = &self.profiles {
-                    profile_pick::publish(state, self.sketch, sel);
-                }
-                // Neben den Skizzenprofilen wählt ein Klick neben ein Profil eine ebene Fläche.
-                state.plane_pick = Some(PlanePick {
-                    filter: PickFilter {
-                        faces: true,
-                        ..NOTHING
-                    },
-                    clicked: None,
-                    preview: None,
-                    grip: None,
-                    second: None,
-                });
-                state.extrude_view_pick = true;
-            }
-            Some(filter) => {
-                state.profile_pick = None;
-                state.plane_pick = Some(PlanePick {
-                    filter,
-                    clicked: None,
-                    preview: None,
-                    grip: None,
-                    second: None,
-                });
-                state.extrude_view_pick = true;
-            }
-        }
+        let extra = PickFilter {
+            faces: true,
+            ..NOTHING
+        };
+        profile_pick_ui::publish(
+            state,
+            self.sketch,
+            &self.profiles,
+            self.view_filter(),
+            extra,
+        );
     }
 
     /// Beendet den Wahlmodus des Fensters (geschlossen).
@@ -1010,36 +949,18 @@ impl RevolveForm {
                 return false;
             }
         };
-        let result = match &self.editing {
-            None => state.create_revolve(spec).map(|_| ()),
-            Some(e) => {
-                let current = state.document.feature(e.id).map(|f| f.version());
-                if current != Some(e.version) {
-                    let m = crate::feature_dialog::stale_message();
-                    state.message = Some(m.text());
-                    self.error = Some(m);
-                    return false;
-                }
-                let id = e.id;
-                // Ausdrücklich angehakte Körper sind eine neue Wahl (Spec §6.1).
-                let repicked = self.choice.repicked();
-                state
-                    .apply_revolve_edit_repicked(id, spec, &repicked)
-                    .map(|_| {
-                        state.end_edit_of(id);
-                    })
-            }
-        };
-        match result {
-            Ok(()) => {
-                self.error = None;
-                true
-            }
-            Err(e) => {
-                self.error = Some(Msg::Raw(e));
-                false
-            }
-        }
+        let editing = self.editing.as_ref().map(|e| (e.id, e.version));
+        // Ausdrücklich angehakte Körper sind eine neue Wahl (Spec §6.1).
+        let repicked = self.choice.repicked();
+        profile_pick_ui::finish_run(
+            state,
+            spec,
+            &mut self.error,
+            editing,
+            repicked,
+            |st, spec| st.create_revolve(spec).map(|_| ()),
+            |st, spec, id, picked| st.apply_revolve_edit_repicked(id, spec, picked).map(|_| ()),
+        )
     }
 
     /// Beschriftungen der linken Spalte der Raster (für ihre gemeinsame Breite).
@@ -1239,54 +1160,31 @@ impl RevolveForm {
 
     /// Profil: Feld (aktiv: Klicks wählen Profile), bei Skizzenprofilen Skizze und Liste.
     fn profile_rows(&mut self, ui: &mut egui::Ui, state: &AppState) {
-        let summary = match &self.profiles {
-            ProfileInput::Sketch(sel) => tr!("extrude-profiles-picked", n = sel.len()),
-            ProfileInput::Faces(v) => tr!("extrude-faces-picked", n = v.len()),
-            ProfileInput::Curves(v) => tr!("extrude-curves-picked", n = v.len()),
-        };
-        ui.horizontal(|ui| {
-            ui.label(tr!("revolve-profile"));
-            if ui
-                .selectable_label(self.active == RevolveField::Profiles, summary)
-                .clicked()
-            {
-                self.active = RevolveField::Profiles;
-            }
-        });
-        if matches!(self.profiles, ProfileInput::Sketch(_)) {
-            let own = self
-                .editing
-                .as_ref()
-                .and_then(|e| state.document.index_of(e.id))
-                .unwrap_or(state.document.features().len());
-            let before = self.sketch;
-            let mut sketch = self.sketch;
-            sketch_choice(ui, state, own, &mut sketch);
-            if sketch != before {
-                self.set_sketch(state, sketch);
-                if let ProfileInput::Sketch(sel) = &mut self.profiles {
-                    *sel = state.default_profiles(sketch);
-                }
-                self.profiles_changed = true;
-                self.profiles_lost = false;
-            }
-            if let ProfileInput::Sketch(sel) = &mut self.profiles {
-                match state.document.sketch_of(self.sketch) {
-                    Some(sk) => {
-                        let groups = state.profile_cache.groups(sk);
-                        if profile_pick::list(ui, &state.profile_cache.get(sk), &groups, sk, sel) {
-                            self.profiles_changed = true;
-                            self.active = RevolveField::Profiles;
-                        }
-                    }
-                    None => {
-                        ui.weak(tr!("create-sketch-missing"));
-                    }
-                }
-            }
-            if self.profiles_lost && !self.profiles_changed {
-                ui.weak(tr!("edit-profile-lost"));
-            }
+        let own = self
+            .editing
+            .as_ref()
+            .and_then(|e| state.document.index_of(e.id))
+            .unwrap_or(state.document.features().len());
+        let out = profile_pick_ui::profile_rows(
+            ui,
+            state,
+            tr!("revolve-profile"),
+            self.active == RevolveField::Profiles,
+            &mut self.profiles,
+            &mut self.sketch,
+            own,
+            self.profiles_lost && !self.profiles_changed,
+        );
+        if out.activated || out.list_changed {
+            self.active = RevolveField::Profiles;
+        }
+        if out.sketch_changed || out.list_changed {
+            self.profiles_changed = true;
+        }
+        if out.sketch_changed {
+            // Eine Linie der alten Skizze als Achse wird durch die der neuen ersetzt.
+            self.set_sketch(state, self.sketch);
+            self.profiles_lost = false;
         }
     }
 
