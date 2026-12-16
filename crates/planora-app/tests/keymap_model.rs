@@ -387,6 +387,7 @@ fn model_defaults_and_conflicts_with_all_actions() {
         repeatable,
         [
             Action::ExtrudeSketch,
+            Action::RevolveSketch,
             Action::Fillet,
             Action::PlaneOffset,
             Action::PlaneAngle,

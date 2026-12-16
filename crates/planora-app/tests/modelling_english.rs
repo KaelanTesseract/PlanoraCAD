@@ -331,8 +331,9 @@ fn create_dialogs_speak_english() {
             "Drehen",
             &seen,
             &[
-                "Revolve sketch",
-                "Axis of revolution",
+                "Revolve",
+                "Axis",
+                "Project Axis",
                 "Construction line 1 (14.00 mm)",
             ],
         );
@@ -359,11 +360,7 @@ fn create_dialogs_speak_english() {
         let seen = d.show(&mut |ctx| {
             dialog.show(ctx, &mut empty);
         });
-        check(
-            "Keine Achse",
-            &seen,
-            &["The sketch has no line that can serve as the axis of revolution."],
-        );
+        check("Keine Achse", &seen, &["Axis", "Select …"]);
 
         // Meldungen beim Erzeugen.
         let mut s = AppState::new();
@@ -496,7 +493,7 @@ fn edit_dialogs_speak_english() {
         check(
             "Rotation",
             &seen,
-            &["Axis of revolution", "Construction line 1 (14.00 mm)"],
+            &["Axis", "Project Axis", "Construction line 1 (14.00 mm)"],
         );
 
         // Boolesche Operation und Verschieben.

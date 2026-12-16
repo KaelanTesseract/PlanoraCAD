@@ -180,6 +180,13 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
                 }
             }
         }
+        Action::RevolveSketch => match app::create_blocked(ws, CreateKind::Revolution) {
+            Some(why) => hint(&mut ws.active_tab_mut().state, &why),
+            None => {
+                app::do_create(ws, CreateKind::Revolution);
+                track(ws, a);
+            }
+        },
         Action::CreateSketch => {
             // Die Taste gilt überall außer in der Zeichnung (dort gibt es den Befehl nicht, wie in
             // Fusion); bei offener Skizze schließt der Befehl sie erst.
@@ -740,6 +747,10 @@ fn window_open(tab: &DocTab, a: Action) -> bool {
             tab.dialog,
             Some(CreateDialog::ExtrudeSketch { .. } | CreateDialog::Extrude(_))
         ),
+        Action::RevolveSketch => matches!(
+            tab.dialog,
+            Some(CreateDialog::RevolveSketch { .. } | CreateDialog::Revolve(_))
+        ),
         Action::Fillet => tab.blend_dialog.is_some(),
         Action::CreateSketch => matches!(
             tab.state.pending_pick,
@@ -757,6 +768,7 @@ fn window_open(tab: &DocTab, a: Action) -> bool {
 fn made_by(a: Action, kind: &FeatureKind) -> bool {
     match a {
         Action::ExtrudeSketch => matches!(kind, FeatureKind::Extrude { .. }),
+        Action::RevolveSketch => matches!(kind, FeatureKind::Revolve { .. }),
         Action::Fillet => matches!(kind, FeatureKind::Verrunden { .. }),
         Action::CreateSketch => matches!(kind, FeatureKind::Sketch(_)),
         _ => match kind {

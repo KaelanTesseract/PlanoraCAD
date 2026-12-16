@@ -14,12 +14,12 @@ use crate::browser::error_color;
 use crate::dialog::{Dialog, DialogSize};
 use crate::extrude_grip::{ExtrudeGripSpec, ExtrudeGrips, GripMove};
 use crate::formula_field::{FormulaField, names_hint, resolve_kept, stored_text};
-use crate::icons::{self, ExtrudeIcon, Icon, IconSource};
+use crate::icons::{ExtrudeIcon, IconSource};
 use crate::msg::Msg;
+use crate::operation_ui::{self, OpChoice, Touch, combo, icon_combo};
 use crate::plane_dialog::{PlaneClick, PlanePick, SlotValue, base_of_click, describe};
 use crate::profile_pick;
 use crate::state::{AppState, ExtrudeSpec, PickFilter, affected_later_steps, suggest_op_with};
-use egui::IntoAtoms as _;
 use planora_feature::planes::{PlaneBase, PointRef, resolve_plane_base};
 use planora_feature::{
     BodyOp, BodyRef, EdgeRef, ExtendMode, Extent, ExtentTarget, ExtrudeDirection2, ExtrudeOptions,
@@ -36,20 +36,22 @@ use planora_sketch::plane_of_face;
 pub const DEFAULT_DISTANCE: f64 = crate::create_dialog::DEFAULT_SKETCH_HEIGHT;
 /// Vorgabe der Wandstärke (mm) einer dünnen Extrusion.
 pub const DEFAULT_WALL: f64 = 1.0;
-/// Höhe der Körperliste, ab der sie rollt.
-const BODY_LIST_HEIGHT: f32 = 140.0;
 
 /// Einheit einer Formel im Feld `key` (Konuswinkel: Winkel, sonst Länge).
-fn unit_of(key: FieldKey) -> ParamUnit {
+pub(crate) fn unit_of(key: FieldKey) -> ParamUnit {
     match key {
-        FieldKey::Verjuengung | FieldKey::Verjuengung2 => ParamUnit::Angle,
+        FieldKey::Verjuengung | FieldKey::Verjuengung2 | FieldKey::Winkel | FieldKey::Winkel2 => {
+            ParamUnit::Angle
+        }
         _ => ParamUnit::Length,
     }
 }
 
 /// Bezeichnung eines Zahlenfelds (im Fenster und in Meldungen).
-fn label_of(key: FieldKey) -> String {
+pub(crate) fn label_of(key: FieldKey) -> String {
     match key {
+        FieldKey::Winkel => tr!("revolve-angle"),
+        FieldKey::Winkel2 => tr!("revolve-field-angle-2"),
         FieldKey::Verjuengung | FieldKey::Verjuengung2 => tr!("extrude-taper-angle"),
         FieldKey::StartVersatz | FieldKey::ZielVersatz | FieldKey::ZielVersatz2 => {
             tr!("extrude-offset")
@@ -62,15 +64,20 @@ fn label_of(key: FieldKey) -> String {
 /// Ein Zahlenfeld: getippter Text samt gespeichertem Wert und gespeicherter Formel (ein
 /// unveränderter Text behält beide bitgenau, [`resolve_kept`]).
 #[derive(Clone, Debug, PartialEq)]
-struct Num {
-    key: FieldKey,
-    text: String,
-    value: f64,
-    formula: Option<String>,
+pub(crate) struct Num {
+    pub(crate) key: FieldKey,
+    pub(crate) text: String,
+    pub(crate) value: f64,
+    pub(crate) formula: Option<String>,
 }
 
 impl Num {
-    fn new(key: FieldKey, value: f64, formula: Option<String>, scope: &ParamScope) -> Num {
+    pub(crate) fn new(
+        key: FieldKey,
+        value: f64,
+        formula: Option<String>,
+        scope: &ParamScope,
+    ) -> Num {
         Num {
             key,
             text: stored_text(value, formula.as_deref(), unit_of(key), scope),
@@ -87,7 +94,7 @@ impl Num {
     }
 
     /// Wert und Formel wie getippt; sonst die Meldung „Abstand: …“.
-    fn read(&self, scope: &ParamScope) -> Result<(f64, Option<String>), Msg> {
+    pub(crate) fn read(&self, scope: &ParamScope) -> Result<(f64, Option<String>), Msg> {
         resolve_kept(
             &self.text,
             unit_of(self.key),
@@ -278,14 +285,6 @@ struct Editing {
     stored: Vec<BodyRef>,
 }
 
-/// Berührte Körper und Vorschlag der Operation zum letzten Stand der Eingaben.
-#[derive(Clone, Debug, PartialEq)]
-struct Touch {
-    key: (FeatureKind, u64),
-    touched: Vec<BodyRef>,
-    suggestion: BodyOp,
-}
-
 /// Das Fenster „Extrudieren“.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExtrudeForm {
@@ -306,13 +305,8 @@ pub struct ExtrudeForm {
     sides: [SideForm; 2],
     wall: Num,
     location: WallLocation,
-    op: BodyOp,
-    /// Der Nutzer hat die Operation selbst gewählt: kein Vorschlag mehr.
-    op_chosen: bool,
-    /// Beim Bearbeiten: „Automatisch auswählen“ statt der gespeicherten Körper.
-    auto: bool,
-    /// Häkchen, die der Nutzer gesetzt oder entfernt hat.
-    overrides: Vec<(BodyRef, bool)>,
+    /// Operation und beteiligte Körper ([`crate::operation_ui`]).
+    choice: OpChoice,
     active: ActiveField,
     /// Zuletzt gesehener Klick im Browser (eine dort gewählte Skizze nimmt alle Profile).
     seen_select: Option<(u64, FeatureId)>,
@@ -345,7 +339,7 @@ pub struct ExtrudeForm {
 }
 
 /// Filter der Ansicht ohne alles.
-const NOTHING: PickFilter = PickFilter {
+pub(crate) const NOTHING: PickFilter = PickFilter {
     planes: false,
     vertices: false,
     edges: false,
@@ -384,10 +378,7 @@ impl ExtrudeForm {
             ],
             wall: Num::new(FieldKey::Wandstaerke, DEFAULT_WALL, None, &scope),
             location: WallLocation::Side1,
-            op: BodyOp::NewBody,
-            op_chosen: false,
-            auto: false,
-            overrides: Vec::new(),
+            choice: OpChoice::new(),
             active: ActiveField::Profiles,
             seen_select: state.browser_select,
             seen_body: state.selected_body,
@@ -523,15 +514,11 @@ impl ExtrudeForm {
             f.location = t.location;
             f.tangent_chain = t.tangent_chain;
         }
-        f.op = o.op;
-        f.op_chosen = true;
-        let stored = match &o.participants {
-            Participants::Auto => {
-                f.auto = true;
-                Vec::new()
-            }
-            Participants::Fixed(v) => v.clone(),
+        let (stored, auto) = match &o.participants {
+            Participants::Auto => (Vec::new(), true),
+            Participants::Fixed(v) => (v.clone(), false),
         };
+        f.choice = OpChoice::stored(o.op, auto);
         f.editing = Some(Editing {
             id,
             name: feature.name.clone(),
@@ -648,22 +635,21 @@ impl ExtrudeForm {
     }
 
     pub fn op(&self) -> BodyOp {
-        self.op
+        self.choice.op()
     }
 
     /// Wählt die Operation selbst (danach folgt sie keinem Vorschlag mehr).
     pub fn set_op(&mut self, op: BodyOp) {
-        self.op = op;
-        self.op_chosen = true;
+        self.choice.set_op(op);
     }
 
     /// Beim Bearbeiten: „Automatisch auswählen“ (`true`) oder die gespeicherten Körper.
     pub fn set_auto(&mut self, auto: bool) {
-        self.auto = auto;
+        self.choice.set_auto(auto);
     }
 
     pub fn is_auto(&self) -> bool {
-        self.auto
+        self.choice.is_auto()
     }
 
     /// Setzt die Wahl der Skizzenprofile (Indizes in `profiles()` der Skizze).
@@ -695,8 +681,7 @@ impl ExtrudeForm {
 
     /// Setzt das Häkchen am Körper `r` der Objekte zum Ausschneiden.
     pub fn set_body_checked(&mut self, r: BodyRef, on: bool) {
-        self.overrides.retain(|(b, _)| *b != r);
-        self.overrides.push((r, on));
+        self.choice.set_checked(r, on);
     }
 
     /// Die Felder des bisherigen „Skizze extrudieren“ (Abstand und Konuswinkel der Seite 1)
@@ -908,55 +893,25 @@ impl ExtrudeForm {
     /// Beim Bearbeiten stehen die gespeicherten Körper in ihrer Reihenfolge vorn und neu berührte
     /// hinten: Öffnen und Übernehmen ordnet die Beteiligten (und damit ihre Plätze) nicht um.
     pub fn body_list(&self, state: &AppState) -> Vec<(BodyRef, bool)> {
-        let mut list: Vec<BodyRef> = self
-            .editing
-            .as_ref()
-            .map(|e| e.stored.clone())
-            .unwrap_or_default();
-        for r in self.touch.iter().flat_map(|t| &t.touched) {
-            if !list.contains(r) {
-                list.push(*r);
-            }
-        }
-        list.into_iter()
-            .map(|r| {
-                let on = match self.overrides.iter().find(|(b, _)| *b == r) {
-                    Some((_, on)) => *on,
-                    None => match &self.editing {
-                        Some(e) => e.stored.contains(&r),
-                        None => state.document.body_shown(r),
-                    },
-                };
-                (r, on)
-            })
-            .collect()
+        let touched: &[BodyRef] = self.touch.as_ref().map_or(&[], |t| &t.touched);
+        self.choice.list(
+            state,
+            self.editing.as_ref().map(|e| e.stored.as_slice()),
+            touched,
+        )
     }
 
     /// Die vollständigen Eingaben für [`AppState::create_extrude`] bzw.
     /// [`AppState::apply_extrude_edit`]; sonst der Grund, warum es noch nicht geht.
     pub fn spec(&self, state: &AppState) -> Result<ExtrudeSpec, Msg> {
         let mut spec = self.base_spec(state)?;
-        let op = if self.op_chosen {
-            self.op
-        } else {
-            self.touch
-                .as_ref()
-                .map_or(BodyOp::NewBody, |t| t.suggestion)
-        };
+        let op = self
+            .choice
+            .effective(self.touch.as_ref().map(|t| t.suggestion));
         spec.options.op = op;
-        spec.options.participants = if op == BodyOp::NewBody {
-            Participants::default()
-        } else if self.editing.is_some() && self.auto {
-            Participants::Auto
-        } else {
-            Participants::Fixed(
-                self.body_list(state)
-                    .into_iter()
-                    .filter(|(_, on)| *on)
-                    .map(|(r, _)| r)
-                    .collect(),
-            )
-        };
+        spec.options.participants =
+            self.choice
+                .participants(op, self.editing.is_some(), self.body_list(state));
         Ok(spec)
     }
 
@@ -1019,8 +974,8 @@ impl ExtrudeForm {
         // Berührt wird je nach gewählter Operation geprüft: Ausschneiden und Schnittmenge
         // brauchen gemeinsames Volumen; sonst zählt auch Fläche an Fläche (Verbinden).
         let mut probe = base.clone();
-        if self.op_chosen && matches!(self.op, BodyOp::Cut | BodyOp::Intersect) {
-            probe.options.op = self.op;
+        if let Some(op) = self.choice.probe_op() {
+            probe.options.op = op;
         }
         let key = (probe.kind(), state.document.model_edit_count());
         // Beim Ziehen am Griff bleiben die berührten Körper vom letzten Stand (die Probe rechnet
@@ -1064,10 +1019,8 @@ impl ExtrudeForm {
                 },
             }
         }
-        if !self.op_chosen
-            && let Some(t) = &self.touch
-        {
-            self.op = t.suggestion;
+        if let Some(t) = &self.touch {
+            self.choice.follow(t.suggestion);
         }
     }
 
@@ -1485,12 +1438,7 @@ impl ExtrudeForm {
                 }
                 let id = e.id;
                 // Ausdrücklich angehakte Körper sind eine neue Wahl (Spec §6.1).
-                let repicked: Vec<BodyRef> = self
-                    .overrides
-                    .iter()
-                    .filter(|(_, on)| *on)
-                    .map(|(r, _)| *r)
-                    .collect();
+                let repicked: Vec<BodyRef> = self.choice.repicked();
                 state
                     .apply_extrude_edit_repicked(id, spec, &repicked)
                     .map(|_| {
@@ -1640,56 +1588,31 @@ impl ExtrudeForm {
                             );
                             ui.end_row();
                         }
-                        ui.label(tr!("extrude-operation"));
-                        let mut op = self.op;
-                        if icon_combo(
-                            ui,
-                            "extrude-operation",
-                            &mut op,
-                            &[
-                                (
-                                    BodyOp::Join,
-                                    Some(IconSource::Font(Icon::Union)),
-                                    tr!("extrude-op-join"),
-                                ),
-                                (
-                                    BodyOp::Cut,
-                                    Some(IconSource::Font(Icon::Subtract)),
-                                    tr!("extrude-op-cut"),
-                                ),
-                                (
-                                    BodyOp::Intersect,
-                                    Some(IconSource::Font(Icon::Intersect)),
-                                    tr!("extrude-op-intersect"),
-                                ),
-                                (
-                                    BodyOp::NewBody,
-                                    Some(IconSource::Font(Icon::Box)),
-                                    tr!("extrude-op-new-body"),
-                                ),
-                            ],
-                        ) {
-                            self.set_op(op);
-                        }
-                        ui.end_row();
+                        operation_ui::operation_row(ui, &mut self.choice);
                     });
                 used = used.max(g.response.rect.width());
-                if self.op != BodyOp::NewBody {
+                if self.choice.op() != BodyOp::NewBody {
+                    let editing = self.editing();
                     used = used.max(
-                        ui.scope(|ui| self.body_rows(ui, &bodies))
-                            .response
-                            .rect
-                            .width(),
+                        ui.scope(|ui| {
+                            operation_ui::body_rows(
+                                ui,
+                                ("extrude-bodies", editing),
+                                editing.is_some(),
+                                &mut self.choice,
+                                &bodies,
+                            );
+                        })
+                        .response
+                        .rect
+                        .width(),
                     );
                 }
                 if let Some(hint) = names_hint(&scope) {
                     ui.add_space(4.0);
                     ui.weak(hint);
                 }
-                if later > 0 {
-                    ui.add_space(4.0);
-                    ui.label(tr!("extrude-later-steps-affected", n = later));
-                }
+                operation_ui::later_steps_note(ui, later);
                 let check = self.spec(st);
                 ready = errors.is_empty() && check.is_ok();
                 let dark = ui.visuals().dark_mode;
@@ -2033,90 +1956,10 @@ impl ExtrudeForm {
             self.active = ActiveField::Target(side);
         }
     }
-
-    /// Objekte zum Ausschneiden: beim Bearbeiten der Umschalter, dann die Körper mit Häkchen.
-    fn body_rows(&mut self, ui: &mut egui::Ui, bodies: &[(BodyRef, String, bool)]) {
-        ui.add_space(4.0);
-        ui.label(tr!("extrude-objects-to-cut"));
-        if self.editing.is_some() {
-            ui.horizontal(|ui| {
-                ui.radio_value(&mut self.auto, true, tr!("extrude-participants-auto"));
-                ui.radio_value(&mut self.auto, false, tr!("extrude-participants-fixed"));
-            });
-            if self.auto {
-                return;
-            }
-        }
-        // Verbinden ohne Körper ergibt wie in Fusion einen neuen Körper: sagen (Handtest A7).
-        if self.op == BodyOp::Join && !bodies.iter().any(|(_, _, on)| *on) {
-            ui.weak(tr!("extrude-join-makes-new-body"));
-        }
-        if bodies.is_empty() {
-            ui.weak(tr!("extrude-no-body-touched"));
-            return;
-        }
-        let mut toggled = None;
-        egui::ScrollArea::vertical()
-            .id_salt(("extrude-bodies", self.editing()))
-            .max_height(BODY_LIST_HEIGHT)
-            .show(ui, |ui| {
-                for (r, name, on) in bodies {
-                    let mut v = *on;
-                    if ui.checkbox(&mut v, name).changed() {
-                        toggled = Some((*r, v));
-                    }
-                }
-            });
-        if let Some((r, v)) = toggled {
-            self.set_body_checked(r, v);
-        }
-    }
-}
-
-/// Auswahlliste mit festen Einträgen; `true`, wenn der Nutzer gewählt hat.
-fn combo<T: Copy + PartialEq>(
-    ui: &mut egui::Ui,
-    salt: impl std::hash::Hash + std::fmt::Debug,
-    value: &mut T,
-    choices: &[(T, String)],
-) -> bool {
-    let with: Vec<(T, Option<IconSource>, String)> =
-        choices.iter().map(|(v, l)| (*v, None, l.clone())).collect();
-    icon_combo(ui, salt, value, &with)
-}
-
-/// Auswahlliste mit Symbol vor jedem Eintrag, im Feld und in der Liste (wie Fusion, Handtest
-/// D4); `true`, wenn der Nutzer gewählt hat.
-fn icon_combo<T: Copy + PartialEq>(
-    ui: &mut egui::Ui,
-    salt: impl std::hash::Hash + std::fmt::Debug,
-    value: &mut T,
-    choices: &[(T, Option<IconSource>, String)],
-) -> bool {
-    let before = *value;
-    let entry = |icon: Option<IconSource>, label: &str| -> egui::Atoms<'static> {
-        match icon {
-            Some(i) => (icons::source_atom(i), label.to_owned()).into_atoms(),
-            None => label.to_owned().into_atoms(),
-        }
-    };
-    let current = choices
-        .iter()
-        .find(|(v, _, _)| v == value)
-        .map(|(_, i, l)| entry(*i, l))
-        .unwrap_or_default();
-    egui::ComboBox::from_id_salt(salt)
-        .selected_text(current)
-        .show_ui(ui, |ui| {
-            for (v, icon, label) in choices {
-                ui.selectable_value(value, *v, entry(*icon, label));
-            }
-        });
-    *value != before
 }
 
 /// Eine Zeile mit Bezeichnung und Formelfeld; Fehler gehen gesammelt unter das Raster.
-fn number_row(
+pub(crate) fn number_row(
     ui: &mut egui::Ui,
     n: &mut Num,
     scope: &ParamScope,
@@ -2137,7 +1980,12 @@ fn number_row(
 }
 
 /// Auswahl der Skizze (nur Skizzen vor dem Feature an Stelle `own`).
-fn sketch_choice(ui: &mut egui::Ui, state: &AppState, own: usize, sketch: &mut FeatureId) {
+pub(crate) fn sketch_choice(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    own: usize,
+    sketch: &mut FeatureId,
+) {
     let sketches: Vec<(FeatureId, String)> = state.document.features()[..own]
         .iter()
         .filter(|f| matches!(f.kind, FeatureKind::Sketch(_)))
@@ -2158,7 +2006,7 @@ fn sketch_choice(ui: &mut egui::Ui, state: &AppState, own: usize, sketch: &mut F
 }
 
 /// Text des Ziels von „Auf Objekt“.
-fn target_text(state: &AppState, t: &ExtentTarget) -> String {
+pub(crate) fn target_text(state: &AppState, t: &ExtentTarget) -> String {
     match t {
         ExtentTarget::Base(b) => describe(state, &SlotValue::Base(b.clone())),
         ExtentTarget::Vertex(v) => describe(
@@ -2173,7 +2021,7 @@ fn target_text(state: &AppState, t: &ExtentTarget) -> String {
 
 /// Ziel von „Auf Objekt“ aus einem Klick: Ebene, ebene Fläche oder Eckpunkt. Gewölbte Flächen,
 /// Kanten und ganze Körper rechnet 5a nicht (Ruling 10): benannte Ablehnung.
-fn target_of_click(state: &AppState, click: PlaneClick) -> Result<ExtentTarget, Msg> {
+pub(crate) fn target_of_click(state: &AppState, click: PlaneClick) -> Result<ExtentTarget, Msg> {
     match click {
         PlaneClick::View(Pick::Vertex { body, edge, end }) => {
             let b = state

@@ -2268,7 +2268,11 @@ fn feature_menu(
                 Action::Extrude(id),
                 Some(crate::keymap::Action::ExtrudeSketch),
             ),
-            (tr!("tree-revolve"), Action::Revolve(id), None),
+            (
+                tr!("tree-revolve"),
+                Action::Revolve(id),
+                Some(crate::keymap::Action::RevolveSketch),
+            ),
         ] {
             let button = match key {
                 Some(k) => key_button(&label, k),
