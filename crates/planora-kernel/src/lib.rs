@@ -21,6 +21,7 @@ pub mod profile;
 pub mod protokoll;
 pub mod revolve;
 pub mod revolve_chain;
+pub mod revolve_offset;
 pub mod revolve_sweep;
 pub mod topology;
 mod transform;
@@ -45,6 +46,7 @@ pub use nurbs_surface::NurbsSurfaceData;
 pub use profile::{MAX_SAMPLES_PER_ARC, Profile, ProfileLoop, SampledLoop, Segment, segment_end};
 pub use revolve::revolve;
 pub use revolve_chain::revolve_chain;
+pub use revolve_offset::revolve_offset_axis;
 pub use revolve_sweep::{axis_profile, revolve_about_line, revolve_sweep};
 pub use topology::{Edge, Face, FaceTag, HalfEdge, Loop, Shell, Solid, Vertex};
 pub use validate::{
