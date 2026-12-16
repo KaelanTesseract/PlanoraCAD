@@ -322,7 +322,7 @@ impl FeatureDialog {
                 | FeatureKind::StepBody { .. }
                 | FeatureKind::PluginBody(_)
                 | FeatureKind::Plane(_)
-                // Das Fenster für Konstruktionsachsen kommt mit TP 5c Task 8.
+                // Konstruktionsachsen haben ein eigenes Fenster (axis_dialog.rs).
                 | FeatureKind::Axis(_)
         ) {
             return None;

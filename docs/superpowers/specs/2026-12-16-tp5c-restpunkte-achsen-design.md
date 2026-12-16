@@ -80,7 +80,7 @@ Gemessen mit der Fusion-API, Profil Rechteck, Teilweise 90°, Neuer Körper.
 - Schneidet die Raumachse das Profil, gilt dieselbe Meldung wie heute beim Kreuzen der Achse.
 
 ### 5.3 Eckpunkt in der Profil-Halbebene als Ziel „Auf Objekt“
-- Fusion lehnt ab („Drehung kann nicht abgeschlossen werden“). Unser `revolve-angle-zero` passt. Keine Änderung, Vermerk in offene-punkte.md auf „gegen Fusion bestätigt“. Gegenprobe gemessen: Punkt gegenüber (x −1,5) ergibt 180° (4,7124 cm³), Punkt bei z 1,5 über x 1,5 ergibt 45° (1,1781 cm³).
+- Fusion lehnt die Drehung ebenfalls ab. Unser `revolve-angle-zero` passt. Keine Änderung, Vermerk in offene-punkte.md auf „gegen Fusion bestätigt“. Gegenprobe gemessen: Punkt gegenüber (x −1,5) ergibt 180° (4,7124 cm³), Punkt bei z 1,5 über x 1,5 ergibt 45° (1,1781 cm³).
 
 ### 5.4 Kamera beim Menüweg
 - Fusion bewegt die Kamera beim Start eines Befehls nicht. Unser Verhalten (Kamera bleibt) passt. Vermerk ändern, keine Codeänderung.

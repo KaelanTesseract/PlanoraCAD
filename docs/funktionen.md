@@ -220,7 +220,7 @@ Die Ebene wird halbdurchsichtig orange gezeichnet, ohne dass Körper sie verdeck
 
 *Datei:* Nur Dateien mit einer Konstruktionsebene, einer Skizze auf einer Ebene, einer Schnitt- oder Silhouettenprojektion oder etwas Aus- oder Eingeblendetem werden im neuen Format 16 gespeichert und lassen sich von älteren Programmversionen nicht öffnen. Alle anderen Dateien bleiben, wie sie waren. Alte Kantenkopien auf Kurven, die es nicht mehr gibt, werden beim Laden verworfen.
 
-*Konstruktionsachsen* (Menü „Konstruieren“ → „Achse …“): Sechs Arten wie in Fusion, jede mit eigenem Befehl, den du in den Einstellungen belegen kannst (eine Standardtaste gibt es nicht):
+*Konstruktionsachsen* (Menü „Konstruieren“, unter den Ebenen nach einem Trennstrich sechs eigene Einträge, kein Untermenü): Sechs Arten wie in Fusion, jede mit eigenem Befehl, den du in den Einstellungen belegen kannst (eine Standardtaste gibt es nicht):
 - **Achse durch Zylinder/Kegel/Torus:** die Mittellinie einer runden Fläche.
 - **Achse lotrecht an Punkt:** Du klickst eine Fläche an; die Achse steht an der Klickstelle senkrecht auf ihr.
 - **Achse durch zwei Ebenen:** die Schnittlinie zweier Ebenen (Grundebenen, Konstruktionsebenen oder ebene Flächen); parallele Ebenen gehen nicht.
