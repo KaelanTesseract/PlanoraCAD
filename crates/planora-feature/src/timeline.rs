@@ -591,20 +591,21 @@ fn violations(facts: &OrderFacts, order: &[FeatureId]) -> BTreeSet<Violation> {
 
 /// Die Körperbezüge (`BodyRef`) einer Art zum Umschreiben; dieselben wie in
 /// [`FeatureKind::consumed_bodies`], bei der Extrusion die feste Liste der Beteiligten.
-/// Vollständig ausgeschrieben, damit eine neue Art mit Körperbezug hier auffällt.
+/// Vollständig ausgeschrieben, damit eine neue Art mit Körperbezug hier auffällt. Bei „Neuer
+/// Körper“ zählt eine gespeicherte Liste nicht (inaktiv, wie in `dependencies`; TP 5c M3).
 pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
     match kind {
         FeatureKind::Boolean { target, tool, .. } => vec![target, tool],
         FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![body],
         FeatureKind::Extrude {
             options: Some(o), ..
-        } => match &mut o.participants {
+        } if o.op != crate::extrude_options::BodyOp::NewBody => match &mut o.participants {
             crate::extrude_options::Participants::Fixed(list) => list.iter_mut().collect(),
             crate::extrude_options::Participants::Auto => Vec::new(),
         },
         FeatureKind::Revolve {
             options: Some(o), ..
-        } => match &mut o.participants {
+        } if o.op != crate::extrude_options::BodyOp::NewBody => match &mut o.participants {
             crate::extrude_options::Participants::Fixed(list) => list.iter_mut().collect(),
             crate::extrude_options::Participants::Auto => Vec::new(),
         },
@@ -630,13 +631,13 @@ pub(crate) fn body_refs(kind: &FeatureKind) -> Vec<BodyRef> {
         FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![*body],
         FeatureKind::Extrude {
             options: Some(o), ..
-        } => match &o.participants {
+        } if o.op != crate::extrude_options::BodyOp::NewBody => match &o.participants {
             crate::extrude_options::Participants::Fixed(list) => list.clone(),
             crate::extrude_options::Participants::Auto => Vec::new(),
         },
         FeatureKind::Revolve {
             options: Some(o), ..
-        } => match &o.participants {
+        } if o.op != crate::extrude_options::BodyOp::NewBody => match &o.participants {
             crate::extrude_options::Participants::Fixed(list) => list.clone(),
             crate::extrude_options::Participants::Auto => Vec::new(),
         },

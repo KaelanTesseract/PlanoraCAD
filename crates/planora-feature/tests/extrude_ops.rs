@@ -2338,3 +2338,39 @@ fn body_ref_to_new_body_extrusion_is_protected_after_reload_like_in_session() {
     assert_eq!(outcome(&d1, f), outcome(&d2, f2));
     assert_eq!(status(&d1, f), status(&d2, f2));
 }
+
+/// Eine Datei mit „Neuer Körper“ und gespeicherter Liste rechnet wie ohne Liste, die Liste ist
+/// inaktiv (kein Bezug, keine Kennung) und bleibt im Bild und beim erneuten Laden unverändert.
+#[test]
+fn an_old_new_body_with_a_stored_list_computes_the_same_and_is_kept() {
+    let build = |with_list: bool| {
+        let mut d = Document::new();
+        let b = quader(&mut d, "Quader 1", DVec3::splat(10.0), DVec3::ZERO);
+        let (s, refs) = skizze(&mut d, &[rect(2.0, 2.0, 4.0, 4.0)]);
+        let list = if with_list {
+            Participants::Fixed(vec![body(b, 0)])
+        } else {
+            Participants::default()
+        };
+        let e = extrusion(&mut d, s, refs, 30.0, BodyOp::NewBody, list);
+        (d, e)
+    };
+    let (plain, pe) = build(false);
+    let (listed, le) = build(true);
+    assert_eq!(status(&listed, le), FeatureStatus::Ok);
+    assert_eq!(visible(&plain), visible(&listed));
+    let vol = |d: &Document, e: FeatureId| {
+        let b = d.body(body(e, 0)).unwrap();
+        volume(b)
+    };
+    assert!((vol(&plain, pe) - vol(&listed, le)).abs() < 1e-9);
+    // Kein Bezug und keine gemerkte Kennung aus der inaktiven Liste.
+    assert!(listed.body_refs_of(le).is_empty());
+    // Die Liste bleibt im Bild und nach dem Laden erhalten.
+    let kind_of = |d: &Document| d.feature(le).unwrap().kind.clone();
+    let snap = listed.snapshot();
+    assert!(snap.features.iter().all(|f| f.body_keys.is_empty()));
+    let back = Document::from_snapshot(snap, 0.05).unwrap();
+    assert_eq!(kind_of(&back), kind_of(&listed));
+    assert_eq!(status(&back, le), FeatureStatus::Ok);
+}

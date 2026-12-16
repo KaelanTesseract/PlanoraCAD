@@ -372,7 +372,9 @@ fn search_finds_by_action_and_by_key_text_and_shows_empty_text() {
     let mut r = rig();
     r.press(Key::S, NONE);
     r.set_filter("Extrudieren");
-    assert!(r.sees("Extrudieren"), "{:?}", r.texts());
+    // Das Suchfeld zeigt den Text selbst; die Trefferzeile ist die Aktion in der Liste.
+    assert!(shown_actions(&r.ws().keymap, "Extrudieren").contains(&Action::ExtrudeSketch));
+    assert!(!shown_actions(&r.ws().keymap, "Speichern").contains(&Action::ExtrudeSketch));
     assert!(!r.sees("Speichern"));
     assert!(!r.sees(&nothing_found()));
     r.set_filter("Strg+S");
