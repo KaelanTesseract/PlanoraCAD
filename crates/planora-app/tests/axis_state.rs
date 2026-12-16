@@ -8,6 +8,7 @@ use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2};
 use glam::{Vec2, Vec3};
 use planora_app::axis_info::AxisCommand;
 use planora_app::icons::FeatureIcon;
+use planora_app::plane_dialog::PlaneClick;
 use planora_app::state::{AppState, PickFilter, StandardPlane};
 use planora_app::testing::axis_strokes;
 use planora_app::workspace::Workspace;
@@ -261,21 +262,38 @@ fn an_axis_on_a_body_face_stays_pickable() {
 }
 
 #[test]
-fn editing_an_axis_does_nothing_until_its_window_exists() {
+fn editing_an_axis_opens_its_window_with_the_stored_values() {
     let mut w = ws();
     let id = w.active_tab_mut().state.add_axis(x_axis_def()).unwrap();
     w.observe_history(false);
     let before = undo_len(&w);
     w.active_tab_mut().open_edit(id);
-    let tab = w.active_tab();
+    let tab = w.active_tab_mut();
     assert!(tab.feature_dialog.is_none() && tab.plane_dialog.is_none());
     assert!(tab.canvas_dialog.is_none());
+    let mut d = tab.axis_dialog.take().expect("Fenster der Achse");
+    assert_eq!(d.editing(), Some(id));
+    assert_eq!(d.command(), AxisCommand::TwoPlanes);
+    assert!(d.slot(0).is_some() && d.slot(1).is_some());
+    d.set_active(1);
+    assert!(d.take_click(
+        &w.active_tab().state,
+        PlaneClick::Standard(StandardPlane::YZ)
+    ));
+    // Das Öffnen allein ändert nichts; Übernehmen ist genau ein Schritt „Achse ändern“.
+    w.observe_history(false);
     assert_eq!(undo_len(&w), before);
-    // Der Doppelklick im Baum läuft über denselben Weg.
-    let mut s = AppState::new();
-    let id = s.add_axis(x_axis_def()).unwrap();
-    browser::edit(&mut s, id);
-    assert!(s.document.feature(id).is_some());
+    let s = &mut w.active_tab_mut().state;
+    d.ok(s).unwrap();
+    w.observe_history(false);
+    assert_eq!(undo_len(&w), before + 1);
+    assert_eq!(w.active_tab().undo_label().as_deref(), Some("Achse ändern"));
+    // Der Doppelklick im Baum läuft über dieselbe Anforderung des Tabs.
+    let tab = w.active_tab_mut();
+    browser::edit(&mut tab.state, id);
+    let wanted = tab.state.edit_request.take().expect("Anforderung");
+    tab.open_edit_in(wanted, None);
+    assert_eq!(tab.axis_dialog.as_ref().and_then(|d| d.editing()), Some(id));
 }
 
 /// Baum mit Augen, wie in `visibility.rs`.

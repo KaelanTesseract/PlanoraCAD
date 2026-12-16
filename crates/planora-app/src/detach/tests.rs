@@ -44,6 +44,9 @@ fn keys_per_kind_are_listed() {
     for c in crate::plane_dialog::PlaneCommand::ALL {
         assert!(DIALOG_KEYS.contains(&c.dock_key()), "{c:?}");
     }
+    for c in crate::axis_info::AxisCommand::ALL {
+        assert!(DIALOG_KEYS.contains(&c.dock_key()), "{c:?}");
+    }
 }
 
 #[test]

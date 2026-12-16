@@ -20,11 +20,11 @@ use planora_feature::planes::{
     AxisRef, PlaneBase, PlaneDef, PlaneFeature, PointRef, StdAxis, compute_plane,
 };
 use planora_feature::{
-    EdgeRef, FaceRef, FeatureId, FeatureKind, FieldKey, Formulas, ParamUnit, StandardPlane,
-    field_label,
+    AxisEdgeRef, EdgeRef, FaceRef, FeatureId, FeatureKind, FieldKey, Formulas, ParamUnit,
+    StandardPlane, field_label,
 };
 use planora_i18n::tr;
-use planora_kernel::Solid;
+use planora_kernel::{Curve, Solid, Surface};
 use planora_math::{DVec3, Frame};
 use planora_render::{Pick, PlaneRect};
 use planora_sketch::plane_of_face;
@@ -156,6 +156,12 @@ pub enum SlotKind {
     Point,
     /// Zylinder-, Kegel- oder Kugelfläche.
     Face,
+    /// Zylinder-, Kegel- oder Torusfläche (Achse durch die Drehachse; keine Kugel).
+    Revolved,
+    /// Fläche und der angeklickte Punkt auf ihr (Achse lotrecht an Punkt).
+    FacePoint,
+    /// Gerade Körperkante, Kreiskante oder Skizzenlinie, -kreis und -bogen.
+    Edge,
 }
 
 impl SlotKind {
@@ -170,7 +176,13 @@ impl SlotKind {
                 axes: true,
                 ..PickFilter::EDGES
             },
-            SlotKind::Face => PickFilter::FACES,
+            SlotKind::Face | SlotKind::Revolved | SlotKind::FacePoint => PickFilter::FACES,
+            // Kante der Achse: Körperkanten und Skizzenkurven, keine Konstruktionsachsen.
+            SlotKind::Edge => PickFilter {
+                sketch_curves: true,
+                axes: false,
+                ..PickFilter::EDGES
+            },
             SlotKind::Point => PickFilter {
                 sketch_points: true,
                 ..PickFilter::VERTICES
@@ -179,8 +191,11 @@ impl SlotKind {
     }
 
     /// Hinweis im leeren Feld.
-    fn prompt(self) -> String {
+    pub(crate) fn prompt(self) -> String {
         match self {
+            SlotKind::Revolved => tr!("axis-pick-revolved"),
+            SlotKind::FacePoint => tr!("axis-pick-face-point"),
+            SlotKind::Edge => tr!("axis-pick-edge"),
             SlotKind::Base => tr!("plane-pick-base"),
             SlotKind::Axis => tr!("plane-pick-axis"),
             SlotKind::Point => tr!("plane-pick-point"),
@@ -196,6 +211,10 @@ pub enum SlotValue {
     Axis(AxisRef),
     Point(PointRef),
     Face(FaceRef),
+    /// Fläche mit dem angeklickten Punkt (Weltkoordinaten, mm).
+    FacePoint(FaceRef, DVec3),
+    /// Kante einer Achse: Körperkante oder Kurve einer Skizze.
+    Edge(AxisEdgeRef),
 }
 
 /// Ein Klick, den das aktive Auswahlfeld bekommt.
@@ -214,11 +233,16 @@ pub struct PlanePick {
     pub filter: PickFilter,
     /// Der letzte Klick, den das Fenster noch nicht abgeholt hat.
     pub clicked: Option<PlaneClick>,
+    /// Weltpunkt des Klicks `clicked`, wenn er eine Fläche traf (Strahl und Abstand des
+    /// Treffers); sonst `None`. „Achse lotrecht an Punkt“ speichert ihn.
+    pub hit: Option<DVec3>,
     /// Ein Klick in der Ansicht hat nichts Wählbares getroffen (ins Leere), noch nicht abgeholt:
     /// Fenster nehmen damit eine stehende Meldung zur letzten Wahl zurück.
     pub missed: bool,
     /// Vorschau der Ebene (in der Hervorhebungsfarbe gezeichnet).
     pub preview: Option<PlaneRect>,
+    /// Vorschau der Achse als Strecke (Anzeigestrecke, in der Hervorhebungsfarbe gezeichnet).
+    pub axis_preview: Option<(DVec3, DVec3)>,
     /// Ziehgriff für Abstand oder Winkel an der Vorschau ([`crate::plane_grip`]).
     pub grip: Option<PlaneGrip>,
     /// Zweiter Griff, der gleichzeitig steht (Querschnittanalyse: Abstand und Winkel).
@@ -296,6 +320,18 @@ pub fn describe(state: &AppState, v: &SlotValue) -> String {
         // Das Wählen einer Konstruktionsachse im Fenster kommt mit TP 5c Task 10; der Text ist
         // schon der Name des Features.
         SlotValue::Axis(AxisRef::Construction(id)) => feature_name(state, *id),
+        SlotValue::FacePoint(r, _) => tr!(
+            "axis-value-face-point",
+            name = feature_name(state, FeatureId(r.origin))
+        ),
+        SlotValue::Edge(AxisEdgeRef::Body(e)) => tr!(
+            "plane-value-edge",
+            name = feature_name(state, FeatureId(e.a.origin))
+        ),
+        SlotValue::Edge(AxisEdgeRef::Sketch { sketch, .. }) => tr!(
+            "axis-value-sketch-curve",
+            name = feature_name(state, *sketch)
+        ),
         SlotValue::Point(PointRef::Origin) => tr!("plane-value-origin"),
         SlotValue::Point(PointRef::EdgeEnd { edge, .. }) => tr!(
             "plane-value-vertex",
@@ -575,7 +611,7 @@ impl PlaneDialog {
         let value = self.convert_raw(state, click)?;
         // Beim Bearbeiten: Flächen, Kanten und Ecken aus späteren Features gibt es an der Stelle
         // der Ebene im Verlauf noch nicht.
-        if self.uses_later_geometry(state, &value) {
+        if uses_later_geometry(state, self.editing(), &value) {
             return Err(crate::msg!("plane-later-geometry"));
         }
         Ok(value)
@@ -584,126 +620,14 @@ impl PlaneDialog {
     /// Wie [`PlaneDialog::convert`], ohne die Prüfung auf spätere Geometrie.
     fn convert_raw(&self, state: &AppState, click: PlaneClick) -> Result<SlotValue, Msg> {
         let kind = self.command.slots()[self.active];
-        let tol = state.kernel.tolerance;
-        let solid_of = |body: usize| -> Result<&Solid, Msg> {
-            if state.is_mesh(body) {
-                return Err(crate::msg!("plane-mesh"));
+        let editing = self.editing();
+        convert_raw(state, kind, click, &|id| {
+            if is_later(state, editing, id) {
+                Err(crate::msg!("plane-later-plane"))
+            } else {
+                Ok(())
             }
-            state
-                .bodies
-                .get(body)
-                .map(|b| &*b.solid)
-                .ok_or_else(|| crate::msg!("state-body-not-found"))
-        };
-        let wrong = || crate::msg!("plane-wrong-pick", what = kind.prompt());
-        match (kind, click) {
-            (SlotKind::Base, PlaneClick::Standard(p)) => {
-                Ok(SlotValue::Base(PlaneBase::Standard(p)))
-            }
-            (SlotKind::Base, PlaneClick::View(Pick::Plane(id))) => {
-                if self.is_later(state, id) {
-                    return Err(crate::msg!("plane-later-plane"));
-                }
-                Ok(SlotValue::Base(PlaneBase::Plane(id)))
-            }
-            (SlotKind::Base, PlaneClick::View(Pick::Face(f))) => {
-                let solid = solid_of(f.body)?;
-                if plane_of_face(solid, f.face).is_none() {
-                    return Err(crate::msg!("plane-face-not-flat"));
-                }
-                FaceRef::from_face(solid, f.face, &tol)
-                    .map(|r| SlotValue::Base(PlaneBase::Face(r)))
-                    .map_err(|e| Msg::Raw(e.to_string()))
-            }
-            (SlotKind::Face, PlaneClick::View(Pick::Face(f))) => {
-                let solid = solid_of(f.body)?;
-                FaceRef::from_face(solid, f.face, &tol)
-                    .map(SlotValue::Face)
-                    .map_err(|e| Msg::Raw(e.to_string()))
-            }
-            (SlotKind::Axis, PlaneClick::View(Pick::Edge(e))) => {
-                let solid = solid_of(e.body)?;
-                EdgeRef::from_edge(solid, e.edge, &tol)
-                    .map(|r| SlotValue::Axis(AxisRef::Edge(r)))
-                    .map_err(|e| Msg::Raw(e.to_string()))
-            }
-            (SlotKind::Point, PlaneClick::View(Pick::Vertex { body, edge, end })) => {
-                let solid = solid_of(body)?;
-                EdgeRef::from_edge(solid, edge, &tol)
-                    .map(|r| SlotValue::Point(PointRef::EdgeEnd { edge: r, end }))
-                    .map_err(|e| Msg::Raw(e.to_string()))
-            }
-            (SlotKind::Axis, PlaneClick::View(Pick::SketchCurve { sketch, curve })) => {
-                // Nur gerade Linien geben eine Achse (Bögen, Kreise, Splines nicht).
-                let is_line = state
-                    .document
-                    .sketch_of(sketch)
-                    .and_then(|sk| sk.curve_world(curve))
-                    .is_some_and(|(c, ..)| matches!(c, planora_kernel::Curve::Line { .. }));
-                if is_line {
-                    Ok(SlotValue::Axis(AxisRef::SketchLine { sketch, curve }))
-                } else {
-                    Err(wrong())
-                }
-            }
-            (SlotKind::Point, PlaneClick::View(Pick::SketchPoint { sketch, point })) => {
-                let exists = state
-                    .document
-                    .sketch_of(sketch)
-                    .is_some_and(|sk| sk.point_xy(point).is_ok());
-                if exists {
-                    Ok(SlotValue::Point(PointRef::SketchPoint { sketch, point }))
-                } else {
-                    Err(wrong())
-                }
-            }
-            _ => Err(wrong()),
-        }
-    }
-
-    /// Verweist der Feldinhalt beim Bearbeiten auf Geometrie eines Features, das nicht vor der
-    /// bearbeiteten Ebene liegt?
-    fn uses_later_geometry(&self, state: &AppState, v: &SlotValue) -> bool {
-        let Some(e) = &self.editing else {
-            return false;
-        };
-        let doc = &state.document;
-        let Some(own) = doc.index_of(e.id) else {
-            return false;
-        };
-        // Skizzen sind Features mit eigener Kennung; spätere gibt es an der Stelle noch nicht.
-        let sketch = match v {
-            SlotValue::Axis(AxisRef::SketchLine { sketch, .. })
-            | SlotValue::Point(PointRef::SketchPoint { sketch, .. }) => Some(*sketch),
-            _ => None,
-        };
-        if let Some(sk) = sketch {
-            return doc.index_of(sk).is_none_or(|i| i >= own);
-        }
-        let origins: Vec<u64> = match v {
-            SlotValue::Base(PlaneBase::Face(r)) | SlotValue::Face(r) => vec![r.origin],
-            SlotValue::Axis(AxisRef::Edge(r))
-            | SlotValue::Point(PointRef::EdgeEnd { edge: r, .. }) => {
-                vec![r.a.origin, r.b.origin]
-            }
-            _ => Vec::new(),
-        };
-        origins
-            .into_iter()
-            .any(|o| doc.index_of(FeatureId(o)).is_none_or(|i| i >= own))
-    }
-
-    /// Liegt die Ebene `id` beim Bearbeiten nicht vor der bearbeiteten (sie selbst oder eine
-    /// spätere)? Eine Ebene kann nur auf früheren aufbauen.
-    fn is_later(&self, state: &AppState, id: FeatureId) -> bool {
-        let Some(e) = &self.editing else {
-            return false;
-        };
-        let doc = &state.document;
-        match (doc.index_of(id), doc.index_of(e.id)) {
-            (Some(a), Some(b)) => a >= b,
-            _ => true,
-        }
+        })
     }
 
     /// Definition und Formeln aus den Feldern; ein leeres Feld oder eine ungültige Zahl ergibt
@@ -878,8 +802,10 @@ impl PlaneDialog {
         state.plane_pick = Some(PlanePick {
             filter: self.command.slots()[self.active].filter(),
             clicked: None,
+            hit: None,
             missed: false,
             preview,
+            axis_preview: None,
             grip,
             second: None,
         });
@@ -1019,38 +945,230 @@ impl PlaneDialog {
 
     /// Wahl ohne Klick in die Ansicht: Grundebenen, Ursprungsachsen, Ursprung.
     fn extra_choices(&mut self, ui: &mut egui::Ui, i: usize, kind: SlotKind) {
-        let mut chosen = None;
-        match kind {
-            SlotKind::Base => {
-                ui.menu_button(tr!("plane-origin-planes"), |ui| {
-                    for p in [StandardPlane::XY, StandardPlane::XZ, StandardPlane::YZ] {
-                        if ui.button(standard_label(p)).clicked() {
-                            chosen = Some(SlotValue::Base(PlaneBase::Standard(p)));
-                            ui.close();
-                        }
-                    }
-                });
-            }
-            SlotKind::Axis => {
-                ui.menu_button(tr!("plane-origin-axes"), |ui| {
-                    for a in [StdAxis::X, StdAxis::Y, StdAxis::Z] {
-                        if ui.button(axis_label(a)).clicked() {
-                            chosen = Some(SlotValue::Axis(AxisRef::Standard(a)));
-                            ui.close();
-                        }
-                    }
-                });
-            }
-            SlotKind::Point => {
-                if ui.small_button(tr!("plane-value-origin")).clicked() {
-                    chosen = Some(SlotValue::Point(PointRef::Origin));
-                }
-            }
-            SlotKind::Face => {}
-        }
-        if let Some(v) = chosen {
+        if let Some(v) = extra_choice(ui, kind) {
             self.active = i;
             self.fill(v);
         }
+    }
+}
+
+/// Wahl eines Felds der Art `kind` ohne Klick in die Ansicht (Grundebene, Ursprungsachse,
+/// Ursprung); gemeinsam für die Fenster der Ebenen und der Achsen.
+pub(crate) fn extra_choice(ui: &mut egui::Ui, kind: SlotKind) -> Option<SlotValue> {
+    let mut chosen = None;
+    match kind {
+        SlotKind::Base => {
+            ui.menu_button(tr!("plane-origin-planes"), |ui| {
+                for p in [StandardPlane::XY, StandardPlane::XZ, StandardPlane::YZ] {
+                    if ui.button(standard_label(p)).clicked() {
+                        chosen = Some(SlotValue::Base(PlaneBase::Standard(p)));
+                        ui.close();
+                    }
+                }
+            });
+        }
+        SlotKind::Axis => {
+            ui.menu_button(tr!("plane-origin-axes"), |ui| {
+                for a in [StdAxis::X, StdAxis::Y, StdAxis::Z] {
+                    if ui.button(axis_label(a)).clicked() {
+                        chosen = Some(SlotValue::Axis(AxisRef::Standard(a)));
+                        ui.close();
+                    }
+                }
+            });
+        }
+        SlotKind::Point => {
+            if ui.small_button(tr!("plane-value-origin")).clicked() {
+                chosen = Some(SlotValue::Point(PointRef::Origin));
+            }
+        }
+        SlotKind::Face | SlotKind::Revolved | SlotKind::FacePoint | SlotKind::Edge => {}
+    }
+    chosen
+}
+
+/// Wandelt einen Klick in den Inhalt eines Auswahlfelds der Art `kind` (gemeinsam für die Fenster
+/// der Ebenen und der Achsen). `plane_ok` prüft eine angeklickte Konstruktionsebene (beim
+/// Bearbeiten darf sie nicht später im Verlauf stehen). Ein unpassender Klick ergibt die Meldung,
+/// was das Feld braucht. „Fläche und Punkt“ liest den Weltpunkt aus `state.plane_pick.hit`.
+pub(crate) fn convert_raw(
+    state: &AppState,
+    kind: SlotKind,
+    click: PlaneClick,
+    plane_ok: &dyn Fn(FeatureId) -> Result<(), Msg>,
+) -> Result<SlotValue, Msg> {
+    let tol = state.kernel.tolerance;
+    let solid_of = |body: usize| -> Result<&Solid, Msg> {
+        if state.is_mesh(body) {
+            return Err(crate::msg!("plane-mesh"));
+        }
+        state
+            .bodies
+            .get(body)
+            .map(|b| &*b.solid)
+            .ok_or_else(|| crate::msg!("state-body-not-found"))
+    };
+    let wrong = || crate::msg!("plane-wrong-pick", what = kind.prompt());
+    // Die Kurve einer Skizze in Weltkoordinaten, falls es sie gibt.
+    let sketch_curve = |sketch: FeatureId, curve| {
+        state
+            .document
+            .sketch_of(sketch)
+            .and_then(|sk| sk.curve_world(curve))
+            .map(|(c, ..)| c)
+    };
+    match (kind, click) {
+        (SlotKind::Base, PlaneClick::Standard(p)) => Ok(SlotValue::Base(PlaneBase::Standard(p))),
+        (SlotKind::Base, PlaneClick::View(Pick::Plane(id))) => {
+            plane_ok(id)?;
+            Ok(SlotValue::Base(PlaneBase::Plane(id)))
+        }
+        (SlotKind::Base, PlaneClick::View(Pick::Face(f))) => {
+            let solid = solid_of(f.body)?;
+            if plane_of_face(solid, f.face).is_none() {
+                return Err(crate::msg!("plane-face-not-flat"));
+            }
+            FaceRef::from_face(solid, f.face, &tol)
+                .map(|r| SlotValue::Base(PlaneBase::Face(r)))
+                .map_err(|e| Msg::Raw(e.to_string()))
+        }
+        (SlotKind::Face, PlaneClick::View(Pick::Face(f))) => {
+            let solid = solid_of(f.body)?;
+            FaceRef::from_face(solid, f.face, &tol)
+                .map(SlotValue::Face)
+                .map_err(|e| Msg::Raw(e.to_string()))
+        }
+        // Zylinder, Kegel und Torus haben eine Drehachse, die Kugel (hier) nicht.
+        (SlotKind::Revolved, PlaneClick::View(Pick::Face(f))) => {
+            let solid = solid_of(f.body)?;
+            let revolved = solid.faces.get(f.face).is_some_and(|face| {
+                matches!(
+                    face.surface,
+                    Surface::Cylinder { .. } | Surface::Cone { .. } | Surface::Torus { .. }
+                )
+            });
+            if !revolved {
+                return Err(wrong());
+            }
+            FaceRef::from_face(solid, f.face, &tol)
+                .map(SlotValue::Face)
+                .map_err(|e| Msg::Raw(e.to_string()))
+        }
+        (SlotKind::FacePoint, PlaneClick::View(Pick::Face(f))) => {
+            let solid = solid_of(f.body)?;
+            let at = state
+                .plane_pick
+                .and_then(|p| p.hit)
+                .ok_or_else(|| crate::msg!("axis-pick-no-point"))?;
+            FaceRef::from_face(solid, f.face, &tol)
+                .map(|r| SlotValue::FacePoint(r, at))
+                .map_err(|e| Msg::Raw(e.to_string()))
+        }
+        (SlotKind::Axis, PlaneClick::View(Pick::Edge(e))) => {
+            let solid = solid_of(e.body)?;
+            EdgeRef::from_edge(solid, e.edge, &tol)
+                .map(|r| SlotValue::Axis(AxisRef::Edge(r)))
+                .map_err(|e| Msg::Raw(e.to_string()))
+        }
+        // Gerade oder Kreis (auch Bogen): nur sie haben eine Achse, Ellipsen und Freiformen nicht.
+        (SlotKind::Edge, PlaneClick::View(Pick::Edge(e))) => {
+            let solid = solid_of(e.body)?;
+            let usable = solid.edges.get(e.edge).is_some_and(|edge| {
+                matches!(edge.curve, Curve::Line { .. } | Curve::Circle { .. })
+            });
+            if !usable {
+                return Err(wrong());
+            }
+            EdgeRef::from_edge(solid, e.edge, &tol)
+                .map(|r| SlotValue::Edge(AxisEdgeRef::Body(r)))
+                .map_err(|e| Msg::Raw(e.to_string()))
+        }
+        (SlotKind::Edge, PlaneClick::View(Pick::SketchCurve { sketch, curve })) => {
+            match sketch_curve(sketch, curve) {
+                Some(Curve::Line { .. } | Curve::Circle { .. }) => {
+                    Ok(SlotValue::Edge(AxisEdgeRef::Sketch { sketch, curve }))
+                }
+                _ => Err(wrong()),
+            }
+        }
+        (SlotKind::Point, PlaneClick::View(Pick::Vertex { body, edge, end })) => {
+            let solid = solid_of(body)?;
+            EdgeRef::from_edge(solid, edge, &tol)
+                .map(|r| SlotValue::Point(PointRef::EdgeEnd { edge: r, end }))
+                .map_err(|e| Msg::Raw(e.to_string()))
+        }
+        (SlotKind::Axis, PlaneClick::View(Pick::SketchCurve { sketch, curve })) => {
+            // Nur gerade Linien geben eine Achse (Bögen, Kreise, Splines nicht).
+            if matches!(sketch_curve(sketch, curve), Some(Curve::Line { .. })) {
+                Ok(SlotValue::Axis(AxisRef::SketchLine { sketch, curve }))
+            } else {
+                Err(wrong())
+            }
+        }
+        (SlotKind::Point, PlaneClick::View(Pick::SketchPoint { sketch, point })) => {
+            let exists = state
+                .document
+                .sketch_of(sketch)
+                .is_some_and(|sk| sk.point_xy(point).is_ok());
+            if exists {
+                Ok(SlotValue::Point(PointRef::SketchPoint { sketch, point }))
+            } else {
+                Err(wrong())
+            }
+        }
+        _ => Err(wrong()),
+    }
+}
+
+/// Verweist der Feldinhalt beim Bearbeiten des Features `editing` auf Geometrie eines Features,
+/// das nicht davor liegt? Ohne Bearbeitung (`None`) nie.
+pub(crate) fn uses_later_geometry(
+    state: &AppState,
+    editing: Option<FeatureId>,
+    v: &SlotValue,
+) -> bool {
+    let Some(editing) = editing else {
+        return false;
+    };
+    let doc = &state.document;
+    let Some(own) = doc.index_of(editing) else {
+        return false;
+    };
+    // Skizzen sind Features mit eigener Kennung; spätere gibt es an der Stelle noch nicht.
+    let sketch = match v {
+        SlotValue::Axis(AxisRef::SketchLine { sketch, .. })
+        | SlotValue::Edge(AxisEdgeRef::Sketch { sketch, .. })
+        | SlotValue::Point(PointRef::SketchPoint { sketch, .. }) => Some(*sketch),
+        _ => None,
+    };
+    if let Some(sk) = sketch {
+        return doc.index_of(sk).is_none_or(|i| i >= own);
+    }
+    let origins: Vec<u64> = match v {
+        SlotValue::Base(PlaneBase::Face(r)) | SlotValue::Face(r) | SlotValue::FacePoint(r, _) => {
+            vec![r.origin]
+        }
+        SlotValue::Axis(AxisRef::Edge(r))
+        | SlotValue::Edge(AxisEdgeRef::Body(r))
+        | SlotValue::Point(PointRef::EdgeEnd { edge: r, .. }) => {
+            vec![r.a.origin, r.b.origin]
+        }
+        _ => Vec::new(),
+    };
+    origins
+        .into_iter()
+        .any(|o| doc.index_of(FeatureId(o)).is_none_or(|i| i >= own))
+}
+
+/// Liegt das Feature `id` beim Bearbeiten von `editing` nicht davor (es selbst oder ein
+/// späteres)? Eine Ebene kann nur auf früheren aufbauen. Ohne Bearbeitung nie.
+pub(crate) fn is_later(state: &AppState, editing: Option<FeatureId>, id: FeatureId) -> bool {
+    let Some(editing) = editing else {
+        return false;
+    };
+    let doc = &state.document;
+    match (doc.index_of(id), doc.index_of(editing)) {
+        (Some(a), Some(b)) => a >= b,
+        _ => true,
     }
 }

@@ -362,6 +362,7 @@ fn every_sketch_tool_and_action_has_an_icon_source() {
             | IconSource::Body(_)
             | IconSource::Dimension(_)
             | IconSource::Plane(_)
+            | IconSource::Axis
             | IconSource::Extrude(_) => {}
         }
     }

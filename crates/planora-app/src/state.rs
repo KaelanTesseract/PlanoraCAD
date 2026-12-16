@@ -3907,6 +3907,13 @@ impl AppState {
         )
     }
 
+    /// Die Strecke, als die eine berechnete Achse `line` gezeichnet wird (Vorschau des Fensters
+    /// einer Achse, noch ohne Feature); `None`, wenn sie nicht endlich ist.
+    pub fn axis_display(&self, line: &planora_feature::AxisLine) -> Option<(DVec3, DVec3)> {
+        let (a, b) = planora_feature::display_segment(line, self.axis_half());
+        (a.is_finite() && b.is_finite()).then_some((a, b))
+    }
+
     /// Die Strecke, als die die Konstruktionsachse `id` gezeichnet und angeklickt wird
     /// ([`planora_feature::display_segment`]); `None` für unterdrückte, fehlerhafte und
     /// zurückgerollte Achsen und andere Features.

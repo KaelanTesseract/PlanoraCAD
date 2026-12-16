@@ -481,8 +481,10 @@ impl SectionDialog {
         state.plane_pick = Some(PlanePick {
             filter: PickFilter::BASES,
             clicked: None,
+            hit: None,
             missed: false,
             preview: None,
+            axis_preview: None,
             grip,
             second,
         });

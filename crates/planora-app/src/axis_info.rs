@@ -1,7 +1,8 @@
 //! Konstruktionsachsen (TP 5c): Befehlsnamen, Rückgängig-Texte und Eigenschaftszeilen. Wie bei
 //! den Ebenen (`plane_dialog`) hängt alles an der Art der Definition.
 
-use crate::plane_dialog::{SlotValue, describe};
+use crate::keymap::Action;
+use crate::plane_dialog::{SlotKind, SlotValue, describe};
 use crate::state::AppState;
 use planora_feature::planes::AxisRef;
 use planora_feature::{AxisDef, AxisEdgeRef, ParamUnit};
@@ -63,6 +64,73 @@ impl AxisCommand {
             AxisCommand::TwoPoints => tr!("undo-axis-two-points"),
             AxisCommand::Edge => tr!("undo-axis-edge"),
             AxisCommand::PerpToFace => tr!("undo-axis-perp-to-face"),
+        }
+    }
+
+    /// Platz zum Abdocken des Fensters (je Befehl, auch beim Bearbeiten).
+    pub fn dock_key(self) -> &'static str {
+        match self {
+            AxisCommand::Revolved => "axis_revolved",
+            AxisCommand::PerpAtPoint => "axis_perp_at_point",
+            AxisCommand::TwoPlanes => "axis_two_planes",
+            AxisCommand::TwoPoints => "axis_two_points",
+            AxisCommand::Edge => "axis_edge",
+            AxisCommand::PerpToFace => "axis_perp_to_face",
+        }
+    }
+
+    /// Aktion der Tastenbelegung (ohne Vorgabetaste, belegbar).
+    pub fn action(self) -> Action {
+        match self {
+            AxisCommand::Revolved => Action::AxisRevolved,
+            AxisCommand::PerpAtPoint => Action::AxisPerpAtPoint,
+            AxisCommand::TwoPlanes => Action::AxisTwoPlanes,
+            AxisCommand::TwoPoints => Action::AxisTwoPoints,
+            AxisCommand::Edge => Action::AxisEdge,
+            AxisCommand::PerpToFace => Action::AxisPerpToFace,
+        }
+    }
+
+    /// Der Befehl zu einer Aktion.
+    pub fn for_action(a: Action) -> Option<AxisCommand> {
+        AxisCommand::ALL.into_iter().find(|c| c.action() == a)
+    }
+
+    /// Fester englischer Name für das Protokoll.
+    pub fn command_name(self) -> &'static str {
+        match self {
+            AxisCommand::Revolved => "Axis through cylinder, cone or torus",
+            AxisCommand::PerpAtPoint => "Axis perpendicular at point",
+            AxisCommand::TwoPlanes => "Axis through two planes",
+            AxisCommand::TwoPoints => "Axis through two points",
+            AxisCommand::Edge => "Axis through edge",
+            AxisCommand::PerpToFace => "Axis perpendicular to face",
+        }
+    }
+
+    /// Die Auswahlfelder in der Reihenfolge des Fensters.
+    pub fn slots(self) -> &'static [SlotKind] {
+        match self {
+            AxisCommand::Revolved => &[SlotKind::Revolved],
+            AxisCommand::PerpAtPoint => &[SlotKind::FacePoint],
+            AxisCommand::TwoPlanes => &[SlotKind::Base, SlotKind::Base],
+            AxisCommand::TwoPoints => &[SlotKind::Point, SlotKind::Point],
+            AxisCommand::Edge => &[SlotKind::Edge],
+            AxisCommand::PerpToFace => &[SlotKind::Base, SlotKind::Point],
+        }
+    }
+
+    /// Bezeichnung eines Auswahlfelds (`i` ab 0).
+    pub fn slot_label(self, i: usize) -> String {
+        match (self, i) {
+            (AxisCommand::Revolved, _) => tr!("plane-slot-face"),
+            (AxisCommand::PerpAtPoint, _) => tr!("axis-slot-face-point"),
+            (AxisCommand::TwoPlanes, 0) => tr!("plane-slot-first-plane"),
+            (AxisCommand::TwoPlanes, _) => tr!("plane-slot-second-plane"),
+            (AxisCommand::TwoPoints, n) => tr!("plane-slot-point-n", n = n + 1),
+            (AxisCommand::Edge, _) => tr!("axis-slot-edge"),
+            (AxisCommand::PerpToFace, 0) => tr!("plane-slot-plane"),
+            (AxisCommand::PerpToFace, _) => tr!("axis-slot-point"),
         }
     }
 }

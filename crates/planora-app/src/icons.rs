@@ -1899,6 +1899,8 @@ pub enum IconSource {
     Dimension(planora_drawing::dimension::DimKind),
     /// Befehl des Menüs „Konstruieren“ (Skizzen 6).
     Plane(crate::plane_dialog::PlaneCommand),
+    /// Befehl der Konstruktionsachsen im Menü „Konstruieren“ (TP 5c): das Symbol der Achse.
+    Axis,
     /// Eintrag einer Auswahlliste des Fensters „Extrudieren“ (TP 5a, Handtest D4).
     Extrude(ExtrudeIcon),
 }
@@ -2017,6 +2019,7 @@ pub fn paint_source(painter: &Painter, rect: Rect, source: IconSource, color: Co
         IconSource::Body(k) => paint_body_icon(painter, rect, k, color),
         IconSource::Dimension(k) => paint_dimension_icon(k)(painter, rect, color),
         IconSource::Plane(cmd) => paint_plane_icon(painter, rect, Some(cmd), color),
+        IconSource::Axis => paint_axis_icon(painter, rect, color),
         IconSource::Extrude(e) => paint_extrude_icon(painter, rect, e, color),
     }
 }

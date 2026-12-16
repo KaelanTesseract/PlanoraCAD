@@ -387,8 +387,8 @@ fn model_defaults_and_conflicts_with_all_actions() {
         .copied()
         .filter(|a| a.repeatable() && a.area() == Area::Model)
         .collect();
-    // Skizzen 6: Die fünf Ebenen-Befehle des Menüs „Konstruieren“ sind wie in Fusion
-    // wiederholbar.
+    // Skizzen 6 und TP 5c: Die fünf Ebenen-Befehle und die sechs Achsen-Befehle des
+    // Menüs „Konstruieren“ sind wie in Fusion wiederholbar.
     assert_eq!(
         repeatable,
         [
@@ -400,6 +400,12 @@ fn model_defaults_and_conflicts_with_all_actions() {
             Action::PlaneMid,
             Action::PlaneThreePoints,
             Action::PlaneTangent,
+            Action::AxisRevolved,
+            Action::AxisPerpAtPoint,
+            Action::AxisTwoPlanes,
+            Action::AxisTwoPoints,
+            Action::AxisEdge,
+            Action::AxisPerpToFace,
         ]
     );
 }

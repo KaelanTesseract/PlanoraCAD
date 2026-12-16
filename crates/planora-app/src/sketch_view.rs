@@ -1423,6 +1423,17 @@ pub fn construction_axis_strokes(state: &AppState, view: &StrokeView, out: &mut 
             None,
         );
     }
+    // Vorschau des offenen Achsfensters in der Hervorhebungsfarbe (noch kein Feature).
+    if let Some((a, b)) = state.plane_pick.and_then(|p| p.axis_preview) {
+        push_stroke(
+            out,
+            view,
+            &[a, b],
+            CONSTRUCTION_AXIS_WIDTH_ACTIVE * view.pixels_per_point,
+            stroke_rgba(col.axis_line_active),
+            None,
+        );
+    }
 }
 
 /// Ist die Ansicht groß genug zum Zeichnen (wie die 2 Punkte des egui-Overlays)?

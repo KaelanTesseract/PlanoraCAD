@@ -136,8 +136,10 @@ pub fn publish(
     state.plane_pick = Some(PlanePick {
         filter,
         clicked: None,
+        hit: None,
         missed: false,
         preview: None,
+        axis_preview: None,
         grip: None,
         second: None,
     });

@@ -6,6 +6,7 @@ pub mod access_layers;
 pub mod addins_window;
 pub mod app;
 pub mod appearance_dialog;
+pub mod axis_dialog;
 pub mod axis_info;
 pub mod balloon_browser;
 pub mod balloon_tool;
