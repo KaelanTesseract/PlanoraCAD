@@ -38,6 +38,8 @@ mod plugin_sections;
 mod pull_direction;
 pub mod recompute;
 pub mod refs;
+mod revolve_build;
+pub mod revolve_options;
 mod sketch_display;
 pub mod sketch_dxf;
 pub mod sketch_groups;
@@ -74,7 +76,7 @@ pub use canvas::{
     MIN_CANVAS_SCALE, image_hash,
 };
 pub use clipboard::{ClipFormula, ClipSlot, FeatureClip, PasteReport, copy_selection, paste_clip};
-pub use combine::{extrude_tool_bounds, extrude_touched_bodies};
+pub use combine::{extrude_tool_bounds, extrude_touched_bodies, revolve_axis_geometry};
 pub use compute::MAX_COORD_MM;
 pub use dimensions::{
     MAX_DECIMALS, MAX_DIM_TEXT_CHARS, MAX_FIT_CHARS, MAX_HINT_MM, MAX_ROLE_CHARS, MAX_TOL_MM,
@@ -144,6 +146,10 @@ pub use recompute::{RecomputeReport, VisibleBody, recompute_runs};
 pub use refs::{
     EdgeRef, FaceRef, RefCache, ResolvedEdge, ResolvedFace, face_probe_calls, first_face,
     resolve_edge, resolve_face,
+};
+pub use revolve_build::{ROTATION_SIGN, RevolveAxisGeometry};
+pub use revolve_options::{
+    RevolveAxisRef, RevolveDirection, RevolveExtent, RevolveOptions, RevolveSide2,
 };
 pub use sketch_dxf::{SketchDxfError, SketchDxfOptions, sketch_dxf};
 pub use sketch_groups::{GroupItem, SketchGroup, SketchGroupId, SketchGroups};

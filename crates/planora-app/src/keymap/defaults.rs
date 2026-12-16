@@ -85,6 +85,9 @@ action_table! {
     /// Wie „Erzeugen → Skizze extrudieren …“; über die Taste nur mit einer gewählten Skizze,
     /// die ein geschlossenes Profil hat.
     ExtrudeSketch, "modell.extrudieren", "action-extrude-sketch", Model, [key(Key::E)];
+    /// Wie „Erzeugen → Skizze drehen …“ (Fenster „Drehen“). Fusion hat dafür keine Taste: ohne
+    /// Vorgabetaste, in den Einstellungen belegbar.
+    RevolveSketch, "modell.drehen", "action-revolve-sketch", Model, [];
     /// Öffnet das Fenster Verrunden (wie „Bearbeiten → Verrunden …“).
     Fillet, "modell.verrunden", "action-fillet", Model, [key(Key::F)];
     /// Das Auge des gewählten Körpers im Feature-Baum.
@@ -438,7 +441,7 @@ impl Action {
     pub fn repeatable(self) -> bool {
         matches!(
             self,
-            Action::ExtrudeSketch | Action::Fillet | Action::CreateSketch
+            Action::ExtrudeSketch | Action::RevolveSketch | Action::Fillet | Action::CreateSketch
         ) || crate::plane_dialog::PlaneCommand::for_action(self).is_some()
             || self.sketch_tool().is_some()
     }

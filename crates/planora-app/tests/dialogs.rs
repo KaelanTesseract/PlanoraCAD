@@ -344,7 +344,7 @@ fn model_window_id(title: &str) -> Option<Id> {
         "Quader erzeugen" => Id::unique(("create_dialog", "box")),
         "Zylinder erzeugen" => Id::unique(("create_dialog", "cylinder")),
         "Extrudieren" => Id::unique(("create_dialog", "extrude")),
-        "Skizze drehen" => Id::unique(("create_dialog", "revolve")),
+        "Drehen" => Id::unique(("create_dialog", "revolve")),
         "Kombinieren" => Id::unique("boolean_dialog"),
         "Verrunden" => BlendDialog::fillet().window_id(),
         "Fase" => BlendDialog::chamfer().window_id(),
@@ -468,7 +468,7 @@ fn cases() -> Vec<Case> {
         ),
         model_case(
             "Drehen",
-            "Skizze drehen",
+            "Drehen",
             |r| {
                 let sk = r.sketch;
                 let tab = r.app.ws_mut().active_tab_mut();
@@ -774,7 +774,7 @@ fn every_dialog_has_its_size_class() {
         // Dateifenster: 55 % der Fensterbreite, mindestens 720 (bei 800 also 720, bei 1400 770);
         // die anderen Klassen sind fest.
         // „Extrudieren“ ist so breit wie sein Inhalt (Handtest D3), höchstens „Normal“.
-        if case.name == "Extrudieren" {
+        if case.name == "Extrudieren" || case.name == "Drehen" {
             assert!(
                 (planora_app::dialog::FIT_MIN_WIDTH - 1.0..=DialogSize::Normal.width() + 1.0)
                     .contains(&rect.width()),

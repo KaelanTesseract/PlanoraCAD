@@ -39,6 +39,18 @@ fn extent(e: &mut crate::extrude_options::Extent, out: &mut dyn FnMut(&mut FaceR
     }
 }
 
+fn revolve_extent(
+    e: &mut crate::revolve_options::RevolveExtent,
+    out: &mut dyn FnMut(&mut FaceRef),
+) {
+    if let crate::revolve_options::RevolveExtent::ToObject(target) = e {
+        match target {
+            crate::extrude_options::ExtentTarget::Base(b) => base(b, out),
+            crate::extrude_options::ExtentTarget::Vertex(v) => edge(&mut v.edge, out),
+        }
+    }
+}
+
 fn base(b: &mut PlaneBase, out: &mut dyn FnMut(&mut FaceRef)) {
     if let PlaneBase::Face(r) = b {
         out(r);
@@ -87,9 +99,25 @@ fn collect(kind: &mut FeatureKind, out: &mut dyn FnMut(&mut FaceRef)) {
             }
         }
         FeatureKind::Revolve {
-            profiles: crate::model::ProfileSel::Faces(faces),
-            ..
-        } => faces.iter_mut().for_each(&mut *out),
+            profiles, options, ..
+        } => {
+            if let crate::model::ProfileSel::Faces(faces) = profiles {
+                faces.iter_mut().for_each(&mut *out);
+            }
+            if let Some(o) = options {
+                if let Some(crate::revolve_options::RevolveAxisRef::CylinderFace(f)) = &mut o.axis {
+                    out(f);
+                } else if let Some(crate::revolve_options::RevolveAxisRef::Axis(AxisRef::Edge(e))) =
+                    &mut o.axis
+                {
+                    edge(e, out);
+                }
+                revolve_extent(&mut o.extent, out);
+                if let crate::revolve_options::RevolveDirection::TwoSides(s2) = &mut o.direction {
+                    revolve_extent(&mut s2.extent, out);
+                }
+            }
+        }
         FeatureKind::Verrunden { edges, .. } => {
             for e in edges {
                 edge(e, out);

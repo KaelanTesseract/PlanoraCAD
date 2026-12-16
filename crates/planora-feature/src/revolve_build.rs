@@ -1,0 +1,422 @@
+//! Werkzeugkörper der Drehung wie in Fusion (TP 5b, Spec §4 und §6): Profile aus der Skizze oder
+//! aus ebenen Körperflächen, Achse aus den Optionen oder der Skizze, Winkel je Seite (Zahl oder
+//! „Auf Objekt“). Das Ergebnis sind die Werkzeugkörper als neue Körper (einer je Profil bzw.
+//! Gruppe sich berührender Profile); Operation und beteiligte Körper kommen später.
+
+use crate::compute::{BaseRef, checked, input_sketch, resolve_base_frame, selected_profiles};
+use crate::error::FeatureError;
+use crate::extrude_build::{face_profiles, merge_profile_tools};
+use crate::extrude_options::ExtentTarget;
+use crate::model::{BodyRef, Document, FeatureId, FeatureKind, ProfileSel};
+use crate::planes::{AxisRef, PlaneBase, resolve_axis};
+use crate::refs::{resolve_edge, resolve_face};
+use crate::revolve_options::{RevolveAxisRef, RevolveDirection, RevolveExtent, RevolveOptions};
+use planora_i18n::tr;
+use planora_kernel::{AnalyticKernel, Profile, Solid, Surface, axis_profile, revolve_about_line};
+use planora_math::{DVec2, DVec3, Frame, TAU};
+use planora_sketch::{CurveId, CurveKind, Sketch};
+
+/// Drehsinn eines positiven Winkels gegenüber der Rechtsdrehung um die Achsrichtung (+1: gleich,
+/// −1: umgekehrt). Gegen Fusion gemessen (2026-12-16): Profil x 10..20 mm auf XY, Achse +y,
+/// +90° ergibt z 0..+20 mm – also gegen die Rechtsdrehung (die bei +y nach −z dreht).
+pub const ROTATION_SIGN: f64 = -1.0;
+
+/// Winkelspanne (Grad), ab der die Drehung als voll gilt, und kleinste Spanne, die noch ein
+/// Körper ist.
+const FULL_TURN_DEG: f64 = 360.0;
+const SPAN_EPS_DEG: f64 = 1e-9;
+
+/// Eine Richtung gilt als parallel zur Normalen, wenn der Rest nach dem Projizieren so klein ist.
+const AXIS_DIR_EPS: f64 = 1e-6;
+
+/// Bereich der Drehung: voll oder von `lo` bis `hi` (Grad, `lo < hi`, Rechtsdrehung um die
+/// Achsrichtung positiv).
+enum Span {
+    Full,
+    Part { lo: f64, hi: f64 },
+}
+
+/// Prüft die Zahlen der Optionen (vor jeder Rechnung): Winkel müssen endlich sein.
+pub(crate) fn check_options(o: &RevolveOptions) -> Result<(), FeatureError> {
+    let bad = |a: f64| !a.is_finite();
+    let side1 = o.extent == RevolveExtent::Angle && bad(o.angle);
+    let side2 = o
+        .side2()
+        .is_some_and(|s| s.extent == RevolveExtent::Angle && bad(s.angle));
+    if side1 || side2 {
+        return Err(FeatureError::InvalidInput(tr!("revolve-angle-invalid")));
+    }
+    Ok(())
+}
+
+fn feature_name(doc: &Document, id: FeatureId) -> String {
+    doc.feature(id).map_or_else(String::new, |f| f.name.clone())
+}
+
+fn kernel_err(e: impl std::fmt::Display) -> FeatureError {
+    FeatureError::Kernel(e.to_string())
+}
+
+fn invalid(key: String) -> FeatureError {
+    FeatureError::InvalidInput(key)
+}
+
+/// Die Drehachse einer Skizzenlinie in Koordinaten der Skizze.
+fn sketch_axis(sk: &Sketch, curve: CurveId) -> Result<(DVec2, DVec2), FeatureError> {
+    let not_line = || invalid(tr!("sketch-err-axis-line"));
+    let Some(CurveKind::Line { a, b }) = sk.curve(curve).map(|c| c.kind.clone()) else {
+        return Err(not_line());
+    };
+    let at = |p| sk.point_xy(p).map_err(|_| not_line());
+    Ok((at(a)?, at(b)?))
+}
+
+/// Die Drehachse der Optionen als Punkt und Richtung im Raum.
+fn option_axis(
+    doc: &Document,
+    id: FeatureId,
+    axis: &RevolveAxisRef,
+    solids: &[&Solid],
+) -> Result<(DVec3, DVec3), FeatureError> {
+    let tol = &doc.kernel.tolerance;
+    let lost = || invalid(tr!("revolve-axis-lost", name = feature_name(doc, id)));
+    match axis {
+        RevolveAxisRef::Axis(a) => {
+            // Eine Skizzenlinie der Länge 0 meldet wie die Linie der Skizze selbst der Kernel.
+            if let AxisRef::SketchLine { sketch, curve } = a
+                && let Some(sk) = doc.sketch_of(*sketch)
+                && let Ok((pa, pb)) = sketch_axis(sk, *curve)
+                && pa.distance(pb) <= tol.linear
+            {
+                return Err(kernel_err(planora_kernel::KernelError::RevolveAxisZero));
+            }
+            let (p, d, _) = resolve_axis(doc, a, solids, tol).map_err(|_| lost())?;
+            Ok((p, d))
+        }
+        RevolveAxisRef::CylinderFace(r) => {
+            let found = resolve_face(solids, r, tol).map_err(|_| lost())?;
+            match &solids[found.body].faces[found.face].surface {
+                Surface::Cylinder { frame, .. } => Ok((frame.origin, frame.z)),
+                _ => Err(lost()),
+            }
+        }
+    }
+}
+
+/// Die Drehachse in der Profilebene `frame` (Koordinaten des Rahmens): aus den Optionen, sonst
+/// die Linie der Skizze. Eine Achse außerhalb der Ebene wird projiziert oder abgelehnt.
+fn plane_axis(
+    doc: &Document,
+    id: FeatureId,
+    frame: &Frame,
+    options: &RevolveOptions,
+    sketch: Option<(&Sketch, CurveId)>,
+    solids: &[&Solid],
+) -> Result<(DVec2, DVec2), FeatureError> {
+    let Some(axis) = &options.axis else {
+        return match sketch {
+            Some((sk, curve)) => sketch_axis(sk, curve),
+            None => Err(invalid(tr!("revolve-axis-missing"))),
+        };
+    };
+    let (point, dir) = option_axis(doc, id, axis, solids)?;
+    let dir = dir.normalize_or_zero();
+    let local = frame.to_local(point);
+    if options.project_axis {
+        let flat = DVec2::new(dir.dot(frame.x), dir.dot(frame.y));
+        if flat.length() < AXIS_DIR_EPS {
+            return Err(invalid(tr!("revolve-axis-along-normal")));
+        }
+        let pa = DVec2::new(local.x, local.y);
+        Ok((pa, pa + flat.normalize()))
+    } else {
+        if local.z.abs() > doc.kernel.tolerance.linear || dir.dot(frame.z).abs() > AXIS_DIR_EPS {
+            return Err(invalid(tr!("revolve-axis-not-in-plane")));
+        }
+        let pa = DVec2::new(local.x, local.y);
+        Ok((pa, pa + DVec2::new(dir.dot(frame.x), dir.dot(frame.y))))
+    }
+}
+
+/// Winkel (Bogenmaß, in Drehrichtung `sigma`, ∈ (0, π) bei einer Ebene, (0, 2π) bei einem Eckpunkt) von der Profilhalbebene bis
+/// zum Ziel. `af` ist das Achssystem des Profils (z = Achse, x = Seite des Profils).
+#[allow(clippy::too_many_arguments)]
+fn target_angle(
+    doc: &Document,
+    target: &ExtentTarget,
+    af: &Frame,
+    profile_frame: &Frame,
+    solids: &[&Solid],
+    sigma: f64,
+) -> Result<f64, FeatureError> {
+    let tol = &doc.kernel.tolerance;
+    let axis = af.z;
+    match target {
+        ExtentTarget::Base(b) => {
+            let base = match b {
+                PlaneBase::Standard(p) => BaseRef::Standard(*p),
+                PlaneBase::Face(r) => BaseRef::Face(r),
+                PlaneBase::Plane(id) => BaseRef::Plane(*id),
+            };
+            let (pf, _) =
+                resolve_base_frame(doc, base, solids, || tr!("revolve-target-unsupported"))?;
+            let m = pf.z;
+            if (af.origin - pf.origin).dot(m).abs() > tol.linear || axis.dot(m).abs() > AXIS_DIR_EPS
+            {
+                return Err(invalid(tr!("revolve-target-not-through-axis")));
+            }
+            if m.cross(profile_frame.z).length() < AXIS_DIR_EPS {
+                return Err(invalid(tr!("revolve-target-in-profile-plane")));
+            }
+            // Die Zielebene enthält die Achse: Ihre Halbebenen liegen bei ψ und ψ + π.
+            let w = axis.cross(m).normalize_or_zero();
+            let psi = w.dot(af.y).atan2(w.dot(af.x));
+            let alpha = (sigma * psi).rem_euclid(std::f64::consts::PI);
+            if alpha < SPAN_EPS_DEG.to_radians() {
+                return Err(invalid(tr!("revolve-target-in-profile-plane")));
+            }
+            Ok(alpha)
+        }
+        ExtentTarget::Vertex(v) => {
+            let found = resolve_edge(solids, &v.edge, tol)?;
+            let s = solids[found.body];
+            let e = &s.edges[found.edge];
+            let p = s.vertices[if v.end { e.end } else { e.start }].point;
+            let r = p - af.origin;
+            let w = r - axis * r.dot(axis);
+            if w.length() <= tol.linear {
+                return Err(invalid(tr!("revolve-target-on-axis")));
+            }
+            let psi = w.dot(af.y).atan2(w.dot(af.x));
+            let alpha = (sigma * psi).rem_euclid(TAU);
+            if alpha < SPAN_EPS_DEG.to_radians() || alpha > TAU - SPAN_EPS_DEG.to_radians() {
+                return Err(invalid(tr!("revolve-angle-zero")));
+            }
+            Ok(alpha)
+        }
+    }
+}
+
+/// Bereich der Drehung aus den Enden beider Seiten (Grad, Rechtsdrehung positiv).
+fn span_of(e1: f64, e2: f64) -> Result<Span, FeatureError> {
+    // Gegenläufige Seiten (oder eine Seite): vom kleineren zum größeren Ende über die Profilebene;
+    // gleichläufige: nur die Strecke zwischen den Enden (wie bei der Extrusion).
+    let (lo, hi) = if e1 * e2 > 0.0 {
+        (e1.min(e2), e1.max(e2))
+    } else {
+        (0.0_f64.min(e1).min(e2), 0.0_f64.max(e1).max(e2))
+    };
+    let span = hi - lo;
+    if span >= FULL_TURN_DEG - SPAN_EPS_DEG {
+        Ok(Span::Full)
+    } else if span <= SPAN_EPS_DEG {
+        Err(invalid(tr!("revolve-angle-zero")))
+    } else {
+        Ok(Span::Part { lo, hi })
+    }
+}
+
+/// Der Bereich der Drehung für ein Profil mit dem Achssystem `af` (nur bei „Auf Objekt“
+/// gebraucht).
+fn angle_span(
+    doc: &Document,
+    options: &RevolveOptions,
+    profile_frame: &Frame,
+    af: Option<&Frame>,
+    solids: &[&Solid],
+) -> Result<Span, FeatureError> {
+    if options.extent == RevolveExtent::Full {
+        return Ok(Span::Full);
+    }
+    // Ende einer Seite in Grad: `side` +1 für Seite 1, −1 für Seite 2.
+    let end = |extent: &RevolveExtent, angle: f64, side: f64| -> Result<f64, FeatureError> {
+        let sigma = side * ROTATION_SIGN;
+        match extent {
+            // Seite 2 kennt nur Winkel und „Auf Objekt“; „Vollständig“ würde still 0° ergeben.
+            RevolveExtent::Full => Err(invalid(tr!("revolve-angle-invalid"))),
+            RevolveExtent::Angle => {
+                if angle.is_finite() {
+                    Ok(sigma * angle)
+                } else {
+                    Err(invalid(tr!("revolve-angle-invalid")))
+                }
+            }
+            RevolveExtent::ToObject(t) => {
+                let af = af.expect("axis frame is built for every to-object side");
+                let alpha = target_angle(doc, t, af, profile_frame, solids, sigma)?;
+                Ok(sigma * alpha.to_degrees())
+            }
+        }
+    };
+    let (e1, e2) = match &options.direction {
+        RevolveDirection::OneSide => (end(&options.extent, options.angle, 1.0)?, 0.0),
+        RevolveDirection::Symmetric => {
+            if options.extent != RevolveExtent::Angle {
+                return Err(invalid(tr!("revolve-symmetric-needs-angle")));
+            }
+            let a = end(&options.extent, options.angle, 1.0)?.abs();
+            (a, -a)
+        }
+        RevolveDirection::TwoSides(s2) => (
+            end(&options.extent, options.angle, 1.0)?,
+            end(&s2.extent, s2.angle, -1.0)?,
+        ),
+    };
+    span_of(e1, e2)
+}
+
+/// Braucht eine der Seiten das Achssystem des Profils („Auf Objekt“)?
+fn needs_axis_frame(o: &RevolveOptions) -> bool {
+    matches!(o.extent, RevolveExtent::ToObject(_))
+        || o.side2()
+            .is_some_and(|s| matches!(s.extent, RevolveExtent::ToObject(_)))
+}
+
+/// Profile, ihre Ebene und die Drehachse in dieser Ebene (gemeinsamer Anfang von [`tools`] und
+/// [`axis_geometry`]).
+#[allow(clippy::too_many_arguments)]
+fn profile_and_axis(
+    doc: &Document,
+    id: FeatureId,
+    sketch: FeatureId,
+    profiles: &ProfileSel,
+    axis: CurveId,
+    options: &RevolveOptions,
+    visible: &[BodyRef],
+    solids: &[&Solid],
+) -> Result<(Frame, Vec<Profile>, DVec2, DVec2), FeatureError> {
+    let (frame, profiles, sk): (Frame, Vec<Profile>, Option<&Sketch>) = match profiles {
+        ProfileSel::Faces(faces) => {
+            let (frame, ps) = face_profiles(doc, faces, visible)?;
+            (frame, ps, None)
+        }
+        ProfileSel::Curves(_) => {
+            return Err(invalid(tr!("revolve-profile-curves-unsupported")));
+        }
+        sel => {
+            let sk = input_sketch(doc, sketch)?;
+            (*sk.frame(), selected_profiles(sk, sel)?, Some(sk))
+        }
+    };
+    let (pa, pb) = plane_axis(doc, id, &frame, options, sk.map(|s| (s, axis)), solids)?;
+    Ok((frame, profiles, pa, pb))
+}
+
+/// Lage der Drehachse für die Winkelgriffe des Fensters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RevolveAxisGeometry {
+    /// Ein Punkt der Achse im Raum.
+    pub origin: DVec3,
+    /// Einheitsvektor der Achse.
+    pub axis_dir: DVec3,
+    /// Einheitsvektor senkrecht zur Achse zur Seite des Profils (Winkel 0).
+    pub zero_dir: DVec3,
+    /// Größter Abstand des Profils von der Achse.
+    pub radius: f64,
+    /// Normale der Profilebene; bei einer Skizze auf einer Körperfläche und bei Flächenprofilen
+    /// zeigt sie aus dem Körper heraus.
+    pub profile_normal: DVec3,
+}
+
+impl RevolveAxisGeometry {
+    /// Richtung, in die sich das Profil am Anfang einer Drehung um den Winkel `angle` (Grad,
+    /// Seite 1, mit Vorzeichen) bewegt; Null bei Winkel 0.
+    pub fn start_direction(&self, angle: f64) -> DVec3 {
+        let sign = if angle == 0.0 { 0.0 } else { angle.signum() };
+        self.axis_dir.cross(self.zero_dir) * (ROTATION_SIGN * sign)
+    }
+}
+
+/// Achse und Profilseite der Drehung `kind` mit denselben Regeln wie [`tools`] (für die Griffe).
+pub(crate) fn axis_geometry(
+    doc: &Document,
+    kernel: &AnalyticKernel,
+    id: FeatureId,
+    kind: &FeatureKind,
+    visible: &[BodyRef],
+) -> Result<RevolveAxisGeometry, FeatureError> {
+    let FeatureKind::Revolve {
+        sketch,
+        profiles,
+        axis,
+        options,
+    } = kind
+    else {
+        return Err(invalid(tr!("feature-kind-fixed")));
+    };
+    let default = RevolveOptions::default();
+    let options = options.as_deref().unwrap_or(&default);
+    let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
+    let (frame, profiles, pa, pb) =
+        profile_and_axis(doc, id, *sketch, profiles, *axis, options, visible, &solids)?;
+    let tol = kernel.tolerance.linear;
+    let mut found: Option<Frame> = None;
+    let mut radius = 0.0_f64;
+    for p in &profiles {
+        let (mapped, af) = axis_profile(p, pa, pb, &frame, tol).map_err(kernel_err)?;
+        for lp in std::iter::once(&mapped.outer).chain(mapped.holes.iter()) {
+            for q in lp.sample(64) {
+                radius = radius.max(q.x.abs());
+            }
+        }
+        found.get_or_insert(af);
+    }
+    let af = found.ok_or_else(|| invalid(tr!("create-pick-profile")))?;
+    Ok(RevolveAxisGeometry {
+        origin: af.origin,
+        axis_dir: af.z,
+        zero_dir: af.x,
+        radius,
+        profile_normal: frame.z,
+    })
+}
+
+/// Die Werkzeugkörper der Drehung `kind` (ein Körper je Profil bzw. je Gruppe sich berührender
+/// Profile, Reihenfolge der Auswahl); `visible` sind die Körper vor dem Feature.
+pub(crate) fn tools(
+    doc: &Document,
+    kernel: &AnalyticKernel,
+    id: FeatureId,
+    kind: &FeatureKind,
+    visible: &[BodyRef],
+) -> Result<Vec<Solid>, FeatureError> {
+    let FeatureKind::Revolve {
+        sketch,
+        profiles,
+        axis,
+        options,
+    } = kind
+    else {
+        // `compute_unchecked` ruft `tools` nur für `FeatureKind::Revolve` auf.
+        unreachable!("revolve_build::tools: only for revolutions");
+    };
+    let default = RevolveOptions::default();
+    let options = options.as_deref().unwrap_or(&default);
+    check_options(options)?;
+    let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
+    let (frame, profiles, pa, pb) =
+        profile_and_axis(doc, id, *sketch, profiles, *axis, options, visible, &solids)?;
+    let tol = &kernel.tolerance;
+    let mut out = Vec::with_capacity(profiles.len());
+    for p in &profiles {
+        let af = if needs_axis_frame(options) {
+            Some(
+                axis_profile(p, pa, pb, &frame, tol.linear)
+                    .map_err(kernel_err)?
+                    .1,
+            )
+        } else {
+            None
+        };
+        let (start, sweep) = match angle_span(doc, options, &frame, af.as_ref(), &solids)? {
+            // Volle Drehung: genau 2π, damit der alte Weg des Kernels greift (bitgleich).
+            Span::Full => (0.0, TAU),
+            Span::Part { lo, hi } => (lo.to_radians(), (hi - lo).to_radians()),
+        };
+        let solid = revolve_about_line(p, pa, pb, &frame, start, sweep, tol).map_err(kernel_err)?;
+        out.push(checked(doc, solid, id.0)?);
+    }
+    // Sich berührende Profile werden wie bei der Extrusion ein Körper; die Grundrisse taugen
+    // hier nicht zur Trennung (die Körper sind gedreht), die Hüllen und die Vereinigung entscheiden.
+    Ok(merge_profile_tools(doc, kernel, out, &profiles, false))
+}

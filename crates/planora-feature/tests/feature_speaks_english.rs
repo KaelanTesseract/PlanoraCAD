@@ -141,6 +141,7 @@ fn all_texts() -> Vec<String> {
             sketch: FeatureId(1),
             profiles: ProfileSel::Index(0),
             axis: planora_sketch::CurveId::from_index(0),
+            options: None,
         },
         FeatureKind::MeshBody {
             mesh: MeshId(1),

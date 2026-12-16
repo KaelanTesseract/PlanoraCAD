@@ -60,13 +60,15 @@ pub enum FieldKey {
     Wandstaerke,
     /// Verjüngungswinkel der zweiten Seite (Grad).
     Verjuengung2,
+    /// Winkel der zweiten Seite beim Drehen (Grad).
+    Winkel2,
 }
 
 /// Formeln eines Features: Feld → Formeltext.
 pub type Formulas = BTreeMap<FieldKey, String>;
 
 impl FieldKey {
-    const ALL: [FieldKey; 18] = [
+    const ALL: [FieldKey; 19] = [
         FieldKey::Breite,
         FieldKey::Tiefe,
         FieldKey::Hoehe,
@@ -85,6 +87,7 @@ impl FieldKey {
         FieldKey::ZielVersatz2,
         FieldKey::Wandstaerke,
         FieldKey::Verjuengung2,
+        FieldKey::Winkel2,
     ];
 
     /// Schlüssel in der Projektdatei.
@@ -108,6 +111,7 @@ impl FieldKey {
             FieldKey::ZielVersatz2 => "zielversatz2",
             FieldKey::Wandstaerke => "wandstaerke",
             FieldKey::Verjuengung2 => "verjuengung2",
+            FieldKey::Winkel2 => "winkel2",
         }
     }
 
@@ -131,8 +135,13 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
             }
             keys
         }
+        FeatureKind::Revolve { options, .. } => options
+            .as_deref()
+            .map(|o| o.field_keys())
+            .unwrap_or_default(),
         FeatureKind::Move { .. } => vec![X, Y, Z],
-        // Die Drehung bleibt ein Ziehfeld (P10).
+        // Die Drehung bleibt ein Ziehfeld (P10); nur ihre Winkel aus den Optionen (TP 5b) sind
+        // Formelfelder.
         FeatureKind::MeshBody { .. } => vec![X, Y, Z, Massstab],
         // Ein Plug-in-Netzkörper lässt sich verschieben, sein Maßstab bleibt 1 (Ruling 20).
         FeatureKind::PluginBody(b) if b.mesh_pose().is_some() => vec![X, Y, Z],
@@ -152,7 +161,6 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
         // Die Leinwand hat noch keine formelfähigen Felder (Lage über das Fenster und
         // Kalibrieren).
         FeatureKind::Sketch(_)
-        | FeatureKind::Revolve { .. }
         | FeatureKind::Boolean { .. }
         | FeatureKind::StepBody { .. }
         | FeatureKind::PluginBody(_)
@@ -184,6 +192,7 @@ pub fn field_label(kind: &FeatureKind, key: FieldKey) -> String {
         (_, FieldKey::ZielVersatz2) => tr!("extrude-field-target-offset-2"),
         (_, FieldKey::Wandstaerke) => tr!("extrude-field-wall"),
         (_, FieldKey::Verjuengung2) => tr!("extrude-field-taper-2"),
+        (_, FieldKey::Winkel2) => tr!("revolve-field-angle-2"),
     }
 }
 
@@ -192,7 +201,9 @@ pub fn field_label(kind: &FeatureKind, key: FieldKey) -> String {
 /// Winkelformel ergibt Grad, der Wert wird ohne Umrechnung geschrieben.
 pub fn field_unit(_kind: &FeatureKind, key: FieldKey) -> ParamUnit {
     match key {
-        FieldKey::Winkel | FieldKey::Verjuengung | FieldKey::Verjuengung2 => ParamUnit::Angle,
+        FieldKey::Winkel | FieldKey::Verjuengung | FieldKey::Verjuengung2 | FieldKey::Winkel2 => {
+            ParamUnit::Angle
+        }
         FieldKey::Massstab => ParamUnit::Number,
         _ => ParamUnit::Length,
     }
@@ -251,6 +262,7 @@ macro_rules! field_table {
                     None => None,
                 },
             },
+            FeatureKind::Revolve { options: Some(o), .. } => o.$opt($key),
             FeatureKind::Move { delta, .. } => match $key {
                 X => Some($($r)+ delta.x),
                 Y => Some($($r)+ delta.y),
@@ -342,7 +354,8 @@ pub fn set_field_value(kind: &mut FeatureKind, key: FieldKey, v: f64) -> bool {
 fn value_issue(kind: &FeatureKind, key: FieldKey, v: f64, tolerance: f64) -> Option<String> {
     // Konstruktionsebenen: Abstand mit jedem Vorzeichen (andere Seite der Basis), Winkel ohne
     // Grenzen (Skizzen 6, wie Fusion); die Bereichsprüfung macht die Berechnung.
-    if matches!(kind, FeatureKind::Plane(_)) {
+    // Drehen: Winkel mit Vorzeichen bis ±360° (die Berechnung prüft den Bereich).
+    if matches!(kind, FeatureKind::Plane(_) | FeatureKind::Revolve { .. }) {
         return None;
     }
     match key {

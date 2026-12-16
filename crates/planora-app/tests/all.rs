@@ -410,6 +410,12 @@ mod properties_dialog;
 mod redefine;
 #[path = "reports_english.rs"]
 mod reports_english;
+#[path = "revolve_dialog.rs"]
+mod revolve_dialog;
+#[path = "revolve_grip.rs"]
+mod revolve_grip;
+#[path = "revolve_state.rs"]
+mod revolve_state;
 #[path = "rotate_grip_angle.rs"]
 mod rotate_grip_angle;
 #[path = "save_step.rs"]

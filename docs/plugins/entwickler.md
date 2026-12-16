@@ -675,7 +675,7 @@ Alle Längen in **mm**, Winkel in **Grad**. Beim Eintragen prüft das Programm d
 | Rezept | Inhalt |
 | --- | --- |
 | `extrude` | `plane` (Ursprung, x-Richtung, Normale, Weltkoordinaten in mm), `profile` (äußere Schleife und Löcher, Koordinaten in der Ebene), `depth` (> 0) und `direction`: `one-side` (in Richtung der Normale), `symmetric` (je halbe Dicke zu beiden Seiten), `reverse` (gegen die Normale) |
-| `revolve` | `plane`, `profile`, `axis` (x1, y1, x2, y2 in der Ebene) und `angle` (> 0 und höchstens 360). **Drehen geht nur in den Grenzen des Kerns:** ein Linienzug an der Achse über volle 360 Grad, ohne Löcher. Mit Löchern im Profil oder einem Winkel unter 360 Grad lehnt das Programm mit `unsupported: …` ab (das wartet auf den Kern) |
+| `revolve` | `plane`, `profile`, `axis` (x1, y1, x2, y2 in der Ebene) und `angle` (> 0 und höchstens 360). Der Winkel ist der Überstreichwinkel ab 0 Grad; Löcher im Profil, Teilwinkel und Profile ohne Kante auf der Achse gehen. Was der Kern ablehnt (etwa ein Profil auf beiden Seiten der Achse), kommt als `unsupported: …` zurück |
 | `step` | `bytes` (eine STEP-Datei als Text, höchstens 64 MiB; alle STEP-Texte eines Dokuments zusammen höchstens 200 MiB) und `pose`. Die Datei muss **genau einen** Körper enthalten, sonst `invalid-recipe: …`. Gleiche Texte liegen nur einmal im Dokument |
 | `mesh` | `points` (x, y, z), `indices` (Dreiecke, Dreierliste; jede Nummer muss einen Punkt haben, alle Zahlen endlich, höchstens 50 Millionen Dreiecke) und `pose`. Ein Netz-Körper hat kein Volumen (`volume` ist `none`), geht aber in Anzeige, Verschieben und Export |
 
@@ -812,7 +812,7 @@ Die Werte stehen auch in `planora_plugin::limits::LIMITS` (`compound-steps`, `co
 | Kennung | Wann |
 | --- | --- |
 | `invalid-recipe: Schritt 37 (magnete): …` | die Anleitung verletzt eine Regel: erster Schritt nicht `new`, späteres `new`, Schlüssel ungültig oder doppelt, Zahl außerhalb der Grenzen, kein Treffer für eine Kante (`keine Kante gefunden`), ein Schritt zerlegt den Körper oder lässt ihn verschwinden, zu große Verjüngung (`Verjüngung zu groß`) |
-| `unsupported: Schritt 37 (magnete): …` | die Anleitung ist gültig, aber der Kern kann sie (noch) nicht bauen: eine Drehung unter 360 Grad oder mit Loch, ein Verrunden oder Fasen, das der Kern nicht rechnen kann, eine Verjüngung an einer Ecke, die der Kern nicht verjüngen kann |
+| `unsupported: Schritt 37 (magnete): …` | die Anleitung ist gültig, aber der Kern kann sie (noch) nicht bauen: eine Drehung, die der Kern ablehnt (etwa ein Profil auf beiden Seiten der Achse), ein Verrunden oder Fasen, das der Kern nicht rechnen kann, eine Verjüngung an einer Ecke, die der Kern nicht verjüngen kann |
 
 Vergleiche wie sonst nur den Anfang bis zum ersten Doppelpunkt; die Schrittangabe dahinter ist für den Nutzer gedacht. Der Fehler kommt aus `insert-compound` selbst, nicht erst aus `commit`.
 
@@ -1079,7 +1079,7 @@ Feste Kennungen (nicht übersetzt), damit das Plug-in sie vergleichen kann; die 
 | `data-full` | `data.write` oder `data.append` über `data-mb` |
 | `not-appending` | `finish` ohne vorheriges `append` auf dasselbe Ziel |
 | `no-transaction` | `bodies.insert`, `replace` oder `remove` ohne offenen Schritt |
-| `unsupported: …` | das Rezept ist gültig, aber der Kern kann es noch nicht (Drehen mit Löchern oder unter 360 Grad; bei Verbund-Körpern mit Schritt und Schlüssel, `unsupported: Schritt 3 (rund): …`); `interference` mit einem Netz-Körper (ohne Volumen) und Paare, die der Kern nicht messen kann |
+| `unsupported: …` | das Rezept ist gültig, aber der Kern kann es noch nicht (etwa Drehen eines Profils auf beiden Seiten der Achse; bei Verbund-Körpern mit Schritt und Schlüssel, `unsupported: Schritt 3 (rund): …`); `interference` mit einem Netz-Körper (ohne Volumen) und Paare, die der Kern nicht messen kann |
 | `invalid-recipe: …` | die Angaben taugen nicht (Ebene, Profil nicht geschlossen, Dicke, Achse, Lage nicht starr, Name leer oder zu lang, STEP ohne genau einen Körper, fehlerhaftes Netz, Zahl außerhalb des Bereichs); bei Verbund-Körpern mit Schritt und Schlüssel (`invalid-recipe: Schritt 37 (magnete): …`, siehe [Zusammengesetzte Körper (1.1)](#zusammengesetzte-körper-11)) |
 | `in-use: …` | `remove` eines Körpers, an dem Features des Nutzers hängen (die Namen stehen dahinter) |
 | `unknown-body` | die Kennung ist kein Plug-in-Körper, nicht (mehr) vorhanden oder in einen anderen Körper verrechnet |

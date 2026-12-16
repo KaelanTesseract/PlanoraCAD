@@ -291,9 +291,20 @@ fn ungueltige_anleitung_sofort() {
     let m = fall(&mut ws, &ctx, "koerper-ungueltig", 0);
     assert!(m.iter().any(|t| t.starts_with("invalid-recipe: ")), "{m:?}");
     nichts_uebrig(&ws, 0);
+}
+
+#[test]
+fn drehung_mit_loch_ergibt_einen_koerper() {
+    // Seit TP 5b dreht der Kern auch Profile mit Löchern (Spec §5): kein Fehler, ein Körper.
+    let (mut ws, ctx) = arbeitsbereich("drehen-loch");
+    let vorher = schritte(&ws);
     let m = fall(&mut ws, &ctx, "koerper-drehen-loch", 0);
-    assert!(m.iter().any(|t| t.starts_with("unsupported: ")), "{m:?}");
-    nichts_uebrig(&ws, 0);
+    assert!(m.is_empty(), "kein Fehler: {m:?}");
+    assert_eq!(koerper(&ws).len(), 1, "ein Plug-in-Körper");
+    assert_eq!(ws.active_tab().state.bodies.len(), 1, "in der Ansicht");
+    assert_eq!(schritte(&ws), vorher + 1, "genau ein Schritt");
+    rueckgaengig(&mut ws);
+    nichts_uebrig(&ws, vorher);
 }
 
 #[test]

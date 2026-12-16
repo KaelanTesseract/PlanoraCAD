@@ -8,20 +8,20 @@ use planora_math::nurbs::{BezierSegment, NurbsCurve, NurbsError, NurbsSurface};
 use planora_math::{DVec2, DVec3, Frame, TAU, Tolerance};
 
 /// Beschreibung eines gekrümmten Flächenstücks, das durch ein Segment entsteht.
-struct Curved {
-    surface: Surface,
+pub(crate) struct Curved {
+    pub(crate) surface: Surface,
     /// Parameter `v` am Anfang und am Ende des Segments (in Laufrichtung).
-    v_start: f64,
-    v_end: f64,
+    pub(crate) v_start: f64,
+    pub(crate) v_end: f64,
     /// Meridiankurve (Bild des Segments bei u = 0) samt Parameterbereich in Laufrichtung.
-    meridian: Curve,
-    t0: f64,
-    t1: f64,
+    pub(crate) meridian: Curve,
+    pub(crate) t0: f64,
+    pub(crate) t1: f64,
     /// Laufrichtung in der (r, z)-Halbebene in der Segmentmitte.
-    tangent: DVec2,
+    pub(crate) tangent: DVec2,
     /// Bei Freiformsegmenten schon aus der Geometrie bestimmt (siehe [`nurbs_same_sense`]);
     /// sonst `None` und aus `tangent` in der Segmentmitte berechnet.
-    same_sense: Option<bool>,
+    pub(crate) same_sense: Option<bool>,
 }
 
 /// Zahl der Probestellen, an denen die Normale einer Freiform-Drehfläche mit der Außenrichtung
@@ -36,10 +36,9 @@ fn invalid_curve(e: NurbsError) -> KernelError {
 /// Profilkurve `rz` in der (r, z)-Halbebene)? Aus der Geometrie bestimmt: an mehreren Stellen der
 /// Kurve wird die Flächennormale mit der Außenrichtung verglichen, die Radialrichtung kommt aus dem
 /// Flächenpunkt selbst (u ist nur an den Segmentgrenzen der Winkel). Die Normale ist an Polen null
-/// und trägt dort nichts bei.
-fn nurbs_same_sense(surface: &Surface, rz: &NurbsCurve, frame: &Frame) -> bool {
+/// und trägt dort nichts bei. Geprüft beim Drehwinkel `u` (innerhalb der Fläche).
+fn nurbs_same_sense(surface: &Surface, rz: &NurbsCurve, frame: &Frame, u: f64) -> bool {
     let (a, b) = rz.domain();
-    let u = std::f64::consts::PI;
     let sum: f64 = (1..=SENSE_SAMPLES)
         .map(|k| {
             let v = a + (b - a) * k as f64 / (SENSE_SAMPLES + 1) as f64;
@@ -95,7 +94,7 @@ pub fn revolve(chain: &ProfileLoop, frame: &Frame, tol: &Tolerance) -> Result<So
         .iter()
         .enumerate()
         .map(|(i, s)| match s {
-            Segment::Nurbs { curve } => prepare_rz(curve, i == 0, i + 1 == m, tol).map(Some),
+            Segment::Nurbs { curve } => prepare_rz(curve, i == 0, i + 1 == m, false, tol).map(Some),
             _ => Ok(None),
         })
         .collect::<Result<_, _>>()?;
@@ -140,132 +139,19 @@ pub fn revolve(chain: &ProfileLoop, frame: &Frame, tol: &Tolerance) -> Result<So
             role: format!("Fläche {}", if reversed { m - i } else { i + 1 }),
         });
 
-        let curved = match seg {
-            Segment::Line { .. } => {
-                let d = q - p;
-                let len = d.length();
-                if !(len > tol.linear) {
-                    return Err(KernelError::DegenerateSegment);
-                }
-                if d.y.abs() <= tol.linear {
-                    add_planar_face(&mut solid, frame, &circles, i, p, q, tag);
-                    continue;
-                }
-                let meridian = Curve::Line {
-                    origin: to3(p),
-                    dir: (to3(q) - to3(p)) / len,
-                };
-                let surface = if d.x.abs() <= tol.linear {
-                    Surface::Cylinder {
-                        frame: *frame,
-                        radius: p.x,
-                    }
-                } else {
-                    let slope = d.x / d.y;
-                    Surface::Cone {
-                        frame: *frame,
-                        radius: p.x - slope * p.y,
-                        slope,
-                    }
-                };
-                Curved {
-                    surface,
-                    v_start: p.y,
-                    v_end: q.y,
-                    meridian,
-                    t0: 0.0,
-                    t1: len,
-                    tangent: d / len,
-                    same_sense: None,
-                }
+        let curved = match segment_surface(seg, p, q, frame, prepared[i].as_ref(), tol)? {
+            SegmentSurface::Planar => {
+                add_planar_face(&mut solid, frame, &circles, i, p, q, tag);
+                continue;
             }
-            &Segment::Arc { center, sweep } => {
-                let radius = (p - center).length();
-                if !(radius > tol.linear)
-                    || !(sweep.abs() > tol.angular)
-                    || sweep.abs() > TAU + 1e-9
-                {
-                    return Err(KernelError::DegenerateSegment);
-                }
-                let a0 = (p.y - center.y).atan2(p.x - center.x);
-                let a1 = a0 + sweep;
-                let a_mid = a0 + sweep / 2.0;
-                let tangent = DVec2::new(-a_mid.sin(), a_mid.cos()) * sweep.signum();
-                let shifted = Frame {
-                    origin: frame.origin + frame.z * center.y,
-                    ..*frame
-                };
-                if center.x.abs() <= tol.linear {
-                    // Mittelpunkt auf der Achse → Kugel
-                    Curved {
-                        surface: Surface::Sphere {
-                            frame: shifted,
-                            radius,
-                        },
-                        v_start: a0,
-                        v_end: a1,
-                        meridian: Curve::Circle {
-                            frame: Frame {
-                                origin: shifted.origin,
-                                x: frame.x,
-                                y: frame.z,
-                                z: frame.x.cross(frame.z),
-                            },
-                            radius,
-                        },
-                        t0: a0,
-                        t1: a1,
-                        tangent,
-                        same_sense: None,
-                    }
-                } else if center.x > tol.linear {
-                    // Mittelpunkt neben der Achse → Torus. Reicht der Bogen bis auf
-                    // `tol.linear` an die Achse heran (Profilenden dort gelten als auf der
-                    // Achse), wird er ein Horntorus (minor = major) mit Pol bei π; sonst
-                    // entstünde ein Ringtorus ohne Pol (falsches Volumen, offenes Netz).
-                    let gap = center.x - radius;
-                    let radius = if gap > 0.0 && gap <= tol.linear {
-                        center.x
-                    } else {
-                        radius
-                    };
-                    Curved {
-                        surface: Surface::Torus {
-                            frame: shifted,
-                            major: center.x,
-                            minor: radius,
-                        },
-                        v_start: a0,
-                        v_end: a1,
-                        meridian: Curve::Circle {
-                            frame: Frame {
-                                origin: frame.origin + frame.x * center.x + frame.z * center.y,
-                                x: frame.x,
-                                y: frame.z,
-                                z: frame.x.cross(frame.z),
-                            },
-                            radius,
-                        },
-                        t0: a0,
-                        t1: a1,
-                        tangent,
-                        same_sense: None,
-                    }
-                } else {
-                    return Err(KernelError::UnsupportedSegment(tr!(
-                        "kernel-revolve-arc-negative-side"
-                    )));
-                }
-            }
-            Segment::Nurbs { .. } => match &prepared[i] {
-                Some(rz) => nurbs_curved(rz, frame)?,
-                None => return Err(KernelError::DegenerateSegment),
-            },
+            SegmentSurface::Curved(c) => *c,
         };
 
         // Welche Kreise liegen am unteren / oberen Ende des v-Bereichs?
         let along_v = curved.v_end > curved.v_start;
         let (lo, hi) = if along_v { (i, i + 1) } else { (i + 1, i) };
+        // Nach außen = rechts der Laufrichtung (das Material liegt links).
+        let same_sense = outward_same_sense(&curved, frame, std::f64::consts::PI);
         let meridian = solid.add_edge(
             curved.meridian,
             curved.t0,
@@ -298,16 +184,6 @@ pub fn revolve(chain: &ProfileLoop, frame: &Frame, tol: &Tolerance) -> Result<So
         });
         let mut outer = Loop { half_edges };
 
-        // Nach außen = rechts der Laufrichtung (das Material liegt links).
-        let same_sense = curved.same_sense.unwrap_or_else(|| {
-            let v_mid = 0.5 * (curved.v_start + curved.v_end);
-            let u_mid = std::f64::consts::PI;
-            let natural = curved.surface.normal(u_mid, v_mid);
-            let outward_rz = DVec2::new(curved.tangent.y, -curved.tangent.x);
-            let radial = frame.x * u_mid.cos() + frame.y * u_mid.sin();
-            let outward = radial * outward_rz.x + frame.z * outward_rz.y;
-            natural.dot(outward) > 0.0
-        });
         if !same_sense {
             outer = outer.reversed();
         }
@@ -329,6 +205,163 @@ pub fn revolve(chain: &ProfileLoop, frame: &Frame, tol: &Tolerance) -> Result<So
 
     solid.seal();
     Ok(solid)
+}
+
+/// Zeigt die natürliche Normale von `curved` nach außen (rechts der Laufrichtung, das Material
+/// liegt links)? Geprüft beim Drehwinkel `u_mid` in der Segmentmitte; Freiformsegmente bringen
+/// die Antwort schon mit.
+pub(crate) fn outward_same_sense(curved: &Curved, frame: &Frame, u_mid: f64) -> bool {
+    curved.same_sense.unwrap_or_else(|| {
+        let v_mid = 0.5 * (curved.v_start + curved.v_end);
+        let natural = curved.surface.normal(u_mid, v_mid);
+        let outward_rz = DVec2::new(curved.tangent.y, -curved.tangent.x);
+        let radial = frame.x * u_mid.cos() + frame.y * u_mid.sin();
+        let outward = radial * outward_rz.x + frame.z * outward_rz.y;
+        natural.dot(outward) > 0.0
+    })
+}
+
+/// Fläche, die ein Profilsegment bei der Drehung um die z-Achse von `frame` überstreicht.
+pub(crate) enum SegmentSurface {
+    /// Segment senkrecht zur Achse → Ebene (Kreisscheibe, Kreisring oder ein Sektor davon).
+    Planar,
+    Curved(Box<Curved>),
+}
+
+/// Wahl der Fläche für das Segment `seg` von `p` nach `q` in der (r, z)-Halbebene: Ebene,
+/// Zylinder, Kegel, Kugel (Bogenmitte auf der Achse) oder Torus; Freiformsegmente über die schon
+/// mit [`prepare_rz`] vorbereitete Kurve `prepared`. Gemeinsam für [`revolve`] und
+/// `revolve_sweep`; der Parameter `u` der Flächen ist der Drehwinkel ab `frame.x`.
+// Die negierten Vergleiche lehnen absichtlich auch NaN ab.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
+pub(crate) fn segment_surface(
+    seg: &Segment,
+    p: DVec2,
+    q: DVec2,
+    frame: &Frame,
+    prepared: Option<&NurbsCurve>,
+    tol: &Tolerance,
+) -> Result<SegmentSurface, KernelError> {
+    let to3 = |p: DVec2| frame.origin + frame.x * p.x + frame.z * p.y;
+    let curved = match seg {
+        Segment::Line { .. } => {
+            let d = q - p;
+            let len = d.length();
+            if !(len > tol.linear) {
+                return Err(KernelError::DegenerateSegment);
+            }
+            if d.y.abs() <= tol.linear {
+                return Ok(SegmentSurface::Planar);
+            }
+            let meridian = Curve::Line {
+                origin: to3(p),
+                dir: (to3(q) - to3(p)) / len,
+            };
+            let surface = if d.x.abs() <= tol.linear {
+                Surface::Cylinder {
+                    frame: *frame,
+                    radius: p.x,
+                }
+            } else {
+                let slope = d.x / d.y;
+                Surface::Cone {
+                    frame: *frame,
+                    radius: p.x - slope * p.y,
+                    slope,
+                }
+            };
+            Curved {
+                surface,
+                v_start: p.y,
+                v_end: q.y,
+                meridian,
+                t0: 0.0,
+                t1: len,
+                tangent: d / len,
+                same_sense: None,
+            }
+        }
+        &Segment::Arc { center, sweep } => {
+            let radius = (p - center).length();
+            if !(radius > tol.linear) || !(sweep.abs() > tol.angular) || sweep.abs() > TAU + 1e-9 {
+                return Err(KernelError::DegenerateSegment);
+            }
+            let a0 = (p.y - center.y).atan2(p.x - center.x);
+            let a1 = a0 + sweep;
+            let a_mid = a0 + sweep / 2.0;
+            let tangent = DVec2::new(-a_mid.sin(), a_mid.cos()) * sweep.signum();
+            let shifted = Frame {
+                origin: frame.origin + frame.z * center.y,
+                ..*frame
+            };
+            if center.x.abs() <= tol.linear {
+                // Mittelpunkt auf der Achse → Kugel
+                Curved {
+                    surface: Surface::Sphere {
+                        frame: shifted,
+                        radius,
+                    },
+                    v_start: a0,
+                    v_end: a1,
+                    meridian: Curve::Circle {
+                        frame: Frame {
+                            origin: shifted.origin,
+                            x: frame.x,
+                            y: frame.z,
+                            z: frame.x.cross(frame.z),
+                        },
+                        radius,
+                    },
+                    t0: a0,
+                    t1: a1,
+                    tangent,
+                    same_sense: None,
+                }
+            } else if center.x > tol.linear {
+                // Mittelpunkt neben der Achse → Torus. Reicht der Bogen bis auf
+                // `tol.linear` an die Achse heran (Profilenden dort gelten als auf der
+                // Achse), wird er ein Horntorus (minor = major) mit Pol bei π; sonst
+                // entstünde ein Ringtorus ohne Pol (falsches Volumen, offenes Netz).
+                let gap = center.x - radius;
+                let radius = if gap > 0.0 && gap <= tol.linear {
+                    center.x
+                } else {
+                    radius
+                };
+                Curved {
+                    surface: Surface::Torus {
+                        frame: shifted,
+                        major: center.x,
+                        minor: radius,
+                    },
+                    v_start: a0,
+                    v_end: a1,
+                    meridian: Curve::Circle {
+                        frame: Frame {
+                            origin: frame.origin + frame.x * center.x + frame.z * center.y,
+                            x: frame.x,
+                            y: frame.z,
+                            z: frame.x.cross(frame.z),
+                        },
+                        radius,
+                    },
+                    t0: a0,
+                    t1: a1,
+                    tangent,
+                    same_sense: None,
+                }
+            } else {
+                return Err(KernelError::UnsupportedSegment(tr!(
+                    "kernel-revolve-arc-negative-side"
+                )));
+            }
+        }
+        Segment::Nurbs { .. } => match prepared {
+            Some(rz) => nurbs_curved(rz, frame, TAU, false)?,
+            None => return Err(KernelError::DegenerateSegment),
+        },
+    };
+    Ok(SegmentSurface::Curved(Box::new(curved)))
 }
 
 /// Größte Teilungstiefe je Bézier-Stück bei der Achsprüfung einer Freiformkurve.
@@ -460,16 +493,18 @@ fn from_bezier_pieces(pieces: &[BezierSegment]) -> Result<NurbsCurve, KernelErro
 /// zugehörige End-Kontrollpunkt exakt auf die Achse gelegt (Abweichung höchstens `tol.linear`),
 /// damit die Fläche dort einen Pol hat (wie die Kugel; die entartete Kante entfällt). Im Inneren
 /// muss die Kurve echt neben der Achse liegen ([`axis_pieces`]); eine in sich geschlossene Kurve
-/// ist entartet. Liegt ein innerer Kontrollpunkt auf oder nahe der Achse (die Kurve selbst aber
-/// nicht), entstünde ein innerer Pol der Fläche; dann wird die Kurve aus den geprüften
-/// Bézier-Stücken neu aufgebaut, deren Kontrollpunkte neben der Achse liegen.
-fn prepare_rz(
+/// ist entartet, außer sie ist die ganze Schleife (`whole_loop`, etwa eine Vollellipse). Liegt
+/// ein innerer Kontrollpunkt auf oder nahe der Achse (die Kurve selbst aber nicht), entstünde ein
+/// innerer Pol der Fläche; dann wird die Kurve aus den geprüften Bézier-Stücken neu aufgebaut,
+/// deren Kontrollpunkte neben der Achse liegen.
+pub(crate) fn prepare_rz(
     curve: &NurbsCurve,
     first: bool,
     last: bool,
+    whole_loop: bool,
     tol: &Tolerance,
 ) -> Result<NurbsCurve, KernelError> {
-    if curve.is_closed(tol.linear) {
+    if !whole_loop && curve.is_closed(tol.linear) {
         return Err(KernelError::DegenerateSegment);
     }
     let cp = curve.control_points();
@@ -505,18 +540,25 @@ fn prepare_rz(
 }
 
 /// Freiformsegment der Kette (schon mit [`prepare_rz`] vorbereitet) → exakte rationale Drehfläche
-/// (volle Drehung, `periodic_u`). Die Kurve liegt in der (r, z)-Halbebene (`x = r`, `y = z`) und
-/// wird in die xz-Ebene von `frame` gebracht.
-fn nurbs_curved(rz: &NurbsCurve, frame: &Frame) -> Result<Curved, KernelError> {
+/// über den Winkel `span` ab `frame.x` (u 0..`span`; volle Drehung `TAU` mit `periodic_u`;
+/// `closed`: die Kurve ist eine ganze geschlossene Schleife, dann `periodic_v`). Die Kurve liegt in
+/// der (r, z)-Halbebene (`x = r`, `y = z`) und wird in die xz-Ebene von `frame` gebracht.
+pub(crate) fn nurbs_curved(
+    rz: &NurbsCurve,
+    frame: &Frame,
+    span: f64,
+    closed: bool,
+) -> Result<Curved, KernelError> {
     let meridian = rz
         .transformed(|p| frame.origin + frame.x * p.x + frame.z * p.y)
         .map_err(invalid_curve)?;
     let surface = Surface::nurbs(
-        NurbsSurface::revolve(&meridian, frame.origin, frame.z, 0.0, TAU).map_err(invalid_curve)?,
-        true,
-        false,
+        NurbsSurface::revolve(&meridian, frame.origin, frame.z, 0.0, span)
+            .map_err(invalid_curve)?,
+        span == TAU,
+        closed,
     )?;
-    let same_sense = nurbs_same_sense(&surface, rz, frame);
+    let same_sense = nurbs_same_sense(&surface, rz, frame, 0.5 * span);
     let (a, b) = rz.domain();
     Ok(Curved {
         surface,
@@ -531,7 +573,7 @@ fn nurbs_curved(rz: &NurbsCurve, frame: &Frame) -> Result<Curved, KernelError> {
 }
 
 /// Segment senkrecht zur Achse → Kreisscheibe bzw. Kreisring als ebene Fläche.
-fn add_planar_face(
+pub(crate) fn add_planar_face(
     solid: &mut Solid,
     frame: &Frame,
     circles: &[Option<Id<Edge>>],

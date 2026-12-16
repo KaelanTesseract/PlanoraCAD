@@ -13,7 +13,7 @@ use planora_app::extrude_grip::{
     ANGLE_STEP, ExtrudeGripSpec, ExtrudeGrips, GripMove, LENGTH_STEP, Pointer, grip_input,
     grip_point, snap, world_for,
 };
-use planora_app::extrude_preview::{ExtrudePreview, PreviewKey, Shown};
+use planora_app::extrude_preview::{ExtrudePreview, PreviewKey, PreviewSpec, Shown};
 use planora_app::state::*;
 use planora_feature::planes::PlaneBase;
 use planora_feature::{
@@ -376,7 +376,7 @@ fn free_spec(s: &mut AppState) -> (FeatureId, ExtrudeSpec) {
 
 fn key_of(spec: &ExtrudeSpec) -> PreviewKey {
     PreviewKey {
-        spec: spec.clone(),
+        spec: PreviewSpec::Extrude(spec.clone()),
         editing: None,
         model: 0,
     }
@@ -414,7 +414,7 @@ fn preview_is_cancelled_on_new_input() {
         saw_cancel.load(Ordering::SeqCst),
         "alter Auftrag abgebrochen"
     );
-    assert_eq!(pv.key().unwrap().spec.height, 25.0);
+    assert_eq!(pv.key().unwrap().spec.as_extrude().unwrap().height, 25.0);
     pv.settle(&s);
     assert!(!pv.busy());
     assert_eq!(pv.mesh_count(), 1, "nur die neue Rechnung zählt");
@@ -583,7 +583,7 @@ fn many_quick_inputs_run_at_most_one_job_and_end_at_the_last_value() {
     }
     pv.settle(&s);
     assert!(!pv.busy());
-    assert_eq!(pv.key().unwrap().spec.height, 49.0);
+    assert_eq!(pv.key().unwrap().spec.as_extrude().unwrap().height, 49.0);
     assert_eq!(pv.mesh_count(), 1);
     assert!(pv.error().is_none());
     // Die Vorschau gehört zum letzten Wert: Ihre Höhe ist 49 mm (Hülle des Werkzeugs).

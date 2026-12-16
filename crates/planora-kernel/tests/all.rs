@@ -62,6 +62,8 @@ mod curvature;
 mod extrude;
 #[path = "extrude_taper.rs"]
 mod extrude_taper;
+#[path = "face_merge.rs"]
+mod face_merge;
 #[path = "face_profile.rs"]
 mod face_profile;
 #[path = "geometry.rs"]
@@ -102,6 +104,10 @@ mod profile;
 mod properties;
 #[path = "revolve.rs"]
 mod revolve;
+#[path = "revolve_sweep.rs"]
+mod revolve_sweep;
+#[path = "revolve_sweep_freeform.rs"]
+mod revolve_sweep_freeform;
 #[path = "roles.rs"]
 mod roles;
 #[path = "roots.rs"]

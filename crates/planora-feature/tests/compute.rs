@@ -215,6 +215,7 @@ fn revolve_from_a_sketch_axis() {
                 sketch: s,
                 profiles: ProfileSel::Index(0),
                 axis,
+                options: None,
             },
         )
         .unwrap();

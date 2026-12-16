@@ -4,6 +4,7 @@ use crate::extrude_options::ExtrudeOptions;
 use crate::isoparametric::IsoDirection;
 use crate::plugin_bodies::PluginRecipe;
 use crate::refs::{EdgeRef, FaceRef};
+use crate::revolve_options::RevolveOptions;
 use crate::spun_profile::SpunSpec;
 use crate::step_bodies::{StepShape, StepShapeId};
 use crate::surface_project::{IntersectionSpec, SurfaceProjection};
@@ -583,7 +584,12 @@ pub enum FeatureKind {
     Revolve {
         sketch: FeatureId,
         profiles: ProfileSel,
+        /// Drehachse als Skizzenlinie der Profilskizze; bei `options.axis` ein Platzhalter
+        /// (`CurveId::from_index(0)`), der dann nicht als Abhängigkeit zählt.
         axis: CurveId,
+        /// Achse, Grenztypen, Richtung, Operation und Körper (TP 5b); `None` = alles auf der
+        /// Vorgabe (volle Drehung, neuer Körper).
+        options: Option<Box<RevolveOptions>>,
     },
     Boolean {
         target: BodyRef,
@@ -680,11 +686,17 @@ impl FeatureKind {
                 d
             }
             FeatureKind::Revolve {
-                sketch, profiles, ..
+                sketch,
+                profiles,
+                options,
+                ..
             } => {
                 let mut d = vec![*sketch];
                 if let ProfileSel::Faces(faces) = profiles {
                     d.extend(faces.iter().map(|f| FeatureId(f.origin)));
+                }
+                if let Some(o) = options {
+                    o.dependencies(&mut d);
                 }
                 d
             }
@@ -756,14 +768,30 @@ impl FeatureKind {
         }
     }
 
-    /// Eine Extrusion mit Verbinden, Ausschneiden oder Schnittmenge (TP 5a, Spec §6): Sie
+    /// Eine Extrusion oder Drehung mit Verbinden, Ausschneiden oder Schnittmenge (Spec §6): Sie
     /// verrechnet ihre Werkzeuge mit vorhandenen Körpern und ersetzt diese.
     pub fn combines_bodies(&self) -> bool {
-        matches!(
-            self,
-            FeatureKind::Extrude { options: Some(o), .. }
-                if o.op != crate::extrude_options::BodyOp::NewBody
-        )
+        self.combine_data().is_some()
+    }
+
+    /// Operation und Beteiligte einer Extrusion oder eines Drehens mit Operation ≠ „Neuer
+    /// Körper“ (TP 5b); sonst `None`.
+    pub fn combine_data(
+        &self,
+    ) -> Option<(
+        crate::extrude_options::BodyOp,
+        &crate::extrude_options::Participants,
+    )> {
+        use crate::extrude_options::BodyOp;
+        match self {
+            FeatureKind::Extrude {
+                options: Some(o), ..
+            } if o.op != BodyOp::NewBody => Some((o.op, &o.participants)),
+            FeatureKind::Revolve {
+                options: Some(o), ..
+            } if o.op != BodyOp::NewBody => Some((o.op, &o.participants)),
+            _ => None,
+        }
     }
 
     /// Form der Formtabelle, auf die das Feature verweist (STEP-Körper und Plug-in-Körper

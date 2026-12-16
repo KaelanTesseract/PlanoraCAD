@@ -460,6 +460,17 @@ impl Document {
                         crate::model::ProfileSel::Faces(_) | crate::model::ProfileSel::Curves(_)
                     )
             }
+            // Die Drehung liest mit Optionen (Achse „Auf Objekt“, Operation, beteiligte Körper)
+            // oder mit Flächen als Profil vorhandene Körper.
+            FeatureKind::Revolve {
+                profiles, options, ..
+            } => {
+                options.is_some()
+                    || matches!(
+                        profiles,
+                        crate::model::ProfileSel::Faces(_) | crate::model::ProfileSel::Curves(_)
+                    )
+            }
             _ => false,
         }
     }

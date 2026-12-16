@@ -1,7 +1,7 @@
 use crate::dialog::{Dialog, DialogSize};
 use crate::extrude_dialog::ExtrudeForm;
 use crate::formula_field::{FormulaField, names_hint, resolve_kept, value_field_text};
-use crate::profile_pick;
+use crate::revolve_dialog::RevolveForm;
 use crate::sketch_view::format_length;
 use crate::state::AppState;
 use crate::theme;
@@ -65,12 +65,16 @@ pub enum CreateDialog {
     },
     /// Fenster „Extrudieren“ wie Fusion (TP 5a, [`crate::extrude_dialog`]).
     Extrude(Box<ExtrudeForm>),
-    /// Profile `profiles` der Skizze `sketch` um die Linie `axis` der Skizze drehen (360°).
+    /// Vorbelegung des Fensters „Drehen“ wie das bisherige „Skizze drehen“: Profile `profiles`
+    /// der Skizze `sketch` um die Linie `axis` der Skizze drehen (360°). Beim ersten Zeichnen
+    /// wird daraus [`CreateDialog::Revolve`].
     RevolveSketch {
         sketch: FeatureId,
         profiles: Vec<usize>,
         axis: Option<CurveId>,
     },
+    /// Fenster „Drehen“ wie Fusion (TP 5b, [`crate::revolve_dialog`]).
+    Revolve(Box<RevolveForm>),
 }
 
 /// Linien der Skizze, die als Drehachse taugen: Konstruktionslinien zuerst, dann die übrigen,
@@ -154,6 +158,24 @@ impl CreateDialog {
         }
     }
 
+    /// Fenster „Drehen“ für die ganz gewählte Skizze `sketch` (im Browser oder in der
+    /// Zeitleiste): alle ihre Profile sind gewählt.
+    pub fn revolve_whole_sketch(state: &AppState, sketch: FeatureId) -> Self {
+        let mut f = RevolveForm::new_create(state, sketch, None);
+        f.take_whole_sketch(state, sketch);
+        CreateDialog::Revolve(Box::new(f))
+    }
+
+    /// Fenster „Drehen“ für die Skizze `sketch`; `picked` ist die Auswahl beim Öffnen (eine
+    /// ebene Fläche als Profil, [`RevolveForm::new_create`]).
+    pub fn revolve_with(
+        state: &AppState,
+        sketch: FeatureId,
+        picked: Option<planora_render::Pick>,
+    ) -> Self {
+        CreateDialog::Revolve(Box::new(RevolveForm::new_create(state, sketch, picked)))
+    }
+
     /// Skizze und Profilwahl eines Dialogs aus einer Skizze; `None` bei den Grundkörpern.
     pub fn profile_choice(&self) -> Option<(FeatureId, &[usize])> {
         match self {
@@ -164,13 +186,15 @@ impl CreateDialog {
                 sketch, profiles, ..
             } => Some((*sketch, profiles)),
             CreateDialog::Extrude(f) => f.sketch_profiles(),
+            CreateDialog::Revolve(f) => f.sketch_profiles(),
             _ => None,
         }
     }
 
     /// Wählt das Fenster in der Ansicht (Profile, Flächen, Kurven, Start- oder Zielobjekt)?
     pub fn picks_in_view(&self) -> bool {
-        matches!(self, CreateDialog::Extrude(_)) || self.profile_choice().is_some()
+        matches!(self, CreateDialog::Extrude(_) | CreateDialog::Revolve(_))
+            || self.profile_choice().is_some()
     }
 
     pub fn title(&self) -> String {
@@ -180,7 +204,7 @@ impl CreateDialog {
             CreateDialog::Sphere { .. } => tr!("create-sphere-title"),
             CreateDialog::Cone { .. } => tr!("create-cone-title"),
             CreateDialog::ExtrudeSketch { .. } | CreateDialog::Extrude(_) => tr!("extrude-title"),
-            CreateDialog::RevolveSketch { .. } => tr!("create-revolve-title"),
+            CreateDialog::RevolveSketch { .. } | CreateDialog::Revolve(_) => tr!("revolve-title"),
         }
     }
 
@@ -192,69 +216,8 @@ impl CreateDialog {
             CreateDialog::Sphere { .. } => KEYS[2],
             CreateDialog::Cone { .. } => KEYS[3],
             CreateDialog::ExtrudeSketch { .. } | CreateDialog::Extrude(_) => KEYS[4],
-            CreateDialog::RevolveSketch { .. } => KEYS[5],
+            CreateDialog::RevolveSketch { .. } | CreateDialog::Revolve(_) => KEYS[5],
         }
-    }
-
-    /// Auswahl der Skizze; liefert `true`, wenn sie gewechselt wurde.
-    fn sketch_choice(ui: &mut egui::Ui, state: &AppState, sketch: &mut FeatureId) -> bool {
-        let before = *sketch;
-        let sketches = state.sketch_features();
-        let current = sketches
-            .iter()
-            .find(|(id, _)| id == sketch)
-            .map(|(_, name)| name.clone())
-            .unwrap_or_else(|| tr!("create-none"));
-        egui::ComboBox::from_label(tr!("create-sketch"))
-            .selected_text(current)
-            .show_ui(ui, |ui| {
-                for (id, name) in &sketches {
-                    ui.selectable_value(sketch, *id, name);
-                }
-            });
-        *sketch != before
-    }
-
-    /// Liste der Profile der Skizze mit Häkchen ([`profile_pick::list`]).
-    fn profile_list(ui: &mut egui::Ui, state: &AppState, sketch: FeatureId, sel: &mut Vec<usize>) {
-        // Die berechnete Skizze (aufgelöste Ebene, nachgeführte Kantenkopien).
-        let Some(sk) = state.document.sketch_of(sketch) else {
-            ui.weak(tr!("create-sketch-missing"));
-            return;
-        };
-        // Zwischengespeichert je Stand der Skizze: neu berechnet nur nach einer Änderung.
-        let groups = state.profile_cache.groups(sk);
-        profile_pick::list(ui, &state.profile_cache.get(sk), &groups, sk, sel);
-    }
-
-    /// Auswahl der Drehachse (Linien der Skizze, Konstruktionslinien zuerst).
-    fn axis_choice(
-        ui: &mut egui::Ui,
-        state: &AppState,
-        sketch: FeatureId,
-        axis: &mut Option<CurveId>,
-    ) {
-        let candidates = state
-            .document
-            .sketch_of(sketch)
-            .map(axis_candidates)
-            .unwrap_or_default();
-        if candidates.is_empty() {
-            ui.weak(tr!("create-no-axis"));
-            return;
-        }
-        let current = candidates
-            .iter()
-            .find(|(id, _)| Some(*id) == *axis)
-            .map(|(_, n)| n.clone())
-            .unwrap_or_else(|| tr!("create-choose"));
-        egui::ComboBox::from_label(tr!("create-axis"))
-            .selected_text(current)
-            .show_ui(ui, |ui| {
-                for (id, name) in &candidates {
-                    ui.selectable_value(axis, Some(*id), name);
-                }
-            });
     }
 
     /// Die Zahlenfelder des Dialogs: Feld, Bezeichnung, Vorgabe (mm). Alle nehmen Formeln an
@@ -280,7 +243,7 @@ impl CreateDialog {
                 (FieldKey::Verjuengung, tr!("extrude-taper-angle"), *taper),
             ],
             CreateDialog::Extrude(f) => f.legacy_fields(),
-            CreateDialog::RevolveSketch { .. } => Vec::new(),
+            CreateDialog::RevolveSketch { .. } | CreateDialog::Revolve(_) => Vec::new(),
         }
     }
 
@@ -343,7 +306,21 @@ impl CreateDialog {
                 state, *sketch, profiles, *height, *taper,
             )));
         }
+        // „Skizze drehen“ öffnet das Fenster „Drehen“ (TP 5b).
+        if let CreateDialog::RevolveSketch {
+            sketch,
+            profiles,
+            axis,
+        } = self
+        {
+            *self = CreateDialog::Revolve(Box::new(RevolveForm::seeded(
+                state, *sketch, profiles, *axis,
+            )));
+        }
         if let CreateDialog::Extrude(f) = self {
+            return f.show(ctx, state);
+        }
+        if let CreateDialog::Revolve(f) = self {
             return f.show(ctx, state);
         }
         let mut open = true;
@@ -361,13 +338,6 @@ impl CreateDialog {
         let mut texts = self.texts(ctx, state);
         let fields = self.fields();
         let scope = state.document.param_scope();
-        // Klick in die 3D-Ansicht schaltet ein Profil um (wie die Liste).
-        if let CreateDialog::RevolveSketch {
-            sketch, profiles, ..
-        } = self
-        {
-            profile_pick::take_click(state, *sketch, profiles);
-        }
         Dialog::new(title, DialogSize::Normal)
             .dock_key(key)
             .id(egui::Id::unique(("create_dialog", key)))
@@ -380,23 +350,9 @@ impl CreateDialog {
                     | CreateDialog::Cone { .. }
                     // Oben schon an das Fenster „Extrudieren“ übergeben.
                     | CreateDialog::ExtrudeSketch { .. }
-                    | CreateDialog::Extrude(_) => {}
-                    CreateDialog::RevolveSketch {
-                        sketch,
-                        profiles,
-                        axis,
-                    } => {
-                        if Self::sketch_choice(ui, state, sketch) {
-                            *profiles = state.default_profiles(*sketch);
-                            *axis = state
-                                .document
-                                .sketch_of(*sketch)
-                                .and_then(|sk| axis_candidates(sk).first().map(|(id, _)| *id));
-                        }
-                        Self::profile_list(ui, state, *sketch, profiles);
-                        ui.add_space(4.0);
-                        Self::axis_choice(ui, state, *sketch, axis);
-                    }
+                    | CreateDialog::Extrude(_)
+                    | CreateDialog::RevolveSketch { .. }
+                    | CreateDialog::Revolve(_) => {}
                 }
                 // Formelfelder; Meldungen stehen gesammelt unter dem Raster, damit sich die
                 // Felder nicht verschieben.
@@ -455,7 +411,7 @@ impl CreateDialog {
                 cancel |= esc;
             });
         if let Some((sketch, sel)) = self.profile_choice() {
-            profile_pick::publish(state, sketch, sel);
+            crate::profile_pick::publish(state, sketch, sel);
         }
         let id = self.texts_id(state);
         let keep = if create {
@@ -532,7 +488,12 @@ impl CreateDialog {
             (CreateDialog::Cylinder { .. }, [r, h]) => state.create_cylinder_with(*r, *h, formulas),
             (CreateDialog::Sphere { .. }, [r]) => state.create_sphere_with(*r, formulas),
             (CreateDialog::Cone { .. }, [r, h]) => state.create_cone_with(*r, *h, formulas),
-            (CreateDialog::ExtrudeSketch { .. } | CreateDialog::Extrude(_), _)
+            (
+                CreateDialog::ExtrudeSketch { .. }
+                | CreateDialog::Extrude(_)
+                | CreateDialog::Revolve(_),
+                _,
+            )
             | (CreateDialog::Box { .. }, _)
             | (CreateDialog::Cylinder { .. }, _)
             | (CreateDialog::Sphere { .. }, _)
@@ -545,21 +506,8 @@ impl CreateDialog {
                 },
                 _,
             ) => {
-                let Some(axis) = axis else {
-                    state.message = Some(tr!("create-pick-axis"));
-                    return false;
-                };
-                // Die Achse kann veraltet sein (Linie oder Skizze inzwischen gelöscht, Index
-                // verschoben): nur Linien aus der Auswahlliste der aktuellen Skizze gelten.
-                let valid = state
-                    .document
-                    .sketch_of(*sketch)
-                    .is_some_and(|sk| axis_candidates(sk).iter().any(|(id, _)| id == axis));
-                if !valid {
-                    state.message = Some(tr!("create-axis-gone"));
-                    return false;
-                }
-                return state.revolve_profiles(*sketch, profiles, *axis).is_ok();
+                // Wie das Fenster „Drehen“: dieselben Prüfungen, Meldungen in der Statuszeile.
+                return RevolveForm::seeded(state, *sketch, profiles, *axis).run(state);
             }
         };
         // Ein Feature mit Fehler gilt nicht als Erfolg (die Meldung steht in `message`).

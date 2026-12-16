@@ -14,6 +14,7 @@ use crate::formula_field::{
     value_field_text,
 };
 use crate::msg::{Msg, MsgArg};
+use crate::revolve_dialog::RevolveForm;
 use crate::state::{AppState, MAX_COORD_MM};
 use crate::theme;
 use planora_feature::expr::number_text;
@@ -46,6 +47,8 @@ pub struct FeatureDialog {
     profiles: ProfileChoice,
     /// Bei einer Extrusion zeigt sich das Fenster „Extrudieren“ ([`ExtrudeForm`], TP 5a).
     extrude: Option<Box<ExtrudeForm>>,
+    /// Das Fenster „Drehen“ bei einer Drehung (TP 5b).
+    revolve: Option<Box<RevolveForm>>,
     /// Körper, die der Nutzer in diesem Dialog ausdrücklich gewählt hat (auch denselben Platz wie
     /// vorher): Beim Übernehmen entfällt deren gemerkte Kennung (Spec §6.1), ein Bezug „nicht
     /// mehr vorhanden“ meint danach den Körper an diesem Platz.
@@ -332,6 +335,7 @@ impl FeatureDialog {
             unit: current_unit(),
             profiles: ProfileChoice::of(state, &f.kind),
             extrude: ExtrudeForm::edit(state, id).map(Box::new),
+            revolve: RevolveForm::edit(state, id).map(Box::new),
             repicked: Vec::new(),
         })
     }
@@ -344,6 +348,23 @@ impl FeatureDialog {
     /// Wie [`FeatureDialog::extrude_form`], änderbar.
     pub fn extrude_form_mut(&mut self) -> Option<&mut ExtrudeForm> {
         self.extrude.as_deref_mut()
+    }
+
+    /// Das Fenster „Drehen“, wenn der Dialog eine Drehung bearbeitet.
+    pub fn revolve_form(&self) -> Option<&RevolveForm> {
+        self.revolve.as_deref()
+    }
+
+    /// Wie [`FeatureDialog::revolve_form`], änderbar.
+    pub fn revolve_form_mut(&mut self) -> Option<&mut RevolveForm> {
+        self.revolve.as_deref_mut()
+    }
+
+    /// Schließt das Fenster von außen (ein anderes Fenster mit Profilwahl öffnet): Wahlmodus,
+    /// Griffe und Vorschau enden, der Marker der Bearbeitung kehrt zurück; ohne Spuren im Modell.
+    pub fn close_from_outside(&self, state: &mut AppState) {
+        crate::extrude_dialog::ExtrudeForm::finish(state);
+        state.end_edit_of(self.id);
     }
 
     /// Wählt das Feature Profile einer Skizze (Extrusion, Rotation)?
@@ -367,6 +388,9 @@ impl FeatureDialog {
         if let Some(f) = &self.extrude {
             return f.sketch_profiles().map_or(&[], |(_, sel)| sel);
         }
+        if let Some(f) = &self.revolve {
+            return f.sketch_profiles().map_or(&[], |(_, sel)| sel);
+        }
         &self.profiles.picked
     }
 
@@ -376,6 +400,9 @@ impl FeatureDialog {
         crate::profile_pick::toggle(&mut self.profiles.picked, i);
         self.profiles.changed = true;
         if let Some(f) = &mut self.extrude {
+            f.toggle_sketch_profile(i);
+        }
+        if let Some(f) = &mut self.revolve {
             f.toggle_sketch_profile(i);
         }
     }
@@ -721,6 +748,26 @@ impl FeatureDialog {
                 Err(form.error().or(state.message.clone()).unwrap_or_default())
             };
         }
+        // Eine Drehung übernimmt das Fenster „Drehen“ (mit den Texten der Felder).
+        if let Some(form) = &self.revolve {
+            let mut form = (**form).clone();
+            for n in &self.numbers {
+                if let Some(key) = n.key {
+                    form.set_text(key, &n.text);
+                }
+            }
+            if self.profiles.changed {
+                form.set_sketch_profiles(&self.profiles.picked);
+            }
+            return if form.run(state) {
+                Ok(())
+            } else {
+                Err(form
+                    .error(state)
+                    .or(state.message.clone())
+                    .unwrap_or_default())
+            };
+        }
         self.apply_msg(state).map_err(|m| m.text())?;
         state.end_edit_of(self.id);
         Ok(())
@@ -791,6 +838,10 @@ impl FeatureDialog {
         }
         // Extrusionen bearbeitet das Fenster „Extrudieren“ (TP 5a).
         if let Some(form) = self.extrude.as_mut() {
+            return form.show(ctx, state);
+        }
+        // Drehungen bearbeitet das Fenster „Drehen“ (TP 5b).
+        if let Some(form) = self.revolve.as_mut() {
             return form.show(ctx, state);
         }
         let mut open = true;

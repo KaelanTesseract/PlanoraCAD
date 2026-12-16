@@ -15,10 +15,10 @@ use crate::step_bodies::{
 use planora_compound::{CompoundError, CompoundRecipe, Copies, ErrorKind, Shape, Step};
 use planora_exchange::{ExchangeMesh, MeshTransform, Progress};
 use planora_i18n::tr;
-use planora_kernel::{AnalyticKernel, Kernel, Profile, ProfileLoop, Segment, Solid};
+use planora_kernel::{
+    AnalyticKernel, Kernel, KernelError, Profile, ProfileLoop, Segment, Solid, revolve_about_line,
+};
 use planora_math::{DMat3, DMat4, DQuat, DVec2, DVec3, Frame};
-use planora_sketch::SketchError;
-use planora_sketch::solid::revolve_chain;
 use planora_step::{ImportOptions, ReadLimits, StepFile, import_bodies};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
@@ -670,23 +670,26 @@ fn build_revolve(
         return Err(invalid(tr!("feature-plugin-body-axis")));
     }
     check_profile(kernel, frame, profile)?;
-    // Was der Kern noch nicht kann, lehnt das Rezept mit klarer Meldung ab (Festlegung 1).
-    if !profile.holes.is_empty() {
-        return Err(RecipeError::Unsupported(tr!("sketch-err-hole")));
-    }
-    if 360.0 - angle_deg > FULL_TURN_EPS_DEG {
-        return Err(RecipeError::Unsupported(tr!(
-            "feature-plugin-body-angle-partial"
-        )));
-    }
-    let (chain, axis_frame): (ProfileLoop, Frame) =
-        revolve_chain(profile, axis.0, axis.1, frame, tol).map_err(|e| match e {
-            SketchError::Kernel(_) | SketchError::WrongType(_) => invalid(e.to_string()),
-            other => RecipeError::Unsupported(other.to_string()),
-        })?;
-    kernel
-        .revolve(&chain, &axis_frame)
-        .map_err(|e| RecipeError::Unsupported(e.to_string()))
+    // Teilwinkel (Anfang 0°), Löcher und Profile ohne Achskante gehen; was der Kern ablehnt, ist
+    // eine Grenze des Programms, eine nicht umrechenbare Freiformkurve ungültig.
+    let sweep = if 360.0 - angle_deg <= FULL_TURN_EPS_DEG {
+        std::f64::consts::TAU
+    } else {
+        angle_deg.to_radians()
+    };
+    revolve_about_line(
+        profile,
+        axis.0,
+        axis.1,
+        frame,
+        0.0,
+        sweep,
+        &kernel.tolerance,
+    )
+    .map_err(|e| match e {
+        KernelError::InvalidCurve(_) => invalid(e.to_string()),
+        other => RecipeError::Unsupported(other.to_string()),
+    })
 }
 
 /// STEP-Bytes eines Plug-ins in eine Form (genau ein Körper, sonst `Invalid`).

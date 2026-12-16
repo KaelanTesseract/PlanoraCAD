@@ -218,7 +218,7 @@ fn the_revolve_dialog_offers_the_axis_and_applies() {
         text = planora_app::testing::collect_texts(&out);
         out.drop_without_applying_deltas();
     }
-    for must in ["Skizze 1", "Profil 1", "Drehachse", "Konstruktionslinie 1"] {
+    for must in ["Skizze 1", "Profil 1", "Achse", "Konstruktionslinie 1"] {
         assert!(text.contains(must), "„{must}“ fehlt:\n{text}");
     }
     d.apply(&mut s).unwrap();

@@ -1471,6 +1471,10 @@ pub struct ExtrusionOptionenDto {
     /// Feste beteiligte Körper (leer bei `automatisch`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub beteiligte: Vec<BodyRefDto>,
+    /// Beim Verbinden gleiche Flächen an der Berührung zusammenführen (TP 5b, Fix-Runde 1 I1);
+    /// fehlt bei älteren Dateien: Sie rechnen wie bisher ohne Zusammenführen.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub flaechen_zusammenfuehren: bool,
 }
 
 /// Start der Extrusion (ab Format 35).
@@ -1607,6 +1611,99 @@ impl OperationDto {
     fn is_default(&self) -> bool {
         *self == OperationDto::NeuerKoerper
     }
+}
+
+/// Optionen einer Rotation (ab Format 35): jedes Feld fehlt, wenn es auf der Vorgabe steht.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct RotationOptionenDto {
+    /// Überschreibt `achse` der Rotation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub achse: Option<AchseDto>,
+    /// Achse in die Profilebene projizieren (Vorgabe: ja).
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub projizieren: bool,
+    /// Grenztyp der Seite 1.
+    #[serde(default, skip_serializing_if = "RotGrenzeDto::is_default")]
+    pub grenze: RotGrenzeDto,
+    /// Winkel der Seite 1 in Grad (Vorgabe 360).
+    #[serde(default = "default_360", skip_serializing_if = "is_360")]
+    pub winkel: f64,
+    #[serde(default, skip_serializing_if = "RotRichtungDto::is_default")]
+    pub richtung: RotRichtungDto,
+    #[serde(default, skip_serializing_if = "OperationDto::is_default")]
+    pub operation: OperationDto,
+    /// Die beteiligten Körper werden bei jeder Berechnung neu bestimmt (`Auto`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub automatisch: bool,
+    /// Feste beteiligte Körper (leer bei `automatisch`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beteiligte: Vec<BodyRefDto>,
+    /// Beim Verbinden gleiche Flächen an der Berührung zusammenführen (TP 5b, Fix-Runde 1 I1);
+    /// fehlt bei älteren Dateien: Sie rechnen wie bisher ohne Zusammenführen.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub flaechen_zusammenfuehren: bool,
+}
+
+/// Grenztyp der Seite 1 einer Rotation (ab Format 35).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum RotGrenzeDto {
+    #[default]
+    Vollstaendig,
+    Winkel,
+    Objekt {
+        ziel: ExtrZielDto,
+    },
+}
+
+impl RotGrenzeDto {
+    fn is_default(&self) -> bool {
+        *self == RotGrenzeDto::Vollstaendig
+    }
+}
+
+/// Grenztyp der Seite 2 einer Rotation (ab Format 35): nur Winkel oder Objekt.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum RotGrenze2Dto {
+    Winkel,
+    Objekt { ziel: ExtrZielDto },
+}
+
+/// Richtung einer Rotation (ab Format 35).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum RotRichtungDto {
+    #[default]
+    EineSeite,
+    ZweiSeiten {
+        grenze: RotGrenze2Dto,
+        #[serde(default, skip_serializing_if = "is_zero_f64")]
+        winkel: f64,
+    },
+    Symmetrisch,
+}
+
+impl RotRichtungDto {
+    fn is_default(&self) -> bool {
+        *self == RotRichtungDto::EineSeite
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(x: &bool) -> bool {
+    *x
+}
+
+fn default_360() -> f64 {
+    360.0
+}
+
+fn is_360(v: &f64) -> bool {
+    *v == 360.0
 }
 
 /// Fläche und Nummer des Stücks einer Schnitt- oder Silhouettenprojektion (ab Format 16).
@@ -1796,9 +1893,20 @@ pub enum SchnittzielDto {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "typ", rename_all = "snake_case")]
 pub enum AchseDto {
-    Standard { achse: String },
-    Kante { kante: EdgeRefDto },
-    Skizzenlinie { skizze: u64, kurve: usize },
+    Standard {
+        achse: String,
+    },
+    Kante {
+        kante: EdgeRefDto,
+    },
+    Skizzenlinie {
+        skizze: u64,
+        kurve: usize,
+    },
+    /// Achse einer zylindrischen Körperfläche (nur als Drehachse einer Rotation, ab Format 35).
+    Zylinderflaeche {
+        flaeche: FaceRefDto,
+    },
 }
 
 /// Punkt einer Ebene durch drei Punkte (ab Format 16): Ursprung, Anfang (`ende == false`) oder
@@ -2430,6 +2538,10 @@ pub enum KindDto {
         /// Kurven der Skizze als Profil (ab Format 35).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kurven: Option<Vec<usize>>,
+        /// Achse, Grenztypen, Richtung, Operation und Körper (ab Format 35); fehlt, wenn alles
+        /// auf der Vorgabe steht.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        optionen: Option<Box<RotationOptionenDto>>,
     },
     Boolesch {
         ziel: BodyRefDto,

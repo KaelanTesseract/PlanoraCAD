@@ -179,7 +179,7 @@ impl Plugin for Modell {
                     (quader(0.0), name("k")),
                     (quader(f64::NAN), name("k")),
                     (drehung(400.0), name("k")),
-                    (drehung(180.0), name("k")),
+                    (drehung(180.0), name("k")), // Teilwinkel geht jetzt
                     (drehung(360.0), name("k")),
                     (quader(1.0), leer),
                     (quader(1.0), name(&"x".repeat(201))),
@@ -386,7 +386,7 @@ fn rezepte_wie_im_programm() {
             "invalid-recipe",
             "invalid-recipe",
             "invalid-recipe",
-            "unsupported",
+            "ok",
             "ok",
             "invalid-recipe",
             "invalid-recipe"

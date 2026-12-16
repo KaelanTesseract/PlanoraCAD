@@ -213,6 +213,9 @@ pub struct PlanePick {
     pub filter: PickFilter,
     /// Der letzte Klick, den das Fenster noch nicht abgeholt hat.
     pub clicked: Option<PlaneClick>,
+    /// Ein Klick in der Ansicht hat nichts Wählbares getroffen (ins Leere), noch nicht abgeholt:
+    /// Fenster nehmen damit eine stehende Meldung zur letzten Wahl zurück.
+    pub missed: bool,
     /// Vorschau der Ebene (in der Hervorhebungsfarbe gezeichnet).
     pub preview: Option<PlaneRect>,
     /// Ziehgriff für Abstand oder Winkel an der Vorschau ([`crate::plane_grip`]).
@@ -871,6 +874,7 @@ impl PlaneDialog {
         state.plane_pick = Some(PlanePick {
             filter: self.command.slots()[self.active].filter(),
             clicked: None,
+            missed: false,
             preview,
             grip,
             second: None,

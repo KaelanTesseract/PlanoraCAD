@@ -2741,9 +2741,14 @@ impl CreateKind {
         }
     }
 
-    /// Die Aktion der Tastenbelegung zu diesem Befehl (nur Skizze extrudieren hat eine).
+    /// Die Aktion der Tastenbelegung zu diesem Befehl (Skizze extrudieren und Skizze drehen;
+    /// Drehen hat keine Vorgabetaste).
     pub fn action(self) -> Option<Action> {
-        (self == CreateKind::Extrusion).then_some(Action::ExtrudeSketch)
+        match self {
+            CreateKind::Extrusion => Some(Action::ExtrudeSketch),
+            CreateKind::Revolution => Some(Action::RevolveSketch),
+            _ => None,
+        }
     }
 
     /// Symbol (wie im Menü).
@@ -2790,6 +2795,9 @@ pub fn create_blocked(ws: &Workspace, kind: CreateKind) -> Option<String> {
     match kind {
         // Eine gewählte ebene Fläche oder Skizzenkurve ist selbst das Profil (wie Fusion).
         CreateKind::Extrusion if extrude_pick(state).is_some() => None,
+        // Beim Drehen ist nur eine ebene Körperfläche selbst das Profil (Skizzenkurven gehen
+        // dort nicht).
+        CreateKind::Revolution if matches!(extrude_pick(state), Some((_, Pick::Face(_)))) => None,
         CreateKind::Extrusion | CreateKind::Revolution => sketch_target(state)
             .is_none()
             .then(|| tr!("menu-create-need-sketch")),
@@ -2818,9 +2826,8 @@ pub fn do_create(ws: &mut Workspace, kind: CreateKind) {
             height: 40.0,
         },
         CreateKind::Extrusion | CreateKind::Revolution => {
-            let picked = (kind == CreateKind::Extrusion)
-                .then(|| extrude_pick(&tab.state))
-                .flatten();
+            let picked = extrude_pick(&tab.state)
+                .filter(|(_, p)| kind == CreateKind::Extrusion || matches!(p, Pick::Face(_)));
             let Some(i) = picked.map_or_else(|| sketch_target(&tab.state), |(sk, _)| Some(sk))
             else {
                 return;
@@ -2828,10 +2835,29 @@ pub fn do_create(ws: &mut Workspace, kind: CreateKind) {
             if tab.state.try_close_sketch().is_err() {
                 return;
             }
-            // Die Profilwahl wählt in der Ansicht: ein Wahlmodus endet.
+            // Die Profilwahl wählt in der Ansicht: ein Wahlmodus endet. Ein anderes Fenster mit
+            // Profilwahl (Bearbeiten einer Extrusion oder Drehung) schließt sich dabei: ein
+            // Befehl zur Zeit.
             tab.state.cancel_pending_pick();
+            if tab
+                .feature_dialog
+                .as_ref()
+                .is_some_and(FeatureDialog::picks_profiles)
+                && let Some(d) = tab.feature_dialog.take()
+            {
+                d.close_from_outside(&mut tab.state);
+            }
+            // Ein noch offenes Anlege-Fenster mit Profilwahl wird ersetzt: vorher aufräumen
+            // (Griffe, Vorschau, Wahlmodus).
+            if tab.dialog.as_ref().is_some_and(CreateDialog::picks_in_view) {
+                crate::extrude_dialog::ExtrudeForm::finish(&mut tab.state);
+            }
             tab.dialog = Some(if kind == CreateKind::Revolution {
-                CreateDialog::revolve_sketch(&tab.state, i)
+                if picked.is_none() && tab.state.selected_feature == Some(i) {
+                    CreateDialog::revolve_whole_sketch(&tab.state, i)
+                } else {
+                    CreateDialog::revolve_with(&tab.state, i, picked.map(|(_, p)| p))
+                }
             } else if picked.is_none() && tab.state.selected_feature == Some(i) {
                 // Ganze Skizze gewählt (Browser, Zeitleiste): alle Profile (Spec §4.2, A3).
                 CreateDialog::extrude_whole_sketch(&tab.state, i)
@@ -3684,11 +3710,13 @@ pub fn clear_profile_pick_without_dialog(tab: &mut crate::workspace::DocTab) {
     }
     // Das Fenster „Extrudieren“ ist auf einem anderen Weg zu (Rückgängig, anderer Befehl):
     // sein Wahlmodus endet mit ihm.
-    let extruding = matches!(tab.dialog, Some(CreateDialog::Extrude(_)))
-        || tab
-            .feature_dialog
-            .as_ref()
-            .is_some_and(|d| d.extrude_form().is_some());
+    let extruding = matches!(
+        tab.dialog,
+        Some(CreateDialog::Extrude(_) | CreateDialog::Revolve(_))
+    ) || tab
+        .feature_dialog
+        .as_ref()
+        .is_some_and(|d| d.extrude_form().is_some() || d.revolve_form().is_some());
     if !extruding {
         crate::extrude_dialog::ExtrudeForm::finish(&mut tab.state);
     }

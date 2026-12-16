@@ -974,7 +974,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     let grips_busy = !sketching
         && (sketch_view::insert_grips_input(ui, rect, state, grip_hover)
             | crate::plane_grip::input(ui, rect, state, grip_hover)
-            | crate::extrude_grip::input(ui, rect, state, grip_hover));
+            | crate::extrude_grip::input(ui, rect, state, grip_hover)
+            | crate::revolve_grip::input(ui, rect, state, grip_hover));
     if sketching {
         // Das Overlay rechnet im ganzen Bereich (Auswahl und Fangen mit der vollen Größe) und
         // ruft selbst `set_viewport`; danach das freie Rechteck erneut setzen.
@@ -1115,9 +1116,13 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
             let hit = state.plane_click_at(cursor, viewport, filter);
             hover_plane_click(state, hit);
             if response.clicked()
-                && let (Some(h), Some(pp)) = (hit, state.plane_pick.as_mut())
+                && let Some(pp) = state.plane_pick.as_mut()
             {
-                pp.clicked = Some(h);
+                match hit {
+                    Some(h) => pp.clicked = Some(h),
+                    // Ins Leere (auch kein Profil): Das Fenster nimmt eine stehende Meldung zurück.
+                    None => pp.missed = true,
+                }
             }
         }
     } else if !sketching && state.pending_pick.is_some() {
@@ -1187,10 +1192,13 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                 let hit = state.plane_click_at(cursor, viewport, filter);
                 hover_plane_click(state, hit);
                 if response.clicked()
-                    && let Some(h) = hit
                     && let Some(pick) = state.plane_pick.as_mut()
                 {
-                    pick.clicked = Some(h);
+                    match hit {
+                        Some(h) => pick.clicked = Some(h),
+                        // Ins Leere: Das Fenster nimmt eine stehende Meldung zurück.
+                        None => pick.missed = true,
+                    }
                 }
             }
             None => hover_plane_click(state, None),
@@ -1443,6 +1451,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         crate::plane_grip::paint(&painter, rect, state);
         // Griffe des Fensters „Extrudieren“ (Abstand je Seite, Konuswinkel).
         crate::extrude_grip::paint(&painter, rect, state);
+        // Winkelgriffe des Fensters „Drehen“.
+        crate::revolve_grip::paint(&painter, rect, state);
         // Pfeil der Zugrichtung des Fensters „Entformschräge“ (10g).
         crate::draft_dialog::paint_arrow(&painter, rect, state);
     }

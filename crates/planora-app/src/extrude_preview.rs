@@ -1,4 +1,5 @@
-//! Vorschau der Extrusion im Fenster „Extrudieren“ (TP 5a, Task 9, Spec §7): Ein Hintergrundauftrag
+//! Vorschau der Extrusion im Fenster „Extrudieren“ (TP 5a, Task 9, Spec §7) und, mit denselben
+//! Mitteln, der Drehung im Fenster „Drehen“ (TP 5b, Task 9, [`PreviewSpec`]): Ein Hintergrundauftrag
 //! ([`crate::jobs::Job`]) rechnet die Eingaben ([`ExtrudeSpec`]) auf einer Kopie des Dokuments und
 //! liefert das Werkzeug als Netze; die Ansicht zeigt sie halbdurchsichtig über dem Modell
 //! ([`ExtrudePreview::overlay`], wie die Interferenz): Verbinden und Neuer Körper in
@@ -10,7 +11,9 @@
 //! rechnen, steht dieselbe Meldung wie beim Übernehmen im Fenster ([`ExtrudePreview::error`]).
 
 use crate::jobs::{Job, Poll};
-use crate::state::{AppState, CHORD_TOLERANCE, ExtrudeSpec, extrude_on_copy};
+use crate::state::{
+    AppState, CHORD_TOLERANCE, ExtrudeSpec, RevolveSpec, extrude_on_copy, revolve_on_copy,
+};
 use planora_exchange::Progress;
 use planora_feature::{BodyOp, BodyRef, Document, FeatureId, Participants};
 use planora_math::DVec3;
@@ -41,11 +44,86 @@ pub struct Shown {
 /// Ergebnis eines Auftrags oder die Meldung des Scheiterns.
 pub type Outcome = Result<Shown, String>;
 
+/// Die Eingaben, für die die Vorschau gerechnet wird: Extrusion oder Drehung.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PreviewSpec {
+    Extrude(ExtrudeSpec),
+    Revolve(RevolveSpec),
+}
+
+impl From<ExtrudeSpec> for PreviewSpec {
+    fn from(spec: ExtrudeSpec) -> PreviewSpec {
+        PreviewSpec::Extrude(spec)
+    }
+}
+
+impl From<RevolveSpec> for PreviewSpec {
+    fn from(spec: RevolveSpec) -> PreviewSpec {
+        PreviewSpec::Revolve(spec)
+    }
+}
+
+impl PreviewSpec {
+    /// Die Operation der Eingaben (Farbe und Auswahl der Netze).
+    pub fn op(&self) -> BodyOp {
+        match self {
+            PreviewSpec::Extrude(s) => s.options.op,
+            PreviewSpec::Revolve(s) => s.options.op,
+        }
+    }
+
+    /// Die Eingaben der Extrusion, wenn es eine ist.
+    pub fn as_extrude(&self) -> Option<&ExtrudeSpec> {
+        match self {
+            PreviewSpec::Extrude(s) => Some(s),
+            PreviewSpec::Revolve(_) => None,
+        }
+    }
+
+    /// Die Eingaben der Drehung, wenn es eine ist.
+    pub fn as_revolve(&self) -> Option<&RevolveSpec> {
+        match self {
+            PreviewSpec::Revolve(s) => Some(s),
+            PreviewSpec::Extrude(_) => None,
+        }
+    }
+
+    /// Dieselben Eingaben als „Neuer Körper“ ohne Vorgaben: das Werkzeug allein.
+    fn tool_only(&self) -> PreviewSpec {
+        let mut alone = self.clone();
+        match &mut alone {
+            PreviewSpec::Extrude(s) => {
+                s.options.op = BodyOp::NewBody;
+                s.options.participants = Participants::default();
+            }
+            PreviewSpec::Revolve(s) => {
+                s.options.op = BodyOp::NewBody;
+                s.options.participants = Participants::default();
+            }
+        }
+        alone
+    }
+
+    /// Rechnet die Eingaben auf einer Kopie des Dokuments (wie das Übernehmen).
+    fn on_copy(
+        &self,
+        doc: &Document,
+        tol: f64,
+        editing: Option<FeatureId>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<(Document, FeatureId), String> {
+        match self {
+            PreviewSpec::Extrude(s) => extrude_on_copy(doc, tol, s, editing, cancelled),
+            PreviewSpec::Revolve(s) => revolve_on_copy(doc, tol, s, editing, cancelled),
+        }
+    }
+}
+
 /// Woran sich ein Wunsch erkennen lässt: gleiche Eingaben am gleichen Modellstand brauchen
 /// keinen neuen Auftrag.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreviewKey {
-    pub spec: ExtrudeSpec,
+    pub spec: PreviewSpec,
     pub editing: Option<FeatureId>,
     /// Stand des Modells ([`Document::model_edit_count`]).
     pub model: u64,
@@ -80,17 +158,17 @@ impl ExtrudePreview {
         ExtrudePreview::default()
     }
 
-    /// Verlangt die Vorschau für `spec` (beim Bearbeiten von `editing`). Gleiche Eingaben am
+    /// Verlangt die Vorschau für `spec` (Extrusion oder Drehung; beim Bearbeiten von `editing`). Gleiche Eingaben am
     /// gleichen Modellstand tun nichts; neue brechen den laufenden Auftrag ab und werden der
     /// nächste Wunsch ([`ExtrudePreview::tick`] startet ihn). `true` bei einem neuen Wunsch.
     pub fn request(
         &mut self,
         state: &AppState,
-        spec: ExtrudeSpec,
+        spec: impl Into<PreviewSpec>,
         editing: Option<FeatureId>,
     ) -> bool {
         let key = PreviewKey {
-            spec,
+            spec: spec.into(),
             editing,
             model: state.document.model_edit_count(),
         };
@@ -187,7 +265,7 @@ impl ExtrudePreview {
             let doc = state.document.clone();
             let tol = state.kernel.tolerance.linear;
             let (spec, editing) = (w.key.spec.clone(), w.key.editing);
-            self.run_op = Some(spec.options.op);
+            self.run_op = Some(spec.op());
             self.started += 1;
             self.run = Some(Job::spawn(move |progress| {
                 compute(&doc, tol, &spec, editing, progress)
@@ -327,25 +405,25 @@ fn meshes_of(
     Ok(Some(meshes))
 }
 
-/// Die Rechnung des Auftrags: erst die Extrusion mit ihrer Operation (scheitert sie, steht die
+/// Die Rechnung des Auftrags: erst die Extrusion bzw. Drehung mit ihrer Operation (scheitert sie, steht die
 /// Meldung des Übernehmens im Ergebnis; das Ergebnis sind die Körper des Features), dann das
 /// Werkzeug allein. Zwischen den Stufen wird der Abbruch geprüft; ein abgebrochener Auftrag
 /// liefert leere Netze (sie werden nicht mehr abgeholt).
 fn compute(
     doc: &Document,
     tol: f64,
-    spec: &ExtrudeSpec,
+    spec: &PreviewSpec,
     editing: Option<FeatureId>,
     progress: &Progress,
 ) -> Outcome {
     let cancelled = || progress.is_cancelled();
     let gone = || Ok(Shown::default());
-    let real = extrude_on_copy(doc, tol, spec, editing, &cancelled);
+    let real = spec.on_copy(doc, tol, editing, &cancelled);
     if cancelled() {
         return gone();
     }
     let (real, id) = real?;
-    let new_body = spec.options.op == BodyOp::NewBody;
+    let new_body = spec.op() == BodyOp::NewBody;
     let before: Vec<BodyRef> = doc.visible_bodies().iter().map(|v| v.body).collect();
     let after: Vec<BodyRef> = real.visible_bodies().iter().map(|v| v.body).collect();
     let hidden = before
@@ -363,10 +441,7 @@ fn compute(
         };
         // Bei „Neuer Körper“ spielt die Liste keine Rolle; mit Vorgaben allein (auch bei
         // negativem Abstand) rechnet das Werkzeug wie eine Extrusion ohne Optionen.
-        let mut alone = spec.clone();
-        alone.options.op = BodyOp::NewBody;
-        alone.options.participants = Participants::default();
-        let tool = extrude_on_copy(doc, tol, &alone, editing, &cancelled);
+        let tool = spec.tool_only().on_copy(doc, tol, editing, &cancelled);
         if cancelled() {
             return gone();
         }

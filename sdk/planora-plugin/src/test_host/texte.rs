@@ -246,16 +246,6 @@ const TABELLE: &[(&str, &str, &str)] = &[
         "The revolve axis is too short or invalid",
     ),
     (
-        "koerper-loch",
-        "Drehen eines Profils mit Löchern kann PlanoraCAD noch nicht",
-        "PlanoraCAD cannot revolve a profile with holes yet",
-    ),
-    (
-        "koerper-teilweise",
-        "Drehen um weniger als 360 Grad kann PlanoraCAD noch nicht",
-        "PlanoraCAD cannot revolve by less than 360 degrees yet",
-    ),
-    (
         "lage-nan",
         "Die Lage des Körpers enthält Zahlen, die nicht endlich sind oder keine Drehung ergeben",
         "The placement of the body contains numbers that are not finite or give no rotation",

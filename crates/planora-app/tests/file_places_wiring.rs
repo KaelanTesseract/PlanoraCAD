@@ -93,6 +93,14 @@ fn pos_of(seen: &[(String, egui::Pos2)], text: &str) -> Option<egui::Pos2> {
 
 /// Rechtsklick auf die Zeile `row`, dann Klick auf `item` im Kontextmenü.
 fn context_click(drv: &mut AppDriver, ws: &mut Workspace, row: &str, item: &str) {
+    // Die Fenster der App nehmen die Laufwerke aus der echten Suche (eigene Threads, echte Zeit).
+    // Kommt ein langsames Laufwerk erst zwischen Suchen und Klicken an, kann die Leiste der
+    // Schnellzugriffe umbrechen und die Ordnerliste verschieben: vorher auf die Suche warten.
+    let drives = system_drives();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !drives.is_done() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
     drv.frame(ws, vec![]);
     let seen = drv.frame(ws, vec![]);
     let at = pos_of(&seen, row).unwrap_or_else(|| panic!("„{row}“: {seen:?}"));

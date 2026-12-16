@@ -21,8 +21,7 @@ use planora_mesh::{
     mass_properties, tessellate, tessellate_with,
 };
 use planora_sketch::{
-    ExtractedProfiles, Sketch, SolveStatus, extrude_profile, extrude_profile_tapered,
-    plane_of_face, revolve_profile,
+    ExtractedProfiles, Sketch, SolveStatus, extrude_profile, extrude_profile_tapered, plane_of_face,
 };
 use std::sync::atomic::AtomicBool;
 
@@ -262,10 +261,12 @@ pub(crate) fn check_parameters(kind: &FeatureKind) -> Result<(), FeatureError> {
                 }
             }
         }
-        FeatureKind::Sketch(_)
-        | FeatureKind::Revolve { .. }
-        | FeatureKind::Boolean { .. }
-        | FeatureKind::StepBody { .. } => {}
+        FeatureKind::Revolve { options, .. } => {
+            if let Some(o) = options {
+                crate::revolve_build::check_options(o)?;
+            }
+        }
+        FeatureKind::Sketch(_) | FeatureKind::Boolean { .. } | FeatureKind::StepBody { .. } => {}
     }
     Ok(())
 }
@@ -430,6 +431,7 @@ fn compute_unchecked(
                     tools,
                     &o.participants,
                     visible,
+                    o.merge_faces,
                 )?;
                 return Ok(Computed {
                     bodies: combined.bodies,
@@ -465,18 +467,34 @@ fn compute_unchecked(
             );
             Ok(Computed::bodies(bodies))
         }
-        FeatureKind::Revolve {
-            sketch,
-            profiles,
-            axis,
-        } => {
-            let sk = input_sketch(doc, *sketch)?;
-            let mut bodies = Vec::new();
-            for p in selected_profiles(sk, profiles)? {
-                let solid = revolve_profile(kernel, sk, &p, *axis).map_err(sketch_error)?;
-                bodies.push(checked(doc, solid, id.0)?);
-            }
-            Ok(Computed::bodies(bodies))
+        FeatureKind::Revolve { options, .. } => {
+            // Auch ohne Optionen (volle Drehung um die Skizzenlinie) baut `revolve_build` die
+            // Werkzeuge; der alte Weg des Kernels bleibt dort bitgleich erhalten.
+            let tools = crate::revolve_build::tools(doc, kernel, id, &feature.kind, visible)?;
+            // Neuer Körper: die Werkzeuge selbst; sonst mit den beteiligten Körpern
+            // verrechnet (Spec §6).
+            let Some(o) = options.as_ref().filter(|o| o.op != BodyOp::NewBody) else {
+                return Ok(Computed::bodies(tools));
+            };
+            let combined = crate::combine::combine(
+                doc,
+                kernel,
+                id,
+                o.op,
+                tools,
+                &o.participants,
+                visible,
+                o.merge_faces,
+            )?;
+            Ok(Computed {
+                bodies: combined.bodies,
+                warning: combined.warning,
+                participants: combined.participants,
+                absorbed: combined.absorbed,
+                joined: combined.joined,
+                piece_keys: combined.piece_keys,
+                ..Computed::default()
+            })
         }
         FeatureKind::Boolean { target, tool, op } => {
             let a = visible_body(doc, visible, *target)?;
@@ -705,10 +723,15 @@ fn compute_canvas(
 /// schlägt eine kleine Änderung vor. `AmbiguousContact` und `AmbiguousClassification` entstehen
 /// in der gemeinsamen Pipeline; mit Freiformbeteiligung bekommen sie den Hinweis ebenfalls (die
 /// Pipeline rechnet dann mit der weiteren Freiform-Toleranz, die Ursache lässt sich nicht
-/// trennen). Alle übrigen Fehler (etwa Ebene gegen Kegel, leeres oder ungültiges Ergebnis)
-/// behalten ihren Text, ebenso alles bei rein analytischen Körpern. Der Vorschlag folgt der Form
-/// der übrigen Meldungen („…; bitte …“) und entfällt, wenn die Ursache schon einen enthält.
+/// trennen). Ein ungültiges Ergebnis (`ResultInvalid`) nennt nur Kernel-Interna (Kantennummern,
+/// Zahl der Benutzungen; Handtest 2 Drehen, Befund 2): Es wird zu einer verständlichen Meldung
+/// mit Vorschlag. Alle übrigen Fehler (etwa Ebene gegen Kegel, leeres Ergebnis) behalten ihren
+/// Text, ebenso alles bei rein analytischen Körpern. Der Vorschlag folgt der Form der übrigen
+/// Meldungen („…; bitte …“) und entfällt, wenn die Ursache schon einen enthält.
 pub(crate) fn boolean_error(a: &Solid, b: &Solid, e: &BooleanError) -> FeatureError {
+    if matches!(e, BooleanError::ResultInvalid(_)) {
+        return FeatureError::Kernel(tr!("feature-boolean-result-invalid"));
+    }
     let freeform_body = is_freeform(a) || is_freeform(b);
     let hinted = e.is_freeform_limit()
         || matches!(
@@ -847,10 +870,11 @@ pub(crate) fn selected_profiles(
             }
             Err(no_profile(&extracted, *n))
         }
-        // Die Extrusion rechnet Flächen und Kurven in `extrude_build`; hierher kommt damit nur
-        // noch die Drehung, die beides erst mit TP 5b kann.
-        ProfileSel::Faces(_) | ProfileSel::Curves(_) => Err(FeatureError::InvalidInput(tr!(
-            "revolve-profile-kind-not-ready"
+        // Flächen rechnen `extrude_build` und `revolve_build` selbst, Kurven nur die dünne
+        // Extrusion; hierher kommt nichts davon (Kurven einer Drehung: benannte Ablehnung).
+        ProfileSel::Faces(_) => Err(FeatureError::InvalidInput(tr!("feature-profile-lost"))),
+        ProfileSel::Curves(_) => Err(FeatureError::InvalidInput(tr!(
+            "revolve-profile-curves-unsupported"
         ))),
     }
 }
@@ -1575,7 +1599,6 @@ mod tests {
         let plain_kinds = [
             BooleanError::EmptyResult,
             BooleanError::NotClosed,
-            BooleanError::ResultInvalid("x".into()),
             BooleanError::InvalidInput("y".into()),
             BooleanError::UnsupportedIntersection {
                 a: "Ebene",
@@ -1587,6 +1610,14 @@ mod tests {
         ];
         for e in plain_kinds {
             assert_eq!(text(&freeform, &plain, e.clone()), e.to_string());
+        }
+        // Ein ungültiges Ergebnis nennt keine Kernel-Interna (Handtest 2 Drehen, Befund 2).
+        let invalid = BooleanError::ResultInvalid("Kante 14 wird 2-mal verwendet".into());
+        for (a, b) in [(&plain, &plain), (&freeform, &plain)] {
+            assert_eq!(
+                text(a, b, invalid.clone()),
+                tr!("feature-boolean-result-invalid")
+            );
         }
     }
 

@@ -122,6 +122,7 @@ fn old_document() -> Document {
             sketch: c,
             profiles: ProfileSel::Index(0),
             axis,
+            options: None,
         },
     )
     .unwrap();
