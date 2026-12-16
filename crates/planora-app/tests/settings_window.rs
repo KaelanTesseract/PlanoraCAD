@@ -16,6 +16,7 @@ use planora_project::config::Config;
 use planora_project::library::Library;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 /// Arbeitsbereich mit Bibliothek in Temp, Konfiguration in einem eigenen Temp-Ordner.
 struct Env {
@@ -421,6 +422,17 @@ impl App {
     }
 
     fn click_with(&mut self, text: &str, which: PointerButton) {
+        // Über `show_in` kommen die Laufwerke aus der echten Suche (eigene Threads, echte Zeit).
+        // Kommt ein langsames Laufwerk (Netzlaufwerk) erst zwischen Suchen und Klicken an, bricht
+        // die Leiste der Schnellzugriffe in eine zweite Zeile um, die Ordnerliste rutscht nach
+        // unten und der Klick trifft daneben (unter Last gesehen): vorher auf die Suche warten.
+        if self.via_show_in {
+            let drives = places::system_drives();
+            let deadline = Instant::now() + Duration::from_secs(60);
+            while !drives.is_done() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
         self.time += 1.0;
         let seen = self.settle(4);
         let s = seen
