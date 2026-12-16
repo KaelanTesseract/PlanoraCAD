@@ -274,6 +274,8 @@ fn face_roles_are_shown_in_the_current_language() {
     let roles = [
         ("Deckel", "Top"),
         ("Boden", "Bottom"),
+        ("Anfang", "Start"),
+        ("Ende", "End"),
         ("Wand 2", "Wall 2"),
         ("Fläche 3", "Face 3"),
         ("Ecke 1", "Corner 1"),

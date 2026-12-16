@@ -62,7 +62,7 @@ Stand: 2026-10-10 (nach der Abschlusswelle). Bewusst offen gelassen; Fehlerfäll
 **Funktionsumfang (Grenzen)**
 - Ellipsen und Splines werden nicht zu Körpern („Dieses Profil enthält … und kann noch nicht zu einem Körper werden“); der Kernel kennt elliptische Zylinder und NURBS-Flächen noch nicht.
 - Profile müssen einfache geschlossene Ketten aus Linien und Bögen oder Kreise sein: keine T-Verzweigungen, keine Kreuzungen, kein Zerschneiden von Kurven an Schnittpunkten. Schleifen ohne Fläche oder ohne Schluss gelten als entartet.
-- Drehen nur für Profile ohne Löcher, mit genau einer Linie auf der Drehachse und ganz auf einer Seite der Achse; immer 360°. Extrudieren nur in Richtung der Skizzennormalen (kein Gegen- oder Symmetrisch-Extrudieren). Das Feature „Extrudieren“ hat seit der Plug-in-Schnittstelle 1.1 das Feld „Verjüngungswinkel“ (Grad, wie Fusion: positiv = Querschnitt wächst); die übrigen Fusion-Felder (Richtung, Operation, Ausdehnung) fehlen weiter.
+- (Erledigt in TP 5b, Drehen:) ~~Drehen nur für Profile ohne Löcher, mit genau einer Linie auf der Drehachse und ganz auf einer Seite der Achse; immer 360°.~~ Drehen geht jetzt mit Teilwinkel, Löchern und Profilen ohne Kante auf der Achse, siehe „TP 5b – Drehen“. Extrudieren nur in Richtung der Skizzennormalen (kein Gegen- oder Symmetrisch-Extrudieren). Das Feature „Extrudieren“ hat seit der Plug-in-Schnittstelle 1.1 das Feld „Verjüngungswinkel“ (Grad, wie Fusion: positiv = Querschnitt wächst); die übrigen Fusion-Felder (Richtung, Operation, Ausdehnung) fehlen weiter.
 - Skizzen nur auf den Grundebenen und auf ebenen Körperflächen; die Ebene einer Skizze lässt sich nachträglich nicht verschieben. (Der Halbsatz zur Skizzenebene ist ersetzt durch Skizzen 6: Die Ebene einer Skizze lässt sich mit „Skizzenebene neu festlegen“ ändern, und Skizzen gibt es auch auf Konstruktionsebenen.)
 - Körperkanten werden nur einmalig kopiert (Geraden; Kreise und Bögen in parallelen Ebenen; ganze Kreise und Ellipsen auch schräg, dann als Ellipse). Schräge Bögen und Ellipsenbögen werden abgelehnt. (Seit Teilprojekt 5 folgen die Kopien der Kante, solange sie ihre Art behält.) (Ersetzt durch Skizzen 6: Kantenkopien sind verknüpfte Projektionen, die dem Körper folgen und bei verlorenem Bezug stehen bleiben; schräge Bögen werden zu Ellipsenbögen. Siehe Abschnitt „Teilprojekt Skizzen 6“.)
 - (Erledigt in Teilprojekt 5:) Körper aus Skizzen rechnen sich bei Änderung der Skizze neu; siehe Abschnitt „Nach Teilprojekt 5“.
@@ -3165,7 +3165,7 @@ Spec `specs/2026-11-17-skizzen-uebernehmen-design.md`, Plan `plans/2026-11-17-sk
   - **Festlegung:** Das Symbol (Handzeichnung: gestrichelte Achse, Umriss einer Welle kräftig, dünnes Spiegelbild) ist eigen gezeichnet, ohne Autodesk-Material. Der Name „Drehprofil“ bleibt eine **Annahme** (Spec).
   - **Festlegung (Korrekturrunde 1 und 2, M2, m1):** Im Feld „Auswahl“ mit Filter „Körper“ zählen nur Körper (Fläche, Kante, Ecke); Ursprungsachsen, Ebenen und der Ursprung werden übersprungen, und die Wahl in der Ansicht nutzt `PickFilter::GEOMETRY` (keine Konstruktionsebenen, die den Körper verdecken; dafür auch keine Eckpunkte). Ein Klick nahe der Mittellinie einer Welle trifft den Körper. Eine Achse wählt man im Feld „Achse“ (dort gilt `PickFilter::INCLUDE`); dort gilt zuerst eine Linie der offenen Skizze (nur Linien, andere Kurven der Skizze werden übergangen).
   - **Festlegung (Korrekturrunde 1 und 2, M3, m4):** Die Meldung eines abgelehnten Klicks sperrt OK nicht (die Felder sind gültig); sie verschwindet mit dem nächsten passenden Klick und bei jeder Änderung im Dialog (Filterwechsel, Leeren, Toleranz, Umkehren, Häkchen). Gesperrt ist OK nur bei fehlender Auswahl oder Achse oder einem Fehler der Vorschau.
-  - **Offen:** Spec 5 nennt „Konstruktionsachse“ als Achse; das Modell kennt noch keine (`AxisRef`: Ursprungsachse, Kante, Skizzenlinie). Sie kommt mit den Konstruktionsachsen.
+  - **Offen:** Spec 5 nennt „Konstruktionsachse“ als Achse; das Modell kennt noch keine (`AxisRef`: Ursprungsachse, Kante, Skizzenlinie). Sie kommt mit den Konstruktionsachsen. (Siehe auch „TP 5b – Drehen“: Auch die Drehen-Funktion kennt als Achse nur Skizzenlinie, Körperkante, Ursprungsachse und zylindrische Fläche.)
 
 - **Task 15, Isokurven rechnen und nachführen (`planora-feature/src/isoparametric.rs`, `NurbsSurface::iso_curve_u/_v`):**
   - **Annahme (aus Task 7, hier umgesetzt):** `IsoDirection::U` ist die Kurve `u = const` (läuft über v), `V` die Kurve `v = const` (läuft über u). Gegen Fusion nicht geprüft; es kommt in den Handtest nach Task 16.
@@ -4509,3 +4509,36 @@ Stand: 2026-12-15. Plan: `docs/superpowers/plans/2026-12-15-nichtmannigfaltige-k
 - Eine fremde STEP-Datei, in der ein Teil aus mehreren getrennten Volumenkörpern besteht, öffnet jetzt wie in Fusion als mehrere Körper (vorher ein Körper mit mehreren Stücken). Schon gespeicherte Projekte mit solchen Körpern laden unverändert als ein Körper.
 - Extrudieren mit mehreren Profilen: Berühren sich Profile an einer Ecke oder Kante, oder überlappen sich die Werkzeuge erst durch den Konuswinkel oder die Wandstärke (Dünn), entsteht jetzt ein Körper statt mehrerer, wie in Fusion. Gespeicherte Projekte haben nach dem Neuberechnen dann weniger Körper; Bezüge auf die früheren einzelnen Körper melden „Körper nicht mehr vorhanden“ und müssen neu gewählt werden.
 - Abziehen ohne gemeinsames Volumen (die Körper berühren sich nur an einer Fläche, Kante oder Ecke) gibt den Körper unverändert zurück, wie in Fusion. Bezüge auf eine frühere Einprägung an der Berührfläche lösen sich nicht mehr auf.
+
+## TP 5b – Drehen
+
+Stand: 2026-12-16. Plan: `docs/superpowers/plans/2026-12-16-tp5b-drehen.md`. Das Fenster „Drehen“ arbeitet wie Fusion: Profil und Achse, Typ „Vollständig“, „Teilweise“ oder „Auf Objekt“, Richtung, Operation und beteiligte Körper. Der Eintrag „Drehen im Kern“ (Abschnitt Plug-ins Etappe 6) ist schon als erledigt vermerkt und steht hier nicht noch einmal.
+
+### Abweichungen und Lücken gegenüber Fusion
+
+- **Konstruktionsachsen fehlen als Feature.** Als Drehachse gehen eine Skizzenlinie, eine gerade Körperkante, eine Ursprungsachse und eine zylindrische Fläche (ihre Achse). Eine Konstruktionsachse kommt, sobald es sie als Feature gibt (Anschluss an den Eintrag zu Spec 5 im Abschnitt „Nach Teilprojekt 4“).
+- **Ziel „Auf Objekt“ ist enger als in Fusion.** Es gehen nur eine Ebene durch die Achse (Konstruktions- oder Grundebene, ebene Fläche) und ein Eckpunkt. Eine gekrümmte Fläche, ein Körper und eine Ebene neben der Achse lehnt das Fenster mit Meldung ab (`revolve-target-unsupported`, `revolve-target-not-through-axis`). Nach TP 6 prüfen, was Fusion hier tut.
+- **„Kurven“ als Profil der Drehung** (offene Linien und Bögen einer Skizze) werden abgelehnt (`revolve-profile-curves-unsupported`); Profile und ebene Flächen gehen.
+- **Teilwinkel bei Torus und Kegel** gelang ohne Ablehnung. Der Punkt „letzte Rettung“ aus Task 1 (eine Fläche, die nur mit Ablehnung geht) entfällt also; es gibt keine solche Fläche.
+- **Geschlossene Freiform-Schleifen lassen sich drehen** (Profile aus Splines, auch ohne Linie auf der Achse).
+- **Plug-in-Rezepte** drehen jetzt Teilwinkel und Löcher; die frühere Grenze steht nicht mehr unter `unsupported`. `taper` und `symmetric` gibt es für die Drehung weiter nicht.
+- **Alte Programmstände:** Eine Datei mit Ring-Drehung (Profil ohne Kante auf der Achse) oder mit den neuen Optionen der Drehung (Dateiformat 35) öffnen ältere Programmstände mit ihrer alten Meldung („zu neu“ bzw. die alte Meldung zum Drehen); Daten gehen dabei nicht verloren. Drehungen ohne neue Optionen bleiben Byte für Byte unverändert.
+- **Flächenrollen „Anfang“ und „Ende“:** Die beiden Stirnflächen einer Teildrehung heißen so und werden in der Oberfläche angezeigt (deutsch „Anfang“ und „Ende“, englisch „Start“ und „End“); gespeichert bleibt das deutsche Wort wie bei „Deckel“ und „Boden“.
+- **Operationsvorschlag „Ausschneiden“** beim Öffnen ist eine Heuristik von uns (`suggest_op_revolve`: Profil auf der Fläche eines Körpers und die Drehung nimmt dort etwas weg; sonst Verbinden bei Berührung, sonst Neuer Körper); Fusion schlägt anders vor oder fragt nicht. Im Handtest prüfen.
+- **Projektionsachse „aus“:** Liegt die Achse außerhalb der Profilebene und ist die Projektion aus, melden wir `revolve-axis-not-in-plane`. Fusion projiziert vermutlich einfach (zeigt dasselbe wie mit Projektion). Handtest gegen Fusion.
+- **Eckpunkt in der Profil-Halbebene:** Liegt der Eckpunkt als Ziel in der Halbebene des Profils, ist der Winkel 0 und es kommt `revolve-angle-zero`. Handtest gegen Fusion, was dort passiert.
+- **Kamera beim alten Menüweg:** Öffnet man „Drehen“ über den alten Menüweg („Erzeugen → Skizze drehen …“), bleibt die Kamera stehen, wie beim Extrudieren. Handtest, ob das gewollt ist.
+- **Tasten:** Der Befehl hat keine Vorgabetaste (Fusion hat auch keine); er ist in den Einstellungen belegbar und steht in der Übersicht „ohne Belegung“.
+
+### Liste für den Handtest gegen Fusion
+
+1. **Drehrichtung:** Ist positiv (`ROTATION_SIGN`) dieselbe Richtung wie in Fusion, auch bei „Richtung umkehren“?
+2. **Schräge Ebene:** Eine Ebene 60° gegen XY als Ziel ergibt einen Winkel von 120° (Gegenwinkel prüfen).
+3. **Projektionsachse aus** mit einer Achse außerhalb der Ebene: Fusion zeigt dasselbe wie projiziert; bei uns kommt eine Meldung.
+4. **Operationsvorschlag** beim Öffnen (Verbinden, Ausschneiden, Neuer Körper) gegen Fusion.
+5. **Mehrere Profile:** Sich berührende Profile ergeben einen Körper, getrennte mehrere.
+6. **Achse einer zylindrischen Fläche** als Drehachse.
+7. **Negative Winkel** und Winkel über 360° hinaus (Teilwinkel, Seite 2); der Griff zählt über 360° weiter.
+8. **Eckpunkt in der Halbebene des Profils** (Meldung „Der Drehwinkel ist 0°“) gegen Fusion.
+9. **Kamera** beim Öffnen über den Menüweg.
+10. **Ring:** Profil ohne Kante auf der Achse (Rohr, Ring) und Profil mit Loch, vollständig und teilweise.

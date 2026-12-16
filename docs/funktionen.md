@@ -8,6 +8,7 @@ Die Texte stammen aus der Entwicklung und sind entsprechend genau. Viele Abschni
 
 - [Grundkörper und Boolesche Operationen](#grundkörper-und-boolesche-operationen)
 - [Extrudieren](#extrudieren)
+- [Drehen](#drehen)
 - [Skizzen](#skizzen)
 - [Freiformflächen](#freiformflächen)
 - [Rundungen und Fasen](#rundungen-und-fasen)
@@ -70,6 +71,18 @@ Mit „Extrudieren“ (Taste E) machst du aus einer Skizze, einer Fläche oder e
 - **Bearbeiten:** Ein Doppelklick auf die Extrusion im Baum öffnet dasselbe Fenster. Ändert sich dabei die Operation oder die Körperliste, nennt das Fenster, wie viele spätere Schritte davon betroffen sind. Ein späterer Schritt, der sich auf einen Körper der Extrusion bezieht, folgt ihm auch dann, wenn sich dessen Platz ändert. Wird eine Extrusion von „Verbinden“ wieder auf „Neuer Körper“ gestellt, beziehen sich spätere Schritte wieder auf den ursprünglichen Körper. Die Ansicht bleibt beim Erzeugen und Bearbeiten, wo sie ist. Jede Extrusion hat einen eigenen Namen, etwa „Extrusion: Skizze 1 (2)“. Dateien, die diese neuen Möglichkeiten nutzen, haben das Dateiformat 35; andere Dateien bleiben unverändert.
 
 Der frühere Befehl „Boolesche Operation“ heißt jetzt „Kombinieren“ (Vereinigen, Abziehen, Schneiden). Er arbeitet wie bisher, nur der Name ist neu.
+
+## Drehen
+
+Mit „Drehen“ machst du aus einer Skizze oder einer ebenen Fläche einen Körper, indem du das Profil um eine Achse drehst, oder du arbeitest etwas aus einem vorhandenen Körper heraus. Das Fenster heißt „Drehen“; du öffnest es über „Erzeugen → Skizze drehen …“ oder mit Rechtsklick auf die Skizze. Der Befehl hat keine Vorgabetaste (Fusion hat auch keine); du kannst ihm in den Einstellungen eine geben. Wo es von Fusion abweicht, steht es in `docs/superpowers/offene-punkte.md` im Abschnitt „TP 5b – Drehen“.
+
+- **Profil:** Du klickst die Profile in der Ansicht an oder wählst sie in der Liste. Auch ebene Flächen eines Körpers gehen. Profile mit Löchern geben einen Körper mit Hohlraum. Offene Linien und Bögen als Profil gehen noch nicht; das Programm sagt es.
+- **Achse:** Die Achse klickst du in der Ansicht an oder wählst sie in der Liste. Es gehen eine Skizzenlinie, eine gerade Kante eines Körpers, eine Achse des Ursprungs und eine runde (zylindrische) Fläche; bei ihr dient die Mittellinie als Achse. Eigene Konstruktionsachsen gibt es noch nicht. Die Achse darf auch außerhalb der Profilebene liegen, wenn „Projektionsachse“ an ist; dann wird sie in die Ebene des Profils übertragen. Das Profil muss die Achse nicht berühren: Liegt es mit Abstand daneben, entsteht ein Ring oder ein Rohr.
+- **Typ:** „Vollständig“ dreht einmal rundherum. „Teilweise“ dreht um den Winkel, den du einträgst; an den Enden entstehen zwei ebene Flächen, „Anfang“ und „Ende“. „Auf Objekt“ dreht, bis eine Ebene durch die Achse, eine ebene Fläche oder ein Eckpunkt erreicht ist. Eine gewölbte Fläche, ein Körper oder eine Ebene neben der Achse gehen als Ziel noch nicht.
+- **Richtung:** „Eine Seite“, „Zwei Seiten“ (je Seite ein eigener Winkel) oder „Symmetrisch“ (gleich weit nach beiden Seiten; geht nur mit dem Typ „Teilweise“). Mit „Umkehren“ drehst du die Richtung um.
+- **Operation:** „Verbinden“, „Ausschneiden“, „Schnittmenge“ oder „Neuer Körper“, dazu die Liste der Körper, auf die sich die Drehung bezieht. Beim Öffnen schlägt das Programm eine Operation vor: „Ausschneiden“, wenn das Profil auf der Fläche eines Körpers liegt und die Drehung dort etwas wegnimmt, „Verbinden“, wenn die Drehung einen sichtbaren Körper trifft, sonst „Neuer Körper“. Das ist nur ein Vorschlag, du kannst sie ändern. Das Ergebnis ist ein normaler Körper.
+- **Griffe in der Ansicht:** Bei „Teilweise“ ziehst du den Winkel an einem Pfeil am Ende des Bogens, je Seite einer. Beim Ziehen steht der Wert am Mauszeiger. Zahlen kannst du auch tippen, auch als Formel mit Parametern. Die Vorschau zeigt das Ergebnis, solange das Fenster offen ist.
+- **Bearbeiten:** Ein Doppelklick auf die Drehung im Baum öffnet dasselbe Fenster. Die Drehung folgt der Skizze, wenn sie sich ändert. Dateien, die die neuen Möglichkeiten nutzen, haben das Dateiformat 35; ältere Programmversionen können sie nicht öffnen. Andere Dateien bleiben unverändert. Das gilt für Windows und Ubuntu gleich.
 
 ## Skizzen
 
@@ -307,7 +320,7 @@ Skizzen kopieren, als DXF speichern, im Baum ordnen und Texte und Kurven aus Kö
 **Was (noch) nicht geht**
 - Eine Fläche, die sich selbst in einem Punkt berührt (zum Beispiel ein Kreis, der innen den Rand berührt, oder zwei Kreise, die sich innen berühren), erscheint als Profil, lässt sich aber nicht zu einem Körper machen. Fusion kann das.
 - Ellipsen- und Splineprofile werden seit Teilprojekt 7 zu Körpern (siehe „Freiformflächen“). Splines durch Stützpunkte lassen sich stutzen, aber nicht dehnen; Splines mit Kontrollpunkten und Kegelschnitte gehen beides.
-- Drehen (Körper) nur für Profile ohne Löcher, die mit genau einer Linie auf der Drehachse liegen und ganz auf einer Seite davon; immer 360°.
+- Drehen (Körper): Teilwinkel, Löcher im Profil und Profile ohne Kante auf der Achse gehen jetzt (siehe „Drehen“). Ein Profil, das auf beiden Seiten der Achse liegt, lehnt das Programm ab.
 - Skizzen auf den Grundebenen, auf ebenen Körperflächen und auf Konstruktionsebenen.
 - Schneiden geht nicht mit allgemeinem Torus und Freiformflächen, die die Ebene treffen. Die Booleschen Operationen kennen den schrägen Kegel weiter nicht.
 - Fang und Ausrichtungslinien gibt es nur in den Zeichenwerkzeugen, nicht beim Ziehen im Auswahlwerkzeug. Für die Richtung zählen alle Linien als Vorbild, nicht nur die zuletzt überfahrenen.
@@ -327,7 +340,7 @@ Ellipsen und Splines aus Skizzen werden jetzt zu Körpern. Für ihre Wände baut
 
 **Was geht**
 - Extrudieren: eine Ellipse, ein geschlossener Spline oder eine geschlossene Kette aus Linien, Bögen und Splines. Eine Ellipse in einem Rechteck wird zum Loch in der Platte.
-- Drehen: auch Profile mit Splines, mit denselben Regeln wie bisher (ohne Löcher, eine Linie auf der Drehachse, immer 360°). Eine Ellipse allein lässt sich nicht drehen, weil sie keine Linie auf der Achse hat.
+- Drehen: auch Profile mit Splines, auch geschlossene Freiform-Schleifen. Löcher, Teilwinkel und Profile ohne Linie auf der Achse gehen wie bei allen Profilen (siehe „Drehen“).
 - Vereinigen, Abziehen und Schneiden funktionieren auch mit solchen Körpern und auch zwischen zwei Freiformkörpern (zum Beispiel zwei sich kreuzende Walzen verschiedener Dicke). Durch Tests geprüft ist das vor allem zusammen mit Quadern und Zylindern; mit Kugeln und Kegeln ist bisher nur das Berechnen der Schnittlinien geprüft.
 - Änderst du ein Maß der Ellipse oder einen Punkt des Splines, rechnen sich Extrusion, Drehung und alle Booleschen Operationen danach neu.
 - Speichern und Öffnen wie bisher. Das Dateiformat hat sich nicht geändert.
@@ -1157,7 +1170,7 @@ Einzelheiten: `docs/superpowers/offene-punkte.md`, Abschnitt „Teilprojekt 13�
 
 ## Tastenkürzel und Maus
 
-Die Tasten sind ab Werk wie in gängigen CAD-Programmen: zum Beispiel E extrudiert, F rundet, V blendet einen Körper ein oder aus, Entf löscht, die Leertaste wiederholt den letzten Befehl; in der Skizze wählen L, R und C die Werkzeuge Linie, Rechteck und Kreis; in der Zeichnung setzen D ein Maß und B eine Position. Die bisherigen Kürzel für Dateien und Rückgängig gelten weiter.
+Die Tasten sind ab Werk wie in gängigen CAD-Programmen: zum Beispiel E extrudiert, F rundet, V blendet einen Körper ein oder aus, Entf löscht, die Leertaste wiederholt den letzten Befehl; in der Skizze wählen L, R und C die Werkzeuge Linie, Rechteck und Kreis; in der Zeichnung setzen D ein Maß und B eine Position. Die bisherigen Kürzel für Dateien und Rückgängig gelten weiter. Nicht jeder Befehl hat eine Taste ab Werk: „Drehen“ hat wie in Fusion keine; in den Einstellungen steht er dann „ohne Belegung“, und du kannst ihm eine Taste geben.
 
 - **Ändern:** Menü „Datei → Einstellungen …“, Abschnitt „Tastenkürzel“. In der Zeile „Ändern“ wählen, dann die neue Taste drücken. Ist die Taste schon vergeben, fragt das Programm, ob getauscht werden soll. „Zurücksetzen“ holt die Voreinstellung zurück.
 - **Nachschlagen:** „Ansicht → Tastenkürzel …“ oder die Taste S öffnet eine Übersicht mit Suchfeld. Man kann nach dem Namen oder nach der Taste suchen.

@@ -222,7 +222,6 @@ Meldungen auf GitHub sind öffentlich. Schreib deshalb nichts Privates hinein.
 - Einen fertigen Installer gibt es nur für Windows (64 Bit). Unter Ubuntu baust du das Programm selbst, und es gibt dort keine Updates aus dem Programm.
 - Keine Baugruppen. Aus STEP-Baugruppen wird jeder Körper einzeln übernommen.
 - Kein Loft und kein Sweep. Muster und Spiegeln gibt es nur in der Skizze, nicht am Körper.
-- Drehen geht nur um volle 360 Grad.
 - Rundungen, Fasen und das Kombinieren von Körpern lehnt das Programm in manchen Fällen ab. Es liefert lieber kein Ergebnis als ein falsches.
 - Aufwendige Rechnungen, vor allem mit Freiformflächen, können einige Sekunden dauern. So lange reagiert das Fenster nicht.
 - Farben und Materialien gehen beim Austausch mit anderen Programmen nicht mit.
