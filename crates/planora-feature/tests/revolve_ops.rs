@@ -583,3 +583,92 @@ fn join_without_the_merge_marker_computes_like_before() {
     assert_eq!((s.faces.len(), s.edges.len()), (8, 16));
     assert!(planora_kernel::validate::validate(s).is_ok());
 }
+
+/// Skizze 5 aus Handtest 2: Rechteck x 10..40, y 0..10 mit Loch x 20..30, y 2..8 auf XY;
+/// liefert Skizze, das Profil mit Loch und die untere Rechteckkante (Linie 1, 30 mm).
+fn loch_skizze(d: &mut Document) -> (FeatureId, planora_sketch::ProfileRef, CurveId) {
+    let mut sk = Sketch::new(StandardPlane::XY.frame(), "Skizze", Tolerance::default());
+    let r = sk
+        .add_rectangle(DVec2::new(10.0, 0.0), DVec2::new(40.0, 10.0))
+        .unwrap();
+    sk.add_rectangle(DVec2::new(20.0, 2.0), DVec2::new(30.0, 8.0))
+        .unwrap();
+    let ex = sk.profiles();
+    let i = ex
+        .profiles
+        .iter()
+        .position(|p| !p.holes.is_empty())
+        .unwrap();
+    let ring = ex.refs[i].clone();
+    let s = d
+        .add_feature(
+            "Skizze 5",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    (s, ring, r.lines[0])
+}
+
+#[test]
+fn join_touching_the_cavity_wall_only_along_a_line_reports_plainly() {
+    // Handtest 2, Befund 2: Ein Viertelring (Rechteck x 10..20, y 0..10 um die y-Achse, 90°)
+    // berührt mit seiner Kante x = 20 die Wand x = 20 des Hohlraums der vollen Drehung nur
+    // entlang einer Linie. Die Boolesche Vereinigung (geschützter Kernel-Teil) lässt dort einen
+    // Schlitz in der Wand stehen und meldet „Kante N wird 2-mal verwendet (erwartet: gerade
+    // Zahl, mindestens 2)“ – mit und ohne Zusammenführen gleicher Flächen. Bis der Kernel das
+    // kann (offene-punkte.md), kommt eine verständliche Meldung ohne Kantennummer.
+    for merge in [false, true] {
+        let mut d = Document::new();
+        let (s, refs, axis) = skizze(
+            &mut d,
+            StandardPlane::XY,
+            (0.0, 10.0),
+            (10.0, 0.0, 20.0, 10.0),
+        );
+        let quarter = d
+            .add_feature(
+                "Drehen 1",
+                FeatureKind::Revolve {
+                    sketch: s,
+                    profiles: ProfileSel::Refs(refs),
+                    axis,
+                    options: Some(Box::new(RevolveOptions {
+                        extent: RevolveExtent::Angle,
+                        angle: 90.0,
+                        ..Default::default()
+                    })),
+                },
+            )
+            .unwrap();
+        assert_eq!(status(&d, quarter), FeatureStatus::Ok);
+        let (s5, ring, line1) = loch_skizze(&mut d);
+        let join = d
+            .add_feature(
+                "Drehen 2",
+                FeatureKind::Revolve {
+                    sketch: s5,
+                    profiles: ProfileSel::Refs(vec![ring]),
+                    axis: line1,
+                    options: Some(Box::new(RevolveOptions {
+                        op: BodyOp::Join,
+                        extent: RevolveExtent::Full,
+                        participants: Participants::Auto,
+                        merge_faces: merge,
+                        ..Default::default()
+                    })),
+                },
+            )
+            .unwrap();
+        let FeatureStatus::Error(m) = status(&d, join) else {
+            panic!("bekannte Kernel-Grenze: {:?}", status(&d, join));
+        };
+        assert!(m.contains(&tr!("feature-boolean-result-invalid")), "{m}");
+        assert!(!m.contains("Kante"), "keine Kernel-Fachbegriffe: {m}");
+    }
+}

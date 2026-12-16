@@ -723,10 +723,15 @@ fn compute_canvas(
 /// schlägt eine kleine Änderung vor. `AmbiguousContact` und `AmbiguousClassification` entstehen
 /// in der gemeinsamen Pipeline; mit Freiformbeteiligung bekommen sie den Hinweis ebenfalls (die
 /// Pipeline rechnet dann mit der weiteren Freiform-Toleranz, die Ursache lässt sich nicht
-/// trennen). Alle übrigen Fehler (etwa Ebene gegen Kegel, leeres oder ungültiges Ergebnis)
-/// behalten ihren Text, ebenso alles bei rein analytischen Körpern. Der Vorschlag folgt der Form
-/// der übrigen Meldungen („…; bitte …“) und entfällt, wenn die Ursache schon einen enthält.
+/// trennen). Ein ungültiges Ergebnis (`ResultInvalid`) nennt nur Kernel-Interna (Kantennummern,
+/// Zahl der Benutzungen; Handtest 2 Drehen, Befund 2): Es wird zu einer verständlichen Meldung
+/// mit Vorschlag. Alle übrigen Fehler (etwa Ebene gegen Kegel, leeres Ergebnis) behalten ihren
+/// Text, ebenso alles bei rein analytischen Körpern. Der Vorschlag folgt der Form der übrigen
+/// Meldungen („…; bitte …“) und entfällt, wenn die Ursache schon einen enthält.
 pub(crate) fn boolean_error(a: &Solid, b: &Solid, e: &BooleanError) -> FeatureError {
+    if matches!(e, BooleanError::ResultInvalid(_)) {
+        return FeatureError::Kernel(tr!("feature-boolean-result-invalid"));
+    }
     let freeform_body = is_freeform(a) || is_freeform(b);
     let hinted = e.is_freeform_limit()
         || matches!(
@@ -1594,7 +1599,6 @@ mod tests {
         let plain_kinds = [
             BooleanError::EmptyResult,
             BooleanError::NotClosed,
-            BooleanError::ResultInvalid("x".into()),
             BooleanError::InvalidInput("y".into()),
             BooleanError::UnsupportedIntersection {
                 a: "Ebene",
@@ -1606,6 +1610,14 @@ mod tests {
         ];
         for e in plain_kinds {
             assert_eq!(text(&freeform, &plain, e.clone()), e.to_string());
+        }
+        // Ein ungültiges Ergebnis nennt keine Kernel-Interna (Handtest 2 Drehen, Befund 2).
+        let invalid = BooleanError::ResultInvalid("Kante 14 wird 2-mal verwendet".into());
+        for (a, b) in [(&plain, &plain), (&freeform, &plain)] {
+            assert_eq!(
+                text(a, b, invalid.clone()),
+                tr!("feature-boolean-result-invalid")
+            );
         }
     }
 

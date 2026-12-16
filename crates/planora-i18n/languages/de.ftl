@@ -2551,6 +2551,7 @@ feature-snap-image-id = Ein Bild hat eine ungültige Kennung
 feature-target-tool = Ziel und Werkzeug müssen verschiedene Körper sein
 feature-freeform-prefix = Bei Körpern mit Freiformflächen: { $cause }
 feature-freeform-hint = Bei Körpern mit Freiformflächen: { $cause }; bitte Lage oder Maße eines Körpers leicht ändern
+feature-boolean-result-invalid = Die Körper berühren sich hier zu knapp (etwa nur entlang einer Linie oder in einem Punkt), als dass ein gültiger Körper entsteht; bitte Lage oder Maße eines Körpers leicht ändern
 feature-not-sketch = Feature „{ $name }“ ist keine Skizze
 feature-relink-kind = Die neue Herkunft ist von anderer Art als die verlorene. Bitte eine Geometrie derselben Art wählen.
 feature-relink-no-copy = Die Geometrie ist keine Projektion dieser Skizze.

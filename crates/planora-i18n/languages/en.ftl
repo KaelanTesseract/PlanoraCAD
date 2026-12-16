@@ -2568,6 +2568,7 @@ feature-snap-image-id = An image has an invalid id
 feature-target-tool = Target and tool must be different bodies
 feature-freeform-prefix = For bodies with freeform faces: { $cause }
 feature-freeform-hint = For bodies with freeform faces: { $cause }; please change the position or size of a body slightly
+feature-boolean-result-invalid = The bodies touch too narrowly here (for example only along a line or at a point) to form a valid body; please change the position or size of a body slightly
 feature-not-sketch = Feature "{ $name }" is not a sketch
 feature-relink-kind = The new source is of a different kind than the lost one. Please pick geometry of the same kind.
 feature-relink-no-copy = This geometry is not a projection of this sketch.
