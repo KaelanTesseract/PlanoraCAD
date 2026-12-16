@@ -575,3 +575,58 @@ fn grips_do_not_survive_a_window_closed_on_another_way() {
     planora_app::app::clear_profile_pick_without_dialog(tab);
     assert!(tab.state.revolve_grip.is_none());
 }
+
+// ---- Ersetzen eines gleichartigen Fensters ---------------------------------------------------
+
+/// Stellt Winkelgriffe des Drehen-Fensters in den Zustand des Tabs (wie ein offenes Fenster).
+fn put_grips(w: &mut planora_app::workspace::Workspace) {
+    let (mut s2, mut f) = partial();
+    f.publish_grip(&mut s2);
+    w.active_tab_mut().state.revolve_grip = s2.revolve_grip;
+    assert!(w.active_tab().state.revolve_grip.is_some());
+}
+
+fn assert_clean(w: &planora_app::workspace::Workspace, features: usize) {
+    let st = &w.active_tab().state;
+    assert!(st.revolve_grip.is_none(), "Winkelgriffe weg");
+    assert!(st.extrude_grip.is_none() && st.extrude_preview.is_none());
+    assert!(st.edit_marker.is_none(), "Marker zurück");
+    assert_eq!(st.document.features().len(), features);
+}
+
+#[test]
+fn create_over_create_cleans_up_in_both_orders() {
+    use planora_app::app::{self, CreateKind};
+    for (first, second) in [
+        (CreateKind::Revolution, CreateKind::Extrusion),
+        (CreateKind::Extrusion, CreateKind::Revolution),
+    ] {
+        let (mut w, _, _) = ws_with_both();
+        let features = w.active_tab().state.document.features().len();
+        app::do_create(&mut w, first);
+        put_grips(&mut w);
+        app::do_create(&mut w, second);
+        assert!(w.active_tab().dialog.is_some());
+        assert_clean(&w, features);
+    }
+}
+
+#[test]
+fn edit_over_edit_cleans_up_in_both_orders() {
+    let (mut w, rev, ext) = ws_with_both();
+    let features = w.active_tab().state.document.features().len();
+    for (first, second) in [(rev, ext), (ext, rev)] {
+        w.active_tab_mut().open_edit(first);
+        put_grips(&mut w);
+        w.active_tab_mut().open_edit(second);
+        assert!(w.active_tab().feature_dialog.is_some());
+        let st = &w.active_tab().state;
+        assert!(st.revolve_grip.is_none(), "Winkelgriffe weg");
+        assert!(
+            st.edit_marker.is_none_or(|e| e.step == second),
+            "Marker des alten Features zurückgesetzt"
+        );
+        assert_eq!(st.document.features().len(), features);
+        w.active_tab_mut().feature_dialog = None;
+    }
+}

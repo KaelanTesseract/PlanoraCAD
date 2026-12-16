@@ -1225,6 +1225,16 @@ impl DocTab {
             self.state.cancel_pending_pick();
             self.plane_dialog = Some(d);
         } else {
+            // Ein noch offenes Bearbeiten-Fenster mit Profilwahl wird ersetzt: vorher schließen
+            // (Griffe, Vorschau, Marker des alten Features).
+            if self
+                .feature_dialog
+                .as_ref()
+                .is_some_and(FeatureDialog::picks_profiles)
+                && let Some(d) = self.feature_dialog.take()
+            {
+                d.close_from_outside(&mut self.state);
+            }
             // Das Bearbeiten-Fenster kann Profile wählen: ein Wahlmodus endet.
             self.state.cancel_pending_pick();
             self.feature_dialog = FeatureDialog::new(&self.state, id);

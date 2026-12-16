@@ -2847,6 +2847,11 @@ pub fn do_create(ws: &mut Workspace, kind: CreateKind) {
             {
                 d.close_from_outside(&mut tab.state);
             }
+            // Ein noch offenes Anlege-Fenster mit Profilwahl wird ersetzt: vorher aufräumen
+            // (Griffe, Vorschau, Wahlmodus).
+            if tab.dialog.as_ref().is_some_and(CreateDialog::picks_in_view) {
+                crate::extrude_dialog::ExtrudeForm::finish(&mut tab.state);
+            }
             tab.dialog = Some(if kind == CreateKind::Revolution {
                 if picked.is_none() && tab.state.selected_feature == Some(i) {
                     CreateDialog::revolve_whole_sketch(&tab.state, i)
