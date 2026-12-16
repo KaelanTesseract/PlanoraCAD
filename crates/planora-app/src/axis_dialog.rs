@@ -14,7 +14,9 @@ use crate::axis_info::AxisCommand;
 use crate::browser::error_color;
 use crate::dialog::{Dialog, DialogSize};
 use crate::msg::Msg;
-use crate::plane_dialog::{PlaneClick, PlanePick, SlotValue, describe, extra_choice, solids};
+use crate::plane_dialog::{
+    PlaneClick, PlanePick, SlotKind, SlotValue, describe, extra_choice, solids,
+};
 use crate::state::AppState;
 use planora_feature::planes::{PlaneBase, PointRef};
 use planora_feature::{AxisDef, AxisFeature, AxisLine, FeatureId, FeatureKind, compute_axis};
@@ -38,6 +40,18 @@ pub struct AxisDialog {
     /// Feld, das den nächsten Klick bekommt.
     active: usize,
     error: Option<Msg>,
+}
+
+/// Passt der Inhalt `v` zur Art `kind` des Felds?
+fn fits(kind: SlotKind, v: &SlotValue) -> bool {
+    matches!(
+        (kind, v),
+        (SlotKind::Base, SlotValue::Base(_))
+            | (SlotKind::Point, SlotValue::Point(_))
+            | (SlotKind::Revolved, SlotValue::Face(_))
+            | (SlotKind::FacePoint, SlotValue::FacePoint(..))
+            | (SlotKind::Edge, SlotValue::Edge(_))
+    )
 }
 
 /// Inhalte der Auswahlfelder einer Definition.
@@ -216,7 +230,17 @@ impl AxisDialog {
                 .map(|(plane, point)| AxisDef::PerpToFace { plane, point }),
             _ => None,
         };
-        def.ok_or_else(|| crate::msg!("plane-slot-empty", slot = self.command.slot_label(0)))
+        // Passt ein Inhalt nicht zur Art seines Felds (über die Klicks nicht möglich), meldet das
+        // Feld mit dem unpassenden Inhalt, dass es nicht gefüllt ist.
+        def.ok_or_else(|| {
+            let bad = self
+                .slots
+                .iter()
+                .zip(self.command.slots())
+                .position(|(v, kind)| !v.as_ref().is_some_and(|v| fits(*kind, v)))
+                .unwrap_or(0);
+            crate::msg!("plane-slot-empty", slot = self.command.slot_label(bad))
+        })
     }
 
     /// Gerade der Achse aus den Feldern, rein berechnet (das Dokument bleibt unverändert); zum

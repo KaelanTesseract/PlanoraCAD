@@ -313,10 +313,10 @@ fn escape_leaves_nothing() {
         }
         let tab = w.active_tab();
         assert!(tab.axis_dialog.is_none(), "{other}");
-        assert!(
-            tab.state.plane_pick.is_none() || tab.plane_dialog.is_some(),
-            "{other}"
-        );
+        // Genau der erwartete Zustand: nur beim Befehl „Versatzebene“ steht ein Ebenenfenster, die
+        // Auswahl der Achse ist in jedem Fall weg.
+        assert_eq!(tab.plane_dialog.is_some(), other == 1, "{other}");
+        assert!(tab.state.plane_pick.is_none(), "{other}");
         w.active_tab_mut().close_dialogs();
     }
     // Und umgekehrt: Das Achsfenster schließt ein offenes Ebenenfenster.
@@ -352,7 +352,9 @@ fn wrong_pick_names_what_is_needed() {
     assert!(!d.take_click(&s, PlaneClick::Standard(StandardPlane::XY)));
     assert!(d.slot(0).is_none());
 
-    // Ellipsenkante bei „Kante“: Meldung, Feld bleibt leer. Eine Skizzenellipse ebenso.
+    // Eine Kante, die weder Linie noch Kreis ist (die Extrusion der Skizzenellipse liefert die
+    // Kurve der Kante; ihre Art ist hier egal), bei „Kante“: Meldung, Feld bleibt leer. Die
+    // Skizzenellipse selbst ebenso.
     let mut s = AppState::new();
     let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
     let c = sk.add_point(0.0, 0.0).unwrap();
@@ -386,7 +388,7 @@ fn wrong_pick_names_what_is_needed() {
         .iter()
         .find(|(_, e)| !matches!(e.curve, Curve::Line { .. } | Curve::Circle { .. }))
         .map(|(id, _)| id)
-        .expect("Ellipsenkante");
+        .expect("Kante der Ellipse");
     let mut d = AxisDialog::new(AxisCommand::Edge);
     let click = PlaneClick::View(Pick::Edge(planora_render::EdgeRef { body: 0, edge }));
     assert!(!d.take_click(&s, click));
@@ -409,7 +411,7 @@ fn wrong_pick_names_what_is_needed() {
     t.plane_pick = None;
     assert!(!d.take_click(&t, PlaneClick::View(top_face(&t))));
     assert!(d.slot(0).is_none());
-    assert!(d.error().is_some());
+    assert_eq!(d.error(), Some(planora_i18n::tr!("axis-pick-no-point")));
 }
 
 #[test]

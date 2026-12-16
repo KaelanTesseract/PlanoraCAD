@@ -596,3 +596,25 @@ fn calibrate_during_plugin_pick() {
         "Wert unverändert"
     );
 }
+
+/// Beginnt ein Plug-in „Im Modell wählen“, schließt ein offenes Achsfenster samt Auswahl der
+/// Achse (nur ein Fenster wählt in der Ansicht).
+#[test]
+fn plugin_pick_closes_the_axis_window() {
+    let mut r = common::plugin_rig::rig_modellrecht(true);
+    waehlfeld_dialog(&mut r);
+    planora_app::app::open_axis(r.ws_mut(), planora_app::axis_info::AxisCommand::TwoPlanes);
+    {
+        let tab = r.ws_mut().active_tab_mut();
+        let mut d = tab.axis_dialog.take().expect("Achsfenster");
+        let _ = d.sync(&mut tab.state);
+        tab.axis_dialog = Some(d);
+        assert!(tab.state.plane_pick.is_some(), "Achse wählt");
+    }
+    r.ws_mut().plugins.dialogs[0].picking = Some("skizze".into());
+    r.settle();
+    let tab = r.ws().active_tab();
+    assert!(tab.state.model_pick.is_some(), "Plug-in wählt");
+    assert!(tab.axis_dialog.is_none(), "Achsfenster zu");
+    assert!(tab.state.plane_pick.is_none(), "Auswahl der Achse weg");
+}
