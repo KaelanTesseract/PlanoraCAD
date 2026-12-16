@@ -38,6 +38,7 @@ mod plugin_sections;
 mod pull_direction;
 pub mod recompute;
 pub mod refs;
+pub mod revolve_options;
 mod sketch_display;
 pub mod sketch_dxf;
 pub mod sketch_groups;
@@ -144,6 +145,9 @@ pub use recompute::{RecomputeReport, VisibleBody, recompute_runs};
 pub use refs::{
     EdgeRef, FaceRef, RefCache, ResolvedEdge, ResolvedFace, face_probe_calls, first_face,
     resolve_edge, resolve_face,
+};
+pub use revolve_options::{
+    RevolveAxisRef, RevolveDirection, RevolveExtent, RevolveOptions, RevolveSide2,
 };
 pub use sketch_dxf::{SketchDxfError, SketchDxfOptions, sketch_dxf};
 pub use sketch_groups::{GroupItem, SketchGroup, SketchGroupId, SketchGroups};

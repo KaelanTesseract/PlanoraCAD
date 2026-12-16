@@ -6966,6 +6966,7 @@ impl AppState {
                 sketch,
                 profiles: ProfileSel::Refs(refs),
                 axis,
+                options: None,
             },
             Formulas::new(),
         )

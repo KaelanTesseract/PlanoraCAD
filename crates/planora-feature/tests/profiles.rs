@@ -283,6 +283,7 @@ fn revolving_two_profiles_fails_if_one_crosses_the_axis() {
                 sketch: s,
                 profiles: ProfileSel::Refs(vec![refs[0].clone()]),
                 axis,
+                options: None,
             },
         )
         .unwrap();
@@ -294,6 +295,7 @@ fn revolving_two_profiles_fails_if_one_crosses_the_axis() {
                 sketch: s,
                 profiles: ProfileSel::Refs(refs),
                 axis,
+                options: None,
             },
         )
         .unwrap();

@@ -171,6 +171,7 @@ fn rich_document() -> Document {
             sketch: rid,
             profiles: ProfileSel::Index(0),
             axis,
+            options: None,
         },
     )
     .unwrap();

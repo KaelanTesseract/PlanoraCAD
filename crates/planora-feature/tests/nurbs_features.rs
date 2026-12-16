@@ -173,6 +173,7 @@ fn a_spline_sketch_revolves() {
                 sketch: s,
                 profiles: ProfileSel::Index(0),
                 axis,
+                options: None,
             },
         )
         .unwrap();

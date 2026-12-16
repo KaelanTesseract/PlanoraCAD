@@ -626,6 +626,7 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
             sketch,
             profiles,
             axis,
+            ..
         } => vec![
             (tr!("props-sketch"), feature_name(*sketch)),
             (

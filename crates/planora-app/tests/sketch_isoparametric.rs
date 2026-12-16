@@ -130,6 +130,7 @@ fn spline_revolve(s: &mut AppState) -> FeatureId {
                 sketch,
                 profiles: ProfileSel::Index(0),
                 axis,
+                options: None,
             },
         )
         .unwrap();

@@ -469,6 +469,7 @@ fn compute_unchecked(
             sketch,
             profiles,
             axis,
+            ..
         } => {
             let sk = input_sketch(doc, *sketch)?;
             let mut bodies = Vec::new();

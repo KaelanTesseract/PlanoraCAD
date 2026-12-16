@@ -362,6 +362,7 @@ fn spline_revolve(d: &mut Document) -> FeatureId {
             sketch: s,
             profiles: ProfileSel::Index(0),
             axis,
+            options: None,
         },
     )
     .unwrap()

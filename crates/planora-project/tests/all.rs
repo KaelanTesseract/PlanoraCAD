@@ -102,6 +102,8 @@ mod format_33;
 mod format_34;
 #[path = "format_35.rs"]
 mod format_35;
+#[path = "format_35_revolve.rs"]
+mod format_35_revolve;
 #[path = "format_voll.rs"]
 mod format_voll;
 #[path = "fsutil.rs"]

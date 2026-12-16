@@ -45,7 +45,8 @@ use planora_feature::{
 };
 use planora_feature::{
     BodyOp, ExtendMode, Extent, ExtentTarget, ExtrudeDirection2, ExtrudeOptions, ExtrudeStart,
-    Participants, Side2, Thin, WallLocation,
+    Participants, RevolveAxisRef, RevolveDirection, RevolveExtent, RevolveOptions, RevolveSide2,
+    Side2, Thin, WallLocation,
 };
 use planora_feature::{
     ExtrudeDirection, IsoDirection, MAX_ANALYSIS_BODIES, MAX_ANALYSIS_EDGES, MAX_ANALYSIS_FACES,
@@ -236,14 +237,22 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
 }
 /// Braucht das Feature Format 35? Eine Extrusion mit Optionen, die nicht alle auf der Vorgabe
 /// stehen (`Some` mit lauter Vorgaben wird als `None` geschrieben), mit Flächen oder Kurven als
-/// Profil (auch eine Rotation) oder mit einer Formel für eines der neuen Felder.
+/// Profil (auch eine Rotation), eine Rotation mit Optionen, die nicht alle auf der Vorgabe
+/// stehen, oder mit einer Formel für eines der neuen Felder.
 fn needs_format_35(f: &SnapshotFeature) -> bool {
     let new_profile = |p: &ProfileSel| matches!(p, ProfileSel::Faces(_) | ProfileSel::Curves(_));
     let own = match &f.kind {
         FeatureKind::Extrude {
             profiles, options, ..
         } => new_profile(profiles) || options.as_deref().is_some_and(|o| !o.is_default()),
-        FeatureKind::Revolve { profiles, .. } => new_profile(profiles),
+        FeatureKind::Revolve {
+            profiles, options, ..
+        } => {
+            new_profile(profiles)
+                || options
+                    .as_deref()
+                    .is_some_and(|o| !o.clone().normalized().is_default())
+        }
         _ => false,
     };
     own || !f.body_keys.is_empty() || f.formulas.keys().any(|k| is_format_35_key(*k))
@@ -258,6 +267,7 @@ fn is_format_35_key(k: FieldKey) -> bool {
             | FieldKey::ZielVersatz2
             | FieldKey::Wandstaerke
             | FieldKey::Verjuengung2
+            | FieldKey::Winkel2
     )
 }
 
@@ -1826,6 +1836,131 @@ fn extent_from(origin: &str, name: &str, d: &GrenzeDto) -> Result<Extent> {
     })
 }
 
+// ---- Drehoptionen (Format 35) -------------------------------------------------------------
+
+fn revolve_axis_to(a: &RevolveAxisRef) -> AchseDto {
+    match a {
+        RevolveAxisRef::Axis(a) => axis_ref_to(a),
+        RevolveAxisRef::CylinderFace(f) => AchseDto::Zylinderflaeche {
+            flaeche: face_to(f),
+        },
+    }
+}
+
+fn revolve_axis_from(origin: &str, name: &str, d: &AchseDto) -> Result<RevolveAxisRef> {
+    Ok(match d {
+        AchseDto::Zylinderflaeche { flaeche } => {
+            RevolveAxisRef::CylinderFace(face_from(origin, name, flaeche)?)
+        }
+        other => RevolveAxisRef::Axis(axis_ref_from(origin, name, other)?),
+    })
+}
+
+fn revolve_extent_to(e: &RevolveExtent) -> RotGrenzeDto {
+    match e {
+        RevolveExtent::Full => RotGrenzeDto::Vollstaendig,
+        RevolveExtent::Angle => RotGrenzeDto::Winkel,
+        RevolveExtent::ToObject(t) => RotGrenzeDto::Objekt {
+            ziel: extent_target_to(t),
+        },
+    }
+}
+
+fn extent_target_from(origin: &str, name: &str, d: &ExtrZielDto) -> Result<ExtentTarget> {
+    Ok(match d {
+        ExtrZielDto::Basis { basis } => ExtentTarget::Base(base_from(origin, name, basis)?),
+        ExtrZielDto::Ecke { kante, ende } => ExtentTarget::Vertex(VertexRef {
+            edge: edge_from(origin, name, kante)?,
+            end: *ende,
+        }),
+    })
+}
+
+fn revolve_options_to(o: &RevolveOptions) -> RotationOptionenDto {
+    RotationOptionenDto {
+        achse: o.axis.as_ref().map(revolve_axis_to),
+        projizieren: o.project_axis,
+        grenze: revolve_extent_to(&o.extent),
+        winkel: o.angle,
+        richtung: match &o.direction {
+            RevolveDirection::OneSide => RotRichtungDto::EineSeite,
+            RevolveDirection::TwoSides(s) => RotRichtungDto::ZweiSeiten {
+                // Die zweite Seite kennt kein „Vollständig“; ein solcher Wert kommt aus dem
+                // Modell nie (der Dialog bietet ihn nicht an), wird aber als Winkel gesichert.
+                grenze: match &s.extent {
+                    RevolveExtent::ToObject(t) => RotGrenze2Dto::Objekt {
+                        ziel: extent_target_to(t),
+                    },
+                    RevolveExtent::Angle | RevolveExtent::Full => RotGrenze2Dto::Winkel,
+                },
+                winkel: s.angle,
+            },
+            RevolveDirection::Symmetric => RotRichtungDto::Symmetrisch,
+        },
+        operation: match o.op {
+            BodyOp::NewBody => OperationDto::NeuerKoerper,
+            BodyOp::Join => OperationDto::Verbinden,
+            BodyOp::Cut => OperationDto::Ausschneiden,
+            BodyOp::Intersect => OperationDto::Schnittmenge,
+        },
+        automatisch: matches!(o.participants, Participants::Auto),
+        beteiligte: match &o.participants {
+            Participants::Auto => Vec::new(),
+            Participants::Fixed(list) => list.iter().map(body_to).collect(),
+        },
+    }
+}
+
+fn revolve_options_from(
+    origin: &str,
+    name: &str,
+    d: &RotationOptionenDto,
+) -> Result<RevolveOptions> {
+    let n = |label: Label, x: f64| num(origin, &|| field_label(name, label()), x);
+    check_len(origin, &|| tr!("proj-l-revolve-bodies"), d.beteiligte.len())?;
+    Ok(RevolveOptions {
+        axis: match &d.achse {
+            Some(a) => Some(revolve_axis_from(origin, name, a)?),
+            None => None,
+        },
+        project_axis: d.projizieren,
+        extent: match &d.grenze {
+            RotGrenzeDto::Vollstaendig => RevolveExtent::Full,
+            RotGrenzeDto::Winkel => RevolveExtent::Angle,
+            RotGrenzeDto::Objekt { ziel } => {
+                RevolveExtent::ToObject(extent_target_from(origin, name, ziel)?)
+            }
+        },
+        angle: n(|| tr!("proj-l-angle"), d.winkel)?,
+        direction: match &d.richtung {
+            RotRichtungDto::EineSeite => RevolveDirection::OneSide,
+            RotRichtungDto::ZweiSeiten { grenze, winkel } => {
+                RevolveDirection::TwoSides(RevolveSide2 {
+                    extent: match grenze {
+                        RotGrenze2Dto::Winkel => RevolveExtent::Angle,
+                        RotGrenze2Dto::Objekt { ziel } => {
+                            RevolveExtent::ToObject(extent_target_from(origin, name, ziel)?)
+                        }
+                    },
+                    angle: n(|| tr!("proj-l-angle-2"), *winkel)?,
+                })
+            }
+            RotRichtungDto::Symmetrisch => RevolveDirection::Symmetric,
+        },
+        op: match d.operation {
+            OperationDto::NeuerKoerper => BodyOp::NewBody,
+            OperationDto::Verbinden => BodyOp::Join,
+            OperationDto::Ausschneiden => BodyOp::Cut,
+            OperationDto::Schnittmenge => BodyOp::Intersect,
+        },
+        participants: if d.automatisch {
+            Participants::Auto
+        } else {
+            Participants::Fixed(d.beteiligte.iter().map(body_from).collect())
+        },
+    })
+}
+
 fn options_from(origin: &str, name: &str, d: &ExtrusionOptionenDto) -> Result<ExtrudeOptions> {
     let n = |label: Label, x: f64| num(origin, &|| field_label(name, label()), x);
     check_len(origin, &|| tr!("proj-l-extrude-bodies"), d.beteiligte.len())?;
@@ -1959,13 +2094,25 @@ fn kind_to(
                 .filter(|o| !o.is_default())
                 .map(|o| Box::new(options_to(o))),
         },
-        FeatureKind::Revolve { sketch, axis, .. } => KindDto::Rotation {
+        FeatureKind::Revolve {
+            sketch,
+            axis,
+            options,
+            ..
+        } => KindDto::Rotation {
             skizze: sketch.0,
             profil: profile.profil,
             profile: profile.profile,
             achse: axis.index(),
             flaechen: profile.flaechen,
             kurven: profile.kurven,
+            // Bei voller Drehung gelten Richtung und Winkel nicht; lauter Vorgaben schreiben
+            // sich wie `None` (die Datei bleibt im alten Format).
+            optionen: options
+                .as_deref()
+                .map(|o| o.clone().normalized())
+                .filter(|o| !o.is_default())
+                .map(|o| Box::new(revolve_options_to(&o))),
         },
         FeatureKind::Boolean { target, tool, op } => KindDto::Boolesch {
             ziel: body_to(target),
@@ -2881,6 +3028,14 @@ fn axis_ref_from(origin: &str, name: &str, d: &AchseDto) -> Result<AxisRef> {
             sketch: FeatureId(*skizze),
             curve: CurveId::from_index(sketch_index(origin, name, *kurve)?),
         },
+        // Die Achse einer Zylinderfläche gibt es nur bei den Drehoptionen.
+        AchseDto::Zylinderflaeche { .. } => {
+            return Err(feature_corrupt(
+                origin,
+                name,
+                tr!("proj-unknown-axis", value = quoted("zylinderflaeche")),
+            ));
+        }
     })
 }
 
@@ -3365,6 +3520,13 @@ fn plane_from(origin: &str, name: &str, d: &PlaneFeatureDto) -> Result<PlaneFeat
                     sketch: FeatureId(*skizze),
                     curve: CurveId::from_index(sketch_index(origin, name, *kurve)?),
                 },
+                AchseDto::Zylinderflaeche { .. } => {
+                    return Err(feature_corrupt(
+                        origin,
+                        name,
+                        tr!("proj-unknown-axis", value = quoted("zylinderflaeche")),
+                    ));
+                }
             },
             angle: n(|| tr!("proj-l-angle"), *winkel)?,
         },
@@ -3531,6 +3693,7 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
             achse,
             flaechen,
             kurven,
+            optionen,
         } => FeatureKind::Revolve {
             sketch: FeatureId(*skizze),
             profiles: profile_sel_from(
@@ -3542,6 +3705,12 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
                 kurven.as_deref(),
             )?,
             axis: CurveId::from_index(sketch_index(origin, name, *achse)?),
+            options: match optionen {
+                Some(o) => Some(revolve_options_from(origin, name, o)?.normalized())
+                    .filter(|o| !o.is_default()),
+                None => None,
+            }
+            .map(Box::new),
         },
         KindDto::Boolesch {
             ziel,
@@ -6644,6 +6813,27 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
             tr!(
                 "proj-since-format",
                 what = tr!("proj-l-extrude-options"),
+                format = "35"
+            ),
+        ));
+    }
+    // Drehoptionen in einer Datei vor Format 35 ebenso.
+    if file.format < 35
+        && file.features.iter().any(|f| {
+            matches!(
+                &f.art,
+                KindDto::Rotation {
+                    optionen: Some(_),
+                    ..
+                }
+            )
+        })
+    {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-l-revolve-options"),
                 format = "35"
             ),
         ));
