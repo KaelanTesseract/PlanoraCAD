@@ -829,3 +829,156 @@ fn offset_axis_kernel_refusals_arrive_as_readable_messages() {
         assert_error(&d, r, &text);
     }
 }
+
+// --- Konstruktionsachse als Drehachse (TP 5c, Task 10, Spec §4.3).
+
+/// Konstruktionsachse vom Ursprung zum Punkt (0, 10, 0) (die y-Achse), der Punkt liegt in einer
+/// eigenen Skizze auf XY. Liefert Achse, Skizze und Punkt.
+fn y_axis_feature(d: &mut Document) -> (FeatureId, FeatureId, planora_sketch::PointId) {
+    use planora_feature::axes::{AxisDef, AxisFeature};
+    use planora_feature::planes::PointRef;
+    let mut sk = Sketch::new(Frame::WORLD, "Punkt", Tolerance::default());
+    let pt = sk.add_point(0.0, 10.0).unwrap();
+    let s = d
+        .add_feature(
+            "Skizze 2",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let a = d
+        .add_feature(
+            "Achse 1",
+            FeatureKind::Axis(AxisFeature {
+                def: AxisDef::TwoPoints(
+                    PointRef::Origin,
+                    PointRef::SketchPoint {
+                        sketch: s,
+                        point: pt,
+                    },
+                ),
+            }),
+        )
+        .unwrap();
+    (a, s, pt)
+}
+
+fn about_construction(axis: FeatureId, project_axis: bool, base: RevolveOptions) -> RevolveOptions {
+    RevolveOptions {
+        axis: Some(RevolveAxisRef::Axis(planes::AxisRef::Construction(axis))),
+        project_axis,
+        ..base
+    }
+}
+
+#[test]
+fn revolve_about_a_construction_axis_matches_the_y_axis() {
+    // Die Konstruktionsachse liegt in der Profilebene: mit und ohne Projektionsachse dreht sie
+    // wie die Skizzenlinie auf der y-Achse (V 750π = 2356,19 mm³, z 0..20).
+    for project in [true, false] {
+        let (mut d, s, line) = base();
+        let (a, ..) = y_axis_feature(&mut d);
+        let r = revolve(&mut d, s, line, about_construction(a, project, angle(90.0)));
+        let b = body_of(&d, r);
+        assert_vol(b, 750.0 * PI);
+        let (lo, hi) = bounds(b);
+        assert_range((lo.z, hi.z), (0.0, 20.0));
+        assert_range((lo.x, hi.x), (0.0, 20.0));
+    }
+}
+
+#[test]
+fn revolve_about_a_failed_axis_reports_the_axis() {
+    let (mut d, s, line) = base();
+    let (a, sk, pt) = y_axis_feature(&mut d);
+    let r = revolve(&mut d, s, line, about_construction(a, true, angle(90.0)));
+    assert_eq!(d.feature(r).unwrap().status, FeatureStatus::Ok);
+    // Der Bezug der Achse geht verloren: Die Achse meldet den Fehler, das Drehen wird mit ihrem
+    // Namen übersprungen und erzeugt keinen Körper.
+    d.update(sk, |k| {
+        if let FeatureKind::Sketch(f) = k {
+            f.sketch.remove_point(pt).unwrap();
+        }
+    })
+    .unwrap();
+    assert!(matches!(
+        d.feature(a).unwrap().status,
+        FeatureStatus::Error(_)
+    ));
+    match &d.feature(r).unwrap().status {
+        FeatureStatus::Skipped(m) => assert!(m.contains("Achse 1"), "{m}"),
+        s => panic!("{s:?}"),
+    }
+    assert!(
+        d.visible_bodies().iter().all(|v| v.body.feature != r),
+        "kein Körper"
+    );
+}
+
+#[test]
+fn revolve_about_a_missing_axis_names_the_revolve() {
+    // Die Kennung gehört zu keiner Konstruktionsachse (hier die Skizze): Der Bezug ist verloren,
+    // das Drehen meldet es mit seinem Namen.
+    let (mut d, s, line) = base();
+    let r = revolve(&mut d, s, line, about_construction(s, true, angle(90.0)));
+    assert_error(&d, r, &tr!("revolve-axis-lost", name = "Drehen 1"));
+}
+
+#[test]
+fn revolve_depends_on_its_construction_axis() {
+    let (mut d, s, line) = base();
+    let (a, ..) = y_axis_feature(&mut d);
+    let r = revolve(&mut d, s, line, about_construction(a, true, angle(90.0)));
+    let deps = d.feature(r).unwrap().kind.dependencies();
+    assert!(deps.contains(&a), "{deps:?}");
+    assert!(deps.contains(&s), "{deps:?}");
+}
+
+#[test]
+fn revolve_about_a_construction_axis_parallel_to_the_profile_plane_is_a_space_axis() {
+    // Die Achse (parallel zur y-Achse, 10 mm über XY) kommt aus den Ebenen YZ und XY + 10 mm. Wie
+    // bei der Skizzenlinie auf der Versatzebene: ohne Projektionsachse dreht sie als Raumachse
+    // (gemessen in Fusion: V 2356,19 mm³, x 10..22,361, z 0..30), mit Projektion liegt sie in XY.
+    use planora_feature::axes::{AxisDef, AxisFeature};
+    let build = |project: bool| {
+        let (mut d, s, line) = base();
+        let up = d
+            .add_feature(
+                "Ebene 1",
+                FeatureKind::Plane(PlaneFeature {
+                    def: PlaneDef::Offset {
+                        base: PlaneBase::Standard(StandardPlane::XY),
+                        distance: 10.0,
+                    },
+                }),
+            )
+            .unwrap();
+        let a = d
+            .add_feature(
+                "Achse 1",
+                FeatureKind::Axis(AxisFeature {
+                    def: AxisDef::TwoPlanes(
+                        PlaneBase::Standard(StandardPlane::YZ),
+                        PlaneBase::Plane(up),
+                    ),
+                }),
+            )
+            .unwrap();
+        let r = revolve(&mut d, s, line, about_construction(a, project, angle(90.0)));
+        (d, r)
+    };
+    let (d, r) = build(false);
+    let b = body_of(&d, r);
+    assert_vol(b, 750.0 * PI);
+    let (lo, hi) = bounds(b);
+    assert_range((lo.x, hi.x), (10.0, 500f64.sqrt()));
+    assert_range((lo.z, hi.z), (0.0, 30.0));
+    let (d, r) = build(true);
+    let (lo, hi) = bounds(body_of(&d, r));
+    assert_range((lo.z, hi.z), (0.0, 20.0));
+}

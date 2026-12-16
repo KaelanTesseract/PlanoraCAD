@@ -4251,6 +4251,8 @@ pub enum IncludePick {
     Plane(planora_feature::PlaneId),
     /// Eine Achse des Ursprungs.
     Axis(planora_feature::AxisId),
+    /// Eine Konstruktionsachse (Feature); nur das Feld „Achse“ des Drehprofils nimmt sie.
+    ConstructionAxis(FeatureId),
     /// Ein Konstruktionspunkt (gibt es noch nicht: Meldung).
     ConstructionPoint(FeatureId),
     /// Der Ursprung.
@@ -6488,6 +6490,10 @@ impl AppState {
                 IncludeRef::Plane(p)
             }
             IncludePick::Axis(a) => IncludeRef::Axis(a),
+            // Eine Konstruktionsachse wird nicht in die Skizze eingezogen (gewollt, TP 5c Task 10).
+            IncludePick::ConstructionAxis(_) => {
+                return Err(crate::msg!("sketch-include-failed"));
+            }
             // Konstruktionspunkte als Features gibt es noch nicht (Platzhalter aus Task 15).
             IncludePick::ConstructionPoint(_) => {
                 return Err(crate::msg!("sketch-include-construction-point"));

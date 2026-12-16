@@ -25,7 +25,6 @@ pub fn describe_direction(state: &AppState, d: &DirectionRef) -> String {
         DirectionRef::Plane(b) => SlotValue::Base(b.clone()),
         DirectionRef::Edge(e) => SlotValue::Axis(AxisRef::Edge(e.clone())),
         DirectionRef::Face(f) => SlotValue::Face(f.clone()),
-        // Die Auswahl einer Konstruktionsachse im Fenster kommt mit TP 5c Task 10.
         DirectionRef::ConstructionAxis(id) => SlotValue::Axis(AxisRef::Construction(*id)),
     };
     crate::plane_dialog::describe(state, &v)

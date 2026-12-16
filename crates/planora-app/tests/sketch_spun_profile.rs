@@ -874,10 +874,14 @@ fn body_filter_picks_with_the_geometry_filter() {
         planora_app::spun_profile_dialog::pick_filter(&s),
         PickFilter::GEOMETRY
     );
+    // Feld „Achse“: wie Einbeziehen, dazu Konstruktionsachsen (TP 5c, Task 10).
     dialog(&mut s).focus = SpunField::Axis;
     assert_eq!(
         planora_app::spun_profile_dialog::pick_filter(&s),
-        PickFilter::INCLUDE
+        PickFilter {
+            axes: true,
+            ..PickFilter::INCLUDE
+        }
     );
     dialog(&mut s).focus = SpunField::Selection;
     dialog(&mut s).set_filter(SpunFilter::Elements);

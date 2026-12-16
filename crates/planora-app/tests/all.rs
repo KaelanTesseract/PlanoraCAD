@@ -30,6 +30,8 @@ mod appearance_render;
 mod axis_dialog;
 #[path = "axis_state.rs"]
 mod axis_state;
+#[path = "axis_use.rs"]
+mod axis_use;
 #[path = "balloon_browser.rs"]
 mod balloon_browser;
 #[path = "balloon_tool.rs"]

@@ -1,7 +1,7 @@
 //! Wahl der Zugrichtung (Entformung 10g, Task 8): Welches Feld eines Analysefensters mit
 //! Richtung (Entformschräge, Zugänglichkeit) bekommt die Klicks aus Ansicht und Browser, und
 //! was taugt als Richtung (gerade Kante, ebene, zylindrische oder kegelige Fläche, Ebene,
-//! Ursprungsachse).
+//! Ursprungsachse, Konstruktionsachse).
 //!
 //! Die Körperwahl läuft weiter über den Wahlmodus des Fensters
 //! ([`crate::inspect_windows::pick_input`]); [`PickField`] schaltet nur, welches Feld die Klicks
@@ -115,7 +115,7 @@ pub fn pick_input(
 
 /// Der Richtungsbezug des Treffers `pick`; `None` (mit der Meldung `pull-direction-bad` in der
 /// Statuszeile), wenn er nicht als Richtung taugt: gebogene Kante, Kugel-, Torus- oder
-/// Freiformfläche, Netzkörper, Skizzenelement.
+/// Freiformfläche, Netzkörper, Skizzenelement, Konstruktionsachse mit Fehler.
 pub fn direction_from_pick(state: &mut AppState, pick: Pick) -> Option<DirectionRef> {
     let found = convert(state, pick);
     if found.is_none() {
@@ -142,8 +142,11 @@ fn convert(state: &AppState, pick: Pick) -> Option<DirectionRef> {
     };
     match pick {
         Pick::Plane(id) => Some(DirectionRef::Plane(PlaneBase::Plane(id))),
-        // Konstruktionsachse als Zugrichtung: TP 5c Task 10.
-        Pick::Axis(_) => None,
+        // Konstruktionsachse: nur eine fehlerfreie hat eine Richtung.
+        Pick::Axis(id) => state
+            .document
+            .axis_line(id)
+            .map(|_| DirectionRef::ConstructionAxis(id)),
         Pick::Face(f) => {
             let solid = solid_of(f.body)?;
             if !direction_kind_ok(solid, f.face) {

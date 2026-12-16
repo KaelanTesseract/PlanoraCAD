@@ -2459,6 +2459,14 @@ fn origin_axes(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>)
     }
 }
 
+/// Ist `id` eine Konstruktionsachse?
+fn is_axis_feature(state: &AppState, id: FeatureId) -> bool {
+    state
+        .document
+        .feature(id)
+        .is_some_and(|f| matches!(f.kind, FeatureKind::Axis(_)))
+}
+
 /// Gibt es eine Konstruktionsebene oder -achse (dann steht der Ordner „Konstruktion“ im Baum)?
 pub(crate) fn has_construction(state: &AppState) -> bool {
     state
@@ -3300,6 +3308,27 @@ fn run(state: &mut AppState, action: Action) {
         }
         // Ohne Richtungswahl (Fenster gerade geschlossen) ohne Wirkung.
         Action::PickAxis(_) => {}
+        // Konstruktionsachse des Baums: Sie wird die Richtung bzw. füllt das aktive Achsfeld des
+        // offenen Fensters (Ebene unter Winkel, Drehen, Drehprofil).
+        Action::Select(id)
+            if is_axis_feature(state, id)
+                && (crate::pull_pick::picking_direction(state)
+                    || state.plane_pick.is_some()
+                    || crate::spun_profile_dialog::wants_own_axis(state)) =>
+        {
+            if crate::pull_pick::picking_direction(state) {
+                if let Some(p) = state.pull_pick.as_mut() {
+                    p.clicked = Some(DirectionRef::ConstructionAxis(id));
+                }
+            } else if let Some(p) = state.plane_pick.as_mut() {
+                p.clicked = Some(PlaneClick::View(Pick::Axis(id)));
+            } else {
+                crate::surface_project_dialog::deliver(
+                    state,
+                    crate::state::IncludePick::ConstructionAxis(id),
+                );
+            }
+        }
         Action::Select(id)
             if crate::pull_pick::picking_direction(state)
                 && state

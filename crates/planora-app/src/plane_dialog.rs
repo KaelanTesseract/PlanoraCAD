@@ -317,8 +317,7 @@ pub fn describe(state: &AppState, v: &SlotValue) -> String {
             "plane-value-sketch-line",
             name = feature_name(state, *sketch)
         ),
-        // Das Wählen einer Konstruktionsachse im Fenster kommt mit TP 5c Task 10; der Text ist
-        // schon der Name des Features.
+        // Konstruktionsachse: der Name des Features.
         SlotValue::Axis(AxisRef::Construction(id)) => feature_name(state, *id),
         SlotValue::FacePoint(r, _) => tr!(
             "axis-value-face-point",
@@ -1105,6 +1104,14 @@ pub(crate) fn convert_raw(
                 Err(wrong())
             }
         }
+        (SlotKind::Axis, PlaneClick::View(Pick::Axis(id))) => {
+            // Nur eine fehlerfreie Achse hat eine Gerade, die sich als Bezug eignet.
+            if state.document.axis_line(id).is_some() {
+                Ok(SlotValue::Axis(AxisRef::Construction(id)))
+            } else {
+                Err(crate::msg!("axis-pick-failed"))
+            }
+        }
         (SlotKind::Point, PlaneClick::View(Pick::SketchPoint { sketch, point })) => {
             let exists = state
                 .document
@@ -1148,6 +1155,8 @@ pub(crate) fn uses_later_geometry(
         SlotValue::Base(PlaneBase::Face(r)) | SlotValue::Face(r) | SlotValue::FacePoint(r, _) => {
             vec![r.origin]
         }
+        // Eine Konstruktionsachse ist ein eigenes Feature im Verlauf.
+        SlotValue::Axis(AxisRef::Construction(id)) => vec![id.0],
         SlotValue::Axis(AxisRef::Edge(r))
         | SlotValue::Edge(AxisEdgeRef::Body(r))
         | SlotValue::Point(PointRef::EdgeEnd { edge: r, .. }) => {

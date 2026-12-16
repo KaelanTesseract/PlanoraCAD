@@ -136,6 +136,12 @@ pub fn wants_body_only(state: &AppState) -> bool {
 pub fn pick_filter(state: &AppState) -> crate::state::PickFilter {
     if wants_body_only(state) {
         crate::state::PickFilter::GEOMETRY
+    } else if wants_own_axis(state) {
+        // Im Feld „Achse“ sind auch Konstruktionsachsen wählbar.
+        crate::state::PickFilter {
+            axes: true,
+            ..crate::state::PickFilter::INCLUDE
+        }
     } else {
         crate::state::PickFilter::INCLUDE
     }
@@ -335,6 +341,19 @@ impl SpunProfileDialog {
                     (SpunAxis::Ref(AxisRef::SketchLine { sketch, curve }), true)
                 }
             }
+            IncludePick::ConstructionAxis(id) => {
+                // Nur fehlerfreie Achsen, und nur vor der offenen Skizze im Verlauf.
+                if state.document.axis_line(id).is_none() {
+                    return Err(crate::msg!("axis-pick-failed"));
+                }
+                let before = state
+                    .open_sketch_id()
+                    .and_then(|s| state.document.index_of(s));
+                if !matches!((state.document.index_of(id), before), (Some(a), Some(b)) if a < b) {
+                    return Err(crate::msg!("spun-axis-later"));
+                }
+                (SpunAxis::Ref(AxisRef::Construction(id)), false)
+            }
             _ => return Err(wrong()),
         };
         self.axis = Some(axis);
@@ -527,7 +546,6 @@ fn axis_label(state: &AppState, a: &SpunAxis) -> String {
             "plane-value-sketch-line",
             name = feature_name(state, *sketch)
         ),
-        // Das Wählen einer Konstruktionsachse kommt mit TP 5c Task 10.
         SpunAxis::Ref(AxisRef::Construction(id)) => feature_name(state, *id),
     }
 }

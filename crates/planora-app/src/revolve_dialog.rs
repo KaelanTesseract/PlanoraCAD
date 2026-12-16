@@ -21,7 +21,7 @@ use crate::formula_field::names_hint;
 use crate::icons::{ExtrudeIcon, IconSource};
 use crate::msg::Msg;
 use crate::operation_ui::{self, OpChoice, Touch, combo, icon_combo_enabled};
-use crate::plane_dialog::{PlaneClick, SlotValue, axis_label, describe};
+use crate::plane_dialog::{PlaneClick, SlotValue, axis_label, describe, is_later};
 use crate::profile_pick;
 use crate::profile_pick_ui;
 use crate::revolve_grip::{RevolveGripMove, RevolveGripSpec, RevolveGrips};
@@ -981,6 +981,19 @@ impl RevolveForm {
                         AxisRef::SketchLine { sketch, curve },
                     )))
                 }
+            }
+            PlaneClick::View(Pick::Axis(id)) => {
+                // Beim Bearbeiten nur Achsen, die im Verlauf vor dem Drehen stehen.
+                if is_later(state, self.editing(), id) {
+                    return Err(crate::msg!("revolve-axis-later"));
+                }
+                // Nur eine fehlerfreie Achse hat eine Gerade, um die gedreht werden kann.
+                if state.document.axis_line(id).is_none() {
+                    return Err(crate::msg!("axis-pick-failed"));
+                }
+                Ok(AxisChoice::Other(RevolveAxisRef::Axis(
+                    AxisRef::Construction(id),
+                )))
             }
             _ => Err(wrong()),
         }
