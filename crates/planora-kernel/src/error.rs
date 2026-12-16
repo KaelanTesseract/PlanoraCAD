@@ -30,6 +30,8 @@ pub enum KernelError {
     RevolveNoAxisEdge,
     /// Drehen: Das Profil liegt auf beiden Seiten der Achse.
     RevolveBothSides,
+    /// Drehen: Der Winkel liegt nicht in (0, 360°] oder ist keine endliche Zahl.
+    RevolveAngle,
     /// Die gewählte Fläche ist nicht eben und lässt sich nicht als Profil lesen.
     FaceNotPlanar,
     /// Die Fläche gibt es im Körper nicht.
@@ -64,6 +66,7 @@ impl fmt::Display for KernelError {
             KernelError::RevolveAxisZero => tr!("kernel-revolve-axis-zero"),
             KernelError::RevolveNoAxisEdge => tr!("kernel-revolve-no-axis-edge"),
             KernelError::RevolveBothSides => tr!("kernel-revolve-both-sides"),
+            KernelError::RevolveAngle => tr!("kernel-revolve-angle"),
             KernelError::FaceNotPlanar => tr!("kernel-face-not-planar"),
             KernelError::FaceNotFound => tr!("kernel-face-not-found"),
         };

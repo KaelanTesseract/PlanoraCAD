@@ -21,6 +21,8 @@ rayon = "1"
 proptest.workspace = true
 # Nur für Tests (Volumenvergleich); zyklisch, weil planora-measure vom Kernel abhängt.
 planora-measure = { path = "../planora-measure" }
+# Nur für Tests (Netz dicht, Netzvolumen beim Drehen); zyklisch wie oben.
+planora-mesh = { path = "../planora-mesh" }
 
 [lints]
 workspace = true

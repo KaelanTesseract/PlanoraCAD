@@ -3444,6 +3444,7 @@ dependencies = [
  "planora-i18n",
  "planora-math",
  "planora-measure",
+ "planora-mesh",
  "proptest",
  "rayon",
 ]

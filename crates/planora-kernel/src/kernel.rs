@@ -8,6 +8,7 @@ use crate::ids::Id;
 use crate::primitives;
 use crate::profile::{Profile, ProfileLoop};
 use crate::revolve::revolve;
+use crate::revolve_sweep::revolve_sweep;
 use crate::topology::{Edge, Face, Solid};
 use crate::validate::{ValidationError, ValidationReport, validate_with};
 use planora_math::{DMat4, DVec3, Frame, Tolerance};
@@ -29,6 +30,15 @@ pub trait Kernel {
     fn make_sphere(&self, radius: f64) -> Result<Solid, KernelError>;
     fn make_cone(&self, radius: f64, height: f64) -> Result<Solid, KernelError>;
     fn revolve(&self, chain: &ProfileLoop, frame: &Frame) -> Result<Solid, KernelError>;
+    /// Dreht ein (r, z)-Profil um die z-Achse von `frame` von `start` um `sweep` ∈ (0, TAU]
+    /// (siehe [`crate::revolve_sweep::revolve_sweep`]).
+    fn revolve_sweep(
+        &self,
+        profile: &Profile,
+        frame: &Frame,
+        start: f64,
+        sweep: f64,
+    ) -> Result<Solid, KernelError>;
     fn transform(&self, solid: &Solid, matrix: &DMat4) -> Result<Solid, KernelError>;
     fn validate(&self, solid: &Solid) -> Result<ValidationReport, ValidationError>;
     fn boolean(&self, a: &Solid, b: &Solid, op: BoolOp) -> Result<Solid, BooleanError>;
@@ -81,6 +91,16 @@ impl Kernel for AnalyticKernel {
 
     fn revolve(&self, chain: &ProfileLoop, frame: &Frame) -> Result<Solid, KernelError> {
         revolve(chain, frame, &self.tolerance)
+    }
+
+    fn revolve_sweep(
+        &self,
+        profile: &Profile,
+        frame: &Frame,
+        start: f64,
+        sweep: f64,
+    ) -> Result<Solid, KernelError> {
+        revolve_sweep(profile, frame, start, sweep, &self.tolerance)
     }
 
     fn transform(&self, solid: &Solid, matrix: &DMat4) -> Result<Solid, KernelError> {

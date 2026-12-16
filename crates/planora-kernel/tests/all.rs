@@ -102,6 +102,8 @@ mod profile;
 mod properties;
 #[path = "revolve.rs"]
 mod revolve;
+#[path = "revolve_sweep.rs"]
+mod revolve_sweep;
 #[path = "roles.rs"]
 mod roles;
 #[path = "roots.rs"]
