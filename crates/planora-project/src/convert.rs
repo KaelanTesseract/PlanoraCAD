@@ -241,11 +241,27 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     }
 }
 /// Braucht der Stand Format 36? Mindestens eine Konstruktionsachse (auch unterdrückt: ihre
-/// Anleitung muss in der Datei stehen).
+/// Anleitung muss in der Datei stehen) oder ein Bezug darauf (Ebene unter Winkel, Drehoptionen,
+/// Drehprofil, Zugrichtung einer Entformungs- oder Zugänglichkeitsanalyse), auch wenn die Achse
+/// selbst gelöscht ist: Genau das lehnt [`has_axis_data`] in einer älteren Datei ab.
 fn needs_format_36(s: &Snapshot) -> bool {
-    s.features
-        .iter()
-        .any(|f| matches!(f.kind, FeatureKind::Axis(_)))
+    let axis = |a: &AxisRef| matches!(a, AxisRef::Construction(_));
+    let direction = |d: &DirectionRef| matches!(d, DirectionRef::ConstructionAxis(_));
+    s.features.iter().any(|f| match &f.kind {
+        FeatureKind::Axis(_) => true,
+        FeatureKind::Plane(p) => matches!(&p.def, PlaneDef::Angle { axis: a, .. } if axis(a)),
+        FeatureKind::Revolve { options, .. } => options
+            .as_ref()
+            .is_some_and(|o| matches!(&o.axis, Some(RevolveAxisRef::Axis(a)) if axis(a))),
+        FeatureKind::Sketch(sf) => sf.copies.iter().any(|c| {
+            matches!(&c.source, CopySource::SpunProfile(p)
+                if matches!(&p.axis, SpunAxis::Ref(a) if axis(a)))
+        }),
+        _ => false,
+    }) || s.materials.analyses.iter().any(|a| {
+        a.draft().is_some_and(|d| direction(&d.direction.reference))
+            || a.accessibility().is_some_and(|d| direction(&d.direction))
+    })
 }
 
 /// Braucht das Feature Format 35? Eine Extrusion mit Optionen, die nicht alle auf der Vorgabe

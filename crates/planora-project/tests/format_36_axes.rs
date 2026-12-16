@@ -214,7 +214,7 @@ fn construction_axis_references_roundtrip() {
             })),
         },
     )
-    .ok();
+    .unwrap();
     // Rotationsprofil einer Skizze
     let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
     let (p, q) = (
@@ -419,4 +419,80 @@ fn invalid_numbers_in_an_axis_are_refused() {
     if r.is_ok() {
         encode_version(&d2.snapshot()).unwrap_err();
     }
+}
+
+/// Skizze mit einem Drehprofil um die Achse `a` (schwacher Bezug, hält die Achse nicht fest).
+fn spun_sketch(a: FeatureId) -> FeatureKind {
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    let (p, q) = (
+        sk.add_point(0.0, 0.0).unwrap(),
+        sk.add_point(5.0, 0.0).unwrap(),
+    );
+    let line = sk.add_line(p, q).unwrap();
+    FeatureKind::Sketch(SketchFeature {
+        sketch: sk,
+        plane: SketchPlane::Standard(StandardPlane::XY),
+        copies: vec![EdgeCopy::new(
+            line,
+            CopySource::SpunProfile(SpunSpec {
+                selection: SpunSelection::Bodies(vec![]),
+                axis: SpunAxis::Ref(AxisRef::Construction(a)),
+                tolerance: 0.1,
+                flip: false,
+            }),
+        )],
+        formulas: Default::default(),
+        text_formulas: Default::default(),
+    })
+}
+
+#[test]
+fn a_dangling_spun_axis_reference_is_still_saved_and_loaded() {
+    let (mut d, _, _, _) = base();
+    let a = d.add_feature("Achse 1", axis(xy_xz())).unwrap();
+    d.add_feature("Skizze 2", spun_sketch(a)).unwrap();
+    // Die Achse ist nur ein schwacher Bezug der Skizze und lässt sich löschen.
+    d.delete(a).unwrap();
+    let snap = d.snapshot();
+    assert!(
+        !snap
+            .features
+            .iter()
+            .any(|f| matches!(f.kind, FeatureKind::Axis(_)))
+    );
+    assert_eq!(required_format(&snap), 36);
+    let text = encode_version(&snap).unwrap();
+    assert_eq!(format_of(&text), 36);
+    let back = decode_version(&text, "x.json").unwrap();
+    let last = back.features.last().unwrap();
+    assert!(same_kind(&last.kind, &spun_sketch(a)));
+    assert_eq!(encode_version(&back).unwrap(), text);
+}
+
+#[test]
+fn a_dangling_pull_direction_is_still_saved_and_loaded() {
+    let (mut d, _, _, _) = base();
+    let a = d.add_feature("Achse 1", axis(xy_xz())).unwrap();
+    let keys = vec![BodyKey {
+        feature: 1,
+        index: 0,
+    }];
+    d.add_draft(DraftDef::new(
+        keys.clone(),
+        PullDirection {
+            reference: DirectionRef::ConstructionAxis(a),
+            flip: false,
+        },
+    ));
+    d.add_accessibility(AccessibilityDef::new(
+        keys,
+        DirectionRef::ConstructionAxis(a),
+    ));
+    d.delete(a).unwrap();
+    let snap = d.snapshot();
+    assert_eq!(required_format(&snap), 36);
+    let text = encode_version(&snap).unwrap();
+    assert_eq!(format_of(&text), 36);
+    let back = decode_version(&text, "x.json").unwrap();
+    assert_eq!(back.materials, snap.materials);
 }
