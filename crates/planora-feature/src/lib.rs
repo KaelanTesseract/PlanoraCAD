@@ -3,6 +3,7 @@
 
 mod analyses;
 mod appearances;
+pub mod axes;
 mod body_extent;
 pub mod canvas;
 pub mod clipboard;
@@ -69,6 +70,10 @@ pub use analyses::{
 pub use appearances::{
     DocAppearances, FaceAppearance, MAX_DESIGN_APPEARANCES, MAX_FACE_APPEARANCES,
     is_custom_appearance,
+};
+pub use axes::{
+    AXIS_MIN_OVERHANG_MM, AxisDef, AxisEdgeRef, AxisFeature, AxisLine, compute_axis,
+    display_segment,
 };
 pub use body_extent::{BodyExtent, extent_of};
 pub use canvas::{

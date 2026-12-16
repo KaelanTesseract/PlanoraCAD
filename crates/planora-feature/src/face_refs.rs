@@ -8,6 +8,7 @@
 //! verloren markiert (Rolle mit [`DROPPED_PREFIX`]) und das spätere Feature meldet einen Fehler
 //! (Spec: nie still eine andere Fläche). Rückgängig stellt den alten Bezug über das Bild her.
 
+use crate::axes::{AxisDef, AxisEdgeRef};
 use crate::model::{CopySource, Document, FeatureId, FeatureKind, IncludeRef, VertexRef};
 use crate::planes::{AxisRef, PlaneBase, PlaneDef, PointRef};
 use crate::refs::{EdgeRef, FaceRef, resolve_face};
@@ -48,6 +49,12 @@ fn revolve_extent(
             crate::extrude_options::ExtentTarget::Base(b) => base(b, out),
             crate::extrude_options::ExtentTarget::Vertex(v) => edge(&mut v.edge, out),
         }
+    }
+}
+
+fn point(p: &mut PointRef, out: &mut dyn FnMut(&mut FaceRef)) {
+    if let PointRef::EdgeEnd { edge: e, .. } = p {
+        edge(e, out);
     }
 }
 
@@ -144,6 +151,23 @@ fn collect(kind: &mut FeatureKind, out: &mut dyn FnMut(&mut FaceRef)) {
             PlaneDef::Tangent { face, base: b, .. } => {
                 out(face);
                 base(b, out);
+            }
+        },
+        FeatureKind::Axis(a) => match &mut a.def {
+            AxisDef::Revolved(face) | AxisDef::PerpAtPoint { face, .. } => out(face),
+            AxisDef::TwoPlanes(a, b) => {
+                base(a, out);
+                base(b, out);
+            }
+            AxisDef::TwoPoints(a, b) => {
+                point(a, out);
+                point(b, out);
+            }
+            AxisDef::Edge(AxisEdgeRef::Body(e)) => edge(e, out),
+            AxisDef::Edge(AxisEdgeRef::Sketch { .. }) => {}
+            AxisDef::PerpToFace { plane, point: p } => {
+                base(plane, out);
+                point(p, out);
             }
         },
         FeatureKind::Canvas(c) => {

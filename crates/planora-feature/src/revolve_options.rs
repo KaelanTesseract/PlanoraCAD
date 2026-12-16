@@ -118,6 +118,7 @@ impl RevolveOptions {
             Some(RevolveAxisRef::Axis(AxisRef::Standard(_))) | None => {}
             Some(RevolveAxisRef::Axis(AxisRef::Edge(e))) => edge_dependencies(e, out),
             Some(RevolveAxisRef::Axis(AxisRef::SketchLine { sketch, .. })) => out.push(*sketch),
+            Some(RevolveAxisRef::Axis(AxisRef::Construction(id))) => out.push(*id),
             Some(RevolveAxisRef::CylinderFace(f)) => out.push(FeatureId(f.origin)),
         }
         let mut extent = |e: &RevolveExtent| {

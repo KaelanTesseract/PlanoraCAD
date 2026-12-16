@@ -55,6 +55,8 @@ pub(crate) struct Computed {
     pub(crate) lost: Vec<crate::model::CopyTarget>,
     /// Koordinatensystem einer Konstruktionsebene.
     pub(crate) plane: Option<planora_math::Frame>,
+    /// Gerade einer Konstruktionsachse.
+    pub(crate) axis: Option<crate::axes::AxisLine>,
     /// Koordinatensystem des Trägers einer Leinwand.
     pub(crate) canvas: Option<planora_math::Frame>,
     /// Nachgeführter Hinweispunkt der Trägerfläche einer Leinwand.
@@ -203,6 +205,11 @@ pub(crate) fn check_parameters(kind: &FeatureKind) -> Result<(), FeatureError> {
         FeatureKind::Plane(p) => {
             if !p.numbers().iter().all(|v| in_range(*v)) {
                 return out(tr!("feature-what-plane"));
+            }
+        }
+        FeatureKind::Axis(a) => {
+            if !a.numbers().iter().all(|v| in_range(*v)) {
+                return out(tr!("feature-what-axis"));
             }
         }
         FeatureKind::MeshBody {
@@ -609,6 +616,17 @@ fn compute_unchecked(
             let frame = crate::planes::compute_plane(doc, pf, &solids, &kernel.tolerance)?;
             Ok(Computed {
                 plane: Some(frame),
+                ..Computed::default()
+            })
+        }
+        FeatureKind::Axis(af) => {
+            for dep in af.dependencies() {
+                ensure_not_mesh(doc, dep)?;
+            }
+            let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
+            let line = crate::axes::compute_axis(doc, af, &solids, &kernel.tolerance)?;
+            Ok(Computed {
+                axis: Some(line),
                 ..Computed::default()
             })
         }

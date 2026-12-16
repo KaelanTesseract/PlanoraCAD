@@ -158,12 +158,13 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
             PlaneDef::Angle { .. } | PlaneDef::Tangent { .. } => vec![Winkel],
             PlaneDef::Mid { .. } | PlaneDef::ThreePoints(_) => Vec::new(),
         },
-        // Die Leinwand hat noch keine formelfähigen Felder (Lage über das Fenster und
+        // Konstruktionsachsen und die Leinwand haben noch keine formelfähigen Felder (Lage über das Fenster und
         // Kalibrieren).
         FeatureKind::Sketch(_)
         | FeatureKind::Boolean { .. }
         | FeatureKind::StepBody { .. }
         | FeatureKind::PluginBody(_)
+        | FeatureKind::Axis(_)
         | FeatureKind::Canvas(_) => Vec::new(),
     }
 }

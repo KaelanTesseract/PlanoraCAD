@@ -452,6 +452,7 @@ impl Document {
                 matches!(s.plane, SketchPlane::OnFace(_)) || !s.copies.is_empty()
             }
             FeatureKind::Plane(p) => p.reads_bodies(),
+            FeatureKind::Axis(a) => a.reads_bodies(),
             FeatureKind::Canvas(c) => matches!(c.base, crate::canvas::CanvasBase::Face(_)),
             // Mit Optionen (Operation, Start „Objekt“, „Auf Objekt“, „Alle“) oder mit Flächen bzw.
             // Kurven als Profil liest die Extrusion vorhandene Körper; ändert sich einer, muss
@@ -602,6 +603,7 @@ impl Document {
             locked,
             lost,
             plane,
+            axis,
             canvas,
             canvas_face,
             participants,
@@ -622,6 +624,7 @@ impl Document {
             lost,
             locked,
             plane,
+            axis,
             canvas,
             participants,
             absorbed,

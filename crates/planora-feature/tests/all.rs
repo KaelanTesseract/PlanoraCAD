@@ -14,6 +14,8 @@
 mod app_perf_timing;
 #[path = "appearances.rs"]
 mod appearances;
+#[path = "axes.rs"]
+mod axes;
 #[path = "balloons.rs"]
 mod balloons;
 #[path = "blend_features.rs"]

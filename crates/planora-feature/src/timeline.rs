@@ -147,7 +147,10 @@ fn produces_body(kind: &FeatureKind) -> bool {
         }
         _ => !matches!(
             kind,
-            FeatureKind::Sketch(_) | FeatureKind::Plane(_) | FeatureKind::Canvas(_)
+            FeatureKind::Sketch(_)
+                | FeatureKind::Plane(_)
+                | FeatureKind::Axis(_)
+                | FeatureKind::Canvas(_)
         ),
     }
 }
@@ -681,6 +684,7 @@ pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
         | FeatureKind::StepBody { .. }
         | FeatureKind::PluginBody(_)
         | FeatureKind::Plane(_)
+        | FeatureKind::Axis(_)
         | FeatureKind::Canvas(_) => Vec::new(),
     }
 }

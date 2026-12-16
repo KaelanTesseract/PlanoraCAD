@@ -29,12 +29,18 @@ pub enum StdAxis {
     Z,
 }
 
-/// Drehachse einer Ebene unter Winkel: Ursprungsachse, gerade Körperkante oder Skizzenlinie.
+/// Drehachse einer Ebene unter Winkel: Ursprungsachse, gerade Körperkante, Skizzenlinie oder
+/// Konstruktionsachse (TP 5c).
 #[derive(Clone, Debug, PartialEq)]
 pub enum AxisRef {
     Standard(StdAxis),
     Edge(EdgeRef),
-    SketchLine { sketch: FeatureId, curve: CurveId },
+    SketchLine {
+        sketch: FeatureId,
+        curve: CurveId,
+    },
+    /// Die berechnete Achse eines früheren Features „Achse“.
+    Construction(FeatureId),
 }
 
 /// Punkt einer Ebene durch drei Punkte: Ursprung, Anfang (`end == false`) oder Ende einer
@@ -86,7 +92,7 @@ impl PlaneBase {
         }
     }
 
-    fn reads_bodies(&self) -> bool {
+    pub(crate) fn reads_bodies(&self) -> bool {
         matches!(self, PlaneBase::Face(_))
     }
 }
@@ -97,7 +103,7 @@ pub(crate) fn edge_dependencies(e: &EdgeRef, out: &mut Vec<FeatureId>) {
 }
 
 impl PointRef {
-    fn dependencies(&self, out: &mut Vec<FeatureId>) {
+    pub(crate) fn dependencies(&self, out: &mut Vec<FeatureId>) {
         match self {
             PointRef::Origin => {}
             PointRef::EdgeEnd { edge, .. } => edge_dependencies(edge, out),
@@ -116,6 +122,7 @@ impl PlaneFeature {
                 AxisRef::Standard(_) => {}
                 AxisRef::Edge(e) => edge_dependencies(e, &mut d),
                 AxisRef::SketchLine { sketch, .. } => d.push(*sketch),
+                AxisRef::Construction(id) => d.push(*id),
             },
             PlaneDef::Mid { a, b } => {
                 a.dependencies(&mut d);
@@ -308,6 +315,23 @@ pub(crate) fn resolve_axis(
             }
             Ok((p0, dir, frame.z))
         }
+        AxisRef::Construction(id) => {
+            let line = doc.axis_line(*id).ok_or_else(|| {
+                let name = doc
+                    .feature(*id)
+                    .map_or_else(String::new, |f| f.name.clone());
+                FeatureError::InvalidInput(tr!("feature-axis-not-axis", name = name))
+            })?;
+            // Bezugsnormale: die z-Achse ohne den Anteil längs der Achse; liegt die Achse (fast)
+            // auf z, stattdessen die Normale von XZ.
+            let seed = if line.dir.dot(DVec3::Z).abs() > 1.0 - 1e-6 {
+                StandardPlane::XZ.frame().z
+            } else {
+                DVec3::Z
+            };
+            let reference = (seed - line.dir * seed.dot(line.dir)).normalize();
+            Ok((line.point, line.dir, reference))
+        }
     }
 }
 
@@ -361,7 +385,7 @@ fn fusion_def_normal(
                 }
                 AxisRef::Standard(StdAxis::Z) => fusion_standard_normal(StandardPlane::XZ),
                 // Kante: Bezug ist die Außennormale der angrenzenden ebenen Fläche, in Fusion wie bei uns.
-                AxisRef::Edge(_) => frame_reference,
+                AxisRef::Edge(_) | AxisRef::Construction(_) => frame_reference,
                 AxisRef::SketchLine { sketch, .. } => {
                     sketch_fusion_normal(doc, *sketch, solids, tol)?
                 }
@@ -465,7 +489,10 @@ fn mid_sum_normal(
 }
 
 /// Berechnete Skizze des Features `id` (Fehler, wenn es keine Skizze ist).
-fn computed_sketch(doc: &Document, id: FeatureId) -> Result<&planora_sketch::Sketch, FeatureError> {
+pub(crate) fn computed_sketch(
+    doc: &Document,
+    id: FeatureId,
+) -> Result<&planora_sketch::Sketch, FeatureError> {
     doc.sketch_of(id).ok_or_else(|| {
         let name = doc.feature(id).map_or_else(String::new, |f| f.name.clone());
         FeatureError::InvalidInput(tr!("feature-not-sketch", name = name))
@@ -473,7 +500,7 @@ fn computed_sketch(doc: &Document, id: FeatureId) -> Result<&planora_sketch::Ske
 }
 
 /// Lage eines Punktes in Weltkoordinaten.
-fn resolve_point(
+pub(crate) fn resolve_point(
     doc: &Document,
     r: &PointRef,
     solids: &[&Solid],
