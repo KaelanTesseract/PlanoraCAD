@@ -10,7 +10,7 @@ use planora_kernel::boolean::{boolean, boolean_cancellable};
 use planora_kernel::{
     AnalyticKernel, BlendEdge, BlendError, BlendKind, BlendRequest, Blended, BoolOp, BooleanError,
     Curve, Face, HalfEdge, Kernel, KernelError, Loop, Profile, Shell, Solid, Surface,
-    revolve_about_line,
+    revolve_about_line, split_lumps,
 };
 use planora_math::{DMat4, DVec2, DVec3, Frame};
 use std::cell::Cell;
@@ -189,8 +189,11 @@ pub fn build_observed(
             unsupported: f.unsupported,
         })?;
         match solid.shell_count() {
-            1 => {}
             0 => return Err(CompoundError::new(n, key, ErrorKind::Vanished)),
+            1 => {}
+            // Mehrere Schalen: ein Körper mit Hohlraum (innere Schale) bleibt ein Körper, nur
+            // getrennte Teile (mehrere äußere Schalen) sind `Splits`.
+            _ if split_lumps(&solid, &kernel.tolerance).len() <= 1 => {}
             _ => return Err(CompoundError::new(n, key, ErrorKind::Splits)),
         }
         delay_for_tests(cancel);
