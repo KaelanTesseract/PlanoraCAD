@@ -559,3 +559,273 @@ fn fusion_vertex_in_the_profile_half_plane_is_refused() {
     let (d, r) = vertex_turn(DVec3::new(25.0, 5.0, 0.0), false);
     assert_error(&d, r, &tr!("revolve-angle-zero"));
 }
+
+// --- Projektionsachse aus: Drehen um die Raumachse (TP 5c, Task 3, Spec §5.2).
+// Die Achse liegt als Skizzenlinie (0,0)–(0,10) auf der Versatzebene XY +10 mm, das Profil ist das
+// Rechteck x 10..20, y 0..10 auf XY (Abstand 10 mm von der Achse, Fußlinie x = 0).
+
+/// Profilskizze auf XY, Platzhalterlinie und die Achse als Verweis auf eine Skizzenlinie `axis`
+/// (Skizzenkoordinaten der Versatzebene).
+fn offset_doc(axis: ((f64, f64), (f64, f64))) -> (Document, FeatureId, CurveId, planes::AxisRef) {
+    let mut d = Document::new();
+    let (s, line) = sketch_on(
+        &mut d,
+        SketchPlane::Standard(StandardPlane::XY),
+        Frame::WORLD,
+        (10.0, 20.0, 0.0, 10.0),
+        ((0.0, 0.0), (0.0, 10.0)),
+    );
+    let plane = d
+        .add_feature(
+            "Ebene 1",
+            FeatureKind::Plane(PlaneFeature {
+                def: PlaneDef::Offset {
+                    base: PlaneBase::Standard(StandardPlane::XY),
+                    distance: 10.0,
+                },
+            }),
+        )
+        .unwrap();
+    let frame = d.plane_frame(plane).unwrap();
+    let (axis_sketch, axis_line) = sketch_on(
+        &mut d,
+        SketchPlane::OnPlane(plane),
+        frame,
+        (30.0, 31.0, 0.0, 1.0),
+        axis,
+    );
+    let axis_ref = planes::AxisRef::SketchLine {
+        sketch: axis_sketch,
+        curve: axis_line,
+    };
+    (d, s, line, axis_ref)
+}
+
+/// Optionen mit der Raumachse `axis`, ohne Projektion, mit den Winkeln von `base`.
+fn space_axis(axis: planes::AxisRef, base: RevolveOptions) -> RevolveOptions {
+    RevolveOptions {
+        axis: Some(RevolveAxisRef::Axis(axis)),
+        project_axis: false,
+        ..base
+    }
+}
+
+#[test]
+fn fusion_offset_axis_without_projection_turns_about_the_space_axis() {
+    // In Fusion gemessen (2026-12-16): Projektionsachse aus, 90° ergibt V 2356,19 mm³,
+    // x 10,000..22,361, z 0,000..30,000.
+    let (mut d, s, line, axis) = offset_doc(((0.0, 0.0), (0.0, 10.0)));
+    let r = revolve(&mut d, s, line, space_axis(axis, angle(90.0)));
+    let b = body_of(&d, r);
+    assert_vol(b, 750.0 * PI);
+    let (lo, hi) = bounds(b);
+    assert_range((lo.x, hi.x), (10.0, 500f64.sqrt()));
+    assert_range((lo.z, hi.z), (0.0, 30.0));
+}
+
+#[test]
+fn fusion_offset_axis_with_projection_stays_as_today() {
+    // Mit Projektionsachse wird die Achse in die Profilebene gelegt: x 0..20, z 0..20.
+    let (mut d, s, line, axis) = offset_doc(((0.0, 0.0), (0.0, 10.0)));
+    let o = RevolveOptions {
+        axis: Some(RevolveAxisRef::Axis(axis)),
+        project_axis: true,
+        ..angle(90.0)
+    };
+    let r = revolve(&mut d, s, line, o);
+    let b = body_of(&d, r);
+    assert_vol(b, 750.0 * PI);
+    let (lo, hi) = bounds(b);
+    assert_range((lo.x, hi.x), (0.0, 20.0));
+    assert_range((lo.z, hi.z), (0.0, 20.0));
+}
+
+#[test]
+fn offset_axis_full_turn() {
+    let (mut d, s, line, axis) = offset_doc(((0.0, 0.0), (0.0, 10.0)));
+    let r = revolve(&mut d, s, line, space_axis(axis, RevolveOptions::default()));
+    assert_vol(body_of(&d, r), 3000.0 * PI);
+}
+
+#[test]
+fn offset_axis_turns_towards_the_sketch_normal_for_both_signs_and_directions() {
+    // Positiver Winkel schwenkt das Profil zur Skizzennormalen (+z), negativer auf die andere
+    // Seite; die Richtung der Achslinie ändert daran nichts.
+    for (from, to) in [((0.0, 0.0), (0.0, 10.0)), ((0.0, 10.0), (0.0, 0.0))] {
+        let (mut d, s, line, axis) = offset_doc((from, to));
+        let plus = revolve(&mut d, s, line, space_axis(axis.clone(), angle(90.0)));
+        let minus = revolve(&mut d, s, line, space_axis(axis, angle(-90.0)));
+        let (lo, hi) = bounds(body_of(&d, plus));
+        assert_range((lo.z, hi.z), (0.0, 30.0));
+        let (lo, hi) = bounds(body_of(&d, minus));
+        assert_range((lo.z, hi.z), (10.0 - 500f64.sqrt(), 0.0));
+    }
+}
+
+#[test]
+fn offset_axis_with_two_sides_covers_both_directions() {
+    let (mut d, s, line, axis) = offset_doc(((0.0, 0.0), (0.0, 10.0)));
+    let o = RevolveOptions {
+        direction: RevolveDirection::TwoSides(RevolveSide2 {
+            extent: RevolveExtent::Angle,
+            angle: 45.0,
+        }),
+        ..angle(90.0)
+    };
+    let r = revolve(&mut d, s, line, space_axis(axis, o));
+    assert_vol(body_of(&d, r), 750.0 * PI * 1.5);
+}
+
+#[test]
+fn tilted_axis_is_refused_by_name() {
+    // Die Ursprungsachse Z steht senkrecht auf der Profilebene und trifft das Profil nicht.
+    let (mut d, s, line) = base();
+    let o = space_axis(planes::AxisRef::Standard(planes::StdAxis::Z), angle(90.0));
+    let r = revolve(&mut d, s, line, o);
+    assert_error(&d, r, &tr!("revolve-axis-tilted"));
+}
+
+#[test]
+fn space_axis_through_the_profile_reports_both_sides() {
+    // Zylinderfläche (r 2, Mitte (15, 5), Achse parallel z) durchstößt das Profil.
+    let (mut d, s, line) = base();
+    let cyl = d
+        .add_feature(
+            "Zylinder 1",
+            FeatureKind::Cylinder {
+                radius: 2.0,
+                height: 5.0,
+                origin: DVec3::new(15.0, 5.0, 20.0),
+            },
+        )
+        .unwrap();
+    let solid = d
+        .visible_bodies()
+        .into_iter()
+        .find(|v| v.body.feature == cyl)
+        .unwrap()
+        .solid
+        .clone();
+    let role = solid
+        .faces
+        .iter()
+        .find_map(|(_, f)| match f.surface {
+            Surface::Cylinder { .. } => f.tag.as_ref().map(|t| t.role.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let face = FaceRef {
+        origin: cyl.0,
+        role,
+        hint: DVec3::new(17.0, 5.0, 22.0),
+    };
+    let o = RevolveOptions {
+        axis: Some(RevolveAxisRef::CylinderFace(face)),
+        project_axis: false,
+        ..angle(90.0)
+    };
+    let r = revolve(&mut d, s, line, o);
+    assert_error(&d, r, &tr!("kernel-revolve-both-sides"));
+}
+
+#[test]
+fn skew_sketch_axis_through_the_profile_at_45_degrees_reports_both_sides() {
+    // Achse in der Profilebene unter 45° durch das Profil (y = x − 5).
+    let mut d = Document::new();
+    let (s, line) = sketch_on(
+        &mut d,
+        SketchPlane::Standard(StandardPlane::XY),
+        Frame::WORLD,
+        (10.0, 20.0, 0.0, 10.0),
+        ((0.0, -5.0), (20.0, 15.0)),
+    );
+    let r = revolve(&mut d, s, line, angle(90.0));
+    assert_error(&d, r, &tr!("kernel-revolve-both-sides"));
+}
+
+#[test]
+fn offset_axis_to_object_is_refused_by_name() {
+    let (mut d, s, line, axis) = offset_doc(((0.0, 0.0), (0.0, 10.0)));
+    let plane = plane_about_y(&mut d, 60.0);
+    let r = revolve(
+        &mut d,
+        s,
+        line,
+        space_axis(axis, to_object(plane_target(plane))),
+    );
+    assert_error(&d, r, &tr!("revolve-offset-to-object"));
+}
+
+#[test]
+fn offset_axis_with_arc_profile_is_refused_by_name() {
+    let mut d = Document::new();
+    let mut sk = Sketch::new(Frame::WORLD, "S", Tolerance::default());
+    let c = sk.add_point(15.0, 5.0).unwrap();
+    sk.add_circle(c, 2.0).unwrap();
+    let s = d
+        .add_feature(
+            "Skizze 1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let plane = d
+        .add_feature(
+            "Ebene 1",
+            FeatureKind::Plane(PlaneFeature {
+                def: PlaneDef::Offset {
+                    base: PlaneBase::Standard(StandardPlane::XY),
+                    distance: 10.0,
+                },
+            }),
+        )
+        .unwrap();
+    let frame = d.plane_frame(plane).unwrap();
+    let (axis_sketch, curve) = sketch_on(
+        &mut d,
+        SketchPlane::OnPlane(plane),
+        frame,
+        (30.0, 31.0, 0.0, 1.0),
+        ((0.0, 0.0), (0.0, 10.0)),
+    );
+    let axis = planes::AxisRef::SketchLine {
+        sketch: axis_sketch,
+        curve,
+    };
+    let r = revolve(&mut d, s, curve, space_axis(axis, angle(90.0)));
+    assert_error(&d, r, &tr!("kernel-revolve-offset-shape"));
+}
+
+#[test]
+fn offset_axis_kernel_refusals_arrive_as_readable_messages() {
+    // Profil über der Fußlinie (x = 15), Teilwinkel, der das Profil mit sich selbst überdeckt,
+    // und ein Winkel unterhalb der Kerntoleranz.
+    let cases = [
+        (
+            ((15.0, 0.0), (15.0, 10.0)),
+            90.0,
+            "kernel-revolve-offset-side",
+        ),
+        (
+            ((0.0, 0.0), (0.0, 10.0)),
+            350.0,
+            "kernel-revolve-offset-overlap",
+        ),
+        (((0.0, 0.0), (0.0, 10.0)), 1e-8, "kernel-revolve-angle"),
+    ];
+    for (line_xy, deg, key) in cases {
+        let (mut d, s, line, axis) = offset_doc(line_xy);
+        let r = revolve(&mut d, s, line, space_axis(axis, angle(deg)));
+        let text = match key {
+            "kernel-revolve-offset-side" => tr!("kernel-revolve-offset-side"),
+            "kernel-revolve-offset-overlap" => tr!("kernel-revolve-offset-overlap"),
+            _ => tr!("kernel-revolve-angle"),
+        };
+        assert_error(&d, r, &text);
+    }
+}

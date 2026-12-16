@@ -395,7 +395,7 @@ fn axis_off_plane_with_projection_on_projects() {
 }
 
 #[test]
-fn axis_off_plane_with_projection_off_is_a_named_error() {
+fn axis_off_plane_with_projection_off_turns_about_the_space_axis() {
     let (mut d, s, axis) = base();
     let cube = add_box(
         &mut d,
@@ -408,8 +408,9 @@ fn axis_off_plane_with_projection_off_is_a_named_error() {
         DVec3::new(0.0, 0.0, 10.0),
         DVec3::new(0.0, 10.0, 10.0),
     );
+    // Die Kante liegt parallel zur Ebene: Ohne Projektion dreht der Körper um die Raumachse.
     let r = revolve(&mut d, s, axis, Some(option_axis(edge, false, 90.0)));
-    assert_error(&d, r, &tr!("revolve-axis-not-in-plane"));
+    assert_vol(body_of(&d, r), 750.0 * PI);
 }
 
 #[test]
