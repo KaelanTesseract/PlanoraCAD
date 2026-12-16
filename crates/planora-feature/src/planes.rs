@@ -6,7 +6,7 @@
 //! früherer Features, ändert nichts.
 
 use crate::error::FeatureError;
-use crate::model::{Document, FeatureId, StandardPlane};
+use crate::model::{Document, FeatureId, FeatureKind, SketchPlane, StandardPlane};
 use crate::refs::{EdgeRef, FaceRef, first_face, resolve_edge, resolve_face};
 use planora_i18n::tr;
 use planora_kernel::{Curve, Solid, Surface};
@@ -308,6 +308,100 @@ pub(crate) fn resolve_axis(
             }
             Ok((p0, dir, frame.z))
         }
+    }
+}
+
+/// Skizzennormale, die Autodesk Fusion für die Grundebene hat (an der API gemessen,
+/// n = xDirection × yDirection). Unser Rahmen der XZ-Ebene hat z = −Y, Fusions Normale ist +Y; die
+/// Rahmen selbst bleiben (alte Dateien), nur der Drehsinn der Drehung nutzt diese Normale.
+fn fusion_standard_normal(p: StandardPlane) -> DVec3 {
+    match p {
+        StandardPlane::XY => DVec3::Z,
+        StandardPlane::XZ => DVec3::Y,
+        StandardPlane::YZ => DVec3::X,
+    }
+}
+
+/// Die Skizzennormale wie in Fusion für die Ebene `base` (siehe [`fusion_standard_normal`]):
+/// Grundebene nach Messung, ebene Körperfläche und Konstruktionsebene nach ihrer Definition.
+pub fn fusion_normal(
+    doc: &Document,
+    base: &PlaneBase,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<DVec3, FeatureError> {
+    match base {
+        PlaneBase::Standard(p) => Ok(fusion_standard_normal(*p)),
+        PlaneBase::Face(_) => Ok(resolve_plane_base(doc, base, solids, tol)?.z),
+        PlaneBase::Plane(id) => {
+            // Fehler (Ebene nicht berechnet) wie überall über die Rahmenauflösung melden.
+            resolve_plane_base(doc, base, solids, tol)?;
+            match doc.feature(*id).map(|f| &f.kind) {
+                Some(FeatureKind::Plane(pf)) => fusion_def_normal(doc, pf, solids, tol),
+                _ => Ok(resolve_plane_base(doc, base, solids, tol)?.z),
+            }
+        }
+    }
+}
+
+/// Die Fusion-Normale der Ebene, die `pf` definiert.
+fn fusion_def_normal(
+    doc: &Document,
+    pf: &PlaneFeature,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<DVec3, FeatureError> {
+    match &pf.def {
+        PlaneDef::Offset { base, .. } => fusion_normal(doc, base, solids, tol),
+        PlaneDef::Angle { axis, angle } => {
+            let (origin, dir, frame_reference) = resolve_axis(doc, axis, solids, tol)?;
+            let reference = match axis {
+                AxisRef::Standard(StdAxis::X | StdAxis::Y) => {
+                    fusion_standard_normal(StandardPlane::XY)
+                }
+                AxisRef::Standard(StdAxis::Z) => fusion_standard_normal(StandardPlane::XZ),
+                AxisRef::Edge(_) => frame_reference,
+                AxisRef::SketchLine { sketch, .. } => {
+                    sketch_fusion_normal(doc, *sketch, solids, tol)?
+                }
+            };
+            Ok(angle_frame(origin, dir, reference, *angle).z)
+        }
+        PlaneDef::Mid { a, b } => {
+            let fa = resolve_plane_base(doc, a, solids, tol)?;
+            let fb = resolve_plane_base(doc, b, solids, tol)?;
+            let mid = mid_frame(&fa, &fb, tol)?;
+            let na = fusion_normal(doc, a, solids, tol)?;
+            // Parallel liefert `mid_frame` den Rahmen von `a` unverändert (gleiches z).
+            if mid.z == fa.z {
+                Ok(na)
+            } else {
+                let nb = fusion_normal(doc, b, solids, tol)?;
+                Ok((na - nb).normalize())
+            }
+        }
+        PlaneDef::ThreePoints(_) | PlaneDef::Tangent { .. } => {
+            Ok(compute_plane(doc, pf, solids, tol)?.z)
+        }
+    }
+}
+
+/// Die Fusion-Normale der Ebene der Skizze `sketch`: Grundebene und Konstruktionsebene nach ihrer
+/// Messung, bei einer Skizze auf einer Körperfläche die Außennormale der Fläche.
+pub(crate) fn sketch_fusion_normal(
+    doc: &Document,
+    sketch: FeatureId,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<DVec3, FeatureError> {
+    let sk = computed_sketch(doc, sketch)?;
+    match doc.feature(sketch).map(|f| &f.kind) {
+        Some(FeatureKind::Sketch(sf)) => match &sf.plane {
+            SketchPlane::Standard(p) => Ok(fusion_standard_normal(*p)),
+            SketchPlane::OnFace(_) => Ok(sk.frame().z),
+            SketchPlane::OnPlane(id) => fusion_normal(doc, &PlaneBase::Plane(*id), solids, tol),
+        },
+        _ => Ok(sk.frame().z),
     }
 }
 

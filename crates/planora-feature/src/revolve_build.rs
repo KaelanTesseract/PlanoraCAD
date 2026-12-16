@@ -8,17 +8,21 @@ use crate::error::FeatureError;
 use crate::extrude_build::{face_profiles, merge_profile_tools};
 use crate::extrude_options::ExtentTarget;
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind, ProfileSel};
-use crate::planes::{AxisRef, PlaneBase, resolve_axis};
+use crate::planes::{AxisRef, PlaneBase, resolve_axis, sketch_fusion_normal};
 use crate::refs::{resolve_edge, resolve_face};
 use crate::revolve_options::{RevolveAxisRef, RevolveDirection, RevolveExtent, RevolveOptions};
 use planora_i18n::tr;
 use planora_kernel::{AnalyticKernel, Profile, Solid, Surface, axis_profile, revolve_about_line};
-use planora_math::{DVec2, DVec3, Frame, TAU};
+use planora_math::{DVec2, DVec3, Frame, TAU, Tolerance};
 use planora_sketch::{CurveId, CurveKind, Sketch};
 
 /// Drehsinn eines positiven Winkels gegenüber der Rechtsdrehung um die Achsrichtung (+1: gleich,
 /// −1: umgekehrt). Gegen Fusion gemessen (2026-12-16): Profil x 10..20 mm auf XY, Achse +y,
 /// +90° ergibt z 0..+20 mm – also gegen die Rechtsdrehung (die bei +y nach −z dreht).
+///
+/// Zuerst wird die Achsrichtung so gewählt (siehe [`oriented`]), dass ein positiver Winkel das
+/// Profil zur Drehnormalen (der Skizzennormalen wie in Fusion, [`turn_normal`]) schwenkt; erst
+/// danach gilt dieses Vorzeichen. Volle Drehungen werden nie umorientiert.
 pub const ROTATION_SIGN: f64 = -1.0;
 
 /// Winkelspanne (Grad), ab der die Drehung als voll gilt, und kleinste Spanne, die noch ein
@@ -284,7 +288,7 @@ fn profile_and_axis(
     options: &RevolveOptions,
     visible: &[BodyRef],
     solids: &[&Solid],
-) -> Result<(Frame, Vec<Profile>, DVec2, DVec2), FeatureError> {
+) -> Result<(Frame, Vec<Profile>, DVec2, DVec2, DVec3), FeatureError> {
     let (frame, profiles, sk): (Frame, Vec<Profile>, Option<&Sketch>) = match profiles {
         ProfileSel::Faces(faces) => {
             let (frame, ps) = face_profiles(doc, faces, visible)?;
@@ -299,7 +303,87 @@ fn profile_and_axis(
         }
     };
     let (pa, pb) = plane_axis(doc, id, &frame, options, sk.map(|s| (s, axis)), solids)?;
-    Ok((frame, profiles, pa, pb))
+    let normal = turn_normal(
+        doc,
+        sk.map(|_| sketch),
+        &frame,
+        solids,
+        &doc.kernel.tolerance,
+    );
+    Ok((frame, profiles, pa, pb, normal))
+}
+
+/// Die Drehnormale: Bei einem Profil aus Flächen die Außennormale der Fläche (`frame.z`), bei
+/// einer Skizze die Skizzennormale wie in Fusion ([`sketch_fusion_normal`]); die Rahmen der
+/// Ebenen bleiben unverändert (alte Dateien), nur der Drehsinn folgt dieser Normalen. Ist die
+/// Ebene der Skizze nicht auflösbar, gilt der Rahmen der Skizze.
+fn turn_normal(
+    doc: &Document,
+    sketch: Option<FeatureId>,
+    frame: &Frame,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> DVec3 {
+    sketch
+        .and_then(|s| sketch_fusion_normal(doc, s, solids, tol).ok())
+        .unwrap_or(frame.z)
+}
+
+/// Die Achse `(pa, pb)` in der Richtung, in der ein positiver Winkel das Profil zur Drehnormalen
+/// `normal` schwenkt (`ROTATION_SIGN · af.y · normal > 0` für das Achssystem `af` des Profils);
+/// sonst vertauscht.
+fn oriented(
+    p: &Profile,
+    pa: DVec2,
+    pb: DVec2,
+    frame: &Frame,
+    normal: DVec3,
+    tol: f64,
+) -> Result<(DVec2, DVec2), FeatureError> {
+    let (_, af) = axis_profile(p, pa, pb, frame, tol).map_err(kernel_err)?;
+    if ROTATION_SIGN * af.y.dot(normal) < 0.0 {
+        Ok((pb, pa))
+    } else {
+        Ok((pa, pb))
+    }
+}
+
+/// Bereich der Drehung für das Profil `p` und die Achse, in der der Winkel dann gilt: Bei einer
+/// Teildrehung die zur Drehnormalen orientierte Achse (auch für „Auf Objekt“ und beide Seiten),
+/// bei einer vollen Drehung die Achse unverändert.
+#[allow(clippy::too_many_arguments)]
+fn span_and_axis(
+    doc: &Document,
+    options: &RevolveOptions,
+    p: &Profile,
+    (pa, pb): (DVec2, DVec2),
+    frame: &Frame,
+    normal: DVec3,
+    solids: &[&Solid],
+    tol: f64,
+) -> Result<(Span, DVec2, DVec2), FeatureError> {
+    let af_of = |a: DVec2, b: DVec2| -> Result<Option<Frame>, FeatureError> {
+        if needs_axis_frame(options) {
+            Ok(Some(
+                axis_profile(p, a, b, frame, tol).map_err(kernel_err)?.1,
+            ))
+        } else {
+            Ok(None)
+        }
+    };
+    let span = angle_span(doc, options, frame, af_of(pa, pb)?.as_ref(), solids)?;
+    if matches!(span, Span::Full) {
+        return Ok((span, pa, pb));
+    }
+    let (qa, qb) = oriented(p, pa, pb, frame, normal, tol)?;
+    if (qa, qb) == (pa, pb) {
+        return Ok((span, pa, pb));
+    }
+    // Die Enden von „Auf Objekt“ hängen am Achssystem: mit der orientierten Achse neu rechnen.
+    match angle_span(doc, options, frame, af_of(qa, qb)?.as_ref(), solids)? {
+        Span::Full => Ok((Span::Full, pa, pb)),
+        part => Ok((part, qa, qb)),
+    }
 }
 
 /// Lage der Drehachse für die Winkelgriffe des Fensters.
@@ -347,9 +431,16 @@ pub(crate) fn axis_geometry(
     let default = RevolveOptions::default();
     let options = options.as_deref().unwrap_or(&default);
     let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
-    let (frame, profiles, pa, pb) =
+    let (frame, profiles, pa, pb, normal) =
         profile_and_axis(doc, id, *sketch, profiles, *axis, options, visible, &solids)?;
     let tol = kernel.tolerance.linear;
+    // Die Griffe folgen der orientierten Achse des ersten Profils (außer bei voller Drehung); ein
+    // Fehler der Winkel („Auf Objekt“) lässt die Achse, wie sie ist.
+    let (pa, pb) = match profiles.first() {
+        Some(p) => span_and_axis(doc, options, p, (pa, pb), &frame, normal, &solids, tol)
+            .map_or((pa, pb), |(_, a, b)| (a, b)),
+        None => (pa, pb),
+    };
     let mut found: Option<Frame> = None;
     let mut radius = 0.0_f64;
     for p in &profiles {
@@ -394,21 +485,22 @@ pub(crate) fn tools(
     let options = options.as_deref().unwrap_or(&default);
     check_options(options)?;
     let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
-    let (frame, profiles, pa, pb) =
+    let (frame, profiles, pa, pb, normal) =
         profile_and_axis(doc, id, *sketch, profiles, *axis, options, visible, &solids)?;
     let tol = &kernel.tolerance;
     let mut out = Vec::with_capacity(profiles.len());
     for p in &profiles {
-        let af = if needs_axis_frame(options) {
-            Some(
-                axis_profile(p, pa, pb, &frame, tol.linear)
-                    .map_err(kernel_err)?
-                    .1,
-            )
-        } else {
-            None
-        };
-        let (start, sweep) = match angle_span(doc, options, &frame, af.as_ref(), &solids)? {
+        let (span, pa, pb) = span_and_axis(
+            doc,
+            options,
+            p,
+            (pa, pb),
+            &frame,
+            normal,
+            &solids,
+            tol.linear,
+        )?;
+        let (start, sweep) = match span {
             // Volle Drehung: genau 2π, damit der alte Weg des Kernels greift (bitgleich).
             Span::Full => (0.0, TAU),
             Span::Part { lo, hi } => (lo.to_radians(), (hi - lo).to_radians()),

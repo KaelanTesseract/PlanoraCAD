@@ -367,3 +367,195 @@ fn fusion_to_object_plus_60_plane_gives_120_degrees_on_the_plus_z_side() {
     assert_near(lo.z, 0.0, "−60 z min");
     assert_near(hi.z, 20.0 * 60f64.to_radians().sin(), "−60 z max");
 }
+
+// --- Drehsinn nach der Skizzennormalen wie in Fusion (TP 5c, Task 1, Spec §5.1).
+// Ein positiver Winkel schwenkt das Profil zuerst zur Skizzennormalen; die Richtung der Achslinie
+// und die Seite des Profils ändern daran nichts.
+
+/// Skizze auf `plane` mit dem Rechteck `x0..x1` × `y0..y1` und der Achslinie `a`–`b` (Skizzen-
+/// koordinaten).
+fn sketch_on(
+    d: &mut Document,
+    plane: SketchPlane,
+    frame: Frame,
+    rect: (f64, f64, f64, f64),
+    axis: ((f64, f64), (f64, f64)),
+) -> (FeatureId, CurveId) {
+    let mut sk = Sketch::new(frame, "S", Tolerance::default());
+    let (p, q) = (
+        sk.add_point(axis.0.0, axis.0.1).unwrap(),
+        sk.add_point(axis.1.0, axis.1.1).unwrap(),
+    );
+    let line = sk.add_line(p, q).unwrap();
+    sk.set_construction(line, true).unwrap();
+    sk.add_rectangle(DVec2::new(rect.0, rect.2), DVec2::new(rect.1, rect.3))
+        .unwrap();
+    let s = d
+        .add_feature(
+            "Skizze 1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane,
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    (s, line)
+}
+
+fn assert_range(got: (f64, f64), want: (f64, f64)) {
+    assert!(
+        (got.0 - want.0).abs() < 0.05 && (got.1 - want.1).abs() < 0.05,
+        "{got:?} statt {want:?}"
+    );
+}
+
+/// 90°-Drehung des Rechtecks auf XY (x 10..20, y 0..10) um die Linie `axis`.
+fn turn_on_xy(rect: (f64, f64, f64, f64), axis: ((f64, f64), (f64, f64))) -> (Document, FeatureId) {
+    let mut d = Document::new();
+    let (s, line) = sketch_on(
+        &mut d,
+        SketchPlane::Standard(StandardPlane::XY),
+        Frame::WORLD,
+        rect,
+        axis,
+    );
+    let r = revolve(&mut d, s, line, angle(90.0));
+    (d, r)
+}
+
+#[test]
+fn fusion_reversed_axis_line_still_turns_towards_plus_z() {
+    let (d, r) = turn_on_xy((10.0, 20.0, 0.0, 10.0), ((0.0, 10.0), (0.0, 0.0)));
+    let b = body_of(&d, r);
+    assert_vol(b, 750.0 * PI);
+    assert_range((bounds(b).0.z, bounds(b).1.z), (0.0, 20.0));
+}
+
+#[test]
+fn fusion_profile_left_of_the_axis_turns_towards_plus_z() {
+    let (d, r) = turn_on_xy((-20.0, -10.0, 0.0, 10.0), ((0.0, 0.0), (0.0, 10.0)));
+    let b = body_of(&d, r);
+    assert_vol(b, 750.0 * PI);
+    let (lo, hi) = bounds(b);
+    assert_range((lo.z, hi.z), (0.0, 20.0));
+    assert_range((lo.x, hi.x), (-20.0, 0.0));
+}
+
+#[test]
+fn fusion_sketch_on_xz_turns_towards_plus_y() {
+    let mut d = Document::new();
+    let (s, line) = sketch_on(
+        &mut d,
+        SketchPlane::Standard(StandardPlane::XZ),
+        StandardPlane::XZ.frame(),
+        (10.0, 20.0, 0.0, 10.0),
+        ((0.0, 0.0), (0.0, 10.0)),
+    );
+    let r = revolve(&mut d, s, line, angle(90.0));
+    let b = body_of(&d, r);
+    assert_vol(b, 750.0 * PI);
+    let (lo, hi) = bounds(b);
+    assert_range((lo.y, hi.y), (0.0, 20.0));
+    assert_range((lo.x, hi.x), (0.0, 20.0));
+}
+
+#[test]
+fn sketch_on_an_xz_offset_plane_turns_towards_plus_y() {
+    let mut d = Document::new();
+    let plane = d
+        .add_feature(
+            "Ebene 1",
+            FeatureKind::Plane(PlaneFeature {
+                def: PlaneDef::Offset {
+                    base: PlaneBase::Standard(StandardPlane::XZ),
+                    distance: 10.0,
+                },
+            }),
+        )
+        .unwrap();
+    let frame = d.plane_frame(plane).unwrap();
+    let (s, line) = sketch_on(
+        &mut d,
+        SketchPlane::OnPlane(plane),
+        frame,
+        (10.0, 20.0, 0.0, 10.0),
+        ((0.0, 0.0), (0.0, 10.0)),
+    );
+    let r = revolve(&mut d, s, line, angle(90.0));
+    let b = body_of(&d, r);
+    assert_vol(b, 750.0 * PI);
+    // Der Rahmen der Ebene hat z = −Y; gedreht wird trotzdem von der Ebene aus nach +Y.
+    let (lo, hi) = bounds(b);
+    assert_range((lo.y, hi.y), (frame.origin.y, frame.origin.y + 20.0));
+}
+
+#[test]
+fn fusion_sketch_on_yz_turns_towards_plus_x() {
+    let mut d = Document::new();
+    let (s, line) = sketch_on(
+        &mut d,
+        SketchPlane::Standard(StandardPlane::YZ),
+        StandardPlane::YZ.frame(),
+        (10.0, 20.0, 0.0, 10.0),
+        ((0.0, 0.0), (0.0, 10.0)),
+    );
+    let r = revolve(&mut d, s, line, angle(90.0));
+    let b = body_of(&d, r);
+    assert_vol(b, 750.0 * PI);
+    let (lo, hi) = bounds(b);
+    assert_range((lo.x, hi.x), (0.0, 20.0));
+}
+
+#[test]
+fn fusion_axis_x_turns_towards_plus_z() {
+    let (d, r) = turn_on_xy((0.0, 10.0, 10.0, 20.0), ((0.0, 0.0), (10.0, 0.0)));
+    let b = body_of(&d, r);
+    assert_vol(b, 750.0 * PI);
+    assert_range((bounds(b).0.z, bounds(b).1.z), (0.0, 20.0));
+}
+
+/// Auf XY (Rechteck x 10..20, y 0..10) und mit dem Eckpunkt `at` als Ziel; Achse nach oben oder
+/// nach unten gezeichnet.
+fn vertex_turn(at: DVec3, axis_down: bool) -> (Document, FeatureId) {
+    let axis = if axis_down {
+        ((0.0, 10.0), (0.0, 0.0))
+    } else {
+        ((0.0, 0.0), (0.0, 10.0))
+    };
+    let mut d = Document::new();
+    let (s, line) = sketch_on(
+        &mut d,
+        SketchPlane::Standard(StandardPlane::XY),
+        Frame::WORLD,
+        (10.0, 20.0, 0.0, 10.0),
+        axis,
+    );
+    let target = vertex_at(&mut d, at);
+    let r = revolve(&mut d, s, line, to_object(target));
+    (d, r)
+}
+
+#[test]
+fn fusion_vertex_opposite_gives_180_degrees() {
+    for down in [false, true] {
+        let (d, r) = vertex_turn(DVec3::new(-15.0, 5.0, 0.0), down);
+        assert_vol(body_of(&d, r), 1500.0 * PI);
+    }
+}
+
+#[test]
+fn fusion_vertex_above_gives_45_degrees_for_both_line_directions() {
+    for down in [false, true] {
+        let (d, r) = vertex_turn(DVec3::new(15.0, 5.0, 15.0), down);
+        assert_vol(body_of(&d, r), 375.0 * PI);
+    }
+}
+
+#[test]
+fn fusion_vertex_in_the_profile_half_plane_is_refused() {
+    let (d, r) = vertex_turn(DVec3::new(25.0, 5.0, 0.0), false);
+    assert_error(&d, r, &tr!("revolve-angle-zero"));
+}
