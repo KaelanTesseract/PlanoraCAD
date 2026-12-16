@@ -1121,3 +1121,32 @@ fn preview_error_is_plain_and_blocks_create() {
     assert!(rig.tab().dialog.is_none());
     assert_eq!(rig.st().document.features().len(), features + 1);
 }
+
+#[test]
+fn body_list_heading_follows_the_operation() {
+    // Handtest Befund 5: Bei Verbinden hieß die Liste noch „Objekte zum Ausschneiden“.
+    let mut w = ws();
+    let s = &mut w.active_tab_mut().state;
+    small_box(s, "Teil 1", DVec3::new(0.5, 1.0, -0.5), 1.0);
+    let sk = revolve_sketch(s);
+    s.selected_feature = Some(sk);
+    w.observe_history(false);
+    let mut rig = Rig::new(w);
+    open(&mut rig);
+    let headings = [
+        (BodyOp::Join, tr!("extrude-objects-to-join")),
+        (BodyOp::Cut, tr!("extrude-objects-to-cut")),
+        (BodyOp::Intersect, tr!("extrude-objects-to-intersect")),
+    ];
+    for (op, heading) in &headings {
+        rig.form().set_op(*op);
+        let seen = rig.settle();
+        assert!(in_dialog(&seen, heading), "{op:?}: {}", all(&seen));
+        for (_, other) in headings.iter().filter(|(o, _)| o != op) {
+            assert!(!in_dialog(&seen, other), "{op:?}: {other}");
+        }
+    }
+    with_lang(&english(), || {
+        assert_eq!(tr!("extrude-objects-to-join"), "Objects To Join");
+    });
+}

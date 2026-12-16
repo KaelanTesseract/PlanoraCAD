@@ -154,7 +154,8 @@ fn facade_reports_kinds_and_counts_without_indexing() {
     let solid = k().make_cylinder(2.0, 5.0).unwrap();
     let (faces, edges) = k().counts(&solid);
     assert_eq!(faces, solid.faces.len());
-    assert_eq!(edges, solid.edges.len());
+    // Die Naht der Mantelfläche zählt wie in Fusion nicht als Kante.
+    assert_eq!(edges, solid.edges.len() - 1);
     let kinds: Vec<_> = solid
         .faces
         .iter()

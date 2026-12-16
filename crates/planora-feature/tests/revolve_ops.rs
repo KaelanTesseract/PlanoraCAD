@@ -511,3 +511,50 @@ fn touched_bodies_and_tool_bounds_work_for_revolve() {
             .is_empty()
     );
 }
+
+/// Ring 270° als neuer Körper, dann −90° mit Verbinden (füllt die Lücke): Profil x 10..20,
+/// y 0..10 auf XY um die y-Achse.
+fn ring_and_gap(d: &mut Document) -> FeatureId {
+    let (s, refs, axis) = skizze(d, StandardPlane::XY, (0.0, 10.0), (10.0, 0.0, 20.0, 10.0));
+    let with = |op: BodyOp, angle: f64| FeatureKind::Revolve {
+        sketch: s,
+        profiles: ProfileSel::Refs(refs.clone()),
+        axis,
+        options: Some(Box::new(RevolveOptions {
+            op,
+            extent: RevolveExtent::Angle,
+            angle,
+            participants: Participants::Auto,
+            ..Default::default()
+        })),
+    };
+    let ring = d
+        .add_feature("Drehen 1", with(BodyOp::NewBody, 270.0))
+        .unwrap();
+    assert_eq!(status(d, ring), FeatureStatus::Ok);
+    let gap = d
+        .add_feature("Drehen 2", with(BodyOp::Join, -90.0))
+        .unwrap();
+    assert_eq!(status(d, gap), FeatureStatus::Ok);
+    gap
+}
+
+#[test]
+fn join_filling_the_gap_of_a_ring_merges_the_same_faces_like_fusion() {
+    // In Fusion gemessen (Handtest Befund 5): 9,4248 cm³, 4 Flächen, 4 Kanten – die gleichen
+    // Flächen beider Stücke (Zylinder, Ebenen) werden eins, keine Naht.
+    let mut d = Document::new();
+    ring_and_gap(&mut d);
+    let v = visible(&d);
+    assert_eq!(v.len(), 1, "{v:?}");
+    let s = d.body(v[0]).unwrap();
+    assert_volume(s, 3000.0 * PI);
+    // Wie die volle Drehung: 4 Flächen, 4 Kreise und je Zylinder eine Naht, die wie in Fusion
+    // nicht als Kante zählt.
+    assert_eq!((s.faces.len(), s.edges.len()), (4, 6));
+    assert_eq!(
+        planora_kernel::Kernel::counts(&planora_kernel::AnalyticKernel::default(), s),
+        (4, 4)
+    );
+    assert!(planora_kernel::validate::validate(s).is_ok());
+}

@@ -62,6 +62,8 @@ mod curvature;
 mod extrude;
 #[path = "extrude_taper.rs"]
 mod extrude_taper;
+#[path = "face_merge.rs"]
+mod face_merge;
 #[path = "face_profile.rs"]
 mod face_profile;
 #[path = "geometry.rs"]

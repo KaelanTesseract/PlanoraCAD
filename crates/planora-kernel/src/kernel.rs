@@ -9,7 +9,7 @@ use crate::primitives;
 use crate::profile::{Profile, ProfileLoop};
 use crate::revolve::revolve;
 use crate::revolve_sweep::revolve_sweep;
-use crate::topology::{Edge, Face, Solid};
+use crate::topology::{Edge, Face, Solid, edge_uses};
 use crate::validate::{ValidationError, ValidationReport, validate_with};
 use planora_math::{DMat4, DVec3, Frame, Tolerance};
 
@@ -128,6 +128,14 @@ impl Kernel for AnalyticKernel {
     }
 
     fn counts(&self, solid: &Solid) -> (usize, usize) {
-        (solid.faces.len(), solid.edges.len())
+        // Eine Naht (eine Kante, die eine gekrümmte Fläche zweimal durchläuft, etwa beim vollen
+        // Zylinder) ist wie in Fusion keine Kante.
+        let seams = edge_uses(solid)
+            .iter()
+            .filter(|u| {
+                matches!(u[..], [a, b] if a.0 == b.0) && solid.faces[u[0].0].patch.is_some()
+            })
+            .count();
+        (solid.faces.len(), solid.edges.len() - seams)
     }
 }

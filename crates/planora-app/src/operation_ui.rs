@@ -216,7 +216,7 @@ pub fn operation_row(ui: &mut egui::Ui, choice: &mut OpChoice) -> bool {
     chosen
 }
 
-/// Objekte zum Ausschneiden: beim Bearbeiten (`editing`) der Umschalter, dann die Körper mit
+/// Objekte zum Verbinden, Ausschneiden bzw. für die Schnittmenge: beim Bearbeiten (`editing`) der Umschalter, dann die Körper mit
 /// Häkchen (`salt` trennt die Liste je Fenster).
 pub fn body_rows(
     ui: &mut egui::Ui,
@@ -226,7 +226,12 @@ pub fn body_rows(
     bodies: &[(BodyRef, String, bool)],
 ) {
     ui.add_space(4.0);
-    ui.label(tr!("extrude-objects-to-cut"));
+    // Die Überschrift nennt die gewählte Operation (wie in Fusion).
+    ui.label(match choice.op {
+        BodyOp::Join => tr!("extrude-objects-to-join"),
+        BodyOp::Intersect => tr!("extrude-objects-to-intersect"),
+        _ => tr!("extrude-objects-to-cut"),
+    });
     if editing {
         ui.horizontal(|ui| {
             ui.radio_value(&mut choice.auto, true, tr!("extrude-participants-auto"));

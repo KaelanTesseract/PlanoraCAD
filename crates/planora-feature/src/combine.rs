@@ -378,7 +378,11 @@ pub(crate) fn combine(
                 });
                 results.push(Outcome::Joined);
             }
-            united = Some(match pieces {
+            // Gleiche Flächen der Stücke werden wie in Fusion eine (keine Naht, Handtest Drehen
+            // Befund 5); lässt sich das nicht sauber machen, bleibt die Vereinigung, wie sie ist.
+            let merged =
+                |s: Solid| planora_kernel::merge_same_faces(&s, &kernel.tolerance).unwrap_or(s);
+            united = Some(merged(match pieces {
                 Some(p) => {
                     let g = gather_lumps(&p);
                     // Schutznetz (Review N5): Die Teile sind je für sich gültig und überlappen
@@ -391,7 +395,7 @@ pub(crate) fn combine(
                     g
                 }
                 None => all,
-            });
+            }));
         }
     }
 
