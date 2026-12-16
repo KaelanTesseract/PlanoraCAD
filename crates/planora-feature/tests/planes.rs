@@ -758,3 +758,95 @@ fn sketch_on_a_box_face_has_the_outer_normal_on_all_six_faces() {
         assert_near(got, n);
     }
 }
+
+/// Drehnormale einer Skizze auf der Ebene `base`; liefert sie samt Skizzenrahmen und Fusion-Normale.
+fn turn_of(d: &mut Document, base: SketchPlane) -> (DVec3, DVec3, DVec3) {
+    let sk = Sketch::new(Frame::WORLD, "S", Tolerance::default());
+    let s = d
+        .add_feature(
+            "Skizze1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: base.clone(),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let frame = *d.sketch_of(s).unwrap().frame();
+    let tol = Tolerance::default();
+    let turn = planes::sketch_turn_normal(d, s, &frame, &[], &tol);
+    let fusion = match base {
+        SketchPlane::Standard(p) => PlaneBase::Standard(p),
+        SketchPlane::OnPlane(id) => PlaneBase::Plane(id),
+        SketchPlane::OnFace(_) => unreachable!(),
+    };
+    let fusion = planes::fusion_normal(d, &fusion, &[], &tol).unwrap();
+    (turn, frame.z, fusion)
+}
+
+#[test]
+fn turn_normal_is_always_parallel_to_the_sketch_frame() {
+    let mut d = Document::new();
+    let (sx, lx) = line_sketch(&mut d, StandardPlane::XZ);
+    let mut planes_list: Vec<(FeatureId, bool)> = Vec::new();
+    let mut add = |d: &mut Document, def: PlaneDef, matches: bool| {
+        let id = d.add_feature("Ebene", plane(def)).unwrap();
+        planes_list.push((id, matches));
+    };
+    add(
+        &mut d,
+        PlaneDef::Offset {
+            base: PlaneBase::Standard(StandardPlane::XZ),
+            distance: 10.0,
+        },
+        true,
+    );
+    for axis in [AxisRef::Standard(StdAxis::X), AxisRef::Standard(StdAxis::Z)] {
+        add(&mut d, PlaneDef::Angle { axis, angle: 30.0 }, true);
+    }
+    add(
+        &mut d,
+        PlaneDef::Angle {
+            axis: AxisRef::SketchLine {
+                sketch: sx,
+                curve: lx,
+            },
+            angle: 30.0,
+        },
+        true,
+    );
+    // Mittelebenen: Die drei mit XZ legt `mid_frame` auf die andere Winkelhalbierende als Fusion.
+    use StandardPlane::{XY, XZ, YZ};
+    for (a, b, matches) in [
+        (XZ, XY, false),
+        (XY, XZ, false),
+        (XY, YZ, true),
+        (YZ, XZ, false),
+    ] {
+        add(
+            &mut d,
+            PlaneDef::Mid {
+                a: PlaneBase::Standard(a),
+                b: PlaneBase::Standard(b),
+            },
+            matches,
+        );
+    }
+    for (id, matches) in planes_list {
+        let (turn, z, fusion) = turn_of(&mut d, SketchPlane::OnPlane(id));
+        assert!(
+            (turn.dot(z).abs() - 1.0).abs() < 1e-9,
+            "{turn} nicht parallel zu {z}"
+        );
+        if matches {
+            assert_near(turn, fusion);
+        }
+    }
+    for p in [XY, XZ, YZ] {
+        let (turn, z, fusion) = turn_of(&mut d, SketchPlane::Standard(p));
+        assert!((turn.dot(z).abs() - 1.0).abs() < 1e-9);
+        assert_near(turn, fusion);
+    }
+}

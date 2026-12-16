@@ -406,6 +406,64 @@ pub(crate) fn sketch_fusion_normal(
     }
 }
 
+/// Drehnormale der Skizze `sketch` für die Drehung: immer ±z des Skizzenrahmens `frame`, nie ein
+/// Vektor, der nicht senkrecht auf der Skizzenebene steht. Das Vorzeichen folgt der
+/// Fusion-Normalen ([`sketch_fusion_normal`]). Liegt diese (fast) in der Skizzenebene, weil
+/// `mid_frame` bei sich schneidenden Mittelebenen mit XZ die andere Winkelhalbierende als Fusion
+/// wählt, gibt `normalize(n_a + n_b)` der Fusion-Normalen beider Basisebenen das Vorzeichen; ist
+/// auch das (fast) senkrecht zu `frame.z`, gilt `frame.z`.
+pub fn sketch_turn_normal(
+    doc: &Document,
+    sketch: FeatureId,
+    frame: &Frame,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> DVec3 {
+    const EPS: f64 = 1e-6;
+    let sign_of = |n: DVec3| {
+        let d = frame.z.dot(n.normalize_or_zero());
+        (d.abs() > EPS).then(|| frame.z * d.signum())
+    };
+    let fusion = sketch_fusion_normal(doc, sketch, solids, tol).ok();
+    if let Some(n) = fusion.and_then(sign_of) {
+        return n;
+    }
+    // Ein Fehler hier ist harmlos: Dann ist die Skizze selbst fehlerhaft, es gilt der Rahmen.
+    let mid = match doc.feature(sketch).map(|f| &f.kind) {
+        Some(FeatureKind::Sketch(sf)) => match &sf.plane {
+            SketchPlane::OnPlane(id) => mid_sum_normal(doc, *id, solids, tol),
+            _ => None,
+        },
+        _ => None,
+    };
+    mid.and_then(sign_of).unwrap_or(frame.z)
+}
+
+/// `normalize(n_a + n_b)` der Fusion-Normalen der Basisebenen, wenn die Ebene `id` (auch über
+/// Versatzebenen) eine Mittelebene ist.
+fn mid_sum_normal(
+    doc: &Document,
+    id: FeatureId,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Option<DVec3> {
+    let Some(FeatureKind::Plane(pf)) = doc.feature(id).map(|f| &f.kind) else {
+        return None;
+    };
+    match &pf.def {
+        PlaneDef::Mid { a, b } => {
+            let na = fusion_normal(doc, a, solids, tol).ok()?;
+            let nb = fusion_normal(doc, b, solids, tol).ok()?;
+            Some((na + nb).normalize_or_zero())
+        }
+        PlaneDef::Offset {
+            base: PlaneBase::Plane(inner),
+            ..
+        } => mid_sum_normal(doc, *inner, solids, tol),
+        _ => None,
+    }
+}
+
 /// Berechnete Skizze des Features `id` (Fehler, wenn es keine Skizze ist).
 fn computed_sketch(doc: &Document, id: FeatureId) -> Result<&planora_sketch::Sketch, FeatureError> {
     doc.sketch_of(id).ok_or_else(|| {

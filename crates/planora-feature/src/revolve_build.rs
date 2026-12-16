@@ -8,7 +8,7 @@ use crate::error::FeatureError;
 use crate::extrude_build::{face_profiles, merge_profile_tools};
 use crate::extrude_options::ExtentTarget;
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind, ProfileSel};
-use crate::planes::{AxisRef, PlaneBase, resolve_axis, sketch_fusion_normal};
+use crate::planes::{AxisRef, PlaneBase, resolve_axis, sketch_turn_normal};
 use crate::refs::{resolve_edge, resolve_face};
 use crate::revolve_options::{RevolveAxisRef, RevolveDirection, RevolveExtent, RevolveOptions};
 use planora_i18n::tr;
@@ -314,9 +314,8 @@ fn profile_and_axis(
 }
 
 /// Die Drehnormale: Bei einem Profil aus Flächen die Außennormale der Fläche (`frame.z`), bei
-/// einer Skizze die Skizzennormale wie in Fusion ([`sketch_fusion_normal`]); die Rahmen der
-/// Ebenen bleiben unverändert (alte Dateien), nur der Drehsinn folgt dieser Normalen. Ist die
-/// Ebene der Skizze nicht auflösbar, gilt der Rahmen der Skizze.
+/// einer Skizze ±`frame.z` mit dem Vorzeichen der Fusion-Normalen ([`sketch_turn_normal`]); die
+/// Rahmen der Ebenen bleiben unverändert (alte Dateien), nur der Drehsinn folgt dieser Normalen.
 fn turn_normal(
     doc: &Document,
     sketch: Option<FeatureId>,
@@ -324,11 +323,7 @@ fn turn_normal(
     solids: &[&Solid],
     tol: &Tolerance,
 ) -> DVec3 {
-    // Ein Fehler hier ist harmlos: Ist die Ebene der Skizze nicht auflösbar, ist die Skizze selbst
-    // fehlerhaft und `profile_and_axis` ist an `input_sketch` schon gescheitert; es gilt der Rahmen.
-    sketch
-        .and_then(|s| sketch_fusion_normal(doc, s, solids, tol).ok())
-        .unwrap_or(frame.z)
+    sketch.map_or(frame.z, |s| sketch_turn_normal(doc, s, frame, solids, tol))
 }
 
 /// Die Achse `(pa, pb)` in der Richtung, in der ein positiver Winkel das Profil zur Drehnormalen
