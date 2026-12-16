@@ -130,6 +130,8 @@ mod restore;
 mod revolve_build;
 #[path = "revolve_extent.rs"]
 mod revolve_extent;
+#[path = "revolve_hand_samples.rs"]
+mod revolve_hand_samples;
 #[path = "revolve_model.rs"]
 mod revolve_model;
 #[path = "revolve_ops.rs"]
