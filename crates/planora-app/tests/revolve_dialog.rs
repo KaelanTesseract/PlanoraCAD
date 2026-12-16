@@ -1203,3 +1203,43 @@ fn new_join_merges_faces_and_a_stored_join_keeps_its_marker() {
     assert_eq!(spec.options.op, BodyOp::Join);
     assert!(!spec.options.merge_faces);
 }
+
+/// Handtest 2, Befund 1: Ein Klick auf eine Zylinderfläche im Profilfeld (Skizzenprofil gewählt)
+/// ändert die Wahl nicht und meldet den eigentlichen Grund (keine ebene Fläche); die Meldung geht
+/// beim nächsten Klick, auch ins Leere.
+#[test]
+fn a_curved_profile_face_changes_nothing_and_its_message_goes_on_the_next_click() {
+    let (w, _sk, _box, cyl) = axis_bodies_ws();
+    let side = {
+        let solid = &w.active_tab().state.bodies[cyl].solid;
+        solid
+            .faces
+            .iter()
+            .map(|(id, _)| id)
+            .find(|id| planora_sketch::plane_of_face(solid, *id).is_none())
+            .expect("Mantelfläche")
+    };
+    let mut rig = Rig::new(w);
+    open(&mut rig);
+    let before = rig.form().profiles().clone();
+    let click = PlaneClick::View(Pick::Face(planora_render::FaceRef {
+        body: cyl,
+        face: side,
+    }));
+    let not_planar = tr!("revolve-face-not-planar");
+    rig.st().plane_pick.as_mut().expect("Wahlmodus").clicked = Some(click);
+    let seen = rig.settle();
+    assert!(in_dialog(&seen, &not_planar), "{}", all(&seen));
+    assert!(!in_dialog(&seen, &tr!("extrude-profile-mix")));
+    assert_eq!(rig.form().profiles(), &before, "Wahl unverändert");
+    // Dieselbe Fläche noch einmal: wieder abgelehnt, die Wahl bleibt.
+    rig.st().plane_pick.as_mut().expect("Wahlmodus").clicked = Some(click);
+    assert!(in_dialog(&rig.settle(), &not_planar));
+    assert_eq!(rig.form().profiles(), &before);
+    // Klick ins Leere: Die Meldung verschwindet.
+    rig.st().plane_pick.as_mut().expect("Wahlmodus").missed = true;
+    let seen = rig.settle();
+    assert!(!in_dialog(&seen, &not_planar), "{}", all(&seen));
+    assert_eq!(rig.with(|f, s| f.error(s)), None);
+    assert_eq!(rig.form().profiles(), &before);
+}

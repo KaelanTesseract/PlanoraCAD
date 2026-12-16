@@ -1116,9 +1116,13 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
             let hit = state.plane_click_at(cursor, viewport, filter);
             hover_plane_click(state, hit);
             if response.clicked()
-                && let (Some(h), Some(pp)) = (hit, state.plane_pick.as_mut())
+                && let Some(pp) = state.plane_pick.as_mut()
             {
-                pp.clicked = Some(h);
+                match hit {
+                    Some(h) => pp.clicked = Some(h),
+                    // Ins Leere (auch kein Profil): Das Fenster nimmt eine stehende Meldung zurück.
+                    None => pp.missed = true,
+                }
             }
         }
     } else if !sketching && state.pending_pick.is_some() {
@@ -1188,10 +1192,13 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                 let hit = state.plane_click_at(cursor, viewport, filter);
                 hover_plane_click(state, hit);
                 if response.clicked()
-                    && let Some(h) = hit
                     && let Some(pick) = state.plane_pick.as_mut()
                 {
-                    pick.clicked = Some(h);
+                    match hit {
+                        Some(h) => pick.clicked = Some(h),
+                        // Ins Leere: Das Fenster nimmt eine stehende Meldung zurück.
+                        None => pick.missed = true,
+                    }
                 }
             }
             None => hover_plane_click(state, None),

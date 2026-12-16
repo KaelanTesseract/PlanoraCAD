@@ -2452,6 +2452,7 @@ revolve-angle = Angle
 revolve-target = Target
 revolve-pick-target = Please pick the object where the revolution ends (plane, planar face or vertex).
 revolve-axis-not-valid = Straight edges, sketch lines, origin axes and cylindrical faces can serve as the axis of revolution.
+revolve-face-not-planar = Only planar faces can be revolved as a profile.
 revolve-axis-hint = Click the axis in the view (straight edge, sketch line, cylindrical face) or choose it from the list.
 extrude-target-behind = The object does not lie fully ahead of the profile in the extrude direction
 extrude-target-parallel = The object is parallel to the extrude direction; the extrusion cannot end there

@@ -1258,6 +1258,11 @@ impl ExtrudeForm {
 
     /// Schaltet eine Fläche bzw. Kurve der Profilwahl um.
     fn toggle_profile(&mut self, state: &AppState, click: PlaneClick) -> Result<(), Msg> {
+        // Eine gewölbte Fläche taugt nie als Profil: Ablehnung, ohne die Wahl anzufassen
+        // (Handtest 2 Drehen, Befund 1; sonst hieß es fälschlich „mischen“).
+        if let PlaneClick::View(Pick::Face(p)) = click {
+            profile_pick_ui::check_profile_face(state, p)?;
+        }
         // Bei Skizzenprofilen nimmt ein Klick auf eine ebene Fläche oder eine Kurve diese als
         // Profil (Handtest A6). Mischen geht nicht: erst die Skizzenprofile abwählen.
         if let (
@@ -1313,6 +1318,10 @@ impl ExtrudeForm {
         }
         if let Some(click) = profile_pick_ui::take_view_click(state) {
             self.take_click(state, click);
+        }
+        // Ein Klick ins Leere ist die nächste Eingabe: Die Meldung zur letzten Wahl geht.
+        if profile_pick_ui::take_missed_click(state) {
+            self.error = None;
         }
         if let Some(id) = profile_pick_ui::new_browser_sketch(state, &mut self.seen_select)
             && self.active == ActiveField::Profiles

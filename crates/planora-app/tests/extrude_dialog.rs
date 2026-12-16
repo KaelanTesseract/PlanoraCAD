@@ -1641,3 +1641,47 @@ fn grip_follows_undo_and_redo_while_the_dialog_is_open() {
     }
     assert!(counts.windows(2).all(|w| w[0] < w[1]), "{counts:?}");
 }
+
+/// Handtest 2 (Drehen), Befund 1, auch hier: Ein Klick auf eine gewölbte Fläche bei gewähltem
+/// Skizzenprofil ändert die Wahl nicht und meldet „keine ebene Fläche“ statt „mischen“; die
+/// Meldung geht beim nächsten Klick ins Leere.
+#[test]
+fn a_curved_profile_face_changes_nothing_and_its_message_goes_on_an_empty_click() {
+    let (mut w, _sk) = sketch_ws();
+    let s = &mut w.active_tab_mut().state;
+    s.document
+        .add_feature(
+            "Zylinder",
+            FeatureKind::Cylinder {
+                radius: 5.0,
+                height: 20.0,
+                origin: DVec3::new(60.0, 0.0, 0.0),
+            },
+        )
+        .unwrap();
+    s.refresh();
+    let solid = &s.bodies[0].solid;
+    let side = solid
+        .faces
+        .iter()
+        .map(|(id, _)| id)
+        .find(|id| planora_sketch::plane_of_face(solid, *id).is_none())
+        .expect("Mantelfläche");
+    let mut rig = Rig::new(w);
+    rig.press(Key::E);
+    let before = rig.form().profiles().clone();
+    let not_planar = planora_i18n::tr!("extrude-face-not-planar");
+    rig.st().plane_pick.as_mut().expect("Wahlmodus").clicked =
+        Some(PlaneClick::View(Pick::Face(planora_render::FaceRef {
+            body: 0,
+            face: side,
+        })));
+    let seen = rig.settle();
+    assert!(has(&seen, &not_planar), "{}", all(&seen));
+    assert!(!has(&seen, &planora_i18n::tr!("extrude-profile-mix")));
+    assert_eq!(rig.form().profiles(), &before, "Wahl unverändert");
+    rig.st().plane_pick.as_mut().expect("Wahlmodus").missed = true;
+    let seen = rig.settle();
+    assert!(!has(&seen, &not_planar), "{}", all(&seen));
+    assert_eq!(rig.form().error(), None);
+}

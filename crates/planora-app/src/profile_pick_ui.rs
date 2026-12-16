@@ -136,6 +136,7 @@ pub fn publish(
     state.plane_pick = Some(PlanePick {
         filter,
         clicked: None,
+        missed: false,
         preview: None,
         grip: None,
         second: None,
@@ -149,6 +150,31 @@ pub fn take_view_click(state: &mut AppState) -> Option<PlaneClick> {
         return None;
     }
     state.plane_pick.as_mut().and_then(|p| p.clicked.take())
+}
+
+/// Ein Klick in der Ansicht ging ins Leere (holt ihn ab): `true`, wenn das geschah.
+pub fn take_missed_click(state: &mut AppState) -> bool {
+    if !state.extrude_view_pick {
+        return false;
+    }
+    state
+        .plane_pick
+        .as_mut()
+        .is_some_and(|p| std::mem::take(&mut p.missed))
+}
+
+/// Prüft, ob Fläche `p` als Profil taugt (eben, an einem Volumenkörper), ohne etwas zu wählen.
+pub fn check_profile_face(state: &AppState, p: planora_render::FaceRef) -> Result<(), Msg> {
+    let planar = state
+        .bodies
+        .get(p.body)
+        .filter(|_| !state.is_mesh(p.body))
+        .is_some_and(|b| plane_of_face(&b.solid, p.face).is_some());
+    if planar {
+        Ok(())
+    } else {
+        Err(crate::msg!("extrude-face-not-planar"))
+    }
 }
 
 /// Eine im Browser neu gewählte Skizze (nur einmal je Wahl).

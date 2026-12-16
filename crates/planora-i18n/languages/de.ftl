@@ -2435,6 +2435,7 @@ revolve-angle = Winkel
 revolve-target = Ziel
 revolve-pick-target = Bitte das Objekt wählen, an dem die Drehung endet (Ebene, ebene Fläche oder Eckpunkt).
 revolve-axis-not-valid = Als Drehachse gehen gerade Kanten, Skizzenlinien, Ursprungsachsen und zylindrische Flächen.
+revolve-face-not-planar = Nur ebene Flächen können als Profil gedreht werden.
 revolve-axis-hint = Achse in der Ansicht anklicken (gerade Kante, Skizzenlinie, zylindrische Fläche) oder aus der Liste wählen.
 extrude-target-behind = Das Objekt liegt nicht vollständig in Extrusionsrichtung vor dem Profil
 extrude-target-parallel = Das Objekt liegt parallel zur Extrusionsrichtung; die Extrusion kann dort nicht enden

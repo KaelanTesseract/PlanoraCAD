@@ -992,7 +992,10 @@ impl RevolveForm {
             PlaneClick::View(Pick::SketchCurve { .. }) => {
                 return Err(crate::msg!("revolve-profile-curves-unsupported"));
             }
-            PlaneClick::View(Pick::Face(_)) => {}
+            // Eine gewölbte Fläche taugt nie als Profil: Ablehnung, ohne die Wahl anzufassen
+            // (Handtest 2, Befund 1; sonst hieß es fälschlich „mischen“).
+            PlaneClick::View(Pick::Face(p)) => profile_pick_ui::check_profile_face(state, p)
+                .map_err(|_| crate::msg!("revolve-face-not-planar"))?,
             _ => return Ok(()),
         }
         // Bei Skizzenprofilen nimmt ein Klick auf eine ebene Fläche diese als Profil. Mischen
@@ -1033,6 +1036,10 @@ impl RevolveForm {
         }
         if let Some(click) = profile_pick_ui::take_view_click(state) {
             self.take_click(state, click);
+        }
+        // Ein Klick ins Leere ist die nächste Eingabe: Die Meldung zur letzten Wahl geht.
+        if profile_pick_ui::take_missed_click(state) {
+            self.error = None;
         }
         if let Some(id) = profile_pick_ui::new_browser_sketch(state, &mut self.seen_select)
             && self.active == RevolveField::Profiles
