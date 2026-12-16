@@ -256,17 +256,18 @@ fn field_keys_follow_the_chosen_options() {
 
 #[test]
 fn only_revolves_with_an_operation_have_combine_data() {
-    // Task 6 schaltet `combines_bodies` für Drehen scharf; bis dahin bleibt es `false`.
+    // Mit Operation ≠ „Neuer Körper“ verrechnet das Drehen Körper (Task 6).
     let join = revolve(Some(RevolveOptions {
         op: BodyOp::Join,
         participants: Participants::Auto,
         ..Default::default()
     }));
-    assert!(!join.combines_bodies());
+    assert!(join.combines_bodies());
     let (op, parts) = join.combine_data().unwrap();
     assert_eq!(op, BodyOp::Join);
     assert_eq!(*parts, Participants::Auto);
     assert!(revolve(None).combine_data().is_none());
+    assert!(!revolve(None).combines_bodies());
     assert!(
         revolve(Some(RevolveOptions::default()))
             .combine_data()

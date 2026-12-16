@@ -103,20 +103,33 @@ fn end_before(doc: &Document, before: Option<FeatureId>) -> usize {
         .unwrap_or_else(|| doc.marker())
 }
 
-/// Hüllen der Werkzeugkörper der Extrusion `kind` vor `before` (dort sichtbare Körper für
+/// Werkzeugkörper der Extrusion oder Drehung `kind` (Verteiler auf `extrude_build` bzw.
+/// `revolve_build`); für andere Arten ein Fehler.
+fn tools_of(
+    doc: &Document,
+    kernel: &planora_kernel::AnalyticKernel,
+    id: FeatureId,
+    kind: &FeatureKind,
+    visible: &[BodyRef],
+) -> Result<Vec<Solid>, FeatureError> {
+    match kind {
+        FeatureKind::Extrude { .. } => crate::extrude_build::tools(doc, kernel, id, kind, visible),
+        FeatureKind::Revolve { .. } => crate::revolve_build::tools(doc, kernel, id, kind, visible),
+        _ => Err(FeatureError::InvalidInput(tr!("feature-kind-fixed"))),
+    }
+}
+
+/// Hüllen der Werkzeugkörper der Extrusion oder Drehung `kind` vor `before` (dort sichtbare Körper für
 /// Flächenprofile und Grenzen).
 fn tool_hulls(
     doc: &Document,
     kind: &FeatureKind,
     before: Option<FeatureId>,
 ) -> Result<Vec<Hull>, FeatureError> {
-    if !matches!(kind, FeatureKind::Extrude { .. }) {
-        return Err(FeatureError::InvalidInput(tr!("feature-kind-fixed")));
-    }
     let visible = doc.visible_at(end_before(doc, before));
     // Die Herkunft der Werkzeugflächen spielt für die Hülle keine Rolle.
     let id = before.unwrap_or(FeatureId(u64::MAX));
-    let tools = crate::extrude_build::tools(doc, &doc.kernel, id, kind, &visible)?;
+    let tools = tools_of(doc, &doc.kernel, id, kind, &visible)?;
     tools
         .iter()
         .map(|t| Hull::of(doc, &doc.kernel, t))
@@ -155,10 +168,12 @@ pub fn extrude_touched_bodies(
     kind: &FeatureKind,
     before: Option<FeatureId>,
 ) -> Result<Vec<BodyRef>, FeatureError> {
-    let FeatureKind::Extrude { options, .. } = kind else {
-        return Err(FeatureError::InvalidInput(tr!("feature-kind-fixed")));
+    let op = match kind {
+        FeatureKind::Extrude { options, .. } => options.as_deref().map(|o| o.op),
+        FeatureKind::Revolve { options, .. } => options.as_ref().map(|o| o.op),
+        _ => return Err(FeatureError::InvalidInput(tr!("feature-kind-fixed"))),
     };
-    let op = match options.as_deref().map(|o| o.op) {
+    let op = match op {
         Some(BodyOp::Cut) => BodyOp::Cut,
         Some(BodyOp::Intersect) => BodyOp::Intersect,
         _ => BodyOp::Join,
@@ -166,7 +181,7 @@ pub fn extrude_touched_bodies(
     let visible = doc.visible_at(end_before(doc, before));
     // Die Herkunft der Werkzeugflächen ist eine Kennung, die kein Feature hat (Probe).
     let id = before.unwrap_or(FeatureId(u64::MAX));
-    let tools = crate::extrude_build::tools(doc, &doc.kernel, id, kind, &visible)?;
+    let tools = tools_of(doc, &doc.kernel, id, kind, &visible)?;
     let probe = match combine(
         doc,
         &doc.kernel,
@@ -612,21 +627,16 @@ impl Document {
         if let Some(r) = &f.result {
             return r.participants.iter().chain(&r.absorbed).copied().collect();
         }
-        match &f.kind {
-            FeatureKind::Extrude {
-                options: Some(o), ..
-            } => match &o.participants {
-                Participants::Fixed(list) => {
-                    let mut out: Vec<BodyRef> = Vec::with_capacity(list.len());
-                    for r in list {
-                        if !out.contains(r) {
-                            out.push(*r);
-                        }
+        match f.kind.combine_data() {
+            Some((_, Participants::Fixed(list))) => {
+                let mut out: Vec<BodyRef> = Vec::with_capacity(list.len());
+                for r in list {
+                    if !out.contains(r) {
+                        out.push(*r);
                     }
-                    out
                 }
-                Participants::Auto => Vec::new(),
-            },
+                out
+            }
             _ => Vec::new(),
         }
     }
@@ -662,7 +672,10 @@ impl Document {
             let Some(producer) = self.feature(r.feature) else {
                 continue;
             };
-            let extrude = matches!(producer.kind, FeatureKind::Extrude { .. });
+            let extrude = matches!(
+                producer.kind,
+                FeatureKind::Extrude { .. } | FeatureKind::Revolve { .. }
+            );
             let Some(res) = producer.result.as_ref() else {
                 continue; // Fehler oder unterdrückt: meldet der normale Weg.
             };
@@ -790,8 +803,10 @@ impl Document {
                         // Nach dem Umstellen auf „Neuer Körper“: eine Kennung aus der Zeit mit
                         // Operation muss bleiben, sonst nähme der Bezug nach dem Laden still den
                         // neuen Körper an seinem Platz.
-                        || (matches!(p.kind, FeatureKind::Extrude { .. })
-                            && *k != natural_key(*r))
+                        || (matches!(
+                            p.kind,
+                            FeatureKind::Extrude { .. } | FeatureKind::Revolve { .. }
+                        ) && *k != natural_key(*r))
                 })
             })
             .copied()

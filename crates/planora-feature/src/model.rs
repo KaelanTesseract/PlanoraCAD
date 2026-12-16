@@ -768,15 +768,10 @@ impl FeatureKind {
         }
     }
 
-    /// Eine Extrusion mit Verbinden, Ausschneiden oder Schnittmenge (TP 5a, Spec §6): Sie
+    /// Eine Extrusion oder Drehung mit Verbinden, Ausschneiden oder Schnittmenge (Spec §6): Sie
     /// verrechnet ihre Werkzeuge mit vorhandenen Körpern und ersetzt diese.
     pub fn combines_bodies(&self) -> bool {
-        // Für `Revolve` schaltet erst TP 5b Task 6 `combine_data` scharf.
-        matches!(
-            self,
-            FeatureKind::Extrude { options: Some(o), .. }
-                if o.op != crate::extrude_options::BodyOp::NewBody
-        )
+        self.combine_data().is_some()
     }
 
     /// Operation und Beteiligte einer Extrusion oder eines Drehens mit Operation ≠ „Neuer

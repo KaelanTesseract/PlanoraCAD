@@ -132,6 +132,8 @@ mod revolve_build;
 mod revolve_extent;
 #[path = "revolve_model.rs"]
 mod revolve_model;
+#[path = "revolve_ops.rs"]
+mod revolve_ops;
 #[path = "section_analysis.rs"]
 mod section_analysis;
 #[path = "shape_comb.rs"]

@@ -466,12 +466,26 @@ fn compute_unchecked(
             );
             Ok(Computed::bodies(bodies))
         }
-        FeatureKind::Revolve { .. } => {
+        FeatureKind::Revolve { options, .. } => {
             // Auch ohne Optionen (volle Drehung um die Skizzenlinie) baut `revolve_build` die
-            // Werkzeuge; der alte Weg des Kernels bleibt dort bitgleich erhalten. Die Operation
-            // und die beteiligten Körper kommen mit TP 5b Task 6.
+            // Werkzeuge; der alte Weg des Kernels bleibt dort bitgleich erhalten.
             let tools = crate::revolve_build::tools(doc, kernel, id, &feature.kind, visible)?;
-            Ok(Computed::bodies(tools))
+            // Neuer Körper: die Werkzeuge selbst; sonst mit den beteiligten Körpern
+            // verrechnet (Spec §6).
+            let Some(o) = options.as_ref().filter(|o| o.op != BodyOp::NewBody) else {
+                return Ok(Computed::bodies(tools));
+            };
+            let combined =
+                crate::combine::combine(doc, kernel, id, o.op, tools, &o.participants, visible)?;
+            Ok(Computed {
+                bodies: combined.bodies,
+                warning: combined.warning,
+                participants: combined.participants,
+                absorbed: combined.absorbed,
+                joined: combined.joined,
+                piece_keys: combined.piece_keys,
+                ..Computed::default()
+            })
         }
         FeatureKind::Boolean { target, tool, op } => {
             let a = visible_body(doc, visible, *target)?;
