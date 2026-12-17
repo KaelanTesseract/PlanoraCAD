@@ -4583,13 +4583,19 @@ Stand: 2026-12-16 (Zweig `feature/tp5c-achsen`). Spec: `docs/superpowers/specs/2
 - [x] 1. Alle sechs Achsarten anlegen (sechs eigene Einträge im Menü „Konstruieren“ unter den Ebenen, nach einem Trennstrich) und ansehen: Vorschau, Richtung, Linie in der Ansicht, Name im Ordner „Konstruktion“.
 - [x] 2. Eine Achse als Drehachse beim Drehen wählen.
 - [x] 3. Eine Achse bearbeiten und löschen, wenn andere Schritte sich auf sie beziehen (Doppelklick, Meldung beim Löschen, abhängige Schritte).
-- [ ] 4. Drehsinn bei umgekehrt gezeichneter Linie: Das Ergebnis ist gleich. (Nur automatisch geprüft.)
+- [x] 4. Drehsinn bei umgekehrt gezeichneter Linie: Das Ergebnis ist gleich. (Handtest 3, 2026-12-17: Teildrehung 90° um eine auf- und eine abwärts gezeichnete Linie, gleiches Ergebnis.)
 - [x] 5. Projektionsachse aus: Drehung um eine Achse außerhalb der Profilebene.
 - [x] 6. M3: „Neuer Körper“ nach einer festen Körperliste; die Liste ist danach leer und der Schritt hängt nicht mehr an den Körpern.
-- [ ] 7. In allen vier Feldern eine Achse in der Ansicht anklicken (Drehen, Ebene unter Winkel, Drehprofil, Zugrichtung). (Von Hand nur Drehen geprüft.)
-- [ ] 8. Eine Achse auf einer Körperfläche oder in einer Ebene wählen.
+- [x] 7. In allen vier Feldern eine Achse in der Ansicht anklicken (Drehen, Ebene unter Winkel, Drehprofil, Zugrichtung). (Handtest 3, 2026-12-17: alle vier gehen; Drehprofil nur mit vollem Drehkörper, siehe Befunde.)
+- [x] 8. Eine Achse auf einer Körperfläche oder in einer Ebene wählen. (Handtest 3, 2026-12-17: Achse quer über die Deckfläche und Achse in „Ebene 1“ werden gewählt; liegt die Achse genau auf einer Körperkante, gewinnt die Kante.)
 - [x] 9. Baumklick bei offenem Fenster „Drehen“. Befund A (Klick ersetzte eine gewählte Achse nicht) behoben in b7f06b11.
 - [x] 10. Abdocken des Fensters „Drehen“: Baumklick, Klick in der Ansicht und Vorschau gehen.
-- [ ] 11. Kernmeldung bei einer Raumachse durch das Profil (die Meldung der Drehung, wenn die Achse das Profil kreuzt). (Nur automatisch geprüft.)
+- [x] 11. Kernmeldung bei einer Raumachse durch das Profil (die Meldung der Drehung, wenn die Achse das Profil kreuzt). (Handtest 3, 2026-12-17: „Das Profil liegt auf beiden Seiten der Drehachse“, Erzeugen gesperrt.)
 
 Handtests 2026-12-16/17: Befund B (Schritt hieß „Rotation: …“) behoben in 9279cbe9, jetzt „Drehen: …“.
+
+Handtest 3 (2026-12-17, master ed87e9ae, 1920×1080): Punkte 4, 7, 8 und 11 bestanden. Befunde (offen, nicht behoben):
+- **Drehen wählt die Achse selbst vor:** Beim Öffnen von „Drehen“ stand „Linie 1“ (eine Kante des Profil-Rechtecks) im Feld Achse, obwohl daneben eine eigene Achslinie lag. In Fusion bleibt das Achsfeld leer, bis man wählt (nicht gemessen, prüfen).
+- **Achse genau auf einer Körperkante:** Ein Klick dort wählt die Kante, nicht die Achse. Die Fusion-Reihenfolge ist nicht gemessen.
+- **Hinweis im Fenster „Entformschräge“:** Er nennt für die Zugrichtung nur Achsen im Ordner „Ursprung“, obwohl Konstruktionsachsen auch gehen.
+- **Drehprofil und Teildrehung:** Ein Teildrehkörper (90°) wird abgelehnt („nur für Drehkörper“), weil seine ebenen Endflächen die Achse enthalten. Ein voller Drehkörper geht.
