@@ -34,7 +34,7 @@
 PlanoraCAD is a free program for designing parts in 3D on your computer: brackets, housings, spare parts or parts for 3D printing. You draw a sketch with dimensions, turn it into a solid and derive a technical drawing from it. Every step is recorded. If you change a dimension later, the program recalculates everything that builds on it.
 
 > [!NOTE]
-> **Early test version.** The current version is `0.0.2-dev.7` (developer channel). Windows (64-bit) gets a ready-made installer; on Ubuntu you build the program yourself. It is meant for trying out, not yet for everyday work. Expect bugs and keep extra copies of important projects. All [feedback](#reporting-bugs-and-wishes) is welcome.
+> **Early test version.** The current version is `0.0.2-dev.8` (developer channel). Windows (64-bit) gets a ready-made installer; on Ubuntu you build the program yourself. It is meant for trying out, not yet for everyday work. Expect bugs and keep extra copies of important projects. All [feedback](#reporting-bugs-and-wishes) is welcome.
 
 ## Contents
 
@@ -65,11 +65,13 @@ PlanoraCAD is a free program for designing parts in 3D on your computer: bracket
 - Organize sketches in groups and choose per sketch what is shown. Solids hide the sketch behind them, and "Slice" cuts away what is in front.
 
 **Solids**
-- Extrude sketches, optionally with a taper angle, or revolve them around an axis. Box, cylinder, sphere and cone are built in.
-- Join solids, subtract one from another or keep only the overlap.
+- Extrude (key E) like in Fusion: Start (profile plane, offset or object), direction (one side, two sides, symmetric) and extent type (distance, to object, all), with its own taper angle per side. Besides sketch profiles you can extrude flat faces and, with thin extrude, open curves. The operation is Join, Cut, Intersect or New Body; you drag the length on an arrow in the view and the preview shows the result.
+- Revolve like in Fusion: The axis is a sketch line, a body edge, an origin axis, a construction axis or a round face. The type is Full, Angle (with an angle) or To Object, with direction and operation as in Extrude. Profiles with holes give bodies with a cavity; you drag the angle on a handle. Box, cylinder, sphere and cone are built in.
+- Combine solids: join them, subtract one from another or keep only the overlap.
 - Round or chamfer edges.
 - Parameters with formulas: dimensions get a name such as "Width = 40", and other dimensions calculate with it.
 - Construction planes for sketches anywhere on the part.
+- Construction axes (Construct): six kinds, namely through cylinder, cone or torus, perpendicular at a point, through two planes, through two points, through an edge and perpendicular to a face. You can pick them wherever the program needs an axis, for example when revolving.
 - Measure (Inspect → Measure …, key I): distances, angles, lengths, areas and radii of faces, edges, points, planes and solids, with a measurement line in the view.
 - Physical material (Edit → Physical Material …): drag a material from a library of 52 (metals, plastics and 3D printing, wood, other) onto a solid. You create your own materials as a copy with its own density. Without an assignment the document's default material applies; out of the box there is none, so the solid has no material and no mass. You set a default material for new documents in the settings, and for the open document by dragging onto the top entry in the browser. Right-click removes a material again ("Remove Material" on the solid, "Remove Default Material" on the top entry).
 - Appearance (Edit → Appearance …, key A): solids and single faces get a color with a simple finish (matte, satin or glossy). You pick the color from a library or create your own. A face shows its own color before the color of the solid. A solid without an appearance shows the color of its material, and without a material it stays gray-blue. A solid from a plug-in shows its plug-in color first, then the material color (order: face, solid, plug-in, material, gray-blue). The color does not change mass or weight. Right-click removes it again.
@@ -221,7 +223,7 @@ Issues on GitHub are public. Please do not write anything private in them.
 - A ready-made installer exists only for Windows (64-bit). On Ubuntu you build the program yourself, and there are no updates from within the program.
 - No assemblies. From STEP assemblies, every solid is imported on its own.
 - No loft and no sweep. Patterns and mirroring exist only in sketches, not on solids.
-- Revolve only works for a full 360 degrees.
+- When extruding and revolving, solids and curved faces cannot yet be the target, nor can "New Component" or extruding up to a face. Revolve cannot use open curves as a profile, and an axis outside the profile plane only works for profiles made of lines parallel or perpendicular to the axis.
 - In some cases the program refuses fillets, chamfers and combining solids. It would rather give no result than a wrong one.
 - Complex calculations, especially with freeform surfaces, can take a few seconds. During that time the window does not respond.
 - Colors and materials are not exchanged with other programs.

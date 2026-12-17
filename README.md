@@ -34,7 +34,7 @@
 PlanoraCAD ist ein freies Programm, mit dem du Bauteile am Computer in 3D konstruierst: Halterungen, Gehäuse, Ersatzteile oder Teile für den 3D-Druck. Du zeichnest eine Skizze mit Maßen, machst daraus einen Körper und leitest davon eine technische Zeichnung ab. Jeder Schritt wird festgehalten. Änderst du später ein Maß, rechnet das Programm alles neu, was darauf aufbaut.
 
 > [!NOTE]
-> **Frühe Testversion.** Die aktuelle Version ist `0.0.2-dev.7` (Entwicklerkanal). Für Windows (64 Bit) gibt es einen fertigen Installer, unter Ubuntu baust du das Programm selbst. Sie ist zum Ausprobieren gedacht, noch nicht für den Alltag. Rechne mit Fehlern und sichere wichtige Projekte zusätzlich. Über jede [Rückmeldung](#fehler-melden-und-wünsche-äußern) freue ich mich.
+> **Frühe Testversion.** Die aktuelle Version ist `0.0.2-dev.8` (Entwicklerkanal). Für Windows (64 Bit) gibt es einen fertigen Installer, unter Ubuntu baust du das Programm selbst. Sie ist zum Ausprobieren gedacht, noch nicht für den Alltag. Rechne mit Fehlern und sichere wichtige Projekte zusätzlich. Über jede [Rückmeldung](#fehler-melden-und-wünsche-äußern) freue ich mich.
 
 ## Inhalt
 
@@ -65,11 +65,13 @@ PlanoraCAD ist ein freies Programm, mit dem du Bauteile am Computer in 3D konstr
 - Skizzen in Gruppen ordnen und je Skizze wählen, was angezeigt wird. Körper verdecken die Skizze, und „Slice“ schneidet weg, was davor liegt.
 
 **Körper**
-- Skizzen herausziehen (extrudieren), auf Wunsch mit Verjüngungswinkel, oder um eine Achse drehen. Dazu gibt es Quader, Zylinder, Kugel und Kegel.
-- Körper vereinigen, voneinander abziehen oder nur die Überschneidung behalten.
+- Extrudieren (Taste E) wie in Fusion: Start (Profilebene, Versatz oder Objekt), Richtung (eine Seite, zwei Seiten, symmetrisch) und Grenztyp (Abstand, Auf Objekt, Alle), je Seite mit eigenem Konuswinkel. Außer Skizzenprofilen gehen ebene Flächen und bei der dünnen Extrusion auch offene Kurven. Als Operation wählst du Verbinden, Ausschneiden, Schnittmenge oder Neuer Körper; die Länge ziehst du an einem Pfeil in der Ansicht, die Vorschau zeigt das Ergebnis.
+- Drehen wie in Fusion: Die Achse ist eine Skizzenlinie, eine Körperkante, eine Ursprungsachse, eine Konstruktionsachse oder eine runde Fläche. Der Typ ist Vollständig, Teilweise (mit Winkel) oder Auf Objekt, dazu Richtung und Operation wie beim Extrudieren. Profile mit Löchern geben Körper mit Hohlraum; den Winkel ziehst du an einem Griff. Dazu gibt es Quader, Zylinder, Kugel und Kegel.
+- Körper kombinieren: vereinigen, voneinander abziehen oder nur die Überschneidung behalten.
 - Kanten runden oder abschrägen.
 - Parameter mit Formeln: Maße bekommen einen Namen, etwa „Breite = 40“, und andere Maße rechnen damit.
 - Hilfsebenen für Skizzen an jeder Stelle des Bauteils.
+- Konstruktionsachsen (Konstruieren): sechs Arten, nämlich durch Zylinder, Kegel oder Torus, lotrecht an einem Punkt, durch zwei Ebenen, durch zwei Punkte, durch eine Kante und lotrecht zur Fläche. Du kannst sie überall wählen, wo das Programm eine Achse braucht, zum Beispiel beim Drehen.
 - Messen (Prüfen → Messen, Taste I): Abstände, Winkel, Längen, Flächen und Radien von Flächen, Kanten, Punkten, Ebenen und Körpern, mit Messlinie in der Ansicht.
 - Physisches Material (Bearbeiten → Physisches Material …): Aus einer Bibliothek mit 52 Werkstoffen (Metalle, Kunststoffe und 3D-Druck, Holz, Sonstiges) ziehst du ein Material auf einen Körper. Eigene Materialien legst du als Kopie mit eigener Dichte an. Ohne Zuweisung gilt das Standardmaterial des Dokuments; ab Werk gibt es keines, dann hat der Körper kein Material und keine Masse. Ein Standardmaterial setzt du für neue Dokumente in den Einstellungen, für das offene Dokument durch Ziehen auf den obersten Eintrag im Browser. Per Rechtsklick nimmst du ein Material wieder weg („Material entfernen“ am Körper, „Standardmaterial entfernen“ am obersten Eintrag).
 - Erscheinungsbild (Bearbeiten → Erscheinungsbild …, Taste A): Körper und einzelne Flächen bekommen eine Farbe mit einfachem Glanz (Matt, Seidig oder Glänzend). Du wählst die Farbe aus einer Bibliothek oder legst eine eigene an. Eine Fläche zeigt ihre eigene Farbe vor der Farbe des Körpers. Ein Körper ohne Erscheinungsbild zeigt die Farbe seines Materials, und ohne Material bleibt er graublau. Ein Körper aus einem Plug-in zeigt zuerst seine Plug-in-Farbe, dann erst die Materialfarbe (Vorrang: Fläche, Körper, Plug-in, Material, Graublau). Die Farbe ändert nichts an Masse oder Gewicht. Per Rechtsklick nimmst du sie wieder weg.
@@ -222,6 +224,7 @@ Meldungen auf GitHub sind öffentlich. Schreib deshalb nichts Privates hinein.
 - Einen fertigen Installer gibt es nur für Windows (64 Bit). Unter Ubuntu baust du das Programm selbst, und es gibt dort keine Updates aus dem Programm.
 - Keine Baugruppen. Aus STEP-Baugruppen wird jeder Körper einzeln übernommen.
 - Kein Loft und kein Sweep. Muster und Spiegeln gibt es nur in der Skizze, nicht am Körper.
+- Beim Extrudieren und Drehen sind Körper und gewölbte Flächen als Ziel noch nicht möglich, ebenso „Neue Komponente“ und das Extrudieren zu einer Fläche. Beim Drehen fehlen offene Kurven als Profil, und eine Achse außerhalb der Profilebene geht nur für Profile aus Linien parallel oder senkrecht zur Achse.
 - Rundungen, Fasen und das Kombinieren von Körpern lehnt das Programm in manchen Fällen ab. Es liefert lieber kein Ergebnis als ein falsches.
 - Aufwendige Rechnungen, vor allem mit Freiformflächen, können einige Sekunden dauern. So lange reagiert das Fenster nicht.
 - Farben und Materialien gehen beim Austausch mit anderen Programmen nicht mit.
