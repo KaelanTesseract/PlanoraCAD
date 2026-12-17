@@ -14,7 +14,8 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 - Drehen mit „Projektionsachse“ aus: Liegt die Achse außerhalb der Ebene des Profils, dreht das Programm um die Achse im Raum, wie Fusion. Das geht für Profile aus Linien, die parallel oder senkrecht zur Achse liegen und ganz auf einer Seite der Achse. Ein Profil, das über die Achse hinausreicht, wird abgelehnt (Fusion tut dasselbe). Schräge Achsen gehen noch nicht.
 - Extrudieren und Drehen: Ist als Operation „Neuer Körper“ gewählt, hängt der Schritt nicht mehr an einer vorher gewählten Körperliste, und das Fenster leert sie beim Übernehmen.
 - Ein Plug-in-Körper bleibt nach dem Verbinden mit einer Extrusion ein Plug-in-Körper. Bezüge von Plug-ins auf eine Extrusion mit Operation werden richtig mitgeführt; lässt sich der Körper nicht eindeutig finden, meldet das Programm es, statt still einen anderen zu nehmen.
-- Neue Namen: Die Befehle heißen „Extrudieren“ und „Drehen“ statt „Skizze extrudieren“ und „Skizze drehen“, wie in Fusion. Schon belegte Tasten bleiben erhalten.
+- Neue Namen: Die Befehle heißen „Extrudieren“ und „Drehen“ statt „Skizze extrudieren“ und „Skizze drehen“, wie in Fusion. Schon belegte Tasten bleiben erhalten Neue Drehschritte heißen im Verlauf „Drehen: Skizze 1“ statt „Rotation: Skizze 1“; Namen in gespeicherten Dateien bleiben, wie sie sind.
+- Drehen: Ist schon eine Achse gewählt, ersetzt ein Klick auf eine andere Konstruktionsachse (im Baum oder in der Ansicht) sie direkt.
 
 ### Hinweise
 
