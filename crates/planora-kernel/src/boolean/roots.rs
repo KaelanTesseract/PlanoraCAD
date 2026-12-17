@@ -256,6 +256,10 @@ pub fn seg_intersections(a: &Seg, b: &Seg, tol: &Tolerance) -> Vec<(f64, f64)> {
     // ist nie kleiner als der Abstand der sicheren Hüllquader: Liegen diese weiter auseinander,
     // gibt es keinen Treffer (spart die teure Abtastung; das Ergebnis bleibt gleich).
     // Erst die billigen Hüllen (ganze Kurve), dann die engeren der Bézier-Stücke (je Stück einmal).
+    // Bewusst `Curve::Nurbs` statt `curve_is_freeform`: Es geht um die Darstellung, nicht um die
+    // Toleranz. Die Hülle einer NURBS-Kurve kommt aus ihren Kontrollpunkten und braucht keinen
+    // Rundungszuschlag, das gilt auch für exakt gekennzeichnete Schnittkanten. Die strengere
+    // Regel ist hier nur ein Vorfilter, ein Treffer verlangt danach immer `tol.linear`.
     let freeform = matches!(a.curve, Curve::Nurbs(_)) || matches!(b.curve, Curve::Nurbs(_));
     let gap = box_gap(a.sound_box(), b.sound_box());
     // Analytisch mit Rundungszuschlag (die Freiform-Prüfung bleibt wie bisher).

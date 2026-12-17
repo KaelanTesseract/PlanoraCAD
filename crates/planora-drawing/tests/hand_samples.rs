@@ -43,7 +43,7 @@ const NAMES: [&str; 13] = [
     "Bohrung_Y",
     "Winkel",
     "Tasche",
-    "Durchbruch",
+    "Querbohrung",
     "Rundung",
     "Torus",
     "Freiform",
@@ -199,9 +199,9 @@ fn sample(name: &str) -> Sample {
                 ],
             }
         }
-        "Durchbruch" => Sample {
-            name: "Durchbruch",
-            about: "Zylinder Radius 10, Höhe 30 mm mit quadratischem Durchbruch quer, um 45 Grad gedreht",
+        "Querbohrung" => Sample {
+            name: "Querbohrung",
+            about: "Zylinder Radius 10, Höhe 30 mm mit runder Querbohrung Radius 4 quer durch die Achse",
             solid: cylinder_cross_hole(10.0, 30.0, 4.0),
             projection: first,
             expect: vec![],
@@ -528,8 +528,8 @@ In Fusion 360 (DXF-Dateien)
 Hinweise
 - Alle Proben sind im Erstwinkel (Europa), nur \"Dritter_Winkel\" im Dritten Winkel (USA).
 - Torus und Freiform rechnen länger (bis zu einigen Sekunden je Ansicht).
-- \"Durchbruch\" ist ein quadratischer Durchbruch, um 45 Grad gedreht (der Kern kann zwei
-  sich kreuzende runde Bohrungen noch nicht schneiden).
+- \"Querbohrung\" hat zwei geschlossene Schnittkanten (Raumkurven) zwischen Mantel und
+  Bohrung; sie sollen glatt und ohne Knick gezeichnet sein.
 ";
 
 /// Schreibt die Proben `names` und `ERWARTUNG.txt` nach `dir`.

@@ -21,6 +21,7 @@ TP 6 ist die Voraussetzung für TP 11 (Bohrung und Gewinde), TP 13 und TP 14. Di
 - **Stille Lücken** (`offene-punkte.md`, Abschnitt „Seltene stille Fehler“, um Z. 236):
   - Ein kurzes Stück Schnittkurve direkt neben einer schon gefundenen geschlossenen Schnittkurve kann fehlen, ohne dass eine Meldung kommt.
   - Das betrifft etwa 7 von 1000 Fällen (Freiform mit einfacher Fläche) bzw. 1 von 100 (zwei Freiformflächen). Die Lücken sind 0,001 bis 0,003 mm groß.
+  - **Berichtigt (Task 2, 2026-12-17):** Die Angabe war vermutlich ein Messfehler (Abstand zum nächsten Abtastpunkt statt zur Kurve, Scheinlücken an der Naht). Mit richtiger Messung gab es in über 1300 Zufallsfällen (260 Schnittpaare, 1100 Boolean-Fälle) keine stille Lücke. Protokoll: `.superpowers/sdd/2026-12-17-tp6-raumkurven-etappe1/task-2-gaps.md`.
   - Die Prüfung des fertigen Körpers fängt die meisten Fälle ab, aber nicht alle.
 
 ## Ziele
@@ -118,7 +119,7 @@ Es gibt keine neue Kurvenart in `Curve`.
   - Was in den gemessenen Fällen genau fehlt (ein Teil eines Astes oder ein ganzer kleiner Ast), stellt der Umsetzer im ersten Task an der Zufallsmenge fest. Die Prüfung muss beide Fälle abdecken.
 - **Abnahme:** In der Zufallsmenge (`tests/nurbs_ssi_stress.rs`) gibt es 0 stille Lücken. Gemessen wird direkt am Schnittrechner und zusätzlich über eine neue Testreihe auf dem Boolean-Weg mit denselben Fällen.
 - **Toleranz je Ende (Entscheidung Claude):** Jedes Ende wird mit der Toleranz seines eigenen Paars geprüft. Treffen Enden aus zwei Paaren aufeinander, gilt die größere der beiden Toleranzen. Die Daten werden darum je Fläche gesammelt, mit Herkunft (Paar, `ptol`).
-- **Messen:** Die vorhandene Zufallsprüfung, aus der „7 von 1000“ stammt, läuft mit der Prüfung erneut. Ziel sind 0 stille Lücken. Wie viele Fälle jetzt eine Meldung bekommen statt eines Ergebnisses, gehört in die Doku.
+- **Messen:** Die vorhandene Zufallsprüfung, aus der „7 von 1000“ stammt, läuft mit der Prüfung erneut. Ziel sind 0 stille Lücken. Wie viele Fälle jetzt eine Meldung bekommen statt eines Ergebnisses, gehört in die Doku. (Ergebnis: 0 stille Lücken und 0 Fehlalarme; die Zahl „7 von 1000“ war vermutlich ein Messfehler, siehe „Stand heute“.)
 
 ### 5. Doku und Aufräumen
 
@@ -165,6 +166,8 @@ Aufbau: Welle r 10, Achse Z, z −20…20 (Deckflächen eben). Werkzeugzylinder 
 | 7 | 4 | 4 | 4 | 2 geschlossen, Freiform | 11429,802324 | gelingt (6 F, 8 K, 11399,268964) |
 
 Jede geschlossene Kante hat genau eine Ecke (Kreis wie Schnittkurve).
+
+**Genauigkeit der Fusion-Volumen (nachgetragen nach Task 5):** Bei den Fällen mit Freiformkanten (1–3, 6, 7) weichen die Fusion-Werte um 3e-5 bis 1,2e-4 relativ vom exakten Integral ab, in beide Richtungen; bei den Ellipsenfällen 4 und 5 stimmen sie auf 1e-6. Unser Volumen stimmt auf 1e-6 mit dem exakten Integral überein. Das Ziel „Volumen auf 1e-6 relativ“ gilt darum gegen das exakte Integral; gegen Fusion vergleicht der Test nur auf 2e-4 (`FUSION_VOLUME_REL` in `boolean_cross_hole.rs`).
 
 **Abweichung vom Entwurf (Fusion gilt):**
 - **Fall 3 (Abstand 6 = r_a − r_b) ist keine Berührung,** sondern ein innerer Tangentialfall: Die Schnittkurve ist eine Acht aus zwei geschlossenen Schleifen, die sich im Berührpunkt (0, 10, 0) treffen. Fusion baut den Körper mit einer gemeinsamen Ecke. Reine Berührung ohne Schnitt ist nur der äußere Fall (Achsabstand = r_a + r_b). Die Abrundung muss hier nicht gelingen (Fusion scheitert auch).

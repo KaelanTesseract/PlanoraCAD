@@ -1086,20 +1086,11 @@ pub fn box_with_pocket(a: f64, b: f64, c: f64, pw: f64, pl: f64, depth: f64) -> 
     )
 }
 
-/// Zylinder (Radius `r`, Höhe `h`, Achse Z) mit einem Querdurchbruch längs X auf halber Höhe
-/// durch die Achse. Der Kernel schneidet zwei sich kreuzende Zylinder nicht
-/// (`UnsupportedIntersection { Zylinder, Zylinder }`); statt der runden Querbohrung hat der
-/// Durchbruch daher einen auf die Spitze gestellten quadratischen Querschnitt (halbe Diagonale
-/// `hole_r`, Seiten unter 45° zur Achse). Seine Seitenflächen schneiden den Mantel in
-/// Ellipsenbögen – gekrümmte Schnittkanten wie bei der Bohrung, mit Ecken.
+/// Zylinder (Radius `r`, Höhe `h`, Achse Z) mit einer runden Querbohrung (Radius `hole_r`)
+/// längs X auf halber Höhe durch die Achse. Die beiden Schnittkanten sind geschlossene
+/// Raumkurven, die der Kernel exakt rechnet (Kennzeichen `exact_quadric`).
 pub fn cylinder_cross_hole(r: f64, h: f64, hole_r: f64) -> Solid {
-    use planora_math::{DMat4, DQuat};
-    let side = hole_r * std::f64::consts::SQRT_2;
-    let len = 4.0 * r;
-    let m = DMat4::from_translation(DVec3::new(0.0, 0.0, 0.5 * h))
-        * DMat4::from_quat(DQuat::from_rotation_x(std::f64::consts::FRAC_PI_4))
-        * DMat4::from_translation(DVec3::new(-0.5 * len, -0.5 * side, -0.5 * side));
-    let drill = mapped(&box_solid(len, side, side), &m);
+    let drill = axis_cylinder(hole_r, 2.0 * r, DVec3::X, DVec3::new(0.0, 0.0, 0.5 * h));
     boolean_op(
         &cylinder_solid(r, h),
         &drill,

@@ -170,8 +170,9 @@ fn a_chamfer_at_a_transversal_curved_end_face_still_works() {
     // Gerade y = 0 bei (0, 0) unter 90°. Fase an Deckel/gerader Wand endet dort am Zylinder.
     let s = quarter_disc();
     let e = edge_at(&s, DVec3::new(0.0, 0.0, 4.0), DVec3::new(10.0, 0.0, 4.0));
-    // (Eine Rundung dort wäre Zylinder gegen Zylinder mit gekreuzten Achsen; das schneidet der
-    // analytische Rechner nicht und lehnt benannt ab.)
+    // (Eine Rundung dort wäre Zylinder gegen Zylinder mit gekreuzten Achsen. Die Boolesche
+    // Operation schneidet dieses Paar seit TP 6 exakt (`boolean/quadric_pair.rs`), das Ende einer
+    // Rundung rechnet aber `intersect_surfaces`, und das lehnt das Paar weiter benannt ab.)
     for kind in [
         BlendKind::ChamferEqual { distance: 1.0 },
         BlendKind::ChamferTwo {

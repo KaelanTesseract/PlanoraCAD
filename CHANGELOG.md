@@ -2,6 +2,18 @@
 
 Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht oben.
 
+## Unveröffentlicht
+
+### Neu
+
+- Querbohrungen werden jetzt genau berechnet: Eine runde Bohrung quer durch eine Welle, auch außermittig oder schräg, hat glatte Kanten, die genau auf Welle und Bohrung liegen. Flächen, Kanten und Ecken zählt das Programm wie Fusion. Eine zweite Bohrung im selben Teil bleibt genauso genau.
+- T-Stück und Kreuzstück aus zwei gleich dicken Rohren lassen sich jetzt bauen. Vorher lehnte das Programm sie ab. Die Kanten sind wie in Fusion Ellipsenbögen, die sich an zwei Punkten kreuzen.
+- Liest das Programm eine STEP-Datei mit solchen Bohrungen ein, erkennt es die Kanten wieder als genau.
+
+### Hinweise
+
+- Keine stillen Fehler bei Schnitten: Findet das Programm den Schnitt zweier Flächen nicht vollständig, meldet es „Der Schnitt von … mit … ist unvollständig“, statt einen fehlerhaften Körper zu bauen. Die früher genannten seltenen stillen Lücken bei Freiformflächen waren nach neuer Messung vermutlich ein Messfehler; in über 1300 Prüffällen trat keine auf.
+
 ## 0.0.2-dev.8
 
 ### Neu

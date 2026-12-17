@@ -548,7 +548,7 @@ pub(super) fn imprint_in(
 
 /// Ergebnis von [`gather`]: die Flächen samt Schnittstücken, dazu je Stück seine Herkunft
 /// `(Paar, Toleranz des Paars)` in `origin_a`/`origin_b` (gleiche Reihenfolge wie die Stücke) und
-/// je Paar Haltepunkte und Längen (`pairs`, Reihenfolge `(i, j)`) für die Endenprüfung.
+/// je Paar die Haltepunkte (`pairs`, Reihenfolge `(i, j)`) für die Endenprüfung.
 struct Gathered {
     imprinted: Imprinted,
     origin_a: Vec<Vec<(usize, f64)>>,
@@ -557,8 +557,9 @@ struct Gathered {
 }
 
 impl Gathered {
-    /// Endenprüfung (TP 6, Spec Abschnitt 4): die Enden der Flächen von A, dann von B. Die Reihenfolge hängt nur von der
-    /// Reihenfolge der Paare ab, seriell und parallel ist das Ergebnis darum dasselbe.
+    /// Endenprüfung (TP 6, Spec Abschnitt 4): die Enden der Flächen von A, dann von B. Die
+    /// Reihenfolge hängt nur von der Reihenfolge der Paare ab, seriell und parallel ist das
+    /// Ergebnis darum dasselbe.
     fn check(&self) -> Result<(), BooleanError> {
         check_ends(&self.imprinted.work_a, &self.origin_a, &self.pairs)?;
         check_ends(&self.imprinted.work_b, &self.origin_b, &self.pairs)
