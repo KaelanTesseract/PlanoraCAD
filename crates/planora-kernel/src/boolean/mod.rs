@@ -40,7 +40,7 @@ pub use nurbs_ssi::{
 };
 /// Höchstzahl Stützpunkte je Schleife der exakten Quadrikschnitte (nur für Tests sichtbar).
 #[doc(hidden)]
-pub use quadric_pair::MAX_EXACT_POINTS;
+pub use quadric_pair::{MAX_EXACT_POINTS, hidden_root_pairs as hidden_root_pairs_for_tests};
 pub use roots::{CurveSurface, Root, curve_surface_roots, seg_intersections};
 pub use section::{
     SectionError, SectionPartial, SectionPiece, section_by_plane, section_by_plane_partial,

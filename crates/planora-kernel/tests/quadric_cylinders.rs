@@ -3,7 +3,9 @@
 //! Stützpunkten, als Abstand zu beiden Zylindern (`|Abstand zur Achse − r|`).
 
 use planora_kernel::Curve;
-use planora_kernel::boolean::{MAX_EXACT_POINTS, SurfaceIntersection, cylinder_cylinder_for_tests};
+use planora_kernel::boolean::{
+    MAX_EXACT_POINTS, SurfaceIntersection, cylinder_cylinder_for_tests, hidden_root_pairs_for_tests,
+};
 use planora_math::{DVec3, Frame, Tolerance};
 
 /// Welle: Achse Z durch den Ursprung.
@@ -165,30 +167,97 @@ fn nearly_inner_tangent_is_one_loop_or_falls_back() {
 #[test]
 fn nearly_inner_tangent_from_inside_gives_two_separate_loops() {
     let (res, _) = run(&shaft(), 10.0, &hole_x(6.0 - 1e-3), 4.0);
-    match res {
-        SurfaceIntersection::Unsupported => {}
-        res => {
-            let c = check(&shaft(), 10.0, &hole_x(6.0 - 1e-3), 4.0, res);
-            eprintln!("worst distance: {:e}", c.worst);
-            assert_eq!(c.curves.len(), 2);
-            let sample = |c: &Curve| -> Vec<DVec3> {
-                let Curve::Nurbs(n) = c else { unreachable!() };
-                let (a, b) = n.domain();
-                (0..=2000)
-                    .map(|k| n.point(a + (b - a) * k as f64 / 2000.0))
-                    .collect()
-            };
-            let (p, q) = (sample(&c.curves[0]), sample(&c.curves[1]));
-            let gap = p
-                .iter()
-                .flat_map(|x| q.iter().map(move |y| x.distance(*y)))
-                .fold(f64::INFINITY, f64::min);
-            assert!(gap > 0.1, "loops must stay apart, gap {gap}");
+    let c = check(&shaft(), 10.0, &hole_x(6.0 - 1e-3), 4.0, res);
+    eprintln!("worst distance: {:e}", c.worst);
+    assert_eq!(c.curves.len(), 2);
+    let sample = |c: &Curve| -> Vec<DVec3> {
+        let Curve::Nurbs(n) = c else { unreachable!() };
+        let (a, b) = n.domain();
+        (0..=2000)
+            .map(|k| n.point(a + (b - a) * k as f64 / 2000.0))
+            .collect()
+    };
+    let (p, q) = (sample(&c.curves[0]), sample(&c.curves[1]));
+    let gap = p
+        .iter()
+        .flat_map(|x| q.iter().map(move |y| x.distance(*y)))
+        .fold(f64::INFINITY, f64::min);
+    eprintln!("gap between the loops: {gap}");
+    assert!(gap > 0.1, "loops must stay apart, gap {gap}");
+}
+
+/// Fast außen berührend: das Maximum von D liegt zwischen zwei Proben (Bohrungsrahmen um eine
+/// halbe Probenweite gedreht), alle Proben sind negativ. Nur das Nachschärfen des Extremwerts
+/// findet die kleine Schleife; `None` wäre eine stille Lücke.
+#[test]
+fn outer_nearly_tangent_between_samples_is_found() {
+    let e = std::f64::consts::PI / 4096.0;
+    let (s, c) = e.sin_cos();
+    for gap in [1e-6, 3e-7] {
+        let hole = Frame {
+            origin: DVec3::new(0.0, 14.0 - gap, 0.0),
+            x: DVec3::new(0.0, c, s),
+            y: DVec3::new(0.0, -s, c),
+            z: DVec3::X,
+        };
+        assert!(hole.is_orthonormal(1e-12));
+        // Alle 4096 Proben (Mantellinien der Bohrung bei θ = 2πi/4096) liegen außerhalb der
+        // Welle: Abstand der Linie zur Wellenachse = |y| > 10.
+        for i in 0..4096 {
+            let t = i as f64 * std::f64::consts::TAU / 4096.0;
+            let y = hole.origin.y + 4.0 * (hole.x.y * t.cos() + hole.y.y * t.sin());
+            assert!(y.abs() > 10.0, "sample {i} already inside: {y}");
+        }
+        let before = hidden_root_pairs_for_tests();
+        let (res, points) = run(&shaft(), 10.0, &hole, 4.0);
+        assert!(
+            hidden_root_pairs_for_tests() > before,
+            "the root pair between samples was not searched"
+        );
+        match res {
+            SurfaceIntersection::Unsupported => {}
+            res => {
+                assert!(points <= MAX_EXACT_POINTS);
+                let c = check(&shaft(), 10.0, &hole, 4.0, res);
+                eprintln!("gap {gap:e}: worst distance {:e}", c.worst);
+                assert_eq!(c.curves.len(), 1);
+            }
         }
     }
 }
 
-/// Gleiche Radien, Achsen um 0,5 versetzt (Fusion-Fall 6): eine geschlossene Kurve.
+/// Fast parallele Achsen: gültige Kurven oder Rückfall, keine Panik, schnell.
+#[test]
+fn nearly_parallel_axes_give_curves_or_fall_back() {
+    for a in [1e-3, 1e-5, 1e-8] {
+        let z = DVec3::new(f64::sin(a), 0.0, f64::cos(a));
+        let hole = Frame {
+            origin: DVec3::ZERO,
+            x: DVec3::Y,
+            y: z.cross(DVec3::Y),
+            z,
+        };
+        assert!(hole.is_orthonormal(1e-12));
+        let t = std::time::Instant::now();
+        let (res, points) = run(&shaft(), 10.0, &hole, 4.0);
+        let el = t.elapsed();
+        eprintln!("angle {a:e}: {el:?}");
+        assert!(el.as_secs_f64() < 1.0, "angle {a:e} took {el:?}");
+        match res {
+            SurfaceIntersection::Unsupported => eprintln!("angle {a:e}: Unsupported"),
+            res => {
+                assert!(points <= MAX_EXACT_POINTS);
+                let c = check(&shaft(), 10.0, &hole, 4.0, res);
+                eprintln!(
+                    "angle {a:e}: {} curves, worst {:e}",
+                    c.curves.len(),
+                    c.worst
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn equal_radii_offset_gives_one_closed_curve() {
     let c = curves_of(&shaft(), 10.0, &hole_x(0.5), 10.0);
@@ -269,13 +338,8 @@ fn cross_hole_across_the_seam_is_closed() {
 #[test]
 fn thin_hole_in_thick_shaft_meets_the_accuracy() {
     let (res, points) = run(&shaft(), 50.0, &hole_x(0.0), 0.05);
-    match res {
-        SurfaceIntersection::Unsupported => {}
-        res => {
-            assert!(points <= MAX_EXACT_POINTS);
-            let c = check(&shaft(), 50.0, &hole_x(0.0), 0.05, res);
-            eprintln!("worst distance: {:e}", c.worst);
-            assert_eq!(c.curves.len(), 2);
-        }
-    }
+    assert!(points <= MAX_EXACT_POINTS);
+    let c = check(&shaft(), 50.0, &hole_x(0.0), 0.05, res);
+    eprintln!("worst distance: {:e}", c.worst);
+    assert_eq!(c.curves.len(), 2);
 }

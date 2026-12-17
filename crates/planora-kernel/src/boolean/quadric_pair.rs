@@ -59,10 +59,25 @@ const MAX_ITER: usize = 200;
 /// Höchstzahl Newton-Schritte beim Nachschärfen eines Extremwerts.
 const NEWTON_STEPS: usize = 8;
 
+thread_local! {
+    /// Zahl der Nullstellenpaare, die nur das Nachschärfen eines Extremwerts fand (alle Proben
+    /// gleichsinnig); zeigt den Tests, dass dieser Zweig lief.
+    static HIDDEN_PAIRS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Zähler der Nullstellenpaare zwischen gleichsinnigen Proben in diesem Thread (nur für Tests).
+pub fn hidden_root_pairs() -> usize {
+    HIDDEN_PAIRS.with(|n| n.get())
+}
+
 /// Schnitt zweier Zylinder mit nicht parallelen Achsen: `Curves` (geschlossene, als exakt
 /// gekennzeichnete NURBS-Kurven), `Touch`, `None` oder `Unsupported` (Rückfall auf den
 /// numerischen Weg: Achsen fast parallel, Berühren und Schneiden zugleich, mehrere
 /// Berührpunkte auf einer Kurve, Genauigkeit nicht erreicht).
+///
+/// Jede Schleife ist geschlossen: erster und letzter Kontrollpunkt sind bitgleich (bei der Acht
+/// ist es der Berührpunkt `P(θ_V, −β/2α)`). `point()` an den Enden des Parameterbereichs trifft
+/// diesen Punkt nur bis auf ein ulp (Auswertung der Basisfunktionen).
 // Einbau in den Schnittweg folgt mit Task 5.
 #[allow(dead_code)]
 pub(super) fn cylinder_cylinder(
@@ -305,6 +320,7 @@ impl Pair {
             }
             // Zwei Nullstellen zwischen gleichsinnigen Proben.
             if (is_min && pos(c) && !pos(d)) || (is_max && !pos(c) && pos(d)) {
+                HIDDEN_PAIRS.with(|n| n.set(n.get() + 1));
                 simple.push(self.bisect(lo, t).rem_euclid(TAU));
                 simple.push(self.bisect(t, hi).rem_euclid(TAU));
             }
