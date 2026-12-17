@@ -32,7 +32,7 @@ pub use text::{MAX_NAME_CHARS, StepText, step_string};
 
 use planora_exchange::Progress;
 use planora_i18n::tr;
-use planora_kernel::{Curve, NURBS_EDGE_TOL, Solid, Surface, validate_with};
+use planora_kernel::{NURBS_EDGE_TOL, Solid, Surface, curve_is_freeform, validate_with};
 use planora_math::Tolerance;
 use std::io::Write;
 use std::time::SystemTime;
@@ -140,12 +140,10 @@ pub(crate) fn check_body_with(
     }
 }
 
-/// Hat der Körper Freiformkurven oder -flächen?
+/// Hat der Körper Freiformkurven oder -flächen? Exakt gekennzeichnete NURBS-Kanten (Schnitt
+/// zweier Quadriken, `is_exact_quadric`) zählen nicht: Sie liegen auf `tol.linear` genau.
 fn has_freeform(solid: &Solid) -> bool {
-    solid
-        .edges
-        .iter()
-        .any(|(_, e)| matches!(e.curve, Curve::Nurbs(_)))
+    solid.edges.iter().any(|(_, e)| curve_is_freeform(&e.curve))
         || solid
             .faces
             .iter()

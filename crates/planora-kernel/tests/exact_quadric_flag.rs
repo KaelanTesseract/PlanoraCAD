@@ -184,3 +184,51 @@ fn exact_on_quadrics_needs_cylinder_cone_or_sphere() {
     assert!(!exact_on_quadrics(&c, &cyl, &plane, &tol));
     assert!(!exact_on_quadrics(&c, &torus, &cyl, &tol));
 }
+
+/// Grenzfall zu den Proben von `exact_on_quadrics` (256 gleichmäßige Proben im Bereich 0 … 1,
+/// also im Abstand 1/255): Der Kreis bekommt eine Beule, die nur zwischen der Probe 100 und
+/// der Probe 101 wirkt. Dazu werden dort Knoten eingefügt und ein Kontrollpunkt, dessen
+/// Basisfunktion nur innerhalb dieser Lücke ungleich null ist, nach außen verschoben. An allen
+/// Proben liegt die Kurve genau auf beiden Flächen, in der Mitte der Lücke etwa 5e-6 daneben.
+#[test]
+fn exact_on_quadrics_checks_between_the_samples() {
+    let tol = Tolerance::default();
+    let cyl = Surface::Cylinder {
+        frame: Frame::WORLD,
+        radius: 3.0,
+    };
+    let sphere = Surface::Sphere {
+        frame: Frame::WORLD,
+        radius: 3.0,
+    };
+    let h = 1.0 / 255.0;
+    let u0 = 100.0 * h;
+    let mut c = ring(false);
+    for f in [0.2, 0.4, 0.6, 0.8] {
+        c = c.insert_knot(u0 + f * h, 1).unwrap();
+    }
+    // Quadratische Basisfunktion mit Träger [u0 + 0.2 h, u0 + 0.8 h].
+    let knots = c.knots().knots().to_vec();
+    let i = (0..knots.len() - 3)
+        .find(|&i| knots[i] == u0 + 0.2 * h && knots[i + 3] == u0 + 0.8 * h)
+        .expect("basis function inside the gap");
+    let mut points = c.control_points().to_vec();
+    let p = points[i];
+    points[i] = p + DVec3::new(p.x, p.y, 0.0).normalize() * 7e-6;
+    let bumped = NurbsCurve::new(2, knots, points, c.weights().to_vec()).unwrap();
+    let off = |u: f64| {
+        let q = bumped.point(u);
+        cyl.implicit(q).abs().max(sphere.implicit(q).abs())
+    };
+    let at_samples = (0..256).map(|k| off(k as f64 * h)).fold(0.0, f64::max);
+    let between = off(u0 + 0.5 * h);
+    eprintln!("at the samples {at_samples:e}, between {between:e}");
+    assert!(at_samples <= 1e-12, "on both surfaces at the samples");
+    assert!(
+        (2e-6..=1e-5).contains(&between),
+        "about 5e-6 off between the samples: {between:e}"
+    );
+    assert!(!exact_on_quadrics(&bumped, &cyl, &sphere, &tol));
+    // Gegenprobe: ohne Beule (nur mit den eingefügten Knoten) bleibt die Kurve exakt.
+    assert!(exact_on_quadrics(&c, &cyl, &sphere, &tol));
+}

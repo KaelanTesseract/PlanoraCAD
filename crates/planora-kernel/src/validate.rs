@@ -33,13 +33,17 @@ pub fn point_surface_tol(surface: &Surface, tol: &Tolerance) -> f64 {
     }
 }
 
-/// Prüfpunkte je Kurve in [`exact_on_quadrics`] (gleichmäßig im Parameterbereich, beide Enden
-/// eingeschlossen). Die exakten Schnittkurven haben höchstens `MAX_EXACT_POINTS` (1024)
-/// Stützpunkte; 256 Punkte erkennen eine fremde Kurve sicher und kosten beim Lesen wenig.
+/// Proben je Kurve in [`exact_on_quadrics`] (gleichmäßig im Parameterbereich, beide Enden
+/// eingeschlossen); dazu kommt je Lücke zwischen zwei Proben ihr Mittelpunkt, zusammen
+/// `2 · EXACT_CHECK_POINTS − 1` Stellen. Die Mittelpunkte fangen Abweichungen, die nur zwischen
+/// zwei Proben wirken (belegt im Test `exact_on_quadrics_checks_between_the_samples`). Eine
+/// gekennzeichnete Kante prüft `check_freeform_edges` danach nicht mehr; geprüft ist sie an
+/// diesen Stellen, nicht stetig. Die exakten Schnittkurven haben höchstens `MAX_EXACT_POINTS`
+/// (1024) Stützpunkte und liegen auch zwischen ihnen auf `0.5 · tol.linear`.
 const EXACT_CHECK_POINTS: usize = 256;
 
 /// Liegt die NURBS-Kurve `c` exakt auf beiden Flächen? Beide müssen Zylinder, Kegel oder Kugel
-/// sein, und [`EXACT_CHECK_POINTS`] gleichmäßig verteilte Punkte der Kurve liegen höchstens
+/// sein, und alle Prüfstellen der Kurve (siehe [`EXACT_CHECK_POINTS`]) liegen höchstens
 /// `tol.linear` von beiden entfernt (echter Abstand, `|implicit|`). Damit erkennt der STEP-Import
 /// eine exakte Schnittkante wieder, deren Kennzeichen `is_exact_quadric` die Datei nicht trägt.
 pub fn exact_on_quadrics(c: &NurbsCurve, a: &Surface, b: &Surface, tol: &Tolerance) -> bool {
@@ -53,9 +57,10 @@ pub fn exact_on_quadrics(c: &NurbsCurve, a: &Surface, b: &Surface, tol: &Toleran
         return false;
     }
     let (t0, t1) = c.domain();
-    let last = (EXACT_CHECK_POINTS - 1) as f64;
-    (0..EXACT_CHECK_POINTS).all(|k| {
-        let p = c.point(t0 + (t1 - t0) * k as f64 / last);
+    // Halbe Schritte: gerade Stellen sind die Proben, ungerade die Mittelpunkte dazwischen.
+    let steps = 2 * (EXACT_CHECK_POINTS - 1);
+    (0..=steps).all(|k| {
+        let p = c.point(t0 + (t1 - t0) * k as f64 / steps as f64);
         // `<=` ist für NaN falsch: nicht endliche Punkte lehnen die Kurve ab.
         a.implicit(p).abs() <= tol.linear && b.implicit(p).abs() <= tol.linear
     })

@@ -2096,8 +2096,9 @@ fn orient_shells(
 /// verschiedenen Flächen, die beide Zylinder, Kegel oder Kugel sind, wird mit
 /// [`exact_on_quadrics`] geprüft (Prüfpunkte auf beiden Flächen bis `tol.linear`) und bei Erfolg
 /// wieder als exakt gekennzeichnet. Sonst fiele eine eingelesene Querbohrung auf die
-/// Freiform-Toleranz zurück.
-fn mark_exact_edges(solid: &mut Solid) {
+/// Freiform-Toleranz zurück. Kanten mit nur einer Fläche und Nahtkanten (zweimal dieselbe
+/// Fläche) bleiben ungekennzeichnet. Öffentlich für die Tests.
+pub fn mark_exact_edges(solid: &mut Solid) {
     let tol = Tolerance::default();
     let mut faces_of: Vec<Vec<Id<Face>>> = vec![Vec::new(); solid.edges.len()];
     for (fid, f) in solid.faces.iter() {
