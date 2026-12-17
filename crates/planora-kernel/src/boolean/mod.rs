@@ -11,6 +11,7 @@ mod imprint;
 mod index;
 mod nurbs_ssi;
 mod propagate;
+mod quadric_pair;
 mod remerge;
 mod roots;
 mod section;
@@ -37,6 +38,9 @@ pub use nurbs_ssi::{
     MAX_CURVE_LENGTH_FACTOR, MAX_MARCH_STEPS, MAX_SEEDS, MAX_SUBDIVISION_DEPTH, NURBS_FIT_TOL,
     SsiOutcome, intersect_nurbs,
 };
+/// Höchstzahl Stützpunkte je Schleife der exakten Quadrikschnitte (nur für Tests sichtbar).
+#[doc(hidden)]
+pub use quadric_pair::MAX_EXACT_POINTS;
 pub use roots::{CurveSurface, Root, curve_surface_roots, seg_intersections};
 pub use section::{
     SectionError, SectionPartial, SectionPiece, section_by_plane, section_by_plane_partial,
@@ -59,6 +63,19 @@ use crate::validate::{NURBS_EDGE_TOL, validate_with};
 use planora_i18n::tr;
 use planora_math::{DVec3, Frame, Tolerance};
 use std::sync::atomic::AtomicBool;
+
+/// Exakter Schnitt zweier Zylinder mit nicht parallelen Achsen, dazu die größte Zahl
+/// Stützpunkte einer Schleife. Nur für Tests; der Einbau in den Schnittweg folgt mit TP 6 Task 5.
+#[doc(hidden)]
+pub fn cylinder_cylinder_for_tests(
+    fa: &Frame,
+    ra: f64,
+    fb: &Frame,
+    rb: f64,
+    tol: &Tolerance,
+) -> (SurfaceIntersection, usize) {
+    quadric_pair::cylinder_cylinder_counted(fa, ra, fb, rb, tol)
+}
 
 /// Längentoleranz für Knoten, Teilungen und das Verschweißen von Ecken, sobald Freiformkurven
 /// oder -flächen beteiligt sind. Schnittkurven des numerischen Rechners liegen nur bis
