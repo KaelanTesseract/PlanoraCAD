@@ -5,7 +5,7 @@
 //! Ein Stück gehört zu einer Fläche, wenn es in ihrem Inneren und nicht außerhalb der anderen
 //! Fläche liegt.
 
-use super::breaks::{bbox, breakpoints, classify_seg, edge_hits, split_at};
+use super::breaks::{bbox, breakpoints_counted, classify_seg, edge_hits, split_at};
 use super::compare::shortcuts;
 use super::error::BooleanError;
 use super::roots::seg_intersections;
@@ -273,10 +273,13 @@ fn same_piece(a: &Seg, b: &Seg, tol: &Tolerance) -> bool {
     ends && a.at(0.5).distance(b.at(0.5)) <= tol.linear * 4.0
 }
 
-fn push_unique(sections: &mut Vec<Seg>, s: Seg, tol: &Tolerance) {
-    if !sections.iter().any(|o| same_piece(o, &s, tol)) {
+/// Fügt `s` ein, wenn es noch nicht da ist; `true`, wenn eingefügt.
+fn push_unique(sections: &mut Vec<Seg>, s: Seg, tol: &Tolerance) -> bool {
+    let new = !sections.iter().any(|o| same_piece(o, &s, tol));
+    if new {
         sections.push(s);
     }
+    new
 }
 
 /// Flächen samt Nähten und Hüllquader. Freiformflächen, deren Randkanten nicht auf ihnen liegen,
@@ -317,6 +320,9 @@ pub(super) fn prepare(solid: &Solid, tol: &Tolerance) -> Result<Vec<Prepared>, B
 /// neben ihrer Freiformfläche ergibt [`BooleanError::Unsupported`]. Doppelte Schnittstücke
 /// einer Fläche (etwa von einer zusammenfallenden Fläche und einer anstoßenden Seitenfläche)
 /// werden nur einmal geführt.
+///
+/// Zuletzt läuft die Endenprüfung ([`Gathered::check`]): Ein Schnittstück mit offenem Ende ergibt
+/// [`BooleanError::IntersectionGap`].
 pub fn imprint(
     a: &Solid,
     b: &Solid,
@@ -356,6 +362,24 @@ enum Meeting {
 struct PairSections {
     to_a: Vec<Seg>,
     to_b: Vec<Seg>,
+    /// Haltepunkte auf den Schnittkurven (Kantentreffer, Kreuzungen, Pole, Kegelspitzen; nicht
+    /// die Enden offener Freiformkurven), für die Endenprüfung.
+    stops: Vec<DVec3>,
+    /// Gesamtlänge der Stücke, die auf beiden Flächen im Inneren liegen, wie sie in `to_a` und
+    /// `to_b` eingehen, und ihre Zahl (Abgleich zwischen den Partnern).
+    shared: [f64; 2],
+    shared_n: usize,
+}
+
+/// Herkunft der Schnittstücke eines Flächenpaars für die Endenprüfung.
+struct PairEnds {
+    /// Kennungen der Flächenarten (A, B) für die Meldung.
+    names: (&'static str, &'static str),
+    /// Toleranz des Paars (`ptol.linear`).
+    tol: f64,
+    stops: Vec<DVec3>,
+    shared: [f64; 2],
+    shared_n: usize,
 }
 
 /// Kommt das Paar überhaupt in Frage (Quader überlappen, keine Ebene daneben)?
@@ -469,6 +493,12 @@ fn pair_sections(fa: &Prepared, fb: &Prepared, m: &Meeting, hits: &[DVec3]) -> P
         Meeting::Coincident { ptol } => {
             out.to_a = coincident_sections(fb, fa, ptol);
             out.to_b = coincident_sections(fa, fb, ptol);
+            // Die Stücke sind Teile echter Randkanten des Partners; sie enden an deren Ecken
+            // (auch am freien Ende eines Schlitzes im Inneren der Fläche) oder auf dem Rand.
+            for g in [&fa.geom, &fb.geom] {
+                out.stops
+                    .extend(g.loops.iter().flatten().flat_map(|e| [e.start(), e.end()]));
+            }
         }
         Meeting::Curves {
             cs,
@@ -485,12 +515,23 @@ fn pair_sections(fa: &Prepared, fb: &Prepared, m: &Meeting, hits: &[DVec3]) -> P
                 with_crossings.as_slice()
             };
             for c in cs {
-                let ts = breakpoints(c, hits, &[&ga.surface, &gb.surface], ptol);
+                let (ts, n) = breakpoints_counted(c, hits, &[&ga.surface, &gb.surface], ptol);
+                out.stops.extend(ts[..n].iter().map(|&t| c.point(t)));
                 for (seg, ca, cb) in pieces(c, ts, fa, fb, ptol) {
+                    let both = ca == Containment::Inside && cb == Containment::Inside;
+                    if both {
+                        out.shared_n += 1;
+                    }
                     if ca == Containment::Inside && cb != Containment::Outside {
+                        if both {
+                            out.shared[0] += seg.length();
+                        }
                         out.to_a.push(seg.clone());
                     }
                     if cb == Containment::Inside && ca != Containment::Outside {
+                        if both {
+                            out.shared[1] += seg.length();
+                        }
                         out.to_b.push(seg);
                     }
                 }
@@ -512,10 +553,46 @@ pub(super) fn imprint_in(
     tol: &Tolerance,
     par: Option<super::budget::ScopeHandle<'_>>,
 ) -> Result<Imprinted, BooleanError> {
+    let g = gather(a, b, tol, par)?;
+    g.check()?;
+    Ok(g.imprinted)
+}
+
+/// Ergebnis von [`gather`]: die Flächen samt Schnittstücken, dazu je Stück seine Herkunft
+/// `(Paar, Toleranz des Paars)` in `origin_a`/`origin_b` (gleiche Reihenfolge wie die Stücke) und
+/// je Paar Haltepunkte und Längen (`pairs`, Reihenfolge `(i, j)`) für die Endenprüfung.
+struct Gathered {
+    imprinted: Imprinted,
+    origin_a: Vec<Vec<(usize, f64)>>,
+    origin_b: Vec<Vec<(usize, f64)>>,
+    pairs: Vec<PairEnds>,
+}
+
+impl Gathered {
+    /// Endenprüfung (TP 6, Spec Abschnitt 4): zuerst der Abgleich zwischen den Partnern je
+    /// Paar, dann die Enden der Flächen von A, dann von B. Die Reihenfolge hängt nur von der
+    /// Reihenfolge der Paare ab, seriell und parallel ist das Ergebnis darum dasselbe.
+    fn check(&self) -> Result<(), BooleanError> {
+        check_balance(&self.pairs)?;
+        check_ends(&self.imprinted.work_a, &self.origin_a, &self.pairs)?;
+        check_ends(&self.imprinted.work_b, &self.origin_b, &self.pairs)
+    }
+}
+
+/// Schnittstücke aller Flächenpaare (ohne Endenprüfung), siehe [`imprint_in`].
+fn gather(
+    a: &Solid,
+    b: &Solid,
+    tol: &Tolerance,
+    par: Option<super::budget::ScopeHandle<'_>>,
+) -> Result<Gathered, BooleanError> {
     let pa = prepare(a, tol)?;
     let pb = prepare(b, tol)?;
     let mut sa: Vec<Vec<Seg>> = vec![Vec::new(); pa.len()];
     let mut sb: Vec<Vec<Seg>> = vec![Vec::new(); pb.len()];
+    let mut oa: Vec<Vec<(usize, f64)>> = vec![Vec::new(); pa.len()];
+    let mut ob: Vec<Vec<(usize, f64)>> = vec![Vec::new(); pb.len()];
+    let mut ends: Vec<PairEnds> = Vec::new();
     let mut cache = HitCache {
         entries: Vec::new(),
     };
@@ -553,7 +630,18 @@ pub(super) fn imprint_in(
                         Meeting::Coincident { .. } => Vec::new(),
                     };
                     let out = pair_sections(fa, fb, &m, &hits);
-                    insert(&mut sa[i], &mut sb[j], out, &m);
+                    let names = (
+                        surface_name(&fa.geom.surface),
+                        surface_name(&fb.geom.surface),
+                    );
+                    insert(
+                        (&mut sa[i], &mut oa[i]),
+                        (&mut sb[j], &mut ob[j]),
+                        out,
+                        &m,
+                        names,
+                        &mut ends,
+                    );
                 }
             }
         }
@@ -587,7 +675,18 @@ pub(super) fn imprint_in(
             }
         });
         for ((i, j, m, _), out) in todo.iter().zip(outs) {
-            insert(&mut sa[*i], &mut sb[*j], out, m);
+            let names = (
+                surface_name(&pa[*i].geom.surface),
+                surface_name(&pb[*j].geom.surface),
+            );
+            insert(
+                (&mut sa[*i], &mut oa[*i]),
+                (&mut sb[*j], &mut ob[*j]),
+                out,
+                m,
+                names,
+                &mut ends,
+            );
         }
     }
     let work = |p: Vec<Prepared>, s: Vec<Vec<Seg>>| -> (Vec<FaceWork>, Vec<FaceAccel>) {
@@ -605,25 +704,154 @@ pub(super) fn imprint_in(
     };
     let (work_a, accel_a) = work(pa, sa);
     let (work_b, accel_b) = work(pb, sb);
-    Ok(Imprinted {
-        work_a,
-        work_b,
-        accel_a,
-        accel_b,
+    Ok(Gathered {
+        imprinted: Imprinted {
+            work_a,
+            work_b,
+            accel_a,
+            accel_b,
+        },
+        origin_a: oa,
+        origin_b: ob,
+        pairs: ends,
     })
 }
 
-/// Fügt die Schnittstücke eines Paars ein (doppelte nur einmal).
-fn insert(sa: &mut Vec<Seg>, sb: &mut Vec<Seg>, out: PairSections, m: &Meeting) {
+/// Fügt die Schnittstücke eines Paars ein (doppelte nur einmal), je Seite mit der Herkunft der
+/// eingefügten Stücke, und merkt das Paar (Flächenarten `names`) in `ends`.
+fn insert(
+    a: (&mut Vec<Seg>, &mut Vec<(usize, f64)>),
+    b: (&mut Vec<Seg>, &mut Vec<(usize, f64)>),
+    out: PairSections,
+    m: &Meeting,
+    names: (&'static str, &'static str),
+    ends: &mut Vec<PairEnds>,
+) {
     let ptol = match m {
         Meeting::Coincident { ptol } | Meeting::Curves { ptol, .. } => ptol,
     };
-    for s in out.to_a {
-        push_unique(sa, s, ptol);
+    let origin = (ends.len(), ptol.linear);
+    for (side, list) in [(a, out.to_a), (b, out.to_b)] {
+        for s in list {
+            if push_unique(side.0, s, ptol) {
+                side.1.push(origin);
+            }
+        }
     }
-    for s in out.to_b {
-        push_unique(sb, s, ptol);
+    ends.push(PairEnds {
+        names,
+        tol: ptol.linear,
+        stops: out.stops,
+        shared: out.shared,
+        shared_n: out.shared_n,
+    });
+}
+
+/// Abgleich zwischen den Partnern: Die Stücke, die auf beiden Flächen eines Paars im Inneren
+/// liegen, gehen auf beiden Seiten mit derselben Gesamtlänge ein (Abweichung höchstens
+/// `4 * ptol` je Stückende). Verglichen wird je Paar vor dem Einfügen: Stücke, die nur auf einer
+/// Seite liegen (auf dem Rand der anderen Fläche), und Stücke, die `push_unique` als doppelt
+/// verwirft (dasselbe Stück aus einem anderen Paar), sind kein Mangel und zählen nicht.
+fn check_balance(pairs: &[PairEnds]) -> Result<(), BooleanError> {
+    for p in pairs {
+        let slack = 4.0 * p.tol * (2 * p.shared_n) as f64;
+        if (p.shared[0] - p.shared[1]).abs() > slack {
+            return Err(BooleanError::IntersectionGap {
+                a: p.names.0,
+                b: p.names.1,
+            });
+        }
     }
+    Ok(())
+}
+
+/// Kein Stück: Anker aus den Haltepunkten eines Paars (siehe [`face_ends`]).
+const NO_PIECE: usize = usize::MAX;
+
+/// Endenprüfung je Fläche (siehe [`face_ends`]); `origin` je Fläche die Herkunft
+/// `(Paar, Toleranz)` jedes Stücks, `pairs` die Paare.
+fn check_ends(
+    work: &[FaceWork],
+    origin: &[Vec<(usize, f64)>],
+    pairs: &[PairEnds],
+) -> Result<(), BooleanError> {
+    for (w, org) in work.iter().zip(origin) {
+        face_ends(w, org, pairs)?;
+    }
+    Ok(())
+}
+
+/// Jedes Ende eines Schnittstücks der Fläche liegt (b) an einem anderen Ende eines Stücks
+/// derselben Fläche (auch am anderen Ende desselben Stücks: geschlossene Schleife), (c) an einem
+/// Haltepunkt eines Paars, aus dem Stücke dieser Fläche stammen, oder (a) auf dem Rand der
+/// Fläche (Nahtkanten eingeschlossen). Toleranz: die des eigenen Paars, bei zwei Enden oder Ende
+/// und Haltepunkt die größere. Geschlossene Stücke (Anfang = Ende) haben keine Enden.
+///
+/// Die Suche nach nahen Enden und Haltepunkten läuft über eine nach der Achse größter
+/// Ausdehnung sortierte Liste (nicht quadratisch); der teurere Randabstand nur für Enden, die
+/// dort nichts finden (praktisch nur die Enden offener Freiformäste).
+fn face_ends(w: &FaceWork, org: &[(usize, f64)], pairs: &[PairEnds]) -> Result<(), BooleanError> {
+    if w.sections.is_empty() {
+        return Ok(());
+    }
+    // Anker: (Punkt, Toleranz, Kennung). Kennung `2k`/`2k + 1`: Anfang/Ende von Stück `k`.
+    let mut anchors: Vec<(DVec3, f64, usize)> = Vec::new();
+    let mut from: Vec<usize> = org.iter().map(|o| o.0).collect();
+    from.sort_unstable();
+    from.dedup();
+    for &p in &from {
+        let pe = &pairs[p];
+        anchors.extend(pe.stops.iter().map(|&q| (q, pe.tol, NO_PIECE)));
+    }
+    for (k, (s, &(_, t))) in w.sections.iter().zip(org).enumerate() {
+        let (p0, p1) = (s.start(), s.end());
+        if is_closed_curve(&s.curve) && p0.distance(p1) <= t {
+            continue;
+        }
+        anchors.extend([(p0, t, 2 * k), (p1, t, 2 * k + 1)]);
+    }
+    // Sortierachse: die mit der größten Ausdehnung der Anker.
+    let (lo, hi) = anchors.iter().fold(
+        (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)),
+        |(lo, hi), a| (lo.min(a.0), hi.max(a.0)),
+    );
+    let ext = hi - lo;
+    let axis = if ext.x >= ext.y && ext.x >= ext.z {
+        0
+    } else if ext.y >= ext.z {
+        1
+    } else {
+        2
+    };
+    anchors.sort_by(|x, y| x.0[axis].total_cmp(&y.0[axis]));
+    let reach = anchors.iter().map(|a| a.1).fold(0.0, f64::max);
+    for &(p, t, id) in &anchors {
+        if id == NO_PIECE {
+            continue;
+        }
+        let first = anchors.partition_point(|a| a.0[axis] < p[axis] - reach);
+        let near = anchors[first..]
+            .iter()
+            .take_while(|a| a.0[axis] <= p[axis] + reach)
+            .any(|a| a.2 != id && a.0.distance(p) <= t.max(a.1));
+        if near || on_rim(&w.geom, p, t) {
+            continue;
+        }
+        let pe = &pairs[org[id / 2].0];
+        return Err(BooleanError::IntersectionGap {
+            a: pe.names.0,
+            b: pe.names.1,
+        });
+    }
+    Ok(())
+}
+
+/// Liegt `p` höchstens `t` neben einem Randstück der Fläche?
+fn on_rim(g: &FaceGeom, p: DVec3, t: f64) -> bool {
+    g.loops.iter().flatten().any(|e| {
+        !e.surely_beyond(p, t)
+            && (e.start().distance(p) <= t || e.end().distance(p) <= t || e.within(p, t))
+    })
 }
 
 /// Schnitt einer Ebene mit einem Kegel (in beliebiger Reihenfolge) über
@@ -817,19 +1045,7 @@ mod tests {
     #[test]
     fn zylinder_zylinder_ohne_schnittrechner() {
         let tol = Tolerance::default();
-        let shaft = k()
-            .transform(
-                &k().make_cylinder(10.0, 40.0).unwrap(),
-                &DMat4::from_translation(DVec3::new(0.0, 0.0, -20.0)),
-            )
-            .unwrap();
-        let hole = k()
-            .transform(
-                &k().make_cylinder(4.0, 60.0).unwrap(),
-                &(DMat4::from_translation(DVec3::new(-30.0, 3.0, 0.0))
-                    * DMat4::from_rotation_y(std::f64::consts::FRAC_PI_2)),
-            )
-            .unwrap();
+        let (shaft, hole) = cross_bore();
         let start = calls_for_tests();
         let (ns, nh) = imprint(&shaft, &hole, &tol).unwrap();
         assert_eq!(calls_for_tests(), start, "numerischer Weg im neuen Weg");
@@ -844,6 +1060,51 @@ mod tests {
         assert!(ns.iter().any(|w| !w.sections.is_empty()));
         sections_within_freeform_tol(&ns, &os);
         sections_within_freeform_tol(&nh, &oh);
+    }
+
+    /// Welle (r = 10, Achse z) und Bohrung (r = 4, Achse x, bei y = 3), beide ganz durch.
+    fn cross_bore() -> (Solid, Solid) {
+        let shaft = k()
+            .transform(
+                &k().make_cylinder(10.0, 40.0).unwrap(),
+                &DMat4::from_translation(DVec3::new(0.0, 0.0, -20.0)),
+            )
+            .unwrap();
+        let hole = k()
+            .transform(
+                &k().make_cylinder(4.0, 60.0).unwrap(),
+                &(DMat4::from_translation(DVec3::new(-30.0, 3.0, 0.0))
+                    * DMat4::from_rotation_y(std::f64::consts::FRAC_PI_2)),
+            )
+            .unwrap();
+        (shaft, hole)
+    }
+
+    /// Endenprüfung (TP 6 Task 8): Das unveränderte Beispiel (Querbohrung, Ebene schräg durch
+    /// den Kegelstumpf) geht durch; wird ein Stück künstlich gekürzt, hat es ein offenes Ende
+    /// mitten in der Fläche, und die Prüfung meldet eine Lücke mit beiden Flächenarten.
+    #[test]
+    fn a_cut_curve_with_an_open_end_is_reported() {
+        let tol = Tolerance::default();
+        let (shaft, hole) = cross_bore();
+        let c = frustum();
+        let b = slab(DVec3::new(0.0, 0.0, -3.75), -20f64.to_radians());
+        for (x, y) in [(&shaft, &hole), (&c, &b)] {
+            let mut g = gather(x, y, &tol, None).unwrap();
+            assert_eq!(g.check(), Ok(()));
+            let w = g
+                .imprinted
+                .work_a
+                .iter_mut()
+                .find(|w| !w.sections.is_empty())
+                .expect("face with a cut piece");
+            let cut = w.sections[0].sub(0.0, 0.6);
+            w.sections[0] = cut;
+            let Err(BooleanError::IntersectionGap { a, b }) = g.check() else {
+                panic!("no gap reported: {:?}", g.check())
+            };
+            assert!([a, b].iter().all(|n| !n.is_empty()));
+        }
     }
 
     /// Ebene tangential an einer Mantellinie: kein Stück, kein Fehler. Schräge Ebene durch die

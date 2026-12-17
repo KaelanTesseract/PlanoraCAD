@@ -577,6 +577,7 @@ fn boolean_fail(e: BooleanError) -> Fail {
         BooleanError::TooExpensive
         | BooleanError::Unsupported(_)
         | BooleanError::UnsupportedIntersection { .. }
+        | BooleanError::IntersectionGap { .. }
         | BooleanError::FreeformLimit(_) => Fail {
             kind: ErrorKind::Boolean(e.to_string()),
             unsupported: true,

@@ -72,6 +72,18 @@ pub(super) fn breakpoints(
     surfaces: &[&Surface],
     tol: &Tolerance,
 ) -> Vec<f64> {
+    breakpoints_counted(c, hits, surfaces, tol).0
+}
+
+/// Wie [`breakpoints`]; dazu die Zahl der vorderen Einträge, die echte Haltepunkte sind
+/// (Kantentreffer, Pole, Kegelspitzen). Dahinter stehen nur noch die Enden offener
+/// Freiformkurven, die die Endenprüfung nach dem Einprägen nicht als Haltepunkt zählen darf.
+pub(super) fn breakpoints_counted(
+    c: &Curve,
+    hits: &[DVec3],
+    surfaces: &[&Surface],
+    tol: &Tolerance,
+) -> (Vec<f64>, usize) {
     let mut ts: Vec<f64> = Vec::new();
     let mut pts: Vec<DVec3> = Vec::new();
     let mut add = |p: DVec3| {
@@ -91,6 +103,7 @@ pub(super) fn breakpoints(
             add(pole_point(s, pv));
         }
     }
+    let stops = ts.len();
     // Offene Freiformkurven (Äste des numerischen Schnittrechners) enden auf dem Rand einer
     // Fläche oder dort, wo der nächste Teil desselben Asts beginnt: Ihre Enden sind Haltepunkte,
     // sonst gingen die Stücke zwischen dem letzten Haltepunkt und dem Kurvenende verloren.
@@ -103,7 +116,7 @@ pub(super) fn breakpoints(
             }
         }
     }
-    ts
+    (ts, stops)
 }
 
 /// Zerlegt die Kurve an den Haltepunkten `ts` in Stücke (geschlossene Kurven ringsum, ohne

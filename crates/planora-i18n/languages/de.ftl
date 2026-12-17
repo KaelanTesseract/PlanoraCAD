@@ -3103,6 +3103,7 @@ kernel-ssi-bad-radius = Radius { $radius } (mindestens { $min } { $unit })
 kernel-ssi-bad-cone = Kegel mit ungültigem Radius oder ungültiger Steigung
 kernel-ssi-bad-torus = Torus mit ungültigen Radien
 kernel-boolean-intersection-because = Der Schnitt von { $a } mit { $b } wird nicht unterstützt: { $msg }
+kernel-boolean-intersection-gap = Der Schnitt von { $a } mit { $b } ist unvollständig; das Ergebnis wäre falsch
 kernel-surface-plane = Ebene
 kernel-surface-cylinder = Zylinder
 kernel-surface-cone = Kegel

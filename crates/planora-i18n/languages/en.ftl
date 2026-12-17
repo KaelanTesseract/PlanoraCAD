@@ -3120,6 +3120,7 @@ kernel-ssi-bad-radius = radius { $radius } (at least { $min } { $unit })
 kernel-ssi-bad-cone = cone with an invalid radius or slope
 kernel-ssi-bad-torus = torus with invalid radii
 kernel-boolean-intersection-because = The intersection of { $a } with { $b } is not supported: { $msg }
+kernel-boolean-intersection-gap = The intersection of { $a } with { $b } is incomplete; the result would be wrong
 kernel-surface-plane = plane
 kernel-surface-cylinder = cylinder
 kernel-surface-cone = cone

@@ -23,6 +23,13 @@ pub enum BooleanError {
     /// Wie `Unsupported`, aber aus einem Weg, den es nur mit Freiformflächen gibt (Schnittrechner,
     /// Einordnen gegen Freiformflächen, dünne Gebilde, Kante neben der Freiformfläche).
     FreeformLimit(String),
+    /// Ein Schnittstück hat ein offenes Ende, das weder auf dem Rand der Fläche noch an einem
+    /// anderen Stück oder Haltepunkt liegt (Endenprüfung nach dem Einprägen): Das Ergebnis wäre
+    /// falsch. Kennungen der Flächenarten des Paars wie bei `UnsupportedIntersection`.
+    IntersectionGap {
+        a: &'static str,
+        b: &'static str,
+    },
     /// Arbeitsgrenze für Freiformflächen erreicht (die Meldung enthält schon einen Vorschlag).
     TooExpensive,
     /// Vom Aufrufer abgebrochen (siehe `boolean_cancellable`).
@@ -40,6 +47,11 @@ impl fmt::Display for BooleanError {
         let text = match self {
             BooleanError::UnsupportedIntersection { a, b } => tr!(
                 "kernel-boolean-unsupported-intersection",
+                a = super::surface_label(a),
+                b = super::surface_label(b)
+            ),
+            BooleanError::IntersectionGap { a, b } => tr!(
+                "kernel-boolean-intersection-gap",
                 a = super::surface_label(a),
                 b = super::surface_label(b)
             ),
@@ -80,7 +92,11 @@ impl BooleanError {
             BooleanError::UnsupportedIntersection { a, b } => {
                 *a == FREEFORM_NAME || *b == FREEFORM_NAME
             }
-            BooleanError::TooExpensive | BooleanError::FreeformLimit(_) => true,
+            // Die Lücke zählt wie die übrigen Grenzen der Freiform-Wege (sie entsteht praktisch
+            // nur bei Ästen des numerischen Schnittrechners).
+            BooleanError::TooExpensive
+            | BooleanError::FreeformLimit(_)
+            | BooleanError::IntersectionGap { .. } => true,
             _ => false,
         }
     }
