@@ -6,10 +6,12 @@
   Ablauf (siehe docs/funktionen.md, Abschnitt "Updates und Versionen"):
 
     1. Neue Version setzen:     tools\release.ps1 -NewVersion 0.2.0-dev.2
-       (aendert workspace.package.version in Cargo.toml und Cargo.lock; danach CHANGELOG.md
+       (aendert workspace.package.version in Cargo.toml, Cargo.lock, sdk/ und plugins/Cargo.lock
+       und baut die Plug-in-Pakete in crates/planora-plugin-host/tests/data neu; danach CHANGELOG.md
        um einen Abschnitt "## 0.2.0-dev.2" ergaenzen, von Hand pruefen und committen)
     2. Pruefen:                 tools\release.ps1
        - Version in Cargo.toml gueltig, CHANGELOG.md hat den Abschnitt
+       - alle drei Cargo.lock aktuell, Plug-in-Pakete passen zu ihren Quellen
        - Arbeitsverzeichnis sauber
        - optional mit -RunChecks: fmt, clippy, Tests, cargo deny lokal
        - auf GitHub gibt es einen erfolgreichen Lauf von ci.yml fuer genau diesen Commit,
@@ -72,6 +74,28 @@ function Get-CargoVersion {
     return [regex]::Match($lines[$i], '"([^"]+)"').Groups[1].Value
 }
 
+# Eigene Workspaces mit eigener Cargo.lock, die die Crates des Hauptprojekts per Pfad nutzen
+# (Release 0.0.2-dev.8: Ohne sie brach die CI mit "--locked" ab).
+$subWorkspaces = @('sdk', 'plugins')
+
+# Zieht die Cargo.lock eines Unter-Workspace nach (nur eigene Versionen, ohne Netz).
+function Update-SubLock([string]$dir) {
+    Push-Location (Join-Path $root $dir)
+    try {
+        & cargo metadata --format-version 1 --offline | Out-Null
+        if ($LASTEXITCODE -ne 0) { Stop-Release "$dir/Cargo.lock konnte nicht aktualisiert werden." }
+    } finally { Pop-Location }
+}
+
+# $true, wenn die Cargo.lock eines Unter-Workspace zu den Manifesten passt.
+function Test-SubLock([string]$dir) {
+    Push-Location (Join-Path $root $dir)
+    try {
+        & cargo metadata --format-version 1 --offline --locked 2>$null | Out-Null
+        return ($LASTEXITCODE -eq 0)
+    } finally { Pop-Location }
+}
+
 # ---- 1. Version erhoehen (nur auf Wunsch) ----
 if ($NewVersion -ne '') {
     $NewVersion = $NewVersion.TrimStart('v')
@@ -95,11 +119,20 @@ if ($NewVersion -ne '') {
     if ($LASTEXITCODE -ne 0) { Stop-Release 'Cargo.lock konnte nicht aktualisiert werden.' }
     & cargo metadata --format-version 1 --offline --locked | Out-Null
     if ($LASTEXITCODE -ne 0) { Stop-Release 'Cargo.lock passt nach der Aenderung nicht zu Cargo.toml.' }
-    Write-Output "Version von $oldVersion auf $NewVersion gesetzt (Cargo.toml und Cargo.lock)."
+    foreach ($d in $subWorkspaces) {
+        Update-SubLock $d
+        if (-not (Test-SubLock $d)) { Stop-Release "$d/Cargo.lock passt nach der Aenderung nicht zu den Manifesten." }
+    }
+    # Die Plug-in-Pakete in tests/data haengen ueber den Quell-Hash an den Sperrdateien: neu bauen
+    # (sonst schlaegt runtime::sources_match_packages fehl, wie bei dev.7 und dev.8).
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'build-plugins.ps1') | Out-Null
+    if ($LASTEXITCODE -ne 0) { Stop-Release 'tools\build-plugins.ps1 ist fehlgeschlagen; die Plug-in-Pakete sind nicht neu gebaut.' }
+    Write-Output "Version von $oldVersion auf $NewVersion gesetzt (Cargo.toml, Cargo.lock, sdk/ und plugins/Cargo.lock)."
+    Write-Output 'Plug-in-Pakete in crates/planora-plugin-host/tests/data neu gebaut.'
     Write-Output ''
     Write-Output 'Als Naechstes:'
     Write-Output "  1. In CHANGELOG.md oben den Abschnitt '## $NewVersion' mit '### Neu', '### Verbessert', '### Behoben' schreiben (einfache Sprache)."
-    Write-Output '  2. Aenderungen ansehen und committen.'
+    Write-Output '  2. Aenderungen ansehen und committen (auch die Pakete in crates/planora-plugin-host/tests/data).'
     Write-Output '  3. Dieses Skript ohne -NewVersion noch einmal starten.'
     exit 0
 }
@@ -125,6 +158,15 @@ Write-Output "Tag ${tag}: noch frei."
 & cargo metadata --format-version 1 --offline --locked | Out-Null
 if ($LASTEXITCODE -ne 0) { Stop-Release 'Cargo.lock ist nicht aktuell (cargo metadata --locked schlaegt fehl). Mit "cargo metadata --offline" nachziehen und committen.' }
 Write-Output 'Cargo.lock: aktuell.'
+foreach ($d in $subWorkspaces) {
+    if (-not (Test-SubLock $d)) { Stop-Release "$d/Cargo.lock ist nicht aktuell. Im Ordner $d mit `"cargo metadata --offline`" nachziehen und committen." }
+}
+Write-Output 'sdk/ und plugins/Cargo.lock: aktuell.'
+
+# Die Plug-in-Pakete in tests/data muessen zu ihren Quellen passen (sonst ist die CI rot).
+& cargo test -q -p planora-plugin-host --test all runtime::sources_match_packages 2>&1 | Out-Null
+if ($LASTEXITCODE -ne 0) { Stop-Release 'Die Plug-in-Pakete passen nicht zu ihren Quellen. tools\build-plugins.ps1 ausfuehren und die Pakete in crates/planora-plugin-host/tests/data committen.' }
+Write-Output 'Plug-in-Pakete: passen zu den Quellen.'
 
 $dirty = & git status --porcelain
 if ($dirty) { Stop-Release 'Es gibt uncommittete Aenderungen. Erst committen, dann veroeffentlichen.' }
