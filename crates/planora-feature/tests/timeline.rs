@@ -544,3 +544,129 @@ fn ein_schritt_rueckgaengig_stellt_alte_bezuege_her() {
     assert_eq!(status(&d, c), FeatureStatus::Ok);
     d.check_invariants().unwrap();
 }
+
+// -------------------------------------------------------------------------------------------
+// TP 5c Task 5: Extrusion mit Operation am Marker eingefügt (Spec §6)
+
+/// Skizze auf XY mit einem Rechteck von (x0, y0) bis (x1, y1).
+fn rechteck_skizze(d: &mut Document, x0: f64, y0: f64, x1: f64, y1: f64) -> FeatureId {
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    sk.add_rectangle(DVec2::new(x0, y0), DVec2::new(x1, y1))
+        .unwrap();
+    d.add_feature(
+        "Skizze 1",
+        FeatureKind::Sketch(SketchFeature {
+            sketch: sk,
+            plane: SketchPlane::Standard(StandardPlane::XY),
+            copies: vec![],
+            formulas: Default::default(),
+            text_formulas: Default::default(),
+        }),
+    )
+    .unwrap()
+}
+
+/// Extrusion der ganzen Skizze von z = −5 um `height` mit Operation und Beteiligten.
+fn extrusion_mit(
+    d: &mut Document,
+    s: FeatureId,
+    height: f64,
+    op: BodyOp,
+    participants: Participants,
+) -> FeatureId {
+    let refs = d.sketch_of(s).unwrap().profiles().refs;
+    d.add_feature(
+        "Extrusion 1",
+        FeatureKind::Extrude {
+            sketch: s,
+            profiles: ProfileSel::Refs(refs),
+            height,
+            taper: 0.0,
+            options: Some(Box::new(ExtrudeOptions {
+                start: ExtrudeStart::Offset(-5.0),
+                op,
+                participants,
+                ..Default::default()
+            })),
+        },
+    )
+    .unwrap()
+}
+
+/// Quader A (10³), Skizze, Verschieben M von (A, 0); Marker vor M. Liefert (A, Skizze, M).
+fn quader_skizze_verschieben(
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+) -> (Document, FeatureId, FeatureId, FeatureId) {
+    let mut d = Document::new();
+    let a = quader(&mut d, "Quader 1", 10.0, DVec3::ZERO);
+    let s = rechteck_skizze(&mut d, x0, y0, x1, y1);
+    let m = moved(&mut d, "Verschieben", a, DVec3::new(0.0, 0.0, 50.0));
+    d.set_marker(2).unwrap();
+    (d, a, s, m)
+}
+
+fn verbinden_umgehaengt(participants: impl Fn(FeatureId) -> Participants) {
+    // Werkzeug 10 × 10 × 10 (z −5…5), überlappt A in 5 × 10 × 5 = 250.
+    let (mut d, a, s, m) = quader_skizze_verschieben(5.0, 0.0, 15.0, 10.0);
+    let edits = d.model_edit_count();
+    let e = extrusion_mit(&mut d, s, 10.0, BodyOp::Join, participants(a));
+    assert_eq!(d.model_edit_count(), edits + 1, "ein Rückgängig-Schritt");
+    assert_eq!(status(&d, e), FeatureStatus::Ok);
+    assert_eq!(kind_of(&d, m).consumed_bodies(), vec![body(e)]);
+    d.set_marker(d.features().len()).unwrap();
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    let v = volume(d.body(body(m)).unwrap());
+    assert!((v - 1750.0).abs() < 1e-2, "Volumen {v}");
+    d.check_invariants().unwrap();
+}
+
+#[test]
+fn insert_join_at_marker_rewires_later_move() {
+    verbinden_umgehaengt(|a| Participants::Fixed(vec![body(a)]));
+}
+
+#[test]
+fn insert_join_with_auto_participants_rewires_later_move() {
+    verbinden_umgehaengt(|_| Participants::Auto);
+}
+
+#[test]
+fn insert_cut_removing_the_body_at_marker_is_a_named_error() {
+    // Das Werkzeug umschließt A ganz: A ist weggeschnitten, es gibt keinen Körper für M.
+    let (mut d, a, s, m) = quader_skizze_verschieben(-5.0, -5.0, 15.0, 15.0);
+    let e = extrusion_mit(
+        &mut d,
+        s,
+        20.0,
+        BodyOp::Cut,
+        Participants::Fixed(vec![body(a)]),
+    );
+    assert_eq!(status(&d, e), FeatureStatus::Ok);
+    // Der Bezug zeigt nie still auf einen anderen Körper.
+    assert_eq!(kind_of(&d, m).consumed_bodies(), vec![body(a)]);
+    d.set_marker(d.features().len()).unwrap();
+    let expected = FeatureError::BodyNotFound {
+        feature: a.0,
+        index: 0,
+    }
+    .to_string();
+    assert_eq!(status(&d, m), FeatureStatus::Error(expected));
+    assert!(d.body(body(m)).is_none());
+    d.check_invariants().unwrap();
+}
+
+#[test]
+fn insert_new_body_extrusion_at_marker_changes_nothing_later() {
+    let (mut d, a, s, m) = quader_skizze_verschieben(5.0, 0.0, 15.0, 10.0);
+    let before = version(&d, m);
+    let e = extrusion_mit(&mut d, s, 10.0, BodyOp::NewBody, Participants::Auto);
+    assert_eq!(status(&d, e), FeatureStatus::Ok);
+    assert_eq!(kind_of(&d, m).consumed_bodies(), vec![body(a)]);
+    assert_eq!(version(&d, m), before, "keine neue Version");
+    d.set_marker(d.features().len()).unwrap();
+    assert_eq!(status(&d, m), FeatureStatus::Ok);
+    d.check_invariants().unwrap();
+}

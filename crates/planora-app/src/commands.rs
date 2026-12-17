@@ -14,6 +14,7 @@
 //! (etwa eine Extrusion) bleibt neben dem der Skizze bestehen.
 
 use crate::app::{self, CreateKind, MenuRequest};
+use crate::axis_info::AxisCommand;
 use crate::create_dialog::CreateDialog;
 use crate::keymap::{Action, Area};
 use crate::plane_dialog::PlaneCommand;
@@ -229,6 +230,17 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         | Action::PlaneTangent => {
             if let Some(cmd) = PlaneCommand::for_action(a) {
                 app::open_plane(ws, cmd);
+                track(ws, a);
+            }
+        }
+        Action::AxisRevolved
+        | Action::AxisPerpAtPoint
+        | Action::AxisTwoPlanes
+        | Action::AxisTwoPoints
+        | Action::AxisEdge
+        | Action::AxisPerpToFace => {
+            if let Some(cmd) = AxisCommand::for_action(a) {
+                app::open_axis(ws, cmd);
                 track(ws, a);
             }
         }
@@ -756,11 +768,17 @@ fn window_open(tab: &DocTab, a: Action) -> bool {
             tab.state.pending_pick,
             Some(crate::state::PendingPick::NewSketch)
         ),
-        _ => PlaneCommand::for_action(a).is_some_and(|c| {
-            tab.plane_dialog
-                .as_ref()
-                .is_some_and(|d| d.command() == c && d.editing().is_none())
-        }),
+        _ => {
+            PlaneCommand::for_action(a).is_some_and(|c| {
+                tab.plane_dialog
+                    .as_ref()
+                    .is_some_and(|d| d.command() == c && d.editing().is_none())
+            }) || AxisCommand::for_action(a).is_some_and(|c| {
+                tab.axis_dialog
+                    .as_ref()
+                    .is_some_and(|d| d.command() == c && d.editing().is_none())
+            })
+        }
     }
 }
 
@@ -775,6 +793,7 @@ fn made_by(a: Action, kind: &FeatureKind) -> bool {
             FeatureKind::Plane(pf) => {
                 PlaneCommand::for_action(a) == Some(PlaneCommand::of(&pf.def))
             }
+            FeatureKind::Axis(af) => AxisCommand::for_action(a) == Some(AxisCommand::of(&af.def)),
             _ => false,
         },
     }

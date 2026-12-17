@@ -215,10 +215,10 @@ fn rueckrollstellen_vor_format_11_bleiben_fehler() {
 #[test]
 fn older_program_limit() {
     let text = format_11();
-    let e = bad(&text.replacen("\"format\": 11", "\"format\": 36", 1));
-    assert!(matches!(e, ProjectError::TooNew { found: 36, .. }), "{e:?}");
-    let e = bad("{\"format\": 36, \"rueckrollstellen\": \"ganz anders\"}");
-    assert!(matches!(e, ProjectError::TooNew { found: 36, .. }), "{e:?}");
+    let e = bad(&text.replacen("\"format\": 11", "\"format\": 37", 1));
+    assert!(matches!(e, ProjectError::TooNew { found: 37, .. }), "{e:?}");
+    let e = bad("{\"format\": 37, \"rueckrollstellen\": \"ganz anders\"}");
+    assert!(matches!(e, ProjectError::TooNew { found: 37, .. }), "{e:?}");
     // Format 11 selbst ist nicht zu neu.
     assert!(decode_version(&text, "x.json").is_ok());
 }

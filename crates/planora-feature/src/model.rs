@@ -623,6 +623,8 @@ pub enum FeatureKind {
     },
     /// Konstruktionsebene (Skizzen 6): erzeugt keinen Körper, nur ein Koordinatensystem.
     Plane(crate::planes::PlaneFeature),
+    /// Konstruktionsachse (TP 5c): erzeugt keinen Körper, nur eine Gerade.
+    Axis(crate::axes::AxisFeature),
     /// Leinwand (Skizzen 9): Bild als Zeichenhilfe auf einem Träger; erzeugt keinen Körper.
     Canvas(crate::canvas::CanvasFeature),
     /// Körper eines Plug-ins (Etappe 6): Bauanleitung, Besitzer und Nutzer-Überschreibungen;
@@ -647,6 +649,7 @@ impl FeatureKind {
             FeatureKind::MeshBody { .. } => tr!("feature-label-mesh"),
             FeatureKind::StepBody { .. } => tr!("feature-label-step"),
             FeatureKind::Plane(_) => tr!("feature-label-plane"),
+            FeatureKind::Axis(_) => tr!("feature-label-axis"),
             FeatureKind::Canvas(_) => tr!("feature-label-canvas"),
             FeatureKind::PluginBody(_) => tr!("feature-label-plugin-body"),
         }
@@ -711,6 +714,7 @@ impl FeatureKind {
                 d
             }
             FeatureKind::Plane(p) => p.dependencies(),
+            FeatureKind::Axis(a) => a.dependencies(),
             FeatureKind::Canvas(c) => c.dependencies(),
         };
         deps.sort();
@@ -764,6 +768,7 @@ impl FeatureKind {
             | FeatureKind::StepBody { .. }
             | FeatureKind::PluginBody(_)
             | FeatureKind::Plane(_)
+            | FeatureKind::Axis(_)
             | FeatureKind::Canvas(_) => Vec::new(),
         }
     }
@@ -895,6 +900,8 @@ pub(crate) struct FeatureResult {
     pub(crate) locked: bool,
     /// Koordinatensystem einer Konstruktionsebene (siehe [`Document::plane_frame`]).
     pub(crate) plane: Option<Frame>,
+    /// Gerade einer Konstruktionsachse (siehe [`Document::axis_line`]).
+    pub(crate) axis: Option<crate::axes::AxisLine>,
     /// Koordinatensystem des Trägers einer Leinwand (siehe [`Document::canvas_frame`]); bei
     /// verlorener Fläche die letzte Lage.
     pub(crate) canvas: Option<Frame>,

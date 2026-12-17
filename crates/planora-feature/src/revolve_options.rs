@@ -118,6 +118,7 @@ impl RevolveOptions {
             Some(RevolveAxisRef::Axis(AxisRef::Standard(_))) | None => {}
             Some(RevolveAxisRef::Axis(AxisRef::Edge(e))) => edge_dependencies(e, out),
             Some(RevolveAxisRef::Axis(AxisRef::SketchLine { sketch, .. })) => out.push(*sketch),
+            Some(RevolveAxisRef::Axis(AxisRef::Construction(id))) => out.push(*id),
             Some(RevolveAxisRef::CylinderFace(f)) => out.push(FeatureId(f.origin)),
         }
         let mut extent = |e: &RevolveExtent| {
@@ -132,7 +133,11 @@ impl RevolveOptions {
         if let RevolveDirection::TwoSides(s) = &self.direction {
             extent(&s.extent);
         }
-        if let Participants::Fixed(list) = &self.participants {
+        // Bei „Neuer Körper“ gibt es keine beteiligten Körper: eine gespeicherte Liste bleibt in
+        // der Datei, bindet das Feature aber nicht an andere (Fusion, TP 5c M3).
+        if self.op != BodyOp::NewBody
+            && let Participants::Fixed(list) = &self.participants
+        {
             out.extend(list.iter().map(|b| b.feature));
         }
     }

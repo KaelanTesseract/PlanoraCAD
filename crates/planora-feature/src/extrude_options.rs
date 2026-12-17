@@ -183,7 +183,11 @@ impl ExtrudeOptions {
         if let ExtrudeDirection2::TwoSides(s) = &self.direction {
             extent(&s.extent);
         }
-        if let Participants::Fixed(list) = &self.participants {
+        // Bei „Neuer Körper“ gibt es keine beteiligten Körper: eine gespeicherte Liste bleibt in
+        // der Datei, bindet das Feature aber nicht an andere (Fusion, TP 5c M3).
+        if self.op != BodyOp::NewBody
+            && let Participants::Fixed(list) = &self.participants
+        {
             out.extend(list.iter().map(|b| b.feature));
         }
     }

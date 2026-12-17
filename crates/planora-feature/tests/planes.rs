@@ -540,3 +540,313 @@ fn a_plane_never_becomes_a_body_tip() {
         .unwrap();
     assert!(!d.body_tips().contains(&p));
 }
+
+// --- Fusion-Skizzennormalen (TP 5c, Task 1): Messwerte der Fusion-API, n = xDirection × yDirection.
+
+fn fusion_n(d: &Document, base: PlaneBase) -> DVec3 {
+    planes::fusion_normal(d, &base, &[], &Tolerance::default()).expect("Fusion-Normale")
+}
+
+/// Skizze auf `on` mit einer Linie (0,5)–(10,5) in Skizzenkoordinaten; liefert Skizze und Linie.
+fn line_sketch(d: &mut Document, on: StandardPlane) -> (FeatureId, planora_sketch::CurveId) {
+    let mut sk = Sketch::new(on.frame(), "S", Tolerance::default());
+    let a = sk.add_point(0.0, 5.0).unwrap();
+    let b = sk.add_point(10.0, 5.0).unwrap();
+    let line = sk.add_line(a, b).unwrap();
+    let s = d
+        .add_feature(
+            "Skizze1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(on),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    (s, line)
+}
+
+fn angle_plane_about(d: &mut Document, axis: AxisRef, angle: f64) -> FeatureId {
+    d.add_feature("Ebene1", plane(PlaneDef::Angle { axis, angle }))
+        .unwrap()
+}
+
+#[test]
+fn fusion_normal_of_the_standard_planes() {
+    let d = Document::new();
+    assert_near(
+        fusion_n(&d, PlaneBase::Standard(StandardPlane::XY)),
+        DVec3::Z,
+    );
+    assert_near(
+        fusion_n(&d, PlaneBase::Standard(StandardPlane::XZ)),
+        DVec3::Y,
+    );
+    assert_near(
+        fusion_n(&d, PlaneBase::Standard(StandardPlane::YZ)),
+        DVec3::X,
+    );
+}
+
+#[test]
+fn fusion_normal_of_offset_planes_is_the_base_normal() {
+    let mut d = Document::new();
+    for (p, want) in [
+        (StandardPlane::XY, DVec3::Z),
+        (StandardPlane::XZ, DVec3::Y),
+        (StandardPlane::YZ, DVec3::X),
+    ] {
+        let id = d
+            .add_feature(
+                "Ebene1",
+                plane(PlaneDef::Offset {
+                    base: PlaneBase::Standard(p),
+                    distance: 10.0,
+                }),
+            )
+            .unwrap();
+        assert_near(fusion_n(&d, PlaneBase::Plane(id)), want);
+    }
+}
+
+#[test]
+fn fusion_normal_of_angle_planes() {
+    let (s30, c) = (0.5, 3.0_f64.sqrt() / 2.0);
+    let mut d = Document::new();
+    // 30° um X ab XZ (Skizzenlinie entlang X in einer Skizze auf XZ).
+    let (sx, lx) = line_sketch(&mut d, StandardPlane::XZ);
+    let p = angle_plane_about(
+        &mut d,
+        AxisRef::SketchLine {
+            sketch: sx,
+            curve: lx,
+        },
+        30.0,
+    );
+    assert_near(fusion_n(&d, PlaneBase::Plane(p)), DVec3::new(0.0, c, s30));
+    // 30° um Z (Bezug XZ).
+    let p = angle_plane_about(&mut d, AxisRef::Standard(StdAxis::Z), 30.0);
+    assert_near(fusion_n(&d, PlaneBase::Plane(p)), DVec3::new(-s30, c, 0.0));
+    // 30° um X (Bezug XY).
+    let p = angle_plane_about(&mut d, AxisRef::Standard(StdAxis::X), 30.0);
+    assert_near(fusion_n(&d, PlaneBase::Plane(p)), DVec3::new(0.0, -s30, c));
+    // 30° um Y ab YZ (Skizzenlinie entlang Welt-Y in einer Skizze auf YZ).
+    let (sy, ly) = line_sketch(&mut d, StandardPlane::YZ);
+    let p = angle_plane_about(
+        &mut d,
+        AxisRef::SketchLine {
+            sketch: sy,
+            curve: ly,
+        },
+        30.0,
+    );
+    assert_near(fusion_n(&d, PlaneBase::Plane(p)), DVec3::new(c, 0.0, -s30));
+}
+
+#[test]
+fn fusion_normal_of_a_midplane_is_the_first_normal() {
+    let mut d = Document::new();
+    let off = d
+        .add_feature(
+            "Ebene1",
+            plane(PlaneDef::Offset {
+                base: PlaneBase::Standard(StandardPlane::XZ),
+                distance: 20.0,
+            }),
+        )
+        .unwrap();
+    let mid = d
+        .add_feature(
+            "Ebene2",
+            plane(PlaneDef::Mid {
+                a: PlaneBase::Standard(StandardPlane::XZ),
+                b: PlaneBase::Plane(off),
+            }),
+        )
+        .unwrap();
+    assert_near(fusion_n(&d, PlaneBase::Plane(mid)), DVec3::Y);
+}
+
+#[test]
+fn fusion_normal_of_three_points() {
+    let mut d = Document::new();
+    let mut sk = Sketch::new(StandardPlane::XZ.frame(), "S", Tolerance::default());
+    let p1 = sk.add_point(0.0, 0.0).unwrap();
+    let p2 = sk.add_point(10.0, 0.0).unwrap();
+    let p3 = sk.add_point(0.0, 10.0).unwrap();
+    let s = d
+        .add_feature(
+            "Skizze1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XZ),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let at = |point| PointRef::SketchPoint { sketch: s, point };
+    // (0,0,0), (10,0,0), (0,0,10)
+    let id = d
+        .add_feature(
+            "Ebene1",
+            plane(PlaneDef::ThreePoints([at(p1), at(p2), at(p3)])),
+        )
+        .unwrap();
+    assert_near(fusion_n(&d, PlaneBase::Plane(id)), -DVec3::Y);
+}
+
+#[test]
+fn fusion_normal_of_intersecting_midplanes_matches_the_fusion_measurements() {
+    // Gemessen in Fusion (n = xDirection × yDirection); Mittelebene (a, b) = normalize(n_a − n_b)
+    // mit den Fusion-Normalen der Grundebenen (XY z, XZ y, YZ x), nicht mit unseren Rahmen.
+    let s = std::f64::consts::FRAC_1_SQRT_2;
+    let cases = [
+        (StandardPlane::XZ, StandardPlane::XY, DVec3::new(0.0, s, -s)),
+        (StandardPlane::XY, StandardPlane::XZ, DVec3::new(0.0, -s, s)),
+        (StandardPlane::XY, StandardPlane::YZ, DVec3::new(-s, 0.0, s)),
+        (StandardPlane::YZ, StandardPlane::XZ, DVec3::new(s, -s, 0.0)),
+    ];
+    for (a, b, want) in cases {
+        let mut d = Document::new();
+        let id = d
+            .add_feature(
+                "Ebene1",
+                plane(PlaneDef::Mid {
+                    a: PlaneBase::Standard(a),
+                    b: PlaneBase::Standard(b),
+                }),
+            )
+            .unwrap();
+        assert_near(fusion_n(&d, PlaneBase::Plane(id)), want);
+    }
+}
+
+#[test]
+fn sketch_on_a_box_face_has_the_outer_normal_on_all_six_faces() {
+    let mut d = Document::new();
+    let cube = add_box(&mut d, DVec3::new(10.0, 20.0, 30.0));
+    for n in [
+        DVec3::X,
+        -DVec3::X,
+        DVec3::Y,
+        -DVec3::Y,
+        DVec3::Z,
+        -DVec3::Z,
+    ] {
+        let face = face_with_normal(solid(&d, cube), n);
+        let sk = Sketch::new(Frame::WORLD, "S", Tolerance::default());
+        let s = d
+            .add_feature(
+                "Skizze1",
+                FeatureKind::Sketch(SketchFeature {
+                    sketch: sk,
+                    plane: SketchPlane::OnFace(face.clone()),
+                    copies: vec![],
+                    formulas: Default::default(),
+                    text_formulas: Default::default(),
+                }),
+            )
+            .unwrap();
+        assert_near(d.sketch_of(s).unwrap().frame().z, n);
+        let solids = [solid(&d, cube)];
+        let got = planes::fusion_normal(&d, &PlaneBase::Face(face), &solids, &Tolerance::default())
+            .unwrap();
+        assert_near(got, n);
+    }
+}
+
+/// Drehnormale einer Skizze auf der Ebene `base`; liefert sie samt Skizzenrahmen und Fusion-Normale.
+fn turn_of(d: &mut Document, base: SketchPlane) -> (DVec3, DVec3, DVec3) {
+    let sk = Sketch::new(Frame::WORLD, "S", Tolerance::default());
+    let s = d
+        .add_feature(
+            "Skizze1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: base.clone(),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let frame = *d.sketch_of(s).unwrap().frame();
+    let tol = Tolerance::default();
+    let turn = planes::sketch_turn_normal(d, s, &frame, &[], &tol);
+    let fusion = match base {
+        SketchPlane::Standard(p) => PlaneBase::Standard(p),
+        SketchPlane::OnPlane(id) => PlaneBase::Plane(id),
+        SketchPlane::OnFace(_) => unreachable!(),
+    };
+    let fusion = planes::fusion_normal(d, &fusion, &[], &tol).unwrap();
+    (turn, frame.z, fusion)
+}
+
+#[test]
+fn turn_normal_is_always_parallel_to_the_sketch_frame() {
+    let mut d = Document::new();
+    let (sx, lx) = line_sketch(&mut d, StandardPlane::XZ);
+    let mut planes_list: Vec<(FeatureId, bool)> = Vec::new();
+    let mut add = |d: &mut Document, def: PlaneDef, matches: bool| {
+        let id = d.add_feature("Ebene", plane(def)).unwrap();
+        planes_list.push((id, matches));
+    };
+    add(
+        &mut d,
+        PlaneDef::Offset {
+            base: PlaneBase::Standard(StandardPlane::XZ),
+            distance: 10.0,
+        },
+        true,
+    );
+    for axis in [AxisRef::Standard(StdAxis::X), AxisRef::Standard(StdAxis::Z)] {
+        add(&mut d, PlaneDef::Angle { axis, angle: 30.0 }, true);
+    }
+    add(
+        &mut d,
+        PlaneDef::Angle {
+            axis: AxisRef::SketchLine {
+                sketch: sx,
+                curve: lx,
+            },
+            angle: 30.0,
+        },
+        true,
+    );
+    // Mittelebenen: Die drei mit XZ legt `mid_frame` auf die andere Winkelhalbierende als Fusion.
+    use StandardPlane::{XY, XZ, YZ};
+    for (a, b, matches) in [
+        (XZ, XY, false),
+        (XY, XZ, false),
+        (XY, YZ, true),
+        (YZ, XZ, false),
+    ] {
+        add(
+            &mut d,
+            PlaneDef::Mid {
+                a: PlaneBase::Standard(a),
+                b: PlaneBase::Standard(b),
+            },
+            matches,
+        );
+    }
+    for (id, matches) in planes_list {
+        let (turn, z, fusion) = turn_of(&mut d, SketchPlane::OnPlane(id));
+        assert!(
+            (turn.dot(z).abs() - 1.0).abs() < 1e-9,
+            "{turn} nicht parallel zu {z}"
+        );
+        if matches {
+            assert_near(turn, fusion);
+        }
+    }
+    for p in [XY, XZ, YZ] {
+        let (turn, z, fusion) = turn_of(&mut d, SketchPlane::Standard(p));
+        assert!((turn.dot(z).abs() - 1.0).abs() < 1e-9);
+        assert_near(turn, fusion);
+    }
+}

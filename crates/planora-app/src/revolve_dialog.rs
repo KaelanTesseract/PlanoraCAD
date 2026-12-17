@@ -21,7 +21,7 @@ use crate::formula_field::names_hint;
 use crate::icons::{ExtrudeIcon, IconSource};
 use crate::msg::Msg;
 use crate::operation_ui::{self, OpChoice, Touch, combo, icon_combo_enabled};
-use crate::plane_dialog::{PlaneClick, SlotValue, axis_label, describe};
+use crate::plane_dialog::{PlaneClick, SlotValue, axis_label, describe, is_later};
 use crate::profile_pick;
 use crate::profile_pick_ui;
 use crate::revolve_grip::{RevolveGripMove, RevolveGripSpec, RevolveGrips};
@@ -891,11 +891,17 @@ impl RevolveForm {
     fn view_filter(&self) -> Option<PickFilter> {
         match (self.active, &self.profiles) {
             (RevolveField::Profiles, ProfileInput::Sketch(_)) => None,
-            (RevolveField::Profiles, _) => Some(PickFilter::FACES),
+            // Eine Konstruktionsachse ist nie ein Profil: Ihr Klick ersetzt die Achse (Handtest
+            // TP 5c, Befund A).
+            (RevolveField::Profiles, _) => Some(PickFilter {
+                axes: true,
+                ..PickFilter::FACES
+            }),
             (RevolveField::Axis, _) => Some(PickFilter {
                 edges: true,
                 faces: true,
                 sketch_curves: true,
+                axes: true,
                 ..NOTHING
             }),
             (RevolveField::Target(_), _) => Some(PickFilter {
@@ -910,6 +916,9 @@ impl RevolveForm {
     /// Ein Klick in Ansicht oder Browser für das aktive Feld.
     pub fn take_click(&mut self, state: &AppState, click: PlaneClick) {
         let result = match self.active {
+            RevolveField::Profiles if matches!(click, PlaneClick::View(Pick::Axis(_))) => {
+                self.axis_of_click(state, click).map(|a| self.axis = a)
+            }
             RevolveField::Profiles => self.toggle_profile(state, click),
             RevolveField::Axis => self.axis_of_click(state, click).map(|a| {
                 self.axis = a;
@@ -980,6 +989,19 @@ impl RevolveForm {
                         AxisRef::SketchLine { sketch, curve },
                     )))
                 }
+            }
+            PlaneClick::View(Pick::Axis(id)) => {
+                // Beim Bearbeiten nur Achsen, die im Verlauf vor dem Drehen stehen.
+                if is_later(state, self.editing(), id) {
+                    return Err(crate::msg!("revolve-axis-later"));
+                }
+                // Nur eine fehlerfreie Achse hat eine Gerade, um die gedreht werden kann.
+                if state.document.axis_line(id).is_none() {
+                    return Err(crate::msg!("axis-pick-failed"));
+                }
+                Ok(AxisChoice::Other(RevolveAxisRef::Axis(
+                    AxisRef::Construction(id),
+                )))
             }
             _ => Err(wrong()),
         }
@@ -1076,10 +1098,12 @@ impl RevolveForm {
         }
     }
 
-    /// Meldet Profilwahl bzw. Wahlmodus der Ansicht für das aktive Feld an.
-    fn publish(&self, state: &mut AppState) {
+    /// Meldet Profilwahl bzw. Wahlmodus der Ansicht für das aktive Feld an. Bei der Profilwahl
+    /// gehören die Konstruktionsachsen dazu: Ihr Klick ersetzt die Achse.
+    pub fn publish(&self, state: &mut AppState) {
         let extra = PickFilter {
             faces: true,
+            axes: true,
             ..NOTHING
         };
         profile_pick_ui::publish(

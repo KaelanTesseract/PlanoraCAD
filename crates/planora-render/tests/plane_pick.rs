@@ -131,3 +131,32 @@ fn hidden_vertex_is_not_picked() {
         assert!((p - hidden).length() > 1e-9, "verdeckte Ecke gewählt");
     }
 }
+
+// ---- TP 5c: Konstruktionsachsen ----
+
+fn down_ray() -> Ray {
+    Ray {
+        origin: DVec3::new(0.0, 0.0, 10.0),
+        dir: DVec3::new(0.0, 0.0, -1.0),
+    }
+}
+
+#[test]
+fn pick_axis_hits_within_radius_only() {
+    let (a, b) = (DVec3::new(-5.0, 0.0, 0.0), DVec3::new(5.0, 0.0, 0.0));
+    let t = pick_axis(&down_ray(), a, b, 0.5).expect("Strecke liegt im Radius");
+    assert!((t - 10.0).abs() < 1e-9);
+    // Um y = 1 versetzt: außerhalb von 0,5.
+    let (a1, b1) = (DVec3::new(-5.0, 1.0, 0.0), DVec3::new(5.0, 1.0, 0.0));
+    assert!(pick_axis(&down_ray(), a1, b1, 0.5).is_none());
+    // Hinter dem Strahlanfang (z = 20): nicht wählbar.
+    let (a2, b2) = (DVec3::new(-5.0, 0.0, 20.0), DVec3::new(5.0, 0.0, 20.0));
+    assert!(pick_axis(&down_ray(), a2, b2, 0.5).is_none());
+    // Strecke endet vor dem Strahl (x 2..5 bei Strahl x = 0): knapp außerhalb.
+    let (a3, b3) = (DVec3::new(2.0, 0.0, 0.0), DVec3::new(5.0, 0.0, 0.0));
+    assert!(pick_axis(&down_ray(), a3, b3, 0.5).is_none());
+    assert!(pick_axis(&down_ray(), a3, b3, 2.5).is_some());
+    // Parallel zum Strahl, im Radius: trifft am Anfang des Treffbereichs.
+    let (a4, b4) = (DVec3::new(0.0, 0.1, 0.0), DVec3::new(0.0, 0.1, 5.0));
+    assert!(pick_axis(&down_ray(), a4, b4, 0.5).is_some());
+}

@@ -25,6 +25,7 @@ use planora_exchange::{
     ExchangeError, ExchangeMesh, ImageFormat, MAX_FILE_BYTES, MAX_IMAGE_BYTES,
     MAX_IMAGES_TOTAL_BYTES, probe_image,
 };
+use planora_feature::axes::{AxisDef, AxisEdgeRef, AxisFeature};
 use planora_feature::planes::{AxisRef, PlaneBase, PlaneDef, PlaneFeature, PointRef, StdAxis};
 use planora_feature::{
     AccessSides, AccessibilityDef, CombAnalysisDef, CombDef, CurvatureDef, CurvatureKind,
@@ -77,7 +78,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 35;
+pub const FORMAT_VERSION: u32 = 36;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -88,7 +89,9 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 35
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 36
+/// mit mindestens einer Konstruktionsachse ([`needs_format_36`], TP 5c; die Bezüge darauf stehen
+/// nur in Dokumenten mit einer Achse), 35
 /// mit einer Extrusion mit Optionen jenseits der Vorgabe oder mit Flächen oder Kurven als Profil
 /// einer Extrusion oder Rotation ([`needs_format_35`], TP 5a), 34 mit mindestens einer Isokurven- oder Krümmungskamm-Analyse (Isokurven 10h;
 /// [`needs_format_34`]), 33
@@ -146,7 +149,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     // Isokurven- und Krümmungskamm-Analysen (34) stehen vor Verbund-Körpern und Verjüngung (33),
     // diese vor den Entformschrägen- und Zugänglichkeitsanalysen (32), diese vor den
     // Krümmungskarten und Minimalradius-Analysen (31), diese vor den Zebras (30).
-    if s.features.iter().any(needs_format_35) {
+    if needs_format_36(s) {
+        36
+    } else if s.features.iter().any(needs_format_35) {
         35
     } else if needs_format_34(s) {
         34
@@ -235,6 +240,30 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
         1
     }
 }
+/// Braucht der Stand Format 36? Mindestens eine Konstruktionsachse (auch unterdrückt: ihre
+/// Anleitung muss in der Datei stehen) oder ein Bezug darauf (Ebene unter Winkel, Drehoptionen,
+/// Drehprofil, Zugrichtung einer Entformungs- oder Zugänglichkeitsanalyse), auch wenn die Achse
+/// selbst gelöscht ist: Genau das lehnt [`has_axis_data`] in einer älteren Datei ab.
+fn needs_format_36(s: &Snapshot) -> bool {
+    let axis = |a: &AxisRef| matches!(a, AxisRef::Construction(_));
+    let direction = |d: &DirectionRef| matches!(d, DirectionRef::ConstructionAxis(_));
+    s.features.iter().any(|f| match &f.kind {
+        FeatureKind::Axis(_) => true,
+        FeatureKind::Plane(p) => matches!(&p.def, PlaneDef::Angle { axis: a, .. } if axis(a)),
+        FeatureKind::Revolve { options, .. } => options
+            .as_ref()
+            .is_some_and(|o| matches!(&o.axis, Some(RevolveAxisRef::Axis(a)) if axis(a))),
+        FeatureKind::Sketch(sf) => sf.copies.iter().any(|c| {
+            matches!(&c.source, CopySource::SpunProfile(p)
+                if matches!(&p.axis, SpunAxis::Ref(a) if axis(a)))
+        }),
+        _ => false,
+    }) || s.materials.analyses.iter().any(|a| {
+        a.draft().is_some_and(|d| direction(&d.direction.reference))
+            || a.accessibility().is_some_and(|d| direction(&d.direction))
+    })
+}
+
 /// Braucht das Feature Format 35? Eine Extrusion mit Optionen, die nicht alle auf der Vorgabe
 /// stehen (`Some` mit lauter Vorgaben wird als `None` geschrieben), mit Flächen oder Kurven als
 /// Profil (auch eine Rotation), eine Rotation mit Optionen, die nicht alle auf der Vorgabe
@@ -2161,6 +2190,7 @@ fn kind_to(
             form: forms.get(shape).copied().unwrap_or(shape.0),
         },
         FeatureKind::Plane(p) => KindDto::Konstruktionsebene(Box::new(plane_to(p))),
+        FeatureKind::Axis(a) => KindDto::Konstruktionsachse(Box::new(axis_to(a))),
         FeatureKind::Canvas(c) => KindDto::Leinwand(Box::new(canvas_to(c))),
         FeatureKind::PluginBody(b) => KindDto::PluginKoerper(Box::new(plugin_body_to(b, forms)?)),
     })
@@ -3012,6 +3042,7 @@ fn axis_ref_to(a: &AxisRef) -> AchseDto {
             skizze: sketch.0,
             kurve: curve.index(),
         },
+        AxisRef::Construction(id) => AchseDto::Konstruktionsachse { achse: id.0 },
     }
 }
 
@@ -3034,6 +3065,7 @@ fn axis_ref_from(origin: &str, name: &str, d: &AchseDto) -> Result<AxisRef> {
             sketch: FeatureId(*skizze),
             curve: CurveId::from_index(sketch_index(origin, name, *kurve)?),
         },
+        AchseDto::Konstruktionsachse { achse } => AxisRef::Construction(FeatureId(*achse)),
         // Die Achse einer Zylinderfläche gibt es nur bei den Drehoptionen.
         AchseDto::Zylinderflaeche { .. } => {
             return Err(feature_corrupt(
@@ -3452,6 +3484,102 @@ fn sketch_index(origin: &str, name: &str, i: usize) -> Result<usize> {
     Ok(i)
 }
 
+fn point_to(p: &PointRef) -> PunktDto {
+    match p {
+        PointRef::Origin => PunktDto::Ursprung,
+        PointRef::EdgeEnd { edge, end } => PunktDto::Kantenende {
+            kante: edge_to(edge),
+            ende: *end,
+        },
+        PointRef::SketchPoint { sketch, point } => PunktDto::Skizzenpunkt {
+            skizze: sketch.0,
+            punkt: point.index(),
+        },
+    }
+}
+
+fn point_from(origin: &str, name: &str, p: &PunktDto) -> Result<PointRef> {
+    Ok(match p {
+        PunktDto::Ursprung => PointRef::Origin,
+        PunktDto::Kantenende { kante, ende } => PointRef::EdgeEnd {
+            edge: edge_from(origin, name, kante)?,
+            end: *ende,
+        },
+        PunktDto::Skizzenpunkt { skizze, punkt } => PointRef::SketchPoint {
+            sketch: FeatureId(*skizze),
+            point: PointId::from_index(sketch_index(origin, name, *punkt)?),
+        },
+    })
+}
+
+// ---- Konstruktionsachsen (Format 36) -----------------------------------------------------
+
+fn axis_to(a: &AxisFeature) -> AxisFeatureDto {
+    match &a.def {
+        AxisDef::Revolved(f) => AxisFeatureDto::Rotationsflaeche {
+            flaeche: face_to(f),
+        },
+        AxisDef::PerpAtPoint { face, at } => AxisFeatureDto::SenkrechtAnPunkt {
+            flaeche: face_to(face),
+            punkt: [at.x, at.y, at.z],
+        },
+        AxisDef::TwoPlanes(a, b) => AxisFeatureDto::ZweiEbenen {
+            a: base_to(a),
+            b: base_to(b),
+        },
+        AxisDef::TwoPoints(a, b) => AxisFeatureDto::ZweiPunkte {
+            punkte: [point_to(a), point_to(b)],
+        },
+        AxisDef::Edge(AxisEdgeRef::Body(e)) => AxisFeatureDto::Kante {
+            kante: AchsKanteDto::Koerper { kante: edge_to(e) },
+        },
+        AxisDef::Edge(AxisEdgeRef::Sketch { sketch, curve }) => AxisFeatureDto::Kante {
+            kante: AchsKanteDto::Skizze {
+                skizze: sketch.0,
+                kurve: curve.index(),
+            },
+        },
+        AxisDef::PerpToFace { plane, point } => AxisFeatureDto::SenkrechtZurFlaeche {
+            ebene: base_to(plane),
+            punkt: point_to(point),
+        },
+    }
+}
+
+fn axis_from(origin: &str, name: &str, d: &AxisFeatureDto) -> Result<AxisFeature> {
+    let def = match d {
+        AxisFeatureDto::Rotationsflaeche { flaeche } => {
+            AxisDef::Revolved(face_from(origin, name, flaeche)?)
+        }
+        AxisFeatureDto::SenkrechtAnPunkt { flaeche, punkt } => AxisDef::PerpAtPoint {
+            face: face_from(origin, name, flaeche)?,
+            at: dv3(
+                origin,
+                &|| field_label(name, tr!("proj-l-position")),
+                *punkt,
+            )?,
+        },
+        AxisFeatureDto::ZweiEbenen { a, b } => {
+            AxisDef::TwoPlanes(base_from(origin, name, a)?, base_from(origin, name, b)?)
+        }
+        AxisFeatureDto::ZweiPunkte { punkte: [a, b] } => {
+            AxisDef::TwoPoints(point_from(origin, name, a)?, point_from(origin, name, b)?)
+        }
+        AxisFeatureDto::Kante { kante } => AxisDef::Edge(match kante {
+            AchsKanteDto::Koerper { kante } => AxisEdgeRef::Body(edge_from(origin, name, kante)?),
+            AchsKanteDto::Skizze { skizze, kurve } => AxisEdgeRef::Sketch {
+                sketch: FeatureId(*skizze),
+                curve: CurveId::from_index(sketch_index(origin, name, *kurve)?),
+            },
+        }),
+        AxisFeatureDto::SenkrechtZurFlaeche { ebene, punkt } => AxisDef::PerpToFace {
+            plane: base_from(origin, name, ebene)?,
+            point: point_from(origin, name, punkt)?,
+        },
+    };
+    Ok(AxisFeature { def })
+}
+
 fn plane_to(p: &PlaneFeature) -> PlaneFeatureDto {
     match &p.def {
         PlaneDef::Offset { base, distance } => PlaneFeatureDto::Versatz {
@@ -3467,17 +3595,7 @@ fn plane_to(p: &PlaneFeature) -> PlaneFeatureDto {
             b: base_to(b),
         },
         PlaneDef::ThreePoints(points) => PlaneFeatureDto::DreiPunkte {
-            punkte: points.each_ref().map(|p| match p {
-                PointRef::Origin => PunktDto::Ursprung,
-                PointRef::EdgeEnd { edge, end } => PunktDto::Kantenende {
-                    kante: edge_to(edge),
-                    ende: *end,
-                },
-                PointRef::SketchPoint { sketch, point } => PunktDto::Skizzenpunkt {
-                    skizze: sketch.0,
-                    punkt: point.index(),
-                },
-            }),
+            punkte: points.each_ref().map(point_to),
         },
         PlaneDef::Tangent { face, base, angle } => PlaneFeatureDto::Tangential {
             flaeche: face_to(face),
@@ -3489,19 +3607,7 @@ fn plane_to(p: &PlaneFeature) -> PlaneFeatureDto {
 
 fn plane_from(origin: &str, name: &str, d: &PlaneFeatureDto) -> Result<PlaneFeature> {
     let n = |label: Label, x: f64| num(origin, &|| field_label(name, label()), x);
-    let point = |p: &PunktDto| -> Result<PointRef> {
-        Ok(match p {
-            PunktDto::Ursprung => PointRef::Origin,
-            PunktDto::Kantenende { kante, ende } => PointRef::EdgeEnd {
-                edge: edge_from(origin, name, kante)?,
-                end: *ende,
-            },
-            PunktDto::Skizzenpunkt { skizze, punkt } => PointRef::SketchPoint {
-                sketch: FeatureId(*skizze),
-                point: PointId::from_index(sketch_index(origin, name, *punkt)?),
-            },
-        })
-    };
+    let point = |p: &PunktDto| point_from(origin, name, p);
     let def = match d {
         PlaneFeatureDto::Versatz { basis, abstand } => PlaneDef::Offset {
             base: base_from(origin, name, basis)?,
@@ -3526,6 +3632,7 @@ fn plane_from(origin: &str, name: &str, d: &PlaneFeatureDto) -> Result<PlaneFeat
                     sketch: FeatureId(*skizze),
                     curve: CurveId::from_index(sketch_index(origin, name, *kurve)?),
                 },
+                AchseDto::Konstruktionsachse { achse } => AxisRef::Construction(FeatureId(*achse)),
                 AchseDto::Zylinderflaeche { .. } => {
                     return Err(feature_corrupt(
                         origin,
@@ -3795,6 +3902,7 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
             shape: StepShapeId(*form),
         },
         KindDto::Konstruktionsebene(p) => FeatureKind::Plane(plane_from(origin, name, p)?),
+        KindDto::Konstruktionsachse(a) => FeatureKind::Axis(axis_from(origin, name, a)?),
         KindDto::Leinwand(c) => FeatureKind::Canvas(canvas_from(origin, name, c)?),
         KindDto::PluginKoerper(p) => {
             FeatureKind::PluginBody(Box::new(plugin_body_from(origin, name, p)?))
@@ -4164,6 +4272,7 @@ fn direction_to(d: &DirectionRef) -> RichtungDto {
         DirectionRef::Plane(b) => RichtungDto::Ebene(base_to(b)),
         DirectionRef::Edge(e) => RichtungDto::Kante(edge_to(e)),
         DirectionRef::Face(f) => RichtungDto::Flaeche(face_to(f)),
+        DirectionRef::ConstructionAxis(id) => RichtungDto::Konstruktionsachse(id.0),
     }
 }
 
@@ -4177,6 +4286,7 @@ fn direction_from(origin: &str, name: &str, d: &RichtungDto) -> Result<Direction
         RichtungDto::Ebene(b) => DirectionRef::Plane(base_from(origin, name, b)?),
         RichtungDto::Kante(e) => DirectionRef::Edge(edge_from(origin, name, e)?),
         RichtungDto::Flaeche(f) => DirectionRef::Face(face_from(origin, name, f)?),
+        RichtungDto::Konstruktionsachse(id) => DirectionRef::ConstructionAxis(FeatureId(*id)),
     })
 }
 
@@ -6335,6 +6445,32 @@ pub fn encode_version(s: &Snapshot) -> Result<String> {
     Ok(text)
 }
 
+/// Steht in der Datei eine Konstruktionsachse oder ein Bezug darauf (Format 36)?
+fn has_axis_data(file: &VersionFile) -> bool {
+    let axis = |a: &AchseDto| matches!(a, AchseDto::Konstruktionsachse { .. });
+    let direction = |d: &RichtungDto| matches!(d, RichtungDto::Konstruktionsachse(_));
+    let in_kind = |k: &KindDto| match k {
+        KindDto::Konstruktionsachse(_) => true,
+        KindDto::Konstruktionsebene(p) => {
+            matches!(&**p, PlaneFeatureDto::Winkel { achse, .. } if axis(achse))
+        }
+        KindDto::Rotation { optionen, .. } => optionen
+            .as_ref()
+            .is_some_and(|o| o.achse.as_ref().is_some_and(axis)),
+        KindDto::Skizze(s) => s.kopien.iter().any(|c| {
+            c.drehprofil
+                .as_ref()
+                .is_some_and(|d| matches!(&d.achse, DrehachseDto::Bezug { achse } if axis(achse)))
+        }),
+        _ => false,
+    };
+    file.features.iter().any(|f| in_kind(&f.art))
+        || file.materialien.as_ref().is_some_and(|m| {
+            m.entformungen.iter().any(|d| direction(&d.richtung))
+                || m.zugaenglichkeiten.iter().any(|d| direction(&d.richtung))
+        })
+}
+
 /// Inhalt aus Format 16 in einer Feature-Art der Datei (Gegenstück zu [`needs_format_16`]).
 fn has_format_16_data(k: &KindDto) -> bool {
     match k {
@@ -6820,6 +6956,18 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
                 "proj-since-format",
                 what = tr!("proj-l-extrude-options"),
                 format = "35"
+            ),
+        ));
+    }
+    // Konstruktionsachsen und Bezüge darauf (Ebene unter Winkel, Drehoptionen, Drehprofil,
+    // Zugrichtung einer Analyse) in einer Datei vor Format 36 ebenso.
+    if file.format < 36 && has_axis_data(&file) {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-l-axes"),
+                format = "36"
             ),
         ));
     }

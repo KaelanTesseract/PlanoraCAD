@@ -3,7 +3,7 @@
 //! ([`Document::check_move`], [`Document::move_steps`], Spec Zeitleiste wie Fusion §4.4, §5.4).
 
 use crate::error::FeatureError;
-use crate::model::{BodyRef, Document, FeatureId, FeatureKind};
+use crate::model::{BodyRef, Document, FeatureId, FeatureKind, FeatureStatus};
 use crate::recompute::RecomputeReport;
 use crate::timeline_groups::{TimelineGroupId, TimelineGroups};
 use planora_i18n::tr;
@@ -147,7 +147,10 @@ fn produces_body(kind: &FeatureKind) -> bool {
         }
         _ => !matches!(
             kind,
-            FeatureKind::Sketch(_) | FeatureKind::Plane(_) | FeatureKind::Canvas(_)
+            FeatureKind::Sketch(_)
+                | FeatureKind::Plane(_)
+                | FeatureKind::Axis(_)
+                | FeatureKind::Canvas(_)
         ),
     }
 }
@@ -258,6 +261,67 @@ impl Document {
             for r in body_refs_mut(&mut self.features[idx].kind) {
                 if map.contains(r) {
                     *r = result;
+                    hit = true;
+                }
+            }
+            if hit {
+                let v = self.bump();
+                let f = &mut self.features[idx];
+                f.version = v;
+                changed.push(f.id);
+            }
+        }
+        changed
+    }
+
+    /// Wie [`Document::rewire_consumers`] für eine eben an `at` eingefügte Extrusion oder Drehung
+    /// mit Operation (Spec TP 5c §6); erst nach ihrer Berechnung, denn erst dann steht fest, welche
+    /// Körper beteiligt sind. Ist sie `Ok`, zeigt hinter `at` ein Bezug auf `participants[i]`
+    /// danach auf `(N, i)` und einer auf einen beim Verbinden aufgegangenen Körper auf den Platz
+    /// der Vereinigung. Ein weggeschnittener Körper (ohne Vereinigung) wird nicht umgehängt: Der
+    /// spätere Bezug bleibt ein benannter Fehler, nie still ein anderer Körper. Liefert die
+    /// geänderten Features (je neue Version).
+    pub(crate) fn rewire_combined_consumers(&mut self, at: usize) -> Vec<FeatureId> {
+        let Some(new) = self.features.get(at) else {
+            return Vec::new();
+        };
+        if !new.kind.combines_bodies() || new.status != FeatureStatus::Ok {
+            return Vec::new();
+        }
+        let Some(res) = new.result.as_ref() else {
+            return Vec::new();
+        };
+        // Alter Stand → neuer Stand.
+        let mut map: Vec<(BodyRef, BodyRef)> = res
+            .participants
+            .iter()
+            .enumerate()
+            .map(|(index, p)| {
+                (
+                    *p,
+                    BodyRef {
+                        feature: new.id,
+                        index,
+                    },
+                )
+            })
+            .collect();
+        if let Some(joined) = res.joined {
+            let into = BodyRef {
+                feature: new.id,
+                index: joined,
+            };
+            map.extend(res.absorbed.iter().map(|a| (*a, into)));
+        }
+        if map.is_empty() {
+            return Vec::new();
+        }
+        let mut changed = Vec::new();
+        for idx in at + 1..self.features.len() {
+            let mut hit = false;
+            for r in body_refs_mut(&mut self.features[idx].kind) {
+                if let Some((_, to)) = map.iter().find(|(from, _)| from == r) {
+                    *r = *to;
                     hit = true;
                 }
             }
@@ -591,20 +655,21 @@ fn violations(facts: &OrderFacts, order: &[FeatureId]) -> BTreeSet<Violation> {
 
 /// Die Körperbezüge (`BodyRef`) einer Art zum Umschreiben; dieselben wie in
 /// [`FeatureKind::consumed_bodies`], bei der Extrusion die feste Liste der Beteiligten.
-/// Vollständig ausgeschrieben, damit eine neue Art mit Körperbezug hier auffällt.
+/// Vollständig ausgeschrieben, damit eine neue Art mit Körperbezug hier auffällt. Bei „Neuer
+/// Körper“ zählt eine gespeicherte Liste nicht (inaktiv, wie in `dependencies`; TP 5c M3).
 pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
     match kind {
         FeatureKind::Boolean { target, tool, .. } => vec![target, tool],
         FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![body],
         FeatureKind::Extrude {
             options: Some(o), ..
-        } => match &mut o.participants {
+        } if o.op != crate::extrude_options::BodyOp::NewBody => match &mut o.participants {
             crate::extrude_options::Participants::Fixed(list) => list.iter_mut().collect(),
             crate::extrude_options::Participants::Auto => Vec::new(),
         },
         FeatureKind::Revolve {
             options: Some(o), ..
-        } => match &mut o.participants {
+        } if o.op != crate::extrude_options::BodyOp::NewBody => match &mut o.participants {
             crate::extrude_options::Participants::Fixed(list) => list.iter_mut().collect(),
             crate::extrude_options::Participants::Auto => Vec::new(),
         },
@@ -619,6 +684,7 @@ pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
         | FeatureKind::StepBody { .. }
         | FeatureKind::PluginBody(_)
         | FeatureKind::Plane(_)
+        | FeatureKind::Axis(_)
         | FeatureKind::Canvas(_) => Vec::new(),
     }
 }
@@ -630,13 +696,13 @@ pub(crate) fn body_refs(kind: &FeatureKind) -> Vec<BodyRef> {
         FeatureKind::Move { body, .. } | FeatureKind::Verrunden { body, .. } => vec![*body],
         FeatureKind::Extrude {
             options: Some(o), ..
-        } => match &o.participants {
+        } if o.op != crate::extrude_options::BodyOp::NewBody => match &o.participants {
             crate::extrude_options::Participants::Fixed(list) => list.clone(),
             crate::extrude_options::Participants::Auto => Vec::new(),
         },
         FeatureKind::Revolve {
             options: Some(o), ..
-        } => match &o.participants {
+        } if o.op != crate::extrude_options::BodyOp::NewBody => match &o.participants {
             crate::extrude_options::Participants::Fixed(list) => list.clone(),
             crate::extrude_options::Participants::Auto => Vec::new(),
         },

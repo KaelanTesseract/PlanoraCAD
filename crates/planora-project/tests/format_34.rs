@@ -82,7 +82,7 @@ fn one_comb_value() -> serde_json::Value {
 
 #[test]
 fn newest_format_is_34() {
-    assert_eq!(FORMAT_VERSION, 35);
+    assert_eq!(FORMAT_VERSION, 36);
 }
 
 #[test]

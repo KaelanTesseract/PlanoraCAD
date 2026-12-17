@@ -25,6 +25,8 @@ pub enum Pick {
     Edge(EdgeRef),
     /// Konstruktionsebene (Skizzen 6); gezeichnet als Overlay der App, nicht in der Szene.
     Plane(FeatureId),
+    /// Konstruktionsachse (TP 5c); gezeichnet als Overlay der App, nicht in der Szene.
+    Axis(FeatureId),
     /// Eckpunkt eines Körpers: Anfang (`end == false`) oder Ende der Kante `edge`. Nur bei der
     /// Punktwahl („Ebene durch drei Punkte“), nie in der normalen Auswahl.
     Vertex {

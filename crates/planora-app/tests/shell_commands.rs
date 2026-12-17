@@ -296,8 +296,8 @@ const ALL_LABELS: [&str; 12] = [
     "Zylinder …",
     "Kugel …",
     "Kegel …",
-    "Skizze extrudieren …",
-    "Skizze drehen …",
+    "Extrudieren …",
+    "Drehen …",
     "Verrunden …",
     "Fase …",
 ];
@@ -312,8 +312,8 @@ fn every_bottom_action_matches_a_menu_action() {
         ("Zylinder …", "Erzeugen", "Zylinder …"),
         ("Kugel …", "Erzeugen", "Kugel …"),
         ("Kegel …", "Erzeugen", "Kegel …"),
-        ("Skizze extrudieren …", "Erzeugen", "Skizze extrudieren …"),
-        ("Skizze drehen …", "Erzeugen", "Skizze drehen …"),
+        ("Extrudieren …", "Erzeugen", "Extrudieren …"),
+        ("Drehen …", "Erzeugen", "Drehen …"),
         ("Verrunden …", "Bearbeiten", "Verrunden …"),
         ("Fase …", "Bearbeiten", "Fase …"),
         ("Vereinigen", "Bearbeiten", "Vereinigen …"),
@@ -437,7 +437,7 @@ fn tooltips_name_the_action_in_german() {
         // Taste nennen sie dahinter (Voreinstellung).
         let want = match label {
             "Vereinigen" | "Abziehen" | "Schneiden" => format!("{label} …"),
-            "Skizze extrudieren …" => format!("{label} (E)"),
+            "Extrudieren …" => format!("{label} (E)"),
             "Verrunden …" => format!("{label} (F)"),
             other => other.to_string(),
         };
@@ -456,7 +456,7 @@ fn a_blocked_button_explains_why_on_hover() {
     // Ohne Skizze: Extrudieren nennt den Grund wie das Menü.
     let c = context(true);
     let mut app = app_with(2, false);
-    let p = pos_of(&c, &mut app, SIZE, "Skizze extrudieren …");
+    let p = pos_of(&c, &mut app, SIZE, "Extrudieren …");
     let texts = hover_texts(&c, &mut app, p);
     assert!(
         texts

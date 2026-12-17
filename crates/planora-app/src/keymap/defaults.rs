@@ -149,6 +149,19 @@ action_table! {
     PlaneThreePoints, "konstruieren.drei_punkte", "action-plane-three-points", Model, [];
     /// Fusion „Tangentialebene“.
     PlaneTangent, "konstruieren.tangentialebene", "action-plane-tangent", Model, [];
+    // Konstruktionsachsen (TP 5c): ebenfalls ohne Vorgabetaste (Fusion hat keine), belegbar.
+    /// Fusion „Achse durch Zylinder/Kegel/Torus“.
+    AxisRevolved, "konstruieren.achse_rotationsflaeche", "action-axis-revolved", Model, [];
+    /// Achse lotrecht an einem Punkt einer Fläche.
+    AxisPerpAtPoint, "konstruieren.achse_senkrecht_an_punkt", "action-axis-perp-at-point", Model, [];
+    /// Fusion „Achse durch zwei Ebenen“.
+    AxisTwoPlanes, "konstruieren.achse_zwei_ebenen", "action-axis-two-planes", Model, [];
+    /// Fusion „Achse durch zwei Punkte“.
+    AxisTwoPoints, "konstruieren.achse_zwei_punkte", "action-axis-two-points", Model, [];
+    /// Fusion „Achse durch Kante“.
+    AxisEdge, "konstruieren.achse_kante", "action-axis-edge", Model, [];
+    /// Fusion „Achse lotrecht zur Fläche“.
+    AxisPerpToFace, "konstruieren.achse_senkrecht_zur_flaeche", "action-axis-perp-to-face", Model, [];
     // Menü „Prüfen“ (10a).
     /// Fusion „Messen“ (Taste I): im Modell und in der Skizze, in der Zeichnung ohne Wirkung;
     /// auch in schreibgeschützten Versionen (Messen ändert nichts).
@@ -443,6 +456,7 @@ impl Action {
             self,
             Action::ExtrudeSketch | Action::RevolveSketch | Action::Fillet | Action::CreateSketch
         ) || crate::plane_dialog::PlaneCommand::for_action(self).is_some()
+            || crate::axis_info::AxisCommand::for_action(self).is_some()
             || self.sketch_tool().is_some()
     }
 

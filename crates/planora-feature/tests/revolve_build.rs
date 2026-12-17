@@ -395,7 +395,7 @@ fn axis_off_plane_with_projection_on_projects() {
 }
 
 #[test]
-fn axis_off_plane_with_projection_off_is_a_named_error() {
+fn axis_off_plane_with_projection_off_turns_about_the_space_axis() {
     let (mut d, s, axis) = base();
     let cube = add_box(
         &mut d,
@@ -408,8 +408,9 @@ fn axis_off_plane_with_projection_off_is_a_named_error() {
         DVec3::new(0.0, 0.0, 10.0),
         DVec3::new(0.0, 10.0, 10.0),
     );
+    // Die Kante liegt parallel zur Ebene: Ohne Projektion dreht der Körper um die Raumachse.
     let r = revolve(&mut d, s, axis, Some(option_axis(edge, false, 90.0)));
-    assert_error(&d, r, &tr!("revolve-axis-not-in-plane"));
+    assert_vol(body_of(&d, r), 750.0 * PI);
 }
 
 #[test]
@@ -814,4 +815,109 @@ fn formula_for_the_angle_changes_the_body() {
     )
     .unwrap();
     assert_vol(body_of(&d, r), 1000.0 * PI);
+}
+
+// --- Drehsinn nach der Drehnormalen (TP 5c, Task 1).
+
+/// Rollen aller Flächen eines Körpers, sortiert.
+fn roles_of(s: &Solid) -> Vec<String> {
+    let mut v: Vec<String> = s
+        .faces
+        .iter()
+        .filter_map(|(_, f)| f.tag.as_ref().map(|t| t.role.clone()))
+        .collect();
+    v.sort();
+    v
+}
+
+/// Skizze auf XY mit Rechteck `rect` und der Achslinie `a`–`b`.
+fn sketch_axis_doc(
+    rect: (f64, f64, f64, f64),
+    a: (f64, f64),
+    b: (f64, f64),
+) -> (Document, FeatureId, CurveId) {
+    let mut d = Document::new();
+    let mut sk = Sketch::new(Frame::WORLD, "S", Tolerance::default());
+    let (p, q) = (
+        sk.add_point(a.0, a.1).unwrap(),
+        sk.add_point(b.0, b.1).unwrap(),
+    );
+    let axis = sk.add_line(p, q).unwrap();
+    sk.set_construction(axis, true).unwrap();
+    sk.add_rectangle(DVec2::new(rect.0, rect.2), DVec2::new(rect.1, rect.3))
+        .unwrap();
+    let s = add_sketch(&mut d, sk);
+    (d, s, axis)
+}
+
+#[test]
+fn full_turn_is_never_reoriented() {
+    // Achslinie abwärts, Profil links: Die volle Drehung läuft unverändert über den alten Weg.
+    let (mut d, s, axis) = sketch_axis_doc((-20.0, -10.0, 0.0, 10.0), (0.0, 10.0), (0.0, 0.0));
+    let r = revolve(&mut d, s, axis, None);
+    let b = body_of(&d, r);
+    assert_eq!(faces(b), 4);
+    assert_vol(b, 3000.0 * PI);
+    // Rollen wie bei der Standard-Drehung (rechts, aufwärts): Eine volle Drehung wird nicht
+    // umorientiert und läuft über den alten Weg des Kernels.
+    let (mut d2, s2, axis2) = base();
+    let r2 = revolve(&mut d2, s2, axis2, None);
+    assert_eq!(roles_of(b), roles_of(body_of(&d2, r2)));
+}
+
+#[test]
+fn face_profile_turns_towards_its_outer_normal() {
+    // Würfel 0..20, Deckfläche z = 20 als Profil, Achse = obere Kante x = 0, z = 20 (y-Richtung):
+    // Die Fläche schwenkt nach oben (+z), nicht in den Würfel hinein.
+    let mut d = Document::new();
+    let cube = add_box(&mut d, DVec3::ZERO, DVec3::splat(20.0));
+    let top = face_with_normal(&d, cube, DVec3::Z);
+    for (from, to) in [
+        (DVec3::new(0.0, 0.0, 20.0), DVec3::new(0.0, 20.0, 20.0)),
+        (DVec3::new(0.0, 20.0, 20.0), DVec3::new(0.0, 0.0, 20.0)),
+    ] {
+        let axis = edge_axis(&d, cube, from, to);
+        let r = d
+            .add_feature(
+                "Drehen 1",
+                FeatureKind::Revolve {
+                    sketch: cube,
+                    profiles: ProfileSel::Faces(vec![top.clone()]),
+                    axis: CurveId::from_index(0),
+                    options: Some(Box::new(option_axis(axis, false, 90.0))),
+                },
+            )
+            .unwrap();
+        let b = body_of(&d, r);
+        assert_vol(b, 2000.0 * PI);
+        let (mut lo, mut hi) = (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN));
+        for (_, v) in b.vertices.iter() {
+            lo = lo.min(v.point);
+            hi = hi.max(v.point);
+        }
+        assert!(
+            (lo.z - 20.0).abs() < 1e-6 && (hi.z - 40.0).abs() < 1e-6,
+            "{lo} {hi}"
+        );
+        assert!(
+            (lo.x - 0.0).abs() < 1e-6 && (hi.x - 20.0).abs() < 1e-6,
+            "{lo} {hi}"
+        );
+    }
+}
+
+#[test]
+fn grips_follow_the_oriented_axis() {
+    // Achslinie abwärts, Teilwinkel: Die Griffe zeigen zum Start zur Skizzennormalen (+z).
+    let (mut d, s, axis) = sketch_axis_doc((10.0, 20.0, 0.0, 10.0), (0.0, 10.0), (0.0, 0.0));
+    let r = revolve(&mut d, s, axis, Some(angle(90.0)));
+    let kind = d.feature(r).unwrap().kind.clone();
+    let g = revolve_axis_geometry(&d, &kind, Some(r)).unwrap();
+    assert!((g.start_direction(90.0) - DVec3::Z).length() < 1e-9);
+    assert!((g.start_direction(-90.0) + DVec3::Z).length() < 1e-9);
+    // Volle Drehung: die Achse bleibt, wie gezeichnet (abwärts).
+    let full = revolve(&mut d, s, axis, None);
+    let kind = d.feature(full).unwrap().kind.clone();
+    let g = revolve_axis_geometry(&d, &kind, Some(full)).unwrap();
+    assert!((g.axis_dir + DVec3::Y).length() < 1e-9);
 }

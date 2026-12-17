@@ -32,6 +32,14 @@ pub enum KernelError {
     RevolveBothSides,
     /// Drehen: Der Winkel liegt nicht in (0, 360°] oder ist keine endliche Zahl.
     RevolveAngle,
+    /// Drehen um versetzte Achse: Die Achse liegt nicht parallel zur Profilebene oder in ihr.
+    RevolveOffsetPlacement,
+    /// Drehen um versetzte Achse: Bögen, Freiformkurven oder schräge Linien im Profil.
+    RevolveOffsetShape,
+    /// Drehen um versetzte Achse: Das Profil berührt oder kreuzt die Fußlinie der Achse.
+    RevolveOffsetSide,
+    /// Drehen um versetzte Achse: Der Teilwinkel überdeckt das Profil mit sich selbst.
+    RevolveOffsetOverlap,
     /// Die gewählte Fläche ist nicht eben und lässt sich nicht als Profil lesen.
     FaceNotPlanar,
     /// Die Fläche gibt es im Körper nicht.
@@ -67,6 +75,10 @@ impl fmt::Display for KernelError {
             KernelError::RevolveNoAxisEdge => tr!("kernel-revolve-no-axis-edge"),
             KernelError::RevolveBothSides => tr!("kernel-revolve-both-sides"),
             KernelError::RevolveAngle => tr!("kernel-revolve-angle"),
+            KernelError::RevolveOffsetPlacement => tr!("kernel-revolve-offset-placement"),
+            KernelError::RevolveOffsetShape => tr!("kernel-revolve-offset-shape"),
+            KernelError::RevolveOffsetSide => tr!("kernel-revolve-offset-side"),
+            KernelError::RevolveOffsetOverlap => tr!("kernel-revolve-offset-overlap"),
             KernelError::FaceNotPlanar => tr!("kernel-face-not-planar"),
             KernelError::FaceNotFound => tr!("kernel-face-not-found"),
         };

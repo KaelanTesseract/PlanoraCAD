@@ -748,7 +748,7 @@ fn menu_entry(c: &egui::Context, app: &mut PlanoraApp, menu: &str, entry: &str) 
 fn menu_still_ends_the_sketch_and_opens_dialogs() {
     for (menu, entry) in [
         ("Erzeugen", "Quader …"),
-        ("Erzeugen", "Skizze extrudieren …"),
+        ("Erzeugen", "Extrudieren …"),
         ("Bearbeiten", "Vereinigen …"),
         ("Bearbeiten", "Fase …"),
     ] {

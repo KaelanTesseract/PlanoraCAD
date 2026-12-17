@@ -87,7 +87,10 @@ impl Document {
             self.feature(*id).is_some_and(|f| {
                 matches!(
                     f.kind,
-                    FeatureKind::Sketch(_) | FeatureKind::Plane(_) | FeatureKind::Canvas(_)
+                    FeatureKind::Sketch(_)
+                        | FeatureKind::Plane(_)
+                        | FeatureKind::Axis(_)
+                        | FeatureKind::Canvas(_)
                 )
             })
         });

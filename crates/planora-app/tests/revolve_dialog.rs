@@ -356,7 +356,7 @@ fn revolve_command_opens_the_window_without_a_default_key() {
     assert_eq!(Action::RevolveSketch.id(), "modell.drehen");
     assert_eq!(Action::RevolveSketch.area(), Area::Model);
     assert!(Action::RevolveSketch.repeatable());
-    assert_eq!(Action::RevolveSketch.label(), "Skizze drehen");
+    assert_eq!(Action::RevolveSketch.label(), "Drehen");
 
     let (w, sk) = sketch_ws();
     let mut rig = Rig::new(w);
@@ -1242,4 +1242,46 @@ fn a_curved_profile_face_changes_nothing_and_its_message_goes_on_the_next_click(
     assert!(!in_dialog(&seen, &not_planar), "{}", all(&seen));
     assert_eq!(rig.with(|f, s| f.error(s)), None);
     assert_eq!(rig.form().profiles(), &before);
+}
+
+/// M3: Wer beim Bearbeiten einer Drehung auf „Neuer Körper“ umstellt, hinterlässt beim Übernehmen
+/// keine feste Beteiligtenliste.
+#[test]
+fn switching_to_new_body_clears_the_participant_list_on_ok() {
+    let (mut w, sk) = sketch_ws();
+    let s = &mut w.active_tab_mut().state;
+    let part = small_box(s, "Teil 1", DVec3::new(0.5, 1.0, -0.5), 1.0);
+    let refs = s.document.sketch_of(sk).unwrap().profiles().refs;
+    let axis = first_axis(s, sk);
+    let e = s
+        .create_revolve(RevolveSpec {
+            sketch: sk,
+            profiles: ProfileSel::Refs(vec![refs[0].clone()]),
+            axis,
+            options: RevolveOptions {
+                op: BodyOp::Join,
+                participants: Participants::Fixed(vec![planora_feature::BodyRef {
+                    feature: part,
+                    index: 0,
+                }]),
+                ..Default::default()
+            },
+            formulas: Formulas::new(),
+        })
+        .unwrap();
+    w.observe_history(false);
+    let mut rig = Rig::new(w);
+    rig.tab().open_edit(e);
+    rig.settle();
+    let mut form = rig
+        .tab()
+        .feature_dialog
+        .as_ref()
+        .and_then(|d| d.revolve_form())
+        .expect("Fenster „Drehen“ (Bearbeiten)")
+        .clone();
+    form.set_op(BodyOp::NewBody);
+    let spec = form.spec(&rig.tab().state).unwrap();
+    assert_eq!(spec.options.op, BodyOp::NewBody);
+    assert_eq!(spec.options.participants, Participants::default());
 }

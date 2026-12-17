@@ -3,7 +3,7 @@
 //! zylindrische oder kegelige Fläche. Die Auflösung liefert immer einen Einheitsvektor.
 
 use crate::error::FeatureError;
-use crate::model::Document;
+use crate::model::{Document, FeatureId};
 use crate::planes::{PlaneBase, StdAxis, resolve_plane_base};
 use crate::refs::{EdgeRef, FaceRef, resolve_edge, resolve_face};
 use planora_i18n::tr;
@@ -22,6 +22,8 @@ pub enum DirectionRef {
     Edge(EdgeRef),
     /// Ebene, zylindrische oder kegelige Körperfläche.
     Face(FaceRef),
+    /// Richtung einer Konstruktionsachse (TP 5c).
+    ConstructionAxis(FeatureId),
 }
 
 /// Richtungsbezug samt Umkehr.
@@ -50,6 +52,7 @@ pub fn resolve_direction(
             StdAxis::Z => DVec3::Z,
         }),
         DirectionRef::Plane(base) => Ok(resolve_plane_base(doc, base, solids, tol)?.z),
+        DirectionRef::ConstructionAxis(id) => doc.axis_line(*id).map(|l| l.dir).ok_or_else(bad),
         DirectionRef::Face(f) => {
             let found = resolve_face(solids, f, tol)?;
             let solid = solids[found.body];

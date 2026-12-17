@@ -303,6 +303,7 @@ pub fn dock_key_of(kind: &FeatureKind) -> &'static str {
         | FeatureKind::StepBody { .. }
         | FeatureKind::PluginBody(_)
         | FeatureKind::Plane(_)
+        | FeatureKind::Axis(_)
         | FeatureKind::Canvas(_) => "edit_feature",
     }
 }
@@ -321,6 +322,8 @@ impl FeatureDialog {
                 | FeatureKind::StepBody { .. }
                 | FeatureKind::PluginBody(_)
                 | FeatureKind::Plane(_)
+                // Konstruktionsachsen haben ein eigenes Fenster (axis_dialog.rs).
+                | FeatureKind::Axis(_)
         ) {
             return None;
         }

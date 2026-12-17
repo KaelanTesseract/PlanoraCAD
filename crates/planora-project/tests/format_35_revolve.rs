@@ -579,3 +579,39 @@ fn an_older_file_without_the_marker_recomputes_without_merging() {
     assert_eq!(before, doc.body(direct[0]).unwrap().faces.len());
     assert!(after < before, "{after} / {before}");
 }
+
+#[test]
+fn new_body_with_a_stored_list_is_written_unchanged() {
+    // TP 5c M3: Eine gespeicherte Beteiligtenliste bei „Neuer Körper“ bleibt in der Datei; sie
+    // wird beim Lesen und Schreiben nicht normalisiert (bytegleich), bindet aber nicht mehr an
+    // den Quader (siehe `new_body_does_not_depend_on_a_stored_participant_list`).
+    let mut b = base();
+    let list = Participants::Fixed(vec![BodyRef {
+        feature: b.cube,
+        index: 0,
+    }]);
+    b.revolve(
+        "Rotation 1",
+        Some(RevolveOptions {
+            op: BodyOp::NewBody,
+            extent: RevolveExtent::Angle,
+            angle: 90.0,
+            participants: list.clone(),
+            ..Default::default()
+        }),
+    );
+    let text = encode_version(&b.doc.snapshot()).unwrap();
+    let back = decode_version(&text, "x.json").unwrap();
+    let kept = back
+        .features
+        .iter()
+        .find_map(|f| match &f.kind {
+            FeatureKind::Revolve {
+                options: Some(o), ..
+            } => Some(o.participants.clone()),
+            _ => None,
+        })
+        .expect("Drehung mit Optionen");
+    assert_eq!(kept, list);
+    assert_eq!(encode_version(&back).unwrap(), text);
+}

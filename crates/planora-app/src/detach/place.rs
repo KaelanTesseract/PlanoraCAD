@@ -47,6 +47,13 @@ pub const DIALOG_KEYS: &[&str] = &[
     "plane_tangent",
     "plane_mid",
     "plane_three_points",
+    // Konstruktionsachsen (`axis_dialog`), je Befehl
+    "axis_revolved",
+    "axis_perp_at_point",
+    "axis_two_planes",
+    "axis_two_points",
+    "axis_edge",
+    "axis_perp_to_face",
     // Prüfen → Messen (10a)
     "measure",
     // Bearbeiten → Physisches Material (10b) und sein Fenster „Kopieren und bearbeiten“

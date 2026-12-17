@@ -232,6 +232,7 @@ fn every_hand_drawn_icon_draws_with_the_theme_width() {
         icons::FeatureIcon::Blend,
         icons::FeatureIcon::Chamfer,
         icons::FeatureIcon::Plane,
+        icons::FeatureIcon::Axis,
     ] {
         all.push((
             format!("{fi:?}"),
@@ -361,6 +362,7 @@ fn every_sketch_tool_and_action_has_an_icon_source() {
             | IconSource::Body(_)
             | IconSource::Dimension(_)
             | IconSource::Plane(_)
+            | IconSource::Axis
             | IconSource::Extrude(_) => {}
         }
     }

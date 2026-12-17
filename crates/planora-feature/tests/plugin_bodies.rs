@@ -1842,3 +1842,78 @@ fn step_bytes_mit_mehreren_volumen_sind_ungueltig() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// TP 5c Task 5: Anleger folgt Extrusionen mit Operation
+
+/// Plug-in-Körper P (Würfel 10 am Ursprung), dahinter eine Extrusion eines Rechtecks
+/// (x0, y0)…(x1, y1) von z = −5 um `height` mit Operation `op` und fester Liste [P].
+fn plugin_body_and_extrusion(
+    rect: (f64, f64, f64, f64),
+    height: f64,
+    op: planora_feature::BodyOp,
+) -> (Document, FeatureId, FeatureId) {
+    use planora_feature::{ExtrudeOptions, ExtrudeStart, Participants, StandardPlane};
+    let mut d = Document::new();
+    let p = insert(&mut d, "Quader", plugin_box(10.0, 10.0));
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    sk.add_rectangle(DVec2::new(rect.0, rect.1), DVec2::new(rect.2, rect.3))
+        .unwrap();
+    let refs = sk.profiles().refs;
+    let s = d
+        .add_feature(
+            "Skizze 1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let e = d
+        .add_feature(
+            "Extrusion 1",
+            FeatureKind::Extrude {
+                sketch: s,
+                profiles: ProfileSel::Refs(refs),
+                height,
+                taper: 0.0,
+                options: Some(Box::new(ExtrudeOptions {
+                    start: ExtrudeStart::Offset(-5.0),
+                    op,
+                    participants: Participants::Fixed(vec![first(p)]),
+                    ..Default::default()
+                })),
+            },
+        )
+        .unwrap();
+    assert_eq!(status(&d, e), FeatureStatus::Ok);
+    (d, p, e)
+}
+
+#[test]
+fn body_creator_follows_a_joining_extrusion_to_the_plugin_body() {
+    let (d, p, e) =
+        plugin_body_and_extrusion((5.0, 0.0, 15.0, 10.0), 10.0, planora_feature::BodyOp::Join);
+    assert_eq!(d.body_creator(first(e)), p);
+    assert_eq!(d.bodies_of_creator(p), vec![first(e)]);
+}
+
+#[test]
+fn body_creator_of_a_split_piece_is_the_combining_feature() {
+    // Ein Schlitz quer durch P teilt ihn in zwei Stücke: das erste bleibt Ps Platz, das zweite
+    // ist ein neuer Körper der Extrusion.
+    let (d, p, e) =
+        plugin_body_and_extrusion((4.0, -5.0, 6.0, 15.0), 20.0, planora_feature::BodyOp::Cut);
+    let piece = BodyRef {
+        feature: e,
+        index: 1,
+    };
+    assert!(d.body(piece).is_some(), "zwei Stücke");
+    assert_eq!(d.body_creator(first(e)), p);
+    assert_eq!(d.body_creator(piece), e);
+    assert_eq!(d.bodies_of_creator(p), vec![first(e)]);
+    assert_eq!(d.bodies_of_creator(e), vec![piece]);
+}

@@ -1395,6 +1395,47 @@ pub fn plane_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeVe
     }
 }
 
+/// Strichstärke einer Konstruktionsachse in der 3D-Ansicht (logische Punkte).
+const CONSTRUCTION_AXIS_WIDTH: f32 = 2.0;
+/// Strichstärke der gewählten Achse oder der Achse unter dem Zeiger.
+const CONSTRUCTION_AXIS_WIDTH_ACTIVE: f32 = 3.0;
+
+/// Konstruktionsachsen (TP 5c) als Linien für die GPU ([`AppState::axis_segments`]); gewählte
+/// (auch im Browser) und die unter dem Mauszeiger heller und dicker. Mit Tiefenprüfung wie die
+/// Ebenen: Körper verdecken sie.
+pub fn construction_axis_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeVertex>) {
+    if !view_usable(view) {
+        return;
+    }
+    let col = colors(state.dark);
+    for (_, a, b, lit) in state.axis_segments() {
+        let (color, width) = if lit {
+            (col.axis_line_active, CONSTRUCTION_AXIS_WIDTH_ACTIVE)
+        } else {
+            (col.axis_line, CONSTRUCTION_AXIS_WIDTH)
+        };
+        push_stroke(
+            out,
+            view,
+            &[a, b],
+            width * view.pixels_per_point,
+            stroke_rgba(color),
+            None,
+        );
+    }
+    // Vorschau des offenen Achsfensters in der Hervorhebungsfarbe (noch kein Feature).
+    if let Some((a, b)) = state.plane_pick.and_then(|p| p.axis_preview) {
+        push_stroke(
+            out,
+            view,
+            &[a, b],
+            CONSTRUCTION_AXIS_WIDTH_ACTIVE * view.pixels_per_point,
+            stroke_rgba(col.axis_line_active),
+            None,
+        );
+    }
+}
+
 /// Ist die Ansicht groß genug zum Zeichnen (wie die 2 Punkte des egui-Overlays)?
 pub(crate) fn view_usable(view: &StrokeView) -> bool {
     let min = 2.0 * view.pixels_per_point;
@@ -3529,7 +3570,8 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
 /// Was ein Klick mit „3D-Geometrie einbeziehen“ (Skizzen 10, Spec 5) holt: zuerst Ecke oder Kante
 /// eines Körpers (`picked`), dann eine Kurve einer fertigen Skizze davor, der Ursprung und die
 /// Achsen des Ursprungs (über den Bildschirmabstand), dann Fläche oder Konstruktionsebene, zuletzt
-/// eine eingeblendete Grundebene.
+/// eine eingeblendete Grundebene. Eine Konstruktionsachse trifft nur, wenn der Filter sie zulässt
+/// (Feld „Achse“ des Drehprofils).
 pub fn include_pick(
     state: &AppState,
     map: &Mapper,
@@ -3543,6 +3585,8 @@ pub fn include_pick(
             return Some(IncludePick::Vertex { body, edge, end });
         }
         Some(Pick::Edge(EdgeRef { body, edge })) => return Some(IncludePick::Edge(body, edge)),
+        // Nur das Feld „Achse“ des Drehprofils lässt Konstruktionsachsen treffen.
+        Some(Pick::Axis(id)) => return Some(IncludePick::ConstructionAxis(id)),
         _ => {}
     }
     if let Some((sketch, curve)) = sketch_curve_under(state, map, p) {
@@ -3818,6 +3862,7 @@ pub fn project_target(pick: Pick, filter: ProjectFilter) -> Option<ProjectTarget
         (
             _,
             Pick::Plane(_)
+            | Pick::Axis(_)
             | Pick::Vertex { .. }
             | Pick::SketchCurve { .. }
             | Pick::SketchPoint { .. },

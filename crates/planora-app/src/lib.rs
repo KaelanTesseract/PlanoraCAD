@@ -6,6 +6,8 @@ pub mod access_layers;
 pub mod addins_window;
 pub mod app;
 pub mod appearance_dialog;
+pub mod axis_dialog;
+pub mod axis_info;
 pub mod balloon_browser;
 pub mod balloon_tool;
 pub mod blend_dialog;
@@ -283,6 +285,14 @@ pub mod testing {
         let mut out = Vec::new();
         let view = crate::viewport::stroke_view(state, rect, 1.0);
         crate::sketch_view::plane_strokes(state, &view, &mut out);
+        out
+    }
+
+    /// GPU-Linien der Konstruktionsachsen im Viewport `rect` bei 1 Pixel je Punkt.
+    pub fn axis_strokes(state: &crate::state::AppState, rect: egui::Rect) -> Vec<StrokeVertex> {
+        let mut out = Vec::new();
+        let view = crate::viewport::stroke_view(state, rect, 1.0);
+        crate::sketch_view::construction_axis_strokes(state, &view, &mut out);
         out
     }
 

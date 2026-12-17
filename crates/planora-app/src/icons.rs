@@ -671,6 +671,8 @@ pub enum FeatureIcon {
     Chamfer,
     /// Konstruktionsebene (Skizzen 6).
     Plane,
+    /// Konstruktionsachse (TP 5c): eine Gerade mit zwei Endpunkten.
+    Axis,
     /// Leinwand (Skizzen 9): ein Bild im Rahmen.
     Canvas,
 }
@@ -703,6 +705,7 @@ impl FeatureIcon {
             K::StepBody { .. } => FeatureIcon::Body(BodyKind::Step),
             K::PluginBody(b) => FeatureIcon::Body(crate::plugin_look::recipe_kind(&b.recipe)),
             K::Plane(_) => FeatureIcon::Plane,
+            K::Axis(_) => FeatureIcon::Axis,
             K::Canvas(_) => FeatureIcon::Canvas,
         }
     }
@@ -732,6 +735,7 @@ pub fn paint_feature_icon(painter: &Painter, rect: Rect, icon: FeatureIcon, colo
         FeatureIcon::Blend => paint_blend_icon(painter, rect, color),
         FeatureIcon::Chamfer => paint_chamfer_icon(painter, rect, color),
         FeatureIcon::Plane => paint_plane_icon(painter, rect, None, color),
+        FeatureIcon::Axis => paint_axis_icon(painter, rect, color),
         FeatureIcon::Canvas => paint_canvas_icon(painter, rect, color),
     }
 }
@@ -762,6 +766,17 @@ pub fn paint_plugin_icon(painter: &Painter, rect: Rect, color: Color32) {
         ],
         stroke,
     );
+}
+
+/// Symbol einer Konstruktionsachse: eine schräge Gerade mit Punkten an beiden Enden.
+fn paint_axis_icon(painter: &Painter, rect: Rect, color: Color32) {
+    let stroke = Stroke::new(STROKE_WIDTH, color);
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.42;
+    let (a, b) = (c + vec2(-r, r * 0.8), c + vec2(r, -r * 0.8));
+    painter.line_segment([a, b], stroke);
+    painter.circle_filled(a, STROKE_WIDTH * 1.2, color);
+    painter.circle_filled(b, STROKE_WIDTH * 1.2, color);
 }
 
 /// Leinwand: ein Bilderrahmen mit Berg und Sonne (selbst gezeichnet).
@@ -1884,6 +1899,8 @@ pub enum IconSource {
     Dimension(planora_drawing::dimension::DimKind),
     /// Befehl des Menüs „Konstruieren“ (Skizzen 6).
     Plane(crate::plane_dialog::PlaneCommand),
+    /// Befehl der Konstruktionsachsen im Menü „Konstruieren“ (TP 5c): das Symbol der Achse.
+    Axis,
     /// Eintrag einer Auswahlliste des Fensters „Extrudieren“ (TP 5a, Handtest D4).
     Extrude(ExtrudeIcon),
 }
@@ -2002,6 +2019,7 @@ pub fn paint_source(painter: &Painter, rect: Rect, source: IconSource, color: Co
         IconSource::Body(k) => paint_body_icon(painter, rect, k, color),
         IconSource::Dimension(k) => paint_dimension_icon(k)(painter, rect, color),
         IconSource::Plane(cmd) => paint_plane_icon(painter, rect, Some(cmd), color),
+        IconSource::Axis => paint_axis_icon(painter, rect, color),
         IconSource::Extrude(e) => paint_extrude_icon(painter, rect, e, color),
     }
 }

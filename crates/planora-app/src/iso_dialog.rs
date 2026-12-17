@@ -557,6 +557,7 @@ const FACES_ONLY: PickFilter = PickFilter {
     faces: true,
     sketch_points: false,
     sketch_curves: false,
+    axes: false,
 };
 
 /// Eingabe der Ansicht, solange das Befehlsfenster offen ist: Die Fläche unter dem Zeiger wird

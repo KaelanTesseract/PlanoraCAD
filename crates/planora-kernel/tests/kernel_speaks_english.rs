@@ -51,6 +51,10 @@ fn kernel_errors() -> Vec<KernelError> {
         KernelError::RevolveNoAxisEdge,
         KernelError::RevolveBothSides,
         KernelError::RevolveAngle,
+        KernelError::RevolveOffsetPlacement,
+        KernelError::RevolveOffsetShape,
+        KernelError::RevolveOffsetSide,
+        KernelError::RevolveOffsetOverlap,
         KernelError::FaceNotPlanar,
         KernelError::FaceNotFound,
     ]

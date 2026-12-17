@@ -372,6 +372,52 @@ pub fn pick_plane(ray: &Ray, rect: &PlaneRect) -> Option<f64> {
     (local.x.abs() <= rect.half.x && local.y.abs() <= rect.half.y).then_some(t)
 }
 
+/// Trifft der Strahl (ab `t >= 0`) die Strecke `a`–`b` innerhalb von `radius`? Liefert die
+/// Strahllänge am Punkt des Strahls, der der Strecke am nächsten liegt; weiter entfernt, hinter
+/// dem Anfang des Strahls oder bei ungültigen Werten `None`.
+pub fn pick_axis(ray: &Ray, a: DVec3, b: DVec3, radius: f64) -> Option<f64> {
+    let d = ray.dir;
+    let e = b - a;
+    let w = ray.origin - a;
+    let (dd, de, ee) = (d.dot(d), d.dot(e), e.dot(e));
+    if !(dd.is_finite() && ee.is_finite() && radius.is_finite() && dd > 1e-24) {
+        return None;
+    }
+    // Das Minimum der (konvexen) Abstandsfunktion über t >= 0, s in [0, 1] liegt im Inneren
+    // oder auf einer der drei Randgeraden; alle Kandidaten durchrechnen, den besten nehmen.
+    let dist2 = |t: f64, s: f64| (w + d * t - e * s).length_squared();
+    let mut best: Option<(f64, f64)> = None;
+    let mut offer = |t: f64, s: f64| {
+        let q = dist2(t, s);
+        if q.is_finite() && best.is_none_or(|(bq, _)| q < bq) {
+            best = Some((q, t));
+        }
+    };
+    let (dw, ew) = (d.dot(w), e.dot(w));
+    let denom = dd * ee - de * de;
+    if ee > 1e-24 && denom > 1e-12 * dd * ee {
+        let t = (de * ew - ee * dw) / denom;
+        let s = (dd * ew - de * dw) / denom;
+        if t >= 0.0 && (0.0..=1.0).contains(&s) {
+            offer(t, s);
+        }
+    }
+    // Strahlanfang: Lotfuß auf die Strecke.
+    offer(
+        0.0,
+        if ee > 1e-24 {
+            (ew / ee).clamp(0.0, 1.0)
+        } else {
+            0.0
+        },
+    );
+    // Streckenenden: Lotfuß auf den Strahl.
+    offer((-dw / dd).max(0.0), 0.0);
+    offer(((de - dw) / dd).max(0.0), 1.0);
+    let (q, t) = best?;
+    (q <= radius * radius).then_some(t)
+}
+
 /// Eckpunkt (Anfang oder Ende einer Kante) nächst der Mausposition, höchstens `max_px` entfernt,
 /// unter den Netzen `meshes` (je mit dem Index ihres Körpers). Liefert Körper, Kante und
 /// `end` (`false` = Anfang). `occluder` wie bei [`pick_edge`]: Weiter entfernte Ecken gelten als

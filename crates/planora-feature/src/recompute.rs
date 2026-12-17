@@ -107,6 +107,12 @@ impl Document {
         self.marker += 1;
         self.edits += 1;
         self.recompute();
+        // Eine Extrusion oder Drehung mit Operation weiß erst nach der Rechnung, welche Körper sie
+        // verbraucht; dann die Bezüge dahinter umhängen und nur bei einer Änderung noch einmal
+        // rechnen (Spec TP 5c §6). Derselbe Schritt, `edits` steigt nicht noch einmal.
+        if behind && !self.rewire_combined_consumers(at).is_empty() {
+            self.recompute();
+        }
         Ok(id)
     }
 
@@ -446,6 +452,7 @@ impl Document {
                 matches!(s.plane, SketchPlane::OnFace(_)) || !s.copies.is_empty()
             }
             FeatureKind::Plane(p) => p.reads_bodies(),
+            FeatureKind::Axis(a) => a.reads_bodies(),
             FeatureKind::Canvas(c) => matches!(c.base, crate::canvas::CanvasBase::Face(_)),
             // Mit Optionen (Operation, Start „Objekt“, „Auf Objekt“, „Alle“) oder mit Flächen bzw.
             // Kurven als Profil liest die Extrusion vorhandene Körper; ändert sich einer, muss
@@ -596,6 +603,7 @@ impl Document {
             locked,
             lost,
             plane,
+            axis,
             canvas,
             canvas_face,
             participants,
@@ -616,6 +624,7 @@ impl Document {
             lost,
             locked,
             plane,
+            axis,
             canvas,
             participants,
             absorbed,

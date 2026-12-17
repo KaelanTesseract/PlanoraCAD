@@ -104,6 +104,8 @@ mod profile;
 mod properties;
 #[path = "revolve.rs"]
 mod revolve;
+#[path = "revolve_offset.rs"]
+mod revolve_offset;
 #[path = "revolve_sweep.rs"]
 mod revolve_sweep;
 #[path = "revolve_sweep_freeform.rs"]

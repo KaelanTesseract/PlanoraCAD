@@ -361,3 +361,34 @@ fn faces_and_curves_as_profile_are_not_computed_yet() {
         s => panic!("{s:?}"),
     }
 }
+
+#[test]
+fn new_body_does_not_depend_on_a_stored_participant_list() {
+    let (_, cube, sketch, refs) = base_document();
+    let list = Participants::Fixed(vec![BodyRef {
+        feature: cube,
+        index: 0,
+    }]);
+    // Neuer Körper: die gespeicherte Liste bindet nicht an den Quader.
+    let new_body = extrude(
+        sketch,
+        refs.clone(),
+        Some(ExtrudeOptions {
+            op: BodyOp::NewBody,
+            participants: list.clone(),
+            ..Default::default()
+        }),
+    );
+    assert_eq!(new_body.dependencies(), vec![sketch]);
+    // Verbinden mit derselben Liste: der Quader ist ein harter Bezug.
+    let join = extrude(
+        sketch,
+        refs,
+        Some(ExtrudeOptions {
+            op: BodyOp::Join,
+            participants: list,
+            ..Default::default()
+        }),
+    );
+    assert!(join.dependencies().contains(&cube));
+}
