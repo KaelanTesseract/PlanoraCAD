@@ -8,6 +8,9 @@
 //! treffen (Wende). Eine doppelte Nullstelle mit `D ≥ 0` beiderseits ist ein Berührpunkt im
 //! Inneren der Kurve (Acht): dort wird geteilt, jede Schleife beginnt und endet im Berührpunkt.
 //! Eine doppelte Nullstelle mit `D ≤ 0` beiderseits ist eine reine Berührung.
+//! Singulär sind gleiche Radien mit sich schneidenden Achsen (T-Stück, Kreuzstück, TP 6 Task 4):
+//! dort ist der Schnitt zwei Ellipsen in den Winkelhalbierenden-Ebenen der Achsen; sie werden vor
+//! der Bereichsbildung erkannt und direkt ausgegeben.
 //!
 //! Die Stützpunkte liegen exakt auf beiden Flächen, ihre Tangenten (`n_a × n_b`) sind exakt.
 //! Die Kurve ist eine C1-Kette kubischer Hermite-Stücke (B-Spline Grad 3 mit doppelten
@@ -71,9 +74,10 @@ pub fn hidden_root_pairs() -> usize {
 }
 
 /// Schnitt zweier Zylinder mit nicht parallelen Achsen: `Curves` (geschlossene, als exakt
-/// gekennzeichnete NURBS-Kurven), `Touch`, `None` oder `Unsupported` (Rückfall auf den
-/// numerischen Weg: Achsen fast parallel, Berühren und Schneiden zugleich, mehrere
-/// Berührpunkte auf einer Kurve, Genauigkeit nicht erreicht).
+/// gekennzeichnete NURBS-Kurven; bei gleichen Radien und sich schneidenden Achsen zwei
+/// vollständige `Curve::Ellipse`, die sich kreuzen), `Touch`, `None` oder `Unsupported`
+/// (Rückfall auf den numerischen Weg: Achsen fast parallel, Berühren und Schneiden zugleich,
+/// mehrere Berührpunkte auf einer Kurve, Genauigkeit nicht erreicht).
 ///
 /// Jede Schleife ist geschlossen: erster und letzter Kontrollpunkt sind bitgleich (bei der Acht
 /// ist es der Berührpunkt `P(θ_V, −β/2α)`). `point()` an den Enden des Parameterbereichs trifft
@@ -107,6 +111,10 @@ pub(super) fn cylinder_cylinder_counted(
     };
     if !(ra > 0.0 && rb > 0.0) || pair.alpha.sqrt() <= tol.angular {
         return (SurfaceIntersection::Unsupported, 0);
+    }
+    // Singulärer Fall (T-Stück, Kreuzstück) vor der Bereichsbildung: dort entartet D(θ).
+    if let Some(res) = equal_radii_ellipses(&pair, fa, ra, fb, rb, tol) {
+        return (res, 0);
     }
     let Some(roots) = pair.events(tol) else {
         return (SurfaceIntersection::Unsupported, 0);
@@ -702,4 +710,278 @@ fn chain(nodes: &[Node]) -> Option<NurbsCurve> {
     knots.extend([t; 4]);
     let weights = vec![1.0; control.len()];
     NurbsCurve::new(3, knots, control, weights).ok()
+}
+
+/// Singulärer Fall: Achsen schneiden sich (Abstand ≤ `tol.linear`), Radien gleich (Unterschied
+/// ≤ `tol.linear`). Aus `(p·z_a)² = (p·z_b)²` (Ursprung im Achsschnittpunkt) folgen die beiden
+/// Winkelhalbierenden-Ebenen mit den Normalen `z_a ∓ z_b`; jede schneidet den Zylinder in einer
+/// vollständigen Ellipse. Kleine Halbachse `r` entlang `z_a × z_b`, große Halbachse
+/// `r / |d × z_a|` entlang `d = z_a ± z_b` (also `r / sin(φ/2)` bzw. `r / cos(φ/2)`).
+///
+/// `None`: nicht singulär (allgemeiner Weg). Sonst die zwei Ellipsen, geprüft an
+/// `VERIFY_SAMPLES` Stellen gegen beide Zylinder; verfehlen sie die Genauigkeit (Lage am Rand der
+/// Toleranz), `Unsupported`.
+fn equal_radii_ellipses(
+    pair: &Pair,
+    fa: &Frame,
+    ra: f64,
+    fb: &Frame,
+    rb: f64,
+    tol: &Tolerance,
+) -> Option<SurfaceIntersection> {
+    if (ra - rb).abs() > tol.linear {
+        return None;
+    }
+    let (za, zb) = (fa.z.normalize(), fb.z.normalize());
+    // Nächste Punkte der beiden Achsen.
+    let w = fa.origin - fb.origin;
+    let (c, d, e) = (za.dot(zb), za.dot(w), zb.dot(w));
+    let denom = 1.0 - c * c;
+    let pa = fa.origin + za * ((c * e - d) / denom);
+    let pb = fb.origin + zb * ((e - c * d) / denom);
+    let apart = pa.distance(pb);
+    if apart.is_nan() || apart > tol.linear {
+        return None;
+    }
+    let center = (pa + pb) * 0.5;
+    let r = 0.5 * (ra + rb);
+    let minor_dir = za.cross(zb).normalize();
+    let mut curves = Vec::with_capacity(2);
+    for dir in [za + zb, za - zb] {
+        let x = dir.normalize();
+        let major = r / x.cross(za).length();
+        let ellipse = Curve::Ellipse {
+            frame: Frame {
+                origin: center,
+                x,
+                y: minor_dir,
+                z: x.cross(minor_dir),
+            },
+            major,
+            minor: r,
+        };
+        let worst = (0..VERIFY_SAMPLES)
+            .map(|k| pair.off(ellipse.point(TAU * (k as f64 + 0.5) / VERIFY_SAMPLES as f64)))
+            // NaN bleibt erhalten (f64::max würde ihn verschlucken).
+            .fold(0.0_f64, |w, d| if d > w || d.is_nan() { d } else { w });
+        if worst.is_nan() || worst > ACCURACY_FACTOR * tol.linear {
+            return Some(SurfaceIntersection::Unsupported);
+        }
+        curves.push(ellipse);
+    }
+    Some(SurfaceIntersection::Curves(curves))
+}
+
+/// Abtaststellen je Kurve bei der Suche nach Kreuzungen über Abstände.
+const CROSS_SAMPLES: usize = 1024;
+/// Höchstzahl Gauß-Newton-Schritte je Kreuzungskandidat.
+const CROSS_NEWTON_STEPS: usize = 50;
+
+/// Kreuzungspunkte der Kurven untereinander (nicht die einer Kurve mit sich selbst), jeder
+/// Punkt einmal (Abstand > `tol.linear`). Zwei Kegelschnitte (Kreis, Ellipse) in verschiedenen
+/// Ebenen exakt über die Schnittgerade der Ebenen; sonst über Abstände: Abtasten der einen Kurve,
+/// Projektion auf die andere, an örtlichen Minima Gauß-Newton auf `A(t) − B(s) = 0`, angenommen
+/// bei Abstand ≤ `tol.linear`.
+// Einbau als Haltepunkte folgt mit Task 5.
+#[allow(dead_code)]
+pub(super) fn curve_crossings(cs: &[Curve], tol: &Tolerance) -> Vec<DVec3> {
+    let mut out: Vec<DVec3> = Vec::new();
+    for (i, a) in cs.iter().enumerate() {
+        for b in &cs[i + 1..] {
+            let found = conic_crossings(a, b, tol).unwrap_or_else(|| numeric_crossings(a, b, tol));
+            for p in found {
+                if !out.iter().any(|q| q.distance(p) <= tol.linear) {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Rahmen und Halbachsen eines Kegelschnitts (Kreis als Ellipse mit gleichen Halbachsen).
+fn conic(c: &Curve) -> Option<(&Frame, f64, f64)> {
+    match c {
+        Curve::Circle { frame, radius } => Some((frame, *radius, *radius)),
+        Curve::Ellipse {
+            frame,
+            major,
+            minor,
+        } => Some((frame, *major, *minor)),
+        _ => None,
+    }
+}
+
+/// Abstand eines Punktes zur Kurve über ihre Projektion.
+fn curve_off(c: &Curve, p: DVec3) -> f64 {
+    c.point(c.project(p)).distance(p)
+}
+
+/// Kreuzungen zweier Kegelschnitte in verschiedenen Ebenen: Schnittgerade der Ebenen mit dem
+/// ersten Kegelschnitt (quadratische Gleichung), behalten, was auch auf dem zweiten liegt.
+/// `None`, wenn eine Kurve kein Kegelschnitt ist oder die Ebenen (fast) parallel sind.
+fn conic_crossings(a: &Curve, b: &Curve, tol: &Tolerance) -> Option<Vec<DVec3>> {
+    let (fa, ma, na) = conic(a)?;
+    let (fb, _, _) = conic(b)?;
+    let n1 = fa.x.cross(fa.y).normalize();
+    let n2 = fb.x.cross(fb.y).normalize();
+    let u = n1.cross(n2);
+    if u.length().is_nan() || u.length() <= tol.angular {
+        return None;
+    }
+    // Punkt auf der Schnittgeraden: (d1 (n2 × u) + d2 (u × n1)) / |u|².
+    let (d1, d2) = (n1.dot(fa.origin), n2.dot(fb.origin));
+    let p0 = (n2.cross(u) * d1 + u.cross(n1) * d2) / u.length_squared();
+    let u = u.normalize();
+    // Gerade p0 + λ u in den Koordinaten des ersten Kegelschnitts, auf den Einheitskreis skaliert.
+    let (xa, ya) = (fa.x.normalize(), fa.y.normalize());
+    let q = p0 - fa.origin;
+    let (x0, y0) = (q.dot(xa) / ma, q.dot(ya) / na);
+    let (ex, ey) = (u.dot(xa) / ma, u.dot(ya) / na);
+    let qa = ex * ex + ey * ey;
+    let qb = x0 * ex + y0 * ey;
+    let qc = x0 * x0 + y0 * y0 - 1.0;
+    let disc = qb * qb - qa * qc;
+    let lambdas = if disc > 0.0 {
+        let s = disc.sqrt();
+        vec![(-qb - s) / qa, (-qb + s) / qa]
+    } else {
+        // Keine oder doppelte Nullstelle: der nächste Punkt der Geraden, falls er berührt.
+        vec![-qb / qa]
+    };
+    Some(
+        lambdas
+            .into_iter()
+            .map(|l| p0 + u * l)
+            .filter(|p| curve_off(a, *p) <= tol.linear && curve_off(b, *p) <= tol.linear)
+            .collect(),
+    )
+}
+
+/// Parameterbereich zum Abtasten: Kreis und Ellipse eine Periode, NURBS ihr Bereich, Gerade
+/// keiner.
+fn sample_range(c: &Curve) -> Option<(f64, f64)> {
+    match c {
+        Curve::Line { .. } => None,
+        Curve::Circle { .. } | Curve::Ellipse { .. } => Some((0.0, TAU)),
+        Curve::Nurbs(n) => Some(n.domain()),
+    }
+}
+
+/// Kreuzungen zweier beliebiger Kurven über Abstände (siehe [`curve_crossings`]).
+fn numeric_crossings(a: &Curve, b: &Curve, tol: &Tolerance) -> Vec<DVec3> {
+    let (a, b, (t0, t1)) = match (sample_range(a), sample_range(b)) {
+        (Some(r), _) => (a, b, r),
+        (None, Some(r)) => (b, a, r),
+        (None, None) => return line_line_crossing(a, b, tol).into_iter().collect(),
+    };
+    let closed = a.period().is_some();
+    let n = CROSS_SAMPLES;
+    let ts: Vec<f64> = (0..=n)
+        .map(|k| t0 + (t1 - t0) * k as f64 / n as f64)
+        .collect();
+    let dist: Vec<f64> = ts
+        .iter()
+        .map(|&t| {
+            let p = a.point(t);
+            b.point(b.project(p)).distance(p)
+        })
+        .collect();
+    let mut out: Vec<DVec3> = Vec::new();
+    for k in 0..=n {
+        // Örtliches Minimum (bei geschlossenen Kurven über die Naht; die letzte Stelle ist dort
+        // die erste).
+        if closed && k == n {
+            continue;
+        }
+        let prev = match k {
+            0 if closed => dist[n - 1],
+            0 => f64::INFINITY,
+            _ => dist[k - 1],
+        };
+        let next = if k == n { f64::INFINITY } else { dist[k + 1] };
+        if !(dist[k] <= prev && dist[k] <= next) {
+            continue;
+        }
+        if let Some(p) = refine_crossing(a, b, ts[k], (t0, t1), closed, tol)
+            && !out.iter().any(|q| q.distance(p) <= tol.linear)
+        {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// Gauß-Newton auf `A(t) − B(s) = 0` ab `A(t)` und dessen Projektion auf B. Liefert die Mitte
+/// beider Punkte, wenn ihr Abstand ≤ `tol.linear` wird (bei offenem A nur innerhalb des
+/// Bereichs).
+fn refine_crossing(
+    a: &Curve,
+    b: &Curve,
+    t_start: f64,
+    (t0, t1): (f64, f64),
+    closed: bool,
+    tol: &Tolerance,
+) -> Option<DVec3> {
+    let mut t = t_start;
+    let mut s = b.project(a.point(t));
+    let mut best: Option<(f64, DVec3)> = None;
+    for _ in 0..CROSS_NEWTON_STEPS {
+        if !closed {
+            t = t.clamp(t0, t1);
+        }
+        let (pa, pb) = (a.point(t), b.point(s));
+        let f = pa - pb;
+        let gap = f.length();
+        if gap <= tol.linear && best.is_none_or(|(g, _)| gap < g) {
+            best = Some((gap, (pa + pb) * 0.5));
+        }
+        let (da, db) = (a.tangent(t), b.tangent(s));
+        let (a11, a12, a22) = (da.dot(da), -da.dot(db), db.dot(db));
+        let (r1, r2) = (-da.dot(f), db.dot(f));
+        let det = a11 * a22 - a12 * a12;
+        if det.is_nan() || det.abs() <= f64::EPSILON * a11 * a22 {
+            break;
+        }
+        let dt = (r1 * a22 - a12 * r2) / det;
+        let ds = (a11 * r2 - a12 * r1) / det;
+        t += dt;
+        s += ds;
+        if !(t.is_finite() && s.is_finite()) {
+            break;
+        }
+        if dt.abs() <= f64::EPSILON * (1.0 + t.abs()) && ds.abs() <= f64::EPSILON * (1.0 + s.abs())
+        {
+            break;
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+/// Kreuzung zweier Geraden: Mitte der nächsten Punkte, wenn diese höchstens `tol.linear`
+/// auseinander liegen (parallele Geraden: keine).
+fn line_line_crossing(a: &Curve, b: &Curve, tol: &Tolerance) -> Option<DVec3> {
+    let (
+        Curve::Line {
+            origin: oa,
+            dir: da,
+        },
+        Curve::Line {
+            origin: ob,
+            dir: db,
+        },
+    ) = (a, b)
+    else {
+        return None;
+    };
+    let c = da.dot(*db);
+    let denom = 1.0 - c * c;
+    if denom.is_nan() || denom <= tol.angular * tol.angular {
+        return None;
+    }
+    let w = *oa - *ob;
+    let (d, e) = (da.dot(w), db.dot(w));
+    let pa = *oa + *da * ((c * e - d) / denom);
+    let pb = *ob + *db * ((e - c * d) / denom);
+    (pa.distance(pb) <= tol.linear).then(|| (pa + pb) * 0.5)
 }

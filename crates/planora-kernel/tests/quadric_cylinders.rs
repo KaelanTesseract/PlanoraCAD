@@ -1,10 +1,12 @@
 //! Exakter Schnitt zweier Zylinder in allgemeiner Lage (TP 6 Task 3): Querbohrung, schräge
 //! Bohrung, Streifen, Berührung. Geprüft wird an 1000 Stellen je Kurve zwischen den
-//! Stützpunkten, als Abstand zu beiden Zylindern (`|Abstand zur Achse − r|`).
+//! Stützpunkten, als Abstand zu beiden Zylindern (`|Abstand zur Achse − r|`). Dazu der singuläre
+//! Fall (TP 6 Task 4): gleiche Radien, sich schneidende Achsen ergeben zwei Ellipsen.
 
 use planora_kernel::Curve;
 use planora_kernel::boolean::{
-    MAX_EXACT_POINTS, SurfaceIntersection, cylinder_cylinder_for_tests, hidden_root_pairs_for_tests,
+    MAX_EXACT_POINTS, SurfaceIntersection, curve_crossings_for_tests, cylinder_cylinder_for_tests,
+    hidden_root_pairs_for_tests,
 };
 use planora_math::{DVec3, Frame, Tolerance};
 
@@ -258,21 +260,200 @@ fn nearly_parallel_axes_give_curves_or_fall_back() {
     }
 }
 
+/// Gleiche Radien, Achsen um 0,5 versetzt (Fusion-Fall 6): eine geschlossene Kurve.
 #[test]
 fn equal_radii_offset_gives_one_closed_curve() {
     let c = curves_of(&shaft(), 10.0, &hole_x(0.5), 10.0);
     assert_eq!(c.curves.len(), 1);
 }
 
-/// Gleiche Radien mit sich schneidenden Achsen (zwei Ellipsen, die sich kreuzen) ist der
-/// singuläre Fall: hier noch Rückfall.
-#[test]
-fn equal_radii_crossing_falls_back() {
-    let (res, _) = run(&shaft(), 10.0, &hole_x(0.0), 10.0);
+/// Erwartet genau zwei vollständige Ellipsen, die an 1000 Stellen auf beiden Zylindern liegen
+/// (≤ 0.5·tol.linear); gibt ihre Halbachsen (größere, kleinere) zurück.
+fn two_ellipses(fa: &Frame, ra: f64, fb: &Frame, rb: f64) -> (Vec<Curve>, Vec<(f64, f64)>) {
+    let tol = Tolerance::default();
+    let (res, _) = run(fa, ra, fb, rb);
+    let SurfaceIntersection::Curves(curves) = res else {
+        panic!("expected two ellipses, got {res:?}");
+    };
+    assert_eq!(curves.len(), 2);
+    let mut axes = Vec::new();
+    let mut worst = 0.0_f64;
+    for c in &curves {
+        let Curve::Ellipse { major, minor, .. } = c else {
+            panic!("expected an ellipse, got {c:?}");
+        };
+        axes.push((major.max(*minor), major.min(*minor)));
+        for k in 0..1000 {
+            let p = c.point(std::f64::consts::TAU * (k as f64 + 0.5) / 1000.0);
+            worst = worst
+                .max(off_cylinder(fa, ra, p))
+                .max(off_cylinder(fb, rb, p));
+        }
+    }
+    eprintln!("worst distance: {worst:e}");
     assert!(
-        matches!(res, SurfaceIntersection::Unsupported),
-        "got {res:?}"
+        worst <= 0.5 * tol.linear,
+        "points off the cylinders by {worst:e}"
     );
+    axes.sort_by(|a, b| a.0.total_cmp(&b.0));
+    (curves, axes)
+}
+
+/// Prüft, dass die Kreuzungspunkte genau `expected` sind (Reihenfolge egal).
+fn assert_points(got: &[DVec3], expected: &[DVec3]) {
+    assert_eq!(got.len(), expected.len(), "crossings {got:?}");
+    for e in expected {
+        assert!(
+            got.iter().any(|g| g.distance(*e) <= 1e-9),
+            "missing crossing {e:?} in {got:?}"
+        );
+    }
+}
+
+/// T-Stück bzw. Kreuzstück: gleiche Radien, Achsen Z und X durch den Ursprung. Der Schnitt
+/// sind zwei Ellipsen in den Winkelhalbierenden-Ebenen, Halbachsen 10 und 10·√2; sie kreuzen
+/// sich in (0, ±10, 0).
+#[test]
+fn equal_radii_perpendicular_give_two_ellipses() {
+    for (fa, fb) in [(shaft(), hole_x(0.0)), (hole_x(0.0), shaft())] {
+        let (curves, axes) = two_ellipses(&fa, 10.0, &fb, 10.0);
+        for (major, minor) in &axes {
+            assert!((major - 10.0 * 2f64.sqrt()).abs() <= 1e-9, "axes {axes:?}");
+            assert!((minor - 10.0).abs() <= 1e-9, "axes {axes:?}");
+        }
+        let crossings = curve_crossings_for_tests(&curves, &Tolerance::default());
+        assert_points(
+            &crossings,
+            &[DVec3::new(0.0, 10.0, 0.0), DVec3::new(0.0, -10.0, 0.0)],
+        );
+    }
+}
+
+/// Schräges Kreuzstück, Achswinkel 60°: Halbachsen 10/sin 30° und 10/cos 30°, je mit 10.
+#[test]
+fn equal_radii_oblique_give_two_ellipses() {
+    let a = 60f64.to_radians();
+    let z = DVec3::new(a.sin(), 0.0, a.cos());
+    let hole = Frame {
+        origin: DVec3::ZERO,
+        x: DVec3::Y,
+        y: z.cross(DVec3::Y),
+        z,
+    };
+    let (curves, axes) = two_ellipses(&shaft(), 10.0, &hole, 10.0);
+    let half = a / 2.0;
+    let expected = [10.0 / half.cos(), 10.0 / half.sin()];
+    for ((major, minor), e) in axes.iter().zip(expected) {
+        assert!((major - e).abs() <= 1e-9, "axes {axes:?}");
+        assert!((minor - 10.0).abs() <= 1e-9, "axes {axes:?}");
+    }
+    let crossings = curve_crossings_for_tests(&curves, &Tolerance::default());
+    assert_points(
+        &crossings,
+        &[DVec3::new(0.0, 10.0, 0.0), DVec3::new(0.0, -10.0, 0.0)],
+    );
+}
+
+/// Kreuzstück an anderer Stelle im Raum: Ursprung verschoben, Achsen gedreht.
+#[test]
+fn equal_radii_moved_give_two_ellipses() {
+    let o = DVec3::new(100.0, -50.0, 20.0);
+    let za = DVec3::new(1.0, 2.0, 2.0) / 3.0;
+    let xa = za.any_orthonormal_vector();
+    let fa = Frame {
+        origin: o + za * 7.0,
+        x: xa,
+        y: za.cross(xa),
+        z: za,
+    };
+    let zb = xa;
+    let xb = za;
+    let fb = Frame {
+        origin: o - zb * 3.0,
+        x: xb,
+        y: zb.cross(xb),
+        z: zb,
+    };
+    let (curves, axes) = two_ellipses(&fa, 5.0, &fb, 5.0);
+    for (major, minor) in &axes {
+        assert!((major - 5.0 * 2f64.sqrt()).abs() <= 1e-9, "axes {axes:?}");
+        assert!((minor - 5.0).abs() <= 1e-9, "axes {axes:?}");
+    }
+    let m = za.cross(zb).normalize() * 5.0;
+    let crossings = curve_crossings_for_tests(&curves, &Tolerance::default());
+    assert_points(&crossings, &[o + m, o - m]);
+}
+
+/// Abstand eines Punktes zur nächsten Kurve (über die Projektion auf jede Kurve).
+fn distance_to_curves(curves: &[Curve], p: DVec3) -> f64 {
+    curves
+        .iter()
+        .map(|c| c.point(c.project(p)).distance(p))
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// Fast singuläre Lage (Ergebnis des allgemeinen Wegs): entweder Rückfall oder Kurven, die die
+/// Genauigkeit erreichen und den Bezugsellipsen des singulären Falls bis auf `gap` folgen
+/// (außer nahe den Kreuzungspunkten, wo sich die Äste neu verbinden). Nie `None` oder `Touch`.
+fn right_or_fall_back(fa: &Frame, ra: f64, fb: &Frame, rb: f64, gap: f64) {
+    let (res, points) = run(fa, ra, fb, rb);
+    match res {
+        SurfaceIntersection::Unsupported => eprintln!("fallback"),
+        res @ SurfaceIntersection::Curves(_) => {
+            assert!(points <= MAX_EXACT_POINTS);
+            let c = check(fa, ra, fb, rb, res);
+            eprintln!("{} curves, worst distance {:e}", c.curves.len(), c.worst);
+            // Bezugsellipsen in den Ebenen x = ±z (Achsen Z und X, r = 10).
+            let mut far = 0.0_f64;
+            for k in 0..200 {
+                let t = std::f64::consts::TAU * (k as f64 + 0.5) / 200.0;
+                let (y, s) = (10.0 * t.cos(), 10.0 * t.sin());
+                if y.abs() > 9.0 {
+                    continue;
+                }
+                for p in [DVec3::new(s, y, s), DVec3::new(s, y, -s)] {
+                    let d = distance_to_curves(&c.curves, p);
+                    far = far.max(d);
+                    assert!(
+                        d <= gap,
+                        "curve leaves the reference ellipse at {p:?} by {d:e}"
+                    );
+                }
+            }
+            eprintln!("largest distance to the reference ellipses: {far:e}");
+        }
+        other => panic!("expected curves or fallback, got {other:?}"),
+    }
+}
+
+/// Fast singulär: gleiche Radien, Achsabstand 1e-5 (über `tol.linear`), also allgemeiner Weg.
+#[test]
+fn almost_singular_is_right_or_falls_back() {
+    // Gemessen: eine Schleife, höchstens 1,5e-5 neben den Bezugsellipsen.
+    right_or_fall_back(&shaft(), 10.0, &hole_x(1e-5), 10.0, 1e-4);
+    right_or_fall_back(&hole_x(1e-5), 10.0, &shaft(), 10.0, 1e-4);
+}
+
+/// Fast gleiche Radien (10 und 10 − 1e-4), Achsen schneiden sich: allgemeiner Weg.
+#[test]
+fn nearly_equal_radii_are_right_or_fall_back() {
+    // Gemessen: zwei Schleifen, höchstens 1,7e-4 neben den Bezugsellipsen.
+    right_or_fall_back(&shaft(), 10.0, &hole_x(0.0), 10.0 - 1e-4, 1e-3);
+    right_or_fall_back(&hole_x(0.0), 10.0 - 1e-4, &shaft(), 10.0, 1e-3);
+}
+
+/// Singulär innerhalb der Toleranz: Achsabstand und Radienunterschied je unter `tol.linear`
+/// ergeben die Ellipsen (oder, falls sie die Genauigkeit verfehlen, nie ein falsches Ergebnis).
+#[test]
+fn singular_within_tolerance_gives_ellipses() {
+    let tol = Tolerance::default();
+    let (curves, _) = two_ellipses(
+        &shaft(),
+        10.0,
+        &hole_x(0.2 * tol.linear),
+        10.0 + 0.2 * tol.linear,
+    );
+    assert_eq!(curves.len(), 2);
 }
 
 #[test]
@@ -333,7 +514,7 @@ fn cross_hole_across_the_seam_is_closed() {
     }
 }
 
-/// Dünne Bohrung in dicker Welle: Genauigkeit erreicht oder Rückfall, keine Panik. Belegt
+/// Dünne Bohrung in dicker Welle: zwei Kurven, Genauigkeit erreicht, keine Panik. Belegt
 /// zugleich, dass `MAX_EXACT_POINTS` für diesen Fall reicht.
 #[test]
 fn thin_hole_in_thick_shaft_meets_the_accuracy() {
@@ -342,4 +523,48 @@ fn thin_hole_in_thick_shaft_meets_the_accuracy() {
     let c = check(&shaft(), 50.0, &hole_x(0.0), 0.05, res);
     eprintln!("worst distance: {:e}", c.worst);
     assert_eq!(c.curves.len(), 2);
+}
+
+/// Kreuzungen über Abstände (keine zwei Kegelschnitte): die beiden Schleifen der Acht treffen
+/// sich nur im Berührpunkt (0, 10, 0); eine Gerade durch die Ellipsenmitte trifft die Ellipse in
+/// den beiden Scheiteln.
+#[test]
+fn crossings_of_general_curves() {
+    let tol = Tolerance::default();
+    let c = curves_of(&shaft(), 10.0, &hole_x(6.0), 4.0);
+    let crossings = curve_crossings_for_tests(&c.curves, &tol);
+    assert_eq!(crossings.len(), 1, "crossings {crossings:?}");
+    assert!(crossings[0].distance(DVec3::new(0.0, 10.0, 0.0)) <= tol.linear);
+
+    let ellipse = Curve::Ellipse {
+        frame: Frame {
+            origin: DVec3::new(1.0, 2.0, 3.0),
+            x: DVec3::X,
+            y: DVec3::Y,
+            z: DVec3::Z,
+        },
+        major: 6.0,
+        minor: 2.0,
+    };
+    let line = Curve::Line {
+        origin: DVec3::new(-20.0, 2.0, 3.0),
+        dir: DVec3::X,
+    };
+    let crossings = curve_crossings_for_tests(&[line, ellipse], &tol);
+    assert_points_within(
+        &crossings,
+        &[DVec3::new(7.0, 2.0, 3.0), DVec3::new(-5.0, 2.0, 3.0)],
+        tol.linear,
+    );
+}
+
+/// Wie [`assert_points`], mit eigener Schranke.
+fn assert_points_within(got: &[DVec3], expected: &[DVec3], eps: f64) {
+    assert_eq!(got.len(), expected.len(), "crossings {got:?}");
+    for e in expected {
+        assert!(
+            got.iter().any(|g| g.distance(*e) <= eps),
+            "missing crossing {e:?} in {got:?}"
+        );
+    }
 }

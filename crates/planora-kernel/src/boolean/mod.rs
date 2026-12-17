@@ -38,7 +38,9 @@ pub use nurbs_ssi::{
     MAX_CURVE_LENGTH_FACTOR, MAX_MARCH_STEPS, MAX_SEEDS, MAX_SUBDIVISION_DEPTH, NURBS_FIT_TOL,
     SsiOutcome, intersect_nurbs,
 };
-/// Höchstzahl Stützpunkte je Schleife der exakten Quadrikschnitte (nur für Tests sichtbar).
+/// Höchstzahl Stützpunkte je Schleife der exakten Quadrikschnitte und Zähler der
+/// Nullstellenpaare zwischen gleichsinnigen Proben (`hidden_root_pairs_for_tests`); beides nur
+/// für Tests sichtbar.
 #[doc(hidden)]
 pub use quadric_pair::{MAX_EXACT_POINTS, hidden_root_pairs as hidden_root_pairs_for_tests};
 pub use roots::{CurveSurface, Root, curve_surface_roots, seg_intersections};
@@ -75,6 +77,13 @@ pub fn cylinder_cylinder_for_tests(
     tol: &Tolerance,
 ) -> (SurfaceIntersection, usize) {
     quadric_pair::cylinder_cylinder_counted(fa, ra, fb, rb, tol)
+}
+
+/// Kreuzungspunkte der Kurven untereinander (`quadric_pair::curve_crossings`). Nur für Tests;
+/// der Einbau als Haltepunkte folgt mit TP 6 Task 5.
+#[doc(hidden)]
+pub fn curve_crossings_for_tests(cs: &[Curve], tol: &Tolerance) -> Vec<DVec3> {
+    quadric_pair::curve_crossings(cs, tol)
 }
 
 /// Längentoleranz für Knoten, Teilungen und das Verschweißen von Ecken, sobald Freiformkurven
