@@ -262,7 +262,8 @@ fn truth(a: &Surface, b: &Surface, n: usize) -> Truth {
     let mut pts = Vec::new();
     let mut min_angle = f64::INFINITY;
     let mut rejected = 0;
-    let (mut jumps, mut inner_jumps) = (0, 0);
+    let (mut jumps, mut inner_jumps, mut border_hit, mut border_clear) = (0, 0, 0, 0);
+    let mut border_open = Vec::new();
     for i in 0..=n {
         for j in 0..=n {
             for (i2, j2) in [(i + 1, j), (i, j + 1)] {
@@ -270,7 +271,7 @@ fn truth(a: &Surface, b: &Surface, n: usize) -> Truth {
                     continue;
                 }
                 let (fa, fb) = (f[i][j], f[i2][j2]);
-                if fa * fb < 0.0 && (fa - fb).abs() < 1.0 {
+                if fa * fb < 0.0 {
                     let (ua, va) = at(i, j);
                     let (ub, vb) = at(i2, j2);
                     let g = |s: f64| {
@@ -291,8 +292,14 @@ fn truth(a: &Surface, b: &Surface, n: usize) -> Truth {
                     let x = d.point(u, v);
                     if b.implicit(x).abs() > 1e-6 {
                         jumps += 1;
-                        if !on_border(b, x) {
-                            inner_jumps += 1;
+                        match rate_border_jump(a, b, x) {
+                            BorderJump::Inner => inner_jumps += 1,
+                            BorderJump::Hit(y) => {
+                                border_hit += 1;
+                                pts.push(y);
+                            }
+                            BorderJump::Clear => border_clear += 1,
+                            BorderJump::Open(y) => border_open.push(y),
                         }
                         continue;
                     }
@@ -316,6 +323,89 @@ fn truth(a: &Surface, b: &Surface, n: usize) -> Truth {
         rejected,
         jumps,
         inner_jumps,
+        border_hit,
+        border_clear,
+        border_open,
+    }
+}
+
+/// Bewertung eines Sprungs von F_b (siehe [`rate_border_jump`]).
+enum BorderJump {
+    /// Fußpunkt nicht auf einem Rand von b: ungeklärter Sprung im Inneren.
+    Inner,
+    /// Auf einer Randkurve von b liegt ein Punkt auf a (|F_a| ≤ `ON_BOTH`): echte Kreuzung.
+    Hit(DVec3),
+    /// Keine Kreuzung gefunden, und der Randfußpunkt liegt weiter als `GAP_TOL` neben a.
+    Clear,
+    /// Keine Kreuzung gefunden, aber der Randfußpunkt liegt höchstens `GAP_TOL` neben a: Dort
+    /// muss ein Kurvenende der Ausgabe liegen (prüft `run_set`).
+    Open(DVec3),
+}
+
+/// Randkurven von b durch den Fußpunkt von `p`: (u fest?, fester Wert, Parameter des Fußpunkts
+/// auf der Randkurve, Parameterbereich). Leer, wenn der Fußpunkt auf keinem Rand liegt.
+fn borders(s: &Surface, p: DVec3) -> Vec<(bool, f64, f64, f64, f64)> {
+    let Surface::Nurbs(d) = s else {
+        return Vec::new();
+    };
+    let ((u0, u1), (v0, v1)) = d.surface().domain();
+    let (u, v) = d.project(p);
+    let near = |x: f64, a: f64, b: f64| (x - a).min(b - x) < 1e-6 * (b - a);
+    let side = |x: f64, a: f64, b: f64| if x - a < b - x { a } else { b };
+    let mut out = Vec::new();
+    if !d.is_periodic_u() && near(u, u0, u1) {
+        out.push((true, side(u, u0, u1), v, v0, v1));
+    }
+    if !d.is_periodic_v() && near(v, v0, v1) {
+        out.push((false, side(v, v0, v1), u, u0, u1));
+    }
+    out
+}
+
+/// Bewertet einen Sprung von F_b am Punkt `x` auf a. Ein Sprung entsteht neben dem Rand einer
+/// Freiformfläche b, wo der Abstand das Vorzeichen wechselt, ohne durch 0 zu gehen. Endet die
+/// Schnittkurve dort am Rand von b, liegt der Endpunkt auf der Randkurve: Newton auf F_a entlang
+/// jeder Randkurve durch den Fußpunkt von `x` sucht ihn.
+fn rate_border_jump(a: &Surface, b: &Surface, x: DVec3) -> BorderJump {
+    let Surface::Nurbs(d) = b else {
+        return BorderJump::Inner;
+    };
+    let bs = borders(b, x);
+    let Some(&(fu0, fx0, t00, _, _)) = bs.first() else {
+        return BorderJump::Inner;
+    };
+    let along = |fix_u: bool, fixed: f64, t: f64| {
+        if fix_u {
+            d.point(fixed, t)
+        } else {
+            d.point(t, fixed)
+        }
+    };
+    for &(fix_u, fixed, t0, lo, hi) in &bs {
+        let g = |t: f64| a.implicit(along(fix_u, fixed, t));
+        let h = 1e-7 * (hi - lo);
+        let mut t = t0;
+        for _ in 0..40 {
+            let gt = g(t);
+            if gt.abs() <= 1e-3 * ON_BOTH {
+                break;
+            }
+            let dg =
+                (g((t + h).min(hi)) - g((t - h).max(lo))) / ((t + h).min(hi) - (t - h).max(lo));
+            if !(dg.is_finite() && dg != 0.0) {
+                break;
+            }
+            t = (t - gt / dg).clamp(lo, hi);
+        }
+        if g(t).abs() <= ON_BOTH {
+            return BorderJump::Hit(along(fix_u, fixed, t));
+        }
+    }
+    let foot = along(fu0, fx0, t00);
+    if a.implicit(foot).abs() > GAP_TOL {
+        BorderJump::Clear
+    } else {
+        BorderJump::Open(foot)
     }
 }
 
@@ -326,6 +416,9 @@ struct Truth {
     rejected: usize,
     jumps: usize,
     inner_jumps: usize,
+    border_hit: usize,
+    border_clear: usize,
+    border_open: Vec<DVec3>,
 }
 
 /// Absichtlich verfälschte Ausgabe für den Selbsttest des Lückenmelders.
@@ -413,9 +506,17 @@ struct Stats {
     gap_cases: Vec<usize>,
     /// Rasterkreuzungen, die sich nicht auf beide Flächen verfeinern ließen.
     unrefined: usize,
-    /// Sprünge von F_b (keine Kreuzung), davon nicht auf dem Rand von b.
+    /// Sprünge von F_b, davon: nicht auf dem Rand von b (ungeklärt), am Rand mit gefundener
+    /// Kreuzung (als Kreuzung gemessen), am Rand weit neben a, am Rand nahe a mit Kurvenende
+    /// innerhalb `GAP_TOL`, am Rand nahe a ohne Kurvenende (auch in `silent_gap` gezählt).
     jumps: usize,
     inner_jumps: usize,
+    border_hit: usize,
+    border_clear: usize,
+    border_end: usize,
+    border_missing: usize,
+    /// Randsprünge nahe a in abgelehnten Fällen (keine Ausgabe zum Messen).
+    border_refused: usize,
 }
 
 /// `n_na` Fälle Freiform–analytisch und `n_nn` Fälle Freiform–Freiform aus dem Zufallsgenerator
@@ -447,10 +548,15 @@ fn run_set(
             rejected,
             jumps,
             inner_jumps,
+            border_hit,
+            border_clear,
+            border_open,
         } = truth(&a, &b, grid);
         st.unrefined += rejected;
         st.jumps += jumps;
         st.inner_jumps += inner_jumps;
+        st.border_hit += border_hit;
+        st.border_clear += border_clear;
         if rejected > 0 || inner_jumps > 0 {
             println!(
                 "{k} {na}-{nb}: {rejected} Rasterkreuzungen nicht verfeinert, \
@@ -518,12 +624,27 @@ fn run_set(
                 .filter(|(_, d)| **d > GAP_TOL)
                 .map(|(x, _)| *x)
                 .collect();
+            // Randsprünge nahe a: dort muss eine Kurve enden
+            let ends: Vec<DVec3> = pieces
+                .iter()
+                .flat_map(|&(c, t0, t1)| [c.point(t0), c.point(t1)])
+                .collect();
+            let mut missing = missing;
+            for y in &border_open {
+                if ends.iter().any(|e| e.distance(*y) <= GAP_TOL) {
+                    st.border_end += 1;
+                } else {
+                    st.border_missing += 1;
+                    println!("RANDLÜCKE {k} {na}-{nb}: kein Kurvenende bei {y:?}");
+                    missing.push(*y);
+                }
+            }
             if !missing.is_empty() {
                 st.silent_gap += missing.len();
                 st.gap_cases.push(k);
                 report_gap(k, &na, &nb, &a, &b, &pieces, &missing, gap);
             }
-        } else if matches!(r, SsiOutcome::None) && !cross.is_empty() {
+        } else if matches!(r, SsiOutcome::None) && !(cross.is_empty() && border_open.is_empty()) {
             st.wrong += 1;
             println!(
                 "FALSCH {k} {na}-{nb}: None trotz {} Kreuzungen",
@@ -531,6 +652,14 @@ fn run_set(
             );
         }
         let refused = matches!(r, SsiOutcome::Unsupported(_));
+        if !matches!(r, SsiOutcome::Curves(_)) {
+            // ohne Kurven: abgelehnt zählt für sich, sonst fehlt das Kurvenende
+            if refused {
+                st.border_refused += border_open.len();
+            } else {
+                st.border_missing += border_open.len();
+            }
+        }
         let i = usize::from(nn);
         st.total[i] += 1;
         st.refused[i] += usize::from(refused);
@@ -631,6 +760,17 @@ fn check(st: &Stats) {
         st.inner_jumps, 0,
         "jumps of F_b inside surface b (crossings possibly lost)"
     );
+    assert_eq!(
+        st.jumps,
+        st.inner_jumps
+            + st.border_hit
+            + st.border_clear
+            + st.border_end
+            + st.border_missing
+            + st.border_refused,
+        "unrated jumps of F_b"
+    );
+    assert_eq!(st.border_missing, 0, "border crossings without a curve end");
     assert_eq!(st.refused[0], 0, "Freiform–analytisch abgelehnt");
     assert!(
         st.refused_steep[1] * 10 <= st.steep[1],
@@ -648,10 +788,10 @@ fn a_small_random_set_is_never_wrong_and_rarely_refused() {
 
 /// Review I-B (groß): 200 Freiform–analytisch- und 60 Freiform–Freiform-Fälle gegen die
 /// Bodenwahrheit eines 80 × 80-Rasters. Nur im Release-Build
-/// (`cargo test --release -- --ignored`, etwa 1 min). TP 6 Task 2: prüft auch stille Lücken
+/// (`cargo test --release -- --ignored`, etwa 80 s). TP 6 Task 2: prüft auch stille Lücken
 /// (`silent_gap`); gemessen 0 in diesen 260 Fällen und 0 in 1000 + 100 Fällen derselben Saat.
 #[test]
-#[ignore = "Belastungstest, nur mit --release --ignored (etwa 1 min)"]
+#[ignore = "Belastungstest, nur mit --release --ignored (etwa 80 s)"]
 fn random_pairs_are_never_wrong_and_rarely_refused() {
     check(&run_set(4242, 200, 60, 80, 3000, Sabotage::Off));
 }
