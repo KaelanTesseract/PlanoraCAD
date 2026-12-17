@@ -30,6 +30,8 @@ mod model;
 mod nonmanifold;
 #[path = "read_assembly.rs"]
 mod read_assembly;
+#[path = "read_exact_quadric.rs"]
+mod read_exact_quadric;
 #[path = "read_geometry.rs"]
 mod read_geometry;
 #[path = "read_hostile.rs"]

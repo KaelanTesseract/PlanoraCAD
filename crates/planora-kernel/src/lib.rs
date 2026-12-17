@@ -52,6 +52,6 @@ pub use revolve_offset::revolve_offset_axis;
 pub use revolve_sweep::{axis_profile, revolve_about_line, revolve_sweep};
 pub use topology::{Edge, Face, FaceTag, HalfEdge, Loop, Shell, Solid, Vertex};
 pub use validate::{
-    NURBS_EDGE_TOL, ValidationError, ValidationReport, edge_surface_tol, point_surface_tol,
-    validate, validate_with,
+    NURBS_EDGE_TOL, ValidationError, ValidationReport, edge_surface_tol, exact_on_quadrics,
+    point_surface_tol, validate, validate_with,
 };

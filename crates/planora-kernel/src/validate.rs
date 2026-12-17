@@ -5,6 +5,7 @@ use crate::topology::{
 };
 use planora_i18n::tr;
 use planora_math::Tolerance;
+use planora_math::nurbs::NurbsCurve;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
@@ -30,6 +31,34 @@ pub fn point_surface_tol(surface: &Surface, tol: &Tolerance) -> f64 {
     } else {
         tol.linear
     }
+}
+
+/// Prüfpunkte je Kurve in [`exact_on_quadrics`] (gleichmäßig im Parameterbereich, beide Enden
+/// eingeschlossen). Die exakten Schnittkurven haben höchstens `MAX_EXACT_POINTS` (1024)
+/// Stützpunkte; 256 Punkte erkennen eine fremde Kurve sicher und kosten beim Lesen wenig.
+const EXACT_CHECK_POINTS: usize = 256;
+
+/// Liegt die NURBS-Kurve `c` exakt auf beiden Flächen? Beide müssen Zylinder, Kegel oder Kugel
+/// sein, und [`EXACT_CHECK_POINTS`] gleichmäßig verteilte Punkte der Kurve liegen höchstens
+/// `tol.linear` von beiden entfernt (echter Abstand, `|implicit|`). Damit erkennt der STEP-Import
+/// eine exakte Schnittkante wieder, deren Kennzeichen `is_exact_quadric` die Datei nicht trägt.
+pub fn exact_on_quadrics(c: &NurbsCurve, a: &Surface, b: &Surface, tol: &Tolerance) -> bool {
+    let quadric = |s: &Surface| {
+        matches!(
+            s,
+            Surface::Cylinder { .. } | Surface::Cone { .. } | Surface::Sphere { .. }
+        )
+    };
+    if !quadric(a) || !quadric(b) {
+        return false;
+    }
+    let (t0, t1) = c.domain();
+    let last = (EXACT_CHECK_POINTS - 1) as f64;
+    (0..EXACT_CHECK_POINTS).all(|k| {
+        let p = c.point(t0 + (t1 - t0) * k as f64 / last);
+        // `<=` ist für NaN falsch: nicht endliche Punkte lehnen die Kurve ab.
+        a.implicit(p).abs() <= tol.linear && b.implicit(p).abs() <= tol.linear
+    })
 }
 
 /// Jede Kante mit Freiformkurve oder an einer Freiformfläche liegt auf dieser Fläche.

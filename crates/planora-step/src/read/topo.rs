@@ -34,8 +34,8 @@ use planora_i18n::tr;
 use planora_kernel::blend::topo::role_label;
 use planora_kernel::boolean::{face_geom, loop_points, oriented_area, points_to_uv};
 use planora_kernel::{
-    Curve, Face, FaceTag, HalfEdge, Id, Loop, NURBS_EDGE_TOL, Shell, Solid, Surface, UvRect,
-    ValidationError, point_surface_tol, validate,
+    Curve, Edge, Face, FaceTag, HalfEdge, Id, Loop, NURBS_EDGE_TOL, Shell, Solid, Surface, UvRect,
+    ValidationError, exact_on_quadrics, point_surface_tol, validate,
 };
 use planora_math::{DVec2, DVec3, Frame, Tolerance};
 use planora_mesh::{MeshError, TessellationOptions, tessellate};
@@ -2091,6 +2091,42 @@ fn orient_shells(
     Ok(turned)
 }
 
+/// Kennzeichnet exakte Schnittkanten (TP 6): STEP trägt das Kennzeichen `is_exact_quadric`
+/// nicht, der Export schreibt die Kante als B-Spline. Jede NURBS-Kante zwischen zwei
+/// verschiedenen Flächen, die beide Zylinder, Kegel oder Kugel sind, wird mit
+/// [`exact_on_quadrics`] geprüft (Prüfpunkte auf beiden Flächen bis `tol.linear`) und bei Erfolg
+/// wieder als exakt gekennzeichnet. Sonst fiele eine eingelesene Querbohrung auf die
+/// Freiform-Toleranz zurück.
+fn mark_exact_edges(solid: &mut Solid) {
+    let tol = Tolerance::default();
+    let mut faces_of: Vec<Vec<Id<Face>>> = vec![Vec::new(); solid.edges.len()];
+    for (fid, f) in solid.faces.iter() {
+        for lp in std::iter::once(&f.outer).chain(f.inner.iter()) {
+            for he in &lp.half_edges {
+                faces_of[he.edge.index()].push(fid);
+            }
+        }
+    }
+    let exact: Vec<(Id<Edge>, Curve)> = solid
+        .edges
+        .iter()
+        .filter_map(|(eid, e)| {
+            let Curve::Nurbs(c) = &e.curve else {
+                return None;
+            };
+            let &[a, b] = faces_of[eid.index()].as_slice() else {
+                return None;
+            };
+            let (sa, sb) = (&solid.faces[a].surface, &solid.faces[b].surface);
+            (!c.is_exact_quadric() && a != b && exact_on_quadrics(c, sa, sb, &tol))
+                .then(|| (eid, Curve::nurbs((**c).clone().with_exact_quadric())))
+        })
+        .collect();
+    for (eid, curve) in exact {
+        solid.edges[eid].curve = curve;
+    }
+}
+
 /// Jede Kante liegt mit ihrer Mitte auf ihren Flächen, jede Ecke auf ihren Kanten.
 // Die negierten Vergleiche lehnen absichtlich auch NaN ab.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
@@ -2180,6 +2216,7 @@ pub fn build_solid(
     let owners: Vec<Option<usize>> = raw.shells.iter().map(|s| s.owner).collect();
     let guessed: Vec<bool> = raw.faces.iter().map(|f| f.side_guessed).collect();
     let mut solid = raw.to_solid(tol);
+    mark_exact_edges(&mut solid);
     stop()?;
     // Erst prüfen, dann vernetzen: Das Netz für das Volumen setzt gültige Topologie voraus. Die
     // Prüfung am Ende (nach dem Umdrehen) verlangt der Ablauf des Plans; sie ist billig.

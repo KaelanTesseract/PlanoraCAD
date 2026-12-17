@@ -1,5 +1,7 @@
+use planora_kernel::boolean::{SurfaceIntersection, cylinder_cylinder_for_tests};
 use planora_kernel::{
     Curve, Face, HalfEdge, Loop, Solid, Surface, curve_is_freeform, edge_surface_tol,
+    exact_on_quadrics,
 };
 use planora_math::nurbs::NurbsCurve;
 use planora_math::{DMat4, DVec3, Frame, TAU, Tolerance};
@@ -65,4 +67,120 @@ fn edge_tolerance_of_an_exact_curve_is_linear() {
     let plain = Curve::nurbs(ring(false));
     assert_eq!(edge_surface_tol(&exact, &cyl, &tol), tol.linear);
     assert_eq!(edge_surface_tol(&plain, &cyl, &tol), 1e-5);
+}
+
+/// Bohrung r = 4 mit Achse X quer durch die Welle r = 10 mit Achse Z (Fall 1 der Querbohrung).
+fn cross_hole_curves() -> (Surface, Surface, Vec<NurbsCurve>) {
+    let hole = Frame {
+        origin: DVec3::ZERO,
+        x: DVec3::Y,
+        y: DVec3::Z,
+        z: DVec3::X,
+    };
+    let (res, _) =
+        cylinder_cylinder_for_tests(&Frame::WORLD, 10.0, &hole, 4.0, &Tolerance::default());
+    let SurfaceIntersection::Curves(cs) = res else {
+        panic!("expected curves, got {res:?}");
+    };
+    let curves = cs
+        .iter()
+        .map(|c| match c {
+            Curve::Nurbs(n) => (**n).clone(),
+            other => panic!("expected a NURBS curve, got {other:?}"),
+        })
+        .collect();
+    (
+        Surface::Cylinder {
+            frame: Frame::WORLD,
+            radius: 10.0,
+        },
+        Surface::Cylinder {
+            frame: hole,
+            radius: 4.0,
+        },
+        curves,
+    )
+}
+
+#[test]
+fn exact_on_quadrics_accepts_the_cross_hole_curves() {
+    let tol = Tolerance::default();
+    let (a, b, curves) = cross_hole_curves();
+    assert_eq!(curves.len(), 2);
+    for c in &curves {
+        assert!(exact_on_quadrics(c, &a, &b, &tol));
+        assert!(exact_on_quadrics(c, &b, &a, &tol));
+    }
+    // Ein Kreis auf Zylinder und Kugel desselben Radius (beide Quadriken).
+    let cyl = Surface::Cylinder {
+        frame: Frame::WORLD,
+        radius: 3.0,
+    };
+    let sphere = Surface::Sphere {
+        frame: Frame::WORLD,
+        radius: 3.0,
+    };
+    assert!(exact_on_quadrics(&ring(false), &cyl, &sphere, &tol));
+}
+
+#[test]
+fn exact_on_quadrics_refuses_curves_off_a_surface() {
+    let tol = Tolerance::default();
+    let (a, b, curves) = cross_hole_curves();
+    // Entlang der Wellenachse verschoben: bleibt auf der Welle, liegt 2 · tol.linear neben der
+    // Bohrung.
+    let shift = DVec3::Z * 2.0 * tol.linear;
+    for c in &curves {
+        let moved = c.transformed(|p| p + shift).unwrap();
+        assert!(!exact_on_quadrics(&moved, &a, &b, &tol));
+    }
+    // Ein Kontrollpunkt des Kreises um 1e-4 nach außen verschoben: Die Kurve weicht nur
+    // zwischen den Enden ab, die Prüfpunkte finden es.
+    let c = ring(false);
+    let mut points = c.control_points().to_vec();
+    let p = points[2];
+    points[2] = p + p.normalize() * 1e-4;
+    let bent = NurbsCurve::new(
+        c.degree(),
+        c.knots().knots().to_vec(),
+        points,
+        c.weights().to_vec(),
+    )
+    .unwrap();
+    let cyl = Surface::Cylinder {
+        frame: Frame::WORLD,
+        radius: 3.0,
+    };
+    let sphere = Surface::Sphere {
+        frame: Frame::WORLD,
+        radius: 3.0,
+    };
+    assert!(!exact_on_quadrics(&bent, &cyl, &sphere, &tol));
+}
+
+#[test]
+fn exact_on_quadrics_needs_cylinder_cone_or_sphere() {
+    let tol = Tolerance::default();
+    let c = ring(false);
+    let cyl = Surface::Cylinder {
+        frame: Frame::WORLD,
+        radius: 3.0,
+    };
+    let cone = Surface::Cone {
+        frame: Frame::WORLD,
+        radius: 3.0,
+        slope: 0.5,
+    };
+    assert!(exact_on_quadrics(&c, &cyl, &cone, &tol));
+    // Ebene und Torus zählen nicht, auch wenn der Kreis genau auf ihnen liegt.
+    let plane = Surface::Plane {
+        frame: Frame::WORLD,
+    };
+    let torus = Surface::Torus {
+        frame: Frame::WORLD,
+        major: 2.0,
+        minor: 1.0,
+    };
+    assert!(!exact_on_quadrics(&c, &cyl, &plane, &tol));
+    assert!(!exact_on_quadrics(&c, &torus, &cyl, &tol));
 }
