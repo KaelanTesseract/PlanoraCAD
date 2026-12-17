@@ -315,7 +315,7 @@ dependencies = [
 
 [[package]]
 name = "planora-compound"
-version = "0.0.2-dev.7"
+version = "0.0.2-dev.8"
 dependencies = [
  "planora-i18n",
  "planora-kernel",
@@ -325,7 +325,7 @@ dependencies = [
 
 [[package]]
 name = "planora-i18n"
-version = "0.0.2-dev.7"
+version = "0.0.2-dev.8"
 dependencies = [
  "fluent-bundle",
  "fluent-syntax",
@@ -334,7 +334,7 @@ dependencies = [
 
 [[package]]
 name = "planora-kernel"
-version = "0.0.2-dev.7"
+version = "0.0.2-dev.8"
 dependencies = [
  "planora-i18n",
  "planora-math",
@@ -343,7 +343,7 @@ dependencies = [
 
 [[package]]
 name = "planora-math"
-version = "0.0.2-dev.7"
+version = "0.0.2-dev.8"
 dependencies = [
  "glam",
  "planora-i18n",
@@ -353,7 +353,7 @@ dependencies = [
 
 [[package]]
 name = "planora-measure"
-version = "0.0.2-dev.7"
+version = "0.0.2-dev.8"
 dependencies = [
  "earcutr",
  "planora-kernel",
@@ -364,7 +364,7 @@ dependencies = [
 
 [[package]]
 name = "planora-mesh"
-version = "0.0.2-dev.7"
+version = "0.0.2-dev.8"
 dependencies = [
  "earcutr",
  "planora-i18n",
