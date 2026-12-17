@@ -46,6 +46,8 @@ mod blend_topo;
 mod boolean_basic;
 #[path = "boolean_cancel.rs"]
 mod boolean_cancel;
+#[path = "boolean_cross_hole.rs"]
+mod boolean_cross_hole;
 #[path = "boolean_gap_stress.rs"]
 mod boolean_gap_stress;
 #[path = "boolean_thin_wall.rs"]

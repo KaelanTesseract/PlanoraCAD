@@ -68,22 +68,46 @@ fn a_box_stacked_flush_on_a_box_imprints_its_footprint() {
     assert_eq!(total(&fb), 0);
 }
 
-/// Gleich dicke Zylinder, deren Achsen sich kreuzen: Seit C15 rechnet der Schnittrechner der
-/// Freiformflächen solche Paare; an der Berührstelle gleicher Radien lehnt er mit benanntem Grund
-/// ab (wie bei gleich dicken Freiformzylindern).
+/// Gleich dicke Zylinder, deren Achsen sich schneiden (TP 6 Task 5): Der exakte Schnitt sind
+/// zwei Ellipsen, die sich in (0, ±2, 5) kreuzen. Früher lehnte der numerische Schnittrechner das
+/// Paar an der Berührstelle gleicher Radien ab; jetzt bekommen beide Mäntel Ellipsenbögen, die an
+/// den Kreuzungspunkten enden (Haltepunkte aus `curve_crossings`).
 #[test]
-fn crossing_equal_cylinders_are_refused_with_a_reason() {
+fn crossing_equal_cylinders_imprint_two_ellipses() {
     let a = k().make_cylinder(2.0, 10.0).unwrap();
     let rot =
         DMat4::from_translation(DVec3::new(-5.0, 0.0, 5.0)) * DMat4::from_rotation_y(PI / 2.0);
     let b = k()
         .transform(&k().make_cylinder(2.0, 10.0).unwrap(), &rot)
         .unwrap();
-    match imprint(&a, &b, &tol()) {
-        Err(BooleanError::FreeformLimit(msg)) => {
-            assert!(msg.contains("Zylinder mit Zylinder"), "{msg}");
+    let (fa, fb) = imprint(&a, &b, &tol()).unwrap();
+    let crossings = [DVec3::new(0.0, 2.0, 5.0), DVec3::new(0.0, -2.0, 5.0)];
+    for (what, work) in [("a", &fa), ("b", &fb)] {
+        let wall = work
+            .iter()
+            .find(|f| matches!(f.geom.surface, Surface::Cylinder { .. }))
+            .unwrap();
+        // Zwei Ellipsen, an beiden Kreuzungen geteilt: mindestens vier Bögen (dazu Teilungen an
+        // der Naht).
+        assert!(wall.sections.len() >= 4, "{what}: {}", wall.sections.len());
+        for s in &wall.sections {
+            assert!(
+                matches!(s.curve, Curve::Ellipse { .. }),
+                "{what}: {:?}",
+                s.curve
+            );
         }
-        other => panic!("{other:?}"),
+        for p in crossings {
+            let ends = wall
+                .sections
+                .iter()
+                .flat_map(|s| [s.start(), s.end()])
+                .filter(|q| q.distance(p) <= 1e-6)
+                .count();
+            assert_eq!(ends, 4, "{what}: four arc ends at the crossing {p}");
+        }
+        // Die Kappen bekommen nichts.
+        assert_eq!(total(work), wall.sections.len(), "{what}");
     }
 }
 

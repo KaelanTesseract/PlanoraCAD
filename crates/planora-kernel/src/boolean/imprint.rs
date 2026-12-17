@@ -339,11 +339,14 @@ pub(super) struct Imprinted {
 enum Meeting {
     /// Die Flächen liegen auf derselben Trägerfläche.
     Coincident { ptol: Tolerance },
-    /// Schnittkurven; `freeform`: Freiformpaar (Haltepunkte über den Zwischenspeicher).
+    /// Schnittkurven; `freeform`: Freiformpaar (Haltepunkte über den Zwischenspeicher);
+    /// `crossings`: Punkte, an denen sich die Kurven des Paars kreuzen oder treffen (nur beim
+    /// exakten Zylinder–Zylinder-Schnitt), zusätzliche Haltepunkte.
     Curves {
         cs: Vec<Curve>,
         freeform: bool,
         ptol: Tolerance,
+        crossings: Vec<DVec3>,
     },
 }
 
@@ -390,6 +393,23 @@ fn meeting(fa: &Prepared, fb: &Prepared, tol: &Tolerance) -> Result<Option<Meeti
         }
         meeting = conic;
     }
+    // Zylinder–Zylinder mit nicht parallelen Achsen (TP 6, Querbohrung, T-Stück): exakter
+    // Schnitt mit als exakt gekennzeichneten Kurven (kein Freiformpaar). Wo sich Kurven des
+    // Paars kreuzen (zwei Ellipsen) oder treffen (Acht), liegen zusätzliche Haltepunkte.
+    // Liefert der Weg nichts Sicheres, bleibt der numerische Weg.
+    let mut crossings = Vec::new();
+    if matches!(meeting, SurfaceIntersection::Unsupported)
+        && super::compare::shortcuts()
+        && let Some(exact) = cylinders(&ga.surface, &gb.surface, tol)
+        && !matches!(exact, SurfaceIntersection::Unsupported)
+    {
+        super::budget::check()?;
+        if let SurfaceIntersection::Curves(cs) = &exact {
+            freeform |= cs.iter().any(curve_is_freeform);
+            crossings = super::quadric_pair::cylinder_crossings(cs, tol);
+        }
+        meeting = exact;
+    }
     // Allgemeine Lage (C15): Paare ohne exakten Weg rechnet der numerische Schnittrechner
     // mit einer exakt als NURBS dargestellten Fläche; danach gilt die Freiform-Toleranz.
     if matches!(meeting, SurfaceIntersection::Unsupported)
@@ -427,7 +447,12 @@ fn meeting(fa: &Prepared, fb: &Prepared, tol: &Tolerance) -> Result<Option<Meeti
         SurfaceIntersection::Coincident => Ok(Some(Meeting::Coincident { ptol })),
         SurfaceIntersection::Curves(cs) => {
             super::budget::check()?;
-            Ok(Some(Meeting::Curves { cs, freeform, ptol }))
+            Ok(Some(Meeting::Curves {
+                cs,
+                freeform,
+                ptol,
+                crossings,
+            }))
         }
     }
 }
@@ -441,8 +466,20 @@ fn pair_sections(fa: &Prepared, fb: &Prepared, m: &Meeting, hits: &[DVec3]) -> P
             out.to_a = coincident_sections(fb, fa, ptol);
             out.to_b = coincident_sections(fa, fb, ptol);
         }
-        Meeting::Curves { cs, ptol, .. } => {
+        Meeting::Curves {
+            cs,
+            ptol,
+            crossings,
+            ..
+        } => {
             let (ga, gb) = (&fa.geom, &fb.geom);
+            let with_crossings;
+            let hits = if crossings.is_empty() {
+                hits
+            } else {
+                with_crossings = [hits, crossings.as_slice()].concat();
+                with_crossings.as_slice()
+            };
             for c in cs {
                 let ts = breakpoints(c, hits, &[&ga.surface, &gb.surface], ptol);
                 for (seg, ca, cb) in pieces(c, ts, fa, fb, ptol) {
@@ -618,6 +655,28 @@ fn plane_cone(
     Some(plane_cone_conic(plane, frame, *radius, *slope, bounds, tol))
 }
 
+/// Schnitt zweier Zylinder über [`super::quadric_pair::cylinder_cylinder`]; `None`, wenn das
+/// Paar nicht Zylinder–Zylinder ist. Achsen parallel oder gleich hat `intersect_surfaces` schon
+/// gerechnet; hierher kommen nur Paare, die dort `Unsupported` waren.
+fn cylinders(a: &Surface, b: &Surface, tol: &Tolerance) -> Option<SurfaceIntersection> {
+    let (
+        Surface::Cylinder {
+            frame: fa,
+            radius: ra,
+        },
+        Surface::Cylinder {
+            frame: fb,
+            radius: rb,
+        },
+    ) = (a, b)
+    else {
+        return None;
+    };
+    Some(super::quadric_pair::cylinder_cylinder(
+        fa, *ra, fb, *rb, tol,
+    ))
+}
+
 /// Punkte auf den Rändern einer Fläche (je Randstück 17), für den Bereich der Ersatzfläche im
 /// Schnitt in allgemeiner Lage (C15).
 pub(crate) fn rim_points(g: &FaceGeom) -> Vec<DVec3> {
@@ -719,6 +778,68 @@ mod tests {
         assert!(!cone_face(&nc).sections.is_empty());
         same_sections(&nc, &oc);
         same_sections(&nb, &ob);
+    }
+
+    /// Jeder Punkt der Stücke einer Seite liegt höchstens `NURBS_EDGE_TOL` neben einem Stück
+    /// der anderen Seite derselben Fläche (an 9 Stellen je Stück, in beide Richtungen).
+    fn sections_within_freeform_tol(new: &[FaceWork], old: &[FaceWork]) {
+        assert_eq!(new.len(), old.len());
+        for (i, (n, o)) in new.iter().zip(old).enumerate() {
+            assert_eq!(n.sections.is_empty(), o.sections.is_empty(), "Fläche {i}");
+            for (from, to) in [(n, o), (o, n)] {
+                for s in &from.sections {
+                    for f in (0..=8).map(|k| k as f64 / 8.0) {
+                        let p = s.at(f);
+                        let d = to
+                            .sections
+                            .iter()
+                            .map(|t| t.closest(p).1)
+                            .fold(f64::INFINITY, f64::min);
+                        assert!(
+                            d <= crate::validate::NURBS_EDGE_TOL,
+                            "Fläche {i}: {p:?} {d:e}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Querbohrung (Welle r = 10, Bohrung r = 4 bei y = 3, TP 6 Task 5): Zylinder–Zylinder
+    /// läuft mit den Abkürzungen exakt (ohne numerischen Schnittrechner, Stücke nicht
+    /// freiform); der alte Weg (C15) liefert dieselben Stücke innerhalb seiner Freiform-Toleranz
+    /// `NURBS_EDGE_TOL` (er nähert die Schnittkurve, darum kein Vergleich auf `NURBS_NODE_TOL`
+    /// mit gleicher Stückzahl wie bei Ebene–Kegel).
+    #[test]
+    fn zylinder_zylinder_ohne_schnittrechner() {
+        let tol = Tolerance::default();
+        let shaft = k()
+            .transform(
+                &k().make_cylinder(10.0, 40.0).unwrap(),
+                &DMat4::from_translation(DVec3::new(0.0, 0.0, -20.0)),
+            )
+            .unwrap();
+        let hole = k()
+            .transform(
+                &k().make_cylinder(4.0, 60.0).unwrap(),
+                &(DMat4::from_translation(DVec3::new(-30.0, 3.0, 0.0))
+                    * DMat4::from_rotation_y(std::f64::consts::FRAC_PI_2)),
+            )
+            .unwrap();
+        let start = calls_for_tests();
+        let (ns, nh) = imprint(&shaft, &hole, &tol).unwrap();
+        assert_eq!(calls_for_tests(), start, "numerischer Weg im neuen Weg");
+        for w in ns.iter().chain(&nh) {
+            assert!(w.sections.iter().all(|s| !curve_is_freeform(&s.curve)));
+        }
+        let (os, oh) = {
+            let _alt = legacy_paths_for_tests();
+            imprint(&shaft, &hole, &tol).unwrap()
+        };
+        assert!(calls_for_tests() > start, "alter Weg ohne Schnittrechner");
+        assert!(ns.iter().any(|w| !w.sections.is_empty()));
+        sections_within_freeform_tol(&ns, &os);
+        sections_within_freeform_tol(&nh, &oh);
     }
 
     /// Ebene tangential an einer Mantellinie: kein Stück, kein Fehler. Schräge Ebene durch die

@@ -82,8 +82,6 @@ pub fn hidden_root_pairs() -> usize {
 /// Jede Schleife ist geschlossen: erster und letzter Kontrollpunkt sind bitgleich (bei der Acht
 /// ist es der Berührpunkt `P(θ_V, −β/2α)`). `point()` an den Enden des Parameterbereichs trifft
 /// diesen Punkt nur bis auf ein ulp (Auswertung der Basisfunktionen).
-// Einbau in den Schnittweg folgt mit Task 5.
-#[allow(dead_code)]
 pub(super) fn cylinder_cylinder(
     fa: &Frame,
     ra: f64,
@@ -718,9 +716,9 @@ fn chain(nodes: &[Node]) -> Option<NurbsCurve> {
 /// vollständigen Ellipse. Kleine Halbachse `r` entlang `z_a × z_b`, große Halbachse
 /// `r / |d × z_a|` entlang `d = z_a ± z_b` (also `r / sin(φ/2)` bzw. `r / cos(φ/2)`).
 ///
-/// `None`: nicht singulär (allgemeiner Weg). Sonst die zwei Ellipsen, geprüft an
-/// `VERIFY_SAMPLES` Stellen gegen beide Zylinder; verfehlen sie die Genauigkeit (Lage am Rand der
-/// Toleranz), `Unsupported`.
+/// `None`: nicht singulär oder die Ellipsen verfehlen an einer der `VERIFY_SAMPLES` Prüfstellen
+/// die Genauigkeit (Lage am Rand der Toleranz); dann rechnet der allgemeine Weg. Sonst die zwei
+/// Ellipsen.
 fn equal_radii_ellipses(
     pair: &Pair,
     fa: &Frame,
@@ -736,7 +734,8 @@ fn equal_radii_ellipses(
     // Nächste Punkte der beiden Achsen.
     let w = fa.origin - fb.origin;
     let (c, d, e) = (za.dot(zb), za.dot(w), zb.dot(w));
-    let denom = 1.0 - c * c;
+    // |z_a × z_b|² statt 1 − c²: ohne Auslöschung bei fast parallelen Achsen.
+    let denom = za.cross(zb).length_squared();
     let pa = fa.origin + za * ((c * e - d) / denom);
     let pb = fb.origin + zb * ((e - c * d) / denom);
     let apart = pa.distance(pb);
@@ -765,7 +764,8 @@ fn equal_radii_ellipses(
             // NaN bleibt erhalten (f64::max würde ihn verschlucken).
             .fold(0.0_f64, |w, d| if d > w || d.is_nan() { d } else { w });
         if worst.is_nan() || worst > ACCURACY_FACTOR * tol.linear {
-            return Some(SurfaceIntersection::Unsupported);
+            // Lage am Rand der Toleranz: der allgemeine Weg entscheidet.
+            return None;
         }
         curves.push(ellipse);
     }
@@ -782,17 +782,50 @@ const CROSS_NEWTON_STEPS: usize = 50;
 /// Ebenen exakt über die Schnittgerade der Ebenen; sonst über Abstände: Abtasten der einen Kurve,
 /// Projektion auf die andere, an örtlichen Minima Gauß-Newton auf `A(t) − B(s) = 0`, angenommen
 /// bei Abstand ≤ `tol.linear`.
-// Einbau als Haltepunkte folgt mit Task 5.
-#[allow(dead_code)]
 pub(super) fn curve_crossings(cs: &[Curve], tol: &Tolerance) -> Vec<DVec3> {
     let mut out: Vec<DVec3> = Vec::new();
     for (i, a) in cs.iter().enumerate() {
         for b in &cs[i + 1..] {
-            let found = conic_crossings(a, b, tol).unwrap_or_else(|| numeric_crossings(a, b, tol));
+            // Leeres Ergebnis des Kegelschnitt-Wegs (etwa Rundung bei fast gleichen Ebenen):
+            // zur Sicherheit noch über Abstände suchen.
+            let found = match conic_crossings(a, b, tol) {
+                Some(found) if !found.is_empty() => found,
+                _ => numeric_crossings(a, b, tol),
+            };
             for p in found {
                 if !out.iter().any(|q| q.distance(p) <= tol.linear) {
                     out.push(p);
                 }
+            }
+        }
+    }
+    out
+}
+
+/// Haltepunkte, an denen sich die Kurven eines Ergebnisses von [`cylinder_cylinder`] treffen:
+/// bei den zwei Ellipsen (gleiche Radien, Achsen schneiden sich) ihre Kreuzungen über
+/// [`curve_crossings`]; bei der Acht der gemeinsame Anfangspunkt beider Schleifen (erster
+/// Kontrollpunkt, dort bitgleich; verglichen mit `tol.linear`). Getrennte Schleifen liefern
+/// nichts. Nur für Kurven eines Zylinderpaars, nicht quer über verschiedene Flächenpaare.
+pub(super) fn cylinder_crossings(cs: &[Curve], tol: &Tolerance) -> Vec<DVec3> {
+    if cs.len() < 2 {
+        return Vec::new();
+    }
+    if cs.iter().all(|c| conic(c).is_some()) {
+        return curve_crossings(cs, tol);
+    }
+    let starts: Vec<DVec3> = cs
+        .iter()
+        .filter_map(|c| match c {
+            Curve::Nurbs(n) => n.control_points().first().copied(),
+            _ => None,
+        })
+        .collect();
+    let mut out: Vec<DVec3> = Vec::new();
+    for (i, p) in starts.iter().enumerate() {
+        for q in &starts[i + 1..] {
+            if p.distance(*q) <= tol.linear && !out.iter().any(|o| o.distance(*p) <= tol.linear) {
+                out.push(*p);
             }
         }
     }
@@ -819,14 +852,17 @@ fn curve_off(c: &Curve, p: DVec3) -> f64 {
 
 /// Kreuzungen zweier Kegelschnitte in verschiedenen Ebenen: Schnittgerade der Ebenen mit dem
 /// ersten Kegelschnitt (quadratische Gleichung), behalten, was auch auf dem zweiten liegt.
-/// `None`, wenn eine Kurve kein Kegelschnitt ist oder die Ebenen (fast) parallel sind.
+/// `None`, wenn eine Kurve kein Kegelschnitt ist oder die Ebenen fast parallel sind
+/// (`|n₁ × n₂| ≤ √tol.angular`).
 fn conic_crossings(a: &Curve, b: &Curve, tol: &Tolerance) -> Option<Vec<DVec3>> {
     let (fa, ma, na) = conic(a)?;
     let (fb, _, _) = conic(b)?;
     let n1 = fa.x.cross(fa.y).normalize();
     let n2 = fb.x.cross(fb.y).normalize();
     let u = n1.cross(n2);
-    if u.length().is_nan() || u.length() <= tol.angular {
+    // Fast gleiche Ebenen: Die Schnittgerade ist dort schlecht bestimmt (ihr Fehler wächst mit
+    // 1/|u|²); unterhalb √tol.angular sucht der Weg über Abstände.
+    if u.length().is_nan() || u.length() <= tol.angular.sqrt() {
         return None;
     }
     // Punkt auf der Schnittgeraden: (d1 (n2 × u) + d2 (u × n1)) / |u|².
@@ -975,7 +1011,8 @@ fn line_line_crossing(a: &Curve, b: &Curve, tol: &Tolerance) -> Option<DVec3> {
         return None;
     };
     let c = da.dot(*db);
-    let denom = 1.0 - c * c;
+    // |d_a × d_b|² statt 1 − c² (ohne Auslöschung bei fast parallelen Geraden).
+    let denom = da.cross(*db).length_squared();
     if denom.is_nan() || denom <= tol.angular * tol.angular {
         return None;
     }
