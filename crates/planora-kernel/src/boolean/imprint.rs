@@ -403,6 +403,10 @@ fn meeting(fa: &Prepared, fb: &Prepared, tol: &Tolerance) -> Result<Option<Meeti
         && let Some(exact) = cylinders(&ga.surface, &gb.surface, tol)
         && !matches!(exact, SurfaceIntersection::Unsupported)
     {
+        // Eine Prüfstelle je Paar genügt, innerhalb von `cylinder_cylinder` ist keine nötig:
+        // Die Rechnung ist durch `MAX_EXACT_POINTS` (Stützpunkte je Kurve, sonst Rückfall)
+        // begrenzt, die anschließende Kreuzungssuche `cylinder_crossings` durch
+        // `CROSS_SAMPLES` (Proben je Kurve). Beides läuft darum nie lange ohne Prüfstelle.
         super::budget::check()?;
         if let SurfaceIntersection::Curves(cs) = &exact {
             freeform |= cs.iter().any(curve_is_freeform);

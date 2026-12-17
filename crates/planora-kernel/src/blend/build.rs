@@ -76,10 +76,7 @@ pub fn blend_tol(solid: &Solid, geoms: &[EdgeGeom], tol: &Tolerance) -> Toleranc
             .faces
             .iter()
             .any(|(_, f)| matches!(f.surface, Surface::Nurbs(_)))
-        || solid
-            .edges
-            .iter()
-            .any(|(_, e)| curve_is_freeform(&e.curve));
+        || solid.edges.iter().any(|(_, e)| curve_is_freeform(&e.curve));
     pipeline_tol(tol, freeform)
 }
 

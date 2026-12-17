@@ -139,12 +139,20 @@ fn fusion_counts(s: &Solid) -> (usize, usize, usize) {
     (s.faces.len(), chains.len(), kept + closed)
 }
 
-/// Gültig, nur exakte Kanten, Zählung wie Fusion, Volumen exakt auf 1e-6 und wie Fusion auf
-/// [`FUSION_VOLUME_REL`].
-fn check(what: &str, s: &Solid, fusion: (usize, usize, usize), exact: f64, fusion_vol: f64) {
+/// Gültig, nur exakte Kanten, Rohzahlen (Flächen, Kanten, Ecken unseres Kernels mit Naht),
+/// Zählung wie Fusion, Volumen exakt auf 1e-6 und wie Fusion auf [`FUSION_VOLUME_REL`].
+fn check(
+    what: &str,
+    s: &Solid,
+    expected_raw: (usize, usize, usize),
+    fusion: (usize, usize, usize),
+    exact: f64,
+    fusion_vol: f64,
+) {
     validate(s).unwrap_or_else(|e| panic!("{what}: invalid: {e:?}"));
     assert!(!has_freeform(s), "{what}: exact edges only");
     let raw = (s.faces.len(), s.edges.len(), s.vertices.len());
+    assert_eq!(raw, expected_raw, "{what}: raw faces, edges, vertices");
     let v = volume(s);
     assert!(
         (v - exact).abs() <= 1e-6 * exact,
@@ -170,6 +178,7 @@ fn cross_hole_through_the_middle() {
     check(
         "case 1",
         &r,
+        (4, 8, 5),
         (4, 4, 4),
         SHAFT - overlap(4.0, 0.0),
         11582.971379,
@@ -185,6 +194,7 @@ fn offset_cross_hole() {
     check(
         "case 2",
         &r,
+        (4, 9, 6),
         (4, 4, 4),
         SHAFT - overlap(4.0, 3.0),
         11630.990100,
@@ -203,18 +213,27 @@ fn tangent_cross_hole_is_like_fusion_or_named_error() {
     check(
         "case 3",
         &r,
+        (4, 7, 5),
         (4, 4, 3),
         SHAFT - overlap(4.0, 6.0),
         11809.724186,
     );
-    // Die gemeinsame Ecke liegt im Berührpunkt.
+    // Die gemeinsame Ecke liegt im Berührpunkt; dort enden genau vier Kanten (beide Schleifen
+    // der Acht mit je zwei Enden).
     let touch = DVec3::new(0.0, 10.0, 0.0);
-    assert!(
-        r.vertices
-            .iter()
-            .any(|(_, v)| v.point.distance(touch) <= 1e-6),
-        "vertex at the touching point"
-    );
+    let at_touch: Vec<Id<Vertex>> = r
+        .vertices
+        .iter()
+        .filter(|(_, v)| v.point.distance(touch) <= 1e-6)
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(at_touch.len(), 1, "one vertex at the touching point");
+    let ends = r
+        .edges
+        .iter()
+        .map(|(_, e)| usize::from(e.start == at_touch[0]) + usize::from(e.end == at_touch[0]))
+        .sum::<usize>();
+    assert_eq!(ends, 4, "edge ends at the touching point");
 }
 
 /// Fall 4: T-Stück aus zwei Ø20-Zylindern; die zwei Ellipsenbögen treffen sich an zwei Ecken.
@@ -225,7 +244,7 @@ fn tee_of_equal_pipes() {
         .unwrap();
     // Steinmetz-Körper zweier Zylinder r = 10: 16/3 r³, davon die Hälfte.
     let exact = SHAFT + PI * 100.0 * 30.0 - 8.0 / 3.0 * 1000.0;
-    check("case 4", &r, (5, 5, 5), exact, 19324.481908);
+    check("case 4", &r, (5, 10, 7), (5, 5, 5), exact, 19324.481908);
     for p in [DVec3::new(0.0, 10.0, 0.0), DVec3::new(0.0, -10.0, 0.0)] {
         assert!(
             r.vertices.iter().any(|(_, v)| v.point.distance(p) <= 1e-6),
@@ -241,7 +260,7 @@ fn cross_of_equal_pipes() {
         .boolean(&shaft(), &tool_x(10.0, 0.0, -30.0, 30.0), BoolOp::Union)
         .unwrap();
     let exact = SHAFT + PI * 100.0 * 60.0 - 16.0 / 3.0 * 1000.0;
-    check("case 5", &r, (8, 8, 6), exact, 26082.593203);
+    check("case 5", &r, (8, 15, 9), (8, 8, 6), exact, 26082.593203);
 }
 
 /// Fall 6: gleiche Radien, Achsen um 0,5 versetzt: eine geschlossene Schnittkurve.
@@ -251,7 +270,7 @@ fn offset_equal_pipes() {
         .boolean(&shaft(), &tool_x(10.0, 0.5, -30.0, 30.0), BoolOp::Union)
         .unwrap();
     let exact = SHAFT + PI * 100.0 * 60.0 - overlap(10.0, 0.5);
-    check("case 6", &r, (6, 5, 5), exact, 26106.624457);
+    check("case 6", &r, (6, 12, 8), (6, 5, 5), exact, 26106.624457);
 }
 
 /// Fall 7: Bohrung Ø8 in der xz-Ebene, 60° zur Welle.
@@ -268,7 +287,7 @@ fn oblique_hole() {
     let r = k().boolean(&shaft(), &tool, BoolOp::Difference).unwrap();
     // Schräg durch die Welle: jede Mantellinie der Bohrung ist um 1/sin 60° länger.
     let exact = SHAFT - overlap(4.0, 0.0) / angle.sin();
-    check("case 7", &r, (4, 4, 4), exact, 11429.802324);
+    check("case 7", &r, (4, 8, 5), (4, 4, 4), exact, 11429.802324);
 }
 
 /// Zweite Querbohrung nach Fall 1: Der Zwischenkörper hat nur exakte Kanten und bleibt auf dem

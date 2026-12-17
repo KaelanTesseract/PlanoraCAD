@@ -1,5 +1,5 @@
-use planora_math::nurbs::NurbsCurve;
 use planora_math::DVec3;
+use planora_math::nurbs::NurbsCurve;
 
 fn punkte() -> Vec<DVec3> {
     (0..12)
@@ -28,7 +28,9 @@ fn flag_does_not_count_for_equality() {
 
 #[test]
 fn shape_preserving_operations_keep_the_flag() {
-    let e = NurbsCurve::fit(&punkte(), 1e-6).unwrap().with_exact_quadric();
+    let e = NurbsCurve::fit(&punkte(), 1e-6)
+        .unwrap()
+        .with_exact_quadric();
     let (a, b) = e.domain();
     let mid = 0.5 * (a + b);
     assert!(e.reversed().unwrap().is_exact_quadric());
@@ -39,7 +41,9 @@ fn shape_preserving_operations_keep_the_flag() {
 
 #[test]
 fn refit_starts_without_the_flag() {
-    let e = NurbsCurve::fit(&punkte(), 1e-6).unwrap().with_exact_quadric();
+    let e = NurbsCurve::fit(&punkte(), 1e-6)
+        .unwrap()
+        .with_exact_quadric();
     let pts: Vec<DVec3> = (0..20)
         .map(|i| {
             let (a, b) = e.domain();

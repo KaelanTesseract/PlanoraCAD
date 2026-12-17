@@ -461,9 +461,7 @@ fn has_freeform(s: &Solid) -> bool {
     s.faces
         .iter()
         .any(|(_, f)| matches!(f.surface, Surface::Nurbs(_)))
-        || s.edges
-            .iter()
-            .any(|(_, e)| curve_is_freeform(&e.curve))
+        || s.edges.iter().any(|(_, e)| curve_is_freeform(&e.curve))
 }
 
 /// Zahl der Abschnitte, an deren Grenzen [`check_freeform_result`] jede Kante prüft.

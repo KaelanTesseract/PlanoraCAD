@@ -19,9 +19,7 @@ pub struct NurbsCurve {
 impl PartialEq for NurbsCurve {
     /// Vergleicht nur die Form; das Kennzeichen `exact_quadric` bleibt außen vor.
     fn eq(&self, other: &Self) -> bool {
-        self.knots == other.knots
-            && self.control == other.control
-            && self.weights == other.weights
+        self.knots == other.knots && self.control == other.control && self.weights == other.weights
     }
 }
 

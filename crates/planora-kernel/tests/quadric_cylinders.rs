@@ -148,6 +148,37 @@ fn inner_tangent_hole_gives_a_figure_eight() {
     }
 }
 
+/// Die beiden Schleifen der Acht beginnen im selben Berührpunkt: Ihre ersten Kontrollpunkte
+/// sind bitgleich, damit die Topologie dort eine einzige Ecke findet (keine zwei Ecken im
+/// Abstand einer Rundung).
+#[test]
+fn figure_eight_loops_share_the_first_control_point_bitwise() {
+    for (fa, ra, fb, rb) in [
+        (shaft(), 10.0, hole_x(6.0), 4.0),
+        (hole_x(6.0), 4.0, shaft(), 10.0),
+    ] {
+        let c = curves_of(&fa, ra, &fb, rb);
+        assert_eq!(c.curves.len(), 2);
+        let first: Vec<DVec3> = c
+            .curves
+            .iter()
+            .map(|curve| {
+                let Curve::Nurbs(n) = curve else {
+                    unreachable!()
+                };
+                n.control_points()[0]
+            })
+            .collect();
+        assert_eq!(
+            first[0].to_array().map(f64::to_bits),
+            first[1].to_array().map(f64::to_bits),
+            "first control points differ: {:?} vs {:?}",
+            first[0],
+            first[1]
+        );
+    }
+}
+
 /// Fast innen berührend, aber mit Spalt: Achsabstand 6 + 1e-3 ragt die Bohrung um 1e-3 über die
 /// Welle hinaus, die Kurve ist eine einzige Schleife (keine falsche Teilung an der
 /// fast-doppelten Nullstelle).

@@ -5,8 +5,8 @@ use planora_math::nurbs::NurbsCurve;
 use planora_math::{DMat4, DVec3, Frame, TAU, Tolerance};
 
 fn ring(exact: bool) -> NurbsCurve {
-    let c = NurbsCurve::elliptic_arc(DVec3::ZERO, DVec3::X * 3.0, DVec3::Y * 3.0, 0.0, TAU)
-        .unwrap();
+    let c =
+        NurbsCurve::elliptic_arc(DVec3::ZERO, DVec3::X * 3.0, DVec3::Y * 3.0, 0.0, TAU).unwrap();
     if exact { c.with_exact_quadric() } else { c }
 }
 
