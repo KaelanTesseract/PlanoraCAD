@@ -10,6 +10,11 @@
 //! den Zylinderkoordinaten von A über die Strahlen vom Drehachsenpunkt bis zur Wand von A; auf
 //! jedem Strahl werden die Stücke in B (Vorzeichenwechsel der Abstandsfunktion von B,
 //! nachgehalbiert) exakt abgezogen.
+//!
+//! Grenze dieser Prüfung: Sie sieht nur grobe Fehler (falsch zugeordnete Flächen, fehlende
+//! Teile). Eine stille Lücke im µm-Bereich in einer Schnittkurve ändert das Volumen weit weniger als
+//! `VOLUME_REL` und bleibt hier unsichtbar. Ein grüner Lauf heißt also nicht „lückenfrei“; das
+//! prüfen `nurbs_ssi_stress` (`silent_gap`) und später die Vollständigkeitsprüfung (Task 7).
 
 use planora_kernel::boolean::boolean;
 use planora_kernel::{AnalyticKernel, BoolOp, Kernel, ProfileLoop, Segment, Solid, revolve};
@@ -341,9 +346,9 @@ fn run_set(seed: u64, n_na: usize, n_nn: usize) -> Stats {
 
 /// Volumen von A − B gegen die Bodenwahrheit: 160 Freiform–analytisch- und 40
 /// Freiform–Freiform-Fälle. Nur im Release-Build (etwa 6 min); gemessen: alle 200 Ergebnisse
-/// Körper, größte relative Abweichung 2,7e-5.
+/// Körper, größte relative Abweichung 2,7e-5 (das sagt nichts über µm-Lücken, siehe oben).
 #[test]
-#[ignore = "Belastungstest, nur --release"]
+#[ignore = "Belastungstest, nur mit --release --ignored (etwa 6 min)"]
 fn random_freeform_differences_match_the_volume_truth() {
     let st = run_set(4242, 160, 40);
     assert_eq!(

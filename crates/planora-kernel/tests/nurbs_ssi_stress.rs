@@ -231,8 +231,16 @@ fn refine(a: &Surface, b: &Surface, x0: DVec3) -> Option<DVec3> {
 
 /// Bodenwahrheit auf einem `n × n`-Raster von a: Kreuzungen von F_b (auf |F_b| < 1e-6
 /// nachgehalbiert, dann mit [`refine`] auf beide Flächen gezogen), ihr kleinster Schnittwinkel und
-/// die Zahl der Kreuzungen, die sich nicht verfeinern ließen (nicht gezählt).
-fn truth(a: &Surface, b: &Surface, n: usize) -> (Vec<DVec3>, f64, usize) {
+/// die Zahl der Kreuzungen, die sich nicht verfeinern ließen, und die Zahl der Sprünge: Stellen,
+/// an denen F_b nach dem Halbieren nicht nahe 0 ist (F_b springt dort, etwa neben dem Rand einer
+/// Freiformfläche b). Sprünge auf dem Rand von b sind keine Kreuzungen; die übrigen meldet
+/// `Truth::inner_jumps`.
+///
+/// Blinder Fleck: Kreuzt die Schnittkurve dieselbe Rasterkante zweimal (zwei Äste in einer
+/// Zelle, etwa ein kleiner Ast dicht neben einem anderen), heben sich die Vorzeichenwechsel auf
+/// und keiner wird gefunden. Diese Fehlerform prüft `a_small_loop_next_to_a_closed_loop_is_found`
+/// gezielt.
+fn truth(a: &Surface, b: &Surface, n: usize) -> Truth {
     let Surface::Nurbs(d) = a else { panic!() };
     let ((u0, u1), (v0, v1)) = d.surface().domain();
     let at = |i: usize, j: usize| {
@@ -254,6 +262,7 @@ fn truth(a: &Surface, b: &Surface, n: usize) -> (Vec<DVec3>, f64, usize) {
     let mut pts = Vec::new();
     let mut min_angle = f64::INFINITY;
     let mut rejected = 0;
+    let (mut jumps, mut inner_jumps) = (0, 0);
     for i in 0..=n {
         for j in 0..=n {
             for (i2, j2) in [(i + 1, j), (i, j + 1)] {
@@ -281,6 +290,10 @@ fn truth(a: &Surface, b: &Surface, n: usize) -> (Vec<DVec3>, f64, usize) {
                     let (u, v) = (ua + (ub - ua) * s, va + (vb - va) * s);
                     let x = d.point(u, v);
                     if b.implicit(x).abs() > 1e-6 {
+                        jumps += 1;
+                        if !on_border(b, x) {
+                            inner_jumps += 1;
+                        }
                         continue;
                     }
                     let Some(x) = refine(a, b, x) else {
@@ -297,7 +310,33 @@ fn truth(a: &Surface, b: &Surface, n: usize) -> (Vec<DVec3>, f64, usize) {
             }
         }
     }
-    (pts, min_angle, rejected)
+    Truth {
+        pts,
+        min_angle,
+        rejected,
+        jumps,
+        inner_jumps,
+    }
+}
+
+/// Ergebnis von [`truth`].
+struct Truth {
+    pts: Vec<DVec3>,
+    min_angle: f64,
+    rejected: usize,
+    jumps: usize,
+    inner_jumps: usize,
+}
+
+/// Absichtlich verfälschte Ausgabe für den Selbsttest des Lückenmelders.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Sabotage {
+    /// Ausgabe unverändert (alle normalen Läufe).
+    Off,
+    /// Die erste Kurve weglassen.
+    DropCurve,
+    /// Aus der ersten Kurve 1 % des Parameterbereichs in der Mitte ausschneiden.
+    CutMiddle,
 }
 
 /// Abstand von `x` zur Kurve `c`, deren Punkte `samples` (Parameter, Punkt) gleichmäßig im
@@ -372,13 +411,24 @@ struct Stats {
     /// ausgegebenen Kurve (Summe über alle Fälle), und die Fälle, in denen das vorkommt.
     silent_gap: usize,
     gap_cases: Vec<usize>,
-    /// Rasterkreuzungen, die sich nicht auf beide Flächen verfeinern ließen (nicht gezählt).
+    /// Rasterkreuzungen, die sich nicht auf beide Flächen verfeinern ließen.
     unrefined: usize,
+    /// Sprünge von F_b (keine Kreuzung), davon nicht auf dem Rand von b.
+    jumps: usize,
+    inner_jumps: usize,
 }
 
 /// `n_na` Fälle Freiform–analytisch und `n_nn` Fälle Freiform–Freiform aus dem Zufallsgenerator
 /// mit `seed`, Bodenwahrheit auf einem `grid × grid`-Raster, `samples` Prüfpunkte je Kurve.
-fn run_set(seed: u64, n_na: usize, n_nn: usize, grid: usize, samples: usize) -> Stats {
+/// `sabotage` verfälscht die Ausgabe absichtlich (nur für den Selbsttest, sonst `Sabotage::Off`).
+fn run_set(
+    seed: u64,
+    n_na: usize,
+    n_nn: usize,
+    grid: usize,
+    samples: usize,
+    sabotage: Sabotage,
+) -> Stats {
     let tol = Tolerance::default();
     let mut rng = Rng(seed);
     let mut st = Stats::default();
@@ -391,16 +441,49 @@ fn run_set(seed: u64, n_na: usize, n_nn: usize, grid: usize, samples: usize) -> 
             analytic_kind(&mut rng, k / 5 + k)
         };
         let r = intersect_nurbs(&a, &b, &tol);
-        let (cross, ang, rejected) = truth(&a, &b, grid);
+        let Truth {
+            pts: cross,
+            min_angle: ang,
+            rejected,
+            jumps,
+            inner_jumps,
+        } = truth(&a, &b, grid);
         st.unrefined += rejected;
-        if rejected > 0 {
-            println!("{k} {na}-{nb}: {rejected} Rasterkreuzungen nicht verfeinert");
+        st.jumps += jumps;
+        st.inner_jumps += inner_jumps;
+        if rejected > 0 || inner_jumps > 0 {
+            println!(
+                "{k} {na}-{nb}: {rejected} Rasterkreuzungen nicht verfeinert, \
+                 {inner_jumps} Sprünge von F_b im Inneren"
+            );
         }
         if let SsiOutcome::Curves(cs) = &r {
-            let sampled: Vec<Vec<(f64, DVec3)>> = cs
+            // Kurvenstücke (Kurve, Parameterbereich), gegebenenfalls verfälscht
+            let mut pieces: Vec<(&Curve, f64, f64)> = cs
                 .iter()
                 .map(|c| {
                     let (t0, t1) = c.domain().unwrap();
+                    (c, t0, t1)
+                })
+                .collect();
+            match sabotage {
+                Sabotage::Off => {}
+                Sabotage::DropCurve => {
+                    if !pieces.is_empty() {
+                        pieces.remove(0);
+                    }
+                }
+                Sabotage::CutMiddle => {
+                    if let Some(&(c, t0, t1)) = pieces.first() {
+                        let (m, h) = (0.5 * (t0 + t1), 0.005 * (t1 - t0));
+                        pieces[0] = (c, t0, m - h);
+                        pieces.push((c, m + h, t1));
+                    }
+                }
+            }
+            let sampled: Vec<Vec<(f64, DVec3)>> = pieces
+                .iter()
+                .map(|&(c, t0, t1)| {
                     (0..=samples)
                         .map(|i| {
                             let t = t0 + (t1 - t0) * i as f64 / samples as f64;
@@ -412,9 +495,10 @@ fn run_set(seed: u64, n_na: usize, n_nn: usize, grid: usize, samples: usize) -> 
             let dist: Vec<f64> = cross
                 .iter()
                 .map(|x| {
-                    cs.iter()
+                    pieces
+                        .iter()
                         .zip(&sampled)
-                        .map(|(c, sm)| curve_distance(c, sm, *x))
+                        .map(|(&(c, _, _), sm)| curve_distance(c, sm, *x))
                         .fold(f64::INFINITY, f64::min)
                 })
                 .collect();
@@ -437,7 +521,7 @@ fn run_set(seed: u64, n_na: usize, n_nn: usize, grid: usize, samples: usize) -> 
             if !missing.is_empty() {
                 st.silent_gap += missing.len();
                 st.gap_cases.push(k);
-                report_gap(k, &na, &nb, &a, &b, cs, &missing, gap);
+                report_gap(k, &na, &nb, &a, &b, &pieces, &missing, gap);
             }
         } else if matches!(r, SsiOutcome::None) && !cross.is_empty() {
             st.wrong += 1;
@@ -476,7 +560,7 @@ fn report_gap(
     nb: &str,
     a: &Surface,
     b: &Surface,
-    cs: &[Curve],
+    pieces: &[(&Curve, f64, f64)],
     missing: &[DVec3],
     gap: f64,
 ) {
@@ -484,19 +568,13 @@ fn report_gap(
         .iter()
         .flat_map(|p| missing.iter().map(move |q| p.distance(*q)))
         .fold(0.0, f64::max);
-    let ends: Vec<DVec3> = cs
+    let ends: Vec<DVec3> = pieces
         .iter()
-        .flat_map(|c| {
-            let (t0, t1) = c.domain().unwrap();
-            [c.point(t0), c.point(t1)]
-        })
+        .flat_map(|&(c, t0, t1)| [c.point(t0), c.point(t1)])
         .collect();
-    let closed = cs
+    let closed = pieces
         .iter()
-        .filter(|c| {
-            let (t0, t1) = c.domain().unwrap();
-            c.point(t0).distance(c.point(t1)) < 1e-9
-        })
+        .filter(|&&(c, t0, t1)| c.point(t0).distance(c.point(t1)) < 1e-9)
         .count();
     let open: Vec<DVec3> = ends
         .iter()
@@ -530,7 +608,7 @@ fn report_gap(
          {} Kurven ({closed} geschlossen), offene Enden innen {} (nächstes {near_open:.2e} \
          von der Lücke) -> {kind}; bei ({:.4}, {:.4}, {:.4})",
         missing.len(),
-        cs.len(),
+        pieces.len(),
         open.len(),
         c.x,
         c.y,
@@ -545,6 +623,14 @@ fn check(st: &Stats) {
         "silent gaps (crossings farther than GAP_TOL from every curve) in cases {:?}",
         st.gap_cases
     );
+    assert_eq!(
+        st.unrefined, 0,
+        "grid crossings that could not be refined onto both surfaces"
+    );
+    assert_eq!(
+        st.inner_jumps, 0,
+        "jumps of F_b inside surface b (crossings possibly lost)"
+    );
     assert_eq!(st.refused[0], 0, "Freiform–analytisch abgelehnt");
     assert!(
         st.refused_steep[1] * 10 <= st.steep[1],
@@ -557,7 +643,7 @@ fn check(st: &Stats) {
 /// Review I-B (klein, auch im Debug-Build): 12 Freiform–analytisch- und 4 Freiform–Freiform-Fälle.
 #[test]
 fn a_small_random_set_is_never_wrong_and_rarely_refused() {
-    check(&run_set(7, 12, 4, 16, 300));
+    check(&run_set(7, 12, 4, 16, 300, Sabotage::Off));
 }
 
 /// Review I-B (groß): 200 Freiform–analytisch- und 60 Freiform–Freiform-Fälle gegen die
@@ -567,5 +653,204 @@ fn a_small_random_set_is_never_wrong_and_rarely_refused() {
 #[test]
 #[ignore = "Belastungstest, nur mit --release --ignored (etwa 1 min)"]
 fn random_pairs_are_never_wrong_and_rarely_refused() {
-    check(&run_set(4242, 200, 60, 80, 3000));
+    check(&run_set(4242, 200, 60, 80, 3000, Sabotage::Off));
+}
+
+/// Selbsttest des Lückenmelders: Fehlt eine ganze Kurve oder 1 % in der Mitte einer Kurve, meldet
+/// der kleine Satz stille Lücken.
+#[test]
+fn the_gap_detector_sees_a_dropped_curve_and_a_cut_out_piece() {
+    for sabotage in [Sabotage::DropCurve, Sabotage::CutMiddle] {
+        let st = run_set(7, 12, 4, 16, 300, sabotage);
+        assert!(st.silent_gap > 0, "{sabotage:?} not detected: {st:?}");
+    }
+}
+
+/// Freiformfläche über [−1,5; 1,5]² (60 × 60 Kontrollpunkte, bikubisch): breiter Hügel um den
+/// Ursprung (Höhe 0,5) und eine schmale Beule bei x = 0,7 (Höhe 0,15), getrennt durch eine Senke.
+fn hill_with_bump() -> Surface {
+    let n = 60usize;
+    let mut kn = vec![0.0; 4];
+    for i in 1..=(n - 4) {
+        kn.push(i as f64 / (n - 3) as f64);
+    }
+    kn.extend([1.0; 4]);
+    let g = |x: f64, y: f64| {
+        0.5 * (-(x * x + y * y) / 0.36).exp() + 0.15 * (-((x - 0.7).powi(2) + y * y) / 0.004).exp()
+    };
+    let mut c = Vec::new();
+    for i in 0..n {
+        for j in 0..n {
+            let (x, y) = (
+                i as f64 * 3.0 / (n - 1) as f64 - 1.5,
+                j as f64 * 3.0 / (n - 1) as f64 - 1.5,
+            );
+            c.push(DVec3::new(x, y, g(x, y)));
+        }
+    }
+    let s = NurbsSurface::new(3, 3, kn.clone(), kn, n, n, c, vec![1.0; n * n]).unwrap();
+    Surface::nurbs(s, false, false).unwrap()
+}
+
+/// Größtes z der Fläche in der Umgebung von (u, v) (Raster, dann immer feiner).
+fn local_max_z(s: &Surface, (mut u, mut v): (f64, f64), mut r: f64) -> ((f64, f64), f64) {
+    let z = |u: f64, v: f64| s.point(u, v).z;
+    let mut best = z(u, v);
+    for _ in 0..60 {
+        let (u0, v0) = (u, v);
+        for i in -5..=5 {
+            for j in -5..=5 {
+                let (uu, vv) = (u0 + r * i as f64 / 5.0, v0 + r * j as f64 / 5.0);
+                if z(uu, vv) > best {
+                    (best, u, v) = (z(uu, vv), uu, vv);
+                }
+            }
+        }
+        r *= 0.6;
+    }
+    ((u, v), best)
+}
+
+/// Punkte der Höhenlinie z = h um (u, v): in `dirs` Richtungen bis z < h, dann halbiert.
+fn contour(s: &Surface, (u, v): (f64, f64), h: f64, reach: f64, dirs: usize) -> Vec<DVec3> {
+    (0..dirs)
+        .map(|k| {
+            let a = TAU * k as f64 / dirs as f64;
+            let at = |t: f64| s.point(u + t * a.cos(), v + t * a.sin());
+            let m = 2000;
+            let j = (1..=m)
+                .find(|j| at(reach * *j as f64 / m as f64).z < h)
+                .expect("contour leaves the search radius");
+            let (mut lo, mut hi) = (
+                reach * (j - 1) as f64 / m as f64,
+                reach * j as f64 / m as f64,
+            );
+            for _ in 0..60 {
+                let mid = 0.5 * (lo + hi);
+                if at(mid).z >= h {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            at(0.5 * (lo + hi))
+        })
+        .collect()
+}
+
+/// TP 6 Task 2 (I3), blinder Fleck der Rasterwahrheit: ein kleiner geschlossener Ast dicht neben
+/// einer großen geschlossenen Schnittkurve. Ebene z = h knapp unter der Spitze einer schmalen Beule
+/// neben einem Hügel: großer Kreis um den Hügel, kleine Schleife um die Beule (Radius etwa
+/// 0,03 … 0,002 mm für h = Spitze − 1e-2 … 1e-4), Abstand der Schleifen etwa 0,2 mm. Die Ebene
+/// einmal analytisch, einmal als Freiformfläche. Ablehnen ist erlaubt; liefert der Rechner Kurven,
+/// müssen beide Schleifen bis auf `GAP_TOL` darin liegen.
+#[test]
+fn a_small_loop_next_to_a_closed_loop_is_found() {
+    let tol = Tolerance::default();
+    let a = hill_with_bump();
+    let Surface::Nurbs(d) = &a else { panic!() };
+    let ((u0, u1), (v0, v1)) = d.surface().domain();
+    let uv = |x: f64, y: f64| {
+        (
+            u0 + (u1 - u0) * (x + 1.5) / 3.0,
+            v0 + (v1 - v0) * (y + 1.5) / 3.0,
+        )
+    };
+    let (top, peak) = local_max_z(&a, uv(0.7, 0.0), 0.03);
+    let (centre, _) = local_max_z(&a, uv(0.0, 0.0), 0.03);
+    // Senke zwischen Beule und Hügel: die beiden Schleifen sind getrennt
+    let dip = (0..=200)
+        .map(|i| {
+            let t = i as f64 / 200.0;
+            a.point(
+                top.0 + (centre.0 - top.0) * t,
+                top.1 + (centre.1 - top.1) * t,
+            )
+            .z
+        })
+        .fold(f64::INFINITY, f64::min);
+    let mut bad = Vec::new();
+    for delta in [1e-2, 1e-3, 1e-4] {
+        let h = peak - delta;
+        assert!(dip < h - 0.02, "no dip between bump and hill");
+        let small = contour(&a, top, h, 0.05, 16);
+        let big = contour(&a, centre, h, 0.4, 32);
+        let radius = small
+            .iter()
+            .map(|p| p.distance(a.point(top.0, top.1)))
+            .fold(0.0, f64::max);
+        let apart = small
+            .iter()
+            .flat_map(|p| big.iter().map(move |q| p.distance(*q)))
+            .fold(f64::INFINITY, f64::min);
+        let plane = Surface::Plane {
+            frame: Frame::from_origin_normal(DVec3::Z * h, DVec3::Z),
+        };
+        let nurbs_plane = Surface::nurbs(
+            NurbsSurface::new(
+                1,
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![0.0, 0.0, 1.0, 1.0],
+                2,
+                2,
+                vec![
+                    DVec3::new(-2.0, -2.0, h),
+                    DVec3::new(-2.0, 2.0, h),
+                    DVec3::new(2.0, -2.0, h),
+                    DVec3::new(2.0, 2.0, h),
+                ],
+                vec![1.0; 4],
+            )
+            .unwrap(),
+            false,
+            false,
+        )
+        .unwrap();
+        for (name, b) in [("Ebene", plane), ("Freiform-Ebene", nurbs_plane)] {
+            let r = intersect_nurbs(&a, &b, &tol);
+            let label = format!("{name}, Spitze − {delta:.0e}");
+            match &r {
+                SsiOutcome::Curves(cs) => {
+                    let sampled: Vec<Vec<(f64, DVec3)>> = cs
+                        .iter()
+                        .map(|c| {
+                            let (t0, t1) = c.domain().unwrap();
+                            (0..=3000)
+                                .map(|i| {
+                                    let t = t0 + (t1 - t0) * i as f64 / 3000.0;
+                                    (t, c.point(t))
+                                })
+                                .collect()
+                        })
+                        .collect();
+                    let far = |pts: &[DVec3]| {
+                        pts.iter()
+                            .map(|x| {
+                                cs.iter()
+                                    .zip(&sampled)
+                                    .map(|(c, sm)| curve_distance(c, sm, *x))
+                                    .fold(f64::INFINITY, f64::min)
+                            })
+                            .fold(0.0, f64::max)
+                    };
+                    let (gs, gb) = (far(&small), far(&big));
+                    println!(
+                        "{label}: {} Kurven, kleine Schleife Radius {radius:.1e}, Abstand zur \
+                         großen {apart:.2e}; größter Abstand klein {gs:.1e}, groß {gb:.1e}",
+                        cs.len()
+                    );
+                    if gs > GAP_TOL || gb > GAP_TOL {
+                        bad.push(label);
+                    }
+                }
+                SsiOutcome::Unsupported(m) => println!("{label}: abgelehnt ({m})"),
+                other => {
+                    println!("{label}: {other:?}");
+                    bad.push(label);
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "loops missing (silent gap): {bad:?}");
 }
