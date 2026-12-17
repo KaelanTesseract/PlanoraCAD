@@ -6,11 +6,23 @@ use super::{
 use crate::DVec3;
 use planora_i18n::tr;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct NurbsCurve {
     knots: KnotVector,
     control: Vec<DVec3>,
     weights: Vec<f64>,
+    /// Kennzeichen: die Kurve stellt eine exakte Quadrik-Schnittkurve dar (Anpassung an beide
+    /// Flächen bis auf Rundung, nicht nur bis auf Toleranz). Zählt nicht zur Gleichheit.
+    exact_quadric: bool,
+}
+
+impl PartialEq for NurbsCurve {
+    /// Vergleicht nur die Form; das Kennzeichen `exact_quadric` bleibt außen vor.
+    fn eq(&self, other: &Self) -> bool {
+        self.knots == other.knots
+            && self.control == other.control
+            && self.weights == other.weights
+    }
 }
 
 /// Binomialkoeffizient (kleine Werte, in `f64`).
@@ -68,7 +80,25 @@ impl NurbsCurve {
             knots,
             control,
             weights,
+            exact_quadric: false,
         })
+    }
+
+    /// Dieselbe Kurve, als exakte Quadrik-Schnittkurve gekennzeichnet.
+    pub fn with_exact_quadric(mut self) -> NurbsCurve {
+        self.exact_quadric = true;
+        self
+    }
+
+    /// Ist die Kurve als exakte Quadrik-Schnittkurve gekennzeichnet?
+    pub fn is_exact_quadric(&self) -> bool {
+        self.exact_quadric
+    }
+
+    /// Übernimmt das Kennzeichen von `from`; für Umformungen, die die Form nicht ändern.
+    pub(super) fn inherit_exact(mut self, from: &NurbsCurve) -> NurbsCurve {
+        self.exact_quadric = from.exact_quadric;
+        self
     }
 
     pub fn degree(&self) -> usize {
@@ -171,6 +201,7 @@ impl NurbsCurve {
             knots,
             control: self.control.iter().rev().copied().collect(),
             weights: self.weights.iter().rev().copied().collect(),
+            exact_quadric: self.exact_quadric,
         })
     }
 
@@ -182,5 +213,6 @@ impl NurbsCurve {
             self.control.iter().map(|p| f(*p)).collect(),
             self.weights.clone(),
         )
+        .map(|c| c.inherit_exact(self))
     }
 }

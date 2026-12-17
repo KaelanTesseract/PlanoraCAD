@@ -126,8 +126,14 @@ fn reverse_curve(c: &NurbsCurve) -> Result<NurbsCurve, KernelError> {
     let knots: Vec<f64> = c.knots().knots().iter().rev().map(|k| -k).collect();
     let control: Vec<DVec3> = c.control_points().iter().rev().copied().collect();
     let weights: Vec<f64> = c.weights().iter().rev().copied().collect();
-    NurbsCurve::new(c.degree(), knots, control, weights)
-        .map_err(|e| KernelError::InvalidCurve(e.to_string()))
+    let r = NurbsCurve::new(c.degree(), knots, control, weights)
+        .map_err(|e| KernelError::InvalidCurve(e.to_string()))?;
+    // Reine Umkehrung: das Kennzeichen „exakt“ bleibt.
+    Ok(if c.is_exact_quadric() {
+        r.with_exact_quadric()
+    } else {
+        r
+    })
 }
 
 /// Legt den letzten Kontrollpunkt exakt auf den ersten, wenn Anfang und Ende der Kurve höchstens

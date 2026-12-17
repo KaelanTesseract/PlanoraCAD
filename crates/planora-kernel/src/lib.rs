@@ -38,7 +38,9 @@ pub use extrude::extrude;
 pub use extrude_taper::extrude_tapered;
 pub use face_merge::{merge_same_faces, merge_same_faces_at};
 pub use face_profile::planar_face_profile;
-pub use geometry::{Curve, CurveKind, Surface, SurfaceKind, UvRect, nurbs_divisions};
+pub use geometry::{
+    Curve, CurveKind, Surface, SurfaceKind, UvRect, curve_is_freeform, nurbs_divisions,
+};
 pub use ids::{Arena, Id};
 pub use kernel::{AnalyticKernel, Kernel};
 pub use lumps::{gather_lumps, needs_manifold_split, split_into_manifold, split_lumps};

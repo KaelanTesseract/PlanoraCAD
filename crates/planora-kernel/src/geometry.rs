@@ -141,6 +141,13 @@ fn nurbs_closest_param(c: &NurbsCurve, p: DVec3) -> f64 {
         .0
 }
 
+/// Ist die Kurve eine Freiformkurve? Das sind NURBS-Kurven, die nicht als exakte
+/// Quadrik-Schnittkurve gekennzeichnet sind; für Letztere gilt der analytische Weg (feine
+/// Toleranz).
+pub fn curve_is_freeform(c: &Curve) -> bool {
+    matches!(c, Curve::Nurbs(n) if !n.is_exact_quadric())
+}
+
 impl Curve {
     pub fn nurbs(c: NurbsCurve) -> Curve {
         Curve::Nurbs(Arc::new(c))

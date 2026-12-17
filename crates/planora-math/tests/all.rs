@@ -20,6 +20,8 @@ mod math_speaks_english;
 mod nurbs_build;
 #[path = "nurbs_curve.rs"]
 mod nurbs_curve;
+#[path = "nurbs_exact_flag.rs"]
+mod nurbs_exact_flag;
 #[path = "nurbs_extend_degree.rs"]
 mod nurbs_extend_degree;
 #[path = "nurbs_iso.rs"]

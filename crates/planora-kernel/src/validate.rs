@@ -1,4 +1,4 @@
-use crate::geometry::{Curve, Surface};
+use crate::geometry::{Curve, Surface, curve_is_freeform};
 use crate::ids::Id;
 use crate::topology::{
     Corners, Edge, EdgeUse, Face, Solid, UnionFind, Vertex, edge_pairs, edge_uses,
@@ -15,7 +15,7 @@ pub const NURBS_EDGE_TOL: f64 = 1e-5;
 /// Toleranz für „Kante liegt auf Fläche“: `tol.linear`, mit einer Freiformkurve oder -fläche als
 /// Beteiligter mindestens [`NURBS_EDGE_TOL`].
 pub fn edge_surface_tol(curve: &Curve, surface: &Surface, tol: &Tolerance) -> f64 {
-    if matches!(curve, Curve::Nurbs(_)) {
+    if curve_is_freeform(curve) {
         tol.linear.max(NURBS_EDGE_TOL)
     } else {
         point_surface_tol(surface, tol)
@@ -39,7 +39,7 @@ fn check_freeform_edges(solid: &Solid, tol: &Tolerance) -> Result<(), Validation
             for he in &lp.half_edges {
                 let e = &solid.edges[he.edge];
                 let freeform =
-                    matches!(e.curve, Curve::Nurbs(_)) || matches!(face.surface, Surface::Nurbs(_));
+                    curve_is_freeform(&e.curve) || matches!(face.surface, Surface::Nurbs(_));
                 if !freeform {
                     continue;
                 }

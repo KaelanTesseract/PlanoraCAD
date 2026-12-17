@@ -3,7 +3,7 @@ use super::seg::{
     SOUND_BOX_SLACK, Seg, box_distance, box_gap, boxes_distance, curve_sample_count, golden_min,
     union_box,
 };
-use crate::geometry::{Curve, Surface};
+use crate::geometry::{Curve, Surface, curve_is_freeform};
 use crate::validate::edge_surface_tol;
 use planora_math::{DVec3, TAU, Tolerance};
 use std::cell::Cell;
@@ -97,7 +97,7 @@ pub fn curve_surface_roots(
     // Bei Freiformbeteiligten ist `g` am Rand eines beschränkten Flächenstücks unstetig (der
     // Fußpunkt springt auf den Rand, das Vorzeichen wechselt ohne Nullstelle). Eine halbierte
     // Stelle zählt dort nur als Schnitt, wenn sie wirklich auf der Fläche liegt.
-    let numeric = matches!(curve, Curve::Nurbs(_)) || matches!(surface, Surface::Nurbs(_));
+    let numeric = curve_is_freeform(curve) || matches!(surface, Surface::Nurbs(_));
     let genuine = |t: f64| !numeric || g(t).abs() <= lin;
 
     let mut roots: Vec<Root> = Vec::new();

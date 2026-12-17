@@ -447,7 +447,7 @@ impl NurbsCurve {
             .collect();
         let (kn, qw) = insert_row(p, knots, &pw, u, times);
         let (control, weights) = qw.iter().map(|q| cartesian(*q)).unzip();
-        NurbsCurve::new(p, kn, control, weights)
+        NurbsCurve::new(p, kn, control, weights).map(|c| c.inherit_exact(self))
     }
 
     /// Teilkurve zwischen den Parametern `u0` und `u1` (`domain().0 ≤ u0 < u1 ≤ domain().1`, sonst
@@ -487,6 +487,7 @@ impl NurbsCurve {
             c.control_points()[range.clone()].to_vec(),
             c.weights()[range].to_vec(),
         )
+        .map(|r| r.inherit_exact(self))
     }
 
     /// Dieselbe Kurve mit neuen End-Knoten `new_lo ≤ domain().0` und `new_hi ≥ domain().1`; die

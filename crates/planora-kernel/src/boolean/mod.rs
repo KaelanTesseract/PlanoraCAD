@@ -53,7 +53,7 @@ pub use uv::{
 };
 pub(crate) use uv::{on_face_boundary, winding_containment};
 
-use crate::geometry::{Curve, Surface};
+use crate::geometry::{Curve, Surface, curve_is_freeform};
 use crate::topology::Solid;
 use crate::validate::{NURBS_EDGE_TOL, validate_with};
 use planora_i18n::tr;
@@ -86,7 +86,7 @@ pub(crate) fn face_is_freeform(g: &FaceGeom) -> bool {
 }
 
 pub(crate) fn seg_is_freeform(s: &Seg) -> bool {
-    matches!(s.curve, Curve::Nurbs(_))
+    curve_is_freeform(&s.curve)
 }
 
 /// Liegen `t0` und `t1` im Parameterbereich einer Freiformkurve? Bei geschlossenen Kurven darf
@@ -437,7 +437,7 @@ fn has_freeform(s: &Solid) -> bool {
         .any(|(_, f)| matches!(f.surface, Surface::Nurbs(_)))
         || s.edges
             .iter()
-            .any(|(_, e)| matches!(e.curve, Curve::Nurbs(_)))
+            .any(|(_, e)| curve_is_freeform(&e.curve))
 }
 
 /// Zahl der Abschnitte, an deren Grenzen [`check_freeform_result`] jede Kante prüft.
@@ -486,7 +486,7 @@ fn check_freeform_result(s: &Solid, tol: &Tolerance) -> Result<(), BooleanError>
             for he in &lp.half_edges {
                 let e = &s.edges[he.edge];
                 // Kanten mit Freiformbeteiligung hat `validate` schon so geprüft.
-                if matches!(e.curve, Curve::Nurbs(_)) || matches!(face.surface, Surface::Nurbs(_)) {
+                if curve_is_freeform(&e.curve) || matches!(face.surface, Surface::Nurbs(_)) {
                     continue;
                 }
                 let off = (0..=RESULT_CHECK_SECTIONS).any(|k| {

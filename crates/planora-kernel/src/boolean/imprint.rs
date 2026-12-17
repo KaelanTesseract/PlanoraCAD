@@ -15,7 +15,7 @@ use super::split::seam_segments;
 use super::surfsurf::{SurfaceIntersection, intersect_surfaces, surface_label, surface_name};
 use super::uv::{Containment, FaceAccel, FaceGeom, check_loops_on_surface, face_geom};
 use super::{face_is_freeform, pipeline_tol};
-use crate::geometry::{Curve, Surface};
+use crate::geometry::{Curve, Surface, curve_is_freeform};
 use crate::topology::Solid;
 use planora_i18n::tr;
 use planora_math::{DVec3, Tolerance};
@@ -386,7 +386,7 @@ fn meeting(fa: &Prepared, fb: &Prepared, tol: &Tolerance) -> Result<Option<Meeti
         && !matches!(conic, SurfaceIntersection::Unsupported)
     {
         if let SurfaceIntersection::Curves(cs) = &conic {
-            freeform |= cs.iter().any(|c| matches!(c, Curve::Nurbs(_)));
+            freeform |= cs.iter().any(curve_is_freeform);
         }
         meeting = conic;
     }

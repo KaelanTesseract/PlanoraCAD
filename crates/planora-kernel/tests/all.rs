@@ -58,6 +58,8 @@ mod classify;
 mod contact;
 #[path = "curvature.rs"]
 mod curvature;
+#[path = "exact_quadric_flag.rs"]
+mod exact_quadric_flag;
 #[path = "extrude.rs"]
 mod extrude;
 #[path = "extrude_taper.rs"]

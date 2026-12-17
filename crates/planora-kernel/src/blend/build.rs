@@ -13,7 +13,7 @@ use crate::boolean::{
     face_geom, intersect_surfaces, loop_points, oriented_area, pipeline_tol, point_in_face,
     points_to_uv, reverse_loop, seg_intersections, sew,
 };
-use crate::geometry::{Curve, Surface, UvRect};
+use crate::geometry::{Curve, Surface, UvRect, curve_is_freeform};
 use crate::ids::Id;
 use crate::lumps::region_is_void;
 use crate::topology::{Face, FaceTag, Shell, Solid, Vertex, shell_skins};
@@ -79,7 +79,7 @@ pub fn blend_tol(solid: &Solid, geoms: &[EdgeGeom], tol: &Tolerance) -> Toleranc
         || solid
             .edges
             .iter()
-            .any(|(_, e)| matches!(e.curve, Curve::Nurbs(_)));
+            .any(|(_, e)| curve_is_freeform(&e.curve));
     pipeline_tol(tol, freeform)
 }
 

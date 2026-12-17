@@ -99,7 +99,7 @@ impl NurbsCurve {
             .iter()
             .map(|h| DVec3::new(h[0], h[1], h[2]) / h[3])
             .collect();
-        NurbsCurve::new(to, kv.knots().to_vec(), control, weights)
+        NurbsCurve::new(to, kv.knots().to_vec(), control, weights).map(|c| c.inherit_exact(self))
     }
 
     /// Näherung vom Grad `to` mit `control_count` Kontrollpunkten auf gleichmäßigen Knoten (auf den
