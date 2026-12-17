@@ -921,16 +921,30 @@ impl Ssi<'_> {
     /// Neuer Startpunkt: Duplikate und Punkte auf verfolgten Kurven entfallen; sonst gezählt und
     /// verfolgt (bzw. als Berührpunkt eingeordnet).
     pub(super) fn handle_seed(&mut self, s: Probe) -> Result<(), String> {
+        let transversal = s.cross().length() >= PARALLEL_NORMALS;
+        if transversal {
+            // für die Vollständigkeitsprüfung, auch wenn der Punkt gleich übersprungen wird
+            self.claims.push(s);
+        }
         if self.starts.iter().any(|q| q.distance(s.q) <= self.same) {
             return Ok(());
         }
-        let transversal = s.cross().length() >= PARALLEL_NORMALS;
+        // Testhaken: der Punkt gilt als schon verfolgt
+        if transversal && self.sabotaged(s.q) {
+            return Ok(());
+        }
         if transversal && self.on_traced(&s)? {
             return Ok(());
         }
         if !transversal {
             return self.handle_touch(s);
         }
+        self.trace_seed(s)
+    }
+
+    /// Verfolgt einen neuen transversalen Startpunkt (gezählt) und ordnet das Ergebnis als Zweig
+    /// oder Berührung ein.
+    pub(super) fn trace_seed(&mut self, s: Probe) -> Result<(), String> {
         self.count_start(s.q)?;
         let br = self.trace(&s, self.starts.len())?;
         let len: f64 = br.pts.windows(2).map(|w| w[0].distance(w[1])).sum();
@@ -939,6 +953,7 @@ impl Ssi<'_> {
             // eine Berührung.
             self.check_touch(&s)?;
             self.touches.push(s);
+            self.touch_branches.push(br);
         } else {
             self.branches.push(br);
         }
@@ -961,6 +976,7 @@ impl Ssi<'_> {
         if br.closed && self.loop_is_touch(&br)? {
             self.check_touch(&p)?;
             self.touches.push(p);
+            self.touch_branches.push(br);
             return Ok(());
         }
         Err(msg_near_tangent())

@@ -3085,6 +3085,7 @@ kernel-ssi-touch-crossing = The surfaces touch tangentially and penetrate each o
 kernel-ssi-branch = The intersection curve branches or meets another intersection curve
 kernel-ssi-singular = The intersection curve branches at a place where the surfaces touch tangentially
 kernel-ssi-lost = The intersection curve cannot be followed (step size below the limit)
+kernel-ssi-incomplete = The intersection is incomplete: a piece of curve could not be traced; the result would be wrong
 kernel-ssi-fit = The intersection curve cannot be approximated
 kernel-ssi-partial = The surfaces partly coincide
 kernel-ssi-nearly-coincident = The surfaces lie almost on top of each other; the intersection cannot be determined reliably

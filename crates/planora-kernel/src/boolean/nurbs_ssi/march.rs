@@ -623,6 +623,11 @@ impl Ssi<'_> {
             let st = self.step(&p, t, sign, &mut h)?;
             let q = st.probe;
             let n = self.polys[pid].pts.len();
+            // Testhaken: Ende wie an einem Flächenrand beim Eintritt in die Kugel
+            if self.sabotage.is_some_and(|s| s.cut) && self.sabotaged(q.q) {
+                let poly = &self.polys[pid];
+                return Ok((poly.pts.clone(), poly.hints.clone(), false));
+            }
             // (a) Rückkehr zum Anfang
             if sign > 0.0
                 && !st.boundary
@@ -641,6 +646,13 @@ impl Ssi<'_> {
                 // (c) Treffen auf eine andere (oder dieselbe) Kurve
                 let arc_q = self.polys[pid].arc[n - 1] + st.dist;
                 if self.hits(pid, trace, p.q, q.q, arc_q, h)? {
+                    // Zweiter Versuch der Vollständigkeitsprüfung: Die Kurve erreicht das offene
+                    // Ende eines bisherigen Zweigs, ihr fehlendes Stück ist geschlossen.
+                    if let Some(e) = self.mend_end(q.q, h) {
+                        self.push_point(pid, e, q.hints());
+                        let poly = &self.polys[pid];
+                        return Ok((poly.pts.clone(), poly.hints.clone(), false));
+                    }
                     return Err(msg_branch());
                 }
                 // Tangentiale Stelle zwischen den Punkten (örtliches Minimum von |g_a × g_b|)?
@@ -713,6 +725,54 @@ impl Ssi<'_> {
             }
         }
         Ok(false)
+    }
+
+    /// Nur im zweiten Versuch: ein offenes Ende eines bisherigen Zweigs nahe dem Kurvenpunkt `q`
+    /// (höchstens einen Rückkehrschritt `RETURN_FACTOR · h` entfernt).
+    fn mend_end(&self, q: DVec3, h: f64) -> Option<DVec3> {
+        self.mend_ends
+            .iter()
+            .copied()
+            .filter(|e| e.distance(q) < RETURN_FACTOR * h)
+            .min_by(|a, b| a.distance(q).total_cmp(&b.distance(q)))
+    }
+
+    /// Liegt der Schnittpunkt `x` auf dem Zweig `br` (Abstand höchstens `same`)? Gemessen wird
+    /// zur Kurve, nicht zur Polylinie: vom nächsten Punkt des nächsten Stücks aus korrigiert in
+    /// die Ebene durch `x` (wie `on_poly`). Jenseits eines offenen Endes (dort fehlt sonst gerade
+    /// das Stück, das die Prüfung finden soll) höchstens `h_min` weit: Kürzere Stücke löst die
+    /// Verfolgung nicht auf, und bei streifendem Schnitt am Flächenrand liegen Randtreffer und
+    /// Kurvenende längs der Kurve schlecht bestimmt einige `same` auseinander.
+    pub(super) fn on_branch(&self, br: &Branch, x: DVec3) -> Result<bool, String> {
+        let n = br.pts.len();
+        let mut best: Option<(f64, usize, f64)> = None;
+        for j in 0..n.saturating_sub(1) {
+            let (d, f) = point_segment(x, br.pts[j], br.pts[j + 1]);
+            if best.is_none_or(|b| d < b.0) {
+                best = Some((d, j, f));
+            }
+        }
+        let Some((d, j, f)) = best else {
+            return Ok(br.pts.first().is_some_and(|p| p.distance(x) <= self.same));
+        };
+        if d <= self.same {
+            return Ok(true);
+        }
+        let beyond_end = !br.closed && ((j == 0 && f <= 0.0) || (j + 2 == n && f >= 1.0));
+        if (beyond_end && d > self.h_min) || d >= SKIP_FACTOR * self.h_max {
+            return Ok(false);
+        }
+        let (a, b) = (br.pts[j], br.pts[j + 1]);
+        let dir = (b - a).normalize_or_zero();
+        if dir == DVec3::ZERO {
+            return Ok(false);
+        }
+        let hints = if f < 0.5 {
+            br.hints[j]
+        } else {
+            br.hints[j + 1]
+        };
+        self.same_curve(a + (b - a) * f, hints, dir, x)
     }
 
     /// Ist die geschlossene Schleife eine Berührung innerhalb der Toleranz? Klein (Durchmesser

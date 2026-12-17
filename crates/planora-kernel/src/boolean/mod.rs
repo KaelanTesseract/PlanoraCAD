@@ -38,6 +38,9 @@ pub use nurbs_ssi::{
     MAX_CURVE_LENGTH_FACTOR, MAX_MARCH_STEPS, MAX_SEEDS, MAX_SUBDIVISION_DEPTH, NURBS_FIT_TOL,
     SsiOutcome, intersect_nurbs,
 };
+/// Testhaken und Zähler der Vollständigkeitsprüfung im Freiform-Schnittrechner (nur für Tests).
+#[doc(hidden)]
+pub use nurbs_ssi::{SsiSabotage, set_ssi_sabotage_for_tests, ssi_restarts_for_tests};
 /// Höchstzahl Stützpunkte je Schleife der exakten Quadrikschnitte und Zähler der
 /// Nullstellenpaare zwischen gleichsinnigen Proben (`hidden_root_pairs_for_tests`); beides nur
 /// für Tests sichtbar.

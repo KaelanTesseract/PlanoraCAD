@@ -1,4 +1,7 @@
-use planora_kernel::boolean::{NURBS_FIT_TOL, SsiOutcome, intersect_nurbs};
+use planora_kernel::boolean::{
+    NURBS_FIT_TOL, SsiOutcome, SsiSabotage, intersect_nurbs, set_ssi_sabotage_for_tests,
+    ssi_restarts_for_tests,
+};
 use planora_kernel::{Curve, Surface};
 use planora_math::nurbs::{NurbsCurve, NurbsSurface};
 use planora_math::{DMat3, DVec3, Frame, PI, TAU, Tolerance};
@@ -517,6 +520,10 @@ struct Stats {
     border_missing: usize,
     /// Randsprünge nahe a in abgelehnten Fällen (keine Ausgabe zum Messen).
     border_refused: usize,
+    /// TP 6 Task 7: Fälle, in denen die Vollständigkeitsprüfung des Rechners einen zweiten
+    /// Versuch auslöste, und davon die mit der Meldung `kernel-ssi-incomplete`.
+    restarts: usize,
+    incomplete: usize,
 }
 
 /// `n_na` Fälle Freiform–analytisch und `n_nn` Fälle Freiform–Freiform aus dem Zufallsgenerator
@@ -541,7 +548,16 @@ fn run_set(
         } else {
             analytic_kind(&mut rng, k / 5 + k)
         };
+        let before = ssi_restarts_for_tests();
         let r = intersect_nurbs(&a, &b, &tol);
+        if ssi_restarts_for_tests() > before {
+            st.restarts += 1;
+            println!("{k} {na}-{nb}: zweiter Versuch der Vollständigkeitsprüfung");
+        }
+        if matches!(&r, SsiOutcome::Unsupported(m) if *m == planora_i18n::tr!("kernel-ssi-incomplete"))
+        {
+            st.incomplete += 1;
+        }
         let Truth {
             pts: cross,
             min_angle: ang,
@@ -790,6 +806,8 @@ fn a_small_random_set_is_never_wrong_and_rarely_refused() {
 /// Bodenwahrheit eines 80 × 80-Rasters. Nur im Release-Build
 /// (`cargo test --release -- --ignored`, etwa 80 s). TP 6 Task 2: prüft auch stille Lücken
 /// (`silent_gap`); gemessen 0 in diesen 260 Fällen und 0 in 1000 + 100 Fällen derselben Saat.
+/// TP 6 Task 7: `restarts` zählt die Fälle mit zweitem Versuch der Vollständigkeitsprüfung
+/// (gemessen 0, also kein Fehlalarm).
 #[test]
 #[ignore = "Belastungstest, nur mit --release --ignored (etwa 80 s)"]
 fn random_pairs_are_never_wrong_and_rarely_refused() {
@@ -993,4 +1011,121 @@ fn a_small_loop_next_to_a_closed_loop_is_found() {
         }
     }
     assert!(bad.is_empty(), "loops missing (silent gap): {bad:?}");
+}
+
+/// Hügel mit Beule und Ebene z = Spitze der Beule − 1e-2 (siehe
+/// `a_small_loop_next_to_a_closed_loop_is_found`): Fläche, Ebene, Punkte der kleinen Schleife um
+/// die Beule und der großen um den Hügel (je `dirs` Richtungen).
+fn two_loops(dirs: usize) -> (Surface, Surface, Vec<DVec3>, Vec<DVec3>) {
+    let a = hill_with_bump();
+    let Surface::Nurbs(d) = &a else { panic!() };
+    let ((u0, u1), (v0, v1)) = d.surface().domain();
+    let uv = |x: f64, y: f64| {
+        (
+            u0 + (u1 - u0) * (x + 1.5) / 3.0,
+            v0 + (v1 - v0) * (y + 1.5) / 3.0,
+        )
+    };
+    let (top, peak) = local_max_z(&a, uv(0.7, 0.0), 0.03);
+    let (centre, _) = local_max_z(&a, uv(0.0, 0.0), 0.03);
+    let h = peak - 1e-2;
+    let small = contour(&a, top, h, 0.05, dirs);
+    let big = contour(&a, centre, h, 0.4, dirs);
+    let plane = Surface::Plane {
+        frame: Frame::from_origin_normal(DVec3::Z * h, DVec3::Z),
+    };
+    (a, plane, small, big)
+}
+
+/// Größter Abstand der Punkte `pts` zur nächsten Kurve aus `cs`.
+fn farthest(cs: &[Curve], pts: &[DVec3]) -> f64 {
+    let sampled: Vec<Vec<(f64, DVec3)>> = cs
+        .iter()
+        .map(|c| {
+            let (t0, t1) = c.domain().unwrap();
+            (0..=3000)
+                .map(|i| {
+                    let t = t0 + (t1 - t0) * i as f64 / 3000.0;
+                    (t, c.point(t))
+                })
+                .collect()
+        })
+        .collect();
+    pts.iter()
+        .map(|x| {
+            cs.iter()
+                .zip(&sampled)
+                .map(|(c, sm)| curve_distance(c, sm, *x))
+                .fold(f64::INFINITY, f64::min)
+        })
+        .fold(0.0, f64::max)
+}
+
+/// Schnitt mit Testhaken; liefert das Ergebnis und die Zahl der zweiten Versuche.
+fn sabotaged(a: &Surface, b: &Surface, s: SsiSabotage) -> (SsiOutcome, usize) {
+    let before = ssi_restarts_for_tests();
+    set_ssi_sabotage_for_tests(Some(s));
+    let r = intersect_nurbs(a, b, &Tolerance::default());
+    set_ssi_sabotage_for_tests(None);
+    (r, ssi_restarts_for_tests() - before)
+}
+
+/// TP 6 Task 7, erzwungene Lücken (Task 2 fand keinen echten Fall): Der Testhaken unterdrückt
+/// (a) alle Startpunkte der kleinen Schleife (ganzer kleiner Ast fehlt) bzw. (b) schneidet ein
+/// Stück aus der großen Schleife (die Verfolgung endet an der Kugel, offene Enden). Die
+/// Vollständigkeitsprüfung bemerkt die übersprungenen Schnittpunkte, der zweite Versuch ab der
+/// Stelle findet das Fehlende; beide Schleifen liegen dann bis auf `GAP_TOL` in den Kurven.
+/// Unterdrückt der Haken auch den zweiten Versuch, lautet das Ergebnis `kernel-ssi-incomplete`.
+#[test]
+fn a_suppressed_branch_or_piece_is_restarted_or_reported() {
+    let (a, plane, small, big) = two_loops(64);
+    let centre_small = small.iter().copied().sum::<DVec3>() / small.len() as f64;
+    // Punkt der großen Schleife fern der Beule (kleinstes x)
+    let far = *big.iter().min_by(|p, q| p.x.total_cmp(&q.x)).unwrap();
+    let cases = [
+        ("ganzer kleiner Ast", centre_small, 0.05, false),
+        ("Stück der großen Schleife", far, 0.08, true),
+    ];
+    for (name, center, radius, cut) in cases {
+        // Haken nur im ersten Versuch: der zweite findet das Fehlende
+        let hook = SsiSabotage {
+            center,
+            radius,
+            cut,
+            on_retry: false,
+        };
+        let (r, restarts) = sabotaged(&a, &plane, hook);
+        let SsiOutcome::Curves(cs) = &r else {
+            panic!("{name}: expected curves, got {r:?}");
+        };
+        let (gs, gb) = (farthest(cs, &small), farthest(cs, &big));
+        println!(
+            "{name}: {} Kurven, {restarts} zweite Versuche, Abstand klein {gs:.1e}, groß {gb:.1e}",
+            cs.len()
+        );
+        assert!(
+            gs <= GAP_TOL && gb <= GAP_TOL,
+            "{name}: silent gap (small {gs:.1e}, big {gb:.1e})"
+        );
+        assert_eq!(
+            restarts, 1,
+            "{name}: the completeness check did not restart"
+        );
+        // Haken auch im zweiten Versuch: benannte Meldung statt stiller Lücke
+        let (r, restarts) = sabotaged(
+            &a,
+            &plane,
+            SsiSabotage {
+                on_retry: true,
+                ..hook
+            },
+        );
+        match &r {
+            SsiOutcome::Unsupported(m) => {
+                assert_eq!(*m, planora_i18n::tr!("kernel-ssi-incomplete"), "{name}")
+            }
+            other => panic!("{name}: expected kernel-ssi-incomplete, got {other:?}"),
+        }
+        assert_eq!(restarts, 1, "{name}");
+    }
 }

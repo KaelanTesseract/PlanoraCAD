@@ -12,7 +12,9 @@
 //!    Kurvenäste um eine tangentiale Stelle). Newton im Raum auf beide Flächen.
 //! 3. **Verfolgen** ([`march`]) in beide Richtungen, Ende bei Rückkehr zum Anfang, am Rand der
 //!    Freiformfläche (Bisektion), beim Treffen auf eine verfolgte Kurve oder an einer tangentialen
-//!    Stelle (gemeldet) oder an den Grenzen.
+//!    Stelle (gemeldet) oder an den Grenzen. Danach die **Vollständigkeitsprüfung**
+//!    (`Ssi::check_complete`): Jeder gefundene Schnittpunkt der Suche muss auf einem Zweig liegen
+//!    oder als Berührung erklärt sein; sonst einmal Neustart ab dort, dann Meldung.
 //! 4. **Annähern und Berührung** ([`fit`]): Annäherung je Zweig (bei Bedarf in Stücken), geprüft
 //!    an allen Punkten und dazwischen gegen beide Flächen; Einordnung reiner Berührpunkte.
 //!
@@ -106,6 +108,9 @@ fn msg_lost() -> String {
 fn msg_fit() -> String {
     tr!("kernel-ssi-fit")
 }
+fn msg_incomplete() -> String {
+    tr!("kernel-ssi-incomplete")
+}
 fn msg_partial() -> String {
     tr!("kernel-ssi-partial")
 }
@@ -150,6 +155,38 @@ pub enum SsiOutcome {
     Coincident,
     /// Nicht lösbare Lage; deutsche Meldung.
     Unsupported(String),
+}
+
+/// Testhaken der Vollständigkeitsprüfung (nur für Tests): erzwingt eine Lücke in einer Kugel um
+/// `center`. Startpunkte darin gelten als schon verfolgt (ein ganzer Ast kann so fehlen); mit
+/// `cut` endet außerdem jede Verfolgung beim Eintritt in die Kugel wie an einem Flächenrand
+/// (ein Teil eines Astes fehlt, offene Enden). Mit `on_retry` unterdrückt der Haken auch den
+/// zweiten Versuch an Stellen in der Kugel.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug)]
+pub struct SsiSabotage {
+    pub center: DVec3,
+    pub radius: f64,
+    pub cut: bool,
+    pub on_retry: bool,
+}
+
+thread_local! {
+    static SABOTAGE: Cell<Option<SsiSabotage>> = const { Cell::new(None) };
+    /// Zahl der Schnitte, in denen die Vollständigkeitsprüfung einen zweiten Versuch auslöste.
+    static RESTARTS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Setzt den Testhaken für die folgenden Schnitte in diesem Thread (`None`: aus).
+#[doc(hidden)]
+pub fn set_ssi_sabotage_for_tests(s: Option<SsiSabotage>) {
+    SABOTAGE.with(|c| c.set(s));
+}
+
+/// Zähler der zweiten Versuche der Vollständigkeitsprüfung in diesem Thread (nur für Tests).
+#[doc(hidden)]
+pub fn ssi_restarts_for_tests() -> usize {
+    RESTARTS.with(|c| c.get())
 }
 
 /// Schnitt zweier Flächen, von denen mindestens eine `Surface::Nurbs` ist.
@@ -369,6 +406,16 @@ struct Ssi<'a> {
     starts: Vec<DVec3>,
     touches: Vec<Probe>,
     branches: Vec<Branch>,
+    /// Vollständigkeitsprüfung: jeder transversale Schnittpunkt, den die Suche fand (Randtreffer
+    /// und Startpunkte), auch die übersprungenen; muss am Ende erklärt sein.
+    claims: Vec<Probe>,
+    /// Verfolgte Zweige, die als Berührung eingeordnet wurden (erklären Punkte darauf).
+    touch_branches: Vec<Branch>,
+    /// Nur im zweiten Versuch: offene Enden der bisherigen Zweige, an die eine neue Verfolgung
+    /// anschließen darf (statt „trifft eine andere Schnittkurve“).
+    mend_ends: Vec<DVec3>,
+    /// Testhaken (siehe [`SsiSabotage`]).
+    sabotage: Option<SsiSabotage>,
 }
 
 impl<'a> Ssi<'a> {
@@ -415,6 +462,10 @@ impl<'a> Ssi<'a> {
             starts: Vec::new(),
             touches: Vec::new(),
             branches: Vec::new(),
+            claims: Vec::new(),
+            touch_branches: Vec::new(),
+            mend_ends: Vec::new(),
+            sabotage: SABOTAGE.with(|c| c.get()),
         }
     }
 
@@ -452,6 +503,7 @@ impl<'a> Ssi<'a> {
         // Startpunkte und Verfolgung verschränkt (siehe `seeds::Ssi::search`).
         self.search()?;
         let branches = march::join(std::mem::take(&mut self.branches), self.same);
+        let branches = self.check_complete(branches)?;
         if !branches.is_empty() {
             if !self.touches.is_empty() {
                 return Err(msg_touch_and_cut());
@@ -466,6 +518,78 @@ impl<'a> Ssi<'a> {
             return Ok(SsiOutcome::Touch);
         }
         Ok(SsiOutcome::None)
+    }
+
+    /// Vollständigkeitsprüfung (Spec §4 (i), (ii)), unabhängig von den Entscheidungen der Suche:
+    /// Jeder transversale Schnittpunkt, den die Suche fand (Randtreffer des Kantenlaufs und
+    /// Startpunkte, auch übersprungene), muss auf einem der fertigen Zweige liegen (Abstand zur
+    /// Kurve höchstens `same`) oder als Berührung erklärt sein. Sonst einmal ein zweiter Versuch:
+    /// Verfolgung ab jedem unerklärten Punkt (Anschluss an offene Enden der bisherigen Zweige
+    /// erlaubt), dann erneut verbinden und prüfen. Bleibt ein Punkt unerklärt, wäre das Ergebnis
+    /// lückenhaft: `kernel-ssi-incomplete`.
+    ///
+    /// (iii) aus Spec §4 (Schleifen gegen Stellen mit parallelen Normalen) entfällt: Solche Stellen
+    /// kennt die Suche als Grenz-Kandidaten (`ConeCheck::Limit`), entscheidet sie aber sofort
+    /// (Berührung oder Meldung); ein Zweig entsteht aus ihnen nie (siehe `seeds::candidate`).
+    fn check_complete(&mut self, branches: Vec<Branch>) -> Result<Vec<Branch>, String> {
+        let missing = self.unexplained(&branches)?;
+        if missing.is_empty() {
+            return Ok(branches);
+        }
+        RESTARTS.with(|c| c.set(c.get() + 1));
+        // Testhaken im zweiten Versuch nur, wenn verlangt
+        self.sabotage = self.sabotage.filter(|s| s.on_retry);
+        self.mend_ends = branches
+            .iter()
+            .filter(|b| !b.closed && !b.pts.is_empty())
+            .flat_map(|b| [b.pts[0], b.pts[b.pts.len() - 1]])
+            .collect();
+        self.branches = branches;
+        for s in missing {
+            // schon vom Neustart an einem früheren Punkt erfasst?
+            if self.sabotaged(s.q) || self.explained(&self.branches, s.q)? {
+                continue;
+            }
+            self.trace_seed(s)?;
+        }
+        self.mend_ends.clear();
+        let branches = march::join(std::mem::take(&mut self.branches), self.same);
+        if !self.unexplained(&branches)?.is_empty() {
+            return Err(msg_incomplete());
+        }
+        Ok(branches)
+    }
+
+    /// Die Schnittpunkte der Suche, die weder auf einem Zweig liegen noch als Berührung erklärt
+    /// sind.
+    fn unexplained(&self, branches: &[Branch]) -> Result<Vec<Probe>, String> {
+        let mut out = Vec::new();
+        for s in &self.claims {
+            if !self.explained(branches, s.q)? {
+                out.push(*s);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Liegt `x` auf einem der Zweige oder einem als Berührung eingeordneten Zweig, oder an einem
+    /// Berührpunkt?
+    fn explained(&self, branches: &[Branch], x: DVec3) -> Result<bool, String> {
+        if self.touches.iter().any(|t| t.q.distance(x) <= self.same) {
+            return Ok(true);
+        }
+        for br in branches.iter().chain(&self.touch_branches) {
+            if self.on_branch(br, x)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Testhaken: liegt `x` in der Kugel des Hakens?
+    fn sabotaged(&self, x: DVec3) -> bool {
+        self.sabotage
+            .is_some_and(|s| x.distance(s.center) <= s.radius)
     }
 
     /// Beide Abstandsfunktionen an `q`. `Ok(None)`: Fußpunktsuche gescheitert (weich);

@@ -3068,6 +3068,7 @@ kernel-ssi-touch-crossing = Die Flächen berühren sich tangential und durchdrin
 kernel-ssi-branch = Die Schnittkurve verzweigt sich oder trifft eine andere Schnittkurve
 kernel-ssi-singular = Die Schnittkurve verzweigt sich an einer Stelle, an der sich die Flächen tangential berühren
 kernel-ssi-lost = Die Schnittkurve lässt sich nicht verfolgen (Schrittweite unter der Grenze)
+kernel-ssi-incomplete = Der Schnitt ist unvollständig: ein Kurvenstück ließ sich nicht verfolgen; das Ergebnis wäre falsch
 kernel-ssi-fit = Die Schnittkurve lässt sich nicht annähern
 kernel-ssi-partial = Die Flächen fallen teilweise zusammen
 kernel-ssi-nearly-coincident = Die Flächen liegen fast aufeinander; der Schnitt lässt sich nicht sicher bestimmen
