@@ -365,10 +365,6 @@ struct PairSections {
     /// Haltepunkte auf den Schnittkurven (Kantentreffer, Kreuzungen, Pole, Kegelspitzen; nicht
     /// die Enden offener Freiformkurven), für die Endenprüfung.
     stops: Vec<DVec3>,
-    /// Gesamtlänge der Stücke, die auf beiden Flächen im Inneren liegen, wie sie in `to_a` und
-    /// `to_b` eingehen, und ihre Zahl (Abgleich zwischen den Partnern).
-    shared: [f64; 2],
-    shared_n: usize,
 }
 
 /// Herkunft der Schnittstücke eines Flächenpaars für die Endenprüfung.
@@ -378,8 +374,6 @@ struct PairEnds {
     /// Toleranz des Paars (`ptol.linear`).
     tol: f64,
     stops: Vec<DVec3>,
-    shared: [f64; 2],
-    shared_n: usize,
 }
 
 /// Kommt das Paar überhaupt in Frage (Quader überlappen, keine Ebene daneben)?
@@ -517,21 +511,15 @@ fn pair_sections(fa: &Prepared, fb: &Prepared, m: &Meeting, hits: &[DVec3]) -> P
             for c in cs {
                 let (ts, n) = breakpoints_counted(c, hits, &[&ga.surface, &gb.surface], ptol);
                 out.stops.extend(ts[..n].iter().map(|&t| c.point(t)));
+                // Kein Längenabgleich zwischen `to_a` und `to_b` (Spec Abschnitt 4): Beide Seiten
+                // kommen aus derselben Stückliste, ein Abgleich könnte hier nichts prüfen. Ein
+                // künftiger Weg, der die Stücke beider Seiten getrennt erzeugt, braucht dort einen
+                // echten Abgleich.
                 for (seg, ca, cb) in pieces(c, ts, fa, fb, ptol) {
-                    let both = ca == Containment::Inside && cb == Containment::Inside;
-                    if both {
-                        out.shared_n += 1;
-                    }
                     if ca == Containment::Inside && cb != Containment::Outside {
-                        if both {
-                            out.shared[0] += seg.length();
-                        }
                         out.to_a.push(seg.clone());
                     }
                     if cb == Containment::Inside && ca != Containment::Outside {
-                        if both {
-                            out.shared[1] += seg.length();
-                        }
                         out.to_b.push(seg);
                     }
                 }
@@ -569,11 +557,9 @@ struct Gathered {
 }
 
 impl Gathered {
-    /// Endenprüfung (TP 6, Spec Abschnitt 4): zuerst der Abgleich zwischen den Partnern je
-    /// Paar, dann die Enden der Flächen von A, dann von B. Die Reihenfolge hängt nur von der
+    /// Endenprüfung (TP 6, Spec Abschnitt 4): die Enden der Flächen von A, dann von B. Die Reihenfolge hängt nur von der
     /// Reihenfolge der Paare ab, seriell und parallel ist das Ergebnis darum dasselbe.
     fn check(&self) -> Result<(), BooleanError> {
-        check_balance(&self.pairs)?;
         check_ends(&self.imprinted.work_a, &self.origin_a, &self.pairs)?;
         check_ends(&self.imprinted.work_b, &self.origin_b, &self.pairs)
     }
@@ -742,34 +728,15 @@ fn insert(
         names,
         tol: ptol.linear,
         stops: out.stops,
-        shared: out.shared,
-        shared_n: out.shared_n,
     });
-}
-
-/// Abgleich zwischen den Partnern: Die Stücke, die auf beiden Flächen eines Paars im Inneren
-/// liegen, gehen auf beiden Seiten mit derselben Gesamtlänge ein (Abweichung höchstens
-/// `4 * ptol` je Stückende). Verglichen wird je Paar vor dem Einfügen: Stücke, die nur auf einer
-/// Seite liegen (auf dem Rand der anderen Fläche), und Stücke, die `push_unique` als doppelt
-/// verwirft (dasselbe Stück aus einem anderen Paar), sind kein Mangel und zählen nicht.
-fn check_balance(pairs: &[PairEnds]) -> Result<(), BooleanError> {
-    for p in pairs {
-        let slack = 4.0 * p.tol * (2 * p.shared_n) as f64;
-        if (p.shared[0] - p.shared[1]).abs() > slack {
-            return Err(BooleanError::IntersectionGap {
-                a: p.names.0,
-                b: p.names.1,
-            });
-        }
-    }
-    Ok(())
 }
 
 /// Kein Stück: Anker aus den Haltepunkten eines Paars (siehe [`face_ends`]).
 const NO_PIECE: usize = usize::MAX;
 
 /// Endenprüfung je Fläche (siehe [`face_ends`]); `origin` je Fläche die Herkunft
-/// `(Paar, Toleranz)` jedes Stücks, `pairs` die Paare.
+/// `(Paar, Toleranz)` jedes Stücks, `pairs` die Paare. Sie läuft auf jedem Weg, auch auf dem
+/// alten (C15) ohne [`shortcuts`].
 fn check_ends(
     work: &[FaceWork],
     origin: &[Vec<(usize, f64)>],
@@ -1089,7 +1056,10 @@ mod tests {
         let (shaft, hole) = cross_bore();
         let c = frustum();
         let b = slab(DVec3::new(0.0, 0.0, -3.75), -20f64.to_radians());
-        for (x, y) in [(&shaft, &hole), (&c, &b)] {
+        for (x, y, want) in [
+            (&shaft, &hole, ("Zylinder", "Zylinder")),
+            (&c, &b, ("Kegel", "Ebene")),
+        ] {
             let mut g = gather(x, y, &tol, None).unwrap();
             assert_eq!(g.check(), Ok(()));
             let w = g
@@ -1103,7 +1073,7 @@ mod tests {
             let Err(BooleanError::IntersectionGap { a, b }) = g.check() else {
                 panic!("no gap reported: {:?}", g.check())
             };
-            assert!([a, b].iter().all(|n| !n.is_empty()));
+            assert_eq!((a, b), want);
         }
     }
 

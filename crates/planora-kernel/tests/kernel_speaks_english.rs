@@ -92,6 +92,10 @@ fn boolean_errors() -> Vec<BooleanError> {
             a: "Ebene",
             b: "Torus",
         },
+        BooleanError::IntersectionGap {
+            a: "Freiformfläche",
+            b: "Kugel",
+        },
         BooleanError::Unsupported("x".into()),
         BooleanError::FreeformLimit("x".into()),
         BooleanError::TooExpensive,
@@ -193,6 +197,14 @@ fn german_texts_stay_as_they_were() {
             "Der Schnitt von Zylinder mit Freiformfläche wird noch nicht unterstützt"
         );
         assert_eq!(
+            BooleanError::IntersectionGap {
+                a: "Freiformfläche",
+                b: "Ebene"
+            }
+            .to_string(),
+            "Der Schnitt von Freiformfläche mit Ebene ist unvollständig; das Ergebnis wäre falsch"
+        );
+        assert_eq!(
             BooleanError::TooExpensive.to_string(),
             "Die Berechnung ist zu aufwendig (Arbeitsgrenze für Freiformflächen erreicht); bitte weniger Spline-Punkte oder eine einfachere Form verwenden"
         );
@@ -209,6 +221,13 @@ fn the_kind_of_a_boolean_error_does_not_depend_on_the_language() {
             assert!(BooleanError::TooExpensive.is_freeform_limit());
             assert!(!BooleanError::FreeformLimit("x".into()).has_user_hint());
             assert!(BooleanError::FreeformLimit("x".into()).is_freeform_limit());
+            assert!(
+                BooleanError::IntersectionGap {
+                    a: "Ebene",
+                    b: "Kegel"
+                }
+                .is_freeform_limit()
+            );
             // Ein Wortlaut, der wie die Arbeitsgrenze klingt, macht aus einer allgemeinen
             // Meldung keine Freiform-Grenze.
             assert!(!BooleanError::Unsupported(too_expensive()).has_user_hint());

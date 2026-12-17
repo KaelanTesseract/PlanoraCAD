@@ -1602,6 +1602,10 @@ mod tests {
                 a: "Freiformfläche",
                 b: "Ebene",
             },
+            BooleanError::IntersectionGap {
+                a: "Freiformfläche",
+                b: "Zylinder",
+            },
         ];
         for e in hinted {
             let m = text(&freeform, &plain, e.clone());

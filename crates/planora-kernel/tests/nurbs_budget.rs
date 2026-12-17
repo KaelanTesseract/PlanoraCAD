@@ -140,6 +140,8 @@ fn a_spline_with_39_points_ends_within_the_real_limit() {
                         e,
                         BooleanError::Unsupported(_)
                             | BooleanError::FreeformLimit(_)
+                            // Endenprüfung (TP 6 Task 8): ehrliche Meldung statt falschen Körpers
+                            | BooleanError::IntersectionGap { .. }
                             | BooleanError::TooExpensive
                             | BooleanError::AmbiguousContact
                             | BooleanError::AmbiguousClassification
