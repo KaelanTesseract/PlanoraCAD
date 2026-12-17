@@ -129,7 +129,7 @@ Es gibt keine neue Kurvenart in `Curve`.
 
 ### 6. Fusion-Messung (vor der Umsetzung)
 
-Die Messung ist **Task 0** des Plans und noch nicht gemacht.
+Die Messung ist **Task 0** des Plans, gemacht am 2026-12-17 (Ergebnis siehe „Messwerte“ unten).
 - Weicht Fusion in Einzelheiten von diesem Entwurf ab, gilt Fusion. Beispiele: Die Kante am T-Stück wird nicht geteilt, oder Fall 3 wird abgelehnt. Der Umsetzer trägt die Messwerte hier ein und passt die betroffenen Tasks an.
 - Wächst dadurch der Umfang einer Etappe deutlich, wird angehalten und Dennis gefragt.
 
@@ -149,6 +149,27 @@ Die Messung ist **Task 0** des Plans und noch nicht gemacht.
 
 - **Belege:** Die Ergebnisse stehen in der Spec, als Messwerte und nicht als Fusion-Material.
 - **Keine Autodesk-Daten im Repo.** Unsere Prüfkörper werden mit den Maßen nachgebaut.
+
+#### Messwerte (Fusion, 2026-12-17)
+
+Aufbau: Welle r 10, Achse Z, z −20…20 (Deckflächen eben). Werkzeugzylinder durchgehend x −30…30 (Fall 4 nur x 0…30). Fälle 1–3 und 7 Differenz, Fälle 4–6 Vereinigung. Fall 2: Bohrungsachse bei y = 3, Fall 3 bei y = 6, Fall 6 bei y = 0,5. Fall 7: Bohrung in der XZ-Ebene, 60° zur Z-Achse. Volumen in mm³.
+
+| Nr. | Flächen | Kanten | Ecken | Schnittkanten (Art) | Volumen | Abrunden r = 1 |
+|---|---|---|---|---|---|---|
+| 1 | 4 | 4 | 4 | 2 geschlossen, Freiform | 11582,971379 | gelingt (6 F, 8 K, 11559,015013) |
+| 2 | 4 | 4 | 4 | 2 geschlossen, Freiform | 11630,990100 | gelingt (6 F, 8 K, 11599,923821) |
+| 3 | 4 | 4 | 3 | 2 geschlossen, Freiform, mit **einer gemeinsamen Ecke** am Berührpunkt (Acht-Form) | 11809,724186 | scheitert („nicht-mannigfaltige Kante“) |
+| 4 | 5 | 5 | 5 | 2 offene **Ellipsenbögen**, Ecken an den 2 Kreuzungspunkten; Wellenmantel ungeteilt (1 Fläche mit Loch) | 19324,481908 | gelingt (7 F, 7 K, 19329,858689) |
+| 5 | 8 | 8 | 6 | 4 offene **Ellipsenbögen**, 2 Kreuzungsecken; beide Mäntel je in 2 Flächen geteilt | 26082,593203 | gelingt (12 F, 12 K, 26093,346763) |
+| 6 | 6 | 5 | 5 | **1** geschlossene Freiformkurve | 26106,624457 | gelingt (7 F, 7 K, 26116,320821) |
+| 7 | 4 | 4 | 4 | 2 geschlossen, Freiform | 11429,802324 | gelingt (6 F, 8 K, 11399,268964) |
+
+Jede geschlossene Kante hat genau eine Ecke (Kreis wie Schnittkurve).
+
+**Abweichung vom Entwurf (Fusion gilt):**
+- **Fall 3 (Abstand 6 = r_a − r_b) ist keine Berührung,** sondern ein innerer Tangentialfall: Die Schnittkurve ist eine Acht aus zwei geschlossenen Schleifen, die sich im Berührpunkt (0, 10, 0) treffen. Fusion baut den Körper mit einer gemeinsamen Ecke. Reine Berührung ohne Schnitt ist nur der äußere Fall (Achsabstand = r_a + r_b). Die Abrundung muss hier nicht gelingen (Fusion scheitert auch).
+- **Fall 6 ergibt eine Schnittkurve, nicht zwei:** Bei gleichen Radien und versetzten Achsen ist der Bereich mit D(θ) > 0 ein einziges Intervall.
+- Fall 4 und 5 bestätigen den Entwurf: Ellipsen, Kreuzungspunkte als Ecken.
 
 ## Einschränkungen
 
