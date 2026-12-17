@@ -4580,14 +4580,16 @@ Stand: 2026-12-16 (Zweig `feature/tp5c-achsen`). Spec: `docs/superpowers/specs/2
 
 ### Liste für den Handtest gegen Fusion
 
-- [ ] 1. Alle sechs Achsarten anlegen (Konstruieren → Achse …) und ansehen: Vorschau, Richtung, Linie in der Ansicht, Name im Ordner „Konstruktion“.
-- [ ] 2. Eine Achse als Drehachse beim Drehen wählen.
-- [ ] 3. Eine Achse bearbeiten und löschen, wenn andere Schritte sich auf sie beziehen (Doppelklick, Meldung beim Löschen, abhängige Schritte).
-- [ ] 4. Drehsinn bei umgekehrt gezeichneter Linie: Das Ergebnis ist gleich.
-- [ ] 5. Projektionsachse aus: Drehung um eine Achse außerhalb der Profilebene.
-- [ ] 6. M3: „Neuer Körper“ nach einer festen Körperliste; die Liste ist danach leer und der Schritt hängt nicht mehr an den Körpern.
-- [ ] 7. In allen vier Feldern eine Achse in der Ansicht anklicken (Drehen, Ebene unter Winkel, Drehprofil, Zugrichtung).
+- [x] 1. Alle sechs Achsarten anlegen (sechs eigene Einträge im Menü „Konstruieren“ unter den Ebenen, nach einem Trennstrich) und ansehen: Vorschau, Richtung, Linie in der Ansicht, Name im Ordner „Konstruktion“.
+- [x] 2. Eine Achse als Drehachse beim Drehen wählen.
+- [x] 3. Eine Achse bearbeiten und löschen, wenn andere Schritte sich auf sie beziehen (Doppelklick, Meldung beim Löschen, abhängige Schritte).
+- [ ] 4. Drehsinn bei umgekehrt gezeichneter Linie: Das Ergebnis ist gleich. (Nur automatisch geprüft.)
+- [x] 5. Projektionsachse aus: Drehung um eine Achse außerhalb der Profilebene.
+- [x] 6. M3: „Neuer Körper“ nach einer festen Körperliste; die Liste ist danach leer und der Schritt hängt nicht mehr an den Körpern.
+- [ ] 7. In allen vier Feldern eine Achse in der Ansicht anklicken (Drehen, Ebene unter Winkel, Drehprofil, Zugrichtung). (Von Hand nur Drehen geprüft.)
 - [ ] 8. Eine Achse auf einer Körperfläche oder in einer Ebene wählen.
-- [ ] 9. Baumklick bei offenem Fenster „Drehen“.
-- [ ] 10. Abdocken des Achsfensters (auch Klick, Vorschau, Treffpunkt und Doppelklick im Achsfenster).
-- [ ] 11. Kernmeldung bei einer Raumachse durch das Profil (die Meldung der Drehung, wenn die Achse das Profil kreuzt).
+- [x] 9. Baumklick bei offenem Fenster „Drehen“. Befund A (Klick ersetzte eine gewählte Achse nicht) behoben in b7f06b11.
+- [x] 10. Abdocken des Fensters „Drehen“: Baumklick, Klick in der Ansicht und Vorschau gehen.
+- [ ] 11. Kernmeldung bei einer Raumachse durch das Profil (die Meldung der Drehung, wenn die Achse das Profil kreuzt). (Nur automatisch geprüft.)
+
+Handtests 2026-12-16/17: Befund B (Schritt hieß „Rotation: …“) behoben in 9279cbe9, jetzt „Drehen: …“.
