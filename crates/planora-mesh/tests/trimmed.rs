@@ -150,20 +150,22 @@ fn cone_cut_by_a_box() {
     assert!(rel(v, expect) < 0.01, "{v} vs {expect}");
 }
 
-/// Gleich dicke, sich kreuzende Zylinder: benannte Ablehnung (seit C15 vom Schnittrechner der
-/// Freiformflächen, vorher „nicht unterstützt“).
+/// Gleich dicke, sich rechtwinklig kreuzende Zylinder (Achsen schneiden sich in der Mitte beider):
+/// Die Vereinigung gelingt seit TP 6 exakt (zwei Ellipsen als Schnitt, wie in Fusion). Volumen =
+/// Summe beider Zylinder minus Steinmetz-Schnitt 16·r³/3.
 #[test]
-fn unsupported_pair_is_a_clear_error() {
-    let a = k().make_cylinder(2.0, 10.0).unwrap();
+fn equal_crossing_cylinders_unite_exactly() {
+    let (r, l) = (2.0, 10.0);
+    let a = k().make_cylinder(r, l).unwrap();
     let rot =
         DMat4::from_translation(DVec3::new(-5.0, 0.0, 5.0)) * DMat4::from_rotation_y(PI / 2.0);
     let b = k()
-        .transform(&k().make_cylinder(2.0, 10.0).unwrap(), &rot)
+        .transform(&k().make_cylinder(r, l).unwrap(), &rot)
         .unwrap();
-    match k().boolean(&a, &b, BoolOp::Union) {
-        Err(BooleanError::FreeformLimit(msg)) => assert!(msg.contains("Zylinder"), "{msg}"),
-        other => panic!("{:?}", other.map(|_| ())),
-    }
+    let u = k().boolean(&a, &b, BoolOp::Union).unwrap();
+    let expect = 2.0 * PI * r * r * l - 16.0 * r * r * r / 3.0;
+    let v = checked(&u);
+    assert!(rel(v, expect) < 0.005, "{v} vs {expect}");
 }
 
 #[test]
