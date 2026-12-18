@@ -32,6 +32,8 @@ mod compute;
 mod conic_extrude;
 #[path = "control_spline_extrude.rs"]
 mod control_spline_extrude;
+#[path = "cross_hole_sketch.rs"]
+mod cross_hole_sketch;
 #[path = "curvature_analysis.rs"]
 mod curvature_analysis;
 #[path = "dimensions.rs"]

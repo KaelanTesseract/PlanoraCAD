@@ -149,10 +149,22 @@ fn check(
     exact: f64,
     fusion_vol: f64,
 ) {
+    let raw = (s.faces.len(), s.edges.len(), s.vertices.len());
+    assert_eq!(raw, expected_raw, "{what}: raw faces, edges, vertices");
+    check_like_fusion(what, s, fusion, exact, fusion_vol);
+}
+
+/// Wie [`check`], ohne die Rohzahlen (sie hängen von der Lage der Nähte ab).
+fn check_like_fusion(
+    what: &str,
+    s: &Solid,
+    fusion: (usize, usize, usize),
+    exact: f64,
+    fusion_vol: f64,
+) {
     validate(s).unwrap_or_else(|e| panic!("{what}: invalid: {e:?}"));
     assert!(!has_freeform(s), "{what}: exact edges only");
     let raw = (s.faces.len(), s.edges.len(), s.vertices.len());
-    assert_eq!(raw, expected_raw, "{what}: raw faces, edges, vertices");
     let v = volume(s);
     assert!(
         (v - exact).abs() <= 1e-6 * exact,
@@ -368,6 +380,128 @@ fn a_cancel_flag_ends_the_cross_hole() {
         match boolean_cancellable(&a, &b, BoolOp::Difference, &tol, &flag) {
             Err(BooleanError::Cancelled) => {}
             other => panic!("cancel at check {at} of {total}: {:?}", other.map(|_| ())),
+        }
+    }
+}
+
+/// Werkzeug wie [`tool_x`], die Naht aber um `seam` um die Achse gedreht: bei 0 in Richtung +y
+/// (so legt die Skizzenextrusion auf der YZ-Ebene sie an, Handtest-Befund 4a), bei π/2 in +z.
+fn tool_x_seam(r: f64, y: f64, x0: f64, x1: f64, seam: f64) -> Solid {
+    let (s, c) = seam.sin_cos();
+    let xd = DVec3::new(0.0, c, s);
+    let m = DMat4::from_cols(
+        xd.extend(0.0),
+        DVec3::X.cross(xd).extend(0.0),
+        DVec3::X.extend(0.0),
+        DVec3::new(x0, y, 0.0).extend(1.0),
+    );
+    k().transform(&k().make_cylinder(r, x1 - x0).unwrap(), &m)
+        .unwrap()
+}
+
+/// Welle wie [`shaft`], die Naht um `seam` um die z-Achse gedreht (bei π/2 in +y).
+fn shaft_seam(seam: f64) -> Solid {
+    k().transform(&shaft(), &DMat4::from_rotation_z(seam))
+        .unwrap()
+}
+
+/// Handtest-Befund 4a: Die Fälle 1 bis 6 mit Nähten in allen Lagen. Bei Naht in +y läuft die
+/// Naht des Werkzeugs durch den Berührpunkt (0, 10, 0) der Acht (Fall 3) bzw. die Ecken der
+/// Ellipsenbögen (Fälle 4, 5) und berührt dort die Welle; die doppelte Nullstelle liegt nur auf
+/// etwa 1e-7 genau. Früher lief die geschlossene Schleife der Acht dann um 1e-7 über ihren Knick
+/// hinaus, die Ordnung am Knoten kippte, und das Ergebnis war „nicht geschlossen“.
+#[test]
+fn cases_do_not_depend_on_the_seams() {
+    type Case = (
+        &'static str,
+        f64,
+        f64,
+        f64,
+        f64,
+        BoolOp,
+        (usize, usize, usize),
+        f64,
+        f64,
+    );
+    let cases: [Case; 6] = [
+        (
+            "case 1",
+            4.0,
+            0.0,
+            -30.0,
+            30.0,
+            BoolOp::Difference,
+            (4, 4, 4),
+            SHAFT - overlap(4.0, 0.0),
+            11582.971379,
+        ),
+        (
+            "case 2",
+            4.0,
+            3.0,
+            -30.0,
+            30.0,
+            BoolOp::Difference,
+            (4, 4, 4),
+            SHAFT - overlap(4.0, 3.0),
+            11630.990100,
+        ),
+        (
+            "case 3",
+            4.0,
+            6.0,
+            -30.0,
+            30.0,
+            BoolOp::Difference,
+            (4, 4, 3),
+            SHAFT - overlap(4.0, 6.0),
+            11809.724186,
+        ),
+        (
+            "case 4",
+            10.0,
+            0.0,
+            0.0,
+            30.0,
+            BoolOp::Union,
+            (5, 5, 5),
+            SHAFT + PI * 100.0 * 30.0 - 8.0 / 3.0 * 1000.0,
+            19324.481908,
+        ),
+        (
+            "case 5",
+            10.0,
+            0.0,
+            -30.0,
+            30.0,
+            BoolOp::Union,
+            (8, 8, 6),
+            SHAFT + PI * 100.0 * 60.0 - 16.0 / 3.0 * 1000.0,
+            26082.593203,
+        ),
+        (
+            "case 6",
+            10.0,
+            0.5,
+            -30.0,
+            30.0,
+            BoolOp::Union,
+            (6, 5, 5),
+            SHAFT + PI * 100.0 * 60.0 - overlap(10.0, 0.5),
+            26106.624457,
+        ),
+    ];
+    for (what, r, y, x0, x1, op, fusion, exact, fusion_vol) in cases {
+        for shaft_turn in [0.0, PI / 2.0] {
+            for step in 0..8 {
+                let seam = step as f64 * PI / 4.0;
+                let tool = tool_x_seam(r, y, x0, x1, seam);
+                let name = format!("{what}, shaft seam {shaft_turn:.2}, tool seam {step}·45°");
+                let res = k()
+                    .boolean(&shaft_seam(shaft_turn), &tool, op)
+                    .unwrap_or_else(|e| panic!("{name}: {e}"));
+                check_like_fusion(&name, &res, fusion, exact, fusion_vol);
+            }
         }
     }
 }

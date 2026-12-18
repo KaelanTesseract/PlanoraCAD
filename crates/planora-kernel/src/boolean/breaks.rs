@@ -23,11 +23,20 @@ fn period_start(c: &Curve) -> f64 {
 
 /// Parameter von `p` auf der Kurve, falls `p` (innerhalb der Toleranz) auf ihr liegt.
 /// Bei geschlossenen Kurven in `[Anfang, Anfang + Periode)` gefaltet.
+///
+/// Liegt der Punkt einer geschlossenen Kurve innerhalb der Toleranz an ihrem Anfang, gilt genau
+/// der Anfang: Dort kann die Kurve einen Knick haben (Äste aus `quadric_pair` beginnen und enden
+/// an der Berührecke, Befund 4a). Ein Haltepunkt knapp daneben (die doppelte Nullstelle einer
+/// berührenden Nahtkante liegt nur auf `√ε` genau) ließe das Stück über den Knick hinauslaufen;
+/// seine Endtangente käme dann von der anderen Seite des Knicks.
 fn param_on_curve(c: &Curve, p: DVec3, tol: &Tolerance) -> Option<f64> {
     let t = c.project(p);
     let t = match c.period() {
         Some(period) => {
             let a = period_start(c);
+            if c.point(a).distance(p) <= tol.linear {
+                return Some(a);
+            }
             a + (t - a).rem_euclid(period)
         }
         None => t,

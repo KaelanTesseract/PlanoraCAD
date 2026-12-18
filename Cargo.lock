@@ -3419,6 +3419,7 @@ dependencies = [
  "planora-kernel",
  "planora-material",
  "planora-math",
+ "planora-measure",
  "planora-mesh",
  "planora-sketch",
  "planora-step",
