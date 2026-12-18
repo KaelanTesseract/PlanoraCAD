@@ -24,17 +24,18 @@ fn period_start(c: &Curve) -> f64 {
 /// Parameter von `p` auf der Kurve, falls `p` (innerhalb der Toleranz) auf ihr liegt.
 /// Bei geschlossenen Kurven in `[Anfang, Anfang + Periode)` gefaltet.
 ///
-/// Liegt der Punkt einer geschlossenen Kurve innerhalb der Toleranz an ihrem Anfang, gilt genau
-/// der Anfang: Dort kann die Kurve einen Knick haben (Äste aus `quadric_pair` beginnen und enden
-/// an der Berührecke, Befund 4a). Ein Haltepunkt knapp daneben (die doppelte Nullstelle einer
-/// berührenden Nahtkante liegt nur auf `√ε` genau) ließe das Stück über den Knick hinauslaufen;
-/// seine Endtangente käme dann von der anderen Seite des Knicks.
+/// Knickt eine geschlossene Kurve an ihrem Anfang (Äste aus `quadric_pair` beginnen und enden an
+/// der Berührecke, Befund 4a) und liegt der Punkt innerhalb der Toleranz dort, gilt genau der
+/// Anfang. Die Fußpunktsuche träfe sonst eine Stelle knapp hinter dem Anfang oder knapp vor dem
+/// Ende; das Stück liefe dann über den Knick hinaus, und seine Endtangente käme von der anderen
+/// Seite des Knicks. (Den Punkt selbst bestimmt `roots::touch_centre` genau; dies ist die zweite
+/// Sicherung gegen die Rundung der Fußpunktsuche.) Glatte Kurven bleiben unberührt.
 fn param_on_curve(c: &Curve, p: DVec3, tol: &Tolerance) -> Option<f64> {
     let t = c.project(p);
     let t = match c.period() {
         Some(period) => {
             let a = period_start(c);
-            if c.point(a).distance(p) <= tol.linear {
+            if c.point(a).distance(p) <= tol.linear && kinked_at_start(c, a, period, tol) {
                 return Some(a);
             }
             a + (t - a).rem_euclid(period)
@@ -42,6 +43,17 @@ fn param_on_curve(c: &Curve, p: DVec3, tol: &Tolerance) -> Option<f64> {
         None => t,
     };
     (c.point(t).distance(p) <= tol.linear * 10.0).then_some(t)
+}
+
+/// Knickt die geschlossene Kurve an ihrem Anfang `a` (Tangenten am Anfang und am Ende um mehr als
+/// die Winkeltoleranz verschieden)?
+fn kinked_at_start(c: &Curve, a: f64, period: f64, tol: &Tolerance) -> bool {
+    let end = c.domain().map_or(a + period, |(_, b)| b);
+    let (t0, t1) = (c.tangent(a), c.tangent(end));
+    match (t0.try_normalize(), t1.try_normalize()) {
+        (Some(u), Some(v)) => u.angle_between(v) > tol.angular,
+        _ => true,
+    }
 }
 
 /// Punkte, an denen die Randkante `e` die Trägerfläche `other` trifft: Nullstellen, Kantenenden

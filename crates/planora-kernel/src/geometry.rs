@@ -38,10 +38,24 @@ fn nurbs_closed(c: &NurbsCurve) -> bool {
     c.is_closed(Tolerance::default().linear)
 }
 
+/// Rundungsüberhang über ein Bereichsende in Vielfachen von `ε · max(|Ende|, 1)`, der noch als
+/// das Ende selbst gilt. `t0 + (t1 − t0)` landet bei `a ≠ 0` leicht ein paar ulp hinter `b`;
+/// gefaltet wäre das der Anfang, und bei einer am Anfang geknickten Kurve käme die Tangente von
+/// der falschen Seite (Befund 4a, Prüfung M1). Echte Umläufe über die Naht liegen weit darüber.
+const END_OVERHANG_ULPS: f64 = 8.0;
+
 /// Faltet `t` bei geschlossenen Kurven in den Bereich (nur außerhalb, damit die Enden selbst
-/// erhalten bleiben); sonst unverändert (die Auswertung begrenzt dann auf den Bereich).
+/// erhalten bleiben; ein Überhang von wenigen ulp gilt als das Ende); sonst unverändert (die
+/// Auswertung begrenzt dann auf den Bereich).
 fn nurbs_param(c: &NurbsCurve, t: f64) -> f64 {
     let (a, b) = c.domain();
+    let slack = |e: f64| END_OVERHANG_ULPS * f64::EPSILON * e.abs().max(1.0);
+    if t > b && t - b <= slack(b) {
+        return b;
+    }
+    if t < a && a - t <= slack(a) {
+        return a;
+    }
     if t.is_finite() && (t < a || t > b) && nurbs_closed(c) {
         a + (t - a).rem_euclid(b - a)
     } else {
@@ -567,5 +581,35 @@ impl Curve {
             Curve::Ellipse { .. } => CurveKind::Ellipse,
             Curve::Nurbs(_) => CurveKind::Nurbs,
         }
+    }
+}
+
+#[cfg(test)]
+mod end_overhang_tests {
+    use super::*;
+
+    /// Prüfung M1 zu Befund 4a: Geschlossenes, am Anfang geknicktes Dreieck auf [−0,7; 0,3].
+    /// `a + (b − a)` liegt ein ulp hinter `b`; die Tangente dort ist die am Ende, nicht die am
+    /// (gefalteten) Anfang.
+    #[test]
+    fn a_rounding_overhang_at_the_end_is_the_end() {
+        let (a, b) = (-0.7, 0.3);
+        let third = (b - a) / 3.0;
+        let c = NurbsCurve::new(
+            1,
+            vec![a, a, a + third, a + 2.0 * third, b, b],
+            vec![DVec3::ZERO, DVec3::X, DVec3::Y, DVec3::ZERO],
+            vec![1.0; 4],
+        )
+        .unwrap();
+        let curve = Curve::Nurbs(Arc::new(c));
+        let t = a + (b - a);
+        assert!(t > b, "Testannahme: Überhang {t} > {b}");
+        let at_end = curve.tangent(b).normalize();
+        assert!(curve.tangent(t).normalize().distance(at_end) < 1e-12);
+        assert!(curve.tangent(a).normalize().distance(at_end) > 0.1);
+        // Ein echter Umlauf über die Naht wird weiter gefaltet.
+        let wrapped = curve.tangent(b + 0.1 * third).normalize();
+        assert!(wrapped.distance(curve.tangent(a + 0.1 * third).normalize()) < 1e-12);
     }
 }

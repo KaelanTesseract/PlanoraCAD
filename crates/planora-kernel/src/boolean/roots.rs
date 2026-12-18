@@ -22,6 +22,26 @@ pub enum CurveSurface {
     Lies,
 }
 
+/// Höhe der Mulde über dem Extremwert, deren Mitte [`touch_centre`] nimmt, als Anteil der
+/// Längentoleranz. Weit über dem Rundungsrauschen von `g` (etwa ε · Größe, bei Größe 1000 rund
+/// 2e-13) und so klein, dass die Mulde schmal bleibt (bei Krümmung 1/r halbe Breite
+/// `√(2 r · κ)`, ihre Unsymmetrie verschiebt die Mitte nur um O(Breite² / r)).
+const TOUCH_ZONE_FACTOR: f64 = 1e-3;
+
+/// Berührstelle einer doppelten Nullstelle, genauer als das Extremum `te` selbst: `h = ±g` ist dort
+/// quadratisch, `golden_min` landet in der flachen Zone, in der `h` in Gleitkomma konstant ist
+/// (Breite etwa `r · √ε`, wächst mit dem Maßstab; Handtest-Befund 4a). Die Menge `h ≤ he + κ`
+/// liegt dagegen symmetrisch um die echte Berührung; ihre Ränder sind einfache Nullstellen und
+/// werden genau gefunden. Reicht die Mulde bis an ein Fensterende, bleibt `te`.
+fn touch_centre(lo: f64, hi: f64, te: f64, h: impl Fn(f64) -> f64, he: f64, lin: f64) -> f64 {
+    let level = he + lin * TOUCH_ZONE_FACTOR;
+    let above = |t: f64| h(t) - level;
+    if !(above(lo) > 0.0 && above(hi) > 0.0 && above(te) <= 0.0) {
+        return te;
+    }
+    0.5 * (bisect(lo, te, &above) + bisect(te, hi, &above))
+}
+
 /// Nullstelle von `g` zwischen `a` und `b` (Vorzeichenwechsel vorausgesetzt) durch Halbieren.
 fn bisect(mut a: f64, mut b: f64, g: &impl Fn(f64) -> f64) -> f64 {
     let mut ga = g(a);
@@ -128,7 +148,7 @@ pub fn curve_surface_roots(
                 return false;
             }
             if ge.abs() <= lin {
-                let mut te = te;
+                let mut te = touch_centre(lo, hi, te, |t| sgn * g(t), sgn * ge, lin);
                 if seam {
                     // in den Parameterbereich zurückfalten
                     if (te - t0) * dir < 0.0 {

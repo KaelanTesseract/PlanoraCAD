@@ -4,14 +4,14 @@
 //! Drehung; die Skizzenextrusion legt die Naht des Werkzeugs dagegen in die Richtung der x-Achse
 //! der Skizze, auf der YZ-Ebene also nach +y: genau durch den Berührpunkt (0, 10, 0) der Acht.
 //! Dort meldete das Abziehen „Das Ergebnis ist nicht geschlossen“ (behoben in
-//! `boolean::breaks::param_on_curve`).
+//! `boolean::roots::touch_centre`, zweite Sicherung `boolean::breaks::param_on_curve`).
 
 use planora_feature::planes::{PlaneBase, PlaneDef, PlaneFeature};
 use planora_feature::*;
-use planora_i18n::tr;
-use planora_kernel::{BoolOp, Edge, Id, Solid, Vertex, validate};
+use planora_kernel::{BoolOp, Edge, Face, Id, Solid, Vertex, validate};
 use planora_math::{DVec2, DVec3, PI};
 use planora_sketch::model::Sketch;
+use std::collections::HashMap;
 
 const SHAFT: f64 = PI * 100.0 * 40.0;
 
@@ -174,6 +174,66 @@ fn assert_figure_eight(what: &str, s: &Solid) {
         .map(|(_, e)| usize::from(e.start == at[0]) + usize::from(e.end == at[0]))
         .sum();
     assert_eq!(ends, 4, "{what}: Enden der Schnittkanten im Berührpunkt");
+    assert_eq!(fusion_counts(s), (4, 4, 3), "{what}: Zählung wie Fusion");
+}
+
+/// Flächen, Kanten, Ecken gezählt wie Fusion (wie im Kerneltest `boolean_cross_hole`): ohne
+/// Nahtkanten; Kanten, die an einer Ecke glatt ineinander übergehen, zählen als eine; eine
+/// geschlossene Kante ohne echte Ecke zählt als eine Ecke.
+fn fusion_counts(s: &Solid) -> (usize, usize, usize) {
+    let mut users: HashMap<Id<Edge>, Vec<Id<Face>>> = HashMap::new();
+    for (fid, f) in s.faces.iter() {
+        for lp in std::iter::once(&f.outer).chain(f.inner.iter()) {
+            for he in &lp.half_edges {
+                users.entry(he.edge).or_default().push(fid);
+            }
+        }
+    }
+    let real: Vec<Id<Edge>> = s
+        .edges
+        .iter()
+        .map(|(id, _)| id)
+        .filter(|id| users.get(id).is_some_and(|u| u.len() == 2 && u[0] != u[1]))
+        .collect();
+    let mut ends: HashMap<Id<Vertex>, Vec<(usize, DVec3)>> = HashMap::new();
+    for (n, &id) in real.iter().enumerate() {
+        let e = &s.edges[id];
+        let d = (e.t1 - e.t0).signum();
+        ends.entry(e.start)
+            .or_default()
+            .push((n, e.curve.tangent(e.t0).normalize() * d));
+        ends.entry(e.end)
+            .or_default()
+            .push((n, -e.curve.tangent(e.t1).normalize() * d));
+    }
+    fn root(p: &mut [usize], mut i: usize) -> usize {
+        while p[i] != i {
+            p[i] = p[p[i]];
+            i = p[i];
+        }
+        i
+    }
+    let mut parent: Vec<usize> = (0..real.len()).collect();
+    let mut kept = 0;
+    let mut has_corner = vec![false; real.len()];
+    for list in ends.values() {
+        if list.len() == 2 && list[0].1.dot(list[1].1) < -(1.0 - 1e-9) {
+            let (a, b) = (root(&mut parent, list[0].0), root(&mut parent, list[1].0));
+            parent[a] = b;
+        } else {
+            kept += 1;
+            for &(n, _) in list {
+                has_corner[n] = true;
+            }
+        }
+    }
+    let mut chains: HashMap<usize, bool> = HashMap::new();
+    for (n, corner) in has_corner.iter().enumerate() {
+        let r = root(&mut parent, n);
+        *chains.entry(r).or_default() |= corner;
+    }
+    let closed = chains.values().filter(|c| !**c).count();
+    (s.faces.len(), chains.len(), kept + closed)
 }
 
 /// Befund 4a: Kreis Ø8 auf der YZ-Ebene um (6, 0), symmetrisch 30, Abziehen.
@@ -220,25 +280,20 @@ fn figure_eight_from_an_offset_plane() {
     }
 }
 
-/// Gegenprobe: knapp neben der Berührung (y = 6 ± 1e-7, ± 1e-4) entsteht ein gültiger Körper
-/// mit dem Volumen der Lage oder eine benannte Meldung, nie ein kaputter Körper und nie „nicht
-/// geschlossen“.
+/// Gegenprobe: knapp neben der Berührung (y = 6 ± 1e-7, ± 1e-4) entsteht immer ein gültiger
+/// Körper mit 4 Flächen und dem Volumen der Lage (keine Meldung, auch kein „nicht geschlossen“).
 #[test]
-fn near_the_touch_gives_a_body_or_a_named_message() {
-    let not_closed = tr!("kernel-boolean-not-closed");
+fn near_the_touch_gives_a_valid_body() {
     for dy in [-1e-4, -1e-7, 1e-7, 1e-4] {
         let y = 6.0 + dy;
         let mut d = Document::new();
         let w = shaft(&mut d);
         let b = bore_yz(&mut d, y, 4.0);
         let r = combine(&mut d, w, b, BoolOp::Difference);
-        match result(&d, r) {
-            Ok(s) => {
-                validate(&s).unwrap_or_else(|e| panic!("y = {y}: ungültig: {e:?}"));
-                assert_volume(&format!("y = {y}"), &s, SHAFT - overlap(4.0, y));
-            }
-            Err(m) => assert!(!m.contains(&not_closed), "y = {y}: {m}"),
-        }
+        let s = result(&d, r).unwrap_or_else(|m| panic!("y = {y}: {m}"));
+        validate(&s).unwrap_or_else(|e| panic!("y = {y}: ungültig: {e:?}"));
+        assert_eq!(s.faces.len(), 4, "y = {y}: Flächen");
+        assert_volume(&format!("y = {y}"), &s, SHAFT - overlap(4.0, y));
     }
 }
 

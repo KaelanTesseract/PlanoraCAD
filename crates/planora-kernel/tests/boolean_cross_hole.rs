@@ -505,3 +505,46 @@ fn cases_do_not_depend_on_the_seams() {
         }
     }
 }
+
+/// Befund 4a, Nachprüfung I1: dieselbe Acht um `scale` vergrößert (Welle r = 10·scale). Die
+/// doppelte Nullstelle der berührenden Naht ist nur auf etwa r·√ε genau; ab r ≈ 70 ist das mehr
+/// als die Längentoleranz.
+#[test]
+fn scaled_figure_eight_is_like_fusion() {
+    for scale in [1.0, 10.0, 100.0] {
+        let m = DMat4::from_scale(DVec3::splat(scale));
+        let shaft = k().transform(&shaft(), &m).unwrap();
+        for step in 0..8 {
+            let seam = step as f64 * PI / 4.0;
+            let tool = k()
+                .transform(&tool_x_seam(4.0, 6.0, -30.0, 30.0, seam), &m)
+                .unwrap();
+            let name = format!("scale {scale}, tool seam {step}·45°");
+            let res = k()
+                .boolean(&shaft, &tool, BoolOp::Difference)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            // Genau eine Ecke nahe dem Berührpunkt: keine Kantenstücke von r·√ε Länge am Knick.
+            let touch = DVec3::new(0.0, 10.0 * scale, 0.0);
+            let near = res
+                .vertices
+                .iter()
+                .filter(|(_, v)| v.point.distance(touch) <= 1e-3 * scale)
+                .count();
+            assert_eq!(near, 1, "{name}: corners near the touching point");
+            assert!(
+                res.vertices
+                    .iter()
+                    .any(|(_, v)| v.point.distance(touch) <= 1e-9 * scale),
+                "{name}: corner exactly at the touching point"
+            );
+            let k3 = scale * scale * scale;
+            check_like_fusion(
+                &name,
+                &res,
+                (4, 4, 3),
+                (SHAFT - overlap(4.0, 6.0)) * k3,
+                11809.724186 * k3,
+            );
+        }
+    }
+}
