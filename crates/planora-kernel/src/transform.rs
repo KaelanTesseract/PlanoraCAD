@@ -2,6 +2,7 @@ use crate::error::KernelError;
 use crate::geometry::{Curve, Surface, UvRect};
 use crate::topology::{Face, Loop, Solid};
 use planora_math::DMat4;
+use planora_math::nurbs::NurbsCurve;
 use std::sync::Arc;
 
 impl Solid {
@@ -59,7 +60,8 @@ impl Solid {
 }
 
 /// Freiformkurven behalten ihren Parameter (die Kontrollpunkte werden abgebildet); die Prüfung
-/// läuft erneut (etwa Koordinatengrenze nach starker Skalierung).
+/// läuft erneut (etwa Koordinatengrenze nach starker Skalierung). Beim Vergrößern verlieren
+/// exakte Quadrik-Schnittkurven ihr Kennzeichen (siehe unten).
 fn transform_curve(
     c: &Curve,
     t0: f64,
@@ -97,14 +99,27 @@ fn transform_curve(
             t0,
             t1,
         ),
-        Curve::Nurbs(c) => (
-            Curve::nurbs(
-                c.transformed(|p| m.transform_point3(p))
-                    .map_err(|e| KernelError::InvalidCurve(e.to_string()))?,
-            ),
-            t0,
-            t1,
-        ),
+        Curve::Nurbs(c) => {
+            let map = |p| m.transform_point3(p);
+            // Das Kennzeichen `exact_quadric` sagt zu, dass die Kurve höchstens 0,5 · tol.linear
+            // neben beiden Flächen liegt. Vergrößern vergrößert diesen Abstand mit: Dann fällt das
+            // Kennzeichen weg (`NurbsCurve::new`), und die Kante gilt wieder als Freiform.
+            let n = if s > 1.0 + 1e-9 {
+                NurbsCurve::new(
+                    c.degree(),
+                    c.knots().knots().to_vec(),
+                    c.control_points().iter().map(|&p| map(p)).collect(),
+                    c.weights().to_vec(),
+                )
+            } else {
+                c.transformed(map)
+            };
+            (
+                Curve::nurbs(n.map_err(|e| KernelError::InvalidCurve(e.to_string()))?),
+                t0,
+                t1,
+            )
+        }
     })
 }
 

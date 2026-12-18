@@ -47,6 +47,29 @@ fn transformed_keeps_exact_quadric() {
     assert!(!curve_is_freeform(&e.curve));
 }
 
+/// Gleichmäßiges Skalieren vergrößert auch den Abstand der Kurve zu den Flächen (Zusage:
+/// höchstens 0,5 · tol.linear). Ab einem Faktor über 1 fällt das Kennzeichen darum weg; beim
+/// Verkleinern (der Abstand schrumpft mit) und bei starren Abbildungen bleibt es.
+#[test]
+fn enlarging_drops_exact_quadric() {
+    let s = solid_with(Curve::nurbs(ring(true)));
+    let flagged = |m: DMat4| {
+        let t = s.transformed(&m).unwrap();
+        let (_, e) = t.edges.iter().next().unwrap();
+        let Curve::Nurbs(n) = &e.curve else {
+            panic!("expected a NURBS edge");
+        };
+        assert_eq!(n.is_exact_quadric(), !curve_is_freeform(&e.curve));
+        n.is_exact_quadric()
+    };
+    assert!(!flagged(DMat4::from_scale(DVec3::splat(3.0))));
+    assert!(!flagged(
+        DMat4::from_rotation_z(0.3) * DMat4::from_scale(DVec3::splat(1.001))
+    ));
+    assert!(flagged(DMat4::from_scale(DVec3::splat(0.5))));
+    assert!(flagged(DMat4::from_scale(DVec3::new(-1.0, 1.0, 1.0))));
+}
+
 #[test]
 fn unflagged_nurbs_stays_freeform() {
     assert!(curve_is_freeform(&Curve::nurbs(ring(false))));

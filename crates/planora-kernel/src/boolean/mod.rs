@@ -70,7 +70,8 @@ use planora_math::{DVec3, Frame, Tolerance};
 use std::sync::atomic::AtomicBool;
 
 /// Exakter Schnitt zweier Zylinder mit nicht parallelen Achsen, dazu die größte Zahl
-/// Stützpunkte einer Schleife. Nur für Tests; der Einbau in den Schnittweg folgt mit TP 6 Task 5.
+/// Stützpunkte einer Schleife. Nur für Tests; der Schnittweg nutzt die Rechnung über
+/// `imprint::meeting`.
 #[doc(hidden)]
 pub fn cylinder_cylinder_for_tests(
     fa: &Frame,
@@ -83,7 +84,7 @@ pub fn cylinder_cylinder_for_tests(
 }
 
 /// Kreuzungspunkte der Kurven untereinander (`quadric_pair::curve_crossings`). Nur für Tests;
-/// der Einbau als Haltepunkte folgt mit TP 6 Task 5.
+/// im Schnittweg werden sie über `quadric_pair::cylinder_crossings` zu Haltepunkten.
 #[doc(hidden)]
 pub fn curve_crossings_for_tests(cs: &[Curve], tol: &Tolerance) -> Vec<DVec3> {
     quadric_pair::curve_crossings(cs, tol)

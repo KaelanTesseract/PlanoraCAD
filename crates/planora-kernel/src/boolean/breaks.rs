@@ -77,7 +77,8 @@ pub(super) fn breakpoints(
 
 /// Wie [`breakpoints`]; dazu die Zahl der vorderen Einträge, die echte Haltepunkte sind
 /// (Kantentreffer, Pole, Kegelspitzen). Dahinter stehen nur noch die Enden offener
-/// Freiformkurven, die die Endenprüfung nach dem Einprägen nicht als Haltepunkt zählen darf.
+/// Freiformkurven; die Endenprüfung nach dem Einprägen zählt sie nur als Haltepunkt, wenn sie auf
+/// dem Rand einer der beiden Flächen liegen (`imprint::pair_sections`).
 pub(super) fn breakpoints_counted(
     c: &Curve,
     hits: &[DVec3],

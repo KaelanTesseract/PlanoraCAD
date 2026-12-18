@@ -203,10 +203,10 @@ fn offset_cross_hole() {
 
 /// Fall 3: Bohrung Ø8 mit Achse bei y = 6 (= 10 − 4): innere Tangentialität, die Schnittkurve
 /// ist eine Acht aus zwei Schleifen mit gemeinsamer Ecke im Berührpunkt (0, 10, 0). Fusion baut
-/// den Körper (4 Flächen, 4 Kanten, 3 Ecken); unsere Pipeline ebenso. Der Name des Tests hält
-/// die Vorgabe fest: wie Fusion oder eine benannte Meldung, nie ein stilles Falschergebnis.
+/// den Körper (4 Flächen, 4 Kanten, 3 Ecken); unsere Pipeline ebenso. Der Test verlangt das
+/// Ergebnis wie Fusion (eine benannte Meldung wäre hier ein Fehler).
 #[test]
-fn tangent_cross_hole_is_like_fusion_or_named_error() {
+fn tangent_cross_hole_is_like_fusion() {
     let r = k()
         .boolean(&shaft(), &tool_x(4.0, 6.0, -30.0, 30.0), BoolOp::Difference)
         .unwrap();

@@ -362,8 +362,9 @@ enum Meeting {
 struct PairSections {
     to_a: Vec<Seg>,
     to_b: Vec<Seg>,
-    /// Haltepunkte auf den Schnittkurven (Kantentreffer, Kreuzungen, Pole, Kegelspitzen; nicht
-    /// die Enden offener Freiformkurven), für die Endenprüfung.
+    /// Haltepunkte auf den Schnittkurven (Kantentreffer, Kreuzungen, Pole, Kegelspitzen; Enden
+    /// offener Freiformkurven nur, wenn sie auf dem Rand einer der beiden Flächen liegen), für
+    /// die Endenprüfung.
     stops: Vec<DVec3>,
 }
 
@@ -511,6 +512,18 @@ fn pair_sections(fa: &Prepared, fb: &Prepared, m: &Meeting, hits: &[DVec3]) -> P
             for c in cs {
                 let (ts, n) = breakpoints_counted(c, hits, &[&ga.surface, &gb.surface], ptol);
                 out.stops.extend(ts[..n].iter().map(|&t| c.point(t)));
+                // Enden offener Freiformäste, die auf dem Rand einer der beiden Flächen liegen,
+                // sind bekannte Punkte (Haltepunkte): Tritt ein Ast streifend über den Rand der
+                // Partnerfläche aus, liegt der Kantentreffer dort längs der Kurve mehr als `ptol`
+                // vom Astende entfernt; das Splitterstück dazwischen endet im Inneren der eigenen
+                // Fläche, aber auf dem Rand der Partnerfläche. Astenden im Inneren beider Flächen
+                // bleiben offene Enden und werden gemeldet.
+                out.stops.extend(
+                    ts[n..]
+                        .iter()
+                        .map(|&t| c.point(t))
+                        .filter(|&p| on_rim(ga, p, ptol.linear) || on_rim(gb, p, ptol.linear)),
+                );
                 // Kein Längenabgleich zwischen `to_a` und `to_b` (Spec Abschnitt 4): Beide Seiten
                 // kommen aus derselben Stückliste, ein Abgleich könnte hier nichts prüfen. Ein
                 // künftiger Weg, der die Stücke beider Seiten getrennt erzeugt, braucht dort einen
@@ -895,6 +908,7 @@ mod tests {
     use crate::boolean::general::calls_for_tests;
     use crate::{AnalyticKernel, Kernel, Profile, ProfileLoop};
     use planora_math::{DMat4, DVec2, Frame};
+    use std::sync::Arc;
 
     fn k() -> AnalyticKernel {
         AnalyticKernel::default()
@@ -1076,6 +1090,135 @@ mod tests {
             };
             assert_eq!((a, b), want);
         }
+    }
+
+    /// Endenprüfung der Stücke eines Paars allein: je Fläche des Paars ihre Stücke gegen die
+    /// Haltepunkte aus [`pair_sections`] mit den Haltepunkt-Kandidaten `hits`.
+    fn pair_ends(
+        fa: &Prepared,
+        fb: &Prepared,
+        m: &Meeting,
+        hits: &[DVec3],
+    ) -> Result<(), BooleanError> {
+        let Meeting::Curves { ptol, .. } = m else {
+            panic!("no cut curves")
+        };
+        let out = pair_sections(fa, fb, m, hits);
+        assert!(
+            !out.to_a.is_empty() && !out.to_b.is_empty(),
+            "no cut pieces"
+        );
+        let pairs = [PairEnds {
+            names: (
+                surface_name(&fa.geom.surface),
+                surface_name(&fb.geom.surface),
+            ),
+            tol: ptol.linear,
+            stops: out.stops,
+        }];
+        for (g, sections) in [(&fa.geom, out.to_a), (&fb.geom, out.to_b)] {
+            let org = vec![(0, ptol.linear); sections.len()];
+            let w = FaceWork {
+                geom: g.clone(),
+                sections,
+                bbox: (DVec3::ZERO, DVec3::ZERO),
+            };
+            face_ends(&w, &org, &pairs)?;
+        }
+        Ok(())
+    }
+
+    /// Ein Freiformast endet auf dem Rand der Partnerfläche, und der Kantentreffer dort liegt
+    /// weiter als `ptol` vom Astende entfernt (streifender Austritt, Schlussprüfung Important 1).
+    /// Nachgestellt auf dem alten Weg (Ebene `x = 3` gegen den Kegelstumpf über den numerischen
+    /// Schnittrechner): Der Hyperbelast wird am Treffer auf dem Randkreis des Kegels beschnitten,
+    /// der Treffer selbst um `3 · ptol` ins Innere der Kegelfläche verschoben. Das Splitterstück
+    /// zwischen Astende und Treffer landet auf der Ebene; sein Ende liegt dort im Inneren, aber auf
+    /// dem Rand der Partnerfläche und ist damit kein offenes Ende. Ein Astende im Inneren beider
+    /// Flächen bleibt eine Lücke.
+    #[test]
+    fn a_freeform_branch_ending_on_the_partner_rim_is_no_gap() {
+        let tol = Tolerance::default();
+        let c = frustum();
+        let b = {
+            let q = k().make_box(DVec3::new(11.0, 16.0, 4.0)).unwrap();
+            k().transform(&q, &DMat4::from_translation(DVec3::new(-8.0, -8.0, -1.0)))
+                .unwrap()
+        };
+        let _alt = legacy_paths_for_tests();
+        let (pc, pb) = (prepare(&c, &tol).unwrap(), prepare(&b, &tol).unwrap());
+        let mut branches = 0;
+        for fa in &pc {
+            for fb in &pb {
+                if !candidate(fa, fb, &tol) {
+                    continue;
+                }
+                let Some(Meeting::Curves {
+                    cs,
+                    freeform: true,
+                    ptol,
+                    ..
+                }) = meeting(fa, fb, &tol).unwrap()
+                else {
+                    continue;
+                };
+                let hits = pair_hits(fa, fb, &tol, None);
+                for c in &cs {
+                    let Curve::Nurbs(n) = c else { continue };
+                    if c.period().is_some() {
+                        continue;
+                    }
+                    let (ts, nh) =
+                        breakpoints_counted(c, &hits, &[&fa.geom.surface, &fb.geom.surface], &ptol);
+                    let mut ts = ts[..nh].to_vec();
+                    ts.sort_by(|x, y| x.total_cmp(y));
+                    // Erster Treffer auf dem Rand des Kegels (nicht dem der Ebene) und der nächste
+                    // dahinter: Dazwischen liegt der Ast in beiden Flächen.
+                    let rim = |t: f64| {
+                        let p = c.point(t);
+                        on_rim(&fa.geom, p, ptol.linear) && !on_rim(&fb.geom, p, ptol.linear)
+                    };
+                    let Some(i) = ts.iter().position(|&t| rim(t)) else {
+                        continue;
+                    };
+                    let (t0, t1) = (ts[i], ts[i + 1]);
+                    let (_, u1) = n.domain();
+                    let from = |u: f64| Curve::Nurbs(Arc::new(n.sub_curve(u, u1).unwrap()));
+                    // Treffer um 3·ptol längs der Kurve nach innen versetzt.
+                    let p0 = c.point(t0);
+                    let mut t = t0;
+                    while c.point(t).distance(p0) < 3.0 * ptol.linear {
+                        t += (t1 - t0) * 1e-6;
+                    }
+                    let mut moved: Vec<DVec3> = ts.iter().map(|&t| c.point(t)).collect();
+                    moved[i] = c.point(t);
+                    branches += 1;
+                    let m = Meeting::Curves {
+                        cs: vec![from(t0)],
+                        freeform: true,
+                        ptol,
+                        crossings: vec![],
+                    };
+                    assert_eq!(pair_ends(fa, fb, &m, &moved), Ok(()));
+                    // Derselbe Ast, mitten zwischen den beiden Treffern beschnitten: Das Astende
+                    // liegt im Inneren beider Flächen und wird gemeldet.
+                    let m = Meeting::Curves {
+                        cs: vec![from(0.5 * (t0 + t1))],
+                        freeform: true,
+                        ptol,
+                        crossings: vec![],
+                    };
+                    assert!(
+                        matches!(
+                            pair_ends(fa, fb, &m, &moved[i + 1..]),
+                            Err(BooleanError::IntersectionGap { .. })
+                        ),
+                        "inner branch end not reported"
+                    );
+                }
+            }
+        }
+        assert!(branches > 0, "no open freeform branch");
     }
 
     /// Ebene tangential an einer Mantellinie: kein Stück, kein Fehler. Schräge Ebene durch die

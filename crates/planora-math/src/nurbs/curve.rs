@@ -11,8 +11,9 @@ pub struct NurbsCurve {
     knots: KnotVector,
     control: Vec<DVec3>,
     weights: Vec<f64>,
-    /// Kennzeichen: die Kurve stellt eine exakte Quadrik-Schnittkurve dar (Anpassung an beide
-    /// Flächen bis auf Rundung, nicht nur bis auf Toleranz). Zählt nicht zur Gleichheit.
+    /// Kennzeichen: die Kurve stellt eine exakte Quadrik-Schnittkurve dar; sie liegt höchstens
+    /// 0,5 · tol.linear neben beiden Flächen, auch zwischen den Stützpunkten (Freiformkurven
+    /// nur bis auf die weitere Freiform-Toleranz). Zählt nicht zur Gleichheit.
     exact_quadric: bool,
 }
 
