@@ -23,7 +23,7 @@
 - **Genauigkeit:** Kurvenpunkte der exakten Wege liegen auf beiden Flächen innerhalb von `0.5 * tol.linear`, auch zwischen den Stützpunkten.
 - **Toleranzen:** Schwellen werden aus `Tolerance` abgeleitet, keine neuen festen Epsilon-Werte. Ausnahme ist eine benannte Konstante mit Kommentar, deren Wert ein Test belegt (z. B. `MAX_EXACT_POINTS`).
 - **Kein neues Dateiformat:** `FORMAT_VERSION` bleibt 36. Keine neue Abhängigkeit.
-- **Schalter:** Die neuen exakten Wege laufen nur, wenn `compare::shortcuts()` gilt, wie bei `plane_cone` in `imprint::meeting`. Ohne Schalter läuft der bisherige C15-Weg unverändert.
+- **Schalter:** Die neuen exakten Wege laufen nur, wenn `compare::shortcuts()` gilt, wie bei `plane_cone` in `imprint::meeting`. Ohne Schalter läuft der bisherige C15-Weg unverändert. (Vermerk nach der Schlussprüfung: Die Prüfungen aus Task 7 und 8 laufen auch ohne `shortcuts()`; der C15-Weg rechnet dieselben Schnitte, meldet Lücken aber jetzt. Siehe `offene-punkte.md`, TP 6, „Grenzen der Sicherheitsnetze“.)
 - **Budget und Parallelität:** Die neuen Wege rufen `super::budget::check()?` auf wie die übrigen Schnittwege. Paare ohne Freiform laufen parallel (`budget::par_map`).
 - **Cargo:** Jeder Lauf mit `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0`. Nie `cargo … | head`; die Ausgabe in eine Datei im Scratchpad leiten und ganz lesen.
 - **Tests:**
@@ -233,7 +233,7 @@
 - Produces:
   - `BooleanError::IntersectionGap { a: &'static str, b: &'static str }`. Der Text kommt über `tr!` mit beiden Flächennamen (`surface_label`). In `is_limit` (error.rs Z. 83) zählt die Variante wie `FreeformLimit`.
   - `fn check_ends(work: &[FaceWork], origin: &[Vec<(usize, f64)>]) -> Result<(), BooleanError>`. Je Stück merkt `origin` das Partnerpaar und `ptol`. Jedes Ende liegt (a) auf dem Rand der Fläche, (b) an einem anderen Ende derselben Fläche oder (c) an einem Halte- bzw. Kreuzungspunkt. Toleranz: die eigene `ptol`, bei zwei Enden die größere der beiden.
-  - Abgleich der Stücklänge zwischen den Partnerflächen eines Paars: Abweichung ≤ `4 * ptol` je Stückende.
+  - ~~Abgleich der Stücklänge zwischen den Partnerflächen eines Paars: Abweichung ≤ `4 * ptol` je Stückende.~~ Entfallen: Beide Seiten kommen aus derselben Stückliste, der Abgleich könnte nichts prüfen (Kommentar in `pair_sections`).
 
 - [ ] **Step 1: Failing test** `a_cut_curve_with_an_open_end_is_reported`: Ein `FaceWork` mit einem künstlich gekürzten Stück (Test-Hilfe im Modul, `#[cfg(test)]`) → `Err(IntersectionGap)`.
 - [ ] **Step 2:** Umsetzen.

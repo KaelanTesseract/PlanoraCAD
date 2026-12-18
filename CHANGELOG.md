@@ -6,7 +6,7 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ### Neu
 
-- Querbohrungen werden jetzt genau berechnet: Eine runde Bohrung quer durch eine Welle, auch außermittig oder schräg, hat glatte Kanten, die genau auf Welle und Bohrung liegen. Flächen, Kanten und Ecken zählt das Programm wie Fusion. Eine zweite Bohrung im selben Teil bleibt genauso genau.
+- Querbohrungen werden jetzt genau berechnet: Eine runde Bohrung quer durch eine Welle, auch außermittig oder schräg, hat glatte Kanten, die genau auf Welle und Bohrung liegen. Flächen, Kanten und Ecken zählt das Programm wie Fusion, wenn man die Nahtkanten nicht mitzählt (jeder Zylindermantel hat bei uns eine Naht, die Fusion nicht zeigt). Eine zweite Bohrung im selben Teil bleibt genauso genau.
 - T-Stück und Kreuzstück aus zwei gleich dicken Rohren lassen sich jetzt bauen. Vorher lehnte das Programm sie ab. Die Kanten sind wie in Fusion Ellipsenbögen, die sich an zwei Punkten kreuzen.
 - Liest das Programm eine STEP-Datei mit solchen Bohrungen ein, erkennt es die Kanten wieder als genau.
 
