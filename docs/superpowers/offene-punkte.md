@@ -4691,3 +4691,12 @@ Gemessen am 2026-12-19 mit einem Wegwerf-Test (nicht eingecheckt): alle Schnittk
 - [ ] Fall 11 (Kugel im Kegel, Differenz): r = 1 an der Kugel–Kegel-Kante. Ziel: 5 Flächen, 5 Kanten, etwa 7130,89 mm³.
 - [ ] Fall 13 (Kegelspitze auf dem Mantel): r = 1 an den zwei Kanten, die in der Spitze enden. Ziel: 6 Flächen, 8 Kanten, etwa 11972,17 mm³.
 - Gemeinsame Voraussetzungen: Ecken mit nur zwei Flächen an Nahtteilungen einer glatten Kante (Rundung läuft über die Teilung hinweg), Ecken an einer Kegelspitze, und ein Schnittweg der Rundung, der Quadrikpaare wie `imprint::meeting` exakt rechnet (heute schneidet die Rundung über `intersect_surfaces`).
+
+## TP 7 E1: Fusion-Abgleich unvollständig (2026-12-19)
+
+Die Fusion-Verbindung brach während der Messung ab. Gemessen sind nur Dialogaufbau, deutsche Methodennamen, Standardebenen-Rahmen und das Feld „Größe“ bei Versatz. Nachzuholen laut `docs/superpowers/specs/2026-12-19-tp7-fusion-abgleich.md`, Abschnitt 8:
+
+- [ ] Vergleichsfälle der neuen Methoden (lotrecht eben U/V, gekrümmt, zwei Kanten, entlang Pfad, Versatz + Bis Objekt) messen, bevor Task 2 die Testwerte festschreibt.
+- [ ] Ausdehnung („Größe“) und Felder je übriger Methode und je Achsenmethode, englische Namen, Typ-Wechsel beim Bearbeiten, Standardkantenlänge einer Ebene.
+- [ ] Menüname „Lotrechte Ebene“ (Fusion) statt „Senkrechte Ebene“ (Spec) übernehmen; „Mittelfläche“ und „Ebene an Winkel“ weichen im jetzigen `de.ftl` ab.
+- Beibehaltene Abweichung (aus der Spec): Typ beim Bearbeiten nicht änderbar (Begründung in Spec 5.1), bis Fusion dazu gemessen ist.
