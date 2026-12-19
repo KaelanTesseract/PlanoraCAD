@@ -64,7 +64,7 @@ Aufbau wie Etappe 1, also Welle r 10, Achse Z, z −20…20. Volumen in mm³. Di
 | 10 | Kegelstumpf A: Achse Z, r 10 bei z −20, r 5 bei z 20. Kegelstumpf B: Achse X, r 2 bei x −30, r 6 bei x 30 | A minus B |
 | 11 | Kegelstumpf A wie 10; Kugel r 5, Mittelpunkt (8, 0, 0) | A minus Kugel |
 | 12 | Monge: Kegel mit Spitze bei (−20, 0, 0), Achse X, halber Öffnungswinkel 30°, bis x 30 (Abstand Ursprung–Mantel = 10 = Wellenradius) | Welle minus Kegel |
-| 13 | Kegelspitze auf dem Mantel: Spitze bei (10, 0, 0), Achse −X, Höhe 10, Grundkreis r 5 | Welle minus Kegel |
+| 13 | Kegelspitze auf dem Mantel: Spitze bei (10, 0, −10), Achse Z, Höhe 20, Grundkreis r 8 (nach der Messung geändert, siehe Spec) | Welle minus Kegel |
 
 - [ ] **Step 1:** Fusion-Werkzeuge laden. Ein ToolSearch mit `select:mcp__Autodesk_Fusion__fusion_mcp_execute,mcp__Autodesk_Fusion__fusion_mcp_read`. Fusion muss laufen. Läuft es nicht, Dennis fragen und anhalten.
 - [ ] **Step 2:** Die Fälle 8–13 per API in einem neuen, nicht gespeicherten Dokument bauen und messen wie in Etappe 1 Task 0.
@@ -174,7 +174,7 @@ Aufbau wie Etappe 1, also Welle r 10, Achse Z, z −20…20. Volumen in mm³. Di
     - Zylinder–Zylinder mit gleichen Radien bleibt bei `equal_radii_ellipses`.
 
 - [ ] **Step 1: Failing tests**
-  - `apex_on_cylinder_is_a_vertex` (Fall 13, Review Focus 3): Kurven exakt; `pair_crossings` liefert die Spitze (10, 0, 0) bis `tol.linear`.
+  - `apex_on_cylinder_is_a_vertex` (Fall 13, Review Focus 3): Kurven exakt; `pair_crossings` liefert die Spitze (10, 0, −10) bis `tol.linear`.
   - `apex_on_sphere_is_named` (Review Focus 3): Kugel r 5 im Ursprung, Kegel mit Spitze bei (5, 0, 0), Achse X → `quadric_quadric` gibt `Unsupported`, keine Panik. Im Booleschen Weg ist das Ergebnis gültig (C15) oder `BooleanError::Unsupported` mit dem Text aus `kernel-boolean-cone-apex`.
   - `monge_cylinder_cone_gives_two_ellipses` (Fall 12): 2 `Curve::Ellipse`, 2 Kreuzungspunkte.
   - `monge_cone_cone_gives_two_conics`: zwei gleiche Kegel (halber Öffnungswinkel 30°, Spitzen bei (−20, 0, 0) und (0, −20, 0), Achsen X und Y) → 2 Kegelschnitte.

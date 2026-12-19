@@ -149,6 +149,10 @@ Die Messung ist **Task 0** des Plans, gemacht am 2026-12-17 (Ergebnis siehe „M
 | 7 | Schräge Bohrung (60°) Ø8 in Welle Ø20 |
 | 8 (Etappe 2) | Kegelsenkung schräg zur Welle |
 | 9 (Etappe 2) | Kugel außermittig auf einem Zylinder |
+| 10 (Etappe 2) | Kegel durch Kegel |
+| 11 (Etappe 2) | Kugel außermittig in einem Kegel |
+| 12 (Etappe 2) | Monge-Fall: Kegel und Welle mit gemeinsamer eingeschriebener Kugel |
+| 13 (Etappe 2) | Kegelspitze auf dem Wellenmantel |
 
 - **Belege:** Die Ergebnisse stehen in der Spec, als Messwerte und nicht als Fusion-Material.
 - **Keine Autodesk-Daten im Repo.** Unsere Prüfkörper werden mit den Maßen nachgebaut.
@@ -170,6 +174,30 @@ Aufbau: Welle r 10, Achse Z, z −20…20 (Deckflächen eben). Werkzeugzylinder 
 Jede geschlossene Kante hat genau eine Ecke (Kreis wie Schnittkurve).
 
 **Genauigkeit der Fusion-Volumen (nachgetragen nach Task 5):** Bei den Fällen mit Freiformkanten (1–3, 6, 7) weichen die Fusion-Werte um 3e-5 bis 1,2e-4 relativ vom exakten Integral ab, in beide Richtungen; bei den Ellipsenfällen 4 und 5 stimmen sie auf 1e-6. Unser Volumen stimmt auf 1e-6 mit dem exakten Integral überein. Das Ziel „Volumen auf 1e-6 relativ“ gilt darum gegen das exakte Integral; gegen Fusion vergleicht der Test nur auf 2e-4 (`FUSION_VOLUME_REL` in `boolean_cross_hole.rs`).
+
+#### Messwerte Etappe 2 (Fusion, 2026-12-19)
+
+Aufbau: Welle wie oben (Fälle 8, 9, 12, 13). Kegelstumpf A der Fälle 10 und 11: Achse Z, r 10 bei z −20, r 5 bei z 20. Werkzeuge:
+- Fall 8: Kegel, Spitze im Ursprung, Achse in der XZ-Ebene 60° zur Z-Achse, Höhe 30, Grundkreis r 16; Differenz.
+- Fall 9: Kugel r 6 um (8, 3, 5); Vereinigung.
+- Fall 10: Kegelstumpf B, Achse X, r 2 bei x −30, r 6 bei x 30; Differenz.
+- Fall 11: Kugel r 5 um (8, 0, 0); Differenz.
+- Fall 12: Kegel, Spitze (−20, 0, 0), Achse X, halber Öffnungswinkel 30°, bis x 30; Differenz.
+- Fall 13: Kegel, Spitze (10, 0, −10) auf dem Mantel, Achse Z, Höhe 20, Grundkreis r 8; Differenz.
+
+| Nr. | Flächen | Kanten | Ecken | Schnittkanten (Art) | Volumen | Abrunden r = 1 |
+|---|---|---|---|---|---|---|
+| 8 | 4 | 4 | 4 | 1 geschlossen, Freiform; dazu eine Kante der Länge 0 an der Kegelspitze | 12102,338447 | gelingt (5 F, 6 K, 12092,939074) |
+| 9 | 4 | 3 | 3 | 1 geschlossen, Freiform | 12892,497053 | gelingt (5 F, 5 K, 12910,904057) |
+| 10 | 4 | 4 | 4 | 2 geschlossen, Freiform | 6602,316237 | gelingt (6 F, 8 K, 6570,465710) |
+| 11 | 4 | 3 | 3 | 1 geschlossen, Freiform | 7136,214443 | gelingt (5 F, 5 K, 7130,890056) |
+| 12 | 6 | 6 | 4 | 4 offene **Ellipsenbögen** (zwei Kegelschnitte, Kreuzungsecken) | 6147,971463 | scheitert („nicht-mannigfaltige Kante“) |
+| 13 | 5 | 6 | 5 | 2 offene Freiformkanten von der Spitze (Ecke mit 2 Kanten) zum Grundkreis | 11982,445234 | gelingt (6 F, 8 K, 11972,166587) |
+
+Anmerkungen:
+- Fall 8: Fusion zählt an der Kegelspitze im Inneren der Bohrung eine Kante der Länge 0 mit (Spitze als Kante mit eigener Ecke). Ob unser Kegel dort eine Ecke ohne Kante hat, prüft der Umsetzer; eine Abweichung nur in dieser Zählung wird mit Begründung in `offene-punkte.md` vermerkt.
+- Fall 12 bestätigt den Monge-Entwurf: zwei Kegelschnitte als Ellipsenbögen.
+- Fall 13: Die erste Fassung (Kegel ganz im Inneren, Spitze berührt den Mantel) schneidet nicht; der Fall ist darum so gewählt, dass der Kegel den Mantel an der Spitze kreuzt.
 
 **Abweichung vom Entwurf (Fusion gilt):**
 - **Fall 3 (Abstand 6 = r_a − r_b) ist keine Berührung,** sondern ein innerer Tangentialfall: Die Schnittkurve ist eine Acht aus zwei geschlossenen Schleifen, die sich im Berührpunkt (0, 10, 0) treffen. Fusion baut den Körper mit einer gemeinsamen Ecke. Reine Berührung ohne Schnitt ist nur der äußere Fall (Achsabstand = r_a + r_b). Die Abrundung muss hier nicht gelingen (Fusion scheitert auch).
