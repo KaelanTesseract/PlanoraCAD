@@ -4696,7 +4696,9 @@ Gemessen am 2026-12-19 mit einem Wegwerf-Test (nicht eingecheckt): alle Schnittk
 
 Die Fusion-Verbindung brach während der Messung ab. Gemessen sind nur Dialogaufbau, deutsche Methodennamen, Standardebenen-Rahmen und das Feld „Größe“ bei Versatz. Nachzuholen laut `docs/superpowers/specs/2026-12-19-tp7-fusion-abgleich.md`, Abschnitt 8:
 
-- [ ] Vergleichsfälle der neuen Methoden (lotrecht eben U/V, gekrümmt, zwei Kanten, entlang Pfad, Versatz + Bis Objekt) messen, bevor Task 2 die Testwerte festschreibt.
-- [ ] Ausdehnung („Größe“) und Felder je übriger Methode und je Achsenmethode, englische Namen, Typ-Wechsel beim Bearbeiten, Standardkantenlänge einer Ebene.
+- [x] Vergleichsfälle der neuen Methoden (lotrecht eben U/V, gekrümmt, zwei Kanten, entlang Pfad, Versatz + Bis Objekt) messen, bevor Task 2 die Testwerte festschreibt. Erledigt in Task 1b (2026-12-20), Abgleich 6.1; Spec 5.3 (Rechnung der senkrechten Ebene, U/V auch bei gekrümmter Basis) danach angepasst.
+- [ ] Ausdehnung („Größe“) und Felder je übriger Methode (Lotrechte Ebene ist gemessen: Ebenenrichtung U/V, Größe Abstand/Auf Objekt) und je Achsenmethode, englische Namen, Typ-Wechsel beim Bearbeiten, Standardkantenlänge einer Ebene. Weiter offen nach Task 1b: Fusion stürzte erneut ab, als ein Skript einen Bearbeiten-Befehl (`FusionDcEdit…`) mit Vorauswahl startete. Diese Punkte nur noch von Hand in Fusion ablesen (Dennis) oder per Bildschirmsteuerung, nicht per Skript.
 - [ ] Menüname „Lotrechte Ebene“ (Fusion) statt „Senkrechte Ebene“ (Spec) übernehmen; „Mittelfläche“ und „Ebene an Winkel“ weichen im jetzigen `de.ftl` ab.
 - Beibehaltene Abweichung (aus der Spec): Typ beim Bearbeiten nicht änderbar (Begründung in Spec 5.1), bis Fusion dazu gemessen ist.
+- Noch nicht geklärt (Task 1b): die Regel für U/V bei „Ebene entlang Pfad“ auf einer Körperkante (gemessen nur ein Fall: Normale +Z → U = (0, −1, 0)); bei Skizzenpfaden ist U = Skizzennormale. Der Bau legt hier eine eigene Regel fest und vermerkt sie, bis mehr Fälle gemessen sind.
+- Ohne Bezugsobjekt legt Fusion die Stelle einer lotrechten Ebene auf einer gekrümmten Fläche in die Mitte des Flächen-Parameterbereichs; PlanoraCAD lässt die Stelle per Klick wählen (wie im Dialog von Fusion), die Parametermitte wird nicht nachgebaut.

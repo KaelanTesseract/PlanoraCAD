@@ -4,7 +4,9 @@ Stand 2026-12-19. Dieses Papier hält fest, was Fusion zeigt (Spec 5, 10, 11) un
 
 **Wichtig vorweg:** Die Fusion-Verbindung ist mitten in der Messung weggebrochen (Anfrage ohne Antwort, danach „Server unavailable“, der Fusion-Prozess lief nicht mehr). Gemessen ist nur der erste Teil (Abschnitte 1 bis 3). Alles andere steht als **nicht gemessen** da und muss in einer neuen Fusion-Sitzung nachgeholt werden (Abschnitt 8 nennt das Skript-Gerüst). Es wurde nichts gespeichert; das Testdokument ist mit dem Absturz verschwunden.
 
-Fusion-Version: 2705.1.30, deutsche Oberfläche, Einheit mm (die API rechnet in cm; hier sind alle Zahlen in mm umgerechnet, soweit angegeben).
+**Nachtrag Task 1b (2026-12-20):** Die Vergleichsfälle (6.1) und die Felder der lotrechten Ebene sind nachgemessen. Fusion stürzte danach erneut ab (Ursache in 8). Weiter **nicht gemessen**: Standardgröße einer Ebene, Felder und „Größe“ der übrigen Methoden, Achsendialog, Typ-Wechsel beim Bearbeiten, englische Namen.
+
+Fusion-Version: 2705.1.30 (Task 1b: 2707.1.23), deutsche Oberfläche, Einheit mm (die API rechnet in cm; hier sind alle Zahlen in mm umgerechnet, soweit angegeben).
 
 ## 1. Aufbau des Dialogs (gemessen über „aktiver Befehl“)
 
@@ -18,7 +20,9 @@ Alle Konstruktionsbefehle öffnen **denselben Dialog** mit zwei Auswahllisten ob
 Reihenfolge der Methoden-Liste = Reihenfolge der Spec (5.2), nur die Namen weichen ab (Abschnitt 4).
 Gemessen bei Methode „Versatz“: Felder in dieser Reihenfolge: Typ, Methode, Auswahl „Ebene“, Auswahlliste „Größe“ mit den Einträgen **Abstand / Auf Objekt**. Das ist die „Ausdehnung“ der Spec (Abstand / Bis Objekt): Fusion nennt das Feld in der deutschen Oberfläche **„Größe“**.
 Das Feld „Standard / Erweitert“ (Anzeigegröße) war in der Feldliste des Befehls nicht zu sehen (vermutlich ein eigenes Element, das die Abfrage nicht liefert). In der API heißt es `isExtended` und gibt es für **Ebenen und Achsen** (Eigenschaft von `ConstructionPlaneInput` und `ConstructionAxisInput`, bei Achsen als Vorschau-Funktion gekennzeichnet). Damit ist die Spec-Annahme „Größe Standard/Erweitert für alle Ebenen“ bestätigt, und **Achsen haben es auch** (5.4: „Größe“ bei Achsen übernehmen, nicht entfallen lassen).
-Nicht gemessen: Felder und „Größe“-Einträge der übrigen 7 Ebenenmethoden und aller Achsenmethoden; ob sich Typ oder Methode beim Bearbeiten ändern lässt (Bearbeiten-Befehle heißen in Fusion je Methode eigen, z. B. „Konstruktionsebene bearbeiten“ / „Konstruktionsachse bearbeiten“, siehe 4; ihr Dialog wurde nicht geöffnet).
+Gemessen in Task 1b (Fusion 2707.1.23) bei Methode „Lotrechte Ebene“ (Dialog ohne Auswahl): Typ, Methode, Auswahl **„Fläche“**, Auswahlliste **„Ebenenrichtung“ (U / V)**, Auswahlliste **„Größe“ (Abstand / Auf Objekt)**. Ein Zahlenfeld zeigt der Dialog erst nach der Auswahl (nicht gemessen). Hinweistext: Ebene lotrecht zu einer Ebene oder Fläche; „optional einen Punkt oder eine Fläche“ zur Feinlage. Die API (`setByPerpendicularToPlane`) bestätigt: Basis = ebene Fläche, Zylinder-/Kegel-/Torusfläche, Konstruktionsebene, Profil oder Skizze; Abstand; optionales Bezugsobjekt (Ecke, Konstruktionspunkt, Skizzenpunkt, ebene Fläche, Konstruktionsebene); U oder V.
+Weitere Befehle laut Befehlsliste: `FusionDragWorkPlaneExtentCommand` „Arbeitsebenengrenze ziehen“ und `FusionDragWorkAxisExtentCommand` „Grenze der Arbeitsachse ziehen“ (die Anzeigegröße lässt sich in Fusion auch ziehen; nicht Teil von E1).
+Nicht gemessen: Felder und „Größe“-Einträge der übrigen 6 Ebenenmethoden und aller Achsenmethoden; ob sich Typ oder Methode beim Bearbeiten ändern lässt (Bearbeiten-Befehle heißen in Fusion je Methode eigen, z. B. „Konstruktionsebene bearbeiten“ / „Konstruktionsachse bearbeiten“, siehe 4; ihr Dialog wurde nicht geöffnet).
 
 ## 2. Methoden der API (Ebene und Achse)
 
@@ -62,7 +66,7 @@ Vergleich:
 - **XY und YZ** sind gleich: Fusion-U = unser x, V = unser y.
 - **XZ unterscheidet sich:** Fusion-U = Z, V = X, Normale +Y. Unser Rahmen hat x = X, y = Z, z = −Y. Fusions U ist also **unser y**, Fusions V **unser x**, die Normale ist entgegengesetzt zu unserem z.
 
-Folge für „Senkrechte Ebene“ (Spec 5.3, Richtung U/V): Gilt U/V im Dialog als die API-Richtungen `uDirection`/`vDirection`, dann muss der Bau auf XZ **U = y-Achse des Rahmens, V = x-Achse** nehmen (nur dort vertauscht). **Nicht gemessen**, ob die Beschriftung U/V im Dialog dieser API-Richtung folgt; das ist mit dem Fall in Abschnitt 6 zu klären, bevor Task 2 die Tests festschreibt.
+Folge für „Senkrechte Ebene“ (Spec 5.3, Richtung U/V): Gilt U/V im Dialog als die API-Richtungen `uDirection`/`vDirection`, dann muss der Bau auf XZ **U = y-Achse des Rahmens, V = x-Achse** nehmen (nur dort vertauscht). **Gemessen in Task 1b (6.1):** Die API-Wahl „U“ (`useUDirection = true`, im Dialog „Ebenenrichtung U“) nimmt genau `uDirection` der Basis, auf XZ also Z: die lotrechte Ebene auf XZ mit U hat die Normale (0, 0, 1). Der Bau nimmt auf XZ also U = y-Achse unseres Rahmens, V = x-Achse. Ob die Dialogbeschriftung U wirklich `useUDirection = true` ist, wurde nicht im Dialog nachgeprüft (Fusion stürzte beim Öffnen des Bearbeiten-Dialogs ab); der Name des API-Arguments und die Reihenfolge U/V im Dialog sprechen dafür.
 
 ## 4. Deutsche und englische Namen
 
@@ -101,10 +105,11 @@ Entscheidung zum Typ-Wechsel beim Bearbeiten: **nicht gemessen** (Spec-Annahme �
 ## 5. Ausdehnung (Fusion-Feld „Größe“) je Methode
 
 - Versatz: **Abstand / Auf Objekt** (gemessen).
-- Alle anderen Methoden: **nicht gemessen**. Aus der API ist ableitbar: „Entlang Pfad“ hat Position oder Auf Objekt (`setByPath`, `setByPathToObject`); alle anderen Methoden haben in der API nur eine Fassung, also vermutlich keine Auswahl.
+- Lotrechte Ebene: **Abstand / Auf Objekt** (gemessen in Task 1b; wie Spec „Abstand / Bis Objekt“), dazu „Ebenenrichtung U / V“.
+- Alle anderen Methoden (An Winkel, Tangente, Mittelfläche, Zwei Kanten, Drei Punkte, Entlang Pfad) und alle Achsenmethoden: **nicht gemessen**. Aus der API ist ableitbar: „Entlang Pfad“ hat Position oder Auf Objekt (`setByPath`, `setByPathToObject`); alle anderen Methoden haben in der API nur eine Fassung, also vermutlich keine Auswahl.
 - Das Feld „Größe“ aus 1 ist **nicht** die Anzeigegröße „Standard/Erweitert“ (diese ist `isExtended`).
 
-## 6. Vergleichsfälle (Step 2): nicht gemessen
+## 6. Vergleichsfälle (Step 2): in Task 1b gemessen (6.1), außer Standardgröße
 
 Testkörper stand bereit (aber das Dokument ging verloren): Quader 40 × 30 × 20 mm mit einer Ecke im Ursprung (x 0..40, y 0..30, z 0..20), Zylinder r = 10 mm, h = 30 mm, Mittelpunkt des Bodens bei (80, 0, 0), Achse +Z.
 
@@ -121,19 +126,55 @@ Gemessene Flächendaten des Quaders (nur zur Orientierung, API-`geometry`; **die
 
 (Ursprung der Fläche ist nicht ihre Mitte, sondern ein beliebiger Punkt der Fläche.)
 
-| Fall | Ursprung | Normale | x-Achse (U) |
-|---|---|---|---|
-| Lotrecht, ebene Basis, Richtung U, Fläche z=20, Abstand 5 | nicht gemessen | nicht gemessen | nicht gemessen |
-| Lotrecht, ebene Basis, Richtung V | nicht gemessen | nicht gemessen | nicht gemessen |
-| Lotrecht auf XY, XZ, YZ (U und V) | nicht gemessen | nicht gemessen | nicht gemessen |
-| Lotrecht, gekrümmt (Zylinder) | nicht gemessen | nicht gemessen | nicht gemessen |
-| Zwei Kanten parallel | nicht gemessen | nicht gemessen | nicht gemessen |
-| Zwei Kanten schneidend | nicht gemessen | nicht gemessen | nicht gemessen |
-| Entlang Pfad proportional | nicht gemessen | nicht gemessen | nicht gemessen |
-| Entlang Pfad absolut | nicht gemessen | nicht gemessen | nicht gemessen |
-| Entlang Pfad Bis Objekt (mit Versatz) | nicht gemessen | nicht gemessen | nicht gemessen |
-| Versatz + Bis Objekt | nicht gemessen | nicht gemessen | nicht gemessen |
-| Größe „Standard“ der Ebene (Kantenlänge) | nicht gemessen | | |
+### 6.1 Nachmessung (Task 1b, Fusion 2707.1.23, neues Dokument, über die API)
+
+Testkörper neu gebaut und geprüft (Begrenzungsquader): Quader (0, 0, 0)–(40, 30, 20), Zylinder (70, −10, 0)–(90, 10, 30), Achse +Z durch (80, 0, 0). Ebenen per `constructionPlanes.createInput()` + `setBy…`, abgelesen `geometry.origin / normal / uDirection / vDirection`. Alle Ebenen gesund (`healthState` 0). Werte in mm, gerundet auf 1e-6 (gemessen mit 6 Nachkommastellen; „−0“ als 0 geschrieben). Pfad-Skizze auf XY: Linie L1 (0, 0, 0)→(30, 40, 0), Linie L2 (30, 40, 0)→(60, 40, 0), Kette L1+L2 Länge 80.
+
+| Fall | Ursprung | Normale | U (x-Achse) | V |
+|---|---|---|---|---|
+| Lotrecht, Fläche z=20, Richtung U, Abstand 5 | (25, 15, 20) | (1, 0, 0) | (0, 0, 1) | (0, −1, 0) |
+| Lotrecht, Fläche z=20, Richtung V, Abstand 5 | (20, 20, 20) | (0, 1, 0) | (0, 0, 1) | (1, 0, 0) |
+| Lotrecht, Fläche z=20, U bzw. V, Abstand 0 | (20, 15, 20) | U: (1, 0, 0); V: (0, 1, 0) | (0, 0, 1) | U: (0, −1, 0); V: (1, 0, 0) |
+| Lotrecht auf XY, U, Abstand 5 | (5, 0, 0) | (1, 0, 0) | (0, 0, 1) | (0, −1, 0) |
+| Lotrecht auf XY, V, Abstand 5 | (0, 5, 0) | (0, 1, 0) | (0, 0, 1) | (1, 0, 0) |
+| Lotrecht auf XZ, U, Abstand 5 | (0, 0, 5) | (0, 0, 1) | (0, 1, 0) | (−1, 0, 0) |
+| Lotrecht auf XZ, V, Abstand 5 | (5, 0, 0) | (1, 0, 0) | (0, 1, 0) | (0, 0, 1) |
+| Lotrecht auf YZ, U, Abstand 5 | (0, 5, 0) | (0, 1, 0) | (1, 0, 0) | (0, 0, −1) |
+| Lotrecht auf YZ, V, Abstand 5 | (0, 0, 5) | (0, 0, 1) | (1, 0, 0) | (0, 1, 0) |
+| Lotrecht, Zylindermantel, U, Abstand 0 | (80, 10, 15) | (−1, 0, 0) | (0, 1, 0) | (0, 0, −1) |
+| Lotrecht, Zylindermantel, V, Abstand 0 | (80, 10, 15) | (0, 0, 1) | (0, 1, 0) | (−1, 0, 0) |
+| Lotrecht, Zylindermantel, U, Abstand 5 | (75.205745, 8.775826, 15) | (−0.877583, −0.479426, 0) | (−0.479426, 0.877583, 0) | (0, 0, −1) |
+| Lotrecht, Zylindermantel, V, Abstand 5 | (80, 10, 20) | (0, 0, 1) | (0, 1, 0) | (−1, 0, 0) |
+| Zwei Kanten parallel: K1 (0,0,0)→(40,0,0), K2 (40,30,20)→(0,30,20) | (0, 0, 0) | (0, 0.554700, −0.832050) | (−1, 0, 0) | (0, 0.832050, 0.554700) |
+| Zwei Kanten parallel, Reihenfolge getauscht | (40, 30, 20) | (0, 0.554700, −0.832050) | (−1, 0, 0) | (0, 0.832050, 0.554700) |
+| Zwei Kanten schneidend: K1 (0,0,20)→(40,0,20), K2 (0,30,20)→(0,0,20) | (0, 0, 20) | (0, 0, −1) | (−1, 0, 0) | (0, 1, 0) |
+| Zwei Kanten schneidend, Reihenfolge getauscht | (0, 0, 20) | (0, 0, 1) | (1, 0, 0) | (0, 1, 0) |
+| Zwei Kanten schneidend: K1 (40,0,0)→(40,0,20), K2 (40,0,0)→(40,30,0) | (40, 0, 0) | (−1, 0, 0) | (0, −1, 0) | (0, 0, 1) |
+| Entlang Pfad L1 allein, proportional 0,25 | (7.5, 10, 0) | (0.6, 0.8, 0) | (0, 0, 1) | (0.8, −0.6, 0) |
+| Entlang Pfad L1 allein, absolut 10 | (6, 8, 0) | (0.6, 0.8, 0) | (0, 0, 1) | (0.8, −0.6, 0) |
+| Entlang Pfad Kette, proportional 0,5 | (24, 32, 0) | (0.6, 0.8, 0) | (0, 0, 1) | (0.8, −0.6, 0) |
+| Entlang Pfad Kette, absolut 60 | (40, 40, 0) | (1, 0, 0) | (0, 0, 1) | (0, −1, 0) |
+| Entlang Pfad Kette, absolut 100 (über das Ende, Länge 80) | (80, 40, 0) | (1, 0, 0) | (0, 0, 1) | (0, −1, 0) |
+| Entlang Pfad Kette, Bis Objekt Skizzenpunkt (45, 40, 0), Versatz 0 | (45, 40, 0) | (1, 0, 0) | (0, 0, 1) | (0, −1, 0) |
+| dto., Versatz +5 | (50, 40, 0) | (1, 0, 0) | (0, 0, 1) | (0, −1, 0) |
+| dto., Versatz −5 | (40, 40, 0) | (1, 0, 0) | (0, 0, 1) | (0, −1, 0) |
+| Entlang Pfad Kette, Bis Objekt Skizzenpunkt (45, 50, 0) (neben dem Pfad), Versatz 0 | (45, 40, 0) | (1, 0, 0) | (0, 0, 1) | (0, −1, 0) |
+| Entlang Pfad Körperkante (40,0,0)→(40,0,20), proportional 0,25 | (40, 0, 5) | (0, 0, 1) | (0, −1, 0) | (1, 0, 0) |
+| Versatz, Fläche z=20, Abstand 5 | (20, 15, 25) | (0, 0, 1) | (1, 0, 0) | (0, 1, 0) |
+| Versatz, XY, Abstand 5 | (0, 0, 5) | (0, 0, 1) | (1, 0, 0) | (0, 1, 0) |
+| Versatz, XZ, Abstand 5 | (0, 5, 0) | (0, 1, 0) | (0, 0, 1) | (1, 0, 0) |
+| Versatz Bis Objekt: Fläche z=20 durch Skizzenpunkt (45, 50, 0) | (20, 15, 0) | (0, 0, 1) | (1, 0, 0) | (0, 1, 0) |
+| Versatz Bis Objekt: Fläche x=40 durch Skizzenpunkt (45, 50, 0) | (45, 15, 10) | (1, 0, 0) | (0, 1, 0) | (0, 0, 1) |
+| Versatz Bis Objekt: XZ durch Ecke (40, 30, 20) | (0, 30, 0) | (0, 1, 0) | (0, 0, 1) | (1, 0, 0) |
+| Größe „Standard“ der Ebene (Kantenlänge) | nicht gemessen (Fusion vorher abgestürzt) | | | |
+
+Was daraus folgt (Regeln, an allen Fällen oben geprüft):
+
+- **Lotrechte Ebene, ebene Basis:** „Ebenenrichtung U“ heißt: die neue Ebene steht **senkrecht auf U** (Normale = U der Basis), sie enthält V und die Basisnormale; der Abstand verschiebt sie **entlang U**. Bei „V“ entsprechend Normale = V, Abstand entlang V. Ausgangspunkt (Abstand 0) ist bei Flächen die Flächenmitte (Fläche z=20: (20, 15, 20) = Schwerpunkt), bei Grundebenen der Ursprung. Rahmen der neuen Ebene: U' = Basisnormale, V' = N × U'. U und V der Basis sind die API-Richtungen `uDirection`/`vDirection` (XZ: U = Z, V = X; Fläche z=20: U = X, V = Y). **Das widerspricht der bisherigen Spec-Rechnung 5.3** („enthält … die gewählte Richtung U bzw. V … liegt im Abstand entlang der anderen Richtung“); die Spec ist angepasst.
+- **Lotrechte Ebene, gekrümmte Basis (Zylinder):** Auch hier gibt es U und V. U: Ebene enthält Achse und Flächennormale (Axialschnitt), der Abstand wirkt als **Bogenlänge um die Achse** (5 mm bei r = 10 → 0,5 rad). V: Ebene senkrecht zur Achse (Querschnitt), Abstand entlang der Achse. Ohne Bezugsobjekt liegt die Stelle bei (80, 10, 15): Mitte des Flächen-Parameterbereichs (Winkel 90°, halbe Höhe); in der Oberfläche wählt man die Stelle per Klick bzw. über „Auf Objekt“.
+- **Zwei Kanten:** Ursprung = Anfangspunkt der ersten Kante. Schneidend: Normale = Richtung K1 × Richtung K2 (Richtungen Anfang→Ende). Parallel: Normale = w × Richtung K1, w = Einheitsvektor vom Anfang K1 senkrecht zur zweiten Kante (Fall 1: w = (0, 0.832050, 0.554700), Fall 2: w = (0, −0.832050, −0.554700)); beide Reihenfolgen ergeben so dieselbe Normale, wie gemessen. U/V sind in allen Fällen genau Fusions Vorgaberahmen `Plane.create(origin, normal)` (geprüft für alle fünf Normalen).
+- **Entlang Pfad:** Normale = Tangente in Laufrichtung; Proportional bezieht sich auf die Kettenlänge; **Absolut über das Ende hinaus wird gerade verlängert** (100 auf Länge 80 → (80, 40, 0)), entgegen der API-Hilfe („clamped“) und wie in der Spec. Bis Objekt: nächster Punkt des Pfades zum Objekt, Versatz vorzeichenbehaftet entlang der Laufrichtung. Rahmen bei Skizzenpfad: U = Skizzennormale (0, 0, 1), V = N × U; bei Körperkante (Normale +Z): U = (0, −1, 0), V = (1, 0, 0) (Regel nicht geklärt).
+- **Versatz / Bis Objekt:** Ebene parallel zur Basis durch den Punkt; Ursprung = Projektion der Flächenmitte; Normale und Rahmen wie die Basis (Fläche: API-Normale, hier nach außen).
 
 ## 7. Folgerungen für Spec und Plan
 
@@ -141,10 +182,12 @@ Gemessene Flächendaten des Quaders (nur zur Orientierung, API-`geometry`; **die
 2. Die Ausdehnung heißt in der deutschen Fusion „Größe“ (Abstand / Auf Objekt); die Anzeigegröße „Standard/Erweitert“ gilt auch für **Achsen**.
 3. „Senkrechte Ebene“ heißt in der deutschen Fusion „Lotrechte Ebene“.
 4. U/V auf der XZ-Ebene: Fusion u = Z, v = X (nicht wie unser x = X, y = Z).
-5. Keine weitere Methode und kein neuer Ausdehnungs-Typ gefunden; die Spec 5.3 und 5.4 bleiben deshalb unverändert, weil das Ergebnis unvollständig ist (siehe oben) und die Spec nicht auf Raten geändert werden soll.
+5. Keine weitere Methode und kein neuer Ausdehnungs-Typ gefunden (STOP-Regel nicht ausgelöst).
+6. Task 1b: Spec 5.3 angepasst, nur wo gemessen: Rechnung der lotrechten Ebene (Normale = gewählte Richtung U/V, Abstand entlang dieser Richtung, Ausgangspunkt Flächenmitte bzw. Ursprung) und U/V auch auf gekrümmter Basis (U = Axialschnitt mit Abstand als Bogenlänge, V = Querschnitt mit Abstand entlang der Achse); Feldname „Ebenenrichtung“. Alles Übrige der Spec bleibt.
 
 ## 8. Nachzuholen (neue Fusion-Sitzung, neues Dokument, nie speichern)
 
 - Skript-Gerüst: `app.documents.add(FusionDesignDocumentType)`; Quader und Zylinder wie in Abschnitt 6; Ebenen per `rootComponent.constructionPlanes.createInput()` und `setByPerpendicularToPlane` / `setByTwoEdges` / `setByPath` / `setByPathToObject` / `setByOffsetThroughPoint`; ablesen `plane.geometry.origin / normal / uDirection`; Außennormale der Körperflächen mit `face.evaluator.getNormalAtPoint`.
 - Den Dialog der anderen Methoden öffnen: ein Skript ruft `ui.commandDefinitions.itemById('<Id>').execute()` (z. B. `ConstructionPlaneAlongPathCommand`, `ConstructionPlanePerpendicularToPlaneCommand`), dann liefert die Lese-Abfrage „aktiver Befehl“ die Felder. Hinweis: **Das Beenden (`terminateActiveCommand`) und sofortige Neustarten in einem Skript hat Fusion zum Absturz gebracht**; Befehle nacheinander in getrennten Aufrufen beenden und starten.
+- **Zweiter Absturz (Task 1b, Fusion 2707.1.23):** Vorher liefen 11 Skripte gut (Dokument anlegen, Körper, alle Ebenen über die API, Befehlsliste lesen; `ConstructionPlanePerpendicularToPlaneCommand` per `execute()` öffnen, Felder lesen, in **eigenem** Lese-Skript `terminateActiveCommand()`, danach war wieder „Auswählen“ aktiv). Der Absturz kam beim nächsten, normalen Skript: `ui.activeSelections.clear()`, `ui.activeSelections.add(<Ebene perpTop_U>)`, dann `ui.commandDefinitions.itemById('FusionDcEditConstructionPlanePerpendicularToPlaneCommand').execute()` → Zeitüberschreitung, Fusion beendet. Das Testdokument („Unbenannt“, zweites Dokument) ging ungespeichert verloren; das Dokument des Nutzers wurde nicht angefasst. **Folge: Bearbeiten-Befehle nie per Skript starten, auch nicht mit Vorauswahl; Dialogfelder nur noch von Hand (Dennis) oder per Bildschirmsteuerung ablesen.**
 - Zu klären: Typ-Wechsel beim Bearbeiten, Felder je Methode, englische Namen (Fusion mit englischer Oberfläche), „Größe“ je Methode, Achsen-„Größe“/„Ausdehnung“, Standardkantenlänge einer Ebene, Wirkung des Versatzes.
