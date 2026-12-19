@@ -1246,7 +1246,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                     && canvas
                     && let Some(id) = state.canvas_hover
                 {
-                    state.select_canvas(id);
+                    let (ctrl, shift) = click_modifiers(ui);
+                    state.select_canvas_with(id, SelectMode::from_modifiers(ctrl, shift));
                 } else if response.clicked() {
                     use crate::plane_dialog::PlaneClick;
                     match hit {
@@ -1254,7 +1255,13 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                             let extend = ui.input(|i| i.modifiers.shift);
                             state.toggle_edge_mark(e, extend);
                         }
-                        Some(PlaneClick::Standard(p)) => state.select_origin_plane(p),
+                        Some(PlaneClick::Standard(p)) => {
+                            let (ctrl, shift) = click_modifiers(ui);
+                            state.select_origin_plane_with(
+                                p,
+                                SelectMode::from_modifiers(ctrl, shift),
+                            );
+                        }
                         // Beim Markieren von Kanten (Dialoge) ersetzt der Klick immer.
                         Some(PlaneClick::View(h)) if state.edge_picking => {
                             state.set_selection(Some(h));

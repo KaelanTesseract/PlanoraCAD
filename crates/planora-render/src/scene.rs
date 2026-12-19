@@ -292,7 +292,7 @@ pub(crate) fn face_look(
         || marked.contains(&this)
     {
         Some(palette.face_selected)
-    } else if highlight.hover == Some(this) {
+    } else if highlight.hover == Some(this) || highlight.hover == Some(Pick::Body(body)) {
         Some(palette.face_hover)
     } else {
         None
@@ -414,6 +414,47 @@ pub fn build_scene_styled(
                 }
             }
         }
+        // Gewählte und gezeigte Ecken: kleines Kreuz an der Ecke (Auswahl- und Hoverfarbe der
+        // Kanten), Größe nach der Körperausdehnung.
+        let diag = if mesh.positions.is_empty() {
+            0.0
+        } else {
+            let (lo, hi) = bounds(&mesh.positions);
+            (hi - lo).length()
+        };
+        let arm = diag * 0.02;
+        let vertex_marks = highlight
+            .selected
+            .iter()
+            .map(|p| (p, palette.edge_selected))
+            .chain(highlight.hover.iter().map(|p| (p, palette.edge_hover)));
+        for (pick, color) in vertex_marks {
+            let Pick::Vertex { body: b, edge, end } = *pick else {
+                continue;
+            };
+            if b != body {
+                continue;
+            }
+            let Some(line) = mesh.edge_lines.iter().find(|l| l.edge == edge) else {
+                continue;
+            };
+            let Some(at) = (if end {
+                line.points.last()
+            } else {
+                line.points.first()
+            }) else {
+                continue;
+            };
+            for axis in 0..3 {
+                for sign in [-1.0f32, 1.0] {
+                    for k in [0.0f32, sign] {
+                        let mut q = p3(*at);
+                        q[axis] += k * arm;
+                        scene.line_vertices.push(LineVertex { position: q, color });
+                    }
+                }
+            }
+        }
     }
 
     scene
@@ -431,6 +472,48 @@ mod tests {
             .make_box(DVec3::new(2.0, 3.0, 4.0))
             .unwrap();
         tessellate(&solid, &TessellationOptions::default()).unwrap()
+    }
+
+    /// Ecken (gewählt und gezeigt) und der gezeigte Körper sind in der Szene zu sehen.
+    #[test]
+    fn ecken_und_hover_koerper_sind_sichtbar() {
+        let m = box_mesh();
+        let palette = Palette::dark();
+        let plain = build_scene(&[&m], &Highlight::default(), &palette);
+        let edge = m.edge_lines[0].edge;
+        let v = Pick::Vertex {
+            body: 0,
+            edge,
+            end: false,
+        };
+        let sel = Highlight {
+            hover: None,
+            selected: vec![v].into(),
+        };
+        let scene = build_scene(&[&m], &sel, &palette);
+        let extra = &scene.line_vertices[plain.line_vertices.len()..];
+        assert_eq!(extra.len(), 12, "Kreuz aus drei Strecken je Richtung");
+        assert!(extra.iter().all(|l| l.color == palette.edge_selected));
+        let hov = Highlight {
+            hover: Some(v),
+            selected: Vec::new().into(),
+        };
+        let scene = build_scene(&[&m], &hov, &palette);
+        let extra = &scene.line_vertices[plain.line_vertices.len()..];
+        assert_eq!(extra.len(), 12);
+        assert!(extra.iter().all(|l| l.color == palette.edge_hover));
+        // Hover über einen ganzen Körper färbt alle seine Flächen.
+        let body = Highlight {
+            hover: Some(Pick::Body(0)),
+            selected: Vec::new().into(),
+        };
+        let scene = build_scene(&[&m], &body, &palette);
+        assert!(
+            scene
+                .face_vertices
+                .iter()
+                .all(|f| f.color == palette.face_hover)
+        );
     }
 
     /// Körper 0 bekommt seine eigene Farbe, Körper 1 (kein Eintrag) die Vorgabe; Auswahl geht vor.

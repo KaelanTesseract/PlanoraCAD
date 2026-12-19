@@ -2167,11 +2167,18 @@ impl AppState {
     /// Wählt die Grundebene `p` (Klick in der Ansicht oder im Ordner „Ursprung“). Alles andere ist
     /// danach nicht mehr gewählt.
     pub fn select_origin_plane(&mut self, p: StandardPlane) {
-        self.set_selection(Some(Pick::OriginPlane(p)));
-        self.selected_feature = None;
-        self.selected_body = None;
+        self.select_origin_plane_with(p, SelectMode::Replace);
+    }
+
+    /// Wie [`Self::select_origin_plane`], aber Strg schaltet um und Umschalt fügt hinzu.
+    pub fn select_origin_plane_with(&mut self, p: StandardPlane, mode: SelectMode) {
+        self.apply_selection(&[Pick::OriginPlane(p)], mode);
+        if self.primary_pick() == Some(Pick::OriginPlane(p)) {
+            self.selected_feature = None;
+            self.selected_body = None;
+            self.body_anchor = Some(None);
+        }
         self.drawing_ui.selected_drawing = None;
-        self.body_anchor = Some(None);
     }
 
     /// Wählt die Schwerpunkt-Analyse `id` (Klick auf das Symbol oder im Ordner „Analyse“). Alles

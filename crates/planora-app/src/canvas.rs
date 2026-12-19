@@ -322,9 +322,16 @@ impl AppState {
     /// Wählt die Leinwand `id` (wie ein Klick auf ihre Zeile im Baum); sie steht als einziges
     /// Element in der Auswahl (TP 8).
     pub fn select_canvas(&mut self, id: FeatureId) {
-        self.set_selection(Some(Pick::Canvas(id)));
-        self.selected_feature = Some(id);
-        self.selected_body = None;
+        self.select_canvas_with(id, crate::selection::SelectMode::Replace);
+    }
+
+    /// Wie [`Self::select_canvas`], aber Strg schaltet um und Umschalt fügt hinzu.
+    pub fn select_canvas_with(&mut self, id: FeatureId, mode: crate::selection::SelectMode) {
+        self.apply_selection(&[Pick::Canvas(id)], mode);
+        if self.primary_pick() == Some(Pick::Canvas(id)) {
+            self.selected_feature = Some(id);
+            self.selected_body = None;
+        }
         self.drawing_ui.selected_drawing = None;
     }
 
