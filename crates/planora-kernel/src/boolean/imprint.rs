@@ -386,15 +386,31 @@ fn candidate(fa: &Prepared, fb: &Prepared, tol: &Tolerance) -> bool {
                 || beside_plane(&fb.bbox, &fa.geom.surface, tol)))
 }
 
+/// Fehler, wenn kein Weg den Schnitt der Flächen `a` und `b` rechnet: Läuft er durch eine
+/// Kegelspitze, sagt die Meldung das (`kernel-boolean-cone-apex`, TP 6 Etappe 2), sonst
+/// [`BooleanError::UnsupportedIntersection`].
+fn unsupported_for(a: &Surface, b: &Surface, tol: &Tolerance) -> BooleanError {
+    // `through_cone_apex` ist nur eine Vermutung zum Grund: Jedes `Unsupported` eines Paars mit
+    // einer Spitze auf der anderen Fläche bekommt diesen Text. Bewusst unabhängig von
+    // `compare::shortcuts()`, weil sich nur der Text ändert, nicht der Rechenweg.
+    if super::quadric_pair::through_cone_apex(a, b, tol) {
+        return BooleanError::Unsupported(tr!(
+            "kernel-boolean-cone-apex",
+            a = surface_label(surface_name(a)),
+            b = surface_label(surface_name(b))
+        ));
+    }
+    BooleanError::UnsupportedIntersection {
+        a: surface_name(a),
+        b: surface_name(b),
+    }
+}
+
 /// Schnitt des Paars samt Meldungen und Prüfstellen (vor dem Schnitt und, bei Schnittkurven,
 /// vor den Haltepunkten), in derselben Reihenfolge wie bisher in der Paarschleife.
 fn meeting(fa: &Prepared, fb: &Prepared, tol: &Tolerance) -> Result<Option<Meeting>, BooleanError> {
     super::budget::check()?;
     let (ga, gb) = (&fa.geom, &fb.geom);
-    let unsupported = || BooleanError::UnsupportedIntersection {
-        a: surface_name(&ga.surface),
-        b: surface_name(&gb.surface),
-    };
     // Der Schnitt selbst rechnet mit der Modelltoleranz; Haltepunkte, Stücke und ihre Lage
     // bei Freiformbeteiligung mit der weiteren Toleranz.
     let mut freeform = face_is_freeform(ga) || face_is_freeform(gb);
@@ -450,17 +466,7 @@ fn meeting(fa: &Prepared, fb: &Prepared, tol: &Tolerance) -> Result<Option<Meeti
     let ptol = pipeline_tol(tol, freeform);
     match meeting {
         SurfaceIntersection::None | SurfaceIntersection::Touch => Ok(None),
-        // Läuft der Schnitt durch eine Kegelspitze, sagt die Meldung das (TP 6 Etappe 2).
-        SurfaceIntersection::Unsupported
-            if super::quadric_pair::through_cone_apex(&ga.surface, &gb.surface, tol) =>
-        {
-            Err(BooleanError::Unsupported(tr!(
-                "kernel-boolean-cone-apex",
-                a = surface_label(surface_name(&ga.surface)),
-                b = surface_label(surface_name(&gb.surface))
-            )))
-        }
-        SurfaceIntersection::Unsupported => Err(unsupported()),
+        SurfaceIntersection::Unsupported => Err(unsupported_for(&ga.surface, &gb.surface, tol)),
         SurfaceIntersection::UnsupportedBecause(msg) => {
             let text = tr!(
                 "kernel-boolean-intersection-because",
@@ -1278,5 +1284,44 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Task 4 (Spec Abschnitt 3, benannter Fehler): Kegel–Kegel mit beiden Spitzen auf dem
+    /// eigenen Ast der jeweils anderen Fläche, nicht koaxial (`parameter_side` = `None`). Ohne
+    /// Spitze auf der anderen Fläche bleibt die allgemeine Meldung. Der C15-Weg scheitert an
+    /// diesem Paar schon vorher mit eigener Meldung (Berührung), darum wird die Auswahl direkt
+    /// geprüft.
+    #[test]
+    fn unsupported_names_the_cone_apex() {
+        let tol = Tolerance::default();
+        let up = Surface::Cone {
+            frame: Frame::WORLD,
+            radius: 0.0,
+            slope: 1.0,
+        };
+        let side = |origin: DVec3| Surface::Cone {
+            frame: Frame {
+                origin,
+                x: DVec3::Z,
+                y: DVec3::Y,
+                z: -DVec3::X,
+            },
+            radius: 0.0,
+            slope: 1.0,
+        };
+        let apex = side(DVec3::new(5.0, 0.0, 5.0));
+        let cone = surface_label(surface_name(&up));
+        let want = tr!("kernel-boolean-cone-apex", a = cone.clone(), b = cone);
+        for (a, b) in [(&up, &apex), (&apex, &up)] {
+            match unsupported_for(a, b, &tol) {
+                BooleanError::Unsupported(msg) => assert_eq!(msg, want),
+                e => panic!("expected the cone apex message, got {e:?}"),
+            }
+        }
+        let apart = side(DVec3::new(7.0, 0.0, 5.0));
+        assert!(matches!(
+            unsupported_for(&up, &apart, &tol),
+            BooleanError::UnsupportedIntersection { .. }
+        ));
     }
 }
