@@ -605,7 +605,8 @@ fn from_pick(state: &AppState, pick: Pick) -> Option<MeasureTarget> {
         Pick::Face(r) => MeasureTarget::Face(r),
         Pick::Plane(id) => MeasureTarget::Plane(id),
         // Konstruktionsachsen misst „Messen“ nicht (der Filter wählt sie nicht).
-        Pick::Axis(_) => return None,
+        // Körper-, Ursprungsebenen- und Canvas-Wahl folgen mit TP 8 (Task 2/3).
+        Pick::Axis(_) | Pick::Body(_) | Pick::OriginPlane(_) | Pick::Canvas(_) => return None,
         Pick::SketchCurve { sketch, curve } => MeasureTarget::SketchCurve {
             sketch: SketchSource::Finished(sketch),
             curve,

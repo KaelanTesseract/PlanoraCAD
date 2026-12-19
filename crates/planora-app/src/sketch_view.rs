@@ -3865,7 +3865,10 @@ pub fn project_target(pick: Pick, filter: ProjectFilter) -> Option<ProjectTarget
             | Pick::Axis(_)
             | Pick::Vertex { .. }
             | Pick::SketchCurve { .. }
-            | Pick::SketchPoint { .. },
+            | Pick::SketchPoint { .. }
+            | Pick::Body(_)
+            | Pick::OriginPlane(_)
+            | Pick::Canvas(_),
         ) => return None,
     })
 }

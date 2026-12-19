@@ -1,11 +1,12 @@
 use crate::cap::BodyRange;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
-use planora_feature::FeatureId;
+use planora_feature::{FeatureId, StandardPlane};
 use planora_kernel::{Edge, Face, Id};
 use planora_material::Gloss;
 use planora_mesh::Mesh;
 use planora_sketch::model::{CurveId, PointId};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FaceRef {
@@ -45,12 +46,34 @@ pub enum Pick {
         sketch: FeatureId,
         point: PointId,
     },
+    /// Ganzer Körper (TP 8): färbt alle seine Flächen mit der Auswahlfarbe.
+    Body(usize),
+    /// Grundebene des Ursprungs (TP 8).
+    OriginPlane(StandardPlane),
+    /// Canvas-Feature (TP 8).
+    Canvas(FeatureId),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// Hervorhebung der Szene: ein Element unter dem Zeiger und die Menge der gewählten Elemente.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Highlight {
     pub hover: Option<Pick>,
-    pub selected: Option<Pick>,
+    pub selected: Arc<[Pick]>,
+}
+
+impl Highlight {
+    /// Hervorhebung mit höchstens einem gewählten Element.
+    pub fn single(hover: Option<Pick>, selected: Option<Pick>) -> Self {
+        Self {
+            hover,
+            selected: selected.into_iter().collect(),
+        }
+    }
+
+    /// Gehört `pick` zur Auswahl?
+    pub fn is_selected(&self, pick: &Pick) -> bool {
+        self.selected.contains(pick)
+    }
 }
 
 /// Farben in sRGB-Werten (0..1); egui zeichnet ohne zusätzliche Gamma-Umrechnung.
@@ -264,7 +287,10 @@ pub(crate) fn face_look(
         None => style.base.unwrap_or((palette.face_base, 0.0)),
     };
     let this = Pick::Face(FaceRef { body, face });
-    let mark = if highlight.selected == Some(this) || marked.contains(&this) {
+    let mark = if highlight.is_selected(&this)
+        || highlight.is_selected(&Pick::Body(body))
+        || marked.contains(&this)
+    {
         Some(palette.face_selected)
     } else if highlight.hover == Some(this) {
         Some(palette.face_hover)
@@ -370,7 +396,7 @@ pub fn build_scene_styled(
                 body,
                 edge: line.edge,
             });
-            let color = if highlight.selected == Some(this) || marked.contains(&this) {
+            let color = if highlight.is_selected(&this) || marked.contains(&this) {
                 palette.edge_selected
             } else if highlight.hover == Some(this) {
                 palette.edge_hover
@@ -445,7 +471,7 @@ mod tests {
         let face = a.face_ranges[0].face;
         let hl = Highlight {
             hover: None,
-            selected: Some(Pick::Face(FaceRef { body: 0, face })),
+            selected: Arc::from([Pick::Face(FaceRef { body: 0, face })]),
         };
         let rot_stil = [BodyStyle::layered(Some((rot, 0.0)), None, Vec::new())];
         let gewaehlt = build_scene_styled(&[&a], &hl, &[], &rot_stil, &palette);

@@ -56,7 +56,7 @@ pub fn mesh_locked() -> String {
 }
 
 /// Grundebenen für Skizzen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StandardPlane {
     XY,
     XZ,

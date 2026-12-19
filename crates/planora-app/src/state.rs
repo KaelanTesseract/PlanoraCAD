@@ -1711,6 +1711,8 @@ impl AppState {
                 .sketch_of(sketch)
                 .and_then(|sk| sk.point_xyz(point).ok())
                 .map(|_| pick),
+            // Körper-, Ursprungsebenen- und Canvas-Wahl folgen mit TP 8 (Task 2/3).
+            Pick::Body(_) | Pick::OriginPlane(_) | Pick::Canvas(_) => None,
         }
     }
 
@@ -3427,10 +3429,7 @@ impl AppState {
     /// Körpern alle Flächen jedes gewählten Körpers (Z-10b-3: der ganze Körper leuchtet, nicht
     /// nur sein Umriss; Netzkörper ohne Flächen zeigen weiter den Umriss).
     pub fn scene_marks(&self) -> (Highlight, Vec<Pick>) {
-        let highlight = Highlight {
-            hover: self.hover,
-            selected: self.selection,
-        };
+        let highlight = Highlight::single(self.hover, self.selection);
         let mut marked: Vec<Pick> = self.marked_edges.iter().map(|e| Pick::Edge(*e)).collect();
         // Flächen und Kanten, die ein offener Dialog gewählt hat (Task H3).
         marked.extend(self.dialog_marks.iter().filter_map(|m| match *m {
@@ -3503,9 +3502,10 @@ impl AppState {
         let (highlight, marked) = self.scene_marks();
         // Ein von der Vorschau ersetzter Körper wird nicht gezeichnet; nur seine gewählten,
         // überfahrenen und markierten Flächen und Kanten bleiben als Hervorhebung stehen.
-        let picks: Vec<Pick> = [highlight.hover, highlight.selected]
+        let picks: Vec<Pick> = highlight
+            .hover
             .into_iter()
-            .flatten()
+            .chain(highlight.selected.iter().copied())
             .chain(marked.iter().copied())
             .collect();
         let only: Vec<Option<Mesh>> = self
@@ -4353,9 +4353,13 @@ fn pick_body(p: Pick) -> Option<usize> {
         Pick::Face(FaceRef { body, .. })
         | Pick::Edge(EdgeRef { body, .. })
         | Pick::Vertex { body, .. } => Some(body),
-        Pick::Plane(_) | Pick::Axis(_) | Pick::SketchCurve { .. } | Pick::SketchPoint { .. } => {
-            None
-        }
+        Pick::Plane(_)
+        | Pick::Axis(_)
+        | Pick::SketchCurve { .. }
+        | Pick::SketchPoint { .. }
+        | Pick::Body(_)
+        | Pick::OriginPlane(_)
+        | Pick::Canvas(_) => None,
     }
 }
 

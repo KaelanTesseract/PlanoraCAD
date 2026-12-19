@@ -176,7 +176,7 @@ fn body_color_is_kept_without_selection_tint() {
     let palette = Palette::dark();
     let selected = Highlight {
         hover: Some(Pick::Face(FaceRef { body: 0, face })),
-        selected: Some(Pick::Face(FaceRef { body: 0, face })),
+        selected: [Pick::Face(FaceRef { body: 0, face })].into(),
     };
     let styled = build_scene_styled(
         &[&mesh],

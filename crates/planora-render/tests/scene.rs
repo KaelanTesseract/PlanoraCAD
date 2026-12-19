@@ -31,7 +31,7 @@ fn selected_face_gets_selected_color_and_others_stay_base() {
     let face = mesh.face_ranges[0].face;
     let hl = Highlight {
         hover: None,
-        selected: Some(Pick::Face(FaceRef { body: 0, face })),
+        selected: [Pick::Face(FaceRef { body: 0, face })].into(),
     };
     let scene = build_scene(&[&mesh], &hl, &palette);
     let color_of = |range: &FaceRange| {
@@ -49,7 +49,7 @@ fn hovered_edge_gets_hover_color() {
     let edge = mesh.edge_lines[0].edge;
     let hl = Highlight {
         hover: Some(Pick::Edge(EdgeRef { body: 0, edge })),
-        selected: None,
+        selected: Default::default(),
     };
     let scene = build_scene(&[&mesh], &hl, &palette);
     assert_eq!(scene.line_vertices[0].color, palette.edge_hover);
@@ -64,7 +64,7 @@ fn highlight_only_applies_to_its_own_body() {
     let face = mesh.face_ranges[0].face;
     let hl = Highlight {
         hover: None,
-        selected: Some(Pick::Face(FaceRef { body: 1, face })),
+        selected: [Pick::Face(FaceRef { body: 1, face })].into(),
     };
     let scene = build_scene(&[&mesh, &mesh], &hl, &palette);
     let n = mesh.positions.len();
@@ -84,4 +84,41 @@ fn empty_scene_has_no_geometry_and_no_grid() {
     let empty = build_scene(&[], &Highlight::default(), &Palette::dark());
     assert!(empty.face_vertices.is_empty());
     assert!(empty.line_vertices.is_empty());
+}
+
+#[test]
+fn body_pick_colors_all_its_faces() {
+    let mesh = box_mesh();
+    let palette = Palette::dark();
+    let hl = Highlight {
+        hover: None,
+        selected: [Pick::Body(1)].into(),
+    };
+    let scene = build_scene(&[&mesh, &mesh], &hl, &palette);
+    let n = mesh.positions.len();
+    for r in &mesh.face_ranges {
+        let v = mesh.indices[r.first_index as usize] as usize;
+        assert_eq!(scene.face_vertices[v].color, palette.face_base);
+        assert_eq!(scene.face_vertices[n + v].color, palette.face_selected);
+    }
+}
+
+#[test]
+fn several_selected_faces_are_all_colored() {
+    let mesh = box_mesh();
+    let palette = Palette::dark();
+    let (f0, f1) = (mesh.face_ranges[0].face, mesh.face_ranges[1].face);
+    let hl = Highlight {
+        hover: None,
+        selected: [
+            Pick::Face(FaceRef { body: 0, face: f0 }),
+            Pick::Face(FaceRef { body: 0, face: f1 }),
+        ]
+        .into(),
+    };
+    let scene = build_scene(&[&mesh], &hl, &palette);
+    for r in &mesh.face_ranges[..2] {
+        let v = mesh.indices[r.first_index as usize] as usize;
+        assert_eq!(scene.face_vertices[v].color, palette.face_selected);
+    }
 }
