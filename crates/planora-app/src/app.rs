@@ -2782,7 +2782,7 @@ fn sketch_target(state: &AppState) -> Option<planora_feature::FeatureId> {
 /// Gewählte ebene Körperfläche oder Skizzenkurve, die „Extrudieren“ als Profil nimmt (TP 5a,
 /// wie Fusion): Feature (Körper bzw. Skizze) und die Wahl.
 pub fn extrude_pick(state: &AppState) -> Option<(planora_feature::FeatureId, Pick)> {
-    match state.selection? {
+    match state.primary_pick()? {
         Pick::Face(f) if !state.is_mesh(f.body) => {
             let b = state.bodies.get(f.body)?;
             planora_sketch::plane_of_face(&b.solid, f.face)?;

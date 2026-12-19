@@ -377,7 +377,7 @@ fn the_browser_context_menu_clears_the_body_selection() {
         use_context_menu(&mut s, entry);
         assert!(s.sketch_request.is_some(), "{entry}");
         assert_eq!(s.selected_body, None, "{entry}: Körperauswahl aufgehoben");
-        assert_eq!(s.selection, None, "{entry}: 3D-Auswahl aufgehoben");
+        assert_eq!(s.primary_pick(), None, "{entry}: 3D-Auswahl aufgehoben");
         assert_eq!(s.selected_feature, Some(id));
     }
 }

@@ -404,10 +404,10 @@ fn thin_shows_wall_fields_and_takes_open_curve() {
     let b = sketch.add_point(20.0, 0.0).unwrap();
     let line = sketch.add_line(a, b).unwrap();
     s.close_sketch();
-    s.selection = Some(Pick::SketchCurve {
+    s.selection.set_single(Some(Pick::SketchCurve {
         sketch: sk,
         curve: line,
-    });
+    }));
     w.observe_history(false);
     let mut rig = Rig::new(w);
     rig.press(Key::E);
@@ -436,10 +436,10 @@ fn thin_shows_wall_fields_and_takes_open_curve() {
 
     // Ohne „Dünn“ ist eine Kurve kein Profil: benannte Meldung, nichts angelegt.
     let n = rig.st().document.features().len();
-    rig.st().selection = Some(Pick::SketchCurve {
+    rig.st().selection.set_single(Some(Pick::SketchCurve {
         sketch: sk,
         curve: line,
-    });
+    }));
     rig.press(Key::E);
     rig.click_text(TITLE, "Extrusion");
     let seen = rig.settle();
@@ -472,7 +472,7 @@ fn crossing_lines(
         lines.push(sketch.add_line(p, q).unwrap());
     }
     s.close_sketch();
-    s.selection = None;
+    s.selection.set_single(None);
     s.selected_feature = selected.then_some(sk);
     (sk, lines)
 }

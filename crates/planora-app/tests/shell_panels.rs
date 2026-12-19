@@ -823,7 +823,7 @@ fn clicks_and_drags_on_a_real_field_do_not_reach_the_viewport() {
         assert_eq!(layer.order, egui::Order::Middle, "{what}");
         click(&c, &mut app, size, p, true);
         assert_eq!(
-            app.ws_mut().active_tab_mut().state.selection,
+            app.ws_mut().active_tab_mut().state.primary_pick(),
             None,
             "Klick {what} wählt nichts"
         );
@@ -841,7 +841,7 @@ fn clicks_and_drags_on_a_real_field_do_not_reach_the_viewport() {
     // Gegenprobe: in der freien Mitte wählt der Klick und Ziehen dreht.
     let mid = pos2(size.x / 2.0, size.y / 2.0);
     click(&c, &mut app, size, mid, true);
-    assert!(app.ws_mut().active_tab_mut().state.selection.is_some());
+    assert!(app.ws_mut().active_tab_mut().state.primary_pick().is_some());
     let to = mid + vec2(80.0, 30.0);
     let mut events = vec![vec![moved(mid)], vec![moved(mid), button(mid, true)]];
     for i in 1..=6 {

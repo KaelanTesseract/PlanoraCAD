@@ -405,11 +405,15 @@ fn clicks_on_the_cube_do_not_select_behind() {
     );
     let (yaw, pitch) = (s.camera.yaw, s.camera.pitch);
     click(&ctx, &mut s, empty);
-    assert_eq!(s.selection, None, "Klick auf das Würfelfeld wählt nichts");
+    assert_eq!(
+        s.primary_pick(),
+        None,
+        "Klick auf das Würfelfeld wählt nichts"
+    );
     assert_eq!((s.camera.yaw, s.camera.pitch), (yaw, pitch));
     // Klick auf den Home-Knopf wählt ebenfalls nichts.
     click(&ctx, &mut s, viewport::home_rect(c).center());
-    assert_eq!(s.selection, None, "Home wählt nichts");
+    assert_eq!(s.primary_pick(), None, "Home wählt nichts");
     // Ziehen vom Home-Knopf aus dreht nicht (nur der Würfel selbst zieht die Ansicht).
     s.camera.distance *= 0.15;
     let (yaw, pitch) = (s.camera.yaw, s.camera.pitch);
@@ -424,7 +428,7 @@ fn clicks_on_the_cube_do_not_select_behind() {
         (yaw, pitch),
         "kein Orbit vom Home-Knopf"
     );
-    assert_eq!(s.selection, None);
+    assert_eq!(s.primary_pick(), None);
     // Daneben dreht das Ziehen die Ansicht, und ein Klick daneben wählt.
     drag(&ctx, &mut s, pos2(350.0, 300.0), pos2(320.0, 325.0));
     assert_ne!(
@@ -433,7 +437,7 @@ fn clicks_on_the_cube_do_not_select_behind() {
         "Orbit daneben"
     );
     click(&ctx, &mut s, FREE.center());
-    assert!(s.selection.is_some(), "Klick daneben wählt");
+    assert!(s.primary_pick().is_some(), "Klick daneben wählt");
 }
 
 // (h1) -----------------------------------------------------------------------------------------
@@ -483,7 +487,7 @@ fn dragging_on_the_cube_orbits() {
                 || s.camera.pitch == planora_render::OrbitCamera::MAX_PITCH,
             "{what}: Neigung dreht"
         );
-        assert_eq!(s.selection, None, "{what}: Ziehen wählt nichts");
+        assert_eq!(s.primary_pick(), None, "{what}: Ziehen wählt nichts");
         // Das Loslassen löst keinen Regionsklick aus: die Ansicht springt nicht auf die Fläche.
         assert_eq!(
             current_region(&s.camera, 2.0),

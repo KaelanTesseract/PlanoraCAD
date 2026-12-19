@@ -86,7 +86,7 @@ fn removing_a_body_clears_references_to_it() {
     s.set_hover(Some(Pick::Face(FaceRef { body: 1, face })));
     s.delete_feature(s.bodies[1].source.feature).unwrap();
     assert_eq!(s.bodies.len(), 2);
-    assert!(s.selection.is_none());
+    assert!(s.primary_pick().is_none());
     assert!(s.hover.is_none());
     assert_eq!(s.selected_body, None);
 
@@ -100,7 +100,10 @@ fn removing_a_body_clears_references_to_it() {
     assert_eq!(s.selected_body, Some(0));
     assert_eq!(s.bodies[0].name, "Quader 3");
     assert_eq!(s.hover, Some(Pick::Face(FaceRef { body: 0, face })));
-    assert_eq!(s.selection, Some(Pick::Face(FaceRef { body: 0, face })));
+    assert_eq!(
+        s.primary_pick(),
+        Some(Pick::Face(FaceRef { body: 0, face }))
+    );
 
     // unbekanntes Feature → Fehler, nichts ändert sich
     assert!(s.delete_feature(planora_feature::FeatureId(999)).is_err());

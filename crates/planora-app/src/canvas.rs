@@ -28,7 +28,7 @@ use glam::Vec2;
 use planora_feature::{CanvasFeature, CanvasImage, FeatureId, FeatureKind};
 use planora_i18n::tr;
 use planora_math::{DVec3, Frame};
-use planora_render::{CanvasDraw, CanvasTexture, Ray, canvas_hit};
+use planora_render::{CanvasDraw, CanvasTexture, Pick, Ray, canvas_hit};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -319,9 +319,10 @@ impl AppState {
         Ok(())
     }
 
-    /// Wählt die Leinwand `id` (wie ein Klick auf ihre Zeile im Baum).
+    /// Wählt die Leinwand `id` (wie ein Klick auf ihre Zeile im Baum); sie steht als einziges
+    /// Element in der Auswahl (TP 8).
     pub fn select_canvas(&mut self, id: FeatureId) {
-        self.set_selection(None);
+        self.set_selection(Some(Pick::Canvas(id)));
         self.selected_feature = Some(id);
         self.selected_body = None;
         self.drawing_ui.selected_drawing = None;

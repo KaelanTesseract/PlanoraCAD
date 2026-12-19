@@ -68,7 +68,7 @@ fn plane_wins_when_in_front() {
     assert_eq!(s.pick(beside, VIEWPORT), Some(Pick::Plane(plane)));
     // Klick wählt die Ebene und ihr Feature (wie im Browser), keinen Körper.
     s.set_selection(s.pick(at, VIEWPORT));
-    assert_eq!(s.selection, Some(Pick::Plane(plane)));
+    assert_eq!(s.primary_pick(), Some(Pick::Plane(plane)));
     assert_eq!(s.selected_feature, Some(plane));
     assert_eq!(s.selected_body, None);
     // Projizieren und Schneiden im Skizzen-Modus sehen keine Ebenen.

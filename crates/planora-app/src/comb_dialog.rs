@@ -426,7 +426,7 @@ pub fn open(ws: &mut Workspace) {
     }
     open_with(ws, |tab| {
         let s = &tab.state;
-        let edges = match s.selection {
+        let edges = match s.primary_pick() {
             Some(Pick::Edge(e)) if !s.is_mesh(e.body) => s
                 .bodies
                 .get(e.body)

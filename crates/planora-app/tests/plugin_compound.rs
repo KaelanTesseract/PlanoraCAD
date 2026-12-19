@@ -494,8 +494,7 @@ fn waehrend_des_baus_ist_die_bedienung_gesperrt() {
     // ersten Körper.
     {
         let st = &mut app.ws_mut().active_tab_mut().state;
-        st.selected_body = Some(0);
-        st.selected_bodies = vec![0];
+        st.set_body_selection(vec![0]);
     }
     app_bild(
         &mut app,

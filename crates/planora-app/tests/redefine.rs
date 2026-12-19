@@ -281,7 +281,7 @@ fn esc_leaves_nothing() {
     assert_eq!(s.pending_pick, None);
     // Danach wählt ein Klick wieder normal (die Fläche) und ändert nichts.
     view_click(s, top, PointerButton::Primary);
-    assert!(s.selection.is_some());
+    assert!(s.primary_pick().is_some());
     assert_eq!(s.document.edit_count(), edits);
     assert_eq!(
         plane_of(s, sketch),

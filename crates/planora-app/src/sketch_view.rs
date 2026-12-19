@@ -1753,7 +1753,7 @@ pub fn finished_sketch_strokes(state: &AppState, view: &StrokeView, out: &mut Ve
                 sketch: id,
                 curve: c,
             };
-            let chosen = state.selection == Some(this);
+            let chosen = state.selection.contains(&this);
             let base = if marked || chosen {
                 col.selected
             } else if state.hover == Some(this) {
@@ -1829,7 +1829,9 @@ pub fn finished_sketch_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
         Some(Shape::circle_stroke(at, 4.5, Stroke::new(2.0, color)))
     };
     out.extend(marker(state.hover, col.preview));
-    out.extend(marker(state.selection, col.selected));
+    for &p in state.selection.items() {
+        out.extend(marker(Some(p), col.selected));
+    }
     out
 }
 

@@ -173,7 +173,13 @@ fn direct_body_assignment_ends_the_ctrl_list() {
     s.set_body_selection(vec![1, 0]);
     s.select_single_body(Some(0));
     assert_eq!(s.body_selection(), vec![0]);
-    assert!(s.selected_bodies.is_empty());
+    assert!(
+        !s.selection
+            .items()
+            .iter()
+            .any(|p| matches!(p, planora_render::Pick::Body(_))),
+        "keine Körperliste mehr"
+    );
 }
 
 /// Bestätigt eine offene Lösch-Rückfrage (falls eine nötig war).

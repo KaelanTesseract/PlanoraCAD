@@ -1619,7 +1619,7 @@ fn model_camera_is_unchanged_by_switching() {
     st.camera.zoom(3.0);
     st.selected_body = Some(0);
     let cam = st.camera;
-    let sel = (st.selected_body, st.selection);
+    let sel = (st.selected_body, st.primary_pick());
     st.drawing_ui.selected_view = Some(front);
     // Ziehen und Zoomen im Blatt.
     h.drag(
@@ -1632,7 +1632,7 @@ fn model_camera_is_unchanged_by_switching() {
     h.click_text(&mut st, "3D-Modell");
     assert_eq!(st.drawing_ui.area, WorkArea::Model);
     assert_eq!(st.camera, cam);
-    assert_eq!((st.selected_body, st.selection), sel);
+    assert_eq!((st.selected_body, st.primary_pick()), sel);
     // Zurück in dieselbe Zeichnung: Kamera weiterhin gleich.
     st.drawing_ui.open(d);
     h.idle(&mut st);

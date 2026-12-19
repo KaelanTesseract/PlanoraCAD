@@ -716,7 +716,7 @@ fn clicks_on_a_real_bottom_button_do_not_reach_the_viewport() {
     let layer = c.layer_id_at(p).expect("Ebene unter dem Zeiger");
     assert_eq!(layer.order, egui::Order::Middle);
     click(&c, &mut app, size, p, true);
-    assert_eq!(app.ws_mut().active_tab_mut().state.selection, None);
+    assert_eq!(app.ws_mut().active_tab_mut().state.primary_pick(), None);
     assert!(app.ws_mut().active_tab_mut().dialog.is_some());
     // Ziehen von einem Knopf aus dreht nichts.
     let p = pos_of(&c, &mut app, size, "Kegel …");
@@ -740,7 +740,7 @@ fn clicks_on_a_real_bottom_button_do_not_reach_the_viewport() {
     let bottom = f.bottom.expect("Befehlsfeld");
     let edge = pos2(bottom.left() + 3.0, bottom.center().y);
     click(&c, &mut app, size, edge, true);
-    assert_eq!(app.ws_mut().active_tab_mut().state.selection, None);
+    assert_eq!(app.ws_mut().active_tab_mut().state.primary_pick(), None);
     assert_eq!(cam(&mut app), before);
 }
 
@@ -903,7 +903,7 @@ fn drag_from_a_button_does_not_rotate_but_the_same_drag_in_free_does() {
     let mid = free.center();
     click(&c, &mut app, size, mid, true);
     assert!(
-        app.ws_mut().active_tab_mut().state.selection.is_some(),
+        app.ws_mut().active_tab_mut().state.primary_pick().is_some(),
         "Klick in free wählt"
     );
     drag(&c, &mut app, mid);

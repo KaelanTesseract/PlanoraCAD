@@ -298,7 +298,7 @@ fn transient_ui_is_cleared() {
     assert!(st.message.is_none());
     // Der zweite Körper fehlt: Auswahl, Hervorhebung, gewählter Körper und Feature entfallen.
     assert_eq!(st.bodies.len(), 1);
-    assert!(st.selection.is_none());
+    assert!(st.primary_pick().is_none());
     assert!(st.hover.is_none());
     assert!(st.selected_body.is_none());
     assert!(st.selected_feature.is_none());
@@ -313,7 +313,7 @@ fn transient_ui_is_cleared() {
     st.set_hover(Some(Pick::Face(FaceRef { body: 0, face })));
     st.selected_feature = Some(q1);
     assert_eq!(st.restore_document(one), Ok(RestoreKind::Full));
-    assert_eq!(st.selection, None);
+    assert_eq!(st.primary_pick(), None);
     assert_eq!(st.hover, None);
     assert_eq!(st.selected_body, Some(0));
     assert_eq!(st.selected_feature, Some(q1));
@@ -347,7 +347,10 @@ fn drawing_path_keeps_selection_hover_and_body() {
     assert_eq!(st.selected_body, Some(1));
     let scene = Arc::clone(&st.scene);
     assert_eq!(st.restore_document(picture), Ok(RestoreKind::Annotations));
-    assert_eq!(st.selection, Some(Pick::Face(FaceRef { body: 1, face })));
+    assert_eq!(
+        st.primary_pick(),
+        Some(Pick::Face(FaceRef { body: 1, face }))
+    );
     assert_eq!(st.hover, Some(Pick::Edge(EdgeRef { body: 0, edge: e })));
     assert_eq!(st.selected_body, Some(1));
     assert!(Arc::ptr_eq(&scene, &st.scene));
@@ -468,7 +471,10 @@ fn failure_changes_nothing() {
         assert_eq!(st.document.edit_count(), edits);
         assert_eq!(st.bodies.len(), 2);
         assert!(Arc::ptr_eq(&scene, &st.scene));
-        assert_eq!(st.selection, Some(Pick::Face(FaceRef { body: 1, face })));
+        assert_eq!(
+            st.primary_pick(),
+            Some(Pick::Face(FaceRef { body: 1, face }))
+        );
         assert!(st.pending_delete.is_some());
         assert!(st.sheet_dialog.is_some());
         assert!(st.section_tool.is_active());

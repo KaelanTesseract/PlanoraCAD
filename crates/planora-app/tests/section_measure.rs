@@ -373,7 +373,7 @@ fn section_targets_do_not_enter_other_commands() {
     cut(&mut s, 10.0);
     // Die Boolesche Operation hat ihr Ergebnis gewählt: vorher nichts gewählt.
     s.selected_body = None;
-    s.selection = None;
+    s.selection.set_single(None);
     let edge = on_circle(10.0, 250.0, 10.0);
     let mut d = MeasureDialog::open(&mut s, &MeasureConfig::default());
 
@@ -413,12 +413,12 @@ fn section_targets_do_not_enter_other_commands() {
     frame(&mut s, vec![button(false)]);
     settle(&mut d, &mut s);
     assert!(matches!(d.sel[0], Some(MeasureTarget::SectionEdge { .. })));
-    assert_eq!(s.selection, None, "nicht in der Auswahl");
+    assert_eq!(s.primary_pick(), None, "nicht in der Auswahl");
     assert_eq!(s.selected_body, None);
     assert!(s.dialog_marks.is_empty(), "keine Markierung im Modell");
     // Nach dem Schließen sieht ein anderer Befehl nichts davon.
     MeasureDialog::finish(&mut s);
-    assert_eq!(s.selection, None);
+    assert_eq!(s.primary_pick(), None);
     assert!(s.dialog_marks.is_empty());
 }
 

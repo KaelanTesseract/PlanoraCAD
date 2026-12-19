@@ -780,10 +780,11 @@ fn replaced_body_is_not_drawn_but_its_selected_face_is() {
     s.rebuild_scene();
     assert!(s.scene.bodies.is_empty(), "Original nicht gezeichnet");
     // Gewählte Profilfläche: nur sie bleibt als Hervorhebung.
-    s.selection = Some(planora_render::Pick::Face(planora_render::FaceRef {
-        body: 0,
-        face: top,
-    }));
+    s.selection
+        .set_single(Some(planora_render::Pick::Face(planora_render::FaceRef {
+            body: 0,
+            face: top,
+        })));
     s.rebuild_scene();
     assert_eq!(s.scene.bodies.len(), 1);
     let one = s.scene.bodies[0].index_count as usize;
@@ -800,7 +801,7 @@ fn replaced_body_is_not_drawn_but_its_selected_face_is() {
         "nicht der ganze Körper"
     );
     s.hover = None;
-    s.selection = None;
+    s.selection.set_single(None);
     s.rebuild_scene();
     assert!(s.scene.bodies.is_empty());
     // Ohne Vorschau ist er wieder ganz da.

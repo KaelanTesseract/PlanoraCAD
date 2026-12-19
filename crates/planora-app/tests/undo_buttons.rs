@@ -545,7 +545,7 @@ fn clicks_stay_on_the_field() {
     assert_eq!(layer.order, egui::Order::Middle);
     rig.click(p);
     assert_eq!(rig.bodies(), 1, "Rückgängig wirkte");
-    assert_eq!(rig.tab().state.selection, None, "nichts gewählt");
+    assert_eq!(rig.tab().state.primary_pick(), None, "nichts gewählt");
     assert_eq!(cam(&mut rig), before, "Ansicht unverändert");
     // Auch Ziehen vom Knopf aus dreht nichts.
     let b = |at, pressed| Event::PointerButton {
@@ -568,7 +568,7 @@ fn clicks_stay_on_the_field() {
     let free = shell_panels::last_layout(&rig.ctx).unwrap().free.center();
     rig.click(free);
     assert!(
-        rig.tab().state.selection.is_some(),
+        rig.tab().state.primary_pick().is_some(),
         "Klick in der Mitte wählt"
     );
 }

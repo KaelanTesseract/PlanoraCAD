@@ -1,5 +1,6 @@
 use crate::history::{History, sketch_bytes};
 use crate::msg::Msg;
+use crate::selection::{SelectMode, Selection};
 use crate::sketch_state::SketchSession;
 use glam::{Vec2, Vec3};
 use planora_exchange::{ExchangeMesh, MeshReport, MeshTransform, check_mesh};
@@ -286,15 +287,15 @@ pub struct AppState {
     /// Sichtbare Körper des Dokuments, abgeleitet mit [`AppState::refresh`].
     pub bodies: Vec<Body>,
     pub selected_body: Option<usize>,
-    /// Per Strg-Klick gewählte Körper (Material 10b, R4: Mehrfachauswahl wie Fusion), in der
-    /// Reihenfolge der Klicks. Gilt nur, solange `selected_body` noch der Körper ist, mit dem
-    /// die Liste gesetzt wurde (`selected_bodies_anchor`); jede andere Wahl lässt sie verfallen.
-    /// Gelesen über [`AppState::body_selection`], gesetzt über
-    /// [`AppState::toggle_body_selected`] bzw. [`AppState::set_body_selection`].
-    pub selected_bodies: Vec<usize>,
-    /// `selected_body` beim Setzen von `selected_bodies` (siehe dort).
-    selected_bodies_anchor: Option<usize>,
-    pub selection: Option<Pick>,
+    /// Auswahl der Ansicht (TP 8): Flächen, Kanten, Ecken, ganze Körper, Ebenen, Achsen,
+    /// Grundebenen und Leinwände in Wahlreihenfolge; das letzte ist das Hauptelement
+    /// ([`AppState::primary_pick`]). Gesetzt über [`AppState::set_selection`] und
+    /// [`AppState::apply_selection`]; die Körperliste liefert [`AppState::body_selection`].
+    pub selection: Selection,
+    /// `selected_body` beim letzten Setzen der Auswahl: Die Körperliste der Auswahl gilt nur,
+    /// solange `selected_body` noch dieser Körper ist (R4); jede andere Wahl lässt sie verfallen.
+    /// `None`: verfallen, es gilt nur noch `selected_body`.
+    body_anchor: Option<Option<usize>>,
     pub hover: Option<Pick>,
     pub camera: OrbitCamera,
     pub scene: Arc<SceneData>,
@@ -365,8 +366,6 @@ pub struct AppState {
     pub browser_group: Option<planora_feature::SketchGroupId>,
     /// Grundebene unter dem Zeiger (hell gezeichnet; gilt nur für das laufende Bild).
     pub origin_hover: Option<StandardPlane>,
-    /// Gewählte Grundebene; gelesen über [`AppState::selected_origin_plane`].
-    selected_origin: Option<StandardPlane>,
     /// Geöffneter Skizzen-Modus.
     pub sketch_session: Option<SketchSession>,
     /// Entwurf des geöffneten Skizzen-Features (Entscheidung F6): eine Kopie der Definition mit
@@ -1304,9 +1303,8 @@ impl AppState {
             document: Document::with_options(chord_tolerance),
             bodies: Vec::new(),
             selected_body: None,
-            selected_bodies: Vec::new(),
-            selected_bodies_anchor: None,
-            selection: None,
+            selection: Selection::new(),
+            body_anchor: Some(None),
             hover: None,
             camera: OrbitCamera::default(),
             scene: Arc::new(SceneData::default()),
@@ -1336,7 +1334,6 @@ impl AppState {
             sketch_pick_menu: None,
             browser_group: None,
             origin_hover: None,
-            selected_origin: None,
             sketch_session: None,
             sketch_draft: None,
             sketch_history: None,
@@ -1643,13 +1640,15 @@ impl AppState {
             new.iter().position(|n| *n == r)
         };
         self.selected_body = self.selected_body.and_then(map);
-        self.selected_bodies = self
-            .selected_bodies
+        self.body_anchor = self.body_anchor.map(|a| a.and_then(map));
+        // Elemente, die es nicht mehr gibt, fallen aus der Auswahl (TP 8, Spec §5.1).
+        let picks: Vec<Pick> = self
+            .selection
+            .items()
             .iter()
-            .filter_map(|&i| map(i))
+            .filter_map(|&p| self.remap_pick(p, map))
             .collect();
-        self.selected_bodies_anchor = self.selected_bodies_anchor.and_then(map);
-        self.selection = self.selection.and_then(|p| self.remap_pick(p, map));
+        self.selection.apply(&picks, SelectMode::Replace);
         self.hover = self.hover.and_then(|p| self.remap_pick(p, map));
         // Markierungen bleiben nur, wenn jede Kante im selben Körper mit derselben Geometrie
         // wieder da ist; sonst ändert sich der Körper und die Markierung entfällt ganz.
@@ -1711,8 +1710,12 @@ impl AppState {
                 .sketch_of(sketch)
                 .and_then(|sk| sk.point_xyz(point).ok())
                 .map(|_| pick),
-            // Körper-, Ursprungsebenen- und Canvas-Wahl folgen mit TP 8 (Task 2/3).
-            Pick::Body(_) | Pick::OriginPlane(_) | Pick::Canvas(_) => None,
+            // Ein ganzer Körper folgt seinem Index.
+            Pick::Body(b) => map(b).map(Pick::Body),
+            // Eine Grundebene gibt es immer.
+            Pick::OriginPlane(_) => Some(pick),
+            // Eine Leinwand bleibt, solange es ihr Feature gibt.
+            Pick::Canvas(id) => self.document.feature(id).map(|_| pick),
         }
     }
 
@@ -1805,9 +1808,8 @@ impl AppState {
         self.browser_group.filter(|g| {
             self.selected_feature.is_none()
                 && self.selected_body.is_none()
-                && self.selection.is_none()
+                && self.selection.is_empty()
                 && self.drawing_ui.selected_drawing.is_none()
-                && self.selected_origin.is_none()
                 && self.document.sketch_groups().group(*g).is_some()
         })
     }
@@ -2003,7 +2005,7 @@ impl AppState {
     /// Die Skizze der gewählten Skizzenkurve oder des gewählten Skizzenpunkts in der 3D-Ansicht
     /// (Skizzen 12).
     pub fn picked_sketch(&self) -> Option<FeatureId> {
-        match self.selection {
+        match self.primary_pick() {
             Some(Pick::SketchCurve { sketch, .. } | Pick::SketchPoint { sketch, .. }) => {
                 Some(sketch)
             }
@@ -2131,9 +2133,14 @@ impl AppState {
             Some(p) => pick_body(p).is_some_and(|j| s.is_body_hidden(j)),
             None => false,
         };
-        if hidden(self, self.selection) {
-            self.selection = None;
-        }
+        let shown: Vec<Pick> = self
+            .selection
+            .items()
+            .iter()
+            .copied()
+            .filter(|p| !hidden(self, Some(*p)))
+            .collect();
+        self.selection.apply(&shown, SelectMode::Replace);
         if hidden(self, self.hover) {
             self.hover = None;
         }
@@ -2151,11 +2158,11 @@ impl AppState {
     /// Wählt die Grundebene `p` (Klick in der Ansicht oder im Ordner „Ursprung“). Alles andere ist
     /// danach nicht mehr gewählt.
     pub fn select_origin_plane(&mut self, p: StandardPlane) {
-        self.set_selection(None);
+        self.set_selection(Some(Pick::OriginPlane(p)));
         self.selected_feature = None;
         self.selected_body = None;
         self.drawing_ui.selected_drawing = None;
-        self.selected_origin = Some(p);
+        self.body_anchor = Some(None);
     }
 
     /// Wählt die Schwerpunkt-Analyse `id` (Klick auf das Symbol oder im Ordner „Analyse“). Alles
@@ -2182,10 +2189,12 @@ impl AppState {
         }
     }
 
-    /// Die gewählte Analyse, wenn es sie gibt; jede andere Wahl hat Vorrang.
+    /// Die gewählte Analyse, wenn es sie gibt; jede andere Wahl hat Vorrang (eine gewählte
+    /// Grundebene nicht, wie vor TP 8).
     pub fn selected_analysis_id(&self) -> Option<u32> {
         self.selected_analysis.filter(|id| {
-            self.selection.is_none()
+            self.primary_pick()
+                .is_none_or(|p| matches!(p, Pick::OriginPlane(_)))
                 && self.selected_feature.is_none()
                 && self.selected_body.is_none()
                 && self
@@ -2197,13 +2206,17 @@ impl AppState {
         })
     }
 
-    /// Die gewählte Grundebene; jede andere Wahl hat Vorrang.
+    /// Die gewählte Grundebene: das Hauptelement der Auswahl, solange kein Feature und kein
+    /// Körper gewählt ist (jede andere Wahl hat Vorrang).
     pub fn selected_origin_plane(&self) -> Option<StandardPlane> {
-        self.selected_origin.filter(|_| {
-            self.selection.is_none()
-                && self.selected_feature.is_none()
-                && self.selected_body.is_none()
-        })
+        match self.primary_pick() {
+            Some(Pick::OriginPlane(p))
+                if self.selected_feature.is_none() && self.selected_body.is_none() =>
+            {
+                Some(p)
+            }
+            _ => None,
+        }
     }
 
     /// „Sichtbarkeit umschalten“ (Taste V): die gewählte Skizze, Konstruktions- oder Grundebene,
@@ -2528,7 +2541,7 @@ impl AppState {
                 // Flächen-/Kantenwahl und Hervorhebung entfallen, damit sie nie auf einer gleich
                 // nummerierten, aber anderen Fläche stehen. Der gewählte Körper bleibt (über
                 // seinen Verweis abgebildet), solange es ihn gibt.
-                self.selection = None;
+                self.selection.clear();
                 self.hover = None;
                 let follow = chosen.map(|from| (from, self.same_body_after(from, &old_inputs)));
                 self.refresh_with(follow, false);
@@ -2804,7 +2817,7 @@ impl AppState {
         // Eigenschaften.
         let id = self.add_checked(&kind.label(), kind)?;
         self.hover = None;
-        self.selection = None;
+        self.selection.clear();
         self.refresh();
         self.select_single_body(self.body_index(BodyRef {
             feature: id,
@@ -2886,7 +2899,7 @@ impl AppState {
         };
         let id = self.add_checked_with(&kind.label(), kind, formulas)?;
         self.hover = None;
-        self.selection = None;
+        self.selection.clear();
         self.refresh();
         self.select_single_body(self.body_index(BodyRef {
             feature: id,
@@ -3429,7 +3442,10 @@ impl AppState {
     /// Körpern alle Flächen jedes gewählten Körpers (Z-10b-3: der ganze Körper leuchtet, nicht
     /// nur sein Umriss; Netzkörper ohne Flächen zeigen weiter den Umriss).
     pub fn scene_marks(&self) -> (Highlight, Vec<Pick>) {
-        let highlight = Highlight::single(self.hover, self.selection);
+        let highlight = Highlight {
+            hover: self.hover,
+            selected: self.selection.items().into(),
+        };
         let mut marked: Vec<Pick> = self.marked_edges.iter().map(|e| Pick::Edge(*e)).collect();
         // Flächen und Kanten, die ein offener Dialog gewählt hat (Task H3).
         marked.extend(self.dialog_marks.iter().filter_map(|m| match *m {
@@ -3576,19 +3592,47 @@ impl AppState {
         }
     }
 
+    /// Das Hauptelement der Auswahl (zuletzt hinzugefügt), mit dem alle Befehle mit einem
+    /// einzelnen Element arbeiten.
+    pub fn primary_pick(&self) -> Option<Pick> {
+        self.selection.primary()
+    }
+
+    /// Ersetzt die Auswahl durch höchstens ein Element (einfacher Klick oder Aufheben).
     pub fn set_selection(&mut self, selection: Option<Pick>) {
-        self.selected_origin = None;
+        let mut next = Selection::new();
+        next.set_single(selection);
+        self.replace_selection(next);
+    }
+
+    /// Wendet ein Klick- oder Fensterergebnis nach `mode` auf die Auswahl an (TP 8): ersetzen,
+    /// hinzufügen (Umschalt) oder umschalten (Strg). `selected_body`/`selected_feature` folgen
+    /// dem Hauptelement wie bei [`AppState::set_selection`]; schaltet Strg das letzte Element
+    /// heraus, ist kein Körper mehr gewählt.
+    pub fn apply_selection(&mut self, picks: &[Pick], mode: SelectMode) {
+        let mut next = self.selection.clone();
+        next.apply(picks, mode);
+        let emptied = next.is_empty() && !self.selection.is_empty() && mode != SelectMode::Replace;
+        self.replace_selection(next);
+        if emptied {
+            self.selected_body = None;
+            self.body_anchor = Some(None);
+        }
+    }
+
+    /// Setzt die Auswahl auf `next`; leitet `selected_body`/`selected_feature` aus dem neuen
+    /// Hauptelement ab, wenn sich die Auswahl ändert, und baut dann die Szene neu.
+    fn replace_selection(&mut self, next: Selection) {
         self.selected_analysis = None;
-        // Ein einfacher Klick (oder Aufheben) beendet die Mehrfachauswahl (R4).
-        self.clear_body_selection_list();
         // Jede Wahl in der Ansicht (auch ihr Aufheben) verdrängt die Skizzengruppe (Skizzen 11b);
         // die Gruppenzeile setzt ihre Wahl erst danach.
         self.browser_group = None;
-        if self.selection != selection {
-            self.selection = selection;
-            // Eine Ebene wählt ihr Feature (wie ein Klick im Browser), alles andere den Körper.
-            match selection {
-                Some(Pick::Plane(id) | Pick::Axis(id)) => {
+        if self.selection != next {
+            self.selection = next;
+            // Eine Ebene, Achse oder Leinwand wählt ihr Feature (wie ein Klick im Browser),
+            // alles andere den Körper.
+            match self.selection.primary() {
+                Some(Pick::Plane(id) | Pick::Axis(id) | Pick::Canvas(id)) => {
                     self.selected_feature = Some(id);
                     self.selected_body = None;
                 }
@@ -3600,6 +3644,8 @@ impl AppState {
             }
             self.rebuild_scene();
         }
+        // Ein neuer Stand der Auswahl beginnt eine neue Körperliste (R4).
+        self.body_anchor = Some(self.selected_body);
     }
 
     /// Markiert die Kante `e` (mit `chain_marking` ihre Tangentenkette). Ohne `extend` ersetzt
@@ -3702,7 +3748,7 @@ impl AppState {
     /// (`selected_feature`) oder unter dem Mauszeiger.
     pub fn plane_highlighted(&self, id: FeatureId) -> bool {
         let this = Some(Pick::Plane(id));
-        self.selection == this
+        this.is_some_and(|p| self.selection.contains(&p))
             || self.hover == this
             || self.selected_feature == Some(id)
             || self.dialog_marked(&IncludePick::Plane(planora_feature::PlaneId::Feature(id)))
@@ -3945,7 +3991,9 @@ impl AppState {
     /// (`selected_feature`) oder unter dem Mauszeiger.
     pub fn axis_highlighted(&self, id: FeatureId) -> bool {
         let this = Some(Pick::Axis(id));
-        self.selection == this || self.hover == this || self.selected_feature == Some(id)
+        this.is_some_and(|p| self.selection.contains(&p))
+            || self.hover == this
+            || self.selected_feature == Some(id)
     }
 
     /// Alle gezeichneten Konstruktionsebenen in der Reihenfolge des Verlaufs (siehe
@@ -4342,31 +4390,33 @@ fn body_edges(solid: &Solid) -> Vec<Id<Edge>> {
         .collect()
 }
 
-/// Körper einer Auswahl in der Ansicht (Fläche, Kante oder Ecke), sonst `None`.
+/// Körper einer Auswahl in der Ansicht (Fläche, Kante, Ecke oder ganzer Körper), sonst `None`.
 pub fn pick_body_of(p: Pick) -> Option<usize> {
     pick_body(p)
 }
 
-/// Index des Körpers, zu dem eine Fläche, Kante oder Ecke gehört (eine Ebene: `None`).
+/// Index des Körpers, zu dem eine Fläche, Kante oder Ecke gehört, bzw. der gewählte Körper
+/// selbst (eine Ebene: `None`).
 fn pick_body(p: Pick) -> Option<usize> {
     match p {
         Pick::Face(FaceRef { body, .. })
         | Pick::Edge(EdgeRef { body, .. })
-        | Pick::Vertex { body, .. } => Some(body),
+        | Pick::Vertex { body, .. }
+        | Pick::Body(body) => Some(body),
         Pick::Plane(_)
         | Pick::Axis(_)
         | Pick::SketchCurve { .. }
         | Pick::SketchPoint { .. }
-        | Pick::Body(_)
         | Pick::OriginPlane(_)
         | Pick::Canvas(_) => None,
     }
 }
 
 /// Vom Netz des Körpers `body` nur die Flächen und Kanten, die `picks` nennen (die Hervorhebung
-/// eines von der Vorschau ersetzten Körpers).
+/// eines von der Vorschau ersetzten Körpers); nennt `picks` den ganzen Körper, alle Flächen.
 fn highlight_only(mesh: &Mesh, body: usize, picks: &[Pick]) -> Mesh {
-    let faces = |f| picks.contains(&Pick::Face(FaceRef { body, face: f }));
+    let whole = picks.contains(&Pick::Body(body));
+    let faces = |f| whole || picks.contains(&Pick::Face(FaceRef { body, face: f }));
     let edges = |e| picks.contains(&Pick::Edge(EdgeRef { body, edge: e }));
     let mut out = Mesh {
         positions: mesh.positions.clone(),
@@ -4754,7 +4804,7 @@ impl AppState {
         self.message = None;
         let origin = self.selected_origin_plane();
         let plane = self.selected_plane();
-        let face = match self.selection {
+        let face = match self.primary_pick() {
             Some(Pick::Face(FaceRef { body, face })) => self
                 .bodies
                 .get(body)
@@ -4777,7 +4827,6 @@ impl AppState {
             // gewählt, der nächste Aufruf wählt neu.
             self.selected_feature = None;
             self.selected_body = None;
-            self.selected_origin = None;
             self.set_selection(None);
             self.open_sketch(made)?;
             return Ok(Some(made));
@@ -4785,7 +4834,6 @@ impl AppState {
         self.end_pick_modes();
         self.selected_feature = None;
         self.selected_body = None;
-        self.selected_origin = None;
         self.set_selection(None);
         self.pending_pick = Some(PendingPick::NewSketch);
         Ok(None)
@@ -4879,7 +4927,7 @@ impl AppState {
     /// Die gewählte, berechnete Konstruktionsebene (in der Ansicht angeklickt oder im Browser
     /// gewählt), sonst `None`.
     pub fn selected_plane(&self) -> Option<FeatureId> {
-        let id = match self.selection {
+        let id = match self.primary_pick() {
             Some(Pick::Plane(id)) => id,
             _ => self.selected_feature?,
         };
@@ -7878,34 +7926,38 @@ impl AppState {
     /// Der Körper, um den es bei Menü, Befehlsfeld und Tasten geht (Index in `bodies`): der
     /// gewählte, sonst der Körper der gewählten Fläche oder Kante.
     pub fn chosen_body(&self) -> Option<usize> {
-        self.selected_body.or(self.selection.and_then(pick_body))
+        self.selected_body
+            .or(self.primary_pick().and_then(pick_body))
     }
 
-    /// Die gewählten Körper (R4, Mehrfachauswahl wie Fusion): die Strg-Klick-Liste, solange
-    /// `selected_body` seit ihrem Setzen unverändert ist, sonst nur der gewählte Körper; leer ohne
-    /// Wahl. Unbekannte Indizes zählen nicht.
+    /// Die gewählten Körper (R4, Mehrfachauswahl wie Fusion; TP 8 Spec §5.7): alle ganz
+    /// gewählten Körper der Auswahl und die Körper gewählter Flächen, Kanten und Ecken, ohne
+    /// Doppel, in Auswahlreihenfolge. Das gilt, solange `selected_body` seit dem letzten Setzen
+    /// der Auswahl unverändert ist; sonst (oder ohne Körper in der Auswahl) nur der gewählte
+    /// Körper; leer ohne Wahl. Unbekannte Indizes zählen nicht.
     pub fn body_selection(&self) -> Vec<usize> {
         let n = self.bodies.len();
-        let Some(b) = self.selected_body.filter(|&b| b < n) else {
-            return Vec::new();
-        };
-        if self.selected_bodies_anchor == Some(b) && self.selected_bodies.contains(&b) {
-            let mut list: Vec<usize> = Vec::new();
-            for &i in &self.selected_bodies {
-                if i < n && !list.contains(&i) {
-                    list.push(i);
-                }
-            }
-            list
-        } else {
-            vec![b]
+        let single = || self.selected_body.filter(|&b| b < n).into_iter().collect();
+        if self.body_anchor != Some(self.selected_body) {
+            return single();
         }
+        let mut list: Vec<usize> = Vec::new();
+        for &p in self.selection.items() {
+            if let Some(b) = pick_body(p)
+                && b < n
+                && !list.contains(&b)
+            {
+                list.push(b);
+            }
+        }
+        if list.is_empty() { single() } else { list }
     }
 
     /// Strg-Klick auf den Körper `j` im Browser oder in der Ansicht (R4): nimmt ihn in die Wahl
-    /// auf oder heraus. `pick` ist das in der Ansicht getroffene Element; es wird die Auswahl
-    /// der Ansicht, wenn `j` dazukommt. `selected_body` ist danach der zuletzt geklickte Körper
-    /// (beim Herausnehmen der zuletzt verbliebene), alles Bestehende arbeitet mit ihm weiter.
+    /// auf oder heraus. `pick` ist das in der Ansicht getroffene Element; es wird das
+    /// Hauptelement der Auswahl, wenn `j` dazukommt. `selected_body` ist danach der zuletzt
+    /// geklickte Körper (beim Herausnehmen der zuletzt verbliebene), alles Bestehende arbeitet
+    /// mit ihm weiter.
     pub fn toggle_body_selected(&mut self, j: usize, pick: Option<Pick>) {
         if j >= self.bodies.len() {
             return;
@@ -7922,7 +7974,7 @@ impl AppState {
             }
         };
         let pick = pick.filter(|p| !removed && pick_body(*p) == Some(j));
-        // `set_selection` leert die Liste; sie wird danach neu gesetzt.
+        // `set_selection` ersetzt die Liste; die Körper kommen danach davor.
         self.set_selection(pick);
         self.selected_feature = None;
         self.drawing_ui.selected_drawing = None;
@@ -7930,16 +7982,24 @@ impl AppState {
         self.rebuild_scene();
     }
 
-    /// Setzt die Mehrfachauswahl auf `list` (Indizes in `bodies`, Reihenfolge der Klicks);
-    /// `selected_body` wird ihr letzter Körper. Ändert weder die Auswahl der Ansicht noch die
-    /// Szene.
+    /// Setzt die ganz gewählten Körper auf `list` (Indizes in `bodies`, Reihenfolge der Klicks)
+    /// vor die übrigen Elemente der Auswahl; `selected_body` wird ihr letzter Körper. Baut die
+    /// Szene nicht neu.
     pub fn set_body_selection(&mut self, list: Vec<usize>) {
+        let rest: Vec<Pick> = self
+            .selection
+            .items()
+            .iter()
+            .copied()
+            .filter(|p| !matches!(p, Pick::Body(_)))
+            .collect();
+        let picks: Vec<Pick> = list.iter().map(|&b| Pick::Body(b)).chain(rest).collect();
+        self.selection.apply(&picks, SelectMode::Replace);
         self.selected_body = list.last().copied();
-        self.selected_bodies_anchor = self.selected_body;
-        self.selected_bodies = list;
+        self.body_anchor = Some(self.selected_body);
     }
 
-    /// Setzt `selected_body` und beendet die Strg-Liste (jede Zuweisung außerhalb von
+    /// Setzt `selected_body` und beendet die Körperliste (jede Zuweisung außerhalb von
     /// `set_body_selection`/`toggle_body_selected`): Wählt ein Befehl seinen Ergebniskörper,
     /// gilt nur noch dieser, auch wenn er denselben Index hat wie der Anker der Liste (wie
     /// Fusion, P1-35).
@@ -7948,17 +8008,22 @@ impl AppState {
         self.selected_body = b;
     }
 
-    /// Verwirft die Strg-Klick-Liste (es bleibt höchstens `selected_body` gewählt).
+    /// Verwirft die ganz gewählten Körper der Auswahl; die Körperliste ist verfallen (es bleibt
+    /// höchstens `selected_body` gewählt).
     fn clear_body_selection_list(&mut self) {
-        self.selected_bodies.clear();
-        self.selected_bodies_anchor = None;
+        let before = self.selection.len();
+        self.selection.retain(|p| !matches!(p, Pick::Body(_)));
+        self.body_anchor = None;
+        if self.selection.len() != before {
+            self.rebuild_scene();
+        }
     }
 
-    /// Lässt eine Mehrfachauswahl verfallen, deren Körper `selected_body` inzwischen anders
-    /// gesetzt wurde (je Bild vom Arbeitsbereich aufgerufen): Auch wenn `selected_body` später
-    /// wieder auf den alten Körper zurückfällt, lebt die alte Liste nicht wieder auf.
+    /// Lässt eine Körperliste verfallen, deren Körper `selected_body` inzwischen anders gesetzt
+    /// wurde (je Bild vom Arbeitsbereich aufgerufen): Auch wenn `selected_body` später wieder
+    /// auf den alten Körper zurückfällt, lebt die alte Liste nicht wieder auf.
     pub fn expire_body_selection(&mut self) {
-        if !self.selected_bodies.is_empty() && self.selected_body != self.selected_bodies_anchor {
+        if self.body_anchor.is_some() && self.body_anchor != Some(self.selected_body) {
             self.clear_body_selection_list();
         }
     }
@@ -7997,7 +8062,7 @@ impl AppState {
         if self.selected_is_mesh() {
             return Some(mesh_locked_hint());
         }
-        let planar = match self.selection {
+        let planar = match self.primary_pick() {
             Some(Pick::Face(FaceRef { body, face })) => self
                 .bodies
                 .get(body)
@@ -8057,7 +8122,7 @@ impl AppState {
                     self.count_name(&label);
                 }
                 self.hover = None;
-                self.selection = None;
+                self.selection.clear();
                 self.selected_feature = None;
                 self.refresh();
                 self.select_single_body(self.body_index(BodyRef {
@@ -8295,7 +8360,7 @@ impl AppState {
                     self.name_counters.insert(step_label(), n);
                 }
                 self.hover = None;
-                self.selection = None;
+                self.selection.clear();
                 self.selected_feature = None;
                 self.refresh();
                 let shown: Vec<usize> = ids

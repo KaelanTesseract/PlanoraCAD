@@ -708,7 +708,7 @@ fn grip_shapes(state: &AppState, def: &SectionDef) -> Option<(GripShape, GripSha
 /// eine gewählte Grundebene.
 fn preselect(state: &AppState) -> Option<PlaneBase> {
     state
-        .selection
+        .primary_pick()
         .and_then(|p| crate::plane_dialog::base_of_click(state, PlaneClick::View(p)).ok())
         .or_else(|| state.selected_plane().map(PlaneBase::Plane))
         .or_else(|| state.selected_origin_plane().map(PlaneBase::Standard))

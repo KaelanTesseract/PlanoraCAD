@@ -446,6 +446,8 @@ mod section_tool;
 mod section_view;
 #[path = "selection_model.rs"]
 mod selection_model;
+#[path = "selection_state.rs"]
+mod selection_state;
 #[path = "settings_author.rs"]
 mod settings_author;
 #[path = "settings_english.rs"]
