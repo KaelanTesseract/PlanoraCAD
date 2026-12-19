@@ -462,6 +462,52 @@ fn refine_to_chord_tolerance(
     Ok(!limited && within_chord_tolerance(b, surface, tol))
 }
 
+/// Die Regel gegen Flossen aus [`refine_to_chord_tolerance`] für analytische gekrümmte Flächen
+/// (Zylinder, Kegel, Kugel, Torus), deren Raster sonst nicht weiter verfeinert wird: Jedes Dreieck
+/// nur aus Randpunkten (Index unter `n_boundary`), das um mehr als [`fin_tolerance`], aber
+/// höchstens um `tol` von der Fläche abweicht, bekommt seinen Schwerpunkt als Innenpunkt. Sonst legen zwei Flächen, die sich
+/// tangential berühren, in der Spitze an der Berührecke dasselbe Dreieck aus drei Randpunkten ab
+/// (TP 6, die „Acht“: Welle und Bohrung teilen beide Schnittkurven bis in die Ecke), und das
+/// Netz ist nie dicht. Ein Durchgang genügt: Beim Einfügen entstehen nur Dreiecke am neuen Punkt.
+/// Weicht ein Dreieck weiter als `tol` ab, bleibt es wie bisher: Dort ist es keine Flosse (die
+/// läge innerhalb der Sehnentoleranz), und der Schwerpunkt im Parameterraum kann bei verzerrter
+/// Abbildung (Kugel nahe am Pol) außerhalb der Fläche liegen.
+fn insert_fin_centroids(
+    b: &mut Builder,
+    surface: &Surface,
+    tol: f64,
+    n_boundary: usize,
+) -> Result<(), ()> {
+    let fin_tol = fin_tolerance(&b.pts3[..n_boundary.min(b.pts3.len())]);
+    let inner = inner_faces_by_parity(&b.cdt);
+    let mut fins: Vec<DVec2> = Vec::new();
+    for f in b.cdt.inner_faces() {
+        if !inner[f.fix().index()] {
+            continue;
+        }
+        let v = f.vertices();
+        let idx = [v[0].fix().index(), v[1].fix().index(), v[2].fix().index()];
+        if idx.iter().any(|i| *i >= n_boundary) || degenerate(b, idx) {
+            continue;
+        }
+        let c = (b.uv[idx[0]] + b.uv[idx[1]] + b.uv[idx[2]]) / 3.0;
+        let avg = (b.pts3[idx[0]] + b.pts3[idx[1]] + b.pts3[idx[2]]) / 3.0;
+        // Abstand des einzufügenden Flächenpunkts vom Dreieck (nicht nur der Abstand zur Fläche):
+        // Er darf das Dreieck höchstens um `tol` verschieben.
+        let dev = surface.point(c.x, c.y).distance(avg);
+        if dev > fin_tol && dev <= tol {
+            fins.push(c);
+        }
+    }
+    if b.pts3.len() + fins.len() > MAX_GRID_POINTS {
+        return Ok(());
+    }
+    for q in fins {
+        b.add_interior(q, surface.point(q.x, q.y))?;
+    }
+    Ok(())
+}
+
 /// Anteil der Flächengröße (Diagonale der Randpunkte), ab dem ein Dreieck nur aus Randpunkten
 /// als von der Fläche abweichend gilt (siehe [`refine_to_chord_tolerance`]).
 const FIN_REL: f64 = 1e-9;
@@ -1066,6 +1112,9 @@ pub fn tessellate_trimmed(
         if !exact {
             mesh.inexact_faces.push(Id::from_index(face_index));
         }
+    } else {
+        insert_fin_centroids(&mut b, &g.surface, disc.chord_tolerance(), n_boundary)
+            .map_err(|_| fail())?;
     }
 
     // Dreiecke der Fläche: Flutfüllung über die Triangulierung, beginnend außen (Außengebiet

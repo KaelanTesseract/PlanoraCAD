@@ -342,3 +342,29 @@ fn other_cases_from_a_sketch() {
     assert_eq!(s.faces.len(), 8, "Kreuz");
     assert_volume("Kreuz", &s, SHAFT + PI * 100.0 * 60.0 - 16.0 / 3.0 * 1000.0);
 }
+
+/// Netz der Acht wie in der App (Nachtest 4a, 2026-12-19): Die App meldete „Das Netz dieses
+/// Körpers ist an einzelnen Stellen ungenau“, weil Welle und Bohrung in der Spitze an der
+/// Berührecke dasselbe Dreieck aus drei Randpunkten ablegten (doppeltes Dreieck, nie dicht).
+#[test]
+fn figure_eight_mesh_is_watertight() {
+    let mut d = Document::new();
+    let w = shaft(&mut d);
+    let b = bore_yz(&mut d, 6.0, 4.0);
+    let r = combine(&mut d, w, b, BoolOp::Difference);
+    let s = result(&d, r).unwrap();
+    for tol in [0.01, 0.05, 0.1] {
+        let m = planora_mesh::tessellate(
+            &s,
+            &planora_mesh::TessellationOptions {
+                chord_tolerance: tol,
+            },
+        )
+        .unwrap();
+        assert!(m.inexact_faces.is_empty(), "Sehnentoleranz {tol}: ungenau");
+        assert!(
+            planora_mesh::is_watertight(&m, 1e-6),
+            "Sehnentoleranz {tol}: Netz nicht dicht"
+        );
+    }
+}

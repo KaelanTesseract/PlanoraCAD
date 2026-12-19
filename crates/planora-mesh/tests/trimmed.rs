@@ -168,6 +168,38 @@ fn equal_crossing_cylinders_unite_exactly() {
     assert!(rel(v, expect) < 0.005, "{v} vs {expect}");
 }
 
+/// Die „Acht“ (TP 6, Fall 3): Welle r = 10 minus Bohrung Ø8 quer bei y = 6, die den Mantel innen
+/// in (0, 10, 0) berührt. In der Spitze an der Berührecke legten Welle und Bohrung dasselbe
+/// Dreieck aus drei Randpunkten ab; das Netz war deshalb nie dicht (Nachtest 4a).
+#[test]
+fn figure_eight_mesh_is_watertight_at_the_touch() {
+    let shaft = moved(
+        &k().make_cylinder(10.0, 40.0).unwrap(),
+        DVec3::new(0.0, 0.0, -20.0),
+    );
+    let rot =
+        DMat4::from_translation(DVec3::new(-15.0, 6.0, 0.0)) * DMat4::from_rotation_y(PI / 2.0);
+    let bore = k()
+        .transform(&k().make_cylinder(4.0, 30.0).unwrap(), &rot)
+        .unwrap();
+    let s = k().boolean(&shaft, &bore, BoolOp::Difference).unwrap();
+    validate(&s).unwrap();
+    for tol in [0.001, 0.01, 0.05, 0.1, 0.5] {
+        let m = tessellate(
+            &s,
+            &TessellationOptions {
+                chord_tolerance: tol,
+            },
+        )
+        .unwrap();
+        assert!(m.inexact_faces.is_empty(), "Sehnentoleranz {tol}: ungenau");
+        assert!(
+            is_watertight(&m, 1e-6),
+            "Sehnentoleranz {tol}: Netz nicht dicht"
+        );
+    }
+}
+
 #[test]
 fn volume_balance_holds_for_curved_operands() {
     let a = k().make_box(DVec3::splat(10.0)).unwrap();
