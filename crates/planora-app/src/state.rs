@@ -1,5 +1,6 @@
 use crate::history::{History, sketch_bytes};
 use crate::msg::Msg;
+use crate::select_filter::SelectionTools;
 use crate::selection::{SelectMode, Selection};
 use crate::sketch_state::SketchSession;
 use glam::{Vec2, Vec3};
@@ -297,6 +298,12 @@ pub struct AppState {
     /// `None`: verfallen, es gilt nur noch `selected_body`.
     body_anchor: Option<Option<usize>>,
     pub hover: Option<Pick>,
+    /// Auswahlwerkzeug, Filter und Priorität (TP 8): ein Wert je App-Sitzung, den
+    /// [`crate::workspace::Workspace::sync_selection_tools`] in alle Tabs kopiert. Nicht gespeichert,
+    /// nicht im Rückgängig. Ändern über [`AppState::set_tools`].
+    pub tools: SelectionTools,
+    /// Hat dieser Tab `tools` geändert und der Arbeitsbereich muss es noch weitergeben?
+    pub tools_changed: bool,
     pub camera: OrbitCamera,
     pub scene: Arc<SceneData>,
     pub scene_version: u64,
@@ -1306,6 +1313,8 @@ impl AppState {
             selection: Selection::new(),
             body_anchor: Some(None),
             hover: None,
+            tools: SelectionTools::default(),
+            tools_changed: false,
             camera: OrbitCamera::default(),
             scene: Arc::new(SceneData::default()),
             scene_version: 0,
@@ -4051,6 +4060,35 @@ impl AppState {
             .filter(|(p, _)| keep(*p))
             .filter_map(|(p, rect)| pick_plane(&ray, &rect).map(|t| (p, t)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
+    /// Setzt Werkzeug, Filter und Priorität und merkt die Änderung für alle Tabs vor.
+    pub fn set_tools(&mut self, tools: SelectionTools) {
+        if self.tools != tools {
+            self.tools = tools;
+            self.tools_changed = true;
+        }
+    }
+
+    /// Was ein Klick oder Hover der normalen Auswahl in der 3D-Ansicht trifft: wie
+    /// [`Self::view_click_at`], aber nach dem Auswahlfilter und der Priorität des Nutzers
+    /// ([`Self::tools`]). Ausgeschaltete Arten verdecken weiter; bei „Körper“ wird ein Treffer
+    /// auf Fläche oder Kante zum ganzen Körper. Beim Markieren von Kanten (Dialoge) gilt der
+    /// Filter nicht.
+    pub fn select_click_at(
+        &self,
+        cursor: Vec2,
+        viewport: Vec2,
+    ) -> Option<crate::plane_dialog::PlaneClick> {
+        use crate::plane_dialog::PlaneClick;
+        if self.edge_picking {
+            return self.view_click_at(cursor, viewport);
+        }
+        let filter = self.tools.filter;
+        match self.plane_click_at(cursor, viewport, filter.to_pick_filter())? {
+            PlaneClick::View(p) => filter.resolve(p).map(PlaneClick::View),
+            standard => filter.construction.then_some(standard),
+        }
     }
 
     /// Was ein Klick in der normalen Auswahl trifft: wie [`Self::view_pick`], dazu die

@@ -832,6 +832,7 @@ pub fn observe(ws: &mut Workspace) {
     }
     ws.sync_sketch_grid();
     ws.sync_triad_view();
+    ws.sync_selection_tools();
     observe_sketch(ws);
     let Some(p) = ws.last_command.pending.clone() else {
         return;

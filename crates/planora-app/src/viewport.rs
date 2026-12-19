@@ -1,5 +1,6 @@
 use crate::icons::{self, Icon};
 use crate::keymap::{self, Action};
+use crate::selection::SelectMode;
 use crate::state::AppState;
 use crate::{fonts, sketch_view, theme};
 use egui::epaint::Vertex;
@@ -1233,10 +1234,13 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
             Some(p) => {
                 let cursor = Vec2::new(p.x - rect.left(), p.y - rect.top());
                 let viewport = Vec2::new(rect.width(), rect.height());
-                let hit = state.view_click_at(cursor, viewport);
+                // Klick und Hover folgen dem Auswahlfilter und der Priorität des Nutzers.
+                let hit = state.select_click_at(cursor, viewport);
                 // Eine auswählbare Leinwand vorn gewinnt beim Zeigen und beim Klick (nicht beim
-                // Markieren von Kanten).
-                let canvas = !state.edge_picking && state.hover_canvas(cursor, viewport);
+                // Markieren von Kanten); der Filter „Leinwand“ kann sie ausschalten.
+                let canvas = !state.edge_picking
+                    && state.tools.filter.canvas
+                    && state.hover_canvas(cursor, viewport);
                 hover_plane_click(state, if canvas { None } else { hit });
                 if response.clicked()
                     && canvas
@@ -1251,20 +1255,23 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                             state.toggle_edge_mark(e, extend);
                         }
                         Some(PlaneClick::Standard(p)) => state.select_origin_plane(p),
-                        // Strg-Klick auf einen Körper (R4, wie Fusion): Körper in die
-                        // Mehrfachauswahl oder heraus; zählt auch, wenn Strg nur beim Klick
-                        // selbst gedrückt war.
-                        Some(PlaneClick::View(h))
-                            if !state.edge_picking
-                                && click_ctrl(ui)
-                                && crate::state::pick_body_of(h).is_some() =>
-                        {
-                            if let Some(b) = crate::state::pick_body_of(h) {
-                                state.toggle_body_selected(b, Some(h));
+                        // Beim Markieren von Kanten (Dialoge) ersetzt der Klick immer.
+                        Some(PlaneClick::View(h)) if state.edge_picking => {
+                            state.set_selection(Some(h));
+                        }
+                        // Strg schaltet das getroffene Element um, Umschalt fügt hinzu (wie
+                        // Fusion); Strg zählt auch, wenn es nur beim Klick selbst gedrückt war.
+                        Some(PlaneClick::View(h)) => {
+                            let (ctrl, shift) = click_modifiers(ui);
+                            state.apply_selection(&[h], SelectMode::from_modifiers(ctrl, shift));
+                        }
+                        // Ein Klick ins Leere hebt die Auswahl nur ohne Strg und Umschalt auf.
+                        None => {
+                            let (ctrl, shift) = click_modifiers(ui);
+                            if !ctrl && !shift {
+                                state.set_selection(None);
                             }
                         }
-                        Some(PlaneClick::View(h)) => state.set_selection(Some(h)),
-                        None => state.set_selection(None),
                     }
                     state.sketch_pick_menu = None;
                 } else if response.secondary_clicked() {
@@ -1479,15 +1486,16 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     );
 }
 
-/// Strg (oder Befehl) beim Klick in diesem Bild: gehalten oder nur beim Klickereignis gedrückt.
-fn click_ctrl(ui: &egui::Ui) -> bool {
+/// Strg (oder Befehl) und Umschalt beim Klick in diesem Bild: gehalten oder nur beim
+/// Klickereignis gedrückt.
+fn click_modifiers(ui: &egui::Ui) -> (bool, bool) {
     let m = ui.input(|i| {
         i.events.iter().fold(i.modifiers, |m, e| match e {
             egui::Event::PointerButton { modifiers, .. } => m | *modifiers,
             _ => m,
         })
     });
-    m.command || m.ctrl
+    (m.command || m.ctrl, m.shift)
 }
 
 /// Eingabe der Ansicht für das Fenster „Messen“ (10a), im Modell und in der offenen Skizze

@@ -1491,6 +1491,8 @@ pub struct OpenResult {
 pub struct Workspace {
     pub tabs: Vec<DocTab>,
     pub active: usize,
+    /// Auswahlwerkzeug, Filter und Priorität dieser Sitzung (TP 8), geteilt von allen Tabs.
+    pub selection_tools: crate::select_filter::SelectionTools,
     pub library: Option<Library>,
     pub config: Config,
     /// Abgedockte Fenster je Platz (aus `config.detached`).
@@ -1634,6 +1636,7 @@ impl Workspace {
             update_settings_pending: false,
             theme_pending: false,
             language_pending: false,
+            selection_tools: Default::default(),
             length_unit_pending: false,
             sketch_grid_pending: false,
             plugins: crate::plugins::Plugins::empty(),
@@ -2868,6 +2871,26 @@ impl Workspace {
             let state = &mut self.active_tab_mut().state;
             state.triad_planes = planes;
             state.triad_handles = handles;
+        }
+    }
+
+    /// Je Bild: Hat ein Tab Werkzeug, Filter oder Priorität der Auswahl geändert
+    /// ([`AppState::tools_changed`]), gilt der Stand für alle Tabs; sonst bekommt der aktive Tab
+    /// den gemeinsamen Stand. Nicht gespeichert (TP 8).
+    pub fn sync_selection_tools(&mut self) {
+        if let Some(tools) = self
+            .tabs
+            .iter_mut()
+            .find_map(|t| std::mem::take(&mut t.state.tools_changed).then(|| t.state.tools.clone()))
+        {
+            self.selection_tools = tools;
+            for tab in &mut self.tabs {
+                tab.state.tools = self.selection_tools.clone();
+                tab.state.tools_changed = false;
+            }
+        } else {
+            let tools = self.selection_tools.clone();
+            self.active_tab_mut().state.tools = tools;
         }
     }
 

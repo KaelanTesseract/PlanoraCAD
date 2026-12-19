@@ -1413,10 +1413,10 @@ fn dragging_material_marks_every_face_of_the_body() {
 #[test]
 fn ctrl_selection_marks_every_face_of_each_body() {
     let mut a = App::new("planora-material-mehrfach-flaechen");
-    let p0 = a.body_point(0);
-    a.click(p0);
-    let p1 = a.body_point(1);
-    a.ctrl_click(p1);
+    // TP 8: Strg-Klick auf eine Fläche schaltet nur diese Fläche um (wie Fusion); ganze Körper
+    // wählt der Strg-Klick auf die Körperzeilen im Browser.
+    a.state().toggle_body_selected(0, None);
+    a.state().toggle_body_selected(1, None);
     let s = a.st();
     assert_eq!(s.body_selection(), vec![0, 1]);
     let marked = s.scene_marks().1;

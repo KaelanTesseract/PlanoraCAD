@@ -444,6 +444,8 @@ mod section_measure;
 mod section_tool;
 #[path = "section_view.rs"]
 mod section_view;
+#[path = "select_filter.rs"]
+mod select_filter;
 #[path = "selection_model.rs"]
 mod selection_model;
 #[path = "selection_state.rs"]
