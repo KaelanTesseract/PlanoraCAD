@@ -11,6 +11,7 @@
 use crate::dialog::{Dialog, DialogSize};
 use crate::inspect_windows::{self, InspectWindow};
 use crate::measure_target::MeasureTarget;
+use crate::selection::SelectMode;
 use crate::shape_targets::{CombPreview, merge_resolved};
 use crate::state::{AppState, PickFilter};
 use crate::theme;
@@ -40,12 +41,18 @@ pub fn edge_resolutions() -> usize {
 /// auflösen lässt.
 pub type EdgeSpot = Option<(usize, Id<Edge>)>;
 
+/// Ergebnis eines Fensters der Ansicht für das Feld „Kanten“: (Körperindex, Kante) und Modus.
+pub type CombWindow = (Vec<(usize, Id<Edge>)>, SelectMode);
+
 /// Wahlmodus des offenen Fensters: Klicks aus der Ansicht und die aufgelösten Kanten für die
 /// Umrisse.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CombPick {
     /// Geklickte Kanten (Körperindex, Kante), die das Fenster noch nicht abgeholt hat.
     pub clicked: Vec<(usize, Id<Edge>)>,
+    /// Ergebnis eines Fensters in der Ansicht (Körperindex, Kante) mit seinem Modus, noch nicht
+    /// abgeholt ([`crate::window_target`]).
+    pub window: Option<CombWindow>,
     /// Die Kanten des Fensters, aufgelöst am Stand `memo` (das Fenster setzt sie je Bild).
     pub spots: Vec<EdgeSpot>,
     /// Stand der Körper und Kanten, für die `spots` gelten.
@@ -368,6 +375,31 @@ pub fn pick_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
         .collect()
 }
 
+/// Holt ein Fenster der Ansicht ab ([`crate::window_target`]) und wendet seinen Modus auf das
+/// Feld „Kanten“ an: Ersetzen leert es vorher, Umschalt nimmt nur Fehlende dazu, Strg schaltet
+/// jede gefundene Kante um. Jede Kante geht über [`CombDialog::click`] (Meldungen wie beim Klick).
+fn take_window(state: &mut AppState, dialog: &mut CombDialog) {
+    let Some((found, mode)) = state.comb_pick.as_mut().and_then(|p| p.window.take()) else {
+        return;
+    };
+    if mode == SelectMode::Replace {
+        dialog.def.edges.clear();
+    }
+    for (body, edge) in found {
+        refresh_spots(state, &dialog.def);
+        let present = state
+            .comb_pick
+            .as_ref()
+            .is_some_and(|p| p.spots.contains(&Some((body, edge))));
+        if present && mode != SelectMode::Toggle {
+            continue;
+        }
+        if let Err(text) = dialog.click(state, body, edge) {
+            state.message = Some(text);
+        }
+    }
+}
+
 /// Löst die Kanten von `def` auf, wenn sich Körper oder Kanten seit dem letzten Mal geändert
 /// haben (die Liste kann 1000 Kanten haben).
 pub fn refresh_spots(state: &mut AppState, def: &CombAnalysisDef) {
@@ -503,6 +535,7 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
             tab.state.message = Some(text);
         }
     }
+    take_window(&mut tab.state, &mut dialog);
     tab.state.comb_pick.get_or_insert_with(CombPick::default);
     refresh_spots(&mut tab.state, &dialog.def);
     match dialog.show(ctx) {

@@ -792,3 +792,64 @@ fn pass_canvases(ctx: &Ctx, out: &mut Vec<Pick>) {
         }
     }
 }
+
+/// Profile der Skizze `sketch` im Bereich, für die Profilwahl eines Dialogs (Extrudieren, Drehen,
+/// Bearbeiten; TP 8 Task 6), als Indizes in `profiles()` der berechneten Skizze, aufsteigend.
+/// Ein Profil zählt über seinen projizierten äußeren Rand: umschlossen, wenn der ganze Rand im
+/// Bereich liegt; bei Kreuzung, wenn der Rand den Bereich berührt oder der Bereich im Profil
+/// liegt (wie ein Klick auf das Profil, Löcher ausgenommen). Profile werden wie beim Klick nicht
+/// verdeckt und nicht geschnitten. Leer ohne die Skizze oder bei ungültiger Kamera.
+pub fn find_profiles(
+    state: &AppState,
+    viewport: Vec2,
+    region: &Region,
+    sketch: planora_feature::FeatureId,
+) -> Vec<usize> {
+    // Ohne Verdeckung (`through`) und ohne Ebenen als Verdecker.
+    let filter = SelectFilter {
+        through: true,
+        construction: false,
+        ..SelectFilter::default()
+    };
+    let Some(ctx) = Ctx::new(state, viewport, region, &filter) else {
+        return Vec::new();
+    };
+    let Some(sk) = state.document.sketch_of(sketch) else {
+        return Vec::new();
+    };
+    let frame = *sk.frame();
+    let extracted = state.profile_cache.get(sk);
+    // Liegt der Bereich (sein erster Punkt) in einem Profil? Nur bei Kreuzung von Belang.
+    let first = match region {
+        Region::Rect { a, .. } => Some(*a),
+        Region::Lasso(pts) => pts.first().copied(),
+    };
+    let inside = if ctx.crossing {
+        first
+            .and_then(|p| crate::sketch_view::screen_to_sketch(&state.camera, &frame, viewport, p))
+            .and_then(|at| extracted.profile_at(at))
+    } else {
+        None
+    };
+    let mut out = Vec::new();
+    for (i, loops) in extracted.outlines.iter().enumerate() {
+        let Some(outer) = loops.first() else {
+            continue;
+        };
+        let mut pts: Vec<Pt> = outer
+            .iter()
+            .map(|p| {
+                ctx.screen(frame.point(p.x, p.y, 0.0))
+                    .map_or(Pt::Behind, Pt::At)
+            })
+            .collect();
+        // Der Rand ist geschlossen gedacht.
+        if let Some(&p) = pts.first() {
+            pts.push(p);
+        }
+        if inside == Some(i) || ctx.polyline_geometry(&pts) {
+            out.push(i);
+        }
+    }
+    out
+}

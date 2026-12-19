@@ -441,14 +441,21 @@ fn no_drag_select_while_a_pick_mode_is_active() {
     let mut r = Rig::new();
     let mut s = model();
     r.frame(&mut s, NONE, vec![]);
-    s.edge_picking = true;
+    // Ein Wahlmodus mit Einzelfeldern („Messen“); Felder mit mehreren Werten (Verrunden) füllt
+    // das Fenster seit Task 6 (`window_target`).
+    s.measure_pick = Some(planora_app::measure_dialog::MeasurePick {
+        filter: Default::default(),
+        snap_on: false,
+        hover: None,
+        clicked: None,
+    });
     assert!(s.view_select_blocked());
     let a = angles(&s);
     r.drag(&mut s, PointerButton::Primary, NONE, ALL_FROM, ALL_TO);
     assert!(s.selection.is_empty(), "kein Fenster im Wahlmodus");
     assert!(s.drag_select.is_none());
     assert_eq!(angles(&s), a, "und keine Drehung");
-    s.edge_picking = false;
+    s.measure_pick = None;
     assert!(!s.view_select_blocked());
 }
 

@@ -161,18 +161,30 @@ pub fn targets(
 /// Klick gedrückten Tasten entscheiden ([`click_set`]): Ohne Strg schaltet ein Klick auf ein
 /// Textprofil alle Profile dieses Textes um ([`toggle_group`]), mit Strg nur das eine; andere
 /// Profile schalten immer einzeln um.
+///
+/// Ein Fenster der Ansicht ([`crate::window_target`]) wird vorher abgeholt: Ohne Taste ersetzen
+/// die gefundenen Profile die Wahl, mit Umschalt kommen sie dazu, mit Strg wird jedes umgeschaltet
+/// (einzeln, ohne Textgruppen: das Fenster zeigt, welche Profile es trifft).
 pub fn take_click(state: &mut AppState, sketch: FeatureId, sel: &mut Vec<usize>) -> bool {
     let Some(pick) = state.profile_pick.as_mut() else {
         return false;
     };
-    let Some((i, modifiers)) = pick.clicked.take() else {
-        return false;
-    };
+    let window = pick.window.take();
+    let click = pick.clicked.take();
     if pick.sketch != sketch {
         return false;
     }
-    toggle_group(sel, &targets(state, sketch, i, modifiers));
-    true
+    let mut changed = false;
+    if let Some((found, mode)) = window {
+        changed |= crate::window_target::apply_mode(sel, &found, mode);
+        sel.sort_unstable();
+        sel.dedup();
+    }
+    if let Some((i, modifiers)) = click {
+        toggle_group(sel, &targets(state, sketch, i, modifiers));
+        changed = true;
+    }
+    changed
 }
 
 /// Legt die Wahl `sel` der Skizze `sketch` für die 3D-Ansicht ab; die hervorgehobenen Profile
@@ -189,6 +201,7 @@ pub fn publish(state: &mut AppState, sketch: FeatureId, sel: &[usize]) {
         selected: sel.to_vec(),
         hover,
         clicked: None,
+        window: None,
     });
 }
 

@@ -967,11 +967,13 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     let km = keymap::mouse::current(ui.ctx());
     const NAV: &[Action] = &[Action::ViewPan, Action::ViewOrbit];
     // Griffe eines Einfügen-Fensters (SVG) im Modell; in der Skizze nimmt sie das Overlay.
-    // Würfel und Home-Knopf gehen vor: über ihnen gibt es keinen Griff.
+    // Würfel und Home-Knopf gehen vor: über ihnen gibt es keinen Griff. Während einer
+    // Ziehauswahl gibt es auch keinen: Der Rahmen darf über Griffe hinweg gezogen werden.
     let home = home_rect(cube);
     let grip_hover = response
         .hover_pos()
-        .filter(|p| !cube.contains(*p) && !home.contains(*p));
+        .filter(|p| !cube.contains(*p) && !home.contains(*p))
+        .filter(|_| state.drag_select.is_none());
     let grips_busy = !sketching
         && (sketch_view::insert_grips_input(ui, rect, state, grip_hover)
             | crate::plane_grip::input(ui, rect, state, grip_hover)
@@ -1072,9 +1074,17 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     // Grundebene und Leinwand unter dem Zeiger gelten nur für dieses Bild.
     state.origin_hover = None;
     state.canvas_hover = None;
-    // Beginnt während einer Ziehauswahl ein Wahlmodus oder eine Skizze, endet sie ohne Wirkung.
-    if state.drag_select.as_ref().is_some_and(|d| !d.cancelled)
-        && (sketching || grips_busy || state.view_select_blocked())
+    // Beginnt während einer Ziehauswahl ein Wahlmodus oder eine Skizze oder wechselt das Feld,
+    // dem sie gehört, endet sie ohne Wirkung.
+    if let Some(target) = state
+        .drag_select
+        .as_ref()
+        .filter(|d| !d.cancelled)
+        .map(|d| d.target)
+        && (sketching
+            || grips_busy
+            || state.view_select_blocked()
+            || target != state.active_multi_field())
     {
         state.cancel_drag_select();
     }
@@ -1094,6 +1104,13 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     } else if !sketching && state.model_pick.as_ref().is_some_and(|p| p.done.is_none()) {
         // „Im Modell wählen“ eines Plug-in-Dialogs: Klick wählt, Esc oder Rechtsklick bricht ab.
         model_pick_input(ui, rect, state, &response);
+    } else if !sketching
+        && !grips_busy
+        && state.active_multi_field().is_some()
+        && crate::select_drag::input(ui, &response, rect, state, &km)
+    {
+        // Fenster, Freihand, Malen in einem Dialogfeld mit mehreren Werten (TP 8 Task 6): Das
+        // Ergebnis füllt das Feld; Klick und Hover des Felds gelten in diesem Bild nicht.
     } else if !sketching && state.profile_pick.is_some() {
         // Profilwahl eines Dialogs: Klick ohne Ziehen schaltet das Profil unter dem Zeiger um
         // (wie Fusion); Körper werden dabei nicht gewählt.

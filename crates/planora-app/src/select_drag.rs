@@ -12,6 +12,11 @@
 //! was schon gesammelt ist); die Szene zeichnet es in der Hover-Farbe. Fenster und Freihand
 //! rechnen die Vorschau mit [`window_select::find`], solange ein Aufruf unter
 //! [`PREVIEW_BUDGET`] bleibt; dauert einer länger, zeigt der Rest dieses Ziehens nur den Rahmen.
+//!
+//! Dialogfelder (Task 6, [`crate::window_target`]): Ist beim Beginn ein Feld mit mehreren Werten
+//! aktiv, gehört das Ziehen ihm ([`DragSelect::target`]): Gesucht wird mit dem Filter des Felds,
+//! das Ergebnis geht mit dem Modus an das Feld, die Modellauswahl bleibt. Die Vorschau zeigt nach
+//! derselben Regel, was das Feld bekäme (Profile in der Hervorhebung der Profilwahl).
 
 use std::time::{Duration, Instant};
 
@@ -24,6 +29,7 @@ use crate::select_filter::{Priority, SelectTool};
 use crate::selection::SelectMode;
 use crate::state::AppState;
 use crate::window_select::{self, Region};
+use crate::window_target::FieldKind;
 
 /// Ab dieser Strecke in Bildpunkten wird aus dem Drücken ein Ziehen (wie am Würfel).
 pub const DRAG_THRESHOLD: f32 = 4.0;
@@ -55,6 +61,10 @@ pub struct DragSelect {
     pub preview_off: bool,
     /// Mit Esc oder Rechtsklick abgebrochen: Bis zum Loslassen geschieht nichts mehr.
     pub cancelled: bool,
+    /// Das Dialogfeld, das das Ergebnis bekommt (beim Beginn aktiv); `None`: die Modellauswahl.
+    pub target: Option<FieldKind>,
+    /// Profilfeld: Vorschau bzw. beim Malen die gesammelten Profile.
+    pub profiles: Vec<usize>,
 }
 
 impl DragSelect {
@@ -74,31 +84,54 @@ impl DragSelect {
 }
 
 impl AppState {
-    /// Ist die Ziehauswahl der Ansicht gesperrt, weil ein Wahlmodus eines Dialogs, ein Ziehen
-    /// (Material, Erscheinungsbild) oder ein anderer Modus die linke Taste braucht? Die eine
-    /// Stelle dafür (Task 6 verfeinert sie für Felder mit mehreren Werten).
+    /// Ist die Ziehauswahl der Ansicht gesperrt, weil ein Einzelfeld eines Dialogs, ein Ziehen
+    /// (Material, Erscheinungsbild) oder ein anderer Modus die linke Taste braucht? Dann tut
+    /// Linksziehen nichts (kein Fenster, keine Auswahl, keine Drehung). Ein aktives Feld mit
+    /// mehreren Werten sperrt nicht: Das Fenster füllt es ([`AppState::active_multi_field`]).
     pub fn view_select_blocked(&self) -> bool {
-        self.pending_pick.is_some()
-            || self.pull_pick.is_some()
-            || self.plane_pick.is_some()
-            || self.extrude_view_pick
-            || self.measure_pick.is_some()
-            || self.com_pick.is_some()
-            || self.interference_pick.is_some()
-            || self.zebra_pick.is_some()
-            || self.curvature_pick.is_some()
-            || self.draft_pick.is_some()
-            || self.access_pick.is_some()
-            || self.min_radius_pick.is_some()
-            || self.iso_pick.is_some()
-            || self.comb_pick.is_some()
-            || self.profile_pick.is_some()
-            || self.model_pick.is_some()
-            || self.edge_picking
-            || self.material_drag.is_some()
-            || self.appearance_drag.is_some()
-            || self.calibrate.is_some()
-            || self.sketch_session.is_some()
+        self.pick_mode_active() && self.active_multi_field().is_none()
+    }
+
+    /// Filter für ein Fenster in das Feld `kind`: die Arten des Felds, „Durch alles wählen“ wie
+    /// beim Werkzeug eingestellt.
+    pub fn field_filter(&self, kind: FieldKind) -> crate::select_filter::SelectFilter {
+        let mut f = kind.filter();
+        f.through = self.tools.filter.through;
+        f
+    }
+
+    /// Was der Bereich `region` für das Ziel `target` findet: Modell (Nutzerfilter) oder Feld
+    /// (Feldfilter); bei Profilen die Profile in `profiles`.
+    fn find_for(
+        &self,
+        target: Option<FieldKind>,
+        viewport: Vec2,
+        region: &Region,
+    ) -> (Vec<Pick>, Vec<usize>) {
+        match target {
+            None => (
+                window_select::find(self, viewport, region, &self.tools.filter),
+                Vec::new(),
+            ),
+            Some(FieldKind::Profiles(sk)) => (
+                Vec::new(),
+                window_select::find_profiles(self, viewport, region, sk),
+            ),
+            Some(kind) => (
+                window_select::find(self, viewport, region, &self.field_filter(kind)),
+                Vec::new(),
+            ),
+        }
+    }
+
+    /// Hervorhebung der Profilwahl während des Ziehens (`hover` der Profilwahl).
+    fn set_profile_preview(&mut self, profiles: Vec<usize>) {
+        if let Some(p) = self.profile_pick.as_mut()
+            && p.hover != profiles
+        {
+            p.hover = profiles;
+            self.rebuild_scene();
+        }
     }
 
     /// Was in der Hover-Farbe steht, weil es eine laufende Ziehauswahl wählen würde.
@@ -118,8 +151,10 @@ impl AppState {
     /// (Ansichtskoordinaten), mit dem Modus aus den Umschalttasten beim Beginn.
     pub fn begin_drag_select(&mut self, start: Vec2, now: Vec2, viewport: Vec2, mode: SelectMode) {
         let tool = self.tools.tool;
+        let target = self.active_multi_field();
         self.set_hover(None);
         self.canvas_hover = None;
+        self.set_profile_preview(Vec::new());
         self.drag_select = Some(DragSelect {
             tool,
             points: vec![start],
@@ -127,6 +162,8 @@ impl AppState {
             picks: Vec::new(),
             preview_off: false,
             cancelled: false,
+            target,
+            profiles: Vec::new(),
         });
         if tool == SelectTool::Paint {
             self.paint_sample(start, viewport);
@@ -177,7 +214,22 @@ impl AppState {
     /// Malen: das Element unter `at` wie bei einem Klick (Nutzerfilter und Priorität, eine
     /// Leinwand vorn gewinnt), einmal in die Sammlung.
     fn paint_sample(&mut self, at: Vec2, viewport: Vec2) {
-        let Some(pick) = self.select_pick_at(at, viewport) else {
+        let target = self.drag_select.as_ref().and_then(|d| d.target);
+        let pick = match target {
+            None => self.select_pick_at(at, viewport),
+            Some(FieldKind::Profiles(sk)) => {
+                self.paint_profile(sk, at, viewport);
+                return;
+            }
+            // Ein Feld: wie ein Klick mit dem Filter des Felds (Fläche → Körper, wenn das Feld
+            // ganze Körper nimmt).
+            Some(kind) => {
+                let f = self.field_filter(kind);
+                self.pick_with(at, viewport, f.to_pick_filter())
+                    .and_then(|p| f.resolve(p))
+            }
+        };
+        let Some(pick) = pick else {
             return;
         };
         let Some(d) = self.drag_select.as_mut() else {
@@ -186,6 +238,26 @@ impl AppState {
         if !d.picks.contains(&pick) {
             d.picks.push(pick);
             self.rebuild_scene();
+        }
+    }
+
+    /// Malen im Profilfeld: das Profil unter `at` (wie ein Klick darauf), einmal in die Sammlung.
+    fn paint_profile(&mut self, sketch: planora_feature::FeatureId, at: Vec2, viewport: Vec2) {
+        let Some(sk) = self.document.sketch_of(sketch) else {
+            return;
+        };
+        let Some(i) = crate::sketch_view::screen_to_sketch(&self.camera, sk.frame(), viewport, at)
+            .and_then(|p| self.profile_cache.get(sk).profile_at(p))
+        else {
+            return;
+        };
+        let Some(d) = self.drag_select.as_mut() else {
+            return;
+        };
+        if !d.profiles.contains(&i) {
+            d.profiles.push(i);
+            let all = d.profiles.clone();
+            self.set_profile_preview(all);
         }
     }
 
@@ -213,22 +285,29 @@ impl AppState {
         if d.preview_off || d.cancelled {
             return;
         }
-        let picks = match d.region() {
+        let target = d.target;
+        let (picks, profiles) = match d.region() {
             Some(region) => {
                 let start = Instant::now();
-                let found = window_select::find(self, viewport, &region, &self.tools.filter);
+                let found = self.find_for(target, viewport, &region);
                 if start.elapsed() > PREVIEW_BUDGET {
                     if let Some(d) = self.drag_select.as_mut() {
                         d.preview_off = true;
                     }
-                    Vec::new()
+                    (Vec::new(), Vec::new())
                 } else {
                     found
                 }
             }
-            None => Vec::new(),
+            None => (Vec::new(), Vec::new()),
         };
         self.set_drag_picks(picks);
+        if matches!(target, Some(FieldKind::Profiles(_))) {
+            if let Some(d) = self.drag_select.as_mut() {
+                d.profiles = profiles.clone();
+            }
+            self.set_profile_preview(profiles);
+        }
     }
 
     fn set_drag_picks(&mut self, picks: Vec<Pick>) {
@@ -246,8 +325,10 @@ impl AppState {
         if let Some(d) = self.drag_select.as_mut() {
             d.cancelled = true;
             d.points.clear();
+            d.profiles.clear();
         }
         self.set_drag_picks(Vec::new());
+        self.set_profile_preview(Vec::new());
     }
 
     /// Loslassen: Fenster und Freihand wählen, was [`window_select::find`] findet, Malen das
@@ -258,15 +339,27 @@ impl AppState {
             return;
         };
         let changed_preview = !d.picks.is_empty();
+        if !d.profiles.is_empty() {
+            self.set_profile_preview(Vec::new());
+        }
         if !d.cancelled {
-            let picks = match d.region() {
-                Some(region) => window_select::find(self, viewport, &region, &self.tools.filter),
-                None if d.tool == SelectTool::Paint => d.picks.clone(),
-                None => Vec::new(),
+            let (picks, profiles) = match d.region() {
+                Some(region) => self.find_for(d.target, viewport, &region),
+                None if d.tool == SelectTool::Paint => (d.picks.clone(), d.profiles.clone()),
+                None => (Vec::new(), Vec::new()),
             };
-            self.apply_selection(&picks, d.mode);
-            self.drawing_ui.selected_drawing = None;
-            self.sketch_pick_menu = None;
+            match d.target {
+                // Ein Dialogfeld: nur das Feld ändert sich, nicht die Modellauswahl.
+                Some(FieldKind::Profiles(sk)) => {
+                    self.deliver_profile_window(sk, profiles, d.mode);
+                }
+                Some(kind) => self.deliver_window(kind, picks, d.mode),
+                None => {
+                    self.apply_selection(&picks, d.mode);
+                    self.drawing_ui.selected_drawing = None;
+                    self.sketch_pick_menu = None;
+                }
+            }
         }
         if changed_preview {
             self.rebuild_scene();

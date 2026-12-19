@@ -791,6 +791,9 @@ pub struct ProfilePick {
     pub selected: Vec<usize>,
     pub hover: Vec<usize>,
     pub clicked: Option<(usize, egui::Modifiers)>,
+    /// Ergebnis eines Fensters in der Ansicht (Profile) mit seinem Modus, das der Dialog noch
+    /// nicht abgeholt hat ([`crate::window_target`]).
+    pub window: Option<(Vec<usize>, crate::selection::SelectMode)>,
 }
 
 /// Was der Wahlmodus [`ModelPick`] wählt.

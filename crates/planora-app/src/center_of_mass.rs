@@ -93,6 +93,9 @@ pub struct ComPick {
     pub hover: Option<usize>,
     /// Die Körper im Feld (das Fenster setzt sie je Bild): Umrisse in der Ansicht.
     pub chosen: Vec<usize>,
+    /// Ergebnis eines Fensters in der Ansicht (Körperindizes) mit seinem Modus, noch nicht vom
+    /// Fenster des Dialogs abgeholt ([`crate::window_target`]).
+    pub window: Option<(Vec<usize>, crate::selection::SelectMode)>,
 }
 
 /// Befehlsfenster „Schwerpunkt“ eines Tabs.
@@ -715,6 +718,9 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
             dialog.toggle(tab.state.document.body_key(b.source));
         }
     }
+    // Ein Fenster in der Ansicht füllt das Feld (Ersetzen, Umschalt, Strg).
+    let window = tab.state.com_pick.as_mut().and_then(|p| p.window.take());
+    crate::window_target::take_body_window(&tab.state, window, &mut dialog.bodies);
     let chosen: Vec<usize> = dialog
         .bodies
         .iter()

@@ -466,6 +466,7 @@ fn editing_a_feature_with_a_lost_profile_explains_it_and_allows_a_new_pick() {
             selected: vec![],
             hover: vec![],
             clicked: None,
+            window: None,
         }),
         "der Dialog bietet die Profile zum Anklicken an"
     );
@@ -580,6 +581,7 @@ fn without_a_profile_dialog_the_app_forgets_the_pick() {
         selected: vec![0],
         hover: vec![],
         clicked: None,
+        window: None,
     });
     planora_app::app::clear_profile_pick_without_dialog(tab);
     assert!(tab.state.profile_pick.is_some(), "Dialog offen: bleibt");

@@ -13,6 +13,7 @@ use crate::dialog::{Dialog, DialogSize};
 use crate::inspect_windows::{self, InspectWindow};
 use crate::mass_cache::body_index;
 use crate::measure_target::MeasureTarget;
+use crate::selection::SelectMode;
 use crate::shape_targets::{IsoPreview, merge_resolved};
 use crate::state::{AppState, PickFilter};
 use crate::theme;
@@ -62,6 +63,9 @@ pub type Spot = Option<(usize, Option<Id<Face>>)>;
 pub struct IsoPick {
     /// Klicks, die das Fenster noch nicht abgeholt hat.
     pub clicked: Vec<IsoClick>,
+    /// Ergebnis eines Fensters in der Ansicht (ganze Körper als [`IsoClick::Body`], Flächen) mit
+    /// seinem Modus, noch nicht abgeholt ([`crate::window_target`]).
+    pub window: Option<(Vec<IsoClick>, crate::selection::SelectMode)>,
     /// Die Ziele des Fensters, aufgelöst am Stand `memo` (das Fenster setzt sie je Bild).
     pub spots: Vec<Spot>,
     /// Stand der Körper und Ziele, für die `spots` gelten.
@@ -607,6 +611,39 @@ pub fn pick_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
         .collect()
 }
 
+/// Holt ein Fenster der Ansicht ab ([`crate::window_target`]) und wendet seinen Modus auf das
+/// Feld an: Ersetzen leert es vorher, Umschalt nimmt nur dazu (ein Körper wie beim Doppelklick,
+/// eine schon enthaltene Fläche bleibt), Strg schaltet jedes Ziel um wie ein Klick.
+fn take_window(state: &mut AppState, dialog: &mut IsoDialog) {
+    let Some((found, mode)) = state.iso_pick.as_mut().and_then(|p| p.window.take()) else {
+        return;
+    };
+    if mode == SelectMode::Replace {
+        dialog.def.targets.clear();
+    }
+    for c in found {
+        refresh_spots(state, &dialog.def);
+        let click = match (mode, c) {
+            (SelectMode::Toggle, c) => c,
+            (_, IsoClick::Body(i)) => IsoClick::BodyOfFace(i),
+            (_, IsoClick::Face { body, face }) => {
+                let spots = state.iso_pick.as_ref().map(|p| p.spots.as_slice());
+                let present = spots.is_some_and(|s| {
+                    s.contains(&Some((body, Some(face)))) || s.contains(&Some((body, None)))
+                });
+                if present {
+                    continue;
+                }
+                c
+            }
+            (_, c) => c,
+        };
+        if let Err(text) = dialog.click(state, click) {
+            state.message = Some(text);
+        }
+    }
+}
+
 /// Löst die Ziele von `def` auf, wenn sich Körper oder Ziele seit dem letzten Mal geändert
 /// haben (ein Auflösen je Ziel ist nicht billig, die Liste kann 1000 Flächen haben).
 pub fn refresh_spots(state: &mut AppState, def: &IsocurveDef) {
@@ -740,6 +777,7 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
             tab.state.message = Some(text);
         }
     }
+    take_window(&mut tab.state, &mut dialog);
     tab.state.iso_pick.get_or_insert_with(IsoPick::default);
     refresh_spots(&mut tab.state, &dialog.def);
     let spots = tab

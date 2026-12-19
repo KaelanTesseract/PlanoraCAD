@@ -46,6 +46,9 @@ pub struct InterferencePick {
     pub hover: Option<usize>,
     /// Die Körper in der Liste (das Fenster setzt sie je Bild): Umrisse in der Ansicht.
     pub chosen: Vec<usize>,
+    /// Ergebnis eines Fensters in der Ansicht (Körperindizes) mit seinem Modus, noch nicht
+    /// abgeholt ([`crate::window_target`]).
+    pub window: Option<(Vec<usize>, crate::selection::SelectMode)>,
 }
 
 /// Wovon ein Ergebnis abhängt: ändert sich eines davon, ist es veraltet.
@@ -1070,6 +1073,17 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
         if let Some(b) = tab.state.bodies.get(i) {
             dialog.toggle(tab.state.document.body_key(b.source));
         }
+    }
+    // Ein Fenster in der Ansicht füllt die Liste (Ersetzen, Umschalt, Strg).
+    let window = tab
+        .state
+        .interference_pick
+        .as_mut()
+        .and_then(|p| p.window.take());
+    if crate::window_target::take_body_window(&tab.state, window, &mut dialog.bodies)
+        && matches!(dialog.stage, Stage::NothingFound)
+    {
+        dialog.stage = Stage::Input;
     }
     if picking {
         let chosen: Vec<usize> = dialog
