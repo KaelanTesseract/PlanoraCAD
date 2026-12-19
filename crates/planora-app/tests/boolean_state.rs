@@ -76,9 +76,10 @@ fn boolean_errors_are_german_messages_and_keep_the_bodies() {
 }
 
 #[test]
-fn unsupported_pairs_report_a_clear_message() {
-    // Ohne Drehen gibt es keinen gekippten Zylinder mehr; ein Kegel, dessen Achse parallel
-    // neben der des Zylinders liegt, ergibt ebenfalls ein nicht unterstütztes Flächenpaar.
+fn cylinder_and_parallel_cone_now_union_exactly() {
+    // Ein Kegel, dessen Achse parallel neben der des Zylinders liegt, ergibt ein Flächenpaar
+    // mit Raumkurve. Früher kam hier „nicht unterstützt“; seit TP 6 Etappe 2 rechnet der Kernel
+    // den Schnitt exakt (wie Fusion, das diese Vereinigung ebenfalls bildet).
     let mut s = AppState::new();
     s.document
         .add_feature(
@@ -102,8 +103,65 @@ fn unsupported_pairs_report_a_clear_message() {
         .unwrap();
     s.refresh();
     assert_eq!(s.bodies.len(), 2);
-    let err = s.add_boolean(0, 1, BoolOp::Union).unwrap_err();
-    assert!(err.contains("nicht unterstützt"), "{err}");
+    s.add_boolean(0, 1, BoolOp::Union).unwrap();
+    assert_eq!(
+        s.bodies.len(),
+        1,
+        "A und B sind zu einem Körper verschmolzen"
+    );
+    let solid = &s.bodies[0].solid;
+    planora_kernel::validate(solid).expect("union must be a valid solid");
+    assert!(
+        solid
+            .faces
+            .iter()
+            .all(|(_, f)| f.surface.kind() != planora_kernel::SurfaceKind::Nurbs),
+        "no freeform face expected"
+    );
+    assert!(
+        solid
+            .edges
+            .iter()
+            .all(|(_, e)| !planora_kernel::curve_is_freeform(&e.curve)),
+        "no freeform edge expected"
+    );
+    // Das Volumen liegt zwischen dem des Zylinders (40 π) und der Summe beider Körper
+    // (Zylinder 40 π plus Kegel 16/3 π), weil der Kegel nur zum Teil herausragt.
+    let v = planora_mesh::mass_properties(
+        &planora_mesh::tessellate(
+            solid,
+            &planora_mesh::TessellationOptions {
+                chord_tolerance: 1e-3,
+            },
+        )
+        .unwrap(),
+    )
+    .volume;
+    let (lo, hi) = (
+        40.0 * std::f64::consts::PI,
+        (40.0 + 16.0 / 3.0) * std::f64::consts::PI,
+    );
+    assert!(
+        v > lo + 0.5 && v < hi - 0.5,
+        "volume {v} not in ({lo}, {hi})"
+    );
+}
+
+#[test]
+fn unsupported_pairs_report_a_clear_message() {
+    // Mit den Grundkörpern des Programms lässt sich kein Flächenpaar mehr bauen, das der
+    // Kernel als nicht unterstützt ablehnt: Zylinder, Kegel, Kugel und Torus schneidet er in
+    // jeder Lage (geprüft mit versetzten Paaren). Der Rest der Kette bleibt hier abgedeckt: Für
+    // rein analytische Körper reicht `AppState::add_boolean` den Text des Kernels unverändert
+    // weiter (`planora_feature::compute::boolean_error`), also muss dieser Text die Ablehnung
+    // klar benennen.
+    let err = planora_kernel::BooleanError::UnsupportedIntersection {
+        a: "Torus",
+        b: "Kegel",
+    };
+    let text = err.to_string();
+    assert!(text.contains("nicht unterstützt"), "{text}");
+    assert!(text.contains("Torus") && text.contains("Kegel"), "{text}");
 }
 
 // Zusätzliche Tests (über den Brief hinaus): Reihenfolge, Auswahl, unveränderter Zustand bei

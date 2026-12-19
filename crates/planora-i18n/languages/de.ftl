@@ -3135,6 +3135,7 @@ kernel-surface-sphere = Kugel
 kernel-surface-torus = Torus
 kernel-surface-freeform = Freiformfläche
 kernel-boolean-unsupported-intersection = Der Schnitt von { $a } mit { $b } wird noch nicht unterstützt
+kernel-boolean-cone-apex = Der Schnitt von { $a } mit { $b } läuft durch die Kegelspitze und lässt sich dort nicht sicher berechnen
 kernel-boolean-ambiguous-contact = Die Körper berühren sich an gekrümmten Flächen nur tangential oder liegen zu knapp beieinander; diese Lage lässt sich nicht sicher auswerten
 kernel-boolean-ambiguous-classification = Die Lage eines Flächenstücks zum anderen Körper ließ sich nicht sicher bestimmen
 kernel-boolean-not-closed = Das Ergebnis ist nicht geschlossen

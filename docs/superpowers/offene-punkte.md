@@ -25,7 +25,7 @@ Erledigt mit Teilprojekt 3: beliebig berandete gekrümmte Flächen (beschnittene
 Stand: 2026-10-09. Bewusst offen gelassen; Fehlerfälle liefern einen benannten Fehler, nie ein falsches Ergebnis.
 
 **Was nicht geht (benannter Fehler statt Ergebnis)**
-- Nur Stufe A: Schnitte von Ebene, Zylinder, Kegel, Kugel und Torus, soweit sie ebene Kurven oder Kreise ergeben. Andere Paare (Raumkurven, z. B. zwei Zylinder mit gekreuzten Achsen, schräge Kegel- oder Torus-Ebenenschnitte) liefern „Der Schnitt von … mit … wird noch nicht unterstützt“. (Stand TP 6 Etappe 1, 2026-12-18: Diese Paare rechnet der Kernel seit C15 über Freiformkurven. Zwei Zylinder mit gekreuzten oder sich schneidenden Achsen rechnet er seit TP 6 exakt: Querbohrung, außermittige und schräge Bohrung, T-Stück und Kreuzstück aus gleich dicken Rohren. Kegel und Kugel mit Zylinder folgen in Etappe 2. Siehe Abschnitt „TP 6 – Kernel-Raumkurven“.)
+- Nur Stufe A: Schnitte von Ebene, Zylinder, Kegel, Kugel und Torus, soweit sie ebene Kurven oder Kreise ergeben. Andere Paare (Raumkurven, z. B. zwei Zylinder mit gekreuzten Achsen, schräge Kegel- oder Torus-Ebenenschnitte) liefern „Der Schnitt von … mit … wird noch nicht unterstützt“. (Stand TP 6 Etappe 1, 2026-12-18: Diese Paare rechnet der Kernel seit C15 über Freiformkurven. Zwei Zylinder mit gekreuzten oder sich schneidenden Achsen rechnet er seit TP 6 exakt: Querbohrung, außermittige und schräge Bohrung, T-Stück und Kreuzstück aus gleich dicken Rohren. Seit Etappe 2 (2026-12-19) rechnet er auch Zylinder, Kegel und Kugel untereinander exakt: Senkung schräg zur Welle, Kugel auf der Welle, Kegel durch Kegel, Kugel im Kegel, Monge-Fall und Kegelspitze auf dem Mantel. Siehe Abschnitt „TP 6 – Kernel-Raumkurven“.)
 - (Erledigt in TP 5a, nicht-mannigfaltige Kanten, 2026-12-15:) Berührung nur an einer Kante, ohne gemeinsame Fläche (zwei Quader, Kante an Kante): Vereinigen ergibt jetzt wie in Fusion einen gültigen Körper mit einer Klemmkante (die Kante gehört zu vier Flächen), Abziehen liefert A unverändert, Schneiden „Das Ergebnis ist leer“. Den Berührungsfehler gibt es nur noch für gekrümmte Flächen, die sich tangential berühren: „Die Körper berühren sich an gekrümmten Flächen nur tangential oder liegen zu knapp beieinander; diese Lage lässt sich nicht sicher auswerten“. Echte Fehler (Lücke, falsch gedrehte oder doppelte Fläche, ungerade Kantenbenutzung) bleiben „Das Ergebnis ist ungültig“.
 - Tangentialkontakt mit Polen auf Kanten: Eine Kugel (r = 5), geschnitten mit einem gleich großen Quader genau durch ihre Mitte, berührt die Schnittfläche an deren Randkanten, und die Pole liegen auf Quaderkanten. Das ergibt heute den Berührungsfehler (Test `half_sphere_by_a_box` erlaubt auch ein korrektes Ergebnis); mit einem etwas größeren Quader klappt derselbe Schnitt (`half_sphere_by_a_larger_box`). Bei CAD-typischen „genau passenden“ Maßen kann das häufiger vorkommen. Nicht jede Tangentiallage scheitert: ein Zylinder, der eine Quaderseite außen berührt, liefert beim Vereinigen und Abziehen ein gültiges Ergebnis.
 - Sehr dünne Bereiche: Findet die Einordnung auf ihrem 24×24-Raster keinen Innenpunkt eines Flächenstücks, endet die Operation mit „Die Lage eines Flächenstücks … ließ sich nicht sicher bestimmen“.
@@ -4621,7 +4621,7 @@ Stand: 2026-12-18, Etappe 1 (Zweig `feature/tp6-raumkurven`). Spec: `docs/superp
 ### Offen für später
 
 - **Abrunden r = 1 an der Querbohrungskante:** Noch nicht geprüft (Entscheidung Dennis: „Nur messen, später“). In Fusion gelingt es in den Fällen 1, 2 und 4 bis 7 und scheitert nur in Fall 3 („nicht-mannigfaltige Kante“). Bei uns ist es weder gemessen noch getestet. Hinweis für später: Der Rundungsweg schneidet Flächen über `intersect_surfaces`, nicht über den neuen Weg der Booleschen Operation (`imprint::meeting`); Zylinder mit Zylinder bei gekreuzten Achsen lehnt `intersect_surfaces` weiter benannt ab. Ziel: ein späteres Teilprojekt (Rundungen).
-- Etappe 2: Kegel und Kugel mit Zylinder (Fälle 8 und 9 der Spec), Torus in allgemeiner Lage (Folgearbeit).
+- ~~Etappe 2: Kegel und Kugel mit Zylinder (Fälle 8 und 9 der Spec)~~ erledigt in Etappe 2 (2026-12-19, Fälle 8 bis 13), siehe „Etappe 2: Kegel und Kugel“ unten. Torus in allgemeiner Lage bleibt Folgearbeit.
 
 ### Handtest
 
@@ -4634,6 +4634,63 @@ Vor dem Handtest: Go von Dennis abwarten. Maße wie in der Spec (Welle r 10, Ach
 - [x] 5. Meldung, wenn ein Boolean wegen einer Lücke abgelehnt wird („Der Schnitt von … mit … ist unvollständig; das Ergebnis wäre falsch“ bzw. „Der Schnitt ist unvollständig: …“). **In der App nicht gezielt auslösbar:** Die Prüfungen sind Sicherheitsnetze; in über 1300 Zufallsfällen der Lückenmessung trat keine Lücke auf, mit beiden Prüfungen in 260 + 200 Zufallsfällen keine Meldung, und es gibt keinen bekannten Körper, der sie auslöst. Geprüft ist die Meldung nur in Tests mit absichtlich beschädigten Daten (`imprint.rs`, `kernel_speaks_english.rs`, de und en). Im Handtest nur darauf achten, ob sie irgendwo auftaucht, und den Fall dann notieren. **Handtest 1:** Die Meldung „Der Schnitt … ist unvollständig“ tauchte nirgends auf (erwartungsgemäß).
 
 Handtest 1 (2026-12-18, ec99b64f, 1920×1080): Punkte 1, 2, 3 und 5 bestanden, Punkt 4 teilweise (b bestanden). Befund (behoben, Nachtest offen; siehe Punkt 4): **Berührende Bohrung (Fall 3, Ø 8, Achse y = 6) wird in der App abgelehnt** („So lässt sich die Form nicht bilden: Das Ergebnis ist nicht geschlossen“), obwohl der Kerneltest dafür grün ist; vermutlich greift der Pfad mit Skizzenextrusion anders als der Test mit `make_cylinder`. Hinweis: Die App zeigt „Flächen / Kanten“ roh (mit Nahtkanten): 4/6, 5/7 und 6/11, das passt zur Fusion-Zählung 4/4 und 5/5 plus je zwei Nähte. Rundung r = 1 an der Schnittkante wird mit Meldung abgelehnt (Fusion gelingt sie).
+
+### Etappe 2: Kegel und Kugel (Stand 2026-12-19, Zweig `feature/tp6-etappe2`)
+
+Plan: `docs/superpowers/plans/2026-12-19-tp6-raumkurven-etappe2.md`. Geliefert: exakte Schnittkurven von Zylinder, Kegel und Kugel untereinander (`boolean/quadric_pair/`), im Booleschen Weg über `imprint::meeting` (nur mit `compare::shortcuts()`, ohne Schalter bleibt der C15-Weg). Die Kanten tragen wie in Etappe 1 das Kennzeichen `exact_quadric`; eine zweite Operation am Körper bleibt ohne Freiform. Die Fälle stehen in `crates/planora-kernel/tests/boolean_cone_sphere.rs`, die Flächenpaare in `quadric_cones.rs` und `quadric_spheres.rs`.
+
+| Fall | wir (F, K, E, Zählung wie Fusion) | Fusion | Volumen wir | exakt | Fusion (sehr hoch) |
+|---|---|---|---|---|---|
+| 8 Senkung schräg | 4, 3, 3 | 4, 4, 4 | 12100,667056 | 12100,665568 | 12100,653487 |
+| 9 Kugel auf der Welle | 4, 3, 3 | 4, 3, 3 | 12908,445545 | 12908,444228 | 12908,376944 |
+| 10 Kegel durch Kegel | 4, 4, 4 | 4, 4, 4 | 6602,550406 | 6602,550583 | 6602,511610 |
+| 11 Kugel im Kegel | 4, 3, 3 | 4, 3, 3 | 7138,012747 | 7138,012723 | 7137,890752 |
+| 12 Monge-Fall | 6, 6, 4 | 6, 6, 4 | 6147,971462 | 6147,971453 | 6147,971462 |
+| 13 Spitze auf dem Mantel | 5, 6, 5 | 5, 6, 5 | 11982,445347 | 11982,441934 | 11982,445234 |
+
+Unser Volumen trifft das exakte Integral auf 1e-6, Fusion (gemessen mit sehr hoher Genauigkeit) liegt höchstens 1,7e-5 daneben. Fall 12 hat Ellipsenbögen mit Ecken genau bei (−5, ±√75, 0), Fall 13 die Spitze als genau eine Ecke, auch bei 3 × 3 Nahtlagen.
+
+#### Abweichungen gegenüber Fusion
+
+- **Fall 8, Kante der Länge 0 an der Kegelspitze (Ruling 10):** Fusion zählt 4 Flächen, 4 Kanten, 4 Ecken; darin eine Kante der Länge 0 mit eigener Ecke an der Spitze der Senkung im Inneren der Bohrung. Unser Kegelmantel endet in der Spitze ohne eigene Kante (die Spitze liegt nur auf der Nahtkante des Mantels, die die Zählung wie Fusion weglässt). Wir zählen darum eine Kante und eine Ecke weniger: 4, 3, 3. Volumen und alle echten Kanten stimmen. Begründung, warum wir es so lassen: Eine Kante der Länge 0 hat keine Geometrie, an der man etwas auswählen oder runden könnte; sie würde nur die Zählung angleichen und wäre ein Sonderfall in der Topologie (entartete Kante). Der Test `countersink_oblique` prüft unsere Zahl mit Kommentar.
+
+#### Grenzen
+
+- **Unbeschränkter Ast:** Liegt ein Zylinder genau unter dem Öffnungswinkel des Kegels (parallel zu einer Mantellinie), läuft ein Ast der Schnittkurve ins Unendliche. Der exakte Weg liefert dann `Unsupported`, nie eine abgeschnittene Kurve; die Boolesche Operation fällt auf den C15-Weg (Freiform-Toleranz) zurück (Test `cylinder_along_a_cone_generatrix_falls_back`). Nahe dieser Lage fällt der Weg etwas früher zurück (Schwelle `tol.angular · |d|²` mit Vorzeichenwechsel, Ruling 4).
+- **Kegelspitze ohne sicheren Weg:** Liegt die Spitze eines Kegels auf der anderen Fläche, rechnet der exakte Weg die Fälle, in denen die Kurve durch die Spitze läuft (Fall 13, auch um ±10° gekippt: eine exakte Kurve). Wo er es nicht sicher kann (etwa Kegel um 45° in die Welle gekippt: die Spitze ist ein einzelner Berührpunkt neben der Austrittsschleife; Kugel–Kegel mit der Spitze auf der Kugel; zwei Kegel mit den Spitzen je auf dem anderen), fällt er auf C15 zurück. Scheitert auch C15, kommt der benannte Fehler „… läuft durch eine Kegelspitze …“ (`kernel-boolean-cone-apex`) statt des allgemeinen Grunds des numerischen Wegs, nie eine Panik und nie ein stiller falscher Körper (Tests `apex_on_sphere_is_named`, `apexes_on_each_other_name_the_apex`, `tilted_apex_on_cylinder_is_right_or_falls_back`). Den Spitzentext beim Scheitern des numerischen Wegs (`UnsupportedBecause`) gibt es nur mit `compare::shortcuts()`; ohne Schalter bleibt die alte Meldung des C15-Wegs.
+- **Splitter an einer Naht bei tangentialer Berührung:** Berührt eine exakte Kurve die Naht einer Fläche nur tangential (gefunden in der Zeichnungsreihe, Startwert 195: Kugel–Zylinder-Kurve, Zylinder r 2 um (1,5, 2) berührt die Nahtebene y = 0 der Kugel), erkennt `split_face` einen Überlappungslauf der Kurve mit dem Nahtbogen und teilt an dessen Enden. Statt einer Ecke im Berührpunkt entsteht ein Nahtbogen von etwa 1,3e-4 mm zwischen zwei Kurvenstücken. Der Körper ist gültig und volumentreu, hat aber einen Splitter. Das betrifft jede exakte Kurve, die eine Naht berührt (auch Etappe 1 möglich). Offen als allgemeine Frage der Schnittsuche an Nähten, nicht Teil von TP 6.
+- **Zeichnungsprüfung:** Die Netzreferenz der Zeichnungstests irrte an der Ecke dieser Kugel–Zylinder-Kante (Lücke „sichtbar, aber nur verdeckt bedeckt“). Solche Lücken prüft jetzt der genaue Richter der Aufrufer nach (`gap_diffs` in `planora-drawing/tests/common/check.rs`); gestrichen wird der Fehler nur, wenn der Richter die Stelle sicher verdeckt nennt, unentschieden bleibt er stehen.
+- **Messzeiten:** Unter Last (anderer cargo-Lauf, 43 % CPU-Last) waren in Task 5 alle Release-Messtests 1,2- bis 1,7-mal langsamer, auch solche, die den neuen Weg nicht erreichen können. Der ruhige Volllauf vor dem Merge belegt die Zeiten (Ruling 11). — *Ergebnis: Auch im Volllauf (Windows 5102ceaf, tagsüber) waren alle Messtests einheitlich 1,18- bis 1,5-mal langsamer als im Nachtlauf, quer durch alle Crates (auch Skizze, App, Darstellung, die Etappe 2 nicht berührt). Ursache ist die Rechnerlast, kein Rückschritt.*
+
+#### Handtest (2026-12-19, 5102ceaf, Release, 1920 × 1080)
+
+- **Fall 9** (Zylinder r 10 h 40 auf z −20, Kugel r 6 auf Hüllen-Ecke (2, −3, −1), Kombinieren › Vereinigen): Volumen 12 908,446 mm³ (exakt 12 908,444, Fusion 12 908,377), „Flächen / Kanten“ 4 / 6. Die App zeigt die Kanten roh: Die Schnittkurve ist an den Nähten geteilt, die Nahtkanten selbst zählen nicht; Fusion zählt 4 / 3 (wie beim Handtest von Etappe 1).
+- **Fall 8** (Welle wie oben; Skizze auf der XZ-Ebene: Linie 30 mm unter 30° vom Ursprung, 16 mm rechtwinklig, zurück zum Ursprung, Profil 240 mm²; Drehen um die 30-mm-Linie, vollständig, Ausschneiden): Volumen 12 100,667 mm³ (exakt 12 100,666, Fusion 12 100,653), 4 / 4. Die Skizzen-Y-Achse der XZ-Ebene zeigt wie in Fusion nach −Z, der Kegel liegt darum gespiegelt (Schwerpunkt z −0,23); Volumen und Zählung ändert das nicht.
+- Kein Netz-Hinweis, keine Warnung im Protokoll. Abmessungen beider Körper stehen mit „≈“ (Schnittkante als NURBS-Kette mit `exact_quadric`).
+
+#### Rundungsmessung r = 1 an den Schnittkanten (Fälle 8–13)
+
+Gemessen am 2026-12-19 mit einem Wegwerf-Test (nicht eingecheckt): alle Schnittkanten zwischen zwei gekrümmten Flächen des Körpers, `BlendKind::Fillet { radius: 1.0 }`, mit und ohne Tangentenkette (gleiches Ergebnis). Jede Anfrage wird mit Meldung abgelehnt; kein Absturz, der Körper bleibt unverändert.
+
+| Fall | Fusion | wir |
+|---|---|---|
+| 8 | gelingt (5 F, 6 K, 12092,939074) | abgelehnt: „Diese Ecke lässt sich nicht runden: An der Ecke treffen 2 Flächen zusammen; unterstützt sind drei“ |
+| 9 | gelingt (5 F, 5 K, 12910,904057) | abgelehnt, gleiche Meldung wie Fall 8 |
+| 10 | gelingt (6 F, 8 K, 6570,465710) | abgelehnt, gleiche Meldung wie Fall 8 |
+| 11 | gelingt (5 F, 5 K, 7130,890056) | abgelehnt, gleiche Meldung wie Fall 8 |
+| 12 | scheitert („nicht-mannigfaltige Kante“) | abgelehnt: „Die Kugel findet entlang der Kante keine Lage (die Bahn bricht ab)“ |
+| 13 | gelingt (6 F, 8 K, 11972,166587) | abgelehnt: „Diese Ecke lässt sich nicht runden: Ecken mit variablem Radius oder Freiform-Rundungsflächen werden noch nicht unterstützt“ |
+
+(Fusion-Volumen der Rundung mit geringer Genauigkeit gemessen.) Fall 12 ist wie bei Fusion nicht rundbar und braucht keinen Eintrag. Ursache in den Fällen 8–11: Die geschlossene Schnittkante ist an den Nähten geteilt; an diesen Teilungsecken treffen nur zwei Flächen zusammen, die Eckenbehandlung der Rundung kennt nur drei (wie in Etappe 1 an der Querbohrung, Handtest 1 Punkt 3). In Fall 13 enden die beiden Kanten in der Kegelspitze, wo eine Ecke mit Freiform-Rundungsflächen nötig wäre.
+
+**Für das spätere Teilprojekt „Abrundung an Schnittkanten“** (je Fall, in dem Fusion rundet und wir nicht):
+
+- [ ] Fall 8 (Senkung schräg zur Welle): r = 1 an der geschlossenen Kegel–Zylinder-Kante. Ziel wie Fusion: 5 Flächen, 6 Kanten, etwa 12092,94 mm³.
+- [ ] Fall 9 (Kugel auf der Welle, Vereinigung): r = 1 an der Kugel–Zylinder-Kante. Ziel: 5 Flächen, 5 Kanten, etwa 12910,90 mm³.
+- [ ] Fall 10 (Kegel durch Kegel): r = 1 an beiden geschlossenen Kegel–Kegel-Kanten. Ziel: 6 Flächen, 8 Kanten, etwa 6570,47 mm³.
+- [ ] Fall 11 (Kugel im Kegel, Differenz): r = 1 an der Kugel–Kegel-Kante. Ziel: 5 Flächen, 5 Kanten, etwa 7130,89 mm³.
+- [ ] Fall 13 (Kegelspitze auf dem Mantel): r = 1 an den zwei Kanten, die in der Spitze enden. Ziel: 6 Flächen, 8 Kanten, etwa 11972,17 mm³.
+- Gemeinsame Voraussetzungen: Ecken mit nur zwei Flächen an Nahtteilungen einer glatten Kante (Rundung läuft über die Teilung hinweg), Ecken an einer Kegelspitze, und ein Schnittweg der Rundung, der Quadrikpaare wie `imprint::meeting` exakt rechnet (heute schneidet die Rundung über `intersect_surfaces`).
 
 ## TP 8 – 3D-Auswahl
 

@@ -397,6 +397,14 @@ fn series(seeds: std::ops::RangeInclusive<u64>) -> SeriesStats {
                             }
                         }
                     }
+                    // Lücken aus (a): nur ein sicheres „verdeckt“ des genauen Richters
+                    // streicht sie; unentschieden bleibt der Fehler stehen.
+                    for &(i, x) in &r.gap_diffs {
+                        if judge.visible(x, &basis) == Some(false) {
+                            resolved[i] = true;
+                            st.exact_agrees += 1;
+                        }
+                    }
                     for (e, done) in r.errors.iter().zip(&resolved) {
                         if !done {
                             failures.push(format!("seed {seed} {k:?}: {e}"));

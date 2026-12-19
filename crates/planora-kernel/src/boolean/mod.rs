@@ -83,11 +83,30 @@ pub fn cylinder_cylinder_for_tests(
     quadric_pair::cylinder_cylinder_counted(fa, ra, fb, rb, tol)
 }
 
+/// Exakter Schnitt zweier Quadriken (Zylinder, Kegel, Kugel; `quadric_pair::quadric_quadric`),
+/// dazu die größte Zahl Stützpunkte einer Schleife. Nur für Tests.
+#[doc(hidden)]
+pub fn quadric_quadric_for_tests(
+    a: &Surface,
+    b: &Surface,
+    tol: &Tolerance,
+) -> (SurfaceIntersection, usize) {
+    quadric_pair::quadric_quadric_counted(a, b, tol)
+}
+
 /// Kreuzungspunkte der Kurven untereinander (`quadric_pair::curve_crossings`). Nur für Tests;
-/// im Schnittweg werden sie über `quadric_pair::cylinder_crossings` zu Haltepunkten.
+/// im Schnittweg werden sie über `quadric_pair::pair_crossings` zu Haltepunkten.
 #[doc(hidden)]
 pub fn curve_crossings_for_tests(cs: &[Curve], tol: &Tolerance) -> Vec<DVec3> {
     quadric_pair::curve_crossings(cs, tol)
+}
+
+/// Haltepunkte der Kurven eines Quadrikpaars (`quadric_pair::pair_crossings`: Kreuzungen,
+/// gemeinsame Anfangspunkte, Knick am Anfang einer Schleife wie an einer Kegelspitze). Nur für
+/// Tests.
+#[doc(hidden)]
+pub fn pair_crossings_for_tests(cs: &[Curve], tol: &Tolerance) -> Vec<DVec3> {
+    quadric_pair::pair_crossings(cs, tol)
 }
 
 /// Längentoleranz für Knoten, Teilungen und das Verschweißen von Ecken, sobald Freiformkurven

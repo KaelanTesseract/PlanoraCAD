@@ -386,15 +386,31 @@ fn candidate(fa: &Prepared, fb: &Prepared, tol: &Tolerance) -> bool {
                 || beside_plane(&fb.bbox, &fa.geom.surface, tol)))
 }
 
+/// Fehler, wenn kein Weg den Schnitt der Flächen `a` und `b` rechnet: Läuft er durch eine
+/// Kegelspitze, sagt die Meldung das (`kernel-boolean-cone-apex`, TP 6 Etappe 2), sonst
+/// [`BooleanError::UnsupportedIntersection`].
+fn unsupported_for(a: &Surface, b: &Surface, tol: &Tolerance) -> BooleanError {
+    // `through_cone_apex` ist nur eine Vermutung zum Grund: Jedes `Unsupported` eines Paars mit
+    // einer Spitze auf der anderen Fläche bekommt diesen Text. Bewusst unabhängig von
+    // `compare::shortcuts()`, weil sich nur der Text ändert, nicht der Rechenweg.
+    if super::quadric_pair::through_cone_apex(a, b, tol) {
+        return BooleanError::Unsupported(tr!(
+            "kernel-boolean-cone-apex",
+            a = surface_label(surface_name(a)),
+            b = surface_label(surface_name(b))
+        ));
+    }
+    BooleanError::UnsupportedIntersection {
+        a: surface_name(a),
+        b: surface_name(b),
+    }
+}
+
 /// Schnitt des Paars samt Meldungen und Prüfstellen (vor dem Schnitt und, bei Schnittkurven,
 /// vor den Haltepunkten), in derselben Reihenfolge wie bisher in der Paarschleife.
 fn meeting(fa: &Prepared, fb: &Prepared, tol: &Tolerance) -> Result<Option<Meeting>, BooleanError> {
     super::budget::check()?;
     let (ga, gb) = (&fa.geom, &fb.geom);
-    let unsupported = || BooleanError::UnsupportedIntersection {
-        a: surface_name(&ga.surface),
-        b: surface_name(&gb.surface),
-    };
     // Der Schnitt selbst rechnet mit der Modelltoleranz; Haltepunkte, Stücke und ihre Lage
     // bei Freiformbeteiligung mit der weiteren Toleranz.
     let mut freeform = face_is_freeform(ga) || face_is_freeform(gb);
@@ -412,24 +428,25 @@ fn meeting(fa: &Prepared, fb: &Prepared, tol: &Tolerance) -> Result<Option<Meeti
         }
         meeting = conic;
     }
-    // Zylinder–Zylinder mit nicht parallelen Achsen (TP 6, Querbohrung, T-Stück): exakter
-    // Schnitt mit als exakt gekennzeichneten Kurven (kein Freiformpaar). Wo sich Kurven des
-    // Paars kreuzen (zwei Ellipsen) oder treffen (Acht), liegen zusätzliche Haltepunkte.
-    // Liefert der Weg nichts Sicheres, bleibt der numerische Weg.
+    // Zylinder, Kegel und Kugel gegeneinander (TP 6: Querbohrung, T-Stück, Senkung, Kugel auf
+    // der Welle, Kegelspitze auf dem Mantel): exakter Schnitt mit als exakt gekennzeichneten
+    // Kurven oder Kegelschnitten (kein Freiformpaar). Wo sich Kurven des Paars kreuzen (zwei
+    // Ellipsen), treffen (Acht) oder in einer Kegelspitze enden, liegen zusätzliche
+    // Haltepunkte. Liefert der Weg nichts Sicheres, bleibt der numerische Weg.
     let mut crossings = Vec::new();
     if matches!(meeting, SurfaceIntersection::Unsupported)
         && super::compare::shortcuts()
-        && let Some(exact) = cylinders(&ga.surface, &gb.surface, tol)
+        && let Some(exact) = quadrics(&ga.surface, &gb.surface, tol)
         && !matches!(exact, SurfaceIntersection::Unsupported)
     {
-        // Eine Prüfstelle je Paar genügt, innerhalb von `cylinder_cylinder` ist keine nötig:
+        // Eine Prüfstelle je Paar genügt, innerhalb von `quadric_quadric` ist keine nötig:
         // Die Rechnung ist durch `MAX_EXACT_POINTS` (Stützpunkte je Kurve, sonst Rückfall)
-        // begrenzt, die anschließende Kreuzungssuche `cylinder_crossings` durch
+        // begrenzt, die anschließende Kreuzungssuche `pair_crossings` durch
         // `CROSS_SAMPLES` (Proben je Kurve). Beides läuft darum nie lange ohne Prüfstelle.
         super::budget::check()?;
         if let SurfaceIntersection::Curves(cs) = &exact {
             freeform |= cs.iter().any(curve_is_freeform);
-            crossings = super::quadric_pair::cylinder_crossings(cs, tol);
+            crossings = super::quadric_pair::pair_crossings(cs, tol);
         }
         meeting = exact;
     }
@@ -450,7 +467,17 @@ fn meeting(fa: &Prepared, fb: &Prepared, tol: &Tolerance) -> Result<Option<Meeti
     let ptol = pipeline_tol(tol, freeform);
     match meeting {
         SurfaceIntersection::None | SurfaceIntersection::Touch => Ok(None),
-        SurfaceIntersection::Unsupported => Err(unsupported()),
+        SurfaceIntersection::Unsupported => Err(unsupported_for(&ga.surface, &gb.surface, tol)),
+        // Läuft der Schnitt durch eine Kegelspitze, ist der Grund des numerischen Wegs (etwa
+        // „berühren sich tangential“) irreführend: Die Meldung nennt dann die Spitze (Ruling 9).
+        // Wie die exakten Wege nur mit `compare::shortcuts()`: Ohne Schalter bleibt der
+        // C15-Weg samt seiner Meldung unverändert.
+        SurfaceIntersection::UnsupportedBecause(_)
+            if super::compare::shortcuts()
+                && super::quadric_pair::through_cone_apex(&ga.surface, &gb.surface, tol) =>
+        {
+            Err(unsupported_for(&ga.surface, &gb.surface, tol))
+        }
         SurfaceIntersection::UnsupportedBecause(msg) => {
             let text = tr!(
                 "kernel-boolean-intersection-because",
@@ -458,9 +485,11 @@ fn meeting(fa: &Prepared, fb: &Prepared, tol: &Tolerance) -> Result<Option<Meeti
                 b = surface_label(surface_name(&gb.surface)),
                 msg = msg
             );
-            // Nur Wege mit Freiformflächen kommen hierher (der Schnittrechner braucht
-            // mindestens eine); sie gelten als Freiform-Grenze. Der Zweig `Unsupported`
-            // ist nur Absicherung und wird nie erreicht.
+            // Den Grund liefert nur der numerische Schnittrechner: bei einer Freiformfläche im
+            // Paar oder auf dem C15-Weg, der auch reine Quadrikpaare (etwa zwei Kegel ohne
+            // exakten Weg) mit einer als NURBS dargestellten Fläche rechnet und dabei
+            // `freeform` setzt. Beides gilt als Freiform-Grenze. Der Zweig `Unsupported` ist
+            // nur Absicherung und wird nie erreicht.
             Err(if freeform {
                 BooleanError::FreeformLimit(text)
             } else {
@@ -868,26 +897,18 @@ fn plane_cone(
     Some(plane_cone_conic(plane, frame, *radius, *slope, bounds, tol))
 }
 
-/// Schnitt zweier Zylinder über [`super::quadric_pair::cylinder_cylinder`]; `None`, wenn das
-/// Paar nicht Zylinder–Zylinder ist. Achsen parallel oder gleich hat `intersect_surfaces` schon
-/// gerechnet; hierher kommen nur Paare, die dort `Unsupported` waren.
-fn cylinders(a: &Surface, b: &Surface, tol: &Tolerance) -> Option<SurfaceIntersection> {
-    let (
-        Surface::Cylinder {
-            frame: fa,
-            radius: ra,
-        },
-        Surface::Cylinder {
-            frame: fb,
-            radius: rb,
-        },
-    ) = (a, b)
-    else {
-        return None;
+/// Schnitt zweier Quadriken ohne Freiform (Zylinder, Kegel, Kugel) über
+/// [`super::quadric_pair::quadric_quadric`]; `None`, wenn eine der Flächen keine davon ist.
+/// Hierher kommen nur Paare, die `intersect_surfaces` mit `Unsupported` abgelehnt hat (etwa
+/// parallele oder gleiche Achsen rechnet es schon selbst).
+fn quadrics(a: &Surface, b: &Surface, tol: &Tolerance) -> Option<SurfaceIntersection> {
+    let quadric = |s: &Surface| {
+        matches!(
+            s,
+            Surface::Cylinder { .. } | Surface::Cone { .. } | Surface::Sphere { .. }
+        )
     };
-    Some(super::quadric_pair::cylinder_cylinder(
-        fa, *ra, fb, *rb, tol,
-    ))
+    (quadric(a) && quadric(b)).then(|| super::quadric_pair::quadric_quadric(a, b, tol))
 }
 
 /// Punkte auf den Rändern einer Fläche (je Randstück 17), für den Bereich der Ersatzfläche im
@@ -1268,5 +1289,44 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Task 4 (Spec Abschnitt 3, benannter Fehler): Kegel–Kegel mit beiden Spitzen auf dem
+    /// eigenen Ast der jeweils anderen Fläche, nicht koaxial (`parameter_side` = `None`). Ohne
+    /// Spitze auf der anderen Fläche bleibt die allgemeine Meldung. Der C15-Weg scheitert an
+    /// diesem Paar schon vorher mit eigener Meldung (Berührung), darum wird die Auswahl direkt
+    /// geprüft.
+    #[test]
+    fn unsupported_names_the_cone_apex() {
+        let tol = Tolerance::default();
+        let up = Surface::Cone {
+            frame: Frame::WORLD,
+            radius: 0.0,
+            slope: 1.0,
+        };
+        let side = |origin: DVec3| Surface::Cone {
+            frame: Frame {
+                origin,
+                x: DVec3::Z,
+                y: DVec3::Y,
+                z: -DVec3::X,
+            },
+            radius: 0.0,
+            slope: 1.0,
+        };
+        let apex = side(DVec3::new(5.0, 0.0, 5.0));
+        let cone = surface_label(surface_name(&up));
+        let want = tr!("kernel-boolean-cone-apex", a = cone.clone(), b = cone);
+        for (a, b) in [(&up, &apex), (&apex, &up)] {
+            match unsupported_for(a, b, &tol) {
+                BooleanError::Unsupported(msg) => assert_eq!(msg, want),
+                e => panic!("expected the cone apex message, got {e:?}"),
+            }
+        }
+        let apart = side(DVec3::new(7.0, 0.0, 5.0));
+        assert!(matches!(
+            unsupported_for(&up, &apart, &tol),
+            BooleanError::UnsupportedIntersection { .. }
+        ));
     }
 }
