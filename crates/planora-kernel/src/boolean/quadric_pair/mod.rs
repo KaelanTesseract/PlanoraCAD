@@ -1,6 +1,7 @@
 //! Exakte Schnittkurven zweier Quadriken (TP 6). Stufe 1: zwei Zylinder mit nicht parallelen
 //! Achsen (Querbohrung, außermittige und schräge Bohrung, Streifschnitt, Berührung). Stufe 2
-//! (Etappe 2): Zylinder–Kegel und Kegel–Kegel.
+//! (Etappe 2): Zylinder–Kegel, Kegel–Kegel, Kugel gegen beide; eine Kegelspitze auf der
+//! anderen Fläche als doppelte Nullstelle (Haltepunkt) und Monge-Fälle als zwei Kegelschnitte.
 //!
 //! Rechenweg: Die Mantellinien einer Regelfläche A (`ruled`; Zylinder, sonst Kegel, siehe
 //! `parameter_side`) bei θ, `P(θ, h) = p(θ) + h d(θ)`, eingesetzt in die Quadrik B ergeben
@@ -28,10 +29,11 @@
 mod crossings;
 mod ruled;
 
-pub(super) use crossings::{curve_crossings, cylinder_crossings};
+pub(super) use crossings::{curve_crossings, pair_crossings};
 use ruled::{Quadric, Ruled};
 
-use super::surfsurf::SurfaceIntersection;
+use super::section::plane_cone_conic;
+use super::surfsurf::{SurfaceIntersection, intersect_surfaces};
 use crate::geometry::{Curve, Surface};
 use planora_math::nurbs::NurbsCurve;
 use planora_math::{DVec3, Frame, TAU, Tolerance};
@@ -142,9 +144,15 @@ pub(super) fn cylinder_cylinder_counted(
 /// (auch Kugelmittelpunkt auf der Achse) rechnet dort `revolve_pair` schon exakt. Die Kugel ist
 /// immer die Quadrik B; dort ist `α = |d|² > 0`, es gibt keinen unbeschränkten Ast.
 ///
-/// `Unsupported` zudem: zwei Kugeln (Kreis, rechnet `intersect_surfaces`), Kegelspitze auf der
-/// anderen Fläche (TP 6 Etappe 2 Task 4), und bei einem unbeschränkten Ast (`α(θ)` wird null:
-/// eine Mantellinie läuft parallel zu einer Mantellinie des Kegels B).
+/// `Unsupported` zudem: zwei Kugeln (Kreis, rechnet `intersect_surfaces`), keine sichere
+/// Geradenschar ([`parameter_side`]: Kugel gegen Kegel mit der Spitze auf der Kugel, zwei Kegel mit
+/// der Spitze je auf der anderen Fläche), und bei einem unbeschränkten Ast (`α(θ)` wird null: eine
+/// Mantellinie läuft parallel zu einer Mantellinie des Kegels B).
+///
+/// Liegt die Spitze des Kegels B auf der Fläche A (Fall 13), hat `D` dort eine doppelte
+/// Nullstelle wie die Acht: Die Schleifen beginnen und enden in der Spitze (Haltepunkt über
+/// [`pair_crossings`]). Monge-Fälle (gemeinsame eingeschriebene Kugel) ergeben zwei
+/// Kegelschnitte ([`monge_conics`]).
 #[allow(dead_code)] // Einbindung in den Schnittweg folgt in TP 6 Etappe 2 Task 5
 pub(super) fn quadric_quadric(a: &Surface, b: &Surface, tol: &Tolerance) -> SurfaceIntersection {
     quadric_quadric_counted(a, b, tol).0
@@ -176,17 +184,20 @@ pub(super) fn quadric_quadric_counted(
         // Zwei Kugeln haben keine Geradenschar; ihr Kreis kommt aus `intersect_surfaces`.
         return (SurfaceIntersection::Unsupported, 0);
     }
-    // Liegt eine Kegelspitze auf der anderen Fläche (auch auf deren Gegenast), läuft die Kurve
-    // durch die Spitze: TP 6 Etappe 2 Task 4.
-    if apex_on(&qa, &qb, tol) || apex_on(&qb, &qa, tol) {
-        return (SurfaceIntersection::Unsupported, 0);
-    }
-    let Some((ruled, quadric)) = parameter_side(a, b, tol) else {
+    // Eine Kegelspitze auf der anderen Fläche ist nur zulässig, wenn sie nicht auf der
+    // Geradenschar liegt (sonst liefert `parameter_side` nichts): Dann ist sie eine doppelte
+    // Nullstelle von D wie die Acht.
+    let Some((ruled, quadric, side)) = parameter_side(a, b, tol) else {
         return (SurfaceIntersection::Unsupported, 0);
     };
     let pair = Pair::new(ruled, quadric);
     if pair.unbounded(tol) {
         return (SurfaceIntersection::Unsupported, 0);
+    }
+    if let Some(sphere) = monge(&qa, &qb, tol)
+        && let Some(res) = monge_conics(&pair, side, sphere, tol)
+    {
+        return (res, 0);
     }
     pair.trace(tol)
 }
@@ -197,11 +208,29 @@ fn apex_on(cone: &Quadric, other: &Quadric, tol: &Tolerance) -> bool {
         .is_some_and(|p| other.distance_any_sheet(p).abs() <= tol.linear)
 }
 
+/// Läuft der Schnitt der Flächen `a` und `b` durch eine Kegelspitze (Spitze eines der beiden
+/// Kegel höchstens `tol.linear` neben der anderen Fläche, beim Kegel auf dessen eigenem Ast)?
+/// Für die Meldung, wenn kein Weg den Schnitt sicher rechnet.
+pub(in crate::boolean) fn through_cone_apex(a: &Surface, b: &Surface, tol: &Tolerance) -> bool {
+    let (Some(qa), Some(qb)) = (Quadric::from_surface(a), Quadric::from_surface(b)) else {
+        return false;
+    };
+    let on = |cone: &Quadric, other: &Quadric| {
+        cone.apex()
+            .is_some_and(|p| other.distance(p).abs() <= tol.linear && other.on_sheet(p, tol))
+    };
+    on(&qa, &qb) || on(&qb, &qa)
+}
+
 /// Welche Fläche liefert die Geradenschar: zuerst ein Zylinder, dann ein Kegel, dessen Spitze
 /// mehr als `tol.linear` von der anderen Fläche (beide Äste) entfernt ist, nie die Kugel. Die
-/// andere Fläche wird zur Quadrik. `None`: kein sicherer Parameter (Spitze auf der anderen
-/// Fläche, TP 6 Etappe 2 Task 4) oder keine Quadrik.
-fn parameter_side(a: &Surface, b: &Surface, tol: &Tolerance) -> Option<(Ruled, Quadric)> {
+/// andere Fläche wird zur Quadrik; dazu die Fläche der Geradenschar selbst. `None`: kein sicherer
+/// Parameter (Spitze der einzigen Regelfläche auf der anderen Fläche) oder keine Quadrik.
+fn parameter_side<'s>(
+    a: &'s Surface,
+    b: &'s Surface,
+    tol: &Tolerance,
+) -> Option<(Ruled, Quadric, &'s Surface)> {
     let ruled = |s: &Surface| match *s {
         Surface::Cylinder { frame, radius } if radius > 0.0 => {
             Some(Ruled::cylinder(&frame, radius))
@@ -216,17 +245,141 @@ fn parameter_side(a: &Surface, b: &Surface, tol: &Tolerance) -> Option<(Ruled, Q
     let is_cylinder = |s: &Surface| matches!(s, Surface::Cylinder { .. });
     let (qa, qb) = (Quadric::from_surface(a)?, Quadric::from_surface(b)?);
     if is_cylinder(a) {
-        return Some((ruled(a)?, qb));
+        return Some((ruled(a)?, qb, a));
     }
     if is_cylinder(b) {
-        return Some((ruled(b)?, qa));
+        return Some((ruled(b)?, qa, b));
     }
     for (s, q, other) in [(a, &qa, qb), (b, &qb, qa)] {
         if matches!(s, Surface::Cone { .. }) && !apex_on(q, &other, tol) {
-            return Some((ruled(s)?, other));
+            return Some((ruled(s)?, other, s));
         }
     }
     None
+}
+
+/// Monge-Fall: Die Achsen schneiden sich (Abstand ≤ `tol.linear`, nicht parallel) in `c`, und
+/// `c` hat zu beiden Flächen denselben Abstand `ρ > tol.linear` (Unterschied ≤ `tol.linear`;
+/// gemeinsame eingeschriebene Kugel). Die Schwelle ist dieselbe wie bei „fast singulär“ in
+/// [`equal_radii_ellipses`]; knapp daneben rechnet der allgemeine Weg (oder fällt zurück).
+/// Liefert Mittelpunkt und Radius der Kugel.
+fn monge(qa: &Quadric, qb: &Quadric, tol: &Tolerance) -> Option<(DVec3, f64)> {
+    let ((oa, za), (ob, zb)) = (qa.axis()?, qb.axis()?);
+    let denom = za.cross(zb).length_squared();
+    if denom.sqrt() <= tol.angular {
+        return None;
+    }
+    let w = oa - ob;
+    let (c, d, e) = (za.dot(zb), za.dot(w), zb.dot(w));
+    let pa = oa + za * ((c * e - d) / denom);
+    let pb = ob + zb * ((e - c * d) / denom);
+    let apart = pa.distance(pb);
+    if apart.is_nan() || apart > tol.linear {
+        return None;
+    }
+    let center = (pa + pb) * 0.5;
+    // Auf der Achse ist der Abstand zur Quadrik (beim Kegel zum Ast dieser Höhe) genau `ρ`.
+    let (rho_a, rho_b) = (
+        qa.distance_any_sheet(center).abs(),
+        qb.distance_any_sheet(center).abs(),
+    );
+    (rho_a > tol.linear && (rho_a - rho_b).abs() <= tol.linear)
+        .then_some((center, 0.5 * (rho_a + rho_b)))
+}
+
+/// Zwei Kegelschnitte im Monge-Fall: `D` hat genau zwei doppelte Nullstellen (die
+/// Kreuzungspunkte) und ist sonst positiv. Die Kreuzungspunkte `X1`, `X2` selbst kommen genau aus
+/// der Kugel `sphere` (Mittelpunkt, Radius): Sie sind die Schnittpunkte ihrer beiden Berührkreise
+/// (das Minimum von `D` liegt in θ nur auf etwa `√ε` genau). Jede Ebene geht durch `X1`, `X2` und
+/// einen dritten Punkt ihrer Schleife (oberer bzw. unterer Ast in der Mitte eines Bereichs; jeder
+/// Kegelschnitt hat in jedem Bereich genau ein Stück). Die Kurve liefert der Ebenenschnitt mit
+/// der Fläche der Geradenschar `side`.
+///
+/// `None` (allgemeiner Weg): andere Nullstellen, Berührkreise ohne zwei Schnittpunkte, Ebene
+/// nicht bestimmt, kein geschlossener Kegelschnitt, oder eine der `VERIFY_SAMPLES` Prüfstellen
+/// liegt mehr als `ACCURACY_FACTOR · tol.linear` neben einer der Flächen oder am Gegenast.
+fn monge_conics(
+    pair: &Pair,
+    side: &Surface,
+    (center, rho): (DVec3, f64),
+    tol: &Tolerance,
+) -> Option<SurfaceIntersection> {
+    let roots = pair.events(tol)?;
+    let [(t1, Kind::Vertex), (t2, Kind::Vertex)] = roots.events[..] else {
+        return None;
+    };
+    if !roots.touches.is_empty() {
+        return None;
+    }
+    // Punkte u = x − c mit u·z_a = δ_a, u·z_b = δ_b, |u| = ρ.
+    let (za, da) = pair.qa.contact_plane(center, rho)?;
+    let (zb, db) = pair.b.contact_plane(center, rho)?;
+    let cab = za.dot(zb);
+    let normal = za.cross(zb);
+    let n2 = normal.length_squared();
+    let (ka, kb) = ((da - cab * db) / n2, (db - cab * da) / n2);
+    let base = za * ka + zb * kb;
+    let rest = rho * rho - base.length_squared();
+    // Auch NaN (Achsen fast parallel) lehnt ab.
+    if rest.is_nan() || rest <= 0.0 {
+        return None;
+    }
+    let off = normal * (rest / n2).sqrt();
+    let (x1, x2) = (center + base + off, center + base - off);
+    let mid = 0.5 * (t1 + t2);
+    if pair.disc(mid) <= 0.0 {
+        return None;
+    }
+    let chord = x2 - x1;
+    let mut curves = Vec::with_capacity(2);
+    for upper in [true, false] {
+        let third = pair.point(mid, pair.height(mid, upper, false));
+        let normal = chord.cross(third - x1);
+        // Drei Punkte fast auf einer Geraden: Abstand von `third` zur Sehne höchstens tol.linear.
+        let (span, width) = (normal.length(), tol.linear * chord.length());
+        if span.is_nan() || span <= width {
+            return None;
+        }
+        let x = chord.normalize();
+        let z = normal.normalize();
+        let plane = Frame {
+            origin: x1,
+            x,
+            y: z.cross(x),
+            z,
+        };
+        let conic = match *side {
+            Surface::Cone {
+                frame,
+                radius,
+                slope,
+            } => {
+                // Der Hüllquader zählt nur bei sehr großen oder schlanken Ellipsen; er umfasst
+                // die drei Punkte großzügig.
+                let reach = chord.length().max((third - x1).length());
+                let lo = x1.min(x2).min(third) - DVec3::splat(reach);
+                let hi = x1.max(x2).max(third) + DVec3::splat(reach);
+                plane_cone_conic(&plane, &frame, radius, slope, (lo, hi), tol)
+            }
+            _ => intersect_surfaces(&Surface::Plane { frame: plane }, side, tol),
+        };
+        let SurfaceIntersection::Curves(cs) = conic else {
+            return None;
+        };
+        let [c @ (Curve::Ellipse { .. } | Curve::Circle { .. })] = &cs[..] else {
+            return None;
+        };
+        let bad = (0..VERIFY_SAMPLES).any(|k| {
+            let p = c.point(TAU * (k as f64 + 0.5) / VERIFY_SAMPLES as f64);
+            let off = pair.off(p);
+            off.is_nan() || off > ACCURACY_FACTOR * tol.linear || !pair.on_sheets(p, tol)
+        });
+        if bad {
+            return None;
+        }
+        curves.push(c.clone());
+    }
+    Some(SurfaceIntersection::Curves(curves))
 }
 
 /// Minimum von `f` in `[a, b]` per Goldenem Schnitt (bis zur Maschinengenauigkeit in θ).
@@ -384,7 +537,11 @@ impl Pair {
         if alphas.iter().any(|a| *a > 0.0) && alphas.iter().any(|a| *a <= 0.0) {
             return true;
         }
-        if (0..n).any(|i| excess(i as f64 * step) <= 0.0) {
+        // An den Proben mit dem schon berechneten α (nur die Richtung neu).
+        if alphas.iter().enumerate().any(|(i, a)| {
+            let (_, d) = self.a.line(i as f64 * step);
+            a.abs() - tol.angular * d.length_squared() <= 0.0
+        }) {
             return true;
         }
         // Lokale Minima von |α| (links streng, damit ein konstantes α wie bei Zylinder gegen
@@ -409,9 +566,11 @@ impl Pair {
     }
 
     /// Schleifen und Berührpunkte bis zu den Kurven (gemeinsam für alle Paare). Eine Schleife
-    /// liegt ganz auf einem Ast jeder Fläche (ein Wechsel ginge nur über eine Kegelspitze, die
-    /// nach der Wahl der Geradenschar nicht auf der anderen Fläche liegt); geprüft wird darum ein
-    /// Punkt je Schleife, Schleifen und Berührpunkte am Gegenast fallen weg.
+    /// liegt ganz auf einem Ast jeder Fläche: Ein Wechsel ginge nur über eine Kegelspitze. Die
+    /// Spitze von A liegt nach der Wahl der Geradenschar nicht auf B; liegt die Spitze von B auf
+    /// A, ist sie eine doppelte Nullstelle (`Kind::Vertex`), und die Schleifen beginnen und enden
+    /// dort. Geprüft wird darum ein Punkt je Schleife, Schleifen und Berührpunkte am Gegenast
+    /// fallen weg.
     fn trace(&self, tol: &Tolerance) -> (SurfaceIntersection, usize) {
         let Some(mut roots) = self.events(tol) else {
             return (SurfaceIntersection::Unsupported, 0);

@@ -424,12 +424,12 @@ fn meeting(fa: &Prepared, fb: &Prepared, tol: &Tolerance) -> Result<Option<Meeti
     {
         // Eine Prüfstelle je Paar genügt, innerhalb von `cylinder_cylinder` ist keine nötig:
         // Die Rechnung ist durch `MAX_EXACT_POINTS` (Stützpunkte je Kurve, sonst Rückfall)
-        // begrenzt, die anschließende Kreuzungssuche `cylinder_crossings` durch
+        // begrenzt, die anschließende Kreuzungssuche `pair_crossings` durch
         // `CROSS_SAMPLES` (Proben je Kurve). Beides läuft darum nie lange ohne Prüfstelle.
         super::budget::check()?;
         if let SurfaceIntersection::Curves(cs) = &exact {
             freeform |= cs.iter().any(curve_is_freeform);
-            crossings = super::quadric_pair::cylinder_crossings(cs, tol);
+            crossings = super::quadric_pair::pair_crossings(cs, tol);
         }
         meeting = exact;
     }
@@ -450,6 +450,16 @@ fn meeting(fa: &Prepared, fb: &Prepared, tol: &Tolerance) -> Result<Option<Meeti
     let ptol = pipeline_tol(tol, freeform);
     match meeting {
         SurfaceIntersection::None | SurfaceIntersection::Touch => Ok(None),
+        // Läuft der Schnitt durch eine Kegelspitze, sagt die Meldung das (TP 6 Etappe 2).
+        SurfaceIntersection::Unsupported
+            if super::quadric_pair::through_cone_apex(&ga.surface, &gb.surface, tol) =>
+        {
+            Err(BooleanError::Unsupported(tr!(
+                "kernel-boolean-cone-apex",
+                a = surface_label(surface_name(&ga.surface)),
+                b = surface_label(surface_name(&gb.surface))
+            )))
+        }
         SurfaceIntersection::Unsupported => Err(unsupported()),
         SurfaceIntersection::UnsupportedBecause(msg) => {
             let text = tr!(

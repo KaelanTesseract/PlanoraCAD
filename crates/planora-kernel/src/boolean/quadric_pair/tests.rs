@@ -404,3 +404,48 @@ fn alpha_double_zero_is_unbounded() {
         assert!(!Pair::new(ruled, sphere).unbounded(&tol));
     }
 }
+
+/// Meldung „durch die Kegelspitze“ (Task 4): Spitze auf dem Mantel bzw. auf der Kugel ja, Spitze
+/// neben der Fläche oder nur am Gegenast eines anderen Kegels nein.
+#[test]
+fn through_cone_apex_names_the_apex_cases() {
+    let tol = Tolerance::default();
+    let shaft = Surface::Cylinder {
+        frame: Frame::WORLD,
+        radius: 10.0,
+    };
+    let cone_at = |origin: DVec3| Surface::Cone {
+        frame: Frame {
+            origin,
+            ..Frame::WORLD
+        },
+        radius: 0.0,
+        slope: 0.4,
+    };
+    let ball = Surface::Sphere {
+        frame: Frame::WORLD,
+        radius: 10.0,
+    };
+    let on = cone_at(DVec3::new(10.0, 0.0, -10.0));
+    let beside = cone_at(DVec3::new(11.0, 0.0, -10.0));
+    assert!(through_cone_apex(&shaft, &on, &tol));
+    assert!(through_cone_apex(&on, &shaft, &tol));
+    assert!(through_cone_apex(
+        &ball,
+        &cone_at(DVec3::new(0.0, 0.0, 10.0)),
+        &tol
+    ));
+    assert!(!through_cone_apex(&shaft, &beside, &tol));
+    // Spitze (0, 0, −20) auf dem Gegenast des Kegels mit Spitze im Ursprung (r 0,4·|z|):
+    // Der Kegel öffnet nach +Z, der Punkt liegt darunter.
+    let upper = cone_at(DVec3::ZERO);
+    let below = Surface::Cone {
+        frame: Frame {
+            origin: DVec3::new(8.0, 0.0, -20.0),
+            ..Frame::WORLD
+        },
+        radius: 0.0,
+        slope: -0.4,
+    };
+    assert!(!through_cone_apex(&upper, &below, &tol));
+}

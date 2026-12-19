@@ -261,6 +261,32 @@ impl Quadric {
         }
     }
 
+    /// Achse (Punkt und Einheitsrichtung) von Zylinder und Kegel; `None` bei der Kugel.
+    pub(super) fn axis(&self) -> Option<(DVec3, DVec3)> {
+        match self.shape {
+            Shape::Cylinder | Shape::Cone { .. } => Some((self.frame.origin, self.frame.z)),
+            Shape::Sphere => None,
+        }
+    }
+
+    /// Berührkreis einer Kugel um den Achsenpunkt `c` mit Radius `ρ` (eingeschriebene Kugel):
+    /// Achsrichtung `z` und Lage `δ` seiner Ebene, `(x − c)·z = δ`. Beim Zylinder `δ = 0`; beim
+    /// Kegel liegt der Kreis um `ρ sin φ` zur Spitze hin (`tan φ = |s|`, Ast der Höhe von `c`).
+    /// `None` bei der Kugel.
+    pub(super) fn contact_plane(&self, c: DVec3, rho: f64) -> Option<(DVec3, f64)> {
+        let z = self.frame.z;
+        match self.shape {
+            Shape::Cylinder => Some((z, 0.0)),
+            Shape::Cone { slope } => {
+                // Vorzeichen des Radius in der Höhe von c: Ast, in dem c liegt.
+                let g = self.radius + slope * (c - self.frame.origin).dot(z);
+                let side = if g < 0.0 { -1.0 } else { 1.0 };
+                Some((z, -rho * slope * side / (1.0 + slope * slope).sqrt()))
+            }
+            Shape::Sphere => None,
+        }
+    }
+
     pub(super) fn is_sphere(&self) -> bool {
         matches!(self.shape, Shape::Sphere)
     }

@@ -4,8 +4,13 @@
 //! der eigene Ast), dazu der Ast selbst (`r + s·h ≥ 0`). Maße der Fälle 9 und 11 aus Spec
 //! Abschnitt 6 („Messwerte Etappe 2“).
 
-use planora_kernel::boolean::{SurfaceIntersection, intersect_surfaces, quadric_quadric_for_tests};
-use planora_kernel::{Curve, Surface};
+use planora_i18n::tr;
+use planora_kernel::boolean::{
+    BooleanError, SurfaceIntersection, intersect_surfaces, quadric_quadric_for_tests,
+};
+use planora_kernel::primitives::{make_cone, make_sphere};
+use planora_kernel::{AnalyticKernel, BoolOp, Curve, Kernel, Surface, validate};
+use planora_math::DMat4;
 use planora_math::{DVec3, Frame, Tolerance};
 
 /// Welle der Fälle 8, 9, 12, 13: Zylinder r 10, Achse Z.
@@ -173,6 +178,19 @@ fn sphere_touching_and_cutting_is_a_figure_eight() {
             first[1].to_array().map(f64::to_bits),
             "loops must share the first point bitwise: {first:?}"
         );
+        // Die Schleifen sind verschieden: eine oberhalb, eine unterhalb von z = 0.
+        let mid: Vec<f64> = curves
+            .iter()
+            .map(|c| {
+                let Curve::Nurbs(n) = c else { unreachable!() };
+                let (u0, u1) = n.domain();
+                n.point(0.5 * (u0 + u1)).z
+            })
+            .collect();
+        assert!(
+            mid[0] * mid[1] < 0.0 && mid.iter().all(|z| z.abs() > 1.0),
+            "one loop above and one below z = 0, got {mid:?}"
+        );
     }
 }
 
@@ -199,4 +217,91 @@ fn sphere_centre_on_axis_stays_coaxial() {
         cs.iter().all(|c| matches!(c, Curve::Circle { .. })),
         "coaxial pair must stay circles, got {cs:?}"
     );
+}
+
+/// Zwei Kugeln haben keine Geradenschar: `quadric_quadric` lehnt ab (der Kreis kommt aus
+/// `intersect_surfaces`).
+#[test]
+fn two_spheres_are_unsupported() {
+    let (a, b) = (
+        sphere(DVec3::ZERO, 5.0),
+        sphere(DVec3::new(3.0, 1.0, 0.0), 4.0),
+    );
+    assert_both_ways(&a, &b, |r| matches!(r, SurfaceIntersection::Unsupported));
+}
+
+/// Kugel r 4 um (1, 0, −10) umschließt die Spitze des Kegels (Spitze (0, 0, −10), Achse Z,
+/// Steigung 0,5) und schneidet beide Äste; nur die Kurve am eigenen Ast (oben) bleibt.
+#[test]
+fn sphere_around_cone_apex_keeps_the_own_nappe() {
+    let cone = Surface::Cone {
+        frame: Frame::WORLD,
+        radius: 5.0,
+        slope: 0.5,
+    };
+    let n = curves_both_ways(&cone, &sphere(DVec3::new(1.0, 0.0, -10.0), 4.0));
+    assert_eq!(n, 1, "only the curve on the own nappe");
+}
+
+/// Review Focus 3: Kugel r 5 im Ursprung, Kegel mit Spitze bei (5, 0, 0) auf der Kugel, Achse X.
+/// Die Kugel taugt nicht als Parameter, die Kegelspitze liegt auf der Kugel: `quadric_quadric`
+/// lehnt ab. Im Booleschen Weg ist das Ergebnis gültig oder der benannte Fehler, nie eine Panik.
+#[test]
+fn apex_on_sphere_is_named() {
+    let apex = DVec3::new(5.0, 0.0, 0.0);
+    let ball = sphere(DVec3::ZERO, 5.0);
+    for z in [DVec3::X, -DVec3::X] {
+        let x = z.any_orthonormal_vector();
+        let cone = Surface::Cone {
+            frame: Frame {
+                origin: apex,
+                x,
+                y: z.cross(x),
+                z,
+            },
+            radius: 0.0,
+            slope: 0.5,
+        };
+        assert_both_ways(&ball, &cone, |r| {
+            matches!(r, SurfaceIntersection::Unsupported)
+        });
+    }
+    // Körper: Kugel r 5; Kegel r 2, Höhe 4 mit der Spitze bei (5, 0, 0), einmal nach außen
+    // (Grundkreis bei x 9), einmal in die Kugel hinein (Grundkreis bei x 1).
+    let tol = Tolerance::default();
+    let k = AnalyticKernel::default();
+    let ball = make_sphere(5.0, &tol).unwrap();
+    let cone = make_cone(2.0, 4.0, &tol).unwrap();
+    let names = [tr!("kernel-surface-sphere"), tr!("kernel-surface-cone")];
+    let allowed = [
+        tr!(
+            "kernel-boolean-cone-apex",
+            a = names[0].clone(),
+            b = names[1].clone()
+        ),
+        tr!(
+            "kernel-boolean-cone-apex",
+            a = names[1].clone(),
+            b = names[0].clone()
+        ),
+    ];
+    for (angle, shift) in [(-90f64, 9.0), (90.0, 1.0)] {
+        // Drehung um Y: +Z wird zu ∓X, die Spitze (0, 0, 4) liegt danach bei (∓4, 0, 0).
+        let m = DMat4::from_translation(DVec3::new(shift, 0.0, 0.0))
+            * DMat4::from_rotation_y(angle.to_radians());
+        let tool = k.transform(&cone, &m).unwrap();
+        for op in [BoolOp::Union, BoolOp::Difference, BoolOp::Intersection] {
+            match k.boolean(&ball, &tool, op) {
+                Ok(r) => {
+                    validate(&r).unwrap_or_else(|e| panic!("{op:?}: invalid result {e:?}"));
+                }
+                Err(BooleanError::Unsupported(msg)) => {
+                    assert!(allowed.contains(&msg), "{op:?}: unexpected message {msg}")
+                }
+                // Der Kegel nach außen berührt die Kugel nur in der Spitze: kein Schnitt.
+                Err(BooleanError::EmptyResult) if op == BoolOp::Intersection && shift > 5.0 => {}
+                Err(e) => panic!("{op:?}: unexpected error {e:?}"),
+            }
+        }
+    }
 }

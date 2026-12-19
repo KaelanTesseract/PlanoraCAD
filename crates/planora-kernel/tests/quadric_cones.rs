@@ -3,7 +3,9 @@
 //! Flächen (`Surface::implicit`, beim Kegel nur der eigene Ast), dazu der Ast selbst
 //! (`r + s·h ≥ 0`). Maße der Fälle 8 und 10 aus Spec Abschnitt 6 („Messwerte Etappe 2“).
 
-use planora_kernel::boolean::{SurfaceIntersection, quadric_quadric_for_tests};
+use planora_kernel::boolean::{
+    SurfaceIntersection, pair_crossings_for_tests, quadric_quadric_for_tests,
+};
 use planora_kernel::{Curve, Surface};
 use planora_math::{DVec3, Frame, Tolerance};
 
@@ -263,4 +265,132 @@ fn parallel_cylinder_keeps_the_own_nappe() {
     let (a, b) = (cone_z(), cyl);
     let curves = check(&a, &b, run(&a, &b));
     assert_eq!(curves.len(), 1, "one closed curve on the own nappe");
+}
+
+/// Fall 13: Kegel, Spitze (10, 0, −10) auf dem Wellenmantel, Achse Z, Grundkreis r 8 in Höhe 20
+/// (Rahmen in der Spitze, r 0, Steigung 0,4).
+fn apex_cone() -> Surface {
+    Surface::Cone {
+        frame: Frame {
+            origin: DVec3::new(10.0, 0.0, -10.0),
+            ..Frame::WORLD
+        },
+        radius: 0.0,
+        slope: 0.4,
+    }
+}
+
+/// Fall 13 (Review Focus 3): Die Mantellinie der Welle durch die Spitze ist die Kegelachse, dort
+/// hat `D` eine doppelte Nullstelle wie die Acht. Die Schleife am oberen Ast (bis z 40) bleibt,
+/// die am Gegenast fällt weg; sie beginnt und endet in der Spitze mit einem Knick, und
+/// `pair_crossings` liefert die Spitze als Haltepunkt.
+#[test]
+fn apex_on_cylinder_is_a_vertex() {
+    let tol = Tolerance::default();
+    let apex = DVec3::new(10.0, 0.0, -10.0);
+    let (a, b) = (shaft(), apex_cone());
+    for (a, b) in [(&a, &b), (&b, &a)] {
+        let curves = check(a, b, run(a, b));
+        assert_eq!(curves.len(), 1, "case 13: one loop on the own nappe");
+        let Curve::Nurbs(n) = &curves[0] else {
+            unreachable!()
+        };
+        assert!(
+            n.control_points()[0].distance(apex) <= tol.linear,
+            "loop must start at the apex, got {:?}",
+            n.control_points()[0]
+        );
+        let crossings = pair_crossings_for_tests(&curves, &tol);
+        assert_eq!(
+            crossings.len(),
+            1,
+            "the apex is one breakpoint: {crossings:?}"
+        );
+        assert!(
+            crossings[0].distance(apex) <= tol.linear,
+            "breakpoint must be the apex, got {crossings:?}"
+        );
+    }
+}
+
+/// Fall 12: Kegel mit Spitze bei `apex_x` auf der X-Achse, Achse X, halber Öffnungswinkel 30°.
+fn monge_cone(apex_x: f64) -> Surface {
+    Surface::Cone {
+        frame: frame(DVec3::new(apex_x, 0.0, 0.0), DVec3::X),
+        radius: 0.0,
+        slope: 30f64.to_radians().tan(),
+    }
+}
+
+/// Prüft zwei Kegelschnitte (`Curve::Ellipse`) an 1000 Stellen auf beiden Flächen und auf dem
+/// eigenen Kegelast; liefert ihre Kreuzungspunkte.
+fn check_conics(a: &Surface, b: &Surface, res: SurfaceIntersection) -> Vec<DVec3> {
+    let tol = Tolerance::default();
+    let SurfaceIntersection::Curves(curves) = res else {
+        panic!("expected curves, got {res:?}");
+    };
+    assert_eq!(curves.len(), 2, "Monge case: two conics, got {curves:?}");
+    for c in &curves {
+        assert!(
+            matches!(c, Curve::Ellipse { .. }),
+            "expected an ellipse, got {c:?}"
+        );
+        let mut worst = 0.0_f64;
+        for k in 0..1000 {
+            let p = c.point(std::f64::consts::TAU * (k as f64 + 0.5) / 1000.0);
+            worst = worst.max(a.implicit(p).abs()).max(b.implicit(p).abs());
+            assert!(
+                sheet(a, p) >= 0.0 && sheet(b, p) >= 0.0,
+                "point {p:?} lies on the far nappe of a cone"
+            );
+        }
+        assert!(
+            worst <= 0.5 * tol.linear,
+            "points off the surfaces by {worst:e}"
+        );
+    }
+    pair_crossings_for_tests(&curves, &tol)
+}
+
+/// Fall 12 (Monge): Kegel und Welle haben die gemeinsame eingeschriebene Kugel r 10 im
+/// Ursprung. Der Schnitt zerfällt in zwei Ellipsen, die sich in zwei Punkten kreuzen.
+#[test]
+fn monge_cylinder_cone_gives_two_ellipses() {
+    let (a, b) = (shaft(), monge_cone(-20.0));
+    for (a, b) in [(&a, &b), (&b, &a)] {
+        let crossings = check_conics(a, b, run(a, b));
+        assert_eq!(crossings.len(), 2, "two crossing points: {crossings:?}");
+    }
+}
+
+/// Zwei gleiche Kegel (30°, Spitzen bei (−20, 0, 0) und (0, −20, 0), Achsen X und Y) mit der
+/// gemeinsamen Kugel r 10 im Ursprung: zwei Kegelschnitte in den Ebenen `x = y` und
+/// `x + y = −10`.
+#[test]
+fn monge_cone_cone_gives_two_conics() {
+    let a = monge_cone(-20.0);
+    let b = Surface::Cone {
+        frame: frame(DVec3::new(0.0, -20.0, 0.0), DVec3::Y),
+        radius: 0.0,
+        slope: 30f64.to_radians().tan(),
+    };
+    for (a, b) in [(&a, &b), (&b, &a)] {
+        let crossings = check_conics(a, b, run(a, b));
+        assert_eq!(crossings.len(), 2, "two crossing points: {crossings:?}");
+    }
+}
+
+/// Fall 12 mit der Spitze bei x −20,001: knapp kein Monge-Fall mehr. Erwartet wird ein Ergebnis
+/// mit der geforderten Genauigkeit oder der Rückfall, nie ungenaue Kurven.
+#[test]
+fn nearly_monge_is_right_or_falls_back() {
+    let (a, b) = (shaft(), monge_cone(-20.001));
+    for (a, b) in [(&a, &b), (&b, &a)] {
+        match run(a, b) {
+            SurfaceIntersection::Unsupported => {}
+            res => {
+                check(a, b, res);
+            }
+        }
+    }
 }

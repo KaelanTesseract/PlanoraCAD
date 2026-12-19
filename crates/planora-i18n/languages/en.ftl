@@ -3128,6 +3128,7 @@ kernel-surface-sphere = sphere
 kernel-surface-torus = torus
 kernel-surface-freeform = freeform surface
 kernel-boolean-unsupported-intersection = The intersection of { $a } with { $b } is not supported yet
+kernel-boolean-cone-apex = The intersection of { $a } with { $b } passes through the cone apex and cannot be computed reliably there
 kernel-boolean-ambiguous-contact = The bodies only touch tangentially on curved faces or lie too close together; this situation cannot be evaluated reliably
 kernel-boolean-ambiguous-classification = The position of a face piece relative to the other body could not be determined reliably
 kernel-boolean-not-closed = The result is not closed

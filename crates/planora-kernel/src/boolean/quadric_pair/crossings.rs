@@ -33,18 +33,24 @@ pub(in crate::boolean) fn curve_crossings(cs: &[Curve], tol: &Tolerance) -> Vec<
     out
 }
 
-/// Haltepunkte, an denen sich die Kurven eines Ergebnisses von [`super::cylinder_cylinder`]
-/// treffen: bei den zwei Ellipsen (gleiche Radien, Achsen schneiden sich) ihre Kreuzungen über
-/// [`curve_crossings`]; bei der Acht der gemeinsame Anfangspunkt beider Schleifen (erster
-/// Kontrollpunkt, dort bitgleich; verglichen mit `tol.linear`). Getrennte Schleifen liefern
-/// nichts. Nur für Kurven eines Zylinderpaars, nicht quer über verschiedene Flächenpaare.
-pub(in crate::boolean) fn cylinder_crossings(cs: &[Curve], tol: &Tolerance) -> Vec<DVec3> {
-    if cs.len() < 2 {
-        return Vec::new();
-    }
-    if cs.iter().all(|c| conic(c).is_some()) {
+/// Haltepunkte der Kurven eines Ergebnisses von [`super::quadric_quadric`] bzw.
+/// [`super::cylinder_cylinder`] (alle Quadrikpaare): bei Kegelschnitten (zwei Ellipsen bei
+/// gleichen Radien, Monge-Fall) ihre Kreuzungen über [`curve_crossings`]; bei der Acht der
+/// gemeinsame Anfangspunkt zweier Schleifen (erster Kontrollpunkt, dort bitgleich; verglichen mit
+/// `tol.linear`); dazu der Anfangspunkt einer Schleife, die dort einen Knick hat (Kegelspitze auf
+/// der anderen Fläche, von deren Schleifen nur eine am eigenen Ast bleibt). Getrennte, glatte
+/// Schleifen liefern nichts. Nur für die Kurven eines Paars, nicht quer über verschiedene
+/// Flächenpaare.
+pub(in crate::boolean) fn pair_crossings(cs: &[Curve], tol: &Tolerance) -> Vec<DVec3> {
+    if cs.len() >= 2 && cs.iter().all(|c| conic(c).is_some()) {
         return curve_crossings(cs, tol);
     }
+    let mut out: Vec<DVec3> = Vec::new();
+    let add = |p: DVec3, out: &mut Vec<DVec3>| {
+        if !out.iter().any(|o| o.distance(p) <= tol.linear) {
+            out.push(p);
+        }
+    };
     let starts: Vec<DVec3> = cs
         .iter()
         .filter_map(|c| match c {
@@ -52,15 +58,40 @@ pub(in crate::boolean) fn cylinder_crossings(cs: &[Curve], tol: &Tolerance) -> V
             _ => None,
         })
         .collect();
-    let mut out: Vec<DVec3> = Vec::new();
     for (i, p) in starts.iter().enumerate() {
         for q in &starts[i + 1..] {
-            if p.distance(*q) <= tol.linear && !out.iter().any(|o| o.distance(*p) <= tol.linear) {
-                out.push(*p);
+            if p.distance(*q) <= tol.linear {
+                add(*p, &mut out);
             }
         }
     }
+    for c in cs {
+        if let Curve::Nurbs(n) = c
+            && let Some(p) = corner_start(n.control_points(), tol)
+        {
+            add(p, &mut out);
+        }
+    }
     out
+}
+
+/// Anfangspunkt einer geschlossenen Kette (erster und letzter Kontrollpunkt höchstens
+/// `tol.linear` auseinander), wenn die Tangenten dort um mehr als `√tol.angular` auseinanderlaufen
+/// (Knick; die Schwelle wie bei fast parallelen Ebenen in `conic_crossings`). Eine glatt
+/// geschlossene Schleife hat an beiden Enden dieselbe Tangente (C1-Kette aus demselben
+/// Stützpunkt).
+fn corner_start(cp: &[DVec3], tol: &Tolerance) -> Option<DVec3> {
+    let [first, second, .., before, last] = cp else {
+        return None;
+    };
+    if first.distance(*last) > tol.linear {
+        return None;
+    }
+    let (out_dir, in_dir) = (
+        (*second - *first).try_normalize()?,
+        (*last - *before).try_normalize()?,
+    );
+    (out_dir.distance(in_dir) > tol.angular.sqrt()).then_some(*first)
 }
 
 /// Rahmen und Halbachsen eines Kegelschnitts (Kreis als Ellipse mit gleichen Halbachsen).
