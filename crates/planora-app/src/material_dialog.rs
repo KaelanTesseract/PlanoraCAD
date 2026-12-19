@@ -911,6 +911,7 @@ pub fn show_body_pick_menu(ui: &egui::Ui, state: &mut AppState) {
     let mut remove = false;
     let mut appearance = false;
     let mut appearance_removal = None;
+    let mut create_set = false;
     let keys = keys_of(state, &state.body_selection());
     let read_only = state.read_only_view;
     let response = theme::field_area(egui::Id::unique("planora-body-pick-menu"), pos2(at.0, at.1))
@@ -937,6 +938,11 @@ pub fn show_body_pick_menu(ui: &egui::Ui, state: &mut AppState) {
                     appearance_removal = Some(r);
                 }
                 properties = crate::properties_dialog::properties_entry(ui, &km).clicked();
+                // TP 8: „Auswahlsatz erstellen“ aus der Auswahl (wie Fusion).
+                ui.separator();
+                create_set = ui
+                    .add_enabled_ui(!read_only, crate::browser::selection_set_create_entry)
+                    .inner;
             });
         });
     let outside = ui.input(|i| i.pointer.primary_pressed())
@@ -959,6 +965,9 @@ pub fn show_body_pick_menu(ui: &egui::Ui, state: &mut AppState) {
     } else if properties {
         state.body_pick_menu = None;
         state.properties_request = Some(state.body_selection());
+    } else if create_set {
+        state.body_pick_menu = None;
+        let _ = state.create_selection_set();
     } else if outside || escape {
         state.body_pick_menu = None;
     }

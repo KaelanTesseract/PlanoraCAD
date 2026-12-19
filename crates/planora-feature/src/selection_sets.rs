@@ -182,4 +182,56 @@ impl Document {
         self.drawing_edits += 1;
         &mut self.selection_sets
     }
+
+    /// Legt einen Auswahlsatz an (siehe [`SelectionSets::create`]); zählt nur bei Erfolg als
+    /// Änderung.
+    pub fn create_selection_set(
+        &mut self,
+        name: &str,
+        items: Vec<SetItem>,
+    ) -> Result<SelectionSetId, FeatureError> {
+        let id = self.selection_sets.create(name, items)?;
+        self.drawing_edits += 1;
+        Ok(id)
+    }
+
+    /// Ersetzt die Elemente eines Satzes; zählt nur, wenn es ihn gibt und sich etwas ändert.
+    /// `false`, wenn es ihn nicht gibt.
+    pub fn update_selection_set(&mut self, id: SelectionSetId, items: Vec<SetItem>) -> bool {
+        match self.selection_sets.get(id) {
+            None => false,
+            Some(s) if s.items == items => true,
+            Some(_) => {
+                self.drawing_edits += 1;
+                self.selection_sets.update(id, items)
+            }
+        }
+    }
+
+    /// Benennt einen Satz um. Ungültiger Name (leer, zu lang) oder unbekannter Satz → Fehler,
+    /// nichts geändert; `Ok(false)`, wenn der Name gleich bleibt (keine Änderung).
+    pub fn rename_selection_set(
+        &mut self,
+        id: SelectionSetId,
+        name: &str,
+    ) -> Result<bool, FeatureError> {
+        let name = checked_name(name)?;
+        if self.selection_sets.get(id).is_none() {
+            return Err(FeatureError::InvalidInput(tr!("selection-set-unknown")));
+        }
+        let changed = self.selection_sets.rename(id, &name);
+        if changed {
+            self.drawing_edits += 1;
+        }
+        Ok(changed)
+    }
+
+    /// Löscht einen Satz (nur den Satz, nie die Elemente); zählt nur, wenn es ihn gab.
+    pub fn remove_selection_set(&mut self, id: SelectionSetId) -> bool {
+        let removed = self.selection_sets.remove(id);
+        if removed {
+            self.drawing_edits += 1;
+        }
+        removed
+    }
 }

@@ -131,6 +131,7 @@ pub mod section_tool;
 pub mod select_drag;
 pub mod select_filter;
 pub mod selection;
+pub mod selection_sets;
 pub mod settings_window;
 pub mod shape_targets;
 pub mod shape_view;

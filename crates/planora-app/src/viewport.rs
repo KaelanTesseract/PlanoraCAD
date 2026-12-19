@@ -1328,7 +1328,10 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                         Some(PlaneClick::View(
                             h @ (Pick::SketchCurve { .. } | Pick::SketchPoint { .. }),
                         )) => {
-                            state.set_selection(Some(h));
+                            // Gehört der Treffer zur Auswahl, bleibt sie (TP 8 §5.7).
+                            if !state.selection.contains(&h) {
+                                state.set_selection(Some(h));
+                            }
                             state.sketch_pick_menu =
                                 response.interact_pointer_pos().map(|p| (p.x, p.y));
                         }
@@ -1338,11 +1341,13 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                             h @ (Pick::Face(_) | Pick::Edge(_) | Pick::Vertex { .. }),
                         )) if !state.edge_picking => {
                             state.sketch_pick_menu = None;
-                            // Ein Körper der Mehrfachauswahl behält sie (das Menü gilt ihr).
+                            // Ein Körper der Mehrfachauswahl behält sie (das Menü gilt ihr),
+                            // ebenso ein Element, das schon zur Auswahl gehört (TP 8 §5.7).
                             let multi = state.body_selection();
-                            let keep = multi.len() > 1
+                            let keep = (multi.len() > 1
                                 && crate::state::pick_body_of(h)
-                                    .is_some_and(|b| multi.contains(&b));
+                                    .is_some_and(|b| multi.contains(&b)))
+                                || (state.selection.len() > 1 && state.selection.contains(&h));
                             if !keep {
                                 state.set_selection(Some(h));
                             }

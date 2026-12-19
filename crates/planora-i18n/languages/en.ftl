@@ -743,6 +743,25 @@ selection-set-ids-broken = The selection set IDs are damaged.
 selection-set-name-empty = The selection set name must not be empty.
 selection-set-name-long = The selection set name must be at most { $max } characters long.
 selection-set-ids-used = No more selection sets can be created.
+selection-set-unknown = This selection set does not exist.
+selection-set-create = Create Selection Set
+selection-set-select = Select
+selection-set-update = Update
+selection-set-nothing-selected = Nothing is selected.
+selection-set-skipped = { $n ->
+    [one] 1 item without a stable reference was left out.
+   *[other] { $n } items without a stable reference were left out.
+}
+selection-set-missing = { $n ->
+    [one] 1 item not found
+   *[other] { $n } items not found
+}
+selection-set-rename-label = Selection set name
+tree-folder-selection-sets = Selection Sets
+undo-selection-set-create = Create Selection Set
+undo-selection-set-update = Update Selection Set
+undo-selection-set-rename = Rename Selection Set
+undo-selection-set-delete = Delete Selection Set
 feature-tg-too-many = Too many timeline groups ({ $count }, at most { $max }).
 feature-tg-twice = The timeline group ID { $id } appears more than once.
 feature-tg-next = The next ID of the timeline groups ({ $next }) must be above { $id }.

@@ -735,6 +735,25 @@ selection-set-ids-broken = Die Kennungen der Auswahlsätze sind beschädigt.
 selection-set-name-empty = Der Name des Auswahlsatzes darf nicht leer sein.
 selection-set-name-long = Der Name des Auswahlsatzes darf höchstens { $max } Zeichen lang sein.
 selection-set-ids-used = Es lassen sich keine weiteren Auswahlsätze anlegen.
+selection-set-unknown = Diesen Auswahlsatz gibt es nicht.
+selection-set-create = Auswahlsatz erstellen
+selection-set-select = Auswählen
+selection-set-update = Aktualisieren
+selection-set-nothing-selected = Es ist nichts ausgewählt.
+selection-set-skipped = { $n ->
+    [one] 1 Element ohne stabilen Bezug wurde ausgelassen.
+   *[other] { $n } Elemente ohne stabilen Bezug wurden ausgelassen.
+}
+selection-set-missing = { $n ->
+    [one] 1 Element nicht gefunden
+   *[other] { $n } Elemente nicht gefunden
+}
+selection-set-rename-label = Name des Auswahlsatzes
+tree-folder-selection-sets = Auswahlsätze
+undo-selection-set-create = Auswahlsatz erstellen
+undo-selection-set-update = Auswahlsatz aktualisieren
+undo-selection-set-rename = Auswahlsatz umbenennen
+undo-selection-set-delete = Auswahlsatz löschen
 feature-tg-too-many = Zu viele Zeitleistengruppen ({ $count }, höchstens { $max }).
 feature-tg-twice = Die Kennung der Zeitleistengruppe { $id } kommt mehr als einmal vor.
 feature-tg-next = Die nächste Kennung der Zeitleistengruppen ({ $next }) muss über { $id } liegen.

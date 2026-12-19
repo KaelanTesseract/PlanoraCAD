@@ -450,6 +450,8 @@ mod select_filter;
 mod select_gestures;
 #[path = "selection_model.rs"]
 mod selection_model;
+#[path = "selection_sets_ui.rs"]
+mod selection_sets_ui;
 #[path = "selection_state.rs"]
 mod selection_state;
 #[path = "settings_author.rs"]

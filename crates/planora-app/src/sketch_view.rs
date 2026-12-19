@@ -2287,6 +2287,8 @@ pub fn show_sketch_pick_menu(ui: &egui::Ui, state: &mut AppState) {
     }
     let km = crate::keymap::mouse::current(ui.ctx());
     let mut chosen = None;
+    let mut create_set = false;
+    let read_only = state.read_only_view;
     let response = theme::field_area(
         egui::Id::unique("planora-sketch-pick-menu"),
         pos2(at.0, at.1),
@@ -2329,6 +2331,11 @@ pub fn show_sketch_pick_menu(ui: &egui::Ui, state: &mut AppState) {
                     Action::SketchHidePicked,
                     tr!("action-sketch-hide-picked"),
                 ));
+                // TP 8: „Auswahlsatz erstellen“ aus der Auswahl.
+                ui.separator();
+                create_set = ui
+                    .add_enabled_ui(!read_only, crate::browser::selection_set_create_entry)
+                    .inner;
             });
         });
     });
@@ -2345,6 +2352,10 @@ pub fn show_sketch_pick_menu(ui: &egui::Ui, state: &mut AppState) {
             if let Some(id) = state.picked_sketch() {
                 state.toggle_finished_dimensions(id);
             }
+        }
+        _ if create_set => {
+            state.sketch_pick_menu = None;
+            let _ = state.create_selection_set();
         }
         _ if outside || escape => state.sketch_pick_menu = None,
         _ => {}

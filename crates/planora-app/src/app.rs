@@ -1890,6 +1890,16 @@ fn history_step(ws: &mut Workspace, undo: bool) {
     {
         return;
     }
+    // Ebenso das Umbenennen eines Auswahlsatzes in seiner Browserzeile (TP 8).
+    if ws
+        .active_tab_mut()
+        .state
+        .selection_set_rename
+        .take()
+        .is_some()
+    {
+        return;
+    }
     // Eine Regel wie in Fusion: Rückgängig (und Wiederholen) bricht zuerst alles Laufende ab –
     // einen offenen langen Schritt eines Plug-ins (verworfen) und die Werkzeuge der Zeichenfläche
     // (`tool-ended(cancelled)`, nur lesend, hinterlässt nichts). Wurde etwas abgebrochen, endet

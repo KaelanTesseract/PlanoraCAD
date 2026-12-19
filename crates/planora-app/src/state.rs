@@ -355,6 +355,9 @@ pub struct AppState {
     /// Gruppe, die gerade in der Klammer umbenannt wird, mit dem getippten Namen (Enter übernimmt,
     /// Esc oder Fokusverlust ohne Enter bricht ab); je Tab, nicht im Rückgängig.
     pub timeline_group_rename: Option<(planora_feature::TimelineGroupId, String)>,
+    /// Auswahlsatz, der gerade in seiner Browserzeile umbenannt wird, mit dem getippten Namen
+    /// (TP 8; Enter übernimmt, Esc oder Fokusverlust ohne Enter bricht ab); nicht im Rückgängig.
+    pub selection_set_rename: Option<(planora_feature::SelectionSetId, String)>,
     /// Gruppe, für die die Rückfrage „Löschen“ offen ist (nur Gruppe oder samt Inhalt).
     pub pending_timeline_group_delete: Option<planora_feature::TimelineGroupId>,
     /// Taste „Abspielen/Anhalten“ der Zeitleiste: die Leiste (sie kennt den egui-Kontext)
@@ -1341,6 +1344,7 @@ impl AppState {
             timeline_reveal: None,
             timeline_expanded: std::collections::BTreeSet::new(),
             timeline_group_rename: None,
+            selection_set_rename: None,
             pending_timeline_group_delete: None,
             timeline_play_toggle: false,
             tree_reveal: None,
@@ -1857,6 +1861,14 @@ impl AppState {
         {
             self.timeline_group_rename = None;
         }
+        // Ein Auswahlsatz, den es nicht mehr gibt (Rückgängig), verliert sein Umbenennen.
+        if self
+            .selection_set_rename
+            .as_ref()
+            .is_some_and(|(id, _)| self.document.selection_sets().get(*id).is_none())
+        {
+            self.selection_set_rename = None;
+        }
         self.open_marker_group();
     }
 
@@ -2103,7 +2115,7 @@ impl AppState {
                 !list.is_empty() && list.iter().all(|a| !a.visible)
             }
             Folder::Origin => v.origin_planes == [false; 3],
-            Folder::Drawings => false,
+            Folder::Drawings | Folder::SelectionSets => false,
         }
     }
 
@@ -2125,7 +2137,7 @@ impl AppState {
                 return;
             }
             Folder::Origin => v.origin_planes = [v.origin_planes == [false; 3]; 3],
-            Folder::Drawings => return,
+            Folder::Drawings | Folder::SelectionSets => return,
         }
         self.apply_visibility(v);
     }
