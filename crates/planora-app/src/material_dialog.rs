@@ -940,9 +940,7 @@ pub fn show_body_pick_menu(ui: &egui::Ui, state: &mut AppState) {
                 properties = crate::properties_dialog::properties_entry(ui, &km).clicked();
                 // TP 8: „Auswahlsatz erstellen“ aus der Auswahl (wie Fusion).
                 ui.separator();
-                create_set = ui
-                    .add_enabled_ui(!read_only, crate::browser::selection_set_create_entry)
-                    .inner;
+                create_set = crate::browser::selection_set_create_entry(ui, !read_only);
             });
         });
     let outside = ui.input(|i| i.pointer.primary_pressed())

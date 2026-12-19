@@ -718,6 +718,12 @@ enum Action {
     /// „Auswahlsatz erstellen“ im Kontextmenü eines Körpers: Gehört er nicht zur Auswahl, wird
     /// er erst gewählt (wie „Eigenschaften“).
     CreateSetFromBody(FeatureId, Option<usize>),
+    /// „Auswahlsatz erstellen“ im Kontextmenü einer Ebene, Achse, Leinwand oder Grundebene: Gehört
+    /// das Element nicht zur Auswahl, wird es erst gewählt.
+    CreateSetFromRow(Pick),
+    /// „Auswahlsatz erstellen“ im Kontextmenü einer Skizzenzeile: aus der aktuellen Auswahl (eine
+    /// ganze Skizze ist kein Element eines Satzes).
+    CreateSet,
     /// Klappt den Unterordner (Besitzer, Name) der Plug-in-Körper um.
     PluginBodyFolder(String, String),
     /// Klick, Auge oder Befehl auf einem Plug-in-Knoten (Task 6).
@@ -1826,7 +1832,7 @@ fn body_row(
             ui.close();
         }
         // TP 8: „Auswahlsatz erstellen“ (wie Fusion im Kontextmenü der Auswahl).
-        if r.index.is_some() && selection_set_create_entry(ui) {
+        if r.index.is_some() && selection_set_create_entry(ui, !state.read_only_view) {
             *action = Some(Action::CreateSetFromBody(r.tip, r.index));
             ui.close();
         }
@@ -2096,6 +2102,13 @@ fn sketch_row(
             r.suppressed,
             Some((lost, state.sketch_dimension_menu(id))),
         );
+        // TP 8: aus der aktuellen Auswahl (etwa gewählte Skizzenkurven); ohne Auswahl gesperrt.
+        ui.separator();
+        let can = !state.read_only_view && state.has_set_selection();
+        if selection_set_create_entry(ui, can) {
+            *action = Some(Action::CreateSet);
+            ui.close();
+        }
     });
 }
 
@@ -2399,9 +2412,11 @@ fn delete_entry(ui: &mut egui::Ui, action: &mut Option<Action>, id: FeatureId) {
 /// dessen aktives Feld; im Wahlmodus „Skizzenebene neu festlegen“ setzt er die Skizze auf die
 /// Grundebene; wählt ein Fenster eine Richtung, wird sie die Richtung (dazu stehen dann die
 /// Ursprungsachsen im Ordner); sonst nur zur Anzeige.
-/// Menüeintrag „Auswahlsatz erstellen“ (TP 8; Rechtsklick in Ansicht und Browser).
-pub fn selection_set_create_entry(ui: &mut egui::Ui) -> bool {
-    ui.button(tr!("selection-set-create")).clicked()
+/// Menüeintrag „Auswahlsatz erstellen“ (TP 8; Rechtsklick in Ansicht und Browser); gesperrt ohne
+/// `enabled` (alte Version, nichts gewählt).
+pub fn selection_set_create_entry(ui: &mut egui::Ui, enabled: bool) -> bool {
+    ui.add_enabled(enabled, egui::Button::new(tr!("selection-set-create")))
+        .clicked()
 }
 
 /// Warnung einer Auswahlsatz-Zeile: „n Elemente nicht gefunden“, wenn sich Elemente nach dem
@@ -2613,14 +2628,21 @@ fn origin(ui: &mut egui::Ui, state: &AppState, read_only: bool, action: &mut Opt
         } else if resp.clicked() {
             *action = Some(Action::SelectOrigin(std));
         }
-        if !read_only {
-            resp.context_menu(|ui| {
-                if ui.button(tr!("tree-create-sketch")).clicked() {
-                    *action = Some(Action::SketchOnOrigin(std));
-                    ui.close();
-                }
-            });
-        }
+        // Auf einer alten Version ist alles im Menü gesperrt.
+        resp.context_menu(|ui| {
+            if ui
+                .add_enabled(!read_only, egui::Button::new(tr!("tree-create-sketch")))
+                .clicked()
+            {
+                *action = Some(Action::SketchOnOrigin(std));
+                ui.close();
+            }
+            ui.separator();
+            if selection_set_create_entry(ui, !read_only) {
+                *action = Some(Action::CreateSetFromRow(Pick::OriginPlane(std)));
+                ui.close();
+            }
+        });
     }
     origin_axes(ui, state, action);
 }
@@ -2727,8 +2749,23 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
         } else if resp.clicked() {
             *action = Some(Action::Select(id));
         }
+        let set_entry = |ui: &mut egui::Ui, action: &mut Option<Action>| {
+            ui.separator();
+            if selection_set_create_entry(ui, !state.read_only_view) {
+                let pick = if axis {
+                    Pick::Axis(id)
+                } else {
+                    Pick::Plane(id)
+                };
+                *action = Some(Action::CreateSetFromRow(pick));
+                ui.close();
+            }
+        };
         if axis {
-            resp.context_menu(|ui| axis_menu(ui, action, id, suppressed));
+            resp.context_menu(|ui| {
+                axis_menu(ui, action, id, suppressed);
+                set_entry(ui, action);
+            });
             continue;
         }
         // „Skizze erstellen“ nur auf einer berechneten Ebene.
@@ -2739,6 +2776,7 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
             .then(|| tr!("state-plane-not-computed"));
         resp.context_menu(|ui| {
             plane_menu(ui, action, id, suppressed, sketch_block.clone());
+            set_entry(ui, action);
         });
     }
 }
@@ -3202,7 +3240,14 @@ fn canvases(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
         } else if resp.clicked() {
             *action = Some(Action::Select(id));
         }
-        resp.context_menu(|ui| canvas_menu(ui, action, id, lock.clone()));
+        resp.context_menu(|ui| {
+            canvas_menu(ui, action, id, lock.clone());
+            ui.separator();
+            if selection_set_create_entry(ui, !state.read_only_view) {
+                *action = Some(Action::CreateSetFromRow(Pick::Canvas(id)));
+                ui.close();
+            }
+        });
     }
 }
 
@@ -3596,6 +3641,18 @@ fn run(state: &mut AppState, action: Action) {
             if index.is_some_and(|j| !state.body_selection().contains(&j)) {
                 select_body_plain(state, tip, index);
             }
+            let _ = state.create_selection_set();
+        }
+        Action::CreateSetFromRow(pick) => {
+            state.browser_group = None;
+            state.timeline_selection.clear();
+            state.timeline_anchor = None;
+            if !state.selection.contains(&pick) {
+                state.select_set_target(pick);
+            }
+            let _ = state.create_selection_set();
+        }
+        Action::CreateSet => {
             let _ = state.create_selection_set();
         }
         Action::ToggleHidden(j) => {

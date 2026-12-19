@@ -1324,7 +1324,23 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                 } else if response.secondary_clicked() {
                     // Rechtsklick auf fertige Skizzengeometrie (Skizzen 12): wählen und Menü.
                     use crate::plane_dialog::PlaneClick;
+                    let at = response.interact_pointer_pos().map(|p| (p.x, p.y));
+                    state.set_pick_menu = None;
+                    // Rechtsklick auf eine Ebene, Achse, Grundebene oder Leinwand (TP 8): Menü mit
+                    // „Auswahlsatz erstellen“.
+                    let set_target = match hit {
+                        _ if state.edge_picking => None,
+                        _ if canvas => state.canvas_hover.map(Pick::Canvas),
+                        Some(PlaneClick::View(h @ (Pick::Plane(_) | Pick::Axis(_)))) => Some(h),
+                        Some(PlaneClick::Standard(p)) => Some(Pick::OriginPlane(p)),
+                        _ => None,
+                    };
                     match hit {
+                        _ if set_target.is_some() => {
+                            if let (Some(pick), Some(at)) = (set_target, at) {
+                                state.open_set_pick_menu(pick, at);
+                            }
+                        }
                         Some(PlaneClick::View(
                             h @ (Pick::SketchCurve { .. } | Pick::SketchPoint { .. }),
                         )) => {
@@ -1375,6 +1391,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         }
         sketch_view::show_sketch_pick_menu(ui, state);
         crate::material_dialog::show_body_pick_menu(ui, state);
+        crate::selection_sets::show_set_pick_menu(ui, state);
     }
 
     // 3D-Szene mit den Leinwänden (je gezeichneter Leinwand ihr Bild, Vertrag mit der GPU).

@@ -515,6 +515,9 @@ pub struct AppState {
     /// Rechtsklickmenü auf einem Körper in der 3D-Ansicht (10b): Bildschirmort des Menüs; gilt
     /// für den gewählten Körper.
     pub body_pick_menu: Option<(f32, f32)>,
+    /// Rechtsklickmenü auf einer Ebene, Achse, Grundebene oder Leinwand in der 3D-Ansicht (TP 8):
+    /// Bildschirmort; gilt der Auswahl („Auswahlsatz erstellen“).
+    pub set_pick_menu: Option<(f32, f32)>,
     /// Ist die aktive Version eine alte (nur ansehen)? Der Arbeitsbereich setzt es je Bild; die
     /// Körpermenüs sperren damit ihre ändernden Einträge.
     pub read_only_view: bool,
@@ -1403,6 +1406,7 @@ impl AppState {
             material_request: false,
             material_removal: None,
             body_pick_menu: None,
+            set_pick_menu: None,
             read_only_view: false,
             body_pick_face: None,
             appearance_drag: None,

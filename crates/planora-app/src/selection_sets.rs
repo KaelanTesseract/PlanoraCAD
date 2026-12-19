@@ -299,3 +299,68 @@ impl AppState {
         }
     }
 }
+
+impl AppState {
+    /// Gibt es eine Auswahl, aus der „Auswahlsatz erstellen“ einen Satz machen kann?
+    pub fn has_set_selection(&self) -> bool {
+        !self.current_set_picks().is_empty()
+    }
+
+    /// Wählt `pick` allein (Rechtsklick oder Browserzeile außerhalb der Auswahl): Grundebene und
+    /// Leinwand über ihre eigenen Wege, alles andere über die Auswahlliste.
+    pub fn select_set_target(&mut self, pick: Pick) {
+        match pick {
+            Pick::OriginPlane(p) => self.select_origin_plane_with(p, SelectMode::Replace),
+            Pick::Canvas(id) => self.select_canvas_with(id, SelectMode::Replace),
+            p => {
+                self.drawing_ui.selected_drawing = None;
+                self.set_selection(Some(p));
+            }
+        }
+    }
+
+    /// Rechtsklick in der Ansicht auf eine Ebene, Achse, Grundebene oder Leinwand (TP 8): Gehört
+    /// der Treffer zur Auswahl, bleibt sie (wie bei Körpern), sonst wird er allein gewählt; dann
+    /// öffnet das Menü an `at`.
+    pub fn open_set_pick_menu(&mut self, pick: Pick, at: (f32, f32)) {
+        self.sketch_pick_menu = None;
+        self.body_pick_menu = None;
+        if !self.selection.contains(&pick) {
+            self.select_set_target(pick);
+        }
+        self.set_pick_menu = Some(at);
+    }
+}
+
+/// Rechtsklickmenü der Ansicht auf Ebenen, Achsen, Grundebenen und Leinwände (TP 8): „Auswahlsatz
+/// erstellen“ (auf einer alten Version gesperrt). Klick daneben oder Esc schließt es.
+pub fn show_set_pick_menu(ui: &egui::Ui, state: &mut AppState) {
+    let Some(at) = state.set_pick_menu else {
+        return;
+    };
+    let read_only = state.read_only_view;
+    let mut create = false;
+    let response = crate::theme::field_area(
+        egui::Id::unique("planora-set-pick-menu"),
+        egui::pos2(at.0, at.1),
+    )
+    .order(egui::Order::Foreground)
+    .constrain(true)
+    .show(ui.ctx(), |ui| {
+        egui::Frame::popup(ui.style()).show(ui, |ui| {
+            crate::theme::menu_style(ui.style_mut());
+            create = crate::browser::selection_set_create_entry(ui, !read_only);
+        });
+    });
+    let outside = ui.input(|i| i.pointer.primary_pressed())
+        && ui
+            .input(|i| i.pointer.interact_pos())
+            .is_some_and(|p| !response.response.rect.contains(p));
+    let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+    if create {
+        state.set_pick_menu = None;
+        let _ = state.create_selection_set();
+    } else if outside || escape {
+        state.set_pick_menu = None;
+    }
+}

@@ -10,12 +10,17 @@ use planora_app::state::AppState;
 use planora_app::workspace::Workspace;
 use planora_app::{fonts, theme};
 use planora_exchange::ExchangeMesh;
-use planora_feature::{FeatureId, FieldKey, Formulas, ParamEdit, ParamId, SelectionSetId};
+use planora_feature::planes::{PlaneBase, PlaneDef};
+use planora_feature::{
+    FeatureId, FieldKey, Formulas, ParamEdit, ParamId, SelectionSetId, SetItem, StandardPlane,
+};
 use planora_kernel::{Face, Id};
 use planora_math::DVec3;
 use planora_project::config::Config;
 use planora_render::{FaceRef, Pick};
 use std::sync::Arc;
+
+mod common;
 
 fn tr(id: &str) -> String {
     planora_i18n::t(id)
@@ -337,9 +342,19 @@ fn untagged_item_is_skipped_with_info() {
 
 const SIZE: Vec2 = vec2(400.0, 900.0);
 
+/// Was das Testfenster zeichnet: den Browser (auf einer alten Version: `read_only`) oder das
+/// Rechtsklickmenü der Ansicht für Ebenen, Achsen, Grundebenen und Leinwände.
+#[derive(Clone, Copy)]
+enum Show {
+    Browser { read_only: bool },
+    SetMenu,
+}
+
 struct Win {
     ctx: egui::Context,
     time: f64,
+    show: Show,
+    seen: Vec<common::Seen>,
 }
 
 impl Win {
@@ -347,7 +362,12 @@ impl Win {
         let ctx = egui::Context::default();
         ctx.set_fonts(fonts::definitions());
         theme::apply(&ctx, true);
-        Win { ctx, time: 0.0 }
+        Win {
+            ctx,
+            time: 0.0,
+            show: Show::Browser { read_only: false },
+            seen: Vec::new(),
+        }
     }
 
     fn frame(&mut self, s: &mut AppState, events: Vec<Event>) -> String {
@@ -358,10 +378,13 @@ impl Win {
             events,
             ..Default::default()
         };
-        let out = self.ctx.run_ui(raw, |ui| {
-            browser::show_with(ui, s, false);
+        let show = self.show;
+        let out = self.ctx.run_ui(raw, |ui| match show {
+            Show::Browser { read_only } => browser::show_with(ui, s, read_only),
+            Show::SetMenu => planora_app::selection_sets::show_set_pick_menu(ui, s),
         });
         let texts = planora_app::testing::collect_texts(&out);
+        self.seen = common::collect_seen(&out.shapes);
         out.drop_without_applying_deltas();
         texts
     }
@@ -375,9 +398,18 @@ impl Win {
     }
 
     fn click(&mut self, s: &mut AppState, p: Pos2, modifiers: Modifiers) {
+        self.press(s, p, PointerButton::Primary, modifiers);
+    }
+
+    /// Rechtsklick (öffnet ein Kontextmenü).
+    fn secondary(&mut self, s: &mut AppState, p: Pos2) {
+        self.press(s, p, PointerButton::Secondary, Modifiers::NONE);
+    }
+
+    fn press(&mut self, s: &mut AppState, p: Pos2, button: PointerButton, modifiers: Modifiers) {
         let button = |pressed| Event::PointerButton {
             pos: p,
-            button: PointerButton::Primary,
+            button,
             pressed,
             modifiers,
         };
@@ -389,6 +421,22 @@ impl Win {
         ] {
             self.frame(s, events);
         }
+    }
+
+    /// Mitte des gezeichneten Texts `text` (zuletzt gezeichnetes Bild).
+    fn at(&self, text: &str) -> Pos2 {
+        self.seen
+            .iter()
+            .find(|x| x.text == text)
+            .map(|x| x.rect.center())
+            .unwrap_or_else(|| panic!("{text:?} fehlt: {}", common::join(&self.seen)))
+    }
+
+    /// Klickt den Menüeintrag `text` (nach einem Rechtsklick).
+    fn click_text(&mut self, s: &mut AppState, text: &str) {
+        let p = self.at(text);
+        self.click(s, p, Modifiers::NONE);
+        self.settle(s);
     }
 
     fn row(&self, name: &str) -> Pos2 {
@@ -464,4 +512,141 @@ fn folder_only_with_sets_and_row_selects_content() {
     st(&mut w).delete_selection_set(id).unwrap();
     win.settle(st(&mut w));
     assert!(!has_folder(&win));
+}
+
+/// Eine Konstruktionsebene über der XY-Ebene (ein Schritt).
+fn plane(w: &mut Workspace) -> FeatureId {
+    let id = st(w)
+        .add_plane(PlaneDef::Offset {
+            base: PlaneBase::Standard(StandardPlane::XY),
+            distance: 5.0,
+        })
+        .unwrap();
+    observe(w);
+    id
+}
+
+fn plane_name(s: &AppState, id: FeatureId) -> String {
+    s.document.feature(id).unwrap().name.clone()
+}
+
+/// Die Elemente des einzigen Satzes.
+fn only_set_items(s: &AppState) -> Vec<SetItem> {
+    let sets = &s.document.selection_sets().sets;
+    assert_eq!(sets.len(), 1, "genau ein Satz");
+    sets[0].items.clone()
+}
+
+#[test]
+fn browser_plane_row_menu_creates_set() {
+    let mut w = ws();
+    st(&mut w).create_box(DVec3::splat(10.0)).unwrap();
+    observe(&mut w);
+    let id = plane(&mut w);
+    let s = st(&mut w);
+    s.set_selection(None);
+    s.selected_body = None;
+    s.selected_feature = None;
+    let name = plane_name(s, id);
+    let mut win = Win::new();
+    win.settle(st(&mut w));
+    // Rechtsklick auf die Ebenenzeile (nicht gewählt): „Auswahlsatz erstellen“ wählt sie und legt
+    // den Satz an.
+    let p = win.row(&name);
+    win.secondary(st(&mut w), p);
+    win.settle(st(&mut w));
+    win.click_text(st(&mut w), &tr("selection-set-create"));
+    let s = st(&mut w);
+    assert_eq!(only_set_items(s), vec![SetItem::Plane(id)]);
+    assert_eq!(s.selection.items(), &[Pick::Plane(id)]);
+    assert!(s.selection_set_rename.is_some(), "Zeile im Umbenennen");
+    observe(&mut w);
+}
+
+#[test]
+fn view_right_click_on_plane_creates_set_and_keeps_selection() {
+    let mut w = ws();
+    st(&mut w).create_box(DVec3::splat(10.0)).unwrap();
+    observe(&mut w);
+    let id = plane(&mut w);
+    let s = st(&mut w);
+    // Die Ebene gehört zu einer Mehrfachauswahl: Sie bleibt, der Satz enthält beides.
+    s.apply_selection(&[Pick::Body(0), Pick::Plane(id)], SelectMode::Replace);
+    s.open_set_pick_menu(Pick::Plane(id), (100.0, 100.0));
+    assert_eq!(s.selection.items(), &[Pick::Body(0), Pick::Plane(id)]);
+    let mut win = Win::new();
+    win.show = Show::SetMenu;
+    win.settle(st(&mut w));
+    win.click_text(st(&mut w), &tr("selection-set-create"));
+    let s = st(&mut w);
+    assert_eq!(s.set_pick_menu, None, "Menü zu");
+    assert_eq!(only_set_items(s).len(), 2);
+    assert!(only_set_items(s).contains(&SetItem::Plane(id)));
+    // Eine Grundebene außerhalb der Auswahl wird allein gewählt.
+    s.open_set_pick_menu(Pick::OriginPlane(StandardPlane::XZ), (100.0, 100.0));
+    assert_eq!(s.selection.items(), &[Pick::OriginPlane(StandardPlane::XZ)]);
+    assert_eq!(s.selected_body, None);
+    assert!(s.has_set_selection());
+}
+
+#[test]
+fn read_only_disables_set_edits() {
+    let mut w = ws();
+    st(&mut w).create_box(DVec3::splat(10.0)).unwrap();
+    observe(&mut w);
+    let id = plane(&mut w);
+    st(&mut w).apply_selection(&[Pick::Body(0)], SelectMode::Replace);
+    let set = create(&mut w);
+    let name = st(&mut w)
+        .document
+        .selection_sets()
+        .get(set)
+        .unwrap()
+        .name
+        .clone();
+    let edits = st(&mut w).document.edit_count();
+    let mut win = Win::new();
+    win.show = Show::Browser { read_only: true };
+    win.settle(st(&mut w));
+    // Satzzeile: Aktualisieren, Umbenennen, Löschen gesperrt, Auswählen geht.
+    st(&mut w).apply_selection(&[Pick::Plane(id)], SelectMode::Replace);
+    for entry in ["selection-set-update", "tree-rename", "tree-delete"] {
+        let p = win.row(&name);
+        win.secondary(st(&mut w), p);
+        win.settle(st(&mut w));
+        win.click_text(st(&mut w), &tr(entry));
+        win.frame(
+            st(&mut w),
+            vec![Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        win.settle(st(&mut w));
+    }
+    let s = st(&mut w);
+    assert_eq!(s.document.edit_count(), edits, "nichts geändert");
+    assert_eq!(s.selection_set_rename, None);
+    assert_eq!(s.document.selection_sets().get(set).unwrap().name, name);
+    let p = win.row(&name);
+    win.secondary(st(&mut w), p);
+    win.settle(st(&mut w));
+    win.click_text(st(&mut w), &tr("selection-set-select"));
+    assert_eq!(
+        st(&mut w).selection.items(),
+        &[Pick::Body(0)],
+        "Auswählen geht"
+    );
+    // Menü der Ansicht: „Auswahlsatz erstellen“ gesperrt.
+    let s = st(&mut w);
+    s.read_only_view = true;
+    s.open_set_pick_menu(Pick::Plane(id), (100.0, 100.0));
+    win.show = Show::SetMenu;
+    win.settle(st(&mut w));
+    win.click_text(st(&mut w), &tr("selection-set-create"));
+    assert_eq!(st(&mut w).document.selection_sets().sets.len(), 1);
+    assert_eq!(st(&mut w).document.edit_count(), edits);
 }
