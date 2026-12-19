@@ -95,6 +95,10 @@ pub fn hidden_root_pairs() -> usize {
 /// Jede Schleife ist geschlossen: erster und letzter Kontrollpunkt sind bitgleich (bei der Acht
 /// ist es der Berührpunkt `P(θ_V, −β/2α)`). `point()` an den Enden des Parameterbereichs trifft
 /// diesen Punkt nur bis auf ein ulp (Auswertung der Basisfunktionen).
+///
+/// Der Schnittweg ruft [`quadric_quadric`], das für zwei Zylinder zu
+/// [`cylinder_cylinder_counted`] verzweigt; diese Funktion nutzen nur noch die Tests.
+#[cfg(test)]
 pub(super) fn cylinder_cylinder(
     fa: &Frame,
     ra: f64,
@@ -153,7 +157,6 @@ pub(super) fn cylinder_cylinder_counted(
 /// Nullstelle wie die Acht: Die Schleifen beginnen und enden in der Spitze (Haltepunkt über
 /// [`pair_crossings`]). Monge-Fälle (gemeinsame eingeschriebene Kugel) ergeben zwei
 /// Kegelschnitte ([`monge_conics`]).
-#[allow(dead_code)] // Einbindung in den Schnittweg folgt in TP 6 Etappe 2 Task 5
 pub(super) fn quadric_quadric(a: &Surface, b: &Surface, tol: &Tolerance) -> SurfaceIntersection {
     quadric_quadric_counted(a, b, tol).0
 }
@@ -194,12 +197,16 @@ pub(super) fn quadric_quadric_counted(
     if pair.unbounded(tol) {
         return (SurfaceIntersection::Unsupported, 0);
     }
+    // Die Nullstellen von D braucht der Monge-Weg wie die Verfolgung: einmal rechnen.
+    let Some(roots) = pair.events(tol) else {
+        return (SurfaceIntersection::Unsupported, 0);
+    };
     if let Some(sphere) = monge(&qa, &qb, tol)
-        && let Some(res) = monge_conics(&pair, side, sphere, tol)
+        && let Some(res) = monge_conics(&pair, &roots, side, sphere, tol)
     {
         return (res, 0);
     }
-    pair.trace(tol)
+    pair.trace_roots(roots, tol)
 }
 
 /// Spitze des Kegels `cone` höchstens `tol.linear` neben der Quadrik `other` (beide Äste)?
@@ -300,11 +307,11 @@ fn monge(qa: &Quadric, qb: &Quadric, tol: &Tolerance) -> Option<(DVec3, f64)> {
 /// liegt mehr als `ACCURACY_FACTOR · tol.linear` neben einer der Flächen oder am Gegenast.
 fn monge_conics(
     pair: &Pair,
+    roots: &Roots,
     side: &Surface,
     (center, rho): (DVec3, f64),
     tol: &Tolerance,
 ) -> Option<SurfaceIntersection> {
-    let roots = pair.events(tol)?;
     let [(t1, Kind::Vertex), (t2, Kind::Vertex)] = roots.events[..] else {
         return None;
     };
@@ -572,9 +579,14 @@ impl Pair {
     /// dort. Geprüft wird darum ein Punkt je Schleife, Schleifen und Berührpunkte am Gegenast
     /// fallen weg.
     fn trace(&self, tol: &Tolerance) -> (SurfaceIntersection, usize) {
-        let Some(mut roots) = self.events(tol) else {
+        let Some(roots) = self.events(tol) else {
             return (SurfaceIntersection::Unsupported, 0);
         };
+        self.trace_roots(roots, tol)
+    }
+
+    /// Wie [`Pair::trace`] mit schon gerechneten Nullstellen ([`Pair::events`]).
+    fn trace_roots(&self, mut roots: Roots, tol: &Tolerance) -> (SurfaceIntersection, usize) {
         let Some(mut loops) = self.loops(&roots) else {
             return (SurfaceIntersection::Unsupported, 0);
         };
@@ -872,15 +884,17 @@ impl Pair {
             - self.piece_point(p, (u - DIRECTION_STEP).max(0.0));
         // Liegt der Punkt am Berührpunkt, sind die Normalen parallel: einseitige Tangente aus
         // der Darstellung des Astes, `√D ≈ √(D''/2) · |θ − θ_V|`. Mit `h = (−β ± √D) / 2α` und
-        // `D = 0` ist `h' = (−β' ± √(D''/2)) / 2α − h α' / α`.
+        // `D = 0` ist `h' = (−β' ± √(D''/2)) / 2α − h α' / α`. Der obere Ast (größeres `h`) hat
+        // das Vorzeichen `+` nur bei `α > 0`; bei einem Kegel als Quadrik B kann `α < 0` sein
+        // (Fall 13: Mantellinien der Welle gegen den Kegel), dann ist es `−`.
         let w = if p.reverse { 1.0 - u } else { u };
         let vertex = (w == 0.0 && p.e0 == End::Vertex) || (w == 1.0 && p.e1 == End::Vertex);
         let dir = if vertex {
             let t = if w == 0.0 { p.t0 } else { p.t1 };
             let side = if w == 0.0 { 1.0 } else { -1.0 };
-            let sign = if p.upper { 1.0 } else { -1.0 };
             let (_, d2) = self.disc_derivs(t);
             let (a, b, _) = self.coeffs(t);
+            let sign = if p.upper { a.signum() } else { -a.signum() };
             let [(a1, b1, _), _] = self.coeff_derivs(t);
             let h = -b / (2.0 * a);
             let dh = (-b1 + sign * side * (0.5 * d2.max(0.0)).sqrt()) / (2.0 * a) - h * a1 / a;

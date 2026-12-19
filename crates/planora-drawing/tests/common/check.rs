@@ -40,8 +40,9 @@ pub struct Report {
     pub features: usize,
     /// Netzkanten ohne genau zwei Dreiecke (nicht als Merkmalskante gewertet).
     pub open_mesh_edges: usize,
-    /// Je Fehler aus (e): Index in `errors`, Raumpunkt und Urteil der Bibliothek (sichtbar?),
-    /// damit ein Aufrufer mit einem genaueren eigenen Richter nachprüfen kann.
+    /// Je Fehler aus (e) und je Lücke aus (a), die die Referenz sichtbar sieht: Index in
+    /// `errors`, Raumpunkt und Urteil der Bibliothek (sichtbar?), damit ein Aufrufer mit einem
+    /// genaueren eigenen Richter nachprüfen kann.
     pub vis_diffs: Vec<(usize, DVec3, bool)>,
     /// (f) Verdeckte Stücke, die streckenweise unter einem sichtbaren liegen, und sichtbare
     /// Stücke, die streckenweise auf einem anderen sichtbaren liegen.
@@ -500,6 +501,10 @@ pub fn check_lines(solids: &[&Solid], kind: ViewKind, v: &ViewLines) -> Report {
                     let h = 1e-6 * (g1 - g0).abs().max(1e-12);
                     let tan = (s.curve.point(t + h) - s.curve.point(t - h)).normalize_or_zero();
                     if let Judged::Differs(true) = judge(&scene, 4.0 * chord, near, x, tan, false) {
+                        // Die Bibliothek hält die Stelle für verdeckt; ein genauerer Richter des
+                        // Aufrufers darf das wie bei (e) nachprüfen (TP 6 Etappe 2: an der Ecke
+                        // einer exakten Kugel-Zylinder-Kante irrte die Netzreferenz).
+                        r.vis_diffs.push((r.errors.len(), x, false));
                         r.errors.push(format!(
                             "(a) Strich {i}: Lücke [{g0}, {g1}] bei ({:.4}, {:.4}) sichtbar, aber nur verdeckt bedeckt",
                             q.x, q.y

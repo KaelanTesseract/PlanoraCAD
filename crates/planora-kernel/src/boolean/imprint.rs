@@ -428,17 +428,18 @@ fn meeting(fa: &Prepared, fb: &Prepared, tol: &Tolerance) -> Result<Option<Meeti
         }
         meeting = conic;
     }
-    // Zylinder–Zylinder mit nicht parallelen Achsen (TP 6, Querbohrung, T-Stück): exakter
-    // Schnitt mit als exakt gekennzeichneten Kurven (kein Freiformpaar). Wo sich Kurven des
-    // Paars kreuzen (zwei Ellipsen) oder treffen (Acht), liegen zusätzliche Haltepunkte.
-    // Liefert der Weg nichts Sicheres, bleibt der numerische Weg.
+    // Zylinder, Kegel und Kugel gegeneinander (TP 6: Querbohrung, T-Stück, Senkung, Kugel auf
+    // der Welle, Kegelspitze auf dem Mantel): exakter Schnitt mit als exakt gekennzeichneten
+    // Kurven oder Kegelschnitten (kein Freiformpaar). Wo sich Kurven des Paars kreuzen (zwei
+    // Ellipsen), treffen (Acht) oder in einer Kegelspitze enden, liegen zusätzliche
+    // Haltepunkte. Liefert der Weg nichts Sicheres, bleibt der numerische Weg.
     let mut crossings = Vec::new();
     if matches!(meeting, SurfaceIntersection::Unsupported)
         && super::compare::shortcuts()
-        && let Some(exact) = cylinders(&ga.surface, &gb.surface, tol)
+        && let Some(exact) = quadrics(&ga.surface, &gb.surface, tol)
         && !matches!(exact, SurfaceIntersection::Unsupported)
     {
-        // Eine Prüfstelle je Paar genügt, innerhalb von `cylinder_cylinder` ist keine nötig:
+        // Eine Prüfstelle je Paar genügt, innerhalb von `quadric_quadric` ist keine nötig:
         // Die Rechnung ist durch `MAX_EXACT_POINTS` (Stützpunkte je Kurve, sonst Rückfall)
         // begrenzt, die anschließende Kreuzungssuche `pair_crossings` durch
         // `CROSS_SAMPLES` (Proben je Kurve). Beides läuft darum nie lange ohne Prüfstelle.
@@ -467,6 +468,13 @@ fn meeting(fa: &Prepared, fb: &Prepared, tol: &Tolerance) -> Result<Option<Meeti
     match meeting {
         SurfaceIntersection::None | SurfaceIntersection::Touch => Ok(None),
         SurfaceIntersection::Unsupported => Err(unsupported_for(&ga.surface, &gb.surface, tol)),
+        // Läuft der Schnitt durch eine Kegelspitze, ist der Grund des numerischen Wegs (etwa
+        // „berühren sich tangential“) irreführend: Die Meldung nennt dann die Spitze.
+        SurfaceIntersection::UnsupportedBecause(_)
+            if super::quadric_pair::through_cone_apex(&ga.surface, &gb.surface, tol) =>
+        {
+            Err(unsupported_for(&ga.surface, &gb.surface, tol))
+        }
         SurfaceIntersection::UnsupportedBecause(msg) => {
             let text = tr!(
                 "kernel-boolean-intersection-because",
@@ -884,26 +892,18 @@ fn plane_cone(
     Some(plane_cone_conic(plane, frame, *radius, *slope, bounds, tol))
 }
 
-/// Schnitt zweier Zylinder über [`super::quadric_pair::cylinder_cylinder`]; `None`, wenn das
-/// Paar nicht Zylinder–Zylinder ist. Achsen parallel oder gleich hat `intersect_surfaces` schon
-/// gerechnet; hierher kommen nur Paare, die dort `Unsupported` waren.
-fn cylinders(a: &Surface, b: &Surface, tol: &Tolerance) -> Option<SurfaceIntersection> {
-    let (
-        Surface::Cylinder {
-            frame: fa,
-            radius: ra,
-        },
-        Surface::Cylinder {
-            frame: fb,
-            radius: rb,
-        },
-    ) = (a, b)
-    else {
-        return None;
+/// Schnitt zweier Quadriken ohne Freiform (Zylinder, Kegel, Kugel) über
+/// [`super::quadric_pair::quadric_quadric`]; `None`, wenn eine der Flächen keine davon ist.
+/// Hierher kommen nur Paare, die `intersect_surfaces` mit `Unsupported` abgelehnt hat (etwa
+/// parallele oder gleiche Achsen rechnet es schon selbst).
+fn quadrics(a: &Surface, b: &Surface, tol: &Tolerance) -> Option<SurfaceIntersection> {
+    let quadric = |s: &Surface| {
+        matches!(
+            s,
+            Surface::Cylinder { .. } | Surface::Cone { .. } | Surface::Sphere { .. }
+        )
     };
-    Some(super::quadric_pair::cylinder_cylinder(
-        fa, *ra, fb, *rb, tol,
-    ))
+    (quadric(a) && quadric(b)).then(|| super::quadric_pair::quadric_quadric(a, b, tol))
 }
 
 /// Punkte auf den Rändern einer Fläche (je Randstück 17), für den Bereich der Ersatzfläche im

@@ -307,3 +307,63 @@ fn mark_exact_edges_needs_two_different_faces() {
     assert!(!exact(seam), "seam edge stays freeform");
     assert!(exact(shared), "edge between cylinder and sphere is exact");
 }
+
+/// Fall 8 (TP 6 Etappe 2): Welle minus Senkung (Kegel, Spitze im Ursprung, Achse in der XZ-Ebene
+/// 60° zur Z-Achse, Höhe 30, Grundkreis r 16). Die Schnittkante zwischen Welle und Kegel bleibt
+/// nach Schreiben und Lesen exakt gekennzeichnet (`mark_exact_edges` deckt den Kegel ab).
+#[test]
+fn countersink_edge_is_exact_after_step_round_trip() {
+    let h = 30.0;
+    // `make_cone`: Grundkreis bei z 0, Spitze bei z h; Spitze in den Ursprung, dann um Y um 240°
+    // drehen (−Z wird zu (sin 60°, 0, cos 60°)).
+    let tool = k()
+        .transform(
+            &k().make_cone(16.0, h).unwrap(),
+            &(DMat4::from_rotation_y(240f64.to_radians())
+                * DMat4::from_translation(DVec3::new(0.0, 0.0, -h))),
+        )
+        .unwrap();
+    let original = k().boolean(&shaft(), &tool, BoolOp::Difference).unwrap();
+    assert!(
+        original
+            .edges
+            .iter()
+            .all(|(_, e)| !curve_is_freeform(&e.curve)),
+        "countersink edge is exact before writing"
+    );
+    let (text, report) = export(&[("Senkung", &original)]);
+    assert!(report.rejected.is_empty(), "{:?}", report.rejected);
+    let read = read_back(&text);
+    validate(&read).unwrap();
+    let mut users: HashMap<Id<Edge>, Vec<Id<Face>>> = HashMap::new();
+    for (fid, f) in read.faces.iter() {
+        for lp in std::iter::once(&f.outer).chain(f.inner.iter()) {
+            for he in &lp.half_edges {
+                users.entry(he.edge).or_default().push(fid);
+            }
+        }
+    }
+    let kind = |f: Id<Face>| match read.faces[f].surface {
+        Surface::Cylinder { .. } => 1,
+        Surface::Cone { .. } => 2,
+        _ => 0,
+    };
+    let meeting: Vec<Id<Edge>> = users
+        .into_iter()
+        .filter_map(|(e, u)| match u.as_slice() {
+            &[a, b] if kind(a) + kind(b) == 3 => Some(e),
+            _ => None,
+        })
+        .collect();
+    assert!(!meeting.is_empty(), "cylinder-cone edges after reading");
+    for e in meeting {
+        let Curve::Nurbs(n) = &read.edges[e].curve else {
+            panic!("edge {e:?} is not a NURBS curve: {:?}", read.edges[e].curve);
+        };
+        assert!(n.is_exact_quadric(), "edge {e:?} must be flagged exact");
+    }
+    assert!(
+        read.edges.iter().all(|(_, e)| !curve_is_freeform(&e.curve)),
+        "no freeform edge after reading"
+    );
+}

@@ -10,8 +10,7 @@ use planora_kernel::boolean::{
 };
 use planora_kernel::primitives::{make_cone, make_sphere};
 use planora_kernel::{AnalyticKernel, BoolOp, Curve, Kernel, Surface, validate};
-use planora_math::DMat4;
-use planora_math::{DVec3, Frame, Tolerance};
+use planora_math::{DMat4, DVec3, Frame, PI, Tolerance};
 
 /// Welle der Fälle 8, 9, 12, 13: Zylinder r 10, Achse Z.
 fn shaft() -> Surface {
@@ -285,15 +284,34 @@ fn apex_on_sphere_is_named() {
             b = names[0].clone()
         ),
     ];
+    let (v_ball, v_cone) = (4.0 / 3.0 * PI * 125.0, PI * 4.0 * 4.0 / 3.0);
     for (angle, shift) in [(-90f64, 9.0), (90.0, 1.0)] {
         // Drehung um Y: +Z wird zu ∓X, die Spitze (0, 0, 4) liegt danach bei (∓4, 0, 0).
         let m = DMat4::from_translation(DVec3::new(shift, 0.0, 0.0))
             * DMat4::from_rotation_y(angle.to_radians());
         let tool = k.transform(&cone, &m).unwrap();
+        let outward = shift > 5.0;
         for op in [BoolOp::Union, BoolOp::Difference, BoolOp::Intersection] {
             match k.boolean(&ball, &tool, op) {
                 Ok(r) => {
                     validate(&r).unwrap_or_else(|e| panic!("{op:?}: invalid result {e:?}"));
+                    // Der Kegel nach außen berührt die Kugel nur in der Spitze, der nach innen
+                    // liegt ganz in ihr (Grundkreis bei x 1, r 2: Abstand √5 < 5).
+                    let expected = match (op, outward) {
+                        (BoolOp::Union, true) => v_ball + v_cone,
+                        (BoolOp::Union, false) => v_ball,
+                        (BoolOp::Difference, true) => v_ball,
+                        (BoolOp::Difference, false) => v_ball - v_cone,
+                        (_, false) => v_cone,
+                        (_, true) => panic!("{op:?}: outward cone only touches, expected empty"),
+                    };
+                    let v = planora_measure::mass_properties(&r, 1e-9, &|| false)
+                        .unwrap()
+                        .volume;
+                    assert!(
+                        (v - expected).abs() <= 1e-6 * expected,
+                        "{op:?}, outward {outward}: volume {v} != {expected}"
+                    );
                 }
                 Err(BooleanError::Unsupported(msg)) => {
                     assert!(allowed.contains(&msg), "{op:?}: unexpected message {msg}")

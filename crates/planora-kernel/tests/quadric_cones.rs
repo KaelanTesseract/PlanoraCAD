@@ -300,6 +300,19 @@ fn apex_on_cylinder_is_a_vertex() {
             "loop must start at the apex, got {:?}",
             n.control_points()[0]
         );
+        // Die Tangenten an der Spitze gehören zum eigenen Ast (Task 5: Bei einem Kegel als
+        // Quadrik B ist α < 0; ohne dessen Vorzeichen zeigte die Tangente den Gegenast, und
+        // `split_face` ordnete die Kanten an der Spitze verkehrt).
+        let (u0, u1) = n.domain();
+        let near = 1e-3 * (u1 - u0);
+        for (at, inward, sign) in [(u0, u0 + near, 1.0), (u1, u1 - near, -1.0)] {
+            let chord = (n.point(inward) - n.point(at)).normalize();
+            let tangent = (n.tangent(at) * sign).normalize();
+            assert!(
+                tangent.dot(chord) > 0.99,
+                "tangent at the apex {tangent:?} must follow the loop {chord:?}"
+            );
+        }
         let crossings = pair_crossings_for_tests(&curves, &tol);
         assert_eq!(
             crossings.len(),
@@ -353,13 +366,21 @@ fn check_conics(a: &Surface, b: &Surface, res: SurfaceIntersection) -> Vec<DVec3
 }
 
 /// Fall 12 (Monge): Kegel und Welle haben die gemeinsame eingeschriebene Kugel r 10 im
-/// Ursprung. Der Schnitt zerfällt in zwei Ellipsen, die sich in zwei Punkten kreuzen.
+/// Ursprung. Der Schnitt zerfällt in zwei Ellipsen, die sich in (−5, ±√75, 0) kreuzen.
 #[test]
 fn monge_cylinder_cone_gives_two_ellipses() {
+    let tol = Tolerance::default();
     let (a, b) = (shaft(), monge_cone(-20.0));
     for (a, b) in [(&a, &b), (&b, &a)] {
         let crossings = check_conics(a, b, run(a, b));
         assert_eq!(crossings.len(), 2, "two crossing points: {crossings:?}");
+        for y in [75f64.sqrt(), -75f64.sqrt()] {
+            let p = DVec3::new(-5.0, y, 0.0);
+            assert!(
+                crossings.iter().any(|c| c.distance(p) <= tol.linear),
+                "crossing at {p:?} expected, got {crossings:?}"
+            );
+        }
     }
 }
 
@@ -390,6 +411,46 @@ fn nearly_monge_is_right_or_falls_back() {
             SurfaceIntersection::Unsupported => {}
             res => {
                 check(a, b, res);
+            }
+        }
+    }
+}
+
+/// Fall 13 gekippt (Review Focus 3): Spitze (10, 0, −10) auf dem Wellenmantel, Achse in der
+/// XZ-Ebene um `deg` gegen Z gekippt (positiv nach außen, negativ in die Welle). Erwartet werden
+/// exakte Kurven mit der geforderten Genauigkeit, `Touch`/`None` (der Kegel liegt bis auf die
+/// Spitze außen) oder der Rückfall, nie eine ungenaue Kurve.
+#[test]
+fn tilted_apex_on_cylinder_is_right_or_falls_back() {
+    for deg in [45.0f64, 10.0, -10.0, -45.0] {
+        let a = deg.to_radians();
+        let cone = Surface::Cone {
+            frame: frame(
+                DVec3::new(10.0, 0.0, -10.0),
+                DVec3::new(a.sin(), 0.0, a.cos()),
+            ),
+            radius: 0.0,
+            slope: 0.4,
+        };
+        let shaft = shaft();
+        for (a, b) in [(&shaft, &cone), (&cone, &shaft)] {
+            match run(a, b) {
+                res @ SurfaceIntersection::Curves(_) => {
+                    let curves = check(a, b, res);
+                    eprintln!("tilt {deg}°: {} exact curve(s)", curves.len());
+                }
+                other => {
+                    eprintln!("tilt {deg}°: {other:?}");
+                    assert!(
+                        matches!(
+                            other,
+                            SurfaceIntersection::Unsupported
+                                | SurfaceIntersection::Touch
+                                | SurfaceIntersection::None
+                        ),
+                        "tilt {deg}°: unexpected {other:?}"
+                    );
+                }
             }
         }
     }
