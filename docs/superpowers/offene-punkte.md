@@ -4642,3 +4642,16 @@ Handtest 1 (2026-12-18, ec99b64f, 1920×1080): Punkte 1, 2, 3 und 5 bestanden, P
 - **Isokurvenanalyse:** Ein Fenster liefert nach der Regel „gröbste erlaubte Art“ (Spec §5.3) ganze Körper, keine einzelnen Flächen.
 - **Profile von Texten:** Ein Fenster schaltet Profile einzeln, nicht als Textgruppe wie der einfache Klick.
 - **Vorschau im Feld:** Während des Ziehens steht in der Hover-Farbe, was das Fenster findet (bei Profilen in der Hervorhebung der Profilwahl), nicht der künftige Inhalt des Felds nach Umschalt/Strg – wie bei der Modellauswahl.
+
+### Offen für später (Etappe 1 Abschluss, Task 9)
+- **Fehlende Auswahlfilter:** Komponenten, Gelenke und Gelenkursprünge (kommen mit TP 17/18), Abziehbilder, T-Spline-Körper, Netzflächen und -gruppen, Bemaßungen, Features, Skizzenprofile, Skizzenabhängigkeiten, Textauswahl und eigene Grafik: Es gibt sie in PlanoraCAD (noch) nicht oder sie sind keine 3D-Auswahlziele. Konstruktionspunkte gibt es in PlanoraCAD nicht; Konstruktionsebenen und -achsen laufen unter „Konstruktionsgeometrie“.
+- **Befehle „Nach Name“, „Nach Begrenzung“, „Nach Größe“, „Umkehren“** (Auswählen-Menü in Fusion): nicht gebaut; Etappe 1 deckt Klick, Fenster, Freihand, Malen, Priorität, Filter und Auswahlsätze ab.
+- **Klicken und Halten (Überlappungsmenü):** nicht gebaut; die Auswahl hinter dem Vordersten läuft über „Durch alles wählen“ und die Prioritäten.
+- **Mehrfachlöschen einer gemischten Auswahl** (Körper, Skizzen, Ebenen zugleich per Entf): nicht gebaut; Löschen wirkt wie bisher je Art.
+- **Fenster in der Skizze:** unverändert (Rahmen mit Umschalt und linker Taste); die neuen Fensterwerkzeuge gelten nur in der 3D-Ansicht.
+- **Fenster ohne Nahebene:** Die Kreuzungsauswahl schneidet nichts an der Nahebene der Kamera ab; was hinter oder knapp an der Kamera liegt, kann mitgenommen werden. Gegen Fusion prüfen.
+- **Ordner „Auswahlsätze“ im Baum:** steht derzeit nach „Ursprung“; Fusions Lage im Handtest prüfen.
+- **Ecken über Kante + Ende:** Ein Satz speichert eine Körperecke als Kante plus Ende. Nach einer Neuberechnung kann das Ende kippen und eine andere Ecke treffen.
+- **Ursprungsachsen:** Sie sind nicht anwählbar, deshalb löst `SetItem::OriginAxis` zu nichts auf (still übersprungen); Ursprungsachsen haben kein Menü „Auswahlsatz erstellen“.
+- **Vorgabename eines Auswahlsatzes:** nimmt die kleinste freie Zahl („Auswahlsatz1“, nach Löschen wieder 1); Fusions Zählweise im Handtest prüfen. Englisch ergibt sich daraus „Selection Set1“ ohne Leerzeichen; Fusions Schreibweise prüfen.
+- **Namen im Englischen:** „Select Body/Face/Edge Priority“ und die Filternamen (Bodies, Body Edges, Body Faces, Body Vertices, Work Geometry) an der englischen Fusion-Oberfläche prüfen.

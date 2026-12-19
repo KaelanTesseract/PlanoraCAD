@@ -171,6 +171,7 @@ SLD-SELECTION-PRIORITY-FILTERS, SLD-CREATE-SELECTION-SETS, DSN-BROWSER-SELECTION
   gespeichert. *Eigene Entscheidung; Fusion-Verhalten nicht belegt.*
 
 ### 5.5 Auswahlfilter und Priorität
+> Hinweis 2026-12-19: Entschieden wurde, `PickFilter` **unverändert** zu lassen. `SelectFilter::to_pick_filter` und `resolve` liefern dieselbe Wirkung; die „Erweiterung von `PickFilter`“ unten ist so zu lesen.
 - Nutzerfilter ist eine Erweiterung von `PickFilter` um die Arten, die PlanoraCAD hat. Einträge
   (Fusion-Reihenfolge, Fusion-Namen; nur was es in PlanoraCAD gibt):
   Durch alles wählen · Alles auswählen · Körper · Körperkanten · Körperflächen · Körperecken ·
