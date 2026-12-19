@@ -76,16 +76,24 @@ impl SelectionSets {
     }
 
     /// Legt einen Satz am Ende der Liste an und gibt seine Kennung zurück.
-    pub fn create(&mut self, name: impl Into<String>, items: Vec<SetItem>) -> SelectionSetId {
+    /// Der Name wird wie bei [`SelectionSets::rename`] getrimmt; leer oder länger als
+    /// [`MAX_SELECTION_SET_NAME_CHARS`] ist ein Fehler (die Oberfläche gibt bei leerer Eingabe
+    /// den Vorgabenamen). So entsteht nie ein Satz, den das Lesen der Datei ablehnen würde.
+    pub fn create(
+        &mut self,
+        name: &str,
+        items: Vec<SetItem>,
+    ) -> Result<SelectionSetId, FeatureError> {
+        let name = checked_name(name)?;
         // Kennungen beginnen bei 1, wie nach dem Laden einer Datei.
         let id = SelectionSetId(self.next_id.max(1));
-        self.next_id = id.0.saturating_add(1);
-        self.sets.push(SelectionSet {
-            id,
-            name: name.into(),
-            items,
-        });
-        id
+        let next =
+            id.0.checked_add(1)
+                .filter(|n| *n < u64::MAX)
+                .ok_or_else(|| FeatureError::InvalidInput(tr!("selection-set-ids-used")))?;
+        self.next_id = next;
+        self.sets.push(SelectionSet { id, name, items });
+        Ok(id)
     }
 
     /// Ersetzt die Elemente eines Satzes („Aktualisieren“); `false`, wenn es ihn nicht gibt.
@@ -102,13 +110,12 @@ impl SelectionSets {
     /// Benennt einen Satz um. Leer oder nur Leerzeichen heißt: alter Name; zu lang ebenso.
     /// `true`, wenn sich der Name geändert hat.
     pub fn rename(&mut self, id: SelectionSetId, name: &str) -> bool {
-        let name = name.trim();
-        if name.is_empty() || name.chars().count() > MAX_SELECTION_SET_NAME_CHARS {
+        let Ok(name) = checked_name(name) else {
             return false;
-        }
+        };
         match self.sets.iter_mut().find(|s| s.id == id) {
             Some(s) if s.name != name => {
-                s.name = name.to_string();
+                s.name = name;
                 true
             }
             _ => false,
@@ -142,9 +149,26 @@ impl SelectionSets {
             if s.id.0 == 0 || s.id.0 >= self.next_id || !seen.insert(s.id) {
                 return Err(FeatureError::InvalidInput(tr!("selection-set-ids-broken")));
             }
+            // Dieselbe Regel wie beim Lesen der Datei: nicht leer, nicht zu lang.
+            checked_name(&s.name)?;
         }
         Ok(())
     }
+}
+
+/// Prüft einen Namen (getrimmt): nicht leer, höchstens [`MAX_SELECTION_SET_NAME_CHARS`] Zeichen.
+fn checked_name(name: &str) -> Result<String, FeatureError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(FeatureError::InvalidInput(tr!("selection-set-name-empty")));
+    }
+    if name.chars().count() > MAX_SELECTION_SET_NAME_CHARS {
+        return Err(FeatureError::InvalidInput(tr!(
+            "selection-set-name-long",
+            max = MAX_SELECTION_SET_NAME_CHARS
+        )));
+    }
+    Ok(name.to_string())
 }
 
 impl Document {

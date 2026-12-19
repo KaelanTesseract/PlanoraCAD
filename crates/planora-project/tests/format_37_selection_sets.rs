@@ -89,9 +89,11 @@ fn base() -> (Document, FeatureId) {
 fn with_sets() -> (Document, FeatureId) {
     let (mut d, f) = base();
     let s = d.selection_sets_mut();
-    let a = s.create("Auswahlsatz1", vec![SetItem::Plane(FeatureId(1))]);
-    s.create("Auswahlsatz2", every_item(f));
-    s.create("Leer", Vec::new());
+    let a = s
+        .create("Auswahlsatz1", vec![SetItem::Plane(FeatureId(1))])
+        .unwrap();
+    s.create("Auswahlsatz2", every_item(f)).unwrap();
+    s.create("Leer", Vec::new()).unwrap();
     s.remove(a);
     (d, f)
 }

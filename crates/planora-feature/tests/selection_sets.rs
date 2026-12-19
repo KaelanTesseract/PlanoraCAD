@@ -68,9 +68,11 @@ fn default_names_count_up() {
     let mut s = SelectionSets::default();
     assert!(s.is_empty());
     assert_eq!(s.next_default_name("Auswahlsatz"), "Auswahlsatz1");
-    let a = s.create(s.next_default_name("Auswahlsatz"), Vec::new());
+    let n = s.next_default_name("Auswahlsatz");
+    let a = s.create(&n, Vec::new()).unwrap();
     assert_eq!(s.next_default_name("Auswahlsatz"), "Auswahlsatz2");
-    let b = s.create(s.next_default_name("Auswahlsatz"), Vec::new());
+    let n = s.next_default_name("Auswahlsatz");
+    let b = s.create(&n, Vec::new()).unwrap();
     assert_ne!(a, b);
     assert_eq!(s.get(a).unwrap().name, "Auswahlsatz1");
     assert_eq!(s.get(b).unwrap().name, "Auswahlsatz2");
@@ -80,7 +82,7 @@ fn default_names_count_up() {
     assert_eq!(s.next_default_name("Auswahlsatz"), "Auswahlsatz1");
     // Kennungen werden nicht wiederverwendet.
     assert!(s.remove(b));
-    let c = s.create("X", Vec::new());
+    let c = s.create("X", Vec::new()).unwrap();
     assert!(c != a && c != b);
 }
 
@@ -88,7 +90,7 @@ fn default_names_count_up() {
 fn update_replaces_items() {
     let mut s = SelectionSets::default();
     let f = FeatureId(7);
-    let id = s.create("A", every_item(f));
+    let id = s.create("A", every_item(f)).unwrap();
     assert_eq!(s.get(id).unwrap().items.len(), 12);
     assert!(s.update(id, vec![SetItem::Plane(FeatureId(9))]));
     assert_eq!(s.get(id).unwrap().items, vec![SetItem::Plane(FeatureId(9))]);
@@ -100,7 +102,7 @@ fn update_replaces_items() {
 #[test]
 fn rename_keeps_old_name_when_empty() {
     let mut s = SelectionSets::default();
-    let id = s.create("A", Vec::new());
+    let id = s.create("A", Vec::new()).unwrap();
     assert!(!s.rename(id, "   "));
     assert_eq!(s.get(id).unwrap().name, "A");
     let long: String = "x".repeat(MAX_SELECTION_SET_NAME_CHARS + 1);
@@ -115,7 +117,10 @@ fn sets_belong_to_snapshot_but_not_to_model() {
     let f = boxed(&mut d, "A");
     let before = d.snapshot();
     let edits = d.edit_count();
-    let id = d.selection_sets_mut().create("Auswahlsatz1", every_item(f));
+    let id = d
+        .selection_sets_mut()
+        .create("Auswahlsatz1", every_item(f))
+        .unwrap();
     assert!(d.edit_count() > edits);
     let after = d.snapshot();
     assert_eq!(after.selection_sets.sets.len(), 1);
@@ -135,7 +140,7 @@ fn sets_belong_to_snapshot_but_not_to_model() {
 fn deleting_a_feature_keeps_the_set() {
     let mut d = Document::new();
     let f = boxed(&mut d, "A");
-    let id = d.selection_sets_mut().create("S", every_item(f));
+    let id = d.selection_sets_mut().create("S", every_item(f)).unwrap();
     d.delete(f).unwrap();
     assert_eq!(d.selection_sets().get(id).unwrap().items, every_item(f));
 }
@@ -160,4 +165,53 @@ fn broken_counters_are_refused() {
         items: Vec::new(),
     });
     assert!(Document::from_snapshot(s, 0.01).is_err());
+}
+
+/// Wie beim Lesen der Datei: Ein leerer oder zu langer Name wird nie angelegt, und ein Stand mit
+/// einem solchen Namen wird abgelehnt (sonst ließe sich die gespeicherte Version nicht öffnen).
+#[test]
+fn invalid_names_are_refused() {
+    let mut s = SelectionSets::default();
+    let long: String = "x".repeat(MAX_SELECTION_SET_NAME_CHARS + 1);
+    for bad in ["", "   ", long.as_str()] {
+        assert!(matches!(
+            s.create(bad, Vec::new()),
+            Err(FeatureError::InvalidInput(_))
+        ));
+    }
+    assert!(s.is_empty());
+    assert_eq!(s.next_id, 0);
+    // Getrimmt übernommen; genau die Höchstlänge geht noch.
+    let id = s.create("  Halter ", Vec::new()).unwrap();
+    assert_eq!(s.get(id).unwrap().name, "Halter");
+    let max: String = "y".repeat(MAX_SELECTION_SET_NAME_CHARS);
+    assert!(s.create(&max, Vec::new()).is_ok());
+    assert!(s.check().is_ok());
+
+    // Ein Stand mit leerem oder zu langem Namen fällt bei `check`, `from_snapshot` und `restore`.
+    let mut d = Document::new();
+    boxed(&mut d, "A");
+    for bad in ["", " ", long.as_str()] {
+        let mut snap = d.snapshot();
+        snap.selection_sets.sets.push(SelectionSet {
+            id: SelectionSetId(1),
+            name: bad.into(),
+            items: Vec::new(),
+        });
+        snap.selection_sets.next_id = 2;
+        assert!(snap.selection_sets.check().is_err());
+        assert!(Document::from_snapshot(snap.clone(), 0.01).is_err());
+        assert!(d.restore(snap).is_err());
+        assert!(d.selection_sets().is_empty());
+    }
+}
+
+#[test]
+fn ids_running_out_is_an_error() {
+    let mut s = SelectionSets {
+        sets: Vec::new(),
+        next_id: u64::MAX - 1,
+    };
+    assert!(s.create("A", Vec::new()).is_err());
+    assert!(s.is_empty());
 }
