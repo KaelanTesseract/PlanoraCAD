@@ -9,8 +9,9 @@
 //! ineinander übergehende Kanten zählen als eine, eine geschlossene Kante ohne echte Ecke hat
 //! eine Ecke. **Volumen:** wie in Etappe 1 gegen den exakten Wert auf 1e-6 (hier ein
 //! zweidimensionales Integral über die Senkrechten, [`column_integral`]) und gegen Fusion auf
-//! [`FUSION_VOLUME_REL`]; die Kugelfälle 9 und 11 weichen in Fusion weiter ab
-//! ([`FUSION_SPHERE_VOLUME_REL`]).
+//! [`FUSION_VOLUME_REL`]. Die Fusion-Volumen sind mit sehr hoher Genauigkeit gemessen
+//! (`getPhysicalProperties(VeryHigh)`, Nachmessung 2026-12-19); sie liegen höchstens 1,7e-5
+//! neben dem exakten Wert.
 
 use planora_i18n::tr;
 use planora_kernel::boolean::BooleanError;
@@ -185,13 +186,6 @@ const SHAFT: f64 = PI * 100.0 * 40.0;
 /// Kegelstumpf A: r 10 bei z −20, r 5 bei z 20.
 const FRUSTUM_A: f64 = PI * 40.0 / 3.0 * (100.0 + 50.0 + 25.0);
 
-/// Abweichung der Fusion-Volumen der Kugelfälle 9 und 11 vom exakten Wert: gemessen 1,24e-3
-/// (Fall 9) und 2,5e-4 (Fall 11), weit über den übrigen Fällen (höchstens 1,4e-4, Fall 8). Unser
-/// Volumen trifft das unabhängig gerechnete Integral auf 1e-6; die Abweichung liegt also bei
-/// den Fusion-Werten (vermutlich genäherte Masseneigenschaften an der Kugel). Offener Punkt:
-/// in Fusion mit hoher Genauigkeit nachmessen, dann diese Schranke streichen.
-const FUSION_SPHERE_VOLUME_REL: f64 = 1.5e-3;
-
 /// Gültig, ohne Freiform, Zählung wie Fusion, Volumen exakt auf 1e-6 und wie Fusion auf `rel`.
 fn check(
     what: &str,
@@ -277,7 +271,7 @@ fn countersink_oblique() {
         &s,
         (4, 3, 3),
         countersunk_volume(),
-        (12102.338447, FUSION_VOLUME_REL),
+        (12100.653487, FUSION_VOLUME_REL),
     );
 }
 
@@ -301,7 +295,7 @@ fn sphere_on_shaft() {
         &s,
         (4, 3, 3),
         exact,
-        (12892.497053, FUSION_SPHERE_VOLUME_REL),
+        (12908.376944, FUSION_VOLUME_REL),
     );
 }
 
@@ -332,7 +326,7 @@ fn cone_through_cone() {
         &s,
         (4, 4, 4),
         exact,
-        (6602.316237, FUSION_VOLUME_REL),
+        (6602.511610, FUSION_VOLUME_REL),
     );
 }
 
@@ -360,7 +354,7 @@ fn sphere_in_cone() {
         &s,
         (4, 3, 3),
         exact,
-        (7136.214443, FUSION_SPHERE_VOLUME_REL),
+        (7137.890752, FUSION_VOLUME_REL),
     );
 }
 
@@ -395,7 +389,7 @@ fn monge_cone_hole() {
         &s,
         (6, 6, 4),
         exact,
-        (6147.971463, FUSION_VOLUME_REL),
+        (6147.971462, FUSION_VOLUME_REL),
     );
     let ellipses = s
         .edges

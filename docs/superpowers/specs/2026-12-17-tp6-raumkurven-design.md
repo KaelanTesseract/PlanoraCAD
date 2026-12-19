@@ -187,14 +187,15 @@ Aufbau: Welle wie oben (Fälle 8, 9, 12, 13). Kegelstumpf A der Fälle 10 und 11
 
 | Nr. | Flächen | Kanten | Ecken | Schnittkanten (Art) | Volumen | Abrunden r = 1 |
 |---|---|---|---|---|---|---|
-| 8 | 4 | 4 | 4 | 1 geschlossen, Freiform; dazu eine Kante der Länge 0 an der Kegelspitze | 12102,338447 | gelingt (5 F, 6 K, 12092,939074) |
-| 9 | 4 | 3 | 3 | 1 geschlossen, Freiform | 12892,497053 | gelingt (5 F, 5 K, 12910,904057) |
-| 10 | 4 | 4 | 4 | 2 geschlossen, Freiform | 6602,316237 | gelingt (6 F, 8 K, 6570,465710) |
-| 11 | 4 | 3 | 3 | 1 geschlossen, Freiform | 7136,214443 | gelingt (5 F, 5 K, 7130,890056) |
-| 12 | 6 | 6 | 4 | 4 offene **Ellipsenbögen** (zwei Kegelschnitte, Kreuzungsecken) | 6147,971463 | scheitert („nicht-mannigfaltige Kante“) |
+| 8 | 4 | 4 | 4 | 1 geschlossen, Freiform; dazu eine Kante der Länge 0 an der Kegelspitze | 12100,653487 | gelingt (5 F, 6 K, 12092,939074) |
+| 9 | 4 | 3 | 3 | 1 geschlossen, Freiform | 12908,376944 | gelingt (5 F, 5 K, 12910,904057) |
+| 10 | 4 | 4 | 4 | 2 geschlossen, Freiform | 6602,511610 | gelingt (6 F, 8 K, 6570,465710) |
+| 11 | 4 | 3 | 3 | 1 geschlossen, Freiform | 7137,890752 | gelingt (5 F, 5 K, 7130,890056) |
+| 12 | 6 | 6 | 4 | 4 offene **Ellipsenbögen** (zwei Kegelschnitte, Kreuzungsecken) | 6147,971462 | scheitert („nicht-mannigfaltige Kante“) |
 | 13 | 5 | 6 | 5 | 2 offene Freiformkanten von der Spitze (Ecke mit 2 Kanten) zum Grundkreis | 11982,445234 | gelingt (6 F, 8 K, 11972,166587) |
 
 Anmerkungen:
+- Volumen: Task 0 maß mit geringer Genauigkeit (`BRepBody.volume`); die Spalte „Volumen“ zeigt die Nachmessung mit sehr hoher Genauigkeit (`getPhysicalProperties(VeryHigh)`), höchstens 1,7e-5 neben dem exakten Integral. Die Volumen in der Spalte „Abrunden r = 1“ sind nicht nachgemessen (geringe Genauigkeit).
 - Fall 8: Fusion zählt an der Kegelspitze im Inneren der Bohrung eine Kante der Länge 0 mit (Spitze als Kante mit eigener Ecke). Ob unser Kegel dort eine Ecke ohne Kante hat, prüft der Umsetzer; eine Abweichung nur in dieser Zählung wird mit Begründung in `offene-punkte.md` vermerkt.
 - Fall 12 bestätigt den Monge-Entwurf: zwei Kegelschnitte als Ellipsenbögen.
 - Fall 13: Die erste Fassung (Kegel ganz im Inneren, Spitze berührt den Mantel) schneidet nicht; der Fall ist darum so gewählt, dass der Kegel den Mantel an der Spitze kreuzt.
