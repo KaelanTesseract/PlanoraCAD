@@ -108,6 +108,8 @@ mod nurbs_ssi_stress;
 mod profile;
 #[path = "properties.rs"]
 mod properties;
+#[path = "quadric_cones.rs"]
+mod quadric_cones;
 #[path = "quadric_cylinders.rs"]
 mod quadric_cylinders;
 #[path = "revolve.rs"]

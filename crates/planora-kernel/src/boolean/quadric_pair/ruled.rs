@@ -27,7 +27,6 @@ pub(super) enum Ruled {
         frame: Frame,
         radius: f64,
     },
-    #[allow(dead_code)] // bisher nur in Tests benutzt, Kegelpaare folgen in Task 2
     Cone {
         frame: Frame,
         radius: f64,
@@ -45,7 +44,6 @@ impl Ruled {
     }
 
     /// Kegel mit normierten Achsen.
-    #[allow(dead_code)] // bisher nur in Tests benutzt, Kegelpaare folgen in Task 2
     pub(super) fn cone(frame: &Frame, radius: f64, slope: f64) -> Ruled {
         Ruled::Cone {
             frame: unit(frame),
@@ -170,8 +168,8 @@ impl Quadric {
         }
     }
 
-    /// `Q(x)`.
-    #[allow(dead_code)] // bisher nur in Tests benutzt
+    /// `Q(x)` (nur die Tests brauchen den Wert selbst).
+    #[cfg(test)]
     pub(super) fn value(&self, x: DVec3) -> f64 {
         let y = x - self.frame.origin;
         self.form(y, y) + 2.0 * self.lin(y) - self.radius * self.radius
@@ -238,9 +236,36 @@ impl Quadric {
         }
     }
 
+    /// Abstand zur ganzen Quadrik wie [`Quadric::distance`], beim Kegel aber zum näheren der
+    /// beiden Äste (`(ρ − |r + s·h|) / √(1 + s²)`).
+    pub(super) fn distance_any_sheet(&self, x: DVec3) -> f64 {
+        match self.shape {
+            Shape::Cone { slope } => {
+                let y = x - self.frame.origin;
+                let h = y.dot(self.frame.z);
+                let rho = self.perp(y).length();
+                (rho - (self.radius + slope * h).abs()) / (1.0 + slope * slope).sqrt()
+            }
+            Shape::Cylinder | Shape::Sphere => self.distance(x),
+        }
+    }
+
+    /// Spitze eines Kegels (`h = −r/s`); `None` bei Zylinder, Kugel und Steigung 0.
+    pub(super) fn apex(&self) -> Option<DVec3> {
+        match self.shape {
+            Shape::Cone { slope } if slope != 0.0 => {
+                Some(self.frame.origin - self.frame.z * (self.radius / slope))
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn is_sphere(&self) -> bool {
+        matches!(self.shape, Shape::Sphere)
+    }
+
     /// Liegt `x` auf dem Ast der Fläche, den `Surface` meint? Beim Kegel `r + s·h ≥ −tol.linear`
     /// (der Ast jenseits der Spitze zählt nicht), sonst immer.
-    #[allow(dead_code)] // bisher nur in Tests benutzt, Kegelpaare folgen in Task 2
     pub(super) fn on_sheet(&self, x: DVec3, tol: &Tolerance) -> bool {
         match self.shape {
             Shape::Cone { slope } => {
@@ -310,6 +335,14 @@ mod tests {
             for (p, d) in lines {
                 check_line(&q, p, d);
             }
+            // Unabhängiger Anker: Punkte aus der Parameterform von `Surface` erfüllen Q = 0.
+            for (u, v) in [(0.0, -0.4), (1.3, 0.9), (2.8, -1.2), (4.4, 0.2), (6.0, 1.4)] {
+                let x = s.point(u, v);
+                assert!(
+                    q.value(x).abs() <= 1e-9 * (1.0 + x.length_squared()),
+                    "surface point off the implicit form at u = {u}, v = {v}"
+                );
+            }
         }
         // Mantellinien des Kegels selbst, auch über die Spitze hinaus (Spitze bei v = −r/s = 5;
         // v = 7.5 und 12 liegen auf dem zweiten Ast): Q = 0 auf beiden Ästen.
@@ -343,6 +376,14 @@ mod tests {
         assert!(q.on_sheet(cone.point(1.0, 2.0), &tol));
         assert!(q.on_sheet(cone.point(1.0, 5.0), &tol));
         assert!(!q.on_sheet(cone.point(1.0, 9.0), &tol));
+        // Spitze und Abstand zu beiden Ästen.
+        let apex = q.apex().expect("a cone has an apex");
+        assert!(apex.distance(cone.point(2.0, 5.0)) <= 1e-12);
+        let far = cone.point(1.0, 9.0);
+        assert!(q.distance_any_sheet(far).abs() <= 1e-12);
+        assert!(q.distance(far) > 1.0, "the far nappe is not the surface");
+        let near = cone.point(1.0, 2.0);
+        assert!((q.distance_any_sheet(near) - q.distance(near)).abs() <= 1e-12);
         let c = Quadric::from_surface(&Surface::Cylinder {
             frame: f,
             radius: 2.0,

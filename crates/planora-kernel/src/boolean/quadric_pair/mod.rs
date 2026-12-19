@@ -1,20 +1,25 @@
 //! Exakte Schnittkurven zweier Quadriken (TP 6). Stufe 1: zwei Zylinder mit nicht parallelen
-//! Achsen (Querbohrung, außermittige und schräge Bohrung, Streifschnitt, Berührung).
+//! Achsen (Querbohrung, außermittige und schräge Bohrung, Streifschnitt, Berührung). Stufe 2
+//! (Etappe 2): Zylinder–Kegel und Kegel–Kegel.
 //!
-//! Rechenweg: Mantellinie von A bei θ, `P(θ, h) = o_a + r_a (cos θ x_a + sin θ y_a) + h z_a`.
-//! Eingesetzt in die Quadrik B (`ruled`) ergibt sie `α(θ) h² + β(θ) h + γ(θ) = 0`; bei zwei
-//! Zylindern ist `α = 1 − (z_a·z_b)²` fest. Die Nullstellen von `D(θ) = β² − 4αγ` teilen den Umfang
-//! in Bereiche; in einem Bereich mit `D > 0` gibt es zwei Äste `h±(θ)`, die sich an einfachen
-//! Nullstellen treffen (Wende). Eine doppelte Nullstelle mit `D ≥ 0` beiderseits ist ein
+//! Rechenweg: Die Mantellinien einer Regelfläche A (`ruled`; Zylinder, sonst Kegel, siehe
+//! `parameter_side`) bei θ, `P(θ, h) = p(θ) + h d(θ)`, eingesetzt in die Quadrik B ergeben
+//! `α(θ) h² + β(θ) h + γ(θ) = 0`; bei zwei Zylindern ist `α = 1 − (z_a·z_b)²` fest. Wird α null,
+//! wandert eine Wurzel ins Unendliche (unbeschränkter Ast, Rückfall). Die Nullstellen von
+//! `D(θ) = β² − 4αγ` teilen den Umfang in Bereiche; in einem Bereich mit `D > 0` gibt es zwei
+//! Äste `h±(θ)`, die sich an einfachen Nullstellen treffen (Wende). Eine doppelte Nullstelle mit `D ≥ 0` beiderseits ist ein
 //! Berührpunkt im Inneren der Kurve (Acht): dort wird geteilt, jede Schleife beginnt und endet im
 //! Berührpunkt. Eine doppelte Nullstelle mit `D ≤ 0` beiderseits ist eine reine Berührung. Singulär
 //! sind gleiche Radien mit sich schneidenden Achsen (T-Stück, Kreuzstück, TP 6 Task 4): dort ist
 //! der Schnitt zwei Ellipsen in den Winkelhalbierenden-Ebenen der Achsen; sie werden vor der
 //! Bereichsbildung erkannt und direkt ausgegeben.
 //!
+//! Kegel: Die Quadrik umfasst beide Äste (über die Spitze hinaus), `Surface::Cone` meint nur den
+//! Ast `r + s·h ≥ 0`. Schleifen und Berührpunkte am Gegenast (von A oder B) fallen weg.
+//!
 //! Die Stützpunkte liegen exakt auf beiden Flächen, ihre Tangenten (`n_a × n_b`) sind exakt.
 //! Die Kurve ist eine C1-Kette kubischer Hermite-Stücke (B-Spline Grad 3 mit doppelten
-//! Innenknoten), adaptiv geteilt, bis jedes Stück an drei inneren Stellen auf beiden Zylindern
+//! Innenknoten), adaptiv geteilt, bis jedes Stück an drei inneren Stellen auf beiden Flächen
 //! liegt; danach Prüfung der ganzen Kurve zwischen den Stützpunkten. Reicht sie nicht, wird
 //! dichter geteilt, bis `MAX_EXACT_POINTS` erreicht ist; dann Rückfall (`Unsupported`).
 //! `NurbsCurve::fit` taugt hier nicht: er ist auf 512 Kontrollpunkte begrenzt und schwingt nahe
@@ -127,35 +132,99 @@ pub(super) fn cylinder_cylinder_counted(
     if let Some(res) = equal_radii_ellipses(&pair, fa, ra, fb, rb, tol) {
         return (res, 0);
     }
-    let Some(roots) = pair.events(tol) else {
+    pair.trace(tol)
+}
+
+/// Schnitt zweier Quadriken ohne Freiform (Zylinder, Kegel): `Curves` (geschlossene, als exakt
+/// gekennzeichnete Kurven), `Touch`, `None` oder `Unsupported` (Rückfall auf den numerischen
+/// Weg). Zwei Zylinder rechnet unverändert [`cylinder_cylinder`]. Gedacht für Paare, die
+/// `intersect_surfaces` ablehnt; koaxiale Paare rechnet dort `revolve_pair` schon exakt.
+///
+/// `Unsupported` zudem, solange spätere Stufen fehlen: Kugel (TP 6 Etappe 2 Task 3), Kegelspitze
+/// auf der anderen Fläche (Task 4), und bei einem unbeschränkten Ast (`α(θ)` wird null: eine
+/// Mantellinie läuft parallel zu einer Mantellinie des Kegels B).
+#[allow(dead_code)] // Einbindung in den Schnittweg folgt in TP 6 Etappe 2 Task 5
+pub(super) fn quadric_quadric(a: &Surface, b: &Surface, tol: &Tolerance) -> SurfaceIntersection {
+    quadric_quadric_counted(a, b, tol).0
+}
+
+/// Wie [`quadric_quadric`], dazu die größte Zahl Stützpunkte einer Schleife.
+pub(super) fn quadric_quadric_counted(
+    a: &Surface,
+    b: &Surface,
+    tol: &Tolerance,
+) -> (SurfaceIntersection, usize) {
+    if let (
+        Surface::Cylinder {
+            frame: fa,
+            radius: ra,
+        },
+        Surface::Cylinder {
+            frame: fb,
+            radius: rb,
+        },
+    ) = (a, b)
+    {
+        return cylinder_cylinder_counted(fa, *ra, fb, *rb, tol);
+    }
+    let (Some(qa), Some(qb)) = (Quadric::from_surface(a), Quadric::from_surface(b)) else {
         return (SurfaceIntersection::Unsupported, 0);
     };
-    let Some(loops) = pair.loops(&roots) else {
+    if qa.is_sphere() || qb.is_sphere() {
+        // Kugelpaare: TP 6 Etappe 2 Task 3.
+        return (SurfaceIntersection::Unsupported, 0);
+    }
+    // Liegt eine Kegelspitze auf der anderen Fläche (auch auf deren Gegenast), läuft die Kurve
+    // durch die Spitze: TP 6 Etappe 2 Task 4.
+    if apex_on(&qa, &qb, tol) || apex_on(&qb, &qa, tol) {
+        return (SurfaceIntersection::Unsupported, 0);
+    }
+    let Some((ruled, quadric)) = parameter_side(a, b, tol) else {
         return (SurfaceIntersection::Unsupported, 0);
     };
-    if loops.is_empty() {
-        return if roots.touches.is_empty() {
-            (SurfaceIntersection::None, 0)
-        } else {
-            (SurfaceIntersection::Touch, 0)
-        };
-    }
-    if !roots.touches.is_empty() {
-        // Schneiden und Berühren zugleich.
+    let pair = Pair::new(ruled, quadric);
+    if pair.unbounded(tol) {
         return (SurfaceIntersection::Unsupported, 0);
     }
-    let mut curves = Vec::with_capacity(loops.len());
-    let mut most = 0;
-    for l in &loops {
-        match pair.build(l, tol) {
-            Some((c, n)) => {
-                most = most.max(n);
-                curves.push(Curve::nurbs(c.with_exact_quadric()));
-            }
-            None => return (SurfaceIntersection::Unsupported, most),
+    pair.trace(tol)
+}
+
+/// Spitze des Kegels `cone` höchstens `tol.linear` neben der Quadrik `other` (beide Äste)?
+fn apex_on(cone: &Quadric, other: &Quadric, tol: &Tolerance) -> bool {
+    cone.apex()
+        .is_some_and(|p| other.distance_any_sheet(p).abs() <= tol.linear)
+}
+
+/// Welche Fläche liefert die Geradenschar: zuerst ein Zylinder, dann ein Kegel, dessen Spitze
+/// mehr als `tol.linear` von der anderen Fläche (beide Äste) entfernt ist, nie die Kugel. Die
+/// andere Fläche wird zur Quadrik. `None`: kein sicherer Parameter (Spitze auf der anderen
+/// Fläche, TP 6 Etappe 2 Task 4) oder keine Quadrik.
+fn parameter_side(a: &Surface, b: &Surface, tol: &Tolerance) -> Option<(Ruled, Quadric)> {
+    let ruled = |s: &Surface| match *s {
+        Surface::Cylinder { frame, radius } if radius > 0.0 => {
+            Some(Ruled::cylinder(&frame, radius))
+        }
+        Surface::Cone {
+            frame,
+            radius,
+            slope,
+        } => Some(Ruled::cone(&frame, radius, slope)),
+        _ => None,
+    };
+    let is_cylinder = |s: &Surface| matches!(s, Surface::Cylinder { .. });
+    let (qa, qb) = (Quadric::from_surface(a)?, Quadric::from_surface(b)?);
+    if is_cylinder(a) {
+        return Some((ruled(a)?, qb));
+    }
+    if is_cylinder(b) {
+        return Some((ruled(b)?, qa));
+    }
+    for (s, q, other) in [(a, &qa, qb), (b, &qb, qa)] {
+        if matches!(s, Surface::Cone { .. }) && !apex_on(q, &other, tol) {
+            return Some((ruled(s)?, other));
         }
     }
-    (SurfaceIntersection::Curves(curves), most)
+    None
 }
 
 /// Art einer Nullstelle von `D` auf dem Umfang.
@@ -245,11 +314,86 @@ impl Pair {
         )
     }
 
-    /// Abstand der Mantellinie bei θ zum Mantel von B (negativ: sie dringt ein), gemessen am
-    /// Punkt kleinsten Werts von `Q` auf der Mantellinie (`h = −β / 2α`).
+    /// Wie weit die Mantellinie bei θ an einer Berührung von B vorbeigeht: Abstand des Punktes
+    /// `h = −β / 2α` zur ganzen Quadrik B (beim Kegel beide Äste). Dort treffen sich die beiden
+    /// Wurzeln, wenn `D = 0`; es ist der Scheitel von `Q` auf der Mantellinie (Minimum bei
+    /// `α > 0`, Maximum bei `α < 0`), und `Q(h) = −D / 4α`. Gemessen wird zu beiden Ästen,
+    /// weil eine doppelte Nullstelle auch am Gegenast liegen kann; ob ein Berührpunkt zur
+    /// Fläche gehört, entscheidet danach `on_sheet`.
+    ///
+    /// Voraussetzung `α(θ) ≠ 0` (beide Aufrufer prüfen das vorher); sonst ist das Ergebnis nicht
+    /// endlich, und [`Pair::events`] lehnt das Paar ab.
     fn gap(&self, t: f64) -> f64 {
         let (a, b, _) = self.coeffs(t);
-        self.b.distance(self.point(t, -b / (2.0 * a)))
+        self.b.distance_any_sheet(self.point(t, -b / (2.0 * a)))
+    }
+
+    /// Hat `α(θ)` eine Nullstelle (Betrag höchstens `tol.angular · |d|²` an einer der
+    /// `ROOT_SAMPLES` Stellen oder Vorzeichenwechsel dazwischen)? Dann wandert eine Wurzel ins
+    /// Unendliche, das Paar hat einen unbeschränkten Ast. Schwelle linear in `tol.angular`: beim
+    /// Kegel B wächst α linear mit dem Winkel zwischen Mantellinie und Kegelmantellinie
+    /// (`dα/dφ = 2s` bei Einheitsrichtung), anders als bei zwei Zylindern (`α = sin² φ`).
+    fn unbounded(&self, tol: &Tolerance) -> bool {
+        let mut sign = None;
+        for i in 0..ROOT_SAMPLES {
+            let t = TAU * i as f64 / ROOT_SAMPLES as f64;
+            let (_, d) = self.a.line(t);
+            let (a, _, _) = self.coeffs(t);
+            if !a.is_finite() || a.abs() <= tol.angular * d.length_squared() {
+                return true;
+            }
+            let s = a > 0.0;
+            if *sign.get_or_insert(s) != s {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Liegt ein Punkt auf dem Ast beider Flächen, den `Surface` meint?
+    fn on_sheets(&self, p: DVec3, tol: &Tolerance) -> bool {
+        self.qa.on_sheet(p, tol) && self.b.on_sheet(p, tol)
+    }
+
+    /// Schleifen und Berührpunkte bis zu den Kurven (gemeinsam für alle Paare). Eine Schleife
+    /// liegt ganz auf einem Ast jeder Fläche (ein Wechsel ginge nur über eine Kegelspitze, die
+    /// nach der Wahl der Geradenschar nicht auf der anderen Fläche liegt); geprüft wird darum ein
+    /// Punkt je Schleife, Schleifen und Berührpunkte am Gegenast fallen weg.
+    fn trace(&self, tol: &Tolerance) -> (SurfaceIntersection, usize) {
+        let Some(mut roots) = self.events(tol) else {
+            return (SurfaceIntersection::Unsupported, 0);
+        };
+        let Some(mut loops) = self.loops(&roots) else {
+            return (SurfaceIntersection::Unsupported, 0);
+        };
+        loops.retain(|l| self.on_sheets(self.piece_point(&l[0], 0.5), tol));
+        roots.touches.retain(|&t| {
+            let (a, b, _) = self.coeffs(t);
+            self.on_sheets(self.point(t, -b / (2.0 * a)), tol)
+        });
+        if loops.is_empty() {
+            return if roots.touches.is_empty() {
+                (SurfaceIntersection::None, 0)
+            } else {
+                (SurfaceIntersection::Touch, 0)
+            };
+        }
+        if !roots.touches.is_empty() {
+            // Schneiden und Berühren zugleich.
+            return (SurfaceIntersection::Unsupported, 0);
+        }
+        let mut curves = Vec::with_capacity(loops.len());
+        let mut most = 0;
+        for l in &loops {
+            match self.build(l, tol) {
+                Some((c, n)) => {
+                    most = most.max(n);
+                    curves.push(Curve::nurbs(c.with_exact_quadric()));
+                }
+                None => return (SurfaceIntersection::Unsupported, most),
+            }
+        }
+        (SurfaceIntersection::Curves(curves), most)
     }
 
     /// Höhe auf dem oberen bzw. unteren Ast; `meet` erzwingt den Treffpunkt `−β / 2α`.
@@ -304,7 +448,12 @@ impl Pair {
             let hi = at(i) + step;
             let t = self.extremum(lo, hi, is_min);
             let d = self.disc(t);
-            if self.gap(t).abs() <= touch {
+            let gap = self.gap(t);
+            if !gap.is_finite() {
+                // α(θ) = 0: nicht entscheidbar, Rückfall statt stillem „keine Berührung“.
+                return None;
+            }
+            if gap.abs() <= touch {
                 if is_min {
                     vertices.push(t.rem_euclid(TAU));
                 } else {
@@ -558,7 +707,7 @@ impl Pair {
     }
 
     /// Stützpunkte eines Stücks, adaptiv halbiert, bis jedes kubische Stück an drei inneren
-    /// Stellen höchstens `limit` neben beiden Zylindern liegt und um höchstens `MAX_TURN`
+    /// Stellen höchstens `limit` neben beiden Flächen liegt und um höchstens `MAX_TURN`
     /// dreht. Der erste Punkt wird nur angehängt, wenn `out` leer ist (sonst ist er der letzte
     /// des vorigen Stücks). `None` bei mehr als `MAX_EXACT_POINTS` Punkten.
     fn sample(&self, p: &Piece, limit: f64, out: &mut Vec<Node>) -> Option<()> {
@@ -594,7 +743,7 @@ impl Pair {
         Some(())
     }
 
-    /// Größter Abstand der Kurve zu beiden Zylindern an Stellen zwischen den Stützpunkten.
+    /// Größter Abstand der Kurve zu beiden Flächen an Stellen zwischen den Stützpunkten.
     fn worst(&self, c: &NurbsCurve, pieces: usize) -> f64 {
         let (a, b) = c.domain();
         let k = VERIFY_SAMPLES.max(VERIFY_PER_PIECE * pieces);

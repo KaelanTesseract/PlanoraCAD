@@ -1,7 +1,8 @@
-//! Unit-Tests der Quadrikpaare (TP 6 Etappe 2, Task 1).
+//! Unit-Tests der Quadrikpaare (TP 6 Etappe 2, Tasks 1 und 2).
 
 use super::*;
 use planora_math::DVec3;
+use std::f64::consts::PI;
 
 /// Bohrung mit Achse X, um `offset` in Y versetzt (wie in `tests/quadric_cylinders.rs`).
 fn hole_x(offset: f64) -> Frame {
@@ -31,6 +32,9 @@ const COUNTS: &[(usize, usize, usize)] = &[
     (2, 1, 250),
     (6, 0, 890),
 ];
+
+/// Zahl der Kurven je Fall (vor dem Umbau, Stand 7bb28c82).
+const CURVES: &[(usize, usize)] = &[(1, 2), (2, 2), (6, 1)];
 
 /// Kontrollpunkte (Fall, Kurve, Index, Punkt) vor dem Umbau (Stand 7bb28c82) gemessen: jeder
 /// 16. Punkt (Index 0, 16, 32, …) und der letzte.
@@ -175,6 +179,12 @@ fn cylinder_results_unchanged() {
         let SurfaceIntersection::Curves(cs) = res else {
             panic!("case {n}: expected curves, got {res:?}");
         };
+        let want = CURVES
+            .iter()
+            .find(|(m, _)| *m == n)
+            .map(|(_, k)| *k)
+            .expect("curve count of the case");
+        assert_eq!(cs.len(), want, "case {n}: number of curves");
         let Curve::Nurbs(c) = &cs[curve] else {
             panic!("case {n}: expected a NURBS curve");
         };
@@ -245,4 +255,101 @@ fn disc_derivs_match_finite_differences() {
             );
         }
     }
+}
+
+/// Kegel mit Achse Z, r 5, Steigung 0,5 (Spitze bei z −10, Öffnung nach +Z).
+fn cone_z() -> Surface {
+    Surface::Cone {
+        frame: Frame::WORLD,
+        radius: 5.0,
+        slope: 0.5,
+    }
+}
+
+/// Berührentscheidung am Kegel: Die Mantellinie eines Zylinders (Achse X, r 3), die den Kegel
+/// berührt, hat `gap ≈ 0`, am eigenen Ast wie am Gegenast. Mitten (c, 0) mit `c = 5 + 3 √1,25`
+/// bzw. (c, −30) mit `c = 10 + 3 √1,25` (siehe `tests/quadric_cones.rs`). Der Abstand nur zum
+/// eigenen Ast (`Surface::implicit`) wäre am Gegenast etwa der doppelte Achsabstand.
+#[test]
+fn gap_sees_touches_on_both_nappes() {
+    let q = Quadric::from_surface(&cone_z()).expect("quadric");
+    let k = 1.25f64.sqrt();
+    // (Mitte y, Mitte z, Richtung vom Mittelpunkt zum Berührpunkt in (y, z)).
+    let cases = [
+        (5.0 + 3.0 * k, 0.0, (-1.0 / k, 0.5 / k)),
+        (10.0 + 3.0 * k, -30.0, (-1.0 / k, -0.5 / k)),
+    ];
+    for (cy, cz, (ry, rz)) in cases {
+        let f = Frame {
+            origin: DVec3::new(0.0, cy, cz),
+            x: DVec3::Y,
+            y: DVec3::Z,
+            z: DVec3::X,
+        };
+        let pair = Pair::new(Ruled::cylinder(&f, 3.0), q);
+        let t = rz.atan2(ry);
+        let gap = pair.gap(t);
+        assert!(gap.abs() <= 1e-9, "touch at z {cz}: gap {gap:e}");
+        let (_, b, _) = pair.coeffs(t);
+        let on_own = q.on_sheet(pair.point(t, -b / 2.0), &Tolerance::default());
+        assert_eq!(on_own, cz == 0.0, "touch at z {cz}: sheet");
+    }
+}
+
+/// `α(θ)` mit Nullstelle: Mantellinie parallel zu einer Kegelmantellinie (α ≡ 0) und
+/// Vorzeichenwechsel von α (Kegel A, 45°, gegen Kegel B mit Steigung 2 quer dazu). Beides ist ein
+/// unbeschränkter Ast, Rückfall. Fall 8 (Welle gegen Senkung) hat α > 0 überall.
+#[test]
+fn alpha_zero_is_unbounded() {
+    let tol = Tolerance::default();
+    let cone = Quadric::from_surface(&cone_z()).expect("quadric");
+    let along = {
+        let z = DVec3::new(0.5, 0.0, 1.0).normalize();
+        Frame {
+            origin: DVec3::new(3.0, 0.0, 0.0),
+            x: DVec3::Y,
+            y: z.cross(DVec3::Y),
+            z,
+        }
+    };
+    assert!(Pair::new(Ruled::cylinder(&along, 2.0), cone).unbounded(&tol));
+
+    let a = Surface::Cone {
+        frame: Frame::WORLD,
+        radius: 3.0,
+        slope: 1.0,
+    };
+    let b = Surface::Cone {
+        frame: Frame {
+            origin: DVec3::new(0.0, 0.0, 4.0),
+            ..hole_x(0.0)
+        },
+        radius: 2.0,
+        slope: 2.0,
+    };
+    let pair = Pair::new(
+        Ruled::cone(&Frame::WORLD, 3.0, 1.0),
+        Quadric::from_surface(&b).expect("quadric"),
+    );
+    let (a0, a1) = (pair.coeffs(0.0).0, pair.coeffs(0.5 * PI).0);
+    assert!(a0 < 0.0 && a1 > 0.0, "alpha must change sign: {a0}, {a1}");
+    assert!(pair.unbounded(&tol));
+    let res = quadric_quadric(&a, &b, &tol);
+    assert!(
+        matches!(res, SurfaceIntersection::Unsupported),
+        "expected Unsupported, got {res:?}"
+    );
+
+    let countersink = Quadric::from_surface(&Surface::Cone {
+        frame: Frame {
+            origin: DVec3::ZERO,
+            x: DVec3::new(0.5, 0.0, -(0.75f64.sqrt())),
+            y: DVec3::Y,
+            z: DVec3::new(0.75f64.sqrt(), 0.0, 0.5),
+        },
+        radius: 0.0,
+        slope: 16.0 / 30.0,
+    })
+    .expect("quadric");
+    assert!(!Pair::new(Ruled::cylinder(&Frame::WORLD, 10.0), countersink).unbounded(&tol));
 }
