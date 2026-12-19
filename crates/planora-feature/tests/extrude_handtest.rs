@@ -793,12 +793,10 @@ fn separate_faces_stay_separate_bodies() {
 fn tilted(d: &mut Document, angle: f64) -> FeatureId {
     d.add_feature(
         "Ebene 1",
-        FeatureKind::Plane(planes::PlaneFeature {
-            def: planes::PlaneDef::Angle {
-                axis: planes::AxisRef::Standard(planes::StdAxis::X),
-                angle,
-            },
-        }),
+        FeatureKind::Plane(planes::PlaneFeature::new(planes::PlaneDef::Angle {
+            axis: planes::AxisRef::Standard(planes::StdAxis::X),
+            angle,
+        })),
     )
     .unwrap()
 }

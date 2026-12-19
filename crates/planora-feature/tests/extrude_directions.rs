@@ -185,10 +185,11 @@ fn plane_doc(offset_z: f64, tilted: bool) -> (Document, FeatureId) {
         PlaneDef::Offset {
             base: PlaneBase::Standard(StandardPlane::XY),
             distance: offset_z,
+            to: None,
         }
     };
     let p = d
-        .add_feature("Ebene 1", FeatureKind::Plane(PlaneFeature { def }))
+        .add_feature("Ebene 1", FeatureKind::Plane(PlaneFeature::new(def)))
         .unwrap();
     let e = d
         .add_feature(

@@ -223,6 +223,7 @@ fn redefine_via_origin_plane() {
         s.add_plane(PlaneDef::Offset {
             base: PlaneBase::Standard(StandardPlane::XY),
             distance: 10.0,
+            to: None,
         })
         .unwrap()
     };

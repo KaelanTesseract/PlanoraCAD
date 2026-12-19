@@ -70,12 +70,11 @@ fn display_on_non_sketch_is_ignored() {
     let p = doc
         .add_feature(
             "Ebene1",
-            FeatureKind::Plane(planes::PlaneFeature {
-                def: planes::PlaneDef::Offset {
-                    base: planes::PlaneBase::Standard(StandardPlane::XY),
-                    distance: 7.0,
-                },
-            }),
+            FeatureKind::Plane(planes::PlaneFeature::new(planes::PlaneDef::Offset {
+                base: planes::PlaneBase::Standard(StandardPlane::XY),
+                distance: 7.0,
+                to: None,
+            })),
         )
         .unwrap();
     let e = doc.edit_count();

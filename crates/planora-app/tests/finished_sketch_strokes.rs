@@ -158,6 +158,7 @@ fn planes_emit_fill_and_outline() {
         .add_plane(PlaneDef::Offset {
             base: PlaneBase::Standard(StandardPlane::XY),
             distance: 10.0,
+            to: None,
         })
         .unwrap();
     let col = theme::sketch_colors(s.dark);

@@ -29,12 +29,11 @@ fn box_and_plane(size: f64, z: f64) -> (AppState, FeatureId) {
         .document
         .add_feature(
             "Ebene",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Offset {
-                    base: PlaneBase::Standard(StandardPlane::XY),
-                    distance: z,
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+                base: PlaneBase::Standard(StandardPlane::XY),
+                distance: z,
+                to: None,
+            })),
         )
         .unwrap();
     s.refresh();
@@ -146,12 +145,11 @@ fn plane_on_face_is_centered_on_the_face() {
         .document
         .add_feature(
             "Ebene",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Offset {
-                    base: PlaneBase::Face(r),
-                    distance: 5.0,
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+                base: PlaneBase::Face(r),
+                distance: 5.0,
+                to: None,
+            })),
         )
         .unwrap();
     s.refresh();
@@ -197,12 +195,10 @@ fn failed_plane_not_drawn() {
         .document
         .add_feature(
             "Ebene",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Mid {
-                    a: PlaneBase::Standard(StandardPlane::XY),
-                    b: PlaneBase::Standard(StandardPlane::XY),
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Mid {
+                a: PlaneBase::Standard(StandardPlane::XY),
+                b: PlaneBase::Standard(StandardPlane::XY),
+            })),
         )
         .unwrap();
     s.refresh();

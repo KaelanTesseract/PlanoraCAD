@@ -275,12 +275,11 @@ fn two_planes_meet_in_a_line() {
     let off = d
         .add_feature(
             "Ebene1",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Offset {
-                    base: PlaneBase::Standard(StandardPlane::XY),
-                    distance: 10.0,
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+                base: PlaneBase::Standard(StandardPlane::XY),
+                distance: 10.0,
+                to: None,
+            })),
         )
         .unwrap();
     let b = d
@@ -303,12 +302,11 @@ fn parallel_planes_are_refused() {
     let off = d
         .add_feature(
             "Ebene1",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Offset {
-                    base: PlaneBase::Standard(StandardPlane::XY),
-                    distance: 10.0,
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+                base: PlaneBase::Standard(StandardPlane::XY),
+                distance: 10.0,
+                to: None,
+            })),
         )
         .unwrap();
     let a = d
@@ -529,12 +527,11 @@ fn dependencies_are_hard_like_planes() {
     let p = d
         .add_feature(
             "Ebene1",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Offset {
-                    base: PlaneBase::Standard(StandardPlane::XY),
-                    distance: 3.0,
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+                base: PlaneBase::Standard(StandardPlane::XY),
+                distance: 3.0,
+                to: None,
+            })),
         )
         .unwrap();
     let top = face_with_normal(solid(&d, q), DVec3::Z);
@@ -683,11 +680,7 @@ fn y_axis(d: &mut Document) -> FeatureId {
 fn plane_at_angle_about_a_construction_axis() {
     let mut d = Document::new();
     let a = y_axis(&mut d);
-    let about = |axis| {
-        FeatureKind::Plane(PlaneFeature {
-            def: PlaneDef::Angle { axis, angle: 90.0 },
-        })
-    };
+    let about = |axis| FeatureKind::Plane(PlaneFeature::new(PlaneDef::Angle { axis, angle: 90.0 }));
     let p = d
         .add_feature("Ebene1", about(AxisRef::Construction(a)))
         .unwrap();
@@ -717,12 +710,10 @@ fn a_sketch_on_a_plane_about_a_construction_axis_turns_like_its_plane() {
     let p = d
         .add_feature(
             "Ebene1",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Angle {
-                    axis: AxisRef::Construction(a),
-                    angle: 30.0,
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Angle {
+                axis: AxisRef::Construction(a),
+                angle: 30.0,
+            })),
         )
         .unwrap();
     let frame = d.plane_frame(p).unwrap();
@@ -754,12 +745,10 @@ fn a_missing_axis_is_an_error_for_the_plane() {
     let p = d
         .add_feature(
             "Ebene1",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Angle {
-                    axis: AxisRef::Construction(s),
-                    angle: 90.0,
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Angle {
+                axis: AxisRef::Construction(s),
+                angle: 90.0,
+            })),
         )
         .unwrap();
     assert_eq!(
@@ -939,12 +928,10 @@ fn plane_at_angle_turns_right_handed_about_the_axis_direction() {
     let angle = |d: &mut Document, name: &str, a| {
         d.add_feature(
             name,
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Angle {
-                    axis: AxisRef::Construction(a),
-                    angle: 30.0,
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Angle {
+                axis: AxisRef::Construction(a),
+                angle: 30.0,
+            })),
         )
         .unwrap()
     };

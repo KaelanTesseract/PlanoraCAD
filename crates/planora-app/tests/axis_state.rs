@@ -208,12 +208,14 @@ fn axis_below_box(with_box: bool) -> (AppState, FeatureId, Vec2) {
         .add_plane(PlaneDef::Offset {
             base: PlaneBase::Standard(StandardPlane::XY),
             distance: -5.0,
+            to: None,
         })
         .unwrap();
     let mid = s
         .add_plane(PlaneDef::Offset {
             base: PlaneBase::Standard(StandardPlane::XZ),
             distance: -y0,
+            to: None,
         })
         .unwrap();
     let axis = s
@@ -476,11 +478,10 @@ fn the_axis_has_its_own_icon_and_every_kind_its_own_undo_text() {
         );
     }
     // Die Ebene behält ihr Symbol.
-    let plane = FeatureKind::Plane(PlaneFeature {
-        def: PlaneDef::Offset {
-            base: PlaneBase::Standard(StandardPlane::XY),
-            distance: 1.0,
-        },
-    });
+    let plane = FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+        base: PlaneBase::Standard(StandardPlane::XY),
+        distance: 1.0,
+        to: None,
+    }));
     assert_eq!(FeatureIcon::of(&plane), FeatureIcon::Plane);
 }

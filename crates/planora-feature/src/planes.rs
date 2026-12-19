@@ -60,8 +60,14 @@ pub enum PointRef {
     reason = "few planes per document; the fixed array of three points keeps the interface simple"
 )]
 pub enum PlaneDef {
-    /// Parallel zur Basis im Abstand `distance` entlang ihrer Normalen.
-    Offset { base: PlaneBase, distance: f64 },
+    /// Parallel zur Basis im Abstand `distance` entlang ihrer Normalen. Mit `to` („Bis Objekt“)
+    /// liegt die Ebene stattdessen durch diesen Punkt; `distance` wird dann nicht verwendet
+    /// (bleibt aber gespeichert).
+    Offset {
+        base: PlaneBase,
+        distance: f64,
+        to: Option<PointRef>,
+    },
     /// Durch die Achse, um `angle` gegen die Bezugsebene der Achse gedreht.
     Angle { axis: AxisRef, angle: f64 },
     /// Mittig zwischen zwei Ebenen (parallel: in der Mitte, sonst Winkelhalbierende).
@@ -81,6 +87,31 @@ pub enum PlaneDef {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlaneFeature {
     pub def: PlaneDef,
+    /// Zusätzlicher Versatz entlang der Normalen der fertigen Ebene (für alle Methoden), mm.
+    pub offset: f64,
+    /// Größe der Ebenenanzeige.
+    pub size: PlaneSize,
+}
+
+/// Größe der angezeigten Konstruktionsebene.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum PlaneSize {
+    /// Wie vorgegeben (passend zum Modell).
+    #[default]
+    Standard,
+    /// Vergrößert.
+    Extended,
+}
+
+impl PlaneFeature {
+    /// Ebene mit Versatz 0 und Standardgröße.
+    pub fn new(def: PlaneDef) -> PlaneFeature {
+        PlaneFeature {
+            def,
+            offset: 0.0,
+            size: PlaneSize::Standard,
+        }
+    }
 }
 
 impl PlaneBase {
@@ -117,7 +148,12 @@ impl PlaneFeature {
     pub fn dependencies(&self) -> Vec<FeatureId> {
         let mut d = Vec::new();
         match &self.def {
-            PlaneDef::Offset { base, .. } => base.dependencies(&mut d),
+            PlaneDef::Offset { base, to, .. } => {
+                base.dependencies(&mut d);
+                if let Some(p) = to {
+                    p.dependencies(&mut d);
+                }
+            }
             PlaneDef::Angle { axis, .. } => match axis {
                 AxisRef::Standard(_) => {}
                 AxisRef::Edge(e) => edge_dependencies(e, &mut d),
@@ -146,7 +182,12 @@ impl PlaneFeature {
     /// anderen Körper liegen).
     pub(crate) fn reads_bodies(&self) -> bool {
         match &self.def {
-            PlaneDef::Offset { base, .. } => base.reads_bodies(),
+            PlaneDef::Offset { base, to, .. } => {
+                base.reads_bodies()
+                    || to
+                        .as_ref()
+                        .is_some_and(|p| matches!(p, PointRef::EdgeEnd { .. }))
+            }
             PlaneDef::Angle { axis, .. } => matches!(axis, AxisRef::Edge(_)),
             PlaneDef::Mid { a, b } => a.reads_bodies() || b.reads_bodies(),
             PlaneDef::ThreePoints(points) => {
@@ -158,11 +199,13 @@ impl PlaneFeature {
 
     /// Alle Zahlen (für die Bereichsprüfung).
     pub(crate) fn numbers(&self) -> Vec<f64> {
-        match &self.def {
+        let mut v = match &self.def {
             PlaneDef::Offset { distance, .. } => vec![*distance],
             PlaneDef::Angle { angle, .. } | PlaneDef::Tangent { angle, .. } => vec![*angle],
             PlaneDef::Mid { .. } | PlaneDef::ThreePoints(_) => Vec::new(),
-        }
+        };
+        v.push(self.offset);
+        v
     }
 }
 
@@ -210,11 +253,29 @@ pub fn compute_plane(
     solids: &[&Solid],
     tol: &Tolerance,
 ) -> Result<Frame, FeatureError> {
+    let f = compute_plane_def(doc, pf, solids, tol)?;
+    Ok(Frame {
+        origin: f.origin + f.z * pf.offset,
+        ..f
+    })
+}
+
+/// Ebene nach der Methode, vor dem zusätzlichen Versatz `offset`.
+fn compute_plane_def(
+    doc: &Document,
+    pf: &PlaneFeature,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<Frame, FeatureError> {
     match &pf.def {
-        PlaneDef::Offset { base, distance } => {
+        PlaneDef::Offset { base, distance, to } => {
             let f = resolve_plane_base(doc, base, solids, tol)?;
+            let along = match to {
+                Some(p) => (resolve_point(doc, p, solids, tol)? - f.origin).dot(f.z),
+                None => *distance,
+            };
             Ok(Frame {
-                origin: f.origin + f.z * *distance,
+                origin: f.origin + f.z * along,
                 ..f
             })
         }

@@ -287,12 +287,10 @@ fn s9() -> Sample {
     let plane = doc
         .add_feature(
             "Ebene 1",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Angle {
-                    axis: AxisRef::Standard(StdAxis::Y),
-                    angle,
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Angle {
+                axis: AxisRef::Standard(StdAxis::Y),
+                angle,
+            })),
         )
         .unwrap();
     drehen(

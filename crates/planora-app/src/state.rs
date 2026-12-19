@@ -3974,6 +3974,7 @@ impl AppState {
                 let def = PlaneDef::Offset {
                     base: PlaneBase::Standard(p),
                     distance: 0.0,
+                    to: None,
                 };
                 self.plane_rect_for(&def, p.frame()).map(|r| (p, r))
             })
@@ -4572,7 +4573,7 @@ impl AppState {
         formulas: Formulas,
     ) -> Result<FeatureId, String> {
         self.try_close_sketch()?;
-        let kind = FeatureKind::Plane(planora_feature::planes::PlaneFeature { def });
+        let kind = FeatureKind::Plane(planora_feature::planes::PlaneFeature::new(def));
         self.add_feature_with(None, kind, formulas)
     }
 
@@ -4634,7 +4635,7 @@ impl AppState {
             return self.fail(tr!("state-plane-not-found"));
         }
         self.end_sketch_for(None)?;
-        let kind = FeatureKind::Plane(planora_feature::planes::PlaneFeature { def });
+        let kind = FeatureKind::Plane(planora_feature::planes::PlaneFeature::new(def));
         if let Err(e) = self
             .document
             .update_with_formulas(id, |k| *k = kind, formulas)

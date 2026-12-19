@@ -3581,8 +3581,9 @@ fn axis_from(origin: &str, name: &str, d: &AxisFeatureDto) -> Result<AxisFeature
 }
 
 fn plane_to(p: &PlaneFeature) -> PlaneFeatureDto {
+    // TODO(TP7 Task 4): `offset`, `size` und `to` (Bis Objekt) ins Dateiformat aufnehmen.
     match &p.def {
-        PlaneDef::Offset { base, distance } => PlaneFeatureDto::Versatz {
+        PlaneDef::Offset { base, distance, .. } => PlaneFeatureDto::Versatz {
             basis: base_to(base),
             abstand: *distance,
         },
@@ -3612,6 +3613,7 @@ fn plane_from(origin: &str, name: &str, d: &PlaneFeatureDto) -> Result<PlaneFeat
         PlaneFeatureDto::Versatz { basis, abstand } => PlaneDef::Offset {
             base: base_from(origin, name, basis)?,
             distance: n(|| tr!("proj-l-distance"), *abstand)?,
+            to: None,
         },
         PlaneFeatureDto::Winkel { achse, winkel } => PlaneDef::Angle {
             axis: match achse {
@@ -3660,7 +3662,7 @@ fn plane_from(origin: &str, name: &str, d: &PlaneFeatureDto) -> Result<PlaneFeat
             angle: n(|| tr!("proj-l-angle"), *winkel)?,
         },
     };
-    Ok(PlaneFeature { def })
+    Ok(PlaneFeature::new(def))
 }
 
 fn art_to(a: &BlendArt) -> BlendArtDto {

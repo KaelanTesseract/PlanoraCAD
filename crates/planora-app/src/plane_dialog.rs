@@ -346,7 +346,7 @@ pub fn describe(state: &AppState, v: &SlotValue) -> String {
 /// Inhalte der Auswahlfelder und Abstand bzw. Winkel (sonst 0) einer Definition.
 fn slots_of(def: &PlaneDef) -> (Vec<SlotValue>, f64) {
     match def {
-        PlaneDef::Offset { base, distance } => (vec![SlotValue::Base(base.clone())], *distance),
+        PlaneDef::Offset { base, distance, .. } => (vec![SlotValue::Base(base.clone())], *distance),
         PlaneDef::Angle { axis, angle } => (vec![SlotValue::Axis(axis.clone())], *angle),
         PlaneDef::Mid { a, b } => (
             vec![SlotValue::Base(a.clone()), SlotValue::Base(b.clone())],
@@ -570,18 +570,17 @@ impl PlaneDialog {
     /// Bezeichnung des Zahlenfelds („Abstand“, „Winkel“), falls es eines gibt.
     pub fn number_label(&self) -> Option<String> {
         let (key, _) = self.command.number()?;
-        let placeholder = FeatureKind::Plane(PlaneFeature {
-            def: match self.command {
-                PlaneCommand::Offset => PlaneDef::Offset {
-                    base: PlaneBase::Standard(StandardPlane::XY),
-                    distance: 0.0,
-                },
-                _ => PlaneDef::Angle {
-                    axis: AxisRef::Standard(StdAxis::X),
-                    angle: 0.0,
-                },
+        let placeholder = FeatureKind::Plane(PlaneFeature::new(match self.command {
+            PlaneCommand::Offset => PlaneDef::Offset {
+                base: PlaneBase::Standard(StandardPlane::XY),
+                distance: 0.0,
+                to: None,
             },
-        });
+            _ => PlaneDef::Angle {
+                axis: AxisRef::Standard(StdAxis::X),
+                angle: 0.0,
+            },
+        }));
         Some(field_label(&placeholder, key))
     }
 
@@ -688,6 +687,7 @@ impl PlaneDialog {
             (PlaneCommand::Offset, [a]) => base(a).map(|base| PlaneDef::Offset {
                 base,
                 distance: number,
+                to: None,
             }),
             (PlaneCommand::Angle, [SlotValue::Axis(axis)]) => Some(PlaneDef::Angle {
                 axis: axis.clone(),
@@ -716,7 +716,7 @@ impl PlaneDialog {
     /// Lage der Ebene aus den Feldern, rein berechnet (das Dokument bleibt unverändert).
     pub fn preview(&self, state: &AppState) -> Result<(PlaneDef, Frame), Msg> {
         let (def, _) = self.definition(state)?;
-        let pf = PlaneFeature { def };
+        let pf = PlaneFeature::new(def);
         let frame = compute_plane(
             &state.document,
             &pf,

@@ -10,7 +10,7 @@ use planora_sketch::Sketch;
 const EPS: f64 = 1e-9;
 
 fn plane(def: PlaneDef) -> FeatureKind {
-    FeatureKind::Plane(PlaneFeature { def })
+    FeatureKind::Plane(PlaneFeature::new(def))
 }
 
 fn add_box(d: &mut Document, size: DVec3) -> FeatureId {
@@ -78,6 +78,7 @@ fn offset_from_xy_is_parallel_at_distance() {
             plane(PlaneDef::Offset {
                 base: PlaneBase::Standard(StandardPlane::XY),
                 distance: 12.5,
+                to: None,
             }),
         )
         .unwrap();
@@ -100,6 +101,7 @@ fn offset_follows_face_when_box_grows() {
             plane(PlaneDef::Offset {
                 base: PlaneBase::Face(top),
                 distance: 5.0,
+                to: None,
             }),
         )
         .unwrap();
@@ -413,6 +415,7 @@ fn formula_drives_offset() {
     let def = plane(PlaneDef::Offset {
         base: PlaneBase::Standard(StandardPlane::XY),
         distance: 1.0,
+        to: None,
     });
     assert_eq!(field_keys(&def), vec![FieldKey::Abstand]);
     let p = d
@@ -455,6 +458,7 @@ fn deleting_plane_lists_dependents() {
             plane(PlaneDef::Offset {
                 base: PlaneBase::Standard(StandardPlane::XY),
                 distance: 10.0,
+                to: None,
             }),
         )
         .unwrap();
@@ -464,6 +468,7 @@ fn deleting_plane_lists_dependents() {
             plane(PlaneDef::Offset {
                 base: PlaneBase::Plane(p1),
                 distance: 5.0,
+                to: None,
             }),
         )
         .unwrap();
@@ -535,6 +540,7 @@ fn a_plane_never_becomes_a_body_tip() {
             plane(PlaneDef::Offset {
                 base: PlaneBase::Standard(StandardPlane::XY),
                 distance: 1.0,
+                to: None,
             }),
         )
         .unwrap();
@@ -604,6 +610,7 @@ fn fusion_normal_of_offset_planes_is_the_base_normal() {
                 plane(PlaneDef::Offset {
                     base: PlaneBase::Standard(p),
                     distance: 10.0,
+                    to: None,
                 }),
             )
             .unwrap();
@@ -654,6 +661,7 @@ fn fusion_normal_of_a_midplane_is_the_first_normal() {
             plane(PlaneDef::Offset {
                 base: PlaneBase::Standard(StandardPlane::XZ),
                 distance: 20.0,
+                to: None,
             }),
         )
         .unwrap();
@@ -800,6 +808,7 @@ fn turn_normal_is_always_parallel_to_the_sketch_frame() {
         PlaneDef::Offset {
             base: PlaneBase::Standard(StandardPlane::XZ),
             distance: 10.0,
+            to: None,
         },
         true,
     );
@@ -849,4 +858,158 @@ fn turn_normal_is_always_parallel_to_the_sketch_frame() {
         assert!((turn.dot(z).abs() - 1.0).abs() < 1e-9);
         assert_near(turn, fusion);
     }
+}
+
+fn sketch_with_point(
+    d: &mut Document,
+    x: f64,
+    y: f64,
+    z: f64,
+) -> (FeatureId, planora_sketch::PointId) {
+    let tol = Tolerance::default();
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze1", tol);
+    let a = sk.add_point(x, y).unwrap();
+    let s = d
+        .add_feature(
+            "Skizze1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let _ = z;
+    (s, a)
+}
+
+#[test]
+fn offset_applies_after_method() {
+    let mut d = Document::new();
+    let def = PlaneDef::Angle {
+        axis: AxisRef::Standard(StdAxis::X),
+        angle: 30.0,
+    };
+    let p0 = d.add_feature("Ebene1", plane(def.clone())).unwrap();
+    let f0 = frame_of(&d, p0);
+    let mut pf = PlaneFeature::new(def);
+    pf.offset = 5.0;
+    let p1 = d.add_feature("Ebene2", FeatureKind::Plane(pf)).unwrap();
+    let f1 = frame_of(&d, p1);
+    assert_near(f1.origin, f0.origin + f0.z * 5.0);
+    assert_near(f1.z, f0.z);
+}
+
+#[test]
+fn offset_plane_to_object_passes_through_point() {
+    let mut d = Document::new();
+    // Skizze auf einer Ebene bei z = 12, Punkt bei (3, 4) -> (3, 4, 12).
+    let off = d
+        .add_feature(
+            "Ebene1",
+            plane(PlaneDef::Offset {
+                base: PlaneBase::Standard(StandardPlane::XY),
+                distance: 12.0,
+                to: None,
+            }),
+        )
+        .unwrap();
+    let tol = Tolerance::default();
+    let mut sk = Sketch::new(frame_of(&d, off), "Skizze1", tol);
+    let a = sk.add_point(3.0, 4.0).unwrap();
+    let s = d
+        .add_feature(
+            "Skizze1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::OnPlane(off),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let to = Some(PointRef::SketchPoint {
+        sketch: s,
+        point: a,
+    });
+    let def = PlaneDef::Offset {
+        base: PlaneBase::Standard(StandardPlane::XY),
+        distance: 99.0,
+        to,
+    };
+    let p = d.add_feature("Ebene2", plane(def.clone())).unwrap();
+    let f = frame_of(&d, p);
+    assert!((f.origin.z - 12.0).abs() < EPS, "{}", f.origin);
+    assert_near(f.z, DVec3::Z);
+    let mut pf = PlaneFeature::new(def);
+    pf.offset = 2.0;
+    let q = d.add_feature("Ebene3", FeatureKind::Plane(pf)).unwrap();
+    assert!((frame_of(&d, q).origin.z - 14.0).abs() < EPS);
+}
+
+#[test]
+fn offset_plane_to_object_lost_point_is_error() {
+    let mut d = Document::new();
+    let (s, a) = sketch_with_point(&mut d, 3.0, 4.0, 0.0);
+    let p = d
+        .add_feature(
+            "Ebene1",
+            plane(PlaneDef::Offset {
+                base: PlaneBase::Standard(StandardPlane::XY),
+                distance: 0.0,
+                to: Some(PointRef::SketchPoint {
+                    sketch: s,
+                    point: a,
+                }),
+            }),
+        )
+        .unwrap();
+    // Eine Skizze verwendet die Ebene; sie wird übersprungen, wenn die Ebene ausfällt.
+    let dep = d
+        .add_feature(
+            "Skizze2",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: Sketch::new(Frame::WORLD, "Skizze2", Tolerance::default()),
+                plane: SketchPlane::OnPlane(p),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    assert_eq!(d.feature(p).unwrap().status, FeatureStatus::Ok);
+    // Der Punkt geht verloren: die Skizze wird durch eine leere ersetzt.
+    d.update(s, |k| {
+        if let FeatureKind::Sketch(sf) = k {
+            sf.sketch = Sketch::new(Frame::WORLD, "Skizze1", Tolerance::default());
+        }
+    })
+    .unwrap();
+    assert!(matches!(
+        d.feature(p).unwrap().status,
+        FeatureStatus::Error(_)
+    ));
+    assert!(matches!(
+        d.feature(dep).unwrap().status,
+        FeatureStatus::Skipped(_)
+    ));
+    assert_eq!(d.plane_frame(p), None);
+}
+
+#[test]
+fn to_object_counts_as_dependency() {
+    let mut d = Document::new();
+    let (s, a) = sketch_with_point(&mut d, 3.0, 4.0, 0.0);
+    let pf = PlaneFeature::new(PlaneDef::Offset {
+        base: PlaneBase::Standard(StandardPlane::XY),
+        distance: 0.0,
+        to: Some(PointRef::SketchPoint {
+            sketch: s,
+            point: a,
+        }),
+    });
+    assert!(pf.dependencies().contains(&s));
 }

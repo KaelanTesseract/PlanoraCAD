@@ -593,12 +593,11 @@ fn skew_line_becomes_spline_within_tolerance() {
     let plane = d
         .add_feature(
             "Ebene",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Offset {
-                    base: PlaneBase::Standard(StandardPlane::YZ),
-                    distance: 5.0,
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+                base: PlaneBase::Standard(StandardPlane::YZ),
+                distance: 5.0,
+                to: None,
+            })),
         )
         .unwrap();
     let frame = d.plane_frame(plane).unwrap();

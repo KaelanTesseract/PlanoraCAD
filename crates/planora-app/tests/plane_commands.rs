@@ -106,6 +106,7 @@ fn offset_plane(s: &mut AppState, z: f64) -> FeatureId {
     s.add_plane(PlaneDef::Offset {
         base: PlaneBase::Standard(StandardPlane::XY),
         distance: z,
+        to: None,
     })
     .unwrap()
 }

@@ -635,12 +635,10 @@ fn oblique_arc_projection_follows_without_warning() {
     let p = d
         .add_feature(
             "Ebene",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Angle {
-                    axis: AxisRef::Standard(StdAxis::X),
-                    angle: 30.0,
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Angle {
+                axis: AxisRef::Standard(StdAxis::X),
+                angle: 30.0,
+            })),
         )
         .unwrap();
     let frame = d.plane_frame(p).unwrap();
@@ -1062,12 +1060,10 @@ fn oblique_cone_section_in_sketch_follows_the_body() {
     let p = d
         .add_feature(
             "Ebene",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Angle {
-                    axis: AxisRef::Standard(StdAxis::X),
-                    angle: 30.0,
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Angle {
+                axis: AxisRef::Standard(StdAxis::X),
+                angle: 30.0,
+            })),
         )
         .unwrap();
     let frame = d.plane_frame(p).unwrap();
@@ -1150,12 +1146,10 @@ fn cone_section_follows_across_the_seam() {
     let p = d
         .add_feature(
             "Ebene",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Angle {
-                    axis: AxisRef::Standard(StdAxis::Z),
-                    angle: -(2f64.atan().to_degrees()),
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Angle {
+                axis: AxisRef::Standard(StdAxis::Z),
+                angle: -(2f64.atan().to_degrees()),
+            })),
         )
         .unwrap();
     let frame = d.plane_frame(p).unwrap();
@@ -1199,12 +1193,10 @@ fn form_switch_of_a_huge_ellipse_is_a_lost_reference() {
     let p = d
         .add_feature(
             "Ebene",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Angle {
-                    axis: AxisRef::Standard(StdAxis::X),
-                    angle: 2f64.atan().to_degrees(),
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Angle {
+                axis: AxisRef::Standard(StdAxis::X),
+                angle: 2f64.atan().to_degrees(),
+            })),
         )
         .unwrap();
     let frame = d.plane_frame(p).unwrap();
