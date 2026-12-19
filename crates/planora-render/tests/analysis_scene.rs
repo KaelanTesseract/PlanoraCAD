@@ -382,6 +382,7 @@ fn selected_face_gets_tint_not_color() {
             face: chosen.face,
         })]
         .into(),
+        previews: Default::default(),
     };
     let palette = Palette::dark();
     let data = build_analysis(
@@ -498,6 +499,7 @@ fn restyle_changes_only_colors() {
             face: chosen.face,
         })]
         .into(),
+        previews: Default::default(),
     };
     restyle_analysis(&mut data, &bodies, &highlight, &[], &styles, &palette);
 
@@ -636,6 +638,7 @@ fn restyle_reaches_pole_copies() {
             face: mesh.face_ranges[0].face,
         })]
         .into(),
+        previews: Default::default(),
     };
     let built = build_analysis(
         &bodies,

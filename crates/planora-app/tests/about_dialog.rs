@@ -19,6 +19,10 @@ use planora_project::library::Library;
 const BIG: Vec2 = vec2(1400.0, 900.0);
 const MID: Vec2 = vec2(1100.0, 700.0);
 const SMALL: Vec2 = vec2(800.0, 600.0);
+/// Kleinstes Fenster, in dem das obere Feld (Menü bis „Hilfe“ und ein Tab) ganz hineinpasst.
+/// Bis TP 7 waren es 800 Punkte; seit dem Menü „Auswählen“ (TP 8) ist die Menüleiste breiter,
+/// das Feld passt erst ab 866,5 Punkten (gemessen; bei 866,25 ragt es hinaus).
+const NARROW: Vec2 = vec2(867.0, 600.0);
 const FULL: Vec2 = vec2(1920.0, 1080.0);
 
 fn context() -> egui::Context {
@@ -328,8 +332,9 @@ fn small_icon_is_shown_only_when_the_whole_field_fits() {
     assert!(icon.right() <= shot.rect("Datei").unwrap().left());
     assert_no_scroll(&shot, top, "1920x1080");
 
-    // Mittleres und kleines Fenster: kein Zeichen, das Feld wie vor dem Logo, „+“ passt.
-    for size in [MID, SMALL] {
+    // Mittleres und kleines Fenster ([`NARROW`], seit dem Menü „Auswählen“ statt 800): kein
+    // Zeichen, das Feld wie vor dem Logo, „+“ passt.
+    for size in [MID, NARROW] {
         let c = context();
         let mut app = new_app();
         let shot = settle(&c, &mut app, size);
@@ -396,19 +401,20 @@ fn icon_rule_is_consistent_around_the_threshold() {
 
 #[test]
 fn top_field_keeps_its_width_rules_with_the_icon() {
-    // Mit dem Zeichen reicht das Feld bei 800 Punkten Fensterbreite noch für Menü und einen Tab,
-    // und es überlappt kein anderes Feld.
+    // Mit dem Zeichen reicht das Feld bei der kleinsten passenden Fensterbreite ([`NARROW`]; bis
+    // TP 7 800 Punkte, seit dem Menü „Auswählen“ 867) noch für Menü und einen Tab, und es
+    // überlappt kein anderes Feld.
     let c = context();
     let mut app = new_app();
-    settle(&c, &mut app, SMALL);
+    settle(&c, &mut app, NARROW);
     let top = field(&c, "oben");
     assert!(
-        top.width() <= SMALL.x - 2.0 * planora_app::shell::SHELL_INSET + 0.5,
+        top.width() <= NARROW.x - 2.0 * planora_app::shell::SHELL_INSET + 0.5,
         "{top:?}"
     );
     // Das letzte Menü ist „Hilfe“.
     let menu_right = {
-        let shot = settle(&c, &mut app, SMALL);
+        let shot = settle(&c, &mut app, NARROW);
         shot.rect(&planora_app::app::help_menu_title())
             .unwrap()
             .right()

@@ -413,19 +413,27 @@ fn model_defaults_and_conflicts_with_all_actions() {
 #[test]
 fn fusion_keys_without_a_function_are_not_bound() {
     let km = Keymap::defaults();
-    // M Verschieben, H Bohrung, Q Drücken/Ziehen, 1/2/3 Auswahlarten, Strg+B Alles neu
-    // berechnen, Strg+C/X/V: gibt es (noch) nicht. A Erscheinungsbild gibt es seit Task 5.
+    // M Verschieben, H Bohrung, Q Drücken/Ziehen, Strg+B Alles neu berechnen, Strg+C/X/V:
+    // gibt es (noch) nicht. A Erscheinungsbild gibt es seit Task 5, 1/2/3 Auswahlwerkzeuge seit
+    // TP 8.
     assert_eq!(
         km.action_for_key(Area::Model, &chord(Key::A, false, false, false)),
         Some(Action::Appearance)
     );
+    for (k, a) in [
+        (Key::Num1, Action::SelectWindow),
+        (Key::Num2, Action::SelectFreehand),
+        (Key::Num3, Action::SelectPaint),
+    ] {
+        assert_eq!(
+            km.action_for_key(Area::Model, &chord(k, false, false, false)),
+            Some(a)
+        );
+    }
     for c in [
         chord(Key::M, false, false, false),
         chord(Key::H, false, false, false),
         chord(Key::Q, false, false, false),
-        chord(Key::Num1, false, false, false),
-        chord(Key::Num2, false, false, false),
-        chord(Key::Num3, false, false, false),
         chord(Key::B, true, false, false),
         chord(Key::C, true, false, false),
         chord(Key::X, true, false, false),

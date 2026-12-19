@@ -128,6 +128,7 @@ pub mod revolve_grip;
 pub mod section_analysis;
 pub mod section_cache;
 pub mod section_tool;
+pub mod select_drag;
 pub mod select_filter;
 pub mod selection;
 pub mod settings_window;

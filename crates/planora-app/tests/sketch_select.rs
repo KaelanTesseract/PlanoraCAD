@@ -638,14 +638,15 @@ fn panning_stays_on_its_buttons() {
     assert!(!box_active(&s));
     assert_selected(&s, &curve_items(&c[1..]));
 
-    // Umschalt+links auf einer Linie bleibt Schwenken, auch im Auswahlwerkzeug.
+    // Umschalt+links schwenkt seit TP 8 nicht mehr (die Vorgabe ist entfallen), auch nicht auf
+    // einer Linie im Auswahlwerkzeug.
     let target = s.camera.target;
     let (on_line, to) = (screen(&s, (0.0, 0.0)), screen(&s, (15.0, 10.0)));
     play(&ctx, &mut s, full_drag(on_line, to, LEFT, true));
-    assert_ne!(s.camera.target, target, "Umschalt+links auf der Linie");
+    assert_eq!(s.camera.target, target, "Umschalt+links auf der Linie");
     assert_selected(&s, &curve_items(&c[1..]));
 
-    // In einem anderen Werkzeug schwenkt Umschalt+links auch auf freier Fläche.
+    // In einem anderen Werkzeug schwenkt Umschalt+links seit TP 8 auch auf freier Fläche nicht.
     {
         let (se, sk) = s.session_sketch_mut().unwrap();
         se.set_tool(sk, Tool::Rectangle);
@@ -653,7 +654,7 @@ fn panning_stays_on_its_buttons() {
     s.camera = home;
     let target = s.camera.target;
     play(&ctx, &mut s, full_drag(free, to, LEFT, true));
-    assert_ne!(s.camera.target, target, "Rechteck: Umschalt+links");
+    assert_eq!(s.camera.target, target, "Rechteck: Umschalt+links");
     assert!(!box_active(&s));
 }
 

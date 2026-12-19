@@ -177,6 +177,7 @@ fn body_color_is_kept_without_selection_tint() {
     let selected = Highlight {
         hover: Some(Pick::Face(FaceRef { body: 0, face })),
         selected: [Pick::Face(FaceRef { body: 0, face })].into(),
+        previews: Default::default(),
     };
     let styled = build_scene_styled(
         &[&mesh],

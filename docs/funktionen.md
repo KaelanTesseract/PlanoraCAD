@@ -32,6 +32,7 @@ Die Texte stammen aus der Entwicklung und sind entsprechend genau. Viele Abschni
 - [Interferenz](#interferenz)
 - [Messen](#messen)
 - [Material und physikalische Eigenschaften](#material-und-physikalische-eigenschaften)
+- [3D-Auswahl](#3d-auswahl)
 - [Feature-Baum](#feature-baum)
 - [Zeitleiste](#zeitleiste)
 - [Speichern, Projekte und Versionen](#speichern-projekte-und-versionen)
@@ -941,6 +942,25 @@ Offene Punkte stehen in `docs/superpowers/offene-punkte.md` (Abschnitte „Messe
 
 Offene Punkte stehen in `docs/superpowers/offene-punkte.md` (Abschnitte „Material 10b“ und „Vorgemerkt für andere Teilprojekte“).
 
+## 3D-Auswahl
+
+In der 3D-Ansicht wählst du wie in Fusion mit der linken Taste.
+
+- **Klick:** wählt, was unter dem Zeiger liegt. Mit Umschalt kommt es zur Auswahl dazu, mit Strg wird es hinzugefügt oder wieder herausgenommen. Ein Klick ins Leere ohne Strg und Umschalt hebt die Auswahl auf, ebenso Esc.
+- **Ziehen:** Linksziehen zieht eine Auswahl auf (ab 4 Bildpunkten), egal ob auf leerem Grund oder auf einem Körper. Welches Werkzeug gilt, stellst du im Menü „Auswählen“ oder mit den Tasten ein:
+  - **Fensterauswahl (1):** ein Rechteck. Von links nach rechts (durchgezogener Rahmen) zählt nur, was ganz drin liegt; von rechts nach links (gestrichelt) alles, was das Rechteck berührt.
+  - **Freihandauswahl (2):** ein frei gezeichneter Linienzug, der beim Loslassen geschlossen wird. Endet er rechts vom Anfang, zählt nur Umschlossenes, sonst alles Berührte.
+  - **Malauswahl (3):** alles, worüber der Zeiger fährt, kommt dazu (wie lauter einzelne Klicks).
+- Beim Ziehen gilt wieder: ohne Taste ersetzt das Ergebnis die Auswahl, Umschalt fügt hinzu, Strg schaltet um. Maßgeblich sind die Tasten beim Beginn des Ziehens.
+- Während des Ziehens leuchtet in der Hover-Farbe, was gewählt würde. Bei sehr großen Modellen (wenn die Rechnung länger als 8 ms braucht) zeigt PlanoraCAD für den Rest des Ziehens nur den Rahmen; gewählt wird beim Loslassen trotzdem.
+- **Abbrechen:** Esc oder ein Rechtsklick während des Ziehens; die Auswahl bleibt dann, wie sie war.
+- Fenster und Freihand wählen ganze Körper, wenn sie ganz (bzw. bei Kreuzung teilweise) im Bereich liegen, dazu Skizzenkurven und -punkte, Konstruktionsebenen und -achsen, Netzkörper und Leinwände. Flächen, Kanten und Ecken wählen sie, wenn der Filter „Körper“ aus ist (etwa über eine Priorität).
+- **Auswählen → Auswahlpriorität:** Körper-, Flächen- oder Kantenpriorität. Dann wird nur diese Art gewählt; noch einmal gewählt, gilt wieder der vorige Filter.
+- **Auswählen → Auswahlfilter:** je Art ein Häkchen (Körper, Körperkanten, Körperflächen, Körperecken, Leinwand, Netzkörper, Skizzenkurven, Skizzenpunkte, Konstruktionsgeometrie); „Alles auswählen“ schaltet alle Arten ein. „Durch alles wählen“ nimmt bei Fenster und Freihand auch Verdecktes mit; Klick und Malen wählen immer das Vorderste.
+- Werkzeug, Priorität und Filter gelten für alle Tabs, bis du PlanoraCAD schließt; sie werden nicht gespeichert und stehen nicht im Rückgängig.
+- Solange ein Fenster etwas im Modell auswählen lässt (etwa „Messen“ oder eine Ebene), zieht Linksziehen keine Auswahl auf.
+- **Drehen und Schwenken:** Umschalt und mittlere Taste drehen, die mittlere Taste schwenkt. Am Navigationswürfel dreht weiter die linke Taste.
+
 ## Feature-Baum
 
 Alles, was du baust, steht als Liste von Schritten im Dokument: Quader, Skizze, Extrusion, Drehung, Kombinieren, Verschiebung. Die Reihenfolge ist die Reihenfolge der Entstehung. Der Feature-Baum links zeigt eine Zeile je Körper (mit Auge und Farbquadrat), dazu die Ordner Skizzen, Zeichnungen und Ursprung; alle Schritte stehen in der Zeitleiste unten.
@@ -1185,7 +1205,7 @@ Die Tasten sind ab Werk wie in gängigen CAD-Programmen: zum Beispiel E extrudie
 
 - **Ändern:** Menü „Datei → Einstellungen …“, Abschnitt „Tastenkürzel“. In der Zeile „Ändern“ wählen, dann die neue Taste drücken. Ist die Taste schon vergeben, fragt das Programm, ob getauscht werden soll. „Zurücksetzen“ holt die Voreinstellung zurück.
 - **Nachschlagen:** „Ansicht → Tastenkürzel …“ oder die Taste S öffnet eine Übersicht mit Suchfeld. Man kann nach dem Namen oder nach der Taste suchen.
-- **Maus in der 3D-Ansicht:** Die mittlere Taste schwenkt, Umschalt und mittlere Taste drehen, das Rad zoomt. Die linke Taste dreht weiter (aber nicht mehr, wenn Strg oder Alt gehalten wird). In der Skizze mit dem Auswahlwerkzeug zieht Umschalt und linke Taste auf freier Fläche einen Rahmen. Auch die Mausbewegungen lassen sich in den Einstellungen ändern.
+- **Maus in der 3D-Ansicht:** Die mittlere Taste schwenkt, Umschalt und mittlere Taste drehen, das Rad zoomt. Die linke Taste wählt (Klick, Fenster, Freihand oder Malen, siehe [3D-Auswahl](#3d-auswahl)) und dreht nur noch am Navigationswürfel; auch Umschalt und linke Taste schwenken nicht mehr. In der Skizze mit dem Auswahlwerkzeug zieht Umschalt und linke Taste auf freier Fläche einen Rahmen. Auch die Mausbewegungen lassen sich in den Einstellungen ändern.
 - Während du in ein Feld tippst oder ein Fenster offen ist, lösen die Tasten für Modell, Skizze und Zeichnung nichts aus.
 
 Welche üblichen Kürzel noch fehlen, weil es die Funktion noch nicht gibt, steht in `docs/superpowers/offene-punkte.md`, Abschnitt „Tastenkürzel“.

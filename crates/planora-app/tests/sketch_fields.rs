@@ -815,7 +815,9 @@ fn cube_and_home_work_in_sketch_mode_without_adding_points() {
 #[test]
 fn painted_sketch_fields_do_not_overlap_at_five_sizes() {
     for size in [
-        vec2(800.0, 600.0),
+        // Kleinstes Fenster, in das das obere Feld passt: seit dem Menü „Auswählen“ (TP 8) 867
+        // statt 800 Punkte breit (siehe `about_dialog::NARROW`).
+        vec2(867.0, 600.0),
         vec2(1100.0, 700.0),
         vec2(1400.0, 900.0),
         vec2(1920.0, 1080.0),
@@ -904,6 +906,36 @@ fn drag_with(
     }
     frame(c, app, size, vec![press(from + step * 4.0, false)]);
     frame(c, app, size, vec![]);
+}
+
+/// Drehen mit Umschalt+Mitte (seit TP 8 die Vorgabe; Linksziehen wählt im Modell) von `from`
+/// 40 px in Richtung `toward`.
+fn orbit_from(c: &egui::Context, app: &mut PlanoraApp, size: Vec2, from: Pos2, toward: Pos2) {
+    let shift = Event::ModifiersChanged(Modifiers::SHIFT);
+    let press = |p: Pos2, pressed: bool| Event::PointerButton {
+        pos: p,
+        button: PointerButton::Middle,
+        pressed,
+        modifiers: Modifiers::SHIFT,
+    };
+    let step = (toward - from).normalized() * 10.0;
+    frame(c, app, size, vec![shift.clone(), moved(from)]);
+    frame(
+        c,
+        app,
+        size,
+        vec![shift.clone(), moved(from), press(from, true)],
+    );
+    for i in 1..=4 {
+        frame(
+            c,
+            app,
+            size,
+            vec![shift.clone(), moved(from + step * i as f32)],
+        );
+    }
+    frame(c, app, size, vec![shift, press(from + step * 4.0, false)]);
+    frame(c, app, size, vec![Event::ModifiersChanged(Modifiers::NONE)]);
 }
 
 /// Kamera (Abstand, Ziel, Drehung) für den Vergleich.
@@ -1014,7 +1046,7 @@ fn edges_of_a_model_field_do_not_leak_to_the_viewport() {
             before,
             "Mausrad 2 px innen am Rand {edge} zoomt"
         );
-        drag_from(&c, &mut app, SIZE, q, right.center());
+        orbit_from(&c, &mut app, SIZE, q, right.center());
         assert_eq!(cam(&mut app), before, "Ziehen am Rand {edge} dreht");
     }
     // Gegenprobe 2 px außerhalb der linken Kante: Mausrad zoomt, Ziehen dreht.
@@ -1023,7 +1055,7 @@ fn edges_of_a_model_field_do_not_leak_to_the_viewport() {
     frame(&c, &mut app, SIZE, vec![]);
     let zoomed = cam(&mut app);
     assert_ne!(zoomed.0, before.0, "2 px außen zoomt");
-    drag_from(&c, &mut app, SIZE, q, q - vec2(100.0, 0.0));
+    orbit_from(&c, &mut app, SIZE, q, q - vec2(100.0, 0.0));
     let after = cam(&mut app);
     assert!(
         (after.2, after.3) != (zoomed.2, zoomed.3),

@@ -429,13 +429,21 @@ fn clicks_on_the_cube_do_not_select_behind() {
         "kein Orbit vom Home-Knopf"
     );
     assert_eq!(s.primary_pick(), None);
-    // Daneben dreht das Ziehen die Ansicht, und ein Klick daneben wählt.
-    drag(&ctx, &mut s, pos2(350.0, 300.0), pos2(320.0, 325.0));
-    assert_ne!(
+    // Daneben erreicht das Ziehen die Ansicht: Seit TP 8 zieht es ein Auswahlfenster auf (eine
+    // Kreuzung um die Mitte wählt, was dort liegt) und dreht nicht; ein Klick daneben wählt.
+    drag(
+        &ctx,
+        &mut s,
+        FREE.center() + vec2(30.0, 25.0),
+        FREE.center() - vec2(30.0, 25.0),
+    );
+    assert_eq!(
         (s.camera.yaw, s.camera.pitch),
         (yaw, pitch),
-        "Orbit daneben"
+        "kein Orbit daneben"
     );
+    assert!(s.primary_pick().is_some(), "Fenster daneben wählt");
+    s.set_selection(None);
     click(&ctx, &mut s, FREE.center());
     assert!(s.primary_pick().is_some(), "Klick daneben wählt");
 }

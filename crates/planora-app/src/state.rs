@@ -304,6 +304,9 @@ pub struct AppState {
     pub tools: SelectionTools,
     /// Hat dieser Tab `tools` geändert und der Arbeitsbereich muss es noch weitergeben?
     pub tools_changed: bool,
+    /// Laufende Ziehauswahl der Ansicht (Fenster, Freihand, Malen; TP 8). Nicht gespeichert,
+    /// nicht im Rückgängig.
+    pub drag_select: Option<crate::select_drag::DragSelect>,
     pub camera: OrbitCamera,
     pub scene: Arc<SceneData>,
     pub scene_version: u64,
@@ -1315,6 +1318,7 @@ impl AppState {
             hover: None,
             tools: SelectionTools::default(),
             tools_changed: false,
+            drag_select: None,
             camera: OrbitCamera::default(),
             scene: Arc::new(SceneData::default()),
             scene_version: 0,
@@ -3461,6 +3465,8 @@ impl AppState {
         let highlight = Highlight {
             hover: self.hover,
             selected: self.selection.items().into(),
+            // Vorschau einer laufenden Ziehauswahl in der Hover-Farbe (TP 8).
+            previews: self.drag_preview().into(),
         };
         let mut marked: Vec<Pick> = self.marked_edges.iter().map(|e| Pick::Edge(*e)).collect();
         // Flächen und Kanten, die ein offener Dialog gewählt hat (Task H3).
@@ -3765,8 +3771,7 @@ impl AppState {
     /// (`selected_feature`) oder unter dem Mauszeiger.
     pub fn plane_highlighted(&self, id: FeatureId) -> bool {
         let this = Some(Pick::Plane(id));
-        this.is_some_and(|p| self.selection.contains(&p))
-            || self.hover == this
+        this.is_some_and(|p| self.selection.contains(&p) || self.is_hovered(&p))
             || self.selected_feature == Some(id)
             || self.dialog_marked(&IncludePick::Plane(planora_feature::PlaneId::Feature(id)))
     }
@@ -4008,8 +4013,7 @@ impl AppState {
     /// (`selected_feature`) oder unter dem Mauszeiger.
     pub fn axis_highlighted(&self, id: FeatureId) -> bool {
         let this = Some(Pick::Axis(id));
-        this.is_some_and(|p| self.selection.contains(&p))
-            || self.hover == this
+        this.is_some_and(|p| self.selection.contains(&p) || self.is_hovered(&p))
             || self.selected_feature == Some(id)
     }
 

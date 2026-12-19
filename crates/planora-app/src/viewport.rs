@@ -993,19 +993,30 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     }
 
     // Navigationswürfel und Home-Knopf: eigene Schaltflächen über der Ansicht (auch im
-    // Skizzen-Modus). Sie nehmen Klicks auf, damit nichts dahinter gewählt wird. Ziehen am
-    // Würfel wirkt wie in der Ansicht nach der Tastenbelegung (Modell und Skizze; links dreht,
-    // Umschalt+links schwenkt). Mit der Primärtaste gilt schon ab `CUBE_DRAG_THRESHOLD` als
-    // gezogen; das Loslassen löst dann keinen Regionsklick aus.
+    // Skizzen-Modus). Sie nehmen Klicks auf, damit nichts dahinter gewählt wird. Linksziehen am
+    // Würfel dreht fest (wie der ViewCube in Fusion, unabhängig von der Belegung; mit
+    // Umschalttasten nichts), andere Tasten wirken wie in der Ansicht nach der Belegung. Mit der
+    // Primärtaste gilt schon ab `CUBE_DRAG_THRESHOLD` als gezogen; das Loslassen löst dann
+    // keinen Regionsklick aus.
     let cube_response = ui.interact(
         cube,
         ui.scope_id().with("planora-view-cube"),
         Sense::click_and_drag(),
     );
     let cube_dragging = cube_drag_active(ui, &cube_response);
+    let primary_held = ui.input(|i| i.pointer.primary_down());
     let cube_action = if cube_dragging && cube_response.is_pointer_button_down_on() {
-        keymap::mouse::held_action(&km, ui, NAV)
+        // Linksziehen ohne Umschalttasten dreht fest, unabhängig von der Belegung (TP 8);
+        // mit Umschalttasten geschieht nichts.
+        let plain = ui.input(|i| {
+            let m = i.modifiers;
+            !(m.ctrl || m.command || m.shift || m.alt)
+        });
+        plain.then_some(Action::ViewOrbit)
+    } else if primary_held {
+        None
     } else {
+        // Andere Tasten (Mitte) wie in der Ansicht nach der Belegung.
         keymap::mouse::drag_action(&km, ui, &cube_response, NAV)
     };
     let d = ui.input(|i| i.pointer.delta());
@@ -1061,6 +1072,12 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     // Grundebene und Leinwand unter dem Zeiger gelten nur für dieses Bild.
     state.origin_hover = None;
     state.canvas_hover = None;
+    // Beginnt während einer Ziehauswahl ein Wahlmodus oder eine Skizze, endet sie ohne Wirkung.
+    if state.drag_select.as_ref().is_some_and(|d| !d.cancelled)
+        && (sketching || grips_busy || state.view_select_blocked())
+    {
+        state.cancel_drag_select();
+    }
     if !sketching && state.material_drag.is_some() {
         // Ein Material aus „Physisches Material“ wird gezogen (10b): Körper unter dem Zeiger
         // hervorheben, Loslassen weist zu; sonst nichts (kein Wählen, kein Messen).
@@ -1213,6 +1230,12 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
             }
             None => hover_plane_click(state, None),
         }
+    } else if !sketching
+        && !grips_busy
+        && crate::select_drag::input(ui, &response, rect, state, &km)
+    {
+        // Ziehauswahl (Fenster, Freihand, Malen; TP 8): Klick, Hover, Esc und Rechtsklick der
+        // Ansicht gelten in diesem Bild nicht.
     } else if !sketching {
         // Auswahl (nicht über dem Würfel; dort ist die Ansicht nicht „hovered“)
         match response.hover_pos() {
@@ -1465,6 +1488,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     overlay.extend(crate::draft_dialog::pick_outlines(state, rect));
     overlay.extend(crate::access_dialog::pick_outlines(state, rect));
     overlay.extend(crate::center_of_mass::glyph_shapes(state, rect));
+    // Rahmen, Linienzug oder Weg einer laufenden Ziehauswahl (TP 8) obenauf.
+    overlay.extend(crate::select_drag::shapes(state, rect));
     painter.set(sketches_slot, Shape::Vec(overlay));
     // Griffe eines Einfügen-Fensters über allem (Modell und Skizze).
     sketch_view::paint_insert_grips(&painter, rect, state);

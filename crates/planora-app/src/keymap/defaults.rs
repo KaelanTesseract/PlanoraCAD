@@ -73,12 +73,12 @@ action_table! {
     Undo, "bearbeiten.rueckgaengig", "action-undo", All, [ctrl(Key::Z)];
     /// Strg+Y wie Fusion, Strg+Umschalt+Z wie bisher.
     Redo, "bearbeiten.wiederholen", "action-redo", All, [ctrl(Key::Y), ctrl_shift(Key::Z)];
-    /// Mitte wie Fusion, Umschalt+links wie bisher.
-    ViewPan, "ansicht.schwenken", "action-view-pan", All,
-        [drag(MouseButton::Middle, false), drag(MouseButton::Left, true)];
-    /// Umschalt+Mitte wie Fusion, links als Zusatz (wie bisher).
-    ViewOrbit, "ansicht.drehen", "action-view-orbit", All,
-        [drag(MouseButton::Middle, true), drag(MouseButton::Left, false)];
+    /// Mitte wie Fusion. Umschalt+links schwenkt nicht mehr (TP 8): Es fügt ein
+    /// Auswahlfenster hinzu.
+    ViewPan, "ansicht.schwenken", "action-view-pan", All, [drag(MouseButton::Middle, false)];
+    /// Umschalt+Mitte wie Fusion. Linksziehen dreht nicht mehr (TP 8): Es zieht ein
+    /// Auswahlfenster auf. Der Navigationswürfel dreht weiter mit links (fest).
+    ViewOrbit, "ansicht.drehen", "action-view-orbit", All, [drag(MouseButton::Middle, true)];
     /// Strg+Rad zusätzlich: so zoomt auch das Zusammenziehen auf Windows-Touchpads (kommt als
     /// Strg+Rad).
     ViewZoom, "ansicht.zoomen", "action-view-zoom", All, [WHEEL, CTRL_WHEEL];
@@ -137,6 +137,21 @@ action_table! {
     /// Öffnet das Fenster „Tastenkürzel“ mit aktivem Suchfeld (Fusion „Shortcuts“); wie
     /// „Ansicht → Tastenkürzel …“. In der Skizze gilt [`Action::SketchShowShortcuts`].
     ShowShortcuts, "ansicht.tastenkuerzel", "action-show-shortcuts", Model, [key(Key::S)];
+    // Menü „Auswählen“ (TP 8): Werkzeug der Ziehauswahl, Priorität und „Durch alles wählen“.
+    /// Fusion „Fensterauswahl“ (1).
+    SelectWindow, "auswahl.fenster", "action-select-window", Model, [key(Key::Num1)];
+    /// Fusion „Freihandauswahl“ (2).
+    SelectFreehand, "auswahl.freihand", "action-select-freehand", Model, [key(Key::Num2)];
+    /// Fusion „Malauswahl“ (3).
+    SelectPaint, "auswahl.malen", "action-select-paint", Model, [key(Key::Num3)];
+    /// Fusion „Körperpriorität auswählen“ (ein- und ausschalten); ohne Vorgabetaste, belegbar.
+    SelectPriorityBody, "auswahl.prioritaet_koerper", "action-select-priority-body", Model, [];
+    /// Fusion „Flächenpriorität auswählen“; ohne Vorgabetaste, belegbar.
+    SelectPriorityFace, "auswahl.prioritaet_flaeche", "action-select-priority-face", Model, [];
+    /// Fusion „Kantenpriorität auswählen“; ohne Vorgabetaste, belegbar.
+    SelectPriorityEdge, "auswahl.prioritaet_kante", "action-select-priority-edge", Model, [];
+    /// Fusion „Durch alles wählen“ (umschalten); ohne Vorgabetaste, belegbar.
+    SelectThrough, "auswahl.durch_alles", "action-select-through", Model, [];
     // Menü „Konstruieren“ (Skizzen 6): die Fenster der Konstruktionsebenen; ohne Vorgabetaste
     // wie in Fusion, belegbar.
     /// Fusion „Versatzebene“.
@@ -447,6 +462,21 @@ action_table! {
 }
 
 impl Action {
+    /// Werkzeug, Priorität oder „Durch alles wählen“ des Menüs „Auswählen“ (TP 8)? Sie ändern
+    /// nichts am Dokument und gelten auch in alten Versionen.
+    pub fn selection_tool(self) -> bool {
+        matches!(
+            self,
+            Action::SelectWindow
+                | Action::SelectFreehand
+                | Action::SelectPaint
+                | Action::SelectPriorityBody
+                | Action::SelectPriorityFace
+                | Action::SelectPriorityEdge
+                | Action::SelectThrough
+        )
+    }
+
     /// Merkt sich „Letzten Befehl wiederholen“ diese Aktion? Nur Erzeugen- und
     /// Bearbeiten-Befehle mit eigenem Fenster oder Werkzeug und die Werkzeuge der Skizze (mit
     /// eigenem Gedächtnis); nicht Datei, Rückgängig, Ansicht, Sichtbarkeit, Löschen, die

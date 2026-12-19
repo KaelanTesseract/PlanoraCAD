@@ -152,6 +152,21 @@ pub fn held_action(km: &Keymap, ui: &egui::Ui, allowed: &[Action]) -> Option<Act
     )
 }
 
+/// Hat eine Aktion aus `allowed` eine Ziehgeste mit der linken Taste und genau den gerade
+/// gehaltenen Umschalttasten? Dann gehört Linksziehen in der 3D-Ansicht der Navigation (eigene
+/// Belegung), nicht der Ziehauswahl (TP 8).
+pub fn primary_navigates(km: &Keymap, ui: &egui::Ui, allowed: &[Action]) -> bool {
+    !capturing(ui)
+        && pick(
+            km,
+            allowed,
+            held_modifiers(ui),
+            |b| b == MouseButton::Left,
+            |_| false,
+        )
+        .is_some()
+}
+
 /// Das Mausrad dieses Bilds, wenn eine Radgeste von [`Action::ViewZoom`] genau die
 /// Umschalttasten des Drehens hat: `scroll` in Punkten wie `smooth_scroll_delta().y` (positiv =
 /// Rad nach vorn) und `factor`, der Zoomfaktor, in den egui Strg+Rad umrechnet (1 ohne Strg).

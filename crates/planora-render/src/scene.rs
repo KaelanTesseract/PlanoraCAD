@@ -59,6 +59,9 @@ pub enum Pick {
 pub struct Highlight {
     pub hover: Option<Pick>,
     pub selected: Arc<[Pick]>,
+    /// Weitere Elemente in der Hover-Farbe: die Vorschau einer laufenden Fenster-, Freihand- oder
+    /// Malauswahl (TP 8).
+    pub previews: Arc<[Pick]>,
 }
 
 impl Highlight {
@@ -67,7 +70,13 @@ impl Highlight {
         Self {
             hover,
             selected: selected.into_iter().collect(),
+            previews: Arc::from([]),
         }
+    }
+
+    /// Wird `pick` in der Hover-Farbe gezeichnet (unter dem Zeiger oder in der Vorschau)?
+    pub fn is_hovered(&self, pick: &Pick) -> bool {
+        self.hover == Some(*pick) || self.previews.contains(pick)
     }
 
     /// Gehört `pick` zur Auswahl?
@@ -292,7 +301,7 @@ pub(crate) fn face_look(
         || marked.contains(&this)
     {
         Some(palette.face_selected)
-    } else if highlight.hover == Some(this) || highlight.hover == Some(Pick::Body(body)) {
+    } else if highlight.is_hovered(&this) || highlight.is_hovered(&Pick::Body(body)) {
         Some(palette.face_hover)
     } else {
         None
@@ -398,7 +407,7 @@ pub fn build_scene_styled(
             });
             let color = if highlight.is_selected(&this) || marked.contains(&this) {
                 palette.edge_selected
-            } else if highlight.hover == Some(this) {
+            } else if highlight.is_hovered(&this) {
                 palette.edge_hover
             } else if let Some(&c) = edge_colors.get(&line.edge) {
                 c
@@ -427,7 +436,13 @@ pub fn build_scene_styled(
             .selected
             .iter()
             .map(|p| (p, palette.edge_selected))
-            .chain(highlight.hover.iter().map(|p| (p, palette.edge_hover)));
+            .chain(
+                highlight
+                    .hover
+                    .iter()
+                    .chain(highlight.previews.iter())
+                    .map(|p| (p, palette.edge_hover)),
+            );
         for (pick, color) in vertex_marks {
             let Pick::Vertex { body: b, edge, end } = *pick else {
                 continue;
@@ -489,6 +504,7 @@ mod tests {
         let sel = Highlight {
             hover: None,
             selected: vec![v].into(),
+            previews: Default::default(),
         };
         let scene = build_scene(&[&m], &sel, &palette);
         let extra = &scene.line_vertices[plain.line_vertices.len()..];
@@ -497,6 +513,7 @@ mod tests {
         let hov = Highlight {
             hover: Some(v),
             selected: Vec::new().into(),
+            previews: Default::default(),
         };
         let scene = build_scene(&[&m], &hov, &palette);
         let extra = &scene.line_vertices[plain.line_vertices.len()..];
@@ -506,6 +523,7 @@ mod tests {
         let body = Highlight {
             hover: Some(Pick::Body(0)),
             selected: Vec::new().into(),
+            previews: Default::default(),
         };
         let scene = build_scene(&[&m], &body, &palette);
         assert!(
@@ -555,6 +573,7 @@ mod tests {
         let hl = Highlight {
             hover: None,
             selected: Arc::from([Pick::Face(FaceRef { body: 0, face })]),
+            previews: Default::default(),
         };
         let rot_stil = [BodyStyle::layered(Some((rot, 0.0)), None, Vec::new())];
         let gewaehlt = build_scene_styled(&[&a], &hl, &[], &rot_stil, &palette);

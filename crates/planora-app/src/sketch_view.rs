@@ -1316,6 +1316,7 @@ fn push_styled(
 fn shown_planes(state: &AppState) -> Vec<(planora_render::PlaneRect, bool)> {
     let origins = state.origin_plane_rects().into_iter().map(|(p, r)| {
         let lit = state.origin_hover == Some(p)
+            || state.drag_preview().contains(&Pick::OriginPlane(p))
             || state.selected_origin_plane() == Some(p)
             || state.dialog_marked(&crate::state::IncludePick::Plane(
                 planora_feature::PlaneId::Standard(p),
@@ -1756,7 +1757,7 @@ pub fn finished_sketch_strokes(state: &AppState, view: &StrokeView, out: &mut Ve
             let chosen = state.selection.contains(&this);
             let base = if marked || chosen {
                 col.selected
-            } else if state.hover == Some(this) {
+            } else if state.is_hovered(&this) {
                 col.preview
             } else if projected.contains(&c) {
                 col.projected
@@ -1829,6 +1830,10 @@ pub fn finished_sketch_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
         Some(Shape::circle_stroke(at, 4.5, Stroke::new(2.0, color)))
     };
     out.extend(marker(state.hover, col.preview));
+    // Vorschau einer laufenden Ziehauswahl (TP 8).
+    for &p in state.drag_preview() {
+        out.extend(marker(Some(p), col.preview));
+    }
     for &p in state.selection.items() {
         out.extend(marker(Some(p), col.selected));
     }

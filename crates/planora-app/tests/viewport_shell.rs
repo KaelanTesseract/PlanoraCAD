@@ -122,13 +122,25 @@ fn click(ctx: &egui::Context, s: &mut AppState, x: f32, y: f32) {
     }
 }
 
-/// Ziehen von `from` nach `to` in `steps` Schritten; liefert `yaw` nach jedem Schritt.
+/// Drehen mit Umschalt+Mitte (seit TP 8 die einzige Vorgabe; Linksziehen wählt) von `from`
+/// nach `to` in sechs Schritten; liefert `yaw` nach jedem Schritt.
 fn drag(ctx: &egui::Context, s: &mut AppState, from: (f32, f32), to: (f32, f32)) -> Vec<f32> {
-    frame(ctx, s, vec![moved(from.0, from.1)], false);
+    let shift = Event::ModifiersChanged(Modifiers::SHIFT);
+    let middle = |x: f32, y: f32, pressed: bool| Event::PointerButton {
+        pos: pos2(x, y),
+        button: PointerButton::Middle,
+        pressed,
+        modifiers: Modifiers::SHIFT,
+    };
+    frame(ctx, s, vec![shift.clone(), moved(from.0, from.1)], false);
     frame(
         ctx,
         s,
-        vec![moved(from.0, from.1), button(from.0, from.1, true)],
+        vec![
+            shift.clone(),
+            moved(from.0, from.1),
+            middle(from.0, from.1, true),
+        ],
         false,
     );
     let mut yaws = Vec::new();
@@ -136,10 +148,16 @@ fn drag(ctx: &egui::Context, s: &mut AppState, from: (f32, f32), to: (f32, f32))
     for i in 1..=steps {
         let t = i as f32 / steps as f32;
         let p = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
-        frame(ctx, s, vec![moved(p.0, p.1)], false);
+        frame(ctx, s, vec![shift.clone(), moved(p.0, p.1)], false);
         yaws.push(s.camera.yaw);
     }
-    frame(ctx, s, vec![button(to.0, to.1, false)], false);
+    frame(ctx, s, vec![shift, middle(to.0, to.1, false)], false);
+    frame(
+        ctx,
+        s,
+        vec![Event::ModifiersChanged(Modifiers::NONE)],
+        false,
+    );
     yaws
 }
 

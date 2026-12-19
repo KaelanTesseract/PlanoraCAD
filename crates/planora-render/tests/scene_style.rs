@@ -117,6 +117,7 @@ fn highlight_wins_over_material_and_gloss() {
     let hl = Highlight {
         selected: [Pick::Face(FaceRef { body: 0, face: f0 })].into(),
         hover: Some(Pick::Face(FaceRef { body: 0, face: f1 })),
+        previews: Default::default(),
     };
     let marked = [Pick::Face(FaceRef { body: 0, face: f2 })];
     let scene = build_scene_styled(&[&mesh], &hl, &marked, &[style], &palette);
@@ -184,6 +185,7 @@ fn no_highlight() -> Highlight {
     Highlight {
         hover: None,
         selected: Default::default(),
+        previews: Default::default(),
     }
 }
 
@@ -241,6 +243,7 @@ fn selected_edge_beats_override() {
     let hl = Highlight {
         hover: None,
         selected: [Pick::Edge(EdgeRef { body: 0, edge: e })].into(),
+        previews: Default::default(),
     };
     let (scene, mesh) = cube_scene(style, &hl);
     let sel = Palette::dark().edge_selected;
@@ -258,6 +261,7 @@ fn hover_beats_override() {
     let hl = Highlight {
         hover: Some(Pick::Edge(EdgeRef { body: 0, edge: e })),
         selected: Default::default(),
+        previews: Default::default(),
     };
     let (scene, mesh) = cube_scene(style, &hl);
     let hover = Palette::dark().edge_hover;

@@ -32,6 +32,7 @@ fn selected_face_gets_selected_color_and_others_stay_base() {
     let hl = Highlight {
         hover: None,
         selected: [Pick::Face(FaceRef { body: 0, face })].into(),
+        previews: Default::default(),
     };
     let scene = build_scene(&[&mesh], &hl, &palette);
     let color_of = |range: &FaceRange| {
@@ -50,6 +51,7 @@ fn hovered_edge_gets_hover_color() {
     let hl = Highlight {
         hover: Some(Pick::Edge(EdgeRef { body: 0, edge })),
         selected: Default::default(),
+        previews: Default::default(),
     };
     let scene = build_scene(&[&mesh], &hl, &palette);
     assert_eq!(scene.line_vertices[0].color, palette.edge_hover);
@@ -65,6 +67,7 @@ fn highlight_only_applies_to_its_own_body() {
     let hl = Highlight {
         hover: None,
         selected: [Pick::Face(FaceRef { body: 1, face })].into(),
+        previews: Default::default(),
     };
     let scene = build_scene(&[&mesh, &mesh], &hl, &palette);
     let n = mesh.positions.len();
@@ -93,6 +96,7 @@ fn body_pick_colors_all_its_faces() {
     let hl = Highlight {
         hover: None,
         selected: [Pick::Body(1)].into(),
+        previews: Default::default(),
     };
     let scene = build_scene(&[&mesh, &mesh], &hl, &palette);
     let n = mesh.positions.len();
@@ -115,6 +119,7 @@ fn several_selected_faces_are_all_colored() {
             Pick::Face(FaceRef { body: 0, face: f1 }),
         ]
         .into(),
+        previews: Default::default(),
     };
     let scene = build_scene(&[&mesh], &hl, &palette);
     for r in &mesh.face_ranges[..2] {

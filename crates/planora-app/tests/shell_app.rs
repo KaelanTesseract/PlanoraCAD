@@ -670,9 +670,12 @@ fn dialogs_open_above_fields() {
         );
         assert_eq!(c.layer_id_at(overlap.center()), Some(dialog), "{name}");
     }
-    // Klick auf einen Teil eines Felds außerhalb des Dialogs (Status, linkes Feld unten …).
+    // Klick auf einen Teil eines Felds außerhalb des Dialogs (Status, linkes Feld unten …). Das
+    // obere Feld nicht: Seit dem Menü „Auswählen“ (TP 8) liegt in seiner Mitte ein Menüknopf, der
+    // ein eigenes Popup öffnet.
     let outside = placed
         .iter()
+        .filter(|(name, _)| *name != "oben")
         .flat_map(|(name, r)| {
             [
                 r.center(),

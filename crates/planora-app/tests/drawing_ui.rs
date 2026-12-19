@@ -877,14 +877,15 @@ fn panning_and_wheel_zoom_change_only_the_sheet_view() {
         "{:?}",
         l1.pan
     );
-    // Umschalt + Ziehen verschiebt ebenso (auch über einer Ansicht, ohne sie zu bewegen).
+    // Mitte über einer Ansicht verschiebt ebenso, ohne sie zu bewegen (Umschalt + links
+    // schwenkt seit TP 8 nicht mehr).
     let p = screen(&h, (148.5, 105.0));
     h.drag_mods(
         &mut st,
         p,
         vec2(-10.0, 20.0),
-        PointerButton::Primary,
-        Modifiers::SHIFT,
+        PointerButton::Middle,
+        Modifiers::NONE,
     );
     let l2 = h.layout();
     assert!(

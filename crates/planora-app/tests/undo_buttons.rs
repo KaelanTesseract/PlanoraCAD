@@ -50,8 +50,16 @@ const MID: Vec2 = vec2(1100.0, 700.0);
 /// `active_tab_fully_visible_from_1189` um 53 px (1326,5 → 1379,5, …: mit 52,5 ragt das × bei
 /// 1389 und vier geänderten Tabs durch die Pixelrundung 0,72 px hinaus); die gemessenen Werte
 /// bleiben dieselben.
-const MID_WIDE: Vec2 = vec2(1349.0, 700.0);
-const SMALL: Vec2 = vec2(800.0, 600.0);
+///
+/// TP 8: Das Menü „Auswählen“ macht die Menüleiste noch einmal 78,4 px breiter (gemessen: Abstand
+/// der Menütexte „Auswählen“ und „Zeichnung“, 723,0 → 801,4). Auf halbe Pixel gerundet liegen
+/// [`MID_WIDE`] und die Breiten in `active_tab_fully_visible_from_1189` um 78,5 px höher
+/// (1349 → 1427,5, 1379,5 → 1458, …); die gemessenen Werte bleiben dieselben.
+const MID_WIDE: Vec2 = vec2(1427.5, 700.0);
+/// Kleinstes Fenster, in dem das obere Feld (Menü bis „Hilfe“ und ein Tab) ganz hineinpasst:
+/// bis TP 7 800 × 600, seit dem Menü „Auswählen“ (TP 8) erst ab 866,5 Punkten Breite (gemessen,
+/// siehe `about_dialog::NARROW`).
+const SMALL: Vec2 = vec2(867.0, 600.0);
 const UNDO: &str = "Rückgängig";
 const REDO: &str = "Wiederholen";
 const LINE: &str = "<Linie>";
@@ -667,8 +675,8 @@ fn locked_while_exporting() {
 
 // ---- (d) ------------------------------------------------------------------------------------
 
-/// Bei 1139 × 700, 1100 × 700 und 800 × 600 stehen beide Knöpfe ganz im oberen Feld; bei 1139
-/// (und 1400) bleibt das Feld zwischen den Spalten, bei 1100 steht es seit dem Menü „Hilfe“ wie
+/// Bei [`MID_WIDE`], 1100 × 700 und [`SMALL`] stehen beide Knöpfe ganz im oberen Feld; bei
+/// [`MID_WIDE`] (und 1478,5, bis TP 7 1400) bleibt das Feld zwischen den Spalten, bei 1100 steht es seit dem Menü „Hilfe“ wie
 /// bei 800 über ihnen ([`MID_WIDE`]). Auch mit vielen Tabs: die Knöpfe bleiben stehen, der aktive Tab ist ganz
 /// zu sehen (die Tabs rollen hinter den Knöpfen).
 #[test]
@@ -680,7 +688,9 @@ fn fits_at_1139_1100_and_800_also_with_many_tabs() {
         (MID, 8),
         (SMALL, 1),
         (SMALL, 8),
-        (SIZE, 8),
+        // Großes Fenster, in dem das Feld zwischen den Spalten bleibt: seit dem Menü „Auswählen“
+        // (TP 8) 1478,5 statt 1400 (+78,5 px, siehe [`MID_WIDE`]).
+        (vec2(1478.5, 900.0), 8),
     ] {
         let mut w = with_box();
         for _ in 1..tabs {
@@ -1029,8 +1039,9 @@ fn active_tab_fully_visible_from_1189() {
     // Skizzen 6: alle Breiten um 90 px höher (Menü „Konstruieren“, siehe [`MID_WIDE`]). Bei
     // 1269 px (früher 1179) ragt das × eines geänderten aktiven Tabs je nach Tabnummer um
     // Bruchteile eines Pixels anders hinaus als vorher; geprüft wird nur noch „unter 0,6 px“.
-    for width in [1379.5, 1389.5, 1399.5, 1449.5, 1520.5] {
-        let counts: Vec<usize> = if width == 1379.5 {
+    // TP 8: alle Breiten noch einmal um 78,5 px höher (Menü „Auswählen“, siehe [`MID_WIDE`]).
+    for width in [1458.0, 1468.0, 1478.0, 1528.0, 1599.0] {
+        let counts: Vec<usize> = if width == 1458.0 {
             vec![1, 2, 5]
         } else {
             (1..=9).collect()
@@ -1042,17 +1053,17 @@ fn active_tab_fully_visible_from_1189() {
                 let s = strip(&mut rig);
                 let h = s.close_hidden();
                 assert!(s.plus_clip.contains_rect(s.plus), "{what}: „Neu“ sichtbar");
-                if width == 1520.5 && n == 1 {
+                if width == 1599.0 && n == 1 {
                     // „Neu“ folgt dicht auf das Schließen-Symbol des letzten Tabs.
                     let gap = s.plus.left() - s.close.expect("×").right();
                     // Gemessen 24,25 px (Innenabstände beider Symbole und ein Abstand).
                     assert!((gap - 24.25).abs() < 1.0, "{what}: Abstand × → Neu {gap}");
                 }
-                if width == 1379.5 && dirty && n > 1 {
+                if width == 1458.0 && dirty && n > 1 {
                     assert!(s.name_shown(), "{what}: Name");
                     let h = h.expect("×");
                     assert!((h - 9.9).abs() < 1.0, "{what}: × ragt {h}");
-                } else if width == 1389.5 && dirty {
+                } else if width == 1468.0 && dirty {
                     assert!(s.name_shown(), "{what}: Name");
                     let h = h.expect("×");
                     assert!(h < 0.6, "{what}: × ragt {h}");

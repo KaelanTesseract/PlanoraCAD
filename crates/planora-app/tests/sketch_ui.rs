@@ -251,8 +251,8 @@ fn dragging_a_point_in_the_select_tool_moves_it() {
 fn in_sketch_mode_the_viewport_does_not_orbit_but_still_pans() {
     let ctx = context();
     let mut s = empty_sketch();
-    // Fusion-Verhalten, Skizzen 2: Im Auswahlwerkzeug zieht Umschalt+links auf freier Fläche einen
-    // Rahmen; das Schwenken mit Umschalt+links gilt in den anderen Werkzeugen weiter.
+    // Seit TP 8 schwenkt Umschalt+links auch in den Zeichenwerkzeugen nicht mehr (die Vorgabe
+    // ist entfallen); geschwenkt wird wie in Fusion mit der Mitte.
     set_tool(&mut s, Tool::Rectangle);
     let (yaw, pitch, target) = (s.camera.yaw, s.camera.pitch, s.camera.target);
     let drag = |shift: bool| {
@@ -286,7 +286,32 @@ fn in_sketch_mode_the_viewport_does_not_orbit_but_still_pans() {
         (yaw, pitch),
         "Orbit gesperrt"
     );
-    assert_ne!(s.camera.target, target, "Umschalt + Ziehen verschiebt");
+    assert_eq!(
+        s.camera.target, target,
+        "Umschalt + Ziehen verschiebt nicht mehr"
+    );
+    let middle = |x: f32, y: f32, pressed: bool| egui::Event::PointerButton {
+        pos: egui::pos2(x, y),
+        button: egui::PointerButton::Middle,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    for events in [
+        vec![],
+        vec![moved(200.0, 300.0), middle(200.0, 300.0, true)],
+        vec![moved(260.0, 330.0)],
+        vec![moved(320.0, 360.0)],
+        vec![middle(320.0, 360.0, false)],
+    ] {
+        ctx.run_ui(input(events, false), |ui| viewport::show(ui, &mut s))
+            .drop_without_applying_deltas();
+    }
+    assert_eq!(
+        (s.camera.yaw, s.camera.pitch),
+        (yaw, pitch),
+        "Orbit gesperrt"
+    );
+    assert_ne!(s.camera.target, target, "Mitte verschiebt");
 }
 
 #[test]

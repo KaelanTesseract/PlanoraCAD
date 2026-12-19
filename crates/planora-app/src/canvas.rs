@@ -505,6 +505,14 @@ pub fn canvas_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
     {
         ids.push(h);
     }
+    // Leinwände in der Vorschau einer laufenden Ziehauswahl (TP 8).
+    for p in state.drag_preview() {
+        if let Pick::Canvas(id) = *p
+            && !ids.contains(&id)
+        {
+            ids.push(id);
+        }
+    }
     ids.into_iter()
         .flat_map(|id| outline(state, rect, id))
         .collect()
