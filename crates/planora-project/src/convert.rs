@@ -38,8 +38,9 @@ use planora_feature::{
     FaceRef, FaceTarget, FeatureId, FeatureKind, FieldKey, Formulas, ImageId, IncludeRef,
     IntersectTarget, IntersectionSpec, MAX_COMMENT_CHARS, MAX_COORD_MM, MAX_DECIMALS,
     MAX_DIM_TEXT_CHARS, MAX_DRAWINGS, MAX_FIT_CHARS, MAX_FORMULA_CHARS, MAX_PARAM_NAME_CHARS,
-    MAX_PARAMETERS, MAX_POS_MM, MAX_ROLE_CHARS, MAX_TIMELINE_GROUP_NAME_CHARS, MAX_TOL_MM,
-    MAX_VIEWS, MeshId, ParamId, ParamUnit, Parameter, PlaneId, ProfileSel, ProjectType,
+    MAX_PARAMETERS, MAX_POS_MM, MAX_ROLE_CHARS, MAX_SELECTION_SET_NAME_CHARS,
+    MAX_TIMELINE_GROUP_NAME_CHARS, MAX_TOL_MM, MAX_VIEWS, MeshId, ParamId, ParamUnit, Parameter,
+    PlaneId, ProfileSel, ProjectType, SelectionSet, SelectionSetId, SelectionSets, SetItem,
     SketchFeature, SketchFormulas, SketchPlane, Snapshot, SnapshotFeature, StandardPlane,
     StepShape, StepShapeId, SurfaceProjection, VertexRef, Visibility, field_keys, image_hash,
     step_text_megabytes, step_text_sum_limit, validate_drawing,
@@ -78,7 +79,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 36;
+pub const FORMAT_VERSION: u32 = 37;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -89,7 +90,8 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 36
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 37
+/// mit mindestens einem Auswahlsatz (TP 8; der Zähler allein zählt nicht), 36
 /// mit mindestens einer Konstruktionsachse ([`needs_format_36`], TP 5c; die Bezüge darauf stehen
 /// nur in Dokumenten mit einer Achse), 35
 /// mit einer Extrusion mit Optionen jenseits der Vorgabe oder mit Flächen oder Kurven als Profil
@@ -149,7 +151,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     // Isokurven- und Krümmungskamm-Analysen (34) stehen vor Verbund-Körpern und Verjüngung (33),
     // diese vor den Entformschrägen- und Zugänglichkeitsanalysen (32), diese vor den
     // Krümmungskarten und Minimalradius-Analysen (31), diese vor den Zebras (30).
-    if needs_format_36(s) {
+    if needs_format_37(s) {
+        37
+    } else if needs_format_36(s) {
         36
     } else if s.features.iter().any(needs_format_35) {
         35
@@ -240,6 +244,13 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
         1
     }
 }
+
+/// Braucht der Stand Format 37? Mindestens ein Auswahlsatz (TP 8). Der Zähler allein zählt nicht:
+/// Nach dem Löschen des letzten Satzes fällt die Datei auf das alte Format zurück.
+fn needs_format_37(s: &Snapshot) -> bool {
+    !s.selection_sets.is_empty()
+}
+
 /// Braucht der Stand Format 36? Mindestens eine Konstruktionsachse (auch unterdrückt: ihre
 /// Anleitung muss in der Datei stehen) oder ein Bezug darauf (Ebene unter Winkel, Drehoptionen,
 /// Drehprofil, Zugrichtung einer Entformungs- oder Zugänglichkeitsanalyse), auch wenn die Achse
@@ -5179,6 +5190,154 @@ fn timeline_groups_to(g: &TimelineGroups) -> Vec<ZeitleistengruppeDto> {
         .collect()
 }
 
+/// Liest die Auswahlsätze (ab Format 37). Prüfung in dieser Reihenfolge: Anzahl, je Satz Kennung
+/// (≥ 1, nicht doppelt), Name (nicht leer, höchstens [`MAX_SELECTION_SET_NAME_CHARS`] Zeichen),
+/// Elemente (Anzahl, Werte), zuletzt der Zähler (fehlt er, größte Kennung + 1). Die Bezüge selbst
+/// werden nicht aufgelöst: Ein verlorener Bezug ist eine Warnung, kein Fehler.
+fn selection_sets_from(origin: &str, file: &VersionFile) -> Result<SelectionSets> {
+    let bad = |m: String| ProjectError::corrupt(origin, m);
+    if file.auswahlsaetze.is_empty() {
+        return Ok(SelectionSets::default());
+    }
+    check_len(
+        origin,
+        &|| tr!("proj-l-selection-sets"),
+        file.auswahlsaetze.len(),
+    )?;
+    let mut seen: HashSet<u64> = HashSet::new();
+    let mut out = SelectionSets::default();
+    for (n, d) in file.auswahlsaetze.iter().enumerate() {
+        let nr = (n + 1).to_string();
+        if d.kennung == 0 || d.kennung == u64::MAX || !seen.insert(d.kennung) {
+            return Err(bad(tr!("proj-selection-set-id", n = nr)));
+        }
+        if d.name.trim().is_empty() {
+            return Err(bad(tr!("proj-selection-set-name", n = nr)));
+        }
+        if d.name.chars().count() > MAX_SELECTION_SET_NAME_CHARS {
+            return Err(bad(tr!(
+                "proj-selection-set-name-long",
+                n = nr,
+                max = MAX_SELECTION_SET_NAME_CHARS
+            )));
+        }
+        check_len(origin, &|| tr!("proj-l-selection-sets"), d.elemente.len())?;
+        let items = d
+            .elemente
+            .iter()
+            .map(|e| set_item_from(origin, &d.name, e))
+            .collect::<Result<Vec<_>>>()?;
+        out.sets.push(SelectionSet {
+            id: SelectionSetId(d.kennung),
+            name: d.name.clone(),
+            items,
+        });
+    }
+    let max = seen.iter().copied().max().unwrap_or(0);
+    out.next_id = match file.naechster_auswahlsatz {
+        0 => max + 1,
+        // u64::MAX ließe keine weitere Kennung zu.
+        n if n > max && n < u64::MAX => n,
+        _ => return Err(bad(tr!("proj-selection-set-counter"))),
+    };
+    out.check().map_err(|e| bad(e.to_string()))?;
+    Ok(out)
+}
+
+fn set_item_from(origin: &str, name: &str, d: &SatzelementDto) -> Result<SetItem> {
+    Ok(match d {
+        SatzelementDto::Koerper { koerper } => SetItem::Body(body_from(koerper)),
+        SatzelementDto::Flaeche { flaeche } => SetItem::Face(face_from(origin, name, flaeche)?),
+        SatzelementDto::Kante { kante } => SetItem::Edge(edge_from(origin, name, kante)?),
+        SatzelementDto::Ecke { kante, ende } => SetItem::Vertex(VertexRef {
+            edge: edge_from(origin, name, kante)?,
+            end: *ende,
+        }),
+        SatzelementDto::Skizzenkurve { skizze, kurve } => SetItem::SketchCurve {
+            sketch: FeatureId(*skizze),
+            curve: CurveId::from_index(sketch_index(origin, name, *kurve)?),
+        },
+        SatzelementDto::Skizzenpunkt { skizze, punkt } => SetItem::SketchPoint {
+            sketch: FeatureId(*skizze),
+            point: PointId::from_index(sketch_index(origin, name, *punkt)?),
+        },
+        SatzelementDto::Ebene { feature } => SetItem::Plane(FeatureId(*feature)),
+        SatzelementDto::Achse { feature } => SetItem::Axis(FeatureId(*feature)),
+        SatzelementDto::Ursprungsebene { ebene } => SetItem::OriginPlane(match ebene.as_str() {
+            "xy" => StandardPlane::XY,
+            "xz" => StandardPlane::XZ,
+            "yz" => StandardPlane::YZ,
+            other => {
+                return Err(feature_corrupt(
+                    origin,
+                    name,
+                    tr!("proj-unknown-plane", value = other),
+                ));
+            }
+        }),
+        SatzelementDto::Ursprungsachse { achse } => SetItem::OriginAxis(match achse.as_str() {
+            "x" => StdAxis::X,
+            "y" => StdAxis::Y,
+            "z" => StdAxis::Z,
+            other => {
+                return Err(feature_corrupt(
+                    origin,
+                    name,
+                    tr!("proj-unknown-axis", value = other),
+                ));
+            }
+        }),
+        SatzelementDto::Leinwand { feature } => SetItem::Canvas(FeatureId(*feature)),
+        SatzelementDto::Netz { netz } => SetItem::Mesh(MeshId(*netz)),
+    })
+}
+
+/// Auswahlsätze für die Datei in Browser-Reihenfolge, mit Kennungen.
+fn selection_sets_to(s: &SelectionSets) -> Vec<AuswahlsatzDto> {
+    s.sets
+        .iter()
+        .map(|set| AuswahlsatzDto {
+            kennung: set.id.0,
+            name: set.name.clone(),
+            elemente: set.items.iter().map(set_item_to).collect(),
+        })
+        .collect()
+}
+
+fn set_item_to(i: &SetItem) -> SatzelementDto {
+    match i {
+        SetItem::Body(b) => SatzelementDto::Koerper {
+            koerper: body_to(b),
+        },
+        SetItem::Face(f) => SatzelementDto::Flaeche {
+            flaeche: face_to(f),
+        },
+        SetItem::Edge(e) => SatzelementDto::Kante { kante: edge_to(e) },
+        SetItem::Vertex(v) => SatzelementDto::Ecke {
+            kante: edge_to(&v.edge),
+            ende: v.end,
+        },
+        SetItem::SketchCurve { sketch, curve } => SatzelementDto::Skizzenkurve {
+            skizze: sketch.0,
+            kurve: curve.index(),
+        },
+        SetItem::SketchPoint { sketch, point } => SatzelementDto::Skizzenpunkt {
+            skizze: sketch.0,
+            punkt: point.index(),
+        },
+        SetItem::Plane(f) => SatzelementDto::Ebene { feature: f.0 },
+        SetItem::Axis(f) => SatzelementDto::Achse { feature: f.0 },
+        SetItem::OriginPlane(p) => SatzelementDto::Ursprungsebene {
+            ebene: plane_name(*p).to_string(),
+        },
+        SetItem::OriginAxis(a) => SatzelementDto::Ursprungsachse {
+            achse: axis_name(*a).to_string(),
+        },
+        SetItem::Canvas(f) => SatzelementDto::Leinwand { feature: f.0 },
+        SetItem::Mesh(m) => SatzelementDto::Netz { netz: m.0 },
+    }
+}
+
 /// Formeln der Zahlenfelder eines Features: bekannte Schlüssel, die die Art auch hat.
 fn feature_formulas_from(origin: &str, f: &FeatureDto, kind: &FeatureKind) -> Result<Formulas> {
     let bad = |m: String| {
@@ -6422,6 +6581,13 @@ pub fn encode_version(s: &Snapshot) -> Result<String> {
         materialien: materials_to(&s.materials),
         erscheinungsbilder: appearances_to(&s.appearances),
         zeitleistengruppen: timeline_groups_to(&s.timeline_groups),
+        auswahlsaetze: selection_sets_to(&s.selection_sets),
+        // Der Zähler steht nur mit Sätzen in der Datei (ohne bleibt sie Byte für Byte).
+        naechster_auswahlsatz: if s.selection_sets.is_empty() {
+            0
+        } else {
+            s.selection_sets.next_id
+        },
         stueckliste: overrides_to(&s.parts_overrides),
         parameter: s.parameters.iter().map(parameter_to).collect(),
         // Der Zähler steht nur mit Parametern in der Datei (ohne fehlt er, alte Dateien bleiben
@@ -6871,6 +7037,16 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
             ),
         ));
     }
+    if file.format < 37 && !file.auswahlsaetze.is_empty() {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-feat-selection-sets"),
+                format = "37"
+            ),
+        ));
+    }
     if file.format < 28 && !file.zeitleistengruppen.is_empty() {
         return Err(ProjectError::corrupt(
             origin,
@@ -7057,6 +7233,7 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
         ));
     }
     let timeline_groups = timeline_groups_from(origin, &file)?;
+    let selection_sets = selection_sets_from(origin, &file)?;
     let materials = materials_from(origin, &file)?;
     let appearances = appearances_from(origin, &file)?;
     let plugin_sections = plugin_sections_from(origin, &file)?;
@@ -7179,6 +7356,7 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
         dissolved_patterns,
         sketch_groups,
         timeline_groups,
+        selection_sets,
         plugin_sections,
     })
 }

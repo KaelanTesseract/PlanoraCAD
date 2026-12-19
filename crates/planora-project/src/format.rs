@@ -108,6 +108,18 @@ pub struct VersionFile {
         deserialize_with = "de_timeline_groups"
     )]
     pub zeitleistengruppen: Vec<ZeitleistengruppeDto>,
+    /// Auswahlsätze (ab Format 37, TP 8) in Browser-Reihenfolge. Leer heißt: fehlt, damit alte
+    /// Dateien Byte für Byte bleiben. Schon beim Lesen begrenzt.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "de_selection_sets"
+    )]
+    pub auswahlsaetze: Vec<AuswahlsatzDto>,
+    /// Nächste Kennung eines Auswahlsatzes (ab Format 37); nur mit Sätzen geschrieben, 0 oder
+    /// fehlend heißt „aus den Kennungen ableiten“ (größte + 1).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub naechster_auswahlsatz: u64,
     /// Bilder der Leinwände (ab Format 19, Skizzen 9): Kennung, Format und Base64 der Datei-Bytes,
     /// in jeder Version erneut (wie `netze`). Leer heißt: fehlt, damit alte Dateien Byte für Byte
     /// bleiben. Steht hinten, weil die Daten lang sind.
@@ -164,6 +176,85 @@ where
 {
     de_bounded(d, MAX_FILE_TIMELINE_GROUPS, || {
         tr!("proj-l-timeline-groups")
+    })
+}
+
+/// Ein Auswahlsatz (ab Format 37): Kennung, Name und Elemente in der Reihenfolge der Auswahl.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AuswahlsatzDto {
+    pub kennung: u64,
+    pub name: String,
+    #[serde(default, deserialize_with = "de_selection_set_items")]
+    pub elemente: Vec<SatzelementDto>,
+}
+
+/// Ein Element eines Auswahlsatzes (ab Format 37): stabile Bezüge wie in den Features.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum SatzelementDto {
+    Koerper {
+        koerper: BodyRefDto,
+    },
+    Flaeche {
+        flaeche: FaceRefDto,
+    },
+    Kante {
+        kante: EdgeRefDto,
+    },
+    Ecke {
+        kante: EdgeRefDto,
+        ende: bool,
+    },
+    Skizzenkurve {
+        skizze: u64,
+        kurve: usize,
+    },
+    Skizzenpunkt {
+        skizze: u64,
+        punkt: usize,
+    },
+    /// Konstruktionsebene (Feature).
+    Ebene {
+        feature: u64,
+    },
+    /// Konstruktionsachse (Feature).
+    Achse {
+        feature: u64,
+    },
+    /// Grundebene des Ursprungs: `"xy"`, `"xz"` oder `"yz"`.
+    Ursprungsebene {
+        ebene: String,
+    },
+    /// Achse des Ursprungs: `"x"`, `"y"` oder `"z"`.
+    Ursprungsachse {
+        achse: String,
+    },
+    Leinwand {
+        feature: u64,
+    },
+    Netz {
+        netz: u64,
+    },
+}
+
+/// Höchstzahl der Auswahlsätze, die beim Lesen überhaupt angenommen wird.
+pub const MAX_FILE_SELECTION_SETS: usize = 10_000;
+/// Höchstzahl der Elemente eines Auswahlsatzes, die beim Lesen überhaupt angenommen wird.
+pub const MAX_FILE_SELECTION_SET_ITEMS: usize = 1_000_000;
+
+fn de_selection_sets<'de, D>(d: D) -> Result<Vec<AuswahlsatzDto>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    de_bounded(d, MAX_FILE_SELECTION_SETS, || tr!("proj-l-selection-sets"))
+}
+
+fn de_selection_set_items<'de, D>(d: D) -> Result<Vec<SatzelementDto>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    de_bounded(d, MAX_FILE_SELECTION_SET_ITEMS, || {
+        tr!("proj-l-selection-sets")
     })
 }
 

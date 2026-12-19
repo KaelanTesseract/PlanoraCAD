@@ -142,6 +142,8 @@ mod revolve_model;
 mod revolve_ops;
 #[path = "section_analysis.rs"]
 mod section_analysis;
+#[path = "selection_sets.rs"]
+mod selection_sets;
 #[path = "shape_comb.rs"]
 mod shape_comb;
 #[path = "sheet_info.rs"]

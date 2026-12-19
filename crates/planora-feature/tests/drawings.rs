@@ -56,6 +56,7 @@ fn snapshot_with(drawings: Vec<Drawing>, next_drawing: u64) -> Snapshot {
         plugin_sections: Default::default(),
         sketch_groups: Default::default(),
         timeline_groups: Default::default(),
+        selection_sets: Default::default(),
     }
 }
 

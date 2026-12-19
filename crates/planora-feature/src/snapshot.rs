@@ -85,6 +85,8 @@ pub struct Snapshot {
     pub sketch_groups: crate::sketch_groups::SketchGroups,
     /// Gruppen der Zeitleiste (Spec Zeitleiste wie Fusion §5.3); zählen nicht zum Modell.
     pub timeline_groups: crate::timeline_groups::TimelineGroups,
+    /// Auswahlsätze (TP 8, Format 37); zählen nicht zum Modell (keine Neuberechnung).
+    pub selection_sets: crate::selection_sets::SelectionSets,
     /// Abschnitte der Plug-ins nach Plug-in-Kennung; die `Arc` werden zwischen Bildern geteilt.
     /// Zählen nicht zum Modell (keine Neuberechnung).
     pub plugin_sections: BTreeMap<String, Arc<crate::plugin_sections::PluginSection>>,
@@ -151,6 +153,7 @@ impl Snapshot {
             && self.sketch_display == other.sketch_display
             && self.sketch_groups == other.sketch_groups
             && self.timeline_groups == other.timeline_groups
+            && self.selection_sets == other.selection_sets
             && self.plugin_sections == other.plugin_sections
     }
 
@@ -220,6 +223,7 @@ impl Document {
             sketch_display: self.pruned_sketch_display(self.sketch_display.clone()),
             sketch_groups: self.sketch_groups.clone(),
             timeline_groups: self.timeline_groups.clone(),
+            selection_sets: self.selection_sets.clone(),
             plugin_sections: self.plugin_sections.clone(),
             parameters: self.parameters.clone(),
             next_param: self.next_param,
@@ -294,6 +298,7 @@ impl Document {
             crate::appearances::check_appearances(&s.appearances, &s.materials)?;
             Document::check_snapshot_groups(&s)?;
             Document::check_snapshot_timeline_groups(&s)?;
+            s.selection_sets.check()?;
             crate::plugin_sections::check_limits(&s.plugin_sections)?;
             // Als letzte Prüfung: `set_drawings` ändert das Dokument erst, wenn alles stimmt.
             self.set_drawings(s.drawings, s.next_drawing)?;
@@ -305,6 +310,7 @@ impl Document {
             self.sketch_display = self.pruned_sketch_display(s.sketch_display);
             self.sketch_groups = s.sketch_groups;
             self.timeline_groups = s.timeline_groups;
+            self.selection_sets = s.selection_sets;
             self.plugin_sections = s.plugin_sections;
             self.drawing_edits += 1;
             return Ok(RestoreKind::Annotations);
@@ -358,6 +364,7 @@ impl Document {
         }
         Document::check_snapshot_groups(&s)?;
         Document::check_snapshot_timeline_groups(&s)?;
+        s.selection_sets.check()?;
         if s.marker > s.features.len() {
             return Err(bad(tr!("feature-snap-marker")));
         }
@@ -488,6 +495,7 @@ impl Document {
         doc.sketch_display = doc.pruned_sketch_display(s.sketch_display);
         doc.sketch_groups = s.sketch_groups;
         doc.timeline_groups = s.timeline_groups;
+        doc.selection_sets = s.selection_sets;
         crate::plugin_sections::check_limits(&s.plugin_sections)?;
         doc.plugin_sections = s.plugin_sections;
         doc.marker = s.marker;
