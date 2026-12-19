@@ -127,3 +127,24 @@ fn canvas_selection_is_in_the_list() {
     assert_eq!(s.selected_feature, Some(id));
     assert_eq!(s.selected_body, None);
 }
+
+#[test]
+fn faces_of_two_bodies_do_not_mark_whole_bodies() {
+    let mut w = ws("planora-sel-marks");
+    two_boxes(&mut w);
+    let s = st(&mut w);
+    let f0 = face_of(s, 0);
+    let f1 = face_of(s, 1);
+    s.apply_selection(&[f0], SelectMode::Replace);
+    s.apply_selection(&[f1], SelectMode::Toggle);
+    assert_eq!(s.body_selection(), vec![0, 1]);
+    let (highlight, marked) = s.scene_marks();
+    assert!(marked.is_empty(), "keine Ganzkörper-Markierung: {marked:?}");
+    assert!(highlight.is_selected(&f0) && highlight.is_selected(&f1));
+    // Zwei ganz gewählte Körper färben dagegen alle ihre Flächen (Z-10b-3).
+    s.set_selection(None);
+    s.toggle_body_selected(0, None);
+    assert_eq!(s.body_selection(), vec![1, 0]);
+    let (_, marked) = s.scene_marks();
+    assert!(!marked.is_empty(), "ganze Körper markiert");
+}

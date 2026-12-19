@@ -3480,9 +3480,10 @@ impl AppState {
     }
 
     /// Welche Körper die Szene ganz färbt: das Ziel beim Ziehen eines Materials und die
-    /// Mehrfachauswahl (ab zwei Körpern), je nur Körper mit Flächen.
+    /// Mehrfachauswahl ganzer Körper (ab zwei Körpern; gewählte Flächen färben ihren Körper
+    /// nicht), je nur Körper mit Flächen.
     fn body_mark_key(&self) -> BodyMarkKey {
-        let sel = self.body_selection();
+        let sel = self.whole_body_selection();
         BodyMarkKey {
             drop: self.material_drop.filter(|&b| self.body_has_faces(b)),
             selected: if sel.len() >= 2 {
@@ -7951,6 +7952,25 @@ impl AppState {
             }
         }
         if list.is_empty() { single() } else { list }
+    }
+
+    /// Die ganz gewählten Körper der Auswahl (`Pick::Body`, in Auswahlreihenfolge), solange die
+    /// Körperliste nicht verfallen ist; Körper gewählter Flächen, Kanten und Ecken zählen nicht.
+    fn whole_body_selection(&self) -> Vec<usize> {
+        if self.body_anchor != Some(self.selected_body) {
+            return Vec::new();
+        }
+        let n = self.bodies.len();
+        let mut list: Vec<usize> = Vec::new();
+        for &p in self.selection.items() {
+            if let Pick::Body(b) = p
+                && b < n
+                && !list.contains(&b)
+            {
+                list.push(b);
+            }
+        }
+        list
     }
 
     /// Strg-Klick auf den Körper `j` im Browser oder in der Ansicht (R4): nimmt ihn in die Wahl
