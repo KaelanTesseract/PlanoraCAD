@@ -417,12 +417,27 @@ fn nearly_monge_is_right_or_falls_back() {
 }
 
 /// Fall 13 gekippt (Review Focus 3): Spitze (10, 0, −10) auf dem Wellenmantel, Achse in der
-/// XZ-Ebene um `deg` gegen Z gekippt (positiv nach außen, negativ in die Welle). Erwartet werden
-/// exakte Kurven mit der geforderten Genauigkeit, `Touch`/`None` (der Kegel liegt bis auf die
-/// Spitze außen) oder der Rückfall, nie eine ungenaue Kurve.
+/// XZ-Ebene um `deg` gegen Z gekippt (positiv nach außen, negativ in die Welle). Die Ergebnisse
+/// je Winkel sind festgeschrieben (beobachtet in Task 5, beide Reihenfolgen gleich):
+/// - 45°: Der ganze Kegel (Öffnung ±21,8°) liegt bis auf die Spitze außen: `Touch`.
+/// - ±10°: Der Kegel kreuzt den Mantel an der Spitze: eine exakte Kurve durch die Spitze mit der
+///   geforderten Genauigkeit.
+/// - −45°: Der Kegel liegt nahe der Spitze ganz innen und tritt weit davon wieder aus; die
+///   Spitze ist ein einzelner Berührpunkt neben der Austrittsschleife. Diesen Fall rechnet der
+///   exakte Weg nicht: Rückfall (`Unsupported`), nie eine ungenaue Kurve.
 #[test]
 fn tilted_apex_on_cylinder_is_right_or_falls_back() {
-    for deg in [45.0f64, 10.0, -10.0, -45.0] {
+    enum Want {
+        Touch,
+        Curves(usize),
+        Unsupported,
+    }
+    for (deg, want) in [
+        (45.0f64, Want::Touch),
+        (10.0, Want::Curves(1)),
+        (-10.0, Want::Curves(1)),
+        (-45.0, Want::Unsupported),
+    ] {
         let a = deg.to_radians();
         let cone = Surface::Cone {
             frame: frame(
@@ -434,23 +449,15 @@ fn tilted_apex_on_cylinder_is_right_or_falls_back() {
         };
         let shaft = shaft();
         for (a, b) in [(&shaft, &cone), (&cone, &shaft)] {
-            match run(a, b) {
-                res @ SurfaceIntersection::Curves(_) => {
+            let res = run(a, b);
+            match (&want, res) {
+                (Want::Touch, SurfaceIntersection::Touch) => {}
+                (Want::Unsupported, SurfaceIntersection::Unsupported) => {}
+                (Want::Curves(n), res @ SurfaceIntersection::Curves(_)) => {
                     let curves = check(a, b, res);
-                    eprintln!("tilt {deg}°: {} exact curve(s)", curves.len());
+                    assert_eq!(curves.len(), *n, "tilt {deg}°: number of exact curves");
                 }
-                other => {
-                    eprintln!("tilt {deg}°: {other:?}");
-                    assert!(
-                        matches!(
-                            other,
-                            SurfaceIntersection::Unsupported
-                                | SurfaceIntersection::Touch
-                                | SurfaceIntersection::None
-                        ),
-                        "tilt {deg}°: unexpected {other:?}"
-                    );
-                }
+                (_, other) => panic!("tilt {deg}°: unexpected {other:?}"),
             }
         }
     }

@@ -40,10 +40,14 @@ pub struct Report {
     pub features: usize,
     /// Netzkanten ohne genau zwei Dreiecke (nicht als Merkmalskante gewertet).
     pub open_mesh_edges: usize,
-    /// Je Fehler aus (e) und je Lücke aus (a), die die Referenz sichtbar sieht: Index in
-    /// `errors`, Raumpunkt und Urteil der Bibliothek (sichtbar?), damit ein Aufrufer mit einem
-    /// genaueren eigenen Richter nachprüfen kann.
+    /// Je Fehler aus (e): Index in `errors`, Raumpunkt und Urteil der Bibliothek (sichtbar?),
+    /// damit ein Aufrufer mit einem genaueren eigenen Richter nachprüfen kann.
     pub vis_diffs: Vec<(usize, DVec3, bool)>,
+    /// Je Lücke aus (a), die die Referenz sichtbar sieht, obwohl dort nur verdeckte Stücke
+    /// liegen: Index in `errors` und Raumpunkt. Ein Aufrufer mit genauerem Richter darf den
+    /// Fehler nur streichen, wenn sein Richter die Stelle sicher verdeckt nennt
+    /// (`Some(false)`); unentschieden bleibt der Fehler stehen.
+    pub gap_diffs: Vec<(usize, DVec3)>,
     /// (f) Verdeckte Stücke, die streckenweise unter einem sichtbaren liegen, und sichtbare
     /// Stücke, die streckenweise auf einem anderen sichtbaren liegen.
     pub hidden_under_visible: usize,
@@ -502,9 +506,10 @@ pub fn check_lines(solids: &[&Solid], kind: ViewKind, v: &ViewLines) -> Report {
                     let tan = (s.curve.point(t + h) - s.curve.point(t - h)).normalize_or_zero();
                     if let Judged::Differs(true) = judge(&scene, 4.0 * chord, near, x, tan, false) {
                         // Die Bibliothek hält die Stelle für verdeckt; ein genauerer Richter des
-                        // Aufrufers darf das wie bei (e) nachprüfen (TP 6 Etappe 2: an der Ecke
-                        // einer exakten Kugel-Zylinder-Kante irrte die Netzreferenz).
-                        r.vis_diffs.push((r.errors.len(), x, false));
+                        // Aufrufers darf das nachprüfen (TP 6 Etappe 2: an der Ecke einer
+                        // exakten Kugel-Zylinder-Kante irrte die Netzreferenz), aber strenger
+                        // als bei (e): nur ein sicheres „verdeckt“ streicht den Fehler.
+                        r.gap_diffs.push((r.errors.len(), x));
                         r.errors.push(format!(
                             "(a) Strich {i}: Lücke [{g0}, {g1}] bei ({:.4}, {:.4}) sichtbar, aber nur verdeckt bedeckt",
                             q.x, q.y

@@ -469,9 +469,12 @@ fn meeting(fa: &Prepared, fb: &Prepared, tol: &Tolerance) -> Result<Option<Meeti
         SurfaceIntersection::None | SurfaceIntersection::Touch => Ok(None),
         SurfaceIntersection::Unsupported => Err(unsupported_for(&ga.surface, &gb.surface, tol)),
         // Läuft der Schnitt durch eine Kegelspitze, ist der Grund des numerischen Wegs (etwa
-        // „berühren sich tangential“) irreführend: Die Meldung nennt dann die Spitze.
+        // „berühren sich tangential“) irreführend: Die Meldung nennt dann die Spitze (Ruling 9).
+        // Wie die exakten Wege nur mit `compare::shortcuts()`: Ohne Schalter bleibt der
+        // C15-Weg samt seiner Meldung unverändert.
         SurfaceIntersection::UnsupportedBecause(_)
-            if super::quadric_pair::through_cone_apex(&ga.surface, &gb.surface, tol) =>
+            if super::compare::shortcuts()
+                && super::quadric_pair::through_cone_apex(&ga.surface, &gb.surface, tol) =>
         {
             Err(unsupported_for(&ga.surface, &gb.surface, tol))
         }
@@ -482,9 +485,11 @@ fn meeting(fa: &Prepared, fb: &Prepared, tol: &Tolerance) -> Result<Option<Meeti
                 b = surface_label(surface_name(&gb.surface)),
                 msg = msg
             );
-            // Nur Wege mit Freiformflächen kommen hierher (der Schnittrechner braucht
-            // mindestens eine); sie gelten als Freiform-Grenze. Der Zweig `Unsupported`
-            // ist nur Absicherung und wird nie erreicht.
+            // Den Grund liefert nur der numerische Schnittrechner: bei einer Freiformfläche im
+            // Paar oder auf dem C15-Weg, der auch reine Quadrikpaare (etwa zwei Kegel ohne
+            // exakten Weg) mit einer als NURBS dargestellten Fläche rechnet und dabei
+            // `freeform` setzt. Beides gilt als Freiform-Grenze. Der Zweig `Unsupported` ist
+            // nur Absicherung und wird nie erreicht.
             Err(if freeform {
                 BooleanError::FreeformLimit(text)
             } else {

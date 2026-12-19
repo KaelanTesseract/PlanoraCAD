@@ -224,6 +224,12 @@ fn check_part(name: &str, p: &Part, failures: &mut Vec<String>) {
                 resolved[i] = true;
             }
         }
+        // Lücken aus (a): nur ein sicheres „verdeckt“ des genauen Richters streicht sie.
+        for &(i, x) in &r.gap_diffs {
+            if judge.visible(x, &basis) == Some(false) {
+                resolved[i] = true;
+            }
+        }
         for (e, done) in r.errors.iter().zip(&resolved) {
             if !done {
                 failures.push(format!("{name} {kind:?}: {e}"));

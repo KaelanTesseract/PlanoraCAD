@@ -17,7 +17,9 @@ use planora_i18n::tr;
 use planora_kernel::boolean::BooleanError;
 use planora_kernel::*;
 use planora_math::*;
-use std::collections::HashMap;
+
+mod fusion_count;
+use fusion_count::{fusion_counts, has_freeform};
 
 /// Abweichung der Fusion-Volumen vom exakten Wert (Etappe 1: höchstens 1,2e-4 relativ).
 const FUSION_VOLUME_REL: f64 = 2e-4;
@@ -90,75 +92,6 @@ fn volume(s: &Solid) -> f64 {
     planora_measure::mass_properties(s, 1e-9, &|| false)
         .unwrap()
         .volume
-}
-
-/// Hat der Körper eine Freiformfläche oder -kante (wie `boolean::has_freeform`)?
-fn has_freeform(s: &Solid) -> bool {
-    s.faces
-        .iter()
-        .any(|(_, f)| matches!(f.surface, Surface::Nurbs(_)))
-        || s.edges.iter().any(|(_, e)| curve_is_freeform(&e.curve))
-}
-
-/// Flächen, Kanten, Ecken gezählt wie Fusion (wie in `boolean_cross_hole`).
-fn fusion_counts(s: &Solid) -> (usize, usize, usize) {
-    // Flächen je Kante; eine Nahtkante gehört zweimal derselben Fläche.
-    let mut users: HashMap<Id<Edge>, Vec<Id<Face>>> = HashMap::new();
-    for (fid, f) in s.faces.iter() {
-        for lp in std::iter::once(&f.outer).chain(f.inner.iter()) {
-            for he in &lp.half_edges {
-                users.entry(he.edge).or_default().push(fid);
-            }
-        }
-    }
-    let real: Vec<Id<Edge>> = s
-        .edges
-        .iter()
-        .map(|(id, _)| id)
-        .filter(|id| users.get(id).is_some_and(|u| u.len() == 2 && u[0] != u[1]))
-        .collect();
-    // Kantenenden je Ecke: (Kante, Richtung der Kurve dort, von der Ecke weg).
-    let mut ends: HashMap<Id<Vertex>, Vec<(usize, DVec3)>> = HashMap::new();
-    for (n, &id) in real.iter().enumerate() {
-        let e = &s.edges[id];
-        let d = (e.t1 - e.t0).signum();
-        let t_start = e.curve.tangent(e.t0).normalize() * d;
-        let t_end = -e.curve.tangent(e.t1).normalize() * d;
-        ends.entry(e.start).or_default().push((n, t_start));
-        ends.entry(e.end).or_default().push((n, t_end));
-    }
-    // Union-Find über Kanten, die an einer glatten Ecke (genau zwei Enden, entgegengesetzt
-    // gerichtet) ineinander übergehen.
-    let mut parent: Vec<usize> = (0..real.len()).collect();
-    fn root(p: &mut [usize], mut i: usize) -> usize {
-        while p[i] != i {
-            p[i] = p[p[i]];
-            i = p[i];
-        }
-        i
-    }
-    let mut kept = 0;
-    let mut has_corner = vec![false; real.len()];
-    for list in ends.values() {
-        let smooth = list.len() == 2 && list[0].1.dot(list[1].1) < -(1.0 - 1e-9);
-        if smooth {
-            let (a, b) = (root(&mut parent, list[0].0), root(&mut parent, list[1].0));
-            parent[a] = b;
-        } else {
-            kept += 1;
-            for &(n, _) in list {
-                has_corner[n] = true;
-            }
-        }
-    }
-    let mut chains: HashMap<usize, bool> = HashMap::new();
-    for (n, corner) in has_corner.iter().enumerate() {
-        let r = root(&mut parent, n);
-        *chains.entry(r).or_default() |= corner;
-    }
-    // Geschlossene Kette ohne echte Ecke: eine Ecke wie bei Fusion.
-    let closed = chains.values().filter(|c| !**c).count();
-    (s.faces.len(), chains.len(), kept + closed)
 }
 
 /// Volumen eines Körpers, der über dem Rechteck `[x0, x1] × [y0, y1]` je Punkt `(x, y)` die
@@ -477,9 +410,11 @@ fn apex_on_shaft_does_not_depend_on_the_seams() {
     }
 }
 
-/// Review Focus 5: Fall 8, danach eine Querbohrung Ø6 (Achse Y, bei z −8 unter der Senkung).
-/// Der Zwischenkörper hat keine Freiform, die zweite Operation bleibt gültig und exakt; ihr
-/// Volumen ist das von Fall 8 minus das der Bohrung.
+/// Review Focus 5: Fall 8, danach eine Querbohrung Ø6 längs Y bei x 6, z 5. Sie kreuzt den
+/// Kegelmantel der Senkung und dessen exakte Schnittkante mit dem Wellenmantel (bei x 9, z 5
+/// reicht der Kegel bis |y| ≈ 5,5, die Welle nur bis 4,4). Der Zwischenkörper hat keine
+/// Freiform, die zweite Operation bleibt gültig und exakt; ihr Volumen ist das von Fall 8 minus
+/// das, was die Bohrung vom Restkörper wegnimmt.
 #[test]
 fn second_cut_on_countersunk_shaft_stays_simple() {
     let first = countersunk_shaft();
@@ -487,28 +422,50 @@ fn second_cut_on_countersunk_shaft_stays_simple() {
         !has_freeform(&first),
         "countersunk shaft has exact edges only"
     );
+    let (cx, cz, r) = (6.0, 5.0, 3.0);
     let hole = k()
         .transform(
-            &k().make_cylinder(3.0, 60.0).unwrap(),
-            &(DMat4::from_translation(DVec3::new(0.0, 30.0, -8.0))
-                * DMat4::from_rotation_x(PI / 2.0)),
+            &k().make_cylinder(r, 60.0).unwrap(),
+            &(DMat4::from_translation(DVec3::new(cx, 30.0, cz)) * DMat4::from_rotation_x(PI / 2.0)),
         )
         .unwrap();
     let s = k().boolean(&first, &hole, BoolOp::Difference).unwrap();
     validate(&s).unwrap_or_else(|e| panic!("second cut invalid: {e:?}"));
     assert!(!has_freeform(&s), "second cut has exact edges only");
-    // Bohrung r 3 quer durch die Welle r 10, je Senkrechte (x, z) die Sehne in y.
-    let hole_vol = column_integral((-3.0, 3.0), (-3.0, 3.0), |x, z| {
-        if x * x + z * z < 9.0 {
-            2.0 * (100.0 - x * x).sqrt()
+    // Je Senkrechte (x, z) im Bohrungskreis: Die Welle belegt |y| < w = √(100 − x²), der Kegel
+    // (wie in `countersunk_volume`, s = p · d hängt nicht von y ab) |y| ≤ c = √(k² s² − x² − z²).
+    // Die Bohrung nimmt den Rest 2 (w − c) weg. Integriert in Polarkoordinaten um die
+    // Bohrungsachse (Mittelpunktregel), damit der Rand des Kreises keinen Treppenfehler gibt.
+    let a60 = 60f64.to_radians();
+    let (dx, dz) = (a60.sin(), a60.cos());
+    let kk = 1.0 + (16.0f64 / 30.0).powi(2);
+    let removed_at = |x: f64, z: f64| {
+        let w = (100.0 - x * x).sqrt();
+        let sd = x * dx + z * dz;
+        let c = if (0.0..=30.0).contains(&sd) {
+            (kk * sd * sd - x * x - z * z).max(0.0).sqrt()
         } else {
             0.0
+        };
+        2.0 * (w - c).max(0.0)
+    };
+    const N: usize = 3000;
+    let (hr, ht) = (r / N as f64, TAU / N as f64);
+    let mut removed = 0.0;
+    for i in 0..N {
+        let rho = (i as f64 + 0.5) * hr;
+        for j in 0..N {
+            let t = (j as f64 + 0.5) * ht;
+            removed += removed_at(cx + rho * t.cos(), cz + rho * t.sin()) * rho;
         }
-    });
-    let (before, after) = (volume(&first), volume(&s));
+    }
+    removed *= hr * ht;
+    let exact = countersunk_volume() - removed;
+    let after = volume(&s);
+    eprintln!("second cut: volume {after}, exact {exact}, removed {removed}");
     assert!(
-        (before - hole_vol - after).abs() <= 1e-6 * after,
-        "volume {after} != {before} - {hole_vol}"
+        (after - exact).abs() <= 1e-6 * exact,
+        "volume {after} != exact {exact}"
     );
 }
 
