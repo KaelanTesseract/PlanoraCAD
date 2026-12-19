@@ -463,21 +463,28 @@ fn refine_to_chord_tolerance(
 }
 
 /// Die Regel gegen Flossen aus [`refine_to_chord_tolerance`] für analytische gekrümmte Flächen
-/// (Zylinder, Kegel, Kugel, Torus), deren Raster sonst nicht weiter verfeinert wird: Jedes Dreieck
-/// nur aus Randpunkten (Index unter `n_boundary`), das um mehr als [`fin_tolerance`], aber
-/// höchstens um `tol` von der Fläche abweicht, bekommt seinen Schwerpunkt als Innenpunkt. Sonst legen zwei Flächen, die sich
-/// tangential berühren, in der Spitze an der Berührecke dasselbe Dreieck aus drei Randpunkten ab
-/// (TP 6, die „Acht“: Welle und Bohrung teilen beide Schnittkurven bis in die Ecke), und das
-/// Netz ist nie dicht. Ein Durchgang genügt: Beim Einfügen entstehen nur Dreiecke am neuen Punkt.
-/// Weicht ein Dreieck weiter als `tol` ab, bleibt es wie bisher: Dort ist es keine Flosse (die
-/// läge innerhalb der Sehnentoleranz), und der Schwerpunkt im Parameterraum kann bei verzerrter
-/// Abbildung (Kugel nahe am Pol) außerhalb der Fläche liegen.
+/// (Zylinder, Kegel, Kugel, Torus), deren Raster sonst nicht weiter verfeinert wird: Jedes
+/// Dreieck nur aus Randpunkten (Index unter `n_boundary`) bekommt seinen Schwerpunkt als
+/// Innenpunkt, wenn der Flächenpunkt an der Parametermitte des Dreiecks um mehr als
+/// [`fin_tolerance`], aber höchstens um `tol` vom Schwerpunkt des Dreiecks entfernt liegt. Sonst
+/// legen zwei Flächen, die sich tangential berühren, in der Spitze an der Berührecke dasselbe
+/// Dreieck aus drei Randpunkten ab (TP 6, die „Acht“: Welle und Bohrung teilen beide
+/// Schnittkurven bis in die Ecke), und das Netz ist nie dicht. Ein Durchgang genügt: Beim
+/// Einfügen entstehen nur Dreiecke am neuen Punkt.
+///
+/// Annahme hinter der Grenze `tol`: Eine Flosse entsteht dort, wo beide Flächen dieselben
+/// Randpunkte nahezu gleich überdecken, also innerhalb der Sehnentoleranz. Liegt der Flächenpunkt
+/// weiter weg, bleibt das Dreieck wie bisher, denn der Parameterpunkt kann bei verzerrter
+/// Abbildung (Kugel nahe am Pol) außerhalb der Fläche liegen. Weil die Grenze mit `tol` wächst,
+/// bekommen grobe Netze etwas mehr Innenpunkte (harmlos). `Ok(false)`: Die Punktgrenze
+/// [`MAX_GRID_POINTS`] ließ das Einfügen nicht zu; das Netz kann dann undicht sein (der Aufrufer
+/// vermerkt die Fläche in `Mesh::inexact_faces`).
 fn insert_fin_centroids(
     b: &mut Builder,
     surface: &Surface,
     tol: f64,
     n_boundary: usize,
-) -> Result<(), ()> {
+) -> Result<bool, ()> {
     let fin_tol = fin_tolerance(&b.pts3[..n_boundary.min(b.pts3.len())]);
     let inner = inner_faces_by_parity(&b.cdt);
     let mut fins: Vec<DVec2> = Vec::new();
@@ -500,12 +507,12 @@ fn insert_fin_centroids(
         }
     }
     if b.pts3.len() + fins.len() > MAX_GRID_POINTS {
-        return Ok(());
+        return Ok(fins.is_empty());
     }
     for q in fins {
         b.add_interior(q, surface.point(q.x, q.y))?;
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Anteil der Flächengröße (Diagonale der Randpunkte), ab dem ein Dreieck nur aus Randpunkten
@@ -1113,8 +1120,11 @@ pub fn tessellate_trimmed(
             mesh.inexact_faces.push(Id::from_index(face_index));
         }
     } else {
-        insert_fin_centroids(&mut b, &g.surface, disc.chord_tolerance(), n_boundary)
+        let complete = insert_fin_centroids(&mut b, &g.surface, disc.chord_tolerance(), n_boundary)
             .map_err(|_| fail())?;
+        if !complete {
+            mesh.inexact_faces.push(Id::from_index(face_index));
+        }
     }
 
     // Dreiecke der Fläche: Flutfüllung über die Triangulierung, beginnend außen (Außengebiet

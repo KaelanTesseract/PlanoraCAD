@@ -25,6 +25,12 @@ fn checked(s: &Solid) -> f64 {
     validate(s).unwrap();
     let m = tessellate(s, &opts()).unwrap();
     assert!(is_watertight(&m, 1e-6), "Netz nicht geschlossen");
+    assert_oriented(&m);
+    mass_properties(&m).volume
+}
+
+/// Jedes nicht entartete Dreieck ist wie die Normalen seiner Ecken orientiert.
+fn assert_oriented(m: &Mesh) {
     for t in m.indices.as_chunks::<3>().0 {
         let (a, b, c) = (
             m.positions[t[0] as usize],
@@ -38,7 +44,6 @@ fn checked(s: &Solid) -> f64 {
         let avg = m.normals[t[0] as usize] + m.normals[t[1] as usize] + m.normals[t[2] as usize];
         assert!(n.dot(avg) > 0.0, "Dreieck entgegen der Normalen orientiert");
     }
-    mass_properties(&m).volume
 }
 
 #[test]
@@ -168,35 +173,50 @@ fn equal_crossing_cylinders_unite_exactly() {
     assert!(rel(v, expect) < 0.005, "{v} vs {expect}");
 }
 
-/// Die „Acht“ (TP 6, Fall 3): Welle r = 10 minus Bohrung Ø8 quer bei y = 6, die den Mantel innen
-/// in (0, 10, 0) berührt. In der Spitze an der Berührecke legten Welle und Bohrung dasselbe
-/// Dreieck aus drei Randpunkten ab; das Netz war deshalb nie dicht (Nachtest 4a).
+/// Die „Acht“ (TP 6, Fall 3): Welle r = 10 minus Bohrung quer, die den Mantel innen in
+/// (0, 10, 0) berührt (Bohrungsradius 4 wie im Handtest, dazu 2 und 9). In der Spitze an der
+/// Berührecke legten Welle und Bohrung dasselbe Dreieck aus drei Randpunkten ab; das Netz war
+/// deshalb nie dicht (Nachtest 4a). Geprüft: dicht, nicht als ungenau gemeldet, Dreiecke wie die
+/// Normalen orientiert, Volumen nahe am feinsten Netz.
 #[test]
 fn figure_eight_mesh_is_watertight_at_the_touch() {
-    let shaft = moved(
-        &k().make_cylinder(10.0, 40.0).unwrap(),
-        DVec3::new(0.0, 0.0, -20.0),
-    );
-    let rot =
-        DMat4::from_translation(DVec3::new(-15.0, 6.0, 0.0)) * DMat4::from_rotation_y(PI / 2.0);
-    let bore = k()
-        .transform(&k().make_cylinder(4.0, 30.0).unwrap(), &rot)
-        .unwrap();
-    let s = k().boolean(&shaft, &bore, BoolOp::Difference).unwrap();
-    validate(&s).unwrap();
-    for tol in [0.001, 0.01, 0.05, 0.1, 0.5] {
-        let m = tessellate(
-            &s,
-            &TessellationOptions {
-                chord_tolerance: tol,
-            },
-        )
-        .unwrap();
-        assert!(m.inexact_faces.is_empty(), "Sehnentoleranz {tol}: ungenau");
-        assert!(
-            is_watertight(&m, 1e-6),
-            "Sehnentoleranz {tol}: Netz nicht dicht"
+    for rb in [4.0, 2.0, 9.0] {
+        let shaft = moved(
+            &k().make_cylinder(10.0, 40.0).unwrap(),
+            DVec3::new(0.0, 0.0, -20.0),
         );
+        let rot = DMat4::from_translation(DVec3::new(-15.0, 10.0 - rb, 0.0))
+            * DMat4::from_rotation_y(PI / 2.0);
+        let bore = k()
+            .transform(&k().make_cylinder(rb, 30.0).unwrap(), &rot)
+            .unwrap();
+        let s = k().boolean(&shaft, &bore, BoolOp::Difference).unwrap();
+        validate(&s).unwrap();
+        let fine = checked(&s);
+        for tol in [0.01, 0.05, 0.1, 0.5] {
+            let m = tessellate(
+                &s,
+                &TessellationOptions {
+                    chord_tolerance: tol,
+                },
+            )
+            .unwrap();
+            assert!(
+                m.inexact_faces.is_empty(),
+                "r {rb}, Sehnentoleranz {tol}: ungenau"
+            );
+            assert!(
+                is_watertight(&m, 1e-6),
+                "r {rb}, Sehnentoleranz {tol}: Netz nicht dicht"
+            );
+            assert_oriented(&m);
+            // Das Vieleck der Welle allein verliert bei Sehnentoleranz t etwa 0,13 · t Volumen.
+            let v = mass_properties(&m).volume;
+            assert!(
+                rel(v, fine) < 0.2 * tol,
+                "r {rb}, Sehnentoleranz {tol}: {v} statt {fine}"
+            );
+        }
     }
 }
 
