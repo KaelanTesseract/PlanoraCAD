@@ -1,0 +1,794 @@
+//! Fenster- und Freihandauswahl der 3D-Ansicht (TP 8, Spec §5.3): reine Geometrie, ohne egui.
+//!
+//! Der Bereich ([`Region`]) ist ein Rechteck oder ein geschlossener Freihand-Linienzug in
+//! Bildschirmpunkten. Ohne Kreuzung zählt nur, was ganz drin liegt (alle Punkte); mit Kreuzung
+//! alles, was ihn berührt (ein Punkt drin, oder ein Strich bzw. Dreieck schneidet den Rand).
+//! Punkte hinter der Kamera sind nie drin. Ohne „Durch alles wählen“ muss mindestens einer von
+//! höchstens [`MAX_PROBES_PER_ITEM`] Prüfpunkten eines Elements unverdeckt sein: Strahl von der
+//! Kamera gegen die `PickBvh` aller sichtbaren Körper (und gegen Konstruktionsebenen wie beim
+//! Klick). Ausgeblendetes und von Slice/Querschnitt Weggeschnittenes zählt wie bei
+//! [`AppState::pick_with`] nicht.
+//!
+//! [`find`] läuft in Durchgängen (Körper, Skizzen, Konstruktion, Leinwände) über einen
+//! gemeinsamen [`Ctx`]; ein weiterer Durchgang (etwa Skizzenprofile für Dialoge, Task 6) kommt
+//! als eigene Funktion daneben, ohne die anderen zu ändern.
+
+use crate::select_filter::SelectFilter;
+use crate::state::{AppState, BodyKind};
+use glam::{DMat4, Mat4, Vec2};
+use planora_kernel::{Edge, Id};
+use planora_math::DVec3;
+use planora_mesh::{FaceRange, Mesh};
+use planora_render::{Cuts, EdgeRef, FaceRef, OrbitCamera, Pick, PlaneRect, Ray, pick_plane};
+use std::collections::HashSet;
+
+/// Höchstzahl der Prüfpunkte je Element für die Verdeckung (Spec §5.3: feste Zahl). Gewählt im
+/// Bau von TP 8 Task 4: genug, damit ein teilweise verdecktes Element über eine sichtbare Stelle
+/// gefunden wird (zuerst Stellen im Bereich und der Kamera zugewandte Dreiecke), und klein genug
+/// für ein Fenster über einige tausend Flächen in wenigen Millisekunden.
+pub const MAX_PROBES_PER_ITEM: usize = 16;
+
+/// Relative Toleranz der Verdeckung (Anteil der Strahllänge, mindestens 1 mm Bezug): Ein
+/// Prüfpunkt gilt als verdeckt, wenn der erste Treffer davor liegt. Wie beim Klick auf fertige
+/// Skizzen (`1e-3`), damit Punkte auf der eigenen Fläche nicht von ihr selbst verdeckt werden.
+pub const OCCLUSION_EPS: f64 = 1.0e-3;
+
+/// Zusätzliche Toleranz der Verdeckung in Bildpunkten (Weltmaß eines Bildpunkts in der Tiefe
+/// des Prüfpunkts): Kanten und Ecken liegen auf dem Rand der Dreiecke, deren Netz bei
+/// gekrümmten Flächen etwas von der Kante abweicht (wie die Toleranz in `pick_edge`).
+const OCCLUSION_PX: f64 = 2.0;
+
+/// Rand um das Bildrechteck eines Körpers beim Aussortieren der Verdecker (Rundung der
+/// Abbildung in f32).
+const BOX_MARGIN_PX: f32 = 2.0;
+
+/// Bereich einer Fenster- oder Freihandauswahl in Bildschirmpunkten (Ursprung oben links).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Region {
+    /// Rechteck vom Start `a` zum Ende `b` des Ziehens.
+    Rect { a: Vec2, b: Vec2 },
+    /// Freihand: der Linienzug in Zeichenreihenfolge, beim Loslassen geschlossen.
+    Lasso(Vec<Vec2>),
+}
+
+impl Region {
+    /// Kreuzung (alles Berührte) statt Fenster (nur Umschlossenes)? Rechteck: von rechts nach
+    /// links gezogen; Freihand: siehe [`lasso_crossing`].
+    pub fn crossing(&self) -> bool {
+        match self {
+            Region::Rect { a, b } => b.x < a.x,
+            Region::Lasso(points) => lasso_crossing(points),
+        }
+    }
+
+    /// Der Rand als Vieleck.
+    fn polygon(&self) -> Vec<Vec2> {
+        match self {
+            Region::Rect { a, b } => vec![*a, Vec2::new(b.x, a.y), *b, Vec2::new(a.x, b.y)],
+            Region::Lasso(points) => points.clone(),
+        }
+    }
+}
+
+/// Richtungsregel der Freihandauswahl: Liegt der letzte Punkt links vom ersten, ist es eine
+/// Kreuzung, sonst ein Fenster (Spec §5.3). Die Fusion-Hilfe widerspricht sich hier; der
+/// Handtest vergleicht mit Fusion, deshalb steht die Regel allein in dieser Funktion.
+pub fn lasso_crossing(points: &[Vec2]) -> bool {
+    match (points.first(), points.last()) {
+        (Some(first), Some(last)) => last.x < first.x,
+        _ => false,
+    }
+}
+
+/// Alles, was der Bereich `region` nach den Regeln von Spec §5.3 wählt, in stabiler Reihenfolge:
+/// Körper nach Index (je Körper: ganzer Körper, sonst Flächen, Kanten, Ecken nach Kennung),
+/// danach Skizzenkurven und -punkte, Konstruktionsebenen, Achsen, Grundebenen und Leinwände.
+/// Gröbste erlaubte Art: Ist `filter.bodies` an, gibt ein getroffener Körper `Pick::Body` und
+/// keine seiner Flächen, Kanten oder Ecken. Netzkörper zählen nur als ganze Körper unter
+/// `filter.mesh_bodies`. Leer bei ungültiger Kamera, Ansicht oder Bereich.
+pub fn find(state: &AppState, viewport: Vec2, region: &Region, filter: &SelectFilter) -> Vec<Pick> {
+    let Some(ctx) = Ctx::new(state, viewport, region, filter) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    pass_bodies(&ctx, filter, &mut out);
+    if filter.sketch_curves || filter.sketch_points {
+        pass_sketches(&ctx, filter, &mut out);
+    }
+    if filter.construction {
+        pass_construction(&ctx, &mut out);
+    }
+    if filter.canvas {
+        pass_canvases(&ctx, &mut out);
+    }
+    out
+}
+
+/// Ein Punkt nach dem Abbilden auf den Bildschirm.
+#[derive(Clone, Copy, Debug)]
+enum Pt {
+    /// Von Slice oder Querschnitt weggeschnitten: zählt nicht mit.
+    Cut,
+    /// Hinter der Kamera (oder nicht endlich): nie im Bereich.
+    Behind,
+    At(Vec2),
+}
+
+impl Pt {
+    fn at(self) -> Option<Vec2> {
+        match self {
+            Pt::At(s) => Some(s),
+            _ => None,
+        }
+    }
+}
+
+/// Der Bereich als Vieleck mit Hüllrechteck.
+struct Shape {
+    pts: Vec<Vec2>,
+    min: Vec2,
+    max: Vec2,
+    /// Konvex (Rechteck): Dann liegt ein Strich mit beiden Enden drin ganz drin.
+    convex: bool,
+}
+
+impl Shape {
+    fn new(region: &Region) -> Option<Shape> {
+        let pts = region.polygon();
+        if pts.len() < 3 || pts.iter().any(|p| !p.is_finite()) {
+            return None;
+        }
+        let min = pts
+            .iter()
+            .copied()
+            .fold(Vec2::splat(f32::INFINITY), Vec2::min);
+        let max = pts
+            .iter()
+            .copied()
+            .fold(Vec2::splat(f32::NEG_INFINITY), Vec2::max);
+        if !(max.x > min.x && max.y > min.y) {
+            return None;
+        }
+        Some(Shape {
+            pts,
+            min,
+            max,
+            convex: matches!(region, Region::Rect { .. }),
+        })
+    }
+
+    /// Überlappt das Rechteck `lo`..`hi` das Hüllrechteck?
+    fn box_overlaps(&self, lo: Vec2, hi: Vec2) -> bool {
+        !(hi.x < self.min.x || lo.x > self.max.x || hi.y < self.min.y || lo.y > self.max.y)
+    }
+
+    /// Liegt `p` im Bereich? Gerade-ungerade-Regel (in f64, auch für sehr große Werte).
+    fn contains(&self, p: Vec2) -> bool {
+        if !self.box_overlaps(p, p) {
+            return false;
+        }
+        let (px, py) = (f64::from(p.x), f64::from(p.y));
+        let mut inside = false;
+        let n = self.pts.len();
+        for i in 0..n {
+            let a = self.pts[i].as_dvec2();
+            let b = self.pts[(i + 1) % n].as_dvec2();
+            if (a.y > py) != (b.y > py) {
+                let x = a.x + (py - a.y) / (b.y - a.y) * (b.x - a.x);
+                if px < x {
+                    inside = !inside;
+                }
+            }
+        }
+        inside
+    }
+
+    /// Schneidet der Strich `a`–`b` den Rand?
+    fn crosses(&self, a: Vec2, b: Vec2) -> bool {
+        if !self.box_overlaps(a.min(b), a.max(b)) {
+            return false;
+        }
+        let n = self.pts.len();
+        (0..n).any(|i| segments_cross(a, b, self.pts[i], self.pts[(i + 1) % n]))
+    }
+
+    /// Berührt (überlappt) das Dreieck `t` den Bereich?
+    fn touches_triangle(&self, t: [Vec2; 3]) -> bool {
+        if !self.box_overlaps(t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2])) {
+            return false;
+        }
+        t.iter().any(|p| self.contains(*p))
+            || (0..3).any(|i| self.crosses(t[i], t[(i + 1) % 3]))
+            // Bereich ganz im Dreieck: ein Randpunkt genügt.
+            || in_triangle(self.pts[0], t)
+    }
+}
+
+/// Orientierung von `c` zu `a`→`b` (in f64).
+fn orient(a: Vec2, b: Vec2, c: Vec2) -> f64 {
+    let (a, b, c) = (a.as_dvec2(), b.as_dvec2(), c.as_dvec2());
+    (b - a).perp_dot(c - a)
+}
+
+/// Schneiden oder berühren sich die Striche `p1`–`p2` und `q1`–`q2`?
+fn segments_cross(p1: Vec2, p2: Vec2, q1: Vec2, q2: Vec2) -> bool {
+    let (lo_p, hi_p, lo_q, hi_q) = (p1.min(p2), p1.max(p2), q1.min(q2), q1.max(q2));
+    if hi_p.x < lo_q.x || hi_q.x < lo_p.x || hi_p.y < lo_q.y || hi_q.y < lo_p.y {
+        return false;
+    }
+    let d1 = orient(q1, q2, p1);
+    let d2 = orient(q1, q2, p2);
+    let d3 = orient(p1, p2, q1);
+    let d4 = orient(p1, p2, q2);
+    d1 * d2 <= 0.0 && d3 * d4 <= 0.0
+}
+
+/// Liegt `p` im Dreieck `t` (Rand eingeschlossen)?
+fn in_triangle(p: Vec2, t: [Vec2; 3]) -> bool {
+    let d = [
+        orient(t[0], t[1], p),
+        orient(t[1], t[2], p),
+        orient(t[2], t[0], p),
+    ];
+    let neg = d.iter().any(|v| *v < 0.0);
+    let pos = d.iter().any(|v| *v > 0.0);
+    !(neg && pos) && d.iter().all(|v| v.is_finite())
+}
+
+/// Ein Prüfpunkt mit Rang (kleiner = zuerst genommen).
+type Cand = (u8, DVec3);
+
+/// Höchstens [`MAX_PROBES_PER_ITEM`] Prüfpunkte, die besten Ränge zuerst; aus einem Rang, der
+/// nicht mehr ganz passt, gleichmäßig verteilt.
+fn choose_probes(mut cands: Vec<Cand>) -> Vec<DVec3> {
+    cands.sort_by_key(|c| c.0);
+    let mut out = Vec::with_capacity(MAX_PROBES_PER_ITEM.min(cands.len()));
+    let mut i = 0;
+    while i < cands.len() && out.len() < MAX_PROBES_PER_ITEM {
+        let rank = cands[i].0;
+        let end = cands[i..]
+            .iter()
+            .position(|c| c.0 != rank)
+            .map_or(cands.len(), |k| i + k);
+        let group = &cands[i..end];
+        let room = MAX_PROBES_PER_ITEM - out.len();
+        if group.len() <= room {
+            out.extend(group.iter().map(|c| c.1));
+        } else {
+            out.extend((0..room).map(|k| group[k * group.len() / room].1));
+        }
+        i = end;
+    }
+    out
+}
+
+/// Was alle Durchgänge teilen: Kamera, Bereich, Schnitte und Verdecker.
+struct Ctx<'a> {
+    state: &'a AppState,
+    viewport: Vec2,
+    view_proj: Mat4,
+    inv: DMat4,
+    eye: DVec3,
+    shape: Shape,
+    crossing: bool,
+    through: bool,
+    cuts: Cuts,
+    /// Die sichtbaren Körper (einmal vorab bestimmt; der Blick ins Dokument je Körper kostet)
+    /// mit ihrem Bildrechteck (`None`: teils hinter der Kamera, immer prüfen).
+    shown: Vec<(usize, Option<(Vec2, Vec2)>)>,
+    /// Konstruktionsebenen als Verdecker (nur bei eingeschalteter Konstruktionsgeometrie, wie
+    /// beim Klick).
+    planes: Vec<PlaneRect>,
+}
+
+impl<'a> Ctx<'a> {
+    fn new(
+        state: &'a AppState,
+        viewport: Vec2,
+        region: &Region,
+        filter: &SelectFilter,
+    ) -> Option<Ctx<'a>> {
+        if !(viewport.is_finite() && viewport.x >= 1.0 && viewport.y >= 1.0) {
+            return None;
+        }
+        let view_proj = state.camera.view_proj();
+        if !view_proj.is_finite() {
+            return None;
+        }
+        let inv = view_proj.as_dmat4().inverse();
+        let eye = state.camera.eye().as_dvec3();
+        if !inv.is_finite() || !eye.is_finite() {
+            return None;
+        }
+        let planes = if filter.construction && !filter.through {
+            state.plane_rects().into_iter().map(|(_, r)| r).collect()
+        } else {
+            Vec::new()
+        };
+        Some(Ctx {
+            state,
+            viewport,
+            view_proj,
+            inv,
+            eye,
+            shape: Shape::new(region)?,
+            crossing: region.crossing(),
+            through: filter.through,
+            cuts: state.active_cuts(),
+            shown: (0..state.bodies.len())
+                .filter(|j| !state.is_body_hidden(*j))
+                .map(|j| (j, screen_box(&view_proj, viewport, state.bodies[j].bounds)))
+                .collect(),
+            planes,
+        })
+    }
+
+    /// Bildschirmlage eines Weltpunkts (ohne Schnittprüfung); `None` hinter der Kamera.
+    fn screen(&self, p: DVec3) -> Option<Vec2> {
+        OrbitCamera::project_with(&self.view_proj, p.as_vec3(), self.viewport)
+            .filter(|s| s.is_finite())
+    }
+
+    /// Weltpunkt auf dem Bildschirm, mit Schnitten.
+    fn pt(&self, p: DVec3) -> Pt {
+        if self.cuts.cuts(p) {
+            Pt::Cut
+        } else {
+            self.screen(p).map_or(Pt::Behind, Pt::At)
+        }
+    }
+
+    /// Der Strahl der Kamera durch die Bildschirmstelle `s` (wie `OrbitCamera::ray`, mit der
+    /// einmal berechneten Inversen).
+    fn ray(&self, s: Vec2) -> (DVec3, DVec3) {
+        let ndc = glam::DVec2::new(
+            2.0 * f64::from(s.x) / f64::from(self.viewport.x) - 1.0,
+            1.0 - 2.0 * f64::from(s.y) / f64::from(self.viewport.y),
+        );
+        let near = self.inv.project_point3(DVec3::new(ndc.x, ndc.y, 0.0));
+        let far = self.inv.project_point3(DVec3::new(ndc.x, ndc.y, 1.0));
+        (near, (far - near).normalize())
+    }
+
+    /// Ist der Weltpunkt `p` von der Kamera aus zu sehen? Verdecker sind sichtbare Körper (mit
+    /// Slice und Querschnitt) und, wenn `with_planes`, Konstruktionsebenen.
+    fn visible(&self, p: DVec3, with_planes: bool) -> bool {
+        let Some(s) = self.screen(p) else {
+            return false;
+        };
+        let (origin, dir) = self.ray(s);
+        if !dir.is_finite() {
+            return false;
+        }
+        let along = (p - origin).dot(dir);
+        let fov = f64::from(self.state.camera.fov_y);
+        let pixel_world = 2.0 * along.abs() * (fov * 0.5).tan() / f64::from(self.viewport.y);
+        let limit = along - OCCLUSION_EPS * along.abs().max(1.0) - OCCLUSION_PX * pixel_world;
+        // Nur Körper, deren Bildrechteck die Stelle enthält, können sie verdecken.
+        let near: Vec<usize> = self
+            .shown
+            .iter()
+            .filter(|(_, r)| {
+                r.is_none_or(|(lo, hi)| {
+                    let m = Vec2::splat(BOX_MARGIN_PX);
+                    s.cmpge(lo - m).all() && s.cmple(hi + m).all()
+                })
+            })
+            .map(|(j, _)| *j)
+            .collect();
+        if self
+            .state
+            .body_hit_distance_among(origin, dir, self.cuts, &near)
+            .is_some_and(|hit| hit < limit)
+        {
+            return false;
+        }
+        let ray = Ray { origin, dir };
+        !(with_planes
+            && self
+                .planes
+                .iter()
+                .any(|r| pick_plane(&ray, r).is_some_and(|t| t < limit)))
+    }
+
+    /// Mindestens ein Prüfpunkt sichtbar (oder „Durch alles wählen“)?
+    fn any_visible(&self, cands: Vec<Cand>, with_planes: bool) -> bool {
+        self.through
+            || choose_probes(cands)
+                .into_iter()
+                .any(|p| self.visible(p, with_planes))
+    }
+
+    /// Rang eines Prüfpunkts an der Bildschirmstelle `s`: im Bereich zuerst.
+    fn rank(&self, s: Vec2) -> u8 {
+        u8::from(!self.shape.contains(s))
+    }
+
+    /// Wählt der Bereich den Linienzug `world` (Kante, Achse)? Geometrie und Verdeckung; die
+    /// Punkte werden geschnitten (`cut`) oder nicht (Skizzen schneiden Slice und Querschnitt
+    /// nicht).
+    fn polyline_hit(&self, world: &[DVec3], cut: bool, with_planes: bool) -> bool {
+        let pts: Vec<Pt> = world
+            .iter()
+            .map(|p| {
+                if cut {
+                    self.pt(*p)
+                } else {
+                    self.screen(*p).map_or(Pt::Behind, Pt::At)
+                }
+            })
+            .collect();
+        if !self.polyline_geometry(&pts) {
+            return false;
+        }
+        if self.through {
+            return true;
+        }
+        // Prüfpunkte: Strichmitten vor Stützpunkten (die Enden einer Kante liegen genau an
+        // Nachbarflächen, die Mitte nicht); im Bereich zuerst.
+        let mut cands: Vec<Cand> = Vec::new();
+        for (i, p) in pts.iter().enumerate() {
+            if let Some(s) = p.at() {
+                cands.push((self.rank(s) * 2 + 1, world[i]));
+            }
+            if let Some(q) = pts.get(i + 1)
+                && p.at().is_some()
+                && q.at().is_some()
+            {
+                let m = (world[i] + world[i + 1]) * 0.5;
+                if let Some(s) = self.screen(m) {
+                    cands.push((self.rank(s) * 2, m));
+                }
+            }
+        }
+        self.any_visible(cands, with_planes)
+    }
+
+    /// Nur die Geometrie eines Linienzugs (ohne Verdeckung).
+    fn polyline_geometry(&self, pts: &[Pt]) -> bool {
+        let mut segments = pts
+            .windows(2)
+            .filter_map(|w| Some((w[0].at()?, w[1].at()?)));
+        if self.crossing {
+            pts.iter()
+                .any(|p| p.at().is_some_and(|s| self.shape.contains(s)))
+                || segments.any(|(a, b)| self.shape.crosses(a, b))
+        } else {
+            self.points_enclosed(pts.iter().copied())
+                && (self.shape.convex || !segments.any(|(a, b)| self.shape.crosses(a, b)))
+        }
+    }
+
+    /// Sind alle (nicht weggeschnittenen) Punkte vor der Kamera und im Bereich, und gibt es
+    /// mindestens einen?
+    fn points_enclosed(&self, pts: impl Iterator<Item = Pt>) -> bool {
+        let mut any = false;
+        for p in pts {
+            match p {
+                Pt::Cut => {}
+                Pt::Behind => return false,
+                Pt::At(s) => {
+                    if !self.shape.contains(s) {
+                        return false;
+                    }
+                    any = true;
+                }
+            }
+        }
+        any
+    }
+
+    /// Wählt der Bereich die Dreiecke `tris` (Indizes in `mesh.positions`, abgebildet in
+    /// `pos`)? `outline` sind die Randstriche für nicht konvexe Bereiche (leer: die
+    /// Dreieckskanten).
+    fn triangles_hit(
+        &self,
+        mesh: &Mesh,
+        pos: &[Pt],
+        tris: &[u32],
+        outline: &[(Vec2, Vec2)],
+        with_planes: bool,
+    ) -> bool {
+        let corner = |i: u32| pos.get(i as usize).copied().unwrap_or(Pt::Behind);
+        let tri_pts =
+            |t: &[u32; 3]| Some([corner(t[0]).at()?, corner(t[1]).at()?, corner(t[2]).at()?]);
+        let (tri_list, _) = tris.as_chunks::<3>();
+        let geometry = if self.crossing {
+            tris.iter()
+                .any(|&i| corner(i).at().is_some_and(|s| self.shape.contains(s)))
+                || tri_list
+                    .iter()
+                    .filter_map(tri_pts)
+                    .any(|t| self.shape.touches_triangle(t))
+        } else {
+            self.points_enclosed(tris.iter().map(|&i| corner(i)))
+                && (self.shape.convex
+                    || if outline.is_empty() {
+                        !tri_list
+                            .iter()
+                            .filter_map(tri_pts)
+                            .any(|t| (0..3).any(|k| self.shape.crosses(t[k], t[(k + 1) % 3])))
+                    } else {
+                        !outline.iter().any(|(a, b)| self.shape.crosses(*a, *b))
+                    })
+        };
+        if !geometry {
+            return false;
+        }
+        if self.through {
+            return true;
+        }
+        // Prüfpunkte: Schwerpunkte der Dreiecke; im Bereich und der Kamera zugewandt zuerst
+        // (Rückseiten eines geschlossenen Körpers sind immer von ihm selbst verdeckt).
+        let normals = mesh.normals.len() == mesh.positions.len();
+        let cands: Vec<Cand> = tri_list
+            .iter()
+            .filter(|t| tri_pts(t).is_some())
+            .filter_map(|t| {
+                let p = |k: usize| mesh.positions[t[k] as usize];
+                let c = (p(0) + p(1) + p(2)) / 3.0;
+                let s = self.screen(c)?;
+                let back = normals && {
+                    let n = mesh.normals[t[0] as usize]
+                        + mesh.normals[t[1] as usize]
+                        + mesh.normals[t[2] as usize];
+                    n.dot(c - self.eye) > 0.0
+                };
+                Some((self.rank(s) * 2 + u8::from(back), c))
+            })
+            .collect();
+        self.any_visible(cands, with_planes)
+    }
+
+    /// Wählt der Bereich das ebene Viereck `corners` (Ebene, Grundebene, Leinwand)? Verdeckt nur
+    /// durch Körper (Ebenen sind halbdurchsichtig).
+    fn quad_hit(&self, corners: [DVec3; 4]) -> bool {
+        let pts = corners.map(|p| self.pt(p));
+        let geometry = if self.crossing {
+            pts.iter()
+                .any(|p| p.at().is_some_and(|s| self.shape.contains(s)))
+                || [[0, 1, 2], [0, 2, 3]].iter().any(|t| {
+                    let tri = || Some([pts[t[0]].at()?, pts[t[1]].at()?, pts[t[2]].at()?]);
+                    tri().is_some_and(|t| self.shape.touches_triangle(t))
+                })
+        } else {
+            self.points_enclosed(pts.iter().copied())
+                && (self.shape.convex
+                    || !(0..4).any(|k| match (pts[k].at(), pts[(k + 1) % 4].at()) {
+                        (Some(a), Some(b)) => self.shape.crosses(a, b),
+                        _ => false,
+                    }))
+        };
+        if !geometry || self.through {
+            return geometry;
+        }
+        // Prüfpunkte: Mitte, Kantenmitten und Ecken.
+        let mut world = vec![(corners[0] + corners[2]) * 0.5];
+        world.extend((0..4).map(|k| (corners[k] + corners[(k + 1) % 4]) * 0.5));
+        world.extend(corners);
+        let cands: Vec<Cand> = world
+            .into_iter()
+            .filter(|p| !self.cuts.cuts(*p))
+            .filter_map(|p| Some((self.rank(self.screen(p)?), p)))
+            .collect();
+        self.any_visible(cands, false)
+    }
+}
+
+/// Körper und ihre Flächen, Kanten und Ecken.
+fn pass_bodies(ctx: &Ctx, filter: &SelectFilter, out: &mut Vec<Pick>) {
+    let state = ctx.state;
+    for &(j, screen) in &ctx.shown {
+        let b = &state.bodies[j];
+        // Netzkörper nur als ganze Körper unter ihrem eigenen Filter.
+        let whole = if b.kind == BodyKind::Mesh {
+            if !filter.mesh_bodies {
+                continue;
+            }
+            true
+        } else {
+            filter.bodies
+        };
+        if !whole && !(filter.body_faces || filter.body_edges || filter.body_vertices) {
+            continue;
+        }
+        // Liegen alle acht Ecken des Hüllquaders vor der Kamera und ihr Bildrechteck neben dem
+        // Bereich, kann der Körper ihn nicht berühren.
+        if screen.is_some_and(|(lo, hi)| !ctx.shape.box_overlaps(lo, hi)) {
+            continue;
+        }
+        let mesh = &b.mesh;
+        let pos: Vec<Pt> = mesh.positions.iter().map(|p| ctx.pt(*p)).collect();
+        if whole {
+            // Randstriche des Körpers für nicht konvexe Fenster: seine Kanten.
+            let outline = if ctx.shape.convex || ctx.crossing {
+                Vec::new()
+            } else {
+                edge_segments(ctx, mesh)
+            };
+            let tris: Vec<u32> = mesh
+                .face_ranges
+                .iter()
+                .flat_map(|r| face_indices(mesh, r))
+                .copied()
+                .collect();
+            if ctx.triangles_hit(mesh, &pos, &tris, &outline, true) {
+                out.push(Pick::Body(j));
+            }
+            continue;
+        }
+        if filter.body_faces {
+            let mut faces: Vec<_> = mesh
+                .face_ranges
+                .iter()
+                .filter(|r| ctx.triangles_hit(mesh, &pos, face_indices(mesh, r), &[], true))
+                .map(|r| r.face)
+                .collect();
+            faces.sort();
+            out.extend(
+                faces
+                    .into_iter()
+                    .map(|face| Pick::Face(FaceRef { body: j, face })),
+            );
+        }
+        if filter.body_edges {
+            let mut edges: Vec<_> = mesh
+                .edge_lines
+                .iter()
+                .filter(|l| ctx.polyline_hit(&l.points, true, true))
+                .map(|l| l.edge)
+                .collect();
+            edges.sort();
+            out.extend(
+                edges
+                    .into_iter()
+                    .map(|edge| Pick::Edge(EdgeRef { body: j, edge })),
+            );
+        }
+        if filter.body_vertices {
+            pass_vertices(ctx, j, mesh, out);
+        }
+    }
+}
+
+/// Indizes der Dreiecke einer Fläche (leer bei kaputtem Bereich).
+fn face_indices<'m>(mesh: &'m Mesh, r: &FaceRange) -> &'m [u32] {
+    let start = r.first_index as usize;
+    mesh.indices
+        .get(start..start + r.index_count as usize)
+        .unwrap_or(&[])
+}
+
+/// Alle Kantenstriche eines Netzes auf dem Bildschirm (beide Enden vor der Kamera).
+fn edge_segments(ctx: &Ctx, mesh: &Mesh) -> Vec<(Vec2, Vec2)> {
+    let mut out = Vec::new();
+    for line in &mesh.edge_lines {
+        let pts: Vec<Pt> = line.points.iter().map(|p| ctx.pt(*p)).collect();
+        out.extend(
+            pts.windows(2)
+                .filter_map(|w| Some((w[0].at()?, w[1].at()?))),
+        );
+    }
+    out
+}
+
+/// Bildrechteck des Hüllquaders `bounds`; `None`, wenn eine Ecke hinter der Kamera liegt.
+fn screen_box(view_proj: &Mat4, viewport: Vec2, (lo, hi): (DVec3, DVec3)) -> Option<(Vec2, Vec2)> {
+    let mut min = Vec2::splat(f32::INFINITY);
+    let mut max = Vec2::splat(f32::NEG_INFINITY);
+    for i in 0..8 {
+        let p = DVec3::new(
+            if i & 1 == 0 { lo.x } else { hi.x },
+            if i & 2 == 0 { lo.y } else { hi.y },
+            if i & 4 == 0 { lo.z } else { hi.z },
+        );
+        let s = OrbitCamera::project_with(view_proj, p.as_vec3(), viewport)
+            .filter(|s| s.is_finite())?;
+        min = min.min(s);
+        max = max.max(s);
+    }
+    Some((min, max))
+}
+
+/// Körperecken: die Enden der Kantenzüge, je Lage nur einmal (die kleinste Kante gewinnt).
+fn pass_vertices(ctx: &Ctx, body: usize, mesh: &Mesh, out: &mut Vec<Pick>) {
+    let mut ends: Vec<(Id<Edge>, bool, DVec3)> = Vec::new();
+    for line in &mesh.edge_lines {
+        if let (Some(first), Some(last)) = (line.points.first(), line.points.last()) {
+            ends.push((line.edge, false, *first));
+            ends.push((line.edge, true, *last));
+        }
+    }
+    ends.sort_by_key(|e| (e.0, e.1));
+    let mut seen: HashSet<[i64; 3]> = HashSet::new();
+    for (edge, end, p) in ends {
+        // Gleiche Lage bis auf 1e-6 mm: dieselbe Ecke.
+        let key = [p.x, p.y, p.z].map(|v| (v * 1.0e6).round() as i64);
+        if !seen.insert(key) {
+            continue;
+        }
+        // Ein Punkt ist drin oder nicht: Fenster und Kreuzung gleich.
+        if ctx.pt(p).at().is_some_and(|s| ctx.shape.contains(s))
+            && (ctx.through || ctx.visible(p, true))
+        {
+            out.push(Pick::Vertex { body, edge, end });
+        }
+    }
+}
+
+/// Kurven und Punkte fertiger, sichtbarer Skizzen (wie `finished_sketch_under`): Skizzen werden
+/// nicht geschnitten, nur Körper verdecken sie.
+fn pass_sketches(ctx: &Ctx, filter: &SelectFilter, out: &mut Vec<Pick>) {
+    let state = ctx.state;
+    for (id, sk) in crate::sketch_view::finished_sketches(state) {
+        if state.is_feature_hidden(id) {
+            continue;
+        }
+        let cached = crate::sketch_view::finished_data(state, id, sk);
+        if filter.sketch_curves {
+            for (c, world) in &cached.curves {
+                if world.len() >= 2 && ctx.polyline_hit(world, false, false) {
+                    out.push(Pick::SketchCurve {
+                        sketch: id,
+                        curve: *c,
+                    });
+                }
+            }
+        }
+        if filter.sketch_points {
+            let frame = *sk.frame();
+            for (pt, _) in sk.points() {
+                if cached.hidden.points.contains(&pt)
+                    || cached.handles.points.contains(&pt)
+                    || cached.glyphs.contains(&pt)
+                {
+                    continue;
+                }
+                let Ok(local) = sk.point_xyz(pt) else {
+                    continue;
+                };
+                let world = frame.point(local.x, local.y, local.z);
+                if ctx.screen(world).is_some_and(|s| ctx.shape.contains(s))
+                    && (ctx.through || ctx.visible(world, false))
+                {
+                    out.push(Pick::SketchPoint {
+                        sketch: id,
+                        point: pt,
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// Konstruktionsebenen, -achsen und Grundebenen (Filter „Konstruktionsgeometrie“).
+fn pass_construction(ctx: &Ctx, out: &mut Vec<Pick>) {
+    let state = ctx.state;
+    for (id, rect) in state.plane_rects() {
+        if ctx.quad_hit(rect.corners()) {
+            out.push(Pick::Plane(id));
+        }
+    }
+    for (id, a, b, _) in state.axis_segments() {
+        // Die Strecke in Stücken, damit die Prüfpunkte über die ganze Länge verteilt liegen.
+        let n = MAX_PROBES_PER_ITEM;
+        let world: Vec<DVec3> = (0..=n).map(|k| a.lerp(b, k as f64 / n as f64)).collect();
+        if ctx.polyline_hit(&world, true, true) {
+            out.push(Pick::Axis(id));
+        }
+    }
+    for (plane, rect) in state.origin_plane_rects() {
+        if ctx.quad_hit(rect.corners()) {
+            out.push(Pick::OriginPlane(plane));
+        }
+    }
+}
+
+/// Wählbare, gezeichnete Leinwände (Filter „Leinwand“).
+fn pass_canvases(ctx: &Ctx, out: &mut Vec<Pick>) {
+    for (id, corners) in ctx.state.selectable_canvas_quads() {
+        if ctx.quad_hit(corners) {
+            out.push(Pick::Canvas(id));
+        }
+    }
+}

@@ -173,6 +173,7 @@ pub mod update_dialog;
 pub mod update_install;
 pub mod versions_panel;
 pub mod viewport;
+pub mod window_select;
 pub mod workarea_switcher;
 pub mod workspace;
 pub mod zebra;

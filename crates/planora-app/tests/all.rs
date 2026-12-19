@@ -710,6 +710,8 @@ mod viewport_shell;
 mod visibility;
 #[path = "wide_dialogs.rs"]
 mod wide_dialogs;
+#[path = "window_select.rs"]
+mod window_select;
 #[path = "workspace.rs"]
 mod workspace;
 #[path = "zebra_dialog.rs"]

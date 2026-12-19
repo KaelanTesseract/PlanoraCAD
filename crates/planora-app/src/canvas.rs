@@ -335,6 +335,15 @@ impl AppState {
         self.drawing_ui.selected_drawing = None;
     }
 
+    /// Die gezeichneten, wählbaren Leinwände mit ihren vier Ecken (Fenster und Freihand, TP 8).
+    pub(crate) fn selectable_canvas_quads(&self) -> Vec<(FeatureId, [DVec3; 4])> {
+        self.drawn_canvases()
+            .into_iter()
+            .filter(|d| d.selectable)
+            .filter_map(|d| Some((d.id?, d.corners)))
+            .collect()
+    }
+
     /// Alle Leinwände, die jetzt zu sehen sind: eingeblendet und berechnet, beim Bearbeiten statt
     /// der bearbeiteten die Vorschau, dazu die Vorschau eines neuen Bildes.
     fn drawn_canvases(&self) -> Vec<Drawn> {

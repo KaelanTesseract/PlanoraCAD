@@ -1617,7 +1617,7 @@ const FINISHED_CONSTRUCTION_WIDTH: f32 = 1.0;
 /// der übrigen Skizzen-Features (aufgelöste Ebene, nachgeführte Kantenkopien). Im Baum
 /// ausgeblendete fehlen, es sei denn, ein Dialog wählt gerade ihre Profile (dann braucht man
 /// sie). Die geöffnete zeichnet das Overlay aus dem Entwurf.
-fn finished_sketches(state: &AppState) -> Vec<(FeatureId, &Sketch)> {
+pub(crate) fn finished_sketches(state: &AppState) -> Vec<(FeatureId, &Sketch)> {
     let open = state.open_sketch_id();
     state
         .sketch_features()
@@ -1664,7 +1664,7 @@ fn finished_filter(state: &AppState, id: FeatureId) -> DisplayFilter {
 
 /// Abgetastete Kurven und feste Mengen der fertigen Skizze `sk` des Features `id` aus dem
 /// Zwischenspeicher ([`crate::finished_cache`], Task 12b).
-fn finished_data(
+pub(crate) fn finished_data(
     state: &AppState,
     id: FeatureId,
     sk: &Sketch,

@@ -4284,6 +4284,20 @@ impl AppState {
             .map(|(_, h)| f64::from(h.distance))
     }
 
+    /// Wie [`Self::body_hit_distance`], aber nur gegen die Körper `shown` (Indizes, vorab ohne
+    /// ausgeblendete): Die Sichtbarkeit je Körper kostet einen Blick ins Dokument, für viele
+    /// Strahlen je Bild (Fensterauswahl, TP 8) wird sie einmal vorab bestimmt.
+    pub fn body_hit_distance_among(
+        &self,
+        origin: DVec3,
+        dir: DVec3,
+        cuts: planora_render::Cuts,
+        shown: &[usize],
+    ) -> Option<f64> {
+        self.nearest_face_in(to_vec3(origin), to_vec3(dir), cuts, shown.iter().copied())
+            .map(|(_, h)| f64::from(h.distance))
+    }
+
     /// Die vorderste Fläche, die der Strahl trifft, mit dem Index ihres Körpers.
     fn nearest_face_along(
         &self,
@@ -4291,15 +4305,27 @@ impl AppState {
         dir: Vec3,
         cuts: planora_render::Cuts,
     ) -> Option<(usize, planora_render::FaceHit)> {
+        let shown = (0..self.bodies.len()).filter(|j| !self.is_body_hidden(*j));
+        self.nearest_face_in(origin, dir, cuts, shown)
+    }
+
+    /// Wie [`Self::nearest_face_along`] über die Körper `bodies`.
+    fn nearest_face_in(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        cuts: planora_render::Cuts,
+        bodies: impl Iterator<Item = usize>,
+    ) -> Option<(usize, planora_render::FaceHit)> {
         // Slice und Querschnitt: Was sie wegschneiden, zählt nicht; der Strahl beginnt erst dort,
         // wo er ins Sichtbare kommt (knapp davor, so dass Flächen in den Ebenen zählen).
         let skip = cuts.ray_start(origin.as_dvec3(), dir.as_dvec3())?;
         let start = origin + dir * skip;
         let mut nearest_face: Option<(usize, planora_render::FaceHit)> = None;
-        for (body, b) in self.bodies.iter().enumerate() {
-            if self.is_body_hidden(body) {
+        for body in bodies {
+            let Some(b) = self.bodies.get(body) else {
                 continue;
-            }
+            };
             if let Some(mut hit) = pick_face_indexed(&b.mesh, &b.pick_index, start, dir) {
                 hit.distance += skip;
                 let at = (origin + dir * hit.distance).as_dvec3();
