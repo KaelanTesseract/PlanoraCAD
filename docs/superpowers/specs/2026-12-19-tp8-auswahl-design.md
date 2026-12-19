@@ -109,7 +109,10 @@ SLD-SELECTION-PRIORITY-FILTERS, SLD-CREATE-SELECTION-SETS, DSN-BROWSER-SELECTION
   Körper werden ganz hervorgehoben (Flächenfarbe `face_selected`).
 
 ### 5.2 Klick
-- Klick auf ein Element: Auswahl = nur dieses. Klick ins Leere: Auswahl leeren (wie heute).
+- Klick auf ein Element: Auswahl = nur dieses. Klick ins Leere: Auswahl leeren (wie heute),
+  wie in Fusion samt aktivem Körper bzw. aus der Auswahl stammender Ebene/Achse (Baumzeile,
+  „Eigenschaften“ zeigt „Nichts ausgewählt.“); ebenso ein Ersetzen-Fenster ohne Treffer, wenn
+  die Auswahl dadurch leer wird (Handtest 2026-12-19, Befund 3; vor TP 8 blieb der Körper).
 - Strg-Klick: umschalten. Umschalt-Klick: hinzufügen (erneuter Umschalt-Klick entfernt nicht).
 - Welches Element ein Klick trifft, bestimmt `pick_with` mit dem **Nutzerfilter** (§5.5) statt
   `PickFilter::SELECT`; die Reihenfolge Punkt → Kante → Skizze → Achse → Fläche/Ebene bleibt.
@@ -159,7 +162,11 @@ SLD-SELECTION-PRIORITY-FILTERS, SLD-CREATE-SELECTION-SETS, DSN-BROWSER-SELECTION
 - **Durch alles wählen aus (Vorgabe):** ein Element zählt nur, wenn mindestens einer seiner
   Prüfpunkte im Fenster unverdeckt ist (Strahl von der Kamera gegen `PickBvh` aller sichtbaren
   Körper und gegen Ebenen wie `occluder` heute). Prüfpunkte: Kanten-Stützpunkte, Dreiecks-
-  Schwerpunkte, Eckpunkte; je Element höchstens eine feste Zahl (Wert im Code benannt).
+  Schwerpunkte, Eckpunkte; je Element höchstens eine feste Zahl (Wert im Code benannt). Ist
+  keiner davon sichtbar, tastet ein Raster aus Bildpunkt-Proben (Abstand und Höchstzahl im Code
+  benannt) die zugewandten Dreiecke bzw. die Kante ab, damit ein schmaler sichtbarer Streifen
+  zählt (Handtest 2026-12-19, Befund 1). Die Enden einer Kante sind keine Prüfpunkte: Eine
+  verdeckte Kante, die an einer sichtbaren Umrissecke endet, ist nicht sichtbar (Befund 2).
   *Fusion-Hilfe nennt „Durch alles wählen“ nur für Fenster und Freihand; Malen und Klick wählen
   immer das Vorderste.*
 - **Vorschau:** Während des Ziehens wird hervorgehoben, was gewählt würde (Hover-Farbe), sofern

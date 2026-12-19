@@ -3660,16 +3660,25 @@ impl AppState {
 
     /// Wendet ein Klick- oder Fensterergebnis nach `mode` auf die Auswahl an (TP 8): ersetzen,
     /// hinzufügen (Umschalt) oder umschalten (Strg). `selected_body`/`selected_feature` folgen
-    /// dem Hauptelement wie bei [`AppState::set_selection`]; schaltet Strg das letzte Element
-    /// heraus, ist kein Körper mehr gewählt.
+    /// dem Hauptelement wie bei [`AppState::set_selection`]. Wird die Auswahl dadurch leer (Strg
+    /// schaltet das letzte Element heraus, Klick ins Leere oder Fenster ohne Treffer beim
+    /// Ersetzen), ist wie in Fusion auch kein Körper mehr gewählt, und eine aus der Auswahl
+    /// stammende Ebene, Achse oder Leinwand ist es im Baum auch nicht mehr (Handtest-Befund 3).
     pub fn apply_selection(&mut self, picks: &[Pick], mode: SelectMode) {
         let mut next = self.selection.clone();
         next.apply(picks, mode);
-        let emptied = next.is_empty() && !self.selection.is_empty() && mode != SelectMode::Replace;
+        let emptied = next.is_empty() && !self.selection.is_empty();
+        let feature = match self.selection.primary() {
+            Some(Pick::Plane(id) | Pick::Axis(id) | Pick::Canvas(id)) => Some(id),
+            _ => None,
+        };
         self.replace_selection(next);
         if emptied {
             self.selected_body = None;
             self.body_anchor = Some(None);
+            if feature.is_some() && self.selected_feature == feature {
+                self.selected_feature = None;
+            }
         }
     }
 

@@ -858,3 +858,61 @@ fn escape_during_field_window_keeps_the_dialog() {
     assert!(drag(&mut r).is_none());
     assert_eq!(bodies(&mut r), Some(before), "Körper unverändert");
 }
+
+/// Handtest-Befund 3 (wie Fusion): Ein Klick ins Leere leert alles, auch den aktiven Körper
+/// (Baumzeile, „Eigenschaften“ zeigt „Nichts ausgewählt.“); ebenso ein Fenster ohne Treffer.
+#[test]
+fn empty_click_and_empty_window_clear_the_active_body() {
+    let mut r = Rig::new();
+    let mut s = model();
+    r.frame(&mut s, NONE, vec![]);
+    r.frame(&mut s, NONE, vec![]);
+    let empty = FREE.min + vec2(8.0, 8.0);
+    assert!(
+        s.select_click_at(v(empty), viewport_size()).is_none(),
+        "links oben ist leer"
+    );
+    let click = |r: &mut Rig, s: &mut AppState, at: Pos2| {
+        r.frame(s, NONE, vec![Event::PointerMoved(at)]);
+        r.button(s, PointerButton::Primary, NONE, at, true);
+        r.button(s, PointerButton::Primary, NONE, at, false);
+        r.frame(s, NONE, vec![]);
+    };
+    click(&mut r, &mut s, FREE.center());
+    assert!(!s.selection.is_empty(), "Klick auf den Quader wählt");
+    assert_eq!(s.selected_body, Some(0));
+    click(&mut r, &mut s, empty);
+    assert!(s.selection.is_empty(), "Klick ins Leere leert die Auswahl");
+    assert_eq!(s.selected_body, None, "und den aktiven Körper");
+    assert_eq!(s.selected_feature, None);
+    // Ein Fenster ohne Treffer (links oben, ersetzen) leert ebenso.
+    click(&mut r, &mut s, FREE.center());
+    assert_eq!(s.selected_body, Some(0));
+    let to = empty + vec2(20.0, 20.0);
+    assert!(
+        window_select::find(
+            &s,
+            viewport_size(),
+            &Region::Rect {
+                a: v(empty),
+                b: v(to)
+            },
+            &s.tools.filter.clone()
+        )
+        .is_empty()
+    );
+    r.drag(&mut s, PointerButton::Primary, NONE, empty, to);
+    assert!(
+        s.selection.is_empty(),
+        "Fenster ohne Treffer leert die Auswahl"
+    );
+    assert_eq!(s.selected_body, None, "und den aktiven Körper");
+    // Umschalt-Klick ins Leere lässt alles, wie es ist.
+    click(&mut r, &mut s, FREE.center());
+    r.frame(&mut s, SHIFT, vec![Event::PointerMoved(empty)]);
+    r.button(&mut s, PointerButton::Primary, SHIFT, empty, true);
+    r.button(&mut s, PointerButton::Primary, SHIFT, empty, false);
+    r.frame(&mut s, NONE, vec![]);
+    assert!(!s.selection.is_empty(), "Umschalt-Klick ins Leere behält");
+    assert_eq!(s.selected_body, Some(0));
+}

@@ -3,11 +3,13 @@
 //! Der Bereich ([`Region`]) ist ein Rechteck oder ein geschlossener Freihand-Linienzug in
 //! Bildschirmpunkten. Ohne Kreuzung zählt nur, was ganz drin liegt (alle Punkte); mit Kreuzung
 //! alles, was ihn berührt (ein Punkt drin, oder ein Strich bzw. Dreieck schneidet den Rand).
-//! Punkte hinter der Kamera sind nie drin. Ohne „Durch alles wählen“ muss mindestens einer von
-//! höchstens [`MAX_PROBES_PER_ITEM`] Prüfpunkten eines Elements unverdeckt sein: Strahl von der
-//! Kamera gegen die `PickBvh` aller sichtbaren Körper (und gegen Konstruktionsebenen wie beim
-//! Klick). Ausgeblendetes und von Slice/Querschnitt Weggeschnittenes zählt wie bei
-//! [`AppState::pick_with`] nicht.
+//! Punkte hinter der Kamera sind nie drin. Ohne „Durch alles wählen“ muss ein Element irgendwo
+//! unverdeckt sein: Strahl von der Kamera gegen die `PickBvh` aller sichtbaren Körper (und gegen
+//! Konstruktionsebenen wie beim Klick). Zuerst höchstens [`MAX_PROBES_PER_ITEM`] Prüfpunkte;
+//! ist keiner sichtbar, ein Raster aus Bildpunkt-Proben ([`RASTER_STEP_PX`], höchstens
+//! [`MAX_RASTER_PROBES`]) über die zugewandten Dreiecke bzw. entlang der Kante, damit auch ein
+//! schmaler sichtbarer Streifen zählt. Die Enden einer Kante zählen nicht. Ausgeblendetes und
+//! von Slice/Querschnitt Weggeschnittenes zählt wie bei [`AppState::pick_with`] nicht.
 //!
 //! [`find`] läuft in Durchgängen (Körper, Skizzen, Konstruktion, Leinwände) über einen
 //! gemeinsamen [`Ctx`]; ein weiterer Durchgang (etwa Skizzenprofile für Dialoge, Task 6) kommt
@@ -22,10 +24,11 @@ use planora_mesh::{FaceRange, Mesh};
 use planora_render::{Cuts, EdgeRef, FaceRef, OrbitCamera, Pick, PlaneRect, Ray, pick_plane};
 use std::collections::HashSet;
 
-/// Höchstzahl der Prüfpunkte je Element für die Verdeckung (Spec §5.3: feste Zahl). Gewählt im
-/// Bau von TP 8 Task 4: genug, damit ein teilweise verdecktes Element über eine sichtbare Stelle
+/// Höchstzahl der Prüfpunkte je Element in der ersten Stufe der Verdeckung (Spec §5.3: feste
+/// Zahl). Gewählt im Bau von TP 8 Task 4: genug, damit ein meist sichtbares Element gleich
 /// gefunden wird (zuerst Stellen im Bereich und der Kamera zugewandte Dreiecke), und klein genug
-/// für ein Fenster über einige tausend Flächen in wenigen Millisekunden.
+/// für ein Fenster über einige tausend Flächen in wenigen Millisekunden. Was hier verdeckt
+/// bleibt, prüft das Raster ([`RASTER_STEP_PX`]) nach.
 pub const MAX_PROBES_PER_ITEM: usize = 16;
 
 /// Relative Toleranz der Verdeckung (Anteil der Strahllänge, mindestens 1 mm Bezug): Ein
@@ -41,6 +44,23 @@ const OCCLUSION_PX: f64 = 2.0;
 /// Rand um das Bildrechteck eines Körpers beim Aussortieren der Verdecker (Rundung der
 /// Abbildung in f32).
 const BOX_MARGIN_PX: f32 = 2.0;
+
+/// Abstand der Rasterproben in Bildpunkten (zweite Stufe der Verdeckung, Handtest-Befund 1):
+/// Findet die erste Stufe keinen sichtbaren Prüfpunkt, wird die Bildfläche der zugewandten
+/// Dreiecke bzw. die Bildlänge der Kante in diesem Abstand abgetastet, damit auch ein schmaler
+/// sichtbarer Streifen zählt.
+pub const RASTER_STEP_PX: f32 = 4.0;
+
+/// Höchstzahl der Rasterproben je Element; bei größerer Bildfläche wächst der Abstand. Die Proben
+/// laufen grob nach fein (erst jedes 2⁸-te Rasterfeld, dann dazwischen), ein sichtbares Element
+/// ist also meist nach wenigen Proben gefunden; nur ganz verdeckte zahlen alle.
+pub const MAX_RASTER_PROBES: usize = 1024;
+
+/// Rasterproben halten diesen Abstand in Bildpunkten zu den Dreieckskanten und zu den Enden einer
+/// Kante: Dort stößt das Element an seinen Verdecker (Ecke auf dem Umriss, verdeckte Fläche unter
+/// einem aufsitzenden Körper), und die Toleranz der Verdeckung (`OCCLUSION_EPS`, `OCCLUSION_PX`)
+/// ließe eine verdeckte Stelle als sichtbar durchgehen.
+const RASTER_INSET_PX: f32 = 4.0;
 
 /// Bereich einer Fenster- oder Freihandauswahl in Bildschirmpunkten (Ursprung oben links).
 #[derive(Clone, Debug, PartialEq)]
@@ -235,6 +255,62 @@ fn in_triangle(p: Vec2, t: [Vec2; 3]) -> bool {
     !(neg && pos) && d.iter().all(|v| v.is_finite())
 }
 
+/// Stufe einer Rasterzahl für die Reihenfolge grob nach fein: Zahl der Nullbits am Ende (höchstens
+/// 8, die 0 hat 8).
+fn level(i: i64) -> u32 {
+    i.trailing_zeros().min(8)
+}
+
+/// Ruft `f(ix, iy, p)` für jede Rastermitte `p = ((ix + ½)·step, (iy + ½)·step)` im Dreieck `t`
+/// auf (Zeile für Zeile, nur die Spannen im Dreieck; Raster am Bildursprung, damit benachbarte
+/// Dreiecke dasselbe Raster teilen).
+fn raster_triangle(t: [Vec2; 3], step: f64, mut f: impl FnMut(i64, i64, Vec2)) {
+    let t = t.map(|p| p.as_dvec2());
+    let lo = t[0].min(t[1]).min(t[2]);
+    let hi = t[0].max(t[1]).max(t[2]);
+    if !(lo.is_finite() && hi.is_finite()) {
+        return;
+    }
+    let row0 = (lo.y / step - 0.5).ceil() as i64;
+    let row1 = (hi.y / step - 0.5).floor() as i64;
+    for iy in row0..=row1 {
+        let y = (iy as f64 + 0.5) * step;
+        // Schnitt der Zeile mit den drei Kanten.
+        let (mut x0, mut x1) = (f64::INFINITY, f64::NEG_INFINITY);
+        for k in 0..3 {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            if (a.y <= y && y <= b.y) || (b.y <= y && y <= a.y) {
+                let x = if (b.y - a.y).abs() < 1e-12 {
+                    a.x
+                } else {
+                    a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x)
+                };
+                x0 = x0.min(x);
+                x1 = x1.max(x);
+            }
+        }
+        if x0 > x1 {
+            continue;
+        }
+        let col0 = (x0 / step - 0.5).ceil() as i64;
+        let col1 = (x1 / step - 0.5).floor() as i64;
+        for ix in col0..=col1 {
+            let p = glam::DVec2::new((ix as f64 + 0.5) * step, y);
+            f(ix, iy, p.as_vec2());
+        }
+    }
+}
+
+/// Liegt `p` mindestens [`RASTER_INSET_PX`] innerhalb des Dreiecks `t`?
+fn inset(p: Vec2, t: [Vec2; 3]) -> bool {
+    let sign = orient(t[0], t[1], t[2]).signum();
+    (0..3).all(|k| {
+        let (a, b) = (t[k], t[(k + 1) % 3]);
+        let len = f64::from(a.distance(b));
+        len > 0.0 && orient(a, b, p) * sign / len >= f64::from(RASTER_INSET_PX)
+    })
+}
+
 /// Ein Prüfpunkt mit Rang (kleiner = zuerst genommen).
 type Cand = (u8, DVec3);
 
@@ -424,11 +500,17 @@ impl<'a> Ctx<'a> {
         if self.through {
             return true;
         }
-        // Prüfpunkte: Strichmitten vor Stützpunkten (die Enden einer Kante liegen genau an
-        // Nachbarflächen, die Mitte nicht); im Bereich zuerst.
+        // Prüfpunkte: Strichmitten vor inneren Stützpunkten (die Enden einer Kante liegen genau
+        // an Nachbarflächen, die Mitte nicht); im Bereich zuerst. Die beiden Enden des
+        // Linienzugs zählen nicht: Eine verdeckte Kante, die an einer Ecke auf dem Umriss endet,
+        // wäre sonst über diese Ecke sichtbar (Handtest-Befund 2).
         let mut cands: Vec<Cand> = Vec::new();
+        let last = pts.len().saturating_sub(1);
         for (i, p) in pts.iter().enumerate() {
-            if let Some(s) = p.at() {
+            if let Some(s) = p.at()
+                && i != 0
+                && i != last
+            {
                 cands.push((self.rank(s) * 2 + 1, world[i]));
             }
             if let Some(q) = pts.get(i + 1)
@@ -442,6 +524,112 @@ impl<'a> Ctx<'a> {
             }
         }
         self.any_visible(cands, with_planes)
+            || self.polyline_raster_visible(world, &pts, cut, with_planes)
+    }
+
+    /// Zweite Stufe für einen Linienzug: Proben im Abstand [`RASTER_STEP_PX`] entlang seiner
+    /// Bildlänge (nur Striche mit beiden Enden im Bild), mit [`RASTER_INSET_PX`] Abstand zu den
+    /// Enden des Linienzugs und nur im Bereich.
+    fn polyline_raster_visible(
+        &self,
+        world: &[DVec3],
+        pts: &[Pt],
+        cut: bool,
+        with_planes: bool,
+    ) -> bool {
+        // Bildlänge vom Anfang bis zum Beginn jedes Strichs (Striche ohne Bildlage zählen nicht).
+        let segs: Vec<(usize, Vec2, Vec2)> = (0..pts.len().saturating_sub(1))
+            .filter_map(|i| Some((i, pts[i].at()?, pts[i + 1].at()?)))
+            .collect();
+        let total: f32 = segs.iter().map(|(_, a, b)| a.distance(*b)).sum();
+        let span = total - 2.0 * RASTER_INSET_PX;
+        if !(span.is_finite() && span > 0.0) {
+            return false;
+        }
+        let step = RASTER_STEP_PX.max(span / MAX_RASTER_PROBES as f32);
+        let count = (span / step).floor() as usize + 1;
+        let mut order: Vec<usize> = (0..count.min(MAX_RASTER_PROBES)).collect();
+        order.sort_by_key(|k| std::cmp::Reverse(level(*k as i64)));
+        order.into_iter().any(|k| {
+            let mut u = RASTER_INSET_PX + k as f32 * step;
+            for (i, a, b) in &segs {
+                let len = a.distance(*b);
+                if u > len {
+                    u -= len;
+                    continue;
+                }
+                let t = if len > 0.0 { u / len } else { 0.0 };
+                if !self.shape.contains(a.lerp(*b, t)) {
+                    return false;
+                }
+                let p = world[*i].lerp(world[*i + 1], f64::from(t));
+                return !(cut && self.cuts.cuts(p)) && self.visible(p, with_planes);
+            }
+            false
+        })
+    }
+
+    /// Zweite Stufe für Dreiecke (Fläche, Körper): Rasterproben im Abstand [`RASTER_STEP_PX`] in
+    /// der Bildfläche der zugewandten Dreiecke mit allen Ecken im Bild, mit [`RASTER_INSET_PX`]
+    /// Abstand zu den Dreieckskanten und nur im Bereich; der Weltpunkt liegt auf dem Dreieck unter
+    /// der Probe. Abgewandte Dreiecke zählen hier nicht (ein geschlossener Körper verdeckt sie
+    /// selbst; für offene Flächen und Schnitte bleibt die erste Stufe).
+    fn triangles_raster_visible(
+        &self,
+        mesh: &Mesh,
+        pos: &[Pt],
+        tri_list: &[[u32; 3]],
+        with_planes: bool,
+    ) -> bool {
+        let normals = mesh.normals.len() == mesh.positions.len();
+        let corner = |i: u32| pos.get(i as usize).and_then(|p| p.at());
+        let tris: Vec<(&[u32; 3], [Vec2; 3])> = tri_list
+            .iter()
+            .filter_map(|t| Some((t, [corner(t[0])?, corner(t[1])?, corner(t[2])?])))
+            .filter(|(t, _)| {
+                !normals || {
+                    let c = (mesh.positions[t[0] as usize]
+                        + mesh.positions[t[1] as usize]
+                        + mesh.positions[t[2] as usize])
+                        / 3.0;
+                    let n = mesh.normals[t[0] as usize]
+                        + mesh.normals[t[1] as usize]
+                        + mesh.normals[t[2] as usize];
+                    n.dot(c - self.eye) <= 0.0
+                }
+            })
+            .collect();
+        let area: f64 = tris
+            .iter()
+            .map(|(_, s)| orient(s[0], s[1], s[2]).abs() * 0.5)
+            .sum();
+        if !(area.is_finite() && area > 0.0) {
+            return false;
+        }
+        let step = f64::from(RASTER_STEP_PX).max((area / MAX_RASTER_PROBES as f64).sqrt());
+        // (Stufe, Dreieck, Bildstelle)
+        let mut samples: Vec<(u32, usize, Vec2)> = Vec::new();
+        for (ti, (_, s)) in tris.iter().enumerate() {
+            raster_triangle(*s, step, |ix, iy, p| {
+                if inset(p, *s) && self.shape.contains(p) {
+                    samples.push((level(ix).min(level(iy)), ti, p));
+                }
+            });
+        }
+        samples.sort_by_key(|(l, _, _)| std::cmp::Reverse(*l));
+        samples.truncate(MAX_RASTER_PROBES);
+        samples.into_iter().any(|(_, ti, s)| {
+            let t = tris[ti].0;
+            let p = |k: usize| mesh.positions[t[k] as usize];
+            let n = (p(1) - p(0)).cross(p(2) - p(0));
+            let (origin, dir) = self.ray(s);
+            let d = dir.dot(n);
+            if d.abs() < 1e-12 || !dir.is_finite() {
+                return false;
+            }
+            let w = origin + dir * ((p(0) - origin).dot(n) / d);
+            w.is_finite() && !self.cuts.cuts(w) && self.visible(w, with_planes)
+        })
     }
 
     /// Nur die Geometrie eines Linienzugs (ohne Verdeckung).
@@ -538,6 +726,7 @@ impl<'a> Ctx<'a> {
             })
             .collect();
         self.any_visible(cands, with_planes)
+            || self.triangles_raster_visible(mesh, pos, tri_list, with_planes)
     }
 
     /// Wählt der Bereich das ebene Viereck `corners` (Ebene, Grundebene, Leinwand)? Verdeckt nur

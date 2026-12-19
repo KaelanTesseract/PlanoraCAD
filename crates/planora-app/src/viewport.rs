@@ -1312,11 +1312,17 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                             let (ctrl, shift) = click_modifiers(ui);
                             state.apply_selection(&[h], SelectMode::from_modifiers(ctrl, shift));
                         }
-                        // Ein Klick ins Leere hebt die Auswahl nur ohne Strg und Umschalt auf.
+                        // Ein Klick ins Leere hebt die Auswahl nur ohne Strg und Umschalt auf;
+                        // wie in Fusion samt aktivem Körper (Baum, „Eigenschaften“), außer beim
+                        // Markieren von Kanten (dort bleibt alles wie bisher).
                         None => {
                             let (ctrl, shift) = click_modifiers(ui);
                             if !ctrl && !shift {
-                                state.set_selection(None);
+                                if state.edge_picking {
+                                    state.set_selection(None);
+                                } else {
+                                    state.apply_selection(&[], SelectMode::Replace);
+                                }
                             }
                         }
                     }

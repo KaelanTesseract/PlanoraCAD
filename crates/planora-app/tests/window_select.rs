@@ -549,3 +549,87 @@ fn window_preview_with_scene_perf() {
         s.drag_select = None;
     }
 }
+
+// ---- Befunde aus dem Handtest 2026-12-19 ------------------------------------------------------
+
+/// Aufbau des Handtests: Quader 40 × 30 × 20 und Zylinder r 15, h 30 (beide mit den Vorgaben
+/// von „Erzeugen“, der Zylinder also rechts daneben), Startansicht, 1920 × 1080.
+fn handtest_scene() -> AppState {
+    let mut s = AppState::new();
+    s.create_box(DVec3::new(40.0, 30.0, 20.0)).unwrap();
+    s.create_cylinder(15.0, 30.0).unwrap();
+    s.camera.set_viewport(VIEW.x, VIEW.y);
+    s.camera.home();
+    s.frame_all();
+    s
+}
+
+/// Bildschirmrechteck um beide Körper (10 px Rand), links oben nach rechts unten.
+fn around_all(s: &AppState) -> Region {
+    let (min0, max0) = screen_box(s, 0);
+    let (min1, max1) = screen_box(s, 1);
+    Region::Rect {
+        a: min0.min(min1) - Vec2::splat(10.0),
+        b: max0.max(max1) + Vec2::splat(10.0),
+    }
+}
+
+/// Befund 1: Die +x-Seite des Quaders ist bis auf einen schmalen Streifen zwischen Quader und
+/// Zylinder verdeckt. Sie liegt ganz im Fenster und ist zu sehen, also wird sie gewählt; die
+/// drei abgewandten Seiten nicht.
+#[test]
+fn handtest_partly_hidden_face_in_window_is_selected() {
+    let s = handtest_scene();
+    let got = find(&s, &around_all(&s), &priority(Priority::Face));
+    assert!(got.contains(&face_at_x(&s, 0, 40.0)), "+x-Seite: {got:?}");
+    assert!(!got.contains(&face_at_x(&s, 0, 0.0)), "−x-Seite: {got:?}");
+    let box_faces = got
+        .iter()
+        .filter(|p| matches!(p, Pick::Face(f) if f.body == 0))
+        .count();
+    assert_eq!(box_faces, 3, "Deckel, Vorder- und rechte Seite: {got:?}");
+}
+
+/// Die Kanten von Körper 0 aus `picks` als Endpunktpaare (gerundet), sortiert.
+fn edge_ends(s: &AppState, picks: &[Pick]) -> Vec<[[i64; 3]; 2]> {
+    let m = &s.bodies[0].mesh;
+    let mut out: Vec<[[i64; 3]; 2]> = picks
+        .iter()
+        .filter_map(|p| match p {
+            Pick::Edge(e) if e.body == 0 => {
+                let l = m.edge_lines.iter().find(|l| l.edge == e.edge)?;
+                let r = |p: DVec3| [p.x, p.y, p.z].map(|v| v.round() as i64);
+                let mut ends = [r(l.points[0]), r(*l.points.last()?)];
+                ends.sort();
+                Some(ends)
+            }
+            _ => None,
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// Befund 2: Ein Fenster um den Quader nimmt nur die neun sichtbaren Kanten; die drei Kanten an
+/// der verdeckten Ecke (0, 30, 0) nicht, auch wenn ihr anderes Ende auf dem Umriss sichtbar ist.
+/// Gleich für den Kantenfilter eines Dialogfelds und die Priorität „Kante“.
+#[test]
+fn handtest_window_takes_only_visible_box_edges() {
+    let s = handtest_scene();
+    let (lo, hi) = screen_box(&s, 0);
+    let region = Region::Rect {
+        a: lo - Vec2::splat(10.0),
+        b: hi + Vec2::splat(10.0),
+    };
+    for filter in [
+        planora_app::window_target::FieldKind::Edges.filter(),
+        priority(Priority::Edge),
+    ] {
+        let ends = edge_ends(&s, &find(&s, &region, &filter));
+        assert_eq!(ends.len(), 9, "{ends:?}");
+        assert!(
+            ends.iter().all(|e| !e.contains(&[0, 30, 0])),
+            "keine Kante an der verdeckten Ecke: {ends:?}"
+        );
+    }
+}

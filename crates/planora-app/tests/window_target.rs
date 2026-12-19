@@ -670,3 +670,38 @@ fn empty_window_keeps_body_and_profile_fields() {
         assert_eq!(picked(&dialog), vec![0], "{mods:?}: Profil A bleibt");
     }
 }
+
+/// Handtest-Befund 2: Verrunden mit Tangentenkette, Fenster nur um den Quader (der Zylinder ragt
+/// hinein): Markiert werden die neun sichtbaren Quaderkanten, nicht die drei an der verdeckten
+/// hinteren unteren Ecke (0, 30, 0).
+#[test]
+fn fillet_window_marks_only_visible_box_edges() {
+    let mut view = View::new();
+    let mut s = AppState::new();
+    s.create_box(DVec3::new(40.0, 30.0, 20.0)).unwrap();
+    s.create_cylinder(15.0, 30.0).unwrap();
+    s.camera.set_viewport(W, H);
+    s.camera.home();
+    s.frame_all();
+    s.fit_pending = false;
+    s.edge_picking = true;
+    s.chain_marking = true;
+    let (a, b) = around(
+        &s,
+        &corners(DVec3::ZERO, DVec3::new(40.0, 30.0, 20.0)),
+        10.0,
+    );
+    view.frame(&mut s, NONE, vec![]);
+    view.drag(&mut s, NONE, a, b);
+    assert_eq!(s.marked_edges.len(), 9, "{:?}", s.marked_edges);
+    let m = &s.bodies[0].mesh;
+    for e in &s.marked_edges {
+        assert_eq!(e.body, 0);
+        let l = m.edge_lines.iter().find(|l| l.edge == e.edge).unwrap();
+        let hidden = DVec3::new(0.0, 30.0, 0.0);
+        assert!(
+            l.points[0].distance(hidden) > 1e-6 && l.points.last().unwrap().distance(hidden) > 1e-6,
+            "Kante an der verdeckten Ecke markiert: {e:?}"
+        );
+    }
+}
