@@ -236,8 +236,9 @@ impl Quadric {
         }
     }
 
-    /// Abstand zur ganzen Quadrik wie [`Quadric::distance`], beim Kegel aber zum näheren der
-    /// beiden Äste (`(ρ − |r + s·h|) / √(1 + s²)`).
+    /// Abstand zur ganzen Quadrik wie [`Quadric::distance`], beim Kegel aber zum Ast auf der
+    /// Seite der Höhe `h` von `x` (`(ρ − |r + s·h|) / √(1 + s²)`): gemessen wird zur Mantelgeraden
+    /// des Asts in dieser Höhe, nicht zum näheren Ast; nahe der Spitze ist das nur eine Näherung.
     pub(super) fn distance_any_sheet(&self, x: DVec3) -> f64 {
         match self.shape {
             Shape::Cone { slope } => {

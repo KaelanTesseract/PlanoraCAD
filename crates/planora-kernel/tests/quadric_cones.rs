@@ -184,6 +184,34 @@ fn cylinder_along_a_cone_generatrix_falls_back() {
     );
 }
 
+/// Zwei Kegel mit 45° halbem Öffnungswinkel und senkrechten Achsen: Die Richtungskegel berühren
+/// sich längs einer Geraden, `α(θ) = 2 sin²(θ − φ)` hat doppelte Nullstellen ohne
+/// Vorzeichenwechsel. φ = 0,3 liegt zwischen den Proben (keine trifft α = 0 genau). Ein Ast
+/// läuft ins Unendliche: Rückfall, nie eine falsche Kurve.
+#[test]
+fn double_zero_of_alpha_falls_back() {
+    let phi = 0.3_f64;
+    let a = Surface::Cone {
+        frame: Frame::WORLD,
+        radius: 5.0,
+        slope: 1.0,
+    };
+    let b = Surface::Cone {
+        frame: frame(
+            DVec3::new(0.0, 0.0, 10.0),
+            DVec3::new(phi.cos(), phi.sin(), 0.0),
+        ),
+        radius: 3.0,
+        slope: 1.0,
+    };
+    for res in [run(&a, &b), run(&b, &a)] {
+        assert!(
+            matches!(res, SurfaceIntersection::Unsupported),
+            "expected Unsupported, got {res:?}"
+        );
+    }
+}
+
 /// Zylinder weit neben dem Kegel: kein Schnitt.
 #[test]
 fn cone_apart_is_none() {

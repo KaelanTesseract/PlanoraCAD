@@ -112,6 +112,8 @@ mod properties;
 mod quadric_cones;
 #[path = "quadric_cylinders.rs"]
 mod quadric_cylinders;
+#[path = "quadric_spheres.rs"]
+mod quadric_spheres;
 #[path = "revolve.rs"]
 mod revolve;
 #[path = "revolve_offset.rs"]

@@ -353,3 +353,54 @@ fn alpha_zero_is_unbounded() {
     .expect("quadric");
     assert!(!Pair::new(Ruled::cylinder(&Frame::WORLD, 10.0), countersink).unbounded(&tol));
 }
+
+/// Doppelte Nullstelle von α ohne Vorzeichenwechsel zwischen den Proben: zwei 45°-Kegel mit
+/// senkrechten Achsen, `α(θ) = 2 sin²(θ − φ)`. Bei φ = 0,3 ist α an der nächsten Probe etwa
+/// 9e-7, weit über der Schwelle; erst das Nachschärfen des Minimums von |α| findet die Null.
+/// Die Kugel hat dagegen `α = |d|² > 0` auf jeder Mantellinie.
+#[test]
+fn alpha_double_zero_is_unbounded() {
+    let tol = Tolerance::default();
+    let phi = 0.3_f64;
+    let z = DVec3::new(phi.cos(), phi.sin(), 0.0);
+    let b = Surface::Cone {
+        frame: Frame {
+            origin: DVec3::new(0.0, 0.0, 10.0),
+            x: DVec3::Z,
+            y: z.cross(DVec3::Z),
+            z,
+        },
+        radius: 3.0,
+        slope: 1.0,
+    };
+    let pair = Pair::new(
+        Ruled::cone(&Frame::WORLD, 5.0, 1.0),
+        Quadric::from_surface(&b).expect("quadric"),
+    );
+    let step = TAU / ROOT_SAMPLES as f64;
+    let nearest = (phi / step).round() * step;
+    assert!(
+        pair.coeffs(nearest).0 > 1e2 * tol.angular,
+        "alpha must stay clear of zero at the samples"
+    );
+    assert!(
+        pair.coeffs(phi).0.abs() <= 1e-12,
+        "alpha must vanish at phi"
+    );
+    assert!(pair.unbounded(&tol));
+
+    let sphere = Quadric::from_surface(&Surface::Sphere {
+        frame: Frame {
+            origin: DVec3::new(8.0, 3.0, 5.0),
+            ..Frame::WORLD
+        },
+        radius: 6.0,
+    })
+    .expect("quadric");
+    for ruled in [
+        Ruled::cylinder(&Frame::WORLD, 10.0),
+        Ruled::cone(&Frame::WORLD, 5.0, 1.0),
+    ] {
+        assert!(!Pair::new(ruled, sphere).unbounded(&tol));
+    }
+}

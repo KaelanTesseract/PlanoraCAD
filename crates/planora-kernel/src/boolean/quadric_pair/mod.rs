@@ -135,14 +135,16 @@ pub(super) fn cylinder_cylinder_counted(
     pair.trace(tol)
 }
 
-/// Schnitt zweier Quadriken ohne Freiform (Zylinder, Kegel): `Curves` (geschlossene, als exakt
-/// gekennzeichnete Kurven), `Touch`, `None` oder `Unsupported` (Rückfall auf den numerischen
-/// Weg). Zwei Zylinder rechnet unverändert [`cylinder_cylinder`]. Gedacht für Paare, die
-/// `intersect_surfaces` ablehnt; koaxiale Paare rechnet dort `revolve_pair` schon exakt.
+/// Schnitt zweier Quadriken ohne Freiform (Zylinder, Kegel, Kugel gegen eine der beiden):
+/// `Curves` (geschlossene, als exakt gekennzeichnete Kurven), `Touch`, `None` oder
+/// `Unsupported` (Rückfall auf den numerischen Weg). Zwei Zylinder rechnet unverändert
+/// [`cylinder_cylinder`]. Gedacht für Paare, die `intersect_surfaces` ablehnt; koaxiale Paare
+/// (auch Kugelmittelpunkt auf der Achse) rechnet dort `revolve_pair` schon exakt. Die Kugel ist
+/// immer die Quadrik B; dort ist `α = |d|² > 0`, es gibt keinen unbeschränkten Ast.
 ///
-/// `Unsupported` zudem, solange spätere Stufen fehlen: Kugel (TP 6 Etappe 2 Task 3), Kegelspitze
-/// auf der anderen Fläche (Task 4), und bei einem unbeschränkten Ast (`α(θ)` wird null: eine
-/// Mantellinie läuft parallel zu einer Mantellinie des Kegels B).
+/// `Unsupported` zudem: zwei Kugeln (Kreis, rechnet `intersect_surfaces`), Kegelspitze auf der
+/// anderen Fläche (TP 6 Etappe 2 Task 4), und bei einem unbeschränkten Ast (`α(θ)` wird null:
+/// eine Mantellinie läuft parallel zu einer Mantellinie des Kegels B).
 #[allow(dead_code)] // Einbindung in den Schnittweg folgt in TP 6 Etappe 2 Task 5
 pub(super) fn quadric_quadric(a: &Surface, b: &Surface, tol: &Tolerance) -> SurfaceIntersection {
     quadric_quadric_counted(a, b, tol).0
@@ -170,8 +172,8 @@ pub(super) fn quadric_quadric_counted(
     let (Some(qa), Some(qb)) = (Quadric::from_surface(a), Quadric::from_surface(b)) else {
         return (SurfaceIntersection::Unsupported, 0);
     };
-    if qa.is_sphere() || qb.is_sphere() {
-        // Kugelpaare: TP 6 Etappe 2 Task 3.
+    if qa.is_sphere() && qb.is_sphere() {
+        // Zwei Kugeln haben keine Geradenschar; ihr Kreis kommt aus `intersect_surfaces`.
         return (SurfaceIntersection::Unsupported, 0);
     }
     // Liegt eine Kegelspitze auf der anderen Fläche (auch auf deren Gegenast), läuft die Kurve
@@ -225,6 +227,33 @@ fn parameter_side(a: &Surface, b: &Surface, tol: &Tolerance) -> Option<(Ruled, Q
         }
     }
     None
+}
+
+/// Minimum von `f` in `[a, b]` per Goldenem Schnitt (bis zur Maschinengenauigkeit in θ).
+fn golden_min(f: impl Fn(f64) -> f64, mut a: f64, mut b: f64) -> f64 {
+    let g = 0.5 * (5f64.sqrt() - 1.0);
+    let mut c = b - g * (b - a);
+    let mut d = a + g * (b - a);
+    let (mut fc, mut fd) = (f(c), f(d));
+    for _ in 0..MAX_ITER {
+        if b - a <= f64::EPSILON * b.abs().max(1.0) {
+            break;
+        }
+        if fc < fd {
+            b = d;
+            d = c;
+            fd = fc;
+            c = b - g * (b - a);
+            fc = f(c);
+        } else {
+            a = c;
+            c = d;
+            fc = fd;
+            d = a + g * (b - a);
+            fd = f(d);
+        }
+    }
+    0.5 * (a + b)
 }
 
 /// Art einer Nullstelle von `D` auf dem Umfang.
@@ -329,25 +358,49 @@ impl Pair {
     }
 
     /// Hat `α(θ)` eine Nullstelle (Betrag höchstens `tol.angular · |d|²` an einer der
-    /// `ROOT_SAMPLES` Stellen oder Vorzeichenwechsel dazwischen)? Dann wandert eine Wurzel ins
-    /// Unendliche, das Paar hat einen unbeschränkten Ast. Schwelle linear in `tol.angular`: beim
-    /// Kegel B wächst α linear mit dem Winkel zwischen Mantellinie und Kegelmantellinie
-    /// (`dα/dφ = 2s` bei Einheitsrichtung), anders als bei zwei Zylindern (`α = sin² φ`).
+    /// `ROOT_SAMPLES` Stellen oder im nachgeschärften Minimum von |α| dazwischen, oder ein
+    /// Vorzeichenwechsel)? Dann wandert eine Wurzel ins Unendliche, das Paar hat einen
+    /// unbeschränkten Ast. Schwelle linear in `tol.angular`: beim Kegel B wächst α linear mit dem
+    /// Winkel zwischen Mantellinie und Kegelmantellinie (`dα/dφ = 2s` bei Einheitsrichtung),
+    /// anders als bei zwei Zylindern (`α = sin² φ`).
+    ///
+    /// Das Nachschärfen findet doppelte Nullstellen ohne Vorzeichenwechsel (Richtungskegel, die
+    /// sich längs einer Geraden berühren): Zwischen zwei Proben ist α dort nur quadratisch klein
+    /// (etwa `(TAU / ROOT_SAMPLES)²`), also weit über der Schwelle. Bei der Kugel B ist
+    /// `α = |d|² > 0` überall, es gibt nie einen unbeschränkten Ast.
     fn unbounded(&self, tol: &Tolerance) -> bool {
-        let mut sign = None;
-        for i in 0..ROOT_SAMPLES {
-            let t = TAU * i as f64 / ROOT_SAMPLES as f64;
+        let n = ROOT_SAMPLES;
+        let step = TAU / n as f64;
+        // |α| gegen die Schwelle, ≤ 0 heißt Nullstelle.
+        let excess = |t: f64| {
             let (_, d) = self.a.line(t);
             let (a, _, _) = self.coeffs(t);
-            if !a.is_finite() || a.abs() <= tol.angular * d.length_squared() {
-                return true;
-            }
-            let s = a > 0.0;
-            if *sign.get_or_insert(s) != s {
-                return true;
-            }
+            a.abs() - tol.angular * d.length_squared()
+        };
+        let alphas: Vec<f64> = (0..n).map(|i| self.coeffs(i as f64 * step).0).collect();
+        if alphas.iter().any(|a| !a.is_finite()) {
+            return true;
         }
-        false
+        if alphas.iter().any(|a| *a > 0.0) && alphas.iter().any(|a| *a <= 0.0) {
+            return true;
+        }
+        if (0..n).any(|i| excess(i as f64 * step) <= 0.0) {
+            return true;
+        }
+        // Lokale Minima von |α| (links streng, damit ein konstantes α wie bei Zylinder gegen
+        // Kugel nicht jede Probe nachschärft).
+        (0..n).any(|i| {
+            let (p, c, x) = (
+                alphas[(i + n - 1) % n].abs(),
+                alphas[i].abs(),
+                alphas[(i + 1) % n].abs(),
+            );
+            if !(c < p && c <= x) {
+                return false;
+            }
+            let t = i as f64 * step;
+            excess(golden_min(excess, t - step, t + step)) <= 0.0
+        })
     }
 
     /// Liegt ein Punkt auf dem Ast beider Flächen, den `Surface` meint?
@@ -508,35 +561,12 @@ impl Pair {
 
     /// Extremwert von `D` in `[a, b]` (Minimum oder Maximum): Goldener Schnitt, dann Newton auf
     /// `D' = 0`, solange er im Bereich bleibt und `D` nicht verschlechtert.
-    fn extremum(&self, mut a: f64, mut b: f64, min: bool) -> f64 {
+    fn extremum(&self, lo: f64, hi: f64, min: bool) -> f64 {
         let f = |t: f64| {
             let d = self.disc(t);
             if min { d } else { -d }
         };
-        let (lo, hi) = (a, b);
-        let g = 0.5 * (5f64.sqrt() - 1.0);
-        let mut c = b - g * (b - a);
-        let mut d = a + g * (b - a);
-        let (mut fc, mut fd) = (f(c), f(d));
-        for _ in 0..MAX_ITER {
-            if b - a <= f64::EPSILON * b.abs().max(1.0) {
-                break;
-            }
-            if fc < fd {
-                b = d;
-                d = c;
-                fd = fc;
-                c = b - g * (b - a);
-                fc = f(c);
-            } else {
-                a = c;
-                c = d;
-                fc = fd;
-                d = a + g * (b - a);
-                fd = f(d);
-            }
-        }
-        let mut t = 0.5 * (a + b);
+        let mut t = golden_min(f, lo, hi);
         let mut ft = f(t);
         for _ in 0..NEWTON_STEPS {
             let (d1, d2) = self.disc_derivs(t);
