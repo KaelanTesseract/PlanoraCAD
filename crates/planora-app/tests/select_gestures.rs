@@ -697,3 +697,164 @@ fn select_menu_lists_tools_priority_and_filters() {
         assert!(lines.contains(&want), "{want}: {lines:?}");
     }
 }
+
+// ---- Nacharbeit aus der Abschlussprüfung ------------------------------------------------------
+
+/// Abschlussprüfung Important 2: Rechtsklick bricht das Fenster ab; Loslassen erst links, dann
+/// rechts über einer nicht gewählten Fläche wählt nichts und öffnet kein Körpermenü.
+#[test]
+fn right_abort_then_release_over_a_face_changes_nothing() {
+    let mut r = Rig::new();
+    let mut s = model();
+    r.frame(&mut s, NONE, vec![]);
+    r.frame(&mut s, NONE, vec![]);
+    s.set_selection(Some(Pick::OriginPlane(StandardPlane::XY)));
+    let before = s.selection.clone();
+    let over = FREE.center();
+    let hit = s.select_click_at(v(over), viewport_size());
+    assert!(
+        matches!(
+            hit,
+            Some(planora_app::plane_dialog::PlaneClick::View(
+                Pick::Face(_) | Pick::Edge(_) | Pick::Vertex { .. }
+            ))
+        ),
+        "Körper unter dem Zeiger: {hit:?}"
+    );
+    // Beide Reihenfolgen des Loslassens: erst links, dann rechts, und umgekehrt.
+    for left_first in [true, false] {
+        r.press_and_move(&mut s, PointerButton::Primary, NONE, ALL_FROM, over, 4);
+        assert!(s.drag_select.is_some(), "Ziehen läuft");
+        r.button(&mut s, PointerButton::Secondary, NONE, over, true);
+        assert!(s.drag_select.as_ref().is_some_and(|d| d.cancelled));
+        let order = if left_first {
+            [PointerButton::Primary, PointerButton::Secondary]
+        } else {
+            [PointerButton::Secondary, PointerButton::Primary]
+        };
+        for b in order {
+            r.button(&mut s, b, NONE, over, false);
+        }
+        r.frame(&mut s, NONE, vec![]);
+        assert_eq!(s.selection, before, "{left_first}: Abbruch wählt nichts");
+        assert!(s.body_pick_menu.is_none(), "{left_first}: kein Körpermenü");
+        assert!(s.sketch_pick_menu.is_none());
+        assert!(!s.drag_right_abort, "{left_first}: Merker wieder aus");
+        // Abstand, damit kein Doppelklick entsteht.
+        for _ in 0..40 {
+            r.frame(&mut s, NONE, vec![]);
+        }
+    }
+    // Der nächste Rechtsklick gilt wieder.
+    r.button(&mut s, PointerButton::Secondary, NONE, over, true);
+    r.button(&mut s, PointerButton::Secondary, NONE, over, false);
+    r.frame(&mut s, NONE, vec![]);
+    assert!(
+        s.body_pick_menu.is_some(),
+        "Rechtsklick danach öffnet das Menü"
+    );
+}
+
+/// Abschlussprüfung Minor 1: Ein Klick, bei dem die Maus bis zu egui's Klicktoleranz
+/// (`max_click_dist`, 6 Punkte) wackelt, bleibt ein Klick; erst darüber beginnt ein Fenster.
+#[test]
+fn click_with_small_wobble_stays_a_click() {
+    let mut r = Rig::new();
+    let mut s = model();
+    r.frame(&mut s, NONE, vec![]);
+    r.frame(&mut s, NONE, vec![]);
+    let at = FREE.center();
+    let to = at + vec2(5.0, 0.0);
+    let Some(planora_app::plane_dialog::PlaneClick::View(hit)) =
+        s.select_click_at(v(to), viewport_size())
+    else {
+        panic!("Treffer unter dem Zeiger");
+    };
+    r.press_and_move(&mut s, PointerButton::Primary, NONE, at, to, 2);
+    assert!(s.drag_select.is_none(), "5 Punkte: noch kein Fenster");
+    r.button(&mut s, PointerButton::Primary, NONE, to, false);
+    r.frame(&mut s, NONE, vec![]);
+    assert_eq!(s.selection.items(), &[hit], "ein Klick wählt");
+    // Über der Toleranz beginnt das Fenster.
+    r.press_and_move(
+        &mut s,
+        PointerButton::Primary,
+        NONE,
+        at,
+        at + vec2(8.0, 0.0),
+        2,
+    );
+    assert!(s.drag_select.is_some(), "8 Punkte: Fenster");
+    r.button(
+        &mut s,
+        PointerButton::Primary,
+        NONE,
+        at + vec2(8.0, 0.0),
+        false,
+    );
+    r.frame(&mut s, NONE, vec![]);
+}
+
+/// Abschlussprüfung Important 1: Esc während eines Fensters in einem Dialogfeld bricht nur den
+/// Rahmen ab; der Dialog (Schwerpunkt) bleibt offen mit seinen Körpern.
+#[test]
+fn escape_during_field_window_keeps_the_dialog() {
+    let mut w = ws();
+    {
+        let s = &mut w.active_tab_mut().state;
+        s.create_box(DVec3::splat(100.0)).unwrap();
+        s.camera.home();
+    }
+    w.observe_history(false);
+    w.active_tab_mut().state.set_selection(Some(Pick::Body(0)));
+    planora_app::commands::run_action(&mut w, Action::CenterOfMass);
+    let mut r = AppRig::new(w);
+    let bodies = |r: &mut AppRig| {
+        r.app
+            .ws_mut()
+            .active_tab()
+            .com_dialog
+            .as_ref()
+            .map(|d| d.bodies.clone())
+    };
+    let before = bodies(&mut r).expect("Schwerpunkt offen");
+    assert_eq!(before.len(), 1);
+    let (from, to) = (pos2(700.0, 250.0), pos2(900.0, 450.0));
+    let press = |down| Event::PointerButton {
+        pos: from,
+        button: PointerButton::Primary,
+        pressed: down,
+        modifiers: NONE,
+    };
+    r.frame(vec![Event::PointerMoved(from)]);
+    r.frame(vec![Event::PointerMoved(from), press(true)]);
+    for i in 1..=4 {
+        r.frame(vec![Event::PointerMoved(
+            from + (to - from) * (i as f32 / 4.0),
+        )]);
+    }
+    let drag = |r: &mut AppRig| r.app.ws_mut().active_tab().state.drag_select.clone();
+    assert!(drag(&mut r).is_some(), "Fenster im Feld läuft");
+    r.frame(vec![Event::Key {
+        key: Key::Escape,
+        physical_key: Some(Key::Escape),
+        pressed: true,
+        repeat: false,
+        modifiers: NONE,
+    }]);
+    assert!(
+        drag(&mut r).is_some_and(|d| d.cancelled),
+        "Rahmen abgebrochen"
+    );
+    assert_eq!(bodies(&mut r), Some(before.clone()), "Dialog bleibt offen");
+    r.frame(vec![Event::PointerButton {
+        pos: to,
+        button: PointerButton::Primary,
+        pressed: false,
+        modifiers: NONE,
+    }]);
+    r.frame(vec![]);
+    r.frame(vec![]);
+    assert!(drag(&mut r).is_none());
+    assert_eq!(bodies(&mut r), Some(before), "Körper unverändert");
+}

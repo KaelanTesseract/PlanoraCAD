@@ -650,3 +650,71 @@ fn read_only_disables_set_edits() {
     assert_eq!(st(&mut w).document.selection_sets().sets.len(), 1);
     assert_eq!(st(&mut w).document.edit_count(), edits);
 }
+
+// ---- Nacharbeit aus der Abschlussprüfung ------------------------------------------------------
+
+/// Abschlussprüfung Important 3: Ein Klick auf eine Körperzeile wählt den Körper auch in der
+/// Auswahl; Strg-Klick oder Umschalt-Fenster in der Ansicht nehmen einen zweiten dazu, statt den
+/// ersten still zu verlieren.
+#[test]
+fn browser_body_click_then_view_ctrl_click_gives_two_bodies() {
+    let mut w = ws();
+    st(&mut w).create_box(DVec3::splat(10.0)).unwrap();
+    observe(&mut w);
+    st(&mut w).create_box(DVec3::splat(5.0)).unwrap();
+    observe(&mut w);
+    let mut win = Win::new();
+    win.settle(st(&mut w));
+    let name = st(&mut w).bodies[0].name.clone();
+    let p = win.row(&name);
+    for mode in [SelectMode::Toggle, SelectMode::Add] {
+        // Lange genug warten, dass der zweite Klick kein Doppelklick wird.
+        for _ in 0..10 {
+            win.settle(st(&mut w));
+        }
+        win.click(st(&mut w), p, Modifiers::NONE);
+        let s = st(&mut w);
+        assert_eq!(s.selected_body, Some(0));
+        assert_eq!(s.selection.items(), &[Pick::Body(0)], "Browser wählt");
+        // Strg-Klick bzw. Umschalt-Fenster in der Ansicht auf Körper 1.
+        s.apply_selection(&[Pick::Body(1)], mode);
+        assert_eq!(s.body_selection(), vec![0, 1], "{mode:?}: beide Körper");
+    }
+}
+
+/// Abschlussprüfung Important 4: Die Warnung einer Satzzeile wird je Dokument- und Rechenstand
+/// nur einmal aufgelöst, stimmt aber nach jeder Änderung.
+#[test]
+fn set_warning_is_resolved_once_per_state() {
+    let mut w = ws();
+    st(&mut w).create_box(DVec3::splat(10.0)).unwrap();
+    observe(&mut w);
+    let q = st(&mut w).create_box(DVec3::splat(5.0)).unwrap();
+    observe(&mut w);
+    let s = st(&mut w);
+    let b = body_of(s, q);
+    s.apply_selection(&[Pick::Body(b)], SelectMode::Replace);
+    let id = create(&mut w);
+    let s = st(&mut w);
+    let start = s.set_missing_misses();
+    for _ in 0..5 {
+        assert_eq!(browser::selection_set_warning(s, id), None);
+    }
+    assert_eq!(s.set_missing_misses(), start + 1, "einmal je Stand");
+    s.delete_feature(q).unwrap();
+    observe(&mut w);
+    let s = st(&mut w);
+    for _ in 0..5 {
+        assert_eq!(
+            browser::selection_set_warning(s, id).as_deref(),
+            Some("1 Element nicht gefunden"),
+            "nach dem Löschen"
+        );
+    }
+    assert_eq!(s.set_missing_misses(), start + 2);
+    // Auch der Browser rechnet nicht je Bild neu.
+    let mut win = Win::new();
+    win.settle(st(&mut w));
+    win.settle(st(&mut w));
+    assert_eq!(st(&mut w).set_missing_misses(), start + 2, "Browser");
+}

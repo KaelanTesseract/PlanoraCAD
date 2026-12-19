@@ -435,3 +435,117 @@ fn window_select_perf() {
         assert!(median < FIND_LIMIT, "{name}: Median {median:?}");
     }
 }
+
+// ---- Nacharbeit aus der Abschlussprüfung ------------------------------------------------------
+
+/// Abschlussprüfung Minor 2: Der Filter „Netzkörper“ gilt auch beim Klick (wie beim Fenster).
+#[test]
+fn mesh_filter_applies_to_click() {
+    let mut s = AppState::new();
+    let cube = planora_exchange::ExchangeMesh {
+        positions: vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0],
+            [0.0, 1.0, 1.0],
+        ],
+        indices: vec![
+            0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7,
+            3, 1, 2, 6, 1, 6, 5,
+        ],
+    };
+    s.import_mesh("Netz", std::sync::Arc::new(cube), 20.0)
+        .unwrap();
+    assert!(s.is_mesh(0));
+    s.camera.set_viewport(VIEW.x, VIEW.y);
+    s.frame_all();
+    let at = VIEW * 0.5;
+    assert!(
+        s.select_click_at(at, VIEW).is_some(),
+        "mit Filter: Netzkörper getroffen"
+    );
+    s.tools.filter.mesh_bodies = false;
+    assert!(s.select_click_at(at, VIEW).is_none(), "ohne Filter: nichts");
+    // Ein Fenster folgt demselben Filter.
+    let all = Region::Rect {
+        a: Vec2::new(2.0, 2.0),
+        b: VIEW - Vec2::splat(2.0),
+    };
+    assert!(find(&s, &all, &s.tools.filter.clone()).is_empty());
+}
+
+/// Zeitgrenze für eine Vorschau-Rechnung samt Szenenaufbau (Abschlussprüfung Important 5): Das
+/// Budget [`planora_app::select_drag::PREVIEW_BUDGET`] misst `find` und `rebuild_scene`. Bei über
+/// 2000 Flächen im Modell bleibt die Vorschau für Körper und Flächen an (Kanten liegen knapp
+/// darunter, werden aber nicht geprüft); der Szenenaufbau mit über 1000 bzw. 3000 Vorschau-
+/// Elementen ist nicht mehr quadratisch. Gemessen (Release, Median): Körper 1,6 ms, Flächen
+/// 2,7 ms, Kanten 6,7 ms für Suche und Szene; Szene allein 0,6 bis 0,9 ms.
+#[test]
+#[ignore = "Messtest, nur im Release sinnvoll"]
+fn window_preview_with_scene_perf() {
+    use planora_app::select_drag::PREVIEW_BUDGET;
+    use planora_app::selection::SelectMode;
+    let mut s = big_scene();
+    let to = VIEW - Vec2::splat(2.0);
+    for (name, filter, budget) in [
+        ("Körper", SelectFilter::default(), true),
+        ("Flächen", priority(Priority::Face), true),
+        ("Kanten", priority(Priority::Edge), false),
+    ] {
+        s.tools.filter = filter;
+        let mut previews = 0;
+        let mut drags: Vec<Duration> = (0..7)
+            .map(|_| {
+                s.drag_select = None;
+                s.rebuild_scene();
+                s.begin_drag_select(
+                    Vec2::new(2.0, 2.0),
+                    Vec2::new(3.0, 3.0),
+                    VIEW,
+                    SelectMode::Replace,
+                );
+                let t = Instant::now();
+                s.drag_select_to(to, VIEW);
+                let e = t.elapsed();
+                previews = s.drag_preview().len();
+                e
+            })
+            .collect();
+        drags.sort();
+        let drag = drags[drags.len() / 2];
+        // Nur der Szenenaufbau mit allen Treffern als Vorschau.
+        let found = find(
+            &s,
+            &Region::Rect {
+                a: Vec2::new(2.0, 2.0),
+                b: to,
+            },
+            &filter,
+        );
+        s.drag_select.as_mut().unwrap().picks = found.clone();
+        let mut scenes: Vec<Duration> = (0..7)
+            .map(|_| {
+                let t = Instant::now();
+                s.rebuild_scene();
+                t.elapsed()
+            })
+            .collect();
+        scenes.sort();
+        let scene = scenes[scenes.len() / 2];
+        println!(
+            "{name}: find + Szene {drag:?} (Vorschau {previews}), Szene allein {scene:?} bei {} Treffern",
+            found.len()
+        );
+        assert!(found.len() > 300, "{name}");
+        assert!(scene < PREVIEW_BUDGET / 2, "{name}: Szene {scene:?}");
+        if budget {
+            assert!(drag < PREVIEW_BUDGET, "{name}: {drag:?}");
+            assert_eq!(previews, found.len(), "{name}: Vorschau bleibt an");
+        }
+        s.drag_select = None;
+    }
+}

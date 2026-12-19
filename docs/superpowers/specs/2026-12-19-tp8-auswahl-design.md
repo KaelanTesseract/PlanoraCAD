@@ -124,9 +124,12 @@ SLD-SELECTION-PRIORITY-FILTERS, SLD-CREATE-SELECTION-SETS, DSN-BROWSER-SELECTION
   tut dort nichts (dreht nicht). Welche Dialoge mehrwertige Felder haben, listet der Plan; jeder
   wird über eine gemeinsame Schnittstelle angeschlossen (Feld meldet Filter und nimmt eine Liste
   von Treffern), nicht über je eigenen Code. *Einzelfeld ohne Fenster ist eigene Entscheidung.*
+  Ein Fenster ohne Treffer der Feldart ändert das Feld in keinem Modus (auch Ersetzen leert
+  nicht); Esc während des Ziehens bricht nur den Rahmen ab, der Dialog bleibt offen.
+  *Abschlussprüfung TP 8, eigene Entscheidung.*
 
 ### 5.3 Fenster, Freihand, Malen
-- Linksziehen im Modell ohne offenen Dialog (Schwelle wie Würfel, 4 px) startet das aktive Werkzeug, egal ob auf
+- Linksziehen im Modell ohne offenen Dialog (Schwelle: egui-Klicktoleranz `max_click_dist`, 6 px; darunter bleibt es ein Klick) startet das aktive Werkzeug, egal ob auf
   leerem Grund oder auf Geometrie (Fusion hat ohne Komponenten kein „Bauteil ziehen“).
 - **Fenster:** Rechteck; links→rechts durchgezogen = umschlossen, rechts→links gestrichelt =
   Kreuzung (wie `BoxSelect` der Skizze, gleiche Darstellung).

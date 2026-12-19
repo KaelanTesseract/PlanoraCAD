@@ -1321,7 +1321,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                         }
                     }
                     state.sketch_pick_menu = None;
-                } else if response.secondary_clicked() {
+                } else if response.secondary_clicked() && !state.drag_right_abort {
                     // Rechtsklick auf fertige Skizzengeometrie (Skizzen 12): wählen und Menü.
                     use crate::plane_dialog::PlaneClick;
                     let at = response.interact_pointer_pos().map(|p| (p.x, p.y));
@@ -1392,6 +1392,11 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         sketch_view::show_sketch_pick_menu(ui, state);
         crate::material_dialog::show_body_pick_menu(ui, state);
         crate::selection_sets::show_set_pick_menu(ui, state);
+    }
+    // Eine mit Rechtsklick abgebrochene Ziehauswahl: Der Rechtsklick beim Loslassen ist oben
+    // geschluckt; danach gilt die rechte Taste wieder.
+    if state.drag_right_abort && !ui.input(|i| i.pointer.secondary_down()) {
+        state.drag_right_abort = false;
     }
 
     // 3D-Szene mit den Leinwänden (je gezeichneter Leinwand ihr Bild, Vertrag mit der GPU).

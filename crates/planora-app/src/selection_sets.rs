@@ -14,6 +14,25 @@ use planora_i18n::tr;
 use planora_kernel::Solid;
 use planora_render::Pick;
 
+/// Stand, an dem die gemerkten Fehlzahlen gelten: Körperstand (`bodies_revision`, Rechenstand)
+/// und Zahl der Dokumentänderungen (auch Änderungen an Sätzen, Rückgängig und Zurückrollen).
+type MissingKey = (u64, u64);
+
+/// Zahl der nicht gefundenen Elemente je Auswahlsatz am Stand [`MissingKey`]: Die Warnung der
+/// Satzzeilen im Browser löst sonst in jedem Bild alle Elemente neu auf (Abschlussprüfung TP 8).
+#[derive(Default)]
+pub struct MissingCache {
+    inner: std::cell::RefCell<MissingInner>,
+}
+
+#[derive(Default)]
+struct MissingInner {
+    key: Option<MissingKey>,
+    entries: std::collections::HashMap<SelectionSetId, usize>,
+    /// Zahl der echten Auflösungen (für Tests).
+    misses: usize,
+}
+
 /// Text eines Fehlers für die Statuszeile: bei ungültiger Eingabe nur der Grund.
 fn plain(e: FeatureError) -> String {
     match e {
@@ -195,6 +214,29 @@ impl AppState {
             self.selection_set_rename = None;
         }
         Ok(())
+    }
+
+    /// Zahl der Elemente des Satzes `id`, die sich am aktuellen Stand nicht auflösen lassen (wie
+    /// [`Self::resolve_set`]); je Körper- und Dokumentstand nur einmal gerechnet.
+    pub fn set_missing(&self, id: SelectionSetId) -> usize {
+        let key = (self.bodies_revision, self.document.edit_count());
+        let mut c = self.set_missing_cache.inner.borrow_mut();
+        if c.key != Some(key) {
+            c.key = Some(key);
+            c.entries.clear();
+        }
+        if let Some(&n) = c.entries.get(&id) {
+            return n;
+        }
+        let (_, missing) = self.resolve_set(id);
+        c.misses += 1;
+        c.entries.insert(id, missing);
+        missing
+    }
+
+    /// Zahl der echten Auflösungen von [`Self::set_missing`] (für Tests).
+    pub fn set_missing_misses(&self) -> usize {
+        self.set_missing_cache.inner.borrow().misses
     }
 
     /// Löst die Elemente des Satzes nach dem aktuellen Rechenstand auf: die wählbaren Elemente

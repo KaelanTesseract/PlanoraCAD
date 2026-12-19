@@ -4641,6 +4641,7 @@ Handtest 1 (2026-12-18, ec99b64f, 1920×1080): Punkte 1, 2, 3 und 5 bestanden, P
 - **Verrunden/Fase mit Kanten mehrerer Körper:** Die Markierung gehört zu einem Körper (wie beim Klick). Ein Fenster nimmt die Kanten des Körpers der bestehenden Markierung, wenn es welche von ihm fand, sonst die des ersten gefundenen Körpers; Kanten anderer Körper fallen weg. Wechselt der Körper, ersetzen seine Kanten die Markierung (auch mit Umschalt/Strg, wie ein Klick auf einen anderen Körper).
 - **Isokurvenanalyse:** Ein Fenster liefert nach der Regel „gröbste erlaubte Art“ (Spec §5.3) ganze Körper, keine einzelnen Flächen.
 - **Profile von Texten:** Ein Fenster schaltet Profile einzeln, nicht als Textgruppe wie der einfache Klick.
+- **Leeres Fenster im Feld:** Ein Fenster ohne Treffer der Feldart ändert das Feld in keinem Modus, auch Ersetzen leert es nicht (ein verwackelter Klick ins Leere soll keine Markierung löschen; Abschlussprüfung). Gegen Fusion prüfen.
 - **Vorschau im Feld:** Während des Ziehens steht in der Hover-Farbe, was das Fenster findet (bei Profilen in der Hervorhebung der Profilwahl), nicht der künftige Inhalt des Felds nach Umschalt/Strg – wie bei der Modellauswahl.
 
 ### Offen für später (Etappe 1 Abschluss, Task 9)
@@ -4649,7 +4650,7 @@ Handtest 1 (2026-12-18, ec99b64f, 1920×1080): Punkte 1, 2, 3 und 5 bestanden, P
 - **Klicken und Halten (Überlappungsmenü):** nicht gebaut; die Auswahl hinter dem Vordersten läuft über „Durch alles wählen“ und die Prioritäten.
 - **Mehrfachlöschen einer gemischten Auswahl** (Körper, Skizzen, Ebenen zugleich per Entf): nicht gebaut; Löschen wirkt wie bisher je Art.
 - **Fenster in der Skizze:** unverändert (Rahmen mit Umschalt und linker Taste); die neuen Fensterwerkzeuge gelten nur in der 3D-Ansicht.
-- **Fenster ohne Nahebene:** Die Kreuzungsauswahl schneidet nichts an der Nahebene der Kamera ab; was hinter oder knapp an der Kamera liegt, kann mitgenommen werden. Gegen Fusion prüfen.
+- **Fenster ohne Nahebene:** Fenster und Freihand schneiden nichts an der Nahebene der Kamera ab. Ein Punkt hinter der Kamera ist nie im Bereich, deshalb nimmt die Fensterauswahl (links nach rechts) kein Element mit einem solchen Punkt. Bei der Kreuzung fällt jeder Strich und jedes Dreieck mit einem Punkt hinter der Kamera aus der Prüfung; ein Element, das die Nahebene kreuzt, zählt dann nur über seine Punkte vor der Kamera im Bereich und über seine übrigen Striche und Dreiecke. Ein solches Element kann also fehlen, obwohl sein sichtbarer Teil den Bereich berührt. Gegen Fusion prüfen.
 - **Ordner „Auswahlsätze“ im Baum:** steht derzeit nach „Ursprung“; Fusions Lage im Handtest prüfen.
 - **Ecken über Kante + Ende:** Ein Satz speichert eine Körperecke als Kante plus Ende. Nach einer Neuberechnung kann das Ende kippen und eine andere Ecke treffen.
 - **Ursprungsachsen:** Sie sind nicht anwählbar, deshalb löst `SetItem::OriginAxis` zu nichts auf (still übersprungen); Ursprungsachsen haben kein Menü „Auswahlsatz erstellen“.

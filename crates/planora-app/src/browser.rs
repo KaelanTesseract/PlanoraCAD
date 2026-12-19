@@ -2408,10 +2408,6 @@ fn delete_entry(ui: &mut egui::Ui, action: &mut Option<Action>, id: FeatureId) {
     }
 }
 
-/// Ordner „Ursprung“: die drei Grundebenen. Ist ein Ebenen-Fenster offen, füllt ein Klick
-/// dessen aktives Feld; im Wahlmodus „Skizzenebene neu festlegen“ setzt er die Skizze auf die
-/// Grundebene; wählt ein Fenster eine Richtung, wird sie die Richtung (dazu stehen dann die
-/// Ursprungsachsen im Ordner); sonst nur zur Anzeige.
 /// Menüeintrag „Auswahlsatz erstellen“ (TP 8; Rechtsklick in Ansicht und Browser); gesperrt ohne
 /// `enabled` (alte Version, nichts gewählt).
 pub fn selection_set_create_entry(ui: &mut egui::Ui, enabled: bool) -> bool {
@@ -2422,7 +2418,7 @@ pub fn selection_set_create_entry(ui: &mut egui::Ui, enabled: bool) -> bool {
 /// Warnung einer Auswahlsatz-Zeile: „n Elemente nicht gefunden“, wenn sich Elemente nach dem
 /// aktuellen Rechenstand nicht auflösen lassen (verlorener Bezug, kein Fehler); sonst `None`.
 pub fn selection_set_warning(state: &AppState, id: SelectionSetId) -> Option<String> {
-    let (_, missing) = state.resolve_set(id);
+    let missing = state.set_missing(id);
     (missing > 0).then(|| tr!("selection-set-missing", n = missing))
 }
 
@@ -2579,6 +2575,10 @@ fn set_rename_field(
     }
 }
 
+/// Ordner „Ursprung“: die drei Grundebenen. Ist ein Ebenen-Fenster offen, füllt ein Klick
+/// dessen aktives Feld; im Wahlmodus „Skizzenebene neu festlegen“ setzt er die Skizze auf die
+/// Grundebene; wählt ein Fenster eine Richtung, wird sie die Richtung (dazu stehen dann die
+/// Ursprungsachsen im Ordner); sonst nur zur Anzeige.
 fn origin(ui: &mut egui::Ui, state: &AppState, read_only: bool, action: &mut Option<Action>) {
     let redefining = state.pending_pick.is_some();
     let direction = crate::pull_pick::picking_direction(state);
@@ -3326,10 +3326,14 @@ fn plane_menu(
 }
 
 /// Wählt den Körper wie ein Klick auf seine Zeile (ohne den Abfangzweig des offenen
-/// Schwerpunkt-Fensters: Menüeinträge wie „Eigenschaften“ wählen wirklich).
+/// Schwerpunkt-Fensters: Menüeinträge wie „Eigenschaften“ wählen wirklich). Der Körper steht
+/// auch in der Auswahl (`Pick::Body`), damit Strg-Klick oder Umschalt-Fenster in der Ansicht ihn
+/// behalten (TP 8).
 fn select_body_plain(state: &mut AppState, _tip: FeatureId, index: Option<usize>) {
     state.browser_group = None;
-    state.set_selection(None);
+    // Zuerst der Körper, dann die Auswahl: Sie beginnt damit eine neue Körperliste (R4).
+    state.selected_body = index;
+    state.set_selection(index.map(Pick::Body));
     state.selected_feature = None;
     state.drawing_ui.selected_drawing = None;
     state.selected_body = index;

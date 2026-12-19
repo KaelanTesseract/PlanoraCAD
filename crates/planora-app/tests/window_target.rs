@@ -585,3 +585,88 @@ fn analysis_body_field_applies_the_window_mode() {
     s.deliver_window(FieldKind::Edges, vec![], SelectMode::Replace);
     assert_eq!(s.draft_pick.as_ref().unwrap().window, None);
 }
+
+// ---- Nacharbeit aus der Abschlussprüfung ------------------------------------------------------
+
+/// Abschlussprüfung Important 6: Ein Fenster ohne Treffer ändert ein Dialogfeld nicht, in
+/// keinem Modus (ein verwackelter Klick ins Leere löscht keine markierten Kanten).
+#[test]
+fn empty_window_keeps_marked_edges() {
+    let mut view = View::new();
+    let mut s = model();
+    s.edge_picking = true;
+    let all = edges_of(&window_select::find(
+        &s,
+        VIEW,
+        &Region::Rect {
+            a: Vec2::new(5.0, 5.0),
+            b: Vec2::new(1700.0, 1075.0),
+        },
+        &FieldKind::Edges.filter(),
+    ));
+    s.toggle_edge_mark(all[0], false);
+    let before = s.marked_edges.clone();
+    assert!(!before.is_empty());
+    let (a, b) = (pos2(5.0, 5.0), pos2(60.0, 60.0));
+    let region = Region::Rect { a: v(a), b: v(b) };
+    assert!(
+        window_select::find(&s, VIEW, &region, &FieldKind::Edges.filter()).is_empty(),
+        "leere Ecke"
+    );
+    view.frame(&mut s, NONE, vec![]);
+    for mods in [NONE, SHIFT, CTRL] {
+        view.drag(&mut s, mods, a, b);
+        assert_eq!(s.marked_edges, before, "{mods:?}: Markierung bleibt");
+    }
+}
+
+/// Wie [`empty_window_keeps_marked_edges`] für ein Körperfeld und die Profilwahl: Ein leeres
+/// Ergebnis erreicht den Dialog gar nicht.
+#[test]
+fn empty_window_keeps_body_and_profile_fields() {
+    fn slot(s: &mut AppState) -> &mut Option<ComPick> {
+        &mut s.draft_pick
+    }
+    let mut s = model();
+    let k0 = s.document.body_key(s.bodies[0].source);
+    let mut bodies = vec![k0];
+    s.draft_pick = Some(ComPick::default());
+    for mode in [SelectMode::Replace, SelectMode::Add, SelectMode::Toggle] {
+        s.deliver_window(FieldKind::Bodies, vec![], mode);
+        assert_eq!(s.draft_pick.as_ref().unwrap().window, None, "{mode:?}");
+        planora_app::inspect_windows::sync_body_pick(&mut s, slot, &mut bodies);
+        assert_eq!(bodies, vec![k0], "{mode:?}: Feld bleibt");
+        // Treffer nur außerhalb der Feldart (eine Ebene im Körperfeld) zählen wie keiner.
+        s.deliver_window(
+            FieldKind::Bodies,
+            vec![Pick::OriginPlane(StandardPlane::XY)],
+            mode,
+        );
+        assert_eq!(s.draft_pick.as_ref().unwrap().window, None, "{mode:?}");
+    }
+    // Profilwahl beim Extrudieren: A gewählt, ein Fenster halb über A (umschließt nichts).
+    let ctx = context();
+    let (mut s, id) = two_rectangles();
+    let mut dialog = CreateDialog::extrude_sketch(&s, id);
+    let picked = |d: &CreateDialog| d.profile_choice().unwrap().1.to_vec();
+    let mut time = 0.0;
+    let mut run = |s: &mut AppState, d: &mut CreateDialog, mods, (from, to): (Pos2, Pos2)| {
+        let mut f = |m: Modifiers, e: Vec<Event>| {
+            time += 1.0 / 60.0;
+            ctx.run_ui(raw(time, m, e), |ui| {
+                viewport::show_in(ui, s, None);
+                d.show(ui.ctx(), s);
+            })
+            .drop_without_applying_deltas();
+        };
+        drag(&mut f, mods, from, to);
+    };
+    let a = sketch_window(&s, id, DVec2::new(-63.0, -3.0), DVec2::new(-47.0, 13.0));
+    let half = sketch_window(&s, id, DVec2::new(-63.0, -3.0), DVec2::new(-55.0, 13.0));
+    run(&mut s, &mut dialog, NONE, a);
+    assert_eq!(picked(&dialog), vec![0], "A umschlossen");
+    for mods in [NONE, SHIFT, CTRL] {
+        run(&mut s, &mut dialog, mods, half);
+        assert_eq!(picked(&dialog), vec![0], "{mods:?}: Profil A bleibt");
+    }
+}

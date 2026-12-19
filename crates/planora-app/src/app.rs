@@ -3977,6 +3977,8 @@ impl eframe::App for PlanoraApp {
         // Schon vor der Statuszeile, damit sie im Bild, in dem die Meldung erscheint, nicht
         // „Update verfügbar“ zeigt.
         self.auto_open_update_notice();
+        // Esc einer laufenden Ziehauswahl bricht nur sie ab, vor Tasten und Dialogen (TP 8).
+        crate::select_drag::take_escape(&ctx, &mut self.ws.active_tab_mut().state);
         if !self.input_locked() {
             self.shortcuts(&ctx);
         }

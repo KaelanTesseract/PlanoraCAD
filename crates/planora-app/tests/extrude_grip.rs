@@ -894,3 +894,48 @@ fn taper_handle_continues_from_value_and_stays_in_range() {
     assert!(f.set_text(FieldKey::Verjuengung, "88"));
     assert_eq!(f.spec(&s).unwrap().taper, 88.0);
 }
+
+/// Abschlussprüfung Minor 4: Von einem Körper, den die Vorschau ersetzt, bleibt die Vorschau einer
+/// Ziehauswahl als Hervorhebung stehen (wie Auswahl und Hover).
+#[test]
+fn drag_preview_on_a_replaced_body_stays_visible() {
+    let mut s = AppState::new();
+    let q = quader(&mut s, DVec3::ZERO);
+    let face = top_face(&s, q);
+    let sk = rect_sketch(
+        &mut s,
+        SketchPlane::OnFace(face),
+        DVec2::new(2.0, 2.0),
+        DVec2::new(8.0, 8.0),
+    );
+    look_at(&mut s, glam::Vec3::new(5.0, 5.0, 10.0));
+    let mut f = ExtrudeForm::new_create(&s, sk, None);
+    f.set_text(FieldKey::Hoehe, "-3");
+    f.publish_grip(&mut s);
+    let mut pv = ExtrudePreview::new();
+    pv.request(&s, f.spec(&s).unwrap(), None);
+    pv.settle(&s);
+    assert_eq!(pv.hidden().len(), 1, "Körper 0 ersetzt");
+    s.extrude_preview = Some(pv);
+    s.set_selection(None);
+    s.rebuild_scene();
+    let drawn = |s: &AppState| {
+        s.scene
+            .bodies
+            .iter()
+            .any(|r| r.body == 0 && r.index_count > 0)
+    };
+    assert!(!drawn(&s), "ohne Hervorhebung nicht gezeichnet");
+    s.drag_select = Some(planora_app::select_drag::DragSelect {
+        tool: planora_app::select_filter::SelectTool::Window,
+        points: Vec::new(),
+        mode: planora_app::selection::SelectMode::Replace,
+        picks: vec![planora_render::Pick::Body(0)],
+        preview_off: false,
+        cancelled: false,
+        target: None,
+        profiles: Vec::new(),
+    });
+    s.rebuild_scene();
+    assert!(drawn(&s), "die Vorschau bleibt stehen");
+}

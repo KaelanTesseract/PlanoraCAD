@@ -30,7 +30,7 @@ use planora_sketch::helpers::Included;
 use planora_sketch::model::{CurveId, PointId, Sketch};
 use planora_sketch::{ExtractedProfiles, ProfileRef, plane_of_face};
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
@@ -307,6 +307,10 @@ pub struct AppState {
     /// Laufende Ziehauswahl der Ansicht (Fenster, Freihand, Malen; TP 8). Nicht gespeichert,
     /// nicht im Rückgängig.
     pub drag_select: Option<crate::select_drag::DragSelect>,
+    /// Eine Ziehauswahl wurde mit der rechten Taste abgebrochen und die Taste ist noch nicht
+    /// losgelassen: Der Rechtsklick, den das Loslassen auslöst, gilt nicht (kein Wählen, kein
+    /// Menü).
+    pub drag_right_abort: bool,
     pub camera: OrbitCamera,
     pub scene: Arc<SceneData>,
     pub scene_version: u64,
@@ -570,6 +574,9 @@ pub struct AppState {
     pub access_preview: Option<crate::curvature_map::AccessPreview>,
     /// Aufgelöste Richtungsbezüge je Körper- und Dokumentstand ([`crate::direction_cache`]).
     pub direction_cache: crate::direction_cache::DirectionCache,
+    /// Zahl der nicht gefundenen Elemente je Auswahlsatz am Körper- und Dokumentstand
+    /// ([`crate::selection_sets::MissingCache`]; Warnung der Satzzeilen im Browser).
+    pub set_missing_cache: crate::selection_sets::MissingCache,
     /// Kleinster Radius der Minimalradius-Analysen je Körper, im Hintergrund gerechnet (10f);
     /// je Bild von der Ansicht nachgeführt, nie im Dokument.
     pub min_radius_cache: crate::min_radius_cache::MinRadiusCache,
@@ -1328,6 +1335,7 @@ impl AppState {
             tools: SelectionTools::default(),
             tools_changed: false,
             drag_select: None,
+            drag_right_abort: false,
             camera: OrbitCamera::default(),
             scene: Arc::new(SceneData::default()),
             scene_version: 0,
@@ -1427,6 +1435,7 @@ impl AppState {
             draft_preview: None,
             access_preview: None,
             direction_cache: Default::default(),
+            set_missing_cache: Default::default(),
             min_radius_cache: Default::default(),
             iso_preview: None,
             comb_preview: None,
@@ -3559,11 +3568,13 @@ impl AppState {
         let empty = Mesh::default();
         let (highlight, marked) = self.scene_marks();
         // Ein von der Vorschau ersetzter Körper wird nicht gezeichnet; nur seine gewählten,
-        // überfahrenen und markierten Flächen und Kanten bleiben als Hervorhebung stehen.
-        let picks: Vec<Pick> = highlight
+        // überfahrenen, markierten und in der Vorschau einer Ziehauswahl stehenden Flächen und
+        // Kanten bleiben als Hervorhebung stehen.
+        let picks: HashSet<Pick> = highlight
             .hover
             .into_iter()
             .chain(highlight.selected.iter().copied())
+            .chain(highlight.previews.iter().copied())
             .chain(marked.iter().copied())
             .collect();
         let only: Vec<Option<Mesh>> = self
@@ -4116,6 +4127,12 @@ impl AppState {
         }
         let filter = self.tools.filter;
         match self.plane_click_at(cursor, viewport, filter.to_pick_filter())? {
+            // Netzkörper nur unter ihrem eigenen Filter (wie beim Fenster).
+            PlaneClick::View(p)
+                if !filter.mesh_bodies && pick_body(p).is_some_and(|b| self.is_mesh(b)) =>
+            {
+                None
+            }
             PlaneClick::View(p) => filter.resolve(p).map(PlaneClick::View),
             standard => filter.construction.then_some(standard),
         }
@@ -4509,7 +4526,7 @@ fn pick_body(p: Pick) -> Option<usize> {
 
 /// Vom Netz des Körpers `body` nur die Flächen und Kanten, die `picks` nennen (die Hervorhebung
 /// eines von der Vorschau ersetzten Körpers); nennt `picks` den ganzen Körper, alle Flächen.
-fn highlight_only(mesh: &Mesh, body: usize, picks: &[Pick]) -> Mesh {
+fn highlight_only(mesh: &Mesh, body: usize, picks: &HashSet<Pick>) -> Mesh {
     let whole = picks.contains(&Pick::Body(body));
     let faces = |f| whole || picks.contains(&Pick::Face(FaceRef { body, face: f }));
     let edges = |e| picks.contains(&Pick::Edge(EdgeRef { body, edge: e }));

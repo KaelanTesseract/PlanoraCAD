@@ -116,8 +116,13 @@ impl Target {
 }
 
 /// Wendet `mode` mit den gefundenen Elementen `found` auf die Liste `list` an: ersetzen,
-/// dazunehmen (ohne Doppel) oder jedes umschalten. `true`, wenn sich die Liste geändert hat.
+/// dazunehmen (ohne Doppel) oder jedes umschalten. `true`, wenn sich die Liste geändert hat. Ein
+/// leeres Ergebnis ändert nichts, auch beim Ersetzen: Ein Fenster ins Leere (oder ein Klick, der
+/// knapp zum Fenster wurde) leert kein Dialogfeld (Abschlussprüfung TP 8).
 pub fn apply_mode<T: PartialEq + Clone>(list: &mut Vec<T>, found: &[T], mode: SelectMode) -> bool {
+    if found.is_empty() {
+        return false;
+    }
     let before = list.clone();
     match mode {
         SelectMode::Replace => {
@@ -296,7 +301,8 @@ impl AppState {
     /// `kind` (sonst nichts). Die Klicklisten bekommen das Ergebnis samt Modus in ihr `window`
     /// (das Fenster des Dialogs wendet ihn beim Abholen an); Verrunden/Fase wenden ihn sofort
     /// auf `marked_edges` an. Profile kommen über [`AppState::deliver_profile_window`].
-    /// Modellauswahl und Nutzerfilter bleiben unberührt.
+    /// Modellauswahl und Nutzerfilter bleiben unberührt. Findet das Fenster nichts von der Art
+    /// des Felds, ändert sich das Feld in keinem Modus (es bekommt gar kein Ergebnis).
     pub fn deliver_window(&mut self, kind: FieldKind, picks: Vec<Pick>, mode: SelectMode) {
         let Some(target) = self.window_target().filter(|t| t.kind() == kind) else {
             return;
@@ -304,13 +310,19 @@ impl AppState {
         match target {
             Target::Profiles(_) => {}
             Target::Com(slot) => {
-                if let Some(p) = self.com_slot(slot).as_mut() {
-                    p.window = Some((bodies_of(&picks), mode));
+                let found = bodies_of(&picks);
+                if let Some(p) = self.com_slot(slot).as_mut()
+                    && !found.is_empty()
+                {
+                    p.window = Some((found, mode));
                 }
             }
             Target::Interference => {
-                if let Some(p) = self.interference_pick.as_mut() {
-                    p.window = Some((bodies_of(&picks), mode));
+                let found = bodies_of(&picks);
+                if let Some(p) = self.interference_pick.as_mut()
+                    && !found.is_empty()
+                {
+                    p.window = Some((found, mode));
                 }
             }
             Target::Iso => {
@@ -324,8 +336,10 @@ impl AppState {
                         }),
                         _ => None,
                     })
-                    .collect();
-                if let Some(p) = self.iso_pick.as_mut() {
+                    .collect::<Vec<_>>();
+                if let Some(p) = self.iso_pick.as_mut()
+                    && !found.is_empty()
+                {
                     p.window = Some((found, mode));
                 }
             }
@@ -333,8 +347,10 @@ impl AppState {
                 let found = edges_of(&picks)
                     .into_iter()
                     .map(|e| (e.body, e.edge))
-                    .collect();
-                if let Some(p) = self.comb_pick.as_mut() {
+                    .collect::<Vec<_>>();
+                if let Some(p) = self.comb_pick.as_mut()
+                    && !found.is_empty()
+                {
                     p.window = Some((found, mode));
                 }
             }
@@ -352,6 +368,7 @@ impl AppState {
     ) {
         if let Some(p) = self.profile_pick.as_mut()
             && p.sketch == sketch
+            && !found.is_empty()
         {
             p.window = Some((found, mode));
         }
@@ -394,13 +411,13 @@ impl AppState {
         }
         let mut marks = self.marked_edges.clone();
         let changed = match body {
-            // Leeres Ergebnis: Ersetzen leert, Dazunehmen und Umschalten ändern nichts.
-            None => apply_mode(&mut marks, &[], mode),
+            // Leeres Ergebnis: Die Markierung bleibt in jedem Modus.
+            _ if group.is_empty() => false,
             Some(b) if current.is_some_and(|c| c != b) => {
                 marks = group;
                 true
             }
-            Some(_) => apply_mode(&mut marks, &group, mode),
+            _ => apply_mode(&mut marks, &group, mode),
         };
         if changed {
             self.marked_edges = marks;

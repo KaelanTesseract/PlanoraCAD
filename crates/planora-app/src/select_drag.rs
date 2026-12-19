@@ -2,16 +2,16 @@
 //! und Malauswahl mit der linken Taste, dazu die Befehle des Menüs „Auswählen“.
 //!
 //! Ablauf: Linksziehen im Modell ohne offenen Wahlmodus ([`AppState::view_select_blocked`])
-//! startet ab [`DRAG_THRESHOLD`] das aktive Werkzeug ([`AppState::begin_drag_select`]); jede
+//! startet jenseits von [`drag_threshold`] das aktive Werkzeug ([`AppState::begin_drag_select`]); jede
 //! Bewegung führt es fort ([`AppState::drag_select_to`]), Loslassen wendet das Ergebnis mit den
 //! Umschalttasten vom Beginn des Ziehens an ([`AppState::finish_drag_select`]); Esc oder
 //! Rechtsklick brechen ohne Änderung ab ([`AppState::cancel_drag_select`]). Die Eingabe der
-//! Ansicht dazu steht in [`input`].
+//! Ansicht dazu steht in [`input`]; Esc nimmt [`take_escape`] schon vor den Dialogen weg.
 //!
 //! Vorschau: Während des Ziehens steht in [`DragSelect::picks`], was gewählt würde (beim Malen:
 //! was schon gesammelt ist); die Szene zeichnet es in der Hover-Farbe. Fenster und Freihand
-//! rechnen die Vorschau mit [`window_select::find`], solange ein Aufruf unter
-//! [`PREVIEW_BUDGET`] bleibt; dauert einer länger, zeigt der Rest dieses Ziehens nur den Rahmen.
+//! rechnen die Vorschau mit [`window_select::find`], solange Suche samt Szenenaufbau unter
+//! [`PREVIEW_BUDGET`] bleiben; dauert es länger, zeigt der Rest dieses Ziehens nur den Rahmen.
 //!
 //! Dialogfelder (Task 6, [`crate::window_target`]): Ist beim Beginn ein Feld mit mehreren Werten
 //! aktiv, gehört das Ziehen ihm ([`DragSelect::target`]): Gesucht wird mit dem Filter des Felds,
@@ -31,8 +31,11 @@ use crate::state::AppState;
 use crate::window_select::{self, Region};
 use crate::window_target::FieldKind;
 
-/// Ab dieser Strecke in Bildpunkten wird aus dem Drücken ein Ziehen (wie am Würfel).
-pub const DRAG_THRESHOLD: f32 = 4.0;
+/// Erst jenseits dieser Strecke in Punkten wird aus dem Drücken ein Ziehen: egui's
+/// Klicktoleranz (`max_click_dist`), damit ein leicht verwackelter Klick ein Klick bleibt.
+pub fn drag_threshold(ctx: &egui::Context) -> f32 {
+    ctx.options(|o| o.input_options.max_click_dist)
+}
 
 /// Größter Abstand der Abtastpunkte der Malauswahl in Bildpunkten (Spec §5.3).
 pub const PAINT_STEP: f32 = 4.0;
@@ -40,8 +43,8 @@ pub const PAINT_STEP: f32 = 4.0;
 /// Kleinster Abstand neuer Punkte der Freihandauswahl in Bildpunkten (dünnt den Linienzug aus).
 pub const LASSO_STEP: f32 = 2.0;
 
-/// Zeitbudget je Vorschau-Rechnung von Fenster und Freihand: darüber nur noch der Rahmen
-/// (Entscheidung im Bau von TP 8 Task 5).
+/// Zeitbudget je Vorschau-Rechnung von Fenster und Freihand (Suche und Szenenaufbau): darüber
+/// nur noch der Rahmen (Entscheidung im Bau von TP 8 Task 5).
 pub const PREVIEW_BUDGET: Duration = Duration::from_millis(8);
 
 /// Eine laufende Ziehauswahl. Nicht gespeichert, nie im Rückgängig.
@@ -277,7 +280,8 @@ impl AppState {
         }
     }
 
-    /// Vorschau von Fenster und Freihand neu rechnen, solange sie im Zeitbudget bleibt.
+    /// Vorschau von Fenster und Freihand neu rechnen, solange Suche und Szenenaufbau im
+    /// Zeitbudget bleiben; danach nur noch der Rahmen.
     fn refresh_drag_preview(&mut self, viewport: Vec2) {
         let Some(d) = self.drag_select.as_ref() else {
             return;
@@ -286,27 +290,34 @@ impl AppState {
             return;
         }
         let target = d.target;
+        let start = Instant::now();
         let (picks, profiles) = match d.region() {
-            Some(region) => {
-                let start = Instant::now();
-                let found = self.find_for(target, viewport, &region);
-                if start.elapsed() > PREVIEW_BUDGET {
-                    if let Some(d) = self.drag_select.as_mut() {
-                        d.preview_off = true;
-                    }
-                    (Vec::new(), Vec::new())
-                } else {
-                    found
-                }
-            }
+            Some(region) => self.find_for(target, viewport, &region),
             None => (Vec::new(), Vec::new()),
         };
+        let over = start.elapsed() > PREVIEW_BUDGET;
+        let (picks, profiles) = if over {
+            (Vec::new(), Vec::new())
+        } else {
+            (picks, profiles)
+        };
+        // Der Szenenaufbau zählt mit: Er kann bei tausenden Treffern länger dauern als die Suche.
         self.set_drag_picks(picks);
         if matches!(target, Some(FieldKind::Profiles(_))) {
             if let Some(d) = self.drag_select.as_mut() {
                 d.profiles = profiles.clone();
             }
             self.set_profile_preview(profiles);
+        }
+        if over || start.elapsed() > PREVIEW_BUDGET {
+            if let Some(d) = self.drag_select.as_mut() {
+                d.preview_off = true;
+                d.profiles.clear();
+            }
+            self.set_drag_picks(Vec::new());
+            if matches!(target, Some(FieldKind::Profiles(_))) {
+                self.set_profile_preview(Vec::new());
+            }
         }
     }
 
@@ -385,6 +396,23 @@ pub fn run_tool_action(state: &mut AppState, a: Action) {
     state.set_tools(tools);
 }
 
+/// Esc während einer Ziehauswahl: bricht nur sie ab und verbraucht die Taste, bevor Dialoge sie
+/// sehen (sonst schlösse Esc beim Fenster in einem Dialogfeld den ganzen Dialog). Vor allen
+/// Dialogen aufrufen; `true`, wenn Esc so verbraucht wurde.
+pub fn take_escape(ctx: &egui::Context, state: &mut AppState) -> bool {
+    if state.drag_select.is_none() || !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        return false;
+    }
+    // Mit den gehaltenen Tasten (ein Fenster mit Umschalt oder Strg läuft weiter mit ihnen).
+    ctx.input_mut(|i| {
+        let m = i.modifiers;
+        i.consume_key(m, egui::Key::Escape)
+    });
+    state.cancel_drag_select();
+    ctx.request_repaint();
+    true
+}
+
 /// Eingabe der Ziehauswahl in der 3D-Ansicht `rect` (nur bei der normalen Auswahl, nicht in der
 /// Skizze). Liefert `true`, solange gezogen wird oder das Ziehen in diesem Bild endete: Dann
 /// gelten Klick, Hover, Esc und Rechtsklick der Ansicht in diesem Bild nicht.
@@ -411,11 +439,17 @@ pub fn input(
             state.finish_drag_select(viewport);
             return true;
         }
-        let abort = ui.input(|i| {
-            i.key_pressed(egui::Key::Escape)
-                || i.pointer.button_pressed(egui::PointerButton::Secondary)
+        let (esc, right) = ui.input(|i| {
+            (
+                i.key_pressed(egui::Key::Escape),
+                i.pointer.button_pressed(egui::PointerButton::Secondary),
+            )
         });
-        if abort {
+        if right {
+            // Der Rechtsklick, den das Loslassen der rechten Taste auslöst, gilt nicht.
+            state.drag_right_abort = true;
+        }
+        if esc || right {
             state.cancel_drag_select();
         } else if let Some(p) = latest {
             state.drag_select_to(local(p), viewport);
@@ -435,7 +469,7 @@ pub fn input(
     let (Some(origin), Some(now)) = (origin, latest) else {
         return false;
     };
-    if !rect.contains(origin) || origin.distance(now) < DRAG_THRESHOLD {
+    if !rect.contains(origin) || origin.distance(now) <= drag_threshold(ui.ctx()) {
         return false;
     }
     let mode = SelectMode::from_modifiers(mods.ctrl || mods.command, mods.shift);
