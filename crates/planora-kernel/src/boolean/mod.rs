@@ -83,9 +83,8 @@ pub fn cylinder_cylinder_for_tests(
     quadric_pair::cylinder_cylinder_counted(fa, ra, fb, rb, tol)
 }
 
-/// Exakter Schnitt zweier Quadriken (Zylinder, Kegel; `quadric_pair::quadric_quadric`), dazu
-/// die größte Zahl Stützpunkte einer Schleife. Nur für Tests; in den Schnittweg wird die
-/// Rechnung erst in TP 6 Etappe 2 Task 5 eingebunden.
+/// Exakter Schnitt zweier Quadriken (Zylinder, Kegel, Kugel; `quadric_pair::quadric_quadric`),
+/// dazu die größte Zahl Stützpunkte einer Schleife. Nur für Tests.
 #[doc(hidden)]
 pub fn quadric_quadric_for_tests(
     a: &Surface,

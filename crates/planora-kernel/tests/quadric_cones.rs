@@ -389,6 +389,7 @@ fn monge_cylinder_cone_gives_two_ellipses() {
 /// `x + y = −10`.
 #[test]
 fn monge_cone_cone_gives_two_conics() {
+    let tol = Tolerance::default();
     let a = monge_cone(-20.0);
     let b = Surface::Cone {
         frame: frame(DVec3::new(0.0, -20.0, 0.0), DVec3::Y),
@@ -398,6 +399,18 @@ fn monge_cone_cone_gives_two_conics() {
     for (a, b) in [(&a, &b), (&b, &a)] {
         let crossings = check_conics(a, b, run(a, b));
         assert_eq!(crossings.len(), 2, "two crossing points: {crossings:?}");
+        // Die Kugel r 10 berührt Kegel A (Achse X, Spitze bei x −20) im Kreis x = −5,
+        // y² + z² = 75 (Abstand 20·cos²30° = 15 von der Spitze, Radius 20·cos30°·sin30°),
+        // Kegel B (Achse Y) entsprechend im Kreis y = −5, x² + z² = 75. Die beiden
+        // Berührkreise liegen auf beiden Kegeln und schneiden sich dort, wo die Kegelschnitte
+        // sich kreuzen: x = y = −5, z² = 75 − 25 = 50.
+        for z in [50f64.sqrt(), -50f64.sqrt()] {
+            let p = DVec3::new(-5.0, -5.0, z);
+            assert!(
+                crossings.iter().any(|c| c.distance(p) <= tol.linear),
+                "crossing at {p:?} expected, got {crossings:?}"
+            );
+        }
     }
 }
 
@@ -413,6 +426,23 @@ fn nearly_monge_is_right_or_falls_back() {
                 check(a, b, res);
             }
         }
+    }
+}
+
+/// Fall 12 mit der Spitze bei x −20,001 (beobachtet): Der exakte Weg liefert weiterhin zwei
+/// exakte Kurven (NURBS, keine Ellipsen mehr); sie liegen auf beiden Flächen (`check`). Fiele der
+/// Weg unbemerkt auf `Unsupported` zurück, schlüge dieser Test an.
+#[test]
+fn nearly_monge_gives_exact_curves() {
+    let (a, b) = (shaft(), monge_cone(-20.001));
+    for (a, b) in [(&a, &b), (&b, &a)] {
+        let res = run(a, b);
+        assert!(
+            matches!(res, SurfaceIntersection::Curves(_)),
+            "expected exact curves, got {res:?}"
+        );
+        let curves = check(a, b, res);
+        assert_eq!(curves.len(), 2, "two curves expected, got {curves:?}");
     }
 }
 
