@@ -1391,8 +1391,14 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
             }
             None => hover_plane_click(state, None),
         }
+        // Esc leert die Auswahl wie ein Klick ins Leere, samt aktivem Körper (außer beim
+        // Markieren von Kanten).
         if !typing(ui.ctx()) && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            state.set_selection(None);
+            if state.edge_picking {
+                state.set_selection(None);
+            } else {
+                state.apply_selection(&[], SelectMode::Replace);
+            }
             state.clear_edge_marks();
         }
         sketch_view::show_sketch_pick_menu(ui, state);

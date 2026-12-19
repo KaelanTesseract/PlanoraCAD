@@ -22,7 +22,8 @@ use planora_kernel::{Edge, Id};
 use planora_math::DVec3;
 use planora_mesh::{FaceRange, Mesh};
 use planora_render::{Cuts, EdgeRef, FaceRef, OrbitCamera, Pick, PlaneRect, Ray, pick_plane};
-use std::collections::HashSet;
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
 
 /// Höchstzahl der Prüfpunkte je Element in der ersten Stufe der Verdeckung (Spec §5.3: feste
 /// Zahl). Gewählt im Bau von TP 8 Task 4: genug, damit ein meist sichtbares Element gleich
@@ -56,11 +57,18 @@ pub const RASTER_STEP_PX: f32 = 4.0;
 /// ist also meist nach wenigen Proben gefunden; nur ganz verdeckte zahlen alle.
 pub const MAX_RASTER_PROBES: usize = 1024;
 
-/// Rasterproben halten diesen Abstand in Bildpunkten zu den Dreieckskanten und zu den Enden einer
-/// Kante: Dort stößt das Element an seinen Verdecker (Ecke auf dem Umriss, verdeckte Fläche unter
-/// einem aufsitzenden Körper), und die Toleranz der Verdeckung (`OCCLUSION_EPS`, `OCCLUSION_PX`)
-/// ließe eine verdeckte Stelle als sichtbar durchgehen.
+/// Rasterproben halten diesen Abstand in Bildpunkten zum Umriss der geprüften Dreiecke (nicht
+/// zu inneren Dreieckskanten) und zu den Enden einer Kante: Dort stößt das Element an seinen
+/// Verdecker (Ecke auf dem Umriss, verdeckte Fläche unter einem aufsitzenden Körper), und die
+/// Toleranz der Verdeckung (`OCCLUSION_EPS`, `OCCLUSION_PX`) ließe eine verdeckte Stelle als
+/// sichtbar durchgehen.
 const RASTER_INSET_PX: f32 = 4.0;
+
+/// Höchstzahl der Rasterstrahlen je Aufruf von [`find`], über alle Elemente geteilt (Runde 2
+/// der Handtest-Nacharbeit): Viele ganz verdeckte Elemente (große Platte vor vielen Teilen)
+/// zahlten sonst je bis zu [`MAX_RASTER_PROBES`] Strahlen und rissen die Zeitgrenze. Ist der
+/// Vorrat aufgebraucht, gilt für die übrigen Elemente nur noch die erste Stufe.
+pub const MAX_RASTER_RAYS: usize = 8192;
 
 /// Bereich einer Fenster- oder Freihandauswahl in Bildschirmpunkten (Ursprung oben links).
 #[derive(Clone, Debug, PartialEq)]
@@ -301,13 +309,25 @@ fn raster_triangle(t: [Vec2; 3], step: f64, mut f: impl FnMut(i64, i64, Vec2)) {
     }
 }
 
-/// Liegt `p` mindestens [`RASTER_INSET_PX`] innerhalb des Dreiecks `t`?
-fn inset(p: Vec2, t: [Vec2; 3]) -> bool {
-    let sign = orient(t[0], t[1], t[2]).signum();
-    (0..3).all(|k| {
-        let (a, b) = (t[k], t[(k + 1) % 3]);
-        let len = f64::from(a.distance(b));
-        len > 0.0 && orient(a, b, p) * sign / len >= f64::from(RASTER_INSET_PX)
+/// Liegt `p` mindestens [`RASTER_INSET_PX`] von allen Randstrichen `outline` entfernt?
+fn inset(p: Vec2, outline: &[(Vec2, Vec2)]) -> bool {
+    let r = RASTER_INSET_PX;
+    outline.iter().all(|(a, b)| {
+        // Schneller Ausschluss über das Rechteck des Strichs.
+        if p.x < a.x.min(b.x) - r
+            || p.x > a.x.max(b.x) + r
+            || p.y < a.y.min(b.y) - r
+            || p.y > a.y.max(b.y) + r
+        {
+            return true;
+        }
+        let ab = *b - *a;
+        let t = if ab.length_squared() > 0.0 {
+            ((p - *a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        p.distance(*a + ab * t) >= r
     })
 }
 
@@ -355,6 +375,8 @@ struct Ctx<'a> {
     /// Konstruktionsebenen als Verdecker (nur bei eingeschalteter Konstruktionsgeometrie, wie
     /// beim Klick).
     planes: Vec<PlaneRect>,
+    /// Restlicher Vorrat an Rasterstrahlen ([`MAX_RASTER_RAYS`]).
+    raster_left: Cell<usize>,
 }
 
 impl<'a> Ctx<'a> {
@@ -396,7 +418,18 @@ impl<'a> Ctx<'a> {
                 .map(|j| (j, screen_box(&view_proj, viewport, state.bodies[j].bounds)))
                 .collect(),
             planes,
+            raster_left: Cell::new(MAX_RASTER_RAYS),
         })
+    }
+
+    /// Nimmt einen Rasterstrahl aus dem Vorrat; `false`, wenn er aufgebraucht ist.
+    fn take_raster_ray(&self) -> bool {
+        let left = self.raster_left.get();
+        if left == 0 {
+            return false;
+        }
+        self.raster_left.set(left - 1);
+        true
     }
 
     /// Bildschirmlage eines Weltpunkts (ohne Schnittprüfung); `None` hinter der Kamera.
@@ -543,7 +576,7 @@ impl<'a> Ctx<'a> {
             .collect();
         let total: f32 = segs.iter().map(|(_, a, b)| a.distance(*b)).sum();
         let span = total - 2.0 * RASTER_INSET_PX;
-        if !(span.is_finite() && span > 0.0) {
+        if !(span.is_finite() && span > 0.0) || self.raster_left.get() == 0 {
             return false;
         }
         let step = RASTER_STEP_PX.max(span / MAX_RASTER_PROBES as f32);
@@ -563,7 +596,9 @@ impl<'a> Ctx<'a> {
                     return false;
                 }
                 let p = world[*i].lerp(world[*i + 1], f64::from(t));
-                return !(cut && self.cuts.cuts(p)) && self.visible(p, with_planes);
+                return !(cut && self.cuts.cuts(p))
+                    && self.take_raster_ray()
+                    && self.visible(p, with_planes);
             }
             false
         })
@@ -571,7 +606,8 @@ impl<'a> Ctx<'a> {
 
     /// Zweite Stufe für Dreiecke (Fläche, Körper): Rasterproben im Abstand [`RASTER_STEP_PX`] in
     /// der Bildfläche der zugewandten Dreiecke mit allen Ecken im Bild, mit [`RASTER_INSET_PX`]
-    /// Abstand zu den Dreieckskanten und nur im Bereich; der Weltpunkt liegt auf dem Dreieck unter
+    /// Abstand zum Umriss dieser Dreiecke und nur im Bereich, höchstens [`MAX_RASTER_PROBES`]
+    /// Strahlen und nur aus dem Vorrat [`MAX_RASTER_RAYS`]; der Weltpunkt liegt auf dem Dreieck unter
     /// der Probe. Abgewandte Dreiecke zählen hier nicht (ein geschlossener Körper verdeckt sie
     /// selbst; für offene Flächen und Schnitte bleibt die erste Stufe).
     fn triangles_raster_visible(
@@ -581,6 +617,9 @@ impl<'a> Ctx<'a> {
         tri_list: &[[u32; 3]],
         with_planes: bool,
     ) -> bool {
+        if self.raster_left.get() == 0 {
+            return false;
+        }
         let normals = mesh.normals.len() == mesh.positions.len();
         let corner = |i: u32| pos.get(i as usize).and_then(|p| p.at());
         let tris: Vec<(&[u32; 3], [Vec2; 3])> = tri_list
@@ -607,18 +646,36 @@ impl<'a> Ctx<'a> {
             return false;
         }
         let step = f64::from(RASTER_STEP_PX).max((area / MAX_RASTER_PROBES as f64).sqrt());
+        // Umriss der zugewandten Dreiecke: Striche, die nur ein Dreieck der Menge hat (innere
+        // Diagonalen zählen nicht, sonst fielen bei schmalen Streifendreiecken gekrümmter Flächen
+        // alle Proben weg).
+        let mut uses: HashMap<(u32, u32), (usize, Vec2, Vec2)> = HashMap::new();
+        for (t, s) in &tris {
+            for k in 0..3 {
+                let (i, j) = (t[k], t[(k + 1) % 3]);
+                uses.entry((i.min(j), i.max(j)))
+                    .or_insert((0, s[k], s[(k + 1) % 3]))
+                    .0 += 1;
+            }
+        }
+        let outline: Vec<(Vec2, Vec2)> = uses
+            .into_values()
+            .filter(|(n, _, _)| *n == 1)
+            .map(|(_, a, b)| (a, b))
+            .collect();
         // (Stufe, Dreieck, Bildstelle)
         let mut samples: Vec<(u32, usize, Vec2)> = Vec::new();
         for (ti, (_, s)) in tris.iter().enumerate() {
             raster_triangle(*s, step, |ix, iy, p| {
-                if inset(p, *s) && self.shape.contains(p) {
-                    samples.push((level(ix).min(level(iy)), ti, p));
-                }
+                samples.push((level(ix).min(level(iy)), ti, p));
             });
         }
         samples.sort_by_key(|(l, _, _)| std::cmp::Reverse(*l));
-        samples.truncate(MAX_RASTER_PROBES);
+        let mut rays = 0;
         samples.into_iter().any(|(_, ti, s)| {
+            if rays >= MAX_RASTER_PROBES || !self.shape.contains(s) || !inset(s, &outline) {
+                return false;
+            }
             let t = tris[ti].0;
             let p = |k: usize| mesh.positions[t[k] as usize];
             let n = (p(1) - p(0)).cross(p(2) - p(0));
@@ -628,7 +685,11 @@ impl<'a> Ctx<'a> {
                 return false;
             }
             let w = origin + dir * ((p(0) - origin).dot(n) / d);
-            w.is_finite() && !self.cuts.cuts(w) && self.visible(w, with_planes)
+            if !w.is_finite() || self.cuts.cuts(w) || !self.take_raster_ray() {
+                return false;
+            }
+            rays += 1;
+            self.visible(w, with_planes)
         })
     }
 

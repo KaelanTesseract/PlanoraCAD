@@ -379,7 +379,9 @@ fn big_scene() -> AppState {
 
 /// Zeitgrenze für ein Fenster über ein Modell mit über 2000 Flächen (Release). Gemessen im Bau
 /// von TP 8 Task 4 (Median): Körper 0,8 ms (Fenster), 0,5 ms (Kreuzung), 1,2 ms (Freihand mit
-/// 200 Punkten); Flächen 2,4 ms; Kanten 7,0 ms (der teuerste Fall). Grenze etwa 3 × 7 ms.
+/// 200 Punkten); Flächen 2,4 ms; Kanten 7,0 ms (der teuerste Fall). Grenze etwa 3 × 7 ms. Mit
+/// dem Raster der Handtest-Nacharbeit (Runde 2, Vorrat 8192 Strahlen): Flächen 2,5 ms, Kanten
+/// 7,9 ms; unter der Platte (`window_select_occluded_perf`) Körper/Flächen 4,6 ms, Kanten 8,1 ms.
 const FIND_LIMIT: Duration = Duration::from_millis(21);
 
 #[test]
@@ -480,10 +482,12 @@ fn mesh_filter_applies_to_click() {
 
 /// Zeitgrenze für eine Vorschau-Rechnung samt Szenenaufbau (Abschlussprüfung Important 5): Das
 /// Budget [`planora_app::select_drag::PREVIEW_BUDGET`] misst `find` und `rebuild_scene`. Bei über
-/// 2000 Flächen im Modell bleibt die Vorschau für Körper und Flächen an (Kanten liegen knapp
-/// darunter, werden aber nicht geprüft); der Szenenaufbau mit über 1000 bzw. 3000 Vorschau-
-/// Elementen ist nicht mehr quadratisch. Gemessen (Release, Median): Körper 1,6 ms, Flächen
-/// 2,7 ms, Kanten 6,7 ms für Suche und Szene; Szene allein 0,6 bis 0,9 ms.
+/// 2000 Flächen im Modell bleibt die Vorschau für Körper und Flächen an; Kanten werden nicht
+/// geprüft und liegen seit dem Raster der Handtest-Nacharbeit über dem Budget (9,3 ms), dort
+/// zeigt die Vorschau bei `big_scene` also nur den Rahmen. Der Szenenaufbau mit über 1000 bzw.
+/// 3000 Vorschau-Elementen ist nicht mehr quadratisch. Gemessen (Release, Median, Handtest-
+/// Nacharbeit): Körper 2,1 ms, Flächen 3,7 ms, Kanten 9,3 ms für Suche und Szene; Szene allein
+/// 0,6 bis 0,9 ms.
 #[test]
 #[ignore = "Messtest, nur im Release sinnvoll"]
 fn window_preview_with_scene_perf() {
@@ -631,5 +635,103 @@ fn handtest_window_takes_only_visible_box_edges() {
             ends.iter().all(|e| !e.contains(&[0, 30, 0])),
             "keine Kante an der verdeckten Ecke: {ends:?}"
         );
+    }
+}
+
+/// Zylinder r 15, h 30 um die z-Achse, davor (bei x 20..22) zwei Platten, die ihn bis auf ein
+/// waagrechtes Band z 13..17 verdecken; Blick von +x waagrecht auf die Bandmitte aus `distance`.
+fn banded_cylinder(distance: f32) -> AppState {
+    let mut s = AppState::new();
+    s.create_cylinder(15.0, 30.0).unwrap();
+    for (lo, hi) in [(-5.0, 13.0), (17.0, 35.0)] {
+        s.create_box(DVec3::new(2.0, 60.0, hi - lo)).unwrap();
+        let j = s.bodies.len() - 1;
+        let b = s.bodies[j].bounds.0;
+        s.move_body(j, DVec3::new(20.0 - b.x, -30.0 - b.y, lo - b.z))
+            .unwrap();
+    }
+    s.camera = OrbitCamera {
+        target: Vec3::new(0.0, 0.0, 15.0),
+        distance,
+        yaw: 0.0,
+        pitch: 0.0,
+        ..OrbitCamera::default()
+    };
+    s.camera.set_viewport(VIEW.x, VIEW.y);
+    s
+}
+
+/// Runde 2, Prüferhinweis 2: Die Mantelfläche ist bis auf ein Band (gut 8 px hoch) verdeckt; die
+/// Schwerpunkte ihrer Dreiecke liegen hinter den Platten. Ihre Streifendreiecke sind im Bild nur
+/// etwa 5 px breit, ein Abstand von 4 px zu jeder Dreieckskante ließe keine Rasterprobe übrig;
+/// es zählt nur der Abstand zum Umriss der Fläche.
+#[test]
+fn narrow_band_of_curved_face_is_visible() {
+    let s = banded_cylinder(600.0);
+    let side = s.bodies[0]
+        .mesh
+        .face_ranges
+        .iter()
+        .max_by_key(|r| r.index_count)
+        .unwrap()
+        .face;
+    let all = Region::Rect {
+        a: Vec2::splat(2.0),
+        b: VIEW - Vec2::splat(2.0),
+    };
+    let got = find(&s, &all, &priority(Priority::Face));
+    assert!(
+        got.contains(&Pick::Face(planora_render::FaceRef {
+            body: 0,
+            face: side
+        })),
+        "Mantel: {got:?}"
+    );
+}
+
+/// `big_scene` unter einer großen Platte (z 20..22, über alle Quader): Die zugewandten Flächen,
+/// Kanten und Körper darunter sind (fast) alle ganz verdeckt, jedes Element liefe also durch die
+/// zweite Stufe (Raster). Prüferhinweis Runde 2: Der Vorrat `MAX_RASTER_RAYS` je `find` hält
+/// die Zeitgrenze auch hier.
+fn occluded_scene() -> AppState {
+    let mut s = big_scene();
+    s.create_box(DVec3::new(240.0, 252.0, 2.0)).unwrap();
+    let j = s.bodies.len() - 1;
+    let lo = s.bodies[j].bounds.0;
+    s.move_body(j, DVec3::new(-10.0 - lo.x, -10.0 - lo.y, 20.0 - lo.z))
+        .unwrap();
+    s
+}
+
+#[test]
+#[ignore = "Messtest, nur im Release sinnvoll"]
+fn window_select_occluded_perf() {
+    let s = occluded_scene();
+    let all = Region::Rect {
+        a: Vec2::new(2.0, 2.0),
+        b: VIEW - Vec2::splat(2.0),
+    };
+    let crossing = Region::Rect {
+        a: VIEW - Vec2::splat(2.0),
+        b: Vec2::new(2.0, 2.0),
+    };
+    for (name, region, filter) in [
+        ("Fenster Körper", &all, SelectFilter::default()),
+        ("Fenster Flächen", &all, priority(Priority::Face)),
+        ("Kreuzung Flächen", &crossing, priority(Priority::Face)),
+        ("Fenster Kanten", &all, priority(Priority::Edge)),
+    ] {
+        let mut times: Vec<Duration> = (0..7)
+            .map(|_| {
+                let t = Instant::now();
+                std::hint::black_box(find(&s, region, &filter));
+                t.elapsed()
+            })
+            .collect();
+        times.sort();
+        let median = times[times.len() / 2];
+        let n = find(&s, region, &filter).len();
+        println!("Platte, {name}: Median {median:?}, {n} Treffer");
+        assert!(median < FIND_LIMIT, "{name}: Median {median:?}");
     }
 }

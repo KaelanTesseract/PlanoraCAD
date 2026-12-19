@@ -916,3 +916,33 @@ fn empty_click_and_empty_window_clear_the_active_body() {
     assert!(!s.selection.is_empty(), "Umschalt-Klick ins Leere behält");
     assert_eq!(s.selected_body, Some(0));
 }
+
+/// Wie [`empty_click_and_empty_window_clear_the_active_body`]: Esc in der Ansicht leert die
+/// Auswahl samt aktivem Körper.
+#[test]
+fn escape_clears_the_active_body() {
+    let mut r = Rig::new();
+    let mut s = model();
+    r.frame(&mut s, NONE, vec![]);
+    r.frame(&mut s, NONE, vec![]);
+    let at = FREE.center();
+    r.frame(&mut s, NONE, vec![Event::PointerMoved(at)]);
+    r.button(&mut s, PointerButton::Primary, NONE, at, true);
+    r.button(&mut s, PointerButton::Primary, NONE, at, false);
+    r.frame(&mut s, NONE, vec![]);
+    assert_eq!(s.selected_body, Some(0), "Klick auf den Quader");
+    r.frame(
+        &mut s,
+        NONE,
+        vec![Event::Key {
+            key: Key::Escape,
+            physical_key: Some(Key::Escape),
+            pressed: true,
+            repeat: false,
+            modifiers: NONE,
+        }],
+    );
+    r.frame(&mut s, NONE, vec![]);
+    assert!(s.selection.is_empty(), "Esc leert die Auswahl");
+    assert_eq!(s.selected_body, None, "und den aktiven Körper");
+}
