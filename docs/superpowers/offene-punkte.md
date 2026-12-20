@@ -4723,6 +4723,18 @@ Die Fusion-Verbindung brach während der Messung ab. Gemessen sind nur Dialogauf
 - **Festlegungen E1:** Der Typ ist beim Bearbeiten nicht änderbar (Spec 5.1). „Erweitert“ gilt nur für die Anzeige; „Geometrie einbeziehen“ nimmt das Rechteck der Größe „Standard“. Die Standardgröße behält PlanoraCADs Regel. Die alten Dockplätze der Fenster `plane_*`/`axis_*` gehen einmalig verloren (neuer Schlüssel des gemeinsamen Dialogs).
 - **Esc bei offener Typ-/Methodenliste:** Esc schließt den ganzen Dialog; in Fusion schließt es nur die Liste. Abweichung, noch nicht angeglichen.
 
+## TP 7 E2: Fusion-Abgleich Punkte (2026-12-20)
+
+Beim Task 1 war die Fusion-Anbindung nicht erreichbar („unavailable“); es wurde nichts gemessen. Alle Werte stehen in `docs/superpowers/specs/2026-12-19-tp7-fusion-abgleich.md`, Abschnitt „E2: Punkte“, als gerechnet markiert.
+
+- **Nachzumessen in einer neuen Fusion-Sitzung (neues Dokument, nie speichern, nie Befehle starten):** alle Fälle P1 bis P15 (Lage auf 1e-6 mm).
+- **Windschiefe Kanten bei „Durch zwei Kanten“:** Fehler oder Mitte des kürzesten Abstands? Bis dahin Warnung am Feature.
+- **„An Kante und Ebene“ außerhalb der Kante:** Verlängerung oder Fehler? Bis dahin unendliche Gerade.
+- **„Entlang Pfad“ für Punkte:** die Hilfe nennt dafür keine API; Rechnung von Hand (Dennis) abgleichen.
+- **Mitte von Kugel/Torus:** Testkörper noch nicht gebaut.
+- **`setByPoint` und Fangpunkte:** laut API nur Ecke, Skizzenpunkt, Konstruktionspunkt. Kanten- und Flächenmitten wandern zum UCS in E3 (Spec 6 angepasst). An der Oberfläche gegenprüfen.
+- **Befehls-IDs und Tooltips** der sechs Punkt-Befehle sowie die **englischen Namen** an englischer Oberfläche lesen (hier nur aus der Hilfe).
+
 ## TP 8 – 3D-Auswahl
 
 ### Fenster in Dialogfeldern (Task 6): im Handtest gegen Fusion vergleichen

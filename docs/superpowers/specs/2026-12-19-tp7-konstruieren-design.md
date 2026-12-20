@@ -131,7 +131,7 @@ Die sechs Methoden aus TP 5c bleiben in Rechnung und Modell unverändert. Sie zi
 
 - **Neues Feature „Punkt“** (`FeatureKind::Point`, Modul `points.rs` in `planora-feature`). Im Baum steht es im Ordner „Konstruktion“, die Namen sind „Punkt1“, „Punkt2“ … wie in Fusion. In der Ansicht zeigt es ein Punktsymbol über `ViewportCallback::strokes`, mit der Farbe aus dem Thema.
 - **Methoden:**
-  - *An Scheitelpunkt:* Ecke, Skizzenpunkt oder anderer Fangpunkt. Die Fangpunkte umfassen Ecken, Flächenmitten, Kantenpunkte, Kantenmitten und Skizzenpunkte.
+  - *An Scheitelpunkt:* Ecke, Skizzenpunkt oder anderer Fangpunkt. E2 nimmt nur Ecke, Skizzenpunkt und Konstruktionspunkt, wie die Fusion-API (`setByPoint`). Die weiteren Fangpunkte (Flächenmitten, Kantenpunkte, Kantenmitten) kommen mit dem UCS in E3 (Abgleich „E2: Punkte“; ungemessen, siehe `offene-punkte.md`).
   - *Durch zwei Kanten:* Schnitt oder kürzester Abstand zweier Geraden.
   - *Durch drei Ebenen:* Schnitt von drei Ebenen oder Flächen.
   - *Mitte von Kreis/Kugel/Torus:* Kreiskante oder Skizzenkreis, Kugelfläche oder Torusfläche.
