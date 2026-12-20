@@ -4091,6 +4091,7 @@ construct-direction-u = U
 construct-direction-v = V
 construct-tangent-chain = Tangentenkette
 construct-offset = Versatz
+feature-field-proportion = Anteil
 construct-size = Anzeigegröße
 construct-size-standard = Standard
 construct-size-extended = Erweitert

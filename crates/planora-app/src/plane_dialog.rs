@@ -367,6 +367,8 @@ pub struct PlaneDialog {
     /// Zusätzlicher Versatz der Ebene in mm (TP 7, Feld „Versatz“): gespeicherter Wert, aus dem
     /// `offset_text` vorbelegt wurde.
     offset: f64,
+    /// Formel des Versatzes (`FieldKey::Versatz`), aus der `offset_text` vorbelegt wurde.
+    offset_formula: Option<String>,
     /// Text des Felds „Versatz“ (Zahl oder Formel, in der Anzeigeeinheit).
     offset_text: String,
     /// Anzeigegröße Standard/Erweitert.
@@ -679,6 +681,7 @@ impl PlaneDialog {
             error: None,
             text_unit: ParamUnit::Length,
             offset: 0.0,
+            offset_formula: None,
             offset_text: stored_text(0.0, None, ParamUnit::Length, &Default::default()),
             size: PlaneSize::Standard,
             extent: command.extents().first().copied(),
@@ -721,12 +724,17 @@ impl PlaneDialog {
             version: f.version(),
         });
         d.formula = d
-            .command
             .number_key()
             .and_then(|key| f.formulas().get(&key).cloned());
         d.text = stored_text(d.value, d.formula.as_deref(), d.text_unit, &scope);
         d.offset = pf.offset;
-        d.offset_text = stored_text(pf.offset, None, ParamUnit::Length, &scope);
+        d.offset_formula = f.formulas().get(&FieldKey::Versatz).cloned();
+        d.offset_text = stored_text(
+            pf.offset,
+            d.offset_formula.as_deref(),
+            ParamUnit::Length,
+            &scope,
+        );
         d.size = pf.size;
         Some(d)
     }
@@ -795,10 +803,20 @@ impl PlaneDialog {
         self.number_field().map_or(ParamUnit::Length, |(_, u)| u)
     }
 
+    /// Schlüssel der Formel des Zahlenfelds: wie bei der Methode, entlang Pfad nach der
+    /// Ausdehnung (Anteil ohne Einheit, Absolut als Abstand, „Auf Objekt“ ohne).
+    fn number_key(&self) -> Option<FieldKey> {
+        match (self.command, self.extent) {
+            (PlaneCommand::AlongPath, Some(ExtentChoice::Proportional)) => Some(FieldKey::Anteil),
+            (PlaneCommand::AlongPath, Some(ExtentChoice::Absolute)) => Some(FieldKey::Abstand),
+            (c, _) => c.number_key(),
+        }
+    }
+
     /// Das sichtbare Zahlenfeld: Schlüssel der Formel (falls gespeichert) und Einheit; `None`
     /// ohne Zahlenfeld, auch bei „Auf Objekt“ (die Lage gibt dann das Objekt).
     pub(crate) fn number_field(&self) -> Option<(Option<FieldKey>, ParamUnit)> {
-        let key = self.command.number_key();
+        let key = self.number_key();
         match (self.command, self.extent) {
             (_, Some(ExtentChoice::ToObject)) => None,
             (PlaneCommand::Offset | PlaneCommand::Perpendicular, _) => {
@@ -806,9 +824,9 @@ impl PlaneDialog {
             }
             (PlaneCommand::Angle | PlaneCommand::Tangent, _) => Some((key, ParamUnit::Angle)),
             (PlaneCommand::AlongPath, Some(ExtentChoice::Proportional)) => {
-                Some((None, ParamUnit::Number))
+                Some((key, ParamUnit::Number))
             }
-            (PlaneCommand::AlongPath, _) => Some((None, ParamUnit::Length)),
+            (PlaneCommand::AlongPath, _) => Some((key, ParamUnit::Length)),
             (PlaneCommand::Mid | PlaneCommand::ThreePoints | PlaneCommand::TwoEdges, _) => None,
         }
     }
@@ -955,7 +973,9 @@ impl PlaneDialog {
         self.slots.get(i)?.as_ref()
     }
 
-    /// Füllt das aktive Feld mit `v` und macht das nächste leere Feld aktiv.
+    /// Füllt das aktive Feld mit `v` und macht das nächste leere Feld aktiv, ohne die Regeln
+    /// der Methode (für vorbereitete Inhalte; eine Wahl im Fenster geht über
+    /// [`PlaneDialog::choose`]).
     pub fn fill(&mut self, v: SlotValue) {
         self.slots[self.active] = Some(v);
         self.error = None;
@@ -982,7 +1002,10 @@ impl PlaneDialog {
     pub fn number_label(&self) -> Option<String> {
         let (key, _) = self.number_field()?;
         // Entlang Pfad: wie Fusion „Abstand“, auch als Anteil.
-        let key = key.unwrap_or(FieldKey::Abstand);
+        let key = match key {
+            Some(FieldKey::Winkel) => FieldKey::Winkel,
+            _ => FieldKey::Abstand,
+        };
         let placeholder = FeatureKind::Plane(PlaneFeature::new(if key == FieldKey::Winkel {
             PlaneDef::Angle {
                 axis: AxisRef::Standard(StdAxis::X),
@@ -1007,7 +1030,24 @@ impl PlaneDialog {
     /// und hinterlässt eine Meldung. `true`, wenn das Feld gefüllt wurde.
     pub fn take_click(&mut self, state: &AppState, click: PlaneClick) -> bool {
         match self.convert(state, click) {
-            Ok(v) => {
+            Ok(v) => self.choose(state, self.active, v),
+            Err(e) => {
+                self.error = Some(e);
+                false
+            }
+        }
+    }
+
+    /// Füllt das Feld `i` mit `v` nach den Regeln der Methode: der Weg jeder Wahl im Fenster
+    /// (Klick in Ansicht oder Browser, Menü „Ursprung“). Passt `v` nicht, bleibt das Feld, wie
+    /// es ist, und eine Meldung steht da. `true`, wenn das Feld gefüllt wurde.
+    pub fn choose(&mut self, state: &AppState, i: usize, v: SlotValue) -> bool {
+        if i >= self.slots.len() {
+            return false;
+        }
+        self.active = i;
+        match self.check_choice(state, i, &v) {
+            Ok(()) => {
                 self.fill(v);
                 true
             }
@@ -1018,19 +1058,13 @@ impl PlaneDialog {
         }
     }
 
-    /// Wandelt einen Klick in den Inhalt des aktiven Felds.
-    fn convert(&self, state: &AppState, click: PlaneClick) -> Result<SlotValue, Msg> {
-        let value = self.convert_raw(state, click)?;
-        // Beim Bearbeiten: Flächen, Kanten und Ecken aus späteren Features gibt es an der Stelle
-        // der Ebene im Verlauf noch nicht.
-        if uses_later_geometry(state, self.editing(), &value) {
-            return Err(crate::msg!("plane-later-geometry"));
-        }
-        // Durch zwei Kanten: Eine Kante, die mit der anderen in keiner Ebene liegt (windschief
-        // oder deckungsgleich), lässt sich nicht wählen (Spec 5.3).
+    /// Regeln der Methode für den Inhalt `v` des Felds `i`: Durch zwei Kanten nimmt keine
+    /// Kante, die mit der anderen in keiner Ebene liegt (windschief oder deckungsgleich; Spec
+    /// 5.3, „lässt sich nicht wählen“).
+    fn check_choice(&self, state: &AppState, i: usize, v: &SlotValue) -> Result<(), Msg> {
         if self.command == PlaneCommand::TwoEdges
-            && let SlotValue::Axis(a) = &value
-            && let Some(Some(SlotValue::Axis(b))) = self.slots.get(1 - self.active.min(1))
+            && let SlotValue::Axis(a) = v
+            && let Some(Some(SlotValue::Axis(b))) = self.slots.get(1 - i.min(1))
             && let Ok(false) = two_edges_coplanar(
                 &state.document,
                 b,
@@ -1040,6 +1074,17 @@ impl PlaneDialog {
             )
         {
             return Err(crate::msg!("plane-edges-not-coplanar"));
+        }
+        Ok(())
+    }
+
+    /// Wandelt einen Klick in den Inhalt des aktiven Felds.
+    fn convert(&self, state: &AppState, click: PlaneClick) -> Result<SlotValue, Msg> {
+        let value = self.convert_raw(state, click)?;
+        // Beim Bearbeiten: Flächen, Kanten und Ecken aus späteren Features gibt es an der Stelle
+        // der Ebene im Verlauf noch nicht.
+        if uses_later_geometry(state, self.editing(), &value) {
+            return Err(crate::msg!("plane-later-geometry"));
         }
         Ok(value)
     }
@@ -1178,7 +1223,7 @@ impl PlaneDialog {
             }
             // Ohne sichtbares Zahlenfeld („Auf Objekt“) bleibt der gespeicherte Wert samt Formel.
             None => {
-                if let (Some(key), Some(f)) = (self.command.number_key(), &self.formula) {
+                if let (Some(key), Some(f)) = (self.number_key(), &self.formula) {
                     formulas.insert(key, f.clone());
                 }
                 self.value
@@ -1267,29 +1312,33 @@ impl PlaneDialog {
 
     /// Das ganze Feature aus den Feldern: Definition samt Versatz und Größe.
     pub fn feature(&self, state: &AppState) -> Result<(PlaneFeature, Formulas), Msg> {
-        let (def, formulas) = self.definition(state)?;
+        let (def, mut formulas) = self.definition(state)?;
+        let (offset, formula) = self.offset_value(state)?;
+        if let Some(f) = formula {
+            formulas.insert(FieldKey::Versatz, f);
+        }
         let pf = PlaneFeature {
             def,
-            offset: self.offset_value(state)?,
+            offset,
             size: self.size,
         };
         Ok((pf, formulas))
     }
 
-    /// Wert des Felds „Versatz“ in mm; 0, wo die Methode keinen Versatz hat.
-    fn offset_value(&self, state: &AppState) -> Result<f64, Msg> {
+    /// Wert des Felds „Versatz“ in mm und seine Formel; 0 ohne Formel, wo die Methode keinen
+    /// Versatz hat.
+    fn offset_value(&self, state: &AppState) -> Result<(f64, Option<String>), Msg> {
         if !self.offset_offered() {
-            return Ok(0.0);
+            return Ok((0.0, None));
         }
         let label = tr!("construct-offset");
         let scope = state.document.param_scope();
-        // Der Versatz hat (noch) keinen Formelschlüssel: Eine Formel zählt mit ihrem Wert.
-        let (v, _) = resolve_kept(
+        let (v, formula) = resolve_kept(
             &self.offset_text,
             ParamUnit::Length,
             &scope,
             self.offset,
-            None,
+            self.offset_formula.as_deref(),
         )
         .map_err(|e| crate::msg!("field-error", label = label.as_str(), error = e))?;
         if v.abs() > MAX_COORD_MM {
@@ -1300,7 +1349,7 @@ impl PlaneDialog {
                 unit = MsgArg::Unit
             ));
         }
-        Ok(v)
+        Ok((v, formula))
     }
 
     /// Lage der Ebene aus den Feldern, rein berechnet (das Dokument bleibt unverändert).
@@ -1379,6 +1428,7 @@ impl PlaneDialog {
         {
             let v = (v * 100.0).round() / 100.0;
             self.offset = v;
+            self.offset_formula = None;
             self.offset_text =
                 stored_text(v, None, ParamUnit::Length, &state.document.param_scope());
             self.error = None;
@@ -1447,9 +1497,9 @@ impl PlaneDialog {
         self.error = None;
     }
 
-    /// Felder der Methode im Fenster „Konstruktionsgeometrie“ in der Reihenfolge aus Spec 5.1:
-    /// Auswahlfelder (mit Ebenenrichtung bzw. Tangentenkette), Zahl, Ausdehnung (Fusion
-    /// „Größe“) samt Objekt, Versatz, Anzeigegröße, darunter die Meldungen. Rahmen, OK und
+    /// Felder der Methode im Fenster „Konstruktionsgeometrie“ in der Reihenfolge der
+    /// Fusion-Hilfe (Ruling R8): Auswahlfelder (mit Ebenenrichtung bzw. Tangentenkette),
+    /// Ausdehnung (Fusion „Größe“) samt Objekt, Zahl, Versatz, Anzeigegröße, darunter die Meldungen. Rahmen, OK und
     /// Abbrechen zeichnet [`crate::construct_dialog::ConstructDialog::show`]. Die Vorschau kommt
     /// aus dem letzten [`PlaneDialog::sync`].
     pub fn body_ui(
@@ -1493,18 +1543,6 @@ impl PlaneDialog {
                     }
                     ui.end_row();
                 }
-                if let (Some(label), Some((_, unit))) = (self.number_label(), self.number_field()) {
-                    ui.label(label.as_str());
-                    let out = FormulaField::new(("plane-field", editing), &mut self.text, unit)
-                        .error_below(false)
-                        .label(label.as_str())
-                        .show(ui, &scope);
-                    field_enter |= crate::dialog::left_with_enter(ui, &out.response);
-                    if let Some(e) = out.error {
-                        field_error = Some(tr!("field-error", label = label.as_str(), error = e));
-                    }
-                    ui.end_row();
-                }
                 if let Some(current) = self.extent {
                     ui.label(tr!("construct-extent"));
                     let mut e = current;
@@ -1522,6 +1560,18 @@ impl PlaneDialog {
                 // (Die Liste darüber kann es eben erst ein- oder ausgeblendet haben.)
                 if let Some(kind) = self.kinds().get(main).copied() {
                     self.slot_row(ui, state, main, kind);
+                }
+                if let (Some(label), Some((_, unit))) = (self.number_label(), self.number_field()) {
+                    ui.label(label.as_str());
+                    let out = FormulaField::new(("plane-field", editing), &mut self.text, unit)
+                        .error_below(false)
+                        .label(label.as_str())
+                        .show(ui, &scope);
+                    field_enter |= crate::dialog::left_with_enter(ui, &out.response);
+                    if let Some(e) = out.error {
+                        field_error = Some(tr!("field-error", label = label.as_str(), error = e));
+                    }
+                    ui.end_row();
                 }
                 if self.offset_offered() {
                     let label = tr!("construct-offset");
@@ -1584,16 +1634,15 @@ impl PlaneDialog {
             if ui.selectable_label(self.active == i, text).clicked() {
                 self.active = i;
             }
-            self.extra_choices(ui, i, kind);
+            self.extra_choices(ui, state, i, kind);
         });
         ui.end_row();
     }
 
     /// Wahl ohne Klick in die Ansicht: Grundebenen, Ursprungsachsen, Ursprung.
-    fn extra_choices(&mut self, ui: &mut egui::Ui, i: usize, kind: SlotKind) {
+    fn extra_choices(&mut self, ui: &mut egui::Ui, state: &AppState, i: usize, kind: SlotKind) {
         if let Some(v) = extra_choice(ui, kind) {
-            self.active = i;
-            self.fill(v);
+            self.choose(state, i, v);
         }
     }
 }

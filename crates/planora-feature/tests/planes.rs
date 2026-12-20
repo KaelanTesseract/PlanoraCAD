@@ -421,7 +421,8 @@ fn formula_drives_offset() {
         distance: 1.0,
         to: None,
     });
-    assert_eq!(field_keys(&def), vec![FieldKey::Abstand]);
+    // Abstand der Methode und der Versatz jeder Ebene (TP 7).
+    assert_eq!(field_keys(&def), vec![FieldKey::Abstand, FieldKey::Versatz]);
     let p = d
         .add_feature_with_formulas(
             "Ebene1",
@@ -446,7 +447,10 @@ fn formula_drives_offset() {
         axis: AxisRef::Standard(StdAxis::Z),
         angle: 0.0,
     });
-    assert_eq!(field_keys(&angle), vec![FieldKey::Winkel]);
+    assert_eq!(
+        field_keys(&angle),
+        vec![FieldKey::Winkel, FieldKey::Versatz]
+    );
     assert_eq!(field_value(&angle, FieldKey::Winkel), Some(0.0));
 }
 

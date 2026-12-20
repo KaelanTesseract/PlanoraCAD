@@ -251,9 +251,15 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
 }
 /// Braucht der Stand Format 38? Eine Konstruktionsebene (auch unterdrückt) mit Versatz ≠ 0,
 /// erweiterter Größe, „Bis Objekt“ an einer Versatzebene oder eine lotrechte Ebene, Ebene durch
-/// zwei Kanten oder Ebene entlang Pfad. Gegenstück beim Lesen: [`has_plane_38_data`].
+/// zwei Kanten oder Ebene entlang Pfad; oder eine Formel für den Versatz oder den Anteil (auch
+/// eine, die 0 ergibt: der Schlüssel muss gelesen werden können). Gegenstück beim Lesen:
+/// [`has_plane_38_data`].
 fn needs_format_38(s: &Snapshot) -> bool {
-    s.features.iter().any(|f| match &f.kind {
+    s.features.iter().any(|f| {
+        f.formulas
+            .keys()
+            .any(|k| matches!(k, FieldKey::Versatz | FieldKey::Anteil))
+    }) || s.features.iter().any(|f| match &f.kind {
         FeatureKind::Plane(p) => {
             p.offset != 0.0
                 || p.size != PlaneSize::Standard
@@ -6602,20 +6608,27 @@ pub fn encode_version(s: &Snapshot) -> Result<String> {
 /// Steht in der Datei eine Konstruktionsebene mit Inhalt aus Format 38 (Gegenstück zu
 /// [`needs_format_38`])?
 fn has_plane_38_data(file: &VersionFile) -> bool {
-    file.features.iter().any(|f| match &f.art {
-        KindDto::Konstruktionsebene(p) => {
-            p.versatz != 0.0
-                || p.groesse != EbenenGroesseDto::Standard
-                || matches!(
-                    &p.art,
-                    PlaneFeatureDto::Versatz { bis: Some(_), .. }
-                        | PlaneFeatureDto::Lotrecht { .. }
-                        | PlaneFeatureDto::ZweiKanten { .. }
-                        | PlaneFeatureDto::EntlangPfad { .. }
-                )
-        }
-        _ => false,
-    })
+    let key_38 = |k: &String| {
+        matches!(
+            FieldKey::from_file_key(k),
+            Some(FieldKey::Versatz | FieldKey::Anteil)
+        )
+    };
+    file.features.iter().any(|f| f.formeln.keys().any(key_38))
+        || file.features.iter().any(|f| match &f.art {
+            KindDto::Konstruktionsebene(p) => {
+                p.versatz != 0.0
+                    || p.groesse != EbenenGroesseDto::Standard
+                    || matches!(
+                        &p.art,
+                        PlaneFeatureDto::Versatz { bis: Some(_), .. }
+                            | PlaneFeatureDto::Lotrecht { .. }
+                            | PlaneFeatureDto::ZweiKanten { .. }
+                            | PlaneFeatureDto::EntlangPfad { .. }
+                    )
+            }
+            _ => false,
+        })
 }
 
 /// Steht in der Datei eine Konstruktionsachse oder ein Bezug darauf (Format 36)?

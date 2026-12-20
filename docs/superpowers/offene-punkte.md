@@ -4715,3 +4715,8 @@ Die Fusion-Verbindung brach während der Messung ab. Gemessen sind nur Dialogauf
 - Freiformkanten und Splines als Pfad: Linienzug-Annäherung mit 512 Schritten, nicht exakt.
 - Pfad „Auf Objekt“ nur auf einer Kette gerader Linien gemessen; Bögen und Splines nicht.
 - Dateiformat: `plane_to` (`convert.rs`) schreibt die drei neuen Methoden bis Task 4 ersatzweise als Versatz XY 0 (`TODO(TP7 Task 4)`).
+- Achsen ohne Anzeigegröße Standard/Erweitert: Fusion hat `isExtended` auch bei Achsen, aber `AxisFeature` hat dafür keinen Platz; Modell und Dateiformat bleiben in E1 unverändert (Task 6).
+- Lotrechte Ebene auf einem Torus: Das Feld „Fläche“ nimmt nur Ebenen, ebene Flächen, Zylinder und Kegel an, weil die Rechnung (`perp_curved_frame`) den Torus nicht kann; die Spec nennt ihn.
+- Ungemessene Namen im Fenster: „Anzeigegröße“ für Standard/Erweitert (Fusion nennt schon die Ausdehnung „Größe“), „Proportional“/„Absolut“ (Fusion-EN vermutlich „Physical“), „Erste/Zweite Kante“, „Objekt“, „Tangentenkette“; die englischen Namen siehe oben.
+- Entlang Pfad: Ein Wechsel Proportional ↔ Absolut setzt die Zahl auf 0, statt sie umzurechnen; wie Fusion sich hier verhält, ist nicht gemessen.
+- „Erweitert“ füllt die Ansicht, ist aber um den Mittelpunkt der Ebene (Anker wie bei „Standard“) gelegt, nicht um das Ziel der Kamera; liegt die Ebene weit neben dem Bildausschnitt, füllt sie ihn nicht ganz.

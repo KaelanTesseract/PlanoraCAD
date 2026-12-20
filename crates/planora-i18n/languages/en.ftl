@@ -4108,6 +4108,7 @@ construct-direction-u = U
 construct-direction-v = V
 construct-tangent-chain = Tangent chain
 construct-offset = Offset
+feature-field-proportion = Proportion
 construct-size = Display size
 construct-size-standard = Standard
 construct-size-extended = Extended

@@ -488,3 +488,57 @@ fn invalid_numbers_in_a_plane_are_refused() {
     v["features"][3]["art"]["groesse"] = "riesig".into();
     load_err(&v);
 }
+
+/// Formeln für Versatz und Anteil (TP 7 Task 6, Korrektur): Sie brauchen Format 38, auch wenn der
+/// Wert 0 ist (der Schlüssel muss gelesen werden), überstehen den Rundlauf und werden in einer
+/// älteren Datei abgelehnt.
+#[test]
+fn offset_and_proportion_formulas_need_38() {
+    let expected = planora_i18n::tr!(
+        "proj-since-format",
+        what = planora_i18n::tr!("proj-l-plane-options"),
+        format = "38"
+    );
+    // Versatz mit Formel und Wert 0 an einer sonst alten Ebene.
+    let (mut d, _, _, _) = base();
+    let id = d
+        .add_feature_with_formulas(
+            "Ebene 1",
+            plane(PlaneFeature::new(offset_xy(1.0))),
+            Formulas::from([(FieldKey::Versatz, "1 mm - 1 mm".to_string())]),
+        )
+        .unwrap();
+    assert!(matches!(&d.feature(id).unwrap().kind, FeatureKind::Plane(p) if p.offset == 0.0));
+    let snap = d.snapshot();
+    assert_eq!(required_format(&snap), 38);
+    let text = encode_version(&snap).unwrap();
+    let mut v = value(&text);
+    assert_eq!(v["format"], 38);
+    assert_eq!(v["features"][3]["formeln"]["versatz"], "1 mm - 1 mm");
+    let back = decode_version(&text, "x.json").unwrap();
+    assert_eq!(back.features[3].formulas, snap.features[3].formulas);
+    assert_eq!(encode_version(&back).unwrap(), text);
+    v["format"] = 36.into();
+    let e = load_err(&v);
+    assert!(e.to_string().contains(&expected), "{e}");
+    // Anteil entlang Pfad (ohne Einheit).
+    let (mut d, _, _, _) = base();
+    d.add_feature_with_formulas(
+        "Ebene 1",
+        plane(PlaneFeature::new(PlaneDef::AlongPath {
+            path: PathRef::Axis(AxisRef::Standard(StdAxis::X)),
+            extent: PathExtent::Proportional,
+            value: 0.0,
+            tangent_chain: true,
+        })),
+        Formulas::from([(FieldKey::Anteil, "1/4".to_string())]),
+    )
+    .unwrap();
+    let snap = d.snapshot();
+    let text = encode_version(&snap).unwrap();
+    assert_eq!(value(&text)["features"][3]["formeln"]["anteil"], "1/4");
+    let back = decode_version(&text, "x.json").unwrap();
+    assert_eq!(back.features[3].formulas, snap.features[3].formulas);
+    assert!(matches!(&back.features[3].kind,
+        FeatureKind::Plane(p) if matches!(p.def, PlaneDef::AlongPath { value, .. } if value == 0.25)));
+}

@@ -389,3 +389,123 @@ fn repeat_remembers_method_after_switch() {
         "gemerkt wird die benutzte Methode"
     );
 }
+
+// ---- Korrekturrunde 1 ----------------------------------------------------------------------
+
+/// Parameter `name` mit `formula` und Einheit `unit` (neu oder geändert).
+fn set_param(
+    s: &mut AppState,
+    id: Option<planora_feature::ParamId>,
+    name: &str,
+    formula: &str,
+    unit: planora_feature::ParamUnit,
+) -> planora_feature::ParamId {
+    let id = id.unwrap_or_else(|| s.add_parameter().unwrap());
+    s.edit_parameter(
+        id,
+        planora_feature::ParamEdit {
+            name: name.into(),
+            formula: formula.into(),
+            unit,
+            comment: String::new(),
+        },
+    )
+    .unwrap();
+    id
+}
+
+#[test]
+fn along_path_formula_follows_parameter() {
+    use planora_feature::ParamUnit;
+    let mut w = ws();
+    let s = &mut w.active_tab_mut().state;
+    let t = set_param(s, None, "t", "4", ParamUnit::Number);
+    let mut d = PlaneDialog::new(PlaneCommand::AlongPath);
+    d.fill(SlotValue::Path(PathRef::Axis(AxisRef::Standard(
+        StdAxis::X,
+    ))));
+    assert_eq!(d.extent(), Some(ExtentChoice::Proportional));
+    d.set_text("t");
+    let id = d.ok(s).unwrap();
+    let x = |s: &AppState| s.document.plane_frame(id).unwrap().origin.x;
+    assert!((x(s) - 4.0).abs() < 1e-9);
+    set_param(s, Some(t), "t", "6", ParamUnit::Number);
+    assert!((x(s) - 6.0).abs() < 1e-9, "die Ebene folgt dem Parameter");
+    // Absolut: die Formel steht unter „Abstand“ (Länge).
+    let l = set_param(s, None, "l", "3 mm", ParamUnit::Length);
+    let mut a = PlaneDialog::new(PlaneCommand::AlongPath);
+    a.fill(SlotValue::Path(PathRef::Axis(AxisRef::Standard(
+        StdAxis::X,
+    ))));
+    a.set_extent(ExtentChoice::Absolute);
+    a.set_text("l");
+    let abs = a.ok(s).unwrap();
+    set_param(s, Some(l), "l", "5 mm", ParamUnit::Length);
+    assert!((s.document.plane_frame(abs).unwrap().origin.x - 5.0).abs() < 1e-9);
+    // Bearbeiten zeigt die Formel wieder.
+    w.observe_history(false);
+    let tab = w.active_tab_mut();
+    tab.open_edit(id);
+    let e = tab.construct_dialog.take().unwrap();
+    assert_eq!(e.plane().unwrap().text(), "t");
+    tab.open_edit(abs);
+    let e = tab.construct_dialog.take().unwrap();
+    assert_eq!(e.plane().unwrap().text(), "l");
+}
+
+#[test]
+fn offset_formula_follows_parameter() {
+    use planora_feature::ParamUnit;
+    let mut w = ws();
+    let s = &mut w.active_tab_mut().state;
+    let v = set_param(s, None, "v", "5 mm", ParamUnit::Length);
+    let mut d = PlaneDialog::new(PlaneCommand::Offset);
+    d.fill(SlotValue::Base(PlaneBase::Standard(StandardPlane::XY)));
+    d.set_text("10");
+    d.set_offset_text("v");
+    let id = d.ok(s).unwrap();
+    let z = |s: &AppState| s.document.plane_frame(id).unwrap().origin.z;
+    assert!((z(s) - 15.0).abs() < 1e-9);
+    set_param(s, Some(v), "v", "7 mm", ParamUnit::Length);
+    assert!(
+        (z(s) - 17.0).abs() < 1e-9,
+        "der Versatz folgt dem Parameter"
+    );
+    w.observe_history(false);
+    let before = undo_len(&w);
+    let tab = w.active_tab_mut();
+    tab.open_edit(id);
+    let mut e = tab.construct_dialog.take().unwrap();
+    assert_eq!(e.plane().unwrap().offset_text(), "v");
+    e.sync(&mut tab.state);
+    e.ok(&mut tab.state).unwrap();
+    ConstructDialog::finish(&mut tab.state);
+    w.observe_history(false);
+    assert_eq!(undo_len(&w), before, "kein Schritt ohne Änderung");
+    let f = w.active_tab().state.document.feature(id).unwrap();
+    assert_eq!(
+        f.formulas().get(&planora_feature::FieldKey::Versatz),
+        Some(&"v".to_string())
+    );
+}
+
+#[test]
+fn two_edges_origin_menu_rejects_skew_axis() {
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(20.0)).unwrap();
+    let mut d = PlaneDialog::new(PlaneCommand::TwoEdges);
+    // Erste Kante: oben entlang y bei x = 20, z = 20 (windschief zur X-Achse).
+    let top = edge_between(
+        &s,
+        DVec3::new(20.0, 0.0, 20.0),
+        DVec3::new(20.0, 20.0, 20.0),
+    );
+    assert!(d.take_click(&s, PlaneClick::View(top)));
+    // Zweite über das Menü „Ursprung → Achse“: die X-Achse lässt sich nicht wählen.
+    assert!(!d.choose(&s, 1, SlotValue::Axis(AxisRef::Standard(StdAxis::X))));
+    assert_eq!(d.slot(1), None);
+    assert!(d.error().is_some());
+    // Die Y-Achse ist parallel: wählbar.
+    assert!(d.choose(&s, 1, SlotValue::Axis(AxisRef::Standard(StdAxis::Y))));
+    assert!(d.preview(&s).is_ok());
+}

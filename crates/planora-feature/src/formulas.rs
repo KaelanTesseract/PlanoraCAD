@@ -27,7 +27,7 @@ use crate::model::{
     MIN_CHAMFER_ANGLE_DEG, MIN_MESH_SCALE, SketchFeature,
 };
 use crate::params::ParamScope;
-use crate::planes::PlaneDef;
+use crate::planes::{PathExtent, PlaneDef};
 use planora_i18n::tr;
 use planora_sketch::pattern::PatternSlot;
 use planora_sketch::{ConstraintId, ConstraintKind, Sketch, SketchError, TextId};
@@ -62,13 +62,18 @@ pub enum FieldKey {
     Verjuengung2,
     /// Winkel der zweiten Seite beim Drehen (Grad).
     Winkel2,
+    /// Zusätzlicher Versatz einer Konstruktionsebene (mm, TP 7; ab Format 38).
+    Versatz,
+    /// Anteil der Pfadlänge der Ebene entlang Pfad mit „Proportional“ (ohne Einheit, TP 7; ab
+    /// Format 38). „Absolut“ nutzt `Abstand`.
+    Anteil,
 }
 
 /// Formeln eines Features: Feld → Formeltext.
 pub type Formulas = BTreeMap<FieldKey, String>;
 
 impl FieldKey {
-    const ALL: [FieldKey; 19] = [
+    const ALL: [FieldKey; 21] = [
         FieldKey::Breite,
         FieldKey::Tiefe,
         FieldKey::Hoehe,
@@ -88,6 +93,8 @@ impl FieldKey {
         FieldKey::Wandstaerke,
         FieldKey::Verjuengung2,
         FieldKey::Winkel2,
+        FieldKey::Versatz,
+        FieldKey::Anteil,
     ];
 
     /// Schlüssel in der Projektdatei.
@@ -112,6 +119,8 @@ impl FieldKey {
             FieldKey::Wandstaerke => "wandstaerke",
             FieldKey::Verjuengung2 => "verjuengung2",
             FieldKey::Winkel2 => "winkel2",
+            FieldKey::Versatz => "versatz",
+            FieldKey::Anteil => "anteil",
         }
     }
 
@@ -153,15 +162,29 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
             // Die Punkte der variablen Rundung bleiben ohne Formeln (Spec §4a.2).
             BlendArt::RundungVariabel { .. } => Vec::new(),
         },
-        FeatureKind::Plane(p) => match p.def {
-            PlaneDef::Offset { .. } | PlaneDef::Perpendicular { .. } => vec![Abstand],
-            PlaneDef::Angle { .. } | PlaneDef::Tangent { .. } => vec![Winkel],
-            // Der Wert entlang Pfad ist je nach Art Anteil oder Länge: (noch) ohne Formel.
-            PlaneDef::Mid { .. }
-            | PlaneDef::ThreePoints(_)
-            | PlaneDef::TwoEdges { .. }
-            | PlaneDef::AlongPath { .. } => Vec::new(),
-        },
+        // Konstruktionsebenen: das Zahlenfeld der Methode, dazu der Versatz (TP 7). Entlang Pfad
+        // ist der Wert je nach Ausdehnung ein Anteil (eigener Schlüssel ohne Einheit) oder eine
+        // Länge; bei „Auf Objekt“ hat er kein Feld.
+        FeatureKind::Plane(p) => {
+            let mut keys = match &p.def {
+                PlaneDef::Offset { .. } | PlaneDef::Perpendicular { .. } => vec![Abstand],
+                PlaneDef::Angle { .. } | PlaneDef::Tangent { .. } => vec![Winkel],
+                PlaneDef::AlongPath {
+                    extent: PathExtent::Proportional,
+                    ..
+                } => vec![Anteil],
+                PlaneDef::AlongPath {
+                    extent: PathExtent::Absolute,
+                    ..
+                } => vec![Abstand],
+                PlaneDef::AlongPath { .. }
+                | PlaneDef::Mid { .. }
+                | PlaneDef::ThreePoints(_)
+                | PlaneDef::TwoEdges { .. } => Vec::new(),
+            };
+            keys.push(Versatz);
+            keys
+        }
         // Konstruktionsachsen und die Leinwand haben noch keine formelfähigen Felder (Lage der
         // Leinwand über das Fenster und Kalibrieren).
         FeatureKind::Sketch(_)
@@ -198,6 +221,8 @@ pub fn field_label(kind: &FeatureKind, key: FieldKey) -> String {
         (_, FieldKey::Wandstaerke) => tr!("extrude-field-wall"),
         (_, FieldKey::Verjuengung2) => tr!("extrude-field-taper-2"),
         (_, FieldKey::Winkel2) => tr!("revolve-field-angle-2"),
+        (_, FieldKey::Versatz) => tr!("construct-offset"),
+        (_, FieldKey::Anteil) => tr!("feature-field-proportion"),
     }
 }
 
@@ -209,7 +234,7 @@ pub fn field_unit(_kind: &FeatureKind, key: FieldKey) -> ParamUnit {
         FieldKey::Winkel | FieldKey::Verjuengung | FieldKey::Verjuengung2 | FieldKey::Winkel2 => {
             ParamUnit::Angle
         }
-        FieldKey::Massstab => ParamUnit::Number,
+        FieldKey::Massstab | FieldKey::Anteil => ParamUnit::Number,
         _ => ParamUnit::Length,
     }
 }
@@ -291,10 +316,27 @@ macro_rules! field_table {
                 _ => None,
             },
             FeatureKind::Plane(p) => match ($($r)+ p.def, $key) {
+                (_, Versatz) => Some($($r)+ p.offset),
                 (PlaneDef::Offset { distance, .. }, Abstand) => Some($($r)+ *distance),
                 (PlaneDef::Perpendicular { distance, .. }, Abstand) => Some($($r)+ *distance),
                 (PlaneDef::Angle { angle, .. }, Winkel) => Some($($r)+ *angle),
                 (PlaneDef::Tangent { angle, .. }, Winkel) => Some($($r)+ *angle),
+                (
+                    PlaneDef::AlongPath {
+                        extent: PathExtent::Absolute,
+                        value,
+                        ..
+                    },
+                    Abstand,
+                ) => Some($($r)+ *value),
+                (
+                    PlaneDef::AlongPath {
+                        extent: PathExtent::Proportional,
+                        value,
+                        ..
+                    },
+                    Anteil,
+                ) => Some($($r)+ *value),
                 _ => None,
             },
             _ => None,
