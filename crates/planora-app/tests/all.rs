@@ -308,6 +308,8 @@ mod min_radius_dialog;
 mod min_radius_view;
 #[path = "modelling_english.rs"]
 mod modelling_english;
+#[path = "nav_bar.rs"]
+mod nav_bar;
 #[path = "nav_tools.rs"]
 mod nav_tools;
 #[path = "no_hard_coded_colors.rs"]

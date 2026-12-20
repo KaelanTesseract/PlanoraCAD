@@ -353,6 +353,16 @@ menu-view-iso = Isometric
 menu-view-fit-all = Fit all
 menu-view-light = Light theme
 menu-view-dark = Dark theme
+menu-view-orbit = Orbit
+menu-view-look-at = Look At
+menu-view-home = Home
+menu-view-window-zoom = Zoom Window
+menu-view-fit = Fit
+menu-view-display-settings = Display Settings
+menu-view-visual-style = Visual Style
+menu-view-camera = Camera
+menu-view-viewports = Viewports
+nav-bar-label = Navigation bar
 
 ## Schnellzugriffe
 place-favorites-full = There are already 24 favorites. Please remove one first.

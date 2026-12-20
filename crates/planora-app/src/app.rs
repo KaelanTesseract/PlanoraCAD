@@ -3610,7 +3610,7 @@ pub fn edit_menu_with(ui: &mut egui::Ui, ws: &mut Workspace, read_only: bool) {
 
 /// Menü „Ansicht“: Blickrichtungen, Einpassen, Design, „Tastenkürzel …“ (mit seiner Taste) und
 /// Versionen. Liefert, ob „Tastenkürzel …“ gewählt wurde (das Fenster gehört der App).
-fn view_menu(ui: &mut egui::Ui, ws: &mut Workspace, shell: &mut ShellState) -> bool {
+pub fn view_menu(ui: &mut egui::Ui, ws: &mut Workspace, shell: &mut ShellState) -> bool {
     let mut shortcuts = false;
     let state = &mut ws.active_tab_mut().state;
     for face in ViewFace::ALL {
@@ -3637,7 +3637,9 @@ fn view_menu(ui: &mut egui::Ui, ws: &mut Workspace, shell: &mut ShellState) -> b
         ui.close();
     }
     ui.separator();
-    let dark = state.dark;
+    view_navigation_entries(ui, ws);
+    ui.separator();
+    let dark = ws.active_tab().state.dark;
     let (icon, label) = if dark {
         (Icon::ThemeLight, tr!("menu-view-light"))
     } else {
@@ -3658,6 +3660,50 @@ fn view_menu(ui: &mut egui::Ui, ws: &mut Workspace, shell: &mut ShellState) -> b
     ui.separator();
     shell_toggles(ui, shell);
     shortcuts
+}
+
+/// Kamera ▸, Darstellungsstil ▸, Fenster-Zoom, Blick auf und Start im Menü „Ansicht“ (TP 8 E2):
+/// jeder Eintrag führt seine Aktion aus ([`commands::run_action`]), die Tasten stehen rechts.
+/// „Ansichtsfenster ▸“ folgt mit Task 21.
+fn view_navigation_entries(ui: &mut egui::Ui, ws: &mut Workspace) {
+    use crate::icons::{HandIcon, IconSource};
+    let (style, mode) = {
+        let pane = ws.active_tab().state.panes().active();
+        (pane.style, pane.mode)
+    };
+    let mut chosen = None;
+    icons::submenu(ui, tr!("menu-view-camera"), |ui| {
+        chosen = chosen.or(crate::nav_bar::camera_entries(ui, &ws.keymap, mode));
+    });
+    icons::submenu(ui, tr!("menu-view-visual-style"), |ui| {
+        chosen = chosen.or(crate::nav_bar::style_entries(ui, &ws.keymap, style));
+    });
+    for (action, source, label) in [
+        (
+            Action::ViewWindowZoom,
+            IconSource::Hand(HandIcon::NavWindowZoom),
+            tr!("menu-view-window-zoom"),
+        ),
+        (
+            Action::ViewLookAt,
+            IconSource::Hand(HandIcon::LookAt),
+            tr!("menu-view-look-at"),
+        ),
+        (
+            Action::ViewHome,
+            IconSource::Font(Icon::Home),
+            tr!("menu-view-home"),
+        ),
+    ] {
+        let keys = keymap::shortcut_hint(&ws.keymap, action);
+        if icons::source_entry_keys(ui, source, &label, &keys, true).clicked() {
+            chosen = Some(action);
+            ui.close();
+        }
+    }
+    if let Some(action) = chosen {
+        commands::run_action(ws, action);
+    }
 }
 
 /// Bei offener Skizze je Form mit Arten ein Untermenü: dieselben Einträge wie die Liste an der

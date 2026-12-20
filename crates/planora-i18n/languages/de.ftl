@@ -353,6 +353,16 @@ menu-view-iso = Isometrisch
 menu-view-fit-all = Alles einpassen
 menu-view-light = Helles Design
 menu-view-dark = Dunkles Design
+menu-view-orbit = Orbit
+menu-view-look-at = Blick auf
+menu-view-home = Start
+menu-view-window-zoom = Fenster-Zoom
+menu-view-fit = Einpassen
+menu-view-display-settings = Anzeigeeinstellungen
+menu-view-visual-style = Darstellungsstil
+menu-view-camera = Kamera
+menu-view-viewports = Ansichtsfenster
+nav-bar-label = Navigationsleiste
 
 ## Schnellzugriffe
 place-favorites-full = Es gibt schon 24 Favoriten. Bitte zuerst einen entfernen.

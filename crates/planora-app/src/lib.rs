@@ -86,6 +86,7 @@ pub mod mesh_body;
 pub mod min_radius_cache;
 pub mod min_radius_dialog;
 pub mod msg;
+pub mod nav_bar;
 pub mod nav_tool;
 pub mod operation_ui;
 pub mod parameter_dialog;

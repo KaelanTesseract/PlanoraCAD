@@ -1129,6 +1129,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         }
     }
     home_response.on_hover_text(planora_i18n::tr!("view-home-hint"));
+    // Navigationsleiste unten mittig im freien Rechteck, auch bei offener Skizze (Spec §5.3).
+    crate::nav_bar::show(ui, state, free.unwrap_or(rect));
     // Die Kamera kann oben im Bild geändert worden sein (Würfelklick, Drehen, Start): Projektion
     // nachziehen, bevor gewählt und gezeichnet wird.
     for pane in state.panes_mut().panes_mut() {

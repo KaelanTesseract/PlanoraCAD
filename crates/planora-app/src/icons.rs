@@ -1177,6 +1177,20 @@ pub enum HandIcon {
     Isocurves,
     /// Krümmungskamm: dieselbe Zeichnung wie die Zeile im Ordner „Analyse“ (Menü „Prüfen“, TP 10 Paket 3).
     CurvatureComb,
+    /// Navigationsleiste: freier Orbit, eine geneigte Bahn mit Mittelpunkt.
+    NavOrbit,
+    /// Navigationsleiste: eingeschränkter Orbit, senkrechte Achse mit waagerechter Bahn.
+    NavOrbitConstrained,
+    /// Navigationsleiste: Schwenken, Pfeilkreuz.
+    NavPan,
+    /// Navigationsleiste: Zoom, Lupe mit Plus.
+    NavZoom,
+    /// Navigationsleiste: Fenster-Zoom, Lupe vor einem Rahmen.
+    NavWindowZoom,
+    /// Navigationsleiste: Anzeigeeinstellungen, ein Bildschirm.
+    NavDisplay,
+    /// Navigationsleiste: Ansichtsfenster, vier Felder.
+    NavViewports,
 }
 
 /// Alle gezeichneten Symbole aus [`HandIcon`].
@@ -1227,6 +1241,13 @@ pub const HAND_DRAWN: &[HandIcon] = &[
     HandIcon::Accessibility,
     HandIcon::Isocurves,
     HandIcon::CurvatureComb,
+    HandIcon::NavOrbit,
+    HandIcon::NavOrbitConstrained,
+    HandIcon::NavPan,
+    HandIcon::NavZoom,
+    HandIcon::NavWindowZoom,
+    HandIcon::NavDisplay,
+    HandIcon::NavViewports,
 ];
 
 /// Zeichnet ein [`HandIcon`] in `rect` (Strichbreite 1,5, runde Enden).
@@ -1863,6 +1884,135 @@ pub fn paint_hand_icon(painter: &Painter, rect: Rect, icon: HandIcon, color: Col
                 stroke,
             );
             seg(painter, [c + vec2(r * 0.45, 0.0), c + vec2(r, 0.0)], stroke);
+        }
+        HandIcon::NavOrbit => {
+            // Geneigte Bahn aus Strecken, in der Mitte ein Punkt, an der Bahn ein Pfeilkopf.
+            let (rx, ry) = (r * 1.1, r * 0.55);
+            let tilt = -0.5_f32;
+            let pt = |a: f32| {
+                let (x, y) = (rx * a.cos(), ry * a.sin());
+                c + vec2(
+                    x * tilt.cos() - y * tilt.sin(),
+                    x * tilt.sin() + y * tilt.cos(),
+                )
+            };
+            for i in 0..16 {
+                let a = std::f32::consts::TAU * i as f32 / 16.0;
+                let b = std::f32::consts::TAU * (i + 1) as f32 / 16.0;
+                seg(painter, [pt(a), pt(b)], stroke);
+            }
+            painter.circle_filled(c, r * 0.22, color);
+            let tip = pt(0.0);
+            seg(painter, [tip, tip + vec2(-r * 0.3, -r * 0.35)], stroke);
+            seg(painter, [tip, tip + vec2(r * 0.3, -r * 0.1)], stroke);
+        }
+        HandIcon::NavOrbitConstrained => {
+            // Senkrechte Achse, die Bahn legt sich als flache Ellipse darum.
+            seg(
+                painter,
+                [c + vec2(0.0, -r * 1.1), c + vec2(0.0, r * 1.1)],
+                stroke,
+            );
+            let (rx, ry) = (r * 1.1, r * 0.4);
+            for i in 0..16 {
+                let a = std::f32::consts::TAU * i as f32 / 16.0;
+                let b = std::f32::consts::TAU * (i + 1) as f32 / 16.0;
+                seg(
+                    painter,
+                    [
+                        c + vec2(rx * a.cos(), ry * a.sin()),
+                        c + vec2(rx * b.cos(), ry * b.sin()),
+                    ],
+                    stroke,
+                );
+            }
+        }
+        HandIcon::NavPan => {
+            let tip = r * 1.1;
+            for d in [vec2(1.0, 0.0), vec2(0.0, 1.0)] {
+                seg(painter, [c - d * tip, c + d * tip], stroke);
+            }
+            // Pfeilspitzen an den vier Enden.
+            let k = r * 0.35;
+            for d in [
+                vec2(1.0, 0.0),
+                vec2(-1.0, 0.0),
+                vec2(0.0, 1.0),
+                vec2(0.0, -1.0),
+            ] {
+                let n = vec2(-d.y, d.x);
+                let end = c + d * tip;
+                seg(painter, [end, end - d * k + n * k], stroke);
+                seg(painter, [end, end - d * k - n * k], stroke);
+            }
+        }
+        HandIcon::NavZoom | HandIcon::NavWindowZoom => {
+            let window = icon == HandIcon::NavWindowZoom;
+            let lens_c = c + vec2(-r * 0.15, -r * 0.15);
+            let lens_r = r * 0.7;
+            painter.circle_stroke(lens_c, lens_r, stroke);
+            let dir = vec2(1.0, 1.0).normalized();
+            seg(
+                painter,
+                [lens_c + dir * lens_r, lens_c + dir * (lens_r + r * 0.65)],
+                stroke,
+            );
+            if window {
+                painter.rect_stroke(
+                    Rect::from_center_size(lens_c, vec2(lens_r * 1.0, lens_r * 0.8)),
+                    0.0,
+                    stroke,
+                    egui::StrokeKind::Middle,
+                );
+            } else {
+                seg(
+                    painter,
+                    [
+                        lens_c - vec2(lens_r * 0.5, 0.0),
+                        lens_c + vec2(lens_r * 0.5, 0.0),
+                    ],
+                    stroke,
+                );
+                seg(
+                    painter,
+                    [
+                        lens_c - vec2(0.0, lens_r * 0.5),
+                        lens_c + vec2(0.0, lens_r * 0.5),
+                    ],
+                    stroke,
+                );
+            }
+        }
+        HandIcon::NavDisplay => {
+            painter.rect_stroke(
+                Rect::from_center_size(c + vec2(0.0, -r * 0.2), vec2(r * 2.2, r * 1.5)),
+                1.0,
+                stroke,
+                egui::StrokeKind::Middle,
+            );
+            seg(
+                painter,
+                [c + vec2(0.0, r * 0.55), c + vec2(0.0, r * 0.95)],
+                stroke,
+            );
+            seg(
+                painter,
+                [c + vec2(-r * 0.6, r * 0.95), c + vec2(r * 0.6, r * 0.95)],
+                stroke,
+            );
+        }
+        HandIcon::NavViewports => {
+            let half = r * 0.95;
+            let g = r * 0.15;
+            for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                let center = c + vec2(sx * (half / 2.0 + g), sy * (half / 2.0 + g));
+                painter.rect_stroke(
+                    Rect::from_center_size(center, vec2(half, half)),
+                    0.5,
+                    stroke,
+                    egui::StrokeKind::Middle,
+                );
+            }
         }
         HandIcon::LookAt => {
             painter.rect_stroke(
