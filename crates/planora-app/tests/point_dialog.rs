@@ -489,7 +489,7 @@ fn type_switch_keeps_matching_slots() {
     d.set_method(ConstructMethod::Axis(AxisCommand::TwoPlanes));
     let a = d.axis().unwrap();
     assert!(a.slot(0).is_some() && a.slot(1).is_some());
-    // Punkt am Scheitelpunkt (Ursprung) → Ebene durch drei Punkte: der erste Punkt bleibt.
+    // Punkt an Scheitelpunkt (Ursprung) → Ebene durch drei Punkte: der erste Punkt bleibt.
     let mut d = ConstructDialog::new(ConstructMethod::Point(PointCommand::AtPoint));
     d.point_mut()
         .unwrap()
@@ -552,7 +552,7 @@ fn construction_point_fills_point_slots_of_plane_and_axis() {
     ));
     let line = a.preview(s).unwrap();
     assert!(line.dir.z.abs() > 0.99, "{line:?}");
-    // Punkt am Scheitelpunkt nimmt ihn auch.
+    // Punkt an Scheitelpunkt nimmt ihn auch.
     let mut q = PointDialog::new(PointCommand::AtPoint);
     assert!(q.take_click(s, PlaneClick::View(Pick::Point(id))));
     assert_eq!(q.slot(0), Some(&want));
@@ -609,7 +609,6 @@ fn later_point_is_not_pickable_when_editing() {
 #[test]
 fn created_point_is_remembered_for_repeat_last() {
     use planora_app::commands;
-    use planora_app::keymap::Action;
     for cmd in PointCommand::ALL {
         let mut w = scene();
         commands::run_action(&mut w, cmd.action());
@@ -626,6 +625,5 @@ fn created_point_is_remembered_for_repeat_last() {
         }
         commands::observe(&mut w);
         assert_eq!(w.last_command.last(), Some(cmd.action()), "{cmd:?}");
-        let _: Action = cmd.action();
     }
 }

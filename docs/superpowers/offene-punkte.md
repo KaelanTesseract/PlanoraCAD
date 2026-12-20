@@ -4723,17 +4723,40 @@ Die Fusion-Verbindung brach während der Messung ab. Gemessen sind nur Dialogauf
 - **Festlegungen E1:** Der Typ ist beim Bearbeiten nicht änderbar (Spec 5.1). „Erweitert“ gilt nur für die Anzeige; „Geometrie einbeziehen“ nimmt das Rechteck der Größe „Standard“. Die Standardgröße behält PlanoraCADs Regel. Die alten Dockplätze der Fenster `plane_*`/`axis_*` gehen einmalig verloren (neuer Schlüssel des gemeinsamen Dialogs).
 - **Esc bei offener Typ-/Methodenliste:** Esc schließt den ganzen Dialog; in Fusion schließt es nur die Liste. Abweichung, noch nicht angeglichen.
 
-## TP 7 E2: Fusion-Abgleich Punkte (2026-12-20)
+## TP 7 E2: Konstruktionspunkte (2026-12-20)
 
-Beim Task 1 war die Fusion-Anbindung nicht erreichbar („unavailable“); es wurde nichts gemessen. Alle Werte stehen in `docs/superpowers/specs/2026-12-19-tp7-fusion-abgleich.md`, Abschnitt „E2: Punkte“, als gerechnet markiert.
+Beim Task 1 war die Fusion-Anbindung nicht erreichbar („unavailable“); **für E2 wurde nichts in Fusion gemessen.** Alle Werte stehen in `docs/superpowers/specs/2026-12-19-tp7-fusion-abgleich.md`, Abschnitt „E2: Punkte“, als gerechnet markiert.
 
-- **Nachzumessen in einer neuen Fusion-Sitzung (neues Dokument, nie speichern, nie Befehle starten):** alle Fälle P1 bis P15 (Lage auf 1e-6 mm).
-- **Windschiefe Kanten bei „Durch zwei Kanten“:** Fehler oder Mitte des kürzesten Abstands? Bis dahin Warnung am Feature.
-- **„An Kante und Ebene“ außerhalb der Kante:** Verlängerung oder Fehler? Bis dahin unendliche Gerade.
-- **„Entlang Pfad“ für Punkte:** die Hilfe nennt dafür keine API; Rechnung von Hand (Dennis) abgleichen.
+### Nachzumessen (Fusion starten, neues Dokument, nie speichern, nie Befehle starten)
+- Alle Fälle P1 bis P15 (Lage auf 1e-6 mm); das Skript steht im Abgleich unter E2.4.
 - **Mitte von Kugel/Torus:** Testkörper noch nicht gebaut.
-- **`setByPoint` und Fangpunkte:** laut API nur Ecke, Skizzenpunkt, Konstruktionspunkt. Kanten- und Flächenmitten wandern zum UCS in E3 (Spec 6 angepasst). An der Oberfläche gegenprüfen.
-- **Befehls-IDs und Tooltips** der sechs Punkt-Befehle sowie die **englischen Namen** an englischer Oberfläche lesen (hier nur aus der Hilfe).
+- **`setByPoint` und Fangpunkte:** laut API nur Ecke, Skizzenpunkt, Konstruktionspunkt. Kanten- und Flächenmitten wandern zum UCS in E3 (Spec 6). An der Oberfläche gegenprüfen.
+- **Befehls-IDs, Tooltips und englische Namen** der sechs Punkt-Befehle (hier nur aus der Hilfe).
+
+### Entscheidungen ohne Fusion-Beleg
+- **P5, windschiefe Kanten bei „Durch zwei Kanten“:** Fehler am Feature (kein Punkt), wie „Ebene durch zwei Kanten“ in E1. Alternative: Mitte des kürzesten Abstands.
+- **P13, „An Kante und Ebene“:** rechnet mit der unendlichen Geraden, der Schnitt in der Verlängerung gilt.
+- **P14, Kante parallel zur Ebene:** Fehler.
+- **P15, „Entlang Pfad“:** wie die Ebene „Entlang Pfad“ (`path_point`); die Hilfe nennt dafür keine API. Rechnung von Hand abgleichen.
+- **Reihenfolge und deutsche Namen** der Punktbefehle nach der in E1 gemessenen Fusion-Liste (Abgleich, Abschnitt 4): Scheitelpunkt, drei Ebenen, Kante und Ebene, zwei Kanten, entlang Pfad, Mitte. `konstruieren-design.md` nannte vorher eine andere Reihenfolge (ungemessen).
+
+### Lücken gegenüber Fusion
+- **„Projizieren“ (P) nimmt keine Konstruktionspunkte und keine Körperecken.** Nur „Auf Fläche projizieren“ und „3D-Geometrie einbeziehen“ tun das. Für das einfache P wäre eine neue `CopySource` und ein neues Dateiformat (40) nötig.
+- **Fangpunkte** (Kanten-/Flächenmitten) bei „An Scheitelpunkt“: kommen mit dem UCS in E3.
+- **Kein Ziehgriff** bei „Punkt entlang Pfad“ (Absolut).
+- **Auswahlsätze ohne Punkte;** der Auswahlfilter heißt „Konstruktion“, es gibt keinen eigenen Schalter „Punkte“.
+- **Tangentenkette:** Das Häkchen ist abgeleitet und kann falsch angezeigt werden.
+- **Punkt hinter der Skizze:** Liegt der Konstruktionspunkt zeitlich nach der Skizze, die ihn einbezieht, kommt nur die allgemeine Meldung „Einbeziehen fehlgeschlagen“ (`sketch-include-failed`).
+
+### Bekannter Fehler (schon vorher da)
+- **`PointRef::SketchPoint` in `planes.rs` (um Zeile 805)** nimmt nur x und y: Ein Punkt einer 3D-Skizze verliert seine Höhe (z). Betrifft Ebenen, Achsen und Punkte, die sich auf Punkte einer 3D-Skizze beziehen.
+
+### Dateiformat
+- **Platzhalter-Id aus Format 20:** Eine Platzhalter-Id könnte später von einem neuen Punkt belegt werden. Abgemildert, weil `construction_point_before` nur frühere Punkte auflöst.
+
+### Im Handtest prüfen
+- Das Punktsymbol kann auf schrägen Flächen teilweise verdeckt sein (Tiefenversatz).
+- `Pick::Point` gewinnt an gleicher Stelle vor Skizzenkurven.
 
 ## TP 8 – 3D-Auswahl
 

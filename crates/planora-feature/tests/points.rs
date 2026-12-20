@@ -388,7 +388,7 @@ fn three_planes_without_a_common_point_are_an_error() {
     );
 }
 
-// --- P8–P11: Mitte von Kreis, Kugel, Torus --------------------------------------------------
+// --- P8–P11: Punkt in der Mitte des Kreises, der Kugel, des Torus --------------------------------------------------
 
 #[test]
 fn p8_p9_center_of_cylinder_circles() {

@@ -1,5 +1,5 @@
 //! Konstruktionspunkte (TP 7 E2): Punkt an Scheitelpunkt, durch zwei Kanten, durch drei Ebenen,
-//! in der Mitte von Kreis/Kugel/Torus, an Kante und Ebene und entlang Pfad, als eigene Features
+//! in der Mitte des Kreises/der Kugel/des Torus, an Kante und Ebene und entlang Pfad, als eigene Features
 //! wie in Autodesk Fusion. Ein Punkt erzeugt keinen Körper, nur eine Lage (`DVec3`).
 //!
 //! Die Rechnung ist rein: Sie liest die sichtbaren Körper und berechneten Skizzen, Ebenen und

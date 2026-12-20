@@ -139,6 +139,7 @@ Die sechs Methoden aus TP 5c bleiben in Rechnung und Modell unverändert. Sie zi
   - *Entlang Pfad:* Proportional (0 … 1) oder Physisch (Abstand), mit Tangentenkette.
 - **Als Bezug:** `PointRef` bekommt die Variante `Construction(FeatureId)`. Damit gehen Punkte in Ebene durch drei Punkte, Achse durch zwei Punkte, „Achse lotrecht zur Fläche“ und als Bezugsobjekt. `IncludeRef::ConstructionPoint` ist heute ein Platzhalter; er wird mit dem Feature verbunden („3D-Geometrie einbeziehen“, Projizieren). Projektionsbezüge bleiben schwach (`weak_dependencies`).
 - **Fangpunkte** brauchen das Wählen von Kantenmitten und Flächenmitten in 3D. Hier gibt es eine Überschneidung mit TP 8 (siehe 8).
+- **Stand Task 1 (2026-12-20):** Die Fusion-Anbindung war nicht erreichbar, für E2 ist nichts gemessen; die Werte im Abgleich sind gerechnet. Entschieden ohne Fusion-Beleg: windschiefe Kanten = Fehler, Kante und Ebene mit der unendlichen Geraden, Kante parallel zur Ebene = Fehler, Pfad wie bei der Ebene „Entlang Pfad“. Nachmessen vor dem Handtest (offene-punkte.md, „TP 7 E2“). **Fangpunkte (Kanten-/Flächenmitten) bei „An Scheitelpunkt“ gehören zu E3,** nicht zu E2.
 
 ## 7. Benutzerkoordinatensystem und Ebenennamen (E3)
 

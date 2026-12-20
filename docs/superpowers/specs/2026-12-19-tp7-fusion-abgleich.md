@@ -244,7 +244,7 @@ Testkörper wie in Abschnitt 6.1: **Quader** von (0,0,0) bis (40,30,20); **Zylin
 | P12 | Kante und Ebene | Kante (0,0,0)–(40,0,0), Ebene x=20 (Quaderschnitt, innerhalb) | (20, 0, 0) | gerechnet |
 | P13 | Kante und Ebene, **außerhalb** | dieselbe Kante, Ebene x=60 | **offen**: (60, 0, 0) falls Fusion die Kante verlängert, sonst Fehler | nicht messbar |
 | P14 | Kante und Ebene, parallel | Kante (0,0,0)–(40,0,0), Ebene y=10 | kein Schnitt: Fehler erwartet | nicht messbar |
-| P15 | Entlang Pfad | Pfad aus 6.1 (L1 (0,0,0)→(30,40,0), L2 (30,40,0)→(60,40,0), Länge 80) | Annahme nach der Ebene „Entlang Pfad“: proportional 0,5 → Kettenlänge 40 = (30, 40, 0) (Knick); absolut 100 → (80, 40, 0) | nicht messbar (keine API) |
+| P15 | Entlang Pfad | Pfad aus 6.1 (L1 (0,0,0)→(30,40,0), L2 (30,40,0)→(60,40,0), Länge 80) | Annahme nach der Ebene „Entlang Pfad“: proportional 0,5 → Kettenlänge 40 liegt noch auf L1 (L1 ist 50 lang) = (24, 32, 0), der Knick (30, 40, 0) liegt bei 50; absolut 100 → (80, 40, 0) | nicht messbar (keine API) |
 
 ### E2.4 Entscheidungen für spätere Tasks (aus der Hilfe, mit Vorbehalt)
 
