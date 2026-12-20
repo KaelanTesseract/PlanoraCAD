@@ -162,7 +162,7 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
             // Die Punkte der variablen Rundung bleiben ohne Formeln (Spec §4a.2).
             BlendArt::RundungVariabel { .. } => Vec::new(),
         },
-        // Konstruktionsebenen: das Zahlenfeld der Methode, dazu der Versatz (TP 7). Entlang Pfad
+        // Konstruktionsebenen: das Zahlenfeld der Methode, dazu der Versatz, wo es ihn gibt (TP 7). Entlang Pfad
         // ist der Wert je nach Ausdehnung ein Anteil (eigener Schlüssel ohne Einheit) oder eine
         // Länge; bei „Auf Objekt“ hat er kein Feld.
         FeatureKind::Plane(p) => {
@@ -182,7 +182,11 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
                 | PlaneDef::ThreePoints(_)
                 | PlaneDef::TwoEdges { .. } => Vec::new(),
             };
-            keys.push(Versatz);
+            // Den Versatz nur, wo das Fenster ihn anbietet (sonst bekäme die Ebene über die
+            // Parameter einen Versatz, den das Fenster nicht zeigt).
+            if p.def.offset_offered() {
+                keys.push(Versatz);
+            }
             keys
         }
         // Konstruktionsachsen und die Leinwand haben noch keine formelfähigen Felder (Lage der

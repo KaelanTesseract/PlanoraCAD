@@ -159,6 +159,60 @@ pub enum PlaneSize {
     Extended,
 }
 
+/// Methode einer Konstruktionsebene, ohne ihre Bezüge und Werte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaneMethod {
+    Offset,
+    Angle,
+    Mid,
+    ThreePoints,
+    Tangent,
+    Perpendicular,
+    TwoEdges,
+    AlongPath,
+}
+
+impl PlaneMethod {
+    /// Gibt es das Feld „Versatz“? Alle Methoden außer Mittelfläche und Lotrechter Ebene;
+    /// entlang Pfad nur bei „Auf Objekt“ (`to_object`, Spec 5.3). Eine Regel für das Fenster
+    /// und die Formelfelder.
+    pub fn offset_offered(self, to_object: bool) -> bool {
+        match self {
+            PlaneMethod::Mid | PlaneMethod::Perpendicular => false,
+            PlaneMethod::AlongPath => to_object,
+            _ => true,
+        }
+    }
+}
+
+impl PlaneDef {
+    /// Die Methode der Ebene.
+    pub fn method(&self) -> PlaneMethod {
+        match self {
+            PlaneDef::Offset { .. } => PlaneMethod::Offset,
+            PlaneDef::Angle { .. } => PlaneMethod::Angle,
+            PlaneDef::Mid { .. } => PlaneMethod::Mid,
+            PlaneDef::ThreePoints(_) => PlaneMethod::ThreePoints,
+            PlaneDef::Tangent { .. } => PlaneMethod::Tangent,
+            PlaneDef::Perpendicular { .. } => PlaneMethod::Perpendicular,
+            PlaneDef::TwoEdges { .. } => PlaneMethod::TwoEdges,
+            PlaneDef::AlongPath { .. } => PlaneMethod::AlongPath,
+        }
+    }
+
+    /// Hat diese Ebene das Feld „Versatz“ ([`PlaneMethod::offset_offered`])?
+    pub fn offset_offered(&self) -> bool {
+        let to_object = matches!(
+            self,
+            PlaneDef::AlongPath {
+                extent: PathExtent::ToObject(_),
+                ..
+            }
+        );
+        self.method().offset_offered(to_object)
+    }
+}
+
 impl PlaneFeature {
     /// Ebene mit Versatz 0 und Standardgröße.
     pub fn new(def: PlaneDef) -> PlaneFeature {

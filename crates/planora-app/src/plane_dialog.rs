@@ -20,8 +20,8 @@ use crate::msg::{Msg, MsgArg};
 use crate::plane_grip::{GripShape, PlaneGrip};
 use crate::state::{AppState, MAX_COORD_MM, PickFilter};
 use planora_feature::planes::{
-    AxisRef, PathExtent, PathRef, PerpBase, PlaneBase, PlaneDef, PlaneFeature, PlaneSize, PointRef,
-    StdAxis, UvDirection, compute_plane, two_edges_coplanar,
+    AxisRef, PathExtent, PathRef, PerpBase, PlaneBase, PlaneDef, PlaneFeature, PlaneMethod,
+    PlaneSize, PointRef, StdAxis, UvDirection, compute_plane, two_edges_coplanar,
 };
 use planora_feature::{
     AxisEdgeRef, EdgeRef, FaceRef, FeatureId, FeatureKind, FieldKey, Formulas, ParamUnit,
@@ -106,6 +106,20 @@ impl PlaneCommand {
             PlaneDef::Perpendicular { .. } => PlaneCommand::Perpendicular,
             PlaneDef::TwoEdges { .. } => PlaneCommand::TwoEdges,
             PlaneDef::AlongPath { .. } => PlaneCommand::AlongPath,
+        }
+    }
+
+    /// Die Methode im Modell.
+    pub fn method(self) -> PlaneMethod {
+        match self {
+            PlaneCommand::Offset => PlaneMethod::Offset,
+            PlaneCommand::Angle => PlaneMethod::Angle,
+            PlaneCommand::Mid => PlaneMethod::Mid,
+            PlaneCommand::ThreePoints => PlaneMethod::ThreePoints,
+            PlaneCommand::Tangent => PlaneMethod::Tangent,
+            PlaneCommand::Perpendicular => PlaneMethod::Perpendicular,
+            PlaneCommand::TwoEdges => PlaneMethod::TwoEdges,
+            PlaneCommand::AlongPath => PlaneMethod::AlongPath,
         }
     }
 
@@ -911,11 +925,9 @@ impl PlaneDialog {
     /// Gibt es bei dieser Methode das Feld „Versatz“? Alle Ebenen außer Mittelfläche und
     /// Lotrechter Ebene; entlang Pfad nur bei „Auf Objekt“ (Spec 5.3).
     pub fn offset_offered(&self) -> bool {
-        match self.command {
-            PlaneCommand::Mid | PlaneCommand::Perpendicular => false,
-            PlaneCommand::AlongPath => self.extent == Some(ExtentChoice::ToObject),
-            _ => true,
-        }
+        self.command
+            .method()
+            .offset_offered(self.extent == Some(ExtentChoice::ToObject))
     }
 
     /// Text des Felds „Versatz“.

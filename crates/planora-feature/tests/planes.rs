@@ -1642,3 +1642,51 @@ fn new_methods_dependencies() {
         "{deps:?}"
     );
 }
+
+/// Abschluss TP 7 E1 (D): Den Formelschlüssel „Versatz“ hat eine Ebene nur, wo das Fenster das
+/// Feld anbietet: nicht bei Mittelfläche, Lotrechter Ebene und entlang Pfad ohne „Auf Objekt“.
+#[test]
+fn offset_formula_key_only_where_offered() {
+    let xy = || PlaneBase::Standard(StandardPlane::XY);
+    let axis = || PathRef::Axis(AxisRef::Standard(StdAxis::X));
+    let cases = [
+        (
+            PlaneDef::Offset {
+                base: xy(),
+                distance: 1.0,
+                to: None,
+            },
+            true,
+        ),
+        (
+            PlaneDef::Mid {
+                a: xy(),
+                b: PlaneBase::Standard(StandardPlane::YZ),
+            },
+            false,
+        ),
+        (perp(PerpBase::Flat(xy()), UvDirection::U, 1.0), false),
+        (
+            PlaneDef::TwoEdges {
+                a: AxisRef::Standard(StdAxis::X),
+                b: AxisRef::Standard(StdAxis::Y),
+            },
+            true,
+        ),
+        (along(axis(), PathExtent::Proportional, 0.5), false),
+        (along(axis(), PathExtent::Absolute, 3.0), false),
+        (
+            along(axis(), PathExtent::ToObject(PointRef::Origin), 0.0),
+            true,
+        ),
+    ];
+    for (def, offered) in cases {
+        assert_eq!(def.offset_offered(), offered, "{def:?}");
+        let keys = field_keys(&plane(def.clone()));
+        assert_eq!(
+            keys.contains(&FieldKey::Versatz),
+            offered,
+            "{def:?}: {keys:?}"
+        );
+    }
+}
