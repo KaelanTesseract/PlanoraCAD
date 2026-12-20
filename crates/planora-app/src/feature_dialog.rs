@@ -325,8 +325,8 @@ impl FeatureDialog {
                 | FeatureKind::Plane(_)
                 // Konstruktionsachsen haben ein eigenes Fenster (axis_dialog.rs).
                 | FeatureKind::Axis(_)
-                // Konstruktionspunkte bekommen den Rahmen „Konstruktionsgeometrie“ (TP 7 E2,
-                // Tasks 5–8); bis dahin kein Fenster.
+                // Konstruktionspunkte bearbeitet das Fenster „Konstruktionsgeometrie“
+                // (point_dialog.rs, TP 7 E2; `Tab::open_edit` leitet sie dorthin).
                 | FeatureKind::Point(_)
         ) {
             return None;

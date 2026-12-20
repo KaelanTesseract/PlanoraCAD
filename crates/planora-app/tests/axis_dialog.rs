@@ -153,6 +153,7 @@ fn face_click_at(s: &mut AppState, face: Pick, at: DVec3) -> PlaneClick {
         missed: false,
         preview: None,
         axis_preview: None,
+        point_preview: None,
         grip: None,
         second: None,
     });

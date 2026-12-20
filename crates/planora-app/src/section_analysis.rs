@@ -485,6 +485,7 @@ impl SectionDialog {
             missed: false,
             preview: None,
             axis_preview: None,
+            point_preview: None,
             grip,
             second,
         });

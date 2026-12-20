@@ -394,6 +394,8 @@ mod plugin_workspace;
 mod plugins;
 #[path = "plugins_language.rs"]
 mod plugins_language;
+#[path = "point_dialog.rs"]
+mod point_dialog;
 #[path = "point_state.rs"]
 mod point_state;
 #[path = "profile_pick.rs"]

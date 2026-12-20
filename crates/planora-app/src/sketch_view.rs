@@ -1448,7 +1448,8 @@ const CONSTRUCTION_POINT_SEGMENTS: usize = 20;
 
 /// Konstruktionspunkte (TP 7 E2, [`AppState::point_markers`]) als kleiner Kreis mit Mittelpunkt
 /// in Bildschirmgröße, in der Farbe der Konstruktionsachsen; gewählte (auch im Browser) und die
-/// unter dem Mauszeiger in der Hervorhebungsfarbe und dicker. Mit Tiefenprüfung: Körper
+/// unter dem Mauszeiger in der Hervorhebungsfarbe und dicker, ebenso die Vorschau des offenen
+/// Fensters ([`crate::plane_dialog::PlanePick::point_preview`]). Mit Tiefenprüfung: Körper
 /// verdecken sie.
 pub fn construction_point_strokes(
     state: &AppState,
@@ -1460,7 +1461,14 @@ pub fn construction_point_strokes(
     }
     let col = colors(state.dark);
     let ppp = view.pixels_per_point;
-    for (_, p, lit) in state.point_markers() {
+    // Dazu die Vorschau des offenen Punktfensters, hervorgehoben (noch kein Feature).
+    let preview = state.plane_pick.and_then(|p| p.point_preview);
+    let markers = state
+        .point_markers()
+        .into_iter()
+        .map(|(_, p, lit)| (p, lit))
+        .chain(preview.map(|p| (p, true)));
+    for (p, lit) in markers {
         let (color, width) = if lit {
             (col.axis_line_active, CONSTRUCTION_POINT_WIDTH_ACTIVE)
         } else {

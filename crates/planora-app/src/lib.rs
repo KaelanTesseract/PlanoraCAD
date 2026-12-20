@@ -113,6 +113,7 @@ pub mod plugin_status;
 pub mod plugin_tree;
 pub mod plugin_watch;
 pub mod plugins;
+pub mod point_dialog;
 pub mod point_info;
 pub mod profile_pick;
 pub mod profile_pick_ui;

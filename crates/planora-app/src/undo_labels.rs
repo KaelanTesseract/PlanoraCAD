@@ -455,6 +455,7 @@ fn features(before: &Snapshot, after: &Snapshot) -> Option<String> {
                 FeatureKind::Sketch(_) => tr!("undo-sketch-edit"),
                 FeatureKind::Plane(_) => tr!("undo-plane-edit"),
                 FeatureKind::Axis(_) => tr!("undo-axis-edit"),
+                FeatureKind::Point(_) => tr!("undo-point-edit"),
                 FeatureKind::Canvas(_) => tr!("undo-canvas-edit"),
                 FeatureKind::Extrude { .. } => tr!("undo-extrude-edit"),
                 FeatureKind::Revolve { .. } => tr!("undo-revolve-edit"),
@@ -494,8 +495,8 @@ fn created_label(kind: &FeatureKind) -> String {
         FeatureKind::Canvas(_) => tr!("undo-canvas"),
         // Eigener Text je Achsart (wie die Ebenen).
         FeatureKind::Axis(af) => crate::axis_info::AxisCommand::of(&af.def).undo_label(),
-        // Eigener Text je Punktart kommt mit der Oberfläche (TP 7 E2); bis dahin die Art.
-        FeatureKind::Point(_) => tr!("feature-label-point"),
+        // Eigener Text je Punktart (wie Achsen und Ebenen, TP 7 E2).
+        FeatureKind::Point(pf) => crate::point_info::PointCommand::of(&pf.def).undo_label(),
         // Skizzen 6: nach dem Befehl des Menüs „Konstruieren“.
         FeatureKind::Plane(pf) => {
             use planora_feature::planes::PlaneDef;

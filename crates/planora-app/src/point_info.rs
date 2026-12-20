@@ -1,7 +1,7 @@
 //! Konstruktionspunkte (TP 7 E2): Befehlsnamen und Eigenschaftszeilen. Wie bei den Achsen
 //! (`axis_info`) hängt alles an der Art der Definition.
 
-use crate::plane_dialog::{SlotValue, describe};
+use crate::plane_dialog::{ExtentChoice, SlotKind, SlotValue, describe};
 use crate::state::AppState;
 use planora_feature::planes::PathExtent;
 use planora_feature::points::{CenterRef, PointDef};
@@ -51,6 +51,75 @@ impl PointCommand {
             PointCommand::Center => tr!("point-cmd-center"),
             PointCommand::EdgePlane => tr!("point-cmd-edge-plane"),
             PointCommand::AlongPath => tr!("point-cmd-along-path"),
+        }
+    }
+
+    /// Text des Rückgängig-Schritts beim Anlegen.
+    pub fn undo_label(self) -> String {
+        match self {
+            PointCommand::AtPoint => tr!("undo-point-at-point"),
+            PointCommand::TwoEdges => tr!("undo-point-two-edges"),
+            PointCommand::ThreePlanes => tr!("undo-point-three-planes"),
+            PointCommand::Center => tr!("undo-point-center"),
+            PointCommand::EdgePlane => tr!("undo-point-edge-plane"),
+            PointCommand::AlongPath => tr!("undo-point-along-path"),
+        }
+    }
+
+    /// Fester englischer Name für das Protokoll.
+    pub fn command_name(self) -> &'static str {
+        match self {
+            PointCommand::AtPoint => "Point at vertex",
+            PointCommand::TwoEdges => "Point through two edges",
+            PointCommand::ThreePlanes => "Point through three planes",
+            PointCommand::Center => "Point at center",
+            PointCommand::EdgePlane => "Point at edge and plane",
+            PointCommand::AlongPath => "Point along path",
+        }
+    }
+
+    /// Die Auswahlfelder in der Reihenfolge des Fensters (wie Fusion). „Entlang Pfad“ hat bei
+    /// „Auf Objekt“ dahinter ein Feld für das Objekt (wie die Ebene entlang Pfad).
+    pub fn slots(self) -> &'static [SlotKind] {
+        match self {
+            PointCommand::AtPoint => &[SlotKind::Point],
+            PointCommand::TwoEdges => &[SlotKind::Line, SlotKind::Line],
+            PointCommand::ThreePlanes => &[SlotKind::Base, SlotKind::Base, SlotKind::Base],
+            PointCommand::Center => &[SlotKind::CenterObject],
+            PointCommand::EdgePlane => &[SlotKind::Line, SlotKind::Base],
+            PointCommand::AlongPath => &[SlotKind::Path],
+        }
+    }
+
+    /// Die Einträge der Auswahlliste „Größe“ (nur entlang Pfad, wie die Ebene entlang Pfad).
+    pub fn extents(self) -> &'static [ExtentChoice] {
+        match self {
+            PointCommand::AlongPath => &[
+                ExtentChoice::Proportional,
+                ExtentChoice::Absolute,
+                ExtentChoice::ToObject,
+            ],
+            _ => &[],
+        }
+    }
+
+    /// Bezeichnung des Auswahlfelds `i` (ab 0); hinter den Feldern der Methode das Objekt von
+    /// „Auf Objekt“.
+    pub fn slot_label(self, i: usize) -> String {
+        if i >= self.slots().len() {
+            return tr!("plane-slot-object");
+        }
+        match (self, i) {
+            (PointCommand::AtPoint, _) => tr!("axis-slot-point"),
+            (PointCommand::TwoEdges, 0) => tr!("plane-slot-first-edge"),
+            (PointCommand::TwoEdges, _) => tr!("plane-slot-second-edge"),
+            (PointCommand::ThreePlanes, 0) => tr!("plane-slot-first-plane"),
+            (PointCommand::ThreePlanes, 1) => tr!("plane-slot-second-plane"),
+            (PointCommand::ThreePlanes, _) => tr!("point-slot-third-plane"),
+            (PointCommand::Center, _) => tr!("plane-slot-object"),
+            (PointCommand::EdgePlane, 0) => tr!("axis-slot-edge"),
+            (PointCommand::EdgePlane, _) => tr!("plane-slot-plane"),
+            (PointCommand::AlongPath, _) => tr!("plane-slot-path"),
         }
     }
 }
@@ -125,16 +194,19 @@ pub fn property_rows(state: &AppState, def: &PointDef) -> Vec<(String, String)> 
                 ),
             };
             rows.push((tr!("construct-extent"), extent.label()));
+            // „Auf Objekt“: Die Lage gibt das Objekt, ein Zahlenfeld gibt es nicht. Sonst heißt
+            // der Wert wie bei der Ebene entlang Pfad „Abstand“, auch als Anteil.
             if let PathExtent::ToObject(p) = mode {
                 rows.push((
                     tr!("plane-slot-object"),
                     describe(state, &SlotValue::Point(p.clone())),
                 ));
+            } else {
+                rows.push((
+                    tr!("construct-extent-distance"),
+                    crate::formula_field::unit_value(*value, unit),
+                ));
             }
-            rows.push((
-                tr!("construct-extent-distance"),
-                crate::formula_field::unit_value(*value, unit),
-            ));
         }
     }
     rows

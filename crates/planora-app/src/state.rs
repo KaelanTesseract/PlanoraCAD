@@ -4909,6 +4909,54 @@ impl AppState {
         Ok(())
     }
 
+    /// Legt einen Konstruktionspunkt „Punkt N“ mit der Definition `def` und der Formel seines
+    /// Werts (entlang Pfad) am Marker an (TP 7 E2): ein Schritt. Lässt sich der Punkt nicht
+    /// berechnen, bleibt er mit Fehlerstatus stehen (wie Ebenen und Achsen), die Meldung steht in
+    /// `message`.
+    pub fn add_point(
+        &mut self,
+        def: planora_feature::PointDef,
+        formulas: Formulas,
+    ) -> Result<FeatureId, String> {
+        self.try_close_sketch()?;
+        let kind = FeatureKind::Point(planora_feature::PointFeature { def });
+        self.add_feature_with(None, kind, formulas)
+    }
+
+    /// Ändert den Konstruktionspunkt `id` auf `def` mit `formulas` (Fenster „Bearbeiten“): ein
+    /// Schritt; unverändert keiner. Lässt sich der Punkt danach nicht berechnen, steht der Grund
+    /// in `message` und im Baum.
+    pub fn update_point(
+        &mut self,
+        id: FeatureId,
+        def: planora_feature::PointDef,
+        formulas: Formulas,
+    ) -> Result<(), String> {
+        if !self
+            .document
+            .feature(id)
+            .is_some_and(|f| matches!(f.kind, FeatureKind::Point(_)))
+        {
+            return self.fail(tr!("state-point-not-found"));
+        }
+        self.end_sketch_for(None)?;
+        let kind = FeatureKind::Point(planora_feature::PointFeature { def });
+        if let Err(e) = self
+            .document
+            .update_with_formulas(id, |k| *k = kind, formulas)
+        {
+            return self.fail(tr!("edit-rejected", error = e.to_string()));
+        }
+        self.message = None;
+        self.refresh();
+        if let Some(f) = self.document.feature(id)
+            && let FeatureStatus::Error(e) = &f.status
+        {
+            self.message = Some(tr!("tree-status-line", name = &f.name, error = e));
+        }
+        Ok(())
+    }
+
     /// Ändert die Konstruktionsebene `id` auf `pf` (Definition, Versatz, Größe) mit `formulas`
     /// (Fenster „Bearbeiten“): ein Schritt. Lässt sich die Ebene danach nicht berechnen, steht der
     /// Grund in `message` und im Baum; das gilt trotzdem als übernommen.

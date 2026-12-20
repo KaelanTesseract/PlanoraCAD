@@ -258,6 +258,9 @@ pub enum SlotKind {
     ReferencePoint,
     /// Ebene, ebene Fläche oder Zylinder- bzw. Kegelfläche (Lotrechte Ebene).
     PerpFace,
+    /// Mittelpunkt-Objekt (Punkt in der Mitte, TP 7 E2): Kreis-, Bogen- oder Ellipsenkante,
+    /// Skizzenkreis, -bogen oder -ellipse, Kugel- oder Torusfläche.
+    CenterObject,
 }
 
 impl SlotKind {
@@ -281,9 +284,19 @@ impl SlotKind {
                 points: false,
                 ..PickFilter::EDGES
             },
+            // Punkt: Ecken, Skizzenpunkte und Konstruktionspunkte (TP 7 E2).
             SlotKind::Point | SlotKind::ReferencePoint => PickFilter {
                 sketch_points: true,
+                points: true,
                 ..PickFilter::VERTICES
+            },
+            // Mittelpunkt-Objekt: Kanten und Skizzenkurven (Kreise) sowie Flächen (Kugel, Torus).
+            SlotKind::CenterObject => PickFilter {
+                sketch_curves: true,
+                faces: true,
+                axes: false,
+                points: false,
+                ..PickFilter::EDGES
             },
         }
     }
@@ -302,6 +315,7 @@ impl SlotKind {
             SlotKind::Path => tr!("plane-pick-path"),
             SlotKind::ReferencePoint => tr!("plane-pick-reference-point"),
             SlotKind::PerpFace => tr!("plane-pick-perp-face"),
+            SlotKind::CenterObject => tr!("point-pick-center"),
         }
     }
 }
@@ -351,6 +365,8 @@ pub struct PlanePick {
     pub grip: Option<PlaneGrip>,
     /// Zweiter Griff, der gleichzeitig steht (Querschnittanalyse: Abstand und Winkel).
     pub second: Option<PlaneGrip>,
+    /// Vorschau eines Konstruktionspunkts (in der Hervorhebungsfarbe gezeichnet, TP 7 E2).
+    pub point_preview: Option<DVec3>,
 }
 
 /// Die bearbeitete Ebene.
@@ -965,6 +981,38 @@ impl PlaneDialog {
         self.slots = slots;
     }
 
+    /// Was beim Wechsel zum Typ „Punkt“ mitgeht (Größe, Zahl, Objekt, Tangentenkette).
+    pub(crate) fn carry(&self) -> crate::construct_dialog::Carry {
+        crate::construct_dialog::Carry {
+            extent: self.extent,
+            number: self.number_field().map(|(_, u)| (self.text.clone(), u)),
+            reference: self.reference_slot(),
+            tangent_chain: self.tangent_chain,
+        }
+    }
+
+    /// Übernimmt, was vom Typ „Punkt“ mitkommt, soweit die Methode es hat: die Größe samt
+    /// Objekt und die Zahl bei gleicher Einheit.
+    pub(crate) fn take_carry(&mut self, c: crate::construct_dialog::Carry) {
+        self.tangent_chain = c.tangent_chain;
+        if let Some(e) = c.extent
+            && self.command.extents().contains(&e)
+        {
+            self.set_extent(e);
+            if e == ExtentChoice::ToObject {
+                let n = self.command.slots().len();
+                self.slots[n] = c.reference;
+                self.active = crate::construct_dialog::first_empty(&self.slots);
+            }
+        }
+        if let (Some((text, unit)), Some((_, own))) = (c.number, self.number_field())
+            && unit == own
+        {
+            self.text = text;
+            self.text_unit = unit;
+        }
+    }
+
     /// Zusätzlicher Versatz der Ebene (mm) und ihre Größe.
     pub fn offset_and_size(&self) -> (f64, PlaneSize) {
         (self.offset, self.size)
@@ -1137,82 +1185,14 @@ impl PlaneDialog {
         })
     }
 
-    /// Pfad aus einem Klick: Körperkante oder Skizzenkurve (mit Tangentenkette, wenn das
-    /// Häkchen steht) oder eine Konstruktionsachse.
+    /// Pfad aus einem Klick (siehe [`path_of_click`]).
     fn path_of_click(&self, state: &AppState, click: PlaneClick) -> Result<SlotValue, Msg> {
-        let wrong = || crate::msg!("plane-wrong-pick", what = SlotKind::Path.prompt());
-        match click {
-            PlaneClick::View(Pick::Edge(e)) => {
-                if state.is_mesh(e.body) {
-                    return Err(crate::msg!("plane-mesh"));
-                }
-                let solid = &state
-                    .bodies
-                    .get(e.body)
-                    .ok_or_else(|| crate::msg!("state-body-not-found"))?
-                    .solid;
-                let r = EdgeRef::from_edge(solid, e.edge, &state.kernel.tolerance)
-                    .map_err(|e| Msg::Raw(e.to_string()))?;
-                self.build_path(state, AxisEdgeRef::Body(r))
-            }
-            PlaneClick::View(Pick::SketchCurve { sketch, curve }) => {
-                let exists = state
-                    .document
-                    .sketch_of(sketch)
-                    .is_some_and(|sk| sk.curve_world(curve).is_some());
-                if !exists {
-                    return Err(wrong());
-                }
-                self.build_path(state, AxisEdgeRef::Sketch { sketch, curve })
-            }
-            PlaneClick::View(Pick::Axis(id)) => {
-                if state.document.axis_line(id).is_some() {
-                    Ok(SlotValue::Path(PathRef::Axis(AxisRef::Construction(id))))
-                } else {
-                    Err(crate::msg!("axis-pick-failed"))
-                }
-            }
-            _ => Err(wrong()),
-        }
+        path_of_click(state, click, self.tangent_chain)
     }
 
-    /// Pfad ab der angeklickten Kante `first` (sie bleibt vorn und gibt die Laufrichtung vor);
-    /// mit Häkchen „Tangentenkette“ samt allen tangential anschließenden Kanten.
+    /// Pfad ab der Kante `first` (siehe [`build_path`]).
     fn build_path(&self, state: &AppState, first: AxisEdgeRef) -> Result<SlotValue, Msg> {
-        let raw = |e: planora_feature::FeatureError| Msg::Raw(e.to_string());
-        if !self.tangent_chain {
-            return Ok(SlotValue::Path(PathRef::Edges(vec![first])));
-        }
-        let tol = state.kernel.tolerance;
-        let edges = match &first {
-            AxisEdgeRef::Body(r) => {
-                let all = solids(state);
-                let found = planora_feature::refs::resolve_edge(&all, r, &tol).map_err(raw)?;
-                let solid = all[found.body];
-                let mut edges = vec![first.clone()];
-                for id in planora_kernel::blend::chain::tangent_chain(solid, found.edge) {
-                    if id != found.edge {
-                        let e = EdgeRef::from_edge(solid, id, &tol)
-                            .map_err(|e| Msg::Raw(e.to_string()))?;
-                        edges.push(AxisEdgeRef::Body(e));
-                    }
-                }
-                edges
-            }
-            AxisEdgeRef::Sketch { sketch, curve } => {
-                let sk = state.document.sketch_of(*sketch).ok_or_else(|| {
-                    crate::msg!("plane-wrong-pick", what = SlotKind::Path.prompt())
-                })?;
-                planora_feature::sketch_tangent_chain(sk, *curve)
-                    .into_iter()
-                    .map(|curve| AxisEdgeRef::Sketch {
-                        sketch: *sketch,
-                        curve,
-                    })
-                    .collect()
-            }
-        };
-        Ok(SlotValue::Path(PathRef::Edges(edges)))
+        build_path(state, first, self.tangent_chain)
     }
 
     /// Definition und Formeln aus den Feldern; ein leeres Feld oder eine ungültige Zahl ergibt
@@ -1509,6 +1489,7 @@ impl PlaneDialog {
             axis_preview: None,
             grip,
             second,
+            point_preview: None,
         });
         self.previewed = Some(result.as_ref().map(|_| ()).map_err(Clone::clone));
         result
@@ -1736,7 +1717,11 @@ pub(crate) fn extra_choice(ui: &mut egui::Ui, kind: SlotKind) -> Option<SlotValu
                 chosen = Some(SlotValue::Point(PointRef::Origin));
             }
         }
-        SlotKind::Face | SlotKind::Revolved | SlotKind::FacePoint | SlotKind::Edge => {}
+        SlotKind::Face
+        | SlotKind::Revolved
+        | SlotKind::FacePoint
+        | SlotKind::Edge
+        | SlotKind::CenterObject => {}
     }
     chosen
 }
@@ -1916,6 +1901,49 @@ pub(crate) fn convert_raw(
                 Err(wrong())
             }
         }
+        // Konstruktionspunkt (TP 7 E2): nur ein fehlerfreier hat eine Lage, die als Bezug taugt.
+        (SlotKind::Point, PlaneClick::View(Pick::Point(id))) => {
+            if state.document.point_pos(id).is_some() {
+                Ok(SlotValue::Point(PointRef::Construction(id)))
+            } else {
+                Err(crate::msg!("point-pick-failed"))
+            }
+        }
+        // Mittelpunkt-Objekt: Kreis-, Bogen- oder Ellipsenkante.
+        (SlotKind::CenterObject, PlaneClick::View(Pick::Edge(e))) => {
+            let solid = solid_of(e.body)?;
+            let round = solid.edges.get(e.edge).is_some_and(|edge| {
+                matches!(edge.curve, Curve::Circle { .. } | Curve::Ellipse { .. })
+            });
+            if !round {
+                return Err(wrong());
+            }
+            EdgeRef::from_edge(solid, e.edge, &tol)
+                .map(|r| SlotValue::Edge(AxisEdgeRef::Body(r)))
+                .map_err(|e| Msg::Raw(e.to_string()))
+        }
+        // … Skizzenkreis, -bogen oder -ellipse.
+        (SlotKind::CenterObject, PlaneClick::View(Pick::SketchCurve { sketch, curve })) => {
+            match sketch_curve(sketch, curve) {
+                Some(Curve::Circle { .. } | Curve::Ellipse { .. }) => {
+                    Ok(SlotValue::Edge(AxisEdgeRef::Sketch { sketch, curve }))
+                }
+                _ => Err(wrong()),
+            }
+        }
+        // … Kugel- oder Torusfläche.
+        (SlotKind::CenterObject, PlaneClick::View(Pick::Face(f))) => {
+            let solid = solid_of(f.body)?;
+            let round = solid.faces.get(f.face).is_some_and(|face| {
+                matches!(face.surface, Surface::Sphere { .. } | Surface::Torus { .. })
+            });
+            if !round {
+                return Err(wrong());
+            }
+            FaceRef::from_face(solid, f.face, &tol)
+                .map(SlotValue::Face)
+                .map_err(|e| Msg::Raw(e.to_string()))
+        }
         _ => Err(wrong()),
     }
 }
@@ -1986,4 +2014,92 @@ pub(crate) fn is_later(state: &AppState, editing: Option<FeatureId>, id: Feature
         (Some(a), Some(b)) => a >= b,
         _ => true,
     }
+}
+
+/// Pfad aus einem Klick: Körperkante oder Skizzenkurve (mit Tangentenkette, wenn
+/// `tangent_chain`) oder eine Konstruktionsachse. Gemeinsam für Ebene und Punkt entlang Pfad.
+pub(crate) fn path_of_click(
+    state: &AppState,
+    click: PlaneClick,
+    tangent_chain: bool,
+) -> Result<SlotValue, Msg> {
+    let wrong = || crate::msg!("plane-wrong-pick", what = SlotKind::Path.prompt());
+    match click {
+        PlaneClick::View(Pick::Edge(e)) => {
+            if state.is_mesh(e.body) {
+                return Err(crate::msg!("plane-mesh"));
+            }
+            let solid = &state
+                .bodies
+                .get(e.body)
+                .ok_or_else(|| crate::msg!("state-body-not-found"))?
+                .solid;
+            let r = EdgeRef::from_edge(solid, e.edge, &state.kernel.tolerance)
+                .map_err(|e| Msg::Raw(e.to_string()))?;
+            build_path(state, AxisEdgeRef::Body(r), tangent_chain)
+        }
+        PlaneClick::View(Pick::SketchCurve { sketch, curve }) => {
+            let exists = state
+                .document
+                .sketch_of(sketch)
+                .is_some_and(|sk| sk.curve_world(curve).is_some());
+            if !exists {
+                return Err(wrong());
+            }
+            build_path(state, AxisEdgeRef::Sketch { sketch, curve }, tangent_chain)
+        }
+        PlaneClick::View(Pick::Axis(id)) => {
+            if state.document.axis_line(id).is_some() {
+                Ok(SlotValue::Path(PathRef::Axis(AxisRef::Construction(id))))
+            } else {
+                Err(crate::msg!("axis-pick-failed"))
+            }
+        }
+        _ => Err(wrong()),
+    }
+}
+
+/// Pfad ab der angeklickten Kante `first` (sie bleibt vorn und gibt die Laufrichtung vor);
+/// mit Häkchen „Tangentenkette“ samt allen tangential anschließenden Kanten. Gemeinsam für
+/// Ebene und Punkt entlang Pfad.
+pub(crate) fn build_path(
+    state: &AppState,
+    first: AxisEdgeRef,
+    tangent_chain: bool,
+) -> Result<SlotValue, Msg> {
+    let raw = |e: planora_feature::FeatureError| Msg::Raw(e.to_string());
+    if !tangent_chain {
+        return Ok(SlotValue::Path(PathRef::Edges(vec![first])));
+    }
+    let tol = state.kernel.tolerance;
+    let edges = match &first {
+        AxisEdgeRef::Body(r) => {
+            let all = solids(state);
+            let found = planora_feature::refs::resolve_edge(&all, r, &tol).map_err(raw)?;
+            let solid = all[found.body];
+            let mut edges = vec![first.clone()];
+            for id in planora_kernel::blend::chain::tangent_chain(solid, found.edge) {
+                if id != found.edge {
+                    let e =
+                        EdgeRef::from_edge(solid, id, &tol).map_err(|e| Msg::Raw(e.to_string()))?;
+                    edges.push(AxisEdgeRef::Body(e));
+                }
+            }
+            edges
+        }
+        AxisEdgeRef::Sketch { sketch, curve } => {
+            let sk = state
+                .document
+                .sketch_of(*sketch)
+                .ok_or_else(|| crate::msg!("plane-wrong-pick", what = SlotKind::Path.prompt()))?;
+            planora_feature::sketch_tangent_chain(sk, *curve)
+                .into_iter()
+                .map(|curve| AxisEdgeRef::Sketch {
+                    sketch: *sketch,
+                    curve,
+                })
+                .collect()
+        }
+    };
+    Ok(SlotValue::Path(PathRef::Edges(edges)))
 }

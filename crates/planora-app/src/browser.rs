@@ -3599,6 +3599,19 @@ fn run(state: &mut AppState, action: Action) {
                 );
             }
         }
+        // Konstruktionspunkt des Baums: füllt das aktive Punktfeld des offenen Fensters (TP 7 E2),
+        // wie der Klick auf sein Symbol in der Ansicht.
+        Action::Select(id)
+            if state
+                .document
+                .feature(id)
+                .is_some_and(|f| matches!(f.kind, FeatureKind::Point(_)))
+                && state.plane_pick.as_ref().is_some_and(|p| p.filter.points) =>
+        {
+            if let Some(p) = state.plane_pick.as_mut() {
+                p.clicked = Some(PlaneClick::View(Pick::Point(id)));
+            }
+        }
         Action::Select(id)
             if crate::pull_pick::picking_direction(state)
                 && state

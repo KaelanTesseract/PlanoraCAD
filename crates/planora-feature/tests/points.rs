@@ -825,3 +825,37 @@ fn point_pos_of_other_features_is_none() {
     assert_eq!(d.point_pos(q), None);
     assert_eq!(d.point_pos(FeatureId(9999)), None);
 }
+
+/// TP 7 E2, Task 6: Der Wert entlang Pfad ist ein Formelfeld wie bei der Ebene entlang Pfad
+/// (Proportional als Anteil, Absolut als Abstand); „Auf Objekt“ und die übrigen Punkte haben
+/// keines.
+#[test]
+fn along_path_value_takes_a_formula_like_the_plane() {
+    let path = PathRef::Axis(AxisRef::Standard(StdAxis::X));
+    let along = |mode| {
+        point(PointDef::AlongPath {
+            path: path.clone(),
+            mode,
+            value: 0.0,
+        })
+    };
+    assert_eq!(
+        field_keys(&along(PathExtent::Proportional)),
+        [FieldKey::Anteil]
+    );
+    assert_eq!(
+        field_keys(&along(PathExtent::Absolute)),
+        [FieldKey::Abstand]
+    );
+    assert!(field_keys(&along(PathExtent::ToObject(PointRef::Origin))).is_empty());
+    assert!(field_keys(&point(PointDef::AtPoint(PointRef::Origin))).is_empty());
+    // Die Formel rechnet den Wert, auch negativ (vor dem Anfang, gerade verlängert).
+    let mut d = Document::new();
+    let mut formulas = Formulas::new();
+    formulas.insert(FieldKey::Abstand, "-2*3".to_string());
+    let id = d
+        .add_feature_with_formulas("Punkt 1", along(PathExtent::Absolute), formulas)
+        .unwrap();
+    assert_eq!(d.feature(id).unwrap().status, FeatureStatus::Ok);
+    assert_at(d.point_pos(id).unwrap(), [-6.0, 0.0, 0.0]);
+}
