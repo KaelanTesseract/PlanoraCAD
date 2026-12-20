@@ -4719,6 +4719,28 @@ Die Fusion-Verbindung brach während der Messung ab. Gemessen sind nur Dialogauf
 - Ungemessene Namen im Fenster: „Anzeigegröße“ für Standard/Erweitert (Fusion nennt schon die Ausdehnung „Größe“), „Proportional“/„Absolut“ (Fusion-EN vermutlich „Physical“), „Erste/Zweite Kante“, „Objekt“, „Tangentenkette“; die englischen Namen siehe oben.
 - Entlang Pfad: Ein Wechsel Proportional ↔ Absolut setzt die Zahl auf 0, statt sie umzurechnen; wie Fusion sich hier verhält, ist nicht gemessen.
 - „Erweitert“ füllt die Ansicht, ist aber um den Mittelpunkt der Ebene (Anker wie bei „Standard“) gelegt, nicht um das Ziel der Kamera; liegt die Ebene weit neben dem Bildausschnitt, füllt sie ihn nicht ganz.
-- **MERGE-HINWEIS Dateiformat:** Dieser Zweig springt von 36 auf 38; Format 37 gehört TP 8 (`feature/tp8-auswahl`). Eine Datei mit Format 37 wird hier schon gelesen, TP-8-Daten gingen beim Speichern verloren. Beim Merge von TP 8 muss `format_with` die Ordnung 38 > 37 > 36 abbilden, und die „zu neu“-Tests (jetzt Format 39) sind neu zu prüfen.
+- **Dateiformat nach dem Merge von TP 8:** erledigt (2026-12-20). Ordnung 38 (Ebenen, TP 7) > 37 (Auswahlsätze, TP 8) > 36; „zu neu“ ist Format 39.
 - **Festlegungen E1:** Der Typ ist beim Bearbeiten nicht änderbar (Spec 5.1). „Erweitert“ gilt nur für die Anzeige; „Geometrie einbeziehen“ nimmt das Rechteck der Größe „Standard“. Die Standardgröße behält PlanoraCADs Regel. Die alten Dockplätze der Fenster `plane_*`/`axis_*` gehen einmalig verloren (neuer Schlüssel des gemeinsamen Dialogs).
 - **Esc bei offener Typ-/Methodenliste:** Esc schließt den ganzen Dialog; in Fusion schließt es nur die Liste. Abweichung, noch nicht angeglichen.
+
+## TP 8 – 3D-Auswahl
+
+### Fenster in Dialogfeldern (Task 6): im Handtest gegen Fusion vergleichen
+- **Verrunden/Fase mit Kanten mehrerer Körper:** Die Markierung gehört zu einem Körper (wie beim Klick). Ein Fenster nimmt die Kanten des Körpers der bestehenden Markierung, wenn es welche von ihm fand, sonst die des ersten gefundenen Körpers; Kanten anderer Körper fallen weg. Wechselt der Körper, ersetzen seine Kanten die Markierung (auch mit Umschalt/Strg, wie ein Klick auf einen anderen Körper).
+- **Isokurvenanalyse:** Ein Fenster liefert nach der Regel „gröbste erlaubte Art“ (Spec §5.3) ganze Körper, keine einzelnen Flächen.
+- **Profile von Texten:** Ein Fenster schaltet Profile einzeln, nicht als Textgruppe wie der einfache Klick.
+- **Leeres Fenster im Feld:** Ein Fenster ohne Treffer der Feldart ändert das Feld in keinem Modus, auch Ersetzen leert es nicht (ein verwackelter Klick ins Leere soll keine Markierung löschen; Abschlussprüfung). Gegen Fusion prüfen.
+- **Vorschau im Feld:** Während des Ziehens steht in der Hover-Farbe, was das Fenster findet (bei Profilen in der Hervorhebung der Profilwahl), nicht der künftige Inhalt des Felds nach Umschalt/Strg – wie bei der Modellauswahl.
+
+### Offen für später (Etappe 1 Abschluss, Task 9)
+- **Fehlende Auswahlfilter:** Komponenten, Gelenke und Gelenkursprünge (kommen mit TP 17/18), Abziehbilder, T-Spline-Körper, Netzflächen und -gruppen, Bemaßungen, Features, Skizzenprofile, Skizzenabhängigkeiten, Textauswahl und eigene Grafik: Es gibt sie in PlanoraCAD (noch) nicht oder sie sind keine 3D-Auswahlziele. Konstruktionspunkte gibt es in PlanoraCAD nicht; Konstruktionsebenen und -achsen laufen unter „Konstruktionsgeometrie“.
+- **Befehle „Nach Name“, „Nach Begrenzung“, „Nach Größe“, „Umkehren“** (Auswählen-Menü in Fusion): nicht gebaut; Etappe 1 deckt Klick, Fenster, Freihand, Malen, Priorität, Filter und Auswahlsätze ab.
+- **Klicken und Halten (Überlappungsmenü):** nicht gebaut; die Auswahl hinter dem Vordersten läuft über „Durch alles wählen“ und die Prioritäten.
+- **Mehrfachlöschen einer gemischten Auswahl** (Körper, Skizzen, Ebenen zugleich per Entf): nicht gebaut; Löschen wirkt wie bisher je Art.
+- **Fenster in der Skizze:** unverändert (Rahmen mit Umschalt und linker Taste); die neuen Fensterwerkzeuge gelten nur in der 3D-Ansicht.
+- **Fenster ohne Nahebene:** Fenster und Freihand schneiden nichts an der Nahebene der Kamera ab. Ein Punkt hinter der Kamera ist nie im Bereich, deshalb nimmt die Fensterauswahl (links nach rechts) kein Element mit einem solchen Punkt. Bei der Kreuzung fällt jeder Strich und jedes Dreieck mit einem Punkt hinter der Kamera aus der Prüfung; ein Element, das die Nahebene kreuzt, zählt dann nur über seine Punkte vor der Kamera im Bereich und über seine übrigen Striche und Dreiecke. Ein solches Element kann also fehlen, obwohl sein sichtbarer Teil den Bereich berührt. Gegen Fusion prüfen.
+- **Ordner „Auswahlsätze“ im Baum:** steht derzeit nach „Ursprung“; Fusions Lage im Handtest prüfen.
+- **Ecken über Kante + Ende:** Ein Satz speichert eine Körperecke als Kante plus Ende. Nach einer Neuberechnung kann das Ende kippen und eine andere Ecke treffen.
+- **Ursprungsachsen:** Sie sind nicht anwählbar, deshalb löst `SetItem::OriginAxis` zu nichts auf (still übersprungen); Ursprungsachsen haben kein Menü „Auswahlsatz erstellen“.
+- **Vorgabename eines Auswahlsatzes:** nimmt die kleinste freie Zahl („Auswahlsatz1“, nach Löschen wieder 1); Fusions Zählweise im Handtest prüfen. Englisch ergibt sich daraus „Selection Set1“ ohne Leerzeichen; Fusions Schreibweise prüfen.
+- **Namen im Englischen:** „Select Body/Face/Edge Priority“ und die Filternamen (Bodies, Body Edges, Body Faces, Body Vertices, Work Geometry) an der englischen Fusion-Oberfläche prüfen.

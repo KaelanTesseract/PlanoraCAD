@@ -83,20 +83,9 @@ fn defaults_match_the_spec_table_for_existing_actions() {
         (Action::FeedbackOpen, vec![ctrl_shift(Key::R)]),
         (Action::Undo, vec![ctrl(Key::Z)]),
         (Action::Redo, vec![ctrl(Key::Y), ctrl_shift(Key::Z)]),
-        (
-            Action::ViewPan,
-            vec![
-                drag(MouseButton::Middle, false),
-                drag(MouseButton::Left, true),
-            ],
-        ),
-        (
-            Action::ViewOrbit,
-            vec![
-                drag(MouseButton::Middle, true),
-                drag(MouseButton::Left, false),
-            ],
-        ),
+        // TP 8: Linksziehen wählt; Drehen und Schwenken nur noch mit der Mitte (wie Fusion).
+        (Action::ViewPan, vec![drag(MouseButton::Middle, false)]),
+        (Action::ViewOrbit, vec![drag(MouseButton::Middle, true)]),
         (Action::ViewZoom, vec![wheel(), ctrl_wheel()]),
         // Skizzen 9: „DXF einfügen“ und „SVG einfügen“ gelten auch in der offenen Skizze.
         (Action::InsertDxf, vec![]),

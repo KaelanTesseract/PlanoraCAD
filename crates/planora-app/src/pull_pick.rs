@@ -169,6 +169,11 @@ fn convert(state: &AppState, pick: Pick) -> Option<DirectionRef> {
                 .ok()
                 .map(DirectionRef::Edge)
         }
-        Pick::Vertex { .. } | Pick::SketchCurve { .. } | Pick::SketchPoint { .. } => None,
+        Pick::Vertex { .. }
+        | Pick::SketchCurve { .. }
+        | Pick::SketchPoint { .. }
+        | Pick::Body(_)
+        | Pick::OriginPlane(_)
+        | Pick::Canvas(_) => None,
     }
 }

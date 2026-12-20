@@ -447,7 +447,7 @@ fn import_is_all_or_nothing() {
     s.selected_feature = Some(s.document.features()[0].id);
     assert_eq!(s.import_step(Vec::new()), Ok(Vec::new()));
     assert_eq!(s.document.edit_count(), edits);
-    assert_eq!(s.selection, Some(pick), "Auswahl bleibt");
+    assert_eq!(s.primary_pick(), Some(pick), "Auswahl bleibt");
     assert_eq!(s.selected_body, Some(0));
     assert_eq!(s.selected_feature, Some(s.document.features()[0].id));
 }
@@ -488,7 +488,7 @@ fn names_selection_camera() {
         .map(|id| s.body_index(first(*id)).unwrap())
         .collect();
     assert_eq!(s.selected_body, Some(new[0]), "der erste ist gewählt");
-    assert_eq!(s.selection, None);
+    assert_eq!(s.primary_pick(), None);
     assert_eq!(s.selected_feature, None);
     let (lo, hi) = new.iter().map(|i| s.bodies[*i].bounds).fold(
         (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)),
@@ -921,7 +921,7 @@ fn import_clears_picks_and_hover() {
         shape(&box_at(DVec3::new(50.0, 0.0, 0.0))),
     )])
     .unwrap();
-    assert_eq!(s.selection, None);
+    assert_eq!(s.primary_pick(), None);
     assert_eq!(s.hover, None);
 }
 

@@ -128,6 +128,7 @@ fn profile_pick_adds_fills() {
         selected: vec![],
         hover: vec![],
         clicked: None,
+        window: None,
     });
     let out = strokes(&s, 1.0);
     assert!(

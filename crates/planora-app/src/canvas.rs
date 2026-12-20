@@ -28,7 +28,7 @@ use glam::Vec2;
 use planora_feature::{CanvasFeature, CanvasImage, FeatureId, FeatureKind};
 use planora_i18n::tr;
 use planora_math::{DVec3, Frame};
-use planora_render::{CanvasDraw, CanvasTexture, Ray, canvas_hit};
+use planora_render::{CanvasDraw, CanvasTexture, Pick, Ray, canvas_hit};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -319,12 +319,29 @@ impl AppState {
         Ok(())
     }
 
-    /// Wählt die Leinwand `id` (wie ein Klick auf ihre Zeile im Baum).
+    /// Wählt die Leinwand `id` (wie ein Klick auf ihre Zeile im Baum); sie steht als einziges
+    /// Element in der Auswahl (TP 8).
     pub fn select_canvas(&mut self, id: FeatureId) {
-        self.set_selection(None);
-        self.selected_feature = Some(id);
-        self.selected_body = None;
+        self.select_canvas_with(id, crate::selection::SelectMode::Replace);
+    }
+
+    /// Wie [`Self::select_canvas`], aber Strg schaltet um und Umschalt fügt hinzu.
+    pub fn select_canvas_with(&mut self, id: FeatureId, mode: crate::selection::SelectMode) {
+        self.apply_selection(&[Pick::Canvas(id)], mode);
+        if self.primary_pick() == Some(Pick::Canvas(id)) {
+            self.selected_feature = Some(id);
+            self.selected_body = None;
+        }
         self.drawing_ui.selected_drawing = None;
+    }
+
+    /// Die gezeichneten, wählbaren Leinwände mit ihren vier Ecken (Fenster und Freihand, TP 8).
+    pub(crate) fn selectable_canvas_quads(&self) -> Vec<(FeatureId, [DVec3; 4])> {
+        self.drawn_canvases()
+            .into_iter()
+            .filter(|d| d.selectable)
+            .filter_map(|d| Some((d.id?, d.corners)))
+            .collect()
     }
 
     /// Alle Leinwände, die jetzt zu sehen sind: eingeblendet und berechnet, beim Bearbeiten statt
@@ -487,6 +504,14 @@ pub fn canvas_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
         && Some(h) != selected
     {
         ids.push(h);
+    }
+    // Leinwände in der Vorschau einer laufenden Ziehauswahl (TP 8).
+    for p in state.drag_preview() {
+        if let Pick::Canvas(id) = *p
+            && !ids.contains(&id)
+        {
+            ids.push(id);
+        }
     }
     ids.into_iter()
         .flat_map(|id| outline(state, rect, id))

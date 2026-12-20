@@ -1890,6 +1890,16 @@ fn history_step(ws: &mut Workspace, undo: bool) {
     {
         return;
     }
+    // Ebenso das Umbenennen eines Auswahlsatzes in seiner Browserzeile (TP 8).
+    if ws
+        .active_tab_mut()
+        .state
+        .selection_set_rename
+        .take()
+        .is_some()
+    {
+        return;
+    }
     // Eine Regel wie in Fusion: Rückgängig (und Wiederholen) bricht zuerst alles Laufende ab –
     // einen offenen langen Schritt eines Plug-ins (verworfen) und die Werkzeuge der Zeichenfläche
     // (`tool-ended(cancelled)`, nur lesend, hinterlässt nichts). Wurde etwas abgebrochen, endet
@@ -2463,6 +2473,106 @@ pub fn insert_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     }
 }
 
+/// Menü „Auswählen“ (TP 8, Spec §5.4) wie in Fusion: die drei Werkzeuge der Ziehauswahl mit
+/// Häkchen am aktiven, Untermenü „Auswahlpriorität“ (Körper, Fläche, Kante; Häkchen an der
+/// aktiven, erneut gewählt hebt sie auf) und Untermenü „Auswahlfilter“ (oben „Durch alles
+/// wählen“ und „Alles auswählen“, dann je Art ein Häkchen). Alles gilt für alle Tabs und wird
+/// nicht gespeichert.
+#[doc(hidden)]
+pub fn select_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
+    use crate::select_filter::{Priority, SelectTool};
+    let tools = ws.active_tab().state.tools.clone();
+    let hint = |ws: &Workspace, a| keymap::shortcut_hint(&ws.keymap, a);
+    for (tool, action) in [
+        (SelectTool::Window, Action::SelectWindow),
+        (SelectTool::Freehand, Action::SelectFreehand),
+        (SelectTool::Paint, Action::SelectPaint),
+    ] {
+        if check_entry(ui, tools.tool == tool, &action.label(), hint(ws, action)) {
+            commands::run_action(ws, action);
+            ui.close();
+        }
+    }
+    ui.separator();
+    ui.menu_button(tr!("menu-select-priority"), |ui| {
+        for (priority, action) in [
+            (Priority::Body, Action::SelectPriorityBody),
+            (Priority::Face, Action::SelectPriorityFace),
+            (Priority::Edge, Action::SelectPriorityEdge),
+        ] {
+            let on = tools.priority == Some(priority);
+            if check_entry(ui, on, &action.label(), hint(ws, action)) {
+                commands::run_action(ws, action);
+                ui.close();
+            }
+        }
+    });
+    ui.menu_button(tr!("menu-select-filters"), |ui| {
+        select_filter_entries(ui, ws)
+    });
+}
+
+/// Einträge des Untermenüs „Auswahlfilter“. Ein geänderter Filter hebt eine aktive Priorität auf
+/// (der Nutzer stellt den Filter selbst ein); „Durch alles wählen“ ist keine Art und lässt sie.
+fn select_filter_entries(ui: &mut egui::Ui, ws: &mut Workspace) {
+    use crate::select_filter::SelectFilter;
+    let tools = ws.active_tab().state.tools.clone();
+    let through_keys = keymap::shortcut_hint(&ws.keymap, Action::SelectThrough);
+    if check_entry(
+        ui,
+        tools.filter.through,
+        &Action::SelectThrough.label(),
+        through_keys,
+    ) {
+        commands::run_action(ws, Action::SelectThrough);
+    }
+    // „Alles auswählen“: alle Arten an (wie in Fusion ein Befehl, kein Schalter).
+    if entry(ui, true, egui::Button::new(tr!("select-filter-all"))).clicked() {
+        let mut next = tools.clone();
+        next.set_priority(None);
+        next.filter.all_on();
+        ws.active_tab_mut().state.set_tools(next);
+    }
+    ui.separator();
+    type Field = fn(&mut SelectFilter) -> &mut bool;
+    let rows: [(String, Field); 9] = [
+        (tr!("select-filter-bodies"), |f| &mut f.bodies),
+        (tr!("select-filter-body-edges"), |f| &mut f.body_edges),
+        (tr!("select-filter-body-faces"), |f| &mut f.body_faces),
+        (tr!("select-filter-body-vertices"), |f| &mut f.body_vertices),
+        (tr!("select-filter-canvas"), |f| &mut f.canvas),
+        (tr!("select-filter-mesh-bodies"), |f| &mut f.mesh_bodies),
+        (tr!("select-filter-sketch-curves"), |f| &mut f.sketch_curves),
+        (tr!("select-filter-sketch-points"), |f| &mut f.sketch_points),
+        (tr!("select-filter-construction"), |f| &mut f.construction),
+    ];
+    for (label, field) in rows {
+        let mut filter = tools.filter;
+        let on = *field(&mut filter);
+        if check_entry(ui, on, &label, String::new()) {
+            let mut next = tools.clone();
+            *field(&mut next.filter) = !on;
+            next.priority = None;
+            next.saved = None;
+            ws.active_tab_mut().state.set_tools(next);
+        }
+    }
+}
+
+/// Menüeintrag mit Häkchen und rechts der Taste `keys` (leer: keine); `true`, wenn angeklickt.
+fn check_entry(ui: &mut egui::Ui, checked: bool, label: &str, keys: String) -> bool {
+    ui.horizontal(|ui| {
+        let mut on = checked;
+        let clicked = ui.checkbox(&mut on, label).clicked();
+        if !keys.is_empty() {
+            ui.add_space(16.0);
+            ui.label(egui::RichText::new(keys).font(theme::kbd_font()).weak());
+        }
+        clicked
+    })
+    .inner
+}
+
 /// Menüeintrag (gesperrt, wenn nicht `enabled`) mit sichtbarem Tastaturfokus: die Einträge haben
 /// keinen Rand, der Fokus zeigt sich als 2-px-Ring in Akzentfarbe.
 fn entry(ui: &mut egui::Ui, enabled: bool, widget: impl egui::Widget) -> egui::Response {
@@ -2648,6 +2758,8 @@ pub(crate) fn menu_bar_measured(
             ui.add_enabled_ui(!read_only, |ui| {
                 ui.menu_button(tr!("menu-insert"), |ui| insert_menu(ui, ws));
             });
+            // „Auswählen“ ändert nichts am Dokument: auch in alten Versionen bedienbar (TP 8).
+            ui.menu_button(tr!("menu-select"), |ui| select_menu(ui, ws));
             // Zeichnungen lassen sich auch in alten Versionen öffnen, aber nicht anlegen.
             ui.menu_button(tr!("menu-drawing"), |ui| {
                 let tab = ws.active_tab_mut();
@@ -2773,7 +2885,7 @@ fn sketch_target(state: &AppState) -> Option<planora_feature::FeatureId> {
 /// Gewählte ebene Körperfläche oder Skizzenkurve, die „Extrudieren“ als Profil nimmt (TP 5a,
 /// wie Fusion): Feature (Körper bzw. Skizze) und die Wahl.
 pub fn extrude_pick(state: &AppState) -> Option<(planora_feature::FeatureId, Pick)> {
-    match state.selection? {
+    match state.primary_pick()? {
         Pick::Face(f) if !state.is_mesh(f.body) => {
             let b = state.bodies.get(f.body)?;
             planora_sketch::plane_of_face(&b.solid, f.face)?;
@@ -3830,6 +3942,8 @@ impl eframe::App for PlanoraApp {
         // Schon vor der Statuszeile, damit sie im Bild, in dem die Meldung erscheint, nicht
         // „Update verfügbar“ zeigt.
         self.auto_open_update_notice();
+        // Esc einer laufenden Ziehauswahl bricht nur sie ab, vor Tasten und Dialogen (TP 8).
+        crate::select_drag::take_escape(&ctx, &mut self.ws.active_tab_mut().state);
         if !self.input_locked() {
             self.shortcuts(&ctx);
         }

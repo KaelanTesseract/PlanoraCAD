@@ -220,7 +220,10 @@ fn a_moved_body_keeps_its_name_kind_and_selection() {
         Some(0),
         "Auswahl folgt dem verschobenen Körper"
     );
-    assert_eq!(s.selection, Some(Pick::Face(FaceRef { body: 0, face })));
+    assert_eq!(
+        s.primary_pick(),
+        Some(Pick::Face(FaceRef { body: 0, face }))
+    );
     assert_eq!(s.bodies[1].name, "Zylinder 1", "Reihenfolge bleibt");
     // Umbenennen trifft das erzeugende Feature, nicht das Verschieben
     let id = s.naming_feature(0).unwrap();

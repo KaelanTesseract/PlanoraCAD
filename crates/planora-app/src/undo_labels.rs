@@ -21,6 +21,7 @@ pub fn describe_change(before: &Snapshot, after: &Snapshot) -> String {
     parameters(before, after)
         .or_else(|| features(before, after))
         .or_else(|| timeline_groups(before, after))
+        .or_else(|| selection_sets(before, after))
         .or_else(|| drawings(before, after))
         .or_else(|| sketch_groups(before, after))
         .or_else(|| (before.project_info != after.project_info).then_some(tr!("undo-sheet-info")))
@@ -358,6 +359,28 @@ fn timeline_groups(before: &Snapshot, after: &Snapshot) -> Option<String> {
         return Some(tr!("undo-timeline-group-rename"));
     }
     Some(tr!("undo-timeline-move"))
+}
+
+/// Auswahlsätze (TP 8): mehr Sätze „Auswahlsatz erstellen“, weniger „Auswahlsatz löschen“, ein
+/// anderer Name „Auswahlsatz umbenennen“, sonst (andere Elemente) „Auswahlsatz aktualisieren“.
+fn selection_sets(before: &Snapshot, after: &Snapshot) -> Option<String> {
+    let (b, a) = (&before.selection_sets.sets, &after.selection_sets.sets);
+    if b == a {
+        return None;
+    }
+    if a.len() > b.len() {
+        return Some(tr!("undo-selection-set-create"));
+    }
+    if a.len() < b.len() {
+        return Some(tr!("undo-selection-set-delete"));
+    }
+    let renamed = b
+        .iter()
+        .any(|x| a.iter().any(|y| y.id == x.id && y.name != x.name));
+    if renamed {
+        return Some(tr!("undo-selection-set-rename"));
+    }
+    Some(tr!("undo-selection-set-update"))
 }
 
 fn has(list: &[SnapshotFeature], f: &SnapshotFeature) -> bool {

@@ -738,6 +738,30 @@ timeline-group-name-empty = The group name must not be empty.
 timeline-group-name-long = The group name must be at most { $max } characters long.
 timeline-group-unknown = This group does not exist.
 timeline-group-ids-used = No more timeline groups can be created.
+selection-set-name-stem = Selection Set
+selection-set-ids-broken = The selection set IDs are damaged.
+selection-set-name-empty = The selection set name must not be empty.
+selection-set-name-long = The selection set name must be at most { $max } characters long.
+selection-set-ids-used = No more selection sets can be created.
+selection-set-unknown = This selection set does not exist.
+selection-set-create = Create Selection Set
+selection-set-select = Select
+selection-set-update = Update
+selection-set-nothing-selected = Nothing is selected.
+selection-set-skipped = { $n ->
+    [one] 1 item without a stable reference was left out.
+   *[other] { $n } items without a stable reference were left out.
+}
+selection-set-missing = { $n ->
+    [one] 1 item not found
+   *[other] { $n } items not found
+}
+selection-set-rename-label = Selection set name
+tree-folder-selection-sets = Selection Sets
+undo-selection-set-create = Create Selection Set
+undo-selection-set-update = Update Selection Set
+undo-selection-set-rename = Rename Selection Set
+undo-selection-set-delete = Delete Selection Set
 feature-tg-too-many = Too many timeline groups ({ $count }, at most { $max }).
 feature-tg-twice = The timeline group ID { $id } appears more than once.
 feature-tg-next = The next ID of the timeline groups ({ $next }) must be above { $id }.
@@ -3722,6 +3746,7 @@ proj-feat-plugin-sections = Plug-in data
 proj-feat-materials = Material and center of mass analyses
 proj-feat-appearances = Appearances
 proj-feat-timeline-groups = Timeline groups
+proj-feat-selection-sets = Selection sets
 proj-feat-section-analyses = Section analyses
 proj-section-bad-angle = The section "{ $name }" has an angle outside −180 to 180 degrees.
 proj-zebra-bad = The zebra analysis “{ $name }” has invalid values.
@@ -3730,6 +3755,11 @@ proj-min-radius-bad = The minimum radius analysis “{ $name }” has invalid va
 proj-draft-bad = The draft analysis “{ $name }” has invalid values.
 proj-access-bad = The accessibility analysis “{ $name }” has invalid values.
 proj-l-timeline-groups = Timeline groups
+proj-l-selection-sets = Selection sets
+proj-selection-set-name = Selection set { $n } has no name.
+proj-selection-set-name-long = The name of selection set { $n } is too long (at most { $max } characters).
+proj-selection-set-id = Selection set { $n } has an invalid or duplicate ID.
+proj-selection-set-counter = The selection set counter is smaller than one of their IDs.
 proj-timeline-group-name = Timeline group { $n } has no name.
 proj-timeline-group-name-long = The name of timeline group { $n } is too long (at most { $max } characters).
 proj-timeline-group-empty = Timeline group { $n } has no steps.
@@ -4142,6 +4172,28 @@ menu-insert-canvas = Canvas …
 action-insert-dxf = Insert DXF
 action-insert-svg = Insert SVG
 action-insert-canvas = Canvas
+
+## Menu "Select" (TP 8)
+menu-select = Select
+menu-select-priority = Selection Priority
+menu-select-filters = Selection Filters
+action-select-window = Window Selection
+action-select-freehand = Freeform Selection
+action-select-paint = Paint Selection
+action-select-priority-body = Select Body Priority
+action-select-priority-face = Select Face Priority
+action-select-priority-edge = Select Edge Priority
+action-select-through = Select Through
+select-filter-all = Select All
+select-filter-bodies = Bodies
+select-filter-body-edges = Body Edges
+select-filter-body-faces = Body Faces
+select-filter-body-vertices = Body Vertices
+select-filter-canvas = Canvas
+select-filter-mesh-bodies = Mesh Bodies
+select-filter-sketch-curves = Sketch Curves
+select-filter-sketch-points = Sketch Points
+select-filter-construction = Work Geometry
 insert-dxf-title = Insert DXF
 insert-dxf-choose = Choose a DXF file
 insert-dxf-undo = Insert DXF

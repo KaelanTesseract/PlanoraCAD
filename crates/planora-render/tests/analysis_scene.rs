@@ -377,10 +377,12 @@ fn selected_face_gets_tint_not_color() {
     let chosen = mesh.face_ranges[2];
     let highlight = Highlight {
         hover: None,
-        selected: Some(Pick::Face(FaceRef {
+        selected: [Pick::Face(FaceRef {
             body: 0,
             face: chosen.face,
-        })),
+        })]
+        .into(),
+        previews: Default::default(),
     };
     let palette = Palette::dark();
     let data = build_analysis(
@@ -492,10 +494,12 @@ fn restyle_changes_only_colors() {
             body: 0,
             face: meshes[0].face_ranges[1].face,
         })),
-        selected: Some(Pick::Face(FaceRef {
+        selected: [Pick::Face(FaceRef {
             body: 1,
             face: chosen.face,
-        })),
+        })]
+        .into(),
+        previews: Default::default(),
     };
     restyle_analysis(&mut data, &bodies, &highlight, &[], &styles, &palette);
 
@@ -629,10 +633,12 @@ fn restyle_reaches_pole_copies() {
     let palette = Palette::dark();
     let highlight = Highlight {
         hover: None,
-        selected: Some(Pick::Face(FaceRef {
+        selected: [Pick::Face(FaceRef {
             body: 0,
             face: mesh.face_ranges[0].face,
-        })),
+        })]
+        .into(),
+        previews: Default::default(),
     };
     let built = build_analysis(
         &bodies,

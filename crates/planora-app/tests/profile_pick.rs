@@ -194,7 +194,7 @@ fn a_click_into_a_rectangle_toggles_its_profile_from_above_and_oblique() {
             Some(vec![1]),
             "{oblique}: die Ansicht zeigt B als gewählt"
         );
-        assert!(s.selection.is_none(), "{oblique}: keine Körperauswahl");
+        assert!(s.primary_pick().is_none(), "{oblique}: keine Körperauswahl");
 
         let a = screen(&s, id, A);
         click(&ctx, &mut s, &mut dialog, a);
@@ -466,6 +466,7 @@ fn editing_a_feature_with_a_lost_profile_explains_it_and_allows_a_new_pick() {
             selected: vec![],
             hover: vec![],
             clicked: None,
+            window: None,
         }),
         "der Dialog bietet die Profile zum Anklicken an"
     );
@@ -580,6 +581,7 @@ fn without_a_profile_dialog_the_app_forgets_the_pick() {
         selected: vec![0],
         hover: vec![],
         clicked: None,
+        window: None,
     });
     planora_app::app::clear_profile_pick_without_dialog(tab);
     assert!(tab.state.profile_pick.is_some(), "Dialog offen: bleibt");
@@ -608,7 +610,7 @@ fn a_click_on_a_profile_over_a_body_toggles_the_profile_not_the_body() {
     );
     click(&ctx, &mut s, &mut dialog, a);
     assert_eq!(picked(&dialog), vec![0], "Profil A umgeschaltet");
-    assert!(s.selection.is_none(), "kein Körper gewählt");
+    assert!(s.primary_pick().is_none(), "kein Körper gewählt");
     assert!(s.hover.is_none(), "kein Körper überfahren");
 }
 

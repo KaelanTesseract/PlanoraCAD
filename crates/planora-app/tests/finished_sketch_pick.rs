@@ -97,7 +97,7 @@ fn click_selects_finished_sketch_curve() {
     // Die Auswahl übernimmt die Kurve und ersetzt keinen Körper.
     s.set_selection(select(&s, mid));
     assert_eq!(
-        s.selection,
+        s.primary_pick(),
         Some(Pick::SketchCurve {
             sketch: id,
             curve: c
@@ -197,7 +197,11 @@ fn hidden_sketch_is_not_pickable() {
     s.set_selection(Some(pick));
     s.set_feature_hidden(id, true);
     assert!(!matches!(select(&s, mid), Some(Pick::SketchCurve { .. })));
-    assert_eq!(s.selection, None, "Auswahl auf Ausgeblendetem entfällt");
+    assert_eq!(
+        s.primary_pick(),
+        None,
+        "Auswahl auf Ausgeblendetem entfällt"
+    );
     s.set_feature_hidden(id, false);
     assert_eq!(select(&s, mid), Some(pick));
 
@@ -261,7 +265,7 @@ fn context_menu_edit_sketch_opens_it() {
     commands::run_action(&mut w, Action::SketchHidePicked);
     let s = &w.active_tab().state;
     assert!(s.own_feature_hidden(id));
-    assert_eq!(s.selection, None);
+    assert_eq!(s.primary_pick(), None);
 }
 
 #[test]
@@ -282,6 +286,6 @@ fn delete_on_sketch_selection_does_nothing() {
     let s = &w.active_tab().state;
     assert_eq!(s.document.features().len(), features, "nichts gelöscht");
     assert_eq!(s.bodies.len(), bodies);
-    assert_eq!(s.selection, Some(pick), "Auswahl bleibt");
+    assert_eq!(s.primary_pick(), Some(pick), "Auswahl bleibt");
     assert!(s.pending_delete.is_none(), "keine Rückfrage");
 }

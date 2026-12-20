@@ -643,7 +643,9 @@ fn movement_under_the_click_limit_stays_a_click() {
 // ---- Andere Züge ----------------------------------------------------------------------------
 
 #[test]
-fn shift_drag_on_the_last_point_pans() {
+fn shift_drag_on_the_last_point_does_not_pan() {
+    // Seit TP 8 schwenkt Umschalt+links nicht mehr (Vorgabe entfallen); der Zug ändert auch
+    // sonst nichts.
     let ctx = context();
     let mut s = rig();
     first_line(&ctx, &mut s);
@@ -660,7 +662,7 @@ fn shift_drag_on_the_last_point_pans() {
     frames.push(vec![]);
     play_with(&ctx, &mut s, shift, frames);
     assert_eq!(snapshot(&s), before);
-    assert_ne!(s.camera.target, target, "geschwenkt");
+    assert_eq!(s.camera.target, target, "nicht geschwenkt");
     assert_eq!(se(&s).line_arc, None);
 }
 

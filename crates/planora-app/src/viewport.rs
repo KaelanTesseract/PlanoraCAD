@@ -1,5 +1,6 @@
 use crate::icons::{self, Icon};
 use crate::keymap::{self, Action};
+use crate::selection::SelectMode;
 use crate::state::AppState;
 use crate::{fonts, sketch_view, theme};
 use egui::epaint::Vertex;
@@ -966,11 +967,13 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     let km = keymap::mouse::current(ui.ctx());
     const NAV: &[Action] = &[Action::ViewPan, Action::ViewOrbit];
     // Griffe eines Einfügen-Fensters (SVG) im Modell; in der Skizze nimmt sie das Overlay.
-    // Würfel und Home-Knopf gehen vor: über ihnen gibt es keinen Griff.
+    // Würfel und Home-Knopf gehen vor: über ihnen gibt es keinen Griff. Während einer
+    // Ziehauswahl gibt es auch keinen: Der Rahmen darf über Griffe hinweg gezogen werden.
     let home = home_rect(cube);
     let grip_hover = response
         .hover_pos()
-        .filter(|p| !cube.contains(*p) && !home.contains(*p));
+        .filter(|p| !cube.contains(*p) && !home.contains(*p))
+        .filter(|_| state.drag_select.is_none());
     let grips_busy = !sketching
         && (sketch_view::insert_grips_input(ui, rect, state, grip_hover)
             | crate::plane_grip::input(ui, rect, state, grip_hover)
@@ -992,19 +995,30 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     }
 
     // Navigationswürfel und Home-Knopf: eigene Schaltflächen über der Ansicht (auch im
-    // Skizzen-Modus). Sie nehmen Klicks auf, damit nichts dahinter gewählt wird. Ziehen am
-    // Würfel wirkt wie in der Ansicht nach der Tastenbelegung (Modell und Skizze; links dreht,
-    // Umschalt+links schwenkt). Mit der Primärtaste gilt schon ab `CUBE_DRAG_THRESHOLD` als
-    // gezogen; das Loslassen löst dann keinen Regionsklick aus.
+    // Skizzen-Modus). Sie nehmen Klicks auf, damit nichts dahinter gewählt wird. Linksziehen am
+    // Würfel dreht fest (wie der ViewCube in Fusion, unabhängig von der Belegung; mit
+    // Umschalttasten nichts), andere Tasten wirken wie in der Ansicht nach der Belegung. Mit der
+    // Primärtaste gilt schon ab `CUBE_DRAG_THRESHOLD` als gezogen; das Loslassen löst dann
+    // keinen Regionsklick aus.
     let cube_response = ui.interact(
         cube,
         ui.scope_id().with("planora-view-cube"),
         Sense::click_and_drag(),
     );
     let cube_dragging = cube_drag_active(ui, &cube_response);
+    let primary_held = ui.input(|i| i.pointer.primary_down());
     let cube_action = if cube_dragging && cube_response.is_pointer_button_down_on() {
-        keymap::mouse::held_action(&km, ui, NAV)
+        // Linksziehen ohne Umschalttasten dreht fest, unabhängig von der Belegung (TP 8);
+        // mit Umschalttasten geschieht nichts.
+        let plain = ui.input(|i| {
+            let m = i.modifiers;
+            !(m.ctrl || m.command || m.shift || m.alt)
+        });
+        plain.then_some(Action::ViewOrbit)
+    } else if primary_held {
+        None
     } else {
+        // Andere Tasten (Mitte) wie in der Ansicht nach der Belegung.
         keymap::mouse::drag_action(&km, ui, &cube_response, NAV)
     };
     let d = ui.input(|i| i.pointer.delta());
@@ -1060,6 +1074,20 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     // Grundebene und Leinwand unter dem Zeiger gelten nur für dieses Bild.
     state.origin_hover = None;
     state.canvas_hover = None;
+    // Beginnt während einer Ziehauswahl ein Wahlmodus oder eine Skizze oder wechselt das Feld,
+    // dem sie gehört, endet sie ohne Wirkung.
+    if let Some(target) = state
+        .drag_select
+        .as_ref()
+        .filter(|d| !d.cancelled)
+        .map(|d| d.target)
+        && (sketching
+            || grips_busy
+            || state.view_select_blocked()
+            || target != state.active_multi_field())
+    {
+        state.cancel_drag_select();
+    }
     if !sketching && state.material_drag.is_some() {
         // Ein Material aus „Physisches Material“ wird gezogen (10b): Körper unter dem Zeiger
         // hervorheben, Loslassen weist zu; sonst nichts (kein Wählen, kein Messen).
@@ -1076,6 +1104,13 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     } else if !sketching && state.model_pick.as_ref().is_some_and(|p| p.done.is_none()) {
         // „Im Modell wählen“ eines Plug-in-Dialogs: Klick wählt, Esc oder Rechtsklick bricht ab.
         model_pick_input(ui, rect, state, &response);
+    } else if !sketching
+        && !grips_busy
+        && state.active_multi_field().is_some()
+        && crate::select_drag::input(ui, &response, rect, state, &km)
+    {
+        // Fenster, Freihand, Malen in einem Dialogfeld mit mehreren Werten (TP 8 Task 6): Das
+        // Ergebnis füllt das Feld; Klick und Hover des Felds gelten in diesem Bild nicht.
     } else if !sketching && state.profile_pick.is_some() {
         // Profilwahl eines Dialogs: Klick ohne Ziehen schaltet das Profil unter dem Zeiger um
         // (wie Fusion); Körper werden dabei nicht gewählt.
@@ -1212,6 +1247,12 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
             }
             None => hover_plane_click(state, None),
         }
+    } else if !sketching
+        && !grips_busy
+        && crate::select_drag::input(ui, &response, rect, state, &km)
+    {
+        // Ziehauswahl (Fenster, Freihand, Malen; TP 8): Klick, Hover, Esc und Rechtsklick der
+        // Ansicht gelten in diesem Bild nicht.
     } else if !sketching {
         // Auswahl (nicht über dem Würfel; dort ist die Ansicht nicht „hovered“)
         match response.hover_pos() {
@@ -1233,16 +1274,20 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
             Some(p) => {
                 let cursor = Vec2::new(p.x - rect.left(), p.y - rect.top());
                 let viewport = Vec2::new(rect.width(), rect.height());
-                let hit = state.view_click_at(cursor, viewport);
+                // Klick und Hover folgen dem Auswahlfilter und der Priorität des Nutzers.
+                let hit = state.select_click_at(cursor, viewport);
                 // Eine auswählbare Leinwand vorn gewinnt beim Zeigen und beim Klick (nicht beim
-                // Markieren von Kanten).
-                let canvas = !state.edge_picking && state.hover_canvas(cursor, viewport);
+                // Markieren von Kanten); der Filter „Leinwand“ kann sie ausschalten.
+                let canvas = !state.edge_picking
+                    && state.tools.filter.canvas
+                    && state.hover_canvas(cursor, viewport);
                 hover_plane_click(state, if canvas { None } else { hit });
                 if response.clicked()
                     && canvas
                     && let Some(id) = state.canvas_hover
                 {
-                    state.select_canvas(id);
+                    let (ctrl, shift) = click_modifiers(ui);
+                    state.select_canvas_with(id, SelectMode::from_modifiers(ctrl, shift));
                 } else if response.clicked() {
                     use crate::plane_dialog::PlaneClick;
                     match hit {
@@ -1250,31 +1295,65 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                             let extend = ui.input(|i| i.modifiers.shift);
                             state.toggle_edge_mark(e, extend);
                         }
-                        Some(PlaneClick::Standard(p)) => state.select_origin_plane(p),
-                        // Strg-Klick auf einen Körper (R4, wie Fusion): Körper in die
-                        // Mehrfachauswahl oder heraus; zählt auch, wenn Strg nur beim Klick
-                        // selbst gedrückt war.
-                        Some(PlaneClick::View(h))
-                            if !state.edge_picking
-                                && click_ctrl(ui)
-                                && crate::state::pick_body_of(h).is_some() =>
-                        {
-                            if let Some(b) = crate::state::pick_body_of(h) {
-                                state.toggle_body_selected(b, Some(h));
+                        Some(PlaneClick::Standard(p)) => {
+                            let (ctrl, shift) = click_modifiers(ui);
+                            state.select_origin_plane_with(
+                                p,
+                                SelectMode::from_modifiers(ctrl, shift),
+                            );
+                        }
+                        // Beim Markieren von Kanten (Dialoge) ersetzt der Klick immer.
+                        Some(PlaneClick::View(h)) if state.edge_picking => {
+                            state.set_selection(Some(h));
+                        }
+                        // Strg schaltet das getroffene Element um, Umschalt fügt hinzu (wie
+                        // Fusion); Strg zählt auch, wenn es nur beim Klick selbst gedrückt war.
+                        Some(PlaneClick::View(h)) => {
+                            let (ctrl, shift) = click_modifiers(ui);
+                            state.apply_selection(&[h], SelectMode::from_modifiers(ctrl, shift));
+                        }
+                        // Ein Klick ins Leere hebt die Auswahl nur ohne Strg und Umschalt auf;
+                        // wie in Fusion samt aktivem Körper (Baum, „Eigenschaften“), außer beim
+                        // Markieren von Kanten (dort bleibt alles wie bisher).
+                        None => {
+                            let (ctrl, shift) = click_modifiers(ui);
+                            if !ctrl && !shift {
+                                if state.edge_picking {
+                                    state.set_selection(None);
+                                } else {
+                                    state.apply_selection(&[], SelectMode::Replace);
+                                }
                             }
                         }
-                        Some(PlaneClick::View(h)) => state.set_selection(Some(h)),
-                        None => state.set_selection(None),
                     }
                     state.sketch_pick_menu = None;
-                } else if response.secondary_clicked() {
+                } else if response.secondary_clicked() && !state.drag_right_abort {
                     // Rechtsklick auf fertige Skizzengeometrie (Skizzen 12): wählen und Menü.
                     use crate::plane_dialog::PlaneClick;
+                    let at = response.interact_pointer_pos().map(|p| (p.x, p.y));
+                    state.set_pick_menu = None;
+                    // Rechtsklick auf eine Ebene, Achse, Grundebene oder Leinwand (TP 8): Menü mit
+                    // „Auswahlsatz erstellen“.
+                    let set_target = match hit {
+                        _ if state.edge_picking => None,
+                        _ if canvas => state.canvas_hover.map(Pick::Canvas),
+                        Some(PlaneClick::View(h @ (Pick::Plane(_) | Pick::Axis(_)))) => Some(h),
+                        Some(PlaneClick::Standard(p)) => Some(Pick::OriginPlane(p)),
+                        _ => None,
+                    };
                     match hit {
+                        _ if set_target.is_some() => {
+                            if let (Some(pick), Some(at)) = (set_target, at) {
+                                state.open_set_pick_menu(pick, at);
+                            }
+                        }
                         Some(PlaneClick::View(
                             h @ (Pick::SketchCurve { .. } | Pick::SketchPoint { .. }),
                         )) => {
-                            state.set_selection(Some(h));
+                            // Gehört der Treffer zur Auswahl, bleibt sie (TP 8 §5.7).
+                            if !state.selection.contains(&h) {
+                                state.set_selection(Some(h));
+                            }
                             state.sketch_pick_menu =
                                 response.interact_pointer_pos().map(|p| (p.x, p.y));
                         }
@@ -1284,11 +1363,13 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                             h @ (Pick::Face(_) | Pick::Edge(_) | Pick::Vertex { .. }),
                         )) if !state.edge_picking => {
                             state.sketch_pick_menu = None;
-                            // Ein Körper der Mehrfachauswahl behält sie (das Menü gilt ihr).
+                            // Ein Körper der Mehrfachauswahl behält sie (das Menü gilt ihr),
+                            // ebenso ein Element, das schon zur Auswahl gehört (TP 8 §5.7).
                             let multi = state.body_selection();
-                            let keep = multi.len() > 1
+                            let keep = (multi.len() > 1
                                 && crate::state::pick_body_of(h)
-                                    .is_some_and(|b| multi.contains(&b));
+                                    .is_some_and(|b| multi.contains(&b)))
+                                || (state.selection.len() > 1 && state.selection.contains(&h));
                             if !keep {
                                 state.set_selection(Some(h));
                             }
@@ -1310,12 +1391,24 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
             }
             None => hover_plane_click(state, None),
         }
+        // Esc leert die Auswahl wie ein Klick ins Leere, samt aktivem Körper (außer beim
+        // Markieren von Kanten).
         if !typing(ui.ctx()) && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            state.set_selection(None);
+            if state.edge_picking {
+                state.set_selection(None);
+            } else {
+                state.apply_selection(&[], SelectMode::Replace);
+            }
             state.clear_edge_marks();
         }
         sketch_view::show_sketch_pick_menu(ui, state);
         crate::material_dialog::show_body_pick_menu(ui, state);
+        crate::selection_sets::show_set_pick_menu(ui, state);
+    }
+    // Eine mit Rechtsklick abgebrochene Ziehauswahl: Der Rechtsklick beim Loslassen ist oben
+    // geschluckt; danach gilt die rechte Taste wieder.
+    if state.drag_right_abort && !ui.input(|i| i.pointer.secondary_down()) {
+        state.drag_right_abort = false;
     }
 
     // 3D-Szene mit den Leinwänden (je gezeichneter Leinwand ihr Bild, Vertrag mit der GPU).
@@ -1451,6 +1544,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     overlay.extend(crate::draft_dialog::pick_outlines(state, rect));
     overlay.extend(crate::access_dialog::pick_outlines(state, rect));
     overlay.extend(crate::center_of_mass::glyph_shapes(state, rect));
+    // Rahmen, Linienzug oder Weg einer laufenden Ziehauswahl (TP 8) obenauf.
+    overlay.extend(crate::select_drag::shapes(state, rect));
     painter.set(sketches_slot, Shape::Vec(overlay));
     // Griffe eines Einfügen-Fensters über allem (Modell und Skizze).
     sketch_view::paint_insert_grips(&painter, rect, state);
@@ -1479,15 +1574,16 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     );
 }
 
-/// Strg (oder Befehl) beim Klick in diesem Bild: gehalten oder nur beim Klickereignis gedrückt.
-fn click_ctrl(ui: &egui::Ui) -> bool {
+/// Strg (oder Befehl) und Umschalt beim Klick in diesem Bild: gehalten oder nur beim
+/// Klickereignis gedrückt.
+fn click_modifiers(ui: &egui::Ui) -> (bool, bool) {
     let m = ui.input(|i| {
         i.events.iter().fold(i.modifiers, |m, e| match e {
             egui::Event::PointerButton { modifiers, .. } => m | *modifiers,
             _ => m,
         })
     });
-    m.command || m.ctrl
+    (m.command || m.ctrl, m.shift)
 }
 
 /// Eingabe der Ansicht für das Fenster „Messen“ (10a), im Modell und in der offenen Skizze

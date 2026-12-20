@@ -211,7 +211,7 @@ fn boolean_result_takes_the_lower_index_and_is_selected() {
     assert_eq!(s.bodies[1].name, "Kombinieren 1");
     assert_eq!(s.bodies[1].kind, BodyKind::Combined);
     assert_eq!(s.selected_body, Some(1));
-    assert!(s.selection.is_none() && s.hover.is_none());
+    assert!(s.primary_pick().is_none() && s.hover.is_none());
     assert!(
         (s.bodies[1].mass.volume - 200.0).abs() < 1e-6,
         "{}",

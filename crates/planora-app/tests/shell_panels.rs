@@ -252,8 +252,9 @@ fn near(a: f32, b: f32) -> bool {
 }
 
 /// Unter dieser Fensterbreite passt das obere Feld (Menü bis „Hilfe“, Knöpfe, ein Tab) nicht
-/// zwischen die Spalten; sie beginnen dann unter ihm (gemessen: ab 1120,7 px passt es).
-const COLUMNS_BELOW_TOP_UNDER: f32 = 1121.0;
+/// zwischen die Spalten; sie beginnen dann unter ihm. Seit dem Menü „Auswählen“ (TP 8) passt es
+/// erst ab 1409 px (gemessen: bei 1408,75 px stehen die Spalten noch darunter).
+const COLUMNS_BELOW_TOP_UNDER: f32 = 1409.0;
 
 fn fields_of(shot: &Shot, dark: bool, size: Vec2) -> Fields {
     let all = shot.fields(dark);
@@ -334,7 +335,9 @@ fn top_field_contains_menu_and_tabs() {
     let mut app = app_with_box();
     app.ws_mut().new_tab();
     let titles: Vec<String> = app.ws_mut().tabs.iter().map(|t| t.title()).collect();
-    let size = vec2(1400.0, 900.0);
+    // Spalten neben dem oberen Feld: seit dem Menü „Auswählen“ (TP 8) erst ab 1409 px, darum
+    // 1480 statt 1400.
+    let size = vec2(1480.0, 900.0);
     let (shot, _) = settle(&c, &mut app, size);
     let top = fields_of(&shot, true, size).top;
     for must in ["Datei", "Erzeugen", "Zeichnung", "Bearbeiten", "Ansicht"] {
@@ -380,7 +383,9 @@ fn top_field_contains_menu_and_tabs() {
 fn view_menu_toggles_versions_in_the_shell() {
     let c = context(true);
     let mut app = app_with_box();
-    let size = vec2(1400.0, 900.0);
+    // Spalten neben dem oberen Feld: seit dem Menü „Auswählen“ (TP 8) erst ab 1409 px, darum
+    // 1480 statt 1400.
+    let size = vec2(1480.0, 900.0);
     let (shot, _) = settle(&c, &mut app, size);
     let top = fields_of(&shot, true, size).top;
     let ansicht = shot.find(top, "Ansicht").rect.center();
@@ -823,35 +828,46 @@ fn clicks_and_drags_on_a_real_field_do_not_reach_the_viewport() {
         assert_eq!(layer.order, egui::Order::Middle, "{what}");
         click(&c, &mut app, size, p, true);
         assert_eq!(
-            app.ws_mut().active_tab_mut().state.selection,
+            app.ws_mut().active_tab_mut().state.primary_pick(),
             None,
             "Klick {what} wählt nichts"
         );
-        let to = p + vec2(80.0, 0.0);
-        let mut events = vec![vec![moved(p)], vec![moved(p), button(p, true)]];
-        for i in 1..=6 {
-            events.push(vec![moved(p + (to - p) * (i as f32 / 6.0))]);
-        }
-        events.push(vec![button(to, false)]);
-        for e in events {
-            run(&c, &mut app, size, e, true);
-        }
+        orbit_drag(&c, &mut app, size, p, p + vec2(80.0, 0.0));
         assert_eq!(cam(&mut app), before, "Ziehen {what} dreht nicht");
     }
     // Gegenprobe: in der freien Mitte wählt der Klick und Ziehen dreht.
     let mid = pos2(size.x / 2.0, size.y / 2.0);
     click(&c, &mut app, size, mid, true);
-    assert!(app.ws_mut().active_tab_mut().state.selection.is_some());
-    let to = mid + vec2(80.0, 30.0);
-    let mut events = vec![vec![moved(mid)], vec![moved(mid), button(mid, true)]];
-    for i in 1..=6 {
-        events.push(vec![moved(mid + (to - mid) * (i as f32 / 6.0))]);
-    }
-    events.push(vec![button(to, false)]);
-    for e in events {
-        run(&c, &mut app, size, e, true);
-    }
+    assert!(app.ws_mut().active_tab_mut().state.primary_pick().is_some());
+    orbit_drag(&c, &mut app, size, mid, mid + vec2(80.0, 30.0));
     assert_ne!(cam(&mut app), before, "Orbit in der freien Mitte");
+}
+
+/// Drehen wie in der Vorgabe mit Umschalt+Mitte (TP 8: Linksziehen zieht in der Ansicht eine
+/// Auswahl auf) von `from` nach `to` in sechs Schritten.
+fn orbit_drag(c: &egui::Context, app: &mut PlanoraApp, size: Vec2, from: Pos2, to: Pos2) {
+    let middle = |p: Pos2, pressed: bool| Event::PointerButton {
+        pos: p,
+        button: PointerButton::Middle,
+        pressed,
+        modifiers: Modifiers::SHIFT,
+    };
+    let mut events = vec![vec![moved(from)], vec![moved(from), middle(from, true)]];
+    for i in 1..=6 {
+        events.push(vec![moved(from + (to - from) * (i as f32 / 6.0))]);
+    }
+    events.push(vec![middle(to, false)]);
+    for mut e in events {
+        e.insert(0, Event::ModifiersChanged(Modifiers::SHIFT));
+        run(c, app, size, e, true);
+    }
+    run(
+        c,
+        app,
+        size,
+        vec![Event::ModifiersChanged(Modifiers::NONE)],
+        true,
+    );
 }
 
 #[test]

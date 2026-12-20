@@ -545,3 +545,48 @@ fn offset_and_proportion_formulas_need_38() {
             if matches!(p.def, PlaneDef::AlongPath { value, .. } if value == 0.25)
     ));
 }
+
+/// Nach dem Merge von TP 8: Ebenendaten (38) und Auswahlsätze (37) zusammen ergeben 38 und
+/// laufen bytegleich zurück; eine Datei 37 mit Ebenendaten ist beschädigt, eine Datei 37 mit
+/// Auswahlsätzen allein bleibt 37.
+#[test]
+fn planes_and_selection_sets_need_38_sets_alone_37() {
+    let (mut d, _, _, _) = base();
+    let p = d
+        .add_feature("Ebene 1", plane(PlaneFeature::new(offset_xy(1.0))))
+        .unwrap();
+    d.selection_sets_mut()
+        .create("Auswahlsatz1", vec![SetItem::Plane(p)])
+        .unwrap();
+    assert_eq!(required_format(&d.snapshot()), 37);
+    let text = encode_version(&d.snapshot()).unwrap();
+    assert_eq!(format_of(&text), 37);
+    assert_eq!(
+        encode_version(&decode_version(&text, "x.json").unwrap()).unwrap(),
+        text
+    );
+    d.update(p, |k| {
+        if let FeatureKind::Plane(pf) = k {
+            pf.offset = 2.0;
+        }
+    })
+    .unwrap();
+    let snap = d.snapshot();
+    assert_eq!(required_format(&snap), 38);
+    let text = encode_version(&snap).unwrap();
+    assert_eq!(format_of(&text), 38);
+    let back = decode_version(&text, "x.json").unwrap();
+    assert_eq!(back.selection_sets, snap.selection_sets);
+    assert_eq!(encode_version(&back).unwrap(), text);
+    let mut v = value(&text);
+    v["format"] = 37.into();
+    let e = load_err(&v);
+    assert!(
+        e.to_string().contains(&planora_i18n::tr!(
+            "proj-since-format",
+            what = planora_i18n::tr!("proj-l-plane-options"),
+            format = "38"
+        )),
+        "{e}"
+    );
+}

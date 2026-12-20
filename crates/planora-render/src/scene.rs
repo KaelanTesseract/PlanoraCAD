@@ -1,11 +1,12 @@
 use crate::cap::BodyRange;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
-use planora_feature::FeatureId;
+use planora_feature::{FeatureId, StandardPlane};
 use planora_kernel::{Edge, Face, Id};
 use planora_material::Gloss;
 use planora_mesh::Mesh;
 use planora_sketch::model::{CurveId, PointId};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FaceRef {
@@ -27,8 +28,9 @@ pub enum Pick {
     Plane(FeatureId),
     /// Konstruktionsachse (TP 5c); gezeichnet als Overlay der App, nicht in der Szene.
     Axis(FeatureId),
-    /// Eckpunkt eines Körpers: Anfang (`end == false`) oder Ende der Kante `edge`. Nur bei der
-    /// Punktwahl („Ebene durch drei Punkte“), nie in der normalen Auswahl.
+    /// Eckpunkt eines Körpers: Anfang (`end == false`) oder Ende der Kante `edge`. Wählbar in
+    /// der normalen Auswahl (Filter „Körperecken“, TP 8) und bei der Punktwahl („Ebene durch drei
+    /// Punkte“).
     Vertex {
         body: usize,
         edge: Id<Edge>,
@@ -45,12 +47,105 @@ pub enum Pick {
         sketch: FeatureId,
         point: PointId,
     },
+    /// Ganzer Körper (TP 8): färbt alle seine Flächen mit der Auswahlfarbe.
+    Body(usize),
+    /// Grundebene des Ursprungs (TP 8).
+    OriginPlane(StandardPlane),
+    /// Canvas-Feature (TP 8).
+    Canvas(FeatureId),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// Hervorhebung der Szene: ein Element unter dem Zeiger und die Menge der gewählten Elemente.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Highlight {
     pub hover: Option<Pick>,
-    pub selected: Option<Pick>,
+    pub selected: Arc<[Pick]>,
+    /// Weitere Elemente in der Hover-Farbe: die Vorschau einer laufenden Fenster-, Freihand- oder
+    /// Malauswahl (TP 8).
+    pub previews: Arc<[Pick]>,
+}
+
+impl Highlight {
+    /// Hervorhebung mit höchstens einem gewählten Element.
+    pub fn single(hover: Option<Pick>, selected: Option<Pick>) -> Self {
+        Self {
+            hover,
+            selected: selected.into_iter().collect(),
+            previews: Arc::from([]),
+        }
+    }
+
+    /// Wird `pick` in der Hover-Farbe gezeichnet (unter dem Zeiger oder in der Vorschau)?
+    pub fn is_hovered(&self, pick: &Pick) -> bool {
+        self.hover == Some(*pick) || self.previews.contains(pick)
+    }
+
+    /// Gehört `pick` zur Auswahl?
+    pub fn is_selected(&self, pick: &Pick) -> bool {
+        self.selected.contains(pick)
+    }
+}
+
+/// Eine gezeichnete Ecke: Kante, Ende (`true`: Endpunkt), Farbe.
+type VertexMark = (Id<Edge>, bool, [f32; 4]);
+
+/// [`Highlight`] und Markierung als Mengen, einmal vor dem Aufbau der Szene gebildet: Auswahl,
+/// Markierung und Vorschau können tausende Elemente haben (Fenster über ein großes Modell), die
+/// Abfrage je Fläche und Kante bleibt dann konstant statt linear (Abschlussprüfung TP 8).
+pub(crate) struct HighlightSets {
+    /// Auswahl und Markierung (Auswahlfarbe).
+    selected: std::collections::HashSet<Pick>,
+    /// Element unter dem Zeiger und Vorschau (Hover-Farbe).
+    hovered: std::collections::HashSet<Pick>,
+    /// Gewählte und gezeigte Ecken je Körper: Kante, Ende, Farbe (Auswahl vor Hover).
+    vertices: std::collections::HashMap<usize, Vec<VertexMark>>,
+}
+
+impl HighlightSets {
+    pub(crate) fn new(highlight: &Highlight, marked: &[Pick], palette: &Palette) -> Self {
+        let selected: std::collections::HashSet<Pick> = highlight
+            .selected
+            .iter()
+            .chain(marked.iter())
+            .copied()
+            .collect();
+        let hovered: std::collections::HashSet<Pick> = highlight
+            .hover
+            .iter()
+            .chain(highlight.previews.iter())
+            .copied()
+            .collect();
+        let mut vertices: std::collections::HashMap<usize, Vec<_>> = Default::default();
+        let marks = highlight
+            .selected
+            .iter()
+            .map(|p| (p, palette.edge_selected))
+            .chain(
+                highlight
+                    .hover
+                    .iter()
+                    .chain(highlight.previews.iter())
+                    .map(|p| (p, palette.edge_hover)),
+            );
+        for (pick, color) in marks {
+            if let Pick::Vertex { body, edge, end } = *pick {
+                vertices.entry(body).or_default().push((edge, end, color));
+            }
+        }
+        HighlightSets {
+            selected,
+            hovered,
+            vertices,
+        }
+    }
+
+    fn is_selected(&self, pick: &Pick) -> bool {
+        self.selected.contains(pick)
+    }
+
+    fn is_hovered(&self, pick: &Pick) -> bool {
+        self.hovered.contains(pick)
+    }
 }
 
 /// Farben in sRGB-Werten (0..1); egui zeichnet ohne zusätzliche Gamma-Umrechnung.
@@ -254,8 +349,7 @@ fn bounds(points: &[planora_math::DVec3]) -> (Vec3, Vec3) {
 pub(crate) fn face_look(
     body: usize,
     face: Id<Face>,
-    highlight: &Highlight,
-    marked: &[Pick],
+    sets: &HighlightSets,
     style: &BodyStyle,
     palette: &Palette,
 ) -> (Look, Option<[f32; 4]>) {
@@ -264,9 +358,9 @@ pub(crate) fn face_look(
         None => style.base.unwrap_or((palette.face_base, 0.0)),
     };
     let this = Pick::Face(FaceRef { body, face });
-    let mark = if highlight.selected == Some(this) || marked.contains(&this) {
+    let mark = if sets.is_selected(&this) || sets.is_selected(&Pick::Body(body)) {
         Some(palette.face_selected)
-    } else if highlight.hover == Some(this) {
+    } else if sets.is_hovered(&this) || sets.is_hovered(&Pick::Body(body)) {
         Some(palette.face_hover)
     } else {
         None
@@ -303,6 +397,7 @@ pub fn build_scene_styled(
 ) -> SceneData {
     let mut scene = SceneData::default();
     let plain = BodyStyle::default();
+    let sets = HighlightSets::new(highlight, marked, palette);
 
     for (body, mesh) in meshes.iter().enumerate() {
         // Alle Eckpunkte der Szene müssen mit `u32` adressierbar bleiben.
@@ -345,7 +440,7 @@ pub fn build_scene_styled(
                 }),
         );
         for range in &mesh.face_ranges {
-            let (look, mark) = face_look(body, range.face, highlight, marked, style, palette);
+            let (look, mark) = face_look(body, range.face, &sets, style, palette);
             let (color, gloss) = match mark {
                 Some(c) => (c, 0.0),
                 None if style.faces.iter().any(|f| f.0 == range.face) => look,
@@ -370,9 +465,9 @@ pub fn build_scene_styled(
                 body,
                 edge: line.edge,
             });
-            let color = if highlight.selected == Some(this) || marked.contains(&this) {
+            let color = if sets.is_selected(&this) {
                 palette.edge_selected
-            } else if highlight.hover == Some(this) {
+            } else if sets.is_hovered(&this) {
                 palette.edge_hover
             } else if let Some(&c) = edge_colors.get(&line.edge) {
                 c
@@ -385,6 +480,37 @@ pub fn build_scene_styled(
                         position: p3(*p),
                         color,
                     });
+                }
+            }
+        }
+        // Gewählte und gezeigte Ecken: kleines Kreuz an der Ecke (Auswahl- und Hoverfarbe der
+        // Kanten), Größe nach der Körperausdehnung.
+        let diag = if mesh.positions.is_empty() {
+            0.0
+        } else {
+            let (lo, hi) = bounds(&mesh.positions);
+            (hi - lo).length()
+        };
+        let arm = diag * 0.02;
+        let vertex_marks = sets.vertices.get(&body).map_or(&[][..], Vec::as_slice);
+        for &(edge, end, color) in vertex_marks {
+            let Some(line) = mesh.edge_lines.iter().find(|l| l.edge == edge) else {
+                continue;
+            };
+            let Some(at) = (if end {
+                line.points.last()
+            } else {
+                line.points.first()
+            }) else {
+                continue;
+            };
+            for axis in 0..3 {
+                for sign in [-1.0f32, 1.0] {
+                    for k in [0.0f32, sign] {
+                        let mut q = p3(*at);
+                        q[axis] += k * arm;
+                        scene.line_vertices.push(LineVertex { position: q, color });
+                    }
                 }
             }
         }
@@ -405,6 +531,51 @@ mod tests {
             .make_box(DVec3::new(2.0, 3.0, 4.0))
             .unwrap();
         tessellate(&solid, &TessellationOptions::default()).unwrap()
+    }
+
+    /// Ecken (gewählt und gezeigt) und der gezeigte Körper sind in der Szene zu sehen.
+    #[test]
+    fn ecken_und_hover_koerper_sind_sichtbar() {
+        let m = box_mesh();
+        let palette = Palette::dark();
+        let plain = build_scene(&[&m], &Highlight::default(), &palette);
+        let edge = m.edge_lines[0].edge;
+        let v = Pick::Vertex {
+            body: 0,
+            edge,
+            end: false,
+        };
+        let sel = Highlight {
+            hover: None,
+            selected: vec![v].into(),
+            previews: Default::default(),
+        };
+        let scene = build_scene(&[&m], &sel, &palette);
+        let extra = &scene.line_vertices[plain.line_vertices.len()..];
+        assert_eq!(extra.len(), 12, "Kreuz aus zwei Strecken je Achse");
+        assert!(extra.iter().all(|l| l.color == palette.edge_selected));
+        let hov = Highlight {
+            hover: Some(v),
+            selected: Vec::new().into(),
+            previews: Default::default(),
+        };
+        let scene = build_scene(&[&m], &hov, &palette);
+        let extra = &scene.line_vertices[plain.line_vertices.len()..];
+        assert_eq!(extra.len(), 12);
+        assert!(extra.iter().all(|l| l.color == palette.edge_hover));
+        // Hover über einen ganzen Körper färbt alle seine Flächen.
+        let body = Highlight {
+            hover: Some(Pick::Body(0)),
+            selected: Vec::new().into(),
+            previews: Default::default(),
+        };
+        let scene = build_scene(&[&m], &body, &palette);
+        assert!(
+            scene
+                .face_vertices
+                .iter()
+                .all(|f| f.color == palette.face_hover)
+        );
     }
 
     /// Körper 0 bekommt seine eigene Farbe, Körper 1 (kein Eintrag) die Vorgabe; Auswahl geht vor.
@@ -445,7 +616,8 @@ mod tests {
         let face = a.face_ranges[0].face;
         let hl = Highlight {
             hover: None,
-            selected: Some(Pick::Face(FaceRef { body: 0, face })),
+            selected: Arc::from([Pick::Face(FaceRef { body: 0, face })]),
+            previews: Default::default(),
         };
         let rot_stil = [BodyStyle::layered(Some((rot, 0.0)), None, Vec::new())];
         let gewaehlt = build_scene_styled(&[&a], &hl, &[], &rot_stil, &palette);

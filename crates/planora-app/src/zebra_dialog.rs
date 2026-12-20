@@ -430,6 +430,9 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
             dialog.toggle(tab.state.document.body_key(b.source));
         }
     }
+    // Ein Fenster in der Ansicht füllt das Feld (Ersetzen, Umschalt, Strg).
+    let window = tab.state.zebra_pick.as_mut().and_then(|p| p.window.take());
+    crate::window_target::take_body_window(&tab.state, window, &mut dialog.def.bodies);
     let chosen: Vec<usize> = dialog
         .def
         .bodies

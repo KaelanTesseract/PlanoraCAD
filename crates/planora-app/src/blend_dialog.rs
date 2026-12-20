@@ -503,7 +503,7 @@ impl BlendDialog {
                 .collect();
             return Some((first.body, edges));
         }
-        match state.selection {
+        match state.primary_pick() {
             Some(Pick::Edge(EdgeRef { body, edge })) => Some((body, vec![edge])),
             _ => None,
         }
@@ -666,7 +666,7 @@ impl BlendDialog {
         state.set_chain_marking(self.tangentenkette);
         if !self.seeded {
             self.seeded = true;
-            if let Some(Pick::Edge(e)) = state.selection {
+            if let Some(Pick::Edge(e)) = state.primary_pick() {
                 state.toggle_edge_mark(e, false);
             }
         }

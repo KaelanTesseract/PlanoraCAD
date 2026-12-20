@@ -170,7 +170,7 @@ fn hidden_axis_is_neither_drawn_nor_picked() {
     assert!(s.axis_segments().is_empty());
     assert!(axis_strokes(&s, SCREEN).is_empty(), "wird nicht gezeichnet");
     assert_eq!(s.pick(at, VIEW), None, "nicht mehr anklickbar");
-    assert_eq!(s.selection, None, "Auswahl auf ihr entfällt");
+    assert_eq!(s.primary_pick(), None, "Auswahl auf ihr entfällt");
     assert_eq!(s.hover, None);
     s.set_feature_hidden(id, false);
     assert_eq!(s.pick(at, VIEW), Some(Pick::Axis(id)));

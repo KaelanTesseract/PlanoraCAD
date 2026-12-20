@@ -1106,7 +1106,7 @@ fn body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
     }
 
     ui.separator();
-    match state.selection {
+    match state.primary_pick() {
         Some(Pick::Face(f)) if f.body == index => {
             match state.kernel.face_kind(&state.bodies[index].solid, f.face) {
                 Some(kind) => {

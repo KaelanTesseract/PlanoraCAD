@@ -7,13 +7,14 @@
 use crate::dialog::{Dialog, DialogSize};
 use crate::icons::{FeatureIcon, Icon, IconSource, paint_feature_icon, paint_source};
 use crate::plane_dialog::PlaneClick;
+use crate::selection::SelectMode;
 use crate::state::{AppState, SketchRequest};
 use crate::theme;
 use egui::{Color32, Sense, vec2};
 use planora_feature::planes::{PlaneBase, StdAxis};
 use planora_feature::{
-    BodyRef, DirectionRef, FeatureId, FeatureKind, FeatureStatus, GroupItem, SketchGroupId,
-    SketchPlane, StandardPlane,
+    BodyRef, DirectionRef, FeatureId, FeatureKind, FeatureStatus, GroupItem, SelectionSetId,
+    SketchGroupId, SketchPlane, StandardPlane,
 };
 use planora_i18n::tr;
 use planora_plugin_host::runtime::TreeEvent;
@@ -478,11 +479,13 @@ pub enum Folder {
     Drawings,
     /// Die drei Grundebenen.
     Origin,
+    /// Die Auswahlsätze (TP 8); nur, wenn es einen gibt (wie Fusion). Ohne Auge.
+    SelectionSets,
 }
 
 impl Folder {
     /// Alle Ordner in der Reihenfolge des Baums.
-    pub const ALL: [Folder; 7] = [
+    pub const ALL: [Folder; 8] = [
         Folder::Bodies,
         Folder::Sketches,
         Folder::Canvases,
@@ -490,6 +493,7 @@ impl Folder {
         Folder::Analysis,
         Folder::Drawings,
         Folder::Origin,
+        Folder::SelectionSets,
     ];
 
     /// Beschriftung im Baum.
@@ -502,6 +506,7 @@ impl Folder {
             Folder::Analysis => tr!("tree-folder-analysis"),
             Folder::Drawings => tr!("tree-folder-drawings"),
             Folder::Origin => tr!("tree-folder-origin"),
+            Folder::SelectionSets => tr!("tree-folder-selection-sets"),
         }
     }
 
@@ -514,13 +519,13 @@ impl Folder {
 /// eigenen). Anfangs ist alles offen außer „Ursprung“.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FolderState {
-    open: [bool; 7],
+    open: [bool; 8],
 }
 
 impl Default for FolderState {
     fn default() -> Self {
         FolderState {
-            open: [true, true, true, true, true, true, false],
+            open: [true, true, true, true, true, true, false, true],
         }
     }
 }
@@ -698,6 +703,27 @@ enum Action {
     RemovePluginData(String),
     /// Zweig eines Plug-in-Baums auf- oder zuklappen (Schlüssel `PluginTreeNode::fold`).
     PluginFold(u64),
+    /// Klick auf eine Auswahlsatz-Zeile oder „Auswählen“ (TP 8): Inhalt wählen.
+    SelectSet(SelectionSetId, SelectMode),
+    /// „Aktualisieren“: Inhalt durch die aktuelle Auswahl ersetzen.
+    UpdateSet(SelectionSetId),
+    /// „Umbenennen“: Namensfeld in der Zeile.
+    RenameSet(SelectionSetId),
+    /// „Löschen“ eines Auswahlsatzes (nur der Satz).
+    DeleteSet(SelectionSetId),
+    /// Enter im Namensfeld eines Auswahlsatzes.
+    CommitSetRename,
+    /// Esc oder Fokusverlust ohne Enter im Namensfeld.
+    CancelSetRename,
+    /// „Auswahlsatz erstellen“ im Kontextmenü eines Körpers: Gehört er nicht zur Auswahl, wird
+    /// er erst gewählt (wie „Eigenschaften“).
+    CreateSetFromBody(FeatureId, Option<usize>),
+    /// „Auswahlsatz erstellen“ im Kontextmenü einer Ebene, Achse, Leinwand oder Grundebene: Gehört
+    /// das Element nicht zur Auswahl, wird es erst gewählt.
+    CreateSetFromRow(Pick),
+    /// „Auswahlsatz erstellen“ im Kontextmenü einer Skizzenzeile: aus der aktuellen Auswahl (eine
+    /// ganze Skizze ist kein Element eines Satzes).
+    CreateSet,
     /// Klappt den Unterordner (Besitzer, Name) der Plug-in-Körper um.
     PluginBodyFolder(String, String),
     /// Klick, Auge oder Befehl auf einem Plug-in-Knoten (Task 6).
@@ -1282,6 +1308,7 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, read_only: bool) {
             if (folder == Folder::Construction && !has_construction(state))
                 || (folder == Folder::Canvases && !state.has_canvases())
                 || (folder == Folder::Analysis && state.document.materials().analyses.is_empty())
+                || (folder == Folder::SelectionSets && state.document.selection_sets().is_empty())
             {
                 continue;
             }
@@ -1291,7 +1318,7 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, read_only: bool) {
             // Version gesperrt wie die Augen der Zeilen, nur im Ordner „Analyse“ nicht: dessen
             // Zeilen-Augen gehen dort auch.
             let locked = read_only && folder != Folder::Analysis;
-            let eye = folder != Folder::Drawings
+            let eye = !matches!(folder, Folder::Drawings | Folder::SelectionSets)
                 && folder_eye(ui, state, folder, head.rect, locked)
                 && !locked;
             // Skizzen 11b: Eine Skizze oder Gruppe auf der Ordnerzeile „Skizzen“ geht nach oben.
@@ -1333,6 +1360,7 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, read_only: bool) {
                     crate::balloon_browser::show(ui, state, read_only);
                 }
                 Folder::Origin => origin(ui, state, read_only, &mut action),
+                Folder::SelectionSets => selection_sets(ui, state, read_only, &mut action),
             });
         }
         // Plug-ins: je Plug-in mit Daten im Dokument ein Knoten unter den Ordnern.
@@ -1803,6 +1831,11 @@ fn body_row(
             *action = Some(Action::OpenProperties(r.tip, r.index));
             ui.close();
         }
+        // TP 8: „Auswahlsatz erstellen“ (wie Fusion im Kontextmenü der Auswahl).
+        if r.index.is_some() && selection_set_create_entry(ui, !state.read_only_view) {
+            *action = Some(Action::CreateSetFromBody(r.tip, r.index));
+            ui.close();
+        }
         // Befehle der Plug-ins an `tree.body` (Ziel: das Feature, das den Körper angelegt hat).
         if let Some((plugin, command)) = crate::plugin_places::body_menu(ui, state) {
             *action = Some(Action::PluginCommand(plugin, command, r.creator));
@@ -2069,6 +2102,13 @@ fn sketch_row(
             r.suppressed,
             Some((lost, state.sketch_dimension_menu(id))),
         );
+        // TP 8: aus der aktuellen Auswahl (etwa gewählte Skizzenkurven); ohne Auswahl gesperrt.
+        ui.separator();
+        let can = !state.read_only_view && state.has_set_selection();
+        if selection_set_create_entry(ui, can) {
+            *action = Some(Action::CreateSet);
+            ui.close();
+        }
     });
 }
 
@@ -2368,6 +2408,173 @@ fn delete_entry(ui: &mut egui::Ui, action: &mut Option<Action>, id: FeatureId) {
     }
 }
 
+/// Menüeintrag „Auswahlsatz erstellen“ (TP 8; Rechtsklick in Ansicht und Browser); gesperrt ohne
+/// `enabled` (alte Version, nichts gewählt).
+pub fn selection_set_create_entry(ui: &mut egui::Ui, enabled: bool) -> bool {
+    ui.add_enabled(enabled, egui::Button::new(tr!("selection-set-create")))
+        .clicked()
+}
+
+/// Warnung einer Auswahlsatz-Zeile: „n Elemente nicht gefunden“, wenn sich Elemente nach dem
+/// aktuellen Rechenstand nicht auflösen lassen (verlorener Bezug, kein Fehler); sonst `None`.
+pub fn selection_set_warning(state: &AppState, id: SelectionSetId) -> Option<String> {
+    let missing = state.set_missing(id);
+    (missing > 0).then(|| tr!("selection-set-missing", n = missing))
+}
+
+/// Zeilen des Ordners „Auswahlsätze“ (TP 8, Spec §5.6): Klick wählt den Inhalt (Strg schaltet
+/// um, Umschalt fügt hinzu), Kontextmenü Auswählen, Aktualisieren, Umbenennen, Löschen. Ein
+/// Satz im Umbenennen zeigt statt der Zeile das Namensfeld. Verlorene Elemente: Warnzeichen und
+/// Hinweis „n Elemente nicht gefunden“.
+fn selection_sets(
+    ui: &mut egui::Ui,
+    state: &mut AppState,
+    read_only: bool,
+    action: &mut Option<Action>,
+) {
+    let rows: Vec<(SelectionSetId, String)> = state
+        .document
+        .selection_sets()
+        .sets
+        .iter()
+        .map(|s| (s.id, s.name.clone()))
+        .collect();
+    let warn_color = theme::palette(ui.visuals().dark_mode).warning;
+    // Das Namensfeld schreibt in diese Kopie; danach geht sie zurück in den Zustand.
+    let mut rename = state.selection_set_rename.clone();
+    if rename.is_none() {
+        ui.ctx()
+            .data_mut(|d| d.remove::<u64>(set_rename_started_id()));
+    }
+    for (id, name) in rows {
+        if let Some((rid, text)) = rename.as_mut()
+            && *rid == id
+            && !read_only
+        {
+            set_rename_field(ui, id, text, action);
+            continue;
+        }
+        let warning = selection_set_warning(state, id);
+        let resp = row_lead(
+            ui,
+            0.0,
+            EYE_W,
+            false,
+            &name,
+            None,
+            warning.as_deref().map(|w| (w, warn_color)),
+            None,
+            |p, rect, c| match warning {
+                Some(_) => paint_source(p, rect, IconSource::Font(Icon::Warning), warn_color),
+                None => paint_source(p, rect, IconSource::Font(Icon::ToolSelect), c),
+            },
+        );
+        let resp = match &warning {
+            Some(w) => resp.on_hover_text(w),
+            None => resp,
+        };
+        if resp.clicked() {
+            // Strg und Umschalt zählen auch, wenn sie nur beim Klick selbst gedrückt waren.
+            let m = ui.input(|i| {
+                i.events.iter().fold(i.modifiers, |m, e| match e {
+                    egui::Event::PointerButton { modifiers, .. } => m | *modifiers,
+                    _ => m,
+                })
+            });
+            let (ctrl, shift) = (m.command || m.ctrl, m.shift);
+            *action = Some(Action::SelectSet(
+                id,
+                SelectMode::from_modifiers(ctrl, shift),
+            ));
+        }
+        resp.context_menu(|ui| {
+            if ui.button(tr!("selection-set-select")).clicked() {
+                *action = Some(Action::SelectSet(id, SelectMode::Replace));
+                ui.close();
+            }
+            ui.add_enabled_ui(!read_only, |ui| {
+                if ui.button(tr!("selection-set-update")).clicked() {
+                    *action = Some(Action::UpdateSet(id));
+                    ui.close();
+                }
+                if ui.button(tr!("tree-rename")).clicked() {
+                    *action = Some(Action::RenameSet(id));
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button(tr!("tree-delete")).clicked() {
+                    *action = Some(Action::DeleteSet(id));
+                    ui.close();
+                }
+            });
+        });
+    }
+    state.selection_set_rename = rename;
+}
+
+fn set_rename_started_id() -> egui::Id {
+    egui::Id::unique("planora-tree-set-rename-started")
+}
+
+/// Namensfeld eines Auswahlsatzes in seiner Zeile (wie das Namensfeld einer Zeitleistengruppe):
+/// beim ersten Bild Fokus und ganzer Name gewählt; Enter übernimmt, Esc oder Fokusverlust bricht
+/// ab.
+fn set_rename_field(
+    ui: &mut egui::Ui,
+    id: SelectionSetId,
+    text: &mut String,
+    action: &mut Option<Action>,
+) {
+    let field_id = egui::Id::unique("planora-tree-set-name").with(id.0);
+    let started = set_rename_started_id();
+    let first = ui.ctx().data(|d| d.get_temp::<u64>(started)) != Some(id.0);
+    let (full, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
+    let rect = egui::Rect::from_min_max(
+        egui::pos2(full.min.x + theme::SPACE_2 + EYE_W, full.min.y + 1.0),
+        egui::pos2(full.max.x - theme::SPACE_2, full.max.y - 1.0),
+    );
+    let response = ui
+        .scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+            theme::text_field(
+                ui,
+                egui::TextEdit::singleline(text)
+                    .id(field_id)
+                    .desired_width(rect.width())
+                    .char_limit(planora_feature::MAX_SELECTION_SET_NAME_CHARS),
+            )
+        })
+        .inner
+        .on_hover_text(tr!("selection-set-rename-label"));
+    if first {
+        response.request_focus();
+        if !ui.ctx().will_discard() {
+            ui.ctx().data_mut(|d| d.insert_temp(started, id.0));
+        }
+        // Der ganze Name ist gewählt: Tippen ersetzt ihn.
+        let mut st = egui::TextEdit::load_state(ui.ctx(), field_id).unwrap_or_default();
+        let n = text.chars().count();
+        st.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+            egui::text::CCursor::new(0),
+            egui::text::CCursor::new(n),
+        )));
+        st.store(ui.ctx(), field_id);
+        return;
+    }
+    if response.lost_focus() {
+        let (enter, esc) = ui.input(|i| {
+            (
+                i.key_pressed(egui::Key::Enter),
+                i.key_pressed(egui::Key::Escape),
+            )
+        });
+        *action = Some(if enter && !esc {
+            Action::CommitSetRename
+        } else {
+            Action::CancelSetRename
+        });
+    }
+}
+
 /// Ordner „Ursprung“: die drei Grundebenen. Ist ein Ebenen-Fenster offen, füllt ein Klick
 /// dessen aktives Feld; im Wahlmodus „Skizzenebene neu festlegen“ setzt er die Skizze auf die
 /// Grundebene; wählt ein Fenster eine Richtung, wird sie die Richtung (dazu stehen dann die
@@ -2421,14 +2628,21 @@ fn origin(ui: &mut egui::Ui, state: &AppState, read_only: bool, action: &mut Opt
         } else if resp.clicked() {
             *action = Some(Action::SelectOrigin(std));
         }
-        if !read_only {
-            resp.context_menu(|ui| {
-                if ui.button(tr!("tree-create-sketch")).clicked() {
-                    *action = Some(Action::SketchOnOrigin(std));
-                    ui.close();
-                }
-            });
-        }
+        // Auf einer alten Version ist alles im Menü gesperrt.
+        resp.context_menu(|ui| {
+            if ui
+                .add_enabled(!read_only, egui::Button::new(tr!("tree-create-sketch")))
+                .clicked()
+            {
+                *action = Some(Action::SketchOnOrigin(std));
+                ui.close();
+            }
+            ui.separator();
+            if selection_set_create_entry(ui, !read_only) {
+                *action = Some(Action::CreateSetFromRow(Pick::OriginPlane(std)));
+                ui.close();
+            }
+        });
     }
     origin_axes(ui, state, action);
 }
@@ -2535,8 +2749,23 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
         } else if resp.clicked() {
             *action = Some(Action::Select(id));
         }
+        let set_entry = |ui: &mut egui::Ui, action: &mut Option<Action>| {
+            ui.separator();
+            if selection_set_create_entry(ui, !state.read_only_view) {
+                let pick = if axis {
+                    Pick::Axis(id)
+                } else {
+                    Pick::Plane(id)
+                };
+                *action = Some(Action::CreateSetFromRow(pick));
+                ui.close();
+            }
+        };
         if axis {
-            resp.context_menu(|ui| axis_menu(ui, action, id, suppressed));
+            resp.context_menu(|ui| {
+                axis_menu(ui, action, id, suppressed);
+                set_entry(ui, action);
+            });
             continue;
         }
         // „Skizze erstellen“ nur auf einer berechneten Ebene.
@@ -2547,6 +2776,7 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
             .then(|| tr!("state-plane-not-computed"));
         resp.context_menu(|ui| {
             plane_menu(ui, action, id, suppressed, sketch_block.clone());
+            set_entry(ui, action);
         });
     }
 }
@@ -3010,7 +3240,14 @@ fn canvases(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
         } else if resp.clicked() {
             *action = Some(Action::Select(id));
         }
-        resp.context_menu(|ui| canvas_menu(ui, action, id, lock.clone()));
+        resp.context_menu(|ui| {
+            canvas_menu(ui, action, id, lock.clone());
+            ui.separator();
+            if selection_set_create_entry(ui, !state.read_only_view) {
+                *action = Some(Action::CreateSetFromRow(Pick::Canvas(id)));
+                ui.close();
+            }
+        });
     }
 }
 
@@ -3089,10 +3326,14 @@ fn plane_menu(
 }
 
 /// Wählt den Körper wie ein Klick auf seine Zeile (ohne den Abfangzweig des offenen
-/// Schwerpunkt-Fensters: Menüeinträge wie „Eigenschaften“ wählen wirklich).
+/// Schwerpunkt-Fensters: Menüeinträge wie „Eigenschaften“ wählen wirklich). Der Körper steht
+/// auch in der Auswahl (`Pick::Body`), damit Strg-Klick oder Umschalt-Fenster in der Ansicht ihn
+/// behalten (TP 8).
 fn select_body_plain(state: &mut AppState, _tip: FeatureId, index: Option<usize>) {
     state.browser_group = None;
-    state.set_selection(None);
+    // Zuerst der Körper, dann die Auswahl: Sie beginnt damit eine neue Körperliste (R4).
+    state.selected_body = index;
+    state.set_selection(index.map(Pick::Body));
     state.selected_feature = None;
     state.drawing_ui.selected_drawing = None;
     state.selected_body = index;
@@ -3379,6 +3620,45 @@ fn run(state: &mut AppState, action: Action) {
             state.set_selection(None);
         }
         Action::SelectBody(tip, index) => select_body_plain(state, tip, index),
+        Action::SelectSet(id, mode) => {
+            state.browser_group = None;
+            state.timeline_selection.clear();
+            state.timeline_anchor = None;
+            state.select_set(id, mode);
+        }
+        Action::UpdateSet(id) => {
+            let _ = state.update_selection_set(id);
+        }
+        Action::RenameSet(id) => {
+            if let Some(set) = state.document.selection_sets().get(id) {
+                state.selection_set_rename = Some((id, set.name.clone()));
+            }
+        }
+        Action::DeleteSet(id) => {
+            let _ = state.delete_selection_set(id);
+        }
+        Action::CommitSetRename => {
+            let _ = state.commit_selection_set_rename();
+        }
+        Action::CancelSetRename => state.selection_set_rename = None,
+        Action::CreateSetFromBody(tip, index) => {
+            if index.is_some_and(|j| !state.body_selection().contains(&j)) {
+                select_body_plain(state, tip, index);
+            }
+            let _ = state.create_selection_set();
+        }
+        Action::CreateSetFromRow(pick) => {
+            state.browser_group = None;
+            state.timeline_selection.clear();
+            state.timeline_anchor = None;
+            if !state.selection.contains(&pick) {
+                state.select_set_target(pick);
+            }
+            let _ = state.create_selection_set();
+        }
+        Action::CreateSet => {
+            let _ = state.create_selection_set();
+        }
         Action::ToggleHidden(j) => {
             let hidden = state.own_body_hidden(j);
             state.set_body_hidden(j, !hidden);

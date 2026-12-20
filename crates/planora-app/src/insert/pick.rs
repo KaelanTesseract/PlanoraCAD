@@ -68,7 +68,7 @@ impl TargetPick {
                 Some(PlaneClick::Standard(p))
             } else if let Some(id) = state.selected_plane() {
                 Some(PlaneClick::View(Pick::Plane(id)))
-            } else if let Some(Pick::Face(f)) = state.selection {
+            } else if let Some(Pick::Face(f)) = state.primary_pick() {
                 Some(PlaneClick::View(Pick::Face(f)))
             } else {
                 None

@@ -448,6 +448,16 @@ mod section_measure;
 mod section_tool;
 #[path = "section_view.rs"]
 mod section_view;
+#[path = "select_filter.rs"]
+mod select_filter;
+#[path = "select_gestures.rs"]
+mod select_gestures;
+#[path = "selection_model.rs"]
+mod selection_model;
+#[path = "selection_sets_ui.rs"]
+mod selection_sets_ui;
+#[path = "selection_state.rs"]
+mod selection_state;
 #[path = "settings_author.rs"]
 mod settings_author;
 #[path = "settings_english.rs"]
@@ -708,6 +718,10 @@ mod viewport_shell;
 mod visibility;
 #[path = "wide_dialogs.rs"]
 mod wide_dialogs;
+#[path = "window_select.rs"]
+mod window_select;
+#[path = "window_target.rs"]
+mod window_target;
 #[path = "workspace.rs"]
 mod workspace;
 #[path = "zebra_dialog.rs"]

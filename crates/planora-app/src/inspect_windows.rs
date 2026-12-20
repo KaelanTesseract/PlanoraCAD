@@ -201,6 +201,9 @@ pub fn sync_body_pick(
             toggle_body(bodies, key);
         }
     }
+    // Ein Fenster in der Ansicht füllt das Feld (Ersetzen, Umschalt, Strg).
+    let window = pick(state).as_mut().and_then(|p| p.window.take());
+    crate::window_target::take_body_window(state, window, bodies);
     let chosen: Vec<usize> = bodies
         .iter()
         .filter_map(|&k| body_index(state, k))

@@ -41,6 +41,7 @@ pub mod recompute;
 pub mod refs;
 mod revolve_build;
 pub mod revolve_options;
+pub mod selection_sets;
 mod sketch_display;
 pub mod sketch_dxf;
 pub mod sketch_groups;
@@ -156,6 +157,9 @@ pub use refs::{
 pub use revolve_build::{ROTATION_SIGN, RevolveAxisGeometry};
 pub use revolve_options::{
     RevolveAxisRef, RevolveDirection, RevolveExtent, RevolveOptions, RevolveSide2,
+};
+pub use selection_sets::{
+    MAX_SELECTION_SET_NAME_CHARS, SelectionSet, SelectionSetId, SelectionSets, SetItem,
 };
 pub use sketch_dxf::{SketchDxfError, SketchDxfOptions, sketch_dxf};
 pub use sketch_groups::{GroupItem, SketchGroup, SketchGroupId, SketchGroups};

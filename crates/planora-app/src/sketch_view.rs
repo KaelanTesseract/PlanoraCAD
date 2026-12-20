@@ -1316,6 +1316,7 @@ fn push_styled(
 fn shown_planes(state: &AppState) -> Vec<(planora_render::PlaneRect, bool)> {
     let origins = state.origin_plane_rects().into_iter().map(|(p, r)| {
         let lit = state.origin_hover == Some(p)
+            || state.drag_preview().contains(&Pick::OriginPlane(p))
             || state.selected_origin_plane() == Some(p)
             || state.dialog_marked(&crate::state::IncludePick::Plane(
                 planora_feature::PlaneId::Standard(p),
@@ -1617,7 +1618,7 @@ const FINISHED_CONSTRUCTION_WIDTH: f32 = 1.0;
 /// der übrigen Skizzen-Features (aufgelöste Ebene, nachgeführte Kantenkopien). Im Baum
 /// ausgeblendete fehlen, es sei denn, ein Dialog wählt gerade ihre Profile (dann braucht man
 /// sie). Die geöffnete zeichnet das Overlay aus dem Entwurf.
-fn finished_sketches(state: &AppState) -> Vec<(FeatureId, &Sketch)> {
+pub(crate) fn finished_sketches(state: &AppState) -> Vec<(FeatureId, &Sketch)> {
     let open = state.open_sketch_id();
     state
         .sketch_features()
@@ -1664,7 +1665,7 @@ fn finished_filter(state: &AppState, id: FeatureId) -> DisplayFilter {
 
 /// Abgetastete Kurven und feste Mengen der fertigen Skizze `sk` des Features `id` aus dem
 /// Zwischenspeicher ([`crate::finished_cache`], Task 12b).
-fn finished_data(
+pub(crate) fn finished_data(
     state: &AppState,
     id: FeatureId,
     sk: &Sketch,
@@ -1753,10 +1754,10 @@ pub fn finished_sketch_strokes(state: &AppState, view: &StrokeView, out: &mut Ve
                 sketch: id,
                 curve: c,
             };
-            let chosen = state.selection == Some(this);
+            let chosen = state.selection.contains(&this);
             let base = if marked || chosen {
                 col.selected
-            } else if state.hover == Some(this) {
+            } else if state.is_hovered(&this) {
                 col.preview
             } else if projected.contains(&c) {
                 col.projected
@@ -1829,7 +1830,13 @@ pub fn finished_sketch_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
         Some(Shape::circle_stroke(at, 4.5, Stroke::new(2.0, color)))
     };
     out.extend(marker(state.hover, col.preview));
-    out.extend(marker(state.selection, col.selected));
+    // Vorschau einer laufenden Ziehauswahl (TP 8).
+    for &p in state.drag_preview() {
+        out.extend(marker(Some(p), col.preview));
+    }
+    for &p in state.selection.items() {
+        out.extend(marker(Some(p), col.selected));
+    }
     out
 }
 
@@ -2280,6 +2287,8 @@ pub fn show_sketch_pick_menu(ui: &egui::Ui, state: &mut AppState) {
     }
     let km = crate::keymap::mouse::current(ui.ctx());
     let mut chosen = None;
+    let mut create_set = false;
+    let read_only = state.read_only_view;
     let response = theme::field_area(
         egui::Id::unique("planora-sketch-pick-menu"),
         pos2(at.0, at.1),
@@ -2322,6 +2331,9 @@ pub fn show_sketch_pick_menu(ui: &egui::Ui, state: &mut AppState) {
                     Action::SketchHidePicked,
                     tr!("action-sketch-hide-picked"),
                 ));
+                // TP 8: „Auswahlsatz erstellen“ aus der Auswahl.
+                ui.separator();
+                create_set = crate::browser::selection_set_create_entry(ui, !read_only);
             });
         });
     });
@@ -2338,6 +2350,10 @@ pub fn show_sketch_pick_menu(ui: &egui::Ui, state: &mut AppState) {
             if let Some(id) = state.picked_sketch() {
                 state.toggle_finished_dimensions(id);
             }
+        }
+        _ if create_set => {
+            state.sketch_pick_menu = None;
+            let _ = state.create_selection_set();
         }
         _ if outside || escape => state.sketch_pick_menu = None,
         _ => {}
@@ -3865,7 +3881,10 @@ pub fn project_target(pick: Pick, filter: ProjectFilter) -> Option<ProjectTarget
             | Pick::Axis(_)
             | Pick::Vertex { .. }
             | Pick::SketchCurve { .. }
-            | Pick::SketchPoint { .. },
+            | Pick::SketchPoint { .. }
+            | Pick::Body(_)
+            | Pick::OriginPlane(_)
+            | Pick::Canvas(_),
         ) => return None,
     })
 }

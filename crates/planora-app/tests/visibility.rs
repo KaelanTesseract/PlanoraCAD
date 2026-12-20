@@ -149,7 +149,7 @@ fn the_plane_eye_hides_the_plane_and_it_cannot_be_picked() {
     assert!(s.plane_rects().is_empty());
     assert_eq!(plane_count(&s, SCREEN), 0);
     assert_eq!(s.pick(center, VIEW), None, "nicht mehr anklickbar");
-    assert_eq!(s.selection, None, "Auswahl auf ihr entfällt");
+    assert_eq!(s.primary_pick(), None, "Auswahl auf ihr entfällt");
     assert_eq!(s.hover, None);
     // Sie bleibt Basis für eine Skizze (Kontextmenü „Skizze erstellen“).
     assert!(s.document.plane_frame(id).is_some());

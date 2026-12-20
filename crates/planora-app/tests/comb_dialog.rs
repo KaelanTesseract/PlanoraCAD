@@ -831,7 +831,7 @@ fn click_edge_toggles() {
     // Ein Klick nimmt die Kante auf, wählt aber nichts in der normalen Auswahl.
     r.click(at0);
     assert_eq!(r.edges(), vec![ref0.clone()]);
-    assert!(r.state().selection.is_none(), "does not select");
+    assert!(r.state().primary_pick().is_none(), "does not select");
     r.click(at1);
     assert_eq!(r.edges(), vec![ref0.clone(), ref1.clone()]);
     // Derselbe Klick nochmals nimmt sie wieder heraus.

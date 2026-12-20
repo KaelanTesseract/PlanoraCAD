@@ -122,13 +122,25 @@ fn click(ctx: &egui::Context, s: &mut AppState, x: f32, y: f32) {
     }
 }
 
-/// Ziehen von `from` nach `to` in `steps` Schritten; liefert `yaw` nach jedem Schritt.
+/// Drehen mit Umschalt+Mitte (seit TP 8 die einzige Vorgabe; Linksziehen wählt) von `from`
+/// nach `to` in sechs Schritten; liefert `yaw` nach jedem Schritt.
 fn drag(ctx: &egui::Context, s: &mut AppState, from: (f32, f32), to: (f32, f32)) -> Vec<f32> {
-    frame(ctx, s, vec![moved(from.0, from.1)], false);
+    let shift = Event::ModifiersChanged(Modifiers::SHIFT);
+    let middle = |x: f32, y: f32, pressed: bool| Event::PointerButton {
+        pos: pos2(x, y),
+        button: PointerButton::Middle,
+        pressed,
+        modifiers: Modifiers::SHIFT,
+    };
+    frame(ctx, s, vec![shift.clone(), moved(from.0, from.1)], false);
     frame(
         ctx,
         s,
-        vec![moved(from.0, from.1), button(from.0, from.1, true)],
+        vec![
+            shift.clone(),
+            moved(from.0, from.1),
+            middle(from.0, from.1, true),
+        ],
         false,
     );
     let mut yaws = Vec::new();
@@ -136,10 +148,16 @@ fn drag(ctx: &egui::Context, s: &mut AppState, from: (f32, f32), to: (f32, f32))
     for i in 1..=steps {
         let t = i as f32 / steps as f32;
         let p = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
-        frame(ctx, s, vec![moved(p.0, p.1)], false);
+        frame(ctx, s, vec![shift.clone(), moved(p.0, p.1)], false);
         yaws.push(s.camera.yaw);
     }
-    frame(ctx, s, vec![button(to.0, to.1, false)], false);
+    frame(ctx, s, vec![shift, middle(to.0, to.1, false)], false);
+    frame(
+        ctx,
+        s,
+        vec![Event::ModifiersChanged(Modifiers::NONE)],
+        false,
+    );
     yaws
 }
 
@@ -194,14 +212,14 @@ fn pointer_over_a_floating_area_does_not_orbit_or_select() {
 
     // Klick auf das Feld über der Körpermitte wählt nichts.
     click(&ctx, &mut s, FIELD.center().x, FIELD.center().y);
-    assert_eq!(s.selection, None, "Klick auf dem Feld wählt nichts");
+    assert_eq!(s.primary_pick(), None, "Klick auf dem Feld wählt nichts");
     // Ziehen auf dem Feld dreht nicht.
     drag(&ctx, &mut s, (440.0, 265.0), (540.0, 325.0));
     assert_eq!((s.camera.yaw, s.camera.pitch), (yaw, pitch), "kein Orbit");
 
     // Daneben (unterhalb des Feldes, noch auf dem Körper) wählt der Klick eine Fläche …
     click(&ctx, &mut s, FIELD.center().x, FIELD.bottom() + 25.0);
-    assert!(s.selection.is_some(), "Klick neben dem Feld wählt");
+    assert!(s.primary_pick().is_some(), "Klick neben dem Feld wählt");
     // … und das gleiche Ziehen dreht.
     drag(&ctx, &mut s, (200.0, 450.0), (300.0, 510.0));
     assert_ne!(
@@ -340,19 +358,22 @@ fn escape_keeps_working_and_typing_in_a_field_blocks_it() {
 
     // Escape in der Ansicht hebt die Auswahl auf.
     click(&ctx, &mut s, below.0, below.1);
-    assert!(s.selection.is_some());
+    assert!(s.primary_pick().is_some());
     frame(&ctx, &mut s, vec![escape()], false);
-    assert_eq!(s.selection, None, "Escape hebt die Auswahl auf");
+    assert_eq!(s.primary_pick(), None, "Escape hebt die Auswahl auf");
 
     // Mit dem Fokus in einem Textfeld des Feldes bleibt die Auswahl.
     click(&ctx, &mut s, below.0, below.1);
-    assert!(s.selection.is_some());
+    assert!(s.primary_pick().is_some());
     for _ in 0..3 {
         frame(&ctx, &mut s, vec![], true);
     }
     assert!(ctx.egui_wants_keyboard_input(), "Textfeld hat den Fokus");
     frame(&ctx, &mut s, vec![escape()], true);
-    assert!(s.selection.is_some(), "Escape im Textfeld wählt nicht ab");
+    assert!(
+        s.primary_pick().is_some(),
+        "Escape im Textfeld wählt nicht ab"
+    );
 }
 
 /// Im Skizzenmodus bleibt von der 3D-Szene nur das Achsenkreuz; das Bodenraster läge bei XZ, YZ

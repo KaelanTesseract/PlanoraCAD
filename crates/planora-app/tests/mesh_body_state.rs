@@ -171,7 +171,10 @@ fn selection_survives_a_refresh_and_the_state_reloads() {
         face: Id::from_index(0),
     })));
     s.refresh();
-    assert!(s.selection.is_some(), "Auswahl auf dem Netz-Körper bleibt");
+    assert!(
+        s.primary_pick().is_some(),
+        "Auswahl auf dem Netz-Körper bleibt"
+    );
     let back = AppState::from_snapshot(s.snapshot()).unwrap();
     assert_eq!(back.bodies.len(), 2);
     assert!(back.bodies.iter().any(|b| b.kind == BodyKind::Mesh));

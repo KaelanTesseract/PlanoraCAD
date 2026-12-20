@@ -215,7 +215,7 @@ fn create_sketch_with_edge_selected_clears_and_picks() {
     let edge = s.bodies[0].solid.edges.iter().next().unwrap().0;
     s.set_selection(Some(Pick::Edge(planora_render::EdgeRef { body: 0, edge })));
     assert_eq!(s.start_create_sketch(), Ok(None));
-    assert_eq!(s.selection, None);
+    assert_eq!(s.primary_pick(), None);
     assert_eq!(s.pending_pick, Some(PendingPick::NewSketch));
 }
 
@@ -318,7 +318,7 @@ fn create_sketch_cancel_leaves_nothing() {
     assert_eq!(s.pending_pick, None);
     assert_eq!(feature_count(&s), before);
     assert_eq!(s.document.edit_count(), edits);
-    assert_eq!(s.selection, None);
+    assert_eq!(s.primary_pick(), None);
     // Der Zeiger steht nach dem Rechtsklick noch über der Deckfläche: Normale Hervorhebung, keine
     // Grundebene mehr.
     assert_eq!(s.origin_hover, None);
@@ -540,7 +540,7 @@ fn preselection_is_consumed() {
     s.set_selection(Some(Pick::Face(FaceRef { body: 0, face })));
     s.start_create_sketch().unwrap().expect("sofort angelegt");
     s.close_sketch();
-    assert_eq!(s.selection, None);
+    assert_eq!(s.primary_pick(), None);
     assert_eq!(
         s.start_create_sketch(),
         Ok(None),

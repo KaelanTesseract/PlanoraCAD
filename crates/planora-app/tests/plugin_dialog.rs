@@ -1433,6 +1433,7 @@ fn plugin_pick_start_ends_other_picks() {
         selected: vec![0],
         hover: Vec::new(),
         clicked: None,
+        window: None,
     });
     bild(&mut ws, &ctx, vec![]);
     assert!(ws.active_tab().state.profile_pick.is_some(), "läuft weiter");
@@ -2052,6 +2053,7 @@ fn edit_window_with_plugin_dialog() {
         selected: vec![0],
         hover: Vec::new(),
         clicked: None,
+        window: None,
     });
     bild(&mut ws, &ctx, vec![]);
     assert!(ws.active_tab().state.profile_pick.is_some(), "läuft weiter");

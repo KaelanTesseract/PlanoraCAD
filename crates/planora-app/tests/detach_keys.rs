@@ -544,13 +544,13 @@ fn typing_in_undocked_sketch_value_field_triggers_nothing() {
 fn escape_in_undocked_tree_clears_selection() {
     let mut rig = Rig::new(&[(Place::Tree, window_at(100.0, 100.0))]);
     let first = rig.state().document.features()[0].id;
-    rig.state().selection = Some(Pick::Plane(first));
+    rig.state().selection.set_single(Some(Pick::Plane(first)));
     rig.settle(2);
-    assert!(rig.state().selection.is_some());
+    assert!(rig.state().primary_pick().is_some());
     let tree = detach::viewport_id(Place::Tree);
     rig.press_in(tree, vec![key(Key::Escape, Modifiers::NONE)]);
     assert!(
-        rig.state().selection.is_none(),
+        rig.state().primary_pick().is_none(),
         "Esc im Baumfenster hebt die Auswahl auf"
     );
 }

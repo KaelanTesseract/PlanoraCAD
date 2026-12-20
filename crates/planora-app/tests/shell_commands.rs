@@ -492,8 +492,9 @@ fn overlaps(a: Rect, b: Rect) -> bool {
 }
 
 /// Unter dieser Fensterbreite passt das obere Feld (Menü bis „Hilfe“, Knöpfe, ein Tab) nicht
-/// zwischen die Spalten; sie beginnen dann unter ihm (gemessen: ab 1120,7 px passt es).
-const COLUMNS_BELOW_TOP_UNDER: f32 = 1121.0;
+/// zwischen die Spalten; sie beginnen dann unter ihm. Seit dem Menü „Auswählen“ (TP 8) passt es
+/// erst ab 1409 px (gemessen: bei 1408,75 px stehen die Spalten noch darunter).
+const COLUMNS_BELOW_TOP_UNDER: f32 = 1409.0;
 
 fn fields_of(shot: &Shot, dark: bool, size: Vec2) -> Fields {
     let all = shot.fields(dark);
@@ -716,7 +717,7 @@ fn clicks_on_a_real_bottom_button_do_not_reach_the_viewport() {
     let layer = c.layer_id_at(p).expect("Ebene unter dem Zeiger");
     assert_eq!(layer.order, egui::Order::Middle);
     click(&c, &mut app, size, p, true);
-    assert_eq!(app.ws_mut().active_tab_mut().state.selection, None);
+    assert_eq!(app.ws_mut().active_tab_mut().state.primary_pick(), None);
     assert!(app.ws_mut().active_tab_mut().dialog.is_some());
     // Ziehen von einem Knopf aus dreht nichts.
     let p = pos_of(&c, &mut app, size, "Kegel …");
@@ -740,7 +741,7 @@ fn clicks_on_a_real_bottom_button_do_not_reach_the_viewport() {
     let bottom = f.bottom.expect("Befehlsfeld");
     let edge = pos2(bottom.left() + 3.0, bottom.center().y);
     click(&c, &mut app, size, edge, true);
-    assert_eq!(app.ws_mut().active_tab_mut().state.selection, None);
+    assert_eq!(app.ws_mut().active_tab_mut().state.primary_pick(), None);
     assert_eq!(cam(&mut app), before);
 }
 
@@ -875,16 +876,31 @@ fn drag_from_a_button_does_not_rotate_but_the_same_drag_in_free_does() {
         let s = &app.ws_mut().active_tab_mut().state;
         (s.camera.yaw, s.camera.pitch)
     };
+    // Drehen mit Umschalt+Mitte (TP 8: Linksziehen zieht in der Ansicht eine Auswahl auf).
     let drag = |c: &egui::Context, app: &mut PlanoraApp, from: Pos2| {
         let to = from + vec2(80.0, 30.0);
-        let mut events = vec![vec![moved(from)], vec![moved(from), button(from, true)]];
+        let middle = |p: Pos2, pressed: bool| Event::PointerButton {
+            pos: p,
+            button: PointerButton::Middle,
+            pressed,
+            modifiers: Modifiers::SHIFT,
+        };
+        let mut events = vec![vec![moved(from)], vec![moved(from), middle(from, true)]];
         for i in 1..=6 {
             events.push(vec![moved(from + (to - from) * (i as f32 / 6.0))]);
         }
-        events.push(vec![button(to, false)]);
-        for e in events {
+        events.push(vec![middle(to, false)]);
+        for mut e in events {
+            e.insert(0, Event::ModifiersChanged(Modifiers::SHIFT));
             run(c, app, size, e, true);
         }
+        run(
+            c,
+            app,
+            size,
+            vec![Event::ModifiersChanged(Modifiers::NONE)],
+            true,
+        );
     };
     let before = cam(&mut app);
     // Klick auf einen Knopf öffnet den Dialog; er wird geschlossen, bevor gezogen wird.
@@ -903,7 +919,7 @@ fn drag_from_a_button_does_not_rotate_but_the_same_drag_in_free_does() {
     let mid = free.center();
     click(&c, &mut app, size, mid, true);
     assert!(
-        app.ws_mut().active_tab_mut().state.selection.is_some(),
+        app.ws_mut().active_tab_mut().state.primary_pick().is_some(),
         "Klick in free wählt"
     );
     drag(&c, &mut app, mid);

@@ -168,7 +168,9 @@ fn highlight_wins_over_material_and_gloss() {
     a.state().document.assign_material(&[key], &steel());
     a.settle(1);
     let face = a.st().bodies[0].mesh.face_ranges[0].face;
-    a.state().selection = Some(Pick::Face(FaceRef { body: 0, face }));
+    a.state()
+        .selection
+        .set_single(Some(Pick::Face(FaceRef { body: 0, face })));
     a.state().rebuild_scene();
     let selected = a.st().palette().face_selected;
     let corners = a.corners(0);

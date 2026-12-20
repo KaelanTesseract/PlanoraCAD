@@ -140,7 +140,13 @@ pub fn duration_text(d: std::time::Duration) -> String {
 }
 
 fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
-    if a.area() == Area::Model && a != Action::ShowShortcuts && ws.active_tab().read_only {
+    // Übersicht der Tasten und die Auswahlwerkzeuge ändern nichts am Dokument: auch in alten
+    // Versionen.
+    if a.area() == Area::Model
+        && a != Action::ShowShortcuts
+        && !a.selection_tool()
+        && ws.active_tab().read_only
+    {
         return MenuRequest::None;
     }
     // Das Öffnen der Rückmeldung ist kein Arbeitsschritt (das Menü legt auch keinen ab).
@@ -171,6 +177,15 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         Action::Redo => app::redo_active(ws),
         // Die Ansicht hört auf Mausgesten (`keymap::mouse`).
         Action::ViewPan | Action::ViewOrbit | Action::ViewZoom => {}
+        Action::SelectWindow
+        | Action::SelectFreehand
+        | Action::SelectPaint
+        | Action::SelectPriorityBody
+        | Action::SelectPriorityFace
+        | Action::SelectPriorityEdge
+        | Action::SelectThrough => {
+            crate::select_drag::run_tool_action(&mut ws.active_tab_mut().state, a);
+        }
         Action::ExtrudeSketch => {
             // Ohne Skizze (etwa eine gemerkte Extrusion in einem Tab ohne Skizzen) ein Hinweis.
             match app::create_blocked(ws, CreateKind::Extrusion) {
@@ -846,6 +861,7 @@ pub fn observe(ws: &mut Workspace) {
     }
     ws.sync_sketch_grid();
     ws.sync_triad_view();
+    ws.sync_selection_tools();
     observe_sketch(ws);
     let Some(p) = ws.last_command.pending.clone() else {
         return;

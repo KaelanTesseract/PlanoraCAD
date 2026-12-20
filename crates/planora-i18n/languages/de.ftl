@@ -730,6 +730,30 @@ timeline-group-name-empty = Der Name der Gruppe darf nicht leer sein.
 timeline-group-name-long = Der Name der Gruppe darf höchstens { $max } Zeichen lang sein.
 timeline-group-unknown = Diese Gruppe gibt es nicht.
 timeline-group-ids-used = Es lassen sich keine weiteren Zeitleistengruppen anlegen.
+selection-set-name-stem = Auswahlsatz
+selection-set-ids-broken = Die Kennungen der Auswahlsätze sind beschädigt.
+selection-set-name-empty = Der Name des Auswahlsatzes darf nicht leer sein.
+selection-set-name-long = Der Name des Auswahlsatzes darf höchstens { $max } Zeichen lang sein.
+selection-set-ids-used = Es lassen sich keine weiteren Auswahlsätze anlegen.
+selection-set-unknown = Diesen Auswahlsatz gibt es nicht.
+selection-set-create = Auswahlsatz erstellen
+selection-set-select = Auswählen
+selection-set-update = Aktualisieren
+selection-set-nothing-selected = Es ist nichts ausgewählt.
+selection-set-skipped = { $n ->
+    [one] 1 Element ohne stabilen Bezug wurde ausgelassen.
+   *[other] { $n } Elemente ohne stabilen Bezug wurden ausgelassen.
+}
+selection-set-missing = { $n ->
+    [one] 1 Element nicht gefunden
+   *[other] { $n } Elemente nicht gefunden
+}
+selection-set-rename-label = Name des Auswahlsatzes
+tree-folder-selection-sets = Auswahlsätze
+undo-selection-set-create = Auswahlsatz erstellen
+undo-selection-set-update = Auswahlsatz aktualisieren
+undo-selection-set-rename = Auswahlsatz umbenennen
+undo-selection-set-delete = Auswahlsatz löschen
 feature-tg-too-many = Zu viele Zeitleistengruppen ({ $count }, höchstens { $max }).
 feature-tg-twice = Die Kennung der Zeitleistengruppe { $id } kommt mehr als einmal vor.
 feature-tg-next = Die nächste Kennung der Zeitleistengruppen ({ $next }) muss über { $id } liegen.
@@ -3705,6 +3729,7 @@ proj-feat-plugin-sections = Plug-in-Daten
 proj-feat-materials = Material und Schwerpunkt-Analysen
 proj-feat-appearances = Erscheinungsbilder
 proj-feat-timeline-groups = Zeitleistengruppen
+proj-feat-selection-sets = Auswahlsätze
 proj-feat-section-analyses = Querschnittanalysen
 proj-section-bad-angle = Der Querschnitt „{ $name }“ hat einen Winkel außerhalb von −180 bis 180 Grad.
 proj-zebra-bad = Die Zebra-Analyse „{ $name }“ hat ungültige Werte.
@@ -3713,6 +3738,11 @@ proj-min-radius-bad = Die Minimalradius-Analyse „{ $name }“ hat ungültige W
 proj-draft-bad = Die Entformschrägen-Analyse „{ $name }“ hat ungültige Werte.
 proj-access-bad = Die Zugänglichkeitsanalyse „{ $name }“ hat ungültige Werte.
 proj-l-timeline-groups = Zeitleistengruppen
+proj-l-selection-sets = Auswahlsätze
+proj-selection-set-name = Der Auswahlsatz { $n } hat keinen Namen.
+proj-selection-set-name-long = Der Name des Auswahlsatzes { $n } ist zu lang (höchstens { $max } Zeichen).
+proj-selection-set-id = Der Auswahlsatz { $n } hat eine ungültige oder doppelte Kennung.
+proj-selection-set-counter = Der Zähler der Auswahlsätze ist kleiner als eine ihrer Kennungen.
 proj-timeline-group-name = Die Zeitleistengruppe { $n } hat keinen Namen.
 proj-timeline-group-name-long = Der Name der Zeitleistengruppe { $n } ist zu lang (höchstens { $max } Zeichen).
 proj-timeline-group-empty = Die Zeitleistengruppe { $n } hat keine Schritte.
@@ -4125,6 +4155,28 @@ menu-insert-canvas = Leinwand …
 action-insert-dxf = DXF einfügen
 action-insert-svg = SVG einfügen
 action-insert-canvas = Leinwand
+
+## Menü „Auswählen“ (TP 8)
+menu-select = Auswählen
+menu-select-priority = Auswahlpriorität
+menu-select-filters = Auswahlfilter
+action-select-window = Fensterauswahl
+action-select-freehand = Freihandauswahl
+action-select-paint = Malauswahl
+action-select-priority-body = Körperpriorität auswählen
+action-select-priority-face = Flächenpriorität auswählen
+action-select-priority-edge = Kantenpriorität auswählen
+action-select-through = Durch alles wählen
+select-filter-all = Alles auswählen
+select-filter-bodies = Körper
+select-filter-body-edges = Körperkanten
+select-filter-body-faces = Körperflächen
+select-filter-body-vertices = Körperecken
+select-filter-canvas = Leinwand
+select-filter-mesh-bodies = Netzkörper
+select-filter-sketch-curves = Skizzenkurven
+select-filter-sketch-points = Skizzenpunkte
+select-filter-construction = Konstruktionsgeometrie
 insert-dxf-title = DXF einfügen
 insert-dxf-choose = DXF-Datei wählen
 insert-dxf-undo = DXF einfügen

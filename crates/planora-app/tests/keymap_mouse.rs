@@ -1,5 +1,6 @@
 //! Mausgesten über die Tastenbelegung (Tastenkürzel, Aufgabe 3): 3D-Ansicht schwenkt, dreht und
-//! zoomt nach der Tabelle, der Navigationswürfel dreht weiter mit der linken Taste, Skizze und
+//! zoomt nach der Tabelle (seit TP 8 ohne Linksziehen), der Navigationswürfel dreht fest mit der
+//! linken Taste, Skizze und
 //! Zeichnung schwenken und zoomen nur. Ohne Fenster: Rohereignisse je Bild gegen einen
 //! egui-Kontext, geprüft wird die Kamera bzw. Blattlage.
 
@@ -211,13 +212,14 @@ fn drag_gesture(button: MouseButton, ctrl: bool, shift: bool, alt: bool) -> Bind
 }
 
 #[test]
-fn left_drag_still_orbits_in_3d() {
+fn left_drag_no_longer_orbits_in_3d() {
+    // TP 8: Linksziehen zieht eine Auswahl auf (wie Fusion), Drehen nur noch mit Umschalt+Mitte.
     let mut r = Rig::new(View::Model);
     let mut s = model();
     r.frame(&mut s, NONE, vec![]);
     let (a, t) = (angles(&s), s.camera.target);
     r.drag(&mut s, PointerButton::Primary, NONE, IN_VIEW, IN_VIEW_TO);
-    assert_ne!(angles(&s), a, "links ziehen dreht");
+    assert_eq!(angles(&s), a, "links ziehen dreht nicht mehr");
     assert_eq!(s.camera.target, t, "links ziehen schwenkt nicht");
 }
 
@@ -244,13 +246,14 @@ fn shift_middle_drag_orbits_in_3d() {
 }
 
 #[test]
-fn shift_left_drag_still_pans_in_3d() {
+fn shift_left_drag_no_longer_pans_in_3d() {
+    // TP 8: Umschalt+Linksziehen fügt ein Auswahlfenster hinzu, Schwenken nur noch mit der Mitte.
     let mut r = Rig::new(View::Model);
     let mut s = model();
     r.frame(&mut s, NONE, vec![]);
     let (a, t) = (angles(&s), s.camera.target);
     r.drag(&mut s, PointerButton::Primary, SHIFT, IN_VIEW, IN_VIEW_TO);
-    assert_ne!(s.camera.target, t, "Umschalt+links schwenkt");
+    assert_eq!(s.camera.target, t, "Umschalt+links schwenkt nicht mehr");
     assert_eq!(angles(&s), a, "Umschalt+links dreht nicht");
 }
 
@@ -458,15 +461,14 @@ fn sketch_and_drawing_have_no_orbit() {
             "Skizze: {button:?} {mods:?} schwenkt nicht"
         );
     }
-    // Skizze: Mitte und Umschalt+links schwenken weiter.
-    for (button, mods) in [
-        (PointerButton::Middle, NONE),
-        (PointerButton::Primary, SHIFT),
+    // Skizze: Die Mitte schwenkt weiter; Umschalt+links schwenkt seit TP 8 auch in den
+    // Zeichenwerkzeugen nicht mehr (die Vorgabe „Umschalt+links“ von Schwenken ist entfallen).
+    for (button, mods, pans) in [
+        (PointerButton::Middle, NONE, true),
+        (PointerButton::Primary, SHIFT, false),
     ] {
         let mut r = Rig::new(View::Model);
         let mut s = sketch();
-        // Fusion-Verhalten, Skizzen 2: Im Auswahlwerkzeug zieht Umschalt+links auf freier Fläche
-        // einen Rahmen; in den anderen Werkzeugen schwenkt es weiter.
         if button == PointerButton::Primary {
             let (se, sk) = s.session_sketch_mut().unwrap();
             se.set_tool(sk, Tool::Rectangle);
@@ -475,9 +477,14 @@ fn sketch_and_drawing_have_no_orbit() {
         let (a, t) = (angles(&s), s.camera.target);
         r.drag(&mut s, button, mods, IN_VIEW, IN_VIEW_TO);
         assert_eq!(angles(&s), a, "Skizze: {button:?} {mods:?} dreht nicht");
-        assert_ne!(s.camera.target, t, "Skizze: {button:?} {mods:?} schwenkt");
+        assert_eq!(
+            s.camera.target != t,
+            pans,
+            "Skizze: {button:?} {mods:?} schwenkt: {pans}"
+        );
     }
-    // Zeichnung: Umschalt+Mitte (Drehen) tut nichts, Mitte und Umschalt+links schwenken.
+    // Zeichnung: Umschalt+Mitte (Drehen) tut nichts, die Mitte schwenkt, Umschalt+links seit
+    // TP 8 nicht mehr.
     let mut r = Rig::new(View::Drawing);
     let mut s = drawing();
     r.frame(&mut s, NONE, vec![]);
@@ -487,18 +494,19 @@ fn sketch_and_drawing_have_no_orbit() {
         s.drawing_ui.pan, p,
         "Zeichnung: Umschalt+Mitte schwenkt nicht"
     );
-    for (button, mods) in [
-        (PointerButton::Middle, NONE),
-        (PointerButton::Primary, SHIFT),
+    for (button, mods, pans) in [
+        (PointerButton::Middle, NONE, true),
+        (PointerButton::Primary, SHIFT, false),
     ] {
         let mut r = Rig::new(View::Drawing);
         let mut s = drawing();
         r.frame(&mut s, NONE, vec![]);
         let p = s.drawing_ui.pan;
         r.drag(&mut s, button, mods, IN_VIEW, IN_VIEW_TO);
-        assert_ne!(
-            s.drawing_ui.pan, p,
-            "Zeichnung: {button:?} {mods:?} schwenkt"
+        assert_eq!(
+            s.drawing_ui.pan != p,
+            pans,
+            "Zeichnung: {button:?} {mods:?} schwenkt: {pans}"
         );
     }
 }
@@ -582,7 +590,7 @@ fn cube_drag_still_orbits() {
         assert_ne!(angles(&s), a, "{what}: links am Würfel dreht");
         assert_eq!(s.camera.target, t, "{what}: links am Würfel schwenkt nicht");
 
-        // Umschalt+links am Würfel schwenkt wie in der Ansicht.
+        // Umschalt+links am Würfel tut seit TP 8 nichts (kein Schwenken mehr).
         let (a, t) = (angles(&s), s.camera.target);
         r.drag(&mut s, PointerButton::Primary, SHIFT, from, to);
         assert_eq!(
@@ -590,9 +598,9 @@ fn cube_drag_still_orbits() {
             a,
             "{what}: Umschalt+links am Würfel dreht nicht"
         );
-        assert_ne!(
+        assert_eq!(
             s.camera.target, t,
-            "{what}: Umschalt+links am Würfel schwenkt"
+            "{what}: Umschalt+links am Würfel schwenkt nicht"
         );
 
         // Umschalt+Mitte am Würfel dreht ebenfalls.

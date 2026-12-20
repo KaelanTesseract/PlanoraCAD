@@ -684,7 +684,9 @@ fn preselect_takes_planar_face() {
         .find(|(id, _)| planora_sketch::plane_of_face(solid, *id).is_some())
         .map(|(id, _)| id)
         .expect("ebene Fläche");
-    state.selection = Some(Pick::Face(planora_render::FaceRef { body: 0, face }));
+    state
+        .selection
+        .set_single(Some(Pick::Face(planora_render::FaceRef { body: 0, face })));
     section_analysis::open(&mut ws);
     let d = ws.active_tab().section_dialog.as_ref().unwrap();
     assert!(matches!(d.base, Some(PlaneBase::Face(_))), "{:?}", d.base);

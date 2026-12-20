@@ -4,7 +4,7 @@
 
 use crate::camera::OrbitCamera;
 use crate::cap::BodyRange;
-use crate::scene::{BodyStyle, Highlight, Palette, Pick, face_look};
+use crate::scene::{BodyStyle, Highlight, HighlightSets, Palette, Pick, face_look};
 use bytemuck::{Pod, Zeroable};
 use egui_wgpu::wgpu;
 use glam::Vec3;
@@ -1156,6 +1156,7 @@ pub fn build_analysis(
     limits: &AnalysisLimits,
 ) -> AnalysisData {
     let mut data = AnalysisData::default();
+    let sets = HighlightSets::new(highlight, marked, palette);
     for entry in bodies {
         let mesh = entry.mesh;
         if is_hidden(mesh) {
@@ -1250,8 +1251,7 @@ pub fn build_analysis(
         paint(
             &mut data.vertices[vertex_base as usize..],
             entry,
-            highlight,
-            marked,
+            &sets,
             styles,
             palette,
         );
@@ -1546,8 +1546,7 @@ fn copy_looks(vertices: &mut [AnalysisVertex], copies: &[(u32, u32)]) {
 fn paint(
     vertices: &mut [AnalysisVertex],
     entry: &AnalysisBody<'_>,
-    highlight: &Highlight,
-    marked: &[Pick],
+    sets: &HighlightSets,
     styles: &[BodyStyle],
     palette: &Palette,
 ) {
@@ -1562,8 +1561,7 @@ fn paint(
     }
     let mesh = entry.mesh;
     for range in &mesh.face_ranges {
-        let ((color, gloss), mark) =
-            face_look(entry.body, range.face, highlight, marked, style, palette);
+        let ((color, gloss), mark) = face_look(entry.body, range.face, sets, style, palette);
         let tint = mark.map_or([0.0; 4], |c| [c[0], c[1], c[2], 0.5]);
         let start = range.first_index as usize;
         let end = (start + range.index_count as usize).min(mesh.indices.len());
@@ -1588,6 +1586,7 @@ pub fn restyle_analysis(
     styles: &[BodyStyle],
     palette: &Palette,
 ) {
+    let sets = HighlightSets::new(highlight, marked, palette);
     let mut drawn = data.bodies.iter().copied().peekable();
     let mut base = 0usize;
     for entry in bodies {
@@ -1597,14 +1596,7 @@ pub fn restyle_analysis(
         }
         drawn.next();
         let end = (base + entry.mesh.positions.len()).min(data.vertices.len());
-        paint(
-            &mut data.vertices[base..end],
-            entry,
-            highlight,
-            marked,
-            styles,
-            palette,
-        );
+        paint(&mut data.vertices[base..end], entry, &sets, styles, palette);
         // Die Kopien an Entartungen folgen direkt auf die Netzpunkte des Körpers.
         let first = data.vertex_copies.partition_point(|c| (c.0 as usize) < end);
         let copies = data.vertex_copies[first..]
