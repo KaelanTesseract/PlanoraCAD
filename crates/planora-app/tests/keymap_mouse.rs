@@ -902,7 +902,7 @@ fn double_click_is_not_a_drag() {
                 );
                 out = (
                     mouse::drag_action(&km, ui, &resp, &[Action::ViewPan, Action::ViewOrbit]),
-                    mouse::double_click_action(&km, ui, &resp),
+                    mouse::double_click_action(&km, ui, &resp, planora_app::keymap::Area::Model),
                 );
             },
         )
@@ -946,4 +946,27 @@ fn double_click_is_not_a_drag() {
         "{seen:?}"
     );
     assert!(seen.iter().all(|(_, c)| c.is_none()), "Zug: {seen:?}");
+}
+
+#[test]
+fn double_click_middle_fits_in_sketch() {
+    // Fusion passt auch in der offenen Skizze ein (Aktion „Einpassen (Skizze)“).
+    let mut r = Rig::new(View::Model);
+    let mut s = sketch();
+    r.frame(&mut s, NONE, vec![]);
+    s.camera_mut().zoom(3.0);
+    r.drag(&mut s, PointerButton::Middle, NONE, IN_VIEW, IN_VIEW_TO);
+    let moved = *s.camera();
+    r.double_click(&mut s, PointerButton::Middle, NONE, IN_VIEW);
+    let fitted = *s.camera();
+    assert_ne!(fitted, moved, "Doppelklick Mitte passt in der Skizze ein");
+    s.frame_all();
+    assert_eq!(*s.camera(), fitted, "wie frame_all");
+    assert!(s.sketch_session.is_some(), "die Skizze bleibt offen");
+    // Ohne die Belegung der Skizze passt er dort nicht ein (die des Modells gilt dort nicht).
+    r.km.remove(Action::SketchFit, 1);
+    s.camera_mut().zoom(3.0);
+    let moved = *s.camera();
+    r.double_click(&mut s, PointerButton::Middle, NONE, IN_VIEW);
+    assert_eq!(*s.camera(), moved, "Bereich Skizze");
 }

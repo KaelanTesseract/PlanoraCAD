@@ -1031,9 +1031,12 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
             _ => {}
         }
         // Doppelklick nach der Belegung (Doppelklick Mitte passt ein, wie Fusion). Ein
-        // Doppelklick ist kein Ziehen: Die Kamera steht vorher still.
+        // Doppelklick ist kein Ziehen: Die Kamera steht vorher still. Nur in diesem Zweig (3D
+        // ohne Skizze, kein Griff); die Skizze ruft es in `sketch_view::show_overlay` mit dem
+        // Bereich Skizze.
         if let Some(cmd) =
-            keymap::mouse::double_click_action(&km, ui, &response).and_then(Action::view_command)
+            keymap::mouse::double_click_action(&km, ui, &response, keymap::Area::Model)
+                .and_then(Action::view_command)
         {
             cmd.run(state);
         }

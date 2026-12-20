@@ -709,11 +709,12 @@ impl Keymap {
                 }
                 // Eine gespeicherte Belegung geht der unveränderten Voreinstellung einer Aktion der
                 // Fläche vor, solange der Befehl angemeldet ist (nur in der Laufzeit-Belegung).
-                // Ebenso dem Einpassen im Modell: Es hat F6 erst seit TP 8 E2 (wie die Fläche);
-                // ein schon gespeichertes F6 eines Befehls soll es nicht verdrängen.
+                // Ebenso dem Einpassen in Modell und Skizze: Sie haben F6 erst seit TP 8 E2 (wie
+                // die Fläche); ein schon gespeichertes F6 eines Befehls sollen sie nicht verdrängen.
                 for o in self.conflicts(&who, b) {
                     if let Target::Builtin(a) = o
-                        && (a.area() == Area::Canvas || a == Action::ViewFit)
+                        && (a.area() == Area::Canvas
+                            || matches!(a, Action::ViewFit | Action::SketchFit))
                         && self.is_default(a)
                         && a.default_bindings().contains(b)
                     {
@@ -1057,6 +1058,15 @@ impl Keymap {
                 binding = text::binding_text(b),
                 action = a.label()
             )),
+            // Links wählt, rechts öffnet das Kontextmenü der Ansicht: nur die Mitte.
+            Binding::Mouse(Gesture::DoubleClick { button, .. })
+                if *button != MouseButton::Middle =>
+            {
+                Some(planora_i18n::tr!(
+                    "keymap-double-click-middle-only",
+                    binding = text::binding_text(b)
+                ))
+            }
             Binding::Mouse(Gesture::DoubleClick { .. }) if !a.accepts_double_click() => {
                 Some(planora_i18n::tr!(
                     "keymap-double-click-unsupported",

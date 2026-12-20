@@ -1513,10 +1513,16 @@ impl PlanoraApp {
                 && (!is_triad_cycle(a) || triad_shown)
                 && !(windows && a.area() != keymap::Area::All)
         };
-        let mut pressed = keymap::dispatch::pressed_if(ctx, &self.ws.keymap, area, want);
+        let extra_area = keymap::dispatch::extra_area(&self.ws.active_tab().state);
+        // Offene Skizze im Tab einer Plug-in-Fläche: Eingepasst wird die Fläche (ihr eigenes
+        // „Einpassen“), nicht die 3D-Kamera, die dort nicht zu sehen ist.
+        let canvas_sketch = extra_area == Some(keymap::Area::Canvas);
+        let mut pressed = keymap::dispatch::pressed_if(ctx, &self.ws.keymap, area, |a| {
+            want(a) && !(canvas_sketch && a == Action::SketchFit)
+        });
         // Offene Skizze im Tab einer Plug-in-Fläche: danach die Tasten der Fläche, soweit die
         // Skizze sie nicht schon verbraucht hat.
-        if let Some(extra) = keymap::dispatch::extra_area(&self.ws.active_tab().state) {
+        if let Some(extra) = extra_area {
             let more = keymap::dispatch::pressed_if(ctx, &self.ws.keymap, extra, |a| {
                 a.area() == extra && want(a)
             });

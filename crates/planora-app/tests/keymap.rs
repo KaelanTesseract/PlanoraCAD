@@ -796,10 +796,81 @@ fn new_view_actions_have_no_default() {
     assert_eq!(Action::ViewHome.label(), "Start");
     assert_eq!(Action::CameraOrthographic.label(), "Orthografisch");
     assert_eq!(Action::StyleWireframe.label(), "Drahtgitter");
-    // Ein Doppelklick lässt sich auf jeden Ansichtsbefehl legen, nicht auf andere Befehle.
-    let dbl = double_click(MouseButton::Right, false, false, false);
-    for a in NEW_VIEW_ACTIONS.into_iter().chain([Action::ViewFit]) {
+    // Ein Doppelklick Mitte lässt sich auf jeden Ansichtsbefehl legen, nicht auf andere Befehle;
+    // links und rechts gar nicht (links wählt, rechts öffnet das Kontextmenü).
+    let dbl = double_click(MouseButton::Middle, false, true, false);
+    for a in NEW_VIEW_ACTIONS
+        .into_iter()
+        .chain([Action::ViewFit, Action::SketchFit])
+    {
         assert_eq!(Keymap::unsupported_text(a, &dbl), None, "{a:?}");
+        for b in [MouseButton::Left, MouseButton::Right] {
+            let other = double_click(b, false, false, false);
+            assert!(Keymap::unsupported_text(a, &other).is_some(), "{a:?} {b:?}");
+        }
     }
     assert!(Keymap::unsupported_text(Action::Save, &dbl).is_some());
+    // Von Hand in die Datei geschrieben: abgelehnt mit Hinweis, die Vorgabe gilt.
+    let (km, notes) = Keymap::from_overrides(&overrides(&[(
+        "ansicht.einpassen",
+        &["F6", "Doppelklick rechts"],
+    )]));
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].contains("Doppelklick rechts"), "{notes:?}");
+    assert_eq!(km.bindings(Action::ViewFit), [key(Key::F6)]);
+}
+
+#[test]
+fn f6_fits_in_sketch_area() {
+    // Fusion passt auch in der offenen Skizze ein: eigene Aktion im Bereich Skizze (Überall
+    // stieße sich an F6 der Zeichenfläche).
+    let km = Keymap::defaults();
+    assert_eq!(Action::SketchFit.id(), "skizze.einpassen");
+    assert_eq!(Action::SketchFit.area(), Area::Sketch);
+    assert_eq!(
+        km.bindings(Action::SketchFit),
+        [
+            key(Key::F6),
+            double_click(MouseButton::Middle, false, false, false)
+        ]
+    );
+    assert_eq!(Action::SketchFit.label(), "Einpassen (Skizze)");
+    let f6 = chord(Key::F6, false, false, false);
+    assert_eq!(
+        km.action_for_key(Area::Sketch, &f6),
+        Some(Action::SketchFit)
+    );
+    assert_eq!(km.action_for_key(Area::Model, &f6), Some(Action::ViewFit));
+    for b in km.bindings(Action::SketchFit) {
+        assert_eq!(km.conflict_for(Action::SketchFit, b), None, "{b:?}");
+    }
+    // Alte Datei ohne Eintrag: die Vorgabe gilt, ohne Hinweis.
+    let (old, notes) = Keymap::from_overrides(&overrides(&[("skizze.linie", &["K"])]));
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(
+        old.bindings(Action::SketchFit),
+        km.bindings(Action::SketchFit)
+    );
+}
+
+#[test]
+fn saved_f6_on_another_model_action_takes_it_from_view_fit() {
+    // Der Nutzer hatte F6 schon einer anderen Modellaktion gegeben (vor TP 8 E2): sie behält es,
+    // „Einpassen (3D)“ verliert F6 mit Hinweis und behält den Doppelklick.
+    let (km, notes) = Keymap::from_overrides(&overrides(&[("modell.verrunden", &["F6"])]));
+    assert_eq!(km.bindings(Action::Fillet), [key(Key::F6)]);
+    assert_eq!(
+        km.bindings(Action::ViewFit),
+        [double_click(MouseButton::Middle, false, false, false)]
+    );
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].contains("F6") && notes[0].contains("Einpassen (3D)"),
+        "{notes:?}"
+    );
+    // In der Skizze bleibt F6 dem Einpassen dort.
+    assert_eq!(
+        km.action_for_key(Area::Sketch, &chord(Key::F6, false, false, false)),
+        Some(Action::SketchFit)
+    );
 }

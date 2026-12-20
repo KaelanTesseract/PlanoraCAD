@@ -1119,8 +1119,8 @@ fn canvas_area_checked_with_open_sketch() {
     s.drawing_ui.area = WorkArea::Model;
     assert_eq!(dispatch::extra_area(&s), None);
 
-    // Ganze App: F6 („Einpassen“, Bereich Fläche) wird mit offener Skizze im Fläche-Tab verbraucht,
-    // im Modell-Tab bleibt sie liegen.
+    // Ganze App: F6 wird mit offener Skizze im Modell-Tab von „Einpassen (Skizze)“ verbraucht
+    // (TP 8 E2, wie Fusion), im Fläche-Tab vom „Einpassen“ der Fläche (die 3D-Kamera bleibt).
     let mut w = ws();
     {
         let st = &mut w.active_tab_mut().state;
@@ -1130,11 +1130,21 @@ fn canvas_area_checked_with_open_sketch() {
         st.open_sketch(id).unwrap();
     }
     let mut rig = Rig::new(w);
+    rig.st().camera_mut().zoom(3.0);
+    let moved = *rig.st().camera();
     rig.press(Key::F6, Modifiers::NONE);
-    assert!(rig.left_over, "ohne Fläche bleibt F6 liegen");
+    assert!(!rig.left_over, "ohne Fläche passt F6 die Skizze ein");
+    assert_ne!(*rig.st().camera(), moved, "eingepasst");
     rig.st().drawing_ui.area = WorkArea::Plugin(WsRef(0));
+    rig.st().camera_mut().zoom(3.0);
+    let moved = *rig.st().camera();
     rig.press(Key::F6, Modifiers::NONE);
     assert!(!rig.left_over, "F6 gehört der Fläche");
+    assert_eq!(
+        *rig.st().camera(),
+        moved,
+        "die 3D-Kamera bleibt im Fläche-Tab"
+    );
 
     // Vorrang der Skizze: dieselbe Taste in Skizze und Fläche geht an die Skizze, die Fläche
     // bekommt sie nicht mehr.

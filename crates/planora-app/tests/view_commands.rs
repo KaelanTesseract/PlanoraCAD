@@ -102,3 +102,46 @@ fn style_and_camera_actions_change_active_pane() {
         VisualStyle::Wireframe
     );
 }
+
+#[test]
+fn sketch_fit_fits_in_open_sketch() {
+    use planora_app::keymap::{Area, Keymap};
+    use planora_app::state::StandardPlane;
+    use planora_feature::SketchPlane;
+    let mut ws = ws_with_box();
+    let steps = ws.active_tab().history().undo_len();
+    let tab = ws.active_tab_mut();
+    let i = tab
+        .state
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    tab.state.open_sketch(i).unwrap();
+    tab.observe_history(false);
+    let steps_open = tab.history().undo_len();
+    assert!(steps_open >= steps);
+    // F6 in der Skizze gehört „Einpassen (Skizze)“.
+    let f6 = planora_app::keymap::KeyChord {
+        key: egui::Key::F6,
+        ctrl: false,
+        shift: false,
+        alt: false,
+    };
+    assert_eq!(
+        Keymap::defaults().action_for_key(Area::Sketch, &f6),
+        Some(Action::SketchFit)
+    );
+    tab.state.camera_mut().zoom(3.0);
+    let moved = *tab.state.camera();
+    commands::run_key_pressed(&mut ws, Action::SketchFit);
+    let tab = ws.active_tab_mut();
+    let fitted = *tab.state.camera();
+    assert_ne!(fitted, moved, "eingepasst");
+    tab.state.frame_all();
+    assert_eq!(*tab.state.camera(), fitted, "wie frame_all");
+    assert!(
+        tab.state.sketch_session.is_some(),
+        "die Skizze bleibt offen"
+    );
+    tab.observe_history(false);
+    assert_eq!(tab.history().undo_len(), steps_open, "kein Schritt");
+}

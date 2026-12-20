@@ -180,6 +180,7 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         Action::ViewPan | Action::ViewOrbit | Action::ViewZoom => {}
         // Einpassen, Start, Kameraart und Stil im aktiven Fenster (Ansichtszustand).
         Action::ViewFit
+        | Action::SketchFit
         | Action::ViewHome
         | Action::CameraOrthographic
         | Action::CameraPerspective

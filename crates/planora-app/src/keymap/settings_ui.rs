@@ -341,8 +341,11 @@ pub fn capture_input(
             }
             Some(Caught::Bound(b)) => {
                 match b {
-                    // Der Doppelklick endet mit dem Loslassen; gesperrt bleibt dieses Bild, damit
-                    // die Ansicht ihn nicht auch noch ausführt.
+                    // Ziehen: gesperrt bis zum Loslassen. Den Doppelklick meldet egui erst beim
+                    // Loslassen; die Sperre gilt dann noch für den Rest dieses Bilds (das nächste
+                    // hebt sie auf, weil keine Taste mehr gedrückt ist). Die Ansicht sah ihn vorher
+                    // im Bild schon gesperrt (Erfassen lief), danach über diese Sperre: Sie führt
+                    // den erfassten Doppelklick also nie zusätzlich aus.
                     Binding::Mouse(Gesture::Drag { .. } | Gesture::DoubleClick { .. }) => {
                         state.hold_until_release = true
                     }

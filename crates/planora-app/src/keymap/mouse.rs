@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use egui::PointerButton;
 
-use super::{Action, Binding, Gesture, Keymap, MouseButton};
+use super::{Action, Area, Binding, Gesture, Keymap, MouseButton};
 
 fn current_id() -> egui::Id {
     egui::Id::unique("planora-keymap-current")
@@ -112,12 +112,14 @@ pub fn drag_action(
 
 /// Welche Ansichtsaktion gehört zu einem Doppelklick auf `response` in diesem Bild? Taste und
 /// Umschalttasten müssen genau passen; es zählen nur die Aktionen, die einen Doppelklick nehmen
-/// ([`Action::accepts_double_click`]). egui meldet den Doppelklick beim zweiten Loslassen, ein
-/// Ziehen ist er nie (ohne Bewegung meldet egui kein Ziehen).
+/// ([`Action::accepts_double_click`]) und im Bereich `area` der Ansicht gelten (3D-Ansicht:
+/// Modell, Skizze: Skizze; „Überall“ in beiden). egui meldet den Doppelklick beim zweiten
+/// Loslassen, ein Ziehen ist er nie (ohne Bewegung meldet egui kein Ziehen).
 pub fn double_click_action(
     km: &Keymap,
     ui: &egui::Ui,
     response: &egui::Response,
+    area: Area,
 ) -> Option<Action> {
     if capturing(ui) {
         return None;
@@ -126,7 +128,7 @@ pub fn double_click_action(
     Action::ALL
         .iter()
         .copied()
-        .filter(|a| a.accepts_double_click())
+        .filter(|a| a.accepts_double_click() && Keymap::areas_overlap(a.area(), area))
         .find(|&a| {
             km.bindings(a).iter().any(|b| match *b {
                 Binding::Mouse(Gesture::DoubleClick {

@@ -442,6 +442,10 @@ action_table! {
     SketchCut, "skizze.ausschneiden", "action-sketch-cut", Sketch, [ctrl(Key::X)];
     /// Fusion „Einfügen“ (Paste): die Zwischenablage an die Lage der Quelle, danach Verschieben.
     SketchPaste, "skizze.einfuegen", "action-sketch-paste", Sketch, [ctrl(Key::V)];
+    /// Einpassen in der offenen Skizze: F6 und Doppelklick Mitte wie im Modell (Fusion passt auch
+    /// dort ein). Eigene Aktion, weil „Überall“ sich mit F6 der Zeichenfläche stören würde.
+    SketchFit, "skizze.einpassen", "action-sketch-fit", Sketch,
+        [key(Key::F6), double_click(MouseButton::Middle)];
     /// Wie [`Action::ShowShortcuts`], in der offenen Skizze (eine Aktion hat nur einen Bereich).
     SketchShowShortcuts, "skizze.tastenkuerzel", "action-sketch-show-shortcuts", Sketch,
         [key(Key::S)];
@@ -582,7 +586,7 @@ impl Action {
         use planora_feature::CameraMode;
         use planora_render::VisualStyle;
         Some(match self {
-            Action::ViewFit => ViewCommand::Fit,
+            Action::ViewFit | Action::SketchFit => ViewCommand::Fit,
             Action::ViewHome => ViewCommand::Home,
             Action::CameraOrthographic => ViewCommand::Camera(CameraMode::Orthographic),
             Action::CameraPerspective => ViewCommand::Camera(CameraMode::Perspective),

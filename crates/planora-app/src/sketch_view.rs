@@ -2182,6 +2182,15 @@ pub fn show_overlay(ui: &mut egui::Ui, rect: Rect, state: &mut AppState) -> bool
     {
         handle_input(ui, &response, rect, state);
     }
+    // Doppelklick nach der Belegung (Doppelklick Mitte passt ein, wie Fusion), auch beim Messen
+    // und über Griffen: Die Werkzeuge nutzen die Mitte nicht.
+    let km = crate::keymap::mouse::current(ui.ctx());
+    if let Some(cmd) =
+        crate::keymap::mouse::double_click_action(&km, ui, &response, crate::keymap::Area::Sketch)
+            .and_then(crate::keymap::Action::view_command)
+    {
+        cmd.run(state);
+    }
     let pointer = response.hover_pos().or(response.interact_pointer_pos());
     if !measuring && crate::sketch_inline::show(ui, rect, state, pointer) {
         cursor_after_fields(rect, state, pointer);
