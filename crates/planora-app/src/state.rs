@@ -483,6 +483,10 @@ pub struct AppState {
     /// Offenes Fenster einer Konstruktionsebene (Skizzen 6): Klicks in der 3D-Ansicht und im
     /// Ordner „Ursprung“ füllen sein aktives Auswahlfeld statt zu wählen; dazu die Vorschau.
     pub plane_pick: Option<crate::plane_dialog::PlanePick>,
+    /// Die Ebene oder Achse, die das Fenster „Konstruktionsgeometrie“ gerade bearbeitet. Wie in
+    /// Fusion steht dann nur die Vorschau in der Ansicht: [`AppState::plane_rects`] und
+    /// [`AppState::axis_segments`] lassen das Feature weg, bis das Fenster schließt.
+    pub construct_editing: Option<FeatureId>,
     /// `plane_pick` stammt vom Fenster „Extrudieren“ (Start-, Zielobjekt, Flächen oder Kurven als
     /// Profil): Schließt es auf einem anderen Weg, endet der Wahlmodus mit ihm
     /// ([`crate::app::clear_profile_pick_without_dialog`]).
@@ -1402,6 +1406,7 @@ impl AppState {
             edge_picking: false,
             chain_marking: true,
             plane_pick: None,
+            construct_editing: None,
             extrude_view_pick: false,
             extrude_grip: None,
             revolve_grip: None,
@@ -4034,13 +4039,15 @@ impl AppState {
     }
 
     /// Alle sichtbaren, berechneten Konstruktionsachsen in der Reihenfolge des Verlaufs mit
-    /// ihrer Anzeigestrecke und ob sie hervorgehoben sind ([`AppState::axis_highlighted`]).
+    /// ihrer Anzeigestrecke und ob sie hervorgehoben sind ([`AppState::axis_highlighted`]);
+    /// die gerade bearbeitete ([`AppState::construct_editing`]) fehlt.
     pub fn axis_segments(&self) -> Vec<(FeatureId, DVec3, DVec3, bool)> {
         self.document
             .features()
             .iter()
             .filter(|f| matches!(f.kind, FeatureKind::Axis(_)))
             .filter(|f| !self.is_feature_hidden(f.id))
+            .filter(|f| self.construct_editing != Some(f.id))
             .filter_map(|f| {
                 let (a, b) = self.axis_segment(f.id)?;
                 Some((f.id, a, b, self.axis_highlighted(f.id)))
@@ -4057,13 +4064,15 @@ impl AppState {
     }
 
     /// Alle gezeichneten Konstruktionsebenen in der Reihenfolge des Verlaufs (siehe
-    /// [`AppState::plane_rect`]); im Baum ausgeblendete fehlen.
+    /// [`AppState::plane_rect`]); im Baum ausgeblendete und die gerade bearbeitete
+    /// ([`AppState::construct_editing`]) fehlen.
     pub fn plane_rects(&self) -> Vec<(FeatureId, PlaneRect)> {
         self.document
             .features()
             .iter()
             .filter(|f| matches!(f.kind, FeatureKind::Plane(_)))
             .filter(|f| !self.is_feature_hidden(f.id))
+            .filter(|f| self.construct_editing != Some(f.id))
             .filter_map(|f| self.plane_rect(f.id).map(|r| (f.id, r)))
             .collect()
     }

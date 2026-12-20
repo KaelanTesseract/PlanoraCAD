@@ -322,3 +322,47 @@ fn cancel_leaves_nothing() {
     w.observe_history(false);
     assert_eq!(undo_len(&w), before);
 }
+
+/// Handtest-Befund: Beim Bearbeiten zeigt die Ansicht wie Fusion nur die Vorschau; die alte
+/// Ebene bzw. Achse kommt erst nach dem Schließen zurück.
+#[test]
+fn edit_hides_old_plane_and_axis_until_closed() {
+    let mut w = ws();
+    let id = plane_with_offset_and_size(&mut w);
+    let tab = w.active_tab_mut();
+    let has_plane =
+        |t: &planora_app::state::AppState| t.plane_rects().iter().any(|(f, _)| *f == id);
+    assert!(has_plane(&tab.state));
+    tab.open_edit(id);
+    let mut d = tab.construct_dialog.take().expect("Fenster der Ebene");
+    d.sync(&mut tab.state);
+    assert!(
+        !has_plane(&tab.state),
+        "alte Ebene während des Bearbeitens weg"
+    );
+    assert!(
+        tab.state.plane_pick.and_then(|p| p.preview).is_some(),
+        "Vorschau steht"
+    );
+    ConstructDialog::finish(&mut tab.state);
+    assert!(has_plane(&tab.state), "nach dem Schließen wieder da");
+
+    let axis = tab
+        .state
+        .add_axis(AxisDef::TwoPlanes(
+            PlaneBase::Standard(StandardPlane::XY),
+            PlaneBase::Standard(StandardPlane::XZ),
+        ))
+        .unwrap();
+    let has_axis = |t: &planora_app::state::AppState| t.axis_segments().iter().any(|s| s.0 == axis);
+    assert!(has_axis(&tab.state));
+    let mut e = ConstructDialog::edit(&tab.state, axis).expect("Fenster der Achse");
+    e.sync(&mut tab.state);
+    assert!(
+        !has_axis(&tab.state),
+        "alte Achse während des Bearbeitens weg"
+    );
+    assert!(has_plane(&tab.state), "andere Features bleiben");
+    ConstructDialog::finish(&mut tab.state);
+    assert!(has_axis(&tab.state));
+}

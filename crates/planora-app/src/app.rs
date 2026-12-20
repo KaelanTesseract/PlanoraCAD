@@ -4147,6 +4147,11 @@ impl eframe::App for PlanoraApp {
         {
             tab.construct_dialog = Some(dialog);
         }
+        // Ohne Fenster (auch wenn ein anderer Befehl es ohne `finish` schloss) zeigt die
+        // Ansicht das bearbeitete Feature wieder.
+        if tab.construct_dialog.is_none() {
+            tab.state.construct_editing = None;
+        }
         // „Querschnittanalyse“ (10c): nach der Ansicht, die Esc für den Griff nimmt (wie die
         // Ebenen-Fenster); setzt auch Wünsche aus dem Browser (Bearbeiten) um.
         crate::section_analysis::show_in_tab(&ctx, tab);

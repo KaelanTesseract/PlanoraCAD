@@ -293,10 +293,13 @@ impl ConstructDialog {
     /// Beendet die Auswahl (Fenster geschlossen): Ansicht und Browser wählen wieder normal.
     pub fn finish(state: &mut AppState) {
         PlaneDialog::finish(state);
+        state.construct_editing = None;
     }
 
-    /// Holt einen Klick ab und gibt Filter und Vorschau an Ansicht und Browser.
+    /// Holt einen Klick ab und gibt Filter und Vorschau an Ansicht und Browser. Beim Bearbeiten
+    /// blendet die Ansicht das alte Feature aus, bis das Fenster schließt (wie Fusion).
     pub fn sync(&mut self, state: &mut AppState) {
+        state.construct_editing = self.editing();
         match &mut self.body {
             Body::Plane(d) => {
                 let _ = d.sync(state);
@@ -353,7 +356,9 @@ impl ConstructDialog {
                         });
                         ui.end_row();
                         ui.label(tr!("construct-method"));
+                        // Wie Fusion: die Liste zeigt alle Methoden ohne Rollen.
                         egui::ComboBox::from_id_salt(("construct_method", editing))
+                            .height(f32::INFINITY)
                             .selected_text(method.label())
                             .show_ui(ui, |ui| {
                                 for m in method.kind().methods() {
