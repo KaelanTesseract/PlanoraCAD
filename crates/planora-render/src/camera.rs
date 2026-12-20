@@ -139,8 +139,12 @@ impl OrbitCamera {
         self.target + self.distance * self.back()
     }
 
+    /// Blickmatrix. Über `look_at` mit `up()` (wie vor der Quaternionen-Kamera mit z oben): Die
+    /// reine Drehmatrix aus der Quaternion wich um einige ulp ab und verschob gerasterte Pixel
+    /// (Referenzbilder `analysis_reference`); `up()` steht senkrecht auf `back()`, also auch am
+    /// Pol und mit Neigung eindeutig.
     pub fn view(&self) -> Mat4 {
-        Mat4::from_quat(self.rotation.inverse()) * Mat4::from_translation(-self.eye())
+        glam::camera::rh::view::look_at_mat4(self.eye(), self.target, self.up())
     }
 
     /// Bildhöhe am Ziel in Weltmaß (bei Parallelprojektion die ganze Bildhöhe).
