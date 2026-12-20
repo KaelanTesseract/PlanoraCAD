@@ -245,6 +245,10 @@ fn an_included_construction_point_is_a_weak_reference() {
     assert!(f.warning().is_none(), "{:?}", f.warning());
     // Kein harter Bezug: Der Punkt lässt sich löschen, ohne die Skizze mitzunehmen.
     assert!(!f.kind.dependencies().contains(&b));
+    // Aber ein schwacher Bezug: Verlauf (Kette der Skizze) und Hervorhebung sehen den Punkt.
+    assert!(f.kind.weak_dependencies().contains(&b));
+    assert!(f.kind.all_dependencies().contains(&b));
+    assert!(d.chain(s).contains(&b), "{:?}", d.chain(s));
     // Der Punkt wandert mit: Punkt 2 neu auf (0, 0, 20) statt (40, 0, 20).
     d.update(b, |k| {
         if let FeatureKind::Point(pf) = k
@@ -281,6 +285,23 @@ fn a_construction_point_projects_onto_a_plane() {
     let got =
         project_to_surface(&view, &spec, &Tolerance::default(), SURFACE_PROJECT_BUDGET).unwrap();
     assert_eq!(got, vec![Included::Point(DVec3::new(40.0, 0.0, 0.0))]);
+    // Als Herkunft einer Kopie ist der Punkt ein schwacher Bezug der Skizze, kein harter.
+    let source = CopySource::OnSurface(spec.clone());
+    assert_eq!(source.construction_points(), vec![b]);
+    assert!(!source.origins().contains(&b));
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    let ids = sk.add_included(&got[0]).unwrap();
+    let copy = EdgeCopy {
+        target: CopyTarget::Point(ids.points[0]),
+        source,
+        piece: 0,
+        of: 1,
+    };
+    let kind = sketch_kind(sk, vec![copy]);
+    assert!(kind.weak_dependencies().contains(&b));
+    assert!(!kind.dependencies().contains(&b));
+    let s = d.add_feature("Skizze1", kind).unwrap();
+    assert!(d.chain(s).contains(&b));
     // Vor dem Punkt im Verlauf (Stelle 0) ist der Bezug verloren.
     let early = DocView::new(&d, 0, Frame::WORLD);
     assert_eq!(

@@ -273,6 +273,33 @@ impl CopySource {
         }
     }
 
+    /// Konstruktionspunkte der Herkunft (Einbeziehen, „Auf Fläche projizieren“, Schnittkurve,
+    /// Drehprofil). Sie sind schwache Bezüge ([`FeatureKind::weak_dependencies`]), stehen aber
+    /// nicht in [`CopySource::origins`]: Das hielte alte Dateien mit dem früheren Platzhalter
+    /// (Format 20) nicht mehr bytegleich (`has_lost_source`).
+    pub fn construction_points(&self) -> Vec<FeatureId> {
+        use crate::surface_project::CurveSource;
+        let points = |sources: &[CurveSource]| -> Vec<FeatureId> {
+            sources
+                .iter()
+                .filter_map(|s| match s {
+                    CurveSource::ConstructionPoint(id) => Some(*id),
+                    _ => None,
+                })
+                .collect()
+        };
+        match self {
+            CopySource::Include(IncludeRef::ConstructionPoint(id)) => vec![*id],
+            CopySource::OnSurface(p) => points(&p.sources),
+            CopySource::Intersection(p) => points(&p.curves),
+            CopySource::SpunProfile(p) => match &p.selection {
+                crate::spun_profile::SpunSelection::Elements(items) => points(items),
+                crate::spun_profile::SpunSelection::Bodies(_) => Vec::new(),
+            },
+            _ => Vec::new(),
+        }
+    }
+
     /// Gleiche Familie für „Neu verknüpfen“ (Skizzen 11a, Fusion „Relink“): Kante ↔ Kante,
     /// Schnitt ↔ Schnitt, Silhouette ↔ Silhouette, Einbeziehen mit gleicher [`IncludeRef`]-Art,
     /// Skizzenkurve ↔ Skizzenkurve, „Auf Fläche projizieren“ ↔ dasselbe, Schnittkurve ↔
@@ -730,13 +757,22 @@ impl FeatureKind {
     /// (Projektion, Schnitt, Silhouette, einbezogene 3D-Geometrie, „Auf Fläche projizieren“,
     /// Schnittkurve), aufsteigend sortiert, ohne Doppelte; sonst leer. Fehlt die Quelle, steht sie
     /// hinter dem Feature, ist sie unterdrückt oder fehlerhaft, ist der Bezug verloren (Warnung,
-    /// die Kurve bleibt stehen), kein Fehler. Die losen Verweise ([`CopySource::loose_origins`])
+    /// die Kurve bleibt stehen), kein Fehler. Dazu die Konstruktionspunkte der Herkunft
+    /// ([`CopySource::construction_points`]); die Quellskizzen ([`CopySource::loose_origins`])
     /// gehören nicht dazu.
     pub fn weak_dependencies(&self) -> Vec<FeatureId> {
         let FeatureKind::Sketch(s) = self else {
             return Vec::new();
         };
-        let mut deps: Vec<FeatureId> = s.copies.iter().flat_map(|c| c.source.origins()).collect();
+        let mut deps: Vec<FeatureId> = s
+            .copies
+            .iter()
+            .flat_map(|c| {
+                let mut d = c.source.origins();
+                d.extend(c.source.construction_points());
+                d
+            })
+            .collect();
         deps.sort();
         deps.dedup();
         deps
