@@ -736,6 +736,22 @@ impl PlaneDialog {
             &scope,
         );
         d.size = pf.size;
+        // Entlang Pfad „Auf Objekt“ mit gespeicherter Verschiebung (nur aus Ständen während der
+        // Entwicklung): Sie geht in den Versatz über, den einzigen Wert dieser Ausdehnung.
+        if let PlaneDef::AlongPath {
+            extent: PathExtent::ToObject(_),
+            value,
+            ..
+        } = &pf.def
+            && *value != 0.0
+        {
+            d.offset = pf.offset + value;
+            d.offset_formula = None;
+            d.offset_text = stored_text(d.offset, None, ParamUnit::Length, &scope);
+            d.value = 0.0;
+            d.formula = None;
+            d.text = stored_text(0.0, None, d.text_unit, &scope);
+        }
         Some(d)
     }
 
@@ -1221,7 +1237,11 @@ impl PlaneDialog {
                 }
                 v
             }
-            // Ohne sichtbares Zahlenfeld („Auf Objekt“) bleibt der gespeicherte Wert samt Formel.
+            // Entlang Pfad „Auf Objekt“: Die Lage gibt das Objekt, verschoben wird nur über das
+            // Feld „Versatz“ (Spec 5.3); ein vom Zahlenfeld übrig gebliebener Wert zählt nicht.
+            None if self.command == PlaneCommand::AlongPath => 0.0,
+            // Sonst ohne sichtbares Zahlenfeld („Auf Objekt“) bleibt der gespeicherte Wert samt
+            // Formel (das Modell verwendet ihn dann nicht).
             None => {
                 if let (Some(key), Some(f)) = (self.number_key(), &self.formula) {
                     formulas.insert(key, f.clone());

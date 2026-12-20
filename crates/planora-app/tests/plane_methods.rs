@@ -509,3 +509,106 @@ fn two_edges_origin_menu_rejects_skew_axis() {
     assert!(d.choose(&s, 1, SlotValue::Axis(AxisRef::Standard(StdAxis::Y))));
     assert!(d.preview(&s).is_ok());
 }
+
+/// Abschluss E1 (A): Entlang Pfad „Auf Objekt“ hat kein Zahlenfeld; der Wert einer bei
+/// „Absolut“ gespeicherten Ebene (30 mm) darf nach dem Wechsel die Ebene nicht verschieben, nur
+/// das Feld „Versatz“ tut das.
+#[test]
+fn along_path_to_object_ignores_leftover_number() {
+    let pf = PlaneFeature::new(PlaneDef::AlongPath {
+        path: PathRef::Axis(AxisRef::Standard(StdAxis::X)),
+        extent: PathExtent::Absolute,
+        value: 30.0,
+        tangent_chain: false,
+    });
+    let mut w = ws();
+    let id = w
+        .active_tab_mut()
+        .state
+        .add_feature(None, FeatureKind::Plane(pf))
+        .unwrap();
+    w.observe_history(false);
+    let frame = w.active_tab().state.document.plane_frame(id).unwrap();
+    assert!((frame.origin - DVec3::new(30.0, 0.0, 0.0)).length() < 1e-6);
+    let tab = w.active_tab_mut();
+    tab.open_edit(id);
+    let mut d = tab.construct_dialog.take().expect("Fenster der Ebene");
+    {
+        let p = d.plane_mut().unwrap();
+        p.set_extent(ExtentChoice::ToObject);
+        p.fill(SlotValue::Point(planora_feature::planes::PointRef::Origin));
+        let (pf, _) = p
+            .feature(&tab.state)
+            .unwrap_or_else(|e| panic!("{}", e.text()));
+        match &pf.def {
+            PlaneDef::AlongPath { extent, value, .. } => {
+                assert!(matches!(extent, PathExtent::ToObject(_)));
+                assert_eq!(*value, 0.0, "kein übrig gebliebener Wert");
+            }
+            def => panic!("{def:?}"),
+        }
+        let (_, frame) = p
+            .preview(&tab.state)
+            .unwrap_or_else(|e| panic!("{}", e.text()));
+        assert!(
+            frame.origin.length() < 1e-6,
+            "durch den Punkt des Objekts: {frame:?}"
+        );
+        p.set_offset_text("5");
+    }
+    d.sync(&mut tab.state);
+    d.ok(&mut tab.state).unwrap_or_else(|e| panic!("{e}"));
+    ConstructDialog::finish(&mut tab.state);
+    w.observe_history(false);
+    let frame = w.active_tab().state.document.plane_frame(id).unwrap();
+    assert!(
+        (frame.origin.length() - 5.0).abs() < 1e-6 && frame.origin.y.abs() < 1e-9,
+        "nur der Versatz verschiebt: {frame:?}"
+    );
+}
+
+/// Abschluss E1 (A): Eine gespeicherte Ebene „Auf Objekt“ mit Verschiebung im Wert öffnet mit
+/// dieser Verschiebung im Versatz; OK schreibt den Wert 0, die Lage bleibt.
+#[test]
+fn along_path_to_object_folds_stored_value_into_offset() {
+    let mut pf = PlaneFeature::new(PlaneDef::AlongPath {
+        path: PathRef::Axis(AxisRef::Standard(StdAxis::X)),
+        extent: PathExtent::ToObject(planora_feature::planes::PointRef::Origin),
+        value: 4.0,
+        tangent_chain: false,
+    });
+    pf.offset = 1.0;
+    let mut w = ws();
+    let id = w
+        .active_tab_mut()
+        .state
+        .add_feature(None, FeatureKind::Plane(pf.clone()))
+        .unwrap();
+    w.observe_history(false);
+    let before = w.active_tab().state.document.plane_frame(id).unwrap();
+    let tab = w.active_tab_mut();
+    tab.open_edit(id);
+    let mut d = tab.construct_dialog.take().expect("Fenster der Ebene");
+    assert!(
+        d.plane().unwrap().offset_text().contains('5'),
+        "{}",
+        d.plane().unwrap().offset_text()
+    );
+    d.sync(&mut tab.state);
+    d.ok(&mut tab.state).unwrap_or_else(|e| panic!("{e}"));
+    ConstructDialog::finish(&mut tab.state);
+    w.observe_history(false);
+    let state = &w.active_tab().state;
+    match &state.document.feature(id).unwrap().kind {
+        FeatureKind::Plane(after) => {
+            assert!(matches!(after.def, PlaneDef::AlongPath { value, .. } if value == 0.0));
+            assert!((after.offset - 5.0).abs() < 1e-9, "{after:?}");
+        }
+        k => panic!("{k:?}"),
+    }
+    let after = state.document.plane_frame(id).unwrap();
+    assert!(
+        (after.origin - before.origin).length() < 1e-6,
+        "{before:?} {after:?}"
+    );
+}
