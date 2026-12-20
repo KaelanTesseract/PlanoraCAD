@@ -34,6 +34,42 @@ pub struct ViewCam {
     pub mode: CameraMode,
 }
 
+/// Größter Betrag eines Zielpunkts oder Abstands in mm (wie die Zahlen in der Datei).
+const MAX_VIEW_MM: f64 = 2.0 * crate::MAX_COORD_MM;
+
+impl ViewCam {
+    /// Prüft die Kamera: Ziel und Abstand endlich und betragsmäßig höchstens `2 * MAX_COORD_MM`,
+    /// Abstand > 0, Drehung endlich und ein Einheits-Quaternion (Länge 1 ± 1e-6). Eine einzige
+    /// Quelle für Anlegen, Setzen, `check` und Lesen der Datei.
+    pub fn check(&self) -> Result<(), FeatureError> {
+        let t = self.target;
+        let r = self.rotation;
+        let ok = [t.x, t.y, t.z]
+            .iter()
+            .all(|c| c.is_finite() && c.abs() <= MAX_VIEW_MM)
+            && self.distance.is_finite()
+            && self.distance > 0.0
+            && self.distance <= MAX_VIEW_MM
+            && [r.x, r.y, r.z, r.w].iter().all(|c| c.is_finite())
+            && (r.length() - 1.0).abs() <= 1e-6;
+        if ok {
+            Ok(())
+        } else {
+            Err(FeatureError::InvalidInput(tr!("named-view-camera-invalid")))
+        }
+    }
+}
+
+/// Prüft den Rahmen „Vorne“: orthonormal, rechtshändig (1e-6), Ursprung im Zahlenbereich.
+pub fn check_front_frame(f: &Frame) -> Result<(), FeatureError> {
+    let o = f.origin;
+    if f.is_orthonormal(1e-6) && [o.x, o.y, o.z].iter().all(|c| c.abs() <= MAX_VIEW_MM) {
+        Ok(())
+    } else {
+        Err(FeatureError::InvalidInput(tr!("named-view-frame-invalid")))
+    }
+}
+
 /// Die Home-Ansicht des Dokuments: eine Kamera, optional mit „Einpassen“ beim Aufrufen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HomeView {
@@ -82,9 +118,11 @@ impl NamedViews {
     }
 
     /// Legt eine Ansicht am Ende der Liste an und gibt ihre Kennung zurück. Der Name wird
-    /// getrimmt; leer, zu lang oder schon vergeben (Groß/klein egal) ist ein Fehler, damit nie
-    /// ein Stand entsteht, den das Lesen der Datei ablehnen würde.
+    /// getrimmt; leer, zu lang, schon vergeben (Groß/klein egal) oder eine ungültige Kamera
+    /// ([`ViewCam::check`]) ist ein Fehler, damit nie ein Stand entsteht, den das Lesen der Datei
+    /// ablehnen würde.
     pub fn create(&mut self, name: &str, cam: ViewCam) -> Result<NamedViewId, FeatureError> {
+        cam.check()?;
         let name = self.checked_name(name, None)?;
         // Kennungen beginnen bei 1, wie nach dem Laden einer Datei.
         let id = NamedViewId(self.next_id.max(1));
@@ -132,9 +170,15 @@ impl NamedViews {
             .unwrap_or_else(|| format!("{stem}{}", self.user.len() + 1))
     }
 
-    /// Prüft Kennungen, Zähler und Namen: jede Kennung ≥ 1 und nur einmal, der Zähler größer als
-    /// jede Kennung, jeder Name gültig und nur einmal.
+    /// Prüft Kennungen, Zähler, Namen und Kameras: jede Kennung ≥ 1 und nur einmal, der Zähler
+    /// größer als jede Kennung, jeder Name gültig und nur einmal, Kameras und Rahmen gültig.
     pub fn check(&self) -> Result<(), FeatureError> {
+        if let Some(h) = &self.home {
+            h.cam.check()?;
+        }
+        if let Some(f) = &self.front_frame {
+            check_front_frame(f)?;
+        }
         let mut seen = HashSet::new();
         let mut names = HashSet::new();
         for v in &self.user {
@@ -143,6 +187,7 @@ impl NamedViews {
             }
             // Dieselbe Regel wie beim Lesen der Datei: nicht leer, nicht zu lang, nicht doppelt.
             check_name_form(&v.name)?;
+            v.cam.check()?;
             if !names.insert(name_key(&v.name)) {
                 return Err(FeatureError::InvalidInput(tr!("named-view-name-taken")));
             }
@@ -222,23 +267,31 @@ impl Document {
         removed
     }
 
-    /// Setzt oder löscht die Home-Ansicht; `true` und gezählt nur bei echter Änderung.
-    pub fn set_home_view(&mut self, home: Option<HomeView>) -> bool {
+    /// Setzt oder löscht die Home-Ansicht; `Ok(true)` und gezählt nur bei echter Änderung. Eine
+    /// ungültige Kamera ist ein Fehler, nichts wird geändert.
+    pub fn set_home_view(&mut self, home: Option<HomeView>) -> Result<bool, FeatureError> {
+        if let Some(h) = &home {
+            h.cam.check()?;
+        }
         if self.views.home == home {
-            return false;
+            return Ok(false);
         }
         self.views.home = home;
         self.drawing_edits += 1;
-        true
+        Ok(true)
     }
 
-    /// Setzt oder löscht den Rahmen „Vorne“; `true` und gezählt nur bei echter Änderung.
-    pub fn set_front_frame(&mut self, frame: Option<Frame>) -> bool {
+    /// Setzt oder löscht den Rahmen „Vorne“; `Ok(true)` und gezählt nur bei echter Änderung. Ein
+    /// Rahmen, der nicht orthonormal ist, ist ein Fehler, nichts wird geändert.
+    pub fn set_front_frame(&mut self, frame: Option<Frame>) -> Result<bool, FeatureError> {
+        if let Some(f) = &frame {
+            check_front_frame(f)?;
+        }
         if self.views.front_frame == frame {
-            return false;
+            return Ok(false);
         }
         self.views.front_frame = frame;
         self.drawing_edits += 1;
-        true
+        Ok(true)
     }
 }

@@ -72,7 +72,8 @@ fn unchanged_rename_is_no_change() {
     let mut d = Document::new();
     let a = d.create_named_view("Eins", cam(1.0)).unwrap();
     let edits = d.edit_count();
-    // Gleicher Name (auch in anderer Schreibweise derselben Ansicht): keine Änderung.
+    // Gleicher Name, auch mit Leerzeichen am Rand: keine Änderung. (Nur die Schreibweise zu
+    // ändern, etwa „EINS“, ist dagegen eine echte Änderung.)
     assert!(!d.rename_named_view(a, "Eins").unwrap());
     assert!(!d.rename_named_view(a, " Eins ").unwrap());
     assert_eq!(d.edit_count(), edits);
@@ -81,13 +82,13 @@ fn unchanged_rename_is_no_change() {
         cam: cam(5.0),
         fit: true,
     };
-    assert!(d.set_home_view(Some(home)));
+    assert!(d.set_home_view(Some(home)).unwrap());
     let e1 = d.edit_count();
     assert!(e1 > edits);
-    assert!(!d.set_home_view(Some(home)));
+    assert!(!d.set_home_view(Some(home)).unwrap());
     assert_eq!(d.edit_count(), e1);
-    assert!(d.set_home_view(None));
-    assert!(!d.set_home_view(None));
+    assert!(d.set_home_view(None).unwrap());
+    assert!(!d.set_home_view(None).unwrap());
     let frame = Frame {
         origin: DVec3::ZERO,
         x: DVec3::Y,
@@ -95,8 +96,8 @@ fn unchanged_rename_is_no_change() {
         z: DVec3::X,
     };
     let e2 = d.edit_count();
-    assert!(d.set_front_frame(Some(frame)));
-    assert!(!d.set_front_frame(Some(frame)));
+    assert!(d.set_front_frame(Some(frame)).unwrap());
+    assert!(!d.set_front_frame(Some(frame)).unwrap());
     assert!(d.edit_count() > e2);
     // Entfernen einer unbekannten Ansicht zählt nicht.
     let e3 = d.edit_count();
@@ -154,8 +155,9 @@ fn snapshot_roundtrip_restores_views() {
     d.set_home_view(Some(HomeView {
         cam: cam(7.0),
         fit: false,
-    }));
-    d.set_front_frame(Some(Frame::WORLD));
+    }))
+    .unwrap();
+    d.set_front_frame(Some(Frame::WORLD)).unwrap();
     assert!(d.edit_count() > edits);
     let after = d.snapshot();
     assert!(!before.same_content(&after));
@@ -176,4 +178,87 @@ fn snapshot_roundtrip_restores_views() {
     bad.views.user[0].id = NamedViewId(0);
     assert!(Document::from_snapshot(bad.clone(), 0.01).is_err());
     assert!(d.restore(bad).is_err());
+}
+
+#[test]
+fn invalid_camera_is_refused_and_changes_nothing() {
+    let mut d = Document::new();
+    let ok = cam(5.0);
+    let bads = [
+        ViewCam {
+            target: DVec3::new(f64::NAN, 0.0, 0.0),
+            ..ok
+        },
+        ViewCam {
+            target: DVec3::new(0.0, 1e12, 0.0),
+            ..ok
+        },
+        ViewCam {
+            distance: 0.0,
+            ..ok
+        },
+        ViewCam {
+            distance: -1.0,
+            ..ok
+        },
+        ViewCam {
+            distance: f64::INFINITY,
+            ..ok
+        },
+        ViewCam {
+            rotation: DQuat::from_xyzw(0.0, 0.0, 0.0, 2.0),
+            ..ok
+        },
+        ViewCam {
+            rotation: DQuat::from_xyzw(f64::NAN, 0.0, 0.0, 1.0),
+            ..ok
+        },
+    ];
+    let edits = d.edit_count();
+    let snap = d.snapshot();
+    for b in bads {
+        assert!(b.check().is_err());
+        assert!(d.create_named_view("X", b).is_err());
+        assert!(
+            d.set_home_view(Some(HomeView { cam: b, fit: false }))
+                .is_err()
+        );
+        // Auch `check` eines von außen gebauten Stands lehnt sie ab.
+        let mut v = NamedViews::default();
+        v.create("A", ok).unwrap();
+        v.user[0].cam = b;
+        assert!(v.check().is_err());
+        v.user[0].cam = ok;
+        v.home = Some(HomeView { cam: b, fit: true });
+        assert!(v.check().is_err());
+    }
+    assert_eq!(d.edit_count(), edits);
+    assert!(d.snapshot().same_content(&snap));
+    assert!(d.named_views().is_default());
+    assert_eq!(d.named_views().next_id, 0);
+}
+
+#[test]
+fn front_frame_must_be_orthonormal() {
+    let mut d = Document::new();
+    let mut f = Frame::WORLD;
+    f.x = DVec3::new(2.0, 0.0, 0.0);
+    assert!(d.set_front_frame(Some(f)).is_err());
+    // Linkshändig.
+    let mut f = Frame::WORLD;
+    f.z = -DVec3::Z;
+    assert!(d.set_front_frame(Some(f)).is_err());
+    let mut f = Frame::WORLD;
+    f.origin = DVec3::new(f64::NAN, 0.0, 0.0);
+    assert!(d.set_front_frame(Some(f)).is_err());
+    assert!(d.named_views().is_default());
+    // Ein von außen gesetzter schiefer Rahmen fällt in `check`.
+    let v = NamedViews {
+        front_frame: Some(Frame {
+            x: DVec3::new(1.0, 1.0, 0.0),
+            ..Frame::WORLD
+        }),
+        ..Default::default()
+    };
+    assert!(v.check().is_err());
 }

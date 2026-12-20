@@ -5413,7 +5413,7 @@ fn selection_sets_from(origin: &str, file: &VersionFile) -> Result<SelectionSets
 
 /// Liest die Ansichten (ab Format 39). Prüfung: Anzahl, je Ansicht Kennung (≥ 1, nicht doppelt),
 /// Name (nicht leer, nicht zu lang, nicht doppelt), Kamera (endlich, Abstand > 0, Drehung von
-/// Länge 1), Home und „Vorne“, zuletzt der Zähler (fehlt er, größte Kennung + 1).
+/// Länge 1), Home und „Vorne“ (orthonormal), zuletzt der Zähler (fehlt er, größte Kennung + 1).
 fn views_from(origin: &str, file: &VersionFile) -> Result<NamedViews> {
     let bad = |m: String| ProjectError::corrupt(origin, m);
     let Some(d) = &file.benannte_ansichten else {
@@ -5428,12 +5428,10 @@ fn views_from(origin: &str, file: &VersionFile) -> Result<NamedViews> {
             num(origin, &what, k.drehung[3])?,
         );
         let distance = num(origin, &what, k.abstand)?;
-        // Eine Drehung ist ein Einheits-Quaternion; die Länge wird nicht stillschweigend
-        // korrigiert, damit Lesen und Schreiben dieselben Zahlen behalten.
-        if distance <= 0.0 || (rotation.length() - 1.0).abs() > 1e-6 {
-            return Err(bad(tr!("proj-named-view-camera")));
-        }
-        Ok(ViewCam {
+        // Die Regeln der Kamera (Abstand > 0, Einheits-Drehung, Zahlenbereich) stehen in
+        // `ViewCam::check`; die Länge der Drehung wird nicht stillschweigend korrigiert, damit
+        // Lesen und Schreiben dieselben Zahlen behalten.
+        let cam = ViewCam {
             target: dv3(origin, &what, k.ziel)?,
             distance,
             rotation,
@@ -5442,7 +5440,10 @@ fn views_from(origin: &str, file: &VersionFile) -> Result<NamedViews> {
                 KameraartDto::Perspektivisch => CameraMode::Perspective,
                 KameraartDto::PerspektivischOrthoFlaechen => CameraMode::PerspectiveOrthoFaces,
             },
-        })
+        };
+        cam.check()
+            .map_err(|_| bad(tr!("proj-named-view-camera")))?;
+        Ok(cam)
     };
     let mut out = NamedViews::default();
     if let Some(h) = &d.home {
@@ -5488,11 +5489,14 @@ fn views_from(origin: &str, file: &VersionFile) -> Result<NamedViews> {
     }
     let max = seen.iter().copied().max().unwrap_or(0);
     out.next_id = match d.naechste_kennung {
+        // Ohne benannte Ansicht bleibt der Zähler 0 (so schreibt ihn `views_to`).
+        0 if seen.is_empty() => 0,
         0 => max + 1,
         // u64::MAX ließe keine weitere Kennung zu.
         n if n > max && n < u64::MAX => n,
         _ => return Err(bad(tr!("proj-named-view-counter"))),
     };
+    // Rahmen „Vorne“ und die übrigen Regeln (Kennungen, Namen, Kameras) wie beim Anlegen.
     out.check().map_err(|e| bad(e.to_string()))?;
     Ok(out)
 }

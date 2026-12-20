@@ -69,8 +69,9 @@ fn with_views() -> Document {
     d.set_home_view(Some(HomeView {
         cam: cam(120.0, CameraMode::Perspective),
         fit: true,
-    }));
-    d.set_front_frame(Some(frame()));
+    }))
+    .unwrap();
+    d.set_front_frame(Some(frame())).unwrap();
     d
 }
 
@@ -82,12 +83,14 @@ fn views_need_format_39() {
         .create_named_view("A", cam(5.0, CameraMode::Perspective))
         .unwrap();
     let mut only_home = base();
-    only_home.set_home_view(Some(HomeView {
-        cam: cam(5.0, CameraMode::Perspective),
-        fit: false,
-    }));
+    only_home
+        .set_home_view(Some(HomeView {
+            cam: cam(5.0, CameraMode::Perspective),
+            fit: false,
+        }))
+        .unwrap();
     let mut only_front = base();
-    only_front.set_front_frame(Some(frame()));
+    only_front.set_front_frame(Some(frame())).unwrap();
     for d in [only_user, only_home, only_front, with_views()] {
         let snap = d.snapshot();
         assert_eq!(required_format(&snap), 39);
@@ -142,7 +145,8 @@ fn roundtrip_file_with_views() {
     d.set_home_view(Some(HomeView {
         cam: cam(9.0, CameraMode::Orthographic),
         fit: false,
-    }));
+    }))
+    .unwrap();
     let back = decode_version(&encode_version(&d.snapshot()).unwrap(), "x.json").unwrap();
     assert!(!back.views.home.unwrap().fit);
     assert_eq!(back.views.home.unwrap().cam.mode, CameraMode::Orthographic);
@@ -156,10 +160,10 @@ fn removing_last_view_and_home_drops_back_to_old_format() {
     for id in ids {
         assert!(d.remove_named_view(id));
     }
-    assert!(d.set_home_view(None));
+    assert!(d.set_home_view(None).unwrap());
     // „Vorne“ hält die Datei noch auf 39.
     assert_eq!(required_format(&d.snapshot()), 39);
-    assert!(d.set_front_frame(None));
+    assert!(d.set_front_frame(None).unwrap());
     let snap = d.snapshot();
     // Der Zähler allein braucht kein neues Format.
     assert!(snap.views.next_id > 1);
@@ -257,4 +261,64 @@ fn broken_view_name_is_rejected_on_load() {
         .remove("naechste_kennung");
     let s = decode_version(&v.to_string(), "x.json").unwrap();
     assert_eq!(s.views.next_id, 4);
+}
+
+/// Nur Home oder nur „Vorne“ (keine benannte Ansicht, Zähler 0): Laden und Schreiben ändert
+/// nichts, weder den Text noch den Stand.
+#[test]
+fn only_home_or_only_front_roundtrips_exactly() {
+    let mut only_home = base();
+    only_home
+        .set_home_view(Some(HomeView {
+            cam: cam(33.0, CameraMode::Orthographic),
+            fit: true,
+        }))
+        .unwrap();
+    let mut only_front = base();
+    only_front.set_front_frame(Some(frame())).unwrap();
+    for d in [only_home, only_front] {
+        let snap = d.snapshot();
+        assert_eq!(snap.views.next_id, 0);
+        let text = encode_version(&snap).unwrap();
+        assert!(!text.contains("naechste_kennung"));
+        let back = decode_version(&text, "x.json").unwrap();
+        assert_eq!(back.views, snap.views);
+        assert!(back.same_content(&snap));
+        assert_eq!(encode_version(&back).unwrap(), text);
+    }
+}
+
+#[test]
+fn bad_cameras_and_frames_are_refused_on_load() {
+    let good = value(&encode_version(&with_views().snapshot()).unwrap());
+    let corrupt = |v: &serde_json::Value| {
+        assert!(matches!(load_err(v), ProjectError::Corrupt { .. }), "{v}");
+    };
+    // Drehung der Länge 2.
+    let mut v = good.clone();
+    v["benannte_ansichten"]["benannt"][0]["kamera"]["drehung"] =
+        serde_json::json!([0.0, 0.0, 0.0, 2.0]);
+    corrupt(&v);
+    // Ziel und Abstand jenseits der Zahlengrenze.
+    let mut v = good.clone();
+    v["benannte_ansichten"]["benannt"][0]["kamera"]["ziel"] = serde_json::json!([1e13, 0.0, 0.0]);
+    corrupt(&v);
+    let mut v = good.clone();
+    v["benannte_ansichten"]["home"]["kamera"]["abstand"] = 1e13.into();
+    corrupt(&v);
+    // Schiefer Rahmen „Vorne“.
+    let mut v = good.clone();
+    v["benannte_ansichten"]["vorne"]["x"] = serde_json::json!([1.0, 1.0, 0.0]);
+    corrupt(&v);
+}
+
+/// Ein leerer Block `benannte_ansichten: {}` in einer Datei ab Format 39 wird wie die Vorgabe
+/// gelesen (wie eine leere Liste der Auswahlsätze); beim Schreiben fällt das Feld weg.
+#[test]
+fn empty_views_block_is_read_as_default() {
+    let mut v = value(&encode_version(&with_views().snapshot()).unwrap());
+    v["benannte_ansichten"] = serde_json::json!({});
+    let s = decode_version(&v.to_string(), "x.json").unwrap();
+    assert!(s.views.is_default());
+    assert_eq!(s.views.next_id, 0);
 }
