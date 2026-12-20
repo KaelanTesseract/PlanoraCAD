@@ -4102,7 +4102,28 @@ impl AppState {
             return None;
         }
         let frame = self.document.plane_frame(id)?;
-        self.plane_rect_for(&pf.def, frame)
+        self.plane_rect_sized(&pf.def, frame, pf.size)
+    }
+
+    /// Wie [`AppState::plane_rect_for`] mit der Anzeigegröße `size` (TP 7, Spec 5.3):
+    /// „Erweitert“ füllt die Ansicht. Die halbe Kante ist dann der Abstand der Kamera zum Ziel
+    /// mal tan(fov/2) mal Seitenverhältnis, mindestens die Standard-Halbkante. Nur die Anzeige
+    /// ändert sich, nicht die Lage und nicht das Rechteck von „3D-Geometrie einbeziehen“.
+    pub fn plane_rect_sized(
+        &self,
+        def: &PlaneDef,
+        frame: Frame,
+        size: planora_feature::planes::PlaneSize,
+    ) -> Option<PlaneRect> {
+        let mut rect = self.plane_rect_for(def, frame)?;
+        if size == planora_feature::planes::PlaneSize::Extended {
+            let c = &self.camera;
+            let fill = f64::from(c.distance * (c.fov_y * 0.5).tan() * c.aspect.max(1.0));
+            if fill.is_finite() {
+                rect.half = DVec2::splat(fill.max(rect.half.x));
+            }
+        }
+        Some(rect)
     }
 
     /// Rechteck einer Ebene mit der Definition `def` und der Lage `frame` (wie
@@ -4572,9 +4593,18 @@ impl AppState {
         def: PlaneDef,
         formulas: Formulas,
     ) -> Result<FeatureId, String> {
+        self.add_plane_feature(planora_feature::planes::PlaneFeature::new(def), formulas)
+    }
+
+    /// Wie [`AppState::add_plane_with`] mit dem ganzen Feature (Versatz und Anzeigegröße aus dem
+    /// Fenster „Konstruktionsgeometrie“, TP 7): ein Schritt.
+    pub fn add_plane_feature(
+        &mut self,
+        pf: planora_feature::planes::PlaneFeature,
+        formulas: Formulas,
+    ) -> Result<FeatureId, String> {
         self.try_close_sketch()?;
-        let kind = FeatureKind::Plane(planora_feature::planes::PlaneFeature::new(def));
-        self.add_feature_with(None, kind, formulas)
+        self.add_feature_with(None, FeatureKind::Plane(pf), formulas)
     }
 
     /// Legt eine Konstruktionsachse „Achse N“ mit der Definition `def` am Marker an (TP 5c). Ein

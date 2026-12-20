@@ -101,6 +101,7 @@ pub use extrude_options::{
     BodyOp, ExtendMode, Extent, ExtentTarget, ExtrudeDirection2, ExtrudeOptions, ExtrudeStart,
     Participants, Side2, Thin, WallLocation,
 };
+pub use extrude_thin::sketch_tangent_chain;
 pub use formulas::{
     FieldKey, Formulas, constraint_unit, field_keys, field_label, field_unit, field_value,
     set_field_value,

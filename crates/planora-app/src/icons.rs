@@ -832,7 +832,10 @@ pub fn paint_plane_icon(
         painter.add(egui::Shape::closed_line(pts, s));
     };
     match command {
-        None => closed(plane_outline(c, r, 0.0), stroke),
+        // Die neuen Methoden aus TP 7 zeichnen vorerst die einfache Ebene (eigene Symbole: Task 7).
+        None | Some(C::Perpendicular | C::TwoEdges | C::AlongPath) => {
+            closed(plane_outline(c, r, 0.0), stroke)
+        }
         // Zwei parallele Ebenen übereinander.
         Some(C::Offset) => {
             closed(plane_outline(c, r * 0.9, r * 0.4), thin);

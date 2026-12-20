@@ -149,6 +149,14 @@ action_table! {
     PlaneThreePoints, "konstruieren.drei_punkte", "action-plane-three-points", Model, [];
     /// Fusion „Tangentialebene“.
     PlaneTangent, "konstruieren.tangentialebene", "action-plane-tangent", Model, [];
+    // TP 7: die neuen Methoden des Fensters „Konstruktionsgeometrie“ (Namen, Menü und Symbole
+    // pflegt Task 7).
+    /// Fusion „Lotrechte Ebene“.
+    PlanePerpendicular, "konstruieren.senkrechte_ebene", "action-plane-perpendicular", Model, [];
+    /// Fusion „Ebene durch zwei Kanten“.
+    PlaneEdges, "konstruieren.ebene_zwei_kanten", "action-plane-two-edges", Model, [];
+    /// Fusion „Ebene entlang Pfad“.
+    PlaneAlongPath, "konstruieren.ebene_entlang_pfad", "action-plane-along-path", Model, [];
     // Konstruktionsachsen (TP 5c): ebenfalls ohne Vorgabetaste (Fusion hat keine), belegbar.
     /// Fusion „Achse durch Zylinder/Kegel/Torus“.
     AxisRevolved, "konstruieren.achse_rotationsflaeche", "action-axis-revolved", Model, [];

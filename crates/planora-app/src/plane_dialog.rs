@@ -1,5 +1,7 @@
 //! Felder der Konstruktionsebenen (Skizzen 6, Menü „Konstruieren“): Versatzebene, Ebene unter
-//! Winkel, Mittelebene, Ebene durch drei Punkte und Tangentialebene wie in Autodesk Fusion. Seit
+//! Winkel, Mittelebene, Ebene durch drei Punkte und Tangentialebene wie in Autodesk Fusion, seit
+//! TP 7 auch Lotrechte Ebene, Ebene durch zwei Kanten und Ebene entlang Pfad mit Ausdehnung
+//! (Fusion „Größe“), Versatz und Anzeigegröße Standard/Erweitert (Spec 5.1, 5.3). Seit
 //! TP 7 zeigt sie das gemeinsame Fenster „Konstruktionsgeometrie“
 //! ([`crate::construct_dialog`]); dieses Modul liefert den Teil unter „Typ“ und „Methode“.
 //!
@@ -18,7 +20,8 @@ use crate::msg::{Msg, MsgArg};
 use crate::plane_grip::{GripShape, PlaneGrip};
 use crate::state::{AppState, MAX_COORD_MM, PickFilter};
 use planora_feature::planes::{
-    AxisRef, PlaneBase, PlaneDef, PlaneFeature, PlaneSize, PointRef, StdAxis, compute_plane,
+    AxisRef, PathExtent, PathRef, PerpBase, PlaneBase, PlaneDef, PlaneFeature, PlaneSize, PointRef,
+    StdAxis, UvDirection, compute_plane, two_edges_coplanar,
 };
 use planora_feature::{
     AxisEdgeRef, EdgeRef, FaceRef, FeatureId, FeatureKind, FieldKey, Formulas, ParamUnit,
@@ -30,7 +33,7 @@ use planora_math::{DVec3, Frame};
 use planora_render::{Pick, PlaneRect};
 use planora_sketch::plane_of_face;
 
-/// Die fünf Befehle des Menüs „Konstruieren“.
+/// Die Methoden der Konstruktionsebenen (Menü „Konstruieren“, Liste „Methode“).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlaneCommand {
     Offset,
@@ -38,16 +41,25 @@ pub enum PlaneCommand {
     Mid,
     ThreePoints,
     Tangent,
+    /// Fusion „Lotrechte Ebene“ (TP 7).
+    Perpendicular,
+    /// Fusion „Durch zwei Kanten“ (TP 7).
+    TwoEdges,
+    /// Fusion „Entlang Pfad“ (TP 7).
+    AlongPath,
 }
 
 impl PlaneCommand {
-    /// Reihenfolge im Menü (wie Fusion).
-    pub const ALL: [PlaneCommand; 5] = [
+    /// Reihenfolge im Menü und in der Liste „Methode“ (wie Fusion).
+    pub const ALL: [PlaneCommand; 8] = [
         PlaneCommand::Offset,
         PlaneCommand::Angle,
         PlaneCommand::Tangent,
         PlaneCommand::Mid,
+        PlaneCommand::Perpendicular,
+        PlaneCommand::TwoEdges,
         PlaneCommand::ThreePoints,
+        PlaneCommand::AlongPath,
     ];
 
     /// Name des Befehls (Menü, Fenstertitel).
@@ -58,6 +70,9 @@ impl PlaneCommand {
             PlaneCommand::Mid => tr!("plane-cmd-mid"),
             PlaneCommand::ThreePoints => tr!("plane-cmd-three-points"),
             PlaneCommand::Tangent => tr!("plane-cmd-tangent"),
+            PlaneCommand::Perpendicular => tr!("plane-cmd-perpendicular"),
+            PlaneCommand::TwoEdges => tr!("plane-cmd-two-edges"),
+            PlaneCommand::AlongPath => tr!("plane-cmd-along-path"),
         }
     }
 
@@ -69,6 +84,9 @@ impl PlaneCommand {
             PlaneCommand::Mid => Action::PlaneMid,
             PlaneCommand::ThreePoints => Action::PlaneThreePoints,
             PlaneCommand::Tangent => Action::PlaneTangent,
+            PlaneCommand::Perpendicular => Action::PlanePerpendicular,
+            PlaneCommand::TwoEdges => Action::PlaneEdges,
+            PlaneCommand::AlongPath => Action::PlaneAlongPath,
         }
     }
 
@@ -85,10 +103,9 @@ impl PlaneCommand {
             PlaneDef::Mid { .. } => PlaneCommand::Mid,
             PlaneDef::ThreePoints(_) => PlaneCommand::ThreePoints,
             PlaneDef::Tangent { .. } => PlaneCommand::Tangent,
-            // TODO(TP7 Task 6): eigene Befehle. Die Oberfläche legt diese Ebenen noch nicht an.
-            PlaneDef::Perpendicular { .. }
-            | PlaneDef::TwoEdges { .. }
-            | PlaneDef::AlongPath { .. } => PlaneCommand::Offset,
+            PlaneDef::Perpendicular { .. } => PlaneCommand::Perpendicular,
+            PlaneDef::TwoEdges { .. } => PlaneCommand::TwoEdges,
+            PlaneDef::AlongPath { .. } => PlaneCommand::AlongPath,
         }
     }
 
@@ -100,6 +117,9 @@ impl PlaneCommand {
             PlaneCommand::Mid => "Midplane",
             PlaneCommand::ThreePoints => "Plane through three points",
             PlaneCommand::Tangent => "Tangent plane",
+            PlaneCommand::Perpendicular => "Perpendicular plane",
+            PlaneCommand::TwoEdges => "Plane through two edges",
+            PlaneCommand::AlongPath => "Plane along path",
         }
     }
 
@@ -111,22 +131,53 @@ impl PlaneCommand {
             PlaneCommand::Mid => &[SlotKind::Base, SlotKind::Base],
             PlaneCommand::ThreePoints => &[SlotKind::Point, SlotKind::Point, SlotKind::Point],
             PlaneCommand::Tangent => &[SlotKind::Face, SlotKind::Base],
+            PlaneCommand::Perpendicular => &[SlotKind::PerpFace],
+            PlaneCommand::TwoEdges => &[SlotKind::Line, SlotKind::Line],
+            PlaneCommand::AlongPath => &[SlotKind::Path],
         }
     }
 
-    /// Das Zahlenfeld (Abstand in mm oder Winkel in Grad), falls es eines gibt.
-    fn number(self) -> Option<(FieldKey, ParamUnit)> {
+    /// Schlüssel der Formel des Zahlenfelds (Abstand oder Winkel), falls die Methode eine
+    /// speichert. „Entlang Pfad“ hat ein Zahlenfeld ohne Formel (Anteil oder Länge, je nach
+    /// Ausdehnung).
+    fn number_key(self) -> Option<FieldKey> {
         match self {
-            PlaneCommand::Offset => Some((FieldKey::Abstand, ParamUnit::Length)),
-            PlaneCommand::Angle | PlaneCommand::Tangent => {
-                Some((FieldKey::Winkel, ParamUnit::Angle))
-            }
-            PlaneCommand::Mid | PlaneCommand::ThreePoints => None,
+            PlaneCommand::Offset | PlaneCommand::Perpendicular => Some(FieldKey::Abstand),
+            PlaneCommand::Angle | PlaneCommand::Tangent => Some(FieldKey::Winkel),
+            PlaneCommand::Mid
+            | PlaneCommand::ThreePoints
+            | PlaneCommand::TwoEdges
+            | PlaneCommand::AlongPath => None,
         }
     }
 
-    /// Bezeichnung eines Auswahlfelds (`i` ab 0).
+    /// Die Einträge der Auswahlliste „Ausdehnung“ (in Fusion „Größe“), die erste ist die
+    /// Vorgabe; leer, wenn die Methode keine Auswahl hat (Fusion-Abgleich 5: nur Versatz und
+    /// Lotrechte Ebene gemessen, „Entlang Pfad“ nach Spec 5.3 und Fusion-API).
+    pub fn extents(self) -> &'static [ExtentChoice] {
+        match self {
+            PlaneCommand::Offset | PlaneCommand::Perpendicular => {
+                &[ExtentChoice::Distance, ExtentChoice::ToObject]
+            }
+            PlaneCommand::AlongPath => &[
+                ExtentChoice::Proportional,
+                ExtentChoice::Absolute,
+                ExtentChoice::ToObject,
+            ],
+            PlaneCommand::Angle
+            | PlaneCommand::Mid
+            | PlaneCommand::ThreePoints
+            | PlaneCommand::Tangent
+            | PlaneCommand::TwoEdges => &[],
+        }
+    }
+
+    /// Bezeichnung eines Auswahlfelds (`i` ab 0); hinter den Feldern der Methode das Objekt
+    /// von „Auf Objekt“.
     fn slot_label(self, i: usize) -> String {
+        if i >= self.slots().len() {
+            return tr!("plane-slot-object");
+        }
         match (self, i) {
             (PlaneCommand::Offset, _) => tr!("plane-slot-plane"),
             (PlaneCommand::Angle, _) => tr!("plane-slot-line"),
@@ -135,6 +186,35 @@ impl PlaneCommand {
             (PlaneCommand::ThreePoints, n) => tr!("plane-slot-point-n", n = n + 1),
             (PlaneCommand::Tangent, 0) => tr!("plane-slot-face"),
             (PlaneCommand::Tangent, _) => tr!("plane-slot-reference"),
+            (PlaneCommand::Perpendicular, _) => tr!("plane-slot-face"),
+            (PlaneCommand::TwoEdges, 0) => tr!("plane-slot-first-edge"),
+            (PlaneCommand::TwoEdges, _) => tr!("plane-slot-second-edge"),
+            (PlaneCommand::AlongPath, _) => tr!("plane-slot-path"),
+        }
+    }
+}
+
+/// Eintrag der Auswahlliste „Ausdehnung“ (Fusion „Größe“, Spec 5.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExtentChoice {
+    /// „Abstand“: Lage über das Zahlenfeld.
+    Distance,
+    /// „Proportional“ (Entlang Pfad): Anteil der Pfadlänge, 0 bis 1.
+    Proportional,
+    /// „Absolut“ (Entlang Pfad): Länge ab dem Pfadanfang.
+    Absolute,
+    /// „Auf Objekt“: durch einen Eckpunkt, Skizzenpunkt oder den Ursprung.
+    ToObject,
+}
+
+impl ExtentChoice {
+    /// Name in der Auswahlliste.
+    pub fn label(self) -> String {
+        match self {
+            ExtentChoice::Distance => tr!("construct-extent-distance"),
+            ExtentChoice::Proportional => tr!("construct-extent-proportional"),
+            ExtentChoice::Absolute => tr!("construct-extent-absolute"),
+            ExtentChoice::ToObject => tr!("construct-extent-to-object"),
         }
     }
 }
@@ -156,16 +236,24 @@ pub enum SlotKind {
     FacePoint,
     /// Gerade Körperkante, Kreiskante oder Skizzenlinie, -kreis und -bogen.
     Edge,
+    /// Gerade Körperkante, Skizzenlinie oder Achse (Ebene durch zwei Kanten).
+    Line,
+    /// Pfad: Körperkante, Skizzenkurve oder Achse, mit Tangentenkette (Ebene entlang Pfad).
+    Path,
+    /// Objekt von „Auf Objekt“: Eckpunkt, Skizzenpunkt oder Ursprung.
+    ReferencePoint,
+    /// Ebene, ebene Fläche oder Zylinder- bzw. Kegelfläche (Lotrechte Ebene).
+    PerpFace,
 }
 
 impl SlotKind {
     /// Was ein Klick in der 3D-Ansicht für dieses Feld treffen kann.
     pub fn filter(self) -> PickFilter {
         match self {
-            SlotKind::Base => PickFilter::BASES,
+            SlotKind::Base | SlotKind::PerpFace => PickFilter::BASES,
             // Achse: nur Skizzenkurven, Punkt: nur Skizzenpunkte fertiger Skizzen (Skizzen 12); so trifft
             // ein Klick nahe dem Linienende die Linie.
-            SlotKind::Axis => PickFilter {
+            SlotKind::Axis | SlotKind::Line | SlotKind::Path => PickFilter {
                 sketch_curves: true,
                 axes: true,
                 ..PickFilter::EDGES
@@ -177,7 +265,7 @@ impl SlotKind {
                 axes: false,
                 ..PickFilter::EDGES
             },
-            SlotKind::Point => PickFilter {
+            SlotKind::Point | SlotKind::ReferencePoint => PickFilter {
                 sketch_points: true,
                 ..PickFilter::VERTICES
             },
@@ -194,6 +282,10 @@ impl SlotKind {
             SlotKind::Axis => tr!("plane-pick-axis"),
             SlotKind::Point => tr!("plane-pick-point"),
             SlotKind::Face => tr!("plane-pick-face"),
+            SlotKind::Line => tr!("plane-pick-line"),
+            SlotKind::Path => tr!("plane-pick-path"),
+            SlotKind::ReferencePoint => tr!("plane-pick-reference-point"),
+            SlotKind::PerpFace => tr!("plane-pick-perp-face"),
         }
     }
 }
@@ -209,6 +301,8 @@ pub enum SlotValue {
     FacePoint(FaceRef, DVec3),
     /// Kante einer Achse: Körperkante oder Kurve einer Skizze.
     Edge(AxisEdgeRef),
+    /// Pfad der Ebene entlang Pfad (Kette aus Kanten oder eine Achse).
+    Path(PathRef),
 }
 
 /// Ein Klick, den das aktive Auswahlfeld bekommt.
@@ -267,12 +361,23 @@ pub struct PlaneDialog {
     value: f64,
     formula: Option<String>,
     error: Option<Msg>,
-    /// Zusätzlicher Versatz und Größe der Ebene (TP 7): beim Bearbeiten aus dem Feature
-    /// übernommen, damit „OK“ sie nicht verliert. Die Felder dafür kommen mit Task 6/7.
+    /// Einheit, in der `text` geschrieben ist: Wechselt die Einheit des Zahlenfelds (Methode
+    /// oder Ausdehnung), beginnt es neu bei 0.
+    text_unit: ParamUnit,
+    /// Zusätzlicher Versatz der Ebene in mm (TP 7, Feld „Versatz“): gespeicherter Wert, aus dem
+    /// `offset_text` vorbelegt wurde.
     offset: f64,
+    /// Text des Felds „Versatz“ (Zahl oder Formel, in der Anzeigeeinheit).
+    offset_text: String,
+    /// Anzeigegröße Standard/Erweitert.
     size: PlaneSize,
-    /// „Bis Objekt“ der Versatzebene (beim Bearbeiten übernommen, solange die Methode bleibt).
-    to: Option<PointRef>,
+    /// Ausdehnung (Fusion „Größe“); `None` bei Methoden ohne Auswahl. Bei „Auf Objekt“ steht
+    /// hinter den Feldern der Methode ein Feld für das Objekt.
+    extent: Option<ExtentChoice>,
+    /// Ebenenrichtung U/V der lotrechten Ebene.
+    direction: UvDirection,
+    /// Häkchen „Tangentenkette“ der Ebene entlang Pfad.
+    tangent_chain: bool,
     /// Ergebnis der letzten Vorschau ([`PlaneDialog::sync`]); `None` vor dem ersten Bild.
     previewed: Option<Result<(), Msg>>,
 }
@@ -342,43 +447,121 @@ pub fn describe(state: &AppState, v: &SlotValue) -> String {
             "plane-value-sketch-point",
             name = feature_name(state, *sketch)
         ),
+        SlotValue::Path(PathRef::Axis(a)) => describe(state, &SlotValue::Axis(a.clone())),
+        SlotValue::Path(PathRef::Edges(edges)) => match edges.as_slice() {
+            [one] => describe(state, &SlotValue::Edge(one.clone())),
+            _ => tr!("plane-value-chain", n = edges.len()),
+        },
     }
 }
 
-/// Inhalte der Auswahlfelder und Abstand bzw. Winkel (sonst 0) einer Definition.
-fn slots_of(def: &PlaneDef) -> (Vec<SlotValue>, f64) {
+/// Was eine Definition in den Feldern des Fensters zeigt.
+struct DefFields {
+    /// Auswahlfelder, bei „Auf Objekt“ mit dem Objekt am Ende.
+    slots: Vec<SlotValue>,
+    /// Abstand, Winkel oder Wert entlang Pfad (sonst 0).
+    value: f64,
+    extent: Option<ExtentChoice>,
+    direction: UvDirection,
+    tangent_chain: bool,
+}
+
+/// Die Felder einer Definition (Fenster „Bearbeiten“, Eigenschaften).
+fn fields_of(def: &PlaneDef) -> DefFields {
+    // „Auf Objekt“: das Objekt als letztes Feld.
+    let to_object = |main: Vec<SlotValue>, to: &Option<PointRef>| match to {
+        Some(p) => {
+            let mut v = main;
+            v.push(SlotValue::Point(p.clone()));
+            (v, Some(ExtentChoice::ToObject))
+        }
+        None => (main, Some(ExtentChoice::Distance)),
+    };
+    let plain = |slots: Vec<SlotValue>, value: f64| DefFields {
+        slots,
+        value,
+        extent: None,
+        direction: UvDirection::U,
+        tangent_chain: true,
+    };
     match def {
-        PlaneDef::Offset { base, distance, .. } => (vec![SlotValue::Base(base.clone())], *distance),
-        PlaneDef::Angle { axis, angle } => (vec![SlotValue::Axis(axis.clone())], *angle),
-        PlaneDef::Mid { a, b } => (
+        PlaneDef::Offset { base, distance, to } => {
+            let (slots, extent) = to_object(vec![SlotValue::Base(base.clone())], to);
+            DefFields {
+                extent,
+                ..plain(slots, *distance)
+            }
+        }
+        PlaneDef::Angle { axis, angle } => plain(vec![SlotValue::Axis(axis.clone())], *angle),
+        PlaneDef::Mid { a, b } => plain(
             vec![SlotValue::Base(a.clone()), SlotValue::Base(b.clone())],
             0.0,
         ),
-        PlaneDef::ThreePoints(p) => (p.iter().cloned().map(SlotValue::Point).collect(), 0.0),
-        PlaneDef::Tangent { face, base, angle } => (
+        PlaneDef::ThreePoints(p) => plain(p.iter().cloned().map(SlotValue::Point).collect(), 0.0),
+        PlaneDef::Tangent { face, base, angle } => plain(
             vec![SlotValue::Face(face.clone()), SlotValue::Base(base.clone())],
             *angle,
         ),
-        // TODO(TP7 Task 6): Auswahlfelder der neuen Methoden (noch nicht in der Oberfläche).
-        PlaneDef::Perpendicular { .. } | PlaneDef::TwoEdges { .. } | PlaneDef::AlongPath { .. } => {
-            (Vec::new(), 0.0)
+        PlaneDef::Perpendicular {
+            base,
+            direction,
+            distance,
+            reference,
+        } => {
+            let main = match base {
+                PerpBase::Flat(b) => SlotValue::Base(b.clone()),
+                PerpBase::Curved(f) => SlotValue::Face(f.clone()),
+            };
+            let (slots, extent) = to_object(vec![main], reference);
+            DefFields {
+                extent,
+                direction: *direction,
+                ..plain(slots, *distance)
+            }
+        }
+        PlaneDef::TwoEdges { a, b } => plain(
+            vec![SlotValue::Axis(a.clone()), SlotValue::Axis(b.clone())],
+            0.0,
+        ),
+        PlaneDef::AlongPath {
+            path,
+            extent,
+            value,
+            tangent_chain,
+        } => {
+            let mut slots = vec![SlotValue::Path(path.clone())];
+            let extent = match extent {
+                PathExtent::Proportional => ExtentChoice::Proportional,
+                PathExtent::Absolute => ExtentChoice::Absolute,
+                PathExtent::ToObject(p) => {
+                    slots.push(SlotValue::Point(p.clone()));
+                    ExtentChoice::ToObject
+                }
+            };
+            DefFields {
+                extent: Some(extent),
+                tangent_chain: *tangent_chain,
+                ..plain(slots, *value)
+            }
         }
     }
 }
 
 /// Zeilen des Eigenschaftenfensters einer Konstruktionsebene: Befehl, die Bezüge mit den
-/// Bezeichnungen des Fensters und Abstand bzw. Winkel.
+/// Bezeichnungen des Fensters, Ausdehnung und Abstand, Winkel bzw. Wert entlang Pfad.
 pub fn property_rows(state: &AppState, def: &PlaneDef) -> Vec<(String, String)> {
-    let command = PlaneCommand::of(def);
-    let (slots, value) = slots_of(def);
-    let mut rows = vec![(tr!("props-plane-command"), command.label())];
-    for (i, v) in slots.iter().enumerate() {
-        rows.push((command.slot_label(i), describe(state, v)));
+    let d = PlaneDialog::with_def(def, &Default::default());
+    let mut rows = vec![(tr!("props-plane-command"), d.command.label())];
+    for (i, v) in d.slots.iter().enumerate() {
+        if let Some(v) = v {
+            rows.push((d.command.slot_label(i), describe(state, v)));
+        }
     }
-    if let (Some(label), Some((_, unit))) =
-        (PlaneDialog::new(command).number_label(), command.number())
-    {
-        rows.push((label, crate::formula_field::unit_value(value, unit)));
+    if let Some(e) = d.extent {
+        rows.push((tr!("construct-extent"), e.label()));
+    }
+    if let (Some(label), Some((_, unit))) = (d.number_label(), d.number_field()) {
+        rows.push((label, crate::formula_field::unit_value(d.value, unit)));
     }
     rows
 }
@@ -421,9 +604,10 @@ pub(crate) fn base_of_click(state: &AppState, click: PlaneClick) -> Result<Plane
 }
 
 /// Form des Ziehgriffs zur berechneten Ebene `frame` mit der Vorschau `rect`: Pfeil entlang der
-/// Normale (Versatzebene), Drehpfeil um die Achse am Rand der Vorschau (Ebene unter Winkel) oder
-/// Drehpfeil um die Achse der berührten Fläche `turn` am Berührpunkt (Tangentialebene, wie
-/// Fusion); die übrigen Befehle haben keinen.
+/// Normale (Versatzebene und Lotrechte Ebene mit Abstand, Entlang Pfad mit „Absolut“),
+/// Drehpfeil um die Achse am Rand der Vorschau (Ebene unter Winkel) oder Drehpfeil um die Achse
+/// der berührten Fläche `turn` am Berührpunkt (Tangentialebene, wie Fusion); die übrigen Befehle
+/// haben keinen (dort zieht der zweite Griff den Versatz, siehe [`PlaneDialog::sync`]).
 fn grip_shape(
     def: &PlaneDef,
     frame: &Frame,
@@ -441,7 +625,19 @@ fn grip_shape(
                 value: *angle,
             })
         }
-        PlaneDef::Offset { distance, .. } => Some(GripShape::Distance {
+        PlaneDef::Offset {
+            distance, to: None, ..
+        }
+        | PlaneDef::Perpendicular {
+            distance,
+            reference: None,
+            ..
+        }
+        | PlaneDef::AlongPath {
+            extent: PathExtent::Absolute,
+            value: distance,
+            ..
+        } => Some(GripShape::Distance {
             at: mid,
             dir: frame.z,
             value: *distance,
@@ -472,21 +668,42 @@ fn grip_shape(
 impl PlaneDialog {
     /// Neues, leeres Fenster für `command`; Abstand und Winkel beginnen bei 0 (wie Fusion).
     pub fn new(command: PlaneCommand) -> PlaneDialog {
-        let unit = command.number().map_or(ParamUnit::Length, |(_, u)| u);
-        PlaneDialog {
+        let mut d = PlaneDialog {
             command,
             editing: None,
             slots: vec![None; command.slots().len()],
             active: 0,
-            text: stored_text(0.0, None, unit, &Default::default()),
+            text: String::new(),
             value: 0.0,
             formula: None,
             error: None,
+            text_unit: ParamUnit::Length,
             offset: 0.0,
+            offset_text: stored_text(0.0, None, ParamUnit::Length, &Default::default()),
             size: PlaneSize::Standard,
-            to: None,
+            extent: command.extents().first().copied(),
+            direction: UvDirection::U,
+            tangent_chain: true,
             previewed: None,
-        }
+        };
+        d.text_unit = d.unit();
+        d.text = stored_text(0.0, None, d.text_unit, &Default::default());
+        d
+    }
+
+    /// Fenster mit den Feldern der Definition `def` (ohne Formel, Versatz und Größe).
+    fn with_def(def: &PlaneDef, scope: &planora_feature::ParamScope) -> PlaneDialog {
+        let command = PlaneCommand::of(def);
+        let f = fields_of(def);
+        let mut d = PlaneDialog::new(command);
+        d.slots = f.slots.into_iter().map(Some).collect();
+        d.extent = f.extent;
+        d.direction = f.direction;
+        d.tangent_chain = f.tangent_chain;
+        d.value = f.value;
+        d.text_unit = d.unit();
+        d.text = stored_text(f.value, None, d.text_unit, scope);
+        d
     }
 
     /// Fenster „Bearbeiten“ für die Konstruktionsebene `id`, gefüllt mit ihren Werten; `None`
@@ -496,61 +713,194 @@ impl PlaneDialog {
         let FeatureKind::Plane(pf) = &f.kind else {
             return None;
         };
-        let command = PlaneCommand::of(&pf.def);
-        let (slots, value) = slots_of(&pf.def);
-        let (formula, unit) = match command.number() {
-            Some((key, unit)) => (f.formulas().get(&key).cloned(), unit),
-            None => (None, ParamUnit::Length),
-        };
         let scope = state.document.param_scope();
-        Some(PlaneDialog {
-            command,
-            editing: Some(Editing {
-                id,
-                name: f.name.clone(),
-                version: f.version(),
-            }),
-            slots: slots.into_iter().map(Some).collect(),
-            active: 0,
-            text: stored_text(value, formula.as_deref(), unit, &scope),
-            value,
-            formula,
-            error: None,
-            offset: pf.offset,
-            size: pf.size,
-            to: match &pf.def {
-                PlaneDef::Offset { to, .. } => to.clone(),
-                _ => None,
-            },
-            previewed: None,
-        })
+        let mut d = PlaneDialog::with_def(&pf.def, &scope);
+        d.editing = Some(Editing {
+            id,
+            name: f.name.clone(),
+            version: f.version(),
+        });
+        d.formula = d
+            .command
+            .number_key()
+            .and_then(|key| f.formulas().get(&key).cloned());
+        d.text = stored_text(d.value, d.formula.as_deref(), d.text_unit, &scope);
+        d.offset = pf.offset;
+        d.offset_text = stored_text(pf.offset, None, ParamUnit::Length, &scope);
+        d.size = pf.size;
+        Some(d)
     }
 
     /// Wechselt die Methode (Fenster „Konstruktionsgeometrie“): Auswahlfelder gleicher Art am
     /// gleichen Platz bleiben, die Zahl bleibt bei gleicher Einheit; das Übrige wird geleert.
+    /// Die Ausdehnung bleibt, wenn die neue Methode sie auch hat, samt Objekt von „Auf Objekt“.
     /// Beim Bearbeiten bleibt die bearbeitete Ebene samt Versatz und Größe.
     pub fn set_command(&mut self, command: PlaneCommand) {
         if command == self.command {
             return;
         }
-        let slots =
+        let reference = self.reference_slot();
+        let mut slots =
             crate::construct_dialog::keep_slots(self.command.slots(), &self.slots, command.slots());
-        let old_unit = self.command.number().map(|(_, u)| u);
-        let new_unit = command.number().map(|(_, u)| u);
-        if new_unit.is_none() || old_unit != new_unit {
-            let unit = new_unit.unwrap_or(ParamUnit::Length);
+        self.command = command;
+        self.extent = match self.extent {
+            Some(e) if command.extents().contains(&e) => Some(e),
+            _ => command.extents().first().copied(),
+        };
+        if self.extent == Some(ExtentChoice::ToObject) {
+            slots.push(reference);
+        }
+        self.active = crate::construct_dialog::first_empty(&slots);
+        self.slots = slots;
+        self.restart_number();
+        self.error = None;
+        self.previewed = None;
+    }
+
+    /// Das Feld „Auf Objekt“, falls es da ist (sonst leer).
+    fn reference_slot(&self) -> Option<SlotValue> {
+        if self.extent == Some(ExtentChoice::ToObject) {
+            self.slots
+                .get(self.command.slots().len())
+                .cloned()
+                .flatten()
+        } else {
+            None
+        }
+    }
+
+    /// Zeigt das Zahlenfeld jetzt eine andere Einheit als sein Text, beginnt es neu bei 0.
+    fn restart_number(&mut self) {
+        if let Some((_, unit)) = self.number_field()
+            && unit != self.text_unit
+        {
             self.text = stored_text(0.0, None, unit, &Default::default());
+            self.text_unit = unit;
             self.value = 0.0;
             self.formula = None;
         }
-        if command != PlaneCommand::Offset {
-            self.to = None;
+    }
+
+    /// Die Arten der Auswahlfelder: die der Methode, bei „Auf Objekt“ dazu das Objekt.
+    pub fn kinds(&self) -> Vec<SlotKind> {
+        let mut kinds = self.command.slots().to_vec();
+        if self.extent == Some(ExtentChoice::ToObject) {
+            kinds.push(SlotKind::ReferencePoint);
         }
-        self.command = command;
-        self.active = crate::construct_dialog::first_empty(&slots);
-        self.slots = slots;
+        kinds
+    }
+
+    /// Einheit des Zahlenfelds (Länge, wenn es keines gibt).
+    fn unit(&self) -> ParamUnit {
+        self.number_field().map_or(ParamUnit::Length, |(_, u)| u)
+    }
+
+    /// Das sichtbare Zahlenfeld: Schlüssel der Formel (falls gespeichert) und Einheit; `None`
+    /// ohne Zahlenfeld, auch bei „Auf Objekt“ (die Lage gibt dann das Objekt).
+    pub(crate) fn number_field(&self) -> Option<(Option<FieldKey>, ParamUnit)> {
+        let key = self.command.number_key();
+        match (self.command, self.extent) {
+            (_, Some(ExtentChoice::ToObject)) => None,
+            (PlaneCommand::Offset | PlaneCommand::Perpendicular, _) => {
+                Some((key, ParamUnit::Length))
+            }
+            (PlaneCommand::Angle | PlaneCommand::Tangent, _) => Some((key, ParamUnit::Angle)),
+            (PlaneCommand::AlongPath, Some(ExtentChoice::Proportional)) => {
+                Some((None, ParamUnit::Number))
+            }
+            (PlaneCommand::AlongPath, _) => Some((None, ParamUnit::Length)),
+            (PlaneCommand::Mid | PlaneCommand::ThreePoints | PlaneCommand::TwoEdges, _) => None,
+        }
+    }
+
+    /// Die Einträge der Auswahlliste „Ausdehnung“ der Methode (leer: keine Liste).
+    pub fn extents(&self) -> &'static [ExtentChoice] {
+        self.command.extents()
+    }
+
+    /// Gewählte Ausdehnung (`None` bei Methoden ohne Auswahl).
+    pub fn extent(&self) -> Option<ExtentChoice> {
+        self.extent
+    }
+
+    /// Wählt die Ausdehnung `e` (nur Einträge der Methode). „Auf Objekt“ bringt ein Feld für das
+    /// Objekt, das aktiv wird; die anderen nehmen es wieder weg.
+    pub fn set_extent(&mut self, e: ExtentChoice) {
+        if self.extent == Some(e) || !self.command.extents().contains(&e) {
+            return;
+        }
+        self.extent = Some(e);
+        let n = self.kinds().len();
+        self.slots.resize(n, None);
+        self.active = if e == ExtentChoice::ToObject {
+            n - 1
+        } else {
+            crate::construct_dialog::first_empty(&self.slots)
+        };
+        self.restart_number();
         self.error = None;
         self.previewed = None;
+    }
+
+    /// Ebenenrichtung der lotrechten Ebene.
+    pub fn direction(&self) -> UvDirection {
+        self.direction
+    }
+
+    pub fn set_direction(&mut self, d: UvDirection) {
+        self.direction = d;
+    }
+
+    /// Häkchen „Tangentenkette“ (Ebene entlang Pfad).
+    pub fn tangent_chain(&self) -> bool {
+        self.tangent_chain
+    }
+
+    /// Setzt das Häkchen „Tangentenkette“; ein schon gewählter Pfad aus Kanten wird ab seiner
+    /// ersten (angeklickten) Kante neu gebildet.
+    pub fn set_tangent_chain(&mut self, state: &AppState, on: bool) {
+        self.tangent_chain = on;
+        if self.command != PlaneCommand::AlongPath {
+            return;
+        }
+        let first = match self.slots.first() {
+            Some(Some(SlotValue::Path(PathRef::Edges(edges)))) => edges.first().cloned(),
+            _ => None,
+        };
+        if let Some(first) = first
+            && let Ok(v) = self.build_path(state, first)
+        {
+            self.slots[0] = Some(v);
+        }
+    }
+
+    /// Gibt es bei dieser Methode das Feld „Versatz“? Alle Ebenen außer Mittelebene und
+    /// Lotrechter Ebene; entlang Pfad nur bei „Auf Objekt“ (Spec 5.3).
+    pub fn offset_offered(&self) -> bool {
+        match self.command {
+            PlaneCommand::Mid | PlaneCommand::Perpendicular => false,
+            PlaneCommand::AlongPath => self.extent == Some(ExtentChoice::ToObject),
+            _ => true,
+        }
+    }
+
+    /// Text des Felds „Versatz“.
+    pub fn offset_text(&self) -> &str {
+        &self.offset_text
+    }
+
+    /// Setzt den Text des Felds „Versatz“ (Zahl oder Formel).
+    pub fn set_offset_text(&mut self, text: &str) {
+        self.offset_text = text.to_string();
+    }
+
+    /// Anzeigegröße Standard/Erweitert.
+    pub fn size(&self) -> PlaneSize {
+        self.size
+    }
+
+    pub fn set_size(&mut self, size: PlaneSize) {
+        self.size = size;
     }
 
     /// Inhalte aller Auswahlfelder (leer: `None`).
@@ -630,17 +980,20 @@ impl PlaneDialog {
 
     /// Bezeichnung des Zahlenfelds („Abstand“, „Winkel“), falls es eines gibt.
     pub fn number_label(&self) -> Option<String> {
-        let (key, _) = self.command.number()?;
-        let placeholder = FeatureKind::Plane(PlaneFeature::new(match self.command {
-            PlaneCommand::Offset => PlaneDef::Offset {
+        let (key, _) = self.number_field()?;
+        // Entlang Pfad: wie Fusion „Abstand“, auch als Anteil.
+        let key = key.unwrap_or(FieldKey::Abstand);
+        let placeholder = FeatureKind::Plane(PlaneFeature::new(if key == FieldKey::Winkel {
+            PlaneDef::Angle {
+                axis: AxisRef::Standard(StdAxis::X),
+                angle: 0.0,
+            }
+        } else {
+            PlaneDef::Offset {
                 base: PlaneBase::Standard(StandardPlane::XY),
                 distance: 0.0,
                 to: None,
-            },
-            _ => PlaneDef::Angle {
-                axis: AxisRef::Standard(StdAxis::X),
-                angle: 0.0,
-            },
+            }
         }));
         Some(field_label(&placeholder, key))
     }
@@ -673,12 +1026,30 @@ impl PlaneDialog {
         if uses_later_geometry(state, self.editing(), &value) {
             return Err(crate::msg!("plane-later-geometry"));
         }
+        // Durch zwei Kanten: Eine Kante, die mit der anderen in keiner Ebene liegt (windschief
+        // oder deckungsgleich), lässt sich nicht wählen (Spec 5.3).
+        if self.command == PlaneCommand::TwoEdges
+            && let SlotValue::Axis(a) = &value
+            && let Some(Some(SlotValue::Axis(b))) = self.slots.get(1 - self.active.min(1))
+            && let Ok(false) = two_edges_coplanar(
+                &state.document,
+                b,
+                a,
+                &solids(state),
+                &state.kernel.tolerance,
+            )
+        {
+            return Err(crate::msg!("plane-edges-not-coplanar"));
+        }
         Ok(value)
     }
 
     /// Wie [`PlaneDialog::convert`], ohne die Prüfung auf spätere Geometrie.
     fn convert_raw(&self, state: &AppState, click: PlaneClick) -> Result<SlotValue, Msg> {
-        let kind = self.command.slots()[self.active];
+        let kind = self.kinds()[self.active];
+        if kind == SlotKind::Path {
+            return self.path_of_click(state, click);
+        }
         let editing = self.editing();
         convert_raw(state, kind, click, &|id| {
             if is_later(state, editing, id) {
@@ -689,12 +1060,90 @@ impl PlaneDialog {
         })
     }
 
+    /// Pfad aus einem Klick: Körperkante oder Skizzenkurve (mit Tangentenkette, wenn das
+    /// Häkchen steht) oder eine Konstruktionsachse.
+    fn path_of_click(&self, state: &AppState, click: PlaneClick) -> Result<SlotValue, Msg> {
+        let wrong = || crate::msg!("plane-wrong-pick", what = SlotKind::Path.prompt());
+        match click {
+            PlaneClick::View(Pick::Edge(e)) => {
+                if state.is_mesh(e.body) {
+                    return Err(crate::msg!("plane-mesh"));
+                }
+                let solid = &state
+                    .bodies
+                    .get(e.body)
+                    .ok_or_else(|| crate::msg!("state-body-not-found"))?
+                    .solid;
+                let r = EdgeRef::from_edge(solid, e.edge, &state.kernel.tolerance)
+                    .map_err(|e| Msg::Raw(e.to_string()))?;
+                self.build_path(state, AxisEdgeRef::Body(r))
+            }
+            PlaneClick::View(Pick::SketchCurve { sketch, curve }) => {
+                let exists = state
+                    .document
+                    .sketch_of(sketch)
+                    .is_some_and(|sk| sk.curve_world(curve).is_some());
+                if !exists {
+                    return Err(wrong());
+                }
+                self.build_path(state, AxisEdgeRef::Sketch { sketch, curve })
+            }
+            PlaneClick::View(Pick::Axis(id)) => {
+                if state.document.axis_line(id).is_some() {
+                    Ok(SlotValue::Path(PathRef::Axis(AxisRef::Construction(id))))
+                } else {
+                    Err(crate::msg!("axis-pick-failed"))
+                }
+            }
+            _ => Err(wrong()),
+        }
+    }
+
+    /// Pfad ab der angeklickten Kante `first` (sie bleibt vorn und gibt die Laufrichtung vor);
+    /// mit Häkchen „Tangentenkette“ samt allen tangential anschließenden Kanten.
+    fn build_path(&self, state: &AppState, first: AxisEdgeRef) -> Result<SlotValue, Msg> {
+        let raw = |e: planora_feature::FeatureError| Msg::Raw(e.to_string());
+        if !self.tangent_chain {
+            return Ok(SlotValue::Path(PathRef::Edges(vec![first])));
+        }
+        let tol = state.kernel.tolerance;
+        let edges = match &first {
+            AxisEdgeRef::Body(r) => {
+                let all = solids(state);
+                let found = planora_feature::refs::resolve_edge(&all, r, &tol).map_err(raw)?;
+                let solid = all[found.body];
+                let mut edges = vec![first.clone()];
+                for id in planora_kernel::blend::chain::tangent_chain(solid, found.edge) {
+                    if id != found.edge {
+                        let e = EdgeRef::from_edge(solid, id, &tol)
+                            .map_err(|e| Msg::Raw(e.to_string()))?;
+                        edges.push(AxisEdgeRef::Body(e));
+                    }
+                }
+                edges
+            }
+            AxisEdgeRef::Sketch { sketch, curve } => {
+                let sk = state.document.sketch_of(*sketch).ok_or_else(|| {
+                    crate::msg!("plane-wrong-pick", what = SlotKind::Path.prompt())
+                })?;
+                planora_feature::sketch_tangent_chain(sk, *curve)
+                    .into_iter()
+                    .map(|curve| AxisEdgeRef::Sketch {
+                        sketch: *sketch,
+                        curve,
+                    })
+                    .collect()
+            }
+        };
+        Ok(SlotValue::Path(PathRef::Edges(edges)))
+    }
+
     /// Definition und Formeln aus den Feldern; ein leeres Feld oder eine ungültige Zahl ergibt
     /// eine Meldung.
     pub fn definition(&self, state: &AppState) -> Result<(PlaneDef, Formulas), Msg> {
         let scope = state.document.param_scope();
         let mut formulas = Formulas::new();
-        let number = match self.command.number() {
+        let number = match self.number_field() {
             Some((key, unit)) => {
                 let label = self.number_label().unwrap_or_default();
                 let (v, formula) = resolve_kept(
@@ -722,12 +1171,18 @@ impl PlaneDialog {
                         )
                     });
                 }
-                if let Some(f) = formula {
+                if let (Some(key), Some(f)) = (key, formula) {
                     formulas.insert(key, f);
                 }
                 v
             }
-            None => 0.0,
+            // Ohne sichtbares Zahlenfeld („Auf Objekt“) bleibt der gespeicherte Wert samt Formel.
+            None => {
+                if let (Some(key), Some(f)) = (self.command.number_key(), &self.formula) {
+                    formulas.insert(key, f.clone());
+                }
+                self.value
+            }
         };
         if let Some(i) = self.slots.iter().position(Option::is_none) {
             return Err(crate::msg!(
@@ -744,11 +1199,14 @@ impl PlaneDialog {
             SlotValue::Point(p) => Some(p.clone()),
             _ => None,
         };
-        let def = match (self.command, s.as_slice()) {
+        let n = self.command.slots().len();
+        // Objekt von „Auf Objekt“ (hinter den Feldern der Methode).
+        let reference = s.get(n).and_then(point);
+        let def = match (self.command, &s[..n.min(s.len())]) {
             (PlaneCommand::Offset, [a]) => base(a).map(|base| PlaneDef::Offset {
                 base,
                 distance: number,
-                to: self.to.clone(),
+                to: reference,
             }),
             (PlaneCommand::Angle, [SlotValue::Axis(axis)]) => Some(PlaneDef::Angle {
                 axis: axis.clone(),
@@ -768,6 +1226,39 @@ impl PlaneDialog {
                     angle: number,
                 })
             }
+            (PlaneCommand::Perpendicular, [v]) => {
+                let base = match v {
+                    SlotValue::Base(b) => Some(PerpBase::Flat(b.clone())),
+                    SlotValue::Face(f) => Some(PerpBase::Curved(f.clone())),
+                    _ => None,
+                };
+                base.map(|base| PlaneDef::Perpendicular {
+                    base,
+                    direction: self.direction,
+                    distance: number,
+                    reference,
+                })
+            }
+            (PlaneCommand::TwoEdges, [SlotValue::Axis(a), SlotValue::Axis(b)]) => {
+                Some(PlaneDef::TwoEdges {
+                    a: a.clone(),
+                    b: b.clone(),
+                })
+            }
+            (PlaneCommand::AlongPath, [SlotValue::Path(path)]) => {
+                let extent = match (self.extent, reference) {
+                    (Some(ExtentChoice::Absolute), _) => Some(PathExtent::Absolute),
+                    (Some(ExtentChoice::ToObject), Some(p)) => Some(PathExtent::ToObject(p)),
+                    (Some(ExtentChoice::ToObject), None) => None,
+                    _ => Some(PathExtent::Proportional),
+                };
+                extent.map(|extent| PlaneDef::AlongPath {
+                    path: path.clone(),
+                    extent,
+                    value: number,
+                    tangent_chain: self.tangent_chain,
+                })
+            }
             _ => None,
         };
         def.map(|d| (d, formulas))
@@ -779,10 +1270,37 @@ impl PlaneDialog {
         let (def, formulas) = self.definition(state)?;
         let pf = PlaneFeature {
             def,
-            offset: self.offset,
+            offset: self.offset_value(state)?,
             size: self.size,
         };
         Ok((pf, formulas))
+    }
+
+    /// Wert des Felds „Versatz“ in mm; 0, wo die Methode keinen Versatz hat.
+    fn offset_value(&self, state: &AppState) -> Result<f64, Msg> {
+        if !self.offset_offered() {
+            return Ok(0.0);
+        }
+        let label = tr!("construct-offset");
+        let scope = state.document.param_scope();
+        // Der Versatz hat (noch) keinen Formelschlüssel: Eine Formel zählt mit ihrem Wert.
+        let (v, _) = resolve_kept(
+            &self.offset_text,
+            ParamUnit::Length,
+            &scope,
+            self.offset,
+            None,
+        )
+        .map_err(|e| crate::msg!("field-error", label = label.as_str(), error = e))?;
+        if v.abs() > MAX_COORD_MM {
+            return Err(crate::msg!(
+                "edit-too-big",
+                label = label.as_str(),
+                max = MsgArg::LenAs(MAX_COORD_MM, format!("{MAX_COORD_MM:e}")),
+                unit = MsgArg::Unit
+            ));
+        }
+        Ok(v)
     }
 
     /// Lage der Ebene aus den Feldern, rein berechnet (das Dokument bleibt unverändert).
@@ -817,7 +1335,7 @@ impl PlaneDialog {
         let (pf, formulas) = self.feature(state)?;
         self.preview(state)?;
         match &self.editing {
-            None => state.add_plane_with(pf.def, formulas).map_err(Msg::Raw),
+            None => state.add_plane_feature(pf, formulas).map_err(Msg::Raw),
             Some(e) => {
                 let current = state.document.feature(e.id).map(|f| f.version());
                 if current != Some(e.version) {
@@ -852,32 +1370,58 @@ impl PlaneDialog {
         {
             self.set_dragged(state, v);
         }
+        // Der zweite Griff zieht den Versatz.
+        if let Some(v) = state
+            .plane_pick
+            .as_mut()
+            .and_then(|p| p.second.as_mut())
+            .and_then(|g| g.moved.take())
+        {
+            let v = (v * 100.0).round() / 100.0;
+            self.offset = v;
+            self.offset_text =
+                stored_text(v, None, ParamUnit::Length, &state.document.param_scope());
+            self.error = None;
+        }
         let result = self.preview(state);
         let preview = result
             .as_ref()
             .ok()
-            .and_then(|(def, frame)| state.plane_rect_for(def, *frame));
+            .and_then(|(def, frame)| state.plane_rect_sized(def, *frame, self.size));
         let old = state.plane_pick.and_then(|p| p.grip);
-        let grip = match (&result, preview) {
+        let old_second = state.plane_pick.and_then(|p| p.second);
+        let (grip, second) = match (&result, preview) {
             (Ok((def, frame)), Some(rect)) => {
                 let turn = planora_feature::planes::tangent_axis(
                     def,
                     &solids(state),
                     &state.kernel.tolerance,
                 );
-                grip_shape(def, frame, &rect, turn).map(|shape| PlaneGrip::follow(old, shape))
+                let main = grip_shape(def, frame, &rect, turn);
+                // Versatz: ein Pfeil entlang der Normale, wo kein anderer Griff steht (sonst
+                // lägen beide an derselben Stelle).
+                let offset =
+                    (main.is_none() && self.offset_offered()).then_some(GripShape::Distance {
+                        at: rect.frame.origin,
+                        dir: frame.z,
+                        value: self.offset,
+                    });
+                (
+                    main.map(|shape| PlaneGrip::follow(old, shape)),
+                    offset.map(|shape| PlaneGrip::follow(old_second, shape)),
+                )
             }
-            _ => None,
+            _ => (None, None),
         };
         state.plane_pick = Some(PlanePick {
-            filter: self.command.slots()[self.active].filter(),
+            filter: self.kinds()[self.active].filter(),
             clicked: None,
             hit: None,
             missed: false,
             preview,
             axis_preview: None,
             grip,
-            second: None,
+            second,
         });
         self.previewed = Some(result.as_ref().map(|_| ()).map_err(Clone::clone));
         result
@@ -885,7 +1429,7 @@ impl PlaneDialog {
 
     /// Übernimmt den Wert `v` (Millimeter oder Grad) aus dem Ziehgriff als Zahl ins Feld.
     fn set_dragged(&mut self, state: &AppState, v: f64) {
-        let Some((_, unit)) = self.command.number() else {
+        let Some((_, unit)) = self.number_field() else {
             return;
         };
         let scope = state.document.param_scope();
@@ -903,9 +1447,11 @@ impl PlaneDialog {
         self.error = None;
     }
 
-    /// Felder der Methode im Fenster „Konstruktionsgeometrie“ (Auswahlfelder, Zahl, Meldungen);
-    /// Rahmen, OK und Abbrechen zeichnet [`crate::construct_dialog::ConstructDialog::show`].
-    /// Die Vorschau kommt aus dem letzten [`PlaneDialog::sync`].
+    /// Felder der Methode im Fenster „Konstruktionsgeometrie“ in der Reihenfolge aus Spec 5.1:
+    /// Auswahlfelder (mit Ebenenrichtung bzw. Tangentenkette), Zahl, Ausdehnung (Fusion
+    /// „Größe“) samt Objekt, Versatz, Anzeigegröße, darunter die Meldungen. Rahmen, OK und
+    /// Abbrechen zeichnet [`crate::construct_dialog::ConstructDialog::show`]. Die Vorschau kommt
+    /// aus dem letzten [`PlaneDialog::sync`].
     pub fn body_ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -914,38 +1460,99 @@ impl PlaneDialog {
         let scope = state.document.param_scope();
         let mut field_error = None;
         let mut field_enter = false;
-        egui::Grid::new(("plane_slots", self.editing()))
+        let editing = self.editing();
+        egui::Grid::new(("plane_slots", editing))
             .num_columns(2)
             .show(ui, |ui| {
-                for (i, kind) in self.command.slots().iter().enumerate() {
-                    ui.label(self.command.slot_label(i));
-                    ui.horizontal(|ui| {
-                        let text = self.slots[i]
-                            .as_ref()
-                            .map_or_else(|| kind.prompt(), |v| describe(state, v));
-                        if ui.selectable_label(self.active == i, text).clicked() {
-                            self.active = i;
-                        }
-                        self.extra_choices(ui, i, *kind);
-                    });
+                let kinds = self.kinds();
+                let main = self.command.slots().len();
+                for (i, kind) in kinds.iter().enumerate().take(main) {
+                    self.slot_row(ui, state, i, *kind);
+                }
+                if self.command == PlaneCommand::Perpendicular {
+                    ui.label(tr!("construct-direction"));
+                    let mut d = self.direction;
+                    egui::ComboBox::from_id_salt(("plane-direction", editing))
+                        .selected_text(uv_label(d))
+                        .show_ui(ui, |ui| {
+                            for o in [UvDirection::U, UvDirection::V] {
+                                ui.selectable_value(&mut d, o, uv_label(o));
+                            }
+                        });
+                    self.direction = d;
                     ui.end_row();
                 }
-                if let (Some(label), Some((_, unit))) = (self.number_label(), self.command.number())
-                {
+                if self.command == PlaneCommand::AlongPath {
+                    ui.label("");
+                    let mut on = self.tangent_chain;
+                    if ui
+                        .checkbox(&mut on, tr!("construct-tangent-chain"))
+                        .changed()
+                    {
+                        self.set_tangent_chain(state, on);
+                    }
+                    ui.end_row();
+                }
+                if let (Some(label), Some((_, unit))) = (self.number_label(), self.number_field()) {
                     ui.label(label.as_str());
-                    let out =
-                        FormulaField::new(("plane-field", self.editing()), &mut self.text, unit)
-                            .error_below(false)
-                            .label(label.as_str())
-                            .show(ui, &scope);
+                    let out = FormulaField::new(("plane-field", editing), &mut self.text, unit)
+                        .error_below(false)
+                        .label(label.as_str())
+                        .show(ui, &scope);
                     field_enter |= crate::dialog::left_with_enter(ui, &out.response);
                     if let Some(e) = out.error {
                         field_error = Some(tr!("field-error", label = label.as_str(), error = e));
                     }
                     ui.end_row();
                 }
+                if let Some(current) = self.extent {
+                    ui.label(tr!("construct-extent"));
+                    let mut e = current;
+                    egui::ComboBox::from_id_salt(("plane-extent", editing))
+                        .selected_text(e.label())
+                        .show_ui(ui, |ui| {
+                            for o in self.command.extents() {
+                                ui.selectable_value(&mut e, *o, o.label());
+                            }
+                        });
+                    self.set_extent(e);
+                    ui.end_row();
+                }
+                // Objekt von „Auf Objekt“.
+                // (Die Liste darüber kann es eben erst ein- oder ausgeblendet haben.)
+                if let Some(kind) = self.kinds().get(main).copied() {
+                    self.slot_row(ui, state, main, kind);
+                }
+                if self.offset_offered() {
+                    let label = tr!("construct-offset");
+                    ui.label(label.as_str());
+                    let out = FormulaField::new(
+                        ("plane-offset", editing),
+                        &mut self.offset_text,
+                        ParamUnit::Length,
+                    )
+                    .error_below(false)
+                    .label(label.as_str())
+                    .show(ui, &scope);
+                    field_enter |= crate::dialog::left_with_enter(ui, &out.response);
+                    if let Some(e) = out.error {
+                        field_error = Some(tr!("field-error", label = label.as_str(), error = e));
+                    }
+                    ui.end_row();
+                }
+                ui.label(tr!("construct-size"));
+                let mut size = self.size;
+                egui::ComboBox::from_id_salt(("plane-size", editing))
+                    .selected_text(size_label(size))
+                    .show_ui(ui, |ui| {
+                        for o in [PlaneSize::Standard, PlaneSize::Extended] {
+                            ui.selectable_value(&mut size, o, size_label(o));
+                        }
+                    });
+                self.size = size;
+                ui.end_row();
             });
-        if self.command.number().is_some()
+        if (self.number_field().is_some() || self.offset_offered())
             && let Some(hint) = names_hint(&scope)
         {
             ui.weak(hint);
@@ -967,6 +1574,21 @@ impl PlaneDialog {
         }
     }
 
+    /// Eine Zeile mit dem Auswahlfeld `i` der Art `kind` (Bezeichnung, Inhalt, Wahl ohne Klick).
+    fn slot_row(&mut self, ui: &mut egui::Ui, state: &AppState, i: usize, kind: SlotKind) {
+        ui.label(self.command.slot_label(i));
+        ui.horizontal(|ui| {
+            let text = self.slots[i]
+                .as_ref()
+                .map_or_else(|| kind.prompt(), |v| describe(state, v));
+            if ui.selectable_label(self.active == i, text).clicked() {
+                self.active = i;
+            }
+            self.extra_choices(ui, i, kind);
+        });
+        ui.end_row();
+    }
+
     /// Wahl ohne Klick in die Ansicht: Grundebenen, Ursprungsachsen, Ursprung.
     fn extra_choices(&mut self, ui: &mut egui::Ui, i: usize, kind: SlotKind) {
         if let Some(v) = extra_choice(ui, kind) {
@@ -976,12 +1598,28 @@ impl PlaneDialog {
     }
 }
 
+/// Name einer Ebenenrichtung (Fusion „U“, „V“).
+fn uv_label(d: UvDirection) -> String {
+    match d {
+        UvDirection::U => tr!("construct-direction-u"),
+        UvDirection::V => tr!("construct-direction-v"),
+    }
+}
+
+/// Name einer Anzeigegröße.
+fn size_label(size: PlaneSize) -> String {
+    match size {
+        PlaneSize::Standard => tr!("construct-size-standard"),
+        PlaneSize::Extended => tr!("construct-size-extended"),
+    }
+}
+
 /// Wahl eines Felds der Art `kind` ohne Klick in die Ansicht (Grundebene, Ursprungsachse,
 /// Ursprung); gemeinsam für die Fenster der Ebenen und der Achsen.
 pub(crate) fn extra_choice(ui: &mut egui::Ui, kind: SlotKind) -> Option<SlotValue> {
     let mut chosen = None;
     match kind {
-        SlotKind::Base => {
+        SlotKind::Base | SlotKind::PerpFace => {
             ui.menu_button(tr!("plane-origin-planes"), |ui| {
                 for p in [StandardPlane::XY, StandardPlane::XZ, StandardPlane::YZ] {
                     if ui.button(standard_label(p)).clicked() {
@@ -991,17 +1629,22 @@ pub(crate) fn extra_choice(ui: &mut egui::Ui, kind: SlotKind) -> Option<SlotValu
                 }
             });
         }
-        SlotKind::Axis => {
+        SlotKind::Axis | SlotKind::Line | SlotKind::Path => {
             ui.menu_button(tr!("plane-origin-axes"), |ui| {
                 for a in [StdAxis::X, StdAxis::Y, StdAxis::Z] {
                     if ui.button(axis_label(a)).clicked() {
-                        chosen = Some(SlotValue::Axis(AxisRef::Standard(a)));
+                        let axis = AxisRef::Standard(a);
+                        chosen = Some(if kind == SlotKind::Path {
+                            SlotValue::Path(PathRef::Axis(axis))
+                        } else {
+                            SlotValue::Axis(axis)
+                        });
                         ui.close();
                     }
                 }
             });
         }
-        SlotKind::Point => {
+        SlotKind::Point | SlotKind::ReferencePoint => {
             if ui.small_button(tr!("plane-value-origin")).clicked() {
                 chosen = Some(SlotValue::Point(PointRef::Origin));
             }
@@ -1042,6 +1685,44 @@ pub(crate) fn convert_raw(
             .map(|(c, ..)| c)
     };
     match (kind, click) {
+        // Gerade Kante (Ebene durch zwei Kanten): wie das Achsenfeld, Körperkanten nur gerade.
+        (SlotKind::Line, PlaneClick::View(Pick::Edge(e))) => {
+            let solid = solid_of(e.body)?;
+            let straight = solid
+                .edges
+                .get(e.edge)
+                .is_some_and(|edge| matches!(edge.curve, Curve::Line { .. }));
+            if !straight {
+                return Err(wrong());
+            }
+            convert_raw(state, SlotKind::Axis, click, plane_ok)
+        }
+        (SlotKind::Line, PlaneClick::View(Pick::SketchCurve { .. } | Pick::Axis(_))) => {
+            convert_raw(state, SlotKind::Axis, click, plane_ok).map_err(|_| wrong())
+        }
+        (SlotKind::ReferencePoint, _) => {
+            convert_raw(state, SlotKind::Point, click, plane_ok).map_err(|_| wrong())
+        }
+        // Lotrechte Ebene: eben wie ein Bezug, gekrümmt nur Zylinder und Kegel.
+        (SlotKind::PerpFace, PlaneClick::View(Pick::Face(f))) => {
+            let solid = solid_of(f.body)?;
+            if plane_of_face(solid, f.face).is_some() {
+                return convert_raw(state, SlotKind::Base, click, plane_ok);
+            }
+            let curved = solid.faces.get(f.face).is_some_and(|face| {
+                matches!(
+                    face.surface,
+                    Surface::Cylinder { .. } | Surface::Cone { .. }
+                )
+            });
+            if !curved {
+                return Err(wrong());
+            }
+            FaceRef::from_face(solid, f.face, &tol)
+                .map(SlotValue::Face)
+                .map_err(|e| Msg::Raw(e.to_string()))
+        }
+        (SlotKind::PerpFace, _) => convert_raw(state, SlotKind::Base, click, plane_ok),
         (SlotKind::Base, PlaneClick::Standard(p)) => Ok(SlotValue::Base(PlaneBase::Standard(p))),
         (SlotKind::Base, PlaneClick::View(Pick::Plane(id))) => {
             plane_ok(id)?;
@@ -1166,6 +1847,18 @@ pub(crate) fn uses_later_geometry(
     let Some(own) = doc.index_of(editing) else {
         return false;
     };
+    // Pfad: jede seiner Kanten bzw. die Achse.
+    match v {
+        SlotValue::Path(PathRef::Edges(edges)) => {
+            return edges
+                .iter()
+                .any(|e| uses_later_geometry(state, Some(editing), &SlotValue::Edge(e.clone())));
+        }
+        SlotValue::Path(PathRef::Axis(a)) => {
+            return uses_later_geometry(state, Some(editing), &SlotValue::Axis(a.clone()));
+        }
+        _ => {}
+    }
     // Skizzen sind Features mit eigener Kennung; spätere gibt es an der Stelle noch nicht.
     let sketch = match v {
         SlotValue::Axis(AxisRef::SketchLine { sketch, .. })
