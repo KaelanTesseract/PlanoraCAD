@@ -592,8 +592,8 @@ fn fix_works_for_oblique_cameras() {
     let k0 = key_of(a.st(), 0);
     for (yaw, pitch) in [
         (0.7, 0.3),
-        (-2.1, OrbitCamera::MAX_PITCH),
-        (-2.1, -OrbitCamera::MAX_PITCH),
+        (-2.1, std::f32::consts::FRAC_PI_2 - 0.01),
+        (-2.1, -(std::f32::consts::FRAC_PI_2 - 0.01)),
     ] {
         let mut cam =
             OrbitCamera::from_yaw_pitch(glam::Vec3::new(5.0, 5.0, 5.0), 160.0, yaw, pitch);

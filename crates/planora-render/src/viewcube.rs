@@ -69,8 +69,8 @@ impl ViewFace {
             ViewFace::Back => (FRAC_PI_2, 0.0),
             ViewFace::Right => (0.0, 0.0),
             ViewFace::Left => (PI, 0.0),
-            ViewFace::Top => (-FRAC_PI_2, OrbitCamera::MAX_PITCH),
-            ViewFace::Bottom => (-FRAC_PI_2, -OrbitCamera::MAX_PITCH),
+            ViewFace::Top => (-FRAC_PI_2, FRAC_PI_2),
+            ViewFace::Bottom => (-FRAC_PI_2, -FRAC_PI_2),
         }
     }
 }
@@ -343,21 +343,11 @@ pub fn pieces_hit_test(pieces: &[CubePiece], p: Vec2) -> Option<CubeRegion> {
 
 /// Bereich, auf den die Kamera gerade blickt: Die Richtung vom Ziel zur Kamera weicht höchstens
 /// `tolerance_deg` Grad von seiner Normalen ab (bei mehreren der nächste). Sonst `None`.
-///
-/// Am Höhenwinkel-Anschlag (`±MAX_PITCH`) gilt die Kamera als genau senkrecht: Weiter kann sie
-/// nicht kippen, die Draufsicht ist dort also erreicht.
 pub fn current_region(camera: &OrbitCamera, tolerance_deg: f32) -> Option<CubeRegion> {
     if !(camera.yaw().is_finite() && camera.pitch().is_finite() && camera.distance.is_finite()) {
         return None;
     }
-    let at_pole = camera.pitch().abs() >= OrbitCamera::MAX_PITCH - 1e-4;
-    let dir = if at_pole {
-        Vec3::Z * camera.pitch().signum()
-    } else {
-        let (sp, cp) = camera.pitch().sin_cos();
-        let (sy, cy) = camera.yaw().sin_cos();
-        Vec3::new(cp * cy, cp * sy, sp)
-    };
+    let dir = camera.back();
     let limit = tolerance_deg.to_radians();
     all_regions()
         .into_iter()

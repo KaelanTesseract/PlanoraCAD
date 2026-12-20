@@ -1207,7 +1207,7 @@ fn click_on_a_plane_square_activates_it_and_sets_no_point() {
     let mut r = Rig::new(true);
     r.tool(Tool::Line);
     // Von oben stehen YZ und ZX auf der Kante; schräg gesehen sind alle drei Quadrate offen.
-    st(r.app.ws_mut()).camera_mut().orbit(60.0, 40.0);
+    st(r.app.ws_mut()).camera_mut().orbit(60.0, -40.0);
     r.frame(Modifiers::NONE, vec![]);
     let l = r.layout().unwrap();
     let n = r.points();

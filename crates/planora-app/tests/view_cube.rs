@@ -492,7 +492,7 @@ fn dragging_on_the_cube_orbits() {
         assert!(s.camera().yaw() > before.0 + 0.1, "{what}: Gier dreht");
         assert!(
             (s.camera().pitch() - before.1).abs() > 0.01
-                || s.camera().pitch() == planora_render::OrbitCamera::MAX_PITCH,
+                || s.camera().pitch() >= std::f32::consts::FRAC_PI_2 - 1e-3,
             "{what}: Neigung dreht"
         );
         assert_eq!(s.primary_pick(), None, "{what}: Ziehen wählt nichts");

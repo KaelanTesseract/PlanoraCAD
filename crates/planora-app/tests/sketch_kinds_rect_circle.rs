@@ -1254,7 +1254,9 @@ fn snapped_circle_by_raw_events_takes_the_binding_along() {
         g.click(800.0, 500.0);
         g.click(1000.0, 620.0);
     });
-    assert_eq!(count(&done, |k| matches!(k, K::PointOnCurve(..))), 2);
+    // Die Skizzenansicht steht exakt senkrecht (früher knapp daneben): Die erste Ecke fängt als
+    // vorhandener Punkt (keine eigene Abhängigkeit), die zweite bindet sich an die Kante.
+    assert_eq!(count(&done, |k| matches!(k, K::PointOnCurve(..))), 1);
 }
 
 #[test]
@@ -1264,8 +1266,8 @@ fn circle_2t_by_raw_events_is_one_undo_step() {
     gui.draw_line(pos2(1300.0, 300.0), pos2(1300.0, 800.0));
     gui.choose(ToolKind::Circle2T);
     let done = one_undo_step(&mut gui, |g| {
-        g.click(850.0, 400.0);
-        g.click(1300.0, 550.0);
+        g.click(800.0, 400.0);
+        g.click(1300.0, 500.0);
         g.frame(vec![Event::PointerMoved(pos2(1150.0, 520.0))]);
         g.settle();
         g.type_text("5");
@@ -1315,7 +1317,7 @@ fn escape_leaves_nothing_of_a_picked_tangent_circle() {
     gui.draw_line(pos2(600.0, 400.0), pos2(1100.0, 400.0));
     gui.choose(ToolKind::Circle2T);
     let (before, steps) = (state_of(&gui.sketch()), gui.steps());
-    gui.click(850.0, 400.0);
+    gui.click(800.0, 400.0);
     assert_eq!(gui.st().sketch_session.as_ref().unwrap().kind_stage(), 1);
     gui.key(Key::Escape);
     assert_eq!(gui.st().sketch_session.as_ref().unwrap().kind_stage(), 0);

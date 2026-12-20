@@ -175,7 +175,11 @@ fn frame_points_fills_the_visible_rect_and_keeps_the_view_direction() {
                 c.set_viewport(FULL.x, FULL.y);
             }
             c.frame_points(&rect);
-            assert_eq!((c.yaw(), c.pitch()), (yaw, pitch), "Blickrichtung bleibt");
+            // Die Ausrichtung ist ein Quaternion: Winkel stimmen nur auf Rundung genau.
+            assert!(
+                (c.yaw() - yaw).abs() < 1e-5 && (c.pitch() - pitch).abs() < 1e-5,
+                "Blickrichtung bleibt"
+            );
             let (min, size) = if visible {
                 (VIS_MIN, VIS_SIZE)
             } else {

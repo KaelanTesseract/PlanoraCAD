@@ -1505,7 +1505,7 @@ impl Shot {
 #[test]
 fn edited_text_is_not_painted_while_editing() {
     let mut rig = Rig::new();
-    let t = rig.api_text("Hallo", FRAME_A, FRAME_B);
+    let t = rig.api_text("Hallo Welt", FRAME_A, FRAME_B);
     let to_screen = rig.mapping();
     let d = rig.sk().text(t).unwrap().clone();
     let TextPlacement::Box { corners, .. } = d.placement else {

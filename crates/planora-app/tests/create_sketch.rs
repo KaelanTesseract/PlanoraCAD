@@ -389,7 +389,6 @@ fn create_sketch_view_direction_like_fusion() {
         s.select_origin_plane(plane);
         s.start_create_sketch().unwrap().expect("angelegt");
         let (c, u) = view_axes(&s);
-        // Senkrecht von oben klemmt die Kamera den Höhenwinkel knapp unter 90° (`MAX_PITCH`).
         assert!((c - to_cam).length() < 0.02, "{plane:?}: Blick {c:?}");
         assert!((u - up).length() < 0.02, "{plane:?}: oben {u:?}");
     }

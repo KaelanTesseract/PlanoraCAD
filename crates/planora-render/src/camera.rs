@@ -1,19 +1,29 @@
 use crate::viewcube::{CubeRegion, ISO_VIEW, ViewFace};
-use glam::{Mat4, Vec2, Vec3};
+use glam::{Mat3, Mat4, Quat, Vec2, Vec3};
+use std::f32::consts::FRAC_PI_2;
 
-/// Ab diesem Betrag der z-Komponente gilt eine Blickrichtung in `look_along` als senkrecht; die
-/// Drehung um z richtet sich dann nach dem Aufwärts-Hinweis statt nach der Blickrichtung.
+/// Ab diesem Betrag von `back().z` ist die Drehung um z aus der Blickrichtung nicht mehr
+/// eindeutig; `yaw()` liest sie dann aus der rechten Bildachse.
 const NEAR_VERTICAL: f32 = 0.999;
+
+/// Ausrichtung (Kamera nach Welt) für Drehung um z und Höhenwinkel, z oben. Die rechte Achse ist
+/// auch am Pol festgelegt.
+fn orient(yaw: f32, pitch: f32) -> Quat {
+    let (sp, cp) = pitch.sin_cos();
+    let (sy, cy) = yaw.sin_cos();
+    let back = Vec3::new(cp * cy, cp * sy, sp);
+    let right = Vec3::new(-sy, cy, 0.0);
+    let up = back.cross(right);
+    Quat::from_mat3(&Mat3::from_cols(right, up, back)).normalize()
+}
 
 /// Umlaufkamera um einen Zielpunkt. Z zeigt nach oben.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OrbitCamera {
     pub target: Vec3,
     pub distance: f32,
-    /// Drehung um die z-Achse (0 = Kamera steht auf der +x-Seite).
-    yaw: f32,
-    /// Höhenwinkel (0 = waagerecht, positiv = von oben).
-    pitch: f32,
+    /// Volle Ausrichtung (Kamera nach Welt): Spalten rechts, oben, zurück (vom Ziel zum Auge).
+    rotation: Quat,
     pub fov_y: f32,
     /// Seitenverhältnis des ganzen Fensters.
     pub aspect: f32,
@@ -31,8 +41,7 @@ impl Default for OrbitCamera {
         Self {
             target: Vec3::ZERO,
             distance: Self::DEFAULT_DISTANCE,
-            yaw: Self::DEFAULT_YAW,
-            pitch: Self::DEFAULT_PITCH,
+            rotation: orient(Self::DEFAULT_YAW, Self::DEFAULT_PITCH),
             fov_y: 45.0_f32.to_radians(),
             aspect: 1.0,
             ndc_offset: Vec2::ZERO,
@@ -43,7 +52,6 @@ impl Default for OrbitCamera {
 }
 
 impl OrbitCamera {
-    pub const MAX_PITCH: f32 = std::f32::consts::FRAC_PI_2 - 0.01;
     /// Vorgabewerte der Umlaufkamera.
     pub const DEFAULT_DISTANCE: f32 = 150.0;
     pub const DEFAULT_YAW: f32 = -0.8;
@@ -54,40 +62,74 @@ impl OrbitCamera {
         Self {
             target,
             distance,
-            yaw,
-            pitch,
+            rotation: orient(yaw, pitch),
             ..Self::default()
         }
     }
 
-    /// Drehung um die z-Achse.
+    /// Volle Ausrichtung (Kamera nach Welt).
+    pub fn rotation(&self) -> Quat {
+        self.rotation
+    }
+
+    /// Setzt die volle Ausrichtung (wird normiert).
+    pub fn set_rotation(&mut self, q: Quat) {
+        self.rotation = q.normalize();
+    }
+
+    /// Rechte Bildachse in Weltkoordinaten.
+    pub fn right(&self) -> Vec3 {
+        self.rotation * Vec3::X
+    }
+
+    /// Obere Bildachse in Weltkoordinaten.
+    pub fn up(&self) -> Vec3 {
+        self.rotation * Vec3::Y
+    }
+
+    /// Vom Ziel zum Auge (Weltkoordinaten).
+    pub fn back(&self) -> Vec3 {
+        self.rotation * Vec3::Z
+    }
+
+    /// Blickrichtung (vom Auge zum Ziel).
+    pub fn view_dir(&self) -> Vec3 {
+        -self.back()
+    }
+
+    /// Drehung um die z-Achse (0 = Kamera steht auf der +x-Seite). Am Pol aus der rechten
+    /// Bildachse gelesen.
     pub fn yaw(&self) -> f32 {
-        self.yaw
+        let back = self.back();
+        if back.z.abs() < NEAR_VERTICAL {
+            back.y.atan2(back.x)
+        } else {
+            let right = self.right();
+            (-right.x).atan2(right.y)
+        }
     }
 
-    /// Höhenwinkel.
+    /// Höhenwinkel (0 = waagerecht, positiv = von oben, bis `±π/2`).
     pub fn pitch(&self) -> f32 {
-        self.pitch
+        self.back().z.clamp(-1.0, 1.0).asin()
     }
 
-    /// Setzt die Drehung um z ohne Klemmen.
+    /// Setzt die Drehung um z; Höhenwinkel bleibt, eine Neigung (Roll) geht verloren.
     pub fn set_yaw(&mut self, yaw: f32) {
-        self.yaw = yaw;
+        self.rotation = orient(yaw, self.pitch());
     }
 
-    /// Setzt den Höhenwinkel ohne Klemmen (wie die frühere Feldzuweisung).
+    /// Setzt den Höhenwinkel ohne Klemmen; die Drehung um z bleibt.
     pub fn set_pitch(&mut self, pitch: f32) {
-        self.pitch = pitch;
+        self.rotation = orient(self.yaw(), pitch);
     }
 
     pub fn eye(&self) -> Vec3 {
-        let (sp, cp) = self.pitch.sin_cos();
-        let (sy, cy) = self.yaw.sin_cos();
-        self.target + self.distance * Vec3::new(cp * cy, cp * sy, sp)
+        self.target + self.distance * self.back()
     }
 
     pub fn view(&self) -> Mat4 {
-        glam::camera::rh::view::look_at_mat4(self.eye(), self.target, Vec3::Z)
+        Mat4::from_quat(self.rotation.inverse()) * Mat4::from_translation(-self.eye())
     }
 
     fn near_far(&self) -> (f32, f32) {
@@ -148,9 +190,32 @@ impl OrbitCamera {
         self.visible_height_fraction = 1.0;
     }
 
+    /// Eingeschränkter Orbit: z bleibt oben, der Höhenwinkel reicht bis exakt `±π/2`. Eine
+    /// vorherige Neigung (freier Orbit) geht dabei verloren.
     pub fn orbit(&mut self, dx: f32, dy: f32) {
-        self.yaw -= dx * 0.01;
-        self.pitch = (self.pitch + dy * 0.01).clamp(-Self::MAX_PITCH, Self::MAX_PITCH);
+        let yaw = self.yaw() - dx * 0.01;
+        let pitch = (self.pitch() + dy * 0.01).clamp(-FRAC_PI_2, FRAC_PI_2);
+        self.rotation = orient(yaw, pitch);
+    }
+
+    /// Freier Orbit: dreht um die obere und die rechte Bildachse, auch über den Pol.
+    pub fn orbit_free(&mut self, dx: f32, dy: f32) {
+        let delta = Quat::from_axis_angle(self.up(), -dx * 0.01)
+            * Quat::from_axis_angle(self.right(), -dy * 0.01);
+        self.rotation = (delta * self.rotation).normalize();
+    }
+
+    /// Orbit um einen Punkt: Blickrichtung und Ziel drehen mit, `pivot` bleibt auf dem Bildschirm
+    /// an derselben Stelle. `free` wählt freien oder eingeschränkten Orbit.
+    pub fn orbit_about(&mut self, pivot: Vec3, dx: f32, dy: f32, free: bool) {
+        let old = self.rotation;
+        if free {
+            self.orbit_free(dx, dy);
+        } else {
+            self.orbit(dx, dy);
+        }
+        let delta = self.rotation * old.inverse();
+        self.target = pivot + delta * (self.target - pivot);
     }
 
     /// Verschiebt das Ziel parallel zum Bildschirm; `dx`, `dy` in Pixeln.
@@ -282,33 +347,30 @@ impl OrbitCamera {
     /// Standardansicht von der gegebenen Seite (Blickrichtung auf das Ziel bleibt erhalten).
     pub fn set_view(&mut self, face: ViewFace) {
         let (yaw, pitch) = face.view();
-        self.yaw = yaw;
-        self.pitch = pitch;
+        self.rotation = orient(yaw, pitch);
     }
 
-    /// Stellt die Kamera vom Ziel aus in Richtung `to_camera` (Höhenwinkel auf `±MAX_PITCH`
-    /// geklemmt). Bei (fast) senkrechter Blickrichtung wird die Drehung so gewählt, dass die
-    /// Bildschirm-Aufwärtsrichtung der Projektion von `up_hint` entspricht.
+    /// Stellt die Kamera vom Ziel aus in Richtung `to_camera`, ohne zu klemmen (auch exakt
+    /// senkrecht). Die Bildschirm-Aufwärtsrichtung ist die Projektion von `up_hint` auf die
+    /// Bildebene; ist sie nicht bestimmt (Hinweis parallel zur Richtung), gilt +z, bei senkrechter
+    /// Richtung +y.
     pub fn look_along(&mut self, to_camera: Vec3, up_hint: Vec3) {
-        let d = to_camera.normalize_or_zero();
-        if d == Vec3::ZERO {
+        let back = to_camera.normalize_or_zero();
+        if back == Vec3::ZERO {
             return;
         }
-        self.pitch = d.z.asin().clamp(-Self::MAX_PITCH, Self::MAX_PITCH);
-        self.yaw = if d.z.abs() > NEAR_VERTICAL {
-            let up = Vec3::new(up_hint.x, up_hint.y, 0.0);
-            if d.z > 0.0 {
-                (-up.y).atan2(-up.x)
-            } else {
-                up.y.atan2(up.x)
-            }
-        } else {
-            d.y.atan2(d.x)
-        };
+        let project = |hint: Vec3| hint - back * hint.dot(back);
+        let mut up = project(up_hint);
+        if up.length_squared() < 1e-12 {
+            up = project(if back.z.abs() < 0.9 { Vec3::Z } else { Vec3::Y });
+        }
+        let up = up.normalize();
+        let right = up.cross(back);
+        self.rotation = Quat::from_mat3(&Mat3::from_cols(right, up, back)).normalize();
     }
 
     pub fn set_iso_view(&mut self) {
-        (self.yaw, self.pitch) = ISO_VIEW;
+        self.rotation = orient(ISO_VIEW.0, ISO_VIEW.1);
     }
 
     /// Startansicht des Würfels (Home-Knopf): die isometrische Standardansicht. Das Einpassen

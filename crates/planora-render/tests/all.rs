@@ -26,6 +26,8 @@ mod analysis_shader;
 mod camera;
 #[path = "camera_look.rs"]
 mod camera_look;
+#[path = "camera_orient.rs"]
+mod camera_orient;
 #[path = "camera_visible.rs"]
 mod camera_visible;
 #[path = "curvature_colors.rs"]

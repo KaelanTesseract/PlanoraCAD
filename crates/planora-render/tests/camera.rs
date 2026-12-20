@@ -45,10 +45,9 @@ fn points_behind_the_camera_are_not_projected() {
 fn orbit_clamps_pitch() {
     let mut c = cam();
     c.orbit(0.0, 1.0e6);
-    assert!(c.pitch() <= OrbitCamera::MAX_PITCH + 1e-6);
+    assert!((c.pitch() - FRAC_PI_2).abs() < 1e-3);
     c.orbit(0.0, -2.0e6);
-    assert!(c.pitch() >= -OrbitCamera::MAX_PITCH - 1e-6);
-    const { assert!(OrbitCamera::MAX_PITCH < FRAC_PI_2) };
+    assert!((c.pitch() + FRAC_PI_2).abs() < 1e-3);
 }
 
 #[test]
@@ -114,7 +113,8 @@ fn from_yaw_pitch_matches_literal() {
         (c.fov_y, c.aspect, c.ndc_offset),
         (d.fov_y, d.aspect, d.ndc_offset)
     );
-    assert_eq!((c.yaw(), c.pitch()), (0.3, 1.0));
+    // Die Ausrichtung ist ein Quaternion: Winkel stimmen nur auf Rundung genau.
+    assert!((c.yaw() - 0.3).abs() < 1e-6 && (c.pitch() - 1.0).abs() < 1e-6);
     let ndc = c.view_proj().project_point3(c.target);
     assert!(ndc.x.abs() < 1e-4 && ndc.y.abs() < 1e-4);
 }
@@ -123,8 +123,8 @@ fn from_yaw_pitch_matches_literal() {
 fn set_pitch_does_not_clamp() {
     let mut c = OrbitCamera::default();
     c.set_pitch(1.5705);
-    const { assert!(1.5705 > OrbitCamera::MAX_PITCH) };
-    assert!((c.pitch() - 1.5705).abs() < 1e-6);
+    // f32-asin ist nahe dem Pol ungenau.
+    assert!((c.pitch() - 1.5705).abs() < 1e-3);
     c.set_yaw(-2.0);
     assert!((c.yaw() + 2.0).abs() < 1e-6);
 }
