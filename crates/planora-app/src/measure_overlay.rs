@@ -379,7 +379,7 @@ pub fn strokes_of(
 
 fn to_screen(state: &AppState, rect: Rect, p: DVec3) -> Option<Pos2> {
     let vp = glam::Vec2::new(rect.width(), rect.height());
-    let s = OrbitCamera::project(&state.camera, p.as_vec3(), vp)?;
+    let s = OrbitCamera::project(state.camera(), p.as_vec3(), vp)?;
     s.is_finite()
         .then(|| Pos2::new(rect.left() + s.x, rect.top() + s.y))
 }

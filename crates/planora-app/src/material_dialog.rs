@@ -845,7 +845,7 @@ pub(crate) fn target_outline(
                 .iter()
                 .map(|p| {
                     state
-                        .camera
+                        .camera()
                         .project(glam::Vec3::new(p.x as f32, p.y as f32, p.z as f32), view)
                         .map(|v| pos2(rect.left() + v.x, rect.top() + v.y))
                 })

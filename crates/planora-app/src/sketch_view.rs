@@ -1460,7 +1460,7 @@ pub fn dialog_mark_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
     }
     let col = colors(state.dark);
     let map = Mapper {
-        camera: state.camera,
+        camera: *state.camera(),
         frame: Frame::WORLD,
         rect,
     };
@@ -1520,7 +1520,7 @@ pub fn insert_preview_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
     }
     let col = colors(state.dark);
     let map = Mapper {
-        camera: state.camera,
+        camera: *state.camera(),
         frame: preview.frame,
         rect,
     };
@@ -1558,7 +1558,7 @@ pub fn iso_preview_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
     }
     let col = colors(state.dark);
     let map = Mapper {
-        camera: state.camera,
+        camera: *state.camera(),
         frame: Frame::WORLD,
         rect,
     };
@@ -1805,7 +1805,7 @@ pub fn finished_sketch_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
             continue;
         }
         let map = Mapper {
-            camera: state.camera,
+            camera: *state.camera(),
             frame: *sk.frame(),
             rect,
         };
@@ -1822,7 +1822,7 @@ pub fn finished_sketch_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
         let local = sk.point_xyz(point).ok()?;
         let world = sk.frame().point(local.x, local.y, local.z);
         let map = Mapper {
-            camera: state.camera,
+            camera: *state.camera(),
             frame: Frame::WORLD,
             rect,
         };
@@ -1863,7 +1863,7 @@ pub fn finished_dimension_shapes(ctx: &egui::Context, state: &AppState, rect: Re
         }
         let display = finished_filter(state, id);
         let map = Mapper {
-            camera: state.camera,
+            camera: *state.camera(),
             frame: *sk.frame(),
             rect,
         };
@@ -2149,7 +2149,7 @@ pub fn show_overlay(ui: &mut egui::Ui, rect: Rect, state: &mut AppState) -> bool
     // Die Zeichenfläche nimmt den Fokus an (Tab, Pfeile), liest aber keinen Text: ihr Fokus
     // sperrt Esc, Entf und Eingabe der Skizze nicht.
     viewport::focus_is_not_typing(ui.ctx(), response.id);
-    state.camera.set_viewport(rect.width(), rect.height());
+    state.camera_mut().set_viewport(rect.width(), rect.height());
     // Anzeigeschalter für Wählen und Fang dieses Bilds (Skizzen 12).
     state.sync_sketch_display();
     // Fenster „Messen“ offen (10a, Task 8): Zeiger und Klick gehören ihm, das Werkzeug der Skizze
@@ -2159,7 +2159,7 @@ pub fn show_overlay(ui: &mut egui::Ui, rect: Rect, state: &mut AppState) -> bool
         let km = crate::keymap::mouse::current(ui.ctx());
         if crate::keymap::mouse::pan_2d(&km, ui, &response) {
             let d = response.drag_motion();
-            state.camera.pan(d.x, d.y, rect.height());
+            state.camera_mut().pan(d.x, d.y, rect.height());
         }
         viewport::measure_input(ui, &response, rect, state);
     } else if !insert_grips_input(ui, rect, state, response.hover_pos())
@@ -2363,7 +2363,7 @@ pub fn show_sketch_pick_menu(ui: &egui::Ui, state: &mut AppState) {
 /// Die Abbildung auf die Skizze im Rechteck `rect` für dieses Bild.
 pub(crate) fn mapper(rect: Rect, state: &AppState) -> Option<Mapper> {
     Some(Mapper {
-        camera: state.camera,
+        camera: *state.camera(),
         frame: *state.session_sketch()?.frame(),
         rect,
     })
@@ -2513,7 +2513,7 @@ pub fn grip_hit(state: &AppState, rect: Rect, p: Pos2) -> Option<Grip> {
 pub fn insert_grip_layout(state: &AppState, rect: Rect) -> Option<(GripLayout, GripLayout)> {
     let g = state.insert_grips.as_ref()?;
     let map = Mapper {
-        camera: state.camera,
+        camera: *state.camera(),
         frame: g.frame,
         rect,
     };
@@ -2546,7 +2546,7 @@ pub fn insert_grips_input(
     state: &mut AppState,
     hover: Option<Pos2>,
 ) -> bool {
-    let camera = state.camera;
+    let camera = *state.camera();
     let Some(g) = state.insert_grips.as_mut() else {
         return false;
     };
@@ -2950,7 +2950,7 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
     let panning = pan_gesture && !boxing && (!gripping || middle);
     if panning && !dragging {
         let d = response.drag_motion();
-        state.camera.pan(d.x, d.y, rect.height());
+        state.camera_mut().pan(d.x, d.y, rect.height());
     }
 
     let Some(map) = mapper(rect, state) else {
@@ -4170,7 +4170,7 @@ pub fn open_sketch_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<St
     // Zuunterst das Skizzenraster (Handtest 1, Fund 1).
     let ppp = view.pixels_per_point;
     let grid_map = Mapper {
-        camera: state.camera,
+        camera: *state.camera(),
         frame,
         rect: Rect::from_min_size(Pos2::ZERO, vec2(view.size_px.x / ppp, view.size_px.y / ppp)),
     };
@@ -4240,7 +4240,7 @@ pub fn open_sketch_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<St
     }
     // Die Karte braucht die Vorschau nur für Marken, die hier entfallen.
     let map = Mapper {
-        camera: state.camera,
+        camera: *state.camera(),
         frame,
         rect: Rect::from_min_size(Pos2::ZERO, vec2(view.size_px.x / ppp, view.size_px.y / ppp)),
     };
@@ -4281,7 +4281,7 @@ fn draw(ui: &egui::Ui, rect: Rect, state: &AppState, pointer: Option<Pos2>) {
     let painter = ui.painter_at(rect);
     let col = colors(state.dark);
     let map = Mapper {
-        camera: state.camera,
+        camera: *state.camera(),
         frame: *sk.frame(),
         rect,
     };

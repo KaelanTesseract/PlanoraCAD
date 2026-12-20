@@ -230,7 +230,7 @@ impl ZebraDialog {
         self.set_repetitions(repetitions);
         self.set_opacity(opacity);
         if fixed != self.def.fixed.is_some() {
-            self.set_fixed(fixed, &state.camera);
+            self.set_fixed(fixed, state.camera());
         }
         self.def.high_quality = high_quality;
         if ok {

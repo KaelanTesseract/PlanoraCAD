@@ -708,6 +708,8 @@ mod update_install;
 mod versions_ui;
 #[path = "view_cube.rs"]
 mod view_cube;
+#[path = "view_panes.rs"]
+mod view_panes;
 #[path = "viewport_shell.rs"]
 mod viewport_shell;
 #[path = "visibility.rs"]

@@ -465,7 +465,7 @@ fn model_edge_distance(state: &AppState, cursor: Vec2, viewport: Vec2, r: EdgeRe
     pick_edge_boxed(
         &b.mesh,
         &b.edge_boxes,
-        &state.camera,
+        state.camera(),
         viewport,
         cursor,
         PICK_EDGE_PX,
@@ -503,7 +503,7 @@ fn section_edge_under(
         for (edge, path) in state.section_cache.edge_paths(body).iter().enumerate() {
             let screen: Vec<Option<Vec2>> = path
                 .iter()
-                .map(|p| state.camera.project(p.as_vec3(), viewport))
+                .map(|p| state.camera().project(p.as_vec3(), viewport))
                 .collect();
             for (i, w) in path.windows(2).enumerate() {
                 let (Some(a), Some(b)) = (screen[i], screen[i + 1]) else {
@@ -691,7 +691,7 @@ fn hit_point(
         return Some((o, at));
     }
     let paths = crate::measure_overlay::element_paths(&to_element(state, t)?);
-    let screen = |p: DVec3| state.camera.project(p.as_vec3(), viewport);
+    let screen = |p: DVec3| state.camera().project(p.as_vec3(), viewport);
     let mut best: Option<(f32, DVec3)> = None;
     for path in &paths {
         for w in path.windows(2) {
@@ -780,7 +780,7 @@ fn snapped(
     snap_candidates(state, t)
         .into_iter()
         .filter_map(|(p, kind, origin)| {
-            let s = state.camera.project(p.as_vec3(), viewport)?;
+            let s = state.camera().project(p.as_vec3(), viewport)?;
             let d = s.distance(cursor);
             (d.is_finite() && d <= reach).then_some((d, p, kind, origin))
         })
@@ -883,7 +883,7 @@ impl SnapPool<'_> {
             if cuts.is_some_and(|c| c.cuts(at)) {
                 continue;
             }
-            let Some(s) = self.state.camera.project(at.as_vec3(), self.viewport) else {
+            let Some(s) = self.state.camera().project(at.as_vec3(), self.viewport) else {
                 continue;
             };
             let px = s.distance(self.cursor);
@@ -939,7 +939,7 @@ fn hull_contains(
 ) -> bool {
     let mut hull: Option<(Vec2, Vec2)> = None;
     for p in points {
-        let Some(s) = state.camera.project(p.as_vec3(), viewport) else {
+        let Some(s) = state.camera().project(p.as_vec3(), viewport) else {
             continue;
         };
         if !s.is_finite() {
@@ -965,7 +965,7 @@ fn snap_visibility(
 ) -> (bool, f64) {
     // Strahl durch den Bildpunkt von `p`, die Tiefe von `p` darauf und die erste Körperfläche.
     let along = |p: DVec3| -> Option<(DVec3, DVec3, f64)> {
-        let s = state.camera.project(p.as_vec3(), viewport)?;
+        let s = state.camera().project(p.as_vec3(), viewport)?;
         let (o, d) = ray(state, s, viewport)?;
         Some((o, d, (p - o).dot(d) / d.length_squared()))
     };
@@ -1039,7 +1039,7 @@ fn snapped_near(
         }
         // Zeilen je Kante, erst bei der ersten NURBS-Kante gebaut.
         let mut lines_of: Option<HashMap<Id<Edge>, Vec<usize>>> = None;
-        for edge in edges_near(&b.mesh, &state.camera, viewport, cursor, near, cuts) {
+        for edge in edges_near(&b.mesh, state.camera(), viewport, cursor, near, cuts) {
             // Die Mitte einer NURBS-Kante kostet 512 Abtastungen. Alle ihre Fangpunkte liegen
             // auf der Kante; kommt deren Linienzug dem Zeiger nicht nahe, entfällt sie.
             let nurbs = solid_of(state, body)
@@ -1058,7 +1058,7 @@ fn snapped_near(
                         let pts = &b.mesh.edge_lines[i].points;
                         let screen: Vec<Option<Vec2>> = pts
                             .iter()
-                            .map(|p| state.camera.project(p.as_vec3(), viewport))
+                            .map(|p| state.camera().project(p.as_vec3(), viewport))
                             .collect();
                         screen.windows(2).any(|w| match (w[0], w[1]) {
                             (Some(a), Some(c)) => {
@@ -1310,7 +1310,7 @@ fn ray(state: &AppState, cursor: Vec2, viewport: Vec2) -> Option<(DVec3, DVec3)>
         2.0 * cursor.x / viewport.x - 1.0,
         1.0 - 2.0 * cursor.y / viewport.y,
     );
-    let (o, d) = state.camera.ray(ndc);
+    let (o, d) = state.camera().ray(ndc);
     let (o, d) = (o.as_dvec3(), d.as_dvec3());
     (o.is_finite() && d.is_finite() && d.length_squared() > 0.0).then_some((o, d))
 }

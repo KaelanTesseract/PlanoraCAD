@@ -3610,13 +3610,13 @@ fn view_menu(ui: &mut egui::Ui, ws: &mut Workspace, shell: &mut ShellState) -> b
     for face in ViewFace::ALL {
         if entry(ui, true, icons::button(Icon::ViewFace, face.label())).clicked() {
             commands::timed(&crate::diag::in_english(|| face.label()), || {
-                state.camera.set_view(face)
+                state.camera_mut().set_view(face)
             });
             ui.close();
         }
     }
     if entry(ui, true, icons::button(Icon::ViewIso, tr!("menu-view-iso"))).clicked() {
-        commands::timed("Isometric", || state.camera.set_iso_view());
+        commands::timed("Isometric", || state.camera_mut().set_iso_view());
         ui.close();
     }
     ui.separator();

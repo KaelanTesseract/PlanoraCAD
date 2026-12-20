@@ -82,7 +82,7 @@ pub fn render_palette(dark: bool) -> Palette {
 /// (logische Punkte) bei `ppp` Pixeln je Punkt, mit der Kamera von `state`.
 pub fn stroke_view(state: &AppState, rect: Rect, ppp: f32) -> planora_render::StrokeView {
     planora_render::StrokeView {
-        view_proj: state.camera.view_proj(),
+        view_proj: state.camera().view_proj(),
         size_px: Vec2::new(rect.width() * ppp, rect.height() * ppp),
         depth_bias: planora_render::STROKE_DEPTH_BIAS,
         pixels_per_point: ppp,
@@ -94,7 +94,7 @@ pub fn stroke_view(state: &AppState, rect: Rect, ppp: f32) -> planora_render::St
 /// den Betrachter zeigt, entfällt dort: Perspektivisch liefe sie sonst als lange Linie vom Ursprung
 /// quer durchs Bild und sähe aus wie Geometrie der Skizze.
 pub fn scene_lines(state: &AppState) -> Vec<LineVertex> {
-    let cam = &state.camera;
+    let cam = state.camera();
     if state.sketch_session.is_some() {
         let view = (cam.eye() - cam.target).normalize_or_zero();
         axis_lines(cam.target, cam.distance, &state.palette())
@@ -501,16 +501,16 @@ pub fn region_point(camera: &OrbitCamera, cube: Rect, region: CubeRegion) -> Opt
 /// setzt bei Versatz 0 das sichtbare Seitenverhältnis zurück. Nach jedem fremden
 /// `set_viewport` (Skizzen-Overlay) erneut aufrufen. `free` = `None`: kein Versatz.
 fn fit_camera(state: &mut AppState, rect: Rect, free: Option<Rect>) {
-    state.camera.set_viewport(rect.width(), rect.height());
+    state.camera_mut().set_viewport(rect.width(), rect.height());
     match free {
-        Some(f) => state.camera.set_visible(
+        Some(f) => state.camera_mut().set_visible(
             Vec2::new(rect.width(), rect.height()),
             (
                 Vec2::new(f.min.x - rect.min.x, f.min.y - rect.min.y),
                 Vec2::new(f.width(), f.height()),
             ),
         ),
-        None => state.camera.clear_visible(),
+        None => state.camera_mut().clear_visible(),
     }
 }
 
@@ -750,7 +750,7 @@ pub fn profile_under(state: &AppState, rect: Rect, p: Pos2) -> Option<usize> {
     let pick = state.profile_pick.as_ref()?;
     let sk = state.document.sketch_of(pick.sketch)?;
     let at = sketch_view::screen_to_sketch(
-        &state.camera,
+        state.camera(),
         sk.frame(),
         Vec2::new(rect.width(), rect.height()),
         Vec2::new(p.x - rect.left(), p.y - rect.top()),
@@ -769,7 +769,7 @@ pub fn model_profile_under(
 ) -> Option<crate::state::ProfileHover> {
     let pick = state.model_pick.as_ref()?;
     let open = state.open_sketch_id();
-    let eye = state.camera.eye();
+    let eye = state.camera().eye();
     let eye = planora_math::DVec3::new(eye.x as f64, eye.y as f64, eye.z as f64);
     let mut best: Option<(f64, crate::state::ProfileHover)> = None;
     for (id, _) in state.sketch_features() {
@@ -780,7 +780,7 @@ pub fn model_profile_under(
             continue;
         };
         let Some(at) = sketch_view::screen_to_sketch(
-            &state.camera,
+            state.camera(),
             sk.frame(),
             Vec2::new(rect.width(), rect.height()),
             Vec2::new(p.x - rect.left(), p.y - rect.top()),
@@ -988,8 +988,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         // Navigation
         let d = response.drag_motion();
         match keymap::mouse::drag_action(&km, ui, &response, NAV) {
-            Some(Action::ViewPan) => state.camera.pan(d.x, d.y, rect.height()),
-            Some(Action::ViewOrbit) => state.camera.orbit(d.x, d.y),
+            Some(Action::ViewPan) => state.camera_mut().pan(d.x, d.y, rect.height()),
+            Some(Action::ViewOrbit) => state.camera_mut().orbit(d.x, d.y),
             _ => {}
         }
     }
@@ -1023,12 +1023,12 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     };
     let d = ui.input(|i| i.pointer.delta());
     match cube_action {
-        Some(Action::ViewPan) => state.camera.pan(d.x, d.y, rect.height()),
-        Some(Action::ViewOrbit) => state.camera.orbit(d.x, d.y),
+        Some(Action::ViewPan) => state.camera_mut().pan(d.x, d.y, rect.height()),
+        Some(Action::ViewOrbit) => state.camera_mut().orbit(d.x, d.y),
         _ => {}
     }
     let cube_hover = cube_response.hover_pos();
-    let camera = state.camera;
+    let camera = *state.camera();
     let region_at = |p: Pos2| cube_region_at(&camera, cube, p);
     let hovered_region = cube_hover.and_then(region_at);
     if cube_response.clicked()
@@ -1038,7 +1038,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
             .and_then(region_at)
             .or(hovered_region)
     {
-        state.camera.set_view_region(region);
+        state.camera_mut().set_view_region(region);
     }
     if let Some(region) = hovered_region
         && !cube_dragging
@@ -1058,7 +1058,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         )
     });
     if home_response.clicked() {
-        state.camera.home();
+        state.camera_mut().home();
         state.frame_all();
     }
     let home_hovered = home_response.hovered();
@@ -1066,7 +1066,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     if over_view || cube_hover.is_some() || home_hovered {
         let scroll = keymap::mouse::wheel(&km, ui);
         if scroll != 0.0 {
-            state.camera.zoom(scroll);
+            state.camera_mut().zoom(scroll);
         }
     }
     home_response.on_hover_text(planora_i18n::tr!("view-home-hint"));
@@ -1443,7 +1443,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     crate::zebra::sync(state);
     // Linien und Kämme der Isokurven- und Kamm-Analysen (10h) nach dem Stand des Caches.
     crate::shape_view::sync(state);
-    let cam = state.camera;
+    let cam = *state.camera();
     // Fertige Skizzen, Profile eines Dialogs, Konstruktionsebenen und die geöffnete Skizze mit
     // Tiefenprüfung auf der GPU (Skizzen 12): Körper verdecken sie. Ebenen zuerst, darüber die
     // fertigen Skizzen, zuletzt die geöffnete (Kurven, Vorschau, Profilflächen).
@@ -1565,7 +1565,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     // Würfel mit der endgültigen Kamera zeichnen (nach einem Klick schon in der neuen Ansicht).
     paint_cube(
         &painter,
-        &state.camera,
+        state.camera(),
         state.dark,
         cube,
         // Während des Drehens am Würfel keine Hervorhebung unter dem Zeiger.

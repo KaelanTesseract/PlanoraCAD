@@ -1323,6 +1323,16 @@ impl Default for AppState {
 }
 
 impl AppState {
+    /// Kamera der Ansicht (TP 8 E2: Zugriff nur über diese Methoden).
+    pub fn camera(&self) -> &OrbitCamera {
+        &self.camera
+    }
+
+    /// Schreibender Zugriff auf die Kamera der Ansicht.
+    pub fn camera_mut(&mut self) -> &mut OrbitCamera {
+        &mut self.camera
+    }
+
     pub fn new() -> Self {
         let chord_tolerance = CHORD_TOLERANCE;
         let mut state = Self {
@@ -3620,19 +3630,19 @@ impl AppState {
             return;
         };
         let (min, max) = iter.fold(first, |(lo, hi), (a, b)| (lo.min(a), hi.max(b)));
-        self.camera.frame_bounds(to_vec3(min), to_vec3(max));
+        self.camera_mut().frame_bounds(to_vec3(min), to_vec3(max));
     }
 
     /// Richtet die Kamera auf alle Körper aus (ohne Körper: Standardansicht auf den Ursprung).
     pub fn frame_all(&mut self) {
         let mut iter = self.bodies.iter().map(|b| b.bounds);
         let Some(first) = iter.next() else {
-            self.camera
+            self.camera_mut()
                 .frame_bounds(Vec3::splat(-25.0), Vec3::splat(25.0));
             return;
         };
         let (min, max) = iter.fold(first, |(lo, hi), (a, b)| (lo.min(a), hi.max(b)));
-        self.camera.frame_bounds(
+        self.camera_mut().frame_bounds(
             Vec3::new(min.x as f32, min.y as f32, min.z as f32),
             Vec3::new(max.x as f32, max.y as f32, max.z as f32),
         );
@@ -3867,7 +3877,7 @@ impl AppState {
                 shown().map(|(j, b)| (j, &b.mesh, &*b.edge_boxes)).collect();
             if let Some((body, edge, end)) = pick_vertex_boxed(
                 &meshes,
-                &self.camera,
+                self.camera(),
                 viewport,
                 cursor,
                 PICK_VERTEX_PX,
@@ -3882,7 +3892,7 @@ impl AppState {
             if let Some(hit) = pick_edge_boxed(
                 &b.mesh,
                 &b.edge_boxes,
-                &self.camera,
+                self.camera(),
                 viewport,
                 cursor,
                 PICK_EDGE_PX,
@@ -3903,7 +3913,7 @@ impl AppState {
         // Körper verdeckt, zählt nicht.
         if filter.sketch_points || filter.sketch_curves {
             let map = crate::sketch_view::Mapper {
-                camera: self.camera,
+                camera: *self.camera(),
                 frame: planora_math::Frame::WORLD,
                 rect: egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
@@ -3948,7 +3958,7 @@ impl AppState {
             2.0 * cursor.x / viewport.x - 1.0,
             1.0 - 2.0 * cursor.y / viewport.y,
         );
-        let (origin, dir) = self.camera.ray(ndc);
+        let (origin, dir) = self.camera().ray(ndc);
         let ray = Ray {
             origin: origin.as_dvec3(),
             dir: dir.as_dvec3(),
@@ -3966,7 +3976,7 @@ impl AppState {
             2.0 * cursor.x / viewport.x - 1.0,
             1.0 - 2.0 * cursor.y / viewport.y,
         );
-        let (origin, dir) = self.camera.ray(ndc);
+        let (origin, dir) = self.camera().ray(ndc);
         let ray = Ray {
             origin: origin.as_dvec3(),
             dir: dir.as_dvec3(),
@@ -3987,18 +3997,18 @@ impl AppState {
     /// Achse auf einer Körperfläche oder in einer sichtbaren Ebene wählbar bleibt.
     fn axis_in_front(&self, t: f64, o: f64, viewport: Vec2) -> bool {
         let pixel_world =
-            2.0 * o * (f64::from(self.camera.fov_y) * 0.5).tan() / f64::from(viewport.y);
+            2.0 * o * (f64::from(self.camera().fov_y) * 0.5).tan() / f64::from(viewport.y);
         t <= o + 1.0e-3 * o + 2.0 * AXIS_PICK_PX * pixel_world + 0.01
     }
 
     /// Weltmaß eines Bildpunkts quer zum Blick an der Stelle `p`; `None` hinter der Kamera.
     fn world_per_px(&self, p: DVec3, viewport: Vec2) -> Option<f64> {
-        let s = self.camera.project(p.as_vec3(), viewport)?;
+        let s = self.camera().project(p.as_vec3(), viewport)?;
         let ndc = Vec2::new(
             2.0 * (s.x + 1.0) / viewport.x - 1.0,
             1.0 - 2.0 * s.y / viewport.y,
         );
-        let (o, d) = self.camera.ray(ndc);
+        let (o, d) = self.camera().ray(ndc);
         let u = (p - o.as_dvec3()).cross(d.as_dvec3()).length();
         (u.is_finite() && u > 0.0).then_some(u)
     }
@@ -4100,7 +4110,7 @@ impl AppState {
             2.0 * cursor.x / viewport.x - 1.0,
             1.0 - 2.0 * cursor.y / viewport.y,
         );
-        let (origin, dir) = self.camera.ray(ndc);
+        let (origin, dir) = self.camera().ray(ndc);
         let ray = Ray {
             origin: origin.as_dvec3(),
             dir: dir.as_dvec3(),
@@ -4299,7 +4309,7 @@ impl AppState {
             2.0 * cursor.x / viewport.x - 1.0,
             1.0 - 2.0 * cursor.y / viewport.y,
         );
-        let (origin, dir) = self.camera.ray(ndc);
+        let (origin, dir) = self.camera().ray(ndc);
         let (body, hit) = self.nearest_face_hit(cursor, viewport)?;
         let at = origin.as_dvec3() + dir.as_dvec3() * f64::from(hit.distance);
         Some((body, hit.face, at))
@@ -4315,7 +4325,7 @@ impl AppState {
             2.0 * cursor.x / viewport.x - 1.0,
             1.0 - 2.0 * cursor.y / viewport.y,
         );
-        let (origin, dir) = self.camera.ray(ndc);
+        let (origin, dir) = self.camera().ray(ndc);
         self.nearest_face_along(origin, dir, self.active_cuts())
     }
 
@@ -4638,7 +4648,7 @@ impl AppState {
         Some(planora_render::slice_plane(
             frame.origin,
             frame.z,
-            self.camera.eye().as_dvec3(),
+            self.camera().eye().as_dvec3(),
         ))
     }
 
@@ -5098,7 +5108,7 @@ impl AppState {
         session.text_scope = self.document.param_scope();
         planora_feature::text_refs::apply_shown(&mut draft.sketch, &session.text_scope);
         if !switching {
-            self.saved_camera = Some(self.camera);
+            self.saved_camera = Some(*self.camera());
         }
         self.sketch_session = Some(session);
         // Jede geöffnete Skizze beginnt mit einem eigenen, leeren Verlauf (R10).
@@ -5109,11 +5119,12 @@ impl AppState {
         // Senkrecht auf die Ebene blicken, dann mittig in das freie Rechteck einpassen. Die
         // Kamera kennt hier noch das freie Rechteck des vorigen Bildes (Modellmodus); die
         // 3D-Ansicht passt mit dem des Skizzenmodus nach (`refit_sketch_view`).
-        self.camera.look_along(to_vec3(frame.z), to_vec3(frame.y));
-        self.camera.frame_points(&view_points);
+        self.camera_mut()
+            .look_along(to_vec3(frame.z), to_vec3(frame.y));
+        self.camera_mut().frame_points(&view_points);
         self.sketch_fit = Some(SketchFit {
             points: view_points,
-            fitted: self.camera,
+            fitted: *self.camera(),
             stable: 0,
         });
         self.rebuild_scene();
@@ -5132,10 +5143,10 @@ impl AppState {
             return;
         }
         let n = to_vec3(frame.z);
-        let target = self.camera.target;
+        let target = self.camera().target;
         let off = (target - to_vec3(frame.origin)).dot(n);
-        self.camera.target = target - n * off;
-        self.camera.look_along(n, to_vec3(frame.y));
+        self.camera_mut().target = target - n * off;
+        self.camera_mut().look_along(n, to_vec3(frame.y));
         self.sketch_fit = None;
     }
 
@@ -5236,10 +5247,11 @@ impl AppState {
             self.sketch_fit = None;
             return;
         }
+        let cam = *self.camera();
         let Some(fit) = self.sketch_fit.as_mut() else {
             return;
         };
-        let (cam, was) = (self.camera, fit.fitted);
+        let was = fit.fitted;
         if (cam.target, cam.distance, cam.yaw(), cam.pitch())
             != (was.target, was.distance, was.yaw(), was.pitch())
         {
@@ -5262,9 +5274,13 @@ impl AppState {
             }
             return;
         }
-        self.camera.frame_points(&fit.points);
-        fit.fitted = self.camera;
-        fit.stable = 0;
+        let points = fit.points.clone();
+        self.camera_mut().frame_points(&points);
+        let fitted = *self.camera();
+        if let Some(fit) = self.sketch_fit.as_mut() {
+            fit.fitted = fitted;
+            fit.stable = 0;
+        }
     }
 
     /// Beendet das Nachpassen der Ansicht beim Öffnen einer Skizze (die Ansicht wurde bewegt).
@@ -6231,11 +6247,11 @@ impl AppState {
         self.sketch_fit = None;
         if let Some(mut cam) = self.saved_camera.take() {
             // Seitenverhältnis und freies Rechteck gehören zum aktuellen Fenster.
-            cam.aspect = self.camera.aspect;
-            cam.ndc_offset = self.camera.ndc_offset;
-            cam.visible_aspect = self.camera.visible_aspect;
-            cam.visible_height_fraction = self.camera.visible_height_fraction;
-            self.camera = cam;
+            cam.aspect = self.camera().aspect;
+            cam.ndc_offset = self.camera().ndc_offset;
+            cam.visible_aspect = self.camera().visible_aspect;
+            cam.visible_height_fraction = self.camera().visible_height_fraction;
+            *self.camera_mut() = cam;
         }
         self.rebuild_scene();
     }

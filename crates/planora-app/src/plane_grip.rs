@@ -106,7 +106,7 @@ impl Map<'_> {
     }
 
     pub(crate) fn to_screen(&self, p: DVec3) -> Option<Pos2> {
-        let v = self.state.camera.project(p.as_vec3(), self.size())?;
+        let v = self.state.camera().project(p.as_vec3(), self.size())?;
         Some(pos2(self.rect.left() + v.x, self.rect.top() + v.y))
     }
 
@@ -117,7 +117,7 @@ impl Map<'_> {
             (p.x - self.rect.left()) / s.x * 2.0 - 1.0,
             1.0 - (p.y - self.rect.top()) / s.y * 2.0,
         );
-        let (o, d) = self.state.camera.ray(ndc);
+        let (o, d) = self.state.camera().ray(ndc);
         (o.as_dvec3(), d.as_dvec3())
     }
 

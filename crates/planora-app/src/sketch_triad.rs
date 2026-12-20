@@ -870,12 +870,12 @@ pub(crate) fn paint(painter: &egui::Painter, rect: Rect, state: &AppState, point
     let pixel = Vec2::new(p.x - rect.left(), p.y - rect.top());
     if let Some((q, Some(_))) = triad_point(
         &se.triad,
-        &state.camera,
+        state.camera(),
         sf.sketch.frame(),
         viewport,
         pixel,
         None,
-    ) && let Some(s) = sketch3_to_screen(&state.camera, sf.sketch.frame(), viewport, q)
+    ) && let Some(s) = sketch3_to_screen(state.camera(), sf.sketch.frame(), viewport, q)
     {
         let s = Pos2::new(s.x + rect.left(), s.y + rect.top());
         let along = (s - l.center).normalized();

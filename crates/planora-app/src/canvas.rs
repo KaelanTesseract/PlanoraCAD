@@ -433,7 +433,7 @@ impl AppState {
             2.0 * cursor.x / viewport.x - 1.0,
             1.0 - 2.0 * cursor.y / viewport.y,
         );
-        let (origin, dir) = self.camera.ray(ndc);
+        let (origin, dir) = self.camera().ray(ndc);
         Some(Ray {
             origin: origin.as_dvec3(),
             dir: dir.as_dvec3(),
@@ -538,7 +538,7 @@ fn outline(state: &AppState, rect: Rect, id: FeatureId) -> Option<Shape> {
         .into_iter()
         .map(|p| {
             state
-                .camera
+                .camera()
                 .project(p.as_vec3(), viewport)
                 .filter(|v| v.is_finite())
                 .map(|v| egui::pos2(rect.left() + v.x, rect.top() + v.y))

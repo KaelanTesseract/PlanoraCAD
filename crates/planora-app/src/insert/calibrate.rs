@@ -352,7 +352,7 @@ fn starts_typing(event: &Event) -> bool {
 fn screen_of(state: &AppState, rect: Rect, p: DVec2) -> Option<Pos2> {
     let w = state.calibrate_world(p)?;
     let v = state
-        .camera
+        .camera()
         .project(w.as_vec3(), Vec2::new(rect.width(), rect.height()))
         .filter(|v| v.is_finite())?;
     Some(pos2(rect.left() + v.x, rect.top() + v.y))

@@ -249,7 +249,7 @@ impl AppState {
         let Some(sk) = self.document.sketch_of(sketch) else {
             return;
         };
-        let Some(i) = crate::sketch_view::screen_to_sketch(&self.camera, sk.frame(), viewport, at)
+        let Some(i) = crate::sketch_view::screen_to_sketch(self.camera(), sk.frame(), viewport, at)
             .and_then(|p| self.profile_cache.get(sk).profile_at(p))
         else {
             return;

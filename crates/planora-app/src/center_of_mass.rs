@@ -341,7 +341,7 @@ pub fn has_warning(state: &AppState, id: u32) -> bool {
 
 fn to_screen(state: &AppState, rect: Rect, p: DVec3) -> Option<Pos2> {
     let vp = glam::Vec2::new(rect.width(), rect.height());
-    let s = state.camera.project(p.as_vec3(), vp)?;
+    let s = state.camera().project(p.as_vec3(), vp)?;
     s.is_finite()
         .then(|| Pos2::new(rect.left() + s.x, rect.top() + s.y))
 }
@@ -351,7 +351,7 @@ pub fn glyph_at(state: &AppState, cursor: glam::Vec2, viewport: glam::Vec2) -> O
     visible_glyphs(state)
         .into_iter()
         .filter_map(|(id, p)| {
-            let s = state.camera.project(p.as_vec3(), viewport)?;
+            let s = state.camera().project(p.as_vec3(), viewport)?;
             let d = s.distance(cursor);
             (s.is_finite() && d <= HIT_RADIUS).then_some((id, d))
         })

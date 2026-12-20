@@ -389,12 +389,12 @@ impl<'a> Ctx<'a> {
         if !(viewport.is_finite() && viewport.x >= 1.0 && viewport.y >= 1.0) {
             return None;
         }
-        let view_proj = state.camera.view_proj();
+        let view_proj = state.camera().view_proj();
         if !view_proj.is_finite() {
             return None;
         }
         let inv = view_proj.as_dmat4().inverse();
-        let eye = state.camera.eye().as_dvec3();
+        let eye = state.camera().eye().as_dvec3();
         if !inv.is_finite() || !eye.is_finite() {
             return None;
         }
@@ -470,7 +470,7 @@ impl<'a> Ctx<'a> {
             return false;
         }
         let along = (p - origin).dot(dir);
-        let fov = f64::from(self.state.camera.fov_y);
+        let fov = f64::from(self.state.camera().fov_y);
         let pixel_world = 2.0 * along.abs() * (fov * 0.5).tan() / f64::from(self.viewport.y);
         let limit = along - OCCLUSION_EPS * along.abs().max(1.0) - OCCLUSION_PX * pixel_world;
         // Nur Körper, deren Bildrechteck die Stelle enthält, können sie verdecken.
@@ -1076,7 +1076,7 @@ pub fn find_profiles(
     };
     let inside = if ctx.crossing {
         first
-            .and_then(|p| crate::sketch_view::screen_to_sketch(&state.camera, &frame, viewport, p))
+            .and_then(|p| crate::sketch_view::screen_to_sketch(state.camera(), &frame, viewport, p))
             .and_then(|at| extracted.profile_at(at))
     } else {
         None
