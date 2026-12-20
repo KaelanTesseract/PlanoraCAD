@@ -46,7 +46,7 @@ Folgerungen:
 - **Entlang Pfad** hat in der API nur zwei Wege, „Position“ (`setByPath`, hier proportional/absolut) und „Bis Objekt“ (`setByPathToObject`): deckt sich mit der Spec (Proportional/Absolut/Bis Objekt, Versatz nur bei Bis Objekt).
 - Der **Versatz** ist in der API nur bei `setByPathToObject` und bei `setByOffsetThroughPoint` ein eigenes Argument; sonst ist er ein eigenes Feld des Dialogs und nicht der Eingabe-Methode (nicht gemessen, ob jede Methode ihn zeigt).
 
-STOP-Regel: Es wurde **keine** zusätzliche Methode und **kein** neuer Ausdehnungs-Typ mit eigener Rechnung gefunden. Die Spec bleibt unverändert.
+STOP-Regel: Es wurde **keine** zusätzliche Methode und **kein** neuer Ausdehnungs-Typ mit eigener Rechnung gefunden. (Stand Task 1; Task 1b hat Spec 5.3 nur in der Rechnung der lotrechten Ebene angepasst, siehe 7.6.)
 
 ## 3. Standardebenen: Rahmen in Fusion und in PlanoraCAD (gemessen)
 
@@ -124,7 +124,9 @@ Gemessene Flächendaten des Quaders (nur zur Orientierung, API-`geometry`; **die
 | z = 20 | (20, 15, 20) | (0, 0, 1) | (1, 0, 0) | (0, 1, 0) |
 | z = 0 | (20, 15, 0) | (0, 0, 1) | (1, 0, 0) | (0, 1, 0) |
 
-(Ursprung der Fläche ist nicht ihre Mitte, sondern ein beliebiger Punkt der Fläche.)
+(Der API-Ursprung einer Fläche hängt von der Fläche ab: mal eine Ecke, mal die Mitte (z = 20 und z = 0: Mitte). Er ist nicht als Bezugspunkt zu nehmen.)
+
+**Regel für Körperflächen:** `normal`, `uDirection`, `vDirection` der API sind der **Parameter-Rahmen der Fläche**, nicht die Außennormale (z. B. Fläche z = 0: Normale +Z, obwohl außen −Z). U/V der lotrechten Ebene folgen diesem Parameter-Rahmen. Als Basis gemessen sind nur die Fläche z = 20 (dort fallen Parameter-Normale und Außennormale zusammen) und die Grundebenen; alle anderen Flächen sind **nicht gemessen**.
 
 ### 6.1 Nachmessung (Task 1b, Fusion 2707.1.23, neues Dokument, über die API)
 
@@ -172,9 +174,9 @@ Was daraus folgt (Regeln, an allen Fällen oben geprüft):
 
 - **Lotrechte Ebene, ebene Basis:** „Ebenenrichtung U“ heißt: die neue Ebene steht **senkrecht auf U** (Normale = U der Basis), sie enthält V und die Basisnormale; der Abstand verschiebt sie **entlang U**. Bei „V“ entsprechend Normale = V, Abstand entlang V. Ausgangspunkt (Abstand 0) ist bei Flächen die Flächenmitte (Fläche z=20: (20, 15, 20) = Schwerpunkt), bei Grundebenen der Ursprung. Rahmen der neuen Ebene: U' = Basisnormale, V' = N × U'. U und V der Basis sind die API-Richtungen `uDirection`/`vDirection` (XZ: U = Z, V = X; Fläche z=20: U = X, V = Y). **Das widerspricht der bisherigen Spec-Rechnung 5.3** („enthält … die gewählte Richtung U bzw. V … liegt im Abstand entlang der anderen Richtung“); die Spec ist angepasst.
 - **Lotrechte Ebene, gekrümmte Basis (Zylinder):** Auch hier gibt es U und V. U: Ebene enthält Achse und Flächennormale (Axialschnitt), der Abstand wirkt als **Bogenlänge um die Achse** (5 mm bei r = 10 → 0,5 rad). V: Ebene senkrecht zur Achse (Querschnitt), Abstand entlang der Achse. Ohne Bezugsobjekt liegt die Stelle bei (80, 10, 15): Mitte des Flächen-Parameterbereichs (Winkel 90°, halbe Höhe); in der Oberfläche wählt man die Stelle per Klick bzw. über „Auf Objekt“.
-- **Zwei Kanten:** Ursprung = Anfangspunkt der ersten Kante. Schneidend: Normale = Richtung K1 × Richtung K2 (Richtungen Anfang→Ende). Parallel: Normale = w × Richtung K1, w = Einheitsvektor vom Anfang K1 senkrecht zur zweiten Kante (Fall 1: w = (0, 0.832050, 0.554700), Fall 2: w = (0, −0.832050, −0.554700)); beide Reihenfolgen ergeben so dieselbe Normale, wie gemessen. U/V sind in allen Fällen genau Fusions Vorgaberahmen `Plane.create(origin, normal)` (geprüft für alle fünf Normalen).
-- **Entlang Pfad:** Normale = Tangente in Laufrichtung; Proportional bezieht sich auf die Kettenlänge; **Absolut über das Ende hinaus wird gerade verlängert** (100 auf Länge 80 → (80, 40, 0)), entgegen der API-Hilfe („clamped“) und wie in der Spec. Bis Objekt: nächster Punkt des Pfades zum Objekt, Versatz vorzeichenbehaftet entlang der Laufrichtung. Rahmen bei Skizzenpfad: U = Skizzennormale (0, 0, 1), V = N × U; bei Körperkante (Normale +Z): U = (0, −1, 0), V = (1, 0, 0) (Regel nicht geklärt).
-- **Versatz / Bis Objekt:** Ebene parallel zur Basis durch den Punkt; Ursprung = Projektion der Flächenmitte; Normale und Rahmen wie die Basis (Fläche: API-Normale, hier nach außen).
+- **Zwei Kanten:** Ursprung: parallel = Anfangspunkt der ersten Kante; schneidend = Schnittpunkt (in allen drei schneidenden Fällen; im Fall „getauscht“ ist der Anfang von K1 (0, 30, 20), der Ursprung aber (0, 0, 20)). Schneidend: Normale = Richtung K1 × Richtung K2 (Richtungen Anfang→Ende). Parallel: Normale = w × Richtung K1, w = Einheitsvektor vom Anfang K1 senkrecht zur zweiten Kante (Fall 1: w = (0, 0.832050, 0.554700), Fall 2: w = (0, −0.832050, −0.554700)); beide Reihenfolgen ergeben so dieselbe Normale, wie gemessen. U/V sind in allen Fällen genau Fusions Vorgaberahmen `Plane.create(origin, normal)` (geprüft für alle fünf Normalen).
+- **Entlang Pfad:** Normale = Tangente in Laufrichtung; Proportional bezieht sich auf die Kettenlänge; **Absolut über das Ende hinaus wird gerade verlängert** (100 auf Länge 80 → (80, 40, 0)), entgegen der API-Hilfe („clamped“) und wie in der Spec. Auf Objekt: nächster Punkt des Pfades zum Objekt, Versatz vorzeichenbehaftet entlang der Laufrichtung; gemessen nur auf einer Kette gerader Linien (Bögen und Splines nicht gemessen). Rahmen bei Skizzenpfad: U = Skizzennormale (0, 0, 1), V = N × U; bei Körperkante (Normale +Z): U = (0, −1, 0), V = (1, 0, 0) (Regel nicht geklärt).
+- **Versatz / Auf Objekt:** Ebene parallel zur Basis durch den Punkt; Ursprung = Basisursprung (Grundebene) bzw. Flächenmitte, entlang der Normalen in den Punkt geschoben; Normale und Rahmen wie die Basis (Fläche: Parameter-Rahmen der API). Diese Ursprungsregel ist nur an drei Fällen gezeigt (Fläche z = 20, Fläche x = 40, XZ); andere Flächen und Konstruktionsebenen sind nicht gemessen.
 
 ## 7. Folgerungen für Spec und Plan
 

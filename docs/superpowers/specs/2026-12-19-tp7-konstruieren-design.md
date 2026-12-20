@@ -95,16 +95,16 @@ Bestehende Methoden bleiben in ihrer Rechnung unverändert. Neu sind die Felder 
 
 | Methode | Auswahl | Zahlen | Ausdehnung | Versatz |
 |---|---|---|---|---|
-| Versatzebene | Fläche oder Ebene | Abstand | **Abstand / Bis Objekt** (Skizzenpunkt oder Ecke; die Ebene geht durch diesen Punkt und folgt ihm) | ja |
+| Versatzebene | Fläche oder Ebene | Abstand | **Abstand / Auf Objekt** (Skizzenpunkt oder Ecke; die Ebene geht durch diesen Punkt und folgt ihm) | ja |
 | Ebene unter Winkel | gerade Kante, Skizzenlinie, Achse | Winkel | wie Fusion | ja |
 | Tangentialebene | Zylinder- oder Kegelfläche; optional Bezugsobjekt | Winkel | wie Fusion | ja |
 | Mittelebene | zwei Flächen oder Ebenen | – | wie Fusion | nein |
-| **Senkrechte Ebene** (neu; Fusion: „Lotrechte Ebene“) | Auswahl „Fläche“: ebene Fläche oder Ebene, oder gekrümmte Fläche (Zylinder, Kegel, Torus) mit Stelle auf der Fläche; Auswahlliste **„Ebenenrichtung“ U/V** bei beiden; optional Bezugsobjekt | Abstand entlang der gewählten Richtung (gekrümmt, U: Bogenlänge um die Achse) | Abstand / Bis Objekt | nein |
+| **Senkrechte Ebene** (neu; Fusion: „Lotrechte Ebene“) | Auswahl „Fläche“: ebene Fläche oder Ebene, oder gekrümmte Fläche (Zylinder, Kegel, Torus) mit Stelle auf der Fläche; Auswahlliste **„Ebenenrichtung“ U/V** bei beiden; optional Bezugsobjekt | Abstand entlang der gewählten Richtung (gekrümmt, U: Bogenlänge um die Achse) | Abstand / Auf Objekt | nein |
 | **Ebene durch zwei Kanten** (neu) | zwei gerade Kanten, Skizzenlinien oder Achsen, die in einer Ebene liegen; eine zweite, die das nicht tut, lässt sich nicht wählen | – | wie Fusion | ja |
 | Ebene durch drei Punkte | drei Punkte | – | wie Fusion | ja |
-| **Ebene entlang Pfad** (neu) | Pfad: Kante, Skizzenlinie, Kette verbundener Kanten, Achse; Kästchen „Tangentenkette“ | Abstand | **Proportional / Absolut / Bis Objekt** (Bezugsobjekt: Ecke, Konstruktionspunkt, Skizzenpunkt; dazu Versatz) | nur bei „Bis Objekt“ |
+| **Ebene entlang Pfad** (neu) | Pfad: Kante, Skizzenlinie, Kette verbundener Kanten, Achse; Kästchen „Tangentenkette“ | Abstand | **Proportional / Absolut / Auf Objekt** (Bezugsobjekt: Ecke, Konstruktionspunkt, Skizzenpunkt; dazu Versatz) | nur bei „Auf Objekt“ |
 
-**Versatz:** Ein Abstand entlang der Normalen der fertigen Ebene, zusätzlich zur Rechnung der Methode, auch bei der Versatzebene mit „Bis Objekt“. Laut Fusion-Hilfe gibt es ihn bei allen Ebenen außer Mittelebene und senkrechter Ebene. Er wird mit dem Feature gespeichert und ist beim Bearbeiten änderbar. Standard ist 0. Im Modell ist er deshalb ein gemeinsames Feld von `PlaneFeature`. Bei „Ebene entlang Pfad“ ist es dasselbe Feld, angeboten nur bei „Bis Objekt“.
+**Versatz:** Ein Abstand entlang der Normalen der fertigen Ebene, zusätzlich zur Rechnung der Methode, auch bei der Versatzebene mit „Auf Objekt“. Laut Fusion-Hilfe gibt es ihn bei allen Ebenen außer Mittelebene und senkrechter Ebene. Er wird mit dem Feature gespeichert und ist beim Bearbeiten änderbar. Standard ist 0. Im Modell ist er deshalb ein gemeinsames Feld von `PlaneFeature`. Bei „Ebene entlang Pfad“ ist es dasselbe Feld, angeboten nur bei „Auf Objekt“.
 
 **Ausdehnung:** In Fusion legt sie die geometrische Größe der Ebene fest. Die Optionen, die die Fusion-Hilfe nicht nennt (bei Winkel-, Tangential-, Mittel-, Zwei-Kanten- und Drei-Punkte-Ebene), stellt der Bau in Fusion fest. Das geht über die Fusion-Verbindung, nur lesend, ohne ein Dokument zu speichern. Gibt es dort keine Auswahl, entfällt das Feld.
 
@@ -116,7 +116,7 @@ Bestehende Methoden bleiben in ihrer Rechnung unverändert. Neu sind die Felder 
 - Abweichung: Fusions „Standard“ passt die Ebene an die gewählte Geometrie an. PlanoraCAD behält seine Regel, weil „3D-Geometrie einbeziehen“ die Rechteckgröße reproduzierbar braucht. Das wird in `offene-punkte.md` vermerkt. Wenn der Fusion-Vergleich zeigt, dass Fusion an der Bezugsfläche misst, passt der Bau die Mitte an (`outline_anchor`), nicht die Größenregel.
 
 **Rechnung der neuen Methoden** (in `planes.rs`, rein wie die bestehenden):
-- *Senkrecht, ebene Basis* (gemessen, Fusion-Abgleich 6.1): Die Ebene steht **senkrecht auf der gewählten Richtung** U bzw. V der Basis (Normale = diese Richtung); sie enthält die Basisnormale und die andere Richtung. Der Abstand verschiebt sie entlang der gewählten Richtung, ausgehend von der Flächenmitte (bei Grundebenen und Konstruktionsebenen vom Ursprung). Rahmen der neuen Ebene: x = Basisnormale, y = Normale × x. Mit Bezugsobjekt geht sie durch dessen Punkt. U und V sind Fusions Richtungen: bei XY und YZ die x- bzw. y-Achse des `Frame`, bei **XZ vertauscht** (U = Z = y-Achse des Rahmens, V = X = x-Achse); bei Flächen und Konstruktionsebenen die x- bzw. y-Achse des `Frame`, mit Fusion zu vergleichen.
+- *Senkrecht, ebene Basis* (gemessen, Fusion-Abgleich 6.1): Die Ebene steht **senkrecht auf der gewählten Richtung** U bzw. V der Basis (Normale = diese Richtung); sie enthält die Basisnormale und die andere Richtung. Der Abstand verschiebt sie entlang der gewählten Richtung, ausgehend von der Flächenmitte (bei Grundebenen und Konstruktionsebenen vom Ursprung). Rahmen der neuen Ebene: x = Basisnormale, y = Normale × x. Mit Bezugsobjekt geht sie durch dessen Punkt. U und V sind Fusions Richtungen: bei XY und YZ die x- bzw. y-Achse des `Frame`, bei **XZ vertauscht** (U = Z = y-Achse des Rahmens, V = X = x-Achse); bei Flächen und Konstruktionsebenen die x- bzw. y-Achse des `Frame`, mit Fusion zu vergleichen. Bei Körperflächen nimmt Fusion den **Parameter-Rahmen der Fläche** (API `normal`/`uDirection`/`vDirection`), nicht die Außennormale (z. B. Fläche z = 0: Normale +Z). Gemessen sind als Basis nur die Fläche z = 20 und die Grundebenen; andere Flächen stehen in `offene-punkte.md`. (Name im Dialog: Fusion sagt „Auf Objekt“, nicht „Bis Objekt“; so auch hier.)
 - *Senkrecht, gekrümmte Basis* (gemessen am Zylinder): **U:** Die Ebene enthält die Flächennormale an der gewählten Stelle und die Achse der Drehfläche; der Abstand dreht sie als Bogenlänge auf der Fläche um die Achse. **V:** Die Ebene steht senkrecht auf der Achse durch die Stelle; der Abstand verschiebt sie entlang der Achse. Mit Bezugsobjekt: die Stelle auf der Fläche, die dem Punkt am nächsten liegt.
 - *Zwei Kanten:* Die Ebene durch beide Geraden. Bei parallelen Geraden spannen der Abstand der Geraden und ihre Richtung die Ebene auf. Bei windschiefen Geraden kommt ein Fehler mit Meldung.
 - *Entlang Pfad:* Der Punkt auf dem Pfad beim Anteil bzw. Abstand. Die Ebenennormale ist die Tangente dort. Über die Pfadenden hinaus wird gerade verlängert.
@@ -176,7 +176,7 @@ TP 8 (Zweig `feature/tp8-auswahl`) baut die Auswahl in `state.rs` um: Mehrfachau
 - Zeigt Fusion bei einer Methode aus 5.3 oder 5.4 eine Option, die dieser Entwurf nicht nennt, gehört sie in E1. Das Ziel ist, dass sich alles wie in Fusion verhält. Wird E1 dadurch deutlich größer, meldet sich die Session vorher bei Dennis.
 - Ist Fusion beim Bau nicht erreichbar, baut die Session nach der Hilfe und vermerkt den fehlenden Vergleich in `offene-punkte.md`.
 - Eine zweite Kante, die nicht in einer Ebene mit der ersten liegt, lässt sich nicht wählen. Wird sie später durch Neuberechnung windschief, gibt es einen Fehler am Feature.
-- „Bis Objekt“ mit einem Konstruktionspunkt kommt erst in E2, weil es `PointRef::Construction` erst dann gibt.
+- „Auf Objekt“ mit einem Konstruktionspunkt kommt erst in E2, weil es `PointRef::Construction` erst dann gibt.
 
 ## 11. Vom Bau festzulegen
 

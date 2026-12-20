@@ -4700,5 +4700,18 @@ Die Fusion-Verbindung brach während der Messung ab. Gemessen sind nur Dialogauf
 - [ ] Ausdehnung („Größe“) und Felder je übriger Methode (Lotrechte Ebene ist gemessen: Ebenenrichtung U/V, Größe Abstand/Auf Objekt) und je Achsenmethode, englische Namen, Typ-Wechsel beim Bearbeiten, Standardkantenlänge einer Ebene. Weiter offen nach Task 1b: Fusion stürzte erneut ab, als ein Skript einen Bearbeiten-Befehl (`FusionDcEdit…`) mit Vorauswahl startete. Diese Punkte nur noch von Hand in Fusion ablesen (Dennis) oder per Bildschirmsteuerung, nicht per Skript.
 - [ ] Menüname „Lotrechte Ebene“ (Fusion) statt „Senkrechte Ebene“ (Spec) übernehmen; „Mittelfläche“ und „Ebene an Winkel“ weichen im jetzigen `de.ftl` ab.
 - Beibehaltene Abweichung (aus der Spec): Typ beim Bearbeiten nicht änderbar (Begründung in Spec 5.1), bis Fusion dazu gemessen ist.
-- Noch nicht geklärt (Task 1b): die Regel für U/V bei „Ebene entlang Pfad“ auf einer Körperkante (gemessen nur ein Fall: Normale +Z → U = (0, −1, 0)); bei Skizzenpfaden ist U = Skizzennormale. Der Bau legt hier eine eigene Regel fest und vermerkt sie, bis mehr Fälle gemessen sind.
-- Ohne Bezugsobjekt legt Fusion die Stelle einer lotrechten Ebene auf einer gekrümmten Fläche in die Mitte des Flächen-Parameterbereichs; PlanoraCAD lässt die Stelle per Klick wählen (wie im Dialog von Fusion), die Parametermitte wird nicht nachgebaut.
+- Noch nicht geklärt (Task 1b/3): die Regel für U/V bei „Ebene entlang Pfad“ auf einer Körperkante. Fusion maß nur einen Fall: Kante (40,0,0)→(40,0,20), Normale +Z → U = (0, −1, 0), V = (1, 0, 0). PlanoraCAD nimmt Fusions Vorgaberahmen (dort U = (1, 0, 0)). Bei Skizzenpfaden ist U = Skizzennormale (gemessen). Weitere Messung nötig (andere Kanten, evtl. Außennormale einer angrenzenden Fläche).
+- Ohne Bezugsobjekt legt Fusion die Stelle einer lotrechten Ebene auf einer gekrümmten Fläche in die Mitte des Flächen-Parameterbereichs (gemessen am vollen Zylinder: halbe Höhe, Winkel 90°). PlanoraCAD baut das nach (Task 3); Teil-Zylinderflächen, Kegel und Kegel als Basis überhaupt sind nicht gemessen.
+- Körperflächen als Basis der lotrechten Ebene: Fusion nimmt den Parameter-Rahmen der Fläche (API `normal`/`uDirection`/`vDirection`), nicht die Außennormale. Gemessen ist als Basis nur die Fläche z = 20 (und XY, XZ, YZ); alle anderen ebenen Körperflächen und Konstruktionsebenen als Basis sind nicht gegen Fusion geprüft (PlanoraCAD nimmt x/y seines Flächenrahmens).
+- Dialogbeschriftung „U“ = API `useUDirection = true` ist nur gefolgert, nicht im Dialog geprüft.
+- Wo es das Feld „Versatz“ gibt und wie es wirkt, ist für An Winkel, Tangente, Zwei Kanten, Drei Punkte nicht gemessen (Spec folgt der Fusion-Hilfe).
+- Zwei Kanten windschief: nicht gemessen (Fusion lässt die zweite Kante dann vielleicht gar nicht wählen; PlanoraCAD meldet einen Fehler).
+- „Achse lotrecht an Punkt“: in der Befehlsliste der deutschen Fusion kein eigener Befehl gefunden (API `setByPerpendicularAtPoint` gibt es); Name und Platz im Dialog offen.
+- Zahlenfeld der lotrechten Ebene: Fusion zeigt es erst nach der Auswahl; Name und Lage nicht gemessen.
+- Lotrechte Ebene mit Bezugsobjekt („Auf Objekt“): nicht gemessen, ob der Abstand dann zusätzlich wirkt; PlanoraCAD: zählt nicht (bleibt gespeichert).
+- Laufrichtung einer Körperkante als Pfad folgt der Kantenrichtung im Körper; ob Fusion dieselbe Richtung nimmt, ist nicht geprüft.
+- „Flächenmitte“ ist in PlanoraCAD die Mitte des Hüllquaders des Flächennetzes (Fusion: Schwerpunkt; gleich bei Rechtecken, sonst evtl. verschieden).
+- Achse als Pfad: „Proportional“ hat ohne Länge keinen Sinn; PlanoraCAD nimmt den Wert dann als mm ab dem Achspunkt. Fusion-Verhalten nicht gemessen.
+- Freiformkanten und Splines als Pfad: Linienzug-Annäherung mit 512 Schritten, nicht exakt.
+- Pfad „Auf Objekt“ nur auf einer Kette gerader Linien gemessen; Bögen und Splines nicht.
+- Dateiformat: `plane_to` (`convert.rs`) schreibt die drei neuen Methoden bis Task 4 ersatzweise als Versatz XY 0 (`TODO(TP7 Task 4)`).
