@@ -1110,6 +1110,11 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         }
     }
     home_response.on_hover_text(planora_i18n::tr!("view-home-hint"));
+    // Die Kamera kann oben im Bild geändert worden sein (Würfelklick, Drehen, Start): Projektion
+    // nachziehen, bevor gewählt und gezeichnet wird.
+    for pane in state.panes_mut().panes_mut() {
+        pane.sync_projection();
+    }
 
     // Grundebene und Leinwand unter dem Zeiger gelten nur für dieses Bild.
     state.origin_hover = None;

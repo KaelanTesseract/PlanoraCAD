@@ -65,6 +65,13 @@ fn mode_change_is_not_dirty_and_no_undo() {
     let tab = ws.active_tab_mut();
     let steps = tab.history().undo_len();
     tab.state.set_camera_mode(CameraMode::Orthographic);
+    tab.observe_history(false);
+    assert!(!tab.is_dirty(), "Kameraart allein: nicht geändert");
+    assert_eq!(
+        tab.history().undo_len(),
+        steps,
+        "Kameraart allein: kein Schritt"
+    );
     tab.state.camera_mut().orbit(30.0, 10.0);
     tab.state.camera_mut().zoom(1.0);
     tab.observe_history(false);

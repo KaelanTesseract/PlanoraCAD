@@ -926,7 +926,16 @@ fn cube_right_click_opens_menu_and_sets_mode() {
     let ctx = context();
     let mut s = AppState::new();
     frame(&ctx, &mut s, vec![]);
+    let view_before = *s.camera();
     right_click(&ctx, &mut s, cube().center());
+    assert_eq!(
+        (s.camera().yaw(), s.camera().pitch()),
+        (view_before.yaw(), view_before.pitch()),
+        "Rechtsklick klickt keine Würfelfläche"
+    );
+    assert!(
+        s.sketch_pick_menu.is_none() && s.body_pick_menu.is_none() && s.set_pick_menu.is_none()
+    );
     let at = text_center(&ctx, &mut s, &planora_i18n::tr!("camera-orthographic"))
         .expect("Menüeintrag sichtbar");
     click(&ctx, &mut s, at);
@@ -958,4 +967,31 @@ fn cube_menu_home_goes_iso_and_fits() {
     let got = *s.camera();
     s.go_home();
     assert!((got.distance - s.camera().distance).abs() < 1e-3);
+}
+
+#[test]
+fn camera_changes_in_a_frame_use_the_new_projection_at_once() {
+    use planora_feature::CameraMode;
+    use planora_render::Projection;
+    let ctx = context();
+    let mut s = AppState::new();
+    s.panes_mut().active_mut().mode = CameraMode::PerspectiveOrthoFaces;
+    frame(&ctx, &mut s, vec![]);
+    assert_eq!(s.camera().projection, Projection::Perspective, "Iso");
+    let at = point_of(&s, CubeRegion::Face(ViewFace::Top)).expect("Fläche oben klickbar");
+    // Das Bild mit dem Loslassen (ohne Folgebild): die Projektion folgt der Ansicht sofort.
+    let press_release = |ctx: &egui::Context, s: &mut AppState, p: Pos2| {
+        frame(ctx, s, vec![moved(p)]);
+        frame(ctx, s, vec![moved(p), button(p, true)]);
+        frame(ctx, s, vec![button(p, false)]);
+    };
+    press_release(&ctx, &mut s, at);
+    assert_eq!(
+        current_region(s.camera(), 2.0),
+        Some(CubeRegion::Face(ViewFace::Top))
+    );
+    assert_eq!(s.camera().projection, Projection::Orthographic);
+    press_release(&ctx, &mut s, viewport::home_rect(cube()).center());
+    assert_eq!(current_region(s.camera(), 2.0), Some(iso()));
+    assert_eq!(s.camera().projection, Projection::Perspective);
 }
