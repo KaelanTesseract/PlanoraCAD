@@ -4096,15 +4096,19 @@ impl AppState {
     /// ausgeblendete, unterdrückte, zurückgerollte, fehlerhafte und die gerade bearbeitete
     /// ([`AppState::construct_editing`]) fehlen.
     pub fn point_markers(&self) -> Vec<(FeatureId, DVec3, bool)> {
+        // Je Bild gerufen: ein Durchlauf, keine Suche je Punkt (`feature`, `index_of`). Ein Punkt
+        // sitzt im Ordner „Konstruktion“ (`is_feature_hidden`).
+        let v = self.document.visibility();
+        let marker = self.document.marker();
         self.document
             .features()
             .iter()
-            .filter(|f| matches!(f.kind, FeatureKind::Point(_)))
-            .filter(|f| !self.is_feature_hidden(f.id))
-            .filter(|f| self.construct_editing != Some(f.id))
-            .filter(|f| self.document.is_active(f.id))
-            .filter_map(|f| {
-                let p = self.document.point_pos(f.id)?;
+            .enumerate()
+            .filter(|(i, f)| *i < marker && matches!(f.kind, FeatureKind::Point(_)))
+            .filter(|(_, f)| !(v.folders.planes || v.features.contains(&f.id)))
+            .filter(|(_, f)| self.construct_editing != Some(f.id))
+            .filter_map(|(_, f)| {
+                let p = f.point_pos()?;
                 p.is_finite()
                     .then(|| (f.id, p, self.point_highlighted(f.id)))
             })
@@ -4122,8 +4126,9 @@ impl AppState {
             || self.dialog_marked(&IncludePick::ConstructionPoint(id))
     }
 
-    /// Der vorderste sichtbare Konstruktionspunkt, dessen Symbol höchstens [`PICK_VERTEX_PX`]
-    /// Bildpunkte vom Zeiger entfernt liegt, und die Strahllänge bis zu ihm.
+    /// Der sichtbare Konstruktionspunkt, dessen Symbol dem Zeiger am nächsten liegt (höchstens
+    /// [`PICK_VERTEX_PX`] Bildpunkte entfernt; nach Bildabstand, nicht nach Tiefe), und die
+    /// Strahllänge bis zu ihm.
     fn nearest_point_hit(&self, cursor: Vec2, viewport: Vec2) -> Option<(FeatureId, f64)> {
         let ndc = Vec2::new(
             2.0 * cursor.x / viewport.x - 1.0,
@@ -8164,8 +8169,8 @@ fn spun_axis_include(axis: &planora_feature::SpunAxis) -> Option<planora_feature
 /// Schnitt, Silhouette und Skizzenkurve über die Auswahl von „Projizieren“ (Ruling F9),
 /// eingezogene 3D-Geometrie (Kante, Flächenrand, Ecke, Ebene, Achse, Ursprung, Skizzenkurve)
 /// über die Auswahl von „3D-Geometrie einbeziehen“ (Ruling T18-1), auch Konstruktionspunkte
-/// (TP 7 E2). Nicht: „Auf Fläche projizieren“,
-/// die Schnittkurve und das Drehprofil (mehrteilige Eingaben ihres Dialogs; Abweichung in offene-punkte). Die Isokurve
+/// (TP 7 E2). Nicht: „Auf Fläche projizieren“, die Schnittkurve und das Drehprofil
+/// (mehrteilige Eingaben ihres Dialogs; Abweichung in offene-punkte). Die Isokurve
 /// (Skizzen 11b) wählt ihre Fläche neu, Richtung und Anteil bleiben.
 pub fn relink_pickable(source: &CopySource) -> bool {
     match source {

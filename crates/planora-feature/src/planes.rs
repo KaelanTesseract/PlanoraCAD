@@ -804,10 +804,11 @@ pub(crate) fn resolve_point(
         }
         PointRef::SketchPoint { sketch, point } => {
             let sk = computed_sketch(doc, *sketch)?;
-            let xy = sk
-                .point_xy(*point)
+            // Voller Raumpunkt der Skizze: bei einem 3D-Punkt mit seiner Höhe, sonst z = 0.
+            let p = sk
+                .point_xyz(*point)
                 .map_err(|_| FeatureError::InvalidInput(tr!("feature-plane-point-missing")))?;
-            Ok(sk.frame().point(xy.x, xy.y, 0.0))
+            Ok(sk.frame().point(p.x, p.y, p.z))
         }
         PointRef::Construction(id) => doc.point_pos(*id).ok_or_else(|| {
             let name = doc

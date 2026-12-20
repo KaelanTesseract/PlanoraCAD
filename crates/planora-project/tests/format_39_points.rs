@@ -596,3 +596,69 @@ fn invalid_values_in_a_point_are_refused() {
     v["features"][3]["art"]["art"] = "irgendwo".into();
     assert!(decode_version(&v.to_string(), "x.json").is_err());
 }
+
+/// Ein unterdrückter oder zurückgerollter Punkt steht weiter in der Datei: Sein Rezept muss
+/// geschrieben werden, also Format 39 (er allein genügt).
+#[test]
+fn a_suppressed_or_rolled_back_point_still_needs_39() {
+    let (mut d, _, _, _) = base();
+    let p = d
+        .add_feature("Punkt 1", point(PointDef::AtPoint(PointRef::Origin)))
+        .unwrap();
+    d.set_suppressed(p, true).unwrap();
+    let text = assert_39_roundtrip(&d.snapshot());
+    assert_eq!(
+        value(&text)["features"][3]["art"]["typ"],
+        "konstruktionspunkt"
+    );
+
+    d.set_suppressed(p, false).unwrap();
+    d.set_marker(3).unwrap();
+    let snap = d.snapshot();
+    assert_eq!(snap.marker, 3);
+    let text = assert_39_roundtrip(&snap);
+    assert_eq!(
+        value(&text)["features"][3]["art"]["typ"],
+        "konstruktionspunkt"
+    );
+}
+
+/// Der Wert „Entlang Pfad“ mit Formel: Die Formel bleibt beim Speichern und Laden erhalten
+/// (Schlüssel `anteil` bzw. `abstand`), samt dem berechneten Wert.
+#[test]
+fn along_path_point_formula_roundtrips() {
+    for (mode, key, text, want) in [
+        (PathExtent::Proportional, FieldKey::Anteil, "1/4", 0.25),
+        (PathExtent::Absolute, FieldKey::Abstand, "-2*3", -6.0),
+    ] {
+        let (mut d, _, _, _) = base();
+        d.add_feature_with_formulas(
+            "Punkt 1",
+            point(PointDef::AlongPath {
+                path: PathRef::Axis(AxisRef::Standard(StdAxis::X)),
+                mode,
+                value: 0.0,
+            }),
+            Formulas::from([(key, text.to_string())]),
+        )
+        .unwrap();
+        let snap = d.snapshot();
+        let file = assert_39_roundtrip(&snap);
+        let back = decode_version(&file, "x.json").unwrap();
+        assert_eq!(back.features[3].formulas, snap.features[3].formulas);
+        assert_eq!(
+            back.features[3].formulas.get(&key).map(String::as_str),
+            Some(text)
+        );
+        assert!(matches!(
+            &back.features[3].kind,
+            FeatureKind::Point(p) if matches!(p.def, PointDef::AlongPath { value, .. } if (value - want).abs() < 1e-9)
+        ));
+        // Wieder in ein Dokument geladen: Die Formel rechnet weiter.
+        let doc = Document::from_snapshot(back, 0.1).unwrap();
+        assert_eq!(
+            doc.features()[3].formulas().get(&key).map(String::as_str),
+            Some(text)
+        );
+    }
+}

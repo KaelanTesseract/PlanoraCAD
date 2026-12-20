@@ -182,7 +182,9 @@ impl MethodFields {
             self.restart_number(unit_for(self.extent));
         }
         if c.extent == Some(ExtentChoice::ToObject) && self.extent == Some(ExtentChoice::ToObject) {
-            self.slots[main] = c.reference;
+            if let Some(slot) = self.slots.get_mut(main) {
+                *slot = c.reference;
+            }
             self.active = first_empty(&self.slots);
         }
         if let (Some((text, unit)), Some(own)) = (c.number, unit_for(self.extent))

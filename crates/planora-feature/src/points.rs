@@ -1,6 +1,6 @@
-//! Konstruktionspunkte (TP 7 E2): Punkt an Scheitelpunkt, durch zwei Kanten, durch drei Ebenen,
-//! in der Mitte des Kreises/der Kugel/des Torus, an Kante und Ebene und entlang Pfad, als eigene Features
-//! wie in Autodesk Fusion. Ein Punkt erzeugt keinen Körper, nur eine Lage (`DVec3`).
+//! Konstruktionspunkte (TP 7 E2): Punkt an Scheitelpunkt, durch drei Ebenen, an Kante und Ebene,
+//! durch zwei Kanten, entlang Pfad und in der Mitte des Kreises/der Kugel/des Torus, als eigene
+//! Features wie in Autodesk Fusion. Ein Punkt erzeugt keinen Körper, nur eine Lage (`DVec3`).
 //!
 //! Die Rechnung ist rein: Sie liest die sichtbaren Körper und berechneten Skizzen, Ebenen und
 //! Achsen früherer Features, ändert nichts. Alle Werte im Fusion-Abgleich E2.3 sind gerechnet,
@@ -120,11 +120,17 @@ impl Document {
     /// Berechnete Lage des Konstruktionspunkts `id`; nur bei Status `Ok`, sonst (und für andere
     /// Features) `None`.
     pub fn point_pos(&self, id: FeatureId) -> Option<DVec3> {
-        let f = self.feature(id)?;
-        if f.status != FeatureStatus::Ok {
+        self.feature(id)?.point_pos()
+    }
+}
+
+impl crate::model::Feature {
+    /// Berechnete Lage, wenn das Feature ein Punkt mit Status `Ok` ist (sonst `None`).
+    pub fn point_pos(&self) -> Option<DVec3> {
+        if self.status != FeatureStatus::Ok {
             return None;
         }
-        f.result.as_ref()?.point
+        self.result.as_ref()?.point
     }
 }
 

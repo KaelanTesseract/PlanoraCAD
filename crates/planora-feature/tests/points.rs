@@ -388,7 +388,7 @@ fn three_planes_without_a_common_point_are_an_error() {
     );
 }
 
-// --- P8–P11: Punkt in der Mitte des Kreises, der Kugel, des Torus --------------------------------------------------
+// --- P8–P11: Punkt in der Mitte des Kreises, der Kugel, des Torus ---------------------------
 
 #[test]
 fn p8_p9_center_of_cylinder_circles() {
@@ -858,4 +858,55 @@ fn along_path_value_takes_a_formula_like_the_plane() {
         .unwrap();
     assert_eq!(d.feature(id).unwrap().status, FeatureStatus::Ok);
     assert_at(d.point_pos(id).unwrap(), [-6.0, 0.0, 0.0]);
+}
+
+/// Skizze mit einem 3D-Punkt (10, 0, 7) und einem 2D-Punkt (0, 10) auf XY.
+fn sketch_3d_point(d: &mut Document) -> (FeatureId, PointId, PointId) {
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze3D", Tolerance::default());
+    let p3 = sk.add_point3(DVec3::new(10.0, 0.0, 7.0)).unwrap();
+    let p2 = sk.add_point(0.0, 10.0).unwrap();
+    let sketch = d
+        .add_feature(
+            "Skizze3D",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    (sketch, p3, p2)
+}
+
+#[test]
+fn at_point_of_3d_sketch_keeps_height() {
+    let mut d = Document::new();
+    let (sketch, p3, _) = sketch_3d_point(&mut d);
+    let p = pos_of(
+        &mut d,
+        PointDef::AtPoint(PointRef::SketchPoint { sketch, point: p3 }),
+    );
+    assert_at(p, [10.0, 0.0, 7.0]);
+}
+
+#[test]
+fn plane_through_3d_sketch_point_uses_height() {
+    let mut d = Document::new();
+    let (sketch, p3, p2) = sketch_3d_point(&mut d);
+    let f = d
+        .add_feature(
+            "Ebene1",
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::ThreePoints([
+                PointRef::Origin,
+                PointRef::SketchPoint { sketch, point: p3 },
+                PointRef::SketchPoint { sketch, point: p2 },
+            ]))),
+        )
+        .unwrap();
+    let frame = d.plane_frame(f).expect("Ebene fehlt");
+    // Normale = (10, 0, 7) x (0, 10, 0) = (-70, 0, 100), normiert (bis aufs Vorzeichen).
+    let n = DVec3::new(-70.0, 0.0, 100.0).normalize();
+    assert!(frame.z.dot(n).abs() > 1.0 - 1e-9, "{:?}", frame.z);
 }

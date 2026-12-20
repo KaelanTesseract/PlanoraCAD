@@ -4748,15 +4748,13 @@ Beim Task 1 war die Fusion-Anbindung nicht erreichbar („unavailable“); **fü
 - **Tangentenkette:** Das Häkchen ist abgeleitet und kann falsch angezeigt werden.
 - **Punkt hinter der Skizze:** Liegt der Konstruktionspunkt zeitlich nach der Skizze, die ihn einbezieht, kommt nur die allgemeine Meldung „Einbeziehen fehlgeschlagen“ (`sketch-include-failed`).
 
-### Bekannter Fehler (schon vorher da)
-- **`PointRef::SketchPoint` in `planes.rs` (um Zeile 805)** nimmt nur x und y: Ein Punkt einer 3D-Skizze verliert seine Höhe (z). Betrifft Ebenen, Achsen und Punkte, die sich auf Punkte einer 3D-Skizze beziehen.
-
 ### Dateiformat
 - **Platzhalter-Id aus Format 20:** Eine Platzhalter-Id könnte später von einem neuen Punkt belegt werden. Abgemildert, weil `construction_point_before` nur frühere Punkte auflöst.
 
 ### Im Handtest prüfen
 - Das Punktsymbol kann auf schrägen Flächen teilweise verdeckt sein (Tiefenversatz).
 - `Pick::Point` gewinnt an gleicher Stelle vor Skizzenkurven.
+- In Punkt-Feldern (Filter Ecken + Punkte) wird ein Konstruktionspunkt auf einer Körperecke als Ecke gewählt (gleiche Lage, anderer Bezug). Mit Fusion vergleichen.
 
 ## TP 8 – 3D-Auswahl
 
