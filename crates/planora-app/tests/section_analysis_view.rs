@@ -81,8 +81,8 @@ fn screen_of(s: &AppState, p: DVec3) -> Vec2 {
 fn look_from_above(s: &mut AppState) {
     s.camera.target = Vec3::new(20.0, 10.0, 5.0);
     s.camera.distance = 150.0;
-    s.camera.yaw = 0.3;
-    s.camera.pitch = 1.3;
+    s.camera.set_yaw(0.3);
+    s.camera.set_pitch(1.3);
 }
 
 #[test]
@@ -166,8 +166,8 @@ fn hidden_side_is_not_pickable() {
     );
 
     // Etwas schräger, damit Kanten und Ecken der Oberseite frei liegen.
-    s.camera.pitch = 0.6;
-    s.camera.yaw = -0.5;
+    s.camera.set_pitch(0.6);
+    s.camera.set_yaw(-0.5);
     let edge_at = screen_of(&s, DVec3::new(20.0, 0.0, 10.0));
     let corner_at = screen_of(&s, DVec3::new(40.0, 0.0, 10.0));
     let Some(edge) = s.pick_with(edge_at, VIEW, PickFilter::EDGES) else {

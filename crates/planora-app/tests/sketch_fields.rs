@@ -941,7 +941,7 @@ fn orbit_from(c: &egui::Context, app: &mut PlanoraApp, size: Vec2, from: Pos2, t
 /// Kamera (Abstand, Ziel, Drehung) für den Vergleich.
 fn cam(app: &mut PlanoraApp) -> (f32, glam::Vec3, f32, f32) {
     let c = state(app).camera;
-    (c.distance, c.target, c.yaw, c.pitch)
+    (c.distance, c.target, c.yaw(), c.pitch())
 }
 
 #[test]

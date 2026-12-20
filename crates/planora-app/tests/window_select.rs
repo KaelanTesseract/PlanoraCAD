@@ -24,13 +24,12 @@ fn scene() -> AppState {
     s.create_box(DVec3::splat(20.0)).unwrap();
     let x = s.bodies[1].bounds.0.x;
     s.move_body(1, DVec3::new(40.0 - x, 0.0, 0.0)).unwrap();
-    s.camera = OrbitCamera {
-        target: Vec3::new(30.0, 10.0, 10.0),
-        distance: 260.0,
-        yaw: -std::f32::consts::FRAC_PI_2 + 0.3,
-        pitch: 0.5,
-        ..OrbitCamera::default()
-    };
+    s.camera = OrbitCamera::from_yaw_pitch(
+        Vec3::new(30.0, 10.0, 10.0),
+        260.0,
+        -std::f32::consts::FRAC_PI_2 + 0.3,
+        0.5,
+    );
     s.camera.set_viewport(VIEW.x, VIEW.y);
     s
 }
@@ -149,13 +148,7 @@ fn hidden_faces_need_select_through() {
     let mut s = AppState::new();
     s.create_box(DVec3::splat(20.0)).unwrap();
     // Gerade von vorn (+x-Seite): Die Fläche bei x = 0 liegt ganz hinten.
-    s.camera = OrbitCamera {
-        target: Vec3::new(10.0, 10.0, 10.0),
-        distance: 200.0,
-        yaw: 0.0,
-        pitch: 0.0,
-        ..OrbitCamera::default()
-    };
+    s.camera = OrbitCamera::from_yaw_pitch(Vec3::new(10.0, 10.0, 10.0), 200.0, 0.0, 0.0);
     s.camera.set_viewport(VIEW.x, VIEW.y);
     let back = face_at_x(&s, 0, 0.0);
     let front = face_at_x(&s, 0, 20.0);
@@ -178,13 +171,7 @@ fn body_behind_camera_never_enclosed() {
     let mut s = scene();
     // Auge bei (45, −5, 10), Blick nach −x: Körper 0 liegt ganz vor der Kamera, Körper 1
     // (x 40..60) zum größten Teil dahinter.
-    s.camera = OrbitCamera {
-        target: Vec3::new(35.0, -5.0, 10.0),
-        distance: 10.0,
-        yaw: 0.0,
-        pitch: 0.0,
-        ..OrbitCamera::default()
-    };
+    s.camera = OrbitCamera::from_yaw_pitch(Vec3::new(35.0, -5.0, 10.0), 10.0, 0.0, 0.0);
     s.camera.set_viewport(VIEW.x, VIEW.y);
     let filter = SelectFilter {
         through: true,
@@ -287,13 +274,7 @@ fn sketch_curves_and_planes_by_window() {
         )
         .unwrap();
     s.refresh();
-    s.camera = OrbitCamera {
-        target: Vec3::new(0.0, 0.0, 15.0),
-        distance: 600.0,
-        yaw: 0.4,
-        pitch: 0.6,
-        ..OrbitCamera::default()
-    };
+    s.camera = OrbitCamera::from_yaw_pitch(Vec3::new(0.0, 0.0, 15.0), 600.0, 0.4, 0.6);
     s.camera.set_viewport(VIEW.x, VIEW.y);
     let all = Region::Rect {
         a: Vec2::new(2.0, 2.0),
@@ -366,13 +347,7 @@ fn big_scene() -> AppState {
         let lo = s.bodies[i].bounds.0;
         s.move_body(i, DVec3::new(x - lo.x, y - lo.y, 0.0)).unwrap();
     }
-    s.camera = OrbitCamera {
-        target: Vec3::new(105.0, 110.0, 4.0),
-        distance: 450.0,
-        yaw: -1.2,
-        pitch: 0.7,
-        ..OrbitCamera::default()
-    };
+    s.camera = OrbitCamera::from_yaw_pitch(Vec3::new(105.0, 110.0, 4.0), 450.0, -1.2, 0.7);
     s.camera.set_viewport(VIEW.x, VIEW.y);
     s
 }
@@ -650,13 +625,7 @@ fn banded_cylinder(distance: f32) -> AppState {
         s.move_body(j, DVec3::new(20.0 - b.x, -30.0 - b.y, lo - b.z))
             .unwrap();
     }
-    s.camera = OrbitCamera {
-        target: Vec3::new(0.0, 0.0, 15.0),
-        distance,
-        yaw: 0.0,
-        pitch: 0.0,
-        ..OrbitCamera::default()
-    };
+    s.camera = OrbitCamera::from_yaw_pitch(Vec3::new(0.0, 0.0, 15.0), distance, 0.0, 0.0);
     s.camera.set_viewport(VIEW.x, VIEW.y);
     s
 }

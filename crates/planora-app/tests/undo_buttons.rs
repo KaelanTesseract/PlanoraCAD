@@ -545,7 +545,7 @@ fn clicks_stay_on_the_field() {
     fill(&mut rig);
     let cam = |rig: &mut Rig| {
         let s = &rig.tab().state;
-        (s.camera.yaw, s.camera.pitch, s.camera.distance)
+        (s.camera.yaw(), s.camera.pitch(), s.camera.distance)
     };
     let before = cam(&mut rig);
     let p = rig.button(UNDO).center();

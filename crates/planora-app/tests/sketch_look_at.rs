@@ -97,8 +97,8 @@ fn look_at_is_no_undo_step_and_nothing_jumps_afterwards() {
     let cam = (
         s.camera.target,
         s.camera.distance,
-        s.camera.yaw,
-        s.camera.pitch,
+        s.camera.yaw(),
+        s.camera.pitch(),
     );
     for _ in 0..10 {
         s.refit_sketch_view();
@@ -108,8 +108,8 @@ fn look_at_is_no_undo_step_and_nothing_jumps_afterwards() {
         (
             s.camera.target,
             s.camera.distance,
-            s.camera.yaw,
-            s.camera.pitch
+            s.camera.yaw(),
+            s.camera.pitch()
         )
     );
 }
@@ -122,8 +122,8 @@ fn look_at_without_an_open_sketch_does_nothing() {
     let before = (
         s.camera.target,
         s.camera.distance,
-        s.camera.yaw,
-        s.camera.pitch,
+        s.camera.yaw(),
+        s.camera.pitch(),
     );
     s.look_at_sketch();
     assert_eq!(
@@ -131,8 +131,8 @@ fn look_at_without_an_open_sketch_does_nothing() {
         (
             s.camera.target,
             s.camera.distance,
-            s.camera.yaw,
-            s.camera.pitch
+            s.camera.yaw(),
+            s.camera.pitch()
         )
     );
 }
@@ -365,7 +365,7 @@ fn the_shortcuts_do_nothing_while_typing_in_a_field() {
     }
     rig.settle();
     let s = rig.st();
-    assert_eq!((s.camera.yaw, s.camera.pitch), (cam.yaw, cam.pitch));
+    assert_eq!((s.camera.yaw(), s.camera.pitch()), (cam.yaw(), cam.pitch()));
     assert!(s.sketch_show_grid && s.sketch_snap_grid);
     assert_eq!(rig.tool(), Tool::Select);
 }

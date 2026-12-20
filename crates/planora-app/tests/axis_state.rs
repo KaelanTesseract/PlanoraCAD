@@ -42,12 +42,7 @@ fn x_axis_def() -> AxisDef {
 }
 
 fn look_from_above(s: &mut AppState) {
-    s.camera = OrbitCamera {
-        target: Vec3::ZERO,
-        distance: 120.0,
-        pitch: 1.2,
-        ..OrbitCamera::default()
-    };
+    s.camera = OrbitCamera::from_yaw_pitch(Vec3::ZERO, 120.0, OrbitCamera::DEFAULT_YAW, 1.2);
     s.camera.set_viewport(VIEW.x, VIEW.y);
 }
 

@@ -350,8 +350,8 @@ fn grip_cross_stays_together_after_a_z_move() {
     use egui::{Rect, pos2};
     let screen = Rect::from_min_max(pos2(0.0, 0.0), pos2(1920.0, 1080.0));
     let (mut s, _) = active(true, |_, _| {});
-    s.camera.yaw = 0.7;
-    s.camera.pitch = 0.5;
+    s.camera.set_yaw(0.7);
+    s.camera.set_pitch(0.5);
     s.sketch_session.as_mut().unwrap().transform.shift_z = 7.0;
     let flat = planora_app::sketch_view::grip_layout(&s, screen).expect("Griffe");
     let up = planora_app::sketch_view::grip_layout3(&s, screen).expect("Griffe 3D");

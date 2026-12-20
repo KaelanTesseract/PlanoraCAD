@@ -33,14 +33,12 @@ impl Rig {
         let ctx = egui::Context::default();
         ctx.set_fonts(fonts::definitions());
         // Schräg von vorn oben: Normale und Achse stehen sichtbar im Bild.
-        s.camera = planora_render::OrbitCamera {
-            // Das Modell links im Bild: Die Mitte gehört dem Fenster.
-            target: glam::Vec3::new(-140.0, 60.0, 0.0),
-            distance: 400.0,
-            pitch: 0.5,
-            yaw: 0.6,
-            ..planora_render::OrbitCamera::default()
-        };
+        s.camera = planora_render::OrbitCamera::from_yaw_pitch(
+            glam::Vec3::new(-140.0, 60.0, 0.0),
+            400.0,
+            0.6,
+            0.5,
+        );
         s.camera.set_viewport(SCREEN.width(), SCREEN.height());
         let mut r = Rig {
             ctx,
@@ -150,8 +148,12 @@ fn dragging_the_arrow_sets_the_offset_and_ok_keeps_it() {
     );
     let camera = r.s.camera;
     r.move_to(p - vec2(0.0, 120.0));
-    assert_eq!(r.s.camera.yaw, camera.yaw, "die Ansicht dreht nicht mit");
-    assert_eq!(r.s.camera.pitch, camera.pitch);
+    assert_eq!(
+        r.s.camera.yaw(),
+        camera.yaw(),
+        "die Ansicht dreht nicht mit"
+    );
+    assert_eq!(r.s.camera.pitch(), camera.pitch());
     let up = r.value();
     assert!(up > 5.0, "{up}");
     assert_eq!(

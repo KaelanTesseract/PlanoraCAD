@@ -31,12 +31,12 @@ fn faces_of(s: &AppState, i: usize) -> Vec<Id<Face>> {
 fn cylinder_state() -> AppState {
     let mut s = AppState::new();
     s.create_cylinder(5.0, 10.0).unwrap();
-    s.camera = OrbitCamera {
-        target: glam::Vec3::new(0.0, 0.0, 5.0),
-        distance: 60.0,
-        pitch: 1.0,
-        ..OrbitCamera::default()
-    };
+    s.camera = OrbitCamera::from_yaw_pitch(
+        glam::Vec3::new(0.0, 0.0, 5.0),
+        60.0,
+        OrbitCamera::DEFAULT_YAW,
+        1.0,
+    );
     s.camera.set_viewport(1920.0, 1080.0);
     s.fit_pending = false;
     s
@@ -656,7 +656,7 @@ fn world_strokes_are_built_once_per_geometry_state() {
     frame(&mut s);
     let a = shape_view::world_strokes(&s).expect("world strokes");
     assert!(!a.segments.is_empty());
-    s.camera.yaw += 0.3;
+    s.camera.set_yaw(s.camera.yaw() + 0.3);
     shape_view::sync(&mut s);
     assert!(
         Arc::ptr_eq(&a, &shape_view::world_strokes(&s).unwrap()),

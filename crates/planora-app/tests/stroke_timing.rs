@@ -105,12 +105,12 @@ fn scene_of(curved: bool) -> AppState {
         s.bodies[0].solid.faces.len(),
         if curved { 502 } else { 1000 }
     );
-    s.camera = OrbitCamera {
-        target: glam::Vec3::new(0.0, 0.0, 5.0),
-        distance: 160.0,
-        pitch: 1.0,
-        ..OrbitCamera::default()
-    };
+    s.camera = OrbitCamera::from_yaw_pitch(
+        glam::Vec3::new(0.0, 0.0, 5.0),
+        160.0,
+        OrbitCamera::DEFAULT_YAW,
+        1.0,
+    );
     s.camera.set_viewport(1920.0, 1080.0);
     s.fit_pending = false;
     s
@@ -329,7 +329,7 @@ fn stroke_world_curved_combs() {
         world_frame(&mut s)
     });
     measure("world strokes curved combs, rotating (CPU)", || {
-        s.camera.yaw += 0.01;
+        s.camera.set_yaw(s.camera.yaw() + 0.01);
         world_frame(&mut s)
     });
     let mut def = SectionDef::new(PlaneBase::Standard(StandardPlane::XY));
@@ -347,7 +347,7 @@ fn stroke_world_curved_combs() {
     measure(
         "world strokes curved combs with section, rotating (CPU)",
         || {
-            s.camera.yaw += 0.01;
+            s.camera.set_yaw(s.camera.yaw() + 0.01);
             world_frame(&mut s)
         },
     );

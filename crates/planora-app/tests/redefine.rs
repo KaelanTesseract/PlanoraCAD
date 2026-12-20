@@ -151,12 +151,12 @@ fn view_click(s: &mut AppState, p: Pos2, b: PointerButton) {
 
 /// Kamera schräg von oben auf `target`, Bild 1920×1080.
 fn look_from_above(s: &mut AppState, target: glam::Vec3) {
-    s.camera = planora_render::OrbitCamera {
+    s.camera = planora_render::OrbitCamera::from_yaw_pitch(
         target,
-        distance: 200.0,
-        pitch: 1.2,
-        ..planora_render::OrbitCamera::default()
-    };
+        200.0,
+        planora_render::OrbitCamera::DEFAULT_YAW,
+        1.2,
+    );
     s.camera.set_viewport(VIEWPORT.x, VIEWPORT.y);
 }
 

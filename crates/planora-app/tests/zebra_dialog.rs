@@ -115,12 +115,12 @@ fn cubes(ws: &mut Workspace, n: usize) {
 
 /// Kamera schräg von oben auf die Würfel.
 fn aim(s: &mut AppState) {
-    s.camera = OrbitCamera {
-        target: glam::Vec3::new(125.0, 5.0, 5.0),
-        distance: 160.0,
-        pitch: 1.0,
-        ..OrbitCamera::default()
-    };
+    s.camera = OrbitCamera::from_yaw_pitch(
+        glam::Vec3::new(125.0, 5.0, 5.0),
+        160.0,
+        OrbitCamera::DEFAULT_YAW,
+        1.0,
+    );
     s.camera.set_viewport(VIEW.x, VIEW.y);
     s.fit_pending = false;
 }
@@ -567,8 +567,9 @@ fn fix_stores_camera_eye_and_basis() {
     a.dialog_mut().set_fixed(true, &cam);
     a.settle(2);
     let before = draw(a.st()).unwrap().params;
-    a.state().camera.yaw += 0.6;
-    a.state().camera.pitch -= 0.3;
+    let (yaw, pitch) = (a.state().camera.yaw(), a.state().camera.pitch());
+    a.state().camera.set_yaw(yaw + 0.6);
+    a.state().camera.set_pitch(pitch - 0.3);
     a.settle(2);
     assert_eq!(
         draw(a.st()).unwrap().params,
@@ -594,13 +595,8 @@ fn fix_works_for_oblique_cameras() {
         (-2.1, OrbitCamera::MAX_PITCH),
         (-2.1, -OrbitCamera::MAX_PITCH),
     ] {
-        let mut cam = OrbitCamera {
-            target: glam::Vec3::new(5.0, 5.0, 5.0),
-            distance: 160.0,
-            yaw,
-            pitch,
-            ..OrbitCamera::default()
-        };
+        let mut cam =
+            OrbitCamera::from_yaw_pitch(glam::Vec3::new(5.0, 5.0, 5.0), 160.0, yaw, pitch);
         cam.set_viewport(VIEW.x, VIEW.y);
         let mut d = ZebraDialog::new(vec![k0]);
         d.set_fixed(true, &cam);

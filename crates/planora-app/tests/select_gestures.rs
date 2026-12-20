@@ -153,7 +153,7 @@ fn sketch() -> AppState {
 }
 
 fn angles(s: &AppState) -> (f32, f32) {
-    (s.camera.yaw, s.camera.pitch)
+    (s.camera.yaw(), s.camera.pitch())
 }
 
 fn v(p: Pos2) -> Vec2 {

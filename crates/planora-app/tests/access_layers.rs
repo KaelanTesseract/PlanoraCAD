@@ -57,12 +57,12 @@ fn cubes(ws: &mut Workspace, n: usize) -> Vec<FeatureId> {
 }
 
 fn aim(s: &mut AppState) {
-    s.camera = OrbitCamera {
-        target: glam::Vec3::new(5.0, 5.0, 5.0),
-        distance: 160.0,
-        pitch: 1.0,
-        ..OrbitCamera::default()
-    };
+    s.camera = OrbitCamera::from_yaw_pitch(
+        glam::Vec3::new(5.0, 5.0, 5.0),
+        160.0,
+        OrbitCamera::DEFAULT_YAW,
+        1.0,
+    );
     s.camera.set_viewport(VIEW.x, VIEW.y);
     s.fit_pending = false;
 }
@@ -482,7 +482,8 @@ fn camera_change_keeps_key() {
     a.settle(1);
     let before = access_maps(a.st()).unwrap();
     a.state().camera.distance = 90.0;
-    a.state().camera.yaw += 0.7;
+    let yaw = a.state().camera.yaw();
+    a.state().camera.set_yaw(yaw + 0.7);
     a.settle(2);
     let after = access_maps(a.st()).unwrap();
     assert_eq!(after.key, before.key);

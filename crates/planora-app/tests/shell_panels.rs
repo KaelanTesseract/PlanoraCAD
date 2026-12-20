@@ -818,7 +818,7 @@ fn clicks_and_drags_on_a_real_field_do_not_reach_the_viewport() {
     let (mut app, f) = routing_app(&c, size);
     let cam = |app: &mut PlanoraApp| {
         let s = &app.ws_mut().active_tab_mut().state;
-        (s.camera.yaw, s.camera.pitch)
+        (s.camera.yaw(), s.camera.pitch())
     };
     let before = cam(&mut app);
     for (what, field) in [("rechts", f.right), ("Status", f.status), ("links", f.left)] {

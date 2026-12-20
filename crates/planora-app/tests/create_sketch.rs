@@ -119,12 +119,12 @@ fn view_click(s: &mut AppState, p: Pos2, b: PointerButton) {
 }
 
 fn look_from_above(s: &mut AppState, target: glam::Vec3) {
-    s.camera = planora_render::OrbitCamera {
+    s.camera = planora_render::OrbitCamera::from_yaw_pitch(
         target,
-        distance: 200.0,
-        pitch: 1.2,
-        ..planora_render::OrbitCamera::default()
-    };
+        200.0,
+        planora_render::OrbitCamera::DEFAULT_YAW,
+        1.2,
+    );
     s.camera.set_viewport(VIEWPORT.x, VIEWPORT.y);
 }
 
@@ -271,11 +271,12 @@ fn create_sketch_pick_curved_face_keeps_mode() {
     s.selected_body = None;
     // Blick von vorn waagerecht auf die Mantelfläche, neben den Grundebenen (die im Wahlmodus
     // eingeblendet sind und durch den Zylinder gehen): Der Strahl kreuzt keine davon vorher.
-    s.camera = planora_render::OrbitCamera {
-        target: glam::Vec3::new(0.0, 0.0, 10.0),
-        distance: 200.0,
-        ..planora_render::OrbitCamera::default()
-    };
+    s.camera = planora_render::OrbitCamera::from_yaw_pitch(
+        glam::Vec3::new(0.0, 0.0, 10.0),
+        200.0,
+        planora_render::OrbitCamera::DEFAULT_YAW,
+        planora_render::OrbitCamera::DEFAULT_PITCH,
+    );
     s.camera.look_along(-glam::Vec3::Y, glam::Vec3::Z);
     s.camera.set_viewport(VIEWPORT.x, VIEWPORT.y);
     let before = feature_count(&s);

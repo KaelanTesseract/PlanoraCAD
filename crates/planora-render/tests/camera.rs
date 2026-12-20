@@ -3,14 +3,9 @@ use planora_render::OrbitCamera;
 use std::f32::consts::FRAC_PI_2;
 
 fn cam() -> OrbitCamera {
-    OrbitCamera {
-        target: Vec3::new(10.0, 20.0, 5.0),
-        distance: 100.0,
-        yaw: 0.6,
-        pitch: 0.4,
-        aspect: 1.5,
-        ..OrbitCamera::default()
-    }
+    let mut c = OrbitCamera::from_yaw_pitch(Vec3::new(10.0, 20.0, 5.0), 100.0, 0.6, 0.4);
+    c.aspect = 1.5;
+    c
 }
 
 #[test]
@@ -50,9 +45,9 @@ fn points_behind_the_camera_are_not_projected() {
 fn orbit_clamps_pitch() {
     let mut c = cam();
     c.orbit(0.0, 1.0e6);
-    assert!(c.pitch <= OrbitCamera::MAX_PITCH + 1e-6);
+    assert!(c.pitch() <= OrbitCamera::MAX_PITCH + 1e-6);
     c.orbit(0.0, -2.0e6);
-    assert!(c.pitch >= -OrbitCamera::MAX_PITCH - 1e-6);
+    assert!(c.pitch() >= -OrbitCamera::MAX_PITCH - 1e-6);
     const { assert!(OrbitCamera::MAX_PITCH < FRAC_PI_2) };
 }
 
@@ -105,4 +100,31 @@ fn frame_bounds_puts_box_in_view() {
         let ndc = c.view_proj().project_point3(corner);
         assert!(ndc.x.abs() <= 1.0 && ndc.y.abs() <= 1.0, "{ndc:?}");
     }
+}
+
+#[test]
+fn from_yaw_pitch_matches_literal() {
+    let c = OrbitCamera::from_yaw_pitch(Vec3::new(1.0, 2.0, 3.0), 80.0, 0.3, 1.0);
+    let (sp, cp) = 1.0_f32.sin_cos();
+    let (sy, cy) = 0.3_f32.sin_cos();
+    let eye = Vec3::new(1.0, 2.0, 3.0) + 80.0 * Vec3::new(cp * cy, cp * sy, sp);
+    assert!(c.eye().abs_diff_eq(eye, 1e-4));
+    let d = OrbitCamera::default();
+    assert_eq!(
+        (c.fov_y, c.aspect, c.ndc_offset),
+        (d.fov_y, d.aspect, d.ndc_offset)
+    );
+    assert_eq!((c.yaw(), c.pitch()), (0.3, 1.0));
+    let ndc = c.view_proj().project_point3(c.target);
+    assert!(ndc.x.abs() < 1e-4 && ndc.y.abs() < 1e-4);
+}
+
+#[test]
+fn set_pitch_does_not_clamp() {
+    let mut c = OrbitCamera::default();
+    c.set_pitch(1.5705);
+    const { assert!(1.5705 > OrbitCamera::MAX_PITCH) };
+    assert!((c.pitch() - 1.5705).abs() < 1e-6);
+    c.set_yaw(-2.0);
+    assert!((c.yaw() + 2.0).abs() < 1e-6);
 }

@@ -173,10 +173,10 @@ fn a_new_sketch_on_the_top_face_fills_the_free_area() {
         (
             s.camera.target,
             s.camera.distance,
-            s.camera.yaw,
-            s.camera.pitch
+            s.camera.yaw(),
+            s.camera.pitch()
         ),
-        (before.target, before.distance, before.yaw, before.pitch)
+        (before.target, before.distance, before.yaw(), before.pitch())
     );
     frame(&c, &mut app);
     assert_eq!(state(&mut app).camera.target, before.target);
@@ -380,7 +380,7 @@ fn wheel_over_the_cube_zooms_in_sketch_mode_without_orbit() {
     let p = planora_app::viewport::cube_rect(free(&c)).center();
     let (yaw, pitch, dist) = {
         let k = state(&mut app).camera;
-        (k.yaw, k.pitch, k.distance)
+        (k.yaw(), k.pitch(), k.distance)
     };
     let mut f = eframe::Frame::_new_kittest();
     for events in [
@@ -409,5 +409,5 @@ fn wheel_over_the_cube_zooms_in_sketch_mode_without_orbit() {
     }
     let k = state(&mut app).camera;
     assert_ne!(k.distance, dist, "Mausrad zoomt über dem Würfel");
-    assert_eq!((k.yaw, k.pitch), (yaw, pitch));
+    assert_eq!((k.yaw(), k.pitch()), (yaw, pitch));
 }

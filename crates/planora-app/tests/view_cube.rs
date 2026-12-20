@@ -403,20 +403,20 @@ fn clicks_on_the_cube_do_not_select_behind() {
         .is_some(),
         "hinter dem Würfel liegt der Körper"
     );
-    let (yaw, pitch) = (s.camera.yaw, s.camera.pitch);
+    let (yaw, pitch) = (s.camera.yaw(), s.camera.pitch());
     click(&ctx, &mut s, empty);
     assert_eq!(
         s.primary_pick(),
         None,
         "Klick auf das Würfelfeld wählt nichts"
     );
-    assert_eq!((s.camera.yaw, s.camera.pitch), (yaw, pitch));
+    assert_eq!((s.camera.yaw(), s.camera.pitch()), (yaw, pitch));
     // Klick auf den Home-Knopf wählt ebenfalls nichts.
     click(&ctx, &mut s, viewport::home_rect(c).center());
     assert_eq!(s.primary_pick(), None, "Home wählt nichts");
     // Ziehen vom Home-Knopf aus dreht nicht (nur der Würfel selbst zieht die Ansicht).
     s.camera.distance *= 0.15;
-    let (yaw, pitch) = (s.camera.yaw, s.camera.pitch);
+    let (yaw, pitch) = (s.camera.yaw(), s.camera.pitch());
     drag(
         &ctx,
         &mut s,
@@ -424,7 +424,7 @@ fn clicks_on_the_cube_do_not_select_behind() {
         c.center() + vec2(-60.0, 40.0),
     );
     assert_eq!(
-        (s.camera.yaw, s.camera.pitch),
+        (s.camera.yaw(), s.camera.pitch()),
         (yaw, pitch),
         "kein Orbit vom Home-Knopf"
     );
@@ -438,7 +438,7 @@ fn clicks_on_the_cube_do_not_select_behind() {
         FREE.center() - vec2(30.0, 25.0),
     );
     assert_eq!(
-        (s.camera.yaw, s.camera.pitch),
+        (s.camera.yaw(), s.camera.pitch()),
         (yaw, pitch),
         "kein Orbit daneben"
     );
@@ -486,13 +486,13 @@ fn dragging_on_the_cube_orbits() {
 
         // Ziehen über den Würfel (mehr als 4 px): die Ansicht dreht wie im Viewport. Nach links
         // und unten gezogen heißt: Gier wächst, Neigung wächst.
-        let before = (s.camera.yaw, s.camera.pitch);
+        let before = (s.camera.yaw(), s.camera.pitch());
         let start = point_of(&s, top_right).unwrap();
         drag(&ctx, &mut s, start, start + vec2(-30.0, 12.0));
-        assert!(s.camera.yaw > before.0 + 0.1, "{what}: Gier dreht");
+        assert!(s.camera.yaw() > before.0 + 0.1, "{what}: Gier dreht");
         assert!(
-            (s.camera.pitch - before.1).abs() > 0.01
-                || s.camera.pitch == planora_render::OrbitCamera::MAX_PITCH,
+            (s.camera.pitch() - before.1).abs() > 0.01
+                || s.camera.pitch() == planora_render::OrbitCamera::MAX_PITCH,
             "{what}: Neigung dreht"
         );
         assert_eq!(s.primary_pick(), None, "{what}: Ziehen wählt nichts");
@@ -506,11 +506,11 @@ fn dragging_on_the_cube_orbits() {
         // Auch ein kurzer Zug knapp über der Schwelle (5 px, ein Schritt) dreht und klickt nicht.
         s.camera.home();
         frame(&ctx, &mut s, vec![]);
-        let before = (s.camera.yaw, s.camera.pitch);
+        let before = (s.camera.yaw(), s.camera.pitch());
         let start = point_of(&s, top_right).unwrap();
         drag_in(&ctx, &mut s, start, start + vec2(-5.0, 0.0), 1);
         assert_ne!(
-            (s.camera.yaw, s.camera.pitch),
+            (s.camera.yaw(), s.camera.pitch()),
             before,
             "{what}: 5 px drehen"
         );
@@ -523,7 +523,7 @@ fn dragging_on_the_cube_orbits() {
         // Ein Klick ohne Ziehen (auch mit 3 px Wackeln) wählt weiter die Region.
         s.camera.home();
         frame(&ctx, &mut s, vec![]);
-        let before = (s.camera.yaw, s.camera.pitch);
+        let before = (s.camera.yaw(), s.camera.pitch());
         let start = point_of(&s, top_right).unwrap();
         drag_in(&ctx, &mut s, start, start + vec2(3.0, 0.0), 1);
         assert_eq!(
@@ -586,7 +586,7 @@ fn shift_drag_on_the_cube_does_not_orbit_or_click() {
     frame(&ctx, &mut s, vec![]);
     s.camera.home();
     frame(&ctx, &mut s, vec![]);
-    let before = (s.camera.yaw, s.camera.pitch);
+    let before = (s.camera.yaw(), s.camera.pitch());
     let start = point_of(&s, CubeRegion::Face(ViewFace::Top)).unwrap();
     let to = start + vec2(-30.0, 12.0);
     frame_shift(&ctx, &mut s, vec![moved(start)]);
@@ -598,7 +598,7 @@ fn shift_drag_on_the_cube_does_not_orbit_or_click() {
     frame_shift(&ctx, &mut s, vec![shift_button(to, false)]);
     frame_shift(&ctx, &mut s, vec![]);
     assert_eq!(
-        (s.camera.yaw, s.camera.pitch),
+        (s.camera.yaw(), s.camera.pitch()),
         before,
         "Umschalt + Ziehen am Würfel dreht nicht"
     );
@@ -676,8 +676,8 @@ fn nan_camera_paints_nothing_invalid() {
         let ctx = context();
         let mut s = AppState::new();
         frame(&ctx, &mut s, vec![]);
-        s.camera.yaw = yaw;
-        s.camera.pitch = pitch;
+        s.camera.set_yaw(yaw);
+        s.camera.set_pitch(pitch);
         // Mehrere Bilder, auch mit dem Zeiger auf dem Würfel (Hover).
         let mut shapes = frame(&ctx, &mut s, vec![]);
         shapes = [shapes, frame(&ctx, &mut s, vec![moved(cube().center())])].concat();
@@ -798,7 +798,7 @@ fn wheel_over_cube_and_home_zooms_without_orbit() {
         ("Würfel", c.center()),
         ("Home", viewport::home_rect(c).center()),
     ] {
-        let (yaw, pitch, dist) = (s.camera.yaw, s.camera.pitch, s.camera.distance);
+        let (yaw, pitch, dist) = (s.camera.yaw(), s.camera.pitch(), s.camera.distance);
         frame(&ctx, &mut s, vec![moved(p)]);
         frame(
             &ctx,
@@ -817,7 +817,7 @@ fn wheel_over_cube_and_home_zooms_without_orbit() {
         frame(&ctx, &mut s, vec![]);
         assert_ne!(s.camera.distance, dist, "{what}: Mausrad zoomt");
         assert_eq!(
-            (s.camera.yaw, s.camera.pitch),
+            (s.camera.yaw(), s.camera.pitch()),
             (yaw, pitch),
             "{what}: kein Orbit"
         );

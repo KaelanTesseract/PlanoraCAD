@@ -149,7 +149,7 @@ fn drag(ctx: &egui::Context, s: &mut AppState, from: (f32, f32), to: (f32, f32))
         let t = i as f32 / steps as f32;
         let p = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
         frame(ctx, s, vec![shift.clone(), moved(p.0, p.1)], false);
-        yaws.push(s.camera.yaw);
+        yaws.push(s.camera.yaw());
     }
     frame(ctx, s, vec![shift, middle(to.0, to.1, false)], false);
     frame(
@@ -175,11 +175,11 @@ fn cube_sits_in_the_free_rect_corner() {
     // (an der Fensterecke läge er außerhalb dieses Punkts).
     let ctx = context();
     let mut s = AppState::new();
-    let (yaw, pitch) = (s.camera.yaw, s.camera.pitch);
+    let (yaw, pitch) = (s.camera.yaw(), s.camera.pitch());
     let p = cube.center() + vec2(0.0, 20.0);
     click(&ctx, &mut s, p.x, p.y);
     assert_ne!(
-        (s.camera.yaw, s.camera.pitch),
+        (s.camera.yaw(), s.camera.pitch()),
         (yaw, pitch),
         "Würfel im freien Rechteck angeklickt"
     );
@@ -208,14 +208,18 @@ fn camera_gets_the_visible_rect_each_frame() {
 fn pointer_over_a_floating_area_does_not_orbit_or_select() {
     let ctx = context();
     let mut s = cube_state(&ctx);
-    let (yaw, pitch) = (s.camera.yaw, s.camera.pitch);
+    let (yaw, pitch) = (s.camera.yaw(), s.camera.pitch());
 
     // Klick auf das Feld über der Körpermitte wählt nichts.
     click(&ctx, &mut s, FIELD.center().x, FIELD.center().y);
     assert_eq!(s.primary_pick(), None, "Klick auf dem Feld wählt nichts");
     // Ziehen auf dem Feld dreht nicht.
     drag(&ctx, &mut s, (440.0, 265.0), (540.0, 325.0));
-    assert_eq!((s.camera.yaw, s.camera.pitch), (yaw, pitch), "kein Orbit");
+    assert_eq!(
+        (s.camera.yaw(), s.camera.pitch()),
+        (yaw, pitch),
+        "kein Orbit"
+    );
 
     // Daneben (unterhalb des Feldes, noch auf dem Körper) wählt der Klick eine Fläche …
     click(&ctx, &mut s, FIELD.center().x, FIELD.bottom() + 25.0);
@@ -223,7 +227,7 @@ fn pointer_over_a_floating_area_does_not_orbit_or_select() {
     // … und das gleiche Ziehen dreht.
     drag(&ctx, &mut s, (200.0, 450.0), (300.0, 510.0));
     assert_ne!(
-        (s.camera.yaw, s.camera.pitch),
+        (s.camera.yaw(), s.camera.pitch()),
         (yaw, pitch),
         "Orbit daneben"
     );

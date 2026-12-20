@@ -162,8 +162,8 @@ mod artefacts {
 
     fn state_at(yaw_deg: f32, pitch_deg: f32) -> AppState {
         let mut s = AppState::new();
-        s.camera.yaw = yaw_deg.to_radians();
-        s.camera.pitch = pitch_deg.to_radians();
+        s.camera.set_yaw(yaw_deg.to_radians());
+        s.camera.set_pitch(pitch_deg.to_radians());
         s
     }
 
@@ -605,8 +605,8 @@ mod labels {
         // Die Beschriftung blendet erst ab `LABEL_MIN_FACING` ein; die Winkel bleiben darüber.
         for (yaw, pitch) in [(40.0_f32, 0.0_f32), (40.0, 25.0), (-30.0, -20.0)] {
             let mut s = state_with_view(Some(ViewFace::Front));
-            s.camera.yaw += yaw.to_radians();
-            s.camera.pitch += pitch.to_radians();
+            s.camera.set_yaw(s.camera.yaw() + yaw.to_radians());
+            s.camera.set_pitch(s.camera.pitch() + pitch.to_radians());
             let ms = meshes(&frame(&ctx, &mut s));
             let poly = piece_on_screen(&s.camera, front).unwrap();
             let m = label_in(&ms, &poly)

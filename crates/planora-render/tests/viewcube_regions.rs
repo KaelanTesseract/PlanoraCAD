@@ -100,11 +100,12 @@ fn iso_view_current_region_is_the_top_front_right_corner() {
 
 #[test]
 fn free_orbit_has_no_current_region() {
-    let cam = OrbitCamera {
-        yaw: 28.0_f32.to_radians(),
-        pitch: 22.0_f32.to_radians(),
-        ..OrbitCamera::default()
-    };
+    let cam = OrbitCamera::from_yaw_pitch(
+        Default::default(),
+        OrbitCamera::DEFAULT_DISTANCE,
+        28.0_f32.to_radians(),
+        22.0_f32.to_radians(),
+    );
     assert_eq!(current_region(&cam, 2.0), None);
 }
 
@@ -151,16 +152,17 @@ fn hit_test_returns_face_edge_and_corner_pieces() {
 #[test]
 fn set_view_region_looks_at_the_region() {
     for r in all_regions() {
-        let mut cam = OrbitCamera {
-            yaw: 0.3,
-            pitch: -0.2,
-            ..OrbitCamera::default()
-        };
+        let mut cam = OrbitCamera::from_yaw_pitch(
+            Default::default(),
+            OrbitCamera::DEFAULT_DISTANCE,
+            0.3,
+            -0.2,
+        );
         cam.set_view_region(r);
         assert_eq!(current_region(&cam, 0.5), Some(r), "{}", r.name());
         let to_cam = (cam.eye() - cam.target).normalize();
         assert!(to_cam.dot(r.normal()) > 0.999, "{}: {to_cam:?}", r.name());
-        assert!(cam.yaw.is_finite() && cam.pitch.is_finite());
+        assert!(cam.yaw().is_finite() && cam.pitch().is_finite());
         // Bild-oben bleibt gültig (kein Kippen am Pol).
         let up = cam.view().inverse().y_axis.truncate();
         assert!(up.is_finite() && (up.length() - 1.0).abs() < 1e-3, "{up:?}");
@@ -175,15 +177,15 @@ fn corner_views_use_iso_angles() {
         y: ViewFace::Front,
         z: ViewFace::Top,
     });
-    assert!((cam.yaw - ISO_VIEW.0).abs() < 1e-4, "{}", cam.yaw);
-    assert!((cam.pitch - ISO_VIEW.1).abs() < 1e-4, "{}", cam.pitch);
+    assert!((cam.yaw() - ISO_VIEW.0).abs() < 1e-4, "{}", cam.yaw());
+    assert!((cam.pitch() - ISO_VIEW.1).abs() < 1e-4, "{}", cam.pitch());
 }
 
 #[test]
 fn home_is_iso() {
     let mut cam = OrbitCamera::default();
     cam.home();
-    assert_eq!((cam.yaw, cam.pitch), ISO_VIEW);
+    assert_eq!((cam.yaw(), cam.pitch()), ISO_VIEW);
 }
 
 #[test]
@@ -249,11 +251,12 @@ fn pieces_are_sorted_back_to_front_and_back_faces_culled() {
 #[test]
 fn cube_pieces_visible_filters_by_facing() {
     for (yaw, pitch) in [(-0.8_f32, 0.5_f32), (0.3, -1.2), (2.0, 0.05), (-2.9, 1.4)] {
-        let cam = OrbitCamera {
+        let cam = OrbitCamera::from_yaw_pitch(
+            Default::default(),
+            OrbitCamera::DEFAULT_DISTANCE,
             yaw,
             pitch,
-            ..OrbitCamera::default()
-        };
+        );
         let all = cube_pieces_visible(&cam, 0.02);
         for min in [0.1_f32, 0.15, 0.4] {
             let some = cube_pieces_visible(&cam, min);
@@ -303,15 +306,10 @@ fn invalid_regions_are_detected_and_ignored() {
     for r in invalid {
         assert!(!r.is_valid(), "{r:?}");
         assert!(r.normal().is_finite(), "{r:?}: {:?}", r.normal());
-        let mut cam = OrbitCamera {
-            yaw: 0.3,
-            pitch: -0.2,
-            distance: 7.0,
-            ..OrbitCamera::default()
-        };
-        let before = (cam.yaw, cam.pitch, cam.distance);
+        let mut cam = OrbitCamera::from_yaw_pitch(Default::default(), 7.0, 0.3, -0.2);
+        let before = (cam.yaw(), cam.pitch(), cam.distance);
         cam.set_view_region(r);
-        assert_eq!((cam.yaw, cam.pitch, cam.distance), before, "{r:?}");
+        assert_eq!((cam.yaw(), cam.pitch(), cam.distance), before, "{r:?}");
     }
 }
 
@@ -326,12 +324,7 @@ fn nan_camera_has_no_current_region_and_no_pieces_panic() {
         (0.3, 0.2, f32::INFINITY),
     ];
     for (yaw, pitch, distance) in broken {
-        let cam = OrbitCamera {
-            yaw,
-            pitch,
-            distance,
-            ..OrbitCamera::default()
-        };
+        let cam = OrbitCamera::from_yaw_pitch(Default::default(), distance, yaw, pitch);
         assert_eq!(current_region(&cam, 2.0), None, "{yaw} {pitch} {distance}");
         let pieces = cube_pieces_visible(&cam, 0.02);
         // Darf bei ungültiger Kamera nicht abstürzen; das Ergebnis ist hier gleichgültig.

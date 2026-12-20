@@ -63,8 +63,8 @@ fn look_from_above(s: &mut AppState) {
     s.camera.set_viewport(VIEW.x, VIEW.y);
     s.camera.target = Vec3::new(0.0, 0.0, 10.0);
     s.camera.distance = 80.0;
-    s.camera.yaw = 0.4;
-    s.camera.pitch = 1.0;
+    s.camera.set_yaw(0.4);
+    s.camera.set_pitch(1.0);
 }
 
 fn xy(offset: f64) -> SectionDef {
@@ -356,7 +356,7 @@ fn front_face_wins_over_section_behind_it() {
     let mut s = tube();
     cut(&mut s, 10.0);
     // Von unten (sichtbare Seite): Boden und Mantel verdecken die Schnittfläche.
-    s.camera.pitch = -1.2;
+    s.camera.set_pitch(-1.2);
     let t = pick(&s, on_circle(9.0, 200.0, 10.0));
     assert!(matches!(t, Some(MeasureTarget::Face(_))), "{t:?}");
     // Von oben dagegen gewinnt die Schnittfläche vor dem Körper an derselben Stelle.

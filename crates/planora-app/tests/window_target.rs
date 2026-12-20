@@ -292,8 +292,8 @@ fn measure_open_left_drag_does_nothing() {
     assert_eq!(s.active_multi_field(), None);
     assert!(s.view_select_blocked());
     let cam = (
-        s.camera.yaw,
-        s.camera.pitch,
+        s.camera.yaw(),
+        s.camera.pitch(),
         s.camera.target,
         s.camera.distance,
     );
@@ -301,8 +301,8 @@ fn measure_open_left_drag_does_nothing() {
     view.drag(&mut s, NONE, pos2(5.0, 5.0), pos2(1700.0, 1075.0));
     assert_eq!(
         (
-            s.camera.yaw,
-            s.camera.pitch,
+            s.camera.yaw(),
+            s.camera.pitch(),
             s.camera.target,
             s.camera.distance
         ),
@@ -374,12 +374,12 @@ fn cubes(ws: &mut Workspace) {
         .unwrap();
     tab.observe_history(false);
     let s = &mut tab.state;
-    s.camera = planora_render::OrbitCamera {
-        target: glam::Vec3::new(125.0, 5.0, 5.0),
-        distance: 160.0,
-        pitch: 1.0,
-        ..planora_render::OrbitCamera::default()
-    };
+    s.camera = planora_render::OrbitCamera::from_yaw_pitch(
+        glam::Vec3::new(125.0, 5.0, 5.0),
+        160.0,
+        planora_render::OrbitCamera::DEFAULT_YAW,
+        1.0,
+    );
     s.camera.set_viewport(W, H);
     s.fit_pending = false;
 }

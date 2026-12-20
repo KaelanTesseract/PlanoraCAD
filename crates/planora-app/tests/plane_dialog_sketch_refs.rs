@@ -15,12 +15,12 @@ const VIEW: Vec2 = Vec2::new(1920.0, 1080.0);
 
 /// Kamera von oben, Ziel in der Mitte der Zeichnung.
 fn look_from_above(s: &mut AppState) {
-    s.camera = planora_render::OrbitCamera {
-        target: Vec3::new(10.0, 5.0, 0.0),
-        distance: 100.0,
-        pitch: 1.5,
-        ..planora_render::OrbitCamera::default()
-    };
+    s.camera = planora_render::OrbitCamera::from_yaw_pitch(
+        Vec3::new(10.0, 5.0, 0.0),
+        100.0,
+        planora_render::OrbitCamera::DEFAULT_YAW,
+        1.5,
+    );
     s.camera.set_viewport(VIEW.x, VIEW.y);
 }
 

@@ -5240,8 +5240,8 @@ impl AppState {
             return;
         };
         let (cam, was) = (self.camera, fit.fitted);
-        if (cam.target, cam.distance, cam.yaw, cam.pitch)
-            != (was.target, was.distance, was.yaw, was.pitch)
+        if (cam.target, cam.distance, cam.yaw(), cam.pitch())
+            != (was.target, was.distance, was.yaw(), was.pitch())
         {
             // Vom Benutzer bewegt: seine Ansicht bleibt.
             self.sketch_fit = None;

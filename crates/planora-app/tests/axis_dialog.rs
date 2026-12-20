@@ -450,12 +450,12 @@ fn perpendicular_at_point_stores_the_clicked_point() {
 fn the_view_hands_the_hit_point_to_the_slot() {
     let mut s = AppState::new();
     s.create_box(DVec3::splat(20.0)).unwrap();
-    s.camera = planora_render::OrbitCamera {
-        target: glam::Vec3::new(10.0, 10.0, 10.0),
-        distance: 200.0,
-        pitch: 1.2,
-        ..planora_render::OrbitCamera::default()
-    };
+    s.camera = planora_render::OrbitCamera::from_yaw_pitch(
+        glam::Vec3::new(10.0, 10.0, 10.0),
+        200.0,
+        planora_render::OrbitCamera::DEFAULT_YAW,
+        1.2,
+    );
     s.camera.set_viewport(VIEWPORT.x, VIEWPORT.y);
     let mut d = AxisDialog::new(AxisCommand::PerpAtPoint);
     let _ = d.sync(&mut s);

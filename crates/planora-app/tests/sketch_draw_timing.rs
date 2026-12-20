@@ -151,11 +151,12 @@ fn finished_sketch_draw_timing() {
     // (b) Drehen: 20 Skizzen zu je 100 Kurven, 60 Kamerastellungen.
     let mut s = state(20, 100);
     s.camera.distance = 1500.0;
-    let yaw0 = s.camera.yaw;
+    let yaw0 = s.camera.yaw();
     let mut per_frame = Vec::new();
     for _ in 0..3 {
         for k in 0..60 {
-            s.camera.yaw = yaw0 + k as f32 * std::f32::consts::TAU / 60.0;
+            s.camera
+                .set_yaw(yaw0 + k as f32 * std::f32::consts::TAU / 60.0);
             let t = Instant::now();
             black_box(frame(&s, &mut strokes));
             per_frame.push(t.elapsed());

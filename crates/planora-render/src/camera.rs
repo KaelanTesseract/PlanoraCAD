@@ -11,9 +11,9 @@ pub struct OrbitCamera {
     pub target: Vec3,
     pub distance: f32,
     /// Drehung um die z-Achse (0 = Kamera steht auf der +x-Seite).
-    pub yaw: f32,
+    yaw: f32,
     /// Höhenwinkel (0 = waagerecht, positiv = von oben).
-    pub pitch: f32,
+    pitch: f32,
     pub fov_y: f32,
     /// Seitenverhältnis des ganzen Fensters.
     pub aspect: f32,
@@ -30,9 +30,9 @@ impl Default for OrbitCamera {
     fn default() -> Self {
         Self {
             target: Vec3::ZERO,
-            distance: 150.0,
-            yaw: -0.8,
-            pitch: 0.5,
+            distance: Self::DEFAULT_DISTANCE,
+            yaw: Self::DEFAULT_YAW,
+            pitch: Self::DEFAULT_PITCH,
             fov_y: 45.0_f32.to_radians(),
             aspect: 1.0,
             ndc_offset: Vec2::ZERO,
@@ -44,6 +44,41 @@ impl Default for OrbitCamera {
 
 impl OrbitCamera {
     pub const MAX_PITCH: f32 = std::f32::consts::FRAC_PI_2 - 0.01;
+    /// Vorgabewerte der Umlaufkamera.
+    pub const DEFAULT_DISTANCE: f32 = 150.0;
+    pub const DEFAULT_YAW: f32 = -0.8;
+    pub const DEFAULT_PITCH: f32 = 0.5;
+
+    /// Kamera mit Ziel, Abstand und Winkeln; alle übrigen Werte wie bei `Default`.
+    pub fn from_yaw_pitch(target: Vec3, distance: f32, yaw: f32, pitch: f32) -> Self {
+        Self {
+            target,
+            distance,
+            yaw,
+            pitch,
+            ..Self::default()
+        }
+    }
+
+    /// Drehung um die z-Achse.
+    pub fn yaw(&self) -> f32 {
+        self.yaw
+    }
+
+    /// Höhenwinkel.
+    pub fn pitch(&self) -> f32 {
+        self.pitch
+    }
+
+    /// Setzt die Drehung um z ohne Klemmen.
+    pub fn set_yaw(&mut self, yaw: f32) {
+        self.yaw = yaw;
+    }
+
+    /// Setzt den Höhenwinkel ohne Klemmen (wie die frühere Feldzuweisung).
+    pub fn set_pitch(&mut self, pitch: f32) {
+        self.pitch = pitch;
+    }
 
     pub fn eye(&self) -> Vec3 {
         let (sp, cp) = self.pitch.sin_cos();

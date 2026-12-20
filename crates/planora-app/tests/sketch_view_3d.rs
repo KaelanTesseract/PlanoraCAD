@@ -22,11 +22,12 @@ const SCREEN: Rect = Rect {
 };
 
 fn camera(target: Vec3, distance: f32, to_camera: Vec3, up: Vec3) -> OrbitCamera {
-    let mut cam = OrbitCamera {
+    let mut cam = OrbitCamera::from_yaw_pitch(
         target,
         distance,
-        ..Default::default()
-    };
+        OrbitCamera::DEFAULT_YAW,
+        OrbitCamera::DEFAULT_PITCH,
+    );
     cam.look_along(to_camera, up);
     cam.set_viewport(W, H);
     cam

@@ -199,7 +199,7 @@ const IN_VIEW: Pos2 = pos2(400.0, 300.0);
 const IN_VIEW_TO: Pos2 = pos2(470.0, 340.0);
 
 fn angles(s: &AppState) -> (f32, f32) {
-    (s.camera.yaw, s.camera.pitch)
+    (s.camera.yaw(), s.camera.pitch())
 }
 
 fn drag_gesture(button: MouseButton, ctrl: bool, shift: bool, alt: bool) -> Binding {

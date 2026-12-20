@@ -53,13 +53,7 @@ fn ray_at(spec: &RevolveGripSpec, deg: f64) -> (DVec3, DVec3) {
 }
 
 fn look_at(s: &mut AppState, target: glam::Vec3) {
-    s.camera = OrbitCamera {
-        target,
-        distance: 60.0,
-        pitch: 0.5,
-        yaw: 0.6,
-        ..OrbitCamera::default()
-    };
+    s.camera = OrbitCamera::from_yaw_pitch(target, 60.0, 0.6, 0.5);
     s.camera.set_viewport(RECT.width(), RECT.height());
 }
 

@@ -254,7 +254,7 @@ fn in_sketch_mode_the_viewport_does_not_orbit_but_still_pans() {
     // Seit TP 8 schwenkt Umschalt+links auch in den Zeichenwerkzeugen nicht mehr (die Vorgabe
     // ist entfallen); geschwenkt wird wie in Fusion mit der Mitte.
     set_tool(&mut s, Tool::Rectangle);
-    let (yaw, pitch, target) = (s.camera.yaw, s.camera.pitch, s.camera.target);
+    let (yaw, pitch, target) = (s.camera.yaw(), s.camera.pitch(), s.camera.target);
     let drag = |shift: bool| {
         vec![
             vec![],
@@ -271,7 +271,7 @@ fn in_sketch_mode_the_viewport_does_not_orbit_but_still_pans() {
         }
         if !shift {
             assert_eq!(
-                (s.camera.yaw, s.camera.pitch),
+                (s.camera.yaw(), s.camera.pitch()),
                 (yaw, pitch),
                 "Orbit gesperrt"
             );
@@ -282,7 +282,7 @@ fn in_sketch_mode_the_viewport_does_not_orbit_but_still_pans() {
         }
     }
     assert_eq!(
-        (s.camera.yaw, s.camera.pitch),
+        (s.camera.yaw(), s.camera.pitch()),
         (yaw, pitch),
         "Orbit gesperrt"
     );
@@ -307,7 +307,7 @@ fn in_sketch_mode_the_viewport_does_not_orbit_but_still_pans() {
             .drop_without_applying_deltas();
     }
     assert_eq!(
-        (s.camera.yaw, s.camera.pitch),
+        (s.camera.yaw(), s.camera.pitch()),
         (yaw, pitch),
         "Orbit gesperrt"
     );

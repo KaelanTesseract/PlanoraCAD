@@ -55,12 +55,12 @@ fn rig_with(prefix: &str, shift: DVec3, extra: impl FnOnce(&mut AppState)) -> Ri
         .move_body(1, DVec3::new(25.0 - x, 0.0, 0.0) + shift)
         .unwrap();
     tab.observe_history(false);
-    tab.state.camera = planora_render::OrbitCamera {
-        target: glam::Vec3::new(125.0, 5.0, 5.0),
-        distance: 160.0,
-        pitch: 1.0,
-        ..planora_render::OrbitCamera::default()
-    };
+    tab.state.camera = planora_render::OrbitCamera::from_yaw_pitch(
+        glam::Vec3::new(125.0, 5.0, 5.0),
+        160.0,
+        planora_render::OrbitCamera::DEFAULT_YAW,
+        1.0,
+    );
     tab.state.camera.set_viewport(VIEW.x, VIEW.y);
     extra(&mut tab.state);
     commands::run_action(&mut ws, Action::Measure);

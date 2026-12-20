@@ -371,8 +371,8 @@ fn the_view_is_the_start_view_of_the_main_window() {
     assert_eq!(
         ThumbView::start(),
         ThumbView {
-            yaw: OrbitCamera::default().yaw,
-            pitch: OrbitCamera::default().pitch
+            yaw: OrbitCamera::default().yaw(),
+            pitch: OrbitCamera::default().pitch()
         }
     );
 }

@@ -631,9 +631,9 @@ fn panning_stays_on_its_buttons() {
     // Umschalt+Mitte gehört zum Drehen, das in der Skizze gesperrt ist: wie vorher kein Rahmen,
     // keine Bewegung und keine Änderung der Auswahl.
     s.camera = home;
-    let (yaw, pitch, target) = (s.camera.yaw, s.camera.pitch, s.camera.target);
+    let (yaw, pitch, target) = (s.camera.yaw(), s.camera.pitch(), s.camera.target);
     play(&ctx, &mut s, full_drag(free, to, MIDDLE, true));
-    assert_eq!((s.camera.yaw, s.camera.pitch), (yaw, pitch));
+    assert_eq!((s.camera.yaw(), s.camera.pitch()), (yaw, pitch));
     assert_eq!(s.camera.target, target);
     assert!(!box_active(&s));
     assert_selected(&s, &curve_items(&c[1..]));

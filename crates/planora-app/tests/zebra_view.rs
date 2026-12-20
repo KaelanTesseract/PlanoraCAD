@@ -51,12 +51,12 @@ fn cubes(ws: &mut Workspace, n: usize) {
 }
 
 fn aim(s: &mut AppState) {
-    s.camera = OrbitCamera {
-        target: glam::Vec3::new(5.0, 5.0, 5.0),
-        distance: 160.0,
-        pitch: 1.0,
-        ..OrbitCamera::default()
-    };
+    s.camera = OrbitCamera::from_yaw_pitch(
+        glam::Vec3::new(5.0, 5.0, 5.0),
+        160.0,
+        OrbitCamera::DEFAULT_YAW,
+        1.0,
+    );
     s.camera.set_viewport(VIEW.x, VIEW.y);
     s.fit_pending = false;
 }
@@ -286,8 +286,8 @@ fn fixed_frame_survives_camera_moves() {
     let id = a.zebra(def.clone());
     let cam1 = a.st().camera;
     let mut cam2 = cam1;
-    cam2.yaw += 0.7;
-    cam2.pitch -= 0.4;
+    cam2.set_yaw(cam2.yaw() + 0.7);
+    cam2.set_pitch(cam2.pitch() - 0.4);
     let s = a.st();
     let p1: AnalysisParams = zebra::draw(s, &cam1).unwrap().params[0];
     let p2 = zebra::draw(s, &cam2).unwrap().params[0];

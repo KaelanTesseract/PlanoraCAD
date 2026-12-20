@@ -103,12 +103,12 @@ impl App {
         };
         a.settle(3);
         let s = a.state();
-        s.camera = OrbitCamera {
-            target: glam::Vec3::new(5.0, 5.0, 5.0),
-            distance: 80.0,
-            pitch: 1.0,
-            ..OrbitCamera::default()
-        };
+        s.camera = OrbitCamera::from_yaw_pitch(
+            glam::Vec3::new(5.0, 5.0, 5.0),
+            80.0,
+            OrbitCamera::DEFAULT_YAW,
+            1.0,
+        );
         s.camera.set_viewport(SCREEN.width(), SCREEN.height());
         s.fit_pending = false;
         a.settle(2);

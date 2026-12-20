@@ -27,8 +27,8 @@ fn scene_with_box() -> AppState {
 fn look_from_above(s: &mut AppState) {
     s.camera.target = Vec3::new(10.0, 10.0, 2.5);
     s.camera.distance = 100.0;
-    s.camera.yaw = 0.3;
-    s.camera.pitch = 1.5;
+    s.camera.set_yaw(0.3);
+    s.camera.set_pitch(1.5);
 }
 
 /// Eine fertige 3D-Skizze auf XY mit einer Linie von `a` nach `b` (Skizzenkoordinaten = Welt);

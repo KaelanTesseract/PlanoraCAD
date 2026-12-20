@@ -38,12 +38,7 @@ const CTRL: Mods = Mods {
 };
 
 fn place(s: &mut AppState, target: Vec3, distance: f32) {
-    s.camera = OrbitCamera {
-        target,
-        distance,
-        pitch: 1.5,
-        ..OrbitCamera::default()
-    };
+    s.camera = OrbitCamera::from_yaw_pitch(target, distance, OrbitCamera::DEFAULT_YAW, 1.5);
     s.camera.set_viewport(VIEW.x, VIEW.y);
     s.fit_pending = false;
 }

@@ -68,8 +68,8 @@ impl ThumbView {
     pub fn start() -> ThumbView {
         let cam = OrbitCamera::default();
         ThumbView {
-            yaw: cam.yaw,
-            pitch: cam.pitch,
+            yaw: cam.yaw(),
+            pitch: cam.pitch(),
         }
     }
 }

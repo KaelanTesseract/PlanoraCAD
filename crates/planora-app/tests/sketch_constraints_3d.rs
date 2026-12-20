@@ -48,11 +48,12 @@ fn context() -> egui::Context {
 
 /// Schräger Blick, aus dem alle drei Ebenen gut zu sehen sind.
 fn oblique() -> OrbitCamera {
-    let mut cam = OrbitCamera {
-        target: Vec3::new(0.0, 20.0, 15.0),
-        distance: 220.0,
-        ..Default::default()
-    };
+    let mut cam = OrbitCamera::from_yaw_pitch(
+        Vec3::new(0.0, 20.0, 15.0),
+        220.0,
+        OrbitCamera::DEFAULT_YAW,
+        OrbitCamera::DEFAULT_PITCH,
+    );
     cam.look_along(Vec3::new(1.0, -0.6, 0.8), Vec3::Z);
     cam.set_viewport(W, H);
     cam
@@ -712,11 +713,12 @@ fn a_click_off_the_sketch_plane_picks_only_3d_geometry() {
     let (l, ..) = v.line3(a3, b3);
     // Waagerechter Blick entlang +Y von unterhalb der Linie: Über dem Horizont trifft kein
     // Sehstrahl die Ebene z = 0.
-    let mut cam = OrbitCamera {
-        target: Vec3::new(0.0, 0.0, 50.0),
-        distance: 200.0,
-        ..Default::default()
-    };
+    let mut cam = OrbitCamera::from_yaw_pitch(
+        Vec3::new(0.0, 0.0, 50.0),
+        200.0,
+        OrbitCamera::DEFAULT_YAW,
+        OrbitCamera::DEFAULT_PITCH,
+    );
     cam.look_along(Vec3::Y, Vec3::Z);
     cam.set_viewport(W, H);
     v.s.camera = cam;

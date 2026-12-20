@@ -136,12 +136,12 @@ fn cylinders(ws: &mut Workspace) {
 
 /// Kamera schräg von oben auf die Körper; sie liegen links im Bild, frei vom Fenster.
 fn aim(s: &mut AppState) {
-    s.camera = OrbitCamera {
-        target: glam::Vec3::new(125.0, 5.0, 5.0),
-        distance: 160.0,
-        pitch: 1.0,
-        ..OrbitCamera::default()
-    };
+    s.camera = OrbitCamera::from_yaw_pitch(
+        glam::Vec3::new(125.0, 5.0, 5.0),
+        160.0,
+        OrbitCamera::DEFAULT_YAW,
+        1.0,
+    );
     s.camera.set_viewport(VIEW.x, VIEW.y);
     s.fit_pending = false;
 }
