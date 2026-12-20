@@ -2,7 +2,8 @@
 //! vorn-oben mit `GpuScene` in ein Ziel von 64×64 Pixeln gezeichnet (Fläche blau, Kanten
 //! schwarz, Hintergrund weiß) und die Pixel werden gelesen. Geprüft werden eine Flächenstelle,
 //! eine sichtbare Kante und eine Pixelreihe entlang einer verdeckten hinteren Kante, die keine
-//! sichtbare Kante kreuzt.
+//! sichtbare Kante kreuzt. Dazu ein Zylinder, dessen verdeckter Bodenrand aus vielen kurzen
+//! Strecken besteht (das Strichmuster läuft durch), und ein nicht quadratisches Bild.
 //!
 //! Die Tests laufen nur mit Grafikkarte; ohne Adapter scheitern sie, außer `PLANORA_NO_GPU=1`
 //! (dann werden sie übersprungen, wie die anderen GPU-Tests).
@@ -32,6 +33,12 @@ fn cube() -> Mesh {
     tessellate(&solid, &TessellationOptions::default()).unwrap()
 }
 
+/// Zylinder (Radius 1, Höhe 2) um die z-Achse, Boden im Ursprung.
+fn cylinder() -> Mesh {
+    let solid = AnalyticKernel::default().make_cylinder(1.0, 2.0).unwrap();
+    tessellate(&solid, &TessellationOptions::default()).unwrap()
+}
+
 fn bounds(mesh: &Mesh) -> (Vec3, Vec3) {
     let mut lo = Vec3::splat(f32::MAX);
     let mut hi = Vec3::splat(f32::MIN);
@@ -42,77 +49,50 @@ fn bounds(mesh: &Mesh) -> (Vec3, Vec3) {
     (lo, hi)
 }
 
-/// Blick schräg von vorn-oben (+X, −Y, +Z); die hintere untere linke Ecke ist verdeckt.
-fn camera(mesh: &Mesh) -> OrbitCamera {
-    let mut cam = OrbitCamera::default();
-    cam.set_viewport(SIZE as f32, SIZE as f32);
-    cam.look_along(Vec3::new(1.0, -1.2, 0.9), Vec3::Z);
-    let (lo, hi) = bounds(mesh);
-    cam.frame_bounds(lo, hi);
-    cam
+/// Blickrichtung zur Kamera: schräg von vorn-oben (+X, −Y, +Z).
+const TO_CAMERA: Vec3 = Vec3::new(1.0, -1.2, 0.9);
+
+/// Ein gelesenes Bild: Pixel Zeile für Zeile von oben.
+struct Image {
+    w: usize,
+    h: usize,
+    px: Vec<[u8; 4]>,
 }
 
-/// Prüfstellen in Weltkoordinaten.
-struct Probes {
-    /// Mitte der Oberseite (sichtbare Fläche, fern aller Kanten).
-    face: Vec3,
-    /// Die drei verdeckten Kanten an der hinteren unteren linken Ecke.
-    hidden: Vec<(Vec3, Vec3)>,
-    /// Die neun sichtbaren Kanten.
-    visible: Vec<(Vec3, Vec3)>,
-    /// Sichtbare Kante von der vorderen oberen Ecke nach unten.
-    front: (Vec3, Vec3),
+/// Ein gezeichnetes Bild samt Kamera.
+struct Shot {
+    img: Image,
+    cam: OrbitCamera,
 }
 
-fn probes(mesh: &Mesh) -> Probes {
-    let (lo, hi) = bounds(mesh);
-    let corner = |i: usize| {
-        Vec3::new(
-            if i & 1 == 0 { lo.x } else { hi.x },
-            if i & 2 == 0 { lo.y } else { hi.y },
-            if i & 4 == 0 { lo.z } else { hi.z },
-        )
-    };
-    // Ecke 2 = (lo.x, hi.y, lo.z) liegt dem Auge am fernsten.
-    let (mut hidden, mut visible) = (Vec::new(), Vec::new());
-    for i in 0..8usize {
-        for bit in [1usize, 2, 4] {
-            let j = i | bit;
-            if j != i {
-                let edge = (corner(i), corner(j));
-                if i == 2 || j == 2 {
-                    hidden.push(edge);
-                } else {
-                    visible.push(edge);
-                }
-            }
-        }
+impl Shot {
+    fn screen(&self, p: Vec3) -> Vec2 {
+        self.cam
+            .project(p, Vec2::new(self.img.w as f32, self.img.h as f32))
+            .unwrap()
     }
-    Probes {
-        face: Vec3::new((lo.x + hi.x) * 0.5, (lo.y + hi.y) * 0.5, hi.z),
-        hidden,
-        visible,
-        front: (Vec3::new(hi.x, lo.y, hi.z), Vec3::new(hi.x, lo.y, lo.z)),
+
+    fn pixel_of(&self, p: Vec3) -> (usize, usize) {
+        let s = self.screen(p);
+        (s.x as usize, s.y as usize)
     }
 }
 
-fn pixel_of(cam: &OrbitCamera, p: Vec3) -> (usize, usize) {
-    let s = cam.project(p, Vec2::splat(SIZE as f32)).unwrap();
-    (s.x as usize, s.y as usize)
-}
-
-/// Zeichnet den Würfel im Stil `style` und liest die Pixel zurück (Zeilen von oben).
-fn render(style: VisualStyle) -> Option<(Vec<[u8; 4]>, OrbitCamera, Probes)> {
+/// Zeichnet `mesh` im Stil `style` in ein Bild `w`×`h` (Breite × 4 ein Vielfaches von 256).
+fn shoot(style: VisualStyle, mesh: &Mesh, w: u32, h: u32) -> Option<Shot> {
     let (_, device, queue) = gpu()?;
     let _g = gpu_lock();
-    let mesh = cube();
-    let cam = camera(&mesh);
+    let mut cam = OrbitCamera::default();
+    cam.set_viewport(w as f32, h as f32);
+    cam.look_along(TO_CAMERA, Vec3::Z);
+    let (lo, hi) = bounds(mesh);
+    cam.frame_bounds(lo, hi);
     let palette = Palette {
         face_base: BLUE,
         edge_base: BLACK,
         ..Palette::light()
     };
-    let scene = build_scene(&[&mesh], &Highlight::default(), &palette);
+    let scene = build_scene(&[mesh], &Highlight::default(), &palette);
     let cb = ViewportCallback {
         view_proj: cam.view_proj().to_cols_array_2d(),
         light_dir: cam.light_dir().to_array(),
@@ -129,28 +109,40 @@ fn render(style: VisualStyle) -> Option<(Vec<[u8; 4]>, OrbitCamera, Probes)> {
         overlay: Default::default(),
         analysis: None,
         style,
-        viewport_px: [SIZE as f32, SIZE as f32],
+        viewport_px: [w as f32, h as f32],
     };
-    let pixels = draw(&device, &queue, &cb);
-    let probes = probes(&mesh);
-    Some((pixels, cam, probes))
+    let px = draw(&device, &queue, &cb, w, h);
+    Some(Shot {
+        img: Image {
+            w: w as usize,
+            h: h as usize,
+            px,
+        },
+        cam,
+    })
 }
 
-/// Zeichnet `cb` in ein Rgba8Unorm-Ziel 64×64 mit MSAA wie das Programm, weißer Hintergrund.
-fn draw(device: &wgpu::Device, queue: &wgpu::Queue, cb: &ViewportCallback) -> Vec<[u8; 4]> {
+/// Zeichnet `cb` in ein Rgba8Unorm-Ziel `w`×`h` mit MSAA wie das Programm, weißer Hintergrund.
+fn draw(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    cb: &ViewportCallback,
+    w: u32,
+    h: u32,
+) -> Vec<[u8; 4]> {
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut resources = egui_wgpu::CallbackResources::default();
     resources.insert(GpuScene::new(device, format, false));
     let screen = egui_wgpu::ScreenDescriptor {
-        size_in_pixels: [SIZE, SIZE],
+        size_in_pixels: [w, h],
         pixels_per_point: 1.0,
     };
     let texture = |label: &str, format, samples, usage| {
         device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d {
-                width: SIZE,
-                height: SIZE,
+                width: w,
+                height: h,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
@@ -212,18 +204,18 @@ fn draw(device: &wgpu::Device, queue: &wgpu::Queue, cb: &ViewportCallback) -> Ve
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(SIZE as f32));
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(w as f32, h as f32));
         let info = egui::PaintCallbackInfo {
             viewport: rect,
             clip_rect: rect,
             pixels_per_point: 1.0,
-            screen_size_px: [SIZE, SIZE],
+            screen_size_px: [w, h],
         };
         cb.paint(info, &mut pass.forget_lifetime(), &resources);
     }
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("style readback"),
-        size: u64::from(SIZE * SIZE * 4),
+        size: u64::from(w * h * 4),
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
@@ -233,13 +225,13 @@ fn draw(device: &wgpu::Device, queue: &wgpu::Queue, cb: &ViewportCallback) -> Ve
             buffer: &readback,
             layout: wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(SIZE * 4),
-                rows_per_image: Some(SIZE),
+                bytes_per_row: Some(w * 4),
+                rows_per_image: Some(h),
             },
         },
         wgpu::Extent3d {
-            width: SIZE,
-            height: SIZE,
+            width: w,
+            height: h,
             depth_or_array_layers: 1,
         },
     );
@@ -254,8 +246,8 @@ fn draw(device: &wgpu::Device, queue: &wgpu::Queue, cb: &ViewportCallback) -> Ve
     data.as_chunks::<4>().0.to_vec()
 }
 
-fn at(pixels: &[[u8; 4]], (x, y): (usize, usize)) -> [u8; 4] {
-    pixels[y * SIZE as usize + x]
+fn at(img: &Image, (x, y): (usize, usize)) -> [u8; 4] {
+    img.px[y * img.w + x]
 }
 
 /// Helligkeit als Summe der Farbkanäle (0..765).
@@ -265,21 +257,56 @@ fn sum(p: [u8; 4]) -> i32 {
 
 /// Dunkelstes Pixel der 3×3-Nachbarschaft: eine 1-px-Linie trifft mit MSAA nicht jedes Pixel
 /// voll, liegt aber stets in dieser Nachbarschaft.
-fn darkest(pixels: &[[u8; 4]], (x, y): (usize, usize)) -> [u8; 4] {
-    let mut best = at(pixels, (x, y));
+fn darkest(img: &Image, (x, y): (usize, usize)) -> [u8; 4] {
+    let mut best = at(img, (x, y));
     for dy in -1i32..=1 {
         for dx in -1i32..=1 {
             let q = (
-                (x as i32 + dx).clamp(0, SIZE as i32 - 1) as usize,
-                (y as i32 + dy).clamp(0, SIZE as i32 - 1) as usize,
+                (x as i32 + dx).clamp(0, img.w as i32 - 1) as usize,
+                (y as i32 + dy).clamp(0, img.h as i32 - 1) as usize,
             );
-            let p = at(pixels, q);
+            let p = at(img, q);
             if sum(p) < sum(best) {
                 best = p;
             }
         }
     }
     best
+}
+
+/// Stelle auf einer Linie im Bild: Punkt und Richtung der Linie dort.
+#[derive(Clone, Copy, Debug)]
+struct Spot {
+    at: Vec2,
+    dir: Vec2,
+}
+
+/// Dunkelstes Pixel quer zur Linie: das Pixel der Stelle und die beiden Nachbarn senkrecht zur
+/// Linie. Längs der Linie reicht das nur etwa ein halbes Pixel weit, so bleibt eine Lücke von
+/// `HIDDEN_GAP_PX` sichtbar; eine durchgehende Linie liegt dagegen immer darin.
+fn across(img: &Image, spot: Spot) -> [u8; 4] {
+    let n = Vec2::new(-spot.dir.y, spot.dir.x);
+    let mut best = [255; 4];
+    for k in [-1.0f32, 0.0, 1.0] {
+        let q = spot.at + n * k;
+        let p = at(
+            img,
+            (
+                (q.x.max(0.0) as usize).min(img.w - 1),
+                (q.y.max(0.0) as usize).min(img.h - 1),
+            ),
+        );
+        if sum(p) < sum(best) {
+            best = p;
+        }
+    }
+    best
+}
+
+impl Spot {
+    fn at_pixel(self) -> (usize, usize) {
+        (self.at.x as usize, self.at.y as usize)
+    }
 }
 
 /// Blau wie die Fläche (beleuchtet): Blau deutlich über Rot und Grün.
@@ -293,37 +320,43 @@ fn is_white(p: [u8; 4]) -> bool {
     p[0] >= 240 && p[1] >= 240 && p[2] >= 240
 }
 
-/// Pixelstellen entlang der Mitte der verdeckten Kante (20 % bis 80 %, je etwa ein Pixel).
-fn hidden_samples(cam: &OrbitCamera, probes: &Probes) -> Vec<(usize, usize)> {
-    let screen = |p: Vec3| cam.project(p, Vec2::splat(SIZE as f32)).unwrap();
-    let visible: Vec<(Vec2, Vec2)> = probes
-        .visible
+/// Abstand von `q` zur Strecke `a`–`b` im Bild.
+fn segment_distance(q: Vec2, (a, b): (Vec2, Vec2)) -> f32 {
+    let d = b - a;
+    let t = ((q - a).dot(d) / d.length_squared().max(1e-9)).clamp(0.0, 1.0);
+    q.distance(a + d * t)
+}
+
+/// Bildstellen (je etwa ein Pixel) entlang der verdeckten Strecken `hidden`, die mindestens
+/// 3 px von allen sichtbaren Strecken `visible` entfernt liegen. Je Kantenzug in `hidden` wird
+/// der mit den meisten solchen Stellen genommen.
+fn clear_samples(shot: &Shot, hidden: &[Vec<(Vec3, Vec3)>], visible: &[(Vec3, Vec3)]) -> Vec<Spot> {
+    let visible: Vec<(Vec2, Vec2)> = visible
         .iter()
-        .map(|&(a, b)| (screen(a), screen(b)))
+        .map(|&(a, b)| (shot.screen(a), shot.screen(b)))
         .collect();
-    // Abstand zur nächsten sichtbaren Kante im Bild.
     let clearance = |q: Vec2| {
         visible
             .iter()
-            .map(|&(a, b)| {
-                let d = b - a;
-                let t = ((q - a).dot(d) / d.length_squared()).clamp(0.0, 1.0);
-                q.distance(a + d * t)
-            })
+            .map(|&s| segment_distance(q, s))
             .fold(f32::MAX, f32::min)
     };
-    // Die verdeckte Kante mit den meisten Stellen fern aller sichtbaren Kanten.
-    let samples = probes
-        .hidden
+    let samples = hidden
         .iter()
-        .map(|&(a, b)| {
-            let len = screen(a).distance(screen(b)).ceil() as usize;
-            (0..=len)
-                .map(|i| a.lerp(b, i as f32 / len.max(1) as f32))
-                .map(screen)
-                .filter(|&q| clearance(q) >= 3.0)
-                .map(|q| (q.x as usize, q.y as usize))
-                .collect::<Vec<_>>()
+        .map(|chain| {
+            let mut out: Vec<Spot> = Vec::new();
+            for &(a, b) in chain {
+                let (sa, sb) = (shot.screen(a), shot.screen(b));
+                let dir = (sb - sa).normalize_or_zero();
+                let len = sa.distance(sb).ceil() as usize;
+                for i in 0..len {
+                    let q = shot.screen(a.lerp(b, i as f32 / len as f32));
+                    if clearance(q) >= 3.0 {
+                        out.push(Spot { at: q, dir });
+                    }
+                }
+            }
+            out
         })
         .max_by_key(Vec::len)
         .unwrap();
@@ -335,17 +368,83 @@ fn hidden_samples(cam: &OrbitCamera, probes: &Probes) -> Vec<(usize, usize)> {
     samples
 }
 
-fn visible_mid(cam: &OrbitCamera, probes: &Probes) -> (usize, usize) {
-    let (a, b) = probes.front;
-    pixel_of(cam, a.lerp(b, 0.5))
+/// Prüfstellen des Würfels in Weltkoordinaten.
+struct Probes {
+    /// Mitte der Oberseite (sichtbare Fläche, fern aller Kanten).
+    face: Vec3,
+    /// Die drei verdeckten Kanten an der hinteren unteren linken Ecke, je ein Kantenzug.
+    hidden: Vec<Vec<(Vec3, Vec3)>>,
+    /// Die neun sichtbaren Kanten.
+    visible: Vec<(Vec3, Vec3)>,
+    /// Sichtbare Kante von der vorderen oberen Ecke nach unten.
+    front: (Vec3, Vec3),
 }
 
-/// Die Stichproben der verdeckten Kante: (Mitte, dunkelstes 3×3) je Stelle.
-fn along_hidden(pixels: &[[u8; 4]], cam: &OrbitCamera, probes: &Probes) -> Vec<([u8; 4], [u8; 4])> {
-    hidden_samples(cam, probes)
-        .into_iter()
-        .map(|q| (at(pixels, q), darkest(pixels, q)))
-        .collect()
+fn cube_probes(mesh: &Mesh) -> Probes {
+    let (lo, hi) = bounds(mesh);
+    let corner = |i: usize| {
+        Vec3::new(
+            if i & 1 == 0 { lo.x } else { hi.x },
+            if i & 2 == 0 { lo.y } else { hi.y },
+            if i & 4 == 0 { lo.z } else { hi.z },
+        )
+    };
+    // Ecke 2 = (lo.x, hi.y, lo.z) liegt dem Auge am fernsten.
+    let (mut hidden, mut visible) = (Vec::new(), Vec::new());
+    for i in 0..8usize {
+        for bit in [1usize, 2, 4] {
+            let j = i | bit;
+            if j != i {
+                let edge = (corner(i), corner(j));
+                if i == 2 || j == 2 {
+                    hidden.push(vec![edge]);
+                } else {
+                    visible.push(edge);
+                }
+            }
+        }
+    }
+    Probes {
+        face: Vec3::new((lo.x + hi.x) * 0.5, (lo.y + hi.y) * 0.5, hi.z),
+        hidden,
+        visible,
+        front: (Vec3::new(hi.x, lo.y, hi.z), Vec3::new(hi.x, lo.y, lo.z)),
+    }
+}
+
+/// Der Würfel im Stil `style`, 64×64, samt Prüfstellen.
+fn render(style: VisualStyle) -> Option<(Shot, Probes)> {
+    let mesh = cube();
+    let shot = shoot(style, &mesh, SIZE, SIZE)?;
+    Some((shot, cube_probes(&mesh)))
+}
+
+/// Stellen (je etwa ein Pixel) entlang der verdeckten Würfelkante mit den meisten Stellen fern
+/// aller sichtbaren Kanten (mindestens 3 px Abstand).
+fn hidden_samples(shot: &Shot, probes: &Probes) -> Vec<Spot> {
+    clear_samples(shot, &probes.hidden, &probes.visible)
+}
+
+fn visible_mid(shot: &Shot, probes: &Probes) -> (usize, usize) {
+    let (a, b) = probes.front;
+    shot.pixel_of(a.lerp(b, 0.5))
+}
+
+/// Strichmuster auf weißem Grund (Drahtgitter): Striche (quer zur Linie nicht weiß, aber nur
+/// gedämpft grau) und Lücken (quer zur Linie alles weiß, [`across`]) wechseln sich ab. Eine
+/// durchgehende Linie hätte keine Lücke, auch nicht bei Kantenglättung.
+fn assert_dashed_on_white(img: &Image, samples: &[Spot]) {
+    let dark: Vec<[u8; 4]> = samples.iter().map(|&q| across(img, q)).collect();
+    let dashes: Vec<[u8; 4]> = dark.iter().copied().filter(|p| !is_white(*p)).collect();
+    let gaps = dark.iter().filter(|p| is_white(**p)).count();
+    assert!(!dashes.is_empty(), "dashes along the hidden edge: {dark:?}");
+    assert!(gaps > 0, "gaps along the hidden edge: {dark:?}");
+    for p in &dashes {
+        assert!(
+            sum(*p) >= 3 * 90,
+            "dashes are dimmed grey, not black: {p:?}"
+        );
+    }
 }
 
 #[test]
@@ -355,60 +454,57 @@ fn default_style_is_shaded_visible_edges() {
 
 #[test]
 fn shaded_has_no_edges() {
-    let Some((pixels, cam, probes)) = render(VisualStyle::Shaded) else {
+    let Some((shot, probes)) = render(VisualStyle::Shaded) else {
         return;
     };
-    let f = at(&pixels, pixel_of(&cam, probes.face));
+    let f = at(&shot.img, shot.pixel_of(probes.face));
     assert!(is_blue(f), "face is blue: {f:?}");
-    for (centre, dark) in along_hidden(&pixels, &cam, &probes) {
-        assert!(is_blue(dark), "no hidden edge: {centre:?} / {dark:?}");
+    for q in hidden_samples(&shot, &probes) {
+        let dark = darkest(&shot.img, q.at_pixel());
+        assert!(is_blue(dark), "no hidden edge: {dark:?}");
     }
-    let v = darkest(&pixels, visible_mid(&cam, &probes));
+    let v = darkest(&shot.img, visible_mid(&shot, &probes));
     assert!(is_blue(v), "no visible edge either: {v:?}");
 }
 
 #[test]
 fn shaded_visible_edges_hides_hidden() {
-    let Some((pixels, cam, probes)) = render(VisualStyle::ShadedVisibleEdges) else {
+    let Some((shot, probes)) = render(VisualStyle::ShadedVisibleEdges) else {
         return;
     };
-    for (centre, dark) in along_hidden(&pixels, &cam, &probes) {
-        assert!(
-            is_blue(dark),
-            "hidden edge stays hidden: {centre:?} / {dark:?}"
-        );
+    for q in hidden_samples(&shot, &probes) {
+        let dark = darkest(&shot.img, q.at_pixel());
+        assert!(is_blue(dark), "hidden edge stays hidden: {dark:?}");
     }
-    let v = darkest(&pixels, visible_mid(&cam, &probes));
+    let v = darkest(&shot.img, visible_mid(&shot, &probes));
     assert!(sum(v) < 150, "visible edge is dark: {v:?}");
 }
 
 #[test]
 fn shaded_hidden_edges_are_dashed() {
-    let Some((reference, ..)) = render(VisualStyle::Shaded) else {
+    let Some((reference, _)) = render(VisualStyle::Shaded) else {
         return;
     };
-    let Some((pixels, cam, probes)) = render(VisualStyle::ShadedHiddenEdges) else {
+    let Some((shot, probes)) = render(VisualStyle::ShadedHiddenEdges) else {
         return;
     };
-    let samples = hidden_samples(&cam, &probes);
-    // Dunkler als die Fläche an derselben Stelle ohne Kanten (Paare: mit Kante, ohne).
-    let darker: Vec<([u8; 4], [u8; 4])> = samples
+    let samples = hidden_samples(&shot, &probes);
+    // Je Stelle (mit Kante, ohne Kante), jeweils das dunkelste quer zur Linie.
+    let pairs: Vec<([u8; 4], [u8; 4])> = samples
         .iter()
-        .map(|&q| (darkest(&pixels, q), darkest(&reference, q)))
+        .map(|&q| (across(&shot.img, q), across(&reference.img, q)))
+        .collect();
+    let darker: Vec<_> = pairs
+        .iter()
         .filter(|(p, r)| sum(*p) + 40 < sum(*r))
         .collect();
-    let blue = samples
-        .iter()
-        .filter(|&&q| at(&pixels, q) == at(&reference, q) && is_blue(at(&pixels, q)))
-        .count();
+    // Lücke: quer zur Linie so hell wie ohne Kante; eine durchgehende Linie hätte keine.
+    let gaps = pairs.iter().filter(|(p, r)| sum(*p) + 6 >= sum(*r)).count();
     assert!(
         !darker.is_empty(),
-        "some pixels along the hidden edge are darker"
+        "some pixels along the hidden edge are darker: {pairs:?}"
     );
-    assert!(
-        blue > 0,
-        "some pixels along the hidden edge stay blue (gaps)"
-    );
+    assert!(gaps > 0, "gaps along the hidden edge: {pairs:?}");
     // Schwarz voll deckend ginge gegen 0; mit `HIDDEN_ALPHA` bleibt mindestens die Hälfte der
     // Fläche (etwas Spiel für die Kantenglättung).
     for (p, r) in &darker {
@@ -417,66 +513,95 @@ fn shaded_hidden_edges_are_dashed() {
             "hidden edge is blended, not black: {p:?} over {r:?}"
         );
     }
-    let v = darkest(&pixels, visible_mid(&cam, &probes));
+    let v = darkest(&shot.img, visible_mid(&shot, &probes));
     assert!(sum(v) < 150, "visible edge is dark: {v:?}");
 }
 
 #[test]
 fn wireframe_shows_hidden_solid() {
-    let Some((pixels, cam, probes)) = render(VisualStyle::Wireframe) else {
+    let Some((shot, probes)) = render(VisualStyle::Wireframe) else {
         return;
     };
-    let f = at(&pixels, pixel_of(&cam, probes.face));
+    let f = at(&shot.img, shot.pixel_of(probes.face));
     assert!(is_white(f), "no face colour: {f:?}");
-    for (centre, dark) in along_hidden(&pixels, &cam, &probes) {
-        assert!(
-            sum(dark) < LINE_SUM,
-            "hidden edge solid and dark: {centre:?} / {dark:?}"
-        );
+    for q in hidden_samples(&shot, &probes) {
+        let dark = darkest(&shot.img, q.at_pixel());
+        assert!(sum(dark) < LINE_SUM, "hidden edge solid and dark: {dark:?}");
     }
-    let v = darkest(&pixels, visible_mid(&cam, &probes));
+    let v = darkest(&shot.img, visible_mid(&shot, &probes));
     assert!(sum(v) < LINE_SUM, "visible edge is dark: {v:?}");
 }
 
 #[test]
 fn wireframe_hidden_edges_dashed_on_background() {
-    let Some((pixels, cam, probes)) = render(VisualStyle::WireframeHiddenEdges) else {
+    let Some((shot, probes)) = render(VisualStyle::WireframeHiddenEdges) else {
         return;
     };
-    let f = at(&pixels, pixel_of(&cam, probes.face));
+    let f = at(&shot.img, shot.pixel_of(probes.face));
     assert!(is_white(f), "no face colour: {f:?}");
-    let samples = along_hidden(&pixels, &cam, &probes);
-    let grey: Vec<[u8; 4]> = samples
-        .iter()
-        .map(|s| s.1)
-        .filter(|p| !is_white(*p))
-        .collect();
-    let white = samples.iter().filter(|s| is_white(s.0)).count();
-    assert!(!grey.is_empty(), "dashes along the hidden edge");
-    assert!(white > 0, "gaps along the hidden edge");
-    for p in &grey {
-        assert!(
-            sum(*p) >= 3 * 90,
-            "dashes are dimmed grey, not black: {p:?}"
-        );
-    }
-    let v = darkest(&pixels, visible_mid(&cam, &probes));
+    assert_dashed_on_white(&shot.img, &hidden_samples(&shot, &probes));
+    let v = darkest(&shot.img, visible_mid(&shot, &probes));
     assert!(sum(v) < LINE_SUM, "visible edge is dark: {v:?}");
 }
 
 #[test]
 fn wireframe_visible_edges_hides_hidden() {
-    let Some((pixels, cam, probes)) = render(VisualStyle::WireframeVisibleEdges) else {
+    let Some((shot, probes)) = render(VisualStyle::WireframeVisibleEdges) else {
         return;
     };
-    let f = at(&pixels, pixel_of(&cam, probes.face));
+    let f = at(&shot.img, shot.pixel_of(probes.face));
     assert!(is_white(f), "no face colour: {f:?}");
-    for (centre, dark) in along_hidden(&pixels, &cam, &probes) {
-        assert!(
-            is_white(dark),
-            "hidden edge stays hidden: {centre:?} / {dark:?}"
-        );
+    for q in hidden_samples(&shot, &probes) {
+        let dark = darkest(&shot.img, q.at_pixel());
+        assert!(is_white(dark), "hidden edge stays hidden: {dark:?}");
     }
-    let v = darkest(&pixels, visible_mid(&cam, &probes));
+    let v = darkest(&shot.img, visible_mid(&shot, &probes));
     assert!(sum(v) < LINE_SUM, "visible edge is dark: {v:?}");
+}
+
+/// Nicht quadratisches Bild (128×64): Das Strichmuster rechnet mit Breite und Höhe.
+#[test]
+fn hidden_edges_dashed_in_a_wide_viewport() {
+    let mesh = cube();
+    let Some(shot) = shoot(VisualStyle::WireframeHiddenEdges, &mesh, 2 * SIZE, SIZE) else {
+        return;
+    };
+    let probes = cube_probes(&mesh);
+    assert_dashed_on_white(&shot.img, &hidden_samples(&shot, &probes));
+}
+
+/// Ein verdeckter Kreisbogen aus vielen kurzen Strecken (kürzer als ein Strich) ist trotzdem
+/// gestrichelt: Das Muster läuft entlang des Kantenzugs weiter, statt je Strecke neu zu
+/// beginnen (wie in Fusion).
+#[test]
+fn hidden_circle_is_dashed_along_the_arc() {
+    let mesh = cylinder();
+    let Some(shot) = shoot(VisualStyle::WireframeHiddenEdges, &mesh, SIZE, SIZE) else {
+        return;
+    };
+    // Bodenrand (z = 0): hintere Hälfte verdeckt, vordere sichtbar; alle anderen Kanten sichtbar.
+    let back = Vec2::new(-TO_CAMERA.x, -TO_CAMERA.y).normalize();
+    let (mut hidden, mut visible, mut short) = (Vec::new(), Vec::new(), 0usize);
+    for line in &mesh.edge_lines {
+        let bottom = line.points.iter().all(|p| p.z.abs() < 1e-6);
+        for seg in line.points.windows(2) {
+            let (a, b) = (seg[0].as_vec3(), seg[1].as_vec3());
+            let mid = (a + b) * 0.5;
+            if bottom && Vec2::new(mid.x, mid.y).dot(back) > 0.3 {
+                if shot.screen(a).distance(shot.screen(b)) < HIDDEN_DASH_PX {
+                    short += 1;
+                }
+                hidden.push((a, b));
+            } else {
+                visible.push((a, b));
+            }
+        }
+    }
+    assert!(
+        short * 2 > hidden.len(),
+        "most hidden segments are shorter than a dash: {short} of {}",
+        hidden.len()
+    );
+    let samples = clear_samples(&shot, &[hidden], &visible);
+    assert_dashed_on_white(&shot.img, &samples);
 }

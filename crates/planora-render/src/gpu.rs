@@ -622,29 +622,40 @@ struct HiddenLineVertex {
     pos: [f32; 3],
     other: [f32; 3],
     color: [f32; 4],
+    /// Weltlänge vom Anfang des Kantenzugs bis zum Anfang dieser Strecke (bei beiden Ecken
+    /// gleich): das Strichmuster läuft so über die kurzen Strecken eines Bogens weiter.
+    start: f32,
 }
 
 /// Die Ecken der verdeckten Kanten aus der Linienliste der Körperkanten (Paare von Ecken).
+/// Beginnt eine Strecke genau am Ende der vorigen, gehört sie zum selben Kantenzug
+/// (`scene.rs` legt die Strecken einer Kante so hintereinander) und `start` zählt weiter;
+/// sonst beginnt ein neuer Zug bei 0.
 fn hidden_line_vertices(lines: &[LineVertex]) -> Vec<HiddenLineVertex> {
-    lines
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .flat_map(|&[a, b]| {
-            [
-                HiddenLineVertex {
-                    pos: a.position,
-                    other: b.position,
-                    color: a.color,
-                },
-                HiddenLineVertex {
-                    pos: b.position,
-                    other: a.position,
-                    color: b.color,
-                },
-            ]
-        })
-        .collect()
+    let mut previous_end: Option<[f32; 3]> = None;
+    let mut length = 0.0f32;
+    let mut out = Vec::with_capacity(lines.len());
+    for &[a, b] in lines.as_chunks::<2>().0 {
+        if previous_end != Some(a.position) {
+            length = 0.0;
+        }
+        let start = length;
+        length += glam::Vec3::from(b.position).distance(glam::Vec3::from(a.position));
+        previous_end = Some(b.position);
+        out.push(HiddenLineVertex {
+            pos: a.position,
+            other: b.position,
+            color: a.color,
+            start,
+        });
+        out.push(HiddenLineVertex {
+            pos: b.position,
+            other: a.position,
+            color: b.color,
+            start,
+        });
+    }
+    out
 }
 
 /// Tiefe der Körperkanten ohne Schreiben: `LessEqual` für sichtbare, `Always` im Drahtgitter
@@ -657,6 +668,16 @@ fn line_depth_stencil(depth_compare: wgpu::CompareFunction) -> wgpu::DepthStenci
         stencil: no_stencil(),
         bias: wgpu::DepthBiasState::default(),
     }
+}
+
+/// Tiefe der Körperkanten im Stil „Drahtgitter“: ohne Prüfung, alle Kanten durchgezogen.
+fn line_always_depth_stencil() -> wgpu::DepthStencilState {
+    line_depth_stencil(wgpu::CompareFunction::Always)
+}
+
+/// Tiefe der verdeckten Kanten: nur wo eine Fläche davor liegt.
+fn hidden_line_depth_stencil() -> wgpu::DepthStencilState {
+    line_depth_stencil(wgpu::CompareFunction::Greater)
 }
 
 /// Ziel der Flächen in den Drahtgitterstilen: nur Tiefe, keine Farbe.
@@ -1176,7 +1197,6 @@ pub fn analysis_pipeline_for_timing(
     )
 }
 
-/// Pipelines des Querschnitts; billig, sie entstehen im ersten Bild mit Schnitt.
 /// Pipelines der Darstellungsstile außer der Vorgabe (TP 8, Spec §5.6), im ersten Bild mit
 /// einem solchen Stil gebaut ([`GpuScene::ensure_style`]).
 struct StylePipelines {
@@ -1188,6 +1208,7 @@ struct StylePipelines {
     hidden_line: wgpu::RenderPipeline,
 }
 
+/// Pipelines des Querschnitts; billig, sie entstehen im ersten Bild mit Schnitt.
 struct CapPipelines {
     /// Körper im Stencil markieren, dann das Rechteck füllen ([`crate::cap`]).
     cap_mark: wgpu::RenderPipeline,
@@ -1403,7 +1424,7 @@ impl LazySource {
                 topology: wgpu::PrimitiveTopology::LineList,
                 ..Default::default()
             },
-            depth_stencil: Some(line_depth_stencil(wgpu::CompareFunction::Always)),
+            depth_stencil: Some(line_always_depth_stencil()),
             multisample,
             multiview_mask: None,
             cache: cache_ref,
@@ -1420,7 +1441,8 @@ impl LazySource {
                     attributes: &wgpu::vertex_attr_array![
                         0 => Float32x3,
                         1 => Float32x3,
-                        2 => Float32x4
+                        2 => Float32x4,
+                        3 => Float32
                     ],
                 })],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
@@ -1439,7 +1461,7 @@ impl LazySource {
                 topology: wgpu::PrimitiveTopology::LineList,
                 ..Default::default()
             },
-            depth_stencil: Some(line_depth_stencil(wgpu::CompareFunction::Greater)),
+            depth_stencil: Some(hidden_line_depth_stencil()),
             multisample,
             multiview_mask: None,
             cache: cache_ref,
@@ -2556,11 +2578,6 @@ impl GpuScene {
             bytemuck::cast_slice(&scene.line_vertices),
             wgpu::BufferUsages::VERTEX,
         );
-        let hidden_line_buffer = buffer(
-            "planora-hidden-line-vertices",
-            bytemuck::cast_slice(&hidden_line_vertices(&scene.line_vertices)),
-            wgpu::BufferUsages::VERTEX,
-        );
 
         // Ohne passende Puffer bzw. bei nicht darstellbarer Anzahl wird der Teil nicht gezeichnet.
         match (
@@ -2583,8 +2600,8 @@ impl GpuScene {
             (Some(lvb), Ok(count)) => {
                 self.line_vertex_buffer = Some(lvb);
                 self.line_vertex_count = count;
-                // Verdeckte Kanten nur zusammen mit den sichtbaren (gleiche Eckenzahl).
-                self.hidden_line_buffer = hidden_line_buffer;
+                // Verdeckte Kanten erst, wenn ein Stil sie zeigt ([`GpuScene::ensure_hidden_lines`]).
+                self.hidden_line_buffer = None;
             }
             _ => {
                 self.line_vertex_buffer = None;
@@ -2631,6 +2648,11 @@ impl GpuScene {
         self.style = cb.style;
         if style_needs_pipelines(cb.style) {
             self.ensure_style(device);
+        }
+        // Noch in `prepare`, also vor dem Zeichnen: kein Bild ohne verdeckte Kanten nach dem
+        // Umschalten.
+        if cb.style.hidden_edges() == HiddenEdges::Dashed {
+            self.ensure_hidden_lines(device, &cb.scene);
         }
         // Die Analyse-Pipelines kommen je Gruppe aus dem Hintergrund ([`GpuScene::install`]);
         // der Faden baut die gewünschten Arten zuerst. Bis eine Gruppe da ist, zeichnet das Bild
@@ -2839,6 +2861,27 @@ impl GpuScene {
         let cache = self.pipeline_cache.as_ref().map(|c| &c.cache);
         self.style_pipelines = Some(self.lazy_source.build_style(device, cache));
         self.save_pipeline_cache();
+    }
+
+    /// Legt den Puffer der verdeckten Kanten zur hochgeladenen Szene an, falls noch nicht da
+    /// (nur in Stilen mit gestrichelten verdeckten Kanten; die Vorgabe braucht ihn nicht).
+    fn ensure_hidden_lines(&mut self, device: &wgpu::Device, scene: &SceneData) {
+        if self.hidden_line_buffer.is_some() || self.line_vertex_buffer.is_none() {
+            return;
+        }
+        let vertices = hidden_line_vertices(&scene.line_vertices);
+        let bytes: &[u8] = bytemuck::cast_slice(&vertices);
+        if !buffer_fits(bytes.len(), device.limits().max_buffer_size) {
+            eprintln!("Warning: hidden edges too large for the graphics card, not drawn");
+            return;
+        }
+        self.hidden_line_buffer = Some(device.create_buffer_init(
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("planora-hidden-line-vertices"),
+                contents: bytes,
+                usage: wgpu::BufferUsages::VERTEX,
+            },
+        ));
     }
 
     /// Schreibt den Pipeline-Cache nach einem späten Bau auf die Platte.
@@ -4072,6 +4115,8 @@ mod tests {
         let out =
             super::hidden_line_vertices(&[v(1.0, 0.1), v(2.0, 0.2), v(3.0, 0.3), v(4.0, 0.4)]);
         assert_eq!(out.len(), 4);
+        // Zwei getrennte Strecken: jede beginnt bei 0.
+        assert_eq!(out.iter().map(|v| v.start).collect::<Vec<_>>(), [0.0; 4]);
         assert_eq!(
             (out[0].pos[0], out[0].other[0], out[0].color[0]),
             (1.0, 2.0, 0.1)
@@ -4082,23 +4127,50 @@ mod tests {
         );
         assert_eq!((out[2].pos[0], out[2].other[0]), (3.0, 4.0));
         assert_eq!((out[3].pos[0], out[3].other[0]), (4.0, 3.0));
-        // Attribute 0 => Float32x3, 1 => Float32x3, 2 => Float32x4.
+        // Attribute 0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32.
         assert_eq!(std::mem::offset_of!(super::HiddenLineVertex, other), 12);
         assert_eq!(std::mem::offset_of!(super::HiddenLineVertex, color), 24);
-        assert_eq!(std::mem::size_of::<super::HiddenLineVertex>(), 40);
+        assert_eq!(std::mem::offset_of!(super::HiddenLineVertex, start), 40);
+        assert_eq!(std::mem::size_of::<super::HiddenLineVertex>(), 44);
     }
 
-    /// Tiefe der Stil-Pipelines (Spec §5.6): Flächen im Drahtgitter nur Tiefe wie die Flächen,
-    /// Kanten nicht schreibend, verdeckte nur hinter den Flächen, Drahtgitter ohne Prüfung.
+    /// Ein Kantenzug (Strecken hintereinander, Ende = nächster Anfang) zählt seine Länge weiter,
+    /// ein neuer Zug beginnt wieder bei 0.
+    #[test]
+    fn hidden_line_start_accumulates_along_a_chain() {
+        use crate::LineVertex;
+        let v = |x: f32, y: f32| LineVertex {
+            position: [x, y, 0.0],
+            color: [0.0, 0.0, 0.0, 1.0],
+        };
+        let lines = [
+            v(0.0, 0.0),
+            v(3.0, 0.0),
+            v(3.0, 0.0),
+            v(3.0, 4.0),
+            v(3.0, 4.0),
+            v(0.0, 0.0),
+            // Neuer Zug: beginnt nicht am Ende des vorigen.
+            v(9.0, 9.0),
+            v(9.0, 8.0),
+        ];
+        let starts: Vec<f32> = super::hidden_line_vertices(&lines)
+            .iter()
+            .map(|v| v.start)
+            .collect();
+        assert_eq!(starts, [0.0, 0.0, 3.0, 3.0, 7.0, 7.0, 0.0, 0.0]);
+    }
+
+    /// Tiefe der Stil-Pipelines (Spec §5.6), wie `build_style` sie nimmt: Flächen im
+    /// Drahtgitter nur Tiefe wie die Flächen, Kanten nicht schreibend, verdeckte nur hinter den
+    /// Flächen, Drahtgitter ohne Prüfung.
     #[test]
     fn style_pipelines_depth_and_colour() {
         use egui_wgpu::wgpu::{ColorWrites, CompareFunction, TextureFormat};
-        for compare in [
-            CompareFunction::LessEqual,
-            CompareFunction::Always,
-            CompareFunction::Greater,
+        for (state, compare) in [
+            (super::line_always_depth_stencil(), CompareFunction::Always),
+            (super::hidden_line_depth_stencil(), CompareFunction::Greater),
         ] {
-            let state = super::line_depth_stencil(compare);
             assert_eq!(state.format, super::DEPTH_FORMAT);
             assert_eq!(state.depth_write_enabled, Some(false));
             assert_eq!(state.depth_compare, Some(compare));
