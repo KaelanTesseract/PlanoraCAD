@@ -145,9 +145,15 @@ fn grid_sketch(n: usize) -> Sketch {
 
 fn frame(s: &AppState, strokes: &mut Vec<StrokeVertex>) -> usize {
     strokes.clear();
-    let view = stroke_view(s, SCREEN, PPP);
+    let view = stroke_view(s, s.camera(), SCREEN, PPP);
     sketch_view::finished_sketch_strokes(s, &view, strokes);
-    let shapes = sketch_view::finished_sketch_shapes(s, SCREEN);
+    let shapes = sketch_view::finished_sketch_shapes(
+        s,
+        &planora_app::view_panes::PaneView {
+            camera: *s.camera(),
+            rect: SCREEN,
+        },
+    );
     shapes.len() + strokes.len()
 }
 

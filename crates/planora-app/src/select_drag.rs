@@ -18,6 +18,7 @@
 //! das Ergebnis geht mit dem Modus an das Feld, die Modellauswahl bleibt. Die Vorschau zeigt nach
 //! derselben Regel, was das Feld bekäme (Profile in der Hervorhebung der Profilwahl).
 
+use crate::view_panes::PaneView;
 use std::time::{Duration, Instant};
 
 use egui::{Pos2, Rect, Shape, Stroke, pos2};
@@ -113,15 +114,21 @@ impl AppState {
     ) -> (Vec<Pick>, Vec<usize>) {
         match target {
             None => (
-                window_select::find(self, viewport, region, &self.tools.filter),
+                window_select::find(self, self.camera(), viewport, region, &self.tools.filter),
                 Vec::new(),
             ),
             Some(FieldKind::Profiles(sk)) => (
                 Vec::new(),
-                window_select::find_profiles(self, viewport, region, sk),
+                window_select::find_profiles(self, self.camera(), viewport, region, sk),
             ),
             Some(kind) => (
-                window_select::find(self, viewport, region, &self.field_filter(kind)),
+                window_select::find(
+                    self,
+                    self.camera(),
+                    viewport,
+                    region,
+                    &self.field_filter(kind),
+                ),
                 Vec::new(),
             ),
         }
@@ -480,7 +487,8 @@ pub fn input(
 
 /// Rahmen bzw. Linienzug der laufenden Ziehauswahl wie der Auswahlrahmen der Skizze: Fläche und
 /// Rand, umschlossen durchgezogen, Kreuzung gestrichelt; Malen nur als Weg.
-pub fn shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
+pub fn shapes(state: &AppState, pv: &PaneView) -> Vec<Shape> {
+    let rect = pv.rect;
     let Some(d) = state.drag_select.as_ref().filter(|d| !d.cancelled) else {
         return Vec::new();
     };

@@ -114,8 +114,14 @@ pub fn lasso_crossing(points: &[Vec2]) -> bool {
 /// Gröbste erlaubte Art: Ist `filter.bodies` an, gibt ein getroffener Körper `Pick::Body` und
 /// keine seiner Flächen, Kanten oder Ecken. Netzkörper zählen nur als ganze Körper unter
 /// `filter.mesh_bodies`. Leer bei ungültiger Kamera, Ansicht oder Bereich.
-pub fn find(state: &AppState, viewport: Vec2, region: &Region, filter: &SelectFilter) -> Vec<Pick> {
-    let Some(ctx) = Ctx::new(state, viewport, region, filter) else {
+pub fn find(
+    state: &AppState,
+    cam: &OrbitCamera,
+    viewport: Vec2,
+    region: &Region,
+    filter: &SelectFilter,
+) -> Vec<Pick> {
+    let Some(ctx) = Ctx::new(state, cam, viewport, region, filter) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -361,6 +367,8 @@ fn choose_probes(mut cands: Vec<Cand>) -> Vec<DVec3> {
 /// Was alle Durchgänge teilen: Kamera, Bereich, Schnitte und Verdecker.
 struct Ctx<'a> {
     state: &'a AppState,
+    /// Kamera des Fensters, in dem gesucht wird.
+    cam: OrbitCamera,
     viewport: Vec2,
     view_proj: Mat4,
     inv: DMat4,
@@ -382,6 +390,7 @@ struct Ctx<'a> {
 impl<'a> Ctx<'a> {
     fn new(
         state: &'a AppState,
+        cam: &OrbitCamera,
         viewport: Vec2,
         region: &Region,
         filter: &SelectFilter,
@@ -389,12 +398,12 @@ impl<'a> Ctx<'a> {
         if !(viewport.is_finite() && viewport.x >= 1.0 && viewport.y >= 1.0) {
             return None;
         }
-        let view_proj = state.camera().view_proj();
+        let view_proj = cam.view_proj();
         if !view_proj.is_finite() {
             return None;
         }
         let inv = view_proj.as_dmat4().inverse();
-        let eye = state.camera().eye().as_dvec3();
+        let eye = cam.eye().as_dvec3();
         if !inv.is_finite() || !eye.is_finite() {
             return None;
         }
@@ -405,6 +414,7 @@ impl<'a> Ctx<'a> {
         };
         Some(Ctx {
             state,
+            cam: *cam,
             viewport,
             view_proj,
             inv,
@@ -470,7 +480,7 @@ impl<'a> Ctx<'a> {
             return false;
         }
         let along = (p - origin).dot(dir);
-        let fov = f64::from(self.state.camera().fov_y);
+        let fov = f64::from(self.cam.fov_y);
         let pixel_world = 2.0 * along.abs() * (fov * 0.5).tan() / f64::from(self.viewport.y);
         let limit = along - OCCLUSION_EPS * along.abs().max(1.0) - OCCLUSION_PX * pixel_world;
         // Nur Körper, deren Bildrechteck die Stelle enthält, können sie verdecken.
@@ -1051,6 +1061,7 @@ fn pass_canvases(ctx: &Ctx, out: &mut Vec<Pick>) {
 /// verdeckt und nicht geschnitten. Leer ohne die Skizze oder bei ungültiger Kamera.
 pub fn find_profiles(
     state: &AppState,
+    cam: &OrbitCamera,
     viewport: Vec2,
     region: &Region,
     sketch: planora_feature::FeatureId,
@@ -1061,7 +1072,7 @@ pub fn find_profiles(
         construction: false,
         ..SelectFilter::default()
     };
-    let Some(ctx) = Ctx::new(state, viewport, region, &filter) else {
+    let Some(ctx) = Ctx::new(state, cam, viewport, region, &filter) else {
         return Vec::new();
     };
     let Some(sk) = state.document.sketch_of(sketch) else {
@@ -1076,7 +1087,7 @@ pub fn find_profiles(
     };
     let inside = if ctx.crossing {
         first
-            .and_then(|p| crate::sketch_view::screen_to_sketch(state.camera(), &frame, viewport, p))
+            .and_then(|p| crate::sketch_view::screen_to_sketch(cam, &frame, viewport, p))
             .and_then(|at| extracted.profile_at(at))
     } else {
         None

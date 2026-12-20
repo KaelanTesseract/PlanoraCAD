@@ -57,7 +57,7 @@ fn scene() -> (AppState, FeatureId, PointId, CurveId) {
 /// Die GPU-Linien der fertigen Skizzen als vergleichbare Bitmuster (Ort, Farbe, Saum).
 fn strokes(s: &AppState) -> Vec<[u32; 8]> {
     let mut out: Vec<StrokeVertex> = Vec::new();
-    sketch_view::finished_sketch_strokes(s, &stroke_view(s, SCREEN, 1.0), &mut out);
+    sketch_view::finished_sketch_strokes(s, &stroke_view(s, s.camera(), SCREEN, 1.0), &mut out);
     out.iter()
         .map(|v| {
             let [x, y, z] = v.ndc;
@@ -90,7 +90,13 @@ fn sampling_runs_once_per_sketch_state() {
     );
     for _ in 0..5 {
         assert_eq!(strokes(&s), first, "jedes Bild gleich");
-        let _ = sketch_view::finished_sketch_shapes(&s, SCREEN);
+        let _ = sketch_view::finished_sketch_shapes(
+            &s,
+            &planora_app::view_panes::PaneView {
+                camera: *s.camera(),
+                rect: SCREEN,
+            },
+        );
         let _ = select(&s, DVec3::new(10.0, 0.0, 0.0));
     }
     assert_eq!(

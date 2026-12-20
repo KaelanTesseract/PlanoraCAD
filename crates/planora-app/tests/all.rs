@@ -320,6 +320,8 @@ mod nonmanifold_app;
 mod nurbs_app;
 #[path = "open_sketch_strokes.rs"]
 mod open_sketch_strokes;
+#[path = "pane_camera_param.rs"]
+mod pane_camera_param;
 #[path = "parameter_state.rs"]
 mod parameter_state;
 #[path = "parameter_ui.rs"]

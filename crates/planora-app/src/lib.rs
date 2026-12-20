@@ -252,7 +252,7 @@ pub mod testing {
     /// GPU-Linien und -Flächen der geöffneten Skizze im Viewport `rect` bei 1 Pixel je Punkt.
     pub fn open_strokes(state: &crate::state::AppState, rect: egui::Rect) -> Vec<StrokeVertex> {
         let mut out = Vec::new();
-        let view = crate::viewport::stroke_view(state, rect, 1.0);
+        let view = crate::viewport::stroke_view(state, state.camera(), rect, 1.0);
         crate::sketch_view::open_sketch_strokes(state, &view, &mut out);
         out
     }
@@ -282,7 +282,7 @@ pub mod testing {
     /// GPU-Linien und -Flächen der fertigen Skizzen im Viewport `rect` bei 1 Pixel je Punkt.
     pub fn finished_strokes(state: &crate::state::AppState, rect: egui::Rect) -> Vec<StrokeVertex> {
         let mut out = Vec::new();
-        let view = crate::viewport::stroke_view(state, rect, 1.0);
+        let view = crate::viewport::stroke_view(state, state.camera(), rect, 1.0);
         crate::sketch_view::finished_sketch_strokes(state, &view, &mut out);
         out
     }
@@ -290,7 +290,7 @@ pub mod testing {
     /// GPU-Flächen und -Ränder der Konstruktionsebenen im Viewport `rect` bei 1 Pixel je Punkt.
     pub fn plane_strokes(state: &crate::state::AppState, rect: egui::Rect) -> Vec<StrokeVertex> {
         let mut out = Vec::new();
-        let view = crate::viewport::stroke_view(state, rect, 1.0);
+        let view = crate::viewport::stroke_view(state, state.camera(), rect, 1.0);
         crate::sketch_view::plane_strokes(state, &view, &mut out);
         out
     }
@@ -298,7 +298,7 @@ pub mod testing {
     /// GPU-Linien der Konstruktionsachsen im Viewport `rect` bei 1 Pixel je Punkt.
     pub fn axis_strokes(state: &crate::state::AppState, rect: egui::Rect) -> Vec<StrokeVertex> {
         let mut out = Vec::new();
-        let view = crate::viewport::stroke_view(state, rect, 1.0);
+        let view = crate::viewport::stroke_view(state, state.camera(), rect, 1.0);
         crate::sketch_view::construction_axis_strokes(state, &view, &mut out);
         out
     }

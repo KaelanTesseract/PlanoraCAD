@@ -542,10 +542,29 @@ fn not_selectable_canvas_is_clicked_through() {
     assert_eq!(s.canvas_click_at(left, VIEW), None, "Alpha 0 zählt nicht");
     // Überfahren hebt die Leinwand hervor (Rahmen), wie der Klick.
     let rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(W, H));
-    assert!(planora_app::canvas::canvas_outlines(&s, rect).is_empty());
+    assert!(
+        planora_app::canvas::canvas_outlines(
+            &s,
+            &planora_app::view_panes::PaneView {
+                camera: *s.camera(),
+                rect
+            }
+        )
+        .is_empty()
+    );
     assert!(s.hover_canvas(right, VIEW));
     assert_eq!(s.canvas_hover, Some(id));
-    assert_eq!(planora_app::canvas::canvas_outlines(&s, rect).len(), 1);
+    assert_eq!(
+        planora_app::canvas::canvas_outlines(
+            &s,
+            &planora_app::view_panes::PaneView {
+                camera: *s.camera(),
+                rect
+            }
+        )
+        .len(),
+        1
+    );
     assert!(
         !s.hover_canvas(left, VIEW),
         "durchsichtig: keine Hervorhebung"

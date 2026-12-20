@@ -3817,6 +3817,11 @@ impl AppState {
         self.pick_with(cursor, viewport, PickFilter::SELECT)
     }
 
+    /// Wie [`AppState::pick`] mit der Kamera `cam` eines Ansichtsfensters statt der aktiven.
+    pub fn pick_in(&self, cam: &OrbitCamera, cursor: Vec2, viewport: Vec2) -> Option<Pick> {
+        self.pick_with_in(cam, cursor, viewport, PickFilter::SELECT)
+    }
+
     /// Was ein Klick in der 3D-Ansicht trifft: beim Markieren von Kanten (Dialoge Abrunden und
     /// Fase, [`AppState::edge_picking`]) nur Flächen und Kanten, damit keine Ebene die Kanten
     /// dahinter verdeckt; sonst wie [`AppState::pick`].
@@ -3861,15 +3866,27 @@ impl AppState {
     /// Querschnitt ([`AppState::active_cuts`]) zählt von den Körpern nur, was keiner der beiden
     /// wegschneidet.
     pub fn pick_with(&self, cursor: Vec2, viewport: Vec2, filter: PickFilter) -> Option<Pick> {
+        self.pick_with_in(self.camera(), cursor, viewport, filter)
+    }
+
+    /// Wie [`AppState::pick_with`] mit der Kamera `cam` eines Ansichtsfensters statt der
+    /// aktiven.
+    pub fn pick_with_in(
+        &self,
+        cam: &OrbitCamera,
+        cursor: Vec2,
+        viewport: Vec2,
+        filter: PickFilter,
+    ) -> Option<Pick> {
         if viewport.x < 1.0 || viewport.y < 1.0 {
             return None;
         }
-        let nearest_face = self.nearest_face_hit(cursor, viewport);
+        let nearest_face = self.nearest_face_hit(cam, cursor, viewport);
         // Slice und Querschnitt: weggeschnittene Kanten(-teile) und Ecken zählen nicht und
         // verdrängen keine sichtbaren (die Flächen schon in `nearest_face_hit`).
         let cuts = self.active_cuts();
         let nearest_plane = if filter.planes {
-            self.nearest_plane_hit(cursor, viewport)
+            self.nearest_plane_hit(cam, cursor, viewport)
         } else {
             None
         };
@@ -3890,7 +3907,7 @@ impl AppState {
                 shown().map(|(j, b)| (j, &b.mesh, &*b.edge_boxes)).collect();
             if let Some((body, edge, end)) = pick_vertex_boxed(
                 &meshes,
-                self.camera(),
+                cam,
                 viewport,
                 cursor,
                 PICK_VERTEX_PX,
@@ -3905,7 +3922,7 @@ impl AppState {
             if let Some(hit) = pick_edge_boxed(
                 &b.mesh,
                 &b.edge_boxes,
-                self.camera(),
+                cam,
                 viewport,
                 cursor,
                 PICK_EDGE_PX,
@@ -3926,7 +3943,7 @@ impl AppState {
         // Körper verdeckt, zählt nicht.
         if filter.sketch_points || filter.sketch_curves {
             let map = crate::sketch_view::Mapper {
-                camera: *self.camera(),
+                camera: *cam,
                 frame: planora_math::Frame::WORLD,
                 rect: egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
@@ -3947,8 +3964,8 @@ impl AppState {
         // Konstruktionsachse (TP 5c): wie eine Kante nach Pixelabstand, was Fläche oder Ebene
         // verdeckt, zählt nicht.
         if filter.axes
-            && let Some((id, t)) = self.nearest_axis_hit(cursor, viewport)
-            && occluder.is_none_or(|o| self.axis_in_front(t, f64::from(o), viewport))
+            && let Some((id, t)) = self.nearest_axis_hit(cam, cursor, viewport)
+            && occluder.is_none_or(|o| self.axis_in_front(cam, t, f64::from(o), viewport))
         {
             return Some(Pick::Axis(id));
         }
@@ -3966,12 +3983,17 @@ impl AppState {
 
     /// Die vorderste gezeichnete Konstruktionsebene unter dem Zeiger und die Strahllänge bis zu
     /// ihr (gleiches Maß wie [`planora_render::FaceHit::distance`]).
-    fn nearest_plane_hit(&self, cursor: Vec2, viewport: Vec2) -> Option<(FeatureId, f64)> {
+    fn nearest_plane_hit(
+        &self,
+        cam: &OrbitCamera,
+        cursor: Vec2,
+        viewport: Vec2,
+    ) -> Option<(FeatureId, f64)> {
         let ndc = Vec2::new(
             2.0 * cursor.x / viewport.x - 1.0,
             1.0 - 2.0 * cursor.y / viewport.y,
         );
-        let (origin, dir) = self.camera().ray(ndc);
+        let (origin, dir) = cam.ray(ndc);
         let ray = Ray {
             origin: origin.as_dvec3(),
             dir: dir.as_dvec3(),
@@ -3984,12 +4006,17 @@ impl AppState {
 
     /// Die vorderste sichtbare Konstruktionsachse unter dem Zeiger (höchstens [`AXIS_PICK_PX`]
     /// Bildpunkte daneben) und die Strahllänge bis zu ihr.
-    fn nearest_axis_hit(&self, cursor: Vec2, viewport: Vec2) -> Option<(FeatureId, f64)> {
+    fn nearest_axis_hit(
+        &self,
+        cam: &OrbitCamera,
+        cursor: Vec2,
+        viewport: Vec2,
+    ) -> Option<(FeatureId, f64)> {
         let ndc = Vec2::new(
             2.0 * cursor.x / viewport.x - 1.0,
             1.0 - 2.0 * cursor.y / viewport.y,
         );
-        let (origin, dir) = self.camera().ray(ndc);
+        let (origin, dir) = cam.ray(ndc);
         let ray = Ray {
             origin: origin.as_dvec3(),
             dir: dir.as_dvec3(),
@@ -3999,7 +4026,7 @@ impl AppState {
             .filter_map(|(id, a, b, _)| {
                 // Tiefe der Achse unter dem Zeiger bestimmen, dort das Weltmaß der Pixel nehmen.
                 let t0 = pick_axis(&ray, a, b, 1e30)?;
-                let per_px = self.world_per_px(ray.origin + ray.dir * t0, viewport)?;
+                let per_px = self.world_per_px(cam, ray.origin + ray.dir * t0, viewport)?;
                 pick_axis(&ray, a, b, AXIS_PICK_PX * per_px).map(|t| (id, t))
             })
             .min_by(|x, y| x.1.total_cmp(&y.1))
@@ -4008,20 +4035,19 @@ impl AppState {
     /// Liegt die Achse in der Strahltiefe `t` nicht hinter dem Verdecker in der Tiefe `o`? Mit
     /// derselben Toleranz wie bei Kanten (relativ, plus die Pixelweite in der Tiefe), damit eine
     /// Achse auf einer Körperfläche oder in einer sichtbaren Ebene wählbar bleibt.
-    fn axis_in_front(&self, t: f64, o: f64, viewport: Vec2) -> bool {
-        let pixel_world =
-            2.0 * o * (f64::from(self.camera().fov_y) * 0.5).tan() / f64::from(viewport.y);
+    fn axis_in_front(&self, cam: &OrbitCamera, t: f64, o: f64, viewport: Vec2) -> bool {
+        let pixel_world = 2.0 * o * (f64::from(cam.fov_y) * 0.5).tan() / f64::from(viewport.y);
         t <= o + 1.0e-3 * o + 2.0 * AXIS_PICK_PX * pixel_world + 0.01
     }
 
     /// Weltmaß eines Bildpunkts quer zum Blick an der Stelle `p`; `None` hinter der Kamera.
-    fn world_per_px(&self, p: DVec3, viewport: Vec2) -> Option<f64> {
-        let s = self.camera().project(p.as_vec3(), viewport)?;
+    fn world_per_px(&self, cam: &OrbitCamera, p: DVec3, viewport: Vec2) -> Option<f64> {
+        let s = cam.project(p.as_vec3(), viewport)?;
         let ndc = Vec2::new(
             2.0 * (s.x + 1.0) / viewport.x - 1.0,
             1.0 - 2.0 * s.y / viewport.y,
         );
-        let (o, d) = self.camera().ray(ndc);
+        let (o, d) = cam.ray(ndc);
         let u = (p - o.as_dvec3()).cross(d.as_dvec3()).length();
         (u.is_finite() && u > 0.0).then_some(u)
     }
@@ -4115,6 +4141,7 @@ impl AppState {
     /// Strahllänge bis zu ihr (wie [`Self::nearest_plane_hit`]).
     fn nearest_origin_hit_where(
         &self,
+        cam: &OrbitCamera,
         cursor: Vec2,
         viewport: Vec2,
         keep: impl Fn(StandardPlane) -> bool,
@@ -4123,7 +4150,7 @@ impl AppState {
             2.0 * cursor.x / viewport.x - 1.0,
             1.0 - 2.0 * cursor.y / viewport.y,
         );
-        let (origin, dir) = self.camera().ray(ndc);
+        let (origin, dir) = cam.ray(ndc);
         let ray = Ray {
             origin: origin.as_dvec3(),
             dir: dir.as_dvec3(),
@@ -4205,7 +4232,9 @@ impl AppState {
         let shown = filter
             .planes
             .then(|| {
-                self.nearest_origin_hit_where(cursor, viewport, |p| self.is_origin_plane_shown(p))
+                self.nearest_origin_hit_where(self.camera(), cursor, viewport, |p| {
+                    self.is_origin_plane_shown(p)
+                })
             })
             .flatten();
         let Some((plane, t)) = shown else {
@@ -4213,16 +4242,20 @@ impl AppState {
                 return hit.map(PlaneClick::View);
             }
             return self
-                .nearest_origin_hit_where(cursor, viewport, |p| !self.is_origin_plane_shown(p))
+                .nearest_origin_hit_where(self.camera(), cursor, viewport, |p| {
+                    !self.is_origin_plane_shown(p)
+                })
                 .map(|(p, _)| PlaneClick::Standard(p));
         };
         // Abstand des anderen Treffers; Ecken und Kanten liegen vorn.
         let front = match hit {
             None => None,
             Some(Pick::Face(_)) => self
-                .nearest_face_hit(cursor, viewport)
+                .nearest_face_hit(self.camera(), cursor, viewport)
                 .map(|(_, f)| f.distance as f64),
-            Some(Pick::Plane(_)) => self.nearest_plane_hit(cursor, viewport).map(|(_, d)| d),
+            Some(Pick::Plane(_)) => self
+                .nearest_plane_hit(self.camera(), cursor, viewport)
+                .map(|(_, d)| d),
             Some(_) => Some(f64::NEG_INFINITY),
         };
         match (hit, front) {
@@ -4242,14 +4275,14 @@ impl AppState {
         use crate::plane_dialog::PlaneClick;
         match click? {
             PlaneClick::Standard(p) => self
-                .nearest_origin_hit_where(cursor, viewport, |q| q == p)
+                .nearest_origin_hit_where(self.camera(), cursor, viewport, |q| q == p)
                 .map(|(_, t)| t),
             PlaneClick::View(Pick::Face(_)) => self
-                .nearest_face_hit(cursor, viewport)
+                .nearest_face_hit(self.camera(), cursor, viewport)
                 .map(|(_, f)| f64::from(f.distance)),
-            PlaneClick::View(Pick::Plane(_)) => {
-                self.nearest_plane_hit(cursor, viewport).map(|(_, d)| d)
-            }
+            PlaneClick::View(Pick::Plane(_)) => self
+                .nearest_plane_hit(self.camera(), cursor, viewport)
+                .map(|(_, d)| d),
             PlaneClick::View(_) => Some(f64::NEG_INFINITY),
         }
     }
@@ -4301,7 +4334,7 @@ impl AppState {
         if viewport.x < 1.0 || viewport.y < 1.0 {
             return None;
         }
-        self.nearest_face_hit(cursor, viewport)
+        self.nearest_face_hit(self.camera(), cursor, viewport)
             .map(|(body, hit)| FaceRef {
                 body,
                 face: hit.face,
@@ -4323,7 +4356,7 @@ impl AppState {
             1.0 - 2.0 * cursor.y / viewport.y,
         );
         let (origin, dir) = self.camera().ray(ndc);
-        let (body, hit) = self.nearest_face_hit(cursor, viewport)?;
+        let (body, hit) = self.nearest_face_hit(self.camera(), cursor, viewport)?;
         let at = origin.as_dvec3() + dir.as_dvec3() * f64::from(hit.distance);
         Some((body, hit.face, at))
     }
@@ -4331,6 +4364,7 @@ impl AppState {
     /// Die vorderste sichtbare Fläche unter dem Zeiger (Index des Körpers und Treffer).
     fn nearest_face_hit(
         &self,
+        cam: &OrbitCamera,
         cursor: Vec2,
         viewport: Vec2,
     ) -> Option<(usize, planora_render::FaceHit)> {
@@ -4338,7 +4372,7 @@ impl AppState {
             2.0 * cursor.x / viewport.x - 1.0,
             1.0 - 2.0 * cursor.y / viewport.y,
         );
-        let (origin, dir) = self.camera().ray(ndc);
+        let (origin, dir) = cam.ray(ndc);
         self.nearest_face_along(origin, dir, self.active_cuts())
     }
 

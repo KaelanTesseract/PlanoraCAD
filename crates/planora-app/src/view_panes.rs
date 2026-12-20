@@ -12,6 +12,27 @@ pub struct ViewPane {
     pub rect: egui::Rect,
 }
 
+/// Ein Fenster, wie es in einem Bild gezeichnet und befragt wird: Kamera und Bildschirmbereich.
+/// Zeichnen und Wählen für ein Fenster nehmen dies (oder die Kamera allein) als Parameter, statt
+/// still die aktive Kamera zu lesen; so kann jedes Fenster mit der eigenen Kamera rechnen.
+#[derive(Clone, Copy, Debug)]
+pub struct PaneView {
+    /// Kamera des Fensters.
+    pub camera: OrbitCamera,
+    /// Bildschirmbereich des Fensters in diesem Bild.
+    pub rect: egui::Rect,
+}
+
+impl ViewPane {
+    /// Die Sicht dieses Fensters für ein Bild.
+    pub fn view(&self) -> PaneView {
+        PaneView {
+            camera: self.camera,
+            rect: self.rect,
+        }
+    }
+}
+
 /// Liste der Ansichtsfenster mit dem aktiven.
 #[derive(Clone, Debug)]
 pub struct ViewPanes {

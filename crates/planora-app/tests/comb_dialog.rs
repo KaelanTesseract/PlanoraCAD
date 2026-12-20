@@ -869,7 +869,11 @@ fn edges_of_a_def_resolve_for_outlines() {
     r.frame(vec![]);
     let spots = r.state().comb_pick.as_ref().unwrap().spots.clone();
     assert_eq!(spots, vec![Some((0, e0))]);
-    assert!(!comb_dialog::pick_outlines(r.state(), SCREEN).is_empty());
+    let view = planora_app::view_panes::PaneView {
+        camera: *r.state().camera(),
+        rect: SCREEN,
+    };
+    assert!(!comb_dialog::pick_outlines(r.state(), &view).is_empty());
 }
 
 #[test]

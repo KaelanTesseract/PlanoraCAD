@@ -146,7 +146,15 @@ impl Rig {
             viewport::show_in(ui, &mut ws.active_tab_mut().state, None);
             let state = &ws.active_tab().state;
             if let Some(v) = &state.measure_view {
-                labels = labels_of(ui.ctx(), v, state, SCREEN);
+                labels = labels_of(
+                    ui.ctx(),
+                    v,
+                    state,
+                    &planora_app::view_panes::PaneView {
+                        camera: *state.camera(),
+                        rect: SCREEN,
+                    },
+                );
             }
         });
         let shapes = out.shapes.iter().map(|c| c.shape.clone()).collect();
@@ -199,7 +207,7 @@ impl Rig {
     /// Striche der Anzeige.
     fn strokes(&self) -> Vec<StrokeVertex> {
         let state = &self.ws.active_tab().state;
-        let view = viewport::stroke_view(state, SCREEN, 1.0);
+        let view = viewport::stroke_view(state, state.camera(), SCREEN, 1.0);
         let mut out = Vec::new();
         // Der Weg der App: die Momentaufnahme, die das Fenster je Bild in den Zustand legt.
         if let Some(v) = &state.measure_view {
@@ -380,7 +388,14 @@ fn hovering_an_edge_shows_two_squares_and_a_circle() {
         .and_then(|p| p.hover)
         .expect("Ziel unter dem Zeiger");
     assert!(matches!(hover, MeasureTarget::Edge(_)), "{hover:?}");
-    let marks = snap_marks(&r.ws.active_tab().state, &hover, SCREEN);
+    let marks = snap_marks(
+        &r.ws.active_tab().state,
+        &hover,
+        &planora_app::view_panes::PaneView {
+            camera: *r.ws.active_tab().state.camera(),
+            rect: SCREEN,
+        },
+    );
     let squares = marks.iter().filter(|s| matches!(s, Shape::Path(_))).count();
     let circles = marks
         .iter()

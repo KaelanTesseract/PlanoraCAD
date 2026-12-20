@@ -385,7 +385,10 @@ fn escape_keeps_working_and_typing_in_a_field_blocks_it() {
 #[test]
 fn the_floor_grid_is_gone_while_sketching_and_back_afterwards() {
     let mut s = AppState::new();
-    assert!(viewport::scene_lines(&s).len() > 6, "Boden sichtbar");
+    assert!(
+        viewport::scene_lines(&s, s.camera()).len() > 6,
+        "Boden sichtbar"
+    );
     let id = s
         .add_sketch(planora_feature::SketchPlane::Standard(
             planora_app::state::StandardPlane::XZ,
@@ -399,7 +402,7 @@ fn the_floor_grid_is_gone_while_sketching_and_back_afterwards() {
             .collect::<Vec<_>>()
     };
     // Die Skizze öffnet mit Blick auf ihre Ebene: Die Achse zum Betrachter fehlt.
-    let seen = parts(viewport::scene_lines(&s));
+    let seen = parts(viewport::scene_lines(&s, s.camera()));
     let axes = parts(planora_render::axis_lines(
         s.camera().target,
         s.camera().distance,
@@ -408,7 +411,10 @@ fn the_floor_grid_is_gone_while_sketching_and_back_afterwards() {
     assert_eq!(seen.len(), 4);
     assert!(seen.iter().all(|line| axes.contains(line)));
     s.close_sketch();
-    assert!(viewport::scene_lines(&s).len() > 6, "Boden wieder da");
+    assert!(
+        viewport::scene_lines(&s, s.camera()).len() > 6,
+        "Boden wieder da"
+    );
 }
 
 /// Handtest: Beim Blick auf die Skizze lief die Achse zum Betrachter als lange Linie vom Ursprung
@@ -423,9 +429,17 @@ fn the_axis_toward_the_viewer_is_left_out_while_sketching() {
         .unwrap();
     s.open_sketch(id).unwrap();
     s.camera_mut().look_along(glam::Vec3::Z, glam::Vec3::Y);
-    assert_eq!(viewport::scene_lines(&s).len(), 4, "x und y bleiben");
+    assert_eq!(
+        viewport::scene_lines(&s, s.camera()).len(),
+        4,
+        "x und y bleiben"
+    );
     let (sin, cos) = 30.0_f32.to_radians().sin_cos();
     s.camera_mut()
         .look_along(glam::Vec3::new(0.0, sin, cos), glam::Vec3::Y);
-    assert_eq!(viewport::scene_lines(&s).len(), 6, "geneigt: alle drei");
+    assert_eq!(
+        viewport::scene_lines(&s, s.camera()).len(),
+        6,
+        "geneigt: alle drei"
+    );
 }

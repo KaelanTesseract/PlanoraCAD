@@ -178,7 +178,7 @@ fn left_drag_in_model_draws_window_not_orbit() {
         a: v(ALL_FROM),
         b: v(ALL_TO),
     };
-    let expected = window_select::find(&s, viewport_size(), &region, &s.tools.filter);
+    let expected = window_select::find(&s, s.camera(), viewport_size(), &region, &s.tools.filter);
     assert!(expected.contains(&Pick::Body(0)), "{expected:?}");
     assert_eq!(
         s.selection.items(),
@@ -489,7 +489,13 @@ fn freehand_lasso_selects_like_find() {
     }
     let lasso = s.drag_select.as_ref().unwrap().points.clone();
     r.button(&mut s, PointerButton::Primary, NONE, pts[4], false);
-    let expected = window_select::find(&s, viewport_size(), &Region::Lasso(lasso), &s.tools.filter);
+    let expected = window_select::find(
+        &s,
+        s.camera(),
+        viewport_size(),
+        &Region::Lasso(lasso),
+        &s.tools.filter,
+    );
     assert!(expected.contains(&Pick::Body(0)));
     assert_eq!(s.selection.items(), expected.as_slice());
 }
@@ -894,6 +900,7 @@ fn empty_click_and_empty_window_clear_the_active_body() {
     assert!(
         window_select::find(
             &s,
+            s.camera(),
             viewport_size(),
             &Region::Rect {
                 a: v(empty),

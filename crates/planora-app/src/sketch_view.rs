@@ -11,6 +11,7 @@ use crate::sketch_pattern::{self, PatternGrip, PatternGripLayout};
 use crate::sketch_state::{Item, ProjectFilter, SketchSession, Snap, Tool};
 use crate::state::{AppState, PickFilter, ProjectTarget};
 use crate::theme::{self, lighten as lighter, sketch_colors as colors};
+use crate::view_panes::PaneView;
 use crate::viewport;
 use egui::{Color32, FontId, PointerButton, Pos2, Rect, Sense, Shape, Stroke, pos2, vec2};
 use glam::{Vec2, Vec3};
@@ -1451,7 +1452,8 @@ const MARK_AXIS_WIDTH: f32 = 2.0;
 /// Eckpunkte und Achsen des Ursprungs, die ein offener Dialog gewählt hat
 /// ([`AppState::dialog_marks`], Task H3), in der Auswahlfarbe über der Ansicht in `rect`;
 /// Flächen, Kanten, Ebenen und Skizzenkurven hebt ihre eigene Zeichnung hervor.
-pub fn dialog_mark_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
+pub fn dialog_mark_shapes(state: &AppState, pv: &PaneView) -> Vec<Shape> {
+    let rect = pv.rect;
     use crate::state::IncludePick;
     use planora_feature::AxisId;
     let mut out = Vec::new();
@@ -1460,7 +1462,7 @@ pub fn dialog_mark_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
     }
     let col = colors(state.dark);
     let map = Mapper {
-        camera: *state.camera(),
+        camera: pv.camera,
         frame: Frame::WORLD,
         rect,
     };
@@ -1510,7 +1512,8 @@ const INSERT_PREVIEW_WIDTH: f32 = 1.5;
 /// Vorschau eines offenen Einfügen-Fensters ([`AppState::insert_preview`]) als Linien in der
 /// Hervorhebungsfarbe über der Ansicht in `rect` (wie die fertigen Skizzen ohne Verdeckung).
 /// Abschnitte mit einem Punkt hinter der Kamera fehlen.
-pub fn insert_preview_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
+pub fn insert_preview_shapes(state: &AppState, pv: &PaneView) -> Vec<Shape> {
+    let rect = pv.rect;
     let mut out = Vec::new();
     let Some(preview) = &state.insert_preview else {
         return out;
@@ -1520,7 +1523,7 @@ pub fn insert_preview_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
     }
     let col = colors(state.dark);
     let map = Mapper {
-        camera: *state.camera(),
+        camera: pv.camera,
         frame: preview.frame,
         rect,
     };
@@ -1548,7 +1551,8 @@ pub fn insert_preview_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
 /// Vorschau des offenen Dialogs „Isoparametrische Kurve“ (Skizzen 11b) als Linien in der
 /// Hervorhebungsfarbe über der Ansicht in `rect` (wie die Vorschau eines Einfügen-Fensters).
 /// Abschnitte mit einem Punkt hinter der Kamera fehlen.
-pub fn iso_preview_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
+pub fn iso_preview_shapes(state: &AppState, pv: &PaneView) -> Vec<Shape> {
+    let rect = pv.rect;
     let mut out = Vec::new();
     let Some(crate::surface_project_dialog::SurfaceDialog::Iso(d)) = &state.surface_dialog else {
         return out;
@@ -1558,7 +1562,7 @@ pub fn iso_preview_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
     }
     let col = colors(state.dark);
     let map = Mapper {
-        camera: *state.camera(),
+        camera: pv.camera,
         frame: Frame::WORLD,
         rect,
     };
@@ -1793,7 +1797,8 @@ pub fn finished_sketch_strokes(state: &AppState, view: &StrokeView, out: &mut Ve
 /// Was von den fertigen Skizzen über der 3D-Ansicht in `rect` im egui-Overlay bleibt: der
 /// Krümmungskamm (Skizzen 11a), auch außerhalb des Skizzen-Modus. Die Linien und Profilflächen
 /// zeichnet die GPU ([`finished_sketch_strokes`]).
-pub fn finished_sketch_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
+pub fn finished_sketch_shapes(state: &AppState, pv: &PaneView) -> Vec<Shape> {
+    let rect = pv.rect;
     let mut out = Vec::new();
     if rect.width() < 2.0 || rect.height() < 2.0 {
         return out;
@@ -1805,7 +1810,7 @@ pub fn finished_sketch_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
             continue;
         }
         let map = Mapper {
-            camera: *state.camera(),
+            camera: pv.camera,
             frame: *sk.frame(),
             rect,
         };
@@ -1822,7 +1827,7 @@ pub fn finished_sketch_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
         let local = sk.point_xyz(point).ok()?;
         let world = sk.frame().point(local.x, local.y, local.z);
         let map = Mapper {
-            camera: *state.camera(),
+            camera: pv.camera,
             frame: Frame::WORLD,
             rect,
         };
@@ -1850,7 +1855,12 @@ pub fn finished_sketch_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
 /// `ctx` liefert die Schrift für die Textanordnung.
 ///
 /// [`SketchDisplay::dimensions_finished`]: planora_feature::SketchDisplay::dimensions_finished
-pub fn finished_dimension_shapes(ctx: &egui::Context, state: &AppState, rect: Rect) -> Vec<Shape> {
+pub fn finished_dimension_shapes(
+    ctx: &egui::Context,
+    state: &AppState,
+    pv: &PaneView,
+) -> Vec<Shape> {
+    let rect = pv.rect;
     let mut out = Vec::new();
     if rect.width() < 2.0 || rect.height() < 2.0 {
         return out;
@@ -1863,7 +1873,7 @@ pub fn finished_dimension_shapes(ctx: &egui::Context, state: &AppState, rect: Re
         }
         let display = finished_filter(state, id);
         let map = Mapper {
-            camera: *state.camera(),
+            camera: pv.camera,
             frame: *sk.frame(),
             rect,
         };

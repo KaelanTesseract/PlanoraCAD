@@ -79,10 +79,15 @@ pub fn render_palette(dark: bool) -> Palette {
 }
 
 /// Ansicht für die Skizzenlinien der GPU ([`planora_render::push_stroke`]) im Viewport `rect`
-/// (logische Punkte) bei `ppp` Pixeln je Punkt, mit der Kamera von `state`.
-pub fn stroke_view(state: &AppState, rect: Rect, ppp: f32) -> planora_render::StrokeView {
+/// (logische Punkte) bei `ppp` Pixeln je Punkt, mit der Kamera `cam` des Fensters.
+pub fn stroke_view(
+    _state: &AppState,
+    cam: &OrbitCamera,
+    rect: Rect,
+    ppp: f32,
+) -> planora_render::StrokeView {
     planora_render::StrokeView {
-        view_proj: state.camera().view_proj(),
+        view_proj: cam.view_proj(),
         size_px: Vec2::new(rect.width() * ppp, rect.height() * ppp),
         depth_bias: planora_render::STROKE_DEPTH_BIAS,
         pixels_per_point: ppp,
@@ -93,8 +98,7 @@ pub fn stroke_view(state: &AppState, rect: Rect, ppp: f32) -> planora_render::St
 /// dort die Skizze in ihrer Ebene ([`sketch_view::sketch_grid_lines`]). Eine Achse, die fast auf
 /// den Betrachter zeigt, entfällt dort: Perspektivisch liefe sie sonst als lange Linie vom Ursprung
 /// quer durchs Bild und sähe aus wie Geometrie der Skizze.
-pub fn scene_lines(state: &AppState) -> Vec<LineVertex> {
-    let cam = state.camera();
+pub fn scene_lines(state: &AppState, cam: &OrbitCamera) -> Vec<LineVertex> {
     if state.sketch_session.is_some() {
         let view = (cam.eye() - cam.target).normalize_or_zero();
         axis_lines(cam.target, cam.distance, &state.palette())
@@ -746,11 +750,11 @@ pub fn typing_for_history(ctx: &egui::Context) -> bool {
 
 /// Profil der Skizze aus `state.profile_pick` unter dem Bildschirmpunkt `p` der Ansicht `rect`:
 /// Sehstrahl ∩ Skizzenebene, dann [`planora_sketch::ExtractedProfiles::profile_at`].
-pub fn profile_under(state: &AppState, rect: Rect, p: Pos2) -> Option<usize> {
+pub fn profile_under(state: &AppState, cam: &OrbitCamera, rect: Rect, p: Pos2) -> Option<usize> {
     let pick = state.profile_pick.as_ref()?;
     let sk = state.document.sketch_of(pick.sketch)?;
     let at = sketch_view::screen_to_sketch(
-        state.camera(),
+        cam,
         sk.frame(),
         Vec2::new(rect.width(), rect.height()),
         Vec2::new(p.x - rect.left(), p.y - rect.top()),
@@ -764,12 +768,13 @@ pub fn profile_under(state: &AppState, rect: Rect, p: Pos2) -> Option<usize> {
 /// nächste.
 pub fn model_profile_under(
     state: &AppState,
+    cam: &OrbitCamera,
     rect: Rect,
     p: Pos2,
 ) -> Option<crate::state::ProfileHover> {
     let pick = state.model_pick.as_ref()?;
     let open = state.open_sketch_id();
-    let eye = state.camera().eye();
+    let eye = cam.eye();
     let eye = planora_math::DVec3::new(eye.x as f64, eye.y as f64, eye.z as f64);
     let mut best: Option<(f64, crate::state::ProfileHover)> = None;
     for (id, _) in state.sketch_features() {
@@ -780,7 +785,7 @@ pub fn model_profile_under(
             continue;
         };
         let Some(at) = sketch_view::screen_to_sketch(
-            state.camera(),
+            cam,
             sk.frame(),
             Vec2::new(rect.width(), rect.height()),
             Vec2::new(p.x - rect.left(), p.y - rect.top()),
@@ -813,7 +818,7 @@ fn model_pick_input(ui: &egui::Ui, rect: Rect, state: &mut AppState, response: &
             state.set_hover(None);
             let hit = response
                 .hover_pos()
-                .and_then(|p| model_profile_under(state, rect, p));
+                .and_then(|p| model_profile_under(state, state.camera(), rect, p));
             if let Some(pick) = state.model_pick.as_mut() {
                 pick.hover = hit;
             }
@@ -1117,7 +1122,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         state.set_hover(None);
         let at = response
             .hover_pos()
-            .and_then(|p| profile_under(state, rect, p));
+            .and_then(|p| profile_under(state, state.camera(), rect, p));
         // Strg beim Klick wählt ein einzelnes Profil eines Textes (Spec D2); sie zählt auch, wenn
         // sie nur beim Klick selbst gedrückt war (Ereignis und Loslassen im selben Bild).
         let modifiers = ui.input(|i| {
@@ -1411,6 +1416,45 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         state.drag_right_abort = false;
     }
 
+    state.panes_mut().active_mut().rect = rect;
+    paint_pane(
+        ui,
+        state,
+        0,
+        free,
+        &PaneFrame {
+            painter,
+            scene_slot,
+            sketches_slot,
+            cube_hover: cube_hover.filter(|_| !cube_dragging),
+            home_hovered,
+            sketching,
+        },
+    );
+}
+
+/// Was die Zeichnung eines Fensters aus dem Bild des Ansichtsfeldes mitbringt: Maler, die beiden
+/// reservierten Plätze (Szene, Skizzen) und der Zustand des Würfels unter dem Zeiger.
+struct PaneFrame {
+    painter: egui::Painter,
+    scene_slot: egui::layers::ShapeIdx,
+    sketches_slot: egui::layers::ShapeIdx,
+    /// Zeiger über dem Würfel (nicht während des Ziehens am Würfel).
+    cube_hover: Option<Pos2>,
+    home_hovered: bool,
+    sketching: bool,
+}
+
+/// Zeichnet Szene, Overlays und Würfel des Fensters `pane` mit dessen Kamera und Bereich
+/// (`ViewPane::rect`). Griffe und Eingabefelder gehören dem aktiven Fenster und nehmen dessen
+/// Kamera. `free` ist das freie Rechteck für den Würfel.
+fn paint_pane(
+    ui: &mut egui::Ui,
+    state: &mut AppState,
+    pane: usize,
+    free: Option<Rect>,
+    frame: &PaneFrame,
+) {
     // 3D-Szene mit den Leinwänden (je gezeichneter Leinwand ihr Bild, Vertrag mit der GPU).
     let (canvases, canvas_textures) = state.canvas_frame_data();
     // Ein Bild wird noch entschlüsselt: bald neu zeichnen, dann erscheint es.
@@ -1443,11 +1487,23 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     crate::zebra::sync(state);
     // Linien und Kämme der Isokurven- und Kamm-Analysen (10h) nach dem Stand des Caches.
     crate::shape_view::sync(state);
-    let cam = *state.camera();
+    let pv = state.panes().panes()[pane].view();
+    let cam = pv.camera;
+    let rect = pv.rect;
+    let PaneFrame {
+        painter,
+        scene_slot,
+        sketches_slot,
+        cube_hover,
+        home_hovered,
+        sketching,
+    } = frame;
+    let (scene_slot, sketches_slot) = (*scene_slot, *sketches_slot);
+    let cube = cube_rect(free.unwrap_or(rect));
     // Fertige Skizzen, Profile eines Dialogs, Konstruktionsebenen und die geöffnete Skizze mit
     // Tiefenprüfung auf der GPU (Skizzen 12): Körper verdecken sie. Ebenen zuerst, darüber die
     // fertigen Skizzen, zuletzt die geöffnete (Kurven, Vorschau, Profilflächen).
-    let view = stroke_view(state, rect, ui.ctx().pixels_per_point());
+    let view = stroke_view(state, &cam, rect, ui.ctx().pixels_per_point());
     let mut strokes = Vec::new();
     sketch_view::plane_strokes(state, &view, &mut strokes);
     sketch_view::construction_axis_strokes(state, &view, &mut strokes);
@@ -1471,7 +1527,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                 scene: state.scene.clone(),
                 scene_version: state.scene_version,
                 // Raster und Achsen folgen der Kamera: je Bild neu, ohne die Szene anzufassen.
-                grid: scene_lines(state),
+                grid: scene_lines(state, &cam),
                 canvases,
                 canvas_textures,
                 strokes,
@@ -1495,27 +1551,27 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         ),
     );
     // Rahmen der gewählten Leinwand (Hervorhebung wie die Zeile im Baum).
-    let mut overlay = crate::canvas::canvas_outlines(state, rect);
+    let mut overlay = crate::canvas::canvas_outlines(state, &pv);
     // Was von den fertigen Skizzen obenauf bleibt (Krümmungskamm).
-    overlay.extend(sketch_view::finished_sketch_shapes(state, rect));
+    overlay.extend(sketch_view::finished_sketch_shapes(state, &pv));
     // Maße fertiger Skizzen mit „Maße anzeigen“ (Skizzen 12, Task 9): nur zur Ansicht.
     overlay.extend(sketch_view::finished_dimension_shapes(
         painter.ctx(),
         state,
-        rect,
+        &pv,
     ));
-    overlay.extend(sketch_view::insert_preview_shapes(state, rect));
+    overlay.extend(sketch_view::insert_preview_shapes(state, &pv));
     // Vorschau der Isokurven (Skizzen 11b).
-    overlay.extend(sketch_view::iso_preview_shapes(state, rect));
+    overlay.extend(sketch_view::iso_preview_shapes(state, &pv));
     // Ecken und Achsen, die ein offener Dialog gewählt hat (Task H3).
-    overlay.extend(sketch_view::dialog_mark_shapes(state, rect));
+    overlay.extend(sketch_view::dialog_mark_shapes(state, &pv));
     // Schilder, Endpunkte und Fangsymbole des Messens: immer obenauf, nie verdeckt (10a).
     if let Some(v) = &state.measure_view {
         overlay.extend(crate::measure_overlay::labels_of(
             painter.ctx(),
             v,
             state,
-            rect,
+            &pv,
         ));
     }
     // Fangsymbole nur bei eingeschaltetem Fangen und ohne Umschalt (Spec §7).
@@ -1525,53 +1581,45 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         .filter(|p| p.snap_on && !shift)
         .and_then(|p| p.hover)
     {
-        overlay.extend(crate::measure_overlay::snap_marks(state, &h, rect));
+        overlay.extend(crate::measure_overlay::snap_marks(state, &h, &pv));
     }
     // Punkte und Linie des Kalibrierens über allem anderen der Szene.
-    overlay.extend(crate::insert::calibrate::shapes(state, rect));
+    overlay.extend(crate::insert::calibrate::shapes(state, &pv));
     // Körper unter dem Zeiger beim Ziehen eines Materials (10b).
-    overlay.extend(crate::material_dialog::drop_outline(state, rect));
-    overlay.extend(crate::appearance_dialog::drop_outline(state, rect));
-    overlay.extend(crate::material_dialog::selection_outline(state, rect));
+    overlay.extend(crate::material_dialog::drop_outline(state, &pv));
+    overlay.extend(crate::appearance_dialog::drop_outline(state, &pv));
+    overlay.extend(crate::material_dialog::selection_outline(state, &pv));
     // Körper im Feld des Befehlsfensters „Schwerpunkt“ und die Symbole selbst: ganz vorn (10b).
-    overlay.extend(crate::center_of_mass::pick_outlines(state, rect));
-    overlay.extend(crate::interference::pick_outlines(state, rect));
-    overlay.extend(crate::zebra_dialog::pick_outlines(state, rect));
-    overlay.extend(crate::curvature_map_dialog::pick_outlines(state, rect));
-    overlay.extend(crate::min_radius_dialog::pick_outlines(state, rect));
-    overlay.extend(crate::iso_dialog::pick_outlines(state, rect));
-    overlay.extend(crate::comb_dialog::pick_outlines(state, rect));
-    overlay.extend(crate::draft_dialog::pick_outlines(state, rect));
-    overlay.extend(crate::access_dialog::pick_outlines(state, rect));
-    overlay.extend(crate::center_of_mass::glyph_shapes(state, rect));
+    overlay.extend(crate::center_of_mass::pick_outlines(state, &pv));
+    overlay.extend(crate::interference::pick_outlines(state, &pv));
+    overlay.extend(crate::zebra_dialog::pick_outlines(state, &pv));
+    overlay.extend(crate::curvature_map_dialog::pick_outlines(state, &pv));
+    overlay.extend(crate::min_radius_dialog::pick_outlines(state, &pv));
+    overlay.extend(crate::iso_dialog::pick_outlines(state, &pv));
+    overlay.extend(crate::comb_dialog::pick_outlines(state, &pv));
+    overlay.extend(crate::draft_dialog::pick_outlines(state, &pv));
+    overlay.extend(crate::access_dialog::pick_outlines(state, &pv));
+    overlay.extend(crate::center_of_mass::glyph_shapes(state, &pv));
     // Rahmen, Linienzug oder Weg einer laufenden Ziehauswahl (TP 8) obenauf.
-    overlay.extend(crate::select_drag::shapes(state, rect));
+    overlay.extend(crate::select_drag::shapes(state, &pv));
     painter.set(sketches_slot, Shape::Vec(overlay));
     // Griffe eines Einfügen-Fensters über allem (Modell und Skizze).
-    sketch_view::paint_insert_grips(&painter, rect, state);
+    sketch_view::paint_insert_grips(painter, rect, state);
     // Griffe von Rundung und Fase in der Skizze (wie Fusion).
-    sketch_view::paint_kind_grips(&painter, rect, state);
+    sketch_view::paint_kind_grips(painter, rect, state);
     // Ziehgriff eines Ebenen-Fensters (Abstand oder Winkel).
-    if !sketching {
-        crate::plane_grip::paint(&painter, rect, state);
+    if !*sketching {
+        crate::plane_grip::paint(painter, rect, state);
         // Griffe des Fensters „Extrudieren“ (Abstand je Seite, Konuswinkel).
-        crate::extrude_grip::paint(&painter, rect, state);
+        crate::extrude_grip::paint(painter, rect, state);
         // Winkelgriffe des Fensters „Drehen“.
-        crate::revolve_grip::paint(&painter, rect, state);
+        crate::revolve_grip::paint(painter, rect, state);
         // Pfeil der Zugrichtung des Fensters „Entformschräge“ (10g).
-        crate::draft_dialog::paint_arrow(&painter, rect, state);
+        crate::draft_dialog::paint_arrow(painter, rect, state);
     }
 
     // Würfel mit der endgültigen Kamera zeichnen (nach einem Klick schon in der neuen Ansicht).
-    paint_cube(
-        &painter,
-        state.camera(),
-        state.dark,
-        cube,
-        // Während des Drehens am Würfel keine Hervorhebung unter dem Zeiger.
-        cube_hover.filter(|_| !cube_dragging),
-        home_hovered,
-    );
+    paint_cube(painter, &cam, state.dark, cube, *cube_hover, *home_hovered);
 }
 
 /// Strg (oder Befehl) und Umschalt beim Klick in diesem Bild: gehalten oder nur beim

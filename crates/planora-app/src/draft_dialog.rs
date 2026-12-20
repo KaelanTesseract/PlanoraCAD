@@ -20,6 +20,7 @@ use crate::pull_dialog::{self, Edits};
 use crate::pull_pick::{PickField, PullPick};
 use crate::state::AppState;
 use crate::theme;
+use crate::view_panes::PaneView;
 use crate::workspace::{DocTab, Workspace};
 use egui::{Rect, Shape, Stroke};
 use planora_drawing::BodyKey;
@@ -416,8 +417,8 @@ pub fn pick_input(response: &egui::Response, rect: Rect, state: &mut AppState) {
 }
 
 /// Umrisse der Körper im Feld des Befehlsfensters.
-pub fn pick_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
-    inspect_windows::pick_outlines(state, rect, state.draft_pick.as_ref())
+pub fn pick_outlines(state: &AppState, pv: &PaneView) -> Vec<Shape> {
+    inspect_windows::pick_outlines(state, pv, state.draft_pick.as_ref())
 }
 
 /// Pfeil der Zugrichtung, solange ein Fenster mit Richtung offen ist und die Richtung sich

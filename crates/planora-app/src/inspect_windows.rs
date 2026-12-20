@@ -11,6 +11,7 @@ use crate::center_of_mass::ComPick;
 use crate::mass_cache::body_index;
 use crate::state::AppState;
 use crate::theme;
+use crate::view_panes::PaneView;
 use crate::workspace::DocTab;
 use egui::{Rect, Shape, Stroke};
 use planora_drawing::BodyKey;
@@ -240,7 +241,7 @@ pub fn pick_input(
 }
 
 /// Umrisse der Körper im Feld eines Analysefensters (Wahlmodus `pick`) und unter dem Zeiger.
-pub fn pick_outlines(state: &AppState, rect: Rect, pick: Option<&ComPick>) -> Vec<Shape> {
+pub fn pick_outlines(state: &AppState, pv: &PaneView, pick: Option<&ComPick>) -> Vec<Shape> {
     let Some(pick) = pick else {
         return Vec::new();
     };
@@ -250,6 +251,6 @@ pub fn pick_outlines(state: &AppState, rect: Rect, pick: Option<&ComPick>) -> Ve
         .copied()
         .chain(pick.hover)
         .filter(|&b| b < state.bodies.len() && !state.is_body_hidden(b))
-        .flat_map(|b| crate::material_dialog::body_outline(state, rect, b, stroke))
+        .flat_map(|b| crate::material_dialog::body_outline(state, pv, b, stroke))
         .collect()
 }

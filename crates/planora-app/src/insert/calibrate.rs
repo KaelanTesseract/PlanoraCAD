@@ -13,6 +13,7 @@
 use crate::formula_field::{FormulaField, resolve, value_field_text};
 use crate::state::AppState;
 use crate::theme;
+use crate::view_panes::PaneView;
 use egui::{Event, ImeEvent, Key, Order, Pos2, Rect, Shape, Stroke, pos2};
 use glam::Vec2;
 use planora_feature::{
@@ -21,7 +22,7 @@ use planora_feature::{
 };
 use planora_i18n::tr;
 use planora_math::{DVec2, DVec3, Frame};
-use planora_render::canvas_hit;
+use planora_render::{OrbitCamera, canvas_hit};
 
 /// Kleinster Abstand der beiden Punkte in mm (darunter gelten sie als derselbe Punkt).
 pub const MIN_PICK_DISTANCE: f64 = 1e-6;
@@ -349,10 +350,9 @@ fn starts_typing(event: &Event) -> bool {
 }
 
 /// Bildschirmpunkt eines Punktes der Trägerebene in der Ansicht `rect`.
-fn screen_of(state: &AppState, rect: Rect, p: DVec2) -> Option<Pos2> {
+fn screen_of(state: &AppState, cam: &OrbitCamera, rect: Rect, p: DVec2) -> Option<Pos2> {
     let w = state.calibrate_world(p)?;
-    let v = state
-        .camera()
+    let v = cam
         .project(w.as_vec3(), Vec2::new(rect.width(), rect.height()))
         .filter(|v| v.is_finite())?;
     Some(pos2(rect.left() + v.x, rect.top() + v.y))
@@ -406,7 +406,7 @@ fn distance_field(ctx: &egui::Context, rect: Rect, state: &mut AppState) {
     let Some(second) = state.calibrate.as_ref().and_then(|c| c.second) else {
         return;
     };
-    let anchor = screen_of(state, rect, second).unwrap_or(rect.center());
+    let anchor = screen_of(state, state.camera(), rect, second).unwrap_or(rect.center());
     let size = ctx
         .memory(|m| m.area_rect(area_id()))
         .map_or(egui::vec2(FIELD_WIDTH_GUESS, FIELD_HEIGHT_GUESS), |r| {
@@ -490,21 +490,25 @@ fn distance_field(ctx: &egui::Context, rect: Rect, state: &mut AppState) {
 
 /// Die beiden Punkte und die Linie zwischen ihnen (bis zum zweiten Punkt, sonst bis zum Zeiger)
 /// über der Ansicht `rect`.
-pub fn shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
+pub fn shapes(state: &AppState, pv: &PaneView) -> Vec<Shape> {
+    let rect = pv.rect;
     let Some(c) = state.calibrate.as_ref() else {
         return Vec::new();
     };
     let color = theme::sketch_colors(state.dark).selected;
-    let Some(a) = c.first.and_then(|p| screen_of(state, rect, p)) else {
+    let Some(a) = c.first.and_then(|p| screen_of(state, &pv.camera, rect, p)) else {
         return Vec::new();
     };
     let mut out = Vec::new();
-    let end = c.second.or(c.hover).and_then(|p| screen_of(state, rect, p));
+    let end = c
+        .second
+        .or(c.hover)
+        .and_then(|p| screen_of(state, &pv.camera, rect, p));
     if let Some(b) = end {
         out.push(Shape::line_segment([a, b], Stroke::new(LINE_WIDTH, color)));
     }
     out.push(Shape::circle_filled(a, POINT_RADIUS, color));
-    if let Some(b) = c.second.and_then(|p| screen_of(state, rect, p)) {
+    if let Some(b) = c.second.and_then(|p| screen_of(state, &pv.camera, rect, p)) {
         out.push(Shape::circle_filled(b, POINT_RADIUS, color));
     }
     out

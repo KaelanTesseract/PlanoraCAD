@@ -330,7 +330,16 @@ fn esc_leaves_nothing() {
         }
         v.key(s, Key::Escape);
         assert!(s.calibrate.is_none(), "Esc in Stufe {stage}");
-        assert!(calibrate::shapes(s, SCREEN).is_empty());
+        assert!(
+            calibrate::shapes(
+                s,
+                &planora_app::view_panes::PaneView {
+                    camera: *s.camera(),
+                    rect: SCREEN
+                }
+            )
+            .is_empty()
+        );
     }
     // Rechtsklick ebenso.
     s.start_calibrate(id).unwrap();
@@ -359,7 +368,17 @@ fn enter_is_one_document_undo_step() {
     let mut v = View::new();
     pick_two(&mut v, s, id);
     // Punkte und Linie werden gezeichnet.
-    assert_eq!(calibrate::shapes(s, SCREEN).len(), 3);
+    assert_eq!(
+        calibrate::shapes(
+            s,
+            &planora_app::view_panes::PaneView {
+                camera: *s.camera(),
+                rect: SCREEN
+            }
+        )
+        .len(),
+        3
+    );
     let texts = v.frame(s, vec![]);
     assert!(texts.contains("Abstand"), "Feld am Zeiger: {texts}");
     v.text(s, "16");

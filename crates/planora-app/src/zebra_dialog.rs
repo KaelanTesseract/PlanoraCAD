@@ -12,6 +12,7 @@ use crate::dialog::{Dialog, DialogSize};
 use crate::mass_cache::body_index;
 use crate::state::AppState;
 use crate::theme;
+use crate::view_panes::PaneView;
 use crate::workspace::{DocTab, Workspace};
 use crate::zebra::ZebraPreview;
 use egui::{Rect, Shape, Stroke};
@@ -304,7 +305,7 @@ pub fn pick_input(response: &egui::Response, rect: Rect, state: &mut AppState) {
 }
 
 /// Umrisse der Körper im Feld des Befehlsfensters.
-pub fn pick_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
+pub fn pick_outlines(state: &AppState, pv: &PaneView) -> Vec<Shape> {
     let Some(pick) = &state.zebra_pick else {
         return Vec::new();
     };
@@ -314,7 +315,7 @@ pub fn pick_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
         .copied()
         .chain(pick.hover)
         .filter(|&b| b < state.bodies.len() && !state.is_body_hidden(b))
-        .flat_map(|b| crate::material_dialog::body_outline(state, rect, b, stroke))
+        .flat_map(|b| crate::material_dialog::body_outline(state, pv, b, stroke))
         .collect()
 }
 

@@ -82,7 +82,14 @@ fn dimension_shapes(ctx: &egui::Context, s: &AppState) -> Vec<Shape> {
                 ..Default::default()
             },
             |_| {
-                shapes = sketch_view::finished_dimension_shapes(ctx, s, SCREEN);
+                shapes = sketch_view::finished_dimension_shapes(
+                    ctx,
+                    s,
+                    &planora_app::view_panes::PaneView {
+                        camera: *s.camera(),
+                        rect: SCREEN,
+                    },
+                );
             },
         );
         out.drop_without_applying_deltas();

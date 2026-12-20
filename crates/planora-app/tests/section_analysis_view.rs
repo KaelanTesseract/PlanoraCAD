@@ -520,12 +520,12 @@ fn sketches_and_planes_are_not_cut() {
     })
     .unwrap();
     let mut before = Vec::new();
-    sketch_view::plane_strokes(&s, &stroke_view(&s, SCREEN, 1.0), &mut before);
+    sketch_view::plane_strokes(&s, &stroke_view(&s, s.camera(), SCREEN, 1.0), &mut before);
     assert!(!before.is_empty());
     s.document.add_section(std_section(StandardPlane::XY, 5.0));
     assert!(s.active_section().is_some());
     let mut after = Vec::new();
-    sketch_view::plane_strokes(&s, &stroke_view(&s, SCREEN, 1.0), &mut after);
+    sketch_view::plane_strokes(&s, &stroke_view(&s, s.camera(), SCREEN, 1.0), &mut after);
     assert_eq!(format!("{before:?}"), format!("{after:?}"));
 }
 

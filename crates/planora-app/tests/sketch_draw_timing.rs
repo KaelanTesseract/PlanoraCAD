@@ -85,9 +85,15 @@ fn state(sketches: usize, curves: usize) -> AppState {
 /// Was ein Bild für die fertigen Skizzen baut; Rückgabe: Zahl der Formen plus Eckpunkte.
 fn frame(s: &AppState, strokes: &mut Vec<StrokeVertex>) -> usize {
     strokes.clear();
-    let view = stroke_view(s, SCREEN, PPP);
+    let view = stroke_view(s, s.camera(), SCREEN, PPP);
     sketch_view::finished_sketch_strokes(s, &view, strokes);
-    let shapes = sketch_view::finished_sketch_shapes(s, SCREEN);
+    let shapes = sketch_view::finished_sketch_shapes(
+        s,
+        &planora_app::view_panes::PaneView {
+            camera: *s.camera(),
+            rect: SCREEN,
+        },
+    );
     shapes.len() + strokes.len()
 }
 
@@ -110,7 +116,7 @@ fn open_frame(ctx: &egui::Context, s: &mut AppState, strokes: &mut Vec<StrokeVer
     let shapes = std::mem::take(&mut out.shapes);
     out.drop_without_applying_deltas();
     // Seit Task 5: Kurven, Vorschau und Profilflächen als GPU-Linien.
-    let view = stroke_view(s, SCREEN, PPP);
+    let view = stroke_view(s, s.camera(), SCREEN, PPP);
     sketch_view::open_sketch_strokes(s, &view, strokes);
     let prims = ctx.tessellate(shapes, PPP);
     let tris: usize = prims

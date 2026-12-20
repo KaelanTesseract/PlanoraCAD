@@ -493,7 +493,14 @@ fn show_all_off_draws_only_selected_row() {
     );
     // Die beiden Körper der Zeile haben die Auswahlumrandung.
     assert!(
-        !interference::pick_outlines(a.st(), SCREEN).is_empty(),
+        !interference::pick_outlines(
+            a.st(),
+            &planora_app::view_panes::PaneView {
+                camera: *a.st().camera(),
+                rect: SCREEN
+            }
+        )
+        .is_empty(),
         "Umrandung der Körper"
     );
     // Mit „Alle zeigen“ sind die anderen blasser als die gewählte Zeile.
@@ -612,7 +619,16 @@ fn close_removes_overlay() {
     assert!(a.st().interference_pick.is_none());
     let o = a.overlay();
     assert!(o.triangles.is_empty() && o.lines.is_empty());
-    assert!(interference::pick_outlines(a.st(), SCREEN).is_empty());
+    assert!(
+        interference::pick_outlines(
+            a.st(),
+            &planora_app::view_panes::PaneView {
+                camera: *a.st().camera(),
+                rect: SCREEN
+            }
+        )
+        .is_empty()
+    );
     assert_eq!(a.steps(), steps, "das Dokument bleibt unberührt");
 }
 

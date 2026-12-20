@@ -15,6 +15,7 @@ use crate::inspect_windows::{self, InspectWindow};
 use crate::mass_cache::body_index;
 use crate::state::AppState;
 use crate::theme;
+use crate::view_panes::PaneView;
 use crate::workspace::{DocTab, Workspace};
 use egui::{Rect, Shape, Stroke};
 use planora_drawing::BodyKey;
@@ -391,8 +392,8 @@ pub fn pick_input(response: &egui::Response, rect: Rect, state: &mut AppState) {
 }
 
 /// Umrisse der Körper im Feld des Befehlsfensters.
-pub fn pick_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
-    inspect_windows::pick_outlines(state, rect, state.curvature_pick.as_ref())
+pub fn pick_outlines(state: &AppState, pv: &PaneView) -> Vec<Shape> {
+    inspect_windows::pick_outlines(state, pv, state.curvature_pick.as_ref())
 }
 
 /// Der Wahlmodus dieses Fensters.

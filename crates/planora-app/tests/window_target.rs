@@ -196,7 +196,7 @@ fn fillet_window_marks_edges_and_keeps_model_selection() {
     view.frame(&mut s, NONE, vec![]);
     view.drag(&mut s, NONE, a, b);
     let region = Region::Rect { a: v(a), b: v(b) };
-    let found = window_select::find(&s, VIEW, &region, &FieldKind::Edges.filter());
+    let found = window_select::find(&s, s.camera(), VIEW, &region, &FieldKind::Edges.filter());
     assert!(!found.is_empty());
     assert!(
         found.iter().all(|p| matches!(p, Pick::Edge(_))),
@@ -235,6 +235,7 @@ fn fillet_shift_window_adds_edges() {
     assert!(region.crossing());
     let at_corner = edges_of(&window_select::find(
         &s,
+        s.camera(),
         VIEW,
         &region,
         &FieldKind::Edges.filter(),
@@ -243,6 +244,7 @@ fn fillet_shift_window_adds_edges() {
     // Eine sichtbare Kante, die nicht an der Ecke liegt, ist schon markiert.
     let all = edges_of(&window_select::find(
         &s,
+        s.camera(),
         VIEW,
         &Region::Rect {
             a: Vec2::new(5.0, 5.0),
@@ -414,7 +416,7 @@ fn com_window_fills_bodies() {
             a: v(w.0),
             b: v(w.1),
         };
-        window_select::find(s, VIEW, &region, &filter)
+        window_select::find(s, s.camera(), VIEW, &region, &filter)
     };
     assert_eq!(found(only0), vec![Pick::Body(0)]);
     assert_eq!(found(only1), vec![Pick::Body(1)]);
@@ -597,6 +599,7 @@ fn empty_window_keeps_marked_edges() {
     s.edge_picking = true;
     let all = edges_of(&window_select::find(
         &s,
+        s.camera(),
         VIEW,
         &Region::Rect {
             a: Vec2::new(5.0, 5.0),
@@ -610,7 +613,7 @@ fn empty_window_keeps_marked_edges() {
     let (a, b) = (pos2(5.0, 5.0), pos2(60.0, 60.0));
     let region = Region::Rect { a: v(a), b: v(b) };
     assert!(
-        window_select::find(&s, VIEW, &region, &FieldKind::Edges.filter()).is_empty(),
+        window_select::find(&s, s.camera(), VIEW, &region, &FieldKind::Edges.filter()).is_empty(),
         "leere Ecke"
     );
     view.frame(&mut s, NONE, vec![]);

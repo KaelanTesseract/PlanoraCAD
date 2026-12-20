@@ -1393,7 +1393,14 @@ fn dragging_material_marks_every_face_of_the_body() {
             assert!(!marked.contains(&f), "anderer Körper nicht");
         }
         assert!(
-            planora_app::material_dialog::drop_outline(s, view_rect()).is_empty(),
+            planora_app::material_dialog::drop_outline(
+                s,
+                &planora_app::view_panes::PaneView {
+                    camera: *s.camera(),
+                    rect: view_rect()
+                }
+            )
+            .is_empty(),
             "kein Umriss bei Körpern mit Flächen"
         );
     });
@@ -1426,7 +1433,14 @@ fn ctrl_selection_marks_every_face_of_each_body() {
         }
     }
     assert!(
-        planora_app::material_dialog::selection_outline(s, view_rect()).is_empty(),
+        planora_app::material_dialog::selection_outline(
+            s,
+            &planora_app::view_panes::PaneView {
+                camera: *s.camera(),
+                rect: view_rect()
+            }
+        )
+        .is_empty(),
         "kein Umriss bei Körpern mit Flächen"
     );
 }
@@ -1466,7 +1480,14 @@ fn mesh_body_drag_keeps_the_outline() {
         assert_eq!(s.material_drop, Some(0));
         assert!(!s.body_has_faces(0));
         assert!(
-            !planora_app::material_dialog::drop_outline(s, view_rect()).is_empty(),
+            !planora_app::material_dialog::drop_outline(
+                s,
+                &planora_app::view_panes::PaneView {
+                    camera: *s.camera(),
+                    rect: view_rect()
+                }
+            )
+            .is_empty(),
             "Umriss bleibt"
         );
         let marked = s.scene_marks().1;

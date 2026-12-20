@@ -63,7 +63,7 @@ fn rect_zero_and_half_one(s: &AppState) -> (Vec2, Vec2) {
 }
 
 fn find(s: &AppState, region: &Region, filter: &SelectFilter) -> Vec<Pick> {
-    window_select::find(s, VIEW, region, filter)
+    window_select::find(s, s.camera(), VIEW, region, filter)
 }
 
 fn priority(p: Priority) -> SelectFilter {

@@ -13,6 +13,7 @@
 use crate::dialog::{Dialog, DialogSize};
 use crate::state::AppState;
 use crate::theme;
+use crate::view_panes::PaneView;
 use crate::workspace::Workspace;
 use egui::{Rect, Sense, Shape, Stroke, pos2, vec2};
 use planora_drawing::BodyKey;
@@ -767,16 +768,11 @@ pub fn view_drop(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &m
 
 /// Umriss des Körpers unter dem Zeiger beim Ziehen (Flächen leuchten über die Hervorhebung der
 /// Ansicht).
-pub fn drop_outline(state: &AppState, rect: Rect) -> Vec<Shape> {
+pub fn drop_outline(state: &AppState, pv: &PaneView) -> Vec<Shape> {
     let Some(AppearanceDrop::Body(b)) = state.appearance_drop else {
         return Vec::new();
     };
-    crate::material_dialog::body_outline(
-        state,
-        rect,
-        b,
-        Stroke::new(2.0, theme::accent(state.dark)),
-    )
+    crate::material_dialog::body_outline(state, pv, b, Stroke::new(2.0, theme::accent(state.dark)))
 }
 
 // ---- Rechtsklickmenüs -------------------------------------------------------------------------

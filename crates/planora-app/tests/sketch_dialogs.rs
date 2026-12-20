@@ -190,7 +190,14 @@ fn finished_sketches_are_drawn_as_lines_in_3d() {
         "eine fertige Skizze erscheint als Linien"
     );
     assert!(
-        sketch_view::finished_sketch_shapes(&s, SCREEN).is_empty(),
+        sketch_view::finished_sketch_shapes(
+            &s,
+            &planora_app::view_panes::PaneView {
+                camera: *s.camera(),
+                rect: SCREEN
+            }
+        )
+        .is_empty(),
         "die Linien zeichnet die GPU, nicht egui"
     );
 }
