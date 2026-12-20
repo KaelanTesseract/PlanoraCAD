@@ -450,18 +450,18 @@ fn perpendicular_at_point_stores_the_clicked_point() {
 fn the_view_hands_the_hit_point_to_the_slot() {
     let mut s = AppState::new();
     s.create_box(DVec3::splat(20.0)).unwrap();
-    s.camera = planora_render::OrbitCamera::from_yaw_pitch(
+    *s.camera_mut() = planora_render::OrbitCamera::from_yaw_pitch(
         glam::Vec3::new(10.0, 10.0, 10.0),
         200.0,
         planora_render::OrbitCamera::DEFAULT_YAW,
         1.2,
     );
-    s.camera.set_viewport(VIEWPORT.x, VIEWPORT.y);
+    s.camera_mut().set_viewport(VIEWPORT.x, VIEWPORT.y);
     let mut d = AxisDialog::new(AxisCommand::PerpAtPoint);
     let _ = d.sync(&mut s);
     assert_eq!(s.plane_pick.map(|p| p.filter), Some(PickFilter::FACES));
     let at = glam::Vec3::new(5.0, 5.0, 20.0);
-    let p = s.camera.project(at, VIEWPORT).unwrap();
+    let p = s.camera().project(at, VIEWPORT).unwrap();
     let p = pos2(p.x, p.y);
     let c = ctx();
     for events in [

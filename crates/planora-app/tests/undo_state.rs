@@ -137,19 +137,21 @@ fn camera_and_theme_stay() {
     cube(&mut st);
     assert_eq!(st.bodies.len(), 2);
     // Nach dem zweiten Körper gedreht und verschoben: Diese Ansicht muss bleiben.
-    st.camera.set_yaw(st.camera.yaw() + 0.7);
-    st.camera.set_pitch(st.camera.pitch() - 0.2);
-    st.camera.distance *= 3.0;
-    st.camera.target += glam::Vec3::new(5.0, -3.0, 2.0);
+    let yaw = st.camera().yaw() + 0.7;
+    st.camera_mut().set_yaw(yaw);
+    let pitch = st.camera().pitch() - 0.2;
+    st.camera_mut().set_pitch(pitch);
+    st.camera_mut().distance *= 3.0;
+    st.camera_mut().target += glam::Vec3::new(5.0, -3.0, 2.0);
     st.dark = false;
     st.fit_pending = true;
-    let camera = st.camera;
+    let camera = *st.camera();
     let instance = st.instance;
     assert_eq!(st.restore_document(picture), Ok(RestoreKind::Full));
-    assert_eq!(st.camera, camera);
-    assert_eq!(st.camera.yaw().to_bits(), camera.yaw().to_bits());
-    assert_eq!(st.camera.distance.to_bits(), camera.distance.to_bits());
-    assert_eq!(st.camera.target.x.to_bits(), camera.target.x.to_bits());
+    assert_eq!(*st.camera(), camera);
+    assert_eq!(st.camera().yaw().to_bits(), camera.yaw().to_bits());
+    assert_eq!(st.camera().distance.to_bits(), camera.distance.to_bits());
+    assert_eq!(st.camera().target.x.to_bits(), camera.target.x.to_bits());
     assert!(!st.dark);
     assert!(st.fit_pending);
     assert_eq!(st.instance, instance);
@@ -655,19 +657,20 @@ fn open_sketch_is_discarded_and_model_camera_returns() {
         .add_sketch(SketchPlane::Standard(StandardPlane::XY))
         .unwrap();
     let picture = st.snapshot();
-    st.camera.set_yaw(st.camera.yaw() + 0.5);
-    let model_camera = st.camera;
+    let yaw = st.camera().yaw() + 0.5;
+    st.camera_mut().set_yaw(yaw);
+    let model_camera = *st.camera();
     for (picture, kind) in [
         (picture, RestoreKind::Annotations),
         (before_sketch, RestoreKind::Full),
     ] {
         st.open_sketch(sketch).unwrap();
-        assert_ne!(st.camera, model_camera);
+        assert_ne!(*st.camera(), model_camera);
         assert_ne!(scene_text(&st), plain_scene(&st), "Skizzenmodus dämpft");
         assert_eq!(st.restore_document(picture), Ok(kind));
         assert!(st.sketch_session.is_none());
         assert!(st.sketch_draft.is_none());
-        assert_eq!(st.camera, model_camera);
+        assert_eq!(*st.camera(), model_camera);
         // Die Szene ist nicht mehr gedämpft.
         assert_eq!(scene_text(&st), plain_scene(&st));
     }

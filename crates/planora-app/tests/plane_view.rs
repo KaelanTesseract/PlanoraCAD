@@ -43,12 +43,12 @@ fn box_and_plane(size: f64, z: f64) -> (AppState, FeatureId) {
 
 /// Kamera schräg von oben auf `target`, Bild 1920×1080.
 fn look_from_above(s: &mut AppState, target: Vec3) {
-    s.camera = OrbitCamera::from_yaw_pitch(target, 200.0, OrbitCamera::DEFAULT_YAW, 1.2);
-    s.camera.set_viewport(VIEWPORT.x, VIEWPORT.y);
+    *s.camera_mut() = OrbitCamera::from_yaw_pitch(target, 200.0, OrbitCamera::DEFAULT_YAW, 1.2);
+    s.camera_mut().set_viewport(VIEWPORT.x, VIEWPORT.y);
 }
 
 fn screen(s: &AppState, p: Vec3) -> Vec2 {
-    s.camera.project(p, VIEWPORT).unwrap()
+    s.camera().project(p, VIEWPORT).unwrap()
 }
 
 #[test]

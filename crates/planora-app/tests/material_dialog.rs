@@ -123,13 +123,13 @@ fn cubes(ws: &mut Workspace) {
 
 /// Kamera schräg von oben; die Würfel liegen links der Bildmitte, frei von Browser und Fenster.
 fn aim(s: &mut AppState) {
-    s.camera = planora_render::OrbitCamera::from_yaw_pitch(
+    *s.camera_mut() = planora_render::OrbitCamera::from_yaw_pitch(
         glam::Vec3::new(110.0, 5.0, 5.0),
         160.0,
         planora_render::OrbitCamera::DEFAULT_YAW,
         1.0,
     );
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
     s.fit_pending = false;
 }
 
@@ -316,7 +316,7 @@ impl App {
         let (lo, hi) = s.bodies[i].bounds;
         let c = (lo + hi) * 0.5;
         let p = s
-            .camera
+            .camera()
             .project(glam::Vec3::new(c.x as f32, c.y as f32, hi.z as f32), VIEW)
             .expect("im Bild");
         for r in 0..40 {

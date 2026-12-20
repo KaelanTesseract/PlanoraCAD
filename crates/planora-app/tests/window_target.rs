@@ -98,7 +98,7 @@ fn around(s: &AppState, pts: &[DVec3], margin: f32) -> (Pos2, Pos2) {
     let mut hi = Vec2::splat(f32::MIN);
     for p in pts {
         let q = s
-            .camera
+            .camera()
             .project(glam::Vec3::new(p.x as f32, p.y as f32, p.z as f32), VIEW)
             .expect("im Bild");
         lo = lo.min(q);
@@ -129,8 +129,8 @@ fn corners(lo: DVec3, hi: DVec3) -> Vec<DVec3> {
 fn model() -> AppState {
     let mut s = AppState::new();
     s.create_box(DVec3::splat(100.0)).unwrap();
-    s.camera.home();
-    s.camera.set_viewport(W, H);
+    s.camera_mut().home();
+    s.camera_mut().set_viewport(W, H);
     s.fit_pending = false;
     s
 }
@@ -221,7 +221,7 @@ fn fillet_shift_window_adds_edges() {
     s.edge_picking = true;
     // Kleines Kreuzungsfenster (rechts nach links) um die vorderste Ecke.
     let corners = corners(DVec3::ZERO, DVec3::splat(100.0));
-    let eye = s.camera.eye().as_dvec3();
+    let eye = s.camera().eye().as_dvec3();
     let near = *corners
         .iter()
         .min_by(|p, q| p.distance(eye).total_cmp(&q.distance(eye)))
@@ -292,19 +292,19 @@ fn measure_open_left_drag_does_nothing() {
     assert_eq!(s.active_multi_field(), None);
     assert!(s.view_select_blocked());
     let cam = (
-        s.camera.yaw(),
-        s.camera.pitch(),
-        s.camera.target,
-        s.camera.distance,
+        s.camera().yaw(),
+        s.camera().pitch(),
+        s.camera().target,
+        s.camera().distance,
     );
     view.frame(&mut s, NONE, vec![]);
     view.drag(&mut s, NONE, pos2(5.0, 5.0), pos2(1700.0, 1075.0));
     assert_eq!(
         (
-            s.camera.yaw(),
-            s.camera.pitch(),
-            s.camera.target,
-            s.camera.distance
+            s.camera().yaw(),
+            s.camera().pitch(),
+            s.camera().target,
+            s.camera().distance
         ),
         cam,
         "Kamera unverändert"
@@ -374,13 +374,13 @@ fn cubes(ws: &mut Workspace) {
         .unwrap();
     tab.observe_history(false);
     let s = &mut tab.state;
-    s.camera = planora_render::OrbitCamera::from_yaw_pitch(
+    *s.camera_mut() = planora_render::OrbitCamera::from_yaw_pitch(
         glam::Vec3::new(125.0, 5.0, 5.0),
         160.0,
         planora_render::OrbitCamera::DEFAULT_YAW,
         1.0,
     );
-    s.camera.set_viewport(W, H);
+    s.camera_mut().set_viewport(W, H);
     s.fit_pending = false;
 }
 
@@ -464,17 +464,17 @@ fn two_rectangles() -> (AppState, FeatureId) {
     sk.add_rectangle(DVec2::new(-40.0, 0.0), DVec2::new(-30.0, 10.0))
         .unwrap();
     s.close_sketch();
-    s.camera.set_view(planora_render::ViewFace::Top);
-    s.camera.target = glam::Vec3::new(30.0, 5.0, 0.0);
-    s.camera.distance = 160.0;
-    s.camera.set_viewport(W, H);
+    s.camera_mut().set_view(planora_render::ViewFace::Top);
+    s.camera_mut().target = glam::Vec3::new(30.0, 5.0, 0.0);
+    s.camera_mut().distance = 160.0;
+    s.camera_mut().set_viewport(W, H);
     s.fit_pending = false;
     (s, id)
 }
 
 fn sketch_screen(s: &AppState, id: FeatureId, p: DVec2) -> Pos2 {
     let frame = *s.document.sketch_of(id).unwrap().frame();
-    let q = sketch_view::sketch_to_screen(&s.camera, &frame, VIEW, p).unwrap();
+    let q = sketch_view::sketch_to_screen(s.camera(), &frame, VIEW, p).unwrap();
     pos2(q.x, q.y)
 }
 
@@ -680,8 +680,8 @@ fn fillet_window_marks_only_visible_box_edges() {
     let mut s = AppState::new();
     s.create_box(DVec3::new(40.0, 30.0, 20.0)).unwrap();
     s.create_cylinder(15.0, 30.0).unwrap();
-    s.camera.set_viewport(W, H);
-    s.camera.home();
+    s.camera_mut().set_viewport(W, H);
+    s.camera_mut().home();
     s.frame_all();
     s.fit_pending = false;
     s.edge_picking = true;

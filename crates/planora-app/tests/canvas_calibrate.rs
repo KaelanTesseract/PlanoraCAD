@@ -107,14 +107,14 @@ fn uv_of(k: [DVec3; 4], p: DVec3) -> (f64, f64) {
 }
 
 fn look_down(s: &mut AppState, r: f32) {
-    s.camera.set_viewport(W, H);
-    s.camera.set_view(planora_render::ViewFace::Top);
-    s.camera
+    s.camera_mut().set_viewport(W, H);
+    s.camera_mut().set_view(planora_render::ViewFace::Top);
+    s.camera_mut()
         .frame_bounds(Vec3::new(-r, -r, -0.1), Vec3::new(r, r, 0.1));
 }
 
 fn screen_of(s: &AppState, p: DVec3) -> Pos2 {
-    let v = s.camera.project(p.as_vec3(), VIEW).unwrap();
+    let v = s.camera().project(p.as_vec3(), VIEW).unwrap();
     pos2(v.x, v.y)
 }
 

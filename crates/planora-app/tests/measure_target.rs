@@ -31,10 +31,10 @@ const SHIFT: Mods = Mods {
 
 /// Feste Kamera: schräg von vorn (−y), rechts (+x) und oben auf `target`.
 fn aim(s: &mut AppState, target: DVec3, distance: f32) {
-    s.camera.set_viewport(VIEW.x, VIEW.y);
-    s.camera.target = Vec3::new(target.x as f32, target.y as f32, target.z as f32);
-    s.camera.distance = distance;
-    s.camera
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
+    s.camera_mut().target = Vec3::new(target.x as f32, target.y as f32, target.z as f32);
+    s.camera_mut().distance = distance;
+    s.camera_mut()
         .look_along(Vec3::new(0.6, -1.0, 0.8).normalize(), Vec3::Z);
 }
 
@@ -48,7 +48,7 @@ fn cube() -> AppState {
 }
 
 fn at(s: &AppState, p: DVec3) -> Vec2 {
-    s.camera
+    s.camera()
         .project(Vec3::new(p.x as f32, p.y as f32, p.z as f32), VIEW)
         .expect("im Bild")
 }

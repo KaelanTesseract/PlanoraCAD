@@ -890,9 +890,9 @@ fn skizze_mit_rechtecken() -> (AppState, FeatureId) {
     sk.add_rectangle(DVec2::new(-40.0, 0.0), DVec2::new(-30.0, 10.0))
         .unwrap();
     s.close_sketch();
-    s.camera.set_view(ViewFace::Top);
-    s.camera.target = glam::Vec3::new(-45.0, 5.0, 0.0);
-    s.camera.distance = 160.0;
+    s.camera_mut().set_view(ViewFace::Top);
+    s.camera_mut().target = glam::Vec3::new(-45.0, 5.0, 0.0);
+    s.camera_mut().distance = 160.0;
     (s, id)
 }
 
@@ -916,7 +916,7 @@ fn ansicht_klick(ctx: &egui::Context, s: &mut AppState, at: Pos2) {
 fn bildpunkt(s: &AppState, id: FeatureId, p: DVec2) -> Pos2 {
     let frame = *s.document.sketch_of(id).unwrap().frame();
     let v = planora_app::sketch_view::sketch_to_screen(
-        &s.camera,
+        s.camera(),
         &frame,
         glam::Vec2::new(1920.0, 1080.0),
         p,
@@ -1061,9 +1061,9 @@ fn verschobener_quader() -> (AppState, FeatureId) {
         .unwrap();
     s.move_body(0, planora_math::DVec3::new(10.0, 0.0, 0.0))
         .unwrap();
-    s.camera.set_view(ViewFace::Top);
-    s.camera.target = glam::Vec3::new(60.0, 50.0, 100.0);
-    s.camera.distance = 400.0;
+    s.camera_mut().set_view(ViewFace::Top);
+    s.camera_mut().target = glam::Vec3::new(60.0, 50.0, 100.0);
+    s.camera_mut().distance = 400.0;
     (s, quader)
 }
 

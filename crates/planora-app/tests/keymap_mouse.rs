@@ -157,7 +157,7 @@ impl Rig {
 fn model() -> AppState {
     let mut s = AppState::new();
     s.create_box(DVec3::splat(100.0)).unwrap();
-    s.camera.home();
+    s.camera_mut().home();
     s
 }
 
@@ -199,7 +199,7 @@ const IN_VIEW: Pos2 = pos2(400.0, 300.0);
 const IN_VIEW_TO: Pos2 = pos2(470.0, 340.0);
 
 fn angles(s: &AppState) -> (f32, f32) {
-    (s.camera.yaw(), s.camera.pitch())
+    (s.camera().yaw(), s.camera().pitch())
 }
 
 fn drag_gesture(button: MouseButton, ctrl: bool, shift: bool, alt: bool) -> Binding {
@@ -217,10 +217,10 @@ fn left_drag_no_longer_orbits_in_3d() {
     let mut r = Rig::new(View::Model);
     let mut s = model();
     r.frame(&mut s, NONE, vec![]);
-    let (a, t) = (angles(&s), s.camera.target);
+    let (a, t) = (angles(&s), s.camera().target);
     r.drag(&mut s, PointerButton::Primary, NONE, IN_VIEW, IN_VIEW_TO);
     assert_eq!(angles(&s), a, "links ziehen dreht nicht mehr");
-    assert_eq!(s.camera.target, t, "links ziehen schwenkt nicht");
+    assert_eq!(s.camera().target, t, "links ziehen schwenkt nicht");
 }
 
 #[test]
@@ -228,9 +228,9 @@ fn middle_drag_pans_in_3d() {
     let mut r = Rig::new(View::Model);
     let mut s = model();
     r.frame(&mut s, NONE, vec![]);
-    let (a, t) = (angles(&s), s.camera.target);
+    let (a, t) = (angles(&s), s.camera().target);
     r.drag(&mut s, PointerButton::Middle, NONE, IN_VIEW, IN_VIEW_TO);
-    assert_ne!(s.camera.target, t, "Mitte ziehen schwenkt");
+    assert_ne!(s.camera().target, t, "Mitte ziehen schwenkt");
     assert_eq!(angles(&s), a, "Mitte ziehen dreht nicht");
 }
 
@@ -239,10 +239,10 @@ fn shift_middle_drag_orbits_in_3d() {
     let mut r = Rig::new(View::Model);
     let mut s = model();
     r.frame(&mut s, NONE, vec![]);
-    let (a, t) = (angles(&s), s.camera.target);
+    let (a, t) = (angles(&s), s.camera().target);
     r.drag(&mut s, PointerButton::Middle, SHIFT, IN_VIEW, IN_VIEW_TO);
     assert_ne!(angles(&s), a, "Umschalt+Mitte dreht");
-    assert_eq!(s.camera.target, t, "Umschalt+Mitte schwenkt nicht");
+    assert_eq!(s.camera().target, t, "Umschalt+Mitte schwenkt nicht");
 }
 
 #[test]
@@ -251,9 +251,9 @@ fn shift_left_drag_no_longer_pans_in_3d() {
     let mut r = Rig::new(View::Model);
     let mut s = model();
     r.frame(&mut s, NONE, vec![]);
-    let (a, t) = (angles(&s), s.camera.target);
+    let (a, t) = (angles(&s), s.camera().target);
     r.drag(&mut s, PointerButton::Primary, SHIFT, IN_VIEW, IN_VIEW_TO);
-    assert_eq!(s.camera.target, t, "Umschalt+links schwenkt nicht mehr");
+    assert_eq!(s.camera().target, t, "Umschalt+links schwenkt nicht mehr");
     assert_eq!(angles(&s), a, "Umschalt+links dreht nicht");
 }
 
@@ -267,10 +267,10 @@ fn ctrl_or_alt_drag_does_nothing_by_default() {
         let mut r = Rig::new(View::Model);
         let mut s = model();
         r.frame(&mut s, NONE, vec![]);
-        let (a, t) = (angles(&s), s.camera.target);
+        let (a, t) = (angles(&s), s.camera().target);
         r.drag(&mut s, button, mods, IN_VIEW, IN_VIEW_TO);
         assert_eq!(angles(&s), a, "{button:?} {mods:?} dreht nicht");
-        assert_eq!(s.camera.target, t, "{button:?} {mods:?} schwenkt nicht");
+        assert_eq!(s.camera().target, t, "{button:?} {mods:?} schwenkt nicht");
     }
 }
 
@@ -280,17 +280,17 @@ fn wheel_zooms_in_3d_sketch_and_drawing() {
     let mut r = Rig::new(View::Model);
     let mut s = model();
     r.frame(&mut s, NONE, vec![]);
-    let d = s.camera.distance;
+    let d = s.camera().distance;
     r.wheel(&mut s, NONE, IN_VIEW);
-    assert!(s.camera.distance < d, "3D: Rad nach vorn zoomt hinein");
+    assert!(s.camera().distance < d, "3D: Rad nach vorn zoomt hinein");
     // Skizze (in der 3D-Ansicht)
     let mut r = Rig::new(View::Model);
     let mut s = sketch();
     r.frame(&mut s, NONE, vec![]);
     r.frame(&mut s, NONE, vec![]);
-    let d = s.camera.distance;
+    let d = s.camera().distance;
     r.wheel(&mut s, NONE, IN_VIEW);
-    assert!(s.camera.distance < d, "Skizze: Rad zoomt");
+    assert!(s.camera().distance < d, "Skizze: Rad zoomt");
     // Zeichnung
     let mut r = Rig::new(View::Drawing);
     let mut s = drawing();
@@ -307,9 +307,9 @@ fn wheel_modifiers_are_exact() {
         let mut r = Rig::new(View::Model);
         let mut s = model();
         r.frame(&mut s, NONE, vec![]);
-        let d = s.camera.distance;
+        let d = s.camera().distance;
         r.wheel(&mut s, mods, IN_VIEW);
-        assert_eq!(s.camera.distance, d, "{mods:?}+Rad ist nicht belegt");
+        assert_eq!(s.camera().distance, d, "{mods:?}+Rad ist nicht belegt");
         let mut r = Rig::new(View::Drawing);
         let mut s = drawing();
         r.frame(&mut s, NONE, vec![]);
@@ -341,16 +341,16 @@ fn wheel_modifiers_are_exact() {
             drawing()
         };
         r.frame(&mut s, NONE, vec![]);
-        let (d, z) = (s.camera.distance, s.drawing_ui.zoom);
+        let (d, z) = (s.camera().distance, s.drawing_ui.zoom);
         r.wheel(&mut s, NONE, IN_VIEW);
         assert_eq!(
-            (s.camera.distance, s.drawing_ui.zoom),
+            (s.camera().distance, s.drawing_ui.zoom),
             (d, z),
             "Rad ohne Strg zoomt nicht mehr"
         );
         r.wheel(&mut s, CTRL, IN_VIEW);
         if view == View::Model {
-            assert!(s.camera.distance < d, "3D: Strg+Rad zoomt");
+            assert!(s.camera().distance < d, "3D: Strg+Rad zoomt");
         } else {
             assert!(s.drawing_ui.zoom > z, "Zeichnung: Strg+Rad zoomt");
         }
@@ -364,16 +364,16 @@ fn ctrl_wheel_zooms_by_default_in_3d_sketch_and_drawing() {
     let mut r = Rig::new(View::Model);
     let mut s = model();
     r.frame(&mut s, NONE, vec![]);
-    let d = s.camera.distance;
+    let d = s.camera().distance;
     r.wheel(&mut s, CTRL, IN_VIEW);
-    assert!(s.camera.distance < d, "3D: Strg+Rad zoomt hinein");
+    assert!(s.camera().distance < d, "3D: Strg+Rad zoomt hinein");
     let mut r = Rig::new(View::Model);
     let mut s = sketch();
     r.frame(&mut s, NONE, vec![]);
     r.frame(&mut s, NONE, vec![]);
-    let d = s.camera.distance;
+    let d = s.camera().distance;
     r.wheel(&mut s, CTRL, IN_VIEW);
-    assert!(s.camera.distance < d, "Skizze: Strg+Rad zoomt hinein");
+    assert!(s.camera().distance < d, "Skizze: Strg+Rad zoomt hinein");
     let mut r = Rig::new(View::Drawing);
     let mut s = drawing();
     r.frame(&mut s, NONE, vec![]);
@@ -413,12 +413,12 @@ fn rebinding_pan_to_right_drag_moves_the_gesture() {
     r.km = km.clone();
     let mut s = model();
     r.frame(&mut s, NONE, vec![]);
-    let (a, t) = (angles(&s), s.camera.target);
+    let (a, t) = (angles(&s), s.camera().target);
     r.drag(&mut s, PointerButton::Middle, NONE, IN_VIEW, IN_VIEW_TO);
-    assert_eq!(s.camera.target, t, "Mitte schwenkt nicht mehr");
+    assert_eq!(s.camera().target, t, "Mitte schwenkt nicht mehr");
     assert_eq!(angles(&s), a, "Mitte dreht auch nicht");
     r.drag(&mut s, PointerButton::Secondary, NONE, IN_VIEW, IN_VIEW_TO);
-    assert_ne!(s.camera.target, t, "rechts schwenkt");
+    assert_ne!(s.camera().target, t, "rechts schwenkt");
     assert_eq!(angles(&s), a, "rechts dreht nicht");
 
     // Auch in Skizze und Zeichnung (eine Belegung für alle Ansichten).
@@ -426,11 +426,11 @@ fn rebinding_pan_to_right_drag_moves_the_gesture() {
     r.km = km.clone();
     let mut s = sketch();
     r.frame(&mut s, NONE, vec![]);
-    let t = s.camera.target;
+    let t = s.camera().target;
     r.drag(&mut s, PointerButton::Middle, NONE, IN_VIEW, IN_VIEW_TO);
-    assert_eq!(s.camera.target, t, "Skizze: Mitte schwenkt nicht mehr");
+    assert_eq!(s.camera().target, t, "Skizze: Mitte schwenkt nicht mehr");
     r.drag(&mut s, PointerButton::Secondary, NONE, IN_VIEW, IN_VIEW_TO);
-    assert_ne!(s.camera.target, t, "Skizze: rechts schwenkt");
+    assert_ne!(s.camera().target, t, "Skizze: rechts schwenkt");
 
     let mut r = Rig::new(View::Drawing);
     r.km = km;
@@ -453,11 +453,12 @@ fn sketch_and_drawing_have_no_orbit() {
         let mut r = Rig::new(View::Model);
         let mut s = sketch();
         r.frame(&mut s, NONE, vec![]);
-        let (a, t) = (angles(&s), s.camera.target);
+        let (a, t) = (angles(&s), s.camera().target);
         r.drag(&mut s, button, mods, IN_VIEW, IN_VIEW_TO);
         assert_eq!(angles(&s), a, "Skizze: {button:?} {mods:?} dreht nicht");
         assert_eq!(
-            s.camera.target, t,
+            s.camera().target,
+            t,
             "Skizze: {button:?} {mods:?} schwenkt nicht"
         );
     }
@@ -474,11 +475,11 @@ fn sketch_and_drawing_have_no_orbit() {
             se.set_tool(sk, Tool::Rectangle);
         }
         r.frame(&mut s, NONE, vec![]);
-        let (a, t) = (angles(&s), s.camera.target);
+        let (a, t) = (angles(&s), s.camera().target);
         r.drag(&mut s, button, mods, IN_VIEW, IN_VIEW_TO);
         assert_eq!(angles(&s), a, "Skizze: {button:?} {mods:?} dreht nicht");
         assert_eq!(
-            s.camera.target != t,
+            s.camera().target != t,
             pans,
             "Skizze: {button:?} {mods:?} schwenkt: {pans}"
         );
@@ -568,10 +569,14 @@ fn a_click_is_not_a_drag_gesture() {
     let mut r = Rig::new(View::Model);
     let mut s = model();
     r.frame(&mut s, NONE, vec![]);
-    let (a, t) = (angles(&s), s.camera.target);
+    let (a, t) = (angles(&s), s.camera().target);
     r.click(&mut s, PointerButton::Middle, NONE, IN_VIEW);
     r.click(&mut s, PointerButton::Middle, SHIFT, IN_VIEW);
-    assert_eq!((angles(&s), s.camera.target), (a, t), "Klick bewegt nichts");
+    assert_eq!(
+        (angles(&s), s.camera().target),
+        (a, t),
+        "Klick bewegt nichts"
+    );
 }
 
 #[test]
@@ -585,13 +590,17 @@ fn cube_drag_still_orbits() {
         let mut s = if sketching { sketch() } else { model() };
         r.frame(&mut s, NONE, vec![]);
         r.frame(&mut s, NONE, vec![]);
-        let (a, t) = (angles(&s), s.camera.target);
+        let (a, t) = (angles(&s), s.camera().target);
         r.drag(&mut s, PointerButton::Primary, NONE, from, to);
         assert_ne!(angles(&s), a, "{what}: links am Würfel dreht");
-        assert_eq!(s.camera.target, t, "{what}: links am Würfel schwenkt nicht");
+        assert_eq!(
+            s.camera().target,
+            t,
+            "{what}: links am Würfel schwenkt nicht"
+        );
 
         // Umschalt+links am Würfel tut seit TP 8 nichts (kein Schwenken mehr).
-        let (a, t) = (angles(&s), s.camera.target);
+        let (a, t) = (angles(&s), s.camera().target);
         r.drag(&mut s, PointerButton::Primary, SHIFT, from, to);
         assert_eq!(
             angles(&s),
@@ -599,7 +608,8 @@ fn cube_drag_still_orbits() {
             "{what}: Umschalt+links am Würfel dreht nicht"
         );
         assert_eq!(
-            s.camera.target, t,
+            s.camera().target,
+            t,
             "{what}: Umschalt+links am Würfel schwenkt nicht"
         );
 
@@ -622,7 +632,7 @@ fn drag_in_sketch_with_left_still_draws_not_pans() {
         .add_point(0.0, 0.0)
         .unwrap();
     r.frame(&mut s, NONE, vec![]);
-    let (a, t) = (angles(&s), s.camera.target);
+    let (a, t) = (angles(&s), s.camera().target);
     r.drag(
         &mut s,
         PointerButton::Primary,
@@ -632,7 +642,7 @@ fn drag_in_sketch_with_left_still_draws_not_pans() {
     );
     let xy = s.session_sketch().unwrap().point_xy(p).unwrap();
     assert!(xy.x > 1.0 && xy.y.abs() < 1e-3, "Punkt gezogen: {xy:?}");
-    assert_eq!(s.camera.target, t, "links ziehen schwenkt nicht");
+    assert_eq!(s.camera().target, t, "links ziehen schwenkt nicht");
     assert_eq!(angles(&s), a, "links ziehen dreht nicht");
 
     // Auch wenn Schwenken auf links (ohne Umschalttasten) gelegt wird, zeichnet links weiter.
@@ -643,7 +653,7 @@ fn drag_in_sketch_with_left_still_draws_not_pans() {
         drag_gesture(MouseButton::Left, false, false, false),
     );
     r.km = km;
-    let t = s.camera.target;
+    let t = s.camera().target;
     let before = s.session_sketch().unwrap().point_xy(p).unwrap();
     // Der Punkt liegt jetzt rechts der Mitte; von dort weiter ziehen.
     let from = pos2(400.0, 300.0) + vec2(60.0, 0.0);
@@ -659,7 +669,7 @@ fn drag_in_sketch_with_left_still_draws_not_pans() {
         xy.x > before.x + 1.0,
         "Punkt weiter gezogen: {before:?} → {xy:?}"
     );
-    assert_eq!(s.camera.target, t, "links schwenkt in der Skizze nicht");
+    assert_eq!(s.camera().target, t, "links schwenkt in der Skizze nicht");
 }
 
 #[test]
@@ -681,7 +691,7 @@ fn sketch_pan_on_ctrl_left_does_not_drag_a_point() {
         .add_point(0.0, 0.0)
         .unwrap();
     r.frame(&mut s, NONE, vec![]);
-    let t = s.camera.target;
+    let t = s.camera().target;
     let before = s.session_sketch().unwrap().point_xy(p).unwrap();
     // Kleiner erster Schritt (7 px, knapp über egui's Ziehschwelle): der Druckpunkt liegt nach
     // dem ersten Schwenken noch im Fangradius des Punkts.
@@ -706,7 +716,7 @@ fn sketch_pan_on_ctrl_left_does_not_drag_a_point() {
     }
     r.frame(&mut s, CTRL, vec![ev(460.0, false)]);
     r.frame(&mut s, NONE, vec![]);
-    assert_ne!(s.camera.target, t, "Strg+links schwenkt");
+    assert_ne!(s.camera().target, t, "Strg+links schwenkt");
     let xy = s.session_sketch().unwrap().point_xy(p).unwrap();
     assert_eq!(xy, before, "der Punkt bleibt");
     assert!(s.sketch_session.as_ref().unwrap().dragging.is_none());

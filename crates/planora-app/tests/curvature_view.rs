@@ -59,13 +59,13 @@ fn cubes(ws: &mut Workspace, n: usize) -> Vec<FeatureId> {
 }
 
 fn aim(s: &mut AppState) {
-    s.camera = OrbitCamera::from_yaw_pitch(
+    *s.camera_mut() = OrbitCamera::from_yaw_pitch(
         glam::Vec3::new(5.0, 5.0, 5.0),
         160.0,
         OrbitCamera::DEFAULT_YAW,
         1.0,
     );
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
     s.fit_pending = false;
 }
 
@@ -74,7 +74,7 @@ fn key_of(s: &AppState, i: usize) -> BodyKey {
 }
 
 fn draw(s: &AppState) -> Option<AnalysisDraw> {
-    zebra::draw(s, &s.camera)
+    zebra::draw(s, s.camera())
 }
 
 /// Raumdiagonale der gemeinsamen Hülle der Körper `idx` (unabhängig nachgerechnet).

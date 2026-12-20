@@ -1616,10 +1616,10 @@ fn menu_lists_drawings_and_is_blocked_in_sketch_mode() {
 #[test]
 fn model_camera_is_unchanged_by_switching() {
     let (mut st, d, front, _, mut h) = front_and_top();
-    st.camera.orbit(37.0, -12.0);
-    st.camera.zoom(3.0);
+    st.camera_mut().orbit(37.0, -12.0);
+    st.camera_mut().zoom(3.0);
     st.selected_body = Some(0);
-    let cam = st.camera;
+    let cam = *st.camera();
     let sel = (st.selected_body, st.primary_pick());
     st.drawing_ui.selected_view = Some(front);
     // Ziehen und Zoomen im Blatt.
@@ -1632,12 +1632,12 @@ fn model_camera_is_unchanged_by_switching() {
     h.click_text(&mut st, &zoom_in());
     h.click_text(&mut st, "3D-Modell");
     assert_eq!(st.drawing_ui.area, WorkArea::Model);
-    assert_eq!(st.camera, cam);
+    assert_eq!(*st.camera(), cam);
     assert_eq!((st.selected_body, st.primary_pick()), sel);
     // Zurück in dieselbe Zeichnung: Kamera weiterhin gleich.
     st.drawing_ui.open(d);
     h.idle(&mut st);
-    assert_eq!(st.camera, cam);
+    assert_eq!(*st.camera(), cam);
 }
 
 #[test]

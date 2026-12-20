@@ -44,10 +44,10 @@ fn finished_with_dimension(s: &mut AppState) -> (FeatureId, CurveId) {
     };
     s.observe_sketch(false);
     s.close_sketch();
-    s.camera.set_viewport(1920.0, 1080.0);
-    s.camera.set_view(planora_render::ViewFace::Top);
-    s.camera.target = glam::Vec3::new(10.0, 0.0, 0.0);
-    s.camera.distance = 80.0;
+    s.camera_mut().set_viewport(1920.0, 1080.0);
+    s.camera_mut().set_view(planora_render::ViewFace::Top);
+    s.camera_mut().target = glam::Vec3::new(10.0, 0.0, 0.0);
+    s.camera_mut().distance = 80.0;
     (id, curve)
 }
 

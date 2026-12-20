@@ -539,13 +539,13 @@ fn clicks_stay_on_the_field() {
         let state = &mut rig.tab().state;
         state.frame_all();
         // Der Körper füllt das ganze Fenster, auch unter dem oberen Feld.
-        state.camera.distance *= 0.25;
+        state.camera_mut().distance *= 0.25;
         rig.settle();
     };
     fill(&mut rig);
     let cam = |rig: &mut Rig| {
         let s = &rig.tab().state;
-        (s.camera.yaw(), s.camera.pitch(), s.camera.distance)
+        (s.camera().yaw(), s.camera().pitch(), s.camera().distance)
     };
     let before = cam(&mut rig);
     let p = rig.button(UNDO).center();

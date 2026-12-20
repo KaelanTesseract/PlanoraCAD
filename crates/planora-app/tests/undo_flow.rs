@@ -248,10 +248,10 @@ fn no_step_without_change() {
 
     // Kamera, Auswahl, Export-Fenster
     {
-        let yaw = st(&mut w).camera.yaw();
-        st(&mut w).camera.set_yaw(yaw + 0.7);
+        let yaw = st(&mut w).camera().yaw();
+        st(&mut w).camera_mut().set_yaw(yaw + 0.7);
     }
-    st(&mut w).camera.distance *= 2.0;
+    st(&mut w).camera_mut().distance *= 2.0;
     observe(&mut w);
     st(&mut w).selected_body = None;
     st(&mut w).set_selection(None);

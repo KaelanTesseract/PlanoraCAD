@@ -149,7 +149,7 @@ fn drag(ctx: &egui::Context, s: &mut AppState, from: (f32, f32), to: (f32, f32))
         let t = i as f32 / steps as f32;
         let p = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
         frame(ctx, s, vec![shift.clone(), moved(p.0, p.1)], false);
-        yaws.push(s.camera.yaw());
+        yaws.push(s.camera().yaw());
     }
     frame(ctx, s, vec![shift, middle(to.0, to.1, false)], false);
     frame(
@@ -175,11 +175,11 @@ fn cube_sits_in_the_free_rect_corner() {
     // (an der Fensterecke läge er außerhalb dieses Punkts).
     let ctx = context();
     let mut s = AppState::new();
-    let (yaw, pitch) = (s.camera.yaw(), s.camera.pitch());
+    let (yaw, pitch) = (s.camera().yaw(), s.camera().pitch());
     let p = cube.center() + vec2(0.0, 20.0);
     click(&ctx, &mut s, p.x, p.y);
     assert_ne!(
-        (s.camera.yaw(), s.camera.pitch()),
+        (s.camera().yaw(), s.camera().pitch()),
         (yaw, pitch),
         "Würfel im freien Rechteck angeklickt"
     );
@@ -193,14 +193,14 @@ fn camera_gets_the_visible_rect_each_frame() {
         frame(&ctx, &mut s, vec![], false);
     }
     let full = Vec2::new(SCREEN.width(), SCREEN.height());
-    let px = s.camera.project(s.camera.target, full).unwrap();
+    let px = s.camera().project(s.camera().target, full).unwrap();
     let want = Vec2::new(FREE.center().x, FREE.center().y);
     assert!((px - want).length() < 0.5, "{px:?} statt {want:?}");
 
     // Ohne freies Rechteck (wie bisher `show`) liegt das Ziel wieder in der Fenstermitte.
     ctx.run_ui(input(vec![]), |ui| viewport::show(ui, &mut s))
         .drop_without_applying_deltas();
-    let px = s.camera.project(s.camera.target, full).unwrap();
+    let px = s.camera().project(s.camera().target, full).unwrap();
     assert!((px - Vec2::new(400.0, 300.0)).length() < 0.5, "{px:?}");
 }
 
@@ -208,7 +208,7 @@ fn camera_gets_the_visible_rect_each_frame() {
 fn pointer_over_a_floating_area_does_not_orbit_or_select() {
     let ctx = context();
     let mut s = cube_state(&ctx);
-    let (yaw, pitch) = (s.camera.yaw(), s.camera.pitch());
+    let (yaw, pitch) = (s.camera().yaw(), s.camera().pitch());
 
     // Klick auf das Feld über der Körpermitte wählt nichts.
     click(&ctx, &mut s, FIELD.center().x, FIELD.center().y);
@@ -216,7 +216,7 @@ fn pointer_over_a_floating_area_does_not_orbit_or_select() {
     // Ziehen auf dem Feld dreht nicht.
     drag(&ctx, &mut s, (440.0, 265.0), (540.0, 325.0));
     assert_eq!(
-        (s.camera.yaw(), s.camera.pitch()),
+        (s.camera().yaw(), s.camera().pitch()),
         (yaw, pitch),
         "kein Orbit"
     );
@@ -227,7 +227,7 @@ fn pointer_over_a_floating_area_does_not_orbit_or_select() {
     // … und das gleiche Ziehen dreht.
     drag(&ctx, &mut s, (200.0, 450.0), (300.0, 510.0));
     assert_ne!(
-        (s.camera.yaw(), s.camera.pitch()),
+        (s.camera().yaw(), s.camera().pitch()),
         (yaw, pitch),
         "Orbit daneben"
     );
@@ -255,13 +255,13 @@ fn mouse_wheel_over_a_field_does_not_zoom() {
     let scroll_at = |x: f32, y: f32| {
         let ctx = context();
         let mut s = cube_state(&ctx);
-        let before = s.camera.distance;
+        let before = s.camera().distance;
         frame(&ctx, &mut s, vec![moved(x, y)], false);
         frame(&ctx, &mut s, vec![moved(x, y), wheel(120.0)], false);
         for _ in 0..20 {
             frame(&ctx, &mut s, vec![], false);
         }
-        (before, s.camera.distance)
+        (before, s.camera().distance)
     };
     let (before, after) = scroll_at(FIELD.center().x, FIELD.center().y);
     assert_eq!(after, before, "Mausrad über dem Feld zoomt nicht");
@@ -401,8 +401,8 @@ fn the_floor_grid_is_gone_while_sketching_and_back_afterwards() {
     // Die Skizze öffnet mit Blick auf ihre Ebene: Die Achse zum Betrachter fehlt.
     let seen = parts(viewport::scene_lines(&s));
     let axes = parts(planora_render::axis_lines(
-        s.camera.target,
-        s.camera.distance,
+        s.camera().target,
+        s.camera().distance,
         &s.palette(),
     ));
     assert_eq!(seen.len(), 4);
@@ -422,10 +422,10 @@ fn the_axis_toward_the_viewer_is_left_out_while_sketching() {
         ))
         .unwrap();
     s.open_sketch(id).unwrap();
-    s.camera.look_along(glam::Vec3::Z, glam::Vec3::Y);
+    s.camera_mut().look_along(glam::Vec3::Z, glam::Vec3::Y);
     assert_eq!(viewport::scene_lines(&s).len(), 4, "x und y bleiben");
     let (sin, cos) = 30.0_f32.to_radians().sin_cos();
-    s.camera
+    s.camera_mut()
         .look_along(glam::Vec3::new(0.0, sin, cos), glam::Vec3::Y);
     assert_eq!(viewport::scene_lines(&s).len(), 6, "geneigt: alle drei");
 }

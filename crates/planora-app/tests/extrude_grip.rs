@@ -34,8 +34,8 @@ const RECT: Rect = Rect {
 // ---- Hilfen ---------------------------------------------------------------------------------
 
 fn look_at(s: &mut AppState, target: glam::Vec3) {
-    s.camera = OrbitCamera::from_yaw_pitch(target, 90.0, 0.6, 0.5);
-    s.camera.set_viewport(RECT.width(), RECT.height());
+    *s.camera_mut() = OrbitCamera::from_yaw_pitch(target, 90.0, 0.6, 0.5);
+    s.camera_mut().set_viewport(RECT.width(), RECT.height());
 }
 
 fn quader(s: &mut AppState, origin: DVec3) -> FeatureId {

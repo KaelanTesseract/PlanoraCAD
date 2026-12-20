@@ -119,17 +119,17 @@ fn view_click(s: &mut AppState, p: Pos2, b: PointerButton) {
 }
 
 fn look_from_above(s: &mut AppState, target: glam::Vec3) {
-    s.camera = planora_render::OrbitCamera::from_yaw_pitch(
+    *s.camera_mut() = planora_render::OrbitCamera::from_yaw_pitch(
         target,
         200.0,
         planora_render::OrbitCamera::DEFAULT_YAW,
         1.2,
     );
-    s.camera.set_viewport(VIEWPORT.x, VIEWPORT.y);
+    s.camera_mut().set_viewport(VIEWPORT.x, VIEWPORT.y);
 }
 
 fn screen(s: &AppState, p: glam::Vec3) -> Pos2 {
-    let v = s.camera.project(p, VIEWPORT).unwrap();
+    let v = s.camera().project(p, VIEWPORT).unwrap();
     pos2(v.x, v.y)
 }
 
@@ -271,14 +271,14 @@ fn create_sketch_pick_curved_face_keeps_mode() {
     s.selected_body = None;
     // Blick von vorn waagerecht auf die Mantelfläche, neben den Grundebenen (die im Wahlmodus
     // eingeblendet sind und durch den Zylinder gehen): Der Strahl kreuzt keine davon vorher.
-    s.camera = planora_render::OrbitCamera::from_yaw_pitch(
+    *s.camera_mut() = planora_render::OrbitCamera::from_yaw_pitch(
         glam::Vec3::new(0.0, 0.0, 10.0),
         200.0,
         planora_render::OrbitCamera::DEFAULT_YAW,
         planora_render::OrbitCamera::DEFAULT_PITCH,
     );
-    s.camera.look_along(-glam::Vec3::Y, glam::Vec3::Z);
-    s.camera.set_viewport(VIEWPORT.x, VIEWPORT.y);
+    s.camera_mut().look_along(-glam::Vec3::Y, glam::Vec3::Z);
+    s.camera_mut().set_viewport(VIEWPORT.x, VIEWPORT.y);
     let before = feature_count(&s);
     s.start_create_sketch().unwrap();
     let side = screen(&s, glam::Vec3::new(5.0, -(75.0f32).sqrt(), 7.0));
@@ -370,8 +370,8 @@ fn create_sketch_mode_ends_on_restore() {
 
 /// Richtung von der Mitte zur Kamera und Bild-oben in Weltkoordinaten.
 fn view_axes(s: &AppState) -> (glam::Vec3, glam::Vec3) {
-    let to_cam = (s.camera.eye() - s.camera.target).normalize();
-    let v = s.camera.view();
+    let to_cam = (s.camera().eye() - s.camera().target).normalize();
+    let v = s.camera().view();
     let up = glam::Vec3::new(v.x_axis.y, v.y_axis.y, v.z_axis.y).normalize();
     (to_cam, up)
 }
@@ -385,7 +385,7 @@ fn create_sketch_view_direction_like_fusion() {
         (StandardPlane::YZ, Vec3::X, Vec3::Z),
     ] {
         let mut s = AppState::new();
-        s.camera.set_viewport(VIEWPORT.x, VIEWPORT.y);
+        s.camera_mut().set_viewport(VIEWPORT.x, VIEWPORT.y);
         s.select_origin_plane(plane);
         s.start_create_sketch().unwrap().expect("angelegt");
         let (c, u) = view_axes(&s);
@@ -428,9 +428,9 @@ fn hidden_origin_plane_is_hit_while_picking() {
     use planora_app::state::PickFilter;
     let mut s = AppState::new();
     hide_origin(&mut s);
-    s.camera.set_viewport(VIEWPORT.x, VIEWPORT.y);
-    s.camera.look_along(glam::Vec3::Z, glam::Vec3::Y);
-    s.camera.distance = 200.0;
+    s.camera_mut().set_viewport(VIEWPORT.x, VIEWPORT.y);
+    s.camera_mut().look_along(glam::Vec3::Z, glam::Vec3::Y);
+    s.camera_mut().distance = 200.0;
     let p = screen(&s, glam::Vec3::new(10.0, 10.0, 0.0));
     let cursor = glam::Vec2::new(p.x, p.y);
     assert_eq!(s.plane_click_at(cursor, VIEWPORT, PickFilter::BASES), None);
@@ -576,10 +576,10 @@ fn a_shown_origin_plane_behind_a_pick_only_one_wins() {
     s.set_origin_plane_shown(StandardPlane::XY, true);
     s.set_origin_plane_shown(StandardPlane::XZ, false);
     s.set_origin_plane_shown(StandardPlane::YZ, false);
-    s.camera.set_viewport(VIEWPORT.x, VIEWPORT.y);
-    s.camera
+    s.camera_mut().set_viewport(VIEWPORT.x, VIEWPORT.y);
+    s.camera_mut()
         .look_along(glam::Vec3::new(0.0, -1.0, 1.0), glam::Vec3::Z);
-    s.camera.distance = 200.0;
+    s.camera_mut().distance = 200.0;
     s.start_create_sketch().unwrap();
     let p = screen(&s, glam::Vec3::new(10.0, 10.0, 0.0));
     let cursor = glam::Vec2::new(p.x, p.y);

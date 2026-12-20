@@ -75,12 +75,12 @@ const B: DVec2 = DVec2::new(-35.0, 5.0);
 /// Kamera senkrecht von oben oder schräg (isometrisch), auf die Skizze eingepasst.
 fn aim(s: &mut AppState, oblique: bool) {
     if oblique {
-        s.camera.set_iso_view();
+        s.camera_mut().set_iso_view();
     } else {
-        s.camera.set_view(ViewFace::Top);
+        s.camera_mut().set_view(ViewFace::Top);
     }
-    s.camera.target = glam::Vec3::new(30.0, 5.0, 0.0);
-    s.camera.distance = 160.0;
+    s.camera_mut().target = glam::Vec3::new(30.0, 5.0, 0.0);
+    s.camera_mut().distance = 160.0;
 }
 
 /// Ein Bild wie in der App: 3D-Ansicht über das ganze Fenster, darüber der Dialog. Liefert die
@@ -104,7 +104,7 @@ fn frame(
 /// Bildschirmlage eines Punkts der Skizze `id` (Ansicht über das ganze Fenster).
 fn screen(s: &AppState, id: FeatureId, p: DVec2) -> egui::Pos2 {
     let frame = *s.document.sketch_of(id).unwrap().frame();
-    let v = sketch_view::sketch_to_screen(&s.camera, &frame, glam::Vec2::new(W, H), p).unwrap();
+    let v = sketch_view::sketch_to_screen(s.camera(), &frame, glam::Vec2::new(W, H), p).unwrap();
     egui::pos2(v.x, v.y)
 }
 

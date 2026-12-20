@@ -42,12 +42,12 @@ fn x_axis_def() -> AxisDef {
 }
 
 fn look_from_above(s: &mut AppState) {
-    s.camera = OrbitCamera::from_yaw_pitch(Vec3::ZERO, 120.0, OrbitCamera::DEFAULT_YAW, 1.2);
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    *s.camera_mut() = OrbitCamera::from_yaw_pitch(Vec3::ZERO, 120.0, OrbitCamera::DEFAULT_YAW, 1.2);
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
 }
 
 fn screen(s: &AppState, p: Vec3) -> Vec2 {
-    s.camera.project(p, VIEW).unwrap()
+    s.camera().project(p, VIEW).unwrap()
 }
 
 fn undo_len(w: &Workspace) -> usize {
@@ -197,7 +197,7 @@ fn axis_below_box(with_box: bool) -> (AppState, FeatureId, Vec2) {
     let at = screen(&s, Vec3::new(5.0, 5.0, 10.0));
     // Der Strahl durch `at` schneidet z = −5 bei y0.
     let ndc = Vec2::new(2.0 * at.x / VIEW.x - 1.0, 1.0 - 2.0 * at.y / VIEW.y);
-    let (o, d) = s.camera.ray(ndc);
+    let (o, d) = s.camera().ray(ndc);
     let y0 = f64::from(o.y + d.y * (-5.0 - o.z) / d.z);
     let low = s
         .add_plane(PlaneDef::Offset {

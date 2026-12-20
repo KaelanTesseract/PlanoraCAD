@@ -380,17 +380,17 @@ const VIEWPORT: glam::Vec2 = glam::Vec2::new(1920.0, 1080.0);
 
 /// Kamera schräg von oben auf `target`, Bild 1920×1080 (wie `plane_view.rs`).
 fn look_from_above(s: &mut AppState, target: glam::Vec3) {
-    s.camera = planora_render::OrbitCamera::from_yaw_pitch(
+    *s.camera_mut() = planora_render::OrbitCamera::from_yaw_pitch(
         target,
         200.0,
         planora_render::OrbitCamera::DEFAULT_YAW,
         1.2,
     );
-    s.camera.set_viewport(VIEWPORT.x, VIEWPORT.y);
+    s.camera_mut().set_viewport(VIEWPORT.x, VIEWPORT.y);
 }
 
 fn screen(s: &AppState, p: glam::Vec3) -> glam::Vec2 {
-    s.camera.project(p, VIEWPORT).unwrap()
+    s.camera().project(p, VIEWPORT).unwrap()
 }
 
 /// Das Feld des Fensters bekommt den Klick an `at` mit seinem eigenen Filter.

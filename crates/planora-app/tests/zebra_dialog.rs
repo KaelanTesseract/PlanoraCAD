@@ -115,13 +115,13 @@ fn cubes(ws: &mut Workspace, n: usize) {
 
 /// Kamera schräg von oben auf die Würfel.
 fn aim(s: &mut AppState) {
-    s.camera = OrbitCamera::from_yaw_pitch(
+    *s.camera_mut() = OrbitCamera::from_yaw_pitch(
         glam::Vec3::new(125.0, 5.0, 5.0),
         160.0,
         OrbitCamera::DEFAULT_YAW,
         1.0,
     );
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
     s.fit_pending = false;
 }
 
@@ -130,7 +130,7 @@ fn key_of(s: &AppState, i: usize) -> BodyKey {
 }
 
 fn draw(s: &AppState) -> Option<AnalysisDraw> {
-    zebra::draw(s, &s.camera)
+    zebra::draw(s, s.camera())
 }
 
 fn owner_of(s: &AppState, body: usize) -> Option<Owner> {
@@ -551,7 +551,7 @@ fn near3(a: DVec3, b: glam::Vec3) -> bool {
 #[test]
 fn fix_stores_camera_eye_and_basis() {
     let mut a = App::cubes("planora-zebra-fix", 2);
-    let cam = a.st().camera;
+    let cam = *a.st().camera();
     let mut d = ZebraDialog::new(vec![key_of(a.st(), 0)]);
     d.set_fixed(true, &cam);
     let v = d.def.fixed.expect("fixed view");
@@ -567,9 +567,9 @@ fn fix_stores_camera_eye_and_basis() {
     a.dialog_mut().set_fixed(true, &cam);
     a.settle(2);
     let before = draw(a.st()).unwrap().params;
-    let (yaw, pitch) = (a.state().camera.yaw(), a.state().camera.pitch());
-    a.state().camera.set_yaw(yaw + 0.6);
-    a.state().camera.set_pitch(pitch - 0.3);
+    let (yaw, pitch) = (a.state().camera().yaw(), a.state().camera().pitch());
+    a.state().camera_mut().set_yaw(yaw + 0.6);
+    a.state().camera_mut().set_pitch(pitch - 0.3);
     a.settle(2);
     assert_eq!(
         draw(a.st()).unwrap().params,
@@ -577,12 +577,12 @@ fn fix_stores_camera_eye_and_basis() {
         "fixed ignores the camera"
     );
     // Aus: folgt der Kamera.
-    let cam = a.st().camera;
+    let cam = *a.st().camera();
     a.dialog_mut().set_fixed(false, &cam);
     a.settle(2);
     let free = draw(a.st()).unwrap().params;
     assert_ne!(free, before);
-    let now = StripeFrame::from_camera(&a.st().camera);
+    let now = StripeFrame::from_camera(a.st().camera());
     assert_eq!(free[0].right[..3], now.right.to_array());
 }
 
@@ -1072,7 +1072,7 @@ impl Rig {
     fn screen(&self, p: DVec3) -> Pos2 {
         let s = &self.ws.active_tab().state;
         let v = s
-            .camera
+            .camera()
             .project(glam::Vec3::new(p.x as f32, p.y as f32, p.z as f32), VIEW)
             .expect("in view");
         pos2(v.x, v.y)

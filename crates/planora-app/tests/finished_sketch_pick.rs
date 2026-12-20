@@ -25,10 +25,10 @@ fn scene_with_box() -> AppState {
 }
 
 fn look_from_above(s: &mut AppState) {
-    s.camera.target = Vec3::new(10.0, 10.0, 2.5);
-    s.camera.distance = 100.0;
-    s.camera.set_yaw(0.3);
-    s.camera.set_pitch(1.5);
+    s.camera_mut().target = Vec3::new(10.0, 10.0, 2.5);
+    s.camera_mut().distance = 100.0;
+    s.camera_mut().set_yaw(0.3);
+    s.camera_mut().set_pitch(1.5);
 }
 
 /// Eine fertige 3D-Skizze auf XY mit einer Linie von `a` nach `b` (Skizzenkoordinaten = Welt);
@@ -63,7 +63,7 @@ fn finished_line(s: &mut AppState, a: DVec3, b: DVec3) -> (FeatureId, CurveId, [
 
 /// Bildschirmort eines Weltpunkts.
 fn at(s: &AppState, p: DVec3) -> Vec2 {
-    s.camera
+    s.camera()
         .project(Vec3::new(p.x as f32, p.y as f32, p.z as f32), VIEW)
         .expect("im Bild")
 }

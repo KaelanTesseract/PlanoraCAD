@@ -136,13 +136,13 @@ fn cylinders(ws: &mut Workspace) {
 
 /// Kamera schräg von oben auf die Körper; sie liegen links im Bild, frei vom Fenster.
 fn aim(s: &mut AppState) {
-    s.camera = OrbitCamera::from_yaw_pitch(
+    *s.camera_mut() = OrbitCamera::from_yaw_pitch(
         glam::Vec3::new(125.0, 5.0, 5.0),
         160.0,
         OrbitCamera::DEFAULT_YAW,
         1.0,
     );
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
     s.fit_pending = false;
 }
 
@@ -800,7 +800,7 @@ impl Rig {
             .find_map(|l| {
                 let (a, b) = (l.points.first()?, l.points.last()?);
                 let mid = (*a + *b) * 0.5;
-                let v = s.camera.project(
+                let v = s.camera().project(
                     glam::Vec3::new(mid.x as f32, mid.y as f32, mid.z as f32),
                     VIEW,
                 )?;

@@ -24,13 +24,13 @@ fn scene() -> AppState {
     s.create_box(DVec3::splat(20.0)).unwrap();
     let x = s.bodies[1].bounds.0.x;
     s.move_body(1, DVec3::new(40.0 - x, 0.0, 0.0)).unwrap();
-    s.camera = OrbitCamera::from_yaw_pitch(
+    *s.camera_mut() = OrbitCamera::from_yaw_pitch(
         Vec3::new(30.0, 10.0, 10.0),
         260.0,
         -std::f32::consts::FRAC_PI_2 + 0.3,
         0.5,
     );
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
     s
 }
 
@@ -45,7 +45,7 @@ fn screen_box(s: &AppState, b: usize) -> (Vec2, Vec2) {
             if i & 2 == 0 { lo.y } else { hi.y } as f32,
             if i & 4 == 0 { lo.z } else { hi.z } as f32,
         );
-        let q = s.camera.project(p, VIEW).expect("vor der Kamera");
+        let q = s.camera().project(p, VIEW).expect("vor der Kamera");
         min = min.min(q);
         max = max.max(q);
     }
@@ -148,8 +148,8 @@ fn hidden_faces_need_select_through() {
     let mut s = AppState::new();
     s.create_box(DVec3::splat(20.0)).unwrap();
     // Gerade von vorn (+x-Seite): Die Fläche bei x = 0 liegt ganz hinten.
-    s.camera = OrbitCamera::from_yaw_pitch(Vec3::new(10.0, 10.0, 10.0), 200.0, 0.0, 0.0);
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    *s.camera_mut() = OrbitCamera::from_yaw_pitch(Vec3::new(10.0, 10.0, 10.0), 200.0, 0.0, 0.0);
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
     let back = face_at_x(&s, 0, 0.0);
     let front = face_at_x(&s, 0, 20.0);
     let all = Region::Rect {
@@ -171,8 +171,8 @@ fn body_behind_camera_never_enclosed() {
     let mut s = scene();
     // Auge bei (45, −5, 10), Blick nach −x: Körper 0 liegt ganz vor der Kamera, Körper 1
     // (x 40..60) zum größten Teil dahinter.
-    s.camera = OrbitCamera::from_yaw_pitch(Vec3::new(35.0, -5.0, 10.0), 10.0, 0.0, 0.0);
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    *s.camera_mut() = OrbitCamera::from_yaw_pitch(Vec3::new(35.0, -5.0, 10.0), 10.0, 0.0, 0.0);
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
     let filter = SelectFilter {
         through: true,
         ..SelectFilter::default()
@@ -199,8 +199,8 @@ fn body_behind_camera_never_enclosed() {
     );
 
     // Ganz hinter der Kamera: weder umschlossen noch berührt.
-    s.camera.target = Vec3::new(25.0, 10.0, 10.0);
-    s.camera.distance = 10.0;
+    s.camera_mut().target = Vec3::new(25.0, 10.0, 10.0);
+    s.camera_mut().distance = 10.0;
     let got = find(&s, &huge, &filter);
     assert!(!got.contains(&Pick::Body(1)), "{got:?}");
     let got = find(&s, &crossing, &filter);
@@ -274,8 +274,8 @@ fn sketch_curves_and_planes_by_window() {
         )
         .unwrap();
     s.refresh();
-    s.camera = OrbitCamera::from_yaw_pitch(Vec3::new(0.0, 0.0, 15.0), 600.0, 0.4, 0.6);
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    *s.camera_mut() = OrbitCamera::from_yaw_pitch(Vec3::new(0.0, 0.0, 15.0), 600.0, 0.4, 0.6);
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
     let all = Region::Rect {
         a: Vec2::new(2.0, 2.0),
         b: VIEW - Vec2::splat(2.0),
@@ -294,7 +294,7 @@ fn sketch_curves_and_planes_by_window() {
     assert!(got.contains(&Pick::Plane(plane)), "{got:?}");
 
     // Kreuzung quer über die Linienmitte: nur die Kurve, keine Endpunkte, keine Ebene.
-    let mid = s.camera.project(Vec3::ZERO, VIEW).unwrap();
+    let mid = s.camera().project(Vec3::ZERO, VIEW).unwrap();
     let cross = Region::Rect {
         a: mid + Vec2::new(4.0, -4.0),
         b: mid + Vec2::new(-4.0, 4.0),
@@ -318,7 +318,7 @@ fn sketch_curves_and_planes_by_window() {
 #[test]
 fn nan_camera_returns_empty() {
     let mut s = scene();
-    s.camera.distance = f32::NAN;
+    s.camera_mut().distance = f32::NAN;
     let all = Region::Rect {
         a: Vec2::ZERO,
         b: VIEW,
@@ -347,8 +347,8 @@ fn big_scene() -> AppState {
         let lo = s.bodies[i].bounds.0;
         s.move_body(i, DVec3::new(x - lo.x, y - lo.y, 0.0)).unwrap();
     }
-    s.camera = OrbitCamera::from_yaw_pitch(Vec3::new(105.0, 110.0, 4.0), 450.0, -1.2, 0.7);
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    *s.camera_mut() = OrbitCamera::from_yaw_pitch(Vec3::new(105.0, 110.0, 4.0), 450.0, -1.2, 0.7);
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
     s
 }
 
@@ -438,7 +438,7 @@ fn mesh_filter_applies_to_click() {
     s.import_mesh("Netz", std::sync::Arc::new(cube), 20.0)
         .unwrap();
     assert!(s.is_mesh(0));
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
     s.frame_all();
     let at = VIEW * 0.5;
     assert!(
@@ -537,8 +537,8 @@ fn handtest_scene() -> AppState {
     let mut s = AppState::new();
     s.create_box(DVec3::new(40.0, 30.0, 20.0)).unwrap();
     s.create_cylinder(15.0, 30.0).unwrap();
-    s.camera.set_viewport(VIEW.x, VIEW.y);
-    s.camera.home();
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
+    s.camera_mut().home();
     s.frame_all();
     s
 }
@@ -625,8 +625,8 @@ fn banded_cylinder(distance: f32) -> AppState {
         s.move_body(j, DVec3::new(20.0 - b.x, -30.0 - b.y, lo - b.z))
             .unwrap();
     }
-    s.camera = OrbitCamera::from_yaw_pitch(Vec3::new(0.0, 0.0, 15.0), distance, 0.0, 0.0);
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    *s.camera_mut() = OrbitCamera::from_yaw_pitch(Vec3::new(0.0, 0.0, 15.0), distance, 0.0, 0.0);
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
     s
 }
 
