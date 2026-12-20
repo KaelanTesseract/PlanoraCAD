@@ -24,6 +24,28 @@ fn ortho_faces_switches_exactly_at_faces() {
     s.camera_mut().set_view(ViewFace::Front);
     sync(&mut s);
     assert_eq!(projection(&s), Projection::Orthographic, "Fläche: parallel");
+    // Grenze: `orbit` dreht 0,01 rad je Pixel, die Toleranz ist `REGION_TOLERANCE_DEG` (2°,
+    // `pub(crate)`, hier gespiegelt). Das sind rund 3,49 px.
+    const TOLERANCE_DEG: f32 = 2.0;
+    const RAD_PER_PX: f32 = 0.01;
+    let tol_px = TOLERANCE_DEG.to_radians() / RAD_PER_PX;
+    s.camera_mut().set_view(ViewFace::Front);
+    s.camera_mut().orbit(tol_px - 0.5, 0.0);
+    sync(&mut s);
+    assert_eq!(
+        projection(&s),
+        Projection::Orthographic,
+        "innerhalb der Toleranz"
+    );
+    s.camera_mut().set_view(ViewFace::Front);
+    s.camera_mut().orbit(tol_px + 0.5, 0.0);
+    sync(&mut s);
+    assert_eq!(
+        projection(&s),
+        Projection::Perspective,
+        "knapp außerhalb der Toleranz"
+    );
+    s.camera_mut().set_view(ViewFace::Front);
     s.camera_mut().orbit(40.0, 0.0);
     sync(&mut s);
     assert_eq!(
