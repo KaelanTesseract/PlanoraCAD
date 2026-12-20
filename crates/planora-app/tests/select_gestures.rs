@@ -328,7 +328,10 @@ fn paint_collects_faces_under_path() {
     tools.select_tool(SelectTool::Paint);
     tools.set_priority(Some(Priority::Face));
     s.set_tools(tools);
-    let (from, to) = (pos2(300.0, 300.0), pos2(680.0, 300.0));
+    // Zeile 310, nicht 300: Durch 300 läuft der Weg genau durch die vordere Würfelecke, wo drei
+    // Flächen zusammenstoßen; dort trifft ein einzelner Bildpunkt je nach Rundung (ulp der
+    // Blickmatrix) die Deckfläche, die Malproben im Abstand `PAINT_STEP` nie (TP 8 E2 Task 8).
+    let (from, to) = (pos2(300.0, 310.0), pos2(680.0, 310.0));
     // Erwartung: was ein Klick an jedem Bildpunkt des Wegs wählt.
     let mut expected: Vec<Pick> = Vec::new();
     for i in 0..=380 {
