@@ -14,15 +14,16 @@
 //! dasselbe Fenster mit den Werten eines bestehenden Punkts.
 
 use crate::browser::error_color;
-use crate::construct_dialog::{BodyOut, Carry, first_empty, keep_slots};
-use crate::formula_field::{FormulaField, names_hint, resolve_kept, stored_text};
-use crate::msg::{Msg, MsgArg};
+use crate::construct_dialog::{BodyOut, Carry};
+use crate::formula_field::{FormulaField, names_hint, stored_text};
+use crate::method_fields::MethodFields;
+use crate::msg::Msg;
 use crate::plane_dialog::{
     ExtentChoice, PlaneClick, PlanePick, SlotKind, SlotValue, build_path, convert_raw, describe,
     extra_choice, is_later, path_of_click, solids, uses_later_geometry,
 };
 use crate::point_info::PointCommand;
-use crate::state::{AppState, MAX_COORD_MM};
+use crate::state::AppState;
 use planora_feature::planes::{PathExtent, PathRef};
 use planora_feature::points::{CenterRef, PointDef, PointFeature};
 use planora_feature::{
@@ -45,22 +46,10 @@ struct Editing {
 pub struct PointDialog {
     command: PointCommand,
     editing: Option<Editing>,
-    /// Auswahlfelder der Methode, bei „Auf Objekt“ dahinter das Objekt.
-    slots: Vec<Option<SlotValue>>,
-    /// Feld, das den nächsten Klick bekommt.
-    active: usize,
-    /// „Größe“ entlang Pfad; `None` bei den übrigen Methoden.
-    extent: Option<ExtentChoice>,
-    /// Text des Zahlenfelds (entlang Pfad; Zahl oder Formel, in der Anzeigeeinheit).
-    text: String,
-    /// Gespeicherter Wert und Formel, aus denen der Text vorbelegt wurde: Bleibt der Text
-    /// unverändert, bleiben sie es auch.
-    value: f64,
-    formula: Option<String>,
-    /// Einheit, in der `text` geschrieben ist: Wechselt die Einheit (Größe), beginnt es bei 0.
-    text_unit: ParamUnit,
-    /// Häkchen „Tangentenkette“ (entlang Pfad); bildet nur den Pfad, wird nicht gespeichert.
-    tangent_chain: bool,
+    /// Auswahlfelder (bei „Auf Objekt“ mit dem Objekt dahinter), Größe, Tangentenkette und
+    /// Zahlenfeld; dieselben Regeln wie bei der Ebene ([`MethodFields`]). Die Tangentenkette
+    /// bildet hier nur den Pfad, sie wird nicht gespeichert.
+    f: MethodFields,
     error: Option<Msg>,
     /// Ergebnis der letzten Vorschau ([`PointDialog::sync`]); `None` vor dem ersten Bild.
     previewed: Option<Result<(), Msg>>,
@@ -114,26 +103,39 @@ fn fields_of(def: &PointDef) -> (Vec<SlotValue>, Option<ExtentChoice>, f64) {
     }
 }
 
+/// Das sichtbare Zahlenfeld der Methode `command` bei der Größe `extent` (nur entlang Pfad):
+/// Schlüssel der Formel und Einheit wie bei der Ebene entlang Pfad (Proportional als Anteil ohne
+/// Einheit, Absolut als Abstand); `None` ohne Zahlenfeld, auch bei „Auf Objekt“.
+fn number_field_of(
+    command: PointCommand,
+    extent: Option<ExtentChoice>,
+) -> Option<(Option<FieldKey>, ParamUnit)> {
+    match (command, extent) {
+        (PointCommand::AlongPath, Some(ExtentChoice::Proportional)) => {
+            Some((Some(FieldKey::Anteil), ParamUnit::Number))
+        }
+        (PointCommand::AlongPath, Some(ExtentChoice::Absolute)) => {
+            Some((Some(FieldKey::Abstand), ParamUnit::Length))
+        }
+        _ => None,
+    }
+}
+
 impl PointDialog {
     /// Neues, leeres Fenster für `command`; der Wert entlang Pfad beginnt bei 0 (wie Fusion).
     pub fn new(command: PointCommand) -> PointDialog {
-        let mut d = PointDialog {
+        PointDialog {
             command,
             editing: None,
-            slots: vec![None; command.slots().len()],
-            active: 0,
-            extent: command.extents().first().copied(),
-            text: String::new(),
-            value: 0.0,
-            formula: None,
-            text_unit: ParamUnit::Length,
-            tangent_chain: true,
+            f: MethodFields::new(
+                command.slots().len(),
+                command.extents(),
+                number_field_of(command, command.extents().first().copied())
+                    .map_or(ParamUnit::Length, |(_, u)| u),
+            ),
             error: None,
             previewed: None,
-        };
-        d.text_unit = d.unit();
-        d.text = stored_text(0.0, None, d.text_unit, &Default::default());
-        d
+        }
     }
 
     /// Fenster „Bearbeiten“ für den Konstruktionspunkt `id`, gefüllt mit seinen Werten samt
@@ -151,11 +153,11 @@ impl PointDialog {
             name: f.name.clone(),
             version: f.version(),
         });
-        d.slots = slots.into_iter().map(Some).collect();
-        d.extent = extent;
-        d.text_unit = d.unit();
-        d.value = value;
-        d.formula = d
+        d.f.slots = slots.into_iter().map(Some).collect();
+        d.f.extent = extent;
+        d.f.text_unit = d.unit();
+        d.f.value = value;
+        d.f.formula = d
             .number_field()
             .and_then(|(key, _)| key)
             .and_then(|key| f.formulas().get(&key).cloned());
@@ -164,10 +166,10 @@ impl PointDialog {
         } else {
             0.0
         };
-        d.text = stored_text(
+        d.f.text = stored_text(
             shown,
-            d.formula.as_deref(),
-            d.text_unit,
+            d.f.formula.as_deref(),
+            d.f.text_unit,
             &state.document.param_scope(),
         );
         // Die Tangentenkette wird nicht gespeichert: Sie stand, wenn der Pfad aus mehr als einer
@@ -178,7 +180,7 @@ impl PointDialog {
         } = &pf.def
             && let [one] = edges.as_slice()
         {
-            d.tangent_chain = build_path(state, one.clone(), true)
+            d.f.tangent_chain = build_path(state, one.clone(), true)
                 .is_ok_and(|v| v == SlotValue::Path(PathRef::Edges(edges.clone())));
         }
         Some(d)
@@ -190,18 +192,9 @@ impl PointDialog {
         if command == self.command {
             return;
         }
-        let reference = self.reference_slot();
-        let mut slots = keep_slots(self.command.slots(), &self.slots, command.slots());
+        self.f
+            .switch(self.command.slots(), command.slots(), command.extents());
         self.command = command;
-        self.extent = match self.extent {
-            Some(e) if command.extents().contains(&e) => Some(e),
-            _ => command.extents().first().copied(),
-        };
-        if self.extent == Some(ExtentChoice::ToObject) {
-            slots.push(reference);
-        }
-        self.active = first_empty(&slots);
-        self.slots = slots;
         self.restart_number();
         self.error = None;
         self.previewed = None;
@@ -209,67 +202,30 @@ impl PointDialog {
 
     /// Was beim Wechsel zu einem anderen Typ mitgeht (Größe, Zahl, Objekt, Tangentenkette).
     pub(crate) fn carry(&self) -> Carry {
-        Carry {
-            extent: self.extent,
-            number: self.number_field().map(|(_, u)| (self.text.clone(), u)),
-            reference: self.reference_slot(),
-            tangent_chain: self.tangent_chain,
-        }
+        self.f.carry(
+            self.number_field().map(|(_, u)| u),
+            self.command.slots().len(),
+        )
     }
 
     /// Übernimmt, was von einem anderen Typ mitkommt, soweit die Methode es hat: die Größe samt
     /// Objekt und die Zahl bei gleicher Einheit.
     pub(crate) fn take_carry(&mut self, c: Carry) {
-        self.tangent_chain = c.tangent_chain;
-        if let Some(e) = c.extent
-            && self.command.extents().contains(&e)
-        {
-            self.set_extent(e);
-            if e == ExtentChoice::ToObject {
-                let n = self.command.slots().len();
-                self.slots[n] = c.reference;
-                self.active = first_empty(&self.slots);
-            }
-        }
-        if let (Some((text, unit)), Some((_, own))) = (c.number, self.number_field())
-            && unit == own
-        {
-            self.text = text;
-            self.text_unit = unit;
-        }
-    }
-
-    /// Das Feld „Auf Objekt“, falls es da ist (sonst leer).
-    fn reference_slot(&self) -> Option<SlotValue> {
-        if self.extent == Some(ExtentChoice::ToObject) {
-            self.slots
-                .get(self.command.slots().len())
-                .cloned()
-                .flatten()
-        } else {
-            None
-        }
+        let command = self.command;
+        self.f
+            .take_carry(c, command.extents(), command.slots().len(), |e| {
+                number_field_of(command, e).map(|(_, u)| u)
+            });
     }
 
     /// Zeigt das Zahlenfeld jetzt eine andere Einheit als sein Text, beginnt es neu bei 0.
     fn restart_number(&mut self) {
-        if let Some((_, unit)) = self.number_field()
-            && unit != self.text_unit
-        {
-            self.text = stored_text(0.0, None, unit, &Default::default());
-            self.text_unit = unit;
-            self.value = 0.0;
-            self.formula = None;
-        }
+        self.f.restart_number(self.number_field().map(|(_, u)| u));
     }
 
     /// Die Arten der Auswahlfelder: die der Methode, bei „Auf Objekt“ dazu das Objekt.
     pub fn kinds(&self) -> Vec<SlotKind> {
-        let mut kinds = self.command.slots().to_vec();
-        if self.extent == Some(ExtentChoice::ToObject) {
-            kinds.push(SlotKind::ReferencePoint);
-        }
-        kinds
+        self.f.kinds(self.command.slots())
     }
 
     /// Einheit des Zahlenfelds (Länge, wenn es keines gibt).
@@ -281,15 +237,7 @@ impl PointDialog {
     /// der Ebene entlang Pfad (Proportional als Anteil ohne Einheit, Absolut als Abstand);
     /// `None` ohne Zahlenfeld, auch bei „Auf Objekt“.
     pub(crate) fn number_field(&self) -> Option<(Option<FieldKey>, ParamUnit)> {
-        match (self.command, self.extent) {
-            (PointCommand::AlongPath, Some(ExtentChoice::Proportional)) => {
-                Some((Some(FieldKey::Anteil), ParamUnit::Number))
-            }
-            (PointCommand::AlongPath, Some(ExtentChoice::Absolute)) => {
-                Some((Some(FieldKey::Abstand), ParamUnit::Length))
-            }
-            _ => None,
-        }
+        number_field_of(self.command, self.f.extent)
     }
 
     /// Bezeichnung des Zahlenfelds: wie bei der Ebene entlang Pfad „Abstand“, auch als Anteil.
@@ -305,61 +253,43 @@ impl PointDialog {
 
     /// Gewählte Größe (`None` außer entlang Pfad).
     pub fn extent(&self) -> Option<ExtentChoice> {
-        self.extent
+        self.f.extent
     }
 
     /// Wählt die Größe `e` (nur Einträge der Methode). „Auf Objekt“ bringt ein Feld für das
     /// Objekt, das aktiv wird; die anderen nehmen es wieder weg.
     pub fn set_extent(&mut self, e: ExtentChoice) {
-        if self.extent == Some(e) || !self.command.extents().contains(&e) {
-            return;
+        if self
+            .f
+            .set_extent(e, self.command.extents(), self.command.slots().len())
+        {
+            self.restart_number();
+            self.error = None;
+            self.previewed = None;
         }
-        self.extent = Some(e);
-        let n = self.kinds().len();
-        self.slots.resize(n, None);
-        self.active = if e == ExtentChoice::ToObject {
-            n - 1
-        } else {
-            first_empty(&self.slots)
-        };
-        self.restart_number();
-        self.error = None;
-        self.previewed = None;
     }
 
     /// Häkchen „Tangentenkette“ (entlang Pfad).
     pub fn tangent_chain(&self) -> bool {
-        self.tangent_chain
+        self.f.tangent_chain
     }
 
     /// Setzt das Häkchen „Tangentenkette“; ein schon gewählter Pfad aus Kanten wird ab seiner
     /// ersten (angeklickten) Kante neu gebildet.
     pub fn set_tangent_chain(&mut self, state: &AppState, on: bool) {
-        self.tangent_chain = on;
-        if self.command != PointCommand::AlongPath {
-            return;
-        }
-        let first = match self.slots.first() {
-            Some(Some(SlotValue::Path(PathRef::Edges(edges)))) => edges.first().cloned(),
-            _ => None,
-        };
-        if let Some(first) = first
-            && let Ok(v) = build_path(state, first, on)
-        {
-            self.slots[0] = Some(v);
-        }
+        self.f
+            .set_tangent_chain(state, on, self.command == PointCommand::AlongPath);
     }
 
     /// Inhalte aller Auswahlfelder (leer: `None`).
     pub fn slot_values(&self) -> &[Option<SlotValue>] {
-        &self.slots
+        &self.f.slots
     }
 
     /// Setzt die Inhalte der Auswahlfelder der Methode (Typwechsel); das erste leere wird aktiv.
     pub(crate) fn put_slots(&mut self, slots: Vec<Option<SlotValue>>) {
         debug_assert_eq!(slots.len(), self.command.slots().len());
-        self.active = first_empty(&slots);
-        self.slots = slots;
+        self.f.put_slots(slots);
     }
 
     /// Der Befehl des Fensters.
@@ -382,42 +312,35 @@ impl PointDialog {
 
     /// Das aktive Auswahlfeld.
     pub fn active_slot(&self) -> usize {
-        self.active
+        self.f.active
     }
 
     /// Macht das Feld `i` aktiv (Klick auf das Feld).
     pub fn set_active(&mut self, i: usize) {
-        if i < self.slots.len() {
-            self.active = i;
+        if i < self.f.slots.len() {
+            self.f.active = i;
         }
     }
 
     /// Inhalt des Felds `i`.
     pub fn slot(&self, i: usize) -> Option<&SlotValue> {
-        self.slots.get(i)?.as_ref()
+        self.f.slots.get(i)?.as_ref()
     }
 
     /// Füllt das aktive Feld mit `v` und macht das nächste leere Feld aktiv.
     pub fn fill(&mut self, v: SlotValue) {
-        self.slots[self.active] = Some(v);
+        self.f.fill(v);
         self.error = None;
-        let n = self.slots.len();
-        if let Some(next) = (1..n)
-            .map(|k| (self.active + k) % n)
-            .find(|k| self.slots[*k].is_none())
-        {
-            self.active = next;
-        }
     }
 
     /// Text des Zahlenfelds.
     pub fn text(&self) -> &str {
-        &self.text
+        &self.f.text
     }
 
     /// Setzt den Text des Zahlenfelds (Zahl oder Formel).
     pub fn set_text(&mut self, text: &str) {
-        self.text = text.to_string();
+        self.f.text = text.to_string();
     }
 
     /// Aktuelle Meldung des Fensters in der aktuellen Sprache.
@@ -444,10 +367,10 @@ impl PointDialog {
     /// späterer Features (auch spätere Punkte und den Punkt selbst) an seiner Stelle im Verlauf
     /// noch nicht.
     fn convert(&self, state: &AppState, click: PlaneClick) -> Result<SlotValue, Msg> {
-        let kind = self.kinds()[self.active];
+        let kind = self.kinds()[self.f.active];
         let editing = self.editing();
         let value = if kind == SlotKind::Path {
-            path_of_click(state, click, self.tangent_chain)?
+            path_of_click(state, click, self.f.tangent_chain)?
         } else {
             convert_raw(state, kind, click, &|id| {
                 if is_later(state, editing, id) {
@@ -472,36 +395,21 @@ impl PointDialog {
         let number = match self.number_field() {
             Some((key, unit)) => {
                 let label = self.number_label().unwrap_or_default();
-                let (v, formula) = resolve_kept(
-                    &self.text,
-                    unit,
-                    &state.document.param_scope(),
-                    self.value,
-                    self.formula.as_deref(),
-                )
-                .map_err(|e| crate::msg!("field-error", label = label.as_str(), error = e))?;
-                if v.abs() > MAX_COORD_MM {
-                    return Err(crate::msg!(
-                        "edit-too-big",
-                        label = label.as_str(),
-                        max = MsgArg::LenAs(MAX_COORD_MM, format!("{MAX_COORD_MM:e}")),
-                        unit = MsgArg::Unit
-                    ));
-                }
-                if let (Some(key), Some(f)) = (key, formula) {
+                let (v, formula) = self.f.number(state, key, unit, &label)?;
+                if let Some((key, f)) = formula {
                     formulas.insert(key, f);
                 }
                 v
             }
             None => 0.0,
         };
-        if let Some(i) = self.slots.iter().position(Option::is_none) {
+        if let Some(i) = self.f.slots.iter().position(Option::is_none) {
             return Err(crate::msg!(
                 "plane-slot-empty",
                 slot = self.command.slot_label(i)
             ));
         }
-        let s: Vec<&SlotValue> = self.slots.iter().flatten().collect();
+        let s: Vec<&SlotValue> = self.f.slots.iter().flatten().collect();
         let base = |v: &SlotValue| match v {
             SlotValue::Base(b) => Some(b.clone()),
             _ => None,
@@ -536,19 +444,14 @@ impl PointDialog {
             (PointCommand::EdgePlane, [SlotValue::Axis(a), b]) => {
                 base(b).map(|b| PointDef::EdgePlane(a.clone(), b))
             }
-            (PointCommand::AlongPath, [SlotValue::Path(path)]) => {
-                let mode = match (self.extent, reference) {
-                    (Some(ExtentChoice::Absolute), _) => Some(PathExtent::Absolute),
-                    (Some(ExtentChoice::ToObject), Some(p)) => Some(PathExtent::ToObject(p)),
-                    (Some(ExtentChoice::ToObject), None) => None,
-                    _ => Some(PathExtent::Proportional),
-                };
-                mode.map(|mode| PointDef::AlongPath {
+            (PointCommand::AlongPath, [SlotValue::Path(path)]) => self
+                .f
+                .path_extent(reference)
+                .map(|mode| PointDef::AlongPath {
                     path: path.clone(),
                     mode,
                     value: number,
-                })
-            }
+                }),
             _ => None,
         };
         def.map(|d| (d, formulas))
@@ -608,7 +511,7 @@ impl PointDialog {
         }
         let result = self.preview(state);
         state.plane_pick = Some(PlanePick {
-            filter: self.kinds()[self.active].filter(),
+            filter: self.kinds()[self.f.active].filter(),
             clicked: None,
             hit: None,
             missed: false,
@@ -641,7 +544,7 @@ impl PointDialog {
                 }
                 if self.command == PointCommand::AlongPath {
                     ui.label("");
-                    let mut on = self.tangent_chain;
+                    let mut on = self.f.tangent_chain;
                     if ui
                         .checkbox(&mut on, tr!("construct-tangent-chain"))
                         .changed()
@@ -650,7 +553,7 @@ impl PointDialog {
                     }
                     ui.end_row();
                 }
-                if let Some(current) = self.extent {
+                if let Some(current) = self.f.extent {
                     ui.label(tr!("construct-extent"));
                     let mut e = current;
                     egui::ComboBox::from_id_salt(("point-extent", editing))
@@ -670,7 +573,7 @@ impl PointDialog {
                 }
                 if let (Some(label), Some((_, unit))) = (self.number_label(), self.number_field()) {
                     ui.label(label.as_str());
-                    let out = FormulaField::new(("point-field", editing), &mut self.text, unit)
+                    let out = FormulaField::new(("point-field", editing), &mut self.f.text, unit)
                         .error_below(false)
                         .label(label.as_str())
                         .show(ui, &scope);
@@ -688,7 +591,7 @@ impl PointDialog {
         }
         let dark = ui.visuals().dark_mode;
         // Warum die Vorschau fehlt (nur wenn alle Felder gefüllt sind).
-        let reason = match (&self.previewed, self.slots.iter().all(Option::is_some)) {
+        let reason = match (&self.previewed, self.f.slots.iter().all(Option::is_some)) {
             (Some(Err(e)), true) => Some(e.text()),
             _ => None,
         };
@@ -708,14 +611,14 @@ impl PointDialog {
     fn slot_row(&mut self, ui: &mut egui::Ui, state: &AppState, i: usize, kind: SlotKind) {
         ui.label(self.command.slot_label(i));
         ui.horizontal(|ui| {
-            let text = self.slots[i]
+            let text = self.f.slots[i]
                 .as_ref()
                 .map_or_else(|| kind.prompt(), |v| describe(state, v));
-            if ui.selectable_label(self.active == i, text).clicked() {
-                self.active = i;
+            if ui.selectable_label(self.f.active == i, text).clicked() {
+                self.f.active = i;
             }
             if let Some(v) = extra_choice(ui, kind) {
-                self.active = i;
+                self.f.active = i;
                 self.fill(v);
             }
         });
