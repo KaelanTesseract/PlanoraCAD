@@ -24,11 +24,11 @@ impl PointCommand {
     /// Alle Arten in der Reihenfolge des Menüs.
     pub const ALL: [PointCommand; 6] = [
         PointCommand::AtPoint,
-        PointCommand::TwoEdges,
         PointCommand::ThreePlanes,
-        PointCommand::Center,
         PointCommand::EdgePlane,
+        PointCommand::TwoEdges,
         PointCommand::AlongPath,
+        PointCommand::Center,
     ];
 
     /// Die Art einer Definition.

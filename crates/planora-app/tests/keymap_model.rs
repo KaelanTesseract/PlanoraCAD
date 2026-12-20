@@ -410,11 +410,11 @@ fn model_defaults_and_conflicts_with_all_actions() {
             Action::AxisEdge,
             Action::AxisPerpToFace,
             Action::PointAtPoint,
-            Action::PointTwoEdges,
             Action::PointThreePlanes,
-            Action::PointCenter,
             Action::PointEdgePlane,
+            Action::PointTwoEdges,
             Action::PointAlongPath,
+            Action::PointCenter,
         ]
     );
 }

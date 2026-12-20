@@ -825,6 +825,7 @@ fn made_action(a: Action, kind: &FeatureKind) -> Option<Action> {
         return match kind {
             FeatureKind::Plane(pf) => Some(PlaneCommand::of(&pf.def).action()),
             FeatureKind::Axis(af) => Some(AxisCommand::of(&af.def).action()),
+            FeatureKind::Point(pf) => Some(PointCommand::of(&pf.def).action()),
             _ => None,
         };
     }

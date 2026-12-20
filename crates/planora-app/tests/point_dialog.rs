@@ -604,3 +604,28 @@ fn later_point_is_not_pickable_when_editing() {
     q.set_active(0);
     assert!(q.take_click(s, PlaneClick::View(Pick::Point(first))));
 }
+
+/// „Letzten Befehl wiederholen“ merkt sich die benutzte Punktmethode (wie bei Ebene und Achse).
+#[test]
+fn created_point_is_remembered_for_repeat_last() {
+    use planora_app::commands;
+    use planora_app::keymap::Action;
+    for cmd in PointCommand::ALL {
+        let mut w = scene();
+        commands::run_action(&mut w, cmd.action());
+        {
+            let tab = w.active_tab_mut();
+            let mut d = tab
+                .construct_dialog
+                .take()
+                .and_then(ConstructDialog::into_point)
+                .expect("Fenster des Punkts");
+            fill_all(cmd, &mut d, &mut tab.state);
+            d.ok(&mut tab.state).unwrap();
+            ConstructDialog::finish(&mut tab.state);
+        }
+        commands::observe(&mut w);
+        assert_eq!(w.last_command.last(), Some(cmd.action()), "{cmd:?}");
+        let _: Action = cmd.action();
+    }
+}

@@ -760,12 +760,12 @@ const CONSTRUCT_MENU_ORDER: [&str; 20] = [
     "Achse durch zwei Punkte",
     "Achse durch Kante",
     "Achse lotrecht zur Fläche",
-    "Punkt am Scheitelpunkt",
-    "Punkt durch zwei Kanten",
+    "Punkt an Scheitelpunkt",
     "Punkt durch drei Ebenen",
-    "Punkt in der Mitte von Kreis/Kugel/Torus",
     "Punkt an Kante und Ebene",
+    "Punkt durch zwei Kanten",
     "Punkt entlang Pfad",
+    "Punkt in der Mitte des Kreises/der Kugel/des Torus",
 ];
 
 #[test]
@@ -795,7 +795,7 @@ fn construct_menu_order_matches_fusion() {
     assert_eq!(actions[5], Action::PlaneEdges);
     assert_eq!(actions[7], Action::PlaneAlongPath);
     assert_eq!(actions[14], Action::PointAtPoint);
-    assert_eq!(actions[19], Action::PointAlongPath);
+    assert_eq!(actions[19], Action::PointCenter);
     for a in &actions {
         assert!(
             w.keymap.bindings(*a).is_empty(),
@@ -898,11 +898,11 @@ fn point_commands_have_no_default_key_and_are_in_the_settings() {
     use planora_app::point_info::PointCommand;
     let ids = [
         "konstruieren.punkt_scheitelpunkt",
-        "konstruieren.punkt_zwei_kanten",
         "konstruieren.punkt_drei_ebenen",
-        "konstruieren.punkt_mitte",
         "konstruieren.punkt_kante_ebene",
+        "konstruieren.punkt_zwei_kanten",
         "konstruieren.punkt_entlang_pfad",
+        "konstruieren.punkt_mitte",
     ];
     for (cmd, id) in PointCommand::ALL.iter().zip(ids) {
         let a = Action::from_id(id).unwrap_or_else(|| panic!("{id}"));
@@ -924,5 +924,4 @@ fn point_commands_have_no_default_key_and_are_in_the_settings() {
             .expect("Fenster");
         assert_eq!(d.command(), *cmd);
     }
-    let _ = Keymap::defaults();
 }

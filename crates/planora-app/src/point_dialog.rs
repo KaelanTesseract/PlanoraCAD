@@ -1,6 +1,6 @@
 //! Felder der Konstruktionspunkte (TP 7 E2) im gemeinsamen Fenster „Konstruktionsgeometrie“
-//! ([`crate::construct_dialog`]), Typ „Punkt“: Punkt am Scheitelpunkt, durch zwei Kanten, durch
-//! drei Ebenen, in der Mitte von Kreis/Kugel/Torus, an Kante und Ebene und entlang Pfad wie in
+//! ([`crate::construct_dialog`]), Typ „Punkt“: Punkt an Scheitelpunkt, durch drei Ebenen, an
+//! Kante und Ebene, durch zwei Kanten, entlang Pfad und in der Mitte von Kreis/Kugel/Torus wie in
 //! Autodesk Fusion.
 //!
 //! Aufbau wie bei Ebenen und Achsen ([`crate::plane_dialog`], [`crate::axis_dialog`]): Jede

@@ -82,7 +82,7 @@ Regeln:
 Das Menü „Konstruieren“ zeigt alle Methoden einzeln, in der Fusion-Reihenfolge:
 - **Ebenen:** Versatzebene, Ebene unter Winkel, Tangentialebene, Mittelebene, Senkrechte Ebene, Ebene durch zwei Kanten, Ebene durch drei Punkte, Ebene entlang Pfad.
 - **Achsen:** Achse durch Zylinder/Kegel/Torus, Achse lotrecht an Punkt, Achse durch zwei Ebenen, Achse durch zwei Punkte, Achse durch Kante, Achse lotrecht zur Fläche.
-- **Punkte (E2):** Punkt an Scheitelpunkt, Punkt durch zwei Kanten, Punkt durch drei Ebenen, Punkt in Mittelpunkt von Kreis/Kugel/Torus, Punkt an Kante und Ebene, Punkt entlang Pfad.
+- **Punkte (E2):** Punkt an Scheitelpunkt, Punkt durch drei Ebenen, Punkt an Kante und Ebene, Punkt durch zwei Kanten, Punkt entlang Pfad, Punkt in der Mitte des Kreises/der Kugel/des Torus (Reihenfolge und Namen wie in Fusion gemessen, Abgleich E2.1).
 - **E3:** Benutzerkoordinatensystem.
 
 Die deutschen Namen übernimmt der Bau aus der deutschen Fusion, wo sie sich von dieser Liste unterscheiden. Vorhandene Namen bleiben, solange sie zur deutschen Fusion passen.
