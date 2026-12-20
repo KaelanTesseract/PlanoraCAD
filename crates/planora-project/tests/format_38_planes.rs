@@ -216,7 +216,7 @@ fn plain_planes_stay_below_38() {
 /// Prüft, dass `kind` Format 38 braucht, als Format 38 geschrieben wird und nach dem Rundlauf
 /// gleich bleibt (auch eine Skizze auf der Ebene); liefert die geschriebene Datei.
 fn assert_needs_38_and_roundtrips(make: impl FnOnce(&mut Document) -> FeatureKind) -> String {
-    assert_eq!(FORMAT_VERSION, 38);
+    assert_eq!(FORMAT_VERSION, 39);
     let (mut d, _, _, _) = base();
     let kind = make(&mut d);
     let p = d.add_feature("Ebene neu", kind).unwrap();
@@ -589,52 +589,4 @@ fn planes_and_selection_sets_need_38_sets_alone_37() {
         )),
         "{e}"
     );
-}
-
-/// Bis Format 39 (TP 7 E2 Task 4) lassen sich Bezüge auf Konstruktionspunkte nicht speichern:
-/// Meldung statt einer halben Datei, auch wenn nur eine Ebene oder Achse auf den Punkt zeigt.
-#[test]
-fn construction_point_refs_are_not_saved_yet() {
-    use planora_feature::points::{PointDef, PointFeature};
-    let unsupported = planora_i18n::tr!("proj-point-unsupported");
-    let (mut d, _, _, _) = base();
-    let pt = d
-        .add_feature(
-            "Punkt 1",
-            FeatureKind::Point(PointFeature {
-                def: PointDef::AtPoint(PointRef::Origin),
-            }),
-        )
-        .unwrap();
-    let c = PointRef::Construction(pt);
-    d.add_feature(
-        "Ebene neu",
-        plane(PlaneFeature::new(PlaneDef::Offset {
-            base: PlaneBase::Standard(StandardPlane::XY),
-            distance: 0.0,
-            to: Some(c.clone()),
-        })),
-    )
-    .unwrap();
-    d.add_feature(
-        "Achse neu",
-        FeatureKind::Axis(AxisFeature {
-            def: AxisDef::TwoPoints(PointRef::Origin, c),
-        }),
-    )
-    .unwrap();
-    // Ohne das Punkt-Feature selbst trifft die Meldung die Bezüge in Ebene und Achse.
-    let mut snap = d.snapshot();
-    snap.features.retain(|f| f.id != pt);
-    let only_axis = {
-        let mut s = snap.clone();
-        s.features.retain(|f| f.name != "Ebene neu");
-        s
-    };
-    for s in [&snap, &only_axis] {
-        match encode_version(s) {
-            Err(e) => assert!(e.to_string().contains(&unsupported), "{e}"),
-            Ok(_) => panic!("ein Punktbezug darf nicht still wegfallen"),
-        }
-    }
 }

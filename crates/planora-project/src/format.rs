@@ -2007,13 +2007,55 @@ pub enum AchseDto {
 }
 
 /// Punkt einer Ebene durch drei Punkte (ab Format 16): Ursprung, Anfang (`ende == false`) oder
-/// Ende einer Körperkante, Punkt (Punktnummer) einer Skizze.
+/// Ende einer Körperkante, Punkt (Punktnummer) einer Skizze; ab Format 39 auch die berechnete Lage
+/// eines früheren Features „Punkt“ (`konstruktionspunkt`).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "typ", rename_all = "snake_case")]
 pub enum PunktDto {
     Ursprung,
-    Kantenende { kante: EdgeRefDto, ende: bool },
-    Skizzenpunkt { skizze: u64, punkt: usize },
+    Kantenende {
+        kante: EdgeRefDto,
+        ende: bool,
+    },
+    Skizzenpunkt {
+        skizze: u64,
+        punkt: usize,
+    },
+    /// Berechnete Lage eines früheren Features „Punkt“ (ab Format 39).
+    Konstruktionspunkt {
+        punkt: u64,
+    },
+}
+
+/// Konstruktionspunkt (ab Format 39, TP 7 Etappe 2): Art und Eingaben, Längen in mm.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "art", rename_all = "snake_case")]
+pub enum PunktFeatureDto {
+    /// An einem Scheitelpunkt, Skizzenpunkt oder Konstruktionspunkt.
+    AnScheitelpunkt { punkt: PunktDto },
+    /// Schnittpunkt zweier gerader Kanten bzw. Achsen.
+    DurchZweiKanten { a: AchseDto, b: AchseDto },
+    /// Gemeinsamer Punkt dreier Ebenen.
+    DurchDreiEbenen { ebenen: [PlaneDto; 3] },
+    /// Mitte eines Kreises, Bogens, einer Ellipse, Kugel oder eines Torus.
+    Mittelpunkt { mitte: PunktMitteDto },
+    /// Schnitt der Geraden einer Kante mit einer Ebene.
+    KanteUndEbene { kante: AchseDto, ebene: PlaneDto },
+    /// Auf einem Pfad an der Stelle `wert` nach `ausdehnung` (wie die Ebene entlang Pfad).
+    EntlangPfad {
+        pfad: PfadDto,
+        ausdehnung: AusdehnungDto,
+        wert: f64,
+    },
+}
+
+/// Quelle des Mittelpunkts (ab Format 39): Körperkante, Kurve einer Skizze oder Körperfläche.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum PunktMitteDto {
+    Kante { kante: EdgeRefDto },
+    Skizzenkurve { skizze: u64, kurve: usize },
+    Flaeche { flaeche: FaceRefDto },
 }
 
 /// Kante als Quelle einer Konstruktionsachse (ab Format 36): Körperkante oder Kurve einer Skizze.
@@ -2808,6 +2850,8 @@ pub enum KindDto {
     Konstruktionsebene(Box<KonstruktionsebeneDto>),
     /// Konstruktionsachse (ab Format 36, TP 5c).
     Konstruktionsachse(Box<AxisFeatureDto>),
+    /// Konstruktionspunkt (ab Format 39, TP 7 Etappe 2).
+    Konstruktionspunkt(Box<PunktFeatureDto>),
     /// Leinwand (ab Format 19, Skizzen 9).
     Leinwand(Box<LeinwandDto>),
     /// Körper eines Plug-ins (ab Format 26, Plug-ins Etappe 6).
