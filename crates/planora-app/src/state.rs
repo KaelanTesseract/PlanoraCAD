@@ -317,6 +317,9 @@ pub struct AppState {
     /// Aktives Navigationswerkzeug (Orbit, Schwenken, Zoom; TP 8 E2): Linksziehen in der 3D-Ansicht
     /// navigiert. Sitzungszustand, nicht gespeichert, nicht im Rückgängig.
     pub nav_tool: Option<crate::nav_tool::NavTool>,
+    /// Das Rechteck, das der Fenster-Zoom gerade aufzieht (Bildpunkte im Bereich des Fensters:
+    /// Druckpunkt, aktueller Punkt). Ansichtszustand, nicht im Dokument.
+    pub window_zoom_drag: Option<(glam::Vec2, glam::Vec2)>,
     /// Art des Orbits für Orbit-Werkzeug und Umschalt+Mitte (zuletzt gewählte Art).
     pub orbit_kind: crate::nav_tool::OrbitKind,
     pub scene: Arc<SceneData>,
@@ -1413,6 +1416,7 @@ impl AppState {
             drag_right_abort: false,
             panes: ViewPanes::single(OrbitCamera::default()),
             nav_tool: None,
+            window_zoom_drag: None,
             orbit_kind: crate::nav_tool::OrbitKind::default(),
             scene: Arc::new(SceneData::default()),
             scene_version: 0,
@@ -5244,10 +5248,12 @@ impl AppState {
         Ok(())
     }
 
-    /// Fusion „Blick auf“ (Look At): Die Kamera schaut senkrecht auf die Ebene der offenen
-    /// Skizze, oben ist die y-Achse der Skizze. Nur Richtung und Ziel ändern sich (das Ziel
-    /// wandert in die Ebene), der Abstand bleibt; kein Rückgängig-Schritt. Das Einpassen beim
-    /// Öffnen endet damit, es springt nichts mehr nach. Ohne offene Skizze geschieht nichts.
+    /// Fusion „Blick auf“ (Look At) für die offene Skizze: Die Kamera schaut senkrecht auf ihre
+    /// Ebene, „oben“ ist die nächstliegende Achse der Skizze (dieselbe Rechnung wie
+    /// [`AppState::look_at`], [`OrbitCamera::look_at_normal`]). Nur Richtung und Ziel ändern sich
+    /// (das Ziel wandert in die Ebene), der Abstand bleibt; kein Rückgängig-Schritt. Das
+    /// Einpassen beim Öffnen endet damit, es springt nichts mehr nach. Ohne offene Skizze
+    /// geschieht nichts.
     pub fn look_at_sketch(&mut self) {
         let Some(frame) = self.sketch_draft.as_ref().map(|d| *d.sketch.frame()) else {
             return;
@@ -5259,8 +5265,83 @@ impl AppState {
         let target = self.camera().target;
         let off = (target - to_vec3(frame.origin)).dot(n);
         self.camera_mut().target = target - n * off;
-        self.camera_mut().look_along(n, to_vec3(frame.y));
+        self.camera_mut()
+            .look_at_normal(n, Some((to_vec3(frame.x), to_vec3(frame.y))));
         self.sketch_fit = None;
+    }
+
+    /// Das Koordinatensystem einer ebenen Körperfläche (`z` = Außennormale).
+    pub(crate) fn face_frame(&self, f: planora_render::FaceRef) -> Option<Frame> {
+        plane_of_face(&self.bodies.get(f.body)?.solid, f.face)
+    }
+
+    /// „Blick auf“: Die Kamera des aktiven Fensters blickt senkrecht auf `target` und passt es
+    /// ein. Fläche von ihrer Außennormale, Ebene und Skizze von `+z` ihres Systems; „oben“ ist
+    /// die nächstliegende Achse des Systems, so wenig Drehung wie möglich
+    /// ([`OrbitCamera::look_at_normal`]). Der Drehpunkt wird zurückgesetzt (wie bei einer
+    /// Standardansicht: Er gehörte zur alten Ansicht). Ansichtszustand: nicht „geändert“, kein
+    /// Rückgängig-Schritt. `false`, wenn das Ziel nicht (mehr) zu finden ist.
+    pub fn look_at(&mut self, target: crate::nav_tool::LookTarget) -> bool {
+        let Some((frame, points)) = self.look_frame_and_points(target) else {
+            return false;
+        };
+        self.reset_pivot();
+        let cam = self.camera_mut();
+        cam.look_at_normal(to_vec3(frame.z), Some((to_vec3(frame.x), to_vec3(frame.y))));
+        cam.frame_points(&points);
+        self.sketch_fit = None;
+        true
+    }
+
+    /// System und Einpasspunkte (Weltkoordinaten) eines Ziels von „Blick auf“.
+    fn look_frame_and_points(
+        &self,
+        target: crate::nav_tool::LookTarget,
+    ) -> Option<(Frame, Vec<Vec3>)> {
+        use crate::nav_tool::LookTarget;
+        let pts = |v: &[DVec3]| v.iter().map(|p| to_vec3(*p)).collect::<Vec<_>>();
+        match target {
+            LookTarget::Face(f) => {
+                let frame = self.face_frame(f)?;
+                let mesh = &self.bodies.get(f.body)?.mesh;
+                let outline = planora_feature::plane_rect::mesh_face_points(mesh, f.face)?;
+                Some((frame, pts(&outline)))
+            }
+            LookTarget::Plane(id) => {
+                let rect = self.plane_rect(id)?;
+                Some((rect.frame, pts(&rect.corners())))
+            }
+            LookTarget::OriginPlane(p) => {
+                let def = PlaneDef::Offset {
+                    base: PlaneBase::Standard(p),
+                    distance: 0.0,
+                };
+                let rect = self.plane_rect_for(&def, p.frame())?;
+                Some((rect.frame, pts(&rect.corners())))
+            }
+            LookTarget::Sketch(id) => {
+                // Die offene Skizze zählt mit ihrem Entwurf, sonst die berechnete.
+                let open = self
+                    .sketch_session
+                    .as_ref()
+                    .filter(|s| s.sketch == id)
+                    .and(self.sketch_draft.as_ref());
+                let (plane, sketch) = match open {
+                    Some(d) => (d.plane.clone(), &d.sketch),
+                    None => {
+                        let FeatureKind::Sketch(def) = &self.document.feature(id)?.kind else {
+                            return None;
+                        };
+                        (def.plane.clone(), self.document.sketch_of(id)?)
+                    }
+                };
+                let frame = *sketch.frame();
+                Some((
+                    frame,
+                    self.sketch_view_points(&plane, &frame, sketch.extent()),
+                ))
+            }
+        }
     }
 
     /// Punkte, auf die die Ansicht beim Öffnen einer Skizze eingepasst wird (alle in der

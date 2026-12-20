@@ -386,9 +386,19 @@ fn actions_start_tools_and_set_orbit_kind() {
         );
         assert!(!a.label().is_empty());
     }
-    // Die noch fehlenden Werkzeuge (Task 14) enden sofort.
-    w.active_tab_mut().state.start_nav_tool(NavTool::WindowZoom);
-    assert_eq!(w.active_tab().state.nav_tool, None);
+    for a in [Action::ViewWindowZoom, Action::ViewLookAt] {
+        assert!(
+            Keymap::defaults().bindings(a).is_empty(),
+            "{a:?} ohne Vorgabe"
+        );
+    }
+    assert_eq!(Action::ViewWindowZoom.id(), "ansicht.fenster_zoom");
+    assert_eq!(Action::ViewLookAt.id(), "ansicht.blick_auf");
+    // Fenster-Zoom ist ein Werkzeug; Blick auf ohne passende Auswahl wartet auf einen Klick.
+    commands::run_action(&mut w, Action::ViewWindowZoom);
+    assert_eq!(w.active_tab().state.nav_tool, Some(NavTool::WindowZoom));
+    commands::run_action(&mut w, Action::ViewLookAt);
+    assert_eq!(w.active_tab().state.nav_tool, Some(NavTool::LookAt));
 }
 
 #[test]
@@ -709,4 +719,128 @@ impl AppRig {
             .run_ui(raw, |ui| app.ui(ui, &mut f))
             .drop_without_applying_deltas();
     }
+}
+
+fn esc() -> Event {
+    Event::Key {
+        key: Key::Escape,
+        physical_key: Some(Key::Escape),
+        pressed: true,
+        repeat: false,
+        modifiers: NONE,
+    }
+}
+
+#[test]
+fn window_zoom_stays_active_until_esc() {
+    let mut s = model();
+    let mut r = settled(&mut s);
+    let before = *s.camera();
+    s.start_nav_tool(NavTool::WindowZoom);
+    let from = pos2(400.0, 250.0);
+    let to = from + vec2(120.0, 80.0);
+    r.drag(&mut s, PointerButton::Primary, NONE, from, to);
+    assert_eq!(
+        s.nav_tool,
+        Some(NavTool::WindowZoom),
+        "bleibt nach dem Rechteck"
+    );
+    assert!(s.camera().distance < before.distance * 0.6, "näher heran");
+    assert!(s.window_zoom_drag.is_none(), "Rechteck ist abgeschlossen");
+    assert!(s.primary_pick().is_none(), "das Rechteck wählt nichts");
+    // Noch ein Rechteck zoomt weiter.
+    let d1 = s.camera().distance;
+    r.drag(&mut s, PointerButton::Primary, NONE, from, to);
+    assert!(s.camera().distance < d1);
+    assert_eq!(s.nav_tool, Some(NavTool::WindowZoom));
+    // Ein Klick ohne Ziehen tut nichts.
+    let d2 = s.camera().distance;
+    r.click(&mut s, from);
+    assert_eq!(s.camera().distance, d2);
+    r.frame(&mut s, NONE, vec![esc()]);
+    r.frame(&mut s, NONE, vec![]);
+    assert_eq!(s.nav_tool, None, "Esc beendet das Werkzeug");
+}
+
+/// Die ebene Fläche des Körpers 0, deren Außennormale `n` ist.
+fn face_with_normal(s: &AppState, n: glam::DVec3) -> planora_render::FaceRef {
+    let b = &s.bodies[0];
+    let face = b
+        .mesh
+        .face_ranges
+        .iter()
+        .map(|r| r.face)
+        .find(|f| planora_sketch::plane_of_face(&b.solid, *f).is_some_and(|fr| fr.z.dot(n) > 0.999))
+        .expect("Fläche");
+    planora_render::FaceRef { body: 0, face }
+}
+
+#[test]
+fn look_at_face_then_fits() {
+    use planora_render::Pick;
+    let mut s = model();
+    let mut r = settled(&mut s);
+    for n in [glam::DVec3::Z, glam::DVec3::X, -glam::DVec3::Y] {
+        let f = face_with_normal(&s, n);
+        s.set_selection(Some(Pick::Face(f)));
+        s.start_nav_tool(NavTool::LookAt);
+        assert_eq!(s.nav_tool, None, "passende Auswahl: wirkt sofort");
+        r.frame(&mut s, NONE, vec![]);
+        let back = s.camera().back();
+        assert!(back.dot(n.as_vec3()) > 0.9999, "{n:?}: back {back:?}");
+        let b = &s.bodies[0];
+        let pts = planora_feature::plane_rect::mesh_face_points(&b.mesh, f.face).unwrap();
+        let cam = *s.camera();
+        let proj: Vec<Vec2> = pts
+            .iter()
+            .map(|p| cam.project(p.as_vec3(), viewport_size()).expect("im Bild"))
+            .collect();
+        let (lo, hi) = proj
+            .iter()
+            .fold((proj[0], proj[0]), |(a, b), p| (a.min(*p), b.max(*p)));
+        let free_h = viewport_size().y * cam.visible_height_fraction;
+        let fill = ((hi.y - lo.y) / free_h).max((hi.x - lo.x) / (free_h * cam.visible_aspect));
+        assert!(fill >= 0.5, "{n:?}: Fläche füllt nur {fill}");
+        assert!(fill <= 1.0, "{n:?}: Fläche ragt hinaus: {fill}");
+    }
+    assert!(
+        s.panes().active().pivot.is_none(),
+        "Drehpunkt zurückgesetzt"
+    );
+}
+
+#[test]
+fn look_at_without_selection_waits_for_a_click() {
+    use planora_render::Pick;
+    let mut s = model();
+    let mut r = settled(&mut s);
+    s.start_nav_tool(NavTool::LookAt);
+    assert_eq!(s.nav_tool, Some(NavTool::LookAt));
+    // Klick ins Leere: bleibt aktiv.
+    r.click(&mut s, pos2(300.0, 120.0));
+    assert_eq!(s.nav_tool, Some(NavTool::LookAt));
+    // Klick auf den Körper: blickt senkrecht auf die getroffene Fläche und endet.
+    r.click(&mut s, FREE.center());
+    assert_eq!(s.nav_tool, None, "Werkzeug endet nach dem Blick");
+    let back = s.camera().back();
+    let axis = back.abs().max_element();
+    assert!(axis > 0.9999, "senkrecht auf eine Achsenfläche: {back:?}");
+    assert!(s.primary_pick().is_none() || matches!(s.primary_pick(), Some(Pick::Face(_))));
+}
+
+#[test]
+fn sketch_look_at_uses_same_math() {
+    let mut s = model();
+    let sk = rect_sketch(&mut s);
+    s.open_sketch(sk).unwrap();
+    // Schräge, aus der Achse gedrehte Ausgangskamera.
+    s.camera_mut().set_view(planora_render::ViewFace::Front);
+    s.camera_mut().orbit_free(37.0, -23.0);
+    let start = *s.camera();
+    s.look_at_sketch();
+    let a = s.camera().rotation();
+    *s.camera_mut() = start;
+    assert!(s.look_at(planora_app::nav_tool::LookTarget::Sketch(sk)));
+    let b = s.camera().rotation();
+    assert!(a.dot(b).abs() > 0.99999, "{a:?} gegen {b:?}");
 }

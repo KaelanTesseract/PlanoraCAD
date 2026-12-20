@@ -186,6 +186,8 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         | Action::ViewOrbitConstrained
         | Action::ViewPanTool
         | Action::ViewZoomTool
+        | Action::ViewWindowZoom
+        | Action::ViewLookAt
         | Action::CameraOrthographic
         | Action::CameraPerspective
         | Action::CameraPerspectiveOrthoFaces

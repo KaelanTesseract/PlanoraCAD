@@ -489,12 +489,27 @@ pub fn input(
 /// Rand, umschlossen durchgezogen, Kreuzung gestrichelt; Malen nur als Weg.
 pub fn shapes(state: &AppState, pv: &PaneView) -> Vec<Shape> {
     let rect = pv.rect;
-    let Some(d) = state.drag_select.as_ref().filter(|d| !d.cancelled) else {
-        return Vec::new();
-    };
     let col = crate::theme::sketch_colors(state.dark);
     let screen = |p: &Vec2| pos2(rect.left() + p.x, rect.top() + p.y);
     let stroke = Stroke::new(1.0, col.selected);
+    // Das Rechteck des Fenster-Zooms sieht aus wie der Auswahlrahmen „umschlossen“ (durchgezogen).
+    if let Some((a, b)) = state.window_zoom_drag {
+        let r = Rect::from_two_pos(screen(&a), screen(&b));
+        let corners = [
+            r.left_top(),
+            r.right_top(),
+            r.right_bottom(),
+            r.left_bottom(),
+            r.left_top(),
+        ];
+        return vec![
+            Shape::rect_filled(r, 0.0, col.box_fill),
+            Shape::line(corners.to_vec(), stroke),
+        ];
+    }
+    let Some(d) = state.drag_select.as_ref().filter(|d| !d.cancelled) else {
+        return Vec::new();
+    };
     let dash = |path: &[Pos2], dashed: bool| {
         if dashed {
             Shape::dashed_line(path, stroke, 6.0, 4.0)

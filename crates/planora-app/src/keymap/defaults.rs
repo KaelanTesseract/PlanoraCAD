@@ -94,6 +94,8 @@ action_table! {
     ViewOrbitConstrained, "ansicht.orbit_eingeschraenkt", "action-view-orbit-constrained", All, [];
     ViewPanTool, "ansicht.schwenken_werkzeug", "action-view-pan-tool", All, [];
     ViewZoomTool, "ansicht.zoom_werkzeug", "action-view-zoom-tool", All, [];
+    ViewWindowZoom, "ansicht.fenster_zoom", "action-view-window-zoom", All, [];
+    ViewLookAt, "ansicht.blick_auf", "action-view-look-at", All, [];
     /// Kameraart des aktiven Fensters (Würfelmenü, Menü „Ansicht“); ohne Vorgabe wie Fusion.
     CameraOrthographic, "ansicht.kamera_orthografisch", "camera-orthographic", All, [];
     CameraPerspective, "ansicht.kamera_perspektivisch", "camera-perspective", All, [];
@@ -599,6 +601,8 @@ impl Action {
             Action::ViewOrbitConstrained => ViewCommand::Orbit(OrbitKind::Constrained),
             Action::ViewPanTool => ViewCommand::Tool(NavTool::Pan),
             Action::ViewZoomTool => ViewCommand::Tool(NavTool::Zoom),
+            Action::ViewWindowZoom => ViewCommand::Tool(NavTool::WindowZoom),
+            Action::ViewLookAt => ViewCommand::Tool(NavTool::LookAt),
             Action::CameraOrthographic => ViewCommand::Camera(CameraMode::Orthographic),
             Action::CameraPerspective => ViewCommand::Camera(CameraMode::Perspective),
             Action::CameraPerspectiveOrthoFaces => {
@@ -640,7 +644,7 @@ pub enum ViewCommand {
     /// Orbit-Werkzeug mit dieser Art starten ([`crate::state::AppState::start_nav_tool`]); die
     /// Art gilt auch für Umschalt+Mitte.
     Orbit(crate::nav_tool::OrbitKind),
-    /// Schwenk- oder Zoomwerkzeug starten.
+    /// Schwenk-, Zoom-, Fenster-Zoom- oder Blick-auf-Werkzeug starten.
     Tool(crate::nav_tool::NavTool),
 }
 

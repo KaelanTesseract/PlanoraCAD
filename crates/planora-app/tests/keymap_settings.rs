@@ -994,9 +994,10 @@ fn a_conflict_below_the_last_visible_row_is_scrolled_into_view() {
     for size in [vec2(1920.0, 1040.0), vec2(1400.0, 900.0)] {
         let mut r = Rig::sized(ws_with(Config::default()).0, size);
         // Die Tabelle so weit rollen, dass eine Tastenaktion unten am Rand steht: ihr „Ändern“
-        // ist ganz zu sehen, für die Rückfrage darunter ist aber kein Platz mehr.
+        // ist ganz zu sehen, für die Rückfrage darunter ist aber kein Platz mehr. Jeder
+        // Ansichtsbefehl ohne Taste verlängert die Strecke (Task 13: vier, Task 14: zwei).
         let mut target = None;
-        for _ in 0..200 {
+        for _ in 0..400 {
             r.frame(vec![]);
             target = bottom_key_row(&r);
             if target.is_some() {

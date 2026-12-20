@@ -23,10 +23,25 @@ pub enum NavTool {
     Pan,
     /// Zoomen: nach oben ziehen = näher.
     Zoom,
-    /// Fenster-Zoom (kommt mit Task 14; bis dahin ohne Wirkung).
+    /// Fenster-Zoom: ein Rechteck aufziehen, der Ausschnitt füllt danach das Fenster. Bleibt
+    /// aktiv bis Esc oder Rechtsklick.
     WindowZoom,
-    /// Blick auf (kommt mit Task 14; bis dahin ohne Wirkung).
+    /// Blick auf: ein Klick auf eine ebene Fläche, Konstruktions- oder Grundebene oder Skizze
+    /// blickt senkrecht darauf und passt ein; danach endet das Werkzeug.
     LookAt,
+}
+
+/// Das Ziel von „Blick auf“ ([`AppState::look_at`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LookTarget {
+    /// Eine ebene Körperfläche; geblickt wird von ihrer Außennormale.
+    Face(planora_render::FaceRef),
+    /// Eine Konstruktionsebene.
+    Plane(planora_feature::FeatureId),
+    /// Eine Grundebene des Ursprungs.
+    OriginPlane(planora_feature::StandardPlane),
+    /// Eine Skizze (fertig oder offen), von der Seite ihrer Normalen `+z`.
+    Sketch(planora_feature::FeatureId),
 }
 
 /// Art des Orbits (Spec §5.4).
@@ -41,17 +56,53 @@ pub enum OrbitKind {
 
 impl AppState {
     /// Startet ein Navigationswerkzeug (ersetzt ein laufendes). Ein offener Befehl bleibt offen.
-    /// Fenster-Zoom und Blick auf haben bis Task 14 keine Wirkung: Der Aufruf endet sofort.
+    /// „Blick auf“ wirkt sofort, wenn schon etwas Passendes gewählt ist
+    /// ([`AppState::look_target_from_selection`]) oder eine Skizze offen ist (dann wie
+    /// `look_at_sketch`); sonst wartet das Werkzeug auf einen Klick.
     pub fn start_nav_tool(&mut self, tool: NavTool) {
-        self.nav_tool = match tool {
-            NavTool::Orbit | NavTool::Pan | NavTool::Zoom => Some(tool),
-            NavTool::WindowZoom | NavTool::LookAt => None,
-        };
+        self.window_zoom_drag = None;
+        if tool == NavTool::LookAt {
+            if self.sketch_session.is_some() {
+                self.nav_tool = None;
+                self.look_at_sketch();
+                return;
+            }
+            if let Some(target) = self.look_target_from_selection() {
+                self.nav_tool = None;
+                self.look_at(target);
+                return;
+            }
+        }
+        self.nav_tool = Some(tool);
     }
 
     /// Beendet das Navigationswerkzeug (Esc, Rechtsklick). Befehle und Dialoge bleiben offen.
     pub fn end_nav_tool(&mut self) {
         self.nav_tool = None;
+        self.window_zoom_drag = None;
+    }
+
+    /// Das Ziel von „Blick auf“ aus der Auswahl: ebene Fläche, Konstruktions- oder Grundebene,
+    /// Skizzenkurve oder -punkt, gewählte Skizze oder Ebene im Baum.
+    pub fn look_target_from_selection(&self) -> Option<LookTarget> {
+        use planora_render::Pick;
+        match self.primary_pick() {
+            Some(Pick::Face(f)) => {
+                return self.face_frame(f).map(|_| LookTarget::Face(f));
+            }
+            Some(Pick::Plane(id)) => return Some(LookTarget::Plane(id)),
+            Some(Pick::OriginPlane(p)) => return Some(LookTarget::OriginPlane(p)),
+            Some(Pick::SketchCurve { sketch, .. } | Pick::SketchPoint { sketch, .. }) => {
+                return Some(LookTarget::Sketch(sketch));
+            }
+            _ => {}
+        }
+        let id = self.selected_feature?;
+        match self.document.feature(id)?.kind {
+            planora_feature::FeatureKind::Sketch(_) => Some(LookTarget::Sketch(id)),
+            planora_feature::FeatureKind::Plane(_) => Some(LookTarget::Plane(id)),
+            _ => None,
+        }
     }
 
     /// Setzt den Drehpunkt des aktiven Fensters zurück (Ziel = Bildmitte).
@@ -195,7 +246,8 @@ pub fn take_escape(ctx: &egui::Context, state: &mut AppState) -> bool {
 }
 
 /// Eingabe des aktiven Werkzeugs im Bereich `rect` der 3D-Ansicht (nur Modell, nicht Skizze):
-/// Linksziehen dreht, schwenkt oder zoomt; ein Klick ohne Ziehen setzt bei Orbit den Drehpunkt.
+/// Linksziehen dreht, schwenkt oder zoomt (Fenster-Zoom: zieht ein Rechteck auf, Blick auf: ein
+/// Klick wählt das Ziel); ein Klick ohne Ziehen setzt bei Orbit den Drehpunkt.
 /// Rechtsklick und Esc beenden das Werkzeug. Gehört vor die zweite Projektionsangleichung des
 /// Bildes, weil die Kamera sich ändert. `true`, solange ein Werkzeug aktiv war: Das Bild wählt
 /// und hebt dann nichts hervor.
@@ -207,6 +259,18 @@ pub fn input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mut A
     if response.secondary_clicked() || esc {
         state.end_nav_tool();
         return true;
+    }
+    state.set_hover(None);
+    match tool {
+        NavTool::WindowZoom => {
+            window_zoom_input(ui, response, rect, state);
+            return true;
+        }
+        NavTool::LookAt => {
+            look_at_input(response, rect, state);
+            return true;
+        }
+        _ => {}
     }
     state.set_hover(None);
     if response.dragged_by(egui::PointerButton::Primary) {
@@ -231,6 +295,69 @@ pub fn input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mut A
         state.panes_mut().active_mut().pivot = at;
     }
     true
+}
+
+/// Fenster-Zoom: Beim Ziehen steht das Rechteck in `window_zoom_drag`, beim Loslassen zoomt die
+/// Kamera darauf. Das Werkzeug bleibt aktiv (bis Esc). Der Drehpunkt bleibt: Er ist ein
+/// Weltpunkt und gilt nach Schwenken und Zoomen weiter, wie beim Zoom-Werkzeug.
+fn window_zoom_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mut AppState) {
+    let local = |p: Pos2| Vec2::new(p.x - rect.left(), p.y - rect.top());
+    if response.dragged_by(egui::PointerButton::Primary) {
+        let start = ui.input(|i| i.pointer.press_origin());
+        if let (Some(a), Some(b)) = (start, response.interact_pointer_pos()) {
+            state.window_zoom_drag = Some((local(a), local(b)));
+        }
+    } else if let Some((a, b)) = state.window_zoom_drag.take() {
+        let viewport = Vec2::new(rect.width(), rect.height());
+        state
+            .panes_mut()
+            .active_mut()
+            .camera
+            .window_zoom(a, b, viewport);
+    }
+}
+
+/// Blick auf: Ein Klick auf eine ebene Fläche, Konstruktions- oder Grundebene oder Skizze blickt
+/// senkrecht darauf; danach endet das Werkzeug. Ein Klick ins Leere oder auf Ungeeignetes lässt
+/// es aktiv.
+fn look_at_input(response: &egui::Response, rect: Rect, state: &mut AppState) {
+    if !response.clicked_by(egui::PointerButton::Primary) {
+        return;
+    }
+    let Some(p) = response.interact_pointer_pos() else {
+        return;
+    };
+    let cursor = Vec2::new(p.x - rect.left(), p.y - rect.top());
+    let viewport = Vec2::new(rect.width(), rect.height());
+    if let Some(target) = state.look_target_at(cursor, viewport)
+        && state.look_at(target)
+    {
+        state.end_nav_tool();
+    }
+}
+
+impl AppState {
+    /// Das Ziel von „Blick auf“ unter dem Zeiger (Fläche, Ebene, Grundebene, Skizze).
+    pub fn look_target_at(&self, cursor: Vec2, viewport: Vec2) -> Option<LookTarget> {
+        use planora_render::Pick;
+        let filter = crate::state::PickFilter {
+            edges: false,
+            axes: false,
+            ..crate::state::PickFilter::SELECT
+        };
+        let cam = *self.camera();
+        match self.pick_with_in(&cam, cursor, viewport, filter) {
+            Some(Pick::Face(f)) => self.face_frame(f).map(|_| LookTarget::Face(f)),
+            Some(Pick::Plane(id)) => Some(LookTarget::Plane(id)),
+            Some(Pick::SketchCurve { sketch, .. } | Pick::SketchPoint { sketch, .. }) => {
+                Some(LookTarget::Sketch(sketch))
+            }
+            Some(_) => None,
+            None => self
+                .nearest_origin_hit_where(&cam, cursor, viewport, |p| self.is_origin_plane_shown(p))
+                .map(|(p, _)| LookTarget::OriginPlane(p)),
+        }
+    }
 }
 
 /// Dreht das Fenster `pane` um seinen Drehpunkt (ohne: um das Ziel).

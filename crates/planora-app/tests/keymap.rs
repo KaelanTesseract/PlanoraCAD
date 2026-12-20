@@ -74,7 +74,7 @@ fn overrides(entries: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
 #[test]
 fn defaults_match_the_spec_table_for_existing_actions() {
     let km = Keymap::defaults();
-    let want: [(Action, Vec<Binding>); 43] = [
+    let want: [(Action, Vec<Binding>); 45] = [
         (Action::New, vec![ctrl(Key::N)]),
         (Action::Projects, vec![ctrl(Key::O)]),
         (Action::Save, vec![ctrl(Key::S)]),
@@ -127,6 +127,8 @@ fn defaults_match_the_spec_table_for_existing_actions() {
         (Action::ViewOrbitConstrained, vec![]),
         (Action::ViewPanTool, vec![]),
         (Action::ViewZoomTool, vec![]),
+        (Action::ViewWindowZoom, vec![]),
+        (Action::ViewLookAt, vec![]),
         (Action::CameraOrthographic, vec![]),
         (Action::CameraPerspective, vec![]),
         (Action::CameraPerspectiveOrthoFaces, vec![]),

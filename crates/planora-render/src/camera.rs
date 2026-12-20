@@ -392,11 +392,16 @@ impl OrbitCamera {
         .clamp(0.01, 1.0e6);
     }
 
+    /// Hat die Kamera ein freies Rechteck (Felder um die Ansicht)? Sonst gilt das ganze Fenster.
+    fn has_free_rect(&self) -> bool {
+        self.ndc_offset != Vec2::ZERO || self.visible_height_fraction != 1.0
+    }
+
     /// Halbe Öffnung des freien Rechtecks als Tangens `(waagerecht, senkrecht)`; ohne freies
     /// Rechteck die des ganzen Fensters (wie in [`OrbitCamera::frame_bounds`]).
     fn visible_tangents(&self) -> (f32, f32) {
         let tan_v = (self.fov_y * 0.5).tan();
-        if self.ndc_offset == Vec2::ZERO && self.visible_height_fraction == 1.0 {
+        if !self.has_free_rect() {
             (tan_v * self.aspect, tan_v)
         } else {
             let tan_v = tan_v * self.visible_height_fraction;
@@ -509,5 +514,78 @@ impl OrbitCamera {
             // Kanten und Ecken sind nie senkrecht (|z| ≤ 1/√2), der Aufwärts-Hinweis wirkt nicht.
             _ => self.look_along(region.normal(), Vec3::Z),
         }
+    }
+
+    /// Fenster-Zoom: Das Rechteck `a`–`b` (Bildpunkte, Ursprung oben links) in einem Fenster der
+    /// Größe `viewport` füllt danach das Fenster. Das Ziel wandert in die Mitte des Rechtecks (auf
+    /// der Ebene des alten Ziels quer zur Blickrichtung), der Abstand wird mit dem größeren Anteil
+    /// des Rechtecks am Fenster malgenommen (gilt für beide Projektionen, die Bildhöhe am Ziel ist
+    /// zum Abstand proportional). Rechtecke unter 4 px Seitenlänge tun nichts.
+    pub fn window_zoom(&mut self, a: Vec2, b: Vec2, viewport: Vec2) {
+        if viewport.x < 1.0 || viewport.y < 1.0 {
+            return;
+        }
+        let (w, h) = ((b.x - a.x).abs(), (b.y - a.y).abs());
+        if w < 4.0 || h < 4.0 {
+            return;
+        }
+        let m = (a + b) * 0.5;
+        let ndc = Vec2::new(2.0 * m.x / viewport.x - 1.0, 1.0 - 2.0 * m.y / viewport.y);
+        let (o, d) = self.ray(ndc);
+        let vd = self.view_dir();
+        let denom = d.dot(vd);
+        if denom.abs() > 1e-9 {
+            let t = (self.target - o).dot(vd) / denom;
+            self.target = o + d * t;
+        }
+        // Gefüllt wird das freie Rechteck (ohne Felder das ganze Fenster).
+        let (vw, vh) = if self.has_free_rect() {
+            let vh = viewport.y * self.visible_height_fraction;
+            (vh * self.visible_aspect, vh)
+        } else {
+            (viewport.x, viewport.y)
+        };
+        let f = (w / vw.max(1.0)).max(h / vh.max(1.0));
+        self.distance = (self.distance * f).clamp(0.01, 1.0e6);
+    }
+
+    /// Blickt senkrecht auf eine Fläche mit der Außennormale `normal` (Blick auf). „Oben“ ist die
+    /// nächstliegende Bildachse, also so wenig Drehung wie möglich: Mit `axes` (zwei Achsen der
+    /// Fläche) das von `±u`, `±v` mit dem größten Skalarprodukt zum bisherigen `up()`, sonst die
+    /// Projektion des bisherigen `up()` in die Ebene (bei verschwindender Länge das um 90° gedrehte
+    /// bisherige `right()`). Ziel und Abstand bleiben.
+    pub fn look_at_normal(&mut self, normal: Vec3, axes: Option<(Vec3, Vec3)>) {
+        let back = normal.normalize_or_zero();
+        if back == Vec3::ZERO {
+            return;
+        }
+        let project = |v: Vec3| v - back * v.dot(back);
+        let old_up = self.up();
+        let up = match axes {
+            Some((u, v)) => [u, -u, v, -v]
+                .into_iter()
+                .map(project)
+                .filter(|c| c.length_squared() > 1e-12)
+                .map(Vec3::normalize)
+                .max_by(|p, q| old_up.dot(*p).total_cmp(&old_up.dot(*q))),
+            None => None,
+        };
+        let up = up.unwrap_or_else(|| {
+            let p = project(old_up);
+            if p.length_squared() >= 1e-12 {
+                p.normalize()
+            } else {
+                // „oben“ liegt in der Blickrichtung: das bisherige `right()` um 90° gedreht.
+                let r = project(self.right());
+                let r = if r.length_squared() >= 1e-12 {
+                    r.normalize()
+                } else {
+                    back.any_orthonormal_vector()
+                };
+                back.cross(r)
+            }
+        });
+        let right = up.cross(back);
+        self.rotation = Quat::from_mat3(&Mat3::from_cols(right, up, back)).normalize();
     }
 }

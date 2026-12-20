@@ -44,7 +44,9 @@ fn frame_z(s: &AppState) -> (planora_math::Frame, Vec3) {
     (f, v(f.z))
 }
 
-/// Blick senkrecht auf die Ebene, Ziel in der Ebene, oben = `frame.y`, Abstand unverändert.
+/// Blick senkrecht auf die Ebene, Ziel in der Ebene, oben = eine der Skizzenachsen (±x, ±y:
+/// die nächstliegende zum bisherigen „oben“, TP 8 E2 Task 14: so wenig Drehung wie möglich, wie
+/// Fusion; vorher immer `frame.y`), Abstand unverändert.
 fn assert_looks_at(s: &AppState, distance: f32) {
     let (f, n) = frame_z(s);
     let dir = (s.camera().eye() - s.camera().target).normalize();
@@ -53,7 +55,11 @@ fn assert_looks_at(s: &AppState, distance: f32) {
     let off = (s.camera().target - v(f.origin)).dot(n);
     assert!(off.abs() < 1e-3, "Ziel {off} mm neben der Ebene");
     let up = s.camera().view().inverse().transform_vector3(Vec3::Y);
-    assert!(up.dot(v(f.y)) > 0.9999, "oben {up:?} statt {:?}", v(f.y));
+    let best = [v(f.x), -v(f.x), v(f.y), -v(f.y)]
+        .iter()
+        .map(|a| up.dot(*a))
+        .fold(f32::MIN, f32::max);
+    assert!(best > 0.9999, "oben {up:?} ist keine Skizzenachse");
 }
 
 #[test]
