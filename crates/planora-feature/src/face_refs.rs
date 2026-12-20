@@ -10,7 +10,7 @@
 
 use crate::axes::{AxisDef, AxisEdgeRef};
 use crate::model::{CopySource, Document, FeatureId, FeatureKind, IncludeRef, VertexRef};
-use crate::planes::{AxisRef, PlaneBase, PlaneDef, PointRef};
+use crate::planes::{AxisRef, PathExtent, PathRef, PerpBase, PlaneBase, PlaneDef, PointRef};
 use crate::refs::{EdgeRef, FaceRef, resolve_face};
 use planora_kernel::Solid;
 
@@ -151,6 +151,42 @@ fn collect(kind: &mut FeatureKind, out: &mut dyn FnMut(&mut FaceRef)) {
             PlaneDef::Tangent { face, base: b, .. } => {
                 out(face);
                 base(b, out);
+            }
+            PlaneDef::Perpendicular {
+                base: pb,
+                reference,
+                ..
+            } => {
+                match pb {
+                    PerpBase::Flat(b) => base(b, out),
+                    PerpBase::Curved(face) => out(face),
+                }
+                if let Some(p) = reference {
+                    point(p, out);
+                }
+            }
+            PlaneDef::TwoEdges { a, b } => {
+                for axis in [a, b] {
+                    if let AxisRef::Edge(e) = axis {
+                        edge(e, out);
+                    }
+                }
+            }
+            PlaneDef::AlongPath { path, extent, .. } => {
+                match path {
+                    PathRef::Edges(edges) => {
+                        for e in edges {
+                            if let AxisEdgeRef::Body(e) = e {
+                                edge(e, out);
+                            }
+                        }
+                    }
+                    PathRef::Axis(AxisRef::Edge(e)) => edge(e, out),
+                    PathRef::Axis(_) => {}
+                }
+                if let PathExtent::ToObject(p) = extent {
+                    point(p, out);
+                }
             }
         },
         FeatureKind::Axis(a) => match &mut a.def {

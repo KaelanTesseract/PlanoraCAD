@@ -154,9 +154,13 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
             BlendArt::RundungVariabel { .. } => Vec::new(),
         },
         FeatureKind::Plane(p) => match p.def {
-            PlaneDef::Offset { .. } => vec![Abstand],
+            PlaneDef::Offset { .. } | PlaneDef::Perpendicular { .. } => vec![Abstand],
             PlaneDef::Angle { .. } | PlaneDef::Tangent { .. } => vec![Winkel],
-            PlaneDef::Mid { .. } | PlaneDef::ThreePoints(_) => Vec::new(),
+            // Der Wert entlang Pfad ist je nach Art Anteil oder Länge: (noch) ohne Formel.
+            PlaneDef::Mid { .. }
+            | PlaneDef::ThreePoints(_)
+            | PlaneDef::TwoEdges { .. }
+            | PlaneDef::AlongPath { .. } => Vec::new(),
         },
         // Konstruktionsachsen und die Leinwand haben noch keine formelfähigen Felder (Lage der
         // Leinwand über das Fenster und Kalibrieren).
@@ -288,6 +292,7 @@ macro_rules! field_table {
             },
             FeatureKind::Plane(p) => match ($($r)+ p.def, $key) {
                 (PlaneDef::Offset { distance, .. }, Abstand) => Some($($r)+ *distance),
+                (PlaneDef::Perpendicular { distance, .. }, Abstand) => Some($($r)+ *distance),
                 (PlaneDef::Angle { angle, .. }, Winkel) => Some($($r)+ *angle),
                 (PlaneDef::Tangent { angle, .. }, Winkel) => Some($($r)+ *angle),
                 _ => None,

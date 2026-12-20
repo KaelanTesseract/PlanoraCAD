@@ -95,6 +95,10 @@ impl PlaneCommand {
             PlaneDef::Mid { .. } => PlaneCommand::Mid,
             PlaneDef::ThreePoints(_) => PlaneCommand::ThreePoints,
             PlaneDef::Tangent { .. } => PlaneCommand::Tangent,
+            // TODO(TP7 Task 6): eigene Befehle. Die Oberfläche legt diese Ebenen noch nicht an.
+            PlaneDef::Perpendicular { .. }
+            | PlaneDef::TwoEdges { .. }
+            | PlaneDef::AlongPath { .. } => PlaneCommand::Offset,
         }
     }
 
@@ -357,6 +361,10 @@ fn slots_of(def: &PlaneDef) -> (Vec<SlotValue>, f64) {
             vec![SlotValue::Face(face.clone()), SlotValue::Base(base.clone())],
             *angle,
         ),
+        // TODO(TP7 Task 6): Auswahlfelder der neuen Methoden (noch nicht in der Oberfläche).
+        PlaneDef::Perpendicular { .. } | PlaneDef::TwoEdges { .. } | PlaneDef::AlongPath { .. } => {
+            (Vec::new(), 0.0)
+        }
     }
 }
 

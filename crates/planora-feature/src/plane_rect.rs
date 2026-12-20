@@ -11,7 +11,7 @@
 //!   Skizze ([`solid_bounds`], feste Sehnentoleranz). Spätere Körper zählen dort nicht mit
 //!   (bekannte Abweichung zur Anzeige).
 
-use crate::planes::{PlaneBase, PlaneDef};
+use crate::planes::{PerpBase, PlaneBase, PlaneDef};
 use crate::refs::FaceRef;
 use planora_kernel::{Face, Id, Solid};
 use planora_math::{DVec3, Frame};
@@ -55,14 +55,18 @@ pub fn outline_anchor(points: &[DVec3]) -> Option<DVec3> {
 }
 
 /// Die Fläche, auf der eine Ebene mit der Definition `def` sitzt (Versatz von einer Fläche,
-/// Tangentialebene); sonst `None`.
+/// Tangentialebene, lotrechte Ebene auf einer Fläche); sonst `None`.
 pub fn plane_base_face(def: &PlaneDef) -> Option<&FaceRef> {
     match def {
         PlaneDef::Offset {
             base: PlaneBase::Face(r),
             ..
         }
-        | PlaneDef::Tangent { face: r, .. } => Some(r),
+        | PlaneDef::Tangent { face: r, .. }
+        | PlaneDef::Perpendicular {
+            base: PerpBase::Flat(PlaneBase::Face(r)) | PerpBase::Curved(r),
+            ..
+        } => Some(r),
         _ => None,
     }
 }

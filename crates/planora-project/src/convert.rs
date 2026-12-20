@@ -3603,6 +3603,15 @@ fn plane_to(p: &PlaneFeature) -> PlaneFeatureDto {
             basis: base_to(base),
             winkel: *angle,
         },
+        // TODO(TP7 Task 4): Lotrechte Ebene, Ebene durch zwei Kanten und Ebene entlang Pfad
+        // ins Dateiformat aufnehmen. Bis dahin legt die Oberfläche sie nicht an (Befehle kommen
+        // in Task 6); geschrieben würde ersatzweise eine Versatzebene XY mit Abstand 0.
+        PlaneDef::Perpendicular { .. } | PlaneDef::TwoEdges { .. } | PlaneDef::AlongPath { .. } => {
+            PlaneFeatureDto::Versatz {
+                basis: base_to(&PlaneBase::Standard(StandardPlane::XY)),
+                abstand: 0.0,
+            }
+        }
     }
 }
 
