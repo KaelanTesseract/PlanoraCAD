@@ -129,7 +129,7 @@ fn offset_plane_dialog_ok_adds_one_step() {
         .and_then(planora_app::construct_dialog::ConstructDialog::into_plane)
         .expect("Fenster offen");
     assert_eq!(d.command(), PlaneCommand::Offset);
-    assert_eq!(d.title(), "Versatzebene");
+    assert_eq!(d.title(), "Ebene versetzen");
     assert_eq!(d.number_label().as_deref(), Some("Abstand"));
     // Die Deckfläche des Quaders als Basis, angeklickt in der Ansicht (Filter mit Ebenen).
     let s = &mut tab.state;
@@ -186,7 +186,7 @@ fn offset_plane_dialog_ok_adds_one_step() {
     assert_eq!(undo_len(&w), before + 1);
     assert_eq!(
         w.active_tab().undo_label().as_deref(),
-        Some("Versatzebene anlegen")
+        Some("Ebene versetzen anlegen")
     );
     // „Bearbeiten“ öffnet dasselbe Fenster mit den Werten; OK ist wieder ein Schritt.
     let tab = w.active_tab_mut();
@@ -308,7 +308,7 @@ fn browser_lists_planes_in_construction_folder() {
     let kind = s.document.feature(first).unwrap().kind.clone();
     let rows = planora_app::properties::parameter_rows(&s, &kind);
     let joined = format!("{rows:?}");
-    for must in ["Versatzebene", "XY-Ebene", "Abstand"] {
+    for must in ["Ebene versetzen", "XY-Ebene", "Abstand"] {
         assert!(joined.contains(must), "{must}: {joined}");
     }
     // Ein Klick auf die Zeile wählt die Ebene (hervorgehoben in der Ansicht).

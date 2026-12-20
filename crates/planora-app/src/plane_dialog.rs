@@ -251,8 +251,8 @@ impl SlotKind {
     pub fn filter(self) -> PickFilter {
         match self {
             SlotKind::Base | SlotKind::PerpFace => PickFilter::BASES,
-            // Achse: nur Skizzenkurven, Punkt: nur Skizzenpunkte fertiger Skizzen (Skizzen 12); so trifft
-            // ein Klick nahe dem Linienende die Linie.
+            // Achse: nur Skizzenkurven, Punkt: nur Skizzenpunkte fertiger Skizzen (Skizzen 12);
+            // so trifft ein Klick nahe dem Linienende die Linie.
             SlotKind::Axis | SlotKind::Line | SlotKind::Path => PickFilter {
                 sketch_curves: true,
                 axes: true,
@@ -1499,8 +1499,9 @@ impl PlaneDialog {
 
     /// Felder der Methode im Fenster „Konstruktionsgeometrie“ in der Reihenfolge der
     /// Fusion-Hilfe (Ruling R8): Auswahlfelder (mit Ebenenrichtung bzw. Tangentenkette),
-    /// Ausdehnung (Fusion „Größe“) samt Objekt, Zahl, Versatz, Anzeigegröße, darunter die Meldungen. Rahmen, OK und
-    /// Abbrechen zeichnet [`crate::construct_dialog::ConstructDialog::show`]. Die Vorschau kommt
+    /// Ausdehnung (Fusion „Größe“) samt Objekt, Zahl, Versatz, Anzeigegröße, darunter die
+    /// Meldungen. Rahmen, OK und Abbrechen zeichnet
+    /// [`crate::construct_dialog::ConstructDialog::show`]. Die Vorschau kommt
     /// aus dem letzten [`PlaneDialog::sync`].
     pub fn body_ui(
         &mut self,

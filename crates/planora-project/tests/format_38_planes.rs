@@ -539,6 +539,9 @@ fn offset_and_proportion_formulas_need_38() {
     assert_eq!(value(&text)["features"][3]["formeln"]["anteil"], "1/4");
     let back = decode_version(&text, "x.json").unwrap();
     assert_eq!(back.features[3].formulas, snap.features[3].formulas);
-    assert!(matches!(&back.features[3].kind,
-        FeatureKind::Plane(p) if matches!(p.def, PlaneDef::AlongPath { value, .. } if value == 0.25)));
+    assert!(matches!(
+        &back.features[3].kind,
+        FeatureKind::Plane(p)
+            if matches!(p.def, PlaneDef::AlongPath { value, .. } if value == 0.25)
+    ));
 }

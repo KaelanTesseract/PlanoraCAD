@@ -10,7 +10,7 @@ use planora_app::axis_info::AxisCommand;
 use planora_app::commands;
 use planora_app::detach::DIALOG_KEYS;
 use planora_app::keymap::{Action, Area, Keymap, shortcut_hint};
-use planora_app::plane_dialog::{PlaneClick, PlanePick, SlotValue};
+use planora_app::plane_dialog::{PlaneClick, PlaneCommand, PlanePick, SlotValue};
 use planora_app::state::{AppState, PickFilter};
 use planora_app::workspace::Workspace;
 use planora_app::{app, browser, fonts, viewport};
@@ -743,24 +743,59 @@ fn find_text(out: &egui::FullOutput, prefix: &str) -> Option<Pos2> {
     out.shapes.iter().find_map(|c| walk(&c.shape, prefix))
 }
 
+/// Menü „Konstruieren“ in der Reihenfolge von Fusion (Spec TP 7, 5.2), mit den Fusion-Namen.
+const CONSTRUCT_MENU_ORDER: [&str; 14] = [
+    "Ebene versetzen",
+    "Ebene an Winkel",
+    "Tangentialebene",
+    "Mittelfläche",
+    "Lotrechte Ebene",
+    "Ebene durch zwei Kanten",
+    "Ebene durch drei Punkte",
+    "Ebene entlang Pfad",
+    "Achse durch Zylinder/Kegel/Torus",
+    "Achse lotrecht an Punkt",
+    "Achse durch zwei Ebenen",
+    "Achse durch zwei Punkte",
+    "Achse durch Kante",
+    "Achse lotrecht zur Fläche",
+];
+
+#[test]
+fn construct_menu_order_matches_fusion() {
+    let c = ctx();
+    let mut w = ws();
+    let out = c.run_ui(raw(vec![]), |ui| app::construct_menu(ui, &mut w));
+    let ys: Vec<f32> = CONSTRUCT_MENU_ORDER
+        .iter()
+        .map(|t| find_text(&out, t).unwrap_or_else(|| panic!("{t}")).y)
+        .collect();
+    out.drop_without_applying_deltas();
+    assert!(ys.windows(2).all(|p| p[0] < p[1]), "{ys:?}");
+    // Die Aktionen dahinter in derselben Reihenfolge, ohne Vorgabetaste.
+    let actions: Vec<Action> = PlaneCommand::ALL
+        .iter()
+        .map(|c| c.action())
+        .chain(AxisCommand::ALL.iter().map(|c| c.action()))
+        .collect();
+    assert_eq!(actions.len(), CONSTRUCT_MENU_ORDER.len());
+    assert_eq!(actions[4], Action::PlanePerpendicular);
+    assert_eq!(actions[5], Action::PlaneEdges);
+    assert_eq!(actions[7], Action::PlaneAlongPath);
+    for a in &actions {
+        assert!(
+            w.keymap.bindings(*a).is_empty(),
+            "{a:?} hat eine Vorgabetaste"
+        );
+    }
+}
+
 #[test]
 fn construct_menu_lists_planes_then_axes() {
     let c = ctx();
     let mut w = ws();
     let out = c.run_ui(raw(vec![]), |ui| app::construct_menu(ui, &mut w));
-    let order = [
-        "Versatzebene",
-        "Ebene unter Winkel",
-        "Tangentialebene",
-        "Mittelebene",
-        "Ebene durch drei Punkte",
-        "Achse durch Zylinder/Kegel/Torus",
-        "Achse lotrecht an Punkt",
-        "Achse durch zwei Ebenen",
-        "Achse durch zwei Punkte",
-        "Achse durch Kante",
-        "Achse lotrecht zur Fläche",
-    ];
+    let order = CONSTRUCT_MENU_ORDER;
     let ys: Vec<f32> = order
         .iter()
         .map(|t| find_text(&out, t).unwrap_or_else(|| panic!("{t}")).y)
@@ -769,9 +804,9 @@ fn construct_menu_lists_planes_then_axes() {
     assert!(ys.windows(2).all(|p| p[0] < p[1]), "{ys:?}");
     // Der Trennstrich: größerer Abstand zwischen der letzten Ebene und der ersten Achse.
     let step = ys[1] - ys[0];
-    assert!(ys[5] - ys[4] > step + 1.0, "{ys:?}");
+    assert!(ys[8] - ys[7] > step + 1.0, "{ys:?}");
     // Ein Klick auf einen Eintrag öffnet das Fenster des Befehls (ohne Menü ein Eintrag je Zeile).
-    let pos = pos2(100.0, ys[9]);
+    let pos = pos2(100.0, ys[12]);
     let events = vec![
         Event::PointerMoved(pos),
         button(pos, PointerButton::Primary, true),
