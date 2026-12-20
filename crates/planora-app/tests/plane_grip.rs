@@ -359,3 +359,33 @@ fn hot_grip_is_wider_larger_and_has_a_halo() {
     assert_eq!(cold.halo_width, 0.0);
     assert!(hot.halo_width > hot.width);
 }
+
+/// Abschluss TP 7 E1 (C): Der Versatzpfeil beginnt beim getippten Versatz, nicht beim zuletzt
+/// gezogenen: 10 getippt, dann ein Stück nach oben gezogen, ergibt etwas mehr als 10.
+#[test]
+fn offset_arrow_starts_at_the_typed_offset() {
+    let mut d = PlaneDialog::new(PlaneCommand::TwoEdges);
+    d.fill(SlotValue::Axis(AxisRef::Standard(StdAxis::X)));
+    d.fill(SlotValue::Axis(AxisRef::Standard(StdAxis::Y)));
+    let mut r = Rig::new(d);
+    assert!(
+        r.s.plane_pick.and_then(|p| p.grip).is_none(),
+        "kein Hauptgriff"
+    );
+    r.d.plane_mut().unwrap().set_offset_text("10");
+    r.frame(vec![]);
+    let second = r.s.plane_pick.and_then(|p| p.second).expect("Versatzpfeil");
+    let GripShape::Distance { value, .. } = second.shape else {
+        panic!("Pfeil erwartet")
+    };
+    assert_eq!(value, 10.0, "der Pfeil kennt den getippten Versatz");
+    let p = plane_grip::second_grip_point(&r.s, SCREEN).expect("Versatzpfeil im Bild");
+    r.press(p);
+    r.move_to(p - vec2(0.0, 20.0));
+    r.release(p - vec2(0.0, 20.0));
+    let offset = r.d.plane().unwrap().feature(&r.s).unwrap().0.offset;
+    assert!(
+        offset > 10.0 && offset < 20.0,
+        "vom getippten Versatz aus gezogen: {offset}"
+    );
+}

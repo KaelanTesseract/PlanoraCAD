@@ -1469,12 +1469,13 @@ impl PlaneDialog {
                 );
                 let main = grip_shape(def, frame, &rect, turn);
                 // Versatz: ein Pfeil entlang der Normale, wo kein anderer Griff steht (sonst
-                // lägen beide an derselben Stelle).
+                // lägen beide an derselben Stelle). Er beginnt beim Wert des Felds (auch getippt).
+                let typed = self.offset_value(state).map_or(self.offset, |(v, _)| v);
                 let offset =
                     (main.is_none() && self.offset_offered()).then_some(GripShape::Distance {
                         at: rect.frame.origin,
                         dir: frame.z,
-                        value: self.offset,
+                        value: typed,
                     });
                 (
                     main.map(|shape| PlaneGrip::follow(old, shape)),
