@@ -141,3 +141,59 @@ fn look_at_keeps_up_when_aligned() {
     cam.look_at_normal(Vec3::Y, Some((Vec3::X, Vec3::Z)));
     assert!(cam.up().dot(up) > 0.9999);
 }
+
+#[test]
+fn look_at_tie_prefers_plus_v_then_plus_u_then_minus_v() {
+    let axes = Some((Vec3::X, Vec3::Y));
+    // Genaue Diagonale als bisheriges „oben“: Gleichstand, Reihenfolge +v, +u, −v, −u.
+    for (diag, want) in [
+        (Vec3::new(-1.0, 1.0, 0.0), Vec3::Y),   // −u und +v
+        (Vec3::new(1.0, 1.0, 0.0), Vec3::Y),    // +u und +v
+        (Vec3::new(1.0, -1.0, 0.0), Vec3::X),   // +u und −v
+        (Vec3::new(-1.0, -1.0, 0.0), -Vec3::Y), // −u und −v
+    ] {
+        let mut cam = OrbitCamera::default();
+        cam.look_along(Vec3::Z, diag);
+        assert!(cam.up().dot(diag.normalize()) > 0.9999);
+        cam.look_at_normal(Vec3::Z, axes);
+        assert!(cam.up().dot(want) > 0.9999, "{diag:?}: up {:?}", cam.up());
+    }
+    // Kein Gleichstand: die nähere Achse gewinnt, auch wenn sie später in der Reihenfolge steht.
+    let mut cam = OrbitCamera::default();
+    cam.look_along(Vec3::Z, Vec3::new(1.0, 0.2, 0.0));
+    cam.look_at_normal(Vec3::Z, axes);
+    assert!(cam.up().dot(Vec3::X) > 0.9999, "up {:?}", cam.up());
+}
+
+#[test]
+fn window_zoom_fills_the_free_rect() {
+    let full = Vec2::new(800.0, 600.0);
+    for projection in [Projection::Perspective, Projection::Orthographic] {
+        let mut cam = window_cam(projection);
+        // Freies Rechteck 500 x 400 ab (100, 50): Mitte (350, 250).
+        cam.set_visible(full, (Vec2::new(100.0, 50.0), Vec2::new(500.0, 400.0)));
+        let (a, b) = (Vec2::new(200.0, 100.0), Vec2::new(300.0, 150.0));
+        let corner = |cam: &OrbitCamera, p: Vec2| {
+            let ndc = Vec2::new(2.0 * p.x / full.x - 1.0, 1.0 - 2.0 * p.y / full.y);
+            let (o, d) = cam.ray(ndc);
+            let vd = cam.view_dir();
+            o + d * ((cam.target - o).dot(vd) / d.dot(vd))
+        };
+        let (wa, wb) = (corner(&cam, a), corner(&cam, b));
+        cam.window_zoom(a, b, full);
+        let (sa, sb) = (
+            cam.project(wa, full).unwrap(),
+            cam.project(wb, full).unwrap(),
+        );
+        let width = (sb.x - sa.x).abs();
+        assert!(
+            (width - 500.0).abs() <= 1.5,
+            "{projection:?}: Breite {width}"
+        );
+        let mid = (sa + sb) * 0.5;
+        assert!(
+            (mid - Vec2::new(350.0, 250.0)).abs().max_element() <= 1.5,
+            "{projection:?}: Mitte {mid:?}"
+        );
+    }
+}

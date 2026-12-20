@@ -272,7 +272,6 @@ pub fn input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mut A
         }
         _ => {}
     }
-    state.set_hover(None);
     if response.dragged_by(egui::PointerButton::Primary) {
         let d = response.drag_motion();
         let height = rect.height();
@@ -329,6 +328,8 @@ fn look_at_input(response: &egui::Response, rect: Rect, state: &mut AppState) {
     };
     let cursor = Vec2::new(p.x - rect.left(), p.y - rect.top());
     let viewport = Vec2::new(rect.width(), rect.height());
+    // Ein Fehlklick (ins Leere, auf eine gekrümmte Fläche, einen Körper) ändert nichts: Das
+    // Werkzeug bleibt aktiv und wartet auf den nächsten Klick.
     if let Some(target) = state.look_target_at(cursor, viewport)
         && state.look_at(target)
     {
@@ -349,6 +350,7 @@ impl AppState {
         match self.pick_with_in(&cam, cursor, viewport, filter) {
             Some(Pick::Face(f)) => self.face_frame(f).map(|_| LookTarget::Face(f)),
             Some(Pick::Plane(id)) => Some(LookTarget::Plane(id)),
+            Some(Pick::OriginPlane(p)) => Some(LookTarget::OriginPlane(p)),
             Some(Pick::SketchCurve { sketch, .. } | Pick::SketchPoint { sketch, .. }) => {
                 Some(LookTarget::Sketch(sketch))
             }

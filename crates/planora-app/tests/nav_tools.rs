@@ -40,6 +40,8 @@ struct Rig {
     ctx: egui::Context,
     km: Keymap,
     time: f64,
+    /// Die Formen des letzten Bildes.
+    shapes: Vec<egui::epaint::ClippedShape>,
 }
 
 impl Rig {
@@ -50,7 +52,21 @@ impl Rig {
             ctx,
             km: Keymap::defaults(),
             time: 0.0,
+            shapes: Vec::new(),
         }
+    }
+
+    /// Wie viele gefüllte Rechtecke in der Füllfarbe des Auswahlrahmens hat das letzte Bild?
+    fn frame_rects(&self, dark: bool) -> usize {
+        fn walk(s: &egui::Shape, fill: egui::Color32) -> usize {
+            match s {
+                egui::Shape::Vec(v) => v.iter().map(|s| walk(s, fill)).sum(),
+                egui::Shape::Rect(r) => usize::from(r.fill == fill),
+                _ => 0,
+            }
+        }
+        let fill = theme::sketch_colors(dark).box_fill;
+        self.shapes.iter().map(|c| walk(&c.shape, fill)).sum()
     }
 
     fn frame(&mut self, s: &mut AppState, mods: Modifiers, events: Vec<Event>) {
@@ -64,13 +80,13 @@ impl Rig {
             ..Default::default()
         };
         let km = &self.km;
-        self.ctx
-            .run_ui(raw, |ui| {
-                mouse::set_current(ui.ctx(), km);
-                viewport::show_in(ui, s, Some(FREE));
-                viewport::remember_keyboard_focus(ui.ctx());
-            })
-            .drop_without_applying_deltas();
+        let out = self.ctx.run_ui(raw, |ui| {
+            mouse::set_current(ui.ctx(), km);
+            viewport::show_in(ui, s, Some(FREE));
+            viewport::remember_keyboard_focus(ui.ctx());
+        });
+        self.shapes = out.shapes.clone();
+        out.drop_without_applying_deltas();
     }
 
     fn button(
@@ -811,21 +827,71 @@ fn look_at_face_then_fits() {
 
 #[test]
 fn look_at_without_selection_waits_for_a_click() {
+    use planora_app::state::PickFilter;
     use planora_render::Pick;
     let mut s = model();
     let mut r = settled(&mut s);
     s.start_nav_tool(NavTool::LookAt);
     assert_eq!(s.nav_tool, Some(NavTool::LookAt));
-    // Klick ins Leere: bleibt aktiv.
-    r.click(&mut s, pos2(300.0, 120.0));
+    // Klick ins Leere: Der Punkt trifft wirklich nichts, das Werkzeug bleibt aktiv, nichts dreht.
+    let empty = pos2(300.0, 120.0);
+    assert_eq!(
+        s.pick_with(v(empty), viewport_size(), PickFilter::SELECT),
+        None
+    );
+    let before = s.camera().rotation();
+    r.click(&mut s, empty);
     assert_eq!(s.nav_tool, Some(NavTool::LookAt));
-    // Klick auf den Körper: blickt senkrecht auf die getroffene Fläche und endet.
+    assert_eq!(s.camera().rotation(), before);
+    // Klick auf eine bekannte Fläche: Die getroffene Fläche wird angeblickt, das Werkzeug endet.
+    let faces = PickFilter {
+        edges: false,
+        axes: false,
+        ..PickFilter::SELECT
+    };
+    let Some(Pick::Face(f)) = s.pick_with(v(FREE.center()), viewport_size(), faces) else {
+        panic!("in der Mitte liegt eine Fläche");
+    };
+    let n = planora_sketch::plane_of_face(&s.bodies[f.body].solid, f.face)
+        .expect("eben")
+        .z
+        .as_vec3();
     r.click(&mut s, FREE.center());
     assert_eq!(s.nav_tool, None, "Werkzeug endet nach dem Blick");
-    let back = s.camera().back();
-    let axis = back.abs().max_element();
-    assert!(axis > 0.9999, "senkrecht auf eine Achsenfläche: {back:?}");
-    assert!(s.primary_pick().is_none() || matches!(s.primary_pick(), Some(Pick::Face(_))));
+    assert!(
+        s.camera().back().dot(n) > 0.9999,
+        "back {:?} statt {n:?}",
+        s.camera().back()
+    );
+}
+
+#[test]
+fn look_at_click_on_an_origin_plane_looks_at_it() {
+    let mut s = model();
+    s.set_origin_plane_shown(planora_feature::StandardPlane::XZ, true);
+    let mut r = settled(&mut s);
+    // Ein Punkt der Grundebene XZ (y = 0) neben dem Körper, der nur sie trifft.
+    let mut hit = None;
+    for (x, z) in [(-20.0, -20.0), (-15.0, 40.0), (40.0, -15.0), (-20.0, 120.0)] {
+        let at = screen_of(&s, DVec3::new(x, 0.0, z));
+        if s.look_target_at(v(at), viewport_size())
+            == Some(planora_app::nav_tool::LookTarget::OriginPlane(
+                planora_feature::StandardPlane::XZ,
+            ))
+        {
+            hit = Some(at);
+            break;
+        }
+    }
+    let at = hit.expect("ein Punkt, der die Grundebene trifft");
+    s.start_nav_tool(NavTool::LookAt);
+    r.click(&mut s, at);
+    assert_eq!(s.nav_tool, None);
+    assert!(
+        s.camera().back().dot(glam::Vec3::Y).abs() > 0.9999,
+        "back {:?}",
+        s.camera().back()
+    );
 }
 
 #[test]
@@ -843,4 +909,31 @@ fn sketch_look_at_uses_same_math() {
     assert!(s.look_at(planora_app::nav_tool::LookTarget::Sketch(sk)));
     let b = s.camera().rotation();
     assert!(a.dot(b).abs() > 0.99999, "{a:?} gegen {b:?}");
+}
+
+#[test]
+fn window_zoom_in_an_open_sketch_draws_the_frame_and_zooms() {
+    let mut s = model();
+    let sk = rect_sketch(&mut s);
+    s.open_sketch(sk).unwrap();
+    let mut r = settled(&mut s);
+    assert_eq!(r.frame_rects(s.dark), 0);
+    s.start_nav_tool(NavTool::WindowZoom);
+    let d0 = s.camera().distance;
+    let from = pos2(400.0, 250.0);
+    let to = from + vec2(120.0, 80.0);
+    r.frame(&mut s, NONE, vec![Event::PointerMoved(from)]);
+    r.button(&mut s, PointerButton::Primary, NONE, from, true);
+    for i in 1..=4 {
+        let p = from + (to - from) * (i as f32 / 4.0);
+        r.frame(&mut s, NONE, vec![Event::PointerMoved(p)]);
+    }
+    assert_eq!(r.frame_rects(s.dark), 1, "Rahmen während des Ziehens");
+    assert!(s.window_zoom_drag.is_some());
+    r.button(&mut s, PointerButton::Primary, NONE, to, false);
+    r.frame(&mut s, NONE, vec![]);
+    assert_eq!(r.frame_rects(s.dark), 0, "Rahmen nach dem Loslassen weg");
+    assert!(s.camera().distance < d0 * 0.6, "zoomt beim Loslassen");
+    assert_eq!(s.nav_tool, Some(NavTool::WindowZoom));
+    assert!(s.sketch_session.is_some(), "die Skizze bleibt offen");
 }

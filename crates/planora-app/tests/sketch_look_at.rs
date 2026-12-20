@@ -44,10 +44,25 @@ fn frame_z(s: &AppState) -> (planora_math::Frame, Vec3) {
     (f, v(f.z))
 }
 
-/// Blick senkrecht auf die Ebene, Ziel in der Ebene, oben = eine der Skizzenachsen (±x, ±y:
-/// die nächstliegende zum bisherigen „oben“, TP 8 E2 Task 14: so wenig Drehung wie möglich, wie
-/// Fusion; vorher immer `frame.y`), Abstand unverändert.
-fn assert_looks_at(s: &AppState, distance: f32) {
+/// Die erwartete Bildoben-Achse: von ±x, ±y der Skizze die zum bisherigen „oben“ (`start_up`)
+/// nächste (TP 8 E2 Task 14: so wenig Drehung wie möglich, wie Fusion; vorher immer `frame.y`).
+/// Bei Gleichstand (innerhalb 1e-3) gilt die Reihenfolge +y, +x, −y, −x. Unabhängig von der
+/// Umsetzung im Programm gerechnet.
+fn expected_up(f: &planora_math::Frame, start_up: Vec3) -> Vec3 {
+    let cands = [v(f.y), v(f.x), -v(f.y), -v(f.x)];
+    let best = cands
+        .iter()
+        .map(|c| start_up.dot(*c))
+        .fold(f32::MIN, f32::max);
+    *cands
+        .iter()
+        .find(|c| start_up.dot(**c) >= best - 1e-3)
+        .unwrap()
+}
+
+/// Blick senkrecht auf die Ebene, Ziel in der Ebene, oben = die erwartete Skizzenachse
+/// ([`expected_up`] aus der Kamera `start_up` vor dem Befehl), Abstand unverändert.
+fn assert_looks_at(s: &AppState, distance: f32, start_up: Vec3) {
     let (f, n) = frame_z(s);
     let dir = (s.camera().eye() - s.camera().target).normalize();
     assert!(dir.dot(n) > 0.9999, "Blick {dir:?} nicht parallel zu {n:?}");
@@ -55,19 +70,17 @@ fn assert_looks_at(s: &AppState, distance: f32) {
     let off = (s.camera().target - v(f.origin)).dot(n);
     assert!(off.abs() < 1e-3, "Ziel {off} mm neben der Ebene");
     let up = s.camera().view().inverse().transform_vector3(Vec3::Y);
-    let best = [v(f.x), -v(f.x), v(f.y), -v(f.y)]
-        .iter()
-        .map(|a| up.dot(*a))
-        .fold(f32::MIN, f32::max);
-    assert!(best > 0.9999, "oben {up:?} ist keine Skizzenachse");
+    let want = expected_up(&f, start_up);
+    assert!(up.dot(want) > 0.9999, "oben {up:?} statt {want:?}");
 }
 
 #[test]
 fn look_at_turns_the_view_square_onto_xy_and_xz() {
     for plane in [StandardPlane::XY, StandardPlane::XZ, StandardPlane::YZ] {
         let mut s = state_with_sketch(SketchPlane::Standard(plane));
+        let up0 = s.camera().up();
         s.look_at_sketch();
-        assert_looks_at(&s, 123.0);
+        assert_looks_at(&s, 123.0, up0);
     }
 }
 
@@ -89,8 +102,9 @@ fn look_at_works_on_a_face() {
     s.camera_mut().orbit(-200.0, 30.0);
     s.camera_mut().target = Vec3::new(3.0, 4.0, 5.0);
     let d = s.camera().distance;
+    let up0 = s.camera().up();
     s.look_at_sketch();
-    assert_looks_at(&s, d);
+    assert_looks_at(&s, d, up0);
 }
 
 #[test]
@@ -275,13 +289,14 @@ fn the_button_sits_in_the_palette_row_and_looks_at_the_sketch() {
     assert!(look.max.x < SIZE.x, "im Fenster");
     twist(&mut rig);
     let dist = rig.st().camera().distance;
+    let up0 = rig.st().camera().up();
     rig.click(look.center());
     let s = rig.st();
-    assert_looks_at(s, dist);
+    assert_looks_at(s, dist, up0);
     // Weiterhin nichts springt nach.
     rig.settle();
     rig.settle();
-    assert_looks_at(rig.st(), dist);
+    assert_looks_at(rig.st(), dist, up0);
 }
 
 #[test]
@@ -315,8 +330,9 @@ fn the_three_shortcuts_are_assignable_without_defaults_and_work() {
 
     twist(&mut rig);
     let dist = rig.st().camera().distance;
+    let up0 = rig.st().camera().up();
     rig.press(Key::H);
-    assert_looks_at(rig.st(), dist);
+    assert_looks_at(rig.st(), dist, up0);
 
     assert!(rig.st().sketch_show_grid && rig.st().sketch_snap_grid);
     rig.press(Key::G);
@@ -377,4 +393,39 @@ fn the_shortcuts_do_nothing_while_typing_in_a_field() {
     );
     assert!(s.sketch_show_grid && s.sketch_snap_grid);
     assert_eq!(rig.tool(), Tool::Select);
+}
+
+#[test]
+fn look_at_from_fixed_views_picks_the_expected_axis() {
+    // Feste Ausgangsansichten mit eindeutiger Antwort (nicht aus der Umsetzung abgeleitet).
+    let cases = [
+        // Vorderansicht (oben = +Z) auf die XZ-Skizze: frame.y = +Z.
+        (StandardPlane::XZ, planora_render::ViewFace::Front, Vec3::Z),
+        // Obenansicht auf die XY-Skizze: schon ausgerichtet, oben bleibt (Nullvektor = unverändert).
+        (StandardPlane::XY, planora_render::ViewFace::Top, Vec3::ZERO),
+    ];
+    for (plane, view, want) in cases {
+        let mut s = state_with_sketch(SketchPlane::Standard(plane));
+        s.camera_mut().set_view(view);
+        let up0 = s.camera().up();
+        s.look_at_sketch();
+        let up = s.camera().up();
+        let want = if want == Vec3::ZERO { up0 } else { want };
+        assert!(
+            up.dot(want) > 0.9999,
+            "{plane:?}/{view:?}: oben {up:?}, Start {up0:?}"
+        );
+    }
+}
+
+#[test]
+fn look_at_xy_from_home_has_plus_y_up() {
+    // Aus der isometrischen Startansicht ist „oben“ auf XY genau diagonal: Gleichstand, +Y gewinnt.
+    let mut s = state_with_sketch(SketchPlane::Standard(StandardPlane::XY));
+    s.go_home();
+    s.look_at_sketch();
+    let up = s.camera().up();
+    assert!(up.dot(Vec3::Y) > 0.9999, "oben {up:?}");
+    let d = (s.camera().eye() - s.camera().target).normalize();
+    assert!(d.dot(Vec3::Z) > 0.9999);
 }

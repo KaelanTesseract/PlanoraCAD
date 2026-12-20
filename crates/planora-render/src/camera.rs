@@ -550,26 +550,35 @@ impl OrbitCamera {
     }
 
     /// Blickt senkrecht auf eine Fläche mit der Außennormale `normal` (Blick auf). „Oben“ ist die
-    /// nächstliegende Bildachse, also so wenig Drehung wie möglich: Mit `axes` (zwei Achsen der
-    /// Fläche) das von `±u`, `±v` mit dem größten Skalarprodukt zum bisherigen `up()`, sonst die
+    /// nächstliegende Bildachse, also so wenig Drehung wie möglich: Mit `axes` (zwei Achsen `u`, `v`
+    /// der Fläche) das von `±u`, `±v` mit dem größten Skalarprodukt zum bisherigen `up()`, sonst die
     /// Projektion des bisherigen `up()` in die Ebene (bei verschwindender Länge das um 90° gedrehte
     /// bisherige `right()`). Ziel und Abstand bleiben.
+    ///
+    /// Gleichstand: Liegen mehrere Achsen innerhalb von `1e-3` des besten Skalarprodukts (etwa aus
+    /// der isometrischen Startansicht auf die XY-Ebene, wo das projizierte „oben“ genau die
+    /// Diagonale ist), entscheidet nicht das Rauschen der Rechnung, sondern die feste Reihenfolge
+    /// `+v`, `+u`, `−v`, `−u`. Für Ebenen und Skizzen ist `v` = `frame.y`: auf XY steht `+Y` oben,
+    /// wie bei der Draufsicht des Würfels von vorn.
     pub fn look_at_normal(&mut self, normal: Vec3, axes: Option<(Vec3, Vec3)>) {
+        const TIE: f32 = 1e-3;
         let back = normal.normalize_or_zero();
         if back == Vec3::ZERO {
             return;
         }
         let project = |v: Vec3| v - back * v.dot(back);
         let old_up = self.up();
-        let up = match axes {
-            Some((u, v)) => [u, -u, v, -v]
+        let up = axes.and_then(|(u, v)| {
+            let cands: Vec<(Vec3, f32)> = [v, u, -v, -u]
                 .into_iter()
                 .map(project)
                 .filter(|c| c.length_squared() > 1e-12)
                 .map(Vec3::normalize)
-                .max_by(|p, q| old_up.dot(*p).total_cmp(&old_up.dot(*q))),
-            None => None,
-        };
+                .map(|c| (c, old_up.dot(c)))
+                .collect();
+            let best = cands.iter().map(|c| c.1).fold(f32::MIN, f32::max);
+            cands.iter().find(|c| c.1 >= best - TIE).map(|c| c.0)
+        });
         let up = up.unwrap_or_else(|| {
             let p = project(old_up);
             if p.length_squared() >= 1e-12 {
