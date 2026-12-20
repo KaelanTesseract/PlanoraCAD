@@ -4748,6 +4748,9 @@ Beim Task 1 war die Fusion-Anbindung nicht erreichbar („unavailable“); **fü
 - **Tangentenkette:** Das Häkchen ist abgeleitet und kann falsch angezeigt werden.
 - **Punkt hinter der Skizze:** Liegt der Konstruktionspunkt zeitlich nach der Skizze, die ihn einbezieht, kommt nur die allgemeine Meldung „Einbeziehen fehlgeschlagen“ (`sketch-include-failed`).
 
+### Bekannter Fehler (noch offen)
+- **Höhe von 3D-Skizzenkurven geht verloren:** Der Skizzenpunkt selbst rechnet seit der Gesamtprüfung mit Höhe (`resolve_point` mit `point_xyz`). Diese Stellen lesen aber noch `point_xy` mit z = 0: Mitte eines Skizzenkreises bei „Punkt in der Mitte …“ (`points.rs`, `CenterRef::SketchCurve`), Ebene/Achse an einer Skizzenlinie (`planes.rs` ~590, `axes.rs` ~338) und Bögen im Pfad (`planes.rs` ~1434). Eine Kurve einer 3D-Skizze außerhalb der Skizzenebene landet dort auf z = 0. Fix: wie bei `resolve_point` `point_xyz` lesen, je ein Test mit z ≠ 0.
+
 ### Dateiformat
 - **Platzhalter-Id aus Format 20:** Eine Platzhalter-Id könnte später von einem neuen Punkt belegt werden. Abgemildert, weil `construction_point_before` nur frühere Punkte auflöst.
 
