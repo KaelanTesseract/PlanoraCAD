@@ -432,6 +432,237 @@ fn nav_tools_leave_document_clean() {
     assert_eq!(rig.app.ws_mut().active_tab().history().undo_len(), undo);
 }
 
+/// Eine Skizze mit einem Rechteck auf XY; liefert ihre Id.
+fn rect_sketch(s: &mut AppState) -> planora_feature::FeatureId {
+    let sk = s
+        .add_sketch(planora_feature::SketchPlane::Standard(
+            planora_app::state::StandardPlane::XY,
+        ))
+        .unwrap();
+    s.open_sketch(sk).unwrap();
+    s.session_sketch_mut()
+        .unwrap()
+        .1
+        .add_rectangle(glam::DVec2::new(0.0, 0.0), glam::DVec2::new(20.0, 20.0))
+        .unwrap();
+    s.close_sketch();
+    sk
+}
+
+#[test]
+fn esc_keeps_extrude_dialog_and_document() {
+    let mut w = ws();
+    {
+        let st = &mut w.active_tab_mut().state;
+        let sk = rect_sketch(st);
+        st.selected_feature = Some(sk);
+    }
+    w.observe_history(false);
+    commands::run_action(&mut w, Action::ExtrudeSketch);
+    assert!(w.active_tab().dialog.is_some(), "Extrudieren offen");
+    let mut rig = AppRig::new(w);
+    for _ in 0..3 {
+        rig.frame(vec![]);
+    }
+    let snap = |rig: &mut AppRig| {
+        let t = rig.app.ws_mut().active_tab();
+        (
+            t.history().undo_len(),
+            t.state.document.edit_count(),
+            t.dialog.is_some(),
+        )
+    };
+    let before = snap(&mut rig);
+    assert!(before.2, "Dialog steht nach den Bildern noch");
+    commands::run_action(rig.app.ws_mut(), Action::ViewOrbitFree);
+    rig.frame(vec![]);
+    assert!(rig.app.ws_mut().active_tab().state.nav_tool.is_some());
+    rig.frame(vec![Event::Key {
+        key: Key::Escape,
+        physical_key: Some(Key::Escape),
+        pressed: true,
+        repeat: false,
+        modifiers: NONE,
+    }]);
+    rig.frame(vec![]);
+    assert_eq!(rig.app.ws_mut().active_tab().state.nav_tool, None);
+    assert_eq!(
+        snap(&mut rig),
+        before,
+        "Dialog, Verlauf und Dokument gleich"
+    );
+}
+
+/// Mitte der Linie `a`–`b` auf dem Bildschirm.
+fn screen_of(s: &AppState, p: DVec3) -> Pos2 {
+    let q = s
+        .camera()
+        .project(p.as_vec3(), viewport_size())
+        .expect("im Bild");
+    pos2(q.x, q.y)
+}
+
+/// Abstand von `p` zum Linienzug `line`.
+fn dist_to_polyline(p: DVec3, line: &[DVec3]) -> f64 {
+    line.windows(2)
+        .map(|w| {
+            let e = w[1] - w[0];
+            let t = ((p - w[0]).dot(e) / e.length_squared()).clamp(0.0, 1.0);
+            (p - (w[0] + e * t)).length()
+        })
+        .fold(f64::MAX, f64::min)
+}
+
+#[test]
+fn click_on_body_edge_sets_pivot_on_the_edge() {
+    let mut s = model();
+    let mut r = settled(&mut s);
+    s.start_nav_tool(NavTool::Orbit);
+    // Eine sichtbare Kante: Ihre Mitte liefert beim Wählen genau diese Kante.
+    let lines: Vec<(planora_kernel::Id<planora_kernel::Edge>, Vec<DVec3>)> = s.bodies[0]
+        .mesh
+        .edge_lines
+        .iter()
+        .map(|l| (l.edge, l.points.clone()))
+        .collect();
+    let (line, at) = lines
+        .iter()
+        .find_map(|(e, pts)| {
+            let mid = (pts[0] + pts[pts.len() - 1]) * 0.5;
+            let at = screen_of(&s, mid);
+            (FREE.contains(at)
+                && s.pick(v(at), viewport_size())
+                    == Some(planora_render::Pick::Edge(planora_render::EdgeRef {
+                        body: 0,
+                        edge: *e,
+                    })))
+            .then(|| (pts.clone(), at))
+        })
+        .expect("eine sichtbare Kante");
+    r.click(&mut s, at);
+    let pivot = s.panes().active().pivot.expect("Kantenklick setzt");
+    assert!(
+        dist_to_polyline(pivot, &line) < 0.1,
+        "Drehpunkt {pivot:?} nicht auf der Kante {line:?}"
+    );
+}
+
+#[test]
+fn click_on_finished_sketch_curve_in_empty_space_sets_pivot_on_it() {
+    use planora_app::sketch_state::Tool;
+    use planora_feature::SketchPlane;
+    let mut s = AppState::new();
+    s.create_box(DVec3::new(10.0, 20.0, 5.0)).unwrap();
+    s.camera_mut().target = glam::Vec3::new(10.0, 10.0, 2.5);
+    s.camera_mut().distance = 100.0;
+    s.camera_mut().set_yaw(0.3);
+    s.camera_mut().set_pitch(1.5);
+    let id = s
+        .add_sketch(SketchPlane::Standard(planora_app::state::StandardPlane::XY))
+        .unwrap();
+    s.open_sketch(id).unwrap();
+    s.observe_sketch(false);
+    {
+        let (se, sk) = s.session_sketch_mut().unwrap();
+        se.set_three_d(sk, true);
+        se.choose_tool(sk, Tool::Line);
+        se.place_point_3d(sk, DVec3::new(20.0, 0.0, 0.0), None)
+            .unwrap();
+        se.place_point_3d(sk, DVec3::new(20.0, 10.0, 0.0), None)
+            .unwrap();
+        se.choose_tool(sk, Tool::Select);
+    }
+    s.observe_sketch(false);
+    s.close_sketch();
+    let mut r = settled(&mut s);
+    s.start_nav_tool(NavTool::Orbit);
+    let on = DVec3::new(20.0, 5.0, 0.0);
+    let at = screen_of(&s, on);
+    assert!(
+        matches!(
+            s.pick(v(at), viewport_size()),
+            Some(planora_render::Pick::SketchCurve { .. })
+        ),
+        "die Kurve liegt im Freien: {:?}",
+        s.pick(v(at), viewport_size())
+    );
+    r.click(&mut s, at);
+    let pivot = s.panes().active().pivot.expect("Kurvenklick setzt");
+    assert!(
+        (pivot - on).length() < 0.1,
+        "Drehpunkt {pivot:?} statt {on:?}"
+    );
+}
+
+#[test]
+fn nav_tool_works_in_an_open_sketch() {
+    let mut s = model();
+    let sk = rect_sketch(&mut s);
+    s.open_sketch(sk).unwrap();
+    s.observe_sketch(false);
+    let mut r = settled(&mut s);
+    let curves = |s: &AppState| s.session_sketch().unwrap().curves().count();
+    let (n, edits, yaw) = (curves(&s), s.document.edit_count(), s.camera().yaw());
+    s.start_nav_tool(NavTool::Orbit);
+    let from = FREE.center();
+    r.drag(
+        &mut s,
+        PointerButton::Primary,
+        NONE,
+        from,
+        from + vec2(50.0, 0.0),
+    );
+    assert_ne!(s.camera().yaw(), yaw, "Linksziehen dreht in der Skizze");
+    assert_eq!(curves(&s), n, "nichts gezeichnet");
+    assert_eq!(s.document.edit_count(), edits, "Dokument unverändert");
+    // Pan und Zoom ebenso.
+    let t = s.camera().target;
+    s.start_nav_tool(NavTool::Pan);
+    r.drag(
+        &mut s,
+        PointerButton::Primary,
+        NONE,
+        from,
+        from + vec2(40.0, 10.0),
+    );
+    assert_ne!(s.camera().target, t, "Schwenken in der Skizze");
+    let d = s.camera().distance;
+    s.start_nav_tool(NavTool::Zoom);
+    r.drag(
+        &mut s,
+        PointerButton::Primary,
+        NONE,
+        from,
+        from + vec2(0.0, -40.0),
+    );
+    assert!(s.camera().distance < d, "Zoomen in der Skizze");
+    assert_eq!(curves(&s), n);
+    // Esc beendet nur das Werkzeug; die Skizze bleibt offen.
+    r.frame(
+        &mut s,
+        NONE,
+        vec![Event::Key {
+            key: Key::Escape,
+            physical_key: Some(Key::Escape),
+            pressed: true,
+            repeat: false,
+            modifiers: NONE,
+        }],
+    );
+    r.frame(&mut s, NONE, vec![]);
+    assert_eq!(s.nav_tool, None, "Esc beendet das Werkzeug");
+    assert!(s.session_sketch().is_some(), "Skizze bleibt offen");
+    // Rechtsklick ebenso.
+    s.start_nav_tool(NavTool::Orbit);
+    r.frame(&mut s, NONE, vec![Event::PointerMoved(from)]);
+    r.button(&mut s, PointerButton::Secondary, NONE, from, true);
+    r.button(&mut s, PointerButton::Secondary, NONE, from, false);
+    r.frame(&mut s, NONE, vec![]);
+    assert_eq!(s.nav_tool, None, "Rechtsklick beendet das Werkzeug");
+    assert!(s.session_sketch().is_some(), "Skizze bleibt offen");
+    assert_eq!(s.document.edit_count(), edits);
+}
+
 // ---- ganze App ---------------------------------------------------------------------------------
 
 fn ws() -> Workspace {

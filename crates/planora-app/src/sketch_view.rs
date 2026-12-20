@@ -2169,7 +2169,19 @@ pub fn show_overlay(ui: &mut egui::Ui, rect: Rect, state: &mut AppState) -> bool
     // Fenster „Messen“ offen (10a, Task 8): Zeiger und Klick gehören ihm, das Werkzeug der Skizze
     // ruht (es läuft nach dem Schließen weiter); Schwenken bleibt.
     let measuring = state.measure_pick.is_some();
-    if measuring {
+    // Ein Navigationswerkzeug (Orbit, Schwenken, Zoom) hat Vorrang: Wie in Fusion wird in der
+    // Skizze navigiert; Linksziehen und Klick zeichnen und wählen dann nichts, Esc und
+    // Rechtsklick beenden nur das Werkzeug (TP 8 E2).
+    let navigating = state.nav_tool.is_some();
+    if navigating {
+        let km = crate::keymap::mouse::current(ui.ctx());
+        if crate::keymap::mouse::pan_2d(&km, ui, &response) {
+            let d = response.drag_motion();
+            state.camera_mut().pan(d.x, d.y, rect.height());
+        } else {
+            crate::nav_tool::input(ui, &response, rect, state);
+        }
+    } else if measuring {
         let km = crate::keymap::mouse::current(ui.ctx());
         if crate::keymap::mouse::pan_2d(&km, ui, &response) {
             let d = response.drag_motion();
@@ -2197,7 +2209,9 @@ pub fn show_overlay(ui: &mut egui::Ui, rect: Rect, state: &mut AppState) -> bool
     }
     // Was die Anzeige unter dem Zeiger heller zeigt, für Overlay und GPU-Linien gleich; beim
     // Messen die Kurve, die der Klick wählen würde.
-    let hover = if measuring {
+    let hover = if navigating {
+        None
+    } else if measuring {
         match state.measure_pick.and_then(|p| p.hover) {
             Some(crate::measure_target::MeasureTarget::SketchCurve {
                 sketch: crate::measure_target::SketchSource::Open,
@@ -3756,6 +3770,19 @@ pub fn finished_sketch_under(
     with_points: bool,
     with_curves: bool,
 ) -> Option<Pick> {
+    finished_sketch_hit(state, map, p, cuts, with_points, with_curves).map(|(pick, _)| pick)
+}
+
+/// Wie [`finished_sketch_under`], dazu die getroffene Stelle in der Welt (Punkt bzw. nächster
+/// Punkt der Kurve am Zeiger), zum Beispiel für den Drehpunkt der Navigation.
+pub fn finished_sketch_hit(
+    state: &AppState,
+    map: &Mapper,
+    p: Pos2,
+    cuts: Cuts,
+    with_points: bool,
+    with_curves: bool,
+) -> Option<(Pick, DVec3)> {
     // Kandidaten: (Abstand, Treffer, Stelle in der Welt).
     let mut points: Vec<(f32, Pick, DVec3)> = Vec::new();
     let mut curves: Vec<(f32, Pick, DVec3)> = Vec::new();
@@ -3824,11 +3851,11 @@ pub fn finished_sketch_under(
     // Punkte vor Kurven, der nächste zuerst; verdeckte Stellen fallen weg.
     for list in [&mut points, &mut curves] {
         list.sort_by(|a, b| a.0.total_cmp(&b.0));
-        if let Some((_, pick, _)) = list
+        if let Some((_, pick, at)) = list
             .iter()
             .find(|(_, _, at)| !covered_by_body(state, map, *at, cuts))
         {
-            return Some(*pick);
+            return Some((*pick, *at));
         }
     }
     None

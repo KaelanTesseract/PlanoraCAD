@@ -59,10 +59,13 @@ impl AppState {
         self.panes_mut().active_mut().pivot = None;
     }
 
-    /// Der Punkt der Fläche, Konstruktions- oder Grundebene, den ein Klick bei `cursor` trifft
-    /// (vorderster Treffer; Strahl der Kamera `cam`), als Drehpunkt. `None` ins Leere. Kanten und
-    /// Skizzenkurven ohne Fläche oder Ebene dahinter ergeben keinen Punkt.
+    /// Der Punkt, den ein Klick bei `cursor` trifft, als Drehpunkt (Strahl der Kamera `cam`):
+    /// getroffen wie beim Klickwählen. Körperkante und Eckpunkt: der Punkt der Kante, der dem
+    /// Strahl am nächsten liegt (bzw. die Ecke); Skizzenkurve und -punkt: die Stelle der fertigen
+    /// Skizze; sonst der vorderste Punkt von Fläche, Konstruktionsebene oder eingeblendeter
+    /// Grundebene. `None` ins Leere.
     pub fn pivot_point_in(&self, cam: &OrbitCamera, cursor: Vec2, viewport: Vec2) -> Option<DVec3> {
+        use planora_render::Pick;
         if viewport.x < 1.0 || viewport.y < 1.0 {
             return None;
         }
@@ -71,6 +74,42 @@ impl AppState {
             1.0 - 2.0 * cursor.y / viewport.y,
         );
         let (origin, dir) = cam.ray(ndc);
+        let (o, d) = (origin.as_dvec3(), dir.as_dvec3());
+        let filter = crate::state::PickFilter {
+            vertices: true,
+            ..crate::state::PickFilter::SELECT
+        };
+        match self.pick_with_in(cam, cursor, viewport, filter) {
+            Some(Pick::Edge(e)) => {
+                if let Some(at) = self.edge_point_near_ray(e.body, e.edge, o, d) {
+                    return Some(at);
+                }
+            }
+            Some(Pick::Vertex { body, edge, end }) => {
+                let line = self.edge_line(body, edge);
+                if let Some(at) = line.and_then(|l| if end { l.last() } else { l.first() }) {
+                    return Some(*at);
+                }
+            }
+            Some(Pick::SketchCurve { .. } | Pick::SketchPoint { .. }) => {
+                let map = crate::sketch_view::Mapper {
+                    camera: *cam,
+                    frame: planora_math::Frame::WORLD,
+                    rect: Rect::from_min_size(Pos2::ZERO, egui::vec2(viewport.x, viewport.y)),
+                };
+                if let Some((_, at)) = crate::sketch_view::finished_sketch_hit(
+                    self,
+                    &map,
+                    Pos2::new(cursor.x, cursor.y),
+                    self.active_cuts(),
+                    true,
+                    true,
+                ) {
+                    return Some(at);
+                }
+            }
+            _ => {}
+        }
         let face = self
             .nearest_face_hit(cam, cursor, viewport)
             .map(|(_, h)| f64::from(h.distance));
@@ -84,8 +123,59 @@ impl AppState {
             .into_iter()
             .flatten()
             .min_by(f64::total_cmp)?;
-        Some(origin.as_dvec3() + dir.as_dvec3() * t)
+        Some(o + d * t)
     }
+
+    /// Linienzug der Kante `edge` des Körpers `body`.
+    fn edge_line(
+        &self,
+        body: usize,
+        edge: planora_kernel::Id<planora_kernel::Edge>,
+    ) -> Option<&[DVec3]> {
+        self.bodies
+            .get(body)?
+            .mesh
+            .edge_lines
+            .iter()
+            .find(|l| l.edge == edge)
+            .map(|l| l.points.as_slice())
+    }
+
+    /// Der Punkt der Kante, der dem Strahl `o` + t · `d` am nächsten liegt.
+    fn edge_point_near_ray(
+        &self,
+        body: usize,
+        edge: planora_kernel::Id<planora_kernel::Edge>,
+        o: DVec3,
+        d: DVec3,
+    ) -> Option<DVec3> {
+        let line = self.edge_line(body, edge)?;
+        let mut best: Option<(f64, DVec3)> = None;
+        for seg in line.windows(2) {
+            let at = closest_on_segment_to_ray(seg[0], seg[1], o, d);
+            let dist = (at - o).cross(d).length_squared() / d.length_squared().max(1e-300);
+            if best.is_none_or(|(b, _)| dist < b) {
+                best = Some((dist, at));
+            }
+        }
+        best.map(|(_, at)| at).or_else(|| line.first().copied())
+    }
+}
+
+/// Der Punkt der Strecke `a`–`b`, der dem Strahl `o` + t · `d` am nächsten liegt.
+fn closest_on_segment_to_ray(a: DVec3, b: DVec3, o: DVec3, d: DVec3) -> DVec3 {
+    let e = b - a;
+    let w = a - o;
+    let (dd, de, ee) = (d.dot(d), d.dot(e), e.dot(e));
+    let (dw, ew) = (d.dot(w), e.dot(w));
+    let denom = dd * ee - de * de;
+    // Parameter s auf der Strecke (parallel: Mitte).
+    let s = if denom.abs() < 1e-12 * dd * ee.max(1e-300) {
+        0.5
+    } else {
+        ((de * dw - dd * ew) / denom).clamp(0.0, 1.0)
+    };
+    a + e * s
 }
 
 /// Esc beendet ein Navigationswerkzeug und wird dabei verbraucht, bevor Dialoge es sehen (sonst
