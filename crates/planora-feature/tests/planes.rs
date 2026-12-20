@@ -1534,29 +1534,58 @@ fn along_path_chain_of_two_edges() {
         None
     );
 
-    // Körperkante (40, 0, 0)–(40, 0, 20), proportional 0,25. Fusion lief von (40, 0, 0) nach
-    // oben: (40, 0, 5), Normale +Z; wir laufen in Richtung der Kante im Körper.
+    // Körperkante (40, 0, 0)→(40, 0, 20), proportional 0,25 (gemessen). Laufrichtung = Richtung
+    // der Kante im Körper (hier wie in Fusion von unten nach oben); U = Außennormale der Fläche,
+    // deren Umlauf die Kante in Laufrichtung durchläuft (Fläche y = 0), V = Normale × U.
     let b = fusion_box(&mut d);
     let (edge, p_is_end) = edge_between(
         solid(&d, b),
         DVec3::new(40.0, 0.0, 0.0),
         DVec3::new(40.0, 0.0, 20.0),
     );
+    assert!(!p_is_end, "Kante läuft im Körper von (40, 0, 0) nach oben");
     let path = PathRef::Edges(vec![AxisEdgeRef::Body(edge)]);
     let f = frame_for(&mut d, along(path, PathExtent::Proportional, 0.25));
-    let (origin, n) = if p_is_end {
-        ([40., 0., 15.], [0., 0., -1.])
-    } else {
-        ([40., 0., 5.], [0., 0., 1.])
+    assert_fusion(&f, [40., 0., 5.], [0., 0., 1.], [0., -1., 0.], [1., 0., 0.]);
+}
+
+#[test]
+fn two_edges_nearly_parallel_counts_as_parallel() {
+    // Zwei ebene Skizzenlinien auf XY, 1e-8 rad gegeneinander geneigt: parallel, Ursprung am
+    // Anfang der ersten (nicht ein Schnittpunkt 1e9 mm entfernt).
+    let mut d = Document::new();
+    let mut sk = Sketch::new(StandardPlane::XY.frame(), "S", Tolerance::default());
+    let p0 = sk.add_point(0.0, 0.0).unwrap();
+    let p1 = sk.add_point(100.0, 0.0).unwrap();
+    let q0 = sk.add_point(0.0, 10.0).unwrap();
+    let q1 = sk.add_point(100.0, 10.0 + 1e-6).unwrap();
+    let la = sk.add_line(p0, p1).unwrap();
+    let lb = sk.add_line(q0, q1).unwrap();
+    let s = d
+        .add_feature(
+            "S",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let a = AxisRef::SketchLine {
+        sketch: s,
+        curve: la,
     };
-    assert_near(f.origin, DVec3::from_array(origin));
-    assert_near(f.z, DVec3::from_array(n));
-    // nicht in Fusion gemessen (Regel nicht geklärt; Fusion maß U = (0, −1, 0), V = (1, 0, 0)):
-    // Körperkante und Achse nehmen den Vorgaberahmen wie `Plane.create`.
-    if !p_is_end {
-        assert_near(f.x, DVec3::X);
-        assert_near(f.y, DVec3::Y);
-    }
+    let b = AxisRef::SketchLine {
+        sketch: s,
+        curve: lb,
+    };
+    let tol = Tolerance::default();
+    assert!(planes::two_edges_coplanar(&d, &a, &b, &[], &tol).unwrap());
+    let f = frame_for(&mut d, PlaneDef::TwoEdges { a, b });
+    assert!(f.origin.length() < FUSION_EPS, "{}", f.origin);
+    assert!(f.z.distance(-DVec3::Z) < FUSION_EPS, "{}", f.z);
 }
 
 #[test]

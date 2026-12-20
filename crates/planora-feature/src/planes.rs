@@ -1053,6 +1053,10 @@ fn curved_default_spot(
     (FRAC_PI_2, v)
 }
 
+/// Kleinster Sinus des Winkels zweier Kanten, ab dem sie als schneidend gelten (wie
+/// [`MID_FAR_SIN`]); darunter gelten sie als parallel.
+const PARALLEL_SIN: f64 = 1e-6;
+
 /// Lage zweier Geraden für die Ebene durch zwei Kanten: Ursprung und Normale wie in Fusion
 /// (Fusion-Abgleich 6.1), oder `None` bei windschiefen oder deckungsgleichen Geraden.
 fn two_edges_plane(
@@ -1065,7 +1069,9 @@ fn two_edges_plane(
     let (pa, da, _) = resolve_axis(doc, a, solids, tol)?;
     let (pb, db, _) = resolve_axis(doc, b, solids, tol)?;
     let c = da.cross(db);
-    if c.length() <= 1e-9 {
+    // Parallel nach der Winkeltoleranz (Sinus des Winkels), nicht nach einem festen Wert: Sonst
+    // lägen fast parallele, ebene Kanten im Schnittzweig mit einem Ursprung fern jedes Modells.
+    if c.length() <= tol.angular.max(PARALLEL_SIN) {
         // Parallel: w = Einheitsvektor vom Anfang der ersten Kante senkrecht zur zweiten;
         // Normale = w × Richtung der ersten Kante (beide Reihenfolgen gleich, wie gemessen).
         let foot = pb + db * (pa - pb).dot(db);
@@ -1301,7 +1307,7 @@ fn path_empty() -> FeatureError {
 
 /// Ein Stück des Pfades aus einer Körperkante oder Skizzenkurve, in Richtung der Kante bzw.
 /// Kurve.
-fn path_piece(
+fn path_geom(
     doc: &Document,
     r: &AxisEdgeRef,
     solids: &[&Solid],
@@ -1381,6 +1387,87 @@ fn path_piece(
     }
 }
 
+/// Die beiden Flächen an einer Körperkante als Pfadstück: `along` ist die Fläche, deren Umlauf
+/// die Kante in Laufrichtung des Stücks durchläuft, `against` die andere.
+#[derive(Clone, Copy, Debug)]
+struct EdgeFaces {
+    body: usize,
+    along: Option<planora_kernel::Id<planora_kernel::Face>>,
+    against: Option<planora_kernel::Id<planora_kernel::Face>>,
+}
+
+/// Ein Stück der Kette: Geometrie und, bei einer Körperkante, ihre Flächen.
+#[derive(Clone, Debug)]
+struct Piece {
+    geom: PathPiece,
+    faces: Option<EdgeFaces>,
+}
+
+impl Piece {
+    fn start(&self) -> DVec3 {
+        self.geom.start()
+    }
+
+    fn end(&self) -> DVec3 {
+        self.geom.end()
+    }
+
+    fn length(&self) -> f64 {
+        self.geom.length()
+    }
+
+    fn at(&self, s: f64) -> (DVec3, DVec3) {
+        self.geom.at(s)
+    }
+
+    fn closest(&self, q: DVec3) -> (f64, f64) {
+        self.geom.closest(q)
+    }
+
+    fn reversed(self) -> Piece {
+        Piece {
+            geom: self.geom.reversed(),
+            faces: self.faces.map(|f| EdgeFaces {
+                along: f.against,
+                against: f.along,
+                ..f
+            }),
+        }
+    }
+}
+
+/// Pfadstück aus einer Körperkante oder Skizzenkurve, in Richtung der Kante bzw. Kurve.
+fn path_piece(
+    doc: &Document,
+    r: &AxisEdgeRef,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<Piece, FeatureError> {
+    let geom = path_geom(doc, r, solids, tol)?;
+    let faces = match r {
+        AxisEdgeRef::Body(e) => {
+            let found = resolve_edge(solids, e, tol)?;
+            let solid = solids[found.body];
+            let (mut along, mut against) = (None, None);
+            for (fid, face) in solid.faces.iter() {
+                for lp in std::iter::once(&face.outer).chain(face.inner.iter()) {
+                    for he in lp.half_edges.iter().filter(|h| h.edge == found.edge) {
+                        let slot = if he.forward { &mut along } else { &mut against };
+                        slot.get_or_insert(fid);
+                    }
+                }
+            }
+            Some(EdgeFaces {
+                body: found.body,
+                along,
+                against,
+            })
+        }
+        AxisEdgeRef::Sketch { .. } => None,
+    };
+    Ok(Piece { geom, faces })
+}
+
 /// Die Stücke der Kette in Laufrichtung der ersten Kante; jede weitere Kante wird an das Ende
 /// oder den Anfang der bisherigen Kette gehängt (wenn nötig umgedreht).
 fn path_chain(
@@ -1388,7 +1475,7 @@ fn path_chain(
     edges: &[AxisEdgeRef],
     solids: &[&Solid],
     tol: &Tolerance,
-) -> Result<Vec<PathPiece>, FeatureError> {
+) -> Result<Vec<Piece>, FeatureError> {
     let mut pieces = edges
         .iter()
         .map(|e| path_piece(doc, e, solids, tol))
@@ -1397,7 +1484,7 @@ fn path_chain(
     let first = pieces.next().ok_or_else(path_empty)?;
     let mut chain = std::collections::VecDeque::from([first]);
     let near = |a: DVec3, b: DVec3| a.distance(b) <= tol.linear.max(1e-9);
-    let mut rest: Vec<PathPiece> = pieces.collect();
+    let mut rest: Vec<Piece> = pieces.collect();
     while !rest.is_empty() {
         let (head, tail) = (chain[0].start(), chain[chain.len() - 1].end());
         let Some(i) = rest.iter().position(|p| {
@@ -1434,35 +1521,54 @@ pub fn path_length(
         PathRef::Edges(edges) => Ok(Some(
             path_chain(doc, edges, solids, tol)?
                 .iter()
-                .map(PathPiece::length)
+                .map(Piece::length)
                 .sum(),
         )),
         PathRef::Axis(_) => Ok(None),
     }
 }
 
-/// Punkt und Tangente der Kette bei der Bogenlänge `s`; über die Enden hinaus gerade verlängert
-/// (gemessen: Absolut 100 auf Länge 80).
-fn chain_at(chain: &[PathPiece], s: f64) -> (DVec3, DVec3) {
+/// Punkt, Tangente und Stück der Kette bei der Bogenlänge `s`; über die Enden hinaus gerade
+/// verlängert (gemessen: Absolut 100 auf Länge 80).
+fn chain_at(chain: &[Piece], s: f64) -> (DVec3, DVec3, &Piece) {
     if s < 0.0 {
         let (p, t) = chain[0].at(0.0);
-        return (p + t * s, t);
+        return (p + t * s, t, &chain[0]);
     }
     let mut rest = s;
     for piece in chain {
         let l = piece.length();
         if rest <= l {
-            return piece.at(rest);
+            let (p, t) = piece.at(rest);
+            return (p, t, piece);
         }
         rest -= l;
     }
     let last = &chain[chain.len() - 1];
     let (p, t) = last.at(last.length());
-    (p + t * rest, t)
+    (p + t * rest, t, last)
+}
+
+/// Außennormale der Fläche `face` am Punkt `p` (eben: ihre Normale; gekrümmt: am Fußpunkt).
+fn outward_normal(
+    solid: &Solid,
+    face: planora_kernel::Id<planora_kernel::Face>,
+    p: DVec3,
+) -> DVec3 {
+    if let Some(f) = plane_of_face(solid, face) {
+        return f.z;
+    }
+    let f = &solid.faces[face];
+    let (u, v) = f.surface.project(p);
+    let n = f.surface.normal(u, v);
+    if f.same_sense { n } else { -n }
 }
 
 /// Ebene entlang Pfad: Normale = Tangente in Laufrichtung. Rahmen bei Skizzenpfaden U =
-/// Skizzennormale (Fusion), V = Normale × U; sonst Fusions Vorgaberahmen.
+/// Skizzennormale (Fusion), V = Normale × U. Bei einer Körperkante (Laufrichtung = Richtung der
+/// Kante im Körper) U = Außennormale der Fläche, deren Umlauf die Kante in Laufrichtung
+/// durchläuft (gemessen: Kante (40,0,0)→(40,0,20) des Quaders, U = (0,−1,0) der Fläche y = 0,
+/// V = (1,0,0)). Sonst Fusions Vorgaberahmen.
 fn along_path_frame(
     doc: &Document,
     path: &PathRef,
@@ -1475,7 +1581,7 @@ fn along_path_frame(
         PathExtent::ToObject(p) => Some(resolve_point(doc, p, solids, tol)?),
         _ => None,
     };
-    let (origin, n, sketch) = match path {
+    let (origin, n, seed) = match path {
         PathRef::Axis(axis) => {
             // Unbegrenzt: Anteil und Abstand gelten beide als mm ab dem Punkt der Achse.
             let (p, d, _) = resolve_axis(doc, axis, solids, tol)?;
@@ -1484,7 +1590,7 @@ fn along_path_frame(
         }
         PathRef::Edges(edges) => {
             let chain = path_chain(doc, edges, solids, tol)?;
-            let total: f64 = chain.iter().map(PathPiece::length).sum();
+            let total: f64 = chain.iter().map(Piece::length).sum();
             if total <= tol.linear {
                 return Err(path_empty());
             }
@@ -1504,19 +1610,30 @@ fn along_path_frame(
                 }
                 _ => value,
             };
-            let (p, t) = chain_at(&chain, s);
-            let sketch = match edges.first() {
-                Some(AxisEdgeRef::Sketch { sketch, .. }) => Some(*sketch),
+            let (p, t, piece) = chain_at(&chain, s);
+            // Das Stück an der Stelle entscheidet: Körperkante nach ihrer Fläche, sonst nach der
+            // Skizze der ersten Kante.
+            let seed = match (piece.faces, edges.first()) {
+                (
+                    Some(EdgeFaces {
+                        body,
+                        along: Some(f),
+                        ..
+                    }),
+                    _,
+                ) => Some(outward_normal(solids[body], f, p)),
+                (None, Some(AxisEdgeRef::Sketch { sketch, .. })) => {
+                    Some(sketch_fusion_normal(doc, *sketch, solids, tol)?)
+                }
                 _ => None,
             };
-            (p, t, sketch)
+            (p, t, seed)
         }
     };
     if n.length() < 0.5 {
         return Err(path_empty());
     }
-    if let Some(sk) = sketch {
-        let un = sketch_fusion_normal(doc, sk, solids, tol)?;
+    if let Some(un) = seed {
         let u = un - n * un.dot(n);
         if u.length() > 1e-9 {
             let x = u.normalize();
