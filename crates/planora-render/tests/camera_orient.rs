@@ -81,3 +81,17 @@ fn orbit_about_keeps_pivot_on_screen() {
         );
     }
 }
+
+#[test]
+fn look_along_inclined_keeps_z_up() {
+    let mut c = OrbitCamera::default();
+    // Geneigte Richtung, Aufwärts-Hinweis weicht von +z ab: +z bleibt oben.
+    c.look_along(Vec3::new(1.0, 2.0, 1.5), Vec3::X);
+    assert!(c.up().z > 0.0);
+    assert!(c.right().z.abs() < 1e-6);
+    assert!((c.back() - Vec3::new(1.0, 2.0, 1.5).normalize()).length() < 1e-6);
+    // Senkrecht: Hinweis gilt, exakt.
+    c.look_along(Vec3::Z, Vec3::Y);
+    assert!((c.back() - Vec3::Z).length() < 1e-6);
+    assert!((c.up() - Vec3::Y).length() < 1e-6);
+}

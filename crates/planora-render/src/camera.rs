@@ -351,18 +351,23 @@ impl OrbitCamera {
     }
 
     /// Stellt die Kamera vom Ziel aus in Richtung `to_camera`, ohne zu klemmen (auch exakt
-    /// senkrecht). Die Bildschirm-Aufwärtsrichtung ist die Projektion von `up_hint` auf die
-    /// Bildebene; ist sie nicht bestimmt (Hinweis parallel zur Richtung), gilt +z, bei senkrechter
-    /// Richtung +y.
+    /// senkrecht). +z bleibt oben; nur bei (fast) senkrechter Richtung (`|z| > NEAR_VERTICAL`)
+    /// ist die Bildschirm-Aufwärtsrichtung die Projektion von `up_hint` auf die Bildebene (bei
+    /// verschwindender Projektion +y).
     pub fn look_along(&mut self, to_camera: Vec3, up_hint: Vec3) {
         let back = to_camera.normalize_or_zero();
         if back == Vec3::ZERO {
             return;
         }
         let project = |hint: Vec3| hint - back * hint.dot(back);
-        let mut up = project(up_hint);
+        let hint = if back.z.abs() > NEAR_VERTICAL {
+            up_hint
+        } else {
+            Vec3::Z
+        };
+        let mut up = project(hint);
         if up.length_squared() < 1e-12 {
-            up = project(if back.z.abs() < 0.9 { Vec3::Z } else { Vec3::Y });
+            up = project(Vec3::Y);
         }
         let up = up.normalize();
         let right = up.cross(back);

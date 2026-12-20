@@ -1250,13 +1250,13 @@ fn snapped_circle_by_raw_events_takes_the_binding_along() {
     assert_eq!(lines(&gui.sketch(), false).len(), 4);
     gui.choose(ToolKind::Circle2P);
     let done = one_undo_step(&mut gui, |g| {
-        // Auf zwei Ecken des Rechtecks.
-        g.click(800.0, 500.0);
+        // Auf zwei Ecken des Rechtecks. Die Ecken liegen auf dem Raster: Die erste liegt bei
+        // (800, 504), nicht bei (800, 500); bei exakt senkrechter Ansicht fängt die Kante sonst
+        // vor dem Punkt.
+        g.click(800.0, 504.0);
         g.click(1000.0, 620.0);
     });
-    // Die Skizzenansicht steht exakt senkrecht (früher knapp daneben): Die erste Ecke fängt als
-    // vorhandener Punkt (keine eigene Abhängigkeit), die zweite bindet sich an die Kante.
-    assert_eq!(count(&done, |k| matches!(k, K::PointOnCurve(..))), 1);
+    assert_eq!(count(&done, |k| matches!(k, K::PointOnCurve(..))), 2);
 }
 
 #[test]
