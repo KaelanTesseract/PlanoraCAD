@@ -295,15 +295,18 @@ impl OrbitCamera {
     /// Strahl durch einen Punkt in normierten Gerätekoordinaten (x, y in [-1, 1], y nach oben).
     pub fn ray(&self, ndc: Vec2) -> (Vec3, Vec3) {
         if self.projection == Projection::Orthographic {
-            // Parallel: Ursprung auf der Bildebene durch das Ziel unter `ndc`, Richtung für alle
-            // gleich. Die Nahebene läge bis 1e4 weit weg; dort reicht f32 nicht für 1e-3
-            // Genauigkeit. Treffer liegen daher auch bei negativem Strahlparameter.
+            // Parallel: Ursprung auf der Nahebene unter `ndc` (kann hinter dem virtuellen Auge
+            // liegen), Richtung für alle gleich. Alles vor der Nahebene hat so t >= 0. In f64
+            // gerechnet, erst am Ende nach f32 gewandelt.
             let h = self.view_height() as f64;
             let w = h * self.aspect as f64;
             let x = (ndc.x - self.ndc_offset.x) as f64 * w * 0.5;
             let y = (ndc.y - self.ndc_offset.y) as f64 * h * 0.5;
-            let origin =
-                self.target.as_dvec3() + self.right().as_dvec3() * x + self.up().as_dvec3() * y;
+            let near = self.depth_range().0 as f64 - self.distance as f64;
+            let origin = self.target.as_dvec3()
+                + self.right().as_dvec3() * x
+                + self.up().as_dvec3() * y
+                + self.view_dir().as_dvec3() * near;
             return (origin.as_vec3(), self.view_dir());
         }
         // Inverse in f64: in f32 liegt der Strahl sonst bis etwa 1e-3 mm neben dem Punkt.

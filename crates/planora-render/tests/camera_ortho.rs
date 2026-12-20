@@ -32,11 +32,12 @@ fn ortho_project_ray_roundtrip() {
     let ndc = Vec2::new(px.x / VP.x * 2.0 - 1.0, 1.0 - px.y / VP.y * 2.0);
     let (o, d) = c.ray(ndc);
     let t = (p - o).dot(d);
-    assert!(
-        (o + d * t - p).length() < 1e-3,
-        "{}",
-        (o + d * t - p).length()
-    );
+    // f32 rechnet am Ursprung auf der Nahebene (|near| ~ 1e4) mit ~1e-7 relativ: Toleranz
+    // 2e-7 · |near| (etwa 2e-3 bei distance 100).
+    let tol = 2e-7 * c.depth_range().0.abs();
+    let err = (o + d * t - p).length();
+    assert!(err < tol, "{err}");
+    assert!(t >= 0.0);
 }
 
 fn pixel_len(c: &OrbitCamera) -> f32 {
@@ -141,4 +142,37 @@ fn shading_eye_far_for_ortho() {
     let e = o.shading_eye();
     assert!(((e - o.target).length() - 1000.0 * o.distance).abs() < 1.0);
     assert!((e - o.target).normalize().dot(o.back()) > 0.9999);
+}
+
+#[test]
+fn ortho_ray_hits_points_in_front_of_target_and_behind_virtual_eye() {
+    let c = cam(Projection::Orthographic);
+    for k in [-1.5_f32, -0.5, 0.0, 0.7, 1.9] {
+        // k < 0: zwischen virtuellem Auge und Ziel; k > 1: hinter dem virtuellen Auge.
+        let p = c.target + c.back() * (k * c.distance) + c.right() * 3.0 + c.up() * 2.0;
+        let px = c.project(p, VP).expect("sichtbar");
+        let ndc = Vec2::new(px.x / VP.x * 2.0 - 1.0, 1.0 - px.y / VP.y * 2.0);
+        let (o, d) = c.ray(ndc);
+        let t = (p - o).dot(d);
+        assert!(t >= 0.0, "k {k}: t {t}");
+        assert!(
+            (o + d * t - p).length() < 2e-7 * c.depth_range().0.abs(),
+            "k {k}"
+        );
+    }
+}
+
+#[test]
+fn ortho_ray_roundtrip_with_free_rectangle() {
+    let mut c = cam(Projection::Orthographic);
+    let full = Vec2::new(1000.0, 600.0);
+    c.set_visible(full, (Vec2::new(250.0, 80.0), Vec2::new(500.0, 400.0)));
+    assert!(c.ndc_offset != Vec2::ZERO);
+    let p = c.target + c.right() * 11.0 - c.up() * 6.0 + c.view_dir() * 15.0;
+    let px = c.project(p, full).expect("sichtbar");
+    let ndc = Vec2::new(px.x / full.x * 2.0 - 1.0, 1.0 - px.y / full.y * 2.0);
+    let (o, d) = c.ray(ndc);
+    let t = (p - o).dot(d);
+    assert!(t >= 0.0);
+    assert!((o + d * t - p).length() < 2e-7 * c.depth_range().0.abs());
 }
