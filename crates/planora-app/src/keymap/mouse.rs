@@ -1,6 +1,7 @@
 //! Mausgesten der Ansichten über die Tastenbelegung: welche Aktion (Schwenken, Drehen) zu einer
-//! laufenden Ziehgeste gehört und wie weit das Mausrad zoomt. Die Ansichten rechnen die Bewegung
-//! selbst (Kamera, Blatt); hier wird nur entschieden, ob und welche Geste gilt.
+//! laufenden Ziehgeste gehört, welcher Ansichtsbefehl zu einem Doppelklick und wie weit das
+//! Mausrad zoomt. Die Ansichten rechnen die Bewegung selbst (Kamera, Blatt); hier wird nur
+//! entschieden, ob und welche Geste gilt.
 //!
 //! Die Belegung kommt mit [`set_current`] einmal je Bild in den egui-Kontext (die App legt dort
 //! [`crate::workspace::Workspace::keymap`] ab); die Ansichten lesen sie mit [`current`] und
@@ -107,6 +108,38 @@ pub fn drag_action(
         |b| response.dragged_by(pointer_button(b)),
         |_| false,
     )
+}
+
+/// Welche Ansichtsaktion gehört zu einem Doppelklick auf `response` in diesem Bild? Taste und
+/// Umschalttasten müssen genau passen; es zählen nur die Aktionen, die einen Doppelklick nehmen
+/// ([`Action::accepts_double_click`]). egui meldet den Doppelklick beim zweiten Loslassen, ein
+/// Ziehen ist er nie (ohne Bewegung meldet egui kein Ziehen).
+pub fn double_click_action(
+    km: &Keymap,
+    ui: &egui::Ui,
+    response: &egui::Response,
+) -> Option<Action> {
+    if capturing(ui) {
+        return None;
+    }
+    let mods = held_modifiers(ui);
+    Action::ALL
+        .iter()
+        .copied()
+        .filter(|a| a.accepts_double_click())
+        .find(|&a| {
+            km.bindings(a).iter().any(|b| match *b {
+                Binding::Mouse(Gesture::DoubleClick {
+                    button,
+                    ctrl,
+                    shift,
+                    alt,
+                }) => {
+                    (ctrl, shift, alt) == mods && response.double_clicked_by(pointer_button(button))
+                }
+                _ => false,
+            })
+        })
 }
 
 /// Wie [`drag_action`] mit nur [`Action::ViewPan`], für Skizze und Zeichnung: dort zeichnet und

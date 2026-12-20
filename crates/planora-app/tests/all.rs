@@ -710,6 +710,8 @@ mod update_dialog;
 mod update_install;
 #[path = "versions_ui.rs"]
 mod versions_ui;
+#[path = "view_commands.rs"]
+mod view_commands;
 #[path = "view_cube.rs"]
 mod view_cube;
 #[path = "view_panes.rs"]

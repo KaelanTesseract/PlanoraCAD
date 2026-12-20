@@ -9,7 +9,10 @@
 //! drehen“ mit gehaltener Maustaste und mindestens [`DRAG_MIN`] Pixel Ziehen, „Ansicht zoomen“
 //! mit dem Rad, jeweils mit den gehaltenen Umschalttasten. Ein bloßer Klick zählt nicht (so
 //! bleibt „Abbrechen“ anklickbar). Nur die Gesten, die die Ansichten auch auswerten, werden
-//! angenommen (Ziehen schwenkt und dreht, das Rad zoomt).
+//! angenommen (Ziehen schwenkt und dreht, das Rad zoomt). Die Ansichtsbefehle (Einpassen, Start,
+//! Kameraart, Stil; [`Action::accepts_double_click`]) nehmen neben einer Taste auch einen
+//! Doppelklick mit der mittleren Taste (die linke wählt, die rechte öffnet Menüs); ein
+//! einzelner Klick und ein Zug zählen dort nicht.
 //!
 //! **Sperre.** Solange erfasst wird, meldet [`is_capturing`] das über die Daten des egui-Kontexts;
 //! [`crate::viewport::typing`] (die Sperre des Verteilers und der Tasten der Ansichten) und die
@@ -76,6 +79,10 @@ pub fn press_key() -> String {
 /// Wie [`press_key()`] für „Ansicht schwenken“ und „Ansicht drehen“.
 pub fn drag_now() -> String {
     tr!("keys-drag-now")
+}
+/// Wie [`press_key()`] für die Ansichtsbefehle, die auch einen Doppelklick nehmen.
+pub fn press_key_or_double_click() -> String {
+    tr!("keys-press-key-or-double-click")
 }
 /// Wie [`press_key()`] für „Ansicht zoomen“.
 pub fn wheel_now() -> String {
@@ -334,7 +341,11 @@ pub fn capture_input(
             }
             Some(Caught::Bound(b)) => {
                 match b {
-                    Binding::Mouse(Gesture::Drag { .. }) => state.hold_until_release = true,
+                    // Der Doppelklick endet mit dem Loslassen; gesperrt bleibt dieses Bild, damit
+                    // die Ansicht ihn nicht auch noch ausführt.
+                    Binding::Mouse(Gesture::Drag { .. } | Gesture::DoubleClick { .. }) => {
+                        state.hold_until_release = true
+                    }
                     Binding::Key(c) => state.held_key = Some(c.key),
                     Binding::Mouse(Gesture::Wheel { .. }) | Binding::Modifier(_) => {}
                 }
@@ -386,6 +397,17 @@ fn catch(
     let zoom = a == Some(Action::ViewZoom);
     let held = i.modifiers;
     let mut caught = None;
+    // Doppelklick (nur Ansichtsbefehle): egui meldet ihn beim zweiten Loslassen.
+    if a.is_some_and(Action::accepts_double_click)
+        && i.pointer.button_double_clicked(egui::PointerButton::Middle)
+    {
+        caught = Some(Caught::Bound(Binding::Mouse(Gesture::DoubleClick {
+            button: MouseButton::Middle,
+            ctrl: held.ctrl || held.command,
+            shift: held.shift,
+            alt: held.alt,
+        })));
+    }
     // Strg+C/X/V sind für egui `Copy`/`Cut`/`Paste`; hier zählen sie als die Tasten (Skizzen 11b).
     super::clipboard_keys::clipboard_events_as_keys_with(
         &mut i.events,
@@ -837,6 +859,7 @@ fn capture_prompt(a: Action) -> String {
     match a {
         Action::ViewZoom => wheel_now(),
         a if is_mouse_action(a) => drag_now(),
+        a if a.accepts_double_click() => press_key_or_double_click(),
         _ => press_key(),
     }
 }

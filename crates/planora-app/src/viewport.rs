@@ -1030,6 +1030,13 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
             Some(Action::ViewOrbit) => state.camera_mut().orbit(d.x, d.y),
             _ => {}
         }
+        // Doppelklick nach der Belegung (Doppelklick Mitte passt ein, wie Fusion). Ein
+        // Doppelklick ist kein Ziehen: Die Kamera steht vorher still.
+        if let Some(cmd) =
+            keymap::mouse::double_click_action(&km, ui, &response).and_then(Action::view_command)
+        {
+            cmd.run(state);
+        }
     }
 
     // Navigationswürfel und Home-Knopf: eigene Schaltflächen über der Ansicht (auch im

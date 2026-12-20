@@ -82,6 +82,25 @@ action_table! {
     /// Strg+Rad zusätzlich: so zoomt auch das Zusammenziehen auf Windows-Touchpads (kommt als
     /// Strg+Rad).
     ViewZoom, "ansicht.zoomen", "action-view-zoom", All, [WHEEL, CTRL_WHEEL];
+    /// Einpassen (3D) im aktiven Fenster: F6 wie die Zeichenfläche (Bereich Modell, dort gilt
+    /// F6 der Fläche) und Doppelklick Mitte wie Fusion (TP 8 E2, Spec §5.10).
+    ViewFit, "ansicht.einpassen", "action-view-fit", Model,
+        [key(Key::F6), double_click(MouseButton::Middle)];
+    /// „Start“ (Home) im aktiven Fenster. Fusion hat dafür keine Taste: belegbar.
+    ViewHome, "ansicht.start", "action-view-home", All, [];
+    /// Kameraart des aktiven Fensters (Würfelmenü, Menü „Ansicht“); ohne Vorgabe wie Fusion.
+    CameraOrthographic, "ansicht.kamera_orthografisch", "camera-orthographic", All, [];
+    CameraPerspective, "ansicht.kamera_perspektivisch", "camera-perspective", All, [];
+    CameraPerspectiveOrthoFaces, "ansicht.kamera_perspektivisch_orthogonal",
+        "camera-perspective-ortho-faces", All, [];
+    /// Darstellungsstil des aktiven Fensters; ohne Vorgabe wie Fusion.
+    StyleShaded, "ansicht.stil_schattiert", "style-shaded", All, [];
+    StyleShadedHidden, "ansicht.stil_schattiert_verdeckt", "style-shaded-hidden", All, [];
+    StyleShadedVisible, "ansicht.stil_schattiert_sichtbar", "style-shaded-visible", All, [];
+    StyleWireframe, "ansicht.stil_drahtgitter", "style-wireframe", All, [];
+    StyleWireframeHidden, "ansicht.stil_drahtgitter_verdeckt", "style-wireframe-hidden", All, [];
+    StyleWireframeVisible, "ansicht.stil_drahtgitter_sichtbar", "style-wireframe-visible", All,
+        [];
     /// Wie „Erzeugen → Skizze extrudieren …“; über die Taste nur mit einer gewählten Skizze,
     /// die ein geschlossenes Profil hat.
     ExtrudeSketch, "modell.extrudieren", "action-extrude-sketch", Model, [key(Key::E)];
@@ -550,6 +569,36 @@ impl Action {
         )
     }
 
+    /// Nimmt die Aktion einen Doppelklick ([`super::Gesture::DoubleClick`])? Nur die
+    /// Ansichtsbefehle, die die 3D-Ansicht selbst ausführt ([`Action::view_command`]); für alle
+    /// anderen lehnen Erfassung und Konfiguration so eine Belegung ab.
+    pub fn accepts_double_click(self) -> bool {
+        self.view_command().is_some()
+    }
+
+    /// Der Ansichtsbefehl dieser Aktion (Einpassen, Start, Kameraart, Stil); `None` für alle
+    /// anderen.
+    pub fn view_command(self) -> Option<ViewCommand> {
+        use planora_feature::CameraMode;
+        use planora_render::VisualStyle;
+        Some(match self {
+            Action::ViewFit => ViewCommand::Fit,
+            Action::ViewHome => ViewCommand::Home,
+            Action::CameraOrthographic => ViewCommand::Camera(CameraMode::Orthographic),
+            Action::CameraPerspective => ViewCommand::Camera(CameraMode::Perspective),
+            Action::CameraPerspectiveOrthoFaces => {
+                ViewCommand::Camera(CameraMode::PerspectiveOrthoFaces)
+            }
+            Action::StyleShaded => ViewCommand::Style(VisualStyle::Shaded),
+            Action::StyleShadedHidden => ViewCommand::Style(VisualStyle::ShadedHiddenEdges),
+            Action::StyleShadedVisible => ViewCommand::Style(VisualStyle::ShadedVisibleEdges),
+            Action::StyleWireframe => ViewCommand::Style(VisualStyle::Wireframe),
+            Action::StyleWireframeHidden => ViewCommand::Style(VisualStyle::WireframeHiddenEdges),
+            Action::StyleWireframeVisible => ViewCommand::Style(VisualStyle::WireframeVisibleEdges),
+            _ => return None,
+        })
+    }
+
     /// Stelle in [`Action::ALL`] (die Varianten stehen dort in Tabellenreihenfolge).
     pub(super) fn index(self) -> usize {
         self as usize
@@ -558,6 +607,32 @@ impl Action {
     /// Die Aktion zu einer Id aus der Konfiguration.
     pub fn from_id(id: &str) -> Option<Action> {
         Action::ALL.iter().copied().find(|a| a.id() == id)
+    }
+}
+
+/// Ein Ansichtsbefehl der Tastenbelegung: wirkt auf das aktive Fenster, ist Ansichtszustand
+/// (nicht „geändert“, kein Rückgängig-Schritt) und geht deshalb auch in alten Versionen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewCommand {
+    /// [`crate::state::AppState::frame_all`].
+    Fit,
+    /// [`crate::state::AppState::go_home`].
+    Home,
+    /// [`crate::state::AppState::set_camera_mode`].
+    Camera(planora_feature::CameraMode),
+    /// [`crate::state::AppState::set_visual_style`].
+    Style(planora_render::VisualStyle),
+}
+
+impl ViewCommand {
+    /// Führt den Befehl im aktiven Fenster von `state` aus.
+    pub fn run(self, state: &mut crate::state::AppState) {
+        match self {
+            ViewCommand::Fit => state.frame_all(),
+            ViewCommand::Home => state.go_home(),
+            ViewCommand::Camera(mode) => state.set_camera_mode(mode),
+            ViewCommand::Style(style) => state.set_visual_style(style),
+        }
     }
 }
 
@@ -593,6 +668,15 @@ const fn drag(button: MouseButton, shift: bool) -> Binding {
         button,
         ctrl: false,
         shift,
+        alt: false,
+    })
+}
+
+const fn double_click(button: MouseButton) -> Binding {
+    Binding::Mouse(Gesture::DoubleClick {
+        button,
+        ctrl: false,
+        shift: false,
         alt: false,
     })
 }

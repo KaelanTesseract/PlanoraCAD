@@ -131,6 +131,24 @@ impl Rig {
         self.frame(s, NONE, vec![]);
     }
 
+    /// Ein Doppelklick mit `button` ohne Bewegung (zwei Klicks in schneller Folge).
+    fn double_click(&mut self, s: &mut AppState, button: PointerButton, mods: Modifiers, at: Pos2) {
+        let ev = |pressed: bool| Event::PointerButton {
+            pos: at,
+            button,
+            pressed,
+            modifiers: mods,
+        };
+        // Abstand zu früheren Klicks: sonst zählte egui einen Dreifachklick.
+        self.time += 1.0;
+        self.frame(s, mods, vec![Event::PointerMoved(at)]);
+        for _ in 0..2 {
+            self.frame(s, mods, vec![ev(true)]);
+            self.frame(s, mods, vec![ev(false)]);
+        }
+        self.frame(s, NONE, vec![]);
+    }
+
     /// Ein Rastschritt des Mausrads über `at` mit `mods`, danach Bilder zum Ausglätten.
     fn wheel(&mut self, s: &mut AppState, mods: Modifiers, at: Pos2) {
         self.frame(s, mods, vec![Event::PointerMoved(at)]);
@@ -778,4 +796,154 @@ fn drawing_left_drag_selects_even_if_pan_is_bound_to_left() {
         start,
         "links zieht die Ansicht"
     );
+}
+
+fn double_click_gesture(button: MouseButton, ctrl: bool, shift: bool, alt: bool) -> Binding {
+    Binding::Mouse(Gesture::DoubleClick {
+        button,
+        ctrl,
+        shift,
+        alt,
+    })
+}
+
+#[test]
+fn double_click_middle_runs_view_fit() {
+    let mut r = Rig::new(View::Model);
+    let mut s = model();
+    r.frame(&mut s, NONE, vec![]);
+    // Weg vom eingepassten Stand: schwenken und heranzoomen.
+    r.drag(&mut s, PointerButton::Middle, NONE, IN_VIEW, IN_VIEW_TO);
+    s.camera_mut().zoom(3.0);
+    let moved = *s.camera();
+    // Ein einzelner Klick mit der Mitte passt nicht ein.
+    r.click(&mut s, PointerButton::Middle, NONE, IN_VIEW);
+    assert_eq!(*s.camera(), moved, "einfacher Klick");
+    r.double_click(&mut s, PointerButton::Middle, NONE, IN_VIEW);
+    let fitted = *s.camera();
+    assert_ne!(fitted, moved, "Doppelklick Mitte passt ein");
+    // Genau wie „Einpassen“: ein weiteres `frame_all` ändert nichts mehr.
+    s.frame_all();
+    assert_eq!(*s.camera(), fitted, "wie frame_all");
+    // Mit Umschalt (nicht belegt) geschieht nichts.
+    r.drag(&mut s, PointerButton::Middle, NONE, IN_VIEW, IN_VIEW_TO);
+    let moved = *s.camera();
+    r.double_click(&mut s, PointerButton::Middle, SHIFT, IN_VIEW);
+    assert_eq!(
+        *s.camera(),
+        moved,
+        "Umschalt + Doppelklick ist nicht belegt"
+    );
+    // Ohne die Belegung passt der Doppelklick nicht ein; umgelegt auf Strg + Mitte schon.
+    r.km.remove(Action::ViewFit, 1);
+    r.double_click(&mut s, PointerButton::Middle, NONE, IN_VIEW);
+    assert_eq!(*s.camera(), moved, "ohne Belegung");
+    r.km.set(
+        Action::ViewFit,
+        1,
+        double_click_gesture(MouseButton::Middle, true, false, false),
+    );
+    r.double_click(&mut s, PointerButton::Middle, CTRL, IN_VIEW);
+    assert_ne!(
+        *s.camera(),
+        moved,
+        "Strg + Doppelklick Mitte nach der Belegung"
+    );
+}
+
+#[test]
+fn double_click_is_not_a_drag() {
+    // Gleiche Taste als Ziehen (Schwenken) und als Doppelklick (Einpassen): keine Doppelbelegung.
+    let km = Keymap::defaults();
+    let dbl = double_click_gesture(MouseButton::Middle, false, false, false);
+    let pan = drag_gesture(MouseButton::Middle, false, false, false);
+    assert!(km.bindings(Action::ViewFit).contains(&dbl));
+    assert!(km.bindings(Action::ViewPan).contains(&pan));
+    assert_ne!(dbl, pan);
+    assert_eq!(
+        km.conflict_for(Action::ViewPan, &dbl),
+        Some(Action::ViewFit)
+    );
+    assert_eq!(
+        km.conflict_for(Action::ViewFit, &pan),
+        Some(Action::ViewPan)
+    );
+    for &a in Action::ALL {
+        for b in km.bindings(a) {
+            assert_eq!(km.conflict_for(a, b), None, "{a:?} {b:?}");
+        }
+    }
+    let mut both = Keymap::defaults();
+    assert_eq!(
+        both.set(Action::ViewFit, 2, pan),
+        planora_app::keymap::SetResult::Conflict(Action::ViewPan),
+        "dieselbe Ziehgeste wäre eine Doppelbelegung"
+    );
+
+    // Unmittelbar: ein Doppelklick ist kein Ziehen, ein Zug kein Doppelklick.
+    let ctx = egui::Context::default();
+    let area = Rect::from_min_max(pos2(100.0, 100.0), pos2(500.0, 500.0));
+    let time = std::cell::Cell::new(0.0);
+    let run = |events: Vec<Event>| {
+        time.set(time.get() + 1.0 / 60.0);
+        let mut out = (None, None);
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(SCREEN),
+                events,
+                time: Some(time.get()),
+                ..Default::default()
+            },
+            |ui| {
+                let resp = ui.interact(
+                    area,
+                    egui::Id::unique("fläche"),
+                    egui::Sense::click_and_drag(),
+                );
+                out = (
+                    mouse::drag_action(&km, ui, &resp, &[Action::ViewPan, Action::ViewOrbit]),
+                    mouse::double_click_action(&km, ui, &resp),
+                );
+            },
+        )
+        .drop_without_applying_deltas();
+        out
+    };
+    let p = pos2(300.0, 300.0);
+    let middle = |pressed: bool, at: Pos2| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Middle,
+        pressed,
+        modifiers: NONE,
+    };
+    let mut seen = vec![run(vec![Event::PointerMoved(p)])];
+    for _ in 0..2 {
+        seen.push(run(vec![middle(true, p)]));
+        seen.push(run(vec![middle(false, p)]));
+    }
+    seen.push(run(vec![]));
+    assert!(
+        seen.iter().all(|(d, _)| d.is_none()),
+        "Doppelklick: {seen:?}"
+    );
+    let fits = seen
+        .iter()
+        .filter(|(_, c)| *c == Some(Action::ViewFit))
+        .count();
+    assert_eq!(fits, 1, "genau ein Einpassen: {seen:?}");
+    // Später ein Zug mit der Mitte: schwenkt, ist aber kein Doppelklick.
+    time.set(time.get() + 1.0);
+    let mut seen = vec![run(vec![middle(true, p)])];
+    for i in 1..=4 {
+        seen.push(run(vec![Event::PointerMoved(
+            p + vec2(10.0 * i as f32, 0.0),
+        )]));
+    }
+    seen.push(run(vec![middle(false, p + vec2(40.0, 0.0))]));
+    seen.push(run(vec![]));
+    assert!(
+        seen.iter().any(|(d, _)| *d == Some(Action::ViewPan)),
+        "{seen:?}"
+    );
+    assert!(seen.iter().all(|(_, c)| c.is_none()), "Zug: {seen:?}");
 }

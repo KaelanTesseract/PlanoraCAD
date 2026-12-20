@@ -23,7 +23,7 @@ pub mod search;
 pub mod settings_ui;
 pub mod text;
 
-pub use defaults::Action;
+pub use defaults::{Action, ViewCommand};
 
 use std::collections::BTreeMap;
 
@@ -70,8 +70,10 @@ pub enum MouseButton {
     Right,
 }
 
-/// Mausgeste der Ansicht: Ziehen mit einer Taste oder Drehen am Rad, jeweils mit genau diesen
-/// Umschalttasten. Zwei Gesten sind gleich, wenn Art, Taste und Umschalttasten gleich sind.
+/// Mausgeste der Ansicht: Ziehen mit einer Taste, Drehen am Rad oder Doppelklick mit einer Taste,
+/// jeweils mit genau diesen Umschalttasten. Zwei Gesten sind gleich, wenn Art, Taste und
+/// Umschalttasten gleich sind; Ziehen und Doppelklick mit derselben Taste sind also keine
+/// Doppelbelegung (Mitte schwenkt, Doppelklick Mitte passt ein, wie Fusion).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Gesture {
     Drag {
@@ -81,6 +83,14 @@ pub enum Gesture {
         alt: bool,
     },
     Wheel {
+        ctrl: bool,
+        shift: bool,
+        alt: bool,
+    },
+    /// Doppelklick in der 3D-Ansicht, nur für die Ansichtsbefehle
+    /// ([`Action::accepts_double_click`]); ausgewertet von [`mouse::double_click_action`].
+    DoubleClick {
+        button: MouseButton,
         ctrl: bool,
         shift: bool,
         alt: bool,
@@ -699,9 +709,11 @@ impl Keymap {
                 }
                 // Eine gespeicherte Belegung geht der unveränderten Voreinstellung einer Aktion der
                 // Fläche vor, solange der Befehl angemeldet ist (nur in der Laufzeit-Belegung).
+                // Ebenso dem Einpassen im Modell: Es hat F6 erst seit TP 8 E2 (wie die Fläche);
+                // ein schon gespeichertes F6 eines Befehls soll es nicht verdrängen.
                 for o in self.conflicts(&who, b) {
                     if let Target::Builtin(a) = o
-                        && a.area() == Area::Canvas
+                        && (a.area() == Area::Canvas || a == Action::ViewFit)
                         && self.is_default(a)
                         && a.default_bindings().contains(b)
                     {
@@ -1036,7 +1048,8 @@ impl Keymap {
     }
 
     /// Hinweistext, wenn `b` für `a` nicht auswertbar ist: „Umschalttaste allein“ gibt es nur bei
-    /// den Aktionen, die sie auswerten ([`Action::accepts_modifier`]). `None`: in Ordnung.
+    /// den Aktionen, die sie auswerten ([`Action::accepts_modifier`]), einen Doppelklick nur bei
+    /// den Ansichtsbefehlen ([`Action::accepts_double_click`]). `None`: in Ordnung.
     pub fn unsupported_text(a: Action, b: &Binding) -> Option<String> {
         match b {
             Binding::Modifier(_) if !a.accepts_modifier() => Some(planora_i18n::tr!(
@@ -1044,6 +1057,13 @@ impl Keymap {
                 binding = text::binding_text(b),
                 action = a.label()
             )),
+            Binding::Mouse(Gesture::DoubleClick { .. }) if !a.accepts_double_click() => {
+                Some(planora_i18n::tr!(
+                    "keymap-double-click-unsupported",
+                    binding = text::binding_text(b),
+                    action = a.label()
+                ))
+            }
             _ => None,
         }
     }

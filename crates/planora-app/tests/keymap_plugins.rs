@@ -541,7 +541,7 @@ fn canvas_actions_bindable() {
     // Befehle des Programms beenden ein Werkzeug, die Tasten der Fläche selbst nicht.
     assert!(Action::Save.ends_canvas_tool());
     assert!(!Action::CanvasFit.ends_canvas_tool());
-    // F6 gehört der Fläche und löst dort die Aktion aus, im Modell nicht.
+    // F6 gehört der Fläche und löst dort die Aktion aus; im Modell seit TP 8 E2 dem Einpassen.
     let f6 = KeyChord {
         key: Key::F6,
         ctrl: false,
@@ -553,7 +553,7 @@ fn canvas_actions_bindable() {
         km.action_for_key(Area::Canvas, &f6),
         Some(Action::CanvasFit)
     );
-    assert_eq!(km.action_for_key(Area::Model, &f6), None);
+    assert_eq!(km.action_for_key(Area::Model, &f6), Some(Action::ViewFit));
     // Die Fläche stört sich mit „Überall“, nicht mit Modell, Skizze und Zeichnung.
     assert!(Keymap::areas_overlap(Area::Canvas, Area::All));
     assert!(!Keymap::areas_overlap(Area::Canvas, Area::Sketch));
@@ -960,10 +960,14 @@ fn saved_f6_wins_over_default() {
     assert_eq!(km.plugin_bindings(CMD_A), [f6]);
     assert!(km.bindings(Action::CanvasFit).is_empty());
     assert!(km.is_default(Action::CanvasFit));
+    // Ebenso „Einpassen (3D)“ im Modell (F6 seit TP 8 E2); der Doppelklick bleibt ihm.
+    assert!(!km.bindings(Action::ViewFit).contains(&f6));
+    assert_eq!(km.bindings(Action::ViewFit).len(), 1);
+    assert!(km.is_default(Action::ViewFit));
     let notes = km.parked_notes();
-    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes.len(), 2, "{notes:?}");
     assert!(
-        notes[0].contains("F6") && notes[0].contains(CMD_A),
+        notes.iter().all(|n| n.contains("F6") && n.contains(CMD_A)),
         "{notes:?}"
     );
     // Die Leihe geschieht zur Laufzeit, nicht in der Datei; der Hinweis nennt den Anzeigenamen
@@ -975,7 +979,7 @@ fn saved_f6_wins_over_default() {
             id.to_string()
         }
     });
-    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert_eq!(notes.len(), 2, "{notes:?}");
     assert!(
         notes[0].contains("„Rechteck zeichnen“") && !notes[0].contains(CMD_A),
         "{notes:?}"
@@ -994,6 +998,10 @@ fn saved_f6_wins_over_default() {
     // Das Plug-in ist weg (oder der Befehl entfällt): F6 geht an „Einpassen“ zurück.
     km.set_plugin_commands(&[]);
     assert_eq!(km.bindings(Action::CanvasFit), [f6]);
+    assert_eq!(
+        km.bindings(Action::ViewFit),
+        Action::ViewFit.default_bindings()
+    );
     assert!(km.parked_notes().is_empty());
     assert_eq!(km.to_overrides(), stored);
     // Ein neuer Start mit der Datei, ohne das Plug-in: dasselbe.

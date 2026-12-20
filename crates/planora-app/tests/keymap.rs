@@ -7,7 +7,7 @@ mod common;
 
 use egui::Key;
 use planora_app::keymap::text::{
-    binding_text, chord_text, gesture_text, is_modifier_key, parse_binding,
+    binding_text, chord_text, gesture_text, is_modifier_key, parse_binding, stored_text,
 };
 use planora_app::keymap::{
     Action, Area, Binding, Gesture, KeyChord, Keymap, MouseButton, SetResult,
@@ -74,7 +74,7 @@ fn overrides(entries: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
 #[test]
 fn defaults_match_the_spec_table_for_existing_actions() {
     let km = Keymap::defaults();
-    let want: [(Action, Vec<Binding>); 29] = [
+    let want: [(Action, Vec<Binding>); 39] = [
         (Action::New, vec![ctrl(Key::N)]),
         (Action::Projects, vec![ctrl(Key::O)]),
         (Action::Save, vec![ctrl(Key::S)]),
@@ -121,6 +121,17 @@ fn defaults_match_the_spec_table_for_existing_actions() {
         (Action::CurvatureCombAnalysis, vec![]),
         // Entwicklermodus (Plug-ins Etappe 7): „Neu laden“ ohne Taste wie Fusion, belegbar.
         (Action::PluginReload, vec![]),
+        // TP 8 E2: Start, Kameraart und Stil ohne Taste wie Fusion, belegbar.
+        (Action::ViewHome, vec![]),
+        (Action::CameraOrthographic, vec![]),
+        (Action::CameraPerspective, vec![]),
+        (Action::CameraPerspectiveOrthoFaces, vec![]),
+        (Action::StyleShaded, vec![]),
+        (Action::StyleShadedHidden, vec![]),
+        (Action::StyleShadedVisible, vec![]),
+        (Action::StyleWireframe, vec![]),
+        (Action::StyleWireframeHidden, vec![]),
+        (Action::StyleWireframeVisible, vec![]),
     ];
     // Die Aktionen für überall; die Modellaktionen prüft `keymap_model.rs`.
     let all = Action::ALL.iter().filter(|a| a.area() == Area::All).count();
@@ -675,4 +686,120 @@ fn from_overrides_refuses_keys_the_views_need() {
     );
     assert!(text("„Tab“ ist für den Wechsel"), "{notes:?}");
     assert!(text("„Pfeil links“ ist an der Verlaufsleiste"), "{notes:?}");
+}
+
+fn double_click(button: MouseButton, ctrl: bool, shift: bool, alt: bool) -> Binding {
+    Binding::Mouse(Gesture::DoubleClick {
+        button,
+        ctrl,
+        shift,
+        alt,
+    })
+}
+
+/// Die neuen Ansichtsbefehle (TP 8 E2): Start, drei Kameraarten, sechs Stile.
+const NEW_VIEW_ACTIONS: [Action; 10] = [
+    Action::ViewHome,
+    Action::CameraOrthographic,
+    Action::CameraPerspective,
+    Action::CameraPerspectiveOrthoFaces,
+    Action::StyleShaded,
+    Action::StyleShadedHidden,
+    Action::StyleShadedVisible,
+    Action::StyleWireframe,
+    Action::StyleWireframeHidden,
+    Action::StyleWireframeVisible,
+];
+
+#[test]
+fn double_click_text_roundtrip() {
+    for b in [
+        double_click(MouseButton::Middle, false, false, false),
+        double_click(MouseButton::Middle, false, true, false),
+        double_click(MouseButton::Middle, true, true, true),
+        double_click(MouseButton::Right, true, false, false),
+    ] {
+        assert_eq!(parse_binding(&binding_text(&b)), Some(b), "{b:?}");
+        assert_eq!(parse_binding(&stored_text(&b)), Some(b), "{b:?}");
+    }
+    let Binding::Mouse(g) = double_click(MouseButton::Middle, false, false, false) else {
+        unreachable!()
+    };
+    assert_eq!(gesture_text(&g), "Doppelklick Mitte");
+    assert_eq!(
+        binding_text(&double_click(MouseButton::Middle, false, true, false)),
+        "Umschalt + Doppelklick Mitte"
+    );
+    planora_i18n::with_lang(&planora_i18n::english(), || {
+        assert_eq!(gesture_text(&g), "Double-click middle");
+    });
+    // Doppelklick ist kein Ziehen mit derselben Taste.
+    assert_ne!(
+        parse_binding("Doppelklick Mitte"),
+        Some(drag(MouseButton::Middle, false))
+    );
+}
+
+#[test]
+fn f6_fits_in_model_area() {
+    let km = Keymap::defaults();
+    assert_eq!(Action::ViewFit.id(), "ansicht.einpassen");
+    assert_eq!(Action::ViewFit.area(), Area::Model);
+    assert_eq!(
+        km.bindings(Action::ViewFit),
+        [
+            key(Key::F6),
+            double_click(MouseButton::Middle, false, false, false)
+        ]
+    );
+    assert_eq!(km.text(Action::ViewFit), "F6 / Doppelklick Mitte");
+    // F6 gehört im Modell dem Einpassen, auf der Zeichenfläche weiter dem Einpassen dort.
+    let f6 = chord(Key::F6, false, false, false);
+    assert_eq!(km.action_for_key(Area::Model, &f6), Some(Action::ViewFit));
+    assert_eq!(
+        km.action_for_key(Area::Canvas, &f6),
+        Some(Action::CanvasFit)
+    );
+    assert_eq!(km.conflict_for(Action::ViewFit, &key(Key::F6)), None);
+    // Eine gespeicherte Belegung von vor dem Doppelklick (ohne Eintrag für das Einpassen): die
+    // Voreinstellung gilt, ohne Hinweis.
+    let (old, notes) = Keymap::from_overrides(&overrides(&[("datei.speichern", &["Strg+Q"])]));
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(old.bindings(Action::ViewFit), km.bindings(Action::ViewFit));
+    // Gespeichert wird der Doppelklick wie die anderen Gesten.
+    let mut moved = Keymap::defaults();
+    let shift_dbl = double_click(MouseButton::Middle, false, true, false);
+    assert_eq!(moved.set(Action::ViewFit, 1, shift_dbl), SetResult::Ok);
+    let o = moved.to_overrides();
+    assert_eq!(
+        o.get("ansicht.einpassen").map(Vec::as_slice),
+        Some(["F6".to_string(), "Umschalt + Doppelklick Mitte".to_string()].as_slice())
+    );
+    assert_eq!(Keymap::from_overrides(&o).0, moved);
+}
+
+#[test]
+fn new_view_actions_have_no_default() {
+    let km = Keymap::defaults();
+    for a in NEW_VIEW_ACTIONS {
+        assert_eq!(km.bindings(a), [], "{a:?}");
+        assert_eq!(a.area(), Area::All, "{a:?}");
+        assert!(a.id().starts_with("ansicht."), "{a:?}");
+    }
+    assert_eq!(Action::ViewHome.id(), "ansicht.start");
+    assert_eq!(
+        Action::CameraOrthographic.id(),
+        "ansicht.kamera_orthografisch"
+    );
+    assert_eq!(Action::StyleShaded.id(), "ansicht.stil_schattiert");
+    // Namen wie in der deutschen Fusion.
+    assert_eq!(Action::ViewHome.label(), "Start");
+    assert_eq!(Action::CameraOrthographic.label(), "Orthografisch");
+    assert_eq!(Action::StyleWireframe.label(), "Drahtgitter");
+    // Ein Doppelklick lässt sich auf jeden Ansichtsbefehl legen, nicht auf andere Befehle.
+    let dbl = double_click(MouseButton::Right, false, false, false);
+    for a in NEW_VIEW_ACTIONS.into_iter().chain([Action::ViewFit]) {
+        assert_eq!(Keymap::unsupported_text(a, &dbl), None, "{a:?}");
+    }
+    assert!(Keymap::unsupported_text(Action::Save, &dbl).is_some());
 }

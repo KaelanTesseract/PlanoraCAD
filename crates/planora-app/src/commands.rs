@@ -140,11 +140,12 @@ pub fn duration_text(d: std::time::Duration) -> String {
 }
 
 fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
-    // Übersicht der Tasten und die Auswahlwerkzeuge ändern nichts am Dokument: auch in alten
-    // Versionen.
+    // Übersicht der Tasten, die Auswahlwerkzeuge und die Ansichtsbefehle (Einpassen) ändern
+    // nichts am Dokument: auch in alten Versionen.
     if a.area() == Area::Model
         && a != Action::ShowShortcuts
         && !a.selection_tool()
+        && a.view_command().is_none()
         && ws.active_tab().read_only
     {
         return MenuRequest::None;
@@ -177,6 +178,22 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         Action::Redo => app::redo_active(ws),
         // Die Ansicht hört auf Mausgesten (`keymap::mouse`).
         Action::ViewPan | Action::ViewOrbit | Action::ViewZoom => {}
+        // Einpassen, Start, Kameraart und Stil im aktiven Fenster (Ansichtszustand).
+        Action::ViewFit
+        | Action::ViewHome
+        | Action::CameraOrthographic
+        | Action::CameraPerspective
+        | Action::CameraPerspectiveOrthoFaces
+        | Action::StyleShaded
+        | Action::StyleShadedHidden
+        | Action::StyleShadedVisible
+        | Action::StyleWireframe
+        | Action::StyleWireframeHidden
+        | Action::StyleWireframeVisible => {
+            if let Some(cmd) = a.view_command() {
+                cmd.run(&mut ws.active_tab_mut().state);
+            }
+        }
         Action::SelectWindow
         | Action::SelectFreehand
         | Action::SelectPaint

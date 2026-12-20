@@ -121,6 +121,15 @@ fn stored_button_name(button: MouseButton) -> &'static str {
     }
 }
 
+/// Gespeicherter (deutscher) Name des Doppelklicks mit der Maustaste.
+fn stored_double_click_name(button: MouseButton) -> &'static str {
+    match button {
+        MouseButton::Left => "Doppelklick links",
+        MouseButton::Middle => "Doppelklick Mitte",
+        MouseButton::Right => "Doppelklick rechts",
+    }
+}
+
 /// Die Namen der gehaltenen Umschalttasten: gespeichert (`stored`, deutsch) oder in der Sprache
 /// der Oberfläche.
 fn modifiers(ctrl: bool, shift: bool, alt: bool, stored: bool) -> Vec<String> {
@@ -177,6 +186,23 @@ fn gesture(g: &Gesture, stored: bool) -> String {
                 planora_i18n::tr!("key-wheel")
             },
         ),
+        Gesture::DoubleClick {
+            button,
+            ctrl,
+            shift,
+            alt,
+        } => (
+            modifiers(ctrl, shift, alt, stored),
+            if stored {
+                stored_double_click_name(button).to_string()
+            } else {
+                match button {
+                    MouseButton::Left => planora_i18n::tr!("mouse-double-click-left"),
+                    MouseButton::Middle => planora_i18n::tr!("mouse-double-click-middle"),
+                    MouseButton::Right => planora_i18n::tr!("mouse-double-click-right"),
+                }
+            },
+        ),
     };
     parts.push(what);
     parts.join(" + ")
@@ -187,7 +213,7 @@ pub fn chord_text(c: &KeyChord) -> String {
     chord(c, false)
 }
 
-/// „Mittlere Taste ziehen“, „Umschalt + Mittlere Taste ziehen“, „Mausrad“.
+/// „Mittlere Taste ziehen“, „Umschalt + Mittlere Taste ziehen“, „Mausrad“, „Doppelklick Mitte“.
 pub fn gesture_text(g: &Gesture) -> String {
     gesture(g, false)
 }
@@ -259,6 +285,17 @@ pub fn parse_binding(text: &str) -> Option<Binding> {
         .find(|b| stored_button_name(*b) == *last);
     if let Some(button) = button {
         return Some(Binding::Mouse(Gesture::Drag {
+            button,
+            ctrl,
+            shift,
+            alt,
+        }));
+    }
+    let double = [MouseButton::Left, MouseButton::Middle, MouseButton::Right]
+        .into_iter()
+        .find(|b| stored_double_click_name(*b) == *last);
+    if let Some(button) = double {
+        return Some(Binding::Mouse(Gesture::DoubleClick {
             button,
             ctrl,
             shift,
