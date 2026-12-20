@@ -706,6 +706,8 @@ impl FeatureIcon {
             K::PluginBody(b) => FeatureIcon::Body(crate::plugin_look::recipe_kind(&b.recipe)),
             K::Plane(_) => FeatureIcon::Plane,
             K::Axis(_) => FeatureIcon::Axis,
+            // Vorläufig das Achsensymbol; das eigene Symbol kommt mit der Oberfläche (TP 7 E2).
+            K::Point(_) => FeatureIcon::Axis,
             K::Canvas(_) => FeatureIcon::Canvas,
         }
     }

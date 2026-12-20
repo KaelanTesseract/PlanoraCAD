@@ -243,7 +243,7 @@ pub(crate) fn edge_dependencies(e: &EdgeRef, out: &mut Vec<FeatureId>) {
     out.push(FeatureId(e.b.origin));
 }
 
-fn axis_dependencies(axis: &AxisRef, out: &mut Vec<FeatureId>) {
+pub(crate) fn axis_dependencies(axis: &AxisRef, out: &mut Vec<FeatureId>) {
     match axis {
         AxisRef::Standard(_) => {}
         AxisRef::Edge(e) => edge_dependencies(e, out),
@@ -260,6 +260,33 @@ impl PointRef {
             PointRef::SketchPoint { sketch, .. } => out.push(*sketch),
         }
     }
+}
+
+/// Features, auf die ein Pfad samt „Auf Objekt“-Punkt verweist (Ebene und Punkt entlang Pfad).
+pub(crate) fn path_dependencies(path: &PathRef, extent: &PathExtent, out: &mut Vec<FeatureId>) {
+    match path {
+        PathRef::Edges(edges) => {
+            for e in edges {
+                match e {
+                    AxisEdgeRef::Body(e) => edge_dependencies(e, out),
+                    AxisEdgeRef::Sketch { sketch, .. } => out.push(*sketch),
+                }
+            }
+        }
+        PathRef::Axis(a) => axis_dependencies(a, out),
+    }
+    if let PathExtent::ToObject(p) = extent {
+        p.dependencies(out);
+    }
+}
+
+/// Liest ein Pfad samt „Auf Objekt“-Punkt Kanten der sichtbaren Körper?
+pub(crate) fn path_reads_bodies(path: &PathRef, extent: &PathExtent) -> bool {
+    let path = match path {
+        PathRef::Edges(edges) => edges.iter().any(|e| matches!(e, AxisEdgeRef::Body(_))),
+        PathRef::Axis(a) => matches!(a, AxisRef::Edge(_)),
+    };
+    path || matches!(extent, PathExtent::ToObject(PointRef::EdgeEnd { .. }))
 }
 
 impl PlaneFeature {
@@ -302,22 +329,7 @@ impl PlaneFeature {
                 axis_dependencies(a, &mut d);
                 axis_dependencies(b, &mut d);
             }
-            PlaneDef::AlongPath { path, extent, .. } => {
-                match path {
-                    PathRef::Edges(edges) => {
-                        for e in edges {
-                            match e {
-                                AxisEdgeRef::Body(e) => edge_dependencies(e, &mut d),
-                                AxisEdgeRef::Sketch { sketch, .. } => d.push(*sketch),
-                            }
-                        }
-                    }
-                    PathRef::Axis(a) => axis_dependencies(a, &mut d),
-                }
-                if let PathExtent::ToObject(p) = extent {
-                    p.dependencies(&mut d);
-                }
-            }
+            PlaneDef::AlongPath { path, extent, .. } => path_dependencies(path, extent, &mut d),
         }
         d
     }
@@ -353,15 +365,7 @@ impl PlaneFeature {
             PlaneDef::TwoEdges { a, b } => {
                 matches!(a, AxisRef::Edge(_)) || matches!(b, AxisRef::Edge(_))
             }
-            PlaneDef::AlongPath { path, extent, .. } => {
-                let path = match path {
-                    PathRef::Edges(edges) => {
-                        edges.iter().any(|e| matches!(e, AxisEdgeRef::Body(_)))
-                    }
-                    PathRef::Axis(a) => matches!(a, AxisRef::Edge(_)),
-                };
-                path || matches!(extent, PathExtent::ToObject(PointRef::EdgeEnd { .. }))
-            }
+            PlaneDef::AlongPath { path, extent, .. } => path_reads_bodies(path, extent),
         }
     }
 
@@ -1109,7 +1113,7 @@ fn curved_default_spot(
 
 /// Kleinster Sinus des Winkels zweier Kanten, ab dem sie als schneidend gelten (wie
 /// [`MID_FAR_SIN`]); darunter gelten sie als parallel.
-const PARALLEL_SIN: f64 = 1e-6;
+pub(crate) const PARALLEL_SIN: f64 = 1e-6;
 
 /// Lage zweier Geraden für die Ebene durch zwei Kanten: Ursprung und Normale wie in Fusion
 /// (Fusion-Abgleich 6.1), oder `None` bei windschiefen oder deckungsgleichen Geraden.
@@ -1618,26 +1622,24 @@ fn outward_normal(
     if f.same_sense { n } else { -n }
 }
 
-/// Ebene entlang Pfad: Normale = Tangente in Laufrichtung. Rahmen bei Skizzenpfaden U =
-/// Skizzennormale (Fusion), V = Normale × U. Bei einer Körperkante (Laufrichtung = Richtung der
-/// Kante im Körper) U = Außennormale der Fläche, deren Umlauf die Kante in Laufrichtung
-/// durchläuft (gemessen: Kante (40,0,0)→(40,0,20) des Quaders, U = (0,−1,0) der Fläche y = 0,
-/// V = (1,0,0)). Sonst Fusions Vorgaberahmen.
-fn along_path_frame(
+/// Stelle auf dem Pfad: Punkt, Einheitstangente in Laufrichtung und, bei einer Körperkante an
+/// der Stelle, ihre Flächen. Anteil 0…1 über die Kettenlänge, Abstand in mm, „Auf Objekt“ am
+/// nächsten Pfadpunkt plus `value`; über die Enden hinaus gerade verlängert. Bei einer Achse
+/// (unbegrenzt) gelten Anteil und Abstand beide als mm ab dem Punkt der Achse.
+fn path_spot(
     doc: &Document,
     path: &PathRef,
     extent: &PathExtent,
     value: f64,
     solids: &[&Solid],
     tol: &Tolerance,
-) -> Result<Frame, FeatureError> {
+) -> Result<(DVec3, DVec3, Option<EdgeFaces>), FeatureError> {
     let target = match extent {
         PathExtent::ToObject(p) => Some(resolve_point(doc, p, solids, tol)?),
         _ => None,
     };
-    let (origin, n, seed) = match path {
+    let (origin, n, faces) = match path {
         PathRef::Axis(axis) => {
-            // Unbegrenzt: Anteil und Abstand gelten beide als mm ab dem Punkt der Achse.
             let (p, d, _) = resolve_axis(doc, axis, solids, tol)?;
             let s = target.map_or(value, |q| (q - p).dot(d) + value);
             (p + d * s, d, None)
@@ -1665,28 +1667,62 @@ fn along_path_frame(
                 _ => value,
             };
             let (p, t, piece) = chain_at(&chain, s);
-            // Das Stück an der Stelle entscheidet: Körperkante nach ihrer Fläche, sonst nach der
-            // Skizze der ersten Kante.
-            let seed = match (piece.faces, edges.first()) {
-                (
-                    Some(EdgeFaces {
-                        body,
-                        along: Some(f),
-                        ..
-                    }),
-                    _,
-                ) => Some(outward_normal(solids[body], f, p)),
-                (None, Some(AxisEdgeRef::Sketch { sketch, .. })) => {
-                    Some(sketch_fusion_normal(doc, *sketch, solids, tol)?)
-                }
-                _ => None,
-            };
-            (p, t, seed)
+            (p, t, piece.faces)
         }
     };
     if n.length() < 0.5 {
         return Err(path_empty());
     }
+    Ok((origin, n, faces))
+}
+
+/// Punkt und Einheitstangente (Laufrichtung) auf dem Pfad an der Stelle `value` nach `extent`;
+/// gemeinsame Rechnung der Ebene und des Punkts entlang Pfad.
+pub(crate) fn path_point(
+    doc: &Document,
+    path: &PathRef,
+    extent: &PathExtent,
+    value: f64,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<(DVec3, DVec3), FeatureError> {
+    let (p, t, _) = path_spot(doc, path, extent, value, solids, tol)?;
+    Ok((p, t))
+}
+
+/// Ebene entlang Pfad: Normale = Tangente in Laufrichtung. Rahmen bei Skizzenpfaden U =
+/// Skizzennormale (Fusion), V = Normale × U. Bei einer Körperkante (Laufrichtung = Richtung der
+/// Kante im Körper) U = Außennormale der Fläche, deren Umlauf die Kante in Laufrichtung
+/// durchläuft (gemessen: Kante (40,0,0)→(40,0,20) des Quaders, U = (0,−1,0) der Fläche y = 0,
+/// V = (1,0,0)). Sonst Fusions Vorgaberahmen.
+fn along_path_frame(
+    doc: &Document,
+    path: &PathRef,
+    extent: &PathExtent,
+    value: f64,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<Frame, FeatureError> {
+    let (origin, n, faces) = path_spot(doc, path, extent, value, solids, tol)?;
+    // Das Stück an der Stelle entscheidet: Körperkante nach ihrer Fläche, sonst nach der Skizze
+    // der ersten Kante.
+    let seed = match (faces, path) {
+        (
+            Some(EdgeFaces {
+                body,
+                along: Some(f),
+                ..
+            }),
+            _,
+        ) => Some(outward_normal(solids[body], f, origin)),
+        (None, PathRef::Edges(edges)) => match edges.first() {
+            Some(AxisEdgeRef::Sketch { sketch, .. }) => {
+                Some(sketch_fusion_normal(doc, *sketch, solids, tol)?)
+            }
+            _ => None,
+        },
+        _ => None,
+    };
     if let Some(un) = seed {
         let u = un - n * un.dot(n);
         if u.length() > 1e-9 {

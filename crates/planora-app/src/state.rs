@@ -1810,7 +1810,9 @@ impl AppState {
         // Zwischenspeicher des Dokuments (Skizzen 12, Task 12).
         let (folder, sketch) = match self.document.feature(id).map(|f| &f.kind) {
             Some(FeatureKind::Sketch(_)) => (v.folders.sketches, true),
-            Some(FeatureKind::Plane(_) | FeatureKind::Axis(_)) => (v.folders.planes, false),
+            Some(FeatureKind::Plane(_) | FeatureKind::Axis(_) | FeatureKind::Point(_)) => {
+                (v.folders.planes, false)
+            }
             Some(FeatureKind::Canvas(_)) => (v.folders.canvases, false),
             _ => (false, false),
         };
@@ -2033,6 +2035,7 @@ impl AppState {
                 FeatureKind::Sketch(_)
                     | FeatureKind::Plane(_)
                     | FeatureKind::Axis(_)
+                    | FeatureKind::Point(_)
                     | FeatureKind::Canvas(_)
             )
         });
@@ -2282,6 +2285,7 @@ impl AppState {
                     FeatureKind::Sketch(_)
                         | FeatureKind::Plane(_)
                         | FeatureKind::Axis(_)
+                        | FeatureKind::Point(_)
                         | FeatureKind::Canvas(_)
                 )
             })

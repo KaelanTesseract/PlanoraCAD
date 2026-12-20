@@ -2234,6 +2234,11 @@ fn kind_to(
         },
         FeatureKind::Plane(p) => KindDto::Konstruktionsebene(Box::new(plane_to(p))),
         FeatureKind::Axis(a) => KindDto::Konstruktionsachse(Box::new(axis_to(a))),
+        // Task 4 (TP 7 E2): Format 39 für Konstruktionspunkte. Bis dahin lässt sich ein Dokument
+        // mit Punkt nicht speichern (Meldung statt einer halben Datei).
+        FeatureKind::Point(_) => {
+            return Err(ProjectError::Invalid(tr!("proj-point-unsupported")));
+        }
         FeatureKind::Canvas(c) => KindDto::Leinwand(Box::new(canvas_to(c))),
         FeatureKind::PluginBody(b) => KindDto::PluginKoerper(Box::new(plugin_body_to(b, forms)?)),
     })

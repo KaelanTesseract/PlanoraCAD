@@ -11,6 +11,7 @@
 use crate::axes::{AxisDef, AxisEdgeRef};
 use crate::model::{CopySource, Document, FeatureId, FeatureKind, IncludeRef, VertexRef};
 use crate::planes::{AxisRef, PathExtent, PathRef, PerpBase, PlaneBase, PlaneDef, PointRef};
+use crate::points::{CenterRef, PointDef};
 use crate::refs::{EdgeRef, FaceRef, resolve_face};
 use planora_kernel::Solid;
 
@@ -209,6 +210,46 @@ fn collect(kind: &mut FeatureKind, out: &mut dyn FnMut(&mut FaceRef)) {
             AxisDef::PerpToFace { plane, point: p } => {
                 base(plane, out);
                 point(p, out);
+            }
+        },
+        FeatureKind::Point(p) => match &mut p.def {
+            PointDef::AtPoint(p) => point(p, out),
+            PointDef::TwoEdges(a, b) => {
+                for axis in [a, b] {
+                    if let AxisRef::Edge(e) = axis {
+                        edge(e, out);
+                    }
+                }
+            }
+            PointDef::ThreePlanes(planes) => {
+                for b in planes {
+                    base(b, out);
+                }
+            }
+            PointDef::Center(CenterRef::Edge(e)) => edge(e, out),
+            PointDef::Center(CenterRef::Face(f)) => out(f),
+            PointDef::Center(CenterRef::SketchCurve { .. }) => {}
+            PointDef::EdgePlane(a, b) => {
+                if let AxisRef::Edge(e) = a {
+                    edge(e, out);
+                }
+                base(b, out);
+            }
+            PointDef::AlongPath { path, mode, .. } => {
+                match path {
+                    PathRef::Edges(edges) => {
+                        for e in edges {
+                            if let AxisEdgeRef::Body(e) = e {
+                                edge(e, out);
+                            }
+                        }
+                    }
+                    PathRef::Axis(AxisRef::Edge(e)) => edge(e, out),
+                    PathRef::Axis(_) => {}
+                }
+                if let PathExtent::ToObject(p) = mode {
+                    point(p, out);
+                }
             }
         },
         FeatureKind::Canvas(c) => {

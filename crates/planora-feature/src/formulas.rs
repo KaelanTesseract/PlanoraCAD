@@ -189,13 +189,14 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
             }
             keys
         }
-        // Konstruktionsachsen und die Leinwand haben noch keine formelfähigen Felder (Lage der
-        // Leinwand über das Fenster und Kalibrieren).
+        // Konstruktionsachsen, -punkte und die Leinwand haben noch keine formelfähigen Felder
+        // (Lage der Leinwand über das Fenster und Kalibrieren).
         FeatureKind::Sketch(_)
         | FeatureKind::Boolean { .. }
         | FeatureKind::StepBody { .. }
         | FeatureKind::PluginBody(_)
         | FeatureKind::Axis(_)
+        | FeatureKind::Point(_)
         | FeatureKind::Canvas(_) => Vec::new(),
     }
 }

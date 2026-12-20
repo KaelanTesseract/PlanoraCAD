@@ -494,6 +494,8 @@ fn created_label(kind: &FeatureKind) -> String {
         FeatureKind::Canvas(_) => tr!("undo-canvas"),
         // Eigener Text je Achsart (wie die Ebenen).
         FeatureKind::Axis(af) => crate::axis_info::AxisCommand::of(&af.def).undo_label(),
+        // Eigener Text je Punktart kommt mit der Oberfläche (TP 7 E2); bis dahin die Art.
+        FeatureKind::Point(_) => tr!("feature-label-point"),
         // Skizzen 6: nach dem Befehl des Menüs „Konstruieren“.
         FeatureKind::Plane(pf) => {
             use planora_feature::planes::PlaneDef;

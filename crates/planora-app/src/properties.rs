@@ -556,6 +556,8 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
     };
     match kind {
         FeatureKind::Axis(af) => crate::axis_info::property_rows(state, &af.def),
+        // Die Zeilen des Punkts kommen mit seiner Oberfläche (TP 7 E2).
+        FeatureKind::Point(_) => Vec::new(),
         FeatureKind::Sketch(s) => {
             let plane = match &s.plane {
                 SketchPlane::Standard(StandardPlane::XY) => tr!("tree-plane-xy"),

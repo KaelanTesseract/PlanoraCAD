@@ -112,6 +112,8 @@ mod plugin_bodies;
 mod plugin_compound;
 #[path = "plugin_sections.rs"]
 mod plugin_sections;
+#[path = "points.rs"]
+mod points;
 #[path = "profiles.rs"]
 mod profiles;
 #[path = "projection.rs"]
