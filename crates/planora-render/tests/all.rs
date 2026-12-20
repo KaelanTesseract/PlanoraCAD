@@ -28,6 +28,8 @@ mod camera;
 mod camera_look;
 #[path = "camera_orient.rs"]
 mod camera_orient;
+#[path = "camera_ortho.rs"]
+mod camera_ortho;
 #[path = "camera_visible.rs"]
 mod camera_visible;
 #[path = "curvature_colors.rs"]

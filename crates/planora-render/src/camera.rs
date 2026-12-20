@@ -17,6 +17,14 @@ fn orient(yaw: f32, pitch: f32) -> Quat {
     Quat::from_mat3(&Mat3::from_cols(right, up, back)).normalize()
 }
 
+/// Art der Abbildung: Perspektive oder Parallelprojektion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Projection {
+    #[default]
+    Perspective,
+    Orthographic,
+}
+
 /// Umlaufkamera um einen Zielpunkt. Z zeigt nach oben.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OrbitCamera {
@@ -34,6 +42,8 @@ pub struct OrbitCamera {
     pub visible_aspect: f32,
     /// Höhe des freien Rechtecks im Verhältnis zur Fensterhöhe (ohne Felder 1).
     pub visible_height_fraction: f32,
+    /// Perspektive oder Parallelprojektion. Der Maßstab am Ziel bleibt beim Wechsel gleich.
+    pub projection: Projection,
 }
 
 impl Default for OrbitCamera {
@@ -47,6 +57,7 @@ impl Default for OrbitCamera {
             ndc_offset: Vec2::ZERO,
             visible_aspect: 1.0,
             visible_height_fraction: 1.0,
+            projection: Projection::Perspective,
         }
     }
 }
@@ -132,16 +143,64 @@ impl OrbitCamera {
         Mat4::from_quat(self.rotation.inverse()) * Mat4::from_translation(-self.eye())
     }
 
-    fn near_far(&self) -> (f32, f32) {
-        (
-            (self.distance * 0.01).max(0.001),
-            self.distance * 100.0 + 10_000.0,
-        )
+    /// Bildhöhe am Ziel in Weltmaß (bei Parallelprojektion die ganze Bildhöhe).
+    pub fn view_height(&self) -> f32 {
+        2.0 * self.distance * (self.fov_y * 0.5).tan()
+    }
+
+    /// Weltmaß je Pixel quer zur Blickrichtung in Tiefe `depth` (Abstand vor dem Auge). Bei
+    /// Parallelprojektion unabhängig von `depth`.
+    pub fn world_per_pixel(&self, depth: f32, viewport_h: f32) -> f32 {
+        let h = viewport_h.max(1.0);
+        match self.projection {
+            Projection::Perspective => 2.0 * depth * (self.fov_y * 0.5).tan() / h,
+            Projection::Orthographic => self.view_height() / h,
+        }
+    }
+
+    /// Auge für Glanzlicht und Zebra: bei Parallelprojektion sehr weit entlang `back()`, damit
+    /// die Blickrichtung für alle Punkte praktisch gleich ist.
+    pub fn shading_eye(&self) -> Vec3 {
+        match self.projection {
+            Projection::Perspective => self.eye(),
+            Projection::Orthographic => self.target + self.back() * (1000.0 * self.distance),
+        }
+    }
+
+    /// Nah- und Fernebene als Abstand vor dem Augpunkt. Bei Parallelprojektion darf die Nahebene
+    /// negativ sein: Geometrie hinter dem Augpunkt bleibt sichtbar.
+    pub fn depth_range(&self) -> (f32, f32) {
+        match self.projection {
+            Projection::Perspective => (
+                (self.distance * 0.01).max(0.001),
+                self.distance * 100.0 + 10_000.0,
+            ),
+            Projection::Orthographic => {
+                let d = self.distance * 100.0 + 10_000.0;
+                (self.distance - d, self.distance + d)
+            }
+        }
     }
 
     pub fn projection(&self) -> Mat4 {
-        let (near, far) = self.near_far();
-        let proj = glam::camera::rh::proj::directx::perspective(self.fov_y, self.aspect, near, far);
+        let (near, far) = self.depth_range();
+        let proj = match self.projection {
+            Projection::Perspective => {
+                glam::camera::rh::proj::directx::perspective(self.fov_y, self.aspect, near, far)
+            }
+            Projection::Orthographic => {
+                let h = self.view_height();
+                let w = h * self.aspect;
+                glam::camera::rh::proj::directx::orthographic(
+                    -w * 0.5,
+                    w * 0.5,
+                    -h * 0.5,
+                    h * 0.5,
+                    near,
+                    far,
+                )
+            }
+        };
         if self.ndc_offset == Vec2::ZERO {
             // Ohne Versatz bitgleich zur bisherigen Projektion.
             return proj;
@@ -235,6 +294,18 @@ impl OrbitCamera {
 
     /// Strahl durch einen Punkt in normierten Gerätekoordinaten (x, y in [-1, 1], y nach oben).
     pub fn ray(&self, ndc: Vec2) -> (Vec3, Vec3) {
+        if self.projection == Projection::Orthographic {
+            // Parallel: Ursprung auf der Bildebene durch das Ziel unter `ndc`, Richtung für alle
+            // gleich. Die Nahebene läge bis 1e4 weit weg; dort reicht f32 nicht für 1e-3
+            // Genauigkeit. Treffer liegen daher auch bei negativem Strahlparameter.
+            let h = self.view_height() as f64;
+            let w = h * self.aspect as f64;
+            let x = (ndc.x - self.ndc_offset.x) as f64 * w * 0.5;
+            let y = (ndc.y - self.ndc_offset.y) as f64 * h * 0.5;
+            let origin =
+                self.target.as_dvec3() + self.right().as_dvec3() * x + self.up().as_dvec3() * y;
+            return (origin.as_vec3(), self.view_dir());
+        }
         // Inverse in f64: in f32 liegt der Strahl sonst bis etwa 1e-3 mm neben dem Punkt.
         let inv = self.view_proj().as_dmat4().inverse();
         let near = inv.project_point3(glam::DVec3::new(ndc.x as f64, ndc.y as f64, 0.0));
@@ -281,7 +352,25 @@ impl OrbitCamera {
         let half = (fov_vis * 0.5)
             .min((fov_vis * aspect_vis).atan() * 0.5)
             .max(0.05);
-        self.distance = (radius / half.sin() * 1.15).clamp(0.01, 1.0e6);
+        self.distance = match self.projection {
+            Projection::Perspective => radius / half.sin() * 1.15,
+            Projection::Orthographic => {
+                // Die Eckpunkte quer zur Blickrichtung müssen mit Rand in Höhe und Breite des
+                // freien Rechtecks passen.
+                let frac = if self.ndc_offset == Vec2::ZERO && self.visible_height_fraction == 1.0 {
+                    1.0
+                } else {
+                    self.visible_height_fraction
+                };
+                let (right, up) = (self.right(), self.up());
+                let half_ext = (max - min) * 0.5;
+                let ex = half_ext.dot(right.abs());
+                let ey = half_ext.dot(up.abs());
+                let view_h = 2.0 * 1.15 * ey.max(ex / aspect_vis.max(1e-3)).max(1e-3) / frac;
+                view_h / (2.0 * (self.fov_y * 0.5).tan())
+            }
+        }
+        .clamp(0.01, 1.0e6);
     }
 
     /// Halbe Öffnung des freien Rechtecks als Tangens `(waagerecht, senkrecht)`; ohne freies
@@ -323,16 +412,21 @@ impl OrbitCamera {
         let (tan_h, tan_v) = (tan_h.max(1e-3), tan_v.max(1e-3));
         let margin = 1.15;
         // Ein Punkt im Abstand `dz` vor der Zielebene liegt `distance - dz` vor dem Auge.
+        let ortho = self.projection == Projection::Orthographic;
         let mut distance = 1e-3_f32;
         for p in &local {
             let d = p - c;
+            // Parallel gibt die Tiefe keinen Beitrag: nur die Ausdehnung quer zum Blick zählt.
+            let dz = if ortho { 0.0 } else { d.z };
             distance = distance
-                .max(d.z + margin * d.x.abs() / tan_h)
-                .max(d.z + margin * d.y.abs() / tan_v);
+                .max(dz + margin * d.x.abs() / tan_h)
+                .max(dz + margin * d.y.abs() / tan_v);
         }
-        // Mindestens doppelt so weit weg wie der vorderste Punkt vor der Zielebene (sonst läge
-        // er bei sehr flachen Hüllen dicht am oder hinter dem Auge).
-        distance = distance.max((hi.z - c.z) * 2.0);
+        if !ortho {
+            // Mindestens doppelt so weit weg wie der vorderste Punkt vor der Zielebene (sonst
+            // läge er bei sehr flachen Hüllen dicht am oder hinter dem Auge).
+            distance = distance.max((hi.z - c.z) * 2.0);
+        }
         self.target = right * c.x + up * c.y + back * c.z;
         self.distance = distance.clamp(0.01, 1.0e6);
     }

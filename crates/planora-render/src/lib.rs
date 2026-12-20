@@ -16,7 +16,7 @@ mod stroke;
 mod viewcube;
 pub mod world_stroke;
 
-pub use camera::OrbitCamera;
+pub use camera::{OrbitCamera, Projection};
 pub use canvas::{CanvasDraw, CanvasTexture, CanvasVertex, canvas_hit, quad_vertices};
 pub use cap::{
     BodyRange, CapVertex, HATCH_DARKEN, HATCH_SPACING_PX, SECTION_DARKEN, SectionDraw, SectionFill,
