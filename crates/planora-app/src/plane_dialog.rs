@@ -1,5 +1,5 @@
-//! Felder der Konstruktionsebenen (Skizzen 6, Menü „Konstruieren“): Versatzebene, Ebene unter
-//! Winkel, Mittelebene, Ebene durch drei Punkte und Tangentialebene wie in Autodesk Fusion, seit
+//! Felder der Konstruktionsebenen (Skizzen 6, Menü „Konstruieren“): Ebene versetzen, Ebene an
+//! Winkel, Mittelfläche, Ebene durch drei Punkte und Tangentialebene wie in Autodesk Fusion, seit
 //! TP 7 auch Lotrechte Ebene, Ebene durch zwei Kanten und Ebene entlang Pfad mit Ausdehnung
 //! (Fusion „Größe“), Versatz und Anzeigegröße Standard/Erweitert (Spec 5.1, 5.3). Seit
 //! TP 7 zeigt sie das gemeinsame Fenster „Konstruktionsgeometrie“
@@ -606,8 +606,8 @@ pub(crate) fn base_of_click(state: &AppState, click: PlaneClick) -> Result<Plane
 }
 
 /// Form des Ziehgriffs zur berechneten Ebene `frame` mit der Vorschau `rect`: Pfeil entlang der
-/// Normale (Versatzebene und Lotrechte Ebene mit Abstand, Entlang Pfad mit „Absolut“),
-/// Drehpfeil um die Achse am Rand der Vorschau (Ebene unter Winkel) oder Drehpfeil um die Achse
+/// Normale (Ebene versetzen und Lotrechte Ebene mit Abstand, Entlang Pfad mit „Absolut“),
+/// Drehpfeil um die Achse am Rand der Vorschau (Ebene an Winkel) oder Drehpfeil um die Achse
 /// der berührten Fläche `turn` am Berührpunkt (Tangentialebene, wie Fusion); die übrigen Befehle
 /// haben keinen (dort zieht der zweite Griff den Versatz, siehe [`PlaneDialog::sync`]).
 fn grip_shape(
@@ -892,7 +892,7 @@ impl PlaneDialog {
         }
     }
 
-    /// Gibt es bei dieser Methode das Feld „Versatz“? Alle Ebenen außer Mittelebene und
+    /// Gibt es bei dieser Methode das Feld „Versatz“? Alle Ebenen außer Mittelfläche und
     /// Lotrechter Ebene; entlang Pfad nur bei „Auf Objekt“ (Spec 5.3).
     pub fn offset_offered(&self) -> bool {
         match self.command {

@@ -348,7 +348,7 @@ fn escape_leaves_nothing() {
                 .is_none(),
             "{other}"
         );
-        // Genau der erwartete Zustand: nur beim Befehl „Versatzebene“ steht ein Ebenenfenster, die
+        // Genau der erwartete Zustand: nur beim Befehl „Ebene versetzen“ steht ein Ebenenfenster, die
         // Auswahl der Achse ist in jedem Fall weg.
         assert_eq!(
             tab.construct_dialog

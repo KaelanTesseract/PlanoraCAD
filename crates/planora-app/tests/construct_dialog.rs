@@ -134,7 +134,7 @@ fn method_switch_keeps_matching_slots() {
     assert_eq!(p.slot(1), None);
     assert!(!p.text().contains('7'), "{}", p.text());
     assert_eq!(p.active_slot(), 0);
-    // Mittelebene → Versatz: Das erste Feld (Ebene) bleibt.
+    // Mittelfläche → Versatz: Das erste Feld (Ebene) bleibt.
     let mut d = ConstructDialog::new(ConstructMethod::Plane(PlaneCommand::Mid));
     let p = d.plane_mut().unwrap();
     assert!(p.take_click(&s, PlaneClick::Standard(StandardPlane::XY)));
@@ -146,12 +146,12 @@ fn method_switch_keeps_matching_slots() {
         Some(&SlotValue::Base(PlaneBase::Standard(StandardPlane::XY)))
     );
     assert_eq!(p.slot_values().len(), 1);
-    // Ebene unter Winkel → Tangentialebene: Der Winkel bleibt (gleiche Einheit).
+    // Ebene an Winkel → Tangentialebene: Der Winkel bleibt (gleiche Einheit).
     let mut d = ConstructDialog::new(ConstructMethod::Plane(PlaneCommand::Angle));
     d.plane_mut().unwrap().set_text("30");
     d.set_method(ConstructMethod::Plane(PlaneCommand::Tangent));
     assert!(d.plane().unwrap().text().contains("30"));
-    // Typwechsel beim Anlegen: Mittelebene → Achse durch zwei Ebenen behält beide Ebenen.
+    // Typwechsel beim Anlegen: Mittelfläche → Achse durch zwei Ebenen behält beide Ebenen.
     let mut d = ConstructDialog::new(ConstructMethod::Plane(PlaneCommand::Mid));
     let p = d.plane_mut().unwrap();
     assert!(p.take_click(&s, PlaneClick::Standard(StandardPlane::XY)));
@@ -161,7 +161,7 @@ fn method_switch_keeps_matching_slots() {
     assert_eq!(a.command(), AxisCommand::TwoPlanes);
     assert!(a.slot(0).is_some() && a.slot(1).is_some());
     assert!(d.plane().is_none());
-    // … und zurück zur Versatzebene: das erste Feld bleibt.
+    // … und zurück zur Ebene versetzen: das erste Feld bleibt.
     d.set_method(ConstructMethod::Plane(PlaneCommand::Offset));
     assert!(d.plane().unwrap().slot(0).is_some());
 }
@@ -249,7 +249,7 @@ fn edit_method_switch_is_one_undo_step() {
     let tab = w.active_tab_mut();
     tab.open_edit(id);
     let mut d = tab.construct_dialog.take().expect("Fenster der Ebene");
-    // Versatzebene → Mittelebene: XY bleibt im ersten Feld, XZ kommt dazu.
+    // Ebene versetzen → Mittelfläche: XY bleibt im ersten Feld, XZ kommt dazu.
     d.set_method(ConstructMethod::Plane(PlaneCommand::Mid));
     let p = d.plane_mut().unwrap();
     assert_eq!(p.active_slot(), 1);
@@ -269,7 +269,7 @@ fn edit_method_switch_is_one_undo_step() {
     let pf = plane_of(&w, id);
     assert!(matches!(pf.def, PlaneDef::Mid { .. }), "{:?}", pf.def);
     assert_eq!(pf.size, PlaneSize::Extended);
-    // Rückgängig stellt die Versatzebene wieder her.
+    // Rückgängig stellt die Ebene versetzen wieder her.
     w.active_tab_mut().undo().unwrap();
     assert!(matches!(plane_of(&w, id).def, PlaneDef::Offset { .. }));
 }

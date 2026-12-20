@@ -310,7 +310,7 @@ fn s9() -> Sample {
                 60° gegen die Profilebene geneigt. Gedreht wird bis zur Halbebene bei 120°.",
         formula: "3000 π · 120/360 = 1000 π",
         expected: 1000.0 * PI,
-        check: "Ein 120°-Ring bei z ≥ 0. In Fusion: Ebene unter Winkel +60° um die y-Achse \
+        check: "Ein 120°-Ring bei z ≥ 0. In Fusion: Ebene an Winkel +60° um die y-Achse \
                 (Bezug XY) als Ziel wählen; gemessen 3,1416 cm³.",
         doc,
     }

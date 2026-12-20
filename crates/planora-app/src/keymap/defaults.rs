@@ -139,11 +139,11 @@ action_table! {
     ShowShortcuts, "ansicht.tastenkuerzel", "action-show-shortcuts", Model, [key(Key::S)];
     // Menü „Konstruieren“ (Skizzen 6): die Fenster der Konstruktionsebenen; ohne Vorgabetaste
     // wie in Fusion, belegbar.
-    /// Fusion „Versatzebene“.
+    /// Fusion „Ebene versetzen“.
     PlaneOffset, "konstruieren.versatzebene", "action-plane-offset", Model, [];
-    /// Fusion „Ebene unter Winkel“.
+    /// Fusion „Ebene an Winkel“.
     PlaneAngle, "konstruieren.winkelebene", "action-plane-angle", Model, [];
-    /// Fusion „Mittelebene“.
+    /// Fusion „Mittelfläche“.
     PlaneMid, "konstruieren.mittelebene", "action-plane-mid", Model, [];
     /// Fusion „Ebene durch drei Punkte“.
     PlaneThreePoints, "konstruieren.drei_punkte", "action-plane-three-points", Model, [];
