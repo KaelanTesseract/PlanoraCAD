@@ -140,6 +140,7 @@ pub fn pick_filter(state: &AppState) -> crate::state::PickFilter {
         // Im Feld „Achse“ sind auch Konstruktionsachsen wählbar.
         crate::state::PickFilter {
             axes: true,
+            points: false,
             ..crate::state::PickFilter::INCLUDE
         }
     } else {
@@ -157,6 +158,7 @@ pub fn body_pick(picked: Option<planora_render::Pick>) -> Option<IncludePick> {
         Pick::Vertex { body, edge, end } => Some(IncludePick::Vertex { body, edge, end }),
         Pick::Plane(_)
         | Pick::Axis(_)
+        | Pick::Point(_)
         | Pick::SketchCurve { .. }
         | Pick::SketchPoint { .. }
         | Pick::Body(_)

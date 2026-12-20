@@ -5324,3 +5324,14 @@ axis-pick-edge = Gerade Kante, Kreiskante oder Skizzenlinie anklicken
 axis-pick-no-point = Der Klick hat keinen Punkt auf der Fläche geliefert. Bitte noch einmal klicken.
 axis-later-geometry = Diese Geometrie entsteht erst nach der Achse im Verlauf.
 axis-later-plane = Eine Achse kann nur auf frühere Ebenen aufbauen.
+
+# TP 7 E2 Task 5: Konstruktionspunkte in Baum und Eigenschaften
+point-cmd-at-point = Punkt am Scheitelpunkt
+point-cmd-two-edges = Punkt durch zwei Kanten
+point-cmd-three-planes = Punkt durch drei Ebenen
+point-cmd-center = Punkt in der Mitte von Kreis/Kugel/Torus
+point-cmd-edge-plane = Punkt an Kante und Ebene
+point-cmd-along-path = Punkt entlang Pfad
+point-slot-third-plane = Dritte Ebene
+props-point-command = Befehl
+tree-point-hint = Doppelklick öffnet das Fenster des Punkts; Rechtsklick zeigt weitere Befehle.

@@ -270,6 +270,7 @@ impl SlotKind {
             SlotKind::Axis | SlotKind::Line | SlotKind::Path => PickFilter {
                 sketch_curves: true,
                 axes: true,
+                points: false,
                 ..PickFilter::EDGES
             },
             SlotKind::Face | SlotKind::Revolved | SlotKind::FacePoint => PickFilter::FACES,
@@ -277,6 +278,7 @@ impl SlotKind {
             SlotKind::Edge => PickFilter {
                 sketch_curves: true,
                 axes: false,
+                points: false,
                 ..PickFilter::EDGES
             },
             SlotKind::Point | SlotKind::ReferencePoint => PickFilter {

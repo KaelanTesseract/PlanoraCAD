@@ -1157,6 +1157,8 @@ pub struct PickFilter {
     pub sketch_curves: bool,
     /// Konstruktionsachsen (TP 5c); normale Auswahl und Achsfelder (Kanten, Drehen, Zugrichtung).
     pub axes: bool,
+    /// Konstruktionspunkte (TP 7 E2); normale Auswahl und Punktfelder.
+    pub points: bool,
 }
 
 impl PickFilter {
@@ -1170,6 +1172,7 @@ impl PickFilter {
         sketch_points: true,
         sketch_curves: true,
         axes: true,
+        points: true,
     };
     /// Nur Flächen und Kanten (Projizieren und Schneiden im Skizzen-Modus).
     pub const GEOMETRY: PickFilter = PickFilter {
@@ -1180,6 +1183,7 @@ impl PickFilter {
         sketch_points: false,
         sketch_curves: false,
         axes: false,
+        points: false,
     };
     /// Punktwahl: Eckpunkte vor allem anderen, dann Kanten und Flächen. Ebenen zählen nicht
     /// und verdecken keine Ecken (die Punkte liegen oft hinter einer schon gezeichneten Ebene).
@@ -1191,6 +1195,7 @@ impl PickFilter {
         sketch_points: false,
         sketch_curves: false,
         axes: false,
+        points: false,
     };
     /// „3D-Geometrie einbeziehen“ (Skizzen 10): Ecken, Kanten, Flächen und Ebenen.
     pub const INCLUDE: PickFilter = PickFilter {
@@ -1201,6 +1206,7 @@ impl PickFilter {
         sketch_points: false,
         sketch_curves: false,
         axes: false,
+        points: false,
     };
     /// „Im Modell wählen“ einer Skizze (Plug-in-Dialog): nur Kurven und Punkte fertiger Skizzen
     /// (Körper verdecken sie weiter).
@@ -1212,6 +1218,7 @@ impl PickFilter {
         sketch_points: true,
         sketch_curves: true,
         axes: false,
+        points: false,
     };
     /// Bezug eines Ebenen-Fensters: Flächen und Ebenen, keine Kanten.
     pub const BASES: PickFilter = PickFilter {
@@ -1222,6 +1229,7 @@ impl PickFilter {
         sketch_points: false,
         sketch_curves: false,
         axes: false,
+        points: false,
     };
     /// Nur Flächen (Tangentialebene).
     pub const FACES: PickFilter = PickFilter {
@@ -1232,6 +1240,7 @@ impl PickFilter {
         sketch_points: false,
         sketch_curves: false,
         axes: false,
+        points: false,
     };
     /// Nur Kanten (Achse der Ebene unter Winkel).
     pub const EDGES: PickFilter = PickFilter {
@@ -1242,6 +1251,7 @@ impl PickFilter {
         sketch_points: false,
         sketch_curves: false,
         axes: true,
+        points: false,
     };
     /// Nur Eckpunkte („Ebene durch drei Punkte“).
     pub const VERTICES: PickFilter = PickFilter {
@@ -1252,6 +1262,7 @@ impl PickFilter {
         sketch_points: false,
         sketch_curves: false,
         axes: false,
+        points: false,
     };
     /// Alles, was „Messen“ wählt (Teilprojekt 10a): Ebenen, Ecken, Kanten, Flächen,
     /// Skizzenpunkte und -kurven.
@@ -1263,6 +1274,7 @@ impl PickFilter {
         sketch_points: true,
         sketch_curves: true,
         axes: false,
+        points: false,
     };
 }
 const BODY_GAP_MM: f64 = 10.0;
@@ -1737,6 +1749,8 @@ impl AppState {
             Pick::Plane(id) => self.plane_rect(id).map(|_| pick),
             // Ebenso eine Konstruktionsachse.
             Pick::Axis(id) => self.axis_segment(id).map(|_| pick),
+            // Ein Konstruktionspunkt bleibt, solange er berechnet ist.
+            Pick::Point(id) => self.document.point_pos(id).map(|_| pick),
             // Eine Skizzenkurve oder ein Skizzenpunkt bleibt, solange es sie gibt.
             Pick::SketchCurve { sketch, curve } => self
                 .document
@@ -2175,7 +2189,7 @@ impl AppState {
     /// die Szene wird neu gebaut.
     fn sync_visibility(&mut self) {
         let hidden = |s: &Self, p: Option<Pick>| match p {
-            Some(Pick::Plane(id) | Pick::Axis(id)) => s.is_feature_hidden(id),
+            Some(Pick::Plane(id) | Pick::Axis(id) | Pick::Point(id)) => s.is_feature_hidden(id),
             Some(Pick::SketchCurve { sketch, .. } | Pick::SketchPoint { sketch, .. }) => {
                 s.is_feature_hidden(sketch)
             }
@@ -3678,7 +3692,7 @@ impl AppState {
         next.apply(picks, mode);
         let emptied = next.is_empty() && !self.selection.is_empty();
         let feature = match self.selection.primary() {
-            Some(Pick::Plane(id) | Pick::Axis(id) | Pick::Canvas(id)) => Some(id),
+            Some(Pick::Plane(id) | Pick::Axis(id) | Pick::Point(id) | Pick::Canvas(id)) => Some(id),
             _ => None,
         };
         self.replace_selection(next);
@@ -3703,7 +3717,7 @@ impl AppState {
             // Eine Ebene, Achse oder Leinwand wählt ihr Feature (wie ein Klick im Browser),
             // alles andere den Körper.
             match self.selection.primary() {
-                Some(Pick::Plane(id) | Pick::Axis(id) | Pick::Canvas(id)) => {
+                Some(Pick::Plane(id) | Pick::Axis(id) | Pick::Point(id) | Pick::Canvas(id)) => {
                     self.selected_feature = Some(id);
                     self.selected_body = None;
                 }
@@ -3886,6 +3900,15 @@ impl AppState {
                 return Some(Pick::Vertex { body, edge, end });
             }
         }
+        // Konstruktionspunkt (TP 7 E2): wie ein Eckpunkt nach Pixelabstand, vor den Kanten (ein
+        // Punkt auf einer Körperkante bleibt wählbar); was Fläche oder Ebene verdeckt, zählt
+        // nicht.
+        if filter.points
+            && let Some((id, t)) = self.nearest_point_hit(cursor, viewport)
+            && occluder.is_none_or(|o| self.axis_in_front(t, f64::from(o), viewport))
+        {
+            return Some(Pick::Point(id));
+        }
         let mut best_edge: Option<(usize, planora_render::EdgeHit)> = None;
         for (body, b) in shown().filter(|_| filter.edges) {
             if let Some(hit) = pick_edge_boxed(
@@ -4065,6 +4088,55 @@ impl AppState {
         let this = Some(Pick::Axis(id));
         this.is_some_and(|p| self.selection.contains(&p) || self.is_hovered(&p))
             || self.selected_feature == Some(id)
+    }
+
+    /// Alle sichtbaren, berechneten Konstruktionspunkte (TP 7 E2) in der Reihenfolge des
+    /// Verlaufs mit ihrer Lage und ob sie hervorgehoben sind ([`AppState::point_highlighted`]);
+    /// ausgeblendete, unterdrückte, zurückgerollte, fehlerhafte und die gerade bearbeitete
+    /// ([`AppState::construct_editing`]) fehlen.
+    pub fn point_markers(&self) -> Vec<(FeatureId, DVec3, bool)> {
+        self.document
+            .features()
+            .iter()
+            .filter(|f| matches!(f.kind, FeatureKind::Point(_)))
+            .filter(|f| !self.is_feature_hidden(f.id))
+            .filter(|f| self.construct_editing != Some(f.id))
+            .filter(|f| self.document.is_active(f.id))
+            .filter_map(|f| {
+                let p = self.document.point_pos(f.id)?;
+                p.is_finite()
+                    .then(|| (f.id, p, self.point_highlighted(f.id)))
+            })
+            .collect()
+    }
+
+    /// Wird der Konstruktionspunkt `id` hervorgehoben gezeichnet? Gewählt in der Ansicht, im
+    /// Browser (`selected_feature`) oder unter dem Mauszeiger.
+    pub fn point_highlighted(&self, id: FeatureId) -> bool {
+        let this = Pick::Point(id);
+        self.selection.contains(&this)
+            || self.is_hovered(&this)
+            || self.selected_feature == Some(id)
+    }
+
+    /// Der vorderste sichtbare Konstruktionspunkt, dessen Symbol höchstens [`PICK_VERTEX_PX`]
+    /// Bildpunkte vom Zeiger entfernt liegt, und die Strahllänge bis zu ihm.
+    fn nearest_point_hit(&self, cursor: Vec2, viewport: Vec2) -> Option<(FeatureId, f64)> {
+        let ndc = Vec2::new(
+            2.0 * cursor.x / viewport.x - 1.0,
+            1.0 - 2.0 * cursor.y / viewport.y,
+        );
+        let (origin, dir) = self.camera.ray(ndc);
+        let (origin, dir) = (origin.as_dvec3(), dir.as_dvec3());
+        self.point_markers()
+            .into_iter()
+            .filter_map(|(id, p, _)| {
+                let s = self.camera.project(p.as_vec3(), viewport)?;
+                let d = (s - cursor).length();
+                (d <= PICK_VERTEX_PX).then(|| (id, d, (p - origin).dot(dir)))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(id, _, t)| (id, t))
     }
 
     /// Alle gezeichneten Konstruktionsebenen in der Reihenfolge des Verlaufs (siehe
@@ -4561,6 +4633,7 @@ fn pick_body(p: Pick) -> Option<usize> {
         | Pick::Body(body) => Some(body),
         Pick::Plane(_)
         | Pick::Axis(_)
+        | Pick::Point(_)
         | Pick::SketchCurve { .. }
         | Pick::SketchPoint { .. }
         | Pick::OriginPlane(_)

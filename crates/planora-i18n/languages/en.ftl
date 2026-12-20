@@ -5343,3 +5343,14 @@ axis-pick-edge = Click a straight edge, circular edge or sketch line
 axis-pick-no-point = The click gave no point on the face. Please click again.
 axis-later-geometry = This geometry is only created after the axis in the timeline.
 axis-later-plane = An axis can only build on earlier planes.
+
+# TP 7 E2 Task 5: construction points in the tree and properties
+point-cmd-at-point = Point at Vertex
+point-cmd-two-edges = Point Through Two Edges
+point-cmd-three-planes = Point Through Three Planes
+point-cmd-center = Point at Center of Circle/Sphere/Torus
+point-cmd-edge-plane = Point at Edge and Plane
+point-cmd-along-path = Point Along Path
+point-slot-third-plane = Third Plane
+props-point-command = Command
+tree-point-hint = Double-click opens the point window; right-click shows more commands.

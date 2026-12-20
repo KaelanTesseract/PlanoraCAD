@@ -233,6 +233,7 @@ fn every_hand_drawn_icon_draws_with_the_theme_width() {
         icons::FeatureIcon::Chamfer,
         icons::FeatureIcon::Plane,
         icons::FeatureIcon::Axis,
+        icons::FeatureIcon::Point,
     ] {
         all.push((
             format!("{fi:?}"),

@@ -673,6 +673,8 @@ pub enum FeatureIcon {
     Plane,
     /// Konstruktionsachse (TP 5c): eine Gerade mit zwei Endpunkten.
     Axis,
+    /// Konstruktionspunkt (TP 7 E2): ein kleiner Kreis mit Mittelpunkt.
+    Point,
     /// Leinwand (Skizzen 9): ein Bild im Rahmen.
     Canvas,
 }
@@ -706,8 +708,7 @@ impl FeatureIcon {
             K::PluginBody(b) => FeatureIcon::Body(crate::plugin_look::recipe_kind(&b.recipe)),
             K::Plane(_) => FeatureIcon::Plane,
             K::Axis(_) => FeatureIcon::Axis,
-            // Vorläufig das Achsensymbol; das eigene Symbol kommt mit der Oberfläche (TP 7 E2).
-            K::Point(_) => FeatureIcon::Axis,
+            K::Point(_) => FeatureIcon::Point,
             K::Canvas(_) => FeatureIcon::Canvas,
         }
     }
@@ -738,6 +739,7 @@ pub fn paint_feature_icon(painter: &Painter, rect: Rect, icon: FeatureIcon, colo
         FeatureIcon::Chamfer => paint_chamfer_icon(painter, rect, color),
         FeatureIcon::Plane => paint_plane_icon(painter, rect, None, color),
         FeatureIcon::Axis => paint_axis_icon(painter, rect, color),
+        FeatureIcon::Point => paint_point_icon(painter, rect, color),
         FeatureIcon::Canvas => paint_canvas_icon(painter, rect, color),
     }
 }
@@ -779,6 +781,15 @@ fn paint_axis_icon(painter: &Painter, rect: Rect, color: Color32) {
     painter.line_segment([a, b], stroke);
     painter.circle_filled(a, STROKE_WIDTH * 1.2, color);
     painter.circle_filled(b, STROKE_WIDTH * 1.2, color);
+}
+
+/// Symbol eines Konstruktionspunkts: ein kleiner Kreis mit Mittelpunkt (wie sein Symbol in der
+/// Ansicht).
+fn paint_point_icon(painter: &Painter, rect: Rect, color: Color32) {
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.34;
+    painter.circle_stroke(c, r, Stroke::new(STROKE_WIDTH, color));
+    painter.circle_filled(c, STROKE_WIDTH * 1.2, color);
 }
 
 /// Leinwand: ein Bilderrahmen mit Berg und Sonne (selbst gezeichnet).

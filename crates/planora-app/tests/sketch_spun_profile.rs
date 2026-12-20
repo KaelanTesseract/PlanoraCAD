@@ -881,6 +881,7 @@ fn body_filter_picks_with_the_geometry_filter() {
         planora_app::spun_profile_dialog::pick_filter(&s),
         PickFilter {
             axes: true,
+            points: false,
             ..PickFilter::INCLUDE
         }
     );
