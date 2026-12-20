@@ -202,6 +202,7 @@ impl CurvatureMapDialog {
         let upper_shown = curvature_in_unit(self.def.upper_limit, unit);
         let lower_shown = curvature_in_unit(self.def.lower_limit, unit);
         let (mut upper, mut lower) = (upper_shown, lower_shown);
+        let wireframe = state.active_wireframe();
         Dialog::new(tr!("curvature-title"), DialogSize::Normal)
             .dock_key("curvature_map")
             .id(egui::Id::unique("planora_curvature_map_dialog"))
@@ -209,6 +210,7 @@ impl CurvatureMapDialog {
             .show_with_footer(
                 ctx,
                 |ui| {
+                    crate::inspect_windows::show_wireframe_hint(ui, wireframe);
                     ui.label(egui::RichText::new(tr!("analysis-bodies")).strong());
                     if names.is_empty() {
                         ui.weak(tr!("analysis-pick-bodies"));

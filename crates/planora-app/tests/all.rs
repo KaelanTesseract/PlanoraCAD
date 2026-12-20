@@ -718,6 +718,8 @@ mod view_panes;
 mod viewport_shell;
 #[path = "visibility.rs"]
 mod visibility;
+#[path = "visual_style.rs"]
+mod visual_style;
 #[path = "wide_dialogs.rs"]
 mod wide_dialogs;
 #[path = "window_select.rs"]

@@ -23,8 +23,7 @@ use planora_mesh::{
 };
 use planora_render::{
     BodyStyle, EdgeRef, FaceRef, Highlight, OrbitCamera, Palette, Pick, PlaneRect, Ray, SceneData,
-    build_scene_styled, pick_axis, pick_edge_boxed, pick_face_indexed, pick_plane,
-    pick_vertex_boxed,
+    build_scene_view, pick_axis, pick_edge_boxed, pick_face_indexed, pick_plane, pick_vertex_boxed,
 };
 use planora_sketch::constraint::ConstraintKind;
 use planora_sketch::helpers::Included;
@@ -1342,6 +1341,25 @@ impl AppState {
         let pane = self.panes.active_mut();
         pane.mode = mode;
         pane.sync_projection();
+    }
+
+    /// Setzt den Darstellungsstil des aktiven Fensters. Ansichtszustand: weder geändert noch im
+    /// Rückgängig-Verlauf. Die Szene wird neu gebaut, weil Hover und Auswahl im Drahtgitter die
+    /// Kanten der Flächen färben.
+    pub fn set_visual_style(&mut self, style: planora_render::VisualStyle) {
+        if self.panes.active().style == style {
+            return;
+        }
+        let was_wireframe = self.active_wireframe();
+        self.panes.active_mut().style = style;
+        if was_wireframe != self.active_wireframe() {
+            self.rebuild_scene();
+        }
+    }
+
+    /// Zeigt das aktive Fenster ein Drahtgitter (Flächen unsichtbar, nur Tiefe)?
+    pub fn active_wireframe(&self) -> bool {
+        !self.panes.active().style.faces_colored()
     }
 
     /// „Start“: Werkseinstellung (Isometrisch, alles eingepasst). Mit dem Dokument-Start
@@ -3637,12 +3655,13 @@ impl AppState {
         self.scene_body_marks = self.body_mark_key();
         let styles = self.body_styles();
         self.scene_look = SceneLook::of(&self.document);
-        self.scene = Arc::new(build_scene_styled(
+        self.scene = Arc::new(build_scene_view(
             &meshes,
             &highlight,
             &marked,
             &styles,
             &self.scene_palette(),
+            self.active_wireframe(),
         ));
         self.scene_version = next_scene_version();
     }

@@ -36,7 +36,7 @@ pub use pick::{
 pub use pick_bvh::{EdgeBoxes, PickBvh};
 pub use scene::{
     BodyStyle, EdgeRef, FaceRef, FaceVertex, Highlight, LineVertex, Look, Palette, Pick, SceneData,
-    build_scene, build_scene_marked, build_scene_styled, gloss_value,
+    build_scene, build_scene_marked, build_scene_styled, build_scene_view, gloss_value,
 };
 pub use stroke::{
     Cuts, FACE_SLOPE_SCALE, ORTHO_BIAS_MIN, SLICE_EPS, STROKE_DEPTH_BIAS, STROKE_FEATHER_PX,

@@ -5269,3 +5269,12 @@ axis-pick-edge = Gerade Kante, Kreiskante oder Skizzenlinie anklicken
 axis-pick-no-point = Der Klick hat keinen Punkt auf der Fläche geliefert. Bitte noch einmal klicken.
 axis-later-geometry = Diese Geometrie entsteht erst nach der Achse im Verlauf.
 axis-later-plane = Eine Achse kann nur auf frühere Ebenen aufbauen.
+
+## Darstellungsstile (TP 8 E2 Task 11)
+style-shaded = Schattiert
+style-shaded-hidden = Schattiert mit verdeckten Kanten
+style-shaded-visible = Schattiert mit nur sichtbaren Kanten
+style-wireframe = Drahtgitter
+style-wireframe-hidden = Drahtgitter mit verdeckten Kanten
+style-wireframe-visible = Drahtgitter mit nur sichtbaren Kanten
+analysis-wireframe-hint = Im Drahtgitter gibt es keine Flächen: Die Analyse bleibt unsichtbar. Wechsle zu einem schattierten Stil.

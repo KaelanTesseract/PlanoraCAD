@@ -5288,3 +5288,12 @@ axis-pick-edge = Click a straight edge, circular edge or sketch line
 axis-pick-no-point = The click gave no point on the face. Please click again.
 axis-later-geometry = This geometry is only created after the axis in the timeline.
 axis-later-plane = An axis can only build on earlier planes.
+
+## Visual styles (TP 8 E2 task 11)
+style-shaded = Shaded
+style-shaded-hidden = Shaded with Hidden Edges
+style-shaded-visible = Shaded with Visible Edges Only
+style-wireframe = Wireframe
+style-wireframe-hidden = Wireframe with Hidden Edges
+style-wireframe-visible = Wireframe with Visible Edges Only
+analysis-wireframe-hint = A wireframe has no faces, so the analysis stays invisible. Switch to a shaded style.

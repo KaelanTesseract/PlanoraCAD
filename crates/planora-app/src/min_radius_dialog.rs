@@ -171,6 +171,7 @@ impl MinRadiusDialog {
         let tool_shown = length_in_unit(self.def.tool_radius_mm, unit);
         let min_shown = length_in_unit(self.def.min_radius_mm, unit);
         let (mut tool, mut min) = (tool_shown, min_shown);
+        let wireframe = state.active_wireframe();
         Dialog::new(tr!("min-radius-title"), DialogSize::Normal)
             .dock_key("min_radius")
             .id(egui::Id::unique("planora_min_radius_dialog"))
@@ -178,6 +179,7 @@ impl MinRadiusDialog {
             .show_with_footer(
                 ctx,
                 |ui| {
+                    crate::inspect_windows::show_wireframe_hint(ui, wireframe);
                     ui.label(egui::RichText::new(tr!("analysis-bodies")).strong());
                     if names.is_empty() {
                         ui.weak(tr!("analysis-pick-bodies"));

@@ -2,6 +2,8 @@
 //! und verdeckte Kanten je Stil. Gezeichnet wird auf der GPU ([`crate::gpu`]); Skizzen, Ebenen,
 //! Achsen, Raster und andere CPU-Striche bleiben in jedem Stil, wie sie sind.
 
+use planora_i18n::tr;
+
 /// Strichlänge der gestrichelten verdeckten Kanten in Bildschirmpixeln (Linien bleiben 1 px).
 /// Muss zu `HIDDEN_DASH_PX` in `shader.wgsl` passen (Test in `gpu.rs`).
 pub const HIDDEN_DASH_PX: f32 = 6.0;
@@ -49,6 +51,18 @@ impl VisualStyle {
         VisualStyle::WireframeHiddenEdges,
         VisualStyle::WireframeVisibleEdges,
     ];
+
+    /// Name des Stils in der aktuellen Sprache (wie im Menü von Fusion).
+    pub fn label(self) -> String {
+        match self {
+            VisualStyle::Shaded => tr!("style-shaded"),
+            VisualStyle::ShadedHiddenEdges => tr!("style-shaded-hidden"),
+            VisualStyle::ShadedVisibleEdges => tr!("style-shaded-visible"),
+            VisualStyle::Wireframe => tr!("style-wireframe"),
+            VisualStyle::WireframeHiddenEdges => tr!("style-wireframe-hidden"),
+            VisualStyle::WireframeVisibleEdges => tr!("style-wireframe-visible"),
+        }
+    }
 
     /// Werden die Flächen farbig gezeichnet? Sonst schreiben sie nur die Tiefe (Drahtgitter).
     pub fn faces_colored(self) -> bool {

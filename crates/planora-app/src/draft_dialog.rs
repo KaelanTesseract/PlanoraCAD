@@ -263,6 +263,7 @@ impl DraftDialog {
         let mut tolerance = self.form.tolerance;
         let mut opacity = i64::from(self.form.opacity_pct);
         let mut high_quality = self.form.high_quality;
+        let wireframe = state.active_wireframe();
         let open = pull_dialog::show_window(
             ctx,
             tr!("draft-title"),
@@ -272,6 +273,7 @@ impl DraftDialog {
             &mut edits,
             |ui, edits| {
                 // 1. Körper (Feld wählen: Klick auf die Überschrift).
+                crate::inspect_windows::show_wireframe_hint(ui, wireframe);
                 pull_dialog::bodies_field(ui, edits, &names);
                 // 2. Richtung und „Richtung umkehren“.
                 pull_dialog::direction_field(

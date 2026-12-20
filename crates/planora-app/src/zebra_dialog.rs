@@ -141,6 +141,7 @@ impl ZebraDialog {
         let mut opacity = i64::from(self.def.opacity_pct);
         let mut fixed = self.def.fixed.is_some();
         let mut high_quality = self.def.high_quality;
+        let wireframe = state.active_wireframe();
         Dialog::new(tr!("zebra-title"), DialogSize::Normal)
             .dock_key("zebra")
             .id(egui::Id::unique("planora_zebra_dialog"))
@@ -148,6 +149,7 @@ impl ZebraDialog {
             .show_with_footer(
                 ctx,
                 |ui| {
+                    crate::inspect_windows::show_wireframe_hint(ui, wireframe);
                     ui.label(egui::RichText::new(tr!("analysis-bodies")).strong());
                     if names.is_empty() {
                         ui.weak(tr!("analysis-pick-bodies"));

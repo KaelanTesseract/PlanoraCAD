@@ -1588,8 +1588,8 @@ fn paint_pane(
                 overlay: overlay_with_extrude(state, cam.shading_eye().as_dvec3()),
                 // Zebra-Analysen der Modellansicht (nie Zeichnungen, Exporte, Vorschaubilder).
                 analysis: crate::zebra::draw(state, &cam),
-                // Darstellungsstil: die Auswahl je Fenster folgt in Task 11.
-                style: planora_render::VisualStyle::default(),
+                // Darstellungsstil dieses Fensters.
+                style: state.panes().active().style,
                 viewport_px: (rect.size() * ui.ctx().pixels_per_point()).into(),
             },
         ),

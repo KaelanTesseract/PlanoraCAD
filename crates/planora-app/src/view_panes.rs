@@ -3,7 +3,7 @@
 
 use crate::viewport::REGION_TOLERANCE_DEG;
 use planora_feature::CameraMode;
-use planora_render::{CubeRegion, OrbitCamera, Projection, current_region};
+use planora_render::{CubeRegion, OrbitCamera, Projection, VisualStyle, current_region};
 
 /// Gespeicherter Zustand eines Ansichtsfensters.
 #[derive(Clone, Debug)]
@@ -14,6 +14,8 @@ pub struct ViewPane {
     pub rect: egui::Rect,
     /// Kameraart dieses Fensters (Ansichtszustand, nicht im Rückgängig-Verlauf).
     pub mode: CameraMode,
+    /// Darstellungsstil dieses Fensters (Ansichtszustand, nicht im Rückgängig-Verlauf).
+    pub style: VisualStyle,
 }
 
 /// Ein Fenster, wie es in einem Bild gezeichnet und befragt wird: Kamera und Bildschirmbereich.
@@ -72,6 +74,7 @@ impl ViewPanes {
                 camera,
                 rect: egui::Rect::NOTHING,
                 mode: CameraMode::default(),
+                style: VisualStyle::default(),
             }],
             active: 0,
         }

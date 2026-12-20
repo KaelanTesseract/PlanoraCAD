@@ -175,6 +175,15 @@ pub fn show_gone_hint(ui: &mut egui::Ui, message: Option<&str>) {
     }
 }
 
+/// Hinweis in den Analysefenstern, wenn das aktive Fenster ein Drahtgitter zeigt: Ohne sichtbare
+/// Flächen bleibt die Färbung der Analyse unsichtbar (Spec §5.6).
+pub fn show_wireframe_hint(ui: &mut egui::Ui, wireframe: bool) {
+    if wireframe {
+        ui.add(egui::Label::new(egui::RichText::new(tr!("analysis-wireframe-hint")).weak()).wrap());
+        ui.add_space(theme::SPACE_1);
+    }
+}
+
 /// Nimmt den Körper `key` in `bodies` auf oder heraus.
 pub fn toggle_body(bodies: &mut Vec<BodyKey>, key: BodyKey) {
     match bodies.iter().position(|&b| b == key) {

@@ -277,3 +277,90 @@ fn dimmed_style_keeps_edge_colors() {
     };
     assert_eq!(style.dimmed().edges, vec![(e, SHARP_EDGE_COLOR)]);
 }
+
+/// Farbe jeder Kante des Körpers in `scene`, in der Reihenfolge von `mesh.edge_lines` (ein
+/// Streckenzug hat je Teilstrecke zwei Eckpunkte; alle einer Kante tragen dieselbe Farbe).
+fn all_edge_colors(scene: &SceneData, mesh: &Mesh) -> Vec<(Id<Edge>, [f32; 4])> {
+    let mut at = 0;
+    mesh.edge_lines
+        .iter()
+        .map(|line| {
+            let n = (line.points.len() - 1) * 2;
+            let color = scene.line_vertices[at].color;
+            assert!(
+                scene.line_vertices[at..at + n]
+                    .iter()
+                    .all(|v| v.color == color),
+                "eine Kante, eine Farbe"
+            );
+            at += n;
+            (line.edge, color)
+        })
+        .collect()
+}
+
+/// Liegen beide Enden der Kante auf Eckpunkten der Fläche (beim Quader: Kante der Fläche)?
+fn on_face(mesh: &Mesh, face: Id<Face>, edge: Id<Edge>) -> bool {
+    let range = mesh.face_ranges.iter().find(|r| r.face == face).unwrap();
+    let start = range.first_index as usize;
+    let corners: Vec<DVec3> = mesh.indices[start..start + range.index_count as usize]
+        .iter()
+        .map(|&i| mesh.positions[i as usize])
+        .collect();
+    let line = mesh.edge_lines.iter().find(|l| l.edge == edge).unwrap();
+    let near = |p: &DVec3| corners.iter().any(|c| c.distance(*p) < 1e-6);
+    near(line.points.first().unwrap()) && near(line.points.last().unwrap())
+}
+
+#[test]
+fn wireframe_hover_face_colors_its_edges() {
+    let mesh = box_mesh();
+    let palette = Palette::dark();
+    let face = mesh.face_ranges[0].face;
+    let hl = Highlight::single(Some(Pick::Face(FaceRef { body: 0, face })), None);
+    let scene = planora_render::build_scene_view(&[&mesh], &hl, &[], &[], &palette, true);
+    let colors = all_edge_colors(&scene, &mesh);
+    let hovered: Vec<_> = colors
+        .iter()
+        .filter(|(_, c)| *c == palette.edge_hover)
+        .collect();
+    assert_eq!(hovered.len(), 4, "die vier Kanten der Fläche");
+    for (edge, color) in &colors {
+        let expected = if on_face(&mesh, face, *edge) {
+            palette.edge_hover
+        } else {
+            palette.edge_base
+        };
+        assert_eq!(*color, expected);
+    }
+    // Ohne Drahtgitter bleiben die Kanten, wie sie waren: die Fläche selbst leuchtet.
+    let shaded = planora_render::build_scene_view(&[&mesh], &hl, &[], &[], &palette, false);
+    assert!(
+        all_edge_colors(&shaded, &mesh)
+            .iter()
+            .all(|(_, c)| *c == palette.edge_base)
+    );
+}
+
+#[test]
+fn wireframe_selected_face_beats_hover_on_shared_edges() {
+    let mesh = box_mesh();
+    let palette = Palette::dark();
+    let (a, b) = (mesh.face_ranges[0].face, mesh.face_ranges[1].face);
+    let hl = Highlight {
+        hover: Some(Pick::Face(FaceRef { body: 0, face: b })),
+        selected: [Pick::Face(FaceRef { body: 0, face: a })].into(),
+        previews: Default::default(),
+    };
+    let scene = planora_render::build_scene_view(&[&mesh], &hl, &[], &[], &palette, true);
+    for (edge, color) in all_edge_colors(&scene, &mesh) {
+        let expected = if on_face(&mesh, a, edge) {
+            palette.edge_selected
+        } else if on_face(&mesh, b, edge) {
+            palette.edge_hover
+        } else {
+            palette.edge_base
+        };
+        assert_eq!(color, expected);
+    }
+}
