@@ -13,6 +13,7 @@ use crate::cap::{BodyRange, CapVertex, cap_vertices};
 use crate::overlay::OverlayDraw;
 use crate::scene::{FaceVertex, LineVertex, SceneData};
 use crate::stroke::StrokeVertex;
+use crate::style::{HiddenEdges, VisualStyle};
 use crate::world_stroke::{WorldSegment, WorldStrokeDraw, WorldStrokeUniform};
 use bytemuck::{Pod, Zeroable};
 use egui_wgpu::wgpu::util::DeviceExt as _;
@@ -608,6 +609,68 @@ struct Uniforms {
     /// 1,0 = Querschnitt an; der Rest füllt auf 16 Byte auf.
     section_on: f32,
     _pad2: [f32; 3],
+    /// Bildgröße in physischen Pixeln (x, y; z, w ungenutzt) für das Strichmuster der verdeckten
+    /// Kanten ([`ViewportCallback::viewport_px`]).
+    viewport_px: [f32; 4],
+}
+
+/// Ecke der verdeckten Kanten (`vs_hidden_line`): je Strecke beide Ecken hintereinander, jede mit
+/// dem jeweils anderen Endpunkt, damit der Shader die Länge im Bild kennt.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+struct HiddenLineVertex {
+    pos: [f32; 3],
+    other: [f32; 3],
+    color: [f32; 4],
+}
+
+/// Die Ecken der verdeckten Kanten aus der Linienliste der Körperkanten (Paare von Ecken).
+fn hidden_line_vertices(lines: &[LineVertex]) -> Vec<HiddenLineVertex> {
+    lines
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .flat_map(|&[a, b]| {
+            [
+                HiddenLineVertex {
+                    pos: a.position,
+                    other: b.position,
+                    color: a.color,
+                },
+                HiddenLineVertex {
+                    pos: b.position,
+                    other: a.position,
+                    color: b.color,
+                },
+            ]
+        })
+        .collect()
+}
+
+/// Tiefe der Körperkanten ohne Schreiben: `LessEqual` für sichtbare, `Always` im Drahtgitter
+/// (alle Kanten durchgezogen), `Greater` für verdeckte (nur hinter den Flächen).
+fn line_depth_stencil(depth_compare: wgpu::CompareFunction) -> wgpu::DepthStencilState {
+    wgpu::DepthStencilState {
+        format: DEPTH_FORMAT,
+        depth_write_enabled: Some(false),
+        depth_compare: Some(depth_compare),
+        stencil: no_stencil(),
+        bias: wgpu::DepthBiasState::default(),
+    }
+}
+
+/// Ziel der Flächen in den Drahtgitterstilen: nur Tiefe, keine Farbe.
+fn face_depth_target(format: wgpu::TextureFormat) -> wgpu::ColorTargetState {
+    wgpu::ColorTargetState {
+        format,
+        blend: None,
+        write_mask: wgpu::ColorWrites::empty(),
+    }
+}
+
+/// Braucht der Stil Pipelines über die Vorgabe hinaus ([`StylePipelines`])?
+fn style_needs_pipelines(style: VisualStyle) -> bool {
+    !style.faces_colored() || style.hidden_edges() != HiddenEdges::None
 }
 
 /// Ein Bild wollte eine Analyse zeichnen, deren Pipeline noch im Hintergrund entsteht.
@@ -1114,6 +1177,17 @@ pub fn analysis_pipeline_for_timing(
 }
 
 /// Pipelines des Querschnitts; billig, sie entstehen im ersten Bild mit Schnitt.
+/// Pipelines der Darstellungsstile außer der Vorgabe (TP 8, Spec §5.6), im ersten Bild mit
+/// einem solchen Stil gebaut ([`GpuScene::ensure_style`]).
+struct StylePipelines {
+    /// Flächen nur in die Tiefe (Drahtgitter): gleiche Tiefe und gleicher Versatz wie die Flächen.
+    face_depth: wgpu::RenderPipeline,
+    /// Körperkanten ohne Tiefenprüfung (Drahtgitter).
+    line_always: wgpu::RenderPipeline,
+    /// Verdeckte Kanten: gestrichelt, gedämpft, nur hinter den Flächen.
+    hidden_line: wgpu::RenderPipeline,
+}
+
 struct CapPipelines {
     /// Körper im Stencil markieren, dann das Rechteck füllen ([`crate::cap`]).
     cap_mark: wgpu::RenderPipeline,
@@ -1261,6 +1335,121 @@ impl LazySource {
             cap_reset: cap_reset_pipeline,
         }
     }
+
+    /// Baut die Pipelines der Darstellungsstile ([`StylePipelines`]).
+    fn build_style(
+        &self,
+        device: &wgpu::Device,
+        cache_ref: Option<&wgpu::PipelineCache>,
+    ) -> StylePipelines {
+        let shader = &self.shader;
+        let pipeline_layout = &self.pipeline_layout;
+        let multisample = self.multisample;
+        let face_depth = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("planora-faces-depth"),
+            layout: Some(pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("vs_face"),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<FaceVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![
+                        0 => Float32x3,
+                        1 => Float32x3,
+                        2 => Float32x4,
+                        3 => Float32
+                    ],
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            // `fs_face` verwirft wie gewohnt hinter Slice und Querschnitt; die Farbe fällt weg.
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("fs_face"),
+                targets: &[Some(face_depth_target(self.target_format))],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(face_depth_stencil()),
+            multisample,
+            multiview_mask: None,
+            cache: cache_ref,
+        });
+        let line_always = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("planora-lines-always"),
+            layout: Some(pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("vs_line"),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<LineVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4],
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("fs_line"),
+                targets: &[Some(self.target_format.into())],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::LineList,
+                ..Default::default()
+            },
+            depth_stencil: Some(line_depth_stencil(wgpu::CompareFunction::Always)),
+            multisample,
+            multiview_mask: None,
+            cache: cache_ref,
+        });
+        let hidden_line = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("planora-lines-hidden"),
+            layout: Some(pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("vs_hidden_line"),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<HiddenLineVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![
+                        0 => Float32x3,
+                        1 => Float32x3,
+                        2 => Float32x4
+                    ],
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("fs_hidden_line"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: self.target_format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::LineList,
+                ..Default::default()
+            },
+            depth_stencil: Some(line_depth_stencil(wgpu::CompareFunction::Greater)),
+            multisample,
+            multiview_mask: None,
+            cache: cache_ref,
+        });
+        StylePipelines {
+            face_depth,
+            line_always,
+            hidden_line,
+        }
+    }
 }
 
 /// GPU-Ressourcen des Viewports. Liegen in `egui_wgpu::CallbackResources`.
@@ -1305,6 +1494,10 @@ pub struct GpuScene {
     analysis_hold_for_tests: Option<Mutex<std::sync::mpsc::Receiver<()>>>,
     /// Querschnitts-Pipelines, im ersten Bild mit Schnitt gebaut.
     cap_pipelines: Option<CapPipelines>,
+    /// Pipelines der Darstellungsstile, im ersten Bild mit einem Stil außer der Vorgabe gebaut.
+    style_pipelines: Option<StylePipelines>,
+    /// Darstellungsstil dieses Bildes ([`ViewportCallback::style`]).
+    style: VisualStyle,
     /// Pipeline-Cache auf der Platte (nur Vulkan, [`PipelineCacheFile`]).
     pipeline_cache: Option<PipelineCacheFile>,
     uniform_buffer: wgpu::Buffer,
@@ -1313,6 +1506,8 @@ pub struct GpuScene {
     face_index_buffer: Option<wgpu::Buffer>,
     line_vertex_buffer: Option<wgpu::Buffer>,
     line_vertex_count: u32,
+    /// Verdeckte Kanten ([`HiddenLineVertex`]): dieselben Strecken wie `line_vertex_buffer`.
+    hidden_line_buffer: Option<wgpu::Buffer>,
     /// Raster und Achsen: ändern sich mit der Kamera, daher je Bild beschrieben.
     grid_vertex_buffer: Option<wgpu::Buffer>,
     grid_capacity: u32,
@@ -1706,6 +1901,7 @@ impl GpuScene {
                 section: [0.0; 4],
                 section_on: 0.0,
                 _pad2: [0.0; 3],
+                viewport_px: [1.0, 1.0, 0.0, 0.0],
             }),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::UNIFORM,
         });
@@ -1822,13 +2018,7 @@ impl GpuScene {
                         topology,
                         ..Default::default()
                     },
-                    depth_stencil: Some(wgpu::DepthStencilState {
-                        format: DEPTH_FORMAT,
-                        depth_write_enabled: Some(false),
-                        depth_compare: Some(depth_compare),
-                        stencil: no_stencil(),
-                        bias: wgpu::DepthBiasState::default(),
-                    }),
+                    depth_stencil: Some(line_depth_stencil(depth_compare)),
                     multisample,
                     multiview_mask: None,
                     cache: cache_ref,
@@ -1936,6 +2126,8 @@ impl GpuScene {
             analysis_hold_for_tests: None,
             analysis_panic_group_for_tests: None,
             cap_pipelines: None,
+            style_pipelines: None,
+            style: VisualStyle::default(),
             pipeline_cache,
             uniform_buffer,
             bind_group,
@@ -1943,6 +2135,7 @@ impl GpuScene {
             face_index_buffer: None,
             line_vertex_buffer: None,
             line_vertex_count: 0,
+            hidden_line_buffer: None,
             grid_vertex_buffer: None,
             grid_capacity: 0,
             grid_vertex_count: 0,
@@ -2363,6 +2556,11 @@ impl GpuScene {
             bytemuck::cast_slice(&scene.line_vertices),
             wgpu::BufferUsages::VERTEX,
         );
+        let hidden_line_buffer = buffer(
+            "planora-hidden-line-vertices",
+            bytemuck::cast_slice(&hidden_line_vertices(&scene.line_vertices)),
+            wgpu::BufferUsages::VERTEX,
+        );
 
         // Ohne passende Puffer bzw. bei nicht darstellbarer Anzahl wird der Teil nicht gezeichnet.
         match (
@@ -2385,10 +2583,13 @@ impl GpuScene {
             (Some(lvb), Ok(count)) => {
                 self.line_vertex_buffer = Some(lvb);
                 self.line_vertex_count = count;
+                // Verdeckte Kanten nur zusammen mit den sichtbaren (gleiche Eckenzahl).
+                self.hidden_line_buffer = hidden_line_buffer;
             }
             _ => {
                 self.line_vertex_buffer = None;
                 self.line_vertex_count = 0;
+                self.hidden_line_buffer = None;
             }
         }
         if !too_large.is_empty() {
@@ -2417,6 +2618,7 @@ impl GpuScene {
             section: cb.section.map_or([0.0; 4], |s| s.plane),
             section_on: if cb.section.is_some() { 1.0 } else { 0.0 },
             _pad2: [0.0; 3],
+            viewport_px: [cb.viewport_px[0], cb.viewport_px[1], 0.0, 0.0],
         };
         queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
         if self.uploaded_version != Some(cb.scene_version) {
@@ -2425,6 +2627,10 @@ impl GpuScene {
         }
         if cb.section.is_some() {
             self.ensure_caps(device);
+        }
+        self.style = cb.style;
+        if style_needs_pipelines(cb.style) {
+            self.ensure_style(device);
         }
         // Die Analyse-Pipelines kommen je Gruppe aus dem Hintergrund ([`GpuScene::install`]);
         // der Faden baut die gewünschten Arten zuerst. Bis eine Gruppe da ist, zeichnet das Bild
@@ -2622,6 +2828,21 @@ impl GpuScene {
         }
         let cache = self.pipeline_cache.as_ref().map(|c| &c.cache);
         self.cap_pipelines = Some(self.lazy_source.build_caps(device, cache));
+        self.save_pipeline_cache();
+    }
+
+    /// Baut die Pipelines der Darstellungsstile, falls noch nicht da ([`StylePipelines`]).
+    pub fn ensure_style(&mut self, device: &wgpu::Device) {
+        if self.style_pipelines.is_some() {
+            return;
+        }
+        let cache = self.pipeline_cache.as_ref().map(|c| &c.cache);
+        self.style_pipelines = Some(self.lazy_source.build_style(device, cache));
+        self.save_pipeline_cache();
+    }
+
+    /// Schreibt den Pipeline-Cache nach einem späten Bau auf die Platte.
+    fn save_pipeline_cache(&self) {
         // Die Datei schreibt ein kurzer Faden, nie das Bild.
         if let Some(file) = self.pipeline_cache.clone() {
             let spawned = std::thread::Builder::new()
@@ -2858,11 +3079,28 @@ impl GpuScene {
 
     fn paint(&self, render_pass: &mut wgpu::RenderPass<'_>) {
         render_pass.set_bind_group(0, &self.bind_group, &[]);
+        // Darstellungsstil (Spec §5.6); fehlen seine Pipelines (nie nach `update`), wie die
+        // Vorgabe.
+        let style = self.style_pipelines.as_ref();
+        let style_kind = if style.is_none() && style_needs_pipelines(self.style) {
+            VisualStyle::default()
+        } else {
+            self.style
+        };
+        // Drahtgitter: Flächen nur in die Tiefe, keine Analyse färbt sie.
+        let face_pipeline = match style {
+            Some(p) if !style_kind.faces_colored() => &p.face_depth,
+            _ => &self.face_pipeline,
+        };
+        let analysis_on = style_kind.faces_colored();
         // Analysierte Körper zeichnet nur die Analyse, und nur wenn sie hochgeladen ist und die
         // Pipeline ihrer Gruppe da ist ([`GpuScene::plan_analysis`]).
-        let analysed = analysed_for_paint(self.analysis.is_some(), &self.analysis_painted);
+        let analysed = analysed_for_paint(
+            analysis_on && self.analysis.is_some(),
+            &self.analysis_painted,
+        );
         if let (Some(vb), Some(ib)) = (&self.face_vertex_buffer, &self.face_index_buffer) {
-            render_pass.set_pipeline(&self.face_pipeline);
+            render_pass.set_pipeline(face_pipeline);
             render_pass.set_vertex_buffer(0, vb.slice(..));
             render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
             for range in face_ranges_for(&self.bodies, analysed) {
@@ -2870,6 +3108,7 @@ impl GpuScene {
             }
         }
         if let Some(a) = &self.analysis
+            && analysis_on
             && !self.analysis_plan.is_empty()
         {
             render_pass.set_bind_group(1, &a.bind_group, &[]);
@@ -2926,8 +3165,22 @@ impl GpuScene {
             render_pass.set_vertex_buffer(0, gvb.slice(..));
             render_pass.draw(0..self.grid_vertex_count, 0..1);
         }
-        if let Some(lvb) = &self.line_vertex_buffer {
-            render_pass.set_pipeline(&self.line_pipeline);
+        // Verdeckte Kanten gestrichelt vor den sichtbaren (`Greater`: nur hinter den Flächen).
+        if let (Some(p), Some(hvb), HiddenEdges::Dashed) =
+            (style, &self.hidden_line_buffer, style_kind.hidden_edges())
+        {
+            render_pass.set_pipeline(&p.hidden_line);
+            render_pass.set_vertex_buffer(0, hvb.slice(..));
+            render_pass.draw(0..self.line_vertex_count, 0..1);
+        }
+        // Sichtbare Kanten; im Drahtgitter ohne Tiefenprüfung, dann sind auch die verdeckten
+        // durchgezogen da.
+        if let (Some(lvb), true) = (&self.line_vertex_buffer, style_kind.visible_edges()) {
+            let pipeline = match style {
+                Some(p) if style_kind.hidden_edges() == HiddenEdges::Solid => &p.line_always,
+                _ => &self.line_pipeline,
+            };
+            render_pass.set_pipeline(pipeline);
             render_pass.set_vertex_buffer(0, lvb.slice(..));
             render_pass.draw(0..self.line_vertex_count, 0..1);
         }
@@ -3266,6 +3519,11 @@ pub struct ViewportCallback {
     pub overlay: OverlayDraw,
     /// Analysen (Zebra) der Modellansicht; `None` = keine, alle Körper über den Flächenweg.
     pub analysis: Option<AnalysisDraw>,
+    /// Darstellungsstil (TP 8, Spec §5.6): Flächen, sichtbare und verdeckte Kanten der Körper.
+    pub style: VisualStyle,
+    /// Größe des Callback-Rechtecks in physischen Pixeln (Breite, Höhe); der Strichabstand der
+    /// verdeckten Kanten rechnet damit. `prepare` kennt das Rechteck nicht, darum hier.
+    pub viewport_px: [f32; 2],
 }
 
 impl egui_wgpu::CallbackTrait for ViewportCallback {
@@ -3745,8 +4003,9 @@ mod tests {
 
     #[test]
     fn uniforms_match_the_wgsl_layout() {
-        // mat4 (64) + vec4 (16) + vec4 (16) + vec4 Auge (16) + f32 (auf 16) + vec4 + f32 (auf 16).
-        assert_eq!(std::mem::size_of::<super::Uniforms>(), 160);
+        // mat4 (64) + vec4 (16) + vec4 (16) + vec4 Auge (16) + f32 (auf 16) + vec4 + f32 (auf 16)
+        // + vec4 Bildgröße.
+        assert_eq!(std::mem::size_of::<super::Uniforms>(), 176);
     }
 
     /// Die Uniform-Struktur ist ein Vielfaches von 16 Byte, und ihre Felder liegen dort, wo WGSL
@@ -3761,6 +4020,7 @@ mod tests {
         assert_eq!(offset_of!(super::Uniforms, slice_on), 112);
         assert_eq!(offset_of!(super::Uniforms, section), 128);
         assert_eq!(offset_of!(super::Uniforms, section_on), 144);
+        assert_eq!(offset_of!(super::Uniforms, viewport_px), 160);
         let module = naga::front::wgsl::parse_str(&super::viewport_shader_source()).unwrap();
         let (_, ty) = module
             .types
@@ -3784,6 +4044,91 @@ mod tests {
         assert_eq!(at("slice_on"), offset_of!(super::Uniforms, slice_on));
         assert_eq!(at("section"), offset_of!(super::Uniforms, section));
         assert_eq!(at("section_on"), offset_of!(super::Uniforms, section_on));
+        assert_eq!(at("viewport_px"), offset_of!(super::Uniforms, viewport_px));
+    }
+
+    /// Strichmuster und Dämpfung der verdeckten Kanten stehen im Shader wie in `style.rs`.
+    #[test]
+    fn shader_hidden_edge_constants_match_cpu() {
+        let source = super::viewport_shader_source();
+        for (name, value) in [
+            ("HIDDEN_DASH_PX", crate::HIDDEN_DASH_PX),
+            ("HIDDEN_GAP_PX", crate::HIDDEN_GAP_PX),
+            ("HIDDEN_ALPHA", crate::HIDDEN_ALPHA),
+        ] {
+            let line = format!("const {name}: f32 = {value:?};");
+            assert!(source.contains(&line), "shader.wgsl braucht `{line}`");
+        }
+    }
+
+    /// Je Strecke zwei Ecken, jede mit dem anderen Endpunkt; gerade Ecken sind Anfänge.
+    #[test]
+    fn hidden_line_vertices_pair_each_end_with_the_other() {
+        use crate::LineVertex;
+        let v = |x: f32, c: f32| LineVertex {
+            position: [x, 0.0, 0.0],
+            color: [c, 0.0, 0.0, 1.0],
+        };
+        let out =
+            super::hidden_line_vertices(&[v(1.0, 0.1), v(2.0, 0.2), v(3.0, 0.3), v(4.0, 0.4)]);
+        assert_eq!(out.len(), 4);
+        assert_eq!(
+            (out[0].pos[0], out[0].other[0], out[0].color[0]),
+            (1.0, 2.0, 0.1)
+        );
+        assert_eq!(
+            (out[1].pos[0], out[1].other[0], out[1].color[0]),
+            (2.0, 1.0, 0.2)
+        );
+        assert_eq!((out[2].pos[0], out[2].other[0]), (3.0, 4.0));
+        assert_eq!((out[3].pos[0], out[3].other[0]), (4.0, 3.0));
+        // Attribute 0 => Float32x3, 1 => Float32x3, 2 => Float32x4.
+        assert_eq!(std::mem::offset_of!(super::HiddenLineVertex, other), 12);
+        assert_eq!(std::mem::offset_of!(super::HiddenLineVertex, color), 24);
+        assert_eq!(std::mem::size_of::<super::HiddenLineVertex>(), 40);
+    }
+
+    /// Tiefe der Stil-Pipelines (Spec §5.6): Flächen im Drahtgitter nur Tiefe wie die Flächen,
+    /// Kanten nicht schreibend, verdeckte nur hinter den Flächen, Drahtgitter ohne Prüfung.
+    #[test]
+    fn style_pipelines_depth_and_colour() {
+        use egui_wgpu::wgpu::{ColorWrites, CompareFunction, TextureFormat};
+        for compare in [
+            CompareFunction::LessEqual,
+            CompareFunction::Always,
+            CompareFunction::Greater,
+        ] {
+            let state = super::line_depth_stencil(compare);
+            assert_eq!(state.format, super::DEPTH_FORMAT);
+            assert_eq!(state.depth_write_enabled, Some(false));
+            assert_eq!(state.depth_compare, Some(compare));
+            assert!(!state.stencil.is_enabled());
+        }
+        let face = super::face_depth_stencil();
+        assert_eq!(face.depth_write_enabled, Some(true));
+        assert_eq!(face.depth_compare, Some(CompareFunction::Less));
+        let target = super::face_depth_target(TextureFormat::Bgra8Unorm);
+        assert_eq!(target.write_mask, ColorWrites::empty());
+    }
+
+    /// Nur Stile mit Drahtgitter oder gestrichelten Kanten brauchen eigene Pipelines; die
+    /// Vorgabe zeichnet wie bisher.
+    #[test]
+    fn only_non_default_styles_need_pipelines() {
+        use crate::VisualStyle::*;
+        let need: Vec<_> = crate::VisualStyle::ALL
+            .into_iter()
+            .filter(|s| super::style_needs_pipelines(*s))
+            .collect();
+        assert_eq!(
+            need,
+            [
+                ShadedHiddenEdges,
+                Wireframe,
+                WireframeHiddenEdges,
+                WireframeVisibleEdges
+            ]
+        );
     }
 
     /// Der Eckpunkt der Flächen trägt den Glanz als viertes Attribut hinter der Farbe.

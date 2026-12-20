@@ -233,6 +233,8 @@ fn frame(
         }),
         overlay: Default::default(),
         analysis: None,
+        style: VisualStyle::default(),
+        viewport_px: [SIZE as f32, SIZE as f32],
     }
 }
 

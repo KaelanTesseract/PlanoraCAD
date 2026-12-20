@@ -15,6 +15,8 @@ struct Uniforms {
     // section_on > 0,5. Lage wie in `gpu.rs`.
     section: vec4<f32>,
     section_on: f32,
+    // Größe des Bildes in physischen Pixeln (x, y); Strichmuster der verdeckten Kanten.
+    viewport_px: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;

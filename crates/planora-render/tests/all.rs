@@ -66,6 +66,8 @@ mod slice;
 mod stroke;
 #[path = "viewcube_regions.rs"]
 mod viewcube_regions;
+#[path = "visual_style_gpu.rs"]
+mod visual_style_gpu;
 #[path = "world_stroke.rs"]
 mod world_stroke;
 #[path = "world_stroke_gpu_timing.rs"]

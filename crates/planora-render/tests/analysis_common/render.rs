@@ -206,6 +206,8 @@ pub fn render_analysis_mode(mode: u32, source: &str) -> Vec<u8> {
             params: vec![reference_params(mode, cam)],
             access: (mode == 6).then(|| scene.access.clone()),
         }),
+        style: planora_render::VisualStyle::default(),
+        viewport_px: [size as f32, size as f32],
     };
     let texture = |label: &str, format, samples, usage| {
         device.create_texture(&wgpu::TextureDescriptor {

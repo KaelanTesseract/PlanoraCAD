@@ -62,6 +62,57 @@ fn fs_line(input: LineOut) -> @location(0) vec4<f32> {
     return input.color;
 }
 
+// Verdeckte Kanten (TP 8, Darstellungsstile): gestrichelt und gedämpft, 1 px breit. Gezeichnet
+// mit `depth_compare: Greater`, also nur hinter den Flächen. Muss zu `style.rs` passen (Test in
+// `gpu.rs`).
+const HIDDEN_DASH_PX: f32 = 6.0;
+const HIDDEN_GAP_PX: f32 = 4.0;
+const HIDDEN_ALPHA: f32 = 0.5;
+
+struct HiddenLineOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) color: vec4<f32>,
+    @location(1) world: vec3<f32>,
+    // Abstand vom Streckenanfang in Bildschirmpixeln; linear im Bild, nicht perspektivisch.
+    @location(2) @interpolate(linear) along: f32,
+};
+
+// Je Strecke zwei Ecken hintereinander (Linienliste ohne Index): gerade Ecken sind Anfänge.
+// Jede Ecke kennt den anderen Endpunkt und rechnet so die Länge der Strecke im Bild.
+@vertex
+fn vs_hidden_line(
+    @builtin(vertex_index) index: u32,
+    @location(0) position: vec3<f32>,
+    @location(1) other: vec3<f32>,
+    @location(2) color: vec4<f32>,
+) -> HiddenLineOut {
+    var out: HiddenLineOut;
+    let c0 = u.view_proj * vec4<f32>(position, 1.0);
+    let c1 = u.view_proj * vec4<f32>(other, 1.0);
+    // Ortho: w = 1. Perspektive: Ecken hinter dem Auge schneidet die GPU ab; hier nur keine
+    // Division durch 0.
+    let half_px = u.viewport_px.xy * 0.5;
+    let s0 = c0.xy / max(c0.w, 1e-6) * half_px;
+    let s1 = c1.xy / max(c1.w, 1e-6) * half_px;
+    out.clip = c0;
+    out.color = color;
+    out.world = position;
+    out.along = select(length(s1 - s0), 0.0, (index & 1u) == 0u);
+    return out;
+}
+
+@fragment
+fn fs_hidden_line(input: HiddenLineOut) -> @location(0) vec4<f32> {
+    if clipped(input.world) {
+        discard;
+    }
+    let period = HIDDEN_DASH_PX + HIDDEN_GAP_PX;
+    if input.along - period * floor(input.along / period) > HIDDEN_DASH_PX {
+        discard;
+    }
+    return vec4<f32>(input.color.rgb, input.color.a * HIDDEN_ALPHA);
+}
+
 // Überlagerung der Kollisionsergebnisse (10d): Farbe unverändert, kein Slice.
 @fragment
 fn fs_overlay(input: LineOut) -> @location(0) vec4<f32> {

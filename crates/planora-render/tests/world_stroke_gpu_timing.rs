@@ -148,6 +148,8 @@ fn world_strokes_gpu_time() {
         section: None,
         overlay: Default::default(),
         analysis: None,
+        style: VisualStyle::default(),
+        viewport_px: [W as f32, H as f32],
     };
 
     let mut resources = egui_wgpu::CallbackResources::default();

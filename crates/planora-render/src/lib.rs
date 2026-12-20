@@ -13,6 +13,7 @@ mod pick_bvh;
 pub mod protokoll;
 mod scene;
 mod stroke;
+mod style;
 mod viewcube;
 pub mod world_stroke;
 
@@ -42,6 +43,7 @@ pub use stroke::{
     StrokeVertex, StrokeView, ortho_stroke_bias, push_fill, push_stroke, push_stroke_phased,
     section_plane, slice_cuts, slice_plane, stroke_alpha,
 };
+pub use style::{HIDDEN_ALPHA, HIDDEN_DASH_PX, HIDDEN_GAP_PX, HiddenEdges, VisualStyle};
 pub use viewcube::{
     CubePiece, CubeRegion, INSET, ISO_VIEW, ViewFace, all_regions, cube_pieces_visible,
     current_region, face_text_frame, pieces_hit_test,
