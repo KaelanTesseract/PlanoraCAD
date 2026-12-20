@@ -1,9 +1,9 @@
 //! Mehrere offene Dokumente (Tabs) mit Speichern, Öffnen, Versionen und Autosicherung. Die
 //! Logik kennt keine Oberfläche; die Fenster dazu stehen in `tabs.rs`, `prompts.rs` und den Panels.
 
-use crate::axis_dialog::AxisDialog;
 use crate::blend_dialog::BlendDialog;
 use crate::boolean_dialog::BooleanDialog;
+use crate::construct_dialog::ConstructDialog;
 use crate::create_dialog::CreateDialog;
 use crate::drawing_dialog::NewDrawingDialog;
 use crate::export_dialog::ExportDialog;
@@ -16,7 +16,6 @@ use crate::insert::svg_dialog::SvgDialog;
 use crate::keymap::Keymap;
 use crate::parameter_dialog::ParameterDialog;
 use crate::places::{FavoriteChange, Places};
-use crate::plane_dialog::PlaneDialog;
 use crate::state::{AppState, redo_failed, undo_failed};
 use crate::step_import_dialog::StepImportDialog;
 use crate::undo_labels::describe_change;
@@ -103,10 +102,9 @@ pub struct DocTab {
     pub boolean_dialog: Option<BooleanDialog>,
     pub feature_dialog: Option<FeatureDialog>,
     pub blend_dialog: Option<BlendDialog>,
-    /// Fenster einer Konstruktionsebene (Skizzen 6, Menü „Konstruieren“, auch „Bearbeiten“).
-    pub plane_dialog: Option<PlaneDialog>,
-    /// Fenster einer Konstruktionsachse (TP 5c, Menü „Konstruieren“, auch „Bearbeiten“).
-    pub axis_dialog: Option<AxisDialog>,
+    /// Fenster „Konstruktionsgeometrie“ (Ebenen und Achsen, Menü „Konstruieren“, auch
+    /// „Bearbeiten“; TP 7).
+    pub construct_dialog: Option<ConstructDialog>,
     pub export_dialog: Option<ExportDialog>,
     pub import_dialog: Option<ImportDialog>,
     /// Fenster „STEP importieren“.
@@ -245,8 +243,7 @@ impl DocTab {
             boolean_dialog: None,
             feature_dialog: None,
             blend_dialog: None,
-            plane_dialog: None,
-            axis_dialog: None,
+            construct_dialog: None,
             export_dialog: None,
             import_dialog: None,
             step_import_dialog: None,
@@ -617,11 +614,7 @@ impl DocTab {
                 .as_ref()
                 .is_some_and(|d| d.feature() == e.step)
             || self
-                .plane_dialog
-                .as_ref()
-                .is_some_and(|d| d.editing() == Some(e.step))
-            || self
-                .axis_dialog
+                .construct_dialog
                 .as_ref()
                 .is_some_and(|d| d.editing() == Some(e.step))
             || self
@@ -650,11 +643,7 @@ impl DocTab {
                 .as_ref()
                 .is_some_and(|d| d.feature() == e.step)
             || self
-                .plane_dialog
-                .as_ref()
-                .is_some_and(|d| d.editing() == Some(e.step))
-            || self
-                .axis_dialog
+                .construct_dialog
                 .as_ref()
                 .is_some_and(|d| d.editing() == Some(e.step))
             || self
@@ -671,10 +660,7 @@ impl DocTab {
             return false;
         }
         self.feature_dialog = None;
-        if self.plane_dialog.take().is_some() {
-            PlaneDialog::finish(&mut self.state);
-        }
-        self.close_axis_dialog();
+        self.close_construct_dialog();
         if let Some(mut d) = self.canvas_dialog.take() {
             d.cancel();
             CanvasDialog::finish(&mut self.state);
@@ -1124,17 +1110,12 @@ impl DocTab {
     pub fn after_parameter_change(&mut self) {
         self.observe_history(false);
         let edit_plane = self
-            .plane_dialog
+            .construct_dialog
             .as_ref()
-            .is_some_and(|d| d.editing().is_some())
-            || self
-                .axis_dialog
-                .as_ref()
-                .is_some_and(|d| d.editing().is_some());
+            .is_some_and(|d| d.editing().is_some());
         if self.feature_dialog.take().is_some() || edit_plane {
             if edit_plane {
-                self.plane_dialog = None;
-                self.axis_dialog = None;
+                self.construct_dialog = None;
                 self.state.plane_pick = None;
             }
             self.state.info = Some(crate::parameter_dialog::dialog_closed());
@@ -1143,11 +1124,11 @@ impl DocTab {
         self.settle_edit_marker();
     }
 
-    /// Schließt das Fenster einer Konstruktionsachse (falls offen) und gibt Ansicht und Browser
+    /// Schließt das Fenster „Konstruktionsgeometrie“ (falls offen) und gibt Ansicht und Browser
     /// wieder frei; es bleibt nichts zurück.
-    pub fn close_axis_dialog(&mut self) {
-        if self.axis_dialog.take().is_some() {
-            AxisDialog::finish(&mut self.state);
+    pub fn close_construct_dialog(&mut self) {
+        if self.construct_dialog.take().is_some() {
+            ConstructDialog::finish(&mut self.state);
         }
     }
 
@@ -1185,10 +1166,7 @@ impl DocTab {
         } else if self.state.pending_pick.is_none() {
             return;
         }
-        if self.plane_dialog.take().is_some() {
-            PlaneDialog::finish(&mut self.state);
-        }
-        self.close_axis_dialog();
+        self.close_construct_dialog();
         if self.blend_dialog.is_some() {
             self.close_blend_dialog();
         }
@@ -1230,10 +1208,7 @@ impl DocTab {
                 self.feature_dialog = None;
                 self.close_blend_dialog();
                 self.state.cancel_pending_pick();
-                if self.plane_dialog.take().is_some() {
-                    PlaneDialog::finish(&mut self.state);
-                }
-                self.close_axis_dialog();
+                self.close_construct_dialog();
                 if self.dxf_dialog.take().is_some() {
                     DxfDialog::finish(&mut self.state);
                 }
@@ -1247,22 +1222,13 @@ impl DocTab {
             }
             return;
         }
-        if let Some(d) = PlaneDialog::edit(&self.state, id) {
+        if let Some(d) = ConstructDialog::edit(&self.state, id) {
+            // Ebenen und Achsen bearbeitet das Fenster „Konstruktionsgeometrie“.
             self.feature_dialog = None;
             self.close_blend_dialog();
             self.state.cancel_pending_pick();
-            self.close_axis_dialog();
-            self.plane_dialog = Some(d);
-        } else if let Some(d) = AxisDialog::edit(&self.state, id) {
-            // Die Achse hat wie die Ebene ein eigenes Fenster; ein Ebenen-Fenster schließt.
-            self.feature_dialog = None;
-            self.close_blend_dialog();
-            self.state.cancel_pending_pick();
-            if self.plane_dialog.take().is_some() {
-                PlaneDialog::finish(&mut self.state);
-            }
-            self.close_axis_dialog();
-            self.axis_dialog = Some(d);
+            self.close_construct_dialog();
+            self.construct_dialog = Some(d);
         } else {
             // Ein noch offenes Bearbeiten-Fenster mit Profilwahl wird ersetzt: vorher schließen
             // (Griffe, Vorschau, Marker des alten Features).
@@ -1301,8 +1267,7 @@ impl DocTab {
             || self.boolean_dialog.is_some()
             || self.feature_dialog.is_some()
             || self.blend_dialog.is_some()
-            || self.plane_dialog.is_some()
-            || self.axis_dialog.is_some()
+            || self.construct_dialog.is_some()
             || self.export_dialog.is_some()
             || self.import_dialog.is_some()
             || self.step_import_dialog.is_some()
@@ -1326,8 +1291,7 @@ impl DocTab {
         self.boolean_dialog = None;
         self.feature_dialog = None;
         self.blend_dialog = None;
-        self.plane_dialog = None;
-        self.axis_dialog = None;
+        self.construct_dialog = None;
         self.state.plane_pick = None;
         self.state.cancel_pending_pick();
         self.section_dialog = None;

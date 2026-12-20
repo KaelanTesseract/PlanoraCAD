@@ -41,19 +41,8 @@ pub const DIALOG_KEYS: &[&str] = &[
     "edit_fillet",
     "edit_chamfer",
     "edit_feature",
-    // Konstruktionsebenen (`plane_dialog`), je Befehl
-    "plane_offset",
-    "plane_angle",
-    "plane_tangent",
-    "plane_mid",
-    "plane_three_points",
-    // Konstruktionsachsen (`axis_dialog`), je Befehl
-    "axis_revolved",
-    "axis_perp_at_point",
-    "axis_two_planes",
-    "axis_two_points",
-    "axis_edge",
-    "axis_perp_to_face",
+    // Konstruktionsgeometrie (`construct_dialog`, TP 7): Ebenen und Achsen in einem Fenster
+    "construct",
     // Prüfen → Messen (10a)
     "measure",
     // Bearbeiten → Physisches Material (10b) und sein Fenster „Kopieren und bearbeiten“

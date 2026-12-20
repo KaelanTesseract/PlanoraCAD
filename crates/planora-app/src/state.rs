@@ -4618,13 +4618,13 @@ impl AppState {
         Ok(())
     }
 
-    /// Ändert die Konstruktionsebene `id` auf `def` mit `formulas` (Fenster „Bearbeiten“): ein
-    /// Schritt. Lässt sich die Ebene danach nicht berechnen, steht der Grund in `message` und im
-    /// Baum; das gilt trotzdem als übernommen.
+    /// Ändert die Konstruktionsebene `id` auf `pf` (Definition, Versatz, Größe) mit `formulas`
+    /// (Fenster „Bearbeiten“): ein Schritt. Lässt sich die Ebene danach nicht berechnen, steht der
+    /// Grund in `message` und im Baum; das gilt trotzdem als übernommen.
     pub fn update_plane(
         &mut self,
         id: FeatureId,
-        def: PlaneDef,
+        pf: planora_feature::planes::PlaneFeature,
         formulas: Formulas,
     ) -> Result<(), String> {
         if !self
@@ -4635,7 +4635,7 @@ impl AppState {
             return self.fail(tr!("state-plane-not-found"));
         }
         self.end_sketch_for(None)?;
-        let kind = FeatureKind::Plane(planora_feature::planes::PlaneFeature::new(def));
+        let kind = FeatureKind::Plane(pf);
         if let Err(e) = self
             .document
             .update_with_formulas(id, |k| *k = kind, formulas)

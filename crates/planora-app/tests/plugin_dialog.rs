@@ -2070,25 +2070,50 @@ fn edit_window_with_plugin_dialog() {
 fn plane_window_with_plugin_dialog() {
     use planora_app::plane_dialog::PlaneCommand;
     let (mut ws, ctx) = modellrecht_arbeitsbereich("ebenen-fenster");
-    planora_app::app::open_plane(&mut ws, PlaneCommand::Offset);
+    planora_app::app::open_construct(
+        &mut ws,
+        planora_app::construct_dialog::ConstructMethod::Plane(PlaneCommand::Offset),
+    );
     let tab = ws.active_tab_mut();
-    assert!(tab.plane_dialog.is_some());
-    let mut d = tab.plane_dialog.take().unwrap();
+    assert!(
+        tab.construct_dialog
+            .as_ref()
+            .and_then(planora_app::construct_dialog::ConstructDialog::plane)
+            .is_some()
+    );
+    let mut d = tab
+        .construct_dialog
+        .take()
+        .and_then(planora_app::construct_dialog::ConstructDialog::into_plane)
+        .unwrap();
     let _ = d.sync(&mut tab.state);
-    tab.plane_dialog = Some(d);
+    tab.construct_dialog = Some(d.into());
     assert!(
         tab.state.plane_pick.is_some(),
         "Auswahl des Ebenen-Fensters"
     );
     bild(&mut ws, &ctx, vec![]);
-    assert!(ws.active_tab().plane_dialog.is_some(), "läuft weiter");
+    assert!(
+        ws.active_tab()
+            .construct_dialog
+            .as_ref()
+            .and_then(planora_app::construct_dialog::ConstructDialog::plane)
+            .is_some(),
+        "läuft weiter"
+    );
     ws.plugins.dialogs[0].picking = Some("skizze".into());
     bild(&mut ws, &ctx, vec![]);
     bild(&mut ws, &ctx, vec![]);
     let tab = ws.active_tab();
     assert!(tab.state.model_pick.is_some(), "Plug-in wählt");
     assert!(tab.state.plane_pick.is_none(), "Ebenenwahl zu Ende");
-    assert!(tab.plane_dialog.is_none(), "Ebenen-Fenster zu");
+    assert!(
+        tab.construct_dialog
+            .as_ref()
+            .and_then(planora_app::construct_dialog::ConstructDialog::plane)
+            .is_none(),
+        "Ebenen-Fenster zu"
+    );
     assert_eq!(ws.plugins.dialogs[0].picking.as_deref(), Some("skizze"));
 }
 

@@ -1,7 +1,9 @@
-//! Fenster der Konstruktionsebenen (Skizzen 6, Menü „Konstruieren“): Versatzebene, Ebene unter
-//! Winkel, Mittelebene, Ebene durch drei Punkte und Tangentialebene wie in Autodesk Fusion.
+//! Felder der Konstruktionsebenen (Skizzen 6, Menü „Konstruieren“): Versatzebene, Ebene unter
+//! Winkel, Mittelebene, Ebene durch drei Punkte und Tangentialebene wie in Autodesk Fusion. Seit
+//! TP 7 zeigt sie das gemeinsame Fenster „Konstruktionsgeometrie“
+//! ([`crate::construct_dialog`]); dieses Modul liefert den Teil unter „Typ“ und „Methode“.
 //!
-//! Jedes Fenster hat Auswahlfelder (wie das Kantenfeld von „Verrunden“): Das aktive Feld nimmt
+//! Jede Methode hat Auswahlfelder (wie das Kantenfeld von „Verrunden“): Das aktive Feld nimmt
 //! den nächsten Klick in der 3D-Ansicht ([`AppState::plane_pick`], mit dem passenden
 //! [`PickFilter`]) oder im Ordner „Ursprung“ des Browsers. Abstand bzw. Winkel stehen in einem
 //! Formelfeld. Die Vorschau zeigt die Ebene in der Hervorhebungsfarbe, berechnet mit
@@ -10,14 +12,13 @@
 //! Werten einer bestehenden Ebene.
 
 use crate::browser::error_color;
-use crate::dialog::{Dialog, DialogSize};
 use crate::formula_field::{FormulaField, names_hint, resolve_kept, stored_text};
 use crate::keymap::Action;
 use crate::msg::{Msg, MsgArg};
 use crate::plane_grip::{GripShape, PlaneGrip};
 use crate::state::{AppState, MAX_COORD_MM, PickFilter};
 use planora_feature::planes::{
-    AxisRef, PlaneBase, PlaneDef, PlaneFeature, PointRef, StdAxis, compute_plane,
+    AxisRef, PlaneBase, PlaneDef, PlaneFeature, PlaneSize, PointRef, StdAxis, compute_plane,
 };
 use planora_feature::{
     AxisEdgeRef, EdgeRef, FaceRef, FeatureId, FeatureKind, FieldKey, Formulas, ParamUnit,
@@ -57,17 +58,6 @@ impl PlaneCommand {
             PlaneCommand::Mid => tr!("plane-cmd-mid"),
             PlaneCommand::ThreePoints => tr!("plane-cmd-three-points"),
             PlaneCommand::Tangent => tr!("plane-cmd-tangent"),
-        }
-    }
-
-    /// Platz zum Abdocken des Fensters (je Befehl, auch beim Bearbeiten).
-    pub fn dock_key(self) -> &'static str {
-        match self {
-            PlaneCommand::Offset => "plane_offset",
-            PlaneCommand::Angle => "plane_angle",
-            PlaneCommand::Mid => "plane_mid",
-            PlaneCommand::ThreePoints => "plane_three_points",
-            PlaneCommand::Tangent => "plane_tangent",
         }
     }
 
@@ -277,6 +267,14 @@ pub struct PlaneDialog {
     value: f64,
     formula: Option<String>,
     error: Option<Msg>,
+    /// Zusätzlicher Versatz und Größe der Ebene (TP 7): beim Bearbeiten aus dem Feature
+    /// übernommen, damit „OK“ sie nicht verliert. Die Felder dafür kommen mit Task 6/7.
+    offset: f64,
+    size: PlaneSize,
+    /// „Bis Objekt“ der Versatzebene (beim Bearbeiten übernommen, solange die Methode bleibt).
+    to: Option<PointRef>,
+    /// Ergebnis der letzten Vorschau ([`PlaneDialog::sync`]); `None` vor dem ersten Bild.
+    previewed: Option<Result<(), Msg>>,
 }
 
 /// Name eines Features für die Anzeige im Feld.
@@ -484,6 +482,10 @@ impl PlaneDialog {
             value: 0.0,
             formula: None,
             error: None,
+            offset: 0.0,
+            size: PlaneSize::Standard,
+            to: None,
+            previewed: None,
         }
     }
 
@@ -514,7 +516,58 @@ impl PlaneDialog {
             value,
             formula,
             error: None,
+            offset: pf.offset,
+            size: pf.size,
+            to: match &pf.def {
+                PlaneDef::Offset { to, .. } => to.clone(),
+                _ => None,
+            },
+            previewed: None,
         })
+    }
+
+    /// Wechselt die Methode (Fenster „Konstruktionsgeometrie“): Auswahlfelder gleicher Art am
+    /// gleichen Platz bleiben, die Zahl bleibt bei gleicher Einheit; das Übrige wird geleert.
+    /// Beim Bearbeiten bleibt die bearbeitete Ebene samt Versatz und Größe.
+    pub fn set_command(&mut self, command: PlaneCommand) {
+        if command == self.command {
+            return;
+        }
+        let slots =
+            crate::construct_dialog::keep_slots(self.command.slots(), &self.slots, command.slots());
+        let old_unit = self.command.number().map(|(_, u)| u);
+        let new_unit = command.number().map(|(_, u)| u);
+        if new_unit.is_none() || old_unit != new_unit {
+            let unit = new_unit.unwrap_or(ParamUnit::Length);
+            self.text = stored_text(0.0, None, unit, &Default::default());
+            self.value = 0.0;
+            self.formula = None;
+        }
+        if command != PlaneCommand::Offset {
+            self.to = None;
+        }
+        self.command = command;
+        self.active = crate::construct_dialog::first_empty(&slots);
+        self.slots = slots;
+        self.error = None;
+        self.previewed = None;
+    }
+
+    /// Inhalte aller Auswahlfelder (leer: `None`).
+    pub fn slot_values(&self) -> &[Option<SlotValue>] {
+        &self.slots
+    }
+
+    /// Setzt die Inhalte der Auswahlfelder (Typwechsel); das erste leere wird aktiv.
+    pub(crate) fn put_slots(&mut self, slots: Vec<Option<SlotValue>>) {
+        debug_assert_eq!(slots.len(), self.command.slots().len());
+        self.active = crate::construct_dialog::first_empty(&slots);
+        self.slots = slots;
+    }
+
+    /// Zusätzlicher Versatz der Ebene (mm) und ihre Größe.
+    pub fn offset_and_size(&self) -> (f64, PlaneSize) {
+        (self.offset, self.size)
     }
 
     /// Der Befehl des Fensters.
@@ -695,7 +748,7 @@ impl PlaneDialog {
             (PlaneCommand::Offset, [a]) => base(a).map(|base| PlaneDef::Offset {
                 base,
                 distance: number,
-                to: None,
+                to: self.to.clone(),
             }),
             (PlaneCommand::Angle, [SlotValue::Axis(axis)]) => Some(PlaneDef::Angle {
                 axis: axis.clone(),
@@ -721,10 +774,20 @@ impl PlaneDialog {
             .ok_or_else(|| crate::msg!("plane-slot-empty", slot = self.command.slot_label(0)))
     }
 
+    /// Das ganze Feature aus den Feldern: Definition samt Versatz und Größe.
+    pub fn feature(&self, state: &AppState) -> Result<(PlaneFeature, Formulas), Msg> {
+        let (def, formulas) = self.definition(state)?;
+        let pf = PlaneFeature {
+            def,
+            offset: self.offset,
+            size: self.size,
+        };
+        Ok((pf, formulas))
+    }
+
     /// Lage der Ebene aus den Feldern, rein berechnet (das Dokument bleibt unverändert).
     pub fn preview(&self, state: &AppState) -> Result<(PlaneDef, Frame), Msg> {
-        let (def, _) = self.definition(state)?;
-        let pf = PlaneFeature::new(def);
+        let (pf, _) = self.feature(state)?;
         let frame = compute_plane(
             &state.document,
             &pf,
@@ -751,17 +814,17 @@ impl PlaneDialog {
     }
 
     fn ok_msg(&self, state: &mut AppState) -> Result<FeatureId, Msg> {
-        let (def, formulas) = self.definition(state)?;
+        let (pf, formulas) = self.feature(state)?;
         self.preview(state)?;
         match &self.editing {
-            None => state.add_plane_with(def, formulas).map_err(Msg::Raw),
+            None => state.add_plane_with(pf.def, formulas).map_err(Msg::Raw),
             Some(e) => {
                 let current = state.document.feature(e.id).map(|f| f.version());
                 if current != Some(e.version) {
                     return Err(crate::feature_dialog::stale_message());
                 }
                 state
-                    .update_plane(e.id, def, formulas)
+                    .update_plane(e.id, pf, formulas)
                     .map(|()| e.id)
                     .map_err(Msg::Raw)
             }
@@ -816,6 +879,7 @@ impl PlaneDialog {
             grip,
             second: None,
         });
+        self.previewed = Some(result.as_ref().map(|_| ()).map_err(Clone::clone));
         result
     }
 
@@ -839,115 +903,68 @@ impl PlaneDialog {
         self.error = None;
     }
 
-    /// Zeigt das Fenster; `true`, solange es offen bleiben soll.
-    pub fn show(&mut self, ctx: &egui::Context, state: &mut AppState) -> bool {
-        // Hat Esc in diesem Bild nur einen Zug am Griff abgebrochen, bleibt das Fenster offen.
-        let esc_taken = state
-            .plane_pick
-            .and_then(|p| p.grip)
-            .is_some_and(|g| g.esc_taken);
-        let preview = self.sync(state);
-        let mut open = true;
-        let (mut ok, mut cancel) = (false, false);
+    /// Felder der Methode im Fenster „Konstruktionsgeometrie“ (Auswahlfelder, Zahl, Meldungen);
+    /// Rahmen, OK und Abbrechen zeichnet [`crate::construct_dialog::ConstructDialog::show`].
+    /// Die Vorschau kommt aus dem letzten [`PlaneDialog::sync`].
+    pub fn body_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        state: &AppState,
+    ) -> crate::construct_dialog::BodyOut {
         let scope = state.document.param_scope();
         let mut field_error = None;
         let mut field_enter = false;
-        let id = egui::Id::unique(("plane_dialog", self.editing()));
-        Dialog::new(self.title(), DialogSize::Normal)
-            .dock_key(self.command.dock_key())
-            .id(id)
-            .open(&mut open)
-            .show(ctx, |ui| {
-                if self.editing.is_some() {
-                    ui.weak(self.command.label());
-                    ui.add_space(4.0);
-                }
-                egui::Grid::new(("plane_slots", self.editing()))
-                    .num_columns(2)
-                    .show(ui, |ui| {
-                        for (i, kind) in self.command.slots().iter().enumerate() {
-                            ui.label(self.command.slot_label(i));
-                            ui.horizontal(|ui| {
-                                let text = self.slots[i]
-                                    .as_ref()
-                                    .map_or_else(|| kind.prompt(), |v| describe(state, v));
-                                if ui.selectable_label(self.active == i, text).clicked() {
-                                    self.active = i;
-                                }
-                                self.extra_choices(ui, i, *kind);
-                            });
-                            ui.end_row();
+        egui::Grid::new(("plane_slots", self.editing()))
+            .num_columns(2)
+            .show(ui, |ui| {
+                for (i, kind) in self.command.slots().iter().enumerate() {
+                    ui.label(self.command.slot_label(i));
+                    ui.horizontal(|ui| {
+                        let text = self.slots[i]
+                            .as_ref()
+                            .map_or_else(|| kind.prompt(), |v| describe(state, v));
+                        if ui.selectable_label(self.active == i, text).clicked() {
+                            self.active = i;
                         }
-                        if let (Some(label), Some((_, unit))) =
-                            (self.number_label(), self.command.number())
-                        {
-                            ui.label(label.as_str());
-                            let out = FormulaField::new(
-                                ("plane-field", self.editing()),
-                                &mut self.text,
-                                unit,
-                            )
+                        self.extra_choices(ui, i, *kind);
+                    });
+                    ui.end_row();
+                }
+                if let (Some(label), Some((_, unit))) = (self.number_label(), self.command.number())
+                {
+                    ui.label(label.as_str());
+                    let out =
+                        FormulaField::new(("plane-field", self.editing()), &mut self.text, unit)
                             .error_below(false)
                             .label(label.as_str())
                             .show(ui, &scope);
-                            field_enter |= crate::dialog::left_with_enter(ui, &out.response);
-                            if let Some(e) = out.error {
-                                field_error =
-                                    Some(tr!("field-error", label = label.as_str(), error = e));
-                            }
-                            ui.end_row();
-                        }
-                    });
-                if self.command.number().is_some()
-                    && let Some(hint) = names_hint(&scope)
-                {
-                    ui.weak(hint);
-                }
-                let dark = ui.visuals().dark_mode;
-                // Warum die Vorschau fehlt (nur wenn alle Felder gefüllt sind).
-                let reason = match (&preview, self.slots.iter().all(Option::is_some)) {
-                    (Err(e), true) => Some(e.text()),
-                    _ => None,
-                };
-                for e in field_error.iter().chain(&self.error()).chain(&reason) {
-                    ui.add_space(4.0);
-                    ui.colored_label(error_color(dark), e);
-                }
-                ui.add_space(6.0);
-                let ready = preview.is_ok() && field_error.is_none();
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(ready, egui::Button::new(tr!("common-ok")))
-                        .clicked()
-                    {
-                        ok = true;
+                    field_enter |= crate::dialog::left_with_enter(ui, &out.response);
+                    if let Some(e) = out.error {
+                        field_error = Some(tr!("field-error", label = label.as_str(), error = e));
                     }
-                    if ui.button(tr!("common-cancel")).clicked() {
-                        cancel = true;
-                    }
-                });
-                // Esc bricht ab (wie „Abbrechen“), Enter übernimmt (wie Fusion, auch direkt im
-                // Feld), solange kein Feld tippt; im Fenster des Dialogs gelesen (abgedockt auch
-                // Esc im Hauptfenster).
-                let (enter, esc) = crate::surface_project_dialog::keys(ui, ready);
-                ok |= enter || (field_enter && ready);
-                if !esc_taken && esc {
-                    cancel = true;
+                    ui.end_row();
                 }
             });
-        let keep = if ok {
-            self.ok(state).is_err()
-        } else {
-            open && !cancel
-                && self
-                    .editing
-                    .as_ref()
-                    .is_none_or(|e| state.document.feature(e.id).is_some())
-        };
-        if !keep {
-            PlaneDialog::finish(state);
+        if self.command.number().is_some()
+            && let Some(hint) = names_hint(&scope)
+        {
+            ui.weak(hint);
         }
-        keep
+        let dark = ui.visuals().dark_mode;
+        // Warum die Vorschau fehlt (nur wenn alle Felder gefüllt sind).
+        let reason = match (&self.previewed, self.slots.iter().all(Option::is_some)) {
+            (Some(Err(e)), true) => Some(e.text()),
+            _ => None,
+        };
+        for e in field_error.iter().chain(&self.error()).chain(&reason) {
+            ui.add_space(4.0);
+            ui.colored_label(error_color(dark), e);
+        }
+        let ready = matches!(self.previewed, Some(Ok(()))) && field_error.is_none();
+        crate::construct_dialog::BodyOut {
+            ready,
+            enter: field_enter && ready,
+        }
     }
 
     /// Wahl ohne Klick in die Ansicht: Grundebenen, Ursprungsachsen, Ursprung.

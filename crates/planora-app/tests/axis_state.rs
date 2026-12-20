@@ -271,9 +271,20 @@ fn editing_an_axis_opens_its_window_with_the_stored_values() {
     let before = undo_len(&w);
     w.active_tab_mut().open_edit(id);
     let tab = w.active_tab_mut();
-    assert!(tab.feature_dialog.is_none() && tab.plane_dialog.is_none());
+    assert!(
+        tab.feature_dialog.is_none()
+            && tab
+                .construct_dialog
+                .as_ref()
+                .and_then(planora_app::construct_dialog::ConstructDialog::plane)
+                .is_none()
+    );
     assert!(tab.canvas_dialog.is_none());
-    let mut d = tab.axis_dialog.take().expect("Fenster der Achse");
+    let mut d = tab
+        .construct_dialog
+        .take()
+        .and_then(planora_app::construct_dialog::ConstructDialog::into_axis)
+        .expect("Fenster der Achse");
     assert_eq!(d.editing(), Some(id));
     assert_eq!(d.command(), AxisCommand::TwoPlanes);
     assert!(d.slot(0).is_some() && d.slot(1).is_some());
@@ -295,7 +306,13 @@ fn editing_an_axis_opens_its_window_with_the_stored_values() {
     browser::edit(&mut tab.state, id);
     let wanted = tab.state.edit_request.take().expect("Anforderung");
     tab.open_edit_in(wanted, None);
-    assert_eq!(tab.axis_dialog.as_ref().and_then(|d| d.editing()), Some(id));
+    assert_eq!(
+        tab.construct_dialog
+            .as_ref()
+            .and_then(planora_app::construct_dialog::ConstructDialog::axis)
+            .and_then(|d| d.editing()),
+        Some(id)
+    );
 }
 
 /// Baum mit Augen, wie in `visibility.rs`.

@@ -411,8 +411,17 @@ fn key_starts_the_mode_and_windows_exclude_it() {
         Some("Zuerst eine Skizze wählen.")
     );
     // Mit gewählter Skizze beginnt der Modus; ein offenes Ebenen-Fenster schließt dabei.
-    app::open_plane(&mut w, PlaneCommand::Offset);
-    assert!(w.active_tab().plane_dialog.is_some());
+    app::open_construct(
+        &mut w,
+        planora_app::construct_dialog::ConstructMethod::Plane(PlaneCommand::Offset),
+    );
+    assert!(
+        w.active_tab()
+            .construct_dialog
+            .as_ref()
+            .and_then(planora_app::construct_dialog::ConstructDialog::plane)
+            .is_some()
+    );
     w.active_tab_mut().state.selected_feature = Some(sketch);
     commands::run_action(&mut w, a);
     let tab = w.active_tab_mut();
@@ -420,7 +429,12 @@ fn key_starts_the_mode_and_windows_exclude_it() {
         tab.state.pending_pick,
         Some(PendingPick::SketchPlane(sketch))
     );
-    assert!(tab.plane_dialog.is_none());
+    assert!(
+        tab.construct_dialog
+            .as_ref()
+            .and_then(planora_app::construct_dialog::ConstructDialog::plane)
+            .is_none()
+    );
     assert!(tab.state.plane_pick.is_none());
     // Umgekehrt beendet „Verrunden“ den Modus.
     app::open_blend(&mut w, false);

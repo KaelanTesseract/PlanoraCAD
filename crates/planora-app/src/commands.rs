@@ -229,7 +229,7 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         | Action::PlaneThreePoints
         | Action::PlaneTangent => {
             if let Some(cmd) = PlaneCommand::for_action(a) {
-                app::open_plane(ws, cmd);
+                app::open_construct(ws, crate::construct_dialog::ConstructMethod::Plane(cmd));
                 track(ws, a);
             }
         }
@@ -240,7 +240,7 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         | Action::AxisEdge
         | Action::AxisPerpToFace => {
             if let Some(cmd) = AxisCommand::for_action(a) {
-                app::open_axis(ws, cmd);
+                app::open_construct(ws, crate::construct_dialog::ConstructMethod::Axis(cmd));
                 track(ws, a);
             }
         }
@@ -769,14 +769,15 @@ fn window_open(tab: &DocTab, a: Action) -> bool {
             Some(crate::state::PendingPick::NewSketch)
         ),
         _ => {
-            PlaneCommand::for_action(a).is_some_and(|c| {
-                tab.plane_dialog
+            let method = PlaneCommand::for_action(a)
+                .map(crate::construct_dialog::ConstructMethod::Plane)
+                .or_else(|| {
+                    AxisCommand::for_action(a).map(crate::construct_dialog::ConstructMethod::Axis)
+                });
+            method.is_some_and(|m| {
+                tab.construct_dialog
                     .as_ref()
-                    .is_some_and(|d| d.command() == c && d.editing().is_none())
-            }) || AxisCommand::for_action(a).is_some_and(|c| {
-                tab.axis_dialog
-                    .as_ref()
-                    .is_some_and(|d| d.command() == c && d.editing().is_none())
+                    .is_some_and(|d| d.method() == m && d.editing().is_none())
             })
         }
     }

@@ -1,6 +1,7 @@
-//! Fenster der Konstruktionsachsen (TP 5c, Menü „Konstruieren“): Achse durch Zylinder, Kegel oder
+//! Felder der Konstruktionsachsen (TP 5c, Menü „Konstruieren“): Achse durch Zylinder, Kegel oder
 //! Torus, lotrecht an einem Punkt, durch zwei Ebenen, durch zwei Punkte, durch eine Kante und
-//! lotrecht zur Fläche.
+//! lotrecht zur Fläche. Seit TP 7 zeigt sie das gemeinsame Fenster „Konstruktionsgeometrie“
+//! ([`crate::construct_dialog`]).
 //!
 //! Aufbau wie bei den Ebenen ([`crate::plane_dialog`]): Jedes Fenster hat Auswahlfelder; das
 //! aktive Feld nimmt den nächsten Klick in der 3D-Ansicht ([`AppState::plane_pick`], mit dem
@@ -12,7 +13,6 @@
 
 use crate::axis_info::AxisCommand;
 use crate::browser::error_color;
-use crate::dialog::{Dialog, DialogSize};
 use crate::msg::Msg;
 use crate::plane_dialog::{
     PlaneClick, PlanePick, SlotKind, SlotValue, describe, extra_choice, solids,
@@ -40,6 +40,8 @@ pub struct AxisDialog {
     /// Feld, das den nächsten Klick bekommt.
     active: usize,
     error: Option<Msg>,
+    /// Ergebnis der letzten Vorschau ([`AxisDialog::sync`]); `None` vor dem ersten Bild.
+    previewed: Option<Result<(), Msg>>,
 }
 
 /// Passt der Inhalt `v` zur Art `kind` des Felds?
@@ -82,6 +84,7 @@ impl AxisDialog {
             slots: vec![None; command.slots().len()],
             active: 0,
             error: None,
+            previewed: None,
         }
     }
 
@@ -102,7 +105,35 @@ impl AxisDialog {
             slots: slots_of(&af.def).into_iter().map(Some).collect(),
             active: 0,
             error: None,
+            previewed: None,
         })
+    }
+
+    /// Wechselt die Methode (Fenster „Konstruktionsgeometrie“): Auswahlfelder gleicher Art am
+    /// gleichen Platz bleiben, die übrigen werden geleert; die bearbeitete Achse bleibt.
+    pub fn set_command(&mut self, command: AxisCommand) {
+        if command == self.command {
+            return;
+        }
+        let slots =
+            crate::construct_dialog::keep_slots(self.command.slots(), &self.slots, command.slots());
+        self.command = command;
+        self.active = crate::construct_dialog::first_empty(&slots);
+        self.slots = slots;
+        self.error = None;
+        self.previewed = None;
+    }
+
+    /// Inhalte aller Auswahlfelder (leer: `None`).
+    pub fn slot_values(&self) -> &[Option<SlotValue>] {
+        &self.slots
+    }
+
+    /// Setzt die Inhalte der Auswahlfelder (Typwechsel); das erste leere wird aktiv.
+    pub(crate) fn put_slots(&mut self, slots: Vec<Option<SlotValue>>) {
+        debug_assert_eq!(slots.len(), self.command.slots().len());
+        self.active = crate::construct_dialog::first_empty(&slots);
+        self.slots = slots;
     }
 
     /// Der Befehl des Fensters.
@@ -314,87 +345,51 @@ impl AxisDialog {
             grip: None,
             second: None,
         });
+        self.previewed = Some(result.as_ref().map(|_| ()).map_err(Clone::clone));
         result
     }
 
-    /// Zeigt das Fenster; `true`, solange es offen bleiben soll.
-    pub fn show(&mut self, ctx: &egui::Context, state: &mut AppState) -> bool {
-        let preview = self.sync(state);
-        let mut open = true;
-        let (mut ok, mut cancel) = (false, false);
-        let id = egui::Id::unique(("axis_dialog", self.editing()));
-        Dialog::new(self.title(), DialogSize::Normal)
-            .dock_key(self.command.dock_key())
-            .id(id)
-            .open(&mut open)
-            .show(ctx, |ui| {
-                if self.editing.is_some() {
-                    ui.weak(self.command.label());
-                    ui.add_space(4.0);
-                }
-                egui::Grid::new(("axis_slots", self.editing()))
-                    .num_columns(2)
-                    .show(ui, |ui| {
-                        for (i, kind) in self.command.slots().iter().enumerate() {
-                            ui.label(self.command.slot_label(i));
-                            ui.horizontal(|ui| {
-                                let text = self.slots[i]
-                                    .as_ref()
-                                    .map_or_else(|| kind.prompt(), |v| describe(state, v));
-                                if ui.selectable_label(self.active == i, text).clicked() {
-                                    self.active = i;
-                                }
-                                if let Some(v) = extra_choice(ui, *kind) {
-                                    self.active = i;
-                                    self.fill(v);
-                                }
-                            });
-                            ui.end_row();
+    /// Felder der Methode im Fenster „Konstruktionsgeometrie“ (Auswahlfelder, Meldungen);
+    /// Rahmen, OK und Abbrechen zeichnet [`crate::construct_dialog::ConstructDialog::show`].
+    /// Die Vorschau kommt aus dem letzten [`AxisDialog::sync`].
+    pub fn body_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        state: &AppState,
+    ) -> crate::construct_dialog::BodyOut {
+        egui::Grid::new(("axis_slots", self.editing()))
+            .num_columns(2)
+            .show(ui, |ui| {
+                for (i, kind) in self.command.slots().iter().enumerate() {
+                    ui.label(self.command.slot_label(i));
+                    ui.horizontal(|ui| {
+                        let text = self.slots[i]
+                            .as_ref()
+                            .map_or_else(|| kind.prompt(), |v| describe(state, v));
+                        if ui.selectable_label(self.active == i, text).clicked() {
+                            self.active = i;
+                        }
+                        if let Some(v) = extra_choice(ui, *kind) {
+                            self.active = i;
+                            self.fill(v);
                         }
                     });
-                let dark = ui.visuals().dark_mode;
-                // Warum die Vorschau fehlt (nur wenn alle Felder gefüllt sind).
-                let reason = match (&preview, self.slots.iter().all(Option::is_some)) {
-                    (Err(e), true) => Some(e.text()),
-                    _ => None,
-                };
-                for e in self.error().iter().chain(&reason) {
-                    ui.add_space(4.0);
-                    ui.colored_label(error_color(dark), e);
-                }
-                ui.add_space(6.0);
-                let ready = preview.is_ok();
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(ready, egui::Button::new(tr!("common-ok")))
-                        .clicked()
-                    {
-                        ok = true;
-                    }
-                    if ui.button(tr!("common-cancel")).clicked() {
-                        cancel = true;
-                    }
-                });
-                // Esc bricht ab (wie „Abbrechen“), Enter übernimmt (wie Fusion); im Fenster des
-                // Dialogs gelesen (abgedockt auch Esc im Hauptfenster).
-                let (enter, esc) = crate::surface_project_dialog::keys(ui, ready);
-                ok |= enter;
-                if esc {
-                    cancel = true;
+                    ui.end_row();
                 }
             });
-        let keep = if ok {
-            self.ok(state).is_err()
-        } else {
-            open && !cancel
-                && self
-                    .editing
-                    .as_ref()
-                    .is_none_or(|e| state.document.feature(e.id).is_some())
+        let dark = ui.visuals().dark_mode;
+        // Warum die Vorschau fehlt (nur wenn alle Felder gefüllt sind).
+        let reason = match (&self.previewed, self.slots.iter().all(Option::is_some)) {
+            (Some(Err(e)), true) => Some(e.text()),
+            _ => None,
         };
-        if !keep {
-            AxisDialog::finish(state);
+        for e in self.error().iter().chain(&reason) {
+            ui.add_space(4.0);
+            ui.colored_label(error_color(dark), e);
         }
-        keep
+        crate::construct_dialog::BodyOut {
+            ready: matches!(self.previewed, Some(Ok(()))),
+            enter: false,
+        }
     }
 }

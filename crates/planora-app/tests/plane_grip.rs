@@ -18,7 +18,7 @@ const SCREEN: Rect = Rect {
 struct Rig {
     ctx: egui::Context,
     s: AppState,
-    d: PlaneDialog,
+    d: planora_app::construct_dialog::ConstructDialog,
     open: bool,
 }
 
@@ -45,7 +45,7 @@ impl Rig {
         let mut r = Rig {
             ctx,
             s,
-            d,
+            d: d.into(),
             open: true,
         };
         r.frame(vec![]);
@@ -96,7 +96,7 @@ impl Rig {
     }
 
     fn value(&self) -> f64 {
-        match self.d.definition(&self.s).unwrap().0 {
+        match self.d.plane().unwrap().definition(&self.s).unwrap().0 {
             PlaneDef::Offset { distance, .. } => distance,
             PlaneDef::Angle { angle, .. } | PlaneDef::Tangent { angle, .. } => angle,
             other => panic!("{other:?}"),
@@ -209,11 +209,15 @@ fn esc_during_a_drag_takes_back_only_the_drag() {
 #[test]
 fn a_click_on_the_arrow_fills_no_slot() {
     let mut r = offset_rig();
-    let before = r.d.slot(0).cloned();
+    let before = r.d.plane().unwrap().slot(0).cloned();
     let p = r.grip_at();
     r.press(p);
     r.release(p);
-    assert_eq!(r.d.slot(0).cloned(), before, "der Klick gehört dem Griff");
+    assert_eq!(
+        r.d.plane().unwrap().slot(0).cloned(),
+        before,
+        "der Klick gehört dem Griff"
+    );
     assert_eq!(r.value(), 0.0);
 }
 

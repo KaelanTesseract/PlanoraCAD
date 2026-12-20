@@ -4020,6 +4020,12 @@ crash-summary-older = { " (dazu " }{ $count } ältere)
 
 # Skizzen 6, Task 12: Menü „Konstruieren“ und Konstruktionsebenen
 menu-construct = Konstruieren
+# TP 7: gemeinsames Fenster „Konstruktionsgeometrie“ (Typ und Methode oben)
+construct-title = Konstruktionsgeometrie
+construct-type = Typ
+construct-method = Methode
+construct-type-plane = Ebene
+construct-type-axis = Achse
 plane-cmd-offset = Versatzebene
 plane-cmd-angle = Ebene unter Winkel
 plane-cmd-mid = Mittelebene

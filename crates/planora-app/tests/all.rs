@@ -78,6 +78,8 @@ mod center_of_mass;
 mod close_handling;
 #[path = "comb_dialog.rs"]
 mod comb_dialog;
+#[path = "construct_dialog.rs"]
+mod construct_dialog;
 #[path = "context_menu_edges.rs"]
 mod context_menu_edges;
 #[path = "crash.rs"]

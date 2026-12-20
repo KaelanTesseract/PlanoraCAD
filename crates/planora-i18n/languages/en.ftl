@@ -4037,6 +4037,12 @@ crash-summary-older = { " (plus " }{ $count } older)
 
 # Sketches 6, task 12: menu "Construct" and construction planes
 menu-construct = Construct
+# TP 7: shared window "Construction Geometry" (type and method at the top)
+construct-title = Construction Geometry
+construct-type = Type
+construct-method = Method
+construct-type-plane = Plane
+construct-type-axis = Axis
 plane-cmd-offset = Offset Plane
 plane-cmd-angle = Plane at Angle
 plane-cmd-mid = Midplane
