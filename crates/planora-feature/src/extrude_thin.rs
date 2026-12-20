@@ -362,6 +362,15 @@ fn pieces_path(start: DVec2, pieces: &[&OffsetGeom], tol: f64) -> ProfileLoop {
     ProfileLoop { start, segments }
 }
 
+/// Kurve `curve` samt allen tangential angeschlossenen Kurven der Skizze (Tangentenkette), die
+/// angeklickte zuerst: Sie gibt die Laufrichtung eines Pfads vor („Ebene entlang Pfad“).
+pub fn sketch_tangent_chain(sk: &Sketch, curve: CurveId) -> Vec<CurveId> {
+    let mut chain = with_tangent_chain(sk, &[curve]);
+    chain.retain(|c| *c != curve);
+    chain.insert(0, curve);
+    chain
+}
+
 /// Gewählte Kurven samt allen tangential angeschlossenen (Häkchen „Tangentenkette“).
 fn with_tangent_chain(sk: &Sketch, picked: &[CurveId]) -> Vec<CurveId> {
     let mut set: BTreeSet<CurveId> = picked.iter().copied().collect();

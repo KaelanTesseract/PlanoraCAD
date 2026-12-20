@@ -63,12 +63,11 @@ fn base() -> Base {
     let plane = doc
         .add_feature(
             "Ebene 1",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Offset {
-                    base: PlaneBase::Standard(StandardPlane::XY),
-                    distance: 3.0,
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+                base: PlaneBase::Standard(StandardPlane::XY),
+                distance: 3.0,
+                to: None,
+            })),
         )
         .unwrap();
     let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
@@ -126,7 +125,7 @@ fn arts(v: &serde_json::Value) -> Vec<&serde_json::Value> {
 
 #[test]
 fn newest_format_is_35() {
-    assert_eq!(FORMAT_VERSION, 37);
+    assert_eq!(FORMAT_VERSION, 38);
 }
 
 #[test]

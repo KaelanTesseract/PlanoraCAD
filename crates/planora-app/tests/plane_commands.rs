@@ -106,6 +106,7 @@ fn offset_plane(s: &mut AppState, z: f64) -> FeatureId {
     s.add_plane(PlaneDef::Offset {
         base: PlaneBase::Standard(StandardPlane::XY),
         distance: z,
+        to: None,
     })
     .unwrap()
 }
@@ -122,9 +123,13 @@ fn offset_plane_dialog_ok_adds_one_step() {
     // Menü „Konstruieren“ → „Versatzebene“ öffnet das Fenster.
     commands::run_action(&mut w, Action::PlaneOffset);
     let tab = w.active_tab_mut();
-    let mut d = tab.plane_dialog.take().expect("Fenster offen");
+    let mut d = tab
+        .construct_dialog
+        .take()
+        .and_then(planora_app::construct_dialog::ConstructDialog::into_plane)
+        .expect("Fenster offen");
     assert_eq!(d.command(), PlaneCommand::Offset);
-    assert_eq!(d.title(), "Versatzebene");
+    assert_eq!(d.title(), "Ebene versetzen");
     assert_eq!(d.number_label().as_deref(), Some("Abstand"));
     // Die Deckfläche des Quaders als Basis, angeklickt in der Ansicht (Filter mit Ebenen).
     let s = &mut tab.state;
@@ -181,12 +186,16 @@ fn offset_plane_dialog_ok_adds_one_step() {
     assert_eq!(undo_len(&w), before + 1);
     assert_eq!(
         w.active_tab().undo_label().as_deref(),
-        Some("Versatzebene anlegen")
+        Some("Ebene versetzen anlegen")
     );
     // „Bearbeiten“ öffnet dasselbe Fenster mit den Werten; OK ist wieder ein Schritt.
     let tab = w.active_tab_mut();
     tab.open_edit(id);
-    let mut e = tab.plane_dialog.take().expect("Fenster der Ebene");
+    let mut e = tab
+        .construct_dialog
+        .take()
+        .and_then(planora_app::construct_dialog::ConstructDialog::into_plane)
+        .expect("Fenster der Ebene");
     assert!(tab.feature_dialog.is_none());
     assert_eq!(e.editing(), Some(id));
     assert!(e.text().contains('5'), "{}", e.text());
@@ -205,15 +214,23 @@ fn cancel_leaves_nothing() {
     w.observe_history(false);
     let before = undo_len(&w);
     for cmd in PlaneCommand::ALL {
-        app::open_plane(&mut w, cmd);
+        app::open_construct(
+            &mut w,
+            planora_app::construct_dialog::ConstructMethod::Plane(cmd),
+        );
         let tab = w.active_tab_mut();
-        let mut d = tab.plane_dialog.take().unwrap();
+        let mut d = tab
+            .construct_dialog
+            .take()
+            .and_then(planora_app::construct_dialog::ConstructDialog::into_plane)
+            .unwrap();
         let s = &mut tab.state;
         let edits = s.document.edit_count();
         // Ein Feld füllen (wo es geht), dann Esc: Das Fenster schließt, nichts bleibt.
         if cmd == PlaneCommand::Offset || cmd == PlaneCommand::Mid {
             assert!(d.take_click(s, PlaneClick::Standard(StandardPlane::XZ)));
         }
+        let mut d = planora_app::construct_dialog::ConstructDialog::from(d);
         let c = ctx();
         let out = c.run_ui(raw(vec![]), |ui| {
             d.show(ui.ctx(), s);
@@ -238,9 +255,18 @@ fn cancel_leaves_nothing() {
         assert!(s.document.features().is_empty(), "{cmd:?}");
     }
     // „Abbrechen“ über das Schließen des Tabs-Fensters: das Fenster ist weg, die Auswahl auch.
-    app::open_plane(&mut w, PlaneCommand::Angle);
+    app::open_construct(
+        &mut w,
+        planora_app::construct_dialog::ConstructMethod::Plane(PlaneCommand::Angle),
+    );
     w.active_tab_mut().close_dialogs();
-    assert!(w.active_tab().plane_dialog.is_none());
+    assert!(
+        w.active_tab()
+            .construct_dialog
+            .as_ref()
+            .and_then(planora_app::construct_dialog::ConstructDialog::plane)
+            .is_none()
+    );
     assert!(w.active_tab().state.plane_pick.is_none());
     w.observe_history(false);
     assert_eq!(undo_len(&w), before);
@@ -282,7 +308,7 @@ fn browser_lists_planes_in_construction_folder() {
     let kind = s.document.feature(first).unwrap().kind.clone();
     let rows = planora_app::properties::parameter_rows(&s, &kind);
     let joined = format!("{rows:?}");
-    for must in ["Versatzebene", "XY-Ebene", "Abstand"] {
+    for must in ["Ebene versetzen", "XY-Ebene", "Abstand"] {
         assert!(joined.contains(must), "{must}: {joined}");
     }
     // Ein Klick auf die Zeile wählt die Ebene (hervorgehoben in der Ansicht).
@@ -360,7 +386,12 @@ fn all_plane_actions_are_bindable() {
         // Über die Taste öffnet sich das Fenster des Befehls.
         let mut w = ws();
         commands::run_key(&mut w, cmd.action());
-        let d = w.active_tab().plane_dialog.as_ref().expect("Fenster");
+        let d = w
+            .active_tab()
+            .construct_dialog
+            .as_ref()
+            .and_then(planora_app::construct_dialog::ConstructDialog::plane)
+            .expect("Fenster");
         assert_eq!(d.command(), *cmd);
     }
     // Ebene durch drei Punkte: der Ursprung lässt sich ohne Klick in die Ansicht wählen.
@@ -471,21 +502,39 @@ fn plane_and_fillet_windows_exclude_each_other() {
         s.toggle_edge_mark(planora_render::EdgeRef { body: 0, edge }, false);
         assert!(!s.marked_edges.is_empty());
     }
-    app::open_plane(&mut w, PlaneCommand::Offset);
+    app::open_construct(
+        &mut w,
+        planora_app::construct_dialog::ConstructMethod::Plane(PlaneCommand::Offset),
+    );
     let tab = w.active_tab_mut();
-    assert!(tab.plane_dialog.is_some());
+    assert!(
+        tab.construct_dialog
+            .as_ref()
+            .and_then(planora_app::construct_dialog::ConstructDialog::plane)
+            .is_some()
+    );
     assert!(tab.blend_dialog.is_none(), "Verrunden geschlossen");
     assert!(!tab.state.edge_picking);
     assert!(tab.state.marked_edges.is_empty());
     // Eine Vorschau/Auswahl des Ebenen-Fensters steht schon.
-    let mut d = tab.plane_dialog.take().unwrap();
+    let mut d = tab
+        .construct_dialog
+        .take()
+        .and_then(planora_app::construct_dialog::ConstructDialog::into_plane)
+        .unwrap();
     let _ = d.sync(&mut tab.state);
-    tab.plane_dialog = Some(d);
+    tab.construct_dialog = Some(d.into());
     assert!(tab.state.plane_pick.is_some());
     app::open_blend(&mut w, true);
     let tab = w.active_tab_mut();
     assert!(tab.blend_dialog.is_some());
-    assert!(tab.plane_dialog.is_none(), "Ebenen-Fenster geschlossen");
+    assert!(
+        tab.construct_dialog
+            .as_ref()
+            .and_then(planora_app::construct_dialog::ConstructDialog::plane)
+            .is_none(),
+        "Ebenen-Fenster geschlossen"
+    );
     assert!(tab.state.plane_pick.is_none());
 }
 

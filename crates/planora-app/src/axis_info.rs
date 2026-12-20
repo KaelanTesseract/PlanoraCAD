@@ -67,18 +67,6 @@ impl AxisCommand {
         }
     }
 
-    /// Platz zum Abdocken des Fensters (je Befehl, auch beim Bearbeiten).
-    pub fn dock_key(self) -> &'static str {
-        match self {
-            AxisCommand::Revolved => "axis_revolved",
-            AxisCommand::PerpAtPoint => "axis_perp_at_point",
-            AxisCommand::TwoPlanes => "axis_two_planes",
-            AxisCommand::TwoPoints => "axis_two_points",
-            AxisCommand::Edge => "axis_edge",
-            AxisCommand::PerpToFace => "axis_perp_to_face",
-        }
-    }
-
     /// Aktion der Tastenbelegung (ohne Vorgabetaste, belegbar).
     pub fn action(self) -> Action {
         match self {

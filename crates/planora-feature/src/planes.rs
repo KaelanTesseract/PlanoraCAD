@@ -5,6 +5,7 @@
 //! Die Rechnung ist rein: Sie liest die sichtbaren Körper und berechneten Skizzen und Ebenen
 //! früherer Features, ändert nichts.
 
+use crate::axes::AxisEdgeRef;
 use crate::error::FeatureError;
 use crate::model::{Document, FeatureId, FeatureKind, SketchPlane, StandardPlane};
 use crate::refs::{EdgeRef, FaceRef, first_face, resolve_edge, resolve_face};
@@ -60,8 +61,14 @@ pub enum PointRef {
     reason = "few planes per document; the fixed array of three points keeps the interface simple"
 )]
 pub enum PlaneDef {
-    /// Parallel zur Basis im Abstand `distance` entlang ihrer Normalen.
-    Offset { base: PlaneBase, distance: f64 },
+    /// Parallel zur Basis im Abstand `distance` entlang ihrer Normalen. Mit `to` („Bis Objekt“)
+    /// liegt die Ebene stattdessen durch diesen Punkt; `distance` wird dann nicht verwendet
+    /// (bleibt aber gespeichert).
+    Offset {
+        base: PlaneBase,
+        distance: f64,
+        to: Option<PointRef>,
+    },
     /// Durch die Achse, um `angle` gegen die Bezugsebene der Achse gedreht.
     Angle { axis: AxisRef, angle: f64 },
     /// Mittig zwischen zwei Ebenen (parallel: in der Mitte, sonst Winkelhalbierende).
@@ -75,12 +82,146 @@ pub enum PlaneDef {
         base: PlaneBase,
         angle: f64,
     },
+    /// Lotrechte Ebene (Fusion „Lotrechte Ebene“, gemessen im Fusion-Abgleich 6.1): steht
+    /// senkrecht auf der Richtung `direction` der Basis und liegt `distance` mm entlang dieser
+    /// Richtung (bei gekrümmter Basis und U als Bogenlänge um die Achse). Mit `reference`
+    /// („Auf Objekt“) liegt sie stattdessen durch diesen Punkt; `distance` bleibt gespeichert.
+    Perpendicular {
+        base: PerpBase,
+        direction: UvDirection,
+        distance: f64,
+        reference: Option<PointRef>,
+    },
+    /// Durch zwei gerade Kanten oder Achsen, die sich schneiden oder parallel sind.
+    TwoEdges { a: AxisRef, b: AxisRef },
+    /// Senkrecht auf einem Pfad an der Stelle `value` (nach `extent`), Normale = Tangente in
+    /// Laufrichtung. `tangent_chain` steuert nur die Auswahl im Fenster, nicht die Rechnung.
+    AlongPath {
+        path: PathRef,
+        extent: PathExtent,
+        value: f64,
+        tangent_chain: bool,
+    },
+}
+
+/// Ebenenrichtung der lotrechten Ebene: Fusions U bzw. V der Basis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UvDirection {
+    U,
+    V,
+}
+
+/// Basis der lotrechten Ebene: eine ebene Basis (Grundebene, ebene Fläche, Konstruktionsebene)
+/// oder eine gekrümmte Fläche (Zylinder, Kegel). Die Stelle auf der gekrümmten Fläche ist ohne
+/// Bezugsobjekt die Mitte des Parameterbereichs (wie Fusion), sonst der Flächenpunkt, der dem
+/// Bezugspunkt am nächsten liegt.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PerpBase {
+    Flat(PlaneBase),
+    Curved(FaceRef),
+}
+
+/// Pfad einer Ebene entlang Pfad: eine zusammenhängende Kette aus Körperkanten und
+/// Skizzenkurven (Laufrichtung = Richtung der ersten Kante) oder eine Achse (ohne Länge).
+#[derive(Clone, Debug, PartialEq)]
+pub enum PathRef {
+    Edges(Vec<AxisEdgeRef>),
+    Axis(AxisRef),
+}
+
+/// Lage auf dem Pfad: Anteil der Länge (`value` 0…1), Abstand vom Anfang in mm oder der
+/// Pfadpunkt, der dem Objekt am nächsten liegt (`value` = vorzeichenbehafteter Versatz entlang
+/// der Laufrichtung, mm).
+#[derive(Clone, Debug, PartialEq)]
+pub enum PathExtent {
+    Proportional,
+    Absolute,
+    ToObject(PointRef),
 }
 
 /// Feature „Ebene“ (Konstruktionsebene).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlaneFeature {
     pub def: PlaneDef,
+    /// Zusätzlicher Versatz entlang der Normalen der fertigen Ebene (für alle Methoden), mm.
+    pub offset: f64,
+    /// Größe der Ebenenanzeige.
+    pub size: PlaneSize,
+}
+
+/// Größe der angezeigten Konstruktionsebene.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum PlaneSize {
+    /// Wie vorgegeben (passend zum Modell).
+    #[default]
+    Standard,
+    /// Vergrößert.
+    Extended,
+}
+
+/// Methode einer Konstruktionsebene, ohne ihre Bezüge und Werte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaneMethod {
+    Offset,
+    Angle,
+    Mid,
+    ThreePoints,
+    Tangent,
+    Perpendicular,
+    TwoEdges,
+    AlongPath,
+}
+
+impl PlaneMethod {
+    /// Gibt es das Feld „Versatz“? Alle Methoden außer Mittelfläche und Lotrechter Ebene;
+    /// entlang Pfad nur bei „Auf Objekt“ (`to_object`, Spec 5.3). Eine Regel für das Fenster
+    /// und die Formelfelder.
+    pub fn offset_offered(self, to_object: bool) -> bool {
+        match self {
+            PlaneMethod::Mid | PlaneMethod::Perpendicular => false,
+            PlaneMethod::AlongPath => to_object,
+            _ => true,
+        }
+    }
+}
+
+impl PlaneDef {
+    /// Die Methode der Ebene.
+    pub fn method(&self) -> PlaneMethod {
+        match self {
+            PlaneDef::Offset { .. } => PlaneMethod::Offset,
+            PlaneDef::Angle { .. } => PlaneMethod::Angle,
+            PlaneDef::Mid { .. } => PlaneMethod::Mid,
+            PlaneDef::ThreePoints(_) => PlaneMethod::ThreePoints,
+            PlaneDef::Tangent { .. } => PlaneMethod::Tangent,
+            PlaneDef::Perpendicular { .. } => PlaneMethod::Perpendicular,
+            PlaneDef::TwoEdges { .. } => PlaneMethod::TwoEdges,
+            PlaneDef::AlongPath { .. } => PlaneMethod::AlongPath,
+        }
+    }
+
+    /// Hat diese Ebene das Feld „Versatz“ ([`PlaneMethod::offset_offered`])?
+    pub fn offset_offered(&self) -> bool {
+        let to_object = matches!(
+            self,
+            PlaneDef::AlongPath {
+                extent: PathExtent::ToObject(_),
+                ..
+            }
+        );
+        self.method().offset_offered(to_object)
+    }
+}
+
+impl PlaneFeature {
+    /// Ebene mit Versatz 0 und Standardgröße.
+    pub fn new(def: PlaneDef) -> PlaneFeature {
+        PlaneFeature {
+            def,
+            offset: 0.0,
+            size: PlaneSize::Standard,
+        }
+    }
 }
 
 impl PlaneBase {
@@ -102,6 +243,15 @@ pub(crate) fn edge_dependencies(e: &EdgeRef, out: &mut Vec<FeatureId>) {
     out.push(FeatureId(e.b.origin));
 }
 
+fn axis_dependencies(axis: &AxisRef, out: &mut Vec<FeatureId>) {
+    match axis {
+        AxisRef::Standard(_) => {}
+        AxisRef::Edge(e) => edge_dependencies(e, out),
+        AxisRef::SketchLine { sketch, .. } => out.push(*sketch),
+        AxisRef::Construction(id) => out.push(*id),
+    }
+}
+
 impl PointRef {
     pub(crate) fn dependencies(&self, out: &mut Vec<FeatureId>) {
         match self {
@@ -117,13 +267,13 @@ impl PlaneFeature {
     pub fn dependencies(&self) -> Vec<FeatureId> {
         let mut d = Vec::new();
         match &self.def {
-            PlaneDef::Offset { base, .. } => base.dependencies(&mut d),
-            PlaneDef::Angle { axis, .. } => match axis {
-                AxisRef::Standard(_) => {}
-                AxisRef::Edge(e) => edge_dependencies(e, &mut d),
-                AxisRef::SketchLine { sketch, .. } => d.push(*sketch),
-                AxisRef::Construction(id) => d.push(*id),
-            },
+            PlaneDef::Offset { base, to, .. } => {
+                base.dependencies(&mut d);
+                if let Some(p) = to {
+                    p.dependencies(&mut d);
+                }
+            }
+            PlaneDef::Angle { axis, .. } => axis_dependencies(axis, &mut d),
             PlaneDef::Mid { a, b } => {
                 a.dependencies(&mut d);
                 b.dependencies(&mut d);
@@ -137,6 +287,37 @@ impl PlaneFeature {
                 d.push(FeatureId(face.origin));
                 base.dependencies(&mut d);
             }
+            PlaneDef::Perpendicular {
+                base, reference, ..
+            } => {
+                match base {
+                    PerpBase::Flat(b) => b.dependencies(&mut d),
+                    PerpBase::Curved(face) => d.push(FeatureId(face.origin)),
+                }
+                if let Some(p) = reference {
+                    p.dependencies(&mut d);
+                }
+            }
+            PlaneDef::TwoEdges { a, b } => {
+                axis_dependencies(a, &mut d);
+                axis_dependencies(b, &mut d);
+            }
+            PlaneDef::AlongPath { path, extent, .. } => {
+                match path {
+                    PathRef::Edges(edges) => {
+                        for e in edges {
+                            match e {
+                                AxisEdgeRef::Body(e) => edge_dependencies(e, &mut d),
+                                AxisEdgeRef::Sketch { sketch, .. } => d.push(*sketch),
+                            }
+                        }
+                    }
+                    PathRef::Axis(a) => axis_dependencies(a, &mut d),
+                }
+                if let PathExtent::ToObject(p) = extent {
+                    p.dependencies(&mut d);
+                }
+            }
         }
         d
     }
@@ -146,23 +327,57 @@ impl PlaneFeature {
     /// anderen Körper liegen).
     pub(crate) fn reads_bodies(&self) -> bool {
         match &self.def {
-            PlaneDef::Offset { base, .. } => base.reads_bodies(),
+            PlaneDef::Offset { base, to, .. } => {
+                base.reads_bodies()
+                    || to
+                        .as_ref()
+                        .is_some_and(|p| matches!(p, PointRef::EdgeEnd { .. }))
+            }
             PlaneDef::Angle { axis, .. } => matches!(axis, AxisRef::Edge(_)),
             PlaneDef::Mid { a, b } => a.reads_bodies() || b.reads_bodies(),
             PlaneDef::ThreePoints(points) => {
                 points.iter().any(|p| matches!(p, PointRef::EdgeEnd { .. }))
             }
             PlaneDef::Tangent { .. } => true,
+            PlaneDef::Perpendicular {
+                base, reference, ..
+            } => {
+                let base = match base {
+                    PerpBase::Flat(b) => b.reads_bodies(),
+                    PerpBase::Curved(_) => true,
+                };
+                base || reference
+                    .as_ref()
+                    .is_some_and(|p| matches!(p, PointRef::EdgeEnd { .. }))
+            }
+            PlaneDef::TwoEdges { a, b } => {
+                matches!(a, AxisRef::Edge(_)) || matches!(b, AxisRef::Edge(_))
+            }
+            PlaneDef::AlongPath { path, extent, .. } => {
+                let path = match path {
+                    PathRef::Edges(edges) => {
+                        edges.iter().any(|e| matches!(e, AxisEdgeRef::Body(_)))
+                    }
+                    PathRef::Axis(a) => matches!(a, AxisRef::Edge(_)),
+                };
+                path || matches!(extent, PathExtent::ToObject(PointRef::EdgeEnd { .. }))
+            }
         }
     }
 
     /// Alle Zahlen (für die Bereichsprüfung).
     pub(crate) fn numbers(&self) -> Vec<f64> {
-        match &self.def {
+        let mut v = match &self.def {
             PlaneDef::Offset { distance, .. } => vec![*distance],
             PlaneDef::Angle { angle, .. } | PlaneDef::Tangent { angle, .. } => vec![*angle],
-            PlaneDef::Mid { .. } | PlaneDef::ThreePoints(_) => Vec::new(),
-        }
+            PlaneDef::Perpendicular { distance, .. } => vec![*distance],
+            PlaneDef::AlongPath { value, .. } => vec![*value],
+            PlaneDef::Mid { .. } | PlaneDef::ThreePoints(_) | PlaneDef::TwoEdges { .. } => {
+                Vec::new()
+            }
+        };
+        v.push(self.offset);
+        v
     }
 }
 
@@ -210,11 +425,29 @@ pub fn compute_plane(
     solids: &[&Solid],
     tol: &Tolerance,
 ) -> Result<Frame, FeatureError> {
+    let f = compute_plane_def(doc, pf, solids, tol)?;
+    Ok(Frame {
+        origin: f.origin + f.z * pf.offset,
+        ..f
+    })
+}
+
+/// Ebene nach der Methode, vor dem zusätzlichen Versatz `offset`.
+fn compute_plane_def(
+    doc: &Document,
+    pf: &PlaneFeature,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<Frame, FeatureError> {
     match &pf.def {
-        PlaneDef::Offset { base, distance } => {
+        PlaneDef::Offset { base, distance, to } => {
             let f = resolve_plane_base(doc, base, solids, tol)?;
+            let along = match to {
+                Some(p) => (resolve_point(doc, p, solids, tol)? - f.origin).dot(f.z),
+                None => *distance,
+            };
             Ok(Frame {
-                origin: f.origin + f.z * *distance,
+                origin: f.origin + f.z * along,
                 ..f
             })
         }
@@ -240,6 +473,44 @@ pub fn compute_plane(
             let surface = &solids[found.body].faces[found.face].surface;
             tangent_frame(surface, reference.z, *angle, tol)
         }
+        PlaneDef::Perpendicular {
+            base,
+            direction,
+            distance,
+            reference,
+        } => {
+            let at = match reference {
+                Some(p) => Some(resolve_point(doc, p, solids, tol)?),
+                None => None,
+            };
+            match base {
+                PerpBase::Flat(b) => {
+                    let (start, u, v, n) = perp_flat_base(doc, b, solids, tol)?;
+                    let dir = match direction {
+                        UvDirection::U => u,
+                        UvDirection::V => v,
+                    };
+                    let along = at.map_or(*distance, |p| (p - start).dot(dir));
+                    Ok(Frame {
+                        origin: start + dir * along,
+                        x: n,
+                        y: dir.cross(n),
+                        z: dir,
+                    })
+                }
+                PerpBase::Curved(face) => {
+                    let found = resolve_face(solids, face, tol)?;
+                    perp_curved_frame(solids[found.body], found.face, *direction, *distance, at)
+                }
+            }
+        }
+        PlaneDef::TwoEdges { a, b } => two_edges_frame(doc, a, b, solids, tol),
+        PlaneDef::AlongPath {
+            path,
+            extent,
+            value,
+            ..
+        } => along_path_frame(doc, path, extent, *value, solids, tol),
     }
 }
 
@@ -405,9 +676,12 @@ fn fusion_def_normal(
                 Ok((na - nb).normalize())
             }
         }
-        PlaneDef::ThreePoints(_) | PlaneDef::Tangent { .. } => {
-            Ok(compute_plane(doc, pf, solids, tol)?.z)
-        }
+        // Die neuen Methoden (TP 7) bauen ihren Rahmen schon wie Fusion.
+        PlaneDef::ThreePoints(_)
+        | PlaneDef::Tangent { .. }
+        | PlaneDef::Perpendicular { .. }
+        | PlaneDef::TwoEdges { .. }
+        | PlaneDef::AlongPath { .. } => Ok(compute_plane(doc, pf, solids, tol)?.z),
     }
 }
 
@@ -679,6 +953,753 @@ fn tangent_frame(
         y: z.cross(x),
         z,
     })
+}
+
+/// Fusions Vorgaberahmen einer Ebene durch `origin` mit der Normalen `n` (`Plane.create`,
+/// gemessen an fünf Normalen im Fusion-Abgleich 6.1): U = Y × n, wenn n fast auf Z liegt
+/// (|n.x| und |n.y| unter 1/64), sonst Z × n; V = n × U.
+fn fusion_default_frame(origin: DVec3, n: DVec3) -> Frame {
+    const NEAR_Z: f64 = 1.0 / 64.0;
+    let seed = if n.x.abs() < NEAR_Z && n.y.abs() < NEAR_Z {
+        DVec3::Y
+    } else {
+        DVec3::Z
+    };
+    let x = seed.cross(n).normalize();
+    Frame {
+        origin,
+        x,
+        y: n.cross(x),
+        z: n,
+    }
+}
+
+/// Ebene Basis der lotrechten Ebene: Ausgangspunkt (Flächenmitte, bei Grund- und
+/// Konstruktionsebenen der Ursprung), Fusions U und V und die Fusion-Normale.
+fn perp_flat_base(
+    doc: &Document,
+    base: &PlaneBase,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<(DVec3, DVec3, DVec3, DVec3), FeatureError> {
+    let f = resolve_plane_base(doc, base, solids, tol)?;
+    match base {
+        // Fusion: XY U = X, V = Y; YZ U = Y, V = Z; XZ U = Z, V = X (unser Rahmen vertauscht).
+        PlaneBase::Standard(p) => {
+            let (u, v) = match p {
+                StandardPlane::XZ => (f.y, f.x),
+                _ => (f.x, f.y),
+            };
+            Ok((DVec3::ZERO, u, v, fusion_standard_normal(*p)))
+        }
+        PlaneBase::Face(r) => {
+            // Flächenmitte: Mitte des Hüllquaders des Flächennetzes, in die Ebene gelegt (wie das
+            // Rechteck der Ebene, `plane_rect`).
+            let found = resolve_face(solids, r, tol)?;
+            let center = crate::plane_rect::solid_face_points(solids[found.body], found.face)
+                .and_then(|pts| crate::plane_rect::outline_anchor(&pts))
+                .map_or(f.origin, |c| c - f.z * (c - f.origin).dot(f.z));
+            Ok((center, f.x, f.y, f.z))
+        }
+        PlaneBase::Plane(_) => Ok((f.origin, f.x, f.y, fusion_normal(doc, base, solids, tol)?)),
+    }
+}
+
+/// Lotrechte Ebene auf einer Zylinder- oder Kegelfläche (gemessen am Zylinder, Fusion-Abgleich
+/// 6.1). Die Stelle ist der Flächenpunkt nächst `at`, ohne Bezug die Mitte des
+/// Parameterbereichs. U: Axialschnitt durch die Stelle, `distance` als Bogenlänge um die Achse;
+/// V: Querschnitt, `distance` entlang der Achse. Mit Bezugspunkt zählt `distance` nicht.
+fn perp_curved_frame(
+    solid: &Solid,
+    face: planora_kernel::Id<planora_kernel::Face>,
+    direction: UvDirection,
+    distance: f64,
+    at: Option<DVec3>,
+) -> Result<Frame, FeatureError> {
+    let f = &solid.faces[face];
+    let surface = &f.surface;
+    let (frame, radius, slope) = match surface {
+        Surface::Cylinder { frame, radius } => (frame, *radius, 0.0),
+        Surface::Cone {
+            frame,
+            radius,
+            slope,
+        } => (frame, *radius, *slope),
+        _ => {
+            return Err(FeatureError::InvalidInput(tr!(
+                "feature-plane-perp-face-unsupported"
+            )));
+        }
+    };
+    let (u, v, distance) = match at {
+        Some(p) => {
+            let (u, v) = surface.project(p);
+            (u, v, 0.0)
+        }
+        None => {
+            let (u, v) = curved_default_spot(solid, face);
+            (u, v, distance)
+        }
+    };
+    let radial = |u: f64| frame.x * u.cos() + frame.y * u.sin();
+    // Außen: die natürliche Normale zeigt nach außen, wenn die Fläche gleichsinnig ist.
+    let side = if f.same_sense { 1.0 } else { -1.0 };
+    let axis = frame.z;
+    Ok(match direction {
+        UvDirection::U => {
+            let rho = radius + slope * v;
+            let u = if rho.abs() > 1e-12 {
+                u + distance / rho
+            } else {
+                u
+            };
+            let x = surface.normal(u, v) * side;
+            let z = axis.cross(radial(u) * side);
+            Frame {
+                origin: surface.point(u, v),
+                x,
+                y: z.cross(x),
+                z,
+            }
+        }
+        UvDirection::V => {
+            let x = radial(u) * side;
+            Frame {
+                origin: surface.point(u, v + distance),
+                x,
+                y: axis.cross(x),
+                z: axis,
+            }
+        }
+    })
+}
+
+/// Mitte des Parameterbereichs einer Drehfläche wie in Fusion: Höhe in der Mitte; Winkel in der
+/// Mitte des Bogens, beim vollen Umlauf 90° (Fusions Naht liegt bei −90°, gemessen am
+/// Zylinder: (80, 10, 15)).
+fn curved_default_spot(
+    solid: &Solid,
+    face: planora_kernel::Id<planora_kernel::Face>,
+) -> (f64, f64) {
+    use std::f64::consts::{FRAC_PI_2, TAU};
+    let f = &solid.faces[face];
+    if let Some(p) = &f.patch {
+        let u = if p.u1 - p.u0 >= TAU - 1e-9 {
+            FRAC_PI_2
+        } else {
+            0.5 * (p.u0 + p.u1)
+        };
+        return (u, 0.5 * (p.v0 + p.v1));
+    }
+    // Ohne Parameterfeld: Höhe aus den Punkten des Flächennetzes.
+    let vs: Vec<f64> = crate::plane_rect::solid_face_points(solid, face)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|q| f.surface.project(q).1)
+        .collect();
+    let lo = vs.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = vs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let v = if lo.is_finite() && hi.is_finite() {
+        0.5 * (lo + hi)
+    } else {
+        0.0
+    };
+    (FRAC_PI_2, v)
+}
+
+/// Kleinster Sinus des Winkels zweier Kanten, ab dem sie als schneidend gelten (wie
+/// [`MID_FAR_SIN`]); darunter gelten sie als parallel.
+const PARALLEL_SIN: f64 = 1e-6;
+
+/// Lage zweier Geraden für die Ebene durch zwei Kanten: Ursprung und Normale wie in Fusion
+/// (Fusion-Abgleich 6.1), oder `None` bei windschiefen oder deckungsgleichen Geraden.
+fn two_edges_plane(
+    doc: &Document,
+    a: &AxisRef,
+    b: &AxisRef,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<Option<(DVec3, DVec3)>, FeatureError> {
+    let (pa, da, _) = resolve_axis(doc, a, solids, tol)?;
+    let (pb, db, _) = resolve_axis(doc, b, solids, tol)?;
+    let c = da.cross(db);
+    // Parallel nach der Winkeltoleranz (Sinus des Winkels), nicht nach einem festen Wert: Sonst
+    // lägen fast parallele, ebene Kanten im Schnittzweig mit einem Ursprung fern jedes Modells.
+    if c.length() <= tol.angular.max(PARALLEL_SIN) {
+        // Parallel: w = Einheitsvektor vom Anfang der ersten Kante senkrecht zur zweiten;
+        // Normale = w × Richtung der ersten Kante (beide Reihenfolgen gleich, wie gemessen).
+        let foot = pb + db * (pa - pb).dot(db);
+        let w = foot - pa;
+        if w.length() <= tol.linear {
+            return Ok(None);
+        }
+        return Ok(Some((pa, w.normalize().cross(da).normalize())));
+    }
+    let n = c.normalize();
+    if (pb - pa).dot(n).abs() > tol.linear {
+        return Ok(None);
+    }
+    // Schneidend: Ursprung im Schnittpunkt, Normale = Richtung 1 × Richtung 2.
+    let s = (pb - pa).cross(db).dot(c) / c.length_squared();
+    Ok(Some((pa + da * s, n)))
+}
+
+/// Lassen sich durch die Kanten bzw. Achsen `a` und `b` eine Ebene legen (schneidend oder
+/// parallel, nicht deckungsgleich)? Für die Auswahl im Fenster.
+pub fn two_edges_coplanar(
+    doc: &Document,
+    a: &AxisRef,
+    b: &AxisRef,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<bool, FeatureError> {
+    Ok(two_edges_plane(doc, a, b, solids, tol)?.is_some())
+}
+
+fn two_edges_frame(
+    doc: &Document,
+    a: &AxisRef,
+    b: &AxisRef,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<Frame, FeatureError> {
+    let (origin, n) = two_edges_plane(doc, a, b, solids, tol)?
+        .ok_or_else(|| FeatureError::InvalidInput(tr!("feature-plane-edges-skew")))?;
+    Ok(fusion_default_frame(origin, n))
+}
+
+/// Ein Stück eines Pfades in Laufrichtung.
+#[derive(Clone, Debug)]
+enum PathPiece {
+    Line {
+        a: DVec3,
+        b: DVec3,
+    },
+    /// `center + radius (cos t ex + sin t ey)`, t von `t0` bis `t0 + sweep`.
+    Arc {
+        center: DVec3,
+        ex: DVec3,
+        ey: DVec3,
+        radius: f64,
+        t0: f64,
+        sweep: f64,
+    },
+    /// Linienzug (Ellipse, Spline, Freiform: angenähert).
+    Poly(Vec<DVec3>),
+}
+
+/// Punkte je Freiformkante (Annäherung als Linienzug).
+const PATH_POLY_STEPS: usize = 512;
+
+impl PathPiece {
+    fn arc_point(center: DVec3, ex: DVec3, ey: DVec3, r: f64, t: f64) -> DVec3 {
+        center + (ex * t.cos() + ey * t.sin()) * r
+    }
+
+    fn start(&self) -> DVec3 {
+        match self {
+            PathPiece::Line { a, .. } => *a,
+            PathPiece::Arc {
+                center,
+                ex,
+                ey,
+                radius,
+                t0,
+                ..
+            } => Self::arc_point(*center, *ex, *ey, *radius, *t0),
+            PathPiece::Poly(p) => p[0],
+        }
+    }
+
+    fn end(&self) -> DVec3 {
+        match self {
+            PathPiece::Line { b, .. } => *b,
+            PathPiece::Arc {
+                center,
+                ex,
+                ey,
+                radius,
+                t0,
+                sweep,
+            } => Self::arc_point(*center, *ex, *ey, *radius, t0 + sweep),
+            PathPiece::Poly(p) => p[p.len() - 1],
+        }
+    }
+
+    fn length(&self) -> f64 {
+        match self {
+            PathPiece::Line { a, b } => a.distance(*b),
+            PathPiece::Arc { radius, sweep, .. } => radius * sweep.abs(),
+            PathPiece::Poly(p) => p.windows(2).map(|w| w[0].distance(w[1])).sum(),
+        }
+    }
+
+    fn reversed(self) -> PathPiece {
+        match self {
+            PathPiece::Line { a, b } => PathPiece::Line { a: b, b: a },
+            PathPiece::Arc {
+                center,
+                ex,
+                ey,
+                radius,
+                t0,
+                sweep,
+            } => PathPiece::Arc {
+                center,
+                ex,
+                ey,
+                radius,
+                t0: t0 + sweep,
+                sweep: -sweep,
+            },
+            PathPiece::Poly(mut p) => {
+                p.reverse();
+                PathPiece::Poly(p)
+            }
+        }
+    }
+
+    /// Punkt und Einheitstangente bei der Bogenlänge `s` (0 ≤ s ≤ Länge).
+    fn at(&self, s: f64) -> (DVec3, DVec3) {
+        match self {
+            PathPiece::Line { a, b } => {
+                let d = (*b - *a).normalize_or_zero();
+                (*a + d * s, d)
+            }
+            PathPiece::Arc {
+                center,
+                ex,
+                ey,
+                radius,
+                t0,
+                sweep,
+            } => {
+                let t = t0 + sweep.signum() * s / radius;
+                let tangent = (*ey * t.cos() - *ex * t.sin()) * sweep.signum();
+                (Self::arc_point(*center, *ex, *ey, *radius, t), tangent)
+            }
+            PathPiece::Poly(p) => {
+                let mut rest = s;
+                for w in p.windows(2) {
+                    let l = w[0].distance(w[1]);
+                    if l <= 0.0 {
+                        continue;
+                    }
+                    let d = (w[1] - w[0]) / l;
+                    if rest <= l {
+                        return (w[0] + d * rest, d);
+                    }
+                    rest -= l;
+                }
+                let n = p.len();
+                let d = (p[n - 1] - p[n - 2]).normalize_or_zero();
+                (p[n - 1], d)
+            }
+        }
+    }
+
+    /// Bogenlänge und Abstand des Punktes des Stücks, der `q` am nächsten liegt.
+    fn closest(&self, q: DVec3) -> (f64, f64) {
+        let on_segment = |a: DVec3, b: DVec3| {
+            let l = a.distance(b);
+            let s = if l > 0.0 {
+                ((q - a).dot(b - a) / l).clamp(0.0, l)
+            } else {
+                0.0
+            };
+            let p = if l > 0.0 { a + (b - a) * (s / l) } else { a };
+            (s, p.distance(q))
+        };
+        match self {
+            PathPiece::Line { a, b } => on_segment(*a, *b),
+            PathPiece::Arc {
+                center,
+                ex,
+                ey,
+                radius,
+                t0,
+                sweep,
+            } => {
+                let l = q - *center;
+                let t = l.dot(*ey).atan2(l.dot(*ex));
+                // Winkel ab dem Anfang in Laufrichtung, in [0, 2π).
+                let rel = ((t - t0) * sweep.signum()).rem_euclid(std::f64::consts::TAU);
+                let mut best = (0.0, self.start().distance(q));
+                let len = self.length();
+                let e = (len, self.end().distance(q));
+                if e.1 < best.1 {
+                    best = e;
+                }
+                if rel <= sweep.abs() {
+                    let s = rel * radius;
+                    let d = self.at(s).0.distance(q);
+                    if d < best.1 {
+                        best = (s, d);
+                    }
+                }
+                best
+            }
+            PathPiece::Poly(p) => {
+                let mut acc = 0.0;
+                let mut best = (0.0, f64::INFINITY);
+                for w in p.windows(2) {
+                    let (s, d) = on_segment(w[0], w[1]);
+                    if d < best.1 {
+                        best = (acc + s, d);
+                    }
+                    acc += w[0].distance(w[1]);
+                }
+                best
+            }
+        }
+    }
+}
+
+fn path_empty() -> FeatureError {
+    FeatureError::InvalidInput(tr!("feature-plane-path-empty"))
+}
+
+/// Ein Stück des Pfades aus einer Körperkante oder Skizzenkurve, in Richtung der Kante bzw.
+/// Kurve.
+fn path_geom(
+    doc: &Document,
+    r: &AxisEdgeRef,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<PathPiece, FeatureError> {
+    match r {
+        AxisEdgeRef::Body(e) => {
+            let found = resolve_edge(solids, e, tol)?;
+            let solid = solids[found.body];
+            let edge = &solid.edges[found.edge];
+            let (a, b) = (
+                solid.vertices[edge.start].point,
+                solid.vertices[edge.end].point,
+            );
+            Ok(match &edge.curve {
+                Curve::Line { .. } => PathPiece::Line { a, b },
+                Curve::Circle { frame, radius } => PathPiece::Arc {
+                    center: frame.origin,
+                    ex: frame.x,
+                    ey: frame.y,
+                    radius: *radius,
+                    t0: edge.t0,
+                    sweep: edge.t1 - edge.t0,
+                },
+                curve => {
+                    let n = PATH_POLY_STEPS;
+                    let mut pts: Vec<DVec3> = (0..=n)
+                        .map(|k| curve.point(edge.t0 + (edge.t1 - edge.t0) * k as f64 / n as f64))
+                        .collect();
+                    pts[0] = a;
+                    pts[n] = b;
+                    PathPiece::Poly(pts)
+                }
+            })
+        }
+        AxisEdgeRef::Sketch { sketch, curve } => {
+            let sk = computed_sketch(doc, *sketch)?;
+            let frame = *sk.frame();
+            let world = |p: PointId| -> Result<DVec3, FeatureError> {
+                let l = sk.point_xyz(p).map_err(|_| path_empty())?;
+                Ok(frame.point(l.x, l.y, l.z))
+            };
+            match sk.curve(*curve).map(|c| c.kind.clone()) {
+                Some(CurveKind::Line { a, b }) => Ok(PathPiece::Line {
+                    a: world(a)?,
+                    b: world(b)?,
+                }),
+                Some(CurveKind::Arc { center, start, end }) => {
+                    let xy = |p: PointId| sk.point_xy(p).map_err(|_| path_empty());
+                    let (c, s, e) = (xy(center)?, xy(start)?, xy(end)?);
+                    let (ds, de) = (s - c, e - c);
+                    let t0 = ds.y.atan2(ds.x);
+                    let mut sweep = (de.y.atan2(de.x) - t0).rem_euclid(std::f64::consts::TAU);
+                    if sweep <= 0.0 {
+                        sweep = std::f64::consts::TAU;
+                    }
+                    Ok(PathPiece::Arc {
+                        center: frame.point(c.x, c.y, 0.0),
+                        ex: frame.x,
+                        ey: frame.y,
+                        radius: ds.length(),
+                        t0,
+                        sweep,
+                    })
+                }
+                Some(_) => {
+                    let pl = sk
+                        .curve_polyline(*curve, PATH_POLY_STEPS)
+                        .ok_or_else(path_empty)?;
+                    Ok(PathPiece::Poly(
+                        pl.into_iter().map(|p| frame.point(p.x, p.y, 0.0)).collect(),
+                    ))
+                }
+                None => Err(path_empty()),
+            }
+        }
+    }
+}
+
+/// Die beiden Flächen an einer Körperkante als Pfadstück: `along` ist die Fläche, deren Umlauf
+/// die Kante in Laufrichtung des Stücks durchläuft, `against` die andere.
+#[derive(Clone, Copy, Debug)]
+struct EdgeFaces {
+    body: usize,
+    along: Option<planora_kernel::Id<planora_kernel::Face>>,
+    against: Option<planora_kernel::Id<planora_kernel::Face>>,
+}
+
+/// Ein Stück der Kette: Geometrie und, bei einer Körperkante, ihre Flächen.
+#[derive(Clone, Debug)]
+struct Piece {
+    geom: PathPiece,
+    faces: Option<EdgeFaces>,
+}
+
+impl Piece {
+    fn start(&self) -> DVec3 {
+        self.geom.start()
+    }
+
+    fn end(&self) -> DVec3 {
+        self.geom.end()
+    }
+
+    fn length(&self) -> f64 {
+        self.geom.length()
+    }
+
+    fn at(&self, s: f64) -> (DVec3, DVec3) {
+        self.geom.at(s)
+    }
+
+    fn closest(&self, q: DVec3) -> (f64, f64) {
+        self.geom.closest(q)
+    }
+
+    fn reversed(self) -> Piece {
+        Piece {
+            geom: self.geom.reversed(),
+            faces: self.faces.map(|f| EdgeFaces {
+                along: f.against,
+                against: f.along,
+                ..f
+            }),
+        }
+    }
+}
+
+/// Pfadstück aus einer Körperkante oder Skizzenkurve, in Richtung der Kante bzw. Kurve.
+fn path_piece(
+    doc: &Document,
+    r: &AxisEdgeRef,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<Piece, FeatureError> {
+    let geom = path_geom(doc, r, solids, tol)?;
+    let faces = match r {
+        AxisEdgeRef::Body(e) => {
+            let found = resolve_edge(solids, e, tol)?;
+            let solid = solids[found.body];
+            let (mut along, mut against) = (None, None);
+            for (fid, face) in solid.faces.iter() {
+                for lp in std::iter::once(&face.outer).chain(face.inner.iter()) {
+                    for he in lp.half_edges.iter().filter(|h| h.edge == found.edge) {
+                        let slot = if he.forward { &mut along } else { &mut against };
+                        slot.get_or_insert(fid);
+                    }
+                }
+            }
+            Some(EdgeFaces {
+                body: found.body,
+                along,
+                against,
+            })
+        }
+        AxisEdgeRef::Sketch { .. } => None,
+    };
+    Ok(Piece { geom, faces })
+}
+
+/// Die Stücke der Kette in Laufrichtung der ersten Kante; jede weitere Kante wird an das Ende
+/// oder den Anfang der bisherigen Kette gehängt (wenn nötig umgedreht).
+fn path_chain(
+    doc: &Document,
+    edges: &[AxisEdgeRef],
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<Vec<Piece>, FeatureError> {
+    let mut pieces = edges
+        .iter()
+        .map(|e| path_piece(doc, e, solids, tol))
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter();
+    let first = pieces.next().ok_or_else(path_empty)?;
+    let mut chain = std::collections::VecDeque::from([first]);
+    let near = |a: DVec3, b: DVec3| a.distance(b) <= tol.linear.max(1e-9);
+    let mut rest: Vec<Piece> = pieces.collect();
+    while !rest.is_empty() {
+        let (head, tail) = (chain[0].start(), chain[chain.len() - 1].end());
+        let Some(i) = rest.iter().position(|p| {
+            near(p.start(), tail)
+                || near(p.end(), tail)
+                || near(p.end(), head)
+                || near(p.start(), head)
+        }) else {
+            return Err(path_empty());
+        };
+        let p = rest.remove(i);
+        if near(p.start(), tail) {
+            chain.push_back(p);
+        } else if near(p.end(), tail) {
+            chain.push_back(p.reversed());
+        } else if near(p.end(), head) {
+            chain.push_front(p);
+        } else {
+            chain.push_front(p.reversed());
+        }
+    }
+    Ok(chain.into())
+}
+
+/// Länge des Pfades in mm; `None` bei einer Achse (unbegrenzt). Fehler bei leerem oder nicht
+/// zusammenhängendem Pfad.
+pub fn path_length(
+    doc: &Document,
+    path: &PathRef,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<Option<f64>, FeatureError> {
+    match path {
+        PathRef::Edges(edges) => Ok(Some(
+            path_chain(doc, edges, solids, tol)?
+                .iter()
+                .map(Piece::length)
+                .sum(),
+        )),
+        PathRef::Axis(_) => Ok(None),
+    }
+}
+
+/// Punkt, Tangente und Stück der Kette bei der Bogenlänge `s`; über die Enden hinaus gerade
+/// verlängert (gemessen: Absolut 100 auf Länge 80).
+fn chain_at(chain: &[Piece], s: f64) -> (DVec3, DVec3, &Piece) {
+    if s < 0.0 {
+        let (p, t) = chain[0].at(0.0);
+        return (p + t * s, t, &chain[0]);
+    }
+    let mut rest = s;
+    for piece in chain {
+        let l = piece.length();
+        if rest <= l {
+            let (p, t) = piece.at(rest);
+            return (p, t, piece);
+        }
+        rest -= l;
+    }
+    let last = &chain[chain.len() - 1];
+    let (p, t) = last.at(last.length());
+    (p + t * rest, t, last)
+}
+
+/// Außennormale der Fläche `face` am Punkt `p` (eben: ihre Normale; gekrümmt: am Fußpunkt).
+fn outward_normal(
+    solid: &Solid,
+    face: planora_kernel::Id<planora_kernel::Face>,
+    p: DVec3,
+) -> DVec3 {
+    if let Some(f) = plane_of_face(solid, face) {
+        return f.z;
+    }
+    let f = &solid.faces[face];
+    let (u, v) = f.surface.project(p);
+    let n = f.surface.normal(u, v);
+    if f.same_sense { n } else { -n }
+}
+
+/// Ebene entlang Pfad: Normale = Tangente in Laufrichtung. Rahmen bei Skizzenpfaden U =
+/// Skizzennormale (Fusion), V = Normale × U. Bei einer Körperkante (Laufrichtung = Richtung der
+/// Kante im Körper) U = Außennormale der Fläche, deren Umlauf die Kante in Laufrichtung
+/// durchläuft (gemessen: Kante (40,0,0)→(40,0,20) des Quaders, U = (0,−1,0) der Fläche y = 0,
+/// V = (1,0,0)). Sonst Fusions Vorgaberahmen.
+fn along_path_frame(
+    doc: &Document,
+    path: &PathRef,
+    extent: &PathExtent,
+    value: f64,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<Frame, FeatureError> {
+    let target = match extent {
+        PathExtent::ToObject(p) => Some(resolve_point(doc, p, solids, tol)?),
+        _ => None,
+    };
+    let (origin, n, seed) = match path {
+        PathRef::Axis(axis) => {
+            // Unbegrenzt: Anteil und Abstand gelten beide als mm ab dem Punkt der Achse.
+            let (p, d, _) = resolve_axis(doc, axis, solids, tol)?;
+            let s = target.map_or(value, |q| (q - p).dot(d) + value);
+            (p + d * s, d, None)
+        }
+        PathRef::Edges(edges) => {
+            let chain = path_chain(doc, edges, solids, tol)?;
+            let total: f64 = chain.iter().map(Piece::length).sum();
+            if total <= tol.linear {
+                return Err(path_empty());
+            }
+            let s = match (extent, target) {
+                (PathExtent::Proportional, _) => value * total,
+                (PathExtent::ToObject(_), Some(q)) => {
+                    let mut acc = 0.0;
+                    let mut best = (0.0, f64::INFINITY);
+                    for piece in &chain {
+                        let (s, d) = piece.closest(q);
+                        if d < best.1 {
+                            best = (acc + s, d);
+                        }
+                        acc += piece.length();
+                    }
+                    best.0 + value
+                }
+                _ => value,
+            };
+            let (p, t, piece) = chain_at(&chain, s);
+            // Das Stück an der Stelle entscheidet: Körperkante nach ihrer Fläche, sonst nach der
+            // Skizze der ersten Kante.
+            let seed = match (piece.faces, edges.first()) {
+                (
+                    Some(EdgeFaces {
+                        body,
+                        along: Some(f),
+                        ..
+                    }),
+                    _,
+                ) => Some(outward_normal(solids[body], f, p)),
+                (None, Some(AxisEdgeRef::Sketch { sketch, .. })) => {
+                    Some(sketch_fusion_normal(doc, *sketch, solids, tol)?)
+                }
+                _ => None,
+            };
+            (p, t, seed)
+        }
+    };
+    if n.length() < 0.5 {
+        return Err(path_empty());
+    }
+    if let Some(un) = seed {
+        let u = un - n * un.dot(n);
+        if u.length() > 1e-9 {
+            let x = u.normalize();
+            return Ok(Frame {
+                origin,
+                x,
+                y: n.cross(x),
+                z: n,
+            });
+        }
+    }
+    Ok(fusion_default_frame(origin, n))
 }
 
 #[cfg(test)]

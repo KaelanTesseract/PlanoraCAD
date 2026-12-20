@@ -2055,7 +2055,41 @@ pub enum AxisFeatureDto {
     },
 }
 
-/// Konstruktionsebene (ab Format 16): Art und Eingaben, Längen in mm, Winkel in Grad.
+/// Konstruktionsebene (ab Format 16): die Art mit ihren Eingaben (`art` und deren Felder stehen
+/// im selben Objekt) und ab Format 38 der zusätzliche Versatz entlang der Normalen der fertigen
+/// Ebene (`versatz`, mm, fehlt bei 0) und die Anzeigegröße (`groesse`, fehlt bei der Vorgabe).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct KonstruktionsebeneDto {
+    #[serde(flatten)]
+    pub art: PlaneFeatureDto,
+    /// Ab Format 38: Versatz der fertigen Ebene entlang ihrer Normalen, mm; fehlt bei 0.
+    #[serde(default, skip_serializing_if = "is_zero_f64")]
+    pub versatz: f64,
+    /// Ab Format 38: Größe der Ebenenanzeige; fehlt bei der Vorgabe (`standard`).
+    #[serde(default, skip_serializing_if = "EbenenGroesseDto::ist_standard")]
+    pub groesse: EbenenGroesseDto,
+}
+
+/// Größe der angezeigten Konstruktionsebene (ab Format 38): `standard` (Vorgabe, wird nie
+/// geschrieben) oder `erweitert`.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum EbenenGroesseDto {
+    #[default]
+    Standard,
+    Erweitert,
+}
+
+impl EbenenGroesseDto {
+    fn ist_standard(&self) -> bool {
+        matches!(self, EbenenGroesseDto::Standard)
+    }
+}
+
+/// Art einer Konstruktionsebene (ab Format 16): Eingaben, Längen in mm, Winkel in Grad. Ab
+/// Format 38 dazu `bis` an der Versatzebene („Bis Objekt“, fehlt ohne) und die Arten `lotrecht`
+/// (Fusion „Lotrechte Ebene“), `zwei_kanten` („Ebene durch zwei Kanten“) und `entlang_pfad`
+/// („Ebene entlang Pfad“).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[allow(
     clippy::large_enum_variant,
@@ -2066,6 +2100,10 @@ pub enum PlaneFeatureDto {
     Versatz {
         basis: PlaneDto,
         abstand: f64,
+        /// Ab Format 38: „Bis Objekt“; die Ebene liegt durch diesen Punkt, `abstand` bleibt
+        /// gespeichert. Fehlt ohne.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bis: Option<PunktDto>,
     },
     Winkel {
         achse: AchseDto,
@@ -2083,6 +2121,66 @@ pub enum PlaneFeatureDto {
         basis: PlaneDto,
         winkel: f64,
     },
+    /// Lotrechte Ebene (ab Format 38): senkrecht auf der Richtung `richtung` (`u`/`v`) der Basis,
+    /// `abstand` mm entlang dieser Richtung; mit `bezug` („Auf Objekt“) durch diesen Punkt
+    /// (`abstand` bleibt gespeichert). `bezug` fehlt ohne.
+    Lotrecht {
+        basis: LotBasisDto,
+        richtung: UvRichtungDto,
+        abstand: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bezug: Option<PunktDto>,
+    },
+    /// Ebene durch zwei gerade Kanten oder Achsen (ab Format 38).
+    ZweiKanten {
+        a: AchseDto,
+        b: AchseDto,
+    },
+    /// Ebene entlang Pfad (ab Format 38): Stelle `wert` auf dem Pfad nach `ausdehnung`;
+    /// `tangentenkette` ist der Haken der Auswahl im Fenster.
+    EntlangPfad {
+        pfad: PfadDto,
+        ausdehnung: AusdehnungDto,
+        wert: f64,
+        tangentenkette: bool,
+    },
+}
+
+/// Basis einer lotrechten Ebene (ab Format 38): ebene Basis (Grundebene, ebene Fläche,
+/// Konstruktionsebene) oder gekrümmte Körperfläche (Zylinder, Kegel).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum LotBasisDto {
+    Eben { ebene: PlaneDto },
+    Gekruemmt { flaeche: FaceRefDto },
+}
+
+/// Richtung U oder V der Basis einer lotrechten Ebene (ab Format 38): `u` oder `v`.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum UvRichtungDto {
+    U,
+    V,
+}
+
+/// Pfad einer Ebene entlang Pfad (ab Format 38): Kette aus Körperkanten und Skizzenkurven
+/// (Laufrichtung = Richtung der ersten) oder eine Achse.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum PfadDto {
+    Kanten { kanten: Vec<AchsKanteDto> },
+    Achse { achse: AchseDto },
+}
+
+/// Lage auf dem Pfad (ab Format 38): `proportional` (`wert` als Anteil 0…1), `absolut`
+/// (`wert` in mm vom Anfang) oder `bis_objekt` (der Pfadpunkt am nächsten zu `punkt`, `wert` als
+/// Versatz entlang der Laufrichtung, mm).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum AusdehnungDto {
+    Proportional,
+    Absolut,
+    BisObjekt { punkt: PunktDto },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -2707,7 +2805,7 @@ pub enum KindDto {
         form: u64,
     },
     /// Konstruktionsebene (ab Format 16, Skizzen 6).
-    Konstruktionsebene(Box<PlaneFeatureDto>),
+    Konstruktionsebene(Box<KonstruktionsebeneDto>),
     /// Konstruktionsachse (ab Format 36, TP 5c).
     Konstruktionsachse(Box<AxisFeatureDto>),
     /// Leinwand (ab Format 19, Skizzen 9).

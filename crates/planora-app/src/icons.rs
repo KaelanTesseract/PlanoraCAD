@@ -833,6 +833,58 @@ pub fn paint_plane_icon(
     };
     match command {
         None => closed(plane_outline(c, r, 0.0), stroke),
+        // Bezugsebene dünn, darauf senkrecht stehend die neue Ebene.
+        Some(C::Perpendicular) => {
+            closed(plane_outline(c, r * 0.9, r * 0.5), thin);
+            let base = c + vec2(0.0, r * 0.5);
+            closed(
+                vec![
+                    base + vec2(-r * 0.25, r * 0.3),
+                    base + vec2(r * 0.55, r * 0.3),
+                    base + vec2(r * 0.55, -r * 1.7),
+                    base + vec2(-r * 0.25, -r * 1.7),
+                ],
+                stroke,
+            );
+        }
+        // Zwei Kanten (dünn, windschief) und die Ebene durch beide.
+        Some(C::TwoEdges) => {
+            closed(plane_outline(c, r, 0.0), thin);
+            seg(
+                painter,
+                [c + vec2(-r * 0.9, r * 0.35), c + vec2(r * 0.1, r * 0.35)],
+                stroke,
+            );
+            seg(
+                painter,
+                [c + vec2(-r * 0.1, -r * 0.35), c + vec2(r * 0.9, -r * 0.35)],
+                stroke,
+            );
+        }
+        // Gebogener Pfad und die Ebene, die quer an seinem Ende steht.
+        Some(C::AlongPath) => {
+            let mut pts: Vec<Pos2> = Vec::new();
+            for i in 0..=8 {
+                let t = i as f32 / 8.0;
+                pts.push(
+                    c + vec2(
+                        -r + 1.6 * r * t,
+                        r * 0.6 - r * 0.8 * (t * std::f32::consts::PI).sin(),
+                    ),
+                );
+            }
+            painter.add(egui::Shape::line(pts, thin));
+            let end = c + vec2(r * 0.6, r * 0.6);
+            closed(
+                vec![
+                    end + vec2(-r * 0.25, r * 0.3),
+                    end + vec2(r * 0.25, r * 0.3),
+                    end + vec2(r * 0.25, -r * 1.3),
+                    end + vec2(-r * 0.25, -r * 1.3),
+                ],
+                stroke,
+            );
+        }
         // Zwei parallele Ebenen übereinander.
         Some(C::Offset) => {
             closed(plane_outline(c, r * 0.9, r * 0.4), thin);

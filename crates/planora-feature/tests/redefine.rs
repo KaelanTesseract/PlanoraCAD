@@ -23,9 +23,11 @@ fn add_box(d: &mut Document, name: &str, size: DVec3, origin: DVec3) -> FeatureI
 fn offset_plane(d: &mut Document, base: PlaneBase, distance: f64) -> FeatureId {
     d.add_feature(
         "Ebene1",
-        FeatureKind::Plane(PlaneFeature {
-            def: PlaneDef::Offset { base, distance },
-        }),
+        FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+            base,
+            distance,
+            to: None,
+        })),
     )
     .unwrap()
 }
@@ -34,6 +36,7 @@ fn set_offset(d: &mut Document, p: FeatureId, value: f64) {
     d.update(p, |k| {
         if let FeatureKind::Plane(PlaneFeature {
             def: PlaneDef::Offset { distance, .. },
+            ..
         }) = k
         {
             *distance = value;

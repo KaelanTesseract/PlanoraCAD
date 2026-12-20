@@ -258,12 +258,11 @@ fn figure_eight_from_an_offset_plane() {
         let p = d
             .add_feature(
                 "Ebene 1",
-                FeatureKind::Plane(PlaneFeature {
-                    def: PlaneDef::Offset {
-                        base: PlaneBase::Standard(StandardPlane::YZ),
-                        distance: x,
-                    },
-                }),
+                FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+                    base: PlaneBase::Standard(StandardPlane::YZ),
+                    distance: x,
+                    to: None,
+                })),
             )
             .unwrap();
         let b = bore(

@@ -93,12 +93,10 @@ fn assert_error(d: &Document, e: FeatureId, key_text: &str) {
 fn plane_about_y(d: &mut Document, deg: f64) -> FeatureId {
     d.add_feature(
         "Ebene 1",
-        FeatureKind::Plane(PlaneFeature {
-            def: PlaneDef::Angle {
-                axis: planes::AxisRef::Standard(planes::StdAxis::Y),
-                angle: deg,
-            },
-        }),
+        FeatureKind::Plane(PlaneFeature::new(PlaneDef::Angle {
+            axis: planes::AxisRef::Standard(planes::StdAxis::Y),
+            angle: deg,
+        })),
     )
     .unwrap()
 }
@@ -140,12 +138,11 @@ fn to_object_plane_not_through_the_axis_is_a_named_error() {
     let p = d
         .add_feature(
             "Ebene 1",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Offset {
-                    base: PlaneBase::Standard(StandardPlane::YZ),
-                    distance: 5.0,
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+                base: PlaneBase::Standard(StandardPlane::YZ),
+                distance: 5.0,
+                to: None,
+            })),
         )
         .unwrap();
     let r = revolve(&mut d, s, axis, to_object(plane_target(p)));
@@ -468,12 +465,11 @@ fn sketch_on_an_xz_offset_plane_turns_towards_plus_y() {
     let plane = d
         .add_feature(
             "Ebene 1",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Offset {
-                    base: PlaneBase::Standard(StandardPlane::XZ),
-                    distance: 10.0,
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+                base: PlaneBase::Standard(StandardPlane::XZ),
+                distance: 10.0,
+                to: None,
+            })),
         )
         .unwrap();
     let frame = d.plane_frame(plane).unwrap();
@@ -578,12 +574,11 @@ fn offset_doc(axis: ((f64, f64), (f64, f64))) -> (Document, FeatureId, CurveId, 
     let plane = d
         .add_feature(
             "Ebene 1",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Offset {
-                    base: PlaneBase::Standard(StandardPlane::XY),
-                    distance: 10.0,
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+                base: PlaneBase::Standard(StandardPlane::XY),
+                distance: 10.0,
+                to: None,
+            })),
         )
         .unwrap();
     let frame = d.plane_frame(plane).unwrap();
@@ -777,12 +772,11 @@ fn offset_axis_with_arc_profile_is_refused_by_name() {
     let plane = d
         .add_feature(
             "Ebene 1",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Offset {
-                    base: PlaneBase::Standard(StandardPlane::XY),
-                    distance: 10.0,
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+                base: PlaneBase::Standard(StandardPlane::XY),
+                distance: 10.0,
+                to: None,
+            })),
         )
         .unwrap();
     let frame = d.plane_frame(plane).unwrap();
@@ -952,12 +946,11 @@ fn revolve_about_a_construction_axis_parallel_to_the_profile_plane_is_a_space_ax
         let up = d
             .add_feature(
                 "Ebene 1",
-                FeatureKind::Plane(PlaneFeature {
-                    def: PlaneDef::Offset {
-                        base: PlaneBase::Standard(StandardPlane::XY),
-                        distance: 10.0,
-                    },
-                }),
+                FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+                    base: PlaneBase::Standard(StandardPlane::XY),
+                    distance: 10.0,
+                    to: None,
+                })),
             )
             .unwrap();
         let a = d

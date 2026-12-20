@@ -1,7 +1,11 @@
 //! Konstruktionsebenen (Skizzen 6, Task 5): je Art ein Frame-Test, Folgen bei geänderten Körpern,
 //! Formeln und Löschen samt Abhängigen.
 
-use planora_feature::planes::{AxisRef, PlaneBase, PlaneDef, PlaneFeature, PointRef, StdAxis};
+use planora_feature::axes::{AxisDef, AxisEdgeRef, AxisFeature};
+use planora_feature::planes::{
+    AxisRef, PathExtent, PathRef, PerpBase, PlaneBase, PlaneDef, PlaneFeature, PointRef, StdAxis,
+    UvDirection,
+};
 use planora_feature::*;
 use planora_kernel::{Solid, Surface};
 use planora_math::{DVec3, Frame, Tolerance};
@@ -10,7 +14,7 @@ use planora_sketch::Sketch;
 const EPS: f64 = 1e-9;
 
 fn plane(def: PlaneDef) -> FeatureKind {
-    FeatureKind::Plane(PlaneFeature { def })
+    FeatureKind::Plane(PlaneFeature::new(def))
 }
 
 fn add_box(d: &mut Document, size: DVec3) -> FeatureId {
@@ -78,6 +82,7 @@ fn offset_from_xy_is_parallel_at_distance() {
             plane(PlaneDef::Offset {
                 base: PlaneBase::Standard(StandardPlane::XY),
                 distance: 12.5,
+                to: None,
             }),
         )
         .unwrap();
@@ -100,6 +105,7 @@ fn offset_follows_face_when_box_grows() {
             plane(PlaneDef::Offset {
                 base: PlaneBase::Face(top),
                 distance: 5.0,
+                to: None,
             }),
         )
         .unwrap();
@@ -413,8 +419,10 @@ fn formula_drives_offset() {
     let def = plane(PlaneDef::Offset {
         base: PlaneBase::Standard(StandardPlane::XY),
         distance: 1.0,
+        to: None,
     });
-    assert_eq!(field_keys(&def), vec![FieldKey::Abstand]);
+    // Abstand der Methode und der Versatz jeder Ebene (TP 7).
+    assert_eq!(field_keys(&def), vec![FieldKey::Abstand, FieldKey::Versatz]);
     let p = d
         .add_feature_with_formulas(
             "Ebene1",
@@ -439,7 +447,10 @@ fn formula_drives_offset() {
         axis: AxisRef::Standard(StdAxis::Z),
         angle: 0.0,
     });
-    assert_eq!(field_keys(&angle), vec![FieldKey::Winkel]);
+    assert_eq!(
+        field_keys(&angle),
+        vec![FieldKey::Winkel, FieldKey::Versatz]
+    );
     assert_eq!(field_value(&angle, FieldKey::Winkel), Some(0.0));
 }
 
@@ -455,6 +466,7 @@ fn deleting_plane_lists_dependents() {
             plane(PlaneDef::Offset {
                 base: PlaneBase::Standard(StandardPlane::XY),
                 distance: 10.0,
+                to: None,
             }),
         )
         .unwrap();
@@ -464,6 +476,7 @@ fn deleting_plane_lists_dependents() {
             plane(PlaneDef::Offset {
                 base: PlaneBase::Plane(p1),
                 distance: 5.0,
+                to: None,
             }),
         )
         .unwrap();
@@ -535,6 +548,7 @@ fn a_plane_never_becomes_a_body_tip() {
             plane(PlaneDef::Offset {
                 base: PlaneBase::Standard(StandardPlane::XY),
                 distance: 1.0,
+                to: None,
             }),
         )
         .unwrap();
@@ -604,6 +618,7 @@ fn fusion_normal_of_offset_planes_is_the_base_normal() {
                 plane(PlaneDef::Offset {
                     base: PlaneBase::Standard(p),
                     distance: 10.0,
+                    to: None,
                 }),
             )
             .unwrap();
@@ -654,6 +669,7 @@ fn fusion_normal_of_a_midplane_is_the_first_normal() {
             plane(PlaneDef::Offset {
                 base: PlaneBase::Standard(StandardPlane::XZ),
                 distance: 20.0,
+                to: None,
             }),
         )
         .unwrap();
@@ -800,6 +816,7 @@ fn turn_normal_is_always_parallel_to_the_sketch_frame() {
         PlaneDef::Offset {
             base: PlaneBase::Standard(StandardPlane::XZ),
             distance: 10.0,
+            to: None,
         },
         true,
     );
@@ -848,5 +865,828 @@ fn turn_normal_is_always_parallel_to_the_sketch_frame() {
         let (turn, z, fusion) = turn_of(&mut d, SketchPlane::Standard(p));
         assert!((turn.dot(z).abs() - 1.0).abs() < 1e-9);
         assert_near(turn, fusion);
+    }
+}
+
+fn sketch_with_point(d: &mut Document, x: f64, y: f64) -> (FeatureId, planora_sketch::PointId) {
+    let tol = Tolerance::default();
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze1", tol);
+    let a = sk.add_point(x, y).unwrap();
+    let s = d
+        .add_feature(
+            "Skizze1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    (s, a)
+}
+
+#[test]
+fn offset_applies_after_method() {
+    let mut d = Document::new();
+    let def = PlaneDef::Angle {
+        axis: AxisRef::Standard(StdAxis::X),
+        angle: 30.0,
+    };
+    let p0 = d.add_feature("Ebene1", plane(def.clone())).unwrap();
+    let f0 = frame_of(&d, p0);
+    let mut pf = PlaneFeature::new(def);
+    pf.offset = 5.0;
+    let p1 = d.add_feature("Ebene2", FeatureKind::Plane(pf)).unwrap();
+    let f1 = frame_of(&d, p1);
+    assert_near(f1.origin, f0.origin + f0.z * 5.0);
+    assert_near(f1.z, f0.z);
+}
+
+#[test]
+fn offset_plane_to_object_passes_through_point() {
+    let mut d = Document::new();
+    // Skizze auf einer Ebene bei z = 12, Punkt bei (3, 4) -> (3, 4, 12).
+    let off = d
+        .add_feature(
+            "Ebene1",
+            plane(PlaneDef::Offset {
+                base: PlaneBase::Standard(StandardPlane::XY),
+                distance: 12.0,
+                to: None,
+            }),
+        )
+        .unwrap();
+    let tol = Tolerance::default();
+    let mut sk = Sketch::new(frame_of(&d, off), "Skizze1", tol);
+    let a = sk.add_point(3.0, 4.0).unwrap();
+    let s = d
+        .add_feature(
+            "Skizze1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::OnPlane(off),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let to = Some(PointRef::SketchPoint {
+        sketch: s,
+        point: a,
+    });
+    let def = PlaneDef::Offset {
+        base: PlaneBase::Standard(StandardPlane::XY),
+        distance: 99.0,
+        to,
+    };
+    let p = d.add_feature("Ebene2", plane(def.clone())).unwrap();
+    let f = frame_of(&d, p);
+    assert!((f.origin.z - 12.0).abs() < EPS, "{}", f.origin);
+    assert_near(f.z, DVec3::Z);
+    let mut pf = PlaneFeature::new(def);
+    pf.offset = 2.0;
+    let q = d.add_feature("Ebene3", FeatureKind::Plane(pf)).unwrap();
+    assert!((frame_of(&d, q).origin.z - 14.0).abs() < EPS);
+}
+
+#[test]
+fn offset_plane_to_object_lost_point_is_error() {
+    let mut d = Document::new();
+    let (s, a) = sketch_with_point(&mut d, 3.0, 4.0);
+    let p = d
+        .add_feature(
+            "Ebene1",
+            plane(PlaneDef::Offset {
+                base: PlaneBase::Standard(StandardPlane::XY),
+                distance: 0.0,
+                to: Some(PointRef::SketchPoint {
+                    sketch: s,
+                    point: a,
+                }),
+            }),
+        )
+        .unwrap();
+    // Eine Skizze verwendet die Ebene; sie wird übersprungen, wenn die Ebene ausfällt.
+    let dep = d
+        .add_feature(
+            "Skizze2",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: Sketch::new(Frame::WORLD, "Skizze2", Tolerance::default()),
+                plane: SketchPlane::OnPlane(p),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    assert_eq!(d.feature(p).unwrap().status, FeatureStatus::Ok);
+    // Der Punkt geht verloren: die Skizze wird durch eine leere ersetzt.
+    d.update(s, |k| {
+        if let FeatureKind::Sketch(sf) = k {
+            sf.sketch = Sketch::new(Frame::WORLD, "Skizze1", Tolerance::default());
+        }
+    })
+    .unwrap();
+    assert!(matches!(
+        d.feature(p).unwrap().status,
+        FeatureStatus::Error(_)
+    ));
+    assert!(matches!(
+        d.feature(dep).unwrap().status,
+        FeatureStatus::Skipped(_)
+    ));
+    assert_eq!(d.plane_frame(p), None);
+}
+
+#[test]
+fn to_object_counts_as_dependency() {
+    let mut d = Document::new();
+    let (s, a) = sketch_with_point(&mut d, 3.0, 4.0);
+    let pf = PlaneFeature::new(PlaneDef::Offset {
+        base: PlaneBase::Standard(StandardPlane::XY),
+        distance: 0.0,
+        to: Some(PointRef::SketchPoint {
+            sketch: s,
+            point: a,
+        }),
+    });
+    assert!(pf.dependencies().contains(&s));
+}
+
+// ---------------------------------------------------------------------------------------------
+// TP 7 E1 Task 3: Lotrechte Ebene, Ebene durch zwei Kanten, Ebene entlang Pfad. Sollwerte aus
+// dem Fusion-Abgleich 6.1 (docs/superpowers/specs/2026-12-19-tp7-fusion-abgleich.md), Toleranz
+// 1e-6. Fusions Rahmen (U, V, Normale) entspricht unserem `Frame` (x, y, z).
+
+const FUSION_EPS: f64 = 1e-6;
+
+fn assert_fusion(f: &Frame, origin: [f64; 3], n: [f64; 3], u: [f64; 3], v: [f64; 3]) {
+    let near = |a: DVec3, b: [f64; 3], what: &str| {
+        assert!(
+            a.distance(DVec3::from_array(b)) < FUSION_EPS,
+            "{what}: {a} ≠ {b:?} (Rahmen {f:?})"
+        );
+    };
+    near(f.origin, origin, "Ursprung");
+    near(f.z, n, "Normale");
+    near(f.x, u, "U");
+    near(f.y, v, "V");
+}
+
+fn plane_frame_or_error(d: &mut Document, def: PlaneDef) -> Result<Frame, String> {
+    let id = d.add_feature("EbeneT", plane(def)).unwrap();
+    match &d.feature(id).unwrap().status {
+        FeatureStatus::Ok => Ok(d.plane_frame(id).unwrap()),
+        FeatureStatus::Error(m) => Err(m.clone()),
+        st => panic!("{st:?}"),
+    }
+}
+
+fn frame_for(d: &mut Document, def: PlaneDef) -> Frame {
+    plane_frame_or_error(d, def).expect("Ebene fehlerhaft")
+}
+
+/// Der Testquader aus dem Fusion-Abgleich: (0, 0, 0)–(40, 30, 20).
+fn fusion_box(d: &mut Document) -> FeatureId {
+    add_box(d, DVec3::new(40.0, 30.0, 20.0))
+}
+
+/// Der Testzylinder aus dem Fusion-Abgleich: r = 10, h = 30, Boden bei (80, 0, 0), Achse +Z.
+fn fusion_cylinder(d: &mut Document) -> FeatureId {
+    d.add_feature(
+        "Zylinder1",
+        FeatureKind::Cylinder {
+            radius: 10.0,
+            height: 30.0,
+            origin: DVec3::new(80.0, 0.0, 0.0),
+        },
+    )
+    .unwrap()
+}
+
+fn mantle(s: &Solid) -> FaceRef {
+    let (id, _) = s
+        .faces
+        .iter()
+        .find(|(_, f)| matches!(f.surface, Surface::Cylinder { .. }))
+        .unwrap();
+    FaceRef::from_face(s, id, &Tolerance::default()).unwrap()
+}
+
+fn perp(base: PerpBase, direction: UvDirection, distance: f64) -> PlaneDef {
+    PlaneDef::Perpendicular {
+        base,
+        direction,
+        distance,
+        reference: None,
+    }
+}
+
+fn top_face(d: &Document, b: FeatureId) -> PerpBase {
+    PerpBase::Flat(PlaneBase::Face(face_with_normal(solid(d, b), DVec3::Z)))
+}
+
+fn std_base(p: StandardPlane) -> PerpBase {
+    PerpBase::Flat(PlaneBase::Standard(p))
+}
+
+#[test]
+fn perpendicular_flat_u() {
+    let mut d = Document::new();
+    let b = fusion_box(&mut d);
+    let top = top_face(&d, b);
+    let f = frame_for(&mut d, perp(top.clone(), UvDirection::U, 5.0));
+    assert_fusion(
+        &f,
+        [25., 15., 20.],
+        [1., 0., 0.],
+        [0., 0., 1.],
+        [0., -1., 0.],
+    );
+    let f = frame_for(&mut d, perp(top, UvDirection::U, 0.0));
+    assert_fusion(
+        &f,
+        [20., 15., 20.],
+        [1., 0., 0.],
+        [0., 0., 1.],
+        [0., -1., 0.],
+    );
+    let f = frame_for(
+        &mut d,
+        perp(std_base(StandardPlane::XY), UvDirection::U, 5.0),
+    );
+    assert_fusion(&f, [5., 0., 0.], [1., 0., 0.], [0., 0., 1.], [0., -1., 0.]);
+    let f = frame_for(
+        &mut d,
+        perp(std_base(StandardPlane::XZ), UvDirection::U, 5.0),
+    );
+    assert_fusion(&f, [0., 0., 5.], [0., 0., 1.], [0., 1., 0.], [-1., 0., 0.]);
+    let f = frame_for(
+        &mut d,
+        perp(std_base(StandardPlane::YZ), UvDirection::U, 5.0),
+    );
+    assert_fusion(&f, [0., 5., 0.], [0., 1., 0.], [1., 0., 0.], [0., 0., -1.]);
+}
+
+#[test]
+fn perpendicular_flat_v() {
+    let mut d = Document::new();
+    let b = fusion_box(&mut d);
+    let top = top_face(&d, b);
+    let f = frame_for(&mut d, perp(top.clone(), UvDirection::V, 5.0));
+    assert_fusion(
+        &f,
+        [20., 20., 20.],
+        [0., 1., 0.],
+        [0., 0., 1.],
+        [1., 0., 0.],
+    );
+    let f = frame_for(&mut d, perp(top, UvDirection::V, 0.0));
+    assert_fusion(
+        &f,
+        [20., 15., 20.],
+        [0., 1., 0.],
+        [0., 0., 1.],
+        [1., 0., 0.],
+    );
+    let f = frame_for(
+        &mut d,
+        perp(std_base(StandardPlane::XY), UvDirection::V, 5.0),
+    );
+    assert_fusion(&f, [0., 5., 0.], [0., 1., 0.], [0., 0., 1.], [1., 0., 0.]);
+    let f = frame_for(
+        &mut d,
+        perp(std_base(StandardPlane::XZ), UvDirection::V, 5.0),
+    );
+    assert_fusion(&f, [5., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
+    let f = frame_for(
+        &mut d,
+        perp(std_base(StandardPlane::YZ), UvDirection::V, 5.0),
+    );
+    assert_fusion(&f, [0., 0., 5.], [0., 0., 1.], [1., 0., 0.], [0., 1., 0.]);
+}
+
+#[test]
+fn perpendicular_curved_follows_normal() {
+    let mut d = Document::new();
+    let c = fusion_cylinder(&mut d);
+    let face = PerpBase::Curved(mantle(solid(&d, c)));
+    let f = frame_for(&mut d, perp(face.clone(), UvDirection::U, 0.0));
+    assert_fusion(
+        &f,
+        [80., 10., 15.],
+        [-1., 0., 0.],
+        [0., 1., 0.],
+        [0., 0., -1.],
+    );
+    let f = frame_for(&mut d, perp(face.clone(), UvDirection::V, 0.0));
+    assert_fusion(
+        &f,
+        [80., 10., 15.],
+        [0., 0., 1.],
+        [0., 1., 0.],
+        [-1., 0., 0.],
+    );
+    // U: 5 mm Bogenlänge bei r = 10 → 0,5 rad um die Achse.
+    let f = frame_for(&mut d, perp(face.clone(), UvDirection::U, 5.0));
+    assert_fusion(
+        &f,
+        [75.205745, 8.775826, 15.],
+        [-0.877583, -0.479426, 0.],
+        [-0.479426, 0.877583, 0.],
+        [0., 0., -1.],
+    );
+    let f = frame_for(&mut d, perp(face.clone(), UvDirection::V, 5.0));
+    assert_fusion(
+        &f,
+        [80., 10., 20.],
+        [0., 0., 1.],
+        [0., 1., 0.],
+        [-1., 0., 0.],
+    );
+
+    // Eine ebene Fläche ist keine gekrümmte Basis.
+    let b = fusion_box(&mut d);
+    let flat = face_with_normal(solid(&d, b), DVec3::Z);
+    let err = plane_frame_or_error(&mut d, perp(PerpBase::Curved(flat), UvDirection::U, 0.0))
+        .unwrap_err();
+    assert!(err.contains("Zylinder"), "{err}");
+}
+
+#[test]
+fn perpendicular_with_reference_passes_through_point() {
+    // nicht in Fusion gemessen: Mit Bezugsobjekt („Auf Objekt“) geht die Ebene durch den Punkt
+    // (Spec 5.3), der Abstand zählt dann nicht.
+    let mut d = Document::new();
+    let (s, a) = sketch_with_point(&mut d, 7.0, 3.0);
+    let reference = Some(PointRef::SketchPoint {
+        sketch: s,
+        point: a,
+    });
+    let f = frame_for(
+        &mut d,
+        PlaneDef::Perpendicular {
+            base: std_base(StandardPlane::XY),
+            direction: UvDirection::U,
+            distance: 99.0,
+            reference: reference.clone(),
+        },
+    );
+    assert_fusion(&f, [7., 0., 0.], [1., 0., 0.], [0., 0., 1.], [0., -1., 0.]);
+
+    // Gekrümmt: die Stelle der Fläche, die dem Punkt am nächsten liegt (Winkel 90°, Höhe 0
+    // für den Punkt (80, 20, 0) auf XY).
+    let c = fusion_cylinder(&mut d);
+    let (s2, a2) = sketch_with_point(&mut d, 80.0, 20.0);
+    let face = mantle(solid(&d, c));
+    let f = frame_for(
+        &mut d,
+        PlaneDef::Perpendicular {
+            base: PerpBase::Curved(face),
+            direction: UvDirection::V,
+            distance: 99.0,
+            reference: Some(PointRef::SketchPoint {
+                sketch: s2,
+                point: a2,
+            }),
+        },
+    );
+    assert_fusion(
+        &f,
+        [80., 10., 0.],
+        [0., 0., 1.],
+        [0., 1., 0.],
+        [-1., 0., 0.],
+    );
+}
+
+/// Eckpunkt `p` des Quaders als Punktbezug.
+fn corner(s: &Solid, p: DVec3) -> PointRef {
+    let tol = Tolerance::default();
+    for (id, e) in s.edges.iter() {
+        for (v, end) in [(e.start, false), (e.end, true)] {
+            if s.vertices[v].point.distance(p) < 1e-9 {
+                return PointRef::EdgeEnd {
+                    edge: EdgeRef::from_edge(s, id, &tol).unwrap(),
+                    end,
+                };
+            }
+        }
+    }
+    panic!("Ecke {p} fehlt");
+}
+
+/// Konstruktionsachse von Ecke `p` nach Ecke `q` des Quaders `b` (Richtung wie in Fusion
+/// gemessen: Anfang → Ende).
+fn corner_axis(d: &mut Document, b: FeatureId, p: [f64; 3], q: [f64; 3]) -> AxisRef {
+    let s = solid(d, b);
+    let def = AxisDef::TwoPoints(
+        corner(s, DVec3::from_array(p)),
+        corner(s, DVec3::from_array(q)),
+    );
+    let id = d
+        .add_feature("Achse", FeatureKind::Axis(AxisFeature { def }))
+        .unwrap();
+    assert_eq!(d.feature(id).unwrap().status, FeatureStatus::Ok);
+    AxisRef::Construction(id)
+}
+
+fn coplanar(d: &Document, b: FeatureId, x: &AxisRef, y: &AxisRef) -> bool {
+    planes::two_edges_coplanar(d, x, y, &[solid(d, b)], &Tolerance::default()).unwrap()
+}
+
+#[test]
+fn two_edges_parallel() {
+    let mut d = Document::new();
+    let b = fusion_box(&mut d);
+    let k1 = corner_axis(&mut d, b, [0., 0., 0.], [40., 0., 0.]);
+    let k2 = corner_axis(&mut d, b, [40., 30., 20.], [0., 30., 20.]);
+    assert!(coplanar(&d, b, &k1, &k2));
+    let def = |a: &AxisRef, b: &AxisRef| PlaneDef::TwoEdges {
+        a: a.clone(),
+        b: b.clone(),
+    };
+    let f = frame_for(&mut d, def(&k1, &k2));
+    assert_fusion(
+        &f,
+        [0., 0., 0.],
+        [0., 0.554700, -0.832050],
+        [-1., 0., 0.],
+        [0., 0.832050, 0.554700],
+    );
+    let f = frame_for(&mut d, def(&k2, &k1));
+    assert_fusion(
+        &f,
+        [40., 30., 20.],
+        [0., 0.554700, -0.832050],
+        [-1., 0., 0.],
+        [0., 0.832050, 0.554700],
+    );
+}
+
+#[test]
+fn two_edges_intersecting() {
+    let mut d = Document::new();
+    let b = fusion_box(&mut d);
+    let k1 = corner_axis(&mut d, b, [0., 0., 20.], [40., 0., 20.]);
+    let k2 = corner_axis(&mut d, b, [0., 30., 20.], [0., 0., 20.]);
+    assert!(coplanar(&d, b, &k1, &k2));
+    let def = |a: &AxisRef, b: &AxisRef| PlaneDef::TwoEdges {
+        a: a.clone(),
+        b: b.clone(),
+    };
+    let f = frame_for(&mut d, def(&k1, &k2));
+    assert_fusion(
+        &f,
+        [0., 0., 20.],
+        [0., 0., -1.],
+        [-1., 0., 0.],
+        [0., 1., 0.],
+    );
+    // Getauscht: Ursprung bleibt der Schnittpunkt (nicht der Anfang von K2).
+    let f = frame_for(&mut d, def(&k2, &k1));
+    assert_fusion(&f, [0., 0., 20.], [0., 0., 1.], [1., 0., 0.], [0., 1., 0.]);
+    let k3 = corner_axis(&mut d, b, [40., 0., 0.], [40., 0., 20.]);
+    let k4 = corner_axis(&mut d, b, [40., 0., 0.], [40., 30., 0.]);
+    let f = frame_for(&mut d, def(&k3, &k4));
+    assert_fusion(
+        &f,
+        [40., 0., 0.],
+        [-1., 0., 0.],
+        [0., -1., 0.],
+        [0., 0., 1.],
+    );
+}
+
+#[test]
+fn two_edges_skew_is_error() {
+    let mut d = Document::new();
+    let b = fusion_box(&mut d);
+    let k1 = corner_axis(&mut d, b, [0., 0., 0.], [40., 0., 0.]);
+    let k2 = corner_axis(&mut d, b, [0., 30., 20.], [0., 0., 20.]);
+    assert!(!coplanar(&d, b, &k1, &k2));
+    let err = plane_frame_or_error(&mut d, PlaneDef::TwoEdges { a: k1, b: k2 }).unwrap_err();
+    assert!(err.contains("windschief"), "{err}");
+}
+
+/// Pfad-Skizze aus dem Fusion-Abgleich auf XY: L1 (0, 0)→(30, 40), L2 (30, 40)→(60, 40) (L2
+/// mit `l2_reversed` andersherum gezeichnet) und ein Punkt bei `point`.
+struct PathSketch {
+    sketch: FeatureId,
+    l1: planora_sketch::CurveId,
+    l2: planora_sketch::CurveId,
+    point: planora_sketch::PointId,
+}
+
+fn path_sketch(d: &mut Document, l2_reversed: bool, point: (f64, f64)) -> PathSketch {
+    let mut sk = Sketch::new(StandardPlane::XY.frame(), "S", Tolerance::default());
+    let a = sk.add_point(0.0, 0.0).unwrap();
+    let b = sk.add_point(30.0, 40.0).unwrap();
+    let c = sk.add_point(60.0, 40.0).unwrap();
+    let l1 = sk.add_line(a, b).unwrap();
+    let l2 = if l2_reversed {
+        sk.add_line(c, b).unwrap()
+    } else {
+        sk.add_line(b, c).unwrap()
+    };
+    let p = sk.add_point(point.0, point.1).unwrap();
+    let sketch = d
+        .add_feature(
+            "Pfad",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    PathSketch {
+        sketch,
+        l1,
+        l2,
+        point: p,
+    }
+}
+
+fn sketch_path(ps: &PathSketch, curves: &[planora_sketch::CurveId]) -> PathRef {
+    PathRef::Edges(
+        curves
+            .iter()
+            .map(|c| AxisEdgeRef::Sketch {
+                sketch: ps.sketch,
+                curve: *c,
+            })
+            .collect(),
+    )
+}
+
+fn along(path: PathRef, extent: PathExtent, value: f64) -> PlaneDef {
+    PlaneDef::AlongPath {
+        path,
+        extent,
+        value,
+        tangent_chain: true,
+    }
+}
+
+const L1_N: [f64; 3] = [0.6, 0.8, 0.];
+const L1_V: [f64; 3] = [0.8, -0.6, 0.];
+const L2_N: [f64; 3] = [1., 0., 0.];
+const L2_V: [f64; 3] = [0., -1., 0.];
+const SKETCH_U: [f64; 3] = [0., 0., 1.];
+
+#[test]
+fn along_path_proportional_half() {
+    let mut d = Document::new();
+    let ps = path_sketch(&mut d, false, (45.0, 40.0));
+    let l1 = sketch_path(&ps, &[ps.l1]);
+    let f = frame_for(&mut d, along(l1, PathExtent::Proportional, 0.25));
+    assert_fusion(&f, [7.5, 10., 0.], L1_N, SKETCH_U, L1_V);
+    let chain = sketch_path(&ps, &[ps.l1, ps.l2]);
+    let f = frame_for(&mut d, along(chain, PathExtent::Proportional, 0.5));
+    assert_fusion(&f, [24., 32., 0.], L1_N, SKETCH_U, L1_V);
+}
+
+#[test]
+fn along_path_absolute() {
+    let mut d = Document::new();
+    let ps = path_sketch(&mut d, false, (45.0, 40.0));
+    let l1 = sketch_path(&ps, &[ps.l1]);
+    let f = frame_for(&mut d, along(l1, PathExtent::Absolute, 10.0));
+    assert_fusion(&f, [6., 8., 0.], L1_N, SKETCH_U, L1_V);
+    let chain = sketch_path(&ps, &[ps.l1, ps.l2]);
+    let f = frame_for(&mut d, along(chain, PathExtent::Absolute, 60.0));
+    assert_fusion(&f, [40., 40., 0.], L2_N, SKETCH_U, L2_V);
+}
+
+#[test]
+fn along_path_to_object() {
+    let mut d = Document::new();
+    let ps = path_sketch(&mut d, false, (45.0, 40.0));
+    let chain = sketch_path(&ps, &[ps.l1, ps.l2]);
+    let to = |ps: &PathSketch| {
+        PathExtent::ToObject(PointRef::SketchPoint {
+            sketch: ps.sketch,
+            point: ps.point,
+        })
+    };
+    let f = frame_for(&mut d, along(chain.clone(), to(&ps), 0.0));
+    assert_fusion(&f, [45., 40., 0.], L2_N, SKETCH_U, L2_V);
+    let f = frame_for(&mut d, along(chain.clone(), to(&ps), 5.0));
+    assert_fusion(&f, [50., 40., 0.], L2_N, SKETCH_U, L2_V);
+    let f = frame_for(&mut d, along(chain, to(&ps), -5.0));
+    assert_fusion(&f, [40., 40., 0.], L2_N, SKETCH_U, L2_V);
+    // Punkt neben dem Pfad: der nächste Pfadpunkt.
+    let ps2 = path_sketch(&mut d, false, (45.0, 50.0));
+    let chain2 = sketch_path(&ps2, &[ps2.l1, ps2.l2]);
+    let f = frame_for(&mut d, along(chain2, to(&ps2), 0.0));
+    assert_fusion(&f, [45., 40., 0.], L2_N, SKETCH_U, L2_V);
+}
+
+#[test]
+fn along_path_beyond_end_extends_straight() {
+    let mut d = Document::new();
+    let ps = path_sketch(&mut d, false, (45.0, 40.0));
+    let chain = sketch_path(&ps, &[ps.l1, ps.l2]);
+    let f = frame_for(&mut d, along(chain.clone(), PathExtent::Absolute, 100.0));
+    assert_fusion(&f, [80., 40., 0.], L2_N, SKETCH_U, L2_V);
+    // nicht in Fusion gemessen: vor dem Anfang gerade nach hinten verlängert.
+    let f = frame_for(&mut d, along(chain, PathExtent::Absolute, -10.0));
+    assert_fusion(&f, [-6., -8., 0.], L1_N, SKETCH_U, L1_V);
+}
+
+#[test]
+fn along_path_zero_length_is_error() {
+    let mut d = Document::new();
+    let err = plane_frame_or_error(
+        &mut d,
+        along(PathRef::Edges(Vec::new()), PathExtent::Proportional, 0.5),
+    )
+    .unwrap_err();
+    assert!(err.contains("Pfad"), "{err}");
+    let tol = Tolerance::default();
+    assert!(
+        planes::path_length(&d, &PathRef::Edges(Vec::new()), &[], &tol).is_err()
+            || planes::path_length(&d, &PathRef::Edges(Vec::new()), &[], &tol).unwrap()
+                == Some(0.0)
+    );
+}
+
+#[test]
+fn along_path_chain_of_two_edges() {
+    let mut d = Document::new();
+    let tol = Tolerance::default();
+    // L2 gegen die Laufrichtung gezeichnet: die Kette folgt trotzdem der ersten Kante.
+    let ps = path_sketch(&mut d, true, (45.0, 40.0));
+    let chain = sketch_path(&ps, &[ps.l1, ps.l2]);
+    assert_eq!(
+        planes::path_length(&d, &chain, &[], &tol).unwrap(),
+        Some(80.0)
+    );
+    let f = frame_for(&mut d, along(chain.clone(), PathExtent::Proportional, 0.5));
+    assert_fusion(&f, [24., 32., 0.], L1_N, SKETCH_U, L1_V);
+    let f = frame_for(&mut d, along(chain, PathExtent::Absolute, 60.0));
+    assert_fusion(&f, [40., 40., 0.], L2_N, SKETCH_U, L2_V);
+    // Achse als Pfad: keine Länge.
+    assert_eq!(
+        planes::path_length(&d, &PathRef::Axis(AxisRef::Standard(StdAxis::X)), &[], &tol).unwrap(),
+        None
+    );
+
+    // Körperkante (40, 0, 0)→(40, 0, 20), proportional 0,25 (gemessen). Laufrichtung = Richtung
+    // der Kante im Körper (hier wie in Fusion von unten nach oben); U = Außennormale der Fläche,
+    // deren Umlauf die Kante in Laufrichtung durchläuft (Fläche y = 0), V = Normale × U.
+    let b = fusion_box(&mut d);
+    let (edge, p_is_end) = edge_between(
+        solid(&d, b),
+        DVec3::new(40.0, 0.0, 0.0),
+        DVec3::new(40.0, 0.0, 20.0),
+    );
+    assert!(!p_is_end, "Kante läuft im Körper von (40, 0, 0) nach oben");
+    let path = PathRef::Edges(vec![AxisEdgeRef::Body(edge)]);
+    let f = frame_for(&mut d, along(path, PathExtent::Proportional, 0.25));
+    assert_fusion(&f, [40., 0., 5.], [0., 0., 1.], [0., -1., 0.], [1., 0., 0.]);
+}
+
+#[test]
+fn two_edges_nearly_parallel_counts_as_parallel() {
+    // Zwei ebene Skizzenlinien auf XY, 1e-8 rad gegeneinander geneigt: parallel, Ursprung am
+    // Anfang der ersten (nicht ein Schnittpunkt 1e9 mm entfernt).
+    let mut d = Document::new();
+    let mut sk = Sketch::new(StandardPlane::XY.frame(), "S", Tolerance::default());
+    let p0 = sk.add_point(0.0, 0.0).unwrap();
+    let p1 = sk.add_point(100.0, 0.0).unwrap();
+    let q0 = sk.add_point(0.0, 10.0).unwrap();
+    let q1 = sk.add_point(100.0, 10.0 + 1e-6).unwrap();
+    let la = sk.add_line(p0, p1).unwrap();
+    let lb = sk.add_line(q0, q1).unwrap();
+    let s = d
+        .add_feature(
+            "S",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let a = AxisRef::SketchLine {
+        sketch: s,
+        curve: la,
+    };
+    let b = AxisRef::SketchLine {
+        sketch: s,
+        curve: lb,
+    };
+    let tol = Tolerance::default();
+    assert!(planes::two_edges_coplanar(&d, &a, &b, &[], &tol).unwrap());
+    let f = frame_for(&mut d, PlaneDef::TwoEdges { a, b });
+    assert!(f.origin.length() < FUSION_EPS, "{}", f.origin);
+    assert!(f.z.distance(-DVec3::Z) < FUSION_EPS, "{}", f.z);
+}
+
+#[test]
+fn new_methods_dependencies() {
+    let mut d = Document::new();
+    let c = fusion_cylinder(&mut d);
+    let (s, a) = sketch_with_point(&mut d, 1.0, 2.0);
+    let point = PointRef::SketchPoint {
+        sketch: s,
+        point: a,
+    };
+    let pf = PlaneFeature::new(PlaneDef::Perpendicular {
+        base: PerpBase::Curved(mantle(solid(&d, c))),
+        direction: UvDirection::U,
+        distance: 0.0,
+        reference: Some(point.clone()),
+    });
+    let deps = pf.dependencies();
+    assert!(deps.contains(&c) && deps.contains(&s), "{deps:?}");
+
+    let b = fusion_box(&mut d);
+    let k1 = corner_axis(&mut d, b, [0., 0., 0.], [40., 0., 0.]);
+    let k2 = corner_axis(&mut d, b, [40., 30., 20.], [0., 30., 20.]);
+    let (AxisRef::Construction(i1), AxisRef::Construction(i2)) = (&k1, &k2) else {
+        unreachable!()
+    };
+    let deps = PlaneFeature::new(PlaneDef::TwoEdges {
+        a: k1.clone(),
+        b: k2.clone(),
+    })
+    .dependencies();
+    assert!(deps.contains(i1) && deps.contains(i2), "{deps:?}");
+
+    let ps = path_sketch(&mut d, false, (45.0, 40.0));
+    let (edge, _) = edge_between(
+        solid(&d, b),
+        DVec3::new(40.0, 0.0, 0.0),
+        DVec3::new(40.0, 0.0, 20.0),
+    );
+    let path = PathRef::Edges(vec![
+        AxisEdgeRef::Sketch {
+            sketch: ps.sketch,
+            curve: ps.l1,
+        },
+        AxisEdgeRef::Body(edge),
+    ]);
+    let deps = PlaneFeature::new(along(path, PathExtent::ToObject(point), 0.0)).dependencies();
+    assert!(
+        deps.contains(&ps.sketch) && deps.contains(&b) && deps.contains(&s),
+        "{deps:?}"
+    );
+}
+
+/// Abschluss TP 7 E1 (D): Den Formelschlüssel „Versatz“ hat eine Ebene nur, wo das Fenster das
+/// Feld anbietet: nicht bei Mittelfläche, Lotrechter Ebene und entlang Pfad ohne „Auf Objekt“.
+#[test]
+fn offset_formula_key_only_where_offered() {
+    let xy = || PlaneBase::Standard(StandardPlane::XY);
+    let axis = || PathRef::Axis(AxisRef::Standard(StdAxis::X));
+    let cases = [
+        (
+            PlaneDef::Offset {
+                base: xy(),
+                distance: 1.0,
+                to: None,
+            },
+            true,
+        ),
+        (
+            PlaneDef::Mid {
+                a: xy(),
+                b: PlaneBase::Standard(StandardPlane::YZ),
+            },
+            false,
+        ),
+        (perp(PerpBase::Flat(xy()), UvDirection::U, 1.0), false),
+        (
+            PlaneDef::TwoEdges {
+                a: AxisRef::Standard(StdAxis::X),
+                b: AxisRef::Standard(StdAxis::Y),
+            },
+            true,
+        ),
+        (along(axis(), PathExtent::Proportional, 0.5), false),
+        (along(axis(), PathExtent::Absolute, 3.0), false),
+        (
+            along(axis(), PathExtent::ToObject(PointRef::Origin), 0.0),
+            true,
+        ),
+    ];
+    for (def, offered) in cases {
+        assert_eq!(def.offset_offered(), offered, "{def:?}");
+        let keys = field_keys(&plane(def.clone()));
+        assert_eq!(
+            keys.contains(&FieldKey::Versatz),
+            offered,
+            "{def:?}: {keys:?}"
+        );
     }
 }

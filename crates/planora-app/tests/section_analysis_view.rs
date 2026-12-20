@@ -233,6 +233,7 @@ fn section_and_slice_both_cut() {
         .add_plane(PlaneDef::Offset {
             base: PlaneBase::Standard(StandardPlane::XY),
             distance: 5.0,
+            to: None,
         })
         .unwrap();
     let sk = s.add_sketch(SketchPlane::OnPlane(plane)).unwrap();
@@ -517,6 +518,7 @@ fn sketches_and_planes_are_not_cut() {
     s.add_plane(PlaneDef::Offset {
         base: PlaneBase::Standard(StandardPlane::XY),
         distance: 8.0,
+        to: None,
     })
     .unwrap();
     let mut before = Vec::new();

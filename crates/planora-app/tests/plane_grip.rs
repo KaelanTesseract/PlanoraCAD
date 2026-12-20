@@ -18,7 +18,7 @@ const SCREEN: Rect = Rect {
 struct Rig {
     ctx: egui::Context,
     s: AppState,
-    d: PlaneDialog,
+    d: planora_app::construct_dialog::ConstructDialog,
     open: bool,
 }
 
@@ -45,7 +45,7 @@ impl Rig {
         let mut r = Rig {
             ctx,
             s,
-            d,
+            d: d.into(),
             open: true,
         };
         r.frame(vec![]);
@@ -96,7 +96,7 @@ impl Rig {
     }
 
     fn value(&self) -> f64 {
-        match self.d.definition(&self.s).unwrap().0 {
+        match self.d.plane().unwrap().definition(&self.s).unwrap().0 {
             PlaneDef::Offset { distance, .. } => distance,
             PlaneDef::Angle { angle, .. } | PlaneDef::Tangent { angle, .. } => angle,
             other => panic!("{other:?}"),
@@ -209,11 +209,15 @@ fn esc_during_a_drag_takes_back_only_the_drag() {
 #[test]
 fn a_click_on_the_arrow_fills_no_slot() {
     let mut r = offset_rig();
-    let before = r.d.slot(0).cloned();
+    let before = r.d.plane().unwrap().slot(0).cloned();
     let p = r.grip_at();
     r.press(p);
     r.release(p);
-    assert_eq!(r.d.slot(0).cloned(), before, "der Klick gehört dem Griff");
+    assert_eq!(
+        r.d.plane().unwrap().slot(0).cloned(),
+        before,
+        "der Klick gehört dem Griff"
+    );
     assert_eq!(r.value(), 0.0);
 }
 
@@ -354,4 +358,34 @@ fn hot_grip_is_wider_larger_and_has_a_halo() {
     assert!((hot.disc - cold.disc * 1.4).abs() < 1e-6);
     assert_eq!(cold.halo_width, 0.0);
     assert!(hot.halo_width > hot.width);
+}
+
+/// Abschluss TP 7 E1 (C): Der Versatzpfeil beginnt beim getippten Versatz, nicht beim zuletzt
+/// gezogenen: 10 getippt, dann ein Stück nach oben gezogen, ergibt etwas mehr als 10.
+#[test]
+fn offset_arrow_starts_at_the_typed_offset() {
+    let mut d = PlaneDialog::new(PlaneCommand::TwoEdges);
+    d.fill(SlotValue::Axis(AxisRef::Standard(StdAxis::X)));
+    d.fill(SlotValue::Axis(AxisRef::Standard(StdAxis::Y)));
+    let mut r = Rig::new(d);
+    assert!(
+        r.s.plane_pick.and_then(|p| p.grip).is_none(),
+        "kein Hauptgriff"
+    );
+    r.d.plane_mut().unwrap().set_offset_text("10");
+    r.frame(vec![]);
+    let second = r.s.plane_pick.and_then(|p| p.second).expect("Versatzpfeil");
+    let GripShape::Distance { value, .. } = second.shape else {
+        panic!("Pfeil erwartet")
+    };
+    assert_eq!(value, 10.0, "der Pfeil kennt den getippten Versatz");
+    let p = plane_grip::second_grip_point(&r.s, SCREEN).expect("Versatzpfeil im Bild");
+    r.press(p);
+    r.move_to(p - vec2(0.0, 20.0));
+    r.release(p - vec2(0.0, 20.0));
+    let offset = r.d.plane().unwrap().feature(&r.s).unwrap().0.offset;
+    assert!(
+        offset > 10.0 && offset < 20.0,
+        "vom getippten Versatz aus gezogen: {offset}"
+    );
 }

@@ -10,7 +10,7 @@ use planora_app::axis_info::AxisCommand;
 use planora_app::commands;
 use planora_app::detach::DIALOG_KEYS;
 use planora_app::keymap::{Action, Area, Keymap, shortcut_hint};
-use planora_app::plane_dialog::{PlaneClick, PlanePick, SlotValue};
+use planora_app::plane_dialog::{PlaneClick, PlaneCommand, PlanePick, SlotValue};
 use planora_app::state::{AppState, PickFilter};
 use planora_app::workspace::Workspace;
 use planora_app::{app, browser, fonts, viewport};
@@ -213,9 +213,16 @@ fn every_axis_command_creates_one_step() {
         let mut w = scene(cmd);
         let before = undo_len(&w);
         let features = w.active_tab().state.document.features().len();
-        app::open_axis(&mut w, cmd);
+        app::open_construct(
+            &mut w,
+            planora_app::construct_dialog::ConstructMethod::Axis(cmd),
+        );
         let tab = w.active_tab_mut();
-        let mut d = tab.axis_dialog.take().expect("Fenster offen");
+        let mut d = tab
+            .construct_dialog
+            .take()
+            .and_then(planora_app::construct_dialog::ConstructDialog::into_axis)
+            .expect("Fenster offen");
         assert_eq!(d.command(), cmd);
         assert_eq!(d.title(), cmd.label());
         let s = &mut tab.state;
@@ -267,15 +274,23 @@ fn escape_leaves_nothing() {
     let before = undo_len(&w);
     let features = w.active_tab().state.document.features().len();
     for cmd in AxisCommand::ALL {
-        app::open_axis(&mut w, cmd);
+        app::open_construct(
+            &mut w,
+            planora_app::construct_dialog::ConstructMethod::Axis(cmd),
+        );
         let tab = w.active_tab_mut();
-        let mut d = tab.axis_dialog.take().unwrap();
+        let mut d = tab
+            .construct_dialog
+            .take()
+            .and_then(planora_app::construct_dialog::ConstructDialog::into_axis)
+            .unwrap();
         let s = &mut tab.state;
         let edits = s.document.edit_count();
         // Ein Feld füllen (wo es ohne Körper geht), dann Esc: Das Fenster schließt.
         if cmd == AxisCommand::TwoPlanes {
             fill_all(cmd, &mut d, s);
         }
+        let mut d = planora_app::construct_dialog::ConstructDialog::from(d);
         let c = ctx();
         let out = c.run_ui(raw(vec![]), |ui| {
             d.show(ui.ctx(), s);
@@ -304,26 +319,73 @@ fn escape_leaves_nothing() {
     // Ein anderer Befehl (Werkzeugwechsel) schließt das Achsfenster ohne Spur, ebenso das
     // Schließen aller Fenster.
     for other in [0, 1, 2] {
-        app::open_axis(&mut w, AxisCommand::TwoPlanes);
-        assert!(w.active_tab().axis_dialog.is_some());
+        app::open_construct(
+            &mut w,
+            planora_app::construct_dialog::ConstructMethod::Axis(AxisCommand::TwoPlanes),
+        );
+        assert!(
+            w.active_tab()
+                .construct_dialog
+                .as_ref()
+                .and_then(planora_app::construct_dialog::ConstructDialog::axis)
+                .is_some()
+        );
         match other {
             0 => app::open_blend(&mut w, false),
-            1 => app::open_plane(&mut w, planora_app::plane_dialog::PlaneCommand::Offset),
+            1 => app::open_construct(
+                &mut w,
+                planora_app::construct_dialog::ConstructMethod::Plane(
+                    planora_app::plane_dialog::PlaneCommand::Offset,
+                ),
+            ),
             _ => w.active_tab_mut().close_dialogs(),
         }
         let tab = w.active_tab();
-        assert!(tab.axis_dialog.is_none(), "{other}");
-        // Genau der erwartete Zustand: nur beim Befehl „Versatzebene“ steht ein Ebenenfenster, die
+        assert!(
+            tab.construct_dialog
+                .as_ref()
+                .and_then(planora_app::construct_dialog::ConstructDialog::axis)
+                .is_none(),
+            "{other}"
+        );
+        // Genau der erwartete Zustand: nur beim Befehl „Ebene versetzen“ steht ein Ebenenfenster, die
         // Auswahl der Achse ist in jedem Fall weg.
-        assert_eq!(tab.plane_dialog.is_some(), other == 1, "{other}");
+        assert_eq!(
+            tab.construct_dialog
+                .as_ref()
+                .and_then(planora_app::construct_dialog::ConstructDialog::plane)
+                .is_some(),
+            other == 1,
+            "{other}"
+        );
         assert!(tab.state.plane_pick.is_none(), "{other}");
         w.active_tab_mut().close_dialogs();
     }
     // Und umgekehrt: Das Achsfenster schließt ein offenes Ebenenfenster.
-    app::open_plane(&mut w, planora_app::plane_dialog::PlaneCommand::Offset);
-    app::open_axis(&mut w, AxisCommand::Edge);
-    assert!(w.active_tab().plane_dialog.is_none());
-    assert!(w.active_tab().axis_dialog.is_some());
+    app::open_construct(
+        &mut w,
+        planora_app::construct_dialog::ConstructMethod::Plane(
+            planora_app::plane_dialog::PlaneCommand::Offset,
+        ),
+    );
+    app::open_construct(
+        &mut w,
+        planora_app::construct_dialog::ConstructMethod::Axis(AxisCommand::Edge),
+    );
+    assert!(
+        w.active_tab()
+            .construct_dialog
+            .as_ref()
+            .and_then(planora_app::construct_dialog::ConstructDialog::plane)
+            .is_none()
+    );
+    assert!(
+        w.active_tab()
+            .construct_dialog
+            .as_ref()
+            .and_then(planora_app::construct_dialog::ConstructDialog::axis)
+            .is_some()
+    );
     w.active_tab_mut().close_dialogs();
     w.observe_history(false);
     assert_eq!(undo_len(&w), before);
@@ -495,9 +557,16 @@ fn edit_opens_the_same_dialog_and_keeps_the_id() {
     let mut w = ws();
     with_box(&mut w);
     // Anlegen über das Fenster: Achse durch zwei Ebenen.
-    app::open_axis(&mut w, AxisCommand::TwoPlanes);
+    app::open_construct(
+        &mut w,
+        planora_app::construct_dialog::ConstructMethod::Axis(AxisCommand::TwoPlanes),
+    );
     let tab = w.active_tab_mut();
-    let mut d = tab.axis_dialog.take().unwrap();
+    let mut d = tab
+        .construct_dialog
+        .take()
+        .and_then(planora_app::construct_dialog::ConstructDialog::into_axis)
+        .unwrap();
     fill_all(AxisCommand::TwoPlanes, &mut d, &mut tab.state);
     let id = d.ok(&mut tab.state).unwrap();
     AxisDialog::finish(&mut tab.state);
@@ -507,8 +576,19 @@ fn edit_opens_the_same_dialog_and_keeps_the_id() {
     // „Bearbeiten“ (Menü, Kontextmenü) öffnet das Fenster mit den gespeicherten Werten.
     let tab = w.active_tab_mut();
     tab.open_edit(id);
-    assert!(tab.feature_dialog.is_none() && tab.plane_dialog.is_none());
-    let mut e = tab.axis_dialog.take().expect("Fenster der Achse");
+    assert!(
+        tab.feature_dialog.is_none()
+            && tab
+                .construct_dialog
+                .as_ref()
+                .and_then(planora_app::construct_dialog::ConstructDialog::plane)
+                .is_none()
+    );
+    let mut e = tab
+        .construct_dialog
+        .take()
+        .and_then(planora_app::construct_dialog::ConstructDialog::into_axis)
+        .expect("Fenster der Achse");
     assert_eq!(e.editing(), Some(id));
     assert_eq!(e.command(), AxisCommand::TwoPlanes);
     assert_eq!(
@@ -545,11 +625,15 @@ fn edit_opens_the_same_dialog_and_keeps_the_id() {
     let wanted = tab.state.edit_request.take().expect("Anforderung");
     assert_eq!(wanted, id);
     tab.open_edit_in(wanted, None);
-    let again = tab.axis_dialog.as_ref().expect("Fenster der Achse");
+    let again = tab
+        .construct_dialog
+        .as_ref()
+        .and_then(planora_app::construct_dialog::ConstructDialog::axis)
+        .expect("Fenster der Achse");
     assert_eq!(again.editing(), Some(id));
     // Das Bearbeiten-Fenster hält den Marker; „Abbrechen“ (Esc) lässt ihn zurückkehren.
     assert!(tab.state.edit_marker.is_some());
-    let mut d = tab.axis_dialog.take().unwrap();
+    let mut d = tab.construct_dialog.take().unwrap();
     let c = ctx();
     let out = c.run_ui(raw(vec![]), |ui| {
         d.show(ui.ctx(), &mut tab.state);
@@ -624,20 +708,20 @@ fn axis_commands_have_no_default_key_and_are_in_the_settings() {
         // Über die Taste öffnet sich das Fenster des Befehls.
         let mut w = ws();
         commands::run_key(&mut w, cmd.action());
-        let d = w.active_tab().axis_dialog.as_ref().expect("Fenster");
+        let d = w
+            .active_tab()
+            .construct_dialog
+            .as_ref()
+            .and_then(planora_app::construct_dialog::ConstructDialog::axis)
+            .expect("Fenster");
         assert_eq!(d.command(), *cmd);
     }
 }
 
 #[test]
 fn axis_dialogs_dock_with_known_keys() {
-    let mut seen = Vec::new();
-    for cmd in AxisCommand::ALL {
-        let key = cmd.dock_key();
-        assert!(DIALOG_KEYS.contains(&key), "{key}");
-        assert!(!seen.contains(&key), "{key} doppelt");
-        seen.push(key);
-    }
+    // TP 7: Alle Achsen docken im gemeinsamen Fenster „Konstruktionsgeometrie“.
+    assert!(DIALOG_KEYS.contains(&"construct"));
     // Die festen Namen fürs Protokoll sind verschieden.
     let mut names: Vec<_> = AxisCommand::ALL.iter().map(|c| c.command_name()).collect();
     names.sort_unstable();
@@ -659,24 +743,59 @@ fn find_text(out: &egui::FullOutput, prefix: &str) -> Option<Pos2> {
     out.shapes.iter().find_map(|c| walk(&c.shape, prefix))
 }
 
+/// Menü „Konstruieren“ in der Reihenfolge von Fusion (Spec TP 7, 5.2), mit den Fusion-Namen.
+const CONSTRUCT_MENU_ORDER: [&str; 14] = [
+    "Ebene versetzen",
+    "Ebene an Winkel",
+    "Tangentialebene",
+    "Mittelfläche",
+    "Lotrechte Ebene",
+    "Ebene durch zwei Kanten",
+    "Ebene durch drei Punkte",
+    "Ebene entlang Pfad",
+    "Achse durch Zylinder/Kegel/Torus",
+    "Achse lotrecht an Punkt",
+    "Achse durch zwei Ebenen",
+    "Achse durch zwei Punkte",
+    "Achse durch Kante",
+    "Achse lotrecht zur Fläche",
+];
+
+#[test]
+fn construct_menu_order_matches_fusion() {
+    let c = ctx();
+    let mut w = ws();
+    let out = c.run_ui(raw(vec![]), |ui| app::construct_menu(ui, &mut w));
+    let ys: Vec<f32> = CONSTRUCT_MENU_ORDER
+        .iter()
+        .map(|t| find_text(&out, t).unwrap_or_else(|| panic!("{t}")).y)
+        .collect();
+    out.drop_without_applying_deltas();
+    assert!(ys.windows(2).all(|p| p[0] < p[1]), "{ys:?}");
+    // Die Aktionen dahinter in derselben Reihenfolge, ohne Vorgabetaste.
+    let actions: Vec<Action> = PlaneCommand::ALL
+        .iter()
+        .map(|c| c.action())
+        .chain(AxisCommand::ALL.iter().map(|c| c.action()))
+        .collect();
+    assert_eq!(actions.len(), CONSTRUCT_MENU_ORDER.len());
+    assert_eq!(actions[4], Action::PlanePerpendicular);
+    assert_eq!(actions[5], Action::PlaneEdges);
+    assert_eq!(actions[7], Action::PlaneAlongPath);
+    for a in &actions {
+        assert!(
+            w.keymap.bindings(*a).is_empty(),
+            "{a:?} hat eine Vorgabetaste"
+        );
+    }
+}
+
 #[test]
 fn construct_menu_lists_planes_then_axes() {
     let c = ctx();
     let mut w = ws();
     let out = c.run_ui(raw(vec![]), |ui| app::construct_menu(ui, &mut w));
-    let order = [
-        "Versatzebene",
-        "Ebene unter Winkel",
-        "Tangentialebene",
-        "Mittelebene",
-        "Ebene durch drei Punkte",
-        "Achse durch Zylinder/Kegel/Torus",
-        "Achse lotrecht an Punkt",
-        "Achse durch zwei Ebenen",
-        "Achse durch zwei Punkte",
-        "Achse durch Kante",
-        "Achse lotrecht zur Fläche",
-    ];
+    let order = CONSTRUCT_MENU_ORDER;
     let ys: Vec<f32> = order
         .iter()
         .map(|t| find_text(&out, t).unwrap_or_else(|| panic!("{t}")).y)
@@ -685,9 +804,9 @@ fn construct_menu_lists_planes_then_axes() {
     assert!(ys.windows(2).all(|p| p[0] < p[1]), "{ys:?}");
     // Der Trennstrich: größerer Abstand zwischen der letzten Ebene und der ersten Achse.
     let step = ys[1] - ys[0];
-    assert!(ys[5] - ys[4] > step + 1.0, "{ys:?}");
+    assert!(ys[8] - ys[7] > step + 1.0, "{ys:?}");
     // Ein Klick auf einen Eintrag öffnet das Fenster des Befehls (ohne Menü ein Eintrag je Zeile).
-    let pos = pos2(100.0, ys[9]);
+    let pos = pos2(100.0, ys[12]);
     let events = vec![
         Event::PointerMoved(pos),
         button(pos, PointerButton::Primary, true),
@@ -698,7 +817,12 @@ fn construct_menu_lists_planes_then_axes() {
     out.drop_without_applying_deltas();
     let out = c.run_ui(raw(events), |ui| app::construct_menu(ui, &mut w));
     out.drop_without_applying_deltas();
-    let d = w.active_tab().axis_dialog.as_ref().expect("Fenster");
+    let d = w
+        .active_tab()
+        .construct_dialog
+        .as_ref()
+        .and_then(planora_app::construct_dialog::ConstructDialog::axis)
+        .expect("Fenster");
     assert_eq!(d.command(), AxisCommand::Edge);
 }
 

@@ -681,6 +681,7 @@ fn grip_shapes(state: &AppState, def: &SectionDef) -> Option<(GripShape, GripSha
         &PlaneDef::Offset {
             base: def.base.clone(),
             distance: def.offset_mm,
+            to: None,
         },
         a.frame,
     )?;

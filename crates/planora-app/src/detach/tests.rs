@@ -40,13 +40,14 @@ fn unknown_canvas_is_never_saved() {
 }
 
 #[test]
-fn keys_per_kind_are_listed() {
-    for c in crate::plane_dialog::PlaneCommand::ALL {
-        assert!(DIALOG_KEYS.contains(&c.dock_key()), "{c:?}");
-    }
-    for c in crate::axis_info::AxisCommand::ALL {
-        assert!(DIALOG_KEYS.contains(&c.dock_key()), "{c:?}");
-    }
+fn construct_key_is_listed() {
+    // Ebenen und Achsen teilen ein Fenster (TP 7); die alten Schlüssel je Befehl sind weg.
+    assert!(DIALOG_KEYS.contains(&"construct"));
+    assert!(
+        !DIALOG_KEYS
+            .iter()
+            .any(|k| k.starts_with("plane_") || k.starts_with("axis_"))
+    );
 }
 
 #[test]

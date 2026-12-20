@@ -407,24 +407,21 @@ fn sketch_on_offset_plane_uses_local_xy() {
     let offset = d
         .add_feature(
             "Ebene",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Offset {
-                    base: PlaneBase::Standard(StandardPlane::XY),
-                    distance: 37.0,
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+                base: PlaneBase::Standard(StandardPlane::XY),
+                distance: 37.0,
+                to: None,
+            })),
         )
         .unwrap();
     // Gedrehte Ebene: 30° um die X-Achse.
     let rotated = d
         .add_feature(
             "Gedreht",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Angle {
-                    axis: AxisRef::Standard(StdAxis::X),
-                    angle: 30.0,
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Angle {
+                axis: AxisRef::Standard(StdAxis::X),
+                angle: 30.0,
+            })),
         )
         .unwrap();
     for plane in [offset, rotated] {
@@ -580,12 +577,10 @@ fn free_point_on_rotated_plane_is_local() {
     let rotated = d
         .add_feature(
             "Gedreht",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Angle {
-                    axis: AxisRef::Standard(StdAxis::X),
-                    angle: 30.0,
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Angle {
+                axis: AxisRef::Standard(StdAxis::X),
+                angle: 30.0,
+            })),
         )
         .unwrap();
     let mut sk = new_sketch();

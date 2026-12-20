@@ -483,6 +483,10 @@ pub struct AppState {
     /// Offenes Fenster einer Konstruktionsebene (Skizzen 6): Klicks in der 3D-Ansicht und im
     /// Ordner „Ursprung“ füllen sein aktives Auswahlfeld statt zu wählen; dazu die Vorschau.
     pub plane_pick: Option<crate::plane_dialog::PlanePick>,
+    /// Die Ebene oder Achse, die das Fenster „Konstruktionsgeometrie“ gerade bearbeitet. Wie in
+    /// Fusion steht dann nur die Vorschau in der Ansicht: [`AppState::plane_rects`] und
+    /// [`AppState::axis_segments`] lassen das Feature weg, bis das Fenster schließt.
+    pub construct_editing: Option<FeatureId>,
     /// `plane_pick` stammt vom Fenster „Extrudieren“ (Start-, Zielobjekt, Flächen oder Kurven als
     /// Profil): Schließt es auf einem anderen Weg, endet der Wahlmodus mit ihm
     /// ([`crate::app::clear_profile_pick_without_dialog`]).
@@ -1402,6 +1406,7 @@ impl AppState {
             edge_picking: false,
             chain_marking: true,
             plane_pick: None,
+            construct_editing: None,
             extrude_view_pick: false,
             extrude_grip: None,
             revolve_grip: None,
@@ -4034,13 +4039,15 @@ impl AppState {
     }
 
     /// Alle sichtbaren, berechneten Konstruktionsachsen in der Reihenfolge des Verlaufs mit
-    /// ihrer Anzeigestrecke und ob sie hervorgehoben sind ([`AppState::axis_highlighted`]).
+    /// ihrer Anzeigestrecke und ob sie hervorgehoben sind ([`AppState::axis_highlighted`]);
+    /// die gerade bearbeitete ([`AppState::construct_editing`]) fehlt.
     pub fn axis_segments(&self) -> Vec<(FeatureId, DVec3, DVec3, bool)> {
         self.document
             .features()
             .iter()
             .filter(|f| matches!(f.kind, FeatureKind::Axis(_)))
             .filter(|f| !self.is_feature_hidden(f.id))
+            .filter(|f| self.construct_editing != Some(f.id))
             .filter_map(|f| {
                 let (a, b) = self.axis_segment(f.id)?;
                 Some((f.id, a, b, self.axis_highlighted(f.id)))
@@ -4057,13 +4064,15 @@ impl AppState {
     }
 
     /// Alle gezeichneten Konstruktionsebenen in der Reihenfolge des Verlaufs (siehe
-    /// [`AppState::plane_rect`]); im Baum ausgeblendete fehlen.
+    /// [`AppState::plane_rect`]); im Baum ausgeblendete und die gerade bearbeitete
+    /// ([`AppState::construct_editing`]) fehlen.
     pub fn plane_rects(&self) -> Vec<(FeatureId, PlaneRect)> {
         self.document
             .features()
             .iter()
             .filter(|f| matches!(f.kind, FeatureKind::Plane(_)))
             .filter(|f| !self.is_feature_hidden(f.id))
+            .filter(|f| self.construct_editing != Some(f.id))
             .filter_map(|f| self.plane_rect(f.id).map(|r| (f.id, r)))
             .collect()
     }
@@ -4082,6 +4091,7 @@ impl AppState {
                 let def = PlaneDef::Offset {
                     base: PlaneBase::Standard(p),
                     distance: 0.0,
+                    to: None,
                 };
                 self.plane_rect_for(&def, p.frame()).map(|r| (p, r))
             })
@@ -4244,7 +4254,28 @@ impl AppState {
             return None;
         }
         let frame = self.document.plane_frame(id)?;
-        self.plane_rect_for(&pf.def, frame)
+        self.plane_rect_sized(&pf.def, frame, pf.size)
+    }
+
+    /// Wie [`AppState::plane_rect_for`] mit der Anzeigegröße `size` (TP 7, Spec 5.3):
+    /// „Erweitert“ füllt die Ansicht. Die halbe Kante ist dann der Abstand der Kamera zum Ziel
+    /// mal tan(fov/2) mal Seitenverhältnis, mindestens die Standard-Halbkante. Nur die Anzeige
+    /// ändert sich, nicht die Lage und nicht das Rechteck von „3D-Geometrie einbeziehen“.
+    pub fn plane_rect_sized(
+        &self,
+        def: &PlaneDef,
+        frame: Frame,
+        size: planora_feature::planes::PlaneSize,
+    ) -> Option<PlaneRect> {
+        let mut rect = self.plane_rect_for(def, frame)?;
+        if size == planora_feature::planes::PlaneSize::Extended {
+            let c = &self.camera;
+            let fill = f64::from(c.distance * (c.fov_y * 0.5).tan() * c.aspect.max(1.0));
+            if fill.is_finite() {
+                rect.half = DVec2::splat(fill.max(rect.half.x));
+            }
+        }
+        Some(rect)
     }
 
     /// Rechteck einer Ebene mit der Definition `def` und der Lage `frame` (wie
@@ -4746,9 +4777,18 @@ impl AppState {
         def: PlaneDef,
         formulas: Formulas,
     ) -> Result<FeatureId, String> {
+        self.add_plane_feature(planora_feature::planes::PlaneFeature::new(def), formulas)
+    }
+
+    /// Wie [`AppState::add_plane_with`] mit dem ganzen Feature (Versatz und Anzeigegröße aus dem
+    /// Fenster „Konstruktionsgeometrie“, TP 7): ein Schritt.
+    pub fn add_plane_feature(
+        &mut self,
+        pf: planora_feature::planes::PlaneFeature,
+        formulas: Formulas,
+    ) -> Result<FeatureId, String> {
         self.try_close_sketch()?;
-        let kind = FeatureKind::Plane(planora_feature::planes::PlaneFeature { def });
-        self.add_feature_with(None, kind, formulas)
+        self.add_feature_with(None, FeatureKind::Plane(pf), formulas)
     }
 
     /// Legt eine Konstruktionsachse „Achse N“ mit der Definition `def` am Marker an (TP 5c). Ein
@@ -4792,13 +4832,13 @@ impl AppState {
         Ok(())
     }
 
-    /// Ändert die Konstruktionsebene `id` auf `def` mit `formulas` (Fenster „Bearbeiten“): ein
-    /// Schritt. Lässt sich die Ebene danach nicht berechnen, steht der Grund in `message` und im
-    /// Baum; das gilt trotzdem als übernommen.
+    /// Ändert die Konstruktionsebene `id` auf `pf` (Definition, Versatz, Größe) mit `formulas`
+    /// (Fenster „Bearbeiten“): ein Schritt. Lässt sich die Ebene danach nicht berechnen, steht der
+    /// Grund in `message` und im Baum; das gilt trotzdem als übernommen.
     pub fn update_plane(
         &mut self,
         id: FeatureId,
-        def: PlaneDef,
+        pf: planora_feature::planes::PlaneFeature,
         formulas: Formulas,
     ) -> Result<(), String> {
         if !self
@@ -4809,7 +4849,7 @@ impl AppState {
             return self.fail(tr!("state-plane-not-found"));
         }
         self.end_sketch_for(None)?;
-        let kind = FeatureKind::Plane(planora_feature::planes::PlaneFeature { def });
+        let kind = FeatureKind::Plane(pf);
         if let Err(e) = self
             .document
             .update_with_formulas(id, |k| *k = kind, formulas)

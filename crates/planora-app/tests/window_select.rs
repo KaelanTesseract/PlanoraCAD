@@ -278,12 +278,11 @@ fn sketch_curves_and_planes_by_window() {
         .document
         .add_feature(
             "Ebene",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Offset {
-                    base: PlaneBase::Standard(StandardPlane::XY),
-                    distance: 30.0,
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+                base: PlaneBase::Standard(StandardPlane::XY),
+                distance: 30.0,
+                to: None,
+            })),
         )
         .unwrap();
     s.refresh();

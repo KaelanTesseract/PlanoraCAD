@@ -177,6 +177,7 @@ fn create_sketch_on_selected_construction_plane() {
         .add_plane(PlaneDef::Offset {
             base: PlaneBase::Standard(StandardPlane::XY),
             distance: 10.0,
+            to: None,
         })
         .unwrap();
     s.selected_feature = Some(plane);
@@ -236,6 +237,7 @@ fn create_sketch_pick_construction_plane_in_tree() {
         .add_plane(PlaneDef::Offset {
             base: PlaneBase::Standard(StandardPlane::XY),
             distance: 10.0,
+            to: None,
         })
         .unwrap();
     s.selected_feature = None;

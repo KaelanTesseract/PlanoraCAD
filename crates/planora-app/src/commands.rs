@@ -242,9 +242,12 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         | Action::PlaneAngle
         | Action::PlaneMid
         | Action::PlaneThreePoints
-        | Action::PlaneTangent => {
+        | Action::PlaneTangent
+        | Action::PlanePerpendicular
+        | Action::PlaneEdges
+        | Action::PlaneAlongPath => {
             if let Some(cmd) = PlaneCommand::for_action(a) {
-                app::open_plane(ws, cmd);
+                app::open_construct(ws, crate::construct_dialog::ConstructMethod::Plane(cmd));
                 track(ws, a);
             }
         }
@@ -255,7 +258,7 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         | Action::AxisEdge
         | Action::AxisPerpToFace => {
             if let Some(cmd) = AxisCommand::for_action(a) {
-                app::open_axis(ws, cmd);
+                app::open_construct(ws, crate::construct_dialog::ConstructMethod::Axis(cmd));
                 track(ws, a);
             }
         }
@@ -783,18 +786,35 @@ fn window_open(tab: &DocTab, a: Action) -> bool {
             tab.state.pending_pick,
             Some(crate::state::PendingPick::NewSketch)
         ),
+        // Konstruktionsgeometrie: offen, solange das Fenster zum Anlegen offen ist, auch nach
+        // einem Wechsel von Methode oder Typ (TP 7).
         _ => {
-            PlaneCommand::for_action(a).is_some_and(|c| {
-                tab.plane_dialog
+            is_construct(a)
+                && tab
+                    .construct_dialog
                     .as_ref()
-                    .is_some_and(|d| d.command() == c && d.editing().is_none())
-            }) || AxisCommand::for_action(a).is_some_and(|c| {
-                tab.axis_dialog
-                    .as_ref()
-                    .is_some_and(|d| d.command() == c && d.editing().is_none())
-            })
+                    .is_some_and(|d| d.editing().is_none())
         }
     }
+}
+
+/// Öffnet `a` das Fenster „Konstruktionsgeometrie“ (eine Methode der Ebenen oder Achsen)?
+fn is_construct(a: Action) -> bool {
+    PlaneCommand::for_action(a).is_some() || AxisCommand::for_action(a).is_some()
+}
+
+/// Der Befehl, der gemerkt wird, wenn der laufende Befehl `a` das Feature `kind` angelegt hat:
+/// bei der Konstruktionsgeometrie die tatsächlich benutzte Methode (das Fenster erlaubt den
+/// Wechsel), sonst `a` selbst; `None`, wenn `kind` kein Ergebnis von `a` ist.
+fn made_action(a: Action, kind: &FeatureKind) -> Option<Action> {
+    if is_construct(a) {
+        return match kind {
+            FeatureKind::Plane(pf) => Some(PlaneCommand::of(&pf.def).action()),
+            FeatureKind::Axis(af) => Some(AxisCommand::of(&af.def).action()),
+            _ => None,
+        };
+    }
+    made_by(a, kind).then_some(a)
 }
 
 /// Ist `kind` ein Ergebnis des Befehls `a`?
@@ -804,13 +824,7 @@ fn made_by(a: Action, kind: &FeatureKind) -> bool {
         Action::RevolveSketch => matches!(kind, FeatureKind::Revolve { .. }),
         Action::Fillet => matches!(kind, FeatureKind::Verrunden { .. }),
         Action::CreateSketch => matches!(kind, FeatureKind::Sketch(_)),
-        _ => match kind {
-            FeatureKind::Plane(pf) => {
-                PlaneCommand::for_action(a) == Some(PlaneCommand::of(&pf.def))
-            }
-            FeatureKind::Axis(af) => AxisCommand::for_action(a) == Some(AxisCommand::of(&af.def)),
-            _ => false,
-        },
+        _ => false,
     }
 }
 
@@ -864,10 +878,11 @@ pub fn observe(ws: &mut Workspace) {
         .document
         .features()
         .iter()
-        .any(|f| !p.before.contains(&f.id) && made_by(p.action, &f.kind));
+        .filter(|f| !p.before.contains(&f.id))
+        .find_map(|f| made_action(p.action, &f.kind));
     ws.last_command.pending = None;
-    if done {
-        ws.last_command.remember(p.action);
+    if let Some(a) = done {
+        ws.last_command.remember(a);
     }
 }
 

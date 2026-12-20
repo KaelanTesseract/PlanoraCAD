@@ -26,7 +26,10 @@ use planora_exchange::{
     MAX_IMAGES_TOTAL_BYTES, probe_image,
 };
 use planora_feature::axes::{AxisDef, AxisEdgeRef, AxisFeature};
-use planora_feature::planes::{AxisRef, PlaneBase, PlaneDef, PlaneFeature, PointRef, StdAxis};
+use planora_feature::planes::{
+    AxisRef, PathExtent, PathRef, PerpBase, PlaneBase, PlaneDef, PlaneFeature, PlaneSize, PointRef,
+    StdAxis, UvDirection,
+};
 use planora_feature::{
     AccessSides, AccessibilityDef, CombAnalysisDef, CombDef, CurvatureDef, CurvatureKind,
     CurvatureStyle, DirectionRef, DraftDef, IsoUv, IsocurveDef, MinRadiusDef, PullDirection,
@@ -79,7 +82,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 37;
+pub const FORMAT_VERSION: u32 = 38;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -90,7 +93,9 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 37
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 38
+/// mit einer Konstruktionsebene mit Versatz, erweiterter Größe, „Bis Objekt“ oder einer der Arten
+/// Lotrechte Ebene, Durch zwei Kanten, Entlang Pfad ([`needs_format_38`], TP 7 Etappe 1), 37
 /// mit mindestens einem Auswahlsatz (TP 8; der Zähler allein zählt nicht), 36
 /// mit mindestens einer Konstruktionsachse ([`needs_format_36`], TP 5c; die Bezüge darauf stehen
 /// nur in Dokumenten mit einer Achse), 35
@@ -151,7 +156,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     // Isokurven- und Krümmungskamm-Analysen (34) stehen vor Verbund-Körpern und Verjüngung (33),
     // diese vor den Entformschrägen- und Zugänglichkeitsanalysen (32), diese vor den
     // Krümmungskarten und Minimalradius-Analysen (31), diese vor den Zebras (30).
-    if needs_format_37(s) {
+    if needs_format_38(s) {
+        38
+    } else if needs_format_37(s) {
         37
     } else if needs_format_36(s) {
         36
@@ -243,6 +250,31 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     } else {
         1
     }
+}
+/// Braucht der Stand Format 38? Eine Konstruktionsebene (auch unterdrückt) mit Versatz ≠ 0,
+/// erweiterter Größe, „Bis Objekt“ an einer Versatzebene oder eine lotrechte Ebene, Ebene durch
+/// zwei Kanten oder Ebene entlang Pfad; oder eine Formel für den Versatz oder den Anteil (auch
+/// eine, die 0 ergibt: der Schlüssel muss gelesen werden können). Gegenstück beim Lesen:
+/// [`has_plane_38_data`].
+fn needs_format_38(s: &Snapshot) -> bool {
+    s.features.iter().any(|f| {
+        f.formulas
+            .keys()
+            .any(|k| matches!(k, FieldKey::Versatz | FieldKey::Anteil))
+    }) || s.features.iter().any(|f| match &f.kind {
+        FeatureKind::Plane(p) => {
+            p.offset != 0.0
+                || p.size != PlaneSize::Standard
+                || matches!(
+                    &p.def,
+                    PlaneDef::Offset { to: Some(_), .. }
+                        | PlaneDef::Perpendicular { .. }
+                        | PlaneDef::TwoEdges { .. }
+                        | PlaneDef::AlongPath { .. }
+                )
+        }
+        _ => false,
+    })
 }
 
 /// Braucht der Stand Format 37? Mindestens ein Auswahlsatz (TP 8). Der Zähler allein zählt nicht:
@@ -3541,14 +3573,8 @@ fn axis_to(a: &AxisFeature) -> AxisFeatureDto {
         AxisDef::TwoPoints(a, b) => AxisFeatureDto::ZweiPunkte {
             punkte: [point_to(a), point_to(b)],
         },
-        AxisDef::Edge(AxisEdgeRef::Body(e)) => AxisFeatureDto::Kante {
-            kante: AchsKanteDto::Koerper { kante: edge_to(e) },
-        },
-        AxisDef::Edge(AxisEdgeRef::Sketch { sketch, curve }) => AxisFeatureDto::Kante {
-            kante: AchsKanteDto::Skizze {
-                skizze: sketch.0,
-                kurve: curve.index(),
-            },
+        AxisDef::Edge(e) => AxisFeatureDto::Kante {
+            kante: axis_edge_to(e),
         },
         AxisDef::PerpToFace { plane, point } => AxisFeatureDto::SenkrechtZurFlaeche {
             ebene: base_to(plane),
@@ -3576,13 +3602,7 @@ fn axis_from(origin: &str, name: &str, d: &AxisFeatureDto) -> Result<AxisFeature
         AxisFeatureDto::ZweiPunkte { punkte: [a, b] } => {
             AxisDef::TwoPoints(point_from(origin, name, a)?, point_from(origin, name, b)?)
         }
-        AxisFeatureDto::Kante { kante } => AxisDef::Edge(match kante {
-            AchsKanteDto::Koerper { kante } => AxisEdgeRef::Body(edge_from(origin, name, kante)?),
-            AchsKanteDto::Skizze { skizze, kurve } => AxisEdgeRef::Sketch {
-                sketch: FeatureId(*skizze),
-                curve: CurveId::from_index(sketch_index(origin, name, *kurve)?),
-            },
-        }),
+        AxisFeatureDto::Kante { kante } => AxisDef::Edge(axis_edge_from(origin, name, kante)?),
         AxisFeatureDto::SenkrechtZurFlaeche { ebene, punkt } => AxisDef::PerpToFace {
             plane: base_from(origin, name, ebene)?,
             point: point_from(origin, name, punkt)?,
@@ -3591,11 +3611,32 @@ fn axis_from(origin: &str, name: &str, d: &AxisFeatureDto) -> Result<AxisFeature
     Ok(AxisFeature { def })
 }
 
-fn plane_to(p: &PlaneFeature) -> PlaneFeatureDto {
-    match &p.def {
-        PlaneDef::Offset { base, distance } => PlaneFeatureDto::Versatz {
+fn axis_edge_to(e: &AxisEdgeRef) -> AchsKanteDto {
+    match e {
+        AxisEdgeRef::Body(e) => AchsKanteDto::Koerper { kante: edge_to(e) },
+        AxisEdgeRef::Sketch { sketch, curve } => AchsKanteDto::Skizze {
+            skizze: sketch.0,
+            kurve: curve.index(),
+        },
+    }
+}
+
+fn axis_edge_from(origin: &str, name: &str, d: &AchsKanteDto) -> Result<AxisEdgeRef> {
+    Ok(match d {
+        AchsKanteDto::Koerper { kante } => AxisEdgeRef::Body(edge_from(origin, name, kante)?),
+        AchsKanteDto::Skizze { skizze, kurve } => AxisEdgeRef::Sketch {
+            sketch: FeatureId(*skizze),
+            curve: CurveId::from_index(sketch_index(origin, name, *kurve)?),
+        },
+    })
+}
+
+fn plane_to(p: &PlaneFeature) -> KonstruktionsebeneDto {
+    let art = match &p.def {
+        PlaneDef::Offset { base, distance, to } => PlaneFeatureDto::Versatz {
             basis: base_to(base),
             abstand: *distance,
+            bis: to.as_ref().map(point_to),
         },
         PlaneDef::Angle { axis, angle } => PlaneFeatureDto::Winkel {
             achse: axis_ref_to(axis),
@@ -3613,16 +3654,76 @@ fn plane_to(p: &PlaneFeature) -> PlaneFeatureDto {
             basis: base_to(base),
             winkel: *angle,
         },
+        PlaneDef::Perpendicular {
+            base,
+            direction,
+            distance,
+            reference,
+        } => PlaneFeatureDto::Lotrecht {
+            basis: match base {
+                PerpBase::Flat(b) => LotBasisDto::Eben { ebene: base_to(b) },
+                PerpBase::Curved(f) => LotBasisDto::Gekruemmt {
+                    flaeche: face_to(f),
+                },
+            },
+            richtung: match direction {
+                UvDirection::U => UvRichtungDto::U,
+                UvDirection::V => UvRichtungDto::V,
+            },
+            abstand: *distance,
+            bezug: reference.as_ref().map(point_to),
+        },
+        PlaneDef::TwoEdges { a, b } => PlaneFeatureDto::ZweiKanten {
+            a: axis_ref_to(a),
+            b: axis_ref_to(b),
+        },
+        PlaneDef::AlongPath {
+            path,
+            extent,
+            value,
+            tangent_chain,
+        } => PlaneFeatureDto::EntlangPfad {
+            pfad: match path {
+                PathRef::Edges(edges) => PfadDto::Kanten {
+                    kanten: edges.iter().map(axis_edge_to).collect(),
+                },
+                PathRef::Axis(a) => PfadDto::Achse {
+                    achse: axis_ref_to(a),
+                },
+            },
+            ausdehnung: match extent {
+                PathExtent::Proportional => AusdehnungDto::Proportional,
+                PathExtent::Absolute => AusdehnungDto::Absolut,
+                PathExtent::ToObject(pt) => AusdehnungDto::BisObjekt {
+                    punkt: point_to(pt),
+                },
+            },
+            wert: *value,
+            tangentenkette: *tangent_chain,
+        },
+    };
+    KonstruktionsebeneDto {
+        art,
+        versatz: p.offset,
+        groesse: match p.size {
+            PlaneSize::Standard => EbenenGroesseDto::Standard,
+            PlaneSize::Extended => EbenenGroesseDto::Erweitert,
+        },
     }
 }
 
-fn plane_from(origin: &str, name: &str, d: &PlaneFeatureDto) -> Result<PlaneFeature> {
+fn plane_from(origin: &str, name: &str, dto: &KonstruktionsebeneDto) -> Result<PlaneFeature> {
     let n = |label: Label, x: f64| num(origin, &|| field_label(name, label()), x);
     let point = |p: &PunktDto| point_from(origin, name, p);
-    let def = match d {
-        PlaneFeatureDto::Versatz { basis, abstand } => PlaneDef::Offset {
+    let def = match &dto.art {
+        PlaneFeatureDto::Versatz {
+            basis,
+            abstand,
+            bis,
+        } => PlaneDef::Offset {
             base: base_from(origin, name, basis)?,
             distance: n(|| tr!("proj-l-distance"), *abstand)?,
+            to: bis.as_ref().map(point).transpose()?,
         },
         PlaneFeatureDto::Winkel { achse, winkel } => PlaneDef::Angle {
             axis: match achse {
@@ -3670,8 +3771,64 @@ fn plane_from(origin: &str, name: &str, d: &PlaneFeatureDto) -> Result<PlaneFeat
             base: base_from(origin, name, basis)?,
             angle: n(|| tr!("proj-l-angle"), *winkel)?,
         },
+        PlaneFeatureDto::Lotrecht {
+            basis,
+            richtung,
+            abstand,
+            bezug,
+        } => PlaneDef::Perpendicular {
+            base: match basis {
+                LotBasisDto::Eben { ebene } => PerpBase::Flat(base_from(origin, name, ebene)?),
+                LotBasisDto::Gekruemmt { flaeche } => {
+                    PerpBase::Curved(face_from(origin, name, flaeche)?)
+                }
+            },
+            direction: match richtung {
+                UvRichtungDto::U => UvDirection::U,
+                UvRichtungDto::V => UvDirection::V,
+            },
+            distance: n(|| tr!("proj-l-distance"), *abstand)?,
+            reference: bezug.as_ref().map(point).transpose()?,
+        },
+        PlaneFeatureDto::ZweiKanten { a, b } => PlaneDef::TwoEdges {
+            a: axis_ref_from(origin, name, a)?,
+            b: axis_ref_from(origin, name, b)?,
+        },
+        PlaneFeatureDto::EntlangPfad {
+            pfad,
+            ausdehnung,
+            wert,
+            tangentenkette,
+        } => PlaneDef::AlongPath {
+            path: match pfad {
+                PfadDto::Kanten { kanten } => {
+                    check_len(origin, &|| tr!("proj-l-path-edges"), kanten.len())?;
+                    PathRef::Edges(
+                        kanten
+                            .iter()
+                            .map(|k| axis_edge_from(origin, name, k))
+                            .collect::<Result<Vec<_>>>()?,
+                    )
+                }
+                PfadDto::Achse { achse } => PathRef::Axis(axis_ref_from(origin, name, achse)?),
+            },
+            extent: match ausdehnung {
+                AusdehnungDto::Proportional => PathExtent::Proportional,
+                AusdehnungDto::Absolut => PathExtent::Absolute,
+                AusdehnungDto::BisObjekt { punkt } => PathExtent::ToObject(point(punkt)?),
+            },
+            value: n(|| tr!("proj-l-position"), *wert)?,
+            tangent_chain: *tangentenkette,
+        },
     };
-    Ok(PlaneFeature { def })
+    Ok(PlaneFeature {
+        def,
+        offset: n(|| tr!("proj-l-offset"), dto.versatz)?,
+        size: match dto.groesse {
+            EbenenGroesseDto::Standard => PlaneSize::Standard,
+            EbenenGroesseDto::Erweitert => PlaneSize::Extended,
+        },
+    })
 }
 
 fn art_to(a: &BlendArt) -> BlendArtDto {
@@ -6611,6 +6768,32 @@ pub fn encode_version(s: &Snapshot) -> Result<String> {
     Ok(text)
 }
 
+/// Steht in der Datei eine Konstruktionsebene mit Inhalt aus Format 38 (Gegenstück zu
+/// [`needs_format_38`])?
+fn has_plane_38_data(file: &VersionFile) -> bool {
+    let key_38 = |k: &String| {
+        matches!(
+            FieldKey::from_file_key(k),
+            Some(FieldKey::Versatz | FieldKey::Anteil)
+        )
+    };
+    file.features.iter().any(|f| f.formeln.keys().any(key_38))
+        || file.features.iter().any(|f| match &f.art {
+            KindDto::Konstruktionsebene(p) => {
+                p.versatz != 0.0
+                    || p.groesse != EbenenGroesseDto::Standard
+                    || matches!(
+                        &p.art,
+                        PlaneFeatureDto::Versatz { bis: Some(_), .. }
+                            | PlaneFeatureDto::Lotrecht { .. }
+                            | PlaneFeatureDto::ZweiKanten { .. }
+                            | PlaneFeatureDto::EntlangPfad { .. }
+                    )
+            }
+            _ => false,
+        })
+}
+
 /// Steht in der Datei eine Konstruktionsachse oder ein Bezug darauf (Format 36)?
 fn has_axis_data(file: &VersionFile) -> bool {
     let axis = |a: &AchseDto| matches!(a, AchseDto::Konstruktionsachse { .. });
@@ -6618,7 +6801,7 @@ fn has_axis_data(file: &VersionFile) -> bool {
     let in_kind = |k: &KindDto| match k {
         KindDto::Konstruktionsachse(_) => true,
         KindDto::Konstruktionsebene(p) => {
-            matches!(&**p, PlaneFeatureDto::Winkel { achse, .. } if axis(achse))
+            matches!(&p.art, PlaneFeatureDto::Winkel { achse, .. } if axis(achse))
         }
         KindDto::Rotation { optionen, .. } => optionen
             .as_ref()
@@ -7132,6 +7315,18 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
                 "proj-since-format",
                 what = tr!("proj-l-extrude-options"),
                 format = "35"
+            ),
+        ));
+    }
+    // Versatz, Größe, „Bis Objekt“ und die neuen Arten einer Konstruktionsebene in einer Datei
+    // vor Format 38 ebenso.
+    if file.format < 38 && has_plane_38_data(&file) {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-l-plane-options"),
+                format = "38"
             ),
         ));
     }

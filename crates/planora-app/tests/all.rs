@@ -78,6 +78,8 @@ mod center_of_mass;
 mod close_handling;
 #[path = "comb_dialog.rs"]
 mod comb_dialog;
+#[path = "construct_dialog.rs"]
+mod construct_dialog;
 #[path = "context_menu_edges.rs"]
 mod context_menu_edges;
 #[path = "crash.rs"]
@@ -332,6 +334,8 @@ mod plane_commands;
 mod plane_dialog_sketch_refs;
 #[path = "plane_grip.rs"]
 mod plane_grip;
+#[path = "plane_methods.rs"]
+mod plane_methods;
 #[path = "plane_view.rs"]
 mod plane_view;
 #[path = "plugin_bodies.rs"]

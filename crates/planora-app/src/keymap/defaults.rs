@@ -154,16 +154,24 @@ action_table! {
     SelectThrough, "auswahl.durch_alles", "action-select-through", Model, [];
     // Menü „Konstruieren“ (Skizzen 6): die Fenster der Konstruktionsebenen; ohne Vorgabetaste
     // wie in Fusion, belegbar.
-    /// Fusion „Versatzebene“.
+    /// Fusion „Ebene versetzen“.
     PlaneOffset, "konstruieren.versatzebene", "action-plane-offset", Model, [];
-    /// Fusion „Ebene unter Winkel“.
+    /// Fusion „Ebene an Winkel“.
     PlaneAngle, "konstruieren.winkelebene", "action-plane-angle", Model, [];
-    /// Fusion „Mittelebene“.
+    /// Fusion „Mittelfläche“.
     PlaneMid, "konstruieren.mittelebene", "action-plane-mid", Model, [];
     /// Fusion „Ebene durch drei Punkte“.
     PlaneThreePoints, "konstruieren.drei_punkte", "action-plane-three-points", Model, [];
     /// Fusion „Tangentialebene“.
     PlaneTangent, "konstruieren.tangentialebene", "action-plane-tangent", Model, [];
+    // TP 7: die neuen Methoden des Fensters „Konstruktionsgeometrie“ (Namen, Menü und Symbole
+    // pflegt Task 7).
+    /// Fusion „Lotrechte Ebene“.
+    PlanePerpendicular, "konstruieren.senkrechte_ebene", "action-plane-perpendicular", Model, [];
+    /// Fusion „Ebene durch zwei Kanten“.
+    PlaneEdges, "konstruieren.ebene_zwei_kanten", "action-plane-two-edges", Model, [];
+    /// Fusion „Ebene entlang Pfad“.
+    PlaneAlongPath, "konstruieren.ebene_entlang_pfad", "action-plane-along-path", Model, [];
     // Konstruktionsachsen (TP 5c): ebenfalls ohne Vorgabetaste (Fusion hat keine), belegbar.
     /// Fusion „Achse durch Zylinder/Kegel/Torus“.
     AxisRevolved, "konstruieren.achse_rotationsflaeche", "action-axis-revolved", Model, [];

@@ -4692,6 +4692,37 @@ Gemessen am 2026-12-19 mit einem Wegwerf-Test (nicht eingecheckt): alle Schnittk
 - [ ] Fall 13 (Kegelspitze auf dem Mantel): r = 1 an den zwei Kanten, die in der Spitze enden. Ziel: 6 Flächen, 8 Kanten, etwa 11972,17 mm³.
 - Gemeinsame Voraussetzungen: Ecken mit nur zwei Flächen an Nahtteilungen einer glatten Kante (Rundung läuft über die Teilung hinweg), Ecken an einer Kegelspitze, und ein Schnittweg der Rundung, der Quadrikpaare wie `imprint::meeting` exakt rechnet (heute schneidet die Rundung über `intersect_surfaces`).
 
+## TP 7 E1: Fusion-Abgleich unvollständig (2026-12-19)
+
+Die Fusion-Verbindung brach während der Messung ab. Gemessen sind nur Dialogaufbau, deutsche Methodennamen, Standardebenen-Rahmen und das Feld „Größe“ bei Versatz. Nachzuholen laut `docs/superpowers/specs/2026-12-19-tp7-fusion-abgleich.md`, Abschnitt 8:
+
+- [x] Vergleichsfälle der neuen Methoden (lotrecht eben U/V, gekrümmt, zwei Kanten, entlang Pfad, Versatz + Bis Objekt) messen, bevor Task 2 die Testwerte festschreibt. Erledigt in Task 1b (2026-12-20), Abgleich 6.1; Spec 5.3 (Rechnung der senkrechten Ebene, U/V auch bei gekrümmter Basis) danach angepasst.
+- [ ] Ausdehnung („Größe“) und Felder je übriger Methode (Lotrechte Ebene ist gemessen: Ebenenrichtung U/V, Größe Abstand/Auf Objekt) und je Achsenmethode, englische Namen, Typ-Wechsel beim Bearbeiten, Standardkantenlänge einer Ebene. Weiter offen nach Task 1b: Fusion stürzte erneut ab, als ein Skript einen Bearbeiten-Befehl (`FusionDcEdit…`) mit Vorauswahl startete. Diese Punkte nur noch von Hand in Fusion ablesen (Dennis) oder per Bildschirmsteuerung, nicht per Skript.
+- [x] Menüname „Lotrechte Ebene“ (Fusion) statt „Senkrechte Ebene“: übernommen. „Mittelfläche“, „Ebene an Winkel“ und „Ebene versetzen“ folgen jetzt Fusion (Task 7, `de.ftl`). Offen bleiben die englischen Namen (nicht gemessen).
+- Beibehaltene Abweichung (aus der Spec): Typ beim Bearbeiten nicht änderbar (Begründung in Spec 5.1), bis Fusion dazu gemessen ist.
+- Entlang Pfad auf einer Körperkante: U = Außennormale der angrenzenden Fläche, die die Kante in Pfadrichtung durchläuft, V = N × U; Laufrichtung = Kantenrichtung im Körper. Gemessen nur an einer Kante (Kante (40,0,0)→(40,0,20), Normale +Z → U = (0, −1, 0), V = (1, 0, 0)); die Regel ist daraus gefolgert, weitere Kanten nicht gemessen. Bei Skizzenpfaden ist U = Skizzennormale (gemessen).
+- Ohne Bezugsobjekt legt Fusion die Stelle einer lotrechten Ebene auf einer gekrümmten Fläche in die Mitte des Flächen-Parameterbereichs (gemessen am vollen Zylinder: halbe Höhe, Winkel 90°). PlanoraCAD baut das nach (Task 3); Teil-Zylinderflächen, Kegel und Kegel als Basis überhaupt sind nicht gemessen.
+- Körperflächen als Basis der lotrechten Ebene: Fusion nimmt den Parameter-Rahmen der Fläche (API `normal`/`uDirection`/`vDirection`), nicht die Außennormale. Gemessen ist als Basis nur die Fläche z = 20 (und XY, XZ, YZ); alle anderen ebenen Körperflächen und Konstruktionsebenen als Basis sind nicht gegen Fusion geprüft (PlanoraCAD nimmt x/y seines Flächenrahmens).
+- Dialogbeschriftung „U“ = API `useUDirection = true` ist nur gefolgert, nicht im Dialog geprüft.
+- Wo es das Feld „Versatz“ gibt und wie es wirkt, ist für An Winkel, Tangente, Zwei Kanten, Drei Punkte nicht gemessen (Spec folgt der Fusion-Hilfe).
+- Zwei Kanten windschief: nicht gemessen (Fusion lässt die zweite Kante dann vielleicht gar nicht wählen; PlanoraCAD meldet einen Fehler).
+- „Achse lotrecht an Punkt“: in der Befehlsliste der deutschen Fusion kein eigener Befehl gefunden (API `setByPerpendicularAtPoint` gibt es); Name und Platz im Dialog offen.
+- Zahlenfeld der lotrechten Ebene: Fusion zeigt es erst nach der Auswahl; Name und Lage nicht gemessen.
+- Lotrechte Ebene mit Bezugsobjekt („Auf Objekt“): nicht gemessen, ob der Abstand dann zusätzlich wirkt; PlanoraCAD: zählt nicht (bleibt gespeichert).
+- „Flächenmitte“ ist in PlanoraCAD die Mitte des Hüllquaders des Flächennetzes (Fusion: Schwerpunkt; gleich bei Rechtecken, sonst evtl. verschieden).
+- Achse als Pfad: „Proportional“ hat ohne Länge keinen Sinn; PlanoraCAD nimmt den Wert dann als mm ab dem Achspunkt. Fusion-Verhalten nicht gemessen.
+- Freiformkanten und Splines als Pfad: Linienzug-Annäherung mit 512 Schritten, nicht exakt.
+- Pfad „Auf Objekt“ nur auf einer Kette gerader Linien gemessen; Bögen und Splines nicht.
+- Dateiformat 38 speichert die drei neuen Methoden, Versatz, Größe und Anzeige (Task 4).
+- Achsen ohne Anzeigegröße Standard/Erweitert: Fusion hat `isExtended` auch bei Achsen, aber `AxisFeature` hat dafür keinen Platz; Modell und Dateiformat bleiben in E1 unverändert (Task 6).
+- Lotrechte Ebene auf einem Torus: Das Feld „Fläche“ nimmt nur Ebenen, ebene Flächen, Zylinder und Kegel an, weil die Rechnung (`perp_curved_frame`) den Torus nicht kann; die Spec nennt ihn.
+- Ungemessene Namen im Fenster: „Anzeigegröße“ für Standard/Erweitert (Fusion nennt schon die Ausdehnung „Größe“), „Proportional“/„Absolut“ (Fusion-EN vermutlich „Physical“), „Erste/Zweite Kante“, „Objekt“, „Tangentenkette“; die englischen Namen siehe oben.
+- Entlang Pfad: Ein Wechsel Proportional ↔ Absolut setzt die Zahl auf 0, statt sie umzurechnen; wie Fusion sich hier verhält, ist nicht gemessen.
+- „Erweitert“ füllt die Ansicht, ist aber um den Mittelpunkt der Ebene (Anker wie bei „Standard“) gelegt, nicht um das Ziel der Kamera; liegt die Ebene weit neben dem Bildausschnitt, füllt sie ihn nicht ganz.
+- **Dateiformat nach dem Merge von TP 8:** erledigt (2026-12-20). Ordnung 38 (Ebenen, TP 7) > 37 (Auswahlsätze, TP 8) > 36; „zu neu“ ist Format 39.
+- **Festlegungen E1:** Der Typ ist beim Bearbeiten nicht änderbar (Spec 5.1). „Erweitert“ gilt nur für die Anzeige; „Geometrie einbeziehen“ nimmt das Rechteck der Größe „Standard“. Die Standardgröße behält PlanoraCADs Regel. Die alten Dockplätze der Fenster `plane_*`/`axis_*` gehen einmalig verloren (neuer Schlüssel des gemeinsamen Dialogs).
+- **Esc bei offener Typ-/Methodenliste:** Esc schließt den ganzen Dialog; in Fusion schließt es nur die Liste. Abweichung, noch nicht angeglichen.
+
 ## TP 8 – 3D-Auswahl
 
 ### Fenster in Dialogfeldern (Task 6): im Handtest gegen Fusion vergleichen

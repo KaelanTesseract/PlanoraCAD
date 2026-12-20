@@ -108,6 +108,8 @@ mod format_35_revolve;
 mod format_36_axes;
 #[path = "format_37_selection_sets.rs"]
 mod format_37_selection_sets;
+#[path = "format_38_planes.rs"]
+mod format_38_planes;
 #[path = "format_voll.rs"]
 mod format_voll;
 #[path = "fsutil.rs"]

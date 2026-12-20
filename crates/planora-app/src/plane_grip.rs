@@ -1,6 +1,8 @@
 //! Ziehgriff an der Vorschau einer Konstruktionsebene (wie Fusion): ein Pfeil entlang der Normale
-//! für den Abstand der Versatzebene, ein Drehpfeil um die Achse für den Winkel der Ebene unter
-//! Winkel. Das Fenster gibt die Lage über [`crate::plane_dialog::PlanePick::grip`]; die Ansicht
+//! für den Abstand der Ebene versetzen (auch Abstand der Lotrechten Ebene und Länge entlang Pfad),
+//! ein Drehpfeil um die Achse für den Winkel der Ebene an Winkel; der zweite Griff
+//! ([`crate::plane_dialog::PlanePick::second`]) zieht den Versatz (TP 7). Das Fenster gibt die
+//! Lage über [`crate::plane_dialog::PlanePick::grip`]; die Ansicht
 //! liest Zeiger und Tasten ([`input`]), zeichnet den Griff ([`paint`]) und meldet einen neuen
 //! Wert über [`PlaneGrip::moved`], den das Fenster als Zahl in sein Feld übernimmt.
 
