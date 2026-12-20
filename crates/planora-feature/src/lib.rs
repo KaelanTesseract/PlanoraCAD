@@ -184,5 +184,7 @@ pub use timeline_groups::{
     MAX_TIMELINE_GROUP_NAME_CHARS, MAX_TIMELINE_GROUPS, TimelineGroup, TimelineGroupId,
     TimelineGroups,
 };
-pub use views::CameraMode;
+pub use views::{
+    CameraMode, HomeView, MAX_NAMED_VIEW_NAME_CHARS, NamedView, NamedViewId, NamedViews, ViewCam,
+};
 pub use visibility::{HiddenFolders, Visibility};

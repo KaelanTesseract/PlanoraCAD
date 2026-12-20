@@ -120,6 +120,10 @@ pub struct VersionFile {
     /// fehlend heißt „aus den Kennungen ableiten“ (größte + 1).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub naechster_auswahlsatz: u64,
+    /// Benannte Ansichten, Home-Ansicht und Rahmen „Vorne“ (ab Format 39, TP 8 Etappe 2). Fehlt
+    /// ohne diese Inhalte, damit alte Dateien Byte für Byte bleiben.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub benannte_ansichten: Option<AnsichtenDto>,
     /// Bilder der Leinwände (ab Format 19, Skizzen 9): Kennung, Format und Base64 der Datei-Bytes,
     /// in jeder Version erneut (wie `netze`). Leer heißt: fehlt, damit alte Dateien Byte für Byte
     /// bleiben. Steht hinten, weil die Daten lang sind.
@@ -186,6 +190,69 @@ pub struct AuswahlsatzDto {
     pub name: String,
     #[serde(default, deserialize_with = "de_selection_set_items")]
     pub elemente: Vec<SatzelementDto>,
+}
+
+/// Ansichten des Dokuments (ab Format 39): Home, Rahmen „Vorne“ und die benannten Ansichten.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AnsichtenDto {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<HomeAnsichtDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vorne: Option<FrameDto>,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "de_named_views"
+    )]
+    pub benannt: Vec<BenannteAnsichtDto>,
+    /// Nächste Kennung einer benannten Ansicht; 0 oder fehlend heißt „aus den Kennungen
+    /// ableiten“ (größte + 1).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub naechste_kennung: u64,
+}
+
+/// Die Home-Ansicht: Kamera und ob beim Aufrufen eingepasst wird.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct HomeAnsichtDto {
+    pub kamera: KameraDto,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub einpassen: bool,
+}
+
+/// Eine benannte Ansicht: Kennung, Name und Kamera.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct BenannteAnsichtDto {
+    pub kennung: u64,
+    pub name: String,
+    pub kamera: KameraDto,
+}
+
+/// Eine gespeicherte Kamera: Ziel, Abstand, Drehung (x, y, z, w) und Kameraart.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct KameraDto {
+    pub ziel: V3,
+    pub abstand: f64,
+    pub drehung: [f64; 4],
+    pub art: KameraartDto,
+}
+
+/// Kameraart einer gespeicherten Ansicht.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum KameraartDto {
+    Orthografisch,
+    Perspektivisch,
+    PerspektivischOrthoFlaechen,
+}
+
+/// Höchstzahl der benannten Ansichten, die beim Lesen überhaupt angenommen wird.
+pub const MAX_FILE_NAMED_VIEWS: usize = 10_000;
+
+fn de_named_views<'de, D>(d: D) -> Result<Vec<BenannteAnsichtDto>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    de_bounded(d, MAX_FILE_NAMED_VIEWS, || tr!("proj-l-named-views"))
 }
 
 /// Ein Element eines Auswahlsatzes (ab Format 37): stabile Bezüge wie in den Features.

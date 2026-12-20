@@ -1046,6 +1046,8 @@ pub struct Document {
     pub(crate) timeline_groups: crate::timeline_groups::TimelineGroups,
     /// Auswahlsätze (TP 8, Spec §5.6; zählen nicht zum Modell).
     pub(crate) selection_sets: crate::selection_sets::SelectionSets,
+    /// Benannte Ansichten, Home und Rahmen „Vorne“ (TP 8 E2; zählen nicht zum Modell).
+    pub(crate) views: crate::views::NamedViews,
     /// Abschnitte der Plug-ins (zählt zu [`Document::edit_count`], nicht zum Modell).
     pub(crate) plugin_sections: BTreeMap<String, Arc<crate::plugin_sections::PluginSection>>,
     /// Zwischenspeicher der durch Gruppen ausgeblendeten Skizzen (Skizzen 12, Task 12).
@@ -1120,6 +1122,7 @@ impl Document {
             sketch_groups: crate::sketch_groups::SketchGroups::default(),
             timeline_groups: crate::timeline_groups::TimelineGroups::default(),
             selection_sets: Default::default(),
+            views: Default::default(),
             plugin_sections: BTreeMap::new(),
             hidden_by_group: Default::default(),
             parameters: Vec::new(),

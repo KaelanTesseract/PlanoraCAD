@@ -109,6 +109,7 @@ fn snapshot_with(drawings: Vec<Drawing>, next_drawing: u64) -> Snapshot {
         sketch_groups: Default::default(),
         timeline_groups: Default::default(),
         selection_sets: Default::default(),
+        views: Default::default(),
     }
 }
 

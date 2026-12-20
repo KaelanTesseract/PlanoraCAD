@@ -87,6 +87,8 @@ pub struct Snapshot {
     pub timeline_groups: crate::timeline_groups::TimelineGroups,
     /// Auswahlsätze (TP 8, Format 37); zählen nicht zum Modell (keine Neuberechnung).
     pub selection_sets: crate::selection_sets::SelectionSets,
+    /// Benannte Ansichten, Home und Rahmen „Vorne“ (TP 8 E2, Format 39); zählen nicht zum Modell.
+    pub views: crate::views::NamedViews,
     /// Abschnitte der Plug-ins nach Plug-in-Kennung; die `Arc` werden zwischen Bildern geteilt.
     /// Zählen nicht zum Modell (keine Neuberechnung).
     pub plugin_sections: BTreeMap<String, Arc<crate::plugin_sections::PluginSection>>,
@@ -154,6 +156,7 @@ impl Snapshot {
             && self.sketch_groups == other.sketch_groups
             && self.timeline_groups == other.timeline_groups
             && self.selection_sets == other.selection_sets
+            && self.views == other.views
             && self.plugin_sections == other.plugin_sections
     }
 
@@ -224,6 +227,7 @@ impl Document {
             sketch_groups: self.sketch_groups.clone(),
             timeline_groups: self.timeline_groups.clone(),
             selection_sets: self.selection_sets.clone(),
+            views: self.views.clone(),
             plugin_sections: self.plugin_sections.clone(),
             parameters: self.parameters.clone(),
             next_param: self.next_param,
@@ -299,6 +303,7 @@ impl Document {
             Document::check_snapshot_groups(&s)?;
             Document::check_snapshot_timeline_groups(&s)?;
             s.selection_sets.check()?;
+            s.views.check()?;
             crate::plugin_sections::check_limits(&s.plugin_sections)?;
             // Als letzte Prüfung: `set_drawings` ändert das Dokument erst, wenn alles stimmt.
             self.set_drawings(s.drawings, s.next_drawing)?;
@@ -311,6 +316,7 @@ impl Document {
             self.sketch_groups = s.sketch_groups;
             self.timeline_groups = s.timeline_groups;
             self.selection_sets = s.selection_sets;
+            self.views = s.views;
             self.plugin_sections = s.plugin_sections;
             self.drawing_edits += 1;
             return Ok(RestoreKind::Annotations);
@@ -365,6 +371,7 @@ impl Document {
         Document::check_snapshot_groups(&s)?;
         Document::check_snapshot_timeline_groups(&s)?;
         s.selection_sets.check()?;
+        s.views.check()?;
         if s.marker > s.features.len() {
             return Err(bad(tr!("feature-snap-marker")));
         }
@@ -496,6 +503,7 @@ impl Document {
         doc.sketch_groups = s.sketch_groups;
         doc.timeline_groups = s.timeline_groups;
         doc.selection_sets = s.selection_sets;
+        doc.views = s.views;
         crate::plugin_sections::check_limits(&s.plugin_sections)?;
         doc.plugin_sections = s.plugin_sections;
         doc.marker = s.marker;
