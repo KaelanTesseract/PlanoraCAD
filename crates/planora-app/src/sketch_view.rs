@@ -3663,10 +3663,10 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
 }
 
 /// Was ein Klick mit „3D-Geometrie einbeziehen“ (Skizzen 10, Spec 5) holt: zuerst Ecke oder Kante
-/// eines Körpers (`picked`), dann eine Kurve einer fertigen Skizze davor, der Ursprung und die
-/// Achsen des Ursprungs (über den Bildschirmabstand), dann Fläche oder Konstruktionsebene, zuletzt
-/// eine eingeblendete Grundebene. Eine Konstruktionsachse trifft nur, wenn der Filter sie zulässt
-/// (Feld „Achse“ des Drehprofils).
+/// eines Körpers oder ein Konstruktionspunkt (`picked`), dann eine Kurve einer fertigen Skizze
+/// davor, der Ursprung und die Achsen des Ursprungs (über den Bildschirmabstand), dann Fläche
+/// oder Konstruktionsebene, zuletzt eine eingeblendete Grundebene. Eine Konstruktionsachse trifft
+/// nur, wenn der Filter sie zulässt (Feld „Achse“ des Drehprofils).
 pub fn include_pick(
     state: &AppState,
     map: &Mapper,
@@ -3682,6 +3682,8 @@ pub fn include_pick(
         Some(Pick::Edge(EdgeRef { body, edge })) => return Some(IncludePick::Edge(body, edge)),
         // Nur das Feld „Achse“ des Drehprofils lässt Konstruktionsachsen treffen.
         Some(Pick::Axis(id)) => return Some(IncludePick::ConstructionAxis(id)),
+        // Ein Konstruktionspunkt (TP 7 E2) geht wie eine Ecke vor Kurven früherer Skizzen.
+        Some(Pick::Point(id)) => return Some(IncludePick::ConstructionPoint(id)),
         _ => {}
     }
     if let Some((sketch, curve)) = sketch_curve_under(state, map, p) {

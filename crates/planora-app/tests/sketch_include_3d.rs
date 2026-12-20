@@ -315,26 +315,40 @@ fn include_works_without_three_d_flag() {
 /// hinter der Skizze ist kein erlaubter Bezug.
 #[test]
 fn include_construction_point() {
-    use planora_feature::planes::PlaneBase;
+    use planora_feature::planes::{PlaneBase, PlaneDef, PointRef};
     use planora_feature::points::{PointDef, PointFeature};
     let mut s = AppState::new();
-    let point = |planes| {
+    // Der Punkt liegt abseits des Ursprungs und der Skizzenebene (eine Lage 0 als Rückfall fiele
+    // sonst nicht auf): ein Skizzenpunkt auf einer Ebene 6 mm über XY.
+    let at = DVec3::new(3.0, -4.0, 6.0);
+    let plane = s
+        .add_plane(PlaneDef::Offset {
+            base: PlaneBase::Standard(StandardPlane::XY),
+            distance: at.z,
+            to: None,
+        })
+        .unwrap();
+    let source = s.add_sketch(SketchPlane::OnPlane(plane)).unwrap();
+    s.open_sketch(source).unwrap();
+    let start = s
+        .session_sketch_mut()
+        .unwrap()
+        .1
+        .add_point(at.x, at.y)
+        .unwrap();
+    s.observe_sketch(false);
+    s.close_sketch();
+    let point = || {
         FeatureKind::Point(PointFeature {
-            def: PointDef::ThreePlanes(planes),
+            def: PointDef::AtPoint(PointRef::SketchPoint {
+                sketch: source,
+                point: start,
+            }),
         })
     };
-    let std = PlaneBase::Standard;
-    let before = s
-        .document
-        .add_feature(
-            "Punkt 1",
-            point([
-                std(StandardPlane::XY),
-                std(StandardPlane::YZ),
-                std(StandardPlane::XZ),
-            ]),
-        )
-        .unwrap();
+    let before = s.document.add_feature("Punkt 1", point()).unwrap();
+    s.refresh();
+    assert!(near(s.document.point_pos(before).unwrap(), at));
     let sketch = open_new(&mut s, StandardPlane::XY);
     s.include_into_sketch(IncludePick::ConstructionPoint(before))
         .unwrap();
@@ -346,19 +360,9 @@ fn include_construction_point() {
     let CopyTarget::Point(p) = copy.target else {
         panic!("Punkt wird ein Punkt: {copy:?}");
     };
-    assert!(near(sk(&s).point_xyz(p).unwrap(), DVec3::ZERO));
+    assert!(near(sk(&s).point_xyz(p).unwrap(), at));
     // Ein Punkt hinter der Skizze: Meldung, nichts entsteht.
-    let after = s
-        .document
-        .add_feature(
-            "Punkt 2",
-            point([
-                std(StandardPlane::XY),
-                std(StandardPlane::YZ),
-                std(StandardPlane::XZ),
-            ]),
-        )
-        .unwrap();
+    let after = s.document.add_feature("Punkt 2", point()).unwrap();
     assert!(s.document.index_of(after) > s.document.index_of(sketch));
     assert!(
         s.include_into_sketch(IncludePick::ConstructionPoint(after))

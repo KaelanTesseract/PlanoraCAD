@@ -131,7 +131,7 @@ impl Document {
 /// Lage des Konstruktionspunkts `id` als loser Verweis einer Skizze an der Stelle `at`
 /// (Einbeziehen, Auf Fläche projizieren): nur ein berechneter Punkt vor `at` gilt. Gelöscht,
 /// dahinter geschoben oder fehlerhaft gibt es keine Lage (verlorener Bezug, Warnung).
-pub(crate) fn construction_point_before(doc: &Document, id: FeatureId, at: usize) -> Option<DVec3> {
+pub fn construction_point_before(doc: &Document, id: FeatureId, at: usize) -> Option<DVec3> {
     if doc.index_of(id)? >= at {
         return None;
     }

@@ -1197,7 +1197,8 @@ impl PickFilter {
         axes: false,
         points: false,
     };
-    /// „3D-Geometrie einbeziehen“ (Skizzen 10): Ecken, Kanten, Flächen und Ebenen.
+    /// „3D-Geometrie einbeziehen“ (Skizzen 10): Ecken, Kanten, Flächen, Ebenen und
+    /// Konstruktionspunkte (TP 7 E2).
     pub const INCLUDE: PickFilter = PickFilter {
         planes: true,
         vertices: true,
@@ -1206,7 +1207,7 @@ impl PickFilter {
         sketch_points: false,
         sketch_curves: false,
         axes: false,
-        points: false,
+        points: true,
     };
     /// „Im Modell wählen“ einer Skizze (Plug-in-Dialog): nur Kurven und Punkte fertiger Skizzen
     /// (Körper verdecken sie weiter).
@@ -4111,12 +4112,14 @@ impl AppState {
     }
 
     /// Wird der Konstruktionspunkt `id` hervorgehoben gezeichnet? Gewählt in der Ansicht, im
-    /// Browser (`selected_feature`) oder unter dem Mauszeiger.
+    /// Browser (`selected_feature`), in einem Feld des offenen Dialogs („Auf Fläche
+    /// projizieren“) oder unter dem Mauszeiger.
     pub fn point_highlighted(&self, id: FeatureId) -> bool {
         let this = Pick::Point(id);
         self.selection.contains(&this)
             || self.is_hovered(&this)
             || self.selected_feature == Some(id)
+            || self.dialog_marked(&IncludePick::ConstructionPoint(id))
     }
 
     /// Der vorderste sichtbare Konstruktionspunkt, dessen Symbol höchstens [`PICK_VERTEX_PX`]
@@ -6832,11 +6835,13 @@ impl AppState {
             IncludePick::ConstructionAxis(_) => {
                 return Err(crate::msg!("sketch-include-failed"));
             }
-            // Ein Konstruktionspunkt muss vor der Skizze stehen und berechnet sein (TP 7 E2).
+            // Ein Konstruktionspunkt muss vor der Skizze stehen und berechnet sein (TP 7 E2;
+            // dieselbe Regel wie die Neuberechnung).
             IncludePick::ConstructionPoint(id) => {
-                let before = self.document.index_of(id).is_some_and(|i| i < idx);
-                if !before || self.document.point_pos(id).is_none() {
-                    return Err(crate::msg!("sketch-include-construction-point"));
+                if planora_feature::points::construction_point_before(&self.document, id, idx)
+                    .is_none()
+                {
+                    return Err(crate::msg!("sketch-include-failed"));
                 }
                 IncludeRef::ConstructionPoint(id)
             }
@@ -8158,19 +8163,18 @@ fn spun_axis_include(axis: &planora_feature::SpunAxis) -> Option<planora_feature
 /// Lässt sich die Herkunft `source` mit „Neu verknüpfen“ in der Ansicht neu wählen? Kante,
 /// Schnitt, Silhouette und Skizzenkurve über die Auswahl von „Projizieren“ (Ruling F9),
 /// eingezogene 3D-Geometrie (Kante, Flächenrand, Ecke, Ebene, Achse, Ursprung, Skizzenkurve)
-/// über die Auswahl von „3D-Geometrie einbeziehen“ (Ruling T18-1). Nicht: Konstruktionspunkte
-/// (die Ansicht trifft sie noch nicht; kommt mit TP 7 E2 Task 7), „Auf Fläche projizieren“,
+/// über die Auswahl von „3D-Geometrie einbeziehen“ (Ruling T18-1), auch Konstruktionspunkte
+/// (TP 7 E2). Nicht: „Auf Fläche projizieren“,
 /// die Schnittkurve und das Drehprofil (mehrteilige Eingaben ihres Dialogs; Abweichung in offene-punkte). Die Isokurve
 /// (Skizzen 11b) wählt ihre Fläche neu, Richtung und Anteil bleiben.
 pub fn relink_pickable(source: &CopySource) -> bool {
-    use planora_feature::IncludeRef;
     match source {
         CopySource::Edge(_)
         | CopySource::Section { .. }
         | CopySource::Silhouette { .. }
         | CopySource::SketchCurve { .. }
-        | CopySource::Isoparametric { .. } => true,
-        CopySource::Include(r) => !matches!(r, IncludeRef::ConstructionPoint(_)),
+        | CopySource::Isoparametric { .. }
+        | CopySource::Include(_) => true,
         CopySource::OnSurface(_) | CopySource::Intersection(_) | CopySource::SpunProfile(_) => {
             false
         }

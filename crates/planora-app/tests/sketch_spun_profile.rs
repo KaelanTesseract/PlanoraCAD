@@ -887,8 +887,12 @@ fn body_filter_picks_with_the_geometry_filter() {
     );
     dialog(&mut s).focus = SpunField::Selection;
     dialog(&mut s).set_filter(SpunFilter::Elements);
+    // Wie Einbeziehen, aber ohne Konstruktionspunkte (TP 7 E2, Task 7).
     assert_eq!(
         planora_app::spun_profile_dialog::pick_filter(&s),
-        PickFilter::INCLUDE
+        PickFilter {
+            points: false,
+            ..PickFilter::INCLUDE
+        }
     );
 }

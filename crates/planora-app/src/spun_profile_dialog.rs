@@ -132,8 +132,11 @@ pub fn wants_body_only(state: &AppState) -> bool {
 
 /// Was ein Klick in der 3D-Ansicht finden darf: bei der Auswahl „Körper“ nur Flächen und Kanten
 /// (keine Konstruktionsebenen, die den Körper verdecken könnten), sonst wie „3D-Geometrie
-/// einbeziehen“.
+/// einbeziehen“. Konstruktionspunkte nur dort, wo ein Feld sie nimmt: „3D-Geometrie
+/// einbeziehen“ und „Auf Fläche projizieren“ (TP 7 E2), nicht Drehprofil und Schnittkurve.
 pub fn pick_filter(state: &AppState) -> crate::state::PickFilter {
+    use crate::surface_project_dialog::SurfaceDialog;
+    let points = matches!(state.surface_dialog, None | Some(SurfaceDialog::Project(_)));
     if wants_body_only(state) {
         crate::state::PickFilter::GEOMETRY
     } else if wants_own_axis(state) {
@@ -144,7 +147,10 @@ pub fn pick_filter(state: &AppState) -> crate::state::PickFilter {
             ..crate::state::PickFilter::INCLUDE
         }
     } else {
-        crate::state::PickFilter::INCLUDE
+        crate::state::PickFilter {
+            points,
+            ..crate::state::PickFilter::INCLUDE
+        }
     }
 }
 
@@ -280,6 +286,11 @@ impl SpunProfileDialog {
                 }
             }
             SpunFilter::Elements => {
+                // Ein Konstruktionspunkt ist kein Element eines Drehprofils (das Feld „Kurven“
+                // von „Auf Fläche projizieren“ nimmt ihn, TP 7 E2).
+                if matches!(pick, IncludePick::ConstructionPoint(_)) {
+                    return Err(crate::msg!("spun-pick-elements"));
+                }
                 // Der genaue Grund des Ablehnens (aktive Skizze, Körper nach der Skizze, ...)
                 // geht durch; nur ein Klick auf etwas ganz anderes bekommt den allgemeinen Hinweis.
                 let source = curve_source(state, pick.clone()).map_err(|e| {

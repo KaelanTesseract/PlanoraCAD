@@ -80,6 +80,8 @@ mod close_handling;
 mod comb_dialog;
 #[path = "construct_dialog.rs"]
 mod construct_dialog;
+#[path = "construction_point_sketch.rs"]
+mod construction_point_sketch;
 #[path = "context_menu_edges.rs"]
 mod context_menu_edges;
 #[path = "crash.rs"]

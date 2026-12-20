@@ -119,10 +119,14 @@ fn point_is_picked_near_its_symbol_and_only_with_the_filter() {
         PickFilter::MEASURE,
         PickFilter::GEOMETRY,
         PickFilter::POINTS,
-        PickFilter::INCLUDE,
     ] {
         assert_ne!(s.pick_with(at, VIEW, f), Some(Pick::Point(id)), "{f:?}");
     }
+    // „3D-Geometrie einbeziehen“ trifft ihn (TP 7 E2, Task 7).
+    assert_eq!(
+        s.pick_with(at, VIEW, PickFilter::INCLUDE),
+        Some(Pick::Point(id))
+    );
     // Ausgeblendet: nicht mehr anklickbar, Auswahl und Hover entfallen.
     s.set_selection(Some(Pick::Point(id)));
     s.set_hover(Some(Pick::Point(id)));
@@ -233,10 +237,10 @@ fn selection_filter_and_window_select_take_points() {
     };
     assert!(!off.to_pick_filter().points);
     const { assert!(PickFilter::SELECT.points) };
+    const { assert!(PickFilter::INCLUDE.points) };
     for f in [
         PickFilter::GEOMETRY,
         PickFilter::POINTS,
-        PickFilter::INCLUDE,
         PickFilter::EDGES,
         PickFilter::MEASURE,
     ] {
