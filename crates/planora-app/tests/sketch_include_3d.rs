@@ -469,7 +469,7 @@ impl View {
     }
 
     fn at3(&self, p: DVec3) -> Pos2 {
-        let mut cam = self.s.camera;
+        let mut cam = *self.s.camera();
         cam.set_viewport(W, H);
         let map = Mapper {
             camera: cam,
@@ -516,7 +516,7 @@ fn snap_to_body_vertex_includes_point_with_coincident() {
     );
     cam.look_along(Vec3::new(1.0, -0.6, 0.8), Vec3::Z);
     cam.set_viewport(W, H);
-    s.camera = cam;
+    *s.camera_mut() = cam;
     let mut v = View {
         ctx: context(),
         s,
@@ -603,7 +603,7 @@ fn esc_after_vertex_snap_leaves_nothing() {
     );
     cam.look_along(Vec3::new(1.0, -0.6, 0.8), Vec3::Z);
     cam.set_viewport(W, H);
-    s.camera = cam;
+    *s.camera_mut() = cam;
     let mut v = View {
         ctx: context(),
         s,
@@ -656,7 +656,7 @@ fn include_click_in_view_takes_edge_and_earlier_sketch_curve() {
     );
     cam.look_along(Vec3::new(1.0, -0.6, 0.8), Vec3::Z);
     cam.set_viewport(W, H);
-    s.camera = cam;
+    *s.camera_mut() = cam;
     let mut v = View {
         ctx: context(),
         s,
@@ -807,7 +807,7 @@ fn include_click_where_the_ray_misses_the_sketch_plane() {
     );
     cam.look_along(Vec3::new(-1.0, 0.0, 0.0), Vec3::Z);
     cam.set_viewport(W, H);
-    s.camera = cam;
+    *s.camera_mut() = cam;
     let mut v = View {
         ctx: context(),
         s,
@@ -855,9 +855,9 @@ fn origin_axis_pickable_along_drawn_length() {
     );
     cam.look_along(Vec3::new(0.3, -1.0, 0.2), Vec3::Z);
     cam.set_viewport(W, H);
-    s.camera = cam;
+    *s.camera_mut() = cam;
     let map = Mapper {
-        camera: s.camera,
+        camera: *s.camera(),
         frame: planora_math::Frame::WORLD,
         rect: SCREEN,
     };

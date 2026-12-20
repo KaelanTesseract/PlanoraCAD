@@ -57,7 +57,7 @@ fn set_tool(s: &mut AppState, tool: Tool) {
 /// Bildschirmlage eines Skizzenpunkts.
 fn screen(s: &AppState, p: (f64, f64)) -> egui::Pos2 {
     let frame = *s.session_sketch().unwrap().frame();
-    let mut cam = s.camera;
+    let mut cam = *s.camera();
     cam.set_viewport(W, H);
     let v =
         sketch_view::sketch_to_screen(&cam, &frame, glam::Vec2::new(W, H), DVec2::new(p.0, p.1))

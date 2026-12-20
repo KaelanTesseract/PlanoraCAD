@@ -34,10 +34,10 @@ fn set_slice(s: &mut AppState, id: FeatureId, on: bool) {
 
 /// Blick fast senkrecht von oben auf die Mitte des Quaders.
 fn look_from_above(s: &mut AppState) {
-    s.camera.target = Vec3::new(5.0, 10.0, 2.5);
-    s.camera.distance = 100.0;
-    s.camera.set_yaw(0.3);
-    s.camera.set_pitch(1.3);
+    s.camera_mut().target = Vec3::new(5.0, 10.0, 2.5);
+    s.camera_mut().distance = 100.0;
+    s.camera_mut().set_yaw(0.3);
+    s.camera_mut().set_pitch(1.3);
 }
 
 #[test]
@@ -57,7 +57,7 @@ fn slice_only_while_sketch_open() {
         "Ebene selbst bleibt"
     );
     // Kamera unter die Ebene: die Seite wechselt.
-    s.camera.set_pitch(-1.3);
+    s.camera_mut().set_pitch(-1.3);
     let plane = s.active_slice().unwrap();
     assert!(slice_cuts(plane, DVec3::new(5.0, 10.0, 1.0)));
     s.close_sketch();
@@ -160,7 +160,7 @@ fn edge_where(
 
 /// Bildpunkt eines Weltpunkts.
 fn screen(s: &AppState, p: DVec3) -> Vec2 {
-    s.camera.project(p.as_vec3(), VIEW).expect("im Bild")
+    s.camera().project(p.as_vec3(), VIEW).expect("im Bild")
 }
 
 /// Quader von (fast) senkrecht oben auf `target` mit Slice: obere und untere Kanten liegen im
@@ -170,8 +170,8 @@ fn steep_sliced(target: Vec3) -> AppState {
     let id = box_with_mid_sketch(&mut s);
     s.open_sketch(id).unwrap();
     look_from_above(&mut s);
-    s.camera.set_pitch(1.55);
-    s.camera.target = target;
+    s.camera_mut().set_pitch(1.55);
+    s.camera_mut().target = target;
     set_slice(&mut s, id, true);
     s
 }
@@ -225,7 +225,7 @@ fn pick_ignores_the_sliced_part_of_an_edge() {
     let id = box_with_mid_sketch(&mut s);
     s.open_sketch(id).unwrap();
     look_from_above(&mut s);
-    s.camera.set_pitch(0.5);
+    s.camera_mut().set_pitch(0.5);
     set_slice(&mut s, id, true);
     // Senkrechte Kante vorn bei (10, 20): unten sichtbar, oben weggeschnitten.
     let upright = edge_where(&s, |p| {

@@ -360,9 +360,9 @@ fn finished(comb: bool, hidden: bool) -> (AppState, FeatureId) {
         }
     }
     s.close_sketch();
-    s.camera.set_view(ViewFace::Top);
-    s.camera.target = glam::Vec3::new(10.0, 5.0, 0.0);
-    s.camera.distance = 80.0;
+    s.camera_mut().set_view(ViewFace::Top);
+    s.camera_mut().target = glam::Vec3::new(10.0, 5.0, 0.0);
+    s.camera_mut().distance = 80.0;
     if hidden {
         s.set_feature_hidden(id, true);
     }

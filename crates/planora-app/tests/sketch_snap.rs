@@ -525,7 +525,7 @@ fn set_tool(s: &mut AppState, tool: Tool) {
 
 fn screen(s: &AppState, x: f64, y: f64) -> egui::Pos2 {
     let frame = *s.session_sketch().unwrap().frame();
-    let mut cam = s.camera;
+    let mut cam = *s.camera();
     cam.set_viewport(W, H);
     let v = sketch_view::sketch_to_screen(&cam, &frame, glam::Vec2::new(W, H), DVec2::new(x, y))
         .unwrap();
@@ -535,7 +535,7 @@ fn screen(s: &AppState, x: f64, y: f64) -> egui::Pos2 {
 /// Skizzeneinheiten je Pixel in der Mitte des Bildes.
 fn unit_per_px(s: &AppState) -> f64 {
     let frame = *s.session_sketch().unwrap().frame();
-    let mut cam = s.camera;
+    let mut cam = *s.camera();
     cam.set_viewport(W, H);
     let mid = glam::Vec2::new(W / 2.0, H / 2.0);
     sketch_view::pick_radius_units(&cam, &frame, glam::Vec2::new(W, H), mid, 1.0).unwrap()

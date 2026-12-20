@@ -3,6 +3,7 @@ use crate::msg::Msg;
 use crate::select_filter::SelectionTools;
 use crate::selection::{SelectMode, Selection};
 use crate::sketch_state::SketchSession;
+use crate::view_panes::ViewPanes;
 use glam::{Vec2, Vec3};
 use planora_exchange::{ExchangeMesh, MeshReport, MeshTransform, check_mesh};
 use planora_feature::planes::{PlaneBase, PlaneDef};
@@ -311,7 +312,9 @@ pub struct AppState {
     /// losgelassen: Der Rechtsklick, den das Loslassen auslöst, gilt nicht (kein Wählen, kein
     /// Menü).
     pub drag_right_abort: bool,
-    pub camera: OrbitCamera,
+    /// Ansichtsfenster mit ihren Kameras; Zugriff über [`AppState::camera`] und
+    /// [`AppState::panes`].
+    panes: ViewPanes,
     pub scene: Arc<SceneData>,
     pub scene_version: u64,
     /// Stand der Aussehens-Daten, aus dem `scene` gebaut ist; weicht das Dokument ab (Zuweisen,
@@ -1323,14 +1326,24 @@ impl Default for AppState {
 }
 
 impl AppState {
+    /// Die Ansichtsfenster.
+    pub fn panes(&self) -> &ViewPanes {
+        &self.panes
+    }
+
+    /// Die Ansichtsfenster, schreibend.
+    pub fn panes_mut(&mut self) -> &mut ViewPanes {
+        &mut self.panes
+    }
+
     /// Kamera der Ansicht (TP 8 E2: Zugriff nur über diese Methoden).
     pub fn camera(&self) -> &OrbitCamera {
-        &self.camera
+        &self.panes.active().camera
     }
 
     /// Schreibender Zugriff auf die Kamera der Ansicht.
     pub fn camera_mut(&mut self) -> &mut OrbitCamera {
-        &mut self.camera
+        &mut self.panes.active_mut().camera
     }
 
     pub fn new() -> Self {
@@ -1346,7 +1359,7 @@ impl AppState {
             tools_changed: false,
             drag_select: None,
             drag_right_abort: false,
-            camera: OrbitCamera::default(),
+            panes: ViewPanes::single(OrbitCamera::default()),
             scene: Arc::new(SceneData::default()),
             scene_version: 0,
             scene_look: SceneLook::default(),

@@ -174,6 +174,7 @@ pub mod update_check;
 pub mod update_dialog;
 pub mod update_install;
 pub mod versions_panel;
+pub mod view_panes;
 pub mod viewport;
 pub mod window_select;
 pub mod window_target;

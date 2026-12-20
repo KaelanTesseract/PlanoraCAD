@@ -139,7 +139,7 @@ impl Rig {
 fn model() -> AppState {
     let mut s = AppState::new();
     s.create_box(DVec3::splat(100.0)).unwrap();
-    s.camera.home();
+    s.camera_mut().home();
     s
 }
 
@@ -153,7 +153,7 @@ fn sketch() -> AppState {
 }
 
 fn angles(s: &AppState) -> (f32, f32) {
-    (s.camera.yaw(), s.camera.pitch())
+    (s.camera().yaw(), s.camera().pitch())
 }
 
 fn v(p: Pos2) -> Vec2 {
@@ -170,10 +170,10 @@ fn left_drag_in_model_draws_window_not_orbit() {
     let mut s = model();
     r.frame(&mut s, NONE, vec![]);
     r.frame(&mut s, NONE, vec![]);
-    let (a, t) = (angles(&s), s.camera.target);
+    let (a, t) = (angles(&s), s.camera().target);
     r.drag(&mut s, PointerButton::Primary, NONE, ALL_FROM, ALL_TO);
     assert_eq!(angles(&s), a, "Linksziehen dreht nicht mehr");
-    assert_eq!(s.camera.target, t, "Linksziehen schwenkt nicht");
+    assert_eq!(s.camera().target, t, "Linksziehen schwenkt nicht");
     let region = Region::Rect {
         a: v(ALL_FROM),
         b: v(ALL_TO),
@@ -228,7 +228,7 @@ fn shift_middle_still_orbits() {
     let mut r = Rig::new();
     let mut s = model();
     r.frame(&mut s, NONE, vec![]);
-    let (a, t) = (angles(&s), s.camera.target);
+    let (a, t) = (angles(&s), s.camera().target);
     r.drag(
         &mut s,
         PointerButton::Middle,
@@ -237,10 +237,10 @@ fn shift_middle_still_orbits() {
         pos2(470.0, 340.0),
     );
     assert_ne!(angles(&s), a, "Umschalt+Mitte dreht");
-    assert_eq!(s.camera.target, t);
+    assert_eq!(s.camera().target, t);
     assert!(s.selection.is_empty(), "Mitte wählt nicht");
     // Mitte schwenkt weiter.
-    let t = s.camera.target;
+    let t = s.camera().target;
     r.drag(
         &mut s,
         PointerButton::Middle,
@@ -248,7 +248,7 @@ fn shift_middle_still_orbits() {
         pos2(400.0, 300.0),
         pos2(470.0, 340.0),
     );
-    assert_ne!(s.camera.target, t, "Mitte schwenkt");
+    assert_ne!(s.camera().target, t, "Mitte schwenkt");
 }
 
 #[test]
@@ -359,7 +359,7 @@ fn cube_left_drag_still_orbits() {
     let mut s = model();
     r.frame(&mut s, NONE, vec![]);
     let start = viewport::cube_rect(FREE).center();
-    let (a, t) = (angles(&s), s.camera.target);
+    let (a, t) = (angles(&s), s.camera().target);
     r.drag(
         &mut s,
         PointerButton::Primary,
@@ -381,7 +381,8 @@ fn cube_left_drag_still_orbits() {
         start + vec2(-30.0, 12.0),
     );
     assert_eq!(
-        s.camera.target, t,
+        s.camera().target,
+        t,
         "Umschalt+links am Würfel schwenkt nicht"
     );
     assert_eq!(angles(&s), a, "Umschalt+links am Würfel dreht nicht");
@@ -397,7 +398,7 @@ fn cube_left_drag_still_orbits() {
             alt: false,
         }),
     );
-    let (a, t) = (angles(&s), s.camera.target);
+    let (a, t) = (angles(&s), s.camera().target);
     r.drag(
         &mut s,
         PointerButton::Primary,
@@ -406,7 +407,7 @@ fn cube_left_drag_still_orbits() {
         start + vec2(-30.0, 12.0),
     );
     assert_ne!(angles(&s), a, "Würfel dreht fest");
-    assert_eq!(s.camera.target, t, "Würfel schwenkt nicht");
+    assert_eq!(s.camera().target, t, "Würfel schwenkt nicht");
 }
 
 #[test]
@@ -499,7 +500,7 @@ fn sketch_shift_left_drag_no_longer_pans() {
     let mut s = sketch();
     r.frame(&mut s, NONE, vec![]);
     r.frame(&mut s, NONE, vec![]);
-    let t = s.camera.target;
+    let t = s.camera().target;
     r.drag(
         &mut s,
         PointerButton::Primary,
@@ -508,7 +509,8 @@ fn sketch_shift_left_drag_no_longer_pans() {
         pos2(470.0, 340.0),
     );
     assert_eq!(
-        s.camera.target, t,
+        s.camera().target,
+        t,
         "Umschalt+links schwenkt in der Skizze nicht mehr"
     );
     r.drag(
@@ -518,7 +520,7 @@ fn sketch_shift_left_drag_no_longer_pans() {
         pos2(400.0, 300.0),
         pos2(470.0, 340.0),
     );
-    assert_ne!(s.camera.target, t, "Mitte schwenkt in der Skizze");
+    assert_ne!(s.camera().target, t, "Mitte schwenkt in der Skizze");
     assert!(
         s.drag_select.is_none(),
         "in der Skizze keine Ziehauswahl der Ansicht"
@@ -803,7 +805,7 @@ fn escape_during_field_window_keeps_the_dialog() {
     {
         let s = &mut w.active_tab_mut().state;
         s.create_box(DVec3::splat(100.0)).unwrap();
-        s.camera.home();
+        s.camera_mut().home();
     }
     w.observe_history(false);
     w.active_tab_mut().state.set_selection(Some(Pick::Body(0)));

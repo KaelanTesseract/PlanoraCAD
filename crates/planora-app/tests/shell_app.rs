@@ -242,7 +242,7 @@ fn press(c: &egui::Context, app: &mut PlanoraApp, size: Vec2, k: Key, m: Modifie
 
 /// Pixel des Zielpunkts der Kamera im ganzen Fenster.
 fn target_px(app: &mut PlanoraApp, size: Vec2) -> glam::Vec2 {
-    let cam = state(app).camera;
+    let cam = *state(app).camera();
     cam.project(cam.target, glam::Vec2::new(size.x, size.y))
         .unwrap()
 }
@@ -250,7 +250,7 @@ fn target_px(app: &mut PlanoraApp, size: Vec2) -> glam::Vec2 {
 /// Pixel der acht Ecken aller Körper.
 fn corners_px(app: &mut PlanoraApp, size: Vec2) -> Vec<Pos2> {
     let s = state(app);
-    let cam = s.camera;
+    let cam = *s.camera();
     let mut out = Vec::new();
     for b in &s.bodies {
         let (min, max) = b.bounds;
@@ -295,7 +295,7 @@ fn assert_inside_free(app: &mut PlanoraApp, size: Vec2, what: &str) {
 /// Würfel ±`half` um den Ursprung liegt ganz in der freien Fläche.
 fn assert_cube_inside_free(app: &mut PlanoraApp, size: Vec2, half: f32, what: &str) {
     let free = rects(app, size).free;
-    let cam = state(app).camera;
+    let cam = *state(app).camera();
     for i in 0..8 {
         let corner = Vec3::new(
             if i & 1 == 0 { -half } else { half },
@@ -361,11 +361,11 @@ fn opened_documents_fit_inside_the_free_rect_at_all_sizes() {
             assert_inside_free(&mut app, size, &what);
             assert_fills_free(&mut app, size, &what);
             // Danach bleibt eine Änderung der Ansicht durch den Nutzer stehen.
-            state(&mut app).camera.zoom(-30.0);
-            let d = state(&mut app).camera.distance;
+            state(&mut app).camera_mut().zoom(-30.0);
+            let d = state(&mut app).camera().distance;
             settle(&c, &mut app, size);
             assert_eq!(
-                state(&mut app).camera.distance,
+                state(&mut app).camera().distance,
                 d,
                 "{what}: kein zweites Einpassen"
             );
@@ -455,7 +455,7 @@ fn free_rect_is_what_the_viewport_gets() {
         assert_centred(&mut app, size, &format!("{size:?}"));
         // Seitenverhältnis und Höhenanteil der Kamera sind die der freien Fläche.
         let free = rects(&mut app, size).free;
-        let cam = state(&mut app).camera;
+        let cam = *state(&mut app).camera();
         assert!((cam.visible_aspect - free.width() / free.height()).abs() < 1e-4);
         assert!((cam.visible_height_fraction - free.height() / size.y).abs() < 1e-4);
         assert!(
@@ -762,8 +762,8 @@ fn new_tab_open_document_frame_all_centres_in_the_free_rect() {
     // Alles einpassen.
     let mut app = app_with_box();
     settle(&c, &mut app, BIG);
-    state(&mut app).camera.orbit(80.0, 30.0);
-    state(&mut app).camera.zoom(-40.0);
+    state(&mut app).camera_mut().orbit(80.0, 30.0);
+    state(&mut app).camera_mut().zoom(-40.0);
     state(&mut app).frame_all();
     settle(&c, &mut app, BIG);
     assert_centred(&mut app, BIG, "Alles einpassen");
@@ -894,12 +894,12 @@ fn sketch_mode_with_a_centred_free_rect_keeps_its_visible_aspect() {
         .drop_without_applying_deltas();
     }
     assert!(
-        (s.camera.visible_aspect - 400.0 / 300.0).abs() < 1e-4,
+        (s.camera().visible_aspect - 400.0 / 300.0).abs() < 1e-4,
         "{}",
-        s.camera.visible_aspect
+        s.camera().visible_aspect
     );
-    assert!((s.camera.visible_height_fraction - 0.5).abs() < 1e-4);
-    assert_eq!(s.camera.ndc_offset, glam::Vec2::ZERO);
+    assert!((s.camera().visible_height_fraction - 0.5).abs() < 1e-4);
+    assert_eq!(s.camera().ndc_offset, glam::Vec2::ZERO);
 }
 
 /// Skizzen-Modus in der App: Klick und Mausrad auf einem Feld (Leiste, Skizzenfeld, Fuß, oben,
@@ -937,11 +937,11 @@ fn sketch_mode_clicks_and_wheel_on_a_field_do_not_reach_the_sketch() {
         );
         click(&c, &mut app, BIG, p);
         assert_eq!(points(&mut app), 0, "Klick auf {name} setzt keinen Punkt");
-        let d = state(&mut app).camera.distance;
+        let d = state(&mut app).camera().distance;
         frame(&c, &mut app, BIG, vec![moved(p), wheel(120.0)]);
         frame(&c, &mut app, BIG, vec![]);
         assert_eq!(
-            state(&mut app).camera.distance,
+            state(&mut app).camera().distance,
             d,
             "Mausrad auf {name} zoomt nicht"
         );
@@ -950,11 +950,11 @@ fn sketch_mode_clicks_and_wheel_on_a_field_do_not_reach_the_sketch() {
     // Gegenprobe in der freien Fläche (rechts unten, abseits des Würfels).
     let p = pos2(r.free.right() - 60.0, r.free.bottom() - 60.0);
     assert!(c.layer_id_at(p).unwrap().order == egui::Order::Background);
-    let d = state(&mut app).camera.distance;
+    let d = state(&mut app).camera().distance;
     frame(&c, &mut app, BIG, vec![moved(p), wheel(120.0)]);
     frame(&c, &mut app, BIG, vec![]);
     assert_ne!(
-        state(&mut app).camera.distance,
+        state(&mut app).camera().distance,
         d,
         "Mausrad in der freien Fläche zoomt"
     );

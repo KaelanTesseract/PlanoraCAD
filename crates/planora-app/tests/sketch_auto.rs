@@ -742,7 +742,7 @@ fn the_overlay_paints_the_mark_while_drawing() {
     set_tool(&mut s, Tool::Line);
     app_click(&mut s, xy(10.0, 10.0));
     let frame = *s.session_sketch().unwrap().frame();
-    let mut cam = s.camera;
+    let mut cam = *s.camera();
     cam.set_viewport(W, H);
     let v =
         sketch_view::sketch_to_screen(&cam, &frame, glam::Vec2::new(W, H), xy(40.0, 10.4)).unwrap();

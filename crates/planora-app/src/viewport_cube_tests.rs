@@ -162,8 +162,8 @@ mod artefacts {
 
     fn state_at(yaw_deg: f32, pitch_deg: f32) -> AppState {
         let mut s = AppState::new();
-        s.camera.set_yaw(yaw_deg.to_radians());
-        s.camera.set_pitch(pitch_deg.to_radians());
+        s.camera_mut().set_yaw(yaw_deg.to_radians());
+        s.camera_mut().set_pitch(pitch_deg.to_radians());
         s
     }
 
@@ -179,7 +179,7 @@ mod artefacts {
             for yaw in degrees(-180, 177, 3) {
                 let mut s = state_at(yaw, pitch);
                 let shot = cube_shot(&frame(&ctx, &mut s));
-                let regions = by_region(&s.camera, &shot);
+                let regions = by_region(s.camera(), &shot);
                 assert!(regions.len() >= 4, "yaw {yaw}, pitch {pitch}: Würfel fehlt");
                 for (region, p) in &regions {
                     // Auch ganz ausgeblendete Vielecke zählen: Sie wären sonst unsichtbar anklickbar.
@@ -232,9 +232,11 @@ mod artefacts {
             for yaw in degrees(-180, 174, 6) {
                 let mut s = state_at(yaw, pitch);
                 let shot = cube_shot(&frame(&ctx, &mut s));
-                let painted = by_region(&s.camera, &shot);
-                let visible: Vec<CubeRegion> =
-                    visible_pieces(&s.camera).iter().map(|p| p.region).collect();
+                let painted = by_region(s.camera(), &shot);
+                let visible: Vec<CubeRegion> = visible_pieces(s.camera())
+                    .iter()
+                    .map(|p| p.region)
+                    .collect();
                 let mut drawn: Vec<CubeRegion> = painted.keys().copied().collect();
                 let mut want = visible.clone();
                 drawn.sort_by_key(|r| format!("{r:?}"));
@@ -246,7 +248,7 @@ mod artefacts {
                 // Die Mitte jedes deutlich sichtbaren Bereichs trifft genau diesen Bereich, die eines
                 // kaum sichtbaren (unter halb deckend) keinen.
                 for (r, p) in &painted {
-                    let hit = cube_region_at(&s.camera, cube(), centroid(&p.points));
+                    let hit = cube_region_at(s.camera(), cube(), centroid(&p.points));
                     if p.fill_alpha >= 128 {
                         assert_eq!(hit, Some(*r), "yaw {yaw}, pitch {pitch}");
                     } else if p.fill_alpha < 120 {
@@ -262,7 +264,7 @@ mod artefacts {
                             c.left() + c.width() * i as f32 / 20.0,
                             c.top() + c.height() * j as f32 / 20.0,
                         );
-                        if let Some(r) = cube_region_at(&s.camera, c, q) {
+                        if let Some(r) = cube_region_at(s.camera(), c, q) {
                             let p = &painted[&r];
                             assert!(
                                 p.fill_alpha >= 120,
@@ -354,7 +356,7 @@ mod artefacts {
                 let mut s = state_at(yaw, pitch);
                 let shot = cube_shot(&frame(&ctx, &mut s));
                 if let Some((pcam, pshot)) = &prev {
-                    let (a, b) = (by_region(pcam, pshot), by_region(&s.camera, &shot));
+                    let (a, b) = (by_region(pcam, pshot), by_region(s.camera(), &shot));
                     for r in planora_render::all_regions() {
                         let (fa, sa) = alphas(&a, r);
                         let (fb, sb) = alphas(&b, r);
@@ -368,7 +370,7 @@ mod artefacts {
                     for face in ViewFace::ALL {
                         let (la, lb) = (
                             label_alpha(pcam, pshot, face),
-                            label_alpha(&s.camera, &shot, face),
+                            label_alpha(s.camera(), &shot, face),
                         );
                         if la.abs_diff(lb) > MAX_ALPHA_STEP {
                             failures.push(format!(
@@ -378,7 +380,7 @@ mod artefacts {
                         }
                     }
                 }
-                prev = Some((s.camera, shot));
+                prev = Some((*s.camera(), shot));
             }
         };
         for pitch in [-70.0, -35.0, -10.0, 0.0, 12.0, 35.0, 64.0] {
@@ -499,8 +501,8 @@ mod labels {
     fn state_with_view(face: Option<ViewFace>) -> AppState {
         let mut s = AppState::new();
         match face {
-            Some(f) => s.camera.set_view(f),
-            None => s.camera.home(),
+            Some(f) => s.camera_mut().set_view(f),
+            None => s.camera_mut().home(),
         }
         s
     }
@@ -596,7 +598,7 @@ mod labels {
         let front = CubeRegion::Face(ViewFace::Front);
         let ms = meshes(&frame(&ctx, &mut s));
         assert_eq!(ms.len(), 1, "nur Vorne ist zugewandt");
-        let poly = piece_on_screen(&s.camera, front).unwrap();
+        let poly = piece_on_screen(s.camera(), front).unwrap();
         let m = label_in(&ms, &poly).expect("Vorne liegt in der Fläche");
         assert!(m.vertices.len() >= 5 * 4, "fünf Buchstaben");
         assert!(m.vertices.iter().all(|v| inside(&poly, v.pos, 0.5)));
@@ -605,10 +607,12 @@ mod labels {
         // Die Beschriftung blendet erst ab `LABEL_MIN_FACING` ein; die Winkel bleiben darüber.
         for (yaw, pitch) in [(40.0_f32, 0.0_f32), (40.0, 25.0), (-30.0, -20.0)] {
             let mut s = state_with_view(Some(ViewFace::Front));
-            s.camera.set_yaw(s.camera.yaw() + yaw.to_radians());
-            s.camera.set_pitch(s.camera.pitch() + pitch.to_radians());
+            let y = s.camera().yaw() + yaw.to_radians();
+            s.camera_mut().set_yaw(y);
+            let p = s.camera().pitch() + pitch.to_radians();
+            s.camera_mut().set_pitch(p);
             let ms = meshes(&frame(&ctx, &mut s));
-            let poly = piece_on_screen(&s.camera, front).unwrap();
+            let poly = piece_on_screen(s.camera(), front).unwrap();
             let m = label_in(&ms, &poly)
                 .unwrap_or_else(|| panic!("yaw {yaw}, pitch {pitch}: Text verlässt die Fläche"));
             // Textachse parallel zur Flächenkante unten (Weltachse X), nicht waagerecht fest.
@@ -629,7 +633,7 @@ mod labels {
         for face in ViewFace::ALL {
             let mut s = state_with_view(Some(face));
             let ms = meshes(&frame(&ctx, &mut s));
-            let poly = piece_on_screen(&s.camera, CubeRegion::Face(face)).unwrap();
+            let poly = piece_on_screen(s.camera(), CubeRegion::Face(face)).unwrap();
             let m = label_in(&ms, &poly).unwrap_or_else(|| panic!("{face:?}: Text fehlt"));
             for q in quads(m) {
                 let (r, d) = (q[1] - q[0], q[2] - q[0]);
@@ -637,7 +641,7 @@ mod labels {
                 assert!(r.x > 0.0, "{face:?}: Text läuft nach rechts");
             }
             // Die reine Abbildung: rechts × oben (Bild, y nach unten) < 0 heißt ungespiegelt.
-            let f = face_label_transform(&s.camera, face, cube());
+            let f = face_label_transform(s.camera(), face, cube());
             assert!(f.right.x * f.up.y - f.right.y * f.up.x < 0.0, "{face:?}");
             assert!(f.facing > 0.99, "{face:?}");
         }

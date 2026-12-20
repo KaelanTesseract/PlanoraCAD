@@ -177,7 +177,7 @@ fn lifted_line() -> (AppState, CurveId) {
         c
     };
     s.observe_sketch(false);
-    s.camera = camera(
+    *s.camera_mut() = camera(
         Vec3::new(10.0, 0.0, 10.0),
         150.0,
         Vec3::new(0.3, -1.0, 0.6),
@@ -194,7 +194,7 @@ fn context() -> egui::Context {
 }
 
 fn map_of(s: &AppState) -> Mapper {
-    let mut cam = s.camera;
+    let mut cam = *s.camera();
     cam.set_viewport(W, H);
     Mapper {
         camera: cam,

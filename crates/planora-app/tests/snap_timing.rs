@@ -38,8 +38,8 @@ const CTRL: Mods = Mods {
 };
 
 fn place(s: &mut AppState, target: Vec3, distance: f32) {
-    s.camera = OrbitCamera::from_yaw_pitch(target, distance, OrbitCamera::DEFAULT_YAW, 1.5);
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    *s.camera_mut() = OrbitCamera::from_yaw_pitch(target, distance, OrbitCamera::DEFAULT_YAW, 1.5);
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
     s.fit_pending = false;
 }
 
@@ -80,7 +80,7 @@ fn median_move(s: &AppState, centre: Vec2) -> (Duration, Duration, Duration) {
                 for b in &s.bodies {
                     black_box(edges_near(
                         &b.mesh,
-                        &s.camera,
+                        s.camera(),
                         VIEW,
                         centre,
                         12.0,
@@ -128,7 +128,7 @@ fn snap_cost_prism_6000_edges() {
     import(&mut s, "Prisma", solid);
     place(&mut s, Vec3::new(0.0, 0.0, 10.0), 160.0);
     let centre = s
-        .camera
+        .camera()
         .project(Vec3::new(0.0, 0.0, 10.0), VIEW)
         .expect("im Bild");
     let (all, hull, base) = median_move(&s, centre);
@@ -185,7 +185,7 @@ fn snap_cost_freeform_plate_500() {
         size * 1.2,
     );
     let centre = s
-        .camera
+        .camera()
         .project(Vec3::new(mid.x as f32, mid.y as f32, hi.z as f32), VIEW)
         .expect("im Bild");
     let (all, hull, base) = median_move(&s, centre);

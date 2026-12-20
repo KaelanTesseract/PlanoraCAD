@@ -293,16 +293,16 @@ fn ellipse_and_spline_tools() {
 #[test]
 fn app_state_creates_opens_and_closes_sketches() {
     let mut s = AppState::new();
-    let before_cam = s.camera;
+    let before_cam = *s.camera();
     let i = new_sketch(&mut s, StandardPlane::XY);
     assert_eq!(s.document.feature(i).unwrap().name, "Skizze 1");
     s.open_sketch(i).unwrap();
     assert!(s.sketch_session.is_some());
-    let to_cam = (s.camera.eye() - s.camera.target).normalize();
+    let to_cam = (s.camera().eye() - s.camera().target).normalize();
     assert!(to_cam.z > 0.99, "Draufsicht auf die XY-Ebene: {to_cam:?}");
     s.close_sketch();
     assert!(s.sketch_session.is_none());
-    assert_eq!(s.camera, before_cam, "Kamera zurückgesetzt");
+    assert_eq!(*s.camera(), before_cam, "Kamera zurückgesetzt");
     s.delete_feature(i).unwrap();
     assert!(s.sketch_features().is_empty());
     let j = new_sketch(&mut s, StandardPlane::XZ);
@@ -434,18 +434,18 @@ fn failed_clicks_leave_sketch_and_session_unchanged() {
 #[test]
 fn dimmed_scene_only_while_a_sketch_is_open() {
     let mut s = AppState::new();
-    let original = s.camera;
+    let original = *s.camera();
     let i = new_sketch(&mut s, StandardPlane::YZ);
     let v = s.scene_version;
     s.open_sketch(i).unwrap();
     assert!(s.scene_version > v, "Szene neu gebaut");
-    let to_cam = (s.camera.eye() - s.camera.target).normalize();
+    let to_cam = (s.camera().eye() - s.camera().target).normalize();
     assert!(to_cam.x > 0.99, "Blick auf die YZ-Ebene: {to_cam:?}");
     // Wechsel auf eine andere Skizze überschreibt die gemerkte Kamera nicht
     let j = new_sketch(&mut s, StandardPlane::XY);
     s.open_sketch(j).unwrap();
     s.close_sketch();
-    assert_eq!(s.camera, original, "ursprüngliche Kamera zurück");
+    assert_eq!(*s.camera(), original, "ursprüngliche Kamera zurück");
     s.open_sketch(j).unwrap();
     s.delete_feature(i).unwrap();
     // Seit Task 9 (R12, Prüfung von Task 8): Löschen eines anderen Features beendet die offene
@@ -455,11 +455,11 @@ fn dimmed_scene_only_while_a_sketch_is_open() {
         "die andere Skizze wurde beendet"
     );
     assert!(s.document.feature(j).is_some());
-    assert_eq!(s.camera, original, "Kamera beim Beenden zurück");
+    assert_eq!(*s.camera(), original, "Kamera beim Beenden zurück");
     s.open_sketch(j).unwrap();
     s.delete_feature(j).unwrap();
     assert!(s.sketch_session.is_none() && s.sketch_draft.is_none());
-    assert_eq!(s.camera, original, "Kamera beim Verwerfen zurück");
+    assert_eq!(*s.camera(), original, "Kamera beim Verwerfen zurück");
 }
 
 // ---- Nachbesserung 1 -------------------------------------------------------------------------
@@ -474,9 +474,9 @@ fn opening_frames_curves_and_tiny_sketches_sensibly() {
     });
     s.open_sketch(i).unwrap();
     assert!(
-        s.camera.distance > 5.0 && s.camera.distance < 1000.0,
+        s.camera().distance > 5.0 && s.camera().distance < 1000.0,
         "Kreis: {}",
-        s.camera.distance
+        s.camera().distance
     );
     s.close_sketch();
 
@@ -484,24 +484,24 @@ fn opening_frames_curves_and_tiny_sketches_sensibly() {
     edit_sketch(&mut s, j, |sk| sk.add_point(3.0, 4.0).unwrap());
     s.open_sketch(j).unwrap();
     assert!(
-        s.camera.distance > 5.0 && s.camera.distance < 1000.0,
+        s.camera().distance > 5.0 && s.camera().distance < 1000.0,
         "Punkt: {}",
-        s.camera.distance
+        s.camera().distance
     );
-    assert!((s.camera.target - glam::Vec3::new(3.0, 4.0, 0.0)).length() < 1e-4);
+    assert!((s.camera().target - glam::Vec3::new(3.0, 4.0, 0.0)).length() < 1e-4);
     s.close_sketch();
 
     // Leere Skizze ohne Körper: eingepasst auf ±25 mm um den Ursprung der Ebene (Handprüfung
     // Etappe C, Haltepunkt 3; vorher blieb der Abstand der vorigen Ansicht stehen).
     let k = new_sketch(&mut s, StandardPlane::XY);
-    s.camera.distance = 5000.0;
+    s.camera_mut().distance = 5000.0;
     s.open_sketch(k).unwrap();
     assert!(
-        s.camera.distance > 5.0 && s.camera.distance < 1000.0,
+        s.camera().distance > 5.0 && s.camera().distance < 1000.0,
         "leere Skizze: {}",
-        s.camera.distance
+        s.camera().distance
     );
-    assert!(s.camera.target.length() < 1e-3, "{:?}", s.camera.target);
+    assert!(s.camera().target.length() < 1e-3, "{:?}", s.camera().target);
 }
 
 #[test]

@@ -763,7 +763,7 @@ fn context() -> egui::Context {
 
 fn screen(s: &AppState, p: (f64, f64)) -> egui::Pos2 {
     let frame = *sk(s).frame();
-    let mut cam = s.camera;
+    let mut cam = *s.camera();
     cam.set_viewport(W, H);
     let q =
         sketch_view::sketch_to_screen(&cam, &frame, glam::Vec2::new(W, H), v(p.0, p.1)).unwrap();

@@ -170,8 +170,8 @@ fn revolve_dialog_reports_a_missing_axis() {
 const SCREEN: egui::Rect = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(800.0, 600.0));
 
 fn prepared(mut s: AppState) -> AppState {
-    s.camera.set_viewport(SCREEN.width(), SCREEN.height());
-    s.camera.set_iso_view();
+    s.camera_mut().set_viewport(SCREEN.width(), SCREEN.height());
+    s.camera_mut().set_iso_view();
     s
 }
 

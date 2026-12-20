@@ -555,7 +555,7 @@ fn dropping_cache_cancels_jobs() {
 #[test]
 fn contour_strokes_drawn_only_with_result() {
     let mut s = with_box();
-    s.camera.set_viewport(1920.0, 1080.0);
+    s.camera_mut().set_viewport(1920.0, 1080.0);
     add(&mut s, xy(5.0));
     let rect = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1920.0, 1080.0));
     let view = planora_app::viewport::stroke_view(&s, rect, 1.0);

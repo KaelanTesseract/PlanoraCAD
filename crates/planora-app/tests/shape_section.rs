@@ -23,8 +23,8 @@ const SCREEN: egui::Rect =
 
 fn cylinder_state() -> AppState {
     let mut s = AppState::new();
-    s.camera.set_viewport(1920.0, 1080.0);
-    s.camera.set_iso_view();
+    s.camera_mut().set_viewport(1920.0, 1080.0);
+    s.camera_mut().set_iso_view();
     s.create_cylinder(5.0, 10.0).unwrap();
     s.fit_pending = false;
     s

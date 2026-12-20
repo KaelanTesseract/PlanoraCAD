@@ -803,7 +803,7 @@ fn routing_app(c: &egui::Context, size: Vec2) -> (PlanoraApp, Fields) {
     run(c, &mut app, size, vec![], true);
     let state = &mut app.ws_mut().active_tab_mut().state;
     state.frame_all();
-    state.camera.distance *= 0.25;
+    state.camera_mut().distance *= 0.25;
     let (shot, _) = run(c, &mut app, size, vec![], true);
     let f = fields_of(&shot, true, size);
     (app, f)
@@ -818,7 +818,7 @@ fn clicks_and_drags_on_a_real_field_do_not_reach_the_viewport() {
     let (mut app, f) = routing_app(&c, size);
     let cam = |app: &mut PlanoraApp| {
         let s = &app.ws_mut().active_tab_mut().state;
-        (s.camera.yaw(), s.camera.pitch())
+        (s.camera().yaw(), s.camera().pitch())
     };
     let before = cam(&mut app);
     for (what, field) in [("rechts", f.right), ("Status", f.status), ("links", f.left)] {
@@ -877,13 +877,16 @@ fn mouse_wheel_on_a_real_field_does_not_zoom() {
         let c = context(true);
         let (mut app, f) = routing_app(&c, size);
         let p = pick(&f);
-        let before = app.ws_mut().active_tab_mut().state.camera.distance;
+        let before = app.ws_mut().active_tab_mut().state.camera().distance;
         run(&c, &mut app, size, vec![moved(p)], true);
         run(&c, &mut app, size, vec![moved(p), wheel(120.0)], true);
         for _ in 0..20 {
             run(&c, &mut app, size, vec![], true);
         }
-        (before, app.ws_mut().active_tab_mut().state.camera.distance)
+        (
+            before,
+            app.ws_mut().active_tab_mut().state.camera().distance,
+        )
     };
     for (what, pick) in [
         (

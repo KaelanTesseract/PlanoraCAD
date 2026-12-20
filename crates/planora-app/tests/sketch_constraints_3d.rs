@@ -72,7 +72,7 @@ fn sketch_3d(tool: Tool) -> AppState {
         se.choose_tool(sk, tool);
     }
     s.observe_sketch(false);
-    s.camera = oblique();
+    *s.camera_mut() = oblique();
     s
 }
 
@@ -122,7 +122,7 @@ impl View {
     }
 
     fn map(&self) -> Mapper {
-        let mut cam = self.s.camera;
+        let mut cam = *self.s.camera();
         cam.set_viewport(W, H);
         Mapper {
             camera: cam,
@@ -721,7 +721,7 @@ fn a_click_off_the_sketch_plane_picks_only_3d_geometry() {
     );
     cam.look_along(Vec3::Y, Vec3::Z);
     cam.set_viewport(W, H);
-    v.s.camera = cam;
+    *v.s.camera_mut() = cam;
     v.frame(vec![]);
     let mid = v.at3((a3 + b3) * 0.5);
     let map = v.map();
@@ -759,7 +759,7 @@ fn a_click_off_the_sketch_plane_picks_only_3d_geometry() {
         sk.add_point(0.0, 0.0).unwrap();
     }
     let (l2, ..) = v2.line3(a3, b3);
-    v2.s.camera = cam;
+    *v2.s.camera_mut() = cam;
     {
         let (se, sk) = v2.se_sk();
         se.constraint_button(sk, ConstraintAction::Horizontal)

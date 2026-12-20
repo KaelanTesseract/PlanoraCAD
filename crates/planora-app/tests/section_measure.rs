@@ -60,11 +60,11 @@ fn tube() -> AppState {
 
 /// Schräg von oben auf die Schnittebene.
 fn look_from_above(s: &mut AppState) {
-    s.camera.set_viewport(VIEW.x, VIEW.y);
-    s.camera.target = Vec3::new(0.0, 0.0, 10.0);
-    s.camera.distance = 80.0;
-    s.camera.set_yaw(0.4);
-    s.camera.set_pitch(1.0);
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
+    s.camera_mut().target = Vec3::new(0.0, 0.0, 10.0);
+    s.camera_mut().distance = 80.0;
+    s.camera_mut().set_yaw(0.4);
+    s.camera_mut().set_pitch(1.0);
 }
 
 fn xy(offset: f64) -> SectionDef {
@@ -98,7 +98,7 @@ fn on_circle(r: f64, deg: f64, z: f64) -> DVec3 {
 }
 
 fn at(s: &AppState, p: DVec3) -> Vec2 {
-    s.camera
+    s.camera()
         .project(Vec3::new(p.x as f32, p.y as f32, p.z as f32), VIEW)
         .expect("im Bild")
 }
@@ -356,7 +356,7 @@ fn front_face_wins_over_section_behind_it() {
     let mut s = tube();
     cut(&mut s, 10.0);
     // Von unten (sichtbare Seite): Boden und Mantel verdecken die Schnittfläche.
-    s.camera.set_pitch(-1.2);
+    s.camera_mut().set_pitch(-1.2);
     let t = pick(&s, on_circle(9.0, 200.0, 10.0));
     assert!(matches!(t, Some(MeasureTarget::Face(_))), "{t:?}");
     // Von oben dagegen gewinnt die Schnittfläche vor dem Körper an derselben Stelle.
@@ -638,10 +638,10 @@ const CTRL_ONLY: Mods = Mods {
 
 /// Kamera senkrecht von oben auf die Rohrachse; Boden- und Deckelmitte fallen im Bild zusammen.
 fn look_straight_down(s: &mut AppState) {
-    s.camera.set_viewport(VIEW.x, VIEW.y);
-    s.camera.target = Vec3::new(0.0, 0.0, 10.0);
-    s.camera.distance = 80.0;
-    s.camera.look_along(Vec3::Z, Vec3::Y);
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
+    s.camera_mut().target = Vec3::new(0.0, 0.0, 10.0);
+    s.camera_mut().distance = 80.0;
+    s.camera_mut().look_along(Vec3::Z, Vec3::Y);
 }
 
 fn ctrl_point_near_centre(s: &AppState) -> Option<MeasureTarget> {
@@ -682,10 +682,10 @@ fn ctrl_near_the_centre_snaps_the_section_circle_from_above() {
 #[test]
 fn ctrl_prefers_the_front_centre_when_centres_nearly_overlap() {
     let mut s = tube();
-    s.camera.set_viewport(VIEW.x, VIEW.y);
-    s.camera.target = Vec3::new(0.0, 0.0, 10.0);
-    s.camera.distance = 80.0;
-    s.camera
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
+    s.camera_mut().target = Vec3::new(0.0, 0.0, 10.0);
+    s.camera_mut().distance = 80.0;
+    s.camera_mut()
         .look_along(Vec3::new(0.01, 0.0, 1.0).normalize(), Vec3::Y);
     cut(&mut s, 15.0);
     let bottom = at(&s, DVec3::new(0.0, 0.0, 0.0));

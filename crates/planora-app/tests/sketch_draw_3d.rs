@@ -67,7 +67,7 @@ fn sketch_3d(tool: Tool) -> AppState {
         se.choose_tool(sk, tool);
     }
     s.observe_sketch(false);
-    s.camera = oblique();
+    *s.camera_mut() = oblique();
     s
 }
 
@@ -118,7 +118,7 @@ impl View {
     }
 
     fn map(&self) -> Mapper {
-        let mut cam = self.s.camera;
+        let mut cam = *self.s.camera();
         cam.set_viewport(W, H);
         Mapper {
             camera: cam,
@@ -789,7 +789,7 @@ fn a_click_on_an_edge_on_rotation_arc_sets_no_point() {
     {
         let s = r.st();
         // Blick entlang +Y: Die Ebene XY (Drehbogen um Z) steht auf der Kante, ZX ist offen.
-        s.camera.look_along(-Vec3::Y, Vec3::Z);
+        s.camera_mut().look_along(-Vec3::Y, Vec3::Z);
         s.sketch_session.as_mut().unwrap().triad.active = TriadPlane::Zx;
     }
     r.frame(vec![]);

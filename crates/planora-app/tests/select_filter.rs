@@ -23,18 +23,18 @@ fn scene() -> AppState {
     s.create_box(DVec3::splat(20.0)).unwrap();
     let x = s.bodies[1].bounds.0.x;
     s.move_body(1, DVec3::new(40.0 - x, 0.0, 0.0)).unwrap();
-    s.camera = OrbitCamera::from_yaw_pitch(
+    *s.camera_mut() = OrbitCamera::from_yaw_pitch(
         Vec3::new(30.0, 10.0, 10.0),
         260.0,
         OrbitCamera::DEFAULT_YAW,
         1.2,
     );
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
     s
 }
 
 fn screen(s: &AppState, p: Vec3) -> Vec2 {
-    s.camera.project(p, VIEW).unwrap()
+    s.camera().project(p, VIEW).unwrap()
 }
 
 fn hit(s: &AppState, at: Vec2) -> Option<Pick> {
