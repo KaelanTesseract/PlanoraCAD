@@ -242,6 +242,86 @@ fn profile_added_keeps_face_ref_of_kept_profile() {
     assert_z(b, 10.0, 15.0);
 }
 
+/// Abschluss TP 7 E1 (B): Eine Ebene mit Versatz „Bis Objekt“ an einer Ecke der Ring-Extrusion.
+/// Wechselt die Extrusion auf das Innenteil, nimmt der Punktbezug nie still eine Ecke des
+/// Innenteils: Er ist verloren (Fehler an der Ebene). Kommt nur ein Profil hinzu, folgt er.
+#[test]
+fn profile_change_never_moves_offset_plane_point_to_other_profile() {
+    use planora_feature::planes::{PlaneBase, PlaneDef, PlaneFeature, PointRef};
+    let corner = |s: &Solid, p: DVec3| {
+        let tol = Tolerance::default();
+        for (id, e) in s.edges.iter() {
+            for (v, end) in [(e.start, false), (e.end, true)] {
+                if s.vertices[v].point.distance(p) < 1e-9 {
+                    return PointRef::EdgeEnd {
+                        edge: EdgeRef::from_edge(s, id, &tol).unwrap(),
+                        end,
+                    };
+                }
+            }
+        }
+        panic!("Ecke {p} fehlt");
+    };
+    for keep_ring in [false, true] {
+        let (mut d, s, [ring, _mid, inner]) = nested();
+        let r = extrude(
+            &mut d,
+            "Ring",
+            s,
+            ProfileSel::Refs(vec![ring.clone()]),
+            10.0,
+            0.0,
+            None,
+        );
+        let to = corner(one_body(&d, r), DVec3::new(0.0, 0.0, 10.0));
+        let p = d
+            .add_feature(
+                "Ebene1",
+                FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+                    base: PlaneBase::Standard(StandardPlane::XY),
+                    distance: 0.0,
+                    to: Some(to),
+                })),
+            )
+            .unwrap();
+        assert_eq!(d.feature(p).unwrap().status, FeatureStatus::Ok);
+        let new = if keep_ring {
+            vec![ring.clone(), inner.clone()]
+        } else {
+            vec![inner.clone()]
+        };
+        d.update(r, |k| {
+            if let FeatureKind::Extrude { profiles, .. } = k {
+                *profiles = ProfileSel::Refs(new.clone());
+            }
+        })
+        .unwrap();
+        let FeatureKind::Plane(pf) = &d.feature(p).unwrap().kind else {
+            panic!()
+        };
+        let PlaneDef::Offset {
+            to: Some(PointRef::EdgeEnd { edge, .. }),
+            ..
+        } = &pf.def
+        else {
+            panic!("{:?}", pf.def)
+        };
+        let dropped = [&edge.a, &edge.b]
+            .iter()
+            .any(|f| f.role.starts_with('\u{2205}'));
+        assert_eq!(dropped, !keep_ring, "{edge:?}");
+        if keep_ring {
+            assert_eq!(d.feature(p).unwrap().status, FeatureStatus::Ok);
+        } else {
+            assert!(
+                matches!(d.feature(p).unwrap().status, FeatureStatus::Error(_)),
+                "{:?}",
+                d.feature(p).unwrap().status
+            );
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // S2: Zwei Seiten mit negativem Abstand (Fusion: symmetrische Differenz der beiden Arme)
 // ---------------------------------------------------------------------------------------------

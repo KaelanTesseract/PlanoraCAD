@@ -131,7 +131,12 @@ fn collect(kind: &mut FeatureKind, out: &mut dyn FnMut(&mut FaceRef)) {
             }
         }
         FeatureKind::Plane(p) => match &mut p.def {
-            PlaneDef::Offset { base: b, .. } => base(b, out),
+            PlaneDef::Offset { base: b, to, .. } => {
+                base(b, out);
+                if let Some(p) = to {
+                    point(p, out);
+                }
+            }
             PlaneDef::Angle { axis, .. } => {
                 if let AxisRef::Edge(e) = axis {
                     edge(e, out);
