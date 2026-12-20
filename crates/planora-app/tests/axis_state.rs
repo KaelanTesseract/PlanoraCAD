@@ -187,13 +187,17 @@ fn a_selected_axis_is_drawn_highlighted() {
 }
 
 /// Optional Quader 0..10 und eine Achse unter ihm (z −5) genau auf dem Sehstrahl durch die
-/// Mitte der Deckfläche; liefert den Bildpunkt dieses Strahls.
-fn axis_below_box(with_box: bool) -> (AppState, FeatureId, Vec2) {
+/// Mitte der Deckfläche; liefert den Bildpunkt dieses Strahls. `ortho`: `None` perspektivisch,
+/// sonst parallel (`Some(true)`: alles hinter dem virtuellen Auge).
+fn axis_below_box(with_box: bool, ortho: Option<bool>) -> (AppState, FeatureId, Vec2) {
     let mut s = AppState::new();
     if with_box {
         s.create_box(DVec3::splat(10.0)).unwrap();
     }
     look_from_above(&mut s);
+    if let Some(behind_eye) = ortho {
+        common::make_ortho(s.camera_mut(), behind_eye);
+    }
     let at = screen(&s, Vec3::new(5.0, 5.0, 10.0));
     // Der Strahl durch `at` schneidet z = −5 bei y0.
     let ndc = Vec2::new(2.0 * at.x / VIEW.x - 1.0, 1.0 - 2.0 * at.y / VIEW.y);
@@ -233,12 +237,49 @@ fn axis_below_box(with_box: bool) -> (AppState, FeatureId, Vec2) {
 #[test]
 fn an_axis_behind_a_body_is_not_picked() {
     // Positivfall: derselbe Strahl ohne Körper trifft die Achse.
-    let (s, axis, at) = axis_below_box(false);
+    let (s, axis, at) = axis_below_box(false, None);
     assert_eq!(s.pick(at, VIEW), Some(Pick::Axis(axis)));
     // Mit dem Quader davor: kein Treffer auf die Achse (die Deckfläche verdeckt sie).
-    let (s, axis, at) = axis_below_box(true);
+    let (s, axis, at) = axis_below_box(true, None);
     assert_ne!(s.pick(at, VIEW), Some(Pick::Axis(axis)));
     assert!(matches!(s.pick(at, VIEW), Some(Pick::Face(_))));
+}
+
+/// TP 8 Etappe 2 Task 8: Parallel misst `axis_in_front` vom virtuellen Auge aus: Die Achse
+/// 15 mm unter der Deckfläche bleibt verdeckt, eine Achse auf der Deckfläche wählbar; auch hinter
+/// dem virtuellen Auge.
+#[test]
+fn ortho_axis_behind_body_hidden_and_on_face_pickable() {
+    for behind_eye in [false, true] {
+        let (s, axis, at) = axis_below_box(false, Some(behind_eye));
+        assert_eq!(
+            s.pick(at, VIEW),
+            Some(Pick::Axis(axis)),
+            "frei ({behind_eye})"
+        );
+        let (s, axis, at) = axis_below_box(true, Some(behind_eye));
+        assert!(
+            matches!(s.pick(at, VIEW), Some(Pick::Face(_))),
+            "verdeckt ({behind_eye}): {:?}",
+            s.pick(at, VIEW)
+        );
+        assert_ne!(s.pick(at, VIEW), Some(Pick::Axis(axis)));
+
+        let mut s = AppState::new();
+        s.create_box(DVec3::splat(10.0)).unwrap();
+        look_from_above(&mut s);
+        let p = edge_end_at(&s, DVec3::new(0.0, 0.0, 10.0));
+        let q = edge_end_at(&s, DVec3::new(10.0, 10.0, 10.0));
+        let axis = s.add_axis(AxisDef::TwoPoints(p, q)).unwrap();
+        s.selected_feature = None;
+        common::make_ortho(s.camera_mut(), behind_eye);
+        let at = screen(&s, Vec3::new(5.0, 5.0, 10.0));
+        assert_eq!(
+            s.pick(at, VIEW),
+            Some(Pick::Axis(axis)),
+            "auf der Fläche ({behind_eye})"
+        );
+    }
 }
 
 #[test]

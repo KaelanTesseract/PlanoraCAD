@@ -5,6 +5,8 @@
 //!
 //! Prüfkörper ist ein Quader 40 × 20 × 10 im Ursprung (z 0..10).
 
+mod common;
+
 use planora_app::history_bar;
 use planora_app::section_analysis::ActiveSection;
 use planora_app::section_cache::{BodyContour, SECTION_DEBOUNCE, SectionCache, section_workers};
@@ -578,4 +580,39 @@ fn contour_strokes_drawn_only_with_result() {
         Instant::now()
     ));
     assert!(strokes(&s) > 0);
+}
+
+/// TP 8 Etappe 2 Task 8: Parallel liegen die Querschnittkonturen um den doppelten linearen
+/// Versatz (`2·ortho_bias`) vor ihrer Ebene, wie perspektivisch der doppelte `depth_bias`: Jede
+/// Ecke liegt genau um `ortho_bias` vor derselben Linie mit dem einfachen Versatz. Auch mit dem
+/// Schnitt hinter dem virtuellen Auge.
+#[test]
+fn ortho_contour_strokes_use_doubled_ortho_bias() {
+    for behind_eye in [false, true] {
+        let mut s = with_box();
+        s.camera_mut().set_viewport(1920.0, 1080.0);
+        common::make_ortho(s.camera_mut(), behind_eye);
+        add(&mut s, xy(5.0));
+        s.section_cache.delay = ms(0);
+        planora_app::section_cache::update_view(&mut s, Instant::now());
+        s.section_cache.settle();
+        let rect = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1920.0, 1080.0));
+        let view = planora_app::viewport::stroke_view(s.camera(), rect, 1.0);
+        let bias = view.ortho_bias.expect("parallel");
+        let mut contour = Vec::new();
+        planora_app::sketch_view::section_contour_strokes(&s, &view, &mut contour);
+        let mut single = Vec::new();
+        for path in s.section_cache.contour_paths() {
+            planora_render::push_stroke(&mut single, &view, path, 1.0, [1.0; 4], None);
+        }
+        assert!(!contour.is_empty());
+        assert_eq!(contour.len(), single.len());
+        for (c, o) in contour.iter().zip(&single) {
+            let gap = o.ndc[2] - c.ndc[2];
+            assert!(
+                (gap - bias).abs() <= 4.0 * f32::EPSILON && c.ndc[2] > 0.0,
+                "hinter dem Auge {behind_eye}: Abstand {gap} statt {bias}"
+            );
+        }
+    }
 }
