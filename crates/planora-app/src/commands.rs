@@ -182,6 +182,10 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         Action::ViewFit
         | Action::SketchFit
         | Action::ViewHome
+        | Action::ViewOrbitFree
+        | Action::ViewOrbitConstrained
+        | Action::ViewPanTool
+        | Action::ViewZoomTool
         | Action::CameraOrthographic
         | Action::CameraPerspective
         | Action::CameraPerspectiveOrthoFaces

@@ -314,6 +314,11 @@ pub struct AppState {
     /// Ansichtsfenster mit ihren Kameras; Zugriff über [`AppState::camera`] und
     /// [`AppState::panes`].
     panes: ViewPanes,
+    /// Aktives Navigationswerkzeug (Orbit, Schwenken, Zoom; TP 8 E2): Linksziehen in der 3D-Ansicht
+    /// navigiert. Sitzungszustand, nicht gespeichert, nicht im Rückgängig.
+    pub nav_tool: Option<crate::nav_tool::NavTool>,
+    /// Art des Orbits für Orbit-Werkzeug und Umschalt+Mitte (zuletzt gewählte Art).
+    pub orbit_kind: crate::nav_tool::OrbitKind,
     pub scene: Arc<SceneData>,
     pub scene_version: u64,
     /// Stand der Aussehens-Daten, aus dem `scene` gebaut ist; weicht das Dokument ab (Zuweisen,
@@ -1365,8 +1370,22 @@ impl AppState {
     /// „Start“: Werkseinstellung (Isometrisch, alles eingepasst). Mit dem Dokument-Start
     /// (Task 17) wird hier die gespeicherte Startansicht angewendet.
     pub fn go_home(&mut self) {
+        self.reset_pivot();
         self.camera_mut().home();
         self.frame_all();
+    }
+
+    /// Standardansicht `face` im aktiven Fenster; der Drehpunkt fällt auf das Ziel zurück.
+    pub fn set_view(&mut self, face: planora_render::ViewFace) {
+        self.reset_pivot();
+        self.camera_mut().set_view(face);
+    }
+
+    /// Ansicht der Würfelregion `region` im aktiven Fenster; der Drehpunkt fällt auf das Ziel
+    /// zurück.
+    pub fn set_view_region(&mut self, region: planora_render::CubeRegion) {
+        self.reset_pivot();
+        self.camera_mut().set_view_region(region);
     }
 
     /// Kamera der Ansicht (TP 8 E2: Zugriff nur über diese Methoden).
@@ -1393,6 +1412,8 @@ impl AppState {
             drag_select: None,
             drag_right_abort: false,
             panes: ViewPanes::single(OrbitCamera::default()),
+            nav_tool: None,
+            orbit_kind: crate::nav_tool::OrbitKind::default(),
             scene: Arc::new(SceneData::default()),
             scene_version: 0,
             scene_look: SceneLook::default(),
@@ -4017,7 +4038,7 @@ impl AppState {
 
     /// Die vorderste gezeichnete Konstruktionsebene unter dem Zeiger und die Strahllänge bis zu
     /// ihr (gleiches Maß wie [`planora_render::FaceHit::distance`]).
-    fn nearest_plane_hit(
+    pub(crate) fn nearest_plane_hit(
         &self,
         cam: &OrbitCamera,
         cursor: Vec2,
@@ -4176,7 +4197,7 @@ impl AppState {
 
     /// Die vorderste gezeichnete Grundebene unter dem Zeiger, für die `keep` gilt, und die
     /// Strahllänge bis zu ihr (wie [`Self::nearest_plane_hit`]).
-    fn nearest_origin_hit_where(
+    pub(crate) fn nearest_origin_hit_where(
         &self,
         cam: &OrbitCamera,
         cursor: Vec2,
@@ -4399,7 +4420,7 @@ impl AppState {
     }
 
     /// Die vorderste sichtbare Fläche unter dem Zeiger (Index des Körpers und Treffer).
-    fn nearest_face_hit(
+    pub(crate) fn nearest_face_hit(
         &self,
         cam: &OrbitCamera,
         cursor: Vec2,

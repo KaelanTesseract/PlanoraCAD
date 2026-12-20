@@ -16,6 +16,8 @@ pub struct ViewPane {
     pub mode: CameraMode,
     /// Darstellungsstil dieses Fensters (Ansichtszustand, nicht im Rückgängig-Verlauf).
     pub style: VisualStyle,
+    /// Drehpunkt des Orbits (Klick im Orbit-Werkzeug); `None`: das Ziel. Ansichtszustand.
+    pub pivot: Option<planora_math::DVec3>,
 }
 
 /// Ein Fenster, wie es in einem Bild gezeichnet und befragt wird: Kamera und Bildschirmbereich.
@@ -75,6 +77,7 @@ impl ViewPanes {
                 rect: egui::Rect::NOTHING,
                 mode: CameraMode::default(),
                 style: VisualStyle::default(),
+                pivot: None,
             }],
             active: 0,
         }

@@ -1004,6 +1004,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     // Mausgesten aus der Tastenbelegung (Schwenken, Drehen, Zoomen).
     let km = keymap::mouse::current(ui.ctx());
     const NAV: &[Action] = &[Action::ViewPan, Action::ViewOrbit];
+    // Ein Navigationswerkzeug ist aktiv: Linksziehen und Klick gehören ihm, nichts wird gewählt.
+    let mut nav_tool_busy = false;
     // Griffe eines Einfügen-Fensters (SVG) im Modell; in der Skizze nimmt sie das Overlay.
     // Würfel und Home-Knopf gehen vor: über ihnen gibt es keinen Griff. Während einer
     // Ziehauswahl gibt es auch keinen: Der Rahmen darf über Griffe hinweg gezogen werden.
@@ -1025,10 +1027,17 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     } else if !grips_busy {
         // Navigation
         let d = response.drag_motion();
+        nav_tool_busy = state.nav_tool.is_some();
         match keymap::mouse::drag_action(&km, ui, &response, NAV) {
             Some(Action::ViewPan) => state.camera_mut().pan(d.x, d.y, rect.height()),
-            Some(Action::ViewOrbit) => state.camera_mut().orbit(d.x, d.y),
-            _ => {}
+            Some(Action::ViewOrbit) => {
+                let free = state.orbit_kind == crate::nav_tool::OrbitKind::Free;
+                crate::nav_tool::orbit(state.panes_mut().active_mut(), d.x, d.y, free);
+            }
+            // Linksziehen eines Navigationswerkzeugs (Orbit, Schwenken, Zoom).
+            _ => {
+                crate::nav_tool::input(ui, &response, rect, state);
+            }
         }
         // Doppelklick nach der Belegung (Doppelklick Mitte passt ein, wie Fusion). Ein
         // Doppelklick ist kein Ziehen: Die Kamera steht vorher still. Nur in diesem Zweig (3D
@@ -1089,7 +1098,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
             .and_then(region_at)
             .or(hovered_region)
     {
-        state.camera_mut().set_view_region(region);
+        state.set_view_region(region);
     }
     if let Some(region) = hovered_region
         && !cube_dragging
@@ -1143,7 +1152,11 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     {
         state.cancel_drag_select();
     }
-    if !sketching && state.material_drag.is_some() {
+    if nav_tool_busy {
+        // Ein Navigationswerkzeug ist aktiv (TP 8 E2): Klicks gehören ihm, nichts wird gewählt
+        // oder hervorgehoben.
+        hover_plane_click(state, None);
+    } else if !sketching && state.material_drag.is_some() {
         // Ein Material aus „Physisches Material“ wird gezogen (10b): Körper unter dem Zeiger
         // hervorheben, Loslassen weist zu; sonst nichts (kein Wählen, kein Messen).
         crate::material_dialog::view_drop(ui, &response, rect, state);
@@ -1670,6 +1683,22 @@ fn paint_pane(
         crate::revolve_grip::paint(painter, rect, state);
         // Pfeil der Zugrichtung des Fensters „Entformschräge“ (10g).
         crate::draft_dialog::paint_arrow(painter, rect, state);
+    }
+
+    // Drehpunkt des Orbits als kleiner Kreis (nur im Modell, solange einer gesetzt ist).
+    if !*sketching
+        && let Some(p) = state
+            .panes()
+            .panes()
+            .get(pane)
+            .and_then(|v| crate::nav_tool::pivot_mark(v, rect))
+    {
+        let accent = crate::theme::sketch_colors(state.dark).selected;
+        painter.circle_stroke(
+            p,
+            crate::nav_tool::PIVOT_MARK_RADIUS,
+            egui::Stroke::new(1.5, accent),
+        );
     }
 
     // Würfel mit der endgültigen Kamera zeichnen (nach einem Klick schon in der neuen Ansicht).

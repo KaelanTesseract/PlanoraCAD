@@ -3616,7 +3616,7 @@ fn view_menu(ui: &mut egui::Ui, ws: &mut Workspace, shell: &mut ShellState) -> b
     for face in ViewFace::ALL {
         if entry(ui, true, icons::button(Icon::ViewFace, face.label())).clicked() {
             commands::timed(&crate::diag::in_english(|| face.label()), || {
-                state.camera_mut().set_view(face)
+                state.set_view(face)
             });
             ui.close();
         }
@@ -3985,6 +3985,8 @@ impl eframe::App for PlanoraApp {
         self.auto_open_update_notice();
         // Esc einer laufenden Ziehauswahl bricht nur sie ab, vor Tasten und Dialogen (TP 8).
         crate::select_drag::take_escape(&ctx, &mut self.ws.active_tab_mut().state);
+        // Esc beendet ein Navigationswerkzeug und lässt einen offenen Befehl stehen (TP 8 E2).
+        crate::nav_tool::take_escape(&ctx, &mut self.ws.active_tab_mut().state);
         if !self.input_locked() {
             self.shortcuts(&ctx);
         }

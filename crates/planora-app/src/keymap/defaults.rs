@@ -88,6 +88,12 @@ action_table! {
         [key(Key::F6), double_click(MouseButton::Middle)];
     /// „Start“ (Home) im aktiven Fenster. Fusion hat dafür keine Taste: belegbar.
     ViewHome, "ansicht.start", "action-view-home", All, [];
+    /// Navigationswerkzeuge der linken Maustaste (TP 8 E2, Navigationsleiste): ohne Vorgabe wie
+    /// Fusion, aber belegbar.
+    ViewOrbitFree, "ansicht.orbit_frei", "action-view-orbit-free", All, [];
+    ViewOrbitConstrained, "ansicht.orbit_eingeschraenkt", "action-view-orbit-constrained", All, [];
+    ViewPanTool, "ansicht.schwenken_werkzeug", "action-view-pan-tool", All, [];
+    ViewZoomTool, "ansicht.zoom_werkzeug", "action-view-zoom-tool", All, [];
     /// Kameraart des aktiven Fensters (Würfelmenü, Menü „Ansicht“); ohne Vorgabe wie Fusion.
     CameraOrthographic, "ansicht.kamera_orthografisch", "camera-orthographic", All, [];
     CameraPerspective, "ansicht.kamera_perspektivisch", "camera-perspective", All, [];
@@ -577,17 +583,22 @@ impl Action {
     /// Ansichtsbefehle, die die 3D-Ansicht selbst ausführt ([`Action::view_command`]); für alle
     /// anderen lehnen Erfassung und Konfiguration so eine Belegung ab.
     pub fn accepts_double_click(self) -> bool {
-        self.view_command().is_some()
+        self.view_command().is_some_and(|c| !c.is_tool())
     }
 
     /// Der Ansichtsbefehl dieser Aktion (Einpassen, Start, Kameraart, Stil); `None` für alle
     /// anderen.
     pub fn view_command(self) -> Option<ViewCommand> {
+        use crate::nav_tool::{NavTool, OrbitKind};
         use planora_feature::CameraMode;
         use planora_render::VisualStyle;
         Some(match self {
             Action::ViewFit | Action::SketchFit => ViewCommand::Fit,
             Action::ViewHome => ViewCommand::Home,
+            Action::ViewOrbitFree => ViewCommand::Orbit(OrbitKind::Free),
+            Action::ViewOrbitConstrained => ViewCommand::Orbit(OrbitKind::Constrained),
+            Action::ViewPanTool => ViewCommand::Tool(NavTool::Pan),
+            Action::ViewZoomTool => ViewCommand::Tool(NavTool::Zoom),
             Action::CameraOrthographic => ViewCommand::Camera(CameraMode::Orthographic),
             Action::CameraPerspective => ViewCommand::Camera(CameraMode::Perspective),
             Action::CameraPerspectiveOrthoFaces => {
@@ -626,6 +637,11 @@ pub enum ViewCommand {
     Camera(planora_feature::CameraMode),
     /// [`crate::state::AppState::set_visual_style`].
     Style(planora_render::VisualStyle),
+    /// Orbit-Werkzeug mit dieser Art starten ([`crate::state::AppState::start_nav_tool`]); die
+    /// Art gilt auch für Umschalt+Mitte.
+    Orbit(crate::nav_tool::OrbitKind),
+    /// Schwenk- oder Zoomwerkzeug starten.
+    Tool(crate::nav_tool::NavTool),
 }
 
 impl ViewCommand {
@@ -636,7 +652,18 @@ impl ViewCommand {
             ViewCommand::Home => state.go_home(),
             ViewCommand::Camera(mode) => state.set_camera_mode(mode),
             ViewCommand::Style(style) => state.set_visual_style(style),
+            ViewCommand::Orbit(kind) => {
+                state.orbit_kind = kind;
+                state.start_nav_tool(crate::nav_tool::NavTool::Orbit);
+            }
+            ViewCommand::Tool(tool) => state.start_nav_tool(tool),
         }
+    }
+
+    /// Startet der Befehl ein Navigationswerkzeug (statt die Ansicht sofort zu ändern)? Solche
+    /// Befehle nehmen keinen Doppelklick.
+    pub fn is_tool(self) -> bool {
+        matches!(self, ViewCommand::Orbit(_) | ViewCommand::Tool(_))
     }
 }
 

@@ -74,7 +74,7 @@ fn overrides(entries: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
 #[test]
 fn defaults_match_the_spec_table_for_existing_actions() {
     let km = Keymap::defaults();
-    let want: [(Action, Vec<Binding>); 39] = [
+    let want: [(Action, Vec<Binding>); 43] = [
         (Action::New, vec![ctrl(Key::N)]),
         (Action::Projects, vec![ctrl(Key::O)]),
         (Action::Save, vec![ctrl(Key::S)]),
@@ -123,6 +123,10 @@ fn defaults_match_the_spec_table_for_existing_actions() {
         (Action::PluginReload, vec![]),
         // TP 8 E2: Start, Kameraart und Stil ohne Taste wie Fusion, belegbar.
         (Action::ViewHome, vec![]),
+        (Action::ViewOrbitFree, vec![]),
+        (Action::ViewOrbitConstrained, vec![]),
+        (Action::ViewPanTool, vec![]),
+        (Action::ViewZoomTool, vec![]),
         (Action::CameraOrthographic, vec![]),
         (Action::CameraPerspective, vec![]),
         (Action::CameraPerspectiveOrthoFaces, vec![]),
