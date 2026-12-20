@@ -144,14 +144,21 @@ pub fn stroke_alpha(edge: f32, grad: Vec2) -> f32 {
 
 /// Tiefenversatz der Linien bei Parallelprojektion ([`StrokeView::ortho_bias`]): derselbe
 /// Bruchteil `depth_bias` des Abstands wie perspektivisch, in linearer NDC-Tiefe also
-/// `depth_bias · distance / (far − near)`. `None` bei perspektivischer Kamera.
+/// `depth_bias · distance / (far − near)`, mindestens [`ORTHO_BIAS_MIN`]. `None` bei
+/// perspektivischer Kamera.
 pub fn ortho_stroke_bias(cam: &OrbitCamera, depth_bias: f32) -> Option<f32> {
     if cam.projection != Projection::Orthographic {
         return None;
     }
     let (near, far) = cam.depth_range();
-    Some(depth_bias * cam.distance / (far - near))
+    Some((depth_bias * cam.distance / (far - near)).max(ORTHO_BIAS_MIN))
 }
+
+/// Kleinster paralleler Tiefenversatz (16·ε in NDC-Tiefe, um 0,5 rund 32 f32-Stufen): Bei
+/// starkem Hineinzoomen (Abstand ≲ 10) läge die Formel sonst unter der Genauigkeit der Tiefe,
+/// koplanare Linien flimmerten mit der Fläche. In Weltmaß sind das `16·ε·(far − near)`, bei
+/// Abstand 1 etwa 0,04 mm.
+pub const ORTHO_BIAS_MIN: f32 = 16.0 * f32::EPSILON;
 
 /// Ansicht, in die projiziert wird.
 #[derive(Clone, Copy, Debug)]

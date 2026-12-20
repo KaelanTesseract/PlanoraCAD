@@ -550,15 +550,18 @@ fn ortho_camera(distance: f32) -> OrbitCamera {
 
 /// Parallel ist die Tiefe linear: Der Versatz zieht jede Tiefe um denselben Betrag
 /// `ortho_bias = STROKE_DEPTH_BIAS·distance/(far − near)` zur Kamera, also um 0,2 % des Abstands
-/// in Weltmaß. Eine Linie in der Fläche liegt davor, eine 1 % des Abstands dahinter bleibt
-/// verdeckt.
+/// in Weltmaß, mindestens aber `16·ε` (sonst verschwände er bei starkem Hineinzoomen unter der
+/// f32-Genauigkeit der Tiefe). Eine Linie in der Fläche liegt davor (auch bei Abstand 1 und 0,1,
+/// wie `stroke_bias_keeps_coplanar_line_in_front` perspektivisch), eine dahinter (1 % des
+/// Abstands, mindestens das Doppelte des Versatzes in Weltmaß) bleibt verdeckt.
 #[test]
 fn ortho_bias_moves_toward_camera() {
-    for distance in [100.0_f32, 1000.0, 10_000.0] {
+    for distance in [0.1_f32, 1.0, 100.0, 1000.0, 10_000.0] {
         let cam = ortho_camera(distance);
         let (near, far) = cam.depth_range();
         let bias = ortho_stroke_bias(&cam, STROKE_DEPTH_BIAS).expect("parallel");
-        assert_eq!(bias, STROKE_DEPTH_BIAS * distance / (far - near));
+        let formula = STROKE_DEPTH_BIAS * distance / (far - near);
+        assert_eq!(bias, formula.max(16.0 * f32::EPSILON), "d = {distance}");
         let view_proj = cam.view_proj();
         let view = StrokeView {
             view_proj,
@@ -579,12 +582,13 @@ fn ortho_bias_moves_toward_camera() {
         let d = f64::from(distance);
         let r = cam.right().as_dvec3() * 0.2 * d;
         let toward = cam.view_dir().as_dvec3();
+        let hidden = (0.01 * d).max(2.0 * f64::from(bias) * f64::from(far - near));
         // Fläche im Ziel und hinter dem virtuellen Auge (`target + back()·1.5·distance`).
         for (surface, depth, in_front) in [
             (0.0, 0.0, true),
-            (0.0, 0.01 * d, false),
+            (0.0, hidden, false),
             (-1.5 * d, 0.0, true),
-            (-1.5 * d, 0.01 * d, false),
+            (-1.5 * d, hidden, false),
         ] {
             let face_z = depth_of(view_proj, (toward * surface).as_vec3());
             assert!(face_z > 0.0 && face_z < 1.0, "{face_z}");
@@ -595,7 +599,7 @@ fn ortho_bias_moves_toward_camera() {
             for v in &out {
                 if in_front {
                     assert!(
-                        face_z - v.ndc[2] > 20.0 * f32::EPSILON,
+                        v.ndc[2] < face_z && face_z - v.ndc[2] >= 0.5 * bias,
                         "d = {distance}: Linie in der Fläche {} gegen {face_z}",
                         v.ndc[2]
                     );

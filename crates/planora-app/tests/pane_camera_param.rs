@@ -63,6 +63,7 @@ fn stroke_view_uses_given_camera() {
     ortho.projection = planora_render::Projection::Orthographic;
     let v = stroke_view(&ortho, rect, 1.0);
     let (near, far) = ortho.depth_range();
-    let want = planora_render::STROKE_DEPTH_BIAS * ortho.distance / (far - near);
+    let want = (planora_render::STROKE_DEPTH_BIAS * ortho.distance / (far - near))
+        .max(planora_render::ORTHO_BIAS_MIN);
     assert_eq!(v.ortho_bias, Some(want));
 }
