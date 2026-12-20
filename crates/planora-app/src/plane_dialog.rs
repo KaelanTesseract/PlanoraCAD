@@ -463,6 +463,8 @@ pub fn describe(state: &AppState, v: &SlotValue) -> String {
             "plane-value-sketch-point",
             name = feature_name(state, *sketch)
         ),
+        // Konstruktionspunkt: der Name des Features (wie bei der Konstruktionsachse).
+        SlotValue::Point(PointRef::Construction(id)) => feature_name(state, *id),
         SlotValue::Path(PathRef::Axis(a)) => describe(state, &SlotValue::Axis(a.clone())),
         SlotValue::Path(PathRef::Edges(edges)) => match edges.as_slice() {
             [one] => describe(state, &SlotValue::Edge(one.clone())),
@@ -1956,8 +1958,9 @@ pub(crate) fn uses_later_geometry(
         SlotValue::Base(PlaneBase::Face(r)) | SlotValue::Face(r) | SlotValue::FacePoint(r, _) => {
             vec![r.origin]
         }
-        // Eine Konstruktionsachse ist ein eigenes Feature im Verlauf.
-        SlotValue::Axis(AxisRef::Construction(id)) => vec![id.0],
+        // Konstruktionsachse und -punkt sind eigene Features im Verlauf.
+        SlotValue::Axis(AxisRef::Construction(id))
+        | SlotValue::Point(PointRef::Construction(id)) => vec![id.0],
         SlotValue::Axis(AxisRef::Edge(r))
         | SlotValue::Edge(AxisEdgeRef::Body(r))
         | SlotValue::Point(PointRef::EdgeEnd { edge: r, .. }) => {

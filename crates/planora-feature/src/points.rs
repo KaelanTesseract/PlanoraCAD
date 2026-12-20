@@ -128,6 +128,16 @@ impl Document {
     }
 }
 
+/// Lage des Konstruktionspunkts `id` als loser Verweis einer Skizze an der Stelle `at`
+/// (Einbeziehen, Auf Fläche projizieren): nur ein berechneter Punkt vor `at` gilt. Gelöscht,
+/// dahinter geschoben oder fehlerhaft gibt es keine Lage (verlorener Bezug, Warnung).
+pub(crate) fn construction_point_before(doc: &Document, id: FeatureId, at: usize) -> Option<DVec3> {
+    if doc.index_of(id)? >= at {
+        return None;
+    }
+    doc.point_pos(id)
+}
+
 fn invalid(key: String) -> FeatureError {
     FeatureError::InvalidInput(key)
 }
@@ -169,7 +179,7 @@ pub fn compute_point(
     };
     // Kein NaN in der Ansicht: Eine nicht endliche Lage ist ein Fehler am Feature.
     if !p.is_finite() {
-        return Err(invalid(tr!("point-error-planes-no-point")));
+        return Err(invalid(tr!("point-error-no-result")));
     }
     Ok(p)
 }
@@ -193,7 +203,7 @@ fn straight(
             let p0 = solid.vertices[edge.start].point;
             let dir = (solid.vertices[edge.end].point - p0).normalize_or_zero();
             if dir == DVec3::ZERO {
-                return Err(invalid(tr!("point-error-not-line")));
+                return Err(invalid(tr!("point-error-zero-length")));
             }
             Ok((p0, dir))
         }
@@ -281,7 +291,7 @@ fn center(
             };
             let xy = sk
                 .point_xy(center)
-                .map_err(|_| invalid(tr!("feature-plane-point-missing")))?;
+                .map_err(|_| invalid(tr!("point-error-center-missing")))?;
             Ok(sk.frame().point(xy.x, xy.y, 0.0))
         }
         CenterRef::Face(f) => {
@@ -337,6 +347,59 @@ mod tests {
             path: PathRef::Axis(AxisRef::Standard(crate::planes::StdAxis::X)),
             mode: PathExtent::Absolute,
             value: 1.0,
+        }));
+        // Ein Konstruktionspunkt ist ein harter Bezug, liest aber selbst keine Körper.
+        assert!(!reads(PointDef::AtPoint(PointRef::Construction(
+            FeatureId(4)
+        ))));
+        // Körperkanten und -flächen lesen die Körper.
+        let face = |origin: u64| FaceRef {
+            origin,
+            role: "Seite".into(),
+            hint: DVec3::ZERO,
+        };
+        let edge = EdgeRef {
+            a: face(5),
+            b: face(5),
+            hint: DVec3::ZERO,
+        };
+        assert!(reads(PointDef::AtPoint(PointRef::EdgeEnd {
+            edge: edge.clone(),
+            end: true,
+        })));
+        assert!(reads(PointDef::TwoEdges(
+            AxisRef::Edge(edge.clone()),
+            AxisRef::Construction(FeatureId(2)),
+        )));
+        assert!(reads(PointDef::EdgePlane(
+            AxisRef::Edge(edge.clone()),
+            PlaneBase::Standard(StandardPlane::XY),
+        )));
+        assert!(reads(PointDef::Center(CenterRef::Edge(edge))));
+        assert!(reads(PointDef::Center(CenterRef::Face(face(5)))));
+    }
+
+    /// Ebenen und Achsen aus Konstruktionspunkten lesen keine Körper (wie bei Konstruktionsachsen).
+    #[test]
+    fn construction_points_do_not_read_bodies_in_planes_and_axes() {
+        let c = |i: u64| PointRef::Construction(FeatureId(i));
+        let plane = crate::planes::PlaneFeature::new(crate::planes::PlaneDef::ThreePoints([
+            c(1),
+            c(2),
+            c(3),
+        ]));
+        assert!(!plane.reads_bodies());
+        let offset = crate::planes::PlaneFeature::new(crate::planes::PlaneDef::Offset {
+            base: PlaneBase::Standard(StandardPlane::XY),
+            distance: 0.0,
+            to: Some(c(1)),
+        });
+        assert!(!offset.reads_bodies());
+        let axis = |def| crate::axes::AxisFeature { def }.reads_bodies();
+        assert!(!axis(crate::axes::AxisDef::TwoPoints(c(1), c(2))));
+        assert!(!axis(crate::axes::AxisDef::PerpToFace {
+            plane: PlaneBase::Standard(StandardPlane::XY),
+            point: c(1),
         }));
     }
 

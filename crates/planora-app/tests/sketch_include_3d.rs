@@ -10,8 +10,8 @@ use planora_app::sketch_view::{self, Mapper};
 use planora_app::state::{AppState, IncludePick, ProjectTarget, StandardPlane};
 use planora_app::{fonts, theme};
 use planora_feature::{
-    CopySource, CopyTarget, FeatureId, IncludeRef, PlaneId, SketchFeature, SketchPlane,
-    include_plane_half,
+    CopySource, CopyTarget, FeatureId, FeatureKind, IncludeRef, PlaneId, SketchFeature,
+    SketchPlane, include_plane_half,
 };
 use planora_math::DVec3;
 use planora_render::OrbitCamera;
@@ -303,12 +303,68 @@ fn include_works_without_three_d_flag() {
     s.include_into_sketch(IncludePick::Axis(planora_feature::AxisId::Z))
         .unwrap();
     assert_eq!(draft(&s).copies.len(), 4);
-    // Konstruktionspunkte gibt es noch nicht: Meldung, nichts entsteht.
+    // Eine Kennung ohne Konstruktionspunkt: Meldung, nichts entsteht.
     assert!(
         s.include_into_sketch(IncludePick::ConstructionPoint(FeatureId(999)))
             .is_err()
     );
     assert_eq!(draft(&s).copies.len(), 4);
+}
+
+/// Ein Konstruktionspunkt vor der Skizze wird ein fester Punkt an seiner Lage (TP 7 E2); einer
+/// hinter der Skizze ist kein erlaubter Bezug.
+#[test]
+fn include_construction_point() {
+    use planora_feature::planes::PlaneBase;
+    use planora_feature::points::{PointDef, PointFeature};
+    let mut s = AppState::new();
+    let point = |planes| {
+        FeatureKind::Point(PointFeature {
+            def: PointDef::ThreePlanes(planes),
+        })
+    };
+    let std = PlaneBase::Standard;
+    let before = s
+        .document
+        .add_feature(
+            "Punkt 1",
+            point([
+                std(StandardPlane::XY),
+                std(StandardPlane::YZ),
+                std(StandardPlane::XZ),
+            ]),
+        )
+        .unwrap();
+    let sketch = open_new(&mut s, StandardPlane::XY);
+    s.include_into_sketch(IncludePick::ConstructionPoint(before))
+        .unwrap();
+    let copy = draft(&s).copies.last().unwrap().clone();
+    assert_eq!(
+        copy.source,
+        CopySource::Include(IncludeRef::ConstructionPoint(before))
+    );
+    let CopyTarget::Point(p) = copy.target else {
+        panic!("Punkt wird ein Punkt: {copy:?}");
+    };
+    assert!(near(sk(&s).point_xyz(p).unwrap(), DVec3::ZERO));
+    // Ein Punkt hinter der Skizze: Meldung, nichts entsteht.
+    let after = s
+        .document
+        .add_feature(
+            "Punkt 2",
+            point([
+                std(StandardPlane::XY),
+                std(StandardPlane::YZ),
+                std(StandardPlane::XZ),
+            ]),
+        )
+        .unwrap();
+    assert!(s.document.index_of(after) > s.document.index_of(sketch));
+    assert!(
+        s.include_into_sketch(IncludePick::ConstructionPoint(after))
+            .is_err()
+    );
+    assert_eq!(draft(&s).copies.len(), 1);
 }
 
 #[test]

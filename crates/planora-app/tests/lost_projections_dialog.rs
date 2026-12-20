@@ -861,6 +861,7 @@ fn surface_kinds_stay_locked() {
         direction: planora_feature::IsoDirection::U,
         value: 0.5,
     }));
+    // Konstruktionspunkte trifft die Ansicht noch nicht (TP 7 E2 Task 7 schaltet das frei).
     assert!(!relink_pickable(&CopySource::Include(
         IncludeRef::ConstructionPoint(FeatureId(1))
     )));

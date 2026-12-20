@@ -45,12 +45,21 @@ pub enum AxisRef {
 }
 
 /// Punkt einer Ebene durch drei Punkte: Ursprung, Anfang (`end == false`) oder Ende einer
-/// Körperkante, Skizzenpunkt.
+/// Körperkante, Skizzenpunkt, Konstruktionspunkt.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PointRef {
     Origin,
-    EdgeEnd { edge: EdgeRef, end: bool },
-    SketchPoint { sketch: FeatureId, point: PointId },
+    EdgeEnd {
+        edge: EdgeRef,
+        end: bool,
+    },
+    SketchPoint {
+        sketch: FeatureId,
+        point: PointId,
+    },
+    /// Die berechnete Lage eines früheren Features „Punkt“ (harter Bezug wie
+    /// [`AxisRef::Construction`]; liest keine Körper).
+    Construction(FeatureId),
 }
 
 /// Art und Eingaben einer Konstruktionsebene. Längen in mm, Winkel in Grad (wie die anderen
@@ -258,6 +267,7 @@ impl PointRef {
             PointRef::Origin => {}
             PointRef::EdgeEnd { edge, .. } => edge_dependencies(edge, out),
             PointRef::SketchPoint { sketch, .. } => out.push(*sketch),
+            PointRef::Construction(id) => out.push(*id),
         }
     }
 }
@@ -799,6 +809,12 @@ pub(crate) fn resolve_point(
                 .map_err(|_| FeatureError::InvalidInput(tr!("feature-plane-point-missing")))?;
             Ok(sk.frame().point(xy.x, xy.y, 0.0))
         }
+        PointRef::Construction(id) => doc.point_pos(*id).ok_or_else(|| {
+            let name = doc
+                .feature(*id)
+                .map_or_else(String::new, |f| f.name.clone());
+            FeatureError::InvalidInput(tr!("feature-point-not-point", name = name))
+        }),
     }
 }
 

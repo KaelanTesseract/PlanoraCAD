@@ -4457,7 +4457,7 @@ pub enum IncludePick {
     Axis(planora_feature::AxisId),
     /// Eine Konstruktionsachse (Feature); nur das Feld „Achse“ des Drehprofils nimmt sie.
     ConstructionAxis(FeatureId),
-    /// Ein Konstruktionspunkt (gibt es noch nicht: Meldung).
+    /// Ein Konstruktionspunkt (Feature) vor der Skizze.
     ConstructionPoint(FeatureId),
     /// Der Ursprung.
     Origin,
@@ -6711,9 +6711,13 @@ impl AppState {
             IncludePick::ConstructionAxis(_) => {
                 return Err(crate::msg!("sketch-include-failed"));
             }
-            // Konstruktionspunkte als Features gibt es noch nicht (Platzhalter aus Task 15).
-            IncludePick::ConstructionPoint(_) => {
-                return Err(crate::msg!("sketch-include-construction-point"));
+            // Ein Konstruktionspunkt muss vor der Skizze stehen und berechnet sein (TP 7 E2).
+            IncludePick::ConstructionPoint(id) => {
+                let before = self.document.index_of(id).is_some_and(|i| i < idx);
+                if !before || self.document.point_pos(id).is_none() {
+                    return Err(crate::msg!("sketch-include-construction-point"));
+                }
+                IncludeRef::ConstructionPoint(id)
             }
             IncludePick::Origin => IncludeRef::Origin,
             IncludePick::SketchCurve { sketch, curve } => {
@@ -8034,8 +8038,8 @@ fn spun_axis_include(axis: &planora_feature::SpunAxis) -> Option<planora_feature
 /// Schnitt, Silhouette und Skizzenkurve über die Auswahl von „Projizieren“ (Ruling F9),
 /// eingezogene 3D-Geometrie (Kante, Flächenrand, Ecke, Ebene, Achse, Ursprung, Skizzenkurve)
 /// über die Auswahl von „3D-Geometrie einbeziehen“ (Ruling T18-1). Nicht: Konstruktionspunkte
-/// (gibt es noch nicht als Features), „Auf Fläche projizieren“, die Schnittkurve und das
-/// Drehprofil (mehrteilige Eingaben ihres Dialogs; Abweichung in offene-punkte). Die Isokurve
+/// (die Ansicht trifft sie noch nicht; kommt mit TP 7 E2 Task 7), „Auf Fläche projizieren“,
+/// die Schnittkurve und das Drehprofil (mehrteilige Eingaben ihres Dialogs; Abweichung in offene-punkte). Die Isokurve
 /// (Skizzen 11b) wählt ihre Fläche neu, Richtung und Anteil bleiben.
 pub fn relink_pickable(source: &CopySource) -> bool {
     use planora_feature::IncludeRef;

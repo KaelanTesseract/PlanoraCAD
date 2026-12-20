@@ -152,9 +152,9 @@ pub enum PlaneId {
 /// Achsen des Ursprungs.
 pub type AxisId = crate::planes::StdAxis;
 
-/// Konstruktionspunkt als Quelle: das Feature des Punkts. Konstruktionspunkte als eigene
-/// Features gibt es noch nicht; ein solcher Verweis ist darum immer ein verlorener Bezug
-/// (Platzhalter, damit Format 20 die Art schon kennt).
+/// Konstruktionspunkt als Quelle: das Feature des Punkts (TP 7 E2). Ein loser Verweis: Nur ein
+/// berechneter Punkt vor der Skizze gilt; gelöscht, dahinter oder fehlerhaft ist der Bezug
+/// verloren (Warnung, die Kurve bleibt). Format 20 kennt die Art schon.
 pub type PointRefId = FeatureId;
 
 /// Was „3D-Geometrie einbeziehen“ einzieht (Skizzen 10, Spec 5).
@@ -170,7 +170,7 @@ pub enum IncludeRef {
     Plane(PlaneId),
     /// Eine Achse des Ursprungs als Linie (Länge wie bei der Ebene).
     Axis(AxisId),
-    /// Ein Konstruktionspunkt (Platzhalter, siehe [`PointRefId`]).
+    /// Ein Konstruktionspunkt (ein Punkt, siehe [`PointRefId`]).
     ConstructionPoint(PointRefId),
     /// Der Ursprung (ein Punkt).
     Origin,

@@ -2232,8 +2232,8 @@ fn kind_to(
             // Fehlt die Form im Bild, bleibt die Kennung; das Selbstlesen meldet sie dann.
             form: forms.get(shape).copied().unwrap_or(shape.0),
         },
-        FeatureKind::Plane(p) => KindDto::Konstruktionsebene(Box::new(plane_to(p))),
-        FeatureKind::Axis(a) => KindDto::Konstruktionsachse(Box::new(axis_to(a))),
+        FeatureKind::Plane(p) => KindDto::Konstruktionsebene(Box::new(plane_to(p)?)),
+        FeatureKind::Axis(a) => KindDto::Konstruktionsachse(Box::new(axis_to(a)?)),
         // Task 4 (TP 7 E2): Format 39 für Konstruktionspunkte. Bis dahin lässt sich ein Dokument
         // mit Punkt nicht speichern (Meldung statt einer halben Datei).
         FeatureKind::Point(_) => {
@@ -3532,8 +3532,8 @@ fn sketch_index(origin: &str, name: &str, i: usize) -> Result<usize> {
     Ok(i)
 }
 
-fn point_to(p: &PointRef) -> PunktDto {
-    match p {
+fn point_to(p: &PointRef) -> Result<PunktDto> {
+    Ok(match p {
         PointRef::Origin => PunktDto::Ursprung,
         PointRef::EdgeEnd { edge, end } => PunktDto::Kantenende {
             kante: edge_to(edge),
@@ -3543,7 +3543,12 @@ fn point_to(p: &PointRef) -> PunktDto {
             skizze: sketch.0,
             punkt: point.index(),
         },
-    }
+        // Task 4 (TP 7 E2): Format 39 für Konstruktionspunkte. Bis dahin lässt sich ein Bezug
+        // auf einen Punkt nicht speichern (Meldung statt einer halben Datei).
+        PointRef::Construction(_) => {
+            return Err(ProjectError::Invalid(tr!("proj-point-unsupported")));
+        }
+    })
 }
 
 fn point_from(origin: &str, name: &str, p: &PunktDto) -> Result<PointRef> {
@@ -3562,8 +3567,8 @@ fn point_from(origin: &str, name: &str, p: &PunktDto) -> Result<PointRef> {
 
 // ---- Konstruktionsachsen (Format 36) -----------------------------------------------------
 
-fn axis_to(a: &AxisFeature) -> AxisFeatureDto {
-    match &a.def {
+fn axis_to(a: &AxisFeature) -> Result<AxisFeatureDto> {
+    Ok(match &a.def {
         AxisDef::Revolved(f) => AxisFeatureDto::Rotationsflaeche {
             flaeche: face_to(f),
         },
@@ -3576,16 +3581,16 @@ fn axis_to(a: &AxisFeature) -> AxisFeatureDto {
             b: base_to(b),
         },
         AxisDef::TwoPoints(a, b) => AxisFeatureDto::ZweiPunkte {
-            punkte: [point_to(a), point_to(b)],
+            punkte: [point_to(a)?, point_to(b)?],
         },
         AxisDef::Edge(e) => AxisFeatureDto::Kante {
             kante: axis_edge_to(e),
         },
         AxisDef::PerpToFace { plane, point } => AxisFeatureDto::SenkrechtZurFlaeche {
             ebene: base_to(plane),
-            punkt: point_to(point),
+            punkt: point_to(point)?,
         },
-    }
+    })
 }
 
 fn axis_from(origin: &str, name: &str, d: &AxisFeatureDto) -> Result<AxisFeature> {
@@ -3636,12 +3641,12 @@ fn axis_edge_from(origin: &str, name: &str, d: &AchsKanteDto) -> Result<AxisEdge
     })
 }
 
-fn plane_to(p: &PlaneFeature) -> KonstruktionsebeneDto {
+fn plane_to(p: &PlaneFeature) -> Result<KonstruktionsebeneDto> {
     let art = match &p.def {
         PlaneDef::Offset { base, distance, to } => PlaneFeatureDto::Versatz {
             basis: base_to(base),
             abstand: *distance,
-            bis: to.as_ref().map(point_to),
+            bis: to.as_ref().map(point_to).transpose()?,
         },
         PlaneDef::Angle { axis, angle } => PlaneFeatureDto::Winkel {
             achse: axis_ref_to(axis),
@@ -3651,8 +3656,8 @@ fn plane_to(p: &PlaneFeature) -> KonstruktionsebeneDto {
             a: base_to(a),
             b: base_to(b),
         },
-        PlaneDef::ThreePoints(points) => PlaneFeatureDto::DreiPunkte {
-            punkte: points.each_ref().map(point_to),
+        PlaneDef::ThreePoints([a, b, c]) => PlaneFeatureDto::DreiPunkte {
+            punkte: [point_to(a)?, point_to(b)?, point_to(c)?],
         },
         PlaneDef::Tangent { face, base, angle } => PlaneFeatureDto::Tangential {
             flaeche: face_to(face),
@@ -3676,7 +3681,7 @@ fn plane_to(p: &PlaneFeature) -> KonstruktionsebeneDto {
                 UvDirection::V => UvRichtungDto::V,
             },
             abstand: *distance,
-            bezug: reference.as_ref().map(point_to),
+            bezug: reference.as_ref().map(point_to).transpose()?,
         },
         PlaneDef::TwoEdges { a, b } => PlaneFeatureDto::ZweiKanten {
             a: axis_ref_to(a),
@@ -3700,21 +3705,21 @@ fn plane_to(p: &PlaneFeature) -> KonstruktionsebeneDto {
                 PathExtent::Proportional => AusdehnungDto::Proportional,
                 PathExtent::Absolute => AusdehnungDto::Absolut,
                 PathExtent::ToObject(pt) => AusdehnungDto::BisObjekt {
-                    punkt: point_to(pt),
+                    punkt: point_to(pt)?,
                 },
             },
             wert: *value,
             tangentenkette: *tangent_chain,
         },
     };
-    KonstruktionsebeneDto {
+    Ok(KonstruktionsebeneDto {
         art,
         versatz: p.offset,
         groesse: match p.size {
             PlaneSize::Standard => EbenenGroesseDto::Standard,
             PlaneSize::Extended => EbenenGroesseDto::Erweitert,
         },
-    }
+    })
 }
 
 fn plane_from(origin: &str, name: &str, dto: &KonstruktionsebeneDto) -> Result<PlaneFeature> {

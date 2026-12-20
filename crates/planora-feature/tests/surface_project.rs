@@ -430,15 +430,61 @@ fn point_source_gives_point() {
     );
 }
 
+/// Ein Konstruktionspunkt als Quelle (TP 7 E2): Fehlt er oder steht er nicht vor der Ansicht,
+/// ist der Bezug verloren; sonst wird er wie eine Körperecke geworfen.
 #[test]
 fn lost_source_is_lost() {
-    let d = Document::new();
-    let spec = SurfaceProjection {
+    let mut d = Document::new();
+    let missing = SurfaceProjection {
         sources: vec![CurveSource::ConstructionPoint(FeatureId(99))],
         faces: vec![FaceTarget::Plane(PlaneId::Standard(StandardPlane::XY))],
         kind: ProjectType::ClosestPoint,
     };
-    assert_eq!(run(&d, &spec), Err(ProjectError::Lost));
+    assert_eq!(run(&d, &missing), Err(ProjectError::Lost));
+    let pt = construction_point(&mut d);
+    let spec = SurfaceProjection {
+        sources: vec![CurveSource::ConstructionPoint(pt)],
+        ..missing
+    };
+    assert_eq!(
+        run(&d, &spec),
+        Ok(vec![Included::Point(DVec3::new(7.0, 0.0, 0.0))])
+    );
+    let before = project_to_surface(
+        &DocView::new(&d, 0, Frame::WORLD),
+        &spec,
+        &tol(),
+        SURFACE_PROJECT_BUDGET,
+    );
+    assert_eq!(before, Err(ProjectError::Lost));
+}
+
+/// Konstruktionspunkt (7, 0, 5): Schnitt zweier versetzter Ebenen mit XZ.
+fn construction_point(d: &mut Document) -> FeatureId {
+    use planora_feature::planes::{PlaneBase, PlaneDef, PlaneFeature};
+    use planora_feature::points::{PointDef, PointFeature};
+    let mut offset = |base: StandardPlane, distance: f64| {
+        PlaneBase::Plane(
+            d.add_feature(
+                "Ebene",
+                FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+                    base: PlaneBase::Standard(base),
+                    distance,
+                    to: None,
+                })),
+            )
+            .unwrap(),
+        )
+    };
+    let x = offset(StandardPlane::YZ, 7.0);
+    let z = offset(StandardPlane::XY, 5.0);
+    d.add_feature(
+        "Punkt 1",
+        FeatureKind::Point(PointFeature {
+            def: PointDef::ThreePlanes([x, PlaneBase::Standard(StandardPlane::XZ), z]),
+        }),
+    )
+    .unwrap()
 }
 
 /// Fix-Runde 1: Auch eine Annäherung, die die Zeitgrenze überschreitet, ergibt `TooSlow` und
@@ -698,9 +744,10 @@ fn curve_from_active_sketch_refused() {
     // Aktiv ist „Oben“ (Stelle 0): Ihre Kurve ist keine Quelle.
     assert_eq!(at(0), Err(ProjectError::Lost));
     assert!(at(2).is_ok());
-    // Nur Skizzenkurven sind Quellen der Schnittkurve.
+    // Nur Skizzenkurven sind Quellen der Schnittkurve, auch kein vorhandener Konstruktionspunkt.
+    let pt = construction_point(&mut d);
     let not_a_curve = IntersectionSpec {
-        curves: vec![CurveSource::ConstructionPoint(FeatureId(99))],
+        curves: vec![CurveSource::ConstructionPoint(pt)],
         targets: vec![IntersectTarget::Plane(PlaneId::Standard(StandardPlane::XY))],
     };
     assert_eq!(run_intersection(&d, &not_a_curve), Err(ProjectError::Lost));

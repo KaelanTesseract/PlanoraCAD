@@ -208,6 +208,31 @@ fn p2_at_sketch_point() {
 }
 
 #[test]
+fn p3_at_construction_point_from_p1() {
+    let mut d = Document::new();
+    let q = fusion_box(&mut d);
+    let (edge, end) = edge_between(
+        solid(&d, q),
+        DVec3::new(40.0, 30.0, 20.0),
+        DVec3::new(40.0, 30.0, 0.0),
+    );
+    let p1 = d
+        .add_feature(
+            "Punkt 1",
+            point(PointDef::AtPoint(PointRef::EdgeEnd { edge, end })),
+        )
+        .unwrap();
+    let id = d
+        .add_feature(
+            "Punkt 2",
+            point(PointDef::AtPoint(PointRef::Construction(p1))),
+        )
+        .unwrap();
+    assert_at(d.point_pos(id).expect("P3"), [40.0, 30.0, 20.0]);
+    assert_eq!(d.feature(id).unwrap().kind.dependencies(), vec![p1]);
+}
+
+#[test]
 fn at_origin() {
     let mut d = Document::new();
     assert_at(
