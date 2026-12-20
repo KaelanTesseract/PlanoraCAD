@@ -369,55 +369,28 @@ pub(crate) fn face_look(
 }
 
 /// Kanten, die im Drahtgitter wegen einer gewählten oder überfahrenen Fläche des Körpers `body`
-/// leuchten, mit ihrer Farbe (Auswahl vor Hover). Eine Kante gehört zur Fläche, wenn beide
-/// Enden auf Eckpunkten des Netzes dieser Fläche liegen; die Vernetzung teilt die
-/// Randpunkte benachbarter Flächen.
+/// leuchten, mit ihrer Farbe (Auswahl vor Hover). Eine Kante leuchtet, wenn eine ihrer
+/// angrenzenden Flächen ([`planora_mesh::EdgeLine::faces`]) oder der ganze Körper gewählt bzw.
+/// überfahren ist: je Kante nur ein paar Mengen-Abfragen, unabhängig von der Netzgröße.
 fn face_highlight_edges(
     body: usize,
     mesh: &Mesh,
     sets: &HighlightSets,
     palette: &Palette,
 ) -> std::collections::HashMap<Id<Edge>, [f32; 4]> {
+    let whole = Pick::Body(body);
+    let (body_selected, body_hovered) = (sets.is_selected(&whole), sets.is_hovered(&whole));
     let mut out = std::collections::HashMap::new();
-    // Erst Hover, dann Auswahl: die Auswahl überschreibt gemeinsame Kanten.
-    for selected in [false, true] {
-        let color = if selected {
+    for line in &mesh.edge_lines {
+        let of = |f: &Id<Face>| Pick::Face(FaceRef { body, face: *f });
+        let color = if body_selected || line.faces.iter().any(|f| sets.is_selected(&of(f))) {
             palette.edge_selected
-        } else {
+        } else if body_hovered || line.faces.iter().any(|f| sets.is_hovered(&of(f))) {
             palette.edge_hover
+        } else {
+            continue;
         };
-        let is_marked = |pick: &Pick| {
-            if selected {
-                sets.is_selected(pick)
-            } else {
-                sets.is_hovered(pick)
-            }
-        };
-        let body_marked = is_marked(&Pick::Body(body));
-        for range in &mesh.face_ranges {
-            let this = Pick::Face(FaceRef {
-                body,
-                face: range.face,
-            });
-            if !body_marked && !is_marked(&this) {
-                continue;
-            }
-            let start = range.first_index as usize;
-            let end = start + range.index_count as usize;
-            let corners: Vec<_> = mesh.indices[start..end]
-                .iter()
-                .map(|&i| mesh.positions[i as usize])
-                .collect();
-            let on_face = |p: &planora_math::DVec3| corners.iter().any(|c| c.distance(*p) < 1e-6);
-            for line in &mesh.edge_lines {
-                if let (Some(a), Some(b)) = (line.points.first(), line.points.last())
-                    && on_face(a)
-                    && on_face(b)
-                {
-                    out.insert(line.edge, color);
-                }
-            }
-        }
+        out.insert(line.edge, color);
     }
     out
 }

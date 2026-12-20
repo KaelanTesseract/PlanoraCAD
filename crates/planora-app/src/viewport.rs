@@ -1589,7 +1589,7 @@ fn paint_pane(
                 // Zebra-Analysen der Modellansicht (nie Zeichnungen, Exporte, Vorschaubilder).
                 analysis: crate::zebra::draw(state, &cam),
                 // Darstellungsstil dieses Fensters.
-                style: state.panes().active().style,
+                style: state.panes().panes()[pane].style,
                 viewport_px: (rect.size() * ui.ctx().pixels_per_point()).into(),
             },
         ),

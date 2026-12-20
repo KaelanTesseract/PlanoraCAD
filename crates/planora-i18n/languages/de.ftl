@@ -5277,4 +5277,4 @@ style-shaded-visible = Schattiert mit nur sichtbaren Kanten
 style-wireframe = Drahtgitter
 style-wireframe-hidden = Drahtgitter mit verdeckten Kanten
 style-wireframe-visible = Drahtgitter mit nur sichtbaren Kanten
-analysis-wireframe-hint = Im Drahtgitter gibt es keine Flächen: Die Analyse bleibt unsichtbar. Wechsle zu einem schattierten Stil.
+analysis-wireframe-hint = Im Drahtgitter gibt es keine sichtbaren Flächen, deshalb bleibt die Analyse unsichtbar. Ein schattierter Stil zeigt sie.
