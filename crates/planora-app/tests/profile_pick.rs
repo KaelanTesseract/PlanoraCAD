@@ -721,6 +721,7 @@ fn model_profile_under_front_most_wins_in_both_projections() {
             .add_plane(PlaneDef::Offset {
                 base: PlaneBase::Standard(StandardPlane::XY),
                 distance: 5.0,
+                to: None,
             })
             .unwrap();
         let high = finished_square(&mut s, SketchPlane::OnPlane(plane));

@@ -503,6 +503,9 @@ fn created_label(kind: &FeatureKind) -> String {
                 PlaneDef::Mid { .. } => tr!("undo-plane-mid"),
                 PlaneDef::ThreePoints(_) => tr!("undo-plane-three-points"),
                 PlaneDef::Tangent { .. } => tr!("undo-plane-tangent"),
+                PlaneDef::Perpendicular { .. } => tr!("undo-plane-perpendicular"),
+                PlaneDef::TwoEdges { .. } => tr!("undo-plane-two-edges"),
+                PlaneDef::AlongPath { .. } => tr!("undo-plane-along-path"),
             }
         }
     }

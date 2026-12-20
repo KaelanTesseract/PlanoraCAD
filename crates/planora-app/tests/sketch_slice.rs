@@ -21,6 +21,7 @@ fn box_with_mid_sketch(s: &mut AppState) -> FeatureId {
         .add_plane(PlaneDef::Offset {
             base: PlaneBase::Standard(StandardPlane::XY),
             distance: 2.5,
+            to: None,
         })
         .unwrap();
     s.add_sketch(SketchPlane::OnPlane(plane)).unwrap()

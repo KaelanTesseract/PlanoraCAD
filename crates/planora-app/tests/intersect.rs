@@ -84,12 +84,10 @@ fn cylinder_with_tilted_sketch() -> (AppState, FeatureId, FeatureId) {
         .document
         .add_feature(
             "Ebene",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Angle {
-                    axis: AxisRef::Standard(StdAxis::X),
-                    angle: 30.0,
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Angle {
+                axis: AxisRef::Standard(StdAxis::X),
+                angle: 30.0,
+            })),
         )
         .unwrap();
     s.refresh();
@@ -216,12 +214,11 @@ fn intersect_freeform_reports_and_creates_nothing() {
         .document
         .add_feature(
             "Ebene",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Offset {
-                    base: PlaneBase::Standard(StandardPlane::XY),
-                    distance: 2.0,
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+                base: PlaneBase::Standard(StandardPlane::XY),
+                distance: 2.0,
+                to: None,
+            })),
         )
         .unwrap();
     s.refresh();

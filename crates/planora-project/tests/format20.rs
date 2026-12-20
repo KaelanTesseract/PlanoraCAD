@@ -661,12 +661,11 @@ fn format20_piece_and_new_sources_roundtrip() {
     let plane = d
         .add_feature(
             "Ebene1",
-            FeatureKind::Plane(planes::PlaneFeature {
-                def: planes::PlaneDef::Offset {
-                    base: planes::PlaneBase::Standard(StandardPlane::XY),
-                    distance: 5.0,
-                },
-            }),
+            FeatureKind::Plane(planes::PlaneFeature::new(planes::PlaneDef::Offset {
+                base: planes::PlaneBase::Standard(StandardPlane::XY),
+                distance: 5.0,
+                to: None,
+            })),
         )
         .unwrap();
     let mut sk1 = Sketch::new(StandardPlane::XZ.frame(), "Skizze1", Tolerance::default());

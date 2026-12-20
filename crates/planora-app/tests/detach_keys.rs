@@ -11,7 +11,6 @@ use planora_app::app::{self, PlanoraApp};
 use planora_app::commands;
 use planora_app::detach::{self, Place};
 use planora_app::keymap::Action;
-use planora_app::plane_dialog::PlaneCommand;
 use planora_app::sketch_state::{Item, Tool};
 use planora_app::viewport;
 use planora_app::workspace::{Prompt, Workspace};
@@ -158,7 +157,14 @@ impl Rig {
     fn open_plane_offset(&mut self) {
         commands::run_action(self.ws(), Action::PlaneOffset);
         self.settle(3);
-        assert!(self.ws().active_tab().plane_dialog.is_some());
+        assert!(
+            self.ws()
+                .active_tab()
+                .construct_dialog
+                .as_ref()
+                .and_then(planora_app::construct_dialog::ConstructDialog::plane)
+                .is_some()
+        );
     }
 }
 
@@ -170,7 +176,7 @@ fn center_of(seen: &[Seen], text: &str) -> Pos2 {
 }
 
 fn plane_offset() -> Place {
-    Place::Dialog(PlaneCommand::Offset.dock_key())
+    Place::Dialog("construct")
 }
 
 #[test]
@@ -289,7 +295,12 @@ fn escape_in_undocked_dialog_closes_it() {
     let child = detach::viewport_id(plane_offset());
     rig.press_in(child, vec![key(Key::Escape, Modifiers::NONE)]);
     assert!(
-        rig.ws().active_tab().plane_dialog.is_none(),
+        rig.ws()
+            .active_tab()
+            .construct_dialog
+            .as_ref()
+            .and_then(planora_app::construct_dialog::ConstructDialog::plane)
+            .is_none(),
         "Esc im abgedockten Dialog bricht ab"
     );
 
@@ -336,12 +347,24 @@ fn escape_in_main_cancels_undocked_command_dialog() {
     // Enter im Hauptfenster bestätigt nicht.
     rig.frame(vec![key(Key::Enter, Modifiers::NONE)]);
     rig.settle(2);
-    assert!(rig.ws().active_tab().plane_dialog.is_some());
+    assert!(
+        rig.ws()
+            .active_tab()
+            .construct_dialog
+            .as_ref()
+            .and_then(planora_app::construct_dialog::ConstructDialog::plane)
+            .is_some()
+    );
     let features = rig.features();
     rig.frame(vec![key(Key::Escape, Modifiers::NONE)]);
     rig.settle(2);
     assert!(
-        rig.ws().active_tab().plane_dialog.is_none(),
+        rig.ws()
+            .active_tab()
+            .construct_dialog
+            .as_ref()
+            .and_then(planora_app::construct_dialog::ConstructDialog::plane)
+            .is_none(),
         "Esc im Hauptfenster bricht den abgedockten Befehl ab"
     );
     assert_eq!(rig.features(), features, "nichts angelegt");

@@ -520,6 +520,7 @@ fn plane(w: &mut Workspace) -> FeatureId {
         .add_plane(PlaneDef::Offset {
             base: PlaneBase::Standard(StandardPlane::XY),
             distance: 5.0,
+            to: None,
         })
         .unwrap();
     observe(w);

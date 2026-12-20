@@ -20,7 +20,7 @@ fn format_of(text: &str) -> u64 {
 }
 
 fn plane(def: PlaneDef) -> FeatureKind {
-    FeatureKind::Plane(PlaneFeature { def })
+    FeatureKind::Plane(PlaneFeature::new(def))
 }
 
 fn sketch_kind(sketch: Sketch, plane: SketchPlane, copies: Vec<EdgeCopy>) -> FeatureKind {
@@ -154,6 +154,7 @@ fn plane_document() -> (Document, Vec<(FeatureId, &'static str)>) {
             plane(PlaneDef::Offset {
                 base: PlaneBase::Face(top.clone()),
                 distance: 1.0,
+                to: None,
             }),
             [(FieldKey::Abstand, "a*2".to_string())]
                 .into_iter()
@@ -260,6 +261,7 @@ fn on_plane_sketch_writes_16() {
             plane(PlaneDef::Offset {
                 base: PlaneBase::Standard(StandardPlane::XY),
                 distance: 10.0,
+                to: None,
             }),
         )
         .unwrap();

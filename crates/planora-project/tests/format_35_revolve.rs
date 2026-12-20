@@ -244,12 +244,13 @@ fn every_variant() -> Base {
         .doc
         .add_feature(
             "Ebene 1",
-            FeatureKind::Plane(planora_feature::planes::PlaneFeature {
-                def: planora_feature::planes::PlaneDef::Offset {
+            FeatureKind::Plane(planora_feature::planes::PlaneFeature::new(
+                planora_feature::planes::PlaneDef::Offset {
                     base: PlaneBase::Standard(StandardPlane::XY),
                     distance: 3.0,
+                    to: None,
                 },
-            }),
+            )),
         )
         .unwrap();
     // A: Ursprungsachse, nicht projiziert, Winkel, Verbinden mit automatischen Körpern.

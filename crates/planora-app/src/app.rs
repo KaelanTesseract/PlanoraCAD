@@ -1,9 +1,9 @@
 use crate::addins_window::{AddinsTab, AddinsWindow};
-use crate::axis_dialog::AxisDialog;
 use crate::axis_info::AxisCommand;
 use crate::blend_dialog::BlendDialog;
 use crate::boolean_dialog::BooleanDialog;
 use crate::catalog_hint::{self, HintAction};
+use crate::construct_dialog::{ConstructDialog, ConstructMethod};
 use crate::crash::{RunMarker, StartFinding};
 use crate::crash_dialog::{self, CrashAction, CrashNotice};
 use crate::create_dialog::CreateDialog;
@@ -22,7 +22,7 @@ use crate::insert::svg_dialog::SvgDialog;
 use crate::install_mode::{self, InstallMode};
 use crate::keymap::overview::{OverviewEvent, OverviewState};
 use crate::keymap::{self, Action};
-use crate::plane_dialog::{PlaneCommand, PlaneDialog};
+use crate::plane_dialog::PlaneCommand;
 use crate::project_actions::ProjectsUi;
 use crate::projects_window::{ProjectsEvent, ProjectsWindow};
 use crate::settings_window::{CheckHint, SettingsEvent, SettingsWindow};
@@ -2364,10 +2364,7 @@ pub(crate) fn open_insert_dxf(ws: &mut Workspace) {
     tab.feature_dialog = None;
     tab.dialog = None;
     tab.boolean_dialog = None;
-    if tab.plane_dialog.take().is_some() {
-        PlaneDialog::finish(&mut tab.state);
-    }
-    tab.close_axis_dialog();
+    tab.close_construct_dialog();
     tab.close_blend_dialog();
     tab.state.cancel_pending_pick();
     tab.import_dialog = None;
@@ -2393,10 +2390,7 @@ pub(crate) fn open_insert_svg(ws: &mut Workspace) {
     tab.feature_dialog = None;
     tab.dialog = None;
     tab.boolean_dialog = None;
-    if tab.plane_dialog.take().is_some() {
-        PlaneDialog::finish(&mut tab.state);
-    }
-    tab.close_axis_dialog();
+    tab.close_construct_dialog();
     tab.close_blend_dialog();
     tab.state.cancel_pending_pick();
     tab.import_dialog = None;
@@ -2426,10 +2420,7 @@ pub(crate) fn open_insert_canvas(ws: &mut Workspace) {
     tab.feature_dialog = None;
     tab.dialog = None;
     tab.boolean_dialog = None;
-    if tab.plane_dialog.take().is_some() {
-        PlaneDialog::finish(&mut tab.state);
-    }
-    tab.close_axis_dialog();
+    tab.close_construct_dialog();
     tab.close_blend_dialog();
     tab.state.cancel_pending_pick();
     tab.import_dialog = None;
@@ -3022,8 +3013,7 @@ pub fn open_blend(ws: &mut Workspace, chamfer: bool) {
     if tab.state.try_close_sketch().is_ok() {
         // Nur ein Fenster wählt in der Ansicht: ein offenes Ebenen-Fenster schließt, ebenso
         // der Wahlmodus „Skizzenebene neu festlegen“.
-        tab.plane_dialog = None;
-        tab.axis_dialog = None;
+        tab.construct_dialog = None;
         tab.dxf_dialog = None;
         tab.svg_dialog = None;
         tab.canvas_dialog = None;
@@ -3040,9 +3030,10 @@ pub fn open_blend(ws: &mut Workspace, chamfer: bool) {
     }
 }
 
-/// Öffnet das Fenster einer Konstruktionsebene (Menü „Konstruieren“, Taste). Eine offene
-/// Skizze wird vorher beendet.
-pub fn open_plane(ws: &mut Workspace, command: PlaneCommand) {
+/// Öffnet das Fenster „Konstruktionsgeometrie“ mit vorgewählter Methode (Menü „Konstruieren“,
+/// Taste; TP 7). Eine offene Skizze wird vorher beendet; andere Fenster, die in der Ansicht
+/// wählen, schließen, ein schon offenes Fenster „Konstruktionsgeometrie“ ebenso (ohne Rest).
+pub fn open_construct(ws: &mut Workspace, method: ConstructMethod) {
     let tab = ws.active_tab_mut();
     if tab.state.try_close_sketch().is_ok() {
         tab.feature_dialog = None;
@@ -3057,34 +3048,8 @@ pub fn open_plane(ws: &mut Workspace, command: PlaneCommand) {
         if tab.canvas_dialog.take().is_some() {
             CanvasDialog::finish(&mut tab.state);
         }
-        tab.close_axis_dialog();
-        tab.plane_dialog = Some(PlaneDialog::new(command));
-    }
-}
-
-/// Öffnet das Fenster einer Konstruktionsachse (Menü „Konstruieren“, Taste), wie
-/// [`open_plane`]: eine offene Skizze wird vorher beendet, andere Fenster, die in der Ansicht
-/// wählen, schließen.
-pub fn open_axis(ws: &mut Workspace, command: AxisCommand) {
-    let tab = ws.active_tab_mut();
-    if tab.state.try_close_sketch().is_ok() {
-        tab.feature_dialog = None;
-        tab.close_blend_dialog();
-        tab.state.cancel_pending_pick();
-        if tab.dxf_dialog.take().is_some() {
-            DxfDialog::finish(&mut tab.state);
-        }
-        if tab.svg_dialog.take().is_some() {
-            SvgDialog::finish(&mut tab.state);
-        }
-        if tab.canvas_dialog.take().is_some() {
-            CanvasDialog::finish(&mut tab.state);
-        }
-        if tab.plane_dialog.take().is_some() {
-            PlaneDialog::finish(&mut tab.state);
-        }
-        tab.close_axis_dialog();
-        tab.axis_dialog = Some(AxisDialog::new(command));
+        tab.close_construct_dialog();
+        tab.construct_dialog = Some(ConstructDialog::new(method));
     }
 }
 
@@ -4172,8 +4137,7 @@ impl eframe::App for PlanoraApp {
         if tab.state.sketch_session.is_some() {
             tab.feature_dialog = None;
             tab.blend_dialog = None;
-            tab.plane_dialog = None;
-            tab.axis_dialog = None;
+            tab.construct_dialog = None;
             // Beim Schreiben einer STEP-Datei oder Zeichnung bleibt das Fenster, damit nichts ohne
             // Meldung endet.
             if tab
@@ -4232,15 +4196,15 @@ impl eframe::App for PlanoraApp {
         {
             tab.state.sheet_dialog = Some(dialog);
         }
-        if let Some(mut dialog) = tab.plane_dialog.take()
+        if let Some(mut dialog) = tab.construct_dialog.take()
             && dialog.show(&ctx, &mut tab.state)
         {
-            tab.plane_dialog = Some(dialog);
+            tab.construct_dialog = Some(dialog);
         }
-        if let Some(mut dialog) = tab.axis_dialog.take()
-            && dialog.show(&ctx, &mut tab.state)
-        {
-            tab.axis_dialog = Some(dialog);
+        // Ohne Fenster (auch wenn ein anderer Befehl es ohne `finish` schloss) zeigt die
+        // Ansicht das bearbeitete Feature wieder.
+        if tab.construct_dialog.is_none() {
+            tab.state.construct_editing = None;
         }
         // „Querschnittanalyse“ (10c): nach der Ansicht, die Esc für den Griff nimmt (wie die
         // Ebenen-Fenster); setzt auch Wünsche aus dem Browser (Bearbeiten) um.
@@ -4253,8 +4217,7 @@ impl eframe::App for PlanoraApp {
         crate::lost_projections_dialog::show_open(&ctx, &mut tab.state);
         // Die Fenster „DXF einfügen“ und „SVG einfügen“ nutzen denselben Wahlmodus (sie zeichnen
         // erst danach).
-        if tab.plane_dialog.is_none()
-            && tab.axis_dialog.is_none()
+        if tab.construct_dialog.is_none()
             && tab.dxf_dialog.is_none()
             && tab.svg_dialog.is_none()
             && tab.canvas_dialog.is_none()
@@ -4263,7 +4226,7 @@ impl eframe::App for PlanoraApp {
             && !tab.state.extrude_view_pick
             && tab.state.plane_pick.is_some()
         {
-            PlaneDialog::finish(&mut tab.state);
+            ConstructDialog::finish(&mut tab.state);
         }
         if tab.blend_dialog.is_none() && tab.state.edge_picking {
             tab.state.edge_picking = false;

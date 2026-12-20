@@ -220,12 +220,11 @@ fn canvas_on_face_follows_extrude_height() {
     let p = d
         .add_feature(
             "Ebene1",
-            FeatureKind::Plane(planes::PlaneFeature {
-                def: planes::PlaneDef::Offset {
-                    base: planes::PlaneBase::Standard(StandardPlane::XY),
-                    distance: 7.0,
-                },
-            }),
+            FeatureKind::Plane(planes::PlaneFeature::new(planes::PlaneDef::Offset {
+                base: planes::PlaneBase::Standard(StandardPlane::XY),
+                distance: 7.0,
+                to: None,
+            })),
         )
         .unwrap();
     let on_plane = add_canvas(&mut d, canvas(img, CanvasBase::Plane(p)));

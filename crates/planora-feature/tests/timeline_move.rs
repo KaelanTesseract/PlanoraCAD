@@ -919,12 +919,11 @@ fn gemischt() -> Document {
     let top_q = top_face(&solid(&d, q));
     d.add_feature(
         "Ebene 1",
-        FeatureKind::Plane(planes::PlaneFeature {
-            def: planes::PlaneDef::Offset {
-                base: planes::PlaneBase::Face(top_q),
-                distance: 3.0,
-            },
-        }),
+        FeatureKind::Plane(planes::PlaneFeature::new(planes::PlaneDef::Offset {
+            base: planes::PlaneBase::Face(top_q),
+            distance: 3.0,
+            to: None,
+        })),
     )
     .unwrap();
     let img = d.add_image(CanvasImage {

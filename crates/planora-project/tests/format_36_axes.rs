@@ -110,12 +110,10 @@ fn document_without_axis_keeps_its_format() {
     let (mut d, _, _, _) = base();
     d.add_feature(
         "Ebene 1",
-        FeatureKind::Plane(PlaneFeature {
-            def: PlaneDef::Angle {
-                axis: AxisRef::Standard(StdAxis::X),
-                angle: 30.0,
-            },
-        }),
+        FeatureKind::Plane(PlaneFeature::new(PlaneDef::Angle {
+            axis: AxisRef::Standard(StdAxis::X),
+            angle: 30.0,
+        })),
     )
     .unwrap();
     let snap = d.snapshot();
@@ -128,7 +126,7 @@ fn document_without_axis_keeps_its_format() {
 
 #[test]
 fn axis_needs_format_36() {
-    assert_eq!(FORMAT_VERSION, 37);
+    assert_eq!(FORMAT_VERSION, 38);
     let (mut d, _, _, _) = base();
     d.add_feature("Achse 1", axis(xy_xz())).unwrap();
     let snap = d.snapshot();
@@ -193,12 +191,10 @@ fn construction_axis_references_roundtrip() {
     // Ebene unter Winkel
     d.add_feature(
         "Ebene 1",
-        FeatureKind::Plane(PlaneFeature {
-            def: PlaneDef::Angle {
-                axis: AxisRef::Construction(a),
-                angle: 45.0,
-            },
-        }),
+        FeatureKind::Plane(PlaneFeature::new(PlaneDef::Angle {
+            axis: AxisRef::Construction(a),
+            angle: 45.0,
+        })),
     )
     .unwrap();
     // Drehen-Optionen
@@ -351,12 +347,10 @@ fn an_old_file_with_an_axis_is_refused() {
     // Auch ein Bezug auf eine Achse (Ebene unter Winkel) braucht Format 36.
     d.add_feature(
         "Ebene 1",
-        FeatureKind::Plane(PlaneFeature {
-            def: PlaneDef::Angle {
-                axis: AxisRef::Construction(a),
-                angle: 10.0,
-            },
-        }),
+        FeatureKind::Plane(PlaneFeature::new(PlaneDef::Angle {
+            axis: AxisRef::Construction(a),
+            angle: 10.0,
+        })),
     )
     .unwrap();
     let mut v = value(&encode_version(&d.snapshot()).unwrap());

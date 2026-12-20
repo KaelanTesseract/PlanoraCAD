@@ -21,6 +21,7 @@ pub mod center_of_mass;
 pub mod comb_dialog;
 pub mod commands;
 pub mod compound_build;
+pub mod construct_dialog;
 pub mod crash;
 pub mod crash_addr;
 pub mod crash_dialog;

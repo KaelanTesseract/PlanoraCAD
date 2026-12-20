@@ -755,12 +755,13 @@ fn unlinked_profile_with_fixed_spline_keeps_the_spline_pinned() {
         .document
         .add_feature(
             "Ebene",
-            FeatureKind::Plane(planora_feature::planes::PlaneFeature {
-                def: planora_feature::planes::PlaneDef::Offset {
+            FeatureKind::Plane(planora_feature::planes::PlaneFeature::new(
+                planora_feature::planes::PlaneDef::Offset {
                     base: planora_feature::planes::PlaneBase::Standard(StandardPlane::YZ),
                     distance: 5.0,
+                    to: None,
                 },
-            }),
+            )),
         )
         .unwrap();
     s.refresh();

@@ -612,6 +612,7 @@ fn body_plane_and_profile_are_highlighted_on_hover_and_selection() {
             s.add_plane(PlaneDef::Offset {
                 base: PlaneBase::Standard(StandardPlane::XY),
                 distance: -20.0,
+                to: None,
             })
             .unwrap(),
         );

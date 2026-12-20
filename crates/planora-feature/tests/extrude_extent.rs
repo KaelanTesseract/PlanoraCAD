@@ -88,12 +88,11 @@ fn to_object(target: ExtentTarget, offset: f64) -> ExtrudeOptions {
 fn offset_plane(d: &mut Document, z: f64) -> FeatureId {
     d.add_feature(
         "Ebene 1",
-        FeatureKind::Plane(PlaneFeature {
-            def: PlaneDef::Offset {
-                base: PlaneBase::Standard(StandardPlane::XY),
-                distance: z,
-            },
-        }),
+        FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+            base: PlaneBase::Standard(StandardPlane::XY),
+            distance: z,
+            to: None,
+        })),
     )
     .unwrap()
 }
@@ -222,12 +221,10 @@ fn tilted_with(taper: f64, direction: ExtrudeDirection2) -> (Document, FeatureId
     let a = d
         .add_feature(
             "Ebene 1",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Angle {
-                    axis: AxisRef::Standard(StdAxis::X),
-                    angle: 30.0,
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Angle {
+                axis: AxisRef::Standard(StdAxis::X),
+                angle: 30.0,
+            })),
         )
         .unwrap();
     let fa = d.plane_frame(a).unwrap();
@@ -235,12 +232,11 @@ fn tilted_with(taper: f64, direction: ExtrudeDirection2) -> (Document, FeatureId
     let p = d
         .add_feature(
             "Ebene 2",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Offset {
-                    base: PlaneBase::Plane(a),
-                    distance: dist,
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+                base: PlaneBase::Plane(a),
+                distance: dist,
+                to: None,
+            })),
         )
         .unwrap();
     let fp = d.plane_frame(p).unwrap();
@@ -544,12 +540,10 @@ fn tilted_plane(d: &mut Document, angle: f64, through: DVec3) -> (FeatureId, Fra
     let a = d
         .add_feature(
             "Ebene 1",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Angle {
-                    axis: AxisRef::Standard(StdAxis::X),
-                    angle,
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Angle {
+                axis: AxisRef::Standard(StdAxis::X),
+                angle,
+            })),
         )
         .unwrap();
     let fa = d.plane_frame(a).unwrap();
@@ -557,12 +551,11 @@ fn tilted_plane(d: &mut Document, angle: f64, through: DVec3) -> (FeatureId, Fra
     let p = d
         .add_feature(
             "Ebene 2",
-            FeatureKind::Plane(PlaneFeature {
-                def: PlaneDef::Offset {
-                    base: PlaneBase::Plane(a),
-                    distance: dist,
-                },
-            }),
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+                base: PlaneBase::Plane(a),
+                distance: dist,
+                to: None,
+            })),
         )
         .unwrap();
     (p, d.plane_frame(p).unwrap())
