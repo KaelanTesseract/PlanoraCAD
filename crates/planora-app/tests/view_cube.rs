@@ -890,3 +890,72 @@ fn colours_in_both_themes() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+// Würfelmenü (TP 8 E2 Task 9) ------------------------------------------------------------------
+
+fn right_click(ctx: &egui::Context, s: &mut AppState, p: Pos2) {
+    let btn = |pressed| Event::PointerButton {
+        pos: p,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    for events in [
+        vec![moved(p)],
+        vec![moved(p), btn(true)],
+        vec![btn(false)],
+        vec![],
+        vec![],
+    ] {
+        frame(ctx, s, events);
+    }
+}
+
+/// Mitte des gemalten Texts `text` im aktuellen Bild.
+fn text_center(ctx: &egui::Context, s: &mut AppState, text: &str) -> Option<Pos2> {
+    let shapes = frame(ctx, s, vec![]);
+    shot(&shapes)
+        .texts
+        .iter()
+        .find(|(t, _)| t == text)
+        .map(|(_, r)| r.center())
+}
+
+#[test]
+fn cube_right_click_opens_menu_and_sets_mode() {
+    let ctx = context();
+    let mut s = AppState::new();
+    frame(&ctx, &mut s, vec![]);
+    right_click(&ctx, &mut s, cube().center());
+    let at = text_center(&ctx, &mut s, &planora_i18n::tr!("camera-orthographic"))
+        .expect("Menüeintrag sichtbar");
+    click(&ctx, &mut s, at);
+    assert_eq!(
+        s.panes().active().mode,
+        planora_feature::CameraMode::Orthographic
+    );
+    frame(&ctx, &mut s, vec![]);
+    assert_eq!(
+        s.camera().projection,
+        planora_render::Projection::Orthographic
+    );
+}
+
+#[test]
+fn cube_menu_home_goes_iso_and_fits() {
+    let ctx = context();
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(100.0)).unwrap();
+    frame(&ctx, &mut s, vec![]);
+    s.camera_mut().set_view(ViewFace::Front);
+    s.camera_mut().distance *= 4.0;
+    frame(&ctx, &mut s, vec![]);
+    right_click(&ctx, &mut s, cube().center());
+    let at = text_center(&ctx, &mut s, &planora_i18n::tr!("cube-menu-home"))
+        .expect("Menüeintrag sichtbar");
+    click(&ctx, &mut s, at);
+    assert_eq!(current_region(s.camera(), 2.0), Some(iso()));
+    let got = *s.camera();
+    s.go_home();
+    assert!((got.distance - s.camera().distance).abs() < 1e-3);
+}

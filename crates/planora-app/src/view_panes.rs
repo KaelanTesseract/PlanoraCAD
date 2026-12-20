@@ -1,7 +1,9 @@
 //! Fensterliste der 3D-Ansicht (TP 8 E2). Jedes Fenster hat seine eigene Kamera; vorerst gibt
 //! es genau eines, die Liste wächst mit den Mehrfenster-Ansichten.
 
-use planora_render::OrbitCamera;
+use crate::viewport::REGION_TOLERANCE_DEG;
+use planora_feature::CameraMode;
+use planora_render::{CubeRegion, OrbitCamera, Projection, current_region};
 
 /// Gespeicherter Zustand eines Ansichtsfensters.
 #[derive(Clone, Debug)]
@@ -10,6 +12,8 @@ pub struct ViewPane {
     pub camera: OrbitCamera,
     /// Bildschirmbereich des Fensters im letzten Bild; vor dem ersten Bild leer.
     pub rect: egui::Rect,
+    /// Kameraart dieses Fensters (Ansichtszustand, nicht im Rückgängig-Verlauf).
+    pub mode: CameraMode,
 }
 
 /// Ein Fenster, wie es in einem Bild gezeichnet und befragt wird: Kamera und Bildschirmbereich.
@@ -24,6 +28,26 @@ pub struct PaneView {
 }
 
 impl ViewPane {
+    /// Setzt die Projektion der Kamera aus der Kameraart. Bei „Perspektivisch mit orthogonalen
+    /// Flächen“ ist sie genau dann parallel, wenn die Kamera auf eine Fläche blickt. Einmal je
+    /// Bild für jedes Fenster, vor Eingabe und Zeichnen.
+    pub fn sync_projection(&mut self) {
+        self.camera.projection = match self.mode {
+            CameraMode::Orthographic => Projection::Orthographic,
+            CameraMode::Perspective => Projection::Perspective,
+            CameraMode::PerspectiveOrthoFaces => {
+                if matches!(
+                    current_region(&self.camera, REGION_TOLERANCE_DEG),
+                    Some(CubeRegion::Face(_))
+                ) {
+                    Projection::Orthographic
+                } else {
+                    Projection::Perspective
+                }
+            }
+        };
+    }
+
     /// Die Sicht dieses Fensters für ein Bild.
     pub fn view(&self) -> PaneView {
         PaneView {
@@ -47,6 +71,7 @@ impl ViewPanes {
             panes: vec![ViewPane {
                 camera,
                 rect: egui::Rect::NOTHING,
+                mode: CameraMode::default(),
             }],
             active: 0,
         }

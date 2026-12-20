@@ -48,7 +48,7 @@ const LABEL_MAX_SIZE: f32 = 20.0;
 /// Bewegung in Bildpunkten, ab der ein Zug auf dem Würfel die Ansicht dreht (darunter ein Klick).
 const CUBE_DRAG_THRESHOLD: f32 = 4.0;
 /// Abweichung in Grad, bis zu der eine Blickrichtung als Ansicht eines Bereichs gilt.
-const REGION_TOLERANCE_DEG: f32 = 2.0;
+pub(crate) const REGION_TOLERANCE_DEG: f32 = 2.0;
 
 /// Farben der 3D-Szene im Graphit-Theme: Bodenraster (`viewport_grid`), Achsen und Auswahl aus
 /// der Palette, damit sie zum Hintergrund `bg_viewport` passen. Auswahl der Flächen in
@@ -444,6 +444,36 @@ fn paint_cube(
         FontId::new(16.0, fonts::icons()),
         colors.text,
     );
+}
+
+/// Inhalt des Würfelmenüs: „Start“ und die Kameraart des Fensters `pane`.
+pub fn cube_menu(ui: &mut egui::Ui, state: &mut AppState, pane: usize) {
+    use planora_feature::CameraMode;
+    if ui.button(planora_i18n::tr!("cube-menu-home")).clicked() {
+        state.go_home();
+        ui.close();
+    }
+    ui.separator();
+    let current = state.panes().panes()[pane].mode;
+    for (mode, text) in [
+        (
+            CameraMode::Orthographic,
+            planora_i18n::tr!("camera-orthographic"),
+        ),
+        (
+            CameraMode::Perspective,
+            planora_i18n::tr!("camera-perspective"),
+        ),
+        (
+            CameraMode::PerspectiveOrthoFaces,
+            planora_i18n::tr!("camera-perspective-ortho-faces"),
+        ),
+    ] {
+        if ui.radio(current == mode, text).clicked() {
+            state.set_camera_mode(mode);
+            ui.close();
+        }
+    }
 }
 
 fn cube_drag_id() -> egui::Id {
@@ -915,6 +945,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
 /// Ziehen oder ein Klick erreicht sie also nicht. Ein in der Ansicht begonnenes Ziehen läuft
 /// über Felder weiter.
 pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
+    // Kameraart je Fenster in die Projektion übersetzen, vor Eingabe und Zeichnen.
+    for pane in state.panes_mut().panes_mut() {
+        pane.sync_projection();
+    }
     let sketching = state.sketch_session.is_some();
     let sense = if sketching {
         Sense::hover()
@@ -1031,6 +1065,9 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         Some(Action::ViewOrbit) => state.camera_mut().orbit(d.x, d.y),
         _ => {}
     }
+    // Rechtsklick auf den Würfel: Start und Kameraart (wie in Fusion).
+    let pane_index = state.panes().active_index();
+    cube_response.context_menu(|ui| cube_menu(ui, state, pane_index));
     let cube_hover = cube_response.hover_pos();
     let camera = *state.camera();
     let region_at = |p: Pos2| cube_region_at(&camera, cube, p);
@@ -1062,8 +1099,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         )
     });
     if home_response.clicked() {
-        state.camera_mut().home();
-        state.frame_all();
+        state.go_home();
     }
     let home_hovered = home_response.hovered();
     // Mausrad-Zoom (Modell und Skizze) auch über Würfel und Home-Knopf.

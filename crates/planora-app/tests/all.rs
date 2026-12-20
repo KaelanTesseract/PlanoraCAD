@@ -58,6 +58,8 @@ mod boolean_state;
 mod boolean_ui;
 #[path = "build_info.rs"]
 mod build_info;
+#[path = "camera_mode.rs"]
+mod camera_mode;
 #[path = "canvas_calibrate.rs"]
 mod canvas_calibrate;
 #[path = "canvas_drag.rs"]

@@ -354,6 +354,10 @@ place-pictures = Bilder
 view-cube-hover = Ansicht: { $name }
 view-home-label = Home
 view-home-hint = Home: Grundansicht (Isometrisch)
+cube-menu-home = Start
+camera-orthographic = Orthografisch
+camera-perspective = Perspektivisch
+camera-perspective-ortho-faces = Perspektivisch mit orthogonalen Flächen
 
 ## Rückfragen
 prompt-update-restart-title = Neustart für das Update

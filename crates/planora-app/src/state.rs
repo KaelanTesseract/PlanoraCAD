@@ -1336,6 +1336,21 @@ impl AppState {
         &mut self.panes
     }
 
+    /// Setzt die Kameraart des aktiven Fensters. Ansichtszustand: weder geändert noch im
+    /// Rückgängig-Verlauf.
+    pub fn set_camera_mode(&mut self, mode: planora_feature::CameraMode) {
+        let pane = self.panes.active_mut();
+        pane.mode = mode;
+        pane.sync_projection();
+    }
+
+    /// „Start“: Werkseinstellung (Isometrisch, alles eingepasst). Mit dem Dokument-Start
+    /// (Task 17) wird hier die gespeicherte Startansicht angewendet.
+    pub fn go_home(&mut self) {
+        self.camera_mut().home();
+        self.frame_all();
+    }
+
     /// Kamera der Ansicht (TP 8 E2: Zugriff nur über diese Methoden).
     pub fn camera(&self) -> &OrbitCamera {
         &self.panes.active().camera
