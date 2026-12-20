@@ -2,8 +2,8 @@
 
 use glam::{DVec3, Mat4, Vec2, Vec3};
 use planora_render::{
-    FACE_SLOPE_SCALE, STROKE_DEPTH_BIAS, STROKE_FEATHER_PX, StrokeVertex, StrokeView, push_fill,
-    push_stroke, push_stroke_phased, stroke_alpha,
+    FACE_SLOPE_SCALE, OrbitCamera, Projection, STROKE_DEPTH_BIAS, STROKE_FEATHER_PX, StrokeVertex,
+    StrokeView, ortho_stroke_bias, push_fill, push_stroke, push_stroke_phased, stroke_alpha,
 };
 
 const SIZE: Vec2 = Vec2::new(1000.0, 500.0);
@@ -15,6 +15,7 @@ fn flat_view() -> StrokeView {
         size_px: SIZE,
         depth_bias: 0.0,
         pixels_per_point: 1.0,
+        ortho_bias: None,
     }
 }
 
@@ -138,6 +139,7 @@ fn behind_view() -> StrokeView {
         size_px: SIZE,
         depth_bias: 0.0,
         pixels_per_point: 1.0,
+        ortho_bias: None,
     }
 }
 
@@ -207,6 +209,7 @@ fn stroke_bias_covers_half_width_at_grazing_angles() {
                 size_px: SIZE,
                 depth_bias: STROKE_DEPTH_BIAS,
                 pixels_per_point: 1.0,
+                ortho_bias: None,
             };
             let d = f64::from(distance);
             let mut out = Vec::new();
@@ -263,6 +266,7 @@ fn stroke_bias_keeps_coplanar_line_in_front() {
             size_px: SIZE,
             depth_bias: STROKE_DEPTH_BIAS,
             pixels_per_point: 1.0,
+            ortho_bias: None,
         };
         let d = f64::from(distance);
         let mut out = Vec::new();
@@ -298,6 +302,7 @@ fn stroke_bias_does_not_reveal_hidden_lines() {
             size_px: SIZE,
             depth_bias: STROKE_DEPTH_BIAS,
             pixels_per_point: 1.0,
+            ortho_bias: None,
         };
         let face_z = depth_of(view_proj, Vec3::ZERO);
         let mut out = Vec::new();
@@ -503,6 +508,7 @@ fn coplanar_curve_stays_in_front_of_tilted_face() {
                     size_px: SIZE,
                     depth_bias: STROKE_DEPTH_BIAS,
                     pixels_per_point: 1.0,
+                    ortho_bias: None,
                 };
                 let d = f64::from(distance);
                 let path = [
@@ -528,4 +534,106 @@ fn coplanar_curve_stays_in_front_of_tilted_face() {
             }
         }
     }
+}
+
+// ---- Tiefenversatz bei Parallelprojektion (TP 8 Etappe 2 Task 8) ------------------------------
+
+/// Parallele Kamera auf den Ursprung im Abstand `distance`.
+fn ortho_camera(distance: f32) -> OrbitCamera {
+    let mut cam = OrbitCamera::default();
+    cam.projection = Projection::Orthographic;
+    cam.target = Vec3::ZERO;
+    cam.distance = distance;
+    cam.set_viewport(SIZE.x, SIZE.y);
+    cam
+}
+
+/// Parallel ist die Tiefe linear: Der Versatz zieht jede Tiefe um denselben Betrag
+/// `ortho_bias = STROKE_DEPTH_BIAS·distance/(far − near)` zur Kamera, also um 0,2 % des Abstands
+/// in Weltmaß. Eine Linie in der Fläche liegt davor, eine 1 % des Abstands dahinter bleibt
+/// verdeckt.
+#[test]
+fn ortho_bias_moves_toward_camera() {
+    for distance in [100.0_f32, 1000.0, 10_000.0] {
+        let cam = ortho_camera(distance);
+        let (near, far) = cam.depth_range();
+        let bias = ortho_stroke_bias(&cam, STROKE_DEPTH_BIAS).expect("parallel");
+        assert_eq!(bias, STROKE_DEPTH_BIAS * distance / (far - near));
+        let view_proj = cam.view_proj();
+        let view = StrokeView {
+            view_proj,
+            size_px: SIZE,
+            depth_bias: STROKE_DEPTH_BIAS,
+            pixels_per_point: 1.0,
+            ortho_bias: Some(bias),
+        };
+        let z = view.biased_depth(0.5);
+        assert!(z < 0.5, "d = {distance}: {z}");
+        assert!(
+            ((0.5 - z) - bias).abs() <= f32::EPSILON,
+            "d = {distance}: Differenz {} statt {bias}",
+            0.5 - z
+        );
+        // Das Ziel liegt parallel genau in der Mitte des Tiefenbereichs.
+        assert!((depth_of(view_proj, Vec3::ZERO) - 0.5).abs() < 1e-6);
+        let d = f64::from(distance);
+        let r = cam.right().as_dvec3() * 0.2 * d;
+        let toward = cam.view_dir().as_dvec3();
+        // Fläche im Ziel und hinter dem virtuellen Auge (`target + back()·1.5·distance`).
+        for (surface, depth, in_front) in [
+            (0.0, 0.0, true),
+            (0.0, 0.01 * d, false),
+            (-1.5 * d, 0.0, true),
+            (-1.5 * d, 0.01 * d, false),
+        ] {
+            let face_z = depth_of(view_proj, (toward * surface).as_vec3());
+            assert!(face_z > 0.0 && face_z < 1.0, "{face_z}");
+            let mut out = Vec::new();
+            let c = toward * (surface + depth);
+            push_stroke(&mut out, &view, &[c - r, c + r], 1.2, [1.0; 4], None);
+            assert!(!out.is_empty());
+            for v in &out {
+                if in_front {
+                    assert!(
+                        face_z - v.ndc[2] > 20.0 * f32::EPSILON,
+                        "d = {distance}: Linie in der Fläche {} gegen {face_z}",
+                        v.ndc[2]
+                    );
+                } else {
+                    assert!(
+                        v.ndc[2] > face_z,
+                        "d = {distance}: verdeckte Linie scheint durch: {} <= {face_z}",
+                        v.ndc[2]
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Ohne `ortho_bias` (perspektivisch) gilt die bisherige Formel bitgleich; perspektivische
+/// Kameras bekommen keinen parallelen Versatz.
+#[test]
+fn perspective_bias_unchanged() {
+    for k in [0.0_f32, STROKE_DEPTH_BIAS, 2.0 * STROKE_DEPTH_BIAS] {
+        let view = StrokeView {
+            depth_bias: k,
+            ..flat_view()
+        };
+        for d in [0.0_f32, 0.1, 0.5, 0.9, 0.999, 1.0, 1.5] {
+            let old = if k == 0.0 {
+                d
+            } else {
+                d - k / (1.0 - k) * (1.0 - d).max(0.0)
+            };
+            assert_eq!(
+                view.biased_depth(d).to_bits(),
+                old.to_bits(),
+                "k {k}, d {d}"
+            );
+        }
+    }
+    let mut cam = OrbitCamera::default();
+    cam.set_viewport(SIZE.x, SIZE.y);
+    assert_eq!(ortho_stroke_bias(&cam, STROKE_DEPTH_BIAS), None);
 }

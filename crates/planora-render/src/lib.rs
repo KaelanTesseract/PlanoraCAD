@@ -39,8 +39,8 @@ pub use scene::{
 };
 pub use stroke::{
     Cuts, FACE_SLOPE_SCALE, SLICE_EPS, STROKE_DEPTH_BIAS, STROKE_FEATHER_PX, StrokeVertex,
-    StrokeView, push_fill, push_stroke, push_stroke_phased, section_plane, slice_cuts, slice_plane,
-    stroke_alpha,
+    StrokeView, ortho_stroke_bias, push_fill, push_stroke, push_stroke_phased, section_plane,
+    slice_cuts, slice_plane, stroke_alpha,
 };
 pub use viewcube::{
     CubePiece, CubeRegion, INSET, ISO_VIEW, ViewFace, all_regions, cube_pieces_visible,

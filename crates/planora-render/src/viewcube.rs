@@ -429,7 +429,7 @@ mod tests {
         for (face, side) in expectations {
             let mut cam = OrbitCamera::default();
             cam.set_view(face);
-            let dir = (cam.eye() - cam.target).normalize();
+            let dir = cam.back();
             assert!(dir.dot(side) > 0.99, "{face:?}: {dir:?}");
         }
     }

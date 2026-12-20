@@ -151,7 +151,7 @@ fn comb_teeth_on_the_cut_side_are_dropped() {
 /// Die GPU-Linien der fertigen Skizzen als vergleichbare Bitmuster.
 fn sketch_strokes(s: &AppState) -> Vec<[u32; 8]> {
     let mut out: Vec<StrokeVertex> = Vec::new();
-    sketch_view::finished_sketch_strokes(s, &stroke_view(s, s.camera(), SCREEN, 1.0), &mut out);
+    sketch_view::finished_sketch_strokes(s, &stroke_view(s.camera(), SCREEN, 1.0), &mut out);
     out.iter()
         .map(|v| {
             let [x, y, z] = v.ndc;
@@ -218,7 +218,7 @@ fn world_teeth_follow_cut_drawn() {
     // Was der Shader von den Zähnen zeichnet: Strecken, die `expand_cpu` nicht verwirft.
     let drawn_teeth = |s: &AppState, w: &planora_render::WorldStrokes| {
         let u = WorldStrokeUniform::new(
-            &stroke_view(s, s.camera(), SCREEN, 1.0),
+            &stroke_view(s.camera(), SCREEN, 1.0),
             shape_view::section_cut(s),
         );
         teeth(w)

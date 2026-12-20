@@ -720,6 +720,8 @@ mod visibility;
 mod wide_dialogs;
 #[path = "window_select.rs"]
 mod window_select;
+#[path = "window_select_ortho.rs"]
+mod window_select_ortho;
 #[path = "window_target.rs"]
 mod window_target;
 #[path = "workspace.rs"]

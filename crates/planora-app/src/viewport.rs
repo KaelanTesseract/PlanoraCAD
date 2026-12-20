@@ -80,17 +80,14 @@ pub fn render_palette(dark: bool) -> Palette {
 
 /// Ansicht für die Skizzenlinien der GPU ([`planora_render::push_stroke`]) im Viewport `rect`
 /// (logische Punkte) bei `ppp` Pixeln je Punkt, mit der Kamera `cam` des Fensters.
-pub fn stroke_view(
-    _state: &AppState,
-    cam: &OrbitCamera,
-    rect: Rect,
-    ppp: f32,
-) -> planora_render::StrokeView {
+pub fn stroke_view(cam: &OrbitCamera, rect: Rect, ppp: f32) -> planora_render::StrokeView {
     planora_render::StrokeView {
         view_proj: cam.view_proj(),
         size_px: Vec2::new(rect.width() * ppp, rect.height() * ppp),
         depth_bias: planora_render::STROKE_DEPTH_BIAS,
         pixels_per_point: ppp,
+        // Parallel ist die Tiefe linear: eigener Versatz (TP 8 Etappe 2 Task 8).
+        ortho_bias: planora_render::ortho_stroke_bias(cam, planora_render::STROKE_DEPTH_BIAS),
     }
 }
 
@@ -100,7 +97,7 @@ pub fn stroke_view(
 /// quer durchs Bild und sähe aus wie Geometrie der Skizze.
 pub fn scene_lines(state: &AppState, cam: &OrbitCamera) -> Vec<LineVertex> {
     if state.sketch_session.is_some() {
-        let view = (cam.eye() - cam.target).normalize_or_zero();
+        let view = cam.back();
         axis_lines(cam.target, cam.distance, &state.palette())
             .as_chunks::<2>()
             .0
@@ -774,8 +771,15 @@ pub fn model_profile_under(
 ) -> Option<crate::state::ProfileHover> {
     let pick = state.model_pick.as_ref()?;
     let open = state.open_sketch_id();
-    let eye = cam.eye();
-    let eye = planora_math::DVec3::new(eye.x as f64, eye.y as f64, eye.z as f64);
+    let size = Vec2::new(rect.width(), rect.height());
+    let local = Vec2::new(p.x - rect.left(), p.y - rect.top());
+    // Der Sehstrahl durch `p` (beide Projektionen): das der Kamera nächste Profil hat die
+    // kleinste Strahllänge; parallel liegt der Ursprung weit hinter dem virtuellen Auge.
+    let (origin, dir) = cam.ray(Vec2::new(
+        2.0 * local.x / size.x - 1.0,
+        1.0 - 2.0 * local.y / size.y,
+    ));
+    let (origin, dir) = (origin.as_dvec3(), dir.as_dvec3());
     let mut best: Option<(f64, crate::state::ProfileHover)> = None;
     for (id, _) in state.sketch_features() {
         if open == Some(id) || state.is_feature_hidden(id) {
@@ -784,18 +788,13 @@ pub fn model_profile_under(
         let Some(sk) = state.document.sketch_of(id) else {
             continue;
         };
-        let Some(at) = sketch_view::screen_to_sketch(
-            cam,
-            sk.frame(),
-            Vec2::new(rect.width(), rect.height()),
-            Vec2::new(p.x - rect.left(), p.y - rect.top()),
-        ) else {
+        let Some(at) = sketch_view::screen_to_sketch(cam, sk.frame(), size, local) else {
             continue;
         };
         let Some(index) = pick.profiles_of(id, sk).profile_at(at) else {
             continue;
         };
-        let dist = (sk.frame().point(at.x, at.y, 0.0) - eye).length();
+        let dist = (sk.frame().point(at.x, at.y, 0.0) - origin).dot(dir);
         if best.as_ref().is_none_or(|(d, _)| dist < *d) {
             best = Some((dist, crate::state::ProfileHover { sketch: id, index }));
         }
@@ -1503,7 +1502,7 @@ fn paint_pane(
     // Fertige Skizzen, Profile eines Dialogs, Konstruktionsebenen und die geöffnete Skizze mit
     // Tiefenprüfung auf der GPU (Skizzen 12): Körper verdecken sie. Ebenen zuerst, darüber die
     // fertigen Skizzen, zuletzt die geöffnete (Kurven, Vorschau, Profilflächen).
-    let view = stroke_view(state, &cam, rect, ui.ctx().pixels_per_point());
+    let view = stroke_view(&cam, rect, ui.ctx().pixels_per_point());
     let mut strokes = Vec::new();
     sketch_view::plane_strokes(state, &view, &mut strokes);
     sketch_view::construction_axis_strokes(state, &view, &mut strokes);
@@ -1523,7 +1522,8 @@ fn paint_pane(
             ViewportCallback {
                 view_proj: cam.view_proj().to_cols_array_2d(),
                 light_dir: cam.light_dir().to_array(),
-                eye: cam.eye().to_array(),
+                // Glanzlicht: parallel weit entlang der Blickachse (gleiche Blickrichtung).
+                eye: cam.shading_eye().to_array(),
                 scene: state.scene.clone(),
                 scene_version: state.scene_version,
                 // Raster und Achsen folgen der Kamera: je Bild neu, ohne die Szene anzufassen.
@@ -1544,7 +1544,7 @@ fn paint_pane(
                 slice: state.active_slice(),
                 section: crate::section_analysis::section_draw(state),
                 // Überschneidungen der Interferenz: durchscheinend über dem Modell.
-                overlay: overlay_with_extrude(state, cam.eye().as_dvec3()),
+                overlay: overlay_with_extrude(state, cam.shading_eye().as_dvec3()),
                 // Zebra-Analysen der Modellansicht (nie Zeichnungen, Exporte, Vorschaubilder).
                 analysis: crate::zebra::draw(state, &cam),
             },

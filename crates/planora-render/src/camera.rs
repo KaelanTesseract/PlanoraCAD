@@ -158,6 +158,18 @@ impl OrbitCamera {
         }
     }
 
+    /// Abstand vom Auge zu einem Punkt, der `along` vom Ursprung eines Strahls aus [`Self::ray`]
+    /// entfernt liegt, für relative Tiefentoleranzen (Wahl, Verdeckung). Perspektivisch gilt
+    /// `along` selbst (der Ursprung liegt auf der nahen Nahebene, wie bisher). Parallel liegt der
+    /// Ursprung weit hinter dem virtuellen Auge; dort zählt der Abstand von dessen Ebene, der
+    /// negativ ist, wenn der Punkt hinter dem Auge liegt (Toleranzen nehmen den Betrag).
+    pub fn eye_depth(&self, along: f64) -> f64 {
+        match self.projection {
+            Projection::Perspective => along,
+            Projection::Orthographic => along + f64::from(self.depth_range().0),
+        }
+    }
+
     /// Auge für Glanzlicht und Zebra: bei Parallelprojektion sehr weit entlang `back()`, damit
     /// die Blickrichtung für alle Punkte praktisch gleich ist.
     pub fn shading_eye(&self) -> Vec3 {

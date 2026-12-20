@@ -73,7 +73,7 @@ impl WorldStrokes {
     }
 }
 
-/// Je Bild geschriebene Daten des Shaders. 96 Byte, Aufbau wie `WorldUniform` im Shader.
+/// Je Bild geschriebene Daten des Shaders. 112 Byte, Aufbau wie `WorldUniform` im Shader.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct WorldStrokeUniform {
@@ -84,6 +84,10 @@ pub struct WorldStrokeUniform {
     pub size_px: [f32; 2],
     pub pixels_per_point: f32,
     pub depth_bias: f32,
+    /// [`StrokeView::ortho_bias`] bei Parallelprojektion, sonst −1 (perspektivische Formel).
+    pub ortho_bias: f32,
+    /// Auffüllung auf ein Vielfaches von 16 Byte (Uniform-Ausrichtung in WGSL).
+    pub _pad: [f32; 3],
 }
 
 impl WorldStrokeUniform {
@@ -99,6 +103,8 @@ impl WorldStrokeUniform {
             size_px: view.size_px.to_array(),
             pixels_per_point: view.pixels_per_point,
             depth_bias: view.depth_bias,
+            ortho_bias: view.ortho_bias.unwrap_or(-1.0),
+            _pad: [0.0; 3],
         }
     }
 }
@@ -126,6 +132,7 @@ pub fn expand_cpu(seg: &WorldSegment, u: &WorldStrokeUniform) -> Option<[StrokeV
         size_px: Vec2::from(u.size_px),
         depth_bias: u.depth_bias,
         pixels_per_point: u.pixels_per_point,
+        ortho_bias: (u.ortho_bias >= 0.0).then_some(u.ortho_bias),
     };
     let to_clip = |p: [f32; 3]| view.view_proj * Vec3::from(p).extend(1.0);
     let (ca, cb) = clip_segment(to_clip(seg.a), to_clip(seg.b))?;

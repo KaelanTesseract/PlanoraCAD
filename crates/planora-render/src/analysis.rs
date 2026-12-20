@@ -377,11 +377,12 @@ pub struct StripeFrame {
 }
 
 impl StripeFrame {
-    /// Basis der Kamera: Zeilen 0–2 der Blickmatrix und der Augenpunkt.
+    /// Basis der Kamera: Zeilen 0–2 der Blickmatrix und der Augenpunkt (bei Parallelprojektion
+    /// weit entlang der Blickachse, [`OrbitCamera::shading_eye`]).
     pub fn from_camera(cam: &OrbitCamera) -> StripeFrame {
         let view = cam.view();
         StripeFrame {
-            eye: cam.eye(),
+            eye: cam.shading_eye(),
             right: view.row(0).truncate(),
             up: view.row(1).truncate(),
             back: view.row(2).truncate(),

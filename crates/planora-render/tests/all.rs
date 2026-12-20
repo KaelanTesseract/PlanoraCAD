@@ -40,6 +40,8 @@ mod draft_gpu;
 mod overlay;
 #[path = "pick.rs"]
 mod pick;
+#[path = "pick_ortho.rs"]
+mod pick_ortho;
 #[path = "pipeline_timing.rs"]
 mod pipeline_timing;
 #[path = "plane_pick.rs"]

@@ -75,6 +75,25 @@ fn slice_only_while_sketch_open() {
     assert!(s.active_slice().is_none(), "Haken aus");
 }
 
+/// TP 8 Etappe 2 Task 8: Parallel entscheidet die Blickrichtung über die Seite, nicht das
+/// virtuelle Auge. Hier liegt das Auge unter der Ebene, die Kamera blickt aber von oben auf sie:
+/// geschnitten wird oben.
+#[test]
+fn ortho_slice_side_follows_view_direction() {
+    let mut s = AppState::new();
+    let id = box_with_mid_sketch(&mut s);
+    set_slice(&mut s, id, true);
+    s.open_sketch(id).unwrap();
+    look_from_above(&mut s);
+    let cam = s.camera_mut();
+    cam.projection = planora_render::Projection::Orthographic;
+    cam.target = Vec3::new(5.0, 10.0, 2.5) - cam.back() * (1.5 * cam.distance);
+    assert!(s.camera().eye().z < 2.5, "Auge unter der Ebene");
+    let plane = s.active_slice().unwrap();
+    assert!(slice_cuts(plane, DVec3::new(5.0, 10.0, 4.0)));
+    assert!(!slice_cuts(plane, DVec3::new(5.0, 10.0, 1.0)));
+}
+
 #[test]
 fn pick_skips_sliced_faces() {
     let mut s = AppState::new();

@@ -48,6 +48,7 @@ fn view_of(s: &AppState) -> StrokeView {
         size_px: glam::Vec2::new(1920.0, 1080.0),
         depth_bias: planora_render::STROKE_DEPTH_BIAS,
         pixels_per_point: PPP,
+        ortho_bias: None,
     }
 }
 

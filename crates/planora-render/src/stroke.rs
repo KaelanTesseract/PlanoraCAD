@@ -7,6 +7,8 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, Mat4, Vec2, Vec3, Vec4};
 
+use crate::camera::{OrbitCamera, Projection};
+
 /// Tiefenversatz als Bruchteil des Abstands zur Kamera: Die Linie wird in Blickrichtung um
 /// `depth_bias * w` zur Kamera hin geschoben (siehe [`StrokeView::depth_bias`]). 2e-3 = 0,2 %.
 ///
@@ -140,6 +142,17 @@ pub fn stroke_alpha(edge: f32, grad: Vec2) -> f32 {
     ((1.0 - edge.abs()) / g).clamp(0.0, 1.0)
 }
 
+/// Tiefenversatz der Linien bei Parallelprojektion ([`StrokeView::ortho_bias`]): derselbe
+/// Bruchteil `depth_bias` des Abstands wie perspektivisch, in linearer NDC-Tiefe also
+/// `depth_bias · distance / (far − near)`. `None` bei perspektivischer Kamera.
+pub fn ortho_stroke_bias(cam: &OrbitCamera, depth_bias: f32) -> Option<f32> {
+    if cam.projection != Projection::Orthographic {
+        return None;
+    }
+    let (near, far) = cam.depth_range();
+    Some(depth_bias * cam.distance / (far - near))
+}
+
 /// Ansicht, in die projiziert wird.
 #[derive(Clone, Copy, Debug)]
 pub struct StrokeView {
@@ -152,6 +165,10 @@ pub struct StrokeView {
     /// Physische Pixel je logischem Punkt (egui `pixels_per_point`). [`push_stroke`] rechnet
     /// in Pixeln; Aufrufer mit Breiten und Mustern in Punkten multiplizieren damit.
     pub pixels_per_point: f32,
+    /// Tiefenversatz bei Parallelprojektion ([`ortho_stroke_bias`]): Dort ist die Tiefe linear,
+    /// die Linie rückt um genau diesen Betrag in NDC-Tiefe vor (statt der perspektivischen
+    /// Formel mit `depth_bias`). `None` bei perspektivischer Ansicht.
+    pub ortho_bias: Option<f32>,
 }
 
 impl StrokeView {
@@ -169,8 +186,12 @@ impl StrokeView {
     }
 
     /// Tiefe nach Verschiebung um `depth_bias * w` zur Kamera. Mit `d = -A + B / w`
-    /// (`A ≈ -1` bei `far >> near`) ist die neue Tiefe `d - k / (1 - k) * (1 - d)`.
-    fn biased_depth(&self, d: f32) -> f32 {
+    /// (`A ≈ -1` bei `far >> near`) ist die neue Tiefe `d - k / (1 - k) * (1 - d)`. Bei
+    /// Parallelprojektion (`ortho_bias`) ist die Tiefe linear: `d - ortho_bias`.
+    pub fn biased_depth(&self, d: f32) -> f32 {
+        if let Some(b) = self.ortho_bias {
+            return d - b;
+        }
         let k = self.depth_bias;
         if k == 0.0 {
             return d;

@@ -558,7 +558,7 @@ fn contour_strokes_drawn_only_with_result() {
     s.camera_mut().set_viewport(1920.0, 1080.0);
     add(&mut s, xy(5.0));
     let rect = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1920.0, 1080.0));
-    let view = planora_app::viewport::stroke_view(&s, s.camera(), rect, 1.0);
+    let view = planora_app::viewport::stroke_view(s.camera(), rect, 1.0);
     let strokes = |s: &AppState| {
         let mut out = Vec::new();
         planora_app::sketch_view::section_contour_strokes(s, &view, &mut out);

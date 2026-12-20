@@ -44,7 +44,7 @@ fn open_rectangle() -> (AppState, FeatureId, CurveId) {
 
 fn strokes(s: &AppState) -> Vec<StrokeVertex> {
     let mut out = Vec::new();
-    sketch_view::open_sketch_strokes(s, &stroke_view(s, s.camera(), SCREEN, 1.0), &mut out);
+    sketch_view::open_sketch_strokes(s, &stroke_view(s.camera(), SCREEN, 1.0), &mut out);
     out
 }
 

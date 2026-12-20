@@ -1350,6 +1350,10 @@ pub fn section_contour_strokes(state: &AppState, view: &StrokeView, out: &mut Ve
     }
     let view = StrokeView {
         depth_bias: SECTION_CONTOUR_DEPTH_BIAS,
+        // Parallel derselbe doppelte Versatz, linear.
+        ortho_bias: view
+            .ortho_bias
+            .map(|b| b * (SECTION_CONTOUR_DEPTH_BIAS / planora_render::STROKE_DEPTH_BIAS)),
         ..*view
     };
     let color = stroke_rgba(crate::theme::SECTION_CONTOUR);
@@ -3706,7 +3710,8 @@ fn segment_distance_t(p: Pos2, a: Pos2, b: Pos2) -> (f32, f32) {
 
 /// Ist die Stelle `at` (Welt) für die Kamera von `map` durch einen Körper verdeckt? Der Strahl
 /// vom Auge durch die Stelle trifft vorher eine Fläche (Slice und Querschnitt: nur, was `cuts`
-/// stehen lässt). Die Toleranz (0,1 % der Entfernung) lässt Linien auf einer Fläche sichtbar.
+/// stehen lässt). Die Toleranz (0,1 % der Entfernung vom Auge, parallel vom virtuellen Auge:
+/// [`OrbitCamera::eye_depth`]) lässt Linien auf einer Fläche sichtbar.
 fn covered_by_body(state: &AppState, map: &Mapper, at: DVec3, cuts: Cuts) -> bool {
     let Some(screen) = map.to_screen3(map.frame.to_local(at)) else {
         return true;
@@ -3717,9 +3722,10 @@ fn covered_by_body(state: &AppState, map: &Mapper, at: DVec3, cuts: Cuts) -> boo
     let (origin, dir) = map.camera.ray(ndc);
     let (origin, dir) = (to_dvec3(origin), to_dvec3(dir));
     let along = (at - origin).dot(dir);
+    let depth = map.camera.eye_depth(along).abs();
     state
         .body_hit_distance(origin, dir, cuts)
-        .is_some_and(|hit| hit < along - 1e-3 * along.abs().max(1.0))
+        .is_some_and(|hit| hit < along - 1e-3 * depth.max(1.0))
 }
 
 /// Skizzenpunkt oder Skizzenkurve einer fertigen, sichtbaren Skizze unter dem Zeiger `p` in der

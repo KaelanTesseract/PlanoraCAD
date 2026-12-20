@@ -496,7 +496,7 @@ fn section_edge_under(
     let front = state
         .body_hit_distance(o, d, state.active_cuts())
         .unwrap_or(f64::INFINITY);
-    let visible = |t: f64| t > 0.0 && t <= front + depth_tolerance(t);
+    let visible = |t: f64| t > 0.0 && t <= front + depth_tolerance(state, t);
     // Kanten: nächster sichtbarer Linienzug im Bild.
     let mut best: Option<(f32, MeasureTarget)> = None;
     for &body in result.bodies.keys() {
@@ -532,7 +532,7 @@ fn section_region_under(state: &AppState, cursor: Vec2, viewport: Vec2) -> Optio
     let front = state
         .body_hit_distance(o, d, state.active_cuts())
         .unwrap_or(f64::INFINITY);
-    let visible = |t: f64| t > 0.0 && t <= front + depth_tolerance(t);
+    let visible = |t: f64| t > 0.0 && t <= front + depth_tolerance(state, t);
     // Regionen: Strahl auf die Schnittebene.
     let t = ray_plane(o, d, &result.frame)?;
     if !visible(t) {
@@ -660,7 +660,7 @@ fn with_profile(
             };
             let behind = sketch_of(state, sketch).is_some_and(|sk| {
                 hit_point(state, cursor, viewport, &t)
-                    .is_some_and(|(o, p)| behind_plane(o, p, sk.frame()))
+                    .is_some_and(|(o, p)| behind_plane(state, o, p, sk.frame()))
             });
             return if behind {
                 Some(MeasureTarget::SketchProfile { sketch, profile })
@@ -671,7 +671,7 @@ fn with_profile(
         _ => return target,
     };
     match profile_under(state, cursor, viewport) {
-        Some((sketch, profile, t)) if t <= in_front_of + depth_tolerance(t) => {
+        Some((sketch, profile, t)) if t <= in_front_of + depth_tolerance(state, t) => {
             Some(MeasureTarget::SketchProfile { sketch, profile })
         }
         _ => target,
@@ -711,17 +711,21 @@ fn hit_point(
 /// der Abstand zur Ebene (nicht die Strahllänge am Zeiger): Ein Punkt in der Ebene, etwa der Rand
 /// einer Skizze auf einer Fläche, liegt nie dahinter, auch wenn der Zeiger ein paar Pixel neben
 /// ihm steht. Spielraum wie [`depth_tolerance`] nach der Entfernung vom Auge.
-fn behind_plane(o: DVec3, p: DVec3, frame: &Frame) -> bool {
+fn behind_plane(state: &AppState, o: DVec3, p: DVec3, frame: &Frame) -> bool {
     let eye = (o - frame.origin).dot(frame.z);
     let at = (p - frame.origin).dot(frame.z);
     // Hinter der Ebene: auf der anderen Seite als das Auge.
     let beyond = if eye >= 0.0 { -at } else { at };
-    beyond > depth_tolerance(p.distance(o))
+    beyond > depth_tolerance(state, p.distance(o))
 }
 
-/// Spielraum beim Vergleich zweier Strahllängen (Skizze in der Ebene einer Fläche).
-fn depth_tolerance(t: f64) -> f64 {
-    1.0e-3 * t.abs() + 0.01
+/// Spielraum beim Vergleich zweier Strahllängen (Skizze in der Ebene einer Fläche): 0,1 % des
+/// Abstands vom Auge plus 0,01. `t` ist die Strahllänge ab dem Ursprung von `ray`; parallel
+/// liegt der weit hinter dem virtuellen Auge, dort zählt [`OrbitCamera::eye_depth`].
+///
+/// [`OrbitCamera::eye_depth`]: planora_render::OrbitCamera::eye_depth
+fn depth_tolerance(state: &AppState, t: f64) -> f64 {
+    1.0e-3 * state.camera().eye_depth(t).abs() + 0.01
 }
 
 /// Das Profil einer fertigen, sichtbaren Skizze oder der offenen Skizze (ihr Entwurf, Task 8)
@@ -972,7 +976,7 @@ fn snap_visibility(
     let seen = |p: DVec3| -> bool {
         along(p).is_some_and(|(o, d, t)| {
             let front = state.body_hit_distance(o, d, cuts).unwrap_or(f64::INFINITY);
-            t > 0.0 && t <= front + depth_tolerance(t)
+            t > 0.0 && t <= front + depth_tolerance(state, t)
         })
     };
     let depth = along(c.at).map_or(f64::INFINITY, |(_, _, t)| t);

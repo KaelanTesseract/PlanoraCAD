@@ -124,6 +124,7 @@ fn world_strokes_gpu_time() {
         size_px: Vec2::new(W as f32, H as f32),
         depth_bias: 0.0,
         pixels_per_point: 1.0,
+        ortho_bias: None,
     };
     let strokes = Arc::new(WorldStrokes {
         segments: comb_segments(),

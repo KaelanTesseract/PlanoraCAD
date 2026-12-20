@@ -4035,9 +4035,12 @@ impl AppState {
     /// Liegt die Achse in der Strahltiefe `t` nicht hinter dem Verdecker in der Tiefe `o`? Mit
     /// derselben Toleranz wie bei Kanten (relativ, plus die Pixelweite in der Tiefe), damit eine
     /// Achse auf einer Körperfläche oder in einer sichtbaren Ebene wählbar bleibt.
+    /// Relativ zählt der Abstand vom Auge ([`OrbitCamera::eye_depth`]: parallel vom virtuellen
+    /// Auge, nicht vom weit entfernten Strahlursprung).
     fn axis_in_front(&self, cam: &OrbitCamera, t: f64, o: f64, viewport: Vec2) -> bool {
-        let pixel_world = 2.0 * o * (f64::from(cam.fov_y) * 0.5).tan() / f64::from(viewport.y);
-        t <= o + 1.0e-3 * o + 2.0 * AXIS_PICK_PX * pixel_world + 0.01
+        let depth = cam.eye_depth(o);
+        let pixel_world = f64::from(cam.world_per_pixel(depth as f32, viewport.y));
+        t <= o + 1.0e-3 * depth.abs() + 2.0 * AXIS_PICK_PX * pixel_world + 0.01
     }
 
     /// Weltmaß eines Bildpunkts quer zum Blick an der Stelle `p`; `None` hinter der Kamera.
@@ -4685,17 +4688,25 @@ impl AppState {
 
     /// Schnittebene von Slice (Skizzen 12, [`planora_render::slice_plane`]): nur bei geöffneter
     /// Skizze mit Haken `SketchDisplay::slice`. Die Ebene ist die Skizzenebene (`frame`, auch bei
-    /// 3D-Skizzen); die Seite folgt der Kamera dieses Augenblicks.
+    /// 3D-Skizzen); die Seite folgt der Kamera dieses Augenblicks. Weggeschnitten wird die Seite
+    /// der Kamera: perspektivisch die des Auges, parallel die, auf die `back()` zeigt (das
+    /// virtuelle Auge kann dort hinter der Ebene liegen, obwohl die Kamera auf ihre Vorderseite
+    /// blickt).
     pub fn active_slice(&self) -> Option<[f32; 4]> {
         let id = self.open_sketch_id()?;
         if !self.document.sketch_display(id).slice {
             return None;
         }
         let frame = *self.sketch_draft.as_ref()?.sketch.frame();
+        let cam = self.camera();
+        let camera_side = match cam.projection {
+            planora_render::Projection::Perspective => cam.eye().as_dvec3(),
+            planora_render::Projection::Orthographic => frame.origin + cam.back().as_dvec3(),
+        };
         Some(planora_render::slice_plane(
             frame.origin,
             frame.z,
-            self.camera().eye().as_dvec3(),
+            camera_side,
         ))
     }
 

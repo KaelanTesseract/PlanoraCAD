@@ -21,7 +21,9 @@ use glam::{DMat4, Mat4, Vec2};
 use planora_kernel::{Edge, Id};
 use planora_math::DVec3;
 use planora_mesh::{FaceRange, Mesh};
-use planora_render::{Cuts, EdgeRef, FaceRef, OrbitCamera, Pick, PlaneRect, Ray, pick_plane};
+use planora_render::{
+    Cuts, EdgeRef, FaceRef, OrbitCamera, Pick, PlaneRect, Projection, Ray, pick_plane,
+};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
@@ -373,6 +375,9 @@ struct Ctx<'a> {
     view_proj: Mat4,
     inv: DMat4,
     eye: DVec3,
+    /// Bei Parallelprojektion `back()` (vom Bild zur Kamera, für alle Punkte gleich), sonst
+    /// `None` (Richtung zum Auge `eye`).
+    ortho_back: Option<DVec3>,
     shape: Shape,
     crossing: bool,
     through: bool,
@@ -419,6 +424,7 @@ impl<'a> Ctx<'a> {
             view_proj,
             inv,
             eye,
+            ortho_back: (cam.projection == Projection::Orthographic).then(|| cam.back().as_dvec3()),
             shape: Shape::new(region)?,
             crossing: region.crossing(),
             through: filter.through,
@@ -430,6 +436,16 @@ impl<'a> Ctx<'a> {
             planes,
             raster_left: Cell::new(MAX_RASTER_RAYS),
         })
+    }
+
+    /// Zeigt die Normale `n` am Punkt `c` von der Kamera weg? Perspektivisch vom Auge aus
+    /// gesehen, parallel gegen die feste Blickrichtung (das virtuelle Auge kann dort sogar hinter
+    /// `c` liegen).
+    fn faces_away(&self, n: DVec3, c: DVec3) -> bool {
+        match self.ortho_back {
+            Some(back) => n.dot(back) < 0.0,
+            None => n.dot(c - self.eye) > 0.0,
+        }
     }
 
     /// Nimmt einen Rasterstrahl aus dem Vorrat; `false`, wenn er aufgebraucht ist.
@@ -458,7 +474,8 @@ impl<'a> Ctx<'a> {
     }
 
     /// Der Strahl der Kamera durch die Bildschirmstelle `s` (wie `OrbitCamera::ray`, mit der
-    /// einmal berechneten Inversen).
+    /// einmal berechneten Inversen). Gilt für beide Projektionen: Der Ursprung liegt auf der
+    /// Nahebene (parallel weit hinter dem virtuellen Auge), sichtbare Punkte haben `t ≥ 0`.
     fn ray(&self, s: Vec2) -> (DVec3, DVec3) {
         let ndc = glam::DVec2::new(
             2.0 * f64::from(s.x) / f64::from(self.viewport.x) - 1.0,
@@ -480,9 +497,11 @@ impl<'a> Ctx<'a> {
             return false;
         }
         let along = (p - origin).dot(dir);
-        let fov = f64::from(self.cam.fov_y);
-        let pixel_world = 2.0 * along.abs() * (fov * 0.5).tan() / f64::from(self.viewport.y);
-        let limit = along - OCCLUSION_EPS * along.abs().max(1.0) - OCCLUSION_PX * pixel_world;
+        // Abstand vom Auge; parallel vom virtuellen Auge, denn der Strahlursprung liegt dort weit
+        // dahinter (ein Bruchteil der Strahllänge wäre viel zu grob).
+        let depth = self.cam.eye_depth(along).abs();
+        let pixel_world = f64::from(self.cam.world_per_pixel(depth as f32, self.viewport.y));
+        let limit = along - OCCLUSION_EPS * depth.max(1.0) - OCCLUSION_PX * pixel_world;
         // Nur Körper, deren Bildrechteck die Stelle enthält, können sie verdecken.
         let near: Vec<usize> = self
             .shown
@@ -644,7 +663,7 @@ impl<'a> Ctx<'a> {
                     let n = mesh.normals[t[0] as usize]
                         + mesh.normals[t[1] as usize]
                         + mesh.normals[t[2] as usize];
-                    n.dot(c - self.eye) <= 0.0
+                    !self.faces_away(n, c)
                 }
             })
             .collect();
@@ -791,7 +810,7 @@ impl<'a> Ctx<'a> {
                     let n = mesh.normals[t[0] as usize]
                         + mesh.normals[t[1] as usize]
                         + mesh.normals[t[2] as usize];
-                    n.dot(c - self.eye) > 0.0
+                    self.faces_away(n, c)
                 };
                 Some((self.rank(s) * 2 + u8::from(back), c))
             })

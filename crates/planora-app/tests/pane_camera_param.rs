@@ -54,7 +54,15 @@ fn window_find_uses_given_camera() {
 fn stroke_view_uses_given_camera() {
     let (s, cam) = scene();
     let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(VIEW.x, VIEW.y));
-    let v = stroke_view(&s, &cam, rect, 1.0);
+    let v = stroke_view(&cam, rect, 1.0);
     assert_eq!(v.view_proj, cam.view_proj());
     assert_ne!(v.view_proj, s.camera().view_proj());
+    assert_eq!(v.ortho_bias, None, "perspektivisch");
+    // TP 8 Etappe 2 Task 8: parallel der lineare Tiefenversatz.
+    let mut ortho = cam;
+    ortho.projection = planora_render::Projection::Orthographic;
+    let v = stroke_view(&ortho, rect, 1.0);
+    let (near, far) = ortho.depth_range();
+    let want = planora_render::STROKE_DEPTH_BIAS * ortho.distance / (far - near);
+    assert_eq!(v.ortho_bias, Some(want));
 }

@@ -207,7 +207,7 @@ impl Rig {
     /// Striche der Anzeige.
     fn strokes(&self) -> Vec<StrokeVertex> {
         let state = &self.ws.active_tab().state;
-        let view = viewport::stroke_view(state, state.camera(), SCREEN, 1.0);
+        let view = viewport::stroke_view(state.camera(), SCREEN, 1.0);
         let mut out = Vec::new();
         // Der Weg der App: die Momentaufnahme, die das Fenster je Bild in den Zustand legt.
         if let Some(v) = &state.measure_view {

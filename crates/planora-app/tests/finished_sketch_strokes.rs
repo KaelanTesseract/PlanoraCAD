@@ -48,7 +48,7 @@ fn line_and_construction() -> (AppState, FeatureId) {
 
 fn strokes(s: &AppState, ppp: f32) -> Vec<StrokeVertex> {
     let mut out = Vec::new();
-    sketch_view::finished_sketch_strokes(s, &stroke_view(s, s.camera(), SCREEN, ppp), &mut out);
+    sketch_view::finished_sketch_strokes(s, &stroke_view(s.camera(), SCREEN, ppp), &mut out);
     out
 }
 
@@ -172,7 +172,7 @@ fn planes_emit_fill_and_outline() {
         .unwrap();
     let col = theme::sketch_colors(s.dark);
     let mut out = Vec::new();
-    sketch_view::plane_strokes(&s, &stroke_view(&s, s.camera(), SCREEN, 1.0), &mut out);
+    sketch_view::plane_strokes(&s, &stroke_view(s.camera(), SCREEN, 1.0), &mut out);
     assert_eq!(fill_triangles(&out, col.plane_fill), 2, "ein Rechteck");
     assert!(line_triangles(&out, col.plane_edge) >= 8, "vier Kanten");
     // Halbdurchsichtig wie bisher.
@@ -182,7 +182,7 @@ fn planes_emit_fill_and_outline() {
     // Gewählt: heller.
     s.selected_feature = Some(plane);
     out.clear();
-    sketch_view::plane_strokes(&s, &stroke_view(&s, s.camera(), SCREEN, 1.0), &mut out);
+    sketch_view::plane_strokes(&s, &stroke_view(s.camera(), SCREEN, 1.0), &mut out);
     assert_eq!(fill_triangles(&out, col.plane_fill_active), 2);
     assert!(line_triangles(&out, col.plane_edge_active) >= 8);
 }

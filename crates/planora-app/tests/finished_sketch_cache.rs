@@ -57,7 +57,7 @@ fn scene() -> (AppState, FeatureId, PointId, CurveId) {
 /// Die GPU-Linien der fertigen Skizzen als vergleichbare Bitmuster (Ort, Farbe, Saum).
 fn strokes(s: &AppState) -> Vec<[u32; 8]> {
     let mut out: Vec<StrokeVertex> = Vec::new();
-    sketch_view::finished_sketch_strokes(s, &stroke_view(s, s.camera(), SCREEN, 1.0), &mut out);
+    sketch_view::finished_sketch_strokes(s, &stroke_view(s.camera(), SCREEN, 1.0), &mut out);
     out.iter()
         .map(|v| {
             let [x, y, z] = v.ndc;
