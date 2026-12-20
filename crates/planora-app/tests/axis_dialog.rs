@@ -745,7 +745,7 @@ fn find_text(out: &egui::FullOutput, prefix: &str) -> Option<Pos2> {
 }
 
 /// Menü „Konstruieren“ in der Reihenfolge von Fusion (Spec TP 7, 5.2), mit den Fusion-Namen.
-const CONSTRUCT_MENU_ORDER: [&str; 14] = [
+const CONSTRUCT_MENU_ORDER: [&str; 20] = [
     "Ebene versetzen",
     "Ebene an Winkel",
     "Tangentialebene",
@@ -760,6 +760,12 @@ const CONSTRUCT_MENU_ORDER: [&str; 14] = [
     "Achse durch zwei Punkte",
     "Achse durch Kante",
     "Achse lotrecht zur Fläche",
+    "Punkt am Scheitelpunkt",
+    "Punkt durch zwei Kanten",
+    "Punkt durch drei Ebenen",
+    "Punkt in der Mitte von Kreis/Kugel/Torus",
+    "Punkt an Kante und Ebene",
+    "Punkt entlang Pfad",
 ];
 
 #[test]
@@ -778,11 +784,18 @@ fn construct_menu_order_matches_fusion() {
         .iter()
         .map(|c| c.action())
         .chain(AxisCommand::ALL.iter().map(|c| c.action()))
+        .chain(
+            planora_app::point_info::PointCommand::ALL
+                .iter()
+                .map(|c| c.action()),
+        )
         .collect();
     assert_eq!(actions.len(), CONSTRUCT_MENU_ORDER.len());
     assert_eq!(actions[4], Action::PlanePerpendicular);
     assert_eq!(actions[5], Action::PlaneEdges);
     assert_eq!(actions[7], Action::PlaneAlongPath);
+    assert_eq!(actions[14], Action::PointAtPoint);
+    assert_eq!(actions[19], Action::PointAlongPath);
     for a in &actions {
         assert!(
             w.keymap.bindings(*a).is_empty(),
@@ -806,6 +819,8 @@ fn construct_menu_lists_planes_then_axes() {
     // Der Trennstrich: größerer Abstand zwischen der letzten Ebene und der ersten Achse.
     let step = ys[1] - ys[0];
     assert!(ys[8] - ys[7] > step + 1.0, "{ys:?}");
+    // Und ein zweiter zwischen der letzten Achse und dem ersten Punkt.
+    assert!(ys[14] - ys[13] > step + 1.0, "{ys:?}");
     // Ein Klick auf einen Eintrag öffnet das Fenster des Befehls (ohne Menü ein Eintrag je Zeile).
     let pos = pos2(100.0, ys[12]);
     let events = vec![
@@ -851,4 +866,63 @@ fn circle_edge_gives_its_center_axis() {
     ));
     let line = d.preview(&s).unwrap();
     assert!(line.dir.dot(DVec3::Z).abs() > 0.999, "{:?}", line.dir);
+}
+
+#[test]
+fn construct_menu_click_on_a_point_entry_opens_the_point_dialog() {
+    use planora_app::point_info::PointCommand;
+    let c = ctx();
+    let mut w = ws();
+    let out = c.run_ui(raw(vec![]), |ui| app::construct_menu(ui, &mut w));
+    let y = find_text(&out, "Punkt entlang Pfad").expect("Eintrag").y;
+    out.drop_without_applying_deltas();
+    let pos = pos2(100.0, y);
+    let events = vec![
+        Event::PointerMoved(pos),
+        button(pos, PointerButton::Primary, true),
+        button(pos, PointerButton::Primary, false),
+    ];
+    let out = c.run_ui(raw(events), |ui| app::construct_menu(ui, &mut w));
+    out.drop_without_applying_deltas();
+    let d = w
+        .active_tab()
+        .construct_dialog
+        .as_ref()
+        .and_then(planora_app::construct_dialog::ConstructDialog::point)
+        .expect("Fenster");
+    assert_eq!(d.command(), PointCommand::AlongPath);
+}
+
+#[test]
+fn point_commands_have_no_default_key_and_are_in_the_settings() {
+    use planora_app::point_info::PointCommand;
+    let ids = [
+        "konstruieren.punkt_scheitelpunkt",
+        "konstruieren.punkt_zwei_kanten",
+        "konstruieren.punkt_drei_ebenen",
+        "konstruieren.punkt_mitte",
+        "konstruieren.punkt_kante_ebene",
+        "konstruieren.punkt_entlang_pfad",
+    ];
+    for (cmd, id) in PointCommand::ALL.iter().zip(ids) {
+        let a = Action::from_id(id).unwrap_or_else(|| panic!("{id}"));
+        assert_eq!(a, cmd.action());
+        assert_eq!(PointCommand::for_action(a), Some(*cmd));
+        assert_eq!(a.area(), Area::Model);
+        assert!(a.repeatable());
+        assert_eq!(a.label(), cmd.label());
+        assert!(Action::ALL.contains(&a), "{id}: in den Einstellungen");
+        assert!(a.default_bindings().is_empty(), "{id}");
+        // Über die Taste öffnet sich das Fenster des Befehls.
+        let mut w = ws();
+        commands::run_key(&mut w, a);
+        let d = w
+            .active_tab()
+            .construct_dialog
+            .as_ref()
+            .and_then(planora_app::construct_dialog::ConstructDialog::point)
+            .expect("Fenster");
+        assert_eq!(d.command(), *cmd);
+    }
+    let _ = Keymap::defaults();
 }

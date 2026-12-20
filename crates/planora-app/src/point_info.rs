@@ -1,6 +1,7 @@
 //! Konstruktionspunkte (TP 7 E2): Befehlsnamen und Eigenschaftszeilen. Wie bei den Achsen
 //! (`axis_info`) hängt alles an der Art der Definition.
 
+use crate::keymap::Action;
 use crate::plane_dialog::{ExtentChoice, SlotKind, SlotValue, describe};
 use crate::state::AppState;
 use planora_feature::planes::PathExtent;
@@ -64,6 +65,23 @@ impl PointCommand {
             PointCommand::EdgePlane => tr!("undo-point-edge-plane"),
             PointCommand::AlongPath => tr!("undo-point-along-path"),
         }
+    }
+
+    /// Aktion der Tastenbelegung (ohne Vorgabetaste, belegbar).
+    pub fn action(self) -> Action {
+        match self {
+            PointCommand::AtPoint => Action::PointAtPoint,
+            PointCommand::TwoEdges => Action::PointTwoEdges,
+            PointCommand::ThreePlanes => Action::PointThreePlanes,
+            PointCommand::Center => Action::PointCenter,
+            PointCommand::EdgePlane => Action::PointEdgePlane,
+            PointCommand::AlongPath => Action::PointAlongPath,
+        }
+    }
+
+    /// Der Befehl zu einer Aktion.
+    pub fn for_action(a: Action) -> Option<PointCommand> {
+        PointCommand::ALL.into_iter().find(|c| c.action() == a)
     }
 
     /// Fester englischer Name für das Protokoll.

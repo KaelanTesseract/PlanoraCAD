@@ -23,6 +23,7 @@ use crate::install_mode::{self, InstallMode};
 use crate::keymap::overview::{OverviewEvent, OverviewState};
 use crate::keymap::{self, Action};
 use crate::plane_dialog::PlaneCommand;
+use crate::point_info::PointCommand;
 use crate::project_actions::ProjectsUi;
 use crate::projects_window::{ProjectsEvent, ProjectsWindow};
 use crate::settings_window::{CheckHint, SettingsEvent, SettingsWindow};
@@ -3277,6 +3278,23 @@ pub fn construct_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         let keys = keymap::shortcut_hint(&ws.keymap, cmd.action());
         if icons::source_entry_keys(ui, icons::IconSource::Axis, &cmd.label(), &keys, true)
             .clicked()
+        {
+            commands::run_action(ws, cmd.action());
+            ui.close();
+        }
+    }
+    // Die Konstruktionspunkte (TP 7 E2): wie in Fusion nach den Achsen.
+    ui.separator();
+    for cmd in PointCommand::ALL {
+        let keys = keymap::shortcut_hint(&ws.keymap, cmd.action());
+        if icons::source_entry_keys(
+            ui,
+            icons::IconSource::PointMethod(cmd),
+            &cmd.label(),
+            &keys,
+            true,
+        )
+        .clicked()
         {
             commands::run_action(ws, cmd.action());
             ui.close();

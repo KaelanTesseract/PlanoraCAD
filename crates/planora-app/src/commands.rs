@@ -18,6 +18,7 @@ use crate::axis_info::AxisCommand;
 use crate::create_dialog::CreateDialog;
 use crate::keymap::{Action, Area};
 use crate::plane_dialog::PlaneCommand;
+use crate::point_info::PointCommand;
 use crate::state::AppState;
 use crate::workspace::{DocTab, Workspace};
 use planora_feature::{FeatureId, FeatureKind};
@@ -259,6 +260,17 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         | Action::AxisPerpToFace => {
             if let Some(cmd) = AxisCommand::for_action(a) {
                 app::open_construct(ws, crate::construct_dialog::ConstructMethod::Axis(cmd));
+                track(ws, a);
+            }
+        }
+        Action::PointAtPoint
+        | Action::PointTwoEdges
+        | Action::PointThreePlanes
+        | Action::PointCenter
+        | Action::PointEdgePlane
+        | Action::PointAlongPath => {
+            if let Some(cmd) = PointCommand::for_action(a) {
+                app::open_construct(ws, crate::construct_dialog::ConstructMethod::Point(cmd));
                 track(ws, a);
             }
         }
@@ -800,7 +812,9 @@ fn window_open(tab: &DocTab, a: Action) -> bool {
 
 /// Öffnet `a` das Fenster „Konstruktionsgeometrie“ (eine Methode der Ebenen oder Achsen)?
 fn is_construct(a: Action) -> bool {
-    PlaneCommand::for_action(a).is_some() || AxisCommand::for_action(a).is_some()
+    PlaneCommand::for_action(a).is_some()
+        || AxisCommand::for_action(a).is_some()
+        || PointCommand::for_action(a).is_some()
 }
 
 /// Der Befehl, der gemerkt wird, wenn der laufende Befehl `a` das Feature `kind` angelegt hat:

@@ -226,6 +226,13 @@ fn every_hand_drawn_icon_draws_with_the_theme_width() {
             widths(|p, r| icons::paint_source(p, r, icons::IconSource::Plane(cmd), color)),
         ));
     }
+    // TP 7 E2: die sechs Punktmethoden des Menüs „Konstruieren“.
+    for cmd in planora_app::point_info::PointCommand::ALL {
+        all.push((
+            format!("{cmd:?}"),
+            widths(|p, r| icons::paint_source(p, r, icons::IconSource::PointMethod(cmd), color)),
+        ));
+    }
     for fi in [
         icons::FeatureIcon::Sketch,
         icons::FeatureIcon::Move,
@@ -364,6 +371,7 @@ fn every_sketch_tool_and_action_has_an_icon_source() {
             | IconSource::Dimension(_)
             | IconSource::Plane(_)
             | IconSource::Axis
+            | IconSource::PointMethod(_)
             | IconSource::Extrude(_) => {}
         }
     }
