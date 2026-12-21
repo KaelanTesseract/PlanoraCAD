@@ -109,8 +109,9 @@ action_table! {
     StyleWireframeHidden, "ansicht.stil_drahtgitter_verdeckt", "style-wireframe-hidden", All, [];
     StyleWireframeVisible, "ansicht.stil_drahtgitter_sichtbar", "style-wireframe-visible", All,
         [];
-    /// „Mehrere Ansichten“ ein und aus (2×2, Spec §5.8); ohne Vorgabe, belegbar.
-    ViewMultiToggle, "ansicht.mehrere_fenster", "action-view-multi-toggle", All, [];
+    /// „Mehrere Ansichten“ ein und aus (2×2, Spec §5.8), Umschalt+1 wie Fusion.
+    ViewMultiToggle, "ansicht.mehrere_fenster", "action-view-multi-toggle", All,
+        [shift(Key::Num1)];
     /// „Ansichten synchronisieren“ ein und aus (Spec §5.8); ohne Vorgabe, belegbar.
     ViewSync, "ansicht.synchronisieren", "action-view-sync", All, [];
     /// „Ansichten zurücksetzen“ (Spec §5.8); ohne Vorgabe, belegbar.
@@ -724,6 +725,15 @@ const fn key(key: Key) -> Binding {
         key,
         ctrl: false,
         shift: false,
+        alt: false,
+    })
+}
+
+const fn shift(key: Key) -> Binding {
+    Binding::Key(KeyChord {
+        key,
+        ctrl: false,
+        shift: true,
         alt: false,
     })
 }

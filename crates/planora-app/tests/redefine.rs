@@ -151,6 +151,7 @@ fn view_click(s: &mut AppState, p: Pos2, b: PointerButton) {
 
 /// Kamera schräg von oben auf `target`, Bild 1920×1080.
 fn look_from_above(s: &mut AppState, target: glam::Vec3) {
+    s.set_camera_mode(planora_feature::CameraMode::Perspective);
     *s.camera_mut() = planora_render::OrbitCamera::from_yaw_pitch(
         target,
         200.0,

@@ -18,7 +18,7 @@ pub fn silhouette_lines(scene: &SceneData, eye: Vec3, color: [f32; 4]) -> Vec<Li
     if scene.face_indices.len() / 3 > MAX_SILHOUETTE_TRIANGLES {
         return out;
     }
-    for tri in scene.face_indices.chunks_exact(3) {
+    for tri in scene.face_indices.as_chunks::<3>().0 {
         let v = [tri[0], tri[1], tri[2]].map(|i| &scene.face_vertices[i as usize]);
         // Gleiche Normalen: eben, kein Umriss (billig vor dem Rechnen aussortiert).
         if v[0].normal == v[1].normal && v[1].normal == v[2].normal {
@@ -67,7 +67,9 @@ mod tests {
             assert!(p.z.abs() < 0.5 && (p.length() - 10.0).abs() < 0.5, "{p}");
         }
         let total: f32 = ball
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|s| Vec3::from(s[0].position).distance(s[1].position.into()))
             .sum();
         let circle = std::f32::consts::TAU * 10.0;

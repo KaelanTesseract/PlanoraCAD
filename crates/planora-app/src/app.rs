@@ -4097,6 +4097,7 @@ impl eframe::App for PlanoraApp {
         let enabled = !self.ws.active_tab().read_only;
         // Mausgesten der Ansichten aus der Tastenbelegung (siehe `keymap::mouse`).
         keymap::mouse::set_current(&ctx, &self.ws.keymap);
+        keymap::mouse::set_zoom_reversed(&ctx, self.ws.zoom_reversed());
         self.ws.active_tab_mut().forget_pick_hint();
         // Die Fläche eines Plug-in-Arbeitsbereichs: Speicher und Bilder kommen vom Plug-in.
         let shared = self.ws.plugins.document.canvas.clone();

@@ -902,7 +902,7 @@ fn mouse_wheel_on_a_real_field_does_not_zoom() {
     }
     let (before, after) = scroll_at(&|_| pos2(size.x / 2.0, size.y / 2.0));
     assert!(
-        after < before,
+        after > before,
         "Mausrad in der Mitte zoomt: {before} → {after}"
     );
 }

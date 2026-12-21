@@ -128,6 +128,7 @@ fn cubes(ws: &mut Workspace, n: usize) {
 
 /// Kamera schräg von oben auf die Würfel.
 fn aim(s: &mut AppState) {
+    s.set_camera_mode(planora_feature::CameraMode::Perspective);
     *s.camera_mut() = OrbitCamera::from_yaw_pitch(
         glam::Vec3::new(125.0, 5.0, 5.0),
         160.0,

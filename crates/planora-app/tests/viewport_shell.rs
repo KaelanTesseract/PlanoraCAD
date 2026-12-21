@@ -266,7 +266,7 @@ fn mouse_wheel_over_a_field_does_not_zoom() {
     let (before, after) = scroll_at(FIELD.center().x, FIELD.center().y);
     assert_eq!(after, before, "Mausrad über dem Feld zoomt nicht");
     let (before, after) = scroll_at(FIELD.center().x, FIELD.bottom() + 25.0);
-    assert!(after < before, "Mausrad daneben zoomt: {before} → {after}");
+    assert!(after > before, "Mausrad daneben zoomt: {before} → {after}");
 }
 
 #[test]

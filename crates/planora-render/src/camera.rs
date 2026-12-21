@@ -308,6 +308,35 @@ impl OrbitCamera {
         self.distance = (self.distance * (-scroll * 0.002).exp()).clamp(0.01, 1.0e6);
     }
 
+    /// Wie [`OrbitCamera::zoom`], aber auf den Punkt `cursor` (Punkte im Fenster der Größe
+    /// `viewport`): Was dort auf der Zielebene liegt, bleibt unter dem Zeiger (wie Fusion).
+    pub fn zoom_at(&mut self, scroll: f32, cursor: Vec2, viewport: Vec2) {
+        let hold = self.on_target_plane(cursor, viewport);
+        let before = self.distance;
+        self.zoom(scroll);
+        if let Some(p) = hold {
+            // Streckung um `p`: Auge und Ziel rücken im selben Verhältnis, der Strahl zu `p`
+            // bleibt. Mit dem wirklichen Verhältnis, falls der Abstand an seine Grenze stieß.
+            self.target = p + (self.target - p) * (self.distance / before);
+        }
+    }
+
+    /// Der Punkt unter `cursor` (Punkte im Fenster `viewport`) auf der Ebene durch das Ziel quer
+    /// zur Blickrichtung.
+    fn on_target_plane(&self, cursor: Vec2, viewport: Vec2) -> Option<Vec3> {
+        if viewport.x < 1.0 || viewport.y < 1.0 {
+            return None;
+        }
+        let ndc = Vec2::new(
+            2.0 * cursor.x / viewport.x - 1.0,
+            1.0 - 2.0 * cursor.y / viewport.y,
+        );
+        let (o, d) = self.ray(ndc);
+        let vd = self.view_dir();
+        let denom = d.dot(vd);
+        (denom.abs() > 1e-9).then(|| o + d * ((self.target - o).dot(vd) / denom))
+    }
+
     /// Strahl durch einen Punkt in normierten Gerätekoordinaten (x, y in [-1, 1], y nach oben).
     pub fn ray(&self, ndc: Vec2) -> (Vec3, Vec3) {
         if self.projection == Projection::Orthographic {
@@ -570,14 +599,8 @@ impl OrbitCamera {
         if w < 4.0 || h < 4.0 {
             return;
         }
-        let m = (a + b) * 0.5;
-        let ndc = Vec2::new(2.0 * m.x / viewport.x - 1.0, 1.0 - 2.0 * m.y / viewport.y);
-        let (o, d) = self.ray(ndc);
-        let vd = self.view_dir();
-        let denom = d.dot(vd);
-        if denom.abs() > 1e-9 {
-            let t = (self.target - o).dot(vd) / denom;
-            self.target = o + d * t;
+        if let Some(p) = self.on_target_plane((a + b) * 0.5, viewport) {
+            self.target = p;
         }
         // Gefüllt wird das freie Rechteck (ohne Felder das ganze Fenster).
         let (vw, vh) = if self.has_free_rect() {

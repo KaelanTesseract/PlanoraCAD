@@ -55,6 +55,8 @@ fn rig_with(prefix: &str, shift: DVec3, extra: impl FnOnce(&mut AppState)) -> Ri
         .move_body(1, DVec3::new(25.0 - x, 0.0, 0.0) + shift)
         .unwrap();
     tab.observe_history(false);
+    tab.state
+        .set_camera_mode(planora_feature::CameraMode::Perspective);
     *tab.state.camera_mut() = planora_render::OrbitCamera::from_yaw_pitch(
         glam::Vec3::new(125.0, 5.0, 5.0),
         160.0,

@@ -71,6 +71,41 @@ const GERMAN_KEYS: [(Key, &str, &str); 38] = [
     (Key::IntlBackslash, "Taste <>", "key-intl-backslash"),
 ];
 
+/// Die Zifferntaste hinter Umschalt+Ziffer: egui meldet dort das Zeichen (deutsch und englisch
+/// „!“ für Umschalt+1); belegt und angezeigt wird die Ziffer. Der Ziffernblock schickt mit
+/// Umschalt seine Pfeil- und Bildtasten, die bleiben. Alles andere unverändert.
+pub fn digit_key(key: Key, physical: Option<Key>, shift: bool) -> Key {
+    const DIGITS: [Key; 10] = [
+        Key::Num0,
+        Key::Num1,
+        Key::Num2,
+        Key::Num3,
+        Key::Num4,
+        Key::Num5,
+        Key::Num6,
+        Key::Num7,
+        Key::Num8,
+        Key::Num9,
+    ];
+    let pad = matches!(
+        key,
+        Key::Insert
+            | Key::Delete
+            | Key::Home
+            | Key::End
+            | Key::PageUp
+            | Key::PageDown
+            | Key::ArrowLeft
+            | Key::ArrowRight
+            | Key::ArrowUp
+            | Key::ArrowDown
+    );
+    match physical {
+        Some(p) if shift && !pad && DIGITS.contains(&p) => p,
+        _ => key,
+    }
+}
+
 /// Umschalttasten als eigene Taste (links, rechts, Windows-Taste): nie belegbar, sie gehören
 /// immer zu einer anderen Taste.
 pub fn is_modifier_key(key: Key) -> bool {

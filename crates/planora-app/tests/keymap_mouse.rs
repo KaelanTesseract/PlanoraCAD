@@ -5,6 +5,7 @@
 //! egui-Kontext, geprüft wird die Kamera bzw. Blattlage.
 
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
+use glam::Vec2;
 use planora_app::keymap::{Action, Binding, Gesture, Keymap, MouseButton, mouse};
 use planora_app::sketch_state::Tool;
 use planora_app::state::{AppState, StandardPlane};
@@ -300,7 +301,10 @@ fn wheel_zooms_in_3d_sketch_and_drawing() {
     r.frame(&mut s, NONE, vec![]);
     let d = s.camera().distance;
     r.wheel(&mut s, NONE, IN_VIEW);
-    assert!(s.camera().distance < d, "3D: Rad nach vorn zoomt hinein");
+    assert!(
+        s.camera().distance > d,
+        "3D: Rad nach vorn zoomt heraus (wie Fusion)"
+    );
     // Skizze (in der 3D-Ansicht)
     let mut r = Rig::new(View::Model);
     let mut s = sketch();
@@ -308,14 +312,68 @@ fn wheel_zooms_in_3d_sketch_and_drawing() {
     r.frame(&mut s, NONE, vec![]);
     let d = s.camera().distance;
     r.wheel(&mut s, NONE, IN_VIEW);
-    assert!(s.camera().distance < d, "Skizze: Rad zoomt");
+    assert!(
+        s.camera().distance > d,
+        "Skizze: Rad nach vorn zoomt heraus"
+    );
     // Zeichnung
     let mut r = Rig::new(View::Drawing);
     let mut s = drawing();
     r.frame(&mut s, NONE, vec![]);
     let z = s.drawing_ui.zoom;
     r.wheel(&mut s, NONE, IN_VIEW);
-    assert!(s.drawing_ui.zoom > z, "Zeichnung: Rad zoomt hinein");
+    assert!(
+        s.drawing_ui.zoom < z,
+        "Zeichnung: Rad nach vorn zoomt heraus"
+    );
+}
+
+/// „Zoomrichtung umkehren“ dreht das Rad um, Strg+Rad (Spreizen auf dem Touchpad) bleibt.
+#[test]
+fn reversed_zoom_direction() {
+    for reversed in [false, true] {
+        let mut r = Rig::new(View::Model);
+        planora_app::keymap::mouse::set_zoom_reversed(&r.ctx, reversed);
+        let mut s = model();
+        r.frame(&mut s, NONE, vec![]);
+        let d = s.camera().distance;
+        r.wheel(&mut s, NONE, IN_VIEW);
+        assert_eq!(
+            s.camera().distance < d,
+            reversed,
+            "Rad, umgekehrt: {reversed}"
+        );
+        let d = s.camera().distance;
+        r.wheel(&mut s, CTRL, IN_VIEW);
+        assert!(s.camera().distance < d, "Strg+Rad vergrößert immer");
+    }
+}
+
+/// Das Rad zoomt auf den Zeiger: Was unter ihm liegt, bleibt dort (wie Fusion).
+#[test]
+fn wheel_zooms_to_the_pointer() {
+    let mut r = Rig::new(View::Model);
+    let mut s = model();
+    r.frame(&mut s, NONE, vec![]);
+    let rect = s.panes().active().rect;
+    let at = rect.lerp_inside(egui::vec2(0.3, 0.7));
+    let size = Vec2::new(rect.width(), rect.height());
+    let under = |s: &AppState| {
+        let ndc = Vec2::new(
+            2.0 * (at.x - rect.left()) / size.x - 1.0,
+            1.0 - 2.0 * (at.y - rect.top()) / size.y,
+        );
+        s.camera().ray(ndc).0
+    };
+    let (before, target) = (under(&s), s.camera().target);
+    r.wheel(&mut s, NONE, at);
+    assert!(
+        (s.camera().target - target).length() > 1e-3,
+        "Ziel rückt mit"
+    );
+    let view = s.camera().view_dir();
+    let off = under(&s) - before;
+    assert!((off - view * off.dot(view)).length() < 1e-2, "{off}");
 }
 
 #[test]

@@ -201,8 +201,9 @@ pub struct ViewPanes {
 }
 
 impl ViewPanes {
-    /// Ein einziges Fenster mit dieser Kamera.
-    pub fn single(camera: OrbitCamera) -> ViewPanes {
+    /// Ein einziges Fenster mit dieser Kamera, orthogonal (Vorgabe wie Fusion).
+    pub fn single(mut camera: OrbitCamera) -> ViewPanes {
+        camera.projection = Projection::Orthographic;
         ViewPanes {
             free: None,
             panes: vec![ViewPane {

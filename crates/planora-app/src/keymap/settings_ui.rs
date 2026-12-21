@@ -104,6 +104,10 @@ pub fn nothing_found() -> String {
 pub fn notes_heading() -> String {
     tr!("keys-notes-heading")
 }
+/// Schalter für die Zoomrichtung des Mausrads (Name wie in Fusion).
+pub fn zoom_reversed_label() -> String {
+    tr!("keys-zoom-reversed")
+}
 /// Warnung, wenn die Belegung gilt, aber nicht gespeichert werden konnte.
 pub fn keys_not_saved() -> String {
     tr!("keys-not-saved")
@@ -430,12 +434,13 @@ fn catch(
             } => caught = Some(Caught::Cancel),
             egui::Event::Key {
                 key,
+                physical_key,
                 pressed: true,
                 modifiers,
                 ..
             } if !mouse && !text::is_modifier_key(*key) => {
                 caught = Some(Caught::Bound(Binding::Key(KeyChord {
-                    key: *key,
+                    key: text::digit_key(*key, *physical_key, modifiers.shift),
                     ctrl: modifiers.ctrl || modifiers.command,
                     shift: modifiers.shift,
                     alt: modifiers.alt,
@@ -633,6 +638,16 @@ pub fn show(ui: &mut egui::Ui, ws: &mut Workspace, state: &mut CaptureState) {
             .clicked()
         {
             click = Some(Click::ResetAll);
+        }
+        // Zoomrichtung des Mausrads (wie die Einstellung in Fusion).
+        let mut reversed = ws.zoom_reversed();
+        if ui
+            .checkbox(&mut reversed, zoom_reversed_label())
+            .on_hover_text(tr!("keys-zoom-reversed-hint"))
+            .changed()
+            && !ws.set_zoom_reversed(reversed)
+        {
+            state.message = Some(RootMessage::Warning(Note::KeysNotSaved));
         }
     });
     ui.label(egui::RichText::new(help()).color(muted));

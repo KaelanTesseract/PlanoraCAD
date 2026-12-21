@@ -1167,7 +1167,16 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     if over_view || over_cube {
         let scroll = keymap::mouse::wheel(&km, ui);
         if scroll != 0.0 {
-            state.pan_zoom(|c| c.zoom(scroll));
+            // Auf den Zeiger zu, wie Fusion; ohne Zeiger auf die Bildmitte.
+            let at = ui.input(|i| i.pointer.latest_pos());
+            state.pan_zoom(|c| match at {
+                Some(p) => c.zoom_at(
+                    scroll,
+                    Vec2::new(p.x - rect.left(), p.y - rect.top()),
+                    Vec2::new(rect.width(), rect.height()),
+                ),
+                None => c.zoom(scroll),
+            });
         }
     }
     // Navigationsleiste unten mittig im freien Rechteck des aktiven Fensters (wie Fusion), auch
@@ -1552,12 +1561,10 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     let (canvases, canvas_textures) = sync_frame(ui, state);
     for (i, &(scene_slot, sketches_slot)) in slots.iter().enumerate().take(count) {
         // Der Würfel steht nur im aktiven Fenster; sein Hover gilt, wenn es noch dasselbe ist.
-        let cube = (i == state.panes().active_index()).then(|| {
-            if i == active {
-                cube_paint
-            } else {
-                (None, false)
-            }
+        let cube = (i == state.panes().active_index()).then_some(if i == active {
+            cube_paint
+        } else {
+            (None, false)
         });
         paint_pane(
             ui,

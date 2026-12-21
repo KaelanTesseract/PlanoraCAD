@@ -197,3 +197,33 @@ fn window_zoom_fills_the_free_rect() {
         );
     }
 }
+
+/// Zoom auf den Zeiger: Der Punkt der Zielebene unter dem Zeiger bleibt dort, in beiden
+/// Projektionen und auch, wenn der Abstand an seine Grenze stößt.
+#[test]
+fn zoom_at_keeps_the_point_under_the_cursor() {
+    let viewport = Vec2::new(800.0, 500.0);
+    let cursor = Vec2::new(620.0, 130.0);
+    for projection in [Projection::Orthographic, Projection::Perspective] {
+        for scroll in [120.0, -300.0, 1.0e5] {
+            let mut cam = OrbitCamera::from_yaw_pitch(Vec3::new(3.0, -4.0, 5.0), 90.0, 0.6, 0.4);
+            cam.projection = projection;
+            cam.set_viewport(viewport.x, viewport.y);
+            let ndc = Vec2::new(
+                2.0 * cursor.x / viewport.x - 1.0,
+                1.0 - 2.0 * cursor.y / viewport.y,
+            );
+            let (o, d) = cam.ray(ndc);
+            let view = cam.view_dir();
+            let p = o + d * ((cam.target - o).dot(view) / d.dot(view));
+            cam.zoom_at(scroll, cursor, viewport);
+            assert_ne!(cam.distance, 90.0);
+            if scroll < 1.0e4 {
+                let q = cam.project(p, viewport).unwrap();
+                assert!((q - cursor).length() < 0.05, "{projection:?} {scroll}: {q}");
+            } else {
+                assert!((cam.target - p).length() < 0.05, "{projection:?}");
+            }
+        }
+    }
+}

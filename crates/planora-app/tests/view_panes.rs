@@ -30,7 +30,11 @@ fn new_state_has_one_pane_with_default_camera() {
     let s = AppState::new();
     assert_eq!(s.panes().panes().len(), 1);
     assert_eq!(s.panes().active_index(), 0);
-    assert_eq!(*s.camera(), planora_render::OrbitCamera::default());
+    // Orthogonal wie ein neues Dokument in Fusion.
+    assert_eq!(s.panes().active().mode, CameraMode::Orthographic);
+    let mut cam = OrbitCamera::default();
+    cam.projection = planora_render::Projection::Orthographic;
+    assert_eq!(*s.camera(), cam);
 }
 
 // ---- Task 20: vier Fenster ---------------------------------------------------------------------

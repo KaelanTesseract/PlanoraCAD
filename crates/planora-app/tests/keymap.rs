@@ -138,8 +138,11 @@ fn defaults_match_the_spec_table_for_existing_actions() {
         (Action::StyleWireframe, vec![]),
         (Action::StyleWireframeHidden, vec![]),
         (Action::StyleWireframeVisible, vec![]),
-        // „Mehrere Ansichten“ (Task 20): ohne Taste, belegbar.
-        (Action::ViewMultiToggle, vec![]),
+        // „Mehrere Ansichten“: Umschalt+1 wie Fusion.
+        (
+            Action::ViewMultiToggle,
+            vec![Binding::Key(chord(Key::Num1, false, true, false))],
+        ),
         // „Ansichten synchronisieren“ und „Ansichten zurücksetzen“ (Task 21): ohne Taste,
         // belegbar.
         (Action::ViewSync, vec![]),
@@ -791,10 +794,15 @@ fn f6_fits_in_model_area() {
 }
 
 #[test]
-fn new_view_actions_have_no_default() {
+fn new_view_actions_and_their_defaults() {
     let km = Keymap::defaults();
     for a in NEW_VIEW_ACTIONS {
-        assert_eq!(km.bindings(a), [], "{a:?}");
+        // Nur „Mehrere Ansichten“ hat eine Taste (Umschalt+1 wie Fusion).
+        if a == Action::ViewMultiToggle {
+            assert_eq!(km.text(a), "Umschalt+1");
+        } else {
+            assert_eq!(km.bindings(a), [], "{a:?}");
+        }
         assert_eq!(a.area(), Area::All, "{a:?}");
         assert!(a.id().starts_with("ansicht."), "{a:?}");
     }
@@ -805,9 +813,9 @@ fn new_view_actions_have_no_default() {
     );
     assert_eq!(Action::StyleShaded.id(), "ansicht.stil_schattiert");
     // Namen wie in der deutschen Fusion.
-    assert_eq!(Action::ViewHome.label(), "Start");
-    assert_eq!(Action::CameraOrthographic.label(), "Orthografisch");
-    assert_eq!(Action::StyleWireframe.label(), "Drahtgitter");
+    assert_eq!(Action::ViewHome.label(), "Ausgangsansicht");
+    assert_eq!(Action::CameraOrthographic.label(), "Orthogonal");
+    assert_eq!(Action::StyleWireframe.label(), "Drahtkörper");
     // Ein Doppelklick Mitte lässt sich auf jeden Ansichtsbefehl legen, nicht auf andere Befehle;
     // links und rechts gar nicht (links wählt, rechts öffnet das Kontextmenü).
     let dbl = double_click(MouseButton::Middle, false, true, false);
@@ -846,7 +854,7 @@ fn f6_fits_in_sketch_area() {
             double_click(MouseButton::Middle, false, false, false)
         ]
     );
-    assert_eq!(Action::SketchFit.label(), "Einpassen (Skizze)");
+    assert_eq!(Action::SketchFit.label(), "Anpassen (Skizze)");
     let f6 = chord(Key::F6, false, false, false);
     assert_eq!(
         km.action_for_key(Area::Sketch, &f6),
@@ -877,7 +885,7 @@ fn saved_f6_on_another_model_action_takes_it_from_view_fit() {
     );
     assert_eq!(notes.len(), 1, "{notes:?}");
     assert!(
-        notes[0].contains("F6") && notes[0].contains("Einpassen (3D)"),
+        notes[0].contains("F6") && notes[0].contains("Anpassen (3D)"),
         "{notes:?}"
     );
     // In der Skizze bleibt F6 dem Einpassen dort.

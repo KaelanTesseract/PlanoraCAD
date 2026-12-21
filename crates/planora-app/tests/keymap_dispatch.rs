@@ -1157,3 +1157,25 @@ fn canvas_area_checked_with_open_sketch() {
     assert_eq!(first.len(), 1, "{first:?}");
     assert!(second.is_empty(), "{second:?}");
 }
+
+/// Umschalt+1: Deutsche und englische Tastaturen melden „!“ mit der Zifferntaste dahinter; das
+/// zählt als Umschalt+1. Auf dem Ziffernblock schickt Umschalt „Ende“, das zählt nicht.
+#[test]
+fn shift_digit_matches_the_digit_key() {
+    let km = Keymap::defaults();
+    let event = |k: Key| Event::Key {
+        key: k,
+        physical_key: Some(Key::Num1),
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::SHIFT,
+    };
+    for area in [Area::Model, Area::Sketch] {
+        for k in [Key::Exclamationmark, Key::Num1] {
+            let (got, _) = dispatch_once(&km, area, vec![event(k)]);
+            assert_eq!(got, [Action::ViewMultiToggle], "{k:?} {area:?}");
+        }
+        let (got, _) = dispatch_once(&km, area, vec![event(Key::End)]);
+        assert!(got.is_empty(), "{got:?}");
+    }
+}

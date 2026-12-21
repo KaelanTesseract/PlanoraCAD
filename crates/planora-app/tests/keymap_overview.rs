@@ -535,7 +535,7 @@ fn look_at_grid_and_snap_are_listed_in_german_and_english() {
     use planora_i18n::{english, german, with_lang};
     let km = Keymap::defaults();
     let new = [
-        (Action::SketchLookAt, "Blick auf", "Look At"),
+        (Action::SketchLookAt, "Ausrichten nach", "Look At"),
         (
             Action::SketchToggleGrid,
             "Skizzenraster ein/aus",

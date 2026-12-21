@@ -61,3 +61,22 @@ fn only_on_is_written() {
     assert!(!std::fs::read_to_string(&p).unwrap().contains("verbose_log"));
     cleanup(&p);
 }
+
+/// „Zoomrichtung umkehren“ folgt denselben Regeln: Vorgabe aus, nur „an“ wird geschrieben.
+#[test]
+fn zoom_reversed_defaults_to_off() {
+    let p = temp_file("zoom");
+    std::fs::write(&p, r#"{ "root": "D:/P", "zoom_reversed": 3 }"#).unwrap();
+    let c = Config::read_from(&p).unwrap();
+    assert!(!c.zoom_reversed);
+    assert_eq!(c.root, Some(PathBuf::from("D:/P")));
+    Config::update_at(&p, |c| c.zoom_reversed = false).unwrap();
+    assert!(
+        !std::fs::read_to_string(&p)
+            .unwrap()
+            .contains("zoom_reversed")
+    );
+    Config::update_at(&p, |c| c.zoom_reversed = true).unwrap();
+    assert!(Config::read_from(&p).unwrap().zoom_reversed);
+    cleanup(&p);
+}

@@ -143,6 +143,7 @@ fn block(ws: &mut Workspace) {
 }
 
 fn aim(s: &mut AppState) {
+    s.set_camera_mode(planora_feature::CameraMode::Perspective);
     *s.camera_mut() = planora_render::OrbitCamera::from_yaw_pitch(
         glam::Vec3::new(110.0, 5.0, 5.0),
         160.0,

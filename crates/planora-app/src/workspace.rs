@@ -3041,6 +3041,18 @@ impl Workspace {
         self.save_update_field(|u, c| c.verbose_log = u.verbose)
     }
 
+    /// „Zoomrichtung umkehren“ an (Einstellungen → Tastenkürzel)?
+    pub fn zoom_reversed(&self) -> bool {
+        self.config.zoom_reversed
+    }
+
+    /// Schaltet die Zoomrichtung des Mausrads; sie wirkt ab dem nächsten Bild und wird wie ein
+    /// Update-Feld gespeichert. `true`, wenn geschrieben wurde.
+    pub fn set_zoom_reversed(&mut self, on: bool) -> bool {
+        self.config.zoom_reversed = on;
+        self.save_update_field(|u, c| c.zoom_reversed = u.zoom_reversed)
+    }
+
     /// Name für Zeichnungen (Einstellungen → Projekte), leer, solange keiner eingetragen ist.
     pub fn drawing_author(&self) -> &str {
         self.config.drawing_author.as_deref().unwrap_or("")
@@ -3323,6 +3335,8 @@ struct UpdateSettings {
     /// Ausführliches Protokoll (Einstellungen → Updates); fährt hier mit, damit es auf allen
     /// Schreibwegen mitgeht wie die Update-Felder.
     verbose: bool,
+    /// „Zoomrichtung umkehren“ (Einstellungen → Tastenkürzel); fährt hier mit wie `verbose`.
+    zoom_reversed: bool,
     /// Name für Zeichnungen (Einstellungen → Projekte); fährt hier mit wie `verbose`.
     author: Option<String>,
 }
@@ -3336,6 +3350,7 @@ impl UpdateSettings {
             skipped: c.skipped_version.clone(),
             pending: c.update_pending.clone(),
             verbose: c.verbose_log,
+            zoom_reversed: c.zoom_reversed,
             author: c.drawing_author.clone(),
         }
     }
@@ -3348,6 +3363,7 @@ impl UpdateSettings {
         c.skipped_version = self.skipped;
         c.update_pending = self.pending;
         c.verbose_log = self.verbose;
+        c.zoom_reversed = self.zoom_reversed;
         c.drawing_author = self.author;
     }
 }

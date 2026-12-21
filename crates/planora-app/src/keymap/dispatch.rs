@@ -305,8 +305,9 @@ fn modifier_count(c: &KeyChord) -> usize {
 fn is_press_of(e: &egui::Event, c: &KeyChord) -> bool {
     matches!(
         e,
-        egui::Event::Key { key, pressed: true, modifiers, .. }
-            if *key == c.key
+        egui::Event::Key { key, physical_key, pressed: true, modifiers, .. }
+            if (*key == c.key
+                || super::text::digit_key(*key, *physical_key, modifiers.shift) == c.key)
                 && (modifiers.ctrl || modifiers.command) == c.ctrl
                 && modifiers.shift == c.shift
                 && modifiers.alt == c.alt

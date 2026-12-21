@@ -766,8 +766,8 @@ fn new_tab_open_document_frame_all_centres_in_the_free_rect() {
     state(&mut app).camera_mut().zoom(-40.0);
     state(&mut app).frame_all();
     settle(&c, &mut app, BIG);
-    assert_centred(&mut app, BIG, "Alles einpassen");
-    assert_inside_free(&mut app, BIG, "Alles einpassen");
+    assert_centred(&mut app, BIG, "Alles anpassen");
+    assert_inside_free(&mut app, BIG, "Alles anpassen");
 
     // Neuer Tab (Strg+N): die Standardansicht (Würfel ±25 mm um den Ursprung) liegt ohne
     // Zutun in der freien Fläche; der erste Körper wird beim Anlegen selbst eingepasst.

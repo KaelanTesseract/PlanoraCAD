@@ -919,7 +919,7 @@ fn panning_and_wheel_zoom_change_only_the_sheet_view() {
     }
     let l3 = h.layout();
     assert!(
-        l3.zoom > l2.zoom * 1.05,
+        l3.zoom < l2.zoom / 1.05,
         "gezoomt: {} → {}",
         l2.zoom,
         l3.zoom

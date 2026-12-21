@@ -41,6 +41,15 @@ pub fn current(ctx: &egui::Context) -> Arc<Keymap> {
         .unwrap_or_else(|| Arc::new(Keymap::defaults()))
 }
 
+fn zoom_reversed_id() -> egui::Id {
+    egui::Id::unique("planora-zoom-reversed")
+}
+
+/// Legt „Zoomrichtung umkehren“ (Einstellungen → Tastenkürzel) für die Ansichten ab.
+pub fn set_zoom_reversed(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(zoom_reversed_id(), on));
+}
+
 fn capturing(ui: &egui::Ui) -> bool {
     super::settings_ui::is_capturing(ui.ctx())
 }
@@ -203,8 +212,7 @@ pub fn primary_navigates(km: &Keymap, ui: &egui::Ui, allowed: &[Action]) -> bool
 }
 
 /// Das Mausrad dieses Bilds, wenn eine Radgeste von [`Action::ViewZoom`] genau die
-/// Umschalttasten des Drehens hat: `scroll` in Punkten wie `smooth_scroll_delta().y` (positiv =
-/// Rad nach vorn) und `factor`, der Zoomfaktor, in den egui Strg+Rad umrechnet (1 ohne Strg).
+/// Umschalttasten des Drehens hat: `scroll` in Punkten (positiv = hineinzoomen) und `factor`, der Zoomfaktor, in den egui Strg+Rad umrechnet (1 ohne Strg).
 /// egui glättet das Rad über mehrere Bilder und leitet es mit Umschalt in die Waagrechte, mit
 /// Strg in `zoom_delta` um. Es zählen die Umschalttasten beim letzten Radereignis (wie bei egui),
 /// damit das Nachlaufen nicht kippt.
@@ -273,7 +281,16 @@ pub fn wheel_input(km: &Keymap, ui: &egui::Ui) -> WheelInput {
     } else {
         1.0
     };
-    WheelInput { scroll, factor }
+    // Rad nach vorn zoomt heraus (wie Fusion), mit „Zoomrichtung umkehren“ hinein. Strg+Rad
+    // behält seine Richtung: So kommt unter Windows das Spreizen auf dem Touchpad an, und das
+    // vergrößert immer.
+    let reversed = ctx
+        .data(|d| d.get_temp::<bool>(zoom_reversed_id()))
+        .unwrap_or(false);
+    WheelInput {
+        scroll: if reversed { scroll } else { -scroll },
+        factor,
+    }
 }
 
 /// Zoomwert des Mausrads in Punkten (siehe [`WheelInput`]); der Strg+Rad-Faktor ist über egui's

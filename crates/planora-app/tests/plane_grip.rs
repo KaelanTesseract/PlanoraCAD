@@ -33,6 +33,7 @@ impl Rig {
         let ctx = egui::Context::default();
         ctx.set_fonts(fonts::definitions());
         // Schräg von vorn oben: Normale und Achse stehen sichtbar im Bild.
+        s.set_camera_mode(planora_feature::CameraMode::Perspective);
         *s.camera_mut() = planora_render::OrbitCamera::from_yaw_pitch(
             glam::Vec3::new(-140.0, 60.0, 0.0),
             400.0,

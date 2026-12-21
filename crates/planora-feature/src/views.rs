@@ -13,10 +13,10 @@ use std::collections::HashSet;
 /// Kameraart eines Ansichtsfensters (wie in Fusion unter „Ansicht → Kamera“).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum CameraMode {
-    /// Orthografisch: Parallelprojektion.
-    Orthographic,
-    /// Perspektivisch (Vorgabe).
+    /// Orthogonal: Parallelprojektion (Vorgabe wie Fusion).
     #[default]
+    Orthographic,
+    /// Perspektive.
     Perspective,
     /// Perspektivisch, aber parallel, solange der Würfel genau auf eine Fläche zeigt.
     PerspectiveOrthoFaces,

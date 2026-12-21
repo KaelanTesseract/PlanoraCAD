@@ -513,6 +513,7 @@ fn perpendicular_at_point_stores_the_clicked_point() {
 fn the_view_hands_the_hit_point_to_the_slot() {
     let mut s = AppState::new();
     s.create_box(DVec3::splat(20.0)).unwrap();
+    s.set_camera_mode(planora_feature::CameraMode::Perspective);
     *s.camera_mut() = planora_render::OrbitCamera::from_yaw_pitch(
         glam::Vec3::new(10.0, 10.0, 10.0),
         200.0,
