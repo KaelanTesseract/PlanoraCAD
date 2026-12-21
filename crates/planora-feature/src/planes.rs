@@ -26,7 +26,7 @@ pub enum PlaneBase {
 }
 
 /// Achse des Ursprungs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum StdAxis {
     X,
     Y,

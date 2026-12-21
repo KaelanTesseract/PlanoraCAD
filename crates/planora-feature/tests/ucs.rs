@@ -1147,3 +1147,37 @@ fn a_ucs_is_not_a_body_and_has_six_formula_fields() {
     assert_eq!(uf.offsets, [0.0, 4.0, 0.0]);
     assert_eq!(UcsPart::ALL.len(), 7);
 }
+
+/// Augen der Kinder: ab Werk aus; Verweise auf fehlende Features oder solche, die kein BKS sind,
+/// fallen weg, auch beim Löschen des BKS. Rückgängig bringt sie zurück.
+#[test]
+fn eyes_of_the_children_follow_the_ucs() {
+    let mut d = Document::new();
+    let snap = SnapRef::Point(PointRef::Origin);
+    let u = d
+        .add_feature("BKS 1", FeatureKind::Ucs(UcsFeature::new(snap)))
+        .unwrap();
+    let cube = d
+        .add_feature(
+            "Quader 1",
+            FeatureKind::Box {
+                size: DVec3::splat(10.0),
+                origin: DVec3::ZERO,
+            },
+        )
+        .unwrap();
+    assert!(d.visibility().ucs_parts.is_empty());
+    let mut v = d.visibility().clone();
+    v.ucs_parts = [u, cube, FeatureId(99)]
+        .into_iter()
+        .flat_map(|id| UcsPart::ALL.map(|p| (id, p)))
+        .collect();
+    d.set_visibility(v);
+    let shown: Vec<_> = d.visibility().ucs_parts.iter().copied().collect();
+    assert_eq!(shown, UcsPart::ALL.map(|p| (u, p)));
+    let before = d.snapshot();
+    d.delete(u).unwrap();
+    assert!(d.visibility().is_default());
+    d.restore(before).unwrap();
+    assert_eq!(d.visibility().ucs_parts.len(), 7);
+}

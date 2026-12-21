@@ -112,6 +112,8 @@ mod format_37_selection_sets;
 mod format_38_planes;
 #[path = "format_39_points.rs"]
 mod format_39_points;
+#[path = "format_40_ucs.rs"]
+mod format_40_ucs;
 #[path = "format_voll.rs"]
 mod format_voll;
 #[path = "fsutil.rs"]

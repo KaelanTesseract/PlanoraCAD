@@ -126,7 +126,7 @@ fn document_without_axis_keeps_its_format() {
 
 #[test]
 fn axis_needs_format_36() {
-    assert_eq!(FORMAT_VERSION, 39);
+    assert_eq!(FORMAT_VERSION, 40);
     let (mut d, _, _, _) = base();
     d.add_feature("Achse 1", axis(xy_xz())).unwrap();
     let snap = d.snapshot();
