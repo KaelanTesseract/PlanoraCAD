@@ -109,6 +109,11 @@ impl LastCommand {
 /// Im ausführlichen Protokoll ([`crate::diag::detail`]) steht danach eine Zeile mit dem festen
 /// englischen Namen der Aktion und der Dauer (`Command Undo: 3 ms`), nie Projektinhalt.
 pub fn run_action(ws: &mut Workspace, a: Action) -> MenuRequest {
+    // Jeder andere Befehl beendet ein Navigationswerkzeug (wie Fusion); Ansichtsbefehle nicht
+    // (ein anderes Werkzeug ersetzt es selbst), auch die Mausgesten nicht.
+    if !a.keeps_nav_tool() {
+        ws.active_tab_mut().state.end_nav_tool();
+    }
     let request = timed(&crate::diag::in_english(|| a.label()), || {
         run_action_inner(ws, a)
     });
@@ -141,11 +146,12 @@ pub fn duration_text(d: std::time::Duration) -> String {
 }
 
 fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
-    // Übersicht der Tasten und die Auswahlwerkzeuge ändern nichts am Dokument: auch in alten
-    // Versionen.
+    // Übersicht der Tasten, die Auswahlwerkzeuge und die Ansichtsbefehle (Einpassen) ändern
+    // nichts am Dokument: auch in alten Versionen.
     if a.area() == Area::Model
         && a != Action::ShowShortcuts
         && !a.selection_tool()
+        && a.view_command().is_none()
         && ws.active_tab().read_only
     {
         return MenuRequest::None;
@@ -178,6 +184,32 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         Action::Redo => app::redo_active(ws),
         // Die Ansicht hört auf Mausgesten (`keymap::mouse`).
         Action::ViewPan | Action::ViewOrbit | Action::ViewZoom => {}
+        // Einpassen, Start, Kameraart und Stil im aktiven Fenster (Ansichtszustand).
+        Action::ViewFit
+        | Action::SketchFit
+        | Action::ViewHome
+        | Action::ViewOrbitFree
+        | Action::ViewOrbitConstrained
+        | Action::ViewPanTool
+        | Action::ViewZoomTool
+        | Action::ViewWindowZoom
+        | Action::ViewLookAt
+        | Action::CameraOrthographic
+        | Action::CameraPerspective
+        | Action::CameraPerspectiveOrthoFaces
+        | Action::StyleShaded
+        | Action::StyleShadedHidden
+        | Action::StyleShadedVisible
+        | Action::StyleWireframe
+        | Action::StyleWireframeHidden
+        | Action::StyleWireframeVisible
+        | Action::ViewMultiToggle
+        | Action::ViewSync
+        | Action::ViewReset => {
+            if let Some(cmd) = a.view_command() {
+                cmd.run(&mut ws.active_tab_mut().state);
+            }
+        }
         Action::SelectWindow
         | Action::SelectFreehand
         | Action::SelectPaint

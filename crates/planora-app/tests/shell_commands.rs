@@ -702,14 +702,14 @@ fn clicks_on_a_real_bottom_button_do_not_reach_the_viewport() {
         let state = &mut app.ws_mut().active_tab_mut().state;
         state.frame_all();
         // Der Quader füllt das ganze Fenster, auch unter dem Befehlsfeld.
-        state.camera.distance *= 0.25;
+        state.camera_mut().distance *= 0.25;
     }
     for _ in 0..3 {
         run(&c, &mut app, size, vec![], true);
     }
     let cam = |app: &mut PlanoraApp| {
         let s = &app.ws_mut().active_tab_mut().state;
-        (s.camera.yaw, s.camera.pitch)
+        (s.camera().yaw(), s.camera().pitch())
     };
     let before = cam(&mut app);
     // Knopf „Quader …“: der Klick wirkt aufs Feld (Dialog), nicht auf die Ansicht.
@@ -867,14 +867,14 @@ fn drag_from_a_button_does_not_rotate_but_the_same_drag_in_free_does() {
     {
         let state = &mut app.ws_mut().active_tab_mut().state;
         state.frame_all();
-        state.camera.distance *= 0.25;
+        state.camera_mut().distance *= 0.25;
     }
     for _ in 0..3 {
         run(&c, &mut app, size, vec![], true);
     }
     let cam = |app: &mut PlanoraApp| {
         let s = &app.ws_mut().active_tab_mut().state;
-        (s.camera.yaw, s.camera.pitch)
+        (s.camera().yaw(), s.camera().pitch())
     };
     // Drehen mit Umschalt+Mitte (TP 8: Linksziehen zieht in der Ansicht eine Auswahl auf).
     let drag = |c: &egui::Context, app: &mut PlanoraApp, from: Pos2| {

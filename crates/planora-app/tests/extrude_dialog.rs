@@ -1297,15 +1297,15 @@ fn extrusion_names_are_unique_without_doubled_prefix() {
 fn camera_stays_on_create_and_on_edit() {
     let (w, _) = sketch_ws();
     let mut rig = Rig::new(w);
-    let cam = rig.st().camera;
+    let cam = *rig.st().camera();
     rig.press(Key::E);
     rig.press(Key::Enter);
     assert!(rig.tab().dialog.is_none());
-    assert_eq!(rig.st().camera, cam, "nach Erzeugen");
+    assert_eq!(*rig.st().camera(), cam, "nach Erzeugen");
     let (id, _, _) = rig.last_feature();
     planora_app::browser::open_editor(rig.st(), id);
     rig.settle();
-    assert_eq!(rig.st().camera, cam, "beim Öffnen von Bearbeiten");
+    assert_eq!(*rig.st().camera(), cam, "beim Öffnen von Bearbeiten");
 }
 
 /// Handtest A6: Bei Skizzenprofilen nimmt ein Klick auf eine ebene Fläche diese als Profil (mit

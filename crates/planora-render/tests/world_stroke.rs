@@ -32,6 +32,7 @@ fn view(pixels_per_point: f32) -> StrokeView {
         size_px: Vec2::new(1920.0, 1080.0),
         depth_bias: STROKE_DEPTH_BIAS,
         pixels_per_point,
+        ortho_bias: None,
     }
 }
 
@@ -54,7 +55,40 @@ fn px_distance(v: &StrokeView, p: &StrokeVertex, q: &StrokeVertex) -> f32 {
 #[test]
 fn segment_and_uniform_sizes() {
     assert_eq!(std::mem::size_of::<WorldSegment>(), 48);
-    assert_eq!(std::mem::size_of::<WorldStrokeUniform>(), 96);
+    // 112 seit TP 8 Etappe 2 Task 8 (`ortho_bias` und Auffüllung auf 16 Byte).
+    assert_eq!(std::mem::size_of::<WorldStrokeUniform>(), 112);
+}
+
+/// Parallelprojektion (TP 8 Etappe 2 Task 8): Der lineare Tiefenversatz kommt ins Uniform, und
+/// der CPU-Spiegel des Shaders zieht die Tiefe genau wie `push_stroke` um `ortho_bias` vor.
+#[test]
+fn ortho_bias_reaches_uniform_and_shader_mirror() {
+    let mut cam = OrbitCamera::default();
+    cam.projection = Projection::Orthographic;
+    cam.set_viewport(1920.0, 1080.0);
+    let bias = ortho_stroke_bias(&cam, STROKE_DEPTH_BIAS).unwrap();
+    let v = StrokeView {
+        view_proj: cam.view_proj(),
+        ortho_bias: Some(bias),
+        ..view(1.0)
+    };
+    let u = WorldStrokeUniform::new(&v, None);
+    assert_eq!(u.ortho_bias, bias);
+    assert_eq!(WorldStrokeUniform::new(&view(1.0), None).ortho_bias, -1.0);
+    let r = cam.right() * 0.2 * cam.distance;
+    let (a, b) = (cam.target - r, cam.target + r);
+    let q = expand_cpu(&segment(a.to_array(), b.to_array(), 2.0), &u).unwrap();
+    let mut cpu = Vec::new();
+    push_stroke(&mut cpu, &v, &[a.as_dvec3(), b.as_dvec3()], 2.0, RED, None);
+    let unbiased = (cam.view_proj() * a.extend(1.0)).z;
+    for (i, j) in [(0, 0), (1, 1), (2, 2), (5, 5)] {
+        assert!((q[i].ndc[2] - cpu[j].ndc[2]).abs() < 1e-6);
+        assert!(
+            (unbiased - q[i].ndc[2] - bias).abs() < 1e-6,
+            "{}",
+            q[i].ndc[2]
+        );
+    }
 }
 
 #[test]
@@ -144,6 +178,7 @@ fn flat_view() -> StrokeView {
         size_px: Vec2::splat(SIZE as f32),
         depth_bias: 0.0,
         pixels_per_point: 1.0,
+        ortho_bias: None,
     }
 }
 
@@ -163,6 +198,9 @@ fn frame(world: Option<WorldStrokeDraw>, strokes: Vec<StrokeVertex>) -> Viewport
         section: None,
         overlay: Default::default(),
         analysis: None,
+        style: VisualStyle::default(),
+        viewport_px: [SIZE as f32, SIZE as f32],
+        pane: 0,
     }
 }
 

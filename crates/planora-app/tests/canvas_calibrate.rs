@@ -107,14 +107,14 @@ fn uv_of(k: [DVec3; 4], p: DVec3) -> (f64, f64) {
 }
 
 fn look_down(s: &mut AppState, r: f32) {
-    s.camera.set_viewport(W, H);
-    s.camera.set_view(planora_render::ViewFace::Top);
-    s.camera
+    s.camera_mut().set_viewport(W, H);
+    s.camera_mut().set_view(planora_render::ViewFace::Top);
+    s.camera_mut()
         .frame_bounds(Vec3::new(-r, -r, -0.1), Vec3::new(r, r, 0.1));
 }
 
 fn screen_of(s: &AppState, p: DVec3) -> Pos2 {
-    let v = s.camera.project(p.as_vec3(), VIEW).unwrap();
+    let v = s.camera().project(p.as_vec3(), VIEW).unwrap();
     pos2(v.x, v.y)
 }
 
@@ -330,7 +330,16 @@ fn esc_leaves_nothing() {
         }
         v.key(s, Key::Escape);
         assert!(s.calibrate.is_none(), "Esc in Stufe {stage}");
-        assert!(calibrate::shapes(s, SCREEN).is_empty());
+        assert!(
+            calibrate::shapes(
+                s,
+                &planora_app::view_panes::PaneView {
+                    camera: *s.camera(),
+                    rect: SCREEN
+                }
+            )
+            .is_empty()
+        );
     }
     // Rechtsklick ebenso.
     s.start_calibrate(id).unwrap();
@@ -359,7 +368,17 @@ fn enter_is_one_document_undo_step() {
     let mut v = View::new();
     pick_two(&mut v, s, id);
     // Punkte und Linie werden gezeichnet.
-    assert_eq!(calibrate::shapes(s, SCREEN).len(), 3);
+    assert_eq!(
+        calibrate::shapes(
+            s,
+            &planora_app::view_panes::PaneView {
+                camera: *s.camera(),
+                rect: SCREEN
+            }
+        )
+        .len(),
+        3
+    );
     let texts = v.frame(s, vec![]);
     assert!(texts.contains("Abstand"), "Feld am Zeiger: {texts}");
     v.text(s, "16");

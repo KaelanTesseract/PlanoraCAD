@@ -20,6 +20,7 @@ use crate::dialog::{Dialog, DialogSize};
 use crate::mass_cache::{MassCache, MassFailure, MassState, body_index};
 use crate::state::AppState;
 use crate::theme;
+use crate::view_panes::PaneView;
 use crate::workspace::{DocTab, Workspace};
 use egui::{Pos2, Rect, Shape, Stroke};
 use planora_drawing::BodyKey;
@@ -339,9 +340,10 @@ pub fn has_warning(state: &AppState, id: u32) -> bool {
 
 // ---- Symbol in der Ansicht --------------------------------------------------------------------
 
-fn to_screen(state: &AppState, rect: Rect, p: DVec3) -> Option<Pos2> {
+fn to_screen(pv: &PaneView, p: DVec3) -> Option<Pos2> {
+    let rect = pv.rect;
     let vp = glam::Vec2::new(rect.width(), rect.height());
-    let s = state.camera.project(p.as_vec3(), vp)?;
+    let s = pv.camera.project(p.as_vec3(), vp)?;
     s.is_finite()
         .then(|| Pos2::new(rect.left() + s.x, rect.top() + s.y))
 }
@@ -351,7 +353,7 @@ pub fn glyph_at(state: &AppState, cursor: glam::Vec2, viewport: glam::Vec2) -> O
     visible_glyphs(state)
         .into_iter()
         .filter_map(|(id, p)| {
-            let s = state.camera.project(p.as_vec3(), viewport)?;
+            let s = state.camera().project(p.as_vec3(), viewport)?;
             let d = s.distance(cursor);
             (s.is_finite() && d <= HIT_RADIUS).then_some((id, d))
         })
@@ -404,7 +406,8 @@ fn glyph_at_point(c: Pos2, dark: bool, selected: bool) -> Vec<Shape> {
 }
 
 /// Alle sichtbaren Symbole im Bildrechteck `rect` (obenauf, ohne Tiefenprüfung).
-pub fn glyph_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
+pub fn glyph_shapes(state: &AppState, pv: &PaneView) -> Vec<Shape> {
+    let rect = pv.rect;
     if rect.width() < 2.0 || rect.height() < 2.0 {
         return Vec::new();
     }
@@ -412,7 +415,7 @@ pub fn glyph_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
     visible_glyphs(state)
         .into_iter()
         .filter_map(|(id, p)| {
-            let c = to_screen(state, rect, p)?;
+            let c = to_screen(pv, p)?;
             Some(glyph_at_point(c, state.dark, sel == Some(id)))
         })
         .flatten()
@@ -457,7 +460,7 @@ pub fn pick_input(response: &egui::Response, rect: Rect, state: &mut AppState) {
 }
 
 /// Umrisse der Körper im Feld des Befehlsfensters.
-pub fn pick_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
+pub fn pick_outlines(state: &AppState, pv: &PaneView) -> Vec<Shape> {
     let Some(pick) = &state.com_pick else {
         return Vec::new();
     };
@@ -467,7 +470,7 @@ pub fn pick_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
         .copied()
         .chain(pick.hover)
         .filter(|&b| b < state.bodies.len() && !state.is_body_hidden(b))
-        .flat_map(|b| crate::material_dialog::body_outline(state, rect, b, stroke))
+        .flat_map(|b| crate::material_dialog::body_outline(state, pv, b, stroke))
         .collect()
 }
 

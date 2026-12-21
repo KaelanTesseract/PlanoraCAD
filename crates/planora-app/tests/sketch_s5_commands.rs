@@ -418,7 +418,7 @@ fn the_six_actions_are_bindable_and_only_d_has_a_default() {
     }
     // Jede der sechs lässt sich auf eine freie Taste legen; eine Taste der Skizze stößt sich.
     let mut km2 = km.clone();
-    let free = [Key::F5, Key::F6, Key::F7, Key::F8, Key::F9, Key::F10];
+    let free = [Key::F5, Key::F11, Key::F7, Key::F8, Key::F9, Key::F10];
     for ((a, ..), k) in SIX.into_iter().zip(free) {
         assert_eq!(km2.conflict_for(a, &plain(k)), None, "{a:?} {k:?}");
         assert_eq!(km2.set(a, 0, plain(k)), SetResult::Ok, "{a:?}");
@@ -499,7 +499,7 @@ fn concentric_collinear_and_smooth_over_a_bound_key_act_like_the_button() {
             (
                 Action::SketchConcentric,
                 ConstraintAction::Concentric,
-                Key::F6,
+                Key::F11,
             ),
             (
                 Action::SketchCollinear,
@@ -721,14 +721,14 @@ fn a_bound_key_with_an_unfitting_selection_says_why() {
                 .app
                 .ws_mut()
                 .keymap
-                .set(Action::SketchConcentric, 0, plain(Key::F6)),
+                .set(Action::SketchConcentric, 0, plain(Key::F11)),
             SetResult::Ok
         );
         let curves = three_pairs(by_key.sk());
         by_key.settle();
         by_key.select(curves[1].iter().map(|&c| Item::Curve(c)).collect());
         let before = data(by_key.sk());
-        by_key.press(Key::F6);
+        by_key.press(Key::F11);
         assert_eq!(data(by_key.sk()), before, "nichts angelegt");
         assert_eq!(by_key.se().message_text(), want);
     });

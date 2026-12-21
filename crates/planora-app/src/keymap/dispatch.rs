@@ -124,11 +124,15 @@ pub fn pressed_in(
         .collect();
     chords.sort_by_key(|(_, c)| std::cmp::Reverse(modifier_count(c)));
     let mut out = Vec::new();
-    for (a, c) in chords {
-        let before = events.len();
-        events.retain(|e| !is_press_of(e, &c));
-        if events.len() != before && !out.contains(&a) {
-            out.push(a);
+    // Erst das gemeldete Zeichen, dann die Ziffer dahinter: „Umschalt+/“ geht auf der deutschen
+    // Tastatur vor „Umschalt+7“.
+    for by_digit in [false, true] {
+        for (a, c) in &chords {
+            let before = events.len();
+            events.retain(|e| !is_press_of(e, c, by_digit));
+            if events.len() != before && !out.contains(a) {
+                out.push(*a);
+            }
         }
     }
     out
@@ -154,11 +158,15 @@ pub fn pressed_plugin_in(
         .collect();
     chords.sort_by_key(|(_, c)| std::cmp::Reverse(modifier_count(c)));
     let mut out = Vec::new();
-    for (id, c) in chords {
-        let before = events.len();
-        events.retain(|e| !is_press_of(e, &c));
-        if events.len() != before && !out.contains(&id) {
-            out.push(id);
+    // Erst das gemeldete Zeichen, dann die Ziffer dahinter: „Umschalt+/“ geht auf der deutschen
+    // Tastatur vor „Umschalt+7“.
+    for by_digit in [false, true] {
+        for (id, c) in &chords {
+            let before = events.len();
+            events.retain(|e| !is_press_of(e, c, by_digit));
+            if events.len() != before && !out.contains(id) {
+                out.push(id.clone());
+            }
         }
     }
     out
@@ -272,11 +280,14 @@ pub fn held(ctx: &egui::Context, km: &Keymap, area: Area, a: Action) -> bool {
     if !Keymap::areas_overlap(area, a.area()) {
         return false;
     }
+    let digits: Vec<(egui::Key, egui::Key)> = ctx
+        .data(|d| d.get_temp(held_digits_id()))
+        .unwrap_or_default();
     ctx.input(|i| {
         let m = i.modifiers;
         km.bindings(a).iter().any(|b| match b {
             Binding::Key(c) => {
-                i.key_down(c.key)
+                (i.key_down(c.key) || (c.shift && digits.iter().any(|(_, d)| *d == c.key)))
                     && (m.ctrl || m.command) == c.ctrl
                     && m.shift == c.shift
                     && m.alt == c.alt
@@ -301,14 +312,59 @@ fn modifier_count(c: &KeyChord) -> usize {
 }
 
 /// Gedrückt (auch Wiederholung) mit genau den Umschalttasten von `c`; Strg kommt unter Windows
-/// als `ctrl` und `command`, in Tests oft nur als `command`.
-fn is_press_of(e: &egui::Event, c: &KeyChord) -> bool {
+/// als `ctrl` und `command`, in Tests oft nur als `command`. Mit `by_digit` zählt statt des
+/// Zeichens die Zifferntaste dahinter ([`super::text::digit_key`]).
+fn is_press_of(e: &egui::Event, c: &KeyChord, by_digit: bool) -> bool {
     matches!(
         e,
-        egui::Event::Key { key, pressed: true, modifiers, .. }
-            if *key == c.key
+        egui::Event::Key { key, physical_key, pressed: true, modifiers, .. }
+            if c.key == if by_digit {
+                super::text::digit_key(*key, *physical_key, modifiers.shift)
+            } else {
+                *key
+            }
                 && (modifiers.ctrl || modifiers.command) == c.ctrl
                 && modifiers.shift == c.shift
                 && modifiers.alt == c.alt
     )
+}
+
+fn held_digits_id() -> egui::Id {
+    egui::Id::unique("planora-keymap-held-digits")
+}
+
+/// Merkt sich, welche Tasten mit Umschalt als Ziffer zählen und noch gehalten werden: egui führt
+/// in `keys_down` nur das Zeichen („!“), nicht die Taste dahinter. Einmal je Bild aufrufen, bevor
+/// Tasten verbraucht werden; [`held`] liest es.
+pub fn track_held_digits(ctx: &egui::Context) {
+    let mut down: Vec<(egui::Key, egui::Key)> = ctx
+        .data(|d| d.get_temp(held_digits_id()))
+        .unwrap_or_default();
+    let before = down.clone();
+    ctx.input(|i| {
+        for e in &i.events {
+            let egui::Event::Key {
+                key,
+                physical_key,
+                pressed,
+                modifiers,
+                ..
+            } = e
+            else {
+                continue;
+            };
+            let taste = physical_key.unwrap_or(*key);
+            down.retain(|(t, _)| *t != taste);
+            let digit = super::text::digit_key(*key, *physical_key, modifiers.shift);
+            if *pressed && digit != *key {
+                down.push((taste, digit));
+            }
+        }
+        if !i.focused {
+            down.clear();
+        }
+    });
+    if down != before {
+        ctx.data_mut(|d| d.insert_temp(held_digits_id(), down));
+    }
 }

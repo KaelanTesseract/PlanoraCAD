@@ -466,7 +466,7 @@ fn model_edge_distance(state: &AppState, cursor: Vec2, viewport: Vec2, r: EdgeRe
     pick_edge_boxed(
         &b.mesh,
         &b.edge_boxes,
-        &state.camera,
+        state.camera(),
         viewport,
         cursor,
         PICK_EDGE_PX,
@@ -497,14 +497,14 @@ fn section_edge_under(
     let front = state
         .body_hit_distance(o, d, state.active_cuts())
         .unwrap_or(f64::INFINITY);
-    let visible = |t: f64| t > 0.0 && t <= front + depth_tolerance(t);
+    let visible = |t: f64| t > 0.0 && t <= front + depth_tolerance(state, t);
     // Kanten: nächster sichtbarer Linienzug im Bild.
     let mut best: Option<(f32, MeasureTarget)> = None;
     for &body in result.bodies.keys() {
         for (edge, path) in state.section_cache.edge_paths(body).iter().enumerate() {
             let screen: Vec<Option<Vec2>> = path
                 .iter()
-                .map(|p| state.camera.project(p.as_vec3(), viewport))
+                .map(|p| state.camera().project(p.as_vec3(), viewport))
                 .collect();
             for (i, w) in path.windows(2).enumerate() {
                 let (Some(a), Some(b)) = (screen[i], screen[i + 1]) else {
@@ -533,7 +533,7 @@ fn section_region_under(state: &AppState, cursor: Vec2, viewport: Vec2) -> Optio
     let front = state
         .body_hit_distance(o, d, state.active_cuts())
         .unwrap_or(f64::INFINITY);
-    let visible = |t: f64| t > 0.0 && t <= front + depth_tolerance(t);
+    let visible = |t: f64| t > 0.0 && t <= front + depth_tolerance(state, t);
     // Regionen: Strahl auf die Schnittebene.
     let t = ray_plane(o, d, &result.frame)?;
     if !visible(t) {
@@ -664,7 +664,7 @@ fn with_profile(
             };
             let behind = sketch_of(state, sketch).is_some_and(|sk| {
                 hit_point(state, cursor, viewport, &t)
-                    .is_some_and(|(o, p)| behind_plane(o, p, sk.frame()))
+                    .is_some_and(|(o, p)| behind_plane(state, o, p, sk.frame()))
             });
             return if behind {
                 Some(MeasureTarget::SketchProfile { sketch, profile })
@@ -675,7 +675,7 @@ fn with_profile(
         _ => return target,
     };
     match profile_under(state, cursor, viewport) {
-        Some((sketch, profile, t)) if t <= in_front_of + depth_tolerance(t) => {
+        Some((sketch, profile, t)) if t <= in_front_of + depth_tolerance(state, t) => {
             Some(MeasureTarget::SketchProfile { sketch, profile })
         }
         _ => target,
@@ -695,7 +695,7 @@ fn hit_point(
         return Some((o, at));
     }
     let paths = crate::measure_overlay::element_paths(&to_element(state, t)?);
-    let screen = |p: DVec3| state.camera.project(p.as_vec3(), viewport);
+    let screen = |p: DVec3| state.camera().project(p.as_vec3(), viewport);
     let mut best: Option<(f32, DVec3)> = None;
     for path in &paths {
         for w in path.windows(2) {
@@ -715,17 +715,21 @@ fn hit_point(
 /// der Abstand zur Ebene (nicht die Strahllänge am Zeiger): Ein Punkt in der Ebene, etwa der Rand
 /// einer Skizze auf einer Fläche, liegt nie dahinter, auch wenn der Zeiger ein paar Pixel neben
 /// ihm steht. Spielraum wie [`depth_tolerance`] nach der Entfernung vom Auge.
-fn behind_plane(o: DVec3, p: DVec3, frame: &Frame) -> bool {
+fn behind_plane(state: &AppState, o: DVec3, p: DVec3, frame: &Frame) -> bool {
     let eye = (o - frame.origin).dot(frame.z);
     let at = (p - frame.origin).dot(frame.z);
     // Hinter der Ebene: auf der anderen Seite als das Auge.
     let beyond = if eye >= 0.0 { -at } else { at };
-    beyond > depth_tolerance(p.distance(o))
+    beyond > depth_tolerance(state, p.distance(o))
 }
 
-/// Spielraum beim Vergleich zweier Strahllängen (Skizze in der Ebene einer Fläche).
-fn depth_tolerance(t: f64) -> f64 {
-    1.0e-3 * t.abs() + 0.01
+/// Spielraum beim Vergleich zweier Strahllängen (Skizze in der Ebene einer Fläche): 0,1 % des
+/// Abstands vom Auge plus 0,01. `t` ist die Strahllänge ab dem Ursprung von `ray`; parallel
+/// liegt der weit hinter dem virtuellen Auge, dort zählt [`OrbitCamera::eye_depth`].
+///
+/// [`OrbitCamera::eye_depth`]: planora_render::OrbitCamera::eye_depth
+fn depth_tolerance(state: &AppState, t: f64) -> f64 {
+    1.0e-3 * state.camera().eye_depth(t).abs() + 0.01
 }
 
 /// Das Profil einer fertigen, sichtbaren Skizze oder der offenen Skizze (ihr Entwurf, Task 8)
@@ -784,7 +788,7 @@ fn snapped(
     snap_candidates(state, t)
         .into_iter()
         .filter_map(|(p, kind, origin)| {
-            let s = state.camera.project(p.as_vec3(), viewport)?;
+            let s = state.camera().project(p.as_vec3(), viewport)?;
             let d = s.distance(cursor);
             (d.is_finite() && d <= reach).then_some((d, p, kind, origin))
         })
@@ -887,7 +891,7 @@ impl SnapPool<'_> {
             if cuts.is_some_and(|c| c.cuts(at)) {
                 continue;
             }
-            let Some(s) = self.state.camera.project(at.as_vec3(), self.viewport) else {
+            let Some(s) = self.state.camera().project(at.as_vec3(), self.viewport) else {
                 continue;
             };
             let px = s.distance(self.cursor);
@@ -943,7 +947,7 @@ fn hull_contains(
 ) -> bool {
     let mut hull: Option<(Vec2, Vec2)> = None;
     for p in points {
-        let Some(s) = state.camera.project(p.as_vec3(), viewport) else {
+        let Some(s) = state.camera().project(p.as_vec3(), viewport) else {
             continue;
         };
         if !s.is_finite() {
@@ -969,14 +973,14 @@ fn snap_visibility(
 ) -> (bool, f64) {
     // Strahl durch den Bildpunkt von `p`, die Tiefe von `p` darauf und die erste Körperfläche.
     let along = |p: DVec3| -> Option<(DVec3, DVec3, f64)> {
-        let s = state.camera.project(p.as_vec3(), viewport)?;
+        let s = state.camera().project(p.as_vec3(), viewport)?;
         let (o, d) = ray(state, s, viewport)?;
         Some((o, d, (p - o).dot(d) / d.length_squared()))
     };
     let seen = |p: DVec3| -> bool {
         along(p).is_some_and(|(o, d, t)| {
             let front = state.body_hit_distance(o, d, cuts).unwrap_or(f64::INFINITY);
-            t > 0.0 && t <= front + depth_tolerance(t)
+            t > 0.0 && t <= front + depth_tolerance(state, t)
         })
     };
     let depth = along(c.at).map_or(f64::INFINITY, |(_, _, t)| t);
@@ -1043,7 +1047,7 @@ fn snapped_near(
         }
         // Zeilen je Kante, erst bei der ersten NURBS-Kante gebaut.
         let mut lines_of: Option<HashMap<Id<Edge>, Vec<usize>>> = None;
-        for edge in edges_near(&b.mesh, &state.camera, viewport, cursor, near, cuts) {
+        for edge in edges_near(&b.mesh, state.camera(), viewport, cursor, near, cuts) {
             // Die Mitte einer NURBS-Kante kostet 512 Abtastungen. Alle ihre Fangpunkte liegen
             // auf der Kante; kommt deren Linienzug dem Zeiger nicht nahe, entfällt sie.
             let nurbs = solid_of(state, body)
@@ -1062,7 +1066,7 @@ fn snapped_near(
                         let pts = &b.mesh.edge_lines[i].points;
                         let screen: Vec<Option<Vec2>> = pts
                             .iter()
-                            .map(|p| state.camera.project(p.as_vec3(), viewport))
+                            .map(|p| state.camera().project(p.as_vec3(), viewport))
                             .collect();
                         screen.windows(2).any(|w| match (w[0], w[1]) {
                             (Some(a), Some(c)) => {
@@ -1314,7 +1318,7 @@ fn ray(state: &AppState, cursor: Vec2, viewport: Vec2) -> Option<(DVec3, DVec3)>
         2.0 * cursor.x / viewport.x - 1.0,
         1.0 - 2.0 * cursor.y / viewport.y,
     );
-    let (o, d) = state.camera.ray(ndc);
+    let (o, d) = state.camera().ray(ndc);
     let (o, d) = (o.as_dvec3(), d.as_dvec3());
     (o.is_finite() && d.is_finite() && d.length_squared() > 0.0).then_some((o, d))
 }

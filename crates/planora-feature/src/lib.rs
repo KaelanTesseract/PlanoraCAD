@@ -53,6 +53,7 @@ pub mod surface_project;
 pub mod text_refs;
 mod timeline;
 pub mod timeline_groups;
+mod views;
 mod visibility;
 
 pub use analyses::{
@@ -184,5 +185,8 @@ pub use timeline::{DropGroup, DropTarget, MoveCheck, MoveRefusal, Violation};
 pub use timeline_groups::{
     MAX_TIMELINE_GROUP_NAME_CHARS, MAX_TIMELINE_GROUPS, TimelineGroup, TimelineGroupId,
     TimelineGroups,
+};
+pub use views::{
+    CameraMode, HomeView, MAX_NAMED_VIEW_NAME_CHARS, NamedView, NamedViewId, NamedViews, ViewCam,
 };
 pub use visibility::{HiddenFolders, Visibility};

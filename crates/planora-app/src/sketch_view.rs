@@ -11,6 +11,7 @@ use crate::sketch_pattern::{self, PatternGrip, PatternGripLayout};
 use crate::sketch_state::{Item, ProjectFilter, SketchSession, Snap, Tool};
 use crate::state::{AppState, PickFilter, ProjectTarget};
 use crate::theme::{self, lighten as lighter, sketch_colors as colors};
+use crate::view_panes::PaneView;
 use crate::viewport;
 use egui::{Color32, FontId, PointerButton, Pos2, Rect, Sense, Shape, Stroke, pos2, vec2};
 use glam::{Vec2, Vec3};
@@ -1349,6 +1350,10 @@ pub fn section_contour_strokes(state: &AppState, view: &StrokeView, out: &mut Ve
     }
     let view = StrokeView {
         depth_bias: SECTION_CONTOUR_DEPTH_BIAS,
+        // Parallel derselbe doppelte Versatz, linear.
+        ortho_bias: view
+            .ortho_bias
+            .map(|b| b * (SECTION_CONTOUR_DEPTH_BIAS / planora_render::STROKE_DEPTH_BIAS)),
         ..*view
     };
     let color = stroke_rgba(crate::theme::SECTION_CONTOUR);
@@ -1460,6 +1465,7 @@ const CONSTRUCTION_POINT_DEPTH_BIAS: f32 = 0.1;
 /// schräg gesehenen Fläche ([`CONSTRUCTION_POINT_DEPTH_BIAS`]).
 pub fn construction_point_strokes(
     state: &AppState,
+    cam: &planora_render::OrbitCamera,
     view: &StrokeView,
     out: &mut Vec<StrokeVertex>,
 ) {
@@ -1471,6 +1477,7 @@ pub fn construction_point_strokes(
     let viewport = view.size_px / ppp;
     let lifted = StrokeView {
         depth_bias: CONSTRUCTION_POINT_DEPTH_BIAS,
+        ortho_bias: planora_render::ortho_stroke_bias(cam, CONSTRUCTION_POINT_DEPTH_BIAS),
         ..*view
     };
     // Dazu die Vorschau des offenen Punktfensters, hervorgehoben (noch kein Feature).
@@ -1481,7 +1488,7 @@ pub fn construction_point_strokes(
         .map(|(_, p, lit)| (p, lit))
         .chain(preview.map(|p| (p, true)));
     for (p, lit) in markers {
-        if !state.point_unoccluded(p, viewport) {
+        if !state.point_unoccluded(cam, p, viewport) {
             continue;
         }
         let (color, width) = if lit {
@@ -1545,7 +1552,8 @@ const MARK_AXIS_WIDTH: f32 = 2.0;
 /// Eckpunkte und Achsen des Ursprungs, die ein offener Dialog gewählt hat
 /// ([`AppState::dialog_marks`], Task H3), in der Auswahlfarbe über der Ansicht in `rect`;
 /// Flächen, Kanten, Ebenen und Skizzenkurven hebt ihre eigene Zeichnung hervor.
-pub fn dialog_mark_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
+pub fn dialog_mark_shapes(state: &AppState, pv: &PaneView) -> Vec<Shape> {
+    let rect = pv.rect;
     use crate::state::IncludePick;
     use planora_feature::AxisId;
     let mut out = Vec::new();
@@ -1554,7 +1562,7 @@ pub fn dialog_mark_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
     }
     let col = colors(state.dark);
     let map = Mapper {
-        camera: state.camera,
+        camera: pv.camera,
         frame: Frame::WORLD,
         rect,
     };
@@ -1604,7 +1612,8 @@ const INSERT_PREVIEW_WIDTH: f32 = 1.5;
 /// Vorschau eines offenen Einfügen-Fensters ([`AppState::insert_preview`]) als Linien in der
 /// Hervorhebungsfarbe über der Ansicht in `rect` (wie die fertigen Skizzen ohne Verdeckung).
 /// Abschnitte mit einem Punkt hinter der Kamera fehlen.
-pub fn insert_preview_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
+pub fn insert_preview_shapes(state: &AppState, pv: &PaneView) -> Vec<Shape> {
+    let rect = pv.rect;
     let mut out = Vec::new();
     let Some(preview) = &state.insert_preview else {
         return out;
@@ -1614,7 +1623,7 @@ pub fn insert_preview_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
     }
     let col = colors(state.dark);
     let map = Mapper {
-        camera: state.camera,
+        camera: pv.camera,
         frame: preview.frame,
         rect,
     };
@@ -1642,7 +1651,8 @@ pub fn insert_preview_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
 /// Vorschau des offenen Dialogs „Isoparametrische Kurve“ (Skizzen 11b) als Linien in der
 /// Hervorhebungsfarbe über der Ansicht in `rect` (wie die Vorschau eines Einfügen-Fensters).
 /// Abschnitte mit einem Punkt hinter der Kamera fehlen.
-pub fn iso_preview_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
+pub fn iso_preview_shapes(state: &AppState, pv: &PaneView) -> Vec<Shape> {
+    let rect = pv.rect;
     let mut out = Vec::new();
     let Some(crate::surface_project_dialog::SurfaceDialog::Iso(d)) = &state.surface_dialog else {
         return out;
@@ -1652,7 +1662,7 @@ pub fn iso_preview_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
     }
     let col = colors(state.dark);
     let map = Mapper {
-        camera: state.camera,
+        camera: pv.camera,
         frame: Frame::WORLD,
         rect,
     };
@@ -1887,7 +1897,8 @@ pub fn finished_sketch_strokes(state: &AppState, view: &StrokeView, out: &mut Ve
 /// Was von den fertigen Skizzen über der 3D-Ansicht in `rect` im egui-Overlay bleibt: der
 /// Krümmungskamm (Skizzen 11a), auch außerhalb des Skizzen-Modus. Die Linien und Profilflächen
 /// zeichnet die GPU ([`finished_sketch_strokes`]).
-pub fn finished_sketch_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
+pub fn finished_sketch_shapes(state: &AppState, pv: &PaneView) -> Vec<Shape> {
+    let rect = pv.rect;
     let mut out = Vec::new();
     if rect.width() < 2.0 || rect.height() < 2.0 {
         return out;
@@ -1899,7 +1910,7 @@ pub fn finished_sketch_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
             continue;
         }
         let map = Mapper {
-            camera: state.camera,
+            camera: pv.camera,
             frame: *sk.frame(),
             rect,
         };
@@ -1916,7 +1927,7 @@ pub fn finished_sketch_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
         let local = sk.point_xyz(point).ok()?;
         let world = sk.frame().point(local.x, local.y, local.z);
         let map = Mapper {
-            camera: state.camera,
+            camera: pv.camera,
             frame: Frame::WORLD,
             rect,
         };
@@ -1944,7 +1955,12 @@ pub fn finished_sketch_shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
 /// `ctx` liefert die Schrift für die Textanordnung.
 ///
 /// [`SketchDisplay::dimensions_finished`]: planora_feature::SketchDisplay::dimensions_finished
-pub fn finished_dimension_shapes(ctx: &egui::Context, state: &AppState, rect: Rect) -> Vec<Shape> {
+pub fn finished_dimension_shapes(
+    ctx: &egui::Context,
+    state: &AppState,
+    pv: &PaneView,
+) -> Vec<Shape> {
+    let rect = pv.rect;
     let mut out = Vec::new();
     if rect.width() < 2.0 || rect.height() < 2.0 {
         return out;
@@ -1957,7 +1973,7 @@ pub fn finished_dimension_shapes(ctx: &egui::Context, state: &AppState, rect: Re
         }
         let display = finished_filter(state, id);
         let map = Mapper {
-            camera: state.camera,
+            camera: pv.camera,
             frame: *sk.frame(),
             rect,
         };
@@ -2105,11 +2121,16 @@ pub struct GridLine {
 /// Höchstens [`GRID_MAX_LINES`] Linien. Wo eine Achse der 3D-Szene liegt, läuft keine Rasterlinie.
 /// Gezeichnet von [`open_sketch_strokes`] auf der GPU mit Tiefenprüfung.
 pub fn sketch_grid_lines(state: &AppState, rect: Rect) -> Vec<GridLine> {
+    mapper(rect, state).map_or_else(Vec::new, |map| grid_lines_in(state, &map))
+}
+
+/// Wie [`sketch_grid_lines`] mit der Karte `map` (Kamera und Rechteck eines Ansichtsfensters).
+fn grid_lines_in(state: &AppState, map: &Mapper) -> Vec<GridLine> {
     let mut out = Vec::new();
-    let Some(map) = mapper(rect, state).filter(|_| state.sketch_show_grid) else {
+    if !state.sketch_show_grid {
         return out;
-    };
-    let Some(plan) = GridPlan::of(&map) else {
+    }
+    let Some(plan) = GridPlan::of(map) else {
         return out;
     };
     let GridPlan {
@@ -2173,7 +2194,7 @@ fn grid_strokes(state: &AppState, view: &StrokeView, map: &Mapper, out: &mut Vec
     let ppp = view.pixels_per_point;
     let frame = map.frame;
     let world = |p: DVec2| frame.point(p.x, p.y, 0.0);
-    for line in sketch_grid_lines(state, map.rect) {
+    for line in grid_lines_in(state, map) {
         push_stroke(
             out,
             view,
@@ -2232,28 +2253,51 @@ fn axis_strokes(state: &AppState, view: &StrokeView, map: &Mapper, out: &mut Vec
 /// Gibt zurück, ob der Zeiger über der Skizzenfläche steht; das Mausrad-Zoomen macht der Aufrufer
 /// (`viewport::show`) erst nach Würfel und Home-Knopf, damit es auch über ihnen wirkt.
 pub fn show_overlay(ui: &mut egui::Ui, rect: Rect, state: &mut AppState) -> bool {
+    show_overlay_in(ui, 0, rect, state)
+}
+
+/// Id der Skizzenfläche im Ansichtsfenster `pane`; das erste behält die der Einzelansicht.
+pub(crate) fn overlay_id(ui: &egui::Ui, pane: usize) -> egui::Id {
+    match pane {
+        0 => ui.scope_id().with("planora-sketch-overlay"),
+        _ => ui.scope_id().with(("planora-sketch-overlay", pane)),
+    }
+}
+
+/// Wie [`show_overlay`] im aktiven Ansichtsfenster `pane` (Rechteck `rect`). Die übrigen Fenster
+/// melden ihre Skizzenfläche mit [`overlay_id`] nur an, damit der erste Druck in eines davon es
+/// aktiv macht und zugleich hier ankommt (egui trifft gegen die Flächen des letzten Bildes).
+pub fn show_overlay_in(ui: &mut egui::Ui, pane: usize, rect: Rect, state: &mut AppState) -> bool {
     if state.session_sketch().is_none() || rect.width() < 2.0 || rect.height() < 2.0 {
         return false;
     }
-    let response = ui.interact(
-        rect,
-        ui.scope_id().with("planora-sketch-overlay"),
-        Sense::click_and_drag(),
-    );
+    let response = ui.interact(rect, overlay_id(ui, pane), Sense::click_and_drag());
     // Die Zeichenfläche nimmt den Fokus an (Tab, Pfeile), liest aber keinen Text: ihr Fokus
     // sperrt Esc, Entf und Eingabe der Skizze nicht.
     viewport::focus_is_not_typing(ui.ctx(), response.id);
-    state.camera.set_viewport(rect.width(), rect.height());
+    state.camera_mut().set_viewport(rect.width(), rect.height());
     // Anzeigeschalter für Wählen und Fang dieses Bilds (Skizzen 12).
     state.sync_sketch_display();
     // Fenster „Messen“ offen (10a, Task 8): Zeiger und Klick gehören ihm, das Werkzeug der Skizze
     // ruht (es läuft nach dem Schließen weiter); Schwenken bleibt.
     let measuring = state.measure_pick.is_some();
-    if measuring {
+    // Ein Navigationswerkzeug (Orbit, Schwenken, Zoom) hat Vorrang: Wie in Fusion wird in der
+    // Skizze navigiert; Linksziehen und Klick zeichnen und wählen dann nichts, Esc und
+    // Rechtsklick beenden nur das Werkzeug (TP 8 E2).
+    let navigating = state.nav_tool.is_some();
+    if navigating {
         let km = crate::keymap::mouse::current(ui.ctx());
         if crate::keymap::mouse::pan_2d(&km, ui, &response) {
             let d = response.drag_motion();
-            state.camera.pan(d.x, d.y, rect.height());
+            state.pan_zoom(|c| c.pan(d.x, d.y, rect.height()));
+        } else {
+            crate::nav_tool::input(ui, &response, rect, state);
+        }
+    } else if measuring {
+        let km = crate::keymap::mouse::current(ui.ctx());
+        if crate::keymap::mouse::pan_2d(&km, ui, &response) {
+            let d = response.drag_motion();
+            state.pan_zoom(|c| c.pan(d.x, d.y, rect.height()));
         }
         viewport::measure_input(ui, &response, rect, state);
     } else if !insert_grips_input(ui, rect, state, response.hover_pos())
@@ -2262,13 +2306,24 @@ pub fn show_overlay(ui: &mut egui::Ui, rect: Rect, state: &mut AppState) -> bool
     {
         handle_input(ui, &response, rect, state);
     }
+    // Doppelklick nach der Belegung (Doppelklick Mitte passt ein, wie Fusion), auch beim Messen
+    // und über Griffen: Die Werkzeuge nutzen die Mitte nicht.
+    let km = crate::keymap::mouse::current(ui.ctx());
+    if let Some(cmd) =
+        crate::keymap::mouse::double_click_action(&km, ui, &response, crate::keymap::Area::Sketch)
+            .and_then(crate::keymap::Action::view_command)
+    {
+        cmd.run(state);
+    }
     let pointer = response.hover_pos().or(response.interact_pointer_pos());
     if !measuring && crate::sketch_inline::show(ui, rect, state, pointer) {
         cursor_after_fields(rect, state, pointer);
     }
     // Was die Anzeige unter dem Zeiger heller zeigt, für Overlay und GPU-Linien gleich; beim
     // Messen die Kurve, die der Klick wählen würde.
-    let hover = if measuring {
+    let hover = if navigating {
+        None
+    } else if measuring {
         match state.measure_pick.and_then(|p| p.hover) {
             Some(crate::measure_target::MeasureTarget::SketchCurve {
                 sketch: crate::measure_target::SketchSource::Open,
@@ -2282,7 +2337,15 @@ pub fn show_overlay(ui: &mut egui::Ui, rect: Rect, state: &mut AppState) -> bool
     if let Some(se) = state.sketch_session.as_mut() {
         se.draw_hover = hover;
     }
-    draw(ui, rect, state, response.hover_pos());
+    draw(
+        ui,
+        &ui.painter_at(rect),
+        rect,
+        state.camera(),
+        state,
+        response.hover_pos(),
+        true,
+    );
     show_curve_menu(ui, state);
     crate::sketch_triad::show(ui, state);
     response.hovered()
@@ -2457,7 +2520,7 @@ pub fn show_sketch_pick_menu(ui: &egui::Ui, state: &mut AppState) {
 /// Die Abbildung auf die Skizze im Rechteck `rect` für dieses Bild.
 pub(crate) fn mapper(rect: Rect, state: &AppState) -> Option<Mapper> {
     Some(Mapper {
-        camera: state.camera,
+        camera: *state.camera(),
         frame: *state.session_sketch()?.frame(),
         rect,
     })
@@ -2607,7 +2670,7 @@ pub fn grip_hit(state: &AppState, rect: Rect, p: Pos2) -> Option<Grip> {
 pub fn insert_grip_layout(state: &AppState, rect: Rect) -> Option<(GripLayout, GripLayout)> {
     let g = state.insert_grips.as_ref()?;
     let map = Mapper {
-        camera: state.camera,
+        camera: *state.camera(),
         frame: g.frame,
         rect,
     };
@@ -2640,7 +2703,7 @@ pub fn insert_grips_input(
     state: &mut AppState,
     hover: Option<Pos2>,
 ) -> bool {
-    let camera = state.camera;
+    let camera = *state.camera();
     let Some(g) = state.insert_grips.as_mut() else {
         return false;
     };
@@ -3044,7 +3107,7 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
     let panning = pan_gesture && !boxing && (!gripping || middle);
     if panning && !dragging {
         let d = response.drag_motion();
-        state.camera.pan(d.x, d.y, rect.height());
+        state.pan_zoom(|c| c.pan(d.x, d.y, rect.height()));
     }
 
     let Some(map) = mapper(rect, state) else {
@@ -3792,7 +3855,8 @@ fn segment_distance_t(p: Pos2, a: Pos2, b: Pos2) -> (f32, f32) {
 
 /// Ist die Stelle `at` (Welt) für die Kamera von `map` durch einen Körper verdeckt? Der Strahl
 /// vom Auge durch die Stelle trifft vorher eine Fläche (Slice und Querschnitt: nur, was `cuts`
-/// stehen lässt). Die Toleranz (0,1 % der Entfernung) lässt Linien auf einer Fläche sichtbar.
+/// stehen lässt). Die Toleranz (0,1 % der Entfernung vom Auge, parallel vom virtuellen Auge:
+/// [`OrbitCamera::eye_depth`]) lässt Linien auf einer Fläche sichtbar.
 fn covered_by_body(state: &AppState, map: &Mapper, at: DVec3, cuts: Cuts) -> bool {
     let Some(screen) = map.to_screen3(map.frame.to_local(at)) else {
         return true;
@@ -3803,9 +3867,10 @@ fn covered_by_body(state: &AppState, map: &Mapper, at: DVec3, cuts: Cuts) -> boo
     let (origin, dir) = map.camera.ray(ndc);
     let (origin, dir) = (to_dvec3(origin), to_dvec3(dir));
     let along = (at - origin).dot(dir);
+    let depth = map.camera.eye_depth(along).abs();
     state
         .body_hit_distance(origin, dir, cuts)
-        .is_some_and(|hit| hit < along - 1e-3 * along.abs().max(1.0))
+        .is_some_and(|hit| hit < along - 1e-3 * depth.max(1.0))
 }
 
 /// Skizzenpunkt oder Skizzenkurve einer fertigen, sichtbaren Skizze unter dem Zeiger `p` in der
@@ -3827,6 +3892,19 @@ pub fn finished_sketch_under(
     with_points: bool,
     with_curves: bool,
 ) -> Option<Pick> {
+    finished_sketch_hit(state, map, p, cuts, with_points, with_curves).map(|(pick, _)| pick)
+}
+
+/// Wie [`finished_sketch_under`], dazu die getroffene Stelle in der Welt (Punkt bzw. nächster
+/// Punkt der Kurve am Zeiger), zum Beispiel für den Drehpunkt der Navigation.
+pub fn finished_sketch_hit(
+    state: &AppState,
+    map: &Mapper,
+    p: Pos2,
+    cuts: Cuts,
+    with_points: bool,
+    with_curves: bool,
+) -> Option<(Pick, DVec3)> {
     // Kandidaten: (Abstand, Treffer, Stelle in der Welt).
     let mut points: Vec<(f32, Pick, DVec3)> = Vec::new();
     let mut curves: Vec<(f32, Pick, DVec3)> = Vec::new();
@@ -3895,11 +3973,11 @@ pub fn finished_sketch_under(
     // Punkte vor Kurven, der nächste zuerst; verdeckte Stellen fallen weg.
     for list in [&mut points, &mut curves] {
         list.sort_by(|a, b| a.0.total_cmp(&b.0));
-        if let Some((_, pick, _)) = list
+        if let Some((_, pick, at)) = list
             .iter()
             .find(|(_, _, at)| !covered_by_body(state, map, *at, cuts))
         {
-            return Some(*pick);
+            return Some((*pick, *at));
         }
     }
     None
@@ -4248,10 +4326,17 @@ fn open_hidden(
 /// Zeiger heller, bestimmt/unbestimmt, Konstruktion, Mittellinie, Projektion; der Rahmen eines
 /// gewählten Textes in der Auswahlfarbe), die Hilfslinien der gewählten Kurve, die Vorschau des
 /// laufenden Werkzeugs, Stutzen/Dehnen und die Enden der Übergangskurve. Punkte, Zeichen, Maße,
-/// Griffe und Marken zeichnet [`show_overlay`] obenauf.
+/// Griffe und Marken zeichnet [`show_overlay`] obenauf (im aktiven Fenster, in den anderen
+/// [`paint_inactive`]). Gerechnet wird mit der Kamera `cam` des Fensters, zu dem auch `view`
+/// gehört (Spec §5.8: auch die anderen Fenster zeigen die Skizze).
 ///
 /// [`SketchDisplay::profiles`]: planora_feature::SketchDisplay::profiles
-pub fn open_sketch_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeVertex>) {
+pub fn open_sketch_strokes(
+    state: &AppState,
+    cam: &OrbitCamera,
+    view: &StrokeView,
+    out: &mut Vec<StrokeVertex>,
+) {
     let (Some(se), Some(draft)) = (state.sketch_session.as_ref(), state.sketch_draft.as_ref())
     else {
         return;
@@ -4267,7 +4352,7 @@ pub fn open_sketch_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<St
     // Zuunterst das Skizzenraster (Handtest 1, Fund 1).
     let ppp = view.pixels_per_point;
     let grid_map = Mapper {
-        camera: state.camera,
+        camera: *cam,
         frame,
         rect: Rect::from_min_size(Pos2::ZERO, vec2(view.size_px.x / ppp, view.size_px.y / ppp)),
     };
@@ -4337,7 +4422,7 @@ pub fn open_sketch_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<St
     }
     // Die Karte braucht die Vorschau nur für Marken, die hier entfallen.
     let map = Mapper {
-        camera: state.camera,
+        camera: *cam,
         frame,
         rect: Rect::from_min_size(Pos2::ZERO, vec2(view.size_px.x / ppp, view.size_px.y / ppp)),
     };
@@ -4368,17 +4453,42 @@ pub fn open_sketch_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<St
     }
 }
 
-fn draw(ui: &egui::Ui, rect: Rect, state: &AppState, pointer: Option<Pos2>) {
+/// Die offene Skizze in einem nicht aktiven Ansichtsfenster (Spec §5.8: die anderen Fenster
+/// zeigen die Skizze mit an): Punkte, Abhängigkeitszeichen, Maße und Vorschau wie im aktiven
+/// Fenster, mit der Kamera `cam` des Fensters im Rechteck `rect`; nur gemalt, ohne Hover, Griffe,
+/// Felder oder Eingabe.
+pub(crate) fn paint_inactive(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    rect: Rect,
+    cam: &OrbitCamera,
+    state: &AppState,
+) {
+    draw(ui, painter, rect, cam, state, None, false);
+}
+
+/// Was über den GPU-Strichen der offenen Skizze liegt, im Rechteck `rect` mit der Kamera `cam`.
+/// `active`: das Fenster der Eingabe, mit Hover, Griffen, Triade, Drehwinkel, Rahmenauswahl und
+/// den Trefferflächen der Maße für den Doppelklick; sonst nur, was die Skizze zeigt.
+fn draw(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    rect: Rect,
+    cam: &OrbitCamera,
+    state: &AppState,
+    pointer: Option<Pos2>,
+    active: bool,
+) {
     let (Some(se), Some(draft)) = (state.sketch_session.as_ref(), state.sketch_draft.as_ref())
     else {
         return;
     };
     let sk = &draft.sketch;
     let projected = Projected::of_open(state, draft);
-    let painter = ui.painter_at(rect);
+    let painter = painter.clone();
     let col = colors(state.dark);
     let map = Mapper {
-        camera: state.camera,
+        camera: *cam,
         frame: *sk.frame(),
         rect,
     };
@@ -4387,8 +4497,9 @@ fn draw(ui: &egui::Ui, rect: Rect, state: &AppState, pointer: Option<Pos2>) {
     // Raster, Achsenkreuz, Profilflächen, Kurven und die Linien der Vorschau zeichnet die GPU mit
     // Tiefenprüfung ([`open_sketch_strokes`], Skizzen 12); hier bleibt, was obenauf liegt.
 
-    // Element unter dem Mauszeiger (in `show_overlay` bestimmt, siehe [`hovered_item`]).
-    let hovered = se.draw_hover;
+    // Element unter dem Mauszeiger (in `show_overlay` bestimmt, siehe [`hovered_item`]); es
+    // gehört zum aktiven Fenster.
+    let hovered = se.draw_hover.filter(|_| active);
 
     let display = DisplayFilter::of_open(state);
     let (hidden, hidden_points) = open_hidden(se, sk, &display);
@@ -4428,7 +4539,9 @@ fn draw(ui: &egui::Ui, rect: Rect, state: &AppState, pointer: Option<Pos2>) {
         }
     }
 
-    draw_handle_grips(&painter, &map, se, sk, &col, pointer);
+    if active {
+        draw_handle_grips(&painter, &map, se, sk, &col, pointer);
+    }
     draw_preview(&mut Ink::Marks(&painter), &map, sk, se, col.preview);
     let mut placed: Vec<Rect> = Vec::new();
     // Skizzenbemaßung: Hilfsstriche und der Wert am Anker (dem Zeiger bzw. der gesetzten Stelle).
@@ -4471,7 +4584,7 @@ fn draw(ui: &egui::Ui, rect: Rect, state: &AppState, pointer: Option<Pos2>) {
         }
     }
 
-    if let Some(l) = grip_layout(state, rect) {
+    if let Some(l) = grip_layout(state, rect).filter(|_| active) {
         let l3 = grip_layout3(state, rect);
         let hot = se
             .grip_drag
@@ -4482,7 +4595,7 @@ fn draw(ui: &egui::Ui, rect: Rect, state: &AppState, pointer: Option<Pos2>) {
             sketch_grips::paint3(&painter, l3, hot, &col);
         }
     }
-    if let Some(l) = pattern_grip_layout(state, rect) {
+    if let Some(l) = pattern_grip_layout(state, rect).filter(|_| active) {
         let hot = se
             .pattern
             .drag
@@ -4582,9 +4695,12 @@ fn draw(ui: &egui::Ui, rect: Rect, state: &AppState, pointer: Option<Pos2>) {
             }
         }
     }
-    // Für den Doppelklick im nächsten Bild (die Eingabe kommt vor dem Zeichnen).
-    ui.ctx()
-        .data_mut(|d| d.insert_temp(label_hits_id(se.sketch), hits));
+    // Für den Doppelklick im nächsten Bild (die Eingabe kommt vor dem Zeichnen); nur das aktive
+    // Fenster nimmt Eingaben.
+    if active {
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(label_hits_id(se.sketch), hits));
+    }
 
     // Zeichen der automatischen Abhängigkeiten, bevor sie entstehen
     for (at, auto) in auto_marks(sk, se) {
@@ -4624,6 +4740,9 @@ fn draw(ui: &egui::Ui, rect: Rect, state: &AppState, pointer: Option<Pos2>) {
         painter.circle_stroke(s, POINT_PX + 5.0, Stroke::new(1.5, col.selected));
     }
 
+    if !active {
+        return;
+    }
     // Triade der 3D-Skizze über der Skizze (Skizzen 10).
     crate::sketch_triad::paint(&painter, rect, state, pointer);
 

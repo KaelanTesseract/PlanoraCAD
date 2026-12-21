@@ -24,6 +24,7 @@ use crate::jobs::{Job, Poll};
 use crate::mass_cache::body_index;
 use crate::state::{AppState, BodyKind};
 use crate::theme;
+use crate::view_panes::PaneView;
 use crate::workspace::{DocTab, Workspace};
 use egui::{Rect, Shape, Stroke};
 use planora_drawing::BodyKey;
@@ -383,7 +384,7 @@ pub fn pick_input(response: &egui::Response, rect: Rect, state: &mut AppState) {
 }
 
 /// Umrisse der Körper in der Liste des Eingabefensters.
-pub fn pick_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
+pub fn pick_outlines(state: &AppState, pv: &PaneView) -> Vec<Shape> {
     let stroke = Stroke::new(2.0, theme::accent(state.dark));
     let (chosen, hover) = match &state.interference_pick {
         Some(p) => (p.chosen.as_slice(), p.hover),
@@ -400,7 +401,7 @@ pub fn pick_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
         .copied()
         .chain(hover)
         .filter(|&b| b < state.bodies.len() && !state.is_body_hidden(b))
-        .flat_map(|b| crate::material_dialog::body_outline(state, rect, b, stroke))
+        .flat_map(|b| crate::material_dialog::body_outline(state, pv, b, stroke))
         .collect()
 }
 

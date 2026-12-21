@@ -6,11 +6,12 @@ use planora_math::{DVec2, Frame};
 use planora_render::OrbitCamera;
 
 fn top_camera() -> OrbitCamera {
-    let mut cam = OrbitCamera {
-        target: Vec3::new(5.0, 3.0, 0.0),
-        distance: 100.0,
-        ..Default::default()
-    };
+    let mut cam = OrbitCamera::from_yaw_pitch(
+        Vec3::new(5.0, 3.0, 0.0),
+        100.0,
+        OrbitCamera::DEFAULT_YAW,
+        OrbitCamera::DEFAULT_PITCH,
+    );
     cam.look_along(Vec3::Z, Vec3::Y);
     cam.set_viewport(800.0, 600.0);
     cam

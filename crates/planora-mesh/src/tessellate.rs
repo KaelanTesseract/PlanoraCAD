@@ -55,15 +55,28 @@ pub fn tessellate_with(solid: &Solid, disc: &Discretizer) -> Result<Mesh, MeshEr
         .collect();
 
     let mut mesh = Mesh::default();
+    // Angrenzende Flächen je Kante (Index = Kantenindex), aus den Schleifen der Flächen.
+    let mut adjacent: Vec<Vec<Id<Face>>> = vec![Vec::new(); solid.edges.len()];
     for (fid, face) in solid.faces.iter() {
         mesh_face(solid, fid, face, disc, &polylines, &mut mesh)?;
+        for he in std::iter::once(&face.outer)
+            .chain(face.inner.iter())
+            .flat_map(|lp| lp.half_edges.iter())
+        {
+            let faces = &mut adjacent[he.edge.index()];
+            if !faces.contains(&fid) {
+                faces.push(fid);
+            }
+        }
     }
     mesh.edge_lines = polylines
         .into_iter()
+        .zip(adjacent)
         .enumerate()
-        .map(|(i, points)| EdgeLine {
+        .map(|(i, (points, faces))| EdgeLine {
             edge: Id::from_index(i),
             points,
+            faces,
         })
         .collect();
     Ok(mesh)
@@ -98,6 +111,8 @@ pub fn tessellate_face(
         .map(|edge| EdgeLine {
             edge,
             points: std::mem::take(&mut polylines[edge.index()]),
+            // Nur die eigene Fläche ist bekannt; die Nachbarn gehören nicht zu diesem Netz.
+            faces: vec![face],
         })
         .collect();
     Ok(mesh)

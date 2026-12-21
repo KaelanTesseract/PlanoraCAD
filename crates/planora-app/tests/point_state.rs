@@ -36,17 +36,12 @@ fn ws() -> Workspace {
 }
 
 fn look_from_above(s: &mut AppState) {
-    s.camera = OrbitCamera {
-        target: Vec3::ZERO,
-        distance: 120.0,
-        pitch: 1.2,
-        ..OrbitCamera::default()
-    };
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    *s.camera_mut() = OrbitCamera::from_yaw_pitch(Vec3::ZERO, 120.0, OrbitCamera::DEFAULT_YAW, 1.2);
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
 }
 
 fn screen(s: &AppState, p: Vec3) -> Vec2 {
-    s.camera.project(p, VIEW).unwrap()
+    s.camera().project(p, VIEW).unwrap()
 }
 
 fn undo_len(w: &Workspace) -> usize {
@@ -148,7 +143,7 @@ fn a_point_behind_a_body_is_not_picked() {
         look_from_above(&mut s);
         let at = screen(&s, Vec3::new(5.0, 5.0, 10.0));
         let ndc = Vec2::new(2.0 * at.x / VIEW.x - 1.0, 1.0 - 2.0 * at.y / VIEW.y);
-        let (o, d) = s.camera.ray(ndc);
+        let (o, d) = s.camera().ray(ndc);
         let t = (-5.0 - o.z) / d.z;
         let (x0, y0) = (f64::from(o.x + d.x * t), f64::from(o.y + d.y * t));
         let mut plane = |base, distance| {
@@ -252,16 +247,17 @@ fn selection_filter_and_window_select_take_points() {
         a: c - Vec2::splat(30.0),
         b: c + Vec2::splat(30.0),
     };
-    let got = window_select::find(&s, VIEW, &region, &SelectFilter::default());
+    let got = window_select::find(&s, s.camera(), VIEW, &region, &SelectFilter::default());
     assert!(got.contains(&Pick::Point(id)), "{got:?}");
-    assert!(!window_select::find(&s, VIEW, &region, &off).contains(&Pick::Point(id)));
+    assert!(!window_select::find(&s, s.camera(), VIEW, &region, &off).contains(&Pick::Point(id)));
     // Daneben: nichts.
     let far = Region::Rect {
         a: c + Vec2::new(100.0, 100.0),
         b: c + Vec2::new(160.0, 160.0),
     };
     assert!(
-        !window_select::find(&s, VIEW, &far, &SelectFilter::default()).contains(&Pick::Point(id))
+        !window_select::find(&s, s.camera(), VIEW, &far, &SelectFilter::default())
+            .contains(&Pick::Point(id))
     );
     // Die Auswahlliste nimmt den Punkt auf.
     s.apply_selection(&got, SelectMode::Replace);
@@ -483,17 +479,30 @@ fn a_point_on_a_body_corner_wins_over_the_corner() {
 /// Körper zeichnet gar nichts.
 #[test]
 fn the_symbol_of_a_point_on_a_slanted_face_is_not_hidden_by_it() {
+    slanted_symbol(false);
+}
+
+/// Dasselbe mit der orthogonalen Kamera (TP 8 E2): dort zählt der eigene Tiefenversatz.
+#[test]
+fn the_symbol_of_a_point_on_a_slanted_face_is_not_hidden_by_it_ortho() {
+    slanted_symbol(true);
+}
+
+fn slanted_symbol(ortho: bool) {
     let mut s = AppState::new();
     s.create_box(DVec3::splat(10.0)).unwrap();
     look_from_above(&mut s);
     // Flacher Blick auf die Deckfläche z = 10 (etwa 80° zur Flächennormale).
-    s.camera.pitch = 0.18;
+    s.camera_mut().set_pitch(0.18);
+    if ortho {
+        common::make_ortho(s.camera_mut(), false);
+    }
     let id = point_at(&mut s, DVec3::new(5.0, 5.0, 10.0));
     let strokes = point_strokes(&s, SCREEN);
     assert!(!strokes.is_empty());
-    let vp = s.camera.view_proj();
+    let vp = s.camera().view_proj();
     for v in &strokes {
-        let (o, d) = s.camera.ray(Vec2::new(v.ndc[0], v.ndc[1]));
+        let (o, d) = s.camera().ray(Vec2::new(v.ndc[0], v.ndc[1]));
         let t = (10.0 - o.z) / d.z;
         let q = o + d * t;
         let c = vp * q.extend(1.0);
@@ -502,9 +511,7 @@ fn the_symbol_of_a_point_on_a_slanted_face_is_not_hidden_by_it() {
     }
     // Derselbe Punkt unter dem Quader (vom Blick aus hinter ihm): kein Symbol.
     s.set_feature_hidden(id, true);
-    let mut top = s.camera;
-    top.pitch = 1.2;
-    s.camera = top;
+    s.camera_mut().set_pitch(1.2);
     point_at(&mut s, DVec3::new(5.0, 5.0, -5.0));
     assert!(point_strokes(&s, SCREEN).is_empty());
 }

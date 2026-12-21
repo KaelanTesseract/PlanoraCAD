@@ -170,8 +170,8 @@ fn revolve_dialog_reports_a_missing_axis() {
 const SCREEN: egui::Rect = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(800.0, 600.0));
 
 fn prepared(mut s: AppState) -> AppState {
-    s.camera.set_viewport(SCREEN.width(), SCREEN.height());
-    s.camera.set_iso_view();
+    s.camera_mut().set_viewport(SCREEN.width(), SCREEN.height());
+    s.camera_mut().set_iso_view();
     s
 }
 
@@ -190,7 +190,14 @@ fn finished_sketches_are_drawn_as_lines_in_3d() {
         "eine fertige Skizze erscheint als Linien"
     );
     assert!(
-        sketch_view::finished_sketch_shapes(&s, SCREEN).is_empty(),
+        sketch_view::finished_sketch_shapes(
+            &s,
+            &planora_app::view_panes::PaneView {
+                camera: *s.camera(),
+                rect: SCREEN
+            }
+        )
+        .is_empty(),
         "die Linien zeichnet die GPU, nicht egui"
     );
 }

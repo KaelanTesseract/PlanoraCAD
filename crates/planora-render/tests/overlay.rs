@@ -81,6 +81,7 @@ fn edges_have_full_alpha_color_given() {
     mesh.edge_lines.push(EdgeLine {
         edge: planora_kernel::Id::from_index(0),
         points: vec![DVec3::ZERO, DVec3::X, DVec3::new(1.0, 1.0, 0.0)],
+        faces: Vec::new(),
     });
     let color = [1.0, 0.5, 0.0, 1.0];
     let out = overlay_edges(&mesh, color);

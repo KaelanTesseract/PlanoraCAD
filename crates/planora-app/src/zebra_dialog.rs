@@ -12,6 +12,7 @@ use crate::dialog::{Dialog, DialogSize};
 use crate::mass_cache::body_index;
 use crate::state::AppState;
 use crate::theme;
+use crate::view_panes::PaneView;
 use crate::workspace::{DocTab, Workspace};
 use crate::zebra::ZebraPreview;
 use egui::{Rect, Shape, Stroke};
@@ -140,6 +141,7 @@ impl ZebraDialog {
         let mut opacity = i64::from(self.def.opacity_pct);
         let mut fixed = self.def.fixed.is_some();
         let mut high_quality = self.def.high_quality;
+        let wireframe = state.active_wireframe();
         Dialog::new(tr!("zebra-title"), DialogSize::Normal)
             .dock_key("zebra")
             .id(egui::Id::unique("planora_zebra_dialog"))
@@ -147,6 +149,7 @@ impl ZebraDialog {
             .show_with_footer(
                 ctx,
                 |ui| {
+                    crate::inspect_windows::show_wireframe_hint(ui, wireframe);
                     ui.label(egui::RichText::new(tr!("analysis-bodies")).strong());
                     if names.is_empty() {
                         ui.weak(tr!("analysis-pick-bodies"));
@@ -230,7 +233,7 @@ impl ZebraDialog {
         self.set_repetitions(repetitions);
         self.set_opacity(opacity);
         if fixed != self.def.fixed.is_some() {
-            self.set_fixed(fixed, &state.camera);
+            self.set_fixed(fixed, state.camera());
         }
         self.def.high_quality = high_quality;
         if ok {
@@ -304,7 +307,7 @@ pub fn pick_input(response: &egui::Response, rect: Rect, state: &mut AppState) {
 }
 
 /// Umrisse der Körper im Feld des Befehlsfensters.
-pub fn pick_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
+pub fn pick_outlines(state: &AppState, pv: &PaneView) -> Vec<Shape> {
     let Some(pick) = &state.zebra_pick else {
         return Vec::new();
     };
@@ -314,7 +317,7 @@ pub fn pick_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
         .copied()
         .chain(pick.hover)
         .filter(|&b| b < state.bodies.len() && !state.is_body_hidden(b))
-        .flat_map(|b| crate::material_dialog::body_outline(state, rect, b, stroke))
+        .flat_map(|b| crate::material_dialog::body_outline(state, pv, b, stroke))
         .collect()
 }
 

@@ -596,7 +596,14 @@ fn picked_items_are_highlighted_in_the_view() {
     assert!(s.dialog_marks.contains(&axis));
     let view = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(W, H));
     assert_eq!(
-        planora_app::sketch_view::dialog_mark_shapes(&s, view).len(),
+        planora_app::sketch_view::dialog_mark_shapes(
+            &s,
+            &planora_app::view_panes::PaneView {
+                camera: *s.camera(),
+                rect: view
+            }
+        )
+        .len(),
         1,
         "Achse in der Auswahlfarbe"
     );
@@ -611,7 +618,14 @@ fn picked_items_are_highlighted_in_the_view() {
     assert!(spd::deliver(&mut s, vertex.clone()));
     assert!(s.dialog_marks.contains(&vertex));
     assert_eq!(
-        planora_app::sketch_view::dialog_mark_shapes(&s, view).len(),
+        planora_app::sketch_view::dialog_mark_shapes(
+            &s,
+            &planora_app::view_panes::PaneView {
+                camera: *s.camera(),
+                rect: view
+            }
+        )
+        .len(),
         2,
         "Achse und Ecke"
     );

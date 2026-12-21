@@ -1543,3 +1543,31 @@ fn hidden_bodies_do_not_appear_in_the_preview() {
     );
     assert!(matches!(t, Thumb::NoBodies), "{t:?}");
 }
+
+/// Die Vorschau des Projekts nimmt den Start des Dokuments (TP 8 E2 Task 17, Spec §5.7): Ein
+/// Quader 10 × 20 × 30 von oben ist ein Rechteck 1 : 2, das sein umschließendes Rechteck füllt.
+#[test]
+fn the_preview_uses_the_document_home() {
+    let mut s = boxed();
+    s.camera_mut().set_view(planora_render::ViewFace::Top);
+    s.set_home_from_view(true).unwrap();
+    let dir = doc(&s);
+    let img = image(&build(&dir, &key1(), &BuildLimits::default())).clone();
+    let bg = thumb_colors(true).background;
+    let (mut x0, mut y0, mut x1, mut y1, mut n) = (u32::MAX, u32::MAX, 0, 0, 0usize);
+    for y in 0..img.height {
+        for x in 0..img.width {
+            let i = ((y * img.width + x) * 4) as usize;
+            if img.rgba[i..i + 4] != bg[..] {
+                (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+                n += 1;
+            }
+        }
+    }
+    let (w, h) = (f64::from(x1 - x0 + 1), f64::from(y1 - y0 + 1));
+    assert!((h / w - 2.0).abs() < 0.05, "{w} × {h}");
+    assert!(n as f64 / (w * h) > 0.97, "{n} von {w} × {h}");
+    // Ohne Start: der bisherige Startblick, kein Rechteck.
+    let plain = image(&build(&doc(&boxed()), &key1(), &BuildLimits::default())).clone();
+    assert_ne!(plain.rgba, img.rgba);
+}

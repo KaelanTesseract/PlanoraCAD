@@ -28,7 +28,7 @@ const SCREEN: egui::Rect =
 
 fn with_box() -> AppState {
     let mut s = AppState::new();
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
     s.create_box(DVec3::new(40.0, 20.0, 10.0)).unwrap();
     s
 }
@@ -72,17 +72,17 @@ fn box_points() -> Vec<DVec3> {
 
 /// Bildschirmort eines Weltpunkts in der Ansicht `VIEW`.
 fn screen_of(s: &AppState, p: DVec3) -> Vec2 {
-    let clip = s.camera.view_proj() * p.as_vec3().extend(1.0);
+    let clip = s.camera().view_proj() * p.as_vec3().extend(1.0);
     let ndc = clip.truncate() / clip.w;
     Vec2::new((ndc.x + 1.0) * 0.5 * VIEW.x, (1.0 - ndc.y) * 0.5 * VIEW.y)
 }
 
 /// Blick fast senkrecht von oben auf die Mitte des Quaders.
 fn look_from_above(s: &mut AppState) {
-    s.camera.target = Vec3::new(20.0, 10.0, 5.0);
-    s.camera.distance = 150.0;
-    s.camera.yaw = 0.3;
-    s.camera.pitch = 1.3;
+    s.camera_mut().target = Vec3::new(20.0, 10.0, 5.0);
+    s.camera_mut().distance = 150.0;
+    s.camera_mut().set_yaw(0.3);
+    s.camera_mut().set_pitch(1.3);
 }
 
 #[test]
@@ -166,8 +166,8 @@ fn hidden_side_is_not_pickable() {
     );
 
     // Etwas schräger, damit Kanten und Ecken der Oberseite frei liegen.
-    s.camera.pitch = 0.6;
-    s.camera.yaw = -0.5;
+    s.camera_mut().set_pitch(0.6);
+    s.camera_mut().set_yaw(-0.5);
     let edge_at = screen_of(&s, DVec3::new(20.0, 0.0, 10.0));
     let corner_at = screen_of(&s, DVec3::new(40.0, 0.0, 10.0));
     let Some(edge) = s.pick_with(edge_at, VIEW, PickFilter::EDGES) else {
@@ -514,7 +514,7 @@ fn preview_body_of_a_command_is_cut() {
 #[test]
 fn sketches_and_planes_are_not_cut() {
     let mut s = with_box();
-    s.camera.set_iso_view();
+    s.camera_mut().set_iso_view();
     s.add_plane(PlaneDef::Offset {
         base: PlaneBase::Standard(StandardPlane::XY),
         distance: 8.0,
@@ -522,12 +522,12 @@ fn sketches_and_planes_are_not_cut() {
     })
     .unwrap();
     let mut before = Vec::new();
-    sketch_view::plane_strokes(&s, &stroke_view(&s, SCREEN, 1.0), &mut before);
+    sketch_view::plane_strokes(&s, &stroke_view(s.camera(), SCREEN, 1.0), &mut before);
     assert!(!before.is_empty());
     s.document.add_section(std_section(StandardPlane::XY, 5.0));
     assert!(s.active_section().is_some());
     let mut after = Vec::new();
-    sketch_view::plane_strokes(&s, &stroke_view(&s, SCREEN, 1.0), &mut after);
+    sketch_view::plane_strokes(&s, &stroke_view(s.camera(), SCREEN, 1.0), &mut after);
     assert_eq!(format!("{before:?}"), format!("{after:?}"));
 }
 

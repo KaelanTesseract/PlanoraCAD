@@ -100,10 +100,27 @@ fn body_fraction(img: &planora_app::thumbnail::Image, bg: [u8; 4]) -> f64 {
 
 /// Blickrichtung zum Betrachter (wie `OrbitCamera::eye` ohne Abstand).
 fn eye_dir() -> DVec3 {
-    let v = ThumbView::start();
-    let (sp, cp) = (v.pitch as f64).sin_cos();
-    let (sy, cy) = (v.yaw as f64).sin_cos();
-    DVec3::new(cp * cy, cp * sy, sp)
+    start_axis(DVec3::Z)
+}
+
+/// Achse `a` der Kamera des Startblicks (X rechts, Y oben, Z zum Betrachter) in der Welt.
+fn start_axis(a: DVec3) -> DVec3 {
+    let q = ThumbView::start().rotation;
+    let q = planora_math::DQuat::from_xyzw(
+        f64::from(q.x),
+        f64::from(q.y),
+        f64::from(q.z),
+        f64::from(q.w),
+    )
+    .normalize();
+    q * a
+}
+
+/// Blick entlang −x (Kamera auf der +x-Seite, waagerecht): Bild-x = Welt-y, Bild-y = −Welt-z.
+fn along_neg_x() -> ThumbView {
+    ThumbView {
+        rotation: OrbitCamera::from_yaw_pitch(glam::Vec3::ZERO, 1.0, 0.0, 0.0).rotation(),
+    }
 }
 
 #[test]
@@ -371,8 +388,7 @@ fn the_view_is_the_start_view_of_the_main_window() {
     assert_eq!(
         ThumbView::start(),
         ThumbView {
-            yaw: OrbitCamera::default().yaw,
-            pitch: OrbitCamera::default().pitch
+            rotation: OrbitCamera::default().rotation()
         }
     );
 }
@@ -449,8 +465,7 @@ fn degenerate_and_non_finite_input_does_not_panic() {
     }
     // Nicht endliche Blickwinkel.
     let odd = ThumbView {
-        yaw: f32::NAN,
-        pitch: f32::INFINITY,
+        rotation: glam::Quat::from_xyzw(f32::NAN, f32::INFINITY, 0.0, 1.0),
     };
     let img = render(&[&plain], odd, &c, W, H);
     assert_eq!(img.rgba.len(), 496 * 280 * 4);
@@ -581,8 +596,7 @@ fn frame(h: f64) -> Mesh {
 
 /// Rechts- und Oben-Richtung des Startblicks in Weltkoordinaten (Bildebene).
 fn screen_axes() -> (DVec3, DVec3) {
-    let yaw = f64::from(start().yaw);
-    let right = DVec3::new(-yaw.sin(), yaw.cos(), 0.0);
+    let right = start_axis(DVec3::X);
     (right, eye_dir().cross(right))
 }
 
@@ -719,12 +733,9 @@ fn crack_colors() -> ThumbColors {
 fn no_cracks_between_neighbouring_triangles() {
     let c = crack_colors();
     // 1) Gitter, dessen Ecken und Kanten genau auf Abtastmitten liegen: Blick entlang −x
-    //    (yaw = pitch = 0, Bild-x = Welt-y, Bild-y = −Welt-z) und Maßstab genau 0,25 px je
+    //    (`along_neg_x`, Bild-x = Welt-y, Bild-y = −Welt-z) und Maßstab genau 0,25 px je
     //    Einheit (Ausdehnung = 4 × halbe nutzbare Breite). Ungerade Koordinaten → Abtastmitten.
-    let view = ThumbView {
-        yaw: 0.0,
-        pitch: 0.0,
-    };
+    let view = along_neg_x();
     let margin = f64::from(MARGIN) * 100.0;
     let hi = (100.0 - 2.0 * margin) / 2.0 * 4.0;
     let mut pos = vec![DVec3::new(0.0, -hi, -hi), DVec3::new(0.0, hi, hi)];
@@ -929,10 +940,7 @@ fn render_cost_of_a_known_triangle() {
     // Blick entlang −x, Bild 100 × 100, Rand 8 px: Das Dreieck füllt 84 × 84 px, also 168
     // Abtastzeilen, und deckt halb so viele Abtastpunkte wie sein Rechteck (168² / 2 = 14 112).
     // Kosten = Zeilen + Abtastpunkte / 10 = 168 + 1411.
-    let view = ThumbView {
-        yaw: 0.0,
-        pitch: 0.0,
-    };
+    let view = along_neg_x();
     let t = mesh(
         vec![
             DVec3::new(0.0, -1.0, -1.0),
@@ -994,4 +1002,55 @@ fn render_cost_flags_the_pathological_cases_and_the_budget_is_fast() {
     assert!(body_fraction(&img, c.background) > 0.005);
     assert!(ms_ball < 10_000, "{ms_ball} ms");
     assert!(ms_fit < 10_000, "{ms_fit} ms");
+}
+
+/// Start des Dokuments (TP 8 E2 Task 17): Mit einem Start „Oben“ zeigt die Miniatur den Würfel
+/// von oben, also ein Quadrat, das sein umschließendes Rechteck ganz füllt; ohne Start der
+/// bisherige Startblick (Sechseck).
+#[test]
+fn thumb_uses_document_home() {
+    use planora_feature::{CameraMode, HomeView, ViewCam};
+    let c = colors();
+    let bg = render(&[], start(), &c, W, H).rgba[..4].to_vec();
+    let mut top = OrbitCamera::default();
+    top.set_view(planora_render::ViewFace::Top);
+    let q = top.rotation();
+    let home = HomeView {
+        cam: ViewCam {
+            target: DVec3::ZERO,
+            distance: 100.0,
+            rotation: planora_math::DQuat::from_xyzw(
+                f64::from(q.x),
+                f64::from(q.y),
+                f64::from(q.z),
+                f64::from(q.w),
+            )
+            .normalize(),
+            mode: CameraMode::Perspective,
+        },
+        fit: true,
+    };
+    // Ausdehnung der Silhouette und Anteil der Körperpixel daran.
+    let silhouette = |view: ThumbView| {
+        let img = render(&[&cube(DVec3::ZERO, 10.0)], view, &c, W, H);
+        let (mut x0, mut y0, mut x1, mut y1, mut n) = (u32::MAX, u32::MAX, 0, 0, 0usize);
+        for y in 0..img.height {
+            for x in 0..img.width {
+                let i = ((y * img.width + x) * 4) as usize;
+                if img.rgba[i..i + 4] != bg[..] {
+                    (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+                    n += 1;
+                }
+            }
+        }
+        let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
+        (w, h, n as f64 / f64::from(w * h))
+    };
+    let (w, h, fill) = silhouette(ThumbView::from_home(Some(&home)));
+    assert!(w.abs_diff(h) <= 2, "{w} × {h}");
+    assert!(fill > 0.97, "{fill}");
+    // Ohne Start: der bisherige Startblick, kein Quadrat.
+    assert_eq!(ThumbView::from_home(None), start());
+    let (w, h, fill) = silhouette(ThumbView::from_home(None));
+    assert!(w.abs_diff(h) > 2 || fill < 0.9, "{w} × {h}, {fill}");
 }

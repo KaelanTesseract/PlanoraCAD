@@ -35,10 +35,10 @@ fn set_slice(s: &mut AppState, id: FeatureId, on: bool) {
 
 /// Blick fast senkrecht von oben auf die Mitte des Quaders.
 fn look_from_above(s: &mut AppState) {
-    s.camera.target = Vec3::new(5.0, 10.0, 2.5);
-    s.camera.distance = 100.0;
-    s.camera.yaw = 0.3;
-    s.camera.pitch = 1.3;
+    s.camera_mut().target = Vec3::new(5.0, 10.0, 2.5);
+    s.camera_mut().distance = 100.0;
+    s.camera_mut().set_yaw(0.3);
+    s.camera_mut().set_pitch(1.3);
 }
 
 #[test]
@@ -46,10 +46,13 @@ fn slice_only_while_sketch_open() {
     let mut s = AppState::new();
     let id = box_with_mid_sketch(&mut s);
     set_slice(&mut s, id, true);
-    assert!(s.active_slice().is_none(), "ohne offene Skizze kein Slice");
+    assert!(
+        s.active_slice(s.camera()).is_none(),
+        "ohne offene Skizze kein Slice"
+    );
     s.open_sketch(id).unwrap();
     look_from_above(&mut s);
-    let plane = s.active_slice().expect("offene Skizze mit Haken");
+    let plane = s.active_slice(s.camera()).expect("offene Skizze mit Haken");
     // Ebene z = 2,5, Kamera oben: oben wird geschnitten, unten nicht.
     assert!(slice_cuts(plane, DVec3::new(5.0, 10.0, 4.0)));
     assert!(!slice_cuts(plane, DVec3::new(5.0, 10.0, 1.0)));
@@ -58,22 +61,44 @@ fn slice_only_while_sketch_open() {
         "Ebene selbst bleibt"
     );
     // Kamera unter die Ebene: die Seite wechselt.
-    s.camera.pitch = -1.3;
-    let plane = s.active_slice().unwrap();
+    s.camera_mut().set_pitch(-1.3);
+    let plane = s.active_slice(s.camera()).unwrap();
     assert!(slice_cuts(plane, DVec3::new(5.0, 10.0, 1.0)));
     s.close_sketch();
-    assert!(s.active_slice().is_none(), "nach dem Beenden kein Slice");
+    assert!(
+        s.active_slice(s.camera()).is_none(),
+        "nach dem Beenden kein Slice"
+    );
     assert!(
         s.document.sketch_display(id).slice,
         "Haken bleibt an der Skizze"
     );
     s.open_sketch(id).unwrap();
     assert!(
-        s.active_slice().is_some(),
+        s.active_slice(s.camera()).is_some(),
         "wirkt beim nächsten Öffnen wieder"
     );
     set_slice(&mut s, id, false);
-    assert!(s.active_slice().is_none(), "Haken aus");
+    assert!(s.active_slice(s.camera()).is_none(), "Haken aus");
+}
+
+/// TP 8 Etappe 2 Task 8: Parallel entscheidet die Blickrichtung über die Seite, nicht das
+/// virtuelle Auge. Hier liegt das Auge unter der Ebene, die Kamera blickt aber von oben auf sie:
+/// geschnitten wird oben.
+#[test]
+fn ortho_slice_side_follows_view_direction() {
+    let mut s = AppState::new();
+    let id = box_with_mid_sketch(&mut s);
+    set_slice(&mut s, id, true);
+    s.open_sketch(id).unwrap();
+    look_from_above(&mut s);
+    let cam = s.camera_mut();
+    cam.projection = planora_render::Projection::Orthographic;
+    cam.target = Vec3::new(5.0, 10.0, 2.5) - cam.back() * (1.5 * cam.distance);
+    assert!(s.camera().eye().z < 2.5, "Auge unter der Ebene");
+    let plane = s.active_slice(s.camera()).unwrap();
+    assert!(slice_cuts(plane, DVec3::new(5.0, 10.0, 4.0)));
+    assert!(!slice_cuts(plane, DVec3::new(5.0, 10.0, 1.0)));
 }
 
 #[test]
@@ -121,7 +146,7 @@ fn slice_toggle_is_one_undo_step() {
         "Befehl schaltet ein"
     );
     assert_eq!(tab.history().undo_len(), steps + 1, "genau ein Schritt");
-    assert!(tab.state.active_slice().is_some());
+    assert!(tab.state.active_slice(tab.state.camera()).is_some());
     // Wieder aus: zurück zur Vorgabe, wieder genau ein Schritt; dann wieder an.
     commands::run_action(&mut w, Action::SketchSlice);
     w.observe_history(false);
@@ -161,7 +186,7 @@ fn edge_where(
 
 /// Bildpunkt eines Weltpunkts.
 fn screen(s: &AppState, p: DVec3) -> Vec2 {
-    s.camera.project(p.as_vec3(), VIEW).expect("im Bild")
+    s.camera().project(p.as_vec3(), VIEW).expect("im Bild")
 }
 
 /// Quader von (fast) senkrecht oben auf `target` mit Slice: obere und untere Kanten liegen im
@@ -171,8 +196,8 @@ fn steep_sliced(target: Vec3) -> AppState {
     let id = box_with_mid_sketch(&mut s);
     s.open_sketch(id).unwrap();
     look_from_above(&mut s);
-    s.camera.pitch = 1.55;
-    s.camera.target = target;
+    s.camera_mut().set_pitch(1.55);
+    s.camera_mut().target = target;
     set_slice(&mut s, id, true);
     s
 }
@@ -226,7 +251,7 @@ fn pick_ignores_the_sliced_part_of_an_edge() {
     let id = box_with_mid_sketch(&mut s);
     s.open_sketch(id).unwrap();
     look_from_above(&mut s);
-    s.camera.pitch = 0.5;
+    s.camera_mut().set_pitch(0.5);
     set_slice(&mut s, id, true);
     // Senkrechte Kante vorn bei (10, 20): unten sichtbar, oben weggeschnitten.
     let upright = edge_where(&s, |p| {

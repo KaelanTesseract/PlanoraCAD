@@ -277,3 +277,207 @@ fn dimmed_style_keeps_edge_colors() {
     };
     assert_eq!(style.dimmed().edges, vec![(e, SHARP_EDGE_COLOR)]);
 }
+
+/// Farbe jeder Kante des Körpers in `scene`, in der Reihenfolge von `mesh.edge_lines` (ein
+/// Streckenzug hat je Teilstrecke zwei Eckpunkte; alle einer Kante tragen dieselbe Farbe).
+fn all_edge_colors(scene: &SceneData, mesh: &Mesh) -> Vec<(Id<Edge>, [f32; 4])> {
+    let mut at = 0;
+    mesh.edge_lines
+        .iter()
+        .map(|line| {
+            let n = (line.points.len() - 1) * 2;
+            let color = scene.line_vertices[at].color;
+            assert!(
+                scene.line_vertices[at..at + n]
+                    .iter()
+                    .all(|v| v.color == color),
+                "eine Kante, eine Farbe"
+            );
+            at += n;
+            (line.edge, color)
+        })
+        .collect()
+}
+
+/// Die ebene Fläche, deren Netznormalen alle `n` sind.
+fn face_facing(mesh: &Mesh, n: DVec3) -> Id<Face> {
+    mesh.face_ranges
+        .iter()
+        .find(|r| {
+            let start = r.first_index as usize;
+            mesh.indices[start..start + r.index_count as usize]
+                .iter()
+                .all(|&i| mesh.normals[i as usize].distance(n) < 1e-6)
+        })
+        .expect("Fläche mit dieser Normale")
+        .face
+}
+
+/// Zylinder mit Fläche: Kreis vom Radius 5, an `x = 3` abgeflacht, Höhe 10 (D-Profil). Flächen:
+/// ebene Seite (+x), Mantel, Deckel, Boden; Kanten: 2 Geraden und 2 Bögen oben/unten, 2 senkrechte.
+fn d_mesh() -> Mesh {
+    use planora_kernel::{Profile, ProfileLoop, Segment};
+    let (r, d) = (5.0f64, 3.0f64);
+    let h = (r * r - d * d).sqrt();
+    let a = h.atan2(d);
+    let outer = ProfileLoop {
+        start: planora_math::DVec2::new(d, -h),
+        segments: vec![
+            Segment::Line {
+                to: planora_math::DVec2::new(d, h),
+            },
+            Segment::Arc {
+                center: planora_math::DVec2::ZERO,
+                sweep: std::f64::consts::TAU - 2.0 * a,
+            },
+        ],
+    };
+    let solid = AnalyticKernel::default()
+        .extrude(
+            &Profile {
+                outer,
+                holes: vec![],
+            },
+            &planora_math::Frame::WORLD,
+            10.0,
+        )
+        .unwrap();
+    tessellate(&solid, &TessellationOptions::default()).unwrap()
+}
+
+fn scene_of(mesh: &Mesh, hl: &Highlight, wireframe: bool) -> SceneData {
+    planora_render::build_scene_view(&[mesh], hl, &[], &[], &Palette::dark(), wireframe)
+}
+
+fn hover(face: Id<Face>) -> Highlight {
+    Highlight::single(Some(Pick::Face(FaceRef { body: 0, face })), None)
+}
+
+/// Kanten in `color`, nach Art: (gerade, gebogen).
+fn count(mesh: &Mesh, colors: &[(Id<Edge>, [f32; 4])], color: [f32; 4]) -> (usize, usize) {
+    let mut n = (0, 0);
+    for (edge, c) in colors.iter().filter(|(_, c)| *c == color) {
+        let _ = c;
+        let line = mesh.edge_lines.iter().find(|l| l.edge == *edge).unwrap();
+        if line.points.len() > 2 {
+            n.1 += 1;
+        } else {
+            n.0 += 1;
+        }
+    }
+    n
+}
+
+#[test]
+fn wireframe_hover_face_colors_its_edges() {
+    let mesh = box_mesh();
+    let palette = Palette::dark();
+    let top = face_facing(&mesh, DVec3::Z);
+    let hl = hover(top);
+    let colors = all_edge_colors(&scene_of(&mesh, &hl, true), &mesh);
+    assert_eq!(colors.len(), 12);
+    assert_eq!(
+        count(&mesh, &colors, palette.edge_hover),
+        (4, 0),
+        "vier Kanten"
+    );
+    assert_eq!(count(&mesh, &colors, palette.edge_base), (8, 0));
+    // Die Kanten der Deckfläche liegen alle auf z = 4.
+    for (edge, color) in &colors {
+        let line = mesh.edge_lines.iter().find(|l| l.edge == *edge).unwrap();
+        let up = line.points.iter().all(|p| (p.z - 4.0).abs() < 1e-9);
+        assert_eq!(*color == palette.edge_hover, up);
+    }
+    // Ohne Drahtgitter bleiben die Kanten, wie sie waren: die Fläche selbst leuchtet.
+    let shaded = all_edge_colors(&scene_of(&mesh, &hl, false), &mesh);
+    assert!(shaded.iter().all(|(_, c)| *c == palette.edge_base));
+}
+
+#[test]
+fn wireframe_selected_face_beats_hover_on_shared_edge() {
+    let mesh = box_mesh();
+    let palette = Palette::dark();
+    let (top, right) = (face_facing(&mesh, DVec3::Z), face_facing(&mesh, DVec3::X));
+    let hl = Highlight {
+        hover: Some(Pick::Face(FaceRef {
+            body: 0,
+            face: right,
+        })),
+        selected: [Pick::Face(FaceRef { body: 0, face: top })].into(),
+        previews: Default::default(),
+    };
+    let colors = all_edge_colors(&scene_of(&mesh, &hl, true), &mesh);
+    // Deckfläche 4 gewählt, rechte Fläche 4 überfahren, die gemeinsame Kante gewählt.
+    assert_eq!(count(&mesh, &colors, palette.edge_selected), (4, 0));
+    assert_eq!(count(&mesh, &colors, palette.edge_hover), (3, 0));
+    assert_eq!(count(&mesh, &colors, palette.edge_base), (5, 0));
+}
+
+#[test]
+fn wireframe_whole_body_colors_all_its_edges() {
+    let mesh = box_mesh();
+    let palette = Palette::dark();
+    let hl = Highlight::single(Some(Pick::Body(0)), None);
+    let colors = all_edge_colors(&scene_of(&mesh, &hl, true), &mesh);
+    assert_eq!(colors.len(), 12);
+    assert!(colors.iter().all(|(_, c)| *c == palette.edge_hover));
+    let sel = Highlight::single(None, Some(Pick::Body(0)));
+    let colors = all_edge_colors(&scene_of(&mesh, &sel, true), &mesh);
+    assert!(colors.iter().all(|(_, c)| *c == palette.edge_selected));
+}
+
+#[test]
+fn wireframe_flat_face_does_not_light_the_neighbouring_arcs() {
+    let mesh = d_mesh();
+    let palette = Palette::dark();
+    let flat = face_facing(&mesh, DVec3::X);
+    let colors = all_edge_colors(&scene_of(&mesh, &hover(flat), true), &mesh);
+    // Die Ebene hat zwei Geraden (oben, unten) und zwei senkrechte Kanten, keinen Bogen; die
+    // Bögen enden zwar an ihren Ecken, gehören aber nicht zu ihr.
+    assert_eq!(count(&mesh, &colors, palette.edge_hover), (4, 0));
+    assert_eq!(
+        count(&mesh, &colors, palette.edge_base),
+        (0, 2),
+        "nur die zwei Bögen bleiben"
+    );
+}
+
+#[test]
+fn wireframe_curved_face_lights_only_its_own_edges() {
+    let mesh = d_mesh();
+    let palette = Palette::dark();
+    let curved = mesh
+        .face_ranges
+        .iter()
+        .map(|r| r.face)
+        .find(|f| {
+            *f != face_facing(&mesh, DVec3::X)
+                && *f != face_facing(&mesh, DVec3::Z)
+                && *f != face_facing(&mesh, -DVec3::Z)
+        })
+        .unwrap();
+    let colors = all_edge_colors(&scene_of(&mesh, &hover(curved), true), &mesh);
+    // Der Mantel: Bogen oben, Bogen unten und die zwei senkrechten Kanten zur ebenen Seite; die
+    // Geraden oben und unten gehören nur zur Ebene bzw. den Deckeln.
+    assert_eq!(count(&mesh, &colors, palette.edge_hover), (2, 2));
+    assert_eq!(count(&mesh, &colors, palette.edge_base), (2, 0));
+}
+
+#[test]
+fn wireframe_closed_circle_belongs_to_its_two_faces_only() {
+    let solid = AnalyticKernel::default().make_cylinder(5.0, 10.0).unwrap();
+    let mesh = tessellate(&solid, &TessellationOptions::default()).unwrap();
+    let palette = Palette::dark();
+    let top = face_facing(&mesh, DVec3::Z);
+    let colors = all_edge_colors(&scene_of(&mesh, &hover(top), true), &mesh);
+    // Der Deckel hat nur den oberen Kreis; die Naht und der untere Kreis bleiben, obwohl ihre
+    // Punkte im Netz des Mantels liegen.
+    assert_eq!(count(&mesh, &colors, palette.edge_hover), (0, 1));
+    assert_eq!(
+        colors
+            .iter()
+            .filter(|(_, c)| *c == palette.edge_base)
+            .count(),
+        colors.len() - 1
+    );
+}

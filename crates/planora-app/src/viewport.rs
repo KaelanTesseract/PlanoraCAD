@@ -47,8 +47,12 @@ const LABEL_MIN_SIZE: f32 = 9.0;
 const LABEL_MAX_SIZE: f32 = 20.0;
 /// Bewegung in Bildpunkten, ab der ein Zug auf dem Würfel die Ansicht dreht (darunter ein Klick).
 const CUBE_DRAG_THRESHOLD: f32 = 4.0;
+
+/// Mausgesten der Tastenbelegung, die Ansicht und Würfel als Ziehen auswerten (Schwenken,
+/// Drehen); das Zoomen läuft über das Rad.
+const NAV_DRAGS: &[Action] = &[Action::ViewPan, Action::ViewOrbit];
 /// Abweichung in Grad, bis zu der eine Blickrichtung als Ansicht eines Bereichs gilt.
-const REGION_TOLERANCE_DEG: f32 = 2.0;
+pub(crate) const REGION_TOLERANCE_DEG: f32 = 2.0;
 
 /// Farben der 3D-Szene im Graphit-Theme: Bodenraster (`viewport_grid`), Achsen und Auswahl aus
 /// der Palette, damit sie zum Hintergrund `bg_viewport` passen. Auswahl der Flächen in
@@ -79,13 +83,15 @@ pub fn render_palette(dark: bool) -> Palette {
 }
 
 /// Ansicht für die Skizzenlinien der GPU ([`planora_render::push_stroke`]) im Viewport `rect`
-/// (logische Punkte) bei `ppp` Pixeln je Punkt, mit der Kamera von `state`.
-pub fn stroke_view(state: &AppState, rect: Rect, ppp: f32) -> planora_render::StrokeView {
+/// (logische Punkte) bei `ppp` Pixeln je Punkt, mit der Kamera `cam` des Fensters.
+pub fn stroke_view(cam: &OrbitCamera, rect: Rect, ppp: f32) -> planora_render::StrokeView {
     planora_render::StrokeView {
-        view_proj: state.camera.view_proj(),
+        view_proj: cam.view_proj(),
         size_px: Vec2::new(rect.width() * ppp, rect.height() * ppp),
         depth_bias: planora_render::STROKE_DEPTH_BIAS,
         pixels_per_point: ppp,
+        // Parallel ist die Tiefe linear: eigener Versatz (TP 8 Etappe 2 Task 8).
+        ortho_bias: planora_render::ortho_stroke_bias(cam, planora_render::STROKE_DEPTH_BIAS),
     }
 }
 
@@ -93,10 +99,9 @@ pub fn stroke_view(state: &AppState, rect: Rect, ppp: f32) -> planora_render::St
 /// dort die Skizze in ihrer Ebene ([`sketch_view::sketch_grid_lines`]). Eine Achse, die fast auf
 /// den Betrachter zeigt, entfällt dort: Perspektivisch liefe sie sonst als lange Linie vom Ursprung
 /// quer durchs Bild und sähe aus wie Geometrie der Skizze.
-pub fn scene_lines(state: &AppState) -> Vec<LineVertex> {
-    let cam = &state.camera;
+pub fn scene_lines(state: &AppState, cam: &OrbitCamera) -> Vec<LineVertex> {
     if state.sketch_session.is_some() {
-        let view = (cam.eye() - cam.target).normalize_or_zero();
+        let view = cam.back();
         axis_lines(cam.target, cam.distance, &state.palette())
             .as_chunks::<2>()
             .0
@@ -445,8 +450,89 @@ fn paint_cube(
     );
 }
 
-fn cube_drag_id() -> egui::Id {
-    egui::Id::unique("planora-view-cube-dragged")
+/// Inhalt des Würfelmenüs (wie Fusion): „Start“, die Kameraart des Fensters `pane`, Start des
+/// Dokuments festlegen (Einpassen / Fester Abstand) und zurücksetzen, Vorne/Oben aus der aktuellen
+/// Ansicht festlegen und Vorne zurücksetzen. Die ändernden Einträge sind auf einer alten Version
+/// gesperrt; Fehler stehen in der Statuszeile.
+pub fn cube_menu(ui: &mut egui::Ui, state: &mut AppState, pane: usize) {
+    use crate::named_views::FrontOrTop;
+    use planora_feature::CameraMode;
+    use planora_i18n::tr;
+    if ui.button(tr!("cube-menu-home")).clicked() {
+        state.go_home();
+        ui.close();
+    }
+    ui.separator();
+    let current = state.panes().panes()[pane].mode;
+    for (mode, text) in [
+        (CameraMode::Orthographic, tr!("camera-orthographic")),
+        (CameraMode::Perspective, tr!("camera-perspective")),
+        (
+            CameraMode::PerspectiveOrthoFaces,
+            tr!("camera-perspective-ortho-faces"),
+        ),
+    ] {
+        if ui.radio(current == mode, text).clicked() {
+            state.set_camera_mode(mode);
+            ui.close();
+        }
+    }
+    ui.separator();
+    // Gesperrt wie die Befehle selbst (alte Version, Schritt in Bearbeitung).
+    let editable = state.view_edit_lock().is_none();
+    let views = state.document.named_views();
+    let (has_home, has_front) = (views.home.is_some(), views.front_frame.is_some());
+    ui.add_enabled_ui(editable, |ui| {
+        ui.menu_button(tr!("cube-menu-set-home"), |ui| {
+            for (fit, text) in [
+                (true, tr!("cube-menu-home-fit")),
+                (false, tr!("cube-menu-home-fixed")),
+            ] {
+                if ui.button(text).clicked() {
+                    let _ = state.set_home_from_view(fit);
+                    ui.close();
+                }
+            }
+        });
+    });
+    if ui
+        .add_enabled(
+            editable && has_home,
+            egui::Button::new(tr!("cube-menu-reset-home")),
+        )
+        .clicked()
+    {
+        let _ = state.reset_home();
+        ui.close();
+    }
+    ui.separator();
+    for (which, text) in [
+        (FrontOrTop::Front, tr!("cube-menu-set-front")),
+        (FrontOrTop::Top, tr!("cube-menu-set-top")),
+    ] {
+        if ui.add_enabled(editable, egui::Button::new(text)).clicked() {
+            let _ = state.set_front_from_view(which);
+            ui.close();
+        }
+    }
+    if ui
+        .add_enabled(
+            editable && has_front,
+            egui::Button::new(tr!("cube-menu-reset-front")),
+        )
+        .clicked()
+    {
+        let _ = state.reset_front();
+        ui.close();
+    }
+}
+
+/// Merker des Zugs am Würfel des Fensters `pane` (das erste behält den der Einzelansicht).
+fn cube_drag_id(pane: usize) -> egui::Id {
+    match pane {
+        0 => egui::Id::unique("planora-view-cube-dragged"),
+        _ => egui::Id::unique(("planora-view-cube-dragged", pane)),
+    }
 }
 
 /// Hat die Primärtaste auf dem Würfel gedrückt gehalten und der Zeiger sich dabei mehr als
@@ -454,10 +540,10 @@ fn cube_drag_id() -> egui::Id {
 /// wenn der Zeiger zurückkehrt) und ist im Bild des Loslassens noch wahr, damit der Zug nicht als
 /// Klick zählt; danach wird es zurückgesetzt. Die Schwelle ist kleiner als die von egui (6 px),
 /// deshalb wird sie hier selbst geprüft statt über `Response::dragged`.
-fn cube_drag_active(ui: &egui::Ui, response: &egui::Response) -> bool {
+fn cube_drag_active(ui: &egui::Ui, response: &egui::Response, pane: usize) -> bool {
     let ctx = ui.ctx();
     let mut active = ctx
-        .data(|d| d.get_temp::<bool>(cube_drag_id()))
+        .data(|d| d.get_temp::<bool>(cube_drag_id(pane)))
         .unwrap_or(false);
     // Ein Rest aus einem früheren Zug (z. B. nach übersprungenen Bildern) gilt nicht: ohne Druck
     // auf dem Würfel (und ohne Loslassen in diesem Bild) ist nichts mehr gezogen.
@@ -476,7 +562,7 @@ fn cube_drag_active(ui: &egui::Ui, response: &egui::Response) -> bool {
             )
         });
     }
-    ctx.data_mut(|d| d.insert_temp(cube_drag_id(), active && held));
+    ctx.data_mut(|d| d.insert_temp(cube_drag_id(pane), active && held));
     active
 }
 
@@ -501,16 +587,21 @@ pub fn region_point(camera: &OrbitCamera, cube: Rect, region: CubeRegion) -> Opt
 /// setzt bei Versatz 0 das sichtbare Seitenverhältnis zurück. Nach jedem fremden
 /// `set_viewport` (Skizzen-Overlay) erneut aufrufen. `free` = `None`: kein Versatz.
 fn fit_camera(state: &mut AppState, rect: Rect, free: Option<Rect>) {
-    state.camera.set_viewport(rect.width(), rect.height());
+    fit_pane_camera(state.camera_mut(), rect, free);
+}
+
+/// Wie [`fit_camera`] für die Kamera `camera` eines Fensters mit dem Rechteck `rect`.
+pub(crate) fn fit_pane_camera(camera: &mut OrbitCamera, rect: Rect, free: Option<Rect>) {
+    camera.set_viewport(rect.width(), rect.height());
     match free {
-        Some(f) => state.camera.set_visible(
+        Some(f) => camera.set_visible(
             Vec2::new(rect.width(), rect.height()),
             (
                 Vec2::new(f.min.x - rect.min.x, f.min.y - rect.min.y),
                 Vec2::new(f.width(), f.height()),
             ),
         ),
-        None => state.camera.clear_visible(),
+        None => camera.clear_visible(),
     }
 }
 
@@ -746,11 +837,11 @@ pub fn typing_for_history(ctx: &egui::Context) -> bool {
 
 /// Profil der Skizze aus `state.profile_pick` unter dem Bildschirmpunkt `p` der Ansicht `rect`:
 /// Sehstrahl ∩ Skizzenebene, dann [`planora_sketch::ExtractedProfiles::profile_at`].
-pub fn profile_under(state: &AppState, rect: Rect, p: Pos2) -> Option<usize> {
+pub fn profile_under(state: &AppState, cam: &OrbitCamera, rect: Rect, p: Pos2) -> Option<usize> {
     let pick = state.profile_pick.as_ref()?;
     let sk = state.document.sketch_of(pick.sketch)?;
     let at = sketch_view::screen_to_sketch(
-        &state.camera,
+        cam,
         sk.frame(),
         Vec2::new(rect.width(), rect.height()),
         Vec2::new(p.x - rect.left(), p.y - rect.top()),
@@ -764,13 +855,21 @@ pub fn profile_under(state: &AppState, rect: Rect, p: Pos2) -> Option<usize> {
 /// nächste.
 pub fn model_profile_under(
     state: &AppState,
+    cam: &OrbitCamera,
     rect: Rect,
     p: Pos2,
 ) -> Option<crate::state::ProfileHover> {
     let pick = state.model_pick.as_ref()?;
     let open = state.open_sketch_id();
-    let eye = state.camera.eye();
-    let eye = planora_math::DVec3::new(eye.x as f64, eye.y as f64, eye.z as f64);
+    let size = Vec2::new(rect.width(), rect.height());
+    let local = Vec2::new(p.x - rect.left(), p.y - rect.top());
+    // Der Sehstrahl durch `p` (beide Projektionen): das der Kamera nächste Profil hat die
+    // kleinste Strahllänge; parallel liegt der Ursprung weit hinter dem virtuellen Auge.
+    let (origin, dir) = cam.ray(Vec2::new(
+        2.0 * local.x / size.x - 1.0,
+        1.0 - 2.0 * local.y / size.y,
+    ));
+    let (origin, dir) = (origin.as_dvec3(), dir.as_dvec3());
     let mut best: Option<(f64, crate::state::ProfileHover)> = None;
     for (id, _) in state.sketch_features() {
         if open == Some(id) || state.is_feature_hidden(id) {
@@ -779,18 +878,13 @@ pub fn model_profile_under(
         let Some(sk) = state.document.sketch_of(id) else {
             continue;
         };
-        let Some(at) = sketch_view::screen_to_sketch(
-            &state.camera,
-            sk.frame(),
-            Vec2::new(rect.width(), rect.height()),
-            Vec2::new(p.x - rect.left(), p.y - rect.top()),
-        ) else {
+        let Some(at) = sketch_view::screen_to_sketch(cam, sk.frame(), size, local) else {
             continue;
         };
         let Some(index) = pick.profiles_of(id, sk).profile_at(at) else {
             continue;
         };
-        let dist = (sk.frame().point(at.x, at.y, 0.0) - eye).length();
+        let dist = (sk.frame().point(at.x, at.y, 0.0) - origin).dot(dir);
         if best.as_ref().is_none_or(|(d, _)| dist < *d) {
             best = Some((dist, crate::state::ProfileHover { sketch: id, index }));
         }
@@ -813,7 +907,7 @@ fn model_pick_input(ui: &egui::Ui, rect: Rect, state: &mut AppState, response: &
             state.set_hover(None);
             let hit = response
                 .hover_pos()
-                .and_then(|p| model_profile_under(state, rect, p));
+                .and_then(|p| model_profile_under(state, state.camera(), rect, p));
             if let Some(pick) = state.model_pick.as_mut() {
                 pick.hover = hit;
             }
@@ -910,17 +1004,33 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
 /// Bereich; über einem Feld meldet egui die Ansicht nicht als „hovered“, ein dort begonnenes
 /// Ziehen oder ein Klick erreicht sie also nicht. Ein in der Ansicht begonnenes Ziehen läuft
 /// über Felder weiter.
+///
+/// Mit vier Fenstern (Spec §5.8) teilt sich die Fläche 2×2; jedes Fenster zeichnet mit seiner
+/// Kamera und hat Würfel und Home-Knopf in seiner Schnittmenge mit `free`. Ein Druck oder das Rad
+/// in einem Fenster macht es aktiv; Navigation, Klicks, Dialoge (auch ihr Hover), Griffe und
+/// Skizze rechnen im aktiven. Nur der Hover der normalen Auswahl (über einem anderen Fenster mit
+/// dessen Kamera, `select_click_at_in`) und das Ziel eines gezogenen Materials oder
+/// Erscheinungsbilds gelten im Fenster unter dem Zeiger.
 pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
+    // Kameraart je Fenster in die Projektion übersetzen, vor Eingabe und Zeichnen.
+    let frame = state.cube_frame();
+    for pane in state.panes_mut().panes_mut() {
+        pane.sync_projection(frame);
+    }
     let sketching = state.sketch_session.is_some();
     let sense = if sketching {
         Sense::hover()
     } else {
         Sense::click_and_drag()
     };
-    let (rect, response) = ui.allocate_exact_size(ui.available_size(), sense);
+    let count = state.panes().panes().len();
+    // Mit mehreren Fenstern nimmt jedes Fenster seine Eingabe selbst (unten); die ganze Fläche
+    // belegt dann nur den Platz.
+    let area_sense = if count > 1 { Sense::hover() } else { sense };
+    let (area, area_response) = ui.allocate_exact_size(ui.available_size(), area_sense);
     // Die Ansicht kann den Fokus haben (Tab), liest aber keinen Text.
-    focus_is_not_typing(ui.ctx(), response.id);
-    if rect.width() < 2.0 || rect.height() < 2.0 {
+    focus_is_not_typing(ui.ctx(), area_response.id);
+    if area.width() < 2.0 || area.height() < 2.0 {
         return;
     }
     // Schwerpunkt-Symbole (10b): aus Körpern und Material neu rechnen; läuft noch eine Rechnung,
@@ -936,16 +1046,36 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(30));
     }
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0.0, theme::viewport_background(state.dark));
+    let painter = ui.painter_at(area);
+    painter.rect_filled(area, 0.0, theme::viewport_background(state.dark));
     // Freies Rechteck auf den Bereich begrenzen; leer oder zu klein zählt als „kein Feld“.
-    let free = free
-        .map(|f| f.intersect(rect))
-        .filter(|f| f.width() >= 1.0 && f.height() >= 1.0);
-    fit_camera(state, rect, free);
+    let free = pane_free(area, free);
+    // Ansichtsfenster (Spec §5.8): ein Rechteck je Fenster (2×2 mit Trennlinien) und dessen
+    // Schnittmenge mit dem freien Rechteck für Bildmitte, Einpassen, Würfel und Home-Knopf.
+    let (rects, frees) = layout_panes(state, area, free, count);
+    // Eingabe je Fenster: Ein Ziehen bleibt bei dem Fenster, in dem es begann (egui hält es an
+    // dessen Antwort). Mit einem Fenster die ganze Fläche wie bisher.
+    let responses: Vec<egui::Response> = if count > 1 {
+        rects
+            .iter()
+            .enumerate()
+            .map(|(i, r)| ui.interact(*r, ui.scope_id().with(("planora-view-pane", i)), sense))
+            .collect()
+    } else {
+        vec![area_response]
+    };
+    // Jeder Druck einer Maustaste und jedes Rad in einem Fenster macht es aktiv, vor der
+    // Auswertung. Ab hier rechnet die Eingabe im aktiven Fenster: `rect`, `free` und `response`
+    // sind seine.
+    let activated_now = activate_pane_under_pointer(ui, state, &responses);
+    let active = state.panes().active_index();
+    let rect = rects.get(active).copied().unwrap_or(area);
+    let area_free = free;
+    let free = frees.get(active).copied().flatten();
+    let response = responses.get(active).unwrap_or(&responses[0]).clone();
     // Neuer Tab oder geladener Stand: einmal in das jetzt bekannte freie Rechteck einpassen. Im
     // Skizzen-Modus bleibt die Skizzenansicht; nachgeholt wird dann nach dem Beenden.
-    if state.fit_pending && free.is_some() && !sketching {
+    if state.fit_pending && area_free.is_some() && !sketching {
         state.frame_all();
         state.fit_pending = false;
     }
@@ -954,43 +1084,71 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     if sketching {
         state.refit_sketch_view();
     }
-    // Platz für die 3D-Szene; sie wird am Ende mit der endgültigen Kamera eingesetzt, damit die
-    // Skizze darüber liegt.
-    let scene_slot = painter.add(Shape::Noop);
-    // Konstruktionsebenen und fertige Skizzen als dünne Linien über der Szene; ihr Platz wird
-    // ebenfalls erst am Ende mit der endgültigen Kamera gefüllt.
-    let sketches_slot = painter.add(Shape::Noop);
+    // Je Fenster Platz für die 3D-Szene; sie wird am Ende mit der endgültigen Kamera eingesetzt,
+    // damit die Skizze darüber liegt. Dazu Konstruktionsebenen und fertige Skizzen als dünne
+    // Linien über der Szene; ihr Platz wird ebenfalls erst am Ende gefüllt. Platz für die größte
+    // Aufteilung: Schaltet eine Aktion im Bild die Zahl der Fenster um, zeichnet dieses Bild
+    // schon die neue (kein leeres Bild).
+    let slots: Vec<_> = (0..planora_render::gpu::MAX_PANES)
+        .map(|_| (painter.add(Shape::Noop), painter.add(Shape::Noop)))
+        .collect();
 
     let cube = cube_rect(free.unwrap_or(rect));
-    let mut over_view = response.hovered();
+    let mut over_view = responses.iter().any(egui::Response::hovered);
     // Mausgesten aus der Tastenbelegung (Schwenken, Drehen, Zoomen).
     let km = keymap::mouse::current(ui.ctx());
-    const NAV: &[Action] = &[Action::ViewPan, Action::ViewOrbit];
+    // Ein Navigationswerkzeug ist aktiv: Linksziehen und Klick gehören ihm, nichts wird gewählt.
+    let mut nav_tool_busy = false;
     // Griffe eines Einfügen-Fensters (SVG) im Modell; in der Skizze nimmt sie das Overlay.
     // Würfel und Home-Knopf gehen vor: über ihnen gibt es keinen Griff. Während einer
     // Ziehauswahl gibt es auch keinen: Der Rahmen darf über Griffe hinweg gezogen werden.
     let home = home_rect(cube);
+    // Griffe gehören dem aktiven Fenster (Spec §5.8); der Druck, der ein Fenster erst aktiv
+    // macht, greift noch keinen.
     let grip_hover = response
         .hover_pos()
         .filter(|p| !cube.contains(*p) && !home.contains(*p))
-        .filter(|_| state.drag_select.is_none());
+        .filter(|_| state.drag_select.is_none() && !activated_now);
     let grips_busy = !sketching
         && (sketch_view::insert_grips_input(ui, rect, state, grip_hover)
             | crate::plane_grip::input(ui, rect, state, grip_hover)
             | crate::extrude_grip::input(ui, rect, state, grip_hover)
             | crate::revolve_grip::input(ui, rect, state, grip_hover));
     if sketching {
+        // Die Skizzenflächen der anderen Fenster nur anmelden (gleiche Ids in jedem Bild): egui
+        // trifft einen Druck gegen die Flächen des letzten Bildes, so landet er in der Fläche
+        // des Fensters, das er oben aktiv gemacht hat, und wirkt sofort (Spec §5.8).
+        for (i, r) in rects.iter().enumerate().filter(|(i, _)| *i != active) {
+            ui.interact(*r, sketch_view::overlay_id(ui, i), Sense::click_and_drag());
+        }
         // Das Overlay rechnet im ganzen Bereich (Auswahl und Fangen mit der vollen Größe) und
         // ruft selbst `set_viewport`; danach das freie Rechteck erneut setzen.
-        over_view |= sketch_view::show_overlay(ui, rect, state);
+        over_view |= sketch_view::show_overlay_in(ui, active, rect, state);
         fit_camera(state, rect, free);
     } else if !grips_busy {
         // Navigation
         let d = response.drag_motion();
-        match keymap::mouse::drag_action(&km, ui, &response, NAV) {
-            Some(Action::ViewPan) => state.camera.pan(d.x, d.y, rect.height()),
-            Some(Action::ViewOrbit) => state.camera.orbit(d.x, d.y),
-            _ => {}
+        nav_tool_busy = state.nav_tool.is_some();
+        match keymap::mouse::drag_action(&km, ui, &response, NAV_DRAGS) {
+            Some(Action::ViewPan) => state.pan_zoom(|c| c.pan(d.x, d.y, rect.height())),
+            Some(Action::ViewOrbit) => {
+                let free = state.orbit_kind == crate::nav_tool::OrbitKind::Free;
+                crate::nav_tool::orbit(state.panes_mut().active_mut(), d.x, d.y, free);
+            }
+            // Linksziehen eines Navigationswerkzeugs (Orbit, Schwenken, Zoom).
+            _ => {
+                crate::nav_tool::input(ui, &response, rect, state);
+            }
+        }
+        // Doppelklick nach der Belegung (Doppelklick Mitte passt ein, wie Fusion). Ein
+        // Doppelklick ist kein Ziehen: Die Kamera steht vorher still. Nur in diesem Zweig (3D
+        // ohne Skizze, kein Griff); die Skizze ruft es in `sketch_view::show_overlay` mit dem
+        // Bereich Skizze.
+        if let Some(cmd) =
+            keymap::mouse::double_click_action(&km, ui, &response, keymap::Area::Model)
+                .and_then(Action::view_command)
+        {
+            cmd.run(state);
         }
     }
 
@@ -1000,76 +1158,40 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     // Umschalttasten nichts), andere Tasten wirken wie in der Ansicht nach der Belegung. Mit der
     // Primärtaste gilt schon ab `CUBE_DRAG_THRESHOLD` als gezogen; das Loslassen löst dann
     // keinen Regionsklick aus.
-    let cube_response = ui.interact(
-        cube,
-        ui.scope_id().with("planora-view-cube"),
-        Sense::click_and_drag(),
-    );
-    let cube_dragging = cube_drag_active(ui, &cube_response);
-    let primary_held = ui.input(|i| i.pointer.primary_down());
-    let cube_action = if cube_dragging && cube_response.is_pointer_button_down_on() {
-        // Linksziehen ohne Umschalttasten dreht fest, unabhängig von der Belegung (TP 8);
-        // mit Umschalttasten geschieht nichts.
-        let plain = ui.input(|i| {
-            let m = i.modifiers;
-            !(m.ctrl || m.command || m.shift || m.alt)
-        });
-        plain.then_some(Action::ViewOrbit)
-    } else if primary_held {
-        None
-    } else {
-        // Andere Tasten (Mitte) wie in der Ansicht nach der Belegung.
-        keymap::mouse::drag_action(&km, ui, &cube_response, NAV)
-    };
-    let d = ui.input(|i| i.pointer.delta());
-    match cube_action {
-        Some(Action::ViewPan) => state.camera.pan(d.x, d.y, rect.height()),
-        Some(Action::ViewOrbit) => state.camera.orbit(d.x, d.y),
-        _ => {}
-    }
-    let cube_hover = cube_response.hover_pos();
-    let camera = state.camera;
-    let region_at = |p: Pos2| cube_region_at(&camera, cube, p);
-    let hovered_region = cube_hover.and_then(region_at);
-    if cube_response.clicked()
-        && !cube_dragging
-        && let Some(region) = cube_response
-            .interact_pointer_pos()
-            .and_then(region_at)
-            .or(hovered_region)
-    {
-        state.camera.set_view_region(region);
-    }
-    if let Some(region) = hovered_region
-        && !cube_dragging
-    {
-        cube_response.on_hover_text(planora_i18n::tr!("view-cube-hover", name = region.name()));
-    }
-    let home_response = ui.interact(
-        home_rect(cube),
-        ui.scope_id().with("planora-view-home"),
-        Sense::click_and_drag(),
-    );
-    home_response.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::Role::Button,
-            true,
-            planora_i18n::tr!("view-home-label"),
-        )
-    });
-    if home_response.clicked() {
-        state.camera.home();
-        state.frame_all();
-    }
-    let home_hovered = home_response.hovered();
+    // Würfel und Home-Knopf stehen nur im aktiven Fenster (wie Fusion).
+    let (cube_hover, cube_dragging, home_hovered) =
+        cube_input(ui, state, &km, active, cube, rect.height());
+    let over_cube = cube_hover.is_some() || home_hovered;
+    let cube_paint = (cube_hover.filter(|_| !cube_dragging), home_hovered);
     // Mausrad-Zoom (Modell und Skizze) auch über Würfel und Home-Knopf.
-    if over_view || cube_hover.is_some() || home_hovered {
+    if over_view || over_cube {
         let scroll = keymap::mouse::wheel(&km, ui);
         if scroll != 0.0 {
-            state.camera.zoom(scroll);
+            // Auf den Zeiger zu, wie Fusion; ohne Zeiger auf die Bildmitte.
+            // Bei einer Ziehauswahl kann der Zeiger über einem anderen Fenster stehen.
+            let at = ui
+                .input(|i| i.pointer.latest_pos())
+                .filter(|p| rect.contains(*p));
+            state.pan_zoom(|c| match at {
+                Some(p) => c.zoom_at(
+                    scroll,
+                    Vec2::new(p.x - rect.left(), p.y - rect.top()),
+                    Vec2::new(rect.width(), rect.height()),
+                ),
+                None => c.zoom(scroll),
+            });
         }
     }
-    home_response.on_hover_text(planora_i18n::tr!("view-home-hint"));
+    // Navigationsleiste unten mittig im freien Rechteck des aktiven Fensters (wie Fusion), auch
+    // bei offener Skizze (Spec §5.3).
+    crate::nav_bar::show(ui, state, free.unwrap_or(rect));
+    // Die Kamera kann oben im Bild geändert worden sein (Würfelklick, Drehen, Start): Projektion
+    // nachziehen, bevor gewählt und gezeichnet wird. Der Würfelrahmen kann sich im Menü geändert
+    // haben („Vorderseite festlegen“).
+    let frame = state.cube_frame();
+    for pane in state.panes_mut().panes_mut() {
+        pane.sync_projection(frame);
+    }
 
     // Grundebene und Leinwand unter dem Zeiger gelten nur für dieses Bild.
     state.origin_hover = None;
@@ -1088,14 +1210,22 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     {
         state.cancel_drag_select();
     }
-    if !sketching && state.material_drag.is_some() {
+    if nav_tool_busy {
+        // Ein Navigationswerkzeug ist aktiv (TP 8 E2): Klicks gehören ihm, nichts wird gewählt
+        // oder hervorgehoben.
+        hover_plane_click(state, None);
+    } else if !sketching && state.material_drag.is_some() {
         // Ein Material aus „Physisches Material“ wird gezogen (10b): Körper unter dem Zeiger
         // hervorheben, Loslassen weist zu; sonst nichts (kein Wählen, kein Messen).
-        crate::material_dialog::view_drop(ui, &response, rect, state);
+        // Ziel ist das Fenster unter dem Zeiger: Das Ziehen beginnt im Fenster „Physisches
+        // Material“, kein Druck macht ein Ansichtsfenster aktiv (Spec §5.8).
+        let (r, pv) = pane_under_pointer(&responses, state, active);
+        crate::material_dialog::view_drop(ui, r, &pv, state);
     } else if !sketching && state.appearance_drag.is_some() {
         // Ein Erscheinungsbild wird gezogen (Task 5): Körper bzw. Fläche unter dem Zeiger
         // hervorheben, Loslassen weist zu.
-        crate::appearance_dialog::view_drop(ui, &response, rect, state);
+        let (r, pv) = pane_under_pointer(&responses, state, active);
+        crate::appearance_dialog::view_drop(ui, r, &pv, state);
     } else if !sketching && state.calibrate.is_some() {
         // „Kalibrieren“ (Skizzen 9): zwei Punkte auf der Leinwand, dann der Abstand im Feld;
         // nichts wird gewählt oder hervorgehoben.
@@ -1117,15 +1247,10 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         state.set_hover(None);
         let at = response
             .hover_pos()
-            .and_then(|p| profile_under(state, rect, p));
+            .and_then(|p| profile_under(state, state.camera(), rect, p));
         // Strg beim Klick wählt ein einzelnes Profil eines Textes (Spec D2); sie zählt auch, wenn
         // sie nur beim Klick selbst gedrückt war (Ereignis und Loslassen im selben Bild).
-        let modifiers = ui.input(|i| {
-            i.events.iter().fold(i.modifiers, |m, e| match e {
-                egui::Event::PointerButton { modifiers, .. } => m | *modifiers,
-                _ => m,
-            })
-        });
+        let modifiers = click_modifier_set(ui);
         // Hervorgehoben wird, was ein Klick jetzt umschalten würde (mit der gehaltenen Strg).
         let held = ui.input(|i| i.modifiers);
         let hover = match (at, state.profile_pick.as_ref()) {
@@ -1389,7 +1514,21 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                     }
                 }
             }
-            None => hover_plane_click(state, None),
+            // Zeiger über einem anderen Fenster: Hover mit dessen Kamera (Spec §5.8).
+            None => {
+                let hit = responses
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i != active)
+                    .find_map(|(i, r)| Some((i, r.hover_pos()?)))
+                    .and_then(|(i, p)| {
+                        let pv = state.panes().panes()[i].view();
+                        let cursor = Vec2::new(p.x - pv.rect.left(), p.y - pv.rect.top());
+                        let viewport = Vec2::new(pv.rect.width(), pv.rect.height());
+                        state.select_click_at_in(&pv.camera, cursor, viewport)
+                    });
+                hover_plane_click(state, hit);
+            }
         }
         // Esc leert die Auswahl wie ein Klick ins Leere, samt aktivem Körper (außer beim
         // Markieren von Kanten).
@@ -1411,6 +1550,220 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         state.drag_right_abort = false;
     }
 
+    // Eine Ansichtsaktion hat die Zahl der Fenster geändert (Leiste, Doppelklick „Mehrere
+    // Ansichten“): Rechtecke und Einpassung neu, dann gleich mit der neuen Aufteilung zeichnen.
+    let count = state.panes().panes().len();
+    let (rects, frees) = if count == rects.len() {
+        (rects, frees)
+    } else {
+        ui.ctx().request_repaint();
+        layout_panes(state, area, area_free, count)
+    };
+    // Was in jedem Bild einmal abgeglichen wird, vor den Fenstern; alle Fenster bekommen
+    // dieselben Leinwände (gemeinsame GPU-Puffer).
+    let (canvases, canvas_textures) = sync_frame(ui, state);
+    for (i, &(scene_slot, sketches_slot)) in slots.iter().enumerate().take(count) {
+        // Der Würfel steht nur im aktiven Fenster; sein Hover gilt, wenn es noch dasselbe ist.
+        let cube = (i == state.panes().active_index()).then_some(if i == active {
+            cube_paint
+        } else {
+            (None, false)
+        });
+        paint_pane(
+            ui,
+            state,
+            i,
+            frees[i],
+            &PaneFrame {
+                painter: painter.with_clip_rect(rects[i]),
+                scene_slot,
+                sketches_slot,
+                cube,
+                sketching,
+                canvases: canvases.clone(),
+                canvas_textures: canvas_textures.clone(),
+            },
+        );
+    }
+    if count > 1 {
+        paint_pane_lines(&painter, &rects, state.panes().active_index(), state.dark);
+    }
+}
+
+/// Würfel und Home-Knopf des Fensters `pane` im Würfelfeld `cube` (Fensterhöhe `height` für
+/// das Schwenken): Eingabe und Hover. Liefert den Zeiger über dem Würfel, ob am Würfel gezogen
+/// wird und ob der Home-Knopf unter dem Zeiger liegt.
+fn cube_input(
+    ui: &mut egui::Ui,
+    state: &mut AppState,
+    km: &keymap::Keymap,
+    pane: usize,
+    cube: Rect,
+    height: f32,
+) -> (Option<Pos2>, bool, bool) {
+    let cube_response = ui.interact(
+        cube,
+        pane_widget_id(ui, "planora-view-cube", pane),
+        Sense::click_and_drag(),
+    );
+    let cube_dragging = cube_drag_active(ui, &cube_response, pane);
+    let primary_held = ui.input(|i| i.pointer.primary_down());
+    let cube_action = if cube_dragging && cube_response.is_pointer_button_down_on() {
+        // Linksziehen ohne Umschalttasten dreht fest, unabhängig von der Belegung (TP 8);
+        // mit Umschalttasten geschieht nichts.
+        let plain = ui.input(|i| {
+            let m = i.modifiers;
+            !(m.ctrl || m.command || m.shift || m.alt)
+        });
+        plain.then_some(Action::ViewOrbit)
+    } else if primary_held {
+        None
+    } else {
+        // Andere Tasten (Mitte) wie in der Ansicht nach der Belegung.
+        keymap::mouse::drag_action(km, ui, &cube_response, NAV_DRAGS)
+    };
+    let d = ui.input(|i| i.pointer.delta());
+    match cube_action {
+        // Der Druck hat das Fenster aktiv gemacht: Schwenken folgt „Ansichten synchronisieren“.
+        Some(Action::ViewPan) if pane == state.panes().active_index() => {
+            state.pan_zoom(|c| c.pan(d.x, d.y, height));
+        }
+        Some(Action::ViewPan) => state.panes_mut().panes_mut()[pane]
+            .camera
+            .pan(d.x, d.y, height),
+        Some(Action::ViewOrbit) => state.panes_mut().panes_mut()[pane].camera.orbit(d.x, d.y),
+        _ => {}
+    }
+    // Rechtsklick auf den Würfel: Start und Kameraart (wie in Fusion).
+    cube_response.context_menu(|ui| cube_menu(ui, state, pane));
+    let cube_hover = cube_response.hover_pos();
+    // Der Würfel steht in seiner eigenen Ausrichtung (Rahmen „Vorne“ des Dokuments).
+    let camera = state.panes().panes()[pane]
+        .camera
+        .in_frame(state.cube_frame());
+    let region_at = |p: Pos2| cube_region_at(&camera, cube, p);
+    let hovered_region = cube_hover.and_then(region_at);
+    if cube_response.clicked()
+        && !cube_dragging
+        && let Some(region) = cube_response
+            .interact_pointer_pos()
+            .and_then(region_at)
+            .or(hovered_region)
+    {
+        state.set_view_region(region);
+    }
+    if let Some(region) = hovered_region
+        && !cube_dragging
+    {
+        cube_response.on_hover_text(planora_i18n::tr!("view-cube-hover", name = region.name()));
+    }
+    let home_response = ui.interact(
+        home_rect(cube),
+        pane_widget_id(ui, "planora-view-home", pane),
+        Sense::click_and_drag(),
+    );
+    home_response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::Button,
+            true,
+            planora_i18n::tr!("view-home-label"),
+        )
+    });
+    if home_response.clicked() {
+        state.go_home();
+    }
+    let home_hovered = home_response.hovered();
+    home_response.on_hover_text(planora_i18n::tr!("view-home-hint"));
+    (cube_hover, cube_dragging, home_hovered)
+}
+
+/// Id eines Widgets je Fenster; das erste Fenster behält die Id der Einzelansicht.
+fn pane_widget_id(ui: &egui::Ui, name: &'static str, pane: usize) -> egui::Id {
+    match pane {
+        0 => ui.scope_id().with(name),
+        _ => ui.scope_id().with((name, pane)),
+    }
+}
+
+/// `free` auf das Rechteck `rect` begrenzt; leer oder zu klein zählt als „kein Feld“.
+pub(crate) fn pane_free(rect: Rect, free: Option<Rect>) -> Option<Rect> {
+    free.map(|f| f.intersect(rect))
+        .filter(|f| f.width() >= 1.0 && f.height() >= 1.0)
+}
+
+/// Macht das Fenster unter dem Zeiger aktiv, wenn in diesem Bild eine Maustaste gedrückt oder
+/// das Rad gedreht wurde (Spec §5.8), nicht aber während einer Ziehauswahl (sie bleibt in ihrem
+/// Fenster). Über einem Feld oder Menü darüber liegt der Zeiger in keinem Fenster. `true`, wenn
+/// dadurch ein anderes Fenster aktiv wurde.
+fn activate_pane_under_pointer(
+    ui: &egui::Ui,
+    state: &mut AppState,
+    responses: &[egui::Response],
+) -> bool {
+    if responses.len() < 2 || state.drag_select.is_some() {
+        return false;
+    }
+    let pressed_or_wheel = ui.input(|i| {
+        i.pointer.any_pressed()
+            || i.events
+                .iter()
+                .any(|e| matches!(e, egui::Event::MouseWheel { .. } | egui::Event::Zoom(_)))
+    });
+    let Some(under) = responses
+        .iter()
+        .position(egui::Response::contains_pointer)
+        .filter(|_| pressed_or_wheel)
+    else {
+        return false;
+    };
+    if under == state.panes().active_index() {
+        return false;
+    }
+    state.activate_pane(under);
+    true
+}
+
+/// Antwort und Ansicht des Fensters unter dem Zeiger; ohne eines das aktive `active`.
+fn pane_under_pointer<'a>(
+    responses: &'a [egui::Response],
+    state: &AppState,
+    active: usize,
+) -> (&'a egui::Response, crate::view_panes::PaneView) {
+    let i = responses
+        .iter()
+        .position(egui::Response::contains_pointer)
+        .unwrap_or(active)
+        .min(responses.len() - 1);
+    // Die Zahl der Fenster kann sich in diesem Bild schon geändert haben (Leiste).
+    let pane = i.min(state.panes().panes().len() - 1);
+    (&responses[i], state.panes().panes()[pane].view())
+}
+
+/// Was die Zeichnung eines Fensters aus dem Bild des Ansichtsfeldes mitbringt: Maler, die beiden
+/// reservierten Plätze (Szene, Skizzen) und der Zustand des Würfels unter dem Zeiger.
+struct PaneFrame {
+    painter: egui::Painter,
+    scene_slot: egui::layers::ShapeIdx,
+    sketches_slot: egui::layers::ShapeIdx,
+    /// Nur im aktiven Fenster: Zeiger über dem Würfel (nicht während des Ziehens am Würfel) und
+    /// ob der Home-Knopf unter dem Zeiger liegt. `None` = kein Würfel.
+    cube: Option<(Option<Pos2>, bool)>,
+    sketching: bool,
+    /// Leinwände dieses Bildes, für alle Fenster dieselben ([`sync_frame`]).
+    canvases: Vec<planora_render::CanvasDraw>,
+    canvas_textures: Vec<planora_render::CanvasTexture>,
+}
+
+/// Was in jedem Bild einmal vor dem Zeichnen der Fenster abgeglichen wird (Stil und Marken der
+/// Szene, Analysen im Hintergrund); liefert die Leinwände des Bildes mit ihren Bildern (Vertrag
+/// mit der GPU), die jedes Fenster gleich bekommt.
+fn sync_frame(
+    ui: &egui::Ui,
+    state: &mut AppState,
+) -> (
+    Vec<planora_render::CanvasDraw>,
+    Vec<planora_render::CanvasTexture>,
+) {
     // 3D-Szene mit den Leinwänden (je gezeichneter Leinwand ihr Bild, Vertrag mit der GPU).
     let (canvases, canvas_textures) = state.canvas_frame_data();
     // Ein Bild wird noch entschlüsselt: bald neu zeichnen, dann erscheint es.
@@ -1443,20 +1796,47 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     crate::zebra::sync(state);
     // Linien und Kämme der Isokurven- und Kamm-Analysen (10h) nach dem Stand des Caches.
     crate::shape_view::sync(state);
-    let cam = state.camera;
+    (canvases, canvas_textures)
+}
+
+/// Zeichnet Szene, Overlays und Würfel des Fensters `pane` mit dessen Kamera und Bereich
+/// (`ViewPane::rect`). Griffe und Eingabefelder gehören dem aktiven Fenster und zeichnen nur
+/// dort. `free` ist das freie Rechteck des Fensters für den Würfel.
+fn paint_pane(
+    ui: &mut egui::Ui,
+    state: &mut AppState,
+    pane: usize,
+    free: Option<Rect>,
+    frame: &PaneFrame,
+) {
+    let pv = state.panes().panes()[pane].view();
+    let cam = pv.camera;
+    let rect = pv.rect;
+    let PaneFrame {
+        painter,
+        scene_slot,
+        sketches_slot,
+        cube: cube_paint,
+        sketching,
+        canvases,
+        canvas_textures,
+    } = frame;
+    let active = pane == state.panes().active_index();
+    let (scene_slot, sketches_slot) = (*scene_slot, *sketches_slot);
+    let cube = cube_rect(free.unwrap_or(rect));
     // Fertige Skizzen, Profile eines Dialogs, Konstruktionsebenen und die geöffnete Skizze mit
     // Tiefenprüfung auf der GPU (Skizzen 12): Körper verdecken sie. Ebenen zuerst, darüber die
     // fertigen Skizzen, zuletzt die geöffnete (Kurven, Vorschau, Profilflächen).
-    let view = stroke_view(state, rect, ui.ctx().pixels_per_point());
+    let view = stroke_view(&cam, rect, ui.ctx().pixels_per_point());
     let mut strokes = Vec::new();
     sketch_view::plane_strokes(state, &view, &mut strokes);
     sketch_view::construction_axis_strokes(state, &view, &mut strokes);
-    sketch_view::construction_point_strokes(state, &view, &mut strokes);
+    sketch_view::construction_point_strokes(state, &cam, &view, &mut strokes);
     // Genaue Konturen des Querschnitts liegen in der Schnittfläche (10c).
     sketch_view::section_contour_strokes(state, &view, &mut strokes);
     // Isokurven und Krümmungskämme (10h) laufen als Weltstriche über den Shader-Weg.
     sketch_view::finished_sketch_strokes(state, &view, &mut strokes);
-    sketch_view::open_sketch_strokes(state, &view, &mut strokes);
+    sketch_view::open_sketch_strokes(state, &cam, &view, &mut strokes);
     // Messlinien des Fensters „Messen“ (10a), zuletzt, damit sie über den Skizzen liegen.
     if let Some(v) = &state.measure_view {
         crate::measure_overlay::strokes_of(v, state, &view, &mut strokes);
@@ -1468,13 +1848,14 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
             ViewportCallback {
                 view_proj: cam.view_proj().to_cols_array_2d(),
                 light_dir: cam.light_dir().to_array(),
-                eye: cam.eye().to_array(),
+                // Glanzlicht: parallel weit entlang der Blickachse (gleiche Blickrichtung).
+                eye: cam.shading_eye().to_array(),
                 scene: state.scene.clone(),
                 scene_version: state.scene_version,
                 // Raster und Achsen folgen der Kamera: je Bild neu, ohne die Szene anzufassen.
-                grid: scene_lines(state),
-                canvases,
-                canvas_textures,
+                grid: scene_lines(state, &cam),
+                canvases: canvases.clone(),
+                canvas_textures: canvas_textures.clone(),
                 strokes,
                 world_strokes: crate::shape_view::world_strokes(state).map(|strokes| {
                     planora_render::WorldStrokeDraw {
@@ -1486,37 +1867,43 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                     }
                 }),
                 // Slice und Querschnitt schneiden nur die Körper (Skizzen 12, Spec 3; 10c).
-                slice: state.active_slice(),
+                // Slice je Fenster für dessen Kameraseite (Spec §5.8).
+                slice: state.active_slice(&cam),
                 section: crate::section_analysis::section_draw(state),
                 // Überschneidungen der Interferenz: durchscheinend über dem Modell.
-                overlay: overlay_with_extrude(state, cam.eye().as_dvec3()),
+                overlay: overlay_with_extrude(state, cam.shading_eye().as_dvec3()),
                 // Zebra-Analysen der Modellansicht (nie Zeichnungen, Exporte, Vorschaubilder).
                 analysis: crate::zebra::draw(state, &cam),
+                // Darstellungsstil dieses Fensters.
+                style: state.panes().panes()[pane].style,
+                viewport_px: (rect.size() * ui.ctx().pixels_per_point()).into(),
+                // Eigene GPU-Puffer je Fenster (Task 19).
+                pane,
             },
         ),
     );
     // Rahmen der gewählten Leinwand (Hervorhebung wie die Zeile im Baum).
-    let mut overlay = crate::canvas::canvas_outlines(state, rect);
+    let mut overlay = crate::canvas::canvas_outlines(state, &pv);
     // Was von den fertigen Skizzen obenauf bleibt (Krümmungskamm).
-    overlay.extend(sketch_view::finished_sketch_shapes(state, rect));
+    overlay.extend(sketch_view::finished_sketch_shapes(state, &pv));
     // Maße fertiger Skizzen mit „Maße anzeigen“ (Skizzen 12, Task 9): nur zur Ansicht.
     overlay.extend(sketch_view::finished_dimension_shapes(
         painter.ctx(),
         state,
-        rect,
+        &pv,
     ));
-    overlay.extend(sketch_view::insert_preview_shapes(state, rect));
+    overlay.extend(sketch_view::insert_preview_shapes(state, &pv));
     // Vorschau der Isokurven (Skizzen 11b).
-    overlay.extend(sketch_view::iso_preview_shapes(state, rect));
+    overlay.extend(sketch_view::iso_preview_shapes(state, &pv));
     // Ecken und Achsen, die ein offener Dialog gewählt hat (Task H3).
-    overlay.extend(sketch_view::dialog_mark_shapes(state, rect));
+    overlay.extend(sketch_view::dialog_mark_shapes(state, &pv));
     // Schilder, Endpunkte und Fangsymbole des Messens: immer obenauf, nie verdeckt (10a).
     if let Some(v) = &state.measure_view {
         overlay.extend(crate::measure_overlay::labels_of(
             painter.ctx(),
             v,
             state,
-            rect,
+            &pv,
         ));
     }
     // Fangsymbole nur bei eingeschaltetem Fangen und ohne Umschalt (Spec §7).
@@ -1526,65 +1913,141 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         .filter(|p| p.snap_on && !shift)
         .and_then(|p| p.hover)
     {
-        overlay.extend(crate::measure_overlay::snap_marks(state, &h, rect));
+        overlay.extend(crate::measure_overlay::snap_marks(state, &h, &pv));
     }
     // Punkte und Linie des Kalibrierens über allem anderen der Szene.
-    overlay.extend(crate::insert::calibrate::shapes(state, rect));
+    overlay.extend(crate::insert::calibrate::shapes(state, &pv));
     // Körper unter dem Zeiger beim Ziehen eines Materials (10b).
-    overlay.extend(crate::material_dialog::drop_outline(state, rect));
-    overlay.extend(crate::appearance_dialog::drop_outline(state, rect));
-    overlay.extend(crate::material_dialog::selection_outline(state, rect));
+    overlay.extend(crate::material_dialog::drop_outline(state, &pv));
+    overlay.extend(crate::appearance_dialog::drop_outline(state, &pv));
+    overlay.extend(crate::material_dialog::selection_outline(state, &pv));
     // Körper im Feld des Befehlsfensters „Schwerpunkt“ und die Symbole selbst: ganz vorn (10b).
-    overlay.extend(crate::center_of_mass::pick_outlines(state, rect));
-    overlay.extend(crate::interference::pick_outlines(state, rect));
-    overlay.extend(crate::zebra_dialog::pick_outlines(state, rect));
-    overlay.extend(crate::curvature_map_dialog::pick_outlines(state, rect));
-    overlay.extend(crate::min_radius_dialog::pick_outlines(state, rect));
-    overlay.extend(crate::iso_dialog::pick_outlines(state, rect));
-    overlay.extend(crate::comb_dialog::pick_outlines(state, rect));
-    overlay.extend(crate::draft_dialog::pick_outlines(state, rect));
-    overlay.extend(crate::access_dialog::pick_outlines(state, rect));
-    overlay.extend(crate::center_of_mass::glyph_shapes(state, rect));
-    // Rahmen, Linienzug oder Weg einer laufenden Ziehauswahl (TP 8) obenauf.
-    overlay.extend(crate::select_drag::shapes(state, rect));
+    overlay.extend(crate::center_of_mass::pick_outlines(state, &pv));
+    overlay.extend(crate::interference::pick_outlines(state, &pv));
+    overlay.extend(crate::zebra_dialog::pick_outlines(state, &pv));
+    overlay.extend(crate::curvature_map_dialog::pick_outlines(state, &pv));
+    overlay.extend(crate::min_radius_dialog::pick_outlines(state, &pv));
+    overlay.extend(crate::iso_dialog::pick_outlines(state, &pv));
+    overlay.extend(crate::comb_dialog::pick_outlines(state, &pv));
+    overlay.extend(crate::draft_dialog::pick_outlines(state, &pv));
+    overlay.extend(crate::access_dialog::pick_outlines(state, &pv));
+    overlay.extend(crate::center_of_mass::glyph_shapes(state, &pv));
+    // Rahmen, Linienzug oder Weg einer laufenden Ziehauswahl (TP 8) obenauf, nur im Fenster, in
+    // dem sie begann (ohne Ziehauswahl der Rahmen des Fenster-Zooms im aktiven).
+    let drag_pane = state
+        .drag_select
+        .as_ref()
+        .map_or(state.panes().active_index(), |d| d.pane);
+    if pane == drag_pane {
+        overlay.extend(crate::select_drag::shapes(state, &pv));
+    }
     painter.set(sketches_slot, Shape::Vec(overlay));
-    // Griffe eines Einfügen-Fensters über allem (Modell und Skizze).
-    sketch_view::paint_insert_grips(&painter, rect, state);
-    // Griffe von Rundung und Fase in der Skizze (wie Fusion).
-    sketch_view::paint_kind_grips(&painter, rect, state);
+    // Die offene Skizze in den anderen Fenstern (Spec §5.8): Punkte, Zeichen und Maße mit der
+    // Kamera dieses Fensters, nur gemalt; im aktiven zeichnet `sketch_view::show_overlay_in`.
+    if *sketching && !active {
+        sketch_view::paint_inactive(ui, painter, rect, &cam, state);
+    }
+    // Griffe zeichnen nur im aktiven Fenster (Spec §5.8).
+    if active {
+        // Griffe eines Einfügen-Fensters über allem (Modell und Skizze).
+        sketch_view::paint_insert_grips(painter, rect, state);
+        // Griffe von Rundung und Fase in der Skizze (wie Fusion).
+        sketch_view::paint_kind_grips(painter, rect, state);
+    }
     // Ziehgriff eines Ebenen-Fensters (Abstand oder Winkel).
-    if !sketching {
-        crate::plane_grip::paint(&painter, rect, state);
+    if !*sketching && active {
+        crate::plane_grip::paint(painter, rect, state);
         // Griffe des Fensters „Extrudieren“ (Abstand je Seite, Konuswinkel).
-        crate::extrude_grip::paint(&painter, rect, state);
+        crate::extrude_grip::paint(painter, rect, state);
         // Winkelgriffe des Fensters „Drehen“.
-        crate::revolve_grip::paint(&painter, rect, state);
+        crate::revolve_grip::paint(painter, rect, state);
         // Pfeil der Zugrichtung des Fensters „Entformschräge“ (10g).
-        crate::draft_dialog::paint_arrow(&painter, rect, state);
+        crate::draft_dialog::paint_arrow(painter, rect, state);
+    }
+
+    // Drehpunkt des Orbits als kleiner Kreis (nur im Modell, solange einer gesetzt ist).
+    if !*sketching
+        && let Some(p) = state
+            .panes()
+            .panes()
+            .get(pane)
+            .and_then(|v| crate::nav_tool::pivot_mark(v, rect))
+    {
+        let accent = crate::theme::sketch_colors(state.dark).selected;
+        painter.circle_stroke(
+            p,
+            crate::nav_tool::PIVOT_MARK_RADIUS,
+            egui::Stroke::new(1.5, accent),
+        );
     }
 
     // Würfel mit der endgültigen Kamera zeichnen (nach einem Klick schon in der neuen Ansicht).
-    paint_cube(
-        &painter,
-        &state.camera,
-        state.dark,
-        cube,
-        // Während des Drehens am Würfel keine Hervorhebung unter dem Zeiger.
-        cube_hover.filter(|_| !cube_dragging),
-        home_hovered,
-    );
+    // Der Würfel in seiner Ausrichtung (Rahmen „Vorne“ des Dokuments).
+    if let Some((hover, home_hovered)) = *cube_paint {
+        let cube_cam = cam.in_frame(state.cube_frame());
+        paint_cube(painter, &cube_cam, state.dark, cube, hover, home_hovered);
+    }
 }
 
-/// Strg (oder Befehl) und Umschalt beim Klick in diesem Bild: gehalten oder nur beim
-/// Klickereignis gedrückt.
-fn click_modifiers(ui: &egui::Ui) -> (bool, bool) {
-    let m = ui.input(|i| {
+/// Trennlinien (1 px) zwischen den Fenstern `rects` (2×2) und der Rahmen (2 px, Akzentfarbe)
+/// des aktiven Fensters `active` (Spec §5.8).
+fn paint_pane_lines(painter: &egui::Painter, rects: &[Rect], active: usize, dark: bool) {
+    let line = theme::pane_separator(dark);
+    let area = rects.iter().fold(Rect::NOTHING, |a, r| a.union(*r));
+    if let Some(tl) = rects.first() {
+        // Senkrecht zwischen linker und rechter Spalte, waagerecht zwischen den Zeilen.
+        let (x, y) = (tl.max.x, tl.max.y);
+        let vertical = Rect::from_x_y_ranges(x..=x + 1.0, area.y_range());
+        let horizontal = Rect::from_x_y_ranges(area.x_range(), y..=y + 1.0);
+        painter.rect_filled(vertical, 0.0, line);
+        painter.rect_filled(horizontal, 0.0, line);
+    }
+    if let Some(r) = rects.get(active) {
+        let stroke = egui::Stroke::new(2.0, theme::pane_active_frame(dark));
+        painter.rect_stroke(*r, 0.0, stroke, egui::StrokeKind::Inside);
+    }
+}
+
+/// Umschalttasten beim Klick in diesem Bild: gehalten oder nur beim Klickereignis gedrückt
+/// (Ereignis und Loslassen im selben Bild).
+fn click_modifier_set(ui: &egui::Ui) -> egui::Modifiers {
+    ui.input(|i| {
         i.events.iter().fold(i.modifiers, |m, e| match e {
             egui::Event::PointerButton { modifiers, .. } => m | *modifiers,
             _ => m,
         })
-    });
+    })
+}
+
+/// Strg (oder Befehl) und Umschalt beim Klick in diesem Bild ([`click_modifier_set`]).
+fn click_modifiers(ui: &egui::Ui) -> (bool, bool) {
+    let m = click_modifier_set(ui);
     (m.command || m.ctrl, m.shift)
+}
+
+/// Rechtecke der `count` Fenster in `area` (2×2 mit Trennlinien) und ihre Schnittmengen mit dem
+/// freien Rechteck `free` (Bildmitte, Einpassen, Würfel, Home-Knopf); setzt sie in die Fenster
+/// und passt deren Kameras daran an.
+fn layout_panes(
+    state: &mut AppState,
+    area: Rect,
+    free: Option<Rect>,
+    count: usize,
+) -> (Vec<Rect>, Vec<Option<Rect>>) {
+    state.panes_mut().free = free;
+    let rects = crate::view_panes::pane_rects(area, count);
+    let frees: Vec<Option<Rect>> = rects.iter().map(|r| pane_free(*r, free)).collect();
+    for (i, (pane, r)) in state
+        .panes_mut()
+        .panes_mut()
+        .iter_mut()
+        .zip(&rects)
+        .enumerate()
+    {
+        pane.rect = *r;
+        fit_pane_camera(&mut pane.camera, *r, frees[i]);
+    }
+    (rects, frees)
 }
 
 /// Eingabe der Ansicht für das Fenster „Messen“ (10a), im Modell und in der offenen Skizze
@@ -1600,12 +2063,7 @@ pub(crate) fn measure_input(
     let Some(pick) = state.measure_pick else {
         return;
     };
-    let clicked_mods = ui.input(|i| {
-        i.events.iter().fold(i.modifiers, |m, e| match e {
-            egui::Event::PointerButton { modifiers, .. } => m | *modifiers,
-            _ => m,
-        })
-    });
+    let clicked_mods = click_modifier_set(ui);
     let held = ui.input(|i| i.modifiers);
     let mods = |m: egui::Modifiers| crate::measure_target::Mods {
         ctrl: m.command || m.ctrl,

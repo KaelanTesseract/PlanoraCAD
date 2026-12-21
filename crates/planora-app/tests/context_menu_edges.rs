@@ -106,10 +106,10 @@ fn assert_inside(seen: &[Seen], labels: &[String]) {
 
 /// Blick von oben (die Ansicht hat das ganze Bild).
 fn from_above(s: &mut AppState) {
-    s.camera.target = Vec3::ZERO;
-    s.camera.distance = 200.0;
-    s.camera.look_along(Vec3::Z, Vec3::Y);
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    s.camera_mut().target = Vec3::ZERO;
+    s.camera_mut().distance = 200.0;
+    s.camera_mut().look_along(Vec3::Z, Vec3::Y);
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
 }
 
 #[test]
@@ -151,10 +151,10 @@ fn finished_sketch_menu_stays_inside_at_the_corner() {
     from_above(&mut s);
     // Punkt der Ebene z = 0 unter der Ecke, dort eine kurze Linie einer fertigen Skizze.
     let ndc = Vec2::new(2.0 * CORNER.x / VIEW.x - 1.0, 1.0 - 2.0 * CORNER.y / VIEW.y);
-    let (o, d) = s.camera.ray(ndc);
+    let (o, d) = s.camera().ray(ndc);
     let hit = o - d * (o.z / d.z);
     let p = DVec3::new(hit.x as f64, hit.y as f64, 0.0);
-    let back = s.camera.project(hit, VIEW).expect("im Bild");
+    let back = s.camera().project(hit, VIEW).expect("im Bild");
     assert!(
         (back - Vec2::new(CORNER.x, CORNER.y)).length() < 1.0,
         "{back}"

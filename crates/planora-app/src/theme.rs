@@ -808,6 +808,16 @@ pub fn viewport_background(dark: bool) -> Color32 {
     palette(dark).bg_viewport
 }
 
+/// Trennlinie (1 px) zwischen den Ansichtsfenstern der 2×2-Aufteilung (Spec §5.8).
+pub fn pane_separator(dark: bool) -> Color32 {
+    palette(dark).border_subtle
+}
+
+/// Rahmen (2 px) des aktiven Ansichtsfensters bei vier Fenstern.
+pub fn pane_active_frame(dark: bool) -> Color32 {
+    accent(dark)
+}
+
 /// Hintergrund der Miniaturen im Projekte-Fenster (wie vertiefte Flächen).
 pub fn thumbnail_background(dark: bool) -> Color32 {
     palette(dark).bg_inset

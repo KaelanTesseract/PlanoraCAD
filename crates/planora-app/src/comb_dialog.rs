@@ -15,6 +15,7 @@ use crate::selection::SelectMode;
 use crate::shape_targets::{CombPreview, merge_resolved};
 use crate::state::{AppState, PickFilter};
 use crate::theme;
+use crate::view_panes::PaneView;
 use crate::workspace::{DocTab, Workspace};
 use egui::{Rect, Shape, Stroke};
 use planora_feature::{
@@ -360,7 +361,7 @@ pub fn pick_input(response: &egui::Response, rect: Rect, state: &mut AppState) {
 }
 
 /// Umrisse der gewählten Kanten des Fensters.
-pub fn pick_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
+pub fn pick_outlines(state: &AppState, pv: &PaneView) -> Vec<Shape> {
     let Some(pick) = state.comb_pick.as_ref() else {
         return Vec::new();
     };
@@ -371,7 +372,7 @@ pub fn pick_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
         .filter(|(b, _)| *b < state.bodies.len() && !state.is_body_hidden(*b))
         .flat_map(|&(body, edge)| {
             let target = MeasureTarget::Edge(planora_render::EdgeRef { body, edge });
-            crate::material_dialog::target_outline(state, rect, &target, stroke)
+            crate::material_dialog::target_outline(state, pv, &target, stroke)
         })
         .collect()
 }

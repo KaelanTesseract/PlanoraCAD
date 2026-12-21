@@ -34,6 +34,9 @@ pub struct FaceRange {
 pub struct EdgeLine {
     pub edge: Id<Edge>,
     pub points: Vec<DVec3>,
+    /// Flächen, an die die Kante grenzt (ohne Wiederholung; eine Naht nennt ihre Fläche einmal).
+    /// Leer bei Kanten ohne bekannte Topologie (Netzkörper, Überlagerungen).
+    pub faces: Vec<Id<Face>>,
 }
 
 #[derive(Clone, Copy, Debug)]

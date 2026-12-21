@@ -143,13 +143,14 @@ fn block(ws: &mut Workspace) {
 }
 
 fn aim(s: &mut AppState) {
-    s.camera = planora_render::OrbitCamera {
-        target: glam::Vec3::new(110.0, 5.0, 5.0),
-        distance: 160.0,
-        pitch: 1.0,
-        ..planora_render::OrbitCamera::default()
-    };
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    s.set_camera_mode(planora_feature::CameraMode::Perspective);
+    *s.camera_mut() = planora_render::OrbitCamera::from_yaw_pitch(
+        glam::Vec3::new(110.0, 5.0, 5.0),
+        160.0,
+        planora_render::OrbitCamera::DEFAULT_YAW,
+        1.0,
+    );
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
     s.fit_pending = false;
 }
 
@@ -356,7 +357,7 @@ impl App {
         let (lo, hi) = s.bodies[i].bounds;
         let c = (lo + hi) * 0.5;
         let p = s
-            .camera
+            .camera()
             .project(glam::Vec3::new(c.x as f32, c.y as f32, hi.z as f32), VIEW)
             .expect("im Bild");
         for r in 0..40 {
@@ -1130,7 +1131,7 @@ impl App {
         let (lo, hi) = s.bodies[i].bounds;
         let c = (lo + hi) * 0.5;
         let p = s
-            .camera
+            .camera()
             .project(glam::Vec3::new(c.x as f32, c.y as f32, hi.z as f32), VIEW)
             .expect("im Bild");
         for r in 0..80 {

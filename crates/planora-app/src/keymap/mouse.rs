@@ -1,6 +1,7 @@
 //! Mausgesten der Ansichten über die Tastenbelegung: welche Aktion (Schwenken, Drehen) zu einer
-//! laufenden Ziehgeste gehört und wie weit das Mausrad zoomt. Die Ansichten rechnen die Bewegung
-//! selbst (Kamera, Blatt); hier wird nur entschieden, ob und welche Geste gilt.
+//! laufenden Ziehgeste gehört, welcher Ansichtsbefehl zu einem Doppelklick und wie weit das
+//! Mausrad zoomt. Die Ansichten rechnen die Bewegung selbst (Kamera, Blatt); hier wird nur
+//! entschieden, ob und welche Geste gilt.
 //!
 //! Die Belegung kommt mit [`set_current`] einmal je Bild in den egui-Kontext (die App legt dort
 //! [`crate::workspace::Workspace::keymap`] ab); die Ansichten lesen sie mit [`current`] und
@@ -13,7 +14,7 @@ use std::sync::Arc;
 
 use egui::PointerButton;
 
-use super::{Action, Binding, Gesture, Keymap, MouseButton};
+use super::{Action, Area, Binding, Gesture, Keymap, MouseButton};
 
 fn current_id() -> egui::Id {
     egui::Id::unique("planora-keymap-current")
@@ -38,6 +39,15 @@ pub fn set_current(ctx: &egui::Context, km: &Keymap) {
 pub fn current(ctx: &egui::Context) -> Arc<Keymap> {
     ctx.data(|d| d.get_temp::<Arc<Keymap>>(current_id()))
         .unwrap_or_else(|| Arc::new(Keymap::defaults()))
+}
+
+fn zoom_reversed_id() -> egui::Id {
+    egui::Id::unique("planora-zoom-reversed")
+}
+
+/// Legt „Zoomrichtung umkehren“ (Einstellungen → Tastenkürzel) für die Ansichten ab.
+pub fn set_zoom_reversed(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(zoom_reversed_id(), on));
 }
 
 fn capturing(ui: &egui::Ui) -> bool {
@@ -109,6 +119,40 @@ pub fn drag_action(
     )
 }
 
+/// Welche Ansichtsaktion gehört zu einem Doppelklick auf `response` in diesem Bild? Taste und
+/// Umschalttasten müssen genau passen; es zählen nur die Aktionen, die einen Doppelklick nehmen
+/// ([`Action::accepts_double_click`]) und im Bereich `area` der Ansicht gelten (3D-Ansicht:
+/// Modell, Skizze: Skizze; „Überall“ in beiden). egui meldet den Doppelklick beim zweiten
+/// Loslassen, ein Ziehen ist er nie (ohne Bewegung meldet egui kein Ziehen).
+pub fn double_click_action(
+    km: &Keymap,
+    ui: &egui::Ui,
+    response: &egui::Response,
+    area: Area,
+) -> Option<Action> {
+    if capturing(ui) {
+        return None;
+    }
+    let mods = held_modifiers(ui);
+    Action::ALL
+        .iter()
+        .copied()
+        .filter(|a| a.accepts_double_click() && Keymap::areas_overlap(a.area(), area))
+        .find(|&a| {
+            km.bindings(a).iter().any(|b| match *b {
+                Binding::Mouse(Gesture::DoubleClick {
+                    button,
+                    ctrl,
+                    shift,
+                    alt,
+                }) => {
+                    (ctrl, shift, alt) == mods && response.double_clicked_by(pointer_button(button))
+                }
+                _ => false,
+            })
+        })
+}
+
 /// Wie [`drag_action`] mit nur [`Action::ViewPan`], für Skizze und Zeichnung: dort zeichnet und
 /// wählt die linke Taste ohne Umschalttasten, eine solche Geste schwenkt also nie.
 pub fn pan_2d(km: &Keymap, ui: &egui::Ui, response: &egui::Response) -> bool {
@@ -168,8 +212,7 @@ pub fn primary_navigates(km: &Keymap, ui: &egui::Ui, allowed: &[Action]) -> bool
 }
 
 /// Das Mausrad dieses Bilds, wenn eine Radgeste von [`Action::ViewZoom`] genau die
-/// Umschalttasten des Drehens hat: `scroll` in Punkten wie `smooth_scroll_delta().y` (positiv =
-/// Rad nach vorn) und `factor`, der Zoomfaktor, in den egui Strg+Rad umrechnet (1 ohne Strg).
+/// Umschalttasten des Drehens hat: `scroll` in Punkten (positiv = hineinzoomen) und `factor`, der Zoomfaktor, in den egui Strg+Rad umrechnet (1 ohne Strg).
 /// egui glättet das Rad über mehrere Bilder und leitet es mit Umschalt in die Waagrechte, mit
 /// Strg in `zoom_delta` um. Es zählen die Umschalttasten beim letzten Radereignis (wie bei egui),
 /// damit das Nachlaufen nicht kippt.
@@ -238,7 +281,16 @@ pub fn wheel_input(km: &Keymap, ui: &egui::Ui) -> WheelInput {
     } else {
         1.0
     };
-    WheelInput { scroll, factor }
+    // Rad nach vorn zoomt heraus (wie Fusion), mit „Zoomrichtung umkehren“ hinein. Strg+Rad
+    // behält seine Richtung: So kommt unter Windows das Spreizen auf dem Touchpad an, und das
+    // vergrößert immer.
+    let reversed = ctx
+        .data(|d| d.get_temp::<bool>(zoom_reversed_id()))
+        .unwrap_or(false);
+    WheelInput {
+        scroll: if reversed { scroll } else { -scroll },
+        factor,
+    }
 }
 
 /// Zoomwert des Mausrads in Punkten (siehe [`WheelInput`]); der Strg+Rad-Faktor ist über egui's

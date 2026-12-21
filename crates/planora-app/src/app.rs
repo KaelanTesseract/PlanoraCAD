@@ -1457,6 +1457,7 @@ impl PlanoraApp {
         }
         // Skizzen 10: Alt allein und Pfeil hoch gehalten (die Triade der 3D-Skizze); der Verfolger
         // muss jedes Bild sehen, auch wenn sonst gesperrt ist.
+        keymap::dispatch::track_held_digits(ctx);
         self.triad_keys(ctx);
         // Strg+C/X/V gehören der Skizze nur, solange im aktiven Tab eine Skizze offen ist (auch
         // für die abgedockten Fenster).
@@ -1514,10 +1515,16 @@ impl PlanoraApp {
                 && (!is_triad_cycle(a) || triad_shown)
                 && !(windows && a.area() != keymap::Area::All)
         };
-        let mut pressed = keymap::dispatch::pressed_if(ctx, &self.ws.keymap, area, want);
+        let extra_area = keymap::dispatch::extra_area(&self.ws.active_tab().state);
+        // Offene Skizze im Tab einer Plug-in-Fläche: Eingepasst wird die Fläche (ihr eigenes
+        // „Einpassen“), nicht die 3D-Kamera, die dort nicht zu sehen ist.
+        let canvas_sketch = extra_area == Some(keymap::Area::Canvas);
+        let mut pressed = keymap::dispatch::pressed_if(ctx, &self.ws.keymap, area, |a| {
+            want(a) && !(canvas_sketch && a == Action::SketchFit)
+        });
         // Offene Skizze im Tab einer Plug-in-Fläche: danach die Tasten der Fläche, soweit die
         // Skizze sie nicht schon verbraucht hat.
-        if let Some(extra) = keymap::dispatch::extra_area(&self.ws.active_tab().state) {
+        if let Some(extra) = extra_area {
             let more = keymap::dispatch::pressed_if(ctx, &self.ws.keymap, extra, |a| {
                 a.area() == extra && want(a)
             });
@@ -3587,19 +3594,19 @@ pub fn edit_menu_with(ui: &mut egui::Ui, ws: &mut Workspace, read_only: bool) {
 
 /// Menü „Ansicht“: Blickrichtungen, Einpassen, Design, „Tastenkürzel …“ (mit seiner Taste) und
 /// Versionen. Liefert, ob „Tastenkürzel …“ gewählt wurde (das Fenster gehört der App).
-fn view_menu(ui: &mut egui::Ui, ws: &mut Workspace, shell: &mut ShellState) -> bool {
+pub fn view_menu(ui: &mut egui::Ui, ws: &mut Workspace, shell: &mut ShellState) -> bool {
     let mut shortcuts = false;
     let state = &mut ws.active_tab_mut().state;
     for face in ViewFace::ALL {
         if entry(ui, true, icons::button(Icon::ViewFace, face.label())).clicked() {
             commands::timed(&crate::diag::in_english(|| face.label()), || {
-                state.camera.set_view(face)
+                state.set_view(face)
             });
             ui.close();
         }
     }
     if entry(ui, true, icons::button(Icon::ViewIso, tr!("menu-view-iso"))).clicked() {
-        commands::timed("Isometric", || state.camera.set_iso_view());
+        commands::timed("Isometric", || state.set_iso_view());
         ui.close();
     }
     ui.separator();
@@ -3614,7 +3621,9 @@ fn view_menu(ui: &mut egui::Ui, ws: &mut Workspace, shell: &mut ShellState) -> b
         ui.close();
     }
     ui.separator();
-    let dark = state.dark;
+    view_navigation_entries(ui, ws);
+    ui.separator();
+    let dark = ws.active_tab().state.dark;
     let (icon, label) = if dark {
         (Icon::ThemeLight, tr!("menu-view-light"))
     } else {
@@ -3635,6 +3644,54 @@ fn view_menu(ui: &mut egui::Ui, ws: &mut Workspace, shell: &mut ShellState) -> b
     ui.separator();
     shell_toggles(ui, shell);
     shortcuts
+}
+
+/// Kamera ▸, Darstellungsstil ▸, Ansichtsfenster ▸, Fenster-Zoom, Blick auf und Start im Menü
+/// „Ansicht“ (TP 8 E2): jeder Eintrag führt seine Aktion aus ([`commands::run_action`]), die
+/// Tasten stehen rechts.
+fn view_navigation_entries(ui: &mut egui::Ui, ws: &mut Workspace) {
+    use crate::icons::{HandIcon, IconSource};
+    let (style, mode) = {
+        let pane = ws.active_tab().state.panes().active();
+        (pane.style, pane.mode)
+    };
+    let mut chosen = None;
+    icons::submenu(ui, tr!("menu-view-camera"), |ui| {
+        chosen = chosen.or(crate::nav_bar::camera_entries(ui, &ws.keymap, mode));
+    });
+    icons::submenu(ui, tr!("menu-view-visual-style"), |ui| {
+        chosen = chosen.or(crate::nav_bar::style_entries(ui, &ws.keymap, style));
+    });
+    icons::submenu(ui, tr!("menu-view-viewports"), |ui| {
+        let panes = ws.active_tab().state.panes();
+        chosen = chosen.or(crate::nav_bar::viewport_entries(ui, &ws.keymap, panes));
+    });
+    for (action, source, label) in [
+        (
+            Action::ViewWindowZoom,
+            IconSource::Hand(HandIcon::NavWindowZoom),
+            tr!("menu-view-window-zoom"),
+        ),
+        (
+            Action::ViewLookAt,
+            IconSource::Hand(HandIcon::LookAt),
+            tr!("menu-view-look-at"),
+        ),
+        (
+            Action::ViewHome,
+            IconSource::Font(Icon::Home),
+            tr!("menu-view-home"),
+        ),
+    ] {
+        let keys = keymap::shortcut_hint(&ws.keymap, action);
+        if icons::source_entry_keys(ui, source, &label, &keys, true).clicked() {
+            chosen = Some(action);
+            ui.close();
+        }
+    }
+    if let Some(action) = chosen {
+        commands::run_action(ws, action);
+    }
 }
 
 /// Bei offener Skizze je Form mit Arten ein Untermenü: dieselben Einträge wie die Liste an der
@@ -3962,6 +4019,8 @@ impl eframe::App for PlanoraApp {
         self.auto_open_update_notice();
         // Esc einer laufenden Ziehauswahl bricht nur sie ab, vor Tasten und Dialogen (TP 8).
         crate::select_drag::take_escape(&ctx, &mut self.ws.active_tab_mut().state);
+        // Esc beendet ein Navigationswerkzeug und lässt einen offenen Befehl stehen (TP 8 E2).
+        crate::nav_tool::take_escape(&ctx, &mut self.ws.active_tab_mut().state);
         if !self.input_locked() {
             self.shortcuts(&ctx);
         }
@@ -4039,6 +4098,7 @@ impl eframe::App for PlanoraApp {
         let enabled = !self.ws.active_tab().read_only;
         // Mausgesten der Ansichten aus der Tastenbelegung (siehe `keymap::mouse`).
         keymap::mouse::set_current(&ctx, &self.ws.keymap);
+        keymap::mouse::set_zoom_reversed(&ctx, self.ws.zoom_reversed());
         self.ws.active_tab_mut().forget_pick_hint();
         // Die Fläche eines Plug-in-Arbeitsbereichs: Speicher und Bilder kommen vom Plug-in.
         let shared = self.ws.plugins.document.canvas.clone();
@@ -4057,6 +4117,9 @@ impl eframe::App for PlanoraApp {
             vertex_evals: !self.ws.analysis_exact,
             ..self.ws.analysis_limits
         };
+        // Hat in diesem Bild (Leiste, Menü, Browser, Fenster) ein anderer Befehl begonnen, endet
+        // ein Navigationswerkzeug vor der Ansicht: Ihr nächster Klick gehört schon dem Befehl.
+        self.ws.active_tab_mut().watch_nav_tool();
         egui::CentralPanel::no_frame().show(ui, |ui| {
             let state = &mut self.ws.active_tab_mut().state;
             state.zebra_memo.limits = limits;

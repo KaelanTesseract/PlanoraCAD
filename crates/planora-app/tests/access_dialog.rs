@@ -109,13 +109,14 @@ fn cubes(ws: &mut Workspace, n: usize) {
 
 /// Kamera schräg von oben auf die Körper (links im Bild, rechts davon das Fenster).
 fn aim(s: &mut AppState) {
-    s.camera = OrbitCamera {
-        target: glam::Vec3::new(125.0, 5.0, 5.0),
-        distance: 160.0,
-        pitch: 1.0,
-        ..OrbitCamera::default()
-    };
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    s.set_camera_mode(planora_feature::CameraMode::Perspective);
+    *s.camera_mut() = OrbitCamera::from_yaw_pitch(
+        glam::Vec3::new(125.0, 5.0, 5.0),
+        160.0,
+        OrbitCamera::DEFAULT_YAW,
+        1.0,
+    );
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
     s.fit_pending = false;
 }
 
@@ -714,7 +715,7 @@ impl Rig {
     fn screen(&self, p: DVec3) -> Pos2 {
         let v = self
             .st()
-            .camera
+            .camera()
             .project(glam::Vec3::new(p.x as f32, p.y as f32, p.z as f32), VIEW)
             .expect("in view");
         pos2(v.x, v.y)

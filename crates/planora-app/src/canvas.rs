@@ -23,7 +23,8 @@ pub mod xform;
 
 use crate::jobs::{Job, Poll};
 use crate::state::AppState;
-use egui::{Pos2, Rect, Shape, Stroke};
+use crate::view_panes::PaneView;
+use egui::{Pos2, Shape, Stroke};
 use glam::Vec2;
 use planora_feature::{CanvasFeature, CanvasImage, FeatureId, FeatureKind};
 use planora_i18n::tr;
@@ -433,7 +434,7 @@ impl AppState {
             2.0 * cursor.x / viewport.x - 1.0,
             1.0 - 2.0 * cursor.y / viewport.y,
         );
-        let (origin, dir) = self.camera.ray(ndc);
+        let (origin, dir) = self.camera().ray(ndc);
         Some(Ray {
             origin: origin.as_dvec3(),
             dir: dir.as_dvec3(),
@@ -497,7 +498,7 @@ impl AppState {
 
 /// Rahmen der gewählten Leinwand (die Hervorhebung zur Zeile im Baum) und der Leinwand unter
 /// dem Zeiger in der Ansicht.
-pub fn canvas_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
+pub fn canvas_outlines(state: &AppState, pv: &PaneView) -> Vec<Shape> {
     let selected = state.selected_feature.filter(|id| state.is_canvas(*id));
     let mut ids: Vec<FeatureId> = selected.into_iter().collect();
     if let Some(h) = state.canvas_hover
@@ -514,11 +515,12 @@ pub fn canvas_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
         }
     }
     ids.into_iter()
-        .flat_map(|id| outline(state, rect, id))
+        .flat_map(|id| outline(state, pv, id))
         .collect()
 }
 
-fn outline(state: &AppState, rect: Rect, id: FeatureId) -> Option<Shape> {
+fn outline(state: &AppState, pv: &PaneView, id: FeatureId) -> Option<Shape> {
+    let rect = pv.rect;
     if state.is_feature_hidden(id) || state.canvas_preview.as_ref().and_then(|p| p.edit) == Some(id)
     {
         return None;
@@ -537,8 +539,7 @@ fn outline(state: &AppState, rect: Rect, id: FeatureId) -> Option<Shape> {
         .corners(&frame, img)
         .into_iter()
         .map(|p| {
-            state
-                .camera
+            pv.camera
                 .project(p.as_vec3(), viewport)
                 .filter(|v| v.is_finite())
                 .map(|v| egui::pos2(rect.left() + v.x, rect.top() + v.y))

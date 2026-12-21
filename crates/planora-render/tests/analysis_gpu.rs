@@ -1474,6 +1474,9 @@ fn frame_with(draw: planora_render::gpu::AnalysisDraw) -> planora_render::gpu::V
         section: None,
         overlay: Default::default(),
         analysis: Some(draw),
+        style: planora_render::VisualStyle::default(),
+        viewport_px: [RENDER_SIZE as f32, RENDER_SIZE as f32],
+        pane: 0,
     }
 }
 

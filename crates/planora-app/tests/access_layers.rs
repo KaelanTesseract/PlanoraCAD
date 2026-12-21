@@ -57,13 +57,13 @@ fn cubes(ws: &mut Workspace, n: usize) -> Vec<FeatureId> {
 }
 
 fn aim(s: &mut AppState) {
-    s.camera = OrbitCamera {
-        target: glam::Vec3::new(5.0, 5.0, 5.0),
-        distance: 160.0,
-        pitch: 1.0,
-        ..OrbitCamera::default()
-    };
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    *s.camera_mut() = OrbitCamera::from_yaw_pitch(
+        glam::Vec3::new(5.0, 5.0, 5.0),
+        160.0,
+        OrbitCamera::DEFAULT_YAW,
+        1.0,
+    );
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
     s.fit_pending = false;
 }
 
@@ -72,7 +72,7 @@ fn key_of(s: &AppState, i: usize) -> BodyKey {
 }
 
 fn draw(s: &AppState) -> Option<AnalysisDraw> {
-    zebra::draw(s, &s.camera)
+    zebra::draw(s, s.camera())
 }
 
 struct App {
@@ -481,8 +481,9 @@ fn camera_change_keeps_key() {
     a.access_on(&[0], AccessSides::One);
     a.settle(1);
     let before = access_maps(a.st()).unwrap();
-    a.state().camera.distance = 90.0;
-    a.state().camera.yaw += 0.7;
+    a.state().camera_mut().distance = 90.0;
+    let yaw = a.state().camera().yaw();
+    a.state().camera_mut().set_yaw(yaw + 0.7);
     a.settle(2);
     let after = access_maps(a.st()).unwrap();
     assert_eq!(after.key, before.key);

@@ -1,13 +1,15 @@
 //! Dateiformat 37 (TP 8 Task 7): Auswahlsätze. Nur ein Dokument mit mindestens einem Satz wird
 //! mit Format 37 geschrieben; alle anderen bleiben bytegleich im alten Format.
 
+#[path = "common/old_files.rs"]
+mod old_files;
+use old_files::old_files;
 use planora_feature::*;
 use planora_math::DVec3;
 use planora_project::{
     FORMAT_VERSION, ProjectError, decode_version, encode_version, required_format,
 };
 use planora_sketch::{CurveId, PointId};
-use std::path::Path;
 
 fn value(text: &str) -> serde_json::Value {
     serde_json::from_str(text).unwrap()
@@ -100,7 +102,7 @@ fn with_sets() -> (Document, FeatureId) {
 
 #[test]
 fn sets_need_format_37() {
-    assert_eq!(FORMAT_VERSION, 39);
+    assert_eq!(FORMAT_VERSION, 40);
     let (d, _) = with_sets();
     let snap = d.snapshot();
     assert_eq!(required_format(&snap), 37);
@@ -146,37 +148,6 @@ fn removing_last_set_drops_back_to_old_format() {
     assert!(!text.contains("auswahl"));
 }
 
-/// Alle Dateien unter den vorhandenen Format-Testdaten; `exact` ist `true` für die Ordner, deren
-/// Dateien schon bisher Byte für Byte zurückgeschrieben werden.
-fn old_files() -> Vec<(String, String, bool)> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let mut out = Vec::new();
-    for entry in std::fs::read_dir(&root).unwrap() {
-        let dir = entry.unwrap().path();
-        let n = dir.file_name().unwrap().to_string_lossy().to_string();
-        if !dir.is_dir() || !(n == "data" || n == "step_fixtures" || n.starts_with("fixtures")) {
-            continue;
-        }
-        let exact =
-            ["data", "step_fixtures", "fixtures", "fixtures_format18"].contains(&n.as_str());
-        let mut files: Vec<_> = std::fs::read_dir(&dir)
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .filter(|p| p.extension().is_some_and(|x| x == "json"))
-            .collect();
-        files.sort();
-        for p in files {
-            out.push((
-                p.display().to_string(),
-                std::fs::read_to_string(&p).unwrap().replace("\r\n", "\n"),
-                exact,
-            ));
-        }
-    }
-    assert!(out.len() >= 14, "{}", out.len());
-    out
-}
-
 #[test]
 fn file_without_sets_is_bytewise_unchanged() {
     for (name, text, exact) in old_files() {
@@ -194,13 +165,13 @@ fn file_without_sets_is_bytewise_unchanged() {
 
 #[test]
 fn old_program_rejects_37() {
-    // Ein Programm mit Format 36 lehnt die Datei ab; hier: eine Datei aus der Zukunft (40).
+    // Ein Programm mit Format 36 lehnt die Datei ab; hier: eine Datei aus der Zukunft (41).
     let (d, _) = with_sets();
     let mut v = value(&encode_version(&d.snapshot()).unwrap());
-    v["format"] = 40.into();
+    v["format"] = 41.into();
     assert!(matches!(
         load_err(&v),
-        ProjectError::TooNew { found: 40, .. }
+        ProjectError::TooNew { found: 41, .. }
     ));
     // Eine Datei mit Sätzen, aber älterer Formatnummer, ist beschädigt.
     v["format"] = 36.into();

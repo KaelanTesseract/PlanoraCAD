@@ -11,6 +11,7 @@ use crate::center_of_mass::ComPick;
 use crate::mass_cache::body_index;
 use crate::state::AppState;
 use crate::theme;
+use crate::view_panes::PaneView;
 use crate::workspace::DocTab;
 use egui::{Rect, Shape, Stroke};
 use planora_drawing::BodyKey;
@@ -174,6 +175,15 @@ pub fn show_gone_hint(ui: &mut egui::Ui, message: Option<&str>) {
     }
 }
 
+/// Hinweis in den Analysefenstern, wenn das aktive Fenster ein Drahtkörper zeigt: Ohne sichtbare
+/// Flächen bleibt die Färbung der Analyse unsichtbar (Spec §5.6).
+pub fn show_wireframe_hint(ui: &mut egui::Ui, wireframe: bool) {
+    if wireframe {
+        ui.add(egui::Label::new(egui::RichText::new(tr!("analysis-wireframe-hint")).weak()).wrap());
+        ui.add_space(theme::SPACE_1);
+    }
+}
+
 /// Nimmt den Körper `key` in `bodies` auf oder heraus.
 pub fn toggle_body(bodies: &mut Vec<BodyKey>, key: BodyKey) {
     match bodies.iter().position(|&b| b == key) {
@@ -240,7 +250,7 @@ pub fn pick_input(
 }
 
 /// Umrisse der Körper im Feld eines Analysefensters (Wahlmodus `pick`) und unter dem Zeiger.
-pub fn pick_outlines(state: &AppState, rect: Rect, pick: Option<&ComPick>) -> Vec<Shape> {
+pub fn pick_outlines(state: &AppState, pv: &PaneView, pick: Option<&ComPick>) -> Vec<Shape> {
     let Some(pick) = pick else {
         return Vec::new();
     };
@@ -250,6 +260,6 @@ pub fn pick_outlines(state: &AppState, rect: Rect, pick: Option<&ComPick>) -> Ve
         .copied()
         .chain(pick.hover)
         .filter(|&b| b < state.bodies.len() && !state.is_body_hidden(b))
-        .flat_map(|b| crate::material_dialog::body_outline(state, rect, b, stroke))
+        .flat_map(|b| crate::material_dialog::body_outline(state, pv, b, stroke))
         .collect()
 }

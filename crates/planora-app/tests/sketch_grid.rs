@@ -45,9 +45,9 @@ fn sketching(plane: StandardPlane, tool: Tool) -> AppState {
     let mut s = AppState::new();
     let id = s.add_sketch(SketchPlane::Standard(plane)).unwrap();
     s.open_sketch(id).unwrap();
-    s.camera.distance = 150.0;
-    s.camera.target = glam::Vec3::ZERO;
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    s.camera_mut().distance = 150.0;
+    s.camera_mut().target = glam::Vec3::ZERO;
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
     let (se, sk) = s.session_sketch_mut().unwrap();
     se.set_tool(sk, tool);
     s
@@ -58,7 +58,7 @@ fn frame_of(s: &AppState) -> Frame {
 }
 
 fn screen_at(s: &AppState, p: DVec2) -> Pos2 {
-    let v = sketch_view::sketch_to_screen(&s.camera, &frame_of(s), VIEW, p).unwrap();
+    let v = sketch_view::sketch_to_screen(s.camera(), &frame_of(s), VIEW, p).unwrap();
     pos2(v.x, v.y)
 }
 
@@ -197,7 +197,7 @@ fn inch_snap_is_an_exact_multiple() {
         for (distance, step) in [(40.0_f32, 2.54), (150.0, 2.54), (150.0 * 25.4, 254.0)] {
             let ctx = context();
             let mut s = sketching(StandardPlane::XY, Tool::Point);
-            s.camera.distance = distance;
+            s.camera_mut().distance = distance;
             let got = exact_step(distance, 25.4).0;
             assert!((got - step).abs() < 1e-9, "{distance}: {got}");
             play(&ctx, &mut s, vec![]);
@@ -224,7 +224,7 @@ fn grid_paths(s: &AppState) -> Vec<Vec<Pos2>> {
             (0..=8)
                 .filter_map(|i| {
                     let p = line.from + (line.to - line.from) * (f64::from(i) / 8.0);
-                    let v = sketch_view::sketch_to_screen(&s.camera, &frame, VIEW, p)?;
+                    let v = sketch_view::sketch_to_screen(s.camera(), &frame, VIEW, p)?;
                     v.is_finite().then(|| pos2(v.x, v.y))
                 })
                 .collect::<Vec<_>>()
@@ -244,7 +244,7 @@ fn assert_lines_in_plane(s: &AppState, step: f64) {
         let local: Vec<DVec2> = path
             .iter()
             .map(|p| {
-                sketch_view::screen_to_sketch(&s.camera, &frame, VIEW, glam::Vec2::new(p.x, p.y))
+                sketch_view::screen_to_sketch(s.camera(), &frame, VIEW, glam::Vec2::new(p.x, p.y))
                     .unwrap()
             })
             .collect();
@@ -283,7 +283,7 @@ fn the_grid_lies_in_the_sketch_plane_also_on_xz() {
 #[test]
 fn the_grid_follows_a_tilted_view_in_the_plane() {
     let mut s = sketching(StandardPlane::XZ, Tool::Select);
-    s.camera.orbit(60.0, 40.0);
+    s.camera_mut().orbit(60.0, 40.0);
     assert_lines_in_plane(&s, 10.0);
 }
 
@@ -292,11 +292,11 @@ fn the_line_count_stays_bounded_over_the_zoom_range() {
     for plane in [StandardPlane::XY, StandardPlane::XZ] {
         for tilt in [0.0, 80.0] {
             let mut s = sketching(plane, Tool::Select);
-            s.camera.orbit(tilt, tilt);
+            s.camera_mut().orbit(tilt, tilt);
             let mut d = 0.5_f32;
             let mut most = 0;
             while d < 1.0e6 {
-                s.camera.distance = d;
+                s.camera_mut().distance = d;
                 let n = sketch_view::sketch_grid_lines(&s, SCREEN).len();
                 assert!(n <= 300, "{plane:?}, Neigung {tilt}, Abstand {d}: {n}");
                 most = most.max(n);
@@ -312,7 +312,7 @@ fn tilt(s: &mut AppState, degrees: f32) {
     let frame = frame_of(s);
     let as_vec3 = |v: planora_math::DVec3| glam::Vec3::new(v.x as f32, v.y as f32, v.z as f32);
     let (sin, cos) = degrees.to_radians().sin_cos();
-    s.camera.look_along(
+    s.camera_mut().look_along(
         as_vec3(frame.z) * cos + as_vec3(frame.y) * sin,
         as_vec3(frame.y),
     );
@@ -322,8 +322,9 @@ fn tilt(s: &mut AppState, degrees: f32) {
 /// Linienpunkt nächst der Bildmitte (dort rechnet der Bildschirm am genauesten zurück).
 fn drawn_lines(s: &AppState) -> Vec<(bool, f64)> {
     let frame = frame_of(s);
-    let back =
-        |p: Pos2| sketch_view::screen_to_sketch(&s.camera, &frame, VIEW, glam::Vec2::new(p.x, p.y));
+    let back = |p: Pos2| {
+        sketch_view::screen_to_sketch(s.camera(), &frame, VIEW, glam::Vec2::new(p.x, p.y))
+    };
     grid_paths(s)
         .iter()
         .filter_map(|path| {
@@ -355,7 +356,7 @@ fn the_snap_step_is_the_drawn_step_on_a_tilted_view() {
         let mut thinned = 0;
         let mut d = 5.0_f32;
         while d < 5000.0 {
-            s.camera.distance = d;
+            s.camera_mut().distance = d;
             play(&ctx, &mut s, vec![]);
             let step = s
                 .sketch_session
@@ -407,7 +408,7 @@ fn zero_line(s: &AppState, along_x: bool) -> Option<Vec<planora_math::DVec3>> {
         let local: Vec<DVec2> = path
             .iter()
             .filter_map(|p| {
-                sketch_view::screen_to_sketch(&s.camera, &frame, VIEW, glam::Vec2::new(p.x, p.y))
+                sketch_view::screen_to_sketch(s.camera(), &frame, VIEW, glam::Vec2::new(p.x, p.y))
             })
             .collect();
         let (a, b) = (local.first()?, local.last()?);
@@ -469,7 +470,7 @@ fn a_plane_off_the_world_origin_keeps_both_zero_lines() {
         DVec3::Z,
     ))
     .unwrap();
-    s.camera.target = glam::Vec3::new(0.0, 0.0, 5.0);
+    s.camera_mut().target = glam::Vec3::new(0.0, 0.0, 5.0);
     assert!(zero_line(&s, true).is_some());
     assert!(zero_line(&s, false).is_some());
 }
@@ -497,9 +498,9 @@ fn the_grid_is_drawn_as_depth_tested_strokes_and_gone_when_switched_off() {
         n
     };
     let strokes = |s: &AppState| {
-        let view = planora_app::viewport::stroke_view(s, SCREEN, 1.0);
+        let view = planora_app::viewport::stroke_view(s.camera(), SCREEN, 1.0);
         let mut out = Vec::new();
-        sketch_view::open_sketch_strokes(s, &view, &mut out);
+        sketch_view::open_sketch_strokes(s, s.camera(), &view, &mut out);
         out
     };
     let mut s = sketching(StandardPlane::XZ, Tool::Select);

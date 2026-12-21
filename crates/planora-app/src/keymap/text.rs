@@ -71,6 +71,43 @@ const GERMAN_KEYS: [(Key, &str, &str); 38] = [
     (Key::IntlBackslash, "Taste <>", "key-intl-backslash"),
 ];
 
+/// Die Zifferntaste hinter Umschalt+Ziffer: egui meldet dort das Zeichen (deutsch und englisch
+/// „!“ für Umschalt+1); belegt und angezeigt wird die Ziffer. Der Ziffernblock schickt mit
+/// Umschalt seine Pfeil- und Bildtasten, die bleiben. Alles andere unverändert.
+pub fn digit_key(key: Key, physical: Option<Key>, shift: bool) -> Key {
+    const DIGITS: [Key; 10] = [
+        Key::Num0,
+        Key::Num1,
+        Key::Num2,
+        Key::Num3,
+        Key::Num4,
+        Key::Num5,
+        Key::Num6,
+        Key::Num7,
+        Key::Num8,
+        Key::Num9,
+    ];
+    let pad = matches!(
+        key,
+        Key::Insert
+            | Key::Delete
+            | Key::Home
+            | Key::End
+            | Key::PageUp
+            | Key::PageDown
+            | Key::ArrowLeft
+            | Key::ArrowRight
+            | Key::ArrowUp
+            | Key::ArrowDown
+    );
+    match physical {
+        Some(p) if shift && !pad && DIGITS.contains(&p) => p,
+        // „!“ liegt mit Umschalt überall auf der 1, auch wenn die Taste dahinter unbekannt ist.
+        _ if shift && key == Key::Exclamationmark => Key::Num1,
+        _ => key,
+    }
+}
+
 /// Umschalttasten als eigene Taste (links, rechts, Windows-Taste): nie belegbar, sie gehören
 /// immer zu einer anderen Taste.
 pub fn is_modifier_key(key: Key) -> bool {
@@ -118,6 +155,15 @@ fn stored_button_name(button: MouseButton) -> &'static str {
         MouseButton::Left => "Linke Taste ziehen",
         MouseButton::Middle => "Mittlere Taste ziehen",
         MouseButton::Right => "Rechte Taste ziehen",
+    }
+}
+
+/// Gespeicherter (deutscher) Name des Doppelklicks mit der Maustaste.
+fn stored_double_click_name(button: MouseButton) -> &'static str {
+    match button {
+        MouseButton::Left => "Doppelklick links",
+        MouseButton::Middle => "Doppelklick Mitte",
+        MouseButton::Right => "Doppelklick rechts",
     }
 }
 
@@ -177,6 +223,23 @@ fn gesture(g: &Gesture, stored: bool) -> String {
                 planora_i18n::tr!("key-wheel")
             },
         ),
+        Gesture::DoubleClick {
+            button,
+            ctrl,
+            shift,
+            alt,
+        } => (
+            modifiers(ctrl, shift, alt, stored),
+            if stored {
+                stored_double_click_name(button).to_string()
+            } else {
+                match button {
+                    MouseButton::Left => planora_i18n::tr!("mouse-double-click-left"),
+                    MouseButton::Middle => planora_i18n::tr!("mouse-double-click-middle"),
+                    MouseButton::Right => planora_i18n::tr!("mouse-double-click-right"),
+                }
+            },
+        ),
     };
     parts.push(what);
     parts.join(" + ")
@@ -187,7 +250,7 @@ pub fn chord_text(c: &KeyChord) -> String {
     chord(c, false)
 }
 
-/// „Mittlere Taste ziehen“, „Umschalt + Mittlere Taste ziehen“, „Mausrad“.
+/// „Mittlere Taste ziehen“, „Umschalt + Mittlere Taste ziehen“, „Mausrad“, „Doppelklick Mitte“.
 pub fn gesture_text(g: &Gesture) -> String {
     gesture(g, false)
 }
@@ -265,12 +328,25 @@ pub fn parse_binding(text: &str) -> Option<Binding> {
             alt,
         }));
     }
+    let double = [MouseButton::Left, MouseButton::Middle, MouseButton::Right]
+        .into_iter()
+        .find(|b| stored_double_click_name(*b) == *last);
+    if let Some(button) = double {
+        return Some(Binding::Mouse(Gesture::DoubleClick {
+            button,
+            ctrl,
+            shift,
+            alt,
+        }));
+    }
     if *last == WHEEL {
         return Some(Binding::Mouse(Gesture::Wheel { ctrl, shift, alt }));
     }
     let key = key_from_name(last)?;
     Some(Binding::Key(KeyChord {
-        key,
+        // Früher gespeichertes „Umschalt+!“ ist heute Umschalt+1; nur so fällt eine
+        // Doppelbelegung auf.
+        key: digit_key(key, None, shift),
         ctrl,
         shift,
         alt,

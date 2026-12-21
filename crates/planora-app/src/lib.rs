@@ -88,6 +88,9 @@ pub(crate) mod method_fields;
 pub mod min_radius_cache;
 pub mod min_radius_dialog;
 pub mod msg;
+pub mod named_views;
+pub mod nav_bar;
+pub mod nav_tool;
 pub mod operation_ui;
 pub mod parameter_dialog;
 pub mod parts_section;
@@ -178,6 +181,7 @@ pub mod update_check;
 pub mod update_dialog;
 pub mod update_install;
 pub mod versions_panel;
+pub mod view_panes;
 pub mod viewport;
 pub mod window_select;
 pub mod window_target;
@@ -255,8 +259,9 @@ pub mod testing {
     /// GPU-Linien und -Flächen der geöffneten Skizze im Viewport `rect` bei 1 Pixel je Punkt.
     pub fn open_strokes(state: &crate::state::AppState, rect: egui::Rect) -> Vec<StrokeVertex> {
         let mut out = Vec::new();
-        let view = crate::viewport::stroke_view(state, rect, 1.0);
-        crate::sketch_view::open_sketch_strokes(state, &view, &mut out);
+        let cam = *state.camera();
+        let view = crate::viewport::stroke_view(&cam, rect, 1.0);
+        crate::sketch_view::open_sketch_strokes(state, &cam, &view, &mut out);
         out
     }
 
@@ -285,7 +290,7 @@ pub mod testing {
     /// GPU-Linien und -Flächen der fertigen Skizzen im Viewport `rect` bei 1 Pixel je Punkt.
     pub fn finished_strokes(state: &crate::state::AppState, rect: egui::Rect) -> Vec<StrokeVertex> {
         let mut out = Vec::new();
-        let view = crate::viewport::stroke_view(state, rect, 1.0);
+        let view = crate::viewport::stroke_view(state.camera(), rect, 1.0);
         crate::sketch_view::finished_sketch_strokes(state, &view, &mut out);
         out
     }
@@ -293,7 +298,7 @@ pub mod testing {
     /// GPU-Flächen und -Ränder der Konstruktionsebenen im Viewport `rect` bei 1 Pixel je Punkt.
     pub fn plane_strokes(state: &crate::state::AppState, rect: egui::Rect) -> Vec<StrokeVertex> {
         let mut out = Vec::new();
-        let view = crate::viewport::stroke_view(state, rect, 1.0);
+        let view = crate::viewport::stroke_view(state.camera(), rect, 1.0);
         crate::sketch_view::plane_strokes(state, &view, &mut out);
         out
     }
@@ -301,7 +306,7 @@ pub mod testing {
     /// GPU-Linien der Konstruktionsachsen im Viewport `rect` bei 1 Pixel je Punkt.
     pub fn axis_strokes(state: &crate::state::AppState, rect: egui::Rect) -> Vec<StrokeVertex> {
         let mut out = Vec::new();
-        let view = crate::viewport::stroke_view(state, rect, 1.0);
+        let view = crate::viewport::stroke_view(state.camera(), rect, 1.0);
         crate::sketch_view::construction_axis_strokes(state, &view, &mut out);
         out
     }
@@ -309,8 +314,8 @@ pub mod testing {
     /// GPU-Linien der Konstruktionspunkte im Viewport `rect` bei 1 Pixel je Punkt.
     pub fn point_strokes(state: &crate::state::AppState, rect: egui::Rect) -> Vec<StrokeVertex> {
         let mut out = Vec::new();
-        let view = crate::viewport::stroke_view(state, rect, 1.0);
-        crate::sketch_view::construction_point_strokes(state, &view, &mut out);
+        let view = crate::viewport::stroke_view(state.camera(), rect, 1.0);
+        crate::sketch_view::construction_point_strokes(state, state.camera(), &view, &mut out);
         out
     }
 

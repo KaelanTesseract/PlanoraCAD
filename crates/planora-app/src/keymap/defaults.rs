@@ -82,6 +82,40 @@ action_table! {
     /// Strg+Rad zusätzlich: so zoomt auch das Zusammenziehen auf Windows-Touchpads (kommt als
     /// Strg+Rad).
     ViewZoom, "ansicht.zoomen", "action-view-zoom", All, [WHEEL, CTRL_WHEEL];
+    /// Einpassen (3D) im aktiven Fenster: F6 wie die Zeichenfläche (Bereich Modell, dort gilt
+    /// F6 der Fläche) und Doppelklick Mitte wie Fusion (TP 8 E2, Spec §5.10).
+    ViewFit, "ansicht.einpassen", "action-view-fit", Model,
+        [key(Key::F6), double_click(MouseButton::Middle)];
+    /// „Start“ (Home) im aktiven Fenster. Fusion hat dafür keine Taste: belegbar.
+    ViewHome, "ansicht.start", "action-view-home", All, [];
+    /// Navigationswerkzeuge der linken Maustaste (TP 8 E2, Navigationsleiste): ohne Vorgabe wie
+    /// Fusion, aber belegbar.
+    ViewOrbitFree, "ansicht.orbit_frei", "action-view-orbit-free", All, [];
+    ViewOrbitConstrained, "ansicht.orbit_eingeschraenkt", "action-view-orbit-constrained", All, [];
+    ViewPanTool, "ansicht.schwenken_werkzeug", "action-view-pan-tool", All, [];
+    ViewZoomTool, "ansicht.zoom_werkzeug", "action-view-zoom-tool", All, [];
+    ViewWindowZoom, "ansicht.fenster_zoom", "action-view-window-zoom", All, [];
+    ViewLookAt, "ansicht.blick_auf", "action-view-look-at", All, [];
+    /// Kameraart des aktiven Fensters (Würfelmenü, Menü „Ansicht“); ohne Vorgabe wie Fusion.
+    CameraOrthographic, "ansicht.kamera_orthografisch", "camera-orthographic", All, [];
+    CameraPerspective, "ansicht.kamera_perspektivisch", "camera-perspective", All, [];
+    CameraPerspectiveOrthoFaces, "ansicht.kamera_perspektivisch_orthogonal",
+        "camera-perspective-ortho-faces", All, [];
+    /// Darstellungsstil des aktiven Fensters; ohne Vorgabe wie Fusion.
+    StyleShaded, "ansicht.stil_schattiert", "style-shaded", All, [];
+    StyleShadedHidden, "ansicht.stil_schattiert_verdeckt", "style-shaded-hidden", All, [];
+    StyleShadedVisible, "ansicht.stil_schattiert_sichtbar", "style-shaded-visible", All, [];
+    StyleWireframe, "ansicht.stil_drahtgitter", "style-wireframe", All, [];
+    StyleWireframeHidden, "ansicht.stil_drahtgitter_verdeckt", "style-wireframe-hidden", All, [];
+    StyleWireframeVisible, "ansicht.stil_drahtgitter_sichtbar", "style-wireframe-visible", All,
+        [];
+    /// „Mehrere Ansichten“ ein und aus (2×2, Spec §5.8), Umschalt+1 wie Fusion.
+    ViewMultiToggle, "ansicht.mehrere_fenster", "action-view-multi-toggle", All,
+        [shift(Key::Num1)];
+    /// „Ansichten synchronisieren“ ein und aus (Spec §5.8); ohne Vorgabe, belegbar.
+    ViewSync, "ansicht.synchronisieren", "action-view-sync", All, [];
+    /// „Ansichten zurücksetzen“ (Spec §5.8); ohne Vorgabe, belegbar.
+    ViewReset, "ansicht.zuruecksetzen", "action-view-reset", All, [];
     /// Wie „Erzeugen → Skizze extrudieren …“; über die Taste nur mit einer gewählten Skizze,
     /// die ein geschlossenes Profil hat.
     ExtrudeSketch, "modell.extrudieren", "action-extrude-sketch", Model, [key(Key::E)];
@@ -444,6 +478,10 @@ action_table! {
     SketchCut, "skizze.ausschneiden", "action-sketch-cut", Sketch, [ctrl(Key::X)];
     /// Fusion „Einfügen“ (Paste): die Zwischenablage an die Lage der Quelle, danach Verschieben.
     SketchPaste, "skizze.einfuegen", "action-sketch-paste", Sketch, [ctrl(Key::V)];
+    /// Einpassen in der offenen Skizze: F6 und Doppelklick Mitte wie im Modell (Fusion passt auch
+    /// dort ein). Eigene Aktion, weil „Überall“ sich mit F6 der Zeichenfläche stören würde.
+    SketchFit, "skizze.einpassen", "action-sketch-fit", Sketch,
+        [key(Key::F6), double_click(MouseButton::Middle)];
     /// Wie [`Action::ShowShortcuts`], in der offenen Skizze (eine Aktion hat nur einen Bereich).
     SketchShowShortcuts, "skizze.tastenkuerzel", "action-sketch-show-shortcuts", Sketch,
         [key(Key::S)];
@@ -572,6 +610,54 @@ impl Action {
         )
     }
 
+    /// Nimmt die Aktion einen Doppelklick ([`super::Gesture::DoubleClick`])? Nur die
+    /// Ansichtsbefehle, die die 3D-Ansicht selbst ausführt ([`Action::view_command`]); für alle
+    /// anderen lehnen Erfassung und Konfiguration so eine Belegung ab.
+    pub fn accepts_double_click(self) -> bool {
+        self.view_command().is_some_and(|c| !c.is_tool())
+    }
+
+    /// Der Ansichtsbefehl dieser Aktion (Einpassen, Start, Kameraart, Stil); `None` für alle
+    /// anderen.
+    pub fn view_command(self) -> Option<ViewCommand> {
+        use crate::nav_tool::{NavTool, OrbitKind};
+        use planora_feature::CameraMode;
+        use planora_render::VisualStyle;
+        Some(match self {
+            Action::ViewFit | Action::SketchFit => ViewCommand::Fit,
+            Action::ViewHome => ViewCommand::Home,
+            Action::ViewOrbitFree => ViewCommand::Orbit(OrbitKind::Free),
+            Action::ViewOrbitConstrained => ViewCommand::Orbit(OrbitKind::Constrained),
+            Action::ViewPanTool => ViewCommand::Tool(NavTool::Pan),
+            Action::ViewZoomTool => ViewCommand::Tool(NavTool::Zoom),
+            Action::ViewWindowZoom => ViewCommand::Tool(NavTool::WindowZoom),
+            Action::ViewLookAt => ViewCommand::Tool(NavTool::LookAt),
+            Action::CameraOrthographic => ViewCommand::Camera(CameraMode::Orthographic),
+            Action::CameraPerspective => ViewCommand::Camera(CameraMode::Perspective),
+            Action::CameraPerspectiveOrthoFaces => {
+                ViewCommand::Camera(CameraMode::PerspectiveOrthoFaces)
+            }
+            Action::StyleShaded => ViewCommand::Style(VisualStyle::Shaded),
+            Action::StyleShadedHidden => ViewCommand::Style(VisualStyle::ShadedHiddenEdges),
+            Action::StyleShadedVisible => ViewCommand::Style(VisualStyle::ShadedVisibleEdges),
+            Action::StyleWireframe => ViewCommand::Style(VisualStyle::Wireframe),
+            Action::StyleWireframeHidden => ViewCommand::Style(VisualStyle::WireframeHiddenEdges),
+            Action::StyleWireframeVisible => ViewCommand::Style(VisualStyle::WireframeVisibleEdges),
+            Action::ViewMultiToggle => ViewCommand::MultiToggle,
+            Action::ViewSync => ViewCommand::Sync,
+            Action::ViewReset => ViewCommand::Reset,
+            _ => return None,
+        })
+    }
+
+    /// Lässt die Aktion ein laufendes Navigationswerkzeug stehen? Ja für Ansichtsbefehle (ein
+    /// anderes Navigationswerkzeug ersetzt es beim Start) und die Mausgesten Schwenken, Drehen,
+    /// Zoomen; jeder andere Befehl beendet es wie in Fusion.
+    pub fn keeps_nav_tool(self) -> bool {
+        self.view_command().is_some()
+            || matches!(self, Action::ViewPan | Action::ViewOrbit | Action::ViewZoom)
+    }
+
     /// Stelle in [`Action::ALL`] (die Varianten stehen dort in Tabellenreihenfolge).
     pub(super) fn index(self) -> usize {
         self as usize
@@ -583,11 +669,71 @@ impl Action {
     }
 }
 
+/// Ein Ansichtsbefehl der Tastenbelegung: wirkt auf das aktive Fenster, ist Ansichtszustand
+/// (nicht „geändert“, kein Rückgängig-Schritt) und geht deshalb auch in alten Versionen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewCommand {
+    /// [`crate::state::AppState::frame_all`].
+    Fit,
+    /// [`crate::state::AppState::go_home`].
+    Home,
+    /// [`crate::state::AppState::set_camera_mode`].
+    Camera(planora_feature::CameraMode),
+    /// [`crate::state::AppState::set_visual_style`].
+    Style(planora_render::VisualStyle),
+    /// Orbit-Werkzeug mit dieser Art starten ([`crate::state::AppState::start_nav_tool`]); die
+    /// Art gilt auch für Umschalt+Mitte.
+    Orbit(crate::nav_tool::OrbitKind),
+    /// Schwenk-, Zoom-, Fenster-Zoom- oder Blick-auf-Werkzeug starten.
+    Tool(crate::nav_tool::NavTool),
+    /// Eine oder vier Ansichten ([`crate::state::AppState::toggle_view_panes`]).
+    MultiToggle,
+    /// Ansichten synchronisieren ein/aus ([`crate::state::AppState::toggle_sync_views`]).
+    Sync,
+    /// Ansichten zurücksetzen ([`crate::state::AppState::reset_views`]).
+    Reset,
+}
+
+impl ViewCommand {
+    /// Führt den Befehl im aktiven Fenster von `state` aus.
+    pub fn run(self, state: &mut crate::state::AppState) {
+        match self {
+            ViewCommand::Fit => state.frame_all(),
+            ViewCommand::Home => state.go_home(),
+            ViewCommand::Camera(mode) => state.set_camera_mode(mode),
+            ViewCommand::Style(style) => state.set_visual_style(style),
+            ViewCommand::Orbit(kind) => {
+                state.orbit_kind = kind;
+                state.start_nav_tool(crate::nav_tool::NavTool::Orbit);
+            }
+            ViewCommand::Tool(tool) => state.start_nav_tool(tool),
+            ViewCommand::MultiToggle => state.toggle_view_panes(),
+            ViewCommand::Sync => state.toggle_sync_views(),
+            ViewCommand::Reset => state.reset_views(),
+        }
+    }
+
+    /// Startet der Befehl ein Navigationswerkzeug (statt die Ansicht sofort zu ändern)? Solche
+    /// Befehle nehmen keinen Doppelklick.
+    pub fn is_tool(self) -> bool {
+        matches!(self, ViewCommand::Orbit(_) | ViewCommand::Tool(_))
+    }
+}
+
 const fn key(key: Key) -> Binding {
     Binding::Key(KeyChord {
         key,
         ctrl: false,
         shift: false,
+        alt: false,
+    })
+}
+
+const fn shift(key: Key) -> Binding {
+    Binding::Key(KeyChord {
+        key,
+        ctrl: false,
+        shift: true,
         alt: false,
     })
 }
@@ -615,6 +761,15 @@ const fn drag(button: MouseButton, shift: bool) -> Binding {
         button,
         ctrl: false,
         shift,
+        alt: false,
+    })
+}
+
+const fn double_click(button: MouseButton) -> Binding {
+    Binding::Mouse(Gesture::DoubleClick {
+        button,
+        ctrl: false,
+        shift: false,
         alt: false,
     })
 }

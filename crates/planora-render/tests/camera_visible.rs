@@ -9,13 +9,7 @@ const VIS_MIN: Vec2 = Vec2::new(250.0, 80.0);
 const VIS_SIZE: Vec2 = Vec2::new(500.0, 400.0);
 
 fn cam() -> OrbitCamera {
-    OrbitCamera {
-        target: Vec3::new(10.0, 20.0, 5.0),
-        distance: 100.0,
-        yaw: 0.6,
-        pitch: 0.4,
-        ..OrbitCamera::default()
-    }
+    OrbitCamera::from_yaw_pitch(Vec3::new(10.0, 20.0, 5.0), 100.0, 0.6, 0.4)
 }
 
 fn visible_cam() -> OrbitCamera {
@@ -172,18 +166,20 @@ fn frame_points_fills_the_visible_rect_and_keeps_the_view_direction() {
         (-1.2, 0.3, false),
     ] {
         for visible in [true, false] {
-            let mut c = OrbitCamera {
-                yaw,
-                pitch,
-                ..cam()
-            };
+            let mut c = cam();
+            c.set_yaw(yaw);
+            c.set_pitch(pitch);
             if visible {
                 c.set_visible(FULL, (VIS_MIN, VIS_SIZE));
             } else {
                 c.set_viewport(FULL.x, FULL.y);
             }
             c.frame_points(&rect);
-            assert_eq!((c.yaw, c.pitch), (yaw, pitch), "Blickrichtung bleibt");
+            // Die Ausrichtung ist ein Quaternion: Winkel stimmen nur auf Rundung genau.
+            assert!(
+                (c.yaw() - yaw).abs() < 1e-5 && (c.pitch() - pitch).abs() < 1e-5,
+                "Blickrichtung bleibt"
+            );
             let (min, size) = if visible {
                 (VIS_MIN, VIS_SIZE)
             } else {

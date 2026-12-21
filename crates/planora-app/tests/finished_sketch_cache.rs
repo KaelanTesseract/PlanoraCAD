@@ -21,8 +21,8 @@ const SCREEN: egui::Rect =
 const VIEW: Vec2 = Vec2::new(1920.0, 1080.0);
 
 fn prepared(mut s: AppState) -> AppState {
-    s.camera.set_viewport(SCREEN.width(), SCREEN.height());
-    s.camera.set_iso_view();
+    s.camera_mut().set_viewport(SCREEN.width(), SCREEN.height());
+    s.camera_mut().set_iso_view();
     s
 }
 
@@ -57,7 +57,7 @@ fn scene() -> (AppState, FeatureId, PointId, CurveId) {
 /// Die GPU-Linien der fertigen Skizzen als vergleichbare Bitmuster (Ort, Farbe, Saum).
 fn strokes(s: &AppState) -> Vec<[u32; 8]> {
     let mut out: Vec<StrokeVertex> = Vec::new();
-    sketch_view::finished_sketch_strokes(s, &stroke_view(s, SCREEN, 1.0), &mut out);
+    sketch_view::finished_sketch_strokes(s, &stroke_view(s.camera(), SCREEN, 1.0), &mut out);
     out.iter()
         .map(|v| {
             let [x, y, z] = v.ndc;
@@ -69,7 +69,7 @@ fn strokes(s: &AppState) -> Vec<[u32; 8]> {
 
 /// Bildschirmort eines Weltpunkts.
 fn at(s: &AppState, p: DVec3) -> Vec2 {
-    s.camera
+    s.camera()
         .project(Vec3::new(p.x as f32, p.y as f32, p.z as f32), VIEW)
         .expect("im Bild")
 }
@@ -90,7 +90,13 @@ fn sampling_runs_once_per_sketch_state() {
     );
     for _ in 0..5 {
         assert_eq!(strokes(&s), first, "jedes Bild gleich");
-        let _ = sketch_view::finished_sketch_shapes(&s, SCREEN);
+        let _ = sketch_view::finished_sketch_shapes(
+            &s,
+            &planora_app::view_panes::PaneView {
+                camera: *s.camera(),
+                rect: SCREEN,
+            },
+        );
         let _ = select(&s, DVec3::new(10.0, 0.0, 0.0));
     }
     assert_eq!(
@@ -273,7 +279,7 @@ fn two_documents_do_not_mix() {
 fn screen3_fn_equals_to_screen3() {
     let (s, _, _, _) = scene();
     let map = sketch_view::Mapper {
-        camera: s.camera,
+        camera: *s.camera(),
         frame: Frame::from_origin_normal(DVec3::new(1.0, 2.0, 3.0), DVec3::new(0.2, 0.3, 1.0)),
         rect: egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(1920.0, 1080.0)),
     };

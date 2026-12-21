@@ -22,6 +22,11 @@ struct WorldUniform {
     size_px: vec2<f32>,
     pixels_per_point: f32,
     depth_bias: f32,
+    // Parallelprojektion: linearer Versatz in NDC-Tiefe; < 0 = perspektivisch.
+    ortho_bias: f32,
+    _pad0: f32,
+    _pad1: f32,
+    _pad2: f32,
 };
 
 @group(0) @binding(0) var<uniform> u: WorldUniform;
@@ -80,6 +85,9 @@ fn clip_segment(
 
 // Tiefe nach Verschiebung um depth_bias * w zur Kamera (wie `biased_depth` in stroke.rs).
 fn biased_depth(d: f32) -> f32 {
+    if u.ortho_bias >= 0.0 {
+        return d - u.ortho_bias;
+    }
     let k = u.depth_bias;
     if k == 0.0 {
         return d;

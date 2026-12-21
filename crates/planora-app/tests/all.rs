@@ -58,6 +58,8 @@ mod boolean_state;
 mod boolean_ui;
 #[path = "build_info.rs"]
 mod build_info;
+#[path = "camera_mode.rs"]
+mod camera_mode;
 #[path = "canvas_calibrate.rs"]
 mod canvas_calibrate;
 #[path = "canvas_drag.rs"]
@@ -310,6 +312,12 @@ mod min_radius_dialog;
 mod min_radius_view;
 #[path = "modelling_english.rs"]
 mod modelling_english;
+#[path = "named_views_ui.rs"]
+mod named_views_ui;
+#[path = "nav_bar.rs"]
+mod nav_bar;
+#[path = "nav_tools.rs"]
+mod nav_tools;
 #[path = "no_hard_coded_colors.rs"]
 mod no_hard_coded_colors;
 #[path = "no_raw_text_edits.rs"]
@@ -324,6 +332,8 @@ mod nonmanifold_app;
 mod nurbs_app;
 #[path = "open_sketch_strokes.rs"]
 mod open_sketch_strokes;
+#[path = "pane_camera_param.rs"]
+mod pane_camera_param;
 #[path = "parameter_state.rs"]
 mod parameter_state;
 #[path = "parameter_ui.rs"]
@@ -716,16 +726,26 @@ mod update_dialog;
 mod update_install;
 #[path = "versions_ui.rs"]
 mod versions_ui;
+#[path = "view_commands.rs"]
+mod view_commands;
 #[path = "view_cube.rs"]
 mod view_cube;
+#[path = "view_panes.rs"]
+mod view_panes;
+#[path = "view_panes_timing.rs"]
+mod view_panes_timing;
 #[path = "viewport_shell.rs"]
 mod viewport_shell;
 #[path = "visibility.rs"]
 mod visibility;
+#[path = "visual_style.rs"]
+mod visual_style;
 #[path = "wide_dialogs.rs"]
 mod wide_dialogs;
 #[path = "window_select.rs"]
 mod window_select;
+#[path = "window_select_ortho.rs"]
+mod window_select_ortho;
 #[path = "window_target.rs"]
 mod window_target;
 #[path = "workspace.rs"]

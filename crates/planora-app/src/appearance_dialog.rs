@@ -13,6 +13,7 @@
 use crate::dialog::{Dialog, DialogSize};
 use crate::state::AppState;
 use crate::theme;
+use crate::view_panes::PaneView;
 use crate::workspace::Workspace;
 use egui::{Rect, Sense, Shape, Stroke, pos2, vec2};
 use planora_drawing::BodyKey;
@@ -706,8 +707,10 @@ pub fn untagged_hint() -> String {
 
 /// Eingabe der Ansicht, während ein Erscheinungsbild gezogen wird: Körper bzw. Fläche unter dem
 /// Zeiger wird hervorgehoben, Loslassen weist zu. Eine Fläche ohne stabile Kennung leuchtet
-/// nicht und bekommt nichts; die Statuszeile sagt warum.
-pub fn view_drop(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mut AppState) {
+/// nicht und bekommt nichts; die Statuszeile sagt warum. `response` und `pv` gehören zum
+/// Ansichtsfenster unter dem Zeiger (Spec §5.8), das dafür nicht aktiv sein muss.
+pub fn view_drop(ui: &egui::Ui, response: &egui::Response, pv: &PaneView, state: &mut AppState) {
+    let rect = pv.rect;
     let Some(drag) = state.appearance_drag.clone() else {
         return;
     };
@@ -720,7 +723,7 @@ pub fn view_drop(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &m
     if let Some(p) = pos {
         let cursor = glam::Vec2::new(p.x - rect.left(), p.y - rect.top());
         if drag.faces {
-            if let Some(f) = state.pick_face_under(cursor, viewport) {
+            if let Some(f) = state.pick_face_under_in(&pv.camera, cursor, viewport) {
                 match face_ref_of(state, f.body, f.face) {
                     Some(r) => {
                         hover = Some(planora_render::Pick::Face(f));
@@ -733,7 +736,7 @@ pub fn view_drop(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &m
                 }
             }
         } else if let Some(crate::plane_dialog::PlaneClick::View(pick)) =
-            state.view_click_at(cursor, viewport)
+            state.view_click_at_in(&pv.camera, cursor, viewport)
             && let Some(b) = crate::state::pick_body_of(pick)
         {
             hover = Some(pick);
@@ -767,16 +770,11 @@ pub fn view_drop(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &m
 
 /// Umriss des Körpers unter dem Zeiger beim Ziehen (Flächen leuchten über die Hervorhebung der
 /// Ansicht).
-pub fn drop_outline(state: &AppState, rect: Rect) -> Vec<Shape> {
+pub fn drop_outline(state: &AppState, pv: &PaneView) -> Vec<Shape> {
     let Some(AppearanceDrop::Body(b)) = state.appearance_drop else {
         return Vec::new();
     };
-    crate::material_dialog::body_outline(
-        state,
-        rect,
-        b,
-        Stroke::new(2.0, theme::accent(state.dark)),
-    )
+    crate::material_dialog::body_outline(state, pv, b, Stroke::new(2.0, theme::accent(state.dark)))
 }
 
 // ---- Rechtsklickmenüs -------------------------------------------------------------------------

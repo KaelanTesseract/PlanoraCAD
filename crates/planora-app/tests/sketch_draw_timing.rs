@@ -77,17 +77,23 @@ fn state(sketches: usize, curves: usize) -> AppState {
         )
         .unwrap();
     }
-    s.camera.set_viewport(SCREEN.width(), SCREEN.height());
-    s.camera.set_iso_view();
+    s.camera_mut().set_viewport(SCREEN.width(), SCREEN.height());
+    s.camera_mut().set_iso_view();
     s
 }
 
 /// Was ein Bild für die fertigen Skizzen baut; Rückgabe: Zahl der Formen plus Eckpunkte.
 fn frame(s: &AppState, strokes: &mut Vec<StrokeVertex>) -> usize {
     strokes.clear();
-    let view = stroke_view(s, SCREEN, PPP);
+    let view = stroke_view(s.camera(), SCREEN, PPP);
     sketch_view::finished_sketch_strokes(s, &view, strokes);
-    let shapes = sketch_view::finished_sketch_shapes(s, SCREEN);
+    let shapes = sketch_view::finished_sketch_shapes(
+        s,
+        &planora_app::view_panes::PaneView {
+            camera: *s.camera(),
+            rect: SCREEN,
+        },
+    );
     shapes.len() + strokes.len()
 }
 
@@ -110,8 +116,8 @@ fn open_frame(ctx: &egui::Context, s: &mut AppState, strokes: &mut Vec<StrokeVer
     let shapes = std::mem::take(&mut out.shapes);
     out.drop_without_applying_deltas();
     // Seit Task 5: Kurven, Vorschau und Profilflächen als GPU-Linien.
-    let view = stroke_view(s, SCREEN, PPP);
-    sketch_view::open_sketch_strokes(s, &view, strokes);
+    let view = stroke_view(s.camera(), SCREEN, PPP);
+    sketch_view::open_sketch_strokes(s, s.camera(), &view, strokes);
     let prims = ctx.tessellate(shapes, PPP);
     let tris: usize = prims
         .iter()
@@ -150,12 +156,13 @@ fn finished_sketch_draw_timing() {
 
     // (b) Drehen: 20 Skizzen zu je 100 Kurven, 60 Kamerastellungen.
     let mut s = state(20, 100);
-    s.camera.distance = 1500.0;
-    let yaw0 = s.camera.yaw;
+    s.camera_mut().distance = 1500.0;
+    let yaw0 = s.camera().yaw();
     let mut per_frame = Vec::new();
     for _ in 0..3 {
         for k in 0..60 {
-            s.camera.yaw = yaw0 + k as f32 * std::f32::consts::TAU / 60.0;
+            s.camera_mut()
+                .set_yaw(yaw0 + k as f32 * std::f32::consts::TAU / 60.0);
             let t = Instant::now();
             black_box(frame(&s, &mut strokes));
             per_frame.push(t.elapsed());
@@ -176,7 +183,7 @@ fn open_sketch_draw_timing() {
     let mut s = state(1, 2000);
     let id = s.document.features().last().unwrap().id;
     s.open_sketch(id).unwrap();
-    s.camera.set_viewport(SCREEN.width(), SCREEN.height());
+    s.camera_mut().set_viewport(SCREEN.width(), SCREEN.height());
     for _ in 0..3 {
         black_box(open_frame(&ctx, &mut s, &mut strokes));
     }

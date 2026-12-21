@@ -19,6 +19,7 @@ use crate::pull_dialog::{self, Edits, describe_direction};
 use crate::pull_pick::{PickField, PullPick};
 use crate::state::AppState;
 use crate::theme;
+use crate::view_panes::PaneView;
 use crate::workspace::{DocTab, Workspace};
 use egui::{Rect, Shape, Stroke};
 use planora_drawing::BodyKey;
@@ -169,6 +170,7 @@ impl AccessDialog {
         let mut edits = Edits::new(self.pick);
         let mut sides = self.form.sides;
         let mut opacity = i64::from(self.form.opacity_pct);
+        let wireframe = state.active_wireframe();
         let open = pull_dialog::show_window(
             ctx,
             tr!("access-title"),
@@ -178,6 +180,7 @@ impl AccessDialog {
             &mut edits,
             |ui, edits| {
                 // 1. Körper (Feld wählen: Klick auf die Überschrift).
+                crate::inspect_windows::show_wireframe_hint(ui, wireframe);
                 pull_dialog::bodies_field(ui, edits, &names);
                 // 2. Richtung.
                 pull_dialog::direction_field(
@@ -274,8 +277,8 @@ pub fn pick_input(response: &egui::Response, rect: Rect, state: &mut AppState) {
 }
 
 /// Umrisse der Körper im Feld des Befehlsfensters.
-pub fn pick_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
-    inspect_windows::pick_outlines(state, rect, state.access_pick.as_ref())
+pub fn pick_outlines(state: &AppState, pv: &PaneView) -> Vec<Shape> {
+    inspect_windows::pick_outlines(state, pv, state.access_pick.as_ref())
 }
 
 /// Der Wahlmodus dieses Fensters.

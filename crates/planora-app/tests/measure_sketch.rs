@@ -105,17 +105,17 @@ fn scene(ws: &mut Workspace) -> Scene {
         }
     };
     s.observe_sketch(false);
-    s.camera.set_viewport(VIEW.x, VIEW.y);
-    s.camera.target = glam::Vec3::new(119.0, -10.0, 0.0);
-    s.camera.distance = 218.0;
-    s.camera
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
+    s.camera_mut().target = glam::Vec3::new(119.0, -10.0, 0.0);
+    s.camera_mut().distance = 218.0;
+    s.camera_mut()
         .look_along(glam::Vec3::new(0.0, -0.5, 1.0).normalize(), glam::Vec3::Z);
     scene
 }
 
 fn screen(s: &AppState, p: DVec3) -> Pos2 {
     let v = s
-        .camera
+        .camera()
         .project(glam::Vec3::new(p.x as f32, p.y as f32, p.z as f32), VIEW)
         .expect("im Bild");
     pos2(v.x, v.y)
@@ -741,9 +741,9 @@ fn finishing_the_sketch_with_measure_open_keeps_a_valid_selection() {
     // Dieselbe Linie jetzt aus der fertigen Skizze (Beenden stellt die vorige Kamera her:
     // wieder wie in `scene` ausrichten).
     let st = r.state();
-    st.camera.target = glam::Vec3::new(119.0, -10.0, 0.0);
-    st.camera.distance = 218.0;
-    st.camera
+    st.camera_mut().target = glam::Vec3::new(119.0, -10.0, 0.0);
+    st.camera_mut().distance = 218.0;
+    st.camera_mut()
         .look_along(glam::Vec3::new(0.0, -0.5, 1.0).normalize(), glam::Vec3::Z);
     st.fit_pending = false;
     r.click_where(DVec3::new(6.0, 8.0, 0.0), |t| {
@@ -790,12 +790,12 @@ fn measure_on_a_sketch_on_a_slanted_plane() {
     );
     let world = |x: f64, y: f64| frame.origin + frame.x * x + frame.y * y;
     let (start, end) = (world(0.0, 0.0), world(30.0, 40.0));
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
     let mid = (start + end) * 0.5;
-    s.camera.target = glam::Vec3::new(mid.x as f32, mid.y as f32, mid.z as f32);
-    s.camera.distance = 150.0;
+    s.camera_mut().target = glam::Vec3::new(mid.x as f32, mid.y as f32, mid.z as f32);
+    s.camera_mut().distance = 150.0;
     let n = frame.z;
-    s.camera.look_along(
+    s.camera_mut().look_along(
         -glam::Vec3::new(n.x as f32, n.y as f32, n.z as f32),
         glam::Vec3::Z,
     );

@@ -97,14 +97,13 @@ fn cube(ws: &mut Workspace) {
 
 /// Schräg von vorn oben, der Würfel links im Bild: die Mitte gehört dem Fenster.
 fn aim(s: &mut AppState) {
-    s.camera = planora_render::OrbitCamera {
-        target: glam::Vec3::new(-140.0, 60.0, 0.0),
-        distance: 400.0,
-        pitch: 0.5,
-        yaw: 0.6,
-        ..planora_render::OrbitCamera::default()
-    };
-    s.camera.set_viewport(SCREEN.width(), SCREEN.height());
+    *s.camera_mut() = planora_render::OrbitCamera::from_yaw_pitch(
+        glam::Vec3::new(-140.0, 60.0, 0.0),
+        400.0,
+        0.6,
+        0.5,
+    );
+    s.camera_mut().set_viewport(SCREEN.width(), SCREEN.height());
     s.fit_pending = false;
 }
 

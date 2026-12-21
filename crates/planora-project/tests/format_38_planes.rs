@@ -216,7 +216,7 @@ fn plain_planes_stay_below_38() {
 /// Prüft, dass `kind` Format 38 braucht, als Format 38 geschrieben wird und nach dem Rundlauf
 /// gleich bleibt (auch eine Skizze auf der Ebene); liefert die geschriebene Datei.
 fn assert_needs_38_and_roundtrips(make: impl FnOnce(&mut Document) -> FeatureKind) -> String {
-    assert_eq!(FORMAT_VERSION, 39);
+    assert_eq!(FORMAT_VERSION, 40);
     let (mut d, _, _, _) = base();
     let kind = make(&mut d);
     let p = d.add_feature("Ebene neu", kind).unwrap();

@@ -13,12 +13,12 @@ use crate::theme;
 use egui::{Color32, Sense, vec2};
 use planora_feature::planes::{PlaneBase, StdAxis};
 use planora_feature::{
-    BodyRef, DirectionRef, FeatureId, FeatureKind, FeatureStatus, GroupItem, SelectionSetId,
-    SketchGroupId, SketchPlane, StandardPlane,
+    BodyRef, DirectionRef, FeatureId, FeatureKind, FeatureStatus, GroupItem, NamedViewId,
+    SelectionSetId, SketchGroupId, SketchPlane, StandardPlane,
 };
 use planora_i18n::tr;
 use planora_plugin_host::runtime::TreeEvent;
-use planora_render::Pick;
+use planora_render::{Pick, ViewFace};
 
 /// Zeilenhöhe (Graphit: 24).
 const ROW_HEIGHT: f32 = theme::ROW_H;
@@ -477,6 +477,9 @@ pub enum Folder {
     Analysis,
     /// Die Zeichnungen mit ihren Ansichten.
     Drawings,
+    /// Die benannten Ansichten (TP 8): Oben, Vorne, Rechts, Start und die eigenen; steht immer
+    /// da (wie Fusion), vor „Ursprung“. Ohne Auge.
+    NamedViews,
     /// Die drei Grundebenen.
     Origin,
     /// Die Auswahlsätze (TP 8); nur, wenn es einen gibt (wie Fusion). Ohne Auge.
@@ -485,13 +488,14 @@ pub enum Folder {
 
 impl Folder {
     /// Alle Ordner in der Reihenfolge des Baums.
-    pub const ALL: [Folder; 8] = [
+    pub const ALL: [Folder; 9] = [
         Folder::Bodies,
         Folder::Sketches,
         Folder::Canvases,
         Folder::Construction,
         Folder::Analysis,
         Folder::Drawings,
+        Folder::NamedViews,
         Folder::Origin,
         Folder::SelectionSets,
     ];
@@ -505,6 +509,7 @@ impl Folder {
             Folder::Construction => tr!("tree-folder-construction"),
             Folder::Analysis => tr!("tree-folder-analysis"),
             Folder::Drawings => tr!("tree-folder-drawings"),
+            Folder::NamedViews => tr!("tree-folder-named-views"),
             Folder::Origin => tr!("tree-folder-origin"),
             Folder::SelectionSets => tr!("tree-folder-selection-sets"),
         }
@@ -516,16 +521,17 @@ impl Folder {
 }
 
 /// Auf- und zugeklappte Ordner eines Tabs (steht im Zustand des Tabs, jedes Tab hat seinen
-/// eigenen). Anfangs ist alles offen außer „Ursprung“.
+/// eigenen). Anfangs ist alles offen außer „Benannte Ansichten“ und „Ursprung“
+/// (wie Fusion).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FolderState {
-    open: [bool; 8],
+    open: [bool; 9],
 }
 
 impl Default for FolderState {
     fn default() -> Self {
         FolderState {
-            open: [true, true, true, true, true, true, false, true],
+            open: [true, true, true, true, true, true, false, false, true],
         }
     }
 }
@@ -715,6 +721,26 @@ enum Action {
     CommitSetRename,
     /// Esc oder Fokusverlust ohne Enter im Namensfeld.
     CancelSetRename,
+    /// „Neue benannte Ansicht“ (Ordnermenü): Kamera speichern, Name in der Zeile bearbeiten.
+    NewNamedView,
+    /// „Anwenden“ oder Doppelklick auf eine eigene benannte Ansicht.
+    ApplyNamedView(NamedViewId),
+    /// „Anwenden“ oder Doppelklick auf Oben, Vorne oder Rechts.
+    ApplyStandardView(ViewFace),
+    /// „Anwenden“ oder Doppelklick auf Start.
+    ApplyHome,
+    /// „Umbenennen“ einer eigenen benannten Ansicht: Namensfeld in der Zeile.
+    RenameNamedView(NamedViewId),
+    /// „Löschen“ einer eigenen benannten Ansicht.
+    DeleteNamedView(NamedViewId),
+    /// Enter im Namensfeld einer benannten Ansicht.
+    CommitNamedViewRename,
+    /// Esc oder Fokusverlust ohne Enter im Namensfeld einer benannten Ansicht.
+    CancelNamedViewRename,
+    /// „Aktuelle Ansicht als Start festlegen“ (mit Einpassen oder festem Abstand).
+    SetHome(bool),
+    /// „Start zurücksetzen“.
+    ResetHome,
     /// „Auswahlsatz erstellen“ im Kontextmenü eines Körpers: Gehört er nicht zur Auswahl, wird
     /// er erst gewählt (wie „Eigenschaften“).
     CreateSetFromBody(FeatureId, Option<usize>),
@@ -1314,12 +1340,25 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, read_only: bool) {
             }
             let open = state.tree_folders.is_open(folder);
             let head = folder_header(ui, folder, open);
+            if folder == Folder::NamedViews {
+                // Kontextmenü des Ordners: „Neue benannte Ansicht“ (gesperrt wie die Befehle).
+                let lock = state.view_edit_lock();
+                head.context_menu(|ui| {
+                    let new = egui::Button::new(tr!("named-view-new"));
+                    if ui.add_enabled(lock.is_none(), new).clicked() {
+                        action = Some(Action::NewNamedView);
+                        ui.close();
+                    }
+                });
+            }
             // Auge am Ordner (Zeichnungen erscheinen nicht in der 3D-Ansicht); auf einer alten
             // Version gesperrt wie die Augen der Zeilen, nur im Ordner „Analyse“ nicht: dessen
             // Zeilen-Augen gehen dort auch.
             let locked = read_only && folder != Folder::Analysis;
-            let eye = !matches!(folder, Folder::Drawings | Folder::SelectionSets)
-                && folder_eye(ui, state, folder, head.rect, locked)
+            let eye = !matches!(
+                folder,
+                Folder::Drawings | Folder::SelectionSets | Folder::NamedViews
+            ) && folder_eye(ui, state, folder, head.rect, locked)
                 && !locked;
             // Skizzen 11b: Eine Skizze oder Gruppe auf der Ordnerzeile „Skizzen“ geht nach oben.
             let dropped = (folder == Folder::Sketches && !read_only)
@@ -1359,6 +1398,7 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, read_only: bool) {
                     crate::dimension_browser::show(ui, state, read_only);
                     crate::balloon_browser::show(ui, state, read_only);
                 }
+                Folder::NamedViews => named_views(ui, state, &mut action),
                 Folder::Origin => origin(ui, state, read_only, &mut action),
                 Folder::SelectionSets => selection_sets(ui, state, read_only, &mut action),
             });
@@ -2516,6 +2556,10 @@ fn set_rename_started_id() -> egui::Id {
     egui::Id::unique("planora-tree-set-rename-started")
 }
 
+fn named_view_rename_started_id() -> egui::Id {
+    egui::Id::unique("planora-tree-named-view-rename-started")
+}
+
 /// Namensfeld eines Auswahlsatzes in seiner Zeile (wie das Namensfeld einer Zeitleistengruppe):
 /// beim ersten Bild Fokus und ganzer Name gewählt; Enter übernimmt, Esc oder Fokusverlust bricht
 /// ab.
@@ -2525,9 +2569,58 @@ fn set_rename_field(
     text: &mut String,
     action: &mut Option<Action>,
 ) {
-    let field_id = egui::Id::unique("planora-tree-set-name").with(id.0);
-    let started = set_rename_started_id();
-    let first = ui.ctx().data(|d| d.get_temp::<u64>(started)) != Some(id.0);
+    inline_rename_field(
+        ui,
+        InlineRename {
+            field: egui::Id::unique("planora-tree-set-name").with(id.0),
+            started: set_rename_started_id(),
+            key: id.0,
+            limit: planora_feature::MAX_SELECTION_SET_NAME_CHARS,
+            hint: tr!("selection-set-rename-label"),
+            commit: Action::CommitSetRename,
+            cancel: Action::CancelSetRename,
+        },
+        text,
+        action,
+    );
+}
+
+/// Was ein Namensfeld in einer Browserzeile ausmacht.
+struct InlineRename {
+    /// Kennung des Textfelds.
+    field: egui::Id,
+    /// Merker, ob das Feld schon sein erstes Bild hatte.
+    started: egui::Id,
+    /// Kennung des umbenannten Eintrags (für den Merker).
+    key: u64,
+    /// Höchstzahl der Zeichen.
+    limit: usize,
+    /// Hinweistext.
+    hint: String,
+    /// Aktion bei Enter.
+    commit: Action,
+    /// Aktion bei Esc oder Fokusverlust.
+    cancel: Action,
+}
+
+/// Namensfeld in der Zeile des Eintrags `r.key`: beim ersten Bild Fokus und ganzer Name gewählt;
+/// Enter gibt `r.commit`, Esc oder Fokusverlust `r.cancel`.
+fn inline_rename_field(
+    ui: &mut egui::Ui,
+    r: InlineRename,
+    text: &mut String,
+    action: &mut Option<Action>,
+) {
+    let InlineRename {
+        field: field_id,
+        started,
+        key,
+        limit,
+        hint,
+        commit,
+        cancel,
+    } = r;
+    let first = ui.ctx().data(|d| d.get_temp::<u64>(started)) != Some(key);
     let (full, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
     let rect = egui::Rect::from_min_max(
         egui::pos2(full.min.x + theme::SPACE_2 + EYE_W, full.min.y + 1.0),
@@ -2540,15 +2633,15 @@ fn set_rename_field(
                 egui::TextEdit::singleline(text)
                     .id(field_id)
                     .desired_width(rect.width())
-                    .char_limit(planora_feature::MAX_SELECTION_SET_NAME_CHARS),
+                    .char_limit(limit),
             )
         })
         .inner
-        .on_hover_text(tr!("selection-set-rename-label"));
+        .on_hover_text(hint);
     if first {
         response.request_focus();
         if !ui.ctx().will_discard() {
-            ui.ctx().data_mut(|d| d.insert_temp(started, id.0));
+            ui.ctx().data_mut(|d| d.insert_temp(started, key));
         }
         // Der ganze Name ist gewählt: Tippen ersetzt ihn.
         let mut st = egui::TextEdit::load_state(ui.ctx(), field_id).unwrap_or_default();
@@ -2567,12 +2660,149 @@ fn set_rename_field(
                 i.key_pressed(egui::Key::Escape),
             )
         });
-        *action = Some(if enter && !esc {
-            Action::CommitSetRename
-        } else {
-            Action::CancelSetRename
+        *action = Some(if enter && !esc { commit } else { cancel });
+    }
+}
+
+/// Zeilen des Ordners „Benannte Ansichten“ (TP 8, Spec §5.5): Oben, Vorne, Rechts, Start (fest)
+/// und die eigenen Ansichten. Doppelklick und „Anwenden“ stellen die Ansicht her (das geht auch
+/// auf einer alten Version); „Umbenennen“ und „Löschen“ gibt es nur bei eigenen Ansichten, „Start“
+/// hat „Aktuelle Ansicht als Start festlegen“ und „Start zurücksetzen“. Was ändert, ist gesperrt,
+/// solange auch der Befehl gesperrt wäre (alte Version, Schritt in Bearbeitung).
+fn named_views(ui: &mut egui::Ui, state: &mut AppState, action: &mut Option<Action>) {
+    let locked = state.view_edit_lock().is_some();
+    let has_home = state.document.named_views().home.is_some();
+    let user: Vec<(NamedViewId, String)> = state
+        .document
+        .named_views()
+        .user
+        .iter()
+        .map(|v| (v.id, v.name.clone()))
+        .collect();
+    let apply = tr!("named-view-apply");
+    // Name, Aktion beim Anwenden, Symbol.
+    type Make = fn() -> Action;
+    let fixed: [(String, Make, Icon); 4] = [
+        (
+            tr!("render-face-top"),
+            || Action::ApplyStandardView(ViewFace::Top),
+            Icon::ViewFace,
+        ),
+        (
+            tr!("render-face-front"),
+            || Action::ApplyStandardView(ViewFace::Front),
+            Icon::ViewFace,
+        ),
+        (
+            tr!("render-face-right"),
+            || Action::ApplyStandardView(ViewFace::Right),
+            Icon::ViewFace,
+        ),
+        (tr!("action-view-home"), || Action::ApplyHome, Icon::Home),
+    ];
+    for (name, make, icon) in fixed {
+        let is_home = matches!(make(), Action::ApplyHome);
+        let resp = row_lead(
+            ui,
+            0.0,
+            EYE_W,
+            false,
+            &name,
+            None,
+            None,
+            None,
+            |p, rect, c| paint_source(p, rect, IconSource::Font(icon), c),
+        );
+        if resp.double_clicked() {
+            *action = Some(make());
+        }
+        resp.context_menu(|ui| {
+            if ui.button(&apply).clicked() {
+                *action = Some(make());
+                ui.close();
+            }
+            if is_home {
+                ui.add_enabled_ui(!locked, |ui| {
+                    ui.menu_button(tr!("named-view-set-home"), |ui| {
+                        for (fit, text) in [
+                            (true, tr!("cube-menu-home-fit")),
+                            (false, tr!("cube-menu-home-fixed")),
+                        ] {
+                            if ui.button(text).clicked() {
+                                *action = Some(Action::SetHome(fit));
+                                ui.close();
+                            }
+                        }
+                    });
+                });
+                let reset = egui::Button::new(tr!("cube-menu-reset-home"));
+                if ui.add_enabled(!locked && has_home, reset).clicked() {
+                    *action = Some(Action::ResetHome);
+                    ui.close();
+                }
+            }
         });
     }
+    // Das Namensfeld schreibt in diese Kopie; danach geht sie zurück in den Zustand.
+    let mut rename = state.named_view_rename.clone();
+    if rename.is_none() {
+        ui.ctx()
+            .data_mut(|d| d.remove::<u64>(named_view_rename_started_id()));
+    }
+    for (id, name) in user {
+        if let Some((rid, text)) = rename.as_mut()
+            && *rid == id
+            && !locked
+        {
+            inline_rename_field(
+                ui,
+                InlineRename {
+                    field: egui::Id::unique("planora-tree-named-view-name").with(id.0),
+                    started: named_view_rename_started_id(),
+                    key: id.0,
+                    limit: planora_feature::MAX_NAMED_VIEW_NAME_CHARS,
+                    hint: tr!("named-view-rename"),
+                    commit: Action::CommitNamedViewRename,
+                    cancel: Action::CancelNamedViewRename,
+                },
+                text,
+                action,
+            );
+            continue;
+        }
+        let resp = row_lead(
+            ui,
+            0.0,
+            EYE_W,
+            false,
+            &name,
+            None,
+            None,
+            None,
+            |p, rect, c| paint_source(p, rect, IconSource::Font(Icon::ViewIso), c),
+        );
+        if resp.double_clicked() {
+            *action = Some(Action::ApplyNamedView(id));
+        }
+        resp.context_menu(|ui| {
+            if ui.button(&apply).clicked() {
+                *action = Some(Action::ApplyNamedView(id));
+                ui.close();
+            }
+            ui.add_enabled_ui(!locked, |ui| {
+                if ui.button(tr!("named-view-rename")).clicked() {
+                    *action = Some(Action::RenameNamedView(id));
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button(tr!("named-view-delete")).clicked() {
+                    *action = Some(Action::DeleteNamedView(id));
+                    ui.close();
+                }
+            });
+        });
+    }
+    state.named_view_rename = rename;
 }
 
 /// Ordner „Ursprung“: die drei Grundebenen. Ist ein Ebenen-Fenster offen, füllt ein Klick
@@ -3678,6 +3908,34 @@ fn run(state: &mut AppState, action: Action) {
             let _ = state.commit_selection_set_rename();
         }
         Action::CancelSetRename => state.selection_set_rename = None,
+        Action::NewNamedView => {
+            // Die Zeile mit dem Namensfeld soll zu sehen sein.
+            state.tree_folders.set_open(Folder::NamedViews, true);
+            let _ = state.create_named_view();
+        }
+        Action::ApplyNamedView(id) => {
+            state.apply_named_view(id);
+        }
+        Action::ApplyStandardView(face) => state.apply_standard_named(face),
+        Action::ApplyHome => state.go_home(),
+        Action::RenameNamedView(id) => {
+            if let Some(v) = state.document.named_views().get(id) {
+                state.named_view_rename = Some((id, v.name.clone()));
+            }
+        }
+        Action::DeleteNamedView(id) => {
+            let _ = state.delete_named_view(id);
+        }
+        Action::CommitNamedViewRename => {
+            let _ = state.commit_named_view_rename();
+        }
+        Action::CancelNamedViewRename => state.named_view_rename = None,
+        Action::SetHome(fit) => {
+            let _ = state.set_home_from_view(fit);
+        }
+        Action::ResetHome => {
+            let _ = state.reset_home();
+        }
         Action::CreateSetFromBody(tip, index) => {
             if index.is_some_and(|j| !state.body_selection().contains(&j)) {
                 select_body_plain(state, tip, index);

@@ -1141,7 +1141,7 @@ fn blend_dialog_can_be_moved_and_edges_stay_clickable() {
     let viewport = glam::Vec2::new(rig.size.x, rig.size.y);
     let candidates: Vec<Pos2> = {
         let st = rig.state();
-        let cam = st.camera;
+        let cam = *st.camera();
         let solid = &st.bodies[0].solid;
         solid
             .edges

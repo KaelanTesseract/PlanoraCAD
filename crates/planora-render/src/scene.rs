@@ -158,6 +158,9 @@ pub struct Palette {
     pub face_hover: [f32; 4],
     pub face_selected: [f32; 4],
     pub edge_base: [f32; 4],
+    /// Kanten ohne Hervorhebung in den Drahtkörper-Stilen: dort liegt der Fensterhintergrund
+    /// dahinter, nicht die Fläche (Handtest TP 8 E2).
+    pub edge_wire: [f32; 4],
     pub edge_hover: [f32; 4],
     pub edge_selected: [f32; 4],
     pub grid: [f32; 4],
@@ -175,6 +178,7 @@ impl Palette {
             face_hover: [0.45, 0.72, 1.0, 1.0],
             face_selected: [1.0, 0.62, 0.20, 1.0],
             edge_base: [0.06, 0.07, 0.09, 1.0],
+            edge_wire: [0.86, 0.88, 0.92, 1.0],
             edge_hover: [0.30, 0.80, 1.0, 1.0],
             edge_selected: [1.0, 0.55, 0.10, 1.0],
             grid: [0.24, 0.26, 0.30, 1.0],
@@ -191,6 +195,7 @@ impl Palette {
             face_hover: [0.40, 0.65, 0.95, 1.0],
             face_selected: [0.95, 0.55, 0.15, 1.0],
             edge_base: [0.12, 0.13, 0.16, 1.0],
+            edge_wire: [0.12, 0.13, 0.16, 1.0],
             edge_hover: [0.10, 0.50, 0.85, 1.0],
             edge_selected: [0.90, 0.45, 0.05, 1.0],
             grid: [0.78, 0.80, 0.84, 1.0],
@@ -210,6 +215,7 @@ impl Palette {
             face_hover: mix(self.face_hover),
             face_selected: mix(self.face_selected),
             edge_base: mix(self.edge_base),
+            edge_wire: mix(self.edge_wire),
             edge_hover: mix(self.edge_hover),
             edge_selected: mix(self.edge_selected),
             ..*self
@@ -329,6 +335,15 @@ pub struct SceneData {
     /// Ein Eintrag je gezeichnetem Körper in Körperreihenfolge; leere Netze (ausgeblendete
     /// Körper) fehlen, [`BodyRange::body`] bleibt der Index in der Körperliste.
     pub bodies: Vec<BodyRange>,
+    /// Farbe der Kanten ohne Hervorhebung ([`Palette::edge_base`]) …
+    pub edge_base: [f32; 4],
+    /// … und die, die ein Fenster im Drahtkörper-Stil statt ihrer zeichnet
+    /// ([`Palette::edge_wire`]). Die Szene teilen sich Fenster mit verschiedenen Stilen, darum
+    /// tauscht erst der Shader.
+    pub edge_wire: [f32; 4],
+    /// Bereiche von `face_indices` gewählter und überfahrener Flächen mit der Farbe ihres
+    /// Umrisses im Drahtkörper ([`crate::silhouette`]).
+    pub outline_marks: Vec<(std::ops::Range<u32>, [f32; 4])>,
 }
 
 fn p3(p: planora_math::DVec3) -> [f32; 3] {
@@ -371,6 +386,33 @@ pub(crate) fn face_look(
     (look, mark)
 }
 
+/// Kanten, die im Drahtkörper wegen einer gewählten oder überfahrenen Fläche des Körpers `body`
+/// leuchten, mit ihrer Farbe (Auswahl vor Hover). Eine Kante leuchtet, wenn eine ihrer
+/// angrenzenden Flächen ([`planora_mesh::EdgeLine::faces`]) oder der ganze Körper gewählt bzw.
+/// überfahren ist: je Kante nur ein paar Mengen-Abfragen, unabhängig von der Netzgröße.
+fn face_highlight_edges(
+    body: usize,
+    mesh: &Mesh,
+    sets: &HighlightSets,
+    palette: &Palette,
+) -> std::collections::HashMap<Id<Edge>, [f32; 4]> {
+    let whole = Pick::Body(body);
+    let (body_selected, body_hovered) = (sets.is_selected(&whole), sets.is_hovered(&whole));
+    let mut out = std::collections::HashMap::new();
+    for line in &mesh.edge_lines {
+        let of = |f: &Id<Face>| Pick::Face(FaceRef { body, face: *f });
+        let color = if body_selected || line.faces.iter().any(|f| sets.is_selected(&of(f))) {
+            palette.edge_selected
+        } else if body_hovered || line.faces.iter().any(|f| sets.is_hovered(&of(f))) {
+            palette.edge_hover
+        } else {
+            continue;
+        };
+        out.insert(line.edge, color);
+    }
+    out
+}
+
 /// Baut die Szene aus allen Körpern. Raster und Achsen gehören nicht dazu: sie folgen der
 /// Kamera und kommen je Bild aus [`crate::grid_lines`].
 pub fn build_scene(meshes: &[&Mesh], highlight: &Highlight, palette: &Palette) -> SceneData {
@@ -398,7 +440,26 @@ pub fn build_scene_styled(
     styles: &[BodyStyle],
     palette: &Palette,
 ) -> SceneData {
-    let mut scene = SceneData::default();
+    build_scene_view(meshes, highlight, marked, styles, palette, false)
+}
+
+/// Wie [`build_scene_styled`]. Mit `wireframe` (Drahtkörper-Stil des Fensters: die Flächen sind
+/// unsichtbar, sie schreiben nur Tiefe) färben Auswahl, Markierung und Hover einer Fläche (oder
+/// eines ganzen Körpers) deren Kanten in der Auswahl- bzw. Hoverfarbe; die Fläche selbst sähe man
+/// nicht. Auswahl geht vor Hover, wie bei den Flächen.
+pub fn build_scene_view(
+    meshes: &[&Mesh],
+    highlight: &Highlight,
+    marked: &[Pick],
+    styles: &[BodyStyle],
+    palette: &Palette,
+    wireframe: bool,
+) -> SceneData {
+    let mut scene = SceneData {
+        edge_base: palette.edge_base,
+        edge_wire: palette.edge_wire,
+        ..SceneData::default()
+    };
     let plain = BodyStyle::default();
     let sets = HighlightSets::new(highlight, marked, palette);
 
@@ -449,6 +510,18 @@ pub fn build_scene_styled(
                 None if style.faces.iter().any(|f| f.0 == range.face) => look,
                 None => continue,
             };
+            if mark.is_some() && wireframe {
+                // Auswahl vor Hover, wie bei den Kanten.
+                let outline = if mark == Some(palette.face_selected) {
+                    palette.edge_selected
+                } else {
+                    palette.edge_hover
+                };
+                let first = scene.face_indices.len() as u32 + range.first_index;
+                scene
+                    .outline_marks
+                    .push((first..first + range.index_count, outline));
+            }
             let start = range.first_index as usize;
             let end = start + range.index_count as usize;
             for &i in &mesh.indices[start..end] {
@@ -463,6 +536,11 @@ pub fn build_scene_styled(
 
         let edge_colors: std::collections::HashMap<Id<Edge>, [f32; 4]> =
             style.edges.iter().copied().collect();
+        let face_edge_colors = if wireframe {
+            face_highlight_edges(body, mesh, &sets, palette)
+        } else {
+            std::collections::HashMap::new()
+        };
         for line in &mesh.edge_lines {
             let this = Pick::Edge(EdgeRef {
                 body,
@@ -472,6 +550,8 @@ pub fn build_scene_styled(
                 palette.edge_selected
             } else if sets.is_hovered(&this) {
                 palette.edge_hover
+            } else if let Some(&c) = face_edge_colors.get(&line.edge) {
+                c
             } else if let Some(&c) = edge_colors.get(&line.edge) {
                 c
             } else {

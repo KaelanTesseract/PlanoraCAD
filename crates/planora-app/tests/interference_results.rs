@@ -114,13 +114,13 @@ fn four_boxes(ws: &mut Workspace) {
 
 /// Kamera schräg von oben; die Würfel liegen links vom mittigen Fenster.
 fn aim(s: &mut AppState) {
-    s.camera = planora_render::OrbitCamera {
-        target: glam::Vec3::new(125.0, 5.0, 5.0),
-        distance: 160.0,
-        pitch: 1.0,
-        ..planora_render::OrbitCamera::default()
-    };
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    *s.camera_mut() = planora_render::OrbitCamera::from_yaw_pitch(
+        glam::Vec3::new(125.0, 5.0, 5.0),
+        160.0,
+        planora_render::OrbitCamera::DEFAULT_YAW,
+        1.0,
+    );
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
     s.fit_pending = false;
 }
 
@@ -279,7 +279,7 @@ impl App {
 
     fn overlay(&self) -> OverlayDraw {
         let s = self.st();
-        interference::overlay_of(s, s.camera.eye().as_dvec3())
+        interference::overlay_of(s, s.camera().eye().as_dvec3())
     }
 
     /// Öffnet die Interferenz mit allen vier Quadern, rechnet und wartet auf das Ergebnis.
@@ -493,7 +493,14 @@ fn show_all_off_draws_only_selected_row() {
     );
     // Die beiden Körper der Zeile haben die Auswahlumrandung.
     assert!(
-        !interference::pick_outlines(a.st(), SCREEN).is_empty(),
+        !interference::pick_outlines(
+            a.st(),
+            &planora_app::view_panes::PaneView {
+                camera: *a.st().camera(),
+                rect: SCREEN
+            }
+        )
+        .is_empty(),
         "Umrandung der Körper"
     );
     // Mit „Alle zeigen“ sind die anderen blasser als die gewählte Zeile.
@@ -612,7 +619,16 @@ fn close_removes_overlay() {
     assert!(a.st().interference_pick.is_none());
     let o = a.overlay();
     assert!(o.triangles.is_empty() && o.lines.is_empty());
-    assert!(interference::pick_outlines(a.st(), SCREEN).is_empty());
+    assert!(
+        interference::pick_outlines(
+            a.st(),
+            &planora_app::view_panes::PaneView {
+                camera: *a.st().camera(),
+                rect: SCREEN
+            }
+        )
+        .is_empty()
+    );
     assert_eq!(a.steps(), steps, "das Dokument bleibt unberührt");
 }
 

@@ -149,7 +149,7 @@ fn v(x: f64, y: f64) -> DVec2 {
 /// Bildschirmlage der Punkte (Pixel).
 fn on_screen(app: &mut PlanoraApp, points: &[PointId]) -> Vec<Vec2> {
     let st = state(app);
-    let cam = st.camera;
+    let cam = *st.camera();
     let sk = st.session_sketch().unwrap();
     let frame = *sk.frame();
     let viewport = glam::Vec2::new(SIZE.x, SIZE.y);
@@ -185,7 +185,7 @@ fn a_free_arc_keeps_its_place_on_screen_when_smooth_is_added_elsewhere() {
             .add_constraint(K::Fixed(a, -10.0, 0.0))
             .unwrap();
         settle(&c, &mut app);
-        let cam_before = state(&mut app).camera;
+        let cam_before = *state(&mut app).camera();
         let before = on_screen(&mut app, &arc);
         state(&mut app).sketch_session.as_mut().unwrap().selection =
             vec![Item::Curve(l), Item::Curve(sp)];
@@ -195,7 +195,7 @@ fn a_free_arc_keeps_its_place_on_screen_when_smooth_is_added_elsewhere() {
             Some((_, d)) if matches!(d.kind, K::Smooth(..))
         ));
         let after = on_screen(&mut app, &arc);
-        let cam_after = state(&mut app).camera;
+        let cam_after = *state(&mut app).camera();
         for (b, a) in before.iter().zip(&after) {
             assert!(
                 (*b - *a).length() < 0.01,

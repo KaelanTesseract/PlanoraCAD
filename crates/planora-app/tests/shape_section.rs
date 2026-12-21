@@ -23,8 +23,8 @@ const SCREEN: egui::Rect =
 
 fn cylinder_state() -> AppState {
     let mut s = AppState::new();
-    s.camera.set_viewport(1920.0, 1080.0);
-    s.camera.set_iso_view();
+    s.camera_mut().set_viewport(1920.0, 1080.0);
+    s.camera_mut().set_iso_view();
     s.create_cylinder(5.0, 10.0).unwrap();
     s.fit_pending = false;
     s
@@ -151,7 +151,7 @@ fn comb_teeth_on_the_cut_side_are_dropped() {
 /// Die GPU-Linien der fertigen Skizzen als vergleichbare Bitmuster.
 fn sketch_strokes(s: &AppState) -> Vec<[u32; 8]> {
     let mut out: Vec<StrokeVertex> = Vec::new();
-    sketch_view::finished_sketch_strokes(s, &stroke_view(s, SCREEN, 1.0), &mut out);
+    sketch_view::finished_sketch_strokes(s, &stroke_view(s.camera(), SCREEN, 1.0), &mut out);
     out.iter()
         .map(|v| {
             let [x, y, z] = v.ndc;
@@ -217,7 +217,10 @@ fn world_teeth_follow_cut_drawn() {
     };
     // Was der Shader von den Zähnen zeichnet: Strecken, die `expand_cpu` nicht verwirft.
     let drawn_teeth = |s: &AppState, w: &planora_render::WorldStrokes| {
-        let u = WorldStrokeUniform::new(&stroke_view(s, SCREEN, 1.0), shape_view::section_cut(s));
+        let u = WorldStrokeUniform::new(
+            &stroke_view(s.camera(), SCREEN, 1.0),
+            shape_view::section_cut(s),
+        );
         teeth(w)
             .iter()
             .filter(|g| expand_cpu(g, &u).is_some())

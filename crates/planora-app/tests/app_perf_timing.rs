@@ -99,8 +99,8 @@ fn grouped_state(lib: &FontLibrary) -> AppState {
     }
     assert_eq!(s.document.sketch_groups().groups.len(), 20);
     assert!(ids.iter().all(|&f| !s.is_feature_hidden(f)));
-    s.camera.set_viewport(SCREEN.width(), SCREEN.height());
-    s.camera.set_iso_view();
+    s.camera_mut().set_viewport(SCREEN.width(), SCREEN.height());
+    s.camera_mut().set_iso_view();
     s
 }
 
@@ -145,9 +145,15 @@ fn grid_sketch(n: usize) -> Sketch {
 
 fn frame(s: &AppState, strokes: &mut Vec<StrokeVertex>) -> usize {
     strokes.clear();
-    let view = stroke_view(s, SCREEN, PPP);
+    let view = stroke_view(s.camera(), SCREEN, PPP);
     sketch_view::finished_sketch_strokes(s, &view, strokes);
-    let shapes = sketch_view::finished_sketch_shapes(s, SCREEN);
+    let shapes = sketch_view::finished_sketch_shapes(
+        s,
+        &planora_app::view_panes::PaneView {
+            camera: *s.camera(),
+            rect: SCREEN,
+        },
+    );
     shapes.len() + strokes.len()
 }
 
@@ -235,7 +241,7 @@ fn app_perf_timing() {
     }
     let id = add_sketch(&mut s, sk);
     s.open_sketch(id).unwrap();
-    s.camera.set_viewport(SCREEN.width(), SCREEN.height());
+    s.camera_mut().set_viewport(SCREEN.width(), SCREEN.height());
     {
         let (se, sk) = s.session_sketch_mut().unwrap();
         se.select_text(sk, t, false);
@@ -252,8 +258,8 @@ fn app_perf_timing() {
     // (i) Hover-Wahl über einer fertigen Skizze mit 2000 Kurven (nur Messung).
     let mut s = AppState::new();
     add_sketch(&mut s, grid_sketch(2000));
-    s.camera.set_viewport(SCREEN.width(), SCREEN.height());
-    s.camera.set_iso_view();
+    s.camera_mut().set_viewport(SCREEN.width(), SCREEN.height());
+    s.camera_mut().set_iso_view();
     let viewport = glam::Vec2::new(SCREEN.width(), SCREEN.height());
     let hits = (0..FRAMES)
         .filter(|&k| {

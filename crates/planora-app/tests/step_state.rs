@@ -494,18 +494,18 @@ fn names_selection_camera() {
         (DVec3::splat(f64::MAX), DVec3::splat(f64::MIN)),
         |(lo, hi), (a, b)| (lo.min(a), hi.max(b)),
     );
-    let t = s.camera.target;
+    let t = s.camera().target;
     let t = DVec3::new(t.x as f64, t.y as f64, t.z as f64);
     assert!(
         t.cmpge(lo - DVec3::splat(1e-3)).all() && t.cmple(hi + DVec3::splat(1e-3)).all(),
         "Kamera-Ziel {t} außerhalb {lo}–{hi}"
     );
-    let mut fit = s.camera;
+    let mut fit = *s.camera();
     fit.frame_bounds(
         glam::Vec3::new(lo.x as f32, lo.y as f32, lo.z as f32),
         glam::Vec3::new(hi.x as f32, hi.y as f32, hi.z as f32),
     );
-    assert!((s.camera.distance - fit.distance).abs() < 1e-3 * fit.distance);
+    assert!((s.camera().distance - fit.distance).abs() < 1e-3 * fit.distance);
     // Der Zähler zählt weiter.
     s.import_step(vec![("  ".into(), shape(&box_at(DVec3::ZERO)))])
         .unwrap();
@@ -526,15 +526,16 @@ fn frame_bodies_frames_only_those() {
     s.frame_bodies(&[1]);
     let (lo, hi) = s.bodies[1].bounds;
     let mid = (lo + hi) * 0.5;
-    assert!((s.camera.target.x as f64 - mid.x).abs() < 1e-3);
-    let before = s.camera;
+    assert!((s.camera().target.x as f64 - mid.x).abs() < 1e-3);
+    let before = *s.camera();
     s.frame_bodies(&[]);
     s.frame_bodies(&[7]);
     assert_eq!(
-        s.camera.target, before.target,
+        s.camera().target,
+        before.target,
         "ohne Körper bleibt die Kamera"
     );
-    assert_eq!(s.camera.distance, before.distance);
+    assert_eq!(s.camera().distance, before.distance);
 }
 
 // ---- (c) Weiterverwenden ---------------------------------------------------------------------

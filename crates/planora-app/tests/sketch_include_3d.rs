@@ -529,7 +529,7 @@ impl View {
     }
 
     fn at3(&self, p: DVec3) -> Pos2 {
-        let mut cam = self.s.camera;
+        let mut cam = *self.s.camera();
         cam.set_viewport(W, H);
         let map = Mapper {
             camera: cam,
@@ -568,14 +568,15 @@ fn snap_to_body_vertex_includes_point_with_coincident() {
         se.triad.active = TriadPlane::Yz;
     }
     s.observe_sketch(false);
-    let mut cam = OrbitCamera {
-        target: Vec3::new(5.0, 10.0, 2.0),
-        distance: 160.0,
-        ..Default::default()
-    };
+    let mut cam = OrbitCamera::from_yaw_pitch(
+        Vec3::new(5.0, 10.0, 2.0),
+        160.0,
+        OrbitCamera::DEFAULT_YAW,
+        OrbitCamera::DEFAULT_PITCH,
+    );
     cam.look_along(Vec3::new(1.0, -0.6, 0.8), Vec3::Z);
     cam.set_viewport(W, H);
-    s.camera = cam;
+    *s.camera_mut() = cam;
     let mut v = View {
         ctx: context(),
         s,
@@ -654,14 +655,15 @@ fn esc_after_vertex_snap_leaves_nothing() {
         se.triad.active = TriadPlane::Yz;
     }
     s.observe_sketch(false);
-    let mut cam = OrbitCamera {
-        target: Vec3::new(5.0, 10.0, 2.0),
-        distance: 160.0,
-        ..Default::default()
-    };
+    let mut cam = OrbitCamera::from_yaw_pitch(
+        Vec3::new(5.0, 10.0, 2.0),
+        160.0,
+        OrbitCamera::DEFAULT_YAW,
+        OrbitCamera::DEFAULT_PITCH,
+    );
     cam.look_along(Vec3::new(1.0, -0.6, 0.8), Vec3::Z);
     cam.set_viewport(W, H);
-    s.camera = cam;
+    *s.camera_mut() = cam;
     let mut v = View {
         ctx: context(),
         s,
@@ -706,14 +708,15 @@ fn include_click_in_view_takes_edge_and_earlier_sketch_curve() {
         se.choose_kind(sk, ToolKind::Include3d);
         assert_eq!(se.tool, Tool::ProjectEdge);
     }
-    let mut cam = OrbitCamera {
-        target: Vec3::new(0.0, 10.0, 2.0),
-        distance: 160.0,
-        ..Default::default()
-    };
+    let mut cam = OrbitCamera::from_yaw_pitch(
+        Vec3::new(0.0, 10.0, 2.0),
+        160.0,
+        OrbitCamera::DEFAULT_YAW,
+        OrbitCamera::DEFAULT_PITCH,
+    );
     cam.look_along(Vec3::new(1.0, -0.6, 0.8), Vec3::Z);
     cam.set_viewport(W, H);
-    s.camera = cam;
+    *s.camera_mut() = cam;
     let mut v = View {
         ctx: context(),
         s,
@@ -856,14 +859,15 @@ fn include_click_where_the_ray_misses_the_sketch_plane() {
         se.choose_kind(sk, ToolKind::Include3d);
         assert_eq!(se.tool, Tool::ProjectEdge);
     }
-    let mut cam = OrbitCamera {
-        target: Vec3::new(5.0, 10.0, 2.5),
-        distance: 120.0,
-        ..Default::default()
-    };
+    let mut cam = OrbitCamera::from_yaw_pitch(
+        Vec3::new(5.0, 10.0, 2.5),
+        120.0,
+        OrbitCamera::DEFAULT_YAW,
+        OrbitCamera::DEFAULT_PITCH,
+    );
     cam.look_along(Vec3::new(-1.0, 0.0, 0.0), Vec3::Z);
     cam.set_viewport(W, H);
-    s.camera = cam;
+    *s.camera_mut() = cam;
     let mut v = View {
         ctx: context(),
         s,
@@ -903,16 +907,17 @@ fn origin_axis_pickable_along_drawn_length() {
     // das Einbeziehen anlegt (halbe Kantenlänge 25 mm beim kleinen Quader). Ein Klick weit oben auf
     // der gezeichneten Achse trifft sie trotzdem.
     let mut s = box_and_sketch();
-    let mut cam = OrbitCamera {
-        target: Vec3::ZERO,
-        distance: 400.0,
-        ..Default::default()
-    };
+    let mut cam = OrbitCamera::from_yaw_pitch(
+        Vec3::ZERO,
+        400.0,
+        OrbitCamera::DEFAULT_YAW,
+        OrbitCamera::DEFAULT_PITCH,
+    );
     cam.look_along(Vec3::new(0.3, -1.0, 0.2), Vec3::Z);
     cam.set_viewport(W, H);
-    s.camera = cam;
+    *s.camera_mut() = cam;
     let map = Mapper {
-        camera: s.camera,
+        camera: *s.camera(),
         frame: planora_math::Frame::WORLD,
         rect: SCREEN,
     };

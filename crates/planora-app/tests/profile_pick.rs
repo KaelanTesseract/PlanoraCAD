@@ -14,6 +14,8 @@ use planora_math::DVec2;
 use planora_render::ViewFace;
 use planora_sketch::model::{CurveId, Sketch};
 
+mod common;
+
 const W: f32 = 1920.0;
 const H: f32 = 1080.0;
 const SCREEN: egui::Rect = egui::Rect {
@@ -75,12 +77,12 @@ const B: DVec2 = DVec2::new(-35.0, 5.0);
 /// Kamera senkrecht von oben oder schräg (isometrisch), auf die Skizze eingepasst.
 fn aim(s: &mut AppState, oblique: bool) {
     if oblique {
-        s.camera.set_iso_view();
+        s.camera_mut().set_iso_view();
     } else {
-        s.camera.set_view(ViewFace::Top);
+        s.camera_mut().set_view(ViewFace::Top);
     }
-    s.camera.target = glam::Vec3::new(30.0, 5.0, 0.0);
-    s.camera.distance = 160.0;
+    s.camera_mut().target = glam::Vec3::new(30.0, 5.0, 0.0);
+    s.camera_mut().distance = 160.0;
 }
 
 /// Ein Bild wie in der App: 3D-Ansicht über das ganze Fenster, darüber der Dialog. Liefert die
@@ -104,7 +106,7 @@ fn frame(
 /// Bildschirmlage eines Punkts der Skizze `id` (Ansicht über das ganze Fenster).
 fn screen(s: &AppState, id: FeatureId, p: DVec2) -> egui::Pos2 {
     let frame = *s.document.sketch_of(id).unwrap().frame();
-    let v = sketch_view::sketch_to_screen(&s.camera, &frame, glam::Vec2::new(W, H), p).unwrap();
+    let v = sketch_view::sketch_to_screen(s.camera(), &frame, glam::Vec2::new(W, H), p).unwrap();
     egui::pos2(v.x, v.y)
 }
 
@@ -689,4 +691,62 @@ fn show_profile_pauses_while_a_point_is_dragged() {
     run(&mut s, vec![button(p + egui::vec2(12.0, -12.0), false)]);
     assert!(s.sketch_session.as_ref().unwrap().dragging.is_none());
     assert!(run(&mut s, vec![]) >= 2, "nach dem Ziehen wieder gefüllt");
+}
+
+/// Fertige Skizze auf `plane` mit dem Rechteck −10..10.
+fn finished_square(s: &mut AppState, plane: SketchPlane) -> FeatureId {
+    let id = s.add_sketch(plane).unwrap();
+    s.open_sketch(id).unwrap();
+    s.session_sketch_mut()
+        .unwrap()
+        .1
+        .add_rectangle(DVec2::splat(-10.0), DVec2::splat(10.0))
+        .unwrap();
+    s.close_sketch();
+    id
+}
+
+/// TP 8 Etappe 2 Task 8: Im Wahlmodus „Profil“ gewinnt unter dem Zeiger das der Kamera nächste
+/// Profil (`viewport::model_profile_under`), gemessen entlang des Sehstrahls: perspektivisch,
+/// parallel und parallel mit beiden Skizzen hinter dem virtuellen Auge (dort läge die untere
+/// Skizze näher am Auge, wählt aber trotzdem nicht).
+#[test]
+fn model_profile_under_front_most_wins_in_both_projections() {
+    use planora_app::state::{ModelPick, ModelPickKind};
+    use planora_feature::planes::{PlaneBase, PlaneDef};
+    for ortho in [None, Some(false), Some(true)] {
+        let mut s = AppState::new();
+        let low = finished_square(&mut s, SketchPlane::Standard(StandardPlane::XY));
+        let plane = s
+            .add_plane(PlaneDef::Offset {
+                base: PlaneBase::Standard(StandardPlane::XY),
+                distance: 5.0,
+                to: None,
+            })
+            .unwrap();
+        let high = finished_square(&mut s, SketchPlane::OnPlane(plane));
+        s.set_feature_hidden(plane, true);
+        *s.camera_mut() = planora_render::OrbitCamera::from_yaw_pitch(
+            glam::Vec3::new(0.0, 0.0, 2.5),
+            100.0,
+            0.3,
+            1.2,
+        );
+        s.camera_mut().set_viewport(W, H);
+        if let Some(behind_eye) = ortho {
+            common::make_ortho(s.camera_mut(), behind_eye);
+        }
+        s.model_pick = Some(ModelPick::new(ModelPickKind::Profile));
+        let at = s
+            .camera()
+            .project(glam::Vec3::new(0.0, 0.0, 2.5), glam::Vec2::new(W, H))
+            .unwrap();
+        let cam = *s.camera();
+        let got = viewport::model_profile_under(&s, &cam, SCREEN, egui::pos2(at.x, at.y));
+        assert_eq!(
+            got.map(|h| h.sketch),
+            Some(high),
+            "{ortho:?} (unten: {low:?})"
+        );
+    }
 }
