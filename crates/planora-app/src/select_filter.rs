@@ -87,6 +87,7 @@ impl SelectFilter {
             axes: self.construction,
             points: self.construction,
             ucs: self.construction,
+            ucs_axes: false,
         }
     }
 }

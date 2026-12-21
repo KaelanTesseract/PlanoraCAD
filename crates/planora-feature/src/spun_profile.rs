@@ -60,6 +60,7 @@ impl SpunSpec {
                         CurveSource::Edge(e) | CurveSource::Vertex(VertexRef { edge: e, .. }) => {
                             edge_origins(e, out)
                         }
+                        CurveSource::UcsOrigin(id) => out.push(*id),
                         CurveSource::SketchCurve { .. } | CurveSource::ConstructionPoint(_) => {}
                     }
                 }
@@ -81,7 +82,7 @@ impl SpunSpec {
                 match s {
                     CurveSource::SketchCurve { sketch, .. } => out.push(*sketch),
                     CurveSource::ConstructionPoint(id) => out.push(*id),
-                    CurveSource::Edge(_) | CurveSource::Vertex(_) => {}
+                    CurveSource::Edge(_) | CurveSource::Vertex(_) | CurveSource::UcsOrigin(_) => {}
                 }
             }
         }

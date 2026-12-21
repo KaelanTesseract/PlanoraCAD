@@ -275,27 +275,40 @@ fn needs_format_40(s: &Snapshot) -> bool {
     let target = |t: &ExtentTarget| matches!(t, ExtentTarget::Base(b) if base(b));
     let extent = |e: &Extent| matches!(e, Extent::ToObject { target: t, .. } if target(t));
     let revolve_extent = |e: &RevolveExtent| matches!(e, RevolveExtent::ToObject(t) if target(t));
-    let direction = |d: &DirectionRef| matches!(d, DirectionRef::Plane(b) if base(b));
+    let direction = |d: &DirectionRef| match d {
+        DirectionRef::Plane(b) => base(b),
+        DirectionRef::UcsAxis(..) => true,
+        _ => false,
+    };
+    let source = |c: &CurveSource| matches!(c, CurveSource::UcsOrigin(_));
     let copy = |c: &EdgeCopy| match &c.source {
         CopySource::Include(r) => match r {
             IncludeRef::UcsAxis(..) | IncludeRef::UcsOrigin(_) => true,
             IncludeRef::Plane(p) => plane(p),
             _ => false,
         },
-        CopySource::OnSurface(p) => p
-            .faces
-            .iter()
-            .any(|f| matches!(f, FaceTarget::Plane(p) if plane(p))),
-        CopySource::Intersection(p) => p
-            .targets
-            .iter()
-            .any(|t| matches!(t, IntersectTarget::Plane(p) if plane(p))),
-        CopySource::SpunProfile(p) => matches!(&p.axis, SpunAxis::Ref(a) if axis(a)),
+        CopySource::OnSurface(p) => {
+            p.sources.iter().any(source)
+                || p.faces
+                    .iter()
+                    .any(|f| matches!(f, FaceTarget::Plane(p) if plane(p)))
+        }
+        CopySource::Intersection(p) => {
+            p.curves.iter().any(source)
+                || p.targets
+                    .iter()
+                    .any(|t| matches!(t, IntersectTarget::Plane(p) if plane(p)))
+        }
+        CopySource::SpunProfile(p) => {
+            matches!(&p.axis, SpunAxis::Ref(a) if axis(a))
+                || matches!(&p.selection, SpunSelection::Elements(e) if e.iter().any(source))
+        }
         _ => false,
     };
     !s.visibility.ucs_parts.is_empty()
         || s.features.iter().any(|f| match &f.kind {
             FeatureKind::Ucs(_) => true,
+            FeatureKind::Canvas(c) => matches!(c.base, CanvasBase::Ucs(..)),
             FeatureKind::Sketch(sf) => {
                 matches!(sf.plane, SketchPlane::OnUcs(..)) || sf.copies.iter().any(copy)
             }
@@ -2970,6 +2983,7 @@ fn canvas_to(c: &CanvasFeature) -> LeinwandDto {
             CanvasBase::Standard(p) => PlaneBase::Standard(*p),
             CanvasBase::Face(r) => PlaneBase::Face(r.clone()),
             CanvasBase::Plane(id) => PlaneBase::Plane(*id),
+            CanvasBase::Ucs(id, p) => PlaneBase::Ucs(*id, *p),
         }),
         versatz: c.offset.to_array(),
         winkel: c.angle,
@@ -3004,14 +3018,7 @@ fn canvas_from(origin: &str, name: &str, d: &LeinwandDto) -> Result<CanvasFeatur
             PlaneBase::Standard(p) => CanvasBase::Standard(p),
             PlaneBase::Face(r) => CanvasBase::Face(r),
             PlaneBase::Plane(id) => CanvasBase::Plane(id),
-            // Eine Leinwand liegt nie auf einem BKS; so etwas schreibt kein Programm.
-            PlaneBase::Ucs(..) => {
-                return Err(feature_corrupt(
-                    origin,
-                    name,
-                    tr!("proj-unknown-plane", value = "bks_ebene"),
-                ));
-            }
+            PlaneBase::Ucs(id, p) => CanvasBase::Ucs(id, p),
         },
         offset: DVec2::new(
             n(|| tr!("proj-l-position"), d.versatz[0])?,
@@ -3483,6 +3490,7 @@ fn curve_source_to(s: &CurveSource) -> KurvenquelleDto {
             ende: v.end,
         },
         CurveSource::ConstructionPoint(id) => KurvenquelleDto::Konstruktionspunkt { feature: id.0 },
+        CurveSource::UcsOrigin(id) => KurvenquelleDto::BksUrsprung { bks: id.0 },
     }
 }
 
@@ -3500,6 +3508,7 @@ fn curve_source_from(origin: &str, name: &str, s: &KurvenquelleDto) -> Result<Cu
         KurvenquelleDto::Konstruktionspunkt { feature } => {
             CurveSource::ConstructionPoint(FeatureId(*feature))
         }
+        KurvenquelleDto::BksUrsprung { bks } => CurveSource::UcsOrigin(FeatureId(*bks)),
     })
 }
 
@@ -4860,6 +4869,10 @@ fn direction_to(d: &DirectionRef) -> RichtungDto {
         DirectionRef::Edge(e) => RichtungDto::Kante(edge_to(e)),
         DirectionRef::Face(f) => RichtungDto::Flaeche(face_to(f)),
         DirectionRef::ConstructionAxis(id) => RichtungDto::Konstruktionsachse(id.0),
+        DirectionRef::UcsAxis(id, a) => RichtungDto::BksAchse {
+            bks: id.0,
+            achse: axis_name(*a).into(),
+        },
     }
 }
 
@@ -4874,6 +4887,9 @@ fn direction_from(origin: &str, name: &str, d: &RichtungDto) -> Result<Direction
         RichtungDto::Kante(e) => DirectionRef::Edge(edge_from(origin, name, e)?),
         RichtungDto::Flaeche(f) => DirectionRef::Face(face_from(origin, name, f)?),
         RichtungDto::Konstruktionsachse(id) => DirectionRef::ConstructionAxis(FeatureId(*id)),
+        RichtungDto::BksAchse { bks, achse } => {
+            DirectionRef::UcsAxis(FeatureId(*bks), axis_from_name(origin, name, achse)?)
+        }
     })
 }
 
@@ -7256,27 +7272,36 @@ fn has_ucs_40_data(file: &VersionFile) -> bool {
         |e: &AusdehnungDto| matches!(e, AusdehnungDto::BisObjekt { punkt } if point(punkt));
     let target = |t: &ExtrZielDto| matches!(t, ExtrZielDto::Basis { basis } if base(basis));
     let extent = |g: &GrenzeDto| matches!(g, GrenzeDto::Objekt { ziel, .. } if target(ziel));
-    let direction = |d: &RichtungDto| matches!(d, RichtungDto::Ebene(b) if base(b));
+    let direction = |d: &RichtungDto| match d {
+        RichtungDto::Ebene(b) => base(b),
+        RichtungDto::BksAchse { .. } => true,
+        _ => false,
+    };
+    let source = |q: &KurvenquelleDto| matches!(q, KurvenquelleDto::BksUrsprung { .. });
     let copy = |c: &EdgeCopyDto| {
         c.einbezug.as_ref().is_some_and(|r| match r {
             EinbezugDto::BksAchse { .. } | EinbezugDto::BksUrsprung { .. } => true,
             EinbezugDto::Ebene { ebene } => base(ebene),
             _ => false,
         }) || c.auf_flaeche.as_ref().is_some_and(|p| {
-            p.flaechen
-                .iter()
-                .any(|f| matches!(f, FlaechenzielDto::Ebene { ebene } if base(ebene)))
+            p.quellen.iter().any(source)
+                || p.flaechen
+                    .iter()
+                    .any(|f| matches!(f, FlaechenzielDto::Ebene { ebene } if base(ebene)))
         }) || c.schnittkurve.as_ref().is_some_and(|p| {
-            p.ziele
-                .iter()
-                .any(|t| matches!(t, SchnittzielDto::Ebene { ebene } if base(ebene)))
-        }) || c
-            .drehprofil
-            .as_ref()
-            .is_some_and(|p| matches!(&p.achse, DrehachseDto::Bezug { achse } if axis(achse)))
+            p.kurven.iter().any(source)
+                || p.ziele
+                    .iter()
+                    .any(|t| matches!(t, SchnittzielDto::Ebene { ebene } if base(ebene)))
+        }) || c.drehprofil.as_ref().is_some_and(|p| {
+            matches!(&p.achse, DrehachseDto::Bezug { achse } if axis(achse))
+                || matches!(&p.auswahl, DrehauswahlDto::Elemente { elemente }
+                    if elemente.iter().any(source))
+        })
     };
     let kind = |k: &KindDto| match k {
         KindDto::Benutzerkoordinatensystem(_) => true,
+        KindDto::Leinwand(l) => base(&l.lage),
         KindDto::Skizze(s) => base(&s.lage) || s.kopien.iter().any(copy),
         KindDto::Extrusion { optionen, .. } => optionen.as_ref().is_some_and(|o| {
             matches!(&o.start, StartDto::Objekt { basis } if base(basis))

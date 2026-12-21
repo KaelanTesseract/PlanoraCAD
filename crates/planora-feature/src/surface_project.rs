@@ -70,14 +70,15 @@ pub enum ProjectType {
     AlongVector(DVec3),
 }
 
-/// Quelle der Projektion: Kurve einer früheren Skizze, Körperkante, Körperecke oder
-/// Konstruktionspunkt (loser Verweis, siehe [`PointRefId`]).
+/// Quelle der Projektion: Kurve einer früheren Skizze, Körperkante, Körperecke,
+/// Konstruktionspunkt (loser Verweis, siehe [`PointRefId`]) oder Ursprung eines BKS.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CurveSource {
     SketchCurve { sketch: FeatureId, curve: CurveId },
     Edge(EdgeRef),
     Vertex(VertexRef),
     ConstructionPoint(PointRefId),
+    UcsOrigin(FeatureId),
 }
 
 /// Ziel der Projektion: eine Körperfläche (getrimmt) oder eine Grund- bzw. Konstruktionsebene
@@ -106,6 +107,7 @@ impl SurfaceProjection {
                     out.push(FeatureId(e.a.origin));
                     out.push(FeatureId(e.b.origin));
                 }
+                CurveSource::UcsOrigin(id) => out.push(*id),
                 CurveSource::SketchCurve { .. } | CurveSource::ConstructionPoint(_) => {}
             }
         }
@@ -126,7 +128,7 @@ impl SurfaceProjection {
             .filter_map(|s| match s {
                 CurveSource::SketchCurve { sketch, .. } => Some(*sketch),
                 CurveSource::ConstructionPoint(id) => Some(*id),
-                CurveSource::Edge(_) | CurveSource::Vertex(_) => None,
+                CurveSource::Edge(_) | CurveSource::Vertex(_) | CurveSource::UcsOrigin(_) => None,
             })
             .collect()
     }
@@ -163,7 +165,9 @@ impl CurveSource {
                 edge: edge_hinted(solids, &v.edge, tol),
                 end: v.end,
             }),
-            CurveSource::SketchCurve { .. } | CurveSource::ConstructionPoint(_) => self.clone(),
+            CurveSource::SketchCurve { .. }
+            | CurveSource::ConstructionPoint(_)
+            | CurveSource::UcsOrigin(_) => self.clone(),
         }
     }
 }
@@ -211,9 +215,13 @@ impl IntersectionSpec {
     /// Feste Verweise (Flächen, Konstruktionsebenen), siehe [`crate::CopySource::origins`].
     pub(crate) fn origins(&self, out: &mut Vec<FeatureId>) {
         for s in &self.curves {
-            if let CurveSource::Edge(e) | CurveSource::Vertex(VertexRef { edge: e, .. }) = s {
-                out.push(FeatureId(e.a.origin));
-                out.push(FeatureId(e.b.origin));
+            match s {
+                CurveSource::Edge(e) | CurveSource::Vertex(VertexRef { edge: e, .. }) => {
+                    out.push(FeatureId(e.a.origin));
+                    out.push(FeatureId(e.b.origin));
+                }
+                CurveSource::UcsOrigin(id) => out.push(*id),
+                CurveSource::SketchCurve { .. } | CurveSource::ConstructionPoint(_) => {}
             }
         }
         for t in &self.targets {
@@ -232,7 +240,7 @@ impl IntersectionSpec {
         let curves = self.curves.iter().filter_map(|s| match s {
             CurveSource::SketchCurve { sketch, .. } => Some(*sketch),
             CurveSource::ConstructionPoint(id) => Some(*id),
-            CurveSource::Edge(_) | CurveSource::Vertex(_) => None,
+            CurveSource::Edge(_) | CurveSource::Vertex(_) | CurveSource::UcsOrigin(_) => None,
         });
         let targets = self.targets.iter().filter_map(|t| match t {
             IntersectTarget::SketchCurve { sketch, .. } => Some(*sketch),
@@ -397,9 +405,10 @@ pub fn intersection_curve(
         .iter()
         .map(|s| match s {
             CurveSource::SketchCurve { sketch, curve } => sketch_curve(view, *sketch, *curve),
-            CurveSource::Edge(_) | CurveSource::Vertex(_) | CurveSource::ConstructionPoint(_) => {
-                None
-            }
+            CurveSource::Edge(_)
+            | CurveSource::Vertex(_)
+            | CurveSource::ConstructionPoint(_)
+            | CurveSource::UcsOrigin(_) => None,
         })
         .collect::<Option<Vec<_>>>()
         .ok_or(ProjectError::Lost)?;
@@ -722,6 +731,10 @@ pub(crate) fn resolve_source(
         // bei Quellskizzen); sonst ist der Bezug verloren.
         CurveSource::ConstructionPoint(id) => Some(Source::Point(
             crate::points::construction_point_before(view.doc, *id, view.at)?,
+        )),
+        // Ursprung eines BKS: dieselbe Regel.
+        CurveSource::UcsOrigin(id) => Some(Source::Point(
+            crate::ucs::ucs_frame_before(view.doc, *id, view.at)?.origin,
         )),
     }
 }

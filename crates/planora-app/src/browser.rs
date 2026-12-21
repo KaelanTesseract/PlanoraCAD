@@ -3537,7 +3537,12 @@ fn run(state: &mut AppState, action: Action) {
                 state.tree_ucs_open.insert(id);
             }
         }
-        Action::SelectUcsPart(id, part) => state.select_ucs_part(id, part),
+        // Wartet ein Feld auf ein solches Kind, füllt der Klick es; sonst wählt er das Kind.
+        Action::SelectUcsPart(id, part) => {
+            if !crate::ucs_part::fill_from_tree(state, id, part) {
+                state.select_ucs_part(id, part);
+            }
+        }
         Action::ToggleUcsPart(id, part) => {
             let shown = state.is_ucs_part_shown(id, part);
             state.set_ucs_part_shown(id, part, !shown);

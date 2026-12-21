@@ -337,6 +337,7 @@ const EDGES_ONLY: PickFilter = PickFilter {
     axes: false,
     points: false,
     ucs: false,
+    ucs_axes: false,
 };
 
 /// Eingabe der Ansicht, solange das Befehlsfenster offen ist: Die Kante unter dem Zeiger wird

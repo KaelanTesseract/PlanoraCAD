@@ -144,9 +144,7 @@ pub fn base_of(plane: &SketchPlane) -> CanvasBase {
         SketchPlane::Standard(p) => CanvasBase::Standard(*p),
         SketchPlane::OnFace(r) => CanvasBase::Face(r.clone()),
         SketchPlane::OnPlane(id) => CanvasBase::Plane(*id),
-        // E3-offen: Eine Leinwand sitzt nicht auf einem BKS; das Wählfeld bietet es nicht an, und
-        // die Berechnung lehnt den Träger mit Meldung ab.
-        SketchPlane::OnUcs(id, _) => CanvasBase::Plane(*id),
+        SketchPlane::OnUcs(id, p) => CanvasBase::Ucs(*id, *p),
     }
 }
 
@@ -155,6 +153,7 @@ fn plane_of(base: &CanvasBase) -> SketchPlane {
         CanvasBase::Standard(p) => SketchPlane::Standard(*p),
         CanvasBase::Face(r) => SketchPlane::OnFace(r.clone()),
         CanvasBase::Plane(id) => SketchPlane::OnPlane(*id),
+        CanvasBase::Ucs(id, p) => SketchPlane::OnUcs(*id, *p),
     }
 }
 
@@ -237,6 +236,7 @@ impl CanvasDialog {
         };
         let mut d = CanvasDialog::blank(dir, target);
         d.edit = Some(id);
+        d.target.editing = Some(id);
         d.choosing = false;
         d.loaded = Some(CanvasLoaded {
             path: None,

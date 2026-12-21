@@ -1182,6 +1182,9 @@ pub struct PickFilter {
     /// Dreibeine der Benutzerkoordinatensysteme (TP 7 E3); normale Auswahl. Ihre eingeblendeten
     /// Kinder laufen über `planes`, `axes` und `points`.
     pub ucs: bool,
+    /// Nur die Achsen der Benutzerkoordinatensysteme, ohne Konstruktionsachsen („3D-Geometrie
+    /// einbeziehen“, TP 7 E3); in `axes` sind sie enthalten.
+    pub ucs_axes: bool,
 }
 
 impl PickFilter {
@@ -1197,6 +1200,7 @@ impl PickFilter {
         axes: true,
         points: true,
         ucs: true,
+        ucs_axes: false,
     };
     /// Nur Flächen und Kanten (Projizieren und Schneiden im Skizzen-Modus).
     pub const GEOMETRY: PickFilter = PickFilter {
@@ -1209,6 +1213,7 @@ impl PickFilter {
         axes: false,
         points: false,
         ucs: false,
+        ucs_axes: false,
     };
     /// Punktwahl: Eckpunkte vor allem anderen, dann Kanten und Flächen. Ebenen zählen nicht
     /// und verdecken keine Ecken (die Punkte liegen oft hinter einer schon gezeichneten Ebene).
@@ -1222,6 +1227,7 @@ impl PickFilter {
         axes: false,
         points: false,
         ucs: false,
+        ucs_axes: false,
     };
     /// „3D-Geometrie einbeziehen“ (Skizzen 10): Ecken, Kanten, Flächen, Ebenen und
     /// Konstruktionspunkte (TP 7 E2).
@@ -1235,6 +1241,7 @@ impl PickFilter {
         axes: false,
         points: true,
         ucs: false,
+        ucs_axes: true,
     };
     /// „Im Modell wählen“ einer Skizze (Plug-in-Dialog): nur Kurven und Punkte fertiger Skizzen
     /// (Körper verdecken sie weiter).
@@ -1248,6 +1255,7 @@ impl PickFilter {
         axes: false,
         points: false,
         ucs: false,
+        ucs_axes: false,
     };
     /// Bezug eines Ebenen-Fensters: Flächen und Ebenen, keine Kanten.
     pub const BASES: PickFilter = PickFilter {
@@ -1260,6 +1268,7 @@ impl PickFilter {
         axes: false,
         points: false,
         ucs: false,
+        ucs_axes: false,
     };
     /// Nur Flächen (Tangentialebene).
     pub const FACES: PickFilter = PickFilter {
@@ -1272,6 +1281,7 @@ impl PickFilter {
         axes: false,
         points: false,
         ucs: false,
+        ucs_axes: false,
     };
     /// Nur Kanten (Achse der Ebene unter Winkel).
     pub const EDGES: PickFilter = PickFilter {
@@ -1284,6 +1294,7 @@ impl PickFilter {
         axes: true,
         points: false,
         ucs: false,
+        ucs_axes: false,
     };
     /// Nur Eckpunkte („Ebene durch drei Punkte“).
     pub const VERTICES: PickFilter = PickFilter {
@@ -1296,6 +1307,7 @@ impl PickFilter {
         axes: false,
         points: false,
         ucs: false,
+        ucs_axes: false,
     };
     /// Alles, was „Messen“ wählt (Teilprojekt 10a): Ebenen, Ecken, Kanten, Flächen,
     /// Skizzenpunkte und -kurven.
@@ -1309,6 +1321,7 @@ impl PickFilter {
         axes: false,
         points: false,
         ucs: false,
+        ucs_axes: false,
     };
 }
 const BODY_GAP_MM: f64 = 10.0;
@@ -4089,8 +4102,8 @@ impl AppState {
         }
         // Konstruktionsachse (TP 5c), Kinderachse eines BKS (TP 7 E3): wie eine Kante nach
         // Pixelabstand, was Fläche oder Ebene verdeckt, zählt nicht.
-        if filter.axes
-            && let Some((pick, t)) = self.nearest_axis_hit(cursor, viewport)
+        if (filter.axes || filter.ucs_axes)
+            && let Some((pick, t)) = self.nearest_axis_hit(cursor, viewport, filter.axes)
             && in_front(t)
         {
             return Some(pick);
@@ -4128,10 +4141,16 @@ impl AppState {
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
-    /// Die vorderste sichtbare Konstruktions- oder Kinderachse unter dem Zeiger und die
-    /// Strahllänge bis dorthin.
-    fn nearest_axis_hit(&self, cursor: Vec2, viewport: Vec2) -> Option<(Pick, f64)> {
-        let axes = self.axis_segments().into_iter();
+    /// Die vorderste sichtbare Konstruktionsachse (nur mit `construction`) oder Achse eines BKS
+    /// unter dem Zeiger und die Strahllänge bis dorthin.
+    fn nearest_axis_hit(
+        &self,
+        cursor: Vec2,
+        viewport: Vec2,
+        construction: bool,
+    ) -> Option<(Pick, f64)> {
+        let axes = construction.then(|| self.axis_segments());
+        let axes = axes.into_iter().flatten();
         let axes = axes.map(|(id, a, b, _)| (Pick::Axis(id), a, b));
         let children = self.ucs_axis_segments().into_iter();
         let children = children.map(|(id, x, a, b)| (Pick::UcsPart(id, UcsPart::Axis(x)), a, b));
@@ -4415,13 +4434,12 @@ impl AppState {
     }
 
     /// Wird das Kind `part` des BKS `id` hervorgehoben gezeichnet? Gewählt (Ansicht oder Baum),
-    /// unter dem Mauszeiger oder als Ebene in einem Feld des offenen Dialogs.
+    /// unter dem Mauszeiger oder in einem Feld des offenen Dialogs.
     pub fn ucs_part_highlighted(&self, id: FeatureId, part: UcsPart) -> bool {
         let this = Pick::UcsPart(id, part);
         self.selection.contains(&this)
             || self.is_hovered(&this)
-            || matches!(part, UcsPart::Plane(p)
-                if self.dialog_marked(&IncludePick::Plane(planora_feature::PlaneId::Ucs(id, p))))
+            || self.dialog_marked(&crate::ucs_part::include_pick(id, part))
     }
 
     /// Der Punkt aus `points`, dessen Symbol dem Zeiger am nächsten liegt (höchstens
@@ -4844,7 +4862,7 @@ pub enum IncludePick {
         edge: Id<Edge>,
         end: bool,
     },
-    /// Grund- oder Konstruktionsebene (vier Randlinien ihres Rechtecks).
+    /// Grund- oder Konstruktionsebene oder Ebene eines BKS (vier Randlinien ihres Rechtecks).
     Plane(planora_feature::PlaneId),
     /// Eine Achse des Ursprungs.
     Axis(planora_feature::AxisId),
@@ -4852,6 +4870,10 @@ pub enum IncludePick {
     ConstructionAxis(FeatureId),
     /// Ein Konstruktionspunkt (Feature) vor der Skizze.
     ConstructionPoint(FeatureId),
+    /// Eine Achse eines Benutzerkoordinatensystems vor der Skizze (TP 7 E3).
+    UcsAxis(FeatureId, planora_feature::AxisId),
+    /// Der Ursprung eines Benutzerkoordinatensystems vor der Skizze (TP 7 E3).
+    UcsOrigin(FeatureId),
     /// Der Ursprung.
     Origin,
     /// Eine Kurve einer Skizze, die im Verlauf vor der offenen steht.
@@ -5442,6 +5464,7 @@ impl AppState {
         let plane = match click {
             PlaneClick::Standard(p) => SketchPlane::Standard(p),
             PlaneClick::View(Pick::Plane(id)) => SketchPlane::OnPlane(id),
+            PlaneClick::View(Pick::UcsPart(id, UcsPart::Plane(p))) => SketchPlane::OnUcs(id, p),
             PlaneClick::View(Pick::Face(f)) => match self.face_ref_for_sketch(f.body, f.face) {
                 Ok(r) => SketchPlane::OnFace(r),
                 Err(e) => {
@@ -5457,8 +5480,8 @@ impl AppState {
     }
 
     /// „Skizze erstellen“ (wie Fusion „Create Sketch“, ein Rückgängig-Schritt). Ist eine
-    /// Grundebene, eine Konstruktionsebene oder eine ebene Fläche gewählt, entsteht die Skizze
-    /// sofort darauf und wird geöffnet (`Ok(Some(id))`). Sonst wird die Auswahl geleert und der
+    /// Grundebene, eine Konstruktionsebene, die Ebene eines BKS oder eine ebene Fläche gewählt,
+    /// entsteht die Skizze sofort darauf und wird geöffnet (`Ok(Some(id))`). Sonst wird die Auswahl geleert und der
     /// Wahlmodus [`PendingPick::NewSketch`] beginnt (`Ok(None)`). Eine offene Skizze wird zuerst
     /// geschlossen; scheitert das oder ist die Vorauswahl gesperrt, kommt der Grund zurück (auch
     /// in `message`) und es gibt keinen Wahlmodus.
@@ -5467,6 +5490,7 @@ impl AppState {
         self.message = None;
         let origin = self.selected_origin_plane();
         let plane = self.selected_plane();
+        let child = self.selected_ucs_plane();
         let face = match self.primary_pick() {
             Some(Pick::Face(FaceRef { body, face })) => self
                 .bodies
@@ -5475,16 +5499,17 @@ impl AppState {
                 .then_some((body, face)),
             _ => None,
         };
-        if origin.is_some() || plane.is_some() || face.is_some() {
+        if origin.is_some() || plane.is_some() || child.is_some() || face.is_some() {
             if let Some(why) = self.sketch_on_face_blocked() {
                 return self.fail(why);
             }
             self.end_pick_modes();
-            let made = match (origin, plane, face) {
-                (Some(p), _, _) => self.add_sketch(SketchPlane::Standard(p)),
-                (None, Some(id), _) => self.new_sketch_on_plane(id),
-                (None, None, Some((body, face))) => self.new_sketch_on_face(body, face),
-                (None, None, None) => unreachable!("checked above"),
+            let made = match (origin, plane, child, face) {
+                (Some(p), ..) => self.add_sketch(SketchPlane::Standard(p)),
+                (None, Some(id), ..) => self.new_sketch_on_plane(id),
+                (None, None, Some((id, p)), _) => self.add_sketch(SketchPlane::OnUcs(id, p)),
+                (None, None, None, Some((body, face))) => self.new_sketch_on_face(body, face),
+                (None, None, None, None) => unreachable!("checked above"),
             }?;
             // Die Vorauswahl ist verbraucht (wie Fusion): Nach „Skizze beenden“ ist nichts
             // gewählt, der nächste Aufruf wählt neu.
@@ -5532,6 +5557,10 @@ impl AppState {
             PlaneClick::View(Pick::Plane(id)) => {
                 self.cancel_pending_pick();
                 self.new_sketch_on_plane(id)
+            }
+            PlaneClick::View(Pick::UcsPart(id, UcsPart::Plane(p))) => {
+                self.cancel_pending_pick();
+                self.add_sketch(SketchPlane::OnUcs(id, p))
             }
             PlaneClick::View(Pick::Face(f)) => {
                 self.cancel_pending_pick();
@@ -5595,6 +5624,16 @@ impl AppState {
             _ => self.selected_feature?,
         };
         self.plane_rect(id).map(|_| id)
+    }
+
+    /// Die gewählte Ebene eines Benutzerkoordinatensystems, wenn sie eine Lage hat (TP 7 E3).
+    fn selected_ucs_plane(&self) -> Option<(FeatureId, StandardPlane)> {
+        match self.primary_pick() {
+            Some(Pick::UcsPart(id, UcsPart::Plane(p))) => {
+                self.ucs_plane_rect(id, p).map(|_| (id, p))
+            }
+            _ => None,
+        }
     }
 
     /// Öffnet den Skizzen-Modus für das Skizzen-Feature `id` auf einem Entwurf (Kopie der
@@ -7180,6 +7219,8 @@ impl AppState {
             EdgeRef::from_edge(solid, e, &tol)
                 .map_err(|err| crate::msg!("state-edge-copy-failed", error = err.to_string()))
         };
+        // Ein BKS muss vor der Skizze stehen und berechnet sein.
+        let ucs_before = |id| crate::ucs_part::check_before(self, id, self.open_sketch_id());
         Ok(match pick {
             IncludePick::Edge(b, e) => {
                 IncludeRef::Edge(edge_ref(&self.solid_before_sketch(b)?, e)?)
@@ -7202,6 +7243,9 @@ impl AppState {
                 {
                     return Err(crate::msg!("sketch-include-plane-later"));
                 }
+                if let PlaneId::Ucs(id, _) = p {
+                    ucs_before(id)?;
+                }
                 IncludeRef::Plane(p)
             }
             IncludePick::Axis(a) => IncludeRef::Axis(a),
@@ -7218,6 +7262,14 @@ impl AppState {
                     return Err(crate::msg!("sketch-include-failed"));
                 }
                 IncludeRef::ConstructionPoint(id)
+            }
+            IncludePick::UcsAxis(id, a) => {
+                ucs_before(id)?;
+                IncludeRef::UcsAxis(id, a)
+            }
+            IncludePick::UcsOrigin(id) => {
+                ucs_before(id)?;
+                IncludeRef::UcsOrigin(id)
             }
             IncludePick::Origin => IncludeRef::Origin,
             IncludePick::SketchCurve { sketch, curve } => {
@@ -8531,7 +8583,7 @@ fn spun_axis_include(axis: &planora_feature::SpunAxis) -> Option<planora_feature
         }),
         // Eine Konstruktionsachse wird nicht in die Skizze eingezogen (gewollt, TP 5c Task 10).
         SpunAxis::Ref(AxisRef::Construction(_)) => None,
-        // E3-offen: Kinderachse eines BKS; anders als die Konstruktionsachse einziehbar.
+        // Die Achse eines BKS ist, anders als die Konstruktionsachse, einziehbar (TP 7 E3).
         SpunAxis::Ref(AxisRef::Ucs(id, a)) => Some(IncludeRef::UcsAxis(*id, *a)),
     }
 }
@@ -8745,7 +8797,7 @@ impl AppState {
         if self.selected_origin_plane().is_some() {
             return None;
         }
-        if self.selected_plane().is_some() {
+        if self.selected_plane().is_some() || self.selected_ucs_plane().is_some() {
             return None;
         }
         if self.selected_is_mesh() {

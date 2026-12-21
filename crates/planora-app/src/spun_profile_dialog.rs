@@ -18,9 +18,10 @@ use crate::surface_project_dialog::{
     DialogOutcome, count_text, curve_source, curve_source_label, edge_label, existing_curve,
     feature_name, footer, keys, outcome, session_error,
 };
+use crate::ucs_part::part_label;
 use planora_feature::planes::{AxisRef, StdAxis};
 use planora_feature::surface_project::CurveSource;
-use planora_feature::{BodyRef, IncludeRef, SpunAxis, SpunSelection, SpunSpec};
+use planora_feature::{BodyRef, IncludeRef, SpunAxis, SpunSelection, SpunSpec, UcsPart};
 use planora_i18n::tr;
 use planora_kernel::Curve;
 use planora_math::DVec3;
@@ -140,7 +141,7 @@ pub fn pick_filter(state: &AppState) -> crate::state::PickFilter {
     if wants_body_only(state) {
         crate::state::PickFilter::GEOMETRY
     } else if wants_own_axis(state) {
-        // Im Feld „Achse“ sind auch Konstruktionsachsen wählbar.
+        // Im Feld „Achse“ sind auch Konstruktionsachsen und die Achsen eines BKS wählbar.
         crate::state::PickFilter {
             axes: true,
             points: false,
@@ -149,6 +150,8 @@ pub fn pick_filter(state: &AppState) -> crate::state::PickFilter {
     } else {
         crate::state::PickFilter {
             points,
+            // Die Achsen eines BKS holt nur „3D-Geometrie einbeziehen“ selbst.
+            ucs_axes: state.surface_dialog.is_none(),
             ..crate::state::PickFilter::INCLUDE
         }
     }
@@ -288,9 +291,12 @@ impl SpunProfileDialog {
                 }
             }
             SpunFilter::Elements => {
-                // Ein Konstruktionspunkt ist kein Element eines Drehprofils (das Feld „Kurven“
-                // von „Auf Fläche projizieren“ nimmt ihn, TP 7 E2).
-                if matches!(pick, IncludePick::ConstructionPoint(_)) {
+                // Ein Konstruktionspunkt oder der Ursprung eines BKS ist kein Element eines
+                // Drehprofils (das Feld „Kurven“ von „Auf Fläche projizieren“ nimmt ihn, TP 7 E2).
+                if matches!(
+                    pick,
+                    IncludePick::ConstructionPoint(_) | IncludePick::UcsOrigin(_)
+                ) {
                     return Err(crate::msg!("spun-pick-elements"));
                 }
                 // Der genaue Grund des Ablehnens (aktive Skizze, Körper nach der Skizze, ...)
@@ -372,6 +378,10 @@ impl SpunProfileDialog {
                     return Err(crate::msg!("spun-axis-later"));
                 }
                 (SpunAxis::Ref(AxisRef::Construction(id)), false)
+            }
+            IncludePick::UcsAxis(id, a) => {
+                state.include_ref(pick.clone())?;
+                (SpunAxis::Ref(AxisRef::Ucs(id, a)), true)
             }
             _ => return Err(wrong()),
         };
@@ -566,8 +576,7 @@ fn axis_label(state: &AppState, a: &SpunAxis) -> String {
             name = feature_name(state, *sketch)
         ),
         SpunAxis::Ref(AxisRef::Construction(id)) => feature_name(state, *id),
-        // E3-offen: eigener Text je Kind folgt; bis dahin der Name des BKS.
-        SpunAxis::Ref(AxisRef::Ucs(id, _)) => feature_name(state, *id),
+        SpunAxis::Ref(AxisRef::Ucs(id, a)) => part_label(state, *id, UcsPart::Axis(*a)),
     }
 }
 

@@ -238,6 +238,7 @@ fn a_shown_child_is_drawn_like_construction_geometry_and_can_be_picked() {
     assert_eq!(s.pick(on_axis, VIEW), Some(Pick::UcsPart(id, X)));
     let only_axes = PickFilter {
         ucs: false,
+        ucs_axes: false,
         ..PickFilter::SELECT
     };
     assert_eq!(s.pick(tips(&s, id)[0], VIEW), Some(Pick::Ucs(id)));

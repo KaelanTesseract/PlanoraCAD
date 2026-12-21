@@ -745,6 +745,7 @@ fn compute_canvas(
             BaseRef::Face(r)
         }
         CanvasBase::Plane(id) => BaseRef::Plane(*id),
+        CanvasBase::Ucs(id, p) => BaseRef::Ucs(*id, *p),
     };
     let not_flat = || tr!("feature-canvas-face-curved");
     let (frame, canvas_face, warning) = match resolve_base_frame(doc, base, &solids, not_flat) {

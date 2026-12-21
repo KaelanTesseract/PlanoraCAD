@@ -29,11 +29,12 @@ use crate::state::suggest_op_revolve_with;
 use crate::state::{
     AppState, PickFilter, RevolveSpec, affected_later_steps_revolve, check_revolve,
 };
+use crate::ucs_part::check_click;
 use planora_feature::planes::{AxisRef, StdAxis};
 use planora_feature::{
     BodyOp, BodyRef, EdgeRef, ExtentTarget, FaceRef, FeatureId, FeatureKind, FieldKey, Formulas,
     Participants, ProfileSel, RevolveAxisGeometry, RevolveAxisRef, RevolveDirection, RevolveExtent,
-    RevolveOptions, RevolveSide2, field_keys,
+    RevolveOptions, RevolveSide2, UcsPart, field_keys,
 };
 use planora_i18n::tr;
 use planora_kernel::{Curve, Surface};
@@ -918,7 +919,12 @@ impl RevolveForm {
     /// Ein Klick in Ansicht oder Browser für das aktive Feld.
     pub fn take_click(&mut self, state: &AppState, click: PlaneClick) {
         let result = match self.active {
-            RevolveField::Profiles if matches!(click, PlaneClick::View(Pick::Axis(_))) => {
+            RevolveField::Profiles
+                if matches!(
+                    click,
+                    PlaneClick::View(Pick::Axis(_) | Pick::UcsPart(_, UcsPart::Axis(_)))
+                ) =>
+            {
                 self.axis_of_click(state, click).map(|a| self.axis = a)
             }
             RevolveField::Profiles => self.toggle_profile(state, click),
@@ -926,10 +932,12 @@ impl RevolveForm {
                 self.axis = a;
                 self.active = RevolveField::Profiles;
             }),
-            RevolveField::Target(i) => target_of_click(state, click).map(|t| {
-                self.set_target(i.min(1), t);
-                self.active = RevolveField::Profiles;
-            }),
+            RevolveField::Target(i) => check_click(state, click, self.editing())
+                .and_then(|()| target_of_click(state, click))
+                .map(|t| {
+                    self.set_target(i.min(1), t);
+                    self.active = RevolveField::Profiles;
+                }),
         };
         self.error = result.err();
     }
@@ -1004,6 +1012,10 @@ impl RevolveForm {
                 Ok(AxisChoice::Other(RevolveAxisRef::Axis(
                     AxisRef::Construction(id),
                 )))
+            }
+            PlaneClick::View(Pick::UcsPart(id, UcsPart::Axis(a))) => {
+                check_click(state, click, self.editing())?;
+                Ok(AxisChoice::Other(RevolveAxisRef::Axis(AxisRef::Ucs(id, a))))
             }
             _ => Err(wrong()),
         }

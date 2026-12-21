@@ -3794,9 +3794,9 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
 }
 
 /// Was ein Klick mit „3D-Geometrie einbeziehen“ (Skizzen 10, Spec 5) holt: zuerst Ecke oder Kante
-/// eines Körpers oder ein Konstruktionspunkt (`picked`), dann eine Kurve einer fertigen Skizze
-/// davor, der Ursprung und die Achsen des Ursprungs (über den Bildschirmabstand), dann Fläche
-/// oder Konstruktionsebene, zuletzt eine eingeblendete Grundebene. Eine Konstruktionsachse trifft
+/// eines Körpers, ein Konstruktionspunkt oder Ursprung eines BKS (`picked`), dann eine Kurve einer fertigen Skizze
+/// davor, der Ursprung, die Achse eines BKS und die Achsen des Ursprungs (über den
+/// Bildschirmabstand), dann Fläche, Konstruktionsebene oder Ebene eines BKS, zuletzt eine eingeblendete Grundebene. Eine Konstruktionsachse trifft
 /// nur, wenn der Filter sie zulässt (Feld „Achse“ des Drehprofils).
 pub fn include_pick(
     state: &AppState,
@@ -3805,7 +3805,7 @@ pub fn include_pick(
     picked: Option<Pick>,
 ) -> Option<crate::state::IncludePick> {
     use crate::state::IncludePick;
-    use planora_feature::{AxisId, PlaneId};
+    use planora_feature::{AxisId, PlaneId, UcsPart};
     match picked {
         Some(Pick::Vertex { body, edge, end }) => {
             return Some(IncludePick::Vertex { body, edge, end });
@@ -3815,6 +3815,8 @@ pub fn include_pick(
         Some(Pick::Axis(id)) => return Some(IncludePick::ConstructionAxis(id)),
         // Ein Konstruktionspunkt (TP 7 E2) geht wie eine Ecke vor Kurven früherer Skizzen.
         Some(Pick::Point(id)) => return Some(IncludePick::ConstructionPoint(id)),
+        // Ebenso der Ursprung eines BKS (TP 7 E3).
+        Some(Pick::UcsPart(id, UcsPart::Origin)) => return Some(IncludePick::UcsOrigin(id)),
         _ => {}
     }
     if let Some((sketch, curve)) = sketch_curve_under(state, map, p) {
@@ -3823,6 +3825,10 @@ pub fn include_pick(
     let world = |q: DVec3| map.to_screen3(map.frame.to_local(q));
     if world(DVec3::ZERO).is_some_and(|s| s.distance(p) <= PICK_RADIUS_PX) {
         return Some(IncludePick::Origin);
+    }
+    // Die Achse eines BKS verdeckt keine Skizzenkurve und geht den Achsen des Ursprungs vor.
+    if let Some(Pick::UcsPart(id, UcsPart::Axis(a))) = picked {
+        return Some(IncludePick::UcsAxis(id, a));
     }
     // Die Achsen überall, wo die Ansicht sie zeichnet (Korrektur K2b), mindestens aber so lang,
     // wie das Einbeziehen sie anlegt.
@@ -3847,6 +3853,9 @@ pub fn include_pick(
     match picked {
         Some(Pick::Face(FaceRef { body, face })) => return Some(IncludePick::Face(body, face)),
         Some(Pick::Plane(id)) => return Some(IncludePick::Plane(PlaneId::Feature(id))),
+        Some(Pick::UcsPart(id, UcsPart::Plane(plane))) => {
+            return Some(IncludePick::Plane(PlaneId::Ucs(id, plane)));
+        }
         _ => {}
     }
     let (l, vp) = (map.local(p), map.viewport());

@@ -5427,3 +5427,6 @@ ucs-part-z = Z
 ucs-part-xy = XY
 ucs-part-xz = XZ
 ucs-part-yz = YZ
+ucs-value-part = { $name }, { $part }
+ucs-part-failed = This user coordinate system is not computed (error, suppressed or behind the history marker).
+ucs-part-later = This user coordinate system does not come before it in the timeline; pick an earlier one.

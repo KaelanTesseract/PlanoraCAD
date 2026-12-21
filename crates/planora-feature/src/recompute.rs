@@ -546,9 +546,11 @@ impl Document {
                 SketchPlane::OnPlane(id) | SketchPlane::OnUcs(id, _) => *id == dep,
             },
             // Eine verlorene Trägerfläche ist eine Warnung (die Leinwand bleibt an ihrer letzten
-            // Lage), kein Stillstand; eine Konstruktionsebene hält sie an wie eine Skizze.
+            // Lage), kein Stillstand; eine Konstruktions- oder Kinderebene hält sie an wie eine
+            // Skizze.
             FeatureKind::Canvas(c) => {
-                matches!(c.base, crate::canvas::CanvasBase::Plane(id) if id == dep)
+                use crate::canvas::CanvasBase;
+                matches!(c.base, CanvasBase::Plane(id) | CanvasBase::Ucs(id, _) if id == dep)
             }
             _ => true,
         }

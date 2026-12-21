@@ -888,3 +888,91 @@ fn pull_direction_from_a_child_plane() {
     let dir = resolve_direction(&d, &r, &[], &Tolerance::default()).unwrap();
     near(dir, Z, EPS);
 }
+
+/// Kinderachse als Richtung einer Analyse: ihre positive Richtung, sie folgt dem BKS; ohne BKS
+/// gibt es keine Richtung.
+#[test]
+fn pull_direction_from_a_child_axis() {
+    let mut d = Document::new();
+    let u = ucs(&mut d);
+    let tol = Tolerance::default();
+    let at = |d: &Document, a| resolve_direction(d, &DirectionRef::UcsAxis(u, a), &[], &tol);
+    near(at(&d, StdAxis::X).unwrap(), DVec3::X, EPS);
+    near(at(&d, StdAxis::Y).unwrap(), Y, EPS);
+    near(at(&d, StdAxis::Z).unwrap(), Z, EPS);
+    turn(&mut d, u, 0.0);
+    near(at(&d, StdAxis::Z).unwrap(), DVec3::Z, EPS);
+    d.delete(u).unwrap();
+    assert!(at(&d, StdAxis::Z).is_err());
+}
+
+/// Der Ursprung O als Quelle von „Auf Fläche projizieren“: schwacher Bezug, vor dem BKS verloren.
+#[test]
+fn a_child_origin_projects_onto_a_plane() {
+    let mut d = Document::new();
+    let u = ucs(&mut d);
+    let spec = SurfaceProjection {
+        sources: vec![CurveSource::UcsOrigin(u)],
+        faces: vec![FaceTarget::Plane(PlaneId::Standard(StandardPlane::XY))],
+        kind: ProjectType::ClosestPoint,
+    };
+    let tol = Tolerance::default();
+    let late = DocView::new(&d, d.features().len(), Frame::WORLD);
+    let got = project_to_surface(&late, &spec, &tol, SURFACE_PROJECT_BUDGET).unwrap();
+    assert_eq!(got.len(), 1);
+    let Included::Point(p) = got[0] else {
+        panic!("{got:?}");
+    };
+    near(p, v(40.0, 30.0, 0.0), EPS);
+    let early = DocView::new(&d, d.index_of(u).unwrap(), Frame::WORLD);
+    assert_eq!(
+        project_to_surface(&early, &spec, &tol, SURFACE_PROJECT_BUDGET),
+        Err(planora_feature::surface_project::ProjectError::Lost)
+    );
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", tol);
+    let copy = EdgeCopy {
+        target: CopyTarget::Point(sk.add_included(&got[0]).unwrap().points[0]),
+        source: CopySource::OnSurface(spec),
+        piece: 0,
+        of: 1,
+    };
+    let kind = sketch_kind(sk, SketchPlane::Standard(StandardPlane::XY), vec![copy]);
+    assert_eq!(kind.weak_dependencies(), vec![u]);
+    assert!(kind.dependencies().is_empty());
+}
+
+/// Eine Leinwand auf einer Kinderebene: harter Bezug wie bei einer Konstruktionsebene. Sie folgt
+/// dem BKS, steht mit ihm still und lässt es nicht allein löschen.
+#[test]
+fn a_canvas_on_a_child_plane() {
+    let mut d = Document::new();
+    let u = ucs(&mut d);
+    let img = d.add_image(CanvasImage {
+        format: planora_exchange::ImageFormat::Png,
+        bytes: std::sync::Arc::from(&b"bild"[..]),
+        width: 20,
+        height: 10,
+        hash: 1,
+    });
+    let base = CanvasBase::Ucs(u, StandardPlane::XY);
+    let c = add(
+        &mut d,
+        "Leinwand1",
+        FeatureKind::Canvas(CanvasFeature::new(img, base)),
+    );
+    let frame = |d: &Document| d.canvas_frame(c).unwrap();
+    near(frame(&d).origin, O, EPS);
+    near(frame(&d).z, Z, EPS);
+    assert_eq!(d.feature(c).unwrap().kind.dependencies(), vec![u]);
+    turn(&mut d, u, 0.0);
+    near(frame(&d).z, DVec3::Z, EPS);
+    d.set_suppressed(u, true).unwrap();
+    assert!(
+        matches!(status(&d, c), FeatureStatus::Skipped(_)),
+        "{:?}",
+        status(&d, c)
+    );
+    d.set_suppressed(u, false).unwrap();
+    near(frame(&d).origin, O, EPS);
+    assert!(d.delete(u).is_err(), "die Leinwand hängt am BKS");
+}

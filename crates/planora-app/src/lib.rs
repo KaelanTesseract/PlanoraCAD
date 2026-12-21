@@ -176,6 +176,7 @@ pub mod thumbnail_cache;
 pub mod thumbnail_worker;
 pub mod ucs_dialog;
 pub mod ucs_grip;
+pub mod ucs_part;
 pub mod undo_labels;
 pub mod update_check;
 pub mod update_dialog;

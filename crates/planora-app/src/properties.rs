@@ -8,7 +8,7 @@ use planora_exchange::MeshTransform;
 use planora_feature::expr::number_text;
 use planora_feature::{
     BlendArt, FeatureId, FeatureKind, FeatureStatus, FieldKey, ParamUnit, ProfileSel, SketchPlane,
-    StandardPlane, StepShape, field_unit, field_value,
+    StandardPlane, StepShape, UcsPart, field_unit, field_value,
 };
 use planora_i18n::{DisplayUnit, current_unit, fmt_num, localize_decimal, tr};
 use planora_kernel::bounds::ExactBounds;
@@ -571,8 +571,9 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
                 ),
                 // Skizzen 6: Name der Konstruktionsebene.
                 SketchPlane::OnPlane(id) => feature_name(*id),
-                // E3-offen: eigener Text je Kind folgt; bis dahin der Name des BKS.
-                SketchPlane::OnUcs(id, _) => feature_name(*id),
+                SketchPlane::OnUcs(id, p) => {
+                    crate::ucs_part::label(feature_name(*id), UcsPart::Plane(*p))
+                }
             };
             vec![
                 (tr!("props-plane"), plane),
@@ -745,6 +746,9 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
                     name = feature_name(FeatureId(r.origin))
                 ),
                 CanvasBase::Plane(id) => feature_name(*id),
+                CanvasBase::Ucs(id, p) => {
+                    crate::ucs_part::label(feature_name(*id), UcsPart::Plane(*p))
+                }
             };
             let on_off = |b: bool| if b { tr!("props-on") } else { tr!("props-off") };
             let (w, h) = doc.image(c.image).map_or((0, 0), |i| (i.width, i.height));

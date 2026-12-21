@@ -291,6 +291,60 @@ fn sketches_listed_with_plane() {
     assert!(dienste(&mut ws).model_profiles(FAELLE, 999_999).is_err());
 }
 
+/// Eine Skizze auf der Kinderebene eines BKS meldet dasselbe wie eine auf einer
+/// Konstruktionsebene an derselben Stelle (TP 7 E3; der Vertrag bleibt unverändert).
+#[test]
+fn sketch_on_a_ucs_child_reports_like_one_on_a_construction_plane() {
+    use planora_feature::planes::{PlaneBase, PlaneDef, PointRef};
+    use planora_feature::points::{PointDef, PointFeature};
+    use planora_feature::{FeatureKind, Formulas, SnapRef, UcsFeature};
+    let (mut ws, _ctx) = arbeitsbereich("bks", Recht::Erlaubt);
+    let s = &mut ws.active_tab_mut().state;
+    let mut offset = |base, distance| {
+        s.add_plane(PlaneDef::Offset {
+            base: PlaneBase::Standard(base),
+            distance,
+            to: None,
+        })
+        .unwrap()
+    };
+    let level = offset(StandardPlane::XY, 7.0);
+    let def = PointDef::ThreePlanes([
+        PlaneBase::Plane(level),
+        PlaneBase::Standard(StandardPlane::YZ),
+        PlaneBase::Standard(StandardPlane::XZ),
+    ]);
+    let point = FeatureKind::Point(PointFeature { def });
+    let p = s.add_feature_with(None, point, Formulas::new()).unwrap();
+    let at = SnapRef::Point(PointRef::Construction(p));
+    let u = s
+        .add_feature_with(None, FeatureKind::Ucs(UcsFeature::new(at)), Formulas::new())
+        .unwrap();
+    let draw = |sk: &mut Sketch| rechteck(sk, (0.0, 0.0), (10.0, 5.0));
+    let a = skizze(&mut ws, SketchPlane::OnPlane(level), draw);
+    let b = skizze(&mut ws, SketchPlane::OnUcs(u, StandardPlane::XY), draw);
+    let list = dienste(&mut ws).model_sketches(FAELLE).unwrap();
+    let [on_plane, on_child] = &list[..] else {
+        panic!("zwei Skizzen erwartet: {}", list.len());
+    };
+    assert_eq!((on_plane.id, on_child.id), (a.0, b.0));
+    let Placement {
+        origin,
+        x_dir,
+        normal,
+    } = on_child.plane;
+    assert!(nah(origin.2, 7.0), "{origin:?}");
+    let same =
+        |x: (f64, f64, f64), y: (f64, f64, f64)| nah(x.0, y.0) && nah(x.1, y.1) && nah(x.2, y.2);
+    assert!(same(origin, on_plane.plane.origin), "{origin:?}");
+    assert!(same(x_dir, on_plane.plane.x_dir), "{x_dir:?}");
+    assert!(same(normal, on_plane.plane.normal), "{normal:?}");
+    assert_eq!(
+        format!("{:?}", profile(&mut ws, a)),
+        format!("{:?}", profile(&mut ws, b))
+    );
+}
+
 #[test]
 fn rectangle_profile_four_lines() {
     let (mut ws, _ctx) = arbeitsbereich("rechteck", Recht::Erlaubt);

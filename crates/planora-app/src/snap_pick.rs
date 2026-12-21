@@ -37,6 +37,7 @@ pub const SNAP_FILTER: PickFilter = PickFilter {
     sketch_curves: true,
     points: true,
     ucs: true,
+    ucs_axes: false,
     ..PickFilter::POINTS
 };
 

@@ -748,6 +748,12 @@ pub enum RichtungDto {
     Flaeche(FaceRefDto),
     /// Berechnete Konstruktionsachse (Feature, ab Format 36).
     Konstruktionsachse(u64),
+    /// Kinderachse (`x`, `y`, `z`) eines Benutzerkoordinatensystems (ab Format 40).
+    #[serde(rename = "bks_achse")]
+    BksAchse {
+        bks: u64,
+        achse: String,
+    },
 }
 
 /// Eine Entformschrägen-Analyse (ab Format 32). Winkel in Grad, auch bei ausgeschalteter
@@ -1962,7 +1968,8 @@ pub struct AufFlaecheDto {
 }
 
 /// Quelle von „Auf Fläche projizieren“ (ab Format 20): Kurve einer anderen Skizze, Körperkante,
-/// Ecke (Anfang oder Ende einer Kante) oder Konstruktionspunkt (Feature).
+/// Ecke (Anfang oder Ende einer Kante) oder Konstruktionspunkt (Feature); ab Format 40 auch der
+/// Ursprung eines Benutzerkoordinatensystems.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "typ", rename_all = "snake_case")]
 pub enum KurvenquelleDto {
@@ -1970,6 +1977,7 @@ pub enum KurvenquelleDto {
     Kante { kante: EdgeRefDto },
     Ecke { kante: EdgeRefDto, ende: bool },
     Konstruktionspunkt { feature: u64 },
+    BksUrsprung { bks: u64 },
 }
 
 /// Zielfläche von „Auf Fläche projizieren“ (ab Format 20): Körperfläche oder Grund- bzw.

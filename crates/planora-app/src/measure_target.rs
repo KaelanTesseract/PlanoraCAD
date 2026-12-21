@@ -366,6 +366,7 @@ pub fn measure_pick(
                 axes: false,
                 points: false,
                 ucs: false,
+                ucs_axes: false,
             };
             match state.pick_with(cursor, viewport, bodies)? {
                 Pick::Face(FaceRef { body, .. })

@@ -1,12 +1,14 @@
 //! Wählfeld der Einfügen-Fenster (Spec C, Vorbild [`crate::plane_dialog::PlanePick`]): nimmt
-//! eine Ursprungsebene, eine Konstruktionsebene oder eine ebene Körperfläche, aus einem Klick in
+//! eine Ursprungsebene, eine Konstruktionsebene, die Ebene eines BKS oder eine ebene
+//! Körperfläche, aus einem Klick in
 //! der Ansicht, im Browser oder aus der Auswahl beim Öffnen. Ist eine Skizze offen, entfällt das
 //! Feld: Dann wird in diese Skizze eingefügt.
 
 use crate::msg::Msg;
 use crate::plane_dialog::{PlaneClick, PlanePick};
 use crate::state::{AppState, PickFilter};
-use planora_feature::{FeatureId, SketchPlane, StandardPlane};
+use crate::ucs_part::{check, check_click, part_label};
+use planora_feature::{FeatureId, SketchPlane, StandardPlane, UcsPart};
 use planora_i18n::tr;
 use planora_math::Frame;
 use planora_render::Pick;
@@ -35,6 +37,8 @@ pub struct TargetPick {
     /// Offene Skizze beim Öffnen des Fensters (dann gibt es kein Feld).
     open: Option<FeatureId>,
     chosen: Option<Chosen>,
+    /// Die Leinwand, die das Fenster bearbeitet: Das BKS einer Kinderebene muss davor stehen.
+    pub editing: Option<FeatureId>,
     /// Warum der letzte Klick nicht passte.
     pub error: Option<Msg>,
 }
@@ -56,11 +60,12 @@ fn feature_name(state: &AppState, id: FeatureId) -> String {
 
 impl TargetPick {
     /// Feld für den Zustand beim Öffnen: offene Skizze, sonst die passende Auswahl (gewählte
-    /// Ursprungsebene, Konstruktionsebene oder ebene Fläche), sonst leer.
+    /// Ursprungsebene, Konstruktionsebene, Ebene eines BKS oder ebene Fläche), sonst leer.
     pub fn new(state: &AppState) -> TargetPick {
         let mut pick = TargetPick {
             open: state.open_sketch_id(),
             chosen: None,
+            editing: None,
             error: None,
         };
         if pick.open.is_none() {
@@ -68,10 +73,11 @@ impl TargetPick {
                 Some(PlaneClick::Standard(p))
             } else if let Some(id) = state.selected_plane() {
                 Some(PlaneClick::View(Pick::Plane(id)))
-            } else if let Some(Pick::Face(f)) = state.primary_pick() {
-                Some(PlaneClick::View(Pick::Face(f)))
             } else {
-                None
+                state
+                    .primary_pick()
+                    .filter(|p| matches!(p, Pick::Face(_) | Pick::UcsPart(_, UcsPart::Plane(_))))
+                    .map(PlaneClick::View)
             };
             if let Some(c) = click
                 && let Ok(chosen) = convert(state, c)
@@ -88,8 +94,7 @@ impl TargetPick {
         let label = match &plane {
             SketchPlane::Standard(p) => standard_label(*p),
             SketchPlane::OnPlane(id) => feature_name(state, *id),
-            // E3-offen: eigener Text je Kind folgt; bis dahin der Name des BKS.
-            SketchPlane::OnUcs(id, _) => feature_name(state, *id),
+            SketchPlane::OnUcs(id, p) => part_label(state, *id, UcsPart::Plane(*p)),
             SketchPlane::OnFace(r) => tr!(
                 "plane-value-face",
                 name = feature_name(state, FeatureId(r.origin))
@@ -102,6 +107,7 @@ impl TargetPick {
                 frame,
                 label,
             }),
+            editing: None,
             error: None,
         }
     }
@@ -154,7 +160,8 @@ impl TargetPick {
         if self.open.is_some() {
             return false;
         }
-        match convert(state, click) {
+        let chosen = check_click(state, click, self.editing).and_then(|()| convert(state, click));
+        match chosen {
             Ok(c) => {
                 self.chosen = Some(c);
                 self.error = None;
@@ -239,6 +246,18 @@ fn convert(state: &AppState, click: PlaneClick) -> Result<Chosen, Msg> {
                 plane: SketchPlane::OnPlane(id),
                 frame,
                 label: feature_name(state, id),
+            })
+        }
+        PlaneClick::View(Pick::UcsPart(id, part @ UcsPart::Plane(p))) => {
+            check(state, id)?;
+            let frame = state
+                .document
+                .ucs_plane(id, p)
+                .ok_or_else(|| crate::msg!("ucs-part-failed"))?;
+            Ok(Chosen {
+                plane: SketchPlane::OnUcs(id, p),
+                frame,
+                label: part_label(state, id, part),
             })
         }
         PlaneClick::View(Pick::Face(f)) => {

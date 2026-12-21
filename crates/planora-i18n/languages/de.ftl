@@ -5408,3 +5408,6 @@ ucs-part-z = Z
 ucs-part-xy = XY
 ucs-part-xz = XZ
 ucs-part-yz = YZ
+ucs-value-part = { $name }, { $part }
+ucs-part-failed = Dieses Benutzerkoordinatensystem ist nicht berechnet (Fehler, unterdrückt oder hinter der Verlaufsmarke).
+ucs-part-later = Dieses Benutzerkoordinatensystem steht im Verlauf nicht davor; wähle ein früheres.

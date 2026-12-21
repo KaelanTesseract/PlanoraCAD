@@ -19,12 +19,13 @@ use crate::sketch_kinds::ToolKind;
 use crate::sketch_state::Tool;
 use crate::spun_profile_dialog::SpunProfileDialog;
 use crate::state::{AppState, IncludePick};
+use crate::ucs_part::part_label;
 use planora_feature::planes::StdAxis;
 use planora_feature::surface_project::{
     CurveSource, FaceTarget, IntersectTarget, IntersectionSpec, ProjectType, SurfaceProjection,
 };
 use planora_feature::{
-    CopySource, EdgeRef, FaceRef, FeatureId, IncludeRef, PlaneId, StandardPlane,
+    CopySource, EdgeRef, FaceRef, FeatureId, IncludeRef, PlaneId, StandardPlane, UcsPart,
 };
 use planora_i18n::tr;
 use planora_kernel::Curve;
@@ -356,7 +357,7 @@ fn face_target(state: &AppState, pick: IncludePick) -> Result<FaceTarget, Msg> {
 }
 
 /// Feld „Kurven“: Kurve einer früheren Skizze (nie der aktiven), Körperkante, -ecke oder ein
-/// Konstruktionspunkt davor (TP 7 E2).
+/// Konstruktionspunkt davor (TP 7 E2), auch der Ursprung eines BKS (TP 7 E3).
 pub(crate) fn curve_source(state: &AppState, pick: IncludePick) -> Result<CurveSource, Msg> {
     refuse_active(state, &pick)?;
     if !matches!(
@@ -365,6 +366,7 @@ pub(crate) fn curve_source(state: &AppState, pick: IncludePick) -> Result<CurveS
             | IncludePick::Edge(..)
             | IncludePick::Vertex { .. }
             | IncludePick::ConstructionPoint(_)
+            | IncludePick::UcsOrigin(_)
     ) {
         return Err(crate::msg!("surface-pick-curves"));
     }
@@ -376,6 +378,7 @@ pub(crate) fn curve_source(state: &AppState, pick: IncludePick) -> Result<CurveS
         IncludeRef::Edge(e) => Ok(CurveSource::Edge(e)),
         IncludeRef::Vertex(v) => Ok(CurveSource::Vertex(v)),
         IncludeRef::ConstructionPoint(id) => Ok(CurveSource::ConstructionPoint(id)),
+        IncludeRef::UcsOrigin(id) => Ok(CurveSource::UcsOrigin(id)),
         _ => Err(crate::msg!("surface-pick-curves")),
     }
 }
@@ -429,7 +432,6 @@ fn direction(state: &AppState, pick: IncludePick) -> Result<Direction, Msg> {
                     .document
                     .plane_frame(id)
                     .ok_or_else(|| crate::msg!("state-plane-not-computed"))?,
-                // E3-offen: Kinderebenen eines BKS sind noch nicht wählbar.
                 PlaneId::Ucs(id, plane) => state
                     .document
                     .ucs_plane(id, plane)
@@ -495,8 +497,7 @@ fn plane_label(state: &AppState, p: &PlaneId) -> String {
         PlaneId::Standard(StandardPlane::XZ) => tr!("tree-plane-xz"),
         PlaneId::Standard(StandardPlane::YZ) => tr!("tree-plane-yz"),
         PlaneId::Feature(id) => feature_name(state, *id),
-        // E3-offen: eigener Text je Kind folgt; bis dahin der Name des BKS.
-        PlaneId::Ucs(id, _) => feature_name(state, *id),
+        PlaneId::Ucs(id, p) => part_label(state, *id, UcsPart::Plane(*p)),
     }
 }
 
@@ -537,6 +538,7 @@ pub(crate) fn curve_source_label(state: &AppState, c: &CurveSource) -> String {
             name = feature_name(state, FeatureId(v.edge.a.origin))
         ),
         CurveSource::ConstructionPoint(id) => feature_name(state, *id),
+        CurveSource::UcsOrigin(id) => part_label(state, *id, UcsPart::Origin),
     }
 }
 

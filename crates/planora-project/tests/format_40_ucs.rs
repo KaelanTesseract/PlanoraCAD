@@ -294,7 +294,23 @@ fn a_suppressed_or_rolled_back_ucs_still_needs_40() {
 /// Bezüge prüfen, die sich hier nicht auflösen lassen.
 fn raw(kind: FeatureKind) -> Snapshot {
     let (d, _, _, _) = base();
-    push(d.snapshot(), "Nutzer", kind)
+    let mut s = d.snapshot();
+    if let FeatureKind::Canvas(c) = &kind {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(3, 2)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let bytes: std::sync::Arc<[u8]> = png.into_inner().into();
+        let image = CanvasImage {
+            hash: image_hash(&bytes),
+            bytes,
+            format: planora_exchange::ImageFormat::Png,
+            width: 3,
+            height: 2,
+        };
+        s.images.insert(c.image, std::sync::Arc::new(image));
+    }
+    push(s, "Nutzer", kind)
 }
 
 fn push(mut s: Snapshot, name: &str, kind: FeatureKind) -> Snapshot {
@@ -684,6 +700,7 @@ fn child_users(u: FeatureId) -> Vec<FeatureKind> {
         out.push(sketch_on(SketchPlane::OnUcs(u, p), vec![]));
         out.extend(plane_users(PlaneBase::Ucs(u, p)));
         out.extend(projection_users(PlaneId::Ucs(u, p)));
+        out.push(canvas_on(CanvasBase::Ucs(u, p)));
     }
     for a in AXES {
         out.extend(axis_users(AxisRef::Ucs(u, a)));
@@ -692,20 +709,49 @@ fn child_users(u: FeatureId) -> Vec<FeatureKind> {
         )]));
     }
     out.extend(point_users(PointRef::Ucs(u)));
+    out.push(world_sketch(vec![CopySource::OnSurface(
+        SurfaceProjection {
+            sources: vec![CurveSource::UcsOrigin(u)],
+            faces: vec![FaceTarget::Face(face(1, "top"))],
+            kind: ProjectType::ClosestPoint,
+        },
+    )]));
+    out.push(world_sketch(vec![CopySource::Intersection(
+        IntersectionSpec {
+            curves: vec![CurveSource::UcsOrigin(u)],
+            targets: vec![IntersectTarget::Face(face(1, "top"))],
+        },
+    )]));
+    out.push(world_sketch(vec![CopySource::SpunProfile(SpunSpec {
+        selection: SpunSelection::Elements(vec![CurveSource::UcsOrigin(u)]),
+        axis: SpunAxis::Ref(AxisRef::Standard(StdAxis::Z)),
+        tolerance: 0.1,
+        flip: false,
+    })]));
     out
 }
 
-/// Analysen mit einer Kinderebene als Bezugsebene bzw. Richtung.
+/// Leinwand auf `base` (Bild 7, siehe [`raw`]).
+fn canvas_on(base: CanvasBase) -> FeatureKind {
+    FeatureKind::Canvas(CanvasFeature::new(ImageId(7), base))
+}
+
+/// Analysen mit einer Kinderebene als Bezugsebene bzw. Richtung, ab `k == 3` mit einer
+/// Kinderachse als Richtung.
 fn child_analyses(d: &mut Document, u: FeatureId, k: usize) {
     let b = PlaneBase::Ucs(u, StandardPlane::XZ);
-    let reference = DirectionRef::Plane(b.clone());
+    let reference = if k < 3 {
+        DirectionRef::Plane(b.clone())
+    } else {
+        DirectionRef::UcsAxis(u, StdAxis::Y)
+    };
     let bodies = vec![BodyKey {
         feature: 1,
         index: 0,
     }];
     let id = match k {
         0 => d.add_section(SectionDef::new(b)),
-        1 => d.add_draft(DraftDef::new(
+        1 | 3 => d.add_draft(DraftDef::new(
             bodies,
             PullDirection {
                 reference,
@@ -723,7 +769,7 @@ fn child_analyses(d: &mut Document, u: FeatureId, k: usize) {
 fn every_reference_needs_40_and_roundtrips() {
     let u = FeatureId(99);
     let mut snaps: Vec<Snapshot> = child_users(u).into_iter().map(raw).collect();
-    for k in 0..3 {
+    for k in 0..5 {
         let (mut d, _, _, _) = base();
         child_analyses(&mut d, u, k);
         snaps.push(d.snapshot());
@@ -742,6 +788,7 @@ fn the_same_places_without_a_ucs_stay_old() {
         .chain(projection_users(PlaneId::Feature(FeatureId(99))))
         .chain(axis_users(AxisRef::Standard(StdAxis::Z)))
         .chain(point_users(PointRef::Origin))
+        .chain([canvas_on(CanvasBase::Plane(FeatureId(99)))])
         .filter(|k| !matches!(k, FeatureKind::Ucs(_)));
     for kind in old {
         let snap = raw(kind);
