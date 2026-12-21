@@ -4754,10 +4754,11 @@ Beim Task 1 war die Fusion-Anbindung nicht erreichbar („unavailable“); **fü
 ### Dateiformat
 - **Platzhalter-Id aus Format 20:** Eine Platzhalter-Id könnte später von einem neuen Punkt belegt werden. Abgemildert, weil `construction_point_before` nur frühere Punkte auflöst.
 
-### Im Handtest prüfen
-- Das Punktsymbol kann auf schrägen Flächen teilweise verdeckt sein (Tiefenversatz).
-- `Pick::Point` gewinnt an gleicher Stelle vor Skizzenkurven.
-- In Punkt-Feldern (Filter Ecken + Punkte) wird ein Konstruktionspunkt auf einer Körperecke als Ecke gewählt (gleiche Lage, anderer Bezug). Mit Fusion vergleichen.
+### Handtest (2026-12-21)
+- Menü, Symbole, alle sechs Punktarten, Fehlermeldungen (windschiefe Kanten, Kante parallel zur Ebene), Bearbeiten und „Ebene durch drei Punkte“ mit Konstruktionspunkt: wie erwartet.
+- **Behoben – Punkt auf Körperecke nicht wählbar:** Die Ecke gewann in der normalen Auswahl und in Punktfeldern. `pick_with` prüft Konstruktionspunkte jetzt vor Ecken und Kanten (Test `point_state::a_point_on_a_body_corner_wins_over_the_corner`). Abweichung möglich: In Fusion noch nicht verglichen, welches von beiden an gleicher Stelle gewinnt.
+- **Behoben – Punktsymbol halb verdeckt:** Der Kreis liegt in der Bildebene; eine schräg gesehene Fläche durch den Punkt lag über den halben Kreis davor. Jetzt entscheidet ein Strahl durch die Punktmitte (`AppState::point_unoccluded`), ob gezeichnet wird; dann mit 10 % Tiefenversatz (`CONSTRUCTION_POINT_DEPTH_BIAS`). Folge: Ein Körper, der nur den Rand des Kreises überdeckt, verdeckt ihn nicht mehr (Test `point_state::the_symbol_of_a_point_on_a_slanted_face_is_not_hidden_by_it`).
+- Noch nicht geprüft: `Pick::Point` gewinnt an gleicher Stelle vor Skizzenkurven.
 
 ## TP 8 – 3D-Auswahl
 

@@ -414,3 +414,97 @@ fn the_point_has_its_own_icon_and_properties_show_method_and_inputs() {
     assert_eq!(rows[0].1, tr!("point-cmd-at-point"));
     assert_eq!(rows[1].1, "Punkt 1");
 }
+
+/// Konstruktionspunkt bei `p` als Schnitt dreier ausgeblendeter Versatzebenen der Grundebenen.
+fn point_at(s: &mut AppState, p: DVec3) -> FeatureId {
+    let mut plane = |base, distance| {
+        let id = s
+            .add_plane(PlaneDef::Offset {
+                base: PlaneBase::Standard(base),
+                distance,
+                to: None,
+            })
+            .unwrap();
+        s.set_feature_hidden(id, true);
+        PlaneBase::Plane(id)
+    };
+    // Die Versatzrichtung der XZ-Ebene zeigt nach −y.
+    let planes = [
+        plane(StandardPlane::XY, p.z),
+        plane(StandardPlane::YZ, p.x),
+        plane(StandardPlane::XZ, -p.y),
+    ];
+    let id = s
+        .add_feature_with(
+            None,
+            FeatureKind::Point(PointFeature {
+                def: PointDef::ThreePlanes(planes),
+            }),
+            Formulas::new(),
+        )
+        .unwrap();
+    let at = s.document.point_pos(id).unwrap();
+    assert!((at - p).length() < 1e-9, "{at:?} {p:?}");
+    id
+}
+
+/// Handtest 2026-12-21, Befund 1: Ein Konstruktionspunkt auf einer Körperecke ist wählbar; der
+/// Eckpunkt an derselben Stelle verdrängt ihn nicht (in der normalen Auswahl mit dem
+/// voreingestellten Filter und in Punktfeldern mit Ecken und Punkten).
+#[test]
+fn a_point_on_a_body_corner_wins_over_the_corner() {
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    look_from_above(&mut s);
+    let id = point_at(&mut s, DVec3::splat(10.0));
+    let at = screen(&s, Vec3::splat(10.0));
+    let corners_and_points = PickFilter {
+        vertices: true,
+        ..PickFilter::SELECT
+    };
+    assert_eq!(
+        s.pick_with(at, VIEW, corners_and_points),
+        Some(Pick::Point(id))
+    );
+    assert_eq!(
+        s.select_click_at(at, VIEW),
+        Some(planora_app::plane_dialog::PlaneClick::View(Pick::Point(id)))
+    );
+    // Ohne den Punkt (ausgeblendet) bleibt es die Ecke.
+    s.set_feature_hidden(id, true);
+    assert!(matches!(
+        s.pick_with(at, VIEW, corners_and_points),
+        Some(Pick::Vertex { .. })
+    ));
+}
+
+/// Handtest 2026-12-21, Befund 2: Das Symbol eines Punkts auf einer schräg gesehenen Fläche
+/// liegt ganz vor dieser Fläche (vorher verdeckte sie den halben Kreis); ein Punkt hinter einem
+/// Körper zeichnet gar nichts.
+#[test]
+fn the_symbol_of_a_point_on_a_slanted_face_is_not_hidden_by_it() {
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    look_from_above(&mut s);
+    // Flacher Blick auf die Deckfläche z = 10 (etwa 80° zur Flächennormale).
+    s.camera.pitch = 0.18;
+    let id = point_at(&mut s, DVec3::new(5.0, 5.0, 10.0));
+    let strokes = point_strokes(&s, SCREEN);
+    assert!(!strokes.is_empty());
+    let vp = s.camera.view_proj();
+    for v in &strokes {
+        let (o, d) = s.camera.ray(Vec2::new(v.ndc[0], v.ndc[1]));
+        let t = (10.0 - o.z) / d.z;
+        let q = o + d * t;
+        let c = vp * q.extend(1.0);
+        let face = c.z / c.w;
+        assert!(v.ndc[2] < face, "{v:?} hinter der Fläche ({face})");
+    }
+    // Derselbe Punkt unter dem Quader (vom Blick aus hinter ihm): kein Symbol.
+    s.set_feature_hidden(id, true);
+    let mut top = s.camera;
+    top.pitch = 1.2;
+    s.camera = top;
+    point_at(&mut s, DVec3::new(5.0, 5.0, -5.0));
+    assert!(point_strokes(&s, SCREEN).is_empty());
+}

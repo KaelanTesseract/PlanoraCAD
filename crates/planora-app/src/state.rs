@@ -3853,8 +3853,8 @@ impl AppState {
         }
     }
 
-    /// Wie [`AppState::pick`], mit Wahl, was zählt ([`PickFilter`]). Reihenfolge: Eckpunkt
-    /// (nur mit `filter.vertices`), Kante (mit `filter.edges`), dann das Vordere aus Fläche und
+    /// Wie [`AppState::pick`], mit Wahl, was zählt ([`PickFilter`]). Reihenfolge:
+    /// Konstruktionspunkt (mit `filter.points`), Eckpunkt (mit `filter.vertices`), Kante (mit `filter.edges`), dann das Vordere aus Fläche und
     /// Ebene (eine ausgeschaltete Fläche ergibt nichts, verdeckt aber weiter). Ob eine Ebene
     /// Ecken und Kanten dahinter verdeckt, hängt vom Filter ab: bei `planes: true` verdeckt sie
     /// wie eine Fläche (liegt eine Fläche näher, gewinnt diese); mit `planes: false` (etwa
@@ -3886,6 +3886,15 @@ impl AppState {
                 .enumerate()
                 .filter(|(j, _)| !self.is_body_hidden(*j))
         };
+        // Konstruktionspunkt (TP 7 E2): wie ein Eckpunkt nach Pixelabstand, noch vor den Ecken
+        // und Kanten (ein Punkt auf einer Körperecke oder -kante bleibt wählbar, Handtest
+        // 2026-12-21); was Fläche oder Ebene verdeckt, zählt nicht.
+        if filter.points
+            && let Some((id, t)) = self.nearest_point_hit(cursor, viewport)
+            && occluder.is_none_or(|o| self.axis_in_front(t, f64::from(o), viewport))
+        {
+            return Some(Pick::Point(id));
+        }
         if filter.vertices {
             let meshes: Vec<(usize, &Mesh, &planora_render::EdgeBoxes)> =
                 shown().map(|(j, b)| (j, &b.mesh, &*b.edge_boxes)).collect();
@@ -3900,15 +3909,6 @@ impl AppState {
             ) {
                 return Some(Pick::Vertex { body, edge, end });
             }
-        }
-        // Konstruktionspunkt (TP 7 E2): wie ein Eckpunkt nach Pixelabstand, vor den Kanten (ein
-        // Punkt auf einer Körperkante bleibt wählbar); was Fläche oder Ebene verdeckt, zählt
-        // nicht.
-        if filter.points
-            && let Some((id, t)) = self.nearest_point_hit(cursor, viewport)
-            && occluder.is_none_or(|o| self.axis_in_front(t, f64::from(o), viewport))
-        {
-            return Some(Pick::Point(id));
         }
         let mut best_edge: Option<(usize, planora_render::EdgeHit)> = None;
         for (body, b) in shown().filter(|_| filter.edges) {
@@ -4124,6 +4124,21 @@ impl AppState {
             || self.is_hovered(&this)
             || self.selected_feature == Some(id)
             || self.dialog_marked(&IncludePick::ConstructionPoint(id))
+    }
+
+    /// Liegt der Konstruktionspunkt `p` frei vor den Körpern? Ein Strahl durch seinen Bildpunkt
+    /// trifft keine Fläche deutlich vor ihm (Toleranz wie beim Wählen, [`Self::axis_in_front`]).
+    /// Das Symbol wird nur dann gezeichnet, dafür ohne Verdeckung durch die eigene Fläche
+    /// (Handtest 2026-12-21). `viewport` in logischen Punkten.
+    pub fn point_unoccluded(&self, p: DVec3, viewport: Vec2) -> bool {
+        let Some(s) = self.camera.project(p.as_vec3(), viewport) else {
+            return false;
+        };
+        let ndc = Vec2::new(2.0 * s.x / viewport.x - 1.0, 1.0 - 2.0 * s.y / viewport.y);
+        let (origin, dir) = self.camera.ray(ndc);
+        let t = (p - origin.as_dvec3()).dot(dir.as_dvec3());
+        self.nearest_face_along(origin, dir, self.active_cuts())
+            .is_none_or(|(_, h)| self.axis_in_front(t, f64::from(h.distance), viewport))
     }
 
     /// Der sichtbare Konstruktionspunkt, dessen Symbol dem Zeiger am nächsten liegt (höchstens

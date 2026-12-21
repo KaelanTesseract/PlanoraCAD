@@ -1445,12 +1445,19 @@ const CONSTRUCTION_POINT_WIDTH: f32 = 1.5;
 const CONSTRUCTION_POINT_WIDTH_ACTIVE: f32 = 2.5;
 /// Stützstellen des Kreises.
 const CONSTRUCTION_POINT_SEGMENTS: usize = 20;
+/// Tiefenversatz des Symbols (Bruchteil des Abstands, siehe
+/// [`planora_render::STROKE_DEPTH_BIAS`]): Der Kreis liegt in der Bildebene, eine schräg gesehene
+/// Fläche durch den Punkt läge über den halben Kreis davor. 10 % reichen bei 1080 px Höhe bis
+/// etwa 85° zwischen Blick und Flächennormale. Ob der Punkt selbst verdeckt ist, entscheidet
+/// vorher [`AppState::point_unoccluded`].
+const CONSTRUCTION_POINT_DEPTH_BIAS: f32 = 0.1;
 
 /// Konstruktionspunkte (TP 7 E2, [`AppState::point_markers`]) als kleiner Kreis mit Mittelpunkt
 /// in Bildschirmgröße, in der Farbe der Konstruktionsachsen; gewählte (auch im Browser) und die
 /// unter dem Mauszeiger in der Hervorhebungsfarbe und dicker, ebenso die Vorschau des offenen
-/// Fensters ([`crate::plane_dialog::PlanePick::point_preview`]). Mit Tiefenprüfung: Körper
-/// verdecken sie.
+/// Fensters ([`crate::plane_dialog::PlanePick::point_preview`]). Ein von einem Körper verdeckter
+/// Punkt zeichnet nichts ([`AppState::point_unoccluded`]); ein sichtbarer ganz, auch auf einer
+/// schräg gesehenen Fläche ([`CONSTRUCTION_POINT_DEPTH_BIAS`]).
 pub fn construction_point_strokes(
     state: &AppState,
     view: &StrokeView,
@@ -1461,6 +1468,11 @@ pub fn construction_point_strokes(
     }
     let col = colors(state.dark);
     let ppp = view.pixels_per_point;
+    let viewport = view.size_px / ppp;
+    let lifted = StrokeView {
+        depth_bias: CONSTRUCTION_POINT_DEPTH_BIAS,
+        ..*view
+    };
     // Dazu die Vorschau des offenen Punktfensters, hervorgehoben (noch kein Feature).
     let preview = state.plane_pick.and_then(|p| p.point_preview);
     let markers = state
@@ -1469,6 +1481,9 @@ pub fn construction_point_strokes(
         .map(|(_, p, lit)| (p, lit))
         .chain(preview.map(|p| (p, true)));
     for (p, lit) in markers {
+        if !state.point_unoccluded(p, viewport) {
+            continue;
+        }
         let (color, width) = if lit {
             (col.axis_line_active, CONSTRUCTION_POINT_WIDTH_ACTIVE)
         } else {
@@ -1487,10 +1502,10 @@ pub fn construction_point_strokes(
                 world(Vec2::new(a.cos(), a.sin()) * radius)
             })
             .collect();
-        push_stroke(out, view, &ring, width * ppp, color, None);
+        push_stroke(out, &lifted, &ring, width * ppp, color, None);
         // Mittelpunkt: ein kurzer dicker Strich.
         let dot = [world(Vec2::new(-0.5, 0.0)), world(Vec2::new(0.5, 0.0))];
-        push_stroke(out, view, &dot, 3.0 * ppp, color, None);
+        push_stroke(out, &lifted, &dot, 3.0 * ppp, color, None);
     }
 }
 
