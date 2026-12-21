@@ -6,7 +6,8 @@
 //! anderes angeklickt wird: Die Achsfelder sind freiwillig, ein weiterer Klick soll nicht
 //! unbemerkt eine Achse setzen. Ein unpassender Klick lässt das Feld, wie es ist.
 //!
-//! Die Vorschau ist ein Dreibein und steht nicht im Dokument; „OK“ ist genau ein
+//! Die Vorschau sind die Griffe in der Ansicht ([`crate::ucs_grip`]), sie ziehen Winkel und
+//! Versatz; nichts davon steht im Dokument; „OK“ ist genau ein
 //! Rückgängig-Schritt. „Abbrechen“, ✕, Esc oder ein anderer Befehl hinterlassen nichts. Beim
 //! Bearbeiten blendet die Ansicht das alte BKS aus ([`AppState::construct_editing`]), und nichts
 //! ist wählbar, was nicht davor im Verlauf liegt.
@@ -19,12 +20,14 @@ use crate::msg::Msg;
 use crate::plane_dialog::{
     PlaneClick, PlanePick, SlotKind, SlotValue, convert_raw, describe, extra_choice, solids,
 };
+use crate::sketch_triad::TriadPart;
 use crate::snap_pick::{SNAP_FILTER, SnapPick, builds_on_earlier, only_too_late, snap_candidates};
 use crate::state::AppState;
+use crate::ucs_grip::UcsGrip;
 use planora_feature::planes::PointRef;
 use planora_feature::{
     CurveAt, DirRef, FaceAt, FeatureId, FeatureKind, FieldKey, Formulas, ParamUnit, SnapRef,
-    UcsFeature, compute_ucs,
+    UcsFeature, ucs_stages,
 };
 use planora_i18n::tr;
 use planora_math::Frame;
@@ -79,6 +82,8 @@ pub struct UcsDialog {
     /// Feld, das den nächsten Klick bekommt.
     active: UcsSlot,
     error: Option<Msg>,
+    /// Das Feld, an dem gerade ein Griff zieht, wie es vor dem Zug war.
+    before_drag: Option<(usize, Number)>,
     /// Ergebnis der letzten Vorschau ([`UcsDialog::sync`]); `None` vor dem ersten Bild.
     previewed: Option<Result<(), Msg>>,
 }
@@ -175,6 +180,7 @@ impl UcsDialog {
             }),
             active: UcsSlot::Snap,
             error: None,
+            before_drag: None,
             previewed: None,
         }
     }
@@ -365,14 +371,62 @@ impl UcsDialog {
 
     /// Lage des BKS aus den Feldern, rein berechnet (das Dokument bleibt unverändert).
     pub fn preview(&self, state: &AppState) -> Result<Frame, Msg> {
+        self.stages(state).map(|(_, [.., frame])| frame)
+    }
+
+    /// Definition aus den Feldern und die Stufen ihrer Lage (für die Griffe).
+    fn stages(&self, state: &AppState) -> Result<(UcsFeature, [Frame; 4]), Msg> {
         let (uf, _) = self.definition(state)?;
-        compute_ucs(
+        let stages = ucs_stages(
             &state.document,
             &uf,
             &solids(state),
             &state.kernel.tolerance,
         )
-        .map_err(|e| Msg::Raw(e.to_string()))
+        .map_err(|e| Msg::Raw(e.to_string()))?;
+        Ok((uf, stages))
+    }
+
+    /// Holt den gezogenen Wert vom Griff in der Ansicht ab: als Zahl ins Feld, eine Formel weicht
+    /// ihm; nach einem Abbruch steht das Feld wieder wie vor dem Zug.
+    fn take_drag(&mut self, state: &mut AppState) {
+        let Some(grip) = state.ucs_grip.as_mut() else {
+            self.before_drag = None;
+            return;
+        };
+        let (moved, cancelled) = (grip.moved.take(), std::mem::take(&mut grip.cancelled));
+        let dragging = grip.drag.is_some();
+        if cancelled && let Some((i, number)) = self.before_drag.take() {
+            self.numbers[i] = number;
+            self.error = None;
+        }
+        if let Some((part, v)) = moved {
+            let i = match part {
+                TriadPart::Handle(a) => a.index(),
+                TriadPart::Axis(a) => 3 + a.index(),
+                TriadPart::Plane(_) => return,
+            };
+            let unit = NUMBERS[i].1;
+            // Anzeigegenauigkeit wie bei den Ebenen (Längen 0,01 mm, Winkel 0,1°).
+            let step = if unit == ParamUnit::Angle {
+                10.0
+            } else {
+                100.0
+            };
+            // `+ 0.0` macht aus −0 eine 0.
+            let value = (v * step).round() / step + 0.0;
+            let number = Number {
+                text: stored_text(value, None, unit, &state.document.param_scope()),
+                value,
+                formula: None,
+            };
+            let old = std::mem::replace(&mut self.numbers[i], number);
+            self.before_drag.get_or_insert((i, old));
+            self.error = None;
+        }
+        if !dragging {
+            self.before_drag = None;
+        }
     }
 
     /// „OK“: legt das BKS an bzw. ändert es (ein Schritt). Lässt es sich nicht berechnen, bleibt
@@ -421,15 +475,20 @@ impl UcsDialog {
         if let Some(click) = state.plane_pick.as_mut().and_then(|p| p.clicked.take()) {
             self.take_click(state, click);
         }
-        let result = self.preview(state);
+        self.take_drag(state);
+        let result = self.stages(state);
         let snapping = self.active == UcsSlot::Snap;
         // Ein Achsfeld ist aktiv: Fangpunkte und gehaltene Fläche gelten nicht mehr.
         if !snapping {
             pick = SnapPick::default();
         }
         pick.active = snapping;
-        pick.preview = result.as_ref().ok().copied();
         state.snap_pick = Some(pick);
+        let old = state.ucs_grip;
+        state.ucs_grip = result
+            .as_ref()
+            .ok()
+            .map(|(uf, stages)| UcsGrip::follow(old, *stages, uf.angles, uf.offsets));
         state.plane_pick = Some(PlanePick {
             filter: if snapping {
                 SNAP_FILTER
@@ -446,17 +505,20 @@ impl UcsDialog {
             point_preview: None,
         });
         self.previewed = Some(result.as_ref().map(|_| ()).map_err(Clone::clone));
-        result
+        result.map(|(_, [.., frame])| frame)
     }
 
     /// Beendet die Auswahl (Fenster geschlossen): Ansicht und Browser wählen wieder normal.
     pub fn finish(state: &mut AppState) {
         crate::construct_dialog::ConstructDialog::finish(state);
         state.snap_pick = None;
+        state.ucs_grip = None;
     }
 
     /// Zeigt das Fenster; `true`, solange es offen bleiben soll.
     pub fn show(&mut self, ctx: &egui::Context, state: &mut AppState) -> bool {
+        // Hat Esc in diesem Bild nur einen Zug am Griff abgebrochen, bleibt das Fenster offen.
+        let esc_taken = state.ucs_grip.is_some_and(|g| g.esc_taken);
         let _ = self.sync(state);
         let mut open = true;
         let (mut ok, mut cancel) = (false, false);
@@ -485,7 +547,7 @@ impl UcsDialog {
                 // Esc bricht ab, Enter übernimmt (wie Fusion, auch direkt im Feld).
                 let (enter, esc) = crate::surface_project_dialog::keys(ui, ready);
                 ok |= enter || (field_enter && ready);
-                cancel |= esc;
+                cancel |= esc && !esc_taken;
             });
         let keep = if ok {
             self.ok(state).is_err()

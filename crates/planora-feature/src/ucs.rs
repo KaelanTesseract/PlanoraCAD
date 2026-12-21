@@ -679,6 +679,20 @@ pub fn compute_ucs(
     solids: &[&Solid],
     tol: &Tolerance,
 ) -> Result<Frame, FeatureError> {
+    let [.., frame] = ucs_stages(doc, uf, solids, tol)?;
+    Ok(frame)
+}
+
+/// Die Stufen der Lage eines BKS (für die Griffe der Ansicht): das Grundsystem mit Versatz, dann
+/// nach `Rx`, nach `Rx · Ry` und nach `Rx · Ry · Rz` (= [`compute_ucs`]). Alle haben denselben
+/// Ursprung. Der Versatz läuft entlang der Achsen der ersten Stufe; der Winkel der Achse `k` dreht
+/// um deren Richtung in Stufe `k` (gleich der in Stufe `k + 1`).
+pub fn ucs_stages(
+    doc: &Document,
+    uf: &UcsFeature,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<[Frame; 4], FeatureError> {
     let base = snap_frame(doc, &uf.snap, solids, tol)?;
     let z_dir = uf
         .z_axis
@@ -709,25 +723,26 @@ pub fn compute_ucs(
     let origin = b.origin + b.x * ox + b.y * oy + b.z * oz;
     // Lage = B · Rx · Ry · Rz: die Winkel drehen um die jeweils mitgedrehten Achsen.
     let mut ax = [b.x, b.y, b.z];
-    for (k, angle) in uf.angles.iter().enumerate() {
-        if *angle == 0.0 {
-            continue;
-        }
-        let q = DQuat::from_axis_angle(ax[k], angle.to_radians());
-        for (i, a) in ax.iter_mut().enumerate() {
-            if i != k {
-                *a = q * *a;
-            }
-        }
-    }
-    let frame = Frame {
+    let at = |ax: [DVec3; 3]| Frame {
         origin,
         x: ax[0].normalize(),
         y: ax[1].normalize(),
         z: ax[2].normalize(),
     };
-    if !frame.is_orthonormal(1e-9) {
+    let mut stages = [at(ax); 4];
+    for (k, angle) in uf.angles.iter().enumerate() {
+        if *angle != 0.0 {
+            let q = DQuat::from_axis_angle(ax[k], angle.to_radians());
+            for (i, a) in ax.iter_mut().enumerate() {
+                if i != k {
+                    *a = q * *a;
+                }
+            }
+        }
+        stages[k + 1] = at(ax);
+    }
+    if !stages[3].is_orthonormal(1e-9) {
         return Err(invalid(tr!("ucs-error-no-result")));
     }
-    Ok(frame)
+    Ok(stages)
 }

@@ -159,7 +159,7 @@ fn on_disc(center: DVec3, axis: DVec3, ray: (DVec3, DVec3)) -> Option<DVec3> {
 }
 
 /// Vorzeichenbehafteter Winkel (Grad) von `a` nach `b` um `axis`.
-fn signed_deg(a: DVec3, b: DVec3, axis: DVec3) -> f64 {
+pub(crate) fn signed_deg(a: DVec3, b: DVec3, axis: DVec3) -> f64 {
     axis.dot(a.cross(b)).atan2(a.dot(b)).to_degrees()
 }
 

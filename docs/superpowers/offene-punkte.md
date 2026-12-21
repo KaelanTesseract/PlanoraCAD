@@ -4776,6 +4776,11 @@ Beim Task 1 war die Fusion-Anbindung nicht erreichbar („unavailable“); **fü
 - **Freiformflächen** bieten wie ebene ihre Mitte und die Punkte ihrer Kanten an; nicht gemessen.
 - **Fangpunkte und Vorschau stehen vor den Körpern:** Die Achspunkte eines Zylinders liegen in ihm und wären sonst nicht zu sehen.
 
+### Griffe in der Ansicht (Task 6)
+- **Aussehen und Größe nicht gemessen:** drei Pfeile und drei Bögen in der Größe der Skizzentriade (90 Punkte); der Bogen läuft mit seinem Winkel mit. Stehen die Achsen durch die Winkel anders als die Pfeile, zeigen dünne Linien das gedrehte System. Die Griffe sind zugleich die Vorschau.
+- **Fang beim Ziehen:** Winkel wie am Drehbogen der Skizzentriade (15°-Stufen auf 3°, sonst ganze Grad, Strg frei), aber auf den Wert des Felds statt auf die Drehung seit dem Greifen; Versatz ohne Stufen auf 0,01 mm wie bei den Ebenen. In Fusion nicht verglichen.
+- **Griff vor Fangpunkt:** Unter Pfeilen und Bögen ist kein Fangpunkt und keine Achsrichtung wählbar, nur im Umkreis von 12 Punkten um die Mitte; sonst heranzoomen oder die Ansicht drehen.
+
 ## TP 8 – 3D-Auswahl
 
 ### Fenster in Dialogfeldern (Task 6): im Handtest gegen Fusion vergleichen

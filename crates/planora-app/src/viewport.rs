@@ -978,7 +978,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         && (sketch_view::insert_grips_input(ui, rect, state, grip_hover)
             | crate::plane_grip::input(ui, rect, state, grip_hover)
             | crate::extrude_grip::input(ui, rect, state, grip_hover)
-            | crate::revolve_grip::input(ui, rect, state, grip_hover));
+            | crate::revolve_grip::input(ui, rect, state, grip_hover)
+            | crate::ucs_grip::input(ui, rect, state, grip_hover));
     if sketching {
         // Das Overlay rechnet im ganzen Bereich (Auswahl und Fangen mit der vollen Größe) und
         // ruft selbst `set_viewport`; danach das freie Rechteck erneut setzen.
@@ -1566,6 +1567,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         crate::extrude_grip::paint(&painter, rect, state);
         // Winkelgriffe des Fensters „Drehen“.
         crate::revolve_grip::paint(&painter, rect, state);
+        // Versatzpfeile und Winkelbögen des Fensters „Benutzerkoordinatensystem (BKS)“.
+        crate::ucs_grip::paint(&painter, rect, state);
         // Pfeil der Zugrichtung des Fensters „Entformschräge“ (10g).
         crate::draft_dialog::paint_arrow(&painter, rect, state);
     }

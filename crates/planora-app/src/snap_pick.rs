@@ -25,7 +25,7 @@ use planora_feature::{
     CurveAt, EdgeRef, FaceAt, FeatureId, ProfileSel, RefCache, SnapRef, UcsFeature, UcsPart,
 };
 use planora_kernel::{Edge, Id, Solid, Surface};
-use planora_math::{DVec3, Frame};
+use planora_math::DVec3;
 use planora_render::{FaceRef, Pick};
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
@@ -66,8 +66,18 @@ pub struct SnapPick {
     pub hover: Option<SnapHit>,
     /// Der letzte Klick, den das Fenster noch nicht abgeholt hat.
     pub clicked: Option<SnapHit>,
-    /// Vorschau des BKS (als Dreibein gezeichnet).
-    pub preview: Option<Frame>,
+}
+
+impl SnapPick {
+    /// Ein Griff nimmt den Zeiger ([`crate::ucs_grip`]): keine Fangpunkte und keine gehaltene
+    /// Fläche; ein noch nicht abgeholter Klick bleibt.
+    pub(crate) fn release(&mut self) {
+        *self = SnapPick {
+            active: self.active,
+            clicked: self.clicked.take(),
+            ..SnapPick::default()
+        };
+    }
 }
 
 /// Was Fangpunkte hat: Geometrie der Auswahl oder ein Skizzenprofil (dafür gibt es kein

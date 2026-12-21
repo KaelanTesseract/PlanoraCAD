@@ -690,6 +690,8 @@ mod transparency;
 mod tree_ui;
 #[path = "ucs_dialog.rs"]
 mod ucs_dialog;
+#[path = "ucs_grip.rs"]
+mod ucs_grip;
 #[path = "ucs_state.rs"]
 mod ucs_state;
 #[path = "undo_buttons.rs"]

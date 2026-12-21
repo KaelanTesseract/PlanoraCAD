@@ -1540,7 +1540,7 @@ pub fn construction_point_strokes(
     }
 }
 
-/// Tiefenversatz der Fangpunkte und der Vorschau des Fensters „Benutzerkoordinatensystem (BKS)“:
+/// Tiefenversatz der Fangpunkte des Fensters „Benutzerkoordinatensystem (BKS)“:
 /// 90 % des Abstands, also vor allen Körpern der Szene.
 const SNAP_DEPTH_BIAS: f32 = 0.9;
 
@@ -1563,7 +1563,7 @@ const UCS_HEAD_HALF_WIDTH: f64 = 0.075;
 /// von einem Körper verdecktes BKS zeichnet nichts, ein sichtbares ganz, auch an einer Körperecke
 /// ([`crate::state::UCS_DEPTH_BIAS`]). Seine Kinder zeichnen [`plane_strokes`],
 /// [`construction_axis_strokes`] und [`construction_point_strokes`]. Die Vorschau des offenen
-/// Fensters steht in den Achsfarben vor allen Körpern.
+/// Fensters sind dessen Griffe ([`crate::ucs_grip`]).
 pub fn ucs_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeVertex>) {
     if !view_usable(view) {
         return;
@@ -1575,17 +1575,10 @@ pub fn ucs_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeVert
         ..*view
     };
     let eye = state.camera.eye().as_dvec3();
-    let on_top = StrokeView {
-        depth_bias: SNAP_DEPTH_BIAS,
-        ..*view
-    };
-    let markers = state.ucs_markers().into_iter();
-    let markers = markers
-        .filter(|(_, frame, _)| state.point_unoccluded(frame.origin, viewport))
-        .map(|(_, frame, lit)| (frame, lit, &lifted));
-    let preview = active_snap(state).and_then(|s| s.preview);
-    let preview = preview.map(|frame| (frame, false, &on_top));
-    for (frame, lit, lifted) in markers.chain(preview) {
+    for (_, frame, lit) in state.ucs_markers() {
+        if !state.point_unoccluded(frame.origin, viewport) {
+            continue;
+        }
         let o = frame.origin;
         let Some(tips) = state.ucs_arrow_tips(&frame, viewport) else {
             continue;
@@ -1607,13 +1600,13 @@ pub fn ucs_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeVert
             let side = side * (arrow.length() * UCS_HEAD_HALF_WIDTH);
             push_stroke(
                 out,
-                lifted,
+                &lifted,
                 &[o, base],
                 width * view.pixels_per_point,
                 color,
                 None,
             );
-            push_fill(out, lifted, &[[tip, base + side, base - side]], color);
+            push_fill(out, &lifted, &[[tip, base + side, base - side]], color);
         }
     }
 }

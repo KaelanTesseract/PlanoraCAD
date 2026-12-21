@@ -980,6 +980,29 @@ fn u34_angles_beyond_a_turn_are_accepted() {
     }
 }
 
+#[test]
+fn stages_follow_rx_ry_rz_after_the_offset() {
+    let mut d = Document::new();
+    let q = fusion_box(&mut d);
+    let mut uf = with_dirs(corner_40_30_0(&d, q), Some(plus_y(&d, q)), None);
+    let tol = planora_math::Tolerance::default();
+    let solids = [solid(&d, q)];
+    let base = planora_feature::compute_ucs(&d, &uf, &solids, &tol).unwrap();
+    uf.angles = [30.0, 40.0, 50.0];
+    uf.offsets = [1.0, 2.0, 3.0];
+    let st = planora_feature::ucs_stages(&d, &uf, &solids, &tol).unwrap();
+    // Stufe 0: Grundsystem, entlang seiner eigenen Achsen verschoben.
+    let o = base.origin + base.x + base.y * 2.0 + base.z * 3.0;
+    assert!(st.iter().all(|f| f.origin.distance(o) < 1e-9));
+    assert!(st[0].x.distance(base.x) < 1e-9 && st[0].z.distance(base.z) < 1e-9);
+    // Jede Drehung lässt ihre eigene Achse stehen.
+    assert!(st[1].x.distance(st[0].x) < 1e-9 && st[1].y.distance(st[0].y) > 0.1);
+    assert!(st[2].y.distance(st[1].y) < 1e-9 && st[2].x.distance(st[1].x) > 0.1);
+    assert!(st[3].z.distance(st[2].z) < 1e-9 && st[3].x.distance(st[2].x) > 0.1);
+    let last = planora_feature::compute_ucs(&d, &uf, &solids, &tol).unwrap();
+    assert_eq!(st[3], last);
+}
+
 // --- Regel h: Grenzfälle ----------------------------------------------------------------
 
 #[test]

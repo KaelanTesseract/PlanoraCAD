@@ -4192,6 +4192,7 @@ impl eframe::App for PlanoraApp {
         // Ansicht das bearbeitete Feature wieder und keine Fangpunkte mehr.
         if tab.ucs_dialog.is_none() {
             tab.state.snap_pick = None;
+            tab.state.ucs_grip = None;
         }
         if tab.construct_dialog.is_none() && tab.ucs_dialog.is_none() {
             tab.state.construct_editing = None;

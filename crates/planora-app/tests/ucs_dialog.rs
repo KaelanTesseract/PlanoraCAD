@@ -939,7 +939,7 @@ fn every_way_to_cancel_leaves_nothing() {
         d.set_text(FieldKey::VersatzX, "3");
         let c = ctx();
         assert!(frame(&c, &mut d, &mut tab.state, vec![]).0);
-        assert!(tab.state.snap_pick.as_ref().unwrap().preview.is_some());
+        assert!(tab.state.ucs_grip.is_some());
         match way {
             0 => assert!(!frame(&c, &mut d, &mut tab.state, vec![key(Key::Escape)]).0),
             1 => assert!(!click_text(&c, &mut d, &mut tab.state, "Abbrechen")),
@@ -969,6 +969,7 @@ fn every_way_to_cancel_leaves_nothing() {
 fn assert_released(s: &AppState, way: &str) {
     assert!(s.snap_pick.is_none(), "{way}: Fangzustand");
     assert!(s.plane_pick.is_none(), "{way}: Auswahl");
+    assert!(s.ucs_grip.is_none(), "{way}: Griffe");
     assert_eq!(s.construct_editing, None, "{way}");
     assert_eq!(s.hover, None, "{way}: Hover");
 }
@@ -1149,7 +1150,8 @@ fn edit_restores_every_field_and_an_unchanged_ok_is_no_step() {
     let _ = d.sync(s);
     assert_eq!(s.construct_editing, Some(id));
     assert!(s.ucs_markers().is_empty());
-    assert!(!ucs_strokes(s, SCREEN).is_empty(), "Vorschau als Dreibein");
+    assert!(ucs_strokes(s, SCREEN).is_empty(), "das alte BKS");
+    assert!(s.ucs_grip.is_some(), "Vorschau als Griffe");
     assert_eq!(d.ok(s).unwrap(), id);
     UcsDialog::finish(s);
     assert_eq!(s.construct_editing, None);

@@ -505,6 +505,9 @@ pub struct AppState {
     /// Winkelgriffe des Fensters „Drehen“ ([`crate::revolve_grip`]); die Vorschau teilt sich das
     /// Fenster mit `extrude_preview`.
     pub revolve_grip: Option<crate::revolve_grip::RevolveGrips>,
+    /// Griffe des Fensters „Benutzerkoordinatensystem (BKS)“ ([`crate::ucs_grip`]); zugleich die
+    /// Vorschau.
+    pub ucs_grip: Option<crate::ucs_grip::UcsGrip>,
     /// Vorschau der Extrusion im Hintergrund ([`crate::extrude_preview`]).
     pub extrude_preview: Option<crate::extrude_preview::ExtrudePreview>,
     /// Letzter Klick auf ein Feature im Browser mit fortlaufender Nummer (auch derselbe Eintrag
@@ -1456,6 +1459,7 @@ impl AppState {
             extrude_view_pick: false,
             extrude_grip: None,
             revolve_grip: None,
+            ucs_grip: None,
             extrude_preview: None,
             browser_select: None,
             measure_pick: None,
