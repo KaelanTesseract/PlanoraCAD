@@ -192,11 +192,7 @@ impl Document {
     /// Berechnetes Koordinatensystem des BKS `id`; nur bei Status `Ok`, sonst (und für andere
     /// Features) `None`.
     pub fn ucs_frame(&self, id: FeatureId) -> Option<Frame> {
-        let f = self.feature(id)?;
-        if f.status != FeatureStatus::Ok {
-            return None;
-        }
-        f.result.as_ref()?.ucs
+        self.feature(id)?.ucs_frame()
     }
 
     /// Kinderebene `plane` des BKS `id` (Regel wie [`Document::ucs_frame`]).
@@ -213,6 +209,16 @@ impl Document {
             dir: child_axis(&f, axis),
             span: None,
         })
+    }
+}
+
+impl crate::model::Feature {
+    /// Berechnetes Koordinatensystem, wenn das Feature ein BKS mit Status `Ok` ist (sonst `None`).
+    pub fn ucs_frame(&self) -> Option<Frame> {
+        if self.status != FeatureStatus::Ok {
+            return None;
+        }
+        self.result.as_ref()?.ucs
     }
 }
 

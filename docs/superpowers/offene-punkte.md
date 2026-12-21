@@ -4764,7 +4764,7 @@ Beim Task 1 war die Fusion-Anbindung nicht erreichbar („unavailable“); **fü
 
 ### Ansicht, Auswahl, Baum (Task 4)
 - **Größe des Dreibeins nicht gemessen:** Die Pfeile sind 60 Punkte lang (`UCS_ARROW_PX`). Sie werden wie das Symbol eines Konstruktionspunkts mit 10 % Tiefenversatz gezeichnet, und nur, wenn der Ursprung frei liegt.
-- **Körperecke vor Dreibeinmitte:** Sitzt das BKS auf einer Ecke, trifft der Klick die Ecke; das BKS wählt man über einen Pfeil oder den Baum. Körperkanten gehen den Pfeilen vor, ein Pfeil genau auf einer Kante ist also nur im Baum wählbar. In Fusion nicht verglichen.
+- **Körperecke vor Dreibeinmitte:** Sitzt das BKS auf einer Ecke, trifft der Klick die Ecke; das BKS wählt man über einen Pfeil oder den Baum. Die Pfeile gehen den Körperkanten vor (sie liegen dort meist genau auf einer Kante); die Kante trifft man jenseits der Pfeilspitze. Kinder- und Konstruktionsachsen kommen nach den Kanten. In Fusion nicht verglichen.
 - **Fensterwahl:** Ein BKS zählt über seinen Ursprung, nicht über die Pfeile (sie haben Bildschirmgröße).
 - **Auswahlsätze** kennen weder BKS noch Kinder (wie Punkte): Sie zählen beim Anlegen als ausgelassen.
 

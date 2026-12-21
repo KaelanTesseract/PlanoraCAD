@@ -3944,10 +3944,11 @@ impl AppState {
 
     /// Wie [`AppState::pick`], mit Wahl, was zählt ([`PickFilter`]). Reihenfolge:
     /// Konstruktionspunkt, Ursprung eines Benutzerkoordinatensystems (beide mit `filter.points`),
-    /// Eckpunkt (mit `filter.vertices`), Mitte eines Dreibeins (mit `filter.ucs`), Kante (mit
-    /// `filter.edges`), Skizze, Achse (mit `filter.axes`) und Pfeil eines Dreibeins (mit
-    /// `filter.ucs`), dann das Vordere aus Fläche und
-    /// Ebene (eine ausgeschaltete Fläche ergibt nichts, verdeckt aber weiter). Ob eine Ebene
+    /// Eckpunkt (mit `filter.vertices`), Mitte und dann Pfeil eines Dreibeins (beide mit
+    /// `filter.ucs`), Kante (mit `filter.edges`), Skizze, Konstruktions- und Kinderachse (mit
+    /// `filter.axes`), dann das Vordere aus Fläche und Ebene (eine ausgeschaltete Fläche
+    /// ergibt nichts, verdeckt aber weiter). Punkte, Ursprünge und Dreibeine zählen nur, wenn sie
+    /// auch gezeichnet sind ([`AppState::point_unoccluded`]). Ob eine Ebene
     /// Ecken und Kanten dahinter verdeckt, hängt vom Filter ab: bei `planes: true` verdeckt sie
     /// wie eine Fläche (liegt eine Fläche näher, gewinnt diese); mit `planes: false` (etwa
     /// `PickFilter::VERTICES`) zählen Ebenen nicht und verdecken nichts. Bei Slice und
@@ -4015,14 +4016,19 @@ impl AppState {
                 return Some(Pick::Vertex { body, edge, end });
             }
         }
-        // Mitte eines Dreibeins (TP 7 E3): nach den Ecken, denn ein BKS sitzt meist genau auf
-        // einer und die Ecke soll erreichbar bleiben.
+        // Dreibein (TP 7 E3): nach den Ecken, denn ein BKS sitzt meist genau auf einer und die
+        // Ecke soll erreichbar bleiben; vor den Kanten, denn dort liegen dann seine Pfeile.
         if filter.ucs {
-            let centers = self.ucs_markers().into_iter();
-            let centers = centers.map(|(id, f, _)| (Pick::Ucs(id), f.origin));
-            if let Some((pick, t)) = self.nearest_point_hit(cursor, viewport, centers)
-                && in_front(t)
-            {
+            let ucs = self.ucs_markers();
+            let centers = ucs.iter().map(|(id, f, _)| (Pick::Ucs(*id), f.origin));
+            let hit = self
+                .nearest_point_hit(cursor, viewport, centers)
+                .filter(|(_, t)| in_front(*t))
+                .or_else(|| {
+                    self.nearest_arrow_hit(cursor, viewport, &ucs)
+                        .filter(|(_, t)| in_front(*t))
+                });
+            if let Some((pick, _)) = hit {
                 return Some(pick);
             }
         }
@@ -4070,9 +4076,10 @@ impl AppState {
                 return Some(hit);
             }
         }
-        // Konstruktionsachse (TP 5c), Achse und Pfeil eines BKS (TP 7 E3): wie eine Kante nach
+        // Konstruktionsachse (TP 5c), Kinderachse eines BKS (TP 7 E3): wie eine Kante nach
         // Pixelabstand, was Fläche oder Ebene verdeckt, zählt nicht.
-        if let Some((pick, t)) = self.nearest_axis_hit(cursor, viewport, filter)
+        if filter.axes
+            && let Some((pick, t)) = self.nearest_axis_hit(cursor, viewport)
             && in_front(t)
         {
             return Some(pick);
@@ -4110,16 +4117,51 @@ impl AppState {
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
-    /// Die vorderste sichtbare Konstruktions- oder Kinderachse (mit `filter.axes`) oder der
-    /// vorderste Pfeil eines Dreibeins (mit `filter.ucs`) unter dem Zeiger (höchstens
-    /// [`AXIS_PICK_PX`] Bildpunkte daneben) und die Strahllänge bis dorthin; ein Pfeil zählt um
-    /// [`UCS_DEPTH_BIAS`] näher, wie er gezeichnet wird.
-    fn nearest_axis_hit(
+    /// Die vorderste sichtbare Konstruktions- oder Kinderachse unter dem Zeiger und die
+    /// Strahllänge bis dorthin.
+    fn nearest_axis_hit(&self, cursor: Vec2, viewport: Vec2) -> Option<(Pick, f64)> {
+        let axes = self.axis_segments().into_iter();
+        let axes = axes.map(|(id, a, b, _)| (Pick::Axis(id), a, b));
+        let children = self.ucs_axis_segments().into_iter();
+        let children = children.map(|(id, x, a, b)| (Pick::UcsPart(id, UcsPart::Axis(x)), a, b));
+        self.line_hits(cursor, viewport, axes.chain(children))
+            .min_by(|x, y| x.1.total_cmp(&y.1))
+    }
+
+    /// Der vorderste Pfeil der Dreibeine `ucs` ([`AppState::ucs_markers`]) unter dem Zeiger und
+    /// die Strahllänge bis dorthin, um [`UCS_DEPTH_BIAS`] näher, wie er gezeichnet wird. Bei
+    /// verdecktem Ursprung ist das Dreibein nicht gezeichnet und zählt nicht.
+    fn nearest_arrow_hit(
         &self,
         cursor: Vec2,
         viewport: Vec2,
-        filter: PickFilter,
+        ucs: &[(FeatureId, Frame, bool)],
     ) -> Option<(Pick, f64)> {
+        let lift = 1.0 - f64::from(UCS_DEPTH_BIAS);
+        ucs.iter()
+            .filter_map(|(id, frame, _)| {
+                let tips = self.ucs_arrow_tips(frame, viewport)?;
+                let arrows = tips
+                    .map(|tip| (Pick::Ucs(*id), frame.origin, tip))
+                    .into_iter();
+                let hit = self
+                    .line_hits(cursor, viewport, arrows)
+                    .min_by(|x, y| x.1.total_cmp(&y.1))?;
+                // Der Strahl gegen die Körper ist teuer: erst nach dem Treffer.
+                self.point_unoccluded(frame.origin, viewport)
+                    .then_some((hit.0, hit.1 * lift))
+            })
+            .min_by(|x, y| x.1.total_cmp(&y.1))
+    }
+
+    /// Die Strecken aus `lines` unter dem Zeiger (höchstens [`AXIS_PICK_PX`] Bildpunkte daneben)
+    /// und die Strahllänge bis zu ihnen.
+    fn line_hits(
+        &self,
+        cursor: Vec2,
+        viewport: Vec2,
+        lines: impl Iterator<Item = (Pick, DVec3, DVec3)>,
+    ) -> impl Iterator<Item = (Pick, f64)> {
         let ndc = Vec2::new(
             2.0 * cursor.x / viewport.x - 1.0,
             1.0 - 2.0 * cursor.y / viewport.y,
@@ -4129,34 +4171,12 @@ impl AppState {
             origin: origin.as_dvec3(),
             dir: dir.as_dvec3(),
         };
-        // Treffer, Strecke und Faktor der Strahllänge.
-        let mut lines: Vec<(Pick, DVec3, DVec3, f64)> = Vec::new();
-        if filter.axes {
-            let axes = self.axis_segments().into_iter();
-            lines.extend(axes.map(|(id, a, b, _)| (Pick::Axis(id), a, b, 1.0)));
-            let axes = self.ucs_axis_segments().into_iter();
-            lines
-                .extend(axes.map(|(id, x, a, b)| (Pick::UcsPart(id, UcsPart::Axis(x)), a, b, 1.0)));
-        }
-        if filter.ucs {
-            for (id, frame, _) in self.ucs_markers() {
-                if let Some(tips) = self.ucs_arrow_tips(&frame, viewport)
-                    && self.point_unoccluded(frame.origin, viewport)
-                {
-                    let lift = 1.0 - f64::from(UCS_DEPTH_BIAS);
-                    lines.extend(tips.map(|tip| (Pick::Ucs(id), frame.origin, tip, lift)));
-                }
-            }
-        }
-        lines
-            .into_iter()
-            .filter_map(|(pick, a, b, lift)| {
-                // Tiefe der Achse unter dem Zeiger bestimmen, dort das Weltmaß der Pixel nehmen.
-                let t0 = pick_axis(&ray, a, b, 1e30)?;
-                let per_px = self.world_per_px(ray.origin + ray.dir * t0, viewport)?;
-                pick_axis(&ray, a, b, AXIS_PICK_PX * per_px).map(|t| (pick, t * lift))
-            })
-            .min_by(|x, y| x.1.total_cmp(&y.1))
+        lines.filter_map(move |(pick, a, b)| {
+            // Tiefe der Strecke unter dem Zeiger bestimmen, dort das Weltmaß der Pixel nehmen.
+            let t0 = pick_axis(&ray, a, b, 1e30)?;
+            let per_px = self.world_per_px(ray.origin + ray.dir * t0, viewport)?;
+            pick_axis(&ray, a, b, AXIS_PICK_PX * per_px).map(|t| (pick, t))
+        })
     }
 
     /// Liegt die Achse in der Strahltiefe `t` nicht hinter dem Verdecker in der Tiefe `o`? Mit
@@ -4300,7 +4320,7 @@ impl AppState {
             .filter(|(_, f)| !(v.folders.planes || v.features.contains(&f.id)))
             .filter(|(_, f)| self.construct_editing != Some(f.id))
             .filter_map(|(_, f)| {
-                let frame = self.document.ucs_frame(f.id)?;
+                let frame = f.ucs_frame()?;
                 let this = Pick::Ucs(f.id);
                 let lit = self.selection.contains(&this)
                     || self.is_hovered(&this)
@@ -4321,13 +4341,16 @@ impl AppState {
     /// Die eingeblendeten Kinder der sichtbaren Benutzerkoordinatensysteme mit der Lage des BKS.
     fn shown_ucs_parts(&self) -> Vec<(FeatureId, UcsPart, Frame)> {
         // Je Bild gerufen: ohne eingeschaltetes Kind nichts suchen.
-        if self.document.visibility().ucs_parts.is_empty() {
+        let shown = &self.document.visibility().ucs_parts;
+        if shown.is_empty() {
             return Vec::new();
         }
         self.ucs_markers()
             .into_iter()
-            .flat_map(|(id, frame, _)| UcsPart::ALL.map(|part| (id, part, frame)))
-            .filter(|(id, part, _)| self.is_ucs_part_shown(*id, *part))
+            .flat_map(|(id, frame, _)| {
+                let parts = shown.iter().filter(move |(of, _)| *of == id);
+                parts.map(move |(_, part)| (id, *part, frame))
+            })
             .collect()
     }
 
@@ -4392,7 +4415,7 @@ impl AppState {
 
     /// Der Punkt aus `points`, dessen Symbol dem Zeiger am nächsten liegt (höchstens
     /// [`PICK_VERTEX_PX`] Bildpunkte entfernt; nach Bildabstand, nicht nach Tiefe), und die
-    /// Strahllänge bis zu ihm.
+    /// Strahllänge bis zu ihm. Verdeckte Punkte ([`AppState::point_unoccluded`]) zählen nicht.
     fn nearest_point_hit(
         &self,
         cursor: Vec2,
@@ -4409,7 +4432,9 @@ impl AppState {
             .filter_map(|(pick, p)| {
                 let s = self.camera.project(p.as_vec3(), viewport)?;
                 let d = (s - cursor).length();
-                (d <= PICK_VERTEX_PX).then(|| (pick, d, (p - origin).dot(dir)))
+                // Verdeckt ist er nicht gezeichnet, auch wenn der Zeiger neben dem Körper steht.
+                (d <= PICK_VERTEX_PX && self.point_unoccluded(p, viewport))
+                    .then(|| (pick, d, (p - origin).dot(dir)))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(pick, _, t)| (pick, t))

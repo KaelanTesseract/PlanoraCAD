@@ -18,7 +18,7 @@ use planora_app::{browser, fonts, theme};
 use planora_feature::planes::{PlaneBase, PlaneDef, PointRef, StdAxis};
 use planora_feature::points::{PointDef, PointFeature};
 use planora_feature::{
-    FeatureId, FeatureKind, Formulas, SketchPlane, SnapRef, UcsFeature, UcsPart,
+    FeatureId, FeatureKind, Formulas, SectionDef, SketchPlane, SnapRef, UcsFeature, UcsPart,
 };
 use planora_i18n::tr;
 use planora_math::DVec3;
@@ -360,6 +360,118 @@ fn a_ucs_behind_a_body_is_neither_drawn_nor_picked() {
 }
 
 #[test]
+fn a_hidden_origin_just_inside_an_outline_is_not_picked_from_beside_it() {
+    let mut s = AppState::new();
+    look(&mut s, 120.0, 1.2);
+    s.create_box(DVec3::splat(20.0)).unwrap();
+    // Unter dem Quader von frei nach verdeckt: die erste verdeckte Stelle liegt knapp innerhalb
+    // des Umrisses.
+    let at = |k: i32| DVec3::new(-60.0 + 0.05 * f64::from(k), 10.0, -30.0);
+    assert!(s.point_unoccluded(at(0), VIEW));
+    let k = (0..2400).find(|k| !s.point_unoccluded(at(*k), VIEW));
+    let p = at(k.expect("verdeckte Stelle"));
+    let point = point_at(&mut s, p);
+    let id = ucs_on(&mut s, PointRef::Construction(point));
+    s.set_ucs_part_shown(id, UcsPart::Origin, true);
+    // Zeiger neben dem Umriss: höchstens 8 px vom Ursprung, aber keine Fläche darunter.
+    let c = screen(&s, p.as_vec3());
+    let cursor = (0..16)
+        .map(|k| c + Vec2::from_angle(k as f32 * std::f32::consts::TAU / 16.0) * 5.0)
+        .find(|q| s.pick_with(*q, VIEW, PickFilter::FACES).is_none())
+        .expect("Zeiger neben dem Quader");
+    assert!(ucs_strokes(&s, SCREEN).is_empty() && point_strokes(&s, SCREEN).is_empty());
+    let origin = Pick::UcsPart(id, UcsPart::Origin);
+    let all = [Pick::Point(point), origin, Pick::Ucs(id)];
+    // Ohne den Quader trifft derselbe Zeiger sie der Reihe nach, mit ihm keines.
+    let mut wrong = Vec::new();
+    for want in all {
+        s.set_body_hidden(0, true);
+        assert_eq!(s.pick(cursor, VIEW), Some(want));
+        s.set_body_hidden(0, false);
+        wrong.extend(s.pick(cursor, VIEW).filter(|g| all.contains(g)));
+        match want {
+            Pick::Point(_) => s.set_feature_hidden(point, true),
+            _ => s.set_ucs_part_shown(id, UcsPart::Origin, false),
+        }
+    }
+    assert!(wrong.is_empty(), "Unsichtbares gewählt: {wrong:?}");
+}
+
+#[test]
+fn an_arrow_on_a_body_edge_wins_and_beyond_its_tip_the_edge() {
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(20.0)).unwrap();
+    // Die Pfeile liegen genau auf den drei Kanten der Ecke (0, 0, 0).
+    let id = ucs_on(&mut s, PointRef::Origin);
+    look(&mut s, 60.0, 0.5);
+    let filter = SelectFilter::default().to_pick_filter();
+    let c = |s: &AppState| screen(s, Vec3::ZERO);
+    let seen = (0..16).any(|k| {
+        s.camera.yaw = k as f32 * std::f32::consts::FRAC_PI_8 + 0.2;
+        // Blick auf beide Seitenflächen der Ecke, damit alle drei Kanten sichtbar sind.
+        let eye = s.camera.eye();
+        eye.x < -5.0
+            && eye.y < -5.0
+            && s.point_unoccluded(DVec3::ZERO, VIEW)
+            && tips(&s, id).iter().all(|t| (*t - c(&s)).length() > 20.0)
+    });
+    assert!(seen);
+    // Auch die Kinderachse auf der Kante bleibt hinter der Kante.
+    s.set_ucs_part_shown(id, X, true);
+    for t in tips(&s, id) {
+        let pick = |f: f32| s.pick_with(c(&s).lerp(t, f), VIEW, filter);
+        assert!(matches!(pick(1.7), Some(Pick::Edge(_))), "{:?}", pick(1.7));
+        assert_eq!(pick(0.7), Some(Pick::Ucs(id)));
+    }
+    assert!(matches!(
+        s.pick_with(c(&s), VIEW, filter),
+        Some(Pick::Vertex { .. })
+    ));
+}
+
+/// Quader mit einem BKS in seiner Mitte (10, 10, 5), Blick von oben.
+fn ucs_inside_a_box() -> (AppState, FeatureId) {
+    let mut s = AppState::new();
+    look(&mut s, 120.0, 1.2);
+    s.create_box(DVec3::new(20.0, 20.0, 10.0)).unwrap();
+    let point = point_at(&mut s, DVec3::new(10.0, 10.0, 5.0));
+    s.set_feature_hidden(point, true);
+    let id = ucs_on(&mut s, PointRef::Construction(point));
+    assert!(ucs_strokes(&s, SCREEN).is_empty());
+    assert_ne!(s.pick(tips(&s, id)[0], VIEW), Some(Pick::Ucs(id)));
+    (s, id)
+}
+
+#[test]
+fn section_and_slice_uncover_a_ucs_inside_a_body() {
+    let uncovered = |s: &AppState, id: FeatureId| {
+        assert!(!ucs_strokes(s, SCREEN).is_empty());
+        let c = screen(s, Vec3::new(10.0, 10.0, 5.0));
+        assert_eq!(s.pick(c, VIEW), Some(Pick::Ucs(id)));
+        let on_arrow = c.lerp(tips(s, id)[0], 0.7);
+        assert_eq!(s.pick(on_arrow, VIEW), Some(Pick::Ucs(id)));
+    };
+    // Querschnitt durch das BKS blendet die obere Hälfte aus.
+    let (mut s, id) = ucs_inside_a_box();
+    s.document.add_section(SectionDef {
+        offset_mm: 5.0,
+        ..SectionDef::new(PlaneBase::Standard(StandardPlane::XY))
+    });
+    uncovered(&s, id);
+    // Slice an der XY-Ebene des BKS.
+    let (mut s, id) = ucs_inside_a_box();
+    let sketch = s
+        .add_sketch(SketchPlane::OnUcs(id, StandardPlane::XY))
+        .unwrap();
+    let mut d = s.document.sketch_display(sketch);
+    d.slice = true;
+    s.document.set_sketch_display(sketch, d);
+    s.open_sketch(sketch).unwrap();
+    look(&mut s, 120.0, 1.2);
+    uncovered(&s, id);
+}
+
+#[test]
 fn filter_window_selection_measure_and_sets() {
     let (mut s, id) = state_with_ucs();
     let off = SelectFilter {
@@ -585,9 +697,11 @@ fn the_tree_row_unfolds_to_seven_children_with_eyes() {
     t.w.active_tab_mut().undo().unwrap();
     assert!(!t.state().is_ucs_part_shown(id, UcsPart::ALL[6]));
     assert!(t.state().is_ucs_part_shown(id, UcsPart::ALL[5]));
-    // Auge des BKS: Die Augen der Kinder bleiben an.
+    // Auge des BKS: ein Schritt; die Augen der Kinder bleiben an.
+    let before = t.undo_len();
     let eye = t.eye(&name);
     t.click(eye);
+    assert_eq!(t.undo_len(), before + 1);
     assert!(t.state().is_feature_hidden(id));
     assert!(t.state().is_ucs_part_shown(id, UcsPart::ALL[0]));
     // Klick auf die Zeilen wählt das Kind bzw. das BKS.
