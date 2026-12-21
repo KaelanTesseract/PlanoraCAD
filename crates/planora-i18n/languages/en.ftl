@@ -3840,6 +3840,7 @@ proj-selection-set-name-long = The name of selection set { $n } is too long (at 
 proj-selection-set-id = Selection set { $n } has an invalid or duplicate ID.
 proj-selection-set-counter = The selection set counter is smaller than one of their IDs.
 proj-feat-named-views = Named views, home view and the "Front" frame
+proj-feat-visibility-layers = Selection locks ("Unselectable") and isolation in the browser
 proj-l-named-views = Named views
 proj-named-view-id = Named view { $n } has an invalid or duplicate ID.
 proj-named-view-name = Named view { $n } has no name or a duplicate name.

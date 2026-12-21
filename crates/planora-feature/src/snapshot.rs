@@ -311,9 +311,10 @@ impl Document {
             self.parts_overrides = s.parts_overrides;
             self.materials = s.materials;
             self.appearances = s.appearances;
+            // Die Gruppen zuerst: Die Isolierung behält nur vorhandene Gruppen.
+            self.sketch_groups = s.sketch_groups;
             self.visibility = self.pruned_visibility(s.visibility);
             self.sketch_display = self.pruned_sketch_display(s.sketch_display);
-            self.sketch_groups = s.sketch_groups;
             self.timeline_groups = s.timeline_groups;
             self.selection_sets = s.selection_sets;
             self.views = s.views;
@@ -498,9 +499,10 @@ impl Document {
         doc.parts_overrides = s.parts_overrides;
         doc.materials = s.materials;
         doc.appearances = s.appearances;
+        // Die Gruppen zuerst: Die Isolierung behält nur vorhandene Gruppen.
+        doc.sketch_groups = s.sketch_groups;
         doc.visibility = doc.pruned_visibility(s.visibility);
         doc.sketch_display = doc.pruned_sketch_display(s.sketch_display);
-        doc.sketch_groups = s.sketch_groups;
         doc.timeline_groups = s.timeline_groups;
         doc.selection_sets = s.selection_sets;
         doc.views = s.views;

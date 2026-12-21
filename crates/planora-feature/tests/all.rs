@@ -180,6 +180,8 @@ mod timeline;
 mod timeline_groups;
 #[path = "timeline_move.rs"]
 mod timeline_move;
+#[path = "visibility_layers.rs"]
+mod visibility_layers;
 #[path = "weak_refs.rs"]
 mod weak_refs;
 #[path = "zebra_analysis.rs"]

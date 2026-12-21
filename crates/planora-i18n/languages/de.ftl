@@ -3823,6 +3823,7 @@ proj-selection-set-name-long = Der Name des Auswahlsatzes { $n } ist zu lang (h�
 proj-selection-set-id = Der Auswahlsatz { $n } hat eine ungültige oder doppelte Kennung.
 proj-selection-set-counter = Der Zähler der Auswahlsätze ist kleiner als eine ihrer Kennungen.
 proj-feat-named-views = Benannte Ansichten, Home-Ansicht und Rahmen „Vorne“
+proj-feat-visibility-layers = Sperre („Nicht auswählbar“) und Isolierung im Browser
 proj-l-named-views = Benannte Ansichten
 proj-named-view-id = Die benannte Ansicht { $n } hat eine ungültige oder doppelte Kennung.
 proj-named-view-name = Die benannte Ansicht { $n } hat keinen Namen oder einen doppelten Namen.

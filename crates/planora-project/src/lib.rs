@@ -11,6 +11,7 @@ pub mod plugin_blobs;
 pub mod protokoll;
 
 pub use convert::{
-    CONTAINER_FORMAT, FORMAT_VERSION, decode_version, encode_version, required_format,
+    CONTAINER_FORMAT, FORMAT_VERSION, decode_version, encode_version, needs_format_41,
+    required_format,
 };
 pub use error::{ProjectError, Result};

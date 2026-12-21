@@ -993,6 +993,44 @@ pub struct SichtbarkeitDto {
     /// Ausgeblendete Ordner.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ordner: Vec<OrdnerDto>,
+    /// Gesperrte Objekte („Nicht auswählbar“, ab Format 41); fehlt ohne Sperre.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gesperrt: Option<GesperrtDto>,
+    /// Laufende Isolierung (ab Format 41); fehlt ohne Isolierung.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isolierung: Option<IsolierungDto>,
+}
+
+/// Gesperrte Körper und Features (ab Format 41); jede Liste fehlt, wenn sie leer ist.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct GesperrtDto {
+    /// Gesperrte Körper als [Feature, Index].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub koerper: Vec<[u64; 2]>,
+    /// Gesperrte Skizzen und Konstruktionsobjekte.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<u64>,
+}
+
+/// Isolierung (ab Format 41): isolierte Körper und was dadurch ausgeblendet ist; jede Liste
+/// außer `isoliert` fehlt, wenn sie leer ist.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct IsolierungDto {
+    /// Isolierte Körper als [Feature, Index].
+    #[serde(default)]
+    pub isoliert: Vec<[u64; 2]>,
+    /// Durch die Isolierung ausgeblendete Körper.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub koerper: Vec<[u64; 2]>,
+    /// Durch die Isolierung ausgeblendete Skizzen, Konstruktionsobjekte und Leinwände.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<u64>,
+    /// Durch die Isolierung ausgeblendete Skizzengruppen (Kennungen).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gruppen: Vec<u64>,
+    /// Durch die Isolierung ausgeblendete Grundebenen.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub grundebenen: Vec<GrundebeneDto>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]

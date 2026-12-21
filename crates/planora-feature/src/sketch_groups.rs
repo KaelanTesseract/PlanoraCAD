@@ -312,6 +312,9 @@ impl Document {
             };
         }
         g.groups.retain(|x| x.id != id);
+        // Eine Isolierung vergisst die aufgelöste Gruppe.
+        let v = std::mem::take(&mut self.visibility);
+        self.visibility = self.pruned_visibility(v);
         self.drawing_edits += 1;
         Ok(())
     }
