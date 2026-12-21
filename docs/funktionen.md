@@ -33,6 +33,7 @@ Die Texte stammen aus der Entwicklung und sind entsprechend genau. Viele Abschni
 - [Messen](#messen)
 - [Material und physikalische Eigenschaften](#material-und-physikalische-eigenschaften)
 - [3D-Auswahl](#3d-auswahl)
+- [Ansicht und Navigation](#ansicht-und-navigation)
 - [Feature-Baum](#feature-baum)
 - [Zeitleiste](#zeitleiste)
 - [Speichern, Projekte und Versionen](#speichern-projekte-und-versionen)
@@ -964,6 +965,44 @@ In der 3D-Ansicht wählst du wie in Fusion mit der linken Taste.
 - **Datei:** Die Sätze werden mit dem Dokument gespeichert, und zwar im Dateiformat 37, aber nur, wenn es Sätze gibt; Dateien ohne Sätze bleiben unverändert im alten Format.
 - **Drehen und Schwenken:** Umschalt und mittlere Taste drehen, die mittlere Taste schwenkt. Am Navigationswürfel dreht weiter die linke Taste.
 
+## Ansicht und Navigation
+
+Die 3D-Ansicht lässt sich bedienen wie in Fusion: mit Navigationsleiste, Ansichtswürfel, Darstellungsstilen, benannten Ansichten und bis zu vier Ansichtsfenstern. Alles hier wirkt auf das **aktive Fenster**. Kamera, Stil und Fenster sind Sitzungszustand je Tab: Sie stehen nicht im Rückgängig und ändern das Dokument nicht. Ausnahmen stehen bei den benannten Ansichten.
+
+- **Navigationsleiste:** Sie steht unten mittig in der Ansicht, auch bei mehreren Fenstern und in der offenen Skizze. Die Knöpfe in Fusion-Reihenfolge: Orbit (frei oder eingeschränkt), Blick auf, Schwenken, Zoom (Zoom oder Fenster-Zoom), Einpassen, Anzeigeeinstellungen (Darstellungsstil, Kamera) und Ansichtsfenster. Dieselben Einträge stehen im Menü „Ansicht“.
+- **Navigationswerkzeuge:** Orbit, Schwenken, Zoom, Fenster-Zoom und Blick auf sind Werkzeuge der linken Maustaste. Solange eins aktiv ist, navigiert Linksziehen im Fenster, in dem du ziehst. Esc oder Rechtsklick beendet das Werkzeug. Ein offener Befehl mit Fenster bleibt dabei offen; Navigieren bricht keinen Befehl ab. In der offenen Skizze gilt das auch: Linksziehen navigiert, Esc oder Rechtsklick beendet nur das Werkzeug.
+  - **Orbit frei:** dreht wie ein Trackball um den Drehpunkt; „oben“ darf kippen. Umschalt und mittlere Taste drehen so, wie du es zuletzt im Orbit-Ausklapper gewählt hast. Ab Werk ist „frei“ gewählt.
+  - **Orbit eingeschränkt:** dreht um die Welt-Z-Achse und die waagerechte Bildachse; „oben“ bleibt Z. So drehte die Ansicht vor Etappe 2.
+  - **Um Punkt drehen:** Bei aktivem Orbit-Werkzeug setzt ein Klick auf Körper, Skizze oder Ebene den Drehpunkt (kleine Markierung). Ein Klick ins Leere setzt ihn zurück auf die Bildmitte. Er gilt auch für Umschalt und Mitte, bis er zurückgesetzt wird oder das Fenster eine Standardansicht anspringt. Der Punkt bleibt beim Drehen am Bildschirm stehen. Der Ansichtswürfel dreht immer um das Ziel.
+  - **Schwenken und Zoom:** wie mittlere Taste und Rad, nur mit links gezogen (Zoom: nach oben ziehen = näher). Das Rad zoomt um die Bildmitte (das Ziel), nicht um den Zeiger.
+  - **Fenster-Zoom:** Du ziehst ein Rechteck auf; der Ausschnitt füllt danach das Fenster. Das Werkzeug bleibt aktiv bis Esc oder Rechtsklick.
+  - **Blick auf:** Wähle eine ebene Fläche, Konstruktionsebene oder Skizze; die Kamera blickt senkrecht darauf und passt auf die Auswahl ein. „Oben“ ist die nächstliegende Bildachse. Ist schon etwas Passendes gewählt, wirkt der Befehl sofort. In der offenen Skizze wirkt er wie „Skizze ansehen“.
+  - **Einpassen:** Taste **F6**, Doppelklick mit der mittleren Taste oder der Knopf in der Leiste. In der offenen Skizze gilt dieselbe Belegung für die Aktion „Einpassen (Skizze)“. In einem Plug-in-Flächen-Tab gilt F6 nicht.
+- **Kameraart (je Fenster):** Orthografisch (parallel), Perspektivisch und Perspektivisch mit orthogonalen Flächen. Bei der letzten ist die Kamera parallel, solange du genau auf eine Würfelfläche blickst (die sechs Normalansichten, auch über Blick auf oder Würfelklick), sonst perspektivisch. Neue Fenster sind perspektivisch. Die Auswahl und die Linien (Skizzen, Kanten) folgen der Kameraart.
+- **Darstellungsstil (je Fenster):** sechs Stile wie in Fusion. Ab Werk gilt „Schattiert mit nur sichtbaren Kanten“.
+  - Schattiert: Flächen ohne Kanten.
+  - Schattiert mit verdeckten Kanten: Flächen und Kanten; verdeckte Kanten gestrichelt und gedämpft.
+  - Schattiert mit nur sichtbaren Kanten: Flächen und sichtbare Kanten.
+  - Drahtgitter: nur Kanten, auch verdeckte durchgezogen.
+  - Drahtgitter mit verdeckten Kanten und Drahtgitter mit nur sichtbaren Kanten: Die Flächen sind unsichtbar, verdecken aber noch (Tiefe); verdeckte Kanten gestrichelt oder weggelassen.
+  - Im Drahtgitter färben Analysen (Zebra, Krümmung und so weiter) nichts; der Analysedialog weist darauf hin. Hover und Auswahl einer Fläche heben ihre Kanten hervor. Gewählt wird weiter über die Tiefe der unsichtbaren Flächen.
+  - Skizzen, Ebenen, Achsen, Raster, Profile und Messanzeigen bleiben in allen Stilen, wie sie sind.
+- **Würfelmenü (Rechtsklick auf den Würfel):** Start; die drei Kameraarten; „Aktuelle Ansicht als Start festlegen“ mit Einpassen oder Fester Abstand; „Start zurücksetzen“ (Werkseinstellung: isometrisch, Einpassen); „Aktuelle Ansicht als Vorne festlegen“ und „… als Oben festlegen“; „Vorne zurücksetzen“. Beim Festlegen von „Vorne“ wird die Blickrichtung auf die nächste Weltachse gerundet. Die Würfelflächen, die sechs Standardansichten und die benannten Ansichten Oben, Vorne und Rechts folgen der neuen Orientierung; Modell und Welt-Achsen ändern sich nicht. Das Fenster, auf dem du klickst, wird aktiv.
+- **Benannte Ansichten:** Im Baum steht der Ordner „Benannte Ansichten“ vor „Ursprung“ (er startet eingeklappt). Er enthält Oben, Vorne, Rechts und Start (fest, nicht löschbar) und deine eigenen Ansichten.
+  - Rechtsklick auf den Ordner: „Neue benannte Ansicht“ speichert die Kamera des aktiven Fensters samt Kameraart als „Benannte Ansicht1“, „Benannte Ansicht2“ … (kleinste freie Zahl).
+  - Rechtsklick auf eine Ansicht oder Doppelklick: „Anwenden“. Bei eigenen Ansichten auch „Umbenennen“ und „Löschen“, bei Start „Aktuelle Ansicht als Start festlegen“. Leere, doppelte oder zu lange Namen lehnt das Programm ab. Bei einer schreibgeschützten Version sind die ändernden Einträge gesperrt.
+  - Jeder dieser Befehle und das Festlegen oder Zurücksetzen von Start und Vorne ist ein eigener Rückgängig-Schritt.
+  - **Datei:** Benannte Ansichten, der Start und „Vorne“ werden mit dem Dokument gespeichert, und zwar im Dateiformat 39, aber nur, wenn sie von der Vorgabe abweichen. Sonst bleibt die Datei im alten Format. Ältere Programme lehnen Dateien im neuen Format mit der bekannten Meldung ab.
+  - Die Vorschau eines Projekts nutzt die Startansicht des Dokuments, wenn eine festgelegt ist.
+- **Ansichtsfenster:** Unter „Ansichtsfenster“ (Leiste und Menü „Ansicht“) wechselst du zwischen **Einzelansicht** und **Mehrere Ansichten** (2×2, bis zu vier gleich große Fenster mit 1 Pixel Trennlinie).
+  - Die Startbelegung: links oben Oben, rechts oben Vorne, links unten Rechts (alle orthografisch), rechts unten die Kamera der Einzelansicht. Alle Fenster haben zuerst den Stil der Einzelansicht. Ziehbare Trenner gibt es nicht.
+  - Jeder Druck einer Maustaste in ein Fenster macht es aktiv. Das aktive Fenster hat bei vier Fenstern einen Rahmen in Akzentfarbe. Der erste Druck in ein inaktives Fenster aktiviert es nur; Griffe und Eingabefelder (Skizze, Extrusion) zeichnen und greifen nur im aktiven Fenster.
+  - Jedes Fenster hat seinen eigenen Würfel, Home-Knopf, Kameraart, Stil und Drehpunkt. Auswahl, Hervorhebung, Dialoge und Vorschauen gelten für alle; Fenster-, Freihand- und Malauswahl bleiben im Fenster, in dem sie begonnen haben. Das Messoverlay zeichnet in allen Fenstern.
+  - **Ansichten synchronisieren:** Schwenken und Zoom wirken dann auf alle Fenster (gleicher Weltvektor, gleicher Maßstabsfaktor). Drehen, Einpassen, Start, Blick auf und Würfelklicks bleiben je Fenster.
+  - **Ansichten zurücksetzen:** stellt die vier Fenster auf die Startbelegung und passt ein.
+  - Die Fensteranordnung wird nicht gespeichert. Beim Öffnen einer Skizze gilt die Einpassung im aktiven Fenster; die anderen Fenster zeigen die Skizze mit. „Slice“ gilt je Fenster für dessen Kameraseite.
+- **Tasten:** Ab Werk belegt sind nur Einpassen (F6 und Doppelklick Mitte) sowie die Mausgesten Mitte, Umschalt und Mitte und Rad. Alle anderen Aktionen (Start, Orbit frei, Orbit eingeschränkt, Schwenken, Zoom, Fenster-Zoom, Blick auf, die drei Kameraarten, die sechs Stile, Mehrere Ansichten, Ansichten synchronisieren, Ansichten zurücksetzen) haben keine Vorgabetaste, wie in Fusion. Du kannst sie in „Datei → Einstellungen …“ belegen. Neu ist die Bindungsart **Doppelklick**, die ein Mausknopf-Doppelklick belegt.
+
 ## Feature-Baum
 
 Alles, was du baust, steht als Liste von Schritten im Dokument: Quader, Skizze, Extrusion, Drehung, Kombinieren, Verschiebung. Die Reihenfolge ist die Reihenfolge der Entstehung. Der Feature-Baum links zeigt eine Zeile je Körper (mit Auge und Farbquadrat), dazu die Ordner Skizzen, Zeichnungen und Ursprung; alle Schritte stehen in der Zeitleiste unten.
@@ -1208,7 +1247,7 @@ Die Tasten sind ab Werk wie in gängigen CAD-Programmen: zum Beispiel E extrudie
 
 - **Ändern:** Menü „Datei → Einstellungen …“, Abschnitt „Tastenkürzel“. In der Zeile „Ändern“ wählen, dann die neue Taste drücken. Ist die Taste schon vergeben, fragt das Programm, ob getauscht werden soll. „Zurücksetzen“ holt die Voreinstellung zurück.
 - **Nachschlagen:** „Ansicht → Tastenkürzel …“ oder die Taste S öffnet eine Übersicht mit Suchfeld. Man kann nach dem Namen oder nach der Taste suchen.
-- **Maus in der 3D-Ansicht:** Die mittlere Taste schwenkt, Umschalt und mittlere Taste drehen, das Rad zoomt. Die linke Taste wählt (Klick, Fenster, Freihand oder Malen, siehe [3D-Auswahl](#3d-auswahl)) und dreht nur noch am Navigationswürfel; auch Umschalt und linke Taste schwenken nicht mehr. In der Skizze mit dem Auswahlwerkzeug zieht Umschalt und linke Taste auf freier Fläche einen Rahmen. Auch die Mausbewegungen lassen sich in den Einstellungen ändern.
+- **Maus in der 3D-Ansicht:** Die mittlere Taste schwenkt, Umschalt und mittlere Taste drehen, das Rad zoomt. Ein Doppelklick mit der mittleren Taste oder F6 passt ein (siehe [Ansicht und Navigation](#ansicht-und-navigation)). Die linke Taste wählt (Klick, Fenster, Freihand oder Malen, siehe [3D-Auswahl](#3d-auswahl)) und dreht nur noch am Navigationswürfel; auch Umschalt und linke Taste schwenken nicht mehr. In der Skizze mit dem Auswahlwerkzeug zieht Umschalt und linke Taste auf freier Fläche einen Rahmen. Auch die Mausbewegungen lassen sich in den Einstellungen ändern.
 - Während du in ein Feld tippst oder ein Fenster offen ist, lösen die Tasten für Modell, Skizze und Zeichnung nichts aus.
 
 Welche üblichen Kürzel noch fehlen, weil es die Funktion noch nicht gibt, steht in `docs/superpowers/offene-punkte.md`, Abschnitt „Tastenkürzel“.

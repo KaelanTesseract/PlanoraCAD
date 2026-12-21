@@ -4744,3 +4744,47 @@ Die Fusion-Verbindung brach während der Messung ab. Gemessen sind nur Dialogauf
 - **Ursprungsachsen:** Sie sind nicht anwählbar, deshalb löst `SetItem::OriginAxis` zu nichts auf (still übersprungen); Ursprungsachsen haben kein Menü „Auswahlsatz erstellen“.
 - **Vorgabename eines Auswahlsatzes:** nimmt die kleinste freie Zahl („Auswahlsatz1“, nach Löschen wieder 1); Fusions Zählweise im Handtest prüfen. Englisch ergibt sich daraus „Selection Set1“ ohne Leerzeichen; Fusions Schreibweise prüfen.
 - **Namen im Englischen:** „Select Body/Face/Edge Priority“ und die Filternamen (Bodies, Body Edges, Body Faces, Body Vertices, Work Geometry) an der englischen Fusion-Oberfläche prüfen.
+
+## TP 8 Etappe 2 – Ansicht (Zweig `feature/tp8-ansicht`)
+
+Fusion war beim Bau nicht offen. Alles hier wird im Handtest gegen Fusion verglichen und, wo nötig, nachgebessert. Die ersten neun Punkte sind die Liste aus Spec §8; danach folgen Funde und eigene Wahlen aus dem Bau.
+
+### Aus Spec §8: im Handtest mit Fusion abzugleichen
+- **Vorgabe-Kameraart und Vorgabe-Darstellungsstil:** neue Fenster sind perspektivisch, der Stil ist „Schattiert mit nur sichtbaren Kanten“ (wie die Ansicht vor Etappe 2). Grund: Das war der bisherige Zustand; Fusions Vorgabe ist nicht geprüft.
+- **Umschalt+Mitte folgt der Orbitart:** Es folgt der zuletzt im Orbit-Ausklapper gewählten Art, Vorgabe „frei“. Grund: Fusion-Verhalten aus der Hilfe geschlossen, nicht gesehen.
+- **Drehpunkt:** Ein Klick im Orbit-Werkzeug setzt ihn auf Körper, Skizzen und Ebenen; ein Klick ins Leere setzt ihn zurück. Er gilt auch für Umschalt+Mitte, bis er zurückgesetzt wird oder das Fenster eine Standardansicht anspringt. Grund: eigene Auslegung der Fusion-Hilfe; Bestand und Geltungsbereich prüfen.
+- **Fenster-Zoom bleibt nach einem Rechteck aktiv** (bis Esc oder Rechtsklick). Grund: so beschreibt es Fusion; im Handtest bestätigen.
+- **Vier Ansichtsfenster:** Belegung links oben Oben, rechts oben Vorne, links unten Rechts, rechts unten Einzelkamera ist eigene Wahl (Spec §5.8). Es gibt keine ziehbaren Trenner (Aufwand, nicht Absicht). Was „Synchronisieren“ in Fusion genau koppelt, ist unklar; PlanoraCAD koppelt nur Schwenken und Zoom.
+- **„Vorne festlegen“ bei schräger Blickrichtung:** Die Blickrichtung wird auf die nächste Weltachse gerundet, der Würfel bleibt achsparallel. Grund: eigene Wahl; Fusion könnte einen schrägen Würfel erlauben.
+- **Analysen im Drahtgitter:** Sie bleiben unsichtbar (keine Flächen), der Dialog zeigt einen Hinweis. Grund: eigene Wahl.
+- **Weitere Vorgabetasten für Ansichtsbefehle:** Es gibt nur F6 und Doppelklick Mitte; alle neuen Aktionen sind ohne Taste belegbar. Neue Fusion-Kürzel, die der Handtest findet, kommen in `keymap/defaults.rs`.
+- **Namen der Einträge auf Deutsch und Englisch** (Leiste, Würfelmenü, Menü „Ansicht“, Stile, Kameraarten, Benannte Ansichten): an der deutschen und englischen Fusion-Oberfläche prüfen. „Benannte Ansicht1“ ohne Leerzeichen und die Zählweise („kleinste freie Zahl“) auch.
+
+### Neue Abgleichpunkte aus dem Bau
+- **Mausrad zoomt um das Ziel (Bildmitte), nicht um den Zeiger** (Task 13). Fusion zoomt um den Zeiger. Grund: Das Rad zoomte schon vorher so; ein Zoom um den Zeiger braucht eine eigene Rechnung für Ziel und Abstand in beiden Kameraarten und blieb außerhalb von Etappe 2. Auch in Spec §8 als Punkt 10 angehängt.
+- **Ansichtswürfel dreht um das Ziel; Orbit-Werkzeug und Umschalt+Mitte um den Drehpunkt** (Task 13). Grund: Der Würfel hat keinen Bezug zu einem Klickpunkt; ob Fusion hier ebenso trennt, prüfen.
+- **„Blick auf“ in der offenen Skizze** wirkt immer wie „Skizze ansehen“, auch bei gewählter Fläche (Task 14). Grund: Die Skizze hat Vorrang; Fusion im Handtest prüfen.
+- **„Oben“ bei Gleichstand:** Ist keine Bildachse klar die nächste (Unterschied unter 1e-3), gilt die Reihenfolge +v, +u, −v, −u (Task 14). Grund: nötig für ein stabiles, wiederholbares Ergebnis; Fusions Regel unbekannt.
+- **Querschnitt-Kappen im Drahtgitter:** Sie werden weiter gezeichnet (Task 10). Grund: Sie gehören zur Analyse „Querschnitt“, nicht zu den Flächen; Fusion prüfen.
+- **Drahtgitter schreibt Flächentiefe:** In den Stilen „mit verdeckten“ und „mit nur sichtbaren Kanten“ verdecken unsichtbare Körper Skizzen und Raster dahinter (Task 10). Grund: gleiche Tiefe wie für die Kanten; ob Fusion Skizzen dort durchscheinen lässt, prüfen.
+- **Parallelprojektion, Tiefenversatz:** Er hat eine Untergrenze (16·`f32::EPSILON`); Linien, die weniger als etwa 0,04 mm vor einer Fläche liegen, können durchscheinen (Task 8). Grund: Grenze der Tiefengenauigkeit in f32; sichtbar nur bei sehr kleinen Abständen.
+- **Kreis mit 2 Tangenten:** Ein Klick auf die Linienmitte greift den Mittelpunktfang statt der Tangente (Task 6). Grund: Fang-Rangfolge im Bestand; Fusion prüfen.
+- **Skizzen-Einpassen als eigene Aktion `SketchFit`** (F6 und Doppelklick Mitte in der Skizze, Task 12). In einem Plug-in-Flächen-Tab gilt kein F6. Grund: F6 der Zeichenfläche würde sich sonst mit der 3D-Aktion stören.
+- **Navigationswerkzeuge in der offenen Skizze:** Linksziehen navigiert, Esc oder Rechtsklick beendet nur das Werkzeug, nicht die Skizze (Task 13). Grund: Navigation darf keinen Befehl unterbrechen (Spec §5.4); Fusion prüfen.
+- **Dokument öffnen:** springt nicht auf den Dokument-Start; nur die Projektvorschau zeigt ihn (Task 17). Fusion prüfen, ob beim Öffnen die Startansicht gilt.
+- **Würfel nach „Als Oben festlegen“:** Der Würfel-Orbit dreht danach weiter um Welt-Z (Task 17). Grund: Nur die Beschriftung und die Standardansichten folgen der neuen Orientierung.
+- **Gleiche Rückgängig-Beschriftung** für „Vorne festlegen“ und „Oben festlegen“ (Task 17). Grund: Beide setzen denselben Rahmen; getrennte Namen sind Feinschliff.
+- **Ordner „Benannte Ansichten“ startet eingeklappt** (Task 18). Fusions Zustand prüfen.
+- **Kein Fenstername je Ansichtsfenster** (Task 20): Heute zeigt die Ansicht keinen Namen; die Spec sagt „wie heute“. Ob Fusion je Fenster einen Namen zeigt, im Handtest prüfen.
+- **Inaktives Fenster:** Der erste Druck in ein inaktives Fenster aktiviert es nur und greift keinen Griff; Griffe, Leinwand-Hover und Schwerpunkt-Tooltip gelten nur im aktiven Fenster (Task 20). Grund: Eigene Wahl, damit ein Klick zum Aktivieren nichts verstellt.
+- **Gemischte Stile in mehreren Fenstern:** Die Flächenkanten-Färbung für Hover und Auswahl folgt dem Stil des aktiven Fensters (Task 20). Grund: Der Hover wird einmal berechnet und in allen Fenstern gezeigt.
+- **Synchronisieren** überträgt nur Schwenken und Zoom, nicht Einpassen, Start, Blick auf oder Würfelklicks (Task 21). Fusion prüfen.
+- **Skizzen-Einpassen beim Öffnen** hört auf, wenn ein anderes Fenster aktiv wird (Task 21). Grund: Es soll dem aktiven Fenster folgen und die Kamera eines anderen nicht verstellen.
+- **Fang-Hilfslinien und Bemaßungsvorschau** zeigen auch in inaktiven Fenstern (Task 21). Grund: Sie sind Teil der gemeinsamen Vorschau.
+- **Rücksprung nach dem Skizzenende bei geänderter Fensterzahl:** Von 1 auf 4 Fenster gilt Fenster 3, von 4 auf 1 nur, wenn das Skizzenfenster das behaltene ist (Task 21). Grund: eigene Regel für einen Randfall; Fusion prüfen.
+
+### Offen für später
+- **Rad-Zoom um den Zeiger** (siehe oben) als eigener Schritt, mit Kameraart-Test.
+- **Ziehbare Trenner** zwischen den Ansichtsfenstern und eine Fensteranordnung im Dokument (heute nur Sitzungszustand).
+- **Umgebungen, Grafik-Voreinstellungen und Effekte** (Schatten, Spiegelung, Umgebungsverdeckung, Transparenz): nicht Teil von Etappe 2; bleiben in der Gegenüberstellung offen.
+- **Dateiformat 39:** Wird vor dem Merge ein Zweig mit höherer Nummer gemergt, rückt 39 nach (Reihenfolge der Nummern in `format.rs` und in den Tests prüfen).

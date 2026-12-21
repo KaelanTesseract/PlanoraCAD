@@ -486,6 +486,9 @@ im Bau oder als Nacharbeit angepasst:
 7. Analysen im Drahtgitter.
 8. Weitere Vorgabetasten für Ansichtsbefehle.
 9. Namen der Einträge auf Deutsch und Englisch, wie in der deutschen und englischen Fusion.
+10. Mausrad: Es zoomt um das Ziel (Bildmitte), Fusion zoomt um den Zeiger (aus dem Bau, Task 13).
+    Die weiteren Funde und eigenen Wahlen aus dem Bau stehen mit Gründen in
+    `docs/superpowers/offene-punkte.md`, Abschnitt „TP 8 Etappe 2“.
 
 ## 9. Reihenfolge (Grundlage für den Plan)
 
