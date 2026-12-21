@@ -443,3 +443,174 @@ fn a_drag_leaves_the_document_alone_and_ok_is_one_feature() {
     };
     assert!((uf.offsets[1] - 5.0).abs() < 0.05 && uf.offsets[0] == 0.0);
 }
+
+/// Blick entlang einer Achse (`yaw`, `pitch`), der Ursprung oben im Bild über dem Fenster und
+/// `side` Pixel neben der Mitte.
+fn along_an_axis(yaw: f32, pitch: f32, side: f32) -> Rig {
+    let mut r = Rig::origin();
+    let (sp, cp) = pitch.sin_cos();
+    let (sy, cy) = yaw.sin_cos();
+    let right = glam::Vec3::new(-sy, cy, 0.0);
+    let up = glam::Vec3::new(-sp * cy, -sp * sy, cp);
+    let c = &mut r.s.camera;
+    (c.yaw, c.pitch) = (yaw, pitch);
+    // 400 mm Abstand, 45° Öffnung: 1080 px sind 331 mm.
+    let mm = 331.0 / 1080.0;
+    c.target = right * (-side * mm) + up * (-400.0 * mm);
+    r.frame(vec![]);
+    r.frame(vec![]);
+    r
+}
+
+#[test]
+fn an_arc_seen_edge_on_is_neither_drawn_nor_taken() {
+    use std::f32::consts::FRAC_PI_2;
+    let top = planora_render::OrbitCamera::MAX_PITCH;
+    // Vorder-, Drauf- und Seitenansicht: Blick, Bogen auf der Kante, senkrechter Pfeil davor.
+    for (yaw, pitch, arc, arrow) in [
+        (-FRAC_PI_2, 0.0, 0, 2),
+        (-FRAC_PI_2, top, 0, 1),
+        (0.0, 0.0, 1, 2),
+    ] {
+        for side in [-20.0, 0.0, 20.0] {
+            let (part, over) = (
+                TriadPart::Handle(TriadAxis::ALL[arc]),
+                TriadPart::Axis(TriadAxis::ALL[arrow]),
+            );
+            let r = along_an_axis(yaw, pitch, side);
+            assert_eq!(ucs_grip::grip_point(&r.s, SCREEN, part), None, "Bogen");
+            for dx in [-6.0, -3.0, -1.0, 1.0, 3.0, 6.0] {
+                let mut r = along_an_axis(yaw, pitch, side);
+                let f = r.stages()[0];
+                let view = glam::Vec2::new(SCREEN.width(), SCREEN.height());
+                let px = |p: DVec3| {
+                    let c = r.s.camera.project(p.as_vec3(), view).unwrap();
+                    pos2(c.x, c.y)
+                };
+                let p = px(f.origin + axis(&f, arrow) * 14.0) + vec2(dx, 0.0);
+                r.press(p);
+                assert_eq!(r.part(), Some(over), "{yaw} {pitch} {side} {dx}");
+                for by in [1.0, 2.0, -9.0] {
+                    r.move_to(p + vec2(by, 0.0));
+                    assert_eq!(r.values()[..3], [0.0; 3], "kein Winkel");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_drag_adds_steps_to_an_uneven_start_without_a_jump() {
+    for (start, text) in [(44.0, "44"), (22.4, "22,4+0")] {
+        let mut r = Rig::origin();
+        r.set(FieldKey::WinkelZ, text);
+        let st = r.stages();
+        r.press(r.arc(2));
+        // Unter der ersten Stufe bleibt das Feld, wie es ist (auch die Formel).
+        let p = r.turned(&st, 2, 1.5);
+        r.move_to(p);
+        assert_eq!(r.d.text(FieldKey::WinkelZ), text);
+        for (by, step) in [(8.2, 8.0), (13.6, 15.0), (-7.1, -7.0), (0.6, 0.0)] {
+            let p = r.turned(&st, 2, by);
+            r.move_to(p);
+            r.expect([0.0, 0.0, start + step, 0.0, 0.0, 0.0]);
+        }
+    }
+}
+
+#[test]
+fn a_button_released_elsewhere_ends_the_drag_without_a_value() {
+    let mut r = Rig::origin();
+    let at = r.grab_arrow(0);
+    let p = r.px(at + DVec3::X * 5.0);
+    r.move_to(p);
+    r.expect([0.0, 0.0, 0.0, 5.0, 0.0, 0.0]);
+    // Ein Bild ohne diese Ansicht (anderer Tab): Dort wird losgelassen.
+    let q = r.px(at + DVec3::X * 12.0);
+    let raw = egui::RawInput {
+        screen_rect: Some(SCREEN),
+        events: vec![
+            Event::PointerMoved(q),
+            button(q, PointerButton::Primary, false),
+        ],
+        ..Default::default()
+    };
+    r.ctx.run_ui(raw, |_| {}).drop_without_applying_deltas();
+    r.frame(vec![]);
+    r.frame(vec![]);
+    assert_eq!(r.part(), None);
+    r.expect([0.0, 0.0, 0.0, 5.0, 0.0, 0.0]);
+}
+
+#[test]
+fn crossing_a_grip_keeps_the_held_face() {
+    let mut r = Rig::origin();
+    r.modifiers = Modifiers::CTRL | Modifiers::COMMAND;
+    let on_top = r.px(v(32.0, 25.0, 20.0));
+    r.move_to(on_top);
+    let held = |r: &Rig| r.s.snap_pick.as_ref().unwrap().held;
+    let face = held(&r).expect("gehaltene Fläche");
+    let grip = r.px(DVec3::X * ON_ARROW);
+    r.move_to(grip);
+    assert!(r.s.ucs_grip.as_ref().unwrap().hot.is_some());
+    // Neben dem Körper gilt noch dieselbe Fläche.
+    r.move_to(pos2(60.0, 1000.0));
+    assert_eq!(held(&r), Some(face));
+    assert!(r.s.snap_pick.as_ref().unwrap().hover.is_some());
+    // Strg auf dem Griff losgelassen: nichts mehr gehalten.
+    r.move_to(grip);
+    r.modifiers = Modifiers::default();
+    r.frame(vec![]);
+    assert_eq!(held(&r), None);
+}
+
+#[test]
+fn grips_are_passive_while_an_axis_field_waits() {
+    for (slot, k) in [(UcsSlot::ZAxis, 1), (UcsSlot::XAxis, 0)] {
+        let mut r = Rig::empty();
+        let solid = &r.s.bodies[0].solid;
+        let corner = solid
+            .edges
+            .iter()
+            .flat_map(|(edge, e)| [(edge, e.start, false), (edge, e.end, true)])
+            .find(|(_, at, _)| solid.vertices[*at].point.distance(v(0.0, 0.0, 20.0)) < 1e-9)
+            .map(|(edge, _, end)| Pick::Vertex { body: 0, edge, end })
+            .unwrap();
+        let snap = snap_candidates(&r.s, &corner).remove(0).snap;
+        assert!(r.d.take_snap(&r.s, snap));
+        r.frame(vec![]);
+        // Der Pfeil liegt genau auf der Körperkante.
+        let dir = [DVec3::X, DVec3::Y][k];
+        let p = r.px(v(0.0, 0.0, 20.0) + dir * ON_ARROW);
+        r.move_to(p);
+        let hot = |r: &Rig| r.s.ucs_grip.as_ref().unwrap().hot;
+        assert_eq!(hot(&r), Some(TriadPart::Axis(TriadAxis::ALL[k])));
+        r.d.set_active(slot);
+        r.frame(vec![]);
+        r.move_to(p);
+        assert_eq!(hot(&r), None, "passiv");
+        for a in TriadAxis::ALL {
+            let shown = ucs_grip::grip_point(&r.s, SCREEN, TriadPart::Axis(a));
+            assert!(shown.is_some(), "weiter gezeichnet");
+        }
+        r.press(p);
+        assert_eq!(r.part(), None);
+        r.release(p);
+        assert!(r.d.axis(slot).is_some(), "Kante unter dem Pfeil gewählt");
+        assert_eq!(r.values(), [0.0; 6]);
+        // Das Feld ist gefüllt: Die Griffe nehmen den Zeiger wieder.
+        assert_eq!(r.d.active(), slot);
+        let f = r.stages()[0];
+        let live = (0..3).any(|k| {
+            let p = r.px(f.origin + axis(&f, k) * ON_ARROW);
+            r.move_to(p);
+            hot(&r).is_some()
+        });
+        assert!(live, "wieder greifbar");
+        // Geleert wartet es wieder.
+        r.d.clear_axis(slot);
+        r.frame(vec![]);
+        r.move_to(p);
+        assert_eq!(hot(&r), None);
+    }
+}

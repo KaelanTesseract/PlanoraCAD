@@ -69,11 +69,12 @@ pub struct SnapPick {
 }
 
 impl SnapPick {
-    /// Ein Griff nimmt den Zeiger ([`crate::ucs_grip`]): keine Fangpunkte und keine gehaltene
-    /// Fläche; ein noch nicht abgeholter Klick bleibt.
-    pub(crate) fn release(&mut self) {
+    /// Ein Griff nimmt den Zeiger ([`crate::ucs_grip`]): keine Fangpunkte; ein noch nicht
+    /// abgeholter Klick bleibt, ebenso die gehaltene Fläche, solange Strg unten ist (`hold`).
+    pub(crate) fn release(&mut self, hold: bool) {
         *self = SnapPick {
             active: self.active,
+            held: self.held.filter(|_| hold),
             clicked: self.clicked.take(),
             ..SnapPick::default()
         };

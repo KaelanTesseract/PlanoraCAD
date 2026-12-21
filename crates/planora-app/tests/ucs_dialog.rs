@@ -8,6 +8,7 @@ mod common;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2};
 use glam::{Vec2, Vec3};
 use planora_app::plane_dialog::PlaneClick;
+use planora_app::sketch_triad::{TriadAxis, TriadPart};
 use planora_app::snap_pick::{SnapHit, snap_at, snap_candidates};
 use planora_app::state::{AppState, StandardPlane};
 use planora_app::testing::{point_strokes, ucs_strokes};
@@ -939,7 +940,7 @@ fn every_way_to_cancel_leaves_nothing() {
         d.set_text(FieldKey::VersatzX, "3");
         let c = ctx();
         assert!(frame(&c, &mut d, &mut tab.state, vec![]).0);
-        assert!(tab.state.ucs_grip.is_some());
+        assert_grips_shown(&tab.state);
         match way {
             0 => assert!(!frame(&c, &mut d, &mut tab.state, vec![key(Key::Escape)]).0),
             1 => assert!(!click_text(&c, &mut d, &mut tab.state, "Abbrechen")),
@@ -966,6 +967,16 @@ fn every_way_to_cancel_leaves_nothing() {
 }
 
 /// Nach dem Schließen ist von der Fangwahl nichts übrig.
+/// Die Vorschau steht in der Ansicht: alle Pfeile und Bögen haben dort eine Lage.
+fn assert_grips_shown(s: &AppState) {
+    for a in TriadAxis::ALL {
+        for part in [TriadPart::Axis(a), TriadPart::Handle(a)] {
+            let p = planora_app::ucs_grip::grip_point(s, SCREEN, part);
+            assert!(p.is_some_and(|p| SCREEN.contains(p)), "{part:?}: {p:?}");
+        }
+    }
+}
+
 fn assert_released(s: &AppState, way: &str) {
     assert!(s.snap_pick.is_none(), "{way}: Fangzustand");
     assert!(s.plane_pick.is_none(), "{way}: Auswahl");
@@ -1151,7 +1162,7 @@ fn edit_restores_every_field_and_an_unchanged_ok_is_no_step() {
     assert_eq!(s.construct_editing, Some(id));
     assert!(s.ucs_markers().is_empty());
     assert!(ucs_strokes(s, SCREEN).is_empty(), "das alte BKS");
-    assert!(s.ucs_grip.is_some(), "Vorschau als Griffe");
+    assert_grips_shown(s);
     assert_eq!(d.ok(s).unwrap(), id);
     UcsDialog::finish(s);
     assert_eq!(s.construct_editing, None);

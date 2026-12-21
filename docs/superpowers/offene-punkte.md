@@ -4778,8 +4778,9 @@ Beim Task 1 war die Fusion-Anbindung nicht erreichbar („unavailable“); **fü
 
 ### Griffe in der Ansicht (Task 6)
 - **Aussehen und Größe nicht gemessen:** drei Pfeile und drei Bögen in der Größe der Skizzentriade (90 Punkte); der Bogen läuft mit seinem Winkel mit. Stehen die Achsen durch die Winkel anders als die Pfeile, zeigen dünne Linien das gedrehte System. Die Griffe sind zugleich die Vorschau.
-- **Fang beim Ziehen:** Winkel wie am Drehbogen der Skizzentriade (15°-Stufen auf 3°, sonst ganze Grad, Strg frei), aber auf den Wert des Felds statt auf die Drehung seit dem Greifen; Versatz ohne Stufen auf 0,01 mm wie bei den Ebenen. In Fusion nicht verglichen.
-- **Griff vor Fangpunkt:** Unter Pfeilen und Bögen ist kein Fangpunkt und keine Achsrichtung wählbar, nur im Umkreis von 12 Punkten um die Mitte; sonst heranzoomen oder die Ansicht drehen.
+- **Fang beim Ziehen:** Winkel wie am Drehbogen der Skizzentriade (15°-Stufen auf 3°, sonst ganze Grad, Strg frei), wie dort auf die Drehung seit dem Greifen (44° bleibt 44° plus Schritt); Versatz ohne Stufen auf 0,01 mm wie bei den Ebenen. In Fusion nicht verglichen.
+- **Griff vor Fangpunkt:** Unter Pfeilen und Bögen ist kein Fangpunkt wählbar, nur im Umkreis von 12 Punkten um die Mitte; sonst heranzoomen oder die Ansicht drehen. Wartet ein leeres Achsfeld auf eine Auswahl, sind die Griffe nur zu sehen und die Kanten darunter wählbar. Ist es gefüllt, gehen die Griffe wieder vor: Für eine andere Kante unter einem Pfeil das Feld erst leeren.
+- **Bogen auf der Kante zum Blick:** Unter 5° zwischen Blick und Drehebene entfällt der Bogen (Sperre der Skizzentriade).
 
 ## TP 8 – 3D-Auswahl
 

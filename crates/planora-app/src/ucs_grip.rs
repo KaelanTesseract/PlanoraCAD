@@ -14,10 +14,11 @@ use crate::sketch_triad::{
     ARC_FRAC, TRIAD_HIT_PX, TRIAD_SIZE_PX, Triad, TriadAxis, TriadLayout, TriadPart, axis_color,
     polyline_distance, segment_distance, snap_angle, triad_layout, triad_paint,
 };
-use crate::sketch_view::Mapper;
+use crate::sketch_view::{Mapper, screen_to_plane};
 use crate::state::{AppState, MAX_COORD_MM};
 use crate::theme::{lighten, sketch_colors};
 use egui::{PointerButton, Pos2, Rect, Shape, Stroke};
+use glam::Vec2;
 use planora_math::{DMat3, DQuat, DVec3, Frame};
 
 /// So weit um die Mitte (Pixel) nimmt kein Griff den Zeiger: Der Fangpunkt darunter bleibt
@@ -35,7 +36,7 @@ pub struct UcsDrag {
     grip: GripDrag,
     /// Bisheriger Drehwinkel (Bogenmaß) ohne Fang, über ±180° hinweg durchgezählt.
     raw: f64,
-    /// Hat sich der Zeiger bewegt? Ein bloßer Klick ändert nichts.
+    /// Hat sich der Wert schon geändert? Ein bloßer Klick lässt das Feld, wie es ist.
     moved: bool,
 }
 
@@ -50,6 +51,9 @@ pub struct UcsGrip {
     /// Der Griff unter dem Zeiger.
     pub hot: Option<TriadPart>,
     pub drag: Option<UcsDrag>,
+    /// Ein leeres Feld der Achsausrichtung wartet auf eine Auswahl: Die Griffe sind nur zu sehen,
+    /// damit die Kanten unter den Pfeilen wählbar sind.
+    passive: bool,
     /// Der Zug ist abgebrochen oder war nicht möglich: Der Zeiger gehört den Griffen noch, bis die
     /// Tasten los sind.
     swallow: bool,
@@ -68,6 +72,7 @@ impl UcsGrip {
         stages: [Frame; 4],
         angles: [f64; 3],
         offsets: [f64; 3],
+        passive: bool,
     ) -> UcsGrip {
         UcsGrip {
             stages,
@@ -75,6 +80,7 @@ impl UcsGrip {
             offsets,
             hot: old.and_then(|g| g.hot),
             drag: old.and_then(|g| g.drag),
+            passive,
             swallow: old.is_some_and(|g| g.swallow),
             moved: None,
             cancelled: false,
@@ -114,6 +120,34 @@ fn axis_of(f: &Frame, a: TriadAxis) -> DVec3 {
     [f.x, f.y, f.z][a.index()]
 }
 
+fn mapper(rect: Rect, state: &AppState) -> Mapper {
+    Mapper {
+        camera: state.camera,
+        frame: Frame::WORLD,
+        rect,
+    }
+}
+
+/// Punkt unter `p` in der Drehebene eines Bogens (durch `center`, senkrecht zu `axis`); `None`,
+/// wenn der Blick zu flach auf sie fällt oder sie dort hinter der Kamera liegt (Sperre der
+/// Skizzentriade, [`screen_to_plane`]).
+fn on_arc_plane(map: &Mapper, center: DVec3, axis: DVec3, p: Pos2) -> Option<DVec3> {
+    let viewport = Vec2::new(map.rect.width(), map.rect.height());
+    let pixel = Vec2::new(p.x - map.rect.left(), p.y - map.rect.top());
+    screen_to_plane(&map.camera, &map.frame, viewport, pixel, center, axis)
+}
+
+/// Lage des Zeigers für den Zug: Punkt auf dem Pfeil oder Richtung in der Drehebene.
+fn grab_at(rect: Rect, state: &AppState, shape: GripShape, p: Pos2) -> Option<DVec3> {
+    match shape {
+        GripShape::Distance { .. } => grab(&Map { state, rect }, shape, p),
+        GripShape::Angle { center, axis, .. } => {
+            let v = on_arc_plane(&mapper(rect, state), center, axis, p)? - center;
+            (v.length() > 1e-9).then_some(v)
+        }
+    }
+}
+
 /// Bild der Griffe und die Spitzen der gedrehten Achsen (Ergebnis).
 struct Layout {
     /// Pfeile der Stufe 0; der Bogen der Achse `k` in Stufe `k + 1`, er läuft mit seinem Winkel mit.
@@ -122,11 +156,7 @@ struct Layout {
 }
 
 fn layout(rect: Rect, state: &AppState, g: &UcsGrip) -> Option<Layout> {
-    let map = Mapper {
-        camera: state.camera,
-        frame: Frame::WORLD,
-        rect,
-    };
+    let map = mapper(rect, state);
     let of = |f: &Frame| {
         let t = Triad {
             origin: f.origin,
@@ -139,7 +169,14 @@ fn layout(rect: Rect, state: &AppState, g: &UcsGrip) -> Option<Layout> {
     let mut result = [None; 3];
     for k in 0..3 {
         let mut l = of(&g.stages[k + 1])?;
-        grips.arcs[k] = std::mem::take(&mut l.arcs[k]);
+        // Ein Bogen auf der Kante zum Blick lässt sich nicht drehen: nicht zeichnen, nicht treffen.
+        let axis = axis_of(&g.stages[k], TriadAxis::ALL[k]);
+        let turns = on_arc_plane(&map, g.stages[0].origin, axis, grips.center).is_some();
+        grips.arcs[k] = if turns {
+            std::mem::take(&mut l.arcs[k])
+        } else {
+            Vec::new()
+        };
         result = l.tips;
     }
     grips.show_planes = false;
@@ -169,28 +206,22 @@ fn hit(l: &TriadLayout, p: Pos2) -> Option<TriadPart> {
 }
 
 /// Führt den Zug bis zum Zeiger `p`; liefert den neuen Wert (mm bzw. Grad).
-fn drag_to(map: &Map, d: &mut UcsDrag, p: Pos2, free: bool) -> Option<f64> {
+fn drag_to(rect: Rect, state: &AppState, d: &mut UcsDrag, p: Pos2, free: bool) -> Option<f64> {
     let v = match d.grip.shape {
-        GripShape::Distance { .. } => dragged(map, d.grip, p)?,
+        GripShape::Distance { .. } => dragged(&Map { state, rect }, d.grip, p)?,
         GripShape::Angle { axis, .. } => {
-            let now = grab(map, d.grip.shape, p)?;
+            let now = grab_at(rect, state, d.grip.shape, p)?;
             let raw = signed_deg(d.grip.start, now, axis).to_radians();
             d.raw = crate::sketch_grips::unwrapped_angle(d.raw, raw);
-            d.grip.start_value + d.raw.to_degrees()
+            // Fang wie am Drehbogen der Skizzentriade: auf die Drehung seit dem Greifen.
+            d.grip.start_value + snap_angle(d.raw, free).to_degrees()
         }
     };
     if !v.is_finite() || v.abs() > MAX_COORD_MM {
         return None;
     }
     d.moved |= (v - d.grip.start_value).abs() > 1e-9;
-    if !d.moved {
-        return None;
-    }
-    Some(match d.grip.shape {
-        GripShape::Distance { .. } => v,
-        // Fang wie am Drehbogen der Skizzentriade, auf den Wert des Felds.
-        GripShape::Angle { .. } => snap_angle(v.to_radians(), free).to_degrees(),
-    })
+    d.moved.then_some(v)
 }
 
 /// Zeiger und Tasten für die Griffe (nach `hover` wie [`crate::plane_grip::input`]). Liefert
@@ -200,10 +231,11 @@ pub fn input(ui: &egui::Ui, rect: Rect, state: &mut AppState, hover: Option<Pos2
     let Some(mut g) = state.ucs_grip else {
         return false;
     };
-    let (down, pressed, sec_down, sec_pressed, latest, esc, free) = ui.input(|i| {
+    let (down, pressed, released, sec_down, sec_pressed, latest, esc, free) = ui.input(|i| {
         (
             i.pointer.primary_down(),
             i.pointer.primary_pressed(),
+            i.pointer.primary_released(),
             i.pointer.secondary_down(),
             i.pointer.button_pressed(PointerButton::Secondary),
             i.pointer.latest_pos(),
@@ -213,7 +245,6 @@ pub fn input(ui: &egui::Ui, rect: Rect, state: &mut AppState, hover: Option<Pos2
     });
     // Auch das Bild des Loslassens gehört noch den Griffen (kein Klick in die Ansicht).
     let mut taken = g.busy();
-    let map = Map { state, rect };
     if let Some(mut d) = g.drag {
         if sec_pressed || esc {
             // Wie bei den übrigen Griffen: Esc oder Rechtsklick nimmt nur den Zug zurück.
@@ -224,7 +255,11 @@ pub fn input(ui: &egui::Ui, rect: Rect, state: &mut AppState, hover: Option<Pos2
             g.esc_taken = esc;
             g.swallow = true;
         } else {
-            if let Some(v) = latest.and_then(|p| drag_to(&map, &mut d, p, free)) {
+            // Wurde die Taste außerhalb dieser Ansicht losgelassen (anderer Tab), endet der Zug ohne
+            // neuen Wert.
+            if (down || released)
+                && let Some(v) = latest.and_then(|p| drag_to(rect, state, &mut d, p, free))
+            {
                 g.moved = Some((d.part, v));
             }
             g.drag = down.then_some(d);
@@ -232,12 +267,14 @@ pub fn input(ui: &egui::Ui, rect: Rect, state: &mut AppState, hover: Option<Pos2
     } else if g.swallow {
         g.swallow = down || sec_down;
     } else {
-        g.hot = hover.and_then(|p| layout(rect, state, &g).and_then(|l| hit(&l.grips, p)));
+        g.hot = hover
+            .filter(|_| !g.passive)
+            .and_then(|p| layout(rect, state, &g).and_then(|l| hit(&l.grips, p)));
         if pressed
             && let Some(part) = g.hot
             && let Some(shape) = g.shape(part)
         {
-            match hover.and_then(|p| grab(&map, shape, p)) {
+            match hover.and_then(|p| grab_at(rect, state, shape, p)) {
                 Some(start) => {
                     g.drag = Some(UcsDrag {
                         part,
@@ -250,7 +287,7 @@ pub fn input(ui: &egui::Ui, rect: Rect, state: &mut AppState, hover: Option<Pos2
                         moved: false,
                     });
                 }
-                // Pfeil längs oder Bogen auf der Kante zum Blick: kein Zug, der Klick gehört
+                // Pfeil längs zum Blick oder Bogen am Rand der Sperre: kein Zug, der Klick gehört
                 // trotzdem dem Griff.
                 None => g.swallow = true,
             }
@@ -264,7 +301,7 @@ pub fn input(ui: &egui::Ui, rect: Rect, state: &mut AppState, hover: Option<Pos2
         taken = g.busy();
     }
     if taken && let Some(s) = state.snap_pick.as_mut() {
-        s.release();
+        s.release(ui.input(|i| i.modifiers.command));
     }
     state.ucs_grip = Some(g);
     taken

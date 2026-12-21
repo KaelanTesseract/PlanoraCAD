@@ -485,10 +485,12 @@ impl UcsDialog {
         pick.active = snapping;
         state.snap_pick = Some(pick);
         let old = state.ucs_grip;
+        // Wie bei der Konstruktionsgeometrie bleibt das gefüllte Feld aktiv, wartet aber nicht mehr.
+        let waiting = !snapping && self.axis(self.active).is_none();
         state.ucs_grip = result
             .as_ref()
             .ok()
-            .map(|(uf, stages)| UcsGrip::follow(old, *stages, uf.angles, uf.offsets));
+            .map(|(uf, stages)| UcsGrip::follow(old, *stages, uf.angles, uf.offsets, waiting));
         state.plane_pick = Some(PlanePick {
             filter: if snapping {
                 SNAP_FILTER
