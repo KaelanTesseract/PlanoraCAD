@@ -2698,7 +2698,7 @@ fn named_views(ui: &mut egui::Ui, state: &mut AppState, action: &mut Option<Acti
             || Action::ApplyStandardView(ViewFace::Right),
             Icon::ViewFace,
         ),
-        (tr!("cube-menu-home"), || Action::ApplyHome, Icon::Home),
+        (tr!("action-view-home"), || Action::ApplyHome, Icon::Home),
     ];
     for (name, make, icon) in fixed {
         let is_home = matches!(make(), Action::ApplyHome);

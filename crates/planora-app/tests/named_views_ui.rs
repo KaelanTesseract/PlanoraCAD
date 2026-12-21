@@ -726,7 +726,7 @@ mod browser_folder {
             tr("render-face-top"),
             tr("render-face-front"),
             tr("render-face-right"),
-            tr("cube-menu-home"),
+            tr("action-view-home"),
         ];
         let rows = browser::row_rects(&w.ctx);
         let names: Vec<&str> = rows
@@ -799,7 +799,7 @@ mod browser_folder {
         // Feste Zeilen: Doppelklick auf „Rechts“ und auf „Start“.
         w.double_click(&mut s, w.row(&tr("render-face-right")));
         assert_eq!(region(&s), Some(CubeRegion::Face(ViewFace::Right)));
-        w.double_click(&mut s, w.row(&tr("cube-menu-home")));
+        w.double_click(&mut s, w.row(&tr("action-view-home")));
         assert_eq!(region(&s), Some(iso()));
         // Ein Einzelklick ändert nichts.
         s.camera_mut().set_view(ViewFace::Left);
@@ -847,7 +847,7 @@ mod browser_folder {
         let mut s = AppState::new();
         open(&mut w, &mut s);
         s.camera_mut().set_view(ViewFace::Top);
-        w.secondary(&mut s, w.row(&tr("cube-menu-home")));
+        w.secondary(&mut s, w.row(&tr("action-view-home")));
         assert!(w.has(&tr("named-view-apply")));
         assert!(w.has(&tr("named-view-set-home")));
         assert!(w.has(&tr("cube-menu-reset-home")));
@@ -860,7 +860,7 @@ mod browser_folder {
         let home = s.document.named_views().home.expect("Start gesetzt");
         assert!(!home.fit);
         // Jetzt lässt er sich zurücksetzen.
-        w.secondary(&mut s, w.row(&tr("cube-menu-home")));
+        w.secondary(&mut s, w.row(&tr("action-view-home")));
         w.click_text(&mut s, &tr("cube-menu-reset-home"));
         assert!(s.document.named_views().home.is_none());
     }
@@ -889,7 +889,7 @@ mod browser_folder {
             assert!(s.named_view_rename.is_none(), "{key}");
         }
         // Start: Festlegen und Zurücksetzen gesperrt.
-        w.secondary(&mut s, w.row(&tr("cube-menu-home")));
+        w.secondary(&mut s, w.row(&tr("action-view-home")));
         w.click_text(&mut s, &tr("cube-menu-reset-home"));
         assert!(s.document.named_views().home.is_some());
         assert_eq!(s.document.edit_count(), edits, "nichts geändert");

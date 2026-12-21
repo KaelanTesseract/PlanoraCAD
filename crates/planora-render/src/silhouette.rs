@@ -17,6 +17,10 @@ pub const MAX_SILHOUETTE_TRIANGLES: usize = 2_000_000;
 /// über ihre Kante glatt weiterläuft. Scharfe Kanten zeichnet die Szene schon selbst.
 const SMOOTH_DOT: f32 = 0.999;
 
+/// Rasterschritte über die größte Koordinate der Szene, in denen Ecken als gleich gelten (etwa die
+/// Genauigkeit von `f32` mit etwas Luft: 0,001 mm bei 1 m).
+const SNAP_STEPS: f32 = 1_048_576.0;
+
 /// Faktor der schnellen Streuung (wie FxHash).
 const HASH_FACTOR: u64 = 0x517c_c1b7_2722_0a95;
 
@@ -40,8 +44,15 @@ pub fn contour_edges(scene: &SceneData) -> Vec<ContourEdge> {
     }
     let position = |i: u32| Vec3::from(scene.face_vertices[i as usize].position);
     let normal = |i: u32| Vec3::from(scene.face_vertices[i as usize].normal);
-    // `+ 0.0` macht aus −0 eine 0, damit gleiche Punkte gleiche Bits haben.
-    let bits = |i: u32| (position(i) + Vec3::ZERO).to_array().map(f32::to_bits);
+    // Gleiche Ecken werden auf einem feinen Raster verglichen: Am Pol einer Kugel weichen sie um
+    // Rundungsreste voneinander ab, bitgleich wären sie nicht.
+    let extent = scene
+        .face_vertices
+        .iter()
+        .flat_map(|v| v.position)
+        .fold(0.0_f32, |m, x| m.max(x.abs()));
+    let per_step = SNAP_STEPS / extent.max(f32::MIN_POSITIVE);
+    let snapped = |i: u32| (position(i) * per_step).round().as_ivec3().to_array();
     let facet = |t: usize| {
         let [a, b, c] = tris[t].map(position);
         (b - a).cross(c - a)
@@ -49,18 +60,23 @@ pub fn contour_edges(scene: &SceneData) -> Vec<ContourEdge> {
     // Ecken der Kante `side` von Dreieck `t`, in einer Reihenfolge, die nur von ihrer Lage abhängt.
     let edge = |t: usize, side: usize| {
         let (i, j) = (tris[t][side], tris[t][(side + 1) % 3]);
-        if bits(i) <= bits(j) { (i, j) } else { (j, i) }
+        if snapped(i) <= snapped(j) {
+            (i, j)
+        } else {
+            (j, i)
+        }
     };
     let mut sides: Vec<(u64, u32, u8)> = Vec::with_capacity(tris.len() * 3);
     for t in 0..tris.len() {
         // Entartete Dreiecke (Pole) haben keine Richtung; ihre Nachbarn treffen sich direkt.
-        if facet(t) == Vec3::ZERO {
+        let [a, b, c] = tris[t].map(snapped);
+        if a == b || b == c || c == a || facet(t) == Vec3::ZERO {
             continue;
         }
         for side in 0..3 {
             let (i, j) = edge(t, side);
-            let hash = bits(i).into_iter().chain(bits(j)).fold(0u64, |h, b| {
-                (h.rotate_left(5) ^ u64::from(b)).wrapping_mul(HASH_FACTOR)
+            let hash = snapped(i).into_iter().chain(snapped(j)).fold(0u64, |h, b| {
+                (h.rotate_left(5) ^ u64::from(b as u32)).wrapping_mul(HASH_FACTOR)
             });
             sides.push((hash, t as u32, side as u8));
         }
@@ -75,8 +91,8 @@ pub fn contour_edges(scene: &SceneData) -> Vec<ContourEdge> {
             // Der Nachbar hat dieselben Ecken und dort (fast) dieselbe Normale.
             let partner = rest.iter().position(|&(u, other)| {
                 let (k, l) = edge(u as usize, other.into());
-                bits(i) == bits(k)
-                    && bits(j) == bits(l)
+                snapped(i) == snapped(k)
+                    && snapped(j) == snapped(l)
                     && normal(i).dot(normal(k)) > SMOOTH_DOT
                     && normal(j).dot(normal(l)) > SMOOTH_DOT
             });
@@ -206,6 +222,44 @@ mod tests {
                 .count();
             assert!(marked > 32);
             assert_eq!((marked, marked + plain), (plain, lines.len()));
+        }
+    }
+
+    /// Aus jeder Richtung ist der Umriss der Kugel ein geschlossener Kreis, auch über die Pole
+    /// (Befund des Nachtests: Dort klaffte er bei Vorne und Rechts).
+    #[test]
+    fn a_sphere_outline_is_closed_from_every_side() {
+        let palette = Palette::dark();
+        let mesh = tessellate(
+            &AnalyticKernel::default().make_sphere(10.0).unwrap(),
+            &TessellationOptions::default(),
+        )
+        .unwrap();
+        let scene = build_scene(&[&mesh], &Highlight::default(), &palette);
+        let edges = contour_edges(&scene);
+        for dir in [
+            Vec3::X,
+            -Vec3::Y,
+            Vec3::Z,
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::new(1.0, -1.2, 0.9),
+            Vec3::new(0.3, 0.1, -0.01),
+        ] {
+            let dir = dir.normalize();
+            let lines = silhouette_lines(&scene, &edges, dir * 1e5);
+            // Quer zum Blick zerlegt: Jeder Winkelschritt des Kreises ist belegt.
+            let (u, v) = dir.any_orthonormal_pair();
+            let mut covered = [false; 360];
+            for s in lines.as_chunks::<2>().0 {
+                let [a, b] = [s[0], s[1]].map(|e| Vec3::from(e.position));
+                for k in 0..=40 {
+                    let p = a.lerp(b, k as f32 / 40.0);
+                    let angle = p.dot(v).atan2(p.dot(u)).to_degrees().rem_euclid(360.0);
+                    covered[(angle as usize).min(359)] = true;
+                }
+            }
+            let gaps = covered.iter().filter(|c| !**c).count();
+            assert_eq!(gaps, 0, "{dir}: {gaps} Grad ohne Umriss");
         }
     }
 
