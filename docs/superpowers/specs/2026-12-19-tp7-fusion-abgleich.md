@@ -321,9 +321,10 @@ Felder laut Hilfe: Fangpunkt; X-, Y-, Z-Winkel; Versatz X, Y, Z; optional Z-Achs
 | U13 | Skizzenbogen: Anfang, Mitte, Ende | Kurvenpunkt | 1,0,0 | 0,1,0 | 0,0,1 (Bogennormale) |
 | U14 | Zylinder: Anfang, Mitte, Ende | auf der Achse | 1,0,0 | 0,1,0 | 0,0,1 (Achse) |
 | U15 | Kugel, Torus | Mittelpunkt | 1,0,0 | 0,1,0 | 0,0,1 |
+| U16 | Endfläche einer doppelt geneigten Extrusion, Mitte (Skizzenebene durch die Welt-Gerade (2,1,0), 50° geneigt, Normale 0,3426; −0,6852; 0,6428; L 20° gedreht, 10 mm) | 7,915; 7,422; 19,251 | −0,9395; −0,2498; 0,2344 | 0; −0,6842; −0,7293 | 0,3426; −0,6852; 0,6428 |
 
 - Bei Kanten ist Z die Kantenrichtung, bei Flächen die Außennormale. Bei „Fläche + Kante“ ist X die Kantenrichtung (nicht der Umlaufsinn der Fläche).
-- **Mitte einer Fläche oder eines Profils** ist die Mitte des Begrenzungsrechtecks, nicht der Schwerpunkt (die API-Doku sagt es anders). L-Fläche mit den Ecken (0,0), (40,0), (40,10), (10,10), (10,30), (0,30): Ursprung (20,15), Schwerpunkt wäre (15,10). Profil ebenso. Platte 40×30 mit Loch: (20,15) ab ihrer Ecke.
+- **Mitte einer Fläche oder eines Profils** ist die Mitte des Begrenzungsrechtecks, nicht der Schwerpunkt (die API-Doku sagt es anders). L-Fläche mit den Ecken (0,0), (40,0), (40,10), (10,10), (10,30), (0,30): Ursprung (20,15), Schwerpunkt wäre (15,10). Profil ebenso. Platte 40×30 mit Loch: (20,15) ab ihrer Ecke. Profil: Rechteck in den Achsen der Skizze (dasselbe L um 30° gedreht: (9,8205; 15,4904)); im Fall U16 liegt die Mitte des Profils bei (7,678; 15,198; 12,108). Fläche: Fusion nimmt den Parameterbereich der Fläche. Bei Endflächen entspricht das dem Rechteck mit u = Welt-Y in die Fläche projiziert und normiert (bei Normale parallel zu Welt-Y: Welt-X) und v = n × u, aus den Kleinst- und Größtwerten der Umrisspunkte (9 doppelt geneigte Fälle gemessen); Startflächen folgen den Achsen der Skizze. PlanoraCAD nimmt überall die Regel der Endfläche (Abweichung bei Startflächen schräger Skizzen).
 - **Schräge Fläche** mit Normale (−0,6; 0,8; 0): X −0,8; −0,6; 0 · Y 0,0,1. Mit Kante (140,30,0)→(100,0,0): X −0,8; −0,6; 0 (Kantenrichtung, ohne Minus).
 - Zylinder mit Achse (0,0,−1) (nach unten extrudiert): X 1,0,0 · Y 0,−1,0 · Z 0,0,−1. „Anfang“ und „Ende“ hängen von der Baurichtung ab.
 - Für einen offenen Bogen lehnt Fusion den Mittelpunkt ab.

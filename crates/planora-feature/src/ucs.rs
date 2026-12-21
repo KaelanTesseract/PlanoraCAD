@@ -9,7 +9,7 @@
 use crate::axes::AxisEdgeRef;
 use crate::error::FeatureError;
 use crate::model::{Document, FeatureId, FeatureStatus, ProfileSel, StandardPlane};
-use crate::plane_rect::{outline_anchor, plane_rect_center, solid_face_points};
+use crate::plane_rect::{outline_anchor, solid_face_points};
 use crate::planes::{
     AxisRef, PathExtent, PathRef, PlaneBase, PointRef, StdAxis, axis_dependencies, computed_sketch,
     edge_dependencies, path_point, resolve_axis, resolve_plane_base, resolve_point,
@@ -371,9 +371,9 @@ fn face_spot(
     match at {
         FaceAt::Center => {
             if let Some(frame) = plane_of_face(solid, found.face) {
-                let anchor = outline_anchor(&points());
+                let origin = plane_face_center(&frame, &points()).unwrap_or(frame.origin);
                 return Ok(Spot {
-                    origin: plane_rect_center(&frame, anchor),
+                    origin,
                     z: frame.z,
                     x: None,
                 });
@@ -436,7 +436,9 @@ fn face_spot(
     }
 }
 
-/// Schwerpunkt der Fläche der Profile (Löcher abgezogen) in Weltkoordinaten.
+/// Mitte des Begrenzungsrechtecks der Profile in den Achsen der Skizze (Löcher zählen nicht,
+/// Abgleich E3.2; nicht der Schwerpunkt). Bögen und Freiformsegmente der äußeren Kontur gehen
+/// über eine feine Abtastung ein (Fehler unter 1e-4 · Radius).
 fn profile_spot(
     doc: &Document,
     sketch: FeatureId,
@@ -444,37 +446,50 @@ fn profile_spot(
 ) -> Result<Spot, FeatureError> {
     let sk = computed_sketch(doc, sketch)?;
     let profiles = crate::compute::selected_profiles(sk, profile)?;
-    let (mut area, mut moment) = (0.0, planora_math::DVec2::ZERO);
-    // Fläche und Moment einer Schleife; unabhängig vom Umlaufsinn zählt die Schleife positiv
-    // (außen) oder negativ (Loch).
-    let mut add = |pts: &[planora_math::DVec2], hole: bool| {
-        let n = pts.len();
-        let (mut a, mut m) = (0.0, planora_math::DVec2::ZERO);
-        for i in 0..n {
-            let (p, q) = (pts[i], pts[(i + 1) % n]);
-            let cross = p.perp_dot(q);
-            a += cross * 0.5;
-            m += (p + q) * cross / 6.0;
-        }
-        let s = if hole { -a.signum() } else { a.signum() };
-        area += s * a;
-        moment += s * m;
-    };
+    let mut lo = planora_math::DVec2::splat(f64::INFINITY);
+    let mut hi = planora_math::DVec2::splat(f64::NEG_INFINITY);
     for p in &profiles {
-        add(&p.outer.sample(256), false);
-        for h in &p.holes {
-            add(&h.sample(256), true);
+        for q in p.outer.sample(2048) {
+            lo = lo.min(q);
+            hi = hi.max(q);
         }
     }
-    if area.abs() < MIN_LEN {
+    if !lo.is_finite() || !hi.is_finite() {
         return Err(invalid(tr!("ucs-error-no-profile")));
     }
-    let c = moment / area;
+    let c = (lo + hi) * 0.5;
     Ok(Spot {
         origin: sk.frame().point(c.x, c.y, 0.0),
         z: sk.frame().z,
         x: None,
     })
+}
+
+/// Mitte einer ebenen Fläche: Mitte des Rechtecks in der Fläche mit den Achsen u = Welt-Y in die
+/// Fläche projiziert und normiert (bei Normale parallel zu Welt-Y: Welt-X) und v = n × u, aus den
+/// Kleinst- und Größtwerten der Umrisspunkte (Abgleich E3.2, U16).
+fn plane_face_center(frame: &Frame, points: &[DVec3]) -> Option<DVec3> {
+    let n = frame.z;
+    let project = |a: DVec3| a - n * a.dot(n);
+    let mut u = project(DVec3::Y);
+    if u.length() < 1e-9 {
+        u = project(DVec3::X);
+    }
+    let u = u.normalize_or_zero();
+    if u == DVec3::ZERO || points.is_empty() {
+        return None;
+    }
+    let v = n.cross(u);
+    let range = |d: DVec3| {
+        points
+            .iter()
+            .map(|p| p.dot(d))
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), t| {
+                (lo.min(t), hi.max(t))
+            })
+    };
+    let ((u0, u1), (v0, v1)) = (range(u), range(v));
+    Some(u * (0.5 * (u0 + u1)) + v * (0.5 * (v0 + v1)) + n * frame.origin.dot(n))
 }
 
 /// Grundsystem des Fangpunkts (rein; die App nutzt es auch für die Vorschau ihres Fensters).

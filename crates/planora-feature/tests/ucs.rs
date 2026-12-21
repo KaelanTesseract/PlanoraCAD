@@ -446,44 +446,181 @@ fn u12_circle_edge_sketch_circle_and_profile_center() {
     check_world_at(f, [80.0, 0.0, 0.0]);
 }
 
-#[test]
-fn profile_center_is_the_center_of_area_with_holes() {
-    // Quadrat 20 × 20 mit Loch (Mitte (5, 10), r = 3): Schwerpunkt x = (400·10 − A·5) / (400 − A).
-    let mut d = Document::new();
-    let mut sk = Sketch::new(Frame::WORLD, "Skizze1", Tolerance::default());
-    let pts = [(0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0)];
+/// Sketch mit einem geschlossenen Linienzug durch `pts` (Skizzenkoordinaten).
+fn polygon(sk: &mut Sketch, pts: &[(f64, f64)]) {
     let ids: Vec<PointId> = pts
         .iter()
         .map(|p| sk.add_point(p.0, p.1).unwrap())
         .collect();
-    for i in 0..4 {
-        sk.add_line(ids[i], ids[(i + 1) % 4]).unwrap();
+    for i in 0..ids.len() {
+        sk.add_line(ids[i], ids[(i + 1) % ids.len()]).unwrap();
     }
-    let m = sk.add_point(5.0, 10.0).unwrap();
-    sk.add_circle(m, 3.0).unwrap();
+}
+
+/// Das L-Profil aus dem Abgleich (E3.2), um `deg` Grad um den Ursprung gedreht.
+fn l_shape(deg: f64) -> Vec<(f64, f64)> {
+    let (s, c) = deg.to_radians().sin_cos();
+    [
+        (0.0, 0.0),
+        (40.0, 0.0),
+        (40.0, 10.0),
+        (10.0, 10.0),
+        (10.0, 30.0),
+        (0.0, 30.0),
+    ]
+    .iter()
+    .map(|(x, y)| (x * c - y * s, x * s + y * c))
+    .collect()
+}
+
+/// Mitte des gewählten Profils (Nummer `idx` der Profile mit `want`) in Skizzenkoordinaten.
+fn profile_center(sk: Sketch, pick: impl Fn(&planora_kernel::Profile) -> bool) -> Frame {
+    let mut d = Document::new();
     let extracted = sk.profiles();
-    let ring = extracted
+    let i = extracted
         .profiles
         .iter()
-        .position(|p| !p.holes.is_empty())
-        .expect("Profil mit Loch");
-    let refs = vec![extracted.refs[ring].clone()];
+        .position(pick)
+        .expect("Profil fehlt");
+    let refs = vec![extracted.refs[i].clone()];
     let s = add_sketch(&mut d, sk);
     let snap = SnapRef::Profile {
         sketch: s,
         profile: ProfileSel::Refs(refs),
     };
-    let f = frame_of(&mut d, ucs_of(snap));
-    let a = std::f64::consts::PI * 9.0;
-    let want_x = (400.0 * 10.0 - a * 5.0) / (400.0 - a);
-    // Die Fläche wird aus einem Vieleck mit 256 Schritten je Vollkreis gerechnet.
-    assert!(
-        (f.origin.x - want_x).abs() < 1e-3,
-        "{} ≠ {want_x}",
-        f.origin.x
-    );
-    assert!((f.origin.y - 10.0).abs() < 1e-6, "{}", f.origin.y);
+    frame_of(&mut d, ucs_of(snap))
+}
+
+#[test]
+fn profile_center_is_the_center_of_the_bounding_box_not_the_centroid() {
+    // L-Profil: Mitte des Begrenzungsrechtecks (20, 15); der Schwerpunkt läge bei (15, 10).
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze1", Tolerance::default());
+    polygon(&mut sk, &l_shape(0.0));
+    let f = profile_center(sk, |_| true);
+    near(f.origin, [20.0, 15.0, 0.0], "L");
     near(f.z, [0.0, 0.0, 1.0], "Z");
+}
+
+#[test]
+fn profile_center_follows_the_sketch_axes() {
+    // Dasselbe L in der Skizze um 30° gedreht: Rechteck in den Achsen der Skizze.
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze1", Tolerance::default());
+    polygon(&mut sk, &l_shape(30.0));
+    let f = profile_center(sk, |_| true);
+    near(f.origin, [9.8205, 15.4904, 0.0], "L 30°");
+}
+
+#[test]
+fn profile_center_ignores_holes_and_counts_arcs() {
+    // Platte 40 × 30 mit Loch: Mitte (20, 15) ab ihrer Ecke.
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze1", Tolerance::default());
+    polygon(
+        &mut sk,
+        &[(0.0, 0.0), (40.0, 0.0), (40.0, 30.0), (0.0, 30.0)],
+    );
+    let m = sk.add_point(8.0, 10.0).unwrap();
+    sk.add_circle(m, 3.0).unwrap();
+    let f = profile_center(sk, |p| !p.holes.is_empty());
+    near(f.origin, [20.0, 15.0, 0.0], "Platte mit Loch");
+
+    // Äußere Kontur mit Bogen: Halbkreis über (0,0)–(20,0) mit Radius 10 ragt bis y = 10.
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze2", Tolerance::default());
+    let a = sk.add_point(0.0, 0.0).unwrap();
+    let b = sk.add_point(20.0, 0.0).unwrap();
+    let c = sk.add_point(10.0, 0.0).unwrap();
+    sk.add_line(a, b).unwrap();
+    sk.add_arc(c, b, a).unwrap();
+    let f = profile_center(sk, |_| true);
+    let mid = f.origin;
+    assert!(
+        (mid.x - 10.0).abs() < 1e-3 && (mid.y - 5.0).abs() < 1e-3,
+        "{mid}"
+    );
+}
+
+#[test]
+fn u16_end_face_of_a_doubly_tilted_extrusion() {
+    // Skizzenebene durch die Welt-Gerade Richtung (2, 1, 0) durch den Ursprung, um 50° geneigt
+    // (Normale (0,3426; −0,6852; 0,6428)); das L um 20° gedreht, 10 mm entlang der Normalen.
+    let mut d = Document::new();
+    let mut base = Sketch::new(Frame::WORLD, "Achse", Tolerance::default());
+    let (p0, p1) = (
+        base.add_point(0.0, 0.0).unwrap(),
+        base.add_point(2.0, 1.0).unwrap(),
+    );
+    let line = base.add_line(p0, p1).unwrap();
+    let axis_sketch = add_sketch(&mut d, base);
+    let plane = d
+        .add_feature(
+            "Ebene 1",
+            FeatureKind::Plane(planora_feature::planes::PlaneFeature::new(
+                planora_feature::planes::PlaneDef::Angle {
+                    axis: AxisRef::SketchLine {
+                        sketch: axis_sketch,
+                        curve: line,
+                    },
+                    angle: 50.0,
+                },
+            )),
+        )
+        .unwrap();
+    let mut sk = Sketch::new(
+        d.plane_frame(plane).expect("Ebene"),
+        "Skizze 1",
+        Tolerance::default(),
+    );
+    polygon(&mut sk, &l_shape(20.0));
+    let refs = sk.profiles().refs;
+    let s = d
+        .add_feature(
+            "Skizze 2",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::OnPlane(plane),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let e = d
+        .add_feature(
+            "Extrusion 1",
+            FeatureKind::Extrude {
+                sketch: s,
+                profiles: ProfileSel::Refs(refs.clone()),
+                height: 10.0,
+                taper: 0.0,
+                options: None,
+            },
+        )
+        .unwrap();
+    // Profil: Mitte in den Achsen der Skizze.
+    let f = frame_of(
+        &mut d,
+        ucs_of(SnapRef::Profile {
+            sketch: s,
+            profile: ProfileSel::Refs(refs),
+        }),
+    );
+    // Die Messwerte stehen mit drei Nachkommastellen im Abgleich.
+    assert!(
+        f.origin.distance(v(7.678, 15.198, 12.108)) < 1e-3,
+        "Profil: {}",
+        f.origin
+    );
+    // Endfläche: Rechteck mit u = Welt-Y in die Fläche projiziert, v = n × u.
+    let n = d.sketch_of(s).unwrap().frame().z;
+    let face = face_with_normal(solid(&d, e), n);
+    let f = frame_of(&mut d, ucs_of(face_snap(face, FaceAt::Center)));
+    assert!(
+        f.origin.distance(v(7.915, 7.422, 19.251)) < 1e-3,
+        "Endfläche: {}",
+        f.origin
+    );
+    near(f.x, [-0.9395, -0.2498, 0.2344], "X");
+    near(f.y, [0.0, -0.6842, -0.7293], "Y");
+    near(f.z, [0.3426, -0.6852, 0.6428], "Z");
 }
 
 #[test]
