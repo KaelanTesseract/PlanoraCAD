@@ -726,6 +726,8 @@ mod view_commands;
 mod view_cube;
 #[path = "view_panes.rs"]
 mod view_panes;
+#[path = "view_panes_timing.rs"]
+mod view_panes_timing;
 #[path = "viewport_shell.rs"]
 mod viewport_shell;
 #[path = "visibility.rs"]
