@@ -82,7 +82,7 @@ Regeln:
 Das Menü „Konstruieren“ zeigt alle Methoden einzeln, in der Fusion-Reihenfolge:
 - **Ebenen:** Versatzebene, Ebene unter Winkel, Tangentialebene, Mittelebene, Senkrechte Ebene, Ebene durch zwei Kanten, Ebene durch drei Punkte, Ebene entlang Pfad.
 - **Achsen:** Achse durch Zylinder/Kegel/Torus, Achse lotrecht an Punkt, Achse durch zwei Ebenen, Achse durch zwei Punkte, Achse durch Kante, Achse lotrecht zur Fläche.
-- **Punkte (E2):** Punkt an Scheitelpunkt, Punkt durch zwei Kanten, Punkt durch drei Ebenen, Punkt in Mittelpunkt von Kreis/Kugel/Torus, Punkt an Kante und Ebene, Punkt entlang Pfad.
+- **Punkte (E2):** Punkt an Scheitelpunkt, Punkt durch drei Ebenen, Punkt an Kante und Ebene, Punkt durch zwei Kanten, Punkt entlang Pfad, Punkt in der Mitte des Kreises/der Kugel/des Torus (Reihenfolge und Namen wie in Fusion gemessen, Abgleich E2.1).
 - **E3:** Benutzerkoordinatensystem.
 
 Die deutschen Namen übernimmt der Bau aus der deutschen Fusion, wo sie sich von dieser Liste unterscheiden. Vorhandene Namen bleiben, solange sie zur deutschen Fusion passen.
@@ -131,7 +131,7 @@ Die sechs Methoden aus TP 5c bleiben in Rechnung und Modell unverändert. Sie zi
 
 - **Neues Feature „Punkt“** (`FeatureKind::Point`, Modul `points.rs` in `planora-feature`). Im Baum steht es im Ordner „Konstruktion“, die Namen sind „Punkt1“, „Punkt2“ … wie in Fusion. In der Ansicht zeigt es ein Punktsymbol über `ViewportCallback::strokes`, mit der Farbe aus dem Thema.
 - **Methoden:**
-  - *An Scheitelpunkt:* Ecke, Skizzenpunkt oder anderer Fangpunkt. Die Fangpunkte umfassen Ecken, Flächenmitten, Kantenpunkte, Kantenmitten und Skizzenpunkte.
+  - *An Scheitelpunkt:* Ecke, Skizzenpunkt oder anderer Fangpunkt. E2 nimmt nur Ecke, Skizzenpunkt und Konstruktionspunkt, wie die Fusion-API (`setByPoint`). Die weiteren Fangpunkte (Flächenmitten, Kantenpunkte, Kantenmitten) kommen mit dem UCS in E3 (Abgleich „E2: Punkte“; ungemessen, siehe `offene-punkte.md`).
   - *Durch zwei Kanten:* Schnitt oder kürzester Abstand zweier Geraden.
   - *Durch drei Ebenen:* Schnitt von drei Ebenen oder Flächen.
   - *Mitte von Kreis/Kugel/Torus:* Kreiskante oder Skizzenkreis, Kugelfläche oder Torusfläche.
@@ -139,6 +139,7 @@ Die sechs Methoden aus TP 5c bleiben in Rechnung und Modell unverändert. Sie zi
   - *Entlang Pfad:* Proportional (0 … 1) oder Physisch (Abstand), mit Tangentenkette.
 - **Als Bezug:** `PointRef` bekommt die Variante `Construction(FeatureId)`. Damit gehen Punkte in Ebene durch drei Punkte, Achse durch zwei Punkte, „Achse lotrecht zur Fläche“ und als Bezugsobjekt. `IncludeRef::ConstructionPoint` ist heute ein Platzhalter; er wird mit dem Feature verbunden („3D-Geometrie einbeziehen“, Projizieren). Projektionsbezüge bleiben schwach (`weak_dependencies`).
 - **Fangpunkte** brauchen das Wählen von Kantenmitten und Flächenmitten in 3D. Hier gibt es eine Überschneidung mit TP 8 (siehe 8).
+- **Stand Task 1 (2026-12-20):** Die Fusion-Anbindung war nicht erreichbar, für E2 ist nichts gemessen; die Werte im Abgleich sind gerechnet. Entschieden ohne Fusion-Beleg: windschiefe Kanten = Fehler, Kante und Ebene mit der unendlichen Geraden, Kante parallel zur Ebene = Fehler, Pfad wie bei der Ebene „Entlang Pfad“. Nachmessen vor dem Handtest (offene-punkte.md, „TP 7 E2“). **Fangpunkte (Kanten-/Flächenmitten) bei „An Scheitelpunkt“ gehören zu E3,** nicht zu E2.
 
 ## 7. Benutzerkoordinatensystem und Ebenennamen (E3)
 

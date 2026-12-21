@@ -319,7 +319,7 @@ das wird im Abgleich bestätigt.
   `create` und `rename` liefern `Result`, `check()` prüft Namen beim Lesen.
 - **Dateiformat:** Die nächste freie Nummer nach master und TP 7 (TP 7 belegt auf seinem Zweig
   38, also 39). Wer zuerst gemergt wird, behält seine Nummer, der andere rückt beim Merge nach.
-  - Geschrieben wird sie nur, wenn `views` von der Vorgabe abweicht (`needs_format_39`).
+  - Geschrieben wird sie nur, wenn `views` von der Vorgabe abweicht (`needs_format_40`; beim Bau 39, nach dem Merge von TP 7 Etappe 2 nachgerückt).
   - Ältere Programme lehnen solche Dateien mit der bekannten Formatmeldung ab.
 - **Thumbnail und Projektvorschau:** Sie nutzen die Startansicht des Dokuments, wenn eine gesetzt
   ist.

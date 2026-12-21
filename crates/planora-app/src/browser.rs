@@ -2911,32 +2911,46 @@ fn is_axis_feature(state: &AppState, id: FeatureId) -> bool {
         .is_some_and(|f| matches!(f.kind, FeatureKind::Axis(_)))
 }
 
-/// Gibt es eine Konstruktionsebene oder -achse (dann steht der Ordner „Konstruktion“ im Baum)?
+/// Gibt es eine Konstruktionsebene, -achse oder einen -punkt (dann steht der Ordner
+/// „Konstruktion“ im Baum)?
 pub(crate) fn has_construction(state: &AppState) -> bool {
-    state
-        .document
-        .features()
-        .iter()
-        .any(|f| matches!(f.kind, FeatureKind::Plane(_) | FeatureKind::Axis(_)))
+    state.document.features().iter().any(|f| {
+        matches!(
+            f.kind,
+            FeatureKind::Plane(_) | FeatureKind::Axis(_) | FeatureKind::Point(_)
+        )
+    })
 }
 
-/// Ordner „Konstruktion“: je Konstruktionsebene und -achse (in der Reihenfolge des Verlaufs)
-/// eine Zeile mit Status und Kontextmenü (Bearbeiten, Skizze erstellen nur bei Ebenen,
-/// Umbenennen, Unterdrücken, Löschen).
+/// Art einer Zeile im Ordner „Konstruktion“.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConstructionKind {
+    Plane,
+    Axis,
+    Point,
+}
+
+/// Ordner „Konstruktion“: je Konstruktionsebene, -achse und -punkt (in der Reihenfolge des
+/// Verlaufs) eine Zeile mit Status und Kontextmenü (Bearbeiten, Skizze erstellen nur bei
+/// Ebenen, Umbenennen, Unterdrücken, Löschen).
 fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
     let weak = ui.visuals().weak_text_color();
     prime_status_words(ui);
-    let rows: Vec<(FeatureId, String, bool, FeatureStatus, bool)> = state
+    let rows: Vec<(FeatureId, String, bool, FeatureStatus, ConstructionKind)> = state
         .document
         .features()
         .iter()
-        .filter(|f| matches!(f.kind, FeatureKind::Plane(_) | FeatureKind::Axis(_)))
-        .map(|f| {
-            let axis = matches!(f.kind, FeatureKind::Axis(_));
-            (f.id, f.name.clone(), f.suppressed, f.status.clone(), axis)
+        .filter_map(|f| {
+            let kind = match f.kind {
+                FeatureKind::Plane(_) => ConstructionKind::Plane,
+                FeatureKind::Axis(_) => ConstructionKind::Axis,
+                FeatureKind::Point(_) => ConstructionKind::Point,
+                _ => return None,
+            };
+            Some((f.id, f.name.clone(), f.suppressed, f.status.clone(), kind))
         })
         .collect();
-    for (id, name, suppressed, status, axis) in rows {
+    for (id, name, suppressed, status, kind) in rows {
         let selected = state.selected_feature == Some(id);
         let hidden = state.is_feature_hidden(id);
         let (status, mut color, reason) = status_view(&status, weak, row_error(ui));
@@ -2953,24 +2967,26 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
             status.as_deref().zip(color),
             None,
             |p, rect, c| {
-                let icon = if axis {
-                    FeatureIcon::Axis
-                } else {
-                    FeatureIcon::Plane
+                let icon = match kind {
+                    ConstructionKind::Axis => FeatureIcon::Axis,
+                    ConstructionKind::Point => FeatureIcon::Point,
+                    ConstructionKind::Plane => FeatureIcon::Plane,
                 };
                 paint_feature_icon(p, rect, icon, c);
             },
         )
-        .on_hover_text(reason.unwrap_or_else(|| {
-            if axis {
-                tr!("tree-axis-hint")
-            } else {
-                tr!("tree-construction-hint")
-            }
+        .on_hover_text(reason.unwrap_or_else(|| match kind {
+            ConstructionKind::Axis => tr!("tree-axis-hint"),
+            ConstructionKind::Point => tr!("tree-point-hint"),
+            ConstructionKind::Plane => tr!("tree-construction-hint"),
         }));
         let texts = (tr!("tree-show-item"), tr!("tree-hide-item"));
         let eye = (state.own_feature_hidden(id), hidden);
-        let eye_key = if axis { "eye-axis" } else { "eye-plane" };
+        let eye_key = match kind {
+            ConstructionKind::Axis => "eye-axis",
+            ConstructionKind::Point => "eye-point",
+            ConstructionKind::Plane => "eye-plane",
+        };
         if eye_button(ui, resp.rect, (eye_key, id), &name, eye, texts) {
             *action = Some(Action::ToggleFeatureHidden(id));
         }
@@ -2982,7 +2998,7 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
         let set_entry = |ui: &mut egui::Ui, action: &mut Option<Action>| {
             ui.separator();
             if selection_set_create_entry(ui, !state.read_only_view) {
-                let pick = if axis {
+                let pick = if kind == ConstructionKind::Axis {
                     Pick::Axis(id)
                 } else {
                     Pick::Plane(id)
@@ -2991,12 +3007,20 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
                 ui.close();
             }
         };
-        if axis {
-            resp.context_menu(|ui| {
-                axis_menu(ui, action, id, suppressed);
-                set_entry(ui, action);
-            });
-            continue;
+        match kind {
+            ConstructionKind::Axis => {
+                resp.context_menu(|ui| {
+                    axis_menu(ui, action, id, suppressed);
+                    set_entry(ui, action);
+                });
+                continue;
+            }
+            // Punkt: dieselben Befehle wie die Achse; Auswahlmengen kennen ihn nicht.
+            ConstructionKind::Point => {
+                resp.context_menu(|ui| axis_menu(ui, action, id, suppressed));
+                continue;
+            }
+            ConstructionKind::Plane => {}
         }
         // „Skizze erstellen“ nur auf einer berechneten Ebene.
         let sketch_block = state
@@ -3803,6 +3827,19 @@ fn run(state: &mut AppState, action: Action) {
                     state,
                     crate::state::IncludePick::ConstructionAxis(id),
                 );
+            }
+        }
+        // Konstruktionspunkt des Baums: füllt das aktive Punktfeld des offenen Fensters (TP 7 E2),
+        // wie der Klick auf sein Symbol in der Ansicht.
+        Action::Select(id)
+            if state
+                .document
+                .feature(id)
+                .is_some_and(|f| matches!(f.kind, FeatureKind::Point(_)))
+                && state.plane_pick.as_ref().is_some_and(|p| p.filter.points) =>
+        {
+            if let Some(p) = state.plane_pick.as_mut() {
+                p.clicked = Some(PlaneClick::View(Pick::Point(id)));
             }
         }
         Action::Select(id)

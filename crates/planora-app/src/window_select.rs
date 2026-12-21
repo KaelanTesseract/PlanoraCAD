@@ -1056,6 +1056,15 @@ fn pass_construction(ctx: &Ctx, out: &mut Vec<Pick>) {
             out.push(Pick::Axis(id));
         }
     }
+    // Konstruktionspunkte: ein Punkt im Bereich (wie ein Skizzenpunkt), verdeckt nur ohne
+    // „Durch alles wählen“.
+    for (id, p, _) in state.point_markers() {
+        if ctx.screen(p).is_some_and(|s| ctx.shape.contains(s))
+            && (ctx.through || ctx.visible(p, false))
+        {
+            out.push(Pick::Point(id));
+        }
+    }
     for (plane, rect) in state.origin_plane_rects() {
         if ctx.quad_hit(rect.corners()) {
             out.push(Pick::OriginPlane(plane));

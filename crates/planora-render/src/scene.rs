@@ -28,6 +28,9 @@ pub enum Pick {
     Plane(FeatureId),
     /// Konstruktionsachse (TP 5c); gezeichnet als Overlay der App, nicht in der Szene.
     Axis(FeatureId),
+    /// Konstruktionspunkt (TP 7 E2); gezeichnet als Overlay der App (Kreis mit Mittelpunkt in
+    /// Bildschirmgröße), nicht in der Szene.
+    Point(FeatureId),
     /// Eckpunkt eines Körpers: Anfang (`end == false`) oder Ende der Kante `edge`. Wählbar in
     /// der normalen Auswahl (Filter „Körperecken“, TP 8) und bei der Punktwahl („Ebene durch drei
     /// Punkte“).

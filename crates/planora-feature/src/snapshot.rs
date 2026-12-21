@@ -87,7 +87,7 @@ pub struct Snapshot {
     pub timeline_groups: crate::timeline_groups::TimelineGroups,
     /// Auswahlsätze (TP 8, Format 37); zählen nicht zum Modell (keine Neuberechnung).
     pub selection_sets: crate::selection_sets::SelectionSets,
-    /// Benannte Ansichten, Home und Rahmen „Vorne“ (TP 8 E2, Format 39); zählen nicht zum Modell.
+    /// Benannte Ansichten, Home und Rahmen „Vorne“ (TP 8 E2, Format 40); zählen nicht zum Modell.
     pub views: crate::views::NamedViews,
     /// Abschnitte der Plug-ins nach Plug-in-Kennung; die `Arc` werden zwischen Bildern geteilt.
     /// Zählen nicht zum Modell (keine Neuberechnung).

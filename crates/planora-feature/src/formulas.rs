@@ -28,6 +28,7 @@ use crate::model::{
 };
 use crate::params::ParamScope;
 use crate::planes::{PathExtent, PlaneDef};
+use crate::points::PointDef;
 use planora_i18n::tr;
 use planora_sketch::pattern::PatternSlot;
 use planora_sketch::{ConstraintId, ConstraintKind, Sketch, SketchError, TextId};
@@ -189,6 +190,19 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
             }
             keys
         }
+        // Punkt entlang Pfad (TP 7 E2): der Wert wie bei der Ebene entlang Pfad, als Anteil oder
+        // Länge; „Auf Objekt“ und die übrigen Punkte haben kein Zahlenfeld.
+        FeatureKind::Point(p) => match &p.def {
+            PointDef::AlongPath {
+                mode: PathExtent::Proportional,
+                ..
+            } => vec![Anteil],
+            PointDef::AlongPath {
+                mode: PathExtent::Absolute,
+                ..
+            } => vec![Abstand],
+            _ => Vec::new(),
+        },
         // Konstruktionsachsen und die Leinwand haben noch keine formelfähigen Felder (Lage der
         // Leinwand über das Fenster und Kalibrieren).
         FeatureKind::Sketch(_)
@@ -343,6 +357,25 @@ macro_rules! field_table {
                 ) => Some($($r)+ *value),
                 _ => None,
             },
+            FeatureKind::Point(p) => match ($($r)+ p.def, $key) {
+                (
+                    PointDef::AlongPath {
+                        mode: PathExtent::Absolute,
+                        value,
+                        ..
+                    },
+                    Abstand,
+                ) => Some($($r)+ *value),
+                (
+                    PointDef::AlongPath {
+                        mode: PathExtent::Proportional,
+                        value,
+                        ..
+                    },
+                    Anteil,
+                ) => Some($($r)+ *value),
+                _ => None,
+            },
             _ => None,
         }
     }};
@@ -407,7 +440,11 @@ fn value_issue(kind: &FeatureKind, key: FieldKey, v: f64, tolerance: f64) -> Opt
     // Konstruktionsebenen: Abstand mit jedem Vorzeichen (andere Seite der Basis), Winkel ohne
     // Grenzen (Skizzen 6, wie Fusion); die Bereichsprüfung macht die Berechnung.
     // Drehen: Winkel mit Vorzeichen bis ±360° (die Berechnung prüft den Bereich).
-    if matches!(kind, FeatureKind::Plane(_) | FeatureKind::Revolve { .. }) {
+    // Punkt entlang Pfad: wie die Ebene entlang Pfad (auch vor dem Anfang, gerade verlängert).
+    if matches!(
+        kind,
+        FeatureKind::Plane(_) | FeatureKind::Point(_) | FeatureKind::Revolve { .. }
+    ) {
         return None;
     }
     match key {

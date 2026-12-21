@@ -1,7 +1,7 @@
 //! Fenster „Konstruktionsgeometrie“ (TP 7, Spec 5.1, Weg A): ein gemeinsames Fenster für
-//! Konstruktionsebenen und -achsen wie in Autodesk Fusion. Oben stehen „Typ“ (Ebene, Achse)
-//! und „Methode“; darunter die Felder der Methode ([`PlaneDialog::body_ui`] bzw.
-//! [`AxisDialog::body_ui`]), unten OK und Abbrechen.
+//! Konstruktionsebenen, -achsen und -punkte wie in Autodesk Fusion. Oben stehen „Typ“ (Ebene,
+//! Achse, Punkt) und „Methode“; darunter die Felder der Methode ([`PlaneDialog::body_ui`],
+//! [`AxisDialog::body_ui`] bzw. [`PointDialog::body_ui`]), unten OK und Abbrechen.
 //!
 //! Jeder Menüeintrag öffnet das Fenster mit vorgewählter Methode. Ein Wechsel der Methode
 //! übernimmt die Auswahlfelder, deren Art ([`SlotKind`]) am gleichen Platz gleich bleibt, und die
@@ -13,27 +13,36 @@
 use crate::axis_dialog::AxisDialog;
 use crate::axis_info::AxisCommand;
 use crate::dialog::{Dialog, DialogSize};
-use crate::plane_dialog::{PlaneCommand, PlaneDialog, SlotKind, SlotValue};
+use crate::plane_dialog::{ExtentChoice, PlaneCommand, PlaneDialog, SlotKind, SlotValue};
+use crate::point_dialog::PointDialog;
+use crate::point_info::PointCommand;
 use crate::state::AppState;
-use planora_feature::FeatureId;
+use planora_feature::{FeatureId, ParamUnit};
 use planora_i18n::tr;
 
-/// Typ der Konstruktionsgeometrie (erste Liste im Fenster). „Punkt“ kommt in Etappe 2 dazu.
+/// Typ der Konstruktionsgeometrie (erste Liste im Fenster).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConstructType {
     Plane,
     Axis,
+    /// Konstruktionspunkt (TP 7 E2).
+    Point,
 }
 
 impl ConstructType {
     /// Reihenfolge der Liste (wie Fusion).
-    pub const ALL: [ConstructType; 2] = [ConstructType::Plane, ConstructType::Axis];
+    pub const ALL: [ConstructType; 3] = [
+        ConstructType::Plane,
+        ConstructType::Axis,
+        ConstructType::Point,
+    ];
 
     /// Name in der Liste.
     pub fn label(self) -> String {
         match self {
             ConstructType::Plane => tr!("construct-type-plane"),
             ConstructType::Axis => tr!("construct-type-axis"),
+            ConstructType::Point => tr!("construct-type-point"),
         }
     }
 
@@ -48,6 +57,10 @@ impl ConstructType {
                 .into_iter()
                 .map(ConstructMethod::Axis)
                 .collect(),
+            ConstructType::Point => PointCommand::ALL
+                .into_iter()
+                .map(ConstructMethod::Point)
+                .collect(),
         }
     }
 }
@@ -57,6 +70,7 @@ impl ConstructType {
 pub enum ConstructMethod {
     Plane(PlaneCommand),
     Axis(AxisCommand),
+    Point(PointCommand),
 }
 
 impl ConstructMethod {
@@ -65,6 +79,7 @@ impl ConstructMethod {
         match self {
             ConstructMethod::Plane(_) => ConstructType::Plane,
             ConstructMethod::Axis(_) => ConstructType::Axis,
+            ConstructMethod::Point(_) => ConstructType::Point,
         }
     }
 
@@ -73,6 +88,7 @@ impl ConstructMethod {
         match self {
             ConstructMethod::Plane(c) => c.label(),
             ConstructMethod::Axis(c) => c.label(),
+            ConstructMethod::Point(c) => c.label(),
         }
     }
 
@@ -81,6 +97,7 @@ impl ConstructMethod {
         match self {
             ConstructMethod::Plane(c) => c.slots(),
             ConstructMethod::Axis(c) => c.slots(),
+            ConstructMethod::Point(c) => c.slots(),
         }
     }
 }
@@ -111,6 +128,17 @@ pub(crate) fn keep_slots(
         .collect()
 }
 
+/// Was beim Typwechsel zwischen Ebene und Punkt außer den Auswahlfeldern mitgeht (beide haben
+/// „Entlang Pfad“): Größe samt Objekt von „Auf Objekt“, die Zahl mit ihrer Einheit und die
+/// Tangentenkette. Die neue Methode nimmt davon, was sie hat.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Carry {
+    pub extent: Option<ExtentChoice>,
+    pub number: Option<(String, ParamUnit)>,
+    pub reference: Option<SlotValue>,
+    pub tangent_chain: bool,
+}
+
 /// Erstes leeres Feld (bekommt den nächsten Klick), sonst das erste.
 pub(crate) fn first_empty(slots: &[Option<SlotValue>]) -> usize {
     slots.iter().position(Option::is_none).unwrap_or(0)
@@ -123,6 +151,7 @@ pub(crate) fn first_empty(slots: &[Option<SlotValue>]) -> usize {
 enum Body {
     Plane(PlaneDialog),
     Axis(AxisDialog),
+    Point(PointDialog),
 }
 
 /// Offenes Fenster „Konstruktionsgeometrie“.
@@ -147,20 +176,31 @@ impl From<AxisDialog> for ConstructDialog {
     }
 }
 
+impl From<PointDialog> for ConstructDialog {
+    fn from(d: PointDialog) -> ConstructDialog {
+        ConstructDialog {
+            body: Body::Point(d),
+        }
+    }
+}
+
 impl ConstructDialog {
     /// Neues, leeres Fenster mit vorgewählter Methode (Menüeintrag, Taste).
     pub fn new(method: ConstructMethod) -> ConstructDialog {
         match method {
             ConstructMethod::Plane(c) => PlaneDialog::new(c).into(),
             ConstructMethod::Axis(c) => AxisDialog::new(c).into(),
+            ConstructMethod::Point(c) => PointDialog::new(c).into(),
         }
     }
 
-    /// Fenster „Bearbeiten“ für die Ebene oder Achse `id`; `None` für andere Features.
+    /// Fenster „Bearbeiten“ für die Ebene, Achse oder den Punkt `id`; `None` für andere
+    /// Features.
     pub fn edit(state: &AppState, id: FeatureId) -> Option<ConstructDialog> {
         PlaneDialog::edit(state, id)
             .map(ConstructDialog::from)
             .or_else(|| AxisDialog::edit(state, id).map(ConstructDialog::from))
+            .or_else(|| PointDialog::edit(state, id).map(ConstructDialog::from))
     }
 
     /// Die gewählte Methode.
@@ -168,6 +208,7 @@ impl ConstructDialog {
         match &self.body {
             Body::Plane(d) => ConstructMethod::Plane(d.command()),
             Body::Axis(d) => ConstructMethod::Axis(d.command()),
+            Body::Point(d) => ConstructMethod::Point(d.command()),
         }
     }
 
@@ -181,6 +222,7 @@ impl ConstructDialog {
         match &self.body {
             Body::Plane(d) => d.editing(),
             Body::Axis(d) => d.editing(),
+            Body::Point(d) => d.editing(),
         }
     }
 
@@ -195,6 +237,7 @@ impl ConstructDialog {
             match &self.body {
                 Body::Plane(d) => d.title(),
                 Body::Axis(d) => d.title(),
+                Body::Point(d) => d.title(),
             }
         } else {
             tr!("construct-title")
@@ -205,7 +248,7 @@ impl ConstructDialog {
     pub fn plane(&self) -> Option<&PlaneDialog> {
         match &self.body {
             Body::Plane(d) => Some(d),
-            Body::Axis(_) => None,
+            _ => None,
         }
     }
 
@@ -213,7 +256,7 @@ impl ConstructDialog {
     pub fn plane_mut(&mut self) -> Option<&mut PlaneDialog> {
         match &mut self.body {
             Body::Plane(d) => Some(d),
-            Body::Axis(_) => None,
+            _ => None,
         }
     }
 
@@ -221,7 +264,7 @@ impl ConstructDialog {
     pub fn axis(&self) -> Option<&AxisDialog> {
         match &self.body {
             Body::Axis(d) => Some(d),
-            Body::Plane(_) => None,
+            _ => None,
         }
     }
 
@@ -229,7 +272,7 @@ impl ConstructDialog {
     pub fn axis_mut(&mut self) -> Option<&mut AxisDialog> {
         match &mut self.body {
             Body::Axis(d) => Some(d),
-            Body::Plane(_) => None,
+            _ => None,
         }
     }
 
@@ -237,7 +280,7 @@ impl ConstructDialog {
     pub fn into_plane(self) -> Option<PlaneDialog> {
         match self.body {
             Body::Plane(d) => Some(d),
-            Body::Axis(_) => None,
+            _ => None,
         }
     }
 
@@ -245,7 +288,31 @@ impl ConstructDialog {
     pub fn into_axis(self) -> Option<AxisDialog> {
         match self.body {
             Body::Axis(d) => Some(d),
-            Body::Plane(_) => None,
+            _ => None,
+        }
+    }
+
+    /// Die Felder eines Punkts (`None` bei Ebene und Achse).
+    pub fn point(&self) -> Option<&PointDialog> {
+        match &self.body {
+            Body::Point(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    /// Wie [`ConstructDialog::point`], änderbar.
+    pub fn point_mut(&mut self) -> Option<&mut PointDialog> {
+        match &mut self.body {
+            Body::Point(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    /// Die Felder eines Punkts, das Fenster aufgelöst (`None` bei Ebene und Achse).
+    pub fn into_point(self) -> Option<PointDialog> {
+        match self.body {
+            Body::Point(d) => Some(d),
+            _ => None,
         }
     }
 
@@ -266,27 +333,44 @@ impl ConstructDialog {
                 d.set_command(c);
                 return;
             }
+            (Body::Point(d), ConstructMethod::Point(c)) => {
+                d.set_command(c);
+                return;
+            }
             // Typwechsel (nur beim Anlegen): neue Felder, passende Inhalte übernommen. Achsen
-            // haben keine Zahl, also bleibt auch keine.
-            (Body::Plane(d), ConstructMethod::Axis(c)) => {
+            // haben keine Zahl, also bleibt dort auch keine; zwischen Ebene und Punkt gehen
+            // Größe, Objekt und Zahl gleicher Einheit mit ([`Carry`]).
+            (body, ConstructMethod::Axis(c)) => {
                 let mut a = AxisDialog::new(c);
-                a.put_slots(keep_slots(old_kinds, d.slot_values(), c.slots()));
+                a.put_slots(keep_slots(old_kinds, body_slots(body), c.slots()));
                 Body::Axis(a)
             }
-            (Body::Axis(d), ConstructMethod::Plane(c)) => {
+            (body, ConstructMethod::Plane(c)) => {
                 let mut p = PlaneDialog::new(c);
-                p.put_slots(keep_slots(old_kinds, d.slot_values(), c.slots()));
+                p.put_slots(keep_slots(old_kinds, body_slots(body), c.slots()));
+                if let Some(carry) = body_carry(body) {
+                    p.take_carry(carry);
+                }
                 Body::Plane(p)
+            }
+            (body, ConstructMethod::Point(c)) => {
+                let mut q = PointDialog::new(c);
+                q.put_slots(keep_slots(old_kinds, body_slots(body), c.slots()));
+                if let Some(carry) = body_carry(body) {
+                    q.take_carry(carry);
+                }
+                Body::Point(q)
             }
         };
         self.body = body;
     }
 
-    /// „OK“: legt die Ebene bzw. Achse an oder ändert sie (ein Schritt).
+    /// „OK“: legt die Ebene, Achse bzw. den Punkt an oder ändert sie (ein Schritt).
     pub fn ok(&mut self, state: &mut AppState) -> Result<FeatureId, String> {
         match &mut self.body {
             Body::Plane(d) => d.ok(state),
             Body::Axis(d) => d.ok(state),
+            Body::Point(d) => d.ok(state),
         }
     }
 
@@ -305,6 +389,9 @@ impl ConstructDialog {
                 let _ = d.sync(state);
             }
             Body::Axis(d) => {
+                let _ = d.sync(state);
+            }
+            Body::Point(d) => {
                 let _ = d.sync(state);
             }
         }
@@ -375,6 +462,7 @@ impl ConstructDialog {
                 let body = match &mut self.body {
                     Body::Plane(d) => d.body_ui(ui, state),
                     Body::Axis(d) => d.body_ui(ui, state),
+                    Body::Point(d) => d.body_ui(ui, state),
                 };
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
@@ -414,5 +502,23 @@ impl ConstructDialog {
             ConstructDialog::finish(state);
         }
         keep
+    }
+}
+
+/// Inhalte der Auswahlfelder eines Fensterteils.
+fn body_slots(body: &Body) -> &[Option<SlotValue>] {
+    match body {
+        Body::Plane(d) => d.slot_values(),
+        Body::Axis(d) => d.slot_values(),
+        Body::Point(d) => d.slot_values(),
+    }
+}
+
+/// Was ein Fensterteil beim Typwechsel außer den Feldern mitgibt (Achsen: nichts).
+fn body_carry(body: &Body) -> Option<Carry> {
+    match body {
+        Body::Plane(d) => Some(d.carry()),
+        Body::Point(d) => Some(d.carry()),
+        Body::Axis(_) => None,
     }
 }

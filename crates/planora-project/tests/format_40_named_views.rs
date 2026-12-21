@@ -1,5 +1,5 @@
-//! Dateiformat 39 (TP 8 Etappe 2 Task 16): benannte Ansichten, Home-Ansicht und Rahmen „Vorne“.
-//! Nur ein Dokument mit mindestens einem dieser Inhalte wird mit Format 39 geschrieben; alle
+//! Dateiformat 40 (TP 8 Etappe 2 Task 16): benannte Ansichten, Home-Ansicht und Rahmen „Vorne“.
+//! Nur ein Dokument mit mindestens einem dieser Inhalte wird mit Format 40 geschrieben; alle
 //! anderen bleiben bytegleich im alten Format.
 
 use planora_feature::*;
@@ -76,8 +76,8 @@ fn with_views() -> Document {
 }
 
 #[test]
-fn views_need_format_39() {
-    assert_eq!(FORMAT_VERSION, 39);
+fn views_need_format_40() {
+    assert_eq!(FORMAT_VERSION, 40);
     let mut only_user = base();
     only_user
         .create_named_view("A", cam(5.0, CameraMode::Perspective))
@@ -93,11 +93,11 @@ fn views_need_format_39() {
     only_front.set_front_frame(Some(frame())).unwrap();
     for d in [only_user, only_home, only_front, with_views()] {
         let snap = d.snapshot();
-        assert_eq!(required_format(&snap), 39);
-        assert_eq!(format_of(&encode_version(&snap).unwrap()), 39);
+        assert_eq!(required_format(&snap), 40);
+        assert_eq!(format_of(&encode_version(&snap).unwrap()), 40);
     }
     // Ohne Ansichten bleibt das Dokument im alten Format.
-    assert!(required_format(&base().snapshot()) < 39);
+    assert!(required_format(&base().snapshot()) < 40);
     // Die Felder der Datei.
     let text = encode_version(&with_views().snapshot()).unwrap();
     let v = value(&text);
@@ -161,13 +161,13 @@ fn removing_last_view_and_home_drops_back_to_old_format() {
         assert!(d.remove_named_view(id));
     }
     assert!(d.set_home_view(None).unwrap());
-    // „Vorne“ hält die Datei noch auf 39.
-    assert_eq!(required_format(&d.snapshot()), 39);
+    // „Vorne“ hält die Datei noch auf 40.
+    assert_eq!(required_format(&d.snapshot()), 40);
     assert!(d.set_front_frame(None).unwrap());
     let snap = d.snapshot();
     // Der Zähler allein braucht kein neues Format.
     assert!(snap.views.next_id > 1);
-    assert!(required_format(&snap) < 39);
+    assert!(required_format(&snap) < 40);
     let text = encode_version(&snap).unwrap();
     assert_eq!(text, old);
     assert!(!text.contains("benannte_ansichten"));
@@ -189,13 +189,13 @@ fn file_without_views_is_bytewise_unchanged() {
 }
 
 #[test]
-fn old_program_rejects_39() {
+fn old_program_rejects_40() {
     let mut v = value(&encode_version(&with_views().snapshot()).unwrap());
     // Eine Datei aus der Zukunft meldet „zu neu“.
-    v["format"] = 40.into();
+    v["format"] = 41.into();
     assert!(matches!(
         load_err(&v),
-        ProjectError::TooNew { found: 40, .. }
+        ProjectError::TooNew { found: 41, .. }
     ));
     // Eine Datei mit Ansichten, aber älterer Formatnummer, ist beschädigt.
     v["format"] = 38.into();
@@ -204,7 +204,7 @@ fn old_program_rejects_39() {
         e.to_string().contains(&planora_i18n::tr!(
             "proj-since-format",
             what = planora_i18n::tr!("proj-feat-named-views"),
-            format = "39"
+            format = "40"
         )),
         "{e}"
     );
@@ -312,7 +312,7 @@ fn bad_cameras_and_frames_are_refused_on_load() {
     corrupt(&v);
 }
 
-/// Ein leerer Block `benannte_ansichten: {}` in einer Datei ab Format 39 wird wie die Vorgabe
+/// Ein leerer Block `benannte_ansichten: {}` in einer Datei ab Format 40 wird wie die Vorgabe
 /// gelesen (wie eine leere Liste der Auswahlsätze); beim Schreiben fällt das Feld weg.
 #[test]
 fn empty_views_block_is_read_as_default() {

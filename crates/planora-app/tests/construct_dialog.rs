@@ -10,6 +10,7 @@ use planora_app::axis_info::AxisCommand;
 use planora_app::commands;
 use planora_app::construct_dialog::{ConstructDialog, ConstructMethod, ConstructType};
 use planora_app::plane_dialog::{PlaneClick, PlaneCommand, SlotValue};
+use planora_app::point_info::PointCommand;
 use planora_app::workspace::Workspace;
 use planora_feature::planes::{PlaneBase, PlaneDef, PlaneFeature, PlaneSize};
 use planora_feature::{AxisDef, FeatureId, FeatureKind, StandardPlane};
@@ -104,10 +105,19 @@ fn construct_dialog_opens_with_preselected_method() {
         assert!(!d.type_locked(), "{method:?}: beim Anlegen frei");
         assert!(d.editing().is_none());
     }
-    // Die Typ-Liste hat in Etappe 1 Ebene und Achse; die Methoden in der Menü-Reihenfolge.
+    // Die Typ-Liste hat seit Etappe 2 Ebene, Achse und Punkt (wie Fusion); die Methoden in der
+    // Menü-Reihenfolge.
     assert_eq!(
         ConstructType::ALL.map(ConstructType::label),
-        ["Ebene".to_string(), "Achse".to_string()]
+        [
+            "Ebene".to_string(),
+            "Achse".to_string(),
+            "Punkt".to_string()
+        ]
+    );
+    assert_eq!(
+        ConstructType::Point.methods(),
+        PointCommand::ALL.map(ConstructMethod::Point).to_vec()
     );
     assert_eq!(
         ConstructType::Plane.methods().len(),
@@ -291,6 +301,18 @@ fn cancel_leaves_nothing() {
             && matches!(p.command(), PlaneCommand::Offset | PlaneCommand::Mid)
         {
             assert!(p.take_click(&tab.state, PlaneClick::Standard(StandardPlane::XZ)));
+        }
+        // Punkte: zwei Methoden mit gefülltem Feld (Ebene bzw. Ursprung).
+        if let Some(p) = d.point_mut() {
+            match p.command() {
+                PointCommand::ThreePlanes => {
+                    assert!(p.take_click(&tab.state, PlaneClick::Standard(StandardPlane::XZ)));
+                }
+                PointCommand::AtPoint => {
+                    p.fill(SlotValue::Point(planora_feature::planes::PointRef::Origin));
+                }
+                _ => {}
+            }
         }
         assert!(frame(&c, &mut d, &mut w, vec![]), "{method:?}: offen");
         assert!(

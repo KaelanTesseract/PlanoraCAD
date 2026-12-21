@@ -304,6 +304,7 @@ pub fn dock_key_of(kind: &FeatureKind) -> &'static str {
         | FeatureKind::PluginBody(_)
         | FeatureKind::Plane(_)
         | FeatureKind::Axis(_)
+        | FeatureKind::Point(_)
         | FeatureKind::Canvas(_) => "edit_feature",
     }
 }
@@ -324,6 +325,9 @@ impl FeatureDialog {
                 | FeatureKind::Plane(_)
                 // Konstruktionsachsen haben ein eigenes Fenster (axis_dialog.rs).
                 | FeatureKind::Axis(_)
+                // Konstruktionspunkte bearbeitet das Fenster „Konstruktionsgeometrie“
+                // (point_dialog.rs, TP 7 E2; `Tab::open_edit` leitet sie dorthin).
+                | FeatureKind::Point(_)
         ) {
             return None;
         }

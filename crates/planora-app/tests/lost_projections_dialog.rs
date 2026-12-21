@@ -861,10 +861,9 @@ fn surface_kinds_stay_locked() {
         direction: planora_feature::IsoDirection::U,
         value: 0.5,
     }));
-    assert!(!relink_pickable(&CopySource::Include(
-        IncludeRef::ConstructionPoint(FeatureId(1))
-    )));
     for r in [
+        // Konstruktionspunkte wählt die Ansicht neu wie beim Einbeziehen (TP 7 E2 Task 7).
+        IncludeRef::ConstructionPoint(FeatureId(1)),
         IncludeRef::Origin,
         IncludeRef::Axis(planora_feature::AxisId::Z),
         IncludeRef::Plane(PlaneId::Standard(StandardPlane::XY)),

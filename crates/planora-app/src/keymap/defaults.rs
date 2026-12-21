@@ -218,6 +218,19 @@ action_table! {
     AxisEdge, "konstruieren.achse_kante", "action-axis-edge", Model, [];
     /// Fusion „Achse lotrecht zur Fläche“.
     AxisPerpToFace, "konstruieren.achse_senkrecht_zur_flaeche", "action-axis-perp-to-face", Model, [];
+    // Konstruktionspunkte (TP 7 E2): ebenfalls ohne Vorgabetaste, belegbar.
+    /// Fusion „Punkt an Scheitelpunkt“.
+    PointAtPoint, "konstruieren.punkt_scheitelpunkt", "action-point-at-point", Model, [];
+    /// Fusion „Punkt durch drei Ebenen“.
+    PointThreePlanes, "konstruieren.punkt_drei_ebenen", "action-point-three-planes", Model, [];
+    /// Fusion „Punkt an Kante und Ebene“.
+    PointEdgePlane, "konstruieren.punkt_kante_ebene", "action-point-edge-plane", Model, [];
+    /// Fusion „Punkt durch zwei Kanten“.
+    PointTwoEdges, "konstruieren.punkt_zwei_kanten", "action-point-two-edges", Model, [];
+    /// Fusion „Punkt entlang Pfad“.
+    PointAlongPath, "konstruieren.punkt_entlang_pfad", "action-point-along-path", Model, [];
+    /// Fusion „Punkt in der Mitte des Kreises/der Kugel/des Torus“.
+    PointCenter, "konstruieren.punkt_mitte", "action-point-center", Model, [];
     // Menü „Prüfen“ (10a).
     /// Fusion „Messen“ (Taste I): im Modell und in der Skizze, in der Zeichnung ohne Wirkung;
     /// auch in schreibgeschützten Versionen (Messen ändert nichts).
@@ -532,6 +545,7 @@ impl Action {
             Action::ExtrudeSketch | Action::RevolveSketch | Action::Fillet | Action::CreateSketch
         ) || crate::plane_dialog::PlaneCommand::for_action(self).is_some()
             || crate::axis_info::AxisCommand::for_action(self).is_some()
+            || crate::point_info::PointCommand::for_action(self).is_some()
             || self.sketch_tool().is_some()
     }
 

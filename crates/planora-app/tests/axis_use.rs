@@ -120,6 +120,7 @@ fn pick_state(filter: PickFilter) -> PlanePick {
         missed: false,
         preview: None,
         axis_preview: None,
+        point_preview: None,
         grip: None,
         second: None,
     }
@@ -529,6 +530,7 @@ fn tree_click_on_an_axis_fills_the_active_axis_field() {
         faces: true,
         sketch_curves: true,
         axes: true,
+        points: false,
         ..PickFilter::VERTICES
     }));
     let mut t = Tree::new();

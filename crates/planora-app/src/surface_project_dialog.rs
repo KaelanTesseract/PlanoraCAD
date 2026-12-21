@@ -355,7 +355,8 @@ fn face_target(state: &AppState, pick: IncludePick) -> Result<FaceTarget, Msg> {
     }
 }
 
-/// Feld „Kurven“: Kurve einer früheren Skizze (nie der aktiven), Körperkante oder -ecke.
+/// Feld „Kurven“: Kurve einer früheren Skizze (nie der aktiven), Körperkante, -ecke oder ein
+/// Konstruktionspunkt davor (TP 7 E2).
 pub(crate) fn curve_source(state: &AppState, pick: IncludePick) -> Result<CurveSource, Msg> {
     refuse_active(state, &pick)?;
     if !matches!(
@@ -374,6 +375,7 @@ pub(crate) fn curve_source(state: &AppState, pick: IncludePick) -> Result<CurveS
         }
         IncludeRef::Edge(e) => Ok(CurveSource::Edge(e)),
         IncludeRef::Vertex(v) => Ok(CurveSource::Vertex(v)),
+        IncludeRef::ConstructionPoint(id) => Ok(CurveSource::ConstructionPoint(id)),
         _ => Err(crate::msg!("surface-pick-curves")),
     }
 }

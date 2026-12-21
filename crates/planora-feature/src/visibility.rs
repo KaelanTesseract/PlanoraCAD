@@ -90,6 +90,7 @@ impl Document {
                     FeatureKind::Sketch(_)
                         | FeatureKind::Plane(_)
                         | FeatureKind::Axis(_)
+                        | FeatureKind::Point(_)
                         | FeatureKind::Canvas(_)
                 )
             })

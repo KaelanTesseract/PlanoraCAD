@@ -82,6 +82,8 @@ mod close_handling;
 mod comb_dialog;
 #[path = "construct_dialog.rs"]
 mod construct_dialog;
+#[path = "construction_point_sketch.rs"]
+mod construction_point_sketch;
 #[path = "context_menu_edges.rs"]
 mod context_menu_edges;
 #[path = "crash.rs"]
@@ -404,6 +406,10 @@ mod plugin_workspace;
 mod plugins;
 #[path = "plugins_language.rs"]
 mod plugins_language;
+#[path = "point_dialog.rs"]
+mod point_dialog;
+#[path = "point_state.rs"]
+mod point_state;
 #[path = "profile_pick.rs"]
 mod profile_pick;
 #[path = "profile_pick_text.rs"]

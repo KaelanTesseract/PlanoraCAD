@@ -30,6 +30,7 @@ use planora_feature::planes::{
     AxisRef, PathExtent, PathRef, PerpBase, PlaneBase, PlaneDef, PlaneFeature, PlaneSize, PointRef,
     StdAxis, UvDirection,
 };
+use planora_feature::points::{CenterRef, PointDef, PointFeature};
 use planora_feature::{
     AccessSides, AccessibilityDef, CombAnalysisDef, CombDef, CurvatureDef, CurvatureKind,
     CurvatureStyle, DirectionRef, DraftDef, IsoUv, IsocurveDef, MinRadiusDef, PullDirection,
@@ -83,7 +84,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 39;
+pub const FORMAT_VERSION: u32 = 40;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -94,10 +95,14 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 38
-/// mit einer Konstruktionsebene mit Versatz, erweiterter Größe, „Bis Objekt“ oder einer der Arten
-/// Lotrechte Ebene, Durch zwei Kanten, Entlang Pfad ([`needs_format_38`], TP 7 Etappe 1), 37
-/// mit mindestens einem Auswahlsatz (TP 8; der Zähler allein zählt nicht), 36
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 40
+/// mit einer benannten Ansicht, einer Home-Ansicht oder einem Rahmen „Vorne“
+/// ([`needs_format_40`], TP 8 Etappe 2), 39
+/// mit einem Konstruktionspunkt oder einem Bezug darauf in einer Ebene oder Achse
+/// ([`needs_format_39`], TP 7 Etappe 2), 38 mit einer Konstruktionsebene mit Versatz,
+/// erweiterter Größe, „Bis Objekt“ oder einer der Arten Lotrechte Ebene, Durch zwei Kanten,
+/// Entlang Pfad ([`needs_format_38`], TP 7 Etappe 1), 37 mit mindestens einem Auswahlsatz
+/// (TP 8; der Zähler allein zählt nicht), 36
 /// mit mindestens einer Konstruktionsachse ([`needs_format_36`], TP 5c; die Bezüge darauf stehen
 /// nur in Dokumenten mit einer Achse), 35
 /// mit einer Extrusion mit Optionen jenseits der Vorgabe oder mit Flächen oder Kurven als Profil
@@ -157,7 +162,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     // Isokurven- und Krümmungskamm-Analysen (34) stehen vor Verbund-Körpern und Verjüngung (33),
     // diese vor den Entformschrägen- und Zugänglichkeitsanalysen (32), diese vor den
     // Krümmungskarten und Minimalradius-Analysen (31), diese vor den Zebras (30).
-    if needs_format_39(s) {
+    if needs_format_40(s) {
+        40
+    } else if needs_format_39(s) {
         39
     } else if needs_format_38(s) {
         38
@@ -254,11 +261,48 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
         1
     }
 }
-/// Braucht der Stand Format 39? Mindestens eine benannte Ansicht, eine Home-Ansicht oder ein
+/// Braucht der Stand Format 40? Mindestens eine benannte Ansicht, eine Home-Ansicht oder ein
 /// Rahmen „Vorne“ (TP 8 Etappe 2). Der Zähler allein zählt nicht: Nach dem Löschen der letzten
 /// Ansicht fällt die Datei auf das alte Format zurück. Gegenstück beim Lesen: [`views_from`].
-pub fn needs_format_39(s: &Snapshot) -> bool {
+pub fn needs_format_40(s: &Snapshot) -> bool {
     !s.views.is_default()
+}
+
+/// Braucht der Stand Format 39? Ein Konstruktionspunkt (auch unterdrückt: seine Anleitung muss in
+/// der Datei stehen) oder ein Bezug darauf in einer Ebene oder Achse
+/// ([`PointRef::Construction`]), auch wenn der Punkt selbst gelöscht ist: Genau das lehnt
+/// [`has_point_39_data`] in einer älteren Datei ab.
+///
+/// Eingezogene oder projizierte Punkte (`IncludeRef::ConstructionPoint`,
+/// `CurveSource::ConstructionPoint`) zählen nur über das Punkt-Feature: Zeigt der Verweis auf einen
+/// Punkt des Stands, braucht schon dieser Format 39. Ohne ihn ist es der Platzhalter aus Format 20
+/// (immer verloren), den ältere Programme genauso lesen; solche Dateien bleiben bytegleich.
+fn needs_format_39(s: &Snapshot) -> bool {
+    let point = |p: &PointRef| matches!(p, PointRef::Construction(_));
+    s.features.iter().any(|f| match &f.kind {
+        FeatureKind::Point(_) => true,
+        FeatureKind::Plane(p) => match &p.def {
+            PlaneDef::Offset { to, .. } => to.as_ref().is_some_and(point),
+            PlaneDef::ThreePoints(points) => points.iter().any(point),
+            PlaneDef::Perpendicular { reference, .. } => reference.as_ref().is_some_and(point),
+            PlaneDef::AlongPath { extent, .. } => {
+                matches!(extent, PathExtent::ToObject(p) if point(p))
+            }
+            PlaneDef::Angle { .. }
+            | PlaneDef::Mid { .. }
+            | PlaneDef::Tangent { .. }
+            | PlaneDef::TwoEdges { .. } => false,
+        },
+        FeatureKind::Axis(a) => match &a.def {
+            AxisDef::TwoPoints(a, b) => point(a) || point(b),
+            AxisDef::PerpToFace { point: p, .. } => point(p),
+            AxisDef::Revolved(_)
+            | AxisDef::PerpAtPoint { .. }
+            | AxisDef::TwoPlanes(..)
+            | AxisDef::Edge(_) => false,
+        },
+        _ => false,
+    })
 }
 
 /// Braucht der Stand Format 38? Eine Konstruktionsebene (auch unterdrückt) mit Versatz ≠ 0,
@@ -2244,6 +2288,7 @@ fn kind_to(
         },
         FeatureKind::Plane(p) => KindDto::Konstruktionsebene(Box::new(plane_to(p))),
         FeatureKind::Axis(a) => KindDto::Konstruktionsachse(Box::new(axis_to(a))),
+        FeatureKind::Point(p) => KindDto::Konstruktionspunkt(Box::new(construction_point_to(p))),
         FeatureKind::Canvas(c) => KindDto::Leinwand(Box::new(canvas_to(c))),
         FeatureKind::PluginBody(b) => KindDto::PluginKoerper(Box::new(plugin_body_to(b, forms)?)),
     })
@@ -3548,6 +3593,7 @@ fn point_to(p: &PointRef) -> PunktDto {
             skizze: sketch.0,
             punkt: point.index(),
         },
+        PointRef::Construction(id) => PunktDto::Konstruktionspunkt { punkt: id.0 },
     }
 }
 
@@ -3562,6 +3608,7 @@ fn point_from(origin: &str, name: &str, p: &PunktDto) -> Result<PointRef> {
             sketch: FeatureId(*skizze),
             point: PointId::from_index(sketch_index(origin, name, *punkt)?),
         },
+        PunktDto::Konstruktionspunkt { punkt } => PointRef::Construction(FeatureId(*punkt)),
     })
 }
 
@@ -3693,21 +3740,8 @@ fn plane_to(p: &PlaneFeature) -> KonstruktionsebeneDto {
             value,
             tangent_chain,
         } => PlaneFeatureDto::EntlangPfad {
-            pfad: match path {
-                PathRef::Edges(edges) => PfadDto::Kanten {
-                    kanten: edges.iter().map(axis_edge_to).collect(),
-                },
-                PathRef::Axis(a) => PfadDto::Achse {
-                    achse: axis_ref_to(a),
-                },
-            },
-            ausdehnung: match extent {
-                PathExtent::Proportional => AusdehnungDto::Proportional,
-                PathExtent::Absolute => AusdehnungDto::Absolut,
-                PathExtent::ToObject(pt) => AusdehnungDto::BisObjekt {
-                    punkt: point_to(pt),
-                },
-            },
+            pfad: path_to(path),
+            ausdehnung: path_extent_to(extent),
             wert: *value,
             tangentenkette: *tangent_chain,
         },
@@ -3810,23 +3844,8 @@ fn plane_from(origin: &str, name: &str, dto: &KonstruktionsebeneDto) -> Result<P
             wert,
             tangentenkette,
         } => PlaneDef::AlongPath {
-            path: match pfad {
-                PfadDto::Kanten { kanten } => {
-                    check_len(origin, &|| tr!("proj-l-path-edges"), kanten.len())?;
-                    PathRef::Edges(
-                        kanten
-                            .iter()
-                            .map(|k| axis_edge_from(origin, name, k))
-                            .collect::<Result<Vec<_>>>()?,
-                    )
-                }
-                PfadDto::Achse { achse } => PathRef::Axis(axis_ref_from(origin, name, achse)?),
-            },
-            extent: match ausdehnung {
-                AusdehnungDto::Proportional => PathExtent::Proportional,
-                AusdehnungDto::Absolut => PathExtent::Absolute,
-                AusdehnungDto::BisObjekt { punkt } => PathExtent::ToObject(point(punkt)?),
-            },
+            path: path_from(origin, name, pfad)?,
+            extent: path_extent_from(origin, name, ausdehnung)?,
             value: n(|| tr!("proj-l-position"), *wert)?,
             tangent_chain: *tangentenkette,
         },
@@ -3839,6 +3858,133 @@ fn plane_from(origin: &str, name: &str, dto: &KonstruktionsebeneDto) -> Result<P
             EbenenGroesseDto::Erweitert => PlaneSize::Extended,
         },
     })
+}
+
+/// Pfad einer Ebene oder eines Punkts entlang Pfad.
+fn path_to(path: &PathRef) -> PfadDto {
+    match path {
+        PathRef::Edges(edges) => PfadDto::Kanten {
+            kanten: edges.iter().map(axis_edge_to).collect(),
+        },
+        PathRef::Axis(a) => PfadDto::Achse {
+            achse: axis_ref_to(a),
+        },
+    }
+}
+
+fn path_from(origin: &str, name: &str, d: &PfadDto) -> Result<PathRef> {
+    Ok(match d {
+        PfadDto::Kanten { kanten } => {
+            check_len(origin, &|| tr!("proj-l-path-edges"), kanten.len())?;
+            PathRef::Edges(
+                kanten
+                    .iter()
+                    .map(|k| axis_edge_from(origin, name, k))
+                    .collect::<Result<Vec<_>>>()?,
+            )
+        }
+        PfadDto::Achse { achse } => PathRef::Axis(axis_ref_from(origin, name, achse)?),
+    })
+}
+
+/// Lage auf dem Pfad (Ebene und Punkt entlang Pfad).
+fn path_extent_to(e: &PathExtent) -> AusdehnungDto {
+    match e {
+        PathExtent::Proportional => AusdehnungDto::Proportional,
+        PathExtent::Absolute => AusdehnungDto::Absolut,
+        PathExtent::ToObject(pt) => AusdehnungDto::BisObjekt {
+            punkt: point_to(pt),
+        },
+    }
+}
+
+fn path_extent_from(origin: &str, name: &str, d: &AusdehnungDto) -> Result<PathExtent> {
+    Ok(match d {
+        AusdehnungDto::Proportional => PathExtent::Proportional,
+        AusdehnungDto::Absolut => PathExtent::Absolute,
+        AusdehnungDto::BisObjekt { punkt } => {
+            PathExtent::ToObject(point_from(origin, name, punkt)?)
+        }
+    })
+}
+
+// ---- Konstruktionspunkte (Format 39) -----------------------------------------------------
+
+fn construction_point_to(p: &PointFeature) -> PunktFeatureDto {
+    match &p.def {
+        PointDef::AtPoint(pt) => PunktFeatureDto::AnScheitelpunkt {
+            punkt: point_to(pt),
+        },
+        PointDef::TwoEdges(a, b) => PunktFeatureDto::DurchZweiKanten {
+            a: axis_ref_to(a),
+            b: axis_ref_to(b),
+        },
+        PointDef::ThreePlanes(planes) => PunktFeatureDto::DurchDreiEbenen {
+            ebenen: planes.each_ref().map(base_to),
+        },
+        PointDef::Center(c) => PunktFeatureDto::Mittelpunkt {
+            mitte: match c {
+                CenterRef::Edge(e) => PunktMitteDto::Kante { kante: edge_to(e) },
+                CenterRef::SketchCurve { sketch, curve } => PunktMitteDto::Skizzenkurve {
+                    skizze: sketch.0,
+                    kurve: curve.index(),
+                },
+                CenterRef::Face(f) => PunktMitteDto::Flaeche {
+                    flaeche: face_to(f),
+                },
+            },
+        },
+        PointDef::EdgePlane(a, b) => PunktFeatureDto::KanteUndEbene {
+            kante: axis_ref_to(a),
+            ebene: base_to(b),
+        },
+        PointDef::AlongPath { path, mode, value } => PunktFeatureDto::EntlangPfad {
+            pfad: path_to(path),
+            ausdehnung: path_extent_to(mode),
+            wert: *value,
+        },
+    }
+}
+
+fn construction_point_from(origin: &str, name: &str, d: &PunktFeatureDto) -> Result<PointFeature> {
+    let def = match d {
+        PunktFeatureDto::AnScheitelpunkt { punkt } => {
+            PointDef::AtPoint(point_from(origin, name, punkt)?)
+        }
+        PunktFeatureDto::DurchZweiKanten { a, b } => PointDef::TwoEdges(
+            axis_ref_from(origin, name, a)?,
+            axis_ref_from(origin, name, b)?,
+        ),
+        PunktFeatureDto::DurchDreiEbenen { ebenen: [a, b, c] } => PointDef::ThreePlanes([
+            base_from(origin, name, a)?,
+            base_from(origin, name, b)?,
+            base_from(origin, name, c)?,
+        ]),
+        PunktFeatureDto::Mittelpunkt { mitte } => PointDef::Center(match mitte {
+            PunktMitteDto::Kante { kante } => CenterRef::Edge(edge_from(origin, name, kante)?),
+            PunktMitteDto::Skizzenkurve { skizze, kurve } => CenterRef::SketchCurve {
+                sketch: FeatureId(*skizze),
+                curve: CurveId::from_index(sketch_index(origin, name, *kurve)?),
+            },
+            PunktMitteDto::Flaeche { flaeche } => {
+                CenterRef::Face(face_from(origin, name, flaeche)?)
+            }
+        }),
+        PunktFeatureDto::KanteUndEbene { kante, ebene } => PointDef::EdgePlane(
+            axis_ref_from(origin, name, kante)?,
+            base_from(origin, name, ebene)?,
+        ),
+        PunktFeatureDto::EntlangPfad {
+            pfad,
+            ausdehnung,
+            wert,
+        } => PointDef::AlongPath {
+            path: path_from(origin, name, pfad)?,
+            mode: path_extent_from(origin, name, ausdehnung)?,
+            value: num(origin, &|| field_label(name, tr!("proj-l-position")), *wert)?,
+        },
+    };
+    Ok(PointFeature { def })
 }
 
 fn art_to(a: &BlendArt) -> BlendArtDto {
@@ -4081,6 +4227,9 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
         },
         KindDto::Konstruktionsebene(p) => FeatureKind::Plane(plane_from(origin, name, p)?),
         KindDto::Konstruktionsachse(a) => FeatureKind::Axis(axis_from(origin, name, a)?),
+        KindDto::Konstruktionspunkt(p) => {
+            FeatureKind::Point(construction_point_from(origin, name, p)?)
+        }
         KindDto::Leinwand(c) => FeatureKind::Canvas(canvas_from(origin, name, c)?),
         KindDto::PluginKoerper(p) => {
             FeatureKind::PluginBody(Box::new(plugin_body_from(origin, name, p)?))
@@ -5411,7 +5560,7 @@ fn selection_sets_from(origin: &str, file: &VersionFile) -> Result<SelectionSets
     Ok(out)
 }
 
-/// Liest die Ansichten (ab Format 39). Prüfung: Anzahl, je Ansicht Kennung (≥ 1, nicht doppelt),
+/// Liest die Ansichten (ab Format 40). Prüfung: Anzahl, je Ansicht Kennung (≥ 1, nicht doppelt),
 /// Name (nicht leer, nicht zu lang, nicht doppelt), Kamera (endlich, Abstand > 0, Drehung von
 /// Länge 1), Home und „Vorne“ (orthonormal), zuletzt der Zähler (fehlt er, größte Kennung + 1).
 fn views_from(origin: &str, file: &VersionFile) -> Result<NamedViews> {
@@ -6929,6 +7078,37 @@ fn has_plane_38_data(file: &VersionFile) -> bool {
         })
 }
 
+/// Steht in der Datei ein Konstruktionspunkt oder ein Bezug darauf in einer Ebene oder Achse
+/// (Gegenstück zu [`needs_format_39`])? Eingezogene Punkte zählen nicht: Den Verweis gibt es als
+/// Platzhalter seit Format 20.
+fn has_point_39_data(file: &VersionFile) -> bool {
+    let point = |p: &PunktDto| matches!(p, PunktDto::Konstruktionspunkt { .. });
+    file.features.iter().any(|f| match &f.art {
+        KindDto::Konstruktionspunkt(_) => true,
+        KindDto::Konstruktionsebene(p) => match &p.art {
+            PlaneFeatureDto::Versatz { bis, .. } => bis.as_ref().is_some_and(point),
+            PlaneFeatureDto::DreiPunkte { punkte } => punkte.iter().any(point),
+            PlaneFeatureDto::Lotrecht { bezug, .. } => bezug.as_ref().is_some_and(point),
+            PlaneFeatureDto::EntlangPfad { ausdehnung, .. } => {
+                matches!(ausdehnung, AusdehnungDto::BisObjekt { punkt } if point(punkt))
+            }
+            PlaneFeatureDto::Winkel { .. }
+            | PlaneFeatureDto::Mitte { .. }
+            | PlaneFeatureDto::Tangential { .. }
+            | PlaneFeatureDto::ZweiKanten { .. } => false,
+        },
+        KindDto::Konstruktionsachse(a) => match a.as_ref() {
+            AxisFeatureDto::ZweiPunkte { punkte } => punkte.iter().any(point),
+            AxisFeatureDto::SenkrechtZurFlaeche { punkt, .. } => point(punkt),
+            AxisFeatureDto::Rotationsflaeche { .. }
+            | AxisFeatureDto::SenkrechtAnPunkt { .. }
+            | AxisFeatureDto::ZweiEbenen { .. }
+            | AxisFeatureDto::Kante { .. } => false,
+        },
+        _ => false,
+    })
+}
+
 /// Steht in der Datei eine Konstruktionsachse oder ein Bezug darauf (Format 36)?
 fn has_axis_data(file: &VersionFile) -> bool {
     let axis = |a: &AchseDto| matches!(a, AchseDto::Konstruktionsachse { .. });
@@ -7355,13 +7535,13 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
             ),
         ));
     }
-    if file.format < 39 && file.benannte_ansichten.is_some() {
+    if file.format < 40 && file.benannte_ansichten.is_some() {
         return Err(ProjectError::corrupt(
             origin,
             tr!(
                 "proj-since-format",
                 what = tr!("proj-feat-named-views"),
-                format = "39"
+                format = "40"
             ),
         ));
     }
@@ -7460,6 +7640,17 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
                 "proj-since-format",
                 what = tr!("proj-l-extrude-options"),
                 format = "35"
+            ),
+        ));
+    }
+    // Konstruktionspunkte und Bezüge darauf (Ebene, Achse) in einer Datei vor Format 39 ebenso.
+    if file.format < 39 && has_point_39_data(&file) {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-l-construction-points"),
+                format = "39"
             ),
         ));
     }

@@ -110,8 +110,10 @@ mod format_36_axes;
 mod format_37_selection_sets;
 #[path = "format_38_planes.rs"]
 mod format_38_planes;
-#[path = "format_39_named_views.rs"]
-mod format_39_named_views;
+#[path = "format_39_points.rs"]
+mod format_39_points;
+#[path = "format_40_named_views.rs"]
+mod format_40_named_views;
 #[path = "format_voll.rs"]
 mod format_voll;
 #[path = "fsutil.rs"]

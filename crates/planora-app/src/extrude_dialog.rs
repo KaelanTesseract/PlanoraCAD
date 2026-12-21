@@ -350,6 +350,7 @@ pub(crate) const NOTHING: PickFilter = PickFilter {
     sketch_points: false,
     sketch_curves: false,
     axes: false,
+    points: false,
 };
 
 /// Was ein Klick bei Skizzenprofilen außerhalb der Profile trifft: ebene Flächen und
@@ -358,6 +359,7 @@ pub const PROFILE_EXTRA: PickFilter = PickFilter {
     faces: true,
     sketch_curves: true,
     axes: false,
+    points: false,
     ..NOTHING
 };
 
@@ -1231,6 +1233,7 @@ impl ExtrudeForm {
             (ActiveField::Profiles, ProfileInput::Curves(_)) => Some(PickFilter {
                 sketch_curves: true,
                 axes: false,
+                points: false,
                 ..NOTHING
             }),
             (ActiveField::StartObject, _) => Some(PickFilter::BASES),

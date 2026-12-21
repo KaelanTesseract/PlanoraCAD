@@ -102,7 +102,7 @@ fn with_sets() -> (Document, FeatureId) {
 
 #[test]
 fn sets_need_format_37() {
-    assert_eq!(FORMAT_VERSION, 39);
+    assert_eq!(FORMAT_VERSION, 40);
     let (d, _) = with_sets();
     let snap = d.snapshot();
     assert_eq!(required_format(&snap), 37);
@@ -165,13 +165,13 @@ fn file_without_sets_is_bytewise_unchanged() {
 
 #[test]
 fn old_program_rejects_37() {
-    // Ein Programm mit Format 36 lehnt die Datei ab; hier: eine Datei aus der Zukunft (40).
+    // Ein Programm mit Format 36 lehnt die Datei ab; hier: eine Datei aus der Zukunft (41).
     let (d, _) = with_sets();
     let mut v = value(&encode_version(&d.snapshot()).unwrap());
-    v["format"] = 40.into();
+    v["format"] = 41.into();
     assert!(matches!(
         load_err(&v),
-        ProjectError::TooNew { found: 40, .. }
+        ProjectError::TooNew { found: 41, .. }
     ));
     // Eine Datei mit Sätzen, aber älterer Formatnummer, ist beschädigt.
     v["format"] = 36.into();

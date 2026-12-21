@@ -57,6 +57,8 @@ pub(crate) struct Computed {
     pub(crate) plane: Option<planora_math::Frame>,
     /// Gerade einer Konstruktionsachse.
     pub(crate) axis: Option<crate::axes::AxisLine>,
+    /// Lage eines Konstruktionspunkts.
+    pub(crate) point: Option<planora_math::DVec3>,
     /// Koordinatensystem des Trägers einer Leinwand.
     pub(crate) canvas: Option<planora_math::Frame>,
     /// Nachgeführter Hinweispunkt der Trägerfläche einer Leinwand.
@@ -210,6 +212,11 @@ pub(crate) fn check_parameters(kind: &FeatureKind) -> Result<(), FeatureError> {
         FeatureKind::Axis(a) => {
             if !a.numbers().iter().all(|v| in_range(*v)) {
                 return out(tr!("feature-what-axis"));
+            }
+        }
+        FeatureKind::Point(p) => {
+            if !p.numbers().iter().all(|v| in_range(*v)) {
+                return out(tr!("feature-what-point"));
             }
         }
         FeatureKind::MeshBody {
@@ -627,6 +634,17 @@ fn compute_unchecked(
             let line = crate::axes::compute_axis(doc, af, &solids, &kernel.tolerance)?;
             Ok(Computed {
                 axis: Some(line),
+                ..Computed::default()
+            })
+        }
+        FeatureKind::Point(pf) => {
+            for dep in pf.dependencies() {
+                ensure_not_mesh(doc, dep)?;
+            }
+            let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
+            let pos = crate::points::compute_point(doc, pf, &solids, &kernel.tolerance)?;
+            Ok(Computed {
+                point: Some(pos),
                 ..Computed::default()
             })
         }

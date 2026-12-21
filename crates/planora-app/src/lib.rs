@@ -84,6 +84,7 @@ pub mod measure_overlay;
 pub mod measure_target;
 pub mod measure_topo;
 pub mod mesh_body;
+pub(crate) mod method_fields;
 pub mod min_radius_cache;
 pub mod min_radius_dialog;
 pub mod msg;
@@ -116,6 +117,8 @@ pub mod plugin_status;
 pub mod plugin_tree;
 pub mod plugin_watch;
 pub mod plugins;
+pub mod point_dialog;
+pub mod point_info;
 pub mod profile_pick;
 pub mod profile_pick_ui;
 pub mod project_actions;
@@ -305,6 +308,14 @@ pub mod testing {
         let mut out = Vec::new();
         let view = crate::viewport::stroke_view(state.camera(), rect, 1.0);
         crate::sketch_view::construction_axis_strokes(state, &view, &mut out);
+        out
+    }
+
+    /// GPU-Linien der Konstruktionspunkte im Viewport `rect` bei 1 Pixel je Punkt.
+    pub fn point_strokes(state: &crate::state::AppState, rect: egui::Rect) -> Vec<StrokeVertex> {
+        let mut out = Vec::new();
+        let view = crate::viewport::stroke_view(state.camera(), rect, 1.0);
+        crate::sketch_view::construction_point_strokes(state, state.camera(), &view, &mut out);
         out
     }
 

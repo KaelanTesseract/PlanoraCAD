@@ -107,7 +107,7 @@ fn name_key(name: &str) -> String {
 }
 
 impl NamedViews {
-    /// Nichts gespeichert (dann braucht die Datei kein Format 39; der Zähler allein zählt nicht).
+    /// Nichts gespeichert (dann braucht die Datei kein Format 40; der Zähler allein zählt nicht).
     pub fn is_default(&self) -> bool {
         self.home.is_none() && self.front_frame.is_none() && self.user.is_empty()
     }

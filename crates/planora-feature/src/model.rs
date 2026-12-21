@@ -152,9 +152,9 @@ pub enum PlaneId {
 /// Achsen des Ursprungs.
 pub type AxisId = crate::planes::StdAxis;
 
-/// Konstruktionspunkt als Quelle: das Feature des Punkts. Konstruktionspunkte als eigene
-/// Features gibt es noch nicht; ein solcher Verweis ist darum immer ein verlorener Bezug
-/// (Platzhalter, damit Format 20 die Art schon kennt).
+/// Konstruktionspunkt als Quelle: das Feature des Punkts (TP 7 E2). Ein loser Verweis: Nur ein
+/// berechneter Punkt vor der Skizze gilt; gelöscht, dahinter oder fehlerhaft ist der Bezug
+/// verloren (Warnung, die Kurve bleibt). Format 20 kennt die Art schon.
 pub type PointRefId = FeatureId;
 
 /// Was „3D-Geometrie einbeziehen“ einzieht (Skizzen 10, Spec 5).
@@ -170,7 +170,7 @@ pub enum IncludeRef {
     Plane(PlaneId),
     /// Eine Achse des Ursprungs als Linie (Länge wie bei der Ebene).
     Axis(AxisId),
-    /// Ein Konstruktionspunkt (Platzhalter, siehe [`PointRefId`]).
+    /// Ein Konstruktionspunkt (ein Punkt, siehe [`PointRefId`]).
     ConstructionPoint(PointRefId),
     /// Der Ursprung (ein Punkt).
     Origin,
@@ -270,6 +270,33 @@ impl CopySource {
             CopySource::OnSurface(p) => p.loose_origins(),
             CopySource::Intersection(p) => p.loose_origins(),
             CopySource::SpunProfile(p) => p.loose_origins(),
+        }
+    }
+
+    /// Konstruktionspunkte der Herkunft (Einbeziehen, „Auf Fläche projizieren“, Schnittkurve,
+    /// Drehprofil). Sie sind schwache Bezüge ([`FeatureKind::weak_dependencies`]), stehen aber
+    /// nicht in [`CopySource::origins`]: Das hielte alte Dateien mit dem früheren Platzhalter
+    /// (Format 20) nicht mehr bytegleich (`has_lost_source`).
+    pub fn construction_points(&self) -> Vec<FeatureId> {
+        use crate::surface_project::CurveSource;
+        let points = |sources: &[CurveSource]| -> Vec<FeatureId> {
+            sources
+                .iter()
+                .filter_map(|s| match s {
+                    CurveSource::ConstructionPoint(id) => Some(*id),
+                    _ => None,
+                })
+                .collect()
+        };
+        match self {
+            CopySource::Include(IncludeRef::ConstructionPoint(id)) => vec![*id],
+            CopySource::OnSurface(p) => points(&p.sources),
+            CopySource::Intersection(p) => points(&p.curves),
+            CopySource::SpunProfile(p) => match &p.selection {
+                crate::spun_profile::SpunSelection::Elements(items) => points(items),
+                crate::spun_profile::SpunSelection::Bodies(_) => Vec::new(),
+            },
+            _ => Vec::new(),
         }
     }
 
@@ -625,6 +652,8 @@ pub enum FeatureKind {
     Plane(crate::planes::PlaneFeature),
     /// Konstruktionsachse (TP 5c): erzeugt keinen Körper, nur eine Gerade.
     Axis(crate::axes::AxisFeature),
+    /// Konstruktionspunkt (TP 7 E2): erzeugt keinen Körper, nur einen Punkt.
+    Point(crate::points::PointFeature),
     /// Leinwand (Skizzen 9): Bild als Zeichenhilfe auf einem Träger; erzeugt keinen Körper.
     Canvas(crate::canvas::CanvasFeature),
     /// Körper eines Plug-ins (Etappe 6): Bauanleitung, Besitzer und Nutzer-Überschreibungen;
@@ -650,6 +679,7 @@ impl FeatureKind {
             FeatureKind::StepBody { .. } => tr!("feature-label-step"),
             FeatureKind::Plane(_) => tr!("feature-label-plane"),
             FeatureKind::Axis(_) => tr!("feature-label-axis"),
+            FeatureKind::Point(_) => tr!("feature-label-point"),
             FeatureKind::Canvas(_) => tr!("feature-label-canvas"),
             FeatureKind::PluginBody(_) => tr!("feature-label-plugin-body"),
         }
@@ -715,6 +745,7 @@ impl FeatureKind {
             }
             FeatureKind::Plane(p) => p.dependencies(),
             FeatureKind::Axis(a) => a.dependencies(),
+            FeatureKind::Point(p) => p.dependencies(),
             FeatureKind::Canvas(c) => c.dependencies(),
         };
         deps.sort();
@@ -726,13 +757,22 @@ impl FeatureKind {
     /// (Projektion, Schnitt, Silhouette, einbezogene 3D-Geometrie, „Auf Fläche projizieren“,
     /// Schnittkurve), aufsteigend sortiert, ohne Doppelte; sonst leer. Fehlt die Quelle, steht sie
     /// hinter dem Feature, ist sie unterdrückt oder fehlerhaft, ist der Bezug verloren (Warnung,
-    /// die Kurve bleibt stehen), kein Fehler. Die losen Verweise ([`CopySource::loose_origins`])
+    /// die Kurve bleibt stehen), kein Fehler. Dazu die Konstruktionspunkte der Herkunft
+    /// ([`CopySource::construction_points`]); die Quellskizzen ([`CopySource::loose_origins`])
     /// gehören nicht dazu.
     pub fn weak_dependencies(&self) -> Vec<FeatureId> {
         let FeatureKind::Sketch(s) = self else {
             return Vec::new();
         };
-        let mut deps: Vec<FeatureId> = s.copies.iter().flat_map(|c| c.source.origins()).collect();
+        let mut deps: Vec<FeatureId> = s
+            .copies
+            .iter()
+            .flat_map(|c| {
+                let mut d = c.source.origins();
+                d.extend(c.source.construction_points());
+                d
+            })
+            .collect();
         deps.sort();
         deps.dedup();
         deps
@@ -769,6 +809,7 @@ impl FeatureKind {
             | FeatureKind::PluginBody(_)
             | FeatureKind::Plane(_)
             | FeatureKind::Axis(_)
+            | FeatureKind::Point(_)
             | FeatureKind::Canvas(_) => Vec::new(),
         }
     }
@@ -902,6 +943,8 @@ pub(crate) struct FeatureResult {
     pub(crate) plane: Option<Frame>,
     /// Gerade einer Konstruktionsachse (siehe [`Document::axis_line`]).
     pub(crate) axis: Option<crate::axes::AxisLine>,
+    /// Lage eines Konstruktionspunkts (siehe [`Document::point_pos`]).
+    pub(crate) point: Option<DVec3>,
     /// Koordinatensystem des Trägers einer Leinwand (siehe [`Document::canvas_frame`]); bei
     /// verlorener Fläche die letzte Lage.
     pub(crate) canvas: Option<Frame>,

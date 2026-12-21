@@ -895,6 +895,7 @@ impl RevolveForm {
             // TP 5c, Befund A).
             (RevolveField::Profiles, _) => Some(PickFilter {
                 axes: true,
+                points: false,
                 ..PickFilter::FACES
             }),
             (RevolveField::Axis, _) => Some(PickFilter {
@@ -902,6 +903,7 @@ impl RevolveForm {
                 faces: true,
                 sketch_curves: true,
                 axes: true,
+                points: false,
                 ..NOTHING
             }),
             (RevolveField::Target(_), _) => Some(PickFilter {
@@ -1104,6 +1106,7 @@ impl RevolveForm {
         let extra = PickFilter {
             faces: true,
             axes: true,
+            points: false,
             ..NOTHING
         };
         profile_pick_ui::publish(
