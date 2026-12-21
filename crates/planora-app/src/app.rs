@@ -3008,8 +3008,7 @@ pub fn open_blend(ws: &mut Workspace, chamfer: bool) {
     if tab.state.try_close_sketch().is_ok() {
         // Nur ein Fenster wählt in der Ansicht: ein offenes Ebenen-Fenster schließt, ebenso
         // der Wahlmodus „Skizzenebene neu festlegen“.
-        tab.construct_dialog = None;
-        tab.ucs_dialog = None;
+        tab.close_construct_dialog();
         tab.dxf_dialog = None;
         tab.svg_dialog = None;
         tab.canvas_dialog = None;
@@ -4120,8 +4119,7 @@ impl eframe::App for PlanoraApp {
         if tab.state.sketch_session.is_some() {
             tab.feature_dialog = None;
             tab.blend_dialog = None;
-            tab.construct_dialog = None;
-            tab.ucs_dialog = None;
+            tab.close_construct_dialog();
             // Beim Schreiben einer STEP-Datei oder Zeichnung bleibt das Fenster, damit nichts ohne
             // Meldung endet.
             if tab

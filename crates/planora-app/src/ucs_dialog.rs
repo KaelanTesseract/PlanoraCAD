@@ -19,11 +19,12 @@ use crate::msg::Msg;
 use crate::plane_dialog::{
     PlaneClick, PlanePick, SlotKind, SlotValue, convert_raw, describe, extra_choice, solids,
 };
-use crate::snap_pick::{SNAP_FILTER, SnapPick, builds_on_earlier, snap_candidates};
+use crate::snap_pick::{SNAP_FILTER, SnapPick, builds_on_earlier, only_too_late, snap_candidates};
 use crate::state::AppState;
 use planora_feature::planes::PointRef;
 use planora_feature::{
-    DirRef, FeatureId, FeatureKind, FieldKey, Formulas, ParamUnit, SnapRef, UcsFeature, compute_ucs,
+    CurveAt, DirRef, FaceAt, FeatureId, FeatureKind, FieldKey, Formulas, ParamUnit, SnapRef,
+    UcsFeature, compute_ucs,
 };
 use planora_i18n::tr;
 use planora_math::Frame;
@@ -100,17 +101,43 @@ fn number_label(key: FieldKey) -> String {
     }
 }
 
-/// Text des gefüllten Felds „Fangpunkt“.
+/// Text des gefüllten Felds „Fangpunkt“: die Geometrie und, wo sie mehrere bietet, die Stelle.
 fn describe_snap(state: &AppState, snap: &SnapRef) -> String {
-    match snap {
-        SnapRef::Point(p) => describe(state, &SlotValue::Point(p.clone())),
-        SnapRef::Curve { curve, .. } => describe(state, &SlotValue::Edge(curve.clone())),
-        SnapRef::Face { face, .. } => describe(state, &SlotValue::Face(face.clone())),
+    let (what, spot) = match snap {
+        SnapRef::Point(p) => return describe(state, &SlotValue::Point(p.clone())),
+        SnapRef::Curve { curve, at } => (
+            describe(state, &SlotValue::Edge(curve.clone())),
+            match at {
+                CurveAt::Start => tr!("ucs-spot-start"),
+                CurveAt::Middle => tr!("ucs-spot-middle"),
+                CurveAt::End => tr!("ucs-spot-end"),
+                CurveAt::Center => tr!("ucs-spot-center"),
+            },
+        ),
+        SnapRef::Face { face, at } => (
+            describe(state, &SlotValue::Face(face.clone())),
+            match at {
+                FaceAt::Center => tr!("ucs-spot-middle"),
+                FaceAt::AxisStart => tr!("ucs-spot-axis-start"),
+                FaceAt::AxisMiddle => tr!("ucs-spot-axis-middle"),
+                FaceAt::AxisEnd => tr!("ucs-spot-axis-end"),
+                FaceAt::OnEdge { at, .. } => match at {
+                    CurveAt::Start => tr!("ucs-spot-edge-start"),
+                    CurveAt::Middle => tr!("ucs-spot-edge-middle"),
+                    CurveAt::End => tr!("ucs-spot-edge-end"),
+                    CurveAt::Center => tr!("ucs-spot-edge-center"),
+                },
+            },
+        ),
         SnapRef::Profile { sketch, .. } => {
             let name = state.document.feature(*sketch).map(|f| f.name.as_str());
-            tr!("ucs-value-profile", name = name.unwrap_or_default())
+            (
+                tr!("ucs-value-profile", name = name.unwrap_or_default()),
+                tr!("ucs-spot-middle"),
+            )
         }
-    }
+    };
+    tr!("ucs-value-spot", what = what, spot = spot)
 }
 
 /// Text eines gefüllten Achsfelds.
@@ -268,6 +295,12 @@ impl UcsDialog {
                 PlaneClick::View(pick) => snap_candidates(state, &pick),
                 PlaneClick::Standard(_) => Vec::new(),
             };
+            if let PlaneClick::View(pick) = click
+                && only_too_late(state, self.editing(), &pick)
+            {
+                self.error = Some(crate::msg!("ucs-later-geometry"));
+                return false;
+            }
             let Ok([hit]) = <[_; 1]>::try_from(hits) else {
                 self.error = Some(crate::msg!("plane-wrong-pick", what = tr!("ucs-pick-snap")));
                 return false;

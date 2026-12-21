@@ -1926,6 +1926,20 @@ pub fn finished_sketch_strokes(state: &AppState, view: &StrokeView, out: &mut Ve
                 .collect();
             push_fill(out, view, &triangles, stroke_rgba(col.profile_fill_hover));
         }
+        // Ebenso das Profil, dessen Mitte der Fangpunkt eines BKS wird (TP 7 E3).
+        if let Some(h) = active_snap(state)
+            .and_then(|s| s.profile)
+            .filter(|h| h.sketch == id)
+        {
+            let triangles: Vec<[DVec3; 3]> = state
+                .measure_profiles
+                .get(id, sk)
+                .fill(h.index)
+                .iter()
+                .map(|t| t.map(|p| frame.point(p.x, p.y, 0.0)))
+                .collect();
+            push_fill(out, view, &triangles, stroke_rgba(col.profile_fill_hover));
+        }
         // Projektionen lila wie in Fusion (Skizzen 6), Konstruktion weiter gestrichelt.
         // „Konstruktionsgeometrie anzeigen“ und „Projizierte Geometrie anzeigen“ der Skizze
         // gelten auch fertig (Skizzen 12, Spec 1, **Annahme**). Der Zwischenspeicher hält die

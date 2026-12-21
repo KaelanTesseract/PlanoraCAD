@@ -4769,7 +4769,7 @@ Beim Task 1 war die Fusion-Anbindung nicht erreichbar („unavailable“); **fü
 - **Auswahlsätze** kennen weder BKS noch Kinder (wie Punkte): Sie zählen beim Anlegen als ausgelassen.
 
 ### Fenster und Fangpunkte (Task 5)
-- **Profile sind in der Ansicht nicht als Fangpunkt wählbar:** Das Modell kennt die Mitte eines Skizzenprofils (`SnapRef::Profile`), und ein solches BKS lässt sich bearbeiten. Die normale Auswahl hat aber kein Profil; die Fangwahl bietet nur Punkte, Kanten, Kurven und Flächen an.
+- **Skizzenprofil als Fangpunkt** (Mitte, Fall U12): Punkte, Körperkanten und Skizzenkurven unter dem Zeiger gehen vor, auch eine Kante hinter dem Profil. Gegen eine Körperfläche gewinnt das Profil, wenn sie nicht vor ihm liegt (Regel des Fensters „Messen“; die Profilwahl von „Extrusion“ prüft keine Verdeckung). Rang nicht in Fusion gemessen.
 - **Ecke einer Fläche:** Treffen sich zwei Kanten, gilt die im Umlauf erste (sie bestimmt X). Welche Fusion nimmt, ist nicht gemessen; die andere Richtung gibt die X-Achse der Achsausrichtung.
 - **Strg:** Gehalten wird die Fläche, die beim Drücken unter dem Zeiger liegt, bis zum Loslassen, auch wenn der Zeiger den Körper verlässt. In Fusions Oberfläche nicht geprüft (nur die Hilfe nennt die Taste).
 - **Felder:** Reihenfolge der Felder nicht gegen die Oberfläche von Fusion geprüft (E3.6). Nach dem Klick bleibt „Fangpunkt“ aktiv; die Achsfelder sind freiwillig und werden erst durch Anklicken aktiv.

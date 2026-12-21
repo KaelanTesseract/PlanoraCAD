@@ -477,6 +477,254 @@ fn own_children_and_later_features_are_not_snap_points_when_editing() {
     assert_eq!(d.axis(UcsSlot::ZAxis), None);
 }
 
+/// L-Profil (Skizze auf XY): Mitte des Begrenzungsrechtecks (20,15), Schwerpunkt (15,10).
+fn l_sketch(s: &mut AppState) -> FeatureId {
+    let corners = [
+        (0.0, 0.0),
+        (40.0, 0.0),
+        (40.0, 10.0),
+        (10.0, 10.0),
+        (10.0, 30.0),
+        (0.0, 30.0),
+    ];
+    sketch(s, |k| {
+        let p: Vec<PointId> = corners
+            .iter()
+            .map(|&(x, y)| k.add_point(x, y).unwrap())
+            .collect();
+        for i in 0..p.len() {
+            k.add_line(p[i], p[(i + 1) % p.len()]).unwrap();
+        }
+    })
+    .0
+}
+
+/// Schaltet das Auge des Features `id` um.
+fn toggle(s: &mut AppState, id: FeatureId) {
+    s.selected_feature = Some(id);
+    assert!(s.toggle_selected_visibility());
+    s.selected_feature = None;
+}
+
+fn is_profile(hit: &SnapHit, of: FeatureId) -> bool {
+    matches!(&hit.snap, SnapRef::Profile { sketch, .. } if *sketch == of)
+}
+
+#[test]
+fn a_profile_gives_the_center_of_its_bounding_box() {
+    let mut s = AppState::new();
+    let l = l_sketch(&mut s);
+    let hit = at(&s, v(5.0, 5.0, 0.0)).expect("Profil");
+    assert!(is_profile(&hit, l), "{hit:?}");
+    assert!(near(hit.pos, v(20.0, 15.0, 0.0)), "{hit:?}");
+    // Gerechnet wird nur beim Betreten des Profils.
+    let before = s.snap_computed();
+    for x in 0..5 {
+        assert!(at(&s, v(4.0 + 0.2 * f64::from(x), 5.0, 0.0)).is_some());
+    }
+    assert_eq!(s.snap_computed(), before);
+    // Zeiger auf der Kurve oder einem Eckpunkt: Sie gewinnen gegen das Profil.
+    let hit = at(&s, v(21.0, 0.0, 0.0)).expect("Kurve");
+    assert!(matches!(hit.snap, SnapRef::Curve { .. }), "{hit:?}");
+    assert!(near(hit.pos, v(20.0, 0.0, 0.0)));
+    let hit = at(&s, v(40.0, 0.0, 0.0)).expect("Punkt");
+    assert!(matches!(hit.snap, SnapRef::Point(_)), "{hit:?}");
+    // Außerhalb des L, aber im Begrenzungsrechteck: nichts.
+    assert_eq!(at(&s, v(25.0, 20.0, 0.0)), None);
+    // Eine ausgeblendete Skizze hat keine Fangpunkte.
+    toggle(&mut s, l);
+    assert_eq!(at(&s, v(5.0, 5.0, 0.0)), None);
+}
+
+#[test]
+fn a_profile_wins_against_a_face_only_when_it_is_not_hidden() {
+    let mut s = box_state();
+    let l = l_sketch(&mut s);
+    // Von oben verdeckt der Quader die Skizze an seiner Unterseite.
+    let hit = at(&s, v(5.0, 5.0, 20.0)).expect("Deckfläche");
+    assert!(matches!(hit.snap, SnapRef::Face { .. }), "{hit:?}");
+    // Von unten liegt das Profil in der Ebene der Unterseite: Es gewinnt.
+    s.camera.pitch = -0.6;
+    let hit = at(&s, v(5.0, 5.0, 0.0)).expect("Profil");
+    assert!(is_profile(&hit, l), "{hit:?}");
+}
+
+#[test]
+fn the_profile_of_a_later_sketch_is_not_a_snap_point_when_editing() {
+    let mut s = AppState::new();
+    let early = l_sketch(&mut s);
+    let own = ucs_at(&mut s, SnapRef::Point(PointRef::Origin));
+    let late = l_sketch(&mut s);
+    let p = v(5.0, 5.0, 0.0);
+    toggle(&mut s, early);
+    assert!(is_profile(&at(&s, p).expect("ohne Bearbeiten"), late));
+    let mut d = UcsDialog::edit(&s, own).unwrap();
+    let _ = d.sync(&mut s);
+    assert_eq!(at(&s, p), None, "nur das spätere Profil");
+    // Es steht dem früheren an derselben Stelle auch nicht im Weg.
+    toggle(&mut s, early);
+    assert!(is_profile(&at(&s, p).expect("früheres Profil"), early));
+}
+
+#[test]
+fn a_clicked_profile_is_stored_and_edited() {
+    let mut w = scene();
+    let s = &mut w.active_tab_mut().state;
+    let l = l_sketch(s);
+    w.observe_history(false);
+    let before = undo_len(&w);
+    app::open_ucs(&mut w);
+    let tab = w.active_tab_mut();
+    let mut d = tab.ucs_dialog.take().unwrap();
+    let s = &mut tab.state;
+    let _ = d.sync(s);
+    let c = ctx();
+    let none = Modifiers::default();
+    // Neben dem Quader.
+    let p = screen(s, v(35.0, 5.0, 0.0));
+    let p = pos2(p.x, p.y);
+    view(&c, s, vec![Event::PointerMoved(p)], none);
+    view(&c, s, vec![], none);
+    let pick = s.snap_pick.as_ref().unwrap();
+    assert_eq!(pick.hits.len(), 1);
+    assert_eq!(
+        pick.profile.map(|h| (h.sketch, h.index)),
+        Some((l, 0)),
+        "hervorgehoben"
+    );
+    view(&c, s, vec![button(p, true)], none);
+    view(&c, s, vec![button(p, false)], none);
+    let f = d.sync(s).unwrap();
+    assert!(near(f.origin, v(20.0, 15.0, 0.0)));
+    let id = d.ok(s).unwrap();
+    UcsDialog::finish(s);
+    w.observe_history(false);
+    assert_eq!(undo_len(&w), before + 1);
+    // Datei schreiben und lesen; Bearbeiten geht vorher wie nachher mit demselben Profil.
+    let s = &mut w.active_tab_mut().state;
+    assert_eq!(UcsDialog::edit(s, id).unwrap().snap(), d.snap());
+    let text = planora_project::encode_version(&s.snapshot()).unwrap();
+    let back = planora_project::decode_version(&text, "x.json").unwrap();
+    let mut back = AppState::from_snapshot(back).unwrap();
+    for s in [s, &mut back] {
+        let f = s.document.ucs_frame(id).expect("berechnet");
+        assert!(near(f.origin, v(20.0, 15.0, 0.0)), "{f:?}");
+        let mut e = UcsDialog::edit(s, id).unwrap();
+        assert!(matches!(e.snap(), Some(SnapRef::Profile { sketch, .. }) if *sketch == l));
+        e.set_text(FieldKey::VersatzX, "5");
+        e.ok(s).unwrap();
+        UcsDialog::finish(s);
+        let f = s.document.ucs_frame(id).unwrap();
+        assert!(near(f.origin, v(25.0, 15.0, 0.0)), "{f:?}");
+    }
+}
+
+#[test]
+fn a_click_on_later_geometry_says_so_and_a_wrong_click_says_that() {
+    let mut s = box_state();
+    let own = ucs_at(&mut s, SnapRef::Point(PointRef::Origin));
+    let later_point = point_on(&mut s, v(20.0, 0.0, 20.0));
+    s.create_box(DVec3::splat(5.0)).unwrap();
+    let mut d = UcsDialog::edit(&s, own).unwrap();
+    let _ = d.sync(&mut s);
+    let later = planora_i18n::tr!("ucs-later-geometry");
+    let top = Pick::Face(flat(&s, 1, DVec3::Z));
+    for pick in [
+        Pick::Point(later_point),
+        Pick::Ucs(own),
+        Pick::UcsPart(own, UcsPart::Origin),
+        top,
+    ] {
+        assert!(!d.take_click(&s, PlaneClick::View(pick)));
+        assert_eq!(d.error(), Some(later.clone()), "{pick:?}");
+    }
+    // Keine Fangpunkte oder mehrere: falsche Auswahl.
+    let own_axis = Pick::UcsPart(own, UcsPart::Axis(StdAxis::X));
+    for click in [
+        PlaneClick::Standard(StandardPlane::XY),
+        PlaneClick::View(own_axis),
+        PlaneClick::View(Pick::Face(flat(&s, 0, DVec3::Z))),
+    ] {
+        assert!(!d.take_click(&s, click));
+        let e = d.error().unwrap();
+        assert!(e != later && e.contains("passt hier nicht"), "{e}");
+    }
+}
+
+#[test]
+fn the_snap_field_names_the_spot() {
+    let mut s = box_state();
+    let l = l_sketch(&mut s);
+    let (disc, _) = sketch(&mut s, |k| {
+        let c = k.add_point(-30.0, 0.0).unwrap();
+        k.add_circle(c, 5.0).unwrap()
+    });
+    s.extrude_sketch(disc, 0, 8.0).unwrap();
+    let top = snap_candidates(&s, &Pick::Face(flat(&s, 0, DVec3::Z)));
+    let line = edge(&s, v(0.0, 0.0, 0.0), v(20.0, 0.0, 0.0));
+    let line = snap_candidates(&s, &line);
+    let wall = surface(&s, 1, |f| matches!(f, Surface::Cylinder { .. }));
+    let wall = snap_candidates(&s, &Pick::Face(wall));
+    let rim = s.bodies[1]
+        .solid
+        .edges
+        .iter()
+        .find(|(_, e)| matches!(e.curve, Curve::Circle { .. }))
+        .map(|(edge, _)| Pick::Edge(planora_render::EdgeRef { body: 1, edge }))
+        .unwrap();
+    let rim = snap_candidates(&s, &rim);
+    s.camera.pitch = -0.6;
+    let profile = at(&s, v(5.0, 5.0, 0.0)).unwrap();
+    assert!(is_profile(&profile, l));
+    let c = ctx();
+    let mut shown = |hit: &SnapHit| -> String {
+        let mut d = UcsDialog::new();
+        assert!(d.take_snap(&s, hit.snap.clone()));
+        let _ = frame(&c, &mut d, &mut s, vec![]);
+        common::join(&frame(&c, &mut d, &mut s, vec![]).1)
+    };
+    let on = |hits: &[SnapHit], want: FaceAtKind| {
+        hits.iter()
+            .find(|h| kind(&h.snap) == Some(want))
+            .cloned()
+            .unwrap_or_else(|| panic!("{want:?}"))
+    };
+    for (hit, want) in [
+        (top[0].clone(), ", Mitte"),
+        (on(&top, FaceAtKind::Edge(CurveAt::Start)), ", Kantenanfang"),
+        (on(&top, FaceAtKind::Edge(CurveAt::Middle)), ", Kantenmitte"),
+        (line[0].clone(), ", Anfang"),
+        (line[1].clone(), ", Mitte"),
+        (line[2].clone(), ", Ende"),
+        (rim[0].clone(), ", Mittelpunkt"),
+        (wall[0].clone(), ", Achsenanfang"),
+        (wall[1].clone(), ", Achsenmitte"),
+        (wall[2].clone(), ", Achsenende"),
+        (profile, ", Mitte"),
+    ] {
+        let text = shown(&hit);
+        assert!(text.contains(want), "{want}: {text}");
+    }
+}
+
+/// Stelle auf einer Fläche, ohne die Kante.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum FaceAtKind {
+    Edge(CurveAt),
+    Other,
+}
+
+fn kind(snap: &SnapRef) -> Option<FaceAtKind> {
+    match snap {
+        SnapRef::Face {
+            at: FaceAt::OnEdge { at, .. },
+            ..
+        } => Some(FaceAtKind::Edge(*at)),
+        SnapRef::Face { .. } => Some(FaceAtKind::Other),
+        _ => None,
+    }
+}
+
 // --- Fenster --------------------------------------------------------------------------------
 
 /// Ein Tab mit einem Quader 20 mm.
@@ -715,6 +963,161 @@ fn every_way_to_cancel_leaves_nothing() {
         w.observe_history(false);
         assert_eq!(undo_len(&w), before, "Weg {way}");
     }
+}
+
+/// Nach dem Schließen ist von der Fangwahl nichts übrig.
+fn assert_released(s: &AppState, way: &str) {
+    assert!(s.snap_pick.is_none(), "{way}: Fangzustand");
+    assert!(s.plane_pick.is_none(), "{way}: Auswahl");
+    assert_eq!(s.construct_editing, None, "{way}");
+    assert_eq!(s.hover, None, "{way}: Hover");
+}
+
+#[test]
+fn every_way_out_of_create_and_edit_leaves_nothing() {
+    for editing in [false, true] {
+        let mut w = scene();
+        let id = create(&mut w);
+        let before = undo_len(&w);
+        let content = w.active_tab().state.snapshot();
+        for way in ["Esc", "Abbrechen", "✕", "Fase", "close_dialogs", "Tab"] {
+            let name = format!("{way}, Bearbeiten: {editing}");
+            if editing {
+                w.active_tab_mut().open_edit(id);
+            } else {
+                app::open_ucs(&mut w);
+            }
+            let tab = w.active_tab_mut();
+            let s = &mut tab.state;
+            let mut d = tab.ucs_dialog.take().expect("Fenster");
+            d.set_active(UcsSlot::Snap);
+            assert!(d.take_snap(s, SnapRef::Point(PointRef::Origin)));
+            d.set_text(FieldKey::VersatzX, "3");
+            let c = ctx();
+            assert!(frame(&c, &mut d, s, vec![]).0);
+            // Etwas unter dem Zeiger: Fangpunkte und Hervorhebung stehen.
+            let p = screen(s, v(11.0, 9.0, 20.0));
+            let none = Modifiers::default();
+            let ev = vec![Event::PointerMoved(pos2(p.x, p.y))];
+            view(&c, s, ev, none);
+            view(&c, s, vec![], none);
+            assert!(s.hover.is_some(), "{name}");
+            assert!(!s.snap_pick.as_ref().unwrap().hits.is_empty(), "{name}");
+            assert_eq!(s.construct_editing, editing.then_some(id), "{name}");
+            let c = ctx();
+            assert!(frame(&c, &mut d, s, vec![]).0);
+            match way {
+                "Esc" => assert!(!frame(&c, &mut d, s, vec![key(Key::Escape)]).0),
+                "Abbrechen" => assert!(!click_text(&c, &mut d, s, "Abbrechen")),
+                "✕" => {
+                    let _ = frame(&c, &mut d, s, vec![]);
+                    let (_, seen) = frame(&c, &mut d, s, vec![]);
+                    let glyph =
+                        planora_app::icons::glyph(planora_app::icons::Icon::Close).to_string();
+                    let x = seen
+                        .iter()
+                        .filter(|t| t.text == glyph)
+                        .min_by(|a, b| a.rect.top().total_cmp(&b.rect.top()))
+                        .expect("✕")
+                        .rect
+                        .center();
+                    let open = click(&c, &mut d, s, x);
+                    assert!(!open || !frame(&c, &mut d, s, vec![]).0, "✕ schließt");
+                }
+                "Fase" => {
+                    tab.ucs_dialog = Some(d);
+                    app::open_blend(&mut w, true);
+                    assert!(w.active_tab().blend_dialog.is_some());
+                }
+                "close_dialogs" => {
+                    tab.ucs_dialog = Some(d);
+                    tab.close_dialogs();
+                }
+                // Das Fenster gehört zu seinem Tab (wie „Konstruktionsgeometrie“): Der neue Tab
+                // weiß nichts davon, zurück ist es noch offen und lässt sich abbrechen.
+                _ => {
+                    tab.ucs_dialog = Some(d);
+                    let old = 0;
+                    let new = w.new_tab();
+                    assert!(w.active_tab().ucs_dialog.is_none());
+                    assert_released(&w.active_tab().state, &name);
+                    w.observe_history(false);
+                    assert_eq!(undo_len(&w), 0, "{name}: neuer Tab");
+                    w.activate(old);
+                    assert_ne!(old, new);
+                    let tab = w.active_tab_mut();
+                    let mut d = tab.ucs_dialog.take().expect("noch offen");
+                    assert!(!frame(&c, &mut d, &mut tab.state, vec![key(Key::Escape)]).0);
+                }
+            }
+            let tab = w.active_tab_mut();
+            assert!(tab.ucs_dialog.is_none(), "{name}");
+            assert_released(&tab.state, &name);
+            tab.blend_dialog = None;
+            tab.settle_edit_marker();
+            assert!(tab.state.edit_marker.is_none(), "{name}");
+            assert!(tab.state.snapshot().same_content(&content), "{name}");
+            w.observe_history(false);
+            assert_eq!(undo_len(&w), before, "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_lost_snap_point_blocks_ok_until_a_new_one_is_picked() {
+    let mut w = scene();
+    let s = &mut w.active_tab_mut().state;
+    let (sk, line) = sketch(s, |k| {
+        let a = k.add_point(-40.0, 0.0).unwrap();
+        let b = k.add_point(-20.0, 0.0).unwrap();
+        k.add_line(a, b).unwrap()
+    });
+    let snap = SnapRef::Curve {
+        curve: AxisEdgeRef::Sketch {
+            sketch: sk,
+            curve: line,
+        },
+        at: CurveAt::Middle,
+    };
+    let id = ucs_at(s, snap);
+    assert!(near(
+        s.document.ucs_frame(id).unwrap().origin,
+        v(-30.0, 0.0, 0.0)
+    ));
+    // Die Linie verschwindet.
+    s.open_sketch(sk).unwrap();
+    s.observe_sketch(false);
+    s.session_sketch_mut()
+        .unwrap()
+        .1
+        .remove_curve(line)
+        .unwrap();
+    s.observe_sketch(false);
+    s.close_sketch();
+    look(s);
+    assert_eq!(s.document.ucs_frame(id), None, "Fehler am Feature");
+    w.observe_history(false);
+    let before = undo_len(&w);
+    let tab = w.active_tab_mut();
+    tab.open_edit(id);
+    let mut d = tab.ucs_dialog.take().expect("lässt sich bearbeiten");
+    let s = &mut tab.state;
+    let c = ctx();
+    let _ = frame(&c, &mut d, s, vec![]);
+    let (_, seen) = frame(&c, &mut d, s, vec![]);
+    let text = common::join(&seen);
+    let reason = planora_i18n::tr!("ucs-error-curve-missing");
+    assert!(text.contains(&reason), "{text}");
+    assert!(click_text(&c, &mut d, s, "OK"), "OK ist gesperrt");
+    assert_eq!(s.document.ucs_frame(id), None);
+    // Neuer Fangpunkt: OK ist ein Schritt, das BKS gilt wieder.
+    let corner = PlaneClick::View(vertex(s, v(20.0, 0.0, 20.0)));
+    assert!(d.take_click(s, corner), "{:?}", d.error());
+    assert!(!click_text(&c, &mut d, s, "OK"), "{:?}", d.error());
+    let f = s.document.ucs_frame(id).expect("gültig");
+    assert!(near(f.origin, v(20.0, 0.0, 20.0)));
+    w.observe_history(false);
+    assert_eq!(undo_len(&w), before + 1);
 }
 
 #[test]

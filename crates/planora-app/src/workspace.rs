@@ -1317,8 +1317,7 @@ impl DocTab {
         self.boolean_dialog = None;
         self.feature_dialog = None;
         self.blend_dialog = None;
-        self.construct_dialog = None;
-        self.ucs_dialog = None;
+        self.close_construct_dialog();
         self.state.plane_pick = None;
         self.state.cancel_pending_pick();
         self.section_dialog = None;

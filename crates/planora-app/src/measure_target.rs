@@ -752,6 +752,36 @@ fn profile_under(
     cursor: Vec2,
     viewport: Vec2,
 ) -> Option<(SketchSource, usize, f64)> {
+    profile_among(state, cursor, viewport, &|_| true)
+}
+
+/// Das vorderste Profil unter dem Zeiger aus den fertigen, sichtbaren Skizzen, die `accept`
+/// zulässt (Skizze und Profilnummer), wenn kein Körper davor liegt; ein Profil in der Ebene einer
+/// Fläche gewinnt (Regel und Spielraum wie [`with_profile`]). Für den Fangpunkt des BKS (TP 7 E3).
+pub(crate) fn visible_profile_under(
+    state: &AppState,
+    cursor: Vec2,
+    viewport: Vec2,
+    accept: &dyn Fn(FeatureId) -> bool,
+) -> Option<(FeatureId, usize)> {
+    let finished = |src| matches!(src, SketchSource::Finished(id) if accept(id));
+    let (src, index, t) = profile_among(state, cursor, viewport, &finished)?;
+    let SketchSource::Finished(sketch) = src else {
+        return None;
+    };
+    let (o, d) = ray(state, cursor, viewport)?;
+    let body = state.body_hit_distance(o, d, state.active_cuts());
+    body.is_none_or(|b| t <= b + depth_tolerance(t))
+        .then_some((sketch, index))
+}
+
+/// Wie [`profile_under`], nur mit den Skizzen, die `accept` zulässt.
+fn profile_among(
+    state: &AppState,
+    cursor: Vec2,
+    viewport: Vec2,
+    accept: &dyn Fn(SketchSource) -> bool,
+) -> Option<(SketchSource, usize, f64)> {
     let (o, d) = ray(state, cursor, viewport)?;
     let open = state.open_sketch_id();
     let finished = state
@@ -765,7 +795,7 @@ fn profile_under(
         });
     let drafted = state.session_sketch().map(|sk| (SketchSource::Open, sk));
     let mut best: Option<(SketchSource, usize, f64)> = None;
-    for (src, sk) in finished.chain(drafted) {
+    for (src, sk) in finished.chain(drafted).filter(|(src, _)| accept(*src)) {
         let frame = sk.frame();
         let Some(t) = ray_plane(o, d, frame) else {
             continue;

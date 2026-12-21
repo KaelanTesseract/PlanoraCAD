@@ -4,6 +4,8 @@
 //! - Ecke, Skizzenpunkt, Konstruktionspunkt, Ursprung eines früheren BKS: der Punkt selbst.
 //! - Kante, Skizzenkurve: Anfang, Mitte, Ende; geschlossener Kreis, geschlossene Ellipse: nur der
 //!   Mittelpunkt.
+//! - Skizzenprofil: die Mitte seines Begrenzungsrechtecks. Punkte, Kanten und Skizzenkurven gehen
+//!   vor; gegen eine Körperfläche gewinnt es, wenn sie nicht vor ihm liegt.
 //! - Ebene Fläche (und Freiform): Flächenmitte und die Punkte ihrer Kanten; Zylinder und Kegel:
 //!   Anfang, Mitte, Ende der Achse; Kugel und Torus: der Mittelpunkt.
 //!
@@ -14,13 +16,13 @@
 //! ein Punkt gezeigt wird, landet das BKS. Gerechnet wird nur für die Geometrie unter dem Zeiger
 //! und nur, wenn sie oder das Dokument sich ändert ([`SnapCache`]).
 
-use crate::plane_dialog::solids;
-use crate::state::{AppState, PICK_VERTEX_PX, PickFilter};
+use crate::plane_dialog::{is_later, solids};
+use crate::state::{AppState, PICK_VERTEX_PX, PickFilter, ProfileHover};
 use glam::Vec2;
 use planora_feature::axes::AxisEdgeRef;
 use planora_feature::planes::PointRef;
 use planora_feature::{
-    CurveAt, EdgeRef, FaceAt, FeatureId, RefCache, SnapRef, UcsFeature, UcsPart,
+    CurveAt, EdgeRef, FaceAt, FeatureId, ProfileSel, RefCache, SnapRef, UcsFeature, UcsPart,
 };
 use planora_kernel::{Edge, Id, Solid, Surface};
 use planora_math::{DVec3, Frame};
@@ -58,6 +60,8 @@ pub struct SnapPick {
     pub held: Option<FaceRef>,
     /// Die Fangpunkte der Geometrie unter dem Zeiger (als Punktsymbole gezeichnet).
     pub hits: Arc<[SnapHit]>,
+    /// Das Profil unter dem Zeiger, dessen Mitte der Fangpunkt ist (hervorgehoben).
+    pub profile: Option<ProfileHover>,
     /// Der Fangpunkt, den ein Klick jetzt nimmt (hervorgehoben).
     pub hover: Option<SnapHit>,
     /// Der letzte Klick, den das Fenster noch nicht abgeholt hat.
@@ -66,10 +70,18 @@ pub struct SnapPick {
     pub preview: Option<Frame>,
 }
 
+/// Was Fangpunkte hat: Geometrie der Auswahl oder ein Skizzenprofil (dafür gibt es kein
+/// [`Pick`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Target {
+    Pick(Pick),
+    Profile(ProfileHover),
+}
+
 /// Wozu die gemerkten Fangpunkte gelten.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Key {
-    pick: Pick,
+    target: Target,
     edits: u64,
     bodies: u64,
     editing: Option<FeatureId>,
@@ -98,31 +110,74 @@ pub(crate) fn builds_on_earlier(
 ) -> bool {
     uf.dependencies()
         .into_iter()
-        .all(|id| !crate::plane_dialog::is_later(state, editing, id))
+        .all(|id| !is_later(state, editing, id))
+}
+
+/// Der Fangpunkt `snap`, wenn er für `editing` wählbar ist und das Feature ihn berechnen kann.
+fn snap_hit<'a>(
+    state: &AppState,
+    editing: Option<FeatureId>,
+    solids: &[&'a Solid],
+    cache: &RefCache<'a>,
+    snap: SnapRef,
+) -> Option<SnapHit> {
+    let uf = UcsFeature::new(snap);
+    if !builds_on_earlier(state, editing, &uf) {
+        return None;
+    }
+    let tol = &state.kernel.tolerance;
+    let frame =
+        planora_feature::snap_frame_cached(&state.document, &uf.snap, solids, tol, cache).ok()?;
+    Some(SnapHit {
+        snap: uf.snap,
+        pos: frame.origin,
+    })
+}
+
+/// Der Fangpunkt eines Skizzenprofils: die Mitte.
+fn profile_candidate(state: &AppState, p: ProfileHover) -> Option<SnapHit> {
+    let sk = state.document.sketch_of(p.sketch)?;
+    let profiles = state.measure_profiles.get(p.sketch, sk);
+    let snap = SnapRef::Profile {
+        sketch: p.sketch,
+        profile: ProfileSel::Refs(vec![profiles.refs.get(p.index)?.clone()]),
+    };
+    // Ein Profil liest keine Körper.
+    snap_hit(state, state.construct_editing, &[], &RefCache::new(), snap)
+}
+
+/// Hätte `pick` Fangpunkte, wenn es im Verlauf vor `editing` läge? Dann ist es die eigene oder
+/// spätere Geometrie, keine falsche Auswahl.
+pub(crate) fn only_too_late(state: &AppState, editing: Option<FeatureId>, pick: &Pick) -> bool {
+    let id = match *pick {
+        Pick::Point(id) | Pick::Ucs(id) | Pick::UcsPart(id, UcsPart::Origin) => Some(id),
+        Pick::SketchPoint { sketch, .. } | Pick::SketchCurve { sketch, .. } => Some(sketch),
+        _ => None,
+    };
+    match id {
+        // Auch wenn es beim Bearbeiten (Marker davor) gerade nicht berechnet ist.
+        Some(id) => is_later(state, editing, id),
+        None => {
+            editing.is_some()
+                && candidates(state, editing, pick).is_empty()
+                && !candidates(state, None, pick).is_empty()
+        }
+    }
 }
 
 /// Die Fangpunkte der Geometrie `pick` in der Reihenfolge der Moduldoku, jede Stelle einmal (bei
 /// Flächen gilt an einer Ecke die im Umlauf erste Kante). Leer für alles, was keine hat, und beim
 /// Bearbeiten ([`AppState::construct_editing`]) für Geometrie, die nicht davor liegt.
 pub fn snap_candidates(state: &AppState, pick: &Pick) -> Vec<SnapHit> {
+    candidates(state, state.construct_editing, pick)
+}
+
+/// [`snap_candidates`] für das bearbeitete Feature `editing` (`None`: alles ist wählbar).
+fn candidates(state: &AppState, editing: Option<FeatureId>, pick: &Pick) -> Vec<SnapHit> {
     let tol = &state.kernel.tolerance;
     let all = solids(state);
-    let editing = state.construct_editing;
     let cache = RefCache::new();
-    // Ein Fangpunkt zählt, wenn er wählbar ist und das Feature ihn berechnen kann.
-    let hit = |snap: SnapRef| -> Option<SnapHit> {
-        let uf = UcsFeature::new(snap);
-        if !builds_on_earlier(state, editing, &uf) {
-            return None;
-        }
-        let frame =
-            planora_feature::snap_frame_cached(&state.document, &uf.snap, &all, tol, &cache)
-                .ok()?;
-        Some(SnapHit {
-            snap: uf.snap,
-            pos: frame.origin,
-        })
-    };
+    let hit = |snap: SnapRef| snap_hit(state, editing, &all, &cache, snap);
     // Kurve: Hat sie einen Mittelpunkt (nur geschlossene Kreise und Ellipsen), nur ihn.
     let on_curve = |make: &dyn Fn(CurveAt) -> SnapRef| -> Vec<SnapHit> {
         match hit(make(CurveAt::Center)) {
@@ -219,9 +274,9 @@ pub fn snap_candidates(state: &AppState, pick: &Pick) -> Vec<SnapHit> {
 
 /// Wie [`snap_candidates`], solange sich weder die Geometrie noch das Dokument ändert, aus dem
 /// Speicher.
-fn cached(state: &AppState, pick: Pick) -> Arc<[SnapHit]> {
+fn cached(state: &AppState, target: Target) -> Arc<[SnapHit]> {
     let key = Key {
-        pick,
+        target,
         edits: state.document.edit_count(),
         bodies: state.bodies_revision,
         editing: state.construct_editing,
@@ -232,7 +287,10 @@ fn cached(state: &AppState, pick: Pick) -> Arc<[SnapHit]> {
     {
         return Arc::clone(hits);
     }
-    let hits: Arc<[SnapHit]> = snap_candidates(state, &pick).into();
+    let hits: Arc<[SnapHit]> = match target {
+        Target::Pick(pick) => snap_candidates(state, &pick).into(),
+        Target::Profile(p) => profile_candidate(state, p).into_iter().collect(),
+    };
     cache.computed.set(cache.computed.get() + 1);
     *cache.entry.borrow_mut() = Some((key, Arc::clone(&hits)));
     hits
@@ -241,10 +299,25 @@ fn cached(state: &AppState, pick: Pick) -> Arc<[SnapHit]> {
 /// Die Geometrie unter dem Zeiger mit ihren Fangpunkten. Ein Punkt, ein BKS oder eine Skizze ohne
 /// Fangpunkt (beim Bearbeiten: später im Verlauf) steht nicht im Weg, was dahinter liegt, zählt;
 /// Körper verdecken wie sonst.
-fn hovered(state: &AppState, pointer: Vec2, viewport: Vec2) -> Option<(Pick, Arc<[SnapHit]>)> {
+fn hovered(state: &AppState, pointer: Vec2, viewport: Vec2) -> Option<(Target, Arc<[SnapHit]>)> {
     let mut filter = SNAP_FILTER;
     loop {
-        let pick = state.pick_with(pointer, viewport, filter)?;
+        let pick = state.pick_with(pointer, viewport, filter);
+        // Nur eine Fläche oder eine leere Stelle weicht einem Profil. Skizzen, die beim Bearbeiten
+        // nicht wählbar sind, stehen einem Profil dahinter nicht im Weg.
+        if matches!(pick, None | Some(Pick::Face(_))) {
+            let earlier = |id| !is_later(state, state.construct_editing, id);
+            let profile =
+                crate::measure_target::visible_profile_under(state, pointer, viewport, &earlier);
+            if let Some((sketch, index)) = profile {
+                let target = Target::Profile(ProfileHover { sketch, index });
+                let hits = cached(state, target);
+                if !hits.is_empty() {
+                    return Some((target, hits));
+                }
+            }
+        }
+        let pick = pick?;
         // Die Pfeile eines BKS sind keine Fangpunkte: Dort liegt oft eine Kante.
         let on_target = match pick {
             Pick::Ucs(id) => state
@@ -255,9 +328,10 @@ fn hovered(state: &AppState, pointer: Vec2, viewport: Vec2) -> Option<(Pick, Arc
             _ => true,
         };
         if on_target {
-            let hits = cached(state, pick);
+            let target = Target::Pick(pick);
+            let hits = cached(state, target);
             if !hits.is_empty() {
-                return Some((pick, hits));
+                return Some((target, hits));
             }
         }
         // Jede Runde schaltet eine Art ab: Die Schleife endet.
@@ -291,7 +365,7 @@ pub fn snap_at(
     held_face: Option<&FaceRef>,
 ) -> Option<SnapHit> {
     let hits = match held_face {
-        Some(f) => cached(state, Pick::Face(*f)),
+        Some(f) => cached(state, Target::Pick(Pick::Face(*f))),
         None => hovered(state, pointer, viewport)?.1,
     };
     nearest(state, pointer, viewport, &hits)
@@ -319,19 +393,24 @@ pub(crate) fn view_input(
         held = pointer
             .and_then(|p| state.face_point_under(p, viewport))
             .map(|(body, face, _)| FaceRef { body, face })
-            .filter(|f| !cached(state, Pick::Face(*f)).is_empty());
+            .filter(|f| !cached(state, Target::Pick(Pick::Face(*f))).is_empty());
     }
     let found = pointer.and_then(|p| {
-        let (pick, hits) = match held {
-            Some(f) => (Pick::Face(f), cached(state, Pick::Face(f))),
+        let (target, hits) = match held.map(|f| Target::Pick(Pick::Face(f))) {
+            Some(face) => (face, cached(state, face)),
             None => hovered(state, p, viewport)?,
         };
         let hover = nearest(state, p, viewport, &hits);
-        Some((pick, hits, hover))
+        Some((target, hits, hover))
     });
-    let (pick, hits, hover) = match found {
-        Some((pick, hits, hover)) => (Some(pick), hits, hover),
+    let (target, hits, hover) = match found {
+        Some((target, hits, hover)) => (Some(target), hits, hover),
         None => (None, Arc::default(), None),
+    };
+    let (pick, profile) = match target {
+        Some(Target::Pick(pick)) => (Some(pick), None),
+        Some(Target::Profile(p)) => (None, Some(p)),
+        None => (None, None),
     };
     state.set_hover(pick);
     let clicked = response.clicked();
@@ -341,6 +420,7 @@ pub(crate) fn view_input(
         }
         s.held = held;
         s.hits = hits;
+        s.profile = profile;
         s.hover = hover;
     }
 }
