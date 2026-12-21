@@ -105,13 +105,13 @@ fn scene_of(curved: bool) -> AppState {
         s.bodies[0].solid.faces.len(),
         if curved { 502 } else { 1000 }
     );
-    s.camera = OrbitCamera {
-        target: glam::Vec3::new(0.0, 0.0, 5.0),
-        distance: 160.0,
-        pitch: 1.0,
-        ..OrbitCamera::default()
-    };
-    s.camera.set_viewport(1920.0, 1080.0);
+    *s.camera_mut() = OrbitCamera::from_yaw_pitch(
+        glam::Vec3::new(0.0, 0.0, 5.0),
+        160.0,
+        OrbitCamera::DEFAULT_YAW,
+        1.0,
+    );
+    s.camera_mut().set_viewport(1920.0, 1080.0);
     s.fit_pending = false;
     s
 }
@@ -147,10 +147,11 @@ fn add_analyses_of(s: &mut AppState, curved: bool) {
 
 fn view_of(s: &AppState) -> StrokeView {
     StrokeView {
-        view_proj: s.camera.view_proj(),
+        view_proj: s.camera().view_proj(),
         size_px: glam::Vec2::new(1920.0 * PPP, 1080.0 * PPP),
         depth_bias: planora_render::STROKE_DEPTH_BIAS,
         pixels_per_point: PPP,
+        ortho_bias: None,
     }
 }
 
@@ -329,7 +330,8 @@ fn stroke_world_curved_combs() {
         world_frame(&mut s)
     });
     measure("world strokes curved combs, rotating (CPU)", || {
-        s.camera.yaw += 0.01;
+        let y = s.camera().yaw() + 0.01;
+        s.camera_mut().set_yaw(y);
         world_frame(&mut s)
     });
     let mut def = SectionDef::new(PlaneBase::Standard(StandardPlane::XY));
@@ -347,7 +349,8 @@ fn stroke_world_curved_combs() {
     measure(
         "world strokes curved combs with section, rotating (CPU)",
         || {
-            s.camera.yaw += 0.01;
+            let y = s.camera().yaw() + 0.01;
+            s.camera_mut().set_yaw(y);
             world_frame(&mut s)
         },
     );

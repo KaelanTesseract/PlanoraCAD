@@ -254,7 +254,7 @@ fn in_sketch_mode_the_viewport_does_not_orbit_but_still_pans() {
     // Seit TP 8 schwenkt Umschalt+links auch in den Zeichenwerkzeugen nicht mehr (die Vorgabe
     // ist entfallen); geschwenkt wird wie in Fusion mit der Mitte.
     set_tool(&mut s, Tool::Rectangle);
-    let (yaw, pitch, target) = (s.camera.yaw, s.camera.pitch, s.camera.target);
+    let (yaw, pitch, target) = (s.camera().yaw(), s.camera().pitch(), s.camera().target);
     let drag = |shift: bool| {
         vec![
             vec![],
@@ -271,23 +271,25 @@ fn in_sketch_mode_the_viewport_does_not_orbit_but_still_pans() {
         }
         if !shift {
             assert_eq!(
-                (s.camera.yaw, s.camera.pitch),
+                (s.camera().yaw(), s.camera().pitch()),
                 (yaw, pitch),
                 "Orbit gesperrt"
             );
             assert_eq!(
-                s.camera.target, target,
+                s.camera().target,
+                target,
                 "Ziehen ohne Umschalt verschiebt nicht"
             );
         }
     }
     assert_eq!(
-        (s.camera.yaw, s.camera.pitch),
+        (s.camera().yaw(), s.camera().pitch()),
         (yaw, pitch),
         "Orbit gesperrt"
     );
     assert_eq!(
-        s.camera.target, target,
+        s.camera().target,
+        target,
         "Umschalt + Ziehen verschiebt nicht mehr"
     );
     let middle = |x: f32, y: f32, pressed: bool| egui::Event::PointerButton {
@@ -307,11 +309,11 @@ fn in_sketch_mode_the_viewport_does_not_orbit_but_still_pans() {
             .drop_without_applying_deltas();
     }
     assert_eq!(
-        (s.camera.yaw, s.camera.pitch),
+        (s.camera().yaw(), s.camera().pitch()),
         (yaw, pitch),
         "Orbit gesperrt"
     );
-    assert_ne!(s.camera.target, target, "Mitte verschiebt");
+    assert_ne!(s.camera().target, target, "Mitte verschiebt");
 }
 
 #[test]
@@ -353,7 +355,7 @@ fn shift_on_the_click_itself_extends_the_selection() {
         .add_point(10.0, 0.0)
         .unwrap();
     let frame = *s.session_sketch().unwrap().frame();
-    let mut cam = s.camera;
+    let mut cam = *s.camera();
     cam.set_viewport(800.0, 600.0);
     let pb = sketch_view::sketch_to_screen(
         &cam,

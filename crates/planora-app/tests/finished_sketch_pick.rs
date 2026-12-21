@@ -14,6 +14,8 @@ use planora_project::config::Config;
 use planora_render::Pick;
 use planora_sketch::model::{CurveId, CurveKind, PointId};
 
+mod common;
+
 const VIEW: Vec2 = Vec2::new(1920.0, 1080.0);
 
 /// Quader 10 × 20 × 5 (z 0..5), Blick von schräg oben auf seine Mitte.
@@ -25,10 +27,10 @@ fn scene_with_box() -> AppState {
 }
 
 fn look_from_above(s: &mut AppState) {
-    s.camera.target = Vec3::new(10.0, 10.0, 2.5);
-    s.camera.distance = 100.0;
-    s.camera.yaw = 0.3;
-    s.camera.pitch = 1.5;
+    s.camera_mut().target = Vec3::new(10.0, 10.0, 2.5);
+    s.camera_mut().distance = 100.0;
+    s.camera_mut().set_yaw(0.3);
+    s.camera_mut().set_pitch(1.5);
 }
 
 /// Eine fertige 3D-Skizze auf XY mit einer Linie von `a` nach `b` (Skizzenkoordinaten = Welt);
@@ -63,7 +65,7 @@ fn finished_line(s: &mut AppState, a: DVec3, b: DVec3) -> (FeatureId, CurveId, [
 
 /// Bildschirmort eines Weltpunkts.
 fn at(s: &AppState, p: DVec3) -> Vec2 {
-    s.camera
+    s.camera()
         .project(Vec3::new(p.x as f32, p.y as f32, p.z as f32), VIEW)
         .expect("im Bild")
 }
@@ -153,6 +155,37 @@ fn occluded_curve_is_not_pickable() {
     );
     // Der Körper darüber wird getroffen.
     assert!(matches!(got, Some(Pick::Face(_))));
+}
+
+/// TP 8 Etappe 2 Task 8: Parallel misst die Verdeckung (`covered_by_body`) vom virtuellen Auge
+/// aus, nicht vom weit entfernten Strahlursprung: Eine Linie auf dem Deckel bleibt wählbar, eine
+/// 15 mm darunter (unter dem Quader) nicht; auch wenn alles hinter dem virtuellen Auge liegt.
+#[test]
+fn ortho_curve_on_face_visible_and_below_body_hidden() {
+    for behind_eye in [false, true] {
+        let mut s = scene_with_box();
+        let (on, c_on, _) =
+            finished_line(&mut s, DVec3::new(3.0, 8.0, 5.0), DVec3::new(7.0, 8.0, 5.0));
+        let (_, _, _) = finished_line(
+            &mut s,
+            DVec3::new(5.0, 12.0, -10.0),
+            DVec3::new(5.0, 16.0, -10.0),
+        );
+        common::make_ortho(s.camera_mut(), behind_eye);
+        assert_eq!(
+            select(&s, at(&s, DVec3::new(5.0, 8.0, 5.0))),
+            Some(Pick::SketchCurve {
+                sketch: on,
+                curve: c_on
+            }),
+            "auf dem Deckel (hinter dem Auge: {behind_eye})"
+        );
+        let got = select(&s, at(&s, DVec3::new(5.0, 14.0, -10.0)));
+        assert!(
+            matches!(got, Some(Pick::Face(_))),
+            "unter dem Quader verdeckt (hinter dem Auge: {behind_eye}): {got:?}"
+        );
+    }
 }
 
 #[test]

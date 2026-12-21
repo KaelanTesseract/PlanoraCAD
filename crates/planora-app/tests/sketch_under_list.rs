@@ -129,12 +129,12 @@ fn row_click_moves_the_camera_of_the_state() {
     let b = sk.add_point(905.0, 3.0).unwrap();
     let far = sk.add_line(a, b).unwrap();
     se.last_report = Some(sk.solve());
-    let before = s.camera.target;
+    let before = s.camera().target;
     s.focus_under_item(CheckItem::Curve(far));
     assert!(
-        s.camera.target.x > before.x + 100.0,
+        s.camera().target.x > before.x + 100.0,
         "{:?}",
-        s.camera.target
+        s.camera().target
     );
     let (se, _) = s.session_sketch_mut().unwrap();
     assert_eq!(se.selection, vec![Item::Curve(far)]);

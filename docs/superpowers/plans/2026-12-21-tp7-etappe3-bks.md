@@ -19,7 +19,7 @@
 - **Wie Fusion:** Abweichungen nur mit Begründung in Spec und `docs/superpowers/offene-punkte.md`. Kein Autodesk-Material.
 - **Texte:** nur `tr!`/`msg!`, Schlüssel in `de.ftl` und `en.ftl`. Befehl „Benutzerkoordinatensystem (BKS)“ / „User Coordinate System (UCS)“. Featurename „Benutzerkoordinatensystem 1“ / „UCS 1“ über `next_name`. Kinder: O, X, Y, Z, XY, XZ, YZ.
 - **Tasten:** `konstruieren.bks` und je Schalter der Objektsichtbarkeit eine Aktion, alle ohne Vorgabetaste, belegbar.
-- **Dateiformat:** Alte Dateien bytegleich. Die neue Nummer nur, wenn das Dokument ein BKS enthält (Bezüge auf Kinder und ihre Augen gibt es nur dann). Nummer: die nächste freie, also 40, oder 41, falls TP 8 E2 vorher auf master ist.
+- **Dateiformat:** Alte Dateien bytegleich. Die neue Nummer nur, wenn das Dokument ein BKS enthält (Bezüge auf Kinder und ihre Augen gibt es nur dann). Nummer: die nächste freie, also 40, oder 41, falls TP 8 E2 vorher auf master ist. Festgelegt beim Einmergen von master (TP 8 E2, benannte Ansichten = 40): **41**, „zu neu“ ist 42.
 - **Rückgängig:** Ein Befehl ist ein Schritt; Abbruch (Esc, Rechtsklick, Werkzeugwechsel, Abbrechen, ✕) hinterlässt nichts.
 - **Bezüge:** Ein Kind als Skizzenebene oder als Eingabe von Ebene, Achse, Punkt, BKS, Extrusion, Drehung ist hart. In `copies` einer Skizze ist es schwach (`weak_dependencies`).
 - **Verlorener Fangpunkt:** Fehler am Feature, wie bei Ebene, Achse und Punkt in PlanoraCAD. Fusion warnt und behält die Lage; das steht als Abweichung aller Konstruktionsgeometrie in `offene-punkte.md`.
@@ -89,7 +89,7 @@
 
 **Files:**
 - Modify: `crates/planora-project/src/format.rs`, `convert.rs`
-- Test: `crates/planora-project/tests/format_40_ucs.rs`, Probedatei nach dem Muster `probe_format38/`; bestehende Tests, die „zu neu“ prüfen
+- Test: `crates/planora-project/tests/format_41_ucs.rs`, Probedatei nach dem Muster `probe_format38/`; bestehende Tests, die „zu neu“ prüfen
 
 - [ ] **Step 1:** Tests:
   - Eine 39-Datei mit Ebenen, Achsen und Punkten wird bytegleich geschrieben.

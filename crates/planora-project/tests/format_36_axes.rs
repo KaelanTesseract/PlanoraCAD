@@ -1,6 +1,9 @@
 //! Dateiformat 36 (TP 5c Task 7): Konstruktionsachsen und die Bezüge darauf. Nur ein Dokument mit
 //! einer Achse wird mit Format 36 geschrieben; alle anderen bleiben bytegleich im alten Format.
 
+#[path = "common/old_files.rs"]
+mod old_files;
+use old_files::old_files;
 use planora_drawing::BodyKey;
 use planora_feature::axes::{AxisDef, AxisEdgeRef, AxisFeature};
 use planora_feature::planes::{AxisRef, PlaneBase, PlaneDef, PlaneFeature, PointRef, StdAxis};
@@ -11,7 +14,6 @@ use planora_project::{
 };
 use planora_sketch::CurveId;
 use planora_sketch::model::Sketch;
-use std::path::Path;
 
 fn value(text: &str) -> serde_json::Value {
     serde_json::from_str(text).unwrap()
@@ -126,7 +128,7 @@ fn document_without_axis_keeps_its_format() {
 
 #[test]
 fn axis_needs_format_36() {
-    assert_eq!(FORMAT_VERSION, 40);
+    assert_eq!(FORMAT_VERSION, 41);
     let (mut d, _, _, _) = base();
     d.add_feature("Achse 1", axis(xy_xz())).unwrap();
     let snap = d.snapshot();
@@ -280,37 +282,6 @@ fn construction_axis_references_roundtrip() {
         v["materialien"]["zugaenglichkeiten"][0]["richtung"]["konstruktionsachse"],
         a.0
     );
-}
-
-/// Alle Dateien unter den vorhandenen Format-Testdaten; `exact` ist `true` für die Ordner, deren
-/// Dateien schon bisher Byte für Byte zurückgeschrieben werden.
-fn old_files() -> Vec<(String, String, bool)> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let mut out = Vec::new();
-    for entry in std::fs::read_dir(&root).unwrap() {
-        let dir = entry.unwrap().path();
-        let n = dir.file_name().unwrap().to_string_lossy().to_string();
-        if !dir.is_dir() || !(n == "data" || n == "step_fixtures" || n.starts_with("fixtures")) {
-            continue;
-        }
-        let exact =
-            ["data", "step_fixtures", "fixtures", "fixtures_format18"].contains(&n.as_str());
-        let mut files: Vec<_> = std::fs::read_dir(&dir)
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .filter(|p| p.extension().is_some_and(|x| x == "json"))
-            .collect();
-        files.sort();
-        for p in files {
-            out.push((
-                p.display().to_string(),
-                std::fs::read_to_string(&p).unwrap().replace("\r\n", "\n"),
-                exact,
-            ));
-        }
-    }
-    assert!(out.len() >= 14, "{}", out.len());
-    out
 }
 
 #[test]

@@ -252,9 +252,7 @@ fn pick_edge_impl(
                 // Toleranz: relativ (Tessellierung, f32) plus die Verschiebung, die entsteht, weil der
                 // Cursor bis zu `max_px` Pixel neben der Kante liegen darf (Pixelgröße in der Tiefe `od`,
                 // doppelt gerechnet für schräg verlaufende Kanten) plus ein kleiner absoluter Anteil.
-                let pixel_world = 2.0 * od * (camera.fov_y * 0.5).tan() / viewport.y;
-                let tolerance = 1.0e-3 * od + 2.0 * max_px * pixel_world + 0.01;
-                if along > od + tolerance {
+                if along > od + occlusion_tolerance(camera, od, viewport, max_px) {
                     continue;
                 }
             }
@@ -265,6 +263,17 @@ fn pick_edge_impl(
         }
     }
     best
+}
+
+/// Spielraum, um den eine Kante oder Ecke hinter dem Verdecker in der Strahltiefe `od` liegen
+/// darf und doch sichtbar ist: 0,1 % des Abstands vom Auge (Tessellierung, f32), dazu die
+/// Pixelgröße dort mal `2·max_px` und 0,01 absolut. Bei Parallelprojektion zählt der Abstand
+/// vom virtuellen Auge ([`OrbitCamera::eye_depth`]), nicht die Strahllänge ab dem weit
+/// entfernten Ursprung; perspektivisch ist beides dasselbe.
+fn occlusion_tolerance(camera: &OrbitCamera, od: f32, viewport: Vec2, max_px: f32) -> f32 {
+    let depth = camera.eye_depth(f64::from(od)) as f32;
+    let pixel_world = camera.world_per_pixel(depth, viewport.y);
+    1.0e-3 * depth.abs() + 2.0 * max_px * pixel_world + 0.01
 }
 
 /// Kanten, deren Bildschirmhülle den Zeiger enthält: das Rechteck um alle nicht weggeschnittenen
@@ -528,9 +537,7 @@ fn pick_vertex_impl<'a>(
                     // Gleiche Toleranz wie bei `pick_edge`: Der Zeiger darf bis `max_px` neben
                     // der Ecke liegen, der Strahl trifft dann eine Fläche etwas davor oder dahinter.
                     let along = (world - ray_origin).dot(ray_dir);
-                    let pixel_world = 2.0 * od * (camera.fov_y * 0.5).tan() / viewport.y;
-                    let tolerance = 1.0e-3 * od + 2.0 * max_px * pixel_world + 0.01;
-                    if along > od + tolerance {
+                    if along > od + occlusion_tolerance(camera, od, viewport, max_px) {
                         continue;
                     }
                 }

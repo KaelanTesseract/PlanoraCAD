@@ -215,7 +215,7 @@ fn extended_size_changes_display_not_include() {
         planora_feature::include_plane_half(&v)
     };
     // Kamera weit weg: Die Ansicht ist größer als das Standardrechteck.
-    s.camera.distance = 300.0;
+    s.camera_mut().distance = 300.0;
     let standard = s.plane_rect(id).unwrap();
     let include = solids(&s);
     let frame = s.document.plane_frame(id).unwrap();
@@ -232,7 +232,7 @@ fn extended_size_changes_display_not_include() {
         "{standard:?} / {extended:?}"
     );
     // Ansicht füllen: Abstand der Kamera mal tan(fov/2) mal Seitenverhältnis.
-    let c = s.camera;
+    let c = *s.camera();
     let fill = f64::from(c.distance * (c.fov_y * 0.5).tan() * c.aspect.max(1.0));
     assert!((extended.half.x - fill.max(standard.half.x)).abs() < 1e-3);
     // Nur die Anzeige: Lage und Rechteck von „3D-Geometrie einbeziehen“ bleiben.

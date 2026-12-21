@@ -281,7 +281,7 @@ fn context() -> egui::Context {
 
 fn screen(s: &AppState, p: DVec2) -> Pos2 {
     let frame = *s.session_sketch().unwrap().frame();
-    let mut cam = s.camera;
+    let mut cam = *s.camera();
     cam.set_viewport(W, H);
     let q = sketch_view::sketch_to_screen(&cam, &frame, glam::Vec2::new(W, H), p).unwrap();
     pos2(q.x, q.y)
@@ -289,7 +289,7 @@ fn screen(s: &AppState, p: DVec2) -> Pos2 {
 
 fn to_sketch(s: &AppState, p: Pos2) -> DVec2 {
     let frame = *s.session_sketch().unwrap().frame();
-    let mut cam = s.camera;
+    let mut cam = *s.camera();
     cam.set_viewport(W, H);
     let q = glam::Vec2::new(p.x, p.y);
     sketch_view::screen_to_sketch(&cam, &frame, glam::Vec2::new(W, H), q).unwrap()
@@ -828,7 +828,7 @@ fn shift_during_a_grip_does_not_pan_and_the_middle_button_always_does() {
     let ctx = context();
     frame(&ctx, &mut s, vec![]);
     let l = grips(&s).unwrap();
-    let target = s.camera.target;
+    let target = s.camera().target;
     let to = l.center + vec2(80.0, 0.0);
     press_and_move(&ctx, &mut s, l.center, to, 4);
     // Umschalt kommt erst während des Griffs dazu.
@@ -837,7 +837,8 @@ fn shift_during_a_grip_does_not_pan_and_the_middle_button_always_does() {
         frame_with(&ctx, &mut s, vec![Event::PointerMoved(p)], true);
     }
     assert_eq!(
-        s.camera.target, target,
+        s.camera().target,
+        target,
         "Umschalt+links schwenkt im Griff nicht"
     );
     assert!(s.sketch_session.as_ref().unwrap().grip_drag.is_some());
@@ -857,7 +858,7 @@ fn shift_during_a_grip_does_not_pan_and_the_middle_button_always_does() {
         let p = l.center + vec2(0.0, 10.0 * i as f32);
         frame_with(&ctx, &mut s, vec![Event::PointerMoved(p)], true);
     }
-    assert_eq!(s.camera.target, target);
+    assert_eq!(s.camera().target, target);
     assert_eq!(
         s.sketch_session.as_ref().unwrap().grip_drag.map(|d| d.grip),
         Some(Grip::Free)
@@ -884,8 +885,8 @@ fn shift_during_a_grip_does_not_pan_and_the_middle_button_always_does() {
         let p = from + vec2(15.0 * i as f32, 0.0);
         frame(&ctx, &mut s, vec![Event::PointerMoved(p)]);
     }
-    assert_ne!(s.camera.target, target, "die Mitte schwenkt");
-    let moved = s.camera.target;
+    assert_ne!(s.camera().target, target, "die Mitte schwenkt");
+    let moved = s.camera().target;
     let up = from + vec2(90.0, 0.0);
     frame(
         &ctx,
@@ -907,7 +908,7 @@ fn shift_during_a_grip_does_not_pan_and_the_middle_button_always_does() {
         let p = l.center + vec2(15.0 * i as f32, 0.0);
         frame(&ctx, &mut s, vec![Event::PointerMoved(p)]);
     }
-    assert_ne!(s.camera.target, moved);
+    assert_ne!(s.camera().target, moved);
     assert!(s.sketch_session.as_ref().unwrap().grip_drag.is_none());
     let up = l.center + vec2(90.0, 0.0);
     frame(
@@ -921,7 +922,7 @@ fn shift_during_a_grip_does_not_pan_and_the_middle_button_always_does() {
     let l = grips(&s).unwrap();
     let to = l.center + vec2(60.0, 0.0);
     press_and_move(&ctx, &mut s, l.center, to, 4);
-    let during = s.camera.target;
+    let during = s.camera().target;
     frame(
         &ctx,
         &mut s,
@@ -931,7 +932,7 @@ fn shift_during_a_grip_does_not_pan_and_the_middle_button_always_does() {
         let p = to + vec2(0.0, 10.0 * i as f32);
         frame(&ctx, &mut s, vec![Event::PointerMoved(p)]);
     }
-    assert_ne!(s.camera.target, during, "die Mitte schwenkt immer");
+    assert_ne!(s.camera().target, during, "die Mitte schwenkt immer");
     assert!(s.sketch_session.as_ref().unwrap().grip_drag.is_some());
 }
 

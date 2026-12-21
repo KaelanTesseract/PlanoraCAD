@@ -623,3 +623,14 @@ pub fn zip_entries(z: &[u8]) -> Vec<ZipEntry> {
 pub fn zip_names(z: &[u8]) -> Vec<String> {
     zip_entries(z).into_iter().map(|e| e.name).collect()
 }
+
+/// Stellt `cam` auf Parallelprojektion (TP 8 Etappe 2). Mit `behind_eye` rückt das Ziel um
+/// `1,5·distance` entlang der Blickrichtung vor: Was vorher im Ziel lag, liegt dann bei
+/// `target + back()·1,5·distance`, also hinter dem virtuellen Auge; das Bild bleibt gleich.
+#[allow(dead_code)]
+pub fn make_ortho(cam: &mut planora_render::OrbitCamera, behind_eye: bool) {
+    cam.projection = planora_render::Projection::Orthographic;
+    if behind_eye {
+        cam.target -= cam.back() * (1.5 * cam.distance);
+    }
+}

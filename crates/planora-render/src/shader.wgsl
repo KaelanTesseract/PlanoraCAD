@@ -41,6 +41,12 @@ struct LineOut {
     @location(1) world: vec3<f32>,
 };
 
+// Körperkante ohne Hervorhebung: die Farbe des Fensters statt der Szene.
+fn edge_color(color: vec4<f32>) -> vec4<f32> {
+    let base = all(abs(color - u.edge_base) < vec4<f32>(0.001));
+    return select(color, u.edge_wire, base);
+}
+
 @vertex
 fn vs_line(
     @location(0) position: vec3<f32>,
@@ -48,7 +54,7 @@ fn vs_line(
 ) -> LineOut {
     var out: LineOut;
     out.clip = u.view_proj * vec4<f32>(position, 1.0);
-    out.color = color;
+    out.color = edge_color(color);
     out.world = position;
     return out;
 }
@@ -60,6 +66,70 @@ fn fs_line(input: LineOut) -> @location(0) vec4<f32> {
         discard;
     }
     return input.color;
+}
+
+// Verdeckte Kanten (TP 8, Darstellungsstile): gestrichelt und gedämpft, 1 px breit. Gezeichnet
+// mit `depth_compare: Greater`, also nur hinter den Flächen. Muss zu `style.rs` passen (Test in
+// `gpu.rs`).
+const HIDDEN_DASH_PX: f32 = 6.0;
+const HIDDEN_GAP_PX: f32 = 4.0;
+const HIDDEN_ALPHA: f32 = 0.5;
+
+struct HiddenLineOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) color: vec4<f32>,
+    @location(1) world: vec3<f32>,
+    // Abstand vom Streckenanfang in Bildschirmpixeln; linear im Bild, nicht perspektivisch.
+    @location(2) @interpolate(linear) along: f32,
+};
+
+// Je Strecke zwei Ecken hintereinander (Linienliste ohne Index): gerade Ecken sind Anfänge.
+// Jede Ecke kennt den anderen Endpunkt und rechnet so die Länge der Strecke im Bild. `start` ist
+// die Weltlänge vom Anfang des Kantenzugs bis zum Anfang der Strecke: Das Muster läuft über
+// die kurzen Strecken eines Bogens weiter, statt je Strecke neu zu beginnen.
+@vertex
+fn vs_hidden_line(
+    @builtin(vertex_index) index: u32,
+    @location(0) position: vec3<f32>,
+    @location(1) other: vec3<f32>,
+    @location(2) color: vec4<f32>,
+    @location(3) start: f32,
+) -> HiddenLineOut {
+    var out: HiddenLineOut;
+    let first = (index & 1u) == 0u;
+    let c0 = u.view_proj * vec4<f32>(position, 1.0);
+    let c1 = u.view_proj * vec4<f32>(other, 1.0);
+    // Ortho: w = 1. Perspektive: Ecken hinter dem Auge schneidet die GPU ab; `max` verhindert
+    // nur die Division durch 0 (keine NaN). Strecken, die die Nahebene kreuzen, bekommen dann
+    // einen falschen Strichabstand.
+    let w0 = max(c0.w, 1e-6);
+    let w1 = max(c1.w, 1e-6);
+    let half_px = u.viewport_px.xy * 0.5;
+    let s0 = c0.xy / w0 * half_px;
+    let s1 = c1.xy / w1 * half_px;
+    // Pixel je Welteinheit quer zur Blickrichtung am Streckenanfang (bei beiden Ecken gleich):
+    // Zeile y von view_proj (Länge = Maßstab der Projektion) durch w. Orthografisch genau, in
+    // der Perspektive eine Näherung (die Tiefe ändert sich entlang des Zugs).
+    let w_start = select(w1, w0, first);
+    let row_y = vec3<f32>(u.view_proj[0][1], u.view_proj[1][1], u.view_proj[2][1]);
+    let px_per_world = length(row_y) / w_start * half_px.y;
+    out.clip = c0;
+    out.color = edge_color(color);
+    out.world = position;
+    out.along = start * px_per_world + select(length(s1 - s0), 0.0, first);
+    return out;
+}
+
+@fragment
+fn fs_hidden_line(input: HiddenLineOut) -> @location(0) vec4<f32> {
+    if clipped(input.world) {
+        discard;
+    }
+    let period = HIDDEN_DASH_PX + HIDDEN_GAP_PX;
+    if input.along - period * floor(input.along / period) > HIDDEN_DASH_PX {
+        discard;
+    }
+    return vec4<f32>(input.color.rgb, input.color.a * HIDDEN_ALPHA);
 }
 
 // Überlagerung der Kollisionsergebnisse (10d): Farbe unverändert, kein Slice.
@@ -138,4 +208,17 @@ fn fs_cap(input: CapOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_cap_reset(input: CapOut) -> @location(0) vec4<f32> {
     return input.color;
+}
+
+// Deckt das ganze Fenster in der größten Tiefe (Drahtkörper, nach den Kanten).
+@vertex
+fn vs_depth_reset(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+    let x = f32((index << 1u) & 2u) * 2.0 - 1.0;
+    let y = f32(index & 2u) * 2.0 - 1.0;
+    return vec4<f32>(x, y, 1.0, 1.0);
+}
+
+@fragment
+fn fs_depth_reset() -> @location(0) vec4<f32> {
+    return vec4<f32>(0.0);
 }

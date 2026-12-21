@@ -44,7 +44,7 @@ fn rig_with(build: impl FnOnce(&mut Sketch)) -> AppState {
     s.open_sketch(i).unwrap();
     s.sketch_snap_grid = false;
     // Etwa 6 Pixel je mm: Alle Lagen der Tests liegen im Bild.
-    s.camera.distance *= 3.0;
+    s.camera_mut().distance *= 3.0;
     {
         let sk = s.session_sketch_mut().unwrap().1;
         build(sk);
@@ -71,7 +71,7 @@ fn sk(s: &AppState) -> &Sketch {
 /// Bildschirmlage eines Skizzenpunkts.
 fn screen(s: &AppState, p: (f64, f64)) -> egui::Pos2 {
     let frame = *sk(s).frame();
-    let mut cam = s.camera;
+    let mut cam = *s.camera();
     cam.set_viewport(W, H);
     let v =
         sketch_view::sketch_to_screen(&cam, &frame, glam::Vec2::new(W, H), DVec2::new(p.0, p.1))
@@ -650,7 +650,7 @@ fn shift_drag_on_the_last_point_does_not_pan() {
     let mut s = rig();
     first_line(&ctx, &mut s);
     let before = snapshot(&s);
-    let target = s.camera.target;
+    let target = s.camera().target;
     let (from, to) = (screen(&s, B), screen(&s, E));
     let shift = Modifiers::SHIFT;
     let mut frames = vec![
@@ -662,7 +662,7 @@ fn shift_drag_on_the_last_point_does_not_pan() {
     frames.push(vec![]);
     play_with(&ctx, &mut s, shift, frames);
     assert_eq!(snapshot(&s), before);
-    assert_eq!(s.camera.target, target, "nicht geschwenkt");
+    assert_eq!(s.camera().target, target, "nicht geschwenkt");
     assert_eq!(se(&s).line_arc, None);
 }
 
@@ -672,7 +672,7 @@ fn middle_drag_on_the_last_point_pans() {
     let mut s = rig();
     first_line(&ctx, &mut s);
     let before = snapshot(&s);
-    let target = s.camera.target;
+    let target = s.camera().target;
     let (from, to) = (screen(&s, B), screen(&s, E));
     let none = Modifiers::default();
     let mut frames = vec![
@@ -684,7 +684,7 @@ fn middle_drag_on_the_last_point_pans() {
     frames.push(vec![]);
     play(&ctx, &mut s, frames);
     assert_eq!(snapshot(&s), before);
-    assert_ne!(s.camera.target, target, "geschwenkt");
+    assert_ne!(s.camera().target, target, "geschwenkt");
     assert_eq!(se(&s).line_arc, None);
 }
 
@@ -698,10 +698,10 @@ fn shift_during_the_drag_does_not_pan() {
     let frames = press_and_move(&s, B, mid);
     play(&ctx, &mut s, frames);
     assert!(se(&s).line_arc.is_some());
-    let target = s.camera.target;
+    let target = s.camera().target;
     let (from, end) = (screen(&s, mid), screen(&s, E));
     play_with(&ctx, &mut s, Modifiers::SHIFT, steps(from, end));
-    assert_eq!(s.camera.target, target);
+    assert_eq!(s.camera().target, target);
     play(&ctx, &mut s, vec![vec![button(end, false)], vec![]]);
     assert_eq!(arcs(&s).len(), 1);
 }

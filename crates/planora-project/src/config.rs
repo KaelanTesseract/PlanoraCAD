@@ -132,6 +132,15 @@ pub struct Config {
         deserialize_with = "lenient_bool_false"
     )]
     pub verbose_log: bool,
+    /// „Zoomrichtung umkehren“ (Einstellungen → Tastenkürzel): Rad nach vorn zoomt hinein statt
+    /// heraus. Voreinstellung aus wie in Fusion; nur „an“ wird geschrieben. Kein Wahrheitswert →
+    /// aus.
+    #[serde(
+        default,
+        skip_serializing_if = "is_false",
+        deserialize_with = "lenient_bool_false"
+    )]
+    pub zoom_reversed: bool,
     /// Der einmalige Hinweis auf den Katalog der Zusatzmodule beim ersten Start wurde schon
     /// beantwortet. Voreinstellung aus; nur „an“ wird geschrieben. Kein Wahrheitswert → aus.
     #[serde(
@@ -853,6 +862,7 @@ impl Default for Config {
             main_window: None,
             theme: None,
             verbose_log: false,
+            zoom_reversed: false,
             catalog_hint_shown: false,
             drawing_author: None,
             language: None,

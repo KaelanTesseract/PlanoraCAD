@@ -49,17 +49,14 @@ fn v(x: f64, y: f64, z: f64) -> DVec3 {
 
 /// Blick schräg von oben auf die Mitte des Quaders.
 fn look(s: &mut AppState) {
-    s.camera = OrbitCamera {
-        target: Vec3::splat(10.0),
-        distance: 120.0,
-        pitch: 0.6,
-        ..OrbitCamera::default()
-    };
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    s.set_camera_mode(planora_feature::CameraMode::Perspective);
+    *s.camera_mut() =
+        OrbitCamera::from_yaw_pitch(Vec3::splat(10.0), 120.0, OrbitCamera::DEFAULT_YAW, 0.6);
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
 }
 
 fn screen(s: &AppState, p: DVec3) -> Vec2 {
-    s.camera.project(p.as_vec3(), VIEW).unwrap()
+    s.camera().project(p.as_vec3(), VIEW).unwrap()
 }
 
 /// Ein Quader 20 mm am Ursprung.
@@ -199,7 +196,7 @@ fn the_origin_of_an_earlier_ucs_counts_but_not_its_arrows() {
     assert_eq!(hit.snap, SnapRef::Point(PointRef::Ucs(id)));
     // Der X-Pfeil liegt auf der Linie: Dort zählt die Linie, nicht das BKS.
     let frame = s.document.ucs_frame(id).unwrap();
-    let tip = s.ucs_arrow_tips(&frame, VIEW).unwrap()[0];
+    let tip = s.ucs_arrow_tips(s.camera(), &frame, VIEW).unwrap()[0];
     let hit = at(&s, tip * 0.8).expect("Linie");
     let SnapRef::Curve { curve, .. } = &hit.snap else {
         panic!("{hit:?}")
@@ -545,7 +542,7 @@ fn a_profile_wins_against_a_face_only_when_it_is_not_hidden() {
     let hit = at(&s, v(5.0, 5.0, 20.0)).expect("Deckfläche");
     assert!(matches!(hit.snap, SnapRef::Face { .. }), "{hit:?}");
     // Von unten liegt das Profil in der Ebene der Unterseite: Es gewinnt.
-    s.camera.pitch = -0.6;
+    s.camera_mut().set_pitch(-0.6);
     let hit = at(&s, v(5.0, 5.0, 0.0)).expect("Profil");
     assert!(is_profile(&hit, l), "{hit:?}");
 }
@@ -674,7 +671,7 @@ fn the_snap_field_names_the_spot() {
         .map(|(edge, _)| Pick::Edge(planora_render::EdgeRef { body: 1, edge }))
         .unwrap();
     let rim = snap_candidates(&s, &rim);
-    s.camera.pitch = -0.6;
+    s.camera_mut().set_pitch(-0.6);
     let profile = at(&s, v(5.0, 5.0, 0.0)).unwrap();
     assert!(is_profile(&profile, l));
     let c = ctx();

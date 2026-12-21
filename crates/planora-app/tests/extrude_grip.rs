@@ -34,14 +34,8 @@ const RECT: Rect = Rect {
 // ---- Hilfen ---------------------------------------------------------------------------------
 
 fn look_at(s: &mut AppState, target: glam::Vec3) {
-    s.camera = OrbitCamera {
-        target,
-        distance: 90.0,
-        pitch: 0.5,
-        yaw: 0.6,
-        ..OrbitCamera::default()
-    };
-    s.camera.set_viewport(RECT.width(), RECT.height());
+    *s.camera_mut() = OrbitCamera::from_yaw_pitch(target, 90.0, 0.6, 0.5);
+    s.camera_mut().set_viewport(RECT.width(), RECT.height());
 }
 
 fn quader(s: &mut AppState, origin: DVec3) -> FeatureId {
@@ -935,6 +929,7 @@ fn drag_preview_on_a_replaced_body_stays_visible() {
         cancelled: false,
         target: None,
         profiles: Vec::new(),
+        pane: 0,
     });
     s.rebuild_scene();
     assert!(drawn(&s), "die Vorschau bleibt stehen");

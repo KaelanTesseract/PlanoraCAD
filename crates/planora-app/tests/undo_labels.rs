@@ -1619,3 +1619,52 @@ fn umordnen_heisst_schritte_verschieben() {
     });
     assert_eq!(got, "Schritte verschieben");
 }
+
+/// Benannte Ansichten, Start und Vorne/Oben (TP 8 E2 Task 17): je Befehl eine eigene Beschriftung.
+#[test]
+fn named_view_labels() {
+    use planora_app::named_views::FrontOrTop;
+    use planora_render::ViewFace;
+    let t = planora_i18n::t;
+    let mut s = AppState::new();
+    let mut id = None;
+    let got = label(&mut s, |s| id = Some(s.create_named_view().unwrap()));
+    assert_eq!(got, t("undo-named-view-create"));
+    let id = id.unwrap();
+    let got = label(&mut s, |s| s.rename_named_view(id, "Detail").unwrap());
+    assert_eq!(got, t("undo-named-view-rename"));
+    let got = label(&mut s, |s| s.delete_named_view(id).unwrap());
+    assert_eq!(got, t("undo-named-view-delete"));
+    let got = label(&mut s, |s| s.set_home_from_view(true).unwrap());
+    assert_eq!(got, t("undo-home-set"));
+    let got = label(&mut s, |s| {
+        s.camera_mut().set_view(ViewFace::Top);
+        s.set_home_from_view(false).unwrap()
+    });
+    assert_eq!(got, t("undo-home-set"));
+    let got = label(&mut s, |s| s.reset_home().unwrap());
+    assert_eq!(got, t("undo-home-reset"));
+    let got = label(&mut s, |s| {
+        s.camera_mut().set_view(ViewFace::Right);
+        s.set_front_from_view(FrontOrTop::Front).unwrap()
+    });
+    assert_eq!(got, t("undo-front-set"));
+    let got = label(&mut s, |s| {
+        s.camera_mut().set_view(ViewFace::Right);
+        s.set_front_from_view(FrontOrTop::Top).unwrap()
+    });
+    assert_eq!(got, t("undo-front-set"));
+    let got = label(&mut s, |s| s.reset_front().unwrap());
+    assert_eq!(got, t("undo-front-reset"));
+    for key in [
+        "undo-named-view-create",
+        "undo-named-view-rename",
+        "undo-named-view-delete",
+        "undo-home-set",
+        "undo-home-reset",
+        "undo-front-set",
+        "undo-front-reset",
+    ] {
+        assert_ne!(t(key), key, "Schlüssel {key} fehlt");
+    }
+}

@@ -34,7 +34,7 @@ fn a_sketch_becomes_a_feature_and_closing_writes_the_draft_back() {
     assert_eq!(s.document.feature(id).unwrap().name, "Skizze 1");
     s.open_sketch(id).unwrap();
     assert!(s.sketch_draft.is_some());
-    let to_cam = (s.camera.eye() - s.camera.target).normalize();
+    let to_cam = (s.camera().eye() - s.camera().target).normalize();
     assert!(to_cam.z > 0.99, "Draufsicht: {to_cam:?}");
     draw_rectangle(&mut s, 40.0, 30.0);
     assert!(
@@ -220,7 +220,7 @@ fn switching_to_another_sketch_writes_the_edited_draft_back() {
     let b = s
         .add_sketch(SketchPlane::Standard(StandardPlane::XZ))
         .unwrap();
-    let cam = s.camera;
+    let cam = *s.camera();
     s.open_sketch(a).unwrap();
     draw_rectangle(&mut s, 4.0, 3.0);
     s.open_sketch(b).unwrap();
@@ -229,7 +229,8 @@ fn switching_to_another_sketch_writes_the_edited_draft_back() {
     assert_eq!(s.document.sketch_of(b).unwrap().curves().count(), 0);
     s.close_sketch();
     assert_eq!(
-        s.camera.target, cam.target,
+        s.camera().target,
+        cam.target,
         "Kamera von vor der ersten Skizze"
     );
 }

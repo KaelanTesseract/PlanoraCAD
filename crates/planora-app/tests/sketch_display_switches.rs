@@ -50,7 +50,7 @@ struct Ids {
 
 fn open_sketch() -> (AppState, FeatureId, Ids) {
     let mut s = AppState::new();
-    s.camera.set_viewport(W, H);
+    s.camera_mut().set_viewport(W, H);
     let id = s
         .add_sketch(SketchPlane::Standard(StandardPlane::XY))
         .unwrap();
@@ -156,13 +156,18 @@ fn texts(shapes: &[Shape]) -> Vec<String> {
 
 fn strokes(s: &AppState) -> Vec<StrokeVertex> {
     let mut out = Vec::new();
-    sketch_view::open_sketch_strokes(s, &stroke_view(s, SCREEN, 1.0), &mut out);
+    sketch_view::open_sketch_strokes(
+        s,
+        s.camera(),
+        &stroke_view(s.camera(), SCREEN, 1.0),
+        &mut out,
+    );
     out
 }
 
 fn finished_strokes(s: &AppState) -> Vec<StrokeVertex> {
     let mut out = Vec::new();
-    sketch_view::finished_sketch_strokes(s, &stroke_view(s, SCREEN, 1.0), &mut out);
+    sketch_view::finished_sketch_strokes(s, &stroke_view(s.camera(), SCREEN, 1.0), &mut out);
     out
 }
 
@@ -193,7 +198,7 @@ fn window_select(s: &mut AppState, a: DVec2, b: DVec2) -> Vec<Item> {
 
 fn screen_of(s: &AppState, at: DVec2) -> egui::Pos2 {
     let frame = *s.session_sketch().unwrap().frame();
-    let mut cam = s.camera;
+    let mut cam = *s.camera();
     cam.set_viewport(W, H);
     let v = sketch_view::sketch_to_screen(&cam, &frame, glam::Vec2::new(W, H), at).unwrap();
     egui::pos2(v.x, v.y)
@@ -378,8 +383,8 @@ fn projected_off_hides_but_keeps_profiles() {
 #[test]
 fn finished_sketch_follows_construction_and_projected() {
     let mut s = AppState::new();
-    s.camera.set_viewport(W, H);
-    s.camera.set_iso_view();
+    s.camera_mut().set_viewport(W, H);
+    s.camera_mut().set_iso_view();
     let col = theme::sketch_colors(s.dark);
     // Erste Skizze mit einer Linie, die zweite projiziert sie.
     let a = s
@@ -534,12 +539,12 @@ fn undo_with_open_sketch_leaves_the_switch_until_the_sketch_ends() {
 fn points_off_keeps_snap_to_3d_points_while_drawing() {
     let ctx = context();
     let mut s = AppState::new();
-    s.camera.set_viewport(W, H);
+    s.camera_mut().set_viewport(W, H);
     let id = s
         .add_sketch(SketchPlane::Standard(StandardPlane::XY))
         .unwrap();
     s.open_sketch(id).unwrap();
-    s.camera.set_iso_view();
+    s.camera_mut().set_iso_view();
     let p = {
         let (se, sk) = s.session_sketch_mut().unwrap();
         se.set_three_d(sk, true);
@@ -549,7 +554,7 @@ fn points_off_keeps_snap_to_3d_points_while_drawing() {
     };
     set(&mut s, id, |d| d.points = false);
     let frame = *s.session_sketch().unwrap().frame();
-    let mut cam = s.camera;
+    let mut cam = *s.camera();
     cam.set_viewport(W, H);
     let v = sketch_view::sketch3_to_screen(
         &cam,

@@ -38,17 +38,18 @@ use planora_feature::{
     SurfaceTarget,
 };
 use planora_feature::{
-    Analysis, AnalysisKind, BlendArt, BodyRef, CanvasBase, CanvasFeature, CanvasImage, CopySource,
-    CopyTarget, CurveSource, DocAppearances, DocMaterials, EdgeCopy, EdgeRef, FaceAppearance,
-    FaceRef, FaceTarget, FeatureId, FeatureKind, FieldKey, Formulas, ImageId, IncludeRef,
-    IntersectTarget, IntersectionSpec, MAX_COMMENT_CHARS, MAX_COORD_MM, MAX_DECIMALS,
-    MAX_DIM_TEXT_CHARS, MAX_DRAWINGS, MAX_FIT_CHARS, MAX_FORMULA_CHARS, MAX_PARAM_NAME_CHARS,
-    MAX_PARAMETERS, MAX_POS_MM, MAX_ROLE_CHARS, MAX_SELECTION_SET_NAME_CHARS,
-    MAX_TIMELINE_GROUP_NAME_CHARS, MAX_TOL_MM, MAX_VIEWS, MeshId, ParamId, ParamUnit, Parameter,
-    PlaneId, ProfileSel, ProjectType, SelectionSet, SelectionSetId, SelectionSets, SetItem,
-    SketchFeature, SketchFormulas, SketchPlane, Snapshot, SnapshotFeature, StandardPlane,
-    StepShape, StepShapeId, SurfaceProjection, VertexRef, Visibility, field_keys, image_hash,
-    step_text_megabytes, step_text_sum_limit, validate_drawing,
+    Analysis, AnalysisKind, BlendArt, BodyRef, CameraMode, CanvasBase, CanvasFeature, CanvasImage,
+    CopySource, CopyTarget, CurveSource, DocAppearances, DocMaterials, EdgeCopy, EdgeRef,
+    FaceAppearance, FaceRef, FaceTarget, FeatureId, FeatureKind, FieldKey, Formulas, HomeView,
+    ImageId, IncludeRef, IntersectTarget, IntersectionSpec, MAX_COMMENT_CHARS, MAX_COORD_MM,
+    MAX_DECIMALS, MAX_DIM_TEXT_CHARS, MAX_DRAWINGS, MAX_FIT_CHARS, MAX_FORMULA_CHARS,
+    MAX_NAMED_VIEW_NAME_CHARS, MAX_PARAM_NAME_CHARS, MAX_PARAMETERS, MAX_POS_MM, MAX_ROLE_CHARS,
+    MAX_SELECTION_SET_NAME_CHARS, MAX_TIMELINE_GROUP_NAME_CHARS, MAX_TOL_MM, MAX_VIEWS, MeshId,
+    NamedView, NamedViewId, NamedViews, ParamId, ParamUnit, Parameter, PlaneId, ProfileSel,
+    ProjectType, SelectionSet, SelectionSetId, SelectionSets, SetItem, SketchFeature,
+    SketchFormulas, SketchPlane, Snapshot, SnapshotFeature, StandardPlane, StepShape, StepShapeId,
+    SurfaceProjection, VertexRef, ViewCam, Visibility, field_keys, image_hash, step_text_megabytes,
+    step_text_sum_limit, validate_drawing,
 };
 use planora_feature::{
     BodyOp, ExtendMode, Extent, ExtentTarget, ExtrudeDirection2, ExtrudeOptions, ExtrudeStart,
@@ -84,7 +85,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 40;
+pub const FORMAT_VERSION: u32 = 41;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -95,9 +96,12 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 40
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 41
 /// mit einem Benutzerkoordinatensystem (BKS), einem Bezug auf eines seiner Kinder oder einem
-/// eingeblendeten Kind ([`needs_format_40`], TP 7 Etappe 3), 39 mit einem Konstruktionspunkt oder einem Bezug darauf in einer Ebene oder Achse
+/// eingeblendeten Kind ([`needs_format_41`], TP 7 Etappe 3), 40
+/// mit einer benannten Ansicht, einer Home-Ansicht oder einem Rahmen „Vorne“
+/// ([`needs_format_40`], TP 8 Etappe 2), 39
+/// mit einem Konstruktionspunkt oder einem Bezug darauf in einer Ebene oder Achse
 /// ([`needs_format_39`], TP 7 Etappe 2), 38 mit einer Konstruktionsebene mit Versatz,
 /// erweiterter Größe, „Bis Objekt“ oder einer der Arten Lotrechte Ebene, Durch zwei Kanten,
 /// Entlang Pfad ([`needs_format_38`], TP 7 Etappe 1), 37 mit mindestens einem Auswahlsatz
@@ -161,7 +165,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     // Isokurven- und Krümmungskamm-Analysen (34) stehen vor Verbund-Körpern und Verjüngung (33),
     // diese vor den Entformschrägen- und Zugänglichkeitsanalysen (32), diese vor den
     // Krümmungskarten und Minimalradius-Analysen (31), diese vor den Zebras (30).
-    if needs_format_40(s) {
+    if needs_format_41(s) {
+        41
+    } else if needs_format_40(s) {
         40
     } else if needs_format_39(s) {
         39
@@ -261,11 +267,11 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     }
 }
 
-/// Braucht der Stand Format 40? Ein Benutzerkoordinatensystem (auch unterdrückt), ein Bezug auf
+/// Braucht der Stand Format 41? Ein Benutzerkoordinatensystem (auch unterdrückt), ein Bezug auf
 /// eines seiner Kinder oder ein eingeblendetes Kind. Der Bezug zählt auch, wenn das BKS selbst
 /// gelöscht ist (eingezogene Geometrie behält ihn als verlorenen Bezug mit Warnung): Genau das
-/// lehnt [`has_ucs_40_data`] in einer älteren Datei ab.
-fn needs_format_40(s: &Snapshot) -> bool {
+/// lehnt [`has_ucs_41_data`] in einer älteren Datei ab.
+fn needs_format_41(s: &Snapshot) -> bool {
     let base = |b: &PlaneBase| matches!(b, PlaneBase::Ucs(..));
     let axis = |a: &AxisRef| matches!(a, AxisRef::Ucs(..));
     let point = |p: &PointRef| matches!(p, PointRef::Ucs(_));
@@ -363,6 +369,13 @@ fn needs_format_40(s: &Snapshot) -> bool {
                 || a.draft().is_some_and(|d| direction(&d.direction.reference))
                 || a.accessibility().is_some_and(|d| direction(&d.direction))
         })
+}
+
+/// Braucht der Stand Format 40? Mindestens eine benannte Ansicht, eine Home-Ansicht oder ein
+/// Rahmen „Vorne“ (TP 8 Etappe 2). Der Zähler allein zählt nicht: Nach dem Löschen der letzten
+/// Ansicht fällt die Datei auf das alte Format zurück. Gegenstück beim Lesen: [`views_from`].
+pub fn needs_format_40(s: &Snapshot) -> bool {
+    !s.views.is_default()
 }
 
 /// Braucht der Stand Format 39? Ein Konstruktionspunkt (auch unterdrückt: seine Anleitung muss in
@@ -4098,7 +4111,7 @@ fn construction_point_from(origin: &str, name: &str, d: &PunktFeatureDto) -> Res
     Ok(PointFeature { def })
 }
 
-// ---- Benutzerkoordinatensysteme (Format 40) ----------------------------------------------
+// ---- Benutzerkoordinatensysteme (Format 41) ----------------------------------------------
 
 fn ucs_to(u: &UcsFeature) -> BksDto {
     let [winkel_x, winkel_y, winkel_z] = u.angles;
@@ -5836,6 +5849,130 @@ fn selection_sets_from(origin: &str, file: &VersionFile) -> Result<SelectionSets
     Ok(out)
 }
 
+/// Liest die Ansichten (ab Format 40). Prüfung: Anzahl, je Ansicht Kennung (≥ 1, nicht doppelt),
+/// Name (nicht leer, nicht zu lang, nicht doppelt), Kamera (endlich, Abstand > 0, Drehung von
+/// Länge 1), Home und „Vorne“ (orthonormal), zuletzt der Zähler (fehlt er, größte Kennung + 1).
+fn views_from(origin: &str, file: &VersionFile) -> Result<NamedViews> {
+    let bad = |m: String| ProjectError::corrupt(origin, m);
+    let Some(d) = &file.benannte_ansichten else {
+        return Ok(NamedViews::default());
+    };
+    let what = || tr!("proj-l-named-views");
+    let cam = |k: &KameraDto| -> Result<ViewCam> {
+        let rotation = DQuat::from_xyzw(
+            num(origin, &what, k.drehung[0])?,
+            num(origin, &what, k.drehung[1])?,
+            num(origin, &what, k.drehung[2])?,
+            num(origin, &what, k.drehung[3])?,
+        );
+        let distance = num(origin, &what, k.abstand)?;
+        // Die Regeln der Kamera (Abstand > 0, Einheits-Drehung, Zahlenbereich) stehen in
+        // `ViewCam::check`; die Länge der Drehung wird nicht stillschweigend korrigiert, damit
+        // Lesen und Schreiben dieselben Zahlen behalten.
+        let cam = ViewCam {
+            target: dv3(origin, &what, k.ziel)?,
+            distance,
+            rotation,
+            mode: match k.art {
+                KameraartDto::Orthografisch => CameraMode::Orthographic,
+                KameraartDto::Perspektivisch => CameraMode::Perspective,
+                KameraartDto::PerspektivischOrthoFlaechen => CameraMode::PerspectiveOrthoFaces,
+            },
+        };
+        cam.check()
+            .map_err(|_| bad(tr!("proj-named-view-camera")))?;
+        Ok(cam)
+    };
+    let mut out = NamedViews::default();
+    if let Some(h) = &d.home {
+        out.home = Some(HomeView {
+            cam: cam(&h.kamera)?,
+            fit: h.einpassen,
+        });
+    }
+    if let Some(f) = &d.vorne {
+        out.front_frame = Some(Frame {
+            origin: dv3(origin, &what, f.ursprung)?,
+            x: dv3(origin, &what, f.x)?,
+            y: dv3(origin, &what, f.y)?,
+            z: dv3(origin, &what, f.z)?,
+        });
+    }
+    check_len(origin, &what, d.benannt.len())?;
+    let mut seen: HashSet<u64> = HashSet::new();
+    let mut names: HashSet<String> = HashSet::new();
+    for (n, v) in d.benannt.iter().enumerate() {
+        let nr = (n + 1).to_string();
+        if v.kennung == 0 || v.kennung == u64::MAX || !seen.insert(v.kennung) {
+            return Err(bad(tr!("proj-named-view-id", n = nr)));
+        }
+        let name = v.name.trim();
+        if name.is_empty() || !names.insert(name.to_lowercase()) {
+            return Err(bad(tr!("proj-named-view-name", n = nr)));
+        }
+        if name.chars().count() > MAX_NAMED_VIEW_NAME_CHARS {
+            return Err(bad(tr!(
+                "proj-named-view-name-long",
+                n = nr,
+                max = MAX_NAMED_VIEW_NAME_CHARS
+            )));
+        }
+        out.user.push(NamedView {
+            id: NamedViewId(v.kennung),
+            // Wie beim Anlegen getrimmt; ein Name mit Leerzeichen am Rand wird so zu dem, den
+            // `NamedViews::create` zugelassen hätte.
+            name: name.to_string(),
+            cam: cam(&v.kamera)?,
+        });
+    }
+    let max = seen.iter().copied().max().unwrap_or(0);
+    out.next_id = match d.naechste_kennung {
+        // Ohne benannte Ansicht bleibt der Zähler 0 (so schreibt ihn `views_to`).
+        0 if seen.is_empty() => 0,
+        0 => max + 1,
+        // u64::MAX ließe keine weitere Kennung zu.
+        n if n > max && n < u64::MAX => n,
+        _ => return Err(bad(tr!("proj-named-view-counter"))),
+    };
+    // Rahmen „Vorne“ und die übrigen Regeln (Kennungen, Namen, Kameras) wie beim Anlegen.
+    out.check().map_err(|e| bad(e.to_string()))?;
+    Ok(out)
+}
+
+/// Schreibt die Ansichten; `None` (Feld fehlt), wenn nichts zu schreiben ist.
+fn views_to(v: &NamedViews) -> Option<AnsichtenDto> {
+    if v.is_default() {
+        return None;
+    }
+    let cam = |c: &ViewCam| KameraDto {
+        ziel: v3(c.target),
+        abstand: c.distance,
+        drehung: [c.rotation.x, c.rotation.y, c.rotation.z, c.rotation.w],
+        art: match c.mode {
+            CameraMode::Orthographic => KameraartDto::Orthografisch,
+            CameraMode::Perspective => KameraartDto::Perspektivisch,
+            CameraMode::PerspectiveOrthoFaces => KameraartDto::PerspektivischOrthoFlaechen,
+        },
+    };
+    Some(AnsichtenDto {
+        home: v.home.as_ref().map(|h| HomeAnsichtDto {
+            kamera: cam(&h.cam),
+            einpassen: h.fit,
+        }),
+        vorne: v.front_frame.as_ref().map(frame_to),
+        benannt: v
+            .user
+            .iter()
+            .map(|n| BenannteAnsichtDto {
+                kennung: n.id.0,
+                name: n.name.clone(),
+                kamera: cam(&n.cam),
+            })
+            .collect(),
+        naechste_kennung: v.next_id,
+    })
+}
+
 fn set_item_from(origin: &str, name: &str, d: &SatzelementDto) -> Result<SetItem> {
     Ok(match d {
         SatzelementDto::Koerper { koerper } => SetItem::Body(body_from(koerper)),
@@ -7206,6 +7343,7 @@ pub fn encode_version(s: &Snapshot) -> Result<String> {
         erscheinungsbilder: appearances_to(&s.appearances),
         zeitleistengruppen: timeline_groups_to(&s.timeline_groups),
         auswahlsaetze: selection_sets_to(&s.selection_sets),
+        benannte_ansichten: views_to(&s.views),
         // Der Zähler steht nur mit Sätzen in der Datei (ohne bleibt sie Byte für Byte).
         naechster_auswahlsatz: if s.selection_sets.is_empty() {
             0
@@ -7262,8 +7400,8 @@ fn has_plane_38_data(file: &VersionFile) -> bool {
 }
 
 /// Steht in der Datei ein Benutzerkoordinatensystem, ein Bezug auf eines seiner Kinder oder ein
-/// eingeblendetes Kind (Gegenstück zu [`needs_format_40`])?
-fn has_ucs_40_data(file: &VersionFile) -> bool {
+/// eingeblendetes Kind (Gegenstück zu [`needs_format_41`])?
+fn has_ucs_41_data(file: &VersionFile) -> bool {
     let base = |b: &PlaneDto| matches!(b, PlaneDto::BksEbene { .. });
     let axis = |a: &AchseDto| matches!(a, AchseDto::BksAchse { .. });
     let point = |p: &PunktDto| matches!(p, PunktDto::BksUrsprung { .. });
@@ -7821,6 +7959,16 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
             ),
         ));
     }
+    if file.format < 40 && file.benannte_ansichten.is_some() {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-feat-named-views"),
+                format = "40"
+            ),
+        ));
+    }
     if file.format < 37 && !file.auswahlsaetze.is_empty() {
         return Err(ProjectError::corrupt(
             origin,
@@ -7920,11 +8068,11 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
         ));
     }
     // Benutzerkoordinatensysteme, Bezüge auf ihre Kinder und deren Augen in einer Datei vor
-    // Format 40 ebenso.
-    if file.format < 40 && has_ucs_40_data(&file) {
+    // Format 41 ebenso.
+    if file.format < 41 && has_ucs_41_data(&file) {
         return Err(ProjectError::corrupt(
             origin,
-            tr!("proj-since-format", what = tr!("proj-l-ucs"), format = "40"),
+            tr!("proj-since-format", what = tr!("proj-l-ucs"), format = "41"),
         ));
     }
     // Konstruktionspunkte und Bezüge darauf (Ebene, Achse) in einer Datei vor Format 39 ebenso.
@@ -8049,6 +8197,7 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
     }
     let timeline_groups = timeline_groups_from(origin, &file)?;
     let selection_sets = selection_sets_from(origin, &file)?;
+    let views = views_from(origin, &file)?;
     let materials = materials_from(origin, &file)?;
     let appearances = appearances_from(origin, &file)?;
     let plugin_sections = plugin_sections_from(origin, &file)?;
@@ -8172,6 +8321,7 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
         sketch_groups,
         timeline_groups,
         selection_sets,
+        views,
         plugin_sections,
     })
 }

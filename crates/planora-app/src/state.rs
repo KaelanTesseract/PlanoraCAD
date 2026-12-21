@@ -3,6 +3,7 @@ use crate::msg::Msg;
 use crate::select_filter::SelectionTools;
 use crate::selection::{SelectMode, Selection};
 use crate::sketch_state::SketchSession;
+use crate::view_panes::ViewPanes;
 use glam::{Vec2, Vec3};
 use planora_exchange::{ExchangeMesh, MeshReport, MeshTransform, check_mesh};
 use planora_feature::planes::{PlaneBase, PlaneDef, StdAxis};
@@ -22,8 +23,7 @@ use planora_mesh::{
 };
 use planora_render::{
     BodyStyle, EdgeRef, FaceRef, Highlight, OrbitCamera, Palette, Pick, PlaneRect, Ray, SceneData,
-    build_scene_styled, pick_axis, pick_edge_boxed, pick_face_indexed, pick_plane,
-    pick_vertex_boxed,
+    build_scene_view, pick_axis, pick_edge_boxed, pick_face_indexed, pick_plane, pick_vertex_boxed,
 };
 use planora_sketch::constraint::ConstraintKind;
 use planora_sketch::helpers::Included;
@@ -311,7 +311,24 @@ pub struct AppState {
     /// losgelassen: Der Rechtsklick, den das Loslassen auslöst, gilt nicht (kein Wählen, kein
     /// Menü).
     pub drag_right_abort: bool,
-    pub camera: OrbitCamera,
+    /// Ansichtsfenster mit ihren Kameras; Zugriff über [`AppState::camera`] und
+    /// [`AppState::panes`].
+    panes: ViewPanes,
+    /// Aktives Navigationswerkzeug (Orbit, Schwenken, Zoom; TP 8 E2): Linksziehen in der 3D-Ansicht
+    /// navigiert. Sitzungszustand, nicht gespeichert, nicht im Rückgängig.
+    pub nav_tool: Option<crate::nav_tool::NavTool>,
+    /// Das Rechteck, das der Fenster-Zoom gerade aufzieht (Bildpunkte im Bereich des Fensters:
+    /// Druckpunkt, aktueller Punkt). Ansichtszustand, nicht im Dokument.
+    pub window_zoom_drag: Option<(glam::Vec2, glam::Vec2)>,
+    /// Art des Orbits für Orbit-Werkzeug und Umschalt+Mitte (zuletzt gewählte Art).
+    pub orbit_kind: crate::nav_tool::OrbitKind,
+    /// Zuletzt gewähltes Zoom-Werkzeug ([`NavTool::Zoom`](crate::nav_tool::NavTool::Zoom) oder
+    /// [`NavTool::WindowZoom`](crate::nav_tool::NavTool::WindowZoom)), gleich ob über Leiste,
+    /// Menü oder Taste: Der Zoom-Knopf der Leiste zeigt und startet es. Ansichtszustand.
+    pub zoom_tool: crate::nav_tool::NavTool,
+    /// Stand der Befehle beim letzten Abgleich, solange ein Navigationswerkzeug läuft
+    /// ([`AppState::watch_nav_tool`]); `None`: beim nächsten Abgleich neu merken.
+    pub(crate) nav_mark: Option<crate::nav_tool::CommandMark>,
     pub scene: Arc<SceneData>,
     pub scene_version: u64,
     /// Stand der Aussehens-Daten, aus dem `scene` gebaut ist; weicht das Dokument ab (Zuweisen,
@@ -362,6 +379,9 @@ pub struct AppState {
     /// Auswahlsatz, der gerade in seiner Browserzeile umbenannt wird, mit dem getippten Namen
     /// (TP 8; Enter übernimmt, Esc oder Fokusverlust ohne Enter bricht ab); nicht im Rückgängig.
     pub selection_set_rename: Option<(planora_feature::SelectionSetId, String)>,
+    /// Benannte Ansicht, die gerade in ihrer Browserzeile umbenannt wird, mit dem getippten Namen
+    /// (TP 8 E2; Enter übernimmt, Esc bricht ab); nicht im Rückgängig.
+    pub named_view_rename: Option<(planora_feature::NamedViewId, String)>,
     /// Gruppe, für die die Rückfrage „Löschen“ offen ist (nur Gruppe oder samt Inhalt).
     pub pending_timeline_group_delete: Option<planora_feature::TimelineGroupId>,
     /// Taste „Abspielen/Anhalten“ der Zeitleiste: die Leiste (sie kennt den egui-Kontext)
@@ -397,8 +417,10 @@ pub struct AppState {
     /// der Entwurf ist ungleich dem aktuellen Bild (Stand der Skizze, Kopien), siehe
     /// [`AppState::observe_sketch`].
     sketch_history: Option<History<SketchFeature>>,
-    /// Kamera vor dem Öffnen des Skizzen-Modus.
-    saved_camera: Option<OrbitCamera>,
+    /// Kamera vor dem Öffnen des Skizzen-Modus, mit dem Fenster, in dem die Skizze geöffnet
+    /// wurde, und der Zahl der Fenster damals: Beim Beenden springt nur dieses Fenster zurück
+    /// (Spec §5.8), auch wenn inzwischen ein anderes aktiv ist.
+    saved_camera: Option<SavedCamera>,
     /// Einpassen beim Öffnen einer Skizze, das die 3D-Ansicht mit dem freien Rechteck des
     /// Skizzenmodus nachholt ([`AppState::refit_sketch_view`]).
     sketch_fit: Option<SketchFit>,
@@ -1385,7 +1407,219 @@ impl Default for AppState {
     }
 }
 
+/// Die Kamera vor dem Öffnen einer Skizze ([`AppState::open_sketch`]) und ihr Fenster.
+#[derive(Clone, Copy, Debug)]
+struct SavedCamera {
+    camera: OrbitCamera,
+    /// Index des Fensters, in dem die Skizze geöffnet wurde.
+    pane: usize,
+    /// Zahl der Fenster beim Öffnen.
+    count: usize,
+}
+
 impl AppState {
+    /// Die Ansichtsfenster.
+    pub fn panes(&self) -> &ViewPanes {
+        &self.panes
+    }
+
+    /// Die Ansichtsfenster, schreibend.
+    pub fn panes_mut(&mut self) -> &mut ViewPanes {
+        &mut self.panes
+    }
+
+    /// Setzt die Kameraart des aktiven Fensters. Ansichtszustand: weder geändert noch im
+    /// Rückgängig-Verlauf.
+    pub fn set_camera_mode(&mut self, mode: planora_feature::CameraMode) {
+        let frame = self.cube_frame();
+        let pane = self.panes.active_mut();
+        pane.mode = mode;
+        pane.sync_projection(frame);
+    }
+
+    /// Ausrichtung des Navigationswürfels (Würfel nach Welt) aus dem Rahmen „Vorne“ des Dokuments
+    /// (Spec §5.5); ohne Rahmen die Einheit. Würfel, Standardansichten und „Perspektivisch mit
+    /// orthogonalen Flächen“ rechnen darin.
+    pub fn cube_frame(&self) -> glam::Quat {
+        crate::view_panes::frame_quat(self.document.named_views().front_frame.as_ref())
+    }
+
+    /// Setzt den Darstellungsstil des aktiven Fensters. Ansichtszustand: weder geändert noch im
+    /// Rückgängig-Verlauf. Die Szene wird neu gebaut, weil Hover und Auswahl im Drahtkörper die
+    /// Kanten der Flächen färben.
+    pub fn set_visual_style(&mut self, style: planora_render::VisualStyle) {
+        if self.panes.active().style == style {
+            return;
+        }
+        let was_wireframe = self.active_wireframe();
+        self.panes.active_mut().style = style;
+        if was_wireframe != self.active_wireframe() {
+            self.rebuild_scene();
+        }
+    }
+
+    /// Zeigt das aktive Fenster ein Drahtkörper (Flächen unsichtbar, nur Tiefe)?
+    pub fn active_wireframe(&self) -> bool {
+        !self.panes.active().style.faces_colored()
+    }
+
+    /// Teilt die Ansicht in vier Fenster (Spec §5.8, [`ViewPanes::split_four`]); die Fenster
+    /// Oben, Vorne und Rechts passen alles ein. Ansichtszustand: weder geändert noch im
+    /// Rückgängig-Verlauf.
+    pub fn split_view_four(&mut self) {
+        if self.panes.panes().len() != 1 {
+            return;
+        }
+        let frame = self.cube_frame();
+        let (min, max) = self.frame_all_bounds();
+        self.panes.split_four(frame, |c| c.frame_bounds(min, max));
+        // Eine in der Einzelansicht geöffnete Skizze kehrt beim Beenden dorthin zurück, wo die
+        // Einzelansicht jetzt steht: rechts oben.
+        if let Some(saved) = self.saved_camera.as_mut() {
+            saved.pane = self.panes.active_index();
+            saved.count = self.panes.panes().len();
+        }
+    }
+
+    /// Zurück zur Einzelansicht; das aktive Fenster bleibt ([`ViewPanes::join`]).
+    /// Ansichtszustand.
+    pub fn join_views(&mut self) {
+        let was_wireframe = self.active_wireframe();
+        let kept = self.panes.active_index();
+        if self.panes.panes().len() > 1
+            && let Some(saved) = self.saved_camera.take()
+            && saved.pane == kept
+        {
+            // Nur wenn das Fenster der Skizze bleibt, springt es beim Beenden zurück; sonst
+            // bleibt die Ansicht beim Beenden, wie sie ist.
+            self.saved_camera = Some(SavedCamera {
+                pane: 0,
+                count: 1,
+                ..saved
+            });
+        }
+        self.panes.join();
+        if was_wireframe != self.active_wireframe() {
+            self.rebuild_scene();
+        }
+    }
+
+    /// „Mehrere Ansichten“ ein oder aus: eine Ansicht wird zu vieren, vier werden zu einer.
+    pub fn toggle_view_panes(&mut self) {
+        if self.panes.panes().len() > 1 {
+            self.join_views();
+        } else {
+            self.split_view_four();
+        }
+    }
+
+    /// Schwenken oder Zoomen im aktiven Fenster: `f` ändert dessen Kamera, danach folgen mit
+    /// „Ansichten synchronisieren“ die anderen Fenster ([`ViewPanes::sync_from_active`]).
+    pub fn pan_zoom(&mut self, f: impl FnOnce(&mut OrbitCamera)) {
+        let before = *self.camera();
+        f(self.camera_mut());
+        self.panes.sync_from_active(&before);
+    }
+
+    /// „Ansichten synchronisieren“ ein oder aus ([`ViewPanes::synchronized`]). Ansichtszustand.
+    pub fn toggle_sync_views(&mut self) {
+        self.panes.synchronized = !self.panes.synchronized;
+    }
+
+    /// „Ansichten zurücksetzen“ (Spec §5.8): vier Fenster in die Startbelegung, alle
+    /// eingepasst ([`ViewPanes::reset`]); mit einem Fenster dessen Startansicht des Dokuments
+    /// ([`Self::go_home`]), eingepasst. Ansichtszustand: weder geändert noch im
+    /// Rückgängig-Verlauf.
+    pub fn reset_views(&mut self) {
+        if self.panes.panes().len() == 1 {
+            self.go_home();
+            self.frame_all();
+            return;
+        }
+        let was_wireframe = self.active_wireframe();
+        let frame = self.cube_frame();
+        let (min, max) = self.frame_all_bounds();
+        self.panes.reset(frame, |c| c.frame_bounds(min, max));
+        if was_wireframe != self.active_wireframe() {
+            self.rebuild_scene();
+        }
+    }
+
+    /// Macht das Fenster `i` aktiv. Die geteilte Szene färbt Hover und Auswahl im Drahtkörper an
+    /// den Flächenkanten nach dem Stil des aktiven Fensters: Wechselt damit Drahtkörper oder
+    /// nicht, wird sie neu gebaut.
+    pub fn activate_pane(&mut self, i: usize) {
+        if i == self.panes.active_index() {
+            return;
+        }
+        let was_wireframe = self.active_wireframe();
+        self.panes.set_active(i);
+        if was_wireframe != self.active_wireframe() {
+            self.rebuild_scene();
+        }
+    }
+
+    /// „Start“ im aktiven Fenster: die Startansicht des Dokuments (Ziel, Abstand, Ausrichtung,
+    /// Kameraart; bei „Einpassen“ danach alles eingepasst), ohne sie die Werkseinstellung
+    /// (Isometrisch im Würfelrahmen, alles eingepasst). Ansichtszustand, kein Rückgängig-Schritt.
+    pub fn go_home(&mut self) {
+        self.reset_pivot();
+        match self.document.named_views().home {
+            Some(home) => {
+                self.apply_cam_to_active(&home.cam);
+                if home.fit {
+                    self.frame_all();
+                }
+            }
+            None => {
+                let frame = self.cube_frame();
+                self.camera_mut().set_iso_view_framed(frame);
+                self.frame_all();
+            }
+        }
+    }
+
+    /// Setzt die gespeicherte Kamera `cam` im aktiven Fenster und zieht die Projektion nach.
+    pub(crate) fn apply_cam_to_active(&mut self, cam: &planora_feature::ViewCam) {
+        let frame = self.cube_frame();
+        let pane = self.panes.active_mut();
+        pane.apply_view_cam(cam);
+        pane.sync_projection(frame);
+    }
+
+    /// Standardansicht `face` des Würfels (in seiner Ausrichtung) im aktiven Fenster; der
+    /// Drehpunkt fällt auf das Ziel zurück.
+    pub fn set_view(&mut self, face: planora_render::ViewFace) {
+        self.reset_pivot();
+        let frame = self.cube_frame();
+        self.camera_mut().set_view_framed(face, frame);
+    }
+
+    /// Isometrische Ansicht des Würfels (in seiner Ausrichtung) im aktiven Fenster.
+    pub fn set_iso_view(&mut self) {
+        self.reset_pivot();
+        let frame = self.cube_frame();
+        self.camera_mut().set_iso_view_framed(frame);
+    }
+
+    /// Ansicht der Würfelregion `region` (in der Ausrichtung des Würfels) im aktiven Fenster; der
+    /// Drehpunkt fällt auf das Ziel zurück.
+    pub fn set_view_region(&mut self, region: planora_render::CubeRegion) {
+        self.reset_pivot();
+        let frame = self.cube_frame();
+        self.camera_mut().set_view_region_framed(region, frame);
+    }
+
+    /// Kamera der Ansicht (TP 8 E2: Zugriff nur über diese Methoden).
+    pub fn camera(&self) -> &OrbitCamera {
+        &self.panes.active().camera
+    }
+
+    /// Schreibender Zugriff auf die Kamera der Ansicht.
+    pub fn camera_mut(&mut self) -> &mut OrbitCamera {
+        &mut self.panes.active_mut().camera
+    }
+
     pub fn new() -> Self {
         let chord_tolerance = CHORD_TOLERANCE;
         let mut state = Self {
@@ -1399,7 +1633,12 @@ impl AppState {
             tools_changed: false,
             drag_select: None,
             drag_right_abort: false,
-            camera: OrbitCamera::default(),
+            panes: ViewPanes::single(OrbitCamera::default()),
+            nav_tool: None,
+            window_zoom_drag: None,
+            orbit_kind: crate::nav_tool::OrbitKind::default(),
+            zoom_tool: crate::nav_tool::NavTool::Zoom,
+            nav_mark: None,
             scene: Arc::new(SceneData::default()),
             scene_version: 0,
             scene_look: SceneLook::default(),
@@ -1419,6 +1658,7 @@ impl AppState {
             timeline_expanded: std::collections::BTreeSet::new(),
             timeline_group_rename: None,
             selection_set_rename: None,
+            named_view_rename: None,
             pending_timeline_group_delete: None,
             timeline_play_toggle: false,
             tree_reveal: None,
@@ -1959,6 +2199,14 @@ impl AppState {
         {
             self.selection_set_rename = None;
         }
+        // Ebenso eine benannte Ansicht.
+        if self
+            .named_view_rename
+            .as_ref()
+            .is_some_and(|(id, _)| self.document.named_views().get(*id).is_none())
+        {
+            self.named_view_rename = None;
+        }
         self.open_marker_group();
     }
 
@@ -2239,7 +2487,7 @@ impl AppState {
                 !list.is_empty() && list.iter().all(|a| !a.visible)
             }
             Folder::Origin => v.origin_planes == [false; 3],
-            Folder::Drawings | Folder::SelectionSets => false,
+            Folder::Drawings | Folder::SelectionSets | Folder::NamedViews => false,
         }
     }
 
@@ -2261,7 +2509,7 @@ impl AppState {
                 return;
             }
             Folder::Origin => v.origin_planes = [v.origin_planes == [false; 3]; 3],
-            Folder::Drawings | Folder::SelectionSets => return,
+            Folder::Drawings | Folder::SelectionSets | Folder::NamedViews => return,
         }
         self.apply_visibility(v);
     }
@@ -3724,12 +3972,13 @@ impl AppState {
         self.scene_body_marks = self.body_mark_key();
         let styles = self.body_styles();
         self.scene_look = SceneLook::of(&self.document);
-        self.scene = Arc::new(build_scene_styled(
+        self.scene = Arc::new(build_scene_view(
             &meshes,
             &highlight,
             &marked,
             &styles,
             &self.scene_palette(),
+            self.active_wireframe(),
         ));
         self.scene_version = next_scene_version();
     }
@@ -3745,22 +3994,27 @@ impl AppState {
             return;
         };
         let (min, max) = iter.fold(first, |(lo, hi), (a, b)| (lo.min(a), hi.max(b)));
-        self.camera.frame_bounds(to_vec3(min), to_vec3(max));
+        self.camera_mut().frame_bounds(to_vec3(min), to_vec3(max));
     }
 
     /// Richtet die Kamera auf alle Körper aus (ohne Körper: Standardansicht auf den Ursprung).
     pub fn frame_all(&mut self) {
+        let (min, max) = self.frame_all_bounds();
+        self.camera_mut().frame_bounds(min, max);
+    }
+
+    /// Der Quader, den [`Self::frame_all`] einpasst: alle Körper, ohne Körper ein Würfel um den
+    /// Ursprung.
+    fn frame_all_bounds(&self) -> (Vec3, Vec3) {
         let mut iter = self.bodies.iter().map(|b| b.bounds);
         let Some(first) = iter.next() else {
-            self.camera
-                .frame_bounds(Vec3::splat(-25.0), Vec3::splat(25.0));
-            return;
+            return (Vec3::splat(-25.0), Vec3::splat(25.0));
         };
         let (min, max) = iter.fold(first, |(lo, hi), (a, b)| (lo.min(a), hi.max(b)));
-        self.camera.frame_bounds(
+        (
             Vec3::new(min.x as f32, min.y as f32, min.z as f32),
             Vec3::new(max.x as f32, max.y as f32, max.z as f32),
-        );
+        )
     }
 
     pub fn set_hover(&mut self, hover: Option<Pick>) {
@@ -3931,6 +4185,11 @@ impl AppState {
         self.pick_with(cursor, viewport, PickFilter::SELECT)
     }
 
+    /// Wie [`AppState::pick`] mit der Kamera `cam` eines Ansichtsfensters statt der aktiven.
+    pub fn pick_in(&self, cam: &OrbitCamera, cursor: Vec2, viewport: Vec2) -> Option<Pick> {
+        self.pick_with_in(cam, cursor, viewport, PickFilter::SELECT)
+    }
+
     /// Was ein Klick in der 3D-Ansicht trifft: beim Markieren von Kanten (Dialoge Abrunden und
     /// Fase, [`AppState::edge_picking`]) nur Flächen und Kanten, damit keine Ebene die Kanten
     /// dahinter verdeckt; sonst wie [`AppState::pick`].
@@ -3979,15 +4238,27 @@ impl AppState {
     /// Querschnitt ([`AppState::active_cuts`]) zählt von den Körpern nur, was keiner der beiden
     /// wegschneidet.
     pub fn pick_with(&self, cursor: Vec2, viewport: Vec2, filter: PickFilter) -> Option<Pick> {
+        self.pick_with_in(self.camera(), cursor, viewport, filter)
+    }
+
+    /// Wie [`AppState::pick_with`] mit der Kamera `cam` eines Ansichtsfensters statt der
+    /// aktiven.
+    pub fn pick_with_in(
+        &self,
+        cam: &OrbitCamera,
+        cursor: Vec2,
+        viewport: Vec2,
+        filter: PickFilter,
+    ) -> Option<Pick> {
         if viewport.x < 1.0 || viewport.y < 1.0 {
             return None;
         }
-        let nearest_face = self.nearest_face_hit(cursor, viewport);
+        let nearest_face = self.nearest_face_hit(cam, cursor, viewport);
         // Slice und Querschnitt: weggeschnittene Kanten(-teile) und Ecken zählen nicht und
         // verdrängen keine sichtbaren (die Flächen schon in `nearest_face_hit`).
-        let cuts = self.active_cuts();
+        let cuts = self.active_cuts_for(cam);
         let nearest_plane = if filter.planes {
-            self.nearest_plane_hit(cursor, viewport)
+            self.nearest_plane_hit(cam, cursor, viewport)
         } else {
             None
         };
@@ -4007,7 +4278,7 @@ impl AppState {
         // und Kanten (ein Punkt auf einer Körperecke oder -kante bleibt wählbar, Handtest
         // 2026-12-21); was Fläche oder Ebene verdeckt, zählt nicht.
         let in_front =
-            |t: f64| occluder.is_none_or(|o| self.axis_in_front(t, f64::from(o), viewport));
+            |t: f64| occluder.is_none_or(|o| self.axis_in_front(cam, t, f64::from(o), viewport));
         if filter.points {
             let points = self.point_markers().into_iter();
             let points = points.map(|(id, p, _)| (Pick::Point(id), p));
@@ -4015,10 +4286,10 @@ impl AppState {
             let origins = self.ucs_origins().into_iter();
             let origins = origins.map(|(id, p, _)| (Pick::UcsPart(id, UcsPart::Origin), p));
             let hit = self
-                .nearest_point_hit(cursor, viewport, points)
+                .nearest_point_hit(cam, cursor, viewport, points)
                 .filter(|(_, t)| in_front(*t))
                 .or_else(|| {
-                    self.nearest_point_hit(cursor, viewport, origins)
+                    self.nearest_point_hit(cam, cursor, viewport, origins)
                         .filter(|(_, t)| in_front(*t))
                 });
             if let Some((pick, _)) = hit {
@@ -4030,7 +4301,7 @@ impl AppState {
                 shown().map(|(j, b)| (j, &b.mesh, &*b.edge_boxes)).collect();
             if let Some((body, edge, end)) = pick_vertex_boxed(
                 &meshes,
-                &self.camera,
+                cam,
                 viewport,
                 cursor,
                 PICK_VERTEX_PX,
@@ -4046,10 +4317,10 @@ impl AppState {
             let ucs = self.ucs_markers();
             let centers = ucs.iter().map(|(id, f, _)| (Pick::Ucs(*id), f.origin));
             let hit = self
-                .nearest_point_hit(cursor, viewport, centers)
+                .nearest_point_hit(cam, cursor, viewport, centers)
                 .filter(|(_, t)| in_front(*t))
                 .or_else(|| {
-                    self.nearest_arrow_hit(cursor, viewport, &ucs)
+                    self.nearest_arrow_hit(cam, cursor, viewport, &ucs)
                         .filter(|(_, t)| in_front(*t))
                 });
             if let Some((pick, _)) = hit {
@@ -4061,7 +4332,7 @@ impl AppState {
             if let Some(hit) = pick_edge_boxed(
                 &b.mesh,
                 &b.edge_boxes,
-                &self.camera,
+                cam,
                 viewport,
                 cursor,
                 PICK_EDGE_PX,
@@ -4082,7 +4353,7 @@ impl AppState {
         // Körper verdeckt, zählt nicht.
         if filter.sketch_points || filter.sketch_curves {
             let map = crate::sketch_view::Mapper {
-                camera: self.camera,
+                camera: *cam,
                 frame: planora_math::Frame::WORLD,
                 rect: egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
@@ -4103,7 +4374,7 @@ impl AppState {
         // Konstruktionsachse (TP 5c), Kinderachse eines BKS (TP 7 E3): wie eine Kante nach
         // Pixelabstand, was Fläche oder Ebene verdeckt, zählt nicht.
         if (filter.axes || filter.ucs_axes)
-            && let Some((pick, t)) = self.nearest_axis_hit(cursor, viewport, filter.axes)
+            && let Some((pick, t)) = self.nearest_axis_hit(cam, cursor, viewport, filter.axes)
             && in_front(t)
         {
             return Some(pick);
@@ -4122,12 +4393,17 @@ impl AppState {
 
     /// Die vorderste gezeichnete Konstruktionsebene oder Kinderebene eines BKS unter dem Zeiger
     /// und die Strahllänge bis zu ihr (gleiches Maß wie [`planora_render::FaceHit::distance`]).
-    fn nearest_plane_hit(&self, cursor: Vec2, viewport: Vec2) -> Option<(Pick, f64)> {
+    pub(crate) fn nearest_plane_hit(
+        &self,
+        cam: &OrbitCamera,
+        cursor: Vec2,
+        viewport: Vec2,
+    ) -> Option<(Pick, f64)> {
         let ndc = Vec2::new(
             2.0 * cursor.x / viewport.x - 1.0,
             1.0 - 2.0 * cursor.y / viewport.y,
         );
-        let (origin, dir) = self.camera.ray(ndc);
+        let (origin, dir) = cam.ray(ndc);
         let ray = Ray {
             origin: origin.as_dvec3(),
             dir: dir.as_dvec3(),
@@ -4145,6 +4421,7 @@ impl AppState {
     /// unter dem Zeiger und die Strahllänge bis dorthin.
     fn nearest_axis_hit(
         &self,
+        cam: &OrbitCamera,
         cursor: Vec2,
         viewport: Vec2,
         construction: bool,
@@ -4154,7 +4431,7 @@ impl AppState {
         let axes = axes.map(|(id, a, b, _)| (Pick::Axis(id), a, b));
         let children = self.ucs_axis_segments().into_iter();
         let children = children.map(|(id, x, a, b)| (Pick::UcsPart(id, UcsPart::Axis(x)), a, b));
-        self.line_hits(cursor, viewport, axes.chain(children))
+        self.line_hits(cam, cursor, viewport, axes.chain(children))
             .min_by(|x, y| x.1.total_cmp(&y.1))
     }
 
@@ -4163,6 +4440,7 @@ impl AppState {
     /// verdecktem Ursprung ist das Dreibein nicht gezeichnet und zählt nicht.
     fn nearest_arrow_hit(
         &self,
+        cam: &OrbitCamera,
         cursor: Vec2,
         viewport: Vec2,
         ucs: &[(FeatureId, Frame, bool)],
@@ -4170,15 +4448,15 @@ impl AppState {
         let lift = 1.0 - f64::from(UCS_DEPTH_BIAS);
         ucs.iter()
             .filter_map(|(id, frame, _)| {
-                let tips = self.ucs_arrow_tips(frame, viewport)?;
+                let tips = self.ucs_arrow_tips(cam, frame, viewport)?;
                 let arrows = tips
                     .map(|tip| (Pick::Ucs(*id), frame.origin, tip))
                     .into_iter();
                 let hit = self
-                    .line_hits(cursor, viewport, arrows)
+                    .line_hits(cam, cursor, viewport, arrows)
                     .min_by(|x, y| x.1.total_cmp(&y.1))?;
                 // Der Strahl gegen die Körper ist teuer: erst nach dem Treffer.
-                self.point_unoccluded(frame.origin, viewport)
+                self.point_unoccluded(cam, frame.origin, viewport)
                     .then_some((hit.0, hit.1 * lift))
             })
             .min_by(|x, y| x.1.total_cmp(&y.1))
@@ -4188,6 +4466,7 @@ impl AppState {
     /// und die Strahllänge bis zu ihnen.
     fn line_hits(
         &self,
+        cam: &OrbitCamera,
         cursor: Vec2,
         viewport: Vec2,
         lines: impl Iterator<Item = (Pick, DVec3, DVec3)>,
@@ -4196,7 +4475,7 @@ impl AppState {
             2.0 * cursor.x / viewport.x - 1.0,
             1.0 - 2.0 * cursor.y / viewport.y,
         );
-        let (origin, dir) = self.camera.ray(ndc);
+        let (origin, dir) = cam.ray(ndc);
         let ray = Ray {
             origin: origin.as_dvec3(),
             dir: dir.as_dvec3(),
@@ -4204,7 +4483,7 @@ impl AppState {
         lines.filter_map(move |(pick, a, b)| {
             // Tiefe der Strecke unter dem Zeiger bestimmen, dort das Weltmaß der Pixel nehmen.
             let t0 = pick_axis(&ray, a, b, 1e30)?;
-            let per_px = self.world_per_px(ray.origin + ray.dir * t0, viewport)?;
+            let per_px = self.world_per_px(cam, ray.origin + ray.dir * t0, viewport)?;
             pick_axis(&ray, a, b, AXIS_PICK_PX * per_px).map(|t| (pick, t))
         })
     }
@@ -4212,20 +4491,22 @@ impl AppState {
     /// Liegt die Achse in der Strahltiefe `t` nicht hinter dem Verdecker in der Tiefe `o`? Mit
     /// derselben Toleranz wie bei Kanten (relativ, plus die Pixelweite in der Tiefe), damit eine
     /// Achse auf einer Körperfläche oder in einer sichtbaren Ebene wählbar bleibt.
-    fn axis_in_front(&self, t: f64, o: f64, viewport: Vec2) -> bool {
-        let pixel_world =
-            2.0 * o * (f64::from(self.camera.fov_y) * 0.5).tan() / f64::from(viewport.y);
-        t <= o + 1.0e-3 * o + 2.0 * AXIS_PICK_PX * pixel_world + 0.01
+    /// Relativ zählt der Abstand vom Auge ([`OrbitCamera::eye_depth`]: parallel vom virtuellen
+    /// Auge, nicht vom weit entfernten Strahlursprung).
+    fn axis_in_front(&self, cam: &OrbitCamera, t: f64, o: f64, viewport: Vec2) -> bool {
+        let depth = cam.eye_depth(o);
+        let pixel_world = f64::from(cam.world_per_pixel(depth as f32, viewport.y));
+        t <= o + 1.0e-3 * depth.abs() + 2.0 * AXIS_PICK_PX * pixel_world + 0.01
     }
 
     /// Weltmaß eines Bildpunkts quer zum Blick an der Stelle `p`; `None` hinter der Kamera.
-    fn world_per_px(&self, p: DVec3, viewport: Vec2) -> Option<f64> {
-        let s = self.camera.project(p.as_vec3(), viewport)?;
+    fn world_per_px(&self, cam: &OrbitCamera, p: DVec3, viewport: Vec2) -> Option<f64> {
+        let s = cam.project(p.as_vec3(), viewport)?;
         let ndc = Vec2::new(
             2.0 * (s.x + 1.0) / viewport.x - 1.0,
             1.0 - 2.0 * s.y / viewport.y,
         );
-        let (o, d) = self.camera.ray(ndc);
+        let (o, d) = cam.ray(ndc);
         let u = (p - o.as_dvec3()).cross(d.as_dvec3()).length();
         (u.is_finite() && u > 0.0).then_some(u)
     }
@@ -4323,16 +4604,16 @@ impl AppState {
     /// Liegt der Konstruktionspunkt `p` frei vor den Körpern? Ein Strahl durch seinen Bildpunkt
     /// trifft keine Fläche deutlich vor ihm (Toleranz wie beim Wählen, [`Self::axis_in_front`]).
     /// Das Symbol wird nur dann gezeichnet, dafür ohne Verdeckung durch die eigene Fläche
-    /// (Handtest 2026-12-21). `viewport` in logischen Punkten.
-    pub fn point_unoccluded(&self, p: DVec3, viewport: Vec2) -> bool {
-        let Some(s) = self.camera.project(p.as_vec3(), viewport) else {
+    /// (Handtest 2026-12-21). `cam` ist die Kamera des Fensters, `viewport` in logischen Punkten.
+    pub fn point_unoccluded(&self, cam: &OrbitCamera, p: DVec3, viewport: Vec2) -> bool {
+        let Some(s) = cam.project(p.as_vec3(), viewport) else {
             return false;
         };
         let ndc = Vec2::new(2.0 * s.x / viewport.x - 1.0, 1.0 - 2.0 * s.y / viewport.y);
-        let (origin, dir) = self.camera.ray(ndc);
+        let (origin, dir) = cam.ray(ndc);
         let t = (p - origin.as_dvec3()).dot(dir.as_dvec3());
-        self.nearest_face_along(origin, dir, self.active_cuts())
-            .is_none_or(|(_, h)| self.axis_in_front(t, f64::from(h.distance), viewport))
+        self.nearest_face_along(origin, dir, self.active_cuts_for(cam))
+            .is_none_or(|(_, h)| self.axis_in_front(cam, t, f64::from(h.distance), viewport))
     }
 
     /// Alle sichtbaren, berechneten Benutzerkoordinatensysteme (TP 7 E3) in der Reihenfolge des
@@ -4363,8 +4644,13 @@ impl AppState {
     /// Die Spitzen der drei Pfeile (X, Y, Z) des Dreibeins im System `frame`:
     /// [`UCS_ARROW_PX`] Bildpunkte lang, wenn sie quer zum Blick stehen; `None` hinter der Kamera.
     /// `viewport` in logischen Punkten.
-    pub fn ucs_arrow_tips(&self, frame: &Frame, viewport: Vec2) -> Option<[DVec3; 3]> {
-        let len = self.world_per_px(frame.origin, viewport)? * UCS_ARROW_PX;
+    pub fn ucs_arrow_tips(
+        &self,
+        cam: &OrbitCamera,
+        frame: &Frame,
+        viewport: Vec2,
+    ) -> Option<[DVec3; 3]> {
+        let len = self.world_per_px(cam, frame.origin, viewport)? * UCS_ARROW_PX;
         Some([frame.x, frame.y, frame.z].map(|d| frame.origin + d * len))
     }
 
@@ -4447,6 +4733,7 @@ impl AppState {
     /// Strahllänge bis zu ihm. Verdeckte Punkte ([`AppState::point_unoccluded`]) zählen nicht.
     fn nearest_point_hit(
         &self,
+        cam: &OrbitCamera,
         cursor: Vec2,
         viewport: Vec2,
         points: impl Iterator<Item = (Pick, DVec3)>,
@@ -4455,14 +4742,14 @@ impl AppState {
             2.0 * cursor.x / viewport.x - 1.0,
             1.0 - 2.0 * cursor.y / viewport.y,
         );
-        let (origin, dir) = self.camera.ray(ndc);
+        let (origin, dir) = cam.ray(ndc);
         let (origin, dir) = (origin.as_dvec3(), dir.as_dvec3());
         points
             .filter_map(|(pick, p)| {
-                let s = self.camera.project(p.as_vec3(), viewport)?;
+                let s = cam.project(p.as_vec3(), viewport)?;
                 let d = (s - cursor).length();
                 // Verdeckt ist er nicht gezeichnet, auch wenn der Zeiger neben dem Körper steht.
-                (d <= PICK_VERTEX_PX && self.point_unoccluded(p, viewport))
+                (d <= PICK_VERTEX_PX && self.point_unoccluded(cam, p, viewport))
                     .then(|| (pick, d, (p - origin).dot(dir)))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
@@ -4506,8 +4793,9 @@ impl AppState {
 
     /// Die vorderste gezeichnete Grundebene unter dem Zeiger, für die `keep` gilt, und die
     /// Strahllänge bis zu ihr (wie [`Self::nearest_plane_hit`]).
-    fn nearest_origin_hit_where(
+    pub(crate) fn nearest_origin_hit_where(
         &self,
+        cam: &OrbitCamera,
         cursor: Vec2,
         viewport: Vec2,
         keep: impl Fn(StandardPlane) -> bool,
@@ -4516,7 +4804,7 @@ impl AppState {
             2.0 * cursor.x / viewport.x - 1.0,
             1.0 - 2.0 * cursor.y / viewport.y,
         );
-        let (origin, dir) = self.camera.ray(ndc);
+        let (origin, dir) = cam.ray(ndc);
         let ray = Ray {
             origin: origin.as_dvec3(),
             dir: dir.as_dvec3(),
@@ -4546,12 +4834,24 @@ impl AppState {
         cursor: Vec2,
         viewport: Vec2,
     ) -> Option<crate::plane_dialog::PlaneClick> {
+        self.select_click_at_in(self.camera(), cursor, viewport)
+    }
+
+    /// Wie [`Self::select_click_at`] mit der Kamera `cam` eines Ansichtsfensters statt der
+    /// aktiven (Hover im Fenster unter dem Zeiger).
+    pub fn select_click_at_in(
+        &self,
+        cam: &OrbitCamera,
+        cursor: Vec2,
+        viewport: Vec2,
+    ) -> Option<crate::plane_dialog::PlaneClick> {
         use crate::plane_dialog::PlaneClick;
         if self.edge_picking {
-            return self.view_click_at(cursor, viewport);
+            let filter = PickFilter::GEOMETRY;
+            return self.plane_click_at_in(cam, cursor, viewport, filter);
         }
         let filter = self.tools.filter;
-        match self.plane_click_at(cursor, viewport, filter.to_pick_filter())? {
+        match self.plane_click_at_in(cam, cursor, viewport, filter.to_pick_filter())? {
             // Netzkörper nur unter ihrem eigenen Filter (wie beim Fenster).
             PlaneClick::View(p)
                 if !filter.mesh_bodies && pick_body(p).is_some_and(|b| self.is_mesh(b)) =>
@@ -4570,12 +4870,22 @@ impl AppState {
         cursor: Vec2,
         viewport: Vec2,
     ) -> Option<crate::plane_dialog::PlaneClick> {
+        self.view_click_at_in(self.camera(), cursor, viewport)
+    }
+
+    /// Wie [`Self::view_click_at`] mit der Kamera `cam` eines Ansichtsfensters.
+    pub fn view_click_at_in(
+        &self,
+        cam: &OrbitCamera,
+        cursor: Vec2,
+        viewport: Vec2,
+    ) -> Option<crate::plane_dialog::PlaneClick> {
         let filter = if self.edge_picking {
             PickFilter::GEOMETRY
         } else {
             PickFilter::SELECT
         };
-        self.plane_click_at(cursor, viewport, filter)
+        self.plane_click_at_in(cam, cursor, viewport, filter)
     }
 
     /// Was ein Klick in einem Wahlmodus (Ebenen-Fenster, „Skizzenebene neu festlegen“) trifft:
@@ -4587,18 +4897,31 @@ impl AppState {
         viewport: Vec2,
         filter: PickFilter,
     ) -> Option<crate::plane_dialog::PlaneClick> {
+        self.plane_click_at_in(self.camera(), cursor, viewport, filter)
+    }
+
+    /// Wie [`Self::plane_click_at`] mit der Kamera `cam` eines Ansichtsfensters.
+    pub fn plane_click_at_in(
+        &self,
+        cam: &OrbitCamera,
+        cursor: Vec2,
+        viewport: Vec2,
+        filter: PickFilter,
+    ) -> Option<crate::plane_dialog::PlaneClick> {
         use crate::plane_dialog::PlaneClick;
         if viewport.x < 1.0 || viewport.y < 1.0 {
             return None;
         }
-        let hit = self.pick_with(cursor, viewport, filter);
+        let hit = self.pick_with_in(cam, cursor, viewport, filter);
         // Eine nur für den Wahlmodus eingeblendete Grundebene (im Baum ausgeblendet) steht hinter
         // jedem anderen Treffer zurück, auch hinter einer sichtbaren Grundebene: Sie geht durch
         // das Modell und soll nichts dahinter verdecken. Sie zählt nur ohne anderen Treffer.
         let shown = filter
             .planes
             .then(|| {
-                self.nearest_origin_hit_where(cursor, viewport, |p| self.is_origin_plane_shown(p))
+                self.nearest_origin_hit_where(cam, cursor, viewport, |p| {
+                    self.is_origin_plane_shown(p)
+                })
             })
             .flatten();
         let Some((plane, t)) = shown else {
@@ -4606,18 +4929,18 @@ impl AppState {
                 return hit.map(PlaneClick::View);
             }
             return self
-                .nearest_origin_hit_where(cursor, viewport, |p| !self.is_origin_plane_shown(p))
+                .nearest_origin_hit_where(cam, cursor, viewport, |p| !self.is_origin_plane_shown(p))
                 .map(|(p, _)| PlaneClick::Standard(p));
         };
         // Abstand des anderen Treffers; Ecken und Kanten liegen vorn.
         let front = match hit {
             None => None,
             Some(Pick::Face(_)) => self
-                .nearest_face_hit(cursor, viewport)
+                .nearest_face_hit(cam, cursor, viewport)
                 .map(|(_, f)| f.distance as f64),
-            Some(Pick::Plane(_) | Pick::UcsPart(_, UcsPart::Plane(_))) => {
-                self.nearest_plane_hit(cursor, viewport).map(|(_, d)| d)
-            }
+            Some(Pick::Plane(_) | Pick::UcsPart(_, UcsPart::Plane(_))) => self
+                .nearest_plane_hit(cam, cursor, viewport)
+                .map(|(_, d)| d),
             Some(_) => Some(f64::NEG_INFINITY),
         };
         match (hit, front) {
@@ -4637,14 +4960,14 @@ impl AppState {
         use crate::plane_dialog::PlaneClick;
         match click? {
             PlaneClick::Standard(p) => self
-                .nearest_origin_hit_where(cursor, viewport, |q| q == p)
+                .nearest_origin_hit_where(self.camera(), cursor, viewport, |q| q == p)
                 .map(|(_, t)| t),
             PlaneClick::View(Pick::Face(_)) => self
-                .nearest_face_hit(cursor, viewport)
+                .nearest_face_hit(self.camera(), cursor, viewport)
                 .map(|(_, f)| f64::from(f.distance)),
-            PlaneClick::View(Pick::Plane(_) | Pick::UcsPart(_, UcsPart::Plane(_))) => {
-                self.nearest_plane_hit(cursor, viewport).map(|(_, d)| d)
-            }
+            PlaneClick::View(Pick::Plane(_) | Pick::UcsPart(_, UcsPart::Plane(_))) => self
+                .nearest_plane_hit(self.camera(), cursor, viewport)
+                .map(|(_, d)| d),
             PlaneClick::View(_) => Some(f64::NEG_INFINITY),
         }
     }
@@ -4677,8 +5000,9 @@ impl AppState {
     ) -> Option<PlaneRect> {
         let mut rect = self.plane_rect_for(def, frame)?;
         if size == planora_feature::planes::PlaneSize::Extended {
-            let c = &self.camera;
-            let fill = f64::from(c.distance * (c.fov_y * 0.5).tan() * c.aspect.max(1.0));
+            // Halbe Bildhöhe am Ziel (beide Projektionen: `view_height` wächst mit dem Abstand).
+            let c = self.camera();
+            let fill = f64::from(c.view_height() * 0.5 * c.aspect.max(1.0));
             if fill.is_finite() {
                 rect.half = DVec2::splat(fill.max(rect.half.x));
             }
@@ -4721,10 +5045,20 @@ impl AppState {
     /// Wie [`AppState::pick`], aber nur Flächen (Kanten zählen nicht): für Schneiden und
     /// Silhouette, die Flächen wählen.
     pub fn pick_face_under(&self, cursor: Vec2, viewport: Vec2) -> Option<FaceRef> {
+        self.pick_face_under_in(self.camera(), cursor, viewport)
+    }
+
+    /// Wie [`Self::pick_face_under`] mit der Kamera `cam` eines Ansichtsfensters.
+    pub fn pick_face_under_in(
+        &self,
+        cam: &OrbitCamera,
+        cursor: Vec2,
+        viewport: Vec2,
+    ) -> Option<FaceRef> {
         if viewport.x < 1.0 || viewport.y < 1.0 {
             return None;
         }
-        self.nearest_face_hit(cursor, viewport)
+        self.nearest_face_hit(cam, cursor, viewport)
             .map(|(body, hit)| FaceRef {
                 body,
                 face: hit.face,
@@ -4745,15 +5079,16 @@ impl AppState {
             2.0 * cursor.x / viewport.x - 1.0,
             1.0 - 2.0 * cursor.y / viewport.y,
         );
-        let (origin, dir) = self.camera.ray(ndc);
-        let (body, hit) = self.nearest_face_hit(cursor, viewport)?;
+        let (origin, dir) = self.camera().ray(ndc);
+        let (body, hit) = self.nearest_face_hit(self.camera(), cursor, viewport)?;
         let at = origin.as_dvec3() + dir.as_dvec3() * f64::from(hit.distance);
         Some((body, hit.face, at))
     }
 
     /// Die vorderste sichtbare Fläche unter dem Zeiger (Index des Körpers und Treffer).
-    fn nearest_face_hit(
+    pub(crate) fn nearest_face_hit(
         &self,
+        cam: &OrbitCamera,
         cursor: Vec2,
         viewport: Vec2,
     ) -> Option<(usize, planora_render::FaceHit)> {
@@ -4761,8 +5096,8 @@ impl AppState {
             2.0 * cursor.x / viewport.x - 1.0,
             1.0 - 2.0 * cursor.y / viewport.y,
         );
-        let (origin, dir) = self.camera.ray(ndc);
-        self.nearest_face_along(origin, dir, self.active_cuts())
+        let (origin, dir) = cam.ray(ndc);
+        self.nearest_face_along(origin, dir, self.active_cuts_for(cam))
     }
 
     /// Strahllänge bis zum ersten Körpertreffer des Strahls `origin` + t · `dir` (derselbe Treffer
@@ -5079,19 +5414,27 @@ impl AppState {
         self.sketch_session.as_ref().map(|s| s.sketch)
     }
 
-    /// Schnittebene von Slice (Skizzen 12, [`planora_render::slice_plane`]): nur bei geöffneter
-    /// Skizze mit Haken `SketchDisplay::slice`. Die Ebene ist die Skizzenebene (`frame`, auch bei
-    /// 3D-Skizzen); die Seite folgt der Kamera dieses Augenblicks.
-    pub fn active_slice(&self) -> Option<[f32; 4]> {
+    /// Schnittebene von Slice (Skizzen 12, [`planora_render::slice_plane`]) für die Kamera `cam`
+    /// eines Ansichtsfensters: nur bei geöffneter Skizze mit Haken `SketchDisplay::slice`. Die
+    /// Ebene ist die Skizzenebene (`frame`, auch bei 3D-Skizzen); die Seite folgt der Kamera
+    /// dieses Augenblicks, je Fenster für dessen Kameraseite (Spec §5.8). Weggeschnitten wird die
+    /// Seite der Kamera: perspektivisch die des Auges, parallel die, auf die `back()` zeigt (das
+    /// virtuelle Auge kann dort hinter der Ebene liegen, obwohl die Kamera auf ihre Vorderseite
+    /// blickt).
+    pub fn active_slice(&self, cam: &OrbitCamera) -> Option<[f32; 4]> {
         let id = self.open_sketch_id()?;
         if !self.document.sketch_display(id).slice {
             return None;
         }
         let frame = *self.sketch_draft.as_ref()?.sketch.frame();
+        let camera_side = match cam.projection {
+            planora_render::Projection::Perspective => cam.eye().as_dvec3(),
+            planora_render::Projection::Orthographic => frame.origin + cam.back().as_dvec3(),
+        };
         Some(planora_render::slice_plane(
             frame.origin,
             frame.z,
-            self.camera.eye().as_dvec3(),
+            camera_side,
         ))
     }
 
@@ -5679,7 +6022,11 @@ impl AppState {
         session.text_scope = self.document.param_scope();
         planora_feature::text_refs::apply_shown(&mut draft.sketch, &session.text_scope);
         if !switching {
-            self.saved_camera = Some(self.camera);
+            self.saved_camera = Some(SavedCamera {
+                camera: *self.camera(),
+                pane: self.panes.active_index(),
+                count: self.panes.panes().len(),
+            });
         }
         self.sketch_session = Some(session);
         // Jede geöffnete Skizze beginnt mit einem eigenen, leeren Verlauf (R10).
@@ -5690,21 +6037,24 @@ impl AppState {
         // Senkrecht auf die Ebene blicken, dann mittig in das freie Rechteck einpassen. Die
         // Kamera kennt hier noch das freie Rechteck des vorigen Bildes (Modellmodus); die
         // 3D-Ansicht passt mit dem des Skizzenmodus nach (`refit_sketch_view`).
-        self.camera.look_along(to_vec3(frame.z), to_vec3(frame.y));
-        self.camera.frame_points(&view_points);
+        self.camera_mut()
+            .look_along(to_vec3(frame.z), to_vec3(frame.y));
+        self.camera_mut().frame_points(&view_points);
         self.sketch_fit = Some(SketchFit {
             points: view_points,
-            fitted: self.camera,
+            fitted: *self.camera(),
             stable: 0,
         });
         self.rebuild_scene();
         Ok(())
     }
 
-    /// Fusion „Blick auf“ (Look At): Die Kamera schaut senkrecht auf die Ebene der offenen
-    /// Skizze, oben ist die y-Achse der Skizze. Nur Richtung und Ziel ändern sich (das Ziel
-    /// wandert in die Ebene), der Abstand bleibt; kein Rückgängig-Schritt. Das Einpassen beim
-    /// Öffnen endet damit, es springt nichts mehr nach. Ohne offene Skizze geschieht nichts.
+    /// Fusion „Blick auf“ (Look At) für die offene Skizze: Die Kamera schaut senkrecht auf ihre
+    /// Ebene, „oben“ ist die nächstliegende Achse der Skizze (dieselbe Rechnung wie
+    /// [`AppState::look_at`], [`OrbitCamera::look_at_normal`]). Nur Richtung und Ziel ändern sich
+    /// (das Ziel wandert in die Ebene), der Abstand bleibt; kein Rückgängig-Schritt. Das
+    /// Einpassen beim Öffnen endet damit, es springt nichts mehr nach. Ohne offene Skizze
+    /// geschieht nichts.
     pub fn look_at_sketch(&mut self) {
         let Some(frame) = self.sketch_draft.as_ref().map(|d| *d.sketch.frame()) else {
             return;
@@ -5713,11 +6063,87 @@ impl AppState {
             return;
         }
         let n = to_vec3(frame.z);
-        let target = self.camera.target;
+        let target = self.camera().target;
         let off = (target - to_vec3(frame.origin)).dot(n);
-        self.camera.target = target - n * off;
-        self.camera.look_along(n, to_vec3(frame.y));
+        self.camera_mut().target = target - n * off;
+        self.camera_mut()
+            .look_at_normal(n, Some((to_vec3(frame.x), to_vec3(frame.y))));
         self.sketch_fit = None;
+    }
+
+    /// Das Koordinatensystem einer ebenen Körperfläche (`z` = Außennormale).
+    pub(crate) fn face_frame(&self, f: planora_render::FaceRef) -> Option<Frame> {
+        plane_of_face(&self.bodies.get(f.body)?.solid, f.face)
+    }
+
+    /// „Blick auf“: Die Kamera des aktiven Fensters blickt senkrecht auf `target` und passt es
+    /// ein. Fläche von ihrer Außennormale, Ebene und Skizze von `+z` ihres Systems; „oben“ ist
+    /// die nächstliegende Achse des Systems, so wenig Drehung wie möglich
+    /// ([`OrbitCamera::look_at_normal`]). Der Drehpunkt wird zurückgesetzt (wie bei einer
+    /// Standardansicht: Er gehörte zur alten Ansicht). Ansichtszustand: nicht „geändert“, kein
+    /// Rückgängig-Schritt. `false`, wenn das Ziel nicht (mehr) zu finden ist.
+    pub fn look_at(&mut self, target: crate::nav_tool::LookTarget) -> bool {
+        let Some((frame, points)) = self.look_frame_and_points(target) else {
+            return false;
+        };
+        self.reset_pivot();
+        let cam = self.camera_mut();
+        cam.look_at_normal(to_vec3(frame.z), Some((to_vec3(frame.x), to_vec3(frame.y))));
+        cam.frame_points(&points);
+        self.sketch_fit = None;
+        true
+    }
+
+    /// System und Einpasspunkte (Weltkoordinaten) eines Ziels von „Blick auf“.
+    fn look_frame_and_points(
+        &self,
+        target: crate::nav_tool::LookTarget,
+    ) -> Option<(Frame, Vec<Vec3>)> {
+        use crate::nav_tool::LookTarget;
+        let pts = |v: &[DVec3]| v.iter().map(|p| to_vec3(*p)).collect::<Vec<_>>();
+        match target {
+            LookTarget::Face(f) => {
+                let frame = self.face_frame(f)?;
+                let mesh = &self.bodies.get(f.body)?.mesh;
+                let outline = planora_feature::plane_rect::mesh_face_points(mesh, f.face)?;
+                Some((frame, pts(&outline)))
+            }
+            LookTarget::Plane(id) => {
+                let rect = self.plane_rect(id)?;
+                Some((rect.frame, pts(&rect.corners())))
+            }
+            LookTarget::OriginPlane(p) => {
+                let def = PlaneDef::Offset {
+                    base: PlaneBase::Standard(p),
+                    distance: 0.0,
+                    to: None,
+                };
+                let rect = self.plane_rect_for(&def, p.frame())?;
+                Some((rect.frame, pts(&rect.corners())))
+            }
+            LookTarget::Sketch(id) => {
+                // Die offene Skizze zählt mit ihrem Entwurf, sonst die berechnete.
+                let open = self
+                    .sketch_session
+                    .as_ref()
+                    .filter(|s| s.sketch == id)
+                    .and(self.sketch_draft.as_ref());
+                let (plane, sketch) = match open {
+                    Some(d) => (d.plane.clone(), &d.sketch),
+                    None => {
+                        let FeatureKind::Sketch(def) = &self.document.feature(id)?.kind else {
+                            return None;
+                        };
+                        (def.plane.clone(), self.document.sketch_of(id)?)
+                    }
+                };
+                let frame = *sketch.frame();
+                Some((
+                    frame,
+                    self.sketch_view_points(&plane, &frame, sketch.extent()),
+                ))
+            }
+        }
     }
 
     /// Punkte, auf die die Ansicht beim Öffnen einer Skizze eingepasst wird (alle in der
@@ -5817,12 +6243,13 @@ impl AppState {
             self.sketch_fit = None;
             return;
         }
+        let cam = *self.camera();
         let Some(fit) = self.sketch_fit.as_mut() else {
             return;
         };
-        let (cam, was) = (self.camera, fit.fitted);
-        if (cam.target, cam.distance, cam.yaw, cam.pitch)
-            != (was.target, was.distance, was.yaw, was.pitch)
+        let was = fit.fitted;
+        if (cam.target, cam.distance, cam.yaw(), cam.pitch())
+            != (was.target, was.distance, was.yaw(), was.pitch())
         {
             // Vom Benutzer bewegt: seine Ansicht bleibt.
             self.sketch_fit = None;
@@ -5843,9 +6270,13 @@ impl AppState {
             }
             return;
         }
-        self.camera.frame_points(&fit.points);
-        fit.fitted = self.camera;
-        fit.stable = 0;
+        let points = fit.points.clone();
+        self.camera_mut().frame_points(&points);
+        let fitted = *self.camera();
+        if let Some(fit) = self.sketch_fit.as_mut() {
+            fit.fitted = fitted;
+            fit.stable = 0;
+        }
     }
 
     /// Beendet das Nachpassen der Ansicht beim Öffnen einer Skizze (die Ansicht wurde bewegt).
@@ -6810,13 +7241,19 @@ impl AppState {
 
     fn restore_camera(&mut self) {
         self.sketch_fit = None;
-        if let Some(mut cam) = self.saved_camera.take() {
+        if let Some(saved) = self.saved_camera.take() {
+            // Zurück in das Fenster der Skizze (beim Aufteilen und Zusammenlegen nachgeführt,
+            // siehe `split_view_four`, `join_views`); passt die Zahl trotzdem nicht, ins aktive.
+            let i = if saved.count == self.panes.panes().len() {
+                saved.pane
+            } else {
+                self.panes.active_index()
+            };
+            let pane = &mut self.panes.panes_mut()[i];
+            let mut cam = saved.camera;
             // Seitenverhältnis und freies Rechteck gehören zum aktuellen Fenster.
-            cam.aspect = self.camera.aspect;
-            cam.ndc_offset = self.camera.ndc_offset;
-            cam.visible_aspect = self.camera.visible_aspect;
-            cam.visible_height_fraction = self.camera.visible_height_fraction;
-            self.camera = cam;
+            crate::view_panes::keep_view_size(&mut cam, &pane.camera);
+            pane.camera = cam;
         }
         self.rebuild_scene();
     }

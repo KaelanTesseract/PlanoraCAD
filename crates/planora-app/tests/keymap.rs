@@ -7,7 +7,7 @@ mod common;
 
 use egui::Key;
 use planora_app::keymap::text::{
-    binding_text, chord_text, gesture_text, is_modifier_key, parse_binding,
+    binding_text, chord_text, gesture_text, is_modifier_key, parse_binding, stored_text,
 };
 use planora_app::keymap::{
     Action, Area, Binding, Gesture, KeyChord, Keymap, MouseButton, SetResult,
@@ -74,7 +74,7 @@ fn overrides(entries: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
 #[test]
 fn defaults_match_the_spec_table_for_existing_actions() {
     let km = Keymap::defaults();
-    let want: [(Action, Vec<Binding>); 29] = [
+    let want: [(Action, Vec<Binding>); 48] = [
         (Action::New, vec![ctrl(Key::N)]),
         (Action::Projects, vec![ctrl(Key::O)]),
         (Action::Save, vec![ctrl(Key::S)]),
@@ -121,6 +121,32 @@ fn defaults_match_the_spec_table_for_existing_actions() {
         (Action::CurvatureCombAnalysis, vec![]),
         // Entwicklermodus (Plug-ins Etappe 7): „Neu laden“ ohne Taste wie Fusion, belegbar.
         (Action::PluginReload, vec![]),
+        // TP 8 E2: Start, Kameraart und Stil ohne Taste wie Fusion, belegbar.
+        (Action::ViewHome, vec![]),
+        (Action::ViewOrbitFree, vec![]),
+        (Action::ViewOrbitConstrained, vec![]),
+        (Action::ViewPanTool, vec![]),
+        (Action::ViewZoomTool, vec![]),
+        (Action::ViewWindowZoom, vec![]),
+        (Action::ViewLookAt, vec![]),
+        (Action::CameraOrthographic, vec![]),
+        (Action::CameraPerspective, vec![]),
+        (Action::CameraPerspectiveOrthoFaces, vec![]),
+        (Action::StyleShaded, vec![]),
+        (Action::StyleShadedHidden, vec![]),
+        (Action::StyleShadedVisible, vec![]),
+        (Action::StyleWireframe, vec![]),
+        (Action::StyleWireframeHidden, vec![]),
+        (Action::StyleWireframeVisible, vec![]),
+        // „Mehrere Ansichten“: Umschalt+1 wie Fusion.
+        (
+            Action::ViewMultiToggle,
+            vec![Binding::Key(chord(Key::Num1, false, true, false))],
+        ),
+        // „Ansichten synchronisieren“ und „Ansichten zurücksetzen“ (Task 21): ohne Taste,
+        // belegbar.
+        (Action::ViewSync, vec![]),
+        (Action::ViewReset, vec![]),
     ];
     // Die Aktionen für überall; die Modellaktionen prüft `keymap_model.rs`.
     let all = Action::ALL.iter().filter(|a| a.area() == Area::All).count();
@@ -371,7 +397,16 @@ fn text_roundtrip_for_every_default_binding() {
         for bits in 0..8u8 {
             let c = chord(k, bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
             let t = chord_text(&c);
-            assert_eq!(parse_binding(&t), Some(Binding::Key(c)), "{t}");
+            // Ein gespeichertes „Umschalt+!“ ist heute Umschalt+1.
+            let want = if c.shift && k == Key::Exclamationmark {
+                KeyChord {
+                    key: Key::Num1,
+                    ..c
+                }
+            } else {
+                c
+            };
+            assert_eq!(parse_binding(&t), Some(Binding::Key(want)), "{t}");
         }
     }
     // Jede Geste.
@@ -675,4 +710,196 @@ fn from_overrides_refuses_keys_the_views_need() {
     );
     assert!(text("„Tab“ ist für den Wechsel"), "{notes:?}");
     assert!(text("„Pfeil links“ ist an der Verlaufsleiste"), "{notes:?}");
+}
+
+fn double_click(button: MouseButton, ctrl: bool, shift: bool, alt: bool) -> Binding {
+    Binding::Mouse(Gesture::DoubleClick {
+        button,
+        ctrl,
+        shift,
+        alt,
+    })
+}
+
+/// Die neuen Ansichtsbefehle (TP 8 E2): Start, drei Kameraarten, sechs Stile.
+const NEW_VIEW_ACTIONS: [Action; 10] = [
+    Action::ViewHome,
+    Action::CameraOrthographic,
+    Action::CameraPerspective,
+    Action::CameraPerspectiveOrthoFaces,
+    Action::StyleShaded,
+    Action::StyleShadedHidden,
+    Action::StyleShadedVisible,
+    Action::StyleWireframe,
+    Action::StyleWireframeHidden,
+    Action::StyleWireframeVisible,
+];
+
+#[test]
+fn double_click_text_roundtrip() {
+    for b in [
+        double_click(MouseButton::Middle, false, false, false),
+        double_click(MouseButton::Middle, false, true, false),
+        double_click(MouseButton::Middle, true, true, true),
+        double_click(MouseButton::Right, true, false, false),
+    ] {
+        assert_eq!(parse_binding(&binding_text(&b)), Some(b), "{b:?}");
+        assert_eq!(parse_binding(&stored_text(&b)), Some(b), "{b:?}");
+    }
+    let Binding::Mouse(g) = double_click(MouseButton::Middle, false, false, false) else {
+        unreachable!()
+    };
+    assert_eq!(gesture_text(&g), "Doppelklick Mitte");
+    assert_eq!(
+        binding_text(&double_click(MouseButton::Middle, false, true, false)),
+        "Umschalt + Doppelklick Mitte"
+    );
+    planora_i18n::with_lang(&planora_i18n::english(), || {
+        assert_eq!(gesture_text(&g), "Double-click middle");
+    });
+    // Doppelklick ist kein Ziehen mit derselben Taste.
+    assert_ne!(
+        parse_binding("Doppelklick Mitte"),
+        Some(drag(MouseButton::Middle, false))
+    );
+}
+
+#[test]
+fn f6_fits_in_model_area() {
+    let km = Keymap::defaults();
+    assert_eq!(Action::ViewFit.id(), "ansicht.einpassen");
+    assert_eq!(Action::ViewFit.area(), Area::Model);
+    assert_eq!(
+        km.bindings(Action::ViewFit),
+        [
+            key(Key::F6),
+            double_click(MouseButton::Middle, false, false, false)
+        ]
+    );
+    assert_eq!(km.text(Action::ViewFit), "F6 / Doppelklick Mitte");
+    // F6 gehört im Modell dem Einpassen, auf der Zeichenfläche weiter dem Einpassen dort.
+    let f6 = chord(Key::F6, false, false, false);
+    assert_eq!(km.action_for_key(Area::Model, &f6), Some(Action::ViewFit));
+    assert_eq!(
+        km.action_for_key(Area::Canvas, &f6),
+        Some(Action::CanvasFit)
+    );
+    assert_eq!(km.conflict_for(Action::ViewFit, &key(Key::F6)), None);
+    // Eine gespeicherte Belegung von vor dem Doppelklick (ohne Eintrag für das Einpassen): die
+    // Voreinstellung gilt, ohne Hinweis.
+    let (old, notes) = Keymap::from_overrides(&overrides(&[("datei.speichern", &["Strg+Q"])]));
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(old.bindings(Action::ViewFit), km.bindings(Action::ViewFit));
+    // Gespeichert wird der Doppelklick wie die anderen Gesten.
+    let mut moved = Keymap::defaults();
+    let shift_dbl = double_click(MouseButton::Middle, false, true, false);
+    assert_eq!(moved.set(Action::ViewFit, 1, shift_dbl), SetResult::Ok);
+    let o = moved.to_overrides();
+    assert_eq!(
+        o.get("ansicht.einpassen").map(Vec::as_slice),
+        Some(["F6".to_string(), "Umschalt + Doppelklick Mitte".to_string()].as_slice())
+    );
+    assert_eq!(Keymap::from_overrides(&o).0, moved);
+}
+
+#[test]
+fn new_view_actions_and_their_defaults() {
+    let km = Keymap::defaults();
+    for a in NEW_VIEW_ACTIONS {
+        // Nur „Mehrere Ansichten“ hat eine Taste (Umschalt+1 wie Fusion).
+        if a == Action::ViewMultiToggle {
+            assert_eq!(km.text(a), "Umschalt+1");
+        } else {
+            assert_eq!(km.bindings(a), [], "{a:?}");
+        }
+        assert_eq!(a.area(), Area::All, "{a:?}");
+        assert!(a.id().starts_with("ansicht."), "{a:?}");
+    }
+    assert_eq!(Action::ViewHome.id(), "ansicht.start");
+    assert_eq!(
+        Action::CameraOrthographic.id(),
+        "ansicht.kamera_orthografisch"
+    );
+    assert_eq!(Action::StyleShaded.id(), "ansicht.stil_schattiert");
+    // Namen wie in der deutschen Fusion.
+    assert_eq!(Action::ViewHome.label(), "Ausgangsansicht");
+    assert_eq!(Action::CameraOrthographic.label(), "Orthogonal");
+    assert_eq!(Action::StyleWireframe.label(), "Drahtkörper");
+    // Ein Doppelklick Mitte lässt sich auf jeden Ansichtsbefehl legen, nicht auf andere Befehle;
+    // links und rechts gar nicht (links wählt, rechts öffnet das Kontextmenü).
+    let dbl = double_click(MouseButton::Middle, false, true, false);
+    for a in NEW_VIEW_ACTIONS
+        .into_iter()
+        .chain([Action::ViewFit, Action::SketchFit])
+    {
+        assert_eq!(Keymap::unsupported_text(a, &dbl), None, "{a:?}");
+        for b in [MouseButton::Left, MouseButton::Right] {
+            let other = double_click(b, false, false, false);
+            assert!(Keymap::unsupported_text(a, &other).is_some(), "{a:?} {b:?}");
+        }
+    }
+    assert!(Keymap::unsupported_text(Action::Save, &dbl).is_some());
+    // Von Hand in die Datei geschrieben: abgelehnt mit Hinweis, die Vorgabe gilt.
+    let (km, notes) = Keymap::from_overrides(&overrides(&[(
+        "ansicht.einpassen",
+        &["F6", "Doppelklick rechts"],
+    )]));
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].contains("Doppelklick rechts"), "{notes:?}");
+    assert_eq!(km.bindings(Action::ViewFit), [key(Key::F6)]);
+}
+
+#[test]
+fn f6_fits_in_sketch_area() {
+    // Fusion passt auch in der offenen Skizze ein: eigene Aktion im Bereich Skizze (Überall
+    // stieße sich an F6 der Zeichenfläche).
+    let km = Keymap::defaults();
+    assert_eq!(Action::SketchFit.id(), "skizze.einpassen");
+    assert_eq!(Action::SketchFit.area(), Area::Sketch);
+    assert_eq!(
+        km.bindings(Action::SketchFit),
+        [
+            key(Key::F6),
+            double_click(MouseButton::Middle, false, false, false)
+        ]
+    );
+    assert_eq!(Action::SketchFit.label(), "Anpassen (Skizze)");
+    let f6 = chord(Key::F6, false, false, false);
+    assert_eq!(
+        km.action_for_key(Area::Sketch, &f6),
+        Some(Action::SketchFit)
+    );
+    assert_eq!(km.action_for_key(Area::Model, &f6), Some(Action::ViewFit));
+    for b in km.bindings(Action::SketchFit) {
+        assert_eq!(km.conflict_for(Action::SketchFit, b), None, "{b:?}");
+    }
+    // Alte Datei ohne Eintrag: die Vorgabe gilt, ohne Hinweis.
+    let (old, notes) = Keymap::from_overrides(&overrides(&[("skizze.linie", &["K"])]));
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(
+        old.bindings(Action::SketchFit),
+        km.bindings(Action::SketchFit)
+    );
+}
+
+#[test]
+fn saved_f6_on_another_model_action_takes_it_from_view_fit() {
+    // Der Nutzer hatte F6 schon einer anderen Modellaktion gegeben (vor TP 8 E2): sie behält es,
+    // „Einpassen (3D)“ verliert F6 mit Hinweis und behält den Doppelklick.
+    let (km, notes) = Keymap::from_overrides(&overrides(&[("modell.verrunden", &["F6"])]));
+    assert_eq!(km.bindings(Action::Fillet), [key(Key::F6)]);
+    assert_eq!(
+        km.bindings(Action::ViewFit),
+        [double_click(MouseButton::Middle, false, false, false)]
+    );
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].contains("F6") && notes[0].contains("Anpassen (3D)"),
+        "{notes:?}"
+    );
+    // In der Skizze bleibt F6 dem Einpassen dort.
+    assert_eq!(
+        km.action_for_key(Area::Sketch, &chord(Key::F6, false, false, false)),
+        Some(Action::SketchFit)
+    );
 }

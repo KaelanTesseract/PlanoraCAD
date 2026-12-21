@@ -360,9 +360,9 @@ fn finished(comb: bool, hidden: bool) -> (AppState, FeatureId) {
         }
     }
     s.close_sketch();
-    s.camera.set_view(ViewFace::Top);
-    s.camera.target = glam::Vec3::new(10.0, 5.0, 0.0);
-    s.camera.distance = 80.0;
+    s.camera_mut().set_view(ViewFace::Top);
+    s.camera_mut().target = glam::Vec3::new(10.0, 5.0, 0.0);
+    s.camera_mut().distance = 80.0;
     if hidden {
         s.set_feature_hidden(id, true);
     }
@@ -373,12 +373,24 @@ fn finished(comb: bool, hidden: bool) -> (AppState, FeatureId) {
 fn comb_drawn_outside_sketch_mode() {
     let (s, _) = finished(true, false);
     let col = theme::sketch_colors(s.dark);
-    let shapes = sketch_view::finished_sketch_shapes(&s, SCREEN);
+    let shapes = sketch_view::finished_sketch_shapes(
+        &s,
+        &planora_app::view_panes::PaneView {
+            camera: *s.camera(),
+            rect: SCREEN,
+        },
+    );
     // 20 Zähne und die Hüllkurve
     let n = strokes_in(&shapes, col.comb);
     assert!(n >= 20, "{n}");
     let (s, _) = finished(false, false);
-    let shapes = sketch_view::finished_sketch_shapes(&s, SCREEN);
+    let shapes = sketch_view::finished_sketch_shapes(
+        &s,
+        &planora_app::view_panes::PaneView {
+            camera: *s.camera(),
+            rect: SCREEN,
+        },
+    );
     assert_eq!(strokes_in(&shapes, col.comb), 0, "ohne Kamm nichts");
 }
 
@@ -386,7 +398,13 @@ fn comb_drawn_outside_sketch_mode() {
 fn hidden_sketch_draws_no_comb() {
     let (s, _) = finished(true, true);
     let col = theme::sketch_colors(s.dark);
-    let shapes = sketch_view::finished_sketch_shapes(&s, SCREEN);
+    let shapes = sketch_view::finished_sketch_shapes(
+        &s,
+        &planora_app::view_panes::PaneView {
+            camera: *s.camera(),
+            rect: SCREEN,
+        },
+    );
     assert_eq!(strokes_in(&shapes, col.comb), 0);
 }
 

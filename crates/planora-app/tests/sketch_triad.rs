@@ -807,11 +807,12 @@ const W: f32 = 1920.0;
 const H: f32 = 1080.0;
 
 fn camera(target: Vec3, distance: f32, to_camera: Vec3, up: Vec3) -> OrbitCamera {
-    let mut cam = OrbitCamera {
+    let mut cam = OrbitCamera::from_yaw_pitch(
         target,
         distance,
-        ..Default::default()
-    };
+        OrbitCamera::DEFAULT_YAW,
+        OrbitCamera::DEFAULT_PITCH,
+    );
     cam.look_along(to_camera, up);
     cam.set_viewport(W, H);
     cam
@@ -1206,7 +1207,7 @@ fn click_on_a_plane_square_activates_it_and_sets_no_point() {
     let mut r = Rig::new(true);
     r.tool(Tool::Line);
     // Von oben stehen YZ und ZX auf der Kante; schräg gesehen sind alle drei Quadrate offen.
-    st(r.app.ws_mut()).camera.orbit(60.0, 40.0);
+    st(r.app.ws_mut()).camera_mut().orbit(60.0, -40.0);
     r.frame(Modifiers::NONE, vec![]);
     let l = r.layout().unwrap();
     let n = r.points();

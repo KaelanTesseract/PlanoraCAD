@@ -135,7 +135,7 @@ impl View {
     }
 
     fn at3(&self, p: DVec3) -> Pos2 {
-        let mut cam = self.s.camera;
+        let mut cam = *self.s.camera();
         cam.set_viewport(W, H);
         let map = Mapper {
             camera: cam,
@@ -165,11 +165,12 @@ fn button(p: Pos2, pressed: bool) -> Event {
 }
 
 fn camera() -> OrbitCamera {
-    let mut cam = OrbitCamera {
-        target: Vec3::new(5.0, 10.0, 8.0),
-        distance: 160.0,
-        ..Default::default()
-    };
+    let mut cam = OrbitCamera::from_yaw_pitch(
+        Vec3::new(5.0, 10.0, 8.0),
+        160.0,
+        OrbitCamera::DEFAULT_YAW,
+        OrbitCamera::DEFAULT_PITCH,
+    );
     cam.look_along(Vec3::new(1.0, -0.6, 0.8), Vec3::Z);
     cam.set_viewport(W, H);
     cam
@@ -185,7 +186,7 @@ fn include_click_on_construction_point_adds_linked_point() {
         let (se, sk) = s.session_sketch_mut().unwrap();
         se.choose_kind(sk, ToolKind::Include3d);
     }
-    s.camera = camera();
+    *s.camera_mut() = camera();
     let mut v = View {
         ctx: context(),
         s,
@@ -217,9 +218,9 @@ fn include_click_on_construction_point_adds_linked_point() {
 fn include_pick_maps_point_hit() {
     let Scene { mut s, point, .. } = scene();
     open_new(&mut s, StandardPlane::XY);
-    s.camera = camera();
+    *s.camera_mut() = camera();
     let map = Mapper {
-        camera: s.camera,
+        camera: *s.camera(),
         frame: planora_math::Frame::WORLD,
         rect: SCREEN,
     };

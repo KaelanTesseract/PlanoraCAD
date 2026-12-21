@@ -627,11 +627,11 @@ fn pointer_on_sketch_fields_does_not_reach_the_sketch() {
                 0,
                 "{size:?}: Klick auf {name} setzt keinen Punkt"
             );
-            let d = state(&mut app).camera.distance;
+            let d = state(&mut app).camera().distance;
             frame(&c, &mut app, size, vec![moved(p), wheel(120.0)]);
             frame(&c, &mut app, size, vec![]);
             assert_eq!(
-                state(&mut app).camera.distance,
+                state(&mut app).camera().distance,
                 d,
                 "{size:?}: Mausrad auf {name} zoomt nicht"
             );
@@ -648,11 +648,11 @@ fn pointer_on_sketch_fields_does_not_reach_the_sketch() {
             c.layer_id_at(p).map(|l| l.order),
             Some(egui::Order::Background)
         );
-        let d = state(&mut app).camera.distance;
+        let d = state(&mut app).camera().distance;
         frame(&c, &mut app, size, vec![moved(p), wheel(120.0)]);
         frame(&c, &mut app, size, vec![]);
         assert_ne!(
-            state(&mut app).camera.distance,
+            state(&mut app).camera().distance,
             d,
             "{size:?}: Mausrad in der freien Fläche zoomt"
         );
@@ -790,7 +790,7 @@ fn cube_and_home_work_in_sketch_mode_without_adding_points() {
         "Klick auf den Würfel setzt keinen Punkt"
     );
     assert_eq!(
-        current_region(&state(&mut app).camera, 2.0),
+        current_region(state(&mut app).camera(), 2.0),
         Some(planora_render::CubeRegion::Face(ViewFace::Top)),
         "Skizze auf XY: Blick von oben, Klick auf die Mitte bleibt oben"
     );
@@ -799,7 +799,7 @@ fn cube_and_home_work_in_sketch_mode_without_adding_points() {
     assert_eq!(points(&mut app), 0, "Home setzt keinen Punkt");
     assert!(
         matches!(
-            current_region(&state(&mut app).camera, 2.0),
+            current_region(state(&mut app).camera(), 2.0),
             Some(planora_render::CubeRegion::Corner { .. })
         ),
         "Home zeigt die Isometrie"
@@ -940,8 +940,8 @@ fn orbit_from(c: &egui::Context, app: &mut PlanoraApp, size: Vec2, from: Pos2, t
 
 /// Kamera (Abstand, Ziel, Drehung) für den Vergleich.
 fn cam(app: &mut PlanoraApp) -> (f32, glam::Vec3, f32, f32) {
-    let c = state(app).camera;
-    (c.distance, c.target, c.yaw, c.pitch)
+    let c = *state(app).camera();
+    (c.distance, c.target, c.yaw(), c.pitch())
 }
 
 #[test]
@@ -1001,11 +1001,11 @@ fn edges_of_the_sketch_field_do_not_leak_to_the_sketch() {
         se.set_tool(sk, Tool::Point);
     }
     let q = pos2(side.left() - 2.0, side.center().y);
-    let d = state(&mut app).camera.distance;
+    let d = state(&mut app).camera().distance;
     frame(&c, &mut app, SIZE, vec![moved(q), wheel(120.0)]);
     frame(&c, &mut app, SIZE, vec![]);
-    assert_ne!(state(&mut app).camera.distance, d, "2 px außen zoomt");
-    let t = state(&mut app).camera.target;
+    assert_ne!(state(&mut app).camera().distance, d, "2 px außen zoomt");
+    let t = state(&mut app).camera().target;
     drag_with(
         &c,
         &mut app,
@@ -1015,7 +1015,7 @@ fn edges_of_the_sketch_field_do_not_leak_to_the_sketch() {
         q - vec2(100.0, 0.0),
     );
     assert_ne!(
-        state(&mut app).camera.target,
+        state(&mut app).camera().target,
         t,
         "mittleres Ziehen 2 px außen verschiebt"
     );

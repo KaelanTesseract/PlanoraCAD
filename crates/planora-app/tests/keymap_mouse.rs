@@ -5,6 +5,7 @@
 //! egui-Kontext, geprüft wird die Kamera bzw. Blattlage.
 
 use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
+use glam::Vec2;
 use planora_app::keymap::{Action, Binding, Gesture, Keymap, MouseButton, mouse};
 use planora_app::sketch_state::Tool;
 use planora_app::state::{AppState, StandardPlane};
@@ -131,6 +132,24 @@ impl Rig {
         self.frame(s, NONE, vec![]);
     }
 
+    /// Ein Doppelklick mit `button` ohne Bewegung (zwei Klicks in schneller Folge).
+    fn double_click(&mut self, s: &mut AppState, button: PointerButton, mods: Modifiers, at: Pos2) {
+        let ev = |pressed: bool| Event::PointerButton {
+            pos: at,
+            button,
+            pressed,
+            modifiers: mods,
+        };
+        // Abstand zu früheren Klicks: sonst zählte egui einen Dreifachklick.
+        self.time += 1.0;
+        self.frame(s, mods, vec![Event::PointerMoved(at)]);
+        for _ in 0..2 {
+            self.frame(s, mods, vec![ev(true)]);
+            self.frame(s, mods, vec![ev(false)]);
+        }
+        self.frame(s, NONE, vec![]);
+    }
+
     /// Ein Rastschritt des Mausrads über `at` mit `mods`, danach Bilder zum Ausglätten.
     fn wheel(&mut self, s: &mut AppState, mods: Modifiers, at: Pos2) {
         self.frame(s, mods, vec![Event::PointerMoved(at)]);
@@ -157,7 +176,7 @@ impl Rig {
 fn model() -> AppState {
     let mut s = AppState::new();
     s.create_box(DVec3::splat(100.0)).unwrap();
-    s.camera.home();
+    s.camera_mut().home();
     s
 }
 
@@ -199,7 +218,7 @@ const IN_VIEW: Pos2 = pos2(400.0, 300.0);
 const IN_VIEW_TO: Pos2 = pos2(470.0, 340.0);
 
 fn angles(s: &AppState) -> (f32, f32) {
-    (s.camera.yaw, s.camera.pitch)
+    (s.camera().yaw(), s.camera().pitch())
 }
 
 fn drag_gesture(button: MouseButton, ctrl: bool, shift: bool, alt: bool) -> Binding {
@@ -217,10 +236,10 @@ fn left_drag_no_longer_orbits_in_3d() {
     let mut r = Rig::new(View::Model);
     let mut s = model();
     r.frame(&mut s, NONE, vec![]);
-    let (a, t) = (angles(&s), s.camera.target);
+    let (a, t) = (angles(&s), s.camera().target);
     r.drag(&mut s, PointerButton::Primary, NONE, IN_VIEW, IN_VIEW_TO);
     assert_eq!(angles(&s), a, "links ziehen dreht nicht mehr");
-    assert_eq!(s.camera.target, t, "links ziehen schwenkt nicht");
+    assert_eq!(s.camera().target, t, "links ziehen schwenkt nicht");
 }
 
 #[test]
@@ -228,9 +247,9 @@ fn middle_drag_pans_in_3d() {
     let mut r = Rig::new(View::Model);
     let mut s = model();
     r.frame(&mut s, NONE, vec![]);
-    let (a, t) = (angles(&s), s.camera.target);
+    let (a, t) = (angles(&s), s.camera().target);
     r.drag(&mut s, PointerButton::Middle, NONE, IN_VIEW, IN_VIEW_TO);
-    assert_ne!(s.camera.target, t, "Mitte ziehen schwenkt");
+    assert_ne!(s.camera().target, t, "Mitte ziehen schwenkt");
     assert_eq!(angles(&s), a, "Mitte ziehen dreht nicht");
 }
 
@@ -239,10 +258,10 @@ fn shift_middle_drag_orbits_in_3d() {
     let mut r = Rig::new(View::Model);
     let mut s = model();
     r.frame(&mut s, NONE, vec![]);
-    let (a, t) = (angles(&s), s.camera.target);
+    let (a, t) = (angles(&s), s.camera().target);
     r.drag(&mut s, PointerButton::Middle, SHIFT, IN_VIEW, IN_VIEW_TO);
     assert_ne!(angles(&s), a, "Umschalt+Mitte dreht");
-    assert_eq!(s.camera.target, t, "Umschalt+Mitte schwenkt nicht");
+    assert_eq!(s.camera().target, t, "Umschalt+Mitte schwenkt nicht");
 }
 
 #[test]
@@ -251,9 +270,9 @@ fn shift_left_drag_no_longer_pans_in_3d() {
     let mut r = Rig::new(View::Model);
     let mut s = model();
     r.frame(&mut s, NONE, vec![]);
-    let (a, t) = (angles(&s), s.camera.target);
+    let (a, t) = (angles(&s), s.camera().target);
     r.drag(&mut s, PointerButton::Primary, SHIFT, IN_VIEW, IN_VIEW_TO);
-    assert_eq!(s.camera.target, t, "Umschalt+links schwenkt nicht mehr");
+    assert_eq!(s.camera().target, t, "Umschalt+links schwenkt nicht mehr");
     assert_eq!(angles(&s), a, "Umschalt+links dreht nicht");
 }
 
@@ -267,10 +286,10 @@ fn ctrl_or_alt_drag_does_nothing_by_default() {
         let mut r = Rig::new(View::Model);
         let mut s = model();
         r.frame(&mut s, NONE, vec![]);
-        let (a, t) = (angles(&s), s.camera.target);
+        let (a, t) = (angles(&s), s.camera().target);
         r.drag(&mut s, button, mods, IN_VIEW, IN_VIEW_TO);
         assert_eq!(angles(&s), a, "{button:?} {mods:?} dreht nicht");
-        assert_eq!(s.camera.target, t, "{button:?} {mods:?} schwenkt nicht");
+        assert_eq!(s.camera().target, t, "{button:?} {mods:?} schwenkt nicht");
     }
 }
 
@@ -280,24 +299,81 @@ fn wheel_zooms_in_3d_sketch_and_drawing() {
     let mut r = Rig::new(View::Model);
     let mut s = model();
     r.frame(&mut s, NONE, vec![]);
-    let d = s.camera.distance;
+    let d = s.camera().distance;
     r.wheel(&mut s, NONE, IN_VIEW);
-    assert!(s.camera.distance < d, "3D: Rad nach vorn zoomt hinein");
+    assert!(
+        s.camera().distance > d,
+        "3D: Rad nach vorn zoomt heraus (wie Fusion)"
+    );
     // Skizze (in der 3D-Ansicht)
     let mut r = Rig::new(View::Model);
     let mut s = sketch();
     r.frame(&mut s, NONE, vec![]);
     r.frame(&mut s, NONE, vec![]);
-    let d = s.camera.distance;
+    let d = s.camera().distance;
     r.wheel(&mut s, NONE, IN_VIEW);
-    assert!(s.camera.distance < d, "Skizze: Rad zoomt");
+    assert!(
+        s.camera().distance > d,
+        "Skizze: Rad nach vorn zoomt heraus"
+    );
     // Zeichnung
     let mut r = Rig::new(View::Drawing);
     let mut s = drawing();
     r.frame(&mut s, NONE, vec![]);
     let z = s.drawing_ui.zoom;
     r.wheel(&mut s, NONE, IN_VIEW);
-    assert!(s.drawing_ui.zoom > z, "Zeichnung: Rad zoomt hinein");
+    assert!(
+        s.drawing_ui.zoom < z,
+        "Zeichnung: Rad nach vorn zoomt heraus"
+    );
+}
+
+/// „Zoomrichtung umkehren“ dreht das Rad um, Strg+Rad (Spreizen auf dem Touchpad) bleibt.
+#[test]
+fn reversed_zoom_direction() {
+    for reversed in [false, true] {
+        let mut r = Rig::new(View::Model);
+        planora_app::keymap::mouse::set_zoom_reversed(&r.ctx, reversed);
+        let mut s = model();
+        r.frame(&mut s, NONE, vec![]);
+        let d = s.camera().distance;
+        r.wheel(&mut s, NONE, IN_VIEW);
+        assert_eq!(
+            s.camera().distance < d,
+            reversed,
+            "Rad, umgekehrt: {reversed}"
+        );
+        let d = s.camera().distance;
+        r.wheel(&mut s, CTRL, IN_VIEW);
+        assert!(s.camera().distance < d, "Strg+Rad vergrößert immer");
+    }
+}
+
+/// Das Rad zoomt auf den Zeiger: Was unter ihm liegt, bleibt dort (wie Fusion).
+#[test]
+fn wheel_zooms_to_the_pointer() {
+    let mut r = Rig::new(View::Model);
+    let mut s = model();
+    r.frame(&mut s, NONE, vec![]);
+    let rect = s.panes().active().rect;
+    let at = rect.lerp_inside(egui::vec2(0.3, 0.7));
+    let size = Vec2::new(rect.width(), rect.height());
+    let under = |s: &AppState| {
+        let ndc = Vec2::new(
+            2.0 * (at.x - rect.left()) / size.x - 1.0,
+            1.0 - 2.0 * (at.y - rect.top()) / size.y,
+        );
+        s.camera().ray(ndc).0
+    };
+    let (before, target) = (under(&s), s.camera().target);
+    r.wheel(&mut s, NONE, at);
+    assert!(
+        (s.camera().target - target).length() > 1e-3,
+        "Ziel rückt mit"
+    );
+    let view = s.camera().view_dir();
+    let off = under(&s) - before;
+    assert!((off - view * off.dot(view)).length() < 1e-2, "{off}");
 }
 
 #[test]
@@ -307,9 +383,9 @@ fn wheel_modifiers_are_exact() {
         let mut r = Rig::new(View::Model);
         let mut s = model();
         r.frame(&mut s, NONE, vec![]);
-        let d = s.camera.distance;
+        let d = s.camera().distance;
         r.wheel(&mut s, mods, IN_VIEW);
-        assert_eq!(s.camera.distance, d, "{mods:?}+Rad ist nicht belegt");
+        assert_eq!(s.camera().distance, d, "{mods:?}+Rad ist nicht belegt");
         let mut r = Rig::new(View::Drawing);
         let mut s = drawing();
         r.frame(&mut s, NONE, vec![]);
@@ -341,16 +417,16 @@ fn wheel_modifiers_are_exact() {
             drawing()
         };
         r.frame(&mut s, NONE, vec![]);
-        let (d, z) = (s.camera.distance, s.drawing_ui.zoom);
+        let (d, z) = (s.camera().distance, s.drawing_ui.zoom);
         r.wheel(&mut s, NONE, IN_VIEW);
         assert_eq!(
-            (s.camera.distance, s.drawing_ui.zoom),
+            (s.camera().distance, s.drawing_ui.zoom),
             (d, z),
             "Rad ohne Strg zoomt nicht mehr"
         );
         r.wheel(&mut s, CTRL, IN_VIEW);
         if view == View::Model {
-            assert!(s.camera.distance < d, "3D: Strg+Rad zoomt");
+            assert!(s.camera().distance < d, "3D: Strg+Rad zoomt");
         } else {
             assert!(s.drawing_ui.zoom > z, "Zeichnung: Strg+Rad zoomt");
         }
@@ -364,16 +440,16 @@ fn ctrl_wheel_zooms_by_default_in_3d_sketch_and_drawing() {
     let mut r = Rig::new(View::Model);
     let mut s = model();
     r.frame(&mut s, NONE, vec![]);
-    let d = s.camera.distance;
+    let d = s.camera().distance;
     r.wheel(&mut s, CTRL, IN_VIEW);
-    assert!(s.camera.distance < d, "3D: Strg+Rad zoomt hinein");
+    assert!(s.camera().distance < d, "3D: Strg+Rad zoomt hinein");
     let mut r = Rig::new(View::Model);
     let mut s = sketch();
     r.frame(&mut s, NONE, vec![]);
     r.frame(&mut s, NONE, vec![]);
-    let d = s.camera.distance;
+    let d = s.camera().distance;
     r.wheel(&mut s, CTRL, IN_VIEW);
-    assert!(s.camera.distance < d, "Skizze: Strg+Rad zoomt hinein");
+    assert!(s.camera().distance < d, "Skizze: Strg+Rad zoomt hinein");
     let mut r = Rig::new(View::Drawing);
     let mut s = drawing();
     r.frame(&mut s, NONE, vec![]);
@@ -413,12 +489,12 @@ fn rebinding_pan_to_right_drag_moves_the_gesture() {
     r.km = km.clone();
     let mut s = model();
     r.frame(&mut s, NONE, vec![]);
-    let (a, t) = (angles(&s), s.camera.target);
+    let (a, t) = (angles(&s), s.camera().target);
     r.drag(&mut s, PointerButton::Middle, NONE, IN_VIEW, IN_VIEW_TO);
-    assert_eq!(s.camera.target, t, "Mitte schwenkt nicht mehr");
+    assert_eq!(s.camera().target, t, "Mitte schwenkt nicht mehr");
     assert_eq!(angles(&s), a, "Mitte dreht auch nicht");
     r.drag(&mut s, PointerButton::Secondary, NONE, IN_VIEW, IN_VIEW_TO);
-    assert_ne!(s.camera.target, t, "rechts schwenkt");
+    assert_ne!(s.camera().target, t, "rechts schwenkt");
     assert_eq!(angles(&s), a, "rechts dreht nicht");
 
     // Auch in Skizze und Zeichnung (eine Belegung für alle Ansichten).
@@ -426,11 +502,11 @@ fn rebinding_pan_to_right_drag_moves_the_gesture() {
     r.km = km.clone();
     let mut s = sketch();
     r.frame(&mut s, NONE, vec![]);
-    let t = s.camera.target;
+    let t = s.camera().target;
     r.drag(&mut s, PointerButton::Middle, NONE, IN_VIEW, IN_VIEW_TO);
-    assert_eq!(s.camera.target, t, "Skizze: Mitte schwenkt nicht mehr");
+    assert_eq!(s.camera().target, t, "Skizze: Mitte schwenkt nicht mehr");
     r.drag(&mut s, PointerButton::Secondary, NONE, IN_VIEW, IN_VIEW_TO);
-    assert_ne!(s.camera.target, t, "Skizze: rechts schwenkt");
+    assert_ne!(s.camera().target, t, "Skizze: rechts schwenkt");
 
     let mut r = Rig::new(View::Drawing);
     r.km = km;
@@ -453,11 +529,12 @@ fn sketch_and_drawing_have_no_orbit() {
         let mut r = Rig::new(View::Model);
         let mut s = sketch();
         r.frame(&mut s, NONE, vec![]);
-        let (a, t) = (angles(&s), s.camera.target);
+        let (a, t) = (angles(&s), s.camera().target);
         r.drag(&mut s, button, mods, IN_VIEW, IN_VIEW_TO);
         assert_eq!(angles(&s), a, "Skizze: {button:?} {mods:?} dreht nicht");
         assert_eq!(
-            s.camera.target, t,
+            s.camera().target,
+            t,
             "Skizze: {button:?} {mods:?} schwenkt nicht"
         );
     }
@@ -474,11 +551,11 @@ fn sketch_and_drawing_have_no_orbit() {
             se.set_tool(sk, Tool::Rectangle);
         }
         r.frame(&mut s, NONE, vec![]);
-        let (a, t) = (angles(&s), s.camera.target);
+        let (a, t) = (angles(&s), s.camera().target);
         r.drag(&mut s, button, mods, IN_VIEW, IN_VIEW_TO);
         assert_eq!(angles(&s), a, "Skizze: {button:?} {mods:?} dreht nicht");
         assert_eq!(
-            s.camera.target != t,
+            s.camera().target != t,
             pans,
             "Skizze: {button:?} {mods:?} schwenkt: {pans}"
         );
@@ -568,10 +645,14 @@ fn a_click_is_not_a_drag_gesture() {
     let mut r = Rig::new(View::Model);
     let mut s = model();
     r.frame(&mut s, NONE, vec![]);
-    let (a, t) = (angles(&s), s.camera.target);
+    let (a, t) = (angles(&s), s.camera().target);
     r.click(&mut s, PointerButton::Middle, NONE, IN_VIEW);
     r.click(&mut s, PointerButton::Middle, SHIFT, IN_VIEW);
-    assert_eq!((angles(&s), s.camera.target), (a, t), "Klick bewegt nichts");
+    assert_eq!(
+        (angles(&s), s.camera().target),
+        (a, t),
+        "Klick bewegt nichts"
+    );
 }
 
 #[test]
@@ -585,13 +666,17 @@ fn cube_drag_still_orbits() {
         let mut s = if sketching { sketch() } else { model() };
         r.frame(&mut s, NONE, vec![]);
         r.frame(&mut s, NONE, vec![]);
-        let (a, t) = (angles(&s), s.camera.target);
+        let (a, t) = (angles(&s), s.camera().target);
         r.drag(&mut s, PointerButton::Primary, NONE, from, to);
         assert_ne!(angles(&s), a, "{what}: links am Würfel dreht");
-        assert_eq!(s.camera.target, t, "{what}: links am Würfel schwenkt nicht");
+        assert_eq!(
+            s.camera().target,
+            t,
+            "{what}: links am Würfel schwenkt nicht"
+        );
 
         // Umschalt+links am Würfel tut seit TP 8 nichts (kein Schwenken mehr).
-        let (a, t) = (angles(&s), s.camera.target);
+        let (a, t) = (angles(&s), s.camera().target);
         r.drag(&mut s, PointerButton::Primary, SHIFT, from, to);
         assert_eq!(
             angles(&s),
@@ -599,7 +684,8 @@ fn cube_drag_still_orbits() {
             "{what}: Umschalt+links am Würfel dreht nicht"
         );
         assert_eq!(
-            s.camera.target, t,
+            s.camera().target,
+            t,
             "{what}: Umschalt+links am Würfel schwenkt nicht"
         );
 
@@ -622,7 +708,7 @@ fn drag_in_sketch_with_left_still_draws_not_pans() {
         .add_point(0.0, 0.0)
         .unwrap();
     r.frame(&mut s, NONE, vec![]);
-    let (a, t) = (angles(&s), s.camera.target);
+    let (a, t) = (angles(&s), s.camera().target);
     r.drag(
         &mut s,
         PointerButton::Primary,
@@ -632,7 +718,7 @@ fn drag_in_sketch_with_left_still_draws_not_pans() {
     );
     let xy = s.session_sketch().unwrap().point_xy(p).unwrap();
     assert!(xy.x > 1.0 && xy.y.abs() < 1e-3, "Punkt gezogen: {xy:?}");
-    assert_eq!(s.camera.target, t, "links ziehen schwenkt nicht");
+    assert_eq!(s.camera().target, t, "links ziehen schwenkt nicht");
     assert_eq!(angles(&s), a, "links ziehen dreht nicht");
 
     // Auch wenn Schwenken auf links (ohne Umschalttasten) gelegt wird, zeichnet links weiter.
@@ -643,7 +729,7 @@ fn drag_in_sketch_with_left_still_draws_not_pans() {
         drag_gesture(MouseButton::Left, false, false, false),
     );
     r.km = km;
-    let t = s.camera.target;
+    let t = s.camera().target;
     let before = s.session_sketch().unwrap().point_xy(p).unwrap();
     // Der Punkt liegt jetzt rechts der Mitte; von dort weiter ziehen.
     let from = pos2(400.0, 300.0) + vec2(60.0, 0.0);
@@ -659,7 +745,7 @@ fn drag_in_sketch_with_left_still_draws_not_pans() {
         xy.x > before.x + 1.0,
         "Punkt weiter gezogen: {before:?} → {xy:?}"
     );
-    assert_eq!(s.camera.target, t, "links schwenkt in der Skizze nicht");
+    assert_eq!(s.camera().target, t, "links schwenkt in der Skizze nicht");
 }
 
 #[test]
@@ -681,7 +767,7 @@ fn sketch_pan_on_ctrl_left_does_not_drag_a_point() {
         .add_point(0.0, 0.0)
         .unwrap();
     r.frame(&mut s, NONE, vec![]);
-    let t = s.camera.target;
+    let t = s.camera().target;
     let before = s.session_sketch().unwrap().point_xy(p).unwrap();
     // Kleiner erster Schritt (7 px, knapp über egui's Ziehschwelle): der Druckpunkt liegt nach
     // dem ersten Schwenken noch im Fangradius des Punkts.
@@ -706,7 +792,7 @@ fn sketch_pan_on_ctrl_left_does_not_drag_a_point() {
     }
     r.frame(&mut s, CTRL, vec![ev(460.0, false)]);
     r.frame(&mut s, NONE, vec![]);
-    assert_ne!(s.camera.target, t, "Strg+links schwenkt");
+    assert_ne!(s.camera().target, t, "Strg+links schwenkt");
     let xy = s.session_sketch().unwrap().point_xy(p).unwrap();
     assert_eq!(xy, before, "der Punkt bleibt");
     assert!(s.sketch_session.as_ref().unwrap().dragging.is_none());
@@ -768,4 +854,177 @@ fn drawing_left_drag_selects_even_if_pan_is_bound_to_left() {
         start,
         "links zieht die Ansicht"
     );
+}
+
+fn double_click_gesture(button: MouseButton, ctrl: bool, shift: bool, alt: bool) -> Binding {
+    Binding::Mouse(Gesture::DoubleClick {
+        button,
+        ctrl,
+        shift,
+        alt,
+    })
+}
+
+#[test]
+fn double_click_middle_runs_view_fit() {
+    let mut r = Rig::new(View::Model);
+    let mut s = model();
+    r.frame(&mut s, NONE, vec![]);
+    // Weg vom eingepassten Stand: schwenken und heranzoomen.
+    r.drag(&mut s, PointerButton::Middle, NONE, IN_VIEW, IN_VIEW_TO);
+    s.camera_mut().zoom(3.0);
+    let moved = *s.camera();
+    // Ein einzelner Klick mit der Mitte passt nicht ein.
+    r.click(&mut s, PointerButton::Middle, NONE, IN_VIEW);
+    assert_eq!(*s.camera(), moved, "einfacher Klick");
+    r.double_click(&mut s, PointerButton::Middle, NONE, IN_VIEW);
+    let fitted = *s.camera();
+    assert_ne!(fitted, moved, "Doppelklick Mitte passt ein");
+    // Genau wie „Einpassen“: ein weiteres `frame_all` ändert nichts mehr.
+    s.frame_all();
+    assert_eq!(*s.camera(), fitted, "wie frame_all");
+    // Mit Umschalt (nicht belegt) geschieht nichts.
+    r.drag(&mut s, PointerButton::Middle, NONE, IN_VIEW, IN_VIEW_TO);
+    let moved = *s.camera();
+    r.double_click(&mut s, PointerButton::Middle, SHIFT, IN_VIEW);
+    assert_eq!(
+        *s.camera(),
+        moved,
+        "Umschalt + Doppelklick ist nicht belegt"
+    );
+    // Ohne die Belegung passt der Doppelklick nicht ein; umgelegt auf Strg + Mitte schon.
+    r.km.remove(Action::ViewFit, 1);
+    r.double_click(&mut s, PointerButton::Middle, NONE, IN_VIEW);
+    assert_eq!(*s.camera(), moved, "ohne Belegung");
+    r.km.set(
+        Action::ViewFit,
+        1,
+        double_click_gesture(MouseButton::Middle, true, false, false),
+    );
+    r.double_click(&mut s, PointerButton::Middle, CTRL, IN_VIEW);
+    assert_ne!(
+        *s.camera(),
+        moved,
+        "Strg + Doppelklick Mitte nach der Belegung"
+    );
+}
+
+#[test]
+fn double_click_is_not_a_drag() {
+    // Gleiche Taste als Ziehen (Schwenken) und als Doppelklick (Einpassen): keine Doppelbelegung.
+    let km = Keymap::defaults();
+    let dbl = double_click_gesture(MouseButton::Middle, false, false, false);
+    let pan = drag_gesture(MouseButton::Middle, false, false, false);
+    assert!(km.bindings(Action::ViewFit).contains(&dbl));
+    assert!(km.bindings(Action::ViewPan).contains(&pan));
+    assert_ne!(dbl, pan);
+    assert_eq!(
+        km.conflict_for(Action::ViewPan, &dbl),
+        Some(Action::ViewFit)
+    );
+    assert_eq!(
+        km.conflict_for(Action::ViewFit, &pan),
+        Some(Action::ViewPan)
+    );
+    for &a in Action::ALL {
+        for b in km.bindings(a) {
+            assert_eq!(km.conflict_for(a, b), None, "{a:?} {b:?}");
+        }
+    }
+    let mut both = Keymap::defaults();
+    assert_eq!(
+        both.set(Action::ViewFit, 2, pan),
+        planora_app::keymap::SetResult::Conflict(Action::ViewPan),
+        "dieselbe Ziehgeste wäre eine Doppelbelegung"
+    );
+
+    // Unmittelbar: ein Doppelklick ist kein Ziehen, ein Zug kein Doppelklick.
+    let ctx = egui::Context::default();
+    let area = Rect::from_min_max(pos2(100.0, 100.0), pos2(500.0, 500.0));
+    let time = std::cell::Cell::new(0.0);
+    let run = |events: Vec<Event>| {
+        time.set(time.get() + 1.0 / 60.0);
+        let mut out = (None, None);
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(SCREEN),
+                events,
+                time: Some(time.get()),
+                ..Default::default()
+            },
+            |ui| {
+                let resp = ui.interact(
+                    area,
+                    egui::Id::unique("fläche"),
+                    egui::Sense::click_and_drag(),
+                );
+                out = (
+                    mouse::drag_action(&km, ui, &resp, &[Action::ViewPan, Action::ViewOrbit]),
+                    mouse::double_click_action(&km, ui, &resp, planora_app::keymap::Area::Model),
+                );
+            },
+        )
+        .drop_without_applying_deltas();
+        out
+    };
+    let p = pos2(300.0, 300.0);
+    let middle = |pressed: bool, at: Pos2| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Middle,
+        pressed,
+        modifiers: NONE,
+    };
+    let mut seen = vec![run(vec![Event::PointerMoved(p)])];
+    for _ in 0..2 {
+        seen.push(run(vec![middle(true, p)]));
+        seen.push(run(vec![middle(false, p)]));
+    }
+    seen.push(run(vec![]));
+    assert!(
+        seen.iter().all(|(d, _)| d.is_none()),
+        "Doppelklick: {seen:?}"
+    );
+    let fits = seen
+        .iter()
+        .filter(|(_, c)| *c == Some(Action::ViewFit))
+        .count();
+    assert_eq!(fits, 1, "genau ein Einpassen: {seen:?}");
+    // Später ein Zug mit der Mitte: schwenkt, ist aber kein Doppelklick.
+    time.set(time.get() + 1.0);
+    let mut seen = vec![run(vec![middle(true, p)])];
+    for i in 1..=4 {
+        seen.push(run(vec![Event::PointerMoved(
+            p + vec2(10.0 * i as f32, 0.0),
+        )]));
+    }
+    seen.push(run(vec![middle(false, p + vec2(40.0, 0.0))]));
+    seen.push(run(vec![]));
+    assert!(
+        seen.iter().any(|(d, _)| *d == Some(Action::ViewPan)),
+        "{seen:?}"
+    );
+    assert!(seen.iter().all(|(_, c)| c.is_none()), "Zug: {seen:?}");
+}
+
+#[test]
+fn double_click_middle_fits_in_sketch() {
+    // Fusion passt auch in der offenen Skizze ein (Aktion „Einpassen (Skizze)“).
+    let mut r = Rig::new(View::Model);
+    let mut s = sketch();
+    r.frame(&mut s, NONE, vec![]);
+    s.camera_mut().zoom(3.0);
+    r.drag(&mut s, PointerButton::Middle, NONE, IN_VIEW, IN_VIEW_TO);
+    let moved = *s.camera();
+    r.double_click(&mut s, PointerButton::Middle, NONE, IN_VIEW);
+    let fitted = *s.camera();
+    assert_ne!(fitted, moved, "Doppelklick Mitte passt in der Skizze ein");
+    s.frame_all();
+    assert_eq!(*s.camera(), fitted, "wie frame_all");
+    assert!(s.sketch_session.is_some(), "die Skizze bleibt offen");
+    // Ohne die Belegung der Skizze passt er dort nicht ein (die des Modells gilt dort nicht).
+    r.km.remove(Action::SketchFit, 1);
+    s.camera_mut().zoom(3.0);
+    let moved = *s.camera();
+    r.double_click(&mut s, PointerButton::Middle, NONE, IN_VIEW);
+    assert_eq!(*s.camera(), moved, "Bereich Skizze");
 }

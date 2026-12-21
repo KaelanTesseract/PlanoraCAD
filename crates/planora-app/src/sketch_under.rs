@@ -238,7 +238,7 @@ impl AppState {
     /// Sichtbarer Bereich der Skizzenebene `(min, max)` für das freie Rechteck der Kamera.
     pub fn visible_sketch_rect(&self) -> Option<(DVec2, DVec2)> {
         let frame = *self.sketch_draft.as_ref()?.sketch.frame();
-        let cam = &self.camera;
+        let cam = self.camera();
         // Pixelmaß: beliebige Höhe, das Verhältnis kommt aus der Kamera.
         let h = 1000.0_f32;
         let full = glam::Vec2::new(cam.aspect * h, h);
@@ -275,7 +275,7 @@ impl AppState {
             FocusMove::Keep => return,
             FocusMove::Pan(d) => {
                 let o = frame.point_2d(DVec2::ZERO);
-                self.camera.target += vec3(frame.point_2d(d) - o);
+                self.camera_mut().target += vec3(frame.point_2d(d) - o);
             }
             FocusMove::Zoom {
                 center,
@@ -284,9 +284,9 @@ impl AppState {
                 let now = (view.1.y - view.0.y) * 0.5;
                 if now > 0.0 {
                     let k = (half_height / now) as f32;
-                    self.camera.distance = (self.camera.distance * k).clamp(0.01, 1.0e6);
+                    self.camera_mut().distance = (self.camera().distance * k).clamp(0.01, 1.0e6);
                 }
-                self.camera.target = vec3(frame.point_2d(center));
+                self.camera_mut().target = vec3(frame.point_2d(center));
             }
         }
         // Der Benutzer hat die Ansicht bewegt: kein Nachpassen mehr.

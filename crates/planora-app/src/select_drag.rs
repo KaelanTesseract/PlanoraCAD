@@ -18,6 +18,7 @@
 //! das Ergebnis geht mit dem Modus an das Feld, die Modellauswahl bleibt. Die Vorschau zeigt nach
 //! derselben Regel, was das Feld bekäme (Profile in der Hervorhebung der Profilwahl).
 
+use crate::view_panes::PaneView;
 use std::time::{Duration, Instant};
 
 use egui::{Pos2, Rect, Shape, Stroke, pos2};
@@ -68,6 +69,9 @@ pub struct DragSelect {
     pub target: Option<FieldKind>,
     /// Profilfeld: Vorschau bzw. beim Malen die gesammelten Profile.
     pub profiles: Vec<usize>,
+    /// Das Ansichtsfenster, in dem das Ziehen begann (Spec §5.8): Rahmen und Treffer bleiben
+    /// dort, gerechnet mit dessen Kamera.
+    pub pane: usize,
 }
 
 impl DragSelect {
@@ -111,20 +115,29 @@ impl AppState {
         viewport: Vec2,
         region: &Region,
     ) -> (Vec<Pick>, Vec<usize>) {
+        let cam = self.drag_camera();
         match target {
             None => (
-                window_select::find(self, viewport, region, &self.tools.filter),
+                window_select::find(self, cam, viewport, region, &self.tools.filter),
                 Vec::new(),
             ),
             Some(FieldKind::Profiles(sk)) => (
                 Vec::new(),
-                window_select::find_profiles(self, viewport, region, sk),
+                window_select::find_profiles(self, cam, viewport, region, sk),
             ),
             Some(kind) => (
-                window_select::find(self, viewport, region, &self.field_filter(kind)),
+                window_select::find(self, cam, viewport, region, &self.field_filter(kind)),
                 Vec::new(),
             ),
         }
+    }
+
+    /// Kamera des Fensters, in dem die laufende Ziehauswahl begann; ohne Ziehen die aktive.
+    fn drag_camera(&self) -> &planora_render::OrbitCamera {
+        self.drag_select
+            .as_ref()
+            .and_then(|d| self.panes().panes().get(d.pane))
+            .map_or(self.camera(), |p| &p.camera)
     }
 
     /// Hervorhebung der Profilwahl während des Ziehens (`hover` der Profilwahl).
@@ -167,6 +180,7 @@ impl AppState {
             cancelled: false,
             target,
             profiles: Vec::new(),
+            pane: self.panes().active_index(),
         });
         if tool == SelectTool::Paint {
             self.paint_sample(start, viewport);
@@ -249,7 +263,7 @@ impl AppState {
         let Some(sk) = self.document.sketch_of(sketch) else {
             return;
         };
-        let Some(i) = crate::sketch_view::screen_to_sketch(&self.camera, sk.frame(), viewport, at)
+        let Some(i) = crate::sketch_view::screen_to_sketch(self.camera(), sk.frame(), viewport, at)
             .and_then(|p| self.profile_cache.get(sk).profile_at(p))
         else {
             return;
@@ -452,7 +466,8 @@ pub fn input(
         if esc || right {
             state.cancel_drag_select();
         } else if let Some(p) = latest {
-            state.drag_select_to(local(p), viewport);
+            // Der Rahmen bleibt im Fenster, in dem er begann (Spec §5.8).
+            state.drag_select_to(local(p.clamp(rect.min, rect.max)), viewport);
         }
         ui.ctx().request_repaint();
         return true;
@@ -480,13 +495,29 @@ pub fn input(
 
 /// Rahmen bzw. Linienzug der laufenden Ziehauswahl wie der Auswahlrahmen der Skizze: Fläche und
 /// Rand, umschlossen durchgezogen, Kreuzung gestrichelt; Malen nur als Weg.
-pub fn shapes(state: &AppState, rect: Rect) -> Vec<Shape> {
-    let Some(d) = state.drag_select.as_ref().filter(|d| !d.cancelled) else {
-        return Vec::new();
-    };
+pub fn shapes(state: &AppState, pv: &PaneView) -> Vec<Shape> {
+    let rect = pv.rect;
     let col = crate::theme::sketch_colors(state.dark);
     let screen = |p: &Vec2| pos2(rect.left() + p.x, rect.top() + p.y);
     let stroke = Stroke::new(1.0, col.selected);
+    // Das Rechteck des Fenster-Zooms sieht aus wie der Auswahlrahmen „umschlossen“ (durchgezogen).
+    if let Some((a, b)) = state.window_zoom_drag {
+        let r = Rect::from_two_pos(screen(&a), screen(&b));
+        let corners = [
+            r.left_top(),
+            r.right_top(),
+            r.right_bottom(),
+            r.left_bottom(),
+            r.left_top(),
+        ];
+        return vec![
+            Shape::rect_filled(r, 0.0, col.box_fill),
+            Shape::line(corners.to_vec(), stroke),
+        ];
+    }
+    let Some(d) = state.drag_select.as_ref().filter(|d| !d.cancelled) else {
+        return Vec::new();
+    };
     let dash = |path: &[Pos2], dashed: bool| {
         if dashed {
             Shape::dashed_line(path, stroke, 6.0, 4.0)

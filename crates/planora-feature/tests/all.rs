@@ -90,6 +90,8 @@ mod lost_projections;
 mod materials;
 #[path = "mesh_bodies.rs"]
 mod mesh_bodies;
+#[path = "named_views.rs"]
+mod named_views;
 #[path = "nurbs_features.rs"]
 mod nurbs_features;
 #[path = "ops.rs"]

@@ -20,8 +20,8 @@ const SCREEN: egui::Rect =
 /// Konstruktionslinie; Rückgabe: Zustand, Skizze, erste Linie des Rechtecks.
 fn open_rectangle() -> (AppState, FeatureId, CurveId) {
     let mut s = AppState::new();
-    s.camera.set_viewport(SCREEN.width(), SCREEN.height());
-    s.camera.set_iso_view();
+    s.camera_mut().set_viewport(SCREEN.width(), SCREEN.height());
+    s.camera_mut().set_iso_view();
     let id = s
         .add_sketch(SketchPlane::Standard(StandardPlane::XY))
         .unwrap();
@@ -44,7 +44,12 @@ fn open_rectangle() -> (AppState, FeatureId, CurveId) {
 
 fn strokes(s: &AppState) -> Vec<StrokeVertex> {
     let mut out = Vec::new();
-    sketch_view::open_sketch_strokes(s, &stroke_view(s, SCREEN, 1.0), &mut out);
+    sketch_view::open_sketch_strokes(
+        s,
+        s.camera(),
+        &stroke_view(s.camera(), SCREEN, 1.0),
+        &mut out,
+    );
     out
 }
 

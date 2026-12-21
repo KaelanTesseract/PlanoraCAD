@@ -196,7 +196,8 @@ fn wheel_zooms_by_keymap() {
         changed |= frame(&ctx, &km, &mut x, vec![], Modifiers::NONE);
     }
     assert!(changed);
-    assert!(x.px_per_mm > 2.0, "{}", x.px_per_mm);
+    // Rad nach vorn zoomt heraus (wie Fusion).
+    assert!(x.px_per_mm < 2.0, "{}", x.px_per_mm);
 }
 
 fn drag(button: PointerButton, mods: Modifiers) -> CanvasXform {

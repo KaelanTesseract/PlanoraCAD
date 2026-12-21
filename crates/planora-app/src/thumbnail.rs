@@ -1,11 +1,14 @@
 //! Eigener kleiner Rasterer für die Miniaturen im Projekte-Fenster: zeichnet Dreiecksnetze ohne
-//! GPU in ein RGBA-Bild. Parallele Projektion im Startblick der Hauptansicht, alle Körper mit Rand
+//! GPU in ein RGBA-Bild. Parallele Projektion im Start des Dokuments (ohne ihn im Startblick der
+//! Hauptansicht), alle Körper mit Rand
 //! eingepasst, beidseitig flach schattiert in der Körperfarbe des Programms, 2 × 2 Unterabtastung
 //! gegen Treppenkanten. Die Ausgabe hängt nur von den Eingaben ab (gleiches Bild bei gleichem
 //! Netz); unbrauchbare Eingaben (nicht endliche Punkte, Fläche 0, Indizes außerhalb) werden
 //! übergangen, nie mit einer Panik beantwortet.
 
-use planora_math::DVec3;
+use glam::Quat;
+use planora_feature::HomeView;
+use planora_math::{DQuat, DVec3};
 use planora_mesh::Mesh;
 use planora_render::OrbitCamera;
 
@@ -56,20 +59,33 @@ pub fn thumb_colors(dark: bool) -> ThumbColors {
     }
 }
 
-/// Blickwinkel der Miniatur (Bogenmaß, Bedeutung wie bei `OrbitCamera`).
+/// Blickrichtung der Miniatur: Ausrichtung der Kamera (Kamera nach Welt, Spalten rechts, oben,
+/// zurück) wie bei `OrbitCamera`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ThumbView {
-    pub yaw: f32,
-    pub pitch: f32,
+    pub rotation: Quat,
 }
 
 impl ThumbView {
     /// Derselbe Blick wie beim Start der Hauptansicht.
     pub fn start() -> ThumbView {
-        let cam = OrbitCamera::default();
         ThumbView {
-            yaw: cam.yaw,
-            pitch: cam.pitch,
+            rotation: OrbitCamera::default().rotation(),
+        }
+    }
+
+    /// Der Blick des Starts des Dokuments (Spec §5.7: Miniatur und Projektvorschau); ohne Start
+    /// derselbe wie bisher ([`Self::start`]). Eingepasst wird die Miniatur immer.
+    pub fn from_home(home: Option<&HomeView>) -> ThumbView {
+        match home {
+            Some(h) => {
+                let q = h.cam.rotation;
+                ThumbView {
+                    rotation: Quat::from_xyzw(q.x as f32, q.y as f32, q.z as f32, q.w as f32)
+                        .normalize(),
+                }
+            }
+            None => Self::start(),
         }
     }
 }
@@ -95,14 +111,18 @@ pub struct Projector {
     centre_y: f64,
 }
 
-/// Kameraachsen (rechts, oben, zum Betrachter) wie `OrbitCamera::view` mit z nach oben.
+/// Kameraachsen (rechts, oben, zum Betrachter) wie bei `OrbitCamera`, in voller Genauigkeit aus
+/// der Ausrichtung gerechnet.
 fn basis(view: ThumbView) -> (DVec3, DVec3, DVec3) {
-    let (sp, cp) = f64::from(view.pitch).sin_cos();
-    let (sy, cy) = f64::from(view.yaw).sin_cos();
-    let back = DVec3::new(cp * cy, cp * sy, sp);
-    let right = DVec3::new(-sy, cy, 0.0);
-    let up = back.cross(right);
-    (right, up, back)
+    let q = view.rotation;
+    let q = DQuat::from_xyzw(
+        f64::from(q.x),
+        f64::from(q.y),
+        f64::from(q.z),
+        f64::from(q.w),
+    )
+    .normalize();
+    (q * DVec3::X, q * DVec3::Y, q * DVec3::Z)
 }
 
 impl Projector {

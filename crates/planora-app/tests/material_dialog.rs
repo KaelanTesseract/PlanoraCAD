@@ -123,13 +123,14 @@ fn cubes(ws: &mut Workspace) {
 
 /// Kamera schräg von oben; die Würfel liegen links der Bildmitte, frei von Browser und Fenster.
 fn aim(s: &mut AppState) {
-    s.camera = planora_render::OrbitCamera {
-        target: glam::Vec3::new(110.0, 5.0, 5.0),
-        distance: 160.0,
-        pitch: 1.0,
-        ..planora_render::OrbitCamera::default()
-    };
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    s.set_camera_mode(planora_feature::CameraMode::Perspective);
+    *s.camera_mut() = planora_render::OrbitCamera::from_yaw_pitch(
+        glam::Vec3::new(110.0, 5.0, 5.0),
+        160.0,
+        planora_render::OrbitCamera::DEFAULT_YAW,
+        1.0,
+    );
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
     s.fit_pending = false;
 }
 
@@ -316,7 +317,7 @@ impl App {
         let (lo, hi) = s.bodies[i].bounds;
         let c = (lo + hi) * 0.5;
         let p = s
-            .camera
+            .camera()
             .project(glam::Vec3::new(c.x as f32, c.y as f32, hi.z as f32), VIEW)
             .expect("im Bild");
         for r in 0..40 {
@@ -1393,7 +1394,14 @@ fn dragging_material_marks_every_face_of_the_body() {
             assert!(!marked.contains(&f), "anderer Körper nicht");
         }
         assert!(
-            planora_app::material_dialog::drop_outline(s, view_rect()).is_empty(),
+            planora_app::material_dialog::drop_outline(
+                s,
+                &planora_app::view_panes::PaneView {
+                    camera: *s.camera(),
+                    rect: view_rect()
+                }
+            )
+            .is_empty(),
             "kein Umriss bei Körpern mit Flächen"
         );
     });
@@ -1426,7 +1434,14 @@ fn ctrl_selection_marks_every_face_of_each_body() {
         }
     }
     assert!(
-        planora_app::material_dialog::selection_outline(s, view_rect()).is_empty(),
+        planora_app::material_dialog::selection_outline(
+            s,
+            &planora_app::view_panes::PaneView {
+                camera: *s.camera(),
+                rect: view_rect()
+            }
+        )
+        .is_empty(),
         "kein Umriss bei Körpern mit Flächen"
     );
 }
@@ -1466,7 +1481,14 @@ fn mesh_body_drag_keeps_the_outline() {
         assert_eq!(s.material_drop, Some(0));
         assert!(!s.body_has_faces(0));
         assert!(
-            !planora_app::material_dialog::drop_outline(s, view_rect()).is_empty(),
+            !planora_app::material_dialog::drop_outline(
+                s,
+                &planora_app::view_panes::PaneView {
+                    camera: *s.camera(),
+                    rect: view_rect()
+                }
+            )
+            .is_empty(),
             "Umriss bleibt"
         );
         let marked = s.scene_marks().1;

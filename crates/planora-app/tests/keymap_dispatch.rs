@@ -1119,8 +1119,8 @@ fn canvas_area_checked_with_open_sketch() {
     s.drawing_ui.area = WorkArea::Model;
     assert_eq!(dispatch::extra_area(&s), None);
 
-    // Ganze App: F6 („Einpassen“, Bereich Fläche) wird mit offener Skizze im Fläche-Tab verbraucht,
-    // im Modell-Tab bleibt sie liegen.
+    // Ganze App: F6 wird mit offener Skizze im Modell-Tab von „Einpassen (Skizze)“ verbraucht
+    // (TP 8 E2, wie Fusion), im Fläche-Tab vom „Einpassen“ der Fläche (die 3D-Kamera bleibt).
     let mut w = ws();
     {
         let st = &mut w.active_tab_mut().state;
@@ -1130,11 +1130,21 @@ fn canvas_area_checked_with_open_sketch() {
         st.open_sketch(id).unwrap();
     }
     let mut rig = Rig::new(w);
+    rig.st().camera_mut().zoom(3.0);
+    let moved = *rig.st().camera();
     rig.press(Key::F6, Modifiers::NONE);
-    assert!(rig.left_over, "ohne Fläche bleibt F6 liegen");
+    assert!(!rig.left_over, "ohne Fläche passt F6 die Skizze ein");
+    assert_ne!(*rig.st().camera(), moved, "eingepasst");
     rig.st().drawing_ui.area = WorkArea::Plugin(WsRef(0));
+    rig.st().camera_mut().zoom(3.0);
+    let moved = *rig.st().camera();
     rig.press(Key::F6, Modifiers::NONE);
     assert!(!rig.left_over, "F6 gehört der Fläche");
+    assert_eq!(
+        *rig.st().camera(),
+        moved,
+        "die 3D-Kamera bleibt im Fläche-Tab"
+    );
 
     // Vorrang der Skizze: dieselbe Taste in Skizze und Fläche geht an die Skizze, die Fläche
     // bekommt sie nicht mehr.
@@ -1146,4 +1156,109 @@ fn canvas_area_checked_with_open_sketch() {
     });
     assert_eq!(first.len(), 1, "{first:?}");
     assert!(second.is_empty(), "{second:?}");
+}
+
+/// Umschalt+1: Deutsche und englische Tastaturen melden „!“ mit der Zifferntaste dahinter; das
+/// zählt als Umschalt+1. Auf dem Ziffernblock schickt Umschalt „Ende“, das zählt nicht.
+#[test]
+fn shift_digit_matches_the_digit_key() {
+    let km = Keymap::defaults();
+    let event = |k: Key| Event::Key {
+        key: k,
+        physical_key: Some(Key::Num1),
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::SHIFT,
+    };
+    for area in [Area::Model, Area::Sketch] {
+        for k in [Key::Exclamationmark, Key::Num1] {
+            let (got, _) = dispatch_once(&km, area, vec![event(k)]);
+            assert_eq!(got, [Action::ViewMultiToggle], "{k:?} {area:?}");
+        }
+        let (got, _) = dispatch_once(&km, area, vec![event(Key::End)]);
+        assert!(got.is_empty(), "{got:?}");
+    }
+}
+
+/// Früher speicherte Umschalt+1 das Zeichen „!“. Aus der Datei wird daraus Umschalt+1, und die
+/// eigene Belegung geht der Vorgabe vor.
+#[test]
+fn stored_exclamation_mark_is_shift_1() {
+    let stored = BTreeMap::from([(
+        Action::SketchLine.id().to_string(),
+        vec!["Umschalt+Exclamationmark".to_string()],
+    )]);
+    let (km, notes) = Keymap::from_overrides(&stored);
+    assert_eq!(notes.len(), 1, "Hinweis zur verdrängten Vorgabe: {notes:?}");
+    let own = Binding::Key(chord(Key::Num1, false, true, false));
+    assert_eq!(km.bindings(Action::SketchLine), [own]);
+    assert!(km.bindings(Action::ViewMultiToggle).is_empty());
+    let mut fresh = Keymap::defaults();
+    assert_eq!(
+        fresh.set(Action::SketchLine, 0, own),
+        SetResult::Conflict(Action::ViewMultiToggle)
+    );
+}
+
+/// Auf der deutschen Tastatur meldet Umschalt+7 „/“: Eine alte Belegung des Zeichens geht der
+/// Ziffer vor, ohne sie wirkt die Ziffer.
+#[test]
+fn the_reported_character_beats_the_digit() {
+    let press = || {
+        vec![Event::Key {
+            key: Key::Slash,
+            physical_key: Some(Key::Num7),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::SHIFT,
+        }]
+    };
+    let digit = (Action::New.id(), &["Umschalt+7"] as &[&str]);
+    let km = keymap_from(&[digit]);
+    assert_eq!(dispatch_once(&km, Area::Model, press()).0, [Action::New]);
+    let km = keymap_from(&[digit, (Action::Save.id(), &["Umschalt+Slash"])]);
+    assert_eq!(dispatch_once(&km, Area::Model, press()).0, [Action::Save]);
+}
+
+/// Halten einer Zifferntaste mit Umschalt („Z sperren“): egui führt nur „!“ als gedrückt.
+#[test]
+fn a_held_shift_digit_counts_until_released() {
+    let mut km = Keymap::defaults();
+    let b = Binding::Key(chord(Key::Num8, false, true, false));
+    assert_eq!(km.set(Action::SketchLockZ, 0, b), SetResult::Ok);
+    let ctx = egui::Context::default();
+    let event = |key: Key, pressed: bool, modifiers: Modifiers| Event::Key {
+        key,
+        physical_key: Some(Key::Num8),
+        pressed,
+        repeat: false,
+        modifiers,
+    };
+    let frame = |events: Vec<Event>, modifiers: Modifiers| {
+        let mut held = false;
+        let mut all = vec![Event::ModifiersChanged(modifiers)];
+        all.extend(events);
+        let raw = egui::RawInput {
+            events: all,
+            focused: true,
+            ..Default::default()
+        };
+        ctx.run_ui(raw, |ui| {
+            dispatch::track_held_digits(ui.ctx());
+            held = dispatch::held(ui.ctx(), &km, Area::Sketch, Action::SketchLockZ);
+        })
+        .drop_without_applying_deltas();
+        held
+    };
+    let shift = Modifiers::SHIFT;
+    assert!(!frame(vec![], shift));
+    assert!(frame(vec![event(Key::OpenBracket, true, shift)], shift));
+    assert!(frame(vec![], shift), "weiter gehalten");
+    // Umschalt zuerst los: Das Loslassen meldet dann die nackte Ziffer.
+    assert!(!frame(vec![], Modifiers::NONE));
+    assert!(!frame(
+        vec![event(Key::Num8, false, Modifiers::NONE)],
+        Modifiers::NONE
+    ));
+    assert!(!frame(vec![], shift));
 }

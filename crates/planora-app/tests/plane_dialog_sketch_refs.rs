@@ -15,13 +15,13 @@ const VIEW: Vec2 = Vec2::new(1920.0, 1080.0);
 
 /// Kamera von oben, Ziel in der Mitte der Zeichnung.
 fn look_from_above(s: &mut AppState) {
-    s.camera = planora_render::OrbitCamera {
-        target: Vec3::new(10.0, 5.0, 0.0),
-        distance: 100.0,
-        pitch: 1.5,
-        ..planora_render::OrbitCamera::default()
-    };
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    *s.camera_mut() = planora_render::OrbitCamera::from_yaw_pitch(
+        Vec3::new(10.0, 5.0, 0.0),
+        100.0,
+        planora_render::OrbitCamera::DEFAULT_YAW,
+        1.5,
+    );
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
 }
 
 /// Fertige 3D-Skizze mit einer Linie von `a` nach `b`.
@@ -71,7 +71,7 @@ fn finished_circle(s: &mut AppState) -> (FeatureId, CurveId) {
 }
 
 fn at(s: &AppState, p: DVec3) -> Vec2 {
-    s.camera
+    s.camera()
         .project(Vec3::new(p.x as f32, p.y as f32, p.z as f32), VIEW)
         .expect("im Bild")
 }

@@ -122,7 +122,7 @@ fn axis_of(f: &Frame, a: TriadAxis) -> DVec3 {
 
 fn mapper(rect: Rect, state: &AppState) -> Mapper {
     Mapper {
-        camera: state.camera,
+        camera: *state.camera(),
         frame: Frame::WORLD,
         rect,
     }

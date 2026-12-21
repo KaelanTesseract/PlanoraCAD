@@ -96,7 +96,7 @@ fn screen_box(s: &AppState, points: &[DVec3]) -> Rect {
     let mut r = Rect::NOTHING;
     for p in points {
         let q = s
-            .camera
+            .camera()
             .project(glam::Vec3::new(p.x as f32, p.y as f32, p.z as f32), full)
             .expect("vor der Kamera");
         r.extend_with(Pos2::new(q.x, q.y));
@@ -124,7 +124,7 @@ fn assert_framed(what: &str, s: &AppState, free: Rect, points: &[DVec3]) {
 
 /// Blickrichtung (vom Auge zum Ziel) weicht höchstens 1° von `dir` ab.
 fn assert_looks_along(what: &str, s: &AppState, dir: DVec3) {
-    let v = (s.camera.target - s.camera.eye()).normalize();
+    let v = (s.camera().target - s.camera().eye()).normalize();
     let d = glam::Vec3::new(dir.x as f32, dir.y as f32, dir.z as f32).normalize();
     assert!(
         v.dot(d) > 1f32.to_radians().cos(),
@@ -158,7 +158,7 @@ fn a_new_sketch_on_the_top_face_fills_the_free_area() {
     let c = context();
     let mut app = app_with_box(&c);
     let top = face_along(state(&mut app), 0, DVec3::Z);
-    let before = state(&mut app).camera;
+    let before = *state(&mut app).camera();
     sketch_on_face(&mut app, 0, top);
     settle(&c, &mut app);
     let free = free(&c);
@@ -171,15 +171,15 @@ fn a_new_sketch_on_the_top_face_fills_the_free_area() {
     s.close_sketch();
     assert_eq!(
         (
-            s.camera.target,
-            s.camera.distance,
-            s.camera.yaw,
-            s.camera.pitch
+            s.camera().target,
+            s.camera().distance,
+            s.camera().yaw(),
+            s.camera().pitch()
         ),
-        (before.target, before.distance, before.yaw, before.pitch)
+        (before.target, before.distance, before.yaw(), before.pitch())
     );
     frame(&c, &mut app);
-    assert_eq!(state(&mut app).camera.target, before.target);
+    assert_eq!(state(&mut app).camera().target, before.target);
 }
 
 #[test]
@@ -226,7 +226,7 @@ fn the_first_frame_already_uses_the_free_area_of_the_sketch_mode() {
     let c = context();
     let mut app = app_with_box(&c);
     let top = face_along(state(&mut app), 0, DVec3::Z);
-    state(&mut app).camera.set_visible(
+    state(&mut app).camera_mut().set_visible(
         glam::Vec2::new(SIZE.x, SIZE.y),
         (glam::Vec2::new(10.0, 10.0), glam::Vec2::new(300.0, 60.0)),
     );
@@ -249,13 +249,13 @@ fn moving_the_view_after_opening_is_kept() {
             frame(&c, &mut app);
         }
         let s = state(&mut app);
-        s.camera.zoom(300.0);
-        s.camera.pan(40.0, -25.0, SIZE.y);
-        let (zoomed, target) = (s.camera.distance, s.camera.target);
+        s.camera_mut().zoom(300.0);
+        s.camera_mut().pan(40.0, -25.0, SIZE.y);
+        let (zoomed, target) = (s.camera().distance, s.camera().target);
         settle(&c, &mut app);
         let s = state(&mut app);
         assert_eq!(
-            (s.camera.distance, s.camera.target),
+            (s.camera().distance, s.camera().target),
             (zoomed, target),
             "nach {frames_before} Bildern: Ansicht bleibt"
         );
@@ -358,7 +358,7 @@ fn a_face_that_no_longer_resolves_falls_back_to_the_bodies() {
     let free = free(&c);
     let s = state(&mut app);
     assert!(s.sketch_session.is_some());
-    assert!(s.camera.target.is_finite() && s.camera.distance.is_finite());
+    assert!(s.camera().target.is_finite() && s.camera().distance.is_finite());
     assert_looks_along("ohne Fläche", s, -DVec3::Z);
     // Ersatz: die Hülle der Körper in der Skizzenebene.
     let frame = *s.session_sketch().unwrap().frame();
@@ -379,8 +379,8 @@ fn wheel_over_the_cube_zooms_in_sketch_mode_without_orbit() {
     settle(&c, &mut app);
     let p = planora_app::viewport::cube_rect(free(&c)).center();
     let (yaw, pitch, dist) = {
-        let k = state(&mut app).camera;
-        (k.yaw, k.pitch, k.distance)
+        let k = *state(&mut app).camera();
+        (k.yaw(), k.pitch(), k.distance)
     };
     let mut f = eframe::Frame::_new_kittest();
     for events in [
@@ -407,7 +407,7 @@ fn wheel_over_the_cube_zooms_in_sketch_mode_without_orbit() {
         )
         .drop_without_applying_deltas();
     }
-    let k = state(&mut app).camera;
+    let k = *state(&mut app).camera();
     assert_ne!(k.distance, dist, "Mausrad zoomt über dem Würfel");
-    assert_eq!((k.yaw, k.pitch), (yaw, pitch));
+    assert_eq!((k.yaw(), k.pitch()), (yaw, pitch));
 }

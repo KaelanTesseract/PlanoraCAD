@@ -207,9 +207,9 @@ fn sorted(mut v: Vec<usize>) -> Vec<usize> {
 }
 
 fn aim(s: &mut AppState) {
-    s.camera.set_view(ViewFace::Top);
-    s.camera.target = glam::Vec3::new(30.0, 5.0, 0.0);
-    s.camera.distance = 160.0;
+    s.camera_mut().set_view(ViewFace::Top);
+    s.camera_mut().target = glam::Vec3::new(30.0, 5.0, 0.0);
+    s.camera_mut().distance = 160.0;
 }
 
 fn frame(
@@ -230,7 +230,7 @@ fn frame(
 
 fn screen(s: &AppState, id: FeatureId, p: DVec2) -> egui::Pos2 {
     let frame = *s.document.sketch_of(id).unwrap().frame();
-    let v = sketch_view::sketch_to_screen(&s.camera, &frame, glam::Vec2::new(W, H), p).unwrap();
+    let v = sketch_view::sketch_to_screen(s.camera(), &frame, glam::Vec2::new(W, H), p).unwrap();
     egui::pos2(v.x, v.y)
 }
 

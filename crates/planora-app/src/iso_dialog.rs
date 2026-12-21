@@ -17,6 +17,7 @@ use crate::selection::SelectMode;
 use crate::shape_targets::{IsoPreview, merge_resolved};
 use crate::state::{AppState, PickFilter};
 use crate::theme;
+use crate::view_panes::PaneView;
 use crate::workspace::{DocTab, Workspace};
 use egui::{Rect, Shape, Stroke};
 use planora_drawing::BodyKey;
@@ -595,7 +596,7 @@ pub fn pick_input(response: &egui::Response, rect: Rect, state: &mut AppState) {
 }
 
 /// Umrisse der gewählten Körper und Flächen des Fensters.
-pub fn pick_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
+pub fn pick_outlines(state: &AppState, pv: &PaneView) -> Vec<Shape> {
     let Some(pick) = state.iso_pick.as_ref() else {
         return Vec::new();
     };
@@ -609,7 +610,7 @@ pub fn pick_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
                 Some(face) => MeasureTarget::Face(planora_render::FaceRef { body, face }),
                 None => MeasureTarget::Body(body),
             };
-            crate::material_dialog::target_outline(state, rect, &target, stroke)
+            crate::material_dialog::target_outline(state, pv, &target, stroke)
         })
         .collect()
 }

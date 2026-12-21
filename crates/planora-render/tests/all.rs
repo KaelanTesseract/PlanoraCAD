@@ -26,6 +26,10 @@ mod analysis_shader;
 mod camera;
 #[path = "camera_look.rs"]
 mod camera_look;
+#[path = "camera_orient.rs"]
+mod camera_orient;
+#[path = "camera_ortho.rs"]
+mod camera_ortho;
 #[path = "camera_visible.rs"]
 mod camera_visible;
 #[path = "curvature_colors.rs"]
@@ -36,6 +40,8 @@ mod draft_gpu;
 mod overlay;
 #[path = "pick.rs"]
 mod pick;
+#[path = "pick_ortho.rs"]
+mod pick_ortho;
 #[path = "pipeline_timing.rs"]
 mod pipeline_timing;
 #[path = "plane_pick.rs"]
@@ -58,8 +64,12 @@ mod section_clip;
 mod slice;
 #[path = "stroke.rs"]
 mod stroke;
+#[path = "view_panes_gpu.rs"]
+mod view_panes_gpu;
 #[path = "viewcube_regions.rs"]
 mod viewcube_regions;
+#[path = "visual_style_gpu.rs"]
+mod visual_style_gpu;
 #[path = "world_stroke.rs"]
 mod world_stroke;
 #[path = "world_stroke_gpu_timing.rs"]

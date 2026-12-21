@@ -15,6 +15,7 @@ use crate::measure_target::{
 use crate::sketch_view::stroke_rgba;
 use crate::state::{AppState, BodyKind};
 use crate::theme::sketch_colors;
+use crate::view_panes::PaneView;
 use egui::{Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2, vec2};
 use planora_kernel::Curve;
 use planora_math::DVec3;
@@ -382,9 +383,10 @@ pub fn strokes_of(
 // Schilder und Punkte (egui, obenauf)
 // ---------------------------------------------------------------------------------------------
 
-fn to_screen(state: &AppState, rect: Rect, p: DVec3) -> Option<Pos2> {
+fn to_screen(pv: &PaneView, p: DVec3) -> Option<Pos2> {
+    let rect = pv.rect;
     let vp = glam::Vec2::new(rect.width(), rect.height());
-    let s = OrbitCamera::project(&state.camera, p.as_vec3(), vp)?;
+    let s = OrbitCamera::project(&pv.camera, p.as_vec3(), vp)?;
     s.is_finite()
         .then(|| Pos2::new(rect.left() + s.x, rect.top() + s.y))
 }
@@ -451,7 +453,13 @@ fn label(
 
 /// Schilder, Endpunkte und Punkte der Auswahl (Spec §7); gezeichnet über allem anderen der
 /// Ansicht, also nie verdeckt.
-pub fn labels_of(ctx: &egui::Context, v: &MeasureView, state: &AppState, rect: Rect) -> Vec<Shape> {
+pub fn labels_of(
+    ctx: &egui::Context,
+    v: &MeasureView,
+    state: &AppState,
+    pv: &PaneView,
+) -> Vec<Shape> {
+    let rect = pv.rect;
     let mut out = Vec::new();
     if rect.width() < 2.0 || rect.height() < 2.0 {
         return out;
@@ -464,7 +472,7 @@ pub fn labels_of(ctx: &egui::Context, v: &MeasureView, state: &AppState, rect: R
             _ => None,
         };
         if let Some(at) = at
-            && let Some(s) = to_screen(state, rect, at)
+            && let Some(s) = to_screen(pv, at)
         {
             out.push(Shape::circle_filled(s, END_DOT, select_color(i)));
         }
@@ -488,7 +496,7 @@ pub fn labels_of(ctx: &egui::Context, v: &MeasureView, state: &AppState, rect: R
     {
         let col = line_color(state.dark);
         for p in [c.a, c.b] {
-            if let Some(s) = to_screen(state, rect, p) {
+            if let Some(s) = to_screen(pv, p) {
                 out.push(Shape::circle_filled(s, END_DOT, col));
             }
         }
@@ -502,7 +510,7 @@ pub fn labels_of(ctx: &egui::Context, v: &MeasureView, state: &AppState, rect: R
         } else {
             (p.path[0] + p.path[p.path.len() - 1]) * 0.5
         };
-        if let Some(s) = to_screen(state, rect, mid) {
+        if let Some(s) = to_screen(pv, mid) {
             label(ctx, state, t, s, rect, &mut placed, &mut out);
         }
     }
@@ -510,7 +518,8 @@ pub fn labels_of(ctx: &egui::Context, v: &MeasureView, state: &AppState, rect: R
 }
 
 /// Fangsymbole beim Überfahren von `hover`: Quadrat = Ende, Kreis = Mitte bzw. Mittelpunkt.
-pub fn snap_marks(state: &AppState, hover: &MeasureTarget, rect: Rect) -> Vec<Shape> {
+pub fn snap_marks(state: &AppState, hover: &MeasureTarget, pv: &PaneView) -> Vec<Shape> {
+    let rect = pv.rect;
     let mut out = Vec::new();
     if rect.width() < 2.0 || rect.height() < 2.0 {
         return out;
@@ -518,7 +527,7 @@ pub fn snap_marks(state: &AppState, hover: &MeasureTarget, rect: Rect) -> Vec<Sh
     let col = line_color(state.dark);
     let stroke = Stroke::new(1.5, col);
     for (p, kind) in snap_points(state, hover) {
-        let Some(s) = to_screen(state, rect, p) else {
+        let Some(s) = to_screen(pv, p) else {
             continue;
         };
         match kind {

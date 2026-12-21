@@ -12,11 +12,13 @@ mod pick;
 mod pick_bvh;
 pub mod protokoll;
 mod scene;
+pub mod silhouette;
 mod stroke;
+mod style;
 mod viewcube;
 pub mod world_stroke;
 
-pub use camera::OrbitCamera;
+pub use camera::{OrbitCamera, Projection};
 pub use canvas::{CanvasDraw, CanvasTexture, CanvasVertex, canvas_hit, quad_vertices};
 pub use cap::{
     BodyRange, CapVertex, HATCH_DARKEN, HATCH_SPACING_PX, SECTION_DARKEN, SectionDraw, SectionFill,
@@ -35,13 +37,14 @@ pub use pick::{
 pub use pick_bvh::{EdgeBoxes, PickBvh};
 pub use scene::{
     BodyStyle, EdgeRef, FaceRef, FaceVertex, Highlight, LineVertex, Look, Palette, Pick, SceneData,
-    build_scene, build_scene_marked, build_scene_styled, gloss_value,
+    build_scene, build_scene_marked, build_scene_styled, build_scene_view, gloss_value,
 };
 pub use stroke::{
-    Cuts, FACE_SLOPE_SCALE, SLICE_EPS, STROKE_DEPTH_BIAS, STROKE_FEATHER_PX, StrokeVertex,
-    StrokeView, push_fill, push_stroke, push_stroke_phased, section_plane, slice_cuts, slice_plane,
-    stroke_alpha,
+    Cuts, FACE_SLOPE_SCALE, ORTHO_BIAS_MIN, SLICE_EPS, STROKE_DEPTH_BIAS, STROKE_FEATHER_PX,
+    StrokeVertex, StrokeView, ortho_stroke_bias, push_fill, push_stroke, push_stroke_phased,
+    section_plane, slice_cuts, slice_plane, stroke_alpha,
 };
+pub use style::{HIDDEN_ALPHA, HIDDEN_DASH_PX, HIDDEN_GAP_PX, HiddenEdges, VisualStyle};
 pub use viewcube::{
     CubePiece, CubeRegion, INSET, ISO_VIEW, ViewFace, all_regions, cube_pieces_visible,
     current_region, face_text_frame, pieces_hit_test,

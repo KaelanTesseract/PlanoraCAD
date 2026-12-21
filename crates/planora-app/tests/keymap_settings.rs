@@ -994,20 +994,22 @@ fn a_conflict_below_the_last_visible_row_is_scrolled_into_view() {
     for size in [vec2(1920.0, 1040.0), vec2(1400.0, 900.0)] {
         let mut r = Rig::sized(ws_with(Config::default()).0, size);
         // Die Tabelle so weit rollen, dass eine Tastenaktion unten am Rand steht: ihr „Ändern“
-        // ist ganz zu sehen, für die Rückfrage darunter ist aber kein Platz mehr.
+        // ist ganz zu sehen, für die Rückfrage darunter ist aber kein Platz mehr. Jeder
+        // Ansichtsbefehl ohne Taste verlängert die Strecke (Task 13: vier, Task 14: zwei).
         let mut target = None;
-        for _ in 0..200 {
+        for _ in 0..400 {
             r.frame(vec![]);
             target = bottom_key_row(&r);
             if target.is_some() {
                 break;
             }
-            // Über einem sichtbaren „Ändern“ (also über der Tabelle) drehen.
+            // Über einem sichtbaren „Ändern“ oder „Hinzufügen“ (also über der Tabelle) drehen;
+            // mehrere Aktionen ohne Taste nacheinander (Ansichtsbefehle) zeigen nur „Hinzufügen“.
             let at = r
                 .seen
                 .iter()
-                .find(|s| s.text == change() && s.visible())
-                .expect("ein „Ändern“ zu sehen")
+                .find(|s| (s.text == change() || s.text == add()) && s.visible())
+                .expect("ein „Ändern“ oder „Hinzufügen“ zu sehen")
                 .rect
                 .center();
             r.frame(vec![
@@ -1149,4 +1151,96 @@ fn capturing_ctrl_shift_c_is_not_plain_ctrl_c() {
         r.km().bindings(Action::Save),
         &[chord(Key::C, true, true, false)]
     );
+}
+
+#[test]
+fn capturing_a_double_click_for_a_view_action() {
+    let mut r = rig();
+    r.filter(&Action::ViewFit.label());
+    r.click(&change(), 0);
+    assert!(r.sees(&press_key_or_double_click()), "{:?}", r.texts());
+    let at = r.find(&section(), 0);
+    // Ein einzelner Klick mit der Mitte und ein Zug sind keine Belegung.
+    r.frame(vec![Event::PointerMoved(at)]);
+    r.frame(vec![button(at, PointerButton::Middle, true, NONE)]);
+    r.frame(vec![button(at, PointerButton::Middle, false, NONE)]);
+    r.time += 1.0;
+    r.frame(vec![button(at, PointerButton::Middle, true, NONE)]);
+    r.frame(vec![Event::PointerMoved(at + vec2(20.0, 0.0))]);
+    r.frame(vec![button(
+        at + vec2(20.0, 0.0),
+        PointerButton::Middle,
+        false,
+        NONE,
+    )]);
+    r.time += 1.0;
+    r.settle();
+    assert!(r.sees(&press_key_or_double_click()));
+    assert_eq!(r.km(), Keymap::defaults());
+    // Doppelklick mit der Mitte und Umschalt: die neue Belegung, ohne zu schwenken.
+    let shift = Modifiers::SHIFT;
+    r.frame_with(vec![Event::PointerMoved(at)], shift);
+    for _ in 0..2 {
+        r.frame_with(vec![button(at, PointerButton::Middle, true, shift)], shift);
+        r.frame_with(vec![button(at, PointerButton::Middle, false, shift)], shift);
+    }
+    r.settle();
+    let dbl = Binding::Mouse(Gesture::DoubleClick {
+        button: MouseButton::Middle,
+        ctrl: false,
+        shift: true,
+        alt: false,
+    });
+    assert_eq!(r.km().bindings(Action::ViewFit)[0], dbl);
+    assert!(r.sees("Umschalt + Doppelklick Mitte"), "{:?}", r.texts());
+    assert!(!r.sees(&press_key_or_double_click()));
+    assert!(r.saved_keys().contains_key("ansicht.einpassen"));
+    // Befehle außerhalb der Ansicht nehmen keinen Doppelklick: es bleibt beim Erfassen.
+    r.filter(&Action::Save.label());
+    r.click(&change(), 0);
+    assert!(r.sees(&press_key()));
+    r.frame(vec![Event::PointerMoved(at)]);
+    for _ in 0..2 {
+        r.frame(vec![button(at, PointerButton::Middle, true, NONE)]);
+        r.frame(vec![button(at, PointerButton::Middle, false, NONE)]);
+    }
+    r.settle();
+    assert!(r.sees(&press_key()));
+    assert_eq!(
+        r.km().bindings(Action::Save),
+        Keymap::defaults().bindings(Action::Save)
+    );
+}
+
+/// Umschalt+Ziffer erfassen: gespeichert wird die Ziffer, und solange die Taste unten ist, löst
+/// sie nichts aus; die Sperre endet auch, wenn man Umschalt zuerst loslässt.
+#[test]
+fn capturing_shift_digit_stores_the_digit_and_unlocks() {
+    let shift = Modifiers::SHIFT;
+    let event = |repeat: bool| Event::Key {
+        key: Key::Quote,
+        physical_key: Some(Key::Num2),
+        pressed: true,
+        repeat,
+        modifiers: shift,
+    };
+    let mut r = rig();
+    let tabs = r.tabs();
+    r.filter(&Action::New.label());
+    r.click(&change(), 0);
+    r.frame_with(vec![event(false)], shift);
+    assert_eq!(
+        r.km().bindings(Action::New),
+        &[chord(Key::Num2, false, true, false)]
+    );
+    for _ in 0..3 {
+        r.frame_with(vec![event(true)], shift);
+        assert!(viewport_typing(&r), "gesperrt, solange die Taste unten ist");
+    }
+    assert_eq!(r.tabs(), tabs);
+    r.frame_with(vec![release_event(Key::Num2, NONE)], NONE);
+    r.settle();
+    assert!(!viewport_typing(&r), "Sperre weg");
+    r.frame_with(vec![event(false)], shift);
+    assert_eq!(r.tabs(), tabs + 1);
 }

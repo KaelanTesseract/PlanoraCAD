@@ -31,23 +31,24 @@ fn faces_of(s: &AppState, i: usize) -> Vec<Id<Face>> {
 fn cylinder_state() -> AppState {
     let mut s = AppState::new();
     s.create_cylinder(5.0, 10.0).unwrap();
-    s.camera = OrbitCamera {
-        target: glam::Vec3::new(0.0, 0.0, 5.0),
-        distance: 60.0,
-        pitch: 1.0,
-        ..OrbitCamera::default()
-    };
-    s.camera.set_viewport(1920.0, 1080.0);
+    *s.camera_mut() = OrbitCamera::from_yaw_pitch(
+        glam::Vec3::new(0.0, 0.0, 5.0),
+        60.0,
+        OrbitCamera::DEFAULT_YAW,
+        1.0,
+    );
+    s.camera_mut().set_viewport(1920.0, 1080.0);
     s.fit_pending = false;
     s
 }
 
 fn view_of(s: &AppState) -> StrokeView {
     StrokeView {
-        view_proj: s.camera.view_proj(),
+        view_proj: s.camera().view_proj(),
         size_px: glam::Vec2::new(1920.0, 1080.0),
         depth_bias: planora_render::STROKE_DEPTH_BIAS,
         pixels_per_point: PPP,
+        ortho_bias: None,
     }
 }
 
@@ -271,12 +272,12 @@ fn zebra_and_isocurves_coexist() {
     let zebra_id = s.document.add_zebra(ZebraDef::new(vec![key_of(&s, 0)]));
     assert_ne!(zebra_id, 0);
     zebra::sync(&mut s);
-    let before = zebra::draw(&s, &s.camera).expect("zebra draw");
+    let before = zebra::draw(&s, s.camera()).expect("zebra draw");
     assert_eq!(before.params.len(), 1);
     let id = add_body_iso(&mut s);
     frame(&mut s);
     zebra::sync(&mut s);
-    let after = zebra::draw(&s, &s.camera).expect("zebra draw with isocurves");
+    let after = zebra::draw(&s, s.camera()).expect("zebra draw with isocurves");
     assert_eq!(after.params.len(), 1, "isocurves take no zebra slot");
     assert!(!drawn_of(&s, id).u_lines.is_empty());
     assert!(!strokes_of(&s).is_empty());
@@ -656,7 +657,8 @@ fn world_strokes_are_built_once_per_geometry_state() {
     frame(&mut s);
     let a = shape_view::world_strokes(&s).expect("world strokes");
     assert!(!a.segments.is_empty());
-    s.camera.yaw += 0.3;
+    let y = s.camera().yaw() + 0.3;
+    s.camera_mut().set_yaw(y);
     shape_view::sync(&mut s);
     assert!(
         Arc::ptr_eq(&a, &shape_view::world_strokes(&s).unwrap()),

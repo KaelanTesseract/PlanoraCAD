@@ -57,13 +57,16 @@ const XY: UcsPart = UcsPart::Plane(StandardPlane::XY);
 const AT: DVec3 = DVec3::new(30.0, 20.0, 10.0);
 
 fn look(s: &mut AppState) {
-    s.camera = OrbitCamera {
-        target: Vec3::new(20.0, 15.0, 5.0),
-        distance: 200.0,
-        ..OrbitCamera::default()
-    };
-    s.camera.look_along(Vec3::new(0.6, -0.8, 0.9), Vec3::Z);
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    s.set_camera_mode(planora_feature::CameraMode::Perspective);
+    *s.camera_mut() = OrbitCamera::from_yaw_pitch(
+        Vec3::new(20.0, 15.0, 5.0),
+        200.0,
+        OrbitCamera::DEFAULT_YAW,
+        OrbitCamera::DEFAULT_PITCH,
+    );
+    s.camera_mut()
+        .look_along(Vec3::new(0.6, -0.8, 0.9), Vec3::Z);
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
 }
 
 fn add(s: &mut AppState, kind: FeatureKind) -> FeatureId {
@@ -145,7 +148,7 @@ fn spot(part: UcsPart) -> DVec3 {
 }
 
 fn screen(s: &AppState, p: DVec3) -> Vec2 {
-    s.camera.project(p.as_vec3(), VIEW).unwrap()
+    s.camera().project(p.as_vec3(), VIEW).unwrap()
 }
 
 // ---- Baum und Oberfläche ohne Fenster --------------------------------------------------------
@@ -213,7 +216,7 @@ fn tree_click(s: &mut AppState, part: UcsPart) {
 /// Klickt in der Ansicht der offenen Skizze auf den Weltpunkt `p`.
 fn sketch_click(s: &mut AppState, p: DVec3) {
     let map = Mapper {
-        camera: s.camera,
+        camera: *s.camera(),
         frame: *s.session_sketch().unwrap().frame(),
         rect: SCREEN,
     };
@@ -849,7 +852,9 @@ fn assert_sketch_on(s: &AppState, u: FeatureId, p: StandardPlane) {
     ] {
         assert!(a.distance(b) < 1e-9, "{f:?} {want:?}");
     }
-    let look = (s.camera.eye() - s.camera.target).normalize().as_dvec3();
+    let look = (s.camera().eye() - s.camera().target)
+        .normalize()
+        .as_dvec3();
     assert!(look.distance(want.z) < 2e-2, "{look:?} {:?}", want.z);
 }
 

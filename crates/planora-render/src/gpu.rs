@@ -13,6 +13,7 @@ use crate::cap::{BodyRange, CapVertex, cap_vertices};
 use crate::overlay::OverlayDraw;
 use crate::scene::{FaceVertex, LineVertex, SceneData};
 use crate::stroke::StrokeVertex;
+use crate::style::{HiddenEdges, VisualStyle};
 use crate::world_stroke::{WorldSegment, WorldStrokeDraw, WorldStrokeUniform};
 use bytemuck::{Pod, Zeroable};
 use egui_wgpu::wgpu::util::DeviceExt as _;
@@ -73,6 +74,16 @@ pub const ANALYSIS_ATTRIBUTES: [wgpu::VertexAttribute; 8] = {
         analysis_attribute(7, F::Uint32, offset_of!(AnalysisVertex, slot)),
     ]
 };
+
+/// Höchstzahl der Ansichtsfenster mit eigenen GPU-Puffern ([`ViewportCallback::pane`], Spec §5.8).
+pub const MAX_PANES: usize = 4;
+
+/// Platz des Fensters `pane`. Eine Nummer ab [`MAX_PANES`] ist ein Fehler des Aufrufers: in
+/// Debug-Bauten ein Abbruch, im Programm teilt sie sich still den letzten Platz.
+fn pane_index(pane: usize) -> usize {
+    debug_assert!(pane < MAX_PANES, "pane {pane} beyond MAX_PANES");
+    pane.min(MAX_PANES - 1)
+}
 
 /// Größe des Uniform-Felds der Analyse-Parameter (alle Plätze).
 const ANALYSIS_PARAMS_SIZE: usize = MAX_ANALYSIS_SLOTS * std::mem::size_of::<AnalysisParams>();
@@ -478,7 +489,6 @@ struct AnalysisGpu {
     storage_buffers: Vec<wgpu::Buffer>,
     /// Eckenwerte des Rückfalls (nur ohne `exact`), für neue Bind-Gruppen.
     vertex_evals: Option<wgpu::TextureView>,
-    bind_group: wgpu::BindGroup,
     /// Hochgeladene Körperindizes (in Pufferreihenfolge).
     bodies: Vec<usize>,
     /// Je Körper Indexbereich und Platz ([`analysis_body_draws`]): danach wählt jedes Bild die
@@ -608,6 +618,93 @@ struct Uniforms {
     /// 1,0 = Querschnitt an; der Rest füllt auf 16 Byte auf.
     section_on: f32,
     _pad2: [f32; 3],
+    /// Bildgröße in physischen Pixeln (x, y; z, w ungenutzt) für das Strichmuster der verdeckten
+    /// Kanten ([`ViewportCallback::viewport_px`]).
+    viewport_px: [f32; 4],
+    /// Kantenfarbe der Szene und ihr Ersatz in diesem Fenster ([`SceneData::edge_wire`]); in den
+    /// schattierten Stilen gleich.
+    edge_base: [f32; 4],
+    edge_wire: [f32; 4],
+}
+
+/// Ecke der verdeckten Kanten (`vs_hidden_line`): je Strecke beide Ecken hintereinander, jede mit
+/// dem jeweils anderen Endpunkt, damit der Shader die Länge im Bild kennt.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+struct HiddenLineVertex {
+    pos: [f32; 3],
+    other: [f32; 3],
+    color: [f32; 4],
+    /// Weltlänge vom Anfang des Kantenzugs bis zum Anfang dieser Strecke (bei beiden Ecken
+    /// gleich): das Strichmuster läuft so über die kurzen Strecken eines Bogens weiter.
+    start: f32,
+}
+
+/// Die Ecken der verdeckten Kanten aus der Linienliste der Körperkanten (Paare von Ecken).
+/// Beginnt eine Strecke genau am Ende der vorigen, gehört sie zum selben Kantenzug
+/// (`scene.rs` legt die Strecken einer Kante so hintereinander) und `start` zählt weiter;
+/// sonst beginnt ein neuer Zug bei 0.
+fn hidden_line_vertices(lines: &[LineVertex]) -> Vec<HiddenLineVertex> {
+    let mut previous_end: Option<[f32; 3]> = None;
+    let mut length = 0.0f32;
+    let mut out = Vec::with_capacity(lines.len());
+    for &[a, b] in lines.as_chunks::<2>().0 {
+        if previous_end != Some(a.position) {
+            length = 0.0;
+        }
+        let start = length;
+        length += glam::Vec3::from(b.position).distance(glam::Vec3::from(a.position));
+        previous_end = Some(b.position);
+        out.push(HiddenLineVertex {
+            pos: a.position,
+            other: b.position,
+            color: a.color,
+            start,
+        });
+        out.push(HiddenLineVertex {
+            pos: b.position,
+            other: a.position,
+            color: b.color,
+            start,
+        });
+    }
+    out
+}
+
+/// Tiefe der Körperkanten ohne Schreiben: `LessEqual` für sichtbare, `Always` im Drahtkörper
+/// (alle Kanten durchgezogen), `Greater` für verdeckte (nur hinter den Flächen).
+fn line_depth_stencil(depth_compare: wgpu::CompareFunction) -> wgpu::DepthStencilState {
+    wgpu::DepthStencilState {
+        format: DEPTH_FORMAT,
+        depth_write_enabled: Some(false),
+        depth_compare: Some(depth_compare),
+        stencil: no_stencil(),
+        bias: wgpu::DepthBiasState::default(),
+    }
+}
+
+/// Tiefe der Körperkanten im Stil „Drahtkörper“: ohne Prüfung, alle Kanten durchgezogen.
+fn line_always_depth_stencil() -> wgpu::DepthStencilState {
+    line_depth_stencil(wgpu::CompareFunction::Always)
+}
+
+/// Tiefe der verdeckten Kanten: nur wo eine Fläche davor liegt.
+fn hidden_line_depth_stencil() -> wgpu::DepthStencilState {
+    line_depth_stencil(wgpu::CompareFunction::Greater)
+}
+
+/// Ziel der Flächen in den Drahtkörper-Stilen: nur Tiefe, keine Farbe.
+fn face_depth_target(format: wgpu::TextureFormat) -> wgpu::ColorTargetState {
+    wgpu::ColorTargetState {
+        format,
+        blend: None,
+        write_mask: wgpu::ColorWrites::empty(),
+    }
+}
+
+/// Braucht der Stil Pipelines über die Vorgabe hinaus ([`StylePipelines`])?
+fn style_needs_pipelines(style: VisualStyle) -> bool {
+    !style.faces_colored() || style.hidden_edges() != HiddenEdges::None
 }
 
 /// Ein Bild wollte eine Analyse zeichnen, deren Pipeline noch im Hintergrund entsteht.
@@ -1113,11 +1210,27 @@ pub fn analysis_pipeline_for_timing(
     )
 }
 
+/// Pipelines der Darstellungsstile außer der Vorgabe (TP 8, Spec §5.6), im ersten Bild mit
+/// einem solchen Stil gebaut ([`GpuScene::ensure_style`]).
+struct StylePipelines {
+    /// Flächen nur in die Tiefe (Drahtkörper): gleiche Tiefe und gleicher Versatz wie die Flächen.
+    face_depth: wgpu::RenderPipeline,
+    /// Körperkanten ohne Tiefenprüfung (Drahtkörper).
+    line_always: wgpu::RenderPipeline,
+    /// Verdeckte Kanten: gestrichelt, gedämpft, nur hinter den Flächen.
+    hidden_line: wgpu::RenderPipeline,
+    /// Setzt die Tiefe des Fensters nach den Kanten zurück (Drahtkörper): Der unsichtbare
+    /// Körper verdeckt dann keine Skizze und keine Ebene.
+    depth_reset: wgpu::RenderPipeline,
+}
+
 /// Pipelines des Querschnitts; billig, sie entstehen im ersten Bild mit Schnitt.
 struct CapPipelines {
     /// Körper im Stencil markieren, dann das Rechteck füllen ([`crate::cap`]).
     cap_mark: wgpu::RenderPipeline,
     cap_fill: wgpu::RenderPipeline,
+    /// Wie `cap_fill`, aber nur in die Tiefe (Drahtkörper nach `depth_reset`).
+    cap_depth: wgpu::RenderPipeline,
     /// Setzt den Stencil unter dem Rechteck ganz auf 0 (auch wo `fs_cap` verworfen hat).
     cap_reset: wgpu::RenderPipeline,
 }
@@ -1248,6 +1361,12 @@ impl LazySource {
             target_format.into(),
             cap_fill_depth_stencil(),
         );
+        let cap_depth_pipeline = make_cap_pipeline(
+            "planora-cap-depth",
+            "fs_cap",
+            cap_mark_target(target_format),
+            cap_fill_depth_stencil(),
+        );
         let cap_reset_pipeline = make_cap_pipeline(
             "planora-cap-reset",
             "fs_cap_reset",
@@ -1258,25 +1377,401 @@ impl LazySource {
         CapPipelines {
             cap_mark: cap_mark_pipeline,
             cap_fill: cap_fill_pipeline,
+            cap_depth: cap_depth_pipeline,
             cap_reset: cap_reset_pipeline,
+        }
+    }
+
+    /// Baut die Pipelines der Darstellungsstile ([`StylePipelines`]).
+    fn build_style(
+        &self,
+        device: &wgpu::Device,
+        cache_ref: Option<&wgpu::PipelineCache>,
+    ) -> StylePipelines {
+        let shader = &self.shader;
+        let pipeline_layout = &self.pipeline_layout;
+        let multisample = self.multisample;
+        let face_depth = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("planora-faces-depth"),
+            layout: Some(pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("vs_face"),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<FaceVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![
+                        0 => Float32x3,
+                        1 => Float32x3,
+                        2 => Float32x4,
+                        3 => Float32
+                    ],
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            // `fs_face` verwirft wie gewohnt hinter Slice und Querschnitt; die Farbe fällt weg.
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("fs_face"),
+                targets: &[Some(face_depth_target(self.target_format))],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(face_depth_stencil()),
+            multisample,
+            multiview_mask: None,
+            cache: cache_ref,
+        });
+        let line_always = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("planora-lines-always"),
+            layout: Some(pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("vs_line"),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<LineVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4],
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("fs_line"),
+                targets: &[Some(self.target_format.into())],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::LineList,
+                ..Default::default()
+            },
+            depth_stencil: Some(line_always_depth_stencil()),
+            multisample,
+            multiview_mask: None,
+            cache: cache_ref,
+        });
+        let hidden_line = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("planora-lines-hidden"),
+            layout: Some(pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("vs_hidden_line"),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<HiddenLineVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![
+                        0 => Float32x3,
+                        1 => Float32x3,
+                        2 => Float32x4,
+                        3 => Float32
+                    ],
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("fs_hidden_line"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: self.target_format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::LineList,
+                ..Default::default()
+            },
+            depth_stencil: Some(hidden_line_depth_stencil()),
+            multisample,
+            multiview_mask: None,
+            cache: cache_ref,
+        });
+        let depth_reset = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("planora-depth-reset"),
+            layout: Some(pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("vs_depth_reset"),
+                buffers: &[],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("fs_depth_reset"),
+                targets: &[Some(face_depth_target(self.target_format))],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: no_stencil(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample,
+            multiview_mask: None,
+            cache: cache_ref,
+        });
+        StylePipelines {
+            face_depth,
+            line_always,
+            hidden_line,
+            depth_reset,
+        }
+    }
+}
+
+/// GPU-Puffer eines Ansichtsfensters (Spec §5.8): alles, was von Kamera, Fenstergröße oder Stil
+/// des Fensters abhängt. Die Szene (Flächen, Kanten, Analysepuffer, Leinwände) teilen sich alle
+/// Fenster in [`GpuScene`].
+struct PaneGpu {
+    /// Kamera, Licht, Schnitte und Fenstergröße ([`Uniforms`]), je Bild beschrieben.
+    uniform_buffer: wgpu::Buffer,
+    /// Gruppe 0 aller Pipelines mit `uniform_buffer`.
+    bind_group: wgpu::BindGroup,
+    /// Darstellungsstil dieses Fensters ([`ViewportCallback::style`]).
+    style: VisualStyle,
+    /// Raster und Achsen: ändern sich mit der Kamera, daher je Bild beschrieben.
+    grid_vertex_buffer: Option<wgpu::Buffer>,
+    grid_capacity: u32,
+    grid_vertex_count: u32,
+    /// Skizzenlinien und -flächen (Skizzen 12): fertig projizierte Dreiecke, je Bild beschrieben.
+    stroke_vertex_buffer: Option<wgpu::Buffer>,
+    stroke_capacity: u32,
+    stroke_vertex_count: u32,
+    /// Füllrechtecke dieses Bildes, je Körper sechs Ecken; wächst wie der Rasterpuffer.
+    cap_vertex_buffer: Option<wgpu::Buffer>,
+    cap_capacity: u32,
+    /// Flächenindizes (Anfang, Anzahl) der Körper mit Füllrechteck, in Pufferreihenfolge.
+    caps: Vec<(u32, u32)>,
+    /// Weltstriche: Uniform und Instanzpuffer.
+    world_stroke: WorldStrokePane,
+    /// Je Bild neu beschriebene Puffer der Überlagerung samt Eckpunktzahl.
+    overlay_triangles: OverlayBuffer,
+    overlay_lines: OverlayBuffer,
+    /// Umrisslinien gekrümmter Flächen ([`crate::silhouette`]), nur in den Drahtkörper-Stilen.
+    silhouettes: OverlayBuffer,
+    /// Szenenstand und Auge, für die `silhouettes` gelten.
+    silhouettes_for: Option<(u64, [u32; 3])>,
+    /// Uniform-Feld der Analyse-Parameter aller Plätze (Augpunkt und Bezugsrahmen der Streifen
+    /// hängen an der Kamera), je Bild beschrieben.
+    analysis_params: wgpu::Buffer,
+    /// Bind-Gruppe 1 der hochgeladenen Analyse mit `analysis_params`; `None`, solange keine
+    /// Analyse hochgeladen ist oder sich deren Puffer bzw. die Kartentextur geändert haben
+    /// ([`GpuScene::invalidate_analysis_binds`]).
+    analysis_bind_group: Option<wgpu::BindGroup>,
+    /// Dieses Bild: Indexbereiche des Analysepuffers je Gruppe, deren Pipeline da ist.
+    analysis_plan: Vec<(AnalysisGroup, Range<u32>)>,
+    /// Dieses Bild: Körper, die die Analyse zeichnet (der normale Flächenweg lässt sie aus);
+    /// Körper einer noch fehlenden Gruppe erscheinen normal.
+    analysis_painted: Vec<usize>,
+}
+
+impl PaneGpu {
+    fn new(
+        device: &wgpu::Device,
+        viewport_layout: &wgpu::BindGroupLayout,
+        world_stroke: &WorldStrokeGpu,
+    ) -> Self {
+        let uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("planora-uniforms"),
+            contents: bytemuck::bytes_of(&Uniforms {
+                view_proj: [[0.0; 4]; 4],
+                light_dir: [0.0, 0.0, 1.0, 0.0],
+                eye: [0.0, 0.0, 1.0, 1.0],
+                slice: [0.0; 4],
+                slice_on: 0.0,
+                _pad: [0.0; 3],
+                section: [0.0; 4],
+                section_on: 0.0,
+                _pad2: [0.0; 3],
+                viewport_px: [1.0, 1.0, 0.0, 0.0],
+                edge_base: [0.0; 4],
+                edge_wire: [0.0; 4],
+            }),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::UNIFORM,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("planora-viewport"),
+            layout: viewport_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform_buffer.as_entire_binding(),
+            }],
+        });
+        let analysis_params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("planora-analysis-params"),
+            size: ANALYSIS_PARAMS_SIZE as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::UNIFORM,
+            mapped_at_creation: false,
+        });
+        Self {
+            uniform_buffer,
+            bind_group,
+            style: VisualStyle::default(),
+            grid_vertex_buffer: None,
+            grid_capacity: 0,
+            grid_vertex_count: 0,
+            stroke_vertex_buffer: None,
+            stroke_capacity: 0,
+            stroke_vertex_count: 0,
+            cap_vertex_buffer: None,
+            cap_capacity: 0,
+            caps: Vec::new(),
+            world_stroke: world_stroke.new_pane(device),
+            overlay_triangles: OverlayBuffer::default(),
+            overlay_lines: OverlayBuffer::default(),
+            silhouettes: OverlayBuffer::default(),
+            silhouettes_for: None,
+            analysis_params,
+            analysis_bind_group: None,
+            analysis_plan: Vec::new(),
+            analysis_painted: Vec::new(),
+        }
+    }
+
+    /// Schreibt die Füllrechtecke des Querschnitts für dieses Bild ([`cap_vertices`]); ohne
+    /// Querschnitt oder ohne hochgeladene Flächen wird nichts gefüllt.
+    /// `bodies` sind die Körper der hochgeladenen Szene, `faces` sagt, ob ihre Flächen da sind.
+    fn upload_caps(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        section: Option<&SectionDraw>,
+        bodies: &[BodyRange],
+        faces: bool,
+    ) {
+        self.caps.clear();
+        let (Some(section), true) = (section, faces) else {
+            return;
+        };
+        let (vertices, hit) = cap_vertices(bodies, section);
+        let Ok(count) = u32::try_from(vertices.len()) else {
+            return;
+        };
+        if count == 0 {
+            return;
+        }
+        if self.cap_vertex_buffer.is_none() || count > self.cap_capacity {
+            let capacity = count.next_power_of_two().max(96);
+            let bytes = u64::from(capacity) * std::mem::size_of::<CapVertex>() as u64;
+            if bytes > device.limits().max_buffer_size {
+                return;
+            }
+            self.cap_vertex_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("planora-cap-vertices"),
+                size: bytes,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+            self.cap_capacity = capacity;
+        }
+        if let Some(buffer) = &self.cap_vertex_buffer {
+            queue.write_buffer(buffer, 0, bytemuck::cast_slice(&vertices));
+            self.caps = hit
+                .iter()
+                .map(|&i| (bodies[i].first_index, bodies[i].index_count))
+                .collect();
+        }
+    }
+
+    /// Schreibt Raster und Achsen dieses Bildes; der Puffer wächst bei Bedarf (Zweierpotenz).
+    fn upload_grid(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, grid: &[LineVertex]) {
+        self.grid_vertex_count = 0;
+        let Ok(count) = u32::try_from(grid.len()) else {
+            return;
+        };
+        if count == 0 {
+            return;
+        }
+        if self.grid_vertex_buffer.is_none() || count > self.grid_capacity {
+            let capacity = count.next_power_of_two().max(1024);
+            let bytes = u64::from(capacity) * std::mem::size_of::<LineVertex>() as u64;
+            if bytes > device.limits().max_buffer_size {
+                return;
+            }
+            self.grid_vertex_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("planora-grid-vertices"),
+                size: bytes,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+            self.grid_capacity = capacity;
+        }
+        if let Some(buffer) = &self.grid_vertex_buffer {
+            queue.write_buffer(buffer, 0, bytemuck::cast_slice(grid));
+            self.grid_vertex_count = count;
+        }
+    }
+
+    /// Schreibt die Skizzendreiecke dieses Bildes; wie beim Raster wächst der Puffer bei Bedarf.
+    /// `limit_warned`: die Warnung „zu viele Skizzenlinien“ kam schon (für alle Fenster einmal).
+    fn upload_strokes(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        strokes: &[StrokeVertex],
+        limit_warned: &mut bool,
+    ) {
+        self.stroke_vertex_count = 0;
+        // Passt nicht alles in einen Puffer, wird auf das Größtmögliche (ganze Dreiecke) begrenzt:
+        // Es wird teilweise gezeichnet statt gar nicht.
+        let vertex_bytes = std::mem::size_of::<StrokeVertex>() as u64;
+        let max_count =
+            u32::try_from(device.limits().max_buffer_size / vertex_bytes).unwrap_or(u32::MAX) / 3
+                * 3;
+        let wanted = u32::try_from(strokes.len()).unwrap_or(u32::MAX);
+        let count = wanted.min(max_count);
+        if count < wanted && !*limit_warned {
+            *limit_warned = true;
+            eprintln!(
+                "Warning: too many sketch lines for the graphics card, only the first {count} of {wanted} vertices are drawn"
+            );
+        }
+        if count == 0 {
+            return;
+        }
+        let strokes = &strokes[..count as usize];
+        if self.stroke_vertex_buffer.is_none() || count > self.stroke_capacity {
+            let capacity = count.next_power_of_two().max(1024).min(max_count);
+            let bytes = u64::from(capacity) * vertex_bytes;
+            self.stroke_vertex_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("planora-stroke-vertices"),
+                size: bytes,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+            self.stroke_capacity = capacity;
+        }
+        if let Some(buffer) = &self.stroke_vertex_buffer {
+            queue.write_buffer(buffer, 0, bytemuck::cast_slice(strokes));
+            self.stroke_vertex_count = count;
         }
     }
 }
 
 /// GPU-Ressourcen des Viewports. Liegen in `egui_wgpu::CallbackResources`.
 pub struct GpuScene {
+    /// Szenenstand, für den `contour_edges` geprüft ist.
+    contour_version: Option<u64>,
+    /// Mögliche Umrisskanten der Szene mit der Kennzahl ihrer Geometrie ([`crate::silhouette`]),
+    /// erst beim ersten Fenster im Drahtkörper gebaut.
+    contour_edges: Option<(u64, Vec<crate::silhouette::ContourEdge>)>,
     face_pipeline: wgpu::RenderPipeline,
     line_pipeline: wgpu::RenderPipeline,
     grid_pipeline: wgpu::RenderPipeline,
     stroke_pipeline: wgpu::RenderPipeline,
-    /// Weltstriche mit Breite im Shader (N8): Instanzpuffer + eigene Bind-Gruppe mit dem Uniform.
+    /// Weltstriche mit Breite im Shader (N8): Pipeline; Instanzpuffer und Uniform je Fenster.
     world_stroke: WorldStrokeGpu,
     /// Überlagerung der Kollisionsergebnisse (10d): Dreiecke und Kanten, ohne Tiefentest.
     overlay_triangle_pipeline: wgpu::RenderPipeline,
     overlay_line_pipeline: wgpu::RenderPipeline,
-    /// Je Bild neu beschriebene Puffer der Überlagerung samt Eckpunktzahl.
-    overlay_triangles: OverlayBuffer,
-    overlay_lines: OverlayBuffer,
     /// Was die späten Pipelines zum Bauen brauchen, und sie selbst (erst ab dem ersten Bild mit
     /// Analyse oder Schnitt, [`GpuScene::ensure_caps`], [`GpuScene::spawn_analysis_build`]).
     lazy_source: LazySource,
@@ -1288,11 +1783,6 @@ pub struct GpuScene {
     /// Gewünschte Analysearten des letzten Bildes ([`GpuScene::prefer_analysis_kinds`]): der
     /// Faden baut ihre Gruppen zuerst.
     analysis_preferred: Arc<Mutex<Vec<u32>>>,
-    /// Dieses Bild: Indexbereiche des Analysepuffers je Gruppe, deren Pipeline da ist.
-    analysis_plan: Vec<(AnalysisGroup, Range<u32>)>,
-    /// Dieses Bild: Körper, die die Analyse zeichnet (der normale Flächenweg lässt sie aus);
-    /// Körper einer noch fehlenden Gruppe erscheinen normal.
-    analysis_painted: Vec<usize>,
     /// Der Hintergrund-Bau läuft, ist fertig oder gescheitert (nur einmal starten).
     analysis_build_started: bool,
     /// Nur Tests: der Hintergrund-Bau bricht mit einer Panik ab ([`AnalysisBuildFault::Panic`]).
@@ -1305,38 +1795,36 @@ pub struct GpuScene {
     analysis_hold_for_tests: Option<Mutex<std::sync::mpsc::Receiver<()>>>,
     /// Querschnitts-Pipelines, im ersten Bild mit Schnitt gebaut.
     cap_pipelines: Option<CapPipelines>,
+    /// Pipelines der Darstellungsstile, im ersten Bild mit einem Stil außer der Vorgabe gebaut.
+    style_pipelines: Option<StylePipelines>,
     /// Pipeline-Cache auf der Platte (nur Vulkan, [`PipelineCacheFile`]).
     pipeline_cache: Option<PipelineCacheFile>,
-    uniform_buffer: wgpu::Buffer,
-    bind_group: wgpu::BindGroup,
+    /// Gruppe 0 (Kamera-Uniform) aller Pipelines; daraus die Bind-Gruppe jedes Fensters.
+    viewport_layout: wgpu::BindGroupLayout,
+    /// Puffer je Ansichtsfenster ([`ViewportCallback::pane`]), erst beim ersten Bild des Fensters
+    /// angelegt. Alle `prepare` eines Bildes laufen vor allen `paint`: Was von der Kamera abhängt,
+    /// darf darum nicht in einem gemeinsamen Puffer liegen (Spec §5.8).
+    panes: [Option<PaneGpu>; MAX_PANES],
     face_vertex_buffer: Option<wgpu::Buffer>,
     face_index_buffer: Option<wgpu::Buffer>,
     line_vertex_buffer: Option<wgpu::Buffer>,
     line_vertex_count: u32,
-    /// Raster und Achsen: ändern sich mit der Kamera, daher je Bild beschrieben.
-    grid_vertex_buffer: Option<wgpu::Buffer>,
-    grid_capacity: u32,
-    grid_vertex_count: u32,
-    /// Skizzenlinien und -flächen (Skizzen 12): fertig projizierte Dreiecke, je Bild beschrieben.
-    stroke_vertex_buffer: Option<wgpu::Buffer>,
-    stroke_capacity: u32,
-    /// Die Warnung „zu viele Skizzenlinien“ kam schon (nur einmal melden).
+    /// Verdeckte Kanten ([`HiddenLineVertex`]): dieselben Strecken wie `line_vertex_buffer`.
+    hidden_line_buffer: Option<wgpu::Buffer>,
+    /// Szenen-Version, deren verdeckte Kanten nicht in einen Puffer passten
+    /// ([`hidden_line_bytes`]): für sie wird nicht erneut gerechnet und gemeldet.
+    hidden_lines_too_large: Option<u64>,
+    /// Die Warnung „zu viele Skizzenlinien“ kam schon (nur einmal melden, für alle Fenster).
     stroke_limit_warned: bool,
-    stroke_vertex_count: u32,
     uploaded_version: Option<u64>,
+    /// Zahl der Szenen-Hochladungen ([`GpuScene::upload_count`]).
+    scene_uploads: u32,
     /// Körper der hochgeladenen Szene ([`SceneData::bodies`]).
     bodies: Vec<BodyRange>,
-    /// Füllrechtecke dieses Bildes, je Körper sechs Ecken; wächst wie der Rasterpuffer.
-    cap_vertex_buffer: Option<wgpu::Buffer>,
-    cap_capacity: u32,
-    /// Flächenindizes (Anfang, Anzahl) der Körper mit Füllrechteck, in Pufferreihenfolge.
-    caps: Vec<(u32, u32)>,
     /// Leinwände (Skizzen 9): vierte Pipeline samt Texturen.
     canvases: CanvasGpu,
     /// Analyse (Zebra): Layout `[viewport, analysis]` der Pipeline in [`AnalysisPipelines`].
     analysis_layout: wgpu::BindGroupLayout,
-    /// Uniform-Feld der Parameter aller Plätze, je Bild beschrieben.
-    analysis_params: wgpu::Buffer,
     /// Shader mit genauen Normalen aus Speicherpuffern ([`exact_from`]), sonst Rückfall mit den
     /// exakten Eckenwerten als Textur (Bindung 6).
     exact: bool,
@@ -1555,14 +2043,14 @@ impl GpuScene {
     /// nächsten Bild der Modellansicht neu. Ein gemerkter Speicherfehler und die gesenkte
     /// Ebenengrenze werden vergessen: der nächste Versuch beginnt frisch. Die Analyse bleibt
     /// hochgeladen (ihre Bind-Gruppe bindet danach den Platzhalter).
-    pub fn release_access_maps(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+    pub fn release_access_maps(&mut self, _device: &wgpu::Device, queue: &wgpu::Queue) {
         self.reset_access_bookkeeping();
         if self.access_maps.is_none() && self.access_key.is_none() {
             return;
         }
         self.drop_access_texture(queue);
-        // Die Bind-Gruppe hielte die Textur sonst am Leben.
-        self.rebind_analysis(device);
+        // Die Bind-Gruppen der Fenster hielten die Textur sonst am Leben.
+        self.invalidate_analysis_binds();
     }
 
     /// Vergisst den Speicherfehler der Karten und senkt die Ebenengrenze nicht mehr.
@@ -1694,31 +2182,6 @@ impl GpuScene {
             immediate_size: 0,
         });
 
-        let uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("planora-uniforms"),
-            contents: bytemuck::bytes_of(&Uniforms {
-                view_proj: [[0.0; 4]; 4],
-                light_dir: [0.0, 0.0, 1.0, 0.0],
-                eye: [0.0, 0.0, 1.0, 1.0],
-                slice: [0.0; 4],
-                slice_on: 0.0,
-                _pad: [0.0; 3],
-                section: [0.0; 4],
-                section_on: 0.0,
-                _pad2: [0.0; 3],
-            }),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::UNIFORM,
-        });
-
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("planora-viewport"),
-            layout: &bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform_buffer.as_entire_binding(),
-            }],
-        });
-
         let canvases = CanvasGpu::new(device, target_format, &bind_group_layout, cache_ref);
 
         let multisample = wgpu::MultisampleState {
@@ -1771,12 +2234,6 @@ impl GpuScene {
         });
         let analysis_pipeline_layout =
             analysis_pipeline_layout(device, &bind_group_layout, &analysis_layout);
-        let analysis_params = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("planora-analysis-params"),
-            size: ANALYSIS_PARAMS_SIZE as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::UNIFORM,
-            mapped_at_creation: false,
-        });
         let access_uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("planora-access-uniform"),
             size: std::mem::size_of::<AccessMapsUniform>() as u64,
@@ -1822,13 +2279,7 @@ impl GpuScene {
                         topology,
                         ..Default::default()
                     },
-                    depth_stencil: Some(wgpu::DepthStencilState {
-                        format: DEPTH_FORMAT,
-                        depth_write_enabled: Some(false),
-                        depth_compare: Some(depth_compare),
-                        stencil: no_stencil(),
-                        bias: wgpu::DepthBiasState::default(),
-                    }),
+                    depth_stencil: Some(line_depth_stencil(depth_compare)),
                     multisample,
                     multiview_mask: None,
                     cache: cache_ref,
@@ -1929,39 +2380,31 @@ impl GpuScene {
             analysis_pipelines: AnalysisPipelines::default(),
             analysis_slot: Arc::new(Mutex::new(AnalysisPipelines::default())),
             analysis_preferred: Arc::new(Mutex::new(Vec::new())),
-            analysis_plan: Vec::new(),
-            analysis_painted: Vec::new(),
             analysis_build_started: false,
             analysis_panic_for_tests: false,
             analysis_hold_for_tests: None,
             analysis_panic_group_for_tests: None,
             cap_pipelines: None,
+            style_pipelines: None,
             pipeline_cache,
-            uniform_buffer,
-            bind_group,
+            viewport_layout: bind_group_layout,
+            panes: Default::default(),
             face_vertex_buffer: None,
             face_index_buffer: None,
             line_vertex_buffer: None,
             line_vertex_count: 0,
-            grid_vertex_buffer: None,
-            grid_capacity: 0,
-            grid_vertex_count: 0,
-            stroke_vertex_buffer: None,
-            stroke_capacity: 0,
+            hidden_line_buffer: None,
+            hidden_lines_too_large: None,
             stroke_limit_warned: false,
-            stroke_vertex_count: 0,
+            contour_version: None,
+            contour_edges: None,
             overlay_triangle_pipeline,
             overlay_line_pipeline,
-            overlay_triangles: OverlayBuffer::default(),
-            overlay_lines: OverlayBuffer::default(),
             uploaded_version: None,
+            scene_uploads: 0,
             bodies: Vec::new(),
-            cap_vertex_buffer: None,
-            cap_capacity: 0,
-            caps: Vec::new(),
             canvases,
             analysis_layout,
-            analysis_params,
             exact,
             analysis: None,
             access_uniform,
@@ -1987,16 +2430,13 @@ impl GpuScene {
         draw: Option<&AnalysisDraw>,
     ) -> Option<wgpu::CommandBuffer> {
         let Some(draw) = draw else {
-            self.analysis = None;
+            if self.analysis.take().is_some() {
+                self.invalidate_analysis_binds();
+            }
             self.analysis_uploaded = None;
             self.update_access(device, queue, None);
             return None;
         };
-        let mut params = [AnalysisParams::zeroed(); MAX_ANALYSIS_SLOTS];
-        for (slot, p) in params.iter_mut().zip(&draw.params) {
-            *slot = *p;
-        }
-        queue.write_buffer(&self.analysis_params, 0, bytemuck::cast_slice(&params));
         let (view_changed, access_commands) =
             self.update_access(device, queue, draw.access.as_deref());
         let next = (draw.geometry_version, draw.look_version);
@@ -2026,13 +2466,9 @@ impl GpuScene {
             }
         }
         self.analysis_uploaded = Some(next);
-        // Andere Kartentextur (angelegt oder freigegeben): Bind-Gruppe neu. Nur dann die
-        // hochgeladene Analyse herausnehmen: sonst ginge sie verloren und würde (gleicher
-        // Upload-Stand) nie wieder hochgeladen.
-        if view_changed && let Some(a) = self.analysis.take() {
-            let bind_group =
-                self.analysis_bind_group(device, &a.storage_buffers, a.vertex_evals.as_ref());
-            self.analysis = Some(AnalysisGpu { bind_group, ..a });
+        // Andere Kartentextur (angelegt oder freigegeben): Bind-Gruppen der Fenster neu.
+        if view_changed {
+            self.invalidate_analysis_binds();
         }
         access_commands
     }
@@ -2094,7 +2530,7 @@ impl GpuScene {
                             |old| {
                                 drop(old);
                                 self.drop_access_texture(queue);
-                                self.rebind_analysis(device);
+                                self.invalidate_analysis_binds();
                             },
                             || {
                                 // Erst alle Ebenen, sonst die frühere Grenze (P3-17).
@@ -2153,31 +2589,32 @@ impl GpuScene {
         }
     }
 
-    /// Baut die Bind-Gruppe der hochgeladenen Analyse neu (mit der aktuellen Kartentextur oder
-    /// dem Platzhalter): die alte hielte eine freigegebene Textur sonst am Leben.
-    fn rebind_analysis(&mut self, device: &wgpu::Device) {
-        if let Some(a) = self.analysis.take() {
-            let bind_group =
-                self.analysis_bind_group(device, &a.storage_buffers, a.vertex_evals.as_ref());
-            self.analysis = Some(AnalysisGpu { bind_group, ..a });
+    /// Wirft die Bind-Gruppen der Analyse aller Fenster weg: Analysepuffer oder Kartentextur
+    /// haben sich geändert, und eine alte Gruppe hielte eine freigegebene Textur am Leben. Jedes
+    /// Fenster baut seine Gruppe im nächsten `prepare` neu ([`GpuScene::analysis_bind_group`]).
+    fn invalidate_analysis_binds(&mut self) {
+        for pane in self.panes.iter_mut().flatten() {
+            pane.analysis_bind_group = None;
         }
     }
 
-    /// Bind-Gruppe 1 der Analyse mit den Speicherpuffern `storages` (leer ohne `exact`) und den
-    /// aktuellen Tiefenkarten (sonst dem Platzhalter).
+    /// Bind-Gruppe 1 der hochgeladenen Analyse mit den Parametern `params` eines Fensters, den
+    /// Speicherpuffern (leer ohne `exact`) und den aktuellen Tiefenkarten (sonst dem
+    /// Platzhalter); `None` ohne hochgeladene Analyse.
     fn analysis_bind_group(
         &self,
         device: &wgpu::Device,
-        storages: &[wgpu::Buffer],
-        vertex_evals: Option<&wgpu::TextureView>,
-    ) -> wgpu::BindGroup {
+        params: &wgpu::Buffer,
+    ) -> Option<wgpu::BindGroup> {
+        let a = self.analysis.as_ref()?;
+        let (storages, vertex_evals) = (&a.storage_buffers, a.vertex_evals.as_ref());
         let access_view = self
             .access_maps
             .as_ref()
             .map_or(&self.access_dummy, |t| &t.view);
         let mut entries = vec![wgpu::BindGroupEntry {
             binding: 0,
-            resource: self.analysis_params.as_entire_binding(),
+            resource: params.as_entire_binding(),
         }];
         entries.extend(
             (1u32..)
@@ -2202,11 +2639,11 @@ impl GpuScene {
                 resource: wgpu::BindingResource::TextureView(view),
             });
         }
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
+        Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("planora-analysis"),
             layout: &self.analysis_layout,
             entries: &entries,
-        })
+        }))
     }
 
     /// Lädt die Analyse hoch, soweit sie passt (TP 10 Paket 3, P3-6, [`plan_upload`]): die
@@ -2236,6 +2673,7 @@ impl GpuScene {
             &cut
         };
         self.analysis = self.create_analysis(device, queue, data, draw.geometry_version);
+        self.invalidate_analysis_binds();
         report
     }
 
@@ -2316,14 +2754,12 @@ impl GpuScene {
                 geometry_version,
             )
         };
-        let bind_group = self.analysis_bind_group(device, &storage_buffers, vertex_evals.as_ref());
         Some(AnalysisGpu {
             vertex_buffer,
             vertex_count: data.vertices.len(),
             index_buffer,
             storage_buffers,
             vertex_evals,
-            bind_group,
             bodies: data.bodies.clone(),
             body_draws: analysis_body_draws(data),
         })
@@ -2385,10 +2821,13 @@ impl GpuScene {
             (Some(lvb), Ok(count)) => {
                 self.line_vertex_buffer = Some(lvb);
                 self.line_vertex_count = count;
+                // Verdeckte Kanten erst, wenn ein Stil sie zeigt ([`GpuScene::ensure_hidden_lines`]).
+                self.hidden_line_buffer = None;
             }
             _ => {
                 self.line_vertex_buffer = None;
                 self.line_vertex_count = 0;
+                self.hidden_line_buffer = None;
             }
         }
         if !too_large.is_empty() {
@@ -2407,24 +2846,23 @@ impl GpuScene {
         queue: &wgpu::Queue,
         cb: &ViewportCallback,
     ) -> Option<wgpu::CommandBuffer> {
-        let uniforms = Uniforms {
-            view_proj: cb.view_proj,
-            light_dir: [cb.light_dir[0], cb.light_dir[1], cb.light_dir[2], 0.0],
-            slice: cb.slice.unwrap_or([0.0; 4]),
-            eye: [cb.eye[0], cb.eye[1], cb.eye[2], 1.0],
-            slice_on: if cb.slice.is_some() { 1.0 } else { 0.0 },
-            _pad: [0.0; 3],
-            section: cb.section.map_or([0.0; 4], |s| s.plane),
-            section_on: if cb.section.is_some() { 1.0 } else { 0.0 },
-            _pad2: [0.0; 3],
-        };
-        queue.write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
+        // Gemeinsamer Teil: Szene, Pipelines, Analysepuffer und Leinwände. Die Szene kommt je
+        // `scene_version` einmal hoch, gleich welches Fenster zuerst vorbereitet wird.
         if self.uploaded_version != Some(cb.scene_version) {
             self.upload(device, &cb.scene);
             self.uploaded_version = Some(cb.scene_version);
+            self.scene_uploads += 1;
         }
         if cb.section.is_some() {
             self.ensure_caps(device);
+        }
+        if style_needs_pipelines(cb.style) {
+            self.ensure_style(device);
+        }
+        // Noch in `prepare`, also vor dem Zeichnen: kein Bild ohne verdeckte Kanten nach dem
+        // Umschalten.
+        if cb.style.hidden_edges() == HiddenEdges::Dashed {
+            self.ensure_hidden_lines(device, &cb.scene, cb.scene_version);
         }
         // Die Analyse-Pipelines kommen je Gruppe aus dem Hintergrund ([`GpuScene::install`]);
         // der Faden baut die gewünschten Arten zuerst. Bis eine Gruppe da ist, zeichnet das Bild
@@ -2461,139 +2899,113 @@ impl GpuScene {
             ANALYSIS_WAITING.store(false, Ordering::SeqCst);
         }
         let access_commands = self.update_analysis(device, queue, draw);
-        self.plan_analysis(draw.map_or(&[], |d| d.params.as_slice()));
-        self.upload_caps(device, queue, cb.section.as_ref());
-        self.upload_grid(device, queue, &cb.grid);
-        self.upload_strokes(device, queue, &cb.strokes);
-        self.world_stroke
-            .update(device, queue, cb.world_strokes.as_ref());
-        self.overlay_triangles
-            .upload(device, queue, &cb.overlay.triangles, 3);
-        self.overlay_lines
-            .upload(device, queue, &cb.overlay.lines, 2);
         self.canvases
             .update(device, queue, &cb.canvases, &cb.canvas_textures);
+        // Fensterteil: eigene Puffer, beim ersten Bild des Fensters angelegt.
+        let index = pane_index(cb.pane);
+        let mut pane = self.panes[index]
+            .take()
+            .unwrap_or_else(|| PaneGpu::new(device, &self.viewport_layout, &self.world_stroke));
+        self.update_pane(&mut pane, device, queue, cb, draw);
+        self.panes[index] = Some(pane);
         access_commands
     }
 
-    /// Schreibt die Füllrechtecke des Querschnitts für dieses Bild ([`cap_vertices`]); ohne
-    /// Querschnitt oder ohne hochgeladene Flächen wird nichts gefüllt.
-    fn upload_caps(
+    /// Schreibt die Puffer des Fensters `pane` für dieses Bild: Kamera-Uniform, Stil,
+    /// Analyse-Parameter samt Bind-Gruppe, Querschnitt, Raster, Striche und Überlagerung.
+    fn update_pane(
         &mut self,
+        pane: &mut PaneGpu,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        section: Option<&SectionDraw>,
+        cb: &ViewportCallback,
+        draw: Option<&AnalysisDraw>,
     ) {
-        self.caps.clear();
-        let (Some(section), Some(_)) = (section, &self.face_index_buffer) else {
-            return;
+        let uniforms = Uniforms {
+            view_proj: cb.view_proj,
+            light_dir: [cb.light_dir[0], cb.light_dir[1], cb.light_dir[2], 0.0],
+            slice: cb.slice.unwrap_or([0.0; 4]),
+            eye: [cb.eye[0], cb.eye[1], cb.eye[2], 1.0],
+            slice_on: if cb.slice.is_some() { 1.0 } else { 0.0 },
+            _pad: [0.0; 3],
+            section: cb.section.map_or([0.0; 4], |s| s.plane),
+            section_on: if cb.section.is_some() { 1.0 } else { 0.0 },
+            _pad2: [0.0; 3],
+            viewport_px: [cb.viewport_px[0], cb.viewport_px[1], 0.0, 0.0],
+            edge_base: cb.scene.edge_base,
+            edge_wire: if cb.style.faces_colored() {
+                cb.scene.edge_base
+            } else {
+                cb.scene.edge_wire
+            },
         };
-        let (vertices, hit) = cap_vertices(&self.bodies, section);
-        let Ok(count) = u32::try_from(vertices.len()) else {
-            return;
-        };
-        if count == 0 {
-            return;
-        }
-        if self.cap_vertex_buffer.is_none() || count > self.cap_capacity {
-            let capacity = count.next_power_of_two().max(96);
-            let bytes = u64::from(capacity) * std::mem::size_of::<CapVertex>() as u64;
-            if bytes > device.limits().max_buffer_size {
-                return;
+        queue.write_buffer(&pane.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
+        pane.style = cb.style;
+        if let Some(draw) = draw {
+            let mut params = [AnalysisParams::zeroed(); MAX_ANALYSIS_SLOTS];
+            for (slot, p) in params.iter_mut().zip(&draw.params) {
+                *slot = *p;
             }
-            self.cap_vertex_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("planora-cap-vertices"),
-                size: bytes,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }));
-            self.cap_capacity = capacity;
+            queue.write_buffer(&pane.analysis_params, 0, bytemuck::cast_slice(&params));
         }
-        if let Some(buffer) = &self.cap_vertex_buffer {
-            queue.write_buffer(buffer, 0, bytemuck::cast_slice(&vertices));
-            self.caps = hit
-                .iter()
-                .map(|&i| (self.bodies[i].first_index, self.bodies[i].index_count))
-                .collect();
+        if pane.analysis_bind_group.is_none() {
+            pane.analysis_bind_group = self.analysis_bind_group(device, &pane.analysis_params);
+        }
+        self.plan_analysis(
+            draw.map_or(&[], |d| d.params.as_slice()),
+            &mut pane.analysis_plan,
+            &mut pane.analysis_painted,
+        );
+        pane.upload_caps(
+            device,
+            queue,
+            cb.section.as_ref(),
+            &self.bodies,
+            self.face_index_buffer.is_some(),
+        );
+        pane.upload_grid(device, queue, &cb.grid);
+        pane.upload_strokes(device, queue, &cb.strokes, &mut self.stroke_limit_warned);
+        pane.world_stroke
+            .update(device, queue, cb.world_strokes.as_ref());
+        pane.overlay_triangles
+            .upload(device, queue, &cb.overlay.triangles, 3);
+        pane.overlay_lines
+            .upload(device, queue, &cb.overlay.lines, 2);
+        // Umrisslinien folgen dem Auge: neu nur, wenn sich Szene oder Auge geändert haben.
+        if !cb.style.faces_colored() {
+            let key = Some((cb.scene_version, cb.eye.map(f32::to_bits)));
+            if pane.silhouettes_for != key {
+                if self.contour_version != Some(cb.scene_version) {
+                    let geometry = crate::silhouette::geometry_key(&cb.scene);
+                    if self.contour_edges.as_ref().is_none_or(|c| c.0 != geometry) {
+                        let edges = crate::silhouette::contour_edges(&cb.scene);
+                        self.contour_edges = Some((geometry, edges));
+                    }
+                    self.contour_version = Some(cb.scene_version);
+                }
+                let edges = self.contour_edges.as_ref().map_or(&[][..], |c| &c.1);
+                let lines = crate::silhouette::silhouette_lines(&cb.scene, edges, cb.eye.into());
+                pane.silhouettes.upload(device, queue, &lines, 2);
+                pane.silhouettes_for = key;
+            }
         }
     }
 
-    /// Schreibt Raster und Achsen dieses Bildes; der Puffer wächst bei Bedarf (Zweierpotenz).
-    fn upload_grid(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, grid: &[LineVertex]) {
-        self.grid_vertex_count = 0;
-        let Ok(count) = u32::try_from(grid.len()) else {
-            return;
-        };
-        if count == 0 {
-            return;
-        }
-        if self.grid_vertex_buffer.is_none() || count > self.grid_capacity {
-            let capacity = count.next_power_of_two().max(1024);
-            let bytes = u64::from(capacity) * std::mem::size_of::<LineVertex>() as u64;
-            if bytes > device.limits().max_buffer_size {
-                return;
-            }
-            self.grid_vertex_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("planora-grid-vertices"),
-                size: bytes,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }));
-            self.grid_capacity = capacity;
-        }
-        if let Some(buffer) = &self.grid_vertex_buffer {
-            queue.write_buffer(buffer, 0, bytemuck::cast_slice(grid));
-            self.grid_vertex_count = count;
-        }
-    }
-
-    /// Schreibt die Skizzendreiecke dieses Bildes; wie beim Raster wächst der Puffer bei Bedarf.
-    fn upload_strokes(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        strokes: &[StrokeVertex],
-    ) {
-        self.stroke_vertex_count = 0;
-        // Passt nicht alles in einen Puffer, wird auf das Größtmögliche (ganze Dreiecke) begrenzt:
-        // Es wird teilweise gezeichnet statt gar nicht.
-        let vertex_bytes = std::mem::size_of::<StrokeVertex>() as u64;
-        let max_count =
-            u32::try_from(device.limits().max_buffer_size / vertex_bytes).unwrap_or(u32::MAX) / 3
-                * 3;
-        let wanted = u32::try_from(strokes.len()).unwrap_or(u32::MAX);
-        let count = wanted.min(max_count);
-        if count < wanted && !self.stroke_limit_warned {
-            self.stroke_limit_warned = true;
-            eprintln!(
-                "Warning: too many sketch lines for the graphics card, only the first {count} of {wanted} vertices are drawn"
-            );
-        }
-        if count == 0 {
-            return;
-        }
-        let strokes = &strokes[..count as usize];
-        if self.stroke_vertex_buffer.is_none() || count > self.stroke_capacity {
-            let capacity = count.next_power_of_two().max(1024).min(max_count);
-            let bytes = u64::from(capacity) * vertex_bytes;
-            self.stroke_vertex_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("planora-stroke-vertices"),
-                size: bytes,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }));
-            self.stroke_capacity = capacity;
-        }
-        if let Some(buffer) = &self.stroke_vertex_buffer {
-            queue.write_buffer(buffer, 0, bytemuck::cast_slice(strokes));
-            self.stroke_vertex_count = count;
-        }
+    /// Wie oft die Szene hochgeladen wurde (für Tests): einmal je `scene_version`, gleich wie
+    /// viele Fenster sie zeichnen.
+    #[doc(hidden)]
+    pub fn upload_count(&self) -> u32 {
+        self.scene_uploads
     }
 
     /// Wie oft der Instanzpuffer der Weltstriche beschrieben wurde (für Tests).
     #[doc(hidden)]
     pub fn world_stroke_uploads(&self) -> u32 {
-        self.world_stroke.uploads
+        self.panes
+            .iter()
+            .flatten()
+            .map(|p| p.world_stroke.uploads)
+            .sum()
     }
 
     /// Ist gerade eine Analyse hochgeladen (für Tests)?
@@ -2622,6 +3034,45 @@ impl GpuScene {
         }
         let cache = self.pipeline_cache.as_ref().map(|c| &c.cache);
         self.cap_pipelines = Some(self.lazy_source.build_caps(device, cache));
+        self.save_pipeline_cache();
+    }
+
+    /// Baut die Pipelines der Darstellungsstile, falls noch nicht da ([`StylePipelines`]).
+    pub fn ensure_style(&mut self, device: &wgpu::Device) {
+        if self.style_pipelines.is_some() {
+            return;
+        }
+        let cache = self.pipeline_cache.as_ref().map(|c| &c.cache);
+        self.style_pipelines = Some(self.lazy_source.build_style(device, cache));
+        self.save_pipeline_cache();
+    }
+
+    /// Legt den Puffer der verdeckten Kanten zur hochgeladenen Szene an, falls noch nicht da
+    /// (nur in Stilen mit gestrichelten verdeckten Kanten; die Vorgabe braucht ihn nicht).
+    /// Passen sie nicht in einen Puffer, gilt das für die ganze Szenen-Version `version`.
+    fn ensure_hidden_lines(&mut self, device: &wgpu::Device, scene: &SceneData, version: u64) {
+        if self.hidden_line_buffer.is_some() || self.line_vertex_buffer.is_none() {
+            return;
+        }
+        let Some(bytes) = hidden_line_bytes(
+            &scene.line_vertices,
+            version,
+            device.limits().max_buffer_size,
+            &mut self.hidden_lines_too_large,
+        ) else {
+            return;
+        };
+        self.hidden_line_buffer = Some(device.create_buffer_init(
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("planora-hidden-line-vertices"),
+                contents: &bytes,
+                usage: wgpu::BufferUsages::VERTEX,
+            },
+        ));
+    }
+
+    /// Schreibt den Pipeline-Cache nach einem späten Bau auf die Platte.
+    fn save_pipeline_cache(&self) {
         // Die Datei schreibt ein kurzer Faden, nie das Bild.
         if let Some(file) = self.pipeline_cache.clone() {
             let spawned = std::thread::Builder::new()
@@ -2659,9 +3110,14 @@ impl GpuScene {
     /// Plant die Analyse dieses Bildes: je hochgeladenem Körper die Gruppe aus dem Modus seines
     /// Platzes (`params`); nur Gruppen mit Pipeline zeichnet die Analyse, die übrigen Körper
     /// bleiben dem normalen Flächenweg.
-    fn plan_analysis(&mut self, params: &[AnalysisParams]) {
-        self.analysis_plan.clear();
-        self.analysis_painted.clear();
+    fn plan_analysis(
+        &self,
+        params: &[AnalysisParams],
+        plan: &mut Vec<(AnalysisGroup, Range<u32>)>,
+        painted: &mut Vec<usize>,
+    ) {
+        plan.clear();
+        painted.clear();
         let Some(a) = &self.analysis else {
             return;
         };
@@ -2671,16 +3127,15 @@ impl GpuScene {
             if self.analysis_pipelines.groups[group.index()].is_none() {
                 continue;
             }
-            self.analysis_painted
-                .extend_from_slice(&a.bodies[body.bodies.clone()]);
+            painted.extend_from_slice(&a.bodies[body.bodies.clone()]);
             if body.indices.is_empty() {
                 continue;
             }
-            match self.analysis_plan.last_mut() {
+            match plan.last_mut() {
                 Some((g, range)) if *g == group && range.end == body.indices.start => {
                     range.end = body.indices.end;
                 }
-                _ => self.analysis_plan.push((group, body.indices.clone())),
+                _ => plan.push((group, body.indices.clone())),
             }
         }
     }
@@ -2856,58 +3311,36 @@ impl GpuScene {
         }
     }
 
-    fn paint(&self, render_pass: &mut wgpu::RenderPass<'_>) {
-        render_pass.set_bind_group(0, &self.bind_group, &[]);
-        // Analysierte Körper zeichnet nur die Analyse, und nur wenn sie hochgeladen ist und die
-        // Pipeline ihrer Gruppe da ist ([`GpuScene::plan_analysis`]).
-        let analysed = analysed_for_paint(self.analysis.is_some(), &self.analysis_painted);
+    /// Zeichnet die Deckflächen des Querschnitts; `depth_only` nur in die Tiefe.
+    fn paint_caps(&self, pane: &PaneGpu, render_pass: &mut wgpu::RenderPass<'_>, depth_only: bool) {
         if let (Some(vb), Some(ib)) = (&self.face_vertex_buffer, &self.face_index_buffer) {
-            render_pass.set_pipeline(&self.face_pipeline);
-            render_pass.set_vertex_buffer(0, vb.slice(..));
-            render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-            for range in face_ranges_for(&self.bodies, analysed) {
-                render_pass.draw_indexed(range, 0, 0..1);
-            }
-        }
-        if let Some(a) = &self.analysis
-            && !self.analysis_plan.is_empty()
-        {
-            render_pass.set_bind_group(1, &a.bind_group, &[]);
-            render_pass.set_vertex_buffer(0, a.vertex_buffer.slice(..));
-            render_pass.set_index_buffer(a.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            // Je Gruppe ihre Pipeline; Bereiche hintereinander liegender Körper derselben Gruppe
-            // sind zusammengefasst.
-            for (group, range) in &self.analysis_plan {
-                if let Some(pipeline) = &self.analysis_pipelines.groups[group.index()] {
-                    render_pass.set_pipeline(pipeline);
-                    render_pass.draw_indexed(range.clone(), 0, 0..1);
-                }
-            }
-        }
-        if let (Some(vb), Some(ib)) = (&self.face_vertex_buffer, &self.face_index_buffer) {
-            // Querschnitt: je Körper markieren, füllen, Stencil zurücksetzen ([`cap_steps`]).
+            // Je Körper markieren, füllen, Stencil zurücksetzen ([`cap_steps`]).
             // Markieren nutzt die Flächenpuffer, also auch für analysierte Körper.
             if let (Some(cvb), Some(lazy), false) = (
-                &self.cap_vertex_buffer,
+                &pane.cap_vertex_buffer,
                 &self.cap_pipelines,
-                self.caps.is_empty(),
+                pane.caps.is_empty(),
             ) {
                 render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
                 render_pass.set_stencil_reference(0);
-                for step in cap_steps(self.caps.len()) {
+                for step in cap_steps(pane.caps.len()) {
                     let quad = |k: usize| {
                         let k = u32::try_from(k).unwrap_or(u32::MAX / 6) * 6;
                         k..k + 6
                     };
                     match step {
                         CapStep::Mark(k) => {
-                            let (first, count) = self.caps[k];
+                            let (first, count) = pane.caps[k];
                             render_pass.set_pipeline(&lazy.cap_mark);
                             render_pass.set_vertex_buffer(0, vb.slice(..));
                             render_pass.draw_indexed(first..first + count, 0, 0..1);
                         }
                         CapStep::Fill(k) => {
-                            render_pass.set_pipeline(&lazy.cap_fill);
+                            render_pass.set_pipeline(if depth_only {
+                                &lazy.cap_depth
+                            } else {
+                                &lazy.cap_fill
+                            });
                             render_pass.set_vertex_buffer(0, cvb.slice(..));
                             render_pass.draw(quad(k), 0..1);
                         }
@@ -2920,32 +3353,135 @@ impl GpuScene {
                 }
             }
         }
-        // Raster vor den Kanten, damit es sie nicht überdeckt.
-        if let (Some(gvb), true) = (&self.grid_vertex_buffer, self.grid_vertex_count > 0) {
+    }
+
+    /// Raster und Achsen des Fensters.
+    fn paint_grid(&self, pane: &PaneGpu, render_pass: &mut wgpu::RenderPass<'_>) {
+        if let (Some(gvb), true) = (&pane.grid_vertex_buffer, pane.grid_vertex_count > 0) {
             render_pass.set_pipeline(&self.grid_pipeline);
             render_pass.set_vertex_buffer(0, gvb.slice(..));
-            render_pass.draw(0..self.grid_vertex_count, 0..1);
+            render_pass.draw(0..pane.grid_vertex_count, 0..1);
         }
-        if let Some(lvb) = &self.line_vertex_buffer {
-            render_pass.set_pipeline(&self.line_pipeline);
+    }
+
+    /// Zeichnet das Fenster `pane` mit seinen in `prepare` beschriebenen Puffern; ein Fenster
+    /// ohne `prepare` zeichnet nichts.
+    fn paint(&self, pane: usize, render_pass: &mut wgpu::RenderPass<'_>) {
+        let Some(pane) = &self.panes[pane_index(pane)] else {
+            return;
+        };
+        render_pass.set_bind_group(0, &pane.bind_group, &[]);
+        // Darstellungsstil (Spec §5.6); fehlen seine Pipelines (nie nach `update`), wie die
+        // Vorgabe.
+        let style = self.style_pipelines.as_ref();
+        let style_kind = if style.is_none() && style_needs_pipelines(pane.style) {
+            VisualStyle::default()
+        } else {
+            pane.style
+        };
+        // Drahtkörper: Flächen nur in die Tiefe, keine Analyse färbt sie.
+        let face_pipeline = match style {
+            Some(p) if !style_kind.faces_colored() => &p.face_depth,
+            _ => &self.face_pipeline,
+        };
+        let analysis_on = style_kind.faces_colored();
+        // Analysierte Körper zeichnet nur die Analyse, und nur wenn sie hochgeladen ist und die
+        // Pipeline ihrer Gruppe da ist ([`GpuScene::plan_analysis`]).
+        let analysis_bind = pane
+            .analysis_bind_group
+            .as_ref()
+            .filter(|_| analysis_on && self.analysis.is_some());
+        let analysed = analysed_for_paint(analysis_bind.is_some(), &pane.analysis_painted);
+        // Drahtkörper: Querschnitt und Raster zuerst. Ohne Flächentiefe bleibt das Raster auch
+        // hinter den Körpern sichtbar, nur der Querschnitt verdeckt es.
+        let wire = !style_kind.faces_colored();
+        if wire {
+            self.paint_caps(pane, render_pass, false);
+            self.paint_grid(pane, render_pass);
+        }
+        // Ganz durchgezogen (`Solid`) braucht auch keine Tiefe der Flächen.
+        if let (Some(vb), Some(ib), true) = (
+            &self.face_vertex_buffer,
+            &self.face_index_buffer,
+            style_kind.hidden_edges() != HiddenEdges::Solid,
+        ) {
+            render_pass.set_pipeline(face_pipeline);
+            render_pass.set_vertex_buffer(0, vb.slice(..));
+            render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+            for range in face_ranges_for(&self.bodies, analysed) {
+                render_pass.draw_indexed(range, 0, 0..1);
+            }
+        }
+        if let (Some(a), Some(bind_group)) = (&self.analysis, analysis_bind)
+            && !pane.analysis_plan.is_empty()
+        {
+            render_pass.set_bind_group(1, bind_group, &[]);
+            render_pass.set_vertex_buffer(0, a.vertex_buffer.slice(..));
+            render_pass.set_index_buffer(a.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+            // Je Gruppe ihre Pipeline; Bereiche hintereinander liegender Körper derselben Gruppe
+            // sind zusammengefasst.
+            for (group, range) in &pane.analysis_plan {
+                if let Some(pipeline) = &self.analysis_pipelines.groups[group.index()] {
+                    render_pass.set_pipeline(pipeline);
+                    render_pass.draw_indexed(range.clone(), 0, 0..1);
+                }
+            }
+        }
+        // Querschnitt.
+        if !wire {
+            self.paint_caps(pane, render_pass, false);
+        }
+        // Raster vor den Kanten, damit es sie nicht überdeckt.
+        if !wire {
+            self.paint_grid(pane, render_pass);
+        }
+        // Verdeckte Kanten gestrichelt vor den sichtbaren (`Greater`: nur hinter den Flächen).
+        if let (Some(p), Some(hvb), HiddenEdges::Dashed) =
+            (style, &self.hidden_line_buffer, style_kind.hidden_edges())
+        {
+            render_pass.set_pipeline(&p.hidden_line);
+            render_pass.set_vertex_buffer(0, hvb.slice(..));
+            render_pass.draw(0..self.line_vertex_count, 0..1);
+        }
+        // Sichtbare Kanten; im Drahtkörper ohne Tiefenprüfung, dann sind auch die verdeckten
+        // durchgezogen da.
+        if let (Some(lvb), true) = (&self.line_vertex_buffer, style_kind.visible_edges()) {
+            let pipeline = match style {
+                Some(p) if style_kind.hidden_edges() == HiddenEdges::Solid => &p.line_always,
+                _ => &self.line_pipeline,
+            };
+            render_pass.set_pipeline(pipeline);
             render_pass.set_vertex_buffer(0, lvb.slice(..));
             render_pass.draw(0..self.line_vertex_count, 0..1);
+            if wire {
+                pane.silhouettes.draw(render_pass, pipeline);
+            }
+        }
+        // Der Körper ist im Drahtkörper durchsichtig: Seine Tiefe gilt nur für die Kanten.
+        if let (Some(p), true) = (
+            style,
+            wire && style_kind.hidden_edges() != HiddenEdges::Solid,
+        ) {
+            render_pass.set_pipeline(&p.depth_reset);
+            render_pass.draw(0..3, 0..1);
+            // Der Querschnitt deckt in allen Stilen: seine Tiefe wiederherstellen.
+            self.paint_caps(pane, render_pass, true);
         }
         // Leinwände nach Flächen und Linien; die Skizzen zeichnet egui ohnehin darüber.
         self.canvases.paint(render_pass);
         // Weltstriche (Kämme, Hüllen, Isolinien) vor den CPU-Strichen, damit Skizzen und
         // Messlinien darüber liegen.
-        self.world_stroke.paint(render_pass);
+        self.world_stroke.paint(&pane.world_stroke, render_pass);
         // Skizzenlinien zuletzt: sie mischen sich über Flächen, Kanten und Leinwände.
-        if let (Some(svb), true) = (&self.stroke_vertex_buffer, self.stroke_vertex_count > 0) {
+        if let (Some(svb), true) = (&pane.stroke_vertex_buffer, pane.stroke_vertex_count > 0) {
             render_pass.set_pipeline(&self.stroke_pipeline);
             render_pass.set_vertex_buffer(0, svb.slice(..));
-            render_pass.draw(0..self.stroke_vertex_count, 0..1);
+            render_pass.draw(0..pane.stroke_vertex_count, 0..1);
         }
         // Überlagerung ganz zuletzt: Dreiecke, dann Kanten in voller Farbe.
-        self.overlay_triangles
+        pane.overlay_triangles
             .draw(render_pass, &self.overlay_triangle_pipeline);
-        self.overlay_lines
+        pane.overlay_lines
             .draw(render_pass, &self.overlay_line_pipeline);
     }
 }
@@ -3043,15 +3579,48 @@ pub fn report_too_large(reported: &mut Option<u64>, geometry_version: u64) -> bo
     true
 }
 
+/// Meldung, wenn die verdeckten Kanten einer Szene nicht in einen Puffer der Grafikkarte passen.
+pub const HIDDEN_LINES_TOO_LARGE: &str = "Hidden edges too large for the graphics card, not drawn";
+
+/// Eckpunkte der verdeckten Kanten von `lines` als Bytes für den Puffer, wenn sie unter
+/// `max_buffer_size` passen. Passen sie nicht, merkt `too_large` die Szenen-Version `version`
+/// und meldet es einmal ins Programmprotokoll; für dieselbe Version wird danach weder gerechnet
+/// noch gemeldet (sonst in jedem Bild und Fenster neu). Eine neue Version prüft erneut.
+fn hidden_line_bytes(
+    lines: &[LineVertex],
+    version: u64,
+    max_buffer_size: u64,
+    too_large: &mut Option<u64>,
+) -> Option<Vec<u8>> {
+    if *too_large == Some(version) {
+        return None;
+    }
+    let vertices = hidden_line_vertices(lines);
+    let bytes: &[u8] = bytemuck::cast_slice(&vertices);
+    if !buffer_fits(bytes.len(), max_buffer_size) {
+        *too_large = Some(version);
+        eprintln!("Warning: {HIDDEN_LINES_TOO_LARGE}");
+        crate::protokoll::warn(HIDDEN_LINES_TOO_LARGE);
+        return None;
+    }
+    Some(bytes.to_vec())
+}
+
 /// Passt ein Puffer mit `bytes` Byte unter die Obergrenze des Geräts?
 fn buffer_fits(bytes: usize, max_buffer_size: u64) -> bool {
     u64::try_from(bytes).is_ok_and(|b| b <= max_buffer_size)
 }
 
-/// GPU-Seite der Weltstriche ([`crate::world_stroke`]): Pipeline, Uniform und der Instanzpuffer,
-/// der nur bei neuer `version` der Strecken neu geschrieben wird (das Uniform jedes Bild).
+/// GPU-Seite der Weltstriche ([`crate::world_stroke`]), gemeinsam für alle Fenster: Pipeline und
+/// Layout der Bind-Gruppe. Uniform und Instanzpuffer hat jedes Fenster ([`WorldStrokePane`]).
 struct WorldStrokeGpu {
     pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+}
+
+/// Weltstriche eines Fensters: Uniform (jedes Bild) und der Instanzpuffer, der nur bei neuer
+/// `version` der Strecken neu geschrieben wird.
+struct WorldStrokePane {
     uniform_buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     instance_buffer: Option<wgpu::Buffer>,
@@ -3097,20 +3666,6 @@ impl WorldStrokeGpu {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("planora-world-stroke-uniform"),
-            size: std::mem::size_of::<WorldStrokeUniform>() as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::UNIFORM,
-            mapped_at_creation: false,
-        });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("planora-world-strokes"),
-            layout: &layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform_buffer.as_entire_binding(),
-            }],
-        });
         // Tiefe und Mischung wie die CPU-Striche: LessEqual ohne Schreiben, Alphamischung.
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("planora-world-strokes"),
@@ -3153,8 +3708,26 @@ impl WorldStrokeGpu {
             multiview_mask: None,
             cache,
         });
-        Self {
-            pipeline,
+        Self { pipeline, layout }
+    }
+
+    /// Weltstriche eines neuen Fensters: eigenes Uniform, noch ohne Strecken.
+    fn new_pane(&self, device: &wgpu::Device) -> WorldStrokePane {
+        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("planora-world-stroke-uniform"),
+            size: std::mem::size_of::<WorldStrokeUniform>() as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::UNIFORM,
+            mapped_at_creation: false,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("planora-world-strokes"),
+            layout: &self.layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform_buffer.as_entire_binding(),
+            }],
+        });
+        WorldStrokePane {
             uniform_buffer,
             bind_group,
             instance_buffer: None,
@@ -3167,6 +3740,17 @@ impl WorldStrokeGpu {
         }
     }
 
+    fn paint(&self, pane: &WorldStrokePane, render_pass: &mut wgpu::RenderPass<'_>) {
+        if let (Some(buffer), true) = (&pane.instance_buffer, pane.active) {
+            render_pass.set_pipeline(&self.pipeline);
+            render_pass.set_bind_group(0, &pane.bind_group, &[]);
+            render_pass.set_vertex_buffer(0, buffer.slice(..));
+            render_pass.draw(0..6, 0..pane.count);
+        }
+    }
+}
+
+impl WorldStrokePane {
     /// Schreibt das Uniform dieses Bildes und, nur bei neuer `version`, die Strecken.
     fn update(
         &mut self,
@@ -3222,15 +3806,6 @@ impl WorldStrokeGpu {
             self.uploads += 1;
         }
     }
-
-    fn paint(&self, render_pass: &mut wgpu::RenderPass<'_>) {
-        if let (Some(buffer), true) = (&self.instance_buffer, self.active) {
-            render_pass.set_pipeline(&self.pipeline);
-            render_pass.set_bind_group(0, &self.bind_group, &[]);
-            render_pass.set_vertex_buffer(0, buffer.slice(..));
-            render_pass.draw(0..6, 0..self.count);
-        }
-    }
 }
 
 /// Wird pro Frame mit `egui_wgpu::Callback::new_paint_callback(rect, …)` in egui eingehängt.
@@ -3266,6 +3841,14 @@ pub struct ViewportCallback {
     pub overlay: OverlayDraw,
     /// Analysen (Zebra) der Modellansicht; `None` = keine, alle Körper über den Flächenweg.
     pub analysis: Option<AnalysisDraw>,
+    /// Darstellungsstil (TP 8, Spec §5.6): Flächen, sichtbare und verdeckte Kanten der Körper.
+    pub style: VisualStyle,
+    /// Größe des Callback-Rechtecks in physischen Pixeln (Breite, Höhe); der Strichabstand der
+    /// verdeckten Kanten rechnet damit. `prepare` kennt das Rechteck nicht, darum hier.
+    pub viewport_px: [f32; 2],
+    /// Ansichtsfenster dieses Callbacks (`0..MAX_PANES`, Spec §5.8): Jedes Fenster hat eigene
+    /// GPU-Puffer für Kamera, Raster, Striche und Überlagerung, die Szene ist gemeinsam.
+    pub pane: usize,
 }
 
 impl egui_wgpu::CallbackTrait for ViewportCallback {
@@ -3292,7 +3875,7 @@ impl egui_wgpu::CallbackTrait for ViewportCallback {
         resources: &egui_wgpu::CallbackResources,
     ) {
         if let Some(gpu) = resources.get::<GpuScene>() {
-            gpu.paint(render_pass);
+            gpu.paint(self.pane, render_pass);
         }
     }
 }
@@ -3745,8 +4328,9 @@ mod tests {
 
     #[test]
     fn uniforms_match_the_wgsl_layout() {
-        // mat4 (64) + vec4 (16) + vec4 (16) + vec4 Auge (16) + f32 (auf 16) + vec4 + f32 (auf 16).
-        assert_eq!(std::mem::size_of::<super::Uniforms>(), 160);
+        // mat4 (64) + vec4 (16) + vec4 (16) + vec4 Auge (16) + f32 (auf 16) + vec4 + f32 (auf 16)
+        // + vec4 Bildgröße + 2 × vec4 Kantenfarbe.
+        assert_eq!(std::mem::size_of::<super::Uniforms>(), 208);
     }
 
     /// Die Uniform-Struktur ist ein Vielfaches von 16 Byte, und ihre Felder liegen dort, wo WGSL
@@ -3761,6 +4345,9 @@ mod tests {
         assert_eq!(offset_of!(super::Uniforms, slice_on), 112);
         assert_eq!(offset_of!(super::Uniforms, section), 128);
         assert_eq!(offset_of!(super::Uniforms, section_on), 144);
+        assert_eq!(offset_of!(super::Uniforms, viewport_px), 160);
+        assert_eq!(offset_of!(super::Uniforms, edge_base), 176);
+        assert_eq!(offset_of!(super::Uniforms, edge_wire), 192);
         let module = naga::front::wgsl::parse_str(&super::viewport_shader_source()).unwrap();
         let (_, ty) = module
             .types
@@ -3784,6 +4371,171 @@ mod tests {
         assert_eq!(at("slice_on"), offset_of!(super::Uniforms, slice_on));
         assert_eq!(at("section"), offset_of!(super::Uniforms, section));
         assert_eq!(at("section_on"), offset_of!(super::Uniforms, section_on));
+        assert_eq!(at("viewport_px"), offset_of!(super::Uniforms, viewport_px));
+        assert_eq!(at("edge_base"), offset_of!(super::Uniforms, edge_base));
+        assert_eq!(at("edge_wire"), offset_of!(super::Uniforms, edge_wire));
+    }
+
+    /// Strichmuster und Dämpfung der verdeckten Kanten stehen im Shader wie in `style.rs`.
+    #[test]
+    fn shader_hidden_edge_constants_match_cpu() {
+        let source = super::viewport_shader_source();
+        for (name, value) in [
+            ("HIDDEN_DASH_PX", crate::HIDDEN_DASH_PX),
+            ("HIDDEN_GAP_PX", crate::HIDDEN_GAP_PX),
+            ("HIDDEN_ALPHA", crate::HIDDEN_ALPHA),
+        ] {
+            let line = format!("const {name}: f32 = {value:?};");
+            assert!(source.contains(&line), "shader.wgsl braucht `{line}`");
+        }
+    }
+
+    /// Eine Fensternummer ab `MAX_PANES` ist ein Fehler des Aufrufers: in Debug-Bauten laut.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "MAX_PANES")]
+    fn pane_index_beyond_max_panes_asserts_in_debug() {
+        let _ = super::pane_index(super::MAX_PANES);
+    }
+
+    #[test]
+    fn pane_index_keeps_valid_panes() {
+        for pane in 0..super::MAX_PANES {
+            assert_eq!(super::pane_index(pane), pane);
+        }
+    }
+
+    /// Passen die verdeckten Kanten nicht in einen Puffer, wird das einmal je Szenen-Version
+    /// gerechnet und gemeldet, nicht in jedem Bild und Fenster; eine neue Szene prüft erneut.
+    #[test]
+    fn hidden_lines_too_large_are_built_and_reported_once_per_scene_version() {
+        use crate::LineVertex;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static SEEN: AtomicUsize = AtomicUsize::new(0);
+        crate::protokoll::set_sink(|text| {
+            if text == super::HIDDEN_LINES_TOO_LARGE {
+                SEEN.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        let v = |x: f32| LineVertex {
+            position: [x, 0.0, 0.0],
+            color: [1.0, 1.0, 1.0, 1.0],
+        };
+        let lines = [v(0.0), v(1.0)];
+        let mut too_large = None;
+        for _frame in 0..5 {
+            assert_eq!(super::hidden_line_bytes(&lines, 7, 0, &mut too_large), None);
+        }
+        assert_eq!(too_large, Some(7));
+        assert_eq!(SEEN.load(Ordering::SeqCst), 1, "einmal je Version gemeldet");
+        // Neue Szene, wieder zu groß: erneut gerechnet und gemeldet.
+        assert_eq!(super::hidden_line_bytes(&lines, 8, 0, &mut too_large), None);
+        assert_eq!(SEEN.load(Ordering::SeqCst), 2);
+        // Passt die Szene, kommen die Bytes.
+        let bytes = super::hidden_line_bytes(&lines, 9, u64::MAX, &mut too_large).expect("passt");
+        assert_eq!(
+            bytes.len(),
+            2 * std::mem::size_of::<super::HiddenLineVertex>()
+        );
+    }
+
+    /// Je Strecke zwei Ecken, jede mit dem anderen Endpunkt; gerade Ecken sind Anfänge.
+    #[test]
+    fn hidden_line_vertices_pair_each_end_with_the_other() {
+        use crate::LineVertex;
+        let v = |x: f32, c: f32| LineVertex {
+            position: [x, 0.0, 0.0],
+            color: [c, 0.0, 0.0, 1.0],
+        };
+        let out =
+            super::hidden_line_vertices(&[v(1.0, 0.1), v(2.0, 0.2), v(3.0, 0.3), v(4.0, 0.4)]);
+        assert_eq!(out.len(), 4);
+        // Zwei getrennte Strecken: jede beginnt bei 0.
+        assert_eq!(out.iter().map(|v| v.start).collect::<Vec<_>>(), [0.0; 4]);
+        assert_eq!(
+            (out[0].pos[0], out[0].other[0], out[0].color[0]),
+            (1.0, 2.0, 0.1)
+        );
+        assert_eq!(
+            (out[1].pos[0], out[1].other[0], out[1].color[0]),
+            (2.0, 1.0, 0.2)
+        );
+        assert_eq!((out[2].pos[0], out[2].other[0]), (3.0, 4.0));
+        assert_eq!((out[3].pos[0], out[3].other[0]), (4.0, 3.0));
+        // Attribute 0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32.
+        assert_eq!(std::mem::offset_of!(super::HiddenLineVertex, other), 12);
+        assert_eq!(std::mem::offset_of!(super::HiddenLineVertex, color), 24);
+        assert_eq!(std::mem::offset_of!(super::HiddenLineVertex, start), 40);
+        assert_eq!(std::mem::size_of::<super::HiddenLineVertex>(), 44);
+    }
+
+    /// Ein Kantenzug (Strecken hintereinander, Ende = nächster Anfang) zählt seine Länge weiter,
+    /// ein neuer Zug beginnt wieder bei 0.
+    #[test]
+    fn hidden_line_start_accumulates_along_a_chain() {
+        use crate::LineVertex;
+        let v = |x: f32, y: f32| LineVertex {
+            position: [x, y, 0.0],
+            color: [0.0, 0.0, 0.0, 1.0],
+        };
+        let lines = [
+            v(0.0, 0.0),
+            v(3.0, 0.0),
+            v(3.0, 0.0),
+            v(3.0, 4.0),
+            v(3.0, 4.0),
+            v(0.0, 0.0),
+            // Neuer Zug: beginnt nicht am Ende des vorigen.
+            v(9.0, 9.0),
+            v(9.0, 8.0),
+        ];
+        let starts: Vec<f32> = super::hidden_line_vertices(&lines)
+            .iter()
+            .map(|v| v.start)
+            .collect();
+        assert_eq!(starts, [0.0, 0.0, 3.0, 3.0, 7.0, 7.0, 0.0, 0.0]);
+    }
+
+    /// Tiefe der Stil-Pipelines (Spec §5.6), wie `build_style` sie nimmt: Flächen im
+    /// Drahtkörper nur Tiefe wie die Flächen, Kanten nicht schreibend, verdeckte nur hinter den
+    /// Flächen, Drahtkörper ohne Prüfung.
+    #[test]
+    fn style_pipelines_depth_and_colour() {
+        use egui_wgpu::wgpu::{ColorWrites, CompareFunction, TextureFormat};
+        for (state, compare) in [
+            (super::line_always_depth_stencil(), CompareFunction::Always),
+            (super::hidden_line_depth_stencil(), CompareFunction::Greater),
+        ] {
+            assert_eq!(state.format, super::DEPTH_FORMAT);
+            assert_eq!(state.depth_write_enabled, Some(false));
+            assert_eq!(state.depth_compare, Some(compare));
+            assert!(!state.stencil.is_enabled());
+        }
+        let face = super::face_depth_stencil();
+        assert_eq!(face.depth_write_enabled, Some(true));
+        assert_eq!(face.depth_compare, Some(CompareFunction::Less));
+        let target = super::face_depth_target(TextureFormat::Bgra8Unorm);
+        assert_eq!(target.write_mask, ColorWrites::empty());
+    }
+
+    /// Nur Stile mit Drahtkörper oder gestrichelten Kanten brauchen eigene Pipelines; die
+    /// Vorgabe zeichnet wie bisher.
+    #[test]
+    fn only_non_default_styles_need_pipelines() {
+        use crate::VisualStyle::*;
+        let need: Vec<_> = crate::VisualStyle::ALL
+            .into_iter()
+            .filter(|s| super::style_needs_pipelines(*s))
+            .collect();
+        assert_eq!(
+            need,
+            [
+                ShadedHiddenEdges,
+                Wireframe,
+                WireframeHiddenEdges,
+                WireframeVisibleEdges
+            ]
+        );
     }
 
     /// Der Eckpunkt der Flächen trägt den Glanz als viertes Attribut hinter der Farbe.

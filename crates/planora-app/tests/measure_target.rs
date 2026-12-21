@@ -15,6 +15,8 @@ use planora_math::{DVec2, DVec3};
 use planora_measure::Element;
 use std::sync::Arc;
 
+mod common;
+
 const VIEW: Vec2 = Vec2::new(1920.0, 1080.0);
 const NONE: Mods = Mods {
     ctrl: false,
@@ -31,10 +33,10 @@ const SHIFT: Mods = Mods {
 
 /// Feste Kamera: schräg von vorn (−y), rechts (+x) und oben auf `target`.
 fn aim(s: &mut AppState, target: DVec3, distance: f32) {
-    s.camera.set_viewport(VIEW.x, VIEW.y);
-    s.camera.target = Vec3::new(target.x as f32, target.y as f32, target.z as f32);
-    s.camera.distance = distance;
-    s.camera
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
+    s.camera_mut().target = Vec3::new(target.x as f32, target.y as f32, target.z as f32);
+    s.camera_mut().distance = distance;
+    s.camera_mut()
         .look_along(Vec3::new(0.6, -1.0, 0.8).normalize(), Vec3::Z);
 }
 
@@ -48,7 +50,7 @@ fn cube() -> AppState {
 }
 
 fn at(s: &AppState, p: DVec3) -> Vec2 {
-    s.camera
+    s.camera()
         .project(Vec3::new(p.x as f32, p.y as f32, p.z as f32), VIEW)
         .expect("im Bild")
 }
@@ -687,6 +689,62 @@ fn edge_behind_a_profile_does_not_win() {
     );
     // Mit Fangpunkten ebenso (das Profil hat keine).
     assert_eq!(pick(&s, p, MeasureFilter::FaceEdgeVertex, NONE), profile);
+}
+
+/// TP 8 Etappe 2 Task 8: Parallel zählen `depth_tolerance` und `behind_plane` vom virtuellen
+/// Auge aus (nicht 0,1 % der Strahllänge ab dem weit entfernten Ursprung, das wären hier über
+/// 16 mm). Eine Kante 10 mm hinter einem Profil verliert gegen das Profil; ein Profil 3 mm unter
+/// einer Platte verliert gegen deren Fläche. Auch hinter dem virtuellen Auge.
+#[test]
+fn ortho_profile_and_face_keep_their_depth_order() {
+    for behind_eye in [false, true] {
+        // Kante hinter dem Profil (wie `edge_behind_a_profile_does_not_win`).
+        let mut s = AppState::new();
+        s.create_box(DVec3::splat(10.0)).unwrap();
+        s.move_body(0, DVec3::new(0.0, 10.0, 0.0)).unwrap();
+        let id = s
+            .add_sketch(SketchPlane::Standard(StandardPlane::XZ))
+            .unwrap();
+        s.open_sketch(id).unwrap();
+        s.session_sketch_mut()
+            .unwrap()
+            .1
+            .add_rectangle(DVec2::new(-200.0, -200.0), DVec2::new(200.0, 200.0))
+            .unwrap();
+        s.close_sketch();
+        aim(&mut s, DVec3::new(5.0, 15.0, 5.0), 60.0);
+        common::make_ortho(s.camera_mut(), behind_eye);
+        let p = at(&s, DVec3::new(5.0, 10.0, 10.0));
+        assert_eq!(
+            measure_pick(&s, p, VIEW, MeasureFilter::FaceEdgeVertex, false, NONE),
+            Some(MeasureTarget::SketchProfile {
+                sketch: SketchSource::Finished(id),
+                profile: 0,
+            }),
+            "Profil vor der Kante (hinter dem Auge: {behind_eye})"
+        );
+
+        // Profil unter einer Platte (z 3..5): die Fläche gewinnt.
+        let (mut s, _) = sketch_rect();
+        s.create_box(DVec3::new(10.0, 6.0, 2.0)).unwrap();
+        let lo = s.bodies[0].bounds.0;
+        s.move_body(0, DVec3::new(-30.0 - lo.x, -20.0 - lo.y, 3.0 - lo.z))
+            .unwrap();
+        aim(&mut s, DVec3::new(-25.0, -17.0, 0.0), 60.0);
+        common::make_ortho(s.camera_mut(), behind_eye);
+        let got = measure_pick(
+            &s,
+            at(&s, DVec3::new(-25.0, -17.0, 5.0)),
+            VIEW,
+            MeasureFilter::FaceEdgeVertex,
+            false,
+            NONE,
+        );
+        assert!(
+            matches!(got, Some(MeasureTarget::Face(_))),
+            "Platte vor dem Profil (hinter dem Auge: {behind_eye}): {got:?}"
+        );
+    }
 }
 
 /// Körperfilter: Fläche, Kante, Ecke und Kantenmitte wählen immer den ganzen Körper, auch mit

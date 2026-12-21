@@ -55,13 +55,15 @@ fn rig_with(prefix: &str, shift: DVec3, extra: impl FnOnce(&mut AppState)) -> Ri
         .move_body(1, DVec3::new(25.0 - x, 0.0, 0.0) + shift)
         .unwrap();
     tab.observe_history(false);
-    tab.state.camera = planora_render::OrbitCamera {
-        target: glam::Vec3::new(125.0, 5.0, 5.0),
-        distance: 160.0,
-        pitch: 1.0,
-        ..planora_render::OrbitCamera::default()
-    };
-    tab.state.camera.set_viewport(VIEW.x, VIEW.y);
+    tab.state
+        .set_camera_mode(planora_feature::CameraMode::Perspective);
+    *tab.state.camera_mut() = planora_render::OrbitCamera::from_yaw_pitch(
+        glam::Vec3::new(125.0, 5.0, 5.0),
+        160.0,
+        planora_render::OrbitCamera::DEFAULT_YAW,
+        1.0,
+    );
+    tab.state.camera_mut().set_viewport(VIEW.x, VIEW.y);
     extra(&mut tab.state);
     commands::run_action(&mut ws, Action::Measure);
     let ctx = egui::Context::default();
@@ -146,7 +148,15 @@ impl Rig {
             viewport::show_in(ui, &mut ws.active_tab_mut().state, None);
             let state = &ws.active_tab().state;
             if let Some(v) = &state.measure_view {
-                labels = labels_of(ui.ctx(), v, state, SCREEN);
+                labels = labels_of(
+                    ui.ctx(),
+                    v,
+                    state,
+                    &planora_app::view_panes::PaneView {
+                        camera: *state.camera(),
+                        rect: SCREEN,
+                    },
+                );
             }
         });
         let shapes = out.shapes.iter().map(|c| c.shape.clone()).collect();
@@ -178,7 +188,7 @@ impl Rig {
             .ws
             .active_tab()
             .state
-            .camera
+            .camera()
             .project(glam::Vec3::new(p.x as f32, p.y as f32, p.z as f32), VIEW)
             .expect("im Bild");
         pos2(v.x, v.y)
@@ -199,7 +209,7 @@ impl Rig {
     /// Striche der Anzeige.
     fn strokes(&self) -> Vec<StrokeVertex> {
         let state = &self.ws.active_tab().state;
-        let view = viewport::stroke_view(state, SCREEN, 1.0);
+        let view = viewport::stroke_view(state.camera(), SCREEN, 1.0);
         let mut out = Vec::new();
         // Der Weg der App: die Momentaufnahme, die das Fenster je Bild in den Zustand legt.
         if let Some(v) = &state.measure_view {
@@ -380,7 +390,14 @@ fn hovering_an_edge_shows_two_squares_and_a_circle() {
         .and_then(|p| p.hover)
         .expect("Ziel unter dem Zeiger");
     assert!(matches!(hover, MeasureTarget::Edge(_)), "{hover:?}");
-    let marks = snap_marks(&r.ws.active_tab().state, &hover, SCREEN);
+    let marks = snap_marks(
+        &r.ws.active_tab().state,
+        &hover,
+        &planora_app::view_panes::PaneView {
+            camera: *r.ws.active_tab().state.camera(),
+            rect: SCREEN,
+        },
+    );
     let squares = marks.iter().filter(|s| matches!(s, Shape::Path(_))).count();
     let circles = marks
         .iter()
@@ -517,8 +534,8 @@ fn labels_stay_inside_the_viewport() {
     let mut r = rig("planora-messen-anz-rand", DVec3::ZERO);
     two_faces(&mut r, DVec3::new(30.0, 5.0, 10.0));
     // Kamera so weit nach rechts, dass die Messung links aus dem Bild fällt.
-    r.state().camera.target = glam::Vec3::new(400.0, 5.0, 5.0);
-    r.state().camera.set_viewport(VIEW.x, VIEW.y);
+    r.state().camera_mut().target = glam::Vec3::new(400.0, 5.0, 5.0);
+    r.state().camera_mut().set_viewport(VIEW.x, VIEW.y);
     let f = r.frame(vec![]);
     let f = r
         .frame(vec![])

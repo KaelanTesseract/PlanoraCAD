@@ -71,7 +71,7 @@ fn line(sk: &mut Sketch, a: (f64, f64), b: (f64, f64)) -> (CurveId, PointId, Poi
 
 fn screen(s: &AppState, p: DVec2) -> egui::Pos2 {
     let frame = *sk(s).frame();
-    let mut cam = s.camera;
+    let mut cam = *s.camera();
     cam.set_viewport(W, H);
     let q = sketch_view::sketch_to_screen(&cam, &frame, glam::Vec2::new(W, H), p).unwrap();
     egui::pos2(q.x, q.y)

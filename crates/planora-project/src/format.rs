@@ -120,6 +120,10 @@ pub struct VersionFile {
     /// fehlend heißt „aus den Kennungen ableiten“ (größte + 1).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub naechster_auswahlsatz: u64,
+    /// Benannte Ansichten, Home-Ansicht und Rahmen „Vorne“ (ab Format 40, TP 8 Etappe 2). Fehlt
+    /// ohne diese Inhalte, damit alte Dateien Byte für Byte bleiben.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub benannte_ansichten: Option<AnsichtenDto>,
     /// Bilder der Leinwände (ab Format 19, Skizzen 9): Kennung, Format und Base64 der Datei-Bytes,
     /// in jeder Version erneut (wie `netze`). Leer heißt: fehlt, damit alte Dateien Byte für Byte
     /// bleiben. Steht hinten, weil die Daten lang sind.
@@ -186,6 +190,69 @@ pub struct AuswahlsatzDto {
     pub name: String,
     #[serde(default, deserialize_with = "de_selection_set_items")]
     pub elemente: Vec<SatzelementDto>,
+}
+
+/// Ansichten des Dokuments (ab Format 40): Home, Rahmen „Vorne“ und die benannten Ansichten.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AnsichtenDto {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<HomeAnsichtDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vorne: Option<FrameDto>,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "de_named_views"
+    )]
+    pub benannt: Vec<BenannteAnsichtDto>,
+    /// Nächste Kennung einer benannten Ansicht; 0 oder fehlend heißt „aus den Kennungen
+    /// ableiten“ (größte + 1).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub naechste_kennung: u64,
+}
+
+/// Die Home-Ansicht: Kamera und ob beim Aufrufen eingepasst wird.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct HomeAnsichtDto {
+    pub kamera: KameraDto,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub einpassen: bool,
+}
+
+/// Eine benannte Ansicht: Kennung, Name und Kamera.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct BenannteAnsichtDto {
+    pub kennung: u64,
+    pub name: String,
+    pub kamera: KameraDto,
+}
+
+/// Eine gespeicherte Kamera: Ziel, Abstand, Drehung (x, y, z, w) und Kameraart.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct KameraDto {
+    pub ziel: V3,
+    pub abstand: f64,
+    pub drehung: [f64; 4],
+    pub art: KameraartDto,
+}
+
+/// Kameraart einer gespeicherten Ansicht.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum KameraartDto {
+    Orthografisch,
+    Perspektivisch,
+    PerspektivischOrthoFlaechen,
+}
+
+/// Höchstzahl der benannten Ansichten, die beim Lesen überhaupt angenommen wird.
+pub const MAX_FILE_NAMED_VIEWS: usize = 10_000;
+
+fn de_named_views<'de, D>(d: D) -> Result<Vec<BenannteAnsichtDto>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    de_bounded(d, MAX_FILE_NAMED_VIEWS, || tr!("proj-l-named-views"))
 }
 
 /// Ein Element eines Auswahlsatzes (ab Format 37): stabile Bezüge wie in den Features.
@@ -748,7 +815,7 @@ pub enum RichtungDto {
     Flaeche(FaceRefDto),
     /// Berechnete Konstruktionsachse (Feature, ab Format 36).
     Konstruktionsachse(u64),
-    /// Kinderachse (`x`, `y`, `z`) eines Benutzerkoordinatensystems (ab Format 40).
+    /// Kinderachse (`x`, `y`, `z`) eines Benutzerkoordinatensystems (ab Format 41).
     #[serde(rename = "bks_achse")]
     BksAchse {
         bks: u64,
@@ -929,7 +996,7 @@ pub struct SichtbarkeitDto {
     /// Eingeblendete Grundebenen.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub grundebenen: Vec<GrundebeneDto>,
-    /// Eingeblendete Kinder der Benutzerkoordinatensysteme (ab Format 40).
+    /// Eingeblendete Kinder der Benutzerkoordinatensysteme (ab Format 41).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bks_teile: Vec<BksTeilDto>,
     /// Ausgeblendete Ordner.
@@ -937,7 +1004,7 @@ pub struct SichtbarkeitDto {
     pub ordner: Vec<OrdnerDto>,
 }
 
-/// Ein Kind eines Benutzerkoordinatensystems (ab Format 40): das Feature und welches Kind.
+/// Ein Kind eines Benutzerkoordinatensystems (ab Format 41): das Feature und welches Kind.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
 pub struct BksTeilDto {
     pub bks: u64,
@@ -1563,7 +1630,7 @@ pub struct EdgeRefDto {
 }
 
 /// Lage einer Skizze und Bezug einer Konstruktionsebene: Grundebene, ebene Körperfläche oder
-/// (ab Format 16) eine frühere Konstruktionsebene; ab Format 40 auch eine Kinderebene (`xy`, `xz`,
+/// (ab Format 16) eine frühere Konstruktionsebene; ab Format 41 auch eine Kinderebene (`xy`, `xz`,
 /// `yz`) eines Benutzerkoordinatensystems.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "typ", rename_all = "snake_case")]
@@ -1940,7 +2007,7 @@ pub struct SkizzenkurveDto {
 
 /// Was „3D-Geometrie einbeziehen“ einzieht (ab Format 20): Kante, Rand einer Fläche, Ecke
 /// (Anfang oder Ende einer Kante), Grund- oder Konstruktionsebene, Ursprungsachse (`x`, `y`,
-/// `z`), Konstruktionspunkt (Feature), Ursprung oder Kurve einer anderen Skizze; ab Format 40 auch
+/// `z`), Konstruktionspunkt (Feature), Ursprung oder Kurve einer anderen Skizze; ab Format 41 auch
 /// Achse oder Ursprung eines Benutzerkoordinatensystems.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "typ", rename_all = "snake_case")]
@@ -1968,7 +2035,7 @@ pub struct AufFlaecheDto {
 }
 
 /// Quelle von „Auf Fläche projizieren“ (ab Format 20): Kurve einer anderen Skizze, Körperkante,
-/// Ecke (Anfang oder Ende einer Kante) oder Konstruktionspunkt (Feature); ab Format 40 auch der
+/// Ecke (Anfang oder Ende einer Kante) oder Konstruktionspunkt (Feature); ab Format 41 auch der
 /// Ursprung eines Benutzerkoordinatensystems.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "typ", rename_all = "snake_case")]
@@ -2039,7 +2106,7 @@ pub enum AchseDto {
     Konstruktionsachse {
         achse: u64,
     },
-    /// Kinderachse (`x`, `y`, `z`) eines Benutzerkoordinatensystems (ab Format 40).
+    /// Kinderachse (`x`, `y`, `z`) eines Benutzerkoordinatensystems (ab Format 41).
     BksAchse {
         bks: u64,
         achse: String,
@@ -2065,7 +2132,7 @@ pub enum PunktDto {
     Konstruktionspunkt {
         punkt: u64,
     },
-    /// Ursprung eines Benutzerkoordinatensystems (ab Format 40).
+    /// Ursprung eines Benutzerkoordinatensystems (ab Format 41).
     BksUrsprung {
         bks: u64,
     },
@@ -2102,7 +2169,7 @@ pub enum PunktMitteDto {
     Flaeche { flaeche: FaceRefDto },
 }
 
-/// Benutzerkoordinatensystem (ab Format 40, TP 7 Etappe 3): Fangpunkt, wahlweise die Richtungen
+/// Benutzerkoordinatensystem (ab Format 41, TP 7 Etappe 3): Fangpunkt, wahlweise die Richtungen
 /// für Z und X, Winkel in Grad und Versätze in mm.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct BksDto {
@@ -2119,7 +2186,7 @@ pub struct BksDto {
     pub versatz_z: f64,
 }
 
-/// Fangpunkt eines Benutzerkoordinatensystems (ab Format 40). Beim Profil steht wie bei einer
+/// Fangpunkt eines Benutzerkoordinatensystems (ab Format 41). Beim Profil steht wie bei einer
 /// Extrusion genau eins der Felder `profil`, `profile`, `flaechen` und `kurven`.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "typ", rename_all = "snake_case")]
@@ -2148,7 +2215,7 @@ pub enum BksFangDto {
     },
 }
 
-/// Stelle auf einer Kurve oder Kante (ab Format 40).
+/// Stelle auf einer Kurve oder Kante (ab Format 41).
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum KurvenstelleDto {
@@ -2158,7 +2225,7 @@ pub enum KurvenstelleDto {
     Mittelpunkt,
 }
 
-/// Stelle auf einer Körperfläche (ab Format 40): Mitte, Stelle auf einer Randkante oder auf der
+/// Stelle auf einer Körperfläche (ab Format 41): Mitte, Stelle auf einer Randkante oder auf der
 /// Achse einer Zylinder- oder Kegelfläche.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "typ", rename_all = "snake_case")]
@@ -2173,7 +2240,7 @@ pub enum FlaechenstelleDto {
     AchseEnde,
 }
 
-/// Richtung für Z oder X eines Benutzerkoordinatensystems (ab Format 40): gerade Kante oder Achse,
+/// Richtung für Z oder X eines Benutzerkoordinatensystems (ab Format 41): gerade Kante oder Achse,
 /// Normale einer Ebene oder Achse einer Rotationsfläche.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "typ", rename_all = "snake_case")]
@@ -2977,7 +3044,7 @@ pub enum KindDto {
     Konstruktionsachse(Box<AxisFeatureDto>),
     /// Konstruktionspunkt (ab Format 39, TP 7 Etappe 2).
     Konstruktionspunkt(Box<PunktFeatureDto>),
-    /// Benutzerkoordinatensystem (ab Format 40, TP 7 Etappe 3).
+    /// Benutzerkoordinatensystem (ab Format 41, TP 7 Etappe 3).
     Benutzerkoordinatensystem(Box<BksDto>),
     /// Leinwand (ab Format 19, Skizzen 9).
     Leinwand(Box<LeinwandDto>),

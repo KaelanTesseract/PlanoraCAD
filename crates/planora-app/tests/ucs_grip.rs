@@ -56,16 +56,16 @@ impl Rig {
         ctx.set_fonts(fonts::definitions());
         let mut s = AppState::new();
         s.create_box(v(40.0, 30.0, 20.0)).unwrap();
-        s.camera = planora_render::OrbitCamera {
-            // Das Modell links im Bild: Die Mitte gehört dem Fenster. Der Blick so, dass in allen
-            // Lagen der Tests jeder Griff frei neben den anderen und der Mitte steht.
-            target: glam::Vec3::new(-182.0, 31.0, 0.0),
-            distance: 400.0,
-            pitch: 0.5,
-            yaw: 1.4,
-            ..planora_render::OrbitCamera::default()
-        };
-        s.camera.set_viewport(SCREEN.width(), SCREEN.height());
+        s.set_camera_mode(planora_feature::CameraMode::Perspective);
+        // Das Modell links im Bild: Die Mitte gehört dem Fenster. Der Blick so, dass in allen
+        // Lagen der Tests jeder Griff frei neben den anderen und der Mitte steht.
+        *s.camera_mut() = planora_render::OrbitCamera::from_yaw_pitch(
+            glam::Vec3::new(-182.0, 31.0, 0.0),
+            400.0,
+            1.4,
+            0.5,
+        );
+        s.camera_mut().set_viewport(SCREEN.width(), SCREEN.height());
         let mut r = Rig {
             ctx,
             s,
@@ -116,7 +116,7 @@ impl Rig {
     fn px(&self, p: DVec3) -> Pos2 {
         let c = self
             .s
-            .camera
+            .camera()
             .project(
                 p.as_vec3(),
                 glam::Vec2::new(SCREEN.width(), SCREEN.height()),
@@ -380,7 +380,7 @@ fn a_mere_click_on_a_grip_changes_nothing() {
     let mut r = Rig::origin();
     r.set(FieldKey::VersatzX, "2*3");
     r.set(FieldKey::WinkelZ, "22,4+0");
-    let camera = r.s.camera;
+    let camera = *r.s.camera();
     let at = r.grab_arrow(0);
     let p = r.px(at);
     r.release(p);
@@ -390,7 +390,7 @@ fn a_mere_click_on_a_grip_changes_nothing() {
     assert_eq!(r.d.text(FieldKey::VersatzX), "2*3");
     assert_eq!(r.d.text(FieldKey::WinkelZ), "22,4+0");
     assert_eq!(r.d.snap(), Some(&SnapRef::Point(PointRef::Origin)));
-    assert_eq!(r.s.camera, camera);
+    assert_eq!(*r.s.camera(), camera);
 }
 
 #[test]
@@ -452,8 +452,9 @@ fn along_an_axis(yaw: f32, pitch: f32, side: f32) -> Rig {
     let (sy, cy) = yaw.sin_cos();
     let right = glam::Vec3::new(-sy, cy, 0.0);
     let up = glam::Vec3::new(-sp * cy, -sp * sy, cp);
-    let c = &mut r.s.camera;
-    (c.yaw, c.pitch) = (yaw, pitch);
+    let c = r.s.camera_mut();
+    c.set_pitch(pitch);
+    c.set_yaw(yaw);
     // 400 mm Abstand, 45° Öffnung: 1080 px sind 331 mm.
     let mm = 331.0 / 1080.0;
     c.target = right * (-side * mm) + up * (-400.0 * mm);
@@ -465,7 +466,7 @@ fn along_an_axis(yaw: f32, pitch: f32, side: f32) -> Rig {
 #[test]
 fn an_arc_seen_edge_on_is_neither_drawn_nor_taken() {
     use std::f32::consts::FRAC_PI_2;
-    let top = planora_render::OrbitCamera::MAX_PITCH;
+    let top = FRAC_PI_2 - 0.01;
     // Vorder-, Drauf- und Seitenansicht: Blick, Bogen auf der Kante, senkrechter Pfeil davor.
     for (yaw, pitch, arc, arrow) in [
         (-FRAC_PI_2, 0.0, 0, 2),
@@ -484,7 +485,7 @@ fn an_arc_seen_edge_on_is_neither_drawn_nor_taken() {
                 let f = r.stages()[0];
                 let view = glam::Vec2::new(SCREEN.width(), SCREEN.height());
                 let px = |p: DVec3| {
-                    let c = r.s.camera.project(p.as_vec3(), view).unwrap();
+                    let c = r.s.camera().project(p.as_vec3(), view).unwrap();
                     pos2(c.x, c.y)
                 };
                 let p = px(f.origin + axis(&f, arrow) * 14.0) + vec2(dx, 0.0);

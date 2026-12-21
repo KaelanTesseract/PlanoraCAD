@@ -36,17 +36,14 @@ const XY: UcsPart = UcsPart::Plane(StandardPlane::XY);
 const X: UcsPart = UcsPart::Axis(StdAxis::X);
 
 fn look(s: &mut AppState, distance: f32, pitch: f32) {
-    s.camera = OrbitCamera {
-        target: Vec3::ZERO,
-        distance,
-        pitch,
-        ..OrbitCamera::default()
-    };
-    s.camera.set_viewport(VIEW.x, VIEW.y);
+    s.set_camera_mode(planora_feature::CameraMode::Perspective);
+    *s.camera_mut() =
+        OrbitCamera::from_yaw_pitch(Vec3::ZERO, distance, OrbitCamera::DEFAULT_YAW, pitch);
+    s.camera_mut().set_viewport(VIEW.x, VIEW.y);
 }
 
 fn screen(s: &AppState, p: Vec3) -> Vec2 {
-    s.camera.project(p, VIEW).unwrap()
+    s.camera().project(p, VIEW).unwrap()
 }
 
 /// BKS am Fangpunkt `at`; danach ist nichts gewählt.
@@ -104,7 +101,7 @@ fn point_at(s: &mut AppState, p: DVec3) -> FeatureId {
 /// Bildspitzen der drei Pfeile (X, Y, Z) des BKS `id`.
 fn tips(s: &AppState, id: FeatureId) -> [Vec2; 3] {
     let frame = s.document.ucs_frame(id).unwrap();
-    s.ucs_arrow_tips(&frame, VIEW)
+    s.ucs_arrow_tips(s.camera(), &frame, VIEW)
         .unwrap()
         .map(|p| screen(s, p.as_vec3()))
 }
@@ -308,8 +305,9 @@ fn arrows_pick_the_ucs_and_the_order_at_one_spot_is_point_origin_vertex_triad() 
     // Die Kamera auf die Ecke zu drehen reicht: sie ist die vordere obere.
     let mut seen = false;
     for k in 0..8 {
-        s.camera.yaw = k as f32 * std::f32::consts::FRAC_PI_4 + 0.2;
-        if s.point_unoccluded(corner, VIEW) {
+        s.camera_mut()
+            .set_yaw(k as f32 * std::f32::consts::FRAC_PI_4 + 0.2);
+        if s.point_unoccluded(s.camera(), corner, VIEW) {
             seen = true;
             break;
         }
@@ -346,8 +344,9 @@ fn a_ucs_behind_a_body_is_neither_drawn_nor_picked() {
     // Von unten verdeckt nichts den Ursprung, von der anderen Ecke her der Quader.
     let mut hidden = 0;
     for k in 0..8 {
-        s.camera.yaw = k as f32 * std::f32::consts::FRAC_PI_4 + 0.2;
-        let free = s.point_unoccluded(DVec3::ZERO, VIEW);
+        s.camera_mut()
+            .set_yaw(k as f32 * std::f32::consts::FRAC_PI_4 + 0.2);
+        let free = s.point_unoccluded(s.camera(), DVec3::ZERO, VIEW);
         assert_eq!(!ucs_strokes(&s, SCREEN).is_empty(), free);
         if !free {
             hidden += 1;
@@ -368,8 +367,8 @@ fn a_hidden_origin_just_inside_an_outline_is_not_picked_from_beside_it() {
     // Unter dem Quader von frei nach verdeckt: die erste verdeckte Stelle liegt knapp innerhalb
     // des Umrisses.
     let at = |k: i32| DVec3::new(-60.0 + 0.05 * f64::from(k), 10.0, -30.0);
-    assert!(s.point_unoccluded(at(0), VIEW));
-    let k = (0..2400).find(|k| !s.point_unoccluded(at(*k), VIEW));
+    assert!(s.point_unoccluded(s.camera(), at(0), VIEW));
+    let k = (0..2400).find(|k| !s.point_unoccluded(s.camera(), at(*k), VIEW));
     let p = at(k.expect("verdeckte Stelle"));
     let point = point_at(&mut s, p);
     let id = ucs_on(&mut s, PointRef::Construction(point));
@@ -408,12 +407,13 @@ fn an_arrow_on_a_body_edge_wins_and_beyond_its_tip_the_edge() {
     let filter = SelectFilter::default().to_pick_filter();
     let c = |s: &AppState| screen(s, Vec3::ZERO);
     let seen = (0..16).any(|k| {
-        s.camera.yaw = k as f32 * std::f32::consts::FRAC_PI_8 + 0.2;
+        s.camera_mut()
+            .set_yaw(k as f32 * std::f32::consts::FRAC_PI_8 + 0.2);
         // Blick auf beide Seitenflächen der Ecke, damit alle drei Kanten sichtbar sind.
-        let eye = s.camera.eye();
+        let eye = s.camera().eye();
         eye.x < -5.0
             && eye.y < -5.0
-            && s.point_unoccluded(DVec3::ZERO, VIEW)
+            && s.point_unoccluded(s.camera(), DVec3::ZERO, VIEW)
             && tips(&s, id).iter().all(|t| (*t - c(&s)).length() > 20.0)
     });
     assert!(seen);
@@ -500,7 +500,8 @@ fn filter_window_selection_measure_and_sets() {
         a: Vec2::ZERO,
         b: VIEW,
     };
-    let find = |s: &AppState, r: &Region, f: &SelectFilter| window_select::find(s, VIEW, r, f);
+    let find =
+        |s: &AppState, r: &Region, f: &SelectFilter| window_select::find(s, s.camera(), VIEW, r, f);
     let on = SelectFilter::default();
     assert_eq!(find(&s, &small, &on), vec![Pick::Ucs(id)]);
     assert!(find(&s, &all, &off).is_empty());

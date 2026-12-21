@@ -83,13 +83,7 @@ fn probe(params: &[AnalysisParams], queries: &[StripeQuery]) -> Option<Vec<Answe
 
 /// Kamera schräg von oben, damit die Streifenbasis nicht an den Weltachsen liegt.
 fn camera(yaw: f32, pitch: f32, distance: f32) -> OrbitCamera {
-    OrbitCamera {
-        target: Vec3::new(1.0, -2.0, 0.5),
-        distance,
-        yaw,
-        pitch,
-        ..OrbitCamera::default()
-    }
+    OrbitCamera::from_yaw_pitch(Vec3::new(1.0, -2.0, 0.5), distance, yaw, pitch)
 }
 
 fn look(frame: StripeFrame, direction: StripeDirection, repetitions: u32) -> ZebraLook {

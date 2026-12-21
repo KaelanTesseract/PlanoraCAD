@@ -278,7 +278,7 @@ type Frame = (bool, Vec<egui::Event>);
 
 fn screen(s: &AppState, p: (f64, f64)) -> egui::Pos2 {
     let frame = *s.session_sketch().unwrap().frame();
-    let mut cam = s.camera;
+    let mut cam = *s.camera();
     cam.set_viewport(W, H);
     let v =
         sketch_view::sketch_to_screen(&cam, &frame, glam::Vec2::new(W, H), DVec2::new(p.0, p.1))
@@ -583,10 +583,10 @@ fn shift_drag_on_free_area_adds_and_does_not_pan() {
     let mut s = two_lines();
     let c = curves(&s);
     select(&mut s, &[Item::Curve(c[1])]);
-    let target = s.camera.target;
+    let target = s.camera().target;
     let (a, b) = (screen(&s, (-15.0, -8.0)), screen(&s, (15.0, 10.0)));
     play(&ctx, &mut s, full_drag(a, b, LEFT, true));
-    assert_eq!(s.camera.target, target, "Umschalt-Rahmen schwenkt nicht");
+    assert_eq!(s.camera().target, target, "Umschalt-Rahmen schwenkt nicht");
     assert_selected(&s, &curve_items(&c));
 }
 
@@ -596,7 +596,7 @@ fn pressing_shift_during_a_box_does_not_pan_and_the_start_decides() {
     let mut s = two_lines();
     let c = curves(&s);
     select(&mut s, &[Item::Curve(c[1])]);
-    let target = s.camera.target;
+    let target = s.camera().target;
     let (a, b) = (screen(&s, (-15.0, -8.0)), screen(&s, (15.0, 10.0)));
     play(&ctx, &mut s, drag_frames(a, b, LEFT, false));
     let end = b + egui::vec2(20.0, 0.0);
@@ -609,7 +609,7 @@ fn pressing_shift_during_a_box_does_not_pan_and_the_start_decides() {
             (true, vec![button(end, LEFT, false, true)]),
         ],
     );
-    assert_eq!(s.camera.target, target);
+    assert_eq!(s.camera().target, target);
     assert_selected(&s, &curve_items(&c[..1]));
 }
 
@@ -619,31 +619,31 @@ fn panning_stays_on_its_buttons() {
     let mut s = two_lines();
     let c = curves(&s);
     select(&mut s, &[Item::Curve(c[1])]);
-    let home = s.camera;
+    let home = *s.camera();
     let (free, to) = (screen(&s, (-15.0, -8.0)), screen(&s, (15.0, 10.0)));
 
     // Mitte schwenkt, auch auf freier Fläche.
-    let target = s.camera.target;
+    let target = s.camera().target;
     play(&ctx, &mut s, full_drag(free, to, MIDDLE, false));
-    assert_ne!(s.camera.target, target, "Mitte schwenkt");
+    assert_ne!(s.camera().target, target, "Mitte schwenkt");
     assert!(!box_active(&s));
 
     // Umschalt+Mitte gehört zum Drehen, das in der Skizze gesperrt ist: wie vorher kein Rahmen,
     // keine Bewegung und keine Änderung der Auswahl.
-    s.camera = home;
-    let (yaw, pitch, target) = (s.camera.yaw, s.camera.pitch, s.camera.target);
+    *s.camera_mut() = home;
+    let (yaw, pitch, target) = (s.camera().yaw(), s.camera().pitch(), s.camera().target);
     play(&ctx, &mut s, full_drag(free, to, MIDDLE, true));
-    assert_eq!((s.camera.yaw, s.camera.pitch), (yaw, pitch));
-    assert_eq!(s.camera.target, target);
+    assert_eq!((s.camera().yaw(), s.camera().pitch()), (yaw, pitch));
+    assert_eq!(s.camera().target, target);
     assert!(!box_active(&s));
     assert_selected(&s, &curve_items(&c[1..]));
 
     // Umschalt+links schwenkt seit TP 8 nicht mehr (die Vorgabe ist entfallen), auch nicht auf
     // einer Linie im Auswahlwerkzeug.
-    let target = s.camera.target;
+    let target = s.camera().target;
     let (on_line, to) = (screen(&s, (0.0, 0.0)), screen(&s, (15.0, 10.0)));
     play(&ctx, &mut s, full_drag(on_line, to, LEFT, true));
-    assert_eq!(s.camera.target, target, "Umschalt+links auf der Linie");
+    assert_eq!(s.camera().target, target, "Umschalt+links auf der Linie");
     assert_selected(&s, &curve_items(&c[1..]));
 
     // In einem anderen Werkzeug schwenkt Umschalt+links seit TP 8 auch auf freier Fläche nicht.
@@ -651,10 +651,10 @@ fn panning_stays_on_its_buttons() {
         let (se, sk) = s.session_sketch_mut().unwrap();
         se.set_tool(sk, Tool::Rectangle);
     }
-    s.camera = home;
-    let target = s.camera.target;
+    *s.camera_mut() = home;
+    let target = s.camera().target;
     play(&ctx, &mut s, full_drag(free, to, LEFT, true));
-    assert_eq!(s.camera.target, target, "Rechteck: Umschalt+links");
+    assert_eq!(s.camera().target, target, "Rechteck: Umschalt+links");
     assert!(!box_active(&s));
 }
 

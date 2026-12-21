@@ -1,6 +1,6 @@
-//! Dateiformat 40 (TP 7 Etappe 3 Task 3): Benutzerkoordinatensysteme (BKS), die Bezüge auf ihre
+//! Dateiformat 41 (TP 7 Etappe 3 Task 3): Benutzerkoordinatensysteme (BKS), die Bezüge auf ihre
 //! Kinder (O, X, Y, Z, XY, XZ, YZ) und die Augen dieser Kinder. Nur ein Dokument mit einem BKS
-//! oder einem Bezug darauf wird mit Format 40 geschrieben; alle anderen bleiben bytegleich.
+//! oder einem Bezug darauf wird mit Format 41 geschrieben; alle anderen bleiben bytegleich.
 
 use planora_drawing::BodyKey;
 use planora_feature::axes::{AxisDef, AxisEdgeRef, AxisFeature};
@@ -21,10 +21,10 @@ use planora_sketch::{CurveId, PieceRef, PointId, ProfileRef};
 use std::collections::BTreeSet;
 
 /// Die Nummer dieses Formats (steht nur hier).
-const UCS_FORMAT: u32 = 40;
+const UCS_FORMAT: u32 = 41;
 
 /// Probe im Format davor mit Ebenen, Achsen, Punkten, einer Skizze auf einer Ebene, einem
-/// eingezogenen Punkt und eigenen Augen, geschrieben vom Stand vor Format 40.
+/// eingezogenen Punkt und eigenen Augen, geschrieben vom Stand vor Format 41.
 const PROBE_39: &str = include_str!("probe_format39/ebenen_achsen_punkte.json");
 
 fn value(text: &str) -> serde_json::Value {
@@ -229,9 +229,9 @@ fn with_ucs() -> (Document, FeatureId) {
     (d, u)
 }
 
-/// Schreibt den Stand mit Format 40, liest ihn zurück und vergleicht alles, was dieses Format
+/// Schreibt den Stand mit Format 41, liest ihn zurück und vergleicht alles, was dieses Format
 /// neu enthält; der zweite Schreibvorgang muss bytegleich sein. Liefert die Datei.
-fn assert_40_roundtrip(snap: &Snapshot) -> serde_json::Value {
+fn assert_41_roundtrip(snap: &Snapshot) -> serde_json::Value {
     assert_eq!(required_format(snap), UCS_FORMAT);
     let text = encode_version(snap).unwrap();
     assert_eq!(format_of(&text), u64::from(UCS_FORMAT));
@@ -249,7 +249,7 @@ fn assert_40_roundtrip(snap: &Snapshot) -> serde_json::Value {
 }
 
 #[test]
-fn a_ucs_needs_format_40() {
+fn a_ucs_needs_format_41() {
     assert_eq!(FORMAT_VERSION, UCS_FORMAT);
     let (d, _, _, _) = base();
     assert!(required_format(&d.snapshot()) < UCS_FORMAT);
@@ -261,7 +261,7 @@ fn a_ucs_needs_format_40() {
         }
     })
     .unwrap();
-    let v = assert_40_roundtrip(&d.snapshot());
+    let v = assert_41_roundtrip(&d.snapshot());
     let art = &v["features"][3]["art"];
     assert_eq!(art["typ"], "benutzerkoordinatensystem");
     assert_eq!(art["fang"]["typ"], "punkt");
@@ -281,13 +281,13 @@ fn a_ucs_needs_format_40() {
 
 /// Ein unterdrücktes oder zurückgerolltes BKS steht weiter in der Datei.
 #[test]
-fn a_suppressed_or_rolled_back_ucs_still_needs_40() {
+fn a_suppressed_or_rolled_back_ucs_still_needs_41() {
     let (mut d, u) = with_ucs();
     d.set_suppressed(u, true).unwrap();
-    assert_40_roundtrip(&d.snapshot());
+    assert_41_roundtrip(&d.snapshot());
     d.set_suppressed(u, false).unwrap();
     d.set_marker(3).unwrap();
-    assert_40_roundtrip(&d.snapshot());
+    assert_41_roundtrip(&d.snapshot());
 }
 
 /// Der Stand von [`base`] und dahinter `kind` als Feature 4 ohne Berechnung: So lassen sich auch
@@ -398,7 +398,7 @@ fn snaps() -> Vec<SnapRef> {
 #[test]
 fn every_snap_and_direction_roundtrips() {
     for snap in snaps() {
-        assert_40_roundtrip(&raw(FeatureKind::Ucs(UcsFeature::new(snap))));
+        assert_41_roundtrip(&raw(FeatureKind::Ucs(UcsFeature::new(snap))));
     }
     let dirs = [
         DirRef::Axis(AxisRef::Standard(StdAxis::Y)),
@@ -417,10 +417,10 @@ fn every_snap_and_direction_roundtrips() {
         // Z und X stehen getrennt in der Datei; jeweils nur eine gesetzt fällt ein Tausch auf.
         let mut z = origin_ucs();
         z.z_axis = Some(dir.clone());
-        assert_40_roundtrip(&raw(FeatureKind::Ucs(z)));
+        assert_41_roundtrip(&raw(FeatureKind::Ucs(z)));
         let mut x = origin_ucs();
         x.x_axis = Some(dir);
-        assert_40_roundtrip(&raw(FeatureKind::Ucs(x)));
+        assert_41_roundtrip(&raw(FeatureKind::Ucs(x)));
     }
 }
 
@@ -444,7 +444,7 @@ fn a_profile_snap_computes_after_loading() {
         .unwrap();
     let want = d.ucs_frame(u).unwrap();
     assert!(want.origin.distance(DVec3::new(2.5, 2.0, 0.0)) < 1e-9);
-    let text = assert_40_roundtrip(&d.snapshot()).to_string();
+    let text = assert_41_roundtrip(&d.snapshot()).to_string();
     let back = Document::from_snapshot(decode_version(&text, "x.json").unwrap(), 0.1).unwrap();
     assert_eq!(back.ucs_frame(u).unwrap(), want);
 }
@@ -467,7 +467,7 @@ fn formulas_of_all_six_numbers_roundtrip() {
             texts.map(|(k, t)| (k, t.to_string())).into(),
         )
         .unwrap();
-    let v = assert_40_roundtrip(&d.snapshot());
+    let v = assert_41_roundtrip(&d.snapshot());
     let feature = &v["features"][3];
     assert_eq!(feature["formeln"]["winkel_x"], "2*15");
     assert_eq!(feature["formeln"]["versatz_z"], "7-9");
@@ -763,10 +763,10 @@ fn child_analyses(d: &mut Document, u: FeatureId, k: usize) {
     assert_ne!(id, 0);
 }
 
-/// Jeder Bezug allein, ohne das BKS selbst (etwa verloren nach dem Löschen), braucht Format 40,
+/// Jeder Bezug allein, ohne das BKS selbst (etwa verloren nach dem Löschen), braucht Format 41,
 /// kommt unverändert zurück und wird in einer älteren Datei abgelehnt.
 #[test]
-fn every_reference_needs_40_and_roundtrips() {
+fn every_reference_needs_41_and_roundtrips() {
     let u = FeatureId(99);
     let mut snaps: Vec<Snapshot> = child_users(u).into_iter().map(raw).collect();
     for k in 0..5 {
@@ -775,8 +775,8 @@ fn every_reference_needs_40_and_roundtrips() {
         snaps.push(d.snapshot());
     }
     for snap in snaps {
-        let v = assert_40_roundtrip(&snap);
-        assert_rejected_in_39(v);
+        let v = assert_41_roundtrip(&snap);
+        assert_rejected_in_40(v);
     }
 }
 
@@ -798,7 +798,7 @@ fn the_same_places_without_a_ucs_stay_old() {
     }
 }
 
-fn assert_rejected_in_39(mut v: serde_json::Value) {
+fn assert_rejected_in_40(mut v: serde_json::Value) {
     let expected = tr!(
         "proj-since-format",
         what = tr!("proj-l-ucs"),
@@ -812,12 +812,12 @@ fn assert_rejected_in_39(mut v: serde_json::Value) {
 #[test]
 fn a_ucs_or_its_eyes_in_an_older_file_are_rejected() {
     let (d, u) = with_ucs();
-    assert_rejected_in_39(value(&encode_version(&d.snapshot()).unwrap()));
+    assert_rejected_in_40(value(&encode_version(&d.snapshot()).unwrap()));
     // Nur die Augen.
     let (d, _, _, _) = base();
     let mut v = value(&encode_version(&d.snapshot()).unwrap());
     v["sichtbarkeit"] = serde_json::json!({"bks_teile": [{"bks": u.0, "teil": "x"}]});
-    assert_rejected_in_39(v);
+    assert_rejected_in_40(v);
 }
 
 #[test]
@@ -846,14 +846,14 @@ fn a_lost_included_child_keeps_its_warning() {
             ]),
         )
         .unwrap();
-    assert_40_roundtrip(&d.snapshot());
+    assert_41_roundtrip(&d.snapshot());
     d.delete(u).unwrap();
     assert!(d.feature(u).is_none());
     let before = d.feature(s).unwrap();
     assert_eq!(before.status, FeatureStatus::Ok);
     let warning = before.warning().map(str::to_string);
     assert!(warning.is_some());
-    let v = assert_40_roundtrip(&d.snapshot());
+    let v = assert_41_roundtrip(&d.snapshot());
     let back =
         Document::from_snapshot(decode_version(&v.to_string(), "x.json").unwrap(), 0.1).unwrap();
     let after = back.feature(s).unwrap();
@@ -868,7 +868,7 @@ fn eyes_of_the_children_roundtrip() {
         .add_feature("BKS 2", FeatureKind::Ucs(origin_ucs()))
         .unwrap();
     // Grundzustand: alle Kinder aus, das Feld fehlt.
-    let v = assert_40_roundtrip(&d.snapshot());
+    let v = assert_41_roundtrip(&d.snapshot());
     assert!(v.get("sichtbarkeit").is_none());
 
     // Jedes Kind einzeln und alle zusammen.
@@ -876,7 +876,7 @@ fn eyes_of_the_children_roundtrip() {
         let mut vis = Visibility::default();
         vis.ucs_parts.insert((w, part));
         d.set_visibility(vis);
-        assert_40_roundtrip(&d.snapshot());
+        assert_41_roundtrip(&d.snapshot());
     }
     let mut vis = Visibility {
         ucs_parts: UcsPart::ALL.map(|p| (u, p)).into(),
@@ -884,7 +884,7 @@ fn eyes_of_the_children_roundtrip() {
     };
     vis.ucs_parts.insert((w, UcsPart::Plane(StandardPlane::YZ)));
     d.set_visibility(vis.clone());
-    let v = assert_40_roundtrip(&d.snapshot());
+    let v = assert_41_roundtrip(&d.snapshot());
     let names: Vec<_> = v["sichtbarkeit"]["bks_teile"]
         .as_array()
         .unwrap()
@@ -1069,4 +1069,39 @@ fn non_finite_numbers_and_unknown_profile_curves_are_refused() {
     v["features"][3]["art"]["fang"]["profil"] = 0.into();
     let e = load_err(&v).to_string();
     assert!(e.contains(&tr!("proj-err-profile-field")), "{e}");
+}
+
+/// BKS und benannte Ansicht (Format 40, TP 8 Etappe 2) zusammen: Die höhere Nummer gewinnt, beides
+/// kommt unverändert zurück, der zweite Schreibvorgang ist bytegleich.
+#[test]
+fn a_ucs_with_a_named_view_needs_format_41_and_roundtrips() {
+    let cam = ViewCam {
+        target: DVec3::new(10.5, -2.25, 3.0),
+        distance: 80.0,
+        rotation: planora_math::DQuat::from_axis_angle(DVec3::new(1.0, 2.0, 3.0).normalize(), 0.7),
+        mode: CameraMode::Orthographic,
+    };
+    // Nur die Ansicht: Format 40, das BKS fehlt.
+    let (mut only_view, _, _, _) = base();
+    only_view.create_named_view("Seitlich", cam).unwrap();
+    assert_eq!(required_format(&only_view.snapshot()), 40);
+    let (mut d, u) = with_ucs();
+    d.create_named_view("Seitlich", cam).unwrap();
+    d.set_home_view(Some(HomeView { cam, fit: true })).unwrap();
+    let snap = d.snapshot();
+    let file = assert_41_roundtrip(&snap);
+    assert!(file.get("benannte_ansichten").is_some(), "{file}");
+    let back = decode_version(&encode_version(&snap).unwrap(), "x.json").unwrap();
+    assert!(matches!(
+        back.features.iter().find(|f| f.id == u).map(|f| &f.kind),
+        Some(FeatureKind::Ucs(_))
+    ));
+    let (a, b) = (&snap.views, &back.views);
+    assert_eq!(a.next_id, b.next_id);
+    assert_eq!(a.user.len(), 1);
+    assert_eq!(b.user.len(), 1);
+    assert_eq!(a.user[0].name, b.user[0].name);
+    assert_eq!(a.user[0].cam.target, b.user[0].cam.target);
+    assert_eq!(a.user[0].cam.mode, b.user[0].cam.mode);
+    assert_eq!(a.home.map(|h| h.fit), b.home.map(|h| h.fit));
 }

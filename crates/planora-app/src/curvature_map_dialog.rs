@@ -15,6 +15,7 @@ use crate::inspect_windows::{self, InspectWindow};
 use crate::mass_cache::body_index;
 use crate::state::AppState;
 use crate::theme;
+use crate::view_panes::PaneView;
 use crate::workspace::{DocTab, Workspace};
 use egui::{Rect, Shape, Stroke};
 use planora_drawing::BodyKey;
@@ -201,6 +202,7 @@ impl CurvatureMapDialog {
         let upper_shown = curvature_in_unit(self.def.upper_limit, unit);
         let lower_shown = curvature_in_unit(self.def.lower_limit, unit);
         let (mut upper, mut lower) = (upper_shown, lower_shown);
+        let wireframe = state.active_wireframe();
         Dialog::new(tr!("curvature-title"), DialogSize::Normal)
             .dock_key("curvature_map")
             .id(egui::Id::unique("planora_curvature_map_dialog"))
@@ -208,6 +210,7 @@ impl CurvatureMapDialog {
             .show_with_footer(
                 ctx,
                 |ui| {
+                    crate::inspect_windows::show_wireframe_hint(ui, wireframe);
                     ui.label(egui::RichText::new(tr!("analysis-bodies")).strong());
                     if names.is_empty() {
                         ui.weak(tr!("analysis-pick-bodies"));
@@ -391,8 +394,8 @@ pub fn pick_input(response: &egui::Response, rect: Rect, state: &mut AppState) {
 }
 
 /// Umrisse der Körper im Feld des Befehlsfensters.
-pub fn pick_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
-    inspect_windows::pick_outlines(state, rect, state.curvature_pick.as_ref())
+pub fn pick_outlines(state: &AppState, pv: &PaneView) -> Vec<Shape> {
+    inspect_windows::pick_outlines(state, pv, state.curvature_pick.as_ref())
 }
 
 /// Der Wahlmodus dieses Fensters.

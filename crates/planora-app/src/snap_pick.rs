@@ -335,7 +335,7 @@ fn hovered(state: &AppState, pointer: Vec2, viewport: Vec2) -> Option<(Target, A
             Pick::Ucs(id) => state
                 .document
                 .ucs_frame(id)
-                .and_then(|f| state.camera.project(f.origin.as_vec3(), viewport))
+                .and_then(|f| state.camera().project(f.origin.as_vec3(), viewport))
                 .is_some_and(|c| c.distance(pointer) <= PICK_VERTEX_PX),
             _ => true,
         };
@@ -361,7 +361,7 @@ fn hovered(state: &AppState, pointer: Vec2, viewport: Vec2) -> Option<(Target, A
 fn nearest(state: &AppState, pointer: Vec2, viewport: Vec2, hits: &[SnapHit]) -> Option<SnapHit> {
     hits.iter()
         .filter_map(|h| {
-            let s = state.camera.project(h.pos.as_vec3(), viewport)?;
+            let s = state.camera().project(h.pos.as_vec3(), viewport)?;
             Some((h, s.distance(pointer)))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))

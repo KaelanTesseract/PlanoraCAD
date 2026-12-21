@@ -9,7 +9,10 @@
 //! drehen“ mit gehaltener Maustaste und mindestens [`DRAG_MIN`] Pixel Ziehen, „Ansicht zoomen“
 //! mit dem Rad, jeweils mit den gehaltenen Umschalttasten. Ein bloßer Klick zählt nicht (so
 //! bleibt „Abbrechen“ anklickbar). Nur die Gesten, die die Ansichten auch auswerten, werden
-//! angenommen (Ziehen schwenkt und dreht, das Rad zoomt).
+//! angenommen (Ziehen schwenkt und dreht, das Rad zoomt). Die Ansichtsbefehle (Einpassen, Start,
+//! Kameraart, Stil; [`Action::accepts_double_click`]) nehmen neben einer Taste auch einen
+//! Doppelklick mit der mittleren Taste (die linke wählt, die rechte öffnet Menüs); ein
+//! einzelner Klick und ein Zug zählen dort nicht.
 //!
 //! **Sperre.** Solange erfasst wird, meldet [`is_capturing`] das über die Daten des egui-Kontexts;
 //! [`crate::viewport::typing`] (die Sperre des Verteilers und der Tasten der Ansichten) und die
@@ -77,6 +80,10 @@ pub fn press_key() -> String {
 pub fn drag_now() -> String {
     tr!("keys-drag-now")
 }
+/// Wie [`press_key()`] für die Ansichtsbefehle, die auch einen Doppelklick nehmen.
+pub fn press_key_or_double_click() -> String {
+    tr!("keys-press-key-or-double-click")
+}
 /// Wie [`press_key()`] für „Ansicht zoomen“.
 pub fn wheel_now() -> String {
     tr!("keys-wheel-now")
@@ -96,6 +103,10 @@ pub fn nothing_found() -> String {
 }
 pub fn notes_heading() -> String {
     tr!("keys-notes-heading")
+}
+/// Schalter für die Zoomrichtung des Mausrads (Name wie in Fusion).
+pub fn zoom_reversed_label() -> String {
+    tr!("keys-zoom-reversed")
 }
 /// Warnung, wenn die Belegung gilt, aber nicht gespeichert werden konnte.
 pub fn keys_not_saved() -> String {
@@ -224,6 +235,9 @@ pub struct CaptureState {
     /// Die zuletzt erfasste Taste ist noch gedrückt: bis zum Loslassen gesperrt, ihre
     /// Wiederholungen werden verbraucht.
     held_key: Option<egui::Key>,
+    /// Die erfasste Taste war Umschalt+Ziffer: Lässt man Umschalt zuerst los, meldet egui das
+    /// Loslassen des Zeichens nie; dann endet die Sperre mit Umschalt.
+    held_with_shift: bool,
     /// Durchgang, dessen Ereignisse [`capture_input`] schon gelesen hat (nur einmal je Durchgang).
     read_pass: Option<u64>,
     /// Erkennt „Umschalttaste allein“ beim Erfassen (Fusions Alt für die Triade).
@@ -279,6 +293,29 @@ enum Caught {
     /// Esc.
     Cancel,
     Bound(Binding),
+    /// Eine Taste: die Belegung (bei Umschalt+Ziffer mit der Ziffer) und die von egui gemeldete
+    /// Taste.
+    Key(KeyChord, egui::Key),
+}
+
+/// Hält die erfasste Taste bis zum Loslassen gesperrt und liefert ihre Belegung. Gehört das
+/// gemeldete Zeichen schon jemandem (eine alte Belegung „Umschalt+/“ auf der deutschen 7), bleibt
+/// es dabei: Dann meldet sich die Doppelbelegung wie sonst.
+fn key_binding(
+    km: &Keymap,
+    state: &mut CaptureState,
+    who: &Target,
+    c: KeyChord,
+    raw: egui::Key,
+) -> Binding {
+    state.held_key = Some(raw);
+    state.held_with_shift = raw != c.key;
+    let reported = Binding::Key(KeyChord { key: raw, ..c });
+    if raw != c.key && km.conflict_target(who, &reported).is_some() {
+        reported
+    } else {
+        Binding::Key(c)
+    }
 }
 
 /// Liest die Ereignisse dieses Bilds, solange erfasst wird, und übernimmt eine erfasste Belegung.
@@ -303,10 +340,11 @@ pub fn capture_input(
         let down = ctx.input_mut(|i| {
             i.events
                 .retain(|e| !matches!(e, egui::Event::Key { key, .. } if *key == k));
-            i.keys_down.contains(&k)
+            i.keys_down.contains(&k) && (i.modifiers.shift || !state.held_with_shift)
         });
         if !down {
             state.held_key = None;
+            state.held_with_shift = false;
         }
     }
     if locked {
@@ -334,10 +372,23 @@ pub fn capture_input(
             }
             Some(Caught::Bound(b)) => {
                 match b {
-                    Binding::Mouse(Gesture::Drag { .. }) => state.hold_until_release = true,
-                    Binding::Key(c) => state.held_key = Some(c.key),
-                    Binding::Mouse(Gesture::Wheel { .. }) | Binding::Modifier(_) => {}
+                    // Ziehen: gesperrt bis zum Loslassen. Den Doppelklick meldet egui erst beim
+                    // Loslassen; die Sperre gilt dann noch für den Rest dieses Bilds (das nächste
+                    // hebt sie auf, weil keine Taste mehr gedrückt ist). Die Ansicht sah ihn vorher
+                    // im Bild schon gesperrt (Erfassen lief), danach über diese Sperre: Sie führt
+                    // den erfassten Doppelklick also nie zusätzlich aus.
+                    Binding::Mouse(Gesture::Drag { .. } | Gesture::DoubleClick { .. }) => {
+                        state.hold_until_release = true
+                    }
+                    Binding::Key(_)
+                    | Binding::Mouse(Gesture::Wheel { .. })
+                    | Binding::Modifier(_) => {}
                 }
+                state.drag_start = None;
+                take(ws, state, a, index, b);
+            }
+            Some(Caught::Key(c, raw)) => {
+                let b = key_binding(&ws.keymap, state, &Target::Builtin(a), c, raw);
                 state.drag_start = None;
                 take(ws, state, a, index, b);
             }
@@ -352,14 +403,13 @@ pub fn capture_input(
                 state.drag_start = None;
                 state.held_key = Some(egui::Key::Escape);
             }
-            Some(Caught::Bound(b)) => {
-                if let Binding::Key(c) = b {
-                    state.held_key = Some(c.key);
-                }
+            Some(Caught::Key(c, raw)) => {
+                let b = key_binding(&ws.keymap, state, &Target::Plugin(id.clone()), c, raw);
                 state.drag_start = None;
                 take_plugin(ws, state, &id, index, b);
             }
-            None => {}
+            // Gesten und Umschalttasten allein liefert `catch` hier nicht.
+            Some(Caught::Bound(_)) | None => {}
         }
     }
     publish(ctx, state);
@@ -386,6 +436,17 @@ fn catch(
     let zoom = a == Some(Action::ViewZoom);
     let held = i.modifiers;
     let mut caught = None;
+    // Doppelklick (nur Ansichtsbefehle): egui meldet ihn beim zweiten Loslassen.
+    if a.is_some_and(Action::accepts_double_click)
+        && i.pointer.button_double_clicked(egui::PointerButton::Middle)
+    {
+        caught = Some(Caught::Bound(Binding::Mouse(Gesture::DoubleClick {
+            button: MouseButton::Middle,
+            ctrl: held.ctrl || held.command,
+            shift: held.shift,
+            alt: held.alt,
+        })));
+    }
     // Strg+C/X/V sind für egui `Copy`/`Cut`/`Paste`; hier zählen sie als die Tasten (Skizzen 11b).
     super::clipboard_keys::clipboard_events_as_keys_with(
         &mut i.events,
@@ -405,16 +466,18 @@ fn catch(
             } => caught = Some(Caught::Cancel),
             egui::Event::Key {
                 key,
+                physical_key,
                 pressed: true,
                 modifiers,
                 ..
             } if !mouse && !text::is_modifier_key(*key) => {
-                caught = Some(Caught::Bound(Binding::Key(KeyChord {
-                    key: *key,
+                let chord = KeyChord {
+                    key: text::digit_key(*key, *physical_key, modifiers.shift),
                     ctrl: modifiers.ctrl || modifiers.command,
                     shift: modifiers.shift,
                     alt: modifiers.alt,
-                })));
+                };
+                caught = Some(Caught::Key(chord, *key));
             }
             egui::Event::PointerButton {
                 button,
@@ -608,6 +671,16 @@ pub fn show(ui: &mut egui::Ui, ws: &mut Workspace, state: &mut CaptureState) {
             .clicked()
         {
             click = Some(Click::ResetAll);
+        }
+        // Zoomrichtung des Mausrads (wie die Einstellung in Fusion).
+        let mut reversed = ws.zoom_reversed();
+        if ui
+            .checkbox(&mut reversed, zoom_reversed_label())
+            .on_hover_text(tr!("keys-zoom-reversed-hint"))
+            .changed()
+            && !ws.set_zoom_reversed(reversed)
+        {
+            state.message = Some(RootMessage::Warning(Note::KeysNotSaved));
         }
     });
     ui.label(egui::RichText::new(help()).color(muted));
@@ -837,6 +910,7 @@ fn capture_prompt(a: Action) -> String {
     match a {
         Action::ViewZoom => wheel_now(),
         a if is_mouse_action(a) => drag_now(),
+        a if a.accepts_double_click() => press_key_or_double_click(),
         _ => press_key(),
     }
 }

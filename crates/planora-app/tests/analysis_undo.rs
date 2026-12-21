@@ -103,13 +103,13 @@ impl App {
         };
         a.settle(3);
         let s = a.state();
-        s.camera = OrbitCamera {
-            target: glam::Vec3::new(5.0, 5.0, 5.0),
-            distance: 80.0,
-            pitch: 1.0,
-            ..OrbitCamera::default()
-        };
-        s.camera.set_viewport(SCREEN.width(), SCREEN.height());
+        *s.camera_mut() = OrbitCamera::from_yaw_pitch(
+            glam::Vec3::new(5.0, 5.0, 5.0),
+            80.0,
+            OrbitCamera::DEFAULT_YAW,
+            1.0,
+        );
+        s.camera_mut().set_viewport(SCREEN.width(), SCREEN.height());
         s.fit_pending = false;
         a.settle(2);
         a
@@ -456,7 +456,7 @@ fn undo_with_new_analysis_window_keeps_inputs_and_preview_follows() {
     a.tab().zebra_dialog.as_mut().unwrap().set_repetitions(7);
     a.settle(3);
     assert_eq!(
-        zebra::draw(a.st(), &a.st().camera).unwrap().data.bodies,
+        zebra::draw(a.st(), a.st().camera()).unwrap().data.bodies,
         vec![0, 1]
     );
 
@@ -467,7 +467,7 @@ fn undo_with_new_analysis_window_keeps_inputs_and_preview_follows() {
     assert_eq!(d.def.repetitions, 7, "inputs kept");
     assert_eq!(d.def.bodies, keys, "the field keeps both entries");
     // Die Vorschau ist neu gebaut: nur noch der Würfel, mit seinem Stand im Dokument.
-    let draw = zebra::draw(a.st(), &a.st().camera).expect("preview drawn");
+    let draw = zebra::draw(a.st(), a.st().camera()).expect("preview drawn");
     assert_eq!(draw.data.bodies, vec![0]);
     let (lo, hi) = a.st().bodies[0].bounds;
     for v in &draw.data.vertices {

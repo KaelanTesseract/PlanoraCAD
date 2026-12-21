@@ -17,6 +17,7 @@ use crate::mass_cache::body_index;
 use crate::min_radius_cache::{self, RadiusStatus};
 use crate::state::AppState;
 use crate::theme;
+use crate::view_panes::PaneView;
 use crate::workspace::{DocTab, Workspace};
 use egui::{Rect, Shape, Stroke};
 use planora_drawing::BodyKey;
@@ -170,6 +171,7 @@ impl MinRadiusDialog {
         let tool_shown = length_in_unit(self.def.tool_radius_mm, unit);
         let min_shown = length_in_unit(self.def.min_radius_mm, unit);
         let (mut tool, mut min) = (tool_shown, min_shown);
+        let wireframe = state.active_wireframe();
         Dialog::new(tr!("min-radius-title"), DialogSize::Normal)
             .dock_key("min_radius")
             .id(egui::Id::unique("planora_min_radius_dialog"))
@@ -177,6 +179,7 @@ impl MinRadiusDialog {
             .show_with_footer(
                 ctx,
                 |ui| {
+                    crate::inspect_windows::show_wireframe_hint(ui, wireframe);
                     ui.label(egui::RichText::new(tr!("analysis-bodies")).strong());
                     if names.is_empty() {
                         ui.weak(tr!("analysis-pick-bodies"));
@@ -328,8 +331,8 @@ pub fn pick_input(response: &egui::Response, rect: Rect, state: &mut AppState) {
 }
 
 /// Umrisse der Körper im Feld des Befehlsfensters.
-pub fn pick_outlines(state: &AppState, rect: Rect) -> Vec<Shape> {
-    inspect_windows::pick_outlines(state, rect, state.min_radius_pick.as_ref())
+pub fn pick_outlines(state: &AppState, pv: &PaneView) -> Vec<Shape> {
+    inspect_windows::pick_outlines(state, pv, state.min_radius_pick.as_ref())
 }
 
 /// Der Wahlmodus dieses Fensters.

@@ -15,6 +15,7 @@
 use crate::dialog::{Dialog, DialogSize};
 use crate::state::AppState;
 use crate::theme;
+use crate::view_panes::PaneView;
 use crate::workspace::Workspace;
 use egui::{Pos2, Rect, Sense, Shape, Stroke, pos2, vec2};
 use planora_drawing::BodyKey;
@@ -751,8 +752,10 @@ pub fn assign_to_body(state: &mut AppState, body: usize, m: &Material) {
 }
 
 /// Eingabe der Ansicht, während ein Material gezogen wird: der Körper unter dem Zeiger wird
-/// hervorgehoben, Loslassen weist zu.
-pub fn view_drop(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mut AppState) {
+/// hervorgehoben, Loslassen weist zu. `response` und `pv` gehören zum Ansichtsfenster unter dem
+/// Zeiger (Spec §5.8), das dafür nicht aktiv sein muss.
+pub fn view_drop(ui: &egui::Ui, response: &egui::Response, pv: &PaneView, state: &mut AppState) {
+    let rect = pv.rect;
     let Some(drag) = state.material_drag.clone() else {
         return;
     };
@@ -762,7 +765,7 @@ pub fn view_drop(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &m
     let hit = pos.and_then(|p| {
         let cursor = glam::Vec2::new(p.x - rect.left(), p.y - rect.top());
         let viewport = glam::Vec2::new(rect.width(), rect.height());
-        match state.view_click_at(cursor, viewport)? {
+        match state.view_click_at_in(&pv.camera, cursor, viewport)? {
             crate::plane_dialog::PlaneClick::View(pick) => pick_body(pick).map(|b| (pick, b)),
             crate::plane_dialog::PlaneClick::Standard(_) => None,
         }
@@ -797,17 +800,17 @@ fn pick_body(p: planora_render::Pick) -> Option<usize> {
 /// Umriss des Körpers unter dem Zeiger beim Ziehen (obenauf, in der Farbe der Hervorhebung),
 /// nur bei Netzkörpern: Körper mit Flächen leuchten ganz über die Szene
 /// ([`AppState::scene_marks`], Z-10b-3).
-pub fn drop_outline(state: &AppState, rect: Rect) -> Vec<Shape> {
+pub fn drop_outline(state: &AppState, pv: &PaneView) -> Vec<Shape> {
     let Some(b) = state.material_drop.filter(|&b| !state.body_has_faces(b)) else {
         return Vec::new();
     };
-    body_outline(state, rect, b, Stroke::new(2.0, theme::accent(state.dark)))
+    body_outline(state, pv, b, Stroke::new(2.0, theme::accent(state.dark)))
 }
 
 /// Umrisse der Netzkörper einer Mehrfachauswahl (R4); Körper mit Flächen färbt die Szene ganz
 /// ([`AppState::scene_marks`], Z-10b-3). Ein einzelner gewählter Körper zeigt seine gewählte
 /// Fläche wie bisher.
-pub fn selection_outline(state: &AppState, rect: Rect) -> Vec<Shape> {
+pub fn selection_outline(state: &AppState, pv: &PaneView) -> Vec<Shape> {
     let sel = state.body_selection();
     if sel.len() < 2 {
         return Vec::new();
@@ -815,15 +818,20 @@ pub fn selection_outline(state: &AppState, rect: Rect) -> Vec<Shape> {
     let stroke = Stroke::new(1.5, theme::accent(state.dark));
     sel.into_iter()
         .filter(|&b| !state.is_body_hidden(b) && !state.body_has_faces(b))
-        .flat_map(|b| body_outline(state, rect, b, stroke))
+        .flat_map(|b| body_outline(state, pv, b, stroke))
         .collect()
 }
 
 /// Kantenzug des Körpers `b` als Linien im Bildrechteck `rect`.
-pub(crate) fn body_outline(state: &AppState, rect: Rect, b: usize, stroke: Stroke) -> Vec<Shape> {
+pub(crate) fn body_outline(
+    state: &AppState,
+    pv: &PaneView,
+    b: usize,
+    stroke: Stroke,
+) -> Vec<Shape> {
     target_outline(
         state,
-        rect,
+        pv,
         &crate::measure_target::MeasureTarget::Body(b),
         stroke,
     )
@@ -832,10 +840,11 @@ pub(crate) fn body_outline(state: &AppState, rect: Rect, b: usize, stroke: Strok
 /// Umriss des Ziels `target` (Körper, Fläche, Kante) als Linien im Bildrechteck `rect`.
 pub(crate) fn target_outline(
     state: &AppState,
-    rect: Rect,
+    pv: &PaneView,
     target: &crate::measure_target::MeasureTarget,
     stroke: Stroke,
 ) -> Vec<Shape> {
+    let rect = pv.rect;
     let view = glam::Vec2::new(rect.width(), rect.height());
     let paths = crate::measure_overlay::target_paths(state, target);
     paths
@@ -844,8 +853,7 @@ pub(crate) fn target_outline(
             let pts: Vec<Pos2> = path
                 .iter()
                 .map(|p| {
-                    state
-                        .camera
+                    pv.camera
                         .project(glam::Vec3::new(p.x as f32, p.y as f32, p.z as f32), view)
                         .map(|v| pos2(rect.left() + v.x, rect.top() + v.y))
                 })
