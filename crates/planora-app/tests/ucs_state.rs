@@ -754,3 +754,31 @@ fn only_child_planes_offer_create_sketch() {
     };
     assert_eq!(sf.plane, SketchPlane::OnUcs(id, StandardPlane::XZ));
 }
+
+/// TP 8 E2 bringt die Parallelprojektion (Vorgabe): Auch dort liegt das Dreibein um den
+/// Tiefenversatz des BKS vor seinem Ursprung (linear, wie die Konstruktionspunkte), nicht nur um
+/// den gewöhnlicher Linien, sonst verschwänden Pfeile, die in einen Körper zeigen. Die Pfeile
+/// bleiben wählbar.
+#[test]
+fn in_parallel_projection_the_triad_keeps_its_lift_and_its_arrows_pick() {
+    for behind_eye in [false, true] {
+        let (mut s, id) = state_with_ucs();
+        common::make_ortho(s.camera_mut(), behind_eye);
+        let view = planora_app::viewport::stroke_view(s.camera(), SCREEN, 1.0);
+        let clip = view.view_proj * Vec3::ZERO.extend(1.0);
+        let at = clip.z / clip.w;
+        let lift = planora_render::ortho_stroke_bias(s.camera(), 0.1).unwrap();
+        let v = ucs_strokes(&s, SCREEN);
+        assert!(!v.is_empty());
+        // Die Linien beginnen im Ursprung: Dort liegen ihre ersten Ecken.
+        assert!(
+            v.iter().any(|v| (v.ndc[2] - (at - lift)).abs() <= 1e-5),
+            "hinter dem Auge {behind_eye}: keine Ecke in Tiefe {}",
+            at - lift
+        );
+        for t in tips(&s, id) {
+            let c = screen(&s, Vec3::ZERO);
+            assert_eq!(s.pick(c.lerp(t, 0.7), VIEW), Some(Pick::Ucs(id)));
+        }
+    }
+}

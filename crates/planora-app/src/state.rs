@@ -4436,7 +4436,8 @@ impl AppState {
     }
 
     /// Der vorderste Pfeil der Dreibeine `ucs` ([`AppState::ucs_markers`]) unter dem Zeiger und
-    /// die Strahllänge bis dorthin, um [`UCS_DEPTH_BIAS`] näher, wie er gezeichnet wird. Bei
+    /// die Strahllänge bis dorthin, um [`UCS_DEPTH_BIAS`] näher, wie er gezeichnet wird (als
+    /// Bruchteil des Abstands vom Auge, [`OrbitCamera::eye_depth`], auch parallel). Bei
     /// verdecktem Ursprung ist das Dreibein nicht gezeichnet und zählt nicht.
     fn nearest_arrow_hit(
         &self,
@@ -4445,7 +4446,6 @@ impl AppState {
         viewport: Vec2,
         ucs: &[(FeatureId, Frame, bool)],
     ) -> Option<(Pick, f64)> {
-        let lift = 1.0 - f64::from(UCS_DEPTH_BIAS);
         ucs.iter()
             .filter_map(|(id, frame, _)| {
                 let tips = self.ucs_arrow_tips(cam, frame, viewport)?;
@@ -4456,8 +4456,9 @@ impl AppState {
                     .line_hits(cam, cursor, viewport, arrows)
                     .min_by(|x, y| x.1.total_cmp(&y.1))?;
                 // Der Strahl gegen die Körper ist teuer: erst nach dem Treffer.
+                let lift = f64::from(UCS_DEPTH_BIAS) * cam.eye_depth(hit.1).abs();
                 self.point_unoccluded(cam, frame.origin, viewport)
-                    .then_some((hit.0, hit.1 * lift))
+                    .then_some((hit.0, hit.1 - lift))
             })
             .min_by(|x, y| x.1.total_cmp(&y.1))
     }

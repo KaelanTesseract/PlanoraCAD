@@ -1510,8 +1510,10 @@ pub fn construction_point_strokes(
     let markers = markers
         .filter(|(p, _)| state.point_unoccluded(cam, *p, viewport))
         .map(|(p, lit)| (p, lit, &lifted));
+    // Parallel derselbe Bruchteil des Abstands, linear (TP 8 E2).
     let on_top = StrokeView {
         depth_bias: SNAP_DEPTH_BIAS,
+        ortho_bias: planora_render::ortho_stroke_bias(cam, SNAP_DEPTH_BIAS),
         ..*view
     };
     let snap = active_snap(state);
@@ -1582,8 +1584,10 @@ pub fn ucs_strokes(
     }
     let col = colors(state.dark);
     let viewport = view.size_px / view.pixels_per_point;
+    // Parallel derselbe Bruchteil des Abstands, linear (TP 8 E2).
     let lifted = StrokeView {
         depth_bias: crate::state::UCS_DEPTH_BIAS,
+        ortho_bias: planora_render::ortho_stroke_bias(cam, crate::state::UCS_DEPTH_BIAS),
         ..*view
     };
     let eye = cam.eye().as_dvec3();
