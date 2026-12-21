@@ -246,6 +246,30 @@ Testkörper wie in Abschnitt 6.1: **Quader** von (0,0,0) bis (40,30,20); **Zylin
 | P14 | Kante und Ebene, parallel | Kante (0,0,0)–(40,0,0), Ebene y=10 | kein Schnitt: Fehler erwartet | nicht messbar |
 | P15 | Entlang Pfad | Pfad aus 6.1 (L1 (0,0,0)→(30,40,0), L2 (30,40,0)→(60,40,0), Länge 80) | Annahme nach der Ebene „Entlang Pfad“: proportional 0,5 → Kettenlänge 40 liegt noch auf L1 (L1 ist 50 lang) = (24, 32, 0), der Knick (30, 40, 0) liegt bei 50; absolut 100 → (80, 40, 0) | nicht messbar (keine API) |
 
+### E2.5 Nachmessung (2026-12-21, Fusion-API, neues ungespeichertes Dokument)
+
+Gemessen mit `constructionPoints.createInput()` an Quader 40×30×20 im Ursprung, Zylinder r 10 h 30 um (80, 0), Skizzenpunkt (10, 10, 0), Kugel r 10 um (150, 0, 50), Torus (Achse x = 150, Rohrmitte x = 170, Rohr r 5):
+
+| Fall | Fusion | PlanoraCAD |
+|---|---|---|
+| P1 | (40, 30, 20) | gleich |
+| P2 | (10, 10, 0) | gleich |
+| P3 | (40, 30, 20) | gleich |
+| P4 | (0, 0, 0) | gleich |
+| P5 windschief | Fehler „Linien schneiden sich nicht“ | Fehler, gleich |
+| P6 | (40, 30, 20) | gleich |
+| P7 | (0, 0, 0) | gleich |
+| P8 | (80, 0, 30) | gleich |
+| P9 | (80, 0, 0) | gleich |
+| P10 | (80, 0, 0) | gleich |
+| P11 Kugel | (150, 0, 50) = Kugelmitte | gleich |
+| P11 Torus | (150, 0, 50) = Mitte auf der Achse | gleich |
+| P12 | (20, 0, 0) | gleich |
+| P13 außerhalb | (60, 0, 0): Fusion verlängert die Kante | gleich (unendliche Gerade) |
+| P14 parallel | Fehler „ausgewählte Fläche und Linie sind parallel“ | Fehler, gleich |
+
+Damit sind die Entscheidungen 2 und 3 aus E2.4 bestätigt. P15 (Entlang Pfad) hat keine API und bleibt für den Abgleich von Hand offen. Ebenfalls nicht über die API messbar: Wer an gleicher Stelle gewinnt, Konstruktionspunkt oder Körperecke (PlanoraCAD wählt seit dem Handtest 2026-12-21 den Punkt).
+
 ### E2.4 Entscheidungen für spätere Tasks (aus der Hilfe, mit Vorbehalt)
 
 1. **`setByPoint` nimmt nur Ecke, Skizzenpunkt und Konstruktionspunkt.** E2 baut diese drei. Die Fangpunkte (Kanten- und Flächenmitten) gehören zum UCS und kommen in E3; Spec 6 und `offene-punkte.md` sind angepasst. Wenn eine spätere Messung zeigt, dass die Oberfläche (nicht die API) mehr annimmt, wird das nachgezogen.
