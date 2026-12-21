@@ -635,6 +635,14 @@ impl Action {
         })
     }
 
+    /// Lässt die Aktion ein laufendes Navigationswerkzeug stehen? Ja für Ansichtsbefehle (ein
+    /// anderes Navigationswerkzeug ersetzt es beim Start) und die Mausgesten Schwenken, Drehen,
+    /// Zoomen; jeder andere Befehl beendet es wie in Fusion.
+    pub fn keeps_nav_tool(self) -> bool {
+        self.view_command().is_some()
+            || matches!(self, Action::ViewPan | Action::ViewOrbit | Action::ViewZoom)
+    }
+
     /// Stelle in [`Action::ALL`] (die Varianten stehen dort in Tabellenreihenfolge).
     pub(super) fn index(self) -> usize {
         self as usize

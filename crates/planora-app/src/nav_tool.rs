@@ -1,6 +1,7 @@
 //! Navigationswerkzeuge der 3D-Ansicht (TP 8 E2, Spec §5.4): Orbit, Schwenken und Zoom mit der
 //! linken Maustaste sowie der Drehpunkt („Um Punkt drehen“). Ansichtszustand der Sitzung: weder
-//! „geändert“ noch im Rückgängig-Verlauf, nicht im Dokument. Ein offener Befehl bleibt offen.
+//! „geändert“ noch im Rückgängig-Verlauf, nicht im Dokument. Ein offener Befehl bleibt offen;
+//! startet aber ein anderer Befehl, endet das Werkzeug wie in Fusion ([`CommandMark`]).
 
 use crate::state::AppState;
 use egui::{Pos2, Rect};
@@ -44,6 +45,39 @@ pub enum LookTarget {
     Sketch(planora_feature::FeatureId),
 }
 
+/// Was an Befehlen gerade läuft: Fenster, Wahlmodi, offene Skizze und ihr Werkzeug. Startet
+/// etwas Neues (ein Fenster geht auf, ein anderer Wahlmodus, eine Skizze öffnet, wechselt oder
+/// endet, ein anderes Skizzenwerkzeug), endet ein Navigationswerkzeug wie in Fusion
+/// ([`AppState::watch_nav_tool`]). So fängt eine Stelle alle Wege, auf denen ein Befehl beginnt
+/// (Taste, Menü, Leiste, Browser), auch die ohne [`crate::commands::run_action`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CommandMark {
+    /// Ist ein Erzeugen- oder Bearbeiten-Fenster oder eine Rückfrage offen
+    /// ([`crate::workspace::DocTab::dialog_open`])?
+    dialog: bool,
+    /// Art des laufenden Wahlmodus ohne Fenster.
+    pick: Option<std::mem::Discriminant<crate::state::PendingPick>>,
+    /// Läuft eine andere Wahl in der Ansicht (Profil, Ebene, Kalibrieren, Kanten)?
+    other_pick: bool,
+    /// Die offene Skizze.
+    sketch: Option<planora_feature::FeatureId>,
+    /// Das Werkzeug der offenen Skizze.
+    sketch_tool: Option<std::mem::Discriminant<crate::sketch_state::Tool>>,
+}
+
+impl CommandMark {
+    /// Hat gegenüber `before` ein Befehl begonnen? Was nur endet (ein Fenster schließt, ein
+    /// Wahlmodus ist fertig), zählt nicht; eine Skizze, die endet, schon (Skizze beenden ist ein
+    /// Befehl).
+    fn started_since(self, before: CommandMark) -> bool {
+        (self.dialog && !before.dialog)
+            || (self.pick.is_some() && self.pick != before.pick)
+            || (self.other_pick && !before.other_pick)
+            || self.sketch != before.sketch
+            || (self.sketch_tool.is_some() && self.sketch_tool != before.sketch_tool)
+    }
+}
+
 /// Art des Orbits (Spec §5.4).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OrbitKind {
@@ -61,6 +95,11 @@ impl AppState {
     /// `look_at_sketch`); sonst wartet das Werkzeug auf einen Klick.
     pub fn start_nav_tool(&mut self, tool: NavTool) {
         self.window_zoom_drag = None;
+        // Der Stand der Befehle wird beim nächsten Abgleich neu gemerkt: Was davor begann, bleibt.
+        self.nav_mark = None;
+        if matches!(tool, NavTool::Zoom | NavTool::WindowZoom) {
+            self.zoom_tool = tool;
+        }
         if tool == NavTool::LookAt {
             if self.sketch_session.is_some() {
                 self.nav_tool = None;
@@ -80,6 +119,39 @@ impl AppState {
     pub fn end_nav_tool(&mut self) {
         self.nav_tool = None;
         self.window_zoom_drag = None;
+        self.nav_mark = None;
+    }
+
+    /// Der Stand der Befehle dieses Tabs; `dialog`: ist ein Fenster des Tabs offen
+    /// ([`crate::workspace::DocTab::dialog_open`])?
+    pub fn command_mark(&self, dialog: bool) -> CommandMark {
+        CommandMark {
+            dialog,
+            pick: self.pending_pick.as_ref().map(std::mem::discriminant),
+            other_pick: self.profile_pick.is_some()
+                || self.plane_pick.is_some()
+                || self.calibrate.is_some()
+                || self.edge_picking,
+            sketch: self.sketch_session.as_ref().map(|se| se.sketch),
+            sketch_tool: self
+                .sketch_session
+                .as_ref()
+                .map(|se| std::mem::discriminant(&se.tool)),
+        }
+    }
+
+    /// Beendet das Navigationswerkzeug, sobald seit dem letzten Abgleich ein anderer Befehl
+    /// begonnen hat ([`CommandMark`]); sonst merkt es sich den Stand. Je Bild vor der Ansicht
+    /// ([`crate::workspace::DocTab::watch_nav_tool`]).
+    pub fn watch_nav_tool(&mut self, dialog: bool) {
+        if self.nav_tool.is_none() {
+            return;
+        }
+        let now = self.command_mark(dialog);
+        match self.nav_mark {
+            Some(before) if now.started_since(before) => self.end_nav_tool(),
+            _ => self.nav_mark = Some(now),
+        }
     }
 
     /// Das Ziel von „Blick auf“ aus der Auswahl: ebene Fläche, Konstruktions- oder Grundebene,

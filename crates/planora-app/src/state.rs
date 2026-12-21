@@ -322,6 +322,13 @@ pub struct AppState {
     pub window_zoom_drag: Option<(glam::Vec2, glam::Vec2)>,
     /// Art des Orbits für Orbit-Werkzeug und Umschalt+Mitte (zuletzt gewählte Art).
     pub orbit_kind: crate::nav_tool::OrbitKind,
+    /// Zuletzt gewähltes Zoom-Werkzeug ([`NavTool::Zoom`](crate::nav_tool::NavTool::Zoom) oder
+    /// [`NavTool::WindowZoom`](crate::nav_tool::NavTool::WindowZoom)), gleich ob über Leiste,
+    /// Menü oder Taste: Der Zoom-Knopf der Leiste zeigt und startet es. Ansichtszustand.
+    pub zoom_tool: crate::nav_tool::NavTool,
+    /// Stand der Befehle beim letzten Abgleich, solange ein Navigationswerkzeug läuft
+    /// ([`AppState::watch_nav_tool`]); `None`: beim nächsten Abgleich neu merken.
+    pub(crate) nav_mark: Option<crate::nav_tool::CommandMark>,
     pub scene: Arc<SceneData>,
     pub scene_version: u64,
     /// Stand der Aussehens-Daten, aus dem `scene` gebaut ist; weicht das Dokument ab (Zuweisen,
@@ -1571,6 +1578,8 @@ impl AppState {
             nav_tool: None,
             window_zoom_drag: None,
             orbit_kind: crate::nav_tool::OrbitKind::default(),
+            zoom_tool: crate::nav_tool::NavTool::Zoom,
+            nav_mark: None,
             scene: Arc::new(SceneData::default()),
             scene_version: 0,
             scene_look: SceneLook::default(),

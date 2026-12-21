@@ -47,6 +47,10 @@ const LABEL_MIN_SIZE: f32 = 9.0;
 const LABEL_MAX_SIZE: f32 = 20.0;
 /// Bewegung in Bildpunkten, ab der ein Zug auf dem Würfel die Ansicht dreht (darunter ein Klick).
 const CUBE_DRAG_THRESHOLD: f32 = 4.0;
+
+/// Mausgesten der Tastenbelegung, die Ansicht und Würfel als Ziehen auswerten (Schwenken,
+/// Drehen); das Zoomen läuft über das Rad.
+const NAV_DRAGS: &[Action] = &[Action::ViewPan, Action::ViewOrbit];
 /// Abweichung in Grad, bis zu der eine Blickrichtung als Ansicht eines Bereichs gilt.
 pub(crate) const REGION_TOLERANCE_DEG: f32 = 2.0;
 
@@ -1003,8 +1007,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
 ///
 /// Mit vier Fenstern (Spec §5.8) teilt sich die Fläche 2×2; jedes Fenster zeichnet mit seiner
 /// Kamera und hat Würfel und Home-Knopf in seiner Schnittmenge mit `free`. Ein Druck oder das Rad
-/// in einem Fenster macht es aktiv; Navigation, Klicks, Dialoge, Griffe und Skizze rechnen im
-/// aktiven, der Hover der normalen Auswahl im Fenster unter dem Zeiger.
+/// in einem Fenster macht es aktiv; Navigation, Klicks, Dialoge (auch ihr Hover), Griffe und
+/// Skizze rechnen im aktiven. Nur der Hover der normalen Auswahl (über einem anderen Fenster mit
+/// dessen Kamera, `select_click_at_in`) und das Ziel eines gezogenen Materials oder
+/// Erscheinungsbilds gelten im Fenster unter dem Zeiger.
 pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     // Kameraart je Fenster in die Projektion übersetzen, vor Eingabe und Zeichnen.
     let frame = state.cube_frame();
@@ -1046,14 +1052,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     let free = pane_free(area, free);
     // Ansichtsfenster (Spec §5.8): ein Rechteck je Fenster (2×2 mit Trennlinien) und dessen
     // Schnittmenge mit dem freien Rechteck für Bildmitte, Einpassen, Würfel und Home-Knopf.
-    let rects = crate::view_panes::pane_rects(area, count);
-    let frees: Vec<Option<Rect>> = rects.iter().map(|r| pane_free(*r, free)).collect();
-    for (pane, r) in state.panes_mut().panes_mut().iter_mut().zip(&rects) {
-        pane.rect = *r;
-    }
-    for (i, pane) in state.panes_mut().panes_mut().iter_mut().enumerate() {
-        fit_pane_camera(&mut pane.camera, pane.rect, frees.get(i).copied().flatten());
-    }
+    let (rects, frees) = layout_panes(state, area, free, count);
     // Eingabe je Fenster: Ein Ziehen bleibt bei dem Fenster, in dem es begann (egui hält es an
     // dessen Antwort). Mit einem Fenster die ganze Fläche wie bisher.
     let responses: Vec<egui::Response> = if count > 1 {
@@ -1098,7 +1097,6 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     let mut over_view = responses.iter().any(egui::Response::hovered);
     // Mausgesten aus der Tastenbelegung (Schwenken, Drehen, Zoomen).
     let km = keymap::mouse::current(ui.ctx());
-    const NAV: &[Action] = &[Action::ViewPan, Action::ViewOrbit];
     // Ein Navigationswerkzeug ist aktiv: Linksziehen und Klick gehören ihm, nichts wird gewählt.
     let mut nav_tool_busy = false;
     // Griffe eines Einfügen-Fensters (SVG) im Modell; in der Skizze nimmt sie das Overlay.
@@ -1131,7 +1129,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         // Navigation
         let d = response.drag_motion();
         nav_tool_busy = state.nav_tool.is_some();
-        match keymap::mouse::drag_action(&km, ui, &response, NAV) {
+        match keymap::mouse::drag_action(&km, ui, &response, NAV_DRAGS) {
             Some(Action::ViewPan) => state.pan_zoom(|c| c.pan(d.x, d.y, rect.height())),
             Some(Action::ViewOrbit) => {
                 let free = state.orbit_kind == crate::nav_tool::OrbitKind::Free;
@@ -1245,12 +1243,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
             .and_then(|p| profile_under(state, state.camera(), rect, p));
         // Strg beim Klick wählt ein einzelnes Profil eines Textes (Spec D2); sie zählt auch, wenn
         // sie nur beim Klick selbst gedrückt war (Ereignis und Loslassen im selben Bild).
-        let modifiers = ui.input(|i| {
-            i.events.iter().fold(i.modifiers, |m, e| match e {
-                egui::Event::PointerButton { modifiers, .. } => m | *modifiers,
-                _ => m,
-            })
-        });
+        let modifiers = click_modifier_set(ui);
         // Hervorgehoben wird, was ein Klick jetzt umschalten würde (mit der gehaltenen Strg).
         let held = ui.input(|i| i.modifiers);
         let hover = match (at, state.profile_pick.as_ref()) {
@@ -1556,20 +1549,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     let (rects, frees) = if count == rects.len() {
         (rects, frees)
     } else {
-        let rects = crate::view_panes::pane_rects(area, count);
-        let frees: Vec<Option<Rect>> = rects.iter().map(|r| pane_free(*r, area_free)).collect();
-        for (i, (pane, r)) in state
-            .panes_mut()
-            .panes_mut()
-            .iter_mut()
-            .zip(&rects)
-            .enumerate()
-        {
-            pane.rect = *r;
-            fit_pane_camera(&mut pane.camera, *r, frees[i]);
-        }
         ui.ctx().request_repaint();
-        (rects, frees)
+        layout_panes(state, area, area_free, count)
     };
     // Was in jedem Bild einmal abgeglichen wird, vor den Fenstern; alle Fenster bekommen
     // dieselben Leinwände (gemeinsame GPU-Puffer).
@@ -1610,7 +1591,6 @@ fn cube_input(
     cube: Rect,
     height: f32,
 ) -> (Option<Pos2>, bool, bool) {
-    const NAV: &[Action] = &[Action::ViewPan, Action::ViewOrbit];
     let cube_response = ui.interact(
         cube,
         pane_widget_id(ui, "planora-view-cube", pane),
@@ -1630,7 +1610,7 @@ fn cube_input(
         None
     } else {
         // Andere Tasten (Mitte) wie in der Ansicht nach der Belegung.
-        keymap::mouse::drag_action(km, ui, &cube_response, NAV)
+        keymap::mouse::drag_action(km, ui, &cube_response, NAV_DRAGS)
     };
     let d = ui.input(|i| i.pointer.delta());
     match cube_action {
@@ -2023,16 +2003,45 @@ fn paint_pane_lines(painter: &egui::Painter, rects: &[Rect], active: usize, dark
     }
 }
 
-/// Strg (oder Befehl) und Umschalt beim Klick in diesem Bild: gehalten oder nur beim
-/// Klickereignis gedrückt.
-fn click_modifiers(ui: &egui::Ui) -> (bool, bool) {
-    let m = ui.input(|i| {
+/// Umschalttasten beim Klick in diesem Bild: gehalten oder nur beim Klickereignis gedrückt
+/// (Ereignis und Loslassen im selben Bild).
+fn click_modifier_set(ui: &egui::Ui) -> egui::Modifiers {
+    ui.input(|i| {
         i.events.iter().fold(i.modifiers, |m, e| match e {
             egui::Event::PointerButton { modifiers, .. } => m | *modifiers,
             _ => m,
         })
-    });
+    })
+}
+
+/// Strg (oder Befehl) und Umschalt beim Klick in diesem Bild ([`click_modifier_set`]).
+fn click_modifiers(ui: &egui::Ui) -> (bool, bool) {
+    let m = click_modifier_set(ui);
     (m.command || m.ctrl, m.shift)
+}
+
+/// Rechtecke der `count` Fenster in `area` (2×2 mit Trennlinien) und ihre Schnittmengen mit dem
+/// freien Rechteck `free` (Bildmitte, Einpassen, Würfel, Home-Knopf); setzt sie in die Fenster
+/// und passt deren Kameras daran an.
+fn layout_panes(
+    state: &mut AppState,
+    area: Rect,
+    free: Option<Rect>,
+    count: usize,
+) -> (Vec<Rect>, Vec<Option<Rect>>) {
+    let rects = crate::view_panes::pane_rects(area, count);
+    let frees: Vec<Option<Rect>> = rects.iter().map(|r| pane_free(*r, free)).collect();
+    for (i, (pane, r)) in state
+        .panes_mut()
+        .panes_mut()
+        .iter_mut()
+        .zip(&rects)
+        .enumerate()
+    {
+        pane.rect = *r;
+        fit_pane_camera(&mut pane.camera, *r, frees[i]);
+    }
+    (rects, frees)
 }
 
 /// Eingabe der Ansicht für das Fenster „Messen“ (10a), im Modell und in der offenen Skizze
@@ -2048,12 +2057,7 @@ pub(crate) fn measure_input(
     let Some(pick) = state.measure_pick else {
         return;
     };
-    let clicked_mods = ui.input(|i| {
-        i.events.iter().fold(i.modifiers, |m, e| match e {
-            egui::Event::PointerButton { modifiers, .. } => m | *modifiers,
-            _ => m,
-        })
-    });
+    let clicked_mods = click_modifier_set(ui);
     let held = ui.input(|i| i.modifiers);
     let mods = |m: egui::Modifiers| crate::measure_target::Mods {
         ctrl: m.command || m.ctrl,

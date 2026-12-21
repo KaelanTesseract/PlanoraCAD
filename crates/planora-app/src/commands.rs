@@ -108,6 +108,11 @@ impl LastCommand {
 /// Im ausführlichen Protokoll ([`crate::diag::detail`]) steht danach eine Zeile mit dem festen
 /// englischen Namen der Aktion und der Dauer (`Command Undo: 3 ms`), nie Projektinhalt.
 pub fn run_action(ws: &mut Workspace, a: Action) -> MenuRequest {
+    // Jeder andere Befehl beendet ein Navigationswerkzeug (wie Fusion); Ansichtsbefehle nicht
+    // (ein anderes Werkzeug ersetzt es selbst), auch die Mausgesten nicht.
+    if !a.keeps_nav_tool() {
+        ws.active_tab_mut().state.end_nav_tool();
+    }
     let request = timed(&crate::diag::in_english(|| a.label()), || {
         run_action_inner(ws, a)
     });

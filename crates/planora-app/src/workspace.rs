@@ -1284,6 +1284,14 @@ impl DocTab {
             || s.rename_drawing_draft.is_some()
     }
 
+    /// Beendet ein Navigationswerkzeug, wenn seit dem letzten Bild ein anderer Befehl begonnen hat
+    /// (Fenster, Wahlmodus, Skizze, Skizzenwerkzeug; [`AppState::watch_nav_tool`]). Je Bild vor
+    /// der Ansicht.
+    pub fn watch_nav_tool(&mut self) {
+        let dialog = self.dialog_open();
+        self.state.watch_nav_tool(dialog);
+    }
+
     /// Schließt alle Fenster und Rückfragen des Tabs, außer einem Export-Fenster, das gerade
     /// eine Datei schreibt (es darf nicht ohne Meldung enden).
     pub fn close_dialogs(&mut self) {

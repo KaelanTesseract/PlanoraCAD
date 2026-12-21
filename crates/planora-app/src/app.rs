@@ -4097,6 +4097,9 @@ impl eframe::App for PlanoraApp {
             vertex_evals: !self.ws.analysis_exact,
             ..self.ws.analysis_limits
         };
+        // Hat in diesem Bild (Leiste, Menü, Browser, Fenster) ein anderer Befehl begonnen, endet
+        // ein Navigationswerkzeug vor der Ansicht: Ihr nächster Klick gehört schon dem Befehl.
+        self.ws.active_tab_mut().watch_nav_tool();
         egui::CentralPanel::no_frame().show(ui, |ui| {
             let state = &mut self.ws.active_tab_mut().state;
             state.zebra_memo.limits = limits;

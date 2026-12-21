@@ -196,6 +196,52 @@ fn bar_zoom_menu_offers_window_zoom_and_remembers_it() {
     assert_eq!(r.state.nav_tool, Some(NavTool::WindowZoom), "gemerkt");
 }
 
+/// Die Art des Zoom-Werkzeugs steht im Zustand, nicht in der Leiste: Wird sie über Menü oder
+/// Taste gewählt (dieselbe Aktion), zeigt und startet der Zoom-Knopf der Leiste sie auch.
+#[test]
+fn bar_zoom_follows_the_zoom_kind_chosen_by_menu_or_key() {
+    use planora_app::keymap::Action;
+    let mut r = rig();
+    for (action, tool) in [
+        (Action::ViewWindowZoom, NavTool::WindowZoom),
+        (Action::ViewZoomTool, NavTool::Zoom),
+    ] {
+        action.view_command().unwrap().run(&mut r.state);
+        assert_eq!(r.state.nav_tool, Some(tool), "{action:?}");
+        r.state.end_nav_tool();
+        r.settle();
+        r.click_button(NavButton::Zoom);
+        assert_eq!(r.state.nav_tool, Some(tool), "Leiste nach {action:?}");
+        r.state.end_nav_tool();
+    }
+}
+
+/// Die Leiste trägt ihren Namen für Bildschirmleser („Navigationsleiste“).
+#[test]
+fn bar_has_an_accessible_label() {
+    let ctx = egui::Context::default();
+    ctx.set_fonts(planora_app::fonts::definitions());
+    ctx.enable_accesskit();
+    let mut state = AppState::new();
+    let label = tr!("nav-bar-label");
+    let mut found = false;
+    for _ in 0..3 {
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1920.0, 1080.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| viewport::show_in(ui, &mut state, Some(FREE)));
+        if let Some(u) = out.platform_output.accesskit_update.take() {
+            found |= u
+                .nodes
+                .iter()
+                .any(|(_, n)| n.label() == Some(label.as_str()));
+        }
+        out.drop_without_applying_deltas();
+    }
+    assert!(found, "kein Knoten mit „{label}“");
+}
+
 #[test]
 fn bar_display_settings_sets_style_and_camera() {
     let mut r = rig();

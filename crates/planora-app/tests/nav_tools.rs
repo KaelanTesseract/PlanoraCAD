@@ -937,3 +937,199 @@ fn window_zoom_in_an_open_sketch_draws_the_frame_and_zooms() {
     assert_eq!(s.nav_tool, Some(NavTool::WindowZoom));
     assert!(s.sketch_session.is_some(), "die Skizze bleibt offen");
 }
+
+// ---- ein anderer Befehl beendet das Navigationswerkzeug (Endreview 1) ----------------------------
+
+impl AppRig {
+    /// Klick ohne Ziehen an `p` (mit Bildern davor und danach, wie in der App).
+    fn click(&mut self, p: Pos2) {
+        let at = |pressed| Event::PointerButton {
+            pos: p,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: NONE,
+        };
+        self.frame(vec![Event::PointerMoved(p)]);
+        self.frame(vec![at(true)]);
+        self.frame(vec![at(false)]);
+        self.frame(vec![]);
+    }
+
+    fn state(&mut self) -> &mut AppState {
+        &mut self.app.ws_mut().active_tab_mut().state
+    }
+}
+
+/// Bildschirmlage von `p` im aktiven Fenster der ganzen App.
+fn app_screen(s: &AppState, p: DVec3) -> Pos2 {
+    let pane = s.panes().active();
+    let q = pane
+        .camera
+        .project(
+            p.as_vec3(),
+            Vec2::new(pane.rect.width(), pane.rect.height()),
+        )
+        .expect("im Bild");
+    pane.rect.min + vec2(q.x, q.y)
+}
+
+/// Skizze auf XY mit zwei getrennten Rechtecken A (−60…−50) und B (−40…−30), Höhe 0…10; die
+/// Skizze ist gewählt (Extrudieren wählt damit beide Profile vor).
+fn two_profiles_ws() -> Workspace {
+    let mut w = ws();
+    let st = &mut w.active_tab_mut().state;
+    let sk = st
+        .add_sketch(planora_feature::SketchPlane::Standard(
+            planora_app::state::StandardPlane::XY,
+        ))
+        .unwrap();
+    st.open_sketch(sk).unwrap();
+    {
+        let sketch = st.session_sketch_mut().unwrap().1;
+        sketch
+            .add_rectangle(glam::DVec2::new(-60.0, 0.0), glam::DVec2::new(-50.0, 10.0))
+            .unwrap();
+        sketch
+            .add_rectangle(glam::DVec2::new(-40.0, 0.0), glam::DVec2::new(-30.0, 10.0))
+            .unwrap();
+    }
+    st.close_sketch();
+    st.selected_feature = Some(sk);
+    w.observe_history(false);
+    w
+}
+
+/// Kamera senkrecht von oben; die Rechtecke liegen links der Bildmitte (dort steht das Fenster).
+fn aim_top(s: &mut AppState) {
+    s.camera_mut().set_view(planora_render::ViewFace::Top);
+    s.camera_mut().target = glam::Vec3::new(0.0, 5.0, 0.0);
+    s.camera_mut().distance = 120.0;
+}
+
+/// Gewählte Profile des offenen Fensters „Extrudieren“.
+fn picked_profiles(rig: &mut AppRig) -> Vec<usize> {
+    let t = rig.app.ws_mut().active_tab();
+    let d = t.dialog.as_ref().expect("Extrudieren offen");
+    d.profile_choice().expect("Profilwahl").1.to_vec()
+}
+
+/// Orbit läuft, dann startet „Extrudieren“: wie in Fusion endet der Orbit, und ein Klick in die
+/// Ansicht schaltet ein Profil um statt zu drehen. Einmal über die Aktion (Taste, Menü), einmal direkt
+/// wie ein Knopf ohne Aktion: Beides beendet das Werkzeug.
+#[test]
+fn starting_extrude_ends_the_orbit_and_the_click_picks_a_profile() {
+    for via_action in [true, false] {
+        let mut rig = AppRig::new(two_profiles_ws());
+        aim_top(rig.state());
+        rig.frame(vec![]);
+        commands::run_action(rig.app.ws_mut(), Action::ViewOrbitFree);
+        rig.frame(vec![]);
+        assert_eq!(rig.state().nav_tool, Some(NavTool::Orbit));
+        if via_action {
+            commands::run_action(rig.app.ws_mut(), Action::ExtrudeSketch);
+        } else {
+            planora_app::app::do_create(rig.app.ws_mut(), planora_app::app::CreateKind::Extrusion);
+        }
+        rig.frame(vec![]);
+        rig.frame(vec![]);
+        assert_eq!(
+            rig.state().nav_tool,
+            None,
+            "Extrudieren beendet den Orbit (Aktion: {via_action})"
+        );
+        // Die gewählte Skizze wählt beide Profile vor.
+        assert_eq!(picked_profiles(&mut rig), vec![0, 1], "beide vorgewählt");
+        let rot = rig.state().camera().rotation();
+        let b = app_screen(rig.state(), DVec3::new(-35.0, 5.0, 0.0));
+        rig.click(b);
+        assert_eq!(
+            rig.state().camera().rotation(),
+            rot,
+            "der Klick dreht nicht"
+        );
+        assert_eq!(
+            picked_profiles(&mut rig).len(),
+            1,
+            "der Klick schaltet das Profil B ab (Aktion: {via_action})"
+        );
+    }
+}
+
+/// Orbit läuft in der offenen Skizze, dann wird „Linie“ gewählt (Aktion oder Knopf der Leiste):
+/// Der Orbit endet, zwei Klicks setzen eine Linie.
+#[test]
+fn choosing_line_in_a_sketch_ends_the_orbit_and_clicks_draw() {
+    for via_action in [true, false] {
+        let mut w = ws();
+        {
+            let st = &mut w.active_tab_mut().state;
+            let sk = st
+                .add_sketch(planora_feature::SketchPlane::Standard(
+                    planora_app::state::StandardPlane::XY,
+                ))
+                .unwrap();
+            st.open_sketch(sk).unwrap();
+        }
+        w.observe_history(false);
+        let mut rig = AppRig::new(w);
+        commands::run_action(rig.app.ws_mut(), Action::ViewOrbitFree);
+        rig.frame(vec![]);
+        assert_eq!(rig.state().nav_tool, Some(NavTool::Orbit));
+        if via_action {
+            commands::run_action(rig.app.ws_mut(), Action::SketchLine);
+        } else {
+            let (se, sk) = rig.state().session_sketch_mut().unwrap();
+            se.choose_tool(sk, planora_app::sketch_state::Tool::Line);
+        }
+        rig.frame(vec![]);
+        assert_eq!(
+            rig.state().nav_tool,
+            None,
+            "Linie beendet den Orbit (Aktion: {via_action})"
+        );
+        let curves = |rig: &mut AppRig| rig.state().session_sketch().unwrap().curves().count();
+        let n = curves(&mut rig);
+        let rot = rig.state().camera().rotation();
+        let c = rig.state().panes().active().rect.center();
+        rig.click(c + vec2(-80.0, 30.0));
+        rig.click(c + vec2(60.0, 30.0));
+        assert_eq!(
+            rig.state().camera().rotation(),
+            rot,
+            "die Klicks drehen nicht"
+        );
+        assert_eq!(
+            curves(&mut rig),
+            n + 1,
+            "zwei Klicks setzen eine Linie (Aktion: {via_action})"
+        );
+    }
+}
+
+/// Ansichtsbefehle beenden den Orbit nicht: Stil, Einpassen, Kameraart, Start. Ein anderes
+/// Navigationswerkzeug ersetzt ihn.
+#[test]
+fn view_commands_keep_the_orbit() {
+    let mut rig = AppRig::new(ws());
+    commands::run_action(rig.app.ws_mut(), Action::ViewOrbitFree);
+    rig.frame(vec![]);
+    for a in [
+        Action::StyleWireframe,
+        Action::ViewFit,
+        Action::CameraPerspective,
+        Action::ViewHome,
+        Action::StyleShaded,
+    ] {
+        commands::run_action(rig.app.ws_mut(), a);
+        rig.frame(vec![]);
+        rig.frame(vec![]);
+        assert_eq!(rig.state().nav_tool, Some(NavTool::Orbit), "{a:?}");
+    }
+    commands::run_action(rig.app.ws_mut(), Action::ViewPanTool);
+    rig.frame(vec![]);
+    assert_eq!(
+        rig.state().nav_tool,
+        Some(NavTool::Pan),
+        "Schwenken ersetzt den Orbit"
+    );
+}

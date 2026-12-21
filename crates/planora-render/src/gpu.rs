@@ -78,8 +78,10 @@ pub const ANALYSIS_ATTRIBUTES: [wgpu::VertexAttribute; 8] = {
 /// Höchstzahl der Ansichtsfenster mit eigenen GPU-Puffern ([`ViewportCallback::pane`], Spec §5.8).
 pub const MAX_PANES: usize = 4;
 
-/// Platz des Fensters `pane`; eine Nummer ab [`MAX_PANES`] teilt sich den letzten Platz.
+/// Platz des Fensters `pane`. Eine Nummer ab [`MAX_PANES`] ist ein Fehler des Aufrufers: in
+/// Debug-Bauten ein Abbruch, im Programm teilt sie sich still den letzten Platz.
 fn pane_index(pane: usize) -> usize {
+    debug_assert!(pane < MAX_PANES, "pane {pane} beyond MAX_PANES");
     pane.min(MAX_PANES - 1)
 }
 
@@ -1752,6 +1754,9 @@ pub struct GpuScene {
     line_vertex_count: u32,
     /// Verdeckte Kanten ([`HiddenLineVertex`]): dieselben Strecken wie `line_vertex_buffer`.
     hidden_line_buffer: Option<wgpu::Buffer>,
+    /// Szenen-Version, deren verdeckte Kanten nicht in einen Puffer passten
+    /// ([`hidden_line_bytes`]): für sie wird nicht erneut gerechnet und gemeldet.
+    hidden_lines_too_large: Option<u64>,
     /// Die Warnung „zu viele Skizzenlinien“ kam schon (nur einmal melden, für alle Fenster).
     stroke_limit_warned: bool,
     uploaded_version: Option<u64>,
@@ -2332,6 +2337,7 @@ impl GpuScene {
             line_vertex_buffer: None,
             line_vertex_count: 0,
             hidden_line_buffer: None,
+            hidden_lines_too_large: None,
             stroke_limit_warned: false,
             overlay_triangle_pipeline,
             overlay_line_pipeline,
@@ -2797,7 +2803,7 @@ impl GpuScene {
         // Noch in `prepare`, also vor dem Zeichnen: kein Bild ohne verdeckte Kanten nach dem
         // Umschalten.
         if cb.style.hidden_edges() == HiddenEdges::Dashed {
-            self.ensure_hidden_lines(device, &cb.scene);
+            self.ensure_hidden_lines(device, &cb.scene, cb.scene_version);
         }
         // Die Analyse-Pipelines kommen je Gruppe aus dem Hintergrund ([`GpuScene::install`]);
         // der Faden baut die gewünschten Arten zuerst. Bis eine Gruppe da ist, zeichnet das Bild
@@ -2960,20 +2966,23 @@ impl GpuScene {
 
     /// Legt den Puffer der verdeckten Kanten zur hochgeladenen Szene an, falls noch nicht da
     /// (nur in Stilen mit gestrichelten verdeckten Kanten; die Vorgabe braucht ihn nicht).
-    fn ensure_hidden_lines(&mut self, device: &wgpu::Device, scene: &SceneData) {
+    /// Passen sie nicht in einen Puffer, gilt das für die ganze Szenen-Version `version`.
+    fn ensure_hidden_lines(&mut self, device: &wgpu::Device, scene: &SceneData, version: u64) {
         if self.hidden_line_buffer.is_some() || self.line_vertex_buffer.is_none() {
             return;
         }
-        let vertices = hidden_line_vertices(&scene.line_vertices);
-        let bytes: &[u8] = bytemuck::cast_slice(&vertices);
-        if !buffer_fits(bytes.len(), device.limits().max_buffer_size) {
-            eprintln!("Warning: hidden edges too large for the graphics card, not drawn");
+        let Some(bytes) = hidden_line_bytes(
+            &scene.line_vertices,
+            version,
+            device.limits().max_buffer_size,
+            &mut self.hidden_lines_too_large,
+        ) else {
             return;
-        }
+        };
         self.hidden_line_buffer = Some(device.create_buffer_init(
             &wgpu::util::BufferInitDescriptor {
                 label: Some("planora-hidden-line-vertices"),
-                contents: bytes,
+                contents: &bytes,
                 usage: wgpu::BufferUsages::VERTEX,
             },
         ));
@@ -3441,6 +3450,33 @@ pub fn report_too_large(reported: &mut Option<u64>, geometry_version: u64) -> bo
     eprintln!("Warning: {TOO_LARGE_WARNING}");
     crate::protokoll::warn(TOO_LARGE_WARNING);
     true
+}
+
+/// Meldung, wenn die verdeckten Kanten einer Szene nicht in einen Puffer der Grafikkarte passen.
+pub const HIDDEN_LINES_TOO_LARGE: &str = "Hidden edges too large for the graphics card, not drawn";
+
+/// Eckpunkte der verdeckten Kanten von `lines` als Bytes für den Puffer, wenn sie unter
+/// `max_buffer_size` passen. Passen sie nicht, merkt `too_large` die Szenen-Version `version`
+/// und meldet es einmal ins Programmprotokoll; für dieselbe Version wird danach weder gerechnet
+/// noch gemeldet (sonst in jedem Bild und Fenster neu). Eine neue Version prüft erneut.
+fn hidden_line_bytes(
+    lines: &[LineVertex],
+    version: u64,
+    max_buffer_size: u64,
+    too_large: &mut Option<u64>,
+) -> Option<Vec<u8>> {
+    if *too_large == Some(version) {
+        return None;
+    }
+    let vertices = hidden_line_vertices(lines);
+    let bytes: &[u8] = bytemuck::cast_slice(&vertices);
+    if !buffer_fits(bytes.len(), max_buffer_size) {
+        *too_large = Some(version);
+        eprintln!("Warning: {HIDDEN_LINES_TOO_LARGE}");
+        crate::protokoll::warn(HIDDEN_LINES_TOO_LARGE);
+        return None;
+    }
+    Some(bytes.to_vec())
 }
 
 /// Passt ein Puffer mit `bytes` Byte unter die Obergrenze des Geräts?
@@ -4221,6 +4257,55 @@ mod tests {
             let line = format!("const {name}: f32 = {value:?};");
             assert!(source.contains(&line), "shader.wgsl braucht `{line}`");
         }
+    }
+
+    /// Eine Fensternummer ab `MAX_PANES` ist ein Fehler des Aufrufers: in Debug-Bauten laut.
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "MAX_PANES")]
+    fn pane_index_beyond_max_panes_asserts_in_debug() {
+        let _ = super::pane_index(super::MAX_PANES);
+    }
+
+    #[test]
+    fn pane_index_keeps_valid_panes() {
+        for pane in 0..super::MAX_PANES {
+            assert_eq!(super::pane_index(pane), pane);
+        }
+    }
+
+    /// Passen die verdeckten Kanten nicht in einen Puffer, wird das einmal je Szenen-Version
+    /// gerechnet und gemeldet, nicht in jedem Bild und Fenster; eine neue Szene prüft erneut.
+    #[test]
+    fn hidden_lines_too_large_are_built_and_reported_once_per_scene_version() {
+        use crate::LineVertex;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static SEEN: AtomicUsize = AtomicUsize::new(0);
+        crate::protokoll::set_sink(|text| {
+            if text == super::HIDDEN_LINES_TOO_LARGE {
+                SEEN.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        let v = |x: f32| LineVertex {
+            position: [x, 0.0, 0.0],
+            color: [1.0, 1.0, 1.0, 1.0],
+        };
+        let lines = [v(0.0), v(1.0)];
+        let mut too_large = None;
+        for _frame in 0..5 {
+            assert_eq!(super::hidden_line_bytes(&lines, 7, 0, &mut too_large), None);
+        }
+        assert_eq!(too_large, Some(7));
+        assert_eq!(SEEN.load(Ordering::SeqCst), 1, "einmal je Version gemeldet");
+        // Neue Szene, wieder zu groß: erneut gerechnet und gemeldet.
+        assert_eq!(super::hidden_line_bytes(&lines, 8, 0, &mut too_large), None);
+        assert_eq!(SEEN.load(Ordering::SeqCst), 2);
+        // Passt die Szene, kommen die Bytes.
+        let bytes = super::hidden_line_bytes(&lines, 9, u64::MAX, &mut too_large).expect("passt");
+        assert_eq!(
+            bytes.len(),
+            2 * std::mem::size_of::<super::HiddenLineVertex>()
+        );
     }
 
     /// Je Strecke zwei Ecken, jede mit dem anderen Endpunkt; gerade Ecken sind Anfänge.

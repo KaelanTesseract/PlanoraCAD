@@ -93,10 +93,6 @@ fn rects_key() -> egui::Id {
     id().with("rects")
 }
 
-fn zoom_kind_key() -> egui::Id {
-    id().with("zoom-kind")
-}
-
 /// Lage des Knopfs `button` im letzten Bild (für Tests); `None`, solange die Leiste nicht stand.
 #[doc(hidden)]
 pub fn button_rect(ctx: &egui::Context, button: NavButton) -> Option<Rect> {
@@ -352,9 +348,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, free: Rect) {
     let bar = bar_rect(free, size);
     let km = keymap::mouse::current(&ctx);
     let dark = state.dark;
-    let mut window_zoom = ctx
-        .data(|d| d.get_temp::<bool>(zoom_kind_key()))
-        .unwrap_or(false);
+    // Das zuletzt gewählte Zoom-Werkzeug (Leiste, Menü oder Taste; `AppState::zoom_tool`).
+    let window_zoom = state.zoom_tool == NavTool::WindowZoom;
     let orbit_kind = state.orbit_kind;
     let tool = state.nav_tool;
     let style = state.panes().active().style;
@@ -491,7 +486,6 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, free: Rect) {
                 ] {
                     let a = zoom_action(window);
                     if tool_entry(ui, &km, a, IconSource::Hand(zoom_icon(window)), &label) {
-                        window_zoom = window;
                         chosen = Some(a);
                     }
                 }
@@ -564,17 +558,16 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, free: Rect) {
         // Ein unsichtbares Widget über der Leiste, um `interact_radius` vergrößert: Knapp
         // innerhalb des Rands gilt die Ansicht darunter nicht als überfahren (wie bei den Feldern).
         let radius = ui.style().interaction.interact_radius;
+        // Es trägt auch den Namen der Leiste für Bildschirmleser.
         ui.interact(
             shown.response.rect.expand(radius),
             id().with("rand"),
             Sense::hover(),
-        );
+        )
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Toolbar, true, tr!("nav-bar-label")));
     });
 
-    ctx.data_mut(|d| {
-        d.insert_temp(rects_key(), rects);
-        d.insert_temp(zoom_kind_key(), window_zoom);
-    });
+    ctx.data_mut(|d| d.insert_temp(rects_key(), rects));
     if let Some(action) = chosen {
         run(state, action);
     }
