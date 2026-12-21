@@ -68,7 +68,7 @@ pub fn front_frame_from(back: DVec3, up: DVec3, which: FrontOrTop) -> Option<Fra
 impl AppState {
     /// Warum Ansichten des Dokuments gerade nicht geändert werden dürfen: alte Version (nur
     /// ansehen) oder ein Schritt wird bearbeitet (wie die Auswahlsätze).
-    fn view_edit_lock(&self) -> Option<String> {
+    pub(crate) fn view_edit_lock(&self) -> Option<String> {
         if self.read_only_view {
             return Some(tr!("shell-old-version-readonly"));
         }

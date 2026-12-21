@@ -474,7 +474,8 @@ pub fn cube_menu(ui: &mut egui::Ui, state: &mut AppState, pane: usize) {
         }
     }
     ui.separator();
-    let editable = !state.read_only_view;
+    // Gesperrt wie die Befehle selbst (alte Version, Schritt in Bearbeitung).
+    let editable = state.view_edit_lock().is_none();
     let views = state.document.named_views();
     let (has_home, has_front) = (views.home.is_some(), views.front_frame.is_some());
     ui.add_enabled_ui(editable, |ui| {

@@ -587,3 +587,316 @@ fn cube_menu_set_home_entries_exist() {
 fn dnear_eps(a: DVec3, b: DVec3, eps: f64) -> bool {
     (a - b).length() < eps
 }
+
+// ---- Browser-Ordner „Benannte Ansichten“ (Task 18) --------------------------------------------
+
+mod browser_folder {
+    use super::*;
+    use planora_app::browser::{self, Folder};
+
+    /// Ein Browserfenster: zeichnet `browser::show_with` und merkt sich Texte und Zeilen.
+    struct Win {
+        ctx: egui::Context,
+        time: f64,
+        read_only: bool,
+        seen: Vec<(String, Rect)>,
+    }
+
+    impl Win {
+        fn new() -> Win {
+            let ctx = egui::Context::default();
+            ctx.set_fonts(fonts::definitions());
+            planora_app::theme::apply(&ctx, true);
+            Win {
+                ctx,
+                time: 0.0,
+                read_only: false,
+                seen: Vec::new(),
+            }
+        }
+
+        fn frame(&mut self, s: &mut AppState, events: Vec<Event>) {
+            self.time += 1.0 / 60.0;
+            let read_only = self.read_only;
+            let out = self.ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 900.0))),
+                    time: Some(self.time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| browser::show_with(ui, s, read_only),
+            );
+            self.seen = texts(&out.shapes);
+            out.drop_without_applying_deltas();
+        }
+
+        fn settle(&mut self, s: &mut AppState) {
+            for _ in 0..3 {
+                self.frame(s, vec![]);
+            }
+        }
+
+        fn buttons(&mut self, s: &mut AppState, p: Pos2, button: PointerButton, clicks: usize) {
+            let ev = |pressed| Event::PointerButton {
+                pos: p,
+                button,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            // Zeit vergeht, damit frühere Klicks nicht zum Doppelklick zählen.
+            self.time += 1.0;
+            self.frame(s, vec![Event::PointerMoved(p)]);
+            for _ in 0..clicks {
+                self.frame(s, vec![ev(true)]);
+                self.frame(s, vec![ev(false)]);
+            }
+            self.settle(s);
+        }
+
+        fn click(&mut self, s: &mut AppState, p: Pos2) {
+            self.buttons(s, p, PointerButton::Primary, 1);
+        }
+
+        fn secondary(&mut self, s: &mut AppState, p: Pos2) {
+            self.buttons(s, p, PointerButton::Secondary, 1);
+        }
+
+        fn double_click(&mut self, s: &mut AppState, p: Pos2) {
+            self.buttons(s, p, PointerButton::Primary, 2);
+        }
+
+        fn row(&self, name: &str) -> Pos2 {
+            browser::row_rects(&self.ctx)
+                .into_iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, r)| r.center())
+                .unwrap_or_else(|| panic!("Zeile {name:?} fehlt"))
+        }
+
+        fn folder(&self, f: Folder) -> Pos2 {
+            browser::folder_rects(&self.ctx)
+                .into_iter()
+                .find(|(g, _)| *g == f)
+                .map(|(_, r)| r.center())
+                .unwrap_or_else(|| panic!("Ordner {f:?} fehlt"))
+        }
+
+        fn has(&self, text: &str) -> bool {
+            self.seen.iter().any(|(t, _)| t == text)
+        }
+
+        fn click_text(&mut self, s: &mut AppState, text: &str) {
+            let p = self
+                .seen
+                .iter()
+                .find(|(t, _)| t == text)
+                .map(|(_, r)| r.center())
+                .unwrap_or_else(|| panic!("{text:?} fehlt in {:?}", self.seen));
+            self.click(s, p);
+        }
+    }
+
+    fn open(w: &mut Win, s: &mut AppState) {
+        s.tree_folders.set_open(Folder::NamedViews, true);
+        w.settle(s);
+    }
+
+    fn region(s: &AppState) -> Option<CubeRegion> {
+        current_region(s.camera(), 2.0)
+    }
+
+    #[test]
+    fn folder_before_origin_with_fixed_rows() {
+        let mut w = Win::new();
+        let mut s = AppState::new();
+        open(&mut w, &mut s);
+        // Der Ordner steht auch ohne eigene Ansichten da, direkt vor „Ursprung“.
+        let order: Vec<Folder> = browser::folder_rects(&w.ctx)
+            .into_iter()
+            .map(|(f, _)| f)
+            .collect();
+        let at = order
+            .iter()
+            .position(|f| *f == Folder::NamedViews)
+            .expect("Ordner da");
+        assert_eq!(order.get(at + 1), Some(&Folder::Origin), "{order:?}");
+        assert!(w.has(&tr("tree-folder-named-views")));
+        let fixed = [
+            tr("render-face-top"),
+            tr("render-face-front"),
+            tr("render-face-right"),
+            tr("cube-menu-home"),
+        ];
+        let rows = browser::row_rects(&w.ctx);
+        let names: Vec<&str> = rows
+            .iter()
+            .map(|(n, _)| n.as_str())
+            .filter(|n| fixed.iter().any(|f| f == n))
+            .collect();
+        assert_eq!(names, fixed.iter().map(String::as_str).collect::<Vec<_>>());
+        let ys: Vec<f32> = fixed.iter().map(|n| w.row(n).y).collect();
+        assert!(ys.windows(2).all(|p| p[0] < p[1]), "{ys:?}");
+    }
+
+    #[test]
+    fn folder_menu_creates_named_view() {
+        let mut w = Win::new();
+        let mut s = AppState::new();
+        w.settle(&mut s);
+        w.secondary(&mut s, w.folder(Folder::NamedViews));
+        w.click_text(&mut s, &tr("named-view-new"));
+        let stem = tr("named-view-name-stem");
+        let views = &s.document.named_views().user;
+        assert_eq!(views.len(), 1);
+        assert_eq!(views[0].name, format!("{stem}1"));
+        // Der Ordner geht auf und die Zeile zeigt das Namensfeld.
+        assert!(s.tree_folders.is_open(Folder::NamedViews));
+        assert_eq!(s.named_view_rename.as_ref().map(|r| r.0), Some(views[0].id));
+        w.settle(&mut s);
+        // Neuen Namen tippen, Enter übernimmt.
+        w.frame(
+            &mut s,
+            vec![
+                Event::Key {
+                    key: egui::Key::A,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::COMMAND,
+                },
+                Event::Text("Seite".into()),
+            ],
+        );
+        w.frame(
+            &mut s,
+            vec![Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        w.settle(&mut s);
+        assert!(s.named_view_rename.is_none());
+        assert_eq!(s.document.named_views().user[0].name, "Seite");
+        assert!(w.has("Seite"));
+    }
+
+    #[test]
+    fn double_click_applies_view() {
+        let mut w = Win::new();
+        let mut s = AppState::new();
+        s.camera_mut().set_view(ViewFace::Top);
+        let id = s.create_named_view().unwrap();
+        s.named_view_rename = None;
+        let name = s.document.named_views().get(id).unwrap().name.clone();
+        open(&mut w, &mut s);
+        s.camera_mut().set_view(ViewFace::Left);
+        w.double_click(&mut s, w.row(&name));
+        assert_eq!(region(&s), Some(CubeRegion::Face(ViewFace::Top)));
+        // Feste Zeilen: Doppelklick auf „Rechts“ und auf „Start“.
+        w.double_click(&mut s, w.row(&tr("render-face-right")));
+        assert_eq!(region(&s), Some(CubeRegion::Face(ViewFace::Right)));
+        w.double_click(&mut s, w.row(&tr("cube-menu-home")));
+        assert_eq!(region(&s), Some(iso()));
+        // Ein Einzelklick ändert nichts.
+        s.camera_mut().set_view(ViewFace::Left);
+        w.click(&mut s, w.row(&name));
+        assert_eq!(region(&s), Some(CubeRegion::Face(ViewFace::Left)));
+    }
+
+    #[test]
+    fn fixed_rows_have_no_rename_or_delete() {
+        let mut w = Win::new();
+        let mut s = AppState::new();
+        let id = s.create_named_view().unwrap();
+        s.named_view_rename = None;
+        let name = s.document.named_views().get(id).unwrap().name.clone();
+        open(&mut w, &mut s);
+        for fixed in ["render-face-top", "render-face-front", "render-face-right"] {
+            w.secondary(&mut s, w.row(&tr(fixed)));
+            assert!(w.has(&tr("named-view-apply")), "{fixed}");
+            assert!(!w.has(&tr("named-view-rename")), "{fixed}");
+            assert!(!w.has(&tr("named-view-delete")), "{fixed}");
+            w.frame(
+                &mut s,
+                vec![Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                }],
+            );
+            w.settle(&mut s);
+        }
+        // Eine eigene Ansicht hat beides.
+        w.secondary(&mut s, w.row(&name));
+        assert!(w.has(&tr("named-view-apply")));
+        assert!(w.has(&tr("named-view-rename")));
+        assert!(w.has(&tr("named-view-delete")));
+        w.click_text(&mut s, &tr("named-view-delete"));
+        assert!(s.document.named_views().user.is_empty());
+    }
+
+    #[test]
+    fn start_row_menu_has_set_home() {
+        let mut w = Win::new();
+        let mut s = AppState::new();
+        open(&mut w, &mut s);
+        s.camera_mut().set_view(ViewFace::Top);
+        w.secondary(&mut s, w.row(&tr("cube-menu-home")));
+        assert!(w.has(&tr("named-view-apply")));
+        assert!(w.has(&tr("named-view-set-home")));
+        assert!(w.has(&tr("cube-menu-reset-home")));
+        assert!(!w.has(&tr("named-view-rename")));
+        assert!(!w.has(&tr("named-view-delete")));
+        // „Zurücksetzen“ ist ohne gesetzten Start gesperrt (ohne Wirkung).
+        assert!(s.document.named_views().home.is_none());
+        w.click_text(&mut s, &tr("named-view-set-home"));
+        w.click_text(&mut s, &tr("cube-menu-home-fixed"));
+        let home = s.document.named_views().home.expect("Start gesetzt");
+        assert!(!home.fit);
+        // Jetzt lässt er sich zurücksetzen.
+        w.secondary(&mut s, w.row(&tr("cube-menu-home")));
+        w.click_text(&mut s, &tr("cube-menu-reset-home"));
+        assert!(s.document.named_views().home.is_none());
+    }
+
+    #[test]
+    fn read_only_disables_changing_entries() {
+        let mut w = Win::new();
+        let mut s = AppState::new();
+        s.camera_mut().set_view(ViewFace::Top);
+        let id = s.create_named_view().unwrap();
+        s.named_view_rename = None;
+        let name = s.document.named_views().get(id).unwrap().name.clone();
+        s.set_home_from_view(true).unwrap();
+        w.read_only = true;
+        open(&mut w, &mut s);
+        let edits = s.document.edit_count();
+        // Ordnermenü: „Neue benannte Ansicht“ gesperrt.
+        w.secondary(&mut s, w.folder(Folder::NamedViews));
+        w.click_text(&mut s, &tr("named-view-new"));
+        assert_eq!(s.document.named_views().user.len(), 1);
+        // Eigene Ansicht: Umbenennen und Löschen gesperrt, Anwenden frei.
+        for key in ["named-view-rename", "named-view-delete"] {
+            w.secondary(&mut s, w.row(&name));
+            w.click_text(&mut s, &tr(key));
+            assert_eq!(s.document.named_views().user.len(), 1, "{key}");
+            assert!(s.named_view_rename.is_none(), "{key}");
+        }
+        // Start: Festlegen und Zurücksetzen gesperrt.
+        w.secondary(&mut s, w.row(&tr("cube-menu-home")));
+        w.click_text(&mut s, &tr("cube-menu-reset-home"));
+        assert!(s.document.named_views().home.is_some());
+        assert_eq!(s.document.edit_count(), edits, "nichts geändert");
+        // Anwenden geht.
+        s.camera_mut().set_view(ViewFace::Left);
+        w.secondary(&mut s, w.row(&name));
+        w.click_text(&mut s, &tr("named-view-apply"));
+        assert_eq!(region(&s), Some(CubeRegion::Face(ViewFace::Top)));
+    }
+}

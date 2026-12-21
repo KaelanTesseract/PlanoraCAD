@@ -794,6 +794,12 @@ selection-set-missing = { $n ->
 }
 selection-set-rename-label = Selection set name
 tree-folder-selection-sets = Selection Sets
+tree-folder-named-views = Named Views
+named-view-new = New Named View
+named-view-apply = Apply
+named-view-rename = Rename
+named-view-delete = Delete
+named-view-set-home = Set Current View as Home
 undo-selection-set-create = Create Selection Set
 undo-selection-set-update = Update Selection Set
 undo-selection-set-rename = Rename Selection Set

@@ -786,6 +786,12 @@ selection-set-missing = { $n ->
 }
 selection-set-rename-label = Name des Auswahlsatzes
 tree-folder-selection-sets = Auswahlsätze
+tree-folder-named-views = Benannte Ansichten
+named-view-new = Neue benannte Ansicht
+named-view-apply = Anwenden
+named-view-rename = Umbenennen
+named-view-delete = Löschen
+named-view-set-home = Aktuelle Ansicht als Start festlegen
 undo-selection-set-create = Auswahlsatz erstellen
 undo-selection-set-update = Auswahlsatz aktualisieren
 undo-selection-set-rename = Auswahlsatz umbenennen

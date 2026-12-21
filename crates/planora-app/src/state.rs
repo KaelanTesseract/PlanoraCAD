@@ -2264,7 +2264,7 @@ impl AppState {
                 !list.is_empty() && list.iter().all(|a| !a.visible)
             }
             Folder::Origin => v.origin_planes == [false; 3],
-            Folder::Drawings | Folder::SelectionSets => false,
+            Folder::Drawings | Folder::SelectionSets | Folder::NamedViews => false,
         }
     }
 
@@ -2286,7 +2286,7 @@ impl AppState {
                 return;
             }
             Folder::Origin => v.origin_planes = [v.origin_planes == [false; 3]; 3],
-            Folder::Drawings | Folder::SelectionSets => return,
+            Folder::Drawings | Folder::SelectionSets | Folder::NamedViews => return,
         }
         self.apply_visibility(v);
     }
