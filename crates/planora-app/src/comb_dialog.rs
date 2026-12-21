@@ -336,6 +336,7 @@ const EDGES_ONLY: PickFilter = PickFilter {
     sketch_curves: false,
     axes: false,
     points: false,
+    ucs: false,
 };
 
 /// Eingabe der Ansicht, solange das Befehlsfenster offen ist: Die Kante unter dem Zeiger wird

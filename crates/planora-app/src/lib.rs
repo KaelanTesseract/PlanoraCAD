@@ -314,6 +314,15 @@ pub mod testing {
         out
     }
 
+    /// GPU-Linien der Dreibeine der Benutzerkoordinatensysteme im Viewport `rect` bei 1 Pixel je
+    /// Punkt.
+    pub fn ucs_strokes(state: &crate::state::AppState, rect: egui::Rect) -> Vec<StrokeVertex> {
+        let mut out = Vec::new();
+        let view = crate::viewport::stroke_view(state, rect, 1.0);
+        crate::sketch_view::ucs_strokes(state, &view, &mut out);
+        out
+    }
+
     /// Zahl der gezeichneten Konstruktionsebenen (je Rechteck zwei Flächendreiecke).
     pub fn plane_count(state: &crate::state::AppState, rect: egui::Rect) -> usize {
         plane_strokes(state, rect)

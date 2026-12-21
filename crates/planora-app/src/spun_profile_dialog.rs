@@ -165,6 +165,8 @@ pub fn body_pick(picked: Option<planora_render::Pick>) -> Option<IncludePick> {
         Pick::Plane(_)
         | Pick::Axis(_)
         | Pick::Point(_)
+        | Pick::Ucs(_)
+        | Pick::UcsPart(..)
         | Pick::SketchCurve { .. }
         | Pick::SketchPoint { .. }
         | Pick::Body(_)

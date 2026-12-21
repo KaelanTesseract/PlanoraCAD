@@ -18,6 +18,7 @@
 use crate::select_filter::SelectFilter;
 use crate::state::{AppState, BodyKind};
 use glam::{DMat4, Mat4, Vec2};
+use planora_feature::UcsPart;
 use planora_kernel::{Edge, Id};
 use planora_math::DVec3;
 use planora_mesh::{FaceRange, Mesh};
@@ -399,7 +400,9 @@ impl<'a> Ctx<'a> {
             return None;
         }
         let planes = if filter.construction && !filter.through {
-            state.plane_rects().into_iter().map(|(_, r)| r).collect()
+            let children = state.ucs_plane_rects().into_iter().map(|(_, _, r)| r);
+            let planes = state.plane_rects().into_iter().map(|(_, r)| r);
+            planes.chain(children).collect()
         } else {
             Vec::new()
         };
@@ -1011,29 +1014,48 @@ fn pass_sketches(ctx: &Ctx, filter: &SelectFilter, out: &mut Vec<Pick>) {
     }
 }
 
-/// Konstruktionsebenen, -achsen und Grundebenen (Filter „Konstruktionsgeometrie“).
+/// Konstruktionsebenen, -achsen und -punkte, Benutzerkoordinatensysteme mit ihren eingeblendeten
+/// Kindern und Grundebenen (Filter „Konstruktionsgeometrie“).
 fn pass_construction(ctx: &Ctx, out: &mut Vec<Pick>) {
     let state = ctx.state;
-    for (id, rect) in state.plane_rects() {
+    let planes = state.plane_rects().into_iter();
+    let children = state.ucs_plane_rects().into_iter();
+    let planes = planes
+        .map(|(id, rect)| (Pick::Plane(id), rect))
+        .chain(children.map(|(id, p, rect)| (Pick::UcsPart(id, UcsPart::Plane(p)), rect)));
+    for (pick, rect) in planes {
         if ctx.quad_hit(rect.corners()) {
-            out.push(Pick::Plane(id));
+            out.push(pick);
         }
     }
-    for (id, a, b, _) in state.axis_segments() {
+    let axes = state.axis_segments().into_iter();
+    let children = state.ucs_axis_segments().into_iter();
+    let axes = axes
+        .map(|(id, a, b, _)| (Pick::Axis(id), a, b))
+        .chain(children.map(|(id, x, a, b)| (Pick::UcsPart(id, UcsPart::Axis(x)), a, b)));
+    for (pick, a, b) in axes {
         // Die Strecke in Stücken, damit die Prüfpunkte über die ganze Länge verteilt liegen.
         let n = MAX_PROBES_PER_ITEM;
         let world: Vec<DVec3> = (0..=n).map(|k| a.lerp(b, k as f64 / n as f64)).collect();
         if ctx.polyline_hit(&world, true, true) {
-            out.push(Pick::Axis(id));
+            out.push(pick);
         }
     }
     // Konstruktionspunkte: ein Punkt im Bereich (wie ein Skizzenpunkt), verdeckt nur ohne
-    // „Durch alles wählen“.
-    for (id, p, _) in state.point_markers() {
+    // „Durch alles wählen“. Ein BKS zählt ebenso über seinen Ursprung: Das Dreibein hat
+    // Bildschirmgröße.
+    let points = state.point_markers().into_iter();
+    let origins = state.ucs_origins().into_iter();
+    let triads = state.ucs_markers().into_iter();
+    let points = points
+        .map(|(id, p, _)| (Pick::Point(id), p))
+        .chain(origins.map(|(id, p, _)| (Pick::UcsPart(id, UcsPart::Origin), p)))
+        .chain(triads.map(|(id, f, _)| (Pick::Ucs(id), f.origin)));
+    for (pick, p) in points {
         if ctx.screen(p).is_some_and(|s| ctx.shape.contains(s))
             && (ctx.through || ctx.visible(p, false))
         {
-            out.push(Pick::Point(id));
+            out.push(pick);
         }
     }
     for (plane, rect) in state.origin_plane_rects() {

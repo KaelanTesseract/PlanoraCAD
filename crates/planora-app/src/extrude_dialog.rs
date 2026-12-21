@@ -351,6 +351,7 @@ pub(crate) const NOTHING: PickFilter = PickFilter {
     sketch_curves: false,
     axes: false,
     points: false,
+    ucs: false,
 };
 
 /// Was ein Klick bei Skizzenprofilen außerhalb der Profile trifft: ebene Flächen und

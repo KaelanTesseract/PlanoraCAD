@@ -5,12 +5,12 @@ use crate::selection::{SelectMode, Selection};
 use crate::sketch_state::SketchSession;
 use glam::{Vec2, Vec3};
 use planora_exchange::{ExchangeMesh, MeshReport, MeshTransform, check_mesh};
-use planora_feature::planes::{PlaneBase, PlaneDef};
+use planora_feature::planes::{PlaneBase, PlaneDef, StdAxis};
 use planora_feature::{
     BlendArt, BodyOp, BodyRef, CopySource, CopyTarget, Document, EdgeCopy, ExtrudeOptions,
     FeatureError, FeatureId, FeatureKind, FeatureStatus, FieldKey, Formulas, MeshId, NewStepBody,
     ParamEdit, ParamId, ProfileSel, RestoreKind, RevolveDirection, RevolveExtent, RevolveOptions,
-    SketchFeature, SketchPlane, StepShape, mesh_locked,
+    SketchFeature, SketchPlane, StepShape, UcsPart, mesh_locked,
 };
 use planora_i18n::tr;
 use planora_kernel::boolean::BoolOp;
@@ -373,6 +373,9 @@ pub struct AppState {
     pub tree_folders: crate::browser::FolderState,
     /// Aufgeklappte Skizzengruppen im Ordner „Skizzen“ (Skizzen 11b; Ansicht, nicht Dokument).
     pub tree_groups_open: std::collections::BTreeSet<planora_feature::SketchGroupId>,
+    /// Aufgeklappte Benutzerkoordinatensysteme im Ordner „Konstruktion“ (TP 7 E3; Ansicht, nicht
+    /// Dokument); sie starten zugeklappt.
+    pub tree_ucs_open: std::collections::BTreeSet<FeatureId>,
     /// Per Strg-Klick im Ordner „Skizzen“ gewählte Skizzen (Skizzen 11b); gilt nur, solange
     /// `selected_feature` darin steht (siehe [`AppState::browser_sketch_selection`]).
     pub browser_sketches: Vec<FeatureId>,
@@ -1139,6 +1142,15 @@ pub(crate) const AXIS_PICK_PX: f64 = 6.0;
 /// die Fangpunkte von „Messen“.
 pub const PICK_VERTEX_PX: f32 = 8.0;
 
+/// Länge der Pfeile eines Benutzerkoordinatensystems in logischen Punkten (TP 7 E3). Das Maß in
+/// Fusion ist nicht gemessen.
+const UCS_ARROW_PX: f64 = 60.0;
+
+/// Tiefenversatz des Dreibeins (Bruchteil des Abstands): Es sitzt meist auf einer Körperecke; ohne
+/// ihn verschwänden die Pfeile, die in den Körper zeigen. Ob das BKS selbst verdeckt ist,
+/// entscheidet vorher [`AppState::point_unoccluded`].
+pub(crate) const UCS_DEPTH_BIAS: f32 = 0.1;
+
 /// Was [`AppState::pick_with`] finden darf (Skizzen 6). Ausgeschaltete Flächen verdecken
 /// trotzdem, was hinter ihnen liegt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1159,6 +1171,9 @@ pub struct PickFilter {
     pub axes: bool,
     /// Konstruktionspunkte (TP 7 E2); normale Auswahl und Punktfelder.
     pub points: bool,
+    /// Dreibeine der Benutzerkoordinatensysteme (TP 7 E3); normale Auswahl. Ihre eingeblendeten
+    /// Kinder laufen über `planes`, `axes` und `points`.
+    pub ucs: bool,
 }
 
 impl PickFilter {
@@ -1173,6 +1188,7 @@ impl PickFilter {
         sketch_curves: true,
         axes: true,
         points: true,
+        ucs: true,
     };
     /// Nur Flächen und Kanten (Projizieren und Schneiden im Skizzen-Modus).
     pub const GEOMETRY: PickFilter = PickFilter {
@@ -1184,6 +1200,7 @@ impl PickFilter {
         sketch_curves: false,
         axes: false,
         points: false,
+        ucs: false,
     };
     /// Punktwahl: Eckpunkte vor allem anderen, dann Kanten und Flächen. Ebenen zählen nicht
     /// und verdecken keine Ecken (die Punkte liegen oft hinter einer schon gezeichneten Ebene).
@@ -1196,6 +1213,7 @@ impl PickFilter {
         sketch_curves: false,
         axes: false,
         points: false,
+        ucs: false,
     };
     /// „3D-Geometrie einbeziehen“ (Skizzen 10): Ecken, Kanten, Flächen, Ebenen und
     /// Konstruktionspunkte (TP 7 E2).
@@ -1208,6 +1226,7 @@ impl PickFilter {
         sketch_curves: false,
         axes: false,
         points: true,
+        ucs: false,
     };
     /// „Im Modell wählen“ einer Skizze (Plug-in-Dialog): nur Kurven und Punkte fertiger Skizzen
     /// (Körper verdecken sie weiter).
@@ -1220,6 +1239,7 @@ impl PickFilter {
         sketch_curves: true,
         axes: false,
         points: false,
+        ucs: false,
     };
     /// Bezug eines Ebenen-Fensters: Flächen und Ebenen, keine Kanten.
     pub const BASES: PickFilter = PickFilter {
@@ -1231,6 +1251,7 @@ impl PickFilter {
         sketch_curves: false,
         axes: false,
         points: false,
+        ucs: false,
     };
     /// Nur Flächen (Tangentialebene).
     pub const FACES: PickFilter = PickFilter {
@@ -1242,6 +1263,7 @@ impl PickFilter {
         sketch_curves: false,
         axes: false,
         points: false,
+        ucs: false,
     };
     /// Nur Kanten (Achse der Ebene unter Winkel).
     pub const EDGES: PickFilter = PickFilter {
@@ -1253,6 +1275,7 @@ impl PickFilter {
         sketch_curves: false,
         axes: true,
         points: false,
+        ucs: false,
     };
     /// Nur Eckpunkte („Ebene durch drei Punkte“).
     pub const VERTICES: PickFilter = PickFilter {
@@ -1264,6 +1287,7 @@ impl PickFilter {
         sketch_curves: false,
         axes: false,
         points: false,
+        ucs: false,
     };
     /// Alles, was „Messen“ wählt (Teilprojekt 10a): Ebenen, Ecken, Kanten, Flächen,
     /// Skizzenpunkte und -kurven.
@@ -1276,6 +1300,7 @@ impl PickFilter {
         sketch_curves: true,
         axes: false,
         points: false,
+        ucs: false,
     };
 }
 const BODY_GAP_MM: f64 = 10.0;
@@ -1378,6 +1403,7 @@ impl AppState {
             tree_reveal: None,
             tree_folders: crate::browser::FolderState::default(),
             tree_groups_open: std::collections::BTreeSet::new(),
+            tree_ucs_open: std::collections::BTreeSet::new(),
             browser_sketches: Vec::new(),
             sketch_pick_menu: None,
             browser_group: None,
@@ -1752,6 +1778,8 @@ impl AppState {
             Pick::Axis(id) => self.axis_segment(id).map(|_| pick),
             // Ein Konstruktionspunkt bleibt, solange er berechnet ist.
             Pick::Point(id) => self.document.point_pos(id).map(|_| pick),
+            // Ein BKS und seine Kinder bleiben, solange es berechnet ist.
+            Pick::Ucs(id) | Pick::UcsPart(id, _) => self.document.ucs_frame(id).map(|_| pick),
             // Eine Skizzenkurve oder ein Skizzenpunkt bleibt, solange es sie gibt.
             Pick::SketchCurve { sketch, curve } => self
                 .document
@@ -1825,9 +1853,12 @@ impl AppState {
         // Zwischenspeicher des Dokuments (Skizzen 12, Task 12).
         let (folder, sketch) = match self.document.feature(id).map(|f| &f.kind) {
             Some(FeatureKind::Sketch(_)) => (v.folders.sketches, true),
-            Some(FeatureKind::Plane(_) | FeatureKind::Axis(_) | FeatureKind::Point(_)) => {
-                (v.folders.planes, false)
-            }
+            Some(
+                FeatureKind::Plane(_)
+                | FeatureKind::Axis(_)
+                | FeatureKind::Point(_)
+                | FeatureKind::Ucs(_),
+            ) => (v.folders.planes, false),
             Some(FeatureKind::Canvas(_)) => (v.folders.canvases, false),
             _ => (false, false),
         };
@@ -2051,6 +2082,7 @@ impl AppState {
                     | FeatureKind::Plane(_)
                     | FeatureKind::Axis(_)
                     | FeatureKind::Point(_)
+                    | FeatureKind::Ucs(_)
                     | FeatureKind::Canvas(_)
             )
         });
@@ -2129,6 +2161,38 @@ impl AppState {
         self.document.visibility().origin_shown(p)
     }
 
+    /// Steht das Auge des Kinds `part` des Benutzerkoordinatensystems `id` auf „an“ (Vorgabe:
+    /// aus)? Zu sehen ist es nur, solange auch das BKS zu sehen ist.
+    pub fn is_ucs_part_shown(&self, id: FeatureId, part: UcsPart) -> bool {
+        self.document.visibility().ucs_parts.contains(&(id, part))
+    }
+
+    /// Schaltet das Auge des Kinds `part` des Benutzerkoordinatensystems `id`; andere Features
+    /// ändern nichts.
+    pub fn set_ucs_part_shown(&mut self, id: FeatureId, part: UcsPart, shown: bool) {
+        let ucs = self.document.feature(id).map(|f| &f.kind);
+        if !matches!(ucs, Some(FeatureKind::Ucs(_))) {
+            return;
+        }
+        let mut v = self.document.visibility().clone();
+        if shown {
+            v.ucs_parts.insert((id, part));
+        } else {
+            v.ucs_parts.remove(&(id, part));
+        }
+        self.apply_visibility(v);
+    }
+
+    /// Wählt das Kind `part` des Benutzerkoordinatensystems `id` (Klick im Baum), auch wenn es
+    /// ausgeblendet ist. Alles andere ist danach nicht mehr gewählt.
+    pub fn select_ucs_part(&mut self, id: FeatureId, part: UcsPart) {
+        self.set_selection(Some(Pick::UcsPart(id, part)));
+        self.selected_feature = None;
+        self.selected_body = None;
+        self.body_anchor = Some(None);
+        self.drawing_ui.selected_drawing = None;
+    }
+
     /// Blendet die Grundebene `p` in der 3D-Ansicht ein oder aus.
     pub fn set_origin_plane_shown(&mut self, p: StandardPlane, shown: bool) {
         let mut v = self.document.visibility().clone();
@@ -2190,7 +2254,12 @@ impl AppState {
     /// die Szene wird neu gebaut.
     fn sync_visibility(&mut self) {
         let hidden = |s: &Self, p: Option<Pick>| match p {
-            Some(Pick::Plane(id) | Pick::Axis(id) | Pick::Point(id)) => s.is_feature_hidden(id),
+            Some(Pick::Plane(id) | Pick::Axis(id) | Pick::Point(id) | Pick::Ucs(id)) => {
+                s.is_feature_hidden(id)
+            }
+            // Ein Kind fällt mit seinem BKS weg. Sein eigenes Auge lässt es gewählt (wie bei
+            // einer Grundebene), so schaltet die Taste V es wieder ein.
+            Some(Pick::UcsPart(id, _)) => s.is_feature_hidden(id),
             Some(Pick::SketchCurve { sketch, .. } | Pick::SketchPoint { sketch, .. }) => {
                 s.is_feature_hidden(sketch)
             }
@@ -2205,7 +2274,8 @@ impl AppState {
             .filter(|p| !hidden(self, Some(*p)))
             .collect();
         self.selection.apply(&shown, SelectMode::Replace);
-        if hidden(self, self.hover) {
+        let part_off = |s: &Self| matches!(s.hover, Some(Pick::UcsPart(id, part)) if !s.is_ucs_part_shown(id, part));
+        if hidden(self, self.hover) || part_off(self) {
             self.hover = None;
         }
         if self.selected_body.is_some_and(|j| self.is_body_hidden(j)) {
@@ -2290,7 +2360,8 @@ impl AppState {
         }
     }
 
-    /// „Sichtbarkeit umschalten“ (Taste V): die gewählte Skizze, Konstruktions- oder Grundebene,
+    /// „Sichtbarkeit umschalten“ (Taste V): die gewählte Skizze, Konstruktionsgeometrie,
+    /// Grundebene oder das gewählte Kind eines Benutzerkoordinatensystems,
     /// sonst der gewählte Körper. `false`, wenn nichts davon gewählt ist.
     pub fn toggle_selected_visibility(&mut self) -> bool {
         let feature = self.selected_feature.filter(|id| {
@@ -2301,6 +2372,7 @@ impl AppState {
                         | FeatureKind::Plane(_)
                         | FeatureKind::Axis(_)
                         | FeatureKind::Point(_)
+                        | FeatureKind::Ucs(_)
                         | FeatureKind::Canvas(_)
                 )
             })
@@ -2313,6 +2385,11 @@ impl AppState {
         if let Some(p) = self.selected_origin_plane() {
             let shown = self.is_origin_plane_shown(p);
             self.set_origin_plane_shown(p, !shown);
+            return true;
+        }
+        if let Some(Pick::UcsPart(id, part)) = self.primary_pick() {
+            let shown = self.is_ucs_part_shown(id, part);
+            self.set_ucs_part_shown(id, part, !shown);
             return true;
         }
         match self.chosen_body() {
@@ -3693,7 +3770,13 @@ impl AppState {
         next.apply(picks, mode);
         let emptied = next.is_empty() && !self.selection.is_empty();
         let feature = match self.selection.primary() {
-            Some(Pick::Plane(id) | Pick::Axis(id) | Pick::Point(id) | Pick::Canvas(id)) => Some(id),
+            Some(
+                Pick::Plane(id)
+                | Pick::Axis(id)
+                | Pick::Point(id)
+                | Pick::Ucs(id)
+                | Pick::Canvas(id),
+            ) => Some(id),
             _ => None,
         };
         self.replace_selection(next);
@@ -3718,7 +3801,13 @@ impl AppState {
             // Eine Ebene, Achse oder Leinwand wählt ihr Feature (wie ein Klick im Browser),
             // alles andere den Körper.
             match self.selection.primary() {
-                Some(Pick::Plane(id) | Pick::Axis(id) | Pick::Point(id) | Pick::Canvas(id)) => {
+                Some(
+                    Pick::Plane(id)
+                    | Pick::Axis(id)
+                    | Pick::Point(id)
+                    | Pick::Ucs(id)
+                    | Pick::Canvas(id),
+                ) => {
                     self.selected_feature = Some(id);
                     self.selected_body = None;
                 }
@@ -3854,7 +3943,10 @@ impl AppState {
     }
 
     /// Wie [`AppState::pick`], mit Wahl, was zählt ([`PickFilter`]). Reihenfolge:
-    /// Konstruktionspunkt (mit `filter.points`), Eckpunkt (mit `filter.vertices`), Kante (mit `filter.edges`), dann das Vordere aus Fläche und
+    /// Konstruktionspunkt, Ursprung eines Benutzerkoordinatensystems (beide mit `filter.points`),
+    /// Eckpunkt (mit `filter.vertices`), Mitte eines Dreibeins (mit `filter.ucs`), Kante (mit
+    /// `filter.edges`), Skizze, Achse (mit `filter.axes`) und Pfeil eines Dreibeins (mit
+    /// `filter.ucs`), dann das Vordere aus Fläche und
     /// Ebene (eine ausgeschaltete Fläche ergibt nichts, verdeckt aber weiter). Ob eine Ebene
     /// Ecken und Kanten dahinter verdeckt, hängt vom Filter ab: bei `planes: true` verdeckt sie
     /// wie eine Fläche (liegt eine Fläche näher, gewinnt diese); mit `planes: false` (etwa
@@ -3889,11 +3981,24 @@ impl AppState {
         // Konstruktionspunkt (TP 7 E2): wie ein Eckpunkt nach Pixelabstand, noch vor den Ecken
         // und Kanten (ein Punkt auf einer Körperecke oder -kante bleibt wählbar, Handtest
         // 2026-12-21); was Fläche oder Ebene verdeckt, zählt nicht.
-        if filter.points
-            && let Some((id, t)) = self.nearest_point_hit(cursor, viewport)
-            && occluder.is_none_or(|o| self.axis_in_front(t, f64::from(o), viewport))
-        {
-            return Some(Pick::Point(id));
+        let in_front =
+            |t: f64| occluder.is_none_or(|o| self.axis_in_front(t, f64::from(o), viewport));
+        if filter.points {
+            let points = self.point_markers().into_iter();
+            let points = points.map(|(id, p, _)| (Pick::Point(id), p));
+            // Danach der eingeblendete Ursprung eines BKS.
+            let origins = self.ucs_origins().into_iter();
+            let origins = origins.map(|(id, p, _)| (Pick::UcsPart(id, UcsPart::Origin), p));
+            let hit = self
+                .nearest_point_hit(cursor, viewport, points)
+                .filter(|(_, t)| in_front(*t))
+                .or_else(|| {
+                    self.nearest_point_hit(cursor, viewport, origins)
+                        .filter(|(_, t)| in_front(*t))
+                });
+            if let Some((pick, _)) = hit {
+                return Some(pick);
+            }
         }
         if filter.vertices {
             let meshes: Vec<(usize, &Mesh, &planora_render::EdgeBoxes)> =
@@ -3908,6 +4013,17 @@ impl AppState {
                 cuts,
             ) {
                 return Some(Pick::Vertex { body, edge, end });
+            }
+        }
+        // Mitte eines Dreibeins (TP 7 E3): nach den Ecken, denn ein BKS sitzt meist genau auf
+        // einer und die Ecke soll erreichbar bleiben.
+        if filter.ucs {
+            let centers = self.ucs_markers().into_iter();
+            let centers = centers.map(|(id, f, _)| (Pick::Ucs(id), f.origin));
+            if let Some((pick, t)) = self.nearest_point_hit(cursor, viewport, centers)
+                && in_front(t)
+            {
+                return Some(pick);
             }
         }
         let mut best_edge: Option<(usize, planora_render::EdgeHit)> = None;
@@ -3954,17 +4070,16 @@ impl AppState {
                 return Some(hit);
             }
         }
-        // Konstruktionsachse (TP 5c): wie eine Kante nach Pixelabstand, was Fläche oder Ebene
-        // verdeckt, zählt nicht.
-        if filter.axes
-            && let Some((id, t)) = self.nearest_axis_hit(cursor, viewport)
-            && occluder.is_none_or(|o| self.axis_in_front(t, f64::from(o), viewport))
+        // Konstruktionsachse (TP 5c), Achse und Pfeil eines BKS (TP 7 E3): wie eine Kante nach
+        // Pixelabstand, was Fläche oder Ebene verdeckt, zählt nicht.
+        if let Some((pick, t)) = self.nearest_axis_hit(cursor, viewport, filter)
+            && in_front(t)
         {
-            return Some(Pick::Axis(id));
+            return Some(pick);
         }
         match (nearest_face, nearest_plane) {
-            (Some((_, f)), Some((id, p))) if p < f.distance as f64 => Some(Pick::Plane(id)),
-            (None, Some((id, _))) => Some(Pick::Plane(id)),
+            (Some((_, f)), Some((pick, p))) if p < f.distance as f64 => Some(pick),
+            (None, Some((pick, _))) => Some(pick),
             (face, _) => face.filter(|_| filter.faces).map(|(body, hit)| {
                 Pick::Face(FaceRef {
                     body,
@@ -3974,9 +4089,9 @@ impl AppState {
         }
     }
 
-    /// Die vorderste gezeichnete Konstruktionsebene unter dem Zeiger und die Strahllänge bis zu
-    /// ihr (gleiches Maß wie [`planora_render::FaceHit::distance`]).
-    fn nearest_plane_hit(&self, cursor: Vec2, viewport: Vec2) -> Option<(FeatureId, f64)> {
+    /// Die vorderste gezeichnete Konstruktionsebene oder Kinderebene eines BKS unter dem Zeiger
+    /// und die Strahllänge bis zu ihr (gleiches Maß wie [`planora_render::FaceHit::distance`]).
+    fn nearest_plane_hit(&self, cursor: Vec2, viewport: Vec2) -> Option<(Pick, f64)> {
         let ndc = Vec2::new(
             2.0 * cursor.x / viewport.x - 1.0,
             1.0 - 2.0 * cursor.y / viewport.y,
@@ -3986,15 +4101,25 @@ impl AppState {
             origin: origin.as_dvec3(),
             dir: dir.as_dvec3(),
         };
-        self.plane_rects()
-            .into_iter()
-            .filter_map(|(id, rect)| pick_plane(&ray, &rect).map(|t| (id, t)))
+        let planes = self.plane_rects().into_iter();
+        let children = self.ucs_plane_rects().into_iter();
+        planes
+            .map(|(id, rect)| (Pick::Plane(id), rect))
+            .chain(children.map(|(id, p, rect)| (Pick::UcsPart(id, UcsPart::Plane(p)), rect)))
+            .filter_map(|(pick, rect)| pick_plane(&ray, &rect).map(|t| (pick, t)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
-    /// Die vorderste sichtbare Konstruktionsachse unter dem Zeiger (höchstens [`AXIS_PICK_PX`]
-    /// Bildpunkte daneben) und die Strahllänge bis zu ihr.
-    fn nearest_axis_hit(&self, cursor: Vec2, viewport: Vec2) -> Option<(FeatureId, f64)> {
+    /// Die vorderste sichtbare Konstruktions- oder Kinderachse (mit `filter.axes`) oder der
+    /// vorderste Pfeil eines Dreibeins (mit `filter.ucs`) unter dem Zeiger (höchstens
+    /// [`AXIS_PICK_PX`] Bildpunkte daneben) und die Strahllänge bis dorthin; ein Pfeil zählt um
+    /// [`UCS_DEPTH_BIAS`] näher, wie er gezeichnet wird.
+    fn nearest_axis_hit(
+        &self,
+        cursor: Vec2,
+        viewport: Vec2,
+        filter: PickFilter,
+    ) -> Option<(Pick, f64)> {
         let ndc = Vec2::new(
             2.0 * cursor.x / viewport.x - 1.0,
             1.0 - 2.0 * cursor.y / viewport.y,
@@ -4004,13 +4129,32 @@ impl AppState {
             origin: origin.as_dvec3(),
             dir: dir.as_dvec3(),
         };
-        self.axis_segments()
+        // Treffer, Strecke und Faktor der Strahllänge.
+        let mut lines: Vec<(Pick, DVec3, DVec3, f64)> = Vec::new();
+        if filter.axes {
+            let axes = self.axis_segments().into_iter();
+            lines.extend(axes.map(|(id, a, b, _)| (Pick::Axis(id), a, b, 1.0)));
+            let axes = self.ucs_axis_segments().into_iter();
+            lines
+                .extend(axes.map(|(id, x, a, b)| (Pick::UcsPart(id, UcsPart::Axis(x)), a, b, 1.0)));
+        }
+        if filter.ucs {
+            for (id, frame, _) in self.ucs_markers() {
+                if let Some(tips) = self.ucs_arrow_tips(&frame, viewport)
+                    && self.point_unoccluded(frame.origin, viewport)
+                {
+                    let lift = 1.0 - f64::from(UCS_DEPTH_BIAS);
+                    lines.extend(tips.map(|tip| (Pick::Ucs(id), frame.origin, tip, lift)));
+                }
+            }
+        }
+        lines
             .into_iter()
-            .filter_map(|(id, a, b, _)| {
+            .filter_map(|(pick, a, b, lift)| {
                 // Tiefe der Achse unter dem Zeiger bestimmen, dort das Weltmaß der Pixel nehmen.
                 let t0 = pick_axis(&ray, a, b, 1e30)?;
                 let per_px = self.world_per_px(ray.origin + ray.dir * t0, viewport)?;
-                pick_axis(&ray, a, b, AXIS_PICK_PX * per_px).map(|t| (id, t))
+                pick_axis(&ray, a, b, AXIS_PICK_PX * per_px).map(|t| (pick, t * lift))
             })
             .min_by(|x, y| x.1.total_cmp(&y.1))
     }
@@ -4141,25 +4285,134 @@ impl AppState {
             .is_none_or(|(_, h)| self.axis_in_front(t, f64::from(h.distance), viewport))
     }
 
-    /// Der sichtbare Konstruktionspunkt, dessen Symbol dem Zeiger am nächsten liegt (höchstens
+    /// Alle sichtbaren, berechneten Benutzerkoordinatensysteme (TP 7 E3) in der Reihenfolge des
+    /// Verlaufs mit ihrer Lage und ob ihr Dreibein hervorgehoben ist (gewählt in der Ansicht oder
+    /// im Browser, unter dem Mauszeiger). Es fehlen dieselben wie bei
+    /// [`AppState::point_markers`]; mit einem BKS fehlen auch seine Kinder.
+    pub fn ucs_markers(&self) -> Vec<(FeatureId, Frame, bool)> {
+        let v = self.document.visibility();
+        let marker = self.document.marker();
+        self.document
+            .features()
+            .iter()
+            .enumerate()
+            .filter(|(i, f)| *i < marker && matches!(f.kind, FeatureKind::Ucs(_)))
+            .filter(|(_, f)| !(v.folders.planes || v.features.contains(&f.id)))
+            .filter(|(_, f)| self.construct_editing != Some(f.id))
+            .filter_map(|(_, f)| {
+                let frame = self.document.ucs_frame(f.id)?;
+                let this = Pick::Ucs(f.id);
+                let lit = self.selection.contains(&this)
+                    || self.is_hovered(&this)
+                    || self.selected_feature == Some(f.id);
+                frame.origin.is_finite().then_some((f.id, frame, lit))
+            })
+            .collect()
+    }
+
+    /// Die Spitzen der drei Pfeile (X, Y, Z) des Dreibeins im System `frame`:
+    /// [`UCS_ARROW_PX`] Bildpunkte lang, wenn sie quer zum Blick stehen; `None` hinter der Kamera.
+    /// `viewport` in logischen Punkten.
+    pub fn ucs_arrow_tips(&self, frame: &Frame, viewport: Vec2) -> Option<[DVec3; 3]> {
+        let len = self.world_per_px(frame.origin, viewport)? * UCS_ARROW_PX;
+        Some([frame.x, frame.y, frame.z].map(|d| frame.origin + d * len))
+    }
+
+    /// Die eingeblendeten Kinder der sichtbaren Benutzerkoordinatensysteme mit der Lage des BKS.
+    fn shown_ucs_parts(&self) -> Vec<(FeatureId, UcsPart, Frame)> {
+        // Je Bild gerufen: ohne eingeschaltetes Kind nichts suchen.
+        if self.document.visibility().ucs_parts.is_empty() {
+            return Vec::new();
+        }
+        self.ucs_markers()
+            .into_iter()
+            .flat_map(|(id, frame, _)| UcsPart::ALL.map(|part| (id, part, frame)))
+            .filter(|(id, part, _)| self.is_ucs_part_shown(*id, *part))
+            .collect()
+    }
+
+    /// Eingeblendete Ursprünge der BKS mit ihrer Lage und ob sie hervorgehoben sind; gezeichnet
+    /// und angeklickt wie Konstruktionspunkte.
+    pub fn ucs_origins(&self) -> Vec<(FeatureId, DVec3, bool)> {
+        self.shown_ucs_parts()
+            .into_iter()
+            .filter(|(_, part, _)| *part == UcsPart::Origin)
+            .map(|(id, part, f)| (id, f.origin, self.ucs_part_highlighted(id, part)))
+            .collect()
+    }
+
+    /// Eingeblendete Kinderachsen der BKS als Strecken, so lang wie Konstruktionsachsen ohne
+    /// begrenzte Quelle und mittig auf dem Ursprung des BKS.
+    pub fn ucs_axis_segments(&self) -> Vec<(FeatureId, StdAxis, DVec3, DVec3)> {
+        self.shown_ucs_parts()
+            .into_iter()
+            .filter_map(|(id, part, _)| {
+                let UcsPart::Axis(axis) = part else {
+                    return None;
+                };
+                let (a, b) = self.axis_display(&self.document.ucs_axis(id, axis)?)?;
+                Some((id, axis, a, b))
+            })
+            .collect()
+    }
+
+    /// Eingeblendete Kinderebenen der BKS als Rechtecke, siehe [`AppState::ucs_plane_rect`].
+    pub fn ucs_plane_rects(&self) -> Vec<(FeatureId, StandardPlane, PlaneRect)> {
+        self.shown_ucs_parts()
+            .into_iter()
+            .filter_map(|(id, part, _)| {
+                let UcsPart::Plane(plane) = part else {
+                    return None;
+                };
+                Some((id, plane, self.ucs_plane_rect(id, plane)?))
+            })
+            .collect()
+    }
+
+    /// Rechteck der Kinderebene `plane` des BKS `id`: so groß wie eine Konstruktionsebene, mittig
+    /// auf dem Ursprung des BKS (dieselbe Regel wie „3D-Geometrie einbeziehen“); `None`, wenn das
+    /// BKS nicht berechnet ist. Fragt nicht nach dem Auge.
+    pub fn ucs_plane_rect(&self, id: FeatureId, plane: StandardPlane) -> Option<PlaneRect> {
+        if !self.document.is_active(id) {
+            return None;
+        }
+        let frame = self.document.ucs_plane(id, plane)?;
+        self.plane_rect_anchored(frame, Some(frame.origin))
+    }
+
+    /// Wird das Kind `part` des BKS `id` hervorgehoben gezeichnet? Gewählt (Ansicht oder Baum),
+    /// unter dem Mauszeiger oder als Ebene in einem Feld des offenen Dialogs.
+    pub fn ucs_part_highlighted(&self, id: FeatureId, part: UcsPart) -> bool {
+        let this = Pick::UcsPart(id, part);
+        self.selection.contains(&this)
+            || self.is_hovered(&this)
+            || matches!(part, UcsPart::Plane(p)
+                if self.dialog_marked(&IncludePick::Plane(planora_feature::PlaneId::Ucs(id, p))))
+    }
+
+    /// Der Punkt aus `points`, dessen Symbol dem Zeiger am nächsten liegt (höchstens
     /// [`PICK_VERTEX_PX`] Bildpunkte entfernt; nach Bildabstand, nicht nach Tiefe), und die
     /// Strahllänge bis zu ihm.
-    fn nearest_point_hit(&self, cursor: Vec2, viewport: Vec2) -> Option<(FeatureId, f64)> {
+    fn nearest_point_hit(
+        &self,
+        cursor: Vec2,
+        viewport: Vec2,
+        points: impl Iterator<Item = (Pick, DVec3)>,
+    ) -> Option<(Pick, f64)> {
         let ndc = Vec2::new(
             2.0 * cursor.x / viewport.x - 1.0,
             1.0 - 2.0 * cursor.y / viewport.y,
         );
         let (origin, dir) = self.camera.ray(ndc);
         let (origin, dir) = (origin.as_dvec3(), dir.as_dvec3());
-        self.point_markers()
-            .into_iter()
-            .filter_map(|(id, p, _)| {
+        points
+            .filter_map(|(pick, p)| {
                 let s = self.camera.project(p.as_vec3(), viewport)?;
                 let d = (s - cursor).length();
-                (d <= PICK_VERTEX_PX).then(|| (id, d, (p - origin).dot(dir)))
+                (d <= PICK_VERTEX_PX).then(|| (pick, d, (p - origin).dot(dir)))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(id, _, t)| (id, t))
+            .map(|(pick, _, t)| (pick, t))
     }
 
     /// Alle gezeichneten Konstruktionsebenen in der Reihenfolge des Verlaufs (siehe
@@ -4308,7 +4561,9 @@ impl AppState {
             Some(Pick::Face(_)) => self
                 .nearest_face_hit(cursor, viewport)
                 .map(|(_, f)| f.distance as f64),
-            Some(Pick::Plane(_)) => self.nearest_plane_hit(cursor, viewport).map(|(_, d)| d),
+            Some(Pick::Plane(_) | Pick::UcsPart(_, UcsPart::Plane(_))) => {
+                self.nearest_plane_hit(cursor, viewport).map(|(_, d)| d)
+            }
             Some(_) => Some(f64::NEG_INFINITY),
         };
         match (hit, front) {
@@ -4333,7 +4588,7 @@ impl AppState {
             PlaneClick::View(Pick::Face(_)) => self
                 .nearest_face_hit(cursor, viewport)
                 .map(|(_, f)| f64::from(f.distance)),
-            PlaneClick::View(Pick::Plane(_)) => {
+            PlaneClick::View(Pick::Plane(_) | Pick::UcsPart(_, UcsPart::Plane(_))) => {
                 self.nearest_plane_hit(cursor, viewport).map(|(_, d)| d)
             }
             PlaneClick::View(_) => Some(f64::NEG_INFINITY),
@@ -4385,6 +4640,13 @@ impl AppState {
         let anchor = plane_rect::plane_base_face(def)
             .and_then(|r| self.face_outline(r))
             .and_then(|pts| plane_rect::outline_anchor(&pts));
+        self.plane_rect_anchored(frame, anchor)
+    }
+
+    /// Rechteck der Ebene `frame` um den Anker `anchor` (siehe
+    /// [`planora_feature::plane_rect::plane_rect_center`]) in der Größe der Konstruktionsebenen.
+    fn plane_rect_anchored(&self, frame: Frame, anchor: Option<DVec3>) -> Option<PlaneRect> {
+        use planora_feature::plane_rect;
         let center = plane_rect::plane_rect_center(&frame, anchor);
         let half = plane_rect::plane_half_for_bounds(
             self.bodies
@@ -4657,6 +4919,8 @@ fn pick_body(p: Pick) -> Option<usize> {
         Pick::Plane(_)
         | Pick::Axis(_)
         | Pick::Point(_)
+        | Pick::Ucs(_)
+        | Pick::UcsPart(..)
         | Pick::SketchCurve { .. }
         | Pick::SketchPoint { .. }
         | Pick::OriginPlane(_)
@@ -4784,7 +5048,7 @@ impl AppState {
             SketchPlane::OnFace(_) => Frame::WORLD,
             // Lage der Konstruktionsebene; nur ohne berechnete Ebene vorläufig die Weltebene.
             SketchPlane::OnPlane(id) => self.document.plane_frame(*id).unwrap_or(Frame::WORLD),
-            // E3-offen: ebenso die Kinderebene eines BKS (Auswahl in der Ansicht folgt).
+            // Ebenso die Kinderebene eines BKS.
             SketchPlane::OnUcs(id, p) => self.document.ucs_plane(*id, *p).unwrap_or(Frame::WORLD),
         };
         self.add_sketch_in(plane, frame)

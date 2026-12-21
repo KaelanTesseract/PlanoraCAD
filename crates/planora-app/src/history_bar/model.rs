@@ -130,6 +130,7 @@ impl Colors {
             | FeatureKind::Plane(_)
             | FeatureKind::Axis(_)
             | FeatureKind::Point(_)
+            | FeatureKind::Ucs(_)
             | FeatureKind::Canvas(_) => crate::theme::STEP_NEUTRAL,
             // Netz-Plug-in-Körper sind keine Körperspitze: eigene Farbe aus der Reihe.
             FeatureKind::PluginBody(b) if matches!(b.recipe, PluginRecipe::Mesh { .. }) => {
@@ -418,6 +419,7 @@ pub fn find_in_browser(state: &mut AppState, ids: &[FeatureId]) {
                 | FeatureKind::Plane(_)
                 | FeatureKind::Axis(_)
                 | FeatureKind::Point(_)
+                | FeatureKind::Ucs(_)
                 | FeatureKind::Canvas(_)
         );
         let row = if own_row {
@@ -489,6 +491,7 @@ pub fn body_root(state: &AppState, tip: FeatureId) -> Option<FeatureId> {
                             | FeatureKind::Plane(_)
                             | FeatureKind::Axis(_)
                             | FeatureKind::Point(_)
+                            | FeatureKind::Ucs(_)
                     )
                 })
         })

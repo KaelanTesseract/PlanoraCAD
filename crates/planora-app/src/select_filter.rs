@@ -86,6 +86,7 @@ impl SelectFilter {
             sketch_curves: self.sketch_curves,
             axes: self.construction,
             points: self.construction,
+            ucs: self.construction,
         }
     }
 }

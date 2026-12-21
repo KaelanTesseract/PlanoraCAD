@@ -80,7 +80,7 @@ pub struct UcsFeature {
 }
 
 /// Die sieben Kinder eines BKS.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum UcsPart {
     Origin,
     Axis(StdAxis),

@@ -59,6 +59,7 @@ pub fn filter_for(field: PickField) -> PickFilter {
         PickField::Bodies => PickFilter {
             axes: false,
             points: false,
+            ucs: false,
             ..PickFilter::SELECT
         },
         PickField::Direction => PickFilter {
@@ -70,6 +71,7 @@ pub fn filter_for(field: PickField) -> PickFilter {
             sketch_curves: false,
             axes: true,
             points: false,
+            ucs: false,
         },
     }
 }
@@ -175,6 +177,9 @@ fn convert(state: &AppState, pick: Pick) -> Option<DirectionRef> {
         | Pick::SketchCurve { .. }
         | Pick::SketchPoint { .. }
         | Pick::Point(_)
+        | Pick::Ucs(_)
+        // E3-offen: Kinderachse und -ebene als Richtung folgen.
+        | Pick::UcsPart(..)
         | Pick::Body(_)
         | Pick::OriginPlane(_)
         | Pick::Canvas(_) => None,

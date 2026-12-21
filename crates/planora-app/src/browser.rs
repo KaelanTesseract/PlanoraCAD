@@ -14,7 +14,7 @@ use egui::{Color32, Sense, vec2};
 use planora_feature::planes::{PlaneBase, StdAxis};
 use planora_feature::{
     BodyRef, DirectionRef, FeatureId, FeatureKind, FeatureStatus, GroupItem, SelectionSetId,
-    SketchGroupId, SketchPlane, StandardPlane,
+    SketchGroupId, SketchPlane, StandardPlane, UcsPart,
 };
 use planora_i18n::tr;
 use planora_plugin_host::runtime::TreeEvent;
@@ -627,6 +627,14 @@ enum Action {
     ToggleFeatureHidden(FeatureId),
     /// Haken „Maße anzeigen“ im Kontextmenü einer fertigen Skizze.
     ToggleSketchDimensions(FeatureId),
+    /// Pfeil eines Benutzerkoordinatensystems: auf- oder zuklappen (nur die Ansicht).
+    FoldUcs(FeatureId),
+    /// Klick auf ein Kind eines Benutzerkoordinatensystems.
+    SelectUcsPart(FeatureId, UcsPart),
+    /// Auge eines Kinds eines Benutzerkoordinatensystems.
+    ToggleUcsPart(FeatureId, UcsPart),
+    /// „Skizze erstellen“ auf einer Kinderebene eines Benutzerkoordinatensystems.
+    SketchOnUcsPlane(FeatureId, StandardPlane),
     /// Auge einer Grundebene im Ordner „Ursprung“.
     ToggleOrigin(StandardPlane),
     /// Auge am Kopf eines Ordners.
@@ -913,6 +921,16 @@ fn folders_id() -> egui::Id {
 
 fn eyes_id() -> egui::Id {
     egui::Id::unique("planora-browser-eyes")
+}
+
+fn carets_id() -> egui::Id {
+    egui::Id::unique("planora-browser-carets")
+}
+
+/// Die im letzten Bild gezeichneten Dreiecke aufklappbarer Zeilen (Name der Zeile, Rechteck).
+#[doc(hidden)]
+pub fn caret_rects(ctx: &egui::Context) -> Vec<(String, egui::Rect)> {
+    ctx.data(|d| d.get_temp(carets_id())).unwrap_or_default()
 }
 
 /// Namen und Rechtecke (volle Zeilenbreite) der im letzten Bild gezeichneten Zeilen: Körper,
@@ -1261,6 +1279,7 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, read_only: bool) {
         d.insert_temp(rows_id(), Vec::<(String, egui::Rect)>::new());
         d.insert_temp(folders_id(), Vec::<(Folder, egui::Rect)>::new());
         d.insert_temp(eyes_id(), Vec::<(String, egui::Rect)>::new());
+        d.insert_temp(carets_id(), Vec::<(String, egui::Rect)>::new());
     });
     // Stand der Rückfragen vor den Zeilen: was danach offen ist, kam aus dem Baum.
     let before = open_prompts(state);
@@ -2681,13 +2700,16 @@ fn is_axis_feature(state: &AppState, id: FeatureId) -> bool {
         .is_some_and(|f| matches!(f.kind, FeatureKind::Axis(_)))
 }
 
-/// Gibt es eine Konstruktionsebene, -achse oder einen -punkt (dann steht der Ordner
-/// „Konstruktion“ im Baum)?
+/// Gibt es eine Konstruktionsebene, -achse, einen -punkt oder ein Benutzerkoordinatensystem (dann
+/// steht der Ordner „Konstruktion“ im Baum)?
 pub(crate) fn has_construction(state: &AppState) -> bool {
     state.document.features().iter().any(|f| {
         matches!(
             f.kind,
-            FeatureKind::Plane(_) | FeatureKind::Axis(_) | FeatureKind::Point(_)
+            FeatureKind::Plane(_)
+                | FeatureKind::Axis(_)
+                | FeatureKind::Point(_)
+                | FeatureKind::Ucs(_)
         )
     })
 }
@@ -2698,11 +2720,13 @@ enum ConstructionKind {
     Plane,
     Axis,
     Point,
+    Ucs,
 }
 
-/// Ordner „Konstruktion“: je Konstruktionsebene, -achse und -punkt (in der Reihenfolge des
-/// Verlaufs) eine Zeile mit Status und Kontextmenü (Bearbeiten, Skizze erstellen nur bei
-/// Ebenen, Umbenennen, Unterdrücken, Löschen).
+/// Ordner „Konstruktion“: je Konstruktionsebene, -achse, -punkt und Benutzerkoordinatensystem (in
+/// der Reihenfolge des Verlaufs) eine Zeile mit Status und Kontextmenü (Bearbeiten, Skizze
+/// erstellen nur bei Ebenen, Umbenennen, Unterdrücken, Löschen); unter einem aufgeklappten
+/// Benutzerkoordinatensystem seine Kinder ([`ucs_parts`]).
 fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
     let weak = ui.visuals().weak_text_color();
     prime_status_words(ui);
@@ -2715,12 +2739,15 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
                 FeatureKind::Plane(_) => ConstructionKind::Plane,
                 FeatureKind::Axis(_) => ConstructionKind::Axis,
                 FeatureKind::Point(_) => ConstructionKind::Point,
+                FeatureKind::Ucs(_) => ConstructionKind::Ucs,
                 _ => return None,
             };
             Some((f.id, f.name.clone(), f.suppressed, f.status.clone(), kind))
         })
         .collect();
     for (id, name, suppressed, status, kind) in rows {
+        let ucs = kind == ConstructionKind::Ucs;
+        let caret_lead = if ucs { CARET + theme::SPACE_1 } else { 0.0 };
         let selected = state.selected_feature == Some(id);
         let hidden = state.is_feature_hidden(id);
         let (status, mut color, reason) = status_view(&status, weak, row_error(ui));
@@ -2730,7 +2757,7 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
         let resp = row_lead(
             ui,
             0.0,
-            EYE_W,
+            EYE_W + caret_lead,
             selected,
             &name,
             color,
@@ -2740,6 +2767,8 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
                 let icon = match kind {
                     ConstructionKind::Axis => FeatureIcon::Axis,
                     ConstructionKind::Point => FeatureIcon::Point,
+                    // E3-offen: eigenes Symbol folgt; bis dahin das des Punkts.
+                    ConstructionKind::Ucs => FeatureIcon::Point,
                     ConstructionKind::Plane => FeatureIcon::Plane,
                 };
                 paint_feature_icon(p, rect, icon, c);
@@ -2748,6 +2777,7 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
         .on_hover_text(reason.unwrap_or_else(|| match kind {
             ConstructionKind::Axis => tr!("tree-axis-hint"),
             ConstructionKind::Point => tr!("tree-point-hint"),
+            ConstructionKind::Ucs => tr!("tree-ucs-hint"),
             ConstructionKind::Plane => tr!("tree-construction-hint"),
         }));
         let texts = (tr!("tree-show-item"), tr!("tree-hide-item"));
@@ -2755,15 +2785,20 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
         let eye_key = match kind {
             ConstructionKind::Axis => "eye-axis",
             ConstructionKind::Point => "eye-point",
+            ConstructionKind::Ucs => "eye-ucs",
             ConstructionKind::Plane => "eye-plane",
         };
         if eye_button(ui, resp.rect, (eye_key, id), &name, eye, texts) {
             *action = Some(Action::ToggleFeatureHidden(id));
         }
+        let open = ucs && state.tree_ucs_open.contains(&id);
         if resp.double_clicked() {
             *action = Some(Action::Edit(id));
         } else if resp.clicked() {
             *action = Some(Action::Select(id));
+        }
+        if ucs && fold_caret(ui, &resp, EYE_W, ("ucs-caret", id), &name, open) {
+            *action = Some(Action::FoldUcs(id));
         }
         let set_entry = |ui: &mut egui::Ui, action: &mut Option<Action>| {
             ui.separator();
@@ -2785,9 +2820,12 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
                 });
                 continue;
             }
-            // Punkt: dieselben Befehle wie die Achse; Auswahlmengen kennen ihn nicht.
-            ConstructionKind::Point => {
+            // Punkt und BKS: dieselben Befehle wie die Achse; Auswahlmengen kennen sie nicht.
+            ConstructionKind::Point | ConstructionKind::Ucs => {
                 resp.context_menu(|ui| axis_menu(ui, action, id, suppressed));
+                if open {
+                    ucs_parts(ui, state, action, id, hidden);
+                }
                 continue;
             }
             ConstructionKind::Plane => {}
@@ -2803,6 +2841,119 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
             set_entry(ui, action);
         });
     }
+}
+
+/// Name des Kinds `part` eines Benutzerkoordinatensystems (wie in Fusion fest, nicht umbenennbar).
+pub fn ucs_part_name(part: UcsPart) -> String {
+    match part {
+        UcsPart::Origin => tr!("ucs-part-origin"),
+        UcsPart::Axis(StdAxis::X) => tr!("ucs-part-x"),
+        UcsPart::Axis(StdAxis::Y) => tr!("ucs-part-y"),
+        UcsPart::Axis(StdAxis::Z) => tr!("ucs-part-z"),
+        UcsPart::Plane(StandardPlane::XY) => tr!("ucs-part-xy"),
+        UcsPart::Plane(StandardPlane::XZ) => tr!("ucs-part-xz"),
+        UcsPart::Plane(StandardPlane::YZ) => tr!("ucs-part-yz"),
+    }
+}
+
+/// Die sieben Kinder des Benutzerkoordinatensystems `id` als Zeilen darunter, jede mit eigenem
+/// Auge (Vorgabe: aus); die Ebenen bieten „Skizze erstellen“. Umbenennen und Löschen gibt es nicht.
+/// `covered`: Das BKS ist ausgeblendet, darum sind auch die Kinder gedämpft; ihre Augen bleiben.
+fn ucs_parts(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    action: &mut Option<Action>,
+    id: FeatureId,
+    covered: bool,
+) {
+    let weak = ui.visuals().weak_text_color();
+    for part in UcsPart::ALL {
+        let name = ucs_part_name(part);
+        let shown = state.is_ucs_part_shown(id, part);
+        let icon = match part {
+            UcsPart::Origin => FeatureIcon::Point,
+            UcsPart::Axis(_) => FeatureIcon::Axis,
+            UcsPart::Plane(_) => FeatureIcon::Plane,
+        };
+        let resp = row_lead(
+            ui,
+            BODY_INDENT,
+            EYE_W,
+            state.primary_pick() == Some(Pick::UcsPart(id, part)),
+            &name,
+            (covered || !shown).then_some(weak),
+            None,
+            None,
+            |p, rect, c| paint_feature_icon(p, rect, icon, c),
+        )
+        .on_hover_text(match part {
+            UcsPart::Plane(_) => tr!("tree-ucs-plane-hint"),
+            _ => tr!("tree-ucs-part-hint"),
+        });
+        let mut full = resp.rect;
+        full.min.x += BODY_INDENT;
+        let texts = (tr!("tree-show-item"), tr!("tree-hide-item"));
+        let eye = (!shown, covered || !shown);
+        if eye_button(ui, full, ("eye-ucs-part", id, part), &name, eye, texts) {
+            *action = Some(Action::ToggleUcsPart(id, part));
+        } else if resp.clicked() {
+            *action = Some(Action::SelectUcsPart(id, part));
+        }
+        if let UcsPart::Plane(plane) = part {
+            // „Skizze erstellen“ nur auf einem berechneten BKS.
+            let computed = state.document.ucs_plane(id, plane).is_some();
+            resp.context_menu(|ui| {
+                if ui
+                    .add_enabled(computed, egui::Button::new(tr!("tree-create-sketch")))
+                    .on_disabled_hover_text(tr!("state-plane-not-computed"))
+                    .clicked()
+                {
+                    *action = Some(Action::SketchOnUcsPlane(id, plane));
+                    ui.close();
+                }
+            });
+        }
+    }
+}
+
+/// Dreieck zum Auf- und Zuklappen in der Zeile `resp` hinter `lead` Pixeln (dort, wo die Zeile
+/// `CARET + SPACE_1` Platz vor dem Symbol lässt). Es liegt über der Zeile (ohne eigenen Platz);
+/// liefert, ob es angeklickt wurde. `name` für [`caret_rects`].
+fn fold_caret(
+    ui: &mut egui::Ui,
+    resp: &egui::Response,
+    lead: f32,
+    key: impl std::hash::Hash + std::fmt::Debug,
+    name: &str,
+    open: bool,
+) -> bool {
+    let c = egui::pos2(
+        resp.rect.min.x + theme::SPACE_2 + lead + CARET / 2.0,
+        resp.rect.center().y,
+    );
+    let hit = egui::Rect::from_center_size(c, vec2(CARET + theme::SPACE_1, ROW_HEIGHT));
+    remember(ui, carets_id(), (name.to_string(), hit));
+    let caret = ui.interact(hit, ui.scope_id().with(key), Sense::click());
+    let h = CARET / 2.0;
+    let points = if open {
+        vec![
+            c + vec2(-h, -h / 2.0),
+            c + vec2(h, -h / 2.0),
+            c + vec2(0.0, h / 2.0 + 1.0),
+        ]
+    } else {
+        vec![
+            c + vec2(-h / 2.0, -h),
+            c + vec2(h / 2.0 + 1.0, 0.0),
+            c + vec2(-h / 2.0, h),
+        ]
+    };
+    ui.painter().add(egui::Shape::convex_polygon(
+        points,
+        row_ink(ui, resp.hovered() || caret.hovered()),
+        egui::Stroke::NONE,
+    ));
+    caret.clicked()
 }
 
 /// Ob der Knoten `node` eines Plug-in-Baums aufgeklappt ist: Wurzeln, solange der Nutzer sie
@@ -2896,37 +3047,15 @@ fn plugin_rows(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>)
         };
         let mut folded = false;
         if node.has_children {
-            let c = egui::pos2(
-                resp.rect.min.x + indent + theme::SPACE_2 + eye_lead + CARET / 2.0,
-                resp.rect.center().y,
+            // Nur das Dreieck klappt auf und zu.
+            folded = fold_caret(
+                ui,
+                &resp,
+                indent + eye_lead,
+                ("plugin-caret", node.fold),
+                &node.label,
+                open,
             );
-            // Nur das Dreieck klappt auf und zu; es liegt über der Zeile (ohne eigenen Platz).
-            let hit = egui::Rect::from_center_size(c, vec2(CARET + theme::SPACE_1, ROW_HEIGHT));
-            let caret = ui.interact(
-                hit,
-                ui.scope_id().with(("plugin-caret", node.fold)),
-                Sense::click(),
-            );
-            folded = caret.clicked();
-            let h = CARET / 2.0;
-            let points = if !open {
-                vec![
-                    c + vec2(-h / 2.0, -h),
-                    c + vec2(h / 2.0 + 1.0, 0.0),
-                    c + vec2(-h / 2.0, h),
-                ]
-            } else {
-                vec![
-                    c + vec2(-h, -h / 2.0),
-                    c + vec2(h, -h / 2.0),
-                    c + vec2(0.0, h / 2.0 + 1.0),
-                ]
-            };
-            ui.painter().add(egui::Shape::convex_polygon(
-                points,
-                row_ink(ui, resp.hovered() || caret.hovered()),
-                egui::Stroke::NONE,
-            ));
         }
         if folded {
             *action = Some(Action::PluginFold(node.fold));
@@ -3386,6 +3515,7 @@ fn run(state: &mut AppState, action: Action) {
             | Action::SelectBody(..)
             | Action::ToggleBody(_)
             | Action::ToggleSketch(_)
+            | Action::SelectUcsPart(..)
     ) {
         state.timeline_selection.clear();
         state.timeline_anchor = None;
@@ -3401,6 +3531,21 @@ fn run(state: &mut AppState, action: Action) {
         Action::ToggleFeatureHidden(id) => {
             let hidden = state.own_feature_hidden(id);
             state.set_feature_hidden(id, !hidden);
+        }
+        Action::FoldUcs(id) => {
+            if !state.tree_ucs_open.remove(&id) {
+                state.tree_ucs_open.insert(id);
+            }
+        }
+        Action::SelectUcsPart(id, part) => state.select_ucs_part(id, part),
+        Action::ToggleUcsPart(id, part) => {
+            let shown = state.is_ucs_part_shown(id, part);
+            state.set_ucs_part_shown(id, part, !shown);
+        }
+        Action::SketchOnUcsPlane(id, p) => {
+            if let Ok(sketch) = state.add_sketch(SketchPlane::OnUcs(id, p)) {
+                let _ = state.open_sketch(sketch);
+            }
         }
         Action::ToggleSketchDimensions(id) => state.toggle_finished_dimensions(id),
         Action::ToggleOrigin(p) => {

@@ -44,6 +44,7 @@ const EDGES: PickFilter = PickFilter {
     sketch_curves: false,
     axes: false,
     points: false,
+    ucs: false,
 };
 
 struct Seen {

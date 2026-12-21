@@ -14,7 +14,7 @@ use crate::theme::{self, lighten as lighter, sketch_colors as colors};
 use crate::viewport;
 use egui::{Color32, FontId, PointerButton, Pos2, Rect, Sense, Shape, Stroke, pos2, vec2};
 use glam::{Vec2, Vec3};
-use planora_feature::{FeatureId, FeatureKind, SketchDisplay, SketchFeature};
+use planora_feature::{FeatureId, FeatureKind, SketchDisplay, SketchFeature, UcsPart};
 use planora_i18n::tr;
 use planora_math::{DVec2, DVec3, Frame};
 use planora_render::{
@@ -1312,7 +1312,8 @@ fn push_styled(
 
 /// Konstruktionsebenen in der 3D-Ansicht mit der Angabe, ob sie hell (gewählt, unter dem
 /// Mauszeiger, vom Dialog markiert, Vorschau) gezeichnet werden: eingeblendete Grundebenen
-/// zuerst, dann die Konstruktionsebenen, zuletzt die Vorschau des offenen Ebenen-Fensters.
+/// zuerst, dann die Konstruktionsebenen und Kinderebenen der Benutzerkoordinatensysteme, zuletzt
+/// die Vorschau des offenen Ebenen-Fensters.
 fn shown_planes(state: &AppState) -> Vec<(planora_render::PlaneRect, bool)> {
     let origins = state.origin_plane_rects().into_iter().map(|(p, r)| {
         let lit = state.origin_hover == Some(p)
@@ -1327,9 +1328,18 @@ fn shown_planes(state: &AppState) -> Vec<(planora_render::PlaneRect, bool)> {
         .plane_rects()
         .into_iter()
         .map(|(id, r)| (r, state.plane_highlighted(id)));
+    // Eingeblendete Kinderebenen der Benutzerkoordinatensysteme (TP 7 E3).
+    let children = state
+        .ucs_plane_rects()
+        .into_iter()
+        .map(|(id, p, r)| (r, state.ucs_part_highlighted(id, UcsPart::Plane(p))));
     // Vorschau des offenen Ebenen-Fensters in der Hervorhebungsfarbe (noch kein Feature).
     let preview = state.plane_pick.and_then(|p| p.preview).map(|r| (r, true));
-    origins.chain(features).chain(preview).collect()
+    origins
+        .chain(features)
+        .chain(children)
+        .chain(preview)
+        .collect()
 }
 
 /// Breite der genauen Querschnittkonturen in Punkten: Kantenstärke der Körper.
@@ -1409,7 +1419,12 @@ pub fn construction_axis_strokes(state: &AppState, view: &StrokeView, out: &mut 
         return;
     }
     let col = colors(state.dark);
-    for (_, a, b, lit) in state.axis_segments() {
+    let axes = state.axis_segments().into_iter();
+    // Dazu die eingeblendeten Kinderachsen der Benutzerkoordinatensysteme (TP 7 E3).
+    let children = state.ucs_axis_segments().into_iter();
+    let children =
+        children.map(|(id, x, a, b)| (a, b, state.ucs_part_highlighted(id, UcsPart::Axis(x))));
+    for (a, b, lit) in axes.map(|(_, a, b, lit)| (a, b, lit)).chain(children) {
         let (color, width) = if lit {
             (col.axis_line_active, CONSTRUCTION_AXIS_WIDTH_ACTIVE)
         } else {
@@ -1473,11 +1488,13 @@ pub fn construction_point_strokes(
         depth_bias: CONSTRUCTION_POINT_DEPTH_BIAS,
         ..*view
     };
-    // Dazu die Vorschau des offenen Punktfensters, hervorgehoben (noch kein Feature).
+    // Dazu die eingeblendeten Ursprünge der Benutzerkoordinatensysteme (TP 7 E3) und die Vorschau
+    // des offenen Punktfensters, hervorgehoben (noch kein Feature).
     let preview = state.plane_pick.and_then(|p| p.point_preview);
     let markers = state
         .point_markers()
         .into_iter()
+        .chain(state.ucs_origins())
         .map(|(_, p, lit)| (p, lit))
         .chain(preview.map(|p| (p, true)));
     for (p, lit) in markers {
@@ -1506,6 +1523,64 @@ pub fn construction_point_strokes(
         // Mittelpunkt: ein kurzer dicker Strich.
         let dot = [world(Vec2::new(-0.5, 0.0)), world(Vec2::new(0.5, 0.0))];
         push_stroke(out, &lifted, &dot, 3.0 * ppp, color, None);
+    }
+}
+
+/// Länge der Pfeilspitze eines Dreibeins als Anteil der Pfeillänge.
+const UCS_HEAD_LENGTH: f64 = 0.2;
+/// Halbe Breite der Pfeilspitze als Anteil der Pfeillänge.
+const UCS_HEAD_HALF_WIDTH: f64 = 0.075;
+
+/// Benutzerkoordinatensysteme (TP 7 E3, [`AppState::ucs_markers`]) als Dreibein aus drei Pfeilen
+/// in Bildschirmgröße in den Achsfarben des Themas (wie die Skizzentriade); ein gewähltes oder
+/// das unter dem Mauszeiger wie die Konstruktionsachsen in der Hervorhebungsfarbe und dicker. Ein
+/// von einem Körper verdecktes BKS zeichnet nichts, ein sichtbares ganz, auch an einer Körperecke
+/// ([`crate::state::UCS_DEPTH_BIAS`]). Seine Kinder zeichnen [`plane_strokes`],
+/// [`construction_axis_strokes`] und [`construction_point_strokes`].
+pub fn ucs_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeVertex>) {
+    if !view_usable(view) {
+        return;
+    }
+    let col = colors(state.dark);
+    let viewport = view.size_px / view.pixels_per_point;
+    let lifted = StrokeView {
+        depth_bias: crate::state::UCS_DEPTH_BIAS,
+        ..*view
+    };
+    let eye = state.camera.eye().as_dvec3();
+    for (_, frame, lit) in state.ucs_markers() {
+        let o = frame.origin;
+        if !state.point_unoccluded(o, viewport) {
+            continue;
+        }
+        let Some(tips) = state.ucs_arrow_tips(&frame, viewport) else {
+            continue;
+        };
+        let (axis_colors, width) = if lit {
+            ([col.axis_line_active; 3], CONSTRUCTION_AXIS_WIDTH_ACTIVE)
+        } else {
+            (
+                [col.axis_x, col.axis_y, col.axis_z],
+                CONSTRUCTION_AXIS_WIDTH,
+            )
+        };
+        for (tip, color) in tips.into_iter().zip(axis_colors) {
+            let color = stroke_rgba(color);
+            let arrow = tip - o;
+            // Die Spitze liegt quer zum Blick; zeigt der Pfeil genau zum Betrachter, entfällt sie.
+            let base = tip - arrow * UCS_HEAD_LENGTH;
+            let side = arrow.cross(tip - eye).normalize_or_zero();
+            let side = side * (arrow.length() * UCS_HEAD_HALF_WIDTH);
+            push_stroke(
+                out,
+                &lifted,
+                &[o, base],
+                width * view.pixels_per_point,
+                color,
+                None,
+            );
+            push_fill(out, &lifted, &[[tip, base + side, base - side]], color);
+        }
     }
 }
 
@@ -3976,6 +4051,8 @@ pub fn project_target(pick: Pick, filter: ProjectFilter) -> Option<ProjectTarget
             Pick::Plane(_)
             | Pick::Axis(_)
             | Pick::Point(_)
+            | Pick::Ucs(_)
+            | Pick::UcsPart(..)
             | Pick::Vertex { .. }
             | Pick::SketchCurve { .. }
             | Pick::SketchPoint { .. }

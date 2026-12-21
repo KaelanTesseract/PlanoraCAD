@@ -4760,6 +4760,14 @@ Beim Task 1 war die Fusion-Anbindung nicht erreichbar („unavailable“); **fü
 - **Behoben – Punktsymbol halb verdeckt:** Der Kreis liegt in der Bildebene; eine schräg gesehene Fläche durch den Punkt lag über den halben Kreis davor. Jetzt entscheidet ein Strahl durch die Punktmitte (`AppState::point_unoccluded`), ob gezeichnet wird; dann mit 10 % Tiefenversatz (`CONSTRUCTION_POINT_DEPTH_BIAS`). Folge: Ein Körper, der nur den Rand des Kreises überdeckt, verdeckt ihn nicht mehr (Test `point_state::the_symbol_of_a_point_on_a_slanted_face_is_not_hidden_by_it`).
 - Noch nicht geprüft: `Pick::Point` gewinnt an gleicher Stelle vor Skizzenkurven.
 
+## TP 7 E3: Benutzerkoordinatensystem (2026-12-21)
+
+### Ansicht, Auswahl, Baum (Task 4)
+- **Größe des Dreibeins nicht gemessen:** Die Pfeile sind 60 Punkte lang (`UCS_ARROW_PX`). Sie werden wie das Symbol eines Konstruktionspunkts mit 10 % Tiefenversatz gezeichnet, und nur, wenn der Ursprung frei liegt.
+- **Körperecke vor Dreibeinmitte:** Sitzt das BKS auf einer Ecke, trifft der Klick die Ecke; das BKS wählt man über einen Pfeil oder den Baum. Körperkanten gehen den Pfeilen vor, ein Pfeil genau auf einer Kante ist also nur im Baum wählbar. In Fusion nicht verglichen.
+- **Fensterwahl:** Ein BKS zählt über seinen Ursprung, nicht über die Pfeile (sie haben Bildschirmgröße).
+- **Auswahlsätze** kennen weder BKS noch Kinder (wie Punkte): Sie zählen beim Anlegen als ausgelassen.
+
 ## TP 8 – 3D-Auswahl
 
 ### Fenster in Dialogfeldern (Task 6): im Handtest gegen Fusion vergleichen
