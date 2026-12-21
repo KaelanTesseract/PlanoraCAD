@@ -2563,6 +2563,7 @@ feature-plane-tangent-base = Die Bezugsebene steht senkrecht zur Achse der Fläc
 feature-what-axis = Ein Maß der Konstruktionsachse
 feature-axis-not-axis = Feature „{ $name }“ ist keine Konstruktionsachse
 feature-point-not-point = Feature „{ $name }“ ist kein Konstruktionspunkt
+feature-ucs-not-ucs = Feature „{ $name }“ ist kein Benutzerkoordinatensystem
 feature-axis-face-kind = Eine Achse durch die Fläche gibt es nur bei einem Zylinder, Kegel oder Torus
 feature-axis-point-off-face = Der Punkt liegt nicht auf der Fläche
 feature-axis-parallel-planes = Die beiden Ebenen sind parallel und haben keine gemeinsame Gerade

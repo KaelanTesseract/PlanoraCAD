@@ -4784,6 +4784,8 @@ impl AppState {
             SketchPlane::OnFace(_) => Frame::WORLD,
             // Lage der Konstruktionsebene; nur ohne berechnete Ebene vorläufig die Weltebene.
             SketchPlane::OnPlane(id) => self.document.plane_frame(*id).unwrap_or(Frame::WORLD),
+            // E3-offen: ebenso die Kinderebene eines BKS (Auswahl in der Ansicht folgt).
+            SketchPlane::OnUcs(id, p) => self.document.ucs_plane(*id, *p).unwrap_or(Frame::WORLD),
         };
         self.add_sketch_in(plane, frame)
     }
@@ -8177,6 +8179,8 @@ fn spun_axis_include(axis: &planora_feature::SpunAxis) -> Option<planora_feature
         }),
         // Eine Konstruktionsachse wird nicht in die Skizze eingezogen (gewollt, TP 5c Task 10).
         SpunAxis::Ref(AxisRef::Construction(_)) => None,
+        // E3-offen: Kinderachse eines BKS; anders als die Konstruktionsachse einziehbar.
+        SpunAxis::Ref(AxisRef::Ucs(id, a)) => Some(IncludeRef::UcsAxis(*id, *a)),
     }
 }
 

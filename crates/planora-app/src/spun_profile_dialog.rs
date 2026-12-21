@@ -564,6 +564,8 @@ fn axis_label(state: &AppState, a: &SpunAxis) -> String {
             name = feature_name(state, *sketch)
         ),
         SpunAxis::Ref(AxisRef::Construction(id)) => feature_name(state, *id),
+        // E3-offen: eigener Text je Kind folgt; bis dahin der Name des BKS.
+        SpunAxis::Ref(AxisRef::Ucs(id, _)) => feature_name(state, *id),
     }
 }
 

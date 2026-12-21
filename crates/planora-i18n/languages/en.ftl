@@ -2580,6 +2580,7 @@ feature-plane-tangent-base = The reference plane is perpendicular to the axis of
 feature-what-axis = A size of the construction axis
 feature-axis-not-axis = Feature "{ $name }" is not a construction axis
 feature-point-not-point = Feature "{ $name }" is not a construction point
+feature-ucs-not-ucs = Feature "{ $name }" is not a user coordinate system
 feature-axis-face-kind = An axis through the face exists only for a cylinder, cone or torus
 feature-axis-point-off-face = The point does not lie on the face
 feature-axis-parallel-planes = The two planes are parallel and share no line

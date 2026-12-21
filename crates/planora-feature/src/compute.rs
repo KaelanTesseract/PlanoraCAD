@@ -677,12 +677,14 @@ fn compute_unchecked(
     }
 }
 
-/// Träger einer Skizze oder Leinwand (Grundebene, ebene Fläche oder Konstruktionsebene).
+/// Träger einer Skizze oder Leinwand (Grundebene, ebene Fläche, Konstruktionsebene oder
+/// Kinderebene eines Benutzerkoordinatensystems).
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum BaseRef<'a> {
     Standard(crate::model::StandardPlane),
     Face(&'a FaceRef),
     Plane(FeatureId),
+    Ucs(FeatureId, crate::model::StandardPlane),
 }
 
 /// Löst den Träger einer Skizze oder Leinwand zu seinem Koordinatensystem auf. Bei einer Fläche
@@ -712,6 +714,10 @@ pub(crate) fn resolve_base_frame(
                 FeatureError::InvalidInput(tr!("feature-plane-not-plane", name = name))
             })?;
             Ok((frame, None))
+        }
+        BaseRef::Ucs(id, p) => {
+            let ucs = crate::ucs::require_ucs_frame(doc, id)?;
+            Ok((crate::ucs::child_plane(&ucs, p), None))
         }
     }
 }
@@ -1143,6 +1149,7 @@ fn compute_sketch(
         SketchPlane::Standard(p) => BaseRef::Standard(*p),
         SketchPlane::OnFace(r) => BaseRef::Face(r),
         SketchPlane::OnPlane(id) => BaseRef::Plane(*id),
+        SketchPlane::OnUcs(id, p) => BaseRef::Ucs(*id, *p),
     };
     let (frame, face) = resolve_base_frame(doc, base, &solids, || tr!("feature-face-not-flat"))?;
     let plane = face.map_or_else(|| sf.plane.clone(), SketchPlane::OnFace);

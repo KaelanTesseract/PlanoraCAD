@@ -6,7 +6,7 @@
 //! Achsen früherer Features und ändert nichts. Ergebnis ist ein [`Frame`]; seine Kinder (O, X,
 //! Y, Z, XY, XZ, YZ, siehe [`UcsPart`]) leiten sich daraus ab.
 
-use crate::axes::AxisEdgeRef;
+use crate::axes::{AxisEdgeRef, AxisLine};
 use crate::error::FeatureError;
 use crate::model::{Document, FeatureId, FeatureStatus, ProfileSel, StandardPlane};
 use crate::plane_rect::{outline_anchor, solid_face_points};
@@ -198,6 +198,62 @@ impl Document {
         }
         f.result.as_ref()?.ucs
     }
+
+    /// Kinderebene `plane` des BKS `id` (Regel wie [`Document::ucs_frame`]).
+    pub fn ucs_plane(&self, id: FeatureId, plane: StandardPlane) -> Option<Frame> {
+        Some(child_plane(&self.ucs_frame(id)?, plane))
+    }
+
+    /// Kinderachse `axis` des BKS `id`: die Gerade durch seinen Ursprung (Regel wie
+    /// [`Document::ucs_frame`]).
+    pub fn ucs_axis(&self, id: FeatureId, axis: StdAxis) -> Option<AxisLine> {
+        let f = self.ucs_frame(id)?;
+        Some(AxisLine {
+            point: f.origin,
+            dir: child_axis(&f, axis),
+            span: None,
+        })
+    }
+}
+
+/// Die Kinderebene `plane` des Systems `ucs`: `ucs · StandardPlane::frame()`; XZ hat also wie die
+/// Grundebene die Normale −Y (des BKS).
+pub(crate) fn child_plane(ucs: &Frame, plane: StandardPlane) -> Frame {
+    let local = plane.frame();
+    let turn = |v: DVec3| ucs.x * v.x + ucs.y * v.y + ucs.z * v.z;
+    Frame {
+        origin: ucs.origin,
+        x: turn(local.x),
+        y: turn(local.y),
+        z: turn(local.z),
+    }
+}
+
+/// Richtung der Kinderachse `axis` des Systems `ucs`.
+pub(crate) fn child_axis(ucs: &Frame, axis: StdAxis) -> DVec3 {
+    match axis {
+        StdAxis::X => ucs.x,
+        StdAxis::Y => ucs.y,
+        StdAxis::Z => ucs.z,
+    }
+}
+
+/// Das System des BKS `id` als harter Bezug: fehlt es, ein Fehler mit dem Namen des Features.
+pub(crate) fn require_ucs_frame(doc: &Document, id: FeatureId) -> Result<Frame, FeatureError> {
+    doc.ucs_frame(id).ok_or_else(|| {
+        let name = doc.feature(id).map_or_else(String::new, |f| f.name.clone());
+        invalid(tr!("feature-ucs-not-ucs", name = name))
+    })
+}
+
+/// Das System des BKS `id` als schwacher Bezug einer Skizze an der Stelle `at` (Einbeziehen, Auf
+/// Fläche projizieren, Schnittkurve): nur ein berechnetes BKS vor `at` gilt; sonst ist der Bezug
+/// verloren (Warnung).
+pub(crate) fn ucs_frame_before(doc: &Document, id: FeatureId, at: usize) -> Option<Frame> {
+    if doc.index_of(id)? >= at {
+        return None;
+    }
+    doc.ucs_frame(id)
 }
 
 fn invalid(key: String) -> FeatureError {

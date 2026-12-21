@@ -796,6 +796,7 @@ fn turn_of(d: &mut Document, base: SketchPlane) -> (DVec3, DVec3, DVec3) {
     let fusion = match base {
         SketchPlane::Standard(p) => PlaneBase::Standard(p),
         SketchPlane::OnPlane(id) => PlaneBase::Plane(id),
+        SketchPlane::OnUcs(id, p) => PlaneBase::Ucs(id, p),
         SketchPlane::OnFace(_) => unreachable!(),
     };
     let fusion = planes::fusion_normal(d, &fusion, &[], &tol).unwrap();

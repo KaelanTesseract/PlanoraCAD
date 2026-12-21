@@ -112,7 +112,7 @@ impl SurfaceProjection {
         for f in &self.faces {
             match f {
                 FaceTarget::Face(f) => out.push(FeatureId(f.origin)),
-                FaceTarget::Plane(PlaneId::Feature(id)) => out.push(*id),
+                FaceTarget::Plane(PlaneId::Feature(id) | PlaneId::Ucs(id, _)) => out.push(*id),
                 FaceTarget::Plane(PlaneId::Standard(_)) => {}
             }
         }
@@ -219,7 +219,7 @@ impl IntersectionSpec {
         for t in &self.targets {
             match t {
                 IntersectTarget::Face(f) => out.push(FeatureId(f.origin)),
-                IntersectTarget::Plane(PlaneId::Feature(id)) => out.push(*id),
+                IntersectTarget::Plane(PlaneId::Feature(id) | PlaneId::Ucs(id, _)) => out.push(*id),
                 IntersectTarget::Plane(PlaneId::Standard(_))
                 | IntersectTarget::SketchCurve { .. } => {}
             }
@@ -676,6 +676,10 @@ fn resolve_target(
                 return None;
             }
             view.doc.plane_frame(*id).map(Target::Plane)
+        }
+        FaceTarget::Plane(PlaneId::Ucs(id, p)) => {
+            let ucs = crate::ucs::ucs_frame_before(view.doc, *id, view.at)?;
+            Some(Target::Plane(crate::ucs::child_plane(&ucs, *p)))
         }
     }
 }

@@ -80,13 +80,15 @@ impl StandardPlane {
     }
 }
 
-/// Ebene einer Skizze: eine Grundebene, eine ebene Fläche eines vorhergehenden Features oder
-/// eine vorhergehende Konstruktionsebene (Skizzen 6).
+/// Ebene einer Skizze: eine Grundebene, eine ebene Fläche eines vorhergehenden Features, eine
+/// vorhergehende Konstruktionsebene (Skizzen 6) oder die Kinderebene eines vorhergehenden
+/// Benutzerkoordinatensystems (TP 7 E3).
 #[derive(Clone, Debug, PartialEq)]
 pub enum SketchPlane {
     Standard(StandardPlane),
     OnFace(FaceRef),
     OnPlane(FeatureId),
+    OnUcs(FeatureId, StandardPlane),
 }
 
 /// Herkunft einer projizierten oder einbezogenen Skizzengeometrie: eine Körperkante, das
@@ -141,11 +143,13 @@ pub struct VertexRef {
     pub end: bool,
 }
 
-/// Ebene als Quelle: eine Grundebene oder eine Konstruktionsebene (Feature).
+/// Ebene als Quelle: eine Grundebene, eine Konstruktionsebene (Feature) oder die Kinderebene
+/// eines Benutzerkoordinatensystems.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlaneId {
     Standard(StandardPlane),
     Feature(FeatureId),
+    Ucs(FeatureId, StandardPlane),
 }
 
 /// Achse als Quelle. Konstruktionsachsen als eigene Features gibt es noch nicht; wählbar sind die
@@ -170,6 +174,11 @@ pub enum IncludeRef {
     Plane(PlaneId),
     /// Eine Achse des Ursprungs als Linie (Länge wie bei der Ebene).
     Axis(AxisId),
+    /// Eine Achse eines Benutzerkoordinatensystems als Linie, mittig auf seinem Ursprung (Länge
+    /// wie bei der Ebene).
+    UcsAxis(FeatureId, AxisId),
+    /// Der Ursprung eines Benutzerkoordinatensystems (ein Punkt).
+    UcsOrigin(FeatureId),
     /// Ein Konstruktionspunkt (ein Punkt, siehe [`PointRefId`]).
     ConstructionPoint(PointRefId),
     /// Der Ursprung (ein Punkt).
@@ -202,7 +211,9 @@ impl IncludeRef {
                 out.push(FeatureId(e.b.origin));
             }
             IncludeRef::FaceBoundary(f) => out.push(FeatureId(f.origin)),
-            IncludeRef::Plane(PlaneId::Feature(id)) => out.push(*id),
+            IncludeRef::Plane(PlaneId::Feature(id) | PlaneId::Ucs(id, _))
+            | IncludeRef::UcsAxis(id, _)
+            | IncludeRef::UcsOrigin(id) => out.push(*id),
             IncludeRef::Plane(PlaneId::Standard(_))
             | IncludeRef::Axis(_)
             | IncludeRef::ConstructionPoint(_)
@@ -697,7 +708,7 @@ impl FeatureKind {
             FeatureKind::Sketch(s) => match &s.plane {
                 SketchPlane::Standard(_) => Vec::new(),
                 SketchPlane::OnFace(r) => vec![FeatureId(r.origin)],
-                SketchPlane::OnPlane(id) => vec![*id],
+                SketchPlane::OnPlane(id) | SketchPlane::OnUcs(id, _) => vec![*id],
             },
             FeatureKind::Box { .. }
             | FeatureKind::Cylinder { .. }

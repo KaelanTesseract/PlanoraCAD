@@ -571,6 +571,8 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
                 ),
                 // Skizzen 6: Name der Konstruktionsebene.
                 SketchPlane::OnPlane(id) => feature_name(*id),
+                // E3-offen: eigener Text je Kind folgt; bis dahin der Name des BKS.
+                SketchPlane::OnUcs(id, _) => feature_name(*id),
             };
             vec![
                 (tr!("props-plane"), plane),

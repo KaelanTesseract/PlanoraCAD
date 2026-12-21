@@ -57,6 +57,7 @@ pub(crate) fn profile_frame(
                 PlaneBase::Standard(p) => BaseRef::Standard(*p),
                 PlaneBase::Face(r) => BaseRef::Face(r),
                 PlaneBase::Plane(id) => BaseRef::Plane(*id),
+                PlaneBase::Ucs(id, p) => BaseRef::Ucs(*id, *p),
             };
             let (pf, _) = resolve_base_frame(doc, b, &solids, || tr!("feature-face-not-flat"))?;
             if pf.z.cross(f.z).length() > 1e-6 {

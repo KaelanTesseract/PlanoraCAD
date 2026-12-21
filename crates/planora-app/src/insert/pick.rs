@@ -88,6 +88,8 @@ impl TargetPick {
         let label = match &plane {
             SketchPlane::Standard(p) => standard_label(*p),
             SketchPlane::OnPlane(id) => feature_name(state, *id),
+            // E3-offen: eigener Text je Kind folgt; bis dahin der Name des BKS.
+            SketchPlane::OnUcs(id, _) => feature_name(state, *id),
             SketchPlane::OnFace(r) => tr!(
                 "plane-value-face",
                 name = feature_name(state, FeatureId(r.origin))

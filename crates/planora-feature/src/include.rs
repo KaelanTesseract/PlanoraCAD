@@ -339,13 +339,17 @@ fn include_ref_pieces(ctx: &IncludeCtx<'_>, r: &IncludeRef) -> Option<(IncludeRe
                     }
                     ctx.doc.plane_frame(*f)?
                 }
+                PlaneId::Ucs(f, p) => {
+                    let ucs = crate::ucs::ucs_frame_before(ctx.doc, *f, ctx.idx)?;
+                    crate::ucs::child_plane(&ucs, *p)
+                }
             };
             let h = include_plane_half(ctx.solids);
             // Mitte nach derselben Regel wie die Anzeige: auf einer Fläche deren Mitte, sonst der
             // Fußpunkt des Ursprungs.
             let anchor = match id {
                 PlaneId::Feature(f) => plane_anchor(ctx, *f),
-                PlaneId::Standard(_) => None,
+                PlaneId::Standard(_) | PlaneId::Ucs(..) => None,
             };
             let c = crate::plane_rect::plane_rect_center(&pf, anchor);
             let corner = |sx: f64, sy: f64| local(c + pf.x * (sx * h) + pf.y * (sy * h));
@@ -371,6 +375,21 @@ fn include_ref_pieces(ctx: &IncludeCtx<'_>, r: &IncludeRef) -> Option<(IncludeRe
                 r.clone(),
                 vec![Included::Line(local(-dir * h), local(dir * h))],
             ))
+        }
+        IncludeRef::UcsAxis(id, a) => {
+            let ucs = crate::ucs::ucs_frame_before(ctx.doc, *id, ctx.idx)?;
+            let reach = crate::ucs::child_axis(&ucs, *a) * include_plane_half(ctx.solids);
+            Some((
+                r.clone(),
+                vec![Included::Line(
+                    local(ucs.origin - reach),
+                    local(ucs.origin + reach),
+                )],
+            ))
+        }
+        IncludeRef::UcsOrigin(id) => {
+            let ucs = crate::ucs::ucs_frame_before(ctx.doc, *id, ctx.idx)?;
+            Some((r.clone(), vec![Included::Point(local(ucs.origin))]))
         }
         // Konstruktionspunkt: loser Verweis; nur ein Punkt vor der Skizze gilt, gelöscht,
         // dahinter oder fehlerhaft ist der Bezug verloren (Warnung, Kurve bleibt).

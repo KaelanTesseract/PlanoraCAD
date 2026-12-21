@@ -67,7 +67,7 @@ impl SpunSpec {
         }
         match &self.axis {
             SpunAxis::Ref(AxisRef::Edge(e)) => edge_origins(e, out),
-            SpunAxis::Ref(AxisRef::Construction(id)) => out.push(*id),
+            SpunAxis::Ref(AxisRef::Construction(id) | AxisRef::Ucs(id, _)) => out.push(*id),
             _ => {}
         }
     }
@@ -264,6 +264,10 @@ fn resolve_spin_axis(
                 if i >= view.at || !matches!(view.doc.features[i].kind, FeatureKind::Axis(_)) {
                     return Err(lost);
                 }
+            }
+            // Ebenso ein Benutzerkoordinatensystem.
+            if let AxisRef::Ucs(id, _) = r {
+                crate::ucs::ucs_frame_before(view.doc, *id, view.at).ok_or(lost)?;
             }
             let (a, d, _) =
                 crate::planes::resolve_axis(view.doc, r, solids, tol).map_err(|_| lost)?;

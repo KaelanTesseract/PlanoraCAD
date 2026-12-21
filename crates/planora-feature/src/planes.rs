@@ -9,6 +9,7 @@ use crate::axes::AxisEdgeRef;
 use crate::error::FeatureError;
 use crate::model::{Document, FeatureId, FeatureKind, SketchPlane, StandardPlane};
 use crate::refs::{EdgeRef, FaceRef, first_face, resolve_edge, resolve_face};
+use crate::ucs::{child_axis, child_plane, require_ucs_frame};
 use planora_i18n::tr;
 use planora_kernel::{Curve, Solid, Surface};
 use planora_math::{DQuat, DVec3, Frame, Tolerance};
@@ -20,6 +21,8 @@ pub enum PlaneBase {
     Standard(StandardPlane),
     Face(FaceRef),
     Plane(FeatureId),
+    /// Kinderebene (XY, XZ, YZ) eines Benutzerkoordinatensystems ([`Document::ucs_plane`]).
+    Ucs(FeatureId, StandardPlane),
 }
 
 /// Achse des Ursprungs.
@@ -30,8 +33,8 @@ pub enum StdAxis {
     Z,
 }
 
-/// Drehachse einer Ebene unter Winkel: Ursprungsachse, gerade Körperkante, Skizzenlinie oder
-/// Konstruktionsachse (TP 5c).
+/// Drehachse einer Ebene unter Winkel: Ursprungsachse, gerade Körperkante, Skizzenlinie,
+/// Konstruktionsachse (TP 5c) oder Achse eines Benutzerkoordinatensystems (TP 7 E3).
 #[derive(Clone, Debug, PartialEq)]
 pub enum AxisRef {
     Standard(StdAxis),
@@ -42,10 +45,12 @@ pub enum AxisRef {
     },
     /// Die berechnete Achse eines früheren Features „Achse“.
     Construction(FeatureId),
+    /// Kinderachse (X, Y, Z) eines Benutzerkoordinatensystems.
+    Ucs(FeatureId, StdAxis),
 }
 
 /// Punkt einer Ebene durch drei Punkte: Ursprung, Anfang (`end == false`) oder Ende einer
-/// Körperkante, Skizzenpunkt, Konstruktionspunkt.
+/// Körperkante, Skizzenpunkt, Konstruktionspunkt, Ursprung eines Benutzerkoordinatensystems.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PointRef {
     Origin,
@@ -60,6 +65,8 @@ pub enum PointRef {
     /// Die berechnete Lage eines früheren Features „Punkt“ (harter Bezug wie
     /// [`AxisRef::Construction`]; liest keine Körper).
     Construction(FeatureId),
+    /// Ursprung eines Benutzerkoordinatensystems.
+    Ucs(FeatureId),
 }
 
 /// Art und Eingaben einer Konstruktionsebene. Längen in mm, Winkel in Grad (wie die anderen
@@ -238,7 +245,7 @@ impl PlaneBase {
         match self {
             PlaneBase::Standard(_) => {}
             PlaneBase::Face(r) => out.push(FeatureId(r.origin)),
-            PlaneBase::Plane(id) => out.push(*id),
+            PlaneBase::Plane(id) | PlaneBase::Ucs(id, _) => out.push(*id),
         }
     }
 
@@ -257,7 +264,7 @@ pub(crate) fn axis_dependencies(axis: &AxisRef, out: &mut Vec<FeatureId>) {
         AxisRef::Standard(_) => {}
         AxisRef::Edge(e) => edge_dependencies(e, out),
         AxisRef::SketchLine { sketch, .. } => out.push(*sketch),
-        AxisRef::Construction(id) => out.push(*id),
+        AxisRef::Construction(id) | AxisRef::Ucs(id, _) => out.push(*id),
     }
 }
 
@@ -267,7 +274,7 @@ impl PointRef {
             PointRef::Origin => {}
             PointRef::EdgeEnd { edge, .. } => edge_dependencies(edge, out),
             PointRef::SketchPoint { sketch, .. } => out.push(*sketch),
-            PointRef::Construction(id) => out.push(*id),
+            PointRef::Construction(id) | PointRef::Ucs(id) => out.push(*id),
         }
     }
 }
@@ -408,7 +415,8 @@ impl Document {
 }
 
 /// Löst den Bezug einer Ebene auf: Grundebene, ebene Fläche eines der `solids` (Normale nach
-/// außen) oder die berechnete Ebene eines früheren Features.
+/// außen), die berechnete Ebene eines früheren Features oder eine Kinderebene eines
+/// Benutzerkoordinatensystems.
 pub fn resolve_plane_base(
     doc: &Document,
     base: &PlaneBase,
@@ -428,6 +436,7 @@ pub fn resolve_plane_base(
                 .map_or_else(String::new, |f| f.name.clone());
             FeatureError::InvalidInput(tr!("feature-plane-not-plane", name = name))
         }),
+        PlaneBase::Ucs(id, p) => Ok(child_plane(&require_ucs_frame(doc, *id)?, *p)),
     }
 }
 
@@ -617,6 +626,15 @@ pub(crate) fn resolve_axis(
             let reference = (seed - line.dir * seed.dot(line.dir)).normalize();
             Ok((line.point, line.dir, reference))
         }
+        // Wie die Ursprungsachsen (X, Y: XY; Z: XZ), im System des BKS.
+        AxisRef::Ucs(id, a) => {
+            let f = require_ucs_frame(doc, *id)?;
+            let base = match a {
+                StdAxis::X | StdAxis::Y => StandardPlane::XY,
+                StdAxis::Z => StandardPlane::XZ,
+            };
+            Ok((f.origin, child_axis(&f, *a), child_plane(&f, base).z))
+        }
     }
 }
 
@@ -628,6 +646,15 @@ fn fusion_standard_normal(p: StandardPlane) -> DVec3 {
         StandardPlane::XY => DVec3::Z,
         StandardPlane::XZ => DVec3::Y,
         StandardPlane::YZ => DVec3::X,
+    }
+}
+
+/// [`fusion_standard_normal`] einer Kinderebene des BKS mit dem Rahmen `ucs`.
+fn fusion_child_normal(ucs: &Frame, p: StandardPlane) -> DVec3 {
+    match p {
+        StandardPlane::XY => ucs.z,
+        StandardPlane::XZ => ucs.y,
+        StandardPlane::YZ => ucs.x,
     }
 }
 
@@ -650,6 +677,7 @@ pub fn fusion_normal(
                 _ => Ok(resolve_plane_base(doc, base, solids, tol)?.z),
             }
         }
+        PlaneBase::Ucs(id, p) => Ok(fusion_child_normal(&require_ucs_frame(doc, *id)?, *p)),
     }
 }
 
@@ -669,8 +697,14 @@ fn fusion_def_normal(
                     fusion_standard_normal(StandardPlane::XY)
                 }
                 AxisRef::Standard(StdAxis::Z) => fusion_standard_normal(StandardPlane::XZ),
+                AxisRef::Ucs(id, StdAxis::Z) => {
+                    fusion_child_normal(&require_ucs_frame(doc, *id)?, StandardPlane::XZ)
+                }
                 // Kante: Bezug ist die Außennormale der angrenzenden ebenen Fläche, in Fusion wie bei uns.
-                AxisRef::Edge(_) | AxisRef::Construction(_) => frame_reference,
+                // X und Y eines BKS: seine XY-Ebene, deren Normale in Fusion wie bei uns ist.
+                AxisRef::Edge(_)
+                | AxisRef::Construction(_)
+                | AxisRef::Ucs(_, StdAxis::X | StdAxis::Y) => frame_reference,
                 AxisRef::SketchLine { sketch, .. } => {
                     sketch_fusion_normal(doc, *sketch, solids, tol)?
                 }
@@ -713,6 +747,7 @@ pub(crate) fn sketch_fusion_normal(
             SketchPlane::Standard(p) => Ok(fusion_standard_normal(*p)),
             SketchPlane::OnFace(_) => Ok(sk.frame().z),
             SketchPlane::OnPlane(id) => fusion_normal(doc, &PlaneBase::Plane(*id), solids, tol),
+            SketchPlane::OnUcs(id, p) => fusion_normal(doc, &PlaneBase::Ucs(*id, *p), solids, tol),
         },
         _ => Ok(sk.frame().z),
     }
@@ -816,6 +851,7 @@ pub(crate) fn resolve_point(
                 .map_or_else(String::new, |f| f.name.clone());
             FeatureError::InvalidInput(tr!("feature-point-not-point", name = name))
         }),
+        PointRef::Ucs(id) => Ok(require_ucs_frame(doc, *id)?.origin),
     }
 }
 
@@ -1006,12 +1042,13 @@ fn perp_flat_base(
     let f = resolve_plane_base(doc, base, solids, tol)?;
     match base {
         // Fusion: XY U = X, V = Y; YZ U = Y, V = Z; XZ U = Z, V = X (unser Rahmen vertauscht).
-        PlaneBase::Standard(p) => {
+        // Kinderebenen eines BKS ebenso, in dessen System.
+        PlaneBase::Standard(p) | PlaneBase::Ucs(_, p) => {
             let (u, v) = match p {
                 StandardPlane::XZ => (f.y, f.x),
                 _ => (f.x, f.y),
             };
-            Ok((DVec3::ZERO, u, v, fusion_standard_normal(*p)))
+            Ok((f.origin, u, v, fusion_normal(doc, base, solids, tol)?))
         }
         PlaneBase::Face(r) => {
             // Flächenmitte: Mitte des Hüllquaders des Flächennetzes, in die Ebene gelegt (wie das

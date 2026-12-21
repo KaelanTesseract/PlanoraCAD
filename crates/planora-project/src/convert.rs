@@ -2149,6 +2149,7 @@ fn kind_to(
                 SketchPlane::Standard(p) => PlaneBase::Standard(*p),
                 SketchPlane::OnFace(r) => PlaneBase::Face(r.clone()),
                 SketchPlane::OnPlane(id) => PlaneBase::Plane(*id),
+                SketchPlane::OnUcs(id, p) => PlaneBase::Ucs(*id, *p),
             }),
             kopien: s.copies.iter().map(copy_to).collect(),
             formeln: s
@@ -2900,6 +2901,8 @@ fn canvas_from(origin: &str, name: &str, d: &LeinwandDto) -> Result<CanvasFeatur
             PlaneBase::Standard(p) => CanvasBase::Standard(p),
             PlaneBase::Face(r) => CanvasBase::Face(r),
             PlaneBase::Plane(id) => CanvasBase::Plane(id),
+            // E3-offen: `base_from` liefert bis Task 3 keine Kinderebene.
+            PlaneBase::Ucs(..) => return Err(ucs_not_readable(origin, name)),
         },
         offset: DVec2::new(
             n(|| tr!("proj-l-position"), d.versatz[0])?,
@@ -3036,7 +3039,52 @@ fn base_to(b: &PlaneBase) -> PlaneDto {
             flaeche: face_to(r),
         },
         PlaneBase::Plane(id) => PlaneDto::Ebene { feature: id.0 },
+        // E3-offen: eigene Schreibweise folgt in Task 3. Stände mit einem Bezug auf ein BKS weist
+        // [`uses_ucs`] vorher ab; dieser Name fiele sonst beim Selbstlesen auf.
+        PlaneBase::Ucs(..) => PlaneDto::Standard {
+            ebene: UCS_PLACEHOLDER.into(),
+        },
     }
+}
+
+/// E3-offen: ungültiger Name für noch nicht speicherbare Bezüge auf ein BKS (nie in einer Datei).
+const UCS_PLACEHOLDER: &str = "bks";
+
+/// E3-offen: Bis Task 3 enthält keine lesbare Datei eine Kinderebene.
+fn ucs_not_readable(origin: &str, name: &str) -> ProjectError {
+    feature_corrupt(origin, name, tr!("proj-copy-source-count"))
+}
+
+/// E3-offen: Enthält der Stand ein BKS oder einen Bezug darauf, der ohne das BKS bestehen kann
+/// (eingezogen, Projektionsziel, Drehprofil, Analyse; das BKS kann gelöscht sein)? Bis zum
+/// Dateiformat in Task 3 lässt er sich nicht speichern.
+fn uses_ucs(s: &Snapshot) -> bool {
+    let plane = |p: &PlaneId| matches!(p, PlaneId::Ucs(..));
+    let base = |b: &PlaneBase| matches!(b, PlaneBase::Ucs(..));
+    let direction = |d: &DirectionRef| matches!(d, DirectionRef::Plane(b) if base(b));
+    let copy = |c: &EdgeCopy| match &c.source {
+        CopySource::Include(IncludeRef::UcsAxis(..) | IncludeRef::UcsOrigin(_)) => true,
+        CopySource::Include(IncludeRef::Plane(p)) => plane(p),
+        CopySource::OnSurface(p) => p
+            .faces
+            .iter()
+            .any(|f| matches!(f, FaceTarget::Plane(p) if plane(p))),
+        CopySource::Intersection(p) => p
+            .targets
+            .iter()
+            .any(|t| matches!(t, IntersectTarget::Plane(p) if plane(p))),
+        CopySource::SpunProfile(p) => matches!(p.axis, SpunAxis::Ref(AxisRef::Ucs(..))),
+        _ => false,
+    };
+    s.features.iter().any(|f| match &f.kind {
+        FeatureKind::Ucs(_) => true,
+        FeatureKind::Sketch(sf) => sf.copies.iter().any(copy),
+        _ => false,
+    }) || s.materials.analyses.iter().any(|a| {
+        a.section().is_some_and(|d| base(&d.base))
+            || a.draft().is_some_and(|d| direction(&d.direction.reference))
+            || a.accessibility().is_some_and(|d| direction(&d.direction))
+    })
 }
 
 /// Fehler „beschädigt“ mit dem Feature `name` im Text.
@@ -3133,6 +3181,10 @@ fn axis_ref_to(a: &AxisRef) -> AchseDto {
             kurve: curve.index(),
         },
         AxisRef::Construction(id) => AchseDto::Konstruktionsachse { achse: id.0 },
+        // E3-offen: wie in [`base_to`].
+        AxisRef::Ucs(..) => AchseDto::Standard {
+            achse: UCS_PLACEHOLDER.into(),
+        },
     }
 }
 
@@ -3284,10 +3336,15 @@ fn include_to(r: &IncludeRef) -> EinbezugDto {
             ebene: match p {
                 PlaneId::Standard(s) => base_to(&PlaneBase::Standard(*s)),
                 PlaneId::Feature(id) => base_to(&PlaneBase::Plane(*id)),
+                PlaneId::Ucs(id, p) => base_to(&PlaneBase::Ucs(*id, *p)),
             },
         },
         IncludeRef::Axis(a) => EinbezugDto::Achse {
             achse: axis_name(*a).into(),
+        },
+        // E3-offen: wie in [`base_to`].
+        IncludeRef::UcsAxis(..) | IncludeRef::UcsOrigin(_) => EinbezugDto::Achse {
+            achse: UCS_PLACEHOLDER.into(),
         },
         IncludeRef::ConstructionPoint(id) => EinbezugDto::Konstruktionspunkt { feature: id.0 },
         IncludeRef::Origin => EinbezugDto::Ursprung,
@@ -3311,6 +3368,8 @@ fn include_from(origin: &str, name: &str, d: &EinbezugDto) -> Result<IncludeRef>
         EinbezugDto::Ebene { ebene } => IncludeRef::Plane(match base_from(origin, name, ebene)? {
             PlaneBase::Standard(s) => PlaneId::Standard(s),
             PlaneBase::Plane(id) => PlaneId::Feature(id),
+            // E3-offen: `base_from` liefert bis Task 3 keine Kinderebene.
+            PlaneBase::Ucs(..) => return Err(ucs_not_readable(origin, name)),
             // Eine Fläche ist keine Ebene zum Einbeziehen (dafür gibt es den Flächenrand).
             PlaneBase::Face(_) => {
                 return Err(feature_corrupt(origin, name, tr!("proj-copy-source-count")));
@@ -3376,6 +3435,8 @@ fn plane_id_from(origin: &str, name: &str, ebene: &PlaneDto) -> Result<PlaneId> 
     match base_from(origin, name, ebene)? {
         PlaneBase::Standard(s) => Ok(PlaneId::Standard(s)),
         PlaneBase::Plane(id) => Ok(PlaneId::Feature(id)),
+        // E3-offen: `base_from` liefert bis Task 3 keine Kinderebene.
+        PlaneBase::Ucs(..) => Err(ucs_not_readable(origin, name)),
         PlaneBase::Face(_) => Err(feature_corrupt(origin, name, tr!("proj-copy-source-count"))),
     }
 }
@@ -3384,6 +3445,7 @@ fn plane_id_to(p: &PlaneId) -> PlaneDto {
     match p {
         PlaneId::Standard(s) => base_to(&PlaneBase::Standard(*s)),
         PlaneId::Feature(id) => base_to(&PlaneBase::Plane(*id)),
+        PlaneId::Ucs(id, p) => base_to(&PlaneBase::Ucs(*id, *p)),
     }
 }
 
@@ -3586,6 +3648,8 @@ fn point_to(p: &PointRef) -> PunktDto {
             punkt: point.index(),
         },
         PointRef::Construction(id) => PunktDto::Konstruktionspunkt { punkt: id.0 },
+        // E3-offen: wie in [`base_to`]; eine Kennung, die es nie gibt.
+        PointRef::Ucs(_) => PunktDto::Konstruktionspunkt { punkt: u64::MAX },
     }
 }
 
@@ -4048,6 +4112,7 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
                     PlaneBase::Standard(p) => SketchPlane::Standard(p),
                     PlaneBase::Face(r) => SketchPlane::OnFace(r),
                     PlaneBase::Plane(id) => SketchPlane::OnPlane(id),
+                    PlaneBase::Ucs(id, p) => SketchPlane::OnUcs(id, p),
                 },
                 copies: s
                     .kopien
@@ -6814,6 +6879,9 @@ pub fn encode_version(s: &Snapshot) -> Result<String> {
                 .any(|x| x.id == f && matches!(x.kind, FeatureKind::Sketch(_)))
         })
         .map_err(|e| ProjectError::Invalid(tr!("proj-invalid-values", msg = e.to_string())))?;
+    if uses_ucs(s) {
+        return Err(ProjectError::Invalid(tr!("proj-ucs-not-saved")));
+    }
     let profiles = profile_fields(s);
     let format = format_with(s, &profiles);
     let (step_formen, forms) = step_forms_to(s);
@@ -7843,6 +7911,56 @@ fn count_rollbacks(origin: &str, file: &VersionFile) -> Result<usize> {
         file.rueckrollstellen.len(),
     )?;
     Ok(file.rueckrollstellen.len())
+}
+
+/// E3-offen: entfällt mit dem Dateiformat des BKS (Task 3).
+#[cfg(test)]
+mod ucs_not_saved_tests {
+    use super::*;
+    use planora_feature::{Document, SnapRef, UcsFeature};
+    use planora_math::Tolerance;
+    use planora_sketch::helpers::Included;
+
+    /// Eine Skizze mit eingezogenem BKS lässt sich nicht speichern, auch nicht, wenn das BKS
+    /// gelöscht und der Bezug verloren ist: Meldung statt einer unlesbaren Datei.
+    #[test]
+    fn a_lost_ucs_reference_is_refused() {
+        let mut d = Document::new();
+        let snap = SnapRef::Point(PointRef::Origin);
+        let u = d
+            .add_feature("BKS 1", FeatureKind::Ucs(UcsFeature::new(snap)))
+            .unwrap();
+        for r in [
+            IncludeRef::UcsOrigin(u),
+            IncludeRef::UcsAxis(u, StdAxis::X),
+            IncludeRef::Plane(PlaneId::Ucs(u, StandardPlane::XY)),
+        ] {
+            let mut sketch = Sketch::new(Frame::WORLD, "S", Tolerance::default());
+            let ids = sketch.add_included(&Included::Point(DVec3::ZERO)).unwrap();
+            let copy = EdgeCopy {
+                target: CopyTarget::Point(ids.points[0]),
+                source: CopySource::Include(r),
+                piece: 0,
+                of: 1,
+            };
+            let kind = FeatureKind::Sketch(SketchFeature {
+                sketch,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![copy],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            });
+            let mut one = d.clone();
+            one.add_feature("Skizze", kind).unwrap();
+            let refused = |d: &Document| {
+                let err = encode_version(&d.snapshot()).unwrap_err().to_string();
+                assert!(err.contains(&tr!("proj-ucs-not-saved")), "{err}");
+            };
+            refused(&one);
+            one.delete(u).unwrap();
+            refused(&one);
+        }
+    }
 }
 
 #[cfg(test)]

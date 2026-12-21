@@ -429,6 +429,11 @@ fn direction(state: &AppState, pick: IncludePick) -> Result<Direction, Msg> {
                     .document
                     .plane_frame(id)
                     .ok_or_else(|| crate::msg!("state-plane-not-computed"))?,
+                // E3-offen: Kinderebenen eines BKS sind noch nicht wählbar.
+                PlaneId::Ucs(id, plane) => state
+                    .document
+                    .ucs_plane(id, plane)
+                    .ok_or_else(|| crate::msg!("state-plane-not-computed"))?,
             };
             (frame.z, DirectionSource::Plane(p))
         }
@@ -490,6 +495,8 @@ fn plane_label(state: &AppState, p: &PlaneId) -> String {
         PlaneId::Standard(StandardPlane::XZ) => tr!("tree-plane-xz"),
         PlaneId::Standard(StandardPlane::YZ) => tr!("tree-plane-yz"),
         PlaneId::Feature(id) => feature_name(state, *id),
+        // E3-offen: eigener Text je Kind folgt; bis dahin der Name des BKS.
+        PlaneId::Ucs(id, _) => feature_name(state, *id),
     }
 }
 

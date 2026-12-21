@@ -144,6 +144,9 @@ pub fn base_of(plane: &SketchPlane) -> CanvasBase {
         SketchPlane::Standard(p) => CanvasBase::Standard(*p),
         SketchPlane::OnFace(r) => CanvasBase::Face(r.clone()),
         SketchPlane::OnPlane(id) => CanvasBase::Plane(*id),
+        // E3-offen: Eine Leinwand sitzt nicht auf einem BKS; das Wählfeld bietet es nicht an, und
+        // die Berechnung lehnt den Träger mit Meldung ab.
+        SketchPlane::OnUcs(id, _) => CanvasBase::Plane(*id),
     }
 }
 

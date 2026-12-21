@@ -470,6 +470,10 @@ pub fn describe(state: &AppState, v: &SlotValue) -> String {
         ),
         // Konstruktionspunkt: der Name des Features (wie bei der Konstruktionsachse).
         SlotValue::Point(PointRef::Construction(id)) => feature_name(state, *id),
+        // E3-offen: eigener Text je Kind folgt; bis dahin der Name des BKS.
+        SlotValue::Base(PlaneBase::Ucs(id, _))
+        | SlotValue::Axis(AxisRef::Ucs(id, _))
+        | SlotValue::Point(PointRef::Ucs(id)) => feature_name(state, *id),
         SlotValue::Path(PathRef::Axis(a)) => describe(state, &SlotValue::Axis(a.clone())),
         SlotValue::Path(PathRef::Edges(edges)) => match edges.as_slice() {
             [one] => describe(state, &SlotValue::Edge(one.clone())),

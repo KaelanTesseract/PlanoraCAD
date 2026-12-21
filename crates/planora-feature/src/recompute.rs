@@ -534,7 +534,7 @@ impl Document {
 
     /// Hält ein unterdrücktes, fehlerhaftes oder übersprungenes Eingangsfeature `dep` das
     /// Feature `kind` an? `dep` ist ein harter Bezug ([`FeatureKind::dependencies`]); bei Skizzen
-    /// ist das nur die Herkunft der Skizzenebene (Fläche oder Konstruktionsebene). Die Herkunft
+    /// ist das nur die Herkunft der Skizzenebene (Fläche, Konstruktionsebene, BKS). Die Herkunft
     /// einer Projektion ist ein schwacher Bezug und kommt hier nicht an: Fehlt sie, steht sie
     /// dahinter, ist sie unterdrückt oder fehlerhaft, ergibt das beim Nachführen einen
     /// verlorenen Bezug (Warnung, Skizzen 11a A5), keinen Stillstand.
@@ -543,7 +543,7 @@ impl Document {
             FeatureKind::Sketch(s) => match &s.plane {
                 SketchPlane::Standard(_) => false,
                 SketchPlane::OnFace(r) => FeatureId(r.origin) == dep,
-                SketchPlane::OnPlane(id) => *id == dep,
+                SketchPlane::OnPlane(id) | SketchPlane::OnUcs(id, _) => *id == dep,
             },
             // Eine verlorene Trägerfläche ist eine Warnung (die Leinwand bleibt an ihrer letzten
             // Lage), kein Stillstand; eine Konstruktionsebene hält sie an wie eine Skizze.
