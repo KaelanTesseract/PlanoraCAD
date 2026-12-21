@@ -110,6 +110,7 @@ fn shoot(style: VisualStyle, mesh: &Mesh, w: u32, h: u32) -> Option<Shot> {
         analysis: None,
         style,
         viewport_px: [w as f32, h as f32],
+        pane: 0,
     };
     let px = draw(&device, &queue, &cb, w, h);
     Some(Shot {

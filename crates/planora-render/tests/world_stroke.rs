@@ -200,6 +200,7 @@ fn frame(world: Option<WorldStrokeDraw>, strokes: Vec<StrokeVertex>) -> Viewport
         analysis: None,
         style: VisualStyle::default(),
         viewport_px: [SIZE as f32, SIZE as f32],
+        pane: 0,
     }
 }
 

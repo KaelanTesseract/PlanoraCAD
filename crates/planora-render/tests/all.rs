@@ -64,6 +64,8 @@ mod section_clip;
 mod slice;
 #[path = "stroke.rs"]
 mod stroke;
+#[path = "view_panes_gpu.rs"]
+mod view_panes_gpu;
 #[path = "viewcube_regions.rs"]
 mod viewcube_regions;
 #[path = "visual_style_gpu.rs"]

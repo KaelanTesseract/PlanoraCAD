@@ -1667,6 +1667,8 @@ fn paint_pane(
                 // Darstellungsstil dieses Fensters.
                 style: state.panes().panes()[pane].style,
                 viewport_px: (rect.size() * ui.ctx().pixels_per_point()).into(),
+                // Eigene GPU-Puffer je Fenster (Task 19).
+                pane,
             },
         ),
     );
