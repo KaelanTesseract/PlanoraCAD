@@ -3587,7 +3587,7 @@ pub fn view_menu(ui: &mut egui::Ui, ws: &mut Workspace, shell: &mut ShellState) 
         }
     }
     if entry(ui, true, icons::button(Icon::ViewIso, tr!("menu-view-iso"))).clicked() {
-        commands::timed("Isometric", || state.camera_mut().set_iso_view());
+        commands::timed("Isometric", || state.set_iso_view());
         ui.close();
     }
     ui.separator();

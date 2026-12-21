@@ -623,7 +623,7 @@ fn commands_and_places_speak_english() {
         assert_eq!(planora_i18n::tr!("view-home-label"), "Home");
         assert_eq!(
             planora_i18n::tr!("view-home-hint"),
-            "Home: default view (isometric)"
+            "Home: the document home view (isometric unless set)"
         );
         assert_eq!(
             planora_i18n::tr!("view-cube-hover", name = "Front"),

@@ -8,8 +8,9 @@ use planora_project::config::Config;
 use planora_render::{CubeRegion, Projection, ViewFace};
 
 fn sync(s: &mut AppState) {
+    let frame = s.cube_frame();
     for p in s.panes_mut().panes_mut() {
-        p.sync_projection();
+        p.sync_projection(frame);
     }
 }
 

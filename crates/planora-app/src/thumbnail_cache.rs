@@ -293,7 +293,8 @@ fn build_unguarded(
         return Thumb::NoBodies;
     }
     let refs: Vec<&Mesh> = meshes.iter().collect();
-    let view = ThumbView::start();
+    // Der Start des Dokuments, wenn einer festgelegt ist (Spec §5.7).
+    let view = ThumbView::from_home(doc.named_views().home.as_ref());
     if render_cost(&refs, view, PREVIEW_W, PREVIEW_H) > RENDER_COST_BUDGET {
         return Thumb::TooComplex;
     }

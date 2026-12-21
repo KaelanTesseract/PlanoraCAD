@@ -2,7 +2,9 @@
 //! es genau eines, die Liste wächst mit den Mehrfenster-Ansichten.
 
 use crate::viewport::REGION_TOLERANCE_DEG;
-use planora_feature::CameraMode;
+use glam::Quat;
+use planora_feature::{CameraMode, ViewCam};
+use planora_math::{DQuat, DVec3, Frame};
 use planora_render::{CubeRegion, OrbitCamera, Projection, VisualStyle, current_region};
 
 /// Gespeicherter Zustand eines Ansichtsfensters.
@@ -31,17 +33,62 @@ pub struct PaneView {
     pub rect: egui::Rect,
 }
 
+/// Ausrichtung des Würfels (Würfel nach Welt) aus dem Rahmen „Vorne“ des Dokuments; ohne Rahmen
+/// die Einheit (Weltachsen).
+pub fn frame_quat(frame: Option<&Frame>) -> Quat {
+    match frame {
+        Some(f) => {
+            let col = |v: DVec3| glam::Vec3::new(v.x as f32, v.y as f32, v.z as f32);
+            Quat::from_mat3(&glam::Mat3::from_cols(col(f.x), col(f.y), col(f.z))).normalize()
+        }
+        None => Quat::IDENTITY,
+    }
+}
+
+/// Die Kamera des Fensters als gespeicherte Ansicht (Ziel, Abstand, Ausrichtung, Kameraart).
+pub fn view_cam(pane: &ViewPane) -> ViewCam {
+    let c = &pane.camera;
+    let q = c.rotation();
+    ViewCam {
+        target: c.target.as_dvec3(),
+        distance: f64::from(c.distance),
+        rotation: DQuat::from_xyzw(
+            f64::from(q.x),
+            f64::from(q.y),
+            f64::from(q.z),
+            f64::from(q.w),
+        )
+        .normalize(),
+        mode: pane.mode,
+    }
+}
+
 impl ViewPane {
+    /// Setzt Ziel, Abstand, Ausrichtung und Kameraart aus einer gespeicherten Ansicht; der
+    /// Drehpunkt fällt auf das Ziel zurück. Die Projektion zieht der Aufrufer nach
+    /// ([`Self::sync_projection`], sie hängt vom Würfelrahmen ab).
+    pub fn apply_view_cam(&mut self, cam: &ViewCam) {
+        let q = cam.rotation;
+        self.camera.target = cam.target.as_vec3();
+        self.camera.distance = cam.distance as f32;
+        self.camera.set_rotation(Quat::from_xyzw(
+            q.x as f32, q.y as f32, q.z as f32, q.w as f32,
+        ));
+        self.mode = cam.mode;
+        self.pivot = None;
+    }
+
     /// Setzt die Projektion der Kamera aus der Kameraart. Bei „Perspektivisch mit orthogonalen
-    /// Flächen“ ist sie genau dann parallel, wenn die Kamera auf eine Fläche blickt. Einmal je
-    /// Bild für jedes Fenster, vor Eingabe und Zeichnen.
-    pub fn sync_projection(&mut self) {
+    /// Flächen“ ist sie genau dann parallel, wenn die Kamera auf eine Fläche des Würfels in seiner
+    /// Ausrichtung `frame` blickt ([`frame_quat`], Spec §5.2/§5.5). Einmal je Bild für jedes
+    /// Fenster, vor Eingabe und Zeichnen.
+    pub fn sync_projection(&mut self, frame: Quat) {
         self.camera.projection = match self.mode {
             CameraMode::Orthographic => Projection::Orthographic,
             CameraMode::Perspective => Projection::Perspective,
             CameraMode::PerspectiveOrthoFaces => {
                 if matches!(
-                    current_region(&self.camera, REGION_TOLERANCE_DEG),
+                    current_region(&self.camera.in_frame(frame), REGION_TOLERANCE_DEG),
                     Some(CubeRegion::Face(_))
                 ) {
                     Projection::Orthographic

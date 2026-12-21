@@ -124,3 +124,53 @@ fn view_matches_old_look_at_path() {
         }
     }
 }
+
+/// Würfelrahmen (TP 8 E2 Task 17): Standardansichten und Bereiche im Rahmen gerechnet, `in_frame`
+/// liest sie zurück; der Einheitsrahmen ändert nichts (auch nicht um ein ulp).
+#[test]
+fn framed_views_and_in_frame() {
+    use glam::Quat;
+    // Rahmen: Vorne (−y des Würfels) schaut auf +x, oben bleibt +z.
+    let frame = Quat::from_mat3(&glam::Mat3::from_cols(Vec3::Y, Vec3::NEG_X, Vec3::Z));
+    let mut c = cam(0.3, 0.2);
+    c.set_view_framed(ViewFace::Front, frame);
+    assert!((c.back() - Vec3::X).length() < 1e-6, "{:?}", c.back());
+    assert!((c.up() - Vec3::Z).length() < 1e-6, "{:?}", c.up());
+    assert_eq!(
+        current_region(&c.in_frame(frame), 2.0),
+        Some(CubeRegion::Face(ViewFace::Front))
+    );
+    assert_eq!(
+        current_region(&c, 2.0),
+        Some(CubeRegion::Face(ViewFace::Right))
+    );
+    c.set_view_framed(ViewFace::Top, frame);
+    assert!((c.back() - Vec3::Z).length() < 1e-6);
+    assert!((c.up() - Vec3::NEG_X).length() < 1e-6, "{:?}", c.up());
+    let corner = CubeRegion::Corner {
+        x: ViewFace::Right,
+        y: ViewFace::Front,
+        z: ViewFace::Top,
+    };
+    c.set_view_region_framed(corner, frame);
+    assert_eq!(current_region(&c.in_frame(frame), 2.0), Some(corner));
+    c.set_iso_view_framed(frame);
+    assert_eq!(current_region(&c.in_frame(frame), 2.0), Some(corner));
+    // Lage bleibt, nur die Ausrichtung ist relativ.
+    let f = c.in_frame(frame);
+    assert_eq!((f.target, f.distance), (c.target, c.distance));
+    // Einheitsrahmen: genau wie ohne Rahmen.
+    for face in ViewFace::ALL {
+        let mut a = cam(0.3, 0.2);
+        let mut b = a;
+        a.set_view(face);
+        b.set_view_framed(face, Quat::IDENTITY);
+        assert_eq!(a, b);
+        assert_eq!(a.in_frame(Quat::IDENTITY), a);
+    }
+    let mut a = cam(0.3, 0.2);
+    let mut b = a;
+    a.set_iso_view();
+    b.set_iso_view_framed(Quat::IDENTITY);
+    assert_eq!(a, b);
+}

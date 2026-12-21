@@ -446,33 +446,79 @@ fn paint_cube(
     );
 }
 
-/// Inhalt des Würfelmenüs: „Start“ und die Kameraart des Fensters `pane`.
+/// Inhalt des Würfelmenüs (wie Fusion): „Start“, die Kameraart des Fensters `pane`, Start des
+/// Dokuments festlegen (Einpassen / Fester Abstand) und zurücksetzen, Vorne/Oben aus der aktuellen
+/// Ansicht festlegen und Vorne zurücksetzen. Die ändernden Einträge sind auf einer alten Version
+/// gesperrt; Fehler stehen in der Statuszeile.
 pub fn cube_menu(ui: &mut egui::Ui, state: &mut AppState, pane: usize) {
+    use crate::named_views::FrontOrTop;
     use planora_feature::CameraMode;
-    if ui.button(planora_i18n::tr!("cube-menu-home")).clicked() {
+    use planora_i18n::tr;
+    if ui.button(tr!("cube-menu-home")).clicked() {
         state.go_home();
         ui.close();
     }
     ui.separator();
     let current = state.panes().panes()[pane].mode;
     for (mode, text) in [
-        (
-            CameraMode::Orthographic,
-            planora_i18n::tr!("camera-orthographic"),
-        ),
-        (
-            CameraMode::Perspective,
-            planora_i18n::tr!("camera-perspective"),
-        ),
+        (CameraMode::Orthographic, tr!("camera-orthographic")),
+        (CameraMode::Perspective, tr!("camera-perspective")),
         (
             CameraMode::PerspectiveOrthoFaces,
-            planora_i18n::tr!("camera-perspective-ortho-faces"),
+            tr!("camera-perspective-ortho-faces"),
         ),
     ] {
         if ui.radio(current == mode, text).clicked() {
             state.set_camera_mode(mode);
             ui.close();
         }
+    }
+    ui.separator();
+    let editable = !state.read_only_view;
+    let views = state.document.named_views();
+    let (has_home, has_front) = (views.home.is_some(), views.front_frame.is_some());
+    ui.add_enabled_ui(editable, |ui| {
+        ui.menu_button(tr!("cube-menu-set-home"), |ui| {
+            for (fit, text) in [
+                (true, tr!("cube-menu-home-fit")),
+                (false, tr!("cube-menu-home-fixed")),
+            ] {
+                if ui.button(text).clicked() {
+                    let _ = state.set_home_from_view(fit);
+                    ui.close();
+                }
+            }
+        });
+    });
+    if ui
+        .add_enabled(
+            editable && has_home,
+            egui::Button::new(tr!("cube-menu-reset-home")),
+        )
+        .clicked()
+    {
+        let _ = state.reset_home();
+        ui.close();
+    }
+    ui.separator();
+    for (which, text) in [
+        (FrontOrTop::Front, tr!("cube-menu-set-front")),
+        (FrontOrTop::Top, tr!("cube-menu-set-top")),
+    ] {
+        if ui.add_enabled(editable, egui::Button::new(text)).clicked() {
+            let _ = state.set_front_from_view(which);
+            ui.close();
+        }
+    }
+    if ui
+        .add_enabled(
+            editable && has_front,
+            egui::Button::new(tr!("cube-menu-reset-front")),
+        )
+        .clicked()
+    {
+        let _ = state.reset_front();
+        ui.close();
     }
 }
 
@@ -946,8 +992,9 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
 /// über Felder weiter.
 pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     // Kameraart je Fenster in die Projektion übersetzen, vor Eingabe und Zeichnen.
+    let frame = state.cube_frame();
     for pane in state.panes_mut().panes_mut() {
-        pane.sync_projection();
+        pane.sync_projection(frame);
     }
     let sketching = state.sketch_session.is_some();
     let sense = if sketching {
@@ -1088,7 +1135,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     let pane_index = state.panes().active_index();
     cube_response.context_menu(|ui| cube_menu(ui, state, pane_index));
     let cube_hover = cube_response.hover_pos();
-    let camera = *state.camera();
+    // Der Würfel steht in seiner eigenen Ausrichtung (Rahmen „Vorne“ des Dokuments).
+    let camera = state.camera().in_frame(state.cube_frame());
     let region_at = |p: Pos2| cube_region_at(&camera, cube, p);
     let hovered_region = cube_hover.and_then(region_at);
     if cube_response.clicked()
@@ -1132,9 +1180,11 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     // Navigationsleiste unten mittig im freien Rechteck, auch bei offener Skizze (Spec §5.3).
     crate::nav_bar::show(ui, state, free.unwrap_or(rect));
     // Die Kamera kann oben im Bild geändert worden sein (Würfelklick, Drehen, Start): Projektion
-    // nachziehen, bevor gewählt und gezeichnet wird.
+    // nachziehen, bevor gewählt und gezeichnet wird. Der Würfelrahmen kann sich im Menü geändert
+    // haben („Vorne festlegen“).
+    let frame = state.cube_frame();
     for pane in state.panes_mut().panes_mut() {
-        pane.sync_projection();
+        pane.sync_projection(frame);
     }
 
     // Grundebene und Leinwand unter dem Zeiger gelten nur für dieses Bild.
@@ -1704,7 +1754,16 @@ fn paint_pane(
     }
 
     // Würfel mit der endgültigen Kamera zeichnen (nach einem Klick schon in der neuen Ansicht).
-    paint_cube(painter, &cam, state.dark, cube, *cube_hover, *home_hovered);
+    // Der Würfel in seiner Ausrichtung (Rahmen „Vorne“ des Dokuments).
+    let cube_cam = cam.in_frame(state.cube_frame());
+    paint_cube(
+        painter,
+        &cube_cam,
+        state.dark,
+        cube,
+        *cube_hover,
+        *home_hovered,
+    );
 }
 
 /// Strg (oder Befehl) und Umschalt beim Klick in diesem Bild: gehalten oder nur beim

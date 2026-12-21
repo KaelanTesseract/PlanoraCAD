@@ -502,6 +502,47 @@ impl OrbitCamera {
         self.set_iso_view();
     }
 
+    /// Die Kamera, gesehen im Rahmen des Würfels `frame` (Würfel nach Welt): gleiche Lage, die
+    /// Ausrichtung relativ zum Rahmen. Damit rechnen Würfel, aktueller Bereich und Standardansichten
+    /// in der Würfelorientierung („Vorne festlegen“). Einheitsrahmen: die Kamera unverändert.
+    pub fn in_frame(&self, frame: Quat) -> OrbitCamera {
+        if frame == Quat::IDENTITY {
+            return *self;
+        }
+        let mut c = *self;
+        c.rotation = (frame.inverse() * self.rotation).normalize();
+        c
+    }
+
+    /// Bringt eine im Würfelrahmen `frame` gerechnete Ausrichtung in die Welt.
+    fn rotate_into_world(&mut self, frame: Quat) {
+        if frame != Quat::IDENTITY {
+            self.rotation = (frame * self.rotation).normalize();
+        }
+    }
+
+    /// Standardansicht `face` des Würfels in seinem Rahmen `frame` (siehe [`Self::in_frame`]).
+    pub fn set_view_framed(&mut self, face: ViewFace, frame: Quat) {
+        self.set_view(face);
+        self.rotate_into_world(frame);
+    }
+
+    /// Ansicht des Würfelbereichs `region` in seinem Rahmen `frame` (siehe [`Self::in_frame`]);
+    /// ein ungültiger Bereich lässt die Kamera unverändert.
+    pub fn set_view_region_framed(&mut self, region: CubeRegion, frame: Quat) {
+        if !region.is_valid() {
+            return;
+        }
+        self.set_view_region(region);
+        self.rotate_into_world(frame);
+    }
+
+    /// Isometrische Ansicht des Würfels in seinem Rahmen `frame`.
+    pub fn set_iso_view_framed(&mut self, frame: Quat) {
+        self.set_iso_view();
+        self.rotate_into_world(frame);
+    }
+
     /// Blickt auf einen Bereich des Navigationswürfels: Flächen wie `set_view`, Kanten und Ecken
     /// entlang ihrer Normalen (Kante 45° zwischen den Seiten, Ecke im Isometrie-Winkel). Ein
     /// ungültiger Bereich (`CubeRegion::is_valid`) lässt die Kamera unverändert.

@@ -22,6 +22,7 @@ pub fn describe_change(before: &Snapshot, after: &Snapshot) -> String {
         .or_else(|| features(before, after))
         .or_else(|| timeline_groups(before, after))
         .or_else(|| selection_sets(before, after))
+        .or_else(|| named_views(before, after))
         .or_else(|| drawings(before, after))
         .or_else(|| sketch_groups(before, after))
         .or_else(|| (before.project_info != after.project_info).then_some(tr!("undo-sheet-info")))
@@ -381,6 +382,37 @@ fn selection_sets(before: &Snapshot, after: &Snapshot) -> Option<String> {
         return Some(tr!("undo-selection-set-rename"));
     }
     Some(tr!("undo-selection-set-update"))
+}
+
+/// Benannte Ansichten, Start und Würfelrahmen (TP 8 E2): mehr Ansichten „Neue benannte Ansicht“,
+/// weniger „Benannte Ansicht löschen“, sonst geänderte „Benannte Ansicht umbenennen“; ein neuer
+/// Start „Aktuelle Ansicht als Start festlegen“, keiner mehr „Start zurücksetzen“; ebenso der
+/// Rahmen „Vorne/Oben festlegen“ und „Vorne zurücksetzen“.
+fn named_views(before: &Snapshot, after: &Snapshot) -> Option<String> {
+    let (b, a) = (&before.views, &after.views);
+    if b == a {
+        return None;
+    }
+    if a.user.len() != b.user.len() {
+        return Some(if a.user.len() > b.user.len() {
+            tr!("undo-named-view-create")
+        } else {
+            tr!("undo-named-view-delete")
+        });
+    }
+    if a.user != b.user {
+        return Some(tr!("undo-named-view-rename"));
+    }
+    if a.home != b.home {
+        return Some(match a.home {
+            Some(_) => tr!("undo-home-set"),
+            None => tr!("undo-home-reset"),
+        });
+    }
+    (a.front_frame != b.front_frame).then(|| match a.front_frame {
+        Some(_) => tr!("undo-front-set"),
+        None => tr!("undo-front-reset"),
+    })
 }
 
 fn has(list: &[SnapshotFeature], f: &SnapshotFeature) -> bool {

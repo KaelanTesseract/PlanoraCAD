@@ -372,6 +372,9 @@ pub struct AppState {
     /// Auswahlsatz, der gerade in seiner Browserzeile umbenannt wird, mit dem getippten Namen
     /// (TP 8; Enter übernimmt, Esc oder Fokusverlust ohne Enter bricht ab); nicht im Rückgängig.
     pub selection_set_rename: Option<(planora_feature::SelectionSetId, String)>,
+    /// Benannte Ansicht, die gerade in ihrer Browserzeile umbenannt wird, mit dem getippten Namen
+    /// (TP 8 E2; Enter übernimmt, Esc bricht ab); nicht im Rückgängig.
+    pub named_view_rename: Option<(planora_feature::NamedViewId, String)>,
     /// Gruppe, für die die Rückfrage „Löschen“ offen ist (nur Gruppe oder samt Inhalt).
     pub pending_timeline_group_delete: Option<planora_feature::TimelineGroupId>,
     /// Taste „Abspielen/Anhalten“ der Zeitleiste: die Leiste (sie kennt den egui-Kontext)
@@ -1350,9 +1353,17 @@ impl AppState {
     /// Setzt die Kameraart des aktiven Fensters. Ansichtszustand: weder geändert noch im
     /// Rückgängig-Verlauf.
     pub fn set_camera_mode(&mut self, mode: planora_feature::CameraMode) {
+        let frame = self.cube_frame();
         let pane = self.panes.active_mut();
         pane.mode = mode;
-        pane.sync_projection();
+        pane.sync_projection(frame);
+    }
+
+    /// Ausrichtung des Navigationswürfels (Würfel nach Welt) aus dem Rahmen „Vorne“ des Dokuments
+    /// (Spec §5.5); ohne Rahmen die Einheit. Würfel, Standardansichten und „Perspektivisch mit
+    /// orthogonalen Flächen“ rechnen darin.
+    pub fn cube_frame(&self) -> glam::Quat {
+        crate::view_panes::frame_quat(self.document.named_views().front_frame.as_ref())
     }
 
     /// Setzt den Darstellungsstil des aktiven Fensters. Ansichtszustand: weder geändert noch im
@@ -1374,25 +1385,55 @@ impl AppState {
         !self.panes.active().style.faces_colored()
     }
 
-    /// „Start“: Werkseinstellung (Isometrisch, alles eingepasst). Mit dem Dokument-Start
-    /// (Task 17) wird hier die gespeicherte Startansicht angewendet.
+    /// „Start“ im aktiven Fenster: die Startansicht des Dokuments (Ziel, Abstand, Ausrichtung,
+    /// Kameraart; bei „Einpassen“ danach alles eingepasst), ohne sie die Werkseinstellung
+    /// (Isometrisch im Würfelrahmen, alles eingepasst). Ansichtszustand, kein Rückgängig-Schritt.
     pub fn go_home(&mut self) {
         self.reset_pivot();
-        self.camera_mut().home();
-        self.frame_all();
+        match self.document.named_views().home {
+            Some(home) => {
+                self.apply_cam_to_active(&home.cam);
+                if home.fit {
+                    self.frame_all();
+                }
+            }
+            None => {
+                let frame = self.cube_frame();
+                self.camera_mut().set_iso_view_framed(frame);
+                self.frame_all();
+            }
+        }
     }
 
-    /// Standardansicht `face` im aktiven Fenster; der Drehpunkt fällt auf das Ziel zurück.
+    /// Setzt die gespeicherte Kamera `cam` im aktiven Fenster und zieht die Projektion nach.
+    pub(crate) fn apply_cam_to_active(&mut self, cam: &planora_feature::ViewCam) {
+        let frame = self.cube_frame();
+        let pane = self.panes.active_mut();
+        pane.apply_view_cam(cam);
+        pane.sync_projection(frame);
+    }
+
+    /// Standardansicht `face` des Würfels (in seiner Ausrichtung) im aktiven Fenster; der
+    /// Drehpunkt fällt auf das Ziel zurück.
     pub fn set_view(&mut self, face: planora_render::ViewFace) {
         self.reset_pivot();
-        self.camera_mut().set_view(face);
+        let frame = self.cube_frame();
+        self.camera_mut().set_view_framed(face, frame);
     }
 
-    /// Ansicht der Würfelregion `region` im aktiven Fenster; der Drehpunkt fällt auf das Ziel
-    /// zurück.
+    /// Isometrische Ansicht des Würfels (in seiner Ausrichtung) im aktiven Fenster.
+    pub fn set_iso_view(&mut self) {
+        self.reset_pivot();
+        let frame = self.cube_frame();
+        self.camera_mut().set_iso_view_framed(frame);
+    }
+
+    /// Ansicht der Würfelregion `region` (in der Ausrichtung des Würfels) im aktiven Fenster; der
+    /// Drehpunkt fällt auf das Ziel zurück.
     pub fn set_view_region(&mut self, region: planora_render::CubeRegion) {
         self.reset_pivot();
-        self.camera_mut().set_view_region(region);
+        let frame = self.cube_frame();
+        self.camera_mut().set_view_region_framed(region, frame);
     }
 
     /// Kamera der Ansicht (TP 8 E2: Zugriff nur über diese Methoden).
@@ -1441,6 +1482,7 @@ impl AppState {
             timeline_expanded: std::collections::BTreeSet::new(),
             timeline_group_rename: None,
             selection_set_rename: None,
+            named_view_rename: None,
             pending_timeline_group_delete: None,
             timeline_play_toggle: false,
             tree_reveal: None,
@@ -1967,6 +2009,14 @@ impl AppState {
             .is_some_and(|(id, _)| self.document.selection_sets().get(*id).is_none())
         {
             self.selection_set_rename = None;
+        }
+        // Ebenso eine benannte Ansicht.
+        if self
+            .named_view_rename
+            .as_ref()
+            .is_some_and(|(id, _)| self.document.named_views().get(*id).is_none())
+        {
+            self.named_view_rename = None;
         }
         self.open_marker_group();
     }
