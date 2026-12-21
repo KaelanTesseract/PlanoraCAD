@@ -193,3 +193,87 @@ Was daraus folgt (Regeln, an allen Fällen oben geprüft):
 - Den Dialog der anderen Methoden öffnen: ein Skript ruft `ui.commandDefinitions.itemById('<Id>').execute()` (z. B. `ConstructionPlaneAlongPathCommand`, `ConstructionPlanePerpendicularToPlaneCommand`), dann liefert die Lese-Abfrage „aktiver Befehl“ die Felder. Hinweis: **Das Beenden (`terminateActiveCommand`) und sofortige Neustarten in einem Skript hat Fusion zum Absturz gebracht**; Befehle nacheinander in getrennten Aufrufen beenden und starten.
 - **Zweiter Absturz (Task 1b, Fusion 2707.1.23):** Vorher liefen 11 Skripte gut (Dokument anlegen, Körper, alle Ebenen über die API, Befehlsliste lesen; `ConstructionPlanePerpendicularToPlaneCommand` per `execute()` öffnen, Felder lesen, in **eigenem** Lese-Skript `terminateActiveCommand()`, danach war wieder „Auswählen“ aktiv). Der Absturz kam beim nächsten, normalen Skript: `ui.activeSelections.clear()`, `ui.activeSelections.add(<Ebene perpTop_U>)`, dann `ui.commandDefinitions.itemById('FusionDcEditConstructionPlanePerpendicularToPlaneCommand').execute()` → Zeitüberschreitung, Fusion beendet. Das Testdokument („Unbenannt“, zweites Dokument) ging ungespeichert verloren; das Dokument des Nutzers wurde nicht angefasst. **Folge: Bearbeiten-Befehle nie per Skript starten, auch nicht mit Vorauswahl; Dialogfelder nur noch von Hand (Dennis) oder per Bildschirmsteuerung ablesen.**
 - Zu klären: Typ-Wechsel beim Bearbeiten, Felder je Methode, englische Namen (Fusion mit englischer Oberfläche), „Größe“ je Methode, Achsen-„Größe“/„Ausdehnung“, Standardkantenlänge einer Ebene, Wirkung des Versatzes.
+
+## E2: Punkte (Task 1 von TP 7 E2, 2026-12-20)
+
+**Stand: nichts gemessen.** Beim Start von Task 1 antwortete die Fusion-Anbindung schon beim ersten Skript mit „Server \"Autodesk Fusion\" unavailable“ (Fusion lief nicht oder die Anbindung war getrennt). Nach der Regel dieses Auftrags wurde **nicht** erneut versucht und nichts neu gestartet (siehe Abschnitt 8 zur Absturzgeschichte). Alles unten ist deshalb **nach der Fusion-Hilfe und der API-Beschreibung, aus dem Gedächtnis, und gerechnet, nicht gemessen**. Es gibt keinen Messwert. Die Fälle in E2.3 sind die Erwartung aus der Geometrie; sie müssen in einer späteren Fusion-Sitzung nachgemessen werden (Skript siehe E2.4).
+
+### E2.1 Namen der sechs Punkt-Befehle
+
+| Methode | Deutsch (Fusion, Befehlsliste aus Abschnitt 4) | Englisch (Fusion-Hilfe, ungeprüft) |
+|---|---|---|
+| An Scheitelpunkt | Punkt an Scheitelpunkt | Point at Vertex |
+| Durch drei Ebenen | Punkt durch drei Ebenen | Point Through Three Planes |
+| Kante und Ebene | Punkt an Kante und Ebene | Point at Edge and Plane |
+| Durch zwei Kanten | Punkt durch zwei Kanten | Point Through Two Edges |
+| Entlang Pfad | Punkt entlang Pfad | Point Along Path |
+| Mitte von Kreis/Kugel/Torus | Punkt in der Mitte des Kreises/der Kugel/des Torus | Point at Center of Circle/Sphere/Torus |
+
+- Die deutschen Namen stammen aus der in Abschnitt 4 gemessenen Befehlsliste. Tooltips und Befehls-IDs (`ConstructionPoint…`) wurden **nicht** gelesen. Nachzuholen.
+- Die englischen Namen sind aus der Hilfe, nicht an einer englischen Oberfläche gesehen.
+- Das Menü heißt in Fusion „Konstruieren > Punkt …“ (englisch „Construct“). Ein Punkt heißt im Baum „Punkt1“, „Punkt2“ … (englisch „Point1“ …).
+
+### E2.2 API und Methoden (Fusion-Hilfe, ungeprüft)
+
+`rootComponent.constructionPoints.createInput()` liefert ein `ConstructionPointInput` mit **fünf** Methoden: `setByPoint`, `setByTwoEdges`, `setByThreePlanes`, `setByCenter`, `setByEdgePlane`. Ein `setByPath` oder Ähnliches für Punkte **gibt es nach der Hilfe nicht** (anders als bei Ebenen). „Punkt entlang Pfad“ ist also nur über die Oberfläche da; seine Rechnung muss aus Fusions Bedienung und dem Verhalten der Ebene „Entlang Pfad“ (Abschnitt 6.1: proportional über die Kettenlänge, absolut über das Ende hinaus gerade verlängert) abgeleitet und von Hand (Dennis) abgeglichen werden.
+
+Eingaben nach der API-Beschreibung:
+- `setByPoint(point)`: `point` ist ein `Base`: Scheitelpunkt (`BRepVertex`), Skizzenpunkt (`SketchPoint`) oder Konstruktionspunkt (`ConstructionPoint`). Kanten- oder Flächenmitten werden **nicht** genannt.
+- `setByTwoEdges(edgeOne, edgeTwo)`: zwei gerade Kanten oder Skizzenlinien; der Punkt liegt dort, wo sie sich schneiden.
+- `setByThreePlanes(planeOne, planeTwo, planeThree)`: Flächen oder Konstruktionsebenen.
+- `setByCenter(circularEntity)`: Kreis-, Bogen-, Ellipsen-Kante, Skizzenkreis, Kugel- oder Torusfläche.
+- `setByEdgePlane(edge, plane)`: gerade Kante und Ebene/Fläche.
+
+### E2.3 Testfälle für Task 2 (alle **gerechnet**, nicht gemessen; mm)
+
+Testkörper wie in Abschnitt 6.1: **Quader** von (0,0,0) bis (40,30,20); **Zylinder** Radius 10, Achse +Z durch (80,0,0), Höhe 30 (Grundkreis z=0, Deckelkreis z=30). Skizze auf XY mit Kreis um (80,0,0), Radius 10, und Skizzenpunkt (10,10,0).
+
+| Nr. | Methode | Eingabe | Erwartete Lage | Status |
+|---|---|---|---|---|
+| P1 | An Scheitelpunkt | Ecke (40,30,20) des Quaders | (40, 30, 20) | gerechnet |
+| P2 | An Scheitelpunkt | Skizzenpunkt (10,10,0) | (10, 10, 0) | gerechnet |
+| P3 | An Scheitelpunkt | Konstruktionspunkt aus P1 | (40, 30, 20) | gerechnet |
+| P4 | Durch zwei Kanten | Quaderkante (0,0,0)–(40,0,0) und Kante (0,0,0)–(0,30,0) | (0, 0, 0) | gerechnet |
+| P5 | Durch zwei Kanten, **windschief** | Kante (0,0,0)–(40,0,0) und Kante (0,30,0)–(0,30,20) (Abstand 30, kreuzen sich nicht) | **offen**: Fehler oder Mitte des kürzesten Abstands (0, 15, 0) | nicht messbar |
+| P6 | Durch drei Ebenen | Quaderflächen x=40, y=30, z=20 | (40, 30, 20) | gerechnet |
+| P7 | Durch drei Ebenen | Grundebenen YZ, XZ, XY | (0, 0, 0) | gerechnet |
+| P8 | Mitte von Kreis | Deckelkreis des Zylinders | (80, 0, 30) | gerechnet |
+| P9 | Mitte von Kreis | Grundkreis des Zylinders | (80, 0, 0) | gerechnet |
+| P10 | Mitte von Kreis | Skizzenkreis um (80,0,0) | (80, 0, 0) | gerechnet |
+| P11 | Mitte der Kugel / des Torus | Kugel- oder Torusfläche | Kugelmittelpunkt bzw. Mittelpunkt des Torus (Mittelkreis-Mitte) | Körper noch nicht gebaut, nicht gemessen |
+| P12 | Kante und Ebene | Kante (0,0,0)–(40,0,0), Ebene x=20 (Quaderschnitt, innerhalb) | (20, 0, 0) | gerechnet |
+| P13 | Kante und Ebene, **außerhalb** | dieselbe Kante, Ebene x=60 | **offen**: (60, 0, 0) falls Fusion die Kante verlängert, sonst Fehler | nicht messbar |
+| P14 | Kante und Ebene, parallel | Kante (0,0,0)–(40,0,0), Ebene y=10 | kein Schnitt: Fehler erwartet | nicht messbar |
+| P15 | Entlang Pfad | Pfad aus 6.1 (L1 (0,0,0)→(30,40,0), L2 (30,40,0)→(60,40,0), Länge 80) | Annahme nach der Ebene „Entlang Pfad“: proportional 0,5 → Kettenlänge 40 liegt noch auf L1 (L1 ist 50 lang) = (24, 32, 0), der Knick (30, 40, 0) liegt bei 50; absolut 100 → (80, 40, 0) | nicht messbar (keine API) |
+
+### E2.5 Nachmessung (2026-12-21, Fusion-API, neues ungespeichertes Dokument)
+
+Gemessen mit `constructionPoints.createInput()` an Quader 40×30×20 im Ursprung, Zylinder r 10 h 30 um (80, 0), Skizzenpunkt (10, 10, 0), Kugel r 10 um (150, 0, 50), Torus (Achse x = 150, Rohrmitte x = 170, Rohr r 5):
+
+| Fall | Fusion | PlanoraCAD |
+|---|---|---|
+| P1 | (40, 30, 20) | gleich |
+| P2 | (10, 10, 0) | gleich |
+| P3 | (40, 30, 20) | gleich |
+| P4 | (0, 0, 0) | gleich |
+| P5 windschief | Fehler „Linien schneiden sich nicht“ | Fehler, gleich |
+| P6 | (40, 30, 20) | gleich |
+| P7 | (0, 0, 0) | gleich |
+| P8 | (80, 0, 30) | gleich |
+| P9 | (80, 0, 0) | gleich |
+| P10 | (80, 0, 0) | gleich |
+| P11 Kugel | (150, 0, 50) = Kugelmitte | gleich |
+| P11 Torus | (150, 0, 50) = Mitte auf der Achse | gleich |
+| P12 | (20, 0, 0) | gleich |
+| P13 außerhalb | (60, 0, 0): Fusion verlängert die Kante | gleich (unendliche Gerade) |
+| P14 parallel | Fehler „ausgewählte Fläche und Linie sind parallel“ | Fehler, gleich |
+
+Damit sind die Entscheidungen 2 und 3 aus E2.4 bestätigt. P15 (Entlang Pfad) hat keine API und bleibt für den Abgleich von Hand offen. Ebenfalls nicht über die API messbar: Wer an gleicher Stelle gewinnt, Konstruktionspunkt oder Körperecke (PlanoraCAD wählt seit dem Handtest 2026-12-21 den Punkt).
+
+### E2.4 Entscheidungen für spätere Tasks (aus der Hilfe, mit Vorbehalt)
+
+1. **`setByPoint` nimmt nur Ecke, Skizzenpunkt und Konstruktionspunkt.** E2 baut diese drei. Die Fangpunkte (Kanten- und Flächenmitten) gehören zum UCS und kommen in E3; Spec 6 und `offene-punkte.md` sind angepasst. Wenn eine spätere Messung zeigt, dass die Oberfläche (nicht die API) mehr annimmt, wird das nachgezogen.
+2. **Windschiefe Kanten** (P5): offen. Vorläufige Lösung in PlanoraCAD: Mitte des kürzesten Abstands **nicht** annehmen, sondern **Fehler/Warnung am Feature** („Kanten schneiden sich nicht“), bis Fusion gemessen ist. Das ist die vorsichtige Wahl: ein Fehler lässt sich später lockern.
+3. **Kante-Ebene außerhalb der Kante** (P13): offen. Spec 6 sagt „auch in Verlängerung“; das gilt nur vorläufig. Die Rechnung nimmt die unendliche Gerade, das lässt sich auf die Kante begrenzen.
+4. **Entlang Pfad** (P15): keine API. Rechnung von Hand abgleichen: Proportional 0…1 über die Kettenlänge, Physisch als Abstand, über das Ende gerade verlängert (wie bei der Ebene, 6.1).
+5. **Gemessen wurde nichts**: Skript-Gerüst für die nächste Sitzung (neues, ungespeichertes Dokument; Körper wie oben; `constructionPoints.createInput()`; `setBy…`; `add(input)`; ablesen `point.geometry` (cm, mal 10 für mm); Außennormalen nicht nötig). Windschief und außerhalb in `try/except` ausgeben, damit Fehlertext sichtbar wird (nur für diese Messung; Fehler nicht verschlucken). Nie `execute()` auf Befehle, nie `terminateActiveCommand()`.

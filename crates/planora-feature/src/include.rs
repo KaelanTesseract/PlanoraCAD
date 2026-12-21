@@ -372,8 +372,12 @@ fn include_ref_pieces(ctx: &IncludeCtx<'_>, r: &IncludeRef) -> Option<(IncludeRe
                 vec![Included::Line(local(-dir * h), local(dir * h))],
             ))
         }
-        // Konstruktionspunkte als Features gibt es noch nicht (Platzhalter).
-        IncludeRef::ConstructionPoint(_) => None,
+        // Konstruktionspunkt: loser Verweis; nur ein Punkt vor der Skizze gilt, gelöscht,
+        // dahinter oder fehlerhaft ist der Bezug verloren (Warnung, Kurve bleibt).
+        IncludeRef::ConstructionPoint(id) => {
+            let p = crate::points::construction_point_before(ctx.doc, *id, ctx.idx)?;
+            Some((r.clone(), vec![Included::Point(local(p))]))
+        }
         IncludeRef::Origin => Some((r.clone(), vec![Included::Point(local(DVec3::ZERO))])),
         IncludeRef::SketchCurve { sketch, curve } => {
             let sk = source_sketch(ctx, *sketch)?;

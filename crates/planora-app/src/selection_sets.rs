@@ -92,6 +92,9 @@ impl AppState {
             Pick::SketchPoint { sketch, point } => Some(SetItem::SketchPoint { sketch, point }),
             Pick::Plane(id) => Some(SetItem::Plane(id)),
             Pick::Axis(id) => Some(SetItem::Axis(id)),
+            // Auswahlmengen kennen keine Konstruktionspunkte (das Dateiformat der Mengen bleibt
+            // unverändert; offener Punkt): Sie zählen bei „Auswahlmenge anlegen“ als ausgelassen.
+            Pick::Point(_) => None,
             Pick::OriginPlane(p) => Some(SetItem::OriginPlane(p)),
             Pick::Canvas(id) => Some(SetItem::Canvas(id)),
         }

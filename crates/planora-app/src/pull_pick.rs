@@ -58,6 +58,7 @@ pub fn filter_for(field: PickField) -> PickFilter {
         // Körperwahl: keine Achsen (Achsen sind nur in Achsfeldern wählbar).
         PickField::Bodies => PickFilter {
             axes: false,
+            points: false,
             ..PickFilter::SELECT
         },
         PickField::Direction => PickFilter {
@@ -68,6 +69,7 @@ pub fn filter_for(field: PickField) -> PickFilter {
             sketch_points: false,
             sketch_curves: false,
             axes: true,
+            points: false,
         },
     }
 }
@@ -172,6 +174,7 @@ fn convert(state: &AppState, pick: Pick) -> Option<DirectionRef> {
         Pick::Vertex { .. }
         | Pick::SketchCurve { .. }
         | Pick::SketchPoint { .. }
+        | Pick::Point(_)
         | Pick::Body(_)
         | Pick::OriginPlane(_)
         | Pick::Canvas(_) => None,

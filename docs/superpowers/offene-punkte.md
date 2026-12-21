@@ -4723,6 +4723,43 @@ Die Fusion-Verbindung brach während der Messung ab. Gemessen sind nur Dialogauf
 - **Festlegungen E1:** Der Typ ist beim Bearbeiten nicht änderbar (Spec 5.1). „Erweitert“ gilt nur für die Anzeige; „Geometrie einbeziehen“ nimmt das Rechteck der Größe „Standard“. Die Standardgröße behält PlanoraCADs Regel. Die alten Dockplätze der Fenster `plane_*`/`axis_*` gehen einmalig verloren (neuer Schlüssel des gemeinsamen Dialogs).
 - **Esc bei offener Typ-/Methodenliste:** Esc schließt den ganzen Dialog; in Fusion schließt es nur die Liste. Abweichung, noch nicht angeglichen.
 
+## TP 7 E2: Konstruktionspunkte (2026-12-20)
+
+Beim Task 1 war die Fusion-Anbindung nicht erreichbar („unavailable“); **für E2 wurde nichts in Fusion gemessen.** Alle Werte stehen in `docs/superpowers/specs/2026-12-19-tp7-fusion-abgleich.md`, Abschnitt „E2: Punkte“, als gerechnet markiert.
+
+### Nachzumessen (Fusion starten, neues Dokument, nie speichern, nie Befehle starten)
+- Alle Fälle P1 bis P15 (Lage auf 1e-6 mm); das Skript steht im Abgleich unter E2.4.
+- **Mitte von Kugel/Torus:** Testkörper noch nicht gebaut.
+- **`setByPoint` und Fangpunkte:** laut API nur Ecke, Skizzenpunkt, Konstruktionspunkt. Kanten- und Flächenmitten wandern zum UCS in E3 (Spec 6). An der Oberfläche gegenprüfen.
+- **Befehls-IDs, Tooltips und englische Namen** der sechs Punkt-Befehle (hier nur aus der Hilfe).
+
+### Entscheidungen ohne Fusion-Beleg
+- **P5, windschiefe Kanten bei „Durch zwei Kanten“:** Fehler am Feature (kein Punkt), wie „Ebene durch zwei Kanten“ in E1. Alternative: Mitte des kürzesten Abstands.
+- **P13, „An Kante und Ebene“:** rechnet mit der unendlichen Geraden, der Schnitt in der Verlängerung gilt.
+- **P14, Kante parallel zur Ebene:** Fehler.
+- **P15, „Entlang Pfad“:** wie die Ebene „Entlang Pfad“ (`path_point`); die Hilfe nennt dafür keine API. Rechnung von Hand abgleichen.
+- **Reihenfolge und deutsche Namen** der Punktbefehle nach der in E1 gemessenen Fusion-Liste (Abgleich, Abschnitt 4): Scheitelpunkt, drei Ebenen, Kante und Ebene, zwei Kanten, entlang Pfad, Mitte. `konstruieren-design.md` nannte vorher eine andere Reihenfolge (ungemessen).
+
+### Lücken gegenüber Fusion
+- **„Projizieren“ (P) nimmt keine Konstruktionspunkte und keine Körperecken.** Nur „Auf Fläche projizieren“ und „3D-Geometrie einbeziehen“ tun das. Für das einfache P wäre eine neue `CopySource` und ein neues Dateiformat (40) nötig.
+- **Fangpunkte** (Kanten-/Flächenmitten) bei „An Scheitelpunkt“: kommen mit dem UCS in E3.
+- **Kein Ziehgriff** bei „Punkt entlang Pfad“ (Absolut).
+- **Auswahlsätze ohne Punkte;** der Auswahlfilter heißt „Konstruktion“, es gibt keinen eigenen Schalter „Punkte“.
+- **Tangentenkette:** Das Häkchen ist abgeleitet und kann falsch angezeigt werden.
+- **Punkt hinter der Skizze:** Liegt der Konstruktionspunkt zeitlich nach der Skizze, die ihn einbezieht, kommt nur die allgemeine Meldung „Einbeziehen fehlgeschlagen“ (`sketch-include-failed`).
+
+### Bekannter Fehler (noch offen)
+- **Höhe von 3D-Skizzenkurven geht verloren:** Der Skizzenpunkt selbst rechnet seit der Gesamtprüfung mit Höhe (`resolve_point` mit `point_xyz`). Diese Stellen lesen aber noch `point_xy` mit z = 0: Mitte eines Skizzenkreises bei „Punkt in der Mitte …“ (`points.rs`, `CenterRef::SketchCurve`), Ebene/Achse an einer Skizzenlinie (`planes.rs` ~590, `axes.rs` ~338) und Bögen im Pfad (`planes.rs` ~1434). Eine Kurve einer 3D-Skizze außerhalb der Skizzenebene landet dort auf z = 0. Fix: wie bei `resolve_point` `point_xyz` lesen, je ein Test mit z ≠ 0.
+
+### Dateiformat
+- **Platzhalter-Id aus Format 20:** Eine Platzhalter-Id könnte später von einem neuen Punkt belegt werden. Abgemildert, weil `construction_point_before` nur frühere Punkte auflöst.
+
+### Handtest (2026-12-21)
+- Menü, Symbole, alle sechs Punktarten, Fehlermeldungen (windschiefe Kanten, Kante parallel zur Ebene), Bearbeiten und „Ebene durch drei Punkte“ mit Konstruktionspunkt: wie erwartet.
+- **Behoben – Punkt auf Körperecke nicht wählbar:** Die Ecke gewann in der normalen Auswahl und in Punktfeldern. `pick_with` prüft Konstruktionspunkte jetzt vor Ecken und Kanten (Test `point_state::a_point_on_a_body_corner_wins_over_the_corner`). Abweichung möglich: In Fusion noch nicht verglichen, welches von beiden an gleicher Stelle gewinnt.
+- **Behoben – Punktsymbol halb verdeckt:** Der Kreis liegt in der Bildebene; eine schräg gesehene Fläche durch den Punkt lag über den halben Kreis davor. Jetzt entscheidet ein Strahl durch die Punktmitte (`AppState::point_unoccluded`), ob gezeichnet wird; dann mit 10 % Tiefenversatz (`CONSTRUCTION_POINT_DEPTH_BIAS`). Folge: Ein Körper, der nur den Rand des Kreises überdeckt, verdeckt ihn nicht mehr (Test `point_state::the_symbol_of_a_point_on_a_slanted_face_is_not_hidden_by_it`).
+- Noch nicht geprüft: `Pick::Point` gewinnt an gleicher Stelle vor Skizzenkurven.
+
 ## TP 8 – 3D-Auswahl
 
 ### Fenster in Dialogfeldern (Task 6): im Handtest gegen Fusion vergleichen

@@ -1188,8 +1188,8 @@ impl DocTab {
         self.state.profile_pick = None;
     }
 
-    /// Öffnet das Fenster „Bearbeiten“ für das Feature `id`: bei einer Konstruktionsebene das
-    /// Fenster der Ebene mit ihren Werten, sonst [`FeatureDialog`].
+    /// Öffnet das Fenster „Bearbeiten“ für das Feature `id`: bei Konstruktionsebene, -achse und
+    /// -punkt das Fenster „Konstruktionsgeometrie“ mit ihren Werten, sonst [`FeatureDialog`].
     pub fn open_edit(&mut self, id: FeatureId) {
         self.open_edit_in(id, None);
     }
@@ -1223,7 +1223,7 @@ impl DocTab {
             return;
         }
         if let Some(d) = ConstructDialog::edit(&self.state, id) {
-            // Ebenen und Achsen bearbeitet das Fenster „Konstruktionsgeometrie“.
+            // Ebenen, Achsen und Punkte bearbeitet das Fenster „Konstruktionsgeometrie“.
             self.feature_dialog = None;
             self.close_blend_dialog();
             self.state.cancel_pending_pick();

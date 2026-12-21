@@ -673,6 +673,8 @@ pub enum FeatureIcon {
     Plane,
     /// Konstruktionsachse (TP 5c): eine Gerade mit zwei Endpunkten.
     Axis,
+    /// Konstruktionspunkt (TP 7 E2): ein kleiner Kreis mit Mittelpunkt.
+    Point,
     /// Leinwand (Skizzen 9): ein Bild im Rahmen.
     Canvas,
 }
@@ -706,6 +708,7 @@ impl FeatureIcon {
             K::PluginBody(b) => FeatureIcon::Body(crate::plugin_look::recipe_kind(&b.recipe)),
             K::Plane(_) => FeatureIcon::Plane,
             K::Axis(_) => FeatureIcon::Axis,
+            K::Point(_) => FeatureIcon::Point,
             K::Canvas(_) => FeatureIcon::Canvas,
         }
     }
@@ -736,6 +739,7 @@ pub fn paint_feature_icon(painter: &Painter, rect: Rect, icon: FeatureIcon, colo
         FeatureIcon::Chamfer => paint_chamfer_icon(painter, rect, color),
         FeatureIcon::Plane => paint_plane_icon(painter, rect, None, color),
         FeatureIcon::Axis => paint_axis_icon(painter, rect, color),
+        FeatureIcon::Point => paint_point_icon(painter, rect, color),
         FeatureIcon::Canvas => paint_canvas_icon(painter, rect, color),
     }
 }
@@ -777,6 +781,96 @@ fn paint_axis_icon(painter: &Painter, rect: Rect, color: Color32) {
     painter.line_segment([a, b], stroke);
     painter.circle_filled(a, STROKE_WIDTH * 1.2, color);
     painter.circle_filled(b, STROKE_WIDTH * 1.2, color);
+}
+
+/// Symbol eines Konstruktionspunkts: ein kleiner Kreis mit Mittelpunkt (wie sein Symbol in der
+/// Ansicht).
+fn paint_point_icon(painter: &Painter, rect: Rect, color: Color32) {
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.34;
+    painter.circle_stroke(c, r, Stroke::new(STROKE_WIDTH, color));
+    painter.circle_filled(c, STROKE_WIDTH * 1.2, color);
+}
+
+/// Symbol einer Punktmethode im Menü „Konstruieren“: der Konstruktionspunkt (Kreis mit
+/// Mittelpunkt) zusammen mit dem Bezug der Methode (selbst gezeichnet).
+fn paint_point_method_icon(
+    painter: &Painter,
+    rect: Rect,
+    command: crate::point_info::PointCommand,
+    color: Color32,
+) {
+    use crate::point_info::PointCommand as C;
+    let stroke = Stroke::new(STROKE_WIDTH, color);
+    let thin = Stroke::new(1.0, color);
+    let c = rect.center();
+    let r = rect.width().min(rect.height()) * 0.42;
+    let dot = |p: Pos2| painter.circle_filled(p, STROKE_WIDTH * 1.2, color);
+    let ring = |p: Pos2| {
+        painter.circle_stroke(p, r * 0.26, stroke);
+        dot(p);
+    };
+    match command {
+        // Eckpunkt eines Würfels, der Punkt sitzt auf der Ecke.
+        C::AtPoint => {
+            let o = c + vec2(-r * 0.2, r * 0.2);
+            painter.line_segment([o, o + vec2(r * 1.1, 0.0)], thin);
+            painter.line_segment([o, o + vec2(0.0, -r * 1.1)], thin);
+            painter.line_segment([o, o + vec2(-r * 0.7, r * 0.7)], thin);
+            ring(o);
+        }
+        // Zwei sich kreuzende Kanten, der Punkt im Schnitt.
+        C::TwoEdges => {
+            painter.line_segment([c + vec2(-r, r * 0.9), c + vec2(r, -r * 0.9)], thin);
+            painter.line_segment([c + vec2(-r, -r * 0.9), c + vec2(r, r * 0.9)], thin);
+            ring(c);
+        }
+        // Drei Ebenen (zwei Parallelogramme und eine Gerade) um den gemeinsamen Punkt.
+        C::ThreePlanes => {
+            let h = r * 0.5;
+            painter.add(egui::Shape::closed_line(
+                vec![
+                    c + vec2(-r, h),
+                    c + vec2(r * 0.6, h),
+                    c + vec2(r, -h * 0.2),
+                    c + vec2(-r * 0.6, -h * 0.2),
+                ],
+                thin,
+            ));
+            painter.line_segment([c + vec2(0.0, -r), c + vec2(0.0, r)], thin);
+            painter.line_segment([c + vec2(-r, -h * 0.2), c + vec2(r, h)], thin);
+            ring(c);
+        }
+        // Kreis mit Mittelpunkt.
+        C::Center => {
+            painter.circle_stroke(c, r, thin);
+            ring(c);
+        }
+        // Kante, die eine Ebene (Parallelogramm) durchstößt.
+        C::EdgePlane => {
+            painter.add(egui::Shape::closed_line(
+                plane_outline(c + vec2(0.0, r * 0.2), r, 0.0),
+                thin,
+            ));
+            painter.line_segment([c + vec2(-r * 0.6, -r), c + vec2(r * 0.6, r)], thin);
+            ring(c + vec2(0.0, r * 0.2));
+        }
+        // Gebogener Pfad mit dem Punkt darauf.
+        C::AlongPath => {
+            let pts: Vec<Pos2> = (0..=12)
+                .map(|i| {
+                    let t = i as f32 / 12.0;
+                    c + vec2(
+                        -r + 2.0 * r * t,
+                        (t * std::f32::consts::TAU).sin() * r * 0.45,
+                    )
+                })
+                .collect();
+            let p = pts[8];
+            painter.add(egui::Shape::line(pts, thin));
+            ring(p);
+        }
+    }
 }
 
 /// Leinwand: ein Bilderrahmen mit Berg und Sonne (selbst gezeichnet).
@@ -1953,6 +2047,8 @@ pub enum IconSource {
     Plane(crate::plane_dialog::PlaneCommand),
     /// Befehl der Konstruktionsachsen im Menü „Konstruieren“ (TP 5c): das Symbol der Achse.
     Axis,
+    /// Befehl der Konstruktionspunkte im Menü „Konstruieren“ (TP 7 E2): je Methode ein Symbol.
+    PointMethod(crate::point_info::PointCommand),
     /// Eintrag einer Auswahlliste des Fensters „Extrudieren“ (TP 5a, Handtest D4).
     Extrude(ExtrudeIcon),
 }
@@ -2072,6 +2168,7 @@ pub fn paint_source(painter: &Painter, rect: Rect, source: IconSource, color: Co
         IconSource::Dimension(k) => paint_dimension_icon(k)(painter, rect, color),
         IconSource::Plane(cmd) => paint_plane_icon(painter, rect, Some(cmd), color),
         IconSource::Axis => paint_axis_icon(painter, rect, color),
+        IconSource::PointMethod(cmd) => paint_point_method_icon(painter, rect, cmd, color),
         IconSource::Extrude(e) => paint_extrude_icon(painter, rect, e, color),
     }
 }

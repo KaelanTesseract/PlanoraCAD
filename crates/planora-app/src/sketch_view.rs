@@ -1437,6 +1437,100 @@ pub fn construction_axis_strokes(state: &AppState, view: &StrokeView, out: &mut 
     }
 }
 
+/// Halbmesser des Symbols eines Konstruktionspunkts in logischen Punkten (Bildschirmgröße).
+const CONSTRUCTION_POINT_RADIUS: f32 = 6.0;
+/// Strichstärke des Kreises eines Konstruktionspunkts.
+const CONSTRUCTION_POINT_WIDTH: f32 = 1.5;
+/// Strichstärke des Kreises des gewählten Konstruktionspunkts oder des unter dem Zeiger.
+const CONSTRUCTION_POINT_WIDTH_ACTIVE: f32 = 2.5;
+/// Stützstellen des Kreises.
+const CONSTRUCTION_POINT_SEGMENTS: usize = 20;
+/// Tiefenversatz des Symbols (Bruchteil des Abstands, siehe
+/// [`planora_render::STROKE_DEPTH_BIAS`]): Der Kreis liegt in der Bildebene, eine schräg gesehene
+/// Fläche durch den Punkt läge über den halben Kreis davor. 10 % reichen bei 1080 px Höhe bis
+/// etwa 85° zwischen Blick und Flächennormale. Ob der Punkt selbst verdeckt ist, entscheidet
+/// vorher [`AppState::point_unoccluded`].
+const CONSTRUCTION_POINT_DEPTH_BIAS: f32 = 0.1;
+
+/// Konstruktionspunkte (TP 7 E2, [`AppState::point_markers`]) als kleiner Kreis mit Mittelpunkt
+/// in Bildschirmgröße, in der Farbe der Konstruktionsachsen; gewählte (auch im Browser) und die
+/// unter dem Mauszeiger in der Hervorhebungsfarbe und dicker, ebenso die Vorschau des offenen
+/// Fensters ([`crate::plane_dialog::PlanePick::point_preview`]). Ein von einem Körper verdeckter
+/// Punkt zeichnet nichts ([`AppState::point_unoccluded`]); ein sichtbarer ganz, auch auf einer
+/// schräg gesehenen Fläche ([`CONSTRUCTION_POINT_DEPTH_BIAS`]).
+pub fn construction_point_strokes(
+    state: &AppState,
+    view: &StrokeView,
+    out: &mut Vec<StrokeVertex>,
+) {
+    if !view_usable(view) {
+        return;
+    }
+    let col = colors(state.dark);
+    let ppp = view.pixels_per_point;
+    let viewport = view.size_px / ppp;
+    let lifted = StrokeView {
+        depth_bias: CONSTRUCTION_POINT_DEPTH_BIAS,
+        ..*view
+    };
+    // Dazu die Vorschau des offenen Punktfensters, hervorgehoben (noch kein Feature).
+    let preview = state.plane_pick.and_then(|p| p.point_preview);
+    let markers = state
+        .point_markers()
+        .into_iter()
+        .map(|(_, p, lit)| (p, lit))
+        .chain(preview.map(|p| (p, true)));
+    for (p, lit) in markers {
+        if !state.point_unoccluded(p, viewport) {
+            continue;
+        }
+        let (color, width) = if lit {
+            (col.axis_line_active, CONSTRUCTION_POINT_WIDTH_ACTIVE)
+        } else {
+            (col.axis_line, CONSTRUCTION_POINT_WIDTH)
+        };
+        let color = stroke_rgba(color);
+        // Der Kreis liegt in der Bildebene: Versätze in Pixeln werden im Clip-Raum auf den Punkt
+        // gelegt und zurück in die Welt gerechnet, so bleibt er bei jeder Ansicht rund.
+        let Some(world) = pixel_offsets(view, p) else {
+            continue;
+        };
+        let radius = CONSTRUCTION_POINT_RADIUS * ppp;
+        let ring: Vec<DVec3> = (0..=CONSTRUCTION_POINT_SEGMENTS)
+            .map(|k| {
+                let a = std::f32::consts::TAU * k as f32 / CONSTRUCTION_POINT_SEGMENTS as f32;
+                world(Vec2::new(a.cos(), a.sin()) * radius)
+            })
+            .collect();
+        push_stroke(out, &lifted, &ring, width * ppp, color, None);
+        // Mittelpunkt: ein kurzer dicker Strich.
+        let dot = [world(Vec2::new(-0.5, 0.0)), world(Vec2::new(0.5, 0.0))];
+        push_stroke(out, &lifted, &dot, 3.0 * ppp, color, None);
+    }
+}
+
+/// Rechnet Bildschirmversätze in Pixeln (x nach rechts, y nach oben) um den Weltpunkt `p` in
+/// Weltpunkte in derselben Tiefe um; `None` hinter der Kamera.
+fn pixel_offsets(view: &StrokeView, p: DVec3) -> Option<impl Fn(Vec2) -> DVec3 + use<>> {
+    let clip = view.view_proj * glam::Vec3::new(p.x as f32, p.y as f32, p.z as f32).extend(1.0);
+    if clip.w.is_nan() || clip.w <= 1e-6 {
+        return None;
+    }
+    let inv = view.view_proj.inverse();
+    let size = view.size_px;
+    Some(move |d: Vec2| {
+        let c = glam::Vec4::new(
+            clip.x + d.x * 2.0 / size.x * clip.w,
+            clip.y + d.y * 2.0 / size.y * clip.w,
+            clip.z,
+            clip.w,
+        );
+        let w = inv * c;
+        let w = w.truncate() / w.w;
+        DVec3::new(f64::from(w.x), f64::from(w.y), f64::from(w.z))
+    })
+}
+
 /// Ist die Ansicht groß genug zum Zeichnen (wie die 2 Punkte des egui-Overlays)?
 pub(crate) fn view_usable(view: &StrokeView) -> bool {
     let min = 2.0 * view.pixels_per_point;
@@ -3584,10 +3678,10 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
 }
 
 /// Was ein Klick mit „3D-Geometrie einbeziehen“ (Skizzen 10, Spec 5) holt: zuerst Ecke oder Kante
-/// eines Körpers (`picked`), dann eine Kurve einer fertigen Skizze davor, der Ursprung und die
-/// Achsen des Ursprungs (über den Bildschirmabstand), dann Fläche oder Konstruktionsebene, zuletzt
-/// eine eingeblendete Grundebene. Eine Konstruktionsachse trifft nur, wenn der Filter sie zulässt
-/// (Feld „Achse“ des Drehprofils).
+/// eines Körpers oder ein Konstruktionspunkt (`picked`), dann eine Kurve einer fertigen Skizze
+/// davor, der Ursprung und die Achsen des Ursprungs (über den Bildschirmabstand), dann Fläche
+/// oder Konstruktionsebene, zuletzt eine eingeblendete Grundebene. Eine Konstruktionsachse trifft
+/// nur, wenn der Filter sie zulässt (Feld „Achse“ des Drehprofils).
 pub fn include_pick(
     state: &AppState,
     map: &Mapper,
@@ -3603,6 +3697,8 @@ pub fn include_pick(
         Some(Pick::Edge(EdgeRef { body, edge })) => return Some(IncludePick::Edge(body, edge)),
         // Nur das Feld „Achse“ des Drehprofils lässt Konstruktionsachsen treffen.
         Some(Pick::Axis(id)) => return Some(IncludePick::ConstructionAxis(id)),
+        // Ein Konstruktionspunkt (TP 7 E2) geht wie eine Ecke vor Kurven früherer Skizzen.
+        Some(Pick::Point(id)) => return Some(IncludePick::ConstructionPoint(id)),
         _ => {}
     }
     if let Some((sketch, curve)) = sketch_curve_under(state, map, p) {
@@ -3879,6 +3975,7 @@ pub fn project_target(pick: Pick, filter: ProjectFilter) -> Option<ProjectTarget
             _,
             Pick::Plane(_)
             | Pick::Axis(_)
+            | Pick::Point(_)
             | Pick::Vertex { .. }
             | Pick::SketchCurve { .. }
             | Pick::SketchPoint { .. }

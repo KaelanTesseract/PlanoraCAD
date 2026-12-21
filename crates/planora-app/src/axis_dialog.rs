@@ -342,6 +342,7 @@ impl AxisDialog {
             missed: false,
             preview: None,
             axis_preview,
+            point_preview: None,
             grip: None,
             second: None,
         });

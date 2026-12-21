@@ -71,7 +71,7 @@ pub enum ProjectType {
 }
 
 /// Quelle der Projektion: Kurve einer früheren Skizze, Körperkante, Körperecke oder
-/// Konstruktionspunkt (Platzhalter, siehe [`PointRefId`]).
+/// Konstruktionspunkt (loser Verweis, siehe [`PointRefId`]).
 #[derive(Clone, Debug, PartialEq)]
 pub enum CurveSource {
     SketchCurve { sketch: FeatureId, curve: CurveId },
@@ -714,8 +714,11 @@ pub(crate) fn resolve_source(
                 .point;
             Some(Source::Point(p))
         }
-        // Konstruktionspunkte als Features gibt es noch nicht (Platzhalter).
-        CurveSource::ConstructionPoint(_) => None,
+        // Konstruktionspunkt: nur ein Punkt vor der Skizze im Verlauf gilt (loser Verweis wie
+        // bei Quellskizzen); sonst ist der Bezug verloren.
+        CurveSource::ConstructionPoint(id) => Some(Source::Point(
+            crate::points::construction_point_before(view.doc, *id, view.at)?,
+        )),
     }
 }
 

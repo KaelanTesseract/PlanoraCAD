@@ -161,7 +161,7 @@ fn err_text(text: &str) -> String {
 
 #[test]
 fn format_version_is_19() {
-    assert_eq!(FORMAT_VERSION, 38);
+    assert_eq!(FORMAT_VERSION, 39);
 }
 
 #[test]
@@ -371,9 +371,9 @@ fn format_28_is_too_new() {
     let text =
         encode_version(&d.snapshot())
             .unwrap()
-            .replacen("\"format\": 19", "\"format\": 39", 1);
+            .replacen("\"format\": 19", "\"format\": 40", 1);
     let e = decode_version(&text, "x.json").unwrap_err();
-    assert!(matches!(e, ProjectError::TooNew { found: 39, .. }), "{e:?}");
+    assert!(matches!(e, ProjectError::TooNew { found: 40, .. }), "{e:?}");
 }
 
 #[test]

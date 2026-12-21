@@ -558,10 +558,27 @@ fn include_plane_axis_vertex_and_origin() {
     }
 }
 
+/// Ein Konstruktionspunkt als Quelle (TP 7 E2): Ein Punkt vor der Skizze liefert seine Lage;
+/// eine Kennung ohne Punkt (gelöscht, nie vorhanden) ist ein verlorener Bezug mit Warnung, der
+/// Punkt bleibt an seiner letzten Lage.
 #[test]
-fn construction_point_placeholder_is_a_lost_reference() {
+fn construction_point_source_follows_the_point_or_is_lost() {
     let mut d = Document::new();
+    let pt = d
+        .add_feature(
+            "Punkt 1",
+            FeatureKind::Point(planora_feature::points::PointFeature {
+                def: planora_feature::points::PointDef::ThreePlanes([
+                    planora_feature::planes::PlaneBase::Standard(StandardPlane::XY),
+                    planora_feature::planes::PlaneBase::Standard(StandardPlane::YZ),
+                    planora_feature::planes::PlaneBase::Standard(StandardPlane::XZ),
+                ]),
+            }),
+        )
+        .unwrap();
     let mut sk = Sketch::new(Frame::WORLD, "Skizze", tol());
+    let found = include_into(&d, &mut sk, IncludeRef::ConstructionPoint(pt));
+    assert_eq!(found.len(), 1);
     let ids = sk
         .add_included(&Included::Point(DVec3::new(1.0, 2.0, 3.0)))
         .unwrap();
@@ -571,12 +588,20 @@ fn construction_point_placeholder_is_a_lost_reference() {
         piece: 0,
         of: 1,
     };
+    let mut copies = found.clone();
+    copies.push(copy);
     let s = d
-        .add_feature("Skizze", sketch_kind(sk, StandardPlane::XY, vec![copy]))
+        .add_feature("Skizze", sketch_kind(sk, StandardPlane::XY, copies))
         .unwrap();
     ok(&d, s);
+    // Nur die Kennung 77 ist verloren; der echte Punkt liegt im Ursprung.
     assert!(warning(&d, s).contains(&tr!("feature-sketch-projection-lost", count = 1)));
-    let p = d.sketch_of(s).unwrap().point_xyz(ids.points[0]).unwrap();
+    let CopyTarget::Point(own) = found[0].target else {
+        panic!("kein Punkt");
+    };
+    let sk = d.sketch_of(s).unwrap();
+    assert!(close3(sk.point_xyz(own).unwrap(), DVec3::ZERO));
+    let p = sk.point_xyz(ids.points[0]).unwrap();
     assert!(close3(p, DVec3::new(1.0, 2.0, 3.0)));
 }
 

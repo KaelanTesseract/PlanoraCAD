@@ -150,6 +150,7 @@ fn produces_body(kind: &FeatureKind) -> bool {
             FeatureKind::Sketch(_)
                 | FeatureKind::Plane(_)
                 | FeatureKind::Axis(_)
+                | FeatureKind::Point(_)
                 | FeatureKind::Canvas(_)
         ),
     }
@@ -685,6 +686,7 @@ pub(crate) fn body_refs_mut(kind: &mut FeatureKind) -> Vec<&mut BodyRef> {
         | FeatureKind::PluginBody(_)
         | FeatureKind::Plane(_)
         | FeatureKind::Axis(_)
+        | FeatureKind::Point(_)
         | FeatureKind::Canvas(_) => Vec::new(),
     }
 }

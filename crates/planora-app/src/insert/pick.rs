@@ -181,6 +181,7 @@ impl TargetPick {
             missed: false,
             preview: None,
             axis_preview: None,
+            point_preview: None,
             grip: None,
             second: None,
         });
