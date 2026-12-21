@@ -591,7 +591,7 @@ fn fit_camera(state: &mut AppState, rect: Rect, free: Option<Rect>) {
 }
 
 /// Wie [`fit_camera`] für die Kamera `camera` eines Fensters mit dem Rechteck `rect`.
-fn fit_pane_camera(camera: &mut OrbitCamera, rect: Rect, free: Option<Rect>) {
+pub(crate) fn fit_pane_camera(camera: &mut OrbitCamera, rect: Rect, free: Option<Rect>) {
     camera.set_viewport(rect.width(), rect.height());
     match free {
         Some(f) => camera.set_visible(
@@ -1158,17 +1158,11 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     // Umschalttasten nichts), andere Tasten wirken wie in der Ansicht nach der Belegung. Mit der
     // Primärtaste gilt schon ab `CUBE_DRAG_THRESHOLD` als gezogen; das Loslassen löst dann
     // keinen Regionsklick aus.
-    // Je Fenster ein Würfel und ein Home-Knopf. Ein Druck darauf hat das Fenster schon aktiv
-    // gemacht; was sie tun, gilt also dem aktiven Fenster.
-    let mut cube_paint = Vec::with_capacity(rects.len());
-    let mut over_cube = false;
-    for (i, pane_rect) in rects.iter().enumerate() {
-        let cube = cube_rect(frees[i].unwrap_or(*pane_rect));
-        let (hover, dragging, home_hovered) =
-            cube_input(ui, state, &km, i, cube, pane_rect.height());
-        over_cube |= hover.is_some() || home_hovered;
-        cube_paint.push((hover.filter(|_| !dragging), home_hovered));
-    }
+    // Würfel und Home-Knopf stehen nur im aktiven Fenster (wie Fusion).
+    let (cube_hover, cube_dragging, home_hovered) =
+        cube_input(ui, state, &km, active, cube, rect.height());
+    let over_cube = cube_hover.is_some() || home_hovered;
+    let cube_paint = (cube_hover.filter(|_| !cube_dragging), home_hovered);
     // Mausrad-Zoom (Modell und Skizze) auch über Würfel und Home-Knopf.
     if over_view || over_cube {
         let scroll = keymap::mouse::wheel(&km, ui);
@@ -1176,8 +1170,9 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
             state.pan_zoom(|c| c.zoom(scroll));
         }
     }
-    // Navigationsleiste unten mittig im freien Rechteck, auch bei offener Skizze (Spec §5.3).
-    crate::nav_bar::show(ui, state, area_free.unwrap_or(area));
+    // Navigationsleiste unten mittig im freien Rechteck des aktiven Fensters (wie Fusion), auch
+    // bei offener Skizze (Spec §5.3).
+    crate::nav_bar::show(ui, state, free.unwrap_or(rect));
     // Die Kamera kann oben im Bild geändert worden sein (Würfelklick, Drehen, Start): Projektion
     // nachziehen, bevor gewählt und gezeichnet wird. Der Würfelrahmen kann sich im Menü geändert
     // haben („Vorne festlegen“).
@@ -1556,8 +1551,14 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     // dieselben Leinwände (gemeinsame GPU-Puffer).
     let (canvases, canvas_textures) = sync_frame(ui, state);
     for (i, &(scene_slot, sketches_slot)) in slots.iter().enumerate().take(count) {
-        // Würfel-Hover nur, wenn das Fenster schon oben im Bild stand.
-        let (cube_hover, home_hovered) = cube_paint.get(i).copied().unwrap_or((None, false));
+        // Der Würfel steht nur im aktiven Fenster; sein Hover gilt, wenn es noch dasselbe ist.
+        let cube = (i == state.panes().active_index()).then(|| {
+            if i == active {
+                cube_paint
+            } else {
+                (None, false)
+            }
+        });
         paint_pane(
             ui,
             state,
@@ -1567,8 +1568,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                 painter: painter.with_clip_rect(rects[i]),
                 scene_slot,
                 sketches_slot,
-                cube_hover,
-                home_hovered,
+                cube,
                 sketching,
                 canvases: canvases.clone(),
                 canvas_textures: canvas_textures.clone(),
@@ -1676,7 +1676,7 @@ fn pane_widget_id(ui: &egui::Ui, name: &'static str, pane: usize) -> egui::Id {
 }
 
 /// `free` auf das Rechteck `rect` begrenzt; leer oder zu klein zählt als „kein Feld“.
-fn pane_free(rect: Rect, free: Option<Rect>) -> Option<Rect> {
+pub(crate) fn pane_free(rect: Rect, free: Option<Rect>) -> Option<Rect> {
     free.map(|f| f.intersect(rect))
         .filter(|f| f.width() >= 1.0 && f.height() >= 1.0)
 }
@@ -1735,9 +1735,9 @@ struct PaneFrame {
     painter: egui::Painter,
     scene_slot: egui::layers::ShapeIdx,
     sketches_slot: egui::layers::ShapeIdx,
-    /// Zeiger über dem Würfel (nicht während des Ziehens am Würfel).
-    cube_hover: Option<Pos2>,
-    home_hovered: bool,
+    /// Nur im aktiven Fenster: Zeiger über dem Würfel (nicht während des Ziehens am Würfel) und
+    /// ob der Home-Knopf unter dem Zeiger liegt. `None` = kein Würfel.
+    cube: Option<(Option<Pos2>, bool)>,
     sketching: bool,
     /// Leinwände dieses Bildes, für alle Fenster dieselben ([`sync_frame`]).
     canvases: Vec<planora_render::CanvasDraw>,
@@ -1806,8 +1806,7 @@ fn paint_pane(
         painter,
         scene_slot,
         sketches_slot,
-        cube_hover,
-        home_hovered,
+        cube: cube_paint,
         sketching,
         canvases,
         canvas_textures,
@@ -1974,15 +1973,10 @@ fn paint_pane(
 
     // Würfel mit der endgültigen Kamera zeichnen (nach einem Klick schon in der neuen Ansicht).
     // Der Würfel in seiner Ausrichtung (Rahmen „Vorne“ des Dokuments).
-    let cube_cam = cam.in_frame(state.cube_frame());
-    paint_cube(
-        painter,
-        &cube_cam,
-        state.dark,
-        cube,
-        *cube_hover,
-        *home_hovered,
-    );
+    if let Some((hover, home_hovered)) = *cube_paint {
+        let cube_cam = cam.in_frame(state.cube_frame());
+        paint_cube(painter, &cube_cam, state.dark, cube, hover, home_hovered);
+    }
 }
 
 /// Trennlinien (1 px) zwischen den Fenstern `rects` (2×2) und der Rahmen (2 px, Akzentfarbe)
@@ -2030,6 +2024,7 @@ fn layout_panes(
     free: Option<Rect>,
     count: usize,
 ) -> (Vec<Rect>, Vec<Option<Rect>>) {
+    state.panes_mut().free = free;
     let rects = crate::view_panes::pane_rects(area, count);
     let frees: Vec<Option<Rect>> = rects.iter().map(|r| pane_free(*r, free)).collect();
     for (i, (pane, r)) in state

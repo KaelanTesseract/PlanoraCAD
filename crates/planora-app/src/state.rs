@@ -1428,7 +1428,7 @@ impl AppState {
         let (min, max) = self.frame_all_bounds();
         self.panes.split_four(frame, |c| c.frame_bounds(min, max));
         // Eine in der Einzelansicht geöffnete Skizze kehrt beim Beenden dorthin zurück, wo die
-        // Einzelansicht jetzt steht: rechts unten.
+        // Einzelansicht jetzt steht: rechts oben.
         if let Some(saved) = self.saved_camera.as_mut() {
             saved.pane = self.panes.active_index();
             saved.count = self.panes.panes().len();

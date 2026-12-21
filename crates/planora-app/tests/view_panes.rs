@@ -250,11 +250,12 @@ fn split_four_layout() {
     s.split_view_four();
     let panes = s.panes().panes();
     assert_eq!(panes.len(), 4);
-    assert_eq!(s.panes().active_index(), 3);
-    for (i, face) in [ViewFace::Top, ViewFace::Front, ViewFace::Right]
-        .into_iter()
-        .enumerate()
-    {
+    assert_eq!(s.panes().active_index(), 1);
+    for (i, face) in [
+        (0, ViewFace::Top),
+        (2, ViewFace::Front),
+        (3, ViewFace::Right),
+    ] {
         assert_eq!(region(&s, i), Some(CubeRegion::Face(face)), "Fenster {i}");
         assert_eq!(panes[i].mode, CameraMode::Orthographic, "Fenster {i}");
         assert_eq!(
@@ -263,8 +264,8 @@ fn split_four_layout() {
             "Fenster {i}"
         );
     }
-    assert_eq!(panes[3].camera, before, "rechts unten die vorige Kamera");
-    assert_eq!(panes[3].mode, CameraMode::Perspective);
+    assert_eq!(panes[1].camera, before, "rechts oben die vorige Kamera");
+    assert_eq!(panes[1].mode, CameraMode::Perspective);
     assert!(panes.iter().all(|p| p.style == VisualStyle::Wireframe));
     // Die Einzelansicht ist gemerkt (für „Ansichten zurücksetzen“).
     assert_eq!(s.panes().single_view().map(|p| p.camera), Some(before));
@@ -274,10 +275,10 @@ fn split_four_layout() {
 fn join_keeps_active_pane() {
     let (mut s, mut r) = split_model();
     // Klick ins Leere von Fenster 1 macht es aktiv.
-    let at = pane_rect(&s, 1).min + egui::vec2(20.0, 20.0);
+    let at = pane_rect(&s, 2).min + egui::vec2(20.0, 20.0);
     r.click(&mut s, at);
-    assert_eq!(s.panes().active_index(), 1);
-    let cam = pane_cam(&s, 1);
+    assert_eq!(s.panes().active_index(), 2);
+    let cam = pane_cam(&s, 2);
     s.join_views();
     assert_eq!(s.panes().panes().len(), 1);
     assert_eq!(s.panes().active_index(), 0);
@@ -291,18 +292,18 @@ fn join_keeps_active_pane() {
 #[test]
 fn click_in_pane_3_activates_and_selects_there() {
     let (mut s, mut r) = split_model();
-    assert_eq!(s.panes().active_index(), 3);
+    assert_eq!(s.panes().active_index(), 1);
     // Mitte des Quaders im Fenster links unten (Index 2, Rechts).
-    let rect = pane_rect(&s, 2);
+    let rect = pane_rect(&s, 3);
     let at = rect.center();
     r.click(&mut s, at);
-    assert_eq!(s.panes().active_index(), 2);
+    assert_eq!(s.panes().active_index(), 3);
     let (cursor, view) = local(rect, at);
-    let Some(PlaneClick::View(expected)) = s.select_click_at_in(&pane_cam(&s, 2), cursor, view)
+    let Some(PlaneClick::View(expected)) = s.select_click_at_in(&pane_cam(&s, 3), cursor, view)
     else {
         panic!("Fenster 2 sieht den Quader");
     };
-    assert_eq!(expected, face_with_normal(&s, back_axis(&s, 2)));
+    assert_eq!(expected, face_with_normal(&s, back_axis(&s, 3)));
     assert_eq!(s.selection.primary(), Some(expected));
 }
 
@@ -311,11 +312,11 @@ fn hover_in_inactive_pane_uses_its_camera() {
     let (mut s, mut r) = split_model();
     let at = pane_rect(&s, 0).center();
     // Fenster 3 (aktiv) sieht an dieser Stelle nichts: Sie liegt außerhalb seines Rechtecks.
-    let (cursor3, view3) = local(pane_rect(&s, 3), at);
+    let (cursor3, view3) = local(pane_rect(&s, 1), at);
     assert_eq!(s.pick_with(cursor3, view3, PickFilter::SELECT), None);
     r.frame(&mut s, vec![Event::PointerMoved(at)]);
     r.frame(&mut s, vec![]);
-    assert_eq!(s.panes().active_index(), 3, "Hover macht nicht aktiv");
+    assert_eq!(s.panes().active_index(), 1, "Hover macht nicht aktiv");
     assert_eq!(back_axis(&s, 0), DVec3::Z, "Fenster 0 blickt von oben");
     assert_eq!(s.hover, Some(face_with_normal(&s, DVec3::Z)));
 }
@@ -380,9 +381,12 @@ fn cube_menu_per_pane() {
     r.settle(&mut s);
     s.split_view_four();
     r.settle(&mut s);
-    let cube = viewport::cube_rect(pane_rect(&s, 1));
+    // Der Würfel steht nur im aktiven Fenster: erst Fenster 2 aktiv machen.
+    s.activate_pane(2);
+    r.settle(&mut s);
+    let cube = viewport::cube_rect(pane_rect(&s, 2));
     r.click_with(&mut s, cube.center(), PointerButton::Secondary);
-    assert_eq!(s.panes().active_index(), 1, "Rechtsklick macht aktiv");
+    assert_eq!(s.panes().active_index(), 2);
     let entry = texts(&r.frame(&mut s, vec![]))
         .into_iter()
         .find(|(t, _)| *t == tr("camera-perspective"))
@@ -394,9 +398,9 @@ fn cube_menu_per_pane() {
         modes,
         vec![
             CameraMode::Orthographic,
+            CameraMode::PerspectiveOrthoFaces,
             CameraMode::Perspective,
             CameraMode::Orthographic,
-            CameraMode::PerspectiveOrthoFaces,
         ]
     );
 }
@@ -435,25 +439,25 @@ fn grips_only_in_active_pane() {
     s.split_view_four();
     r.settle(&mut s);
     // Fenster 1 weiter heraus, damit der Pfeil über dem Quader ins Bild passt.
-    s.panes_mut().panes_mut()[1]
+    s.panes_mut().panes_mut()[2]
         .camera
         .frame_bounds(glam::Vec3::splat(-30.0), glam::Vec3::splat(40.0));
     let mut f = ExtrudeForm::new_create(&s, sk, None);
     f.publish_grip(&mut s);
     r.settle(&mut s);
     // Griffpunkt im Fenster 1 (Vorne: der Pfeil steht senkrecht im Bild).
-    let rect = pane_rect(&s, 1);
-    s.activate_pane(1);
+    let rect = pane_rect(&s, 2);
+    s.activate_pane(2);
     let from = grip_point(&s, rect, 0).expect("Griff im Fenster 1");
     let to = world_for(&s, rect, 0, from, 12.0).expect("Ziel im Bild");
-    s.activate_pane(3);
+    s.activate_pane(1);
     assert!(
         rect.contains(from) && rect.contains(to),
         "{from:?} {to:?} in {rect:?}"
     );
     // Fenster 3 aktiv: Der Druck macht 1 aktiv, greift aber keinen Griff.
     r.drag(&mut s, from, to, |_| {});
-    assert_eq!(s.panes().active_index(), 1);
+    assert_eq!(s.panes().active_index(), 2);
     assert!(
         !f.take_grip(&mut s),
         "Griff im inaktiven Fenster nicht greifbar"
@@ -473,7 +477,7 @@ fn splitting_is_not_dirty_and_no_undo() {
     assert_eq!(tab.state.panes().panes().len(), 4);
     assert!(!tab.is_dirty(), "Aufteilen: nicht geändert");
     assert_eq!(tab.history().undo_len(), steps, "Aufteilen: kein Schritt");
-    tab.state.activate_pane(1);
+    tab.state.activate_pane(2);
     tab.state.join_views();
     tab.observe_history(false);
     assert_eq!(tab.state.panes().panes().len(), 1);
@@ -518,7 +522,7 @@ fn active_frame_only_with_four_panes() {
     r.frame(&mut s, vec![]);
     assert_eq!(
         frames(&r.frame(&mut s, vec![]), accent),
-        vec![pane_rect(&s, 3)]
+        vec![pane_rect(&s, 1)]
     );
 }
 
@@ -590,18 +594,18 @@ fn scene_callbacks(shapes: &[ClippedShape]) -> usize {
 }
 
 #[test]
-fn sync_pans_and_zooms_all_but_not_orbit() {
+fn sync_couples_the_standard_views_only() {
     let (mut s, mut r) = split_model();
-    s.panes_mut().synchronized = true;
+    assert!(s.panes().synchronized, "Vorgabe an wie in Fusion");
     let c = pane_rect(&s, 3).center();
-    // Schwenken in 3: Alle Ziele wandern um denselben Weltvektor, sonst bleibt alles.
+    // Schwenken in 3: Die Ziele der Standardansichten wandern um denselben Weltvektor, sonst bleibt alles.
     let before: Vec<_> = (0..4).map(|i| pose(&pane_cam(&s, i))).collect();
     s.start_nav_tool(NavTool::Pan);
     r.drag(&mut s, c, c + egui::vec2(40.0, 25.0), |_| {});
     s.end_nav_tool();
     let shift = pane_cam(&s, 3).target - before[3].1;
     assert!(shift.length() > 1.0, "Fenster 3 geschwenkt: {shift:?}");
-    for (i, b) in before.iter().enumerate().take(3) {
+    for (i, b) in [(0, &before[0]), (2, &before[2])] {
         let now = pose(&pane_cam(&s, i));
         assert!(
             (now.1 - b.1 - shift).length() < 1e-3,
@@ -610,7 +614,8 @@ fn sync_pans_and_zooms_all_but_not_orbit() {
         assert_eq!(now.2, b.2, "Fenster {i}: Abstand bleibt");
         assert!(same_rotation(now.0, b.0), "Fenster {i}: Ausrichtung bleibt");
     }
-    // Zoomen in 3 (Rad): gleiches Verhältnis in allen Fenstern.
+    assert_eq!(pose(&pane_cam(&s, 1)), before[1], "Einzelansicht bleibt");
+    // Zoomen in 3 (Rad): gleiches Verhältnis in den Standardansichten.
     let before: Vec<_> = (0..4).map(|i| pose(&pane_cam(&s, i))).collect();
     r.frame(&mut s, vec![Event::PointerMoved(c)]);
     r.frame(&mut s, vec![wheel(120.0)]);
@@ -631,7 +636,7 @@ fn sync_pans_and_zooms_all_but_not_orbit() {
     assert!(still >= 3, "Zoom kommt zur Ruhe");
     let ratio = pane_cam(&s, 3).distance / before[3].2;
     assert!((ratio - 1.0).abs() > 0.01, "Fenster 3 gezoomt: {ratio}");
-    for (i, b) in before.iter().enumerate().take(3) {
+    for (i, b) in [(0, &before[0]), (2, &before[2])] {
         let now = pose(&pane_cam(&s, i));
         assert!(
             (now.2 / b.2 - ratio).abs() < 1e-4,
@@ -640,6 +645,7 @@ fn sync_pans_and_zooms_all_but_not_orbit() {
         );
         assert!(same_rotation(now.0, b.0), "Fenster {i}: Ausrichtung bleibt");
     }
+    assert_eq!(pose(&pane_cam(&s, 1)), before[1], "Einzelansicht bleibt");
     // Drehen in 3 wird nicht übertragen.
     let before: Vec<_> = (0..4).map(|i| pose(&pane_cam(&s, i))).collect();
     s.start_nav_tool(NavTool::Orbit);
@@ -649,12 +655,20 @@ fn sync_pans_and_zooms_all_but_not_orbit() {
         !same_rotation(pane_cam(&s, 3).rotation(), before[3].0),
         "Fenster 3 gedreht"
     );
-    for (i, b) in before.iter().enumerate().take(3) {
+    for (i, b) in [(0, &before[0]), (2, &before[2])] {
         assert_eq!(
             pose(&pane_cam(&s, i)),
             *b,
             "Fenster {i}: Drehen bleibt je Fenster"
         );
+    }
+    // Zoomen in der Einzelansicht lässt die anderen stehen.
+    s.activate_pane(1);
+    let before: Vec<_> = (0..4).map(|i| pose(&pane_cam(&s, i))).collect();
+    s.pan_zoom(|c| c.zoom(50.0));
+    assert_ne!(pose(&pane_cam(&s, 1)), before[1]);
+    for i in [0, 2, 3] {
+        assert_eq!(pose(&pane_cam(&s, i)), before[i], "Fenster {i}");
     }
     // Ohne Haken wirkt Schwenken nur im aktiven Fenster.
     s.panes_mut().synchronized = false;
@@ -663,7 +677,7 @@ fn sync_pans_and_zooms_all_but_not_orbit() {
     r.drag(&mut s, c, c + egui::vec2(-30.0, 10.0), |_| {});
     s.end_nav_tool();
     assert_ne!(pose(&pane_cam(&s, 3)), before[3]);
-    for (i, b) in before.iter().enumerate().take(3) {
+    for (i, b) in [(0, &before[0]), (2, &before[2])] {
         assert_eq!(pose(&pane_cam(&s, i)), *b, "Fenster {i}");
     }
 }
@@ -672,30 +686,31 @@ fn sync_pans_and_zooms_all_but_not_orbit() {
 fn reset_restores_layout_and_fits() {
     let (mut s, mut r) = split_model();
     let single = s.panes().single_view().unwrap().clone();
-    // Alles verstellen: Fenster 0 gedreht und verschoben, 1 gezoomt, 3 auf Oben.
+    // Alles verstellen: Fenster 0 gedreht und verschoben, 2 gezoomt, 1 auf Oben.
     s.activate_pane(0);
     s.camera_mut().orbit(50.0, 30.0);
     s.camera_mut().target += glam::Vec3::splat(500.0);
-    s.activate_pane(1);
-    s.camera_mut().distance *= 7.0;
-    s.activate_pane(3);
-    s.set_view(ViewFace::Top);
     s.activate_pane(2);
+    s.camera_mut().distance *= 7.0;
+    s.activate_pane(1);
+    s.set_view(ViewFace::Top);
+    s.activate_pane(3);
     s.reset_views();
     assert_eq!(s.panes().panes().len(), 4);
-    assert_eq!(s.panes().active_index(), 3, "aktiv wie nach dem Aufteilen");
-    for (i, face) in [ViewFace::Top, ViewFace::Front, ViewFace::Right]
-        .into_iter()
-        .enumerate()
-    {
+    assert_eq!(s.panes().active_index(), 1, "aktiv wie nach dem Aufteilen");
+    for (i, face) in [
+        (0, ViewFace::Top),
+        (2, ViewFace::Front),
+        (3, ViewFace::Right),
+    ] {
         assert_eq!(region(&s, i), Some(CubeRegion::Face(face)), "Fenster {i}");
         assert_eq!(s.panes().panes()[i].mode, CameraMode::Orthographic);
     }
     assert!(same_rotation(
-        pane_cam(&s, 3).rotation(),
+        pane_cam(&s, 1).rotation(),
         single.camera.rotation()
     ));
-    assert_eq!(s.panes().panes()[3].mode, single.mode);
+    assert_eq!(s.panes().panes()[1].mode, single.mode);
     // Alle eingepasst: Einpassen ändert nichts mehr.
     r.settle(&mut s);
     for i in 0..4 {
@@ -732,12 +747,12 @@ fn reset_restores_layout_and_fits() {
 #[test]
 fn sketch_opens_in_active_pane_only() {
     let (mut s, mut r) = split_model();
-    s.activate_pane(1);
+    s.activate_pane(2);
     let before: Vec<_> = (0..4).map(|i| pose(&pane_cam(&s, i))).collect();
     open_xy_sketch(&mut s);
     r.settle(&mut s);
-    assert_eq!(back_axis(&s, 1), DVec3::Z, "Fenster 1 blickt senkrecht");
-    for i in [0, 2, 3] {
+    assert_eq!(back_axis(&s, 2), DVec3::Z, "Fenster 2 blickt senkrecht");
+    for i in [0, 1, 3] {
         assert_eq!(pose(&pane_cam(&s, i)), before[i], "Fenster {i} bleibt");
     }
     // Die anderen Fenster zeigen die Skizze mit, mit ihrer eigenen Kamera: dieselben Striche
@@ -758,20 +773,20 @@ fn sketch_opens_in_active_pane_only() {
     );
     assert_ne!(
         inactive.1,
-        strokes(&s, 1).1,
+        strokes(&s, 2).1,
         "andere Kamera, andere Striche"
     );
     s.activate_pane(0);
     assert_eq!(inactive, strokes(&s, 0), "mit der Kamera von Fenster 0");
-    // Beim Schließen springt nur Fenster 1 zurück, auch wenn ein anderes aktiv ist.
+    // Beim Schließen springt nur Fenster 2 zurück, auch wenn ein anderes aktiv ist.
     let still: Vec<_> = (0..4).map(|i| pose(&pane_cam(&s, i))).collect();
     s.close_sketch();
     r.settle(&mut s);
-    let back = pose(&pane_cam(&s, 1));
-    assert!(same_rotation(back.0, before[1].0), "Fenster 1 zurück");
-    assert!((back.1 - before[1].1).length() < 1e-3);
-    assert!((back.2 - before[1].2).abs() < 1e-3);
-    for i in [0, 2, 3] {
+    let back = pose(&pane_cam(&s, 2));
+    assert!(same_rotation(back.0, before[2].0), "Fenster 2 zurück");
+    assert!((back.1 - before[2].1).length() < 1e-3);
+    assert!((back.2 - before[2].2).abs() < 1e-3);
+    for i in [0, 1, 3] {
         assert_eq!(
             pose(&pane_cam(&s, i)),
             still[i],
@@ -789,14 +804,14 @@ fn slice_uses_each_panes_camera_side() {
     s.document.set_sketch_display(id, d);
     // Fenster 0 blickt von oben, Fenster 1 von unten.
     assert_eq!(back_axis(&s, 0), DVec3::Z);
-    s.activate_pane(1);
+    s.activate_pane(2);
     s.set_view(ViewFace::Bottom);
-    assert_eq!(back_axis(&s, 1), -DVec3::Z);
+    assert_eq!(back_axis(&s, 2), -DVec3::Z);
     let p0 = s
         .active_slice(&pane_cam(&s, 0))
         .expect("Slice in Fenster 0");
     let p1 = s
-        .active_slice(&pane_cam(&s, 1))
+        .active_slice(&pane_cam(&s, 2))
         .expect("Slice in Fenster 1");
     let n = |p: [f32; 4]| glam::Vec3::new(p[0], p[1], p[2]).normalize();
     assert!(
@@ -849,17 +864,18 @@ fn viewport_menu_entries_toggle() {
     let panes = |ws: &Workspace| ws.active_tab().state.panes().panes().len();
     click(&mut ws, &tr("viewports-multiple"));
     assert_eq!(panes(&ws), 4, "Mehrere Ansichten");
+    assert!(ws.active_tab().state.panes().synchronized, "Vorgabe an");
     click(&mut ws, &tr("viewports-sync"));
-    assert!(ws.active_tab().state.panes().synchronized, "Haken an");
+    assert!(!ws.active_tab().state.panes().synchronized, "Haken aus");
     ws.active_tab_mut().state.activate_pane(0);
     click(&mut ws, &tr("viewports-reset"));
     assert_eq!(
         ws.active_tab().state.panes().active_index(),
-        3,
+        1,
         "zurückgesetzt"
     );
     click(&mut ws, &tr("viewports-sync"));
-    assert!(!ws.active_tab().state.panes().synchronized, "Haken aus");
+    assert!(ws.active_tab().state.panes().synchronized, "Haken an");
     click(&mut ws, &tr("viewports-single"));
     assert_eq!(panes(&ws), 1, "Einzelansicht");
 
@@ -886,10 +902,12 @@ fn viewport_menu_entries_toggle() {
     bar(&mut r, &mut s, &tr("viewports-multiple"));
     assert_eq!(s.panes().panes().len(), 4);
     bar(&mut r, &mut s, &tr("viewports-sync"));
-    assert!(s.panes().synchronized);
-    s.activate_pane(1);
+    assert!(!s.panes().synchronized);
+    s.activate_pane(2);
+    // Die Leiste zieht mit ins aktive Fenster.
+    r.settle(&mut s);
     bar(&mut r, &mut s, &tr("viewports-reset"));
-    assert_eq!(s.panes().active_index(), 3);
+    assert_eq!(s.panes().active_index(), 1);
     bar(&mut r, &mut s, &tr("viewports-single"));
     assert_eq!(s.panes().panes().len(), 1);
 }
@@ -912,7 +930,7 @@ fn first_click_in_other_pane_acts_in_sketch() {
     let (se, sk) = s.session_sketch_mut().unwrap();
     se.set_tool(sk, Tool::Point);
     r.settle(&mut s);
-    assert_eq!(s.panes().active_index(), 3);
+    assert_eq!(s.panes().active_index(), 1);
     let at = pane_rect(&s, 0).center() + egui::vec2(30.0, -20.0);
     r.click(&mut s, at);
     assert_eq!(s.panes().active_index(), 0);
@@ -946,14 +964,14 @@ fn drop_lands_in_pane_under_pointer() {
         s.document.body_material(key).map(|m| m.id),
         Some(material.id)
     );
-    assert_eq!(s.panes().active_index(), 3, "Ablegen macht nicht aktiv");
+    assert_eq!(s.panes().active_index(), 1, "Ablegen macht nicht aktiv");
 
     let appearance = planora_material::appearance_library()[0].clone();
     s.appearance_drag = Some(planora_app::appearance_dialog::AppearanceDrag {
         appearance: appearance.clone(),
         faces: false,
     });
-    let at = pane_rect(&s, 1).center();
+    let at = pane_rect(&s, 2).center();
     r.frame(&mut s, vec![Event::PointerMoved(at)]);
     r.frame(&mut s, vec![]);
     assert_eq!(
@@ -1002,7 +1020,7 @@ fn inactive_pane_paints_points_and_dimensions() {
         .unwrap();
     r.settle(&mut s);
     let shapes = r.frame(&mut s, vec![]);
-    assert_eq!(s.panes().active_index(), 3);
+    assert_eq!(s.panes().active_index(), 1);
     let rect0 = pane_rect(&s, 0);
     let map = planora_app::sketch_view::Mapper {
         camera: pane_cam(&s, 0),
@@ -1032,7 +1050,7 @@ fn inactive_pane_paints_points_and_dimensions() {
         .collect();
     assert_eq!(labels.len(), 1, "Maß in Fenster 0: {labels:?}");
     // Dasselbe Maß steht auch im aktiven Fenster (einmal je Fenster).
-    let rect3 = pane_rect(&s, 3);
+    let rect3 = pane_rect(&s, 1);
     assert_eq!(
         texts(&shapes)
             .iter()
@@ -1059,10 +1077,10 @@ fn picks_in_pane_use_its_slice_side() {
     s.document.set_sketch_display(id, d);
     // Fenster 1 blickt von unten (schneidet unten weg,
     // der Quader bleibt), Fenster 0 von oben (schneidet oben weg, der Quader verschwindet).
-    s.activate_pane(1);
+    s.activate_pane(2);
     s.set_view(ViewFace::Bottom);
     s.frame_all();
-    let pv1 = s.panes().panes()[1].view();
+    let pv1 = s.panes().panes()[2].view();
     let pv0 = s.panes().panes()[0].view();
     let mid = |pv: &planora_app::view_panes::PaneView| {
         let (c, v) = local(pv.rect, pv.rect.center());
@@ -1086,7 +1104,7 @@ fn picks_in_pane_use_its_slice_side() {
 }
 
 /// Rücksprung nach Skizzenende, wenn sich die Fensterzahl geändert hat: aus der Einzelansicht
-/// geöffnet und dann geteilt → rechts unten; in Fenster k geöffnet und zusammengelegt → nur,
+/// geöffnet und dann geteilt → rechts oben; in Fenster k geöffnet und zusammengelegt → nur,
 /// wenn k bleibt.
 #[test]
 fn sketch_close_after_pane_count_changed() {
@@ -1101,19 +1119,19 @@ fn sketch_close_after_pane_count_changed() {
     s.split_view_four();
     r.settle(&mut s);
     s.activate_pane(0);
-    let others: Vec<_> = (0..3).map(|i| pose(&pane_cam(&s, i))).collect();
+    let others: Vec<_> = [0, 2, 3].map(|i| (i, pose(&pane_cam(&s, i)))).to_vec();
     s.close_sketch();
-    let back = pose(&pane_cam(&s, 3));
-    assert!(same_rotation(back.0, before.0), "rechts unten zurück");
+    let back = pose(&pane_cam(&s, 1));
+    assert!(same_rotation(back.0, before.0), "rechts oben zurück");
     assert!((back.1 - before.1).length() < 1e-3 && (back.2 - before.2).abs() < 1e-3);
-    for (i, o) in others.iter().enumerate() {
-        assert_eq!(pose(&pane_cam(&s, i)), *o, "Fenster {i} bleibt");
+    for (i, o) in others {
+        assert_eq!(pose(&pane_cam(&s, i)), o, "Fenster {i} bleibt");
     }
 
     // 4 → 1, das Fenster der Skizze bleibt.
     let (mut s, mut r) = split_model();
-    s.activate_pane(2);
-    let before = pose(&pane_cam(&s, 2));
+    s.activate_pane(3);
+    let before = pose(&pane_cam(&s, 3));
     open_xy_sketch(&mut s);
     r.settle(&mut s);
     s.join_views();
@@ -1125,13 +1143,99 @@ fn sketch_close_after_pane_count_changed() {
 
     // 4 → 1, ein anderes Fenster bleibt: kein Rücksprung.
     let (mut s, mut r) = split_model();
-    s.activate_pane(2);
+    s.activate_pane(3);
     open_xy_sketch(&mut s);
     r.settle(&mut s);
-    s.activate_pane(1);
+    s.activate_pane(2);
     s.join_views();
     r.settle(&mut s);
     let kept = pose(s.camera());
     s.close_sketch();
     assert_eq!(pose(s.camera()), kept, "Ansicht bleibt beim Beenden");
+}
+
+/// Oben, Vorne und Rechts zeigen das Modell gleich groß und auf dieselbe Mitte (wie Fusion),
+/// auch bei einem Körper, der in jeder Ansicht anders groß ist.
+#[test]
+fn standard_views_share_scale_and_target() {
+    let mut s = AppState::new();
+    s.document
+        .add_feature(
+            "Quader",
+            FeatureKind::Box {
+                size: DVec3::new(200.0, 30.0, 80.0),
+                origin: DVec3::ZERO,
+            },
+        )
+        .unwrap();
+    s.refresh();
+    let mut r = Rig::new();
+    r.settle(&mut s);
+    s.split_view_four();
+    let check = |s: &AppState| {
+        let first = pane_cam(s, 0);
+        for i in [2, 3] {
+            let cam = pane_cam(s, i);
+            assert!((cam.distance - first.distance).abs() < 1e-3, "Fenster {i}");
+            assert!((cam.target - first.target).length() < 1e-3, "Fenster {i}");
+        }
+    };
+    check(&s);
+    r.settle(&mut s);
+    s.reset_views();
+    check(&s);
+}
+
+/// Schon beim ersten Aufteilen zählt nur das freie Rechteck: Nichts liegt unter dem Baum.
+#[test]
+fn first_split_fits_beside_the_panels() {
+    let (mut s, mut r) = split_model();
+    let area = pane_rect(&s, 0).union(pane_rect(&s, 3));
+    s.join_views();
+    r.settle(&mut s);
+    // Links verdeckt ein Feld 300 Punkte.
+    let free = Rect::from_min_max(pos2(area.min.x + 300.0, area.min.y), area.max);
+    s.panes_mut().free = Some(free);
+    s.split_view_four();
+    for i in [0, 2, 3] {
+        let (rect, cam) = (pane_rect(&s, i), pane_cam(&s, i));
+        let seen = rect.intersect(free);
+        for k in 0..8 {
+            let p = glam::Vec3::new(
+                (k & 1) as f32 * 100.0,
+                (k >> 1 & 1) as f32 * 100.0,
+                (k >> 2) as f32 * 100.0,
+            );
+            let v = cam
+                .project(p, Vec2::new(rect.width(), rect.height()))
+                .unwrap();
+            let at = rect.min + egui::vec2(v.x, v.y);
+            assert!(
+                seen.contains(at),
+                "Fenster {i}: Ecke {p} bei {at:?} in {seen:?}"
+            );
+        }
+    }
+}
+
+/// Würfel und Navigationsleiste stehen nur im aktiven Fenster (wie Fusion).
+#[test]
+fn cube_and_bar_follow_the_active_pane() {
+    let (mut s, mut r) = split_model();
+    for i in [1, 0, 3, 2] {
+        s.activate_pane(i);
+        r.settle(&mut s);
+        let bar =
+            planora_app::nav_bar::button_rect(&r.ctx, planora_app::nav_bar::NavButton::Viewports)
+                .expect("Leiste");
+        assert!(pane_rect(&s, i).contains_rect(bar), "Leiste in Fenster {i}");
+    }
+    // Ein Klick auf die Stelle des Würfels in einem anderen Fenster dreht nichts.
+    let before: Vec<_> = (0..4).map(|i| pose(&pane_cam(&s, i))).collect();
+    let cube = viewport::cube_rect(pane_rect(&s, 1));
+    r.click(&mut s, cube.center());
+    assert_eq!(s.panes().active_index(), 1);
+    for (i, b) in before.iter().enumerate() {
+        assert_eq!(pose(&pane_cam(&s, i)), *b, "Fenster {i}");
+    }
 }
