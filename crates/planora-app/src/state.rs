@@ -1385,6 +1385,48 @@ impl AppState {
         !self.panes.active().style.faces_colored()
     }
 
+    /// Teilt die Ansicht in vier Fenster (Spec §5.8, [`ViewPanes::split_four`]); die Fenster
+    /// Oben, Vorne und Rechts passen alles ein. Ansichtszustand: weder geändert noch im
+    /// Rückgängig-Verlauf.
+    pub fn split_view_four(&mut self) {
+        let frame = self.cube_frame();
+        let (min, max) = self.frame_all_bounds();
+        self.panes.split_four(frame, |c| c.frame_bounds(min, max));
+    }
+
+    /// Zurück zur Einzelansicht; das aktive Fenster bleibt ([`ViewPanes::join`]).
+    /// Ansichtszustand.
+    pub fn join_views(&mut self) {
+        let was_wireframe = self.active_wireframe();
+        self.panes.join();
+        if was_wireframe != self.active_wireframe() {
+            self.rebuild_scene();
+        }
+    }
+
+    /// „Mehrere Ansichten“ ein oder aus: eine Ansicht wird zu vieren, vier werden zu einer.
+    pub fn toggle_view_panes(&mut self) {
+        if self.panes.panes().len() > 1 {
+            self.join_views();
+        } else {
+            self.split_view_four();
+        }
+    }
+
+    /// Macht das Fenster `i` aktiv. Die geteilte Szene färbt Hover und Auswahl im Drahtgitter an
+    /// den Flächenkanten nach dem Stil des aktiven Fensters: Wechselt damit Drahtgitter oder
+    /// nicht, wird sie neu gebaut.
+    pub fn activate_pane(&mut self, i: usize) {
+        if i == self.panes.active_index() {
+            return;
+        }
+        let was_wireframe = self.active_wireframe();
+        self.panes.set_active(i);
+        if was_wireframe != self.active_wireframe() {
+            self.rebuild_scene();
+        }
+    }
+
     /// „Start“ im aktiven Fenster: die Startansicht des Dokuments (Ziel, Abstand, Ausrichtung,
     /// Kameraart; bei „Einpassen“ danach alles eingepasst), ohne sie die Werkseinstellung
     /// (Isometrisch im Würfelrahmen, alles eingepasst). Ansichtszustand, kein Rückgängig-Schritt.
@@ -3762,17 +3804,22 @@ impl AppState {
 
     /// Richtet die Kamera auf alle Körper aus (ohne Körper: Standardansicht auf den Ursprung).
     pub fn frame_all(&mut self) {
+        let (min, max) = self.frame_all_bounds();
+        self.camera_mut().frame_bounds(min, max);
+    }
+
+    /// Der Quader, den [`Self::frame_all`] einpasst: alle Körper, ohne Körper ein Würfel um den
+    /// Ursprung.
+    fn frame_all_bounds(&self) -> (Vec3, Vec3) {
         let mut iter = self.bodies.iter().map(|b| b.bounds);
         let Some(first) = iter.next() else {
-            self.camera_mut()
-                .frame_bounds(Vec3::splat(-25.0), Vec3::splat(25.0));
-            return;
+            return (Vec3::splat(-25.0), Vec3::splat(25.0));
         };
         let (min, max) = iter.fold(first, |(lo, hi), (a, b)| (lo.min(a), hi.max(b)));
-        self.camera_mut().frame_bounds(
+        (
             Vec3::new(min.x as f32, min.y as f32, min.z as f32),
             Vec3::new(max.x as f32, max.y as f32, max.z as f32),
-        );
+        )
     }
 
     pub fn set_hover(&mut self, hover: Option<Pick>) {
@@ -4302,12 +4349,24 @@ impl AppState {
         cursor: Vec2,
         viewport: Vec2,
     ) -> Option<crate::plane_dialog::PlaneClick> {
+        self.select_click_at_in(self.camera(), cursor, viewport)
+    }
+
+    /// Wie [`Self::select_click_at`] mit der Kamera `cam` eines Ansichtsfensters statt der
+    /// aktiven (Hover im Fenster unter dem Zeiger).
+    pub fn select_click_at_in(
+        &self,
+        cam: &OrbitCamera,
+        cursor: Vec2,
+        viewport: Vec2,
+    ) -> Option<crate::plane_dialog::PlaneClick> {
         use crate::plane_dialog::PlaneClick;
         if self.edge_picking {
-            return self.view_click_at(cursor, viewport);
+            let filter = PickFilter::GEOMETRY;
+            return self.plane_click_at_in(cam, cursor, viewport, filter);
         }
         let filter = self.tools.filter;
-        match self.plane_click_at(cursor, viewport, filter.to_pick_filter())? {
+        match self.plane_click_at_in(cam, cursor, viewport, filter.to_pick_filter())? {
             // Netzkörper nur unter ihrem eigenen Filter (wie beim Fenster).
             PlaneClick::View(p)
                 if !filter.mesh_bodies && pick_body(p).is_some_and(|b| self.is_mesh(b)) =>
@@ -4343,18 +4402,29 @@ impl AppState {
         viewport: Vec2,
         filter: PickFilter,
     ) -> Option<crate::plane_dialog::PlaneClick> {
+        self.plane_click_at_in(self.camera(), cursor, viewport, filter)
+    }
+
+    /// Wie [`Self::plane_click_at`] mit der Kamera `cam` eines Ansichtsfensters.
+    pub fn plane_click_at_in(
+        &self,
+        cam: &OrbitCamera,
+        cursor: Vec2,
+        viewport: Vec2,
+        filter: PickFilter,
+    ) -> Option<crate::plane_dialog::PlaneClick> {
         use crate::plane_dialog::PlaneClick;
         if viewport.x < 1.0 || viewport.y < 1.0 {
             return None;
         }
-        let hit = self.pick_with(cursor, viewport, filter);
+        let hit = self.pick_with_in(cam, cursor, viewport, filter);
         // Eine nur für den Wahlmodus eingeblendete Grundebene (im Baum ausgeblendet) steht hinter
         // jedem anderen Treffer zurück, auch hinter einer sichtbaren Grundebene: Sie geht durch
         // das Modell und soll nichts dahinter verdecken. Sie zählt nur ohne anderen Treffer.
         let shown = filter
             .planes
             .then(|| {
-                self.nearest_origin_hit_where(self.camera(), cursor, viewport, |p| {
+                self.nearest_origin_hit_where(cam, cursor, viewport, |p| {
                     self.is_origin_plane_shown(p)
                 })
             })
@@ -4364,19 +4434,17 @@ impl AppState {
                 return hit.map(PlaneClick::View);
             }
             return self
-                .nearest_origin_hit_where(self.camera(), cursor, viewport, |p| {
-                    !self.is_origin_plane_shown(p)
-                })
+                .nearest_origin_hit_where(cam, cursor, viewport, |p| !self.is_origin_plane_shown(p))
                 .map(|(p, _)| PlaneClick::Standard(p));
         };
         // Abstand des anderen Treffers; Ecken und Kanten liegen vorn.
         let front = match hit {
             None => None,
             Some(Pick::Face(_)) => self
-                .nearest_face_hit(self.camera(), cursor, viewport)
+                .nearest_face_hit(cam, cursor, viewport)
                 .map(|(_, f)| f.distance as f64),
             Some(Pick::Plane(_)) => self
-                .nearest_plane_hit(self.camera(), cursor, viewport)
+                .nearest_plane_hit(cam, cursor, viewport)
                 .map(|(_, d)| d),
             Some(_) => Some(f64::NEG_INFINITY),
         };
@@ -4834,12 +4902,17 @@ impl AppState {
     /// virtuelle Auge kann dort hinter der Ebene liegen, obwohl die Kamera auf ihre Vorderseite
     /// blickt).
     pub fn active_slice(&self) -> Option<[f32; 4]> {
+        self.slice_for(self.camera())
+    }
+
+    /// Wie [`Self::active_slice`] für die Kamera `cam` eines Ansichtsfensters: Slice gilt je
+    /// Fenster für dessen Kameraseite (Spec §5.8).
+    pub fn slice_for(&self, cam: &OrbitCamera) -> Option<[f32; 4]> {
         let id = self.open_sketch_id()?;
         if !self.document.sketch_display(id).slice {
             return None;
         }
         let frame = *self.sketch_draft.as_ref()?.sketch.frame();
-        let cam = self.camera();
         let camera_side = match cam.projection {
             planora_render::Projection::Perspective => cam.eye().as_dvec3(),
             planora_render::Projection::Orthographic => frame.origin + cam.back().as_dvec3(),

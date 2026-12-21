@@ -69,6 +69,9 @@ pub struct DragSelect {
     pub target: Option<FieldKind>,
     /// Profilfeld: Vorschau bzw. beim Malen die gesammelten Profile.
     pub profiles: Vec<usize>,
+    /// Das Ansichtsfenster, in dem das Ziehen begann (Spec §5.8): Rahmen und Treffer bleiben
+    /// dort, gerechnet mit dessen Kamera.
+    pub pane: usize,
 }
 
 impl DragSelect {
@@ -112,26 +115,29 @@ impl AppState {
         viewport: Vec2,
         region: &Region,
     ) -> (Vec<Pick>, Vec<usize>) {
+        let cam = self.drag_camera();
         match target {
             None => (
-                window_select::find(self, self.camera(), viewport, region, &self.tools.filter),
+                window_select::find(self, cam, viewport, region, &self.tools.filter),
                 Vec::new(),
             ),
             Some(FieldKind::Profiles(sk)) => (
                 Vec::new(),
-                window_select::find_profiles(self, self.camera(), viewport, region, sk),
+                window_select::find_profiles(self, cam, viewport, region, sk),
             ),
             Some(kind) => (
-                window_select::find(
-                    self,
-                    self.camera(),
-                    viewport,
-                    region,
-                    &self.field_filter(kind),
-                ),
+                window_select::find(self, cam, viewport, region, &self.field_filter(kind)),
                 Vec::new(),
             ),
         }
+    }
+
+    /// Kamera des Fensters, in dem die laufende Ziehauswahl begann; ohne Ziehen die aktive.
+    fn drag_camera(&self) -> &planora_render::OrbitCamera {
+        self.drag_select
+            .as_ref()
+            .and_then(|d| self.panes().panes().get(d.pane))
+            .map_or(self.camera(), |p| &p.camera)
     }
 
     /// Hervorhebung der Profilwahl während des Ziehens (`hover` der Profilwahl).
@@ -174,6 +180,7 @@ impl AppState {
             cancelled: false,
             target,
             profiles: Vec::new(),
+            pane: self.panes().active_index(),
         });
         if tool == SelectTool::Paint {
             self.paint_sample(start, viewport);
@@ -459,7 +466,8 @@ pub fn input(
         if esc || right {
             state.cancel_drag_select();
         } else if let Some(p) = latest {
-            state.drag_select_to(local(p), viewport);
+            // Der Rahmen bleibt im Fenster, in dem er begann (Spec §5.8).
+            state.drag_select_to(local(p.clamp(rect.min, rect.max)), viewport);
         }
         ui.ctx().request_repaint();
         return true;

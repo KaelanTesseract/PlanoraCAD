@@ -77,6 +77,7 @@ action-view-pan-tool = Schwenken
 action-view-zoom-tool = Zoom
 action-view-window-zoom = Fenster-Zoom
 action-view-look-at = Blick auf (3D)
+action-view-multi-toggle = Mehrere Ansichten
 action-sketch-fit = Einpassen (Skizze)
 action-extrude-sketch = Extrudieren
 action-revolve-sketch = Drehen

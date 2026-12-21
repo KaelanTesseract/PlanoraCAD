@@ -1,11 +1,32 @@
-//! Fensterliste der 3D-Ansicht (TP 8 E2). Jedes Fenster hat seine eigene Kamera; vorerst gibt
-//! es genau eines, die Liste wächst mit den Mehrfenster-Ansichten.
+//! Fensterliste der 3D-Ansicht (TP 8 E2). Jedes Fenster hat seine eigene Kamera; es gibt eines
+//! oder vier (2×2, Spec §5.8).
 
 use crate::viewport::REGION_TOLERANCE_DEG;
 use glam::Quat;
 use planora_feature::{CameraMode, ViewCam};
 use planora_math::{DQuat, DVec3, Frame};
-use planora_render::{CubeRegion, OrbitCamera, Projection, VisualStyle, current_region};
+use planora_render::{CubeRegion, OrbitCamera, Projection, ViewFace, VisualStyle, current_region};
+
+/// Rechtecke von `count` Fenstern in der Ansichtsfläche `area`: eines füllt sie ganz, vier
+/// teilen sie 2×2 gleich groß (links oben, rechts oben, links unten, rechts unten) mit 1 px
+/// Trennlinie dazwischen. Andere Anzahlen zählen wie eines.
+pub fn pane_rects(area: egui::Rect, count: usize) -> Vec<egui::Rect> {
+    if count != 4 {
+        return vec![area];
+    }
+    // Linke Spalte bzw. obere Zeile bis zur Mitte (abgerundet), dann 1 px Trenner.
+    let lx = area.min.x + ((area.width() - 1.0) / 2.0).floor();
+    let ty = area.min.y + ((area.height() - 1.0) / 2.0).floor();
+    let xs = [(area.min.x, lx), (lx + 1.0, area.max.x)];
+    let ys = [(area.min.y, ty), (ty + 1.0, area.max.y)];
+    ys.iter()
+        .flat_map(|&(y0, y1)| {
+            xs.iter().map(move |&(x0, x1)| {
+                egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1))
+            })
+        })
+        .collect()
+}
 
 /// Gespeicherter Zustand eines Ansichtsfensters.
 #[derive(Clone, Debug)]
@@ -112,7 +133,11 @@ impl ViewPane {
 #[derive(Clone, Debug)]
 pub struct ViewPanes {
     panes: Vec<ViewPane>,
+    /// Immer `< panes.len()`.
     active: usize,
+    /// Die Einzelansicht vor dem Aufteilen (für „Ansichten zurücksetzen“); `None` mit einem
+    /// Fenster.
+    single: Option<ViewPane>,
 }
 
 impl ViewPanes {
@@ -127,6 +152,79 @@ impl ViewPanes {
                 pivot: None,
             }],
             active: 0,
+            single: None,
+        }
+    }
+
+    /// Teilt die Einzelansicht in vier Fenster (Spec §5.8): links oben Oben, rechts oben Vorne,
+    /// links unten Rechts, je orthografisch mit Ziel und Abstand der Einzelansicht, danach `fit`;
+    /// rechts unten Kamera und Kameraart der Einzelansicht. Alle mit deren Stil; aktiv ist das
+    /// Fenster rechts unten. Die Blickrichtungen gelten im Würfelrahmen `frame`
+    /// ([`frame_quat`]). Die Einzelansicht wird gemerkt ([`Self::single_view`]). Mit schon vier
+    /// Fenstern nichts.
+    pub fn split_four(&mut self, frame: Quat, mut fit: impl FnMut(&mut OrbitCamera)) {
+        if self.panes.len() != 1 {
+            return;
+        }
+        let single = self.panes[0].clone();
+        // Größe eines Viertels aus dem letzten Bild, damit `fit` mit dem richtigen
+        // Seitenverhältnis rechnet; das freie Rechteck setzt das nächste Bild.
+        let quarter = single
+            .rect
+            .is_positive()
+            .then(|| pane_rects(single.rect, 4)[0]);
+        let mut panes: Vec<ViewPane> = [ViewFace::Top, ViewFace::Front, ViewFace::Right]
+            .into_iter()
+            .map(|face| {
+                let mut camera = single.camera;
+                camera.set_view_framed(face, frame);
+                camera.projection = Projection::Orthographic;
+                if let Some(q) = quarter {
+                    camera.clear_visible();
+                    camera.set_viewport(q.width(), q.height());
+                }
+                fit(&mut camera);
+                ViewPane {
+                    camera,
+                    rect: egui::Rect::NOTHING,
+                    mode: CameraMode::Orthographic,
+                    style: single.style,
+                    pivot: None,
+                }
+            })
+            .collect();
+        panes.push(single.clone());
+        self.panes = panes;
+        self.active = 3;
+        self.single = Some(single);
+    }
+
+    /// Zurück zur Einzelansicht: nur das aktive Fenster bleibt.
+    pub fn join(&mut self) {
+        if self.panes.len() == 1 {
+            return;
+        }
+        let keep = self.panes.swap_remove(self.active);
+        self.panes = vec![keep];
+        self.active = 0;
+        self.single = None;
+    }
+
+    /// Die Einzelansicht vor dem Aufteilen; `None` mit einem Fenster.
+    pub fn single_view(&self) -> Option<&ViewPane> {
+        self.single.as_ref()
+    }
+
+    /// Das Fenster, dessen Rechteck (aus dem letzten Bild) `p` enthält; auf einer Trennlinie
+    /// keines.
+    pub fn pane_at(&self, p: egui::Pos2) -> Option<usize> {
+        self.panes.iter().position(|v| v.rect.contains(p))
+    }
+
+    /// Macht das Fenster `i` aktiv; ein Index außerhalb der Liste ändert nichts.
+    pub fn set_active(&mut self, i: usize) {
+        if i < self.panes.len() {
+            self.active = i;
         }
     }
 

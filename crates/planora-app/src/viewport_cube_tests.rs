@@ -787,3 +787,56 @@ fn label_font_is_cached_per_scale() {
     assert_eq!(doubled, fresh, "wie frisch gerechnet");
     assert_eq!(doubled.key.0, 2.0_f32.to_bits());
 }
+
+/// Overlays eines Fensters rechnen mit der Kamera seiner [`PaneView`], nicht mit der aktiven
+/// (Spec §5.8: Messoverlay, Vorschau und Auswahl in allen Fenstern).
+mod pane_overlay {
+    use crate::state::AppState;
+    use crate::view_panes::PaneView;
+    use egui::{Pos2, Rect, Stroke, epaint::Shape, pos2};
+    use planora_math::DVec3;
+    use planora_render::{OrbitCamera, ViewFace};
+
+    fn points(shapes: &[Shape]) -> Vec<Pos2> {
+        shapes
+            .iter()
+            .flat_map(|s| match s {
+                Shape::Path(p) => p.points.clone(),
+                _ => Vec::new(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn outline_uses_the_pane_camera_not_the_active_one() {
+        let mut s = AppState::new();
+        s.create_box(DVec3::splat(100.0)).unwrap();
+        // Aktiv: schräg von weit weg; das Fenster: von oben, eingepasst.
+        *s.camera_mut() = OrbitCamera::from_yaw_pitch(glam::Vec3::ZERO, 5000.0, 0.7, 0.4);
+        let rect = Rect::from_min_max(pos2(600.0, 400.0), pos2(1000.0, 700.0));
+        let mut top = *s.camera();
+        top.set_view(ViewFace::Top);
+        top.set_viewport(rect.width(), rect.height());
+        let b = &s.bodies[0].bounds;
+        top.frame_bounds(b.0.as_vec3(), b.1.as_vec3());
+        let stroke = Stroke::new(1.0, crate::theme::accent(s.dark));
+        let pane = PaneView { camera: top, rect };
+        let active = PaneView {
+            camera: *s.camera(),
+            rect,
+        };
+        let in_pane = points(&crate::material_dialog::body_outline(&s, &pane, 0, stroke));
+        let with_active = points(&crate::material_dialog::body_outline(
+            &s, &active, 0, stroke,
+        ));
+        assert!(!in_pane.is_empty());
+        assert!(
+            in_pane.iter().all(|p| rect.expand(1.0).contains(*p)),
+            "eingepasst im Fenster"
+        );
+        assert_ne!(
+            in_pane, with_active,
+            "nicht mit der aktiven Kamera gerechnet"
+        );
+    }
+}

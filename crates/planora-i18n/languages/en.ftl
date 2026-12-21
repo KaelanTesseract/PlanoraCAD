@@ -77,6 +77,7 @@ action-view-pan-tool = Pan
 action-view-zoom-tool = Zoom
 action-view-window-zoom = Zoom Window
 action-view-look-at = Look At (3D)
+action-view-multi-toggle = Multiple Views
 action-sketch-fit = Fit (sketch)
 action-extrude-sketch = Extrude
 action-revolve-sketch = Revolve

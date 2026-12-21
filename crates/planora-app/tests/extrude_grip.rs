@@ -929,6 +929,7 @@ fn drag_preview_on_a_replaced_body_stays_visible() {
         cancelled: false,
         target: None,
         profiles: Vec::new(),
+        pane: 0,
     });
     s.rebuild_scene();
     assert!(drawn(&s), "die Vorschau bleibt stehen");

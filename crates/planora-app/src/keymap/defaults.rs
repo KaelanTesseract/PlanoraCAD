@@ -109,6 +109,8 @@ action_table! {
     StyleWireframeHidden, "ansicht.stil_drahtgitter_verdeckt", "style-wireframe-hidden", All, [];
     StyleWireframeVisible, "ansicht.stil_drahtgitter_sichtbar", "style-wireframe-visible", All,
         [];
+    /// „Mehrere Ansichten“ ein und aus (2×2, Spec §5.8); ohne Vorgabe, belegbar.
+    ViewMultiToggle, "ansicht.mehrere_fenster", "action-view-multi-toggle", All, [];
     /// Wie „Erzeugen → Skizze extrudieren …“; über die Taste nur mit einer gewählten Skizze,
     /// die ein geschlossenes Profil hat.
     ExtrudeSketch, "modell.extrudieren", "action-extrude-sketch", Model, [key(Key::E)];
@@ -622,6 +624,7 @@ impl Action {
             Action::StyleWireframe => ViewCommand::Style(VisualStyle::Wireframe),
             Action::StyleWireframeHidden => ViewCommand::Style(VisualStyle::WireframeHiddenEdges),
             Action::StyleWireframeVisible => ViewCommand::Style(VisualStyle::WireframeVisibleEdges),
+            Action::ViewMultiToggle => ViewCommand::MultiToggle,
             _ => return None,
         })
     }
@@ -654,6 +657,8 @@ pub enum ViewCommand {
     Orbit(crate::nav_tool::OrbitKind),
     /// Schwenk-, Zoom-, Fenster-Zoom- oder Blick-auf-Werkzeug starten.
     Tool(crate::nav_tool::NavTool),
+    /// Eine oder vier Ansichten ([`crate::state::AppState::toggle_view_panes`]).
+    MultiToggle,
 }
 
 impl ViewCommand {
@@ -669,6 +674,7 @@ impl ViewCommand {
                 state.start_nav_tool(crate::nav_tool::NavTool::Orbit);
             }
             ViewCommand::Tool(tool) => state.start_nav_tool(tool),
+            ViewCommand::MultiToggle => state.toggle_view_panes(),
         }
     }
 
