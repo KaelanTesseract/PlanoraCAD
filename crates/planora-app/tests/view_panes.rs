@@ -746,11 +746,21 @@ fn sketch_opens_in_active_pane_only() {
         let pv = s.panes().panes()[i].view();
         let view = viewport::stroke_view(&pv.camera, pv.rect, 1.0);
         let mut out = Vec::new();
-        planora_app::sketch_view::open_sketch_strokes(s, &pv, &view, &mut out);
-        format!("{out:?}")
+        planora_app::sketch_view::open_sketch_strokes(s, &pv.camera, &view, &mut out);
+        (out.len(), format!("{out:?}"))
     };
     let inactive = strokes(&s, 0);
-    assert!(inactive.len() > 2, "Fenster 0 zeigt die Skizze");
+    // Das Skizzenraster allein hat viele Linien zu je mehreren Ecken.
+    assert!(
+        inactive.0 >= 24,
+        "Fenster 0 zeigt die Skizze: {} Ecken",
+        inactive.0
+    );
+    assert_ne!(
+        inactive.1,
+        strokes(&s, 1).1,
+        "andere Kamera, andere Striche"
+    );
     s.activate_pane(0);
     assert_eq!(inactive, strokes(&s, 0), "mit der Kamera von Fenster 0");
     // Beim Schließen springt nur Fenster 1 zurück, auch wenn ein anderes aktiv ist.
@@ -977,4 +987,151 @@ fn switching_pane_count_draws_the_same_frame() {
     let shapes = r.frame(&mut s, vec![press(at, false)]);
     assert_eq!(s.panes().panes().len(), 4);
     assert_eq!(scene_callbacks(&shapes), 4, "im selben Bild vier Fenster");
+}
+
+/// Inaktive Fenster zeigen die offene Skizze ganz (Spec §5.8): Punkte an ihrer Lage in diesem
+/// Fenster und den Wert eines Maßes, gemalt beim Zeichnen des Fensters, ohne Griffe und Felder.
+#[test]
+fn inactive_pane_paints_points_and_dimensions() {
+    let (mut s, mut r) = split_model();
+    open_xy_sketch(&mut s);
+    let (_, sk) = s.session_sketch_mut().unwrap();
+    let a = sk.add_point(10.0, 20.0).unwrap();
+    let b = sk.add_point(47.0, 20.0).unwrap();
+    sk.add_constraint(planora_sketch::ConstraintKind::Distance(a, b, 37.0))
+        .unwrap();
+    r.settle(&mut s);
+    let shapes = r.frame(&mut s, vec![]);
+    assert_eq!(s.panes().active_index(), 3);
+    let rect0 = pane_rect(&s, 0);
+    let map = planora_app::sketch_view::Mapper {
+        camera: pane_cam(&s, 0),
+        frame: *s.session_sketch().unwrap().frame(),
+        rect: rect0,
+    };
+    fn circles(s: &Shape, out: &mut Vec<Pos2>) {
+        match s {
+            Shape::Vec(v) => v.iter().for_each(|x| circles(x, out)),
+            Shape::Circle(c) => out.push(c.center),
+            _ => {}
+        }
+    }
+    let mut centers = Vec::new();
+    shapes.iter().for_each(|c| circles(&c.shape, &mut centers));
+    for (x, y) in [(10.0, 20.0), (47.0, 20.0)] {
+        let at = map.to_screen3(DVec3::new(x, y, 0.0)).expect("im Bild");
+        assert!(rect0.contains(at));
+        assert!(
+            centers.iter().any(|c| c.distance(at) < 0.5),
+            "Punkt ({x}, {y}) in Fenster 0 bei {at:?}"
+        );
+    }
+    let labels: Vec<_> = texts(&shapes)
+        .into_iter()
+        .filter(|(t, r)| t.contains("37") && rect0.contains(r.center()))
+        .collect();
+    assert_eq!(labels.len(), 1, "Maß in Fenster 0: {labels:?}");
+    // Dasselbe Maß steht auch im aktiven Fenster (einmal je Fenster).
+    let rect3 = pane_rect(&s, 3);
+    assert_eq!(
+        texts(&shapes)
+            .iter()
+            .filter(|(t, r)| t.contains("37") && rect3.contains(r.center()))
+            .count(),
+        1
+    );
+}
+
+/// Picks mit der Kamera eines Fensters schneiden mit dessen Slice-Seite, nicht mit der des
+/// aktiven Fensters.
+#[test]
+fn picks_in_pane_use_its_slice_side() {
+    // Ein Quader ganz über der Skizzenebene z = 0 (ohne Fläche in der Ebene).
+    let mut s = AppState::new();
+    quader(&mut s, DVec3::new(0.0, 0.0, 10.0), 100.0);
+    let mut r = Rig::new();
+    r.settle(&mut s);
+    s.split_view_four();
+    r.settle(&mut s);
+    let id = open_xy_sketch(&mut s);
+    let mut d = s.document.sketch_display(id);
+    d.slice = true;
+    s.document.set_sketch_display(id, d);
+    // Fenster 1 blickt von unten (schneidet unten weg,
+    // der Quader bleibt), Fenster 0 von oben (schneidet oben weg, der Quader verschwindet).
+    s.activate_pane(1);
+    s.set_view(ViewFace::Bottom);
+    s.frame_all();
+    let pv1 = s.panes().panes()[1].view();
+    let pv0 = s.panes().panes()[0].view();
+    let mid = |pv: &planora_app::view_panes::PaneView| {
+        let (c, v) = local(pv.rect, pv.rect.center());
+        (c, v)
+    };
+    let (c1, v1) = mid(&pv1);
+    assert!(
+        s.pick_face_under_in(&pv1.camera, c1, v1).is_some(),
+        "von unten bleibt der Quader"
+    );
+    let (c0, v0) = mid(&pv0);
+    assert_eq!(
+        s.pick_face_under_in(&pv0.camera, c0, v0),
+        None,
+        "von oben ist der Quader weggeschnitten"
+    );
+    assert_eq!(
+        s.pick_with_in(&pv0.camera, c0, v0, PickFilter::SELECT),
+        None
+    );
+}
+
+/// Rücksprung nach Skizzenende, wenn sich die Fensterzahl geändert hat: aus der Einzelansicht
+/// geöffnet und dann geteilt → rechts unten; in Fenster k geöffnet und zusammengelegt → nur,
+/// wenn k bleibt.
+#[test]
+fn sketch_close_after_pane_count_changed() {
+    // 1 → 4
+    let mut s = AppState::new();
+    quader(&mut s, DVec3::ZERO, 100.0);
+    let mut r = Rig::new();
+    r.settle(&mut s);
+    let before = pose(s.camera());
+    open_xy_sketch(&mut s);
+    r.settle(&mut s);
+    s.split_view_four();
+    r.settle(&mut s);
+    s.activate_pane(0);
+    let others: Vec<_> = (0..3).map(|i| pose(&pane_cam(&s, i))).collect();
+    s.close_sketch();
+    let back = pose(&pane_cam(&s, 3));
+    assert!(same_rotation(back.0, before.0), "rechts unten zurück");
+    assert!((back.1 - before.1).length() < 1e-3 && (back.2 - before.2).abs() < 1e-3);
+    for (i, o) in others.iter().enumerate() {
+        assert_eq!(pose(&pane_cam(&s, i)), *o, "Fenster {i} bleibt");
+    }
+
+    // 4 → 1, das Fenster der Skizze bleibt.
+    let (mut s, mut r) = split_model();
+    s.activate_pane(2);
+    let before = pose(&pane_cam(&s, 2));
+    open_xy_sketch(&mut s);
+    r.settle(&mut s);
+    s.join_views();
+    r.settle(&mut s);
+    s.close_sketch();
+    let back = pose(s.camera());
+    assert!(same_rotation(back.0, before.0), "Fenster 2 blieb: zurück");
+    assert!((back.1 - before.1).length() < 1e-3);
+
+    // 4 → 1, ein anderes Fenster bleibt: kein Rücksprung.
+    let (mut s, mut r) = split_model();
+    s.activate_pane(2);
+    open_xy_sketch(&mut s);
+    r.settle(&mut s);
+    s.activate_pane(1);
+    s.join_views();
+    r.settle(&mut s);
+    let kept = pose(s.camera());
+    s.close_sketch();
+    assert_eq!(pose(s.camera()), kept, "Ansicht bleibt beim Beenden");
 }

@@ -117,7 +117,7 @@ fn open_frame(ctx: &egui::Context, s: &mut AppState, strokes: &mut Vec<StrokeVer
     out.drop_without_applying_deltas();
     // Seit Task 5: Kurven, Vorschau und Profilflächen als GPU-Linien.
     let view = stroke_view(s.camera(), SCREEN, PPP);
-    sketch_view::open_sketch_strokes(s, &s.panes().active().view(), &view, strokes);
+    sketch_view::open_sketch_strokes(s, s.camera(), &view, strokes);
     let prims = ctx.tessellate(shapes, PPP);
     let tris: usize = prims
         .iter()

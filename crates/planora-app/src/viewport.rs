@@ -1846,7 +1846,7 @@ fn paint_pane(
     sketch_view::section_contour_strokes(state, &view, &mut strokes);
     // Isokurven und Krümmungskämme (10h) laufen als Weltstriche über den Shader-Weg.
     sketch_view::finished_sketch_strokes(state, &view, &mut strokes);
-    sketch_view::open_sketch_strokes(state, &pv, &view, &mut strokes);
+    sketch_view::open_sketch_strokes(state, &cam, &view, &mut strokes);
     // Messlinien des Fensters „Messen“ (10a), zuletzt, damit sie über den Skizzen liegen.
     if let Some(v) = &state.measure_view {
         crate::measure_overlay::strokes_of(v, state, &view, &mut strokes);
@@ -1952,6 +1952,11 @@ fn paint_pane(
         overlay.extend(crate::select_drag::shapes(state, &pv));
     }
     painter.set(sketches_slot, Shape::Vec(overlay));
+    // Die offene Skizze in den anderen Fenstern (Spec §5.8): Punkte, Zeichen und Maße mit der
+    // Kamera dieses Fensters, nur gemalt; im aktiven zeichnet `sketch_view::show_overlay_in`.
+    if *sketching && !active {
+        sketch_view::paint_inactive(ui, painter, rect, &cam, state);
+    }
     // Griffe zeichnen nur im aktiven Fenster (Spec §5.8).
     if active {
         // Griffe eines Einfügen-Fensters über allem (Modell und Skizze).

@@ -2241,7 +2241,15 @@ pub fn show_overlay_in(ui: &mut egui::Ui, pane: usize, rect: Rect, state: &mut A
     if let Some(se) = state.sketch_session.as_mut() {
         se.draw_hover = hover;
     }
-    draw(ui, rect, state, response.hover_pos());
+    draw(
+        ui,
+        &ui.painter_at(rect),
+        rect,
+        state.camera(),
+        state,
+        response.hover_pos(),
+        true,
+    );
     show_curve_menu(ui, state);
     crate::sketch_triad::show(ui, state);
     response.hovered()
@@ -4219,13 +4227,14 @@ fn open_hidden(
 /// Zeiger heller, bestimmt/unbestimmt, Konstruktion, Mittellinie, Projektion; der Rahmen eines
 /// gewählten Textes in der Auswahlfarbe), die Hilfslinien der gewählten Kurve, die Vorschau des
 /// laufenden Werkzeugs, Stutzen/Dehnen und die Enden der Übergangskurve. Punkte, Zeichen, Maße,
-/// Griffe und Marken zeichnet [`show_overlay`] obenauf (nur im aktiven Fenster). Gerechnet wird
-/// mit der Kamera des Fensters `pv` (Spec §5.8: auch die anderen Fenster zeigen die Skizze).
+/// Griffe und Marken zeichnet [`show_overlay`] obenauf (im aktiven Fenster, in den anderen
+/// [`paint_inactive`]). Gerechnet wird mit der Kamera `cam` des Fensters, zu dem auch `view`
+/// gehört (Spec §5.8: auch die anderen Fenster zeigen die Skizze).
 ///
 /// [`SketchDisplay::profiles`]: planora_feature::SketchDisplay::profiles
 pub fn open_sketch_strokes(
     state: &AppState,
-    pv: &crate::view_panes::PaneView,
+    cam: &OrbitCamera,
     view: &StrokeView,
     out: &mut Vec<StrokeVertex>,
 ) {
@@ -4244,7 +4253,7 @@ pub fn open_sketch_strokes(
     // Zuunterst das Skizzenraster (Handtest 1, Fund 1).
     let ppp = view.pixels_per_point;
     let grid_map = Mapper {
-        camera: pv.camera,
+        camera: *cam,
         frame,
         rect: Rect::from_min_size(Pos2::ZERO, vec2(view.size_px.x / ppp, view.size_px.y / ppp)),
     };
@@ -4314,7 +4323,7 @@ pub fn open_sketch_strokes(
     }
     // Die Karte braucht die Vorschau nur für Marken, die hier entfallen.
     let map = Mapper {
-        camera: pv.camera,
+        camera: *cam,
         frame,
         rect: Rect::from_min_size(Pos2::ZERO, vec2(view.size_px.x / ppp, view.size_px.y / ppp)),
     };
@@ -4345,17 +4354,42 @@ pub fn open_sketch_strokes(
     }
 }
 
-fn draw(ui: &egui::Ui, rect: Rect, state: &AppState, pointer: Option<Pos2>) {
+/// Die offene Skizze in einem nicht aktiven Ansichtsfenster (Spec §5.8: die anderen Fenster
+/// zeigen die Skizze mit an): Punkte, Abhängigkeitszeichen, Maße und Vorschau wie im aktiven
+/// Fenster, mit der Kamera `cam` des Fensters im Rechteck `rect`; nur gemalt, ohne Hover, Griffe,
+/// Felder oder Eingabe.
+pub(crate) fn paint_inactive(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    rect: Rect,
+    cam: &OrbitCamera,
+    state: &AppState,
+) {
+    draw(ui, painter, rect, cam, state, None, false);
+}
+
+/// Was über den GPU-Strichen der offenen Skizze liegt, im Rechteck `rect` mit der Kamera `cam`.
+/// `active`: das Fenster der Eingabe, mit Hover, Griffen, Triade, Drehwinkel, Rahmenauswahl und
+/// den Trefferflächen der Maße für den Doppelklick; sonst nur, was die Skizze zeigt.
+fn draw(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    rect: Rect,
+    cam: &OrbitCamera,
+    state: &AppState,
+    pointer: Option<Pos2>,
+    active: bool,
+) {
     let (Some(se), Some(draft)) = (state.sketch_session.as_ref(), state.sketch_draft.as_ref())
     else {
         return;
     };
     let sk = &draft.sketch;
     let projected = Projected::of_open(state, draft);
-    let painter = ui.painter_at(rect);
+    let painter = painter.clone();
     let col = colors(state.dark);
     let map = Mapper {
-        camera: *state.camera(),
+        camera: *cam,
         frame: *sk.frame(),
         rect,
     };
@@ -4364,8 +4398,9 @@ fn draw(ui: &egui::Ui, rect: Rect, state: &AppState, pointer: Option<Pos2>) {
     // Raster, Achsenkreuz, Profilflächen, Kurven und die Linien der Vorschau zeichnet die GPU mit
     // Tiefenprüfung ([`open_sketch_strokes`], Skizzen 12); hier bleibt, was obenauf liegt.
 
-    // Element unter dem Mauszeiger (in `show_overlay` bestimmt, siehe [`hovered_item`]).
-    let hovered = se.draw_hover;
+    // Element unter dem Mauszeiger (in `show_overlay` bestimmt, siehe [`hovered_item`]); es
+    // gehört zum aktiven Fenster.
+    let hovered = se.draw_hover.filter(|_| active);
 
     let display = DisplayFilter::of_open(state);
     let (hidden, hidden_points) = open_hidden(se, sk, &display);
@@ -4405,7 +4440,9 @@ fn draw(ui: &egui::Ui, rect: Rect, state: &AppState, pointer: Option<Pos2>) {
         }
     }
 
-    draw_handle_grips(&painter, &map, se, sk, &col, pointer);
+    if active {
+        draw_handle_grips(&painter, &map, se, sk, &col, pointer);
+    }
     draw_preview(&mut Ink::Marks(&painter), &map, sk, se, col.preview);
     let mut placed: Vec<Rect> = Vec::new();
     // Skizzenbemaßung: Hilfsstriche und der Wert am Anker (dem Zeiger bzw. der gesetzten Stelle).
@@ -4448,7 +4485,7 @@ fn draw(ui: &egui::Ui, rect: Rect, state: &AppState, pointer: Option<Pos2>) {
         }
     }
 
-    if let Some(l) = grip_layout(state, rect) {
+    if let Some(l) = grip_layout(state, rect).filter(|_| active) {
         let l3 = grip_layout3(state, rect);
         let hot = se
             .grip_drag
@@ -4459,7 +4496,7 @@ fn draw(ui: &egui::Ui, rect: Rect, state: &AppState, pointer: Option<Pos2>) {
             sketch_grips::paint3(&painter, l3, hot, &col);
         }
     }
-    if let Some(l) = pattern_grip_layout(state, rect) {
+    if let Some(l) = pattern_grip_layout(state, rect).filter(|_| active) {
         let hot = se
             .pattern
             .drag
@@ -4559,9 +4596,12 @@ fn draw(ui: &egui::Ui, rect: Rect, state: &AppState, pointer: Option<Pos2>) {
             }
         }
     }
-    // Für den Doppelklick im nächsten Bild (die Eingabe kommt vor dem Zeichnen).
-    ui.ctx()
-        .data_mut(|d| d.insert_temp(label_hits_id(se.sketch), hits));
+    // Für den Doppelklick im nächsten Bild (die Eingabe kommt vor dem Zeichnen); nur das aktive
+    // Fenster nimmt Eingaben.
+    if active {
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(label_hits_id(se.sketch), hits));
+    }
 
     // Zeichen der automatischen Abhängigkeiten, bevor sie entstehen
     for (at, auto) in auto_marks(sk, se) {
@@ -4601,6 +4641,9 @@ fn draw(ui: &egui::Ui, rect: Rect, state: &AppState, pointer: Option<Pos2>) {
         painter.circle_stroke(s, POINT_PX + 5.0, Stroke::new(1.5, col.selected));
     }
 
+    if !active {
+        return;
+    }
     // Triade der 3D-Skizze über der Skizze (Skizzen 10).
     crate::sketch_triad::paint(&painter, rect, state, pointer);
 

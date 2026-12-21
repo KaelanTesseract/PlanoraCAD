@@ -256,9 +256,9 @@ pub mod testing {
     /// GPU-Linien und -Flächen der geöffneten Skizze im Viewport `rect` bei 1 Pixel je Punkt.
     pub fn open_strokes(state: &crate::state::AppState, rect: egui::Rect) -> Vec<StrokeVertex> {
         let mut out = Vec::new();
-        let view = crate::viewport::stroke_view(state.camera(), rect, 1.0);
-        let pv = state.panes().active().view();
-        crate::sketch_view::open_sketch_strokes(state, &pv, &view, &mut out);
+        let cam = *state.camera();
+        let view = crate::viewport::stroke_view(&cam, rect, 1.0);
+        crate::sketch_view::open_sketch_strokes(state, &cam, &view, &mut out);
         out
     }
 

@@ -179,11 +179,17 @@ impl AppState {
         })
     }
 
-    /// Beide Schnitte der Ansicht ([`AppState::active_slice`] und [`AppState::active_section`]):
-    /// die eine Quelle für Anzeige und alle Pick-Wege.
+    /// Beide Schnitte der Ansicht ([`AppState::active_slice`] und [`AppState::active_section`])
+    /// im aktiven Fenster: die eine Quelle für Anzeige und alle Pick-Wege.
     pub fn active_cuts(&self) -> Cuts {
+        self.active_cuts_for(self.camera())
+    }
+
+    /// Wie [`Self::active_cuts`] für die Kamera `cam` eines Ansichtsfensters: Slice schneidet je
+    /// Fenster dessen Kameraseite weg (Spec §5.8).
+    pub fn active_cuts_for(&self, cam: &planora_render::OrbitCamera) -> Cuts {
         Cuts {
-            slice: self.active_slice(self.camera()),
+            slice: self.active_slice(cam),
             section: self.active_section().map(|a| a.plane),
         }
     }

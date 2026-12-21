@@ -152,7 +152,7 @@ impl AppState {
                     self,
                     &map,
                     Pos2::new(cursor.x, cursor.y),
-                    self.active_cuts(),
+                    self.active_cuts_for(cam),
                     true,
                     true,
                 ) {

@@ -1401,15 +1401,37 @@ impl AppState {
     /// Oben, Vorne und Rechts passen alles ein. Ansichtszustand: weder geändert noch im
     /// Rückgängig-Verlauf.
     pub fn split_view_four(&mut self) {
+        if self.panes.panes().len() != 1 {
+            return;
+        }
         let frame = self.cube_frame();
         let (min, max) = self.frame_all_bounds();
         self.panes.split_four(frame, |c| c.frame_bounds(min, max));
+        // Eine in der Einzelansicht geöffnete Skizze kehrt beim Beenden dorthin zurück, wo die
+        // Einzelansicht jetzt steht: rechts unten.
+        if let Some(saved) = self.saved_camera.as_mut() {
+            saved.pane = self.panes.active_index();
+            saved.count = self.panes.panes().len();
+        }
     }
 
     /// Zurück zur Einzelansicht; das aktive Fenster bleibt ([`ViewPanes::join`]).
     /// Ansichtszustand.
     pub fn join_views(&mut self) {
         let was_wireframe = self.active_wireframe();
+        let kept = self.panes.active_index();
+        if self.panes.panes().len() > 1
+            && let Some(saved) = self.saved_camera.take()
+            && saved.pane == kept
+        {
+            // Nur wenn das Fenster der Skizze bleibt, springt es beim Beenden zurück; sonst
+            // bleibt die Ansicht beim Beenden, wie sie ist.
+            self.saved_camera = Some(SavedCamera {
+                pane: 0,
+                count: 1,
+                ..saved
+            });
+        }
         self.panes.join();
         if was_wireframe != self.active_wireframe() {
             self.rebuild_scene();
@@ -4089,7 +4111,7 @@ impl AppState {
         let nearest_face = self.nearest_face_hit(cam, cursor, viewport);
         // Slice und Querschnitt: weggeschnittene Kanten(-teile) und Ecken zählen nicht und
         // verdrängen keine sichtbaren (die Flächen schon in `nearest_face_hit`).
-        let cuts = self.active_cuts();
+        let cuts = self.active_cuts_for(cam);
         let nearest_plane = if filter.planes {
             self.nearest_plane_hit(cam, cursor, viewport)
         } else {
@@ -4649,7 +4671,7 @@ impl AppState {
             1.0 - 2.0 * cursor.y / viewport.y,
         );
         let (origin, dir) = cam.ray(ndc);
-        self.nearest_face_along(origin, dir, self.active_cuts())
+        self.nearest_face_along(origin, dir, self.active_cuts_for(cam))
     }
 
     /// Strahllänge bis zum ersten Körpertreffer des Strahls `origin` + t · `dir` (derselbe Treffer
@@ -6668,8 +6690,8 @@ impl AppState {
     fn restore_camera(&mut self) {
         self.sketch_fit = None;
         if let Some(saved) = self.saved_camera.take() {
-            // Zurück in das Fenster der Skizze; hat sich die Aufteilung seitdem geändert, ins
-            // aktive.
+            // Zurück in das Fenster der Skizze (beim Aufteilen und Zusammenlegen nachgeführt,
+            // siehe `split_view_four`, `join_views`); passt die Zahl trotzdem nicht, ins aktive.
             let i = if saved.count == self.panes.panes().len() {
                 saved.pane
             } else {
