@@ -345,11 +345,13 @@ fn include_ref_pieces(ctx: &IncludeCtx<'_>, r: &IncludeRef) -> Option<(IncludeRe
                 }
             };
             let h = include_plane_half(ctx.solids);
-            // Mitte nach derselben Regel wie die Anzeige: auf einer Fläche deren Mitte, sonst der
-            // Fußpunkt des Ursprungs.
+            // Mitte nach derselben Regel wie die Anzeige: auf einer Fläche deren Mitte, bei der
+            // Kinderebene eines BKS dessen Ursprung (Fusion-Messung), sonst der Fußpunkt des
+            // Ursprungs.
             let anchor = match id {
                 PlaneId::Feature(f) => plane_anchor(ctx, *f),
-                PlaneId::Standard(_) | PlaneId::Ucs(..) => None,
+                PlaneId::Ucs(..) => Some(pf.origin),
+                PlaneId::Standard(_) => None,
             };
             let c = crate::plane_rect::plane_rect_center(&pf, anchor);
             let corner = |sx: f64, sy: f64| local(c + pf.x * (sx * h) + pf.y * (sy * h));

@@ -605,8 +605,8 @@ fn a_child_of_another_feature_is_an_error() {
     }
 }
 
-/// Einbeziehen: O ist ein Punkt, X eine Linie mittig auf O, XY die vier Randlinien nach der Regel
-/// der Konstruktionsebene (Mitte: Fußpunkt des Weltursprungs).
+/// Einbeziehen: O ist ein Punkt, X eine Linie mittig auf O, XY die vier Randlinien eines
+/// Quadrats mittig auf O (Fusion-Messung).
 #[test]
 fn include_origin_axis_and_plane() {
     let mut d = Document::new();
@@ -623,14 +623,29 @@ fn include_origin_axis_and_plane() {
     };
     near(a, O - Y * h, EPS);
     near(b, O + Y * h, EPS);
-    // Dieselbe Ebene als Konstruktionsebene (Versatz 0) gibt dasselbe Rechteck.
+    for (p, x, y) in [
+        (StandardPlane::XY, DVec3::X, Y),
+        (StandardPlane::XZ, DVec3::X, Z),
+        (StandardPlane::YZ, Y, Z),
+    ] {
+        let lines = get(&IncludeRef::Plane(PlaneId::Ucs(u, p)));
+        assert_eq!(lines.len(), 4);
+        let corner = |sx: f64, sy: f64| O + x * (sx * h) + y * (sy * h);
+        let want = [
+            corner(-1.0, -1.0),
+            corner(1.0, -1.0),
+            corner(1.0, 1.0),
+            corner(-1.0, 1.0),
+        ];
+        for (k, line) in lines.iter().enumerate() {
+            let Included::Line(a, b) = line else {
+                panic!("{line:?}")
+            };
+            near(*a, want[k], EPS);
+            near(*b, want[(k + 1) % 4], EPS);
+        }
+    }
     let r = IncludeRef::Plane(PlaneId::Ucs(u, StandardPlane::XY));
-    let own = get(&r);
-    let p = offset(&mut d, "Ebene", PlaneBase::Ucs(u, StandardPlane::XY), 0.0);
-    let plane = IncludeRef::Plane(PlaneId::Feature(p));
-    let want = included_pieces(&d, at + 1, &Frame::WORLD, &plane).unwrap();
-    assert_eq!(own.len(), 4);
-    assert_eq!(own, want);
     // Vor dem BKS im Verlauf gibt es nichts.
     let i = d.index_of(u).unwrap();
     for r in [
@@ -694,6 +709,135 @@ fn an_included_child_is_a_weak_reference() {
     );
     near(dir(&d), DVec3::Z, EPS);
     near(d.sketch_of(s).unwrap().point_xyz(point).unwrap(), O, EPS);
+}
+
+/// Unterdrückt ist der Bezug verloren (Warnung, die Linie bleibt), wieder eingeschaltet gilt er
+/// wie zuvor und folgt dem BKS.
+#[test]
+fn suppressing_an_included_ucs_is_a_warning_and_heals() {
+    let mut d = Document::new();
+    let u = ucs(&mut d);
+    let r = IncludeRef::UcsAxis(u, StdAxis::Z);
+    let pieces = included_pieces(&d, d.features().len(), &Frame::WORLD, &r).unwrap();
+    let mut sk = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+    let line = sk.add_included(&pieces[0]).unwrap().curves[0];
+    let copy = EdgeCopy {
+        target: CopyTarget::Curve(line),
+        source: CopySource::Include(r),
+        piece: 0,
+        of: 1,
+    };
+    let s = add(
+        &mut d,
+        "Skizze",
+        sketch_kind(sk, SketchPlane::Standard(StandardPlane::XY), vec![copy]),
+    );
+    let ends = |d: &Document| {
+        let (c, t0, t1) = d.sketch_of(s).unwrap().curve_world(line).unwrap();
+        (c.point(t0), c.point(t1))
+    };
+    let before = ends(&d);
+    d.set_suppressed(u, true).unwrap();
+    d.check_invariants().unwrap();
+    assert_eq!(status(&d, s), FeatureStatus::Ok);
+    let w = d.feature(s).unwrap().warning().unwrap_or_default();
+    assert!(
+        w.contains(&tr!("feature-sketch-projection-lost", count = 1)),
+        "{w}"
+    );
+    near(ends(&d).0, before.0, EPS);
+    near(ends(&d).1, before.1, EPS);
+    d.set_suppressed(u, false).unwrap();
+    d.check_invariants().unwrap();
+    assert_eq!(status(&d, s), FeatureStatus::Ok);
+    let w = d.feature(s).unwrap().warning();
+    assert!(w.is_none(), "{w:?}");
+    near(ends(&d).0, before.0, EPS);
+    near(ends(&d).1, before.1, EPS);
+    turn(&mut d, u, 0.0);
+    let (a, b) = ends(&d);
+    near((b - a).normalize(), DVec3::Z, EPS);
+}
+
+/// Schnittkurve mit der Kinderebene XY: Die Linie (0, 0)–(10, 0) der Welt-XY-Skizze, entlang Z
+/// gezogen, trifft sie bei z = 20 − 30·tan 30°. Vor dem BKS ist der Bezug verloren.
+#[test]
+fn intersection_curve_with_a_child_plane() {
+    let mut d = Document::new();
+    let mut sk = Sketch::new(Frame::WORLD, "Quelle", Tolerance::default());
+    let (p, q) = (
+        sk.add_point(0.0, 0.0).unwrap(),
+        sk.add_point(10.0, 0.0).unwrap(),
+    );
+    let curve = sk.add_line(p, q).unwrap();
+    let source = add(
+        &mut d,
+        "Quelle",
+        sketch_kind(sk, SketchPlane::Standard(StandardPlane::XY), vec![]),
+    );
+    let u = ucs(&mut d);
+    let spec = IntersectionSpec {
+        curves: vec![CurveSource::SketchCurve {
+            sketch: source,
+            curve,
+        }],
+        targets: vec![IntersectTarget::Plane(PlaneId::Ucs(u, StandardPlane::XY))],
+    };
+    let run = |at| {
+        let view = DocView::new(&d, at, Frame::WORLD);
+        intersection_curve(&view, &spec, &Tolerance::default(), SURFACE_PROJECT_BUDGET)
+    };
+    let got = run(d.features().len()).unwrap();
+    let [Included::Line(a, b)] = got[..] else {
+        panic!("{got:?}")
+    };
+    let (a, b) = if a.x < b.x { (a, b) } else { (b, a) };
+    let z = 20.0 - 30.0 * 0.5 / C;
+    near(a, v(0.0, 0.0, z), EPS);
+    near(b, v(10.0, 0.0, z), EPS);
+    assert_eq!(
+        run(d.index_of(u).unwrap()),
+        Err(planora_feature::surface_project::ProjectError::Lost)
+    );
+}
+
+/// Drehprofil um die Kinderachse Z auf der Kinderebene XZ: Der Weltursprung landet in seinem
+/// Abstand zur Achse auf seiner Höhe. Vor dem BKS ist der Bezug verloren.
+#[test]
+fn spun_profile_about_a_child_axis() {
+    let mut d = Document::new();
+    let p = add(
+        &mut d,
+        "Punkt",
+        FeatureKind::Point(PointFeature {
+            def: PointDef::AtPoint(PointRef::Origin),
+        }),
+    );
+    let u = ucs(&mut d);
+    let spec = SpunSpec {
+        selection: SpunSelection::Elements(vec![CurveSource::ConstructionPoint(p)]),
+        axis: SpunAxis::Ref(AxisRef::Ucs(u, StdAxis::Z)),
+        tolerance: 0.01,
+        flip: false,
+    };
+    let frame = d.ucs_plane(u, StandardPlane::XZ).unwrap();
+    let run = |at| {
+        spun_profile(
+            &DocView::new(&d, at, frame),
+            &spec,
+            None,
+            &Tolerance::default(),
+        )
+    };
+    let got = run(d.features().len()).unwrap();
+    let [Included::Point(at)] = got[..] else {
+        panic!("{got:?}")
+    };
+    // Im System der Kinderebene: x = Abstand zur Achse, y = Höhe entlang Z.
+    let height = (-O).dot(Z);
+    let radius = (-O - Z * height).length();
+    near(v(at.x.abs(), at.y, at.z), v(radius, height, 0.0), EPS);
+    assert_eq!(run(d.index_of(u).unwrap()), Err(SpunError::Lost));
 }
 
 /// Kinderebenen als Ziel von „Auf Fläche projizieren“ und „Schnittkurve“, Kinderachse als Achse

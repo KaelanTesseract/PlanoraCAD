@@ -642,14 +642,10 @@ pub(crate) fn resolve_axis(
 /// n = xDirection × yDirection). Unser Rahmen der XZ-Ebene hat z = −Y, Fusions Normale ist +Y; die
 /// Rahmen selbst bleiben (alte Dateien), nur der Drehsinn der Drehung nutzt diese Normale.
 fn fusion_standard_normal(p: StandardPlane) -> DVec3 {
-    match p {
-        StandardPlane::XY => DVec3::Z,
-        StandardPlane::XZ => DVec3::Y,
-        StandardPlane::YZ => DVec3::X,
-    }
+    fusion_child_normal(&Frame::WORLD, p)
 }
 
-/// [`fusion_standard_normal`] einer Kinderebene des BKS mit dem Rahmen `ucs`.
+/// Dieselbe Regel für die Kinderebene `p` des Systems `ucs`: XZ hat +Y des Systems.
 fn fusion_child_normal(ucs: &Frame, p: StandardPlane) -> DVec3 {
     match p {
         StandardPlane::XY => ucs.z,
