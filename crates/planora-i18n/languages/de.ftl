@@ -5471,3 +5471,4 @@ action-marking-cancel = Abbrechen im Markierungsmenü
 catalog-not-yet = Kommt mit einem späteren Teilprojekt
 catalog-needs-sketch-open = Nur in einer offenen Skizze
 catalog-not-in-drawing = Gibt es nicht in einer Zeichnung
+catalog-not-isolated = Es ist nichts isoliert

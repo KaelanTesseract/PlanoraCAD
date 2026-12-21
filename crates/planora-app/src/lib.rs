@@ -70,6 +70,7 @@ pub mod interference_job;
 pub mod interference_mesh;
 pub mod iso_dialog;
 pub mod isocurve_cache;
+pub mod isolate;
 pub mod isoparametric_dialog;
 pub mod jobs;
 pub mod keymap;

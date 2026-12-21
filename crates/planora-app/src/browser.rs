@@ -629,6 +629,10 @@ enum Action {
     /// Körperzeile: Spitze für die Verlaufsleiste und, falls sichtbar, Index in `bodies`.
     SelectBody(FeatureId, Option<usize>),
     ToggleHidden(usize),
+    /// „Isolieren“ im Kontextmenü eines Körpers: diese Körper (Indizes in `bodies`).
+    Isolate(Vec<usize>),
+    /// „Isolierung aufheben“ im Kontextmenü des isolierten Körpers.
+    Unisolate,
     /// Auge einer Skizze oder Konstruktionsebene (Handtest Skizzen 6).
     ToggleFeatureHidden(FeatureId),
     /// Haken „Maße anzeigen“ im Kontextmenü einer fertigen Skizze.
@@ -1830,6 +1834,10 @@ fn body_row(
     let tip = r.tip;
     resp.context_menu(|ui| {
         feature_menu(ui, action, target, suppressed, None);
+        // TP 8 E3: „Isolieren“, beim isolierten Körper „Isolierung aufheben“ (wie Fusion).
+        if let Some(j) = r.index {
+            isolate_entry(ui, state, action, j, chosen);
+        }
         // Spec §4.6: zu den Schritten des Körpers in der Zeitleiste springen.
         if ui.button(tr!("tree-find-in-timeline")).clicked() {
             *action = Some(Action::FindInTimeline(tip));
@@ -1921,6 +1929,53 @@ fn body_row(
         if eye_button(ui, full, ("eye", r.tip, j), &r.name, eye, texts) {
             *action = Some(Action::ToggleHidden(j));
         }
+    }
+}
+
+/// Eintrag „Isolieren“ bzw. „Isolierung aufheben“ im Kontextmenü des Körpers `j`. „Isolieren“
+/// wirkt auf die gewählten Körper, wenn `j` dazugehört, sonst auf `j` allein; bei einem anderen
+/// als dem isolierten Körper wechselt es die Isolierung. Grau mit Grund wie im Befehlskatalog.
+fn isolate_entry(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    action: &mut Option<Action>,
+    j: usize,
+    chosen: &[usize],
+) {
+    use crate::keymap::Action as Key;
+    let read_only = state.read_only_view;
+    let (key, block, act) = if state.is_isolated(j) {
+        (
+            Key::Unisolate,
+            crate::isolate::unisolate_block(state, read_only, false),
+            Action::Unisolate,
+        )
+    } else {
+        let targets = if chosen.contains(&j) {
+            chosen.to_vec()
+        } else {
+            vec![j]
+        };
+        (
+            Key::Isolate,
+            read_only.then(|| tr!("shell-old-version-readonly")),
+            Action::Isolate(targets),
+        )
+    };
+    let km = crate::keymap::mouse::current(ui.ctx());
+    let keys = crate::keymap::shortcut_hint(&km, key);
+    let mut button = egui::Button::new(key.label());
+    if !keys.is_empty() {
+        button = button.shortcut_text(egui::RichText::new(keys).font(theme::kbd_font()));
+    }
+    let resp = ui.add_enabled(block.is_none(), button);
+    let resp = match block {
+        Some(why) => resp.on_disabled_hover_text(why),
+        None => resp,
+    };
+    if resp.clicked() {
+        *action = Some(act);
+        ui.close();
     }
 }
 
@@ -2167,8 +2222,10 @@ fn group_row(
         return;
     };
     let name = grp.name.clone();
-    let own_hidden = grp.hidden;
-    let hidden = folder_hidden || crate::sketch_tree::group_hidden(&state.document, g);
+    // Während einer Isolierung zeigt das Auge den wirksamen Stand (TP 8 E3).
+    let own_hidden = state.own_group_hidden(g);
+    let hidden =
+        folder_hidden || own_hidden || crate::sketch_tree::group_hidden(&state.document, g);
     let open = state.tree_groups_open.contains(&g);
     let selected = state.selected_sketch_group() == Some(g);
     let (full, resp) = ui.allocate_exact_size(
@@ -3958,6 +4015,8 @@ fn run(state: &mut AppState, action: Action) {
             let hidden = state.own_body_hidden(j);
             state.set_body_hidden(j, !hidden);
         }
+        Action::Isolate(bodies) => state.isolate(&bodies),
+        Action::Unisolate => state.unisolate(),
         Action::Fold(folder) => state.tree_folders.toggle(folder),
         Action::FindInTimeline(tip) => crate::history_bar::find_in_timeline(state, tip),
         Action::Edit(id) => edit(state, id),
@@ -3988,7 +4047,8 @@ fn run(state: &mut AppState, action: Action) {
             }
         }
         Action::ToggleGroupHidden(g) => {
-            if let Some(hidden) = state.document.sketch_groups().group(g).map(|g| g.hidden) {
+            if state.document.sketch_groups().group(g).is_some() {
+                let hidden = state.own_group_hidden(g);
                 state.set_sketch_group_hidden(g, !hidden);
             }
         }

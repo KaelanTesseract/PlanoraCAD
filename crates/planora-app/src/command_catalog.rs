@@ -105,15 +105,28 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
         | Action::SelectBySize
         | Action::SelectInvert
         | Action::SelectSeedBoundary
-        | Action::Isolate
-        | Action::Unisolate
-        | Action::ShowAll
         | Action::ToggleSelectable
         | Action::FindInBrowser
         | Action::FindInWindow
         | Action::FindInTimeline
         | Action::MarkingOk
         | Action::MarkingCancel => Err(tr!("catalog-not-yet")),
+        // TP 8 E3 (Spec §8): ändern nur die Ansicht, sind aber ein Schritt (alte Version grau).
+        Action::Isolate => {
+            crate::isolate::isolate_block(state, read_only, in_drawing).map_or(Ok(()), Err)
+        }
+        Action::Unisolate => {
+            crate::isolate::unisolate_block(state, read_only, in_drawing).map_or(Ok(()), Err)
+        }
+        Action::ShowAll => {
+            if read_only {
+                old()
+            } else if in_drawing {
+                not_in_drawing()
+            } else {
+                Ok(())
+            }
+        }
         Action::Undo => tab.undo_blocked().map_or(Ok(()), Err),
         Action::Redo => tab.redo_blocked().map_or(Ok(()), Err),
         Action::Save => {

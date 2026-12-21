@@ -2012,11 +2012,28 @@ impl AppState {
         }
     }
 
-    /// Ist der Körper `j` (Index in `bodies`) gerade ausgeblendet (selbst oder über den Ordner)?
-    /// Unbekannte nicht.
+    /// Ist der Körper `j` (Index in `bodies`) gerade ausgeblendet (selbst, über den Ordner oder
+    /// über die Isolierung)? Ein isolierter Körper ist sichtbar, auch wenn sein Auge oder der
+    /// Ordner aus ist (TP 8 E3). Unbekannte nicht.
     pub fn is_body_hidden(&self, j: usize) -> bool {
-        self.bodies.get(j).is_some() && self.document.visibility().folders.bodies
-            || self.own_body_hidden(j)
+        self.body_hidden_with(j, true)
+    }
+
+    /// Wie [`AppState::is_body_hidden`]; `folder`: zählt der Ordner „Körper“ mit?
+    fn body_hidden_with(&self, j: usize, folder: bool) -> bool {
+        let Some(k) = self.body_key_of(j) else {
+            return false;
+        };
+        let v = self.document.visibility();
+        if let Some(iso) = &v.isolation {
+            if iso.isolated.contains(&k) {
+                return false;
+            }
+            if iso.hidden_bodies.contains(&k) {
+                return true;
+            }
+        }
+        (folder && v.folders.bodies) || v.bodies.contains(&k)
     }
 
     /// Ersetzt die Vorschau des Fensters „Extrudieren“ den Körper `j` (beteiligter Körper bzw.
@@ -2030,14 +2047,10 @@ impl AppState {
             .is_some_and(|(p, b)| p.hides(b.source))
     }
 
-    /// Steht das Auge des Körpers `j` selbst auf „aus“ (ohne den Ordner)?
+    /// Zeigt das Auge des Körpers `j` „aus“ (ohne den Ordner)? Während einer Isolierung der
+    /// wirksame Stand wie in Fusion: aus in der Schicht, an beim isolierten Körper.
     pub fn own_body_hidden(&self, j: usize) -> bool {
-        self.bodies.get(j).is_some_and(|b| {
-            self.document
-                .visibility()
-                .bodies
-                .contains(&self.document.body_key(b.source))
-        })
+        self.body_hidden_with(j, false)
     }
 
     /// Blendet den Körper `j` aus oder ein (Auge im Feature-Baum). Das Modell bleibt: Ein
@@ -2049,6 +2062,14 @@ impl AppState {
         };
         let key = self.document.body_key(b.source);
         let mut v = self.document.visibility().clone();
+        // Während einer Isolierung: Ein Körper der Schicht verlässt sie, ein isolierter Körper
+        // verlässt die Isolierung (mit dem letzten endet sie, `pruned_visibility`).
+        if let Some(iso) = &mut v.isolation {
+            iso.hidden_bodies.remove(&key);
+            if hidden {
+                iso.isolated.remove(&key);
+            }
+        }
         if hidden {
             v.bodies.insert(key);
         } else {
@@ -2072,7 +2093,10 @@ impl AppState {
             _ => (false, false),
         };
         // Skizzen 11b: eine Skizze in einer ausgeblendeten Gruppe (ihr eigenes Auge bleibt).
-        folder || v.features.contains(&id) || (sketch && self.document.sketch_hidden_by_group(id))
+        folder
+            || v.features.contains(&id)
+            || self.layer_hides_feature(id)
+            || (sketch && self.document.sketch_hidden_by_group(id))
     }
 
     /// Die im Ordner „Skizzen“ gewählten Skizzen (Skizzen 11b): die Strg-Klick-Wahl, solange
@@ -2273,18 +2297,35 @@ impl AppState {
 
     /// Auge der Skizzengruppe `id`: blendet alle Skizzen darin aus oder ein (ihr eigenes Auge
     /// bleibt).
+    /// Während einer Isolierung verlässt die Gruppe beim Einblenden die Schicht, mit ihren
+    /// Untergruppen und Skizzen.
     pub fn set_sketch_group_hidden(&mut self, id: planora_feature::SketchGroupId, hidden: bool) {
-        let before = self.document.sketch_groups().group(id).map(|g| g.hidden);
-        if before.is_none() || before == Some(hidden) {
+        let Some(before) = self.document.sketch_groups().group(id).map(|g| g.hidden) else {
             return;
+        };
+        let mut v = self.document.visibility().clone();
+        if hidden {
+            if let Some(iso) = &mut v.isolation {
+                iso.hidden_groups.remove(&id);
+            }
+        } else {
+            self.release_group_from_layer(&mut v, id);
+        }
+        let layer = v != *self.document.visibility();
+        if before == hidden && !layer {
+            return;
+        }
+        if layer {
+            self.document.set_visibility(v);
         }
         self.document.set_sketch_group_hidden(id, hidden);
         self.sync_visibility();
     }
 
-    /// Steht das Auge der Skizze oder Konstruktionsebene `id` selbst auf „aus“?
+    /// Zeigt das Auge der Skizze oder Konstruktionsebene `id` „aus“ (eigenes Auge oder
+    /// Isolierung, ohne Ordner)?
     pub fn own_feature_hidden(&self, id: FeatureId) -> bool {
-        self.document.visibility().features.contains(&id)
+        self.document.visibility().features.contains(&id) || self.layer_hides_feature(id)
     }
 
     /// Blendet die Skizze oder Konstruktionsebene `id` aus oder ein (Auge im Feature-Baum). Eine
@@ -2306,6 +2347,14 @@ impl AppState {
             return;
         }
         let mut v = self.document.visibility().clone();
+        // Während einer Isolierung verlässt das Objekt die Schicht; eine Skizze nimmt ihre
+        // Gruppen mit, sonst bliebe sie dahinter verborgen.
+        if let Some(iso) = &mut v.isolation {
+            iso.hidden_features.remove(&id);
+        }
+        if !hidden {
+            self.release_sketch_parents_from_layer(&mut v, id);
+        }
         if hidden {
             v.features.insert(id);
         } else {
@@ -2372,14 +2421,19 @@ impl AppState {
         })
     }
 
-    /// Ist die Grundebene `p` eingeblendet (Auge im Ordner „Ursprung“)?
+    /// Ist die Grundebene `p` eingeblendet (Auge im Ordner „Ursprung“, nicht durch eine
+    /// Isolierung ausgeblendet)?
     pub fn is_origin_plane_shown(&self, p: StandardPlane) -> bool {
-        self.document.visibility().origin_shown(p)
+        self.document.visibility().origin_shown(p) && !self.layer_hides_origin(p)
     }
 
-    /// Blendet die Grundebene `p` in der 3D-Ansicht ein oder aus.
+    /// Blendet die Grundebene `p` in der 3D-Ansicht ein oder aus (verlässt dabei die Schicht
+    /// einer Isolierung).
     pub fn set_origin_plane_shown(&mut self, p: StandardPlane, shown: bool) {
         let mut v = self.document.visibility().clone();
+        if let Some(iso) = &mut v.isolation {
+            iso.hidden_origin[crate::isolate::origin_index(p)] = false;
+        }
         v.set_origin_shown(p, shown);
         self.apply_visibility(v);
     }
@@ -2398,7 +2452,9 @@ impl AppState {
                 let list = &self.document.materials().analyses;
                 !list.is_empty() && list.iter().all(|a| !a.visible)
             }
-            Folder::Origin => v.origin_planes == [false; 3],
+            Folder::Origin => [StandardPlane::XY, StandardPlane::XZ, StandardPlane::YZ]
+                .into_iter()
+                .all(|p| !self.is_origin_plane_shown(p)),
             Folder::Drawings | Folder::SelectionSets | Folder::NamedViews => false,
         }
     }
@@ -2420,14 +2476,20 @@ impl AppState {
                 self.document.set_all_analyses_visible(!hide);
                 return;
             }
-            Folder::Origin => v.origin_planes = [v.origin_planes == [false; 3]; 3],
+            // Wirksamer Stand (Isolierung); das Auge nimmt die Ebenen aus der Schicht.
+            Folder::Origin => {
+                v.origin_planes = [self.is_folder_hidden(Folder::Origin); 3];
+                if let Some(iso) = &mut v.isolation {
+                    iso.hidden_origin = [false; 3];
+                }
+            }
             Folder::Drawings | Folder::SelectionSets | Folder::NamedViews => return,
         }
         self.apply_visibility(v);
     }
 
     /// Übernimmt `v` ins Dokument und lässt die Ansicht folgen.
-    fn apply_visibility(&mut self, v: planora_feature::Visibility) {
+    pub(crate) fn apply_visibility(&mut self, v: planora_feature::Visibility) {
         if v != *self.document.visibility() {
             self.document.set_visibility(v);
             self.sync_visibility();
@@ -4388,7 +4450,9 @@ impl AppState {
             .iter()
             .enumerate()
             .filter(|(i, f)| *i < marker && matches!(f.kind, FeatureKind::Point(_)))
-            .filter(|(_, f)| !(v.folders.planes || v.features.contains(&f.id)))
+            .filter(|(_, f)| {
+                !(v.folders.planes || v.features.contains(&f.id) || self.layer_hides_feature(f.id))
+            })
             .filter(|(_, f)| self.construct_editing != Some(f.id))
             .filter_map(|(_, f)| {
                 let p = f.point_pos()?;

@@ -5490,3 +5490,4 @@ action-marking-cancel = Cancel in Marking Menu
 catalog-not-yet = Coming in a later stage
 catalog-needs-sketch-open = Only in an open sketch
 catalog-not-in-drawing = Not available in a drawing
+catalog-not-isolated = Nothing is isolated

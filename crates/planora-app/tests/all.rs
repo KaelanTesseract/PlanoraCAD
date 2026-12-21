@@ -258,6 +258,8 @@ mod intersect;
 mod iso_dialog;
 #[path = "isocurve_cache.rs"]
 mod isocurve_cache;
+#[path = "isolate.rs"]
+mod isolate;
 #[path = "issue_templates.rs"]
 mod issue_templates;
 #[path = "keymap.rs"]

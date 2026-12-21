@@ -350,9 +350,6 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         | Action::SelectBySize
         | Action::SelectInvert
         | Action::SelectSeedBoundary
-        | Action::Isolate
-        | Action::Unisolate
-        | Action::ShowAll
         | Action::ToggleSelectable
         | Action::FindInBrowser
         | Action::FindInWindow
@@ -448,6 +445,18 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
             }
         }
         Action::ToggleVisibility => toggle_visibility(&mut ws.active_tab_mut().state),
+        // TP 8 E3 (Spec §8): je ein Rückgängig-Schritt, nur die Ansicht.
+        Action::Isolate => {
+            let state = &mut ws.active_tab_mut().state;
+            let targets = state.isolate_targets();
+            if targets.is_empty() {
+                hint(state, &need_body());
+            } else {
+                state.isolate(&targets);
+            }
+        }
+        Action::Unisolate => ws.active_tab_mut().state.unisolate(),
+        Action::ShowAll => ws.active_tab_mut().state.show_all(),
         Action::DeleteSelection => delete_selection(&mut ws.active_tab_mut().state),
         Action::RepeatLast => {
             if let Some(last) = ws.last_command.last() {
