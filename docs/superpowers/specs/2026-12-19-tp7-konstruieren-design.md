@@ -147,10 +147,12 @@ Die sechs Methoden aus TP 5c bleiben in Rechnung und Modell unverändert. Sie zi
 - Fangpunkt als Ursprung.
 - „Ausrichtung“ mit X-, Y-, Z-Winkel und X-, Y-, Z-Versatz, jeweils über Griffe in der Ansicht oder als Zahl.
 - „Achsausrichtung“ (optional): Z-Achse und X-Achse je über eine Kante oder Fläche.
-- Im Baum unter „Konstruktion“, in der Ansicht als Dreibein mit Ebenen.
+- Im Baum unter „Konstruktion“ mit den Kindern O, X, Y, Z, XY, XZ, YZ. In der Ansicht ein Dreibein; Ebenen, Achsen und Ursprung zeigt erst das Auge des Kindes (Vorgabe aus, gemessen 2026-12-21, Abgleich E3.5).
 - **Nutzung jetzt:** Seine drei Ebenen, drei Achsen und sein Ursprung gelten als Bezüge. Sie dienen als Skizzenebene, als Basis anderer Konstruktionsgeometrie, als Drehachse und zum Einbeziehen. Welche davon Fusion wirklich erlaubt, prüft der Bau in Fusion. Was Fusion nicht erlaubt, fällt weg. Die Nutzung in Verbindungen und in der Fertigung bleibt offen, bis es diese Funktionen gibt.
 
 **Ebenennamen:** Ein Schalter im Menü der Sichtbarkeit, wie Fusions Eintrag in „Objektsichtbarkeit“. Er blendet die Namen der Konstruktionsebenen in der Ansicht ein, als Text an einer Ecke des Ebenenrechtecks. Der Schalter wird als Einstellung gespeichert, nicht im Dokument, wenn Fusion ihn so behandelt.
+
+**Stand 2026-12-21 (Abgleich E3):** Fusion hat dafür zwei Schalter in „Objektsichtbarkeit“ („Namen der Ursprungsebenen“, „Namen der Konstruktionsebenen“). PlanoraCAD hat dieses Menü noch nicht; E3 legt es an, mit den Einträgen, zu denen es Objekte gibt. Die Fangpunkte aus Abschnitt 6 gelten nur für das BKS: „Punkt an Scheitelpunkt“ nimmt in Fusion (API) nur Ecke, Skizzenpunkt und Konstruktionspunkt.
 
 ## 8. Überschneidung mit TP 8
 

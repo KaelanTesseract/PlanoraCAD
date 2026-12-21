@@ -277,3 +277,98 @@ Damit sind die Entscheidungen 2 und 3 aus E2.4 bestätigt. P15 (Entlang Pfad) ha
 3. **Kante-Ebene außerhalb der Kante** (P13): offen. Spec 6 sagt „auch in Verlängerung“; das gilt nur vorläufig. Die Rechnung nimmt die unendliche Gerade, das lässt sich auf die Kante begrenzen.
 4. **Entlang Pfad** (P15): keine API. Rechnung von Hand abgleichen: Proportional 0…1 über die Kettenlänge, Physisch als Abstand, über das Ende gerade verlängert (wie bei der Ebene, 6.1).
 5. **Gemessen wurde nichts**: Skript-Gerüst für die nächste Sitzung (neues, ungespeichertes Dokument; Körper wie oben; `constructionPoints.createInput()`; `setBy…`; `add(input)`; ablesen `point.geometry` (cm, mal 10 für mm); Außennormalen nicht nötig). Windschief und außerhalb in `try/except` ausgeben, damit Fehlertext sichtbar wird (nur für diese Messung; Fehler nicht verschlucken). Nie `execute()` auf Befehle, nie `terminateActiveCommand()`.
+
+## E3: Benutzerkoordinatensystem und Ebenennamen (gemessen 2026-12-21)
+
+Fusion 2707.1.23, neue ungespeicherte Dokumente, nur über die API (`userCoordinateSystems`, Vorschau-Schnittstelle) und lesend über `commandDefinitions`. Längen in mm. Quader 40×30×20 im Ursprung.
+
+### E3.1 Namen
+
+| Deutsch (Oberfläche) | Englisch (Hilfe) |
+|---|---|
+| Benutzerkoordinatensystem (BKS) | User Coordinate System (UCS) |
+| Benutzerkoordinatensystem (BKS) bearbeiten | – |
+| Feature „Benutzerkoordinatensystem1“ | nicht gemessen |
+| Kinder: O, X, Y, Z, XY, XZ, YZ (nicht umbenennbar) | gleich |
+
+Felder laut Hilfe: Fangpunkt; X-, Y-, Z-Winkel; Versatz X, Y, Z; optional Z-Achse und X-Achse (Kante oder Fläche). Die Hilfe nennt keinen Schalter zum Umkehren. Im Menü „Konstruieren“ ist der Befehl der erste Eintrag, danach ein Trenner, dann „Ebene versetzen“.
+
+„Objektsichtbarkeit“ (Reihenfolge, alle an): Alle Arbeitselemente | Ursprungsebenen, Namen der Ursprungsebenen, Ursprungsachsen, Ursprungspunkte, Konstruktionsebenen, Namen der Konstruktionsebenen, Konstruktionsachsen, Konstruktionspunkte, Skizzen, Benutzerkoordinatensysteme, Gelenkursprünge, Gelenkursprungsachsen, Gelenke. Ort laut Hilfe: Navigationsleiste → Anzeigeeinstellungen. Umbenennen einer Ebene ändert auch die Beschriftung.
+
+### E3.2 Grundlage der Ausrichtung
+
+`h(z, X, Z)` = X-Richtung zu gegebener Z-Richtung `z` und Bezugssystem mit den Achsen `X`, `Z`:
+- `z` parallel zu `X`: `Z`
+- `z` senkrecht zu `X`: `X`
+- sonst: **minus** die normierte Projektion von `X` in die Ebene senkrecht zu `z`
+
+`Y = z × x`. Jeder der folgenden Fälle passt dazu.
+
+| Nr. | Fangpunkt | O | X | Y | Z |
+|---|---|---|---|---|---|
+| U1 | Ecke (40,30,20), Skizzenpunkt, Konstruktionspunkt | Punkt | 1,0,0 | 0,1,0 | 0,0,1 |
+| U2 | Kante (40,30,0)→(0,30,0), Mitte | 20,30,0 | 0,0,1 | 0,1,0 | −1,0,0 |
+| U3 | Kante (40,0,0)→(40,30,0), Mitte | 40,15,0 | 1,0,0 | 0,0,−1 | 0,1,0 |
+| U4 | Linie Richtung (1,1,0) | Anfang | −0,7071; 0,7071; 0 | 0,0,1 | 0,7071; 0,7071; 0 |
+| U5 | Linie Richtung (1,2,3) | Anfang | −0,9636; 0,1482; 0,2224 | 0; −0,8321; 0,5547 | 0,2673; 0,5345; 0,8018 |
+| U6 | Linie Richtung (0,1,1) | Anfang | 1,0,0 | 0; 0,7071; −0,7071 | 0; 0,7071; 0,7071 |
+| U7 | Linie Richtung (1,0,1) | Anfang | −0,7071; 0; 0,7071 | 0,−1,0 | 0,7071; 0; 0,7071 |
+| U8 | Fläche +X, Mitte | 40,15,10 | 0,0,1 | 0,−1,0 | 1,0,0 |
+| U9 | Fläche −Z, Mitte | 20,15,0 | 1,0,0 | 0,−1,0 | 0,0,−1 |
+| U10 | Deckfläche + Kante (40,0,20)→(40,30,20), Mitte | 40,15,20 | 0,1,0 | −1,0,0 | 0,0,1 |
+| U11 | Fläche −X + Kante (0,30,20)→(0,0,20), Mitte | 0,15,20 | 0,−1,0 | 0,0,1 | −1,0,0 |
+| U12 | Kreiskante, Skizzenkreis, Profil: Mitte | Mittelpunkt | 1,0,0 | 0,1,0 | 0,0,1 |
+| U13 | Skizzenbogen: Anfang, Mitte, Ende | Kurvenpunkt | 1,0,0 | 0,1,0 | 0,0,1 (Bogennormale) |
+| U14 | Zylinder: Anfang, Mitte, Ende | auf der Achse | 1,0,0 | 0,1,0 | 0,0,1 (Achse) |
+| U15 | Kugel, Torus | Mittelpunkt | 1,0,0 | 0,1,0 | 0,0,1 |
+
+- Bei Kanten ist Z die Kantenrichtung, bei Flächen die Außennormale. Bei „Fläche + Kante“ ist X die Kantenrichtung (nicht der Umlaufsinn der Fläche).
+- Für einen offenen Bogen lehnt Fusion den Mittelpunkt ab.
+- `globalOrientParameterOne/Two` änderten bei Zylinder, Kugel und Torus nichts.
+- Konstruktionsebene und -achse nimmt die API nicht als Fangpunkt an.
+
+### E3.3 Achsausrichtung
+
+Grundsystem ist das des Fangpunkts, nicht die Welt.
+
+| Nr. | Eingabe | X | Y | Z |
+|---|---|---|---|---|
+| U20 | Ecke, Z = Kante +y | 1,0,0 | 0,0,−1 | 0,1,0 |
+| U21 | Ecke, Z = Linie (1,2,3) | wie U5 | wie U5 | wie U5 |
+| U22 | Kante −x (U2), Z = Kante +y | 0,0,1 | 1,0,0 | 0,1,0 |
+| U23 | Ecke, X = Kante −x | −1,0,0 | 0,−1,0 | 0,0,1 |
+| U24 | Ecke, X = Kante +z | 0,0,1 | 0,−1,0 | 1,0,0 |
+| U25 | Ecke, X = Linie (1,2,3) | 0,2673; 0,5345; 0,8018 | 0,8944; −0,4472; 0 | 0,3586; 0,7171; −0,5976 |
+| U26 | Z = Kante +y, X = Kante −x | −1,0,0 | 0,0,1 | 0,1,0 |
+| U27 | Z = Kante +y, X = Linie (1,2,3) | −0,3162; 0; −0,9487 | −0,9487; 0; 0,3162 | 0,1,0 |
+| U28 | Z = Kante +y, X = Kante +y | 1,0,0 | 0,0,−1 | 0,1,0 |
+
+- Nur Z: `x = h(z, X, Z)`. Nur X: `z = h(x, Z, X)` (dieselbe Regel, Rollen getauscht). Beide: Z gilt genau, X ist der Hinweis; ein X parallel zu Z wird nicht beachtet (wie nur Z).
+- Zulässig waren Kante, Skizzenlinie, ebene Fläche (Normale), Zylinderfläche (Achse), Achse, Ebene.
+
+### E3.4 Winkel und Versatz
+
+- Lage = Grundsystem (nach der Achsausrichtung) · Rx · Ry · Rz: Drehung um die mitgedrehten Achsen, erst X, dann Y, dann Z.
+- Der Versatz läuft entlang der Achsen des Grundsystems **vor** den Winkeln.
+
+| Nr. | Eingabe (Ecke 40,30,0) | Ergebnis |
+|---|---|---|
+| U30 | X 30°, Y 40°, Z 50° | X 0,4924; 0,87; 0,0252 · Y −0,5868; 0,3105; 0,7478 · Z 0,6428; −0,383; 0,6634 |
+| U31 | Z 90°, Versatz 1/2/3 | O 41,32,3; X 0,1,0 |
+| U32 | Kante U2, Z 90°, Versatz 1/2/3 | O 17,32,1; X 0,1,0; Y 0,0,−1; Z −1,0,0 |
+| U33 | Z = Kante +y, Z-Winkel 30°, Versatz 1/2/3 | O 41,33,−2; X 0,866; 0; −0,5 |
+| U34 | X 400° / X −200° | angenommen, wie 40° / 160° |
+
+### E3.5 Darstellung, Nutzung, Löschen
+
+- Die Ansicht zeigt nur ein Dreibein mit Pfeilen in Bildschirmgröße (X rot, Y grün, Z blau), keine Ebenen.
+- Die sieben Kinder haben eigene Augen, Vorgabe **aus**. Ist das BKS ausgeblendet, sind auch eingeschaltete Kinder nicht zu sehen; ihr Auge bleibt an.
+- Als Bezug angenommen: Skizze auf XY/XZ/YZ, Versatz- und Winkelebene, Achse durch zwei Punkte und aus zwei Ebenen, Punkt aus Achse und Ebene, Drehachse, Projizieren/Einbeziehen von O (Punkt), X (Linie) und einer senkrechten Ebene (Linie), BKS auf dem Ursprung eines BKS.
+- Das BKS folgt seinem Bezug (Kasten 20 → 35: O z = 35).
+- Bezug gelöscht: **Warnung**, das BKS bleibt an der gemerkten Stelle. BKS gelöscht: Seine Skizze geht mit.
+
+### E3.6 Nicht gemessen
+
+- Wo und wie groß Fusion Ebenennamen zeichnet (nicht im API-Bild), ob sie auch an den Kinderebenen eines BKS stehen und ob „Objektsichtbarkeit“ je Dokument oder je Programm gilt.
+- Auswahl der Fangpunkte in der Oberfläche; laut Hilfe hält Strg die Fläche unter dem Zeiger fest.
+- Griffe und Größe des Dreibeins, Feldreihenfolge des Fensters.
