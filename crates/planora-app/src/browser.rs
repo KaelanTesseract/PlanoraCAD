@@ -2767,8 +2767,7 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
                 let icon = match kind {
                     ConstructionKind::Axis => FeatureIcon::Axis,
                     ConstructionKind::Point => FeatureIcon::Point,
-                    // E3-offen: eigenes Symbol folgt; bis dahin das des Punkts.
-                    ConstructionKind::Ucs => FeatureIcon::Point,
+                    ConstructionKind::Ucs => FeatureIcon::Ucs,
                     ConstructionKind::Plane => FeatureIcon::Plane,
                 };
                 paint_feature_icon(p, rect, icon, c);
@@ -2870,11 +2869,7 @@ fn ucs_parts(
     for part in UcsPart::ALL {
         let name = ucs_part_name(part);
         let shown = state.is_ucs_part_shown(id, part);
-        let icon = match part {
-            UcsPart::Origin => FeatureIcon::Point,
-            UcsPart::Axis(_) => FeatureIcon::Axis,
-            UcsPart::Plane(_) => FeatureIcon::Plane,
-        };
+        let icon = FeatureIcon::UcsPart(part);
         let resp = row_lead(
             ui,
             BODY_INDENT,

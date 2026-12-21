@@ -233,6 +233,19 @@ fn every_hand_drawn_icon_draws_with_the_theme_width() {
             widths(|p, r| icons::paint_source(p, r, icons::IconSource::PointMethod(cmd), color)),
         ));
     }
+    // TP 7 E3: der Befehl „Benutzerkoordinatensystem (BKS)“.
+    all.push((
+        "UcsCommand".into(),
+        widths(|p, r| icons::paint_source(p, r, icons::IconSource::Ucs, color)),
+    ));
+    // TP 7 E3: die sieben Kinder des BKS.
+    for part in planora_feature::UcsPart::ALL {
+        let fi = icons::FeatureIcon::UcsPart(part);
+        all.push((
+            format!("{fi:?}"),
+            widths(|p, r| icons::paint_feature_icon(p, r, fi, color)),
+        ));
+    }
     for fi in [
         icons::FeatureIcon::Sketch,
         icons::FeatureIcon::Move,
@@ -241,6 +254,7 @@ fn every_hand_drawn_icon_draws_with_the_theme_width() {
         icons::FeatureIcon::Plane,
         icons::FeatureIcon::Axis,
         icons::FeatureIcon::Point,
+        icons::FeatureIcon::Ucs,
     ] {
         all.push((
             format!("{fi:?}"),
@@ -372,6 +386,7 @@ fn every_sketch_tool_and_action_has_an_icon_source() {
             | IconSource::Plane(_)
             | IconSource::Axis
             | IconSource::PointMethod(_)
+            | IconSource::Ucs
             | IconSource::Extrude(_) => {}
         }
     }
@@ -636,6 +651,64 @@ fn inspect_menu_icon_matches_browser_row() {
             let menu = paint(&|p, r| icons::paint_source(p, r, *src, color));
             let browser = paint(&|p, r| row(p, r, dark));
             assert_eq!(menu, browser, "{name} (dark={dark}) differs from its row");
+        }
+    }
+}
+
+/// Alle Formen eines Symbols (Art, Punkte, Strichbreite), zum Vergleich zweier Symbole.
+fn painted_shapes(paint: impl Fn(&egui::Painter, Rect)) -> String {
+    let ctx = egui::Context::default();
+    ctx.set_fonts(fonts::definitions());
+    let mut o = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(16.0, 16.0));
+        paint(ui.painter(), rect);
+    });
+    o.textures_delta.clear();
+    o.shapes
+        .iter()
+        .map(|c| format!("{:?}", c.shape))
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+/// TP 7 E3: Das Benutzerkoordinatensystem hat eigene Symbole für Befehl, Feature (Baum und
+/// Zeitachse) und seine sieben Kinder; keins gleicht einem anderen oder dem Punkt, der Achse oder
+/// der Ebene.
+#[test]
+fn ucs_command_feature_and_children_have_their_own_icons() {
+    use icons::{FeatureIcon, IconSource};
+    use planora_feature::{FeatureKind, SnapRef, UcsFeature, planes::PointRef};
+    let color = icons::stroke_color(false, true);
+    let kind = FeatureKind::Ucs(UcsFeature::new(SnapRef::Point(PointRef::Origin)));
+    assert_eq!(FeatureIcon::of(&kind), FeatureIcon::Ucs);
+    let mut all: Vec<(String, String)> = vec![
+        (
+            "Befehl".into(),
+            painted_shapes(|p, r| icons::paint_source(p, r, IconSource::Ucs, color)),
+        ),
+        (
+            "Feature".into(),
+            painted_shapes(|p, r| icons::paint_feature_icon(p, r, FeatureIcon::Ucs, color)),
+        ),
+    ];
+    for part in planora_feature::UcsPart::ALL {
+        all.push((
+            format!("{part:?}"),
+            painted_shapes(|p, r| {
+                icons::paint_feature_icon(p, r, FeatureIcon::UcsPart(part), color)
+            }),
+        ));
+    }
+    for fi in [FeatureIcon::Point, FeatureIcon::Axis, FeatureIcon::Plane] {
+        all.push((
+            format!("{fi:?}"),
+            painted_shapes(|p, r| icons::paint_feature_icon(p, r, fi, color)),
+        ));
+    }
+    for (i, (name, shapes)) in all.iter().enumerate() {
+        assert!(!shapes.is_empty(), "{name} zeichnet nichts");
+        for (other, o) in &all[..i] {
+            assert_ne!(shapes, o, "{name} und {other} haben dasselbe Symbol");
         }
     }
 }

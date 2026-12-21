@@ -263,6 +263,11 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
                 track(ws, a);
             }
         }
+        // Konstruieren → Benutzerkoordinatensystem (BKS), TP 7 E3: eigenes Fenster.
+        Action::Ucs => {
+            app::open_ucs(ws);
+            track(ws, a);
+        }
         Action::PointAtPoint
         | Action::PointTwoEdges
         | Action::PointThreePlanes
@@ -794,6 +799,12 @@ fn window_open(tab: &DocTab, a: Action) -> bool {
             Some(CreateDialog::RevolveSketch { .. } | CreateDialog::Revolve(_))
         ),
         Action::Fillet => tab.blend_dialog.is_some(),
+        // Das Fenster „Benutzerkoordinatensystem (BKS)“ zum Anlegen (TP 7 E3); Bearbeiten ist
+        // kein neuer Befehl.
+        Action::Ucs => tab
+            .ucs_dialog
+            .as_ref()
+            .is_some_and(|d| d.editing().is_none()),
         Action::CreateSketch => matches!(
             tab.state.pending_pick,
             Some(crate::state::PendingPick::NewSketch)
@@ -838,6 +849,7 @@ fn made_by(a: Action, kind: &FeatureKind) -> bool {
         Action::ExtrudeSketch => matches!(kind, FeatureKind::Extrude { .. }),
         Action::RevolveSketch => matches!(kind, FeatureKind::Revolve { .. }),
         Action::Fillet => matches!(kind, FeatureKind::Verrunden { .. }),
+        Action::Ucs => matches!(kind, FeatureKind::Ucs(_)),
         Action::CreateSketch => matches!(kind, FeatureKind::Sketch(_)),
         _ => false,
     }

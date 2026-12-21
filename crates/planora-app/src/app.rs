@@ -3276,10 +3276,25 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     }
 }
 
-/// Menü „Konstruieren“ (Skizzen 6): die fünf Konstruktionsebenen wie in Fusion, mit ihren
-/// Tasten aus der Belegung.
+/// Menü „Konstruieren“ (Skizzen 6): wie in Fusion zuerst das Benutzerkoordinatensystem (TP 7 E3,
+/// Abgleich E3.1), dann die Konstruktionsebenen, -achsen und -punkte, mit ihren Tasten aus der
+/// Belegung.
 #[doc(hidden)]
 pub fn construct_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
+    let keys = keymap::shortcut_hint(&ws.keymap, Action::Ucs);
+    if icons::source_entry_keys(
+        ui,
+        icons::IconSource::Ucs,
+        &Action::Ucs.label(),
+        &keys,
+        true,
+    )
+    .clicked()
+    {
+        commands::run_action(ws, Action::Ucs);
+        ui.close();
+    }
+    ui.separator();
     for cmd in PlaneCommand::ALL {
         let keys = keymap::shortcut_hint(&ws.keymap, cmd.action());
         if icons::source_entry_keys(ui, icons::IconSource::Plane(cmd), &cmd.label(), &keys, true)

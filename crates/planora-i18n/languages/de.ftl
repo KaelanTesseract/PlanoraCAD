@@ -5359,6 +5359,11 @@ undo-point-edit = Punkt ändern
 # --- Benutzerkoordinatensystem (TP 7 E3) ---
 feature-label-ucs = Benutzerkoordinatensystem
 feature-what-ucs = Ein Maß des Benutzerkoordinatensystems
+action-ucs = Benutzerkoordinatensystem (BKS)
+props-ucs-origin = Ursprung
+props-ucs-dir-x = Richtung X
+props-ucs-dir-y = Richtung Y
+props-ucs-dir-z = Richtung Z
 ucs-title = Benutzerkoordinatensystem (BKS)
 ucs-snap-point = Fangpunkt
 ucs-axis-alignment = Achsausrichtung

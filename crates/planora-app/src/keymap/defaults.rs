@@ -152,6 +152,10 @@ action_table! {
     SelectPriorityEdge, "auswahl.prioritaet_kante", "action-select-priority-edge", Model, [];
     /// Fusion „Durch alles wählen“ (umschalten); ohne Vorgabetaste, belegbar.
     SelectThrough, "auswahl.durch_alles", "action-select-through", Model, [];
+    // Menü „Konstruieren“ (TP 7 E3): zuerst das Benutzerkoordinatensystem; ohne Vorgabetaste
+    // wie in Fusion, belegbar.
+    /// Fusion „Benutzerkoordinatensystem (BKS)“.
+    Ucs, "konstruieren.bks", "action-ucs", Model, [];
     // Menü „Konstruieren“ (Skizzen 6): die Fenster der Konstruktionsebenen; ohne Vorgabetaste
     // wie in Fusion, belegbar.
     /// Fusion „Ebene versetzen“.
@@ -506,7 +510,8 @@ impl Action {
         matches!(
             self,
             Action::ExtrudeSketch | Action::RevolveSketch | Action::Fillet | Action::CreateSketch
-        ) || crate::plane_dialog::PlaneCommand::for_action(self).is_some()
+        ) || self == Action::Ucs
+            || crate::plane_dialog::PlaneCommand::for_action(self).is_some()
             || crate::axis_info::AxisCommand::for_action(self).is_some()
             || crate::point_info::PointCommand::for_action(self).is_some()
             || self.sketch_tool().is_some()

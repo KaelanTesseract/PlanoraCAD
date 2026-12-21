@@ -5378,6 +5378,11 @@ undo-point-edit = Change point
 # --- User coordinate system (TP 7 E3) ---
 feature-label-ucs = User Coordinate System
 feature-what-ucs = A size of the user coordinate system
+action-ucs = User Coordinate System (UCS)
+props-ucs-origin = Origin
+props-ucs-dir-x = X direction
+props-ucs-dir-y = Y direction
+props-ucs-dir-z = Z direction
 ucs-title = User Coordinate System (UCS)
 ucs-snap-point = Snap Point
 ucs-axis-alignment = Axis Alignment

@@ -1420,3 +1420,84 @@ fn a_face_with_many_edges_gives_all_points() {
         assert_eq!(frame.origin, h.pos);
     }
 }
+
+// --- Eigenschaften (Task 8) ------------------------------------------------------------------
+
+/// Wert der Eigenschaftszeile `label` (die erste mit dieser Bezeichnung).
+fn prop<'a>(rows: &'a [(String, String)], label: &str) -> Option<&'a str> {
+    rows.iter()
+        .find(|(k, _)| k == label)
+        .map(|(_, v)| v.as_str())
+}
+
+/// TP 7 E3: Die Eigenschaften eines BKS zeigen Fangpunkt, Ursprung, die drei Achsrichtungen,
+/// Winkel und Versatz (mit Formel, wo das Feld eine hat) und die gesetzte Achsausrichtung.
+#[test]
+fn properties_show_snap_origin_axes_angles_offsets_and_alignment() {
+    use planora_app::properties::parameter_rows;
+    use planora_app::sketch_view::format_number;
+    use planora_i18n::{fmt_len, fmt_len_num};
+    let mut w = scene();
+    let id = create(&mut w);
+    let s = &w.active_tab().state;
+    let f = s.document.feature(id).unwrap();
+    let frame = s.document.ucs_frame(id).unwrap();
+    let rows = parameter_rows(s, &f.kind);
+    let snap = prop(&rows, "Fangpunkt").expect("Fangpunkt");
+    assert!(!snap.is_empty());
+    let unit = planora_i18n::current_unit().symbol();
+    let triple = |v: DVec3| {
+        format!(
+            "{} / {} / {} {unit}",
+            fmt_len_num(v.x),
+            fmt_len_num(v.y),
+            fmt_len_num(v.z)
+        )
+    };
+    assert_eq!(prop(&rows, "Ursprung"), Some(triple(frame.origin).as_str()));
+    let dir = |v: DVec3| {
+        format!(
+            "{} / {} / {}",
+            format_number(v.x, 4),
+            format_number(v.y, 4),
+            format_number(v.z, 4)
+        )
+    };
+    assert_eq!(prop(&rows, "Richtung X"), Some(dir(frame.x).as_str()));
+    assert_eq!(prop(&rows, "Richtung Y"), Some(dir(frame.y).as_str()));
+    assert_eq!(prop(&rows, "Richtung Z"), Some(dir(frame.z).as_str()));
+    // Winkel: mit Formel „15*2 = 30 °“, sonst die Zahl.
+    let z = prop(&rows, "Z-Winkel").expect("Z-Winkel");
+    assert!(z.starts_with("15*2") && z.contains("30"), "{z}");
+    assert!(prop(&rows, "X-Winkel").is_some_and(|v| v.starts_with('0')));
+    assert!(prop(&rows, "Y-Winkel").is_some());
+    assert_eq!(prop(&rows, "Versatz X"), Some(fmt_len(5.0).as_str()));
+    assert_eq!(prop(&rows, "Versatz Y"), Some(fmt_len(0.0).as_str()));
+    assert!(prop(&rows, "Versatz Z").is_some());
+    // Achsausrichtung: nur die gesetzte Z-Achse.
+    assert!(prop(&rows, "Z-Achse").is_some_and(|v| !v.is_empty()));
+    assert_eq!(prop(&rows, "X-Achse"), None);
+    // Die Reihenfolge wie im Fenster: Fangpunkt zuerst, Achsausrichtung zuletzt.
+    let pos = |label: &str| rows.iter().position(|(k, _)| k == label).unwrap();
+    assert!(pos("Fangpunkt") < pos("Ursprung"));
+    assert!(pos("Ursprung") < pos("Richtung X"));
+    assert!(pos("Richtung Z") < pos("X-Winkel"));
+    assert!(pos("Z-Winkel") < pos("Versatz X"));
+    assert!(pos("Versatz Z") < pos("Z-Achse"));
+}
+
+/// TP 7 E3: Doppelklick auf den Schritt in der Zeitachse (wie im Baum, `browser::edit`) öffnet
+/// das Fenster des BKS zum Bearbeiten; das alte BKS ist währenddessen ausgeblendet.
+#[test]
+fn double_click_on_the_timeline_step_opens_the_ucs_for_editing() {
+    let mut w = scene();
+    let id = create(&mut w);
+    planora_app::history_bar::open_step(&mut w, id);
+    let tab = w.active_tab_mut();
+    let mut d = tab.ucs_dialog.take().expect("Fenster des BKS");
+    assert_eq!(d.editing(), Some(id));
+    assert!(tab.construct_dialog.is_none() && tab.feature_dialog.is_none());
+    let _ = d.sync(&mut tab.state);
+    assert_eq!(tab.state.construct_editing, Some(id));
+    assert!(tab.state.ucs_markers().is_empty(), "das alte BKS ist aus");
+}

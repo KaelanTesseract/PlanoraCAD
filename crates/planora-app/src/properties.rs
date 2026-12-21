@@ -504,7 +504,7 @@ fn mm(v: f64) -> String {
 }
 
 /// Drei Längen (in mm) „x / y / z“ mit Einheit der Anzeige.
-fn triple(v: DVec3) -> String {
+pub(crate) fn triple(v: DVec3) -> String {
     format!(
         "{} / {} / {} {}",
         planora_i18n::fmt_len_num(v.x),
@@ -557,8 +557,16 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
     match kind {
         FeatureKind::Axis(af) => crate::axis_info::property_rows(state, &af.def),
         FeatureKind::Point(pf) => crate::point_info::property_rows(state, &pf.def),
-        // E3-offen: Eigenschaftenzeilen des Benutzerkoordinatensystems folgen.
-        FeatureKind::Ucs(_) => Vec::new(),
+        FeatureKind::Ucs(uf) => {
+            // Formeln und Ergebnis hängen am Feature: das mit genau dieser Art, sonst (eine Kopie
+            // der Art) das erste mit gleicher Definition.
+            let feature = doc
+                .features()
+                .iter()
+                .find(|f| std::ptr::eq(&f.kind, kind))
+                .or_else(|| doc.features().iter().find(|f| f.kind == *kind));
+            crate::ucs_dialog::property_rows(state, uf, feature)
+        }
         FeatureKind::Sketch(s) => {
             let plane = match &s.plane {
                 SketchPlane::Standard(StandardPlane::XY) => tr!("tree-plane-xy"),

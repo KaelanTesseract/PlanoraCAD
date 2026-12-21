@@ -106,6 +106,59 @@ fn number_label(key: FieldKey) -> String {
     }
 }
 
+/// Eigenschaftszeilen eines BKS (Eigenschaftenfeld, Zeitachse): Fangpunkt, berechneter Ursprung
+/// und Achsrichtungen (nur mit Ergebnis), Winkel und Versatz (mit Formel, wo das Feld eine hat)
+/// und die gesetzte Achsausrichtung, in der Reihenfolge des Fensters. `feature` liefert Formeln
+/// und Ergebnis; ohne es stehen nur die Werte da.
+pub fn property_rows(
+    state: &AppState,
+    uf: &UcsFeature,
+    feature: Option<&planora_feature::Feature>,
+) -> Vec<(String, String)> {
+    use crate::formula_field::{formula_text, unit_value, value_text};
+    use planora_i18n::fmt_num;
+    let mut rows = vec![(tr!("ucs-snap-point"), describe_snap(state, &uf.snap))];
+    if let Some(frame) = feature.and_then(planora_feature::Feature::ucs_frame) {
+        rows.push((
+            tr!("props-ucs-origin"),
+            crate::properties::triple(frame.origin),
+        ));
+        let dir = |v: planora_math::DVec3| {
+            format!(
+                "{} / {} / {}",
+                fmt_num(v.x, 4),
+                fmt_num(v.y, 4),
+                fmt_num(v.z, 4)
+            )
+        };
+        rows.push((tr!("props-ucs-dir-x"), dir(frame.x)));
+        rows.push((tr!("props-ucs-dir-y"), dir(frame.y)));
+        rows.push((tr!("props-ucs-dir-z"), dir(frame.z)));
+    }
+    let scope = state.document.param_scope();
+    let values = uf.angles.iter().chain(&uf.offsets);
+    for ((key, unit), value) in NUMBERS.into_iter().zip(values) {
+        let text = match feature.and_then(|f| f.formulas().get(&key)) {
+            Some(formula) => format!(
+                "{} {}",
+                formula_text(formula, unit, &scope),
+                value_text(*value, unit)
+            ),
+            None => unit_value(*value, unit),
+        };
+        rows.push((number_label(key), text));
+    }
+    for (label, axis) in [
+        (tr!("ucs-z-axis"), &uf.z_axis),
+        (tr!("ucs-x-axis"), &uf.x_axis),
+    ] {
+        if let Some(axis) = axis {
+            rows.push((label, describe_dir(state, axis)));
+        }
+    }
+    rows
+}
+
 /// Text des gefüllten Felds „Fangpunkt“: die Geometrie und, wo sie mehrere bietet, die Stelle.
 fn describe_snap(state: &AppState, snap: &SnapRef) -> String {
     let (what, spot) = match snap {
