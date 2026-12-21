@@ -323,6 +323,9 @@ Felder laut Hilfe: Fangpunkt; X-, Y-, Z-Winkel; Versatz X, Y, Z; optional Z-Achs
 | U15 | Kugel, Torus | Mittelpunkt | 1,0,0 | 0,1,0 | 0,0,1 |
 
 - Bei Kanten ist Z die Kantenrichtung, bei Flächen die Außennormale. Bei „Fläche + Kante“ ist X die Kantenrichtung (nicht der Umlaufsinn der Fläche).
+- **Mitte einer Fläche oder eines Profils** ist die Mitte des Begrenzungsrechtecks, nicht der Schwerpunkt (die API-Doku sagt es anders). L-Fläche mit den Ecken (0,0), (40,0), (40,10), (10,10), (10,30), (0,30): Ursprung (20,15), Schwerpunkt wäre (15,10). Profil ebenso. Platte 40×30 mit Loch: (20,15) ab ihrer Ecke.
+- **Schräge Fläche** mit Normale (−0,6; 0,8; 0): X −0,8; −0,6; 0 · Y 0,0,1. Mit Kante (140,30,0)→(100,0,0): X −0,8; −0,6; 0 (Kantenrichtung, ohne Minus).
+- Zylinder mit Achse (0,0,−1) (nach unten extrudiert): X 1,0,0 · Y 0,−1,0 · Z 0,0,−1. „Anfang“ und „Ende“ hängen von der Baurichtung ab.
 - Für einen offenen Bogen lehnt Fusion den Mittelpunkt ab.
 - `globalOrientParameterOne/Two` änderten bei Zylinder, Kugel und Torus nichts.
 - Konstruktionsebene und -achse nimmt die API nicht als Fangpunkt an.
