@@ -1211,3 +1211,36 @@ fn capturing_a_double_click_for_a_view_action() {
         Keymap::defaults().bindings(Action::Save)
     );
 }
+
+/// Umschalt+Ziffer erfassen: gespeichert wird die Ziffer, und solange die Taste unten ist, löst
+/// sie nichts aus; die Sperre endet auch, wenn man Umschalt zuerst loslässt.
+#[test]
+fn capturing_shift_digit_stores_the_digit_and_unlocks() {
+    let shift = Modifiers::SHIFT;
+    let event = |repeat: bool| Event::Key {
+        key: Key::Quote,
+        physical_key: Some(Key::Num2),
+        pressed: true,
+        repeat,
+        modifiers: shift,
+    };
+    let mut r = rig();
+    let tabs = r.tabs();
+    r.filter(&Action::New.label());
+    r.click(&change(), 0);
+    r.frame_with(vec![event(false)], shift);
+    assert_eq!(
+        r.km().bindings(Action::New),
+        &[chord(Key::Num2, false, true, false)]
+    );
+    for _ in 0..3 {
+        r.frame_with(vec![event(true)], shift);
+        assert!(viewport_typing(&r), "gesperrt, solange die Taste unten ist");
+    }
+    assert_eq!(r.tabs(), tabs);
+    r.frame_with(vec![release_event(Key::Num2, NONE)], NONE);
+    r.settle();
+    assert!(!viewport_typing(&r), "Sperre weg");
+    r.frame_with(vec![event(false)], shift);
+    assert_eq!(r.tabs(), tabs + 1);
+}

@@ -671,7 +671,7 @@ fn hidden_line_vertices(lines: &[LineVertex]) -> Vec<HiddenLineVertex> {
     out
 }
 
-/// Tiefe der Körperkanten ohne Schreiben: `LessEqual` für sichtbare, `Always` im Drahtgitter
+/// Tiefe der Körperkanten ohne Schreiben: `LessEqual` für sichtbare, `Always` im Drahtkörper
 /// (alle Kanten durchgezogen), `Greater` für verdeckte (nur hinter den Flächen).
 fn line_depth_stencil(depth_compare: wgpu::CompareFunction) -> wgpu::DepthStencilState {
     wgpu::DepthStencilState {
@@ -683,7 +683,7 @@ fn line_depth_stencil(depth_compare: wgpu::CompareFunction) -> wgpu::DepthStenci
     }
 }
 
-/// Tiefe der Körperkanten im Stil „Drahtgitter“: ohne Prüfung, alle Kanten durchgezogen.
+/// Tiefe der Körperkanten im Stil „Drahtkörper“: ohne Prüfung, alle Kanten durchgezogen.
 fn line_always_depth_stencil() -> wgpu::DepthStencilState {
     line_depth_stencil(wgpu::CompareFunction::Always)
 }
@@ -693,7 +693,7 @@ fn hidden_line_depth_stencil() -> wgpu::DepthStencilState {
     line_depth_stencil(wgpu::CompareFunction::Greater)
 }
 
-/// Ziel der Flächen in den Drahtgitterstilen: nur Tiefe, keine Farbe.
+/// Ziel der Flächen in den Drahtkörper-Stilen: nur Tiefe, keine Farbe.
 fn face_depth_target(format: wgpu::TextureFormat) -> wgpu::ColorTargetState {
     wgpu::ColorTargetState {
         format,
@@ -1213,9 +1213,9 @@ pub fn analysis_pipeline_for_timing(
 /// Pipelines der Darstellungsstile außer der Vorgabe (TP 8, Spec §5.6), im ersten Bild mit
 /// einem solchen Stil gebaut ([`GpuScene::ensure_style`]).
 struct StylePipelines {
-    /// Flächen nur in die Tiefe (Drahtgitter): gleiche Tiefe und gleicher Versatz wie die Flächen.
+    /// Flächen nur in die Tiefe (Drahtkörper): gleiche Tiefe und gleicher Versatz wie die Flächen.
     face_depth: wgpu::RenderPipeline,
-    /// Körperkanten ohne Tiefenprüfung (Drahtgitter).
+    /// Körperkanten ohne Tiefenprüfung (Drahtkörper).
     line_always: wgpu::RenderPipeline,
     /// Verdeckte Kanten: gestrichelt, gedämpft, nur hinter den Flächen.
     hidden_line: wgpu::RenderPipeline,
@@ -1229,6 +1229,8 @@ struct CapPipelines {
     /// Körper im Stencil markieren, dann das Rechteck füllen ([`crate::cap`]).
     cap_mark: wgpu::RenderPipeline,
     cap_fill: wgpu::RenderPipeline,
+    /// Wie `cap_fill`, aber nur in die Tiefe (Drahtkörper nach `depth_reset`).
+    cap_depth: wgpu::RenderPipeline,
     /// Setzt den Stencil unter dem Rechteck ganz auf 0 (auch wo `fs_cap` verworfen hat).
     cap_reset: wgpu::RenderPipeline,
 }
@@ -1359,6 +1361,12 @@ impl LazySource {
             target_format.into(),
             cap_fill_depth_stencil(),
         );
+        let cap_depth_pipeline = make_cap_pipeline(
+            "planora-cap-depth",
+            "fs_cap",
+            cap_mark_target(target_format),
+            cap_fill_depth_stencil(),
+        );
         let cap_reset_pipeline = make_cap_pipeline(
             "planora-cap-reset",
             "fs_cap_reset",
@@ -1369,6 +1377,7 @@ impl LazySource {
         CapPipelines {
             cap_mark: cap_mark_pipeline,
             cap_fill: cap_fill_pipeline,
+            cap_depth: cap_depth_pipeline,
             cap_reset: cap_reset_pipeline,
         }
     }
@@ -1548,6 +1557,8 @@ struct PaneGpu {
     overlay_lines: OverlayBuffer,
     /// Umrisslinien gekrümmter Flächen ([`crate::silhouette`]), nur in den Drahtkörper-Stilen.
     silhouettes: OverlayBuffer,
+    /// Szenenstand und Auge, für die `silhouettes` gelten.
+    silhouettes_for: Option<(u64, [u32; 3])>,
     /// Uniform-Feld der Analyse-Parameter aller Plätze (Augpunkt und Bezugsrahmen der Streifen
     /// hängen an der Kamera), je Bild beschrieben.
     analysis_params: wgpu::Buffer,
@@ -1617,6 +1628,7 @@ impl PaneGpu {
             overlay_triangles: OverlayBuffer::default(),
             overlay_lines: OverlayBuffer::default(),
             silhouettes: OverlayBuffer::default(),
+            silhouettes_for: None,
             analysis_params,
             analysis_bind_group: None,
             analysis_plan: Vec::new(),
@@ -1746,6 +1758,11 @@ impl PaneGpu {
 
 /// GPU-Ressourcen des Viewports. Liegen in `egui_wgpu::CallbackResources`.
 pub struct GpuScene {
+    /// Szenenstand, für den `contour_edges` geprüft ist.
+    contour_version: Option<u64>,
+    /// Mögliche Umrisskanten der Szene mit der Kennzahl ihrer Geometrie ([`crate::silhouette`]),
+    /// erst beim ersten Fenster im Drahtkörper gebaut.
+    contour_edges: Option<(u64, Vec<crate::silhouette::ContourEdge>)>,
     face_pipeline: wgpu::RenderPipeline,
     line_pipeline: wgpu::RenderPipeline,
     grid_pipeline: wgpu::RenderPipeline,
@@ -2379,6 +2396,8 @@ impl GpuScene {
             hidden_line_buffer: None,
             hidden_lines_too_large: None,
             stroke_limit_warned: false,
+            contour_version: None,
+            contour_edges: None,
             overlay_triangle_pipeline,
             overlay_line_pipeline,
             uploaded_version: None,
@@ -2952,13 +2971,24 @@ impl GpuScene {
             .upload(device, queue, &cb.overlay.triangles, 3);
         pane.overlay_lines
             .upload(device, queue, &cb.overlay.lines, 2);
-        // Umrisslinien folgen dem Auge, also je Bild und Fenster neu.
-        let silhouettes = if cb.style.faces_colored() {
-            Vec::new()
-        } else {
-            crate::silhouette::silhouette_lines(&cb.scene, cb.eye.into(), cb.scene.edge_base)
-        };
-        pane.silhouettes.upload(device, queue, &silhouettes, 2);
+        // Umrisslinien folgen dem Auge: neu nur, wenn sich Szene oder Auge geändert haben.
+        if !cb.style.faces_colored() {
+            let key = Some((cb.scene_version, cb.eye.map(f32::to_bits)));
+            if pane.silhouettes_for != key {
+                if self.contour_version != Some(cb.scene_version) {
+                    let geometry = crate::silhouette::geometry_key(&cb.scene);
+                    if self.contour_edges.as_ref().is_none_or(|c| c.0 != geometry) {
+                        let edges = crate::silhouette::contour_edges(&cb.scene);
+                        self.contour_edges = Some((geometry, edges));
+                    }
+                    self.contour_version = Some(cb.scene_version);
+                }
+                let edges = self.contour_edges.as_ref().map_or(&[][..], |c| &c.1);
+                let lines = crate::silhouette::silhouette_lines(&cb.scene, edges, cb.eye.into());
+                pane.silhouettes.upload(device, queue, &lines, 2);
+                pane.silhouettes_for = key;
+            }
+        }
     }
 
     /// Wie oft die Szene hochgeladen wurde (für Tests): einmal je `scene_version`, gleich wie
@@ -3281,6 +3311,50 @@ impl GpuScene {
         }
     }
 
+    /// Zeichnet die Deckflächen des Querschnitts; `depth_only` nur in die Tiefe.
+    fn paint_caps(&self, pane: &PaneGpu, render_pass: &mut wgpu::RenderPass<'_>, depth_only: bool) {
+        if let (Some(vb), Some(ib)) = (&self.face_vertex_buffer, &self.face_index_buffer) {
+            // Je Körper markieren, füllen, Stencil zurücksetzen ([`cap_steps`]).
+            // Markieren nutzt die Flächenpuffer, also auch für analysierte Körper.
+            if let (Some(cvb), Some(lazy), false) = (
+                &pane.cap_vertex_buffer,
+                &self.cap_pipelines,
+                pane.caps.is_empty(),
+            ) {
+                render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                render_pass.set_stencil_reference(0);
+                for step in cap_steps(pane.caps.len()) {
+                    let quad = |k: usize| {
+                        let k = u32::try_from(k).unwrap_or(u32::MAX / 6) * 6;
+                        k..k + 6
+                    };
+                    match step {
+                        CapStep::Mark(k) => {
+                            let (first, count) = pane.caps[k];
+                            render_pass.set_pipeline(&lazy.cap_mark);
+                            render_pass.set_vertex_buffer(0, vb.slice(..));
+                            render_pass.draw_indexed(first..first + count, 0, 0..1);
+                        }
+                        CapStep::Fill(k) => {
+                            render_pass.set_pipeline(if depth_only {
+                                &lazy.cap_depth
+                            } else {
+                                &lazy.cap_fill
+                            });
+                            render_pass.set_vertex_buffer(0, cvb.slice(..));
+                            render_pass.draw(quad(k), 0..1);
+                        }
+                        CapStep::Reset(k) => {
+                            render_pass.set_pipeline(&lazy.cap_reset);
+                            render_pass.set_vertex_buffer(0, cvb.slice(..));
+                            render_pass.draw(quad(k), 0..1);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// Raster und Achsen des Fensters.
     fn paint_grid(&self, pane: &PaneGpu, render_pass: &mut wgpu::RenderPass<'_>) {
         if let (Some(gvb), true) = (&pane.grid_vertex_buffer, pane.grid_vertex_count > 0) {
@@ -3305,7 +3379,7 @@ impl GpuScene {
         } else {
             pane.style
         };
-        // Drahtgitter: Flächen nur in die Tiefe, keine Analyse färbt sie.
+        // Drahtkörper: Flächen nur in die Tiefe, keine Analyse färbt sie.
         let face_pipeline = match style {
             Some(p) if !style_kind.faces_colored() => &p.face_depth,
             _ => &self.face_pipeline,
@@ -3318,9 +3392,11 @@ impl GpuScene {
             .as_ref()
             .filter(|_| analysis_on && self.analysis.is_some());
         let analysed = analysed_for_paint(analysis_bind.is_some(), &pane.analysis_painted);
-        // Drahtkörper: Raster zuerst (ohne Flächentiefe, also auch hinter den Körpern sichtbar).
+        // Drahtkörper: Querschnitt und Raster zuerst. Ohne Flächentiefe bleibt das Raster auch
+        // hinter den Körpern sichtbar, nur der Querschnitt verdeckt es.
         let wire = !style_kind.faces_colored();
         if wire {
+            self.paint_caps(pane, render_pass, false);
             self.paint_grid(pane, render_pass);
         }
         // Ganz durchgezogen (`Solid`) braucht auch keine Tiefe der Flächen.
@@ -3351,41 +3427,9 @@ impl GpuScene {
                 }
             }
         }
-        if let (Some(vb), Some(ib)) = (&self.face_vertex_buffer, &self.face_index_buffer) {
-            // Querschnitt: je Körper markieren, füllen, Stencil zurücksetzen ([`cap_steps`]).
-            // Markieren nutzt die Flächenpuffer, also auch für analysierte Körper.
-            if let (Some(cvb), Some(lazy), false) = (
-                &pane.cap_vertex_buffer,
-                &self.cap_pipelines,
-                pane.caps.is_empty(),
-            ) {
-                render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
-                render_pass.set_stencil_reference(0);
-                for step in cap_steps(pane.caps.len()) {
-                    let quad = |k: usize| {
-                        let k = u32::try_from(k).unwrap_or(u32::MAX / 6) * 6;
-                        k..k + 6
-                    };
-                    match step {
-                        CapStep::Mark(k) => {
-                            let (first, count) = pane.caps[k];
-                            render_pass.set_pipeline(&lazy.cap_mark);
-                            render_pass.set_vertex_buffer(0, vb.slice(..));
-                            render_pass.draw_indexed(first..first + count, 0, 0..1);
-                        }
-                        CapStep::Fill(k) => {
-                            render_pass.set_pipeline(&lazy.cap_fill);
-                            render_pass.set_vertex_buffer(0, cvb.slice(..));
-                            render_pass.draw(quad(k), 0..1);
-                        }
-                        CapStep::Reset(k) => {
-                            render_pass.set_pipeline(&lazy.cap_reset);
-                            render_pass.set_vertex_buffer(0, cvb.slice(..));
-                            render_pass.draw(quad(k), 0..1);
-                        }
-                    }
-                }
-            }
+        // Querschnitt.
+        if !wire {
+            self.paint_caps(pane, render_pass, false);
         }
         // Raster vor den Kanten, damit es sie nicht überdeckt.
         if !wire {
@@ -3399,7 +3443,7 @@ impl GpuScene {
             render_pass.set_vertex_buffer(0, hvb.slice(..));
             render_pass.draw(0..self.line_vertex_count, 0..1);
         }
-        // Sichtbare Kanten; im Drahtgitter ohne Tiefenprüfung, dann sind auch die verdeckten
+        // Sichtbare Kanten; im Drahtkörper ohne Tiefenprüfung, dann sind auch die verdeckten
         // durchgezogen da.
         if let (Some(lvb), true) = (&self.line_vertex_buffer, style_kind.visible_edges()) {
             let pipeline = match style {
@@ -3420,6 +3464,8 @@ impl GpuScene {
         ) {
             render_pass.set_pipeline(&p.depth_reset);
             render_pass.draw(0..3, 0..1);
+            // Der Querschnitt deckt in allen Stilen: seine Tiefe wiederherstellen.
+            self.paint_caps(pane, render_pass, true);
         }
         // Leinwände nach Flächen und Linien; die Skizzen zeichnet egui ohnehin darüber.
         self.canvases.paint(render_pass);
@@ -4451,8 +4497,8 @@ mod tests {
     }
 
     /// Tiefe der Stil-Pipelines (Spec §5.6), wie `build_style` sie nimmt: Flächen im
-    /// Drahtgitter nur Tiefe wie die Flächen, Kanten nicht schreibend, verdeckte nur hinter den
-    /// Flächen, Drahtgitter ohne Prüfung.
+    /// Drahtkörper nur Tiefe wie die Flächen, Kanten nicht schreibend, verdeckte nur hinter den
+    /// Flächen, Drahtkörper ohne Prüfung.
     #[test]
     fn style_pipelines_depth_and_colour() {
         use egui_wgpu::wgpu::{ColorWrites, CompareFunction, TextureFormat};
@@ -4472,7 +4518,7 @@ mod tests {
         assert_eq!(target.write_mask, ColorWrites::empty());
     }
 
-    /// Nur Stile mit Drahtgitter oder gestrichelten Kanten brauchen eigene Pipelines; die
+    /// Nur Stile mit Drahtkörper oder gestrichelten Kanten brauchen eigene Pipelines; die
     /// Vorgabe zeichnet wie bisher.
     #[test]
     fn only_non_default_styles_need_pipelines() {

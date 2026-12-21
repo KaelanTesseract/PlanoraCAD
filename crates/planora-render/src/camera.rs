@@ -533,7 +533,7 @@ impl OrbitCamera {
 
     /// Die Kamera, gesehen im Rahmen des Würfels `frame` (Würfel nach Welt): gleiche Lage, die
     /// Ausrichtung relativ zum Rahmen. Damit rechnen Würfel, aktueller Bereich und Standardansichten
-    /// in der Würfelorientierung („Vorne festlegen“). Einheitsrahmen: die Kamera unverändert.
+    /// in der Würfelorientierung („Vorderseite festlegen“). Einheitsrahmen: die Kamera unverändert.
     pub fn in_frame(&self, frame: Quat) -> OrbitCamera {
         if frame == Quat::IDENTITY {
             return *self;

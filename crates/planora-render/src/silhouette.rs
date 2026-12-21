@@ -1,46 +1,150 @@
 //! Umrisslinien gekrümmter Flächen in den Drahtkörper-Stilen (TP 8 Etappe 2, wie Fusion): Dort,
-//! wo die Normale quer zum Blick steht. Ohne sie wäre eine Kugel im Drahtkörper unsichtbar und
+//! wo die Fläche sich vom Blick abwendet. Ohne sie wäre eine Kugel im Drahtkörper unsichtbar und
 //! ein Zylinder hätte nur seine zwei Kreise.
+//!
+//! Der Umriss läuft auf den Netzkanten zwischen einem Dreieck zum Auge hin und einem vom Auge
+//! weg. So liegt er nie hinter dem eigenen Netz und bleibt auch mit Tiefenprüfung bei jedem
+//! Winkel und Zoom sichtbar; vom wahren Umriss weicht er höchstens um die Sehnentoleranz ab.
 
 use crate::scene::{LineVertex, SceneData};
 use glam::Vec3;
 
-/// Über dieser Zahl von Dreiecken entfallen die Umrisslinien: Sie entstehen je Bild auf der CPU.
+/// Über dieser Zahl von Dreiecken entfallen die Umrisslinien: Die Kantenliste entsteht je Szene,
+/// die Auswahl daraus je Kamerastellung auf der CPU.
 pub const MAX_SILHOUETTE_TRIANGLES: usize = 2_000_000;
 
-/// Umrisslinien aller Flächen der Szene für ein Auge in `eye`, als Linienliste in `color`.
-/// Parallel kommt `eye` weit entlang der Blickachse ([`crate::OrbitCamera::shading_eye`]).
-///
-/// Je Dreieck wird `n · (eye − p)` an den Ecken bestimmt und zwischen ihnen linear die Null
-/// gesucht. Ebene Flächen haben an allen Ecken denselben Wert und ergeben keine Linie.
-pub fn silhouette_lines(scene: &SceneData, eye: Vec3, color: [f32; 4]) -> Vec<LineVertex> {
-    let mut out = Vec::new();
-    if scene.face_indices.len() / 3 > MAX_SILHOUETTE_TRIANGLES {
-        return out;
+/// So ähnlich müssen die Eckennormalen zweier Dreiecke sein (Skalarprodukt), damit die Fläche
+/// über ihre Kante glatt weiterläuft. Scharfe Kanten zeichnet die Szene schon selbst.
+const SMOOTH_DOT: f32 = 0.999;
+
+/// Faktor der schnellen Streuung (wie FxHash).
+const HASH_FACTOR: u64 = 0x517c_c1b7_2722_0a95;
+
+/// Eine glatte Netzkante zwischen zwei nicht ebenen Dreiecken: mögliches Stück eines Umrisses.
+#[derive(Clone, Copy, Debug)]
+pub struct ContourEdge {
+    ends: [Vec3; 2],
+    /// Normalen der beiden Dreiecke (nicht normiert).
+    normals: [Vec3; 2],
+    /// Nummern der beiden Dreiecke (für die Farbe gewählter Flächen).
+    tris: [u32; 2],
+}
+
+/// Alle Netzkanten der Szene, die einen Umriss bilden können. Flächen und Nahtstellen werden über
+/// gleiche Ecken verbunden, also auch ein Zylinder an seiner Naht und eine Verrundung an der
+/// ebenen Fläche daneben. Hängt nur von der Geometrie ab ([`geometry_key`]).
+pub fn contour_edges(scene: &SceneData) -> Vec<ContourEdge> {
+    let tris = scene.face_indices.as_chunks::<3>().0;
+    if tris.len() > MAX_SILHOUETTE_TRIANGLES {
+        return Vec::new();
     }
-    for tri in scene.face_indices.as_chunks::<3>().0 {
-        let v = [tri[0], tri[1], tri[2]].map(|i| &scene.face_vertices[i as usize]);
-        // Gleiche Normalen: eben, kein Umriss (billig vor dem Rechnen aussortiert).
-        if v[0].normal == v[1].normal && v[1].normal == v[2].normal {
+    let position = |i: u32| Vec3::from(scene.face_vertices[i as usize].position);
+    let normal = |i: u32| Vec3::from(scene.face_vertices[i as usize].normal);
+    // `+ 0.0` macht aus −0 eine 0, damit gleiche Punkte gleiche Bits haben.
+    let bits = |i: u32| (position(i) + Vec3::ZERO).to_array().map(f32::to_bits);
+    let facet = |t: usize| {
+        let [a, b, c] = tris[t].map(position);
+        (b - a).cross(c - a)
+    };
+    // Ecken der Kante `side` von Dreieck `t`, in einer Reihenfolge, die nur von ihrer Lage abhängt.
+    let edge = |t: usize, side: usize| {
+        let (i, j) = (tris[t][side], tris[t][(side + 1) % 3]);
+        if bits(i) <= bits(j) { (i, j) } else { (j, i) }
+    };
+    let mut sides: Vec<(u64, u32, u8)> = Vec::with_capacity(tris.len() * 3);
+    for t in 0..tris.len() {
+        // Entartete Dreiecke (Pole) haben keine Richtung; ihre Nachbarn treffen sich direkt.
+        if facet(t) == Vec3::ZERO {
             continue;
         }
-        let p = v.map(|v| Vec3::from(v.position));
-        let d = [0, 1, 2].map(|k| Vec3::from(v[k].normal).dot(eye - p[k]));
-        let front = d.map(|d| d >= 0.0);
-        if front[0] == front[1] && front[1] == front[2] {
-            continue;
+        for side in 0..3 {
+            let (i, j) = edge(t, side);
+            let hash = bits(i).into_iter().chain(bits(j)).fold(0u64, |h, b| {
+                (h.rotate_left(5) ^ u64::from(b)).wrapping_mul(HASH_FACTOR)
+            });
+            sides.push((hash, t as u32, side as u8));
         }
-        // Genau zwei der drei Seiten wechseln das Vorzeichen.
-        let ends = [(0, 1), (1, 2), (2, 0)]
-            .into_iter()
-            .filter(|&(a, b)| front[a] != front[b])
-            .map(|(a, b)| p[a].lerp(p[b], d[a] / (d[a] - d[b])));
-        out.extend(ends.map(|q| LineVertex {
-            position: q.to_array(),
-            color,
-        }));
+    }
+    sides.sort_unstable();
+    let mut out = Vec::new();
+    let mut rest: Vec<(u32, u8)> = Vec::new();
+    for group in sides.chunk_by(|a, b| a.0 == b.0) {
+        rest.clear();
+        for &(_, t, side) in group {
+            let (i, j) = edge(t as usize, side.into());
+            // Der Nachbar hat dieselben Ecken und dort (fast) dieselbe Normale.
+            let partner = rest.iter().position(|&(u, other)| {
+                let (k, l) = edge(u as usize, other.into());
+                bits(i) == bits(k)
+                    && bits(j) == bits(l)
+                    && normal(i).dot(normal(k)) > SMOOTH_DOT
+                    && normal(j).dot(normal(l)) > SMOOTH_DOT
+            });
+            let Some(at) = partner else {
+                rest.push((t, side));
+                continue;
+            };
+            let (u, _) = rest.swap_remove(at);
+            let normals = [facet(t as usize), facet(u as usize)];
+            // In einer Ebene wenden sich beide zugleich ab: nie ein Umriss.
+            let flat = normals[0]
+                .normalize_or_zero()
+                .dot(normals[1].normalize_or_zero());
+            if flat > 1.0 - 1e-7 {
+                continue;
+            }
+            out.push(ContourEdge {
+                ends: [position(i), position(j)],
+                normals,
+                tris: [t, u],
+            });
+        }
     }
     out
+}
+
+/// Kennzahl der Geometrie der Szene: Hover und Auswahl ändern nur Farben, dann gelten die
+/// [`contour_edges`] weiter.
+pub fn geometry_key(scene: &SceneData) -> u64 {
+    let step = |h: u64, v: u32| (h.rotate_left(5) ^ u64::from(v)).wrapping_mul(HASH_FACTOR);
+    let key = scene.face_indices.iter().fold(0, |h, &i| step(h, i));
+    scene.face_vertices.iter().fold(key, |h, v| {
+        v.position
+            .iter()
+            .chain(&v.normal)
+            .fold(h, |h, x| step(h, x.to_bits()))
+    })
+}
+
+/// Die Umrisslinien aus `edges` ([`contour_edges`] derselben Szene) für ein Auge in `eye`, als
+/// Linienliste. Parallel kommt `eye` weit entlang der Blickachse
+/// ([`crate::OrbitCamera::shading_eye`]). Gewählte und überfahrene Flächen färben ihren Umriss
+/// ([`SceneData::outline_marks`]).
+pub fn silhouette_lines(scene: &SceneData, edges: &[ContourEdge], eye: Vec3) -> Vec<LineVertex> {
+    let mut marks: Vec<_> = scene.outline_marks.iter().collect();
+    marks.sort_unstable_by_key(|(range, _)| range.start);
+    let color_of = |t: u32| {
+        let first = t * 3;
+        let after = marks.partition_point(|(range, _)| range.start <= first);
+        let (range, color) = marks.get(after.checked_sub(1)?)?;
+        range.contains(&first).then_some(*color)
+    };
+    edges
+        .iter()
+        .filter(|e| {
+            let [a, b] = e.normals.map(|n| n.dot(eye - e.ends[0]) >= 0.0);
+            a != b
+        })
+        .flat_map(|e| {
+            let color = color_of(e.tris[0])
+                .or_else(|| color_of(e.tris[1]))
+                .unwrap_or(scene.edge_base);
+            e.ends.map(|p| LineVertex {
+                position: p.to_array(),
+                color,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -58,7 +162,7 @@ mod tests {
         let lines = |solid| {
             let mesh = tessellate(&solid, &TessellationOptions::default()).unwrap();
             let scene = build_scene(&[&mesh], &Highlight::default(), &palette);
-            silhouette_lines(&scene, Vec3::new(0.0, 0.0, 1e5), palette.edge_base)
+            silhouette_lines(&scene, &contour_edges(&scene), Vec3::new(0.0, 0.0, 1e5))
         };
         let ball = lines(kernel.make_sphere(10.0).unwrap());
         assert!(ball.len() >= 32 && ball.len() % 2 == 0, "{}", ball.len());
@@ -75,5 +179,63 @@ mod tests {
         let circle = std::f32::consts::TAU * 10.0;
         assert!((total - circle).abs() < 0.05 * circle, "{total}");
         assert!(lines(kernel.make_box(DVec3::splat(2.0)).unwrap()).is_empty());
+    }
+
+    /// Gewählte und überfahrene Körper färben ihren Umriss, die anderen bleiben.
+    #[test]
+    fn a_marked_body_colors_its_outline() {
+        let kernel = AnalyticKernel::default();
+        let palette = Palette::dark();
+        let ball = tessellate(
+            &kernel.make_sphere(10.0).unwrap(),
+            &TessellationOptions::default(),
+        )
+        .unwrap();
+        let pick = Some(crate::Pick::Body(1));
+        for (highlight, color) in [
+            (Highlight::single(pick, None), palette.edge_hover),
+            (Highlight::single(None, pick), palette.edge_selected),
+        ] {
+            let scene =
+                crate::build_scene_view(&[&ball, &ball], &highlight, &[], &[], &palette, true);
+            let lines = silhouette_lines(&scene, &contour_edges(&scene), Vec3::new(0.0, 0.0, 1e5));
+            let marked = lines.iter().filter(|v| v.color == color).count();
+            let plain = lines
+                .iter()
+                .filter(|v| v.color == palette.edge_base)
+                .count();
+            assert!(marked > 32);
+            assert_eq!((marked, marked + plain), (plain, lines.len()));
+        }
+    }
+
+    /// Zeitmessung von Hand (Release): Aufbau, Kennzahl und ein Auge bei über einer Million
+    /// Dreiecken.
+    #[test]
+    #[ignore = "Messung"]
+    fn timing_of_a_large_scene() {
+        let ball = tessellate(
+            &AnalyticKernel::default().make_sphere(10.0).unwrap(),
+            &TessellationOptions::default(),
+        )
+        .unwrap();
+        let count = 1 + 1_000_000 / (ball.indices.len() / 3);
+        let mut scene = build_scene(&vec![&ball; count], &Highlight::default(), &Palette::dark());
+        for (i, v) in scene.face_vertices.iter_mut().enumerate() {
+            v.position[0] += 30.0 * (i / ball.positions.len()) as f32;
+        }
+        let t0 = std::time::Instant::now();
+        let edges = contour_edges(&scene);
+        let t1 = std::time::Instant::now();
+        let key = geometry_key(&scene);
+        let t2 = std::time::Instant::now();
+        let lines = silhouette_lines(&scene, &edges, Vec3::new(0.0, 0.0, 1e5)).len();
+        eprintln!(
+            "{} Dreiecke: Kanten {:?}, Kennzahl {:?} ({key}), Auge {:?} ({lines})",
+            scene.face_indices.len() / 3,
+            t1 - t0,
+            t2 - t1,
+            t2.elapsed()
+        );
     }
 }

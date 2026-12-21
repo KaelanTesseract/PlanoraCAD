@@ -341,6 +341,9 @@ pub struct SceneData {
     /// ([`Palette::edge_wire`]). Die Szene teilen sich Fenster mit verschiedenen Stilen, darum
     /// tauscht erst der Shader.
     pub edge_wire: [f32; 4],
+    /// Bereiche von `face_indices` gewählter und überfahrener Flächen mit der Farbe ihres
+    /// Umrisses im Drahtkörper ([`crate::silhouette`]).
+    pub outline_marks: Vec<(std::ops::Range<u32>, [f32; 4])>,
 }
 
 fn p3(p: planora_math::DVec3) -> [f32; 3] {
@@ -383,7 +386,7 @@ pub(crate) fn face_look(
     (look, mark)
 }
 
-/// Kanten, die im Drahtgitter wegen einer gewählten oder überfahrenen Fläche des Körpers `body`
+/// Kanten, die im Drahtkörper wegen einer gewählten oder überfahrenen Fläche des Körpers `body`
 /// leuchten, mit ihrer Farbe (Auswahl vor Hover). Eine Kante leuchtet, wenn eine ihrer
 /// angrenzenden Flächen ([`planora_mesh::EdgeLine::faces`]) oder der ganze Körper gewählt bzw.
 /// überfahren ist: je Kante nur ein paar Mengen-Abfragen, unabhängig von der Netzgröße.
@@ -440,7 +443,7 @@ pub fn build_scene_styled(
     build_scene_view(meshes, highlight, marked, styles, palette, false)
 }
 
-/// Wie [`build_scene_styled`]. Mit `wireframe` (Drahtgitterstil des Fensters: die Flächen sind
+/// Wie [`build_scene_styled`]. Mit `wireframe` (Drahtkörper-Stil des Fensters: die Flächen sind
 /// unsichtbar, sie schreiben nur Tiefe) färben Auswahl, Markierung und Hover einer Fläche (oder
 /// eines ganzen Körpers) deren Kanten in der Auswahl- bzw. Hoverfarbe; die Fläche selbst sähe man
 /// nicht. Auswahl geht vor Hover, wie bei den Flächen.
@@ -507,6 +510,18 @@ pub fn build_scene_view(
                 None if style.faces.iter().any(|f| f.0 == range.face) => look,
                 None => continue,
             };
+            if mark.is_some() && wireframe {
+                // Auswahl vor Hover, wie bei den Kanten.
+                let outline = if mark == Some(palette.face_selected) {
+                    palette.edge_selected
+                } else {
+                    palette.edge_hover
+                };
+                let first = scene.face_indices.len() as u32 + range.first_index;
+                scene
+                    .outline_marks
+                    .push((first..first + range.index_count, outline));
+            }
             let start = range.first_index as usize;
             let end = start + range.index_count as usize;
             for &i in &mesh.indices[start..end] {

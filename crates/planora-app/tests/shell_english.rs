@@ -515,7 +515,16 @@ fn keys_speak_english() {
             let b = Binding::Key(chord);
             let stored = text::stored_text(&b);
             assert!(stored.starts_with("Strg+Umschalt+Alt+"), "{stored}");
-            assert_eq!(text::parse_binding(&stored), Some(b), "{stored}");
+            // „!“ mit Umschalt liest sich als Umschalt+1.
+            let read = if key == egui::Key::Exclamationmark {
+                Binding::Key(KeyChord {
+                    key: egui::Key::Num1,
+                    ..chord
+                })
+            } else {
+                b
+            };
+            assert_eq!(text::parse_binding(&stored), Some(read), "{stored}");
             assert_eq!(
                 with_lang(&german(), || text::binding_text(&b)),
                 stored,

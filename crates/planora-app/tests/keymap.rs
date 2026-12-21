@@ -397,7 +397,16 @@ fn text_roundtrip_for_every_default_binding() {
         for bits in 0..8u8 {
             let c = chord(k, bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
             let t = chord_text(&c);
-            assert_eq!(parse_binding(&t), Some(Binding::Key(c)), "{t}");
+            // Ein gespeichertes „Umschalt+!“ ist heute Umschalt+1.
+            let want = if c.shift && k == Key::Exclamationmark {
+                KeyChord {
+                    key: Key::Num1,
+                    ..c
+                }
+            } else {
+                c
+            };
+            assert_eq!(parse_binding(&t), Some(Binding::Key(want)), "{t}");
         }
     }
     // Jede Geste.

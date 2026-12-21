@@ -4799,7 +4799,9 @@ Angeglichen an Fusion:
 Eigene Wahl mit Grund:
 - **Strg+Rad behält seine Richtung** und folgt „Zoomrichtung umkehren“ nicht. Grund: Unter Windows kommt das Spreizen auf dem Touchpad als Strg+Rad an und muss immer vergrößern.
 - **„Zoomrichtung umkehren“ gilt auch für Zeichnung und Plug-in-Flächen.** Grund: ein Rad, eine Richtung.
-- **Umrisse entfallen über 2 Mio. Dreiecken** (`MAX_SILHOUETTE_TRIANGLES`). Grund: Sie werden je Kamerastellung neu gerechnet.
+- **Umrisse entfallen über 2 Mio. Dreiecken** (`MAX_SILHOUETTE_TRIANGLES`). Grund: Die Kantenliste entsteht bei jeder Änderung der Geometrie auf der CPU (gemessen 0,5 s bei 1 Mio. Dreiecken, Release), die Auswahl daraus je Kamerastellung (2,6 ms). Hover und Auswahl bauen die Liste nicht neu. Erst bei sehr großen Modellen im Drahtkörper spürbar; dann in den Hintergrund legen.
+- **Umrisse laufen auf Netzkanten**, weichen also höchstens um die Sehnentoleranz vom wahren Umriss ab. Grund: Nur so bleiben sie mit Tiefenprüfung bei jedem Winkel sichtbar.
+- **Umschalt+Ziffer** wird als Ziffer gespeichert; ein altes „Umschalt+!“ gilt als Umschalt+1. Hat jemand das Zeichen einer anderen Zifferntaste belegt (etwa „/“ auf der deutschen 7), geht es vor.
 
 Weiter ungeklärt (in Fusion noch nicht gesehen): ziehbare Trenner, ob Umschalt+Mitte der Orbitart folgt, Verhalten des Drehpunkts, „Vorderseite festlegen“ aus schräger Sicht, ob Zoom-Fenster aktiv bleibt, Analysen im Drahtkörper, ob Körper in „Drahtkörper mit verdeckten Kanten“ und „… nur aus sichtbaren Kanten“ etwas verdecken (das offene Dokument hatte keine Körper; angenommen: nein).
 

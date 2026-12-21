@@ -235,6 +235,9 @@ pub struct CaptureState {
     /// Die zuletzt erfasste Taste ist noch gedrückt: bis zum Loslassen gesperrt, ihre
     /// Wiederholungen werden verbraucht.
     held_key: Option<egui::Key>,
+    /// Die erfasste Taste war Umschalt+Ziffer: Lässt man Umschalt zuerst los, meldet egui das
+    /// Loslassen des Zeichens nie; dann endet die Sperre mit Umschalt.
+    held_with_shift: bool,
     /// Durchgang, dessen Ereignisse [`capture_input`] schon gelesen hat (nur einmal je Durchgang).
     read_pass: Option<u64>,
     /// Erkennt „Umschalttaste allein“ beim Erfassen (Fusions Alt für die Triade).
@@ -290,6 +293,29 @@ enum Caught {
     /// Esc.
     Cancel,
     Bound(Binding),
+    /// Eine Taste: die Belegung (bei Umschalt+Ziffer mit der Ziffer) und die von egui gemeldete
+    /// Taste.
+    Key(KeyChord, egui::Key),
+}
+
+/// Hält die erfasste Taste bis zum Loslassen gesperrt und liefert ihre Belegung. Gehört das
+/// gemeldete Zeichen schon jemandem (eine alte Belegung „Umschalt+/“ auf der deutschen 7), bleibt
+/// es dabei: Dann meldet sich die Doppelbelegung wie sonst.
+fn key_binding(
+    km: &Keymap,
+    state: &mut CaptureState,
+    who: &Target,
+    c: KeyChord,
+    raw: egui::Key,
+) -> Binding {
+    state.held_key = Some(raw);
+    state.held_with_shift = raw != c.key;
+    let reported = Binding::Key(KeyChord { key: raw, ..c });
+    if raw != c.key && km.conflict_target(who, &reported).is_some() {
+        reported
+    } else {
+        Binding::Key(c)
+    }
 }
 
 /// Liest die Ereignisse dieses Bilds, solange erfasst wird, und übernimmt eine erfasste Belegung.
@@ -314,10 +340,11 @@ pub fn capture_input(
         let down = ctx.input_mut(|i| {
             i.events
                 .retain(|e| !matches!(e, egui::Event::Key { key, .. } if *key == k));
-            i.keys_down.contains(&k)
+            i.keys_down.contains(&k) && (i.modifiers.shift || !state.held_with_shift)
         });
         if !down {
             state.held_key = None;
+            state.held_with_shift = false;
         }
     }
     if locked {
@@ -353,9 +380,15 @@ pub fn capture_input(
                     Binding::Mouse(Gesture::Drag { .. } | Gesture::DoubleClick { .. }) => {
                         state.hold_until_release = true
                     }
-                    Binding::Key(c) => state.held_key = Some(c.key),
-                    Binding::Mouse(Gesture::Wheel { .. }) | Binding::Modifier(_) => {}
+                    Binding::Key(_)
+                    | Binding::Mouse(Gesture::Wheel { .. })
+                    | Binding::Modifier(_) => {}
                 }
+                state.drag_start = None;
+                take(ws, state, a, index, b);
+            }
+            Some(Caught::Key(c, raw)) => {
+                let b = key_binding(&ws.keymap, state, &Target::Builtin(a), c, raw);
                 state.drag_start = None;
                 take(ws, state, a, index, b);
             }
@@ -370,14 +403,13 @@ pub fn capture_input(
                 state.drag_start = None;
                 state.held_key = Some(egui::Key::Escape);
             }
-            Some(Caught::Bound(b)) => {
-                if let Binding::Key(c) = b {
-                    state.held_key = Some(c.key);
-                }
+            Some(Caught::Key(c, raw)) => {
+                let b = key_binding(&ws.keymap, state, &Target::Plugin(id.clone()), c, raw);
                 state.drag_start = None;
                 take_plugin(ws, state, &id, index, b);
             }
-            None => {}
+            // Gesten und Umschalttasten allein liefert `catch` hier nicht.
+            Some(Caught::Bound(_)) | None => {}
         }
     }
     publish(ctx, state);
@@ -439,12 +471,13 @@ fn catch(
                 modifiers,
                 ..
             } if !mouse && !text::is_modifier_key(*key) => {
-                caught = Some(Caught::Bound(Binding::Key(KeyChord {
+                let chord = KeyChord {
                     key: text::digit_key(*key, *physical_key, modifiers.shift),
                     ctrl: modifiers.ctrl || modifiers.command,
                     shift: modifiers.shift,
                     alt: modifiers.alt,
-                })));
+                };
+                caught = Some(Caught::Key(chord, *key));
             }
             egui::Event::PointerButton {
                 button,

@@ -22,11 +22,11 @@ pub enum VisualStyle {
     /// Schattiert mit nur sichtbaren Kanten (wie bisher).
     #[default]
     ShadedVisibleEdges,
-    /// Drahtgitter: alle Kanten durchgezogen, keine Flächen.
+    /// Drahtkörper: alle Kanten durchgezogen, keine Flächen.
     Wireframe,
-    /// Drahtgitter mit verdeckten Kanten: Flächen verdecken nur (Tiefe), verdeckte gestrichelt.
+    /// Drahtkörper mit verdeckten Kanten: Flächen verdecken nur (Tiefe), verdeckte gestrichelt.
     WireframeHiddenEdges,
-    /// Drahtgitter mit nur sichtbaren Kanten: Flächen verdecken nur (Tiefe).
+    /// Drahtkörper mit nur sichtbaren Kanten: Flächen verdecken nur (Tiefe).
     WireframeVisibleEdges,
 }
 
@@ -37,7 +37,7 @@ pub enum HiddenEdges {
     None,
     /// Gestrichelt und gedämpft ([`HIDDEN_DASH_PX`], [`HIDDEN_GAP_PX`], [`HIDDEN_ALPHA`]).
     Dashed,
-    /// Durchgezogen wie die sichtbaren (Drahtgitter).
+    /// Durchgezogen wie die sichtbaren (Drahtkörper).
     Solid,
 }
 
@@ -64,7 +64,7 @@ impl VisualStyle {
         }
     }
 
-    /// Werden die Flächen farbig gezeichnet? Sonst schreiben sie nur die Tiefe (Drahtgitter).
+    /// Werden die Flächen farbig gezeichnet? Sonst schreiben sie nur die Tiefe (Drahtkörper).
     pub fn faces_colored(self) -> bool {
         matches!(
             self,

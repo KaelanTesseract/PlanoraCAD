@@ -1399,7 +1399,7 @@ impl AppState {
     }
 
     /// Setzt den Darstellungsstil des aktiven Fensters. Ansichtszustand: weder geändert noch im
-    /// Rückgängig-Verlauf. Die Szene wird neu gebaut, weil Hover und Auswahl im Drahtgitter die
+    /// Rückgängig-Verlauf. Die Szene wird neu gebaut, weil Hover und Auswahl im Drahtkörper die
     /// Kanten der Flächen färben.
     pub fn set_visual_style(&mut self, style: planora_render::VisualStyle) {
         if self.panes.active().style == style {
@@ -1412,7 +1412,7 @@ impl AppState {
         }
     }
 
-    /// Zeigt das aktive Fenster ein Drahtgitter (Flächen unsichtbar, nur Tiefe)?
+    /// Zeigt das aktive Fenster ein Drahtkörper (Flächen unsichtbar, nur Tiefe)?
     pub fn active_wireframe(&self) -> bool {
         !self.panes.active().style.faces_colored()
     }
@@ -1499,8 +1499,8 @@ impl AppState {
         }
     }
 
-    /// Macht das Fenster `i` aktiv. Die geteilte Szene färbt Hover und Auswahl im Drahtgitter an
-    /// den Flächenkanten nach dem Stil des aktiven Fensters: Wechselt damit Drahtgitter oder
+    /// Macht das Fenster `i` aktiv. Die geteilte Szene färbt Hover und Auswahl im Drahtkörper an
+    /// den Flächenkanten nach dem Stil des aktiven Fensters: Wechselt damit Drahtkörper oder
     /// nicht, wird sie neu gebaut.
     pub fn activate_pane(&mut self, i: usize) {
         if i == self.panes.active_index() {

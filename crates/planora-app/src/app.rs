@@ -1457,6 +1457,7 @@ impl PlanoraApp {
         }
         // Skizzen 10: Alt allein und Pfeil hoch gehalten (die Triade der 3D-Skizze); der Verfolger
         // muss jedes Bild sehen, auch wenn sonst gesperrt ist.
+        keymap::dispatch::track_held_digits(ctx);
         self.triad_keys(ctx);
         // Strg+C/X/V gehören der Skizze nur, solange im aktiven Tab eine Skizze offen ist (auch
         // für die abgedockten Fenster).

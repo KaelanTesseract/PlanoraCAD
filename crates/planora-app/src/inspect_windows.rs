@@ -175,7 +175,7 @@ pub fn show_gone_hint(ui: &mut egui::Ui, message: Option<&str>) {
     }
 }
 
-/// Hinweis in den Analysefenstern, wenn das aktive Fenster ein Drahtgitter zeigt: Ohne sichtbare
+/// Hinweis in den Analysefenstern, wenn das aktive Fenster ein Drahtkörper zeigt: Ohne sichtbare
 /// Flächen bleibt die Färbung der Analyse unsichtbar (Spec §5.6).
 pub fn show_wireframe_hint(ui: &mut egui::Ui, wireframe: bool) {
     if wireframe {

@@ -1179,3 +1179,86 @@ fn shift_digit_matches_the_digit_key() {
         assert!(got.is_empty(), "{got:?}");
     }
 }
+
+/// Früher speicherte Umschalt+1 das Zeichen „!“. Aus der Datei wird daraus Umschalt+1, und die
+/// eigene Belegung geht der Vorgabe vor.
+#[test]
+fn stored_exclamation_mark_is_shift_1() {
+    let stored = BTreeMap::from([(
+        Action::SketchLine.id().to_string(),
+        vec!["Umschalt+Exclamationmark".to_string()],
+    )]);
+    let (km, notes) = Keymap::from_overrides(&stored);
+    assert_eq!(notes.len(), 1, "Hinweis zur verdrängten Vorgabe: {notes:?}");
+    let own = Binding::Key(chord(Key::Num1, false, true, false));
+    assert_eq!(km.bindings(Action::SketchLine), [own]);
+    assert!(km.bindings(Action::ViewMultiToggle).is_empty());
+    let mut fresh = Keymap::defaults();
+    assert_eq!(
+        fresh.set(Action::SketchLine, 0, own),
+        SetResult::Conflict(Action::ViewMultiToggle)
+    );
+}
+
+/// Auf der deutschen Tastatur meldet Umschalt+7 „/“: Eine alte Belegung des Zeichens geht der
+/// Ziffer vor, ohne sie wirkt die Ziffer.
+#[test]
+fn the_reported_character_beats_the_digit() {
+    let press = || {
+        vec![Event::Key {
+            key: Key::Slash,
+            physical_key: Some(Key::Num7),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::SHIFT,
+        }]
+    };
+    let digit = (Action::New.id(), &["Umschalt+7"] as &[&str]);
+    let km = keymap_from(&[digit]);
+    assert_eq!(dispatch_once(&km, Area::Model, press()).0, [Action::New]);
+    let km = keymap_from(&[digit, (Action::Save.id(), &["Umschalt+Slash"])]);
+    assert_eq!(dispatch_once(&km, Area::Model, press()).0, [Action::Save]);
+}
+
+/// Halten einer Zifferntaste mit Umschalt („Z sperren“): egui führt nur „!“ als gedrückt.
+#[test]
+fn a_held_shift_digit_counts_until_released() {
+    let mut km = Keymap::defaults();
+    let b = Binding::Key(chord(Key::Num8, false, true, false));
+    assert_eq!(km.set(Action::SketchLockZ, 0, b), SetResult::Ok);
+    let ctx = egui::Context::default();
+    let event = |key: Key, pressed: bool, modifiers: Modifiers| Event::Key {
+        key,
+        physical_key: Some(Key::Num8),
+        pressed,
+        repeat: false,
+        modifiers,
+    };
+    let frame = |events: Vec<Event>, modifiers: Modifiers| {
+        let mut held = false;
+        let mut all = vec![Event::ModifiersChanged(modifiers)];
+        all.extend(events);
+        let raw = egui::RawInput {
+            events: all,
+            focused: true,
+            ..Default::default()
+        };
+        ctx.run_ui(raw, |ui| {
+            dispatch::track_held_digits(ui.ctx());
+            held = dispatch::held(ui.ctx(), &km, Area::Sketch, Action::SketchLockZ);
+        })
+        .drop_without_applying_deltas();
+        held
+    };
+    let shift = Modifiers::SHIFT;
+    assert!(!frame(vec![], shift));
+    assert!(frame(vec![event(Key::OpenBracket, true, shift)], shift));
+    assert!(frame(vec![], shift), "weiter gehalten");
+    // Umschalt zuerst los: Das Loslassen meldet dann die nackte Ziffer.
+    assert!(!frame(vec![], Modifiers::NONE));
+    assert!(!frame(
+        vec![event(Key::Num8, false, Modifiers::NONE)],
+        Modifiers::NONE
+    ));
+    assert!(!frame(vec![], shift));
+}

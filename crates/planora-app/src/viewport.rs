@@ -1168,7 +1168,10 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         let scroll = keymap::mouse::wheel(&km, ui);
         if scroll != 0.0 {
             // Auf den Zeiger zu, wie Fusion; ohne Zeiger auf die Bildmitte.
-            let at = ui.input(|i| i.pointer.latest_pos());
+            // Bei einer Ziehauswahl kann der Zeiger über einem anderen Fenster stehen.
+            let at = ui
+                .input(|i| i.pointer.latest_pos())
+                .filter(|p| rect.contains(*p));
             state.pan_zoom(|c| match at {
                 Some(p) => c.zoom_at(
                     scroll,
@@ -1184,7 +1187,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     crate::nav_bar::show(ui, state, free.unwrap_or(rect));
     // Die Kamera kann oben im Bild geändert worden sein (Würfelklick, Drehen, Start): Projektion
     // nachziehen, bevor gewählt und gezeichnet wird. Der Würfelrahmen kann sich im Menü geändert
-    // haben („Vorne festlegen“).
+    // haben („Vorderseite festlegen“).
     let frame = state.cube_frame();
     for pane in state.panes_mut().panes_mut() {
         pane.sync_projection(frame);

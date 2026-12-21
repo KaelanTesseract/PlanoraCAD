@@ -1196,7 +1196,7 @@ Das Programm hat ein neues, ruhigeres Aussehen bekommen: dunkelgraue Flächen, d
 - Unten: das Befehlsfeld mit Abkürzungen zu den Menüeinträgen, daneben Meldungen.
 - Die Felder lassen sich nicht verschieben oder andocken. Den Reiter Versionen blendest du im Menü Ansicht ein oder aus.
 - Klicken, Ziehen und das Mausrad auf einem Feld bewegen das Modell nicht. Dialoge liegen immer über den Feldern.
-- „Alles einpassen“ zentriert das Modell in dem Bereich, der zwischen den Feldern frei bleibt.
+- „Alles anpassen“ zentriert das Modell in dem Bereich, der zwischen den Feldern frei bleibt.
 - Das Fenster ist mindestens 800 × 600 groß. Kleiner lässt es sich nicht ziehen.
 
 **Navigationswürfel:** Der Würfel oben rechts im 3D-Bereich ist neu gestaltet.

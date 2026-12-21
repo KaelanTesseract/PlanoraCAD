@@ -690,6 +690,101 @@ fn wireframe_does_not_hide_grid_and_sketches() {
     }
 }
 
+/// Die Mantellinien bleiben bei jedem Winkel und auch stark vergrößert da: Sie liegen nie hinter
+/// dem eigenen Netz (Befund der Prüfung: Sie flackerten beim Drehen).
+#[test]
+fn the_outline_never_flickers_while_orbiting() {
+    const N: u32 = 512;
+    let mesh = cylinder();
+    for style in WIRE_STYLES {
+        for step in 0..24 {
+            let yaw = 0.3 + step as f32 * 0.037;
+            let to_eye = Vec3::new(yaw.cos(), yaw.sin(), 0.4);
+            let mut near = OrbitCamera::default();
+            let Some(shot) = shoot_with(style, &mesh, N, N, |cb, cam| {
+                near = *cam;
+                near.projection = Projection::Orthographic;
+                near.look_along(to_eye, Vec3::Z);
+                near.target = Vec3::Z;
+                near.distance = 3.0;
+                cb.view_proj = near.view_proj().to_cols_array_2d();
+                cb.eye = near.shading_eye().to_array();
+            }) else {
+                return;
+            };
+            let size = Vec2::splat(N as f32);
+            for sign in [-1.0, 1.0] {
+                // Quer zum Blick nach außen über den Rand; andere Kanten kreuzen dort nicht.
+                let side = Vec3::new(-yaw.sin(), yaw.cos(), 0.0) * sign;
+                let found = (0..=200).any(|k| {
+                    let p = Vec3::Z + side * (0.85 + 0.2 * k as f32 / 200.0);
+                    let s = near.project(p, size).unwrap();
+                    sum(shot.img.px[s.y as usize * N as usize + s.x as usize]) < LINE_SUM
+                });
+                assert!(
+                    found,
+                    "{style:?}, Schritt {step}, Seite {sign}: kein Umriss"
+                );
+            }
+        }
+    }
+}
+
+/// Ein Querschnitt deckt in allen Drahtkörper-Stilen: Raster und Skizzen dahinter bleiben weg,
+/// ein Raster davor bleibt da.
+#[test]
+fn a_section_cap_covers_what_is_behind_it() {
+    let mesh = cube();
+    for style in WIRE_STYLES {
+        for (what, z, covered) in [("dahinter", 0.2, true), ("davor", 1.4, false)] {
+            // Unter der Deckfläche (z = 1) liegt der Prüfpunkt auf demselben Sehstrahl.
+            let mut probe = Vec3::ZERO;
+            let point = |cam: &OrbitCamera| {
+                let on_cap = Vec3::new(1.0, 1.0, 1.0);
+                let dir = (on_cap - cam.eye()).normalize();
+                (on_cap, on_cap + dir * ((z - 1.0) / dir.z))
+            };
+            let section = |cb: &mut ViewportCallback| {
+                cb.section = Some(SectionDraw {
+                    plane: section_plane(DVec3::Z, DVec3::Z),
+                    origin: DVec3::Z,
+                    fill: SectionFill::Custom([BLUE[0], BLUE[1], BLUE[2]]),
+                    hatch: false,
+                });
+            };
+            let grid = shoot_with(style, &mesh, SIZE, SIZE, |cb, cam| {
+                section(cb);
+                let (cap, p) = point(cam);
+                probe = cap;
+                let half = Vec3::new(0.3, 0.3, 0.0);
+                cb.grid = [p - half, p + half]
+                    .map(|p| LineVertex {
+                        position: p.to_array(),
+                        color: BLACK,
+                    })
+                    .to_vec();
+            });
+            let stroke = shoot_with(style, &mesh, SIZE, SIZE, |cb, cam| {
+                section(cb);
+                let c = cam.view_proj().project_point3(point(cam).1);
+                cb.strokes = [(-0.1, -0.1), (0.1, -0.1), (0.0, 0.15)]
+                    .map(|(x, y)| StrokeVertex {
+                        ndc: [c.x + x, c.y + y, c.z],
+                        color: BLACK,
+                        edge: 0.0,
+                    })
+                    .to_vec();
+            });
+            for (kind, shot) in [("Raster", grid), ("Skizze", stroke)] {
+                let Some(shot) = shot else { return };
+                let p = darkest(&shot.img, shot.pixel_of(probe));
+                // Blau der Deckfläche 182 bis 205; eine 1-px-Linie davor halbiert es.
+                assert_eq!(p[2] > 150, covered, "{style:?}, {kind} {what}: {p:?}");
+            }
+        }
+    }
+}
+
 /// Der Zylinder hat im Drahtkörper seine beiden Mantellinien als Umriss (wie Fusion).
 #[test]
 fn wireframe_draws_the_outline_of_a_cylinder() {

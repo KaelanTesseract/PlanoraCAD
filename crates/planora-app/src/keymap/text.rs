@@ -102,6 +102,8 @@ pub fn digit_key(key: Key, physical: Option<Key>, shift: bool) -> Key {
     );
     match physical {
         Some(p) if shift && !pad && DIGITS.contains(&p) => p,
+        // „!“ liegt mit Umschalt überall auf der 1, auch wenn die Taste dahinter unbekannt ist.
+        _ if shift && key == Key::Exclamationmark => Key::Num1,
         _ => key,
     }
 }
@@ -342,7 +344,9 @@ pub fn parse_binding(text: &str) -> Option<Binding> {
     }
     let key = key_from_name(last)?;
     Some(Binding::Key(KeyChord {
-        key,
+        // Früher gespeichertes „Umschalt+!“ ist heute Umschalt+1; nur so fällt eine
+        // Doppelbelegung auf.
+        key: digit_key(key, None, shift),
         ctrl,
         shift,
         alt,
