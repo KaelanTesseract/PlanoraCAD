@@ -74,7 +74,7 @@ fn overrides(entries: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
 #[test]
 fn defaults_match_the_spec_table_for_existing_actions() {
     let km = Keymap::defaults();
-    let want: [(Action, Vec<Binding>); 48] = [
+    let want: [(Action, Vec<Binding>); 50] = [
         (Action::New, vec![ctrl(Key::N)]),
         (Action::Projects, vec![ctrl(Key::O)]),
         (Action::Save, vec![ctrl(Key::S)]),
@@ -147,6 +147,9 @@ fn defaults_match_the_spec_table_for_existing_actions() {
         // belegbar.
         (Action::ViewSync, vec![]),
         (Action::ViewReset, vec![]),
+        // TP 8 E3: OK und Abbrechen des Markierungsmenüs, belegbar, ohne Taste.
+        (Action::MarkingOk, vec![]),
+        (Action::MarkingCancel, vec![]),
     ];
     // Die Aktionen für überall; die Modellaktionen prüft `keymap_model.rs`.
     let all = Action::ALL.iter().filter(|a| a.area() == Area::All).count();

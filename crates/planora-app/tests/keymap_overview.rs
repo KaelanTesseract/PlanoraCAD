@@ -19,6 +19,7 @@ use planora_feature::{SketchPlane, StandardPlane};
 use planora_math::DVec3;
 use planora_project::config::Config;
 use planora_project::library::Library;
+use std::collections::BTreeMap;
 
 const SIZE: Vec2 = vec2(1920.0, 1080.0);
 const NONE: Modifiers = Modifiers::NONE;
@@ -38,7 +39,23 @@ fn ws() -> Workspace {
     let tmp = common::temp_root("planora-keymap-overview-tmp");
     std::fs::create_dir_all(&tmp).unwrap();
     w.config_path = tmp.join("config.json");
+    w.keymap = s_keymap();
     w
+}
+
+/// Die Übersicht hat seit TP 8 E3 keine Vorgabetaste mehr (S gehört der Befehlsbox): Diese Tests
+/// belegen sie wie ein Nutzer selbst mit S (eine eigene Belegung geht der Vorgabe vor).
+fn s_keymap() -> Keymap {
+    let mut o = BTreeMap::new();
+    o.insert(
+        Action::ShowShortcuts.id().to_string(),
+        vec!["S".to_string()],
+    );
+    o.insert(
+        Action::SketchShowShortcuts.id().to_string(),
+        vec!["S".to_string()],
+    );
+    Keymap::from_overrides(&o).0
 }
 
 fn key_event(k: Key, modifiers: Modifiers) -> Event {
@@ -357,7 +374,7 @@ fn s_opens_it_with_the_search_focused() {
     // Hier das Suchfeld der Einstellungen (dort ist S ohnehin gesperrt, weil ein Fenster offen
     // ist; das Feld bekommt das „s“).
     let mut r = rig();
-    assert_eq!(r.ws().keymap, Keymap::defaults());
+    assert_eq!(r.ws().keymap, s_keymap());
     r.app.windows_mut().2.open(false);
     r.settle();
     let p = r.find_lowest(&settings_ui::search_hint());

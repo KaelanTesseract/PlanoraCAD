@@ -2326,7 +2326,7 @@ pub fn show_windows(
 
 /// Datei → Netz importieren …: öffnet das Fenster im zuletzt benutzten Ordner; eine offene
 /// Skizze wird vorher beendet. Nicht in schreibgeschützten Ansichten.
-fn open_import(ws: &mut Workspace) {
+pub(crate) fn open_import(ws: &mut Workspace) {
     let dir = ws.exchange_dir.clone().unwrap_or_else(default_dir);
     let tab = ws.active_tab_mut();
     if tab.read_only || tab.state.try_close_sketch().is_err() {
@@ -2340,7 +2340,7 @@ fn open_import(ws: &mut Workspace) {
 
 /// Datei → STEP importieren …: wie [`open_import`]. Die offene Skizze wird schon hier beendet
 /// (nicht erst beim Import), damit Rückgängig des Imports nur die Körper zurücknimmt.
-fn open_step_import(ws: &mut Workspace) {
+pub(crate) fn open_step_import(ws: &mut Workspace) {
     let dir = ws.exchange_dir.clone().unwrap_or_else(default_dir);
     let tab = ws.active_tab_mut();
     if tab.read_only || tab.state.try_close_sketch().is_err() {
@@ -2658,7 +2658,7 @@ pub fn file_menu(ui: &mut egui::Ui, ws: &mut Workspace) -> MenuRequest {
     .on_disabled_hover_text(tr!("menu-old-version-add"))
     .clicked()
     {
-        commands::timed("Import mesh", || open_import(ws));
+        commands::run_action_from(ws, Action::ImportMesh, commands::Origin::Menu);
         ui.close();
     }
     if entry(
@@ -2669,7 +2669,7 @@ pub fn file_menu(ui: &mut egui::Ui, ws: &mut Workspace) -> MenuRequest {
     .on_disabled_hover_text(tr!("menu-old-version-add"))
     .clicked()
     {
-        commands::timed("Import STEP", || open_step_import(ws));
+        commands::run_action_from(ws, Action::ImportStep, commands::Origin::Menu);
         ui.close();
     }
     ui.separator();
@@ -2857,14 +2857,17 @@ impl CreateKind {
         }
     }
 
-    /// Die Aktion der Tastenbelegung zu diesem Befehl (Skizze extrudieren und Skizze drehen;
-    /// Drehen hat keine Vorgabetaste).
+    /// Die Aktion der Tastenbelegung zu diesem Befehl (Befehlskatalog); nur Skizze extrudieren
+    /// hat eine Vorgabetaste.
     pub fn action(self) -> Option<Action> {
-        match self {
-            CreateKind::Extrusion => Some(Action::ExtrudeSketch),
-            CreateKind::Revolution => Some(Action::RevolveSketch),
-            _ => None,
-        }
+        Some(match self {
+            CreateKind::Box => Action::CreateBox,
+            CreateKind::Cylinder => Action::CreateCylinder,
+            CreateKind::Sphere => Action::CreateSphere,
+            CreateKind::Cone => Action::CreateCone,
+            CreateKind::Extrusion => Action::ExtrudeSketch,
+            CreateKind::Revolution => Action::RevolveSketch,
+        })
     }
 
     /// Symbol (wie im Menü).
@@ -3346,24 +3349,27 @@ pub fn create_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     }
 }
 
-/// Erzeugen-Befehl aus Menü oder Befehlsfeld: mit eigener Aktion (Skizze extrudieren) über
-/// [`commands::run_action`], sonst [`do_create`].
+/// Erzeugen-Befehl aus Menü oder Befehlsfeld: über die Aktion des Befehls
+/// ([`commands::run_action_from`], Herkunft Menü).
 pub(crate) fn run_create(ws: &mut Workspace, kind: CreateKind) {
-    match kind.action() {
-        Some(a) => {
-            commands::run_action(ws, a);
-        }
-        None => commands::timed(kind.command_name(), || do_create(ws, kind)),
+    if let Some(a) = kind.action() {
+        commands::run_action_from(ws, a, commands::Origin::Menu);
     }
+}
+
+/// Der Körper wird angelegt (Fenster des Erzeugen-Dialogs); Teil von [`commands::run_action_from`].
+pub(crate) fn create_with_log(ws: &mut Workspace, kind: CreateKind) {
+    commands::timed(kind.command_name(), || do_create(ws, kind));
 }
 
 /// Verrunden (über [`commands::run_action`]) oder Fase aus Menü oder Befehlsfeld.
 pub(crate) fn run_blend(ws: &mut Workspace, chamfer: bool) {
-    if chamfer {
-        commands::timed("Create chamfer", || open_blend(ws, true));
+    let a = if chamfer {
+        Action::Chamfer
     } else {
-        commands::run_action(ws, Action::Fillet);
-    }
+        Action::Fillet
+    };
+    commands::run_action_from(ws, a, commands::Origin::Menu);
 }
 
 /// Text des Menüeintrags „Rückgängig“: mit Aktionsnamen „Rückgängig: Quader anlegen“, ohne
@@ -3395,7 +3401,10 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     // Rückgängig und Wiederholen: gesperrt mit Hilfetext, wenn es nichts zu tun gibt, in alten
     // Versionen und während des Exports. Ein offenes Fenster sperrt nicht, es wird geschlossen.
     let tab = ws.active_tab();
-    let (undo_block, redo_block) = (tab.undo_blocked(), tab.redo_blocked());
+    let (undo_block, redo_block) = (
+        crate::command_catalog::availability(ws, Action::Undo).err(),
+        crate::command_catalog::availability(ws, Action::Redo).err(),
+    );
     let undo_text = undo_menu_text(tab.undo_label().as_deref());
     let redo_text = redo_menu_text(tab.redo_label().as_deref());
     let undo_keys = keymap::shortcut_hint(&ws.keymap, Action::Undo);
@@ -3485,53 +3494,57 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     }
     ui.separator();
     // Parameter: gesperrt, solange eine Skizze offen ist (ihr Entwurf hängt an den alten Werten).
-    let tab = ws.active_tab_mut();
-    let sketch_open = tab.state.sketch_session.is_some();
+    let parameters = crate::command_catalog::availability(ws, Action::Parameters);
     if entry(
         ui,
-        !sketch_open,
+        parameters.is_ok(),
         icons::button(Icon::Parameters, parameters_entry()),
     )
-    .on_disabled_hover_text(crate::state::sketch_open_lock())
+    .on_disabled_hover_text(parameters.err().unwrap_or_default())
     .clicked()
     {
-        commands::timed("Parameters", || parameter_dialog::open(tab));
+        commands::run_action_from(ws, Action::Parameters, commands::Origin::Menu);
         ui.close();
     }
     ui.separator();
     // Boolesche Operationen brauchen zwei gewöhnliche Körper; Netz-Körper sind gesperrt.
-    let boolean = ws.active_tab().state.boolean_blocked();
-    for (icon, label, op) in [
-        (Icon::Union, tr!("menu-bool-union"), BoolOp::Union),
+    for (icon, label, action) in [
+        (Icon::Union, tr!("menu-bool-union"), Action::BooleanUnion),
         (
             Icon::Subtract,
             tr!("menu-bool-subtract"),
-            BoolOp::Difference,
+            Action::BooleanSubtract,
         ),
         (
             Icon::Intersect,
             tr!("menu-bool-intersect"),
-            BoolOp::Intersection,
+            Action::BooleanIntersect,
         ),
     ] {
-        if entry(ui, boolean.is_none(), icons::button(icon, label))
-            .on_disabled_hover_text(boolean.clone().unwrap_or_default())
+        let boolean = crate::command_catalog::availability(ws, action);
+        if entry(ui, boolean.is_ok(), icons::button(icon, label))
+            .on_disabled_hover_text(boolean.clone().err().unwrap_or_default())
             .clicked()
         {
-            open_boolean(ws, op);
+            commands::run_action_from(ws, action, commands::Origin::Menu);
             ui.close();
         }
     }
     ui.separator();
-    let blend = ws.active_tab().state.blend_blocked();
     for (label, source, chamfer) in icons::blend_entries() {
+        let action = if chamfer {
+            Action::Chamfer
+        } else {
+            Action::Fillet
+        };
+        let blend = crate::command_catalog::availability(ws, action);
         let keys = if chamfer {
             String::new()
         } else {
             keymap::shortcut_hint(&ws.keymap, Action::Fillet)
         };
-        if icons::source_entry_keys(ui, source, &label, &keys, blend.is_none())
-            .on_disabled_hover_text(blend.clone().unwrap_or_default())
+        if icons::source_entry_keys(ui, source, &label, &keys, blend.is_ok())
+            .on_disabled_hover_text(blend.clone().err().unwrap_or_default())
             .clicked()
         {
             run_blend(ws, chamfer);

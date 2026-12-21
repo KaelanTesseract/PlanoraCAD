@@ -68,6 +68,14 @@ impl Rig {
         let mut ws = Workspace::new(Some(Library::open(&root).unwrap()), Config::default());
         // Nie die echte Konfiguration schreiben.
         ws.config_path = root.join("config.json");
+        // Die Übersicht hat keine Vorgabetaste mehr (S gehört der Befehlsbox, TP 8 E3): wie ein
+        // Nutzer mit eigener Belegung.
+        let mut own = std::collections::BTreeMap::new();
+        own.insert(
+            Action::ShowShortcuts.id().to_string(),
+            vec!["S".to_string()],
+        );
+        ws.keymap = planora_app::keymap::Keymap::from_overrides(&own).0;
         ws.active_tab_mut()
             .state
             .create_box(DVec3::new(100.0, 60.0, 40.0))

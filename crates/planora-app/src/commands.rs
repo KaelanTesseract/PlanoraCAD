@@ -109,13 +109,29 @@ impl LastCommand {
 /// Im ausführlichen Protokoll ([`crate::diag::detail`]) steht danach eine Zeile mit dem festen
 /// englischen Namen der Aktion und der Dauer (`Command Undo: 3 ms`), nie Projektinhalt.
 pub fn run_action(ws: &mut Workspace, a: Action) -> MenuRequest {
+    run_action_from(ws, a, Origin::Key)
+}
+
+/// Woher ein Befehl kommt. Wo Taste und Menü sich unterscheiden (Extrusion), gilt die Regel der
+/// Herkunft: die Taste braucht eine gewählte Skizze, das Menü nimmt ohne Wahl die geöffnete oder
+/// letzte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// Taste (und alles, was wie eine Taste läuft).
+    Key,
+    /// Menü, Werkzeugleiste, Befehlsfeld, Markierungsmenü, Befehlsbox.
+    Menu,
+}
+
+/// Wie [`run_action`], mit der Herkunft des Befehls (Befehlskatalog, TP 8 E3).
+pub fn run_action_from(ws: &mut Workspace, a: Action, origin: Origin) -> MenuRequest {
     // Jeder andere Befehl beendet ein Navigationswerkzeug (wie Fusion); Ansichtsbefehle nicht
     // (ein anderes Werkzeug ersetzt es selbst), auch die Mausgesten nicht.
     if !a.keeps_nav_tool() {
         ws.active_tab_mut().state.end_nav_tool();
     }
     let request = timed(&crate::diag::in_english(|| a.label()), || {
-        run_action_inner(ws, a)
+        run_action_inner(ws, a, origin)
     });
     // Ein Befehl, der eine Skizze öffnet oder einen Wahlmodus beginnt, beendet einen offenen langen
     // Schritt eines Plug-ins gleich (wie in Fusion), nicht erst im nächsten Bild.
@@ -145,7 +161,7 @@ pub fn duration_text(d: std::time::Duration) -> String {
     }
 }
 
-fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
+fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuRequest {
     // Übersicht der Tasten, die Auswahlwerkzeuge und die Ansichtsbefehle (Einpassen) ändern
     // nichts am Dokument: auch in alten Versionen.
     if a.area() == Area::Model
@@ -220,6 +236,17 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
             crate::select_drag::run_tool_action(&mut ws.active_tab_mut().state, a);
         }
         Action::ExtrudeSketch => {
+            // Die Taste ist strenger als das Menü (dünn, wie Fusion): nur mit gewählter Skizze mit
+            // Profil oder Kurven, sonst ein Hinweis.
+            let tab = ws.active_tab_mut();
+            if origin == Origin::Key
+                && !tab.read_only
+                && !selected_sketch_extrudable(&tab.state)
+                && app::extrude_pick(&tab.state).is_none()
+            {
+                hint(&mut tab.state, &need_sketch());
+                return MenuRequest::None;
+            }
             // Ohne Skizze (etwa eine gemerkte Extrusion in einem Tab ohne Skizzen) ein Hinweis.
             match app::create_blocked(ws, CreateKind::Extrusion) {
                 Some(why) => hint(&mut ws.active_tab_mut().state, &why),
@@ -271,6 +298,67 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
                 }
             }
         }
+        Action::CreateBox | Action::CreateCylinder | Action::CreateSphere | Action::CreateCone => {
+            let kind = match a {
+                Action::CreateBox => CreateKind::Box,
+                Action::CreateCylinder => CreateKind::Cylinder,
+                Action::CreateSphere => CreateKind::Sphere,
+                _ => CreateKind::Cone,
+            };
+            app::create_with_log(ws, kind);
+        }
+        Action::Chamfer => {
+            let state = &mut ws.active_tab_mut().state;
+            match state.blend_blocked() {
+                Some(why) => hint(state, &why),
+                None => timed("Create chamfer", || app::open_blend(ws, true)),
+            }
+        }
+        Action::BooleanUnion | Action::BooleanSubtract | Action::BooleanIntersect => {
+            let state = &mut ws.active_tab_mut().state;
+            match state.boolean_blocked() {
+                Some(why) => hint(state, &why),
+                None => app::open_boolean(
+                    ws,
+                    match a {
+                        Action::BooleanUnion => planora_kernel::BoolOp::Union,
+                        Action::BooleanSubtract => planora_kernel::BoolOp::Difference,
+                        _ => planora_kernel::BoolOp::Intersection,
+                    },
+                ),
+            }
+        }
+        Action::Parameters => {
+            let tab = ws.active_tab_mut();
+            if tab.state.sketch_session.is_some() {
+                hint(&mut tab.state, &crate::state::sketch_open_lock());
+            } else {
+                timed("Parameters", || crate::parameter_dialog::open(tab));
+            }
+        }
+        Action::ImportMesh => timed("Import mesh", || app::open_import(ws)),
+        Action::ImportStep => timed("Import STEP", || app::open_step_import(ws)),
+        // Wirkung kommt mit späteren Aufgaben bzw. Teilprojekten (`command_catalog::availability`
+        // meldet „noch nicht“); bis dahin tun sie nichts.
+        Action::PressPull
+        | Action::Hole
+        | Action::MoveCopy
+        | Action::CommandBox
+        | Action::SketchCommandBox
+        | Action::SelectByName
+        | Action::SelectByBoundary
+        | Action::SelectBySize
+        | Action::SelectInvert
+        | Action::SelectSeedBoundary
+        | Action::Isolate
+        | Action::Unisolate
+        | Action::ShowAll
+        | Action::ToggleSelectable
+        | Action::FindInBrowser
+        | Action::FindInWindow
+        | Action::FindInTimeline
+        | Action::MarkingOk
+        | Action::MarkingCancel => {}
         Action::PlaneOffset
         | Action::PlaneAngle
         | Action::PlaneMid
@@ -363,7 +451,7 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         Action::DeleteSelection => delete_selection(&mut ws.active_tab_mut().state),
         Action::RepeatLast => {
             if let Some(last) = ws.last_command.last() {
-                return run_action(ws, last);
+                return run_action_from(ws, last, Origin::Menu);
             }
         }
         Action::SketchRectangle
@@ -720,16 +808,7 @@ pub fn run_key_pressed(ws: &mut Workspace, a: Action) -> MenuRequest {
 /// mit geschlossenem Profil oder offenen Kurven (dünn, wie Fusion; sonst ein Hinweis in der
 /// Statuszeile und nichts weiter); das Menü nimmt ohne Wahl die geöffnete oder letzte Skizze.
 pub fn run_key(ws: &mut Workspace, a: Action) -> MenuRequest {
-    let tab = ws.active_tab_mut();
-    if a == Action::ExtrudeSketch
-        && !tab.read_only
-        && !selected_sketch_extrudable(&tab.state)
-        && app::extrude_pick(&tab.state).is_none()
-    {
-        hint(&mut tab.state, &need_sketch());
-        return MenuRequest::None;
-    }
-    run_action(ws, a)
+    run_action_from(ws, a, Origin::Key)
 }
 
 /// Ist eine Skizze gewählt, die ein geschlossenes Profil oder offene Kurven hat (Handtest 3 K5)?
