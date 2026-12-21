@@ -14,7 +14,10 @@ use crate::planes::{
     AxisRef, PathExtent, PathRef, PlaneBase, PointRef, StdAxis, axis_dependencies, computed_sketch,
     edge_dependencies, path_point, resolve_axis, resolve_plane_base, resolve_point,
 };
-use crate::refs::{EdgeRef, FaceRef, resolve_edge, resolve_face};
+use crate::refs::{
+    EdgeRef, FaceRef, RefCache, resolve_edge, resolve_edge_cached, resolve_face,
+    resolve_face_cached,
+};
 use planora_i18n::tr;
 use planora_kernel::{Curve, Solid, Surface};
 use planora_math::{DQuat, DVec3, Frame, Tolerance};
@@ -317,12 +320,13 @@ struct Spot {
 
 /// Stelle auf der Kurve `curve`: Lage, Z (Kantenrichtung, bei Bögen und Ellipsen die Normale)
 /// und die Tangente (Laufrichtung Anfang → Ende; `None` beim Mittelpunkt).
-fn curve_spot(
+fn curve_spot<'a>(
     doc: &Document,
     curve: &AxisEdgeRef,
     at: CurveAt,
-    solids: &[&Solid],
+    solids: &[&'a Solid],
     tol: &Tolerance,
+    cache: &RefCache<'a>,
 ) -> Result<(DVec3, DVec3, Option<DVec3>), FeatureError> {
     // Welche Kurvenart: Mittelpunkt (nur geschlossene Kreise/Ellipsen), Normale (Bögen,
     // Ellipsen) – sonst gilt die Tangente als Z.
@@ -337,7 +341,7 @@ fn curve_spot(
     }
     let shape = match curve {
         AxisEdgeRef::Body(e) => {
-            let found = resolve_edge(solids, e, tol)?;
+            let found = resolve_edge_cached(solids, e, cache)?;
             let edge = &solids[found.body].edges[found.edge];
             let closed = edge.start == edge.end
                 || ((edge.t1 - edge.t0).abs() - std::f64::consts::TAU).abs() < 1e-9;
@@ -395,7 +399,15 @@ fn curve_spot(
         _ => 1.0,
     };
     let path = PathRef::Edges(vec![curve.clone()]);
-    let (p, tangent) = path_point(doc, &path, &PathExtent::Proportional, share, solids, tol)?;
+    let (p, tangent) = path_point(
+        doc,
+        &path,
+        &PathExtent::Proportional,
+        share,
+        solids,
+        tol,
+        cache,
+    )?;
     let tangent = tangent.normalize_or_zero();
     let z = match shape {
         Shape::Round { normal, .. } => normal,
@@ -419,14 +431,15 @@ fn face_normal(solid: &Solid, face: planora_kernel::Id<planora_kernel::Face>, p:
 }
 
 /// Stelle auf einer Körperfläche.
-fn face_spot(
+fn face_spot<'a>(
     doc: &Document,
     face: &FaceRef,
     at: &FaceAt,
-    solids: &[&Solid],
+    solids: &[&'a Solid],
     tol: &Tolerance,
+    cache: &RefCache<'a>,
 ) -> Result<Spot, FeatureError> {
-    let found = resolve_face(solids, face, tol)?;
+    let found = resolve_face_cached(solids, face, tol, cache)?;
     let solid = solids[found.body];
     let f = &solid.faces[found.face];
     let points = || solid_face_points(solid, found.face).unwrap_or_default();
@@ -461,8 +474,14 @@ fn face_spot(
             }
         }
         FaceAt::OnEdge { edge, at } => {
-            let (p, _, tangent) =
-                curve_spot(doc, &AxisEdgeRef::Body(edge.clone()), *at, solids, tol)?;
+            let (p, _, tangent) = curve_spot(
+                doc,
+                &AxisEdgeRef::Body(edge.clone()),
+                *at,
+                solids,
+                tol,
+                cache,
+            )?;
             let z = face_normal(solid, found.face, p);
             // X ist die Kantenrichtung (nicht der Umlaufsinn der Fläche), in die Fläche gedreht.
             let x = tangent.and_then(|t| {
@@ -563,6 +582,18 @@ pub fn snap_frame(
     solids: &[&Solid],
     tol: &Tolerance,
 ) -> Result<Frame, FeatureError> {
+    snap_frame_cached(doc, snap, solids, tol, &RefCache::new())
+}
+
+/// Wie [`snap_frame`], mit gemerkten Bezügen aus `cache`: für viele Fangpunkte derselben Körper
+/// (alle Punkte einer Fläche unter dem Zeiger).
+pub fn snap_frame_cached<'a>(
+    doc: &Document,
+    snap: &SnapRef,
+    solids: &[&'a Solid],
+    tol: &Tolerance,
+    cache: &RefCache<'a>,
+) -> Result<Frame, FeatureError> {
     let spot = match snap {
         SnapRef::Point(p) => Spot {
             origin: resolve_point(doc, p, solids, tol)?,
@@ -570,10 +601,10 @@ pub fn snap_frame(
             x: Some(DVec3::X),
         },
         SnapRef::Curve { curve, at } => {
-            let (origin, z, _) = curve_spot(doc, curve, *at, solids, tol)?;
+            let (origin, z, _) = curve_spot(doc, curve, *at, solids, tol, cache)?;
             Spot { origin, z, x: None }
         }
-        SnapRef::Face { face, at } => face_spot(doc, face, at, solids, tol)?,
+        SnapRef::Face { face, at } => face_spot(doc, face, at, solids, tol, cache)?,
         SnapRef::Profile { sketch, profile } => profile_spot(doc, *sketch, profile)?,
     };
     let z = spot.z.normalize_or_zero();

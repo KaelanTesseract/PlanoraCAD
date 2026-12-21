@@ -8,7 +8,9 @@
 use crate::axes::AxisEdgeRef;
 use crate::error::FeatureError;
 use crate::model::{Document, FeatureId, FeatureKind, SketchPlane, StandardPlane};
-use crate::refs::{EdgeRef, FaceRef, first_face, resolve_edge, resolve_face};
+use crate::refs::{
+    EdgeRef, FaceRef, RefCache, first_face, resolve_edge, resolve_edge_cached, resolve_face,
+};
 use crate::ucs::{child_axis, child_plane, require_ucs_frame};
 use planora_i18n::tr;
 use planora_kernel::{Curve, Solid, Surface};
@@ -1415,15 +1417,15 @@ fn path_empty() -> FeatureError {
 
 /// Ein Stück des Pfades aus einer Körperkante oder Skizzenkurve, in Richtung der Kante bzw.
 /// Kurve.
-fn path_geom(
+fn path_geom<'a>(
     doc: &Document,
     r: &AxisEdgeRef,
-    solids: &[&Solid],
-    tol: &Tolerance,
+    solids: &[&'a Solid],
+    cache: &RefCache<'a>,
 ) -> Result<PathPiece, FeatureError> {
     match r {
         AxisEdgeRef::Body(e) => {
-            let found = resolve_edge(solids, e, tol)?;
+            let found = resolve_edge_cached(solids, e, cache)?;
             let solid = solids[found.body];
             let edge = &solid.edges[found.edge];
             let (a, b) = (
@@ -1545,16 +1547,16 @@ impl Piece {
 }
 
 /// Pfadstück aus einer Körperkante oder Skizzenkurve, in Richtung der Kante bzw. Kurve.
-fn path_piece(
+fn path_piece<'a>(
     doc: &Document,
     r: &AxisEdgeRef,
-    solids: &[&Solid],
-    tol: &Tolerance,
+    solids: &[&'a Solid],
+    cache: &RefCache<'a>,
 ) -> Result<Piece, FeatureError> {
-    let geom = path_geom(doc, r, solids, tol)?;
+    let geom = path_geom(doc, r, solids, cache)?;
     let faces = match r {
         AxisEdgeRef::Body(e) => {
-            let found = resolve_edge(solids, e, tol)?;
+            let found = resolve_edge_cached(solids, e, cache)?;
             let solid = solids[found.body];
             let (mut along, mut against) = (None, None);
             for (fid, face) in solid.faces.iter() {
@@ -1578,15 +1580,16 @@ fn path_piece(
 
 /// Die Stücke der Kette in Laufrichtung der ersten Kante; jede weitere Kante wird an das Ende
 /// oder den Anfang der bisherigen Kette gehängt (wenn nötig umgedreht).
-fn path_chain(
+fn path_chain<'a>(
     doc: &Document,
     edges: &[AxisEdgeRef],
-    solids: &[&Solid],
+    solids: &[&'a Solid],
     tol: &Tolerance,
+    cache: &RefCache<'a>,
 ) -> Result<Vec<Piece>, FeatureError> {
     let mut pieces = edges
         .iter()
-        .map(|e| path_piece(doc, e, solids, tol))
+        .map(|e| path_piece(doc, e, solids, cache))
         .collect::<Result<Vec<_>, _>>()?
         .into_iter();
     let first = pieces.next().ok_or_else(path_empty)?;
@@ -1627,7 +1630,7 @@ pub fn path_length(
 ) -> Result<Option<f64>, FeatureError> {
     match path {
         PathRef::Edges(edges) => Ok(Some(
-            path_chain(doc, edges, solids, tol)?
+            path_chain(doc, edges, solids, tol, &RefCache::new())?
                 .iter()
                 .map(Piece::length)
                 .sum(),
@@ -1676,13 +1679,14 @@ fn outward_normal(
 /// der Stelle, ihre Flächen. Anteil 0…1 über die Kettenlänge, Abstand in mm, „Auf Objekt“ am
 /// nächsten Pfadpunkt plus `value`; über die Enden hinaus gerade verlängert. Bei einer Achse
 /// (unbegrenzt) gelten Anteil und Abstand beide als mm ab dem Punkt der Achse.
-fn path_spot(
+fn path_spot<'a>(
     doc: &Document,
     path: &PathRef,
     extent: &PathExtent,
     value: f64,
-    solids: &[&Solid],
+    solids: &[&'a Solid],
     tol: &Tolerance,
+    cache: &RefCache<'a>,
 ) -> Result<(DVec3, DVec3, Option<EdgeFaces>), FeatureError> {
     let target = match extent {
         PathExtent::ToObject(p) => Some(resolve_point(doc, p, solids, tol)?),
@@ -1695,7 +1699,7 @@ fn path_spot(
             (p + d * s, d, None)
         }
         PathRef::Edges(edges) => {
-            let chain = path_chain(doc, edges, solids, tol)?;
+            let chain = path_chain(doc, edges, solids, tol, cache)?;
             let total: f64 = chain.iter().map(Piece::length).sum();
             if total <= tol.linear {
                 return Err(path_empty());
@@ -1728,15 +1732,16 @@ fn path_spot(
 
 /// Punkt und Einheitstangente (Laufrichtung) auf dem Pfad an der Stelle `value` nach `extent`;
 /// gemeinsame Rechnung der Ebene und des Punkts entlang Pfad.
-pub(crate) fn path_point(
+pub(crate) fn path_point<'a>(
     doc: &Document,
     path: &PathRef,
     extent: &PathExtent,
     value: f64,
-    solids: &[&Solid],
+    solids: &[&'a Solid],
     tol: &Tolerance,
+    cache: &RefCache<'a>,
 ) -> Result<(DVec3, DVec3), FeatureError> {
-    let (p, t, _) = path_spot(doc, path, extent, value, solids, tol)?;
+    let (p, t, _) = path_spot(doc, path, extent, value, solids, tol, cache)?;
     Ok((p, t))
 }
 
@@ -1753,7 +1758,7 @@ fn along_path_frame(
     solids: &[&Solid],
     tol: &Tolerance,
 ) -> Result<Frame, FeatureError> {
-    let (origin, n, faces) = path_spot(doc, path, extent, value, solids, tol)?;
+    let (origin, n, faces) = path_spot(doc, path, extent, value, solids, tol, &RefCache::new())?;
     // Das Stück an der Stelle entscheidet: Körperkante nach ihrer Fläche, sonst nach der Skizze
     // der ersten Kante.
     let seed = match (faces, path) {

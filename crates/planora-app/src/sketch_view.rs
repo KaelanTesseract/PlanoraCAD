@@ -1473,6 +1473,9 @@ const CONSTRUCTION_POINT_DEPTH_BIAS: f32 = 0.1;
 /// Fensters ([`crate::plane_dialog::PlanePick::point_preview`]). Ein von einem Körper verdeckter
 /// Punkt zeichnet nichts ([`AppState::point_unoccluded`]); ein sichtbarer ganz, auch auf einer
 /// schräg gesehenen Fläche ([`CONSTRUCTION_POINT_DEPTH_BIAS`]).
+///
+/// Dazu die Fangpunkte unter dem Zeiger ([`crate::snap_pick`], TP 7 E3), der getroffene
+/// hervorgehoben: vor allen Körpern, denn die Achspunkte eines Zylinders liegen in ihm.
 pub fn construction_point_strokes(
     state: &AppState,
     view: &StrokeView,
@@ -1497,10 +1500,21 @@ pub fn construction_point_strokes(
         .chain(state.ucs_origins())
         .map(|(_, p, lit)| (p, lit))
         .chain(preview.map(|p| (p, true)));
-    for (p, lit) in markers {
-        if !state.point_unoccluded(p, viewport) {
-            continue;
-        }
+    let markers = markers
+        .filter(|(p, _)| state.point_unoccluded(*p, viewport))
+        .map(|(p, lit)| (p, lit, &lifted));
+    let on_top = StrokeView {
+        depth_bias: SNAP_DEPTH_BIAS,
+        ..*view
+    };
+    let snap = active_snap(state);
+    let hover = snap.and_then(|s| s.hover.as_ref()).map(|h| h.pos);
+    let hits = snap.map_or(&[][..], |s| &*s.hits);
+    let others = hits.iter().map(|h| h.pos).filter(|p| Some(*p) != hover);
+    let snaps = others
+        .map(|p| (p, false, &on_top))
+        .chain(hover.map(|p| (p, true, &on_top)));
+    for (p, lit, lifted) in markers.chain(snaps) {
         let (color, width) = if lit {
             (col.axis_line_active, CONSTRUCTION_POINT_WIDTH_ACTIVE)
         } else {
@@ -1519,11 +1533,23 @@ pub fn construction_point_strokes(
                 world(Vec2::new(a.cos(), a.sin()) * radius)
             })
             .collect();
-        push_stroke(out, &lifted, &ring, width * ppp, color, None);
+        push_stroke(out, lifted, &ring, width * ppp, color, None);
         // Mittelpunkt: ein kurzer dicker Strich.
         let dot = [world(Vec2::new(-0.5, 0.0)), world(Vec2::new(0.5, 0.0))];
-        push_stroke(out, &lifted, &dot, 3.0 * ppp, color, None);
+        push_stroke(out, lifted, &dot, 3.0 * ppp, color, None);
     }
+}
+
+/// Tiefenversatz der Fangpunkte und der Vorschau des Fensters „Benutzerkoordinatensystem (BKS)“:
+/// 90 % des Abstands, also vor allen Körpern der Szene.
+const SNAP_DEPTH_BIAS: f32 = 0.9;
+
+/// Die Fangwahl, solange ihr Fenster in der Ansicht wählt.
+fn active_snap(state: &AppState) -> Option<&crate::snap_pick::SnapPick> {
+    state
+        .snap_pick
+        .as_ref()
+        .filter(|_| state.plane_pick.is_some())
 }
 
 /// Länge der Pfeilspitze eines Dreibeins als Anteil der Pfeillänge.
@@ -1536,7 +1562,8 @@ const UCS_HEAD_HALF_WIDTH: f64 = 0.075;
 /// das unter dem Mauszeiger wie die Konstruktionsachsen in der Hervorhebungsfarbe und dicker. Ein
 /// von einem Körper verdecktes BKS zeichnet nichts, ein sichtbares ganz, auch an einer Körperecke
 /// ([`crate::state::UCS_DEPTH_BIAS`]). Seine Kinder zeichnen [`plane_strokes`],
-/// [`construction_axis_strokes`] und [`construction_point_strokes`].
+/// [`construction_axis_strokes`] und [`construction_point_strokes`]. Die Vorschau des offenen
+/// Fensters steht in den Achsfarben vor allen Körpern.
 pub fn ucs_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeVertex>) {
     if !view_usable(view) {
         return;
@@ -1548,11 +1575,18 @@ pub fn ucs_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeVert
         ..*view
     };
     let eye = state.camera.eye().as_dvec3();
-    for (_, frame, lit) in state.ucs_markers() {
+    let on_top = StrokeView {
+        depth_bias: SNAP_DEPTH_BIAS,
+        ..*view
+    };
+    let markers = state.ucs_markers().into_iter();
+    let markers = markers
+        .filter(|(_, frame, _)| state.point_unoccluded(frame.origin, viewport))
+        .map(|(_, frame, lit)| (frame, lit, &lifted));
+    let preview = active_snap(state).and_then(|s| s.preview);
+    let preview = preview.map(|frame| (frame, false, &on_top));
+    for (frame, lit, lifted) in markers.chain(preview) {
         let o = frame.origin;
-        if !state.point_unoccluded(o, viewport) {
-            continue;
-        }
         let Some(tips) = state.ucs_arrow_tips(&frame, viewport) else {
             continue;
         };
@@ -1573,13 +1607,13 @@ pub fn ucs_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeVert
             let side = side * (arrow.length() * UCS_HEAD_HALF_WIDTH);
             push_stroke(
                 out,
-                &lifted,
+                lifted,
                 &[o, base],
                 width * view.pixels_per_point,
                 color,
                 None,
             );
-            push_fill(out, &lifted, &[[tip, base + side, base - side]], color);
+            push_fill(out, lifted, &[[tip, base + side, base - side]], color);
         }
     }
 }

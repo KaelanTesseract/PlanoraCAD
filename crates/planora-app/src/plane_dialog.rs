@@ -26,7 +26,7 @@ use planora_feature::planes::{
 };
 use planora_feature::{
     AxisEdgeRef, EdgeRef, FaceRef, FeatureId, FeatureKind, FieldKey, Formulas, ParamUnit,
-    StandardPlane, field_label,
+    StandardPlane, UcsPart, field_label,
 };
 use planora_i18n::tr;
 use planora_kernel::{Curve, Solid, Surface};
@@ -262,6 +262,10 @@ pub enum SlotKind {
     /// Mittelpunkt-Objekt (Punkt in der Mitte, TP 7 E2): Kreis-, Bogen- oder Ellipsenkante,
     /// Skizzenkreis, -bogen oder -ellipse, Kugel- oder Torusfläche.
     CenterObject,
+    /// Richtung (Achsausrichtung eines Benutzerkoordinatensystems, TP 7 E3): gerade Kante,
+    /// Skizzenlinie, Achse, Ebene, ebene Fläche (Normale) oder Zylinder-, Kegel- bzw. Torusfläche
+    /// (Achse). Achsen und Ebenen auch die eingeblendeten Kinder eines BKS.
+    Direction,
 }
 
 impl SlotKind {
@@ -299,6 +303,12 @@ impl SlotKind {
                 points: false,
                 ..PickFilter::EDGES
             },
+            SlotKind::Direction => PickFilter {
+                edges: true,
+                sketch_curves: true,
+                axes: true,
+                ..PickFilter::BASES
+            },
         }
     }
 
@@ -317,6 +327,7 @@ impl SlotKind {
             SlotKind::ReferencePoint => tr!("plane-pick-reference-point"),
             SlotKind::PerpFace => tr!("plane-pick-perp-face"),
             SlotKind::CenterObject => tr!("point-pick-center"),
+            SlotKind::Direction => tr!("ucs-pick-direction"),
         }
     }
 }
@@ -1608,6 +1619,10 @@ pub(crate) fn extra_choice(ui: &mut egui::Ui, kind: SlotKind) -> Option<SlotValu
                 chosen = Some(SlotValue::Point(PointRef::Origin));
             }
         }
+        SlotKind::Direction => {
+            let axis = extra_choice(ui, SlotKind::Axis);
+            chosen = axis.or(extra_choice(ui, SlotKind::Base));
+        }
         SlotKind::Face
         | SlotKind::Revolved
         | SlotKind::FacePoint
@@ -1662,6 +1677,35 @@ pub(crate) fn convert_raw(
         }
         (SlotKind::Line, PlaneClick::View(Pick::SketchCurve { .. } | Pick::Axis(_))) => {
             convert_raw(state, SlotKind::Axis, click, plane_ok).map_err(|_| wrong())
+        }
+        // Richtung: Kanten, Linien und Achsen wie das Kantenfeld, Ebenen und Flächen wie das
+        // Bezugsfeld, gekrümmte Flächen nur mit Drehachse; dazu die Kinder eines BKS.
+        (SlotKind::Direction, PlaneClick::View(Pick::UcsPart(id, part))) => {
+            // Nur ein fehlerfreies BKS hat Kinder.
+            state
+                .document
+                .ucs_frame(id)
+                .and(match part {
+                    UcsPart::Axis(a) => Some(SlotValue::Axis(AxisRef::Ucs(id, a))),
+                    UcsPart::Plane(p) => Some(SlotValue::Base(PlaneBase::Ucs(id, p))),
+                    UcsPart::Origin => None,
+                })
+                .ok_or_else(wrong)
+        }
+        (SlotKind::Direction, PlaneClick::View(Pick::Face(f))) => {
+            let flat = plane_of_face(solid_of(f.body)?, f.face).is_some();
+            let kind = if flat {
+                SlotKind::Base
+            } else {
+                SlotKind::Revolved
+            };
+            convert_raw(state, kind, click, plane_ok).map_err(|_| wrong())
+        }
+        (SlotKind::Direction, PlaneClick::View(Pick::Plane(_)) | PlaneClick::Standard(_)) => {
+            convert_raw(state, SlotKind::Base, click, plane_ok)
+        }
+        (SlotKind::Direction, _) => {
+            convert_raw(state, SlotKind::Line, click, plane_ok).map_err(|_| wrong())
         }
         (SlotKind::ReferencePoint, _) => {
             convert_raw(state, SlotKind::Point, click, plane_ok).map_err(|_| wrong())

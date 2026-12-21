@@ -4768,6 +4768,14 @@ Beim Task 1 war die Fusion-Anbindung nicht erreichbar („unavailable“); **fü
 - **Fensterwahl:** Ein BKS zählt über seinen Ursprung, nicht über die Pfeile (sie haben Bildschirmgröße).
 - **Auswahlsätze** kennen weder BKS noch Kinder (wie Punkte): Sie zählen beim Anlegen als ausgelassen.
 
+### Fenster und Fangpunkte (Task 5)
+- **Profile sind in der Ansicht nicht als Fangpunkt wählbar:** Das Modell kennt die Mitte eines Skizzenprofils (`SnapRef::Profile`), und ein solches BKS lässt sich bearbeiten. Die normale Auswahl hat aber kein Profil; die Fangwahl bietet nur Punkte, Kanten, Kurven und Flächen an.
+- **Ecke einer Fläche:** Treffen sich zwei Kanten, gilt die im Umlauf erste (sie bestimmt X). Welche Fusion nimmt, ist nicht gemessen; die andere Richtung gibt die X-Achse der Achsausrichtung.
+- **Strg:** Gehalten wird die Fläche, die beim Drücken unter dem Zeiger liegt, bis zum Loslassen, auch wenn der Zeiger den Körper verlässt. In Fusions Oberfläche nicht geprüft (nur die Hilfe nennt die Taste).
+- **Felder:** Reihenfolge der Felder nicht gegen die Oberfläche von Fusion geprüft (E3.6). Nach dem Klick bleibt „Fangpunkt“ aktiv; die Achsfelder sind freiwillig und werden erst durch Anklicken aktiv.
+- **Freiformflächen** bieten wie ebene ihre Mitte und die Punkte ihrer Kanten an; nicht gemessen.
+- **Fangpunkte und Vorschau stehen vor den Körpern:** Die Achspunkte eines Zylinders liegen in ihm und wären sonst nicht zu sehen.
+
 ## TP 8 – 3D-Auswahl
 
 ### Fenster in Dialogfeldern (Task 6): im Handtest gegen Fusion vergleichen

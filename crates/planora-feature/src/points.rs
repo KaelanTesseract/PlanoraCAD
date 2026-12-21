@@ -13,7 +13,7 @@ use crate::planes::{
     computed_sketch, edge_dependencies, path_dependencies, path_point, path_reads_bodies,
     resolve_axis, resolve_plane_base, resolve_point,
 };
-use crate::refs::{EdgeRef, FaceRef, resolve_edge, resolve_face};
+use crate::refs::{EdgeRef, FaceRef, RefCache, resolve_edge, resolve_face};
 use planora_i18n::tr;
 use planora_kernel::{Curve, Solid, Surface};
 use planora_math::{DVec3, Tolerance};
@@ -180,7 +180,7 @@ pub fn compute_point(
             line_plane_point(p, dir, f.origin, f.z, tol)?
         }
         PointDef::AlongPath { path, mode, value } => {
-            path_point(doc, path, mode, *value, solids, tol)?.0
+            path_point(doc, path, mode, *value, solids, tol, &RefCache::new())?.0
         }
     };
     // Kein NaN in der Ansicht: Eine nicht endliche Lage ist ein Fehler am Feature.

@@ -490,6 +490,11 @@ pub struct AppState {
     /// Fusion steht dann nur die Vorschau in der Ansicht: [`AppState::plane_rects`] und
     /// [`AppState::axis_segments`] lassen das Feature weg, bis das Fenster schließt.
     pub construct_editing: Option<FeatureId>,
+    /// Fangpunkte unter dem Zeiger und Vorschau des Fensters „Benutzerkoordinatensystem (BKS)“
+    /// (TP 7 E3); gilt nur zusammen mit `plane_pick`.
+    pub snap_pick: Option<crate::snap_pick::SnapPick>,
+    /// Zuletzt berechnete Fangpunkte ([`crate::snap_pick`]).
+    pub(crate) snap_cache: crate::snap_pick::SnapCache,
     /// `plane_pick` stammt vom Fenster „Extrudieren“ (Start-, Zielobjekt, Flächen oder Kurven als
     /// Profil): Schließt es auf einem anderen Weg, endet der Wahlmodus mit ihm
     /// ([`crate::app::clear_profile_pick_without_dialog`]).
@@ -1446,6 +1451,8 @@ impl AppState {
             chain_marking: true,
             plane_pick: None,
             construct_editing: None,
+            snap_pick: None,
+            snap_cache: Default::default(),
             extrude_view_pick: false,
             extrude_grip: None,
             revolve_grip: None,
@@ -5255,6 +5262,58 @@ impl AppState {
         }
         self.end_sketch_for(None)?;
         let kind = FeatureKind::Point(planora_feature::PointFeature { def });
+        if let Err(e) = self
+            .document
+            .update_with_formulas(id, |k| *k = kind, formulas)
+        {
+            return self.fail(tr!("edit-rejected", error = e.to_string()));
+        }
+        self.message = None;
+        self.refresh();
+        if let Some(f) = self.document.feature(id)
+            && let FeatureStatus::Error(e) = &f.status
+        {
+            self.message = Some(tr!("tree-status-line", name = &f.name, error = e));
+        }
+        Ok(())
+    }
+
+    /// Wie oft die Fangpunkte unter dem Zeiger bisher neu berechnet wurden (für Tests).
+    #[doc(hidden)]
+    pub fn snap_computed(&self) -> usize {
+        self.snap_cache.computed()
+    }
+
+    /// Legt ein Benutzerkoordinatensystem mit der Definition `uf` und den Formeln seiner Winkel
+    /// und Versätze am Marker an (TP 7 E3): ein Schritt. Lässt es sich nicht berechnen, bleibt
+    /// es mit Fehlerstatus stehen (wie die Konstruktionspunkte), die Meldung steht in `message`.
+    pub fn add_ucs(
+        &mut self,
+        uf: planora_feature::UcsFeature,
+        formulas: Formulas,
+    ) -> Result<FeatureId, String> {
+        self.try_close_sketch()?;
+        self.add_feature_with(None, FeatureKind::Ucs(uf), formulas)
+    }
+
+    /// Ändert das Benutzerkoordinatensystem `id` auf `uf` mit `formulas` (Fenster
+    /// „Bearbeiten“): ein Schritt; unverändert keiner. Lässt es sich danach nicht berechnen,
+    /// steht der Grund in `message` und im Baum.
+    pub fn update_ucs(
+        &mut self,
+        id: FeatureId,
+        uf: planora_feature::UcsFeature,
+        formulas: Formulas,
+    ) -> Result<(), String> {
+        if !self
+            .document
+            .feature(id)
+            .is_some_and(|f| matches!(f.kind, FeatureKind::Ucs(_)))
+        {
+            return self.fail(tr!("state-ucs-not-found"));
+        }
+        self.end_sketch_for(None)?;
+        let kind = FeatureKind::Ucs(uf);
         if let Err(e) = self
             .document
             .update_with_formulas(id, |k| *k = kind, formulas)

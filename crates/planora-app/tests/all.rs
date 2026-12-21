@@ -688,6 +688,8 @@ mod timeline_select;
 mod transparency;
 #[path = "tree_ui.rs"]
 mod tree_ui;
+#[path = "ucs_dialog.rs"]
+mod ucs_dialog;
 #[path = "ucs_state.rs"]
 mod ucs_state;
 #[path = "undo_buttons.rs"]

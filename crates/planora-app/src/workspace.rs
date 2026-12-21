@@ -18,6 +18,7 @@ use crate::parameter_dialog::ParameterDialog;
 use crate::places::{FavoriteChange, Places};
 use crate::state::{AppState, redo_failed, undo_failed};
 use crate::step_import_dialog::StepImportDialog;
+use crate::ucs_dialog::UcsDialog;
 use crate::undo_labels::describe_change;
 use planora_feature::{FeatureId, PluginBodyOp, PluginSection, Snapshot};
 use planora_i18n::tr;
@@ -105,6 +106,9 @@ pub struct DocTab {
     /// Fenster „Konstruktionsgeometrie“ (Ebenen und Achsen, Menü „Konstruieren“, auch
     /// „Bearbeiten“; TP 7).
     pub construct_dialog: Option<ConstructDialog>,
+    /// Fenster „Benutzerkoordinatensystem (BKS)“ (Anlegen und Bearbeiten, TP 7 E3). Nie
+    /// gleichzeitig mit `construct_dialog`: Beide wählen in der Ansicht.
+    pub ucs_dialog: Option<UcsDialog>,
     pub export_dialog: Option<ExportDialog>,
     pub import_dialog: Option<ImportDialog>,
     /// Fenster „STEP importieren“.
@@ -244,6 +248,7 @@ impl DocTab {
             feature_dialog: None,
             blend_dialog: None,
             construct_dialog: None,
+            ucs_dialog: None,
             export_dialog: None,
             import_dialog: None,
             step_import_dialog: None,
@@ -618,6 +623,10 @@ impl DocTab {
                 .as_ref()
                 .is_some_and(|d| d.editing() == Some(e.step))
             || self
+                .ucs_dialog
+                .as_ref()
+                .is_some_and(|d| d.editing() == Some(e.step))
+            || self
                 .canvas_dialog
                 .as_ref()
                 .is_some_and(|d| d.edit == Some(e.step));
@@ -644,6 +653,10 @@ impl DocTab {
                 .is_some_and(|d| d.feature() == e.step)
             || self
                 .construct_dialog
+                .as_ref()
+                .is_some_and(|d| d.editing() == Some(e.step))
+            || self
+                .ucs_dialog
                 .as_ref()
                 .is_some_and(|d| d.editing() == Some(e.step))
             || self
@@ -1112,11 +1125,14 @@ impl DocTab {
         let edit_plane = self
             .construct_dialog
             .as_ref()
-            .is_some_and(|d| d.editing().is_some());
+            .is_some_and(|d| d.editing().is_some())
+            || self
+                .ucs_dialog
+                .as_ref()
+                .is_some_and(|d| d.editing().is_some());
         if self.feature_dialog.take().is_some() || edit_plane {
             if edit_plane {
-                self.construct_dialog = None;
-                self.state.plane_pick = None;
+                self.close_construct_dialog();
             }
             self.state.info = Some(crate::parameter_dialog::dialog_closed());
         }
@@ -1124,11 +1140,14 @@ impl DocTab {
         self.settle_edit_marker();
     }
 
-    /// Schließt das Fenster „Konstruktionsgeometrie“ (falls offen) und gibt Ansicht und Browser
-    /// wieder frei; es bleibt nichts zurück.
+    /// Schließt die Fenster „Konstruktionsgeometrie“ und „Benutzerkoordinatensystem (BKS)“
+    /// (falls offen) und gibt Ansicht und Browser wieder frei; es bleibt nichts zurück.
     pub fn close_construct_dialog(&mut self) {
         if self.construct_dialog.take().is_some() {
             ConstructDialog::finish(&mut self.state);
+        }
+        if self.ucs_dialog.take().is_some() {
+            UcsDialog::finish(&mut self.state);
         }
     }
 
@@ -1189,7 +1208,9 @@ impl DocTab {
     }
 
     /// Öffnet das Fenster „Bearbeiten“ für das Feature `id`: bei Konstruktionsebene, -achse und
-    /// -punkt das Fenster „Konstruktionsgeometrie“ mit ihren Werten, sonst [`FeatureDialog`].
+    /// -punkt das Fenster „Konstruktionsgeometrie“ mit ihren Werten, beim
+    /// Benutzerkoordinatensystem das Fenster „Benutzerkoordinatensystem (BKS)“, sonst
+    /// [`FeatureDialog`].
     pub fn open_edit(&mut self, id: FeatureId) {
         self.open_edit_in(id, None);
     }
@@ -1222,13 +1243,17 @@ impl DocTab {
             }
             return;
         }
-        if let Some(d) = ConstructDialog::edit(&self.state, id) {
-            // Ebenen, Achsen und Punkte bearbeitet das Fenster „Konstruktionsgeometrie“.
+        let construct = ConstructDialog::edit(&self.state, id);
+        let ucs = UcsDialog::edit(&self.state, id);
+        if construct.is_some() || ucs.is_some() {
+            // Ebenen, Achsen und Punkte bearbeitet das Fenster „Konstruktionsgeometrie“, ein
+            // Benutzerkoordinatensystem sein eigenes.
             self.feature_dialog = None;
             self.close_blend_dialog();
             self.state.cancel_pending_pick();
             self.close_construct_dialog();
-            self.construct_dialog = Some(d);
+            self.construct_dialog = construct;
+            self.ucs_dialog = ucs;
         } else {
             // Ein noch offenes Bearbeiten-Fenster mit Profilwahl wird ersetzt: vorher schließen
             // (Griffe, Vorschau, Marker des alten Features).
@@ -1268,6 +1293,7 @@ impl DocTab {
             || self.feature_dialog.is_some()
             || self.blend_dialog.is_some()
             || self.construct_dialog.is_some()
+            || self.ucs_dialog.is_some()
             || self.export_dialog.is_some()
             || self.import_dialog.is_some()
             || self.step_import_dialog.is_some()
@@ -1292,6 +1318,7 @@ impl DocTab {
         self.feature_dialog = None;
         self.blend_dialog = None;
         self.construct_dialog = None;
+        self.ucs_dialog = None;
         self.state.plane_pick = None;
         self.state.cancel_pending_pick();
         self.section_dialog = None;

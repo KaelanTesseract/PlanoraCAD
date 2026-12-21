@@ -1217,6 +1217,12 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     } else if !sketching && state.measure_pick.is_some() {
         // Fenster „Messen“ (10a): Ein Klick füllt dessen aktives Auswahlfeld statt zu wählen.
         measure_input(ui, &response, rect, state);
+    } else if !sketching
+        && state.plane_pick.is_some()
+        && state.snap_pick.as_ref().is_some_and(|p| p.active)
+    {
+        // Fenster „Benutzerkoordinatensystem (BKS)“, Feld „Fangpunkt“ (TP 7 E3).
+        crate::snap_pick::view_input(ui, &response, rect, state);
     } else if !sketching && let Some(filter) = state.plane_pick.map(|p| p.filter) {
         // Fenster einer Konstruktionsebene (Skizzen 6): Ein Klick füllt dessen aktives
         // Auswahlfeld (mit dem Filter des Felds) statt zu wählen.
