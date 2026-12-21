@@ -490,6 +490,24 @@ im Bau oder als Nacharbeit angepasst:
     Die weiteren Funde und eigenen Wahlen aus dem Bau stehen mit Gründen in
     `docs/superpowers/offene-punkte.md`, Abschnitt „TP 8 Etappe 2“.
 
+### 8.1 Ergebnis (2026-12-21)
+
+Handtest und Fusion-Vergleich sind gelaufen, Dennis hat „Alles beheben“ entschieden. Diese Punkte
+ersetzen die älteren Angaben in §5:
+- **§5.2 Kameraart:** Neue Dokumente beginnen orthogonal.
+- **§5.6 Drahtkörper** (früher „Drahtgitter“): Die Flächen verdecken in allen drei Stilen nichts
+  außer Kanten. Kanten sind im dunklen Design hell. Umrisse gekrümmter Flächen kommen dazu.
+- **§5.8 Fenster:** links oben Oben, rechts oben die einzelne Ansicht (bleibt aktiv), links unten
+  Vorne, rechts unten Rechts; die Standardansichten im selben Maßstab. Würfel, Home-Knopf und
+  Navigationsleiste nur im aktiven Fenster. „Synchronisieren“ ist ab Werk an und koppelt nur die drei
+  Standardansichten.
+- **§5.10 Tasten:** Umschalt+1 wechselt zwischen einer und mehreren Ansichten.
+- **Mausrad:** Es zoomt auf den Zeiger, nach vorn heraus; „Zoomrichtung umkehren“ in den
+  Einstellungen. Strg+Rad behält seine Richtung (Spreizen auf dem Touchpad).
+- **Namen:** deutsch wie in Fusion (Anpassen, Ausrichten nach, Ausgangsansicht, Drahtkörper …).
+
+Punkte 2, 3, 4, 6, 7 und die Trenner aus Punkt 5 sind weiter offen (`offene-punkte.md`).
+
 ## 9. Reihenfolge (Grundlage für den Plan)
 
 1. **Fensterkamera ohne Verhaltensänderung:** `ViewPanes` mit einem Fenster, `state.camera()`,

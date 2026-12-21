@@ -4784,26 +4784,43 @@ Beim Task 1 war die Fusion-Anbindung nicht erreichbar („unavailable“); **fü
 
 ## TP 8 Etappe 2 – Ansicht (Zweig `feature/tp8-ansicht`)
 
-Fusion war beim Bau nicht offen. Alles hier wird im Handtest gegen Fusion verglichen und, wo nötig, nachgebessert. Der erste Block ist die Liste aus Spec §8 (Punkte 1 bis 9; 2 und 3 stehen zusammen unter Drehpunkt und Umschalt+Mitte). Punkt 10 (Rad-Zoom um den Zeiger) steht im Block „Neue Abgleichpunkte aus dem Bau“. Dann folgen die eigenen Wahlen aus Spec §5.1 bis §5.8 und die Entscheidungen des Bauplans.
+Nach dem Bau wurde im Handtest mit Fusion verglichen (2026-12-21). Dennis hat „Alles beheben“ entschieden; das Ergebnis steht im nächsten Block und geht den älteren Einträgen darunter vor. Durchgestrichenes ist erledigt.
+
+### Ergebnis des Fusion-Vergleichs (2026-12-21)
+Angeglichen an Fusion:
+- **Neue Dokumente beginnen orthogonal.** Alte Dateien bleiben bytegleich, die Kameraart steht nur in benannten Ansichten.
+- **Drahtkörper:** helle Kanten im dunklen Design; Körper verdecken in keinem der drei Stile Skizzen, Raster oder Ebenen; Umrisse von Zylinder, Kugel und Torus (`silhouette.rs`).
+- **Vier Fenster:** Oben, einzelne Ansicht (aktiv), Vorne, Rechts; die drei Standardansichten im selben Maßstab. Würfel, Home-Knopf und Leiste nur im aktiven Fenster. Der erste Wechsel passt neben die Felder ein.
+- **Synchronisieren** ist ab Werk an und koppelt nur die drei Standardansichten.
+- **Umschalt+1** wechselt zwischen einer und mehreren Ansichten.
+- **Mausrad** zoomt auf den Zeiger, nach vorn heraus; „Zoomrichtung umkehren“ in den Einstellungen.
+- **Deutsche Namen** wie in Fusion (Anpassen, Ausrichten nach, Drahtkörper, Orthogonal …).
+
+Eigene Wahl mit Grund:
+- **Strg+Rad behält seine Richtung** und folgt „Zoomrichtung umkehren“ nicht. Grund: Unter Windows kommt das Spreizen auf dem Touchpad als Strg+Rad an und muss immer vergrößern.
+- **„Zoomrichtung umkehren“ gilt auch für Zeichnung und Plug-in-Flächen.** Grund: ein Rad, eine Richtung.
+- **Umrisse entfallen über 2 Mio. Dreiecken** (`MAX_SILHOUETTE_TRIANGLES`). Grund: Sie werden je Kamerastellung neu gerechnet.
+
+Weiter ungeklärt (in Fusion noch nicht gesehen): ziehbare Trenner, ob Umschalt+Mitte der Orbitart folgt, Verhalten des Drehpunkts, „Vorderseite festlegen“ aus schräger Sicht, ob Zoom-Fenster aktiv bleibt, Analysen im Drahtkörper, ob Körper in „Drahtkörper mit verdeckten Kanten“ und „… nur aus sichtbaren Kanten“ etwas verdecken (das offene Dokument hatte keine Körper; angenommen: nein).
 
 ### Aus Spec §8: im Handtest mit Fusion abzugleichen
-- **Vorgabe-Kameraart und Vorgabe-Darstellungsstil:** neue Fenster sind perspektivisch, der Stil ist „Schattiert mit nur sichtbaren Kanten“ (wie die Ansicht vor Etappe 2). Grund: Das war der bisherige Zustand; Fusions Vorgabe ist nicht geprüft.
+- ~~**Vorgabe-Kameraart und Vorgabe-Darstellungsstil:** neue Fenster sind perspektivisch, der Stil ist „Schattiert mit nur sichtbaren Kanten“ (wie die Ansicht vor Etappe 2). Grund: Das war der bisherige Zustand; Fusions Vorgabe ist nicht geprüft.~~ Erledigt (2026-12-21).
 - **Umschalt+Mitte folgt der Orbitart:** Es folgt der zuletzt im Orbit-Ausklapper gewählten Art, Vorgabe „frei“. Grund: Fusion-Verhalten aus der Hilfe geschlossen, nicht gesehen.
 - **Drehpunkt:** Ein Klick im Orbit-Werkzeug setzt ihn auf Körper, Skizzen und Ebenen; ein Klick ins Leere setzt ihn zurück. Er gilt auch für Umschalt+Mitte, bis er zurückgesetzt wird oder das Fenster eine Standardansicht anspringt. Grund: eigene Auslegung der Fusion-Hilfe; Bestand und Geltungsbereich prüfen.
 - **Fenster-Zoom bleibt nach einem Rechteck aktiv** (bis Esc oder Rechtsklick). Grund: so beschreibt es Fusion; im Handtest bestätigen.
-- **Vier Ansichtsfenster:** Belegung links oben Oben, rechts oben Vorne, links unten Rechts, rechts unten Einzelkamera ist eigene Wahl (Spec §5.8). Es gibt keine ziehbaren Trenner (Aufwand, nicht Absicht). Was „Synchronisieren“ in Fusion genau koppelt, ist unklar; PlanoraCAD koppelt nur Schwenken und Zoom.
+- ~~**Vier Ansichtsfenster:** Belegung links oben Oben, rechts oben Vorne, links unten Rechts, rechts unten Einzelkamera ist eigene Wahl (Spec §5.8). Es gibt keine ziehbaren Trenner (Aufwand, nicht Absicht). Was „Synchronisieren“ in Fusion genau koppelt, ist unklar; PlanoraCAD koppelt nur Schwenken und Zoom.~~ Erledigt (2026-12-21).
 - **„Vorne festlegen“ bei schräger Blickrichtung:** Die Blickrichtung wird auf die nächste Weltachse gerundet, der Würfel bleibt achsparallel. Grund: eigene Wahl; Fusion könnte einen schrägen Würfel erlauben.
 - **Analysen im Drahtgitter:** Sie bleiben unsichtbar (keine Flächen), der Dialog zeigt einen Hinweis. Grund: eigene Wahl.
-- **Weitere Vorgabetasten für Ansichtsbefehle:** Es gibt nur F6 und Doppelklick Mitte; alle neuen Aktionen sind ohne Taste belegbar. Neue Fusion-Kürzel, die der Handtest findet, kommen in `keymap/defaults.rs`.
-- **Namen der Einträge auf Deutsch und Englisch** (Leiste, Würfelmenü, Menü „Ansicht“, Stile, Kameraarten, Benannte Ansichten): an der deutschen und englischen Fusion-Oberfläche prüfen. „Benannte Ansicht1“ ohne Leerzeichen und die Zählweise („kleinste freie Zahl“) auch.
+- ~~**Weitere Vorgabetasten für Ansichtsbefehle:** Es gibt nur F6 und Doppelklick Mitte; alle neuen Aktionen sind ohne Taste belegbar. Neue Fusion-Kürzel, die der Handtest findet, kommen in `keymap/defaults.rs`.~~ Erledigt (2026-12-21).
+- ~~**Namen der Einträge auf Deutsch und Englisch** (Leiste, Würfelmenü, Menü „Ansicht“, Stile, Kameraarten, Benannte Ansichten): an der deutschen und englischen Fusion-Oberfläche prüfen. „Benannte Ansicht1“ ohne Leerzeichen und die Zählweise („kleinste freie Zahl“) auch.~~ Erledigt (2026-12-21).
 
 ### Neue Abgleichpunkte aus dem Bau
-- **Mausrad zoomt um das Ziel (Bildmitte), nicht um den Zeiger** (Task 13). Fusion zoomt um den Zeiger. Grund: Das Rad zoomte schon vorher so; ein Zoom um den Zeiger braucht eine eigene Rechnung für Ziel und Abstand in beiden Kameraarten und blieb außerhalb von Etappe 2. Auch in Spec §8 als Punkt 10 angehängt.
+- ~~**Mausrad zoomt um das Ziel (Bildmitte), nicht um den Zeiger** (Task 13). Fusion zoomt um den Zeiger. Grund: Das Rad zoomte schon vorher so; ein Zoom um den Zeiger braucht eine eigene Rechnung für Ziel und Abstand in beiden Kameraarten und blieb außerhalb von Etappe 2. Auch in Spec §8 als Punkt 10 angehängt.~~ Erledigt (2026-12-21).
 - **Ansichtswürfel dreht um das Ziel; Orbit-Werkzeug und Umschalt+Mitte um den Drehpunkt** (Task 13). Grund: Der Würfel hat keinen Bezug zu einem Klickpunkt; ob Fusion hier ebenso trennt, prüfen.
 - **„Blick auf“ in der offenen Skizze** wirkt immer wie „Skizze ansehen“, auch bei gewählter Fläche (Task 14). Grund: Die Skizze hat Vorrang; Fusion im Handtest prüfen.
 - **„Oben“ bei Gleichstand:** Ist keine Bildachse klar die nächste (Unterschied unter 1e-3), gilt die Reihenfolge +v, +u, −v, −u (Task 14). Grund: nötig für ein stabiles, wiederholbares Ergebnis; Fusions Regel unbekannt.
 - **Querschnitt-Kappen im Drahtgitter:** Sie werden weiter gezeichnet (Task 10). Grund: Sie gehören zur Analyse „Querschnitt“, nicht zu den Flächen; Fusion prüfen.
-- **Drahtgitter schreibt Flächentiefe:** In den Stilen „mit verdeckten“ und „mit nur sichtbaren Kanten“ verdecken unsichtbare Körper Skizzen und Raster dahinter (Task 10). Grund: gleiche Tiefe wie für die Kanten; ob Fusion Skizzen dort durchscheinen lässt, prüfen.
+- ~~**Drahtgitter schreibt Flächentiefe:** In den Stilen „mit verdeckten“ und „mit nur sichtbaren Kanten“ verdecken unsichtbare Körper Skizzen und Raster dahinter (Task 10). Grund: gleiche Tiefe wie für die Kanten; ob Fusion Skizzen dort durchscheinen lässt, prüfen.~~ Erledigt (2026-12-21).
 - **Parallelprojektion, Tiefenversatz:** Er hat eine Untergrenze (16·`f32::EPSILON`); Linien, die weniger als etwa 0,04 mm vor einer Fläche liegen, können durchscheinen (Task 8). Grund: Grenze der Tiefengenauigkeit in f32; sichtbar nur bei sehr kleinen Abständen.
 - **Kreis mit 2 Tangenten:** Ein Klick auf die Linienmitte greift den Mittelpunktfang statt der Tangente (Task 6). Grund: Fang-Rangfolge im Bestand; Fusion prüfen.
 - **Skizzen-Einpassen als eigene Aktion `SketchFit`** (F6 und Doppelklick Mitte in der Skizze, Task 12). In einem Plug-in-Flächen-Tab gilt kein F6. Grund: F6 der Zeichenfläche würde sich sonst mit der 3D-Aktion stören.
@@ -4815,10 +4832,10 @@ Fusion war beim Bau nicht offen. Alles hier wird im Handtest gegen Fusion vergli
 - **Kein Fenstername je Ansichtsfenster** (Task 20): Heute zeigt die Ansicht keinen Namen; die Spec sagt „wie heute“. Ob Fusion je Fenster einen Namen zeigt, im Handtest prüfen.
 - **Inaktives Fenster:** Der erste Druck in ein inaktives Fenster aktiviert es nur und greift keinen Griff; Griffe, Leinwand-Hover und Schwerpunkt-Tooltip gelten nur im aktiven Fenster (Task 20). Grund: Eigene Wahl, damit ein Klick zum Aktivieren nichts verstellt.
 - **Gemischte Stile in mehreren Fenstern:** Die Flächenkanten-Färbung für Hover und Auswahl folgt dem Stil des aktiven Fensters (Task 20). Grund: Der Hover wird einmal berechnet und in allen Fenstern gezeigt.
-- **Synchronisieren** überträgt nur Schwenken und Zoom, nicht Einpassen, Start, Blick auf oder Würfelklicks (Task 21). Fusion prüfen.
+- ~~**Synchronisieren** überträgt nur Schwenken und Zoom, nicht Einpassen, Start, Blick auf oder Würfelklicks (Task 21). Fusion prüfen.~~ Erledigt (2026-12-21).
 - **Skizzen-Einpassen beim Öffnen** hört auf, wenn ein anderes Fenster aktiv wird (Task 21). Grund: Es soll dem aktiven Fenster folgen und die Kamera eines anderen nicht verstellen.
 - **Fang-Hilfslinien und Bemaßungsvorschau** zeigen auch in inaktiven Fenstern (Task 21). Grund: Sie sind Teil der gemeinsamen Vorschau.
-- **Rücksprung nach dem Skizzenende bei geänderter Fensterzahl:** Von 1 auf 4 Fenster gilt Fenster 3, von 4 auf 1 nur, wenn das Skizzenfenster das behaltene ist (Task 21). Grund: eigene Regel für einen Randfall; Fusion prüfen.
+- **Rücksprung nach dem Skizzenende bei geänderter Fensterzahl:** Von 1 auf 4 Fenster gilt das Fenster der einzelnen Ansicht, von 4 auf 1 nur, wenn das Skizzenfenster das behaltene ist (Task 21). Grund: eigene Regel für einen Randfall; Fusion prüfen.
 
 ### Eigene Wahlen aus Spec §5.1 bis §5.8
 - **Parallele Bildhöhe aus Abstand und Sichtwinkel (§5.1):** `h = 2·distance·tan(fov_y/2)`. Ein Wechsel der Kameraart ändert den Maßstab am Ziel nicht. Grund: kein Sprung beim Umschalten; Fusion prüfen (Fusion könnte beim Umschalten neu einpassen).
@@ -4844,7 +4861,7 @@ Fusion war beim Bau nicht offen. Alles hier wird im Handtest gegen Fusion vergli
 - **Messbudget (§5.8):** Vier Fenster brauchen höchstens das 4,5-fache der Zeit eines Fensters; gemessen etwa das 1,17-fache (Task 22). Kein Fusion-Punkt, nur Merkpunkt.
 
 ### Offen für später
-- **Rad-Zoom um den Zeiger** (siehe oben) als eigener Schritt, mit Kameraart-Test.
+- ~~**Rad-Zoom um den Zeiger** (siehe oben) als eigener Schritt, mit Kameraart-Test.~~ Erledigt (2026-12-21).
 - **Ziehbare Trenner** zwischen den Ansichtsfenstern und eine Fensteranordnung im Dokument (heute nur Sitzungszustand).
 - **Umgebungen, Grafik-Voreinstellungen und Effekte** (Schatten, Spiegelung, Umgebungsverdeckung, Transparenz): nicht Teil von Etappe 2; bleiben in der Gegenüberstellung offen.
 - **Dateiformat:** erledigt (2026-12-21). TP 7 Etappe 2 (Konstruktionspunkte) hat Format 39 belegt, die Ansichten sind auf 40 nachgerückt. Ordnung 40 (Ansichten) > 39 (Punkte) > 38.
