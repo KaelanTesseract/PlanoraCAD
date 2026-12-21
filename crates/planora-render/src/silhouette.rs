@@ -67,9 +67,9 @@ pub fn contour_edges(scene: &SceneData) -> Vec<ContourEdge> {
         }
     };
     let mut sides: Vec<(u64, u32, u8)> = Vec::with_capacity(tris.len() * 3);
-    for t in 0..tris.len() {
+    for (t, tri) in tris.iter().enumerate() {
         // Entartete Dreiecke (Pole) haben keine Richtung; ihre Nachbarn treffen sich direkt.
-        let [a, b, c] = tris[t].map(snapped);
+        let [a, b, c] = tri.map(snapped);
         if a == b || b == c || c == a || facet(t) == Vec3::ZERO {
             continue;
         }
