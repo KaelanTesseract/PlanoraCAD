@@ -156,7 +156,8 @@ fn texts(shapes: &[Shape]) -> Vec<String> {
 
 fn strokes(s: &AppState) -> Vec<StrokeVertex> {
     let mut out = Vec::new();
-    sketch_view::open_sketch_strokes(s, &stroke_view(s.camera(), SCREEN, 1.0), &mut out);
+    let pv = s.panes().active().view();
+    sketch_view::open_sketch_strokes(s, &pv, &stroke_view(s.camera(), SCREEN, 1.0), &mut out);
     out
 }
 

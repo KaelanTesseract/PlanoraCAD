@@ -1087,9 +1087,10 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     }
     // Je Fenster Platz für die 3D-Szene; sie wird am Ende mit der endgültigen Kamera eingesetzt,
     // damit die Skizze darüber liegt. Dazu Konstruktionsebenen und fertige Skizzen als dünne
-    // Linien über der Szene; ihr Platz wird ebenfalls erst am Ende gefüllt.
-    let slots: Vec<_> = rects
-        .iter()
+    // Linien über der Szene; ihr Platz wird ebenfalls erst am Ende gefüllt. Platz für die größte
+    // Aufteilung: Schaltet eine Aktion im Bild die Zahl der Fenster um, zeichnet dieses Bild
+    // schon die neue (kein leeres Bild).
+    let slots: Vec<_> = (0..planora_render::gpu::MAX_PANES)
         .map(|_| (painter.add(Shape::Noop), painter.add(Shape::Noop)))
         .collect();
 
@@ -1116,16 +1117,22 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
             | crate::extrude_grip::input(ui, rect, state, grip_hover)
             | crate::revolve_grip::input(ui, rect, state, grip_hover));
     if sketching {
+        // Die Skizzenflächen der anderen Fenster nur anmelden (gleiche Ids in jedem Bild): egui
+        // trifft einen Druck gegen die Flächen des letzten Bildes, so landet er in der Fläche
+        // des Fensters, das er oben aktiv gemacht hat, und wirkt sofort (Spec §5.8).
+        for (i, r) in rects.iter().enumerate().filter(|(i, _)| *i != active) {
+            ui.interact(*r, sketch_view::overlay_id(ui, i), Sense::click_and_drag());
+        }
         // Das Overlay rechnet im ganzen Bereich (Auswahl und Fangen mit der vollen Größe) und
         // ruft selbst `set_viewport`; danach das freie Rechteck erneut setzen.
-        over_view |= sketch_view::show_overlay(ui, rect, state);
+        over_view |= sketch_view::show_overlay_in(ui, active, rect, state);
         fit_camera(state, rect, free);
     } else if !grips_busy {
         // Navigation
         let d = response.drag_motion();
         nav_tool_busy = state.nav_tool.is_some();
         match keymap::mouse::drag_action(&km, ui, &response, NAV) {
-            Some(Action::ViewPan) => state.camera_mut().pan(d.x, d.y, rect.height()),
+            Some(Action::ViewPan) => state.pan_zoom(|c| c.pan(d.x, d.y, rect.height())),
             Some(Action::ViewOrbit) => {
                 let free = state.orbit_kind == crate::nav_tool::OrbitKind::Free;
                 crate::nav_tool::orbit(state.panes_mut().active_mut(), d.x, d.y, free);
@@ -1168,7 +1175,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     if over_view || over_cube {
         let scroll = keymap::mouse::wheel(&km, ui);
         if scroll != 0.0 {
-            state.camera_mut().zoom(scroll);
+            state.pan_zoom(|c| c.zoom(scroll));
         }
     }
     // Navigationsleiste unten mittig im freien Rechteck, auch bei offener Skizze (Spec §5.3).
@@ -1205,11 +1212,15 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     } else if !sketching && state.material_drag.is_some() {
         // Ein Material aus „Physisches Material“ wird gezogen (10b): Körper unter dem Zeiger
         // hervorheben, Loslassen weist zu; sonst nichts (kein Wählen, kein Messen).
-        crate::material_dialog::view_drop(ui, &response, rect, state);
+        // Ziel ist das Fenster unter dem Zeiger: Das Ziehen beginnt im Fenster „Physisches
+        // Material“, kein Druck macht ein Ansichtsfenster aktiv (Spec §5.8).
+        let (r, pv) = pane_under_pointer(&responses, state, active);
+        crate::material_dialog::view_drop(ui, r, &pv, state);
     } else if !sketching && state.appearance_drag.is_some() {
         // Ein Erscheinungsbild wird gezogen (Task 5): Körper bzw. Fläche unter dem Zeiger
         // hervorheben, Loslassen weist zu.
-        crate::appearance_dialog::view_drop(ui, &response, rect, state);
+        let (r, pv) = pane_under_pointer(&responses, state, active);
+        crate::appearance_dialog::view_drop(ui, r, &pv, state);
     } else if !sketching && state.calibrate.is_some() {
         // „Kalibrieren“ (Skizzen 9): zwei Punkte auf der Leinwand, dann der Abstand im Feld;
         // nichts wird gewählt oder hervorgehoben.
@@ -1539,17 +1550,33 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         state.drag_right_abort = false;
     }
 
-    // Eine Ansichtsaktion hat die Zahl der Fenster geändert (Doppelklick „Mehrere Ansichten“):
-    // im nächsten Bild mit der neuen Aufteilung zeichnen.
-    if state.panes().panes().len() != count {
+    // Eine Ansichtsaktion hat die Zahl der Fenster geändert (Leiste, Doppelklick „Mehrere
+    // Ansichten“): Rechtecke und Einpassung neu, dann gleich mit der neuen Aufteilung zeichnen.
+    let count = state.panes().panes().len();
+    let (rects, frees) = if count == rects.len() {
+        (rects, frees)
+    } else {
+        let rects = crate::view_panes::pane_rects(area, count);
+        let frees: Vec<Option<Rect>> = rects.iter().map(|r| pane_free(*r, area_free)).collect();
+        for (i, (pane, r)) in state
+            .panes_mut()
+            .panes_mut()
+            .iter_mut()
+            .zip(&rects)
+            .enumerate()
+        {
+            pane.rect = *r;
+            fit_pane_camera(&mut pane.camera, *r, frees[i]);
+        }
         ui.ctx().request_repaint();
-        return;
-    }
+        (rects, frees)
+    };
     // Was in jedem Bild einmal abgeglichen wird, vor den Fenstern; alle Fenster bekommen
     // dieselben Leinwände (gemeinsame GPU-Puffer).
     let (canvases, canvas_textures) = sync_frame(ui, state);
-    for (i, &(scene_slot, sketches_slot)) in slots.iter().enumerate() {
-        let (cube_hover, home_hovered) = cube_paint[i];
+    for (i, &(scene_slot, sketches_slot)) in slots.iter().enumerate().take(count) {
+        // Würfel-Hover nur, wenn das Fenster schon oben im Bild stand.
+        let (cube_hover, home_hovered) = cube_paint.get(i).copied().unwrap_or((None, false));
         paint_pane(
             ui,
             state,
@@ -1606,10 +1633,15 @@ fn cube_input(
         keymap::mouse::drag_action(km, ui, &cube_response, NAV)
     };
     let d = ui.input(|i| i.pointer.delta());
-    let camera = &mut state.panes_mut().panes_mut()[pane].camera;
     match cube_action {
-        Some(Action::ViewPan) => camera.pan(d.x, d.y, height),
-        Some(Action::ViewOrbit) => camera.orbit(d.x, d.y),
+        // Der Druck hat das Fenster aktiv gemacht: Schwenken folgt „Ansichten synchronisieren“.
+        Some(Action::ViewPan) if pane == state.panes().active_index() => {
+            state.pan_zoom(|c| c.pan(d.x, d.y, height));
+        }
+        Some(Action::ViewPan) => state.panes_mut().panes_mut()[pane]
+            .camera
+            .pan(d.x, d.y, height),
+        Some(Action::ViewOrbit) => state.panes_mut().panes_mut()[pane].camera.orbit(d.x, d.y),
         _ => {}
     }
     // Rechtsklick auf den Würfel: Start und Kameraart (wie in Fusion).
@@ -1699,6 +1731,22 @@ fn activate_pane_under_pointer(
     }
     state.activate_pane(under);
     true
+}
+
+/// Antwort und Ansicht des Fensters unter dem Zeiger; ohne eines das aktive `active`.
+fn pane_under_pointer<'a>(
+    responses: &'a [egui::Response],
+    state: &AppState,
+    active: usize,
+) -> (&'a egui::Response, crate::view_panes::PaneView) {
+    let i = responses
+        .iter()
+        .position(egui::Response::contains_pointer)
+        .unwrap_or(active)
+        .min(responses.len() - 1);
+    // Die Zahl der Fenster kann sich in diesem Bild schon geändert haben (Leiste).
+    let pane = i.min(state.panes().panes().len() - 1);
+    (&responses[i], state.panes().panes()[pane].view())
 }
 
 /// Was die Zeichnung eines Fensters aus dem Bild des Ansichtsfeldes mitbringt: Maler, die beiden
@@ -1798,7 +1846,7 @@ fn paint_pane(
     sketch_view::section_contour_strokes(state, &view, &mut strokes);
     // Isokurven und Krümmungskämme (10h) laufen als Weltstriche über den Shader-Weg.
     sketch_view::finished_sketch_strokes(state, &view, &mut strokes);
-    sketch_view::open_sketch_strokes(state, &view, &mut strokes);
+    sketch_view::open_sketch_strokes(state, &pv, &view, &mut strokes);
     // Messlinien des Fensters „Messen“ (10a), zuletzt, damit sie über den Skizzen liegen.
     if let Some(v) = &state.measure_view {
         crate::measure_overlay::strokes_of(v, state, &view, &mut strokes);
@@ -1830,7 +1878,7 @@ fn paint_pane(
                 }),
                 // Slice und Querschnitt schneiden nur die Körper (Skizzen 12, Spec 3; 10c).
                 // Slice je Fenster für dessen Kameraseite (Spec §5.8).
-                slice: state.slice_for(&cam),
+                slice: state.active_slice(&cam),
                 section: crate::section_analysis::section_draw(state),
                 // Überschneidungen der Interferenz: durchscheinend über dem Modell.
                 overlay: overlay_with_extrude(state, cam.shading_eye().as_dvec3()),

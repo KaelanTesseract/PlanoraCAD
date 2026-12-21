@@ -197,7 +197,9 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         | Action::StyleWireframe
         | Action::StyleWireframeHidden
         | Action::StyleWireframeVisible
-        | Action::ViewMultiToggle => {
+        | Action::ViewMultiToggle
+        | Action::ViewSync
+        | Action::ViewReset => {
             if let Some(cmd) = a.view_command() {
                 cmd.run(&mut ws.active_tab_mut().state);
             }

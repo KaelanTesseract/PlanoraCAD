@@ -2,7 +2,8 @@
 //! Fusion. Reihenfolge: Orbit ▸ (frei, eingeschränkt), Blick auf, Schwenken, Zoom ▸ (Zoom,
 //! Fenster-Zoom), Einpassen, Anzeigeeinstellungen ▸ (Darstellungsstil ▸, Kamera ▸). Jeder Knopf
 //! und jeder Eintrag führt denselben Ansichtsbefehl aus wie seine Aktion
-//! ([`Action::view_command`]). „Ansichtsfenster ▸“ kommt mit Task 21.
+//! ([`Action::view_command`]). Zuletzt Ansichtsfenster ▸ (Einzelansicht, Mehrere Ansichten,
+//! Ansichten synchronisieren, Ansichten zurücksetzen; Task 21).
 //!
 //! Die Leiste schwebt über der Ansicht, ohne das freie Rechteck zu verschieben; Klicks auf ihr
 //! erreichen die Ansicht nicht (eigenes Feld mit Zeigerschutz wie die übrigen Felder).
@@ -47,17 +48,21 @@ pub enum NavButton {
     Fit,
     /// Anzeigeeinstellungen: Darstellungsstil und Kamera.
     Display,
+    /// Ansichtsfenster: Einzelansicht, Mehrere Ansichten, Synchronisieren, Zurücksetzen.
+    Viewports,
 }
 
 /// Breite der ganzen Leiste.
 fn bar_width() -> f32 {
-    // Orbit und Zoom mit Pfeil, Anzeigeeinstellungen mit Pfeil, dazu Blick auf, Schwenken, Einpassen.
+    // Orbit und Zoom mit Pfeil, Anzeigeeinstellungen und Ansichtsfenster mit Pfeil, dazu Blick
+    // auf, Schwenken, Einpassen.
     let groups = [
         BUTTON + ARROW_W,
         BUTTON,
         BUTTON,
         BUTTON + ARROW_W,
         BUTTON,
+        BUTTON + ARROW_W,
         BUTTON + ARROW_W,
     ];
     groups.iter().sum::<f32>() + GAP * (groups.len() - 1) as f32 + 2.0 * PAD
@@ -205,6 +210,43 @@ pub(crate) fn camera_entries(
         let keys = keymap::shortcut_hint(km, action);
         if choice_entry(ui, current == mode, &label, &keys).clicked() {
             chosen = Some(action);
+            ui.close();
+        }
+    }
+    chosen
+}
+
+/// Die Liste „Ansichtsfenster“ (Spec §5.8, wie Fusion „Viewports“): Einzelansicht und Mehrere
+/// Ansichten (gewählt ist die aktuelle Zahl der Fenster), Ansichten synchronisieren (Haken) und
+/// Ansichten zurücksetzen. Gemeinsam für Leiste und Menü „Ansicht“. Gibt die Aktion des
+/// gewählten Eintrags zurück; die schon gewählte Fensterzahl löst nichts aus.
+pub(crate) fn viewport_entries(
+    ui: &mut egui::Ui,
+    km: &Keymap,
+    panes: &crate::view_panes::ViewPanes,
+) -> Option<Action> {
+    let multiple = panes.panes().len() > 1;
+    let toggle = keymap::shortcut_hint(km, Action::ViewMultiToggle);
+    let mut chosen = None;
+    for (selected, action, label, keys) in [
+        (!multiple, None, tr!("viewports-single"), toggle.clone()),
+        (multiple, None, tr!("viewports-multiple"), toggle),
+        (
+            panes.synchronized,
+            Some(Action::ViewSync),
+            tr!("viewports-sync"),
+            keymap::shortcut_hint(km, Action::ViewSync),
+        ),
+        (
+            false,
+            Some(Action::ViewReset),
+            tr!("viewports-reset"),
+            keymap::shortcut_hint(km, Action::ViewReset),
+        ),
+    ] {
+        if choice_entry(ui, selected, &label, &keys).clicked() {
+            // Einzelansicht/Mehrere Ansichten: nur umschalten, wenn noch nicht gewählt.
+            chosen = action.or((!selected).then_some(Action::ViewMultiToggle));
             ui.close();
         }
     }
@@ -500,6 +542,24 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, free: Rect) {
                 });
             });
             rects.push((NavButton::Display, r));
+
+            // Ansichtsfenster ▸
+            let r = next(BUTTON + ARROW_W);
+            let viewports = icon_button(
+                ui,
+                r,
+                "viewports",
+                Some(IconSource::Hand(HandIcon::NavViewports)),
+                true,
+                false,
+                &tr!("menu-view-viewports"),
+            );
+            flyout(&viewports, |ui| {
+                if let Some(a) = viewport_entries(ui, &km, state.panes()) {
+                    chosen = Some(a);
+                }
+            });
+            rects.push((NavButton::Viewports, r));
         });
         // Ein unsichtbares Widget über der Leiste, um `interact_radius` vergrößert: Knapp
         // innerhalb des Rands gilt die Ansicht darunter nicht als überfahren (wie bei den Feldern).

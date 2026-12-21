@@ -257,7 +257,8 @@ pub mod testing {
     pub fn open_strokes(state: &crate::state::AppState, rect: egui::Rect) -> Vec<StrokeVertex> {
         let mut out = Vec::new();
         let view = crate::viewport::stroke_view(state.camera(), rect, 1.0);
-        crate::sketch_view::open_sketch_strokes(state, &view, &mut out);
+        let pv = state.panes().active().view();
+        crate::sketch_view::open_sketch_strokes(state, &pv, &view, &mut out);
         out
     }
 

@@ -103,7 +103,7 @@ fn bar_sits_bottom_center_of_free_rect() {
     assert!(bar.bottom() > FREE.bottom() - 40.0, "unten: {bar:?}");
     // Im Bild: die gezeichneten Knöpfe liegen mittig in der Leiste und im freien Rechteck.
     let r = rig();
-    let (first, last) = (r.rect(NavButton::Orbit), r.rect(NavButton::Display));
+    let (first, last) = (r.rect(NavButton::Orbit), r.rect(NavButton::Viewports));
     let mid = (first.left() + last.right()) / 2.0;
     assert!((mid - FREE.center().x).abs() <= 1.0, "Mitte {mid}");
     for b in [
@@ -113,6 +113,7 @@ fn bar_sits_bottom_center_of_free_rect() {
         NavButton::Zoom,
         NavButton::Fit,
         NavButton::Display,
+        NavButton::Viewports,
     ] {
         assert!(FREE.contains_rect(r.rect(b)), "{b:?}");
     }
@@ -124,6 +125,7 @@ fn bar_sits_bottom_center_of_free_rect() {
         NavButton::Zoom,
         NavButton::Fit,
         NavButton::Display,
+        NavButton::Viewports,
     ]
     .map(|b| r.rect(b).left())
     .to_vec();

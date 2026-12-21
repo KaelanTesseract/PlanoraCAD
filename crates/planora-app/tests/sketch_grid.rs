@@ -500,7 +500,7 @@ fn the_grid_is_drawn_as_depth_tested_strokes_and_gone_when_switched_off() {
     let strokes = |s: &AppState| {
         let view = planora_app::viewport::stroke_view(s.camera(), SCREEN, 1.0);
         let mut out = Vec::new();
-        sketch_view::open_sketch_strokes(s, &view, &mut out);
+        sketch_view::open_sketch_strokes(s, &s.panes().active().view(), &view, &mut out);
         out
     };
     let mut s = sketching(StandardPlane::XZ, Tool::Select);

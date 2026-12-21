@@ -3627,9 +3627,9 @@ pub fn view_menu(ui: &mut egui::Ui, ws: &mut Workspace, shell: &mut ShellState) 
     shortcuts
 }
 
-/// Kamera ▸, Darstellungsstil ▸, Fenster-Zoom, Blick auf und Start im Menü „Ansicht“ (TP 8 E2):
-/// jeder Eintrag führt seine Aktion aus ([`commands::run_action`]), die Tasten stehen rechts.
-/// „Ansichtsfenster ▸“ folgt mit Task 21.
+/// Kamera ▸, Darstellungsstil ▸, Ansichtsfenster ▸, Fenster-Zoom, Blick auf und Start im Menü
+/// „Ansicht“ (TP 8 E2): jeder Eintrag führt seine Aktion aus ([`commands::run_action`]), die
+/// Tasten stehen rechts.
 fn view_navigation_entries(ui: &mut egui::Ui, ws: &mut Workspace) {
     use crate::icons::{HandIcon, IconSource};
     let (style, mode) = {
@@ -3642,6 +3642,10 @@ fn view_navigation_entries(ui: &mut egui::Ui, ws: &mut Workspace) {
     });
     icons::submenu(ui, tr!("menu-view-visual-style"), |ui| {
         chosen = chosen.or(crate::nav_bar::style_entries(ui, &ws.keymap, style));
+    });
+    icons::submenu(ui, tr!("menu-view-viewports"), |ui| {
+        let panes = ws.active_tab().state.panes();
+        chosen = chosen.or(crate::nav_bar::viewport_entries(ui, &ws.keymap, panes));
     });
     for (action, source, label) in [
         (

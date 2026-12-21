@@ -407,8 +407,10 @@ pub struct AppState {
     /// der Entwurf ist ungleich dem aktuellen Bild (Stand der Skizze, Kopien), siehe
     /// [`AppState::observe_sketch`].
     sketch_history: Option<History<SketchFeature>>,
-    /// Kamera vor dem Öffnen des Skizzen-Modus.
-    saved_camera: Option<OrbitCamera>,
+    /// Kamera vor dem Öffnen des Skizzen-Modus, mit dem Fenster, in dem die Skizze geöffnet
+    /// wurde, und der Zahl der Fenster damals: Beim Beenden springt nur dieses Fenster zurück
+    /// (Spec §5.8), auch wenn inzwischen ein anderes aktiv ist.
+    saved_camera: Option<SavedCamera>,
     /// Einpassen beim Öffnen einer Skizze, das die 3D-Ansicht mit dem freien Rechteck des
     /// Skizzenmodus nachholt ([`AppState::refit_sketch_view`]).
     sketch_fit: Option<SketchFit>,
@@ -1339,6 +1341,16 @@ impl Default for AppState {
     }
 }
 
+/// Die Kamera vor dem Öffnen einer Skizze ([`AppState::open_sketch`]) und ihr Fenster.
+#[derive(Clone, Copy, Debug)]
+struct SavedCamera {
+    camera: OrbitCamera,
+    /// Index des Fensters, in dem die Skizze geöffnet wurde.
+    pane: usize,
+    /// Zahl der Fenster beim Öffnen.
+    count: usize,
+}
+
 impl AppState {
     /// Die Ansichtsfenster.
     pub fn panes(&self) -> &ViewPanes {
@@ -1410,6 +1422,38 @@ impl AppState {
             self.join_views();
         } else {
             self.split_view_four();
+        }
+    }
+
+    /// Schwenken oder Zoomen im aktiven Fenster: `f` ändert dessen Kamera, danach folgen mit
+    /// „Ansichten synchronisieren“ die anderen Fenster ([`ViewPanes::sync_from_active`]).
+    pub fn pan_zoom(&mut self, f: impl FnOnce(&mut OrbitCamera)) {
+        let before = *self.camera();
+        f(self.camera_mut());
+        self.panes.sync_from_active(&before);
+    }
+
+    /// „Ansichten synchronisieren“ ein oder aus ([`ViewPanes::synchronized`]). Ansichtszustand.
+    pub fn toggle_sync_views(&mut self) {
+        self.panes.synchronized = !self.panes.synchronized;
+    }
+
+    /// „Ansichten zurücksetzen“ (Spec §5.8): vier Fenster in die Startbelegung, alle
+    /// eingepasst ([`ViewPanes::reset`]); mit einem Fenster dessen Startansicht des Dokuments
+    /// ([`Self::go_home`]), eingepasst. Ansichtszustand: weder geändert noch im
+    /// Rückgängig-Verlauf.
+    pub fn reset_views(&mut self) {
+        if self.panes.panes().len() == 1 {
+            self.go_home();
+            self.frame_all();
+            return;
+        }
+        let was_wireframe = self.active_wireframe();
+        let frame = self.cube_frame();
+        let (min, max) = self.frame_all_bounds();
+        self.panes.reset(frame, |c| c.frame_bounds(min, max));
+        if was_wireframe != self.active_wireframe() {
+            self.rebuild_scene();
         }
     }
 
@@ -4385,12 +4429,22 @@ impl AppState {
         cursor: Vec2,
         viewport: Vec2,
     ) -> Option<crate::plane_dialog::PlaneClick> {
+        self.view_click_at_in(self.camera(), cursor, viewport)
+    }
+
+    /// Wie [`Self::view_click_at`] mit der Kamera `cam` eines Ansichtsfensters.
+    pub fn view_click_at_in(
+        &self,
+        cam: &OrbitCamera,
+        cursor: Vec2,
+        viewport: Vec2,
+    ) -> Option<crate::plane_dialog::PlaneClick> {
         let filter = if self.edge_picking {
             PickFilter::GEOMETRY
         } else {
             PickFilter::SELECT
         };
-        self.plane_click_at(cursor, viewport, filter)
+        self.plane_click_at_in(cam, cursor, viewport, filter)
     }
 
     /// Was ein Klick in einem Wahlmodus (Ebenen-Fenster, „Skizzenebene neu festlegen“) trifft:
@@ -4543,10 +4597,20 @@ impl AppState {
     /// Wie [`AppState::pick`], aber nur Flächen (Kanten zählen nicht): für Schneiden und
     /// Silhouette, die Flächen wählen.
     pub fn pick_face_under(&self, cursor: Vec2, viewport: Vec2) -> Option<FaceRef> {
+        self.pick_face_under_in(self.camera(), cursor, viewport)
+    }
+
+    /// Wie [`Self::pick_face_under`] mit der Kamera `cam` eines Ansichtsfensters.
+    pub fn pick_face_under_in(
+        &self,
+        cam: &OrbitCamera,
+        cursor: Vec2,
+        viewport: Vec2,
+    ) -> Option<FaceRef> {
         if viewport.x < 1.0 || viewport.y < 1.0 {
             return None;
         }
-        self.nearest_face_hit(self.camera(), cursor, viewport)
+        self.nearest_face_hit(cam, cursor, viewport)
             .map(|(body, hit)| FaceRef {
                 body,
                 face: hit.face,
@@ -4895,19 +4959,14 @@ impl AppState {
         self.sketch_session.as_ref().map(|s| s.sketch)
     }
 
-    /// Schnittebene von Slice (Skizzen 12, [`planora_render::slice_plane`]): nur bei geöffneter
-    /// Skizze mit Haken `SketchDisplay::slice`. Die Ebene ist die Skizzenebene (`frame`, auch bei
-    /// 3D-Skizzen); die Seite folgt der Kamera dieses Augenblicks. Weggeschnitten wird die Seite
-    /// der Kamera: perspektivisch die des Auges, parallel die, auf die `back()` zeigt (das
+    /// Schnittebene von Slice (Skizzen 12, [`planora_render::slice_plane`]) für die Kamera `cam`
+    /// eines Ansichtsfensters: nur bei geöffneter Skizze mit Haken `SketchDisplay::slice`. Die
+    /// Ebene ist die Skizzenebene (`frame`, auch bei 3D-Skizzen); die Seite folgt der Kamera
+    /// dieses Augenblicks, je Fenster für dessen Kameraseite (Spec §5.8). Weggeschnitten wird die
+    /// Seite der Kamera: perspektivisch die des Auges, parallel die, auf die `back()` zeigt (das
     /// virtuelle Auge kann dort hinter der Ebene liegen, obwohl die Kamera auf ihre Vorderseite
     /// blickt).
-    pub fn active_slice(&self) -> Option<[f32; 4]> {
-        self.slice_for(self.camera())
-    }
-
-    /// Wie [`Self::active_slice`] für die Kamera `cam` eines Ansichtsfensters: Slice gilt je
-    /// Fenster für dessen Kameraseite (Spec §5.8).
-    pub fn slice_for(&self, cam: &OrbitCamera) -> Option<[f32; 4]> {
+    pub fn active_slice(&self, cam: &OrbitCamera) -> Option<[f32; 4]> {
         let id = self.open_sketch_id()?;
         if !self.document.sketch_display(id).slice {
             return None;
@@ -5389,7 +5448,11 @@ impl AppState {
         session.text_scope = self.document.param_scope();
         planora_feature::text_refs::apply_shown(&mut draft.sketch, &session.text_scope);
         if !switching {
-            self.saved_camera = Some(*self.camera());
+            self.saved_camera = Some(SavedCamera {
+                camera: *self.camera(),
+                pane: self.panes.active_index(),
+                count: self.panes.panes().len(),
+            });
         }
         self.sketch_session = Some(session);
         // Jede geöffnete Skizze beginnt mit einem eigenen, leeren Verlauf (R10).
@@ -6604,13 +6667,19 @@ impl AppState {
 
     fn restore_camera(&mut self) {
         self.sketch_fit = None;
-        if let Some(mut cam) = self.saved_camera.take() {
+        if let Some(saved) = self.saved_camera.take() {
+            // Zurück in das Fenster der Skizze; hat sich die Aufteilung seitdem geändert, ins
+            // aktive.
+            let i = if saved.count == self.panes.panes().len() {
+                saved.pane
+            } else {
+                self.panes.active_index()
+            };
+            let pane = &mut self.panes.panes_mut()[i];
+            let mut cam = saved.camera;
             // Seitenverhältnis und freies Rechteck gehören zum aktuellen Fenster.
-            cam.aspect = self.camera().aspect;
-            cam.ndc_offset = self.camera().ndc_offset;
-            cam.visible_aspect = self.camera().visible_aspect;
-            cam.visible_height_fraction = self.camera().visible_height_fraction;
-            *self.camera_mut() = cam;
+            crate::view_panes::keep_view_size(&mut cam, &pane.camera);
+            pane.camera = cam;
         }
         self.rebuild_scene();
     }

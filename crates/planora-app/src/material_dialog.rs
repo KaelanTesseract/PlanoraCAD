@@ -752,8 +752,10 @@ pub fn assign_to_body(state: &mut AppState, body: usize, m: &Material) {
 }
 
 /// Eingabe der Ansicht, während ein Material gezogen wird: der Körper unter dem Zeiger wird
-/// hervorgehoben, Loslassen weist zu.
-pub fn view_drop(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mut AppState) {
+/// hervorgehoben, Loslassen weist zu. `response` und `pv` gehören zum Ansichtsfenster unter dem
+/// Zeiger (Spec §5.8), das dafür nicht aktiv sein muss.
+pub fn view_drop(ui: &egui::Ui, response: &egui::Response, pv: &PaneView, state: &mut AppState) {
+    let rect = pv.rect;
     let Some(drag) = state.material_drag.clone() else {
         return;
     };
@@ -763,7 +765,7 @@ pub fn view_drop(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &m
     let hit = pos.and_then(|p| {
         let cursor = glam::Vec2::new(p.x - rect.left(), p.y - rect.top());
         let viewport = glam::Vec2::new(rect.width(), rect.height());
-        match state.view_click_at(cursor, viewport)? {
+        match state.view_click_at_in(&pv.camera, cursor, viewport)? {
             crate::plane_dialog::PlaneClick::View(pick) => pick_body(pick).map(|b| (pick, b)),
             crate::plane_dialog::PlaneClick::Standard(_) => None,
         }

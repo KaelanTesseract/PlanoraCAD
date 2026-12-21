@@ -78,6 +78,8 @@ action-view-zoom-tool = Zoom
 action-view-window-zoom = Zoom Window
 action-view-look-at = Look At (3D)
 action-view-multi-toggle = Multiple Views
+action-view-sync = Synchronize Views
+action-view-reset = Reset Views
 action-sketch-fit = Fit (sketch)
 action-extrude-sketch = Extrude
 action-revolve-sketch = Revolve
@@ -363,6 +365,10 @@ menu-view-display-settings = Display Settings
 menu-view-visual-style = Visual Style
 menu-view-camera = Camera
 menu-view-viewports = Viewports
+viewports-single = Single View
+viewports-multiple = Multiple Views
+viewports-sync = Synchronize Views
+viewports-reset = Reset Views
 nav-bar-label = Navigation bar
 
 ## Schnellzugriffe

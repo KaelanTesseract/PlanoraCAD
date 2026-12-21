@@ -707,8 +707,10 @@ pub fn untagged_hint() -> String {
 
 /// Eingabe der Ansicht, während ein Erscheinungsbild gezogen wird: Körper bzw. Fläche unter dem
 /// Zeiger wird hervorgehoben, Loslassen weist zu. Eine Fläche ohne stabile Kennung leuchtet
-/// nicht und bekommt nichts; die Statuszeile sagt warum.
-pub fn view_drop(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mut AppState) {
+/// nicht und bekommt nichts; die Statuszeile sagt warum. `response` und `pv` gehören zum
+/// Ansichtsfenster unter dem Zeiger (Spec §5.8), das dafür nicht aktiv sein muss.
+pub fn view_drop(ui: &egui::Ui, response: &egui::Response, pv: &PaneView, state: &mut AppState) {
+    let rect = pv.rect;
     let Some(drag) = state.appearance_drag.clone() else {
         return;
     };
@@ -721,7 +723,7 @@ pub fn view_drop(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &m
     if let Some(p) = pos {
         let cursor = glam::Vec2::new(p.x - rect.left(), p.y - rect.top());
         if drag.faces {
-            if let Some(f) = state.pick_face_under(cursor, viewport) {
+            if let Some(f) = state.pick_face_under_in(&pv.camera, cursor, viewport) {
                 match face_ref_of(state, f.body, f.face) {
                     Some(r) => {
                         hover = Some(planora_render::Pick::Face(f));
@@ -734,7 +736,7 @@ pub fn view_drop(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &m
                 }
             }
         } else if let Some(crate::plane_dialog::PlaneClick::View(pick)) =
-            state.view_click_at(cursor, viewport)
+            state.view_click_at_in(&pv.camera, cursor, viewport)
             && let Some(b) = crate::state::pick_body_of(pick)
         {
             hover = Some(pick);

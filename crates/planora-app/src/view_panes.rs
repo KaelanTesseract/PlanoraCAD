@@ -129,6 +129,38 @@ impl ViewPane {
     }
 }
 
+/// Startbelegung der vier Fenster aus der Einzelansicht `single` (Spec §5.8), noch nicht
+/// eingepasst: links oben Oben, rechts oben Vorne, links unten Rechts, je orthografisch mit Ziel
+/// und Abstand der Einzelansicht, Blickrichtungen im Würfelrahmen `frame`; rechts unten die
+/// Einzelansicht selbst. Alle mit deren Stil.
+fn start_layout(single: &ViewPane, frame: Quat) -> Vec<ViewPane> {
+    let mut panes: Vec<ViewPane> = [ViewFace::Top, ViewFace::Front, ViewFace::Right]
+        .into_iter()
+        .map(|face| {
+            let mut camera = single.camera;
+            camera.set_view_framed(face, frame);
+            camera.projection = Projection::Orthographic;
+            ViewPane {
+                camera,
+                rect: egui::Rect::NOTHING,
+                mode: CameraMode::Orthographic,
+                style: single.style,
+                pivot: None,
+            }
+        })
+        .collect();
+    panes.push(single.clone());
+    panes
+}
+
+/// Übernimmt Seitenverhältnis und freies Rechteck von `from` (dieselbe Fensterlage) in `cam`.
+pub(crate) fn keep_view_size(cam: &mut OrbitCamera, from: &OrbitCamera) {
+    cam.aspect = from.aspect;
+    cam.ndc_offset = from.ndc_offset;
+    cam.visible_aspect = from.visible_aspect;
+    cam.visible_height_fraction = from.visible_height_fraction;
+}
+
 /// Liste der Ansichtsfenster mit dem aktiven.
 #[derive(Clone, Debug)]
 pub struct ViewPanes {
@@ -138,6 +170,9 @@ pub struct ViewPanes {
     /// Die Einzelansicht vor dem Aufteilen (für „Ansichten zurücksetzen“); `None` mit einem
     /// Fenster.
     single: Option<ViewPane>,
+    /// „Ansichten synchronisieren“ (Spec §5.8): Schwenken und Zoomen im aktiven Fenster wirken
+    /// auf alle ([`Self::sync_from_active`]). Ansichtszustand je Tab.
+    pub synchronized: bool,
 }
 
 impl ViewPanes {
@@ -153,6 +188,7 @@ impl ViewPanes {
             }],
             active: 0,
             single: None,
+            synchronized: false,
         }
     }
 
@@ -173,30 +209,69 @@ impl ViewPanes {
             .rect
             .is_positive()
             .then(|| pane_rects(single.rect, 4)[0]);
-        let mut panes: Vec<ViewPane> = [ViewFace::Top, ViewFace::Front, ViewFace::Right]
-            .into_iter()
-            .map(|face| {
-                let mut camera = single.camera;
-                camera.set_view_framed(face, frame);
-                camera.projection = Projection::Orthographic;
-                if let Some(q) = quarter {
-                    camera.clear_visible();
-                    camera.set_viewport(q.width(), q.height());
-                }
-                fit(&mut camera);
-                ViewPane {
-                    camera,
-                    rect: egui::Rect::NOTHING,
-                    mode: CameraMode::Orthographic,
-                    style: single.style,
-                    pivot: None,
-                }
-            })
-            .collect();
-        panes.push(single.clone());
+        let mut panes = start_layout(&single, frame);
+        for pane in &mut panes[..3] {
+            if let Some(q) = quarter {
+                pane.camera.clear_visible();
+                pane.camera.set_viewport(q.width(), q.height());
+            }
+            fit(&mut pane.camera);
+        }
         self.panes = panes;
         self.active = 3;
         self.single = Some(single);
+    }
+
+    /// Nach einem Schwenken oder Zoomen des aktiven Fensters (Kamera vorher `before`): Mit
+    /// [`Self::synchronized`] verschiebt jedes andere Fenster sein Ziel um denselben Weltvektor
+    /// und ändert seinen Abstand um denselben Faktor. Drehen wird nie übertragen.
+    pub fn sync_from_active(&mut self, before: &OrbitCamera) {
+        if !self.synchronized || self.panes.len() < 2 {
+            return;
+        }
+        let now = self.panes[self.active].camera;
+        let shift = now.target - before.target;
+        let ratio = if before.distance > 0.0 {
+            now.distance / before.distance
+        } else {
+            1.0
+        };
+        if !ratio.is_finite() || (shift == glam::Vec3::ZERO && ratio == 1.0) {
+            return;
+        }
+        for (i, pane) in self.panes.iter_mut().enumerate() {
+            if i != self.active {
+                pane.camera.target += shift;
+                // Dieselben Grenzen wie `OrbitCamera::zoom`.
+                pane.camera.distance = (pane.camera.distance * ratio).clamp(0.01, 1.0e6);
+            }
+        }
+    }
+
+    /// „Ansichten zurücksetzen“ mit vier Fenstern: die Startbelegung wie [`Self::split_four`]
+    /// aus der gemerkten Einzelansicht, alle mit `fit` eingepasst; aktiv rechts unten. Mit einem
+    /// Fenster nichts (das macht [`crate::state::AppState::reset_views`]).
+    pub fn reset(&mut self, frame: Quat, mut fit: impl FnMut(&mut OrbitCamera)) {
+        if self.panes.len() == 1 {
+            return;
+        }
+        let single = self
+            .single
+            .clone()
+            .unwrap_or_else(|| self.panes[self.panes.len() - 1].clone());
+        // Jedes Fenster behält seine Lage und Bildgröße (aus dem letzten Bild), damit `fit` mit
+        // dem richtigen Seitenverhältnis und freien Rechteck rechnet.
+        let old = std::mem::take(&mut self.panes);
+        let mut panes = start_layout(&single, frame);
+        for (pane, was) in panes.iter_mut().zip(&old) {
+            pane.rect = was.rect;
+            keep_view_size(&mut pane.camera, &was.camera);
+            fit(&mut pane.camera);
+            // Der Drehpunkt gehörte zur alten Ansicht.
+            pane.pivot = None;
+        }
+        self.panes = panes;
+        self.active = 3;
     }
 
     /// Zurück zur Einzelansicht: nur das aktive Fenster bleibt.

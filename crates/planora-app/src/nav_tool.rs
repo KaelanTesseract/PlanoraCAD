@@ -276,11 +276,11 @@ pub fn input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mut A
         let d = response.drag_motion();
         let height = rect.height();
         let free = state.orbit_kind == OrbitKind::Free;
-        let pane = state.panes_mut().active_mut();
+        // Schwenken und Zoomen folgen „Ansichten synchronisieren“, Drehen nicht.
         match tool {
-            NavTool::Orbit => orbit(pane, d.x, d.y, free),
-            NavTool::Pan => pane.camera.pan(d.x, d.y, height),
-            NavTool::Zoom => pane.camera.zoom(-d.y * ZOOM_TOOL_GAIN),
+            NavTool::Orbit => orbit(state.panes_mut().active_mut(), d.x, d.y, free),
+            NavTool::Pan => state.pan_zoom(|c| c.pan(d.x, d.y, height)),
+            NavTool::Zoom => state.pan_zoom(|c| c.zoom(-d.y * ZOOM_TOOL_GAIN)),
             NavTool::WindowZoom | NavTool::LookAt => {}
         }
     } else if tool == NavTool::Orbit
@@ -308,11 +308,7 @@ fn window_zoom_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state
         }
     } else if let Some((a, b)) = state.window_zoom_drag.take() {
         let viewport = Vec2::new(rect.width(), rect.height());
-        state
-            .panes_mut()
-            .active_mut()
-            .camera
-            .window_zoom(a, b, viewport);
+        state.pan_zoom(|c| c.window_zoom(a, b, viewport));
     }
 }
 

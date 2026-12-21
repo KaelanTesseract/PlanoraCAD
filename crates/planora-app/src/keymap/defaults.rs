@@ -111,6 +111,10 @@ action_table! {
         [];
     /// „Mehrere Ansichten“ ein und aus (2×2, Spec §5.8); ohne Vorgabe, belegbar.
     ViewMultiToggle, "ansicht.mehrere_fenster", "action-view-multi-toggle", All, [];
+    /// „Ansichten synchronisieren“ ein und aus (Spec §5.8); ohne Vorgabe, belegbar.
+    ViewSync, "ansicht.synchronisieren", "action-view-sync", All, [];
+    /// „Ansichten zurücksetzen“ (Spec §5.8); ohne Vorgabe, belegbar.
+    ViewReset, "ansicht.zuruecksetzen", "action-view-reset", All, [];
     /// Wie „Erzeugen → Skizze extrudieren …“; über die Taste nur mit einer gewählten Skizze,
     /// die ein geschlossenes Profil hat.
     ExtrudeSketch, "modell.extrudieren", "action-extrude-sketch", Model, [key(Key::E)];
@@ -625,6 +629,8 @@ impl Action {
             Action::StyleWireframeHidden => ViewCommand::Style(VisualStyle::WireframeHiddenEdges),
             Action::StyleWireframeVisible => ViewCommand::Style(VisualStyle::WireframeVisibleEdges),
             Action::ViewMultiToggle => ViewCommand::MultiToggle,
+            Action::ViewSync => ViewCommand::Sync,
+            Action::ViewReset => ViewCommand::Reset,
             _ => return None,
         })
     }
@@ -659,6 +665,10 @@ pub enum ViewCommand {
     Tool(crate::nav_tool::NavTool),
     /// Eine oder vier Ansichten ([`crate::state::AppState::toggle_view_panes`]).
     MultiToggle,
+    /// Ansichten synchronisieren ein/aus ([`crate::state::AppState::toggle_sync_views`]).
+    Sync,
+    /// Ansichten zurücksetzen ([`crate::state::AppState::reset_views`]).
+    Reset,
 }
 
 impl ViewCommand {
@@ -675,6 +685,8 @@ impl ViewCommand {
             }
             ViewCommand::Tool(tool) => state.start_nav_tool(tool),
             ViewCommand::MultiToggle => state.toggle_view_panes(),
+            ViewCommand::Sync => state.toggle_sync_views(),
+            ViewCommand::Reset => state.reset_views(),
         }
     }
 

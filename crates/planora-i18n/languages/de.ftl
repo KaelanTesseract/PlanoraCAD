@@ -78,6 +78,8 @@ action-view-zoom-tool = Zoom
 action-view-window-zoom = Fenster-Zoom
 action-view-look-at = Blick auf (3D)
 action-view-multi-toggle = Mehrere Ansichten
+action-view-sync = Ansichten synchronisieren
+action-view-reset = Ansichten zurücksetzen
 action-sketch-fit = Einpassen (Skizze)
 action-extrude-sketch = Extrudieren
 action-revolve-sketch = Drehen
@@ -363,6 +365,10 @@ menu-view-display-settings = Anzeigeeinstellungen
 menu-view-visual-style = Darstellungsstil
 menu-view-camera = Kamera
 menu-view-viewports = Ansichtsfenster
+viewports-single = Einzelansicht
+viewports-multiple = Mehrere Ansichten
+viewports-sync = Ansichten synchronisieren
+viewports-reset = Ansichten zurücksetzen
 nav-bar-label = Navigationsleiste
 
 ## Schnellzugriffe

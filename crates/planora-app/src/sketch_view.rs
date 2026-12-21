@@ -2025,11 +2025,16 @@ pub struct GridLine {
 /// Höchstens [`GRID_MAX_LINES`] Linien. Wo eine Achse der 3D-Szene liegt, läuft keine Rasterlinie.
 /// Gezeichnet von [`open_sketch_strokes`] auf der GPU mit Tiefenprüfung.
 pub fn sketch_grid_lines(state: &AppState, rect: Rect) -> Vec<GridLine> {
+    mapper(rect, state).map_or_else(Vec::new, |map| grid_lines_in(state, &map))
+}
+
+/// Wie [`sketch_grid_lines`] mit der Karte `map` (Kamera und Rechteck eines Ansichtsfensters).
+fn grid_lines_in(state: &AppState, map: &Mapper) -> Vec<GridLine> {
     let mut out = Vec::new();
-    let Some(map) = mapper(rect, state).filter(|_| state.sketch_show_grid) else {
+    if !state.sketch_show_grid {
         return out;
-    };
-    let Some(plan) = GridPlan::of(&map) else {
+    }
+    let Some(plan) = GridPlan::of(map) else {
         return out;
     };
     let GridPlan {
@@ -2093,7 +2098,7 @@ fn grid_strokes(state: &AppState, view: &StrokeView, map: &Mapper, out: &mut Vec
     let ppp = view.pixels_per_point;
     let frame = map.frame;
     let world = |p: DVec2| frame.point(p.x, p.y, 0.0);
-    for line in sketch_grid_lines(state, map.rect) {
+    for line in grid_lines_in(state, map) {
         push_stroke(
             out,
             view,
@@ -2152,14 +2157,25 @@ fn axis_strokes(state: &AppState, view: &StrokeView, map: &Mapper, out: &mut Vec
 /// Gibt zurück, ob der Zeiger über der Skizzenfläche steht; das Mausrad-Zoomen macht der Aufrufer
 /// (`viewport::show`) erst nach Würfel und Home-Knopf, damit es auch über ihnen wirkt.
 pub fn show_overlay(ui: &mut egui::Ui, rect: Rect, state: &mut AppState) -> bool {
+    show_overlay_in(ui, 0, rect, state)
+}
+
+/// Id der Skizzenfläche im Ansichtsfenster `pane`; das erste behält die der Einzelansicht.
+pub(crate) fn overlay_id(ui: &egui::Ui, pane: usize) -> egui::Id {
+    match pane {
+        0 => ui.scope_id().with("planora-sketch-overlay"),
+        _ => ui.scope_id().with(("planora-sketch-overlay", pane)),
+    }
+}
+
+/// Wie [`show_overlay`] im aktiven Ansichtsfenster `pane` (Rechteck `rect`). Die übrigen Fenster
+/// melden ihre Skizzenfläche mit [`overlay_id`] nur an, damit der erste Druck in eines davon es
+/// aktiv macht und zugleich hier ankommt (egui trifft gegen die Flächen des letzten Bildes).
+pub fn show_overlay_in(ui: &mut egui::Ui, pane: usize, rect: Rect, state: &mut AppState) -> bool {
     if state.session_sketch().is_none() || rect.width() < 2.0 || rect.height() < 2.0 {
         return false;
     }
-    let response = ui.interact(
-        rect,
-        ui.scope_id().with("planora-sketch-overlay"),
-        Sense::click_and_drag(),
-    );
+    let response = ui.interact(rect, overlay_id(ui, pane), Sense::click_and_drag());
     // Die Zeichenfläche nimmt den Fokus an (Tab, Pfeile), liest aber keinen Text: ihr Fokus
     // sperrt Esc, Entf und Eingabe der Skizze nicht.
     viewport::focus_is_not_typing(ui.ctx(), response.id);
@@ -2177,7 +2193,7 @@ pub fn show_overlay(ui: &mut egui::Ui, rect: Rect, state: &mut AppState) -> bool
         let km = crate::keymap::mouse::current(ui.ctx());
         if crate::keymap::mouse::pan_2d(&km, ui, &response) {
             let d = response.drag_motion();
-            state.camera_mut().pan(d.x, d.y, rect.height());
+            state.pan_zoom(|c| c.pan(d.x, d.y, rect.height()));
         } else {
             crate::nav_tool::input(ui, &response, rect, state);
         }
@@ -2185,7 +2201,7 @@ pub fn show_overlay(ui: &mut egui::Ui, rect: Rect, state: &mut AppState) -> bool
         let km = crate::keymap::mouse::current(ui.ctx());
         if crate::keymap::mouse::pan_2d(&km, ui, &response) {
             let d = response.drag_motion();
-            state.camera_mut().pan(d.x, d.y, rect.height());
+            state.pan_zoom(|c| c.pan(d.x, d.y, rect.height()));
         }
         viewport::measure_input(ui, &response, rect, state);
     } else if !insert_grips_input(ui, rect, state, response.hover_pos())
@@ -2987,7 +3003,7 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
     let panning = pan_gesture && !boxing && (!gripping || middle);
     if panning && !dragging {
         let d = response.drag_motion();
-        state.camera_mut().pan(d.x, d.y, rect.height());
+        state.pan_zoom(|c| c.pan(d.x, d.y, rect.height()));
     }
 
     let Some(map) = mapper(rect, state) else {
@@ -4203,10 +4219,16 @@ fn open_hidden(
 /// Zeiger heller, bestimmt/unbestimmt, Konstruktion, Mittellinie, Projektion; der Rahmen eines
 /// gewählten Textes in der Auswahlfarbe), die Hilfslinien der gewählten Kurve, die Vorschau des
 /// laufenden Werkzeugs, Stutzen/Dehnen und die Enden der Übergangskurve. Punkte, Zeichen, Maße,
-/// Griffe und Marken zeichnet [`show_overlay`] obenauf.
+/// Griffe und Marken zeichnet [`show_overlay`] obenauf (nur im aktiven Fenster). Gerechnet wird
+/// mit der Kamera des Fensters `pv` (Spec §5.8: auch die anderen Fenster zeigen die Skizze).
 ///
 /// [`SketchDisplay::profiles`]: planora_feature::SketchDisplay::profiles
-pub fn open_sketch_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<StrokeVertex>) {
+pub fn open_sketch_strokes(
+    state: &AppState,
+    pv: &crate::view_panes::PaneView,
+    view: &StrokeView,
+    out: &mut Vec<StrokeVertex>,
+) {
     let (Some(se), Some(draft)) = (state.sketch_session.as_ref(), state.sketch_draft.as_ref())
     else {
         return;
@@ -4222,7 +4244,7 @@ pub fn open_sketch_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<St
     // Zuunterst das Skizzenraster (Handtest 1, Fund 1).
     let ppp = view.pixels_per_point;
     let grid_map = Mapper {
-        camera: *state.camera(),
+        camera: pv.camera,
         frame,
         rect: Rect::from_min_size(Pos2::ZERO, vec2(view.size_px.x / ppp, view.size_px.y / ppp)),
     };
@@ -4292,7 +4314,7 @@ pub fn open_sketch_strokes(state: &AppState, view: &StrokeView, out: &mut Vec<St
     }
     // Die Karte braucht die Vorschau nur für Marken, die hier entfallen.
     let map = Mapper {
-        camera: *state.camera(),
+        camera: pv.camera,
         frame,
         rect: Rect::from_min_size(Pos2::ZERO, vec2(view.size_px.x / ppp, view.size_px.y / ppp)),
     };

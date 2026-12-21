@@ -183,7 +183,7 @@ impl AppState {
     /// die eine Quelle für Anzeige und alle Pick-Wege.
     pub fn active_cuts(&self) -> Cuts {
         Cuts {
-            slice: self.active_slice(),
+            slice: self.active_slice(self.camera()),
             section: self.active_section().map(|a| a.plane),
         }
     }
