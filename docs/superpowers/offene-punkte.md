@@ -4867,3 +4867,9 @@ Weiter ungeklärt (in Fusion noch nicht gesehen): ziehbare Trenner, ob Umschalt+
 - **Ziehbare Trenner** zwischen den Ansichtsfenstern und eine Fensteranordnung im Dokument (heute nur Sitzungszustand).
 - **Umgebungen, Grafik-Voreinstellungen und Effekte** (Schatten, Spiegelung, Umgebungsverdeckung, Transparenz): nicht Teil von Etappe 2; bleiben in der Gegenüberstellung offen.
 - **Dateiformat:** erledigt (2026-12-21). TP 7 Etappe 2 (Konstruktionspunkte) hat Format 39 belegt, die Ansichten sind auf 40 nachgerückt. Ordnung 40 (Ansichten) > 39 (Punkte) > 38.
+
+## TP 8 Etappe 3 – Bedienung (Zweig `feature/tp8-bedienung`)
+
+### Nachzumessen in Fusion
+- **Auge am letzten isolierten Körper (Task 3):** Blendet man den einzigen isolierten Körper über sein Auge aus, endet bei uns die Isolierung (Regel aus `pruned_visibility`): Alles aus der Schicht ist wieder sichtbar, nur dieser Körper bleibt aus. Grund: Spec §8 („Ein Auge am isolierten Körper blendet ihn aus“) und §10 (mit dem letzten endet die Isolierung). Fusion prüfen.
+- **Lage von „Isolieren“ im Kontextmenü der Körperzeile (Task 3):** Die Körperzeile hat kein „Ein-/Ausblenden“; der Eintrag steht darum nach Bearbeiten bis Löschen und vor „In Zeitleiste suchen“. Solange eine Isolierung läuft, bietet jede Körperzeile auch „Isolierung aufheben“ an (Ausweg, wenn der isolierte Körper verbraucht ist). Reihenfolge und Einträge in Fusion prüfen.

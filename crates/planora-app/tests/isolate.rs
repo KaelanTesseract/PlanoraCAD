@@ -10,11 +10,15 @@ use planora_app::browser;
 use planora_app::command_catalog::availability;
 use planora_app::commands::{self, Origin};
 use planora_app::keymap::Action;
-use planora_app::state::AppState;
+use planora_app::operation_ui::OpChoice;
+use planora_app::state::{AppState, ExtrudeSpec, suggest_op};
 use planora_app::workspace::Workspace;
 use planora_drawing::sheet_info::Stamp;
 use planora_drawing::{Paper, Sheet};
-use planora_feature::{FeatureId, FeatureKind, SketchPlane, StandardPlane};
+use planora_feature::{
+    BodyOp, BodyRef, ExtrudeOptions, FeatureId, FeatureKind, Formulas, ProfileSel, SketchPlane,
+    StandardPlane,
+};
 use planora_i18n::tr;
 use planora_kernel::boolean::BoolOp;
 use planora_math::{DVec2, DVec3};
@@ -319,18 +323,126 @@ fn consumed_isolated_body_never_traps_the_view() {
         s.add_boolean(0, 1, BoolOp::Union).unwrap();
         assert_eq!(s.bodies.len(), 2);
         assert!(s.isolation_active());
-        for j in 0..s.bodies.len() {
-            let _ = s.is_body_hidden(j);
-            let _ = s.is_isolated(j);
-        }
+        // Die Ansicht ist leer: kein Körper ist mehr isoliert.
+        assert!((0..s.bodies.len()).all(|j| s.is_body_hidden(j) && !s.is_isolated(j)));
+        s.tree_folders.set_open(browser::Folder::Bodies, true);
     }
     w.observe_history(false);
     assert!(availability(&w, Action::Unisolate).is_ok());
     assert!(availability(&w, Action::ShowAll).is_ok());
-    commands::run_action_from(&mut w, Action::Unisolate, Origin::Menu);
-    let s = &w.active_tab().state;
+    // Ausweg über die Oberfläche: Jede Körperzeile bietet „Isolierung aufheben“ an.
+    let unisolate = tr!("action-unisolate");
+    let s = &mut w.active_tab_mut().state;
+    let name = s.bodies[1].name.clone();
+    let mut t = Tree::new();
+    let seen = t.menu_of(s, &name);
+    let at = common::find(&seen, &unisolate)
+        .unwrap_or_else(|| panic!("{}", common::join(&seen)))
+        .rect
+        .center();
+    t.button(s, at, PointerButton::Primary);
     assert!(!s.isolation_active());
     assert!((0..s.bodies.len()).all(|j| !s.is_body_hidden(j)));
+}
+
+#[test]
+fn folder_eye_shows_effective_state_while_isolated() {
+    use browser::Folder;
+    let mut s = AppState::new();
+    three_boxes(&mut s);
+    let sk = sketch(&mut s);
+    s.isolate(&[0]);
+    let flags = s.document.visibility().folders;
+    assert!(
+        s.is_folder_hidden(Folder::Sketches),
+        "alle Skizzen in der Schicht"
+    );
+    assert!(
+        !s.is_folder_hidden(Folder::Bodies),
+        "der isolierte Körper ist sichtbar"
+    );
+    assert_eq!(s.document.visibility().folders, flags, "nur die Anzeige");
+    // Das Auge am Ordner nimmt den Inhalt aus der Schicht; der Schalter bleibt.
+    s.toggle_folder_hidden(Folder::Sketches);
+    assert!(!s.is_feature_hidden(sk));
+    assert!(!s.is_folder_hidden(Folder::Sketches));
+    assert_eq!(s.document.visibility().folders, flags);
+    assert!(s.isolation_active());
+    s.unisolate();
+    assert!(!s.is_folder_hidden(Folder::Sketches));
+}
+
+/// Skizze mit einem Rechteck von `a` nach `b` auf XY; liefert Skizze und Profil 0.
+fn rect_sketch(s: &mut AppState, a: DVec2, b: DVec2) -> (FeatureId, ProfileSel) {
+    let sk = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    s.open_sketch(sk).unwrap();
+    s.session_sketch_mut()
+        .unwrap()
+        .1
+        .add_rectangle(a, b)
+        .unwrap();
+    s.close_sketch();
+    let refs = s.document.sketch_of(sk).unwrap().profiles().refs;
+    (sk, ProfileSel::Refs(vec![refs[0].clone()]))
+}
+
+fn extrude(sketch: FeatureId, profiles: ProfileSel) -> ExtrudeSpec {
+    ExtrudeSpec {
+        sketch,
+        profiles,
+        height: 5.0,
+        taper: 0.0,
+        options: ExtrudeOptions::default(),
+        formulas: Formulas::new(),
+    }
+}
+
+#[test]
+fn extrude_defaults_follow_the_isolation() {
+    let mut s = AppState::new();
+    // A bei 0, B bei x = 50 (je 10 mm).
+    let mut ids = Vec::new();
+    for x in [0.0, 50.0] {
+        ids.push(
+            s.document
+                .add_feature(
+                    "Q",
+                    FeatureKind::Box {
+                        size: DVec3::splat(10.0),
+                        origin: DVec3::new(x, 0.0, 0.0),
+                    },
+                )
+                .unwrap(),
+        );
+    }
+    s.refresh();
+    let a = BodyRef {
+        feature: ids[0],
+        index: 0,
+    };
+    let b = BodyRef {
+        feature: ids[1],
+        index: 0,
+    };
+    s.isolate(&[0]);
+    // Ein Werkzeug durch B: B ist ausgeblendet, also weder Vorschlag „Verbinden“ noch Vorgabe.
+    let (sk, profiles) = rect_sketch(&mut s, DVec2::new(52.0, 2.0), DVec2::new(54.0, 4.0));
+    assert_eq!(
+        suggest_op(&s, &extrude(sk, profiles), None),
+        BodyOp::NewBody
+    );
+    let list = OpChoice::new().list(&s, None, &[b]);
+    assert_eq!(list, vec![(b, false)], "B ist keine Vorgabe");
+    // Umgekehrt: A isoliert, sein eigenes Auge aus; A ist sichtbar und nimmt teil.
+    let mut v = s.document.visibility().clone();
+    v.bodies.insert(s.document.body_key(a));
+    s.document.set_visibility(v);
+    assert!(s.is_isolated(0) && !s.is_body_hidden(0));
+    let (sk, profiles) = rect_sketch(&mut s, DVec2::new(2.0, 2.0), DVec2::new(4.0, 4.0));
+    assert_eq!(suggest_op(&s, &extrude(sk, profiles), None), BodyOp::Join);
+    assert_eq!(OpChoice::new().list(&s, None, &[a]), vec![(a, true)]);
 }
 
 /// Browser ohne Fenster (1920×1080), Rohereignisse je Bild.

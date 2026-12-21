@@ -2021,19 +2021,30 @@ impl AppState {
 
     /// Wie [`AppState::is_body_hidden`]; `folder`: zählt der Ordner „Körper“ mit?
     fn body_hidden_with(&self, j: usize, folder: bool) -> bool {
-        let Some(k) = self.body_key_of(j) else {
-            return false;
-        };
+        self.body_key_of(j)
+            .is_some_and(|k| self.key_hidden(&k, folder))
+    }
+
+    /// Ist der Körper `r` in der Ansicht eingeblendet (Augen, Ordner und Isolierung)? Für
+    /// Modellbefehle wie die Vorgabe der beteiligten Körper und den Vorschlag der Operation;
+    /// Zeichnungen, Stückliste, Export und Vorschaubilder lesen dagegen
+    /// [`planora_feature::Document::body_shown`] ohne Isolierung.
+    pub fn body_ref_shown(&self, r: BodyRef) -> bool {
+        !self.key_hidden(&self.document.body_key(r), true)
+    }
+
+    /// Ist der Körper mit dem Schlüssel `k` ausgeblendet? `folder`: zählt der Ordner „Körper“ mit?
+    fn key_hidden(&self, k: &planora_drawing::BodyKey, folder: bool) -> bool {
         let v = self.document.visibility();
         if let Some(iso) = &v.isolation {
-            if iso.isolated.contains(&k) {
+            if iso.isolated.contains(k) {
                 return false;
             }
-            if iso.hidden_bodies.contains(&k) {
+            if iso.hidden_bodies.contains(k) {
                 return true;
             }
         }
-        (folder && v.folders.bodies) || v.bodies.contains(&k)
+        (folder && v.folders.bodies) || v.bodies.contains(k)
     }
 
     /// Ersetzt die Vorschau des Fensters „Extrudieren“ den Körper `j` (beteiligter Körper bzw.
@@ -2444,10 +2455,12 @@ impl AppState {
         use crate::browser::Folder;
         let v = self.document.visibility();
         match f {
-            Folder::Bodies => v.folders.bodies,
-            Folder::Sketches => v.folders.sketches,
-            Folder::Construction => v.folders.planes,
-            Folder::Canvases => v.folders.canvases,
+            // Während einer Isolierung der wirksame Stand (Spec §8): aus, wenn die Schicht alles
+            // darin ausblendet; der Schalter selbst bleibt.
+            Folder::Bodies => v.folders.bodies || self.layer_hides_folder(f),
+            Folder::Sketches => v.folders.sketches || self.layer_hides_folder(f),
+            Folder::Construction => v.folders.planes || self.layer_hides_folder(f),
+            Folder::Canvases => v.folders.canvases || self.layer_hides_folder(f),
             Folder::Analysis => {
                 let list = &self.document.materials().analyses;
                 !list.is_empty() && list.iter().all(|a| !a.visible)
@@ -2465,6 +2478,25 @@ impl AppState {
     pub fn toggle_folder_hidden(&mut self, f: crate::browser::Folder) {
         use crate::browser::Folder;
         let mut v = self.document.visibility().clone();
+        // Zeigt das Auge „aus“ nur wegen der Isolierung, nimmt der Klick den Inhalt aus der
+        // Schicht (wie das Auge einer Zeile); der Schalter des Ordners bleibt.
+        if matches!(
+            f,
+            Folder::Bodies | Folder::Sketches | Folder::Construction | Folder::Canvases
+        ) && self.layer_hides_folder(f)
+        {
+            let own = match f {
+                Folder::Bodies => v.folders.bodies,
+                Folder::Sketches => v.folders.sketches,
+                Folder::Construction => v.folders.planes,
+                _ => v.folders.canvases,
+            };
+            if !own {
+                self.release_folder_from_layer(&mut v, f);
+                self.apply_visibility(v);
+                return;
+            }
+        }
         match f {
             Folder::Bodies => v.folders.bodies = !v.folders.bodies,
             Folder::Sketches => v.folders.sketches = !v.folders.sketches,
@@ -8384,7 +8416,7 @@ pub fn suggest_op_with(
         && o.extent == planora_feature::Extent::Distance
         && o.start == planora_feature::ExtrudeStart::ProfilePlane)
         .then_some(spec.height);
-    suggest_by_rule(doc, outward, touched)
+    suggest_by_rule(state, outward, touched)
 }
 
 /// Liegt das Profil auf einer Körperfläche (Flächen als Profil oder Skizze auf einer Fläche)?
@@ -8403,7 +8435,7 @@ fn profile_on_face(doc: &Document, sketch: FeatureId, profiles: &ProfileSel) -> 
 /// Verbinden, hinein Ausschneiden); sonst Verbinden, wenn das Werkzeug einen eingeblendeten
 /// Körper berührt, sonst Neuer Körper.
 fn suggest_by_rule(
-    doc: &Document,
+    state: &AppState,
     outward: Option<f64>,
     touched: impl FnOnce() -> Vec<BodyRef>,
 ) -> BodyOp {
@@ -8412,7 +8444,8 @@ fn suggest_by_rule(
         Some(d) if d < 0.0 => return BodyOp::Cut,
         _ => {}
     }
-    if touched().iter().any(|r| doc.body_shown(*r)) {
+    // Eingeblendet in der Ansicht, also mit Isolierung (TP 8 E3).
+    if touched().iter().any(|r| state.body_ref_shown(*r)) {
         BodyOp::Join
     } else {
         BodyOp::NewBody
@@ -8490,7 +8523,7 @@ pub fn suggest_op_revolve_with(
         .map(|g| g.start_direction(o.angle).dot(g.profile_normal))
         // Eine Achse senkrecht zur Fläche entscheidet nichts (Bewegung in der Fläche).
         .filter(|d| d.abs() > 1e-9);
-    suggest_by_rule(doc, outward, touched)
+    suggest_by_rule(state, outward, touched)
 }
 
 /// Wie viele spätere Features die Bearbeitung der Drehung `id` mit `spec` betrifft (wie

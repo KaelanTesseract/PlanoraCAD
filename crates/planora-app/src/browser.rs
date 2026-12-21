@@ -1932,9 +1932,12 @@ fn body_row(
     }
 }
 
-/// Eintrag „Isolieren“ bzw. „Isolierung aufheben“ im Kontextmenü des Körpers `j`. „Isolieren“
-/// wirkt auf die gewählten Körper, wenn `j` dazugehört, sonst auf `j` allein; bei einem anderen
-/// als dem isolierten Körper wechselt es die Isolierung. Grau mit Grund wie im Befehlskatalog.
+/// Einträge „Isolieren“ und „Isolierung aufheben“ im Kontextmenü des Körpers `j`. „Isolieren“
+/// fehlt beim isolierten Körper; es wirkt auf die gewählten Körper, wenn `j` dazugehört, sonst
+/// auf `j` allein, und wechselt eine laufende Isolierung. „Isolierung aufheben“ steht, solange
+/// eine Isolierung läuft, an jeder Körperzeile: auch dann, wenn der isolierte Körper nicht mehr
+/// da ist (verbraucht oder zurückgerollt), bleibt so ein Ausweg. Grau mit Grund wie im
+/// Befehlskatalog.
 fn isolate_entry(
     ui: &mut egui::Ui,
     state: &AppState,
@@ -1944,24 +1947,29 @@ fn isolate_entry(
 ) {
     use crate::keymap::Action as Key;
     let read_only = state.read_only_view;
-    let (key, block, act) = if state.is_isolated(j) {
-        (
-            Key::Unisolate,
-            crate::isolate::unisolate_block(state, read_only, false),
-            Action::Unisolate,
-        )
-    } else {
+    if !state.is_isolated(j) {
         let targets = if chosen.contains(&j) {
             chosen.to_vec()
         } else {
             vec![j]
         };
-        (
-            Key::Isolate,
-            read_only.then(|| tr!("shell-old-version-readonly")),
-            Action::Isolate(targets),
-        )
-    };
+        let block = read_only.then(|| tr!("shell-old-version-readonly"));
+        menu_entry(ui, action, Key::Isolate, block, Action::Isolate(targets));
+    }
+    if state.isolation_active() {
+        let block = crate::isolate::unisolate_block(state, read_only, false);
+        menu_entry(ui, action, Key::Unisolate, block, Action::Unisolate);
+    }
+}
+
+/// Menüeintrag der Aktion `key` mit Taste aus der Keymap; grau mit Grund `block`.
+fn menu_entry(
+    ui: &mut egui::Ui,
+    action: &mut Option<Action>,
+    key: crate::keymap::Action,
+    block: Option<String>,
+    act: Action,
+) {
     let km = crate::keymap::mouse::current(ui.ctx());
     let keys = crate::keymap::shortcut_hint(&km, key);
     let mut button = egui::Button::new(key.label());

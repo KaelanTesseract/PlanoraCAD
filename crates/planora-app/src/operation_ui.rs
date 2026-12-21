@@ -112,7 +112,7 @@ impl OpChoice {
 
     /// Alle Körper der Liste mit Häkchen: beim Bearbeiten die gespeicherten (`stored`) in ihrer
     /// Reihenfolge vorn, dazu die berührten (`touched`). Anfangs angehakt: beim Anlegen die mit
-    /// dem Auge eingeblendeten, beim Bearbeiten die gespeicherten.
+    /// dem Auge eingeblendeten (mit Isolierung), beim Bearbeiten die gespeicherten.
     pub fn list(
         &self,
         state: &AppState,
@@ -131,7 +131,8 @@ impl OpChoice {
                     Some((_, on)) => *on,
                     None => match stored {
                         Some(s) => s.contains(&r),
-                        None => state.document.body_shown(r),
+                        // In der Ansicht eingeblendet, also mit Isolierung (TP 8 E3).
+                        None => state.body_ref_shown(r),
                     },
                 };
                 (r, on)

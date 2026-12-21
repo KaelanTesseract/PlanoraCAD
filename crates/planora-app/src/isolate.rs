@@ -8,6 +8,7 @@
 //! Isolierung nicht. Wirksam wird sie allein über die Abfragen des [`AppState`]
 //! (`is_body_hidden`, `is_feature_hidden`, `is_origin_plane_shown`, Gruppenaugen).
 
+use crate::browser::Folder;
 use crate::state::AppState;
 use planora_drawing::BodyKey;
 use planora_feature::{FeatureId, FeatureKind, Isolation, SketchGroupId, StandardPlane};
@@ -20,6 +21,18 @@ pub(crate) fn origin_index(p: StandardPlane) -> usize {
         StandardPlane::XY => 0,
         StandardPlane::XZ => 1,
         StandardPlane::YZ => 2,
+    }
+}
+
+/// Der Ordner des Browsers, in dem ein ausblendbares Feature steht.
+fn folder_of(kind: &FeatureKind) -> Option<Folder> {
+    match kind {
+        FeatureKind::Sketch(_) => Some(Folder::Sketches),
+        FeatureKind::Plane(_) | FeatureKind::Axis(_) | FeatureKind::Point(_) => {
+            Some(Folder::Construction)
+        }
+        FeatureKind::Canvas(_) => Some(Folder::Canvases),
+        _ => None,
     }
 }
 
@@ -208,6 +221,49 @@ impl AppState {
             if subtree.contains(grp) {
                 iso.hidden_features.remove(f);
             }
+        }
+    }
+
+    /// Blendet die Isolierung alles im Ordner `f` aus (Körper, Skizzen, Konstruktion,
+    /// Leinwände; ein leerer Ordner nie)? Für das Ordnerauge, das den wirksamen Stand zeigt.
+    pub(crate) fn layer_hides_folder(&self, f: Folder) -> bool {
+        if !self.isolation_active() {
+            return false;
+        }
+        if f == Folder::Bodies {
+            return !self.bodies.is_empty()
+                && (0..self.bodies.len()).all(|j| self.is_body_hidden(j));
+        }
+        let mut items = self
+            .document
+            .features()
+            .iter()
+            .filter(|x| folder_of(&x.kind) == Some(f))
+            .peekable();
+        items.peek().is_some() && items.all(|x| self.is_feature_hidden(x.id))
+    }
+
+    /// Nimmt den Inhalt des Ordners `f` aus der Schicht (Auge am Ordner während einer
+    /// Isolierung). Ändert nur `v`.
+    pub(crate) fn release_folder_from_layer(&self, v: &mut planora_feature::Visibility, f: Folder) {
+        let Some(iso) = v.isolation.as_mut() else {
+            return;
+        };
+        if f == Folder::Bodies {
+            for j in 0..self.bodies.len() {
+                if let Some(k) = self.body_key_of(j) {
+                    iso.hidden_bodies.remove(&k);
+                }
+            }
+            return;
+        }
+        for x in self.document.features() {
+            if folder_of(&x.kind) == Some(f) {
+                iso.hidden_features.remove(&x.id);
+            }
+        }
+        if f == Folder::Sketches {
+            iso.hidden_groups.clear();
         }
     }
 
