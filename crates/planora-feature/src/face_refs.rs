@@ -13,6 +13,7 @@ use crate::model::{CopySource, Document, FeatureId, FeatureKind, IncludeRef, Ver
 use crate::planes::{AxisRef, PathExtent, PathRef, PerpBase, PlaneBase, PlaneDef, PointRef};
 use crate::points::{CenterRef, PointDef};
 use crate::refs::{EdgeRef, FaceRef, resolve_face};
+use crate::ucs::{DirRef, FaceAt, SnapRef};
 use planora_kernel::Solid;
 
 /// Vorsatz der Rolle eines verlorenen Flächenbezugs. Keine Fläche trägt ihn, der Bezug löst
@@ -252,6 +253,30 @@ fn collect(kind: &mut FeatureKind, out: &mut dyn FnMut(&mut FaceRef)) {
                 }
             }
         },
+        FeatureKind::Ucs(u) => {
+            match &mut u.snap {
+                SnapRef::Point(p) => point(p, out),
+                SnapRef::Curve {
+                    curve: AxisEdgeRef::Body(e),
+                    ..
+                } => edge(e, out),
+                SnapRef::Curve { .. } | SnapRef::Profile { .. } => {}
+                SnapRef::Face { face, at } => {
+                    out(face);
+                    if let FaceAt::OnEdge { edge: e, .. } = at {
+                        edge(e, out);
+                    }
+                }
+            }
+            for dir in [&mut u.z_axis, &mut u.x_axis].into_iter().flatten() {
+                match dir {
+                    DirRef::Axis(AxisRef::Edge(e)) => edge(e, out),
+                    DirRef::Axis(_) => {}
+                    DirRef::Plane(b) => base(b, out),
+                    DirRef::Revolved(f) => out(f),
+                }
+            }
+        }
         FeatureKind::Canvas(c) => {
             if let crate::canvas::CanvasBase::Face(r) = &mut c.base {
                 out(r);

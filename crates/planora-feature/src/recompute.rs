@@ -454,6 +454,7 @@ impl Document {
             FeatureKind::Plane(p) => p.reads_bodies(),
             FeatureKind::Axis(a) => a.reads_bodies(),
             FeatureKind::Point(p) => p.reads_bodies(),
+            FeatureKind::Ucs(u) => u.reads_bodies(),
             FeatureKind::Canvas(c) => matches!(c.base, crate::canvas::CanvasBase::Face(_)),
             // Mit Optionen (Operation, Start „Objekt“, „Auf Objekt“, „Alle“) oder mit Flächen bzw.
             // Kurven als Profil liest die Extrusion vorhandene Körper; ändert sich einer, muss
@@ -606,6 +607,7 @@ impl Document {
             plane,
             axis,
             point,
+            ucs,
             canvas,
             canvas_face,
             participants,
@@ -628,6 +630,7 @@ impl Document {
             plane,
             axis,
             point,
+            ucs,
             canvas,
             participants,
             absorbed,

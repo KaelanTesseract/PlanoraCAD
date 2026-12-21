@@ -2277,6 +2277,10 @@ fn kind_to(
         FeatureKind::Plane(p) => KindDto::Konstruktionsebene(Box::new(plane_to(p))),
         FeatureKind::Axis(a) => KindDto::Konstruktionsachse(Box::new(axis_to(a))),
         FeatureKind::Point(p) => KindDto::Konstruktionspunkt(Box::new(construction_point_to(p))),
+        // E3-offen: Das Dateiformat des Benutzerkoordinatensystems kommt in Task 3. Bis dahin
+        // lässt sich ein Dokument mit BKS nicht speichern (Fehler statt Absturz oder stillem
+        // Verlust).
+        FeatureKind::Ucs(_) => return Err(ProjectError::Invalid(tr!("proj-ucs-not-saved"))),
         FeatureKind::Canvas(c) => KindDto::Leinwand(Box::new(canvas_to(c))),
         FeatureKind::PluginBody(b) => KindDto::PluginKoerper(Box::new(plugin_body_to(b, forms)?)),
     })

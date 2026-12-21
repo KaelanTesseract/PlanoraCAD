@@ -709,6 +709,8 @@ impl FeatureIcon {
             K::Plane(_) => FeatureIcon::Plane,
             K::Axis(_) => FeatureIcon::Axis,
             K::Point(_) => FeatureIcon::Point,
+            // E3-offen: eigenes Symbol folgt; bis dahin das des Punkts.
+            K::Ucs(_) => FeatureIcon::Point,
             K::Canvas(_) => FeatureIcon::Canvas,
         }
     }

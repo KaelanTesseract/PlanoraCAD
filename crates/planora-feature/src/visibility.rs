@@ -91,6 +91,7 @@ impl Document {
                         | FeatureKind::Plane(_)
                         | FeatureKind::Axis(_)
                         | FeatureKind::Point(_)
+                        | FeatureKind::Ucs(_)
                         | FeatureKind::Canvas(_)
                 )
             })

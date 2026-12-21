@@ -557,6 +557,8 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
     match kind {
         FeatureKind::Axis(af) => crate::axis_info::property_rows(state, &af.def),
         FeatureKind::Point(pf) => crate::point_info::property_rows(state, &pf.def),
+        // E3-offen: Eigenschaftenzeilen des Benutzerkoordinatensystems folgen.
+        FeatureKind::Ucs(_) => Vec::new(),
         FeatureKind::Sketch(s) => {
             let plane = match &s.plane {
                 SketchPlane::Standard(StandardPlane::XY) => tr!("tree-plane-xy"),

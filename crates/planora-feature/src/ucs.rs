@@ -1,0 +1,625 @@
+//! Benutzerkoordinatensystem (BKS, TP 7 E3): ein Koordinatensystem an einem Fangpunkt, optional
+//! mit Z- und X-Achse aus Kanten, Flächen, Achsen oder Ebenen, dazu Winkel und Versatz. Wie bei
+//! Autodesk Fusion; die Regeln sind im Abgleich E3 gemessen (U1–U34, Regel `h`).
+//!
+//! Die Rechnung ist rein: Sie liest die sichtbaren Körper und berechneten Skizzen, Ebenen und
+//! Achsen früherer Features und ändert nichts. Ergebnis ist ein [`Frame`]; seine Kinder (O, X,
+//! Y, Z, XY, XZ, YZ, siehe [`UcsPart`]) leiten sich daraus ab.
+
+use crate::axes::AxisEdgeRef;
+use crate::error::FeatureError;
+use crate::model::{Document, FeatureId, FeatureStatus, ProfileSel, StandardPlane};
+use crate::plane_rect::{outline_anchor, plane_rect_center, solid_face_points};
+use crate::planes::{
+    AxisRef, PathExtent, PathRef, PlaneBase, PointRef, StdAxis, axis_dependencies, computed_sketch,
+    edge_dependencies, path_point, resolve_axis, resolve_plane_base, resolve_point,
+};
+use crate::refs::{EdgeRef, FaceRef, resolve_edge, resolve_face};
+use planora_i18n::tr;
+use planora_kernel::{Curve, Solid, Surface};
+use planora_math::{DQuat, DVec3, Frame, Tolerance};
+use planora_sketch::{CurveKind, plane_of_face};
+
+/// Stelle auf einer Kurve: Anfang, Mitte (halbe Bogenlänge), Ende oder Mittelpunkt (nur
+/// geschlossene Kreise und Ellipsen; für einen offenen Bogen lehnt Fusion ihn ab).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CurveAt {
+    Start,
+    Middle,
+    End,
+    Center,
+}
+
+/// Stelle auf einer Fläche: ihre Mitte, eine Stelle an einer Kante der Fläche (die Kantenrichtung
+/// wird X) oder bei Zylinder und Kegel Anfang, Mitte, Ende der Achse.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FaceAt {
+    Center,
+    OnEdge { edge: EdgeRef, at: CurveAt },
+    AxisStart,
+    AxisMiddle,
+    AxisEnd,
+}
+
+/// Fangpunkt des BKS.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SnapRef {
+    /// Ecke, Skizzenpunkt, Konstruktionspunkt, Ursprung: Achsen der Welt.
+    Point(PointRef),
+    /// Stelle auf einer Körperkante oder Skizzenkurve; Z ist die Kurvenrichtung bzw. die
+    /// Normale eines Bogens.
+    Curve { curve: AxisEdgeRef, at: CurveAt },
+    /// Stelle auf einer Körperfläche; Z ist die Außennormale (bei Achsstellen die Achse).
+    Face { face: FaceRef, at: FaceAt },
+    /// Mitte der Fläche eines Skizzenprofils; Z ist die Normale der Skizze.
+    Profile {
+        sketch: FeatureId,
+        profile: ProfileSel,
+    },
+}
+
+/// Richtungsvorgabe für die Z- oder X-Achse: Kante bzw. Achse, ebene Fläche oder Ebene (Normale)
+/// oder Zylinder-/Kegelfläche (Achse).
+#[derive(Clone, Debug, PartialEq)]
+pub enum DirRef {
+    Axis(AxisRef),
+    Plane(PlaneBase),
+    Revolved(FaceRef),
+}
+
+/// Feature „Benutzerkoordinatensystem“.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UcsFeature {
+    pub snap: SnapRef,
+    pub z_axis: Option<DirRef>,
+    pub x_axis: Option<DirRef>,
+    /// Drehwinkel um X, Y, Z in Grad (um die mitgedrehten Achsen, in dieser Reihenfolge).
+    pub angles: [f64; 3],
+    /// Versatz entlang X, Y, Z des Grundsystems in mm (vor den Winkeln).
+    pub offsets: [f64; 3],
+}
+
+/// Die sieben Kinder eines BKS.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UcsPart {
+    Origin,
+    Axis(StdAxis),
+    Plane(StandardPlane),
+}
+
+impl UcsPart {
+    /// Alle Kinder in der Reihenfolge O, X, Y, Z, XY, XZ, YZ.
+    pub const ALL: [UcsPart; 7] = [
+        UcsPart::Origin,
+        UcsPart::Axis(StdAxis::X),
+        UcsPart::Axis(StdAxis::Y),
+        UcsPart::Axis(StdAxis::Z),
+        UcsPart::Plane(StandardPlane::XY),
+        UcsPart::Plane(StandardPlane::XZ),
+        UcsPart::Plane(StandardPlane::YZ),
+    ];
+}
+
+impl DirRef {
+    fn dependencies(&self, out: &mut Vec<FeatureId>) {
+        match self {
+            DirRef::Axis(a) => axis_dependencies(a, out),
+            DirRef::Plane(p) => p.dependencies(out),
+            DirRef::Revolved(f) => out.push(FeatureId(f.origin)),
+        }
+    }
+
+    fn reads_bodies(&self) -> bool {
+        match self {
+            DirRef::Axis(a) => matches!(a, AxisRef::Edge(_)),
+            DirRef::Plane(p) => p.reads_bodies(),
+            DirRef::Revolved(_) => true,
+        }
+    }
+}
+
+impl SnapRef {
+    fn dependencies(&self, out: &mut Vec<FeatureId>) {
+        match self {
+            SnapRef::Point(p) => p.dependencies(out),
+            SnapRef::Curve { curve, .. } => curve_dependencies(curve, out),
+            SnapRef::Face { face, at } => {
+                out.push(FeatureId(face.origin));
+                if let FaceAt::OnEdge { edge, .. } = at {
+                    edge_dependencies(edge, out);
+                }
+            }
+            SnapRef::Profile { sketch, .. } => out.push(*sketch),
+        }
+    }
+
+    fn reads_bodies(&self) -> bool {
+        match self {
+            SnapRef::Point(p) => matches!(p, PointRef::EdgeEnd { .. }),
+            SnapRef::Curve { curve, .. } => matches!(curve, AxisEdgeRef::Body(_)),
+            SnapRef::Face { .. } => true,
+            SnapRef::Profile { .. } => false,
+        }
+    }
+}
+
+fn curve_dependencies(curve: &AxisEdgeRef, out: &mut Vec<FeatureId>) {
+    match curve {
+        AxisEdgeRef::Body(e) => edge_dependencies(e, out),
+        AxisEdgeRef::Sketch { sketch, .. } => out.push(*sketch),
+    }
+}
+
+impl UcsFeature {
+    /// Ein BKS an einem Fangpunkt ohne Achsvorgaben, Winkel und Versatz.
+    pub fn new(snap: SnapRef) -> UcsFeature {
+        UcsFeature {
+            snap,
+            z_axis: None,
+            x_axis: None,
+            angles: [0.0; 3],
+            offsets: [0.0; 3],
+        }
+    }
+
+    /// Features, auf die das BKS verweist (unsortiert, mit Doppelten).
+    pub fn dependencies(&self) -> Vec<FeatureId> {
+        let mut d = Vec::new();
+        self.snap.dependencies(&mut d);
+        for dir in [&self.z_axis, &self.x_axis].into_iter().flatten() {
+            dir.dependencies(&mut d);
+        }
+        d
+    }
+
+    /// Liest das BKS Flächen oder Kanten der sichtbaren Körper? Dann hängt sein Ergebnis von
+    /// allen sichtbaren Körpern ab (wie bei Achsen, Ebenen und Punkten).
+    pub(crate) fn reads_bodies(&self) -> bool {
+        self.snap.reads_bodies()
+            || [&self.z_axis, &self.x_axis]
+                .into_iter()
+                .flatten()
+                .any(DirRef::reads_bodies)
+    }
+
+    /// Alle Zahlen (für die Bereichsprüfung): drei Winkel, drei Versätze.
+    pub(crate) fn numbers(&self) -> Vec<f64> {
+        self.angles.iter().chain(&self.offsets).copied().collect()
+    }
+}
+
+impl Document {
+    /// Berechnetes Koordinatensystem des BKS `id`; nur bei Status `Ok`, sonst (und für andere
+    /// Features) `None`.
+    pub fn ucs_frame(&self, id: FeatureId) -> Option<Frame> {
+        let f = self.feature(id)?;
+        if f.status != FeatureStatus::Ok {
+            return None;
+        }
+        f.result.as_ref()?.ucs
+    }
+}
+
+fn invalid(key: String) -> FeatureError {
+    FeatureError::InvalidInput(key)
+}
+
+/// Ab diesem Betrag der Länge zählt ein Vektor als Null.
+const MIN_LEN: f64 = 1e-12;
+
+/// X-Richtung zu gegebener Z-Richtung `z` (Regel `h`, Abgleich E3.2) für das Bezugssystem mit
+/// der Hinweisrichtung `x` und der Ausweichrichtung `fallback`:
+/// - `z` parallel zu `x`: `fallback` (senkrecht zu `z` gestellt),
+/// - `z` senkrecht zu `x`: `x`,
+/// - sonst: **minus** die normierte Projektion von `x` in die Ebene senkrecht zu `z`.
+///
+/// Das Ergebnis ist immer endlich, hat die Länge 1 und steht senkrecht zu `z`; die Grenzen
+/// (parallel, senkrecht) liegen bei einem Sinus bzw. Kosinus von `tol.angular`.
+pub fn hint_dir(z: DVec3, x: DVec3, fallback: DVec3, tol: Tolerance) -> DVec3 {
+    let z = z.normalize_or_zero();
+    let perp = |v: DVec3| v - z * v.dot(z);
+    let xn = x.normalize_or_zero();
+    let proj = perp(xn);
+    let sin = proj.length();
+    if sin > tol.angular && xn.dot(z).abs() <= tol.angular {
+        return proj / sin;
+    }
+    if sin > tol.angular {
+        return -proj / sin;
+    }
+    // Parallel: die Ausweichrichtung; ist auch sie parallel (oder Null), irgendeine senkrechte.
+    let fb = perp(fallback.normalize_or_zero());
+    if fb.length() > tol.angular {
+        fb / fb.length()
+    } else {
+        z.any_orthonormal_vector()
+    }
+}
+
+/// Rechtshändiges Koordinatensystem aus `z` und der Richtung `x` senkrecht dazu.
+fn frame_of(origin: DVec3, x: DVec3, z: DVec3) -> Frame {
+    Frame {
+        origin,
+        x,
+        y: z.cross(x),
+        z,
+    }
+}
+
+/// Fangpunkt: Lage, Z-Richtung und, wo der Fangpunkt sie vorgibt, die X-Richtung.
+struct Spot {
+    origin: DVec3,
+    z: DVec3,
+    x: Option<DVec3>,
+}
+
+/// Stelle auf der Kurve `curve`: Lage, Z (Kantenrichtung, bei Bögen und Ellipsen die Normale)
+/// und die Tangente (Laufrichtung Anfang → Ende; `None` beim Mittelpunkt).
+fn curve_spot(
+    doc: &Document,
+    curve: &AxisEdgeRef,
+    at: CurveAt,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<(DVec3, DVec3, Option<DVec3>), FeatureError> {
+    // Welche Kurvenart: Mittelpunkt (nur geschlossene Kreise/Ellipsen), Normale (Bögen,
+    // Ellipsen) – sonst gilt die Tangente als Z.
+    enum Shape {
+        Straight,
+        Round {
+            center: DVec3,
+            normal: DVec3,
+            closed: bool,
+        },
+        Other,
+    }
+    let shape = match curve {
+        AxisEdgeRef::Body(e) => {
+            let found = resolve_edge(solids, e, tol)?;
+            let edge = &solids[found.body].edges[found.edge];
+            let closed = edge.start == edge.end
+                || ((edge.t1 - edge.t0).abs() - std::f64::consts::TAU).abs() < 1e-9;
+            match &edge.curve {
+                Curve::Line { .. } => Shape::Straight,
+                Curve::Circle { frame, .. } | Curve::Ellipse { frame, .. } => Shape::Round {
+                    center: frame.origin,
+                    normal: frame.z,
+                    closed,
+                },
+                Curve::Nurbs(_) => Shape::Other,
+            }
+        }
+        AxisEdgeRef::Sketch { sketch, curve } => {
+            let sk = computed_sketch(doc, *sketch)?;
+            let kind = sk
+                .curve(*curve)
+                .map(|c| c.kind.clone())
+                .ok_or_else(|| invalid(tr!("ucs-error-curve-missing")))?;
+            let round = |center, closed| -> Result<Shape, FeatureError> {
+                let xy = sk
+                    .point_xy(center)
+                    .map_err(|_| invalid(tr!("ucs-error-curve-missing")))?;
+                Ok(Shape::Round {
+                    center: sk.frame().point(xy.x, xy.y, 0.0),
+                    normal: sk.frame().z,
+                    closed,
+                })
+            };
+            match kind {
+                CurveKind::Line { .. } => Shape::Straight,
+                CurveKind::Circle { center, .. } | CurveKind::Ellipse { center, .. } => {
+                    round(center, true)?
+                }
+                CurveKind::Arc { center, .. } | CurveKind::EllipticArc { center, .. } => {
+                    round(center, false)?
+                }
+                _ => Shape::Other,
+            }
+        }
+    };
+    if at == CurveAt::Center {
+        return match shape {
+            Shape::Round {
+                center,
+                normal,
+                closed: true,
+            } => Ok((center, normal, None)),
+            _ => Err(invalid(tr!("ucs-error-no-center"))),
+        };
+    }
+    let share = match at {
+        CurveAt::Start => 0.0,
+        CurveAt::Middle => 0.5,
+        _ => 1.0,
+    };
+    let path = PathRef::Edges(vec![curve.clone()]);
+    let (p, tangent) = path_point(doc, &path, &PathExtent::Proportional, share, solids, tol)?;
+    let tangent = tangent.normalize_or_zero();
+    let z = match shape {
+        Shape::Round { normal, .. } => normal,
+        _ => tangent,
+    };
+    if z.length() < MIN_LEN {
+        return Err(invalid(tr!("ucs-error-zero-length")));
+    }
+    Ok((p, z, Some(tangent)))
+}
+
+/// Außennormale der Fläche `face` des Körpers `solid` am Punkt `p`.
+fn face_normal(solid: &Solid, face: planora_kernel::Id<planora_kernel::Face>, p: DVec3) -> DVec3 {
+    if let Some(f) = plane_of_face(solid, face) {
+        return f.z;
+    }
+    let f = &solid.faces[face];
+    let (u, v) = f.surface.project(p);
+    let n = f.surface.normal(u, v);
+    if f.same_sense { n } else { -n }
+}
+
+/// Stelle auf einer Körperfläche.
+fn face_spot(
+    doc: &Document,
+    face: &FaceRef,
+    at: &FaceAt,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<Spot, FeatureError> {
+    let found = resolve_face(solids, face, tol)?;
+    let solid = solids[found.body];
+    let f = &solid.faces[found.face];
+    let points = || solid_face_points(solid, found.face).unwrap_or_default();
+    match at {
+        FaceAt::Center => {
+            if let Some(frame) = plane_of_face(solid, found.face) {
+                let anchor = outline_anchor(&points());
+                return Ok(Spot {
+                    origin: plane_rect_center(&frame, anchor),
+                    z: frame.z,
+                    x: None,
+                });
+            }
+            match &f.surface {
+                Surface::Sphere { frame, .. } | Surface::Torus { frame, .. } => Ok(Spot {
+                    origin: frame.origin,
+                    z: frame.z,
+                    x: None,
+                }),
+                surface => {
+                    // Zylinder, Kegel, Freiform: der Flächenpunkt unter der Mitte des Umrisses.
+                    let anchor = outline_anchor(&points())
+                        .ok_or_else(|| invalid(tr!("ucs-error-face-no-center")))?;
+                    let (u, v) = surface.project(anchor);
+                    let p = surface.point(u, v);
+                    Ok(Spot {
+                        origin: p,
+                        z: face_normal(solid, found.face, p),
+                        x: None,
+                    })
+                }
+            }
+        }
+        FaceAt::OnEdge { edge, at } => {
+            let (p, _, tangent) =
+                curve_spot(doc, &AxisEdgeRef::Body(edge.clone()), *at, solids, tol)?;
+            let z = face_normal(solid, found.face, p);
+            // X ist die Kantenrichtung (nicht der Umlaufsinn der Fläche), in die Fläche gedreht.
+            let x = tangent.and_then(|t| {
+                let q = t - z * t.dot(z);
+                (q.length() > tol.angular).then(|| q.normalize())
+            });
+            Ok(Spot { origin: p, z, x })
+        }
+        FaceAt::AxisStart | FaceAt::AxisMiddle | FaceAt::AxisEnd => {
+            let (Surface::Cylinder { frame, .. } | Surface::Cone { frame, .. }) = &f.surface else {
+                return Err(invalid(tr!("ucs-error-face-no-axis")));
+            };
+            let heights: Vec<f64> = points()
+                .iter()
+                .map(|p| (*p - frame.origin).dot(frame.z))
+                .collect();
+            let lo = heights.iter().copied().fold(f64::INFINITY, f64::min);
+            let hi = heights.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            if !lo.is_finite() || !hi.is_finite() {
+                return Err(invalid(tr!("ucs-error-face-no-axis")));
+            }
+            let v = match at {
+                FaceAt::AxisStart => lo,
+                FaceAt::AxisMiddle => 0.5 * (lo + hi),
+                _ => hi,
+            };
+            Ok(Spot {
+                origin: frame.origin + frame.z * v,
+                z: frame.z,
+                x: None,
+            })
+        }
+    }
+}
+
+/// Schwerpunkt der Fläche der Profile (Löcher abgezogen) in Weltkoordinaten.
+fn profile_spot(
+    doc: &Document,
+    sketch: FeatureId,
+    profile: &ProfileSel,
+) -> Result<Spot, FeatureError> {
+    let sk = computed_sketch(doc, sketch)?;
+    let profiles = crate::compute::selected_profiles(sk, profile)?;
+    let (mut area, mut moment) = (0.0, planora_math::DVec2::ZERO);
+    // Fläche und Moment einer Schleife; unabhängig vom Umlaufsinn zählt die Schleife positiv
+    // (außen) oder negativ (Loch).
+    let mut add = |pts: &[planora_math::DVec2], hole: bool| {
+        let n = pts.len();
+        let (mut a, mut m) = (0.0, planora_math::DVec2::ZERO);
+        for i in 0..n {
+            let (p, q) = (pts[i], pts[(i + 1) % n]);
+            let cross = p.perp_dot(q);
+            a += cross * 0.5;
+            m += (p + q) * cross / 6.0;
+        }
+        let s = if hole { -a.signum() } else { a.signum() };
+        area += s * a;
+        moment += s * m;
+    };
+    for p in &profiles {
+        add(&p.outer.sample(256), false);
+        for h in &p.holes {
+            add(&h.sample(256), true);
+        }
+    }
+    if area.abs() < MIN_LEN {
+        return Err(invalid(tr!("ucs-error-no-profile")));
+    }
+    let c = moment / area;
+    Ok(Spot {
+        origin: sk.frame().point(c.x, c.y, 0.0),
+        z: sk.frame().z,
+        x: None,
+    })
+}
+
+/// Grundsystem des Fangpunkts (rein; die App nutzt es auch für die Vorschau ihres Fensters).
+/// Z ist die Richtung des Fangpunkts, X nach der Regel `h` aus den Achsen der Welt, bei
+/// „Fläche + Kante“ die Kantenrichtung.
+pub fn snap_frame(
+    doc: &Document,
+    snap: &SnapRef,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<Frame, FeatureError> {
+    let spot = match snap {
+        SnapRef::Point(p) => Spot {
+            origin: resolve_point(doc, p, solids, tol)?,
+            z: DVec3::Z,
+            x: Some(DVec3::X),
+        },
+        SnapRef::Curve { curve, at } => {
+            let (origin, z, _) = curve_spot(doc, curve, *at, solids, tol)?;
+            Spot { origin, z, x: None }
+        }
+        SnapRef::Face { face, at } => face_spot(doc, face, at, solids, tol)?,
+        SnapRef::Profile { sketch, profile } => profile_spot(doc, *sketch, profile)?,
+    };
+    let z = spot.z.normalize_or_zero();
+    if z.length() < MIN_LEN || !spot.origin.is_finite() {
+        return Err(invalid(tr!("ucs-error-no-result")));
+    }
+    let x = match spot.x {
+        Some(x) => x,
+        None => hint_dir(z, DVec3::X, DVec3::Z, *tol),
+    };
+    Ok(frame_of(spot.origin, x, z))
+}
+
+/// Richtung einer Achsvorgabe (Einheitsvektor).
+fn resolve_dir(
+    doc: &Document,
+    dir: &DirRef,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<DVec3, FeatureError> {
+    let d = match dir {
+        DirRef::Axis(AxisRef::Edge(e)) => {
+            let found = resolve_edge(solids, e, tol)?;
+            let solid = solids[found.body];
+            let edge = &solid.edges[found.edge];
+            if !matches!(edge.curve, Curve::Line { .. }) {
+                return Err(invalid(tr!("ucs-error-axis-not-line")));
+            }
+            solid.vertices[edge.end].point - solid.vertices[edge.start].point
+        }
+        DirRef::Axis(AxisRef::SketchLine { sketch, curve }) => {
+            // Mit der Höhe 3D-Punkte (wie `resolve_point`), nicht nur die Lage in der Skizzenebene.
+            let sk = computed_sketch(doc, *sketch)?;
+            let Some(CurveKind::Line { a, b }) = sk.curve(*curve).map(|c| c.kind.clone()) else {
+                return Err(invalid(tr!("ucs-error-axis-not-line")));
+            };
+            let at = |p| {
+                sk.point_xyz(p)
+                    .map(|l| sk.frame().point(l.x, l.y, l.z))
+                    .map_err(|_| invalid(tr!("ucs-error-curve-missing")))
+            };
+            at(b)? - at(a)?
+        }
+        DirRef::Axis(a) => resolve_axis(doc, a, solids, tol)?.1,
+        DirRef::Plane(base) => resolve_plane_base(doc, base, solids, tol)?.z,
+        DirRef::Revolved(f) => {
+            let found = resolve_face(solids, f, tol)?;
+            match &solids[found.body].faces[found.face].surface {
+                Surface::Cylinder { frame, .. }
+                | Surface::Cone { frame, .. }
+                | Surface::Torus { frame, .. } => frame.z,
+                _ => return Err(invalid(tr!("ucs-error-face-no-axis"))),
+            }
+        }
+    };
+    let d = d.normalize_or_zero();
+    if d.length() < MIN_LEN {
+        return Err(invalid(tr!("ucs-error-zero-length")));
+    }
+    Ok(d)
+}
+
+/// Berechnet das Koordinatensystem des BKS aus den sichtbaren Körpern `solids` (rein).
+///
+/// Grundsystem des Fangpunkts ([`snap_frame`]); dann die Achsvorgaben (E3.3): nur Z: X nach
+/// Regel `h`; nur X: Z nach derselben Regel mit getauschten Rollen; beide: Z gilt genau, X ist
+/// der Hinweis (ein X parallel zu Z zählt nicht). Dann der Versatz entlang der Achsen dieses
+/// Systems und die Drehung `Rx · Ry · Rz` um die mitgedrehten Achsen (E3.4).
+pub fn compute_ucs(
+    doc: &Document,
+    uf: &UcsFeature,
+    solids: &[&Solid],
+    tol: &Tolerance,
+) -> Result<Frame, FeatureError> {
+    let base = snap_frame(doc, &uf.snap, solids, tol)?;
+    let z_dir = uf
+        .z_axis
+        .as_ref()
+        .map(|d| resolve_dir(doc, d, solids, tol))
+        .transpose()?;
+    let x_dir = uf
+        .x_axis
+        .as_ref()
+        .map(|d| resolve_dir(doc, d, solids, tol))
+        .transpose()?;
+    let (x, z) = match (x_dir, z_dir) {
+        (None, None) => (base.x, base.z),
+        (None, Some(z)) => (hint_dir(z, base.x, base.z, *tol), z),
+        (Some(x), None) => {
+            let z = hint_dir(x, base.z, base.x, *tol);
+            (x, z)
+        }
+        (Some(hint), Some(z)) => {
+            // Ein X parallel zu Z wird nicht beachtet (wie nur Z).
+            let own = hint_dir(z, base.x, base.z, *tol);
+            let x = hint_dir(z, hint, own, *tol);
+            (x, z)
+        }
+    };
+    let b = frame_of(base.origin, x, z);
+    let [ox, oy, oz] = uf.offsets;
+    let origin = b.origin + b.x * ox + b.y * oy + b.z * oz;
+    // Lage = B · Rx · Ry · Rz: die Winkel drehen um die jeweils mitgedrehten Achsen.
+    let mut ax = [b.x, b.y, b.z];
+    for (k, angle) in uf.angles.iter().enumerate() {
+        if *angle == 0.0 {
+            continue;
+        }
+        let q = DQuat::from_axis_angle(ax[k], angle.to_radians());
+        for (i, a) in ax.iter_mut().enumerate() {
+            if i != k {
+                *a = q * *a;
+            }
+        }
+    }
+    let frame = Frame {
+        origin,
+        x: ax[0].normalize(),
+        y: ax[1].normalize(),
+        z: ax[2].normalize(),
+    };
+    if !frame.is_orthonormal(1e-9) {
+        return Err(invalid(tr!("ucs-error-no-result")));
+    }
+    Ok(frame)
+}

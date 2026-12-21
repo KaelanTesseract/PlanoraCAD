@@ -654,6 +654,8 @@ pub enum FeatureKind {
     Axis(crate::axes::AxisFeature),
     /// Konstruktionspunkt (TP 7 E2): erzeugt keinen Körper, nur einen Punkt.
     Point(crate::points::PointFeature),
+    /// Benutzerkoordinatensystem (TP 7 E3): erzeugt keinen Körper, nur ein Koordinatensystem.
+    Ucs(crate::ucs::UcsFeature),
     /// Leinwand (Skizzen 9): Bild als Zeichenhilfe auf einem Träger; erzeugt keinen Körper.
     Canvas(crate::canvas::CanvasFeature),
     /// Körper eines Plug-ins (Etappe 6): Bauanleitung, Besitzer und Nutzer-Überschreibungen;
@@ -680,6 +682,7 @@ impl FeatureKind {
             FeatureKind::Plane(_) => tr!("feature-label-plane"),
             FeatureKind::Axis(_) => tr!("feature-label-axis"),
             FeatureKind::Point(_) => tr!("feature-label-point"),
+            FeatureKind::Ucs(_) => tr!("feature-label-ucs"),
             FeatureKind::Canvas(_) => tr!("feature-label-canvas"),
             FeatureKind::PluginBody(_) => tr!("feature-label-plugin-body"),
         }
@@ -746,6 +749,7 @@ impl FeatureKind {
             FeatureKind::Plane(p) => p.dependencies(),
             FeatureKind::Axis(a) => a.dependencies(),
             FeatureKind::Point(p) => p.dependencies(),
+            FeatureKind::Ucs(u) => u.dependencies(),
             FeatureKind::Canvas(c) => c.dependencies(),
         };
         deps.sort();
@@ -810,6 +814,7 @@ impl FeatureKind {
             | FeatureKind::Plane(_)
             | FeatureKind::Axis(_)
             | FeatureKind::Point(_)
+            | FeatureKind::Ucs(_)
             | FeatureKind::Canvas(_) => Vec::new(),
         }
     }
@@ -945,6 +950,8 @@ pub(crate) struct FeatureResult {
     pub(crate) axis: Option<crate::axes::AxisLine>,
     /// Lage eines Konstruktionspunkts (siehe [`Document::point_pos`]).
     pub(crate) point: Option<DVec3>,
+    /// Koordinatensystem eines Benutzerkoordinatensystems (siehe [`Document::ucs_frame`]).
+    pub(crate) ucs: Option<Frame>,
     /// Koordinatensystem des Trägers einer Leinwand (siehe [`Document::canvas_frame`]); bei
     /// verlorener Fläche die letzte Lage.
     pub(crate) canvas: Option<Frame>,

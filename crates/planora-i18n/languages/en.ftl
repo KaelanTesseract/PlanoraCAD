@@ -5372,3 +5372,22 @@ undo-point-center = Create point at center of circle/sphere/torus
 undo-point-edge-plane = Create point at edge and plane
 undo-point-along-path = Create point along path
 undo-point-edit = Change point
+
+# --- User coordinate system (TP 7 E3) ---
+feature-label-ucs = User Coordinate System
+feature-what-ucs = A size of the user coordinate system
+ucs-field-angle-x = X angle
+ucs-field-angle-y = Y angle
+ucs-field-angle-z = Z angle
+ucs-field-offset-x = Offset X
+ucs-field-offset-y = Offset Y
+ucs-field-offset-z = Offset Z
+ucs-error-curve-missing = The curve of the snap point no longer exists
+ucs-error-no-center = This curve has no center (an open arc does not count)
+ucs-error-zero-length = The direction has no length
+ucs-error-face-no-center = The center of the face cannot be determined
+ucs-error-face-no-axis = Only cylindrical and conical faces have an axis
+ucs-error-axis-not-line = The edge for the axis must be straight
+ucs-error-no-profile = The profile has no area
+ucs-error-no-result = The user coordinate system cannot be computed
+proj-ucs-not-saved = A user coordinate system cannot be saved yet

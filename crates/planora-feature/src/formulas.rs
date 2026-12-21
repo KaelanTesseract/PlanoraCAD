@@ -68,13 +68,21 @@ pub enum FieldKey {
     /// Anteil der Pfadlänge der Ebene entlang Pfad mit „Proportional“ (ohne Einheit, TP 7; ab
     /// Format 38). „Absolut“ nutzt `Abstand`.
     Anteil,
+    /// Drehwinkel des Benutzerkoordinatensystems um X, Y, Z (Grad, TP 7 E3).
+    WinkelX,
+    WinkelY,
+    WinkelZ,
+    /// Versatz des Benutzerkoordinatensystems entlang X, Y, Z (mm, TP 7 E3).
+    VersatzX,
+    VersatzY,
+    VersatzZ,
 }
 
 /// Formeln eines Features: Feld → Formeltext.
 pub type Formulas = BTreeMap<FieldKey, String>;
 
 impl FieldKey {
-    const ALL: [FieldKey; 21] = [
+    const ALL: [FieldKey; 27] = [
         FieldKey::Breite,
         FieldKey::Tiefe,
         FieldKey::Hoehe,
@@ -96,6 +104,12 @@ impl FieldKey {
         FieldKey::Winkel2,
         FieldKey::Versatz,
         FieldKey::Anteil,
+        FieldKey::WinkelX,
+        FieldKey::WinkelY,
+        FieldKey::WinkelZ,
+        FieldKey::VersatzX,
+        FieldKey::VersatzY,
+        FieldKey::VersatzZ,
     ];
 
     /// Schlüssel in der Projektdatei.
@@ -122,6 +136,12 @@ impl FieldKey {
             FieldKey::Winkel2 => "winkel2",
             FieldKey::Versatz => "versatz",
             FieldKey::Anteil => "anteil",
+            FieldKey::WinkelX => "winkel_x",
+            FieldKey::WinkelY => "winkel_y",
+            FieldKey::WinkelZ => "winkel_z",
+            FieldKey::VersatzX => "versatz_x",
+            FieldKey::VersatzY => "versatz_y",
+            FieldKey::VersatzZ => "versatz_z",
         }
     }
 
@@ -203,6 +223,8 @@ pub fn field_keys(kind: &FeatureKind) -> Vec<FieldKey> {
             } => vec![Abstand],
             _ => Vec::new(),
         },
+        // Benutzerkoordinatensystem (TP 7 E3): drei Winkel und drei Versätze.
+        FeatureKind::Ucs(_) => vec![WinkelX, WinkelY, WinkelZ, VersatzX, VersatzY, VersatzZ],
         // Konstruktionsachsen und die Leinwand haben noch keine formelfähigen Felder (Lage der
         // Leinwand über das Fenster und Kalibrieren).
         FeatureKind::Sketch(_)
@@ -241,6 +263,12 @@ pub fn field_label(kind: &FeatureKind, key: FieldKey) -> String {
         (_, FieldKey::Winkel2) => tr!("revolve-field-angle-2"),
         (_, FieldKey::Versatz) => tr!("construct-offset"),
         (_, FieldKey::Anteil) => tr!("feature-field-proportion"),
+        (_, FieldKey::WinkelX) => tr!("ucs-field-angle-x"),
+        (_, FieldKey::WinkelY) => tr!("ucs-field-angle-y"),
+        (_, FieldKey::WinkelZ) => tr!("ucs-field-angle-z"),
+        (_, FieldKey::VersatzX) => tr!("ucs-field-offset-x"),
+        (_, FieldKey::VersatzY) => tr!("ucs-field-offset-y"),
+        (_, FieldKey::VersatzZ) => tr!("ucs-field-offset-z"),
     }
 }
 
@@ -249,9 +277,13 @@ pub fn field_label(kind: &FeatureKind, key: FieldKey) -> String {
 /// Winkelformel ergibt Grad, der Wert wird ohne Umrechnung geschrieben.
 pub fn field_unit(_kind: &FeatureKind, key: FieldKey) -> ParamUnit {
     match key {
-        FieldKey::Winkel | FieldKey::Verjuengung | FieldKey::Verjuengung2 | FieldKey::Winkel2 => {
-            ParamUnit::Angle
-        }
+        FieldKey::Winkel
+        | FieldKey::Verjuengung
+        | FieldKey::Verjuengung2
+        | FieldKey::Winkel2
+        | FieldKey::WinkelX
+        | FieldKey::WinkelY
+        | FieldKey::WinkelZ => ParamUnit::Angle,
         FieldKey::Massstab | FieldKey::Anteil => ParamUnit::Number,
         _ => ParamUnit::Length,
     }
@@ -357,6 +389,15 @@ macro_rules! field_table {
                 ) => Some($($r)+ *value),
                 _ => None,
             },
+            FeatureKind::Ucs(u) => match $key {
+                WinkelX => Some($($r)+ u.angles[0]),
+                WinkelY => Some($($r)+ u.angles[1]),
+                WinkelZ => Some($($r)+ u.angles[2]),
+                VersatzX => Some($($r)+ u.offsets[0]),
+                VersatzY => Some($($r)+ u.offsets[1]),
+                VersatzZ => Some($($r)+ u.offsets[2]),
+                _ => None,
+            },
             FeatureKind::Point(p) => match ($($r)+ p.def, $key) {
                 (
                     PointDef::AlongPath {
@@ -443,7 +484,10 @@ fn value_issue(kind: &FeatureKind, key: FieldKey, v: f64, tolerance: f64) -> Opt
     // Punkt entlang Pfad: wie die Ebene entlang Pfad (auch vor dem Anfang, gerade verlängert).
     if matches!(
         kind,
-        FeatureKind::Plane(_) | FeatureKind::Point(_) | FeatureKind::Revolve { .. }
+        FeatureKind::Plane(_)
+            | FeatureKind::Point(_)
+            | FeatureKind::Ucs(_)
+            | FeatureKind::Revolve { .. }
     ) {
         return None;
     }

@@ -305,6 +305,8 @@ pub fn dock_key_of(kind: &FeatureKind) -> &'static str {
         | FeatureKind::Plane(_)
         | FeatureKind::Axis(_)
         | FeatureKind::Point(_)
+        // E3-offen: das Fenster des Benutzerkoordinatensystems kommt in einer späteren Task.
+        | FeatureKind::Ucs(_)
         | FeatureKind::Canvas(_) => "edit_feature",
     }
 }
@@ -328,6 +330,8 @@ impl FeatureDialog {
                 // Konstruktionspunkte bearbeitet das Fenster „Konstruktionsgeometrie“
                 // (point_dialog.rs, TP 7 E2; `Tab::open_edit` leitet sie dorthin).
                 | FeatureKind::Point(_)
+                // E3-offen: eigenes Fenster folgt.
+                | FeatureKind::Ucs(_)
         ) {
             return None;
         }

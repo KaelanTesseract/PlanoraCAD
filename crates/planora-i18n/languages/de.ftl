@@ -5353,3 +5353,22 @@ undo-point-center = Punkt in der Mitte des Kreises/der Kugel/des Torus anlegen
 undo-point-edge-plane = Punkt an Kante und Ebene anlegen
 undo-point-along-path = Punkt entlang Pfad anlegen
 undo-point-edit = Punkt ändern
+
+# --- Benutzerkoordinatensystem (TP 7 E3) ---
+feature-label-ucs = Benutzerkoordinatensystem
+feature-what-ucs = Ein Maß des Benutzerkoordinatensystems
+ucs-field-angle-x = X-Winkel
+ucs-field-angle-y = Y-Winkel
+ucs-field-angle-z = Z-Winkel
+ucs-field-offset-x = Versatz X
+ucs-field-offset-y = Versatz Y
+ucs-field-offset-z = Versatz Z
+ucs-error-curve-missing = Die Kurve des Fangpunkts gibt es nicht mehr
+ucs-error-no-center = Diese Kurve hat keinen Mittelpunkt (ein offener Bogen zählt nicht)
+ucs-error-zero-length = Die Richtung hat keine Länge
+ucs-error-face-no-center = Die Mitte der Fläche lässt sich nicht bestimmen
+ucs-error-face-no-axis = Nur Zylinder- und Kegelflächen haben eine Achse
+ucs-error-axis-not-line = Die Kante für die Achse muss gerade sein
+ucs-error-no-profile = Das Profil hat keine Fläche
+ucs-error-no-result = Das Benutzerkoordinatensystem lässt sich nicht berechnen
+proj-ucs-not-saved = Ein Benutzerkoordinatensystem lässt sich noch nicht speichern
