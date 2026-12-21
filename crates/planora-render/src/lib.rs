@@ -12,6 +12,7 @@ mod pick;
 mod pick_bvh;
 pub mod protokoll;
 mod scene;
+pub mod silhouette;
 mod stroke;
 mod style;
 mod viewcube;

@@ -41,6 +41,12 @@ struct LineOut {
     @location(1) world: vec3<f32>,
 };
 
+// Körperkante ohne Hervorhebung: die Farbe des Fensters statt der Szene.
+fn edge_color(color: vec4<f32>) -> vec4<f32> {
+    let base = all(abs(color - u.edge_base) < vec4<f32>(0.001));
+    return select(color, u.edge_wire, base);
+}
+
 @vertex
 fn vs_line(
     @location(0) position: vec3<f32>,
@@ -48,7 +54,7 @@ fn vs_line(
 ) -> LineOut {
     var out: LineOut;
     out.clip = u.view_proj * vec4<f32>(position, 1.0);
-    out.color = color;
+    out.color = edge_color(color);
     out.world = position;
     return out;
 }
@@ -108,7 +114,7 @@ fn vs_hidden_line(
     let row_y = vec3<f32>(u.view_proj[0][1], u.view_proj[1][1], u.view_proj[2][1]);
     let px_per_world = length(row_y) / w_start * half_px.y;
     out.clip = c0;
-    out.color = color;
+    out.color = edge_color(color);
     out.world = position;
     out.along = start * px_per_world + select(length(s1 - s0), 0.0, first);
     return out;
@@ -202,4 +208,17 @@ fn fs_cap(input: CapOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_cap_reset(input: CapOut) -> @location(0) vec4<f32> {
     return input.color;
+}
+
+// Deckt das ganze Fenster in der größten Tiefe (Drahtkörper, nach den Kanten).
+@vertex
+fn vs_depth_reset(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+    let x = f32((index << 1u) & 2u) * 2.0 - 1.0;
+    let y = f32(index & 2u) * 2.0 - 1.0;
+    return vec4<f32>(x, y, 1.0, 1.0);
+}
+
+@fragment
+fn fs_depth_reset() -> @location(0) vec4<f32> {
+    return vec4<f32>(0.0);
 }

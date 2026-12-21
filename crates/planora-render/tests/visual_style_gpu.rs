@@ -80,6 +80,17 @@ impl Shot {
 
 /// Zeichnet `mesh` im Stil `style` in ein Bild `w`×`h` (Breite × 4 ein Vielfaches von 256).
 fn shoot(style: VisualStyle, mesh: &Mesh, w: u32, h: u32) -> Option<Shot> {
+    shoot_with(style, mesh, w, h, |_, _| {})
+}
+
+/// Wie [`shoot`]; `edit` ändert das Bild vor dem Zeichnen.
+fn shoot_with(
+    style: VisualStyle,
+    mesh: &Mesh,
+    w: u32,
+    h: u32,
+    edit: impl FnOnce(&mut ViewportCallback, &OrbitCamera),
+) -> Option<Shot> {
     let (_, device, queue) = gpu()?;
     let _g = gpu_lock();
     let mut cam = OrbitCamera::default();
@@ -93,7 +104,7 @@ fn shoot(style: VisualStyle, mesh: &Mesh, w: u32, h: u32) -> Option<Shot> {
         ..Palette::light()
     };
     let scene = build_scene(&[mesh], &Highlight::default(), &palette);
-    let cb = ViewportCallback {
+    let mut cb = ViewportCallback {
         view_proj: cam.view_proj().to_cols_array_2d(),
         light_dir: cam.light_dir().to_array(),
         eye: cam.eye().to_array(),
@@ -112,6 +123,7 @@ fn shoot(style: VisualStyle, mesh: &Mesh, w: u32, h: u32) -> Option<Shot> {
         viewport_px: [w as f32, h as f32],
         pane: 0,
     };
+    edit(&mut cb, &cam);
     let px = draw(&device, &queue, &cb, w, h);
     Some(Shot {
         img: Image {
@@ -605,4 +617,95 @@ fn hidden_circle_is_dashed_along_the_arc() {
     );
     let samples = clear_samples(&shot, &[hidden], &visible);
     assert_dashed_on_white(&shot.img, &samples);
+}
+
+const WIRE_STYLES: [VisualStyle; 3] = [
+    VisualStyle::Wireframe,
+    VisualStyle::WireframeHiddenEdges,
+    VisualStyle::WireframeVisibleEdges,
+];
+
+/// Handtest TP 8 E2: Die Drahtkörper-Stile zeichnen Kanten in `edge_wire` (hell auf dunklem
+/// Grund), die schattierten in `edge_base` — aus derselben Szene.
+#[test]
+fn wireframe_edges_use_the_wire_colour() {
+    let mesh = cube();
+    let probes = cube_probes(&mesh);
+    let red = |p: [u8; 4]| p[0] > 240 && p[1] < 200 && p[2] < 200;
+    for style in VisualStyle::ALL {
+        if !style.visible_edges() {
+            continue;
+        }
+        let Some(shot) = shoot_with(style, &mesh, SIZE, SIZE, |cb, _| {
+            std::sync::Arc::make_mut(&mut cb.scene).edge_wire = [1.0, 0.0, 0.0, 1.0];
+        }) else {
+            return;
+        };
+        let p = darkest(&shot.img, visible_mid(&shot, &probes));
+        assert_eq!(red(p), WIRE_STYLES.contains(&style), "{style:?}: {p:?}");
+    }
+}
+
+/// Der unsichtbare Körper verdeckt im Drahtkörper weder Raster noch Skizzen; schattiert schon.
+#[test]
+fn wireframe_does_not_hide_grid_and_sketches() {
+    let mesh = cube();
+    let (lo, hi) = bounds(&mesh);
+    // Auf der Bodenfläche hinter dem Körper; davor liegt die Vorderfläche, fern aller Kanten.
+    let size = hi - lo;
+    let floor = lo + size * Vec3::new(0.3, 0.53, 0.0);
+    let half = Vec3::X * 0.3;
+    for style in VisualStyle::ALL {
+        // Dort liegen die gestrichelten verdeckten Kanten zu nah an der Prüfstelle.
+        if style == VisualStyle::ShadedHiddenEdges {
+            continue;
+        }
+        let grid = shoot_with(style, &mesh, SIZE, SIZE, |cb, _| {
+            cb.grid = [floor - half, floor + half]
+                .map(|p| LineVertex {
+                    position: p.to_array(),
+                    color: BLACK,
+                })
+                .to_vec();
+        });
+        let stroke = shoot_with(style, &mesh, SIZE, SIZE, |cb, cam| {
+            let c = cam.view_proj().project_point3(floor);
+            cb.strokes = [(-0.1, -0.1), (0.1, -0.1), (0.0, 0.15)]
+                .map(|(x, y)| StrokeVertex {
+                    ndc: [c.x + x, c.y + y, c.z],
+                    color: BLACK,
+                    edge: 0.0,
+                })
+                .to_vec();
+        });
+        let wire = WIRE_STYLES.contains(&style);
+        for (what, shot) in [("Raster", grid), ("Skizze", stroke)] {
+            let Some(shot) = shot else { return };
+            let p = darkest(&shot.img, shot.pixel_of(floor));
+            assert_eq!(!is_blue(p), wire, "{style:?}, {what}: {p:?}");
+            if wire {
+                assert!(sum(p) < LINE_SUM, "{style:?}, {what}: {p:?}");
+            }
+        }
+    }
+}
+
+/// Der Zylinder hat im Drahtkörper seine beiden Mantellinien als Umriss (wie Fusion).
+#[test]
+fn wireframe_draws_the_outline_of_a_cylinder() {
+    let mesh = cylinder();
+    for style in WIRE_STYLES {
+        let Some(shot) = shoot(style, &mesh, 128, 128) else {
+            return;
+        };
+        let to_eye = (shot.cam.eye() - Vec3::Z).truncate();
+        // Tangentenpunkte des Kreises (Radius 1) vom Auge aus.
+        let dist = to_eye.length();
+        let turn = (1.0 / dist).acos();
+        for sign in [-1.0, 1.0] {
+            let d = Vec2::from_angle(sign * turn).rotate(to_eye / dist);
+            let p = darkest(&shot.img, shot.pixel_of(d.extend(1.0)));
+            assert!(sum(p) < LINE_SUM, "{style:?}: {p:?}");
+        }
+    }
 }

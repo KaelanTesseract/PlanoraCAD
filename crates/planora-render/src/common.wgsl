@@ -17,6 +17,10 @@ struct Uniforms {
     section_on: f32,
     // Größe des Bildes in physischen Pixeln (x, y); Strichmuster der verdeckten Kanten.
     viewport_px: vec4<f32>,
+    // Kantenfarbe der Szene und ihr Ersatz in diesem Fenster (Drahtkörper: hell auf dunklem
+    // Grund; sonst gleich).
+    edge_base: vec4<f32>,
+    edge_wire: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;

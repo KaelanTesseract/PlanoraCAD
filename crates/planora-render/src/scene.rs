@@ -158,6 +158,9 @@ pub struct Palette {
     pub face_hover: [f32; 4],
     pub face_selected: [f32; 4],
     pub edge_base: [f32; 4],
+    /// Kanten ohne Hervorhebung in den Drahtkörper-Stilen: dort liegt der Fensterhintergrund
+    /// dahinter, nicht die Fläche (Handtest TP 8 E2).
+    pub edge_wire: [f32; 4],
     pub edge_hover: [f32; 4],
     pub edge_selected: [f32; 4],
     pub grid: [f32; 4],
@@ -175,6 +178,7 @@ impl Palette {
             face_hover: [0.45, 0.72, 1.0, 1.0],
             face_selected: [1.0, 0.62, 0.20, 1.0],
             edge_base: [0.06, 0.07, 0.09, 1.0],
+            edge_wire: [0.86, 0.88, 0.92, 1.0],
             edge_hover: [0.30, 0.80, 1.0, 1.0],
             edge_selected: [1.0, 0.55, 0.10, 1.0],
             grid: [0.24, 0.26, 0.30, 1.0],
@@ -191,6 +195,7 @@ impl Palette {
             face_hover: [0.40, 0.65, 0.95, 1.0],
             face_selected: [0.95, 0.55, 0.15, 1.0],
             edge_base: [0.12, 0.13, 0.16, 1.0],
+            edge_wire: [0.12, 0.13, 0.16, 1.0],
             edge_hover: [0.10, 0.50, 0.85, 1.0],
             edge_selected: [0.90, 0.45, 0.05, 1.0],
             grid: [0.78, 0.80, 0.84, 1.0],
@@ -210,6 +215,7 @@ impl Palette {
             face_hover: mix(self.face_hover),
             face_selected: mix(self.face_selected),
             edge_base: mix(self.edge_base),
+            edge_wire: mix(self.edge_wire),
             edge_hover: mix(self.edge_hover),
             edge_selected: mix(self.edge_selected),
             ..*self
@@ -329,6 +335,12 @@ pub struct SceneData {
     /// Ein Eintrag je gezeichnetem Körper in Körperreihenfolge; leere Netze (ausgeblendete
     /// Körper) fehlen, [`BodyRange::body`] bleibt der Index in der Körperliste.
     pub bodies: Vec<BodyRange>,
+    /// Farbe der Kanten ohne Hervorhebung ([`Palette::edge_base`]) …
+    pub edge_base: [f32; 4],
+    /// … und die, die ein Fenster im Drahtkörper-Stil statt ihrer zeichnet
+    /// ([`Palette::edge_wire`]). Die Szene teilen sich Fenster mit verschiedenen Stilen, darum
+    /// tauscht erst der Shader.
+    pub edge_wire: [f32; 4],
 }
 
 fn p3(p: planora_math::DVec3) -> [f32; 3] {
@@ -440,7 +452,11 @@ pub fn build_scene_view(
     palette: &Palette,
     wireframe: bool,
 ) -> SceneData {
-    let mut scene = SceneData::default();
+    let mut scene = SceneData {
+        edge_base: palette.edge_base,
+        edge_wire: palette.edge_wire,
+        ..SceneData::default()
+    };
     let plain = BodyStyle::default();
     let sets = HighlightSets::new(highlight, marked, palette);
 

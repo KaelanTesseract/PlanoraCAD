@@ -621,6 +621,10 @@ struct Uniforms {
     /// Bildgröße in physischen Pixeln (x, y; z, w ungenutzt) für das Strichmuster der verdeckten
     /// Kanten ([`ViewportCallback::viewport_px`]).
     viewport_px: [f32; 4],
+    /// Kantenfarbe der Szene und ihr Ersatz in diesem Fenster ([`SceneData::edge_wire`]); in den
+    /// schattierten Stilen gleich.
+    edge_base: [f32; 4],
+    edge_wire: [f32; 4],
 }
 
 /// Ecke der verdeckten Kanten (`vs_hidden_line`): je Strecke beide Ecken hintereinander, jede mit
@@ -1215,6 +1219,9 @@ struct StylePipelines {
     line_always: wgpu::RenderPipeline,
     /// Verdeckte Kanten: gestrichelt, gedämpft, nur hinter den Flächen.
     hidden_line: wgpu::RenderPipeline,
+    /// Setzt die Tiefe des Fensters nach den Kanten zurück (Drahtkörper): Der unsichtbare
+    /// Körper verdeckt dann keine Skizze und keine Ebene.
+    depth_reset: wgpu::RenderPipeline,
 }
 
 /// Pipelines des Querschnitts; billig, sie entstehen im ersten Bild mit Schnitt.
@@ -1475,10 +1482,38 @@ impl LazySource {
             multiview_mask: None,
             cache: cache_ref,
         });
+        let depth_reset = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("planora-depth-reset"),
+            layout: Some(pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("vs_depth_reset"),
+                buffers: &[],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("fs_depth_reset"),
+                targets: &[Some(face_depth_target(self.target_format))],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: no_stencil(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample,
+            multiview_mask: None,
+            cache: cache_ref,
+        });
         StylePipelines {
             face_depth,
             line_always,
             hidden_line,
+            depth_reset,
         }
     }
 }
@@ -1511,6 +1546,8 @@ struct PaneGpu {
     /// Je Bild neu beschriebene Puffer der Überlagerung samt Eckpunktzahl.
     overlay_triangles: OverlayBuffer,
     overlay_lines: OverlayBuffer,
+    /// Umrisslinien gekrümmter Flächen ([`crate::silhouette`]), nur in den Drahtkörper-Stilen.
+    silhouettes: OverlayBuffer,
     /// Uniform-Feld der Analyse-Parameter aller Plätze (Augpunkt und Bezugsrahmen der Streifen
     /// hängen an der Kamera), je Bild beschrieben.
     analysis_params: wgpu::Buffer,
@@ -1544,6 +1581,8 @@ impl PaneGpu {
                 section_on: 0.0,
                 _pad2: [0.0; 3],
                 viewport_px: [1.0, 1.0, 0.0, 0.0],
+                edge_base: [0.0; 4],
+                edge_wire: [0.0; 4],
             }),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::UNIFORM,
         });
@@ -1577,6 +1616,7 @@ impl PaneGpu {
             world_stroke: world_stroke.new_pane(device),
             overlay_triangles: OverlayBuffer::default(),
             overlay_lines: OverlayBuffer::default(),
+            silhouettes: OverlayBuffer::default(),
             analysis_params,
             analysis_bind_group: None,
             analysis_plan: Vec::new(),
@@ -2873,6 +2913,12 @@ impl GpuScene {
             section_on: if cb.section.is_some() { 1.0 } else { 0.0 },
             _pad2: [0.0; 3],
             viewport_px: [cb.viewport_px[0], cb.viewport_px[1], 0.0, 0.0],
+            edge_base: cb.scene.edge_base,
+            edge_wire: if cb.style.faces_colored() {
+                cb.scene.edge_base
+            } else {
+                cb.scene.edge_wire
+            },
         };
         queue.write_buffer(&pane.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
         pane.style = cb.style;
@@ -2906,6 +2952,13 @@ impl GpuScene {
             .upload(device, queue, &cb.overlay.triangles, 3);
         pane.overlay_lines
             .upload(device, queue, &cb.overlay.lines, 2);
+        // Umrisslinien folgen dem Auge, also je Bild und Fenster neu.
+        let silhouettes = if cb.style.faces_colored() {
+            Vec::new()
+        } else {
+            crate::silhouette::silhouette_lines(&cb.scene, cb.eye.into(), cb.scene.edge_base)
+        };
+        pane.silhouettes.upload(device, queue, &silhouettes, 2);
     }
 
     /// Wie oft die Szene hochgeladen wurde (für Tests): einmal je `scene_version`, gleich wie
@@ -3228,6 +3281,15 @@ impl GpuScene {
         }
     }
 
+    /// Raster und Achsen des Fensters.
+    fn paint_grid(&self, pane: &PaneGpu, render_pass: &mut wgpu::RenderPass<'_>) {
+        if let (Some(gvb), true) = (&pane.grid_vertex_buffer, pane.grid_vertex_count > 0) {
+            render_pass.set_pipeline(&self.grid_pipeline);
+            render_pass.set_vertex_buffer(0, gvb.slice(..));
+            render_pass.draw(0..pane.grid_vertex_count, 0..1);
+        }
+    }
+
     /// Zeichnet das Fenster `pane` mit seinen in `prepare` beschriebenen Puffern; ein Fenster
     /// ohne `prepare` zeichnet nichts.
     fn paint(&self, pane: usize, render_pass: &mut wgpu::RenderPass<'_>) {
@@ -3256,7 +3318,17 @@ impl GpuScene {
             .as_ref()
             .filter(|_| analysis_on && self.analysis.is_some());
         let analysed = analysed_for_paint(analysis_bind.is_some(), &pane.analysis_painted);
-        if let (Some(vb), Some(ib)) = (&self.face_vertex_buffer, &self.face_index_buffer) {
+        // Drahtkörper: Raster zuerst (ohne Flächentiefe, also auch hinter den Körpern sichtbar).
+        let wire = !style_kind.faces_colored();
+        if wire {
+            self.paint_grid(pane, render_pass);
+        }
+        // Ganz durchgezogen (`Solid`) braucht auch keine Tiefe der Flächen.
+        if let (Some(vb), Some(ib), true) = (
+            &self.face_vertex_buffer,
+            &self.face_index_buffer,
+            style_kind.hidden_edges() != HiddenEdges::Solid,
+        ) {
             render_pass.set_pipeline(face_pipeline);
             render_pass.set_vertex_buffer(0, vb.slice(..));
             render_pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
@@ -3316,10 +3388,8 @@ impl GpuScene {
             }
         }
         // Raster vor den Kanten, damit es sie nicht überdeckt.
-        if let (Some(gvb), true) = (&pane.grid_vertex_buffer, pane.grid_vertex_count > 0) {
-            render_pass.set_pipeline(&self.grid_pipeline);
-            render_pass.set_vertex_buffer(0, gvb.slice(..));
-            render_pass.draw(0..pane.grid_vertex_count, 0..1);
+        if !wire {
+            self.paint_grid(pane, render_pass);
         }
         // Verdeckte Kanten gestrichelt vor den sichtbaren (`Greater`: nur hinter den Flächen).
         if let (Some(p), Some(hvb), HiddenEdges::Dashed) =
@@ -3339,6 +3409,17 @@ impl GpuScene {
             render_pass.set_pipeline(pipeline);
             render_pass.set_vertex_buffer(0, lvb.slice(..));
             render_pass.draw(0..self.line_vertex_count, 0..1);
+            if wire {
+                pane.silhouettes.draw(render_pass, pipeline);
+            }
+        }
+        // Der Körper ist im Drahtkörper durchsichtig: Seine Tiefe gilt nur für die Kanten.
+        if let (Some(p), true) = (
+            style,
+            wire && style_kind.hidden_edges() != HiddenEdges::Solid,
+        ) {
+            render_pass.set_pipeline(&p.depth_reset);
+            render_pass.draw(0..3, 0..1);
         }
         // Leinwände nach Flächen und Linien; die Skizzen zeichnet egui ohnehin darüber.
         self.canvases.paint(render_pass);
@@ -4202,8 +4283,8 @@ mod tests {
     #[test]
     fn uniforms_match_the_wgsl_layout() {
         // mat4 (64) + vec4 (16) + vec4 (16) + vec4 Auge (16) + f32 (auf 16) + vec4 + f32 (auf 16)
-        // + vec4 Bildgröße.
-        assert_eq!(std::mem::size_of::<super::Uniforms>(), 176);
+        // + vec4 Bildgröße + 2 × vec4 Kantenfarbe.
+        assert_eq!(std::mem::size_of::<super::Uniforms>(), 208);
     }
 
     /// Die Uniform-Struktur ist ein Vielfaches von 16 Byte, und ihre Felder liegen dort, wo WGSL
@@ -4219,6 +4300,8 @@ mod tests {
         assert_eq!(offset_of!(super::Uniforms, section), 128);
         assert_eq!(offset_of!(super::Uniforms, section_on), 144);
         assert_eq!(offset_of!(super::Uniforms, viewport_px), 160);
+        assert_eq!(offset_of!(super::Uniforms, edge_base), 176);
+        assert_eq!(offset_of!(super::Uniforms, edge_wire), 192);
         let module = naga::front::wgsl::parse_str(&super::viewport_shader_source()).unwrap();
         let (_, ty) = module
             .types
@@ -4243,6 +4326,8 @@ mod tests {
         assert_eq!(at("section"), offset_of!(super::Uniforms, section));
         assert_eq!(at("section_on"), offset_of!(super::Uniforms, section_on));
         assert_eq!(at("viewport_px"), offset_of!(super::Uniforms, viewport_px));
+        assert_eq!(at("edge_base"), offset_of!(super::Uniforms, edge_base));
+        assert_eq!(at("edge_wire"), offset_of!(super::Uniforms, edge_wire));
     }
 
     /// Strichmuster und Dämpfung der verdeckten Kanten stehen im Shader wie in `style.rs`.
