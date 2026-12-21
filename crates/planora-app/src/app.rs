@@ -2450,27 +2450,19 @@ pub fn insert_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         hint(ws, Action::InsertSvg),
         hint(ws, Action::InsertCanvas),
     );
-    if shortcut_button(ui, true, Icon::Import, &tr!("menu-insert-dxf"), dxf_keys).clicked() {
-        commands::run_action(ws, Action::InsertDxf);
-        ui.close();
-    }
-    if shortcut_button(ui, true, Icon::Import, &tr!("menu-insert-svg"), svg_keys).clicked() {
-        commands::run_action(ws, Action::InsertSvg);
-        ui.close();
-    }
-    let lock = ws.active_tab().state.canvas_lock();
-    if shortcut_button(
-        ui,
-        lock.is_none(),
-        Icon::Import,
-        &tr!("menu-insert-canvas"),
-        canvas_keys,
-    )
-    .on_disabled_hover_text(lock.unwrap_or_default())
-    .clicked()
-    {
-        commands::run_action(ws, Action::InsertCanvas);
-        ui.close();
+    for (action, label, keys) in [
+        (Action::InsertDxf, tr!("menu-insert-dxf"), dxf_keys),
+        (Action::InsertSvg, tr!("menu-insert-svg"), svg_keys),
+        (Action::InsertCanvas, tr!("menu-insert-canvas"), canvas_keys),
+    ] {
+        let available = crate::command_catalog::availability(ws, action);
+        if shortcut_button(ui, available.is_ok(), Icon::Import, &label, keys)
+            .on_disabled_hover_text(available.err().unwrap_or_default())
+            .clicked()
+        {
+            commands::run_action_from(ws, action, commands::Origin::Menu);
+            ui.close();
+        }
     }
     // Befehle der Plug-ins an `menu.insert`, gesperrt wie die Plug-in-Befehle überhaupt.
     let locked = crate::plugin_places::lock(ws);
@@ -2627,7 +2619,15 @@ pub fn file_menu(ui: &mut egui::Ui, ws: &mut Workspace) -> MenuRequest {
         ui.close();
     }
     ui.separator();
-    if shortcut_button(ui, !read_only, Icon::Save, &tr!("common-save"), save_keys).clicked() {
+    if shortcut_button(
+        ui,
+        crate::command_catalog::availability(ws, Action::Save).is_ok(),
+        Icon::Save,
+        &tr!("common-save"),
+        save_keys,
+    )
+    .clicked()
+    {
         commands::run_action(ws, Action::Save);
         ui.close();
     }
@@ -2642,31 +2642,39 @@ pub fn file_menu(ui: &mut egui::Ui, ws: &mut Workspace) -> MenuRequest {
         ui.close();
     }
     ui.separator();
-    let any = !ws.active_tab().state.bodies.is_empty();
-    if shortcut_button(ui, any, Icon::Export, &tr!("menu-file-export"), export_keys)
-        .on_disabled_hover_text(tr!("menu-file-export-disabled"))
-        .clicked()
+    let export = crate::command_catalog::availability(ws, Action::Export);
+    if shortcut_button(
+        ui,
+        export.is_ok(),
+        Icon::Export,
+        &tr!("menu-file-export"),
+        export_keys,
+    )
+    .on_disabled_hover_text(export.err().unwrap_or_default())
+    .clicked()
     {
         commands::run_action(ws, Action::Export);
         ui.close();
     }
+    let import = crate::command_catalog::availability(ws, Action::ImportMesh);
     if entry(
         ui,
-        !read_only,
+        import.is_ok(),
         icons::button(Icon::Import, tr!("menu-file-import-mesh")),
     )
-    .on_disabled_hover_text(tr!("menu-old-version-add"))
+    .on_disabled_hover_text(import.err().unwrap_or_default())
     .clicked()
     {
         commands::run_action_from(ws, Action::ImportMesh, commands::Origin::Menu);
         ui.close();
     }
+    let import = crate::command_catalog::availability(ws, Action::ImportStep);
     if entry(
         ui,
-        !read_only,
+        import.is_ok(),
         icons::button(Icon::Import, step_import_dialog::menu_label()),
     )
-    .on_disabled_hover_text(tr!("menu-old-version-add"))
+    .on_disabled_hover_text(import.err().unwrap_or_default())
     .clicked()
     {
         commands::run_action_from(ws, Action::ImportStep, commands::Origin::Menu);
@@ -3090,14 +3098,20 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     );
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::Measure);
     let source = icons::IconSource::Font(icons::Icon::Distance);
-    if icons::source_entry_keys(ui, source, &tr!("menu-inspect-measure"), &keys, !drawing).clicked()
+    if icons::source_entry_keys(
+        ui,
+        source,
+        &tr!("menu-inspect-measure"),
+        &keys,
+        crate::command_catalog::availability(ws, keymap::Action::Measure).is_ok(),
+    )
+    .clicked()
     {
         commands::run_action(ws, keymap::Action::Measure);
         ui.close();
     }
     // Querschnittanalyse (10c): ohne Standardtaste wie in Fusion, zwischen „Messen“ und
     // „Schwerpunkt“. Legt eine Analyse an, ist also in alten Versionen gesperrt.
-    let read_only = ws.active_tab().read_only;
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::SectionAnalysis);
     let source = icons::IconSource::Font(icons::Icon::SectionTool);
     if icons::source_entry_keys(
@@ -3105,7 +3119,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         source,
         &tr!("menu-inspect-section"),
         &keys,
-        !drawing && !read_only,
+        crate::command_catalog::availability(ws, keymap::Action::SectionAnalysis).is_ok(),
     )
     .clicked()
     {
@@ -3122,7 +3136,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         source,
         &tr!("menu-inspect-interference"),
         &keys,
-        !drawing && !read_only,
+        crate::command_catalog::availability(ws, keymap::Action::Interference).is_ok(),
     )
     .clicked()
     {
@@ -3138,7 +3152,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         source,
         &tr!("menu-inspect-zebra"),
         &keys,
-        !drawing && !read_only,
+        crate::command_catalog::availability(ws, keymap::Action::ZebraAnalysis).is_ok(),
     )
     .clicked()
     {
@@ -3154,7 +3168,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         source,
         &tr!("menu-inspect-draft"),
         &keys,
-        !drawing && !read_only,
+        crate::command_catalog::availability(ws, keymap::Action::DraftAnalysis).is_ok(),
     )
     .clicked()
     {
@@ -3170,7 +3184,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         source,
         &tr!("menu-inspect-curvature"),
         &keys,
-        !drawing && !read_only,
+        crate::command_catalog::availability(ws, keymap::Action::CurvatureMap).is_ok(),
     )
     .clicked()
     {
@@ -3186,7 +3200,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         source,
         &tr!("menu-inspect-min-radius"),
         &keys,
-        !drawing && !read_only,
+        crate::command_catalog::availability(ws, keymap::Action::MinimumRadius).is_ok(),
     )
     .clicked()
     {
@@ -3202,7 +3216,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         source,
         &tr!("menu-inspect-isocurves"),
         &keys,
-        !drawing && !read_only,
+        crate::command_catalog::availability(ws, keymap::Action::IsocurveAnalysis).is_ok(),
     )
     .clicked()
     {
@@ -3218,7 +3232,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         source,
         &tr!("menu-inspect-comb"),
         &keys,
-        !drawing && !read_only,
+        crate::command_catalog::availability(ws, keymap::Action::CurvatureCombAnalysis).is_ok(),
     )
     .clicked()
     {
@@ -3234,7 +3248,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         source,
         &tr!("menu-inspect-accessibility"),
         &keys,
-        !drawing && !read_only,
+        crate::command_catalog::availability(ws, keymap::Action::AccessibilityAnalysis).is_ok(),
     )
     .clicked()
     {
@@ -3250,7 +3264,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         source,
         &tr!("menu-inspect-center-of-mass"),
         &keys,
-        !drawing && !read_only,
+        crate::command_catalog::availability(ws, keymap::Action::CenterOfMass).is_ok(),
     )
     .clicked()
     {
@@ -3317,7 +3331,13 @@ pub fn construct_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
 #[doc(hidden)]
 pub fn create_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     for kind in &CreateKind::ALL[..4] {
-        if icons::source_entry(ui, kind.icon(), &kind.label(), true).clicked() {
+        let available = kind
+            .action()
+            .map_or(Ok(()), |a| crate::command_catalog::availability(ws, a));
+        if icons::source_entry(ui, kind.icon(), &kind.label(), available.is_ok())
+            .on_disabled_hover_text(available.err().unwrap_or_default())
+            .clicked()
+        {
             run_create(ws, *kind);
             ui.close();
         }
@@ -3329,8 +3349,10 @@ pub fn create_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     ui.separator();
     // Körper aus Skizzen: die gewählte (sonst die geöffnete, sonst die letzte) Skizze.
     for kind in &CreateKind::ALL[4..] {
-        let blocked = create_blocked(ws, *kind);
         let action = kind.action();
+        let blocked = action
+            .map_or(Ok(()), |a| crate::command_catalog::availability(ws, a))
+            .err();
         let keys = action.map_or_else(String::new, |a| keymap::shortcut_hint(&ws.keymap, a));
         if icons::source_entry_keys(ui, kind.icon(), &kind.label(), &keys, blocked.is_none())
             .on_disabled_hover_text(blocked.unwrap_or_default())

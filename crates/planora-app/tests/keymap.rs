@@ -161,7 +161,9 @@ fn defaults_match_the_spec_table_for_existing_actions() {
     }
     // Ids und Anzeigenamen sind eindeutig und nicht leer.
     let mut ids: Vec<_> = Action::ALL.iter().map(|a| a.id()).collect();
-    let mut labels: Vec<_> = Action::ALL.iter().map(|a| a.label()).collect();
+    // Anzeigenamen sind je Bereich eindeutig (Fusion nennt „Verschieben/Kopieren“ und
+    // „Schneiden“ im Modell und in der Skizze gleich).
+    let mut labels: Vec<_> = Action::ALL.iter().map(|a| (a.area(), a.label())).collect();
     ids.sort_unstable();
     ids.dedup();
     labels.sort_unstable();

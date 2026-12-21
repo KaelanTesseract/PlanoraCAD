@@ -69,7 +69,7 @@ pub fn entry(a: Action) -> Option<CatalogEntry> {
     // „Letzten Befehl wiederholen“ steht an anderer Stelle (Spec §5), nicht in der Suche.
     let searchable = !matches!(a, Action::RepeatLast | Action::SketchRepeatLast);
     Some(CatalogEntry {
-        icon: icon_of(a),
+        icon: icon_of(a)?,
         areas,
         searchable,
     })
@@ -242,24 +242,24 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
 }
 
 /// Symbol zu `a`: wo ein Menü schon eins zeigt, dasselbe; sonst das nächstliegende vorhandene.
-fn icon_of(a: Action) -> IconSource {
+fn icon_of(a: Action) -> Option<IconSource> {
     use Action as A;
-    let font = IconSource::Font;
-    let hand = IconSource::Hand;
+    let font = |i| Some(IconSource::Font(i));
+    let hand = |h| Some(IconSource::Hand(h));
     if let Some(kind) = a.sketch_kind() {
-        return crate::icons::sketch_kind_icon(kind);
+        return Some(crate::icons::sketch_kind_icon(kind));
     }
     if let Some(tool) = a.sketch_tool() {
-        return crate::icons::sketch_tool_icon(tool);
+        return Some(crate::icons::sketch_tool_icon(tool));
     }
     if let Some(cmd) = crate::plane_dialog::PlaneCommand::for_action(a) {
-        return IconSource::Plane(cmd);
+        return Some(IconSource::Plane(cmd));
     }
     if crate::axis_info::AxisCommand::for_action(a).is_some() {
-        return IconSource::Axis;
+        return Some(IconSource::Axis);
     }
     if let Some(cmd) = crate::point_info::PointCommand::for_action(a) {
-        return IconSource::PointMethod(cmd);
+        return Some(IconSource::PointMethod(cmd));
     }
     if a.view_command().is_some() {
         return match a {
@@ -286,18 +286,18 @@ fn icon_of(a: Action) -> IconSource {
         A::Redo => font(Icon::Redo),
         A::ExtrudeSketch => font(Icon::Extrude),
         A::RevolveSketch => font(Icon::Revolve),
-        A::Fillet => IconSource::Feature(FeatureIcon::Blend),
-        A::Chamfer => IconSource::Feature(FeatureIcon::Chamfer),
-        A::CreateBox => crate::icons::body_icon(BodyKind::Box),
-        A::CreateCylinder => crate::icons::body_icon(BodyKind::Cylinder),
-        A::CreateSphere => crate::icons::body_icon(BodyKind::Sphere),
-        A::CreateCone => crate::icons::body_icon(BodyKind::Cone),
+        A::Fillet => Some(IconSource::Feature(FeatureIcon::Blend)),
+        A::Chamfer => Some(IconSource::Feature(FeatureIcon::Chamfer)),
+        A::CreateBox => Some(crate::icons::body_icon(BodyKind::Box)),
+        A::CreateCylinder => Some(crate::icons::body_icon(BodyKind::Cylinder)),
+        A::CreateSphere => Some(crate::icons::body_icon(BodyKind::Sphere)),
+        A::CreateCone => Some(crate::icons::body_icon(BodyKind::Cone)),
         A::BooleanUnion => font(Icon::Union),
         A::BooleanSubtract => font(Icon::Subtract),
         A::BooleanIntersect => font(Icon::Intersect),
         A::Parameters => font(Icon::Parameters),
         A::ImportMesh | A::ImportStep | A::InsertDxf | A::InsertSvg => font(Icon::Import),
-        A::InsertCanvas | A::CanvasCalibrate => IconSource::Feature(FeatureIcon::Canvas),
+        A::InsertCanvas | A::CanvasCalibrate => Some(IconSource::Feature(FeatureIcon::Canvas)),
         A::CreateSketch | A::SketchRedefinePlane => font(Icon::SketchOnPlane),
         A::MoveCopy => hand(HandIcon::MoveCopy),
         A::PressPull => font(Icon::Extrude),
@@ -343,7 +343,15 @@ fn icon_of(a: Action) -> IconSource {
         | A::SketchHidePicked
         | A::SketchShowDimensionFinished => font(Icon::Display),
         A::SketchEditPicked | A::SketchSaveAsDxf => font(Icon::SketchOnPlane),
-        A::PluginReload => font(Icon::Settings),
+        A::SketchLookAt => hand(HandIcon::LookAt),
+        A::PluginReload | A::SketchCompute => font(Icon::Settings),
+        A::ManageLostProjections => font(Icon::Warning),
+        A::SketchTangentHandle | A::SketchCurvatureHandle | A::SketchSplineDegree => {
+            hand(HandIcon::SketchSplineControl)
+        }
+        A::SketchToggleGrid | A::SketchToggleSnap => font(Icon::Display),
+        A::SketchSlice => font(Icon::SectionTool),
+        A::SketchCopy | A::SketchCut | A::SketchPaste => font(Icon::File),
         A::SelectWindow
         | A::SelectFreehand
         | A::SelectPaint
@@ -363,6 +371,7 @@ fn icon_of(a: Action) -> IconSource {
         A::CommandBox | A::SketchCommandBox | A::MarkingOk | A::MarkingCancel => {
             font(Icon::Settings)
         }
-        _ => font(Icon::ToolSelect),
+        // Keine stille Vorgabe: eine neue Aktion ohne Symbol fällt im Test `every_catalog_entry_has_an_icon` auf.
+        _ => None,
     }
 }

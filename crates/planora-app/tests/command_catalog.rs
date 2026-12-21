@@ -194,3 +194,28 @@ fn searchable_lists_model_and_sketch_commands() {
     assert!(sketch.contains(&Action::SketchLine));
     assert!(!sketch.contains(&Action::ExtrudeSketch));
 }
+
+#[test]
+fn every_catalog_entry_has_an_icon() {
+    // `entry` liefert nur mit eigener Symbol-Zuordnung etwas: eine neue Aktion ohne Zuordnung
+    // steht hier, statt still ein falsches Symbol zu bekommen.
+    let missing: Vec<_> = Action::ALL
+        .iter()
+        .filter(|a| !NOT_IN_CATALOG.iter().any(|(x, _)| x == *a) && entry(**a).is_none())
+        .collect();
+    assert!(missing.is_empty(), "ohne Symbol: {missing:?}");
+}
+
+#[test]
+fn move_copy_and_intersect_keep_the_fusion_names() {
+    use planora_i18n::{english, german, with_lang};
+    with_lang(&german(), || {
+        assert_eq!(Action::MoveCopy.label(), "Verschieben/Kopieren");
+        assert_eq!(Action::SketchMoveCopy.label(), "Verschieben/Kopieren");
+        assert_eq!(Action::BooleanIntersect.label(), "Schneiden");
+    });
+    with_lang(&english(), || {
+        assert_eq!(Action::MoveCopy.label(), "Move/Copy");
+        assert_eq!(Action::BooleanIntersect.label(), "Intersect");
+    });
+}
