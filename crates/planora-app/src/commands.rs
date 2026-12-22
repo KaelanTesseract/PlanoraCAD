@@ -350,7 +350,6 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         | Action::SelectBySize
         | Action::SelectInvert
         | Action::SelectSeedBoundary
-        | Action::ToggleSelectable
         | Action::FindInBrowser
         | Action::FindInWindow
         | Action::FindInTimeline
@@ -457,6 +456,16 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         }
         Action::Unisolate => ws.active_tab_mut().state.unisolate(),
         Action::ShowAll => ws.active_tab_mut().state.show_all(),
+        // Spec §8: sperrt die Auswahl für die Ansicht oder gibt sie frei; ein Schritt.
+        Action::ToggleSelectable => {
+            let state = &mut ws.active_tab_mut().state;
+            let (bodies, features) = state.selectable_targets();
+            if state.targets_selectable(&bodies, &features).is_none() {
+                hint(state, &need_selection());
+            } else {
+                state.toggle_selectable_items(&bodies, &features);
+            }
+        }
         Action::DeleteSelection => delete_selection(&mut ws.active_tab_mut().state),
         Action::RepeatLast => {
             if let Some(last) = ws.last_command.last() {

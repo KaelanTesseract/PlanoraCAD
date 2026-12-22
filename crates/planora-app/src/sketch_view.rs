@@ -3911,7 +3911,8 @@ pub fn finished_sketch_hit(
     // Die Kameramatrix einmal je Zeigerstellung statt je Punkt (Task 12b).
     let to_screen = map.screen3_fn();
     for (id, sk) in finished_sketches(state) {
-        if state.is_feature_hidden(id) {
+        // Gesperrte Skizzen („Nicht auswählbar“, Spec §8) zählen nicht.
+        if state.is_feature_hidden(id) || state.is_feature_locked(id) {
             continue;
         }
         // Mengen und Linienzüge aus dem Zwischenspeicher (Task 12b): je Zeigerstellung bleibt
@@ -3993,6 +3994,7 @@ pub fn sketch_curve_under(state: &AppState, map: &Mapper, p: Pos2) -> Option<(Fe
     for f in state.document.features() {
         if !planora_feature::sketch_source_allowed(&state.document, open, f.id)
             || state.is_feature_hidden(f.id)
+            || state.is_feature_locked(f.id)
         {
             continue;
         }

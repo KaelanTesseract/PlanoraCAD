@@ -472,6 +472,8 @@ mod section_view;
 mod select_filter;
 #[path = "select_gestures.rs"]
 mod select_gestures;
+#[path = "selectable.rs"]
+mod selectable;
 #[path = "selection_model.rs"]
 mod selection_model;
 #[path = "selection_sets_ui.rs"]

@@ -105,7 +105,6 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
         | Action::SelectBySize
         | Action::SelectInvert
         | Action::SelectSeedBoundary
-        | Action::ToggleSelectable
         | Action::FindInBrowser
         | Action::FindInWindow
         | Action::FindInTimeline
@@ -117,6 +116,9 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
         }
         Action::Unisolate => {
             crate::isolate::unisolate_block(state, read_only, in_drawing).map_or(Ok(()), Err)
+        }
+        Action::ToggleSelectable => {
+            crate::selectable::selectable_block(state, read_only, in_drawing).map_or(Ok(()), Err)
         }
         Action::ShowAll => {
             if read_only {

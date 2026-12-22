@@ -4245,11 +4245,13 @@ impl AppState {
             (f, p) => f.or(p),
         };
 
+        // Gesperrte Körper („Nicht auswählbar“, Spec §8) zählen wie ausgeblendete: Der Klick geht
+        // auf das Nächste dahinter (auch `nearest_face_hit` übergeht sie).
         let shown = || {
             self.bodies
                 .iter()
                 .enumerate()
-                .filter(|(j, _)| !self.is_body_hidden(*j))
+                .filter(|(j, _)| self.is_body_pickable(*j))
         };
         // Konstruktionspunkt (TP 7 E2): wie ein Eckpunkt nach Pixelabstand, noch vor den Ecken
         // und Kanten (ein Punkt auf einer Körperecke oder -kante bleibt wählbar, Handtest
@@ -4340,7 +4342,8 @@ impl AppState {
     }
 
     /// Die vorderste gezeichnete Konstruktionsebene unter dem Zeiger und die Strahllänge bis zu
-    /// ihr (gleiches Maß wie [`planora_render::FaceHit::distance`]).
+    /// ihr (gleiches Maß wie [`planora_render::FaceHit::distance`]). Gesperrte Ebenen zählen
+    /// nicht (Spec §8).
     pub(crate) fn nearest_plane_hit(
         &self,
         cam: &OrbitCamera,
@@ -4358,6 +4361,7 @@ impl AppState {
         };
         self.plane_rects()
             .into_iter()
+            .filter(|(id, _)| !self.is_feature_locked(*id))
             .filter_map(|(id, rect)| pick_plane(&ray, &rect).map(|t| (id, t)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
@@ -4381,6 +4385,7 @@ impl AppState {
         };
         self.axis_segments()
             .into_iter()
+            .filter(|(id, ..)| !self.is_feature_locked(*id))
             .filter_map(|(id, a, b, _)| {
                 // Tiefe der Achse unter dem Zeiger bestimmen, dort das Weltmaß der Pixel nehmen.
                 let t0 = pick_axis(&ray, a, b, 1e30)?;
@@ -4537,6 +4542,7 @@ impl AppState {
         let (origin, dir) = (origin.as_dvec3(), dir.as_dvec3());
         self.point_markers()
             .into_iter()
+            .filter(|(id, ..)| !self.is_feature_locked(*id))
             .filter_map(|(id, p, _)| {
                 let s = cam.project(p.as_vec3(), viewport)?;
                 let d = (s - cursor).length();
@@ -4868,7 +4874,25 @@ impl AppState {
         Some((body, hit.face, at))
     }
 
-    /// Die vorderste sichtbare Fläche unter dem Zeiger (Index des Körpers und Treffer).
+    /// Die vorderste sichtbare Fläche unter dem Zeiger (Index des Körpers und Treffer), auch auf
+    /// gesperrten Körpern: für den Drehpunkt der Navigation, der dem Bild folgt.
+    pub(crate) fn nearest_shown_face_hit(
+        &self,
+        cam: &OrbitCamera,
+        cursor: Vec2,
+        viewport: Vec2,
+    ) -> Option<(usize, planora_render::FaceHit)> {
+        let ndc = Vec2::new(
+            2.0 * cursor.x / viewport.x - 1.0,
+            1.0 - 2.0 * cursor.y / viewport.y,
+        );
+        let (origin, dir) = cam.ray(ndc);
+        let shown = (0..self.bodies.len()).filter(|j| !self.is_body_hidden(*j));
+        self.nearest_face_in(origin, dir, self.active_cuts_for(cam), shown)
+    }
+
+    /// Die vorderste wählbare Fläche unter dem Zeiger (Index des Körpers und Treffer): Gesperrte
+    /// Körper („Nicht auswählbar“, Spec §8) sind für jede Wahl durchsichtig.
     pub(crate) fn nearest_face_hit(
         &self,
         cam: &OrbitCamera,
@@ -4885,8 +4909,9 @@ impl AppState {
 
     /// Strahllänge bis zum ersten Körpertreffer des Strahls `origin` + t · `dir` (derselbe Treffer
     /// wie beim Anklicken von Flächen, auch bei Slice und Querschnitt: Was `cuts` wegschneidet,
-    /// zählt nicht; ausgeblendete Körper fehlen). `None`, wenn der Strahl keinen Körper trifft.
-    /// Damit prüfen fertige Skizzen, ob eine Stelle verdeckt ist: Der Treffer liegt dann vor ihr.
+    /// zählt nicht; ausgeblendete und gesperrte Körper fehlen). `None`, wenn der Strahl keinen
+    /// Körper trifft. Damit prüfen fertige Skizzen und Messen beim Wählen, ob eine Stelle
+    /// verdeckt ist: Der Treffer liegt dann vor ihr.
     pub fn body_hit_distance(
         &self,
         origin: DVec3,
@@ -4911,14 +4936,15 @@ impl AppState {
             .map(|(_, h)| f64::from(h.distance))
     }
 
-    /// Die vorderste Fläche, die der Strahl trifft, mit dem Index ihres Körpers.
+    /// Die vorderste Fläche, die der Strahl trifft, mit dem Index ihres Körpers; ausgeblendete
+    /// und gesperrte Körper zählen nicht (Wahl, Spec §8).
     fn nearest_face_along(
         &self,
         origin: Vec3,
         dir: Vec3,
         cuts: planora_render::Cuts,
     ) -> Option<(usize, planora_render::FaceHit)> {
-        let shown = (0..self.bodies.len()).filter(|j| !self.is_body_hidden(*j));
+        let shown = (0..self.bodies.len()).filter(|j| self.is_body_pickable(*j));
         self.nearest_face_in(origin, dir, cuts, shown)
     }
 

@@ -233,8 +233,9 @@ impl AppState {
             }
             _ => {}
         }
+        // Der Drehpunkt folgt dem Bild: Auch gesperrte Körper (Spec §8) tragen ihn.
         let face = self
-            .nearest_face_hit(cam, cursor, viewport)
+            .nearest_shown_face_hit(cam, cursor, viewport)
             .map(|(_, h)| f64::from(h.distance));
         let plane = self
             .nearest_plane_hit(cam, cursor, viewport)

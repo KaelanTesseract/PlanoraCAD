@@ -90,7 +90,6 @@ fn later_actions_are_grey_and_do_nothing() {
         Action::SelectBySize,
         Action::SelectInvert,
         Action::SelectSeedBoundary,
-        Action::ToggleSelectable,
         Action::FindInWindow,
         Action::CommandBox,
         Action::SketchCommandBox,

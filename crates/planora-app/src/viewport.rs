@@ -872,7 +872,8 @@ pub fn model_profile_under(
     let (origin, dir) = (origin.as_dvec3(), dir.as_dvec3());
     let mut best: Option<(f64, crate::state::ProfileHover)> = None;
     for (id, _) in state.sketch_features() {
-        if open == Some(id) || state.is_feature_hidden(id) {
+        // Gesperrte Skizzen („Nicht auswählbar“, Spec §8) bieten keine Profile an.
+        if open == Some(id) || state.is_feature_hidden(id) || state.is_feature_locked(id) {
             continue;
         }
         let Some(sk) = state.document.sketch_of(id) else {

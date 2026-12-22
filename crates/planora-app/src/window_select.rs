@@ -413,7 +413,13 @@ impl<'a> Ctx<'a> {
             return None;
         }
         let planes = if filter.construction && !filter.through {
-            state.plane_rects().into_iter().map(|(_, r)| r).collect()
+            // Gesperrte Ebenen (Spec §8) verdecken bei der Wahl nichts.
+            state
+                .plane_rects()
+                .into_iter()
+                .filter(|(id, _)| !state.is_feature_locked(*id))
+                .map(|(_, r)| r)
+                .collect()
         } else {
             Vec::new()
         };
@@ -429,8 +435,10 @@ impl<'a> Ctx<'a> {
             crossing: region.crossing(),
             through: filter.through,
             cuts: state.active_cuts(),
+            // Gesperrte Körper (Spec §8) sind für die Wahl durchsichtig: weder Treffer noch
+            // Verdecker.
             shown: (0..state.bodies.len())
-                .filter(|j| !state.is_body_hidden(*j))
+                .filter(|j| state.is_body_pickable(*j))
                 .map(|j| (j, screen_box(&view_proj, viewport, state.bodies[j].bounds)))
                 .collect(),
             planes,
@@ -1000,7 +1008,7 @@ fn pass_vertices(ctx: &Ctx, body: usize, mesh: &Mesh, out: &mut Vec<Pick>) {
 fn pass_sketches(ctx: &Ctx, filter: &SelectFilter, out: &mut Vec<Pick>) {
     let state = ctx.state;
     for (id, sk) in crate::sketch_view::finished_sketches(state) {
-        if state.is_feature_hidden(id) {
+        if state.is_feature_hidden(id) || state.is_feature_locked(id) {
             continue;
         }
         let cached = crate::sketch_view::finished_data(state, id, sk);
@@ -1044,11 +1052,17 @@ fn pass_sketches(ctx: &Ctx, filter: &SelectFilter, out: &mut Vec<Pick>) {
 fn pass_construction(ctx: &Ctx, out: &mut Vec<Pick>) {
     let state = ctx.state;
     for (id, rect) in state.plane_rects() {
+        if state.is_feature_locked(id) {
+            continue;
+        }
         if ctx.quad_hit(rect.corners()) {
             out.push(Pick::Plane(id));
         }
     }
     for (id, a, b, _) in state.axis_segments() {
+        if state.is_feature_locked(id) {
+            continue;
+        }
         // Die Strecke in Stücken, damit die Prüfpunkte über die ganze Länge verteilt liegen.
         let n = MAX_PROBES_PER_ITEM;
         let world: Vec<DVec3> = (0..=n).map(|k| a.lerp(b, k as f64 / n as f64)).collect();
@@ -1059,6 +1073,9 @@ fn pass_construction(ctx: &Ctx, out: &mut Vec<Pick>) {
     // Konstruktionspunkte: ein Punkt im Bereich (wie ein Skizzenpunkt), verdeckt nur ohne
     // „Durch alles wählen“.
     for (id, p, _) in state.point_markers() {
+        if state.is_feature_locked(id) {
+            continue;
+        }
         if ctx.screen(p).is_some_and(|s| ctx.shape.contains(s))
             && (ctx.through || ctx.visible(p, false))
         {

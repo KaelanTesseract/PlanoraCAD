@@ -180,7 +180,11 @@ impl AppState {
 
     /// Wie `apply_visibility`, mit dem Namen des Rückgängig-Schritts; der Name gilt nur, wenn
     /// sich wirklich etwas ändert.
-    fn apply_visibility_named(&mut self, v: planora_feature::Visibility, name: fn() -> String) {
+    pub(crate) fn apply_visibility_named(
+        &mut self,
+        v: planora_feature::Visibility,
+        name: fn() -> String,
+    ) {
         if v != *self.document.visibility() {
             self.undo_label_hint = Some(name);
             self.apply_visibility(v);
