@@ -411,7 +411,8 @@ impl ConstructDialog {
         let editing = self.editing();
         let locked = self.type_locked();
         let method = self.method();
-        let id = egui::Id::unique(("construct_dialog", editing));
+        // Eine Kennung für Anlegen und Bearbeiten: Das Fenster öffnet dort, wo es zuletzt stand.
+        let id = egui::Id::unique("construct_dialog");
         Dialog::new(self.title(), DialogSize::Normal)
             .dock_key("construct")
             .id(id)

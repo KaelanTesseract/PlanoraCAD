@@ -1,9 +1,9 @@
 //! Navigationsleiste (TP 8 E2, Spec §5.3): unten mittig im freien Rechteck der Ansicht, wie in
 //! Fusion. Reihenfolge: Orbit ▸ (frei, eingeschränkt), Blick auf, Schwenken, Zoom ▸ (Zoom,
-//! Fenster-Zoom), Einpassen, Anzeigeeinstellungen ▸ (Darstellungsstil ▸, Kamera ▸). Jeder Knopf
-//! und jeder Eintrag führt denselben Ansichtsbefehl aus wie seine Aktion
-//! ([`Action::view_command`]). Zuletzt Ansichtsfenster ▸ (Einzelansicht, Mehrere Ansichten,
-//! Ansichten synchronisieren, Ansichten zurücksetzen; Task 21).
+//! Fenster-Zoom), Einpassen, Anzeigeeinstellungen ▸ (Darstellungsstil ▸, Kamera ▸,
+//! Objektsichtbarkeit ▸ aus TP 7 E3). Jeder Knopf und jeder Eintrag führt denselben Ansichtsbefehl
+//! aus wie seine Aktion ([`Action::view_command`]). Zuletzt Ansichtsfenster ▸ (Einzelansicht,
+//! Mehrere Ansichten, Ansichten synchronisieren, Ansichten zurücksetzen; Task 21).
 //!
 //! Die Leiste schwebt über der Ansicht, ohne das freie Rechteck zu verschieben; Klicks auf ihr
 //! erreichen die Ansicht nicht (eigenes Feld mit Zeigerschutz wie die übrigen Felder).
@@ -11,6 +11,7 @@
 use crate::icons::{self, HandIcon, Icon, IconSource};
 use crate::keymap::{self, Action, Keymap};
 use crate::nav_tool::{NavTool, OrbitKind};
+use crate::object_visibility::{ObjectKind, ObjectVisibility};
 use crate::state::AppState;
 use crate::{commands, theme};
 use egui::{Rect, Sense, pos2, vec2};
@@ -158,6 +159,33 @@ pub(crate) fn choice_entry(
         button = button.shortcut_text(egui::RichText::new(keys).font(theme::kbd_font()));
     }
     theme::entry(ui, true, button)
+}
+
+/// Die Liste der „Objektsichtbarkeit“ in Fusions Reihenfolge: „Alle Arbeitselemente“ (an, wenn
+/// alle an sind), Trenner, dann die Einträge mit Haken. Gibt die Aktion des gewählten zurück.
+pub fn object_visibility_entries(
+    ui: &mut egui::Ui,
+    km: &Keymap,
+    current: ObjectVisibility,
+) -> Option<Action> {
+    let mut chosen = None;
+    let all = Action::ObjectVisibilityAll;
+    let keys = keymap::shortcut_hint(km, all);
+    // Ein- und Ausschalter wie in Fusion mit Kästchen und Haken, nicht als Auswahl einer Liste.
+    if crate::app::check_entry(ui, current.all_on(), &tr!("object-visibility-all"), keys) {
+        chosen = Some(all);
+        ui.close();
+    }
+    ui.separator();
+    for kind in ObjectKind::ALL {
+        let action = kind.action();
+        let keys = keymap::shortcut_hint(km, action);
+        if crate::app::check_entry(ui, current.get(kind), &kind.label(), keys) {
+            chosen = Some(action);
+            ui.close();
+        }
+    }
+    chosen
 }
 
 /// Die Liste der Darstellungsstile mit dem aktuellen des aktiven Fensters. Gibt den gewählten
@@ -354,6 +382,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, free: Rect) {
     let tool = state.nav_tool;
     let style = state.panes().active().style;
     let mode = state.panes().active().mode;
+    let objects = state.object_visibility;
     let mut rects: Vec<(NavButton, Rect)> = Vec::new();
     let mut chosen: Option<Action> = None;
 
@@ -510,7 +539,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, free: Rect) {
             }
             rects.push((NavButton::Fit, r));
 
-            // Anzeigeeinstellungen ▸ Darstellungsstil ▸ / Kamera ▸
+            // Anzeigeeinstellungen ▸ Darstellungsstil ▸ / Kamera ▸ / Objektsichtbarkeit ▸
             let r = next(BUTTON + ARROW_W);
             let display = icon_button(
                 ui,
@@ -531,6 +560,13 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState, free: Rect) {
                 icons::submenu(ui, tr!("menu-view-camera"), |ui| {
                     theme::menu_style(ui.style_mut());
                     if let Some(a) = camera_entries(ui, &km, mode) {
+                        chosen = Some(a);
+                    }
+                });
+                // Dritter Eintrag wie in Fusion (TP 7 E3).
+                icons::submenu(ui, tr!("menu-view-object-visibility"), |ui| {
+                    theme::menu_style(ui.style_mut());
+                    if let Some(a) = object_visibility_entries(ui, &km, objects) {
                         chosen = Some(a);
                     }
                 });

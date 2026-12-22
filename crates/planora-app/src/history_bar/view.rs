@@ -1078,7 +1078,7 @@ fn step_button(
     response.on_hover_ui(|ui| {
         ui.strong(&v.name);
         if let Some(f) = state.document.feature(v.id) {
-            for (label, value) in hover_rows(state, &f.kind) {
+            for (label, value) in hover_rows(state, f) {
                 ui.label(format!("{label}: {value}"));
             }
         }
@@ -1323,10 +1323,10 @@ pub fn group_create_blocked(state: &AppState, id: FeatureId) -> Option<String> {
 }
 
 /// Die wichtigsten Maße eines Schritts für den Hinweis: höchstens [`HOVER_ROWS`] Zeilen aus
-/// [`properties::parameter_rows`], Maße (Längen, Grad) zuerst; ohne Maße die ersten Zeilen.
+/// [`properties::feature_rows`], Maße (Längen, Grad) zuerst; ohne Maße die ersten Zeilen.
 #[doc(hidden)]
-pub fn hover_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, String)> {
-    let (mut rows, rest): (Vec<_>, Vec<_>) = properties::parameter_rows(state, kind)
+pub fn hover_rows(state: &AppState, f: &planora_feature::Feature) -> Vec<(String, String)> {
+    let (mut rows, rest): (Vec<_>, Vec<_>) = properties::feature_rows(state, f)
         .into_iter()
         .partition(|(_, value)| is_measure(value));
     rows.extend(rest);

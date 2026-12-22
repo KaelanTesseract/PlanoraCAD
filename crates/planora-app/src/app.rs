@@ -2568,7 +2568,7 @@ fn select_filter_entries(ui: &mut egui::Ui, ws: &mut Workspace) {
 }
 
 /// Menüeintrag mit Häkchen und rechts der Taste `keys` (leer: keine); `true`, wenn angeklickt.
-fn check_entry(ui: &mut egui::Ui, checked: bool, label: &str, keys: String) -> bool {
+pub(crate) fn check_entry(ui: &mut egui::Ui, checked: bool, label: &str, keys: String) -> bool {
     ui.horizontal(|ui| {
         let mut on = checked;
         let clicked = ui.checkbox(&mut on, label).clicked();
@@ -3015,7 +3015,7 @@ pub fn open_blend(ws: &mut Workspace, chamfer: bool) {
     if tab.state.try_close_sketch().is_ok() {
         // Nur ein Fenster wählt in der Ansicht: ein offenes Ebenen-Fenster schließt, ebenso
         // der Wahlmodus „Skizzenebene neu festlegen“.
-        tab.construct_dialog = None;
+        tab.close_construct_dialog();
         tab.dxf_dialog = None;
         tab.svg_dialog = None;
         tab.canvas_dialog = None;
@@ -3037,22 +3037,40 @@ pub fn open_blend(ws: &mut Workspace, chamfer: bool) {
 /// wählen, schließen, ein schon offenes Fenster „Konstruktionsgeometrie“ ebenso (ohne Rest).
 pub fn open_construct(ws: &mut Workspace, method: ConstructMethod) {
     let tab = ws.active_tab_mut();
-    if tab.state.try_close_sketch().is_ok() {
-        tab.feature_dialog = None;
-        tab.close_blend_dialog();
-        tab.state.cancel_pending_pick();
-        if tab.dxf_dialog.take().is_some() {
-            DxfDialog::finish(&mut tab.state);
-        }
-        if tab.svg_dialog.take().is_some() {
-            SvgDialog::finish(&mut tab.state);
-        }
-        if tab.canvas_dialog.take().is_some() {
-            CanvasDialog::finish(&mut tab.state);
-        }
-        tab.close_construct_dialog();
+    if make_room_for_construct(tab) {
         tab.construct_dialog = Some(ConstructDialog::new(method));
     }
+}
+
+/// Öffnet das Fenster „Benutzerkoordinatensystem (BKS)“ zum Anlegen (TP 7 E3), wie
+/// [`open_construct`].
+pub fn open_ucs(ws: &mut Workspace) {
+    let tab = ws.active_tab_mut();
+    if make_room_for_construct(tab) {
+        tab.ucs_dialog = Some(crate::ucs_dialog::UcsDialog::new());
+    }
+}
+
+/// Beendet eine offene Skizze und schließt die Fenster, die in der Ansicht wählen; `false`, wenn
+/// sich die Skizze nicht beenden lässt (dann bleibt alles, wie es ist).
+fn make_room_for_construct(tab: &mut crate::workspace::DocTab) -> bool {
+    if tab.state.try_close_sketch().is_err() {
+        return false;
+    }
+    tab.feature_dialog = None;
+    tab.close_blend_dialog();
+    tab.state.cancel_pending_pick();
+    if tab.dxf_dialog.take().is_some() {
+        DxfDialog::finish(&mut tab.state);
+    }
+    if tab.svg_dialog.take().is_some() {
+        SvgDialog::finish(&mut tab.state);
+    }
+    if tab.canvas_dialog.take().is_some() {
+        CanvasDialog::finish(&mut tab.state);
+    }
+    tab.close_construct_dialog();
+    true
 }
 
 /// Öffnet das Fenster „Messen“ (Menü „Prüfen“, Taste I). Eine offene Skizze bleibt offen
@@ -3265,10 +3283,25 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     }
 }
 
-/// Menü „Konstruieren“ (Skizzen 6): die fünf Konstruktionsebenen wie in Fusion, mit ihren
-/// Tasten aus der Belegung.
+/// Menü „Konstruieren“ (Skizzen 6): wie in Fusion zuerst das Benutzerkoordinatensystem (TP 7 E3,
+/// Abgleich E3.1), dann die Konstruktionsebenen, -achsen und -punkte, mit ihren Tasten aus der
+/// Belegung.
 #[doc(hidden)]
 pub fn construct_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
+    let keys = keymap::shortcut_hint(&ws.keymap, Action::Ucs);
+    if icons::source_entry_keys(
+        ui,
+        icons::IconSource::Ucs,
+        &Action::Ucs.label(),
+        &keys,
+        true,
+    )
+    .clicked()
+    {
+        commands::run_action(ws, Action::Ucs);
+        ui.close();
+    }
+    ui.separator();
     for cmd in PlaneCommand::ALL {
         let keys = keymap::shortcut_hint(&ws.keymap, cmd.action());
         if icons::source_entry_keys(ui, icons::IconSource::Plane(cmd), &cmd.label(), &keys, true)
@@ -4164,7 +4197,7 @@ impl eframe::App for PlanoraApp {
         if tab.state.sketch_session.is_some() {
             tab.feature_dialog = None;
             tab.blend_dialog = None;
-            tab.construct_dialog = None;
+            tab.close_construct_dialog();
             // Beim Schreiben einer STEP-Datei oder Zeichnung bleibt das Fenster, damit nichts ohne
             // Meldung endet.
             if tab
@@ -4228,9 +4261,18 @@ impl eframe::App for PlanoraApp {
         {
             tab.construct_dialog = Some(dialog);
         }
+        if let Some(mut dialog) = tab.ucs_dialog.take()
+            && dialog.show(&ctx, &mut tab.state)
+        {
+            tab.ucs_dialog = Some(dialog);
+        }
         // Ohne Fenster (auch wenn ein anderer Befehl es ohne `finish` schloss) zeigt die
-        // Ansicht das bearbeitete Feature wieder.
-        if tab.construct_dialog.is_none() {
+        // Ansicht das bearbeitete Feature wieder und keine Fangpunkte mehr.
+        if tab.ucs_dialog.is_none() {
+            tab.state.snap_pick = None;
+            tab.state.ucs_grip = None;
+        }
+        if tab.construct_dialog.is_none() && tab.ucs_dialog.is_none() {
             tab.state.construct_editing = None;
         }
         // „Querschnittanalyse“ (10c): nach der Ansicht, die Esc für den Griff nimmt (wie die
@@ -4245,6 +4287,7 @@ impl eframe::App for PlanoraApp {
         // Die Fenster „DXF einfügen“ und „SVG einfügen“ nutzen denselben Wahlmodus (sie zeichnen
         // erst danach).
         if tab.construct_dialog.is_none()
+            && tab.ucs_dialog.is_none()
             && tab.dxf_dialog.is_none()
             && tab.svg_dialog.is_none()
             && tab.canvas_dialog.is_none()

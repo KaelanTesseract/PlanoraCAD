@@ -204,30 +204,8 @@ impl MethodFields {
         unit: ParamUnit,
         label: &str,
     ) -> Result<(f64, Option<(FieldKey, String)>), Msg> {
-        let (v, formula) = resolve_kept(
-            &self.text,
-            unit,
-            &state.document.param_scope(),
-            self.value,
-            self.formula.as_deref(),
-        )
-        .map_err(|e| crate::msg!("field-error", label = label, error = e))?;
-        if v.abs() > MAX_COORD_MM {
-            return Err(if unit == ParamUnit::Angle {
-                crate::msg!(
-                    "edit-too-big-angle",
-                    label = label,
-                    max = MsgArg::Plain(MAX_COORD_MM)
-                )
-            } else {
-                crate::msg!(
-                    "edit-too-big",
-                    label = label,
-                    max = MsgArg::LenAs(MAX_COORD_MM, format!("{MAX_COORD_MM:e}")),
-                    unit = MsgArg::Unit
-                )
-            });
-        }
+        let stored = (self.value, self.formula.as_deref());
+        let (v, formula) = number_value(state, &self.text, stored, unit, label)?;
         Ok((v, key.zip(formula)))
     }
 
@@ -241,4 +219,36 @@ impl MethodFields {
             _ => Some(PathExtent::Proportional),
         }
     }
+}
+
+/// Wert und Formel eines Zahlenfelds mit dem Text `text` in `unit` (Bezeichnung `label` für
+/// Meldungen); steht noch der gespeicherte Text aus `stored` (Wert, Formel) da, gelten Wert und
+/// Formel unverändert. Zu große Werte ergeben eine Meldung (Winkel in Grad, sonst Längen).
+pub(crate) fn number_value(
+    state: &AppState,
+    text: &str,
+    stored: (f64, Option<&str>),
+    unit: ParamUnit,
+    label: &str,
+) -> Result<(f64, Option<String>), Msg> {
+    let scope = state.document.param_scope();
+    let (v, formula) = resolve_kept(text, unit, &scope, stored.0, stored.1)
+        .map_err(|e| crate::msg!("field-error", label = label, error = e))?;
+    if v.abs() > MAX_COORD_MM {
+        return Err(if unit == ParamUnit::Angle {
+            crate::msg!(
+                "edit-too-big-angle",
+                label = label,
+                max = MsgArg::Plain(MAX_COORD_MM)
+            )
+        } else {
+            crate::msg!(
+                "edit-too-big",
+                label = label,
+                max = MsgArg::LenAs(MAX_COORD_MM, format!("{MAX_COORD_MM:e}")),
+                unit = MsgArg::Unit
+            )
+        });
+    }
+    Ok((v, formula))
 }

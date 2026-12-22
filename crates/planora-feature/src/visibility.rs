@@ -3,6 +3,7 @@
 //! der einzelnen Zeilen stehen. Ändert nur die Ansicht, nicht das Modell.
 
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind, StandardPlane};
+use crate::ucs::UcsPart;
 use planora_drawing::BodyKey;
 use std::collections::BTreeSet;
 
@@ -18,7 +19,8 @@ pub struct HiddenFolders {
 }
 
 /// Was im Browser ausgeblendet ist. Der Grundzustand zeigt alle Körper, Skizzen und
-/// Konstruktionsebenen und keine Grundebene (wie Fusion); nur Abweichungen stehen in der Datei.
+/// Konstruktionsebenen, aber keine Grundebene und kein Kind eines Benutzerkoordinatensystems (wie
+/// Fusion); nur Abweichungen stehen in der Datei.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Visibility {
     /// Selbst ausgeblendete Körper.
@@ -27,6 +29,8 @@ pub struct Visibility {
     pub features: BTreeSet<FeatureId>,
     /// Eingeblendete Grundebenen (XY, XZ, YZ).
     pub origin_planes: [bool; 3],
+    /// Eingeblendete Kinder (O, X, Y, Z, XY, XZ, YZ) der Benutzerkoordinatensysteme.
+    pub ucs_parts: BTreeSet<(FeatureId, UcsPart)>,
     pub folders: HiddenFolders,
 }
 
@@ -91,9 +95,14 @@ impl Document {
                         | FeatureKind::Plane(_)
                         | FeatureKind::Axis(_)
                         | FeatureKind::Point(_)
+                        | FeatureKind::Ucs(_)
                         | FeatureKind::Canvas(_)
                 )
             })
+        });
+        v.ucs_parts.retain(|(id, _)| {
+            self.feature(*id)
+                .is_some_and(|f| matches!(f.kind, FeatureKind::Ucs(_)))
         });
         // Der Ordner „Leinwände“ verschwindet mit der letzten Leinwand (wie in Fusion).
         if !self

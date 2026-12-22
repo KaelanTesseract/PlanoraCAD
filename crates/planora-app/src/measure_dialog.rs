@@ -530,7 +530,7 @@ pub fn target_label(t: &MeasureTarget) -> String {
         MeasureTarget::Edge(_) => tr!("measure-target-edge"),
         MeasureTarget::Face(_) => tr!("measure-target-face"),
         MeasureTarget::Body(_) => tr!("measure-target-body"),
-        MeasureTarget::Plane(_) => tr!("measure-target-plane"),
+        MeasureTarget::Plane(_) | MeasureTarget::UcsPlane(..) => tr!("measure-target-plane"),
         MeasureTarget::SketchCurve { .. } => tr!("measure-target-sketch-curve"),
         MeasureTarget::SketchProfile { .. } => tr!("measure-target-profile"),
         MeasureTarget::CenterOfMass(_) => tr!("measure-target-center-of-mass"),

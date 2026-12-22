@@ -42,13 +42,14 @@ pub fn image_hash(bytes: &[u8]) -> u64 {
         .fold(OFFSET, |h, b| (h ^ u64::from(*b)).wrapping_mul(PRIME))
 }
 
-/// Träger einer Leinwand: Grundebene, ebene Fläche eines früheren Features oder eine frühere
-/// Konstruktionsebene (wie bei Skizzen).
+/// Träger einer Leinwand: Grundebene, ebene Fläche eines früheren Features, eine frühere
+/// Konstruktionsebene oder eine Kinderebene eines früheren BKS (wie bei Skizzen).
 #[derive(Clone, Debug, PartialEq)]
 pub enum CanvasBase {
     Standard(StandardPlane),
     Face(FaceRef),
     Plane(FeatureId),
+    Ucs(FeatureId, StandardPlane),
 }
 
 /// Leinwand-Feature. Lage im Träger: Erst spiegeln, dann skalieren (1 px = 1 mm vor dem
@@ -100,7 +101,7 @@ impl CanvasFeature {
         match &self.base {
             CanvasBase::Standard(_) => Vec::new(),
             CanvasBase::Face(r) => vec![FeatureId(r.origin)],
-            CanvasBase::Plane(id) => vec![*id],
+            CanvasBase::Plane(id) | CanvasBase::Ucs(id, _) => vec![*id],
         }
     }
 

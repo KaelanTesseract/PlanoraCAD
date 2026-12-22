@@ -20,6 +20,8 @@ use crate::plane_dialog::{PlaneClick, SlotValue, base_of_click, describe};
 use crate::profile_pick;
 use crate::profile_pick_ui;
 use crate::state::{AppState, ExtrudeSpec, PickFilter, affected_later_steps, suggest_op_with};
+use crate::ucs_part::check_click;
+use planora_feature::UcsPart;
 use planora_feature::planes::{PlaneBase, PointRef, resolve_plane_base};
 use planora_feature::{
     BodyOp, BodyRef, EdgeRef, ExtendMode, Extent, ExtentTarget, ExtrudeDirection2, ExtrudeOptions,
@@ -351,6 +353,8 @@ pub(crate) const NOTHING: PickFilter = PickFilter {
     sketch_curves: false,
     axes: false,
     points: false,
+    ucs: false,
+    ucs_axes: false,
 };
 
 /// Was ein Klick bei Skizzenprofilen außerhalb der Profile trifft: ebene Flächen und
@@ -1250,14 +1254,18 @@ impl ExtrudeForm {
     pub fn take_click(&mut self, state: &AppState, click: PlaneClick) {
         let result = match self.active {
             ActiveField::Profiles => self.toggle_profile(state, click),
-            ActiveField::StartObject => base_of_click(state, click).map(|b| {
-                self.start_object = Some(b);
-                self.active = ActiveField::Profiles;
-            }),
-            ActiveField::Target(i) => target_of_click(state, click).map(|t| {
-                self.sides[i.min(1)].target = Some(t);
-                self.active = ActiveField::Profiles;
-            }),
+            ActiveField::StartObject => check_click(state, click, self.editing())
+                .and_then(|()| base_of_click(state, click))
+                .map(|b| {
+                    self.start_object = Some(b);
+                    self.active = ActiveField::Profiles;
+                }),
+            ActiveField::Target(i) => check_click(state, click, self.editing())
+                .and_then(|()| target_of_click(state, click))
+                .map(|t| {
+                    self.sides[i.min(1)].target = Some(t);
+                    self.active = ActiveField::Profiles;
+                }),
         };
         self.error = result.err();
     }
@@ -1941,7 +1949,7 @@ pub(crate) fn target_text(state: &AppState, t: &ExtentTarget) -> String {
     }
 }
 
-/// Ziel von „Auf Objekt“ aus einem Klick: Ebene, ebene Fläche oder Eckpunkt. Gewölbte Flächen,
+/// Ziel von „Auf Objekt“ aus einem Klick: Ebene (auch die eines BKS), ebene Fläche oder Eckpunkt. Gewölbte Flächen,
 /// Kanten und ganze Körper rechnet 5a nicht (Ruling 10): benannte Ablehnung.
 pub(crate) fn target_of_click(state: &AppState, click: PlaneClick) -> Result<ExtentTarget, Msg> {
     match click {
@@ -1964,9 +1972,8 @@ pub(crate) fn target_of_click(state: &AppState, click: PlaneClick) -> Result<Ext
             }
             base_of_click(state, click).map(ExtentTarget::Base)
         }
-        PlaneClick::View(Pick::Plane(_)) | PlaneClick::Standard(_) => {
-            base_of_click(state, click).map(ExtentTarget::Base)
-        }
+        PlaneClick::View(Pick::Plane(_) | Pick::UcsPart(_, UcsPart::Plane(_)))
+        | PlaneClick::Standard(_) => base_of_click(state, click).map(ExtentTarget::Base),
         PlaneClick::View(_) => Err(crate::msg!("extrude-target-unsupported")),
     }
 }

@@ -709,7 +709,7 @@ pub fn section_base_frame(
     let frame = crate::planes::resolve_plane_base(doc, base, solids, tol)?;
     Ok(match base {
         PlaneBase::Face(r) => section_pivot(frame, section_face_anchor(solids, r, tol)),
-        PlaneBase::Standard(_) | PlaneBase::Plane(_) => frame,
+        PlaneBase::Standard(_) | PlaneBase::Plane(_) | PlaneBase::Ucs(..) => frame,
     })
 }
 

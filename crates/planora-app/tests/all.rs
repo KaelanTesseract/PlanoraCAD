@@ -330,6 +330,8 @@ mod no_root_word;
 mod nonmanifold_app;
 #[path = "nurbs_app.rs"]
 mod nurbs_app;
+#[path = "object_visibility.rs"]
+mod object_visibility;
 #[path = "open_sketch_strokes.rs"]
 mod open_sketch_strokes;
 #[path = "pane_camera_param.rs"]
@@ -698,6 +700,14 @@ mod timeline_select;
 mod transparency;
 #[path = "tree_ui.rs"]
 mod tree_ui;
+#[path = "ucs_dialog.rs"]
+mod ucs_dialog;
+#[path = "ucs_grip.rs"]
+mod ucs_grip;
+#[path = "ucs_state.rs"]
+mod ucs_state;
+#[path = "ucs_use.rs"]
+mod ucs_use;
 #[path = "undo_buttons.rs"]
 mod undo_buttons;
 #[path = "undo_flow.rs"]

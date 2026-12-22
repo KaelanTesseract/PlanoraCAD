@@ -872,7 +872,7 @@ pub fn model_profile_under(
     let (origin, dir) = (origin.as_dvec3(), dir.as_dvec3());
     let mut best: Option<(f64, crate::state::ProfileHover)> = None;
     for (id, _) in state.sketch_features() {
-        if open == Some(id) || state.is_feature_hidden(id) {
+        if open == Some(id) || state.feature_hidden_in_view(id) {
             continue;
         }
         let Some(sk) = state.document.sketch_of(id) else {
@@ -1113,7 +1113,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         && (sketch_view::insert_grips_input(ui, rect, state, grip_hover)
             | crate::plane_grip::input(ui, rect, state, grip_hover)
             | crate::extrude_grip::input(ui, rect, state, grip_hover)
-            | crate::revolve_grip::input(ui, rect, state, grip_hover));
+            | crate::revolve_grip::input(ui, rect, state, grip_hover)
+            | crate::ucs_grip::input(ui, rect, state, grip_hover));
     if sketching {
         // Die Skizzenflächen der anderen Fenster nur anmelden (gleiche Ids in jedem Bild): egui
         // trifft einen Druck gegen die Flächen des letzten Bildes, so landet er in der Fläche
@@ -1342,6 +1343,12 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     } else if !sketching && state.measure_pick.is_some() {
         // Fenster „Messen“ (10a): Ein Klick füllt dessen aktives Auswahlfeld statt zu wählen.
         measure_input(ui, &response, rect, state);
+    } else if !sketching
+        && state.plane_pick.is_some()
+        && state.snap_pick.as_ref().is_some_and(|p| p.active)
+    {
+        // Fenster „Benutzerkoordinatensystem (BKS)“, Feld „Fangpunkt“ (TP 7 E3).
+        crate::snap_pick::view_input(ui, &response, rect, state);
     } else if !sketching && let Some(filter) = state.plane_pick.map(|p| p.filter) {
         // Fenster einer Konstruktionsebene (Skizzen 6): Ein Klick füllt dessen aktives
         // Auswahlfeld (mit dem Filter des Felds) statt zu wählen.
@@ -1832,6 +1839,7 @@ fn paint_pane(
     sketch_view::plane_strokes(state, &view, &mut strokes);
     sketch_view::construction_axis_strokes(state, &view, &mut strokes);
     sketch_view::construction_point_strokes(state, &cam, &view, &mut strokes);
+    sketch_view::ucs_strokes(state, &cam, &view, &mut strokes);
     // Genaue Konturen des Querschnitts liegen in der Schnittfläche (10c).
     sketch_view::section_contour_strokes(state, &view, &mut strokes);
     // Isokurven und Krümmungskämme (10h) laufen als Weltstriche über den Shader-Weg.
@@ -1895,6 +1903,12 @@ fn paint_pane(
     overlay.extend(sketch_view::insert_preview_shapes(state, &pv));
     // Vorschau der Isokurven (Skizzen 11b).
     overlay.extend(sketch_view::iso_preview_shapes(state, &pv));
+    // Namen der Ebenen (Objektsichtbarkeit, TP 7 E3): nur gemalt, sie fangen keine Klicks ab.
+    overlay.extend(crate::object_visibility::label_shapes(
+        painter.ctx(),
+        state,
+        &pv,
+    ));
     // Ecken und Achsen, die ein offener Dialog gewählt hat (Task H3).
     overlay.extend(sketch_view::dialog_mark_shapes(state, &pv));
     // Schilder, Endpunkte und Fangsymbole des Messens: immer obenauf, nie verdeckt (10a).
@@ -1961,6 +1975,8 @@ fn paint_pane(
         crate::extrude_grip::paint(painter, rect, state);
         // Winkelgriffe des Fensters „Drehen“.
         crate::revolve_grip::paint(painter, rect, state);
+        // Versatzpfeile und Winkelbögen des Fensters „Benutzerkoordinatensystem (BKS)“.
+        crate::ucs_grip::paint(painter, rect, state);
         // Pfeil der Zugrichtung des Fensters „Entformschräge“ (10g).
         crate::draft_dialog::paint_arrow(painter, rect, state);
     }

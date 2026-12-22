@@ -11,7 +11,7 @@ use crate::plane_dialog::PlaneClick;
 use crate::state::{AppState, PickFilter};
 use planora_drawing::BodyKey;
 use planora_feature::planes::PlaneBase;
-use planora_feature::{DirectionRef, EdgeRef, FaceRef, PullDirection, direction_kind_ok};
+use planora_feature::{DirectionRef, EdgeRef, FaceRef, PullDirection, UcsPart, direction_kind_ok};
 use planora_i18n::tr;
 use planora_render::Pick;
 
@@ -59,6 +59,8 @@ pub fn filter_for(field: PickField) -> PickFilter {
         PickField::Bodies => PickFilter {
             axes: false,
             points: false,
+            ucs: false,
+            ucs_axes: false,
             ..PickFilter::SELECT
         },
         PickField::Direction => PickFilter {
@@ -70,6 +72,8 @@ pub fn filter_for(field: PickField) -> PickFilter {
             sketch_curves: false,
             axes: true,
             points: false,
+            ucs: false,
+            ucs_axes: false,
         },
     }
 }
@@ -149,6 +153,15 @@ fn convert(state: &AppState, pick: Pick) -> Option<DirectionRef> {
             .document
             .axis_line(id)
             .map(|_| DirectionRef::ConstructionAxis(id)),
+        // Kind eines BKS: nur ein berechnetes hat eine Lage, der Ursprung keine Richtung.
+        Pick::UcsPart(id, part) => {
+            crate::ucs_part::check(state, id).ok()?;
+            match part {
+                UcsPart::Axis(a) => Some(DirectionRef::UcsAxis(id, a)),
+                UcsPart::Plane(p) => Some(DirectionRef::Plane(PlaneBase::Ucs(id, p))),
+                UcsPart::Origin => None,
+            }
+        }
         Pick::Face(f) => {
             let solid = solid_of(f.body)?;
             if !direction_kind_ok(solid, f.face) {
@@ -175,6 +188,7 @@ fn convert(state: &AppState, pick: Pick) -> Option<DirectionRef> {
         | Pick::SketchCurve { .. }
         | Pick::SketchPoint { .. }
         | Pick::Point(_)
+        | Pick::Ucs(_)
         | Pick::Body(_)
         | Pick::OriginPlane(_)
         | Pick::Canvas(_) => None,

@@ -20,13 +20,14 @@ use crate::method_fields::MethodFields;
 use crate::msg::{Msg, MsgArg};
 use crate::plane_grip::{GripShape, PlaneGrip};
 use crate::state::{AppState, MAX_COORD_MM, PickFilter};
+use crate::ucs_part::{self, part_label};
 use planora_feature::planes::{
     AxisRef, PathExtent, PathRef, PerpBase, PlaneBase, PlaneDef, PlaneFeature, PlaneMethod,
     PlaneSize, PointRef, StdAxis, UvDirection, compute_plane, two_edges_coplanar,
 };
 use planora_feature::{
     AxisEdgeRef, EdgeRef, FaceRef, FeatureId, FeatureKind, FieldKey, Formulas, ParamUnit,
-    StandardPlane, field_label,
+    StandardPlane, UcsPart, field_label,
 };
 use planora_i18n::tr;
 use planora_kernel::{Curve, Solid, Surface};
@@ -262,6 +263,10 @@ pub enum SlotKind {
     /// Mittelpunkt-Objekt (Punkt in der Mitte, TP 7 E2): Kreis-, Bogen- oder Ellipsenkante,
     /// Skizzenkreis, -bogen oder -ellipse, Kugel- oder Torusfläche.
     CenterObject,
+    /// Richtung (Achsausrichtung eines Benutzerkoordinatensystems, TP 7 E3): gerade Kante,
+    /// Skizzenlinie, Achse, Ebene, ebene Fläche (Normale) oder Zylinder-, Kegel- bzw. Torusfläche
+    /// (Achse). Achsen und Ebenen auch die eingeblendeten Kinder eines BKS.
+    Direction,
 }
 
 impl SlotKind {
@@ -299,6 +304,12 @@ impl SlotKind {
                 points: false,
                 ..PickFilter::EDGES
             },
+            SlotKind::Direction => PickFilter {
+                edges: true,
+                sketch_curves: true,
+                axes: true,
+                ..PickFilter::BASES
+            },
         }
     }
 
@@ -317,6 +328,7 @@ impl SlotKind {
             SlotKind::ReferencePoint => tr!("plane-pick-reference-point"),
             SlotKind::PerpFace => tr!("plane-pick-perp-face"),
             SlotKind::CenterObject => tr!("point-pick-center"),
+            SlotKind::Direction => tr!("ucs-pick-direction"),
         }
     }
 }
@@ -470,6 +482,10 @@ pub fn describe(state: &AppState, v: &SlotValue) -> String {
         ),
         // Konstruktionspunkt: der Name des Features (wie bei der Konstruktionsachse).
         SlotValue::Point(PointRef::Construction(id)) => feature_name(state, *id),
+        // Kind eines BKS: Name des BKS und des Kinds.
+        SlotValue::Base(PlaneBase::Ucs(id, p)) => part_label(state, *id, UcsPart::Plane(*p)),
+        SlotValue::Axis(AxisRef::Ucs(id, a)) => part_label(state, *id, UcsPart::Axis(*a)),
+        SlotValue::Point(PointRef::Ucs(id)) => part_label(state, *id, UcsPart::Origin),
         SlotValue::Path(PathRef::Axis(a)) => describe(state, &SlotValue::Axis(a.clone())),
         SlotValue::Path(PathRef::Edges(edges)) => match edges.as_slice() {
             [one] => describe(state, &SlotValue::Edge(one.clone())),
@@ -603,6 +619,9 @@ pub(crate) fn base_of_click(state: &AppState, click: PlaneClick) -> Result<Plane
     match click {
         PlaneClick::Standard(p) => Ok(PlaneBase::Standard(p)),
         PlaneClick::View(Pick::Plane(id)) => Ok(PlaneBase::Plane(id)),
+        PlaneClick::View(Pick::UcsPart(id, UcsPart::Plane(p))) => {
+            ucs_part::check(state, id).map(|()| PlaneBase::Ucs(id, p))
+        }
         PlaneClick::View(Pick::Face(f)) => {
             if state.is_mesh(f.body) {
                 return Err(crate::msg!("plane-mesh"));
@@ -1604,6 +1623,10 @@ pub(crate) fn extra_choice(ui: &mut egui::Ui, kind: SlotKind) -> Option<SlotValu
                 chosen = Some(SlotValue::Point(PointRef::Origin));
             }
         }
+        SlotKind::Direction => {
+            let axis = extra_choice(ui, SlotKind::Axis);
+            chosen = axis.or(extra_choice(ui, SlotKind::Base));
+        }
         SlotKind::Face
         | SlotKind::Revolved
         | SlotKind::FacePoint
@@ -1658,6 +1681,40 @@ pub(crate) fn convert_raw(
         }
         (SlotKind::Line, PlaneClick::View(Pick::SketchCurve { .. } | Pick::Axis(_))) => {
             convert_raw(state, SlotKind::Axis, click, plane_ok).map_err(|_| wrong())
+        }
+        // Die Kinder eines BKS füllen die Felder wie Konstruktionsebene, -achse und -punkt.
+        (_, PlaneClick::View(Pick::UcsPart(id, part))) => {
+            use SlotKind as K;
+            let value = match (kind, part) {
+                (K::Base | K::PerpFace | K::Direction, UcsPart::Plane(p)) => {
+                    SlotValue::Base(PlaneBase::Ucs(id, p))
+                }
+                (K::Axis | K::Line | K::Direction, UcsPart::Axis(a)) => {
+                    SlotValue::Axis(AxisRef::Ucs(id, a))
+                }
+                (K::Point | K::ReferencePoint, UcsPart::Origin) => {
+                    SlotValue::Point(PointRef::Ucs(id))
+                }
+                _ => return Err(wrong()),
+            };
+            ucs_part::check(state, id).map(|()| value)
+        }
+        // Richtung: Kanten, Linien und Achsen wie das Kantenfeld, Ebenen und Flächen wie das
+        // Bezugsfeld, gekrümmte Flächen nur mit Drehachse.
+        (SlotKind::Direction, PlaneClick::View(Pick::Face(f))) => {
+            let flat = plane_of_face(solid_of(f.body)?, f.face).is_some();
+            let kind = if flat {
+                SlotKind::Base
+            } else {
+                SlotKind::Revolved
+            };
+            convert_raw(state, kind, click, plane_ok).map_err(|_| wrong())
+        }
+        (SlotKind::Direction, PlaneClick::View(Pick::Plane(_)) | PlaneClick::Standard(_)) => {
+            convert_raw(state, SlotKind::Base, click, plane_ok)
+        }
+        (SlotKind::Direction, _) => {
+            convert_raw(state, SlotKind::Line, click, plane_ok).map_err(|_| wrong())
         }
         (SlotKind::ReferencePoint, _) => {
             convert_raw(state, SlotKind::Point, click, plane_ok).map_err(|_| wrong())
@@ -1875,9 +1932,10 @@ pub(crate) fn uses_later_geometry(
         SlotValue::Base(PlaneBase::Face(r)) | SlotValue::Face(r) | SlotValue::FacePoint(r, _) => {
             vec![r.origin]
         }
-        // Konstruktionsachse und -punkt sind eigene Features im Verlauf.
-        SlotValue::Axis(AxisRef::Construction(id))
-        | SlotValue::Point(PointRef::Construction(id)) => vec![id.0],
+        // Konstruktionsachse, -punkt und BKS sind eigene Features im Verlauf.
+        SlotValue::Axis(AxisRef::Construction(id) | AxisRef::Ucs(id, _))
+        | SlotValue::Point(PointRef::Construction(id) | PointRef::Ucs(id))
+        | SlotValue::Base(PlaneBase::Ucs(id, _)) => vec![id.0],
         SlotValue::Axis(AxisRef::Edge(r))
         | SlotValue::Edge(AxisEdgeRef::Body(r))
         | SlotValue::Point(PointRef::EdgeEnd { edge: r, .. }) => {
@@ -1904,7 +1962,7 @@ pub(crate) fn is_later(state: &AppState, editing: Option<FeatureId>, id: Feature
 }
 
 /// Pfad aus einem Klick: Körperkante oder Skizzenkurve (mit Tangentenkette, wenn
-/// `tangent_chain`) oder eine Konstruktionsachse. Gemeinsam für Ebene und Punkt entlang Pfad.
+/// `tangent_chain`), eine Konstruktionsachse oder die Achse eines BKS. Gemeinsam für Ebene und Punkt entlang Pfad.
 pub(crate) fn path_of_click(
     state: &AppState,
     click: PlaneClick,
@@ -1941,6 +1999,9 @@ pub(crate) fn path_of_click(
             } else {
                 Err(crate::msg!("axis-pick-failed"))
             }
+        }
+        PlaneClick::View(Pick::UcsPart(id, UcsPart::Axis(a))) => {
+            ucs_part::check(state, id).map(|()| SlotValue::Path(PathRef::Axis(AxisRef::Ucs(id, a))))
         }
         _ => Err(wrong()),
     }

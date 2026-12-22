@@ -205,7 +205,17 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         | Action::StyleWireframeVisible
         | Action::ViewMultiToggle
         | Action::ViewSync
-        | Action::ViewReset => {
+        | Action::ViewReset
+        // Objektsichtbarkeit (TP 7 E3): Programmeinstellung, gilt für alle Fenster.
+        | Action::ObjectVisibilityAll
+        | Action::ObjectVisibilityOriginPlanes
+        | Action::ObjectVisibilityOriginPlaneNames
+        | Action::ObjectVisibilityConstructionPlanes
+        | Action::ObjectVisibilityConstructionPlaneNames
+        | Action::ObjectVisibilityConstructionAxes
+        | Action::ObjectVisibilityConstructionPoints
+        | Action::ObjectVisibilitySketches
+        | Action::ObjectVisibilityUcs => {
             if let Some(cmd) = a.view_command() {
                 cmd.run(&mut ws.active_tab_mut().state);
             }
@@ -294,6 +304,11 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
                 app::open_construct(ws, crate::construct_dialog::ConstructMethod::Axis(cmd));
                 track(ws, a);
             }
+        }
+        // Konstruieren → Benutzerkoordinatensystem (BKS), TP 7 E3: eigenes Fenster.
+        Action::Ucs => {
+            app::open_ucs(ws);
+            track(ws, a);
         }
         Action::PointAtPoint
         | Action::PointTwoEdges
@@ -826,6 +841,12 @@ fn window_open(tab: &DocTab, a: Action) -> bool {
             Some(CreateDialog::RevolveSketch { .. } | CreateDialog::Revolve(_))
         ),
         Action::Fillet => tab.blend_dialog.is_some(),
+        // Das Fenster „Benutzerkoordinatensystem (BKS)“ zum Anlegen (TP 7 E3); Bearbeiten ist
+        // kein neuer Befehl.
+        Action::Ucs => tab
+            .ucs_dialog
+            .as_ref()
+            .is_some_and(|d| d.editing().is_none()),
         Action::CreateSketch => matches!(
             tab.state.pending_pick,
             Some(crate::state::PendingPick::NewSketch)
@@ -870,6 +891,7 @@ fn made_by(a: Action, kind: &FeatureKind) -> bool {
         Action::ExtrudeSketch => matches!(kind, FeatureKind::Extrude { .. }),
         Action::RevolveSketch => matches!(kind, FeatureKind::Revolve { .. }),
         Action::Fillet => matches!(kind, FeatureKind::Verrunden { .. }),
+        Action::Ucs => matches!(kind, FeatureKind::Ucs(_)),
         Action::CreateSketch => matches!(kind, FeatureKind::Sketch(_)),
         _ => false,
     }
@@ -908,6 +930,7 @@ pub fn observe(ws: &mut Workspace) {
     }
     ws.sync_sketch_grid();
     ws.sync_triad_view();
+    ws.sync_object_visibility();
     ws.sync_selection_tools();
     observe_sketch(ws);
     let Some(p) = ws.last_command.pending.clone() else {

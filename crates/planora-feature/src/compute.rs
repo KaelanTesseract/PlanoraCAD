@@ -59,6 +59,8 @@ pub(crate) struct Computed {
     pub(crate) axis: Option<crate::axes::AxisLine>,
     /// Lage eines Konstruktionspunkts.
     pub(crate) point: Option<planora_math::DVec3>,
+    /// Koordinatensystem eines Benutzerkoordinatensystems.
+    pub(crate) ucs: Option<planora_math::Frame>,
     /// Koordinatensystem des Trägers einer Leinwand.
     pub(crate) canvas: Option<planora_math::Frame>,
     /// Nachgeführter Hinweispunkt der Trägerfläche einer Leinwand.
@@ -217,6 +219,11 @@ pub(crate) fn check_parameters(kind: &FeatureKind) -> Result<(), FeatureError> {
         FeatureKind::Point(p) => {
             if !p.numbers().iter().all(|v| in_range(*v)) {
                 return out(tr!("feature-what-point"));
+            }
+        }
+        FeatureKind::Ucs(u) => {
+            if !u.numbers().iter().all(|v| in_range(*v)) {
+                return out(tr!("feature-what-ucs"));
             }
         }
         FeatureKind::MeshBody {
@@ -648,6 +655,17 @@ fn compute_unchecked(
                 ..Computed::default()
             })
         }
+        FeatureKind::Ucs(uf) => {
+            for dep in uf.dependencies() {
+                ensure_not_mesh(doc, dep)?;
+            }
+            let solids: Vec<&Solid> = visible.iter().filter_map(|r| doc.body(*r)).collect();
+            let frame = crate::ucs::compute_ucs(doc, uf, &solids, &kernel.tolerance)?;
+            Ok(Computed {
+                ucs: Some(frame),
+                ..Computed::default()
+            })
+        }
         FeatureKind::Canvas(cf) => {
             // Die zuletzt aufgelöste Lage: aus der Definition (übersteht Rückgängig und Laden),
             // sonst aus dem letzten Ergebnis.
@@ -659,12 +677,14 @@ fn compute_unchecked(
     }
 }
 
-/// Träger einer Skizze oder Leinwand (Grundebene, ebene Fläche oder Konstruktionsebene).
+/// Träger einer Skizze oder Leinwand (Grundebene, ebene Fläche, Konstruktionsebene oder
+/// Kinderebene eines Benutzerkoordinatensystems).
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum BaseRef<'a> {
     Standard(crate::model::StandardPlane),
     Face(&'a FaceRef),
     Plane(FeatureId),
+    Ucs(FeatureId, crate::model::StandardPlane),
 }
 
 /// Löst den Träger einer Skizze oder Leinwand zu seinem Koordinatensystem auf. Bei einer Fläche
@@ -695,6 +715,10 @@ pub(crate) fn resolve_base_frame(
             })?;
             Ok((frame, None))
         }
+        BaseRef::Ucs(id, p) => {
+            let ucs = crate::ucs::require_ucs_frame(doc, id)?;
+            Ok((crate::ucs::child_plane(&ucs, p), None))
+        }
     }
 }
 
@@ -721,6 +745,7 @@ fn compute_canvas(
             BaseRef::Face(r)
         }
         CanvasBase::Plane(id) => BaseRef::Plane(*id),
+        CanvasBase::Ucs(id, p) => BaseRef::Ucs(*id, *p),
     };
     let not_flat = || tr!("feature-canvas-face-curved");
     let (frame, canvas_face, warning) = match resolve_base_frame(doc, base, &solids, not_flat) {
@@ -1125,6 +1150,7 @@ fn compute_sketch(
         SketchPlane::Standard(p) => BaseRef::Standard(*p),
         SketchPlane::OnFace(r) => BaseRef::Face(r),
         SketchPlane::OnPlane(id) => BaseRef::Plane(*id),
+        SketchPlane::OnUcs(id, p) => BaseRef::Ucs(*id, *p),
     };
     let (frame, face) = resolve_base_frame(doc, base, &solids, || tr!("feature-face-not-flat"))?;
     let plane = face.map_or_else(|| sf.plane.clone(), SketchPlane::OnFace);

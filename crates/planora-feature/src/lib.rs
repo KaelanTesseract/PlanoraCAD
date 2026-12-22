@@ -53,6 +53,7 @@ pub mod surface_project;
 pub mod text_refs;
 mod timeline;
 pub mod timeline_groups;
+pub mod ucs;
 mod views;
 mod visibility;
 
@@ -171,6 +172,10 @@ pub use step_bodies::{
     MAX_STEP_TEXT_SUM_BYTES, NewStepBody, StepShape, StepShapeId, StepTextSumLimitGuard,
     limit_step_text_sum_for_tests, step_builds, step_text_megabytes, step_text_sum,
     step_text_sum_limit,
+};
+pub use ucs::{
+    CurveAt, DirRef, FaceAt, SnapRef, UcsFeature, UcsPart, compute_ucs, hint_dir, snap_frame,
+    snap_frame_cached, ucs_stages,
 };
 // `ProjectError` bleibt im Modul (`surface_project::ProjectError`), damit es nicht mit
 // `planora_project::ProjectError` in Glob-Imports zusammenstößt.

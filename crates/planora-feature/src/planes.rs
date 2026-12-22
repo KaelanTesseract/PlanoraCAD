@@ -8,7 +8,10 @@
 use crate::axes::AxisEdgeRef;
 use crate::error::FeatureError;
 use crate::model::{Document, FeatureId, FeatureKind, SketchPlane, StandardPlane};
-use crate::refs::{EdgeRef, FaceRef, first_face, resolve_edge, resolve_face};
+use crate::refs::{
+    EdgeRef, FaceRef, RefCache, first_face, resolve_edge, resolve_edge_cached, resolve_face,
+};
+use crate::ucs::{child_axis, child_plane, require_ucs_frame};
 use planora_i18n::tr;
 use planora_kernel::{Curve, Solid, Surface};
 use planora_math::{DQuat, DVec3, Frame, Tolerance};
@@ -20,18 +23,20 @@ pub enum PlaneBase {
     Standard(StandardPlane),
     Face(FaceRef),
     Plane(FeatureId),
+    /// Kinderebene (XY, XZ, YZ) eines Benutzerkoordinatensystems ([`Document::ucs_plane`]).
+    Ucs(FeatureId, StandardPlane),
 }
 
 /// Achse des Ursprungs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum StdAxis {
     X,
     Y,
     Z,
 }
 
-/// Drehachse einer Ebene unter Winkel: Ursprungsachse, gerade Körperkante, Skizzenlinie oder
-/// Konstruktionsachse (TP 5c).
+/// Drehachse einer Ebene unter Winkel: Ursprungsachse, gerade Körperkante, Skizzenlinie,
+/// Konstruktionsachse (TP 5c) oder Achse eines Benutzerkoordinatensystems (TP 7 E3).
 #[derive(Clone, Debug, PartialEq)]
 pub enum AxisRef {
     Standard(StdAxis),
@@ -42,10 +47,12 @@ pub enum AxisRef {
     },
     /// Die berechnete Achse eines früheren Features „Achse“.
     Construction(FeatureId),
+    /// Kinderachse (X, Y, Z) eines Benutzerkoordinatensystems.
+    Ucs(FeatureId, StdAxis),
 }
 
 /// Punkt einer Ebene durch drei Punkte: Ursprung, Anfang (`end == false`) oder Ende einer
-/// Körperkante, Skizzenpunkt, Konstruktionspunkt.
+/// Körperkante, Skizzenpunkt, Konstruktionspunkt, Ursprung eines Benutzerkoordinatensystems.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PointRef {
     Origin,
@@ -60,6 +67,8 @@ pub enum PointRef {
     /// Die berechnete Lage eines früheren Features „Punkt“ (harter Bezug wie
     /// [`AxisRef::Construction`]; liest keine Körper).
     Construction(FeatureId),
+    /// Ursprung eines Benutzerkoordinatensystems.
+    Ucs(FeatureId),
 }
 
 /// Art und Eingaben einer Konstruktionsebene. Längen in mm, Winkel in Grad (wie die anderen
@@ -238,7 +247,7 @@ impl PlaneBase {
         match self {
             PlaneBase::Standard(_) => {}
             PlaneBase::Face(r) => out.push(FeatureId(r.origin)),
-            PlaneBase::Plane(id) => out.push(*id),
+            PlaneBase::Plane(id) | PlaneBase::Ucs(id, _) => out.push(*id),
         }
     }
 
@@ -257,7 +266,7 @@ pub(crate) fn axis_dependencies(axis: &AxisRef, out: &mut Vec<FeatureId>) {
         AxisRef::Standard(_) => {}
         AxisRef::Edge(e) => edge_dependencies(e, out),
         AxisRef::SketchLine { sketch, .. } => out.push(*sketch),
-        AxisRef::Construction(id) => out.push(*id),
+        AxisRef::Construction(id) | AxisRef::Ucs(id, _) => out.push(*id),
     }
 }
 
@@ -267,7 +276,7 @@ impl PointRef {
             PointRef::Origin => {}
             PointRef::EdgeEnd { edge, .. } => edge_dependencies(edge, out),
             PointRef::SketchPoint { sketch, .. } => out.push(*sketch),
-            PointRef::Construction(id) => out.push(*id),
+            PointRef::Construction(id) | PointRef::Ucs(id) => out.push(*id),
         }
     }
 }
@@ -408,7 +417,8 @@ impl Document {
 }
 
 /// Löst den Bezug einer Ebene auf: Grundebene, ebene Fläche eines der `solids` (Normale nach
-/// außen) oder die berechnete Ebene eines früheren Features.
+/// außen), die berechnete Ebene eines früheren Features oder eine Kinderebene eines
+/// Benutzerkoordinatensystems.
 pub fn resolve_plane_base(
     doc: &Document,
     base: &PlaneBase,
@@ -428,6 +438,7 @@ pub fn resolve_plane_base(
                 .map_or_else(String::new, |f| f.name.clone());
             FeatureError::InvalidInput(tr!("feature-plane-not-plane", name = name))
         }),
+        PlaneBase::Ucs(id, p) => Ok(child_plane(&require_ucs_frame(doc, *id)?, *p)),
     }
 }
 
@@ -617,6 +628,15 @@ pub(crate) fn resolve_axis(
             let reference = (seed - line.dir * seed.dot(line.dir)).normalize();
             Ok((line.point, line.dir, reference))
         }
+        // Wie die Ursprungsachsen (X, Y: XY; Z: XZ), im System des BKS.
+        AxisRef::Ucs(id, a) => {
+            let f = require_ucs_frame(doc, *id)?;
+            let base = match a {
+                StdAxis::X | StdAxis::Y => StandardPlane::XY,
+                StdAxis::Z => StandardPlane::XZ,
+            };
+            Ok((f.origin, child_axis(&f, *a), child_plane(&f, base).z))
+        }
     }
 }
 
@@ -624,10 +644,15 @@ pub(crate) fn resolve_axis(
 /// n = xDirection × yDirection). Unser Rahmen der XZ-Ebene hat z = −Y, Fusions Normale ist +Y; die
 /// Rahmen selbst bleiben (alte Dateien), nur der Drehsinn der Drehung nutzt diese Normale.
 fn fusion_standard_normal(p: StandardPlane) -> DVec3 {
+    fusion_child_normal(&Frame::WORLD, p)
+}
+
+/// Dieselbe Regel für die Kinderebene `p` des Systems `ucs`: XZ hat +Y des Systems.
+fn fusion_child_normal(ucs: &Frame, p: StandardPlane) -> DVec3 {
     match p {
-        StandardPlane::XY => DVec3::Z,
-        StandardPlane::XZ => DVec3::Y,
-        StandardPlane::YZ => DVec3::X,
+        StandardPlane::XY => ucs.z,
+        StandardPlane::XZ => ucs.y,
+        StandardPlane::YZ => ucs.x,
     }
 }
 
@@ -650,6 +675,7 @@ pub fn fusion_normal(
                 _ => Ok(resolve_plane_base(doc, base, solids, tol)?.z),
             }
         }
+        PlaneBase::Ucs(id, p) => Ok(fusion_child_normal(&require_ucs_frame(doc, *id)?, *p)),
     }
 }
 
@@ -669,8 +695,14 @@ fn fusion_def_normal(
                     fusion_standard_normal(StandardPlane::XY)
                 }
                 AxisRef::Standard(StdAxis::Z) => fusion_standard_normal(StandardPlane::XZ),
+                AxisRef::Ucs(id, StdAxis::Z) => {
+                    fusion_child_normal(&require_ucs_frame(doc, *id)?, StandardPlane::XZ)
+                }
                 // Kante: Bezug ist die Außennormale der angrenzenden ebenen Fläche, in Fusion wie bei uns.
-                AxisRef::Edge(_) | AxisRef::Construction(_) => frame_reference,
+                // X und Y eines BKS: seine XY-Ebene, deren Normale in Fusion wie bei uns ist.
+                AxisRef::Edge(_)
+                | AxisRef::Construction(_)
+                | AxisRef::Ucs(_, StdAxis::X | StdAxis::Y) => frame_reference,
                 AxisRef::SketchLine { sketch, .. } => {
                     sketch_fusion_normal(doc, *sketch, solids, tol)?
                 }
@@ -713,6 +745,7 @@ pub(crate) fn sketch_fusion_normal(
             SketchPlane::Standard(p) => Ok(fusion_standard_normal(*p)),
             SketchPlane::OnFace(_) => Ok(sk.frame().z),
             SketchPlane::OnPlane(id) => fusion_normal(doc, &PlaneBase::Plane(*id), solids, tol),
+            SketchPlane::OnUcs(id, p) => fusion_normal(doc, &PlaneBase::Ucs(*id, *p), solids, tol),
         },
         _ => Ok(sk.frame().z),
     }
@@ -816,6 +849,7 @@ pub(crate) fn resolve_point(
                 .map_or_else(String::new, |f| f.name.clone());
             FeatureError::InvalidInput(tr!("feature-point-not-point", name = name))
         }),
+        PointRef::Ucs(id) => Ok(require_ucs_frame(doc, *id)?.origin),
     }
 }
 
@@ -1006,12 +1040,13 @@ fn perp_flat_base(
     let f = resolve_plane_base(doc, base, solids, tol)?;
     match base {
         // Fusion: XY U = X, V = Y; YZ U = Y, V = Z; XZ U = Z, V = X (unser Rahmen vertauscht).
-        PlaneBase::Standard(p) => {
+        // Kinderebenen eines BKS ebenso, in dessen System.
+        PlaneBase::Standard(p) | PlaneBase::Ucs(_, p) => {
             let (u, v) = match p {
                 StandardPlane::XZ => (f.y, f.x),
                 _ => (f.x, f.y),
             };
-            Ok((DVec3::ZERO, u, v, fusion_standard_normal(*p)))
+            Ok((f.origin, u, v, fusion_normal(doc, base, solids, tol)?))
         }
         PlaneBase::Face(r) => {
             // Flächenmitte: Mitte des Hüllquaders des Flächennetzes, in die Ebene gelegt (wie das
@@ -1382,15 +1417,15 @@ fn path_empty() -> FeatureError {
 
 /// Ein Stück des Pfades aus einer Körperkante oder Skizzenkurve, in Richtung der Kante bzw.
 /// Kurve.
-fn path_geom(
+fn path_geom<'a>(
     doc: &Document,
     r: &AxisEdgeRef,
-    solids: &[&Solid],
-    tol: &Tolerance,
+    solids: &[&'a Solid],
+    cache: &RefCache<'a>,
 ) -> Result<PathPiece, FeatureError> {
     match r {
         AxisEdgeRef::Body(e) => {
-            let found = resolve_edge(solids, e, tol)?;
+            let found = resolve_edge_cached(solids, e, cache)?;
             let solid = solids[found.body];
             let edge = &solid.edges[found.edge];
             let (a, b) = (
@@ -1512,16 +1547,16 @@ impl Piece {
 }
 
 /// Pfadstück aus einer Körperkante oder Skizzenkurve, in Richtung der Kante bzw. Kurve.
-fn path_piece(
+fn path_piece<'a>(
     doc: &Document,
     r: &AxisEdgeRef,
-    solids: &[&Solid],
-    tol: &Tolerance,
+    solids: &[&'a Solid],
+    cache: &RefCache<'a>,
 ) -> Result<Piece, FeatureError> {
-    let geom = path_geom(doc, r, solids, tol)?;
+    let geom = path_geom(doc, r, solids, cache)?;
     let faces = match r {
         AxisEdgeRef::Body(e) => {
-            let found = resolve_edge(solids, e, tol)?;
+            let found = resolve_edge_cached(solids, e, cache)?;
             let solid = solids[found.body];
             let (mut along, mut against) = (None, None);
             for (fid, face) in solid.faces.iter() {
@@ -1545,15 +1580,16 @@ fn path_piece(
 
 /// Die Stücke der Kette in Laufrichtung der ersten Kante; jede weitere Kante wird an das Ende
 /// oder den Anfang der bisherigen Kette gehängt (wenn nötig umgedreht).
-fn path_chain(
+fn path_chain<'a>(
     doc: &Document,
     edges: &[AxisEdgeRef],
-    solids: &[&Solid],
+    solids: &[&'a Solid],
     tol: &Tolerance,
+    cache: &RefCache<'a>,
 ) -> Result<Vec<Piece>, FeatureError> {
     let mut pieces = edges
         .iter()
-        .map(|e| path_piece(doc, e, solids, tol))
+        .map(|e| path_piece(doc, e, solids, cache))
         .collect::<Result<Vec<_>, _>>()?
         .into_iter();
     let first = pieces.next().ok_or_else(path_empty)?;
@@ -1594,7 +1630,7 @@ pub fn path_length(
 ) -> Result<Option<f64>, FeatureError> {
     match path {
         PathRef::Edges(edges) => Ok(Some(
-            path_chain(doc, edges, solids, tol)?
+            path_chain(doc, edges, solids, tol, &RefCache::new())?
                 .iter()
                 .map(Piece::length)
                 .sum(),
@@ -1643,13 +1679,14 @@ fn outward_normal(
 /// der Stelle, ihre Flächen. Anteil 0…1 über die Kettenlänge, Abstand in mm, „Auf Objekt“ am
 /// nächsten Pfadpunkt plus `value`; über die Enden hinaus gerade verlängert. Bei einer Achse
 /// (unbegrenzt) gelten Anteil und Abstand beide als mm ab dem Punkt der Achse.
-fn path_spot(
+fn path_spot<'a>(
     doc: &Document,
     path: &PathRef,
     extent: &PathExtent,
     value: f64,
-    solids: &[&Solid],
+    solids: &[&'a Solid],
     tol: &Tolerance,
+    cache: &RefCache<'a>,
 ) -> Result<(DVec3, DVec3, Option<EdgeFaces>), FeatureError> {
     let target = match extent {
         PathExtent::ToObject(p) => Some(resolve_point(doc, p, solids, tol)?),
@@ -1662,7 +1699,7 @@ fn path_spot(
             (p + d * s, d, None)
         }
         PathRef::Edges(edges) => {
-            let chain = path_chain(doc, edges, solids, tol)?;
+            let chain = path_chain(doc, edges, solids, tol, cache)?;
             let total: f64 = chain.iter().map(Piece::length).sum();
             if total <= tol.linear {
                 return Err(path_empty());
@@ -1695,15 +1732,16 @@ fn path_spot(
 
 /// Punkt und Einheitstangente (Laufrichtung) auf dem Pfad an der Stelle `value` nach `extent`;
 /// gemeinsame Rechnung der Ebene und des Punkts entlang Pfad.
-pub(crate) fn path_point(
+pub(crate) fn path_point<'a>(
     doc: &Document,
     path: &PathRef,
     extent: &PathExtent,
     value: f64,
-    solids: &[&Solid],
+    solids: &[&'a Solid],
     tol: &Tolerance,
+    cache: &RefCache<'a>,
 ) -> Result<(DVec3, DVec3), FeatureError> {
-    let (p, t, _) = path_spot(doc, path, extent, value, solids, tol)?;
+    let (p, t, _) = path_spot(doc, path, extent, value, solids, tol, cache)?;
     Ok((p, t))
 }
 
@@ -1720,7 +1758,7 @@ fn along_path_frame(
     solids: &[&Solid],
     tol: &Tolerance,
 ) -> Result<Frame, FeatureError> {
-    let (origin, n, faces) = path_spot(doc, path, extent, value, solids, tol)?;
+    let (origin, n, faces) = path_spot(doc, path, extent, value, solids, tol, &RefCache::new())?;
     // Das Stück an der Stelle entscheidet: Körperkante nach ihrer Fläche, sonst nach der Skizze
     // der ersten Kante.
     let seed = match (faces, path) {

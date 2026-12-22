@@ -116,6 +116,23 @@ action_table! {
     ViewSync, "ansicht.synchronisieren", "action-view-sync", All, [];
     /// „Ansichten zurücksetzen“ (Spec §5.8); ohne Vorgabe, belegbar.
     ViewReset, "ansicht.zuruecksetzen", "action-view-reset", All, [];
+    /// Schalter der „Objektsichtbarkeit“ (Navigationsleiste → Anzeigeeinstellungen, TP 7 E3);
+    /// ohne Vorgabe wie Fusion, belegbar. „Alle Arbeitselemente“ schaltet alle.
+    ObjectVisibilityAll, "ansicht.objekte_alle", "action-object-visibility-all", All, [];
+    ObjectVisibilityOriginPlanes, "ansicht.objekte_ursprungsebenen",
+        "action-object-visibility-origin-planes", All, [];
+    ObjectVisibilityOriginPlaneNames, "ansicht.objekte_namen_ursprungsebenen",
+        "action-object-visibility-origin-plane-names", All, [];
+    ObjectVisibilityConstructionPlanes, "ansicht.objekte_konstruktionsebenen",
+        "action-object-visibility-construction-planes", All, [];
+    ObjectVisibilityConstructionPlaneNames, "ansicht.objekte_namen_konstruktionsebenen",
+        "action-object-visibility-construction-plane-names", All, [];
+    ObjectVisibilityConstructionAxes, "ansicht.objekte_konstruktionsachsen",
+        "action-object-visibility-construction-axes", All, [];
+    ObjectVisibilityConstructionPoints, "ansicht.objekte_konstruktionspunkte",
+        "action-object-visibility-construction-points", All, [];
+    ObjectVisibilitySketches, "ansicht.objekte_skizzen", "action-object-visibility-sketches", All, [];
+    ObjectVisibilityUcs, "ansicht.objekte_bks", "action-object-visibility-ucs", All, [];
     /// Wie „Erzeugen → Skizze extrudieren …“; über die Taste nur mit einer gewählten Skizze,
     /// die ein geschlossenes Profil hat.
     ExtrudeSketch, "modell.extrudieren", "action-extrude-sketch", Model, [key(Key::E)];
@@ -186,6 +203,10 @@ action_table! {
     SelectPriorityEdge, "auswahl.prioritaet_kante", "action-select-priority-edge", Model, [];
     /// Fusion „Durch alles wählen“ (umschalten); ohne Vorgabetaste, belegbar.
     SelectThrough, "auswahl.durch_alles", "action-select-through", Model, [];
+    // Menü „Konstruieren“ (TP 7 E3): zuerst das Benutzerkoordinatensystem; ohne Vorgabetaste
+    // wie in Fusion, belegbar.
+    /// Fusion „Benutzerkoordinatensystem (BKS)“.
+    Ucs, "konstruieren.bks", "action-ucs", Model, [];
     // Menü „Konstruieren“ (Skizzen 6): die Fenster der Konstruktionsebenen; ohne Vorgabetaste
     // wie in Fusion, belegbar.
     /// Fusion „Ebene versetzen“.
@@ -544,7 +565,8 @@ impl Action {
         matches!(
             self,
             Action::ExtrudeSketch | Action::RevolveSketch | Action::Fillet | Action::CreateSketch
-        ) || crate::plane_dialog::PlaneCommand::for_action(self).is_some()
+        ) || self == Action::Ucs
+            || crate::plane_dialog::PlaneCommand::for_action(self).is_some()
             || crate::axis_info::AxisCommand::for_action(self).is_some()
             || crate::point_info::PointCommand::for_action(self).is_some()
             || self.sketch_tool().is_some()
@@ -617,8 +639,8 @@ impl Action {
         self.view_command().is_some_and(|c| !c.is_tool())
     }
 
-    /// Der Ansichtsbefehl dieser Aktion (Einpassen, Start, Kameraart, Stil); `None` für alle
-    /// anderen.
+    /// Der Ansichtsbefehl dieser Aktion (Einpassen, Start, Kameraart, Stil, Objektsichtbarkeit);
+    /// `None` für alle anderen.
     pub fn view_command(self) -> Option<ViewCommand> {
         use crate::nav_tool::{NavTool, OrbitKind};
         use planora_feature::CameraMode;
@@ -646,7 +668,13 @@ impl Action {
             Action::ViewMultiToggle => ViewCommand::MultiToggle,
             Action::ViewSync => ViewCommand::Sync,
             Action::ViewReset => ViewCommand::Reset,
-            _ => return None,
+            Action::ObjectVisibilityAll => ViewCommand::ObjectVisibility(None),
+            a => {
+                let kind = crate::object_visibility::ObjectKind::ALL
+                    .into_iter()
+                    .find(|k| k.action() == a)?;
+                ViewCommand::ObjectVisibility(Some(kind))
+            }
         })
     }
 
@@ -692,6 +720,10 @@ pub enum ViewCommand {
     Sync,
     /// Ansichten zurücksetzen ([`crate::state::AppState::reset_views`]).
     Reset,
+    /// Einen Schalter der „Objektsichtbarkeit“ umschalten
+    /// ([`crate::state::AppState::toggle_object_kind`]); `None`: „Alle Arbeitselemente“
+    /// ([`crate::state::AppState::toggle_all_work_features`]). Gilt für alle Fenster.
+    ObjectVisibility(Option<crate::object_visibility::ObjectKind>),
 }
 
 impl ViewCommand {
@@ -710,6 +742,8 @@ impl ViewCommand {
             ViewCommand::MultiToggle => state.toggle_view_panes(),
             ViewCommand::Sync => state.toggle_sync_views(),
             ViewCommand::Reset => state.reset_views(),
+            ViewCommand::ObjectVisibility(Some(kind)) => state.toggle_object_kind(kind),
+            ViewCommand::ObjectVisibility(None) => state.toggle_all_work_features(),
         }
     }
 

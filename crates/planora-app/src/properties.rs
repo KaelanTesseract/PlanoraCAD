@@ -8,7 +8,7 @@ use planora_exchange::MeshTransform;
 use planora_feature::expr::number_text;
 use planora_feature::{
     BlendArt, FeatureId, FeatureKind, FeatureStatus, FieldKey, ParamUnit, ProfileSel, SketchPlane,
-    StandardPlane, StepShape, field_unit, field_value,
+    StandardPlane, StepShape, UcsPart, field_unit, field_value,
 };
 use planora_i18n::{DisplayUnit, current_unit, fmt_num, localize_decimal, tr};
 use planora_kernel::bounds::ExactBounds;
@@ -504,7 +504,7 @@ fn mm(v: f64) -> String {
 }
 
 /// Drei Längen (in mm) „x / y / z“ mit Einheit der Anzeige.
-fn triple(v: DVec3) -> String {
+pub(crate) fn triple(v: DVec3) -> String {
     format!(
         "{} / {} / {} {}",
         planora_i18n::fmt_len_num(v.x),
@@ -547,7 +547,17 @@ fn profile_numbers(state: &AppState, sketch: FeatureId, sel: &ProfileSel) -> Str
     }
 }
 
-/// Parameter eines Features als Text (Bezeichnung, Wert).
+/// Parameter des Features `f` als Text (Bezeichnung, Wert): wie [`parameter_rows`], dazu was am
+/// Feature selbst hängt (beim BKS Formeln und berechnete Lage).
+pub fn feature_rows(state: &AppState, f: &planora_feature::Feature) -> Vec<(String, String)> {
+    match &f.kind {
+        FeatureKind::Ucs(uf) => crate::ucs_dialog::property_rows(state, uf, Some(f)),
+        kind => parameter_rows(state, kind),
+    }
+}
+
+/// Parameter einer Feature-Art als Text (Bezeichnung, Wert). Ohne das Feature fehlt beim BKS,
+/// was an ihm hängt (Formeln, berechnete Lage); dafür [`feature_rows`].
 pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, String)> {
     let doc = &state.document;
     let feature_name = |id: FeatureId| {
@@ -557,6 +567,7 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
     match kind {
         FeatureKind::Axis(af) => crate::axis_info::property_rows(state, &af.def),
         FeatureKind::Point(pf) => crate::point_info::property_rows(state, &pf.def),
+        FeatureKind::Ucs(uf) => crate::ucs_dialog::property_rows(state, uf, None),
         FeatureKind::Sketch(s) => {
             let plane = match &s.plane {
                 SketchPlane::Standard(StandardPlane::XY) => tr!("tree-plane-xy"),
@@ -569,6 +580,9 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
                 ),
                 // Skizzen 6: Name der Konstruktionsebene.
                 SketchPlane::OnPlane(id) => feature_name(*id),
+                SketchPlane::OnUcs(id, p) => {
+                    crate::ucs_part::label(feature_name(*id), UcsPart::Plane(*p))
+                }
             };
             vec![
                 (tr!("props-plane"), plane),
@@ -741,6 +755,9 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
                     name = feature_name(FeatureId(r.origin))
                 ),
                 CanvasBase::Plane(id) => feature_name(*id),
+                CanvasBase::Ucs(id, p) => {
+                    crate::ucs_part::label(feature_name(*id), UcsPart::Plane(*p))
+                }
             };
             let on_off = |b: bool| if b { tr!("props-on") } else { tr!("props-off") };
             let (w, h) = doc.image(c.image).map_or((0, 0), |i| (i.width, i.height));
@@ -785,7 +802,7 @@ fn feature(ui: &mut egui::Ui, state: &mut AppState, id: FeatureId) {
     };
     let (name, label, status) = (f.name.clone(), f.kind.label(), f.status.clone());
     let warning = f.warning().map(str::to_string);
-    let rows = parameter_rows(state, &f.kind);
+    let rows = feature_rows(state, f);
     let sketch = matches!(f.kind, FeatureKind::Sketch(_));
     ui.label(tr!("props-name"));
     let renamed = name_field(ui, Some(id), &name);

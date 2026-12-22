@@ -15,7 +15,7 @@ use crate::view_panes::PaneView;
 use crate::viewport;
 use egui::{Color32, FontId, PointerButton, Pos2, Rect, Sense, Shape, Stroke, pos2, vec2};
 use glam::{Vec2, Vec3};
-use planora_feature::{FeatureId, FeatureKind, SketchDisplay, SketchFeature};
+use planora_feature::{FeatureId, FeatureKind, SketchDisplay, SketchFeature, UcsPart};
 use planora_i18n::tr;
 use planora_math::{DVec2, DVec3, Frame};
 use planora_render::{
@@ -65,7 +65,7 @@ const GRID_MIN_ALPHA: f32 = 0.01;
 /// Strichstärke der Rasterlinien in Pixeln.
 const GRID_WIDTH: f32 = 1.0;
 /// Schriftgröße der Abhängigkeitssymbole und Maße.
-const LABEL_SIZE: f32 = 12.0;
+pub(crate) const LABEL_SIZE: f32 = 12.0;
 
 fn to_vec3(v: DVec3) -> Vec3 {
     Vec3::new(v.x as f32, v.y as f32, v.z as f32)
@@ -1313,7 +1313,8 @@ fn push_styled(
 
 /// Konstruktionsebenen in der 3D-Ansicht mit der Angabe, ob sie hell (gewählt, unter dem
 /// Mauszeiger, vom Dialog markiert, Vorschau) gezeichnet werden: eingeblendete Grundebenen
-/// zuerst, dann die Konstruktionsebenen, zuletzt die Vorschau des offenen Ebenen-Fensters.
+/// zuerst, dann die Konstruktionsebenen und Kinderebenen der Benutzerkoordinatensysteme, zuletzt
+/// die Vorschau des offenen Ebenen-Fensters.
 fn shown_planes(state: &AppState) -> Vec<(planora_render::PlaneRect, bool)> {
     let origins = state.origin_plane_rects().into_iter().map(|(p, r)| {
         let lit = state.origin_hover == Some(p)
@@ -1328,9 +1329,18 @@ fn shown_planes(state: &AppState) -> Vec<(planora_render::PlaneRect, bool)> {
         .plane_rects()
         .into_iter()
         .map(|(id, r)| (r, state.plane_highlighted(id)));
+    // Eingeblendete Kinderebenen der Benutzerkoordinatensysteme (TP 7 E3).
+    let children = state
+        .ucs_plane_rects()
+        .into_iter()
+        .map(|(id, p, r)| (r, state.ucs_part_highlighted(id, UcsPart::Plane(p))));
     // Vorschau des offenen Ebenen-Fensters in der Hervorhebungsfarbe (noch kein Feature).
     let preview = state.plane_pick.and_then(|p| p.preview).map(|r| (r, true));
-    origins.chain(features).chain(preview).collect()
+    origins
+        .chain(features)
+        .chain(children)
+        .chain(preview)
+        .collect()
 }
 
 /// Breite der genauen Querschnittkonturen in Punkten: Kantenstärke der Körper.
@@ -1414,7 +1424,12 @@ pub fn construction_axis_strokes(state: &AppState, view: &StrokeView, out: &mut 
         return;
     }
     let col = colors(state.dark);
-    for (_, a, b, lit) in state.axis_segments() {
+    let axes = state.axis_segments().into_iter();
+    // Dazu die eingeblendeten Kinderachsen der Benutzerkoordinatensysteme (TP 7 E3).
+    let children = state.ucs_axis_segments().into_iter();
+    let children =
+        children.map(|(id, x, a, b)| (a, b, state.ucs_part_highlighted(id, UcsPart::Axis(x))));
+    for (a, b, lit) in axes.map(|(_, a, b, lit)| (a, b, lit)).chain(children) {
         let (color, width) = if lit {
             (col.axis_line_active, CONSTRUCTION_AXIS_WIDTH_ACTIVE)
         } else {
@@ -1463,6 +1478,9 @@ const CONSTRUCTION_POINT_DEPTH_BIAS: f32 = 0.1;
 /// Fensters ([`crate::plane_dialog::PlanePick::point_preview`]). Ein von einem Körper verdeckter
 /// Punkt zeichnet nichts ([`AppState::point_unoccluded`]); ein sichtbarer ganz, auch auf einer
 /// schräg gesehenen Fläche ([`CONSTRUCTION_POINT_DEPTH_BIAS`]).
+///
+/// Dazu die Fangpunkte unter dem Zeiger ([`crate::snap_pick`], TP 7 E3), der getroffene
+/// hervorgehoben: vor allen Körpern, denn die Achspunkte eines Zylinders liegen in ihm.
 pub fn construction_point_strokes(
     state: &AppState,
     cam: &planora_render::OrbitCamera,
@@ -1480,17 +1498,32 @@ pub fn construction_point_strokes(
         ortho_bias: planora_render::ortho_stroke_bias(cam, CONSTRUCTION_POINT_DEPTH_BIAS),
         ..*view
     };
-    // Dazu die Vorschau des offenen Punktfensters, hervorgehoben (noch kein Feature).
+    // Dazu die eingeblendeten Ursprünge der Benutzerkoordinatensysteme (TP 7 E3) und die Vorschau
+    // des offenen Punktfensters, hervorgehoben (noch kein Feature).
     let preview = state.plane_pick.and_then(|p| p.point_preview);
     let markers = state
         .point_markers()
         .into_iter()
+        .chain(state.ucs_origins())
         .map(|(_, p, lit)| (p, lit))
         .chain(preview.map(|p| (p, true)));
-    for (p, lit) in markers {
-        if !state.point_unoccluded(cam, p, viewport) {
-            continue;
-        }
+    let markers = markers
+        .filter(|(p, _)| state.point_unoccluded(cam, *p, viewport))
+        .map(|(p, lit)| (p, lit, &lifted));
+    // Parallel derselbe Bruchteil des Abstands, linear (TP 8 E2).
+    let on_top = StrokeView {
+        depth_bias: SNAP_DEPTH_BIAS,
+        ortho_bias: planora_render::ortho_stroke_bias(cam, SNAP_DEPTH_BIAS),
+        ..*view
+    };
+    let snap = active_snap(state);
+    let hover = snap.and_then(|s| s.hover.as_ref()).map(|h| h.pos);
+    let hits = snap.map_or(&[][..], |s| &*s.hits);
+    let others = hits.iter().map(|h| h.pos).filter(|p| Some(*p) != hover);
+    let snaps = others
+        .map(|p| (p, false, &on_top))
+        .chain(hover.map(|p| (p, true, &on_top)));
+    for (p, lit, lifted) in markers.chain(snaps) {
         let (color, width) = if lit {
             (col.axis_line_active, CONSTRUCTION_POINT_WIDTH_ACTIVE)
         } else {
@@ -1509,10 +1542,98 @@ pub fn construction_point_strokes(
                 world(Vec2::new(a.cos(), a.sin()) * radius)
             })
             .collect();
-        push_stroke(out, &lifted, &ring, width * ppp, color, None);
+        push_stroke(out, lifted, &ring, width * ppp, color, None);
         // Mittelpunkt: ein kurzer dicker Strich.
         let dot = [world(Vec2::new(-0.5, 0.0)), world(Vec2::new(0.5, 0.0))];
-        push_stroke(out, &lifted, &dot, 3.0 * ppp, color, None);
+        push_stroke(out, lifted, &dot, 3.0 * ppp, color, None);
+    }
+}
+
+/// Tiefenversatz der Fangpunkte des Fensters „Benutzerkoordinatensystem (BKS)“:
+/// 90 % des Abstands, also vor allen Körpern der Szene.
+const SNAP_DEPTH_BIAS: f32 = 0.9;
+
+/// Die Fangwahl, solange ihr Fenster in der Ansicht wählt.
+fn active_snap(state: &AppState) -> Option<&crate::snap_pick::SnapPick> {
+    state
+        .snap_pick
+        .as_ref()
+        .filter(|_| state.plane_pick.is_some())
+}
+
+/// Länge der Pfeilspitze eines Dreibeins als Anteil der Pfeillänge.
+const UCS_HEAD_LENGTH: f64 = 0.2;
+/// Halbe Breite der Pfeilspitze als Anteil der Pfeillänge.
+const UCS_HEAD_HALF_WIDTH: f64 = 0.075;
+
+/// Benutzerkoordinatensysteme (TP 7 E3, [`AppState::ucs_markers`]) als Dreibein aus drei Pfeilen
+/// in Bildschirmgröße in den Achsfarben des Themas (wie die Skizzentriade); ein gewähltes oder
+/// das unter dem Mauszeiger wie die Konstruktionsachsen in der Hervorhebungsfarbe und dicker. Ein
+/// von einem Körper verdecktes BKS zeichnet nichts, ein sichtbares ganz, auch an einer Körperecke
+/// ([`crate::state::UCS_DEPTH_BIAS`]). Seine Kinder zeichnen [`plane_strokes`],
+/// [`construction_axis_strokes`] und [`construction_point_strokes`]. Die Vorschau des offenen
+/// Fensters sind dessen Griffe ([`crate::ucs_grip`]).
+pub fn ucs_strokes(
+    state: &AppState,
+    cam: &OrbitCamera,
+    view: &StrokeView,
+    out: &mut Vec<StrokeVertex>,
+) {
+    if !view_usable(view) {
+        return;
+    }
+    let col = colors(state.dark);
+    let viewport = view.size_px / view.pixels_per_point;
+    // Parallel derselbe Bruchteil des Abstands, linear (TP 8 E2).
+    let lifted = StrokeView {
+        depth_bias: crate::state::UCS_DEPTH_BIAS,
+        ortho_bias: planora_render::ortho_stroke_bias(cam, crate::state::UCS_DEPTH_BIAS),
+        ..*view
+    };
+    // Blickrichtung zur Spitze: perspektivisch vom Auge, parallel überall `−back()` (das
+    // virtuelle Auge liegt dort beliebig, auch hinter dem Dreibein).
+    let eye = cam.eye().as_dvec3();
+    let ortho = cam.projection == planora_render::Projection::Orthographic;
+    let view_dir = |tip: DVec3| {
+        if ortho {
+            cam.view_dir().as_dvec3()
+        } else {
+            tip - eye
+        }
+    };
+    for (_, frame, lit) in state.ucs_markers() {
+        if !state.point_unoccluded(cam, frame.origin, viewport) {
+            continue;
+        }
+        let o = frame.origin;
+        let Some(tips) = state.ucs_arrow_tips(cam, &frame, viewport) else {
+            continue;
+        };
+        let (axis_colors, width) = if lit {
+            ([col.axis_line_active; 3], CONSTRUCTION_AXIS_WIDTH_ACTIVE)
+        } else {
+            (
+                [col.axis_x, col.axis_y, col.axis_z],
+                CONSTRUCTION_AXIS_WIDTH,
+            )
+        };
+        for (tip, color) in tips.into_iter().zip(axis_colors) {
+            let color = stroke_rgba(color);
+            let arrow = tip - o;
+            // Die Spitze liegt quer zum Blick; zeigt der Pfeil genau zum Betrachter, entfällt sie.
+            let base = tip - arrow * UCS_HEAD_LENGTH;
+            let side = arrow.cross(view_dir(tip)).normalize_or_zero();
+            let side = side * (arrow.length() * UCS_HEAD_HALF_WIDTH);
+            push_stroke(
+                out,
+                &lifted,
+                &[o, base],
+                width * view.pixels_per_point,
+                color,
+                None,
+            );
+            push_fill(out, &lifted, &[[tip, base + side, base - side]], color);
+        }
     }
 }
 
@@ -1722,7 +1843,7 @@ const FINISHED_CONSTRUCTION_WIDTH: f32 = 1.0;
 /// der übrigen Skizzen-Features (aufgelöste Ebene, nachgeführte Kantenkopien). Im Baum
 /// ausgeblendete fehlen, es sei denn, ein Dialog wählt gerade ihre Profile (dann braucht man
 /// sie). Die geöffnete zeichnet das Overlay aus dem Entwurf.
-pub(crate) fn finished_sketches(state: &AppState) -> Vec<(FeatureId, &Sketch)> {
+pub fn finished_sketches(state: &AppState) -> Vec<(FeatureId, &Sketch)> {
     let open = state.open_sketch_id();
     state
         .sketch_features()
@@ -1730,7 +1851,7 @@ pub(crate) fn finished_sketches(state: &AppState) -> Vec<(FeatureId, &Sketch)> {
         .filter(|(id, _)| open != Some(*id))
         .filter(|(id, _)| {
             let picking = state.profile_pick.as_ref().is_some_and(|p| p.sketch == *id);
-            picking || !state.is_feature_hidden(*id)
+            picking || !state.feature_hidden_in_view(*id)
         })
         .filter_map(|(id, _)| Some((id, state.document.sketch_of(id)?)))
         .collect()
@@ -1821,6 +1942,20 @@ pub fn finished_sketch_strokes(state: &AppState, view: &StrokeView, out: &mut Ve
         {
             let triangles: Vec<[DVec3; 3]> = pick
                 .profiles_of(id, sk)
+                .fill(h.index)
+                .iter()
+                .map(|t| t.map(|p| frame.point(p.x, p.y, 0.0)))
+                .collect();
+            push_fill(out, view, &triangles, stroke_rgba(col.profile_fill_hover));
+        }
+        // Ebenso das Profil, dessen Mitte der Fangpunkt eines BKS wird (TP 7 E3).
+        if let Some(h) = active_snap(state)
+            .and_then(|s| s.profile)
+            .filter(|h| h.sketch == id)
+        {
+            let triangles: Vec<[DVec3; 3]> = state
+                .measure_profiles
+                .get(id, sk)
                 .fill(h.index)
                 .iter()
                 .map(|t| t.map(|p| frame.point(p.x, p.y, 0.0)))
@@ -3741,9 +3876,9 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
 }
 
 /// Was ein Klick mit „3D-Geometrie einbeziehen“ (Skizzen 10, Spec 5) holt: zuerst Ecke oder Kante
-/// eines Körpers oder ein Konstruktionspunkt (`picked`), dann eine Kurve einer fertigen Skizze
-/// davor, der Ursprung und die Achsen des Ursprungs (über den Bildschirmabstand), dann Fläche
-/// oder Konstruktionsebene, zuletzt eine eingeblendete Grundebene. Eine Konstruktionsachse trifft
+/// eines Körpers, ein Konstruktionspunkt oder Ursprung eines BKS (`picked`), dann eine Kurve einer fertigen Skizze
+/// davor, der Ursprung, die Achse eines BKS und die Achsen des Ursprungs (über den
+/// Bildschirmabstand), dann Fläche, Konstruktionsebene oder Ebene eines BKS, zuletzt eine eingeblendete Grundebene. Eine Konstruktionsachse trifft
 /// nur, wenn der Filter sie zulässt (Feld „Achse“ des Drehprofils).
 pub fn include_pick(
     state: &AppState,
@@ -3752,7 +3887,7 @@ pub fn include_pick(
     picked: Option<Pick>,
 ) -> Option<crate::state::IncludePick> {
     use crate::state::IncludePick;
-    use planora_feature::{AxisId, PlaneId};
+    use planora_feature::{AxisId, PlaneId, UcsPart};
     match picked {
         Some(Pick::Vertex { body, edge, end }) => {
             return Some(IncludePick::Vertex { body, edge, end });
@@ -3762,6 +3897,8 @@ pub fn include_pick(
         Some(Pick::Axis(id)) => return Some(IncludePick::ConstructionAxis(id)),
         // Ein Konstruktionspunkt (TP 7 E2) geht wie eine Ecke vor Kurven früherer Skizzen.
         Some(Pick::Point(id)) => return Some(IncludePick::ConstructionPoint(id)),
+        // Ebenso der Ursprung eines BKS (TP 7 E3).
+        Some(Pick::UcsPart(id, UcsPart::Origin)) => return Some(IncludePick::UcsOrigin(id)),
         _ => {}
     }
     if let Some((sketch, curve)) = sketch_curve_under(state, map, p) {
@@ -3770,6 +3907,10 @@ pub fn include_pick(
     let world = |q: DVec3| map.to_screen3(map.frame.to_local(q));
     if world(DVec3::ZERO).is_some_and(|s| s.distance(p) <= PICK_RADIUS_PX) {
         return Some(IncludePick::Origin);
+    }
+    // Die Achse eines BKS verdeckt keine Skizzenkurve und geht den Achsen des Ursprungs vor.
+    if let Some(Pick::UcsPart(id, UcsPart::Axis(a))) = picked {
+        return Some(IncludePick::UcsAxis(id, a));
     }
     // Die Achsen überall, wo die Ansicht sie zeichnet (Korrektur K2b), mindestens aber so lang,
     // wie das Einbeziehen sie anlegt.
@@ -3794,6 +3935,9 @@ pub fn include_pick(
     match picked {
         Some(Pick::Face(FaceRef { body, face })) => return Some(IncludePick::Face(body, face)),
         Some(Pick::Plane(id)) => return Some(IncludePick::Plane(PlaneId::Feature(id))),
+        Some(Pick::UcsPart(id, UcsPart::Plane(plane))) => {
+            return Some(IncludePick::Plane(PlaneId::Ucs(id, plane)));
+        }
         _ => {}
     }
     let (l, vp) = (map.local(p), map.viewport());
@@ -3911,7 +4055,7 @@ pub fn finished_sketch_hit(
     // Die Kameramatrix einmal je Zeigerstellung statt je Punkt (Task 12b).
     let to_screen = map.screen3_fn();
     for (id, sk) in finished_sketches(state) {
-        if state.is_feature_hidden(id) {
+        if state.feature_hidden_in_view(id) {
             continue;
         }
         // Mengen und Linienzüge aus dem Zwischenspeicher (Task 12b): je Zeigerstellung bleibt
@@ -3992,7 +4136,7 @@ pub fn sketch_curve_under(state: &AppState, map: &Mapper, p: Pos2) -> Option<(Fe
     let mut best: Option<(f32, FeatureId, CurveId)> = None;
     for f in state.document.features() {
         if !planora_feature::sketch_source_allowed(&state.document, open, f.id)
-            || state.is_feature_hidden(f.id)
+            || state.feature_hidden_in_view(f.id)
         {
             continue;
         }
@@ -4054,6 +4198,8 @@ pub fn project_target(pick: Pick, filter: ProjectFilter) -> Option<ProjectTarget
             Pick::Plane(_)
             | Pick::Axis(_)
             | Pick::Point(_)
+            | Pick::Ucs(_)
+            | Pick::UcsPart(..)
             | Pick::Vertex { .. }
             | Pick::SketchCurve { .. }
             | Pick::SketchPoint { .. }

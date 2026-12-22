@@ -1,7 +1,7 @@
 use crate::cap::BodyRange;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
-use planora_feature::{FeatureId, StandardPlane};
+use planora_feature::{FeatureId, StandardPlane, UcsPart};
 use planora_kernel::{Edge, Face, Id};
 use planora_material::Gloss;
 use planora_mesh::Mesh;
@@ -31,6 +31,12 @@ pub enum Pick {
     /// Konstruktionspunkt (TP 7 E2); gezeichnet als Overlay der App (Kreis mit Mittelpunkt in
     /// Bildschirmgröße), nicht in der Szene.
     Point(FeatureId),
+    /// Benutzerkoordinatensystem (TP 7 E3); gezeichnet als Overlay der App (Dreibein in
+    /// Bildschirmgröße), nicht in der Szene.
+    Ucs(FeatureId),
+    /// Eingeblendetes Kind eines Benutzerkoordinatensystems (Ursprung, Achse oder Ebene);
+    /// gezeichnet wie die eigene Konstruktionsgeometrie.
+    UcsPart(FeatureId, UcsPart),
     /// Eckpunkt eines Körpers: Anfang (`end == false`) oder Ende der Kante `edge`. Wählbar in
     /// der normalen Auswahl (Filter „Körperecken“, TP 8) und bei der Punktwahl („Ebene durch drei
     /// Punkte“).

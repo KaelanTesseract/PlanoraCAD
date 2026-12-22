@@ -745,8 +745,10 @@ fn find_text(out: &egui::FullOutput, prefix: &str) -> Option<Pos2> {
     out.shapes.iter().find_map(|c| walk(&c.shape, prefix))
 }
 
-/// Menü „Konstruieren“ in der Reihenfolge von Fusion (Spec TP 7, 5.2), mit den Fusion-Namen.
-const CONSTRUCT_MENU_ORDER: [&str; 20] = [
+/// Menü „Konstruieren“ in der Reihenfolge von Fusion (Spec TP 7, 5.2; das BKS nach Abgleich E3.1
+/// zuerst), mit den Fusion-Namen.
+const CONSTRUCT_MENU_ORDER: [&str; 21] = [
+    "Benutzerkoordinatensystem (BKS)",
     "Ebene versetzen",
     "Ebene an Winkel",
     "Tangentialebene",
@@ -781,9 +783,8 @@ fn construct_menu_order_matches_fusion() {
     out.drop_without_applying_deltas();
     assert!(ys.windows(2).all(|p| p[0] < p[1]), "{ys:?}");
     // Die Aktionen dahinter in derselben Reihenfolge, ohne Vorgabetaste.
-    let actions: Vec<Action> = PlaneCommand::ALL
-        .iter()
-        .map(|c| c.action())
+    let actions: Vec<Action> = std::iter::once(Action::Ucs)
+        .chain(PlaneCommand::ALL.iter().map(|c| c.action()))
         .chain(AxisCommand::ALL.iter().map(|c| c.action()))
         .chain(
             planora_app::point_info::PointCommand::ALL
@@ -792,11 +793,12 @@ fn construct_menu_order_matches_fusion() {
         )
         .collect();
     assert_eq!(actions.len(), CONSTRUCT_MENU_ORDER.len());
-    assert_eq!(actions[4], Action::PlanePerpendicular);
-    assert_eq!(actions[5], Action::PlaneEdges);
-    assert_eq!(actions[7], Action::PlaneAlongPath);
-    assert_eq!(actions[14], Action::PointAtPoint);
-    assert_eq!(actions[19], Action::PointCenter);
+    assert_eq!(actions[0], Action::Ucs);
+    assert_eq!(actions[5], Action::PlanePerpendicular);
+    assert_eq!(actions[6], Action::PlaneEdges);
+    assert_eq!(actions[8], Action::PlaneAlongPath);
+    assert_eq!(actions[15], Action::PointAtPoint);
+    assert_eq!(actions[20], Action::PointCenter);
     for a in &actions {
         assert!(
             w.keymap.bindings(*a).is_empty(),
@@ -817,13 +819,15 @@ fn construct_menu_lists_planes_then_axes() {
         .collect();
     out.drop_without_applying_deltas();
     assert!(ys.windows(2).all(|p| p[0] < p[1]), "{ys:?}");
-    // Der Trennstrich: größerer Abstand zwischen der letzten Ebene und der ersten Achse.
-    let step = ys[1] - ys[0];
-    assert!(ys[8] - ys[7] > step + 1.0, "{ys:?}");
-    // Und ein zweiter zwischen der letzten Achse und dem ersten Punkt.
-    assert!(ys[14] - ys[13] > step + 1.0, "{ys:?}");
+    // Der Trennstrich nach dem BKS (Abgleich E3.1): größerer Abstand bis zur ersten Ebene.
+    let step = ys[2] - ys[1];
+    assert!(ys[1] - ys[0] > step + 1.0, "{ys:?}");
+    // Der nächste zwischen der letzten Ebene und der ersten Achse.
+    assert!(ys[9] - ys[8] > step + 1.0, "{ys:?}");
+    // Und ein dritter zwischen der letzten Achse und dem ersten Punkt.
+    assert!(ys[15] - ys[14] > step + 1.0, "{ys:?}");
     // Ein Klick auf einen Eintrag öffnet das Fenster des Befehls (ohne Menü ein Eintrag je Zeile).
-    let pos = pos2(100.0, ys[12]);
+    let pos = pos2(100.0, ys[13]);
     let events = vec![
         Event::PointerMoved(pos),
         button(pos, PointerButton::Primary, true),
@@ -925,4 +929,86 @@ fn point_commands_have_no_default_key_and_are_in_the_settings() {
             .expect("Fenster");
         assert_eq!(d.command(), *cmd);
     }
+}
+
+/// TP 7 E3: Der Eintrag „Benutzerkoordinatensystem (BKS)“ öffnet das Fenster des BKS zum Anlegen.
+#[test]
+fn construct_menu_click_on_ucs_opens_the_ucs_dialog() {
+    let c = ctx();
+    let mut w = ws();
+    let out = c.run_ui(raw(vec![]), |ui| app::construct_menu(ui, &mut w));
+    let y = find_text(&out, "Benutzerkoordinatensystem (BKS)")
+        .expect("Eintrag")
+        .y;
+    out.drop_without_applying_deltas();
+    let pos = pos2(100.0, y);
+    let events = vec![
+        Event::PointerMoved(pos),
+        button(pos, PointerButton::Primary, true),
+        button(pos, PointerButton::Primary, false),
+    ];
+    let out = c.run_ui(raw(events), |ui| app::construct_menu(ui, &mut w));
+    out.drop_without_applying_deltas();
+    let tab = w.active_tab();
+    let d = tab.ucs_dialog.as_ref().expect("Fenster des BKS");
+    assert_eq!(d.editing(), None);
+    assert!(tab.construct_dialog.is_none());
+}
+
+/// TP 7 E3: `konstruieren.bks` ohne Vorgabetaste (Fusion hat keine), in den Einstellungen
+/// belegbar; die Taste öffnet das Fenster, und ein angelegtes BKS merkt sich „Letzten Befehl
+/// wiederholen“ wie bei den anderen Befehlen des Menüs „Konstruieren“.
+#[test]
+fn ucs_command_has_no_default_key_and_is_remembered_after_ok() {
+    let a = Action::from_id("konstruieren.bks").expect("Aktion");
+    assert_eq!(a, Action::Ucs);
+    assert_eq!(a.area(), Area::Model);
+    assert!(a.repeatable());
+    assert_eq!(a.label(), "Benutzerkoordinatensystem (BKS)");
+    assert!(Action::ALL.contains(&a), "in den Einstellungen");
+    assert!(a.default_bindings().is_empty());
+    assert!(Keymap::defaults().bindings(a).is_empty());
+    let mut w = ws();
+    commands::run_key(&mut w, a);
+    assert!(w.active_tab().ucs_dialog.is_some(), "Fenster offen");
+    // Solange das Fenster offen ist, läuft der Befehl: nichts gemerkt.
+    commands::observe(&mut w);
+    assert_eq!(w.last_command.last(), None);
+    // OK legt ein BKS an und schließt das Fenster: gemerkt wird das BKS.
+    let tab = w.active_tab_mut();
+    tab.state
+        .add_ucs(
+            planora_feature::UcsFeature::new(planora_feature::SnapRef::Point(
+                planora_feature::planes::PointRef::Origin,
+            )),
+            planora_feature::Formulas::new(),
+        )
+        .unwrap();
+    tab.close_construct_dialog();
+    commands::observe(&mut w);
+    assert_eq!(w.last_command.last(), Some(Action::Ucs));
+    // Abbrechen (Fenster zu, nichts angelegt) merkt nichts Neues.
+    let mut w = ws();
+    commands::run_action(&mut w, Action::Ucs);
+    w.active_tab_mut().close_construct_dialog();
+    commands::observe(&mut w);
+    assert_eq!(w.last_command.last(), None);
+}
+
+/// TP 7 E3: Das offene Fenster des BKS ist der laufende Befehl wie das Fenster
+/// „Konstruktionsgeometrie“: Ein anderer Befehl des Menüs schließt es ohne Rest.
+#[test]
+fn another_construct_command_replaces_the_open_ucs_dialog() {
+    let mut w = ws();
+    commands::run_action(&mut w, Action::Ucs);
+    assert!(w.active_tab().ucs_dialog.is_some());
+    commands::run_action(&mut w, Action::PlaneOffset);
+    let tab = w.active_tab();
+    assert!(tab.ucs_dialog.is_none());
+    assert!(tab.construct_dialog.is_some());
+    // Und umgekehrt.
+    commands::run_action(&mut w, Action::Ucs);
+    let tab = w.active_tab();
+    assert!(tab.ucs_dialog.is_some());
+    assert!(tab.construct_dialog.is_none());
 }

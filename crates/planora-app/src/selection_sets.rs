@@ -95,6 +95,8 @@ impl AppState {
             // Auswahlmengen kennen keine Konstruktionspunkte (das Dateiformat der Mengen bleibt
             // unverändert; offener Punkt): Sie zählen bei „Auswahlmenge anlegen“ als ausgelassen.
             Pick::Point(_) => None,
+            // Ebenso Benutzerkoordinatensysteme und ihre Kinder (TP 7 E3).
+            Pick::Ucs(_) | Pick::UcsPart(..) => None,
             Pick::OriginPlane(p) => Some(SetItem::OriginPlane(p)),
             Pick::Canvas(id) => Some(SetItem::Canvas(id)),
         }

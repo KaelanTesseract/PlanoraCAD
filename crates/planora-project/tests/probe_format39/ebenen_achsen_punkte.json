@@ -1,0 +1,593 @@
+{
+  "format": 39,
+  "marker": 9,
+  "naechste_id": 10,
+  "features": [
+    {
+      "id": 1,
+      "name": "Quader 1",
+      "unterdrueckt": false,
+      "art": {
+        "typ": "quader",
+        "groesse": [
+          10.0,
+          10.0,
+          10.0
+        ],
+        "ursprung": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "name": "Zylinder 1",
+      "unterdrueckt": false,
+      "art": {
+        "typ": "zylinder",
+        "radius": 5.0,
+        "hoehe": 10.0,
+        "ursprung": [
+          30.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "name": "Skizze 1",
+      "unterdrueckt": false,
+      "art": {
+        "typ": "skizze",
+        "skizze": {
+          "name": "Skizze",
+          "ebene": {
+            "ursprung": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "x": [
+              1.0,
+              0.0,
+              0.0
+            ],
+            "y": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "z": [
+              0.0,
+              0.0,
+              1.0
+            ]
+          },
+          "linear": 1e-6,
+          "winkel": 1e-9,
+          "werte": [
+            0.0,
+            0.0,
+            5.0,
+            0.0,
+            5.0,
+            4.0,
+            0.0,
+            4.0
+          ],
+          "punkte": [
+            {
+              "x": 0,
+              "y": 1,
+              "konstruktion": false,
+              "aktiv": true
+            },
+            {
+              "x": 2,
+              "y": 3,
+              "konstruktion": false,
+              "aktiv": true
+            },
+            {
+              "x": 4,
+              "y": 5,
+              "konstruktion": false,
+              "aktiv": true
+            },
+            {
+              "x": 6,
+              "y": 7,
+              "konstruktion": false,
+              "aktiv": true
+            }
+          ],
+          "kurven": [
+            {
+              "art": {
+                "typ": "linie",
+                "a": 0,
+                "b": 1
+              },
+              "konstruktion": false,
+              "aktiv": true
+            },
+            {
+              "art": {
+                "typ": "linie",
+                "a": 1,
+                "b": 2
+              },
+              "konstruktion": false,
+              "aktiv": true
+            },
+            {
+              "art": {
+                "typ": "linie",
+                "a": 2,
+                "b": 3
+              },
+              "konstruktion": false,
+              "aktiv": true
+            },
+            {
+              "art": {
+                "typ": "linie",
+                "a": 3,
+                "b": 0
+              },
+              "konstruktion": false,
+              "aktiv": true
+            }
+          ],
+          "abhaengigkeiten": [
+            {
+              "art": {
+                "typ": "waagerecht",
+                "ziel": {
+                  "typ": "linie",
+                  "kurve": 0
+                }
+              },
+              "zweig": 0,
+              "gesteuert": false,
+              "aktiv": true,
+              "intern": false,
+              "extra": null,
+              "lebt": true
+            },
+            {
+              "art": {
+                "typ": "senkrecht",
+                "ziel": {
+                  "typ": "linie",
+                  "kurve": 1
+                }
+              },
+              "zweig": 0,
+              "gesteuert": false,
+              "aktiv": true,
+              "intern": false,
+              "extra": null,
+              "lebt": true
+            },
+            {
+              "art": {
+                "typ": "waagerecht",
+                "ziel": {
+                  "typ": "linie",
+                  "kurve": 2
+                }
+              },
+              "zweig": 0,
+              "gesteuert": false,
+              "aktiv": true,
+              "intern": false,
+              "extra": null,
+              "lebt": true
+            },
+            {
+              "art": {
+                "typ": "senkrecht",
+                "ziel": {
+                  "typ": "linie",
+                  "kurve": 3
+                }
+              },
+              "zweig": 0,
+              "gesteuert": false,
+              "aktiv": true,
+              "intern": false,
+              "extra": null,
+              "lebt": true
+            }
+          ]
+        },
+        "lage": {
+          "typ": "standard",
+          "ebene": "xy"
+        },
+        "kopien": []
+      }
+    },
+    {
+      "id": 4,
+      "name": "Punkt 1",
+      "unterdrueckt": false,
+      "art": {
+        "typ": "konstruktionspunkt",
+        "art": "an_scheitelpunkt",
+        "punkt": {
+          "typ": "ursprung"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "name": "Achse 1",
+      "unterdrueckt": false,
+      "art": {
+        "typ": "konstruktionsachse",
+        "art": "zwei_punkte",
+        "punkte": [
+          {
+            "typ": "konstruktionspunkt",
+            "punkt": 4
+          },
+          {
+            "typ": "skizzenpunkt",
+            "skizze": 3,
+            "punkt": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": 6,
+      "name": "Ebene 1",
+      "unterdrueckt": false,
+      "art": {
+        "typ": "konstruktionsebene",
+        "art": "versatz",
+        "basis": {
+          "typ": "standard",
+          "ebene": "xy"
+        },
+        "abstand": 3.0,
+        "versatz": 1.5
+      }
+    },
+    {
+      "id": 7,
+      "name": "Ebene 2",
+      "unterdrueckt": false,
+      "art": {
+        "typ": "konstruktionsebene",
+        "art": "winkel",
+        "achse": {
+          "typ": "konstruktionsachse",
+          "achse": 5
+        },
+        "winkel": 30.0
+      }
+    },
+    {
+      "id": 8,
+      "name": "Punkt 2",
+      "unterdrueckt": false,
+      "art": {
+        "typ": "konstruktionspunkt",
+        "art": "kante_und_ebene",
+        "kante": {
+          "typ": "kante",
+          "kante": {
+            "a": {
+              "herkunft": 1,
+              "rolle": "top",
+              "hinweis": [
+                1.0,
+                2.0,
+                3.0
+              ]
+            },
+            "b": {
+              "herkunft": 1,
+              "rolle": "front",
+              "hinweis": [
+                1.0,
+                2.0,
+                3.0
+              ]
+            },
+            "hinweis": [
+              0.5,
+              0.0,
+              10.0
+            ]
+          }
+        },
+        "ebene": {
+          "typ": "ebene",
+          "feature": 6
+        }
+      }
+    },
+    {
+      "id": 9,
+      "name": "Skizze 2",
+      "unterdrueckt": false,
+      "art": {
+        "typ": "skizze",
+        "skizze": {
+          "name": "Skizze",
+          "ebene": {
+            "ursprung": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "x": [
+              1.0,
+              0.0,
+              0.0
+            ],
+            "y": [
+              0.0,
+              1.0,
+              0.0
+            ],
+            "z": [
+              0.0,
+              0.0,
+              1.0
+            ]
+          },
+          "linear": 1e-6,
+          "winkel": 1e-9,
+          "werte": [
+            0.0,
+            0.0,
+            5.0,
+            0.0,
+            5.0,
+            4.0,
+            0.0,
+            4.0,
+            0.0,
+            60.0,
+            1.0,
+            60.0,
+            2.0,
+            60.0
+          ],
+          "punkte": [
+            {
+              "x": 0,
+              "y": 1,
+              "konstruktion": false,
+              "aktiv": true
+            },
+            {
+              "x": 2,
+              "y": 3,
+              "konstruktion": false,
+              "aktiv": true
+            },
+            {
+              "x": 4,
+              "y": 5,
+              "konstruktion": false,
+              "aktiv": true
+            },
+            {
+              "x": 6,
+              "y": 7,
+              "konstruktion": false,
+              "aktiv": true
+            },
+            {
+              "x": 8,
+              "y": 9,
+              "konstruktion": false,
+              "aktiv": true
+            },
+            {
+              "x": 10,
+              "y": 11,
+              "konstruktion": false,
+              "aktiv": true
+            },
+            {
+              "x": 12,
+              "y": 13,
+              "konstruktion": false,
+              "aktiv": true
+            }
+          ],
+          "kurven": [
+            {
+              "art": {
+                "typ": "linie",
+                "a": 0,
+                "b": 1
+              },
+              "konstruktion": false,
+              "aktiv": true
+            },
+            {
+              "art": {
+                "typ": "linie",
+                "a": 1,
+                "b": 2
+              },
+              "konstruktion": false,
+              "aktiv": true
+            },
+            {
+              "art": {
+                "typ": "linie",
+                "a": 2,
+                "b": 3
+              },
+              "konstruktion": false,
+              "aktiv": true
+            },
+            {
+              "art": {
+                "typ": "linie",
+                "a": 3,
+                "b": 0
+              },
+              "konstruktion": false,
+              "aktiv": true
+            }
+          ],
+          "abhaengigkeiten": [
+            {
+              "art": {
+                "typ": "waagerecht",
+                "ziel": {
+                  "typ": "linie",
+                  "kurve": 0
+                }
+              },
+              "zweig": 0,
+              "gesteuert": false,
+              "aktiv": true,
+              "intern": false,
+              "extra": null,
+              "lebt": true
+            },
+            {
+              "art": {
+                "typ": "senkrecht",
+                "ziel": {
+                  "typ": "linie",
+                  "kurve": 1
+                }
+              },
+              "zweig": 0,
+              "gesteuert": false,
+              "aktiv": true,
+              "intern": false,
+              "extra": null,
+              "lebt": true
+            },
+            {
+              "art": {
+                "typ": "waagerecht",
+                "ziel": {
+                  "typ": "linie",
+                  "kurve": 2
+                }
+              },
+              "zweig": 0,
+              "gesteuert": false,
+              "aktiv": true,
+              "intern": false,
+              "extra": null,
+              "lebt": true
+            },
+            {
+              "art": {
+                "typ": "senkrecht",
+                "ziel": {
+                  "typ": "linie",
+                  "kurve": 3
+                }
+              },
+              "zweig": 0,
+              "gesteuert": false,
+              "aktiv": true,
+              "intern": false,
+              "extra": null,
+              "lebt": true
+            },
+            {
+              "art": {
+                "typ": "fest",
+                "punkt": 4,
+                "x": 0.0,
+                "y": 60.0
+              },
+              "zweig": 0,
+              "gesteuert": false,
+              "aktiv": true,
+              "intern": false,
+              "extra": null,
+              "lebt": true
+            },
+            {
+              "art": {
+                "typ": "fest",
+                "punkt": 5,
+                "x": 1.0,
+                "y": 60.0
+              },
+              "zweig": 0,
+              "gesteuert": false,
+              "aktiv": true,
+              "intern": false,
+              "extra": null,
+              "lebt": true
+            },
+            {
+              "art": {
+                "typ": "fest",
+                "punkt": 6,
+                "x": 2.0,
+                "y": 60.0
+              },
+              "zweig": 0,
+              "gesteuert": false,
+              "aktiv": true,
+              "intern": false,
+              "extra": null,
+              "lebt": true
+            }
+          ]
+        },
+        "lage": {
+          "typ": "ebene",
+          "feature": 6
+        },
+        "kopien": [
+          {
+            "punkt": 4,
+            "einbezug": {
+              "typ": "konstruktionspunkt",
+              "feature": 4
+            }
+          },
+          {
+            "punkt": 5,
+            "einbezug": {
+              "typ": "achse",
+              "achse": "y"
+            }
+          },
+          {
+            "punkt": 6,
+            "einbezug": {
+              "typ": "ebene",
+              "ebene": {
+                "typ": "ebene",
+                "feature": 6
+              }
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "sichtbarkeit": {
+    "features": [
+      5
+    ],
+    "grundebenen": [
+      "xz"
+    ]
+  }
+}
