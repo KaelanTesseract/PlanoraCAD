@@ -1590,7 +1590,17 @@ pub fn ucs_strokes(
         ortho_bias: planora_render::ortho_stroke_bias(cam, crate::state::UCS_DEPTH_BIAS),
         ..*view
     };
+    // Blickrichtung zur Spitze: perspektivisch vom Auge, parallel überall `−back()` (das
+    // virtuelle Auge liegt dort beliebig, auch hinter dem Dreibein).
     let eye = cam.eye().as_dvec3();
+    let ortho = cam.projection == planora_render::Projection::Orthographic;
+    let view_dir = |tip: DVec3| {
+        if ortho {
+            cam.view_dir().as_dvec3()
+        } else {
+            tip - eye
+        }
+    };
     for (_, frame, lit) in state.ucs_markers() {
         if !state.point_unoccluded(cam, frame.origin, viewport) {
             continue;
@@ -1612,7 +1622,7 @@ pub fn ucs_strokes(
             let arrow = tip - o;
             // Die Spitze liegt quer zum Blick; zeigt der Pfeil genau zum Betrachter, entfällt sie.
             let base = tip - arrow * UCS_HEAD_LENGTH;
-            let side = arrow.cross(tip - eye).normalize_or_zero();
+            let side = arrow.cross(view_dir(tip)).normalize_or_zero();
             let side = side * (arrow.length() * UCS_HEAD_HALF_WIDTH);
             push_stroke(
                 out,

@@ -899,6 +899,58 @@ fn directions_from_faces_and_cylinders() {
     let f = frame_of(&mut d, uf);
     near(f.x, [0.0, 0.0, 1.0], "X aus Zylinderachse");
     assert!(f.is_orthonormal(1e-9));
+    // Kegelfläche: ihre Achse.
+    let k = d
+        .add_feature(
+            "Kegel1",
+            FeatureKind::Cone {
+                radius: 5.0,
+                height: 10.0,
+                origin: v(-40.0, 0.0, 0.0),
+            },
+        )
+        .unwrap();
+    let mut uf = ucs_of(corner_top(&d, q));
+    uf.x_axis = Some(DirRef::Revolved(face_of(solid(&d, k), |s| {
+        matches!(s, Surface::Cone { .. })
+    })));
+    let f = frame_of(&mut d, uf);
+    assert!(
+        f.x.cross(DVec3::Z).length() < EPS,
+        "X aus Kegelachse: {}",
+        f.x
+    );
+}
+
+#[test]
+fn a_torus_gives_no_direction() {
+    // Torus: obere Kreiskante des Testzylinders mit R 2 verrundet (wie U15).
+    let mut d = Document::new();
+    let q = fusion_box(&mut d);
+    let c = fusion_cylinder(&mut d);
+    let edge = circle_edge_at_z(solid(&d, c), 30.0);
+    let t = d
+        .add_feature(
+            "Rundung",
+            FeatureKind::Verrunden {
+                body: BodyRef {
+                    feature: c,
+                    index: 0,
+                },
+                edges: vec![edge],
+                art: BlendArt::Rundung { radius: 2.0 },
+                tangentenkette: true,
+            },
+        )
+        .unwrap();
+    let face = face_of(solid(&d, t), |s| matches!(s, Surface::Torus { .. }));
+    let mut uf = ucs_of(corner_top(&d, q));
+    uf.z_axis = Some(DirRef::Revolved(face));
+    let msg = error_of(&mut d, uf);
+    assert!(
+        msg.contains(&planora_i18n::tr!("ucs-error-face-no-axis")),
+        "{msg}"
+    );
 }
 
 // --- U30–U34: Winkel und Versatz ------------------------------------------------------------

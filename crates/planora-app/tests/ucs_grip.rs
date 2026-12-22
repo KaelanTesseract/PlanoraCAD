@@ -2,12 +2,14 @@
 //! Pfeile für den Versatz, drei Bögen für die Winkel. Mit echten Zeigerereignissen durch Ansicht
 //! und Fenster im selben Kontext, 1920×1080.
 
+mod common;
+
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use glam::DQuat;
 use planora_app::sketch_triad::{TriadAxis, TriadPart};
 use planora_app::snap_pick::snap_candidates;
 use planora_app::state::AppState;
-use planora_app::testing::ucs_strokes;
+use planora_app::testing::{point_strokes, ucs_strokes};
 use planora_app::ucs_dialog::{UcsDialog, UcsSlot};
 use planora_app::{fonts, ucs_grip, viewport};
 use planora_feature::planes::PointRef;
@@ -425,6 +427,52 @@ fn a_grip_takes_the_pointer_but_the_centre_stays_clickable() {
         "{:?}",
         r.d.snap()
     );
+}
+
+/// Stellt die Ansicht auf Parallelprojektion (Vorgabe seit TP 8 E2); mit `behind_eye` liegt das
+/// Modell hinter dem virtuellen Auge, fern der Zieltiefe (das Bild bleibt gleich).
+fn ortho(r: &mut Rig, behind_eye: bool) {
+    r.s.set_camera_mode(planora_feature::CameraMode::Orthographic);
+    common::make_ortho(r.s.camera_mut(), behind_eye);
+    r.frame(vec![]);
+}
+
+#[test]
+fn in_parallel_projection_an_arrow_grip_takes_and_drags() {
+    for behind_eye in [false, true] {
+        let mut r = Rig::origin();
+        ortho(&mut r, behind_eye);
+        let at = r.grab_arrow(0);
+        let p = r.px(at + DVec3::X * 7.0);
+        r.move_to(p);
+        r.expect([0.0, 0.0, 0.0, 7.0, 0.0, 0.0]);
+        r.release(p);
+    }
+}
+
+/// Die Fangpunkt-Marken liegen auch parallel um 90 % des Abstands vorn (`SNAP_DEPTH_BIAS`, linear
+/// wie die Konstruktionspunkte).
+#[test]
+fn in_parallel_projection_snap_markers_lie_in_front_of_the_bodies() {
+    let corner = v(40.0, 30.0, 20.0);
+    for behind_eye in [false, true] {
+        let mut r = Rig::empty();
+        ortho(&mut r, behind_eye);
+        let p = r.px(corner);
+        r.move_to(p);
+        let hover = r.s.snap_pick.as_ref().unwrap().hover.clone();
+        let hit = hover.expect("Fangpunkt unter dem Zeiger");
+        assert!(hit.pos.distance(corner) < 1e-6);
+        let view = viewport::stroke_view(r.s.camera(), SCREEN, 1.0);
+        let clip = view.view_proj * corner.as_vec3().extend(1.0);
+        let lift = planora_render::ortho_stroke_bias(r.s.camera(), 0.9).unwrap();
+        let want = clip.z / clip.w - lift;
+        let strokes = point_strokes(&r.s, SCREEN);
+        assert!(
+            strokes.iter().any(|v| (v.ndc[2] - want).abs() <= 1e-5),
+            "hinter dem Auge {behind_eye}: keine Marke in Tiefe {want}"
+        );
+    }
 }
 
 #[test]

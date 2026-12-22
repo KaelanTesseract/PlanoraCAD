@@ -227,7 +227,7 @@ impl crate::model::Feature {
 
 /// Die Kinderebene `plane` des Systems `ucs`: `ucs · StandardPlane::frame()`; XZ hat also wie die
 /// Grundebene die Normale −Y (des BKS).
-pub(crate) fn child_plane(ucs: &Frame, plane: StandardPlane) -> Frame {
+pub fn child_plane(ucs: &Frame, plane: StandardPlane) -> Frame {
     let local = plane.frame();
     let turn = |v: DVec3| ucs.x * v.x + ucs.y * v.y + ucs.z * v.z;
     Frame {
@@ -653,9 +653,8 @@ fn resolve_dir(
         DirRef::Revolved(f) => {
             let found = resolve_face(solids, f, tol)?;
             match &solids[found.body].faces[found.face].surface {
-                Surface::Cylinder { frame, .. }
-                | Surface::Cone { frame, .. }
-                | Surface::Torus { frame, .. } => frame.z,
+                // Ein Torus gibt keine Richtung (Entscheidung zur Gesamtprüfung E3).
+                Surface::Cylinder { frame, .. } | Surface::Cone { frame, .. } => frame.z,
                 _ => return Err(invalid(tr!("ucs-error-face-no-axis"))),
             }
         }

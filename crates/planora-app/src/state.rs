@@ -1187,6 +1187,21 @@ const UCS_ARROW_PX: f64 = 60.0;
 /// entscheidet vorher [`AppState::point_unoccluded`].
 pub(crate) const UCS_DEPTH_BIAS: f32 = 0.1;
 
+/// Um so viel liegt ein Pfeil des Dreibeins in der Strahltiefe `t` vor seiner Lage, wie er
+/// gezeichnet wird: perspektivisch [`UCS_DEPTH_BIAS`] des Abstands vom Auge
+/// ([`OrbitCamera::eye_depth`]); parallel der lineare Versatz der Linien
+/// ([`planora_render::ortho_stroke_bias`]) in Weltmaß, `bias · (far − near)`, also (bis auf
+/// dessen Untergrenze) [`UCS_DEPTH_BIAS`] des Kameraabstands, gleich wie tief der Pfeil liegt.
+fn ucs_pick_lift(cam: &OrbitCamera, t: f64) -> f64 {
+    match planora_render::ortho_stroke_bias(cam, UCS_DEPTH_BIAS) {
+        Some(bias) => {
+            let (near, far) = cam.depth_range();
+            f64::from(bias) * f64::from(far - near)
+        }
+        None => f64::from(UCS_DEPTH_BIAS) * cam.eye_depth(t).abs(),
+    }
+}
+
 /// Was [`AppState::pick_with`] finden darf (Skizzen 6). Ausgeschaltete Flächen verdecken
 /// trotzdem, was hinter ihnen liegt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -4444,9 +4459,9 @@ impl AppState {
     }
 
     /// Der vorderste Pfeil der Dreibeine `ucs` ([`AppState::ucs_markers`]) unter dem Zeiger und
-    /// die Strahllänge bis dorthin, um [`UCS_DEPTH_BIAS`] näher, wie er gezeichnet wird (als
-    /// Bruchteil des Abstands vom Auge, [`OrbitCamera::eye_depth`], auch parallel). Bei
-    /// verdecktem Ursprung ist das Dreibein nicht gezeichnet und zählt nicht.
+    /// die Strahllänge bis dorthin, um den Versatz näher, um den er gezeichnet wird
+    /// ([`ucs_pick_lift`]). Bei verdecktem Ursprung ist das Dreibein nicht gezeichnet und zählt
+    /// nicht.
     fn nearest_arrow_hit(
         &self,
         cam: &OrbitCamera,
@@ -4464,7 +4479,7 @@ impl AppState {
                     .line_hits(cam, cursor, viewport, arrows)
                     .min_by(|x, y| x.1.total_cmp(&y.1))?;
                 // Der Strahl gegen die Körper ist teuer: erst nach dem Treffer.
-                let lift = f64::from(UCS_DEPTH_BIAS) * cam.eye_depth(hit.1).abs();
+                let lift = ucs_pick_lift(cam, hit.1);
                 self.point_unoccluded(cam, frame.origin, viewport)
                     .then_some((hit.0, hit.1 - lift))
             })
@@ -4638,14 +4653,13 @@ impl AppState {
         if !self.object_visibility.ucs {
             return Vec::new();
         }
-        let v = self.document.visibility();
         let marker = self.document.marker();
         self.document
             .features()
             .iter()
             .enumerate()
             .filter(|(i, f)| *i < marker && matches!(f.kind, FeatureKind::Ucs(_)))
-            .filter(|(_, f)| !(v.folders.planes || v.features.contains(&f.id)))
+            .filter(|(_, f)| !self.feature_hidden_in_view(f.id))
             .filter(|(_, f)| self.construct_editing != Some(f.id))
             .filter_map(|(_, f)| {
                 let frame = f.ucs_frame()?;
@@ -4719,11 +4733,11 @@ impl AppState {
     pub fn ucs_plane_rects(&self) -> Vec<(FeatureId, StandardPlane, PlaneRect)> {
         self.shown_ucs_parts()
             .into_iter()
-            .filter_map(|(id, part, _)| {
+            .filter_map(|(id, part, frame)| {
                 let UcsPart::Plane(plane) = part else {
                     return None;
                 };
-                Some((id, plane, self.ucs_plane_rect(id, plane)?))
+                Some((id, plane, self.ucs_plane_rect_in(&frame, plane)?))
             })
             .collect()
     }
@@ -4735,7 +4749,12 @@ impl AppState {
         if !self.document.is_active(id) {
             return None;
         }
-        let frame = self.document.ucs_plane(id, plane)?;
+        self.ucs_plane_rect_in(&self.document.ucs_frame(id)?, plane)
+    }
+
+    /// Wie [`AppState::ucs_plane_rect`] für das schon bekannte System `ucs` des BKS.
+    fn ucs_plane_rect_in(&self, ucs: &Frame, plane: StandardPlane) -> Option<PlaneRect> {
+        let frame = planora_feature::ucs::child_plane(ucs, plane);
         self.plane_rect_anchored(frame, Some(frame.origin))
     }
 
@@ -6130,6 +6149,10 @@ impl AppState {
             }
             LookTarget::Plane(id) => {
                 let rect = self.plane_rect(id)?;
+                Some((rect.frame, pts(&rect.corners())))
+            }
+            LookTarget::UcsPlane(id, p) => {
+                let rect = self.ucs_plane_rect(id, p)?;
                 Some((rect.frame, pts(&rect.corners())))
             }
             LookTarget::OriginPlane(p) => {

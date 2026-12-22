@@ -118,21 +118,21 @@ action_table! {
     ViewReset, "ansicht.zuruecksetzen", "action-view-reset", All, [];
     /// Schalter der „Objektsichtbarkeit“ (Navigationsleiste → Anzeigeeinstellungen, TP 7 E3);
     /// ohne Vorgabe wie Fusion, belegbar. „Alle Arbeitselemente“ schaltet alle.
-    ObjectVisibilityAll, "ansicht.objekte_alle", "object-visibility-all", All, [];
+    ObjectVisibilityAll, "ansicht.objekte_alle", "action-object-visibility-all", All, [];
     ObjectVisibilityOriginPlanes, "ansicht.objekte_ursprungsebenen",
-        "object-visibility-origin-planes", All, [];
+        "action-object-visibility-origin-planes", All, [];
     ObjectVisibilityOriginPlaneNames, "ansicht.objekte_namen_ursprungsebenen",
-        "object-visibility-origin-plane-names", All, [];
+        "action-object-visibility-origin-plane-names", All, [];
     ObjectVisibilityConstructionPlanes, "ansicht.objekte_konstruktionsebenen",
-        "object-visibility-construction-planes", All, [];
+        "action-object-visibility-construction-planes", All, [];
     ObjectVisibilityConstructionPlaneNames, "ansicht.objekte_namen_konstruktionsebenen",
-        "object-visibility-construction-plane-names", All, [];
+        "action-object-visibility-construction-plane-names", All, [];
     ObjectVisibilityConstructionAxes, "ansicht.objekte_konstruktionsachsen",
-        "object-visibility-construction-axes", All, [];
+        "action-object-visibility-construction-axes", All, [];
     ObjectVisibilityConstructionPoints, "ansicht.objekte_konstruktionspunkte",
-        "object-visibility-construction-points", All, [];
-    ObjectVisibilitySketches, "ansicht.objekte_skizzen", "object-visibility-sketches", All, [];
-    ObjectVisibilityUcs, "ansicht.objekte_bks", "object-visibility-ucs", All, [];
+        "action-object-visibility-construction-points", All, [];
+    ObjectVisibilitySketches, "ansicht.objekte_skizzen", "action-object-visibility-sketches", All, [];
+    ObjectVisibilityUcs, "ansicht.objekte_bks", "action-object-visibility-ucs", All, [];
     /// Wie „Erzeugen → Skizze extrudieren …“; über die Taste nur mit einer gewählten Skizze,
     /// die ein geschlossenes Profil hat.
     ExtrudeSketch, "modell.extrudieren", "action-extrude-sketch", Model, [key(Key::E)];

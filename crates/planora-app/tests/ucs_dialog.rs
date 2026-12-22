@@ -1431,7 +1431,7 @@ fn prop<'a>(rows: &'a [(String, String)], label: &str) -> Option<&'a str> {
 /// Winkel und Versatz (mit Formel, wo das Feld eine hat) und die gesetzte Achsausrichtung.
 #[test]
 fn properties_show_snap_origin_axes_angles_offsets_and_alignment() {
-    use planora_app::properties::parameter_rows;
+    use planora_app::properties::{feature_rows, parameter_rows};
     use planora_app::sketch_view::format_number;
     use planora_i18n::{fmt_len, fmt_len_num};
     let mut w = scene();
@@ -1439,7 +1439,15 @@ fn properties_show_snap_origin_axes_angles_offsets_and_alignment() {
     let s = &w.active_tab().state;
     let f = s.document.feature(id).unwrap();
     let frame = s.document.ucs_frame(id).unwrap();
-    let rows = parameter_rows(s, &f.kind);
+    let rows = feature_rows(s, f);
+    // Die Art allein (eine Kopie) sucht sich kein Feature mit gleicher Definition: ohne Lage und
+    // Formeln.
+    let bare = parameter_rows(s, &f.kind.clone());
+    assert_eq!(prop(&bare, "Ursprung"), None);
+    assert!(prop(&bare, "Z-Winkel").is_some_and(|z| !z.starts_with("15*2")));
+    // Der Hinweis der Zeitachse nimmt die Zeilen des Features.
+    let hover = planora_app::history_bar::hover_rows(s, f);
+    assert!(hover.iter().all(|r| rows.contains(r)), "{hover:?}");
     let snap = prop(&rows, "Fangpunkt").expect("Fangpunkt");
     assert!(!snap.is_empty());
     let unit = planora_i18n::current_unit().symbol();

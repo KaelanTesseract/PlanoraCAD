@@ -41,6 +41,8 @@ pub enum LookTarget {
     Plane(planora_feature::FeatureId),
     /// Eine Grundebene des Ursprungs.
     OriginPlane(planora_feature::StandardPlane),
+    /// Eine Kinderebene eines Benutzerkoordinatensystems (TP 7 E3), wie eine Konstruktionsebene.
+    UcsPlane(planora_feature::FeatureId, planora_feature::StandardPlane),
     /// Eine Skizze (fertig oder offen), von der Seite ihrer Normalen `+z`.
     Sketch(planora_feature::FeatureId),
 }
@@ -154,7 +156,7 @@ impl AppState {
         }
     }
 
-    /// Das Ziel von „Blick auf“ aus der Auswahl: ebene Fläche, Konstruktions- oder Grundebene,
+    /// Das Ziel von „Blick auf“ aus der Auswahl: ebene Fläche, Konstruktions-, Kinder- oder Grundebene,
     /// Skizzenkurve oder -punkt, gewählte Skizze oder Ebene im Baum.
     pub fn look_target_from_selection(&self) -> Option<LookTarget> {
         use planora_render::Pick;
@@ -164,6 +166,9 @@ impl AppState {
             }
             Some(Pick::Plane(id)) => return Some(LookTarget::Plane(id)),
             Some(Pick::OriginPlane(p)) => return Some(LookTarget::OriginPlane(p)),
+            Some(Pick::UcsPart(id, planora_feature::UcsPart::Plane(p))) => {
+                return Some(LookTarget::UcsPlane(id, p));
+            }
             Some(Pick::SketchCurve { sketch, .. } | Pick::SketchPoint { sketch, .. }) => {
                 return Some(LookTarget::Sketch(sketch));
             }
@@ -384,9 +389,9 @@ fn window_zoom_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state
     }
 }
 
-/// Blick auf: Ein Klick auf eine ebene Fläche, Konstruktions- oder Grundebene oder Skizze blickt
-/// senkrecht darauf; danach endet das Werkzeug. Ein Klick ins Leere oder auf Ungeeignetes lässt
-/// es aktiv.
+/// Blick auf: Ein Klick auf eine ebene Fläche, Konstruktions-, Kinder- oder Grundebene oder
+/// Skizze blickt senkrecht darauf; danach endet das Werkzeug. Ein Klick ins Leere oder auf
+/// Ungeeignetes lässt es aktiv.
 fn look_at_input(response: &egui::Response, rect: Rect, state: &mut AppState) {
     if !response.clicked_by(egui::PointerButton::Primary) {
         return;
@@ -406,7 +411,7 @@ fn look_at_input(response: &egui::Response, rect: Rect, state: &mut AppState) {
 }
 
 impl AppState {
-    /// Das Ziel von „Blick auf“ unter dem Zeiger (Fläche, Ebene, Grundebene, Skizze).
+    /// Das Ziel von „Blick auf“ unter dem Zeiger (Fläche, Ebene, Kinderebene, Grundebene, Skizze).
     pub fn look_target_at(&self, cursor: Vec2, viewport: Vec2) -> Option<LookTarget> {
         use planora_render::Pick;
         let filter = crate::state::PickFilter {
@@ -419,6 +424,9 @@ impl AppState {
             Some(Pick::Face(f)) => self.face_frame(f).map(|_| LookTarget::Face(f)),
             Some(Pick::Plane(id)) => Some(LookTarget::Plane(id)),
             Some(Pick::OriginPlane(p)) => Some(LookTarget::OriginPlane(p)),
+            Some(Pick::UcsPart(id, planora_feature::UcsPart::Plane(p))) => {
+                Some(LookTarget::UcsPlane(id, p))
+            }
             Some(Pick::SketchCurve { sketch, .. } | Pick::SketchPoint { sketch, .. }) => {
                 Some(LookTarget::Sketch(sketch))
             }

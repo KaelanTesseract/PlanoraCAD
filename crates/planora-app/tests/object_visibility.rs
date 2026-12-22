@@ -627,6 +627,71 @@ fn hidden_objects_stay_selectable_in_the_tree_and_fill_dialog_fields() {
     assert_eq!(s.plane_pick.unwrap().clicked, Some(child));
 }
 
+/// Schaltet `kind` aus, während `pick` in der Ansicht gewählt ist: Die Auswahl entfällt, Entf
+/// löscht nichts, V schaltet kein Auge.
+fn switch_off_selected(w: &mut Workspace, pick: Pick, kind: ObjectKind) {
+    let s = &mut w.active_tab_mut().state;
+    s.set_selection(Some(pick));
+    assert_eq!(s.primary_pick(), Some(pick), "{kind:?}: gewählt");
+    s.toggle_object_kind(kind);
+    assert_eq!(s.primary_pick(), None, "{kind:?}: Auswahl entfällt");
+    let features = s.document.features().len();
+    let eyes = s.document.visibility().clone();
+    commands::run_action(w, Action::DeleteSelection);
+    let s = &w.active_tab().state;
+    assert_eq!(s.document.features().len(), features, "{kind:?}: Entf");
+    assert!(s.pending_delete.is_none(), "{kind:?}: keine Rückfrage");
+    commands::run_action(w, Action::ToggleVisibility);
+    let s = &w.active_tab().state;
+    assert_eq!(*s.document.visibility(), eyes, "{kind:?}: V");
+}
+
+#[test]
+fn switching_off_drops_the_hidden_selection() {
+    let mut w = Workspace::new(None, Config::default());
+    let (p, u) = {
+        let s = &mut w.active_tab_mut().state;
+        s.set_origin_plane_shown(StandardPlane::XY, true);
+        let p = offset(s, PlaneBase::Standard(StandardPlane::XY), 20.0);
+        let u = ucs_at(s, AT);
+        look(s, CameraMode::Perspective);
+        (p, u)
+    };
+    switch_off_selected(&mut w, Pick::Plane(p), ObjectKind::ConstructionPlanes);
+    assert_eq!(w.active_tab().state.selected_feature, None);
+    // Im Baum bleibt die Ebene wählbar.
+    let name = name_of(&w.active_tab().state, p);
+    tree_click(&mut w.active_tab_mut().state, &name);
+    assert_eq!(w.active_tab().state.selected_feature, Some(p));
+    w.active_tab_mut()
+        .state
+        .toggle_object_kind(ObjectKind::ConstructionPlanes);
+    // Kinderebene eines BKS.
+    switch_off_selected(&mut w, Pick::UcsPart(u, XY), ObjectKind::ConstructionPlanes);
+    tree_click(&mut w.active_tab_mut().state, &browser::ucs_part_name(XY));
+    assert_eq!(
+        w.active_tab().state.primary_pick(),
+        Some(Pick::UcsPart(u, XY))
+    );
+    w.active_tab_mut()
+        .state
+        .toggle_object_kind(ObjectKind::ConstructionPlanes);
+    // Das Kind fällt auch mit dem Dreibein weg.
+    switch_off_selected(&mut w, Pick::UcsPart(u, XY), ObjectKind::Ucs);
+    w.active_tab_mut().state.toggle_object_kind(ObjectKind::Ucs);
+    // Grundebene.
+    switch_off_selected(
+        &mut w,
+        Pick::OriginPlane(StandardPlane::XY),
+        ObjectKind::OriginPlanes,
+    );
+    // Ein anderer Schalter lässt die Auswahl stehen.
+    let s = &mut w.active_tab_mut().state;
+    s.set_selection(Some(Pick::Plane(p)));
+    s.toggle_object_kind(ObjectKind::Sketches);
+    assert_eq!(s.primary_pick(), Some(Pick::Plane(p)));
+}
+
 // ---- Offene Skizze ----------------------------------------------------------------------------
 
 #[test]
@@ -835,6 +900,14 @@ fn entry_names_follow_fusion() {
             assert_eq!(got, names, "{}", lang.id());
             assert_eq!(tr!("object-visibility-all"), all);
             assert_eq!(tr!("menu-view-object-visibility"), menu);
+            // In den Tasteneinstellungen steht der Menüname davor.
+            let actions: Vec<String> = ObjectKind::ALL.map(|k| k.action().label()).to_vec();
+            let want: Vec<String> = names.iter().map(|n| format!("{menu}: {n}")).collect();
+            assert_eq!(actions, want, "{}", lang.id());
+            assert_eq!(
+                Action::ObjectVisibilityAll.label(),
+                format!("{menu}: {all}")
+            );
         });
     }
 }

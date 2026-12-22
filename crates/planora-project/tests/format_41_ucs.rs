@@ -965,6 +965,49 @@ fn a_reference_to_another_feature_is_reported() {
     }
 }
 
+/// Ein BKS mit dem eigenen Ursprung oder einem späteren BKS als Fangpunkt lädt nicht
+/// (`ForwardReference`); ein harter Bezug auf ein Feature, das es nicht gibt, auch nicht
+/// (`UnknownFeature`).
+#[test]
+fn self_later_and_missing_references_are_refused_on_load() {
+    let load = |s: &Snapshot| {
+        let text = encode_version(s).unwrap();
+        Document::from_snapshot(decode_version(&text, "x.json").unwrap(), 0.1).map(|_| ())
+    };
+    let snap_on =
+        |u: FeatureId| FeatureKind::Ucs(UcsFeature::new(SnapRef::Point(PointRef::Ucs(u))));
+    // Feature 4 fängt am eigenen Ursprung.
+    let own = raw(snap_on(FeatureId(4)));
+    assert_eq!(own.features.last().unwrap().id, FeatureId(4));
+    assert_eq!(load(&own), Err(FeatureError::ForwardReference));
+    // Feature 4 fängt am Ursprung des späteren BKS 5.
+    let later = push(
+        raw(snap_on(FeatureId(5))),
+        "BKS 2",
+        FeatureKind::Ucs(origin_ucs()),
+    );
+    assert_eq!(later.features.last().unwrap().id, FeatureId(5));
+    assert_eq!(load(&later), Err(FeatureError::ForwardReference));
+    // Harte Bezüge auf ein fehlendes Feature 99.
+    let missing = FeatureId(99);
+    for kind in [
+        snap_on(missing),
+        sketch_on(SketchPlane::OnUcs(missing, StandardPlane::XY), vec![]),
+        plane(PlaneDef::Offset {
+            base: PlaneBase::Ucs(missing, StandardPlane::XY),
+            distance: 1.0,
+            to: None,
+        }),
+        point(PointDef::AtPoint(PointRef::Ucs(missing))),
+    ] {
+        assert_eq!(
+            load(&raw(kind.clone())),
+            Err(FeatureError::UnknownFeature),
+            "{kind:?}"
+        );
+    }
+}
+
 #[test]
 fn unknown_children_and_bad_values_are_refused() {
     // Unbekanntes Kind in jeder Schreibweise eines Bezugs.

@@ -782,3 +782,55 @@ fn in_parallel_projection_the_triad_keeps_its_lift_and_its_arrows_pick() {
         }
     }
 }
+
+/// Parallel entscheidet die Wahl zwischen Pfeil und Kante wie die Zeichnung, auch wenn der
+/// Ursprung des BKS fern der Zieltiefe (hinter dem virtuellen Auge) liegt: Der Pfeil liegt um
+/// `ortho_stroke_bias(cam, 0.1)` (in Weltmaß 10 % des Abstands) vorn. Eine Kante um 7,5 % des
+/// Abstands vor dem Pfeil verdeckt ihn nicht, eine um 12,5 % schon.
+#[test]
+fn in_parallel_projection_arrow_or_edge_is_decided_like_the_drawing() {
+    for behind_eye in [false, true] {
+        for (share, arrow_wins) in [(0.075, true), (0.125, false)] {
+            let mut s = AppState::new();
+            s.set_camera_mode(planora_feature::CameraMode::Orthographic);
+            *s.camera_mut() =
+                OrbitCamera::from_yaw_pitch(Vec3::ZERO, 120.0, OrbitCamera::DEFAULT_YAW, 0.5);
+            s.camera_mut().set_view(planora_render::ViewFace::Top);
+            s.camera_mut().set_viewport(VIEW.x, VIEW.y);
+            common::make_ortho(s.camera_mut(), behind_eye);
+            let id = ucs_on(&mut s, PointRef::Origin);
+            let cam = *s.camera();
+            let (near, far) = cam.depth_range();
+            let drawn = planora_render::ortho_stroke_bias(&cam, 0.1).unwrap() * (far - near);
+            let ahead = f64::from(share * cam.distance);
+            assert_eq!(f64::from(drawn) > ahead, arrow_wins, "Zeichnung");
+            // Quader über dem Pfeil X: seine Kante (y = 0, z = ahead) liegt im Bild auf dem Pfeil,
+            // der Ursprung bleibt frei.
+            let frame = s.document.ucs_frame(id).unwrap();
+            let len = s.ucs_arrow_tips(&cam, &frame, VIEW).unwrap()[0].x;
+            let per_px = len / f64::from((tips(&s, id)[0] - screen(&s, Vec3::ZERO)).length());
+            s.add_feature_with(
+                None,
+                FeatureKind::Box {
+                    size: DVec3::new(40.0, 20.0, 30.0),
+                    origin: DVec3::new(0.3 * len, -20.0, ahead - 30.0),
+                },
+                Formulas::new(),
+            )
+            .unwrap();
+            // Der erste Körper rahmt die Ansicht neu ein: die Kamera von vorher zurück.
+            *s.camera_mut() = cam;
+            assert!(s.point_unoccluded(&cam, DVec3::ZERO, VIEW));
+            let at = screen(&s, Vec3::new((0.7 * len) as f32, -per_px as f32, 0.0));
+            let got = s.pick_with(at, VIEW, SelectFilter::default().to_pick_filter());
+            if arrow_wins {
+                assert_eq!(got, Some(Pick::Ucs(id)), "hinter dem Auge {behind_eye}");
+            } else {
+                assert!(
+                    matches!(got, Some(Pick::Edge(_))),
+                    "hinter dem Auge {behind_eye}: {got:?}"
+                );
+            }
+        }
+    }
+}

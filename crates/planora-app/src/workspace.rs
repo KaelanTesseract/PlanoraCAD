@@ -2792,7 +2792,10 @@ impl Workspace {
         if let Some(v) = changed {
             self.set_object_visibility(v);
             for tab in &mut self.tabs {
-                tab.state.object_visibility = v;
+                if tab.state.object_visibility != v {
+                    tab.state.object_visibility = v;
+                    tab.state.drop_switched_off_selection();
+                }
             }
         } else {
             let v = ObjectVisibility::from_hidden(&self.config.hidden_objects);

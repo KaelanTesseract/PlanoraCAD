@@ -23,6 +23,7 @@
 //! Klicks ab.
 
 use crate::keymap::Action;
+use crate::selection::SelectMode;
 use crate::sketch_view::{LABEL_SIZE, Mapper};
 use crate::state::AppState;
 use crate::theme;
@@ -31,7 +32,7 @@ use egui::{FontId, Pos2, Rect, Shape, vec2};
 use planora_feature::{FeatureId, FeatureKind, StandardPlane, UcsPart};
 use planora_i18n::tr;
 use planora_math::Frame;
-use planora_render::PlaneRect;
+use planora_render::{Pick, PlaneRect};
 
 /// Die Schalter der „Objektsichtbarkeit“, die PlanoraCAD Objekte hat; Vorgabe: alle an (wie
 /// Fusion).
@@ -196,7 +197,8 @@ impl ObjectVisibility {
 impl AppState {
     /// Übernimmt die Schalter der „Objektsichtbarkeit“ (nur Ansicht, nicht das Dokument) und
     /// merkt sie zum Speichern und für alle Tabs vor. Was nun ausgeblendet ist, steht nicht mehr
-    /// unter dem Zeiger; die Auswahl bleibt (sie ist im Baum weiter möglich).
+    /// unter dem Zeiger und fällt aus der Auswahl ([`AppState::drop_switched_off_selection`]);
+    /// im Baum bleibt es wählbar.
     pub fn set_object_visibility(&mut self, v: ObjectVisibility) {
         if v == self.object_visibility {
             return;
@@ -205,6 +207,30 @@ impl AppState {
         self.object_visibility_changed = true;
         self.hover = None;
         self.origin_hover = None;
+        self.drop_switched_off_selection();
+    }
+
+    /// Nimmt aus der Auswahl, was ein Schalter der „Objektsichtbarkeit“ in der Ansicht ausblendet
+    /// (wie `sync_visibility` beim Auge): Entf und V wirken danach nicht auf Unsichtbares. Eine
+    /// Grundebene oder ein BKS-Kind mit ausgeschaltetem eigenem Auge bleibt wie dort gewählt.
+    pub(crate) fn drop_switched_off_selection(&mut self) {
+        let off = |s: &Self, p: Pick| match p {
+            Pick::Plane(id) | Pick::Axis(id) | Pick::Point(id) | Pick::Ucs(id) => {
+                s.feature_hidden_in_view(id)
+            }
+            Pick::UcsPart(id, part) => s.feature_hidden_in_view(id) || !s.ucs_part_allowed(part),
+            Pick::SketchCurve { sketch, .. } | Pick::SketchPoint { sketch, .. } => {
+                s.feature_hidden_in_view(sketch)
+            }
+            Pick::OriginPlane(_) => !s.object_visibility.origin_planes,
+            _ => false,
+        };
+        let items = self.selection.items();
+        if !items.iter().any(|p| off(self, *p)) {
+            return;
+        }
+        let shown: Vec<Pick> = items.iter().copied().filter(|p| !off(self, *p)).collect();
+        self.apply_selection(&shown, SelectMode::Replace);
     }
 
     /// Schaltet den Eintrag `k` der „Objektsichtbarkeit“ um.

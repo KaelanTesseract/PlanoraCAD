@@ -547,7 +547,17 @@ fn profile_numbers(state: &AppState, sketch: FeatureId, sel: &ProfileSel) -> Str
     }
 }
 
-/// Parameter eines Features als Text (Bezeichnung, Wert).
+/// Parameter des Features `f` als Text (Bezeichnung, Wert): wie [`parameter_rows`], dazu was am
+/// Feature selbst hängt (beim BKS Formeln und berechnete Lage).
+pub fn feature_rows(state: &AppState, f: &planora_feature::Feature) -> Vec<(String, String)> {
+    match &f.kind {
+        FeatureKind::Ucs(uf) => crate::ucs_dialog::property_rows(state, uf, Some(f)),
+        kind => parameter_rows(state, kind),
+    }
+}
+
+/// Parameter einer Feature-Art als Text (Bezeichnung, Wert). Ohne das Feature fehlt beim BKS,
+/// was an ihm hängt (Formeln, berechnete Lage); dafür [`feature_rows`].
 pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, String)> {
     let doc = &state.document;
     let feature_name = |id: FeatureId| {
@@ -557,16 +567,7 @@ pub fn parameter_rows(state: &AppState, kind: &FeatureKind) -> Vec<(String, Stri
     match kind {
         FeatureKind::Axis(af) => crate::axis_info::property_rows(state, &af.def),
         FeatureKind::Point(pf) => crate::point_info::property_rows(state, &pf.def),
-        FeatureKind::Ucs(uf) => {
-            // Formeln und Ergebnis hängen am Feature: das mit genau dieser Art, sonst (eine Kopie
-            // der Art) das erste mit gleicher Definition.
-            let feature = doc
-                .features()
-                .iter()
-                .find(|f| std::ptr::eq(&f.kind, kind))
-                .or_else(|| doc.features().iter().find(|f| f.kind == *kind));
-            crate::ucs_dialog::property_rows(state, uf, feature)
-        }
+        FeatureKind::Ucs(uf) => crate::ucs_dialog::property_rows(state, uf, None),
         FeatureKind::Sketch(s) => {
             let plane = match &s.plane {
                 SketchPlane::Standard(StandardPlane::XY) => tr!("tree-plane-xy"),
@@ -801,7 +802,7 @@ fn feature(ui: &mut egui::Ui, state: &mut AppState, id: FeatureId) {
     };
     let (name, label, status) = (f.name.clone(), f.kind.label(), f.status.clone());
     let warning = f.warning().map(str::to_string);
-    let rows = parameter_rows(state, &f.kind);
+    let rows = feature_rows(state, f);
     let sketch = matches!(f.kind, FeatureKind::Sketch(_));
     ui.label(tr!("props-name"));
     let renamed = name_field(ui, Some(id), &name);

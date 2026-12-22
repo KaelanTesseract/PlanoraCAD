@@ -948,6 +948,14 @@ fn xy_of(u: FeatureId) -> PlaneId {
     PlaneId::Ucs(u, StandardPlane::XY)
 }
 
+/// Steht im Feld „Richtung“ genau die Normale der Kinderebene XY des BKS `u`?
+fn along_child_xy(s: &AppState, u: FeatureId) -> bool {
+    let z = s.document.ucs_plane(u, StandardPlane::XY).unwrap().z;
+    project(s).direction.as_ref().is_some_and(|d| {
+        d.source == spd::DirectionSource::Plane(xy_of(u)) && d.vector.distance(z) < 1e-9
+    })
+}
+
 /// Alle Felder und Werkzeuge der offenen Skizze, die Konstruktionsgeometrie nehmen.
 fn sketch_fields() -> Vec<SketchField> {
     vec![
@@ -991,7 +999,7 @@ fn sketch_fields() -> Vec<SketchField> {
             part: XY,
             tool: ToolKind::ProjectToSurface,
             focus: |s| focus_project(s, Field::Direction),
-            filled: |s, _| project(s).direction.is_some(),
+            filled: |s, u| along_child_xy(s, u),
         },
         SketchField {
             name: "Schnittkurve: Kurven/Flächen",
@@ -1059,6 +1067,73 @@ fn every_sketch_field_takes_the_child_in_view_and_tree() {
             );
         }
     }
+}
+
+/// Wie [`scene`], aber das BKS ist um X 30°, Y 40°, Z 50° gedreht (Werte wie U30 der Feature-Tests).
+fn turned_scene() -> (AppState, FeatureId) {
+    let mut s = AppState::new();
+    look(&mut s);
+    let p = point_at(&mut s, AT);
+    let mut uf = UcsFeature::new(SnapRef::Point(PointRef::Construction(p)));
+    uf.angles = [30.0, 40.0, 50.0];
+    let u = add(&mut s, FeatureKind::Ucs(uf));
+    s.tree_ucs_open.insert(u);
+    (s, u)
+}
+
+/// Z des um X 30°, Y 40°, Z 50° gedrehten BKS (Fusion-Tabelle U30).
+const TURNED_Z: DVec3 = DVec3::new(0.6428, -0.383, 0.6634);
+
+#[test]
+fn the_projection_direction_follows_a_turned_ucs() {
+    for tree in [false, true] {
+        let (mut s, u) = turned_scene();
+        open_with(&mut s, ToolKind::ProjectToSurface);
+        focus_project(&mut s, Field::Direction);
+        if tree {
+            tree_click(&mut s, XY);
+        } else {
+            s.set_ucs_part_shown(u, XY, true);
+            let at = s.document.ucs_plane(u, StandardPlane::XY).unwrap();
+            sketch_click(&mut s, at.point(15.0, 12.0, 0.0));
+        }
+        let d = project(&s).direction.clone().expect("Richtung");
+        assert_eq!(
+            d.source,
+            spd::DirectionSource::Plane(xy_of(u)),
+            "Baum: {tree}"
+        );
+        assert!(
+            d.vector.distance(TURNED_Z) < 1e-3,
+            "Baum: {tree}: {} statt {TURNED_Z}",
+            d.vector
+        );
+    }
+}
+
+/// „Blick auf“ auf eine Kinderebene blickt senkrecht auf sie, wie auf eine Konstruktionsebene.
+#[test]
+fn look_at_a_child_plane_looks_along_its_normal() {
+    let (mut s, u) = turned_scene();
+    s.set_ucs_part_shown(u, XY, true);
+    let frame = s.document.ucs_plane(u, StandardPlane::XY).unwrap();
+    let at = screen(&s, frame.point(15.0, 12.0, 0.0));
+    let target = s.look_target_at(at, VIEW).expect("Ziel unter dem Zeiger");
+    assert!(s.look_at(target));
+    let n = frame.z.as_vec3();
+    assert!(
+        s.camera().back().dot(n).abs() > 0.9999,
+        "back {:?} statt {n:?}",
+        s.camera().back()
+    );
+    // Aus der Auswahl ebenso.
+    let (mut s, u) = turned_scene();
+    s.set_selection(Some(Pick::UcsPart(u, XY)));
+    let target = s
+        .look_target_from_selection()
+        .expect("Ziel aus der Auswahl");
+    assert!(s.look_at(target));
+    assert!(s.camera().back().dot(n).abs() > 0.9999);
 }
 
 /// Eine eingeschaltete Achse des BKS verdeckt beim Einbeziehen keine Skizzenkurve.
