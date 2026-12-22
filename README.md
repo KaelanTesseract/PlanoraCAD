@@ -34,7 +34,7 @@
 PlanoraCAD ist ein freies Programm, mit dem du Bauteile am Computer in 3D konstruierst: Halterungen, Gehäuse, Ersatzteile oder Teile für den 3D-Druck. Du zeichnest eine Skizze mit Maßen, machst daraus einen Körper und leitest davon eine technische Zeichnung ab. Jeder Schritt wird festgehalten. Änderst du später ein Maß, rechnet das Programm alles neu, was darauf aufbaut.
 
 > [!NOTE]
-> **Frühe Testversion.** Die aktuelle Version ist `0.0.2-dev.8` (Entwicklerkanal). Für Windows (64 Bit) gibt es einen fertigen Installer, unter Ubuntu baust du das Programm selbst. Sie ist zum Ausprobieren gedacht, noch nicht für den Alltag. Rechne mit Fehlern und sichere wichtige Projekte zusätzlich. Über jede [Rückmeldung](#fehler-melden-und-wünsche-äußern) freue ich mich.
+> **Frühe Testversion.** Die aktuelle Version ist `0.0.2-dev.9` (Entwicklerkanal). Für Windows (64 Bit) gibt es einen fertigen Installer, unter Ubuntu baust du das Programm selbst. Sie ist zum Ausprobieren gedacht, noch nicht für den Alltag. Rechne mit Fehlern und sichere wichtige Projekte zusätzlich. Über jede [Rückmeldung](#fehler-melden-und-wünsche-äußern) freue ich mich.
 
 ## Inhalt
 
@@ -71,8 +71,11 @@ PlanoraCAD ist ein freies Programm, mit dem du Bauteile am Computer in 3D konstr
 - Kanten runden oder abschrägen.
 - Parameter mit Formeln: Maße bekommen einen Namen, etwa „Breite = 40“, und andere Maße rechnen damit.
 - Hilfsebenen für Skizzen an jeder Stelle des Bauteils.
+- Konstruktionsebenen auch lotrecht, durch zwei Kanten oder entlang eines Pfads, dazu Konstruktionspunkte in sechs Arten und eigene Koordinatensysteme (BKS).
 - Konstruktionsachsen (Konstruieren): sechs Arten, nämlich durch Zylinder, Kegel oder Torus, lotrecht an einem Punkt, durch zwei Ebenen, durch zwei Punkte, durch eine Kante und lotrecht zur Fläche. Du kannst sie überall wählen, wo das Programm eine Achse braucht, zum Beispiel beim Drehen.
 - Ansicht wie in Fusion: Navigationsleiste mit Orbit (frei oder abhängig, auch um einen gewählten Punkt), Ausrichten nach, Pan, Zoom und Zoom-Fenster; Mausrad-Zoom auf den Zeiger; Kameraart (orthogonal, Perspektive, Perspektive mit orthogonalen Flächen), sechs visuelle Stile bis zum Drahtkörper, Anpassen mit F6 oder Doppelklick auf die mittlere Taste, Würfelmenü, benannte Ansichten und bis zu vier Ansichtsfenster.
+- Auswählen wie in Fusion: mit Fenster, Freihand oder Malen, mit Filter und Priorität, nach Name, Größe oder Begrenzung. Eine Auswahl lässt sich als Auswahlsatz speichern.
+- Schnelle Bedienung: Markierungsmenü mit der rechten Maustaste, Befehlsbox mit der Taste S, Körper isolieren oder gegen Anklicken sperren.
 - Messen (Prüfen → Messen, Taste I): Abstände, Winkel, Längen, Flächen und Radien von Flächen, Kanten, Punkten, Ebenen und Körpern, mit Messlinie in der Ansicht.
 - Physisches Material (Bearbeiten → Physisches Material …): Aus einer Bibliothek mit 52 Werkstoffen (Metalle, Kunststoffe und 3D-Druck, Holz, Sonstiges) ziehst du ein Material auf einen Körper. Eigene Materialien legst du als Kopie mit eigener Dichte an. Ohne Zuweisung gilt das Standardmaterial des Dokuments; ab Werk gibt es keines, dann hat der Körper kein Material und keine Masse. Ein Standardmaterial setzt du für neue Dokumente in den Einstellungen, für das offene Dokument durch Ziehen auf den obersten Eintrag im Browser. Per Rechtsklick nimmst du ein Material wieder weg („Material entfernen“ am Körper, „Standardmaterial entfernen“ am obersten Eintrag).
 - Erscheinungsbild (Bearbeiten → Erscheinungsbild …, Taste A): Körper und einzelne Flächen bekommen eine Farbe mit einfachem Glanz (Matt, Seidig oder Glänzend). Du wählst die Farbe aus einer Bibliothek oder legst eine eigene an. Eine Fläche zeigt ihre eigene Farbe vor der Farbe des Körpers. Ein Körper ohne Erscheinungsbild zeigt die Farbe seines Materials, und ohne Material bleibt er graublau. Ein Körper aus einem Plug-in zeigt zuerst seine Plug-in-Farbe, dann erst die Materialfarbe (Vorrang: Fläche, Körper, Plug-in, Material, Graublau). Die Farbe ändert nichts an Masse oder Gewicht. Per Rechtsklick nimmst du sie wieder weg.
@@ -231,7 +234,7 @@ Meldungen auf GitHub sind öffentlich. Schreib deshalb nichts Privates hinein.
 - Farben und Materialien gehen beim Austausch mit anderen Programmen nicht mit.
 - Erscheinungsbilder zeigen nur Farbe und einfachen Glanz: keine Spiegelungen, keine Bildtexturen und kein Glas mit Durchsicht. Die volle Optik kommt später mit dem Rendern.
 - Zweige lassen sich nicht wieder zusammenführen.
-- Neue Versionen speichern teils in einem neueren Dateiformat. Ältere Versionen öffnen solche Dateien dann nicht.
+- Neue Versionen speichern teils in einem neueren Dateiformat. Ältere Versionen öffnen solche Dateien dann nicht. `0.0.2-dev.9` geht bis Dateiformat 43, `0.0.2-dev.8` nur bis 36: Eine Datei, die neue Funktionen aus dev.9 enthält (zum Beispiel Konstruktionspunkte oder Auswahlsätze), lässt sich in dev.8 nicht öffnen.
 
 Die Grenzen jeder Funktion stehen unter [Funktionen im Detail](docs/funktionen.md).
 

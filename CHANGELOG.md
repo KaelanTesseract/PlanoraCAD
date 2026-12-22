@@ -4,15 +4,52 @@ Hier steht, was sich in jeder Version geändert hat. Die neueste Version steht o
 
 ## 0.0.2-dev.9
 
+**Wichtig vor dem Update:** Diese Version liest und schreibt Dateien bis Dateiformat 43, die Version 0.0.2-dev.8 nur bis Format 36. Sobald du in einem Dokument etwas Neues benutzt (siehe „Hinweise“), lässt sich diese Datei in 0.0.2-dev.8 nicht mehr öffnen. Dateien ohne neue Funktionen bleiben im alten Format. Sichere wichtige Projekte vor dem Update.
+
+**Plattformen:** Windows (64 Bit) mit Installer und Updates aus dem Programm. Ubuntu wird auch unterstützt: Dort baust du das Programm selbst und holst neue Versionen von Hand, Updates aus dem Programm gibt es dort nicht.
+
 ### Neu
 
+- Auswählen in der 3D-Ansicht wie in Fusion: Mit der linken Taste ziehst du ein Fenster (Taste 1), eine Freihandform (2) oder malst über die Teile (3). Umschalt fügt hinzu, Strg schaltet um. Dazu gibt es Auswahlpriorität, Auswahlfilter und „Durch alles wählen“. Auch in Fenstern wie „Abrunden“ kannst du so mehrere Kanten auf einmal wählen.
+- Auswahlsätze: Eine Auswahl lässt sich unter einem Namen im Browser speichern und später wieder aufrufen.
+- Weitere Auswahlwerkzeuge (Menü „Auswählen“): nach Name, nach Größe, nach Begrenzung, Auswahl invertieren sowie „Anfangsknoten und Umgrenzung“ für zusammenhängende Flächen.
+- Markierungsmenü: Ein Rechtsklick in der Ansicht öffnet ein Rad mit acht Befehlen und darunter die Liste zum Element. Wer mit der rechten Taste zieht, wählt den Befehl in dieser Richtung direkt.
+- Befehlsbox (Taste S): Sie öffnet sich am Zeiger, zeigt angeheftete Befehle und durchsucht alle Befehle.
+- Körper isolieren, und Körper, Skizzen oder Konstruktionsgeometrie auf „Nicht auswählbar“ stellen.
+- „In Browser suchen“, „In Fenster suchen“ und „In Zeitachse suchen“ zeigen dir, wo ein Element steckt.
+- Ansicht wie in Fusion: Navigationsleiste mit Orbit (frei oder abhängig, auch um einen gewählten Punkt), Ausrichten nach, Pan, Zoom und Zoom-Fenster. Anpassen geht mit F6 oder einem Doppelklick auf die mittlere Taste.
+- Drei Kameraarten (orthogonal, Perspektive, Perspektive mit orthogonalen Flächen) und sechs visuelle Stile bis zum Drahtkörper.
+- Bis zu vier Ansichtsfenster nebeneinander (Umschalt+1 wechselt), benannte Ansichten im Browser und eine eigene Ausgangsansicht über das Menü am Ansichtswürfel.
+- Ein gemeinsames Fenster „Konstruktionsgeometrie“ für Ebenen, Achsen und Punkte.
+- Drei neue Ebenenarten: „Lotrechte Ebene“, „Ebene durch zwei Kanten“ und „Ebene entlang Pfad“. Ebenen können außerdem einen Versatz und eine eigene Größe haben.
+- Konstruktionspunkte in sechs Arten: an Scheitelpunkt, durch zwei Kanten, durch drei Ebenen, in der Mitte von Kreis, Kugel oder Torus, an Kante und Ebene und entlang Pfad.
+- Benutzerkoordinatensystem (BKS): ein eigenes Koordinatensystem mit Fangpunkt, drei Winkeln und drei Versätzen. Sein Ursprung, seine Achsen und seine Ebenen lassen sich als Bezug wählen.
+- „Objektsichtbarkeit“ in der Navigationsleiste blendet ganze Arten aus, zum Beispiel alle Ebenen, Achsen, Punkte oder Skizzen. Ebenen können ihren Namen zeigen.
+- Konstruktionsachsen und Konstruktionspunkte lassen sich in 3D-Skizzen einbeziehen und auf Flächen projizieren; Ursprungs- und BKS-Achsen lassen sich jetzt auch auf Flächen projizieren.
 - Querbohrungen werden jetzt genau berechnet: Eine runde Bohrung quer durch eine Welle, auch außermittig oder schräg, hat glatte Kanten, die genau auf Welle und Bohrung liegen. Flächen, Kanten und Ecken zählt das Programm wie Fusion, wenn man die Nahtkanten nicht mitzählt (jeder Zylindermantel hat bei uns eine Naht, die Fusion nicht zeigt). Eine zweite Bohrung im selben Teil bleibt genauso genau.
 - T-Stück und Kreuzstück aus zwei gleich dicken Rohren lassen sich jetzt bauen. Vorher lehnte das Programm sie ab. Die Kanten sind wie in Fusion Ellipsenbögen, die sich an zwei Punkten kreuzen.
+- Auch Schnitte mit Kegeln und Kugeln (Zylinder mit Kegel, Kegel mit Kegel, Kugel mit Zylinder oder Kegel) werden jetzt genau berechnet.
 - Liest das Programm eine STEP-Datei mit solchen Bohrungen ein, erkennt es die Kanten wieder als genau.
+
+### Geändert
+
+- Linke Maustaste: Ziehen dreht die Ansicht nicht mehr, sondern wählt aus. Gedreht wird mit Umschalt und mittlerer Taste oder mit der linken Taste am Ansichtswürfel. Die mittlere Taste schwenkt.
+- Mausrad: Es zoomt auf den Zeiger und dreht jetzt wie in Fusion: nach vorn heraus, nach hinten hinein. Wer es wie bisher möchte, setzt in „Datei → Einstellungen …“ den Haken „Zoomrichtung umkehren“.
+- Taste S: Sie öffnet jetzt die Befehlsbox. Die Übersicht der Tastenkürzel steht weiter unter „Ansicht → Tastenkürzel …“.
+- Neue Dokumente beginnen in der orthogonalen Ansicht, wie in Fusion.
+- Einige Befehle heißen jetzt wie in der deutschen Fusion, zum Beispiel „Skizze fertig stellen“, „Wiederherstellen“ und „Ausrichten nach“.
+- Konstruktionsachsen sind jetzt so lang wie in Fusion.
+
+### Behoben
+
+- Die Plug-in-Laufzeit wurde wegen gemeldeter Sicherheitslücken aktualisiert (wasmtime 50.0.5).
 
 ### Hinweise
 
+- Ein höheres Dateiformat schreibt das Programm nur, wenn das Dokument eine dieser Funktionen enthält: Auswahlsätze (Format 37), neue Ebenenarten sowie Versatz und Größe von Ebenen (38), Konstruktionspunkte (39), benannte Ansichten, eigene Ausgangsansicht oder Vorderseite (40), Benutzerkoordinatensystem (41), Achsen als neue Quelle beim Einbeziehen und Projizieren (42), gesperrte Objekte und Isolierung (43). Ältere Versionen lehnen solche Dateien als „zu neu“ ab. Daten gehen dabei nicht verloren.
+- Alte Dokumente: Ursprungsachsen, die in eine 3D-Skizze einbezogen sind, werden beim Neuberechnen kürzer und gehen nicht mehr durch den Ursprung. Maße und Abhängigkeiten an den Enden dieser Linien können sich verschieben. Bitte prüfe solche Skizzen nach dem Öffnen.
 - Keine stillen Fehler bei Schnitten: Findet das Programm den Schnitt zweier Flächen nicht vollständig, meldet es „Der Schnitt von … mit … ist unvollständig“, statt einen fehlerhaften Körper zu bauen. Die früher genannten seltenen stillen Lücken bei Freiformflächen waren nach neuer Messung vermutlich ein Messfehler; in über 1300 Prüffällen trat keine auf.
+- Bekannte Grenzen: „Drücken/Ziehen“, „Bohrung“ und „Verschieben/Kopieren“ stehen im Markierungsmenü schon am Platz, sind am Körper aber noch grau. Rundungen an den neuen, genau berechneten Schnittkanten lehnt das Programm meist noch ab.
 
 ## 0.0.2-dev.8
 
