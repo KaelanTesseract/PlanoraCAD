@@ -989,3 +989,100 @@ fn include_pick_on_a_construction_axis_includes_it() {
     );
     assert!(draft(&s).copies.is_empty());
 }
+
+/// Fix-Runde (Task 3): Ein Klick in der Ansicht auf eine Konstruktionsachse zieht sie mit dem
+/// Werkzeug „3D-Geometrie einbeziehen“ ein, in einem Rückgängig-Schritt.
+#[test]
+fn include_click_in_view_takes_a_construction_axis() {
+    use planora_feature::axes::{AxisDef, AxisEdgeRef, AxisFeature};
+    let mut s = AppState::new();
+    // Linie auf XY entlang y bei x = −20; die Achse durch sie steht 10 % je Ende über.
+    let mut line_sketch = Sketch::new(
+        planora_math::Frame::WORLD,
+        "Quelle",
+        planora_math::Tolerance::default(),
+    );
+    let pa = line_sketch.add_point(-20.0, -20.0).unwrap();
+    let pb = line_sketch.add_point(-20.0, 20.0).unwrap();
+    let c = line_sketch.add_line(pa, pb).unwrap();
+    let first = s
+        .document
+        .add_feature(
+            "Skizze 1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: line_sketch,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let axis = s
+        .document
+        .add_feature(
+            "Achse 1",
+            FeatureKind::Axis(AxisFeature {
+                def: AxisDef::Edge(AxisEdgeRef::Sketch {
+                    sketch: first,
+                    curve: c,
+                }),
+            }),
+        )
+        .unwrap();
+    s.refresh();
+    assert!(
+        s.document.axis_line(axis).is_some(),
+        "{:?}",
+        s.document.feature(axis).unwrap().status
+    );
+    open_new(&mut s, StandardPlane::XY);
+    {
+        let (se, sk) = s.session_sketch_mut().unwrap();
+        se.choose_kind(sk, ToolKind::Include3d);
+        assert_eq!(se.tool, Tool::ProjectEdge);
+    }
+    let filter = planora_app::spun_profile_dialog::pick_filter(&s);
+    assert!(filter.axes, "{filter:?}");
+    let mut cam = OrbitCamera::from_yaw_pitch(
+        Vec3::new(-20.0, 0.0, 0.0),
+        160.0,
+        OrbitCamera::DEFAULT_YAW,
+        OrbitCamera::DEFAULT_PITCH,
+    );
+    cam.look_along(Vec3::new(1.0, -0.6, -0.8), Vec3::Z);
+    cam.set_viewport(W, H);
+    *s.camera_mut() = cam;
+    let mut v = View {
+        ctx: context(),
+        s,
+        time: 0.0,
+    };
+    for _ in 0..3 {
+        v.frame(vec![]);
+    }
+    let n = undo_len(&v.s);
+    // Auf dem Überstand hinter dem Linienende: dort ist nur die Achse.
+    v.click(v.at3(DVec3::new(-20.0, 23.0, 0.0)));
+    let copies = v.s.sketch_draft.as_ref().unwrap().copies.clone();
+    assert_eq!(copies.len(), 1, "{copies:?} {:?}", v.s.message);
+    assert_eq!(
+        copies[0].source,
+        CopySource::Include(IncludeRef::ConstructionAxis(axis))
+    );
+    assert_eq!(undo_len(&v.s), n + 1, "ein Schritt");
+}
+
+/// „Neu verknüpfen“ eingezogener 3D-Geometrie trifft Konstruktionsachsen wie das Werkzeug.
+#[test]
+fn relink_of_an_include_picks_construction_axes() {
+    use planora_app::state::{PickFilter, relink_pick_filter};
+    let include = CopySource::Include(IncludeRef::Origin);
+    assert_eq!(relink_pick_filter(&include), PickFilter::INCLUDE_TOOL);
+    assert!(relink_pick_filter(&include).axes);
+    let edge = CopySource::SketchCurve {
+        sketch: FeatureId(1),
+        curve: CurveId::from_index(0),
+    };
+    assert_eq!(relink_pick_filter(&edge), PickFilter::GEOMETRY);
+}

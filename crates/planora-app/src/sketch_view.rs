@@ -3735,18 +3735,8 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
             state.pick_with(map.local(p), map.viewport(), PickFilter::GEOMETRY)
         }
     };
-    // „Neu verknüpfen“: Eingezogene 3D-Geometrie wählt wie „3D-Geometrie einbeziehen“ (Ecken,
-    // Ebenen, Achsen, Ursprung; Ruling T18-1), alles andere wie „Projizieren“ (Ruling F9).
-    let relink_filter = |family: &planora_feature::CopySource| {
-        if crate::state::relink_picks_like_include(family) {
-            PickFilter::INCLUDE
-        } else if matches!(family, planora_feature::CopySource::Isoparametric { .. }) {
-            // Die Isokurve wählt eine neue Fläche (Skizzen 11b).
-            PickFilter::FACES
-        } else {
-            PickFilter::GEOMETRY
-        }
-    };
+    // „Neu verknüpfen“: siehe [`crate::state::relink_pick_filter`].
+    let relink_filter = crate::state::relink_pick_filter;
     let hover = if let Some(family) = relink_family.as_ref() {
         pointer.and_then(|p| state.pick_with(map.local(p), map.viewport(), relink_filter(family)))
     } else if tool == Tool::ProjectEdge {
@@ -3879,8 +3869,8 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
 /// eines Körpers, ein Konstruktionspunkt oder Ursprung eines BKS (`picked`), dann eine Kurve einer fertigen Skizze
 /// davor, der Ursprung, die Achse eines BKS und die Achsen des Ursprungs (über den
 /// Bildschirmabstand), dann Fläche, Konstruktionsebene oder Ebene eines BKS, zuletzt eine eingeblendete Grundebene. Eine Konstruktionsachse trifft
-/// nur, wenn der Filter sie zulässt (Feld „Achse“ des Drehprofils, Feld „Kurven“ von „Auf Fläche
-/// projizieren“).
+/// nur, wenn der Filter sie zulässt (Werkzeug „3D-Geometrie einbeziehen“, Feld „Achse“ des
+/// Drehprofils, Feld „Kurven“ von „Auf Fläche projizieren“).
 pub fn include_pick(
     state: &AppState,
     map: &Mapper,
@@ -3894,8 +3884,8 @@ pub fn include_pick(
             return Some(IncludePick::Vertex { body, edge, end });
         }
         Some(Pick::Edge(EdgeRef { body, edge })) => return Some(IncludePick::Edge(body, edge)),
-        // Nur die Felder „Achse“ des Drehprofils und „Kurven“ von „Auf Fläche projizieren“
-        // lassen Konstruktionsachsen treffen.
+        // Nur das Werkzeug „3D-Geometrie einbeziehen“ und die Felder „Achse“ des Drehprofils und
+        // „Kurven“ von „Auf Fläche projizieren“ lassen Konstruktionsachsen treffen.
         Some(Pick::Axis(id)) => return Some(IncludePick::ConstructionAxis(id)),
         // Ein Konstruktionspunkt (TP 7 E2) geht wie eine Ecke vor Kurven früherer Skizzen.
         Some(Pick::Point(id)) => return Some(IncludePick::ConstructionPoint(id)),

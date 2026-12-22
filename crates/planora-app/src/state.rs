@@ -1286,6 +1286,12 @@ impl PickFilter {
         ucs: false,
         ucs_axes: true,
     };
+    /// Werkzeug „3D-Geometrie einbeziehen“ und „Neu verknüpfen“ eingezogener 3D-Geometrie: wie
+    /// [`PickFilter::INCLUDE`], dazu Konstruktionsachsen (TP 7 Nachtrag, wie Fusion).
+    pub const INCLUDE_TOOL: PickFilter = PickFilter {
+        axes: true,
+        ..PickFilter::INCLUDE
+    };
     /// „Im Modell wählen“ einer Skizze (Plug-in-Dialog): nur Kurven und Punkte fertiger Skizzen
     /// (Körper verdecken sie weiter).
     pub const SKETCHES: PickFilter = PickFilter {
@@ -9100,6 +9106,20 @@ pub fn relink_pickable(source: &CopySource) -> bool {
 /// „Projizieren“.
 pub fn relink_picks_like_include(family: &CopySource) -> bool {
     matches!(family, CopySource::Include(_))
+}
+
+/// Was ein Klick bei „Neu verknüpfen“ für die Herkunft `family` treffen darf: eingezogene
+/// 3D-Geometrie wie das Werkzeug „3D-Geometrie einbeziehen“ (Ecken, Ebenen, Achsen samt
+/// Konstruktionsachsen, Ursprung; Ruling T18-1), die Isokurve eine neue Fläche (Skizzen 11b),
+/// alles andere wie „Projizieren“ (Ruling F9).
+pub fn relink_pick_filter(family: &CopySource) -> PickFilter {
+    if relink_picks_like_include(family) {
+        PickFilter::INCLUDE_TOOL
+    } else if matches!(family, CopySource::Isoparametric { .. }) {
+        PickFilter::FACES
+    } else {
+        PickFilter::GEOMETRY
+    }
 }
 
 /// Der Körper, den ein Feature fortführt (sein Ergebnis ist für den Nutzer „derselbe Körper“):
