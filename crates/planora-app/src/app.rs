@@ -4052,6 +4052,9 @@ impl eframe::App for PlanoraApp {
         // Schon vor der Statuszeile, damit sie im Bild, in dem die Meldung erscheint, nicht
         // „Update verfügbar“ zeigt.
         self.auto_open_update_notice();
+        // Laufender Befehl (TP 8 E3): eine Anfrage OK/Abbrechen gilt ab hier ein Bild lang für
+        // den zuletzt begonnenen Befehl, vor Tasten, Werkzeugen und Dialogen.
+        self.ws.active_tab_mut().state.begin_running_frame(&ctx);
         // Esc einer laufenden Ziehauswahl bricht nur sie ab, vor Tasten und Dialogen (TP 8).
         crate::select_drag::take_escape(&ctx, &mut self.ws.active_tab_mut().state);
         // Esc beendet ein Navigationswerkzeug und lässt einen offenen Befehl stehen (TP 8 E2).
@@ -4345,6 +4348,8 @@ impl eframe::App for PlanoraApp {
         // Nach allen Feldern und Dialogen (auch abgedockten): deren unverbrauchte Tasten; vor den
         // Schritten für Rückgängig, damit eine Änderung im selben Bild ein Schritt wird.
         self.shortcuts_from_children(&ctx);
+        // Nach allen Dialogen: die gezeigten Befehlsfenster dieses Bilds übernehmen (TP 8 E3).
+        self.ws.active_tab_mut().state.end_running_frame(&ctx);
         // Weitergereichte Tasten aus dem Baumfenster (dieses Bild): eine dadurch geöffnete
         // Rückfrage des Baums erscheint über dem Baumfenster.
         if let Some(before) = self.tree_keys_fed.take() {

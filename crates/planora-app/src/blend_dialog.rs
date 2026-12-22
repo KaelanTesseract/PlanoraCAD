@@ -813,8 +813,10 @@ impl BlendDialog {
                         cancel = true;
                     }
                 });
-                // Wie in Fusion: ein Enter direkt im Feld übernimmt.
-                run |= crate::dialog::enter_confirms(ui, field_enter, errors.is_empty());
+                // Wie in Fusion: ein Enter direkt im Feld übernimmt; ohne Kante gibt es nichts
+                // zu übernehmen (OK im Rad grau, TP 8 E3).
+                let ready = errors.is_empty() && self.chosen_edges(state).is_some();
+                run |= crate::dialog::enter_confirms(ui, field_enter, ready);
             });
         let keep = if run {
             self.execute(state)

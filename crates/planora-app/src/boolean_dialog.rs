@@ -114,14 +114,17 @@ impl BooleanDialog {
                 }
                 let can_run = self.can_run();
                 ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(can_run, egui::Button::new(tr!("boolean-run")))
-                        .on_disabled_hover_text(tr!("boolean-same-body"))
-                        .clicked()
+                    // OK und Abbrechen von außen (Rad) gehen über die Knöpfe.
+                    if crate::dialog::ok_pressed(ui, can_run)
+                        | ui.add_enabled(can_run, egui::Button::new(tr!("boolean-run")))
+                            .on_disabled_hover_text(tr!("boolean-same-body"))
+                            .clicked()
                     {
                         run = true;
                     }
-                    if ui.button(tr!("common-cancel")).clicked() {
+                    if crate::dialog::cancel_requested(ui)
+                        | ui.button(tr!("common-cancel")).clicked()
+                    {
                         cancel = true;
                     }
                 });

@@ -1303,7 +1303,11 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
             }
             None => hover_plane_click(state, None),
         }
+        // „Abbrechen“ von außen (Rad, TP 8 E3) wirkt wie Esc; OK gibt es hier nicht.
+        let cancel_request = state.confirm_for(crate::running_command::RunningKind::PickMode)
+            == Some(crate::running_command::Confirm::Cancel);
         if response.secondary_clicked()
+            || cancel_request
             || (!typing(ui.ctx()) && ui.input(|i| i.key_pressed(egui::Key::Escape)))
         {
             state.cancel_pending_pick();

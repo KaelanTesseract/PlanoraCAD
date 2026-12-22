@@ -487,9 +487,10 @@ pub fn show_as(
             },
             |ui| {
                 ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(!invalid.get(), egui::Button::new(tr!("common-ok")))
-                        .clicked()
+                    // OK von außen (Rad) wie der Knopf.
+                    if dialog::ok_pressed(ui, !invalid.get())
+                        | ui.add_enabled(!invalid.get(), egui::Button::new(tr!("common-ok")))
+                            .clicked()
                     {
                         ok = true;
                     }

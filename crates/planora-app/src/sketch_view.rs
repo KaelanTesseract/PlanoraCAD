@@ -3141,7 +3141,13 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
 
     // Getippte Werte werden beim Klick und bei der Eingabe zu Maßen; die Formeln darin brauchen die
     // Parameter.
+    // OK und Abbrechen von außen (Rad, TP 8 E3): OK nimmt den Weg der Eingabe, Abbrechen den von
+    // Esc (`cancel`).
+    let confirm = state.confirm_for(crate::running_command::RunningKind::SketchTool);
+    let ok_request = confirm == Some(crate::running_command::Confirm::Ok);
+    let cancel_request = confirm == Some(crate::running_command::Confirm::Cancel);
     let commit_scope = ((response.clicked_by(PointerButton::Primary)
+        || ok_request
         || ui.input(|i| i.key_pressed(egui::Key::Enter)))
         && state
             .sketch_session
@@ -3232,10 +3238,11 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
         }
     }
     // Ein offenes Einfügen-Fenster (DXF, SVG) nimmt Esc selbst; die Skizze sieht sie nicht.
-    let esc = !flyout
-        && !dialog_takes_esc
-        && !viewport::typing(ui.ctx())
-        && ui.input(|i| i.key_pressed(egui::Key::Escape));
+    let esc = cancel_request
+        || (!flyout
+            && !dialog_takes_esc
+            && !viewport::typing(ui.ctx())
+            && ui.input(|i| i.key_pressed(egui::Key::Escape)));
     // Griffzug: Die rechte Taste und Esc nehmen ihn ganz zurück. Das steht vor dem Ende des Zugs, denn
     // Esc beendet schon hier den Zug von egui, und das hieße Annehmen. Die Taste gilt damit als
     // verbraucht: Sie leert nicht auch noch die Auswahl.
@@ -3513,12 +3520,14 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
         se.box_aborted = false;
     }
 
-    // Tasten (nicht, solange ein Eingabefeld die Tastatur hat)
-    if !viewport::typing(ui.ctx()) {
+    // Tasten (nicht, solange ein Eingabefeld die Tastatur hat); OK und Abbrechen von außen auch
+    // dann (das Rad hat die Tastatur nicht).
+    let typing = viewport::typing(ui.ctx());
+    if !typing || ok_request || cancel_request {
         let (enter, delete) = ui.input(|i| {
             (
-                i.key_pressed(egui::Key::Enter),
-                i.key_pressed(egui::Key::Delete),
+                ok_request || (!typing && i.key_pressed(egui::Key::Enter)),
+                !typing && i.key_pressed(egui::Key::Delete),
             )
         });
         if esc {

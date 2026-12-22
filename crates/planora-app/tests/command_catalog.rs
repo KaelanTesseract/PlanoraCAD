@@ -93,8 +93,6 @@ fn later_actions_are_grey_and_do_nothing() {
         Action::FindInWindow,
         Action::CommandBox,
         Action::SketchCommandBox,
-        Action::MarkingOk,
-        Action::MarkingCancel,
     ] {
         assert!(availability(&ws(), a).is_err(), "{a:?}");
         let (mut w, _) = sketch_ws();

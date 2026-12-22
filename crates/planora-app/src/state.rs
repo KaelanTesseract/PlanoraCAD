@@ -317,6 +317,9 @@ pub struct AppState {
     /// Aktives Navigationswerkzeug (Orbit, Schwenken, Zoom; TP 8 E2): Linksziehen in der 3D-Ansicht
     /// navigiert. Sitzungszustand, nicht gespeichert, nicht im Rückgängig.
     pub nav_tool: Option<crate::nav_tool::NavTool>,
+    /// Laufende Befehle und die Anfrage OK/Abbrechen von außen (TP 8 E3, Spec §5.2).
+    /// Sitzungszustand, nicht gespeichert, nicht im Rückgängig.
+    pub(crate) running: crate::running_command::RunningLog,
     /// Das Rechteck, das der Fenster-Zoom gerade aufzieht (Bildpunkte im Bereich des Fensters:
     /// Druckpunkt, aktueller Punkt). Ansichtszustand, nicht im Dokument.
     pub window_zoom_drag: Option<(glam::Vec2, glam::Vec2)>,
@@ -1589,6 +1592,7 @@ impl AppState {
             drag_right_abort: false,
             panes: ViewPanes::single(OrbitCamera::default()),
             nav_tool: None,
+            running: Default::default(),
             window_zoom_drag: None,
             orbit_kind: crate::nav_tool::OrbitKind::default(),
             zoom_tool: crate::nav_tool::NavTool::Zoom,

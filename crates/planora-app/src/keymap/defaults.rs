@@ -720,6 +720,8 @@ impl Action {
     pub fn keeps_nav_tool(self) -> bool {
         self.view_command().is_some()
             || matches!(self, Action::ViewPan | Action::ViewOrbit | Action::ViewZoom)
+            // OK/Abbrechen gelten dem laufenden Befehl, auch dem Navigationswerkzeug selbst.
+            || matches!(self, Action::MarkingOk | Action::MarkingCancel)
     }
 
     /// Stelle in [`Action::ALL`] (die Varianten stehen dort in Tabellenreihenfolge).

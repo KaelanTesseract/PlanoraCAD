@@ -352,9 +352,19 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         | Action::SelectSeedBoundary
         | Action::FindInBrowser
         | Action::FindInWindow
-        | Action::FindInTimeline
-        | Action::MarkingOk
-        | Action::MarkingCancel => {}
+        | Action::FindInTimeline => {}
+        // OK und Abbrechen des laufenden Befehls (Spec §5.2): wirken im nächsten Bild an dessen
+        // Enter- bzw. Esc-Stelle; grau (siehe Katalog) tun sie nichts.
+        Action::MarkingOk | Action::MarkingCancel => {
+            if crate::command_catalog::availability(ws, a).is_ok() {
+                let c = if a == Action::MarkingOk {
+                    crate::running_command::Confirm::Ok
+                } else {
+                    crate::running_command::Confirm::Cancel
+                };
+                ws.active_tab_mut().state.request_confirm(c);
+            }
+        }
         Action::PlaneOffset
         | Action::PlaneAngle
         | Action::PlaneMid

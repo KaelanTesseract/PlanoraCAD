@@ -450,6 +450,8 @@ mod revolve_grip;
 mod revolve_state;
 #[path = "rotate_grip_angle.rs"]
 mod rotate_grip_angle;
+#[path = "running_command.rs"]
+mod running_command;
 #[path = "save_step.rs"]
 mod save_step;
 #[path = "sdk_gleich.rs"]

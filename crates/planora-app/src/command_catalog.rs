@@ -107,9 +107,18 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
         | Action::SelectSeedBoundary
         | Action::FindInBrowser
         | Action::FindInWindow
-        | Action::FindInTimeline
-        | Action::MarkingOk
-        | Action::MarkingCancel => Err(tr!("catalog-not-yet")),
+        | Action::FindInTimeline => Err(tr!("catalog-not-yet")),
+        // OK und Abbrechen des laufenden Befehls (Spec §5.2): ohne Befehl grau; OK auch, wenn der
+        // Befehl so noch nicht übernehmen kann (wie sein OK-Knopf).
+        Action::MarkingOk => match state.running_command() {
+            None => Err(tr!("catalog-no-running-command")),
+            Some(r) if !r.ok_ready => Err(tr!("catalog-ok-not-ready")),
+            Some(_) => Ok(()),
+        },
+        Action::MarkingCancel => match state.running_command() {
+            None => Err(tr!("catalog-no-running-command")),
+            Some(_) => Ok(()),
+        },
         // TP 8 E3 (Spec §8): ändern nur die Ansicht, sind aber ein Schritt (alte Version grau).
         Action::Isolate => {
             crate::isolate::isolate_block(state, read_only, in_drawing).map_or(Ok(()), Err)

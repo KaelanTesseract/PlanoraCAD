@@ -239,9 +239,9 @@ impl MinRadiusDialog {
                     // Anordnung die ganze freie Höhe.
                     ui.horizontal(|ui| {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add_enabled(can_apply, egui::Button::new(tr!("analysis-ok")))
-                                .clicked()
+                            if crate::dialog::ok_pressed(ui, can_apply)
+                                | ui.add_enabled(can_apply, egui::Button::new(tr!("analysis-ok")))
+                                    .clicked()
                             {
                                 ok = true;
                             }

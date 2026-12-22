@@ -305,7 +305,18 @@ fn closest_on_segment_to_ray(a: DVec3, b: DVec3, o: DVec3, d: DVec3) -> DVec3 {
 /// Esc beendet ein Navigationswerkzeug und wird dabei verbraucht, bevor Dialoge es sehen (sonst
 /// schlösse es den offenen Befehl). Vor allen Dialogen aufrufen; `true`, wenn Esc so verbraucht
 /// wurde.
+///
+/// OK und Abbrechen von außen (Rad, TP 8 E3) beenden es hier ebenso: Es hat nichts zu übernehmen.
 pub fn take_escape(ctx: &egui::Context, state: &mut AppState) -> bool {
+    if state.nav_tool.is_some()
+        && state
+            .confirm_for(crate::running_command::RunningKind::NavTool)
+            .is_some()
+    {
+        state.end_nav_tool();
+        ctx.request_repaint();
+        return true;
+    }
     if state.nav_tool.is_none() || !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         return false;
     }
