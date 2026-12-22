@@ -356,7 +356,7 @@ pub fn request_delete(state: &mut AppState, id: FeatureId) {
 }
 
 /// „Unterdrücken“/„Aktivieren“. Betrifft es die geöffnete Skizze, bleibt alles unverändert
-/// („Zuerst die Skizze beenden“); eine andere offene Skizze wird vorher beendet.
+/// („Zuerst die Skizze fertig stellen“); eine andere offene Skizze wird vorher beendet.
 pub fn toggle_suppress(state: &mut AppState, id: FeatureId) -> Result<(), String> {
     state.message = None;
     let Some(suppressed) = state.document.feature(id).map(|f| f.suppressed) else {

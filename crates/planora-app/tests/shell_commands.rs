@@ -620,9 +620,27 @@ fn status_stays_readable_with_the_real_bottom_field() {
         assert!(v.bottom.width() >= MIN_BOTTOM, "{size:?}: {:?}", v.bottom);
     }
 
-    // Lange Fehlermeldung (mehr als 150 Zeichen). Das Fußfeld der Skizze ist mit dem Knopf „Skizze
-    // fertig stellen“ breiter geworden und lässt der Meldung bei 1100 px keinen Platz mehr für drei
-    // Zeilen; sie wird darum bei geschlossener Skizze geprüft.
+    // Bei offener Skizze: Die Meldung „erst die Skizze fertig stellen“ und eine lange Meldung
+    // (mehr als 150 Zeichen) sind in 1920 × 1080 und 1400 ganz zu lesen.
+    let end_first = "Zuerst die Skizze fertig stellen (Knopf „Skizze fertig stellen“ unten), dann erneut versuchen";
+    let long_open = "Erzeugen fehlgeschlagen: Die Fläche liegt nicht in einer Ebene, deshalb lässt sich darauf keine Skizze anlegen. Bitte zuerst eine ebene Fläche des Körpers wählen.";
+    for msg in [end_first, long_open] {
+        app.ws_mut().active_tab_mut().state.message = Some(msg.into());
+        for size in [vec2(1920.0, 1080.0), big] {
+            let v = status_at(&mut app, size);
+            assert_eq!(v.seen.text, msg, "{size:?}");
+            assert!(
+                !v.seen.elided,
+                "{size:?}: offene Skizze, Meldung ganz sichtbar"
+            );
+        }
+    }
+    // Bei 1100 px passt „erst die Skizze fertig stellen“ noch ganz; die lange Meldung nicht mehr
+    // (der Knopf „Skizze fertig stellen“ ist breit, siehe offene-punkte.md).
+    app.ws_mut().active_tab_mut().state.message = Some(end_first.into());
+    let v = status_at(&mut app, small);
+    assert!(!v.seen.elided, "1100: offene Skizze, Hinweis ganz sichtbar");
+    // Lange Fehlermeldung (mehr als 150 Zeichen) bei geschlossener Skizze.
     app.ws_mut().active_tab_mut().state.close_sketch();
     let long = "Erzeugen fehlgeschlagen: Die Fläche liegt nicht in einer Ebene, deshalb lässt sich darauf keine Skizze anlegen. Bitte zuerst eine ebene Fläche des Körpers wählen.";
     app.ws_mut().active_tab_mut().state.message = Some(long.into());

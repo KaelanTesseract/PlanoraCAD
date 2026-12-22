@@ -242,7 +242,7 @@ pub fn layout_in_mode(
     let left = content.left() + SHELL_INSET;
     r.free.min.x = left + STRIP_W + GAP;
     // Das Fußfeld darf breiter sein als zwischen den Spalten: links steht nur die schmale Leiste,
-    // und die rechte Spalte endet über ihm. So passen Zustand und „Skizze beenden“ auch in
+    // und die rechte Spalte endet über ihm. So passen Zustand und „Skizze fertig stellen“ auch in
     // schmalen Fenstern; der Status weicht wie im Modell bis GAP vor dem Fuß zurück.
     let avail = content.width() - 2.0 * (SHELL_INSET + STRIP_W + GAP);
     let foot_w = bottom_width

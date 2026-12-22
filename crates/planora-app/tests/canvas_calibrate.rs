@@ -463,7 +463,7 @@ fn calibrate_disabled_while_sketch_open() {
     // Gesperrt: Start, Menü und Taste.
     assert_eq!(
         tab.state.start_calibrate(id),
-        Err("Erst die Skizze beenden".to_string())
+        Err("Erst die Skizze fertig stellen".to_string())
     );
     assert!(tab.state.calibrate.is_none());
     let menu = context_menu(&mut tab.state, &name, "Kalibrieren");
@@ -474,7 +474,7 @@ fn calibrate_disabled_while_sketch_open() {
     planora_app::commands::run_action(&mut ws, Action::CanvasCalibrate);
     let s = &ws.active_tab().state;
     assert!(s.calibrate.is_none());
-    assert_eq!(s.message.as_deref(), Some("Erst die Skizze beenden"));
+    assert_eq!(s.message.as_deref(), Some("Erst die Skizze fertig stellen"));
     // Ohne Skizze startet die Taste mit der gewählten Leinwand.
     ws.active_tab_mut().state.close_sketch();
     ws.active_tab_mut().state.select_canvas(id);

@@ -472,6 +472,10 @@ fn body_menu_entries_stay_for_body_face_edge_and_vertex() {
     s.document.assign_appearance(&[key], &look);
     let f = face(&s);
     let Pick::Face(fr) = f else { unreachable!() };
+    // Die Fläche unter dem Rechtsklick hat eine eigene Überschreibung.
+    let kernel_ref = planora_app::appearance_dialog::face_ref_of(&s, 0, fr.face).unwrap();
+    s.document
+        .assign_face_appearance(&[(key, kernel_ref)], &look);
     s.body_pick_face = Some((0, fr.face));
     let eref = s.bodies[0]
         .solid
@@ -499,6 +503,7 @@ fn body_menu_entries_stay_for_body_face_edge_and_vertex() {
             "~RemoveMaterial",
             "Appearance",
             "~RemoveAppearance",
+            "~RemoveFaceAppearance",
             "Properties",
         ] {
             assert!(

@@ -249,7 +249,7 @@ fn canvas_menu_disabled_while_sketch_open_with_tooltip() {
     tab.state.open_sketch(sk).unwrap();
     assert_eq!(
         tab.state.canvas_lock().as_deref(),
-        Some("Erst die Skizze beenden")
+        Some("Erst die Skizze fertig stellen")
     );
     let en = planora_i18n::with_lang(&planora_i18n::english(), || tab.state.canvas_lock());
     assert_eq!(en.as_deref(), Some("Finish the sketch first"));
@@ -270,7 +270,7 @@ fn canvas_menu_disabled_while_sketch_open_with_tooltip() {
         );
     }
     assert!(
-        find(&seen, "Erst die Skizze beenden").is_some(),
+        find(&seen, "Erst die Skizze fertig stellen").is_some(),
         "Tooltip fehlt: {:?}",
         seen.iter().map(|t| t.text.as_str()).collect::<Vec<_>>()
     );
@@ -286,7 +286,7 @@ fn canvas_menu_disabled_while_sketch_open_with_tooltip() {
     assert_eq!(tab.state.edit_request, None);
     assert_eq!(
         tab.state.message.as_deref(),
-        Some("Erst die Skizze beenden")
+        Some("Erst die Skizze fertig stellen")
     );
     assert_eq!(
         tab.state.open_sketch_id(),

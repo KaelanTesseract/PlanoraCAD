@@ -2411,7 +2411,7 @@ pub(crate) fn open_insert_svg(ws: &mut Workspace) {
 }
 
 /// Öffnet das Fenster „Leinwand“ (Menü „Einfügen“, Taste). Gesperrt, solange eine Skizze offen
-/// ist (Meldung „Erst die Skizze beenden“); andere Befehlsfenster, die in der Ansicht wählen,
+/// ist (Meldung „Erst die Skizze fertig stellen“); andere Befehlsfenster, die in der Ansicht wählen,
 /// schließen. Nicht in schreibgeschützten Ansichten.
 pub(crate) fn open_insert_canvas(ws: &mut Workspace) {
     let dir = ws.exchange_dir.clone().unwrap_or_else(default_dir);
@@ -2445,7 +2445,7 @@ pub(crate) fn open_insert_canvas(ws: &mut Workspace) {
 
 /// Menü „Einfügen“ (Skizzen 9): „DXF einfügen …“, „SVG einfügen …“ und „Leinwand …“, je mit der
 /// Taste aus der Belegung. „Leinwand …“ ist gesperrt, solange eine Skizze offen ist (Hinweis
-/// „Erst die Skizze beenden“).
+/// „Erst die Skizze fertig stellen“).
 #[doc(hidden)]
 pub fn insert_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     let hint = |ws: &Workspace, a| keymap::shortcut_hint(&ws.keymap, a);

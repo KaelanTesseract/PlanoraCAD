@@ -107,12 +107,12 @@ pub fn sketch_keys_hint() -> String {
     tr!("shell-sketch-keys-hint")
 }
 
-/// Gemerkte Wunschbreite des Fußfelds (Hinweis, Status, „Skizze beenden“, Rand).
+/// Gemerkte Wunschbreite des Fußfelds (Hinweis, Status, „Skizze fertig stellen“, Rand).
 pub(crate) fn sketch_foot_width_key() -> egui::Id {
     sketch_foot_id().with("wanted")
 }
 
-/// Gemerkte Mindestbreite des Fußfelds (Status, „Skizze beenden“, Rand; der Hinweis kürzt sich).
+/// Gemerkte Mindestbreite des Fußfelds (Status, „Skizze fertig stellen“, Rand; der Hinweis kürzt sich).
 pub(crate) fn sketch_foot_min_key() -> egui::Id {
     sketch_foot_id().with("min")
 }
