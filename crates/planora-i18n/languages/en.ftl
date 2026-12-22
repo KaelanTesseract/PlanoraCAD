@@ -5493,3 +5493,9 @@ catalog-ok-not-ready = The running command cannot be applied yet
 catalog-needs-sketch-open = Only in an open sketch
 catalog-not-in-drawing = Not available in a drawing
 catalog-not-isolated = Nothing is isolated
+# TP 8 E3: Befehlsbox (S)
+command-box-busy = Finish the running command first
+command-box-search = Search
+command-box-pin = Pin to Shortcuts
+command-box-unpin = Unpin from Shortcuts
+command-box-no-hits = No matches

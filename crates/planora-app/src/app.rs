@@ -1550,7 +1550,11 @@ impl PlanoraApp {
     fn run_pressed(&mut self, ctx: &egui::Context, pressed: &[Action], strip_text: bool) {
         for &a in Action::ALL.iter().filter(|a| pressed.contains(a)) {
             let request = commands::run_key_pressed(&mut self.ws, a);
-            if strip_text && matches!(request, MenuRequest::Shortcuts | MenuRequest::Feedback) {
+            // Die Befehlsbox (S) bekommt gleich ein Suchfeld mit Fokus: Das „s“ gehört nicht hinein.
+            let opens_box = matches!(a, Action::CommandBox | Action::SketchCommandBox);
+            if strip_text
+                && (opens_box || matches!(request, MenuRequest::Shortcuts | MenuRequest::Feedback))
+            {
                 // Sicherheitshalber: der Text der Taste soll nicht im neuen Textfeld landen.
                 ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
             }
@@ -4063,6 +4067,13 @@ impl eframe::App for PlanoraApp {
             self.shortcuts(&ctx);
         }
         self.feed_child_keys(&ctx);
+        // Befehlsbox (S, TP 8 E3): vor den Fenstern und Ansichten, die Esc, Enter und Pfeile fest
+        // lesen; ein davor offenes Fenster schließt sie.
+        if !self.input_locked() {
+            let windows = self.windows_open() || self.projects.is_open();
+            let request = crate::command_box::show(&ctx, &mut self.ws, windows);
+            self.apply_menu_request(&ctx, request);
+        }
         // Esc der Übersicht vor den Ansichten (weder Auswahl noch Skizze sollen es sehen).
         keymap::overview::take_escape(&ctx, &mut self.overview, self.ws.prompt.is_some());
         feedback_dialog::take_escape(&ctx, &mut self.feedback, self.ws.prompt.is_some());

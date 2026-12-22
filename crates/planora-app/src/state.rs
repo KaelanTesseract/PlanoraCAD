@@ -320,6 +320,9 @@ pub struct AppState {
     /// Laufende Befehle und die Anfrage OK/Abbrechen von außen (TP 8 E3, Spec §5.2).
     /// Sitzungszustand, nicht gespeichert, nicht im Rückgängig.
     pub(crate) running: crate::running_command::RunningLog,
+    /// Die offene Befehlsbox (Taste S, TP 8 E3, Spec §6). Sitzungszustand, nicht gespeichert,
+    /// nicht im Rückgängig; kein laufender Befehl.
+    pub command_box: Option<crate::command_box::CommandBox>,
     /// Das Rechteck, das der Fenster-Zoom gerade aufzieht (Bildpunkte im Bereich des Fensters:
     /// Druckpunkt, aktueller Punkt). Ansichtszustand, nicht im Dokument.
     pub window_zoom_drag: Option<(glam::Vec2, glam::Vec2)>,
@@ -1593,6 +1596,7 @@ impl AppState {
             panes: ViewPanes::single(OrbitCamera::default()),
             nav_tool: None,
             running: Default::default(),
+            command_box: None,
             window_zoom_drag: None,
             orbit_kind: crate::nav_tool::OrbitKind::default(),
             zoom_tool: crate::nav_tool::NavTool::Zoom,

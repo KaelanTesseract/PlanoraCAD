@@ -80,6 +80,8 @@ mod center_of_mass;
 mod close_handling;
 #[path = "comb_dialog.rs"]
 mod comb_dialog;
+#[path = "command_box.rs"]
+mod command_box;
 #[path = "command_catalog.rs"]
 mod command_catalog;
 #[path = "construct_dialog.rs"]

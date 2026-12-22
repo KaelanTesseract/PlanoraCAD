@@ -162,10 +162,11 @@ pub fn duration_text(d: std::time::Duration) -> String {
 }
 
 fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuRequest {
-    // Übersicht der Tasten, die Auswahlwerkzeuge und die Ansichtsbefehle (Einpassen) ändern
-    // nichts am Dokument: auch in alten Versionen.
+    // Übersicht der Tasten, die Befehlsbox, die Auswahlwerkzeuge und die Ansichtsbefehle
+    // (Einpassen) ändern nichts am Dokument: auch in alten Versionen.
     if a.area() == Area::Model
         && a != Action::ShowShortcuts
+        && a != Action::CommandBox
         && !a.selection_tool()
         && a.view_command().is_none()
         && ws.active_tab().read_only
@@ -343,8 +344,6 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         Action::PressPull
         | Action::Hole
         | Action::MoveCopy
-        | Action::CommandBox
-        | Action::SketchCommandBox
         | Action::SelectByName
         | Action::SelectByBoundary
         | Action::SelectBySize
@@ -353,6 +352,18 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         | Action::FindInBrowser
         | Action::FindInWindow
         | Action::FindInTimeline => {}
+        // Befehlsbox (Spec §6): öffnet am Zeiger (der Ort folgt im nächsten Bild); grau (laufender
+        // Befehl, siehe Katalog) tut sie nichts.
+        Action::CommandBox | Action::SketchCommandBox => {
+            if crate::command_catalog::availability(ws, a).is_ok() {
+                let area = if a == Action::SketchCommandBox {
+                    Area::Sketch
+                } else {
+                    Area::Model
+                };
+                crate::command_box::open(&mut ws.active_tab_mut().state, area);
+            }
+        }
         // OK und Abbrechen des laufenden Befehls (Spec §5.2): wirken im nächsten Bild an dessen
         // Enter- bzw. Esc-Stelle; grau (siehe Katalog) tun sie nichts.
         Action::MarkingOk | Action::MarkingCancel => {

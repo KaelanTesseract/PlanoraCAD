@@ -722,6 +722,8 @@ impl Action {
             || matches!(self, Action::ViewPan | Action::ViewOrbit | Action::ViewZoom)
             // OK/Abbrechen gelten dem laufenden Befehl, auch dem Navigationswerkzeug selbst.
             || matches!(self, Action::MarkingOk | Action::MarkingCancel)
+            // Die Befehlsbox ist kein Befehl: Sie öffnet bei laufendem Werkzeug nicht (TP 8 E3).
+            || matches!(self, Action::CommandBox | Action::SketchCommandBox)
     }
 
     /// Stelle in [`Action::ALL`] (die Varianten stehen dort in Tabellenreihenfolge).

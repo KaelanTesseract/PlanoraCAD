@@ -242,6 +242,24 @@ pub struct Config {
     /// geschrieben.
     #[serde(default, skip_serializing_if = "PluginDevConfig::is_default")]
     pub plugin_dev: PluginDevConfig,
+    /// Angeheftete Befehle der Befehlsbox (S) im Modell (TP 8 E3, Spec §6): feste Namen der
+    /// Aktionen (wie in `keys`) bzw. volle Kennungen der Plug-in-Befehle, in der Reihenfolge der
+    /// Symbolreihe. `None`: die Vorgabe; nur geschrieben, wenn die Liste von ihr abweicht.
+    /// Unbekannte Namen (Plug-in entfernt) bleiben stehen. Nachsichtig gelesen: kein Feld oder
+    /// unlesbar → Vorgabe.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_names"
+    )]
+    pub verknuepfungen_modell: Option<Vec<String>>,
+    /// Wie `verknuepfungen_modell`, für die Befehlsbox in der Skizze.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_names"
+    )]
+    pub verknuepfungen_skizze: Option<Vec<String>>,
     /// Felder oberster Ebene, die dieser Programmstand nicht kennt (aus einer neueren Version):
     /// Sie werden unverändert zurückgeschrieben (E4-001), am Ende der Datei. Ohne solche Felder
     /// bleibt die Datei bytegleich. Grenze: nur oberste Ebene (unbekannte Felder in Einträgen wie
@@ -876,6 +894,8 @@ impl Default for Config {
             measure: MeasureConfig::default(),
             materials: MaterialConfig::default(),
             plugin_dev: PluginDevConfig::default(),
+            verknuepfungen_modell: None,
+            verknuepfungen_skizze: None,
             extra: serde_json::Map::new(),
         }
     }
@@ -1061,6 +1081,19 @@ fn lenient_favorites<'de, D: Deserializer<'de>>(
 /// (oder leer), gilt als unbekannt; aus `net_hosts` zählen nur die Texte; ein `folder`, der kein
 /// absoluter Pfad ist, gilt als nicht gesetzt, ein `folder_write`, das kein Wahrheitswert ist,
 /// als `false`; aus `settings` zählen nur Einträge mit Text als Wert.
+/// Liest eine Liste von Namen (angeheftete Befehle) nachsichtig: keine Liste → `None` (Vorgabe),
+/// Einträge, die keine Texte sind, entfallen.
+fn lenient_names<'de, D: Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Vec<String>>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(value.as_array().map(|list| {
+        list.iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect()
+    }))
+}
+
 fn lenient_plugins<'de, D: Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<BTreeMap<String, PluginConfig>, D::Error> {

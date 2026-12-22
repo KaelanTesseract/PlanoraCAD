@@ -19,6 +19,7 @@ pub mod cards;
 pub mod catalog_hint;
 pub mod center_of_mass;
 pub mod comb_dialog;
+pub mod command_box;
 pub mod command_catalog;
 pub mod commands;
 pub mod compound_build;

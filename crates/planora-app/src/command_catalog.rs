@@ -98,8 +98,6 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
         Action::PressPull
         | Action::Hole
         | Action::MoveCopy
-        | Action::CommandBox
-        | Action::SketchCommandBox
         | Action::SelectByName
         | Action::SelectByBoundary
         | Action::SelectBySize
@@ -108,6 +106,17 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
         | Action::FindInBrowser
         | Action::FindInWindow
         | Action::FindInTimeline => Err(tr!("catalog-not-yet")),
+        // Befehlsbox (Spec §6): nicht in der Zeichnung, die der Skizze nur bei offener Skizze,
+        // nicht während ein Befehl läuft (ein Zeichenwerkzeug ohne begonnene Form zählt nicht).
+        Action::CommandBox | Action::SketchCommandBox => {
+            if in_drawing {
+                not_in_drawing()
+            } else if a == Action::SketchCommandBox && state.sketch_session.is_none() {
+                Err(tr!("catalog-needs-sketch-open"))
+            } else {
+                crate::command_box::open_block(state).map_or(Ok(()), Err)
+            }
+        }
         // OK und Abbrechen des laufenden Befehls (Spec §5.2): ohne Befehl grau; OK auch, wenn der
         // Befehl so noch nicht übernehmen kann (wie sein OK-Knopf).
         Action::MarkingOk => match state.running_command() {

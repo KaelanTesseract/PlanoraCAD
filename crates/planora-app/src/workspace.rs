@@ -1519,6 +1519,9 @@ pub struct Workspace {
     pub plugins_pending: bool,
     /// `config.catalog_hint_shown` konnte noch nicht gespeichert werden.
     pub catalog_hint_pending: bool,
+    /// Die angehefteten Befehle der Befehlsbox (`config.verknuepfungen_*`) konnten noch nicht
+    /// gespeichert werden.
+    pub pins_pending: bool,
     /// Für „Letzten Befehl wiederholen“ (Leertaste): der zuletzt abgeschlossene Befehl, über
     /// alle Tabs.
     pub last_command: crate::commands::LastCommand,
@@ -1614,6 +1617,7 @@ impl Workspace {
             plugins: crate::plugins::Plugins::empty(),
             plugins_pending: false,
             catalog_hint_pending: false,
+            pins_pending: false,
             last_command: Default::default(),
             sketch_clipboard: None,
             paste_text: None,
@@ -2461,6 +2465,12 @@ impl Workspace {
         // Entwicklermodus, „Bei Änderung neu laden“ und Dev-Ordner gehören zu den Plug-ins.
         let plugin_dev = self.plugins_pending.then(|| self.config.plugin_dev.clone());
         let catalog_hint = self.catalog_hint_pending;
+        let pins = self.pins_pending.then(|| {
+            (
+                self.config.verknuepfungen_modell.clone(),
+                self.config.verknuepfungen_skizze.clone(),
+            )
+        });
         let mut full = None;
         let written = Config::update_at(&self.config_path, |c| {
             c.root = root;
@@ -2497,6 +2507,10 @@ impl Workspace {
             if catalog_hint {
                 c.catalog_hint_shown = true;
             }
+            if let Some((model, sketch)) = pins {
+                c.verknuepfungen_modell = model;
+                c.verknuepfungen_skizze = sketch;
+            }
         });
         match written {
             Ok(disk) => {
@@ -2513,6 +2527,7 @@ impl Workspace {
                 self.sketch_grid_pending = false;
                 self.plugins_pending = false;
                 self.catalog_hint_pending = false;
+                self.pins_pending = false;
                 true
             }
             Err(_) => {
@@ -2535,6 +2550,7 @@ impl Workspace {
                     self.sketch_grid_pending = false;
                     self.plugins_pending = false;
                     self.catalog_hint_pending = false;
+                    self.pins_pending = false;
                 } else {
                     self.favorites_pending = pending;
                 }
