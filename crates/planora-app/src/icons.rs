@@ -2300,6 +2300,17 @@ pub fn sketch_action_icon(action: crate::sketch_state::ConstraintAction) -> Icon
     }
 }
 
+/// Haken „OK“ im Markierungsmenü (TP 8 E3), eigene Grafik im Strichstil der Handsymbole.
+pub fn paint_check(painter: &Painter, rect: Rect, color: Color32) {
+    let s = rect.width().min(rect.height());
+    let o = rect.center() - egui::vec2(s / 2.0, s / 2.0);
+    let p = |x: f32, y: f32| o + egui::vec2(x * s, y * s);
+    painter.add(egui::Shape::line(
+        vec![p(0.15, 0.55), p(0.4, 0.8), p(0.85, 0.25)],
+        egui::Stroke::new((s / 8.0).max(1.5), color),
+    ));
+}
+
 /// Zeichnet ein Symbol beliebiger Herkunft in `rect` (Symbolschrift: Glyph mittig).
 pub fn paint_source(painter: &Painter, rect: Rect, source: IconSource, color: Color32) {
     match source {

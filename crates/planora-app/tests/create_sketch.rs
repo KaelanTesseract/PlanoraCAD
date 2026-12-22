@@ -313,9 +313,15 @@ fn create_sketch_cancel_leaves_nothing() {
         vec![vec![Event::PointerMoved(top)], escape(), vec![]],
     );
     assert_eq!(s.pending_pick, None);
-    // Rechtsklick.
+    // Rechtsklick öffnet das Markierungsmenü (TP 8 E3), der Wahlmodus läuft weiter; Esc schließt
+    // erst das Menü, dann den Wahlmodus.
     s.start_create_sketch().unwrap();
     view_click(&mut s, top, PointerButton::Secondary);
+    assert!(s.marking.is_some(), "Rad offen");
+    assert!(s.pending_pick.is_some(), "Wahlmodus läuft weiter");
+    view_frames(&mut s, vec![escape(), vec![]]);
+    assert!(s.marking.is_none() && s.pending_pick.is_some());
+    view_frames(&mut s, vec![escape(), vec![]]);
     assert_eq!(s.pending_pick, None);
     assert_eq!(feature_count(&s), before);
     assert_eq!(s.document.edit_count(), edits);

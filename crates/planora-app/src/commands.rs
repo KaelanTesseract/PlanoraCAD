@@ -487,7 +487,18 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
                 state.toggle_selectable_items(&bodies, &features);
             }
         }
-        Action::DeleteSelection => delete_selection(&mut ws.active_tab_mut().state),
+        Action::DeleteSelection => {
+            let state = &mut ws.active_tab_mut().state;
+            // In der offenen Skizze (Markierungsmenü, TP 8 E3): löscht die gewählten Kurven und
+            // Punkte wie Entf in der Zeichnung.
+            if let Some((se, sf)) = state.session_draft_mut() {
+                if !se.in_gesture() && !se.runs_pattern() && !se.runs_text() {
+                    se.delete_selection_in(sf);
+                }
+            } else {
+                delete_selection(state);
+            }
+        }
         Action::RepeatLast => {
             if let Some(last) = ws.last_command.last() {
                 return run_action_from(ws, last, Origin::Menu);
@@ -729,7 +740,6 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         Action::SketchShowDimensionFinished => {
             // Ein Schritt; die Skizze der Auswahl, nicht die geöffnete.
             let state = &mut ws.active_tab_mut().state;
-            state.sketch_pick_menu = None;
             if let Some(id) = state.sketch_for_dimension_menu() {
                 state.toggle_finished_dimensions(id);
             }

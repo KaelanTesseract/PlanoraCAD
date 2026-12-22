@@ -4059,6 +4059,14 @@ impl eframe::App for PlanoraApp {
         // Laufender Befehl (TP 8 E3): eine Anfrage OK/Abbrechen gilt ab hier ein Bild lang für
         // den zuletzt begonnenen Befehl, vor Tasten, Werkzeugen und Dialogen.
         self.ws.active_tab_mut().state.begin_running_frame(&ctx);
+        // Markierungsmenü (TP 8 E3): Tabwechsel oder ein neues Fenster schließt es; Esc schließt
+        // nur das Menü, vor Tasten, Werkzeugen und Dialogen.
+        {
+            let windows =
+                self.windows_open() || self.projects.is_open() || self.ws.prompt.is_some();
+            crate::marking_menu::view::close_on_change(&mut self.ws, windows);
+        }
+        crate::marking_menu::view::take_escape(&ctx, &mut self.ws.active_tab_mut().state);
         // Esc einer laufenden Ziehauswahl bricht nur sie ab, vor Tasten und Dialogen (TP 8).
         crate::select_drag::take_escape(&ctx, &mut self.ws.active_tab_mut().state);
         // Esc beendet ein Navigationswerkzeug und lässt einen offenen Befehl stehen (TP 8 E2).

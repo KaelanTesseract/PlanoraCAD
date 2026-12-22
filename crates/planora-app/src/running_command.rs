@@ -187,9 +187,14 @@ impl AppState {
             .map(|se| !se.in_gesture());
         [
             // „Skizze erstellen“ und „Skizzenebene neu festlegen“ wählen nur per Klick: OK grau.
+            // Ebenso „Kalibrieren“ und „Im Modell wählen“ eines Plug-ins (TP 8 E3: der Rechtsklick
+            // bricht sie nicht mehr ab, „Abbrechen“ im Rad tut es).
             (
                 RunningKind::PickMode,
-                self.pending_pick.is_some().then_some(false),
+                (self.pending_pick.is_some()
+                    || self.calibrate.is_some()
+                    || self.model_pick.as_ref().is_some_and(|p| p.done.is_none()))
+                .then_some(false),
             ),
             (RunningKind::SketchTool, sketch),
             // Ein Navigationswerkzeug hat nichts zu übernehmen: OK beendet es wie Esc.

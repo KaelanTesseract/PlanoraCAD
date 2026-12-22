@@ -2,7 +2,6 @@
 //! über der Szene und Weiterleiten der Eingaben an [`SketchSession`]. Die Logik (Werkzeuge, Fang,
 //! Abhängigkeiten) liegt in `sketch_state`; hier wird nur gezeichnet und weitergereicht.
 
-use crate::keymap::Action;
 use crate::sketch_cursor::AutoConstraint;
 use crate::sketch_grips::{self, Grip, GripLayout};
 use crate::sketch_handles::HandlePart;
@@ -2252,8 +2251,24 @@ fn axis_strokes(state: &AppState, view: &StrokeView, map: &Mapper, out: &mut Vec
 ///
 /// Gibt zurück, ob der Zeiger über der Skizzenfläche steht; das Mausrad-Zoomen macht der Aufrufer
 /// (`viewport::show`) erst nach Würfel und Home-Knopf, damit es auch über ihnen wirkt.
+///
+/// Eigenständiger Einstieg (eine Ansicht ohne `viewport`, etwa in Tests): rahmt das Bild wie die
+/// App mit dem laufenden Befehl ein, damit OK/Abbrechen aus dem Rad ankommen.
 pub fn show_overlay(ui: &mut egui::Ui, rect: Rect, state: &mut AppState) -> bool {
-    show_overlay_in(ui, 0, rect, state)
+    crate::marking_menu::view::take_escape(ui.ctx(), state);
+    state.begin_running_frame(ui.ctx());
+    let hovered = show_overlay_in(ui, 0, rect, state);
+    // Wie in der Ansicht: Rechtsklick und Rechtszug gehören dem Markierungsmenü (TP 8 E3).
+    let triad = ui
+        .input(|i| i.pointer.latest_pos())
+        .is_some_and(|p| crate::sketch_triad::takes_right_click(state, p));
+    let layer = ui.layer_id();
+    if let Some(at) = crate::marking_menu::view::input(ui, layer, rect, state, triad) {
+        marking_select(rect, state, at);
+    }
+    crate::marking_menu::view::show(ui, state);
+    state.end_running_frame(ui.ctx());
+    hovered
 }
 
 /// Id der Skizzenfläche im Ansichtsfenster `pane`; das erste behält die der Einzelansicht.
@@ -2346,69 +2361,8 @@ pub fn show_overlay_in(ui: &mut egui::Ui, pane: usize, rect: Rect, state: &mut A
         response.hover_pos(),
         true,
     );
-    show_curve_menu(ui, state);
     crate::sketch_triad::show(ui, state);
     response.hovered()
-}
-
-/// Rechtsklickmenü der Skizze (Skizzen 11a, 11b; TP 8 E3): die Zeile „Skizzenkurve oder -punkt“
-/// der Liste des Markierungsmenüs ([`crate::marking_menu::list::sketch_curve_list`]) als schlichtes
-/// Menü: OK, Abbrechen, „Kopieren“, „Ausschneiden“ und „Einfügen“ mit ihren Tasten (Kopieren und
-/// Ausschneiden gedämpft ohne Auswahl, Einfügen gedämpft bei leerer Zwischenablage),
-/// „Krümmungsanzeige ein/aus“ (gedämpft, wenn nur Linien gewählt sind) und „In Browser suchen“.
-/// Ein Klick führt den Befehl aus ([`AppState::list_request`], die Zwischenablage gehört dem
-/// Arbeitsbereich); ein Linksklick daneben schließt das Menü (Esc und ein neuer Rechtsklick über
-/// die Sitzung).
-fn show_curve_menu(ui: &egui::Ui, state: &mut AppState) {
-    let Some(at) = state.sketch_session.as_ref().and_then(|se| se.curve_menu) else {
-        return;
-    };
-    let list = crate::marking_menu::list::sketch_curve_list();
-    let closed = crate::marking_menu::list::show_plain(ui, state, at, &list, |state, a| {
-        if let Some(why) = crate::marking_menu::list::grey_of_state(state, a) {
-            return Some(why);
-        }
-        let se = state.sketch_session.as_ref()?;
-        let has_selection = se
-            .selection
-            .iter()
-            .any(|i| matches!(i, Item::Curve(_) | Item::Point(_)));
-        match a {
-            Action::SketchCopy | Action::SketchCut if !has_selection => {
-                Some(tr!("list-need-selection"))
-            }
-            Action::SketchPaste if !se.clip_filled => Some(tr!("list-clip-empty")),
-            Action::SketchToggleCurvature
-                if !state
-                    .session_sketch()
-                    .is_some_and(|sk| se.can_toggle_curvature(sk)) =>
-            {
-                Some(tr!("sketch-comb-select-curve"))
-            }
-            _ => None,
-        }
-    });
-    if closed && let Some(se) = state.sketch_session.as_mut() {
-        se.curve_menu = None;
-    }
-}
-
-/// Rechtsklickmenü auf fertiger Skizzengeometrie in der 3D-Ansicht (Skizzen 12, Task 8) am Ort
-/// [`AppState::sketch_pick_menu`]: die Liste des Markierungsmenüs für die Skizzenkurve oder den
-/// Skizzenpunkt ([`crate::marking_menu::list`]) als schlichtes Menü bis Task 9: „Skizze
-/// bearbeiten“, Haken „Maße anzeigen“, „Ein-/Ausblenden“ (Auge der Skizze) und „Auswahlsatz
-/// erstellen“ bleiben darin. Ein Klick daneben oder Esc schließt es.
-pub fn show_sketch_pick_menu(ui: &egui::Ui, state: &mut AppState) {
-    let Some(at) = state.sketch_pick_menu else {
-        return;
-    };
-    if state.picked_sketch().is_none() {
-        state.sketch_pick_menu = None;
-        return;
-    }
-    if crate::marking_menu::list::show_list(ui, state, at) {
-        state.sketch_pick_menu = None;
-    }
 }
 
 /// Die Abbildung auf die Skizze im Rechteck `rect` für dieses Bild.
@@ -2418,6 +2372,22 @@ pub(crate) fn mapper(rect: Rect, state: &AppState) -> Option<Mapper> {
         frame: *state.session_sketch()?.frame(),
         rect,
     })
+}
+
+/// Rechtsklick ohne Zug am Bildschirmort `at`, der das Markierungsmenü geöffnet hat (TP 8 E3,
+/// Spec §5.1): wählt im Auswahlwerkzeug die Kurve oder den Punkt unter dem Zeiger, falls nicht
+/// schon gewählt ([`SketchSession::secondary_select`]).
+pub fn marking_select(rect: Rect, state: &mut AppState, at: Pos2) {
+    let Some(map) = mapper(rect, state) else {
+        return;
+    };
+    let Some(p) = map.to_sketch(at) else {
+        return;
+    };
+    let radius = pointer_radius(state, rect, at);
+    if let Some((se, sk)) = state.session_sketch_mut() {
+        se.secondary_select(sk, p, radius);
+    }
 }
 
 /// Fangradius in Skizzeneinheiten am Zeiger `p`.
@@ -3411,11 +3381,11 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
     if response.clicked_by(PointerButton::Primary) && !se.box_aborted {
         se.click_after_flyout = false;
     }
-    if response.clicked_by(PointerButton::Secondary) && !se.box_aborted {
-        // Im Auswahlwerkzeug mit gewählter Kurve öffnet der Rechtsklick das Menü, sonst bricht er
-        // ab wie bisher.
-        let at = pointer.unwrap_or(Pos2::ZERO);
-        se.secondary_click(&mut sf.sketch, (at.x, at.y));
+    // Der Rechtsklick bricht kein Werkzeug mehr ab: Er öffnet das Markierungsmenü (TP 8 E3, Spec
+    // §5.6, `marking_menu::view`) und wählt dort über [`marking_select`]. Nur einen laufenden
+    // Linkszug (Punkt ziehen) bricht die rechte Taste ab, wie bisher.
+    if ui.input(|i| i.pointer.button_pressed(PointerButton::Secondary)) {
+        se.abort_on_right(&mut sf.sketch);
     }
     if !ui.input(|i| i.pointer.any_down()) {
         se.box_aborted = false;
@@ -3441,6 +3411,12 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
         }
         // Mitten in einem Griff oder Rahmen gelten Eingabe und Entf nicht.
         let gesture = se.in_gesture();
+        // Hat der Nutzer in einem Feld einen Wert getippt (oder gesperrt)?
+        let typed_value = se
+            .input
+            .fields
+            .iter()
+            .any(|f| f.touched || f.locked.is_some());
         // Bei „Auf Fläche projizieren“ und „Schnittkurve“ gehört die Eingabe dem Dialog (OK).
         let dialog = se.tool == Tool::ProjectEdge && se.kinds.project.has_dialog();
         if enter && !flyout && !gesture && !dialog {
@@ -3451,11 +3427,14 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
                 Some(scope) if se.tool == Tool::Dimension && se.dim.plan.is_some() => {
                     se.accept_planned(sf, scope)
                 }
-                // Felder da, aber ohne Fokus: derselbe Weg wie die Eingabe im Feld.
+                // Felder da, aber ohne Fokus: derselbe Weg wie die Eingabe im Feld. OK von außen
+                // (Rad) ohne getippten Wert setzt keinen Punkt am Zeiger (der steht, wo das Rad
+                // aufging): Es beendet die Kette bzw. das Werkzeug wie Fusion (unten).
                 Some(scope)
                     if !se.runs_transform()
                         && !se.runs_pattern()
-                        && !se.input.fields.is_empty() =>
+                        && !se.input.fields.is_empty()
+                        && !(ok_request && !typed_value) =>
                 {
                     se.commit_at_cursor(sf, radius, scope)
                 }

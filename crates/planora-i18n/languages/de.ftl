@@ -5483,3 +5483,8 @@ command-box-unpin = Von Verknüpfungen lösen
 command-box-no-hits = Keine Treffer
 list-need-selection = Zuerst Kurven oder Punkte wählen
 list-clip-empty = Die Zwischenablage ist leer
+# TP 8 E3: Markierungsmenü in der Ansicht
+marking-repeat = Wiederholen { $name }
+marking-repeat-none-label = Wiederholen
+marking-repeat-none = Noch kein Befehl zum Wiederholen
+marking-sketch = Skizze

@@ -466,7 +466,8 @@ fn tool_change_right_click_and_undo_while_picking_leave_nothing() {
         rig.click(px(v(0.0, 0.0)));
         rig.click(px(v(40.0, 0.0)));
         assert_eq!(rig.picks(), 2);
-        rig.click_with(px(v(20.0, 20.0)), PointerButton::Secondary);
+        // „Abbrechen“ im Markierungsmenü (TP 8 E3).
+        wheel_cancel(&mut rig, px(v(20.0, 20.0)));
         assert_eq!(rig.picks(), 0);
         assert!(rig.preview().is_none());
         assert_eq!(rig.undo_len(), steps);
@@ -906,7 +907,7 @@ fn a_click_beside_the_open_field_creates_the_dimension_in_one_step_and_picks_ane
         assert_eq!(rig.picks(), 1);
         assert_eq!(rig.undo_len(), steps + 1);
         // Unverändert: der gemessene Wert, genau, auch mit einem Klick ins Leere.
-        rig.click_with(px(v(20.0, 20.0)), PointerButton::Secondary);
+        wheel_cancel(&mut rig, px(v(20.0, 20.0)));
         assert_eq!(rig.picks(), 0);
         rig.click(px(v(-40.0, 10.0)));
         rig.click(px(v(-20.0, 10.0)));
@@ -1134,17 +1135,17 @@ fn esc_and_right_click_drop_the_open_dimension_first_and_then_end_the_tool() {
         );
         rig.press(Key::Escape);
         assert_eq!(rig.tool(), Tool::Select);
-        // Rechtsklick wie Esc: erst das gesetzte Maß, dann das Werkzeug (abseits des Felds an
-        // seinem Anker).
+        // „Abbrechen“ im Markierungsmenü wie Esc: erst das gesetzte Maß, dann das Werkzeug
+        // (abseits des Felds an seinem Anker).
         rig.press(Key::D);
         rig.click(px(v(0.0, 0.0)));
         rig.click(px(v(40.0, 0.0)));
         rig.click(px(v(20.0, 15.0)));
         assert!(rig.editor_open());
-        rig.click_with(px(v(-10.0, -15.0)), PointerButton::Secondary);
+        wheel_cancel(&mut rig, px(v(-10.0, -15.0)));
         assert!(!rig.editor_open());
         assert_eq!(rig.tool(), Tool::Dimension);
-        rig.click_with(px(v(-10.0, -15.0)), PointerButton::Secondary);
+        wheel_cancel(&mut rig, px(v(-10.0, -15.0)));
         assert_eq!(rig.tool(), Tool::Select);
         // Nichts angelegt.
         assert!(rig.live().is_empty());
@@ -1492,4 +1493,25 @@ fn supplement_dimension_edit_shows_120() {
             shown_driven.to_degrees()
         );
     });
+}
+
+/// „Abbrechen“ aus dem Markierungsmenü: Rechtszug nach links ab `at` (TP 8 E3; der Rechtsklick
+/// allein öffnet nur das Rad).
+fn wheel_cancel(rig: &mut Rig, at: egui::Pos2) {
+    let b = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    rig.frame(vec![egui::Event::PointerMoved(at)]);
+    rig.frame(vec![b(at, true)]);
+    for i in 1..=4 {
+        rig.frame(vec![egui::Event::PointerMoved(
+            at + egui::vec2(-20.0 * i as f32, 0.0),
+        )]);
+    }
+    rig.frame(vec![b(at + egui::vec2(-80.0, 0.0), false)]);
+    rig.frame(vec![]);
+    rig.frame(vec![]);
 }

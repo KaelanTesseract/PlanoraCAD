@@ -1353,11 +1353,13 @@ fn right_click_on_the_triad_opens_its_menu() {
     assert!(!r.app.ws_mut().config.show_triad_handles);
     assert!(!r.layout().unwrap().show_handles);
     assert_eq!(r.points(), 0);
-    // Gegenprobe: neben der Triade ist der Rechtsklick wie sonst ein Abbruch.
+    // Gegenprobe: neben der Triade öffnet der Rechtsklick das Markierungsmenü (TP 8 E3), das
+    // Werkzeug läuft weiter.
     r.click(l2.center + vec2(400.0, 0.0), PointerButton::Secondary);
+    assert!(st(r.app.ws_mut()).marking.is_some(), "Rad offen");
     assert_eq!(
         st(r.app.ws_mut()).sketch_session.as_ref().unwrap().tool,
-        Tool::Select
+        Tool::Text
     );
 }
 

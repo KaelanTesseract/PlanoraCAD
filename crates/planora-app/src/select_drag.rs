@@ -382,7 +382,6 @@ impl AppState {
                 None => {
                     self.apply_selection(&picks, d.mode);
                     self.drawing_ui.selected_drawing = None;
-                    self.sketch_pick_menu = None;
                 }
             }
         }

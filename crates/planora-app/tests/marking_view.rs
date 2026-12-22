@@ -1,0 +1,656 @@
+//! Markierungsmenü in der Ansicht (TP 8 E3 Task 9, Spec §5.1–§5.6, §10): Rechtsklick öffnet Rad und
+//! Liste statt abzubrechen, Rechtszug wählt einen Platz ohne die Auswahl zu ändern, graue Plätze
+//! melden ihren Grund, Randlage, Schließen bei Esc, Klick daneben, Tabwechsel, neuem Fenster und
+//! verschwundenem Ziel. Rohereignisse je Bild gegen die Ansicht; der Arbeitsbereich führt die
+//! Befehle danach aus wie in der App (`serve_menu_commands`).
+
+mod common;
+
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2, pos2, vec2};
+use planora_app::commands;
+use planora_app::keymap::{Action, Binding, Gesture, Keymap, MouseButton, mouse};
+use planora_app::marking_menu::view::{self, layout};
+use planora_app::marking_menu::{Slot, Wheel};
+use planora_app::nav_tool::NavTool;
+use planora_app::plane_dialog::PlaneClick;
+use planora_app::sketch_state::Tool;
+use planora_app::state::{AppState, PendingPick};
+use planora_app::workspace::Workspace;
+use planora_app::{command_box, fonts, viewport};
+use planora_feature::{
+    CanvasBase, CanvasFeature, CanvasImage, FeatureId, SketchPlane, StandardPlane, image_hash,
+};
+use planora_i18n::tr;
+use planora_math::DVec3;
+use planora_project::config::Config;
+use planora_project::library::Library;
+use planora_render::Pick;
+use std::sync::Arc;
+
+const SCREEN: Rect = Rect {
+    min: pos2(0.0, 0.0),
+    max: pos2(1400.0, 900.0),
+};
+const NONE: Modifiers = Modifiers::NONE;
+
+fn de() {
+    planora_i18n::set_global(planora_i18n::german());
+}
+
+fn ws() -> Workspace {
+    de();
+    let root = common::temp_root("planora-marking-view");
+    let mut w = Workspace::new(Some(Library::open(&root).unwrap()), Config::default());
+    w.config_path = root.join("config.json");
+    w
+}
+
+struct Rig {
+    ctx: egui::Context,
+    ws: Workspace,
+    km: Keymap,
+    time: f64,
+    /// Ist ein Fenster offen (wie `PlanoraApp::windows_open`)?
+    windows: bool,
+}
+
+impl Rig {
+    fn new(ws: Workspace) -> Rig {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts::definitions());
+        let mut r = Rig {
+            ctx,
+            ws,
+            km: Keymap::defaults(),
+            time: 0.0,
+            windows: false,
+        };
+        r.idle(3);
+        r
+    }
+
+    fn st(&mut self) -> &mut AppState {
+        &mut self.ws.active_tab_mut().state
+    }
+
+    /// Ein Bild wie in der App: Menü und Box schließen bei Tabwechsel und neuem Fenster, Esc des
+    /// Menüs vor allem anderen, laufender Befehl, Ansicht; danach führt der Arbeitsbereich die
+    /// Befehle aus und schreibt den Verlauf fort.
+    fn frame(&mut self, events: Vec<Event>) {
+        self.time += 1.0 / 60.0;
+        let raw = egui::RawInput {
+            screen_rect: Some(SCREEN),
+            events,
+            time: Some(self.time),
+            ..Default::default()
+        };
+        let ws = &mut self.ws;
+        let km = &self.km;
+        let windows = self.windows;
+        let out = self.ctx.run_ui(raw, |ui| {
+            mouse::set_current(ui.ctx(), km);
+            view::close_on_change(ws, windows);
+            view::take_escape(ui.ctx(), &mut ws.active_tab_mut().state);
+            let _ = command_box::show(ui.ctx(), ws, windows);
+            ws.active_tab_mut().state.begin_running_frame(ui.ctx());
+            viewport::show_in(ui, &mut ws.active_tab_mut().state, None);
+            ws.active_tab_mut().state.end_running_frame(ui.ctx());
+        });
+        let down = self.ctx.input(|i| i.pointer.any_down());
+        out.drop_without_applying_deltas();
+        self.ws.serve_menu_commands();
+        self.ws.observe_history(down);
+    }
+
+    fn idle(&mut self, n: usize) {
+        for _ in 0..n {
+            self.frame(vec![]);
+        }
+    }
+
+    fn button(&mut self, b: PointerButton, at: Pos2, down: bool) {
+        self.frame(vec![
+            Event::PointerMoved(at),
+            Event::PointerButton {
+                pos: at,
+                button: b,
+                pressed: down,
+                modifiers: NONE,
+            },
+        ]);
+    }
+
+    fn click(&mut self, b: PointerButton, at: Pos2) {
+        self.button(b, at, true);
+        self.button(b, at, false);
+        self.idle(2);
+    }
+
+    fn right_click(&mut self, at: Pos2) {
+        self.click(PointerButton::Secondary, at);
+    }
+
+    /// Rechtszug von `from` über die Punkte `via` (je einige Bilder), Loslassen am letzten.
+    fn right_drag(&mut self, from: Pos2, via: &[Pos2]) {
+        self.button(PointerButton::Secondary, from, true);
+        let mut last = from;
+        for &to in via {
+            for i in 1..=4 {
+                let p = last + (to - last) * (i as f32 / 4.0);
+                self.frame(vec![Event::PointerMoved(p)]);
+            }
+            last = to;
+        }
+        self.button(PointerButton::Secondary, last, false);
+        self.idle(3);
+    }
+
+    fn key(&mut self, k: Key) {
+        self.frame(vec![Event::Key {
+            key: k,
+            physical_key: Some(k),
+            pressed: true,
+            repeat: false,
+            modifiers: NONE,
+        }]);
+        self.idle(1);
+    }
+
+    fn open(&mut self) -> bool {
+        self.st().marking.as_ref().is_some_and(|m| m.is_open())
+    }
+
+    fn steps(&self) -> usize {
+        self.ws.active_tab().history().undo_len()
+    }
+
+    /// Bildschirmort des Weltpunkts `p` im aktiven Fenster.
+    fn screen(&mut self, p: DVec3) -> Pos2 {
+        let pane = self.st().panes().active();
+        let q = pane
+            .camera
+            .project(
+                p.as_vec3(),
+                glam::Vec2::new(pane.rect.width(), pane.rect.height()),
+            )
+            .expect("im Bild");
+        pane.rect.min + vec2(q.x, q.y)
+    }
+
+    fn view_rect(&mut self) -> Rect {
+        self.st().panes().active().rect
+    }
+}
+
+/// Ein Quader 100 mm, Blick von der Startansicht.
+fn model() -> Rig {
+    let mut w = ws();
+    let st = &mut w.active_tab_mut().state;
+    st.create_box(DVec3::splat(100.0)).unwrap();
+    st.camera_mut().home();
+    let mut r = Rig::new(w);
+    r.idle(2);
+    r
+}
+
+/// Mitte des Quaders 0 auf dem Bildschirm.
+fn body_center(r: &mut Rig) -> Pos2 {
+    r.screen(DVec3::splat(50.0))
+}
+
+/// Eine Stelle ohne Körper (links oben).
+fn empty_spot(r: &mut Rig) -> Pos2 {
+    r.view_rect().min + vec2(60.0, 60.0)
+}
+
+/// Offene Skizze auf XY mit dem Linienwerkzeug.
+fn sketch_with_line_tool() -> Rig {
+    let mut w = ws();
+    let st = &mut w.active_tab_mut().state;
+    let id = st
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    st.open_sketch(id).unwrap();
+    let mut r = Rig::new(w);
+    commands::run_action(&mut r.ws, Action::SketchLine);
+    r.idle(3);
+    r
+}
+
+fn tool(r: &mut Rig) -> Tool {
+    r.st().sketch_session.as_ref().unwrap().tool
+}
+
+fn points(r: &mut Rig) -> usize {
+    r.st().session_sketch().unwrap().points().count()
+}
+
+fn curves(r: &mut Rig) -> usize {
+    r.st().session_sketch().unwrap().curves().count()
+}
+
+fn center(r: &mut Rig) -> Pos2 {
+    r.view_rect().center()
+}
+
+// ---- Rechtsklick öffnet das Rad statt abzubrechen ----------------------------------------------
+
+#[test]
+fn right_click_opens_wheel_instead_of_cancel() {
+    // Skizzenlinie halb gezeichnet.
+    let mut r = sketch_with_line_tool();
+    let c = center(&mut r);
+    r.click(PointerButton::Primary, c);
+    r.click(PointerButton::Primary, c + vec2(80.0, 0.0));
+    r.idle(2);
+    let (p0, c0) = (points(&mut r), curves(&mut r));
+    assert!(c0 >= 1, "eine Linie gezeichnet");
+    r.right_click(c + vec2(150.0, 60.0));
+    assert!(r.open(), "Linie: Rad offen");
+    assert_eq!(tool(&mut r), Tool::Line, "Linie läuft weiter");
+    assert_eq!(
+        (points(&mut r), curves(&mut r)),
+        (p0, c0),
+        "nichts zurückgenommen"
+    );
+    // Laufendes Werkzeug: die Liste zeigt nur OK und Abbrechen.
+    let m = r.st().marking.clone().unwrap();
+    let list = m.list.clone().expect("Liste vom Arbeitsbereich");
+    assert_eq!(
+        list,
+        vec![
+            planora_app::marking_menu::list::ListItem::Action(Action::MarkingOk),
+            planora_app::marking_menu::list::ListItem::Action(Action::MarkingCancel)
+        ]
+    );
+
+    // Wahlmodus „Skizze erstellen“.
+    let mut r = model();
+    commands::run_action(&mut r.ws, Action::CreateSketch);
+    r.idle(2);
+    assert!(matches!(r.st().pending_pick, Some(PendingPick::NewSketch)));
+    let e = empty_spot(&mut r);
+    r.right_click(e);
+    assert!(r.open(), "Wahlmodus: Rad offen");
+    assert!(
+        matches!(r.st().pending_pick, Some(PendingPick::NewSketch)),
+        "Wahlmodus läuft weiter"
+    );
+
+    // Orbit-Werkzeug.
+    let mut r = model();
+    r.st().start_nav_tool(NavTool::Orbit);
+    let e = empty_spot(&mut r);
+    r.right_click(e);
+    assert!(r.open(), "Orbit: Rad offen");
+    assert_eq!(r.st().nav_tool, Some(NavTool::Orbit), "Orbit läuft weiter");
+
+    // Kalibrieren einer Leinwand.
+    let mut r = model();
+    let id = insert_canvas(r.st());
+    r.st().start_calibrate(id).unwrap();
+    r.idle(2);
+    let e = empty_spot(&mut r);
+    r.right_click(e);
+    assert!(r.open(), "Kalibrieren: Rad offen");
+    assert!(r.st().calibrate.is_some(), "Kalibrieren läuft weiter");
+    // „Abbrechen“ im Rad (links, laufender Befehl) beendet es.
+    let at = r
+        .st()
+        .marking
+        .as_ref()
+        .unwrap()
+        .wheel_rect
+        .unwrap()
+        .center();
+    r.key(Key::Escape);
+    r.right_drag(at, &[at + vec2(-80.0, 0.0)]);
+    assert!(r.st().calibrate.is_none(), "Abbrechen aus dem Rad");
+
+    // Triade einer 3D-Skizze (Text): Neben der Triade öffnet das Rad, das Werkzeug bleibt.
+    let mut r = sketch_with_line_tool();
+    {
+        let (se, sk) = r.st().session_sketch_mut().unwrap();
+        se.set_three_d(sk, true);
+        se.choose_tool(sk, Tool::Text);
+    }
+    r.idle(3);
+    let at = r
+        .st()
+        .sketch_session
+        .as_ref()
+        .and_then(|se| se.triad_ui.layout.as_ref().map(|l| l.center))
+        .unwrap_or(center(&mut r))
+        + vec2(300.0, 120.0);
+    r.right_click(at);
+    assert!(r.open(), "Triade: Rad offen");
+    assert_eq!(tool(&mut r), Tool::Text, "Text läuft weiter");
+}
+
+fn png(w: u32, h: u32) -> Vec<u8> {
+    let data = vec![200u8; (w * h * 4) as usize];
+    let mut out = Vec::new();
+    {
+        let mut e = png::Encoder::new(&mut out, w, h);
+        e.set_color(png::ColorType::Rgba);
+        e.set_depth(png::BitDepth::Eight);
+        let mut wr = e.write_header().unwrap();
+        wr.write_image_data(&data).unwrap();
+    }
+    out
+}
+
+fn insert_canvas(s: &mut AppState) -> FeatureId {
+    let bytes = png(64, 32);
+    let image = CanvasImage {
+        hash: image_hash(&bytes),
+        bytes: Arc::from(bytes),
+        format: planora_exchange::ImageFormat::Png,
+        width: 64,
+        height: 32,
+    };
+    let f = CanvasFeature::new(
+        planora_feature::ImageId(0),
+        CanvasBase::Standard(StandardPlane::XY),
+    );
+    s.insert_canvas(image, f).unwrap()
+}
+
+// ---- Rechtszug ---------------------------------------------------------------------------------
+
+#[test]
+fn drag_left_cancels_tool() {
+    let mut r = sketch_with_line_tool();
+    let steps = r.steps();
+    let c = center(&mut r);
+    r.right_drag(c, &[c + vec2(-80.0, 0.0)]);
+    assert_eq!(tool(&mut r), Tool::Select, "Abbrechen beendet die Linie");
+    assert!(r.st().marking.is_none());
+    assert_eq!(curves(&mut r), 0);
+    assert_eq!(r.steps(), steps, "kein Schritt");
+}
+
+#[test]
+fn ok_from_the_wheel_ends_the_line_without_a_point() {
+    // Entscheidung (Task 9): OK aus dem Rad ohne getippten Wert setzt keinen Punkt am Zeiger, die
+    // Kette endet wie in Fusion.
+    let mut r = sketch_with_line_tool();
+    let c = center(&mut r);
+    r.click(PointerButton::Primary, c);
+    r.click(PointerButton::Primary, c + vec2(80.0, 0.0));
+    r.idle(2);
+    let (p0, c0) = (points(&mut r), curves(&mut r));
+    assert_eq!(c0, 1);
+    let at = c + vec2(160.0, 90.0);
+    r.right_drag(at, &[at + vec2(80.0, 0.0)]);
+    r.idle(2);
+    assert_eq!(curves(&mut r), c0, "keine neue Linie");
+    assert_eq!(points(&mut r), p0, "kein Punkt am Zeiger");
+    let se = r.st().sketch_session.as_ref().unwrap();
+    assert!(!se.enter_has_effect(), "die Kette ist beendet");
+}
+
+#[test]
+fn left_drag_plus_right_only_aborts_drag() {
+    let mut r = model();
+    let before = r.st().selection.clone();
+    let from = empty_spot(&mut r);
+    let over = body_center(&mut r);
+    r.button(PointerButton::Primary, from, true);
+    for i in 1..=4 {
+        let p = from + (over - from) * (i as f32 / 4.0);
+        r.frame(vec![Event::PointerMoved(p)]);
+    }
+    assert!(r.st().drag_select.is_some(), "Ziehauswahl läuft");
+    r.button(PointerButton::Secondary, over, true);
+    assert!(r.st().marking.is_none(), "kein Zug des Menüs");
+    r.button(PointerButton::Secondary, over, false);
+    r.button(PointerButton::Primary, over, false);
+    r.idle(3);
+    assert!(r.st().marking.is_none(), "kein Rad");
+    assert_eq!(r.st().selection, before, "Abbruch wählt nichts");
+}
+
+#[test]
+fn drag_delete_without_selection_does_nothing() {
+    let mut r = model();
+    let steps = r.steps();
+    assert!(r.st().selection.items().is_empty());
+    let over = body_center(&mut r);
+    r.right_drag(over, &[over + vec2(-60.0, -60.0)]);
+    assert_eq!(r.st().bodies.len(), 1, "der Körper unter dem Zeiger bleibt");
+    assert!(r.st().selection.items().is_empty(), "der Zug wählt nichts");
+    assert!(r.st().marking.is_none());
+    assert_eq!(r.steps(), steps, "kein Schritt");
+}
+
+#[test]
+fn drag_delete_with_selection_deletes_selection_only() {
+    let mut w = ws();
+    let st = &mut w.active_tab_mut().state;
+    let f0 = st.create_box(DVec3::splat(100.0)).unwrap();
+    let f1 = st.create_box(DVec3::splat(100.0)).unwrap();
+    st.camera_mut().home();
+    let mut r = Rig::new(w);
+    r.idle(2);
+    r.st().apply_selection(
+        &[Pick::Body(1)],
+        planora_app::selection::SelectMode::Replace,
+    );
+    let steps = r.steps();
+    // Zeiger über dem nicht gewählten Körper 0.
+    let over = body_center(&mut r);
+    r.right_drag(over, &[over + vec2(-60.0, -60.0)]);
+    let st = r.st();
+    assert!(
+        st.document.feature(f0).is_some(),
+        "Körper unter dem Zeiger bleibt"
+    );
+    assert!(
+        st.document.feature(f1).is_none(),
+        "der gewählte Körper ist weg"
+    );
+    assert_eq!(r.steps(), steps + 1, "ein Schritt");
+}
+
+#[test]
+fn sketch_line_from_model_starts_plane_pick() {
+    let mut r = model();
+    let e = empty_spot(&mut r) + vec2(200.0, 0.0);
+    // Nach unten: Skizzenrad, dort noch einmal nach unten: Linie.
+    r.right_drag(e, &[e + vec2(0.0, 40.0), e + vec2(0.0, 90.0)]);
+    assert!(
+        matches!(r.st().pending_pick, Some(PendingPick::NewSketch)),
+        "Skizze erstellen: Wahlmodus"
+    );
+    r.st()
+        .pick_sketch_plane(PlaneClick::Standard(StandardPlane::XY));
+    r.idle(2);
+    assert!(r.st().sketch_session.is_some(), "Skizze offen");
+    assert_eq!(tool(&mut r), Tool::Line, "danach das Linienwerkzeug");
+}
+
+#[test]
+fn grey_slot_reports_reason_in_status() {
+    let mut r = model();
+    let steps = r.steps();
+    let e = empty_spot(&mut r) + vec2(200.0, 200.0);
+    // Oben rechts: Drücken/Ziehen (kommt später, grau).
+    r.right_drag(e, &[e + vec2(60.0, -60.0)]);
+    assert_eq!(
+        r.st().info.as_deref(),
+        Some(tr!("catalog-not-yet").as_str())
+    );
+    assert_eq!(r.steps(), steps);
+    assert!(r.st().marking.is_none());
+}
+
+// ---- Lage und Schließen ------------------------------------------------------------------------
+
+#[test]
+fn wheel_stays_inside_view_at_edge() {
+    let mut r = model();
+    let view = r.view_rect();
+    for at in [
+        view.max - vec2(4.0, 4.0),
+        view.min + vec2(4.0, 4.0),
+        pos2(view.max.x - 4.0, view.min.y + 4.0),
+    ] {
+        r.right_click(at);
+        r.idle(2);
+        let m = r.st().marking.clone().expect("Menü offen");
+        let wheel = m.wheel_rect.unwrap();
+        let list = m.list_rect.unwrap();
+        assert!(
+            view.contains_rect(wheel),
+            "{at:?}: Rad {wheel:?} in {view:?}"
+        );
+        assert!(
+            view.expand(0.5).contains_rect(list),
+            "{at:?}: Liste {list:?} in {view:?}"
+        );
+        r.key(Key::Escape);
+    }
+    // Kleine abgedockte Ansicht: die Liste weicht neben das Rad aus.
+    let small = Rect::from_min_size(pos2(100.0, 100.0), vec2(700.0, 260.0));
+    let (_, wheel, list) = layout(small.max, Some(vec2(200.0, 240.0)), small);
+    let list = list.unwrap();
+    assert!(small.contains_rect(wheel), "{wheel:?}");
+    assert!(small.contains_rect(list), "{list:?}");
+    assert!(!wheel.intersects(list.shrink(1.0)), "nicht übereinander");
+}
+
+#[test]
+fn esc_and_outside_click_close_without_change() {
+    let mut r = sketch_with_line_tool();
+    let c = center(&mut r);
+    r.right_click(c);
+    assert!(r.open());
+    r.key(Key::Escape);
+    assert!(r.st().marking.is_none(), "Esc schließt");
+    assert_eq!(tool(&mut r), Tool::Line, "Esc beendet die Linie nicht");
+    // Klick daneben: schließt, setzt keinen Punkt.
+    r.right_click(c);
+    assert!(r.open());
+    let p0 = points(&mut r);
+    let far = r.view_rect().min + vec2(20.0, 20.0);
+    r.click(PointerButton::Primary, far);
+    assert!(r.st().marking.is_none(), "Klick daneben schließt");
+    assert_eq!(points(&mut r), p0, "kein Punkt");
+    assert_eq!(tool(&mut r), Tool::Line);
+    // Mittlere Taste ebenso.
+    r.right_click(c);
+    assert!(r.open());
+    r.click(PointerButton::Middle, far);
+    assert!(r.st().marking.is_none(), "Mitte schließt");
+    assert_eq!(tool(&mut r), Tool::Line);
+}
+
+#[test]
+fn tab_change_or_new_window_closes_wheel_and_box() {
+    let mut r = model();
+    let e = empty_spot(&mut r);
+    r.right_click(e);
+    assert!(r.open());
+    commands::run_action(&mut r.ws, Action::CommandBox);
+    r.idle(1);
+    assert!(r.st().command_box.is_some(), "Box offen");
+    let first = r.ws.active;
+    let second = r.ws.new_tab();
+    r.ws.activate(second);
+    r.idle(2);
+    r.ws.activate(first);
+    r.idle(1);
+    assert!(r.st().marking.is_none(), "Tabwechsel schließt das Rad");
+    assert!(r.st().command_box.is_none(), "Tabwechsel schließt die Box");
+    // Ein Fenster geht auf: beide zu.
+    r.right_click(e);
+    assert!(r.open());
+    commands::run_action(&mut r.ws, Action::CommandBox);
+    r.idle(1);
+    r.windows = true;
+    r.idle(2);
+    assert!(r.st().marking.is_none(), "Fenster schließt das Rad");
+    assert!(r.st().command_box.is_none(), "Fenster schließt die Box");
+}
+
+#[test]
+fn target_vanishes_closes_menu() {
+    let mut r = model();
+    let over = body_center(&mut r);
+    r.right_click(over);
+    assert!(r.open());
+    assert!(!r.st().selection.items().is_empty(), "Körper gewählt");
+    r.ws.active_tab_mut().undo().unwrap();
+    r.idle(2);
+    assert!(r.st().bodies.is_empty(), "Körper weg");
+    assert!(r.st().marking.is_none(), "Menü zu");
+}
+
+#[test]
+fn read_only_version_changing_entries_grey() {
+    let mut r = model();
+    r.ws.active_tab_mut().read_only = true;
+    let over = body_center(&mut r);
+    r.right_click(over);
+    assert!(r.open());
+    r.idle(1);
+    let old = tr!("shell-old-version-readonly");
+    let m = r.st().marking.clone().unwrap();
+    assert_eq!(
+        m.grey_reason(Slot::Delete),
+        Some(old.as_str()),
+        "Löschen grau"
+    );
+    let grey = r.st().list_grey.clone();
+    assert!(
+        grey.iter()
+            .any(|(a, why)| *a == Action::DeleteSelection && *why == old),
+        "Liste: Löschen grau: {grey:?}"
+    );
+    // Ein Zug auf den grauen Platz meldet den Grund und löscht nichts.
+    r.key(Key::Escape);
+    r.right_drag(over, &[over + vec2(-60.0, -60.0)]);
+    assert_eq!(r.st().bodies.len(), 1);
+    assert_eq!(r.st().info.as_deref(), Some(old.as_str()));
+}
+
+#[test]
+fn right_button_bound_to_orbit_no_gesture() {
+    let mut r = model();
+    r.km.swap(
+        Action::ViewOrbit,
+        9,
+        Binding::Mouse(Gesture::Drag {
+            button: MouseButton::Right,
+            ctrl: false,
+            shift: false,
+            alt: false,
+        }),
+    );
+    r.idle(1);
+    r.st().apply_selection(
+        &[Pick::Body(0)],
+        planora_app::selection::SelectMode::Replace,
+    );
+    let cam = *r.st().camera();
+    let e = empty_spot(&mut r) + vec2(200.0, 200.0);
+    // Zug nach links oben (wäre Löschen): dreht nur die Ansicht.
+    r.right_drag(e, &[e + vec2(-60.0, -60.0)]);
+    assert_eq!(r.st().bodies.len(), 1, "nichts gelöscht");
+    assert!(r.st().marking.is_none(), "kein Rad");
+    assert_ne!(*r.st().camera(), cam, "die Ansicht dreht");
+    // Ein Klick öffnet Rad und Liste weiter.
+    r.right_click(e);
+    assert!(r.open());
+    assert_eq!(r.st().marking.as_ref().unwrap().wheel(), Wheel::Main);
+}
+
+#[test]
+fn layout_keeps_wheel_and_list_apart() {
+    let view = Rect::from_min_size(Pos2::ZERO, vec2(1400.0, 900.0));
+    let (c, wheel, list) = layout(pos2(700.0, 300.0), Some(Vec2::new(220.0, 300.0)), view);
+    let list = list.unwrap();
+    assert_eq!(c, pos2(700.0, 300.0), "mitten im Bild bleibt die Mitte");
+    assert!(list.min.y >= wheel.max.y, "Liste unter dem Rad");
+}

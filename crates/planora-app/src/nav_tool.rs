@@ -332,7 +332,7 @@ pub fn take_escape(ctx: &egui::Context, state: &mut AppState) -> bool {
 /// Eingabe des aktiven Werkzeugs im Bereich `rect` der 3D-Ansicht (nur Modell, nicht Skizze):
 /// Linksziehen dreht, schwenkt oder zoomt (Fenster-Zoom: zieht ein Rechteck auf, Blick auf: ein
 /// Klick wählt das Ziel); ein Klick ohne Ziehen setzt bei Orbit den Drehpunkt.
-/// Rechtsklick und Esc beenden das Werkzeug. Gehört vor die zweite Projektionsangleichung des
+/// Esc beendet das Werkzeug (der Rechtsklick öffnet das Markierungsmenü, TP 8 E3). Gehört vor die zweite Projektionsangleichung des
 /// Bildes, weil die Kamera sich ändert. `true`, solange ein Werkzeug aktiv war: Das Bild wählt
 /// und hebt dann nichts hervor.
 pub fn input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mut AppState) -> bool {
@@ -340,7 +340,7 @@ pub fn input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mut A
         return false;
     };
     let esc = !crate::viewport::typing(ui.ctx()) && ui.input(|i| i.key_pressed(egui::Key::Escape));
-    if response.secondary_clicked() || esc {
+    if esc {
         state.end_nav_tool();
         return true;
     }

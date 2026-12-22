@@ -2395,36 +2395,50 @@ impl Workspace {
         }
     }
 
-    /// Je Bild: führt den gewählten Befehl der Liste des Markierungsmenüs aus
-    /// (`AppState::list_request`, auch Kopieren, Ausschneiden, Einfügen der Skizze), noch im selben
-    /// `update`, frischt die Sperren der offenen Liste auf und gleicht das Abbild der
-    /// Zwischenablage ab.
+    /// Je Bild: führt den gewählten Befehl des Markierungsmenüs aus (`AppState::list_request`,
+    /// auch Kopieren, Ausschneiden, Einfügen der Skizze), noch im selben `update`, startet ein
+    /// Werkzeug des Skizzenrads, sobald seine Skizze offen ist, frischt Sperren und Liste des
+    /// offenen Menüs auf und gleicht das Abbild der Zwischenablage ab.
     pub fn serve_menu_commands(&mut self) {
         self.serve_list_request();
+        self.serve_marking_sketch_tool();
         self.refresh_list_grey();
         self.sync_sketch_clip_flag();
     }
 
-    /// Legt für das offene schlichte Menü des aktiven Tabs fest, welche Befehle der Liste gesperrt
-    /// sind und warum (`availability`); ohne offenes Menü bleibt die Liste leer.
-    pub fn refresh_list_grey(&mut self) {
-        use crate::marking_menu::list::{actions_of, list_for, sketch_curve_list};
+    /// Zeichenbefehl aus dem Skizzenrad ohne offene Skizze (Spec §5.3): läuft, sobald „Skizze
+    /// erstellen“ die Skizze geöffnet hat; endet der Wahlmodus ohne Skizze, verfällt er.
+    fn serve_marking_sketch_tool(&mut self) {
         let state = &self.active_tab().state;
-        let curve = state
-            .sketch_session
-            .as_ref()
-            .is_some_and(|se| se.curve_menu.is_some());
-        let view = state.sketch_pick_menu.is_some()
-            || state.body_pick_menu.is_some()
-            || state.set_pick_menu.is_some();
-        let actions = if curve {
-            actions_of(&sketch_curve_list())
-        } else if view {
-            actions_of(&list_for(state, false))
-        } else {
-            Vec::new()
+        let Some(a) = state.marking_sketch_tool else {
+            return;
         };
-        let grey: Vec<_> = actions
+        if state.sketch_session.is_some() {
+            self.active_tab_mut().state.marking_sketch_tool = None;
+            crate::commands::run_action_from(self, a, crate::commands::Origin::Menu);
+        } else if !matches!(
+            state.pending_pick,
+            Some(crate::state::PendingPick::NewSketch)
+        ) {
+            self.active_tab_mut().state.marking_sketch_tool = None;
+        }
+    }
+
+    /// Trägt für das Markierungsmenü des aktiven Tabs ein, welche Plätze des Rads und welche
+    /// Befehle der Liste gesperrt sind und warum (`availability`), den Namen hinter
+    /// „Wiederholen“ und die Liste samt angehefteten Befehlen. Ohne Menü bleibt alles leer.
+    pub fn refresh_list_grey(&mut self) {
+        use crate::marking_menu::list::{actions_of, list_for_ws};
+        use crate::marking_menu::view::draws_in_sketch;
+        use crate::marking_menu::{Dir, Slot, Wheel, slot, slot_action};
+        let state = &self.active_tab().state;
+        let Some(m) = state.marking.as_ref() else {
+            self.active_tab_mut().state.list_grey.clear();
+            return;
+        };
+        let in_sketch = m.in_sketch;
+        let list = list_for_ws(self, in_sketch);
+        let grey: Vec<_> = actions_of(&list)
             .into_iter()
             .filter_map(|a| {
                 crate::command_catalog::availability(self, a)
@@ -2432,7 +2446,47 @@ impl Workspace {
                     .map(|e| (a, e))
             })
             .collect();
-        self.active_tab_mut().state.list_grey = grey;
+        let open = state.sketch_session.is_some();
+        let running = state.running_command().is_some();
+        let last = if open {
+            self.last_command.sketch_tool()
+        } else {
+            self.last_command.last()
+        };
+        let mut slots: Vec<(Slot, String)> = Vec::new();
+        for w in [Wheel::Main, Wheel::Sketch] {
+            for d in Dir::ALL {
+                let s = slot(w, d, running);
+                if slots.iter().any(|(x, _)| *x == s) {
+                    continue;
+                }
+                let why = match s {
+                    Slot::SketchMenu => None,
+                    Slot::Repeat => match last {
+                        None => Some(planora_i18n::tr!("marking-repeat-none")),
+                        Some(a) => crate::command_catalog::availability(self, a).err(),
+                    },
+                    s if !open && draws_in_sketch(s) => crate::command_catalog::availability(
+                        self,
+                        crate::keymap::Action::CreateSketch,
+                    )
+                    .err(),
+                    s => slot_action(s, open)
+                        .and_then(|a| crate::command_catalog::availability(self, a).err()),
+                };
+                if let Some(why) = why {
+                    slots.push((s, why));
+                }
+            }
+        }
+        let repeat = last.map(crate::keymap::Action::label);
+        let state = &mut self.active_tab_mut().state;
+        state.list_grey = grey;
+        if let Some(m) = state.marking.as_mut() {
+            m.grey = slots;
+            m.repeat = repeat;
+            m.list = Some(list);
+        }
     }
 
     /// Der Befehl der Liste des Markierungsmenüs, falls einer gewählt wurde.

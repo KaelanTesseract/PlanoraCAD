@@ -429,7 +429,9 @@ fn rect_pattern_previews_follows_fields_suppresses_by_click_and_is_one_step() {
                     rig.press(Key::Escape);
                 }
                 1 => {
-                    rig.click_with(px(v(30.0, 20.0)), PointerButton::Secondary);
+                    // „Abbrechen“ im Markierungsmenü (TP 8 E3).
+                    let at = px(v(30.0, 20.0));
+                    wheel_cancel(&mut rig, at);
                 }
                 _ => {
                     // Die Tastatur hat das Feld; der Knopf der Leiste wechselt.
@@ -1612,4 +1614,25 @@ fn a_click_into_a_pattern_field_gives_it_the_keyboard() {
             "die anderen Felder bleiben"
         );
     });
+}
+
+/// „Abbrechen“ aus dem Markierungsmenü: Rechtszug nach links ab `at` (TP 8 E3; der Rechtsklick
+/// allein öffnet nur das Rad).
+fn wheel_cancel(rig: &mut Rig, at: egui::Pos2) {
+    let b = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    rig.frame(vec![egui::Event::PointerMoved(at)]);
+    rig.frame(vec![b(at, true)]);
+    for i in 1..=4 {
+        rig.frame(vec![egui::Event::PointerMoved(
+            at + egui::vec2(-20.0 * i as f32, 0.0),
+        )]);
+    }
+    rig.frame(vec![b(at + egui::vec2(-80.0, 0.0), false)]);
+    rig.frame(vec![]);
+    rig.frame(vec![]);
 }

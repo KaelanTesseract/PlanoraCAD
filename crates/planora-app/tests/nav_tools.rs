@@ -199,7 +199,7 @@ fn pan_tool_moves_target() {
 
 #[test]
 fn esc_and_right_click_end_tool_and_keep_dialog() {
-    // Rechtsklick (nur Ansicht).
+    // Rechtsklick (nur Ansicht): öffnet das Markierungsmenü, das Werkzeug läuft weiter (TP 8 E3).
     let mut s = model();
     let mut r = settled(&mut s);
     s.start_nav_tool(NavTool::Pan);
@@ -207,7 +207,12 @@ fn esc_and_right_click_end_tool_and_keep_dialog() {
     r.button(&mut s, PointerButton::Secondary, NONE, FREE.center(), true);
     r.button(&mut s, PointerButton::Secondary, NONE, FREE.center(), false);
     r.frame(&mut s, NONE, vec![]);
-    assert_eq!(s.nav_tool, None, "Rechtsklick beendet das Werkzeug");
+    assert_eq!(
+        s.nav_tool,
+        Some(NavTool::Pan),
+        "Rechtsklick lässt das Werkzeug"
+    );
+    assert!(s.marking.is_some(), "Rechtsklick öffnet das Rad");
 
     // Esc mit offenem Dialog (ganze App): Das Werkzeug endet, der Dialog bleibt.
     let mut w = ws();
@@ -678,13 +683,18 @@ fn nav_tool_works_in_an_open_sketch() {
     r.frame(&mut s, NONE, vec![]);
     assert_eq!(s.nav_tool, None, "Esc beendet das Werkzeug");
     assert!(s.session_sketch().is_some(), "Skizze bleibt offen");
-    // Rechtsklick ebenso.
+    // Rechtsklick öffnet das Markierungsmenü, das Werkzeug läuft weiter (TP 8 E3).
     s.start_nav_tool(NavTool::Orbit);
     r.frame(&mut s, NONE, vec![Event::PointerMoved(from)]);
     r.button(&mut s, PointerButton::Secondary, NONE, from, true);
     r.button(&mut s, PointerButton::Secondary, NONE, from, false);
     r.frame(&mut s, NONE, vec![]);
-    assert_eq!(s.nav_tool, None, "Rechtsklick beendet das Werkzeug");
+    assert_eq!(
+        s.nav_tool,
+        Some(NavTool::Orbit),
+        "Rechtsklick lässt das Werkzeug"
+    );
+    assert!(s.marking.is_some(), "Rechtsklick öffnet das Rad");
     assert!(s.session_sketch().is_some(), "Skizze bleibt offen");
     assert_eq!(s.document.edit_count(), edits);
 }

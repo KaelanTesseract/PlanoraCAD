@@ -5,10 +5,11 @@
 mod common;
 
 use eframe::App as _;
-use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2, vec2};
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2, pos2, vec2};
 use planora_app::app::PlanoraApp;
 use planora_app::commands;
 use planora_app::keymap::Action;
+use planora_app::marking_menu::list::{ListItem, list_for};
 use planora_app::sketch_state::{ConstraintAction, Item, Tool};
 use planora_app::state::AppState;
 use planora_app::workspace::Workspace;
@@ -590,39 +591,40 @@ fn formula_field_keeps_ctrl_c() {
 
 #[test]
 fn right_click_menu_with_selection_or_clip() {
+    // Die Liste des Markierungsmenüs (TP 8 E3): mit gewählten Kurven oder Punkten die Zeile der
+    // Skizzenkurve, ohne Auswahl „nichts gewählt“, mit voller Zwischenablage samt „Einfügen“.
     let mut w = ws();
     open_sketch(&mut w, StandardPlane::XY);
     let ids = rectangle_with_dims(&mut w);
-    // Nur ein Punkt gewählt: Das Menü öffnet.
-    {
-        let (se, sk) = state(&mut w).session_sketch_mut().unwrap();
-        se.selection = vec![Item::Point(ids.points[0])];
-        se.secondary_click(sk, (100.0, 200.0));
-        assert_eq!(se.curve_menu, Some((100.0, 200.0)));
-        se.curve_menu = None;
-        // Nichts gewählt, nichts in der Zwischenablage: kein Menü.
-        se.selection.clear();
-        se.secondary_click(sk, (1.0, 2.0));
-        assert_eq!(se.curve_menu, None);
-    }
-    // Mit voller Zwischenablage öffnet es auch ohne Auswahl.
+    let has =
+        |w: &mut Workspace, a: Action| list_for(state(w), true).contains(&ListItem::Action(a));
+    // Nur ein Punkt gewählt: Kopieren steht in der Liste.
+    session(&mut w).selection = vec![Item::Point(ids.points[0])];
+    assert!(has(&mut w, Action::SketchCopy));
+    // Nichts gewählt, nichts in der Zwischenablage: weder Kopieren noch Einfügen.
+    session(&mut w).selection.clear();
+    assert!(!has(&mut w, Action::SketchCopy));
+    assert!(!has(&mut w, Action::SketchPaste));
+    // Mit voller Zwischenablage steht „Einfügen“ auch ohne Auswahl.
     session(&mut w).selection = ids.lines.iter().map(|&c| Item::Curve(c)).collect();
     commands::run_action(&mut w, Action::SketchCopy);
-    {
-        let (se, sk) = state(&mut w).session_sketch_mut().unwrap();
-        se.selection.clear();
-        se.secondary_click(sk, (3.0, 4.0));
-        assert_eq!(se.curve_menu, Some((3.0, 4.0)));
-    }
+    w.serve_menu_commands();
+    session(&mut w).selection.clear();
+    assert!(has(&mut w, Action::SketchPaste));
 }
 
 #[test]
 fn menu_entries_run_the_commands() {
     let mut w = ws();
     open_sketch(&mut w, StandardPlane::XY);
-    rectangle_with_dims(&mut w);
-    session(&mut w).curve_menu = Some((300.0, 300.0));
+    let ids = rectangle_with_dims(&mut w);
+    session(&mut w).selection = vec![Item::Curve(ids.lines[0])];
     let mut rig = Rig::new(w);
+    planora_app::marking_menu::view::open(
+        state(rig.ws()),
+        pos2(300.0, 300.0),
+        Rect::from_min_size(Pos2::ZERO, SIZE),
+    );
     let seen = rig.settle();
     let at = seen
         .iter()

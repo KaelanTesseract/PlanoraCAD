@@ -541,10 +541,25 @@ fn esc_and_right_click_end_the_command_without_rest() {
         assert_eq!(se(&s).curve_picks, Default::default());
         assert_eq!(sk(&s).revision(), rev);
         assert_eq!(s.sketch_history().unwrap().undo_len(), steps);
-        // Rechtsklick ebenso.
+        // „Abbrechen“ im Markierungsmenü ebenso (TP 8 E3; der Rechtsklick allein öffnet das Rad).
         press(&mut s, A::Concentric);
         click(&ctx, &mut s, v(-6.0, 0.0));
         right_click(&ctx, &mut s, v(0.0, 20.0));
+        assert_eq!(
+            se(&s).tool,
+            Tool::Constraint(A::Concentric),
+            "Rad statt Abbruch"
+        );
+        assert!(s.marking.is_some());
+        frame(&ctx, &mut s, vec![esc()]);
+        frame(&ctx, &mut s, vec![]);
+        assert!(s.marking.is_none());
+        assert_eq!(
+            se(&s).tool,
+            Tool::Constraint(A::Concentric),
+            "Esc schließt nur das Rad"
+        );
+        wheel_cancel(&ctx, &mut s, v(0.0, 20.0));
         assert_eq!(se(&s).tool, Tool::Select);
         assert!(se(&s).selection.is_empty());
         // Ein anderes Werkzeug beendet ihn auch, ohne die halbe Auswahl mitzunehmen.
@@ -730,4 +745,22 @@ fn every_geometric_button_has_a_hint_in_both_languages() {
             }
         });
     }
+}
+
+/// „Abbrechen“ aus dem Markierungsmenü: Rechtszug nach links ab der Skizzenstelle `at`.
+fn wheel_cancel(ctx: &egui::Context, s: &mut AppState, at: DVec2) {
+    let p = screen(s, at);
+    let right = egui::PointerButton::Secondary;
+    frame(ctx, s, vec![moved(p)]);
+    frame(ctx, s, vec![button(p, right, true)]);
+    for i in 1..=4 {
+        frame(ctx, s, vec![moved(p + egui::vec2(-20.0 * i as f32, 0.0))]);
+    }
+    frame(
+        ctx,
+        s,
+        vec![button(p + egui::vec2(-80.0, 0.0), right, false)],
+    );
+    frame(ctx, s, vec![]);
+    frame(ctx, s, vec![]);
 }

@@ -5502,3 +5502,8 @@ command-box-unpin = Unpin from Shortcuts
 command-box-no-hits = No matches
 list-need-selection = Select curves or points first
 list-clip-empty = The clipboard is empty
+# TP 8 E3: Marking menu in the view
+marking-repeat = Repeat { $name }
+marking-repeat-none-label = Repeat
+marking-repeat-none = No command to repeat yet
+marking-sketch = Sketch

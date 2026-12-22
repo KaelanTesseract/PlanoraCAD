@@ -1,7 +1,7 @@
 //! Liste des Markierungsmenüs (TP 8 E3, Spec §5.5): die Befehle, die in Fusion beim Rechtsklick
 //! unter dem Rad stehen. Hier nur das Modell (welche Einträge in welcher Reihenfolge) und die
-//! Wahl unter dem Zeiger (§5.1); das Rad samt Liste zeichnet und schaltet Task 9. Bis dahin
-//! zeichnen die heutigen Kontextmenüs diese Liste als schlichtes Menü ([`show_plain`]).
+//! Wahl unter dem Zeiger (§5.1) und das Zeichnen der Zeilen ([`list_ui`]); Rad und Liste stellt
+//! [`super::view`] in die Ansicht.
 //!
 //! Das Ziel ist das zuletzt gewählte Element. Sind mehrere Arten gewählt, bleiben nur Einträge,
 //! die in der Zeile jeder gewählten Art stehen. Läuft ein Befehl, gelten nur OK und Abbrechen.
@@ -342,7 +342,7 @@ fn sketch_curves_selected(state: &AppState) -> bool {
 /// Zeile „Skizzenkurve oder -punkt“ in der offenen Skizze: das vorhandene Rechtsklickmenü der
 /// Skizze (Kopieren, Ausschneiden, Einfügen, Krümmungsanzeige), ergänzt um OK, Abbrechen und
 /// „In Browser suchen“. Das Menü zeichnet diese Zeile auch ohne gewählte Kurve (mit voller
-/// Zwischenablage), solange es das heutige schlichte Menü ist.
+/// Zwischenablage), siehe [`list_with_pins`].
 pub fn sketch_curve_list() -> Vec<ListItem> {
     use Action as A;
     join(vec![
@@ -370,7 +370,16 @@ pub fn list_with_pins(state: &AppState, in_sketch: bool, pinned: &[HitAction]) -
         if sketch_curves_selected(state) {
             return sketch_curve_list();
         }
-        return nothing_selected(pinned);
+        // Mit gefüllter Zwischenablage bleibt „Einfügen“ (stand im bisherigen Rechtsklickmenü).
+        let clip = state
+            .sketch_session
+            .as_ref()
+            .is_some_and(|se| se.clip_filled);
+        let mut items = nothing_selected(pinned);
+        if clip {
+            items = join(vec![items, find(&[Action::SketchPaste])]);
+        }
+        return items;
     }
     let items = state.selection.items();
     let Some(primary) = state.selection.primary() else {
@@ -448,105 +457,79 @@ pub fn select_under_pointer(state: &mut AppState, pick: Option<Pick>) {
     state.set_selection(Some(p));
 }
 
-// ---- Schlichtes Menü bis Task 9 ---------------------------------------------------------------
+// ---- Zeichnen der Liste ----------------------------------------------------------------------
 
-/// Zeichnet `list` als schlichtes Menü am Zeiger `at`, bis Rad und Liste kommen (Task 9). Ein Klick
-/// auf einen Befehl gibt ihn an den Arbeitsbereich ([`AppState::list_request`], je Bild
-/// abgearbeitet); ein Sondereintrag läuft gleich. `grey` nennt für einen Befehl, ob er jetzt
-/// gesperrt ist. Gibt `true` zurück, wenn das Menü zu ist: nach einem Klick auf einen Eintrag, bei
-/// Klick daneben oder Esc.
-pub fn show_plain(
-    ui: &egui::Ui,
-    state: &mut AppState,
-    at: (f32, f32),
+/// Zeichnet `list` als Menüzeilen in `ui` (unter dem Rad, Task 9): Befehle mit Name und Taste,
+/// grau mit Grund als Hinweis (`grey`), Sondereinträge mit eigenem Text und Haken. Liefert den
+/// angeklickten Eintrag; ausgeführt wird er mit [`apply`].
+pub fn list_ui(
+    ui: &mut egui::Ui,
+    state: &AppState,
     list: &[ListItem],
     grey: impl Fn(&AppState, Action) -> Option<String>,
-) -> bool {
+) -> Option<ListItem> {
     use crate::theme;
     let km = crate::keymap::mouse::current(ui.ctx());
     let mut chosen: Option<ListItem> = None;
-    let response = theme::field_area(
-        egui::Id::unique("planora-marking-list"),
-        egui::pos2(at.0, at.1),
-    )
-    .order(egui::Order::Foreground)
-    // An der Zeigerstelle: ins Fenster einpassen (`field_area` tut das nicht, siehe dort).
-    .constrain(true)
-    .show(ui.ctx(), |ui| {
-        egui::Frame::popup(ui.style()).show(ui, |ui| {
-            ui.scope(|ui| {
-                theme::menu_style(ui.style_mut());
-                for item in list {
-                    match item {
-                        ListItem::Separator => {
-                            ui.separator();
-                        }
-                        ListItem::Action(a) => {
-                            let keys = crate::keymap::shortcut_hint(&km, *a);
-                            let mut b = egui::Button::new(plain_label(*a));
-                            if !keys.is_empty() {
-                                b = b.shortcut_text(
-                                    egui::RichText::new(keys).font(theme::kbd_font()),
-                                );
-                            }
-                            let why = grey(state, *a);
-                            let r = ui.add_enabled(why.is_none(), b);
-                            if r.clicked() {
-                                chosen = Some(item.clone());
-                            } else if let Some(why) = why {
-                                r.on_disabled_hover_text(why);
-                            }
-                        }
-                        ListItem::Plugin(id) => {
-                            if ui.add(egui::Button::new(id.as_str())).clicked() {
-                                chosen = Some(item.clone());
-                            }
-                        }
-                        ListItem::Custom(c) => {
-                            let r = if let Some(mut on) = c.checked {
-                                ui.add_enabled(
-                                    c.enabled,
-                                    egui::Checkbox::new(&mut on, c.label.as_str()),
-                                )
-                            } else {
-                                ui.add_enabled(c.enabled, egui::Button::new(c.label.as_str()))
-                            };
-                            let clicked = r.clicked();
-                            if let Some(why) = c.reason.clone().filter(|_| !c.enabled) {
-                                r.on_disabled_hover_text(why);
-                            }
-                            if clicked {
-                                chosen = Some(item.clone());
-                            }
-                        }
+    ui.scope(|ui| {
+        theme::menu_style(ui.style_mut());
+        for item in list {
+            match item {
+                ListItem::Separator => {
+                    ui.separator();
+                }
+                ListItem::Action(a) => {
+                    let keys = crate::keymap::shortcut_hint(&km, *a);
+                    let mut b = egui::Button::new(plain_label(*a));
+                    if !keys.is_empty() {
+                        b = b.shortcut_text(egui::RichText::new(keys).font(theme::kbd_font()));
+                    }
+                    let why = grey(state, *a);
+                    let r = ui.add_enabled(why.is_none(), b);
+                    if r.clicked() {
+                        chosen = Some(item.clone());
+                    } else if let Some(why) = why {
+                        r.on_disabled_hover_text(why);
                     }
                 }
-            });
-        });
+                ListItem::Plugin(id) => {
+                    if ui.add(egui::Button::new(id.as_str())).clicked() {
+                        chosen = Some(item.clone());
+                    }
+                }
+                ListItem::Custom(c) => {
+                    let r = if let Some(mut on) = c.checked {
+                        ui.add_enabled(c.enabled, egui::Checkbox::new(&mut on, c.label.as_str()))
+                    } else {
+                        ui.add_enabled(c.enabled, egui::Button::new(c.label.as_str()))
+                    };
+                    let clicked = r.clicked();
+                    if let Some(why) = c.reason.clone().filter(|_| !c.enabled) {
+                        r.on_disabled_hover_text(why);
+                    }
+                    if clicked {
+                        chosen = Some(item.clone());
+                    }
+                }
+            }
+        }
     });
-    let outside = ui.input(|i| i.pointer.primary_pressed())
-        && ui
-            .input(|i| i.pointer.interact_pos())
-            .is_some_and(|p| !response.response.rect.contains(p));
-    let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
-    match chosen {
-        Some(ListItem::Action(a)) => {
-            state.list_request = Some(HitAction::App(a));
-            true
-        }
-        Some(ListItem::Plugin(id)) => {
-            state.list_request = Some(HitAction::Plugin(id));
-            true
-        }
-        Some(ListItem::Custom(c)) => {
-            c.run(state);
-            true
-        }
-        _ => outside || escape,
+    chosen
+}
+
+/// Führt einen gewählten Eintrag aus: Befehle gehen an den Arbeitsbereich
+/// ([`AppState::list_request`], noch im selben `update` abgearbeitet), Sondereinträge laufen
+/// gleich.
+pub fn apply(state: &mut AppState, item: ListItem) {
+    match item {
+        ListItem::Action(a) => state.list_request = Some(HitAction::App(a)),
+        ListItem::Plugin(id) => state.list_request = Some(HitAction::Plugin(id)),
+        ListItem::Custom(c) => c.run(state),
+        ListItem::Separator => {}
     }
 }
 
-/// Der Name im schlichten Menü: Wie in den Menüs der Fenster heißen „Physisches Material …“,
+/// Der Name in der Liste: Wie in den Menüs der Fenster heißen „Physisches Material …“,
 /// „Erscheinungsbild …“ und „Eigenschaften“; sonst gilt der Name der Aktion.
 fn plain_label(a: Action) -> String {
     match a {
@@ -567,7 +550,32 @@ pub fn grey_of_state(state: &AppState, a: Action) -> Option<String> {
         .map(|(_, why)| why.clone())
 }
 
-/// Alle Befehle, die ein offenes schlichtes Menü zeigen kann (für die Katalogprüfung je Bild).
+/// Zusätzliche Sperren der Liste in der offenen Skizze (bisher im Rechtsklickmenü der Skizze):
+/// Kopieren und Ausschneiden ohne gewählte Kurven oder Punkte, Einfügen bei leerer
+/// Zwischenablage, Krümmungsanzeige, wenn keine passende Kurve gewählt ist.
+pub fn sketch_grey(state: &AppState, a: Action) -> Option<String> {
+    let se = state.sketch_session.as_ref()?;
+    let has_selection = se
+        .selection
+        .iter()
+        .any(|i| matches!(i, Item::Curve(_) | Item::Point(_)));
+    match a {
+        Action::SketchCopy | Action::SketchCut if !has_selection => {
+            Some(tr!("list-need-selection"))
+        }
+        Action::SketchPaste if !se.clip_filled => Some(tr!("list-clip-empty")),
+        Action::SketchToggleCurvature
+            if !state
+                .session_sketch()
+                .is_some_and(|sk| se.can_toggle_curvature(sk)) =>
+        {
+            Some(tr!("sketch-comb-select-curve"))
+        }
+        _ => None,
+    }
+}
+
+/// Alle Befehle, die die offene Liste zeigen kann (für die Katalogprüfung je Bild).
 pub fn actions_of(list: &[ListItem]) -> Vec<Action> {
     list.iter()
         .filter_map(|i| match i {
@@ -575,11 +583,4 @@ pub fn actions_of(list: &[ListItem]) -> Vec<Action> {
             _ => None,
         })
         .collect()
-}
-
-/// Das schlichte Menü der Ansicht: die Liste für die Auswahl ([`list_for`]), samt Grau nach dem
-/// Stand des Dokuments. `true`, wenn es zu ist.
-pub fn show_list(ui: &egui::Ui, state: &mut AppState, at: (f32, f32)) -> bool {
-    let list = list_for(state, false);
-    show_plain(ui, state, at, &list, grey_of_state)
 }

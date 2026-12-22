@@ -902,24 +902,6 @@ pub fn remove_entry(
     .clicked()
 }
 
-/// Rechtsklickmenü auf einem Körper in der Ansicht: die Liste des Markierungsmenüs für das
-/// gewählte Element ([`crate::marking_menu::list`]), als schlichtes Menü bis Task 9. Darin
-/// bleiben „Physisches Material …“, „Material entfernen“, „Erscheinungsbild …“,
-/// „Erscheinungsbild entfernen“, bei einer überschriebenen Fläche „Erscheinungsbild der Fläche
-/// entfernen“ und „Eigenschaften“ (für die ganze Auswahl), wo sie zur Art des Elements gehören.
-pub fn show_body_pick_menu(ui: &egui::Ui, state: &mut AppState) {
-    let Some(at) = state.body_pick_menu else {
-        return;
-    };
-    if state.selected_body.is_none() {
-        state.body_pick_menu = None;
-        return;
-    }
-    if crate::marking_menu::list::show_list(ui, state, at) {
-        state.body_pick_menu = None;
-    }
-}
-
 /// Menüeintrag „Physisches Material …“ mit seiner Taste aus der Belegung.
 pub fn material_entry(ui: &mut egui::Ui, km: &crate::keymap::Keymap) -> egui::Response {
     let keys = crate::keymap::shortcut_hint(km, crate::keymap::Action::PhysicalMaterial);

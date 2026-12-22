@@ -550,7 +550,11 @@ fn locked_commands_are_grey_with_reason_and_do_nothing() {
     let st = &mut w.active_tab_mut().state;
     st.create_box(DVec3::splat(20.0)).unwrap();
     st.selection.set_single(Some(Pick::Body(0)));
-    st.body_pick_menu = Some((10.0, 10.0));
+    planora_app::marking_menu::view::open(
+        st,
+        egui::pos2(10.0, 10.0),
+        egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)),
+    );
     w.serve_menu_commands();
     let grey = w.active_tab().state.list_grey.clone();
     let has = |a: Action| grey.iter().any(|(x, why)| *x == a && !why.is_empty());

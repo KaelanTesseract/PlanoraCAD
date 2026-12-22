@@ -608,8 +608,8 @@ fn ok_without_enter_effect_ends_sketch_tool() {
     assert_eq!(tool(&mut rig), Some(Tool::Select), "Werkzeug beendet");
     assert_eq!(rig.steps(), steps);
 
-    // Linie mit begonnener Kette: OK nimmt den Enter-Weg (das Werkzeug läuft weiter,
-    // Gezeichnetes bleibt); ist die Kette beendet (Esc), beendet OK das Werkzeug.
+    // Linie mit begonnener Kette, kein Wert getippt: OK beendet die Kette ohne neuen Punkt am
+    // Zeiger (Entscheidung TP 8 E3 Task 9), das Werkzeug läuft weiter; das zweite OK beendet es.
     rig.run(Action::SketchLine);
     let curves = |rig: &mut Rig| {
         rig.st()
@@ -627,18 +627,15 @@ fn ok_without_enter_effect_ends_sketch_tool() {
     assert!(drawn >= 1);
     rig.run(Action::MarkingOk);
     rig.settle();
+    assert_eq!(tool(&mut rig), Some(Tool::Line), "Werkzeug bleibt");
     assert_eq!(
-        tool(&mut rig),
-        Some(Tool::Line),
-        "Enter-Weg: Werkzeug bleibt"
+        curves(&mut rig),
+        drawn,
+        "kein neuer Punkt, Gezeichnetes bleibt"
     );
-    assert!(curves(&mut rig) >= drawn, "Gezeichnetes bleibt");
-    rig.press(Key::Escape);
-    let drawn = curves(&mut rig);
-    assert_eq!(
-        tool(&mut rig),
-        Some(Tool::Line),
-        "Esc beendet nur die Kette"
+    assert!(
+        !rig.st().sketch_session.as_ref().unwrap().enter_has_effect(),
+        "die Kette ist beendet"
     );
     rig.run(Action::MarkingOk);
     rig.settle();

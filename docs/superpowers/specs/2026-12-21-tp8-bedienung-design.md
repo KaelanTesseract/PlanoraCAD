@@ -313,6 +313,11 @@ stellt die vorige Auswahl wieder her.
 Farben, Abstände und Schrift des Rads im Stil von PlanoraCAD (hell und dunkel), Aussehen des
 Sperrzeichens, Aufteilung in Dateien, Reihenfolge der neuen Aktionen in den Einstellungen.
 
+Im Bau entschieden (Task 9, Gründe in `offene-punkte.md`): OK aus dem Rad ohne getippten Wert
+setzt in der Linie keinen Punkt am Zeiger; „Skizze ▾“ öffnet das Skizzenrad im offenen Rad per
+Klick; Triade, Würfel und Home-Knopf behalten ihr eigenes Rechtsklickmenü; „Kalibrieren“ und „Im
+Modell wählen“ zählen als Wahlmodus.
+
 ## 13. Abnahme
 
 Volle Prüfung auf Windows und Linux, Handtest nach eigenem Go, Abgleich der **[Abgleich]**-Stellen

@@ -968,7 +968,9 @@ fn model_pick_input(ui: &egui::Ui, rect: Rect, state: &mut AppState, response: &
             }
         }
     };
-    let cancel = response.secondary_clicked()
+    // Esc oder „Abbrechen“ im Markierungsmenü (der Rechtsklick öffnet das Menü, TP 8 E3).
+    let cancel = state.confirm_for(crate::running_command::RunningKind::PickMode)
+        == Some(crate::running_command::Confirm::Cancel)
         || (!typing(ui.ctx()) && ui.input(|i| i.key_pressed(egui::Key::Escape)));
     if let Some(pick) = state.model_pick.as_mut() {
         if cancel {
@@ -1013,6 +1015,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut AppState) {
 /// dessen Kamera, `select_click_at_in`) und das Ziel eines gezogenen Materials oder
 /// Erscheinungsbilds gelten im Fenster unter dem Zeiger.
 pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
+    // Esc schließt ein offenes Markierungsmenü, bevor Werkzeuge es sehen (TP 8 E3).
+    crate::marking_menu::view::take_escape(ui.ctx(), state);
     // Kameraart je Fenster in die Projektion übersetzen, vor Eingabe und Zeichnen.
     let frame = state.cube_frame();
     for pane in state.panes_mut().panes_mut() {
@@ -1163,6 +1167,17 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
     let (cube_hover, cube_dragging, home_hovered) =
         cube_input(ui, state, &km, active, cube, rect.height());
     let over_cube = cube_hover.is_some() || home_hovered;
+    // Markierungsmenü (TP 8 E3): Rechtsklick öffnet Rad und Liste, Rechtszug wählt einen Platz.
+    // Würfel, Home-Knopf und Triade haben ihr eigenes Menü.
+    let triad = sketching
+        && ui
+            .input(|i| i.pointer.latest_pos())
+            .is_some_and(|p| crate::sketch_triad::takes_right_click(state, p));
+    let marking_click =
+        crate::marking_menu::view::input(ui, response.layer_id, rect, state, over_cube || triad);
+    if sketching && let Some(at) = marking_click {
+        sketch_view::marking_select(rect, state, at);
+    }
     let cube_paint = (cube_hover.filter(|_| !cube_dragging), home_hovered);
     // Mausrad-Zoom (Modell und Skizze) auch über Würfel und Home-Knopf.
     if over_view || over_cube {
@@ -1233,7 +1248,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         state.set_hover(None);
         crate::insert::calibrate::view_input(ui, rect, state, &response);
     } else if !sketching && state.model_pick.as_ref().is_some_and(|p| p.done.is_none()) {
-        // „Im Modell wählen“ eines Plug-in-Dialogs: Klick wählt, Esc oder Rechtsklick bricht ab.
+        // „Im Modell wählen“ eines Plug-in-Dialogs: Klick wählt, Esc oder „Abbrechen“ bricht ab.
         model_pick_input(ui, rect, state, &response);
     } else if !sketching
         && !grips_busy
@@ -1288,7 +1303,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         }
     } else if !sketching && state.pending_pick.is_some() {
         // Wahlmodus „Skizzenebene neu festlegen“ (Skizzen 6): Flächen und Ebenen, keine Kanten.
-        // Ein Klick setzt die Skizze; Esc oder Rechtsklick beenden ohne Änderung.
+        // Ein Klick setzt die Skizze; Esc oder „Abbrechen“ beenden ohne Änderung.
         match response.hover_pos() {
             Some(p) => {
                 let cursor = Vec2::new(p.x - rect.left(), p.y - rect.top());
@@ -1306,10 +1321,7 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         // „Abbrechen“ von außen (Rad, TP 8 E3) wirkt wie Esc; OK gibt es hier nicht.
         let cancel_request = state.confirm_for(crate::running_command::RunningKind::PickMode)
             == Some(crate::running_command::Confirm::Cancel);
-        if response.secondary_clicked()
-            || cancel_request
-            || (!typing(ui.ctx()) && ui.input(|i| i.key_pressed(egui::Key::Escape)))
-        {
+        if cancel_request || (!typing(ui.ctx()) && ui.input(|i| i.key_pressed(egui::Key::Escape))) {
             state.cancel_pending_pick();
         }
     } else if !sketching && grips_busy {
@@ -1456,14 +1468,13 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                             }
                         }
                     }
-                    state.sketch_pick_menu = None;
-                } else if response.secondary_clicked() && !state.drag_right_abort {
-                    // Rechtsklick auf fertige Skizzengeometrie (Skizzen 12): wählen und Menü.
+                } else if let Some(at) = marking_click {
+                    // Rechtsklick ohne Zug (Markierungsmenü, TP 8 E3, Spec §5.1): Ein nicht
+                    // gewähltes Objekt unter dem Zeiger wird gewählt, die Liste zeigt seine Zeile;
+                    // ein gewähltes behält die Auswahl, die leere Fläche auch.
                     use crate::plane_dialog::PlaneClick;
-                    let at = response.interact_pointer_pos().map(|p| (p.x, p.y));
-                    state.set_pick_menu = None;
-                    // Rechtsklick auf eine Ebene, Achse, Grundebene oder Leinwand (TP 8): Menü mit
-                    // „Auswahlsatz erstellen“.
+                    state.body_pick_face = None;
+                    // Ebene, Achse, Grundebene oder Leinwand (TP 8).
                     let set_target = match hit {
                         _ if state.edge_picking => None,
                         _ if canvas => state.canvas_hover.map(Pick::Canvas),
@@ -1473,40 +1484,31 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
                     };
                     match hit {
                         _ if set_target.is_some() => {
-                            if let (Some(pick), Some(at)) = (set_target, at) {
-                                state.open_set_pick_menu(pick, at);
+                            if let Some(pick) = set_target {
+                                state.select_set_pick(pick);
                             }
                         }
+                        // Fertige Skizzengeometrie (Skizzen 12).
                         Some(PlaneClick::View(
                             h @ (Pick::SketchCurve { .. } | Pick::SketchPoint { .. }),
                         )) => {
-                            // Gehört der Treffer zur Auswahl, bleibt sie (TP 8 §5.1).
                             crate::marking_menu::list::select_under_pointer(state, Some(h));
-                            state.sketch_pick_menu =
-                                response.interact_pointer_pos().map(|p| (p.x, p.y));
                         }
-                        // Rechtsklick auf einen Körper (10b): wählen und Menü mit
-                        // „Physisches Material …“.
+                        // Körper (10b): Ein Körper der Mehrfachauswahl behält sie, ebenso ein
+                        // Element, das schon zur Auswahl gehört (TP 8 §5.7).
                         Some(PlaneClick::View(
                             h @ (Pick::Face(_) | Pick::Edge(_) | Pick::Vertex { .. }),
                         )) if !state.edge_picking => {
-                            state.sketch_pick_menu = None;
-                            // Ein Körper der Mehrfachauswahl behält sie (das Menü gilt ihr),
-                            // ebenso ein Element, das schon zur Auswahl gehört (TP 8 §5.7).
                             crate::marking_menu::list::select_under_pointer(state, Some(h));
-                            state.body_pick_menu =
-                                response.interact_pointer_pos().map(|p| (p.x, p.y));
                             // Fläche unter dem Rechtsklick („Erscheinungsbild der Fläche
                             // entfernen“).
-                            state.body_pick_face = response.interact_pointer_pos().and_then(|p| {
-                                let cursor = glam::Vec2::new(p.x - rect.left(), p.y - rect.top());
-                                let view = glam::Vec2::new(rect.width(), rect.height());
-                                state
-                                    .pick_face_under(cursor, view)
-                                    .map(|f| (f.body, f.face))
-                            });
+                            let cursor = glam::Vec2::new(at.x - rect.left(), at.y - rect.top());
+                            let view = glam::Vec2::new(rect.width(), rect.height());
+                            state.body_pick_face = state
+                                .pick_face_under(cursor, view)
+                                .map(|f| (f.body, f.face));
                         }
-                        _ => state.sketch_pick_menu = None,
+                        _ => {}
                     }
                 }
             }
@@ -1536,10 +1538,9 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
             }
             state.clear_edge_marks();
         }
-        sketch_view::show_sketch_pick_menu(ui, state);
-        crate::material_dialog::show_body_pick_menu(ui, state);
-        crate::selection_sets::show_set_pick_menu(ui, state);
     }
+    // Rad und Liste des Markierungsmenüs über der Ansicht (TP 8 E3).
+    crate::marking_menu::view::show(ui, state);
     // Eine mit Rechtsklick abgebrochene Ziehauswahl: Der Rechtsklick beim Loslassen ist oben
     // geschluckt; danach gilt die rechte Taste wieder.
     if state.drag_right_abort && !ui.input(|i| i.pointer.secondary_down()) {

@@ -721,7 +721,8 @@ fn edit_cancel_restores() {
                 rig.press(Key::Escape);
             }
             "right" => {
-                rig.click_mod(AWAY, PointerButton::Secondary, NONE);
+                // „Abbrechen“ im Markierungsmenü (TP 8 E3).
+                wheel_cancel(&mut rig, AWAY);
             }
             _ => {
                 rig.action(Action::SketchLine);
@@ -1642,4 +1643,25 @@ fn exploded_text_is_coloured_without_a_cloud_of_fix_labels() {
     for &c in &lines {
         assert!(rig.sk().curve(c).is_some(), "die Kurven bleiben");
     }
+}
+
+/// „Abbrechen“ aus dem Markierungsmenü: Rechtszug nach links ab `at` (TP 8 E3; der Rechtsklick
+/// allein öffnet nur das Rad).
+fn wheel_cancel(rig: &mut Rig, at: egui::Pos2) {
+    let b = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    rig.frame(vec![egui::Event::PointerMoved(at)]);
+    rig.frame(vec![b(at, true)]);
+    for i in 1..=4 {
+        rig.frame(vec![egui::Event::PointerMoved(
+            at + egui::vec2(-20.0 * i as f32, 0.0),
+        )]);
+    }
+    rig.frame(vec![b(at + egui::vec2(-80.0, 0.0), false)]);
+    rig.frame(vec![]);
+    rig.frame(vec![]);
 }

@@ -365,27 +365,12 @@ impl AppState {
     }
 
     /// Rechtsklick in der Ansicht auf eine Ebene, Achse, Grundebene oder Leinwand (TP 8): Gehört
-    /// der Treffer zur Auswahl, bleibt sie (wie bei Körpern), sonst wird er allein gewählt; dann
-    /// öffnet das Menü an `at`.
-    pub fn open_set_pick_menu(&mut self, pick: Pick, at: (f32, f32)) {
-        self.sketch_pick_menu = None;
-        self.body_pick_menu = None;
+    /// der Treffer zur Auswahl, bleibt sie (wie bei Körpern), sonst wird er allein gewählt. Das
+    /// Markierungsmenü zeigt dann seine Liste.
+    pub fn select_set_pick(&mut self, pick: Pick) {
         // Läuft ein Befehl, bleibt die Auswahl (Spec §5.1).
         if self.running_command().is_none() && !self.selection.contains(&pick) {
             self.select_set_target(pick);
         }
-        self.set_pick_menu = Some(at);
-    }
-}
-
-/// Rechtsklickmenü der Ansicht auf Ebenen, Achsen, Grundebenen und Leinwände (TP 8): die Liste
-/// des Markierungsmenüs für das gewählte Element ([`crate::marking_menu::list`]), als schlichtes
-/// Menü bis Task 9. Klick daneben oder Esc schließt es.
-pub fn show_set_pick_menu(ui: &egui::Ui, state: &mut AppState) {
-    let Some(at) = state.set_pick_menu else {
-        return;
-    };
-    if crate::marking_menu::list::show_list(ui, state, at) {
-        state.set_pick_menu = None;
     }
 }

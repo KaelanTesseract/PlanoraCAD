@@ -341,12 +341,21 @@ fn esc_leaves_nothing() {
             .is_empty()
         );
     }
-    // Rechtsklick ebenso.
+    // Rechtsklick öffnet das Markierungsmenü, Kalibrieren läuft weiter (TP 8 E3); Esc schließt
+    // erst das Menü, dann bricht es ab.
     s.start_calibrate(id).unwrap();
     let k = corners(s, id);
     v.click(s, screen_of(s, at(k, 0.3, 0.5)), PointerButton::Primary);
     v.click(s, screen_of(s, at(k, 0.4, 0.5)), PointerButton::Secondary);
-    assert!(s.calibrate.is_none(), "Rechtsklick bricht ab");
+    assert!(s.calibrate.is_some(), "Rechtsklick lässt Kalibrieren");
+    assert!(s.marking.is_some(), "Rechtsklick öffnet das Rad");
+    v.key(s, Key::Escape);
+    assert!(
+        s.marking.is_none() && s.calibrate.is_some(),
+        "Esc schließt das Rad"
+    );
+    v.key(s, Key::Escape);
+    assert!(s.calibrate.is_none(), "Esc bricht ab");
     // Enter mit dem unveränderten gemessenen Abstand ändert nichts.
     pick_two(&mut v, s, id);
     v.key(s, Key::Enter);

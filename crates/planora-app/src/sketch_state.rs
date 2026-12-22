@@ -730,9 +730,6 @@ pub struct SketchSession {
     /// Bild und nach jedem Kopieren abgeglichen); das Rechtsklickmenü öffnet damit auch ohne
     /// Auswahl, um einzufügen.
     pub clip_filled: bool,
-    /// Rechtsklickmenü der gewählten Kurve (Skizzen 11a): Bildschirmlage, an der es steht; nicht
-    /// Teil des Dokuments. Esc, ein Klick daneben oder ein Werkzeugwechsel schließen es.
-    pub curve_menu: Option<(f32, f32)>,
     /// „Neu verknüpfen“ aus „Verlorene Projektionen verwalten“ (Skizzen 11a): Der nächste
     /// passende Klick auf Kante, Fläche oder Kurve einer früheren Skizze wird die neue Herkunft;
     /// Esc und ein Werkzeugwechsel nehmen die Wahl zurück. Nicht Teil des Dokuments.
@@ -961,7 +958,6 @@ impl SketchSession {
             edit_label: None,
             replace_step: false,
             clip_filled: false,
-            curve_menu: None,
             relink: None,
             triad: Default::default(),
             triad_ui: Default::default(),
@@ -2294,11 +2290,7 @@ impl SketchSession {
         // Ein Zug an einem Griff von Rundung oder Fase endet mit (er schriebe sonst in die Felder
         // der nächsten Stufe).
         self.kind_grip = Default::default();
-        // Ein offenes Rechtsklickmenü schließt zuerst.
-        if self.curve_menu.take().is_some() {
-            return;
-        }
-        // Dann die Wahl für „Neu verknüpfen“: nichts geändert, zurück zur Auswahl.
+        // Die Wahl für „Neu verknüpfen“: nichts geändert, zurück zur Auswahl.
         if self.relink.take().is_some() {
             return;
         }
@@ -3849,25 +3841,35 @@ impl SketchSession {
         }
     }
 
-    /// Rechtsklick in der Zeichnung an der Bildschirmlage `at`: Im Auswahlwerkzeug mit Auswahl
-    /// (Kurven, Punkte) oder mit gefüllter Zwischenablage öffnet er das Menü
-    /// ([`curve_menu`](Self::curve_menu): Kopieren, Ausschneiden, Einfügen, Krümmungsanzeige),
-    /// sonst bricht er wie bisher ab.
-    pub fn secondary_click(&mut self, sk: &mut Sketch, at: (f32, f32)) {
-        let selected = self
-            .selection
-            .iter()
-            .any(|i| matches!(i, Item::Curve(_) | Item::Point(_)));
-        if self.tool == Tool::Select
-            && (selected || self.clip_filled)
-            && !self.in_gesture()
-            && !self.is_dragging()
-        {
-            self.curve_menu = Some(at);
-        } else {
-            self.curve_menu = None;
-            self.cancel(sk);
+    /// Rechte Taste während eines Linkszugs (Punkt ziehen, Griff, Rahmen): Sie bricht nur den Zug
+    /// ab, wie Esc ([`cancel`](Self::cancel)); das Markierungsmenü öffnet dann nicht (TP 8 E3,
+    /// Spec §5.6). `true`, wenn ein Zug lief.
+    pub fn abort_on_right(&mut self, sk: &mut Sketch) -> bool {
+        if !self.in_gesture() && !self.is_dragging() {
+            return false;
         }
+        self.cancel(sk);
+        true
+    }
+
+    /// Rechtsklick ohne Zug in der Zeichnung an der Lage `at` (Skizzenkoordinaten, Fangradius
+    /// `radius`), der das Markierungsmenü öffnet (TP 8 E3, Spec §5.1): Im Auswahlwerkzeug wird
+    /// eine nicht gewählte Kurve oder ein nicht gewählter Punkt unter dem Zeiger allein gewählt; ein
+    /// gewähltes Element und die leere Fläche behalten die Auswahl. Ein laufendes Werkzeug behält
+    /// alles.
+    pub fn secondary_select(&mut self, sk: &Sketch, at: DVec2, radius: f64) {
+        if self.tool != Tool::Select || self.in_gesture() || self.is_dragging() {
+            return;
+        }
+        let item = match self.snap(sk, at, radius) {
+            Snap::Point(p) => Item::Point(p),
+            Snap::Curve(c) => Item::Curve(c),
+            _ => return,
+        };
+        if self.selection.contains(&item) {
+            return;
+        }
+        self.select_item(sk, Some(item), Some(at), false);
     }
 
     /// Statuszeile: Freiheitsgrade, Widerspruch, überzählige Abhängigkeiten.

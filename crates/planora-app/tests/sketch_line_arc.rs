@@ -780,13 +780,39 @@ fn right_press_during_the_drag_drops_only_the_drag() {
     assert_eq!(se(&s).line_arc, None);
     assert!(near(pending_xy(&s).unwrap(), B), "der Linienzug läuft");
 
-    // Der nächste Rechtsklick beendet den Linienzug.
+    // Der nächste Rechtsklick öffnet das Markierungsmenü (TP 8 E3), der Linienzug läuft weiter;
+    // „Abbrechen“ darin (Zug nach links) beendet ihn.
     play(
         &ctx,
         &mut s,
         vec![
             vec![mouse(end, PointerButton::Secondary, true, none)],
             vec![mouse(end, PointerButton::Secondary, false, none)],
+            vec![],
+        ],
+    );
+    assert!(s.marking.is_some(), "Rad offen");
+    assert!(!se(&s).pending.is_empty(), "der Linienzug läuft");
+    let left = end + egui::vec2(-80.0, 0.0);
+    let esc = egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: none,
+    };
+    play(&ctx, &mut s, vec![vec![esc], vec![]]);
+    assert!(s.marking.is_none(), "Esc schließt das Rad");
+    assert!(!se(&s).pending.is_empty(), "… und lässt den Linienzug");
+    play(
+        &ctx,
+        &mut s,
+        vec![
+            vec![mouse(end, PointerButton::Secondary, true, none)],
+            vec![egui::Event::PointerMoved(end + egui::vec2(-20.0, 0.0))],
+            vec![egui::Event::PointerMoved(end + egui::vec2(-50.0, 0.0))],
+            vec![mouse(left, PointerButton::Secondary, false, none)],
+            vec![],
             vec![],
         ],
     );

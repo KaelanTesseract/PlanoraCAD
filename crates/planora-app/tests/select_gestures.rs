@@ -748,8 +748,7 @@ fn right_abort_then_release_over_a_face_changes_nothing() {
         }
         r.frame(&mut s, NONE, vec![]);
         assert_eq!(s.selection, before, "{left_first}: Abbruch wählt nichts");
-        assert!(s.body_pick_menu.is_none(), "{left_first}: kein Körpermenü");
-        assert!(s.sketch_pick_menu.is_none());
+        assert!(s.marking.is_none(), "{left_first}: kein Markierungsmenü");
         assert!(!s.drag_right_abort, "{left_first}: Merker wieder aus");
         // Abstand, damit kein Doppelklick entsteht.
         for _ in 0..40 {
@@ -761,7 +760,7 @@ fn right_abort_then_release_over_a_face_changes_nothing() {
     r.button(&mut s, PointerButton::Secondary, NONE, over, false);
     r.frame(&mut s, NONE, vec![]);
     assert!(
-        s.body_pick_menu.is_some(),
+        s.marking.as_ref().is_some_and(|m| m.is_open()),
         "Rechtsklick danach öffnet das Menü"
     );
 }

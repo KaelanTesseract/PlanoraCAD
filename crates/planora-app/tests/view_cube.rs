@@ -933,9 +933,7 @@ fn cube_right_click_opens_menu_and_sets_mode() {
         (view_before.yaw(), view_before.pitch()),
         "Rechtsklick klickt keine Würfelfläche"
     );
-    assert!(
-        s.sketch_pick_menu.is_none() && s.body_pick_menu.is_none() && s.set_pick_menu.is_none()
-    );
+    assert!(s.marking.is_none(), "kein Markierungsmenü über dem Würfel");
     let at = text_center(&ctx, &mut s, &planora_i18n::tr!("camera-orthographic"))
         .expect("Menüeintrag sichtbar");
     click(&ctx, &mut s, at);

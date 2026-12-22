@@ -829,10 +829,15 @@ fn esc_and_right_click_leave_nothing() {
     let features = rig.st().document.features().len();
     let steps = rig.undo_len();
     open(&mut rig);
-    // Ein Rechtsklick in die Ansicht legt nichts an.
+    // Ein Rechtsklick in die Ansicht legt nichts an; er öffnet das Markierungsmenü (TP 8 E3),
+    // Esc schließt erst das Menü, das Fenster bleibt.
     rig.click_with(Pos2::new(1500.0, 900.0), PointerButton::Secondary);
     assert_eq!(rig.st().document.features().len(), features);
     assert_eq!(rig.undo_len(), steps);
+    assert!(rig.st().marking.is_some(), "Rad offen");
+    rig.press(Key::Escape);
+    assert!(rig.st().marking.is_none());
+    assert!(rig.tab().dialog.is_some(), "das Fenster bleibt");
     // Esc schließt das Fenster samt Wahlmodus.
     rig.choose(TITLE, "Vollständig", "Auf Objekt");
     assert!(

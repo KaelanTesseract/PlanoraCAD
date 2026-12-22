@@ -405,9 +405,11 @@ pub struct AppState {
     /// Per Strg-Klick im Ordner „Skizzen“ gewählte Skizzen (Skizzen 11b); gilt nur, solange
     /// `selected_feature` darin steht (siehe [`AppState::browser_sketch_selection`]).
     pub browser_sketches: Vec<FeatureId>,
-    /// Rechtsklickmenü auf einer fertigen Skizze in der 3D-Ansicht (Skizzen 12): Bildschirmort
-    /// des Menüs. Gilt für die gewählte Skizzenkurve oder den gewählten Skizzenpunkt.
-    pub sketch_pick_menu: Option<(f32, f32)>,
+    /// Markierungsmenü der Ansicht (TP 8 E3): Zug der rechten Taste oder offenes Rad samt Liste.
+    pub marking: Option<crate::marking_menu::view::MarkingMenu>,
+    /// Zeichenbefehl aus dem Skizzenrad ohne offene Skizze: läuft, sobald „Skizze erstellen“ eine
+    /// Skizze geöffnet hat; endet der Wahlmodus ohne Skizze, verfällt er.
+    pub marking_sketch_tool: Option<crate::keymap::Action>,
     /// Im Ordner „Skizzen“ gewählte Gruppe (Skizzen 11b); gilt nur ohne `selected_feature`.
     pub browser_group: Option<planora_feature::SketchGroupId>,
     /// Grundebene unter dem Zeiger (hell gezeichnet; gilt nur für das laufende Bild).
@@ -551,12 +553,6 @@ pub struct AppState {
     /// Wunsch aus einem Rechtsklickmenü, Material oder Standardmaterial zu entfernen
     /// (Erscheinungsbild, Spec §6); der Arbeitsbereich setzt ihn um, außer in alten Versionen.
     pub material_removal: Option<crate::material_dialog::MaterialRemoval>,
-    /// Rechtsklickmenü auf einem Körper in der 3D-Ansicht (10b): Bildschirmort des Menüs; gilt
-    /// für den gewählten Körper.
-    pub body_pick_menu: Option<(f32, f32)>,
-    /// Rechtsklickmenü auf einer Ebene, Achse, Grundebene oder Leinwand in der 3D-Ansicht (TP 8):
-    /// Bildschirmort; gilt der Auswahl („Auswahlsatz erstellen“).
-    pub set_pick_menu: Option<(f32, f32)>,
     /// Ist die aktive Version eine alte (nur ansehen)? Der Arbeitsbereich setzt es je Bild; die
     /// Körpermenüs sperren damit ihre ändernden Einträge.
     pub read_only_view: bool,
@@ -1631,7 +1627,8 @@ impl AppState {
             tree_folders: crate::browser::FolderState::default(),
             tree_groups_open: std::collections::BTreeSet::new(),
             browser_sketches: Vec::new(),
-            sketch_pick_menu: None,
+            marking: None,
+            marking_sketch_tool: None,
             browser_group: None,
             origin_hover: None,
             sketch_session: None,
@@ -1683,8 +1680,6 @@ impl AppState {
             material_drop: None,
             material_request: false,
             material_removal: None,
-            body_pick_menu: None,
-            set_pick_menu: None,
             read_only_view: false,
             body_pick_face: None,
             appearance_drag: None,
@@ -2400,7 +2395,6 @@ impl AppState {
     /// „Skizze bearbeiten“ im Rechtsklickmenü auf Skizzengeometrie: öffnet die Skizze der
     /// Auswahl wie ein Doppelklick im Baum. Ohne gewählte Skizzengeometrie nichts.
     pub fn edit_picked_sketch(&mut self) {
-        self.sketch_pick_menu = None;
         if let Some(id) = self.picked_sketch() {
             crate::browser::edit(self, id);
         }
@@ -2409,7 +2403,6 @@ impl AppState {
     /// „Ausblenden“ im Rechtsklickmenü auf Skizzengeometrie: das Auge der Skizze geht aus
     /// (wie im Baum; die Auswahl entfällt dabei). Ohne gewählte Skizzengeometrie nichts.
     pub fn hide_picked_sketch(&mut self) {
-        self.sketch_pick_menu = None;
         if let Some(id) = self.picked_sketch() {
             self.set_feature_hidden(id, true);
         }

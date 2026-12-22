@@ -987,6 +987,6 @@ fn read_only_body_menus_disable_remove_entries() {
     let at = a.settle(2).at(&remove);
     a.click(at);
     // Ein gesperrter Eintrag lässt das Menü stehen (ein angeklickter schließt es).
-    assert!(a.st().body_pick_menu.is_some(), "Ansicht: Eintrag gesperrt");
+    assert!(a.st().marking.is_some(), "Ansicht: Eintrag gesperrt");
     assert!(a.st().document.body_appearance(k0).is_some());
 }

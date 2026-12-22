@@ -381,7 +381,7 @@ impl Win {
         let show = self.show;
         let out = self.ctx.run_ui(raw, |ui| match show {
             Show::Browser { read_only } => browser::show_with(ui, s, read_only),
-            Show::SetMenu => planora_app::selection_sets::show_set_pick_menu(ui, s),
+            Show::SetMenu => planora_app::marking_menu::view::show(ui, s),
         });
         let texts = planora_app::testing::collect_texts(&out);
         self.seen = common::collect_seen(&out.shapes);
@@ -564,6 +564,16 @@ fn browser_plane_row_menu_creates_set() {
     observe(&mut w);
 }
 
+/// Rechtsklick der Ansicht auf `pick` (TP 8 E3): wählen wie dort, dann Rad und Liste öffnen.
+fn open_set_menu(s: &mut AppState, pick: Pick) {
+    s.select_set_pick(pick);
+    planora_app::marking_menu::view::open(
+        s,
+        egui::pos2(100.0, 100.0),
+        Rect::from_min_size(Pos2::ZERO, SIZE),
+    );
+}
+
 #[test]
 fn view_right_click_on_plane_creates_set_and_keeps_selection() {
     let mut w = ws();
@@ -573,18 +583,18 @@ fn view_right_click_on_plane_creates_set_and_keeps_selection() {
     let s = st(&mut w);
     // Die Ebene gehört zu einer Mehrfachauswahl: Sie bleibt, der Satz enthält beides.
     s.apply_selection(&[Pick::Body(0), Pick::Plane(id)], SelectMode::Replace);
-    s.open_set_pick_menu(Pick::Plane(id), (100.0, 100.0));
+    open_set_menu(s, Pick::Plane(id));
     assert_eq!(s.selection.items(), &[Pick::Body(0), Pick::Plane(id)]);
     let mut win = Win::new();
     win.show = Show::SetMenu;
     win.settle(st(&mut w));
     win.click_text(st(&mut w), &tr("selection-set-create"));
     let s = st(&mut w);
-    assert_eq!(s.set_pick_menu, None, "Menü zu");
+    assert!(s.marking.is_none(), "Menü zu");
     assert_eq!(only_set_items(s).len(), 2);
     assert!(only_set_items(s).contains(&SetItem::Plane(id)));
     // Eine Grundebene außerhalb der Auswahl wird allein gewählt.
-    s.open_set_pick_menu(Pick::OriginPlane(StandardPlane::XZ), (100.0, 100.0));
+    open_set_menu(s, Pick::OriginPlane(StandardPlane::XZ));
     assert_eq!(s.selection.items(), &[Pick::OriginPlane(StandardPlane::XZ)]);
     assert_eq!(s.selected_body, None);
     assert!(s.has_set_selection());
@@ -644,7 +654,7 @@ fn read_only_disables_set_edits() {
     // Menü der Ansicht: „Auswahlsatz erstellen“ gesperrt.
     let s = st(&mut w);
     s.read_only_view = true;
-    s.open_set_pick_menu(Pick::Plane(id), (100.0, 100.0));
+    open_set_menu(s, Pick::Plane(id));
     win.show = Show::SetMenu;
     win.settle(st(&mut w));
     win.click_text(st(&mut w), &tr("selection-set-create"));

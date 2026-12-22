@@ -294,6 +294,8 @@ mod lost_projections_dialog;
 mod main_window;
 #[path = "marking_list.rs"]
 mod marking_list;
+#[path = "marking_view.rs"]
+mod marking_view;
 #[path = "marking_wheel.rs"]
 mod marking_wheel;
 #[path = "material_dialog.rs"]
