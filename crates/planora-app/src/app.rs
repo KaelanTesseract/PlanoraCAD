@@ -4380,7 +4380,7 @@ impl eframe::App for PlanoraApp {
         if self.ws.active_tab().state.list_request.is_some() {
             ctx.request_repaint();
         }
-        self.ws.serve_sketch_clip();
+        self.ws.serve_menu_commands();
         // Verbund-Körper im Hintergrund bauen (vor den Schritten: ein Befehl wird erst danach einer).
         self.ws.serve_compound_builds(&ctx);
         let gesture = ctx.input(|i| i.pointer.any_down())

@@ -174,7 +174,7 @@ fn texts_in_the_panel_are_german() {
         }
         out.drop_without_applying_deltas();
     }
-    for must in ["Linie", "Kreis", "Skizze beenden", "Abhängigkeiten"] {
+    for must in ["Linie", "Kreis", "Skizze fertig stellen", "Abhängigkeiten"] {
         assert!(
             seen.lines().any(|l| l == must),
             "„{must}“ fehlt in den Skizzenfeldern:\n{seen}"

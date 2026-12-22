@@ -2395,13 +2395,44 @@ impl Workspace {
         }
     }
 
-    /// Führt den gewählten Befehl der Liste des Markierungsmenüs aus (`AppState::list_request`,
-    /// auch Kopieren, Ausschneiden, Einfügen der Skizze) wie aus dem Menü; ein gesperrter Befehl
-    /// tut nichts und nennt seinen Grund in der Meldung. Gleicht danach das Abbild der
-    /// Zwischenablage ab. Je Bild.
-    pub fn serve_sketch_clip(&mut self) {
+    /// Je Bild: führt den gewählten Befehl der Liste des Markierungsmenüs aus
+    /// (`AppState::list_request`, auch Kopieren, Ausschneiden, Einfügen der Skizze), noch im selben
+    /// `update`, frischt die Sperren der offenen Liste auf und gleicht das Abbild der
+    /// Zwischenablage ab.
+    pub fn serve_menu_commands(&mut self) {
         self.serve_list_request();
+        self.refresh_list_grey();
         self.sync_sketch_clip_flag();
+    }
+
+    /// Legt für das offene schlichte Menü des aktiven Tabs fest, welche Befehle der Liste gesperrt
+    /// sind und warum (`availability`); ohne offenes Menü bleibt die Liste leer.
+    pub fn refresh_list_grey(&mut self) {
+        use crate::marking_menu::list::{actions_of, list_for, sketch_curve_list};
+        let state = &self.active_tab().state;
+        let curve = state
+            .sketch_session
+            .as_ref()
+            .is_some_and(|se| se.curve_menu.is_some());
+        let view = state.sketch_pick_menu.is_some()
+            || state.body_pick_menu.is_some()
+            || state.set_pick_menu.is_some();
+        let actions = if curve {
+            actions_of(&sketch_curve_list())
+        } else if view {
+            actions_of(&list_for(state, false))
+        } else {
+            Vec::new()
+        };
+        let grey: Vec<_> = actions
+            .into_iter()
+            .filter_map(|a| {
+                crate::command_catalog::availability(self, a)
+                    .err()
+                    .map(|e| (a, e))
+            })
+            .collect();
+        self.active_tab_mut().state.list_grey = grey;
     }
 
     /// Der Befehl der Liste des Markierungsmenüs, falls einer gewählt wurde.

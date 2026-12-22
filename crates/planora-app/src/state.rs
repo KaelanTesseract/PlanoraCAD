@@ -363,6 +363,9 @@ pub struct AppState {
     /// ihn je Bild aus ([`crate::workspace::Workspace::serve_list_request`]), auch Kopieren,
     /// Ausschneiden und Einfügen der Skizze mit der Zwischenablage des Arbeitsbereichs.
     pub list_request: Option<crate::command_box::HitAction>,
+    /// Gesperrte Befehle der gerade offenen Liste des Markierungsmenüs mit ihrem Grund
+    /// (`availability`, je Bild vom Arbeitsbereich aufgefrischt: das Menü kennt nur den Tab).
+    pub list_grey: Vec<(crate::keymap::Action, String)>,
     /// Laufende Nummer je Bezeichnung für neue Features („Quader 1“, „Quader 2“, …); zählt
     /// nur hoch, damit Namen auch nach dem Löschen eindeutig bleiben.
     name_counters: BTreeMap<String, u64>,
@@ -1612,6 +1615,7 @@ impl AppState {
             info: None,
             info_outlives_step: false,
             list_request: None,
+            list_grey: Vec::new(),
             name_counters: BTreeMap::new(),
             selected_feature: None,
             timeline_selection: Vec::new(),

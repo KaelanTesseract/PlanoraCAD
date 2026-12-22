@@ -4,7 +4,11 @@
 //! Aktion gibt (Drehpunkt, Umbenennen, Element bearbeiten, Profilskizze bearbeiten), stehen nicht
 //! in den Listen.
 
+mod common;
+
 use planora_app::command_box::HitAction;
+use planora_app::command_catalog::availability;
+use planora_app::commands::{self, Origin};
 use planora_app::keymap::Action;
 use planora_app::marking_menu::list::{
     CustomKind, ListItem, list_for, list_with_pins, select_under_pointer,
@@ -12,8 +16,11 @@ use planora_app::marking_menu::list::{
 use planora_app::nav_tool::NavTool;
 use planora_app::sketch_state::Tool;
 use planora_app::state::AppState;
+use planora_app::workspace::Workspace;
 use planora_feature::{FeatureId, SketchPlane, StandardPlane};
 use planora_math::{DVec2, DVec3};
+use planora_project::config::Config;
+use planora_project::library::Library;
 use planora_render::{EdgeRef, FaceRef, Pick};
 
 fn de() {
@@ -33,6 +40,8 @@ fn shape(list: &[ListItem]) -> String {
                 CustomKind::RemoveAppearance(_) => "~RemoveAppearance".into(),
                 CustomKind::RemoveFaceAppearance(_) => "~RemoveFaceAppearance".into(),
                 CustomKind::ShowDimensions(_) => "~ShowDimensions".into(),
+                CustomKind::CanvasEdit(_) => "~CanvasEdit".into(),
+                CustomKind::CanvasRename(_) => "~CanvasRename".into(),
             },
         })
         .collect::<Vec<_>>()
@@ -164,8 +173,8 @@ fn row_edge() {
     pick(&mut s, e);
     assert_eq!(
         shape(&list_for(&s, false)),
-        "MarkingOk MarkingCancel ~Set Fillet Chamfer | ToggleVisibility ToggleSelectable | \
-         FindInBrowser FindInWindow"
+        "MarkingOk MarkingCancel ~Set Fillet Chamfer | PhysicalMaterial Appearance Properties | \
+         ToggleVisibility ToggleSelectable | FindInBrowser FindInWindow"
     );
 }
 
@@ -226,8 +235,8 @@ fn row_canvas() {
     pick(&mut s, Pick::Canvas(FeatureId(99)));
     assert_eq!(
         shape(&list_for(&s, false)),
-        "MarkingOk MarkingCancel ~Set | ToggleSelectable | FindInBrowser FindInWindow \
-         FindInTimeline"
+        "MarkingOk MarkingCancel ~Set | ~CanvasEdit CanvasCalibrate ~CanvasRename DeleteSelection \
+         | ToggleSelectable | FindInBrowser FindInWindow FindInTimeline"
     );
 }
 
@@ -276,13 +285,12 @@ fn row_sketch_curve_in_the_open_sketch() {
         .add_sketch(SketchPlane::Standard(StandardPlane::XY))
         .unwrap();
     s.open_sketch(id).unwrap();
-    let ids = {
-        let (_, sk) = s.session_sketch_mut().unwrap();
-        sk.add_rectangle(DVec2::new(0.0, 0.0), DVec2::new(10.0, 10.0))
-            .unwrap()
-    };
+    s.session_sketch_mut()
+        .unwrap()
+        .1
+        .add_rectangle(DVec2::new(0.0, 0.0), DVec2::new(10.0, 10.0))
+        .unwrap();
     let curve = s.session_sketch().unwrap().curves().next().map(|(c, _)| c);
-    let _ = ids;
     s.sketch_session.as_mut().unwrap().selection =
         vec![planora_app::sketch_state::Item::Curve(curve.unwrap())];
     assert_eq!(
@@ -328,11 +336,13 @@ fn mixed_kinds_only_common_entries() {
     s.selection.set_single(Some(f));
     s.selection
         .apply(&[e], planora_app::selection::SelectMode::Add);
-    // Fläche und Kante: OK, Abbrechen, Auswahlsatz, Ein-/Ausblenden, Auswählbar, Suchen.
+    // Fläche und Kante: gemeinsam sind OK, Abbrechen, Auswahlsatz, die Einträge zu Material,
+    // Darstellung und Eigenschaften (beide Zeilen behalten sie, siehe offene-punkte.md),
+    // Ein-/Ausblenden, Auswählbar und die Suchen.
     assert_eq!(
         shape(&list_for(&s, false)),
-        "MarkingOk MarkingCancel ~Set | ToggleVisibility ToggleSelectable | FindInBrowser \
-         FindInWindow"
+        "MarkingOk MarkingCancel ~Set | PhysicalMaterial Appearance Properties | ToggleVisibility \
+         ToggleSelectable | FindInBrowser FindInWindow"
     );
 }
 
@@ -444,4 +454,149 @@ fn right_click_during_command_keeps_selection_and_fields() {
     assert_eq!(s.selection.items(), [f], "Auswahl bleibt");
     select_under_pointer(&mut s, None);
     assert_eq!(s.selection.items(), [f]);
+}
+
+// ---- Gegenprüfung gegen die heutigen Menüs (Fix-Runde 1) --------------------------------------
+
+/// Alle Einträge der heutigen Körpermenüs (Material, Entfernen-Einträge, Erscheinungsbild, Fläche
+/// entfernen, Eigenschaften, Auswahlsatz) stehen bei Körper, Fläche, Kante und Ecke.
+#[test]
+fn body_menu_entries_stay_for_body_face_edge_and_vertex() {
+    let mut s = model();
+    let key = s.document.body_key(s.bodies[0].source);
+    let pla = planora_material::builtin("pla").unwrap().clone();
+    s.document.assign_material(&[key], &pla);
+    let look = planora_material::builtin_appearance("paint-green")
+        .unwrap()
+        .clone();
+    s.document.assign_appearance(&[key], &look);
+    let f = face(&s);
+    let Pick::Face(fr) = f else { unreachable!() };
+    s.body_pick_face = Some((0, fr.face));
+    let eref = s.bodies[0]
+        .solid
+        .edges
+        .iter()
+        .map(|(id, _)| id)
+        .next()
+        .unwrap();
+    let targets = [
+        Pick::Body(0),
+        f,
+        edge(&s),
+        Pick::Vertex {
+            body: 0,
+            edge: eref,
+            end: false,
+        },
+    ];
+    for p in targets {
+        pick(&mut s, p);
+        let got = shape(&list_for(&s, false));
+        for want in [
+            "~Set",
+            "PhysicalMaterial",
+            "~RemoveMaterial",
+            "Appearance",
+            "~RemoveAppearance",
+            "Properties",
+        ] {
+            assert!(
+                got.split(' ').any(|w| w == want),
+                "{p:?}: {want} fehlt in {got}"
+            );
+        }
+    }
+}
+
+#[test]
+fn canvas_items_run_the_browser_paths() {
+    let mut s = model();
+    let id = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    s.close_sketch();
+    pick(&mut s, Pick::Canvas(id));
+    let rename = list_for(&s, false)
+        .into_iter()
+        .find_map(|i| match i {
+            ListItem::Custom(c) if matches!(c.kind, CustomKind::CanvasRename(_)) => Some(c),
+            _ => None,
+        })
+        .unwrap();
+    assert!(rename.enabled);
+    rename.run(&mut s);
+    assert_eq!(s.rename_draft.as_ref().map(|d| d.0), Some(id));
+}
+
+// ---- Gesperrte Befehle (Fix-Runde 1) ---------------------------------------------------------
+
+fn tab_ws() -> Workspace {
+    de();
+    let root = common::temp_root("planora-marking-list");
+    let mut w = Workspace::new(Some(Library::open(&root).unwrap()), Config::default());
+    w.config_path = root.join("config.json");
+    w
+}
+
+#[test]
+fn locked_commands_are_grey_with_reason_and_do_nothing() {
+    let mut w = tab_ws();
+    let st = &mut w.active_tab_mut().state;
+    st.create_box(DVec3::splat(20.0)).unwrap();
+    st.selection.set_single(Some(Pick::Body(0)));
+    st.body_pick_menu = Some((10.0, 10.0));
+    w.serve_menu_commands();
+    let grey = w.active_tab().state.list_grey.clone();
+    let has = |a: Action| grey.iter().any(|(x, why)| *x == a && !why.is_empty());
+    // Ohne laufenden Befehl sind OK und Abbrechen gesperrt, ebenso die Suchen („noch nicht“).
+    assert!(has(Action::MarkingOk) && has(Action::MarkingCancel));
+    assert!(has(Action::FindInBrowser));
+    assert!(!has(Action::Properties) && !has(Action::DeleteSelection));
+    // Ein Klick auf einen gesperrten Eintrag tut nichts und meldet den Grund.
+    let steps = w.active_tab().history().undo_len();
+    let sel = w.active_tab().state.selection.clone();
+    w.active_tab_mut().state.list_request = Some(HitAction::App(Action::MarkingOk));
+    w.serve_menu_commands();
+    let st = &w.active_tab().state;
+    assert_eq!(st.selection, sel);
+    assert!(st.list_request.is_none());
+    assert!(st.info.as_deref().is_some_and(|m| !m.is_empty()), "Grund");
+    assert_eq!(w.active_tab().history().undo_len(), steps);
+}
+
+#[test]
+fn finish_sketch_closes_the_sketch_in_one_step_and_is_grey_outside() {
+    let mut w = tab_ws();
+    assert!(
+        availability(&w, Action::FinishSketch).is_err(),
+        "ohne Skizze grau"
+    );
+    let st = &mut w.active_tab_mut().state;
+    let id = st
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    st.open_sketch(id).unwrap();
+    st.session_sketch_mut()
+        .unwrap()
+        .1
+        .add_rectangle(DVec2::new(0.0, 0.0), DVec2::new(10.0, 10.0))
+        .unwrap();
+    w.observe_history(false);
+    assert_eq!(availability(&w, Action::FinishSketch), Ok(()));
+    let steps = w.active_tab().history().undo_len();
+    commands::run_action_from(&mut w, Action::FinishSketch, Origin::Menu);
+    w.observe_history(false);
+    let st = &w.active_tab().state;
+    assert!(st.sketch_session.is_none(), "Skizze zu");
+    assert!(st.document.sketch_of(id).unwrap().curves().count() > 0);
+    assert_eq!(
+        w.active_tab().history().undo_len(),
+        steps + 1,
+        "ein Schritt"
+    );
+    assert!(
+        availability(&w, Action::FinishSketch).is_err(),
+        "danach grau"
+    );
 }

@@ -632,7 +632,10 @@ fn status_field_shows_message_with_error_colour_and_counts_bodies() {
     app.ws_mut().active_tab_mut().state.message = Some("Etwas ging schief".into());
     assert_eq!(status(&mut app), ("Etwas ging schief".into(), p.error));
 
-    // Auch eine lange Meldung (150 Zeichen) ist ganz zu lesen, in höchstens zwei Zeilen.
+    // Auch eine lange Meldung (150 Zeichen) ist ganz zu lesen, in höchstens zwei Zeilen. Das
+    // Fußfeld der Skizze ist mit dem Knopf „Skizze fertig stellen“ breiter geworden; die Meldung
+    // wird darum bei geschlossener Skizze geprüft.
+    app.ws_mut().active_tab_mut().state.close_sketch();
     let long = "Erzeugen fehlgeschlagen: Die Fläche liegt nicht in einer Ebene, deshalb lässt \
                 sich darauf keine Skizze anlegen. Bitte zuerst eine ebene Fläche des Körpers \
                 wählen.";

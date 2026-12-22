@@ -46,6 +46,10 @@ pub enum CustomKind {
     RemoveFaceAppearance(AppearanceRemoval),
     /// Haken „Maße anzeigen“ der fertigen Skizze.
     ShowDimensions(FeatureId),
+    /// „Leinwand bearbeiten“ (Menü der Leinwand im Browser).
+    CanvasEdit(FeatureId),
+    /// „Umbenennen“ der Leinwand.
+    CanvasRename(FeatureId),
 }
 
 /// Ein Sondereintrag: eigener Text, optional mit Haken, und eine Ausführung ([`CustomItem::run`]).
@@ -57,6 +61,8 @@ pub struct CustomItem {
     pub checked: Option<bool>,
     /// Gesperrt (alte Version) heißt gedämpft und ohne Wirkung.
     pub enabled: bool,
+    /// Warum der Eintrag gesperrt ist (Hinweistext), falls bekannt.
+    pub reason: Option<String>,
 }
 
 impl CustomItem {
@@ -80,6 +86,12 @@ impl CustomItem {
                 state.appearance_removal = Some(r.clone());
             }
             CustomKind::ShowDimensions(id) => state.toggle_finished_dimensions(*id),
+            CustomKind::CanvasEdit(id) => crate::browser::edit(state, *id),
+            CustomKind::CanvasRename(id) => {
+                if let Some(f) = state.document.feature(*id) {
+                    state.rename_draft = Some((*id, f.name.clone()));
+                }
+            }
         }
     }
 }
@@ -124,6 +136,9 @@ fn custom(state: &AppState, kind: CustomKind, label: String, checked: Option<boo
         label,
         checked,
         enabled: !state.read_only_view,
+        reason: state
+            .read_only_view
+            .then(|| tr!("shell-old-version-readonly")),
     })
 }
 
@@ -186,6 +201,20 @@ fn remove_face_appearance(state: &AppState) -> Option<ListItem> {
     ))
 }
 
+/// „Physisches Material …“, „Erscheinungsbild …“ und „Eigenschaften“ samt den Entfernen-Einträgen,
+/// wo sie gelten. Körper, Fläche, Kante und Ecke haben sie alle: Das heutige Menü bot sie bei jedem
+/// Rechtsklick auf einen Körper (Spec §5.5: kein Eintrag fällt weg). Für Fläche und Kante weicht das
+/// von der Zeile in Fusion ab (offene-punkte.md).
+fn material_group(state: &AppState) -> Vec<ListItem> {
+    let mut g = vec![act(Action::PhysicalMaterial)];
+    g.extend(remove_material(state));
+    g.push(act(Action::Appearance));
+    g.extend(remove_appearance(state));
+    g.extend(remove_face_appearance(state));
+    g.push(act(Action::Properties));
+    g
+}
+
 /// Die Gruppen der Zeile `kind` (Trennstriche stehen zwischen den Gruppen).
 fn row(state: &AppState, kind: Kind) -> Vec<Vec<ListItem>> {
     use Action as A;
@@ -198,18 +227,10 @@ fn row(state: &AppState, kind: Kind) -> Vec<Vec<ListItem>> {
     let vis_sel = || find(&[A::ToggleVisibility, A::ToggleSelectable]);
     let search3 = || find(&[A::FindInBrowser, A::FindInWindow, A::FindInTimeline]);
     let search2 = || find(&[A::FindInBrowser, A::FindInWindow]);
-    let some = |v: Vec<Option<ListItem>>| v.into_iter().flatten().collect::<Vec<_>>();
     match kind {
         Kind::Body => vec![
             head(),
-            {
-                let mut g = vec![act(A::PhysicalMaterial)];
-                g.extend(remove_material(state));
-                g.push(act(A::Appearance));
-                g.extend(remove_appearance(state));
-                g.push(act(A::Properties));
-                g
-            },
+            material_group(state),
             find(&[A::DeleteSelection]),
             find(&[A::ToggleVisibility, A::ToggleSelectable, A::Isolate]),
             search3(),
@@ -220,20 +241,7 @@ fn row(state: &AppState, kind: Kind) -> Vec<Vec<ListItem>> {
                 g.extend(find(&[A::CreateSketch, A::ExtrudeSketch, A::PlaneOffset]));
                 g
             },
-            {
-                // „Physisches Material …“ und die Entfernen-Einträge der heutigen Menüs bleiben
-                // (Spec §5.5: kein Eintrag fällt weg); ein Rechtsklick auf einen Körper trifft
-                // meist eine Fläche. Abweichung von der Zeile in Fusion, siehe offene-punkte.md.
-                let mut g = vec![act(A::PhysicalMaterial)];
-                g.extend(remove_material(state));
-                g.push(act(A::Appearance));
-                g.extend(some(vec![
-                    remove_appearance(state),
-                    remove_face_appearance(state),
-                ]));
-                g.push(act(A::Properties));
-                g
-            },
+            material_group(state),
             vis_sel(),
             search2(),
         ],
@@ -243,7 +251,7 @@ fn row(state: &AppState, kind: Kind) -> Vec<Vec<ListItem>> {
                 g.extend(find(&[A::Fillet, A::Chamfer]));
                 g
             },
-            some(vec![remove_material(state), remove_appearance(state)]),
+            material_group(state),
             vis_sel(),
             search2(),
         ],
@@ -267,7 +275,32 @@ fn row(state: &AppState, kind: Kind) -> Vec<Vec<ListItem>> {
                 search3(),
             ]
         }
-        Kind::Canvas => vec![head(), find(&[A::ToggleSelectable]), search3()],
+        Kind::Canvas => {
+            // Das vorhandene Menü der Leinwand (Browser): bearbeiten, kalibrieren, umbenennen,
+            // löschen; gesperrt, solange eine Skizze offen ist.
+            let id = match state.selection.primary() {
+                Some(Pick::Canvas(id)) => Some(id),
+                _ => None,
+            };
+            let mut g = Vec::new();
+            if let Some(id) = id {
+                let lock = state.canvas_lock();
+                let item = |kind, label: String| {
+                    ListItem::Custom(CustomItem {
+                        kind,
+                        label,
+                        checked: None,
+                        enabled: lock.is_none() && !state.read_only_view,
+                        reason: lock.clone(),
+                    })
+                };
+                g.push(item(CustomKind::CanvasEdit(id), tr!("tree-canvas-edit")));
+                g.push(act(A::CanvasCalibrate));
+                g.push(item(CustomKind::CanvasRename(id), tr!("tree-rename")));
+                g.push(act(A::DeleteSelection));
+            }
+            vec![head(), g, find(&[A::ToggleSelectable]), search3()]
+        }
         Kind::Plane => vec![
             head(),
             find(&[A::CreateSketch, A::PlaneOffset]),
@@ -470,16 +503,18 @@ pub fn show_plain(
                             }
                         }
                         ListItem::Custom(c) => {
-                            let clicked = if let Some(mut on) = c.checked {
+                            let r = if let Some(mut on) = c.checked {
                                 ui.add_enabled(
                                     c.enabled,
                                     egui::Checkbox::new(&mut on, c.label.as_str()),
                                 )
-                                .clicked()
                             } else {
                                 ui.add_enabled(c.enabled, egui::Button::new(c.label.as_str()))
-                                    .clicked()
                             };
+                            let clicked = r.clicked();
+                            if let Some(why) = c.reason.clone().filter(|_| !c.enabled) {
+                                r.on_disabled_hover_text(why);
+                            }
                             if clicked {
                                 chosen = Some(item.clone());
                             }
@@ -522,9 +557,29 @@ fn plain_label(a: Action) -> String {
     }
 }
 
+/// Gesperrt nach dem Katalog: Das Ergebnis von `availability` hat der Arbeitsbereich vor dem Bild
+/// in [`AppState::list_grey`] abgelegt ([`Workspace::refresh_list_grey`]).
+pub fn grey_of_state(state: &AppState, a: Action) -> Option<String> {
+    state
+        .list_grey
+        .iter()
+        .find(|(x, _)| *x == a)
+        .map(|(_, why)| why.clone())
+}
+
+/// Alle Befehle, die ein offenes schlichtes Menü zeigen kann (für die Katalogprüfung je Bild).
+pub fn actions_of(list: &[ListItem]) -> Vec<Action> {
+    list.iter()
+        .filter_map(|i| match i {
+            ListItem::Action(a) => Some(*a),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Das schlichte Menü der Ansicht: die Liste für die Auswahl ([`list_for`]), samt Grau nach dem
 /// Stand des Dokuments. `true`, wenn es zu ist.
 pub fn show_list(ui: &egui::Ui, state: &mut AppState, at: (f32, f32)) -> bool {
     let list = list_for(state, false);
-    show_plain(ui, state, at, &list, |_, _| None)
+    show_plain(ui, state, at, &list, grey_of_state)
 }

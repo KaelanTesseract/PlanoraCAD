@@ -311,7 +311,7 @@ fn suppressing_or_rolling_back_the_open_sketch_asks_to_end_it_first() {
     let sk = sketch_with_rectangle(&mut s);
     s.open_sketch(sk).unwrap();
     let e = browser::toggle_suppress(&mut s, sk).unwrap_err();
-    assert!(e.contains("Zuerst die Skizze beenden"), "{e}");
+    assert!(e.contains("Zuerst die Skizze fertig stellen"), "{e}");
     assert!(browser::roll_back_to(&mut s, sk).is_err());
     assert!(s.sketch_session.is_some(), "Skizze bleibt offen");
     assert!(!s.document.feature(sk).unwrap().suppressed);

@@ -96,7 +96,7 @@ Mit „Drehen“ machst du aus einer Skizze oder einer ebenen Fläche einen Kör
 - Abhängigkeiten: deckungsgleich, waagerecht, senkrecht, parallel, rechtwinklig, tangential, gleich, fest, Mittelpunkt, symmetrisch, Punkt auf Kurve, konzentrisch, kollinear, glatt; Maße für Abstand (auch waagerecht und senkrecht), Abstand Punkt–Linie, Radius, Durchmesser (auch zur Mittellinie) und Winkel (Eingabe als Zahl oder Formel).
 - Der eigene Solver (keine neue Bibliothek) zeigt die Freiheitsgrade an, färbt bestimmte Geometrie anders ein und meldet überzählige und widersprüchliche Abhängigkeiten. Der Solver arbeitet je zusammenhängender Gruppe: Eine Gruppe mit Widerspruch (oder die sich nicht lösen lässt) bleibt in ihrem letzten Zustand, die übrigen Gruppen werden trotzdem gelöst. Lösungen, bei denen Geometrie entartet (Radius null oder negativ, Linie der Länge null, Bogenanfang auf der Mitte), gelten nicht als Lösung; die Gruppe bleibt dann ebenfalls stehen, und die Ursache wird genannt. Eine neue Abhängigkeit, die eine gelöste Skizze kaputt machen würde, wird abgelehnt; in einer schon fehlerhaften Skizze wird sie mit Warnung behalten. Ziehen startet vom letzten Zustand, mehrdeutige Lagen klappen in der Regel nicht um.
 - Körperkanten, Flächen und ganze Körper in die Skizze projizieren, auch verknüpft (siehe „Skizzen 6“ unten); Geraden, Kreise, Bögen und Ellipsen, schräge Bögen als Ellipsenbögen.
-- „Skizze beenden“ legt die Skizze als Eintrag im Feature-Baum ab; sie bleibt als dünne Linien in der 3D-Ansicht sichtbar und lässt sich per Doppelklick oder Rechtsklick → „Bearbeiten“ wieder öffnen.
+- „Skizze fertig stellen“ legt die Skizze als Eintrag im Feature-Baum ab; sie bleibt als dünne Linien in der 3D-Ansicht sichtbar und lässt sich per Doppelklick oder Rechtsklick → „Bearbeiten“ wieder öffnen.
 - Körper aus Skizzen: Rechtsklick auf die Skizze → „Extrudieren …“ / „Drehen …“ oder „Erzeugen → Extrudieren … / Drehen …“. Welche Profile in den Körper eingehen, wählt man wie in Fusion durch Anklicken in der Ansicht (siehe unten) oder in der Liste des Dialogs, die Fläche und Löcher nennt. Gibt es in der Skizze genau ein Profil, ist es schon gewählt. Das Ergebnis ist ein normaler Körper, der sich mit den Booleschen Operationen weiterverarbeiten lässt und der Skizze folgt (siehe „Feature-Baum“).
 - **Verjüngungswinkel beim Extrudieren:** Wie in Fusion hat der Dialog „Extrudieren“ das Feld „Verjüngungswinkel“ (englisch „Taper Angle“). Ein positiver Winkel macht den Querschnitt entlang der Extrusionsrichtung größer, ein negativer kleiner; Löcher im Profil verhalten sich umgekehrt (bei positivem Winkel werden sie kleiner). 0° ist die gerade Extrusion. Der Betrag muss kleiner als 89° sein; wird die Verjüngung für das Profil zu groß, meldet das Feature „Verjüngung zu groß“. Eine Datei mit einer verjüngten Extrusion hat das Dateiformat 33; Dateien ohne Verjüngung bleiben Byte für Byte unverändert.
 
@@ -1103,7 +1103,7 @@ Jede Änderung am Dokument lässt sich zurücknehmen und wieder herstellen: Kör
 **Skizze**
 - Solange eine Skizze offen ist, gilt Rückgängig nur für die Skizze, und das Dokument bleibt, wie es ist. Jedes gezeichnete Element, jede Abhängigkeit und jedes Ziehen eines Punktes ist ein Schritt.
 - Der erste Klick einer Linie ist noch kein Schritt, er gehört zur Linie. Ist ein Klick offen, nimmt das erste Rückgängig nur diesen Klick zurück.
-- „Skizze beenden“ ist danach ein Schritt im Dokument. Rückgängig nimmt die ganze Skizze auf einmal zurück.
+- „Skizze fertig stellen“ ist danach ein Schritt im Dokument. Rückgängig nimmt die ganze Skizze auf einmal zurück.
 
 **Der Punkt „ungespeichert“**
 - Der Punkt am Tab folgt dem Verlauf. Gehst du nach dem Speichern zurück, erscheint er. Gehst du zurück bis zum gespeicherten Stand, verschwindet er wieder.
@@ -1218,7 +1218,7 @@ Das Programm hat ein neues, ruhigeres Aussehen bekommen: dunkelgraue Flächen, d
 
 - Links steht eine Leiste mit den Skizzenwerkzeugen, nur als Symbole. Der Name erscheint, wenn du mit der Maus darüber bleibst.
 - Rechts steht das Feld mit Abhängigkeiten, Maßeingabe, Bearbeiten (Spiegeln, Muster) und der Liste.
-- Unten steht das Fußfeld mit dem Stand der Skizze, einem Hinweis zum Werkzeug und dem Knopf „Skizze beenden“.
+- Unten steht das Fußfeld mit dem Stand der Skizze, einem Hinweis zum Werkzeug und dem Knopf „Skizze fertig stellen“.
 - Der Schalter „Automatisch waagerecht/senkrecht“ heißt jetzt „Waagerecht/senkrecht erkennen“ und steht in zwei Zeilen.
 
 **Fase:** Die Fase hat ein eigenes Symbol (eine gerade Schräge). Das Symbol für Verrunden ist unverändert.

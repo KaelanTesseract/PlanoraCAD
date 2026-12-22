@@ -2365,6 +2365,9 @@ fn show_curve_menu(ui: &egui::Ui, state: &mut AppState) {
     };
     let list = crate::marking_menu::list::sketch_curve_list();
     let closed = crate::marking_menu::list::show_plain(ui, state, at, &list, |state, a| {
+        if let Some(why) = crate::marking_menu::list::grey_of_state(state, a) {
+            return Some(why);
+        }
         let se = state.sketch_session.as_ref()?;
         let has_selection = se
             .selection
