@@ -82,6 +82,7 @@ impl BooleanDialog {
     pub fn show(&mut self, ctx: &egui::Context, state: &mut AppState) -> bool {
         let mut open = true;
         let (mut run, mut cancel) = (false, false);
+        let popup_open = egui::Popup::is_any_open(ctx);
         Dialog::new(tr!("boolean-title"), DialogSize::Normal)
             .dock_key("boolean")
             .id(egui::Id::unique("boolean_dialog"))
@@ -114,7 +115,7 @@ impl BooleanDialog {
                 }
                 let can_run = self.can_run();
                 ui.horizontal(|ui| {
-                    // OK und Abbrechen von außen (Rad) gehen über die Knöpfe.
+                    // OK von außen (Rad) geht über den Knopf.
                     if crate::dialog::ok_pressed(ui, can_run)
                         | ui.add_enabled(can_run, egui::Button::new(tr!("boolean-run")))
                             .on_disabled_hover_text(tr!("boolean-same-body"))
@@ -122,7 +123,9 @@ impl BooleanDialog {
                     {
                         run = true;
                     }
-                    if crate::dialog::cancel_requested(ui)
+                    // Esc (wie Fusion) und Abbrechen von außen wie der Knopf; eine offene
+                    // Auswahlliste nimmt Esc selbst.
+                    if (!popup_open && crate::dialog::escape_pressed(ui, true))
                         | ui.button(tr!("common-cancel")).clicked()
                     {
                         cancel = true;

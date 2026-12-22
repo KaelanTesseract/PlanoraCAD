@@ -2266,6 +2266,21 @@ impl SketchSession {
         })
     }
 
+    /// Bestätigt Enter im laufenden Werkzeug etwas (eine begonnene Form oder Kette, ein gesetztes
+    /// Maß, Verschieben/Kopieren, Muster, Text)? Sonst hat Enter keine Wirkung, und OK von außen
+    /// (Rad, TP 8 E3) beendet das Werkzeug wie in Fusion wie Abbrechen.
+    pub fn enter_has_effect(&self) -> bool {
+        self.runs_transform()
+            || self.runs_pattern()
+            || self.runs_text()
+            || (self.tool == Tool::Dimension && self.dim.plan.is_some())
+            || !self.pending.is_empty()
+            || !self.pending_curves.is_empty()
+            || !self.pending3.is_empty()
+            || !self.pick_points.is_empty()
+            || self.open_start.is_some()
+    }
+
     /// Bricht das laufende Werkzeug ab; im Auswahlwerkzeug wird die Auswahl geleert. Ein
     /// laufendes Ziehen wird wie mit [`end_drag`](Self::end_drag) beendet (der Punkt bleibt,
     /// wo er ist). Stutzen, Dehnen, Brechen und Projizieren/Einschließen enden ganz (zurück zur

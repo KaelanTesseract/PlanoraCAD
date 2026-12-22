@@ -352,6 +352,57 @@ fn bare_window(key: &'static str) -> Option<&'static str> {
     state.running_window_key()
 }
 
+/// Abbrechen von außen für das laufende Fenster `key`: Es ist zu und hinterlässt nichts (kein
+/// Schritt, kein Feature, kein Wahlmodus, keine Kantenmarken, keine Vorschau). `before`: Schritte
+/// und Features vor dem Öffnen.
+fn cancel_leaves_nothing(rig: &mut Rig, key: &str, before: (usize, usize)) {
+    assert_eq!(
+        availability(rig.app.ws_mut(), Action::MarkingCancel),
+        Ok(()),
+        "{key}"
+    );
+    rig.run(Action::MarkingCancel);
+    rig.settle();
+    assert!(
+        rig.running()
+            .is_none_or(|r| !matches!(r.kind, RunningKind::Window(_))),
+        "{key}: Fenster zu, läuft noch: {:?}",
+        rig.running_key()
+    );
+    assert_eq!(
+        (rig.steps(), rig.features()),
+        before,
+        "{key}: nichts angelegt"
+    );
+    let s = rig.st();
+    let rest = [
+        ("edge_picking", s.edge_picking),
+        ("marked_edges", !s.marked_edges.is_empty()),
+        ("plane_pick", s.plane_pick.is_some()),
+        ("extrude_view_pick", s.extrude_view_pick),
+        ("profile_pick", s.profile_pick.is_some()),
+        ("insert_preview", s.insert_preview.is_some()),
+        ("insert_grips", s.insert_grips.is_some()),
+        ("canvas_preview", s.canvas_preview.is_some()),
+        ("pending_pick", s.pending_pick.is_some()),
+        ("calibrate", s.calibrate.is_some()),
+        ("measure_pick", s.measure_pick.is_some()),
+        ("com_pick", s.com_pick.is_some()),
+        ("interference_pick", s.interference_pick.is_some()),
+        ("zebra_pick", s.zebra_pick.is_some()),
+        ("curvature_pick", s.curvature_pick.is_some()),
+        ("draft_pick", s.draft_pick.is_some()),
+        ("access_pick", s.access_pick.is_some()),
+        ("min_radius_pick", s.min_radius_pick.is_some()),
+        ("iso_pick", s.iso_pick.is_some()),
+        ("comb_pick", s.comb_pick.is_some()),
+        ("pull_pick", s.pull_pick.is_some()),
+    ];
+    for (name, left) in rest {
+        assert!(!left, "{key}: Rest {name}");
+    }
+}
+
 #[test]
 fn every_command_window_reports() {
     // Jeder Platz ist entweder ein Befehlsfenster oder steht mit Grund in der Ausnahmeliste.
@@ -419,8 +470,10 @@ fn every_command_window_reports() {
             rig.st().create_box(DVec3::splat(5.0)).unwrap();
             rig.app.ws_mut().observe_history(false);
         }
+        let before = (rig.steps(), rig.features());
         rig.run(a);
         assert_eq!(rig.running_key(), Some(key), "{a:?}");
+        cancel_leaves_nothing(&mut rig, key, before);
         opened.push(key);
     }
     let sketch = [
@@ -431,8 +484,10 @@ fn every_command_window_reports() {
     ];
     for (a, key) in sketch {
         let mut rig = Rig::new(sketch_open_ws());
+        let before = (rig.steps(), rig.features());
         rig.run(a);
         assert_eq!(rig.running_key(), Some(key), "{a:?}");
+        cancel_leaves_nothing(&mut rig, key, before);
         opened.push(key);
     }
     // Bearbeiten: Quader, Zylinder, Kugel, Kegel (über ihr Fenster angelegt) und Extrusion.
@@ -537,4 +592,78 @@ fn nav_tool_and_pick_mode_are_commands() {
     rig.settle();
     assert!(rig.st().pending_pick.is_none());
     assert_eq!(rig.running(), None);
+}
+
+#[test]
+fn ok_without_enter_effect_ends_sketch_tool() {
+    // Stutzen bestätigt mit Enter nichts: OK beendet das Werkzeug wie in Fusion.
+    let mut rig = Rig::new(sketch_open_ws());
+    rig.run(Action::SketchTrim);
+    let tool = |rig: &mut Rig| rig.st().sketch_session.as_ref().map(|se| se.tool);
+    assert_eq!(tool(&mut rig), Some(Tool::Trim));
+    assert!(rig.running().unwrap().ok_ready);
+    let steps = rig.steps();
+    rig.run(Action::MarkingOk);
+    rig.settle();
+    assert_eq!(tool(&mut rig), Some(Tool::Select), "Werkzeug beendet");
+    assert_eq!(rig.steps(), steps);
+
+    // Linie mit begonnener Kette: OK nimmt den Enter-Weg (das Werkzeug läuft weiter,
+    // Gezeichnetes bleibt); ist die Kette beendet (Esc), beendet OK das Werkzeug.
+    rig.run(Action::SketchLine);
+    let curves = |rig: &mut Rig| {
+        rig.st()
+            .session_sketch_mut()
+            .map_or(0, |(_, sk)| sk.curves().count())
+    };
+    {
+        let (se, sk) = rig.st().session_sketch_mut().unwrap();
+        se.click(sk, DVec2::new(0.0, 0.0), 0.01, false).unwrap();
+        se.click(sk, DVec2::new(10.0, 0.0), 0.01, false).unwrap();
+        assert!(se.enter_has_effect(), "Kette begonnen");
+    }
+    rig.settle();
+    let drawn = curves(&mut rig);
+    assert!(drawn >= 1);
+    rig.run(Action::MarkingOk);
+    rig.settle();
+    assert_eq!(
+        tool(&mut rig),
+        Some(Tool::Line),
+        "Enter-Weg: Werkzeug bleibt"
+    );
+    assert!(curves(&mut rig) >= drawn, "Gezeichnetes bleibt");
+    rig.press(Key::Escape);
+    let drawn = curves(&mut rig);
+    assert_eq!(
+        tool(&mut rig),
+        Some(Tool::Line),
+        "Esc beendet nur die Kette"
+    );
+    rig.run(Action::MarkingOk);
+    rig.settle();
+    assert_eq!(tool(&mut rig), Some(Tool::Select), "ohne Kette: beendet");
+    assert_eq!(curves(&mut rig), drawn, "Gezeichnetes bleibt");
+}
+
+#[test]
+fn escape_key_cancels_fillet_and_combine() {
+    let (w, _) = model_ws();
+    let mut rig = Rig::new(w);
+    rig.run(Action::Fillet);
+    assert!(rig.tab().blend_dialog.is_some());
+    rig.press(Key::Escape);
+    assert!(rig.tab().blend_dialog.is_none(), "Esc bricht Verrunden ab");
+    assert!(!rig.st().edge_picking);
+
+    let (w, _) = model_ws();
+    let mut rig = Rig::new(w);
+    rig.st().create_box(DVec3::splat(5.0)).unwrap();
+    rig.app.ws_mut().observe_history(false);
+    let (steps, features) = (rig.steps(), rig.features());
+    rig.run(Action::BooleanUnion);
+    assert_eq!(rig.running_key(), Some("boolean"));
+    rig.press(Key::Escape);
+    assert_eq!(rig.running(), None, "Esc bricht Kombinieren ab");
+    assert_eq!((rig.steps(), rig.features()), (steps, features));
 }

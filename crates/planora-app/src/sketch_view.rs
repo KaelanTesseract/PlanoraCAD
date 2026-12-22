@@ -3144,8 +3144,15 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
     // OK und Abbrechen von außen (Rad, TP 8 E3): OK nimmt den Weg der Eingabe, Abbrechen den von
     // Esc (`cancel`).
     let confirm = state.confirm_for(crate::running_command::RunningKind::SketchTool);
-    let ok_request = confirm == Some(crate::running_command::Confirm::Ok);
-    let cancel_request = confirm == Some(crate::running_command::Confirm::Cancel);
+    // Ohne Wirkung von Enter (etwa Stutzen, oder Linie ohne begonnene Kette) beendet OK das
+    // Werkzeug wie Abbrechen (Fusion); Gezeichnetes bleibt.
+    let ok_ends_tool = confirm == Some(crate::running_command::Confirm::Ok)
+        && state
+            .sketch_session
+            .as_ref()
+            .is_some_and(|se| !se.enter_has_effect());
+    let ok_request = confirm == Some(crate::running_command::Confirm::Ok) && !ok_ends_tool;
+    let cancel_request = confirm == Some(crate::running_command::Confirm::Cancel) || ok_ends_tool;
     let commit_scope = ((response.clicked_by(PointerButton::Primary)
         || ok_request
         || ui.input(|i| i.key_pressed(egui::Key::Enter)))
