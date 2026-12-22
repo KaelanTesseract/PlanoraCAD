@@ -210,6 +210,7 @@ impl AppState {
             || self.measure_pick.is_some()
             || self.com_pick.is_some()
             || self.boundary_pick.is_some()
+            || self.seed_pick.is_some()
             || self.interference_pick.is_some()
             || self.zebra_pick.is_some()
             || self.curvature_pick.is_some()
@@ -275,6 +276,8 @@ impl AppState {
             || self.plane_pick.is_some()
             // „Schwerpunkt“ von „Nach Begrenzung auswählen“ ist ein Einzelfeld.
             || self.boundary_pick.is_some()
+            // „Anfangsknoten und Umgrenzung“: Felder nur per Klick (kein Fenster der Ansicht).
+            || self.seed_pick.is_some()
         {
             return None;
         } else if self.edge_picking {

@@ -5520,6 +5520,13 @@ select-boundary-y = Y
 select-boundary-z = Z
 select-boundary-x-axis = X Axis
 select-boundary-radius = Radius
+# TP 8 E3: Select Seed and Boundary Faces
+select-seed-boundary = Boundary Faces
+select-seed-seed = Seed Face
+select-seed-update = Update
+select-seed-count = { $n } selected
+select-seed-pick-boundary = Select faces or edges
+select-seed-pick-seed = Select a face
 # TP 8 E3: Befehlsbox (S)
 command-box-busy = Finish the running command first
 command-box-search = Search

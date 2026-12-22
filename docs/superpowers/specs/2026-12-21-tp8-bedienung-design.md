@@ -345,6 +345,18 @@ ihrem Anzeigenetz, Körper ohne Dreiecke nie (nicht gemessen, Prüfpunkt Handtes
 denselben Körper leert den Schwerpunkt, Griffe je Maß in +X/+Y/+Z, 0,1-mm-Raster (nicht gemessen,
 Prüfpunkt Handtest).
 
+Im Bau entschieden (Task 13, Kennzeichnung je Punkt, Gründe in `offene-punkte.md`): „Anfangsknoten
+und Umgrenzung“ steht zuletzt im Untermenü (gemessen, Quelle: Fusion-Messung 2026-12-21); die
+Feldnamen „Umgrenzung“, „Ausgangsfläche“, „Aktualisieren“ und englisch „Boundary Faces“, „Seed Face“,
+„Update“ (nicht gemessen, Prüfpunkt Handtest); benachbart heißt eine gemeinsame Kante, eine Kante mit
+mehr als zwei Flächen verbindet alle, die Ausgangsfläche zählt immer, Umgrenzung aus einem anderen
+Körper zählt nicht (nicht gemessen, Prüfpunkt Handtest); Vorauswahl von Flächen und Kanten wird
+Umgrenzung, „Umgrenzung“ ist zuerst aktiv, ein Klick in „Ausgangsfläche“ ersetzt, derselbe leert
+(nicht gemessen, Prüfpunkt Handtest); eine Feldänderung rechnet nicht neu, erst „Aktualisieren“, OK
+rechnet selbst (nicht gemessen, Prüfpunkt Handtest); OK legt den Satz über „Auswahlsatz erstellen“ an
+(Vorgabename, ein Schritt; Benennung nicht gemessen, Prüfpunkt Handtest); in alten Versionen gesperrt
+wie „Auswahlsatz erstellen“.
+
 ## 13. Abnahme
 
 Volle Prüfung auf Windows und Linux, Handtest nach eigenem Go, Abgleich der **[Abgleich]**-Stellen

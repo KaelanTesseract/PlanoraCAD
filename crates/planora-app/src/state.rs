@@ -659,6 +659,9 @@ pub struct AppState {
     /// Form und Griffe des Fensters „Nach Begrenzung auswählen“ in der Ansicht (das Fenster setzt
     /// sie je Bild); nie im Dokument.
     pub boundary_view: Option<crate::select_boundary::BoundaryView>,
+    /// Offenes Fenster „Anfangsknoten und Umgrenzung“ (TP 8 E3): Ein Klick auf eine Fläche oder
+    /// Kante geht an dessen aktives Feld statt zu wählen ([`crate::select_seed`]).
+    pub seed_pick: Option<crate::select_seed::SeedPick>,
     /// Was die Ansicht von den Interferenzergebnissen zeichnet (das Fenster setzt es je Bild;
     /// `None`: nichts, auch bei veralteten Ergebnissen).
     pub interference_view: Option<crate::interference::InterferenceView>,
@@ -1726,6 +1729,7 @@ impl AppState {
             interference_pick: None,
             boundary_pick: None,
             boundary_view: None,
+            seed_pick: None,
             interference_view: None,
             com_edit_request: None,
             section_edit_request: None,

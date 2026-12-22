@@ -484,6 +484,8 @@ mod select_boundary;
 mod select_filter;
 #[path = "select_gestures.rs"]
 mod select_gestures;
+#[path = "select_seed.rs"]
+mod select_seed;
 #[path = "select_tools.rs"]
 mod select_tools;
 #[path = "selectable.rs"]

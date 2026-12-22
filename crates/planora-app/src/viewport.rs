@@ -1336,6 +1336,10 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         // Befehlsfenster „Nach Begrenzung auswählen“ (TP 8 E3): Ein Klick auf einen Körper setzt
         // den Schwerpunkt, statt zu wählen.
         crate::select_boundary::pick_input(&response, rect, state);
+    } else if !sketching && state.seed_pick.is_some() {
+        // Befehlsfenster „Anfangsknoten und Umgrenzung“ (TP 8 E3): Ein Klick auf eine Fläche oder
+        // Kante füllt dessen aktives Feld, statt zu wählen.
+        crate::select_seed::pick_input(&response, rect, state);
     } else if !sketching && state.interference_pick.is_some() {
         // Befehlsfenster „Interferenz“: wie „Schwerpunkt“ füllt ein Klick auf einen Körper dessen Feld.
         crate::interference::pick_input(&response, rect, state);
@@ -1936,6 +1940,7 @@ fn paint_pane(
     overlay.extend(crate::draft_dialog::pick_outlines(state, &pv));
     overlay.extend(crate::access_dialog::pick_outlines(state, &pv));
     overlay.extend(crate::select_boundary::pick_outlines(state, &pv));
+    overlay.extend(crate::select_seed::pick_outlines(state, &pv));
     overlay.extend(crate::center_of_mass::glyph_shapes(state, &pv));
     // Rahmen, Linienzug oder Weg einer laufenden Ziehauswahl (TP 8) obenauf, nur im Fenster, in
     // dem sie begann (ohne Ziehauswahl der Rahmen des Fenster-Zooms im aktiven).

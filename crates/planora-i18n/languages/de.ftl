@@ -5501,6 +5501,13 @@ select-boundary-y = Y
 select-boundary-z = Z
 select-boundary-x-axis = X-Achse
 select-boundary-radius = Radius
+# TP 8 E3: Anfangsknoten und Umgrenzung
+select-seed-boundary = Umgrenzung
+select-seed-seed = Ausgangsfläche
+select-seed-update = Aktualisieren
+select-seed-count = { $n } ausgewählt
+select-seed-pick-boundary = Flächen oder Kanten wählen
+select-seed-pick-seed = Eine Fläche wählen
 # TP 8 E3: Befehlsbox (S)
 command-box-busy = Erst den laufenden Befehl beenden
 command-box-search = Suchen

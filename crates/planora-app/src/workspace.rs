@@ -145,6 +145,9 @@ pub struct DocTab {
     /// Befehlsfenster „Nach Begrenzung auswählen“ (TP 8 E3, Spec §7): wählt die Treffer sofort;
     /// Abbrechen und Werkzeugwechsel stellen die alte Auswahl her ([`crate::select_boundary`]).
     pub select_boundary: Option<crate::select_boundary::BoundaryDialog>,
+    /// Offenes Befehlsfenster „Anfangsknoten und Umgrenzung“ (TP 8 E3): OK legt einen
+    /// Auswahlsatz an, Abbrechen und Werkzeugwechsel hinterlassen nichts ([`crate::select_seed`]).
+    pub select_seed: Option<crate::select_seed::SeedDialog>,
     /// Befehlsfenster „Interferenz“ (Prüfen, Kollision): wählt Körper in Ansicht und Browser über
     /// [`crate::state::AppState::interference_pick`] und rechnet im Hintergrund. Der Auftrag
     /// läuft weiter, wenn ein anderer Tab vorn ist.
@@ -269,6 +272,7 @@ impl DocTab {
             select_size: None,
             select_name: None,
             select_boundary: None,
+            select_seed: None,
             interference_dialog: None,
             section_dialog: None,
             zebra_dialog: None,
@@ -1371,6 +1375,7 @@ impl DocTab {
         self.select_size = None;
         self.select_name = None;
         self.select_boundary = None;
+        self.select_seed = None;
         self.close_dialogs();
         // Ein ganz neuer Zustand (andere Version): die Auswahl des Messens gehört nicht dazu.
         self.measure_dialog = None;

@@ -241,6 +241,9 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         Action::SelectByName => crate::select_tools::open_name(ws),
         Action::SelectByBoundary => crate::select_boundary::open(ws),
         Action::SelectBySize => crate::select_tools::open(ws),
+        // Legt mit OK einen Auswahlsatz an (ein Schritt); in alten Versionen kommt der Befehl
+        // nicht bis hier (oben, kein `selection_tool`).
+        Action::SelectSeedBoundary => crate::select_seed::open(ws),
         Action::ExtrudeSketch => {
             // Die Taste ist strenger als das Menü (dünn, wie Fusion): nur mit gewählter Skizze mit
             // Profil oder Kurven, sonst ein Hinweis.
@@ -349,7 +352,6 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         Action::PressPull
         | Action::Hole
         | Action::MoveCopy
-        | Action::SelectSeedBoundary
         | Action::FindInBrowser
         | Action::FindInWindow
         | Action::FindInTimeline => {}

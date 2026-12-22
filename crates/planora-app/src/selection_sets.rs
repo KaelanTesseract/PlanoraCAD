@@ -160,6 +160,14 @@ impl AppState {
         }
     }
 
+    /// Ein Satz aus `picks` (etwa dem Ergebnis von „Anfangsknoten und Umgrenzung“): wählt sie
+    /// und legt den Satz über [`AppState::create_selection_set`] an (Vorgabename, Umbenennen in
+    /// der Browserzeile, ein Rückgängig-Schritt).
+    pub fn create_selection_set_of(&mut self, picks: &[Pick]) -> Result<SelectionSetId, String> {
+        self.apply_selection(picks, SelectMode::Replace);
+        self.create_selection_set()
+    }
+
     /// „Aktualisieren“: ersetzt den Inhalt des Satzes durch die aktuelle Auswahl (wie Fusion).
     /// Ein Rückgängig-Schritt.
     pub fn update_selection_set(&mut self, id: SelectionSetId) -> Result<(), String> {

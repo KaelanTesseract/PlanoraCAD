@@ -589,7 +589,8 @@ action_table! {
 
 impl Action {
     /// Werkzeug, Priorität oder „Durch alles wählen“ des Menüs „Auswählen“ (TP 8)? Sie ändern
-    /// nichts am Dokument und gelten auch in alten Versionen.
+    /// nichts am Dokument und gelten auch in alten Versionen. Nicht dabei: „Anfangsknoten und
+    /// Umgrenzung“, dessen OK einen Auswahlsatz anlegt (alte Versionen gesperrt).
     pub fn selection_tool(self) -> bool {
         matches!(
             self,

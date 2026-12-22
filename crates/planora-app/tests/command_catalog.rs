@@ -82,10 +82,18 @@ fn press_pull_is_grey_with_reason() {
     assert_eq!(entry(Action::MoveCopy).unwrap().areas, &[Area::Model]);
 }
 
+/// Befehle, deren Wirkung erst später kommt (Drücken/Ziehen in einem späteren Teilprojekt, „In
+/// Fenster suchen“ in einem späteren Task dieser Etappe), sind grau mit „noch nicht“ und tun
+/// nichts. „Anfangsknoten und Umgrenzung“ ist seit Task 13 frei (`select_seed`).
 #[test]
 fn later_actions_are_grey_and_do_nothing() {
-    for a in [Action::SelectSeedBoundary, Action::FindInWindow] {
-        assert!(availability(&ws(), a).is_err(), "{a:?}");
+    assert_eq!(availability(&ws(), Action::SelectSeedBoundary), Ok(()));
+    for a in [Action::PressPull, Action::FindInWindow] {
+        assert_eq!(
+            availability(&ws(), a),
+            Err(planora_i18n::t("catalog-not-yet")),
+            "{a:?}"
+        );
         let (mut w, _) = sketch_ws();
         let before = w.active_tab().state.document.features().len();
         commands::run_action_from(&mut w, a, Origin::Menu);

@@ -68,6 +68,7 @@ const COMMAND_WINDOWS: &[&str] = &[
     "select_by_name",
     "select_by_boundary",
     "select_by_size",
+    "select_seed_boundary",
     "insert_dxf",
     "insert_svg",
     "canvas",
@@ -466,6 +467,7 @@ fn every_command_window_reports() {
         (Action::SelectByName, "select_by_name"),
         (Action::SelectByBoundary, "select_by_boundary"),
         (Action::SelectBySize, "select_by_size"),
+        (Action::SelectSeedBoundary, "select_seed_boundary"),
     ];
     let mut opened = Vec::new();
     for (a, key) in model {

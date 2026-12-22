@@ -98,7 +98,6 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
         Action::PressPull
         | Action::Hole
         | Action::MoveCopy
-        | Action::SelectSeedBoundary
         | Action::FindInBrowser
         | Action::FindInWindow
         | Action::FindInTimeline => Err(tr!("catalog-not-yet")),
@@ -108,6 +107,15 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
         | Action::SelectByBoundary
         | Action::SelectInvert
         | Action::SelectBySize => crate::select_tools::block(state, in_drawing).map_or(Ok(()), Err),
+        // „Anfangsknoten und Umgrenzung“ legt mit OK einen Auswahlsatz an: in alten Versionen
+        // gesperrt wie „Auswahlsatz erstellen“ (`commands::run_action` führt dort nichts aus).
+        Action::SelectSeedBoundary => {
+            if read_only {
+                old()
+            } else {
+                crate::select_tools::block(state, in_drawing).map_or(Ok(()), Err)
+            }
+        }
         // Befehlsbox (Spec §6): nicht in der Zeichnung, die der Skizze nur bei offener Skizze,
         // nicht während ein Befehl läuft (ein Zeichenwerkzeug ohne begonnene Form zählt nicht).
         Action::CommandBox | Action::SketchCommandBox => {

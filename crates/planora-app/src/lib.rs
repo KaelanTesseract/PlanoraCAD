@@ -143,6 +143,7 @@ pub mod section_tool;
 pub mod select_boundary;
 pub mod select_drag;
 pub mod select_filter;
+pub mod select_seed;
 pub mod select_tools;
 pub mod selectable;
 pub mod selection;

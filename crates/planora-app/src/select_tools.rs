@@ -5,8 +5,8 @@
 //! wegisolierte und gesperrte („Nicht auswählbar“, Spec §8) zählen nicht
 //! ([`AppState::is_body_pickable`], [`AppState::is_feature_locked`]).
 //!
-//! Das Untermenü „Auswahlwerkzeuge“ im Menü „Auswählen“ zeigt [`MENU`]; „Anfangsknoten und
-//! Umgrenzung“ kommt dort in der Reihenfolge der Spec dazu. Die
+//! Das Untermenü „Auswahlwerkzeuge“ im Menü „Auswählen“ zeigt [`MENU`], zuletzt „Anfangsknoten
+//! und Umgrenzung“ ([`crate::select_seed`], legt mit OK einen Auswahlsatz an). Die
 //! Fenster teilen den Lebenszyklus ([`SelectWindow`]): Anmelden als laufender Befehl, Abbrechen
 //! stellt die alte Auswahl wieder her ([`Saved`]), OK übernimmt sie.
 
@@ -32,13 +32,13 @@ pub const DOCK_KEY: &str = "select_by_size";
 /// Platz des Fensters „Nach Name wählen“ ([`crate::detach::DIALOG_KEYS`]).
 pub const NAME_DOCK_KEY: &str = "select_by_name";
 
-/// Einträge des Untermenüs „Auswahlwerkzeuge“ in der Reihenfolge der Spec (§7). Ein späterer Task
-/// fügt „Anfangsknoten und Umgrenzung“ ans Ende.
+/// Einträge des Untermenüs „Auswahlwerkzeuge“ in der Reihenfolge der Spec (§7).
 pub const MENU: &[Action] = &[
     Action::SelectByName,
     Action::SelectByBoundary,
     Action::SelectBySize,
     Action::SelectInvert,
+    Action::SelectSeedBoundary,
 ];
 
 /// Warum die Auswahlwerkzeuge gerade nicht gehen (`None`: sie gehen). Nicht in der Zeichnung und
@@ -940,7 +940,11 @@ pub fn cancel(tab: &mut DocTab) {
     if let Some(d) = tab.select_boundary.take() {
         d.cancel(&mut tab.state);
     }
+    if let Some(d) = tab.select_seed.take() {
+        d.cancel(&mut tab.state);
+    }
     crate::select_boundary::clear_view(&mut tab.state);
+    crate::select_seed::clear_view(&mut tab.state);
 }
 
 /// Zeigt die Fenster des aktiven Tabs. Ein anderer Befehl (Fenster, Wahlmodus, Werkzeug der
@@ -950,9 +954,13 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
     show_window::<SizeDialog>(ctx, tab);
     show_window::<NameDialog>(ctx, tab);
     show_window::<crate::select_boundary::BoundaryDialog>(ctx, tab);
+    show_window::<crate::select_seed::SeedDialog>(ctx, tab);
     // Ohne Fenster keine Form, keine Griffe und kein Wahlmodus in der Ansicht.
     if tab.select_boundary.is_none() {
         crate::select_boundary::clear_view(&mut tab.state);
+    }
+    if tab.select_seed.is_none() {
+        crate::select_seed::clear_view(&mut tab.state);
     }
 }
 
