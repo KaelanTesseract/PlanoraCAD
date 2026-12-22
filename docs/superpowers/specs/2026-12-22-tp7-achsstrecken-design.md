@@ -15,7 +15,7 @@ PlanoraCAD weicht davon ab:
 Dennis hat „Weg A: wie Fusion“ gewählt. Weg B (Achsen als Quelle mit der heutigen Länge, Abweichungen nur dokumentiert) ist verworfen.
 
 ## Ziele
-1. **Eine Regel** `axis_segment` in `planora-feature` liefert die Strecke jeder Achse. Sie gilt für Konstruktionsachsen, Ursprungsachsen und die Achsen eines BKS.
+1. **Eine Regel** in `planora-feature` (`axes.rs`) liefert die Strecke jeder Achse: `compute_axis` legt sie für Konstruktionsachsen als `AxisLine::span` an (gezeichnet über `display_segment`), `origin_axis_segment` und `ucs_axis_segment` geben die festen Strecken der Ursprungs- und BKS-Achsen. Als Quelle von Einbeziehen und „Auf Fläche projizieren“ fasst `axis_source_segment` die drei zusammen.
 2. **Anzeige und Auswahl:** Konstruktionsachsen nutzen die Strecke. Die Anzeige der Ursprungs- und BKS-Achsen bleibt wie sie ist (Festlegung A); die feste Strecke gilt bei ihnen nur, wenn die Achse als Quelle dient.
 3. **3D-Geometrie einbeziehen** nutzt sie für Ursprungs- und BKS-Achsen. Neu dazu kommen Konstruktionsachsen.
 4. **Auf Fläche projizieren** nimmt als Quelle zusätzlich Konstruktions-, Ursprungs- und BKS-Achsen. Ihre Strecke wird projiziert.
@@ -48,19 +48,19 @@ Weitere Messwerte:
 1. **Mindestlänge bei zwei Körperflächen:** `M = 0,423 × größte Kante der Körper-Hüllbox`. Die beiden Messungen (42,28 und 42,34 bei 100 mm) passen auf ±0,1 mm.
 2. **Zwei Ebenen mit Konstruktions-, BKS- oder Ursprungsebene** außer dem gemessenen Fall zweier Ursprungsebenen: Überlappung der in PlanoraCAD gezeichneten Ebenenrechtecke entlang der Schnittgeraden, ±20 %. Fusion nimmt hier seine eigenen Ebenengrößen, die PlanoraCAD nicht hat.
 3. **Ausdehnung eines Körpers oder einer Fläche entlang der Achse:** Kleinster und größter Wert der Projektion des Netzes auf die Achse. Bei achsparallelen Körpern ist das gemessen, bei schrägen ist es Annahme.
-4. **Lotrecht zur Fläche mit Konstruktions- oder Ursprungsebene**, also ohne Körper: Die API nimmt nur Körperflächen. Die Strecke ist Punkt ± halbe Kante des gezeichneten Ebenenrechtecks, die heutige Regel.
+4. **Lotrecht zur Fläche mit Konstruktions-, Ursprungs- oder BKS-Ebene**, also ohne Körperfläche: Die API nimmt nur Körperflächen. Die Strecke ist Fußpunkt ± halbe Kante des gezeichneten Ebenenrechtecks (`include_plane_half` der Körper an der Stelle der Achse, ohne Körper 25 mm), die heutige Regel. `compute_axis` legt sie als `span` fest an.
 5. **Kreis oder Kreisbogen als Kante** (Mittelachse): Die API lehnt das ab. Die Strecke ist Mittelpunkt ± Radius.
 6. **Kegel und Torus** folgen der Zylinderregel: Ausdehnung der Fläche ±50 %.
-7. **Alte Dokumente:** Einbezogene Ursprungs- und BKS-Achsen werden beim Neuberechnen kürzer. Wie in Fusion gilt die neue Strecke überall. Hängen Abhängigkeiten an den Enden der Linie, können sie sich verschieben.
-8. **A: Anzeige von Ursprungs- und BKS-Achsen bleibt.** Fusion zeichnet beide in Bildschirmgröße; gemessen ist nur Einbeziehen und Projizieren. `Document::ucs_axis` behält `span: None`.
+7. **Alte Dokumente:** Einbezogene Ursprungs- und BKS-Achsen werden beim Neuberechnen kürzer und gehen nicht mehr durch den Ursprung bzw. BKS-Ursprung (die Strecke liegt nur in Plusrichtung). Wie in Fusion gilt die neue Strecke überall. Hängen Abhängigkeiten (etwa Bemaßungen) an den Enden der Linie, können sie sich verschieben. Gehört in die Versionshinweise.
+8. **A: Anzeige von Ursprungs- und BKS-Achsen bleibt.** Die Anzeigelänge in Fusion ist nicht gemessen; dass Fusion beide in Bildschirmgröße zeichnet, ist eine Beobachtung. Gemessen ist nur Einbeziehen und Projizieren. `Document::ucs_axis` behält `span: None`.
 9. **B: Bezugsstrecke bei „Lotrecht an Punkt“ und „Lotrecht zur Fläche“** enthält immer den Achspunkt (t = 0). Liegt der Punkt außerhalb des Körpers, reicht die Achse durch ihn.
 10. **C: Zwei Ebenen ohne gemeinsame Überlappung** entlang der Geraden nehmen die Hülle beider Intervalle.
 11. **D: Mindestlänge bei zwei Körperflächen aus zwei Körpern:** maßgeblich ist die größte Hüllbox-Kante beider Körper.
 12. **Auswahl:** Konstruktionsachsen sind im Werkzeug „3D-Geometrie einbeziehen“ und beim Neu-Verknüpfen in der Ansicht wählbar (`PickFilter::INCLUDE_TOOL`). Im Feld „Kurven“ von „Auf Fläche projizieren“ sind Konstruktions-, Ursprungs- und BKS-Achsen wählbar, BKS-Achsen auch im Browserbaum.
 
 ## Umsetzung (grob)
-- **Rechnung:** `planora-feature/src/axes.rs` bekommt `axis_segment(doc, solids, …) -> (DVec3, DVec3)` für Konstruktionsachsen, dazu `origin_axis_segment(StdAxis)` und `ucs_axis_segment(frame, StdAxis)`. `AxisLine::span` und `display_segment` gehen darin auf.
-- **App:** `state.rs` (`axis_segment`, `axis_half` entfällt für Achsen), BKS-Kinder in `ucs_part.rs`, Ursprungsachsen in Wahlmodi.
+- **Rechnung:** `planora-feature/src/axes.rs`: `compute_axis` setzt `AxisLine::span` (die fertige Strecke samt Überstand) für jede Konstruktionsachse; `display_segment(line, half)` zeichnet sie (`half` nur als Rückfall für eine Achse ohne endliche Strecke). Dazu `origin_axis_segment(StdAxis)` und `ucs_axis_segment(frame, StdAxis)` für die festen Strecken und `axis_source_segment` für Einbeziehen und „Auf Fläche projizieren“. Je Aufruf von `compute_axis` wird jeder Körper höchstens einmal trianguliert (`plane_rect::SolidMeshes`).
+- **App:** Konstruktionsachsen zeichnen und wählen ihre Strecke (`state.rs`). Die Anzeige der Ursprungs- und BKS-Achsen bleibt (Festlegung A); `AppState::axis_half` bleibt nur als Rückfall von `display_segment` für eine Achse ohne endliche Strecke. Die Vorschau im Achsenfenster wird nur neu gerechnet, wenn sich Felder, Modell, Körper oder Marker ändern.
 - **Einbeziehen:** `include.rs` mit `IncludeRef::Axis`, `UcsAxis` und neu `ConstructionAxis(FeatureId)` als loser Verweis wie Konstruktionspunkte.
 - **Auf Fläche projizieren:** `surface_project.rs` bekommt `CurveSource::ConstructionAxis(FeatureId)`, `OriginAxis(StdAxis)` und `UcsAxis(FeatureId, StdAxis)`. Die Quelle ist eine Linie. Dazu kommen Dialog und Auswahl in `surface_project_dialog.rs`.
 - **Format:** `convert.rs` mit Format 42 und Ladetests.
