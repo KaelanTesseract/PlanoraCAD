@@ -2438,12 +2438,19 @@ impl Workspace {
         };
         let in_sketch = m.in_sketch;
         let list = list_for_ws(self, in_sketch);
+        // „Löschen“ ohne Auswahl ist grau (Spec §5.4: der Zug nach links oben löscht nie, was nur
+        // unter dem Zeiger liegt).
+        let delete_why =
+            nothing_to_delete(state).then(|| planora_i18n::tr!("marking-delete-need-selection"));
         let grey: Vec<_> = actions_of(&list)
             .into_iter()
             .filter_map(|a| {
-                crate::command_catalog::availability(self, a)
-                    .err()
-                    .map(|e| (a, e))
+                let why = match crate::command_catalog::availability(self, a) {
+                    Err(e) => Some(e),
+                    Ok(()) if a == crate::keymap::Action::DeleteSelection => delete_why.clone(),
+                    Ok(()) => None,
+                };
+                why.map(|e| (a, e))
             })
             .collect();
         let open = state.sketch_session.is_some();
@@ -2472,7 +2479,8 @@ impl Workspace {
                     )
                     .err(),
                     s => slot_action(s, open)
-                        .and_then(|a| crate::command_catalog::availability(self, a).err()),
+                        .and_then(|a| crate::command_catalog::availability(self, a).err())
+                        .or_else(|| (s == Slot::Delete).then(|| delete_why.clone()).flatten()),
                 };
                 if let Some(why) = why {
                     slots.push((s, why));
@@ -3499,4 +3507,16 @@ fn apply_changes(changes: &[FavoriteChange], favorites: &mut Vec<PathBuf>) -> Op
         }
     }
     first
+}
+
+/// Gibt es nichts, was „Löschen“ träfe? Bei offener Skizze zählt nur die Skizzenauswahl, sonst die
+/// Auswahl der Ansicht, ein gewählter Schritt oder Körper und die Auswahl der Zeitleiste.
+fn nothing_to_delete(state: &crate::state::AppState) -> bool {
+    if let Some(se) = state.sketch_session.as_ref() {
+        return se.selection.is_empty();
+    }
+    state.selection.is_empty()
+        && state.selected_feature.is_none()
+        && state.chosen_body().is_none()
+        && crate::history_bar::effective_selection(state).is_empty()
 }

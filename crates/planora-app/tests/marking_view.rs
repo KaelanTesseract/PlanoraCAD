@@ -413,14 +413,112 @@ fn left_drag_plus_right_only_aborts_drag() {
 
 #[test]
 fn drag_delete_without_selection_does_nothing() {
+    // Spec §5.4: Ohne Auswahl ist „Löschen“ grau (Rad und Liste); der Zug nach links oben meldet
+    // den Grund und löscht nicht, was unter dem Zeiger liegt.
     let mut r = model();
+    {
+        let st = r.st();
+        st.set_selection(None);
+        st.selected_body = None;
+        st.selected_feature = None;
+    }
+    r.idle(1);
     let steps = r.steps();
+    let why = tr!("marking-delete-need-selection");
     assert!(r.st().selection.items().is_empty());
+    let e = empty_spot(&mut r) + vec2(200.0, 200.0);
+    r.right_click(e);
+    assert!(r.open());
+    let m = r.st().marking.clone().unwrap();
+    assert_eq!(m.grey_reason(Slot::Delete), Some(why.as_str()), "Rad: grau");
+    let grey = r.st().list_grey.clone();
+    assert!(
+        grey.iter()
+            .all(|(a, w)| *a != Action::DeleteSelection || *w == why),
+        "{grey:?}"
+    );
+    r.key(Key::Escape);
     let over = body_center(&mut r);
     r.right_drag(over, &[over + vec2(-60.0, -60.0)]);
     assert_eq!(r.st().bodies.len(), 1, "der Körper unter dem Zeiger bleibt");
     assert!(r.st().selection.items().is_empty(), "der Zug wählt nichts");
     assert!(r.st().marking.is_none());
+    assert_eq!(
+        r.st().info.as_deref(),
+        Some(why.as_str()),
+        "Grund in der Statuszeile"
+    );
+    assert_eq!(r.steps(), steps, "kein Schritt");
+}
+
+#[test]
+fn drag_delete_in_sketch_without_sketch_selection_is_grey() {
+    let mut r = sketch_with_line_tool();
+    let c = center(&mut r);
+    r.click(PointerButton::Primary, c);
+    r.click(PointerButton::Primary, c + vec2(80.0, 0.0));
+    r.key(Key::Escape);
+    r.key(Key::Escape);
+    assert_eq!(tool(&mut r), Tool::Select);
+    {
+        let se = r.st().sketch_session.as_mut().unwrap();
+        se.selection.clear();
+    }
+    r.idle(1);
+    let (p0, c0) = (points(&mut r), curves(&mut r));
+    let steps =
+        r.ws.active_tab()
+            .state
+            .sketch_history()
+            .map(|h| h.undo_len());
+    let why = tr!("marking-delete-need-selection");
+    let at = c + vec2(0.0, 150.0);
+    r.right_click(at);
+    assert!(r.open());
+    let m = r.st().marking.clone().unwrap();
+    assert_eq!(m.grey_reason(Slot::Delete), Some(why.as_str()), "Rad: grau");
+    r.key(Key::Escape);
+    r.right_drag(at, &[at + vec2(-60.0, -60.0)]);
+    assert_eq!(
+        (points(&mut r), curves(&mut r)),
+        (p0, c0),
+        "nichts gelöscht"
+    );
+    assert_eq!(r.st().info.as_deref(), Some(why.as_str()));
+    assert_eq!(
+        r.ws.active_tab()
+            .state
+            .sketch_history()
+            .map(|h| h.undo_len()),
+        steps,
+        "kein Schritt"
+    );
+}
+
+#[test]
+fn click_in_the_centre_closes_the_main_wheel() {
+    let mut r = model();
+    r.st().apply_selection(
+        &[Pick::Body(0)],
+        planora_app::selection::SelectMode::Replace,
+    );
+    r.idle(1);
+    let before = r.st().selection.clone();
+    let steps = r.steps();
+    let e = empty_spot(&mut r) + vec2(250.0, 250.0);
+    r.right_click(e);
+    assert!(r.open());
+    let mid = r
+        .st()
+        .marking
+        .as_ref()
+        .unwrap()
+        .wheel_rect
+        .unwrap()
+        .center();
+    r.click(PointerButton::Primary, mid);
+    assert!(r.st().marking.is_none(), "die Mitte schließt");
+    assert_eq!(r.st().selection, before, "Auswahl unverändert");
     assert_eq!(r.steps(), steps, "kein Schritt");
 }
 

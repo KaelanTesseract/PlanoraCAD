@@ -5507,3 +5507,4 @@ marking-repeat = Repeat { $name }
 marking-repeat-none-label = Repeat
 marking-repeat-none = No command to repeat yet
 marking-sketch = Sketch
+marking-delete-need-selection = Select something to delete first

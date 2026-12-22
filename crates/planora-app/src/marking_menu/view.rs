@@ -586,8 +586,9 @@ pub fn show(ui: &egui::Ui, state: &mut AppState) {
             if wheel_resp.clicked() {
                 let at = wheel_resp.interact_pointer_pos().unwrap_or(center);
                 match dir_of(at - center) {
+                    // Die Mitte: im Skizzenrad zurück, im Hauptrad zu ohne Änderung (§5.1).
                     None if wheel == Wheel::Sketch => next_wheel = Wheel::Main,
-                    None => {}
+                    None => close = true,
                     Some(d) => {
                         let s = slot(wheel, d, running);
                         if s == Slot::SketchMenu {

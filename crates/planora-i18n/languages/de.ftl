@@ -5488,3 +5488,4 @@ marking-repeat = Wiederholen { $name }
 marking-repeat-none-label = Wiederholen
 marking-repeat-none = Noch kein Befehl zum Wiederholen
 marking-sketch = Skizze
+marking-delete-need-selection = Zuerst etwas zum Löschen wählen
