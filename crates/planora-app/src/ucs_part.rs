@@ -124,7 +124,9 @@ fn fill_sketch_field(state: &mut AppState, id: FeatureId, part: UcsPart) -> bool
         (Some(SurfaceDialog::Project(d)), UcsPart::Plane(_)) => {
             matches!(d.focus, Field::Faces | Field::Direction)
         }
-        (Some(SurfaceDialog::Project(d)), UcsPart::Origin) => d.focus == Field::Curves,
+        (Some(SurfaceDialog::Project(d)), UcsPart::Origin | UcsPart::Axis(_)) => {
+            d.focus == Field::Curves
+        }
         (Some(SurfaceDialog::Intersection(d)), UcsPart::Plane(_)) => d.focus == Field::Targets,
         (Some(SurfaceDialog::Spun(d)), UcsPart::Axis(_)) => d.focus == SpunField::Axis,
         _ => false,

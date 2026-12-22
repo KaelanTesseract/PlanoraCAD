@@ -85,7 +85,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 41;
+pub const FORMAT_VERSION: u32 = 42;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -96,7 +96,8 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 41
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 42
+/// mit einer Achse als neuer Quelle ([`needs_format_42`], TP 7 Nachtrag Achsstrecken), 41
 /// mit einem Benutzerkoordinatensystem (BKS), einem Bezug auf eines seiner Kinder oder einem
 /// eingeblendeten Kind ([`needs_format_41`], TP 7 Etappe 3), 40
 /// mit einer benannten Ansicht, einer Home-Ansicht oder einem Rahmen „Vorne“
@@ -165,7 +166,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     // Isokurven- und Krümmungskamm-Analysen (34) stehen vor Verbund-Körpern und Verjüngung (33),
     // diese vor den Entformschrägen- und Zugänglichkeitsanalysen (32), diese vor den
     // Krümmungskarten und Minimalradius-Analysen (31), diese vor den Zebras (30).
-    if needs_format_41(s) {
+    if needs_format_42(s) {
+        42
+    } else if needs_format_41(s) {
         41
     } else if needs_format_40(s) {
         40
@@ -265,6 +268,35 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     } else {
         1
     }
+}
+
+/// Braucht der Stand Format 42? Eine Achse als neue Quelle: eine eingezogene Konstruktionsachse
+/// oder irgendeine Achse als Quelle von „Auf Fläche projizieren“ (auch in Schnittkurve und
+/// Drehprofil), auch wenn die Achse selbst gelöscht ist (die Skizze behält den Bezug als
+/// verlorenen Bezug mit Warnung). Genau das lehnt [`has_axis_42_data`] in einer älteren Datei ab.
+/// Eingezogene Ursprungs- und BKS-Achsen gab es schon vorher; sie zählen nicht.
+fn needs_format_42(s: &Snapshot) -> bool {
+    let source = |c: &CurveSource| {
+        matches!(
+            c,
+            CurveSource::ConstructionAxis(_)
+                | CurveSource::OriginAxis(_)
+                | CurveSource::UcsAxis(..)
+        )
+    };
+    let copy = |c: &EdgeCopy| match &c.source {
+        CopySource::Include(r) => matches!(r, IncludeRef::ConstructionAxis(_)),
+        CopySource::OnSurface(p) => p.sources.iter().any(source),
+        CopySource::Intersection(p) => p.curves.iter().any(source),
+        CopySource::SpunProfile(p) => {
+            matches!(&p.selection, SpunSelection::Elements(e) if e.iter().any(source))
+        }
+        _ => false,
+    };
+    s.features.iter().any(|f| match &f.kind {
+        FeatureKind::Sketch(sf) => sf.copies.iter().any(copy),
+        _ => false,
+    })
 }
 
 /// Braucht der Stand Format 41? Ein Benutzerkoordinatensystem (auch unterdrückt), ein Bezug auf
@@ -3448,6 +3480,7 @@ fn include_to(r: &IncludeRef) -> EinbezugDto {
         },
         IncludeRef::UcsOrigin(id) => EinbezugDto::BksUrsprung { bks: id.0 },
         IncludeRef::ConstructionPoint(id) => EinbezugDto::Konstruktionspunkt { feature: id.0 },
+        IncludeRef::ConstructionAxis(id) => EinbezugDto::Konstruktionsachse { feature: id.0 },
         IncludeRef::Origin => EinbezugDto::Ursprung,
         IncludeRef::SketchCurve { sketch, curve } => EinbezugDto::Skizzenkurve {
             skizze: sketch.0,
@@ -3483,6 +3516,9 @@ fn include_from(origin: &str, name: &str, d: &EinbezugDto) -> Result<IncludeRef>
         EinbezugDto::Konstruktionspunkt { feature } => {
             IncludeRef::ConstructionPoint(FeatureId(*feature))
         }
+        EinbezugDto::Konstruktionsachse { feature } => {
+            IncludeRef::ConstructionAxis(FeatureId(*feature))
+        }
         EinbezugDto::Ursprung => IncludeRef::Origin,
         EinbezugDto::Skizzenkurve { skizze, kurve } => IncludeRef::SketchCurve {
             sketch: FeatureId(*skizze),
@@ -3504,6 +3540,14 @@ fn curve_source_to(s: &CurveSource) -> KurvenquelleDto {
         },
         CurveSource::ConstructionPoint(id) => KurvenquelleDto::Konstruktionspunkt { feature: id.0 },
         CurveSource::UcsOrigin(id) => KurvenquelleDto::BksUrsprung { bks: id.0 },
+        CurveSource::ConstructionAxis(id) => KurvenquelleDto::Konstruktionsachse { feature: id.0 },
+        CurveSource::OriginAxis(a) => KurvenquelleDto::Achse {
+            achse: axis_name(*a).into(),
+        },
+        CurveSource::UcsAxis(id, a) => KurvenquelleDto::BksAchse {
+            bks: id.0,
+            achse: axis_name(*a).into(),
+        },
     }
 }
 
@@ -3522,6 +3566,15 @@ fn curve_source_from(origin: &str, name: &str, s: &KurvenquelleDto) -> Result<Cu
             CurveSource::ConstructionPoint(FeatureId(*feature))
         }
         KurvenquelleDto::BksUrsprung { bks } => CurveSource::UcsOrigin(FeatureId(*bks)),
+        KurvenquelleDto::Konstruktionsachse { feature } => {
+            CurveSource::ConstructionAxis(FeatureId(*feature))
+        }
+        KurvenquelleDto::Achse { achse } => {
+            CurveSource::OriginAxis(axis_from_name(origin, name, achse)?)
+        }
+        KurvenquelleDto::BksAchse { bks, achse } => {
+            CurveSource::UcsAxis(FeatureId(*bks), axis_from_name(origin, name, achse)?)
+        }
     })
 }
 
@@ -7399,6 +7452,35 @@ fn has_plane_38_data(file: &VersionFile) -> bool {
         })
 }
 
+/// Steht in der Datei eine Achse als neue Quelle (Gegenstück zu [`needs_format_42`])?
+fn has_axis_42_data(file: &VersionFile) -> bool {
+    let source = |q: &KurvenquelleDto| {
+        matches!(
+            q,
+            KurvenquelleDto::Konstruktionsachse { .. }
+                | KurvenquelleDto::Achse { .. }
+                | KurvenquelleDto::BksAchse { .. }
+        )
+    };
+    let copy = |c: &EdgeCopyDto| {
+        matches!(c.einbezug, Some(EinbezugDto::Konstruktionsachse { .. }))
+            || c.auf_flaeche
+                .as_ref()
+                .is_some_and(|p| p.quellen.iter().any(source))
+            || c.schnittkurve
+                .as_ref()
+                .is_some_and(|p| p.kurven.iter().any(source))
+            || c.drehprofil.as_ref().is_some_and(|p| {
+                matches!(&p.auswahl, DrehauswahlDto::Elemente { elemente }
+                    if elemente.iter().any(source))
+            })
+    };
+    file.features.iter().any(|f| match &f.art {
+        KindDto::Skizze(s) => s.kopien.iter().any(copy),
+        _ => false,
+    })
+}
+
 /// Steht in der Datei ein Benutzerkoordinatensystem, ein Bezug auf eines seiner Kinder oder ein
 /// eingeblendetes Kind (Gegenstück zu [`needs_format_41`])?
 fn has_ucs_41_data(file: &VersionFile) -> bool {
@@ -8064,6 +8146,17 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
                 "proj-since-format",
                 what = tr!("proj-l-extrude-options"),
                 format = "35"
+            ),
+        ));
+    }
+    // Achsen als neue Quelle in einer Datei vor Format 42 ebenso.
+    if file.format < 42 && has_axis_42_data(&file) {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-l-axis-source"),
+                format = "42"
             ),
         ));
     }

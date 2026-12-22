@@ -134,7 +134,9 @@ pub fn wants_body_only(state: &AppState) -> bool {
 /// Was ein Klick in der 3D-Ansicht finden darf: bei der Auswahl „Körper“ nur Flächen und Kanten
 /// (keine Konstruktionsebenen, die den Körper verdecken könnten), sonst wie „3D-Geometrie
 /// einbeziehen“. Konstruktionspunkte nur dort, wo ein Feld sie nimmt: „3D-Geometrie
-/// einbeziehen“ und „Auf Fläche projizieren“ (TP 7 E2), nicht Drehprofil und Schnittkurve.
+/// einbeziehen“ und „Auf Fläche projizieren“ (TP 7 E2), nicht Drehprofil und Schnittkurve;
+/// Konstruktions- und BKS-Achsen im Werkzeug „3D-Geometrie einbeziehen“ und im Feld „Kurven“
+/// von „Auf Fläche projizieren“.
 pub fn pick_filter(state: &AppState) -> crate::state::PickFilter {
     use crate::surface_project_dialog::SurfaceDialog;
     let points = matches!(state.surface_dialog, None | Some(SurfaceDialog::Project(_)));
@@ -148,10 +150,20 @@ pub fn pick_filter(state: &AppState) -> crate::state::PickFilter {
             ..crate::state::PickFilter::INCLUDE
         }
     } else {
+        // Im Feld „Kurven“ von „Auf Fläche projizieren“ sind auch Achsen Quellen (TP 7 Nachtrag).
+        let curves = matches!(
+            &state.surface_dialog,
+            Some(SurfaceDialog::Project(d))
+                if d.focus == crate::surface_project_dialog::Field::Curves
+        );
+        // Ohne Dialog wählt das Werkzeug „3D-Geometrie einbeziehen“ selbst, mit
+        // Konstruktionsachsen (TP 7 Nachtrag).
+        let include = state.surface_dialog.is_none();
         crate::state::PickFilter {
             points,
-            // Die Achsen eines BKS holt nur „3D-Geometrie einbeziehen“ selbst.
-            ucs_axes: state.surface_dialog.is_none(),
+            axes: include || curves,
+            // Die Achsen eines BKS holen sonst nur „3D-Geometrie einbeziehen“ selbst.
+            ucs_axes: include || curves,
             ..crate::state::PickFilter::INCLUDE
         }
     }
@@ -291,11 +303,17 @@ impl SpunProfileDialog {
                 }
             }
             SpunFilter::Elements => {
-                // Ein Konstruktionspunkt oder der Ursprung eines BKS ist kein Element eines
-                // Drehprofils (das Feld „Kurven“ von „Auf Fläche projizieren“ nimmt ihn, TP 7 E2).
+                // Ein Konstruktionspunkt, der Ursprung eines BKS oder eine Achse (Ursprung,
+                // Konstruktion, BKS) ist kein Element eines Drehprofils; das Feld „Kurven“ von
+                // „Auf Fläche projizieren“ nimmt sie (TP 7 E2, Achsstrecken), `curve_source` also
+                // auch.
                 if matches!(
                     pick,
-                    IncludePick::ConstructionPoint(_) | IncludePick::UcsOrigin(_)
+                    IncludePick::ConstructionPoint(_)
+                        | IncludePick::UcsOrigin(_)
+                        | IncludePick::Axis(_)
+                        | IncludePick::ConstructionAxis(_)
+                        | IncludePick::UcsAxis(..)
                 ) {
                     return Err(crate::msg!("spun-pick-elements"));
                 }

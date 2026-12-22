@@ -1676,7 +1676,6 @@ const MARK_AXIS_WIDTH: f32 = 2.0;
 pub fn dialog_mark_shapes(state: &AppState, pv: &PaneView) -> Vec<Shape> {
     let rect = pv.rect;
     use crate::state::IncludePick;
-    use planora_feature::AxisId;
     let mut out = Vec::new();
     if state.dialog_marks.is_empty() || rect.width() < 2.0 || rect.height() < 2.0 {
         return out;
@@ -1688,9 +1687,6 @@ pub fn dialog_mark_shapes(state: &AppState, pv: &PaneView) -> Vec<Shape> {
         rect,
     };
     let world = |q: DVec3| map.to_screen3(map.frame.to_local(q));
-    // Die Achsen so lang, wie das Einbeziehen sie anlegt.
-    let h =
-        planora_feature::plane_rect::plane_half_for_bounds(state.bodies.iter().map(|b| b.bounds));
     for m in &state.dialog_marks {
         match *m {
             IncludePick::Vertex { body, edge, end } => {
@@ -1708,13 +1704,13 @@ pub fn dialog_mark_shapes(state: &AppState, pv: &PaneView) -> Vec<Shape> {
                     out.push(Shape::circle_filled(s, MARK_VERTEX_RADIUS, col.selected));
                 }
             }
+            // Die Ursprungsachse als die feste Strecke, die Einbeziehen und „Auf Fläche
+            // projizieren“ von ihr anlegen (Fusion-Messung). Konstruktions- und BKS-Achsen sind
+            // keine Marke: Sie selbst werden hervorgehoben (`AppState::axis_highlighted`, Teile
+            // des BKS über `dialog_marked`).
             IncludePick::Axis(axis) => {
-                let dir = match axis {
-                    AxisId::X => DVec3::X,
-                    AxisId::Y => DVec3::Y,
-                    AxisId::Z => DVec3::Z,
-                };
-                if let (Some(a), Some(b)) = (world(-dir * h), world(dir * h)) {
+                let (p0, p1) = planora_feature::axes::origin_axis_segment(axis);
+                if let (Some(a), Some(b)) = (world(p0), world(p1)) {
                     out.push(Shape::line_segment(
                         [a, b],
                         Stroke::new(MARK_AXIS_WIDTH, col.selected),
@@ -3735,18 +3731,8 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
             state.pick_with(map.local(p), map.viewport(), PickFilter::GEOMETRY)
         }
     };
-    // „Neu verknüpfen“: Eingezogene 3D-Geometrie wählt wie „3D-Geometrie einbeziehen“ (Ecken,
-    // Ebenen, Achsen, Ursprung; Ruling T18-1), alles andere wie „Projizieren“ (Ruling F9).
-    let relink_filter = |family: &planora_feature::CopySource| {
-        if crate::state::relink_picks_like_include(family) {
-            PickFilter::INCLUDE
-        } else if matches!(family, planora_feature::CopySource::Isoparametric { .. }) {
-            // Die Isokurve wählt eine neue Fläche (Skizzen 11b).
-            PickFilter::FACES
-        } else {
-            PickFilter::GEOMETRY
-        }
-    };
+    // „Neu verknüpfen“: siehe [`crate::state::relink_pick_filter`].
+    let relink_filter = crate::state::relink_pick_filter;
     let hover = if let Some(family) = relink_family.as_ref() {
         pointer.and_then(|p| state.pick_with(map.local(p), map.viewport(), relink_filter(family)))
     } else if tool == Tool::ProjectEdge {
@@ -3879,7 +3865,8 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
 /// eines Körpers, ein Konstruktionspunkt oder Ursprung eines BKS (`picked`), dann eine Kurve einer fertigen Skizze
 /// davor, der Ursprung, die Achse eines BKS und die Achsen des Ursprungs (über den
 /// Bildschirmabstand), dann Fläche, Konstruktionsebene oder Ebene eines BKS, zuletzt eine eingeblendete Grundebene. Eine Konstruktionsachse trifft
-/// nur, wenn der Filter sie zulässt (Feld „Achse“ des Drehprofils).
+/// nur, wenn der Filter sie zulässt (Werkzeug „3D-Geometrie einbeziehen“, Feld „Achse“ des
+/// Drehprofils, Feld „Kurven“ von „Auf Fläche projizieren“).
 pub fn include_pick(
     state: &AppState,
     map: &Mapper,
@@ -3893,7 +3880,8 @@ pub fn include_pick(
             return Some(IncludePick::Vertex { body, edge, end });
         }
         Some(Pick::Edge(EdgeRef { body, edge })) => return Some(IncludePick::Edge(body, edge)),
-        // Nur das Feld „Achse“ des Drehprofils lässt Konstruktionsachsen treffen.
+        // Nur das Werkzeug „3D-Geometrie einbeziehen“ und die Felder „Achse“ des Drehprofils und
+        // „Kurven“ von „Auf Fläche projizieren“ lassen Konstruktionsachsen treffen.
         Some(Pick::Axis(id)) => return Some(IncludePick::ConstructionAxis(id)),
         // Ein Konstruktionspunkt (TP 7 E2) geht wie eine Ecke vor Kurven früherer Skizzen.
         Some(Pick::Point(id)) => return Some(IncludePick::ConstructionPoint(id)),
@@ -3912,8 +3900,10 @@ pub fn include_pick(
     if let Some(Pick::UcsPart(id, UcsPart::Axis(a))) = picked {
         return Some(IncludePick::UcsAxis(id, a));
     }
-    // Die Achsen überall, wo die Ansicht sie zeichnet (Korrektur K2b), mindestens aber so lang,
-    // wie das Einbeziehen sie anlegt.
+    // Die Achsen überall, wo die Ansicht sie zeichnet (Korrektur K2b), mindestens aber ±h (die
+    // halbe Kante des gezeichneten Ebenenrechtecks), damit sie auch bei kleiner Zeichnung
+    // wählbar bleiben. Eingezogen wird davon unabhängig die feste Strecke
+    // `planora_feature::axes::origin_axis_segment`.
     let h =
         planora_feature::plane_rect::plane_half_for_bounds(state.bodies.iter().map(|b| b.bounds));
     let drawn = planora_render::axis_half_length(map.camera.target, map.camera.distance)
@@ -3957,7 +3947,9 @@ pub fn include_pick(
 
 /// Wählbares Stück einer Ursprungsachse für [`include_pick`] (Korrektur K2b): wie weit hinter und
 /// vor dem Ursprung (mm). Die Ansicht zeichnet x und y beidseits bis `drawn`, z nur nach oben
-/// ([`planora_render::axis_lines`]); das angelegte Stück `±include_half` bleibt immer wählbar.
+/// ([`planora_render::axis_lines`]); mindestens `±include_half` (halbe Kante des gezeichneten
+/// Ebenenrechtecks) bleibt immer wählbar. Das ist nur die Trefferfläche: Einbeziehen legt die feste
+/// Strecke `planora_feature::axes::origin_axis_segment` an, kein `±include_half` mehr.
 fn axis_pick_span(axis: planora_feature::AxisId, include_half: f64, drawn: f64) -> (f64, f64) {
     let ahead = include_half.max(drawn);
     match axis {

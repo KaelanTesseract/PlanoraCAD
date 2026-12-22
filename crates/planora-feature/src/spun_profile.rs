@@ -60,8 +60,11 @@ impl SpunSpec {
                         CurveSource::Edge(e) | CurveSource::Vertex(VertexRef { edge: e, .. }) => {
                             edge_origins(e, out)
                         }
-                        CurveSource::UcsOrigin(id) => out.push(*id),
-                        CurveSource::SketchCurve { .. } | CurveSource::ConstructionPoint(_) => {}
+                        CurveSource::UcsOrigin(id) | CurveSource::UcsAxis(id, _) => out.push(*id),
+                        CurveSource::SketchCurve { .. }
+                        | CurveSource::ConstructionPoint(_)
+                        | CurveSource::ConstructionAxis(_)
+                        | CurveSource::OriginAxis(_) => {}
                     }
                 }
             }
@@ -73,7 +76,7 @@ impl SpunSpec {
         }
     }
 
-    /// Lose Verweise: Quellskizzen der Elemente und der Achse, Konstruktionspunkte (siehe
+    /// Lose Verweise: Quellskizzen der Elemente und der Achse, Konstruktionspunkte und -achsen (siehe
     /// [`crate::CopySource::loose_origins`]).
     pub(crate) fn loose_origins(&self) -> Vec<FeatureId> {
         let mut out = Vec::new();
@@ -81,8 +84,14 @@ impl SpunSpec {
             for s in items {
                 match s {
                     CurveSource::SketchCurve { sketch, .. } => out.push(*sketch),
-                    CurveSource::ConstructionPoint(id) => out.push(*id),
-                    CurveSource::Edge(_) | CurveSource::Vertex(_) | CurveSource::UcsOrigin(_) => {}
+                    CurveSource::ConstructionPoint(id) | CurveSource::ConstructionAxis(id) => {
+                        out.push(*id)
+                    }
+                    CurveSource::Edge(_)
+                    | CurveSource::Vertex(_)
+                    | CurveSource::UcsOrigin(_)
+                    | CurveSource::OriginAxis(_)
+                    | CurveSource::UcsAxis(..) => {}
                 }
             }
         }

@@ -605,7 +605,24 @@ fn a_child_of_another_feature_is_an_error() {
     }
 }
 
-/// Einbeziehen: O ist ein Punkt, X eine Linie mittig auf O, XY die vier Randlinien eines
+/// Fusion-Messung: Eine BKS-Achse wird beim Einbeziehen die feste Strecke 11,75…22,5 mm ab dem
+/// Ursprung des BKS in Plusrichtung.
+#[test]
+fn include_ucs_axis_is_the_fixed_fusion_segment() {
+    let mut d = Document::new();
+    let mut u = UcsFeature::new(SnapRef::Point(PointRef::Origin));
+    u.offsets = [10.0, 0.0, 0.0];
+    let u = add(&mut d, "BKS 1", FeatureKind::Ucs(u));
+    let at = d.features().len();
+    let r = IncludeRef::UcsAxis(u, StdAxis::X);
+    let [Included::Line(a, b)] = included_pieces(&d, at, &Frame::WORLD, &r).unwrap()[..] else {
+        panic!()
+    };
+    near(a, v(21.75, 0.0, 0.0), EPS);
+    near(b, v(32.5, 0.0, 0.0), EPS);
+}
+
+/// Einbeziehen: O ist ein Punkt, Y die feste Strecke ab O, XY die vier Randlinien eines
 /// Quadrats mittig auf O (Fusion-Messung).
 #[test]
 fn include_origin_axis_and_plane() {
@@ -621,8 +638,9 @@ fn include_origin_axis_and_plane() {
     let [Included::Line(a, b)] = get(&IncludeRef::UcsAxis(u, StdAxis::Y))[..] else {
         panic!()
     };
-    near(a, O - Y * h, EPS);
-    near(b, O + Y * h, EPS);
+    // Die Achse ist die feste Fusion-Strecke ab dem Ursprung in Plusrichtung (auch gedreht).
+    near(a, O + Y * 11.75, EPS);
+    near(b, O + Y * 22.5, EPS);
     for (p, x, y) in [
         (StandardPlane::XY, DVec3::X, Y),
         (StandardPlane::XZ, DVec3::X, Z),

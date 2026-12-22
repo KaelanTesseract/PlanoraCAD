@@ -904,8 +904,8 @@ fn include_click_where_the_ray_misses_the_sketch_plane() {
 #[test]
 fn origin_axis_pickable_along_drawn_length() {
     // Die Kamera steht weit weg: Die Ansicht zeichnet die z-Achse viel länger als das Stück, das
-    // das Einbeziehen anlegt (halbe Kantenlänge 25 mm beim kleinen Quader). Ein Klick weit oben auf
-    // der gezeichneten Achse trifft sie trotzdem.
+    // das Einbeziehen anlegt (die feste Fusion-Strecke bis 22,5 mm). Ein Klick weit oben auf der
+    // gezeichneten Achse trifft sie trotzdem.
     let mut s = box_and_sketch();
     let mut cam = OrbitCamera::from_yaw_pitch(
         Vec3::ZERO,
@@ -921,8 +921,8 @@ fn origin_axis_pickable_along_drawn_length() {
         frame: planora_math::Frame::WORLD,
         rect: SCREEN,
     };
-    let half = include_plane_half(&[&s.bodies[0].solid]);
-    assert!(half < 30.0, "kleiner Quader: {half}");
+    let (_, reach) = planora_feature::axes::ORIGIN_AXIS_SPAN_MM;
+    assert!(reach < 30.0, "{reach}");
     let far = DVec3::new(0.0, 0.0, 120.0);
     let p = map.to_screen3(far).expect("im Bild");
     assert!(SCREEN.contains(p), "{p:?}");
@@ -938,4 +938,189 @@ fn origin_axis_pickable_along_drawn_length() {
         !matches!(pick, Some(IncludePick::Axis(planora_feature::AxisId::Z))),
         "{pick:?}"
     );
+}
+
+// ---- TP 7 Nachtrag: Konstruktionsachse als Quelle ---------------------------------------------
+
+/// Eine Konstruktionsachse vor der Skizze wird eine Linie auf ihrer Strecke, in einem
+/// Rückgängig-Schritt; eine hinter der Skizze ist kein erlaubter Bezug.
+#[test]
+fn include_pick_on_a_construction_axis_includes_it() {
+    use planora_feature::axes::{AxisDef, AxisFeature, display_segment};
+    use planora_feature::planes::PlaneBase;
+    let axis = || {
+        FeatureKind::Axis(AxisFeature {
+            def: AxisDef::TwoPlanes(
+                PlaneBase::Standard(StandardPlane::XY),
+                PlaneBase::Standard(StandardPlane::YZ),
+            ),
+        })
+    };
+    let mut s = AppState::new();
+    let a = s.document.add_feature("Achse 1", axis()).unwrap();
+    s.refresh();
+    let line = s.document.axis_line(a).unwrap();
+    let (want0, want1) = display_segment(&line, 1.0);
+    open_new(&mut s, StandardPlane::XY);
+    let n = undo_len(&s);
+    s.include_into_sketch(IncludePick::ConstructionAxis(a))
+        .unwrap();
+    s.observe_sketch(false);
+    assert_eq!(undo_len(&s), n + 1, "ein Schritt");
+    assert_eq!(draft(&s).copies.len(), 1);
+    let copy = draft(&s).copies[0].clone();
+    assert_eq!(
+        copy.source,
+        CopySource::Include(IncludeRef::ConstructionAxis(a))
+    );
+    let CopyTarget::Curve(c) = copy.target else {
+        panic!("Achse wird eine Linie: {copy:?}");
+    };
+    let (_, p0, p1) = lines(sk(&s)).into_iter().find(|l| l.0 == c).unwrap();
+    let (p0, p1) = (sk(&s).point_xyz(p0).unwrap(), sk(&s).point_xyz(p1).unwrap());
+    assert!(near(p0, want0) && near(p1, want1), "{p0} {p1}");
+    assert!(s.undo_sketch());
+    assert!(draft(&s).copies.is_empty());
+    // Eine Achse hinter der Skizze: Meldung, nichts entsteht.
+    let later = s.document.add_feature("Achse 2", axis()).unwrap();
+    assert!(
+        s.include_into_sketch(IncludePick::ConstructionAxis(later))
+            .is_err()
+    );
+    assert!(draft(&s).copies.is_empty());
+}
+
+/// Fix-Runde (Task 3): Ein Klick in der Ansicht auf eine Konstruktionsachse zieht sie mit dem
+/// Werkzeug „3D-Geometrie einbeziehen“ ein, in einem Rückgängig-Schritt.
+/// Konstruktionsachse durch die Linie x = −20, y = −20 … 20 auf XY (10 % Überstand je Ende), eine
+/// neue Skizze auf XY mit dem Werkzeug `kind` und eine Kamera, die die Achse frei sieht.
+fn construction_axis_view(kind: ToolKind) -> (View, FeatureId) {
+    use planora_feature::axes::{AxisDef, AxisEdgeRef, AxisFeature};
+    let mut s = AppState::new();
+    // Linie auf XY entlang y bei x = −20; die Achse durch sie steht 10 % je Ende über.
+    let mut line_sketch = Sketch::new(
+        planora_math::Frame::WORLD,
+        "Quelle",
+        planora_math::Tolerance::default(),
+    );
+    let pa = line_sketch.add_point(-20.0, -20.0).unwrap();
+    let pb = line_sketch.add_point(-20.0, 20.0).unwrap();
+    let c = line_sketch.add_line(pa, pb).unwrap();
+    let first = s
+        .document
+        .add_feature(
+            "Skizze 1",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: line_sketch,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    let axis = s
+        .document
+        .add_feature(
+            "Achse 1",
+            FeatureKind::Axis(AxisFeature {
+                def: AxisDef::Edge(AxisEdgeRef::Sketch {
+                    sketch: first,
+                    curve: c,
+                }),
+            }),
+        )
+        .unwrap();
+    s.refresh();
+    assert!(
+        s.document.axis_line(axis).is_some(),
+        "{:?}",
+        s.document.feature(axis).unwrap().status
+    );
+    open_new(&mut s, StandardPlane::XY);
+    {
+        let (se, sk) = s.session_sketch_mut().unwrap();
+        se.choose_kind(sk, kind);
+    }
+    let filter = planora_app::spun_profile_dialog::pick_filter(&s);
+    assert!(filter.axes, "{filter:?}");
+    let mut cam = OrbitCamera::from_yaw_pitch(
+        Vec3::new(-20.0, 0.0, 0.0),
+        160.0,
+        OrbitCamera::DEFAULT_YAW,
+        OrbitCamera::DEFAULT_PITCH,
+    );
+    cam.look_along(Vec3::new(1.0, -0.6, -0.8), Vec3::Z);
+    cam.set_viewport(W, H);
+    *s.camera_mut() = cam;
+    let mut v = View {
+        ctx: context(),
+        s,
+        time: 0.0,
+    };
+    for _ in 0..3 {
+        v.frame(vec![]);
+    }
+    (v, axis)
+}
+
+#[test]
+fn include_click_in_view_takes_a_construction_axis() {
+    let (mut v, axis) = construction_axis_view(ToolKind::Include3d);
+    assert_eq!(v.s.session_sketch_mut().unwrap().0.tool, Tool::ProjectEdge);
+    let n = undo_len(&v.s);
+    // Auf dem Überstand hinter dem Linienende: dort ist nur die Achse.
+    v.click(v.at3(DVec3::new(-20.0, 23.0, 0.0)));
+    let copies = v.s.sketch_draft.as_ref().unwrap().copies.clone();
+    assert_eq!(copies.len(), 1, "{copies:?} {:?}", v.s.message);
+    assert_eq!(
+        copies[0].source,
+        CopySource::Include(IncludeRef::ConstructionAxis(axis))
+    );
+    assert_eq!(undo_len(&v.s), n + 1, "ein Schritt");
+}
+
+/// „Auf Fläche projizieren“, Feld „Kurven“: Ein Klick in der Ansicht auf eine Konstruktionsachse
+/// wählt sie als Quelle, und die Achse wird wie die anderen gewählten Dinge hervorgehoben.
+#[test]
+fn surface_curves_click_in_view_takes_and_marks_a_construction_axis() {
+    use planora_app::surface_project_dialog::{Field, SurfaceDialog};
+    use planora_feature::surface_project::CurveSource;
+    let (mut v, axis) = construction_axis_view(ToolKind::ProjectToSurface);
+    // Das Fenster öffnet die App; hier von Hand, damit das Feld „Kurven“ aktiv ist.
+    planora_app::surface_project_dialog::sync(&mut v.s);
+    let Some(SurfaceDialog::Project(d)) = v.s.surface_dialog.as_mut() else {
+        panic!("Dialog „Auf Fläche projizieren“ fehlt");
+    };
+    d.focus = Field::Curves;
+    v.frame(vec![]);
+    assert!(!v.s.axis_highlighted(axis));
+    v.click(v.at3(DVec3::new(-20.0, 23.0, 0.0)));
+    // Der Zeiger geht weg: Hervorgehoben bleibt die Achse nur als gewählte Quelle.
+    v.frame(vec![Event::PointerMoved(pos2(5.0, 5.0))]);
+    v.frame(vec![]);
+    let Some(SurfaceDialog::Project(d)) = v.s.surface_dialog.as_ref() else {
+        panic!("Dialog „Auf Fläche projizieren“ fehlt");
+    };
+    assert_eq!(
+        d.curves,
+        vec![CurveSource::ConstructionAxis(axis)],
+        "{:?}",
+        d.error()
+    );
+    assert!(v.s.axis_highlighted(axis), "gewählte Achse hervorgehoben");
+}
+
+/// „Neu verknüpfen“ eingezogener 3D-Geometrie trifft Konstruktionsachsen wie das Werkzeug.
+#[test]
+fn relink_of_an_include_picks_construction_axes() {
+    use planora_app::state::{PickFilter, relink_pick_filter};
+    let include = CopySource::Include(IncludeRef::Origin);
+    assert_eq!(relink_pick_filter(&include), PickFilter::INCLUDE_TOOL);
+    assert!(relink_pick_filter(&include).axes);
+    let edge = CopySource::SketchCurve {
+        sketch: FeatureId(1),
+        curve: CurveId::from_index(0),
+    };
+    assert_eq!(relink_pick_filter(&edge), PickFilter::GEOMETRY);
 }

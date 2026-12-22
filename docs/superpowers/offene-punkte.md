@@ -4923,3 +4923,34 @@ Weiter ungeklärt (in Fusion noch nicht gesehen): ziehbare Trenner, ob Umschalt+
 - **Ziehbare Trenner** zwischen den Ansichtsfenstern und eine Fensteranordnung im Dokument (heute nur Sitzungszustand).
 - **Umgebungen, Grafik-Voreinstellungen und Effekte** (Schatten, Spiegelung, Umgebungsverdeckung, Transparenz): nicht Teil von Etappe 2; bleiben in der Gegenüberstellung offen.
 - **Dateiformat:** erledigt (2026-12-21). TP 7 Etappe 2 (Konstruktionspunkte) hat Format 39 belegt, die Ansichten sind auf 40 nachgerückt. Ordnung 40 (Ansichten) > 39 (Punkte) > 38.
+
+## TP 7 Nachtrag Achsstrecken (2026-12-22, Zweig `feature/tp7-achsen`)
+
+Stand: 2026-12-22. Spec: `specs/2026-12-22-tp7-achsstrecken-design.md`. Die Strecke jeder Achse folgt der gemessenen Fusion-Regel (`compute_axis`/`display_segment` für Konstruktionsachsen, `origin_axis_segment`/`ucs_axis_segment` für Ursprungs- und BKS-Achsen als Quelle); Achsen sind Quelle für „3D-Geometrie einbeziehen“ und „Auf Fläche projizieren“.
+
+### Festlegungen ohne Messung (Claudes Entscheidungen, von Dennis prüfbar)
+1. **Mindestlänge bei zwei Körperflächen:** `M = 0,423 × größte Kante der Körper-Hüllbox` (zwei Messungen, ±0,1 mm).
+2. **Zwei Ebenen mit Konstruktions-, BKS- oder Ursprungsebene** (außer zwei Ursprungsebenen): Überlappung der gezeichneten Ebenenrechtecke entlang der Schnittgeraden, ±20 %.
+3. **Ausdehnung entlang der Achse:** kleinster und größter Wert der Netzprojektion auf die Achse. Bei achsparallelen Körpern gemessen, bei schrägen Annahme.
+4. **Lotrecht zur Fläche mit Konstruktions-, Ursprungs- oder BKS-Ebene** (ohne Körperfläche): Fußpunkt ± halbe Kante des gezeichneten Ebenenrechtecks der Körper an der Stelle der Achse (ohne Körper 25 mm), fest als `span`.
+5. **Kreis oder Kreisbogen als Kante** (Mittelachse): Mittelpunkt ± Radius. Die Fusion-API lehnt das ab.
+6. **Kegel und Torus** folgen der Zylinderregel (±50 %).
+7. **Alte Dokumente:** Einbezogene Ursprungs- und BKS-Achsen werden beim Neuberechnen kürzer und gehen nicht mehr durch den (BKS-)Ursprung; Bemaßungen und andere Abhängigkeiten an den Linienenden können sich verschieben. **Gehört in die Versionshinweise.**
+8. **A:** Anzeige der Ursprungs- und BKS-Achsen bleibt (dass Fusion beide in Bildschirmgröße zeichnet, ist beobachtet, nicht gemessen). Die feste Strecke gilt nur als Quelle. `Document::ucs_axis` behält `span: None`.
+9. **B:** Bei „Lotrecht an Punkt“ und „Lotrecht zur Fläche“ enthält die Bezugsstrecke immer den Achspunkt (t = 0); außerhalb des Körpers reicht die Achse durch ihn.
+10. **C:** Zwei Ebenen ohne gemeinsame Überlappung entlang der Geraden nehmen die Hülle beider Intervalle.
+11. **D:** Mindestlänge bei zwei Körperflächen aus zwei Körpern: größte Hüllbox-Kante beider Körper.
+
+### Offen
+- **„Projizieren“ (P) von Achsen** fehlt. Fusion kann es (gleiche Strecke, in die Skizzenebene geworfen).
+- **Anzeigelänge von Ursprungs- und BKS-Achsen** in Fusion nicht gemessen; „Bildschirmgröße“ ist eine Beobachtung (Festlegung A).
+- **Ebenengrößen wie Fusion:** Fusions Ursprungsebenen sind kleine Quadrate. Eigener Punkt.
+- **Rechteckregel für „zwei Ebenen“** nutzt `include_plane_half`; eine eigene „Größe“ der Konstruktionsebene fließt nicht ein.
+- **Drehprofil** („Achse projizieren“, `spun_axis_include`) zieht Konstruktionsachsen nicht ein.
+- **Browserbaum:** Konstruktionsachsen sind (wie Konstruktionspunkte) dort nicht als Quelle für Einbeziehen und „Auf Fläche projizieren“ wählbar.
+- **Auf eine Körperfläche projizierte Achse** wird eine angenäherte Kurve (Spline), keine exakte Linie.
+- **Schnittkurve** nimmt Achsen nicht als Quelle (Fusion-Verhalten ungeprüft).
+- **Tempo an Freiformkörpern (Handtest):** Die Länge der Achse wird ohne ganzes Netz gerechnet (`SolidExtents`; Freiformplatte mit 490 Flächen: 1,8 s → 0,06 s). Vernetzt wird nur noch eine gekrümmte Fläche, deren Hülle über den Körperrand ragt. Weiter so lange wie ein Netz dauert der Klick, wenn viele Hüllen hinausragen: Freiformflächen, deren Kontrollpunkte weit über den Körper reichen, oder viele Kugelmulden (256 Mulden: 0,2 s). Dann hülfe eine auf den Flächenrand begrenzte Hülle.
+- **Jede Modelländerung an der Freiformplatte hält das Fenster rund 1 s an (Nachtest):** OK bei „Achse lotrecht an Punkt“ 1,2 s, „Punkt an Scheitelpunkt“ 1,0 s, Rückgängig und Wiederholen je 1,0 s. Es hängt nicht an der Achse; Ursache nicht untersucht. Die Vorschau je Klick braucht noch 0,25 s, der Großteil davon ist vermutlich der Prüfpunkt des Flächenverweises (`FaceRef::from_face`).
+- **Klick auf den Lochrand (Handtest, schon vorher so):** „Achse lotrecht an Punkt“ meldet „Der Punkt liegt nicht auf der Fläche“, obwohl die Fläche markiert ist (vermutlich trifft der Klick das Sehnennetz knapp innerhalb des Lochs).
+- **Verdeckte Skizzenlinie (Handtest, schon vorher so):** Bei „Auf Fläche projizieren“ fängt eine Linie einer früheren Skizze hinter der Fläche den Klick auf die Fläche ab.

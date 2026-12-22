@@ -373,8 +373,28 @@ Grundsystem ist das des Fangpunkts, nicht die Welt.
 - Das BKS folgt seinem Bezug (Kasten 20 → 35: O z = 35).
 - Bezug gelöscht: **Warnung**, das BKS bleibt an der gemerkten Stelle. BKS gelöscht: Seine Skizze geht mit.
 
+Fusion-API-Vergleich der BKS-Nutzungen (2026-12-22, ungespeichertes Testdokument):
+
+- **Angenommen:** Extrusion „Auf Objekt“ bis zur BKS-XY-Ebene und Start „Objekt“ auf ihr; Arbeitsfläche (Canvas) auf der BKS-XY-Ebene; Drehprofil um die BKS-Z-Achse; Schnittanalyse auf der BKS-XY-Ebene; Formschrägenanalyse mit BKS-Z-Achse oder BKS-XY-Ebene als Richtung; „Auf Fläche projizieren“ mit dem BKS-Ursprung als Quelle; BKS-Achse als Projektionsrichtung; BKS-Achsen als Quelle.
+- **Von der API abgelehnt:** „Auf Objekt“ mit BKS-Ursprung oder BKS-Achse (die API nimmt nur Konstruktionsebene, Profil, Körperfläche, Körper, Körperecke); BKS-Ebene als Zielfläche von `projectToSurface` (die API nimmt nur `BRepFace`; die Fusion-Hilfe erlaubt Arbeitsebenen, PlanoraCAD bleibt dabei).
+- **Ergebnis:** PlanoraCAD stimmt überall überein. Einzige Lücke war „Achsen als Quelle für Auf Fläche projizieren“; sie ist mit dem Nachtrag Achsstrecken geschlossen (`2026-12-22-tp7-achsstrecken-design.md`).
+
 ### E3.6 Nicht gemessen
 
 - Wo und wie groß Fusion Ebenennamen zeichnet (nicht im API-Bild), ob sie auch an den Kinderebenen eines BKS stehen und ob „Objektsichtbarkeit“ je Dokument oder je Programm gilt.
 - Auswahl der Fangpunkte in der Oberfläche; laut Hilfe hält Strg die Fläche unter dem Zeiger fest.
 - Griffe und Größe des Dreibeins, Feldreihenfolge des Fensters.
+- Anzeigelänge der Ursprungs- und BKS-Achsen. Dass Fusion sie in Bildschirmgröße zeichnet, ist eine Beobachtung, keine Messung.
+
+### E3.7 Achsstrecken (gemessen 2026-12-22)
+
+Fusion nimmt eine Achse nie unendlich, sondern als endliche Strecke, und zwar zoomunabhängig gleich für Einbeziehen, Projizieren und „Auf Fläche projizieren“. Die Regel je Achsenart (Überstand p an der Bezugsstrecke):
+
+- Durch Kante oder Skizzenlinie: 10 % (Kante 40 → −4…44).
+- Durch zwei Punkte: 20 %.
+- Durch Zylinder, Kegel, Torus: Ausdehnung der Fläche ±50 % (Zylinder h30 → −15…45).
+- Lotrecht an Punkt: Körperausdehnung ±20 % (h20 → −4…24).
+- Lotrecht zur Fläche: Körperausdehnung ±50 % (h20 → −10…30).
+- Durch zwei Körperflächen: ±20 %, mindestens etwa 0,423 × größte Hüllbox-Kante (42,3 mm bei 100 mm).
+- Zwei Ursprungsebenen: x −1…23,5. Ursprungsachse: 1,75…22,5. BKS-Achse: 11,75…22,5 (nur Plusrichtung).
+- Alle Zeilen, Messwerte und Festlegungen ohne Messung stehen in `2026-12-22-tp7-achsstrecken-design.md`.

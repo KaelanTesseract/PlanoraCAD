@@ -1,9 +1,7 @@
 //! Konstruktionsachsen (TP 5c, Task 6): je Art ein Rechentest, Folgen bei geänderten Körpern,
 //! harte Bezüge, verlorene Bezüge und die Nutzer (Ebene unter Winkel, Zugrichtung).
 
-use planora_feature::axes::{
-    AXIS_MIN_OVERHANG_MM, AxisDef, AxisEdgeRef, AxisFeature, AxisLine, display_segment,
-};
+use planora_feature::axes::{AxisDef, AxisEdgeRef, AxisFeature, AxisLine, display_segment};
 use planora_feature::planes::{
     self, AxisRef, PlaneBase, PlaneDef, PlaneFeature, PointRef, StdAxis,
 };
@@ -169,7 +167,8 @@ fn through_cylinder_gives_its_axis_and_span() {
     );
     assert_parallel(l.dir, DVec3::Z);
     assert!((l.dir.length() - 1.0).abs() < EPS);
-    assert!((span_len(&l) - 20.0).abs() < 1e-6, "{:?}", l.span);
+    // Höhe 20 mm, je Ende um die Hälfte verlängert.
+    assert!((span_len(&l) - 40.0).abs() < 1e-6, "{:?}", l.span);
     assert_eq!(d.feature(a).unwrap().kind.label(), "Achse");
     assert!(d.visible_bodies().len() == 1, "eine Achse ist kein Körper");
     d.check_invariants().unwrap();
@@ -212,7 +211,8 @@ fn perpendicular_at_point_follows_the_face() {
     let l = line_of(&d, a);
     assert_near(l.point, DVec3::new(5.0, 5.0, 20.0));
     assert_near(l.dir, DVec3::Z);
-    assert_eq!(l.span, None);
+    // Körper 20 mm hoch unter dem Punkt, je Ende um 20 % verlängert.
+    assert!((span_len(&l) - 28.0).abs() < 1e-6, "{:?}", l.span);
     d.update(q, |k| {
         if let FeatureKind::Box { size, .. } = k {
             size.z = 30.0;
@@ -269,7 +269,8 @@ fn two_planes_meet_in_a_line() {
     let l = line_of(&d, a);
     assert_near(l.dir, DVec3::Y);
     assert_near(l.point, DVec3::ZERO);
-    assert_eq!(l.span, None);
+    // Zwei Grundebenen: feste Strecke entlang der positiven Weltachse.
+    assert_eq!(l.span, Some(ORIGIN_PLANES_AXIS_SPAN_MM));
 
     // Versetzte Ebene: Der Punkt der Geraden, der dem Ursprung am nächsten liegt.
     let off = d
@@ -344,7 +345,12 @@ fn two_points_give_direction_and_span() {
     assert_near(l.point, DVec3::ZERO);
     assert_near(l.dir, DVec3::X);
     let (lo, hi) = l.span.unwrap();
-    assert!(lo.abs() < EPS && (hi - 10.0).abs() < EPS, "{:?}", l.span);
+    // Je Ende um 20 % der Länge verlängert.
+    assert!(
+        (lo + 2.0).abs() < EPS && (hi - 12.0).abs() < EPS,
+        "{:?}",
+        l.span
+    );
 
     let b = d
         .add_feature(
@@ -373,7 +379,12 @@ fn edge_line_and_circle() {
     assert_near(l.point, from);
     assert_near(l.dir, (to - from).normalize());
     let (lo, hi) = l.span.unwrap();
-    assert!(lo.abs() < EPS && (hi - 20.0).abs() < EPS, "{:?}", l.span);
+    // Je Ende um 10 % der Länge verlängert.
+    assert!(
+        (lo + 2.0).abs() < EPS && (hi - 22.0).abs() < EPS,
+        "{:?}",
+        l.span
+    );
 
     // Obere Kreiskante eines Zylinders.
     let c = d
@@ -393,7 +404,7 @@ fn edge_line_and_circle() {
     let l = line_of(&d, b);
     assert_near(l.point, DVec3::new(100.0, 0.0, 20.0));
     assert_parallel(l.dir, DVec3::Z);
-    assert_eq!(l.span, None);
+    assert_eq!(l.span, Some((-5.0, 5.0))); // Kreis: (−r, r)
 
     // Skizzenlinie, -bogen, -kreis, Ellipse und Spline.
     let tol = Tolerance::default();
@@ -443,7 +454,7 @@ fn edge_line_and_circle() {
     let l = line_of(&d, id);
     assert_near(l.point, DVec3::ZERO);
     assert_near(l.dir, DVec3::new(0.6, 0.8, 0.0));
-    assert!((span_len(&l) - 10.0).abs() < EPS);
+    assert!((span_len(&l) - 12.0).abs() < EPS);
     for (name, curve, center) in [
         ("A4", arc, DVec3::new(3.0, 4.0, 0.0)),
         ("A5", circle, DVec3::new(-5.0, 2.0, 0.0)),
@@ -453,7 +464,9 @@ fn edge_line_and_circle() {
         assert_near(l.point, center);
         // Skizze auf XY: Fusion-Skizzennormale +Z (mit Vorzeichen).
         assert_near(l.dir, DVec3::Z);
-        assert_eq!(l.span, None);
+        // Kreis und Bogen: (−r, r) um den Mittelpunkt.
+        let (lo, hi) = l.span.unwrap();
+        assert!(hi > 0.0 && (lo + hi).abs() < EPS, "{:?}", l.span);
     }
     for (name, curve) in [("A6", ellipse), ("A7", spline)] {
         let id = sketch_axis(&mut d, name, curve);
@@ -490,7 +503,9 @@ fn perpendicular_to_face_at_point_projects_the_point() {
     let l = line_of(&d, a);
     assert_near(l.point, DVec3::new(3.0, 4.0, 0.0));
     assert_near(l.dir, DVec3::Z);
-    assert_eq!(l.span, None);
+    // An einer Ursprungsebene: Fußpunkt ± halbe Kante des Ebenenrechtecks (kleiner Quader:
+    // Mindestmaß 25 mm), fest als Strecke (Gesamtreview, Minor 2).
+    assert_eq!(l.span, Some((-25.0, 25.0)));
 
     // Eine gewölbte Fläche ist keine Ebene.
     let c = d
@@ -633,31 +648,31 @@ fn lost_reference_is_an_error_not_a_replacement() {
 }
 
 #[test]
-fn display_segment_overhangs_the_source() {
+fn display_segment_draws_the_finished_span() {
     let line = |span| AxisLine {
         point: DVec3::ZERO,
         dir: DVec3::X,
         span,
     };
-    assert_eq!(AXIS_MIN_OVERHANG_MM, 2.0);
-    let (a, b) = display_segment(&line(Some((0.0, 10.0))), 50.0);
+    // Der Überstand steckt schon im Bereich: `display_segment` fügt nichts hinzu.
+    let (a, b) = display_segment(&line(Some((-2.0, 12.0))), 50.0);
     assert_near(a, DVec3::new(-2.0, 0.0, 0.0));
     assert_near(b, DVec3::new(12.0, 0.0, 0.0));
-    let (a, b) = display_segment(&line(Some((0.0, 100.0))), 50.0);
+    let (a, b) = display_segment(&line(Some((-10.0, 110.0))), 50.0);
     assert_near(a, DVec3::new(-10.0, 0.0, 0.0));
     assert_near(b, DVec3::new(110.0, 0.0, 0.0));
     let (a, b) = display_segment(&line(None), 50.0);
     assert_near(a, DVec3::new(-50.0, 0.0, 0.0));
     assert_near(b, DVec3::new(50.0, 0.0, 0.0));
-    // Der Überstand gilt ab dem Punkt der Achse, auch bei verschobenem Bereich.
+    // Der Bereich zählt ab dem Punkt der Achse, auch verschoben.
     let shifted = AxisLine {
         point: DVec3::new(0.0, 5.0, 0.0),
         dir: DVec3::Y,
-        span: Some((-10.0, 10.0)),
+        span: Some((-12.0, 20.0)),
     };
     let (a, b) = display_segment(&shifted, 50.0);
     assert_near(a, DVec3::new(0.0, -7.0, 0.0));
-    assert_near(b, DVec3::new(0.0, 17.0, 0.0));
+    assert_near(b, DVec3::new(0.0, 25.0, 0.0));
 }
 
 /// Achse Ursprung → (0, 10, 0) aus zwei Punkten.
