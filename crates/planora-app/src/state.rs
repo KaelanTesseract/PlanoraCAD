@@ -6553,15 +6553,31 @@ impl AppState {
         self.sketch_draft = Some(draft);
     }
 
+    /// Rechnet die fangbaren Körperecken der offenen Skizze neu (nach dem Umschalten der Sperre,
+    /// Spec §8); ohne offene Skizze geschieht nichts.
+    pub(crate) fn refresh_body_vertices(&mut self) {
+        let Some(id) = self.sketch_session.as_ref().map(|se| se.sketch) else {
+            return;
+        };
+        let Some(frame) = self.sketch_draft.as_ref().map(|d| *d.sketch.frame()) else {
+            return;
+        };
+        let list = self.body_vertices(id, &frame);
+        if let Some(se) = self.sketch_session.as_mut() {
+            se.body_vertices = list;
+        }
+    }
+
     /// Die Körperecken vor der Skizze `id` in Skizzenkoordinaten von `frame`, je Ecke einmal
-    /// (Fang beim Zeichnen in 3D, A7). Ausgeblendete Körper fangen nicht.
+    /// (Fang beim Zeichnen in 3D, A7). Ausgeblendete und gesperrte („Nicht auswählbar“, Spec §8)
+    /// Körper fangen nicht.
     fn body_vertices(&self, id: FeatureId, frame: &Frame) -> Vec<crate::sketch_draw3::BodyVertex> {
         let visible = self.document.visible_bodies_before(id);
         // Ecken auf der weggeschnittenen Seite (Querschnitt, Schnitt) sind nicht zu fangen.
         let cuts = self.active_cuts();
         let mut out = Vec::new();
         for (j, b) in self.bodies.iter().enumerate() {
-            if self.is_body_hidden(j) {
+            if !self.is_body_pickable(j) {
                 continue;
             }
             let Some(v) = visible.iter().find(|v| v.body == b.source) else {

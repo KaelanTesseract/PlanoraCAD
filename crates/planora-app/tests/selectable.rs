@@ -411,3 +411,130 @@ fn locked_body_not_offered_in_dialog_pick_field() {
     let edge = s.pick_with(corner, VIEW, planora_app::state::PickFilter::GEOMETRY);
     assert_ne!(body_of(edge), Some(1), "{edge:?}");
 }
+
+/// Fix-Runde 1, I1: Der Fang beim Zeichnen in 3D nimmt keine Ecken gesperrter Körper, auch
+/// wenn die Sperre bei offener Skizze kommt.
+#[test]
+fn locked_body_vertices_are_not_snapped() {
+    let vertices = |s: &mut AppState| s.session_sketch_mut().unwrap().0.body_vertices.len();
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(10.0)).unwrap();
+    s.refresh();
+    s.toggle_selectable(&[Pick::Body(0)]);
+    let i = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    s.open_sketch(i).unwrap();
+    let (se, sk) = s.session_sketch_mut().unwrap();
+    se.set_three_d(sk, true);
+    assert_eq!(vertices(&mut s), 0, "gesperrt: keine Ecke zu fangen");
+    // Freigeben bei offener Skizze: Die acht Ecken fangen wieder.
+    s.toggle_selectable(&[Pick::Body(0)]);
+    assert_eq!(vertices(&mut s), 8);
+    s.toggle_selectable(&[Pick::Body(0)]);
+    assert_eq!(vertices(&mut s), 0);
+}
+
+/// Fix-Runde 1, I2: Ein gesperrter Körper verdeckt für die Wahl nichts. Eine Skizzenkurve hinter
+/// ihm ist per Klick und Hover zu haben, hinter einem freien Körper nicht.
+#[test]
+fn sketch_behind_locked_body_is_pickable() {
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(20.0)).unwrap();
+    let x = s.bodies[0].bounds.0.x;
+    s.move_body(0, DVec3::new(40.0 - x, 0.0, 0.0)).unwrap();
+    let (lo, hi) = s.bodies[0].bounds;
+    let mid = (lo + hi) * 0.5;
+    // Skizze auf YZ (x = 0), ganz hinter dem Quader (Blick von +x).
+    let id = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::YZ))
+        .unwrap();
+    let frame = *s.document.sketch_of(id).unwrap().frame();
+    let c = frame.to_local(DVec3::new(0.0, mid.y, mid.z));
+    s.open_sketch(id).unwrap();
+    s.session_sketch_mut()
+        .unwrap()
+        .1
+        .add_rectangle(
+            DVec2::new(c.x - 3.0, c.y - 3.0),
+            DVec2::new(c.x + 3.0, c.y + 3.0),
+        )
+        .unwrap();
+    s.close_sketch();
+    let mut cam =
+        OrbitCamera::from_yaw_pitch(Vec3::new(30.0, mid.y as f32, mid.z as f32), 200.0, 0.0, 0.0);
+    cam.set_viewport(VIEW.x, VIEW.y);
+    *s.camera_mut() = cam;
+    // Mitte der linken Rechteckseite auf dem Bildschirm.
+    let on_curve = frame.point(c.x - 3.0, c.y, 0.0);
+    let at = s
+        .camera()
+        .project(on_curve.as_vec3(), VIEW)
+        .expect("vor der Kamera");
+    let is_curve =
+        |p: Option<Pick>| matches!(p, Some(Pick::SketchCurve { sketch, .. }) if sketch == id);
+    let hover = |s: &AppState| match s.select_click_at(at, VIEW) {
+        Some(planora_app::plane_dialog::PlaneClick::View(p)) => Some(p),
+        _ => None,
+    };
+    assert!(
+        !is_curve(s.pick(at, VIEW)),
+        "verdeckt: {:?}",
+        s.pick(at, VIEW)
+    );
+    assert!(!is_curve(hover(&s)));
+    s.toggle_selectable(&[Pick::Body(0)]);
+    assert!(is_curve(s.pick(at, VIEW)), "{:?}", s.pick(at, VIEW));
+    assert!(is_curve(hover(&s)), "{:?}", hover(&s));
+}
+
+/// Fix-Runde 1, I3: Leinwand und Körper zusammen. Bei offener Skizze ändert sich nichts (mit
+/// Meldung); sonst beides in einem Rückgängig-Schritt.
+#[test]
+fn mixed_canvas_and_body_all_or_nothing_one_step() {
+    let mut w = ws();
+    let id = {
+        let s = &mut w.active_tab_mut().state;
+        s.create_box(DVec3::splat(10.0)).unwrap();
+        canvas(s)
+    };
+    w.observe_history(false);
+    let targets = [Pick::Canvas(id), Pick::Body(0)];
+    // Offene Skizze: nichts geschaltet, Meldung.
+    {
+        let s = &mut w.active_tab_mut().state;
+        let sk = s
+            .add_sketch(SketchPlane::Standard(StandardPlane::XZ))
+            .unwrap();
+        s.open_sketch(sk).unwrap();
+        s.message = None;
+        let before = s.document.visibility().clone();
+        s.toggle_selectable(&targets);
+        assert!(canvas_selectable(s, id), "Leinwand unverändert");
+        assert_eq!(s.document.visibility(), &before, "Körper nicht gesperrt");
+        assert!(s.message.is_some(), "Meldung");
+        s.close_sketch();
+    }
+    w.observe_history(false);
+    let label_before = w.active_tab().undo_label();
+    // Ohne offene Skizze: beides, ein Schritt.
+    w.active_tab_mut().state.toggle_selectable(&targets);
+    w.observe_history(false);
+    {
+        let s = &w.active_tab().state;
+        assert!(!canvas_selectable(s, id));
+        assert!(s.is_pick_locked(&Pick::Body(0)));
+    }
+    assert_eq!(
+        w.active_tab().undo_label().as_deref(),
+        Some("Auswählbar/Nicht auswählbar")
+    );
+    w.active_tab_mut().undo().unwrap();
+    let s = &w.active_tab().state;
+    assert!(
+        canvas_selectable(s, id),
+        "ein Rückgängig stellt die Leinwand zurück"
+    );
+    assert!(!s.is_pick_locked(&Pick::Body(0)), "und den Körper");
+    assert_eq!(w.active_tab().undo_label(), label_before);
+}

@@ -175,6 +175,18 @@ impl AppState {
         };
         let lock = selectable;
         let (keys, feats, canvases) = self.lock_targets(bodies, features);
+        // Alles oder nichts: Erst prüfen, ob die Leinwände sich umschalten lassen (nicht bei
+        // offener Skizze, wie „Leinwand bearbeiten“); sonst bleibt alles, wie es war.
+        let canvases: Vec<FeatureId> = canvases
+            .into_iter()
+            .filter(|id| self.canvas_selectable(*id) == Some(lock))
+            .collect();
+        if !canvases.is_empty()
+            && let Some(why) = self.canvas_lock()
+        {
+            let _: Result<(), String> = self.fail(why);
+            return;
+        }
         let mut v = self.document.visibility().clone();
         for k in keys {
             if lock {
@@ -190,14 +202,27 @@ impl AppState {
                 v.locked.features.remove(&id);
             }
         }
-        let mut changed = false;
+        // Leinwände zuerst; schlägt eine fehl, werden die schon umgeschalteten zurückgesetzt
+        // und die Sperre der übrigen nicht übernommen.
+        let mut done: Vec<FeatureId> = Vec::new();
         for id in canvases {
-            changed |= self.set_canvas_selectable(id, !lock);
+            if let Err(e) = self.set_canvas_selectable(id, !lock) {
+                for d in done {
+                    let _ = self.set_canvas_selectable(d, lock);
+                }
+                let _: Result<(), String> = self.fail(e);
+                return;
+            }
+            done.push(id);
         }
-        if changed {
+        // Leinwand (Feature) und Sperre (Sichtbarkeit) ändern das Dokument im selben Bild: Der
+        // Arbeitsbereich legt dafür genau einen Rückgängig-Schritt mit diesem Namen an.
+        if !done.is_empty() {
             self.undo_label_hint = Some(|| tr!("action-toggle-selectable"));
         }
         self.apply_visibility_named(v, || tr!("action-toggle-selectable"));
+        // Der Fang der offenen 3D-Skizze folgt der Sperre.
+        self.refresh_body_vertices();
         // Ein gesperrtes Element unter dem Zeiger leuchtet nicht weiter.
         if self.hover.is_some_and(|h| self.is_pick_locked(&h)) {
             self.set_hover(None);
@@ -210,37 +235,33 @@ impl AppState {
         }
     }
 
+    /// Der Schalter „Auswählbar“ der Leinwand `id`; `None` für andere Features.
+    fn canvas_selectable(&self, id: FeatureId) -> Option<bool> {
+        match self.document.feature(id).map(|f| &f.kind) {
+            Some(FeatureKind::Canvas(c)) => Some(c.selectable),
+            _ => None,
+        }
+    }
+
     /// Setzt den Schalter „Auswählbar“ der Leinwand `id` (wie im Fenster „Leinwand bearbeiten“).
-    /// `true`, wenn er sich geändert hat.
-    fn set_canvas_selectable(&mut self, id: FeatureId, on: bool) -> bool {
+    /// Die Sperre bei offener Skizze prüft der Aufrufer; `Err` mit der Meldung, wenn das Dokument
+    /// die Änderung ablehnt.
+    fn set_canvas_selectable(&mut self, id: FeatureId, on: bool) -> Result<(), String> {
         let mut c = match self.document.feature(id).map(|f| &f.kind) {
             Some(FeatureKind::Canvas(old)) if old.selectable != on => old.clone(),
-            _ => return false,
+            _ => return Ok(()),
         };
         c.selectable = on;
-        // Wie „Leinwand bearbeiten“: nicht, solange eine Skizze offen ist.
-        if let Some(why) = self.canvas_lock() {
-            let _: Result<(), String> = self.fail(why);
-            return false;
-        }
         let formulas = self
             .document
             .feature(id)
             .map(|x| x.formulas().clone())
             .unwrap_or_default();
-        match self
-            .document
+        self.document
             .update_with_formulas(id, |k| *k = FeatureKind::Canvas(c), formulas)
-        {
-            Ok(_) => {
-                self.refresh();
-                true
-            }
-            Err(e) => {
-                let _: Result<(), String> = self.fail(tr!("edit-rejected", error = e.to_string()));
-                false
-            }
-        }
+            .map_err(|e| tr!("edit-rejected", error = e.to_string()))?;
+        self.refresh();
+        Ok(())
     }
 }
 
