@@ -77,6 +77,12 @@ fn fixed_mesh(solid: &Solid) -> Option<Mesh> {
     tessellate(solid, &TessellationOptions::default()).ok()
 }
 
+/// Alle Netzpunkte eines Körpers (feste Sehnentoleranz); `None` ohne Netz.
+pub(crate) fn solid_mesh_points(solid: &Solid) -> Option<Vec<DVec3>> {
+    let pts = fixed_mesh(solid)?.positions;
+    (!pts.is_empty()).then_some(pts)
+}
+
 /// Hüllquader des Netzes eines Körpers (feste Sehnentoleranz); `None` ohne Netz.
 pub fn solid_bounds(solid: &Solid) -> Option<(DVec3, DVec3)> {
     mesh_bounds(&fixed_mesh(solid)?)

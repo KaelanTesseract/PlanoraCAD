@@ -76,7 +76,9 @@ pub use appearances::{
     is_custom_appearance,
 };
 pub use axes::{
-    AXIS_MIN_OVERHANG_MM, AxisDef, AxisEdgeRef, AxisFeature, AxisLine, compute_axis,
+    AxisDef, AxisEdgeRef, AxisFeature, AxisLine, EDGE_AXIS_OVERHANG, ORIGIN_PLANES_AXIS_SPAN_MM,
+    PERP_AT_POINT_AXIS_OVERHANG, PERP_TO_FACE_AXIS_OVERHANG, REVOLVED_AXIS_OVERHANG,
+    TWO_FACES_MIN_PER_BOX_EDGE, TWO_PLANES_AXIS_OVERHANG, TWO_POINTS_AXIS_OVERHANG, compute_axis,
     display_segment,
 };
 pub use body_extent::{BodyExtent, extent_of};
