@@ -1372,6 +1372,73 @@ fn a_deleted_construction_axis_source_is_lost_not_an_error() {
     d.check_invariants().unwrap();
 }
 
+/// Unterdrückt oder fehlerhaft ist die Konstruktionsachse ebenso ein verlorener Bezug: Warnung
+/// an der Skizze, kein Fehler, die Kurve bleibt liegen; wieder gültig rechnet sie ohne Warnung.
+#[test]
+fn a_suppressed_or_failed_construction_axis_source_is_lost_not_an_error() {
+    use planora_feature::axes::AxisDef;
+    use planora_feature::planes::PointRef;
+    let mut d = Document::new();
+    let (_, face) = big_box(&mut d);
+    let (_, a) = sketch_line_axis(&mut d);
+    let spec = axis_spec(CurveSource::ConstructionAxis(a), face);
+    let pieces = run(&d, &spec).unwrap();
+    let mut sk = Sketch::new(Frame::WORLD, "Ziel", Tolerance::default());
+    let c = sk.add_included(&pieces[0]).unwrap().curves[0];
+    let t = d
+        .add_feature(
+            "Ziel",
+            FeatureKind::Sketch(SketchFeature {
+                sketch: sk,
+                plane: SketchPlane::Standard(StandardPlane::XY),
+                copies: vec![EdgeCopy {
+                    target: CopyTarget::Curve(c),
+                    source: CopySource::OnSurface(spec),
+                    piece: 0,
+                    of: 1,
+                }],
+                formulas: Default::default(),
+                text_formulas: Default::default(),
+            }),
+        )
+        .unwrap();
+    assert_eq!(warning_of(&d, t), "");
+    let line = |d: &Document| {
+        let (curve, t0, t1) = d.sketch_of(t).unwrap().curve_world(c).unwrap();
+        (curve.point(t0), curve.point(t1))
+    };
+    let before = line(&d);
+    let lost = planora_i18n::tr!("feature-sketch-projection-lost", count = 1);
+    let assert_lost = |d: &Document, wie: &str| {
+        assert_eq!(d.feature(t).unwrap().status, FeatureStatus::Ok, "{wie}");
+        let w = warning_of(d, t);
+        assert!(w.contains(&lost), "{wie}: {w}");
+        let after = line(d);
+        assert!(
+            after.0.distance(before.0) < 1e-9 && after.1.distance(before.1) < 1e-9,
+            "{wie}: {after:?}"
+        );
+    };
+    // Unterdrückt.
+    d.set_suppressed(a, true).unwrap();
+    assert_lost(&d, "unterdrückt");
+    d.set_suppressed(a, false).unwrap();
+    assert_eq!(warning_of(&d, t), "");
+    // Fehlerhaft: zwei gleiche Punkte geben keine Gerade.
+    let _ = d.update(a, |k| {
+        if let FeatureKind::Axis(af) = k {
+            af.def = AxisDef::TwoPoints(PointRef::Origin, PointRef::Origin);
+        }
+    });
+    assert!(
+        matches!(d.feature(a).unwrap().status, FeatureStatus::Error(_)),
+        "{:?}",
+        d.feature(a).unwrap().status
+    );
+    assert_lost(&d, "fehlerhaft");
+    d.check_invariants().unwrap();
+}
+
 /// Die Achse eines BKS ist ein fester Verweis wie sein Ursprung, die Konstruktionsachse ein
 /// loser (schwacher) wie der Konstruktionspunkt; Ursprungsachsen haben keinen Verweis.
 #[test]

@@ -503,7 +503,9 @@ fn perpendicular_to_face_at_point_projects_the_point() {
     let l = line_of(&d, a);
     assert_near(l.point, DVec3::new(3.0, 4.0, 0.0));
     assert_near(l.dir, DVec3::Z);
-    assert_eq!(l.span, None);
+    // An einer Ursprungsebene: Fußpunkt ± halbe Kante des Ebenenrechtecks (kleiner Quader:
+    // Mindestmaß 25 mm), fest als Strecke (Gesamtreview, Minor 2).
+    assert_eq!(l.span, Some((-25.0, 25.0)));
 
     // Eine gewölbte Fläche ist keine Ebene.
     let c = d

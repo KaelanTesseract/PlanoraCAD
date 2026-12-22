@@ -9,6 +9,7 @@
 
 use crate::error::FeatureError;
 use crate::model::{Document, FeatureId, FeatureKind, FeatureStatus, include_plane_half};
+use crate::plane_rect::SolidMeshes;
 use crate::planes::{
     PlaneBase, PointRef, StdAxis, computed_sketch, edge_dependencies, fusion_normal,
     resolve_plane_base, resolve_point, sketch_fusion_normal,
@@ -87,9 +88,9 @@ pub struct AxisLine {
     pub point: DVec3,
     /// Einheitsvektor.
     pub dir: DVec3,
-    /// Fertige Strecke samt Überstand entlang `dir` ab `point` (mm); `None` bei „Lotrecht zur
-    /// Fläche“ an einer Konstruktions- oder Ursprungsebene (dann gilt die halbe Länge der
-    /// Anzeige, siehe [`display_segment`]).
+    /// Fertige Strecke samt Überstand entlang `dir` ab `point` (mm). `None` nur, wenn sich keine
+    /// Strecke bestimmen lässt (etwa ein Körper ohne Netz); dann gilt die halbe Länge der Anzeige,
+    /// siehe [`display_segment`].
     pub span: Option<(f64, f64)>,
 }
 
@@ -160,16 +161,18 @@ fn invalid(key: String) -> FeatureError {
 }
 
 /// Berechnet die Gerade der Achse aus den sichtbaren Körpern `solids` (rein; die App nutzt es
-/// auch für die Vorschau ihres Fensters, ohne das Dokument zu ändern).
+/// auch für die Vorschau ihres Fensters, ohne das Dokument zu ändern). Je Aufruf wird jeder
+/// Körper höchstens einmal trianguliert ([`SolidMeshes`]).
 pub fn compute_axis(
     doc: &Document,
     af: &AxisFeature,
     solids: &[&Solid],
     tol: &Tolerance,
 ) -> Result<AxisLine, FeatureError> {
+    let meshes = SolidMeshes::new(solids);
     match &af.def {
         AxisDef::Revolved(face) => revolved_axis(face, solids, tol),
-        AxisDef::PerpAtPoint { face, at } => perp_at_point(face, *at, solids, tol),
+        AxisDef::PerpAtPoint { face, at } => perp_at_point(face, *at, solids, &meshes, tol),
         AxisDef::TwoPlanes(a, b) => {
             let fa = resolve_plane_base(doc, a, solids, tol)?;
             let fb = resolve_plane_base(doc, b, solids, tol)?;
@@ -188,7 +191,7 @@ pub fn compute_axis(
             if dir == DVec3::ZERO {
                 return Err(invalid(tr!("feature-axis-parallel-planes")));
             }
-            let span = two_planes_span(doc, (a, &fa), (b, &fb), point, dir, solids, tol);
+            let span = two_planes_span(doc, (a, &fa), (b, &fb), (point, dir), &meshes, tol);
             Ok(AxisLine { point, dir, span })
         }
         AxisDef::TwoPoints(a, b) => {
@@ -213,14 +216,19 @@ pub fn compute_axis(
             let p = resolve_point(doc, point, solids, tol)?;
             let foot = p - frame.z * (p - frame.origin).dot(frame.z);
             let dir = fusion_normal(doc, plane, solids, tol)?;
-            // Nur eine Körperfläche gibt eine Strecke vor: Körper und Punkt, mit halbem Überstand.
+            // Eine Körperfläche: Körper und Punkt, mit halbem Überstand. Sonst (Konstruktions-,
+            // Ursprungs- oder BKS-Ebene, Spec-Festlegung 4) der Fußpunkt ± halbe Kante des
+            // gezeichneten Ebenenrechtecks der Körper an dieser Stelle.
             let span = match plane {
                 PlaneBase::Face(r) => resolve_face(solids, r, tol).ok().and_then(|found| {
-                    let mut pts = solid_points(solids[found.body])?;
+                    let mut pts = meshes.points(found.body)?.to_vec();
                     pts.push(p);
                     body_span(&pts, foot, dir, PERP_TO_FACE_AXIS_OVERHANG)
                 }),
-                _ => None,
+                _ => {
+                    let h = meshes.include_half();
+                    Some((-h, h))
+                }
             };
             Ok(AxisLine {
                 point: foot,
@@ -276,6 +284,7 @@ fn perp_at_point(
     face: &FaceRef,
     at: DVec3,
     solids: &[&Solid],
+    meshes: &SolidMeshes,
     tol: &Tolerance,
 ) -> Result<AxisLine, FeatureError> {
     let off = || invalid(tr!("feature-axis-point-off-face"));
@@ -305,8 +314,9 @@ fn perp_at_point(
         return Err(off());
     }
     // Strecke: der Körper, zu dem die Fläche gehört, um 0 erweitert.
-    let span = solid_points(solid)
-        .and_then(|pts| body_span(&pts, point, dir, PERP_AT_POINT_AXIS_OVERHANG));
+    let span = meshes
+        .points(found.body)
+        .and_then(|pts| body_span(pts, point, dir, PERP_AT_POINT_AXIS_OVERHANG));
     Ok(AxisLine { point, dir, span })
 }
 
@@ -387,11 +397,19 @@ fn sketch_curve_axis(
 /// `point + dir · hi` (der Überstand steckt schon darin); ohne (oder mit nicht endlichem) `span`
 /// `point ± dir · half` (`half` liefert die App aus `plane_rect::plane_half_for_bounds`).
 pub fn display_segment(line: &AxisLine, half: f64) -> (DVec3, DVec3) {
+    display_segment_with(line, || half)
+}
+
+/// Wie [`display_segment`]; `half` wird nur gerechnet, wenn `span` fehlt.
+fn display_segment_with(line: &AxisLine, half: impl FnOnce() -> f64) -> (DVec3, DVec3) {
     match line.span {
         Some((lo, hi)) if lo.is_finite() && hi.is_finite() => {
             (line.point + line.dir * lo, line.point + line.dir * hi)
         }
-        _ => (line.point - line.dir * half, line.point + line.dir * half),
+        _ => {
+            let half = half();
+            (line.point - line.dir * half, line.point + line.dir * half)
+        }
     }
 }
 
@@ -410,6 +428,41 @@ pub fn ucs_axis_segment(ucs: &Frame, axis: StdAxis) -> (DVec3, DVec3) {
     (ucs.origin + dir * lo, ucs.origin + dir * hi)
 }
 
+/// Eine Achse als Quelle von Einbeziehen oder „Auf Fläche projizieren“.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum AxisSource {
+    /// Achse des Ursprungs.
+    Origin(StdAxis),
+    /// Achse `1` des BKS `0` (fester Verweis).
+    Ucs(FeatureId, StdAxis),
+    /// Konstruktionsachse (loser Verweis).
+    Construction(FeatureId),
+}
+
+/// Die Strecke einer Achse als Quelle an der Stelle `at` des Verlaufs in Weltkoordinaten, wie in
+/// Fusion endlich: Ursprungs- und BKS-Achsen fest in Plusrichtung ([`origin_axis_segment`],
+/// [`ucs_axis_segment`]), Konstruktionsachsen ihre angezeigte Strecke ([`display_segment`]; die
+/// halbe Ebenenkante der Körper `solids` nur, wenn die Achse keine Strecke hat). `None`: Der
+/// Bezug ist verloren (BKS oder Achse nicht vor `at`, unterdrückt, fehlerhaft, gelöscht).
+pub(crate) fn axis_source_segment(
+    doc: &Document,
+    src: AxisSource,
+    at: usize,
+    solids: &[&Solid],
+) -> Option<(DVec3, DVec3)> {
+    match src {
+        AxisSource::Origin(a) => Some(origin_axis_segment(a)),
+        AxisSource::Ucs(id, a) => {
+            let ucs = crate::ucs::ucs_frame_before(doc, id, at)?;
+            Some(ucs_axis_segment(&ucs, a))
+        }
+        AxisSource::Construction(id) => {
+            let line = construction_axis_before(doc, id, at)?;
+            Some(display_segment_with(&line, || include_plane_half(solids)))
+        }
+    }
+}
+
 /// Gerade der Konstruktionsachse `id` als loser Verweis einer Skizze an der Stelle `at`
 /// (Einbeziehen): nur eine berechnete Achse vor `at` gilt. Gelöscht, dahinter geschoben,
 /// unterdrückt oder fehlerhaft gibt es keine Gerade (verlorener Bezug, Warnung).
@@ -424,11 +477,6 @@ pub fn construction_axis_before(doc: &Document, id: FeatureId, at: usize) -> Opt
 fn with_overhang(lo: f64, hi: f64, p: f64) -> (f64, f64) {
     let over = p * (hi - lo);
     (lo - over, hi + over)
-}
-
-/// Netzpunkte eines Körpers (feste Sehnentoleranz).
-fn solid_points(solid: &Solid) -> Option<Vec<DVec3>> {
-    crate::plane_rect::solid_mesh_points(solid)
 }
 
 /// Strecke aus den Punkten `pts` entlang `dir` ab `point`: kleinster und größter Wert, um 0
@@ -458,14 +506,15 @@ fn plane_interval(
     base: &PlaneBase,
     frame: &Frame,
     line: (DVec3, DVec3),
-    solids: &[&Solid],
+    meshes: &SolidMeshes,
     tol: &Tolerance,
 ) -> Option<(f64, f64)> {
     let (point, dir) = line;
+    let solids = meshes.solids();
     let anchor = match base {
         PlaneBase::Face(r) => {
             let found = resolve_face(solids, r, tol).ok()?;
-            let pts = crate::plane_rect::solid_face_points(solids[found.body], found.face)?;
+            let pts = meshes.face_points(found.body, found.face)?;
             return interval(pts, point, dir);
         }
         PlaneBase::Standard(_) => None,
@@ -473,12 +522,12 @@ fn plane_interval(
         PlaneBase::Plane(id) => match &doc.feature(*id)?.kind {
             FeatureKind::Plane(pf) => crate::plane_rect::plane_base_face(&pf.def)
                 .and_then(|r| resolve_face(solids, r, tol).ok())
-                .and_then(|f| crate::plane_rect::solid_face_points(solids[f.body], f.face))
+                .and_then(|f| meshes.face_points(f.body, f.face))
                 .and_then(|pts| crate::plane_rect::outline_anchor(&pts)),
             _ => None,
         },
     };
-    let h = include_plane_half(solids);
+    let h = meshes.include_half();
     let c = crate::plane_rect::plane_rect_center(frame, anchor);
     interval(
         [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
@@ -495,9 +544,8 @@ fn two_planes_span(
     doc: &Document,
     a: (&PlaneBase, &Frame),
     b: (&PlaneBase, &Frame),
-    point: DVec3,
-    dir: DVec3,
-    solids: &[&Solid],
+    (point, dir): (DVec3, DVec3),
+    meshes: &SolidMeshes,
     tol: &Tolerance,
 ) -> Option<(f64, f64)> {
     if matches!((a.0, b.0), (PlaneBase::Standard(_), PlaneBase::Standard(_))) {
@@ -512,8 +560,8 @@ fn two_planes_span(
             (-hi, -lo)
         });
     }
-    let ia = plane_interval(doc, a.0, a.1, (point, dir), solids, tol)?;
-    let ib = plane_interval(doc, b.0, b.1, (point, dir), solids, tol)?;
+    let ia = plane_interval(doc, a.0, a.1, (point, dir), meshes, tol)?;
+    let ib = plane_interval(doc, b.0, b.1, (point, dir), meshes, tol)?;
     let (lo, hi) = (ia.0.max(ib.0), ia.1.min(ib.1));
     let (lo, hi) = if lo < hi {
         (lo, hi)
@@ -523,8 +571,8 @@ fn two_planes_span(
     let (mut lo, mut hi) = with_overhang(lo, hi, TWO_PLANES_AXIS_OVERHANG);
     if let (PlaneBase::Face(ra), PlaneBase::Face(rb)) = (a.0, b.0) {
         let bounds = [ra, rb].into_iter().filter_map(|r| {
-            let found = resolve_face(solids, r, tol).ok()?;
-            crate::plane_rect::solid_bounds(solids[found.body])
+            let found = resolve_face(meshes.solids(), r, tol).ok()?;
+            meshes.bounds(found.body)
         });
         let (blo, bhi) = bounds.reduce(|(l, h), (l2, h2)| (l.min(l2), h.max(h2)))?;
         let min_len = TWO_FACES_MIN_PER_BOX_EDGE * (bhi - blo).max_element();

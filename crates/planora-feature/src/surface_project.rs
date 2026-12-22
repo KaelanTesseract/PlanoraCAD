@@ -25,6 +25,7 @@
 //! Die Rechnung ist rein und hält eine Zeitgrenze ein; wird sie überschritten, gibt es
 //! [`ProjectError::TooSlow`] und kein Ergebnis.
 
+use crate::axes::AxisSource;
 use crate::model::{Document, FeatureId, FeatureKind, PlaneId, PointRefId, VertexRef};
 use crate::planes::StdAxis;
 use crate::refs::{EdgeRef, FaceRef, resolve_edge, resolve_face};
@@ -765,17 +766,17 @@ pub(crate) fn resolve_source(
         // Achsen sind gerade Strecken wie beim Einbeziehen: Ursprungs- und BKS-Achsen die feste
         // Fusion-Strecke in Plusrichtung, Konstruktionsachsen ihre angezeigte Strecke (loser
         // Verweis wie der Konstruktionspunkt).
-        CurveSource::OriginAxis(a) => Some(segment(crate::axes::origin_axis_segment(*a))),
-        CurveSource::UcsAxis(id, a) => {
-            let ucs = crate::ucs::ucs_frame_before(view.doc, *id, view.at)?;
-            Some(segment(crate::axes::ucs_axis_segment(&ucs, *a)))
-        }
+        CurveSource::OriginAxis(a) => axis_segment(view, AxisSource::Origin(*a), solids),
+        CurveSource::UcsAxis(id, a) => axis_segment(view, AxisSource::Ucs(*id, *a), solids),
         CurveSource::ConstructionAxis(id) => {
-            let line = crate::axes::construction_axis_before(view.doc, *id, view.at)?;
-            let half = crate::include_plane_half(solids);
-            Some(segment(crate::axes::display_segment(&line, half)))
+            axis_segment(view, AxisSource::Construction(*id), solids)
         }
     }
+}
+
+/// Die Achse `src` als gerade Quelle ([`crate::axes::axis_source_segment`]).
+fn axis_segment(view: &DocView, src: AxisSource, solids: &[&Solid]) -> Option<Source> {
+    crate::axes::axis_source_segment(view.doc, src, view.at, solids).map(segment)
 }
 
 /// Die Strecke `p0`–`p1` als gerade Quelle (Parameter = Weg ab `p0`, wie eine gerade Kante).

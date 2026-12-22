@@ -77,12 +77,6 @@ fn fixed_mesh(solid: &Solid) -> Option<Mesh> {
     tessellate(solid, &TessellationOptions::default()).ok()
 }
 
-/// Alle Netzpunkte eines Körpers (feste Sehnentoleranz); `None` ohne Netz.
-pub(crate) fn solid_mesh_points(solid: &Solid) -> Option<Vec<DVec3>> {
-    let pts = fixed_mesh(solid)?.positions;
-    (!pts.is_empty()).then_some(pts)
-}
-
 /// Hüllquader des Netzes eines Körpers (feste Sehnentoleranz); `None` ohne Netz.
 pub fn solid_bounds(solid: &Solid) -> Option<(DVec3, DVec3)> {
     mesh_bounds(&fixed_mesh(solid)?)
@@ -114,4 +108,59 @@ pub fn mesh_face_points(mesh: &Mesh, face: Id<Face>) -> Option<Vec<DVec3>> {
 /// Die Punkte der Fläche `face` des Körpers `solid` im Netz mit fester Sehnentoleranz.
 pub(crate) fn solid_face_points(solid: &Solid, face: Id<Face>) -> Option<Vec<DVec3>> {
     mesh_face_points(&fixed_mesh(solid)?, face)
+}
+
+/// Die Netze der Körper `solids` (feste Sehnentoleranz) für eine einzelne Rechnung: Jeder Körper
+/// wird höchstens einmal und erst bei Bedarf trianguliert, auch wenn Netzpunkte, Flächenpunkte und
+/// Hüllquader mehrfach gefragt sind (etwa `compute_axis` in jedem Bild der Vorschau). Gleiche
+/// Werte wie [`solid_face_points`], [`solid_bounds`] und [`crate::include_plane_half`].
+pub(crate) struct SolidMeshes<'a> {
+    solids: &'a [&'a Solid],
+    meshes: Vec<std::cell::OnceCell<Option<Mesh>>>,
+    half: std::cell::OnceCell<f64>,
+}
+
+impl<'a> SolidMeshes<'a> {
+    pub(crate) fn new(solids: &'a [&'a Solid]) -> Self {
+        Self {
+            solids,
+            meshes: solids.iter().map(|_| std::cell::OnceCell::new()).collect(),
+            half: std::cell::OnceCell::new(),
+        }
+    }
+
+    /// Die Körper.
+    pub(crate) fn solids(&self) -> &'a [&'a Solid] {
+        self.solids
+    }
+
+    /// Netz des Körpers `body` (Index in `solids`); `None` ohne Netz.
+    fn mesh(&self, body: usize) -> Option<&Mesh> {
+        let solid = self.solids.get(body)?;
+        self.meshes[body].get_or_init(|| fixed_mesh(solid)).as_ref()
+    }
+
+    /// Alle Netzpunkte des Körpers `body`; `None` ohne Netz oder ohne Punkte.
+    pub(crate) fn points(&self, body: usize) -> Option<&[DVec3]> {
+        let pts = &self.mesh(body)?.positions;
+        (!pts.is_empty()).then_some(pts.as_slice())
+    }
+
+    /// Die Punkte der Fläche `face` des Körpers `body`.
+    pub(crate) fn face_points(&self, body: usize, face: Id<Face>) -> Option<Vec<DVec3>> {
+        mesh_face_points(self.mesh(body)?, face)
+    }
+
+    /// Hüllquader des Netzes des Körpers `body`.
+    pub(crate) fn bounds(&self, body: usize) -> Option<(DVec3, DVec3)> {
+        mesh_bounds(self.mesh(body)?)
+    }
+
+    /// Halbe Kante des gezeichneten Ebenenrechtecks über alle Körper (wie
+    /// [`crate::include_plane_half`]), einmal gerechnet.
+    pub(crate) fn include_half(&self) -> f64 {
+        *self.half.get_or_init(|| {
+            plane_half_for_bounds((0..self.solids.len()).filter_map(|i| self.bounds(i)))
+        })
+    }
 }

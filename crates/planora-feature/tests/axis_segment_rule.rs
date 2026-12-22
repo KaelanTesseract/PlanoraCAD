@@ -272,9 +272,31 @@ fn perp_to_face_on_a_construction_plane_keeps_the_half_rule() {
             point: p,
         },
     );
-    assert_eq!(l.span, None);
+    // Spec-Festlegung 4: Fußpunkt ± halbe Kante des gezeichneten Ebenenrechtecks, schon in der
+    // fertigen Strecke (die Anzeige braucht keine eigene Hälfte mehr).
+    let h = include_plane_half(&[solid(&d, b)]);
+    assert!(h > 25.0, "{h}");
+    let (lo, hi) = l.span.expect("Strecke");
+    assert!(
+        (lo + h).abs() < 1e-9 && (hi - h).abs() < 1e-9,
+        "{lo} … {hi}"
+    );
     // Der Punkt der Achse ist der Fußpunkt auf der Ebene (z = 0), nicht der Bezugspunkt.
-    assert_segment_tol(&l, 50.0, (v(40.0, 30.0, -50.0), v(40.0, 30.0, 50.0)), 1e-6);
+    assert_segment_tol(&l, 999.0, (v(40.0, 30.0, -h), v(40.0, 30.0, h)), 1e-6);
+}
+
+#[test]
+fn perp_to_face_on_an_origin_plane_without_bodies_spans_the_minimum_half() {
+    let mut d = Document::new();
+    let l = add_axis(
+        &mut d,
+        AxisDef::PerpToFace {
+            plane: PlaneBase::Standard(StandardPlane::XY),
+            point: PointRef::Origin,
+        },
+    );
+    assert_eq!(l.span, Some((-25.0, 25.0)));
+    assert_segment_tol(&l, 999.0, (v(0.0, 0.0, -25.0), v(0.0, 0.0, 25.0)), 1e-9);
 }
 
 #[test]
@@ -422,4 +444,113 @@ fn circle_edge_of_a_body_spans_the_radius() {
     let e = EdgeRef::from_edge(s, id, &tol).unwrap();
     let l = add_axis(&mut d, AxisDef::Edge(AxisEdgeRef::Body(e)));
     assert_segment(&l, (v(0.0, 0.0, 15.0), v(0.0, 0.0, 25.0)));
+}
+
+/// Messung (Gesamtreview, Important 2): `compute_axis` trianguliert je Körper höchstens einmal.
+/// „Lotrecht an Punkt“ und „Lotrecht zur Fläche“ (Ursprungsebene, halbe Ebenenkante) an einer
+/// großen Kugel kosten je Aufruf höchstens so viel wie ein Netz des Körpers (Median aus 21
+/// Läufen, Release; Grenze 1,5 × Netz + 1 ms); „Zwei Ebenen“ (Zylinderdeckfläche und XZ) ein
+/// Netz plus drei Suchen der Fläche.
+#[test]
+#[ignore = "Messung, im Release-Build mit --run-ignored only"]
+fn compute_axis_triangulates_a_large_body_once() {
+    fn median_ms(mut f: impl FnMut()) -> f64 {
+        let mut v: Vec<f64> = (0..21)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                f();
+                t.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        v[v.len() / 2]
+    }
+    let mut d = Document::new();
+    let ball = d
+        .add_feature(
+            "Kugel",
+            FeatureKind::Sphere {
+                radius: 2000.0,
+                origin: DVec3::ZERO,
+            },
+        )
+        .unwrap();
+    let s = solid(&d, ball);
+    let tol = Tolerance::default();
+    let (face, _) = s.faces.iter().next().unwrap();
+    let face = FaceRef::from_face(s, face, &tol).unwrap();
+    let solids = [s];
+    let netz = median_ms(|| {
+        let _ = planora_mesh::tessellate(s, &planora_mesh::TessellationOptions::default());
+    });
+    let defs = [
+        (
+            "Lotrecht an Punkt",
+            AxisDef::PerpAtPoint {
+                face,
+                at: v(2000.0, 0.0, 0.0),
+            },
+        ),
+        (
+            "Lotrecht zur Fläche",
+            AxisDef::PerpToFace {
+                plane: PlaneBase::Standard(StandardPlane::XY),
+                point: PointRef::Origin,
+            },
+        ),
+    ];
+    for (name, def) in defs {
+        let af = AxisFeature { def };
+        let line = compute_axis(&d, &af, &solids, &tol).unwrap();
+        assert!(line.span.is_some(), "{name}");
+        let ms = median_ms(|| {
+            let _ = compute_axis(&d, &af, &solids, &tol);
+        });
+        println!("compute_axis {name}: {ms:.2} ms; ein Netz: {netz:.2} ms");
+        assert!(
+            ms < 1.5 * netz + 1.0,
+            "{name}: {ms} ms gegen Netz {netz} ms"
+        );
+    }
+    // „Zwei Ebenen“: Deckfläche eines großen Zylinders und XZ. Die Fläche liefert ihre
+    // Netzpunkte, XZ die halbe Ebenenkante – beides aus demselben Netz.
+    let mut d = Document::new();
+    let roll = d
+        .add_feature(
+            "Zylinder",
+            FeatureKind::Cylinder {
+                radius: 2000.0,
+                height: 50.0,
+                origin: DVec3::ZERO,
+            },
+        )
+        .unwrap();
+    let s = solid(&d, roll);
+    let top = face_with_normal(s, DVec3::Z);
+    let solids = [s];
+    let netz = median_ms(|| {
+        let _ = planora_mesh::tessellate(s, &planora_mesh::TessellationOptions::default());
+    });
+    let af = AxisFeature {
+        def: AxisDef::TwoPlanes(
+            PlaneBase::Face(top.clone()),
+            PlaneBase::Standard(StandardPlane::XZ),
+        ),
+    };
+    let line = compute_axis(&d, &af, &solids, &tol).unwrap();
+    assert!(line.span.is_some());
+    let ms = median_ms(|| {
+        let _ = compute_axis(&d, &af, &solids, &tol);
+    });
+    let finden = median_ms(|| {
+        let _ = resolve_face(&solids, &top, &tol);
+    });
+    // Drei Suchen der Fläche (Ebene, Fusion-Normale, Intervall) plus ein Netz.
+    println!(
+        "compute_axis Zwei Ebenen: {ms:.2} ms; ein Netz: {netz:.2} ms; Fläche finden: {finden:.2} ms"
+    );
+    assert!(
+        ms < 1.5 * netz + 3.5 * finden + 1.0,
+        "Zwei Ebenen: {ms} ms gegen Netz {netz} ms und Suche {finden} ms"
+    );
 }
