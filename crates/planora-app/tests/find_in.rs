@@ -6,10 +6,10 @@
 use planora_app::command_catalog::availability;
 use planora_app::commands::{self, Origin};
 use planora_app::find_in::{FindIn, FindRow, MIN_FIND_MM, row_labels, run_row};
-use planora_app::history_bar;
 use planora_app::keymap::Action;
 use planora_app::state::AppState;
 use planora_app::workspace::Workspace;
+use planora_app::{history_bar, testing};
 use planora_feature::planes::{PlaneBase, PlaneDef};
 use planora_feature::{FeatureId, Formulas, PointDef, SketchPlane, StandardPlane};
 use planora_math::{DVec2, DVec3};
@@ -306,6 +306,37 @@ fn menus_offer_find_entries() {
             assert_eq!(labels[i + 1], window, "{labels:?}");
             assert_eq!(labels.len(), 8, "{labels:?}");
         });
+    }
+}
+
+/// Das gezeichnete Kontextmenü der Browserzeile `row` (Text am Anfang der Zeile): alle Texte des
+/// Bildes, mit dem Baum.
+fn browser_menu(s: &mut AppState, row: &str) -> String {
+    let c = testing::ui_context();
+    testing::tree_menu(&c, s, row, "").0
+}
+
+/// Die Browsermenüs von Körper, Skizze und Ebene, wie `browser::show` sie zeichnet: die Sucheinträge
+/// stehen da, die bisherigen Einträge bleiben.
+#[test]
+fn browser_menus_show_find_entries() {
+    de();
+    let mut s = AppState::new();
+    let [sk, _, _] = chain(&mut s);
+    let pl = offset_plane(&mut s, 5.0);
+    let body = s.bodies[s.bodies.len() - 1].name.clone();
+    let sketch = s.document.feature(sk).unwrap().name.clone();
+    let plane = s.document.feature(pl).unwrap().name.clone();
+    let has = |menu: &str, entry: &str| menu.lines().any(|l| l == entry);
+    for (row, keep) in [
+        (body, "Auswählbar/Nicht auswählbar"),
+        (sketch, "Skizzenebene neu festlegen"),
+        (plane, "Auswählbar/Nicht auswählbar"),
+    ] {
+        let menu = browser_menu(&mut s, &row);
+        assert!(has(&menu, "In Fenster suchen"), "{row}:\n{menu}");
+        assert!(has(&menu, "In Zeitachse suchen"), "{row}:\n{menu}");
+        assert!(has(&menu, keep), "{row} behält {keep}:\n{menu}");
     }
 }
 
