@@ -16,7 +16,7 @@ Dennis hat „Weg A: wie Fusion“ gewählt. Weg B (Achsen als Quelle mit der he
 
 ## Ziele
 1. **Eine Regel** `axis_segment` in `planora-feature` liefert die Strecke jeder Achse. Sie gilt für Konstruktionsachsen, Ursprungsachsen und die Achsen eines BKS.
-2. **Anzeige und Auswahl** der Achsen nutzen diese Strecke: Konstruktionsachsen, BKS-Kinder X/Y/Z mit Auge an, Ursprungsachsen in Wahlmodi.
+2. **Anzeige und Auswahl:** Konstruktionsachsen nutzen die Strecke. Die Anzeige der Ursprungs- und BKS-Achsen bleibt wie sie ist (Festlegung A); die feste Strecke gilt bei ihnen nur, wenn die Achse als Quelle dient.
 3. **3D-Geometrie einbeziehen** nutzt sie für Ursprungs- und BKS-Achsen. Neu dazu kommen Konstruktionsachsen.
 4. **Auf Fläche projizieren** nimmt als Quelle zusätzlich Konstruktions-, Ursprungs- und BKS-Achsen. Ihre Strecke wird projiziert.
 5. **Dateiformat 42**, nur wenn ein Dokument eine der neuen Quellen enthält (Konstruktionsachse beim Einbeziehen, Achse bei „Auf Fläche projizieren“). Alte Dateien werden bytegleich geschrieben.
@@ -52,6 +52,11 @@ Weitere Messwerte:
 5. **Kreis oder Kreisbogen als Kante** (Mittelachse): Die API lehnt das ab. Die Strecke ist Mittelpunkt ± Radius.
 6. **Kegel und Torus** folgen der Zylinderregel: Ausdehnung der Fläche ±50 %.
 7. **Alte Dokumente:** Einbezogene Ursprungs- und BKS-Achsen werden beim Neuberechnen kürzer. Wie in Fusion gilt die neue Strecke überall. Hängen Abhängigkeiten an den Enden der Linie, können sie sich verschieben.
+8. **A: Anzeige von Ursprungs- und BKS-Achsen bleibt.** Fusion zeichnet beide in Bildschirmgröße; gemessen ist nur Einbeziehen und Projizieren. `Document::ucs_axis` behält `span: None`.
+9. **B: Bezugsstrecke bei „Lotrecht an Punkt“ und „Lotrecht zur Fläche“** enthält immer den Achspunkt (t = 0). Liegt der Punkt außerhalb des Körpers, reicht die Achse durch ihn.
+10. **C: Zwei Ebenen ohne gemeinsame Überlappung** entlang der Geraden nehmen die Hülle beider Intervalle.
+11. **D: Mindestlänge bei zwei Körperflächen aus zwei Körpern:** maßgeblich ist die größte Hüllbox-Kante beider Körper.
+12. **Auswahl:** Konstruktionsachsen sind im Werkzeug „3D-Geometrie einbeziehen“ und beim Neu-Verknüpfen in der Ansicht wählbar (`PickFilter::INCLUDE_TOOL`). Im Feld „Kurven“ von „Auf Fläche projizieren“ sind Konstruktions-, Ursprungs- und BKS-Achsen wählbar, BKS-Achsen auch im Browserbaum.
 
 ## Umsetzung (grob)
 - **Rechnung:** `planora-feature/src/axes.rs` bekommt `axis_segment(doc, solids, …) -> (DVec3, DVec3)` für Konstruktionsachsen, dazu `origin_axis_segment(StdAxis)` und `ucs_axis_segment(frame, StdAxis)`. `AxisLine::span` und `display_segment` gehen darin auf.
