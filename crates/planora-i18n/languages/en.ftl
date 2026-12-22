@@ -5500,6 +5500,10 @@ select-size-min = Min
 select-size-max = Max
 select-size-count = Selected Items
 select-size-bad-range = Min is greater than Max.
+select-name-label = Name
+select-name-bodies = Bodies
+select-name-search = Search
+select-name-count = Selected Items
 # TP 8 E3: Befehlsbox (S)
 command-box-busy = Finish the running command first
 command-box-search = Search

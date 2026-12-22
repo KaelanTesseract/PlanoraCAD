@@ -65,6 +65,7 @@ const COMMAND_WINDOWS: &[&str] = &[
     "min_radius",
     "isocurves",
     "curvature_comb",
+    "select_by_name",
     "select_by_size",
     "insert_dxf",
     "insert_svg",
@@ -461,6 +462,7 @@ fn every_command_window_reports() {
         (Action::InsertDxf, "insert_dxf"),
         (Action::InsertSvg, "insert_svg"),
         (Action::InsertCanvas, "canvas"),
+        (Action::SelectByName, "select_by_name"),
         (Action::SelectBySize, "select_by_size"),
     ];
     let mut opened = Vec::new();

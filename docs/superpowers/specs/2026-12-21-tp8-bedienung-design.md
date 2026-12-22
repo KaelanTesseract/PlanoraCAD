@@ -327,6 +327,12 @@ gewählten Elements im Filter aus, wird die Auswahl leer; bei leerer Auswahl wir
 die gemessene Menge (ohne „Körper“ Flächen, sonst Kanten; ohne Kurven Punkte), eine Skizze ohne
 Kurven trägt ihre Punkte bei; „Auswahl nach Größe“ beachtet den Auswahlfilter nicht.
 
+Im Bau entschieden (Task 11, nicht gegen Fusion gemessen, Prüfpunkte im Handtest, Gründe in
+`offene-punkte.md`): „Nach Name wählen“ sucht nur Körper (keine Skizzen, keine Konstruktionsgeometrie),
+ohne Auswahlfilter, mit abgeschnittenem Rand des Textes und ohne Platzhalter; nach einer Änderung des
+Textes bleibt die Auswahl der letzten Suche, bis neu gesucht wird. Der Haken „Körper“ ist gesetzt und
+ohne ihn findet der Befehl nichts.
+
 ## 13. Abnahme
 
 Volle Prüfung auf Windows und Linux, Handtest nach eigenem Go, Abgleich der **[Abgleich]**-Stellen

@@ -5481,6 +5481,10 @@ select-size-min = Min
 select-size-max = Max
 select-size-count = Ausgewählte Elemente
 select-size-bad-range = Min ist größer als Max.
+select-name-label = Name
+select-name-bodies = Körper
+select-name-search = Suchen
+select-name-count = Ausgewählte Elemente
 # TP 8 E3: Befehlsbox (S)
 command-box-busy = Erst den laufenden Befehl beenden
 command-box-search = Suchen

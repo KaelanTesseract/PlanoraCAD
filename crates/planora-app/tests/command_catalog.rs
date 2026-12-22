@@ -85,7 +85,6 @@ fn press_pull_is_grey_with_reason() {
 #[test]
 fn later_actions_are_grey_and_do_nothing() {
     for a in [
-        Action::SelectByName,
         Action::SelectByBoundary,
         Action::SelectSeedBoundary,
         Action::FindInWindow,

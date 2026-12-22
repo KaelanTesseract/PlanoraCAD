@@ -4132,7 +4132,7 @@ impl eframe::App for PlanoraApp {
         crate::properties_dialog::show_in_ws(&ctx, &mut self.ws);
         // „Schwerpunkt“: Wünsche aus dem Browser (Bearbeiten) und das Befehlsfenster.
         crate::center_of_mass::show_in_ws(&ctx, &mut self.ws);
-        // „Auswahl nach Größe“ (Auswahlwerkzeuge).
+        // „Nach Name wählen“ und „Auswahl nach Größe“ (Auswahlwerkzeuge).
         crate::select_tools::show_in_ws(&ctx, &mut self.ws);
         // „Interferenz“: Eingabefenster, Hintergrundauftrag und Ergebnis.
         crate::interference::show_in_ws(&ctx, &mut self.ws);

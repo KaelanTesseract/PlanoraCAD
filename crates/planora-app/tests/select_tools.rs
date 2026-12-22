@@ -1,4 +1,5 @@
-//! Auswahlwerkzeuge „Auswahl invertieren“ und „Auswahl nach Größe“ (TP 8 Etappe 3, Spec §7):
+//! Auswahlwerkzeuge „Auswahl invertieren“, „Nach Name wählen“ und „Auswahl nach Größe“ (TP 8
+//! Etappe 3, Spec §7):
 //! Invertieren bleibt bei der Art des zuletzt gewählten Elements, leer heißt alles Sichtbare;
 //! Filter, Sperre und Sichtbarkeit gelten. „Auswahl nach Größe“ wählt Körper nach der Diagonale
 //! ihres achsparallelen Hüllquaders, die Grenzen zählen mit, Treffer sofort; Abbrechen stellt die
@@ -14,7 +15,7 @@ use planora_app::command_catalog::availability;
 use planora_app::commands::{self, Origin};
 use planora_app::keymap::{Action, Area};
 use planora_app::running_command::Confirm;
-use planora_app::select_tools::{self, SizeDialog};
+use planora_app::select_tools::{self, NameDialog, SizeDialog};
 use planora_app::state::AppState;
 use planora_app::workspace::{DocTab, Workspace};
 use planora_app::{fonts, theme};
@@ -340,6 +341,16 @@ impl Rig {
         self.tab().select_size.clone()
     }
 
+    fn name_dialog(&mut self) -> Option<NameDialog> {
+        self.tab().select_name.clone()
+    }
+
+    /// Setzt den Text im offenen Namensfenster (wie Tippen, ohne zu suchen).
+    fn type_name(&mut self, text: &str) {
+        self.tab().select_name.as_mut().unwrap().text = text.to_string();
+        self.settle();
+    }
+
     fn steps(&mut self) -> usize {
         self.tab().history().undo_len()
     }
@@ -444,4 +455,258 @@ fn select_tools_no_undo_step() {
     rig.st().request_confirm(Confirm::Cancel);
     rig.settle();
     assert_eq!(rig.steps(), steps, "Abbrechen");
+}
+
+// ---- Nach Name wählen -------------------------------------------------------------------------
+
+/// Würfel „Platte groß“, „Platte klein“, „Block“ (Körper 0 bis 2) und ein ausgeblendeter
+/// „Plattenrest“ (Körper 3).
+fn named() -> Workspace {
+    let mut w = cubes();
+    let s = &mut w.active_tab_mut().state;
+    for (i, name) in ["Platte groß", "Platte klein", "Block", "Plattenrest"]
+        .iter()
+        .enumerate()
+    {
+        let id = s.bodies[i].source.feature;
+        s.rename_feature(id, name).unwrap();
+        assert_eq!(s.bodies[i].name, *name, "Körper {i} heißt {name}");
+    }
+    w.observe_history(false);
+    w
+}
+
+#[test]
+fn by_name_substring_case_insensitive() {
+    let mut w = named();
+    let s = &mut w.active_tab_mut().state;
+    assert_eq!(
+        select_tools::by_name(s, "plat"),
+        [Pick::Body(0), Pick::Body(1)]
+    );
+    assert_eq!(
+        select_tools::by_name(s, "PLAT"),
+        [Pick::Body(0), Pick::Body(1)]
+    );
+    assert_eq!(select_tools::by_name(s, "te kl"), [Pick::Body(1)]);
+    assert_eq!(select_tools::by_name(s, "  block "), [Pick::Body(2)]);
+    assert!(select_tools::by_name(s, "").is_empty());
+    assert!(select_tools::by_name(s, "   ").is_empty());
+    assert!(select_tools::by_name(s, "xyz").is_empty());
+}
+
+#[test]
+fn by_name_skips_hidden_and_locked() {
+    let mut w = named();
+    let s = &mut w.active_tab_mut().state;
+    // „Plattenrest“ (3) ist ausgeblendet und fehlt.
+    assert_eq!(
+        select_tools::by_name(s, "platte"),
+        [Pick::Body(0), Pick::Body(1)]
+    );
+    s.toggle_selectable(&[Pick::Body(1)]);
+    assert_eq!(select_tools::by_name(s, "platte"), [Pick::Body(0)]);
+    s.set_body_hidden(0, true);
+    assert!(select_tools::by_name(s, "platte").is_empty());
+}
+
+#[test]
+fn search_waits_for_button_and_keeps_selection_until_then() {
+    let mut rig = Rig::new(named());
+    rig.st().selection.set_single(Some(Pick::Body(2)));
+    rig.run(Action::SelectByName);
+    assert_eq!(rig.st().running_window_key(), Some("select_by_name"));
+    // Öffnen und Tippen ändern die Auswahl nicht.
+    assert_eq!(rig.st().selection.items(), [Pick::Body(2)]);
+    assert!(
+        !rig.name_dialog().unwrap().can_search(),
+        "Suchen erst mit Text"
+    );
+    rig.type_name("plat");
+    assert_eq!(rig.st().selection.items(), [Pick::Body(2)], "nicht live");
+    assert!(rig.name_dialog().unwrap().can_search());
+    // „Suchen“ ohne Text wirkt nicht.
+    let mut d = rig.name_dialog().unwrap();
+    d.text.clear();
+    d.search(rig.st());
+    assert_eq!(rig.st().selection.items(), [Pick::Body(2)]);
+    // Mit Text wählt es die Treffer.
+    let mut d = rig.name_dialog().unwrap();
+    d.search(rig.st());
+    assert_eq!(rig.st().selection.items(), [Pick::Body(0), Pick::Body(1)]);
+    assert_eq!(d.hit_count(), 2);
+    assert!(d.can_apply());
+    // Ohne Haken „Körper“ gibt es nichts zu suchen.
+    let mut d = rig.name_dialog().unwrap();
+    d.bodies = false;
+    assert!(!d.can_search());
+    assert!(d.found(rig.st()).is_empty());
+}
+
+#[test]
+fn enter_searches_and_confirms() {
+    let mut rig = Rig::new(named());
+    rig.st().selection.set_single(Some(Pick::Body(2)));
+    rig.run(Action::SelectByName);
+    // Enter ohne Text tut nichts.
+    rig.frame(vec![key(Key::Enter)]);
+    rig.settle();
+    assert!(rig.name_dialog().is_some(), "ohne Text bleibt das Fenster");
+    assert_eq!(rig.st().selection.items(), [Pick::Body(2)]);
+    // Mit Text und ohne vorheriges „Suchen“: Enter sucht und übernimmt.
+    rig.type_name("klein");
+    rig.frame(vec![key(Key::Enter)]);
+    rig.settle();
+    assert!(rig.name_dialog().is_none(), "Enter bestätigt");
+    assert_eq!(rig.st().selection.items(), [Pick::Body(1)]);
+    assert_eq!(rig.st().running_window_key(), None);
+}
+
+#[test]
+fn enter_without_hits_keeps_window() {
+    let mut rig = Rig::new(named());
+    rig.run(Action::SelectByName);
+    rig.type_name("gibtesnicht");
+    rig.frame(vec![key(Key::Enter)]);
+    rig.settle();
+    assert!(
+        rig.name_dialog().is_some(),
+        "ohne Treffer bleibt das Fenster"
+    );
+    assert!(rig.st().selection.is_empty());
+}
+
+#[test]
+fn zero_hits_ok_disabled() {
+    let mut rig = Rig::new(named());
+    rig.st().selection.set_single(Some(Pick::Body(2)));
+    rig.run(Action::SelectByName);
+    assert!(!rig.name_dialog().unwrap().can_apply());
+    // OK von außen ohne Treffer: wirkungslos wie der gesperrte Knopf.
+    rig.st().request_confirm(Confirm::Ok);
+    rig.settle();
+    assert!(rig.name_dialog().is_some());
+    assert_eq!(rig.st().selection.items(), [Pick::Body(2)]);
+    // Nach einer Suche ohne Treffer ebenso; die Auswahl ist dann leer.
+    rig.type_name("gibtesnicht");
+    let mut d = rig.name_dialog().unwrap();
+    d.search(rig.st());
+    assert_eq!(d.hit_count(), 0);
+    *rig.tab().select_name.as_mut().unwrap() = d;
+    rig.st().request_confirm(Confirm::Ok);
+    rig.settle();
+    assert!(rig.name_dialog().is_some());
+    // Mit Treffern übernimmt OK.
+    rig.type_name("block");
+    let mut d = rig.name_dialog().unwrap();
+    d.search(rig.st());
+    *rig.tab().select_name.as_mut().unwrap() = d;
+    rig.st().request_confirm(Confirm::Ok);
+    rig.settle();
+    assert!(rig.name_dialog().is_none());
+    assert_eq!(rig.st().selection.items(), [Pick::Body(2)]);
+}
+
+#[test]
+fn hits_expand_browser() {
+    let mut rig = Rig::new(named());
+    // Ordner „Körper“ zu: die Suche klappt ihn auf und rollt zum ersten Treffer.
+    rig.st()
+        .tree_folders
+        .set_open(planora_app::browser::Folder::Bodies, false);
+    rig.run(Action::SelectByName);
+    rig.type_name("klein");
+    let mut d = rig.name_dialog().unwrap();
+    d.search(rig.st());
+    assert!(
+        rig.st()
+            .tree_folders
+            .is_open(planora_app::browser::Folder::Bodies)
+    );
+    let tip = rig.st().bodies[1].source.feature;
+    assert_eq!(rig.st().tree_reveal, Some(tip));
+    // Die Treffer bleiben gewählt (nur das Aufklappen, keine Wahl im Baum).
+    assert_eq!(rig.st().selection.items(), [Pick::Body(1)]);
+}
+
+#[test]
+fn name_cancel_restores_selection() {
+    let mut rig = Rig::new(named());
+    rig.st().selection.set_single(Some(Pick::Body(2)));
+    let search = |rig: &mut Rig| {
+        rig.run(Action::SelectByName);
+        rig.type_name("plat");
+        let mut d = rig.name_dialog().unwrap();
+        d.search(rig.st());
+        assert_eq!(rig.st().selection.items(), [Pick::Body(0), Pick::Body(1)]);
+        *rig.tab().select_name.as_mut().unwrap() = d;
+    };
+    // Abbrechen aus dem Markierungsmenü.
+    search(&mut rig);
+    rig.st().request_confirm(Confirm::Cancel);
+    rig.settle();
+    assert!(rig.name_dialog().is_none());
+    assert_eq!(rig.st().selection.items(), [Pick::Body(2)]);
+    // Esc.
+    search(&mut rig);
+    rig.frame(vec![key(Key::Escape)]);
+    rig.settle();
+    assert!(rig.name_dialog().is_none());
+    assert_eq!(rig.st().selection.items(), [Pick::Body(2)]);
+    // Werkzeugwechsel.
+    search(&mut rig);
+    rig.run(Action::CenterOfMass);
+    rig.settle();
+    assert!(rig.name_dialog().is_none(), "vom Schwerpunkt abgelöst");
+    assert_eq!(rig.st().selection.items(), [Pick::Body(2)]);
+    rig.tab().com_dialog = None;
+    rig.settle();
+    // Das andere Auswahlfenster löst es ebenfalls ab (ein Befehl zur Zeit).
+    rig.run(Action::SelectByName);
+    rig.run(Action::SelectBySize);
+    assert!(rig.name_dialog().is_none());
+    assert!(rig.dialog().is_some());
+    rig.st().request_confirm(Confirm::Cancel);
+    rig.settle();
+    assert_eq!(rig.st().selection.items(), [Pick::Body(2)]);
+}
+
+#[test]
+fn name_available_like_size_and_no_undo_step() {
+    let mut w = named();
+    assert_eq!(availability(&w, Action::SelectByName), Ok(()));
+    w.active_tab_mut().read_only = true;
+    assert_eq!(
+        availability(&w, Action::SelectByName),
+        Ok(()),
+        "alte Version"
+    );
+    w.active_tab_mut().read_only = false;
+    let mut rig = Rig::new(w);
+    let steps = rig.steps();
+    rig.run(Action::SelectByName);
+    rig.type_name("block");
+    let mut d = rig.name_dialog().unwrap();
+    d.search(rig.st());
+    *rig.tab().select_name.as_mut().unwrap() = d;
+    rig.st().request_confirm(Confirm::Ok);
+    rig.settle();
+    assert_eq!(rig.st().selection.items(), [Pick::Body(2)]);
+    assert_eq!(rig.steps(), steps, "OK ohne Rückgängig-Schritt");
+    // Bei offener Skizze gesperrt (nur ein Hinweis).
+    let s = rig.st();
+    let sk = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    s.open_sketch(sk).unwrap();
+    assert!(availability(rig.app.ws_mut(), Action::SelectByName).is_err());
+    rig.run(Action::SelectByName);
+    assert!(rig.name_dialog().is_none());
+}
+
+#[test]
+fn name_window_is_in_menu_before_size() {
+    let menu = select_tools::MENU;
+    let pos = |a| menu.iter().position(|m| *m == a).unwrap();
+    assert!(pos(Action::SelectByName) < pos(Action::SelectBySize));
 }

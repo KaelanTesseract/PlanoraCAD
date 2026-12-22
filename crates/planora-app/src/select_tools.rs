@@ -1,12 +1,13 @@
-//! Auswahlwerkzeuge (TP 8 E3, Spec §7): „Auswahl invertieren“ (ohne Fenster) und „Auswahl nach
-//! Größe“ (Befehlsfenster mit Min und Max). Beide ergeben eine normale Auswahl ohne
+//! Auswahlwerkzeuge (TP 8 E3, Spec §7): „Auswahl invertieren“ (ohne Fenster) sowie „Nach Name
+//! wählen“ und „Auswahl nach Größe“ (Befehlsfenster). Alle ergeben eine normale Auswahl ohne
 //! Rückgängig-Schritt. Kandidaten sind sichtbare und auswählbare Objekte: ausgeblendete,
 //! wegisolierte und gesperrte („Nicht auswählbar“, Spec §8) zählen nicht
 //! ([`AppState::is_body_pickable`], [`AppState::is_feature_locked`]).
 //!
 //! Das Untermenü „Auswahlwerkzeuge“ im Menü „Auswählen“ zeigt [`MENU`]; spätere Werkzeuge (Nach
-//! Name, Nach Begrenzung, Anfangsknoten und Umgrenzung) kommen dort in der Reihenfolge der Spec
-//! dazu.
+//! Begrenzung, Anfangsknoten und Umgrenzung) kommen dort in der Reihenfolge der Spec dazu. Die
+//! Fenster teilen den Lebenszyklus ([`SelectWindow`]): Anmelden als laufender Befehl, Abbrechen
+//! stellt die alte Auswahl wieder her ([`Saved`]), OK übernimmt sie.
 
 use crate::curvature_map_dialog::{format_limit, input_changed};
 use crate::dialog::{Dialog, DialogSize};
@@ -27,10 +28,17 @@ use std::collections::HashSet;
 /// Platz des Fensters „Auswahl nach Größe“ ([`crate::detach::DIALOG_KEYS`]).
 pub const DOCK_KEY: &str = "select_by_size";
 
+/// Platz des Fensters „Nach Name wählen“ ([`crate::detach::DIALOG_KEYS`]).
+pub const NAME_DOCK_KEY: &str = "select_by_name";
+
 /// Einträge des Untermenüs „Auswahlwerkzeuge“ in der Reihenfolge der Spec (§7). Spätere Tasks
-/// fügen hier ein: „Nach Name wählen“ und „Nach Begrenzung auswählen“ vor „Auswahl nach Größe“,
-/// „Anfangsknoten und Umgrenzung“ ans Ende.
-pub const MENU: &[Action] = &[Action::SelectBySize, Action::SelectInvert];
+/// fügen hier ein: „Nach Begrenzung auswählen“ vor „Auswahl nach Größe“, „Anfangsknoten und
+/// Umgrenzung“ ans Ende.
+pub const MENU: &[Action] = &[
+    Action::SelectByName,
+    Action::SelectBySize,
+    Action::SelectInvert,
+];
 
 /// Warum die Auswahlwerkzeuge gerade nicht gehen (`None`: sie gehen). Nicht in der Zeichnung und
 /// nicht bei offener Skizze (dort gilt die Auswahl der Skizze); in alten Versionen schon, denn
@@ -397,6 +405,35 @@ struct Saved {
     feature: Option<FeatureId>,
 }
 
+impl Saved {
+    /// Merkt die jetzige Auswahl.
+    fn capture(state: &AppState) -> Saved {
+        Saved {
+            selection: state.selection.clone(),
+            feature: state.selected_feature,
+        }
+    }
+
+    /// Stellt die Auswahl wieder her, soweit es ihre Elemente noch gibt.
+    fn restore(self, state: &mut AppState) {
+        let keep: Vec<Pick> = self
+            .selection
+            .items()
+            .iter()
+            .copied()
+            .filter(|p| pick_exists(state, p))
+            .collect();
+        state.apply_selection(&keep, SelectMode::Replace);
+        // Mit Elementen folgen gewählter Körper und Feature dem Hauptelement (wie beim Klick);
+        // ohne kehrt das im Browser gewählte Feature (etwa eine Skizze) zurück.
+        if keep.is_empty() {
+            state.selected_feature = self
+                .feature
+                .filter(|id| state.document.feature(*id).is_some());
+        }
+    }
+}
+
 /// Befehlsfenster „Auswahl nach Größe“: Grenzen in mm (inklusive). Jede Änderung der Grenzen
 /// wählt die Treffer sofort; OK behält sie, Abbrechen stellt die alte Auswahl her.
 #[derive(Clone, Debug, PartialEq)]
@@ -424,10 +461,7 @@ impl SizeDialog {
             max: largest / 2.0,
             largest,
             hits: 0,
-            saved: Saved {
-                selection: state.selection.clone(),
-                feature: state.selected_feature,
-            },
+            saved: Saved::capture(state),
             registered: false,
         };
         d.select(state);
@@ -488,23 +522,7 @@ impl SizeDialog {
 
     /// Abbrechen: die alte Auswahl zurück, soweit es ihre Elemente noch gibt.
     pub fn cancel(self, state: &mut AppState) {
-        let keep: Vec<Pick> = self
-            .saved
-            .selection
-            .items()
-            .iter()
-            .copied()
-            .filter(|p| pick_exists(state, p))
-            .collect();
-        state.apply_selection(&keep, SelectMode::Replace);
-        // Mit Elementen folgen gewählter Körper und Feature dem Hauptelement (wie beim Klick);
-        // ohne kehrt das im Browser gewählte Feature (etwa eine Skizze) zurück.
-        if keep.is_empty() {
-            state.selected_feature = self
-                .saved
-                .feature
-                .filter(|id| state.document.feature(*id).is_some());
-        }
+        self.saved.restore(state);
     }
 
     /// Zeigt das Fenster; `Some(true)` bei OK, `Some(false)` bei Abbrechen, sonst `None`.
@@ -635,57 +653,320 @@ fn pick_exists(state: &AppState, p: &Pick) -> bool {
     }
 }
 
-// ---- Arbeitsbereich ---------------------------------------------------------------------------
+// ---- Nach Name wählen -------------------------------------------------------------------------
 
-/// Befehl „Auswahl nach Größe“: schließt andere Befehlsfenster (ein Befehl zur Zeit) und öffnet
-/// das Fenster; ein schon offenes bleibt, wie es ist. Gesperrt nur ein Hinweis.
-pub fn open(ws: &mut Workspace) {
-    if let Err(why) = crate::command_catalog::availability(ws, Action::SelectBySize) {
-        hint(&mut ws.active_tab_mut().state, why);
-        return;
+/// Die Körper, deren Name `text` als Teilwort enthält, ohne Unterschied von Groß- und
+/// Kleinschreibung, aufsteigend (Spec §7). Nur sichtbare und nicht gesperrte Körper
+/// ([`pickable_bodies`]); der Auswahlfilter gilt nicht. Leerer Text (auch nur Leerzeichen) findet
+/// nichts. Skizzen, Konstruktionsgeometrie und Komponenten durchsucht der Befehl nicht: Komponenten
+/// gibt es hier noch nicht, der Rest ist nicht gegen Fusion gemessen (Prüfpunkt im Handtest).
+pub fn by_name(state: &AppState, text: &str) -> Vec<Pick> {
+    let needle = text.trim().to_lowercase();
+    if needle.is_empty() {
+        return Vec::new();
     }
-    let tab = ws.active_tab_mut();
-    if tab.select_size.is_some() {
-        return;
-    }
-    // Andere Befehlsfenster und Wahlmodi schließen (wie die Prüffenster; der Schwerpunkt wird
-    // danach eigens geschlossen, weil `close_others` ein Fenster offen lässt).
-    crate::inspect_windows::close_others(tab, crate::inspect_windows::InspectWindow::CenterOfMass);
-    crate::center_of_mass::close(tab);
-    let d = SizeDialog::open(&mut tab.state);
-    tab.select_size = Some(d);
+    pickable_bodies(state)
+        .filter(|j| state.bodies[*j].name.to_lowercase().contains(&needle))
+        .map(Pick::Body)
+        .collect()
 }
 
-/// Bricht das Fenster des Tabs ab (alte Auswahl zurück); ohne Fenster nichts.
+/// Befehlsfenster „Nach Name wählen“: Feld „Name“, Haken „Körper“, Knopf „Suchen“ (erst mit
+/// Text). Gewählt wird erst mit „Suchen“ oder Enter, nicht beim Tippen; Enter sucht und
+/// bestätigt. OK geht mit mindestens einem Treffer; Abbrechen stellt die alte Auswahl her.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NameDialog {
+    /// Der gesuchte Name (Teilwort).
+    pub text: String,
+    /// Haken „Körper“. In Fusion ist er anfangs aus und „Komponenten“ an; Komponenten gibt es
+    /// hier noch nicht, darum ist er von Anfang an gesetzt (Abweichung, `offene-punkte.md`).
+    pub bodies: bool,
+    /// Treffer der letzten Suche.
+    hits: usize,
+    saved: Saved,
+    /// Siehe [`SizeDialog`]: schon als laufender Befehl gemeldet.
+    registered: bool,
+}
+
+impl NameDialog {
+    /// Öffnet leer und ändert die Auswahl nicht: Gewählt wird erst nach „Suchen“.
+    pub fn open(state: &AppState) -> NameDialog {
+        NameDialog {
+            text: String::new(),
+            bodies: true,
+            hits: 0,
+            saved: Saved::capture(state),
+            registered: false,
+        }
+    }
+
+    /// Zahl der Treffer der letzten Suche.
+    pub fn hit_count(&self) -> usize {
+        self.hits
+    }
+
+    /// Geht „Suchen“? Erst mit Text (Spec §7) und mit gesetztem Haken.
+    pub fn can_search(&self) -> bool {
+        self.bodies && !self.text.trim().is_empty()
+    }
+
+    /// Geht OK? Nur mit mindestens einem Treffer (Spec §10).
+    pub fn can_apply(&self) -> bool {
+        self.hits > 0
+    }
+
+    /// Die Treffer für den jetzigen Text ([`by_name`]); ohne Haken „Körper“ gibt es nichts zu
+    /// finden.
+    pub fn found(&self, state: &AppState) -> Vec<Pick> {
+        if self.bodies {
+            by_name(state, &self.text)
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// „Suchen“: wählt die Treffer (ersetzt die Auswahl, kein Schritt) und klappt den Browser zu
+    /// ihnen auf. Ohne Text wirkt es nicht.
+    pub fn search(&mut self, state: &mut AppState) {
+        if !self.can_search() {
+            return;
+        }
+        let picks = self.found(state);
+        self.hits = picks.len();
+        state.apply_selection(&picks, SelectMode::Replace);
+        let sources: Vec<FeatureId> = picks
+            .iter()
+            .filter_map(|p| match p {
+                Pick::Body(j) => Some(state.bodies[*j].source.feature),
+                _ => None,
+            })
+            .collect();
+        crate::history_bar::reveal_in_browser(state, &sources);
+    }
+
+    /// Enter: sucht und bestätigt, wenn es Treffer gibt. `true`: übernehmen.
+    pub fn search_and_confirm(&mut self, state: &mut AppState) -> bool {
+        self.search(state);
+        self.can_apply()
+    }
+
+    /// Abbrechen: die alte Auswahl zurück, soweit es ihre Elemente noch gibt.
+    pub fn cancel(self, state: &mut AppState) {
+        self.saved.restore(state);
+    }
+
+    fn field_id() -> egui::Id {
+        egui::Id::unique("planora_select_by_name_field")
+    }
+
+    /// Zeigt das Fenster; `Some(true)` bei OK, `Some(false)` bei Abbrechen, sonst `None`.
+    fn show(&mut self, ctx: &egui::Context, state: &mut AppState) -> Option<bool> {
+        let (mut ok, mut cancel, mut esc, mut enter, mut search) =
+            (false, false, false, false, false);
+        let mut open = true;
+        let popup_open = egui::Popup::is_any_open(ctx);
+        let can_search = self.can_search();
+        let can_apply = self.can_apply();
+        let hits = self.hits;
+        let (text, bodies) = (&mut self.text, &mut self.bodies);
+        Dialog::new(tr!("action-select-by-name"), DialogSize::Normal)
+            .dock_key(NAME_DOCK_KEY)
+            .id(egui::Id::unique("planora_select_by_name_dialog"))
+            .open(&mut open)
+            .show_with_footer(
+                ctx,
+                |ui| {
+                    ui.label(tr!("select-name-label"));
+                    // Enter im Feld sucht und bestätigt (wie Fusion), auch bevor „Suchen“ gedrückt
+                    // wurde; ohne Text tut es nichts.
+                    let in_field = crate::dialog::name_field(ui, Self::field_id(), text);
+                    // Auch Enter, solange kein Feld tippt (das Feld hat die Tastatur abgegeben).
+                    let loose = !crate::viewport::typing(ui.ctx())
+                        && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if (in_field || loose) && can_search {
+                        enter = true;
+                    }
+                    ui.checkbox(bodies, tr!("select-name-bodies"));
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(can_search, egui::Button::new(tr!("select-name-search")))
+                            .clicked()
+                        {
+                            search = true;
+                        }
+                    });
+                    ui.add_space(theme::SPACE_1);
+                    ui.horizontal(|ui| {
+                        ui.label(tr!("select-name-count"));
+                        ui.label(theme::value(hits.to_string()));
+                    });
+                    // Esc zählt auch im Namensfeld (es tippt dann, `escape_pressed` ließe es aus).
+                    let esc_in_field = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                    if !popup_open && (crate::dialog::escape_pressed(ui, true) || esc_in_field) {
+                        esc = true;
+                    }
+                },
+                |ui| {
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if crate::dialog::ok_pressed(ui, can_apply)
+                                | ui.add_enabled(can_apply, egui::Button::new(tr!("common-ok")))
+                                    .clicked()
+                            {
+                                ok = true;
+                            }
+                            if ui.button(tr!("common-cancel")).clicked() {
+                                cancel = true;
+                            }
+                        });
+                    });
+                },
+            );
+        if search {
+            self.search(state);
+        }
+        if enter && self.search_and_confirm(state) {
+            ok = true;
+        }
+        if ok && self.can_apply() {
+            Some(true)
+        } else if cancel || esc || !open {
+            Some(false)
+        } else {
+            None
+        }
+    }
+}
+
+// ---- Arbeitsbereich ---------------------------------------------------------------------------
+
+/// Was die Befehlsfenster der Auswahlwerkzeuge gemeinsam haben: Platz im Tab, Schlüssel für den
+/// laufenden Befehl, Anzeigen und Abbrechen.
+trait SelectWindow: Sized {
+    /// Platz in [`crate::dialog`]-Schlüsseln ([`crate::detach::DIALOG_KEYS`]).
+    const KEY: &'static str;
+    /// Der Platz des Fensters im Tab.
+    fn slot(tab: &mut DocTab) -> &mut Option<Self>;
+    /// Schon als laufender Befehl gemeldet?
+    fn registered(&mut self) -> &mut bool;
+    /// Zeigt das Fenster: `Some(true)` OK, `Some(false)` Abbrechen, sonst `None`.
+    fn run(&mut self, ctx: &egui::Context, state: &mut AppState) -> Option<bool>;
+    /// Bricht ab: alte Auswahl zurück.
+    fn abort(self, state: &mut AppState);
+    /// Wird in jedem Bild gerufen, in dem das Fenster nicht offen ist.
+    fn idle(_ctx: &egui::Context) {}
+}
+
+impl SelectWindow for SizeDialog {
+    const KEY: &'static str = DOCK_KEY;
+    fn slot(tab: &mut DocTab) -> &mut Option<Self> {
+        &mut tab.select_size
+    }
+    fn registered(&mut self) -> &mut bool {
+        &mut self.registered
+    }
+    fn run(&mut self, ctx: &egui::Context, state: &mut AppState) -> Option<bool> {
+        self.show(ctx, state)
+    }
+    fn abort(self, state: &mut AppState) {
+        self.cancel(state);
+    }
+}
+
+impl SelectWindow for NameDialog {
+    const KEY: &'static str = NAME_DOCK_KEY;
+    fn slot(tab: &mut DocTab) -> &mut Option<Self> {
+        &mut tab.select_name
+    }
+    fn registered(&mut self) -> &mut bool {
+        &mut self.registered
+    }
+    fn run(&mut self, ctx: &egui::Context, state: &mut AppState) -> Option<bool> {
+        self.show(ctx, state)
+    }
+    fn abort(self, state: &mut AppState) {
+        self.cancel(state);
+    }
+    fn idle(ctx: &egui::Context) {
+        // Das Namensfeld beim nächsten Öffnen wieder markieren und fokussieren.
+        crate::dialog::forget_name_field(ctx, Self::field_id());
+    }
+}
+
+/// Öffnet ein Befehlsfenster der Auswahlwerkzeuge: prüft den Katalog (gesperrt nur ein Hinweis),
+/// lässt ein schon offenes Fenster, wie es ist, schließt sonst andere Befehlsfenster und Wahlmodi
+/// (ein Befehl zur Zeit) und liefert den Tab zum Anlegen des Fensters.
+fn begin<W: SelectWindow>(ws: &mut Workspace, action: Action) -> Option<&mut DocTab> {
+    if let Err(why) = crate::command_catalog::availability(ws, action) {
+        hint(&mut ws.active_tab_mut().state, why);
+        return None;
+    }
+    let tab = ws.active_tab_mut();
+    if W::slot(tab).is_some() {
+        return None;
+    }
+    // Andere Befehlsfenster und Wahlmodi schließen (wie die Prüffenster; der Schwerpunkt wird
+    // danach eigens geschlossen, weil `close_others` ein Fenster offen lässt). Das schließt auch
+    // das andere Auswahlfenster mit Abbrechen.
+    crate::inspect_windows::close_others(tab, crate::inspect_windows::InspectWindow::CenterOfMass);
+    crate::center_of_mass::close(tab);
+    Some(tab)
+}
+
+/// Befehl „Nach Name wählen“: öffnet das Fenster, ohne die Auswahl zu ändern.
+pub fn open_name(ws: &mut Workspace) {
+    if let Some(tab) = begin::<NameDialog>(ws, Action::SelectByName) {
+        tab.select_name = Some(NameDialog::open(&tab.state));
+    }
+}
+
+/// Befehl „Auswahl nach Größe“: öffnet das Fenster und wählt die Treffer der Vorgabe.
+pub fn open(ws: &mut Workspace) {
+    if let Some(tab) = begin::<SizeDialog>(ws, Action::SelectBySize) {
+        let d = SizeDialog::open(&mut tab.state);
+        tab.select_size = Some(d);
+    }
+}
+
+/// Bricht die Fenster des Tabs ab (alte Auswahl zurück); ohne Fenster nichts.
 pub fn cancel(tab: &mut DocTab) {
     if let Some(d) = tab.select_size.take() {
         d.cancel(&mut tab.state);
     }
+    if let Some(d) = tab.select_name.take() {
+        d.cancel(&mut tab.state);
+    }
 }
 
-/// Zeigt das Fenster des aktiven Tabs. Ein anderer Befehl (Fenster, Wahlmodus, Werkzeug der
-/// Skizze, offene Skizze) bricht es ab; Navigationswerkzeuge nicht.
+/// Zeigt die Fenster des aktiven Tabs. Ein anderer Befehl (Fenster, Wahlmodus, Werkzeug der
+/// Skizze, offene Skizze) bricht sie ab; Navigationswerkzeuge nicht.
 pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
     let tab = ws.active_tab_mut();
-    let Some(mut dialog) = tab.select_size.take() else {
+    show_window::<SizeDialog>(ctx, tab);
+    show_window::<NameDialog>(ctx, tab);
+}
+
+fn show_window<W: SelectWindow>(ctx: &egui::Context, tab: &mut DocTab) {
+    let Some(mut dialog) = W::slot(tab).take() else {
+        W::idle(ctx);
         return;
     };
     let state = &tab.state;
-    let mine = state.running_window_key() == Some(DOCK_KEY);
-    let superseded = dialog.registered
+    let mine = state.running_window_key() == Some(W::KEY);
+    let superseded = *dialog.registered()
         && match state.running_command().map(|r| r.kind) {
             Some(RunningKind::Window(_)) => !mine,
             Some(RunningKind::NavTool) | None => false,
             Some(RunningKind::PickMode | RunningKind::SketchTool) => true,
         };
-    dialog.registered |= mine;
+    *dialog.registered() |= mine;
     if superseded || state.sketch_session.is_some() {
-        dialog.cancel(&mut tab.state);
+        dialog.abort(&mut tab.state);
         return;
     }
-    match dialog.show(ctx, &mut tab.state) {
-        None => tab.select_size = Some(dialog),
+    match dialog.run(ctx, &mut tab.state) {
+        None => *W::slot(tab) = Some(dialog),
         Some(true) => {}
-        Some(false) => dialog.cancel(&mut tab.state),
+        Some(false) => dialog.abort(&mut tab.state),
     }
 }
