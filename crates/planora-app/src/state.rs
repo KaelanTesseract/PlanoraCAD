@@ -460,6 +460,12 @@ pub struct AppState {
     pub triad_handles: bool,
     /// Ein Haken des Menüs wurde betätigt: Der Arbeitsbereich speichert und gibt ihn allen Tabs.
     pub triad_view_changed: bool,
+    /// Schalter der „Objektsichtbarkeit“ (Navigationsleiste → Anzeigeeinstellungen, TP 7 E3):
+    /// Programmeinstellung, nicht Teil des Dokuments. Den Stand führt
+    /// [`crate::workspace::Workspace::sync_object_visibility`].
+    pub object_visibility: crate::object_visibility::ObjectVisibility,
+    /// Ein Schalter wurde betätigt: Der Arbeitsbereich speichert und gibt ihn allen Tabs.
+    pub object_visibility_changed: bool,
     /// Offene Profilwahl eines Dialogs „Extrudieren“/„Drehen“: Die 3D-Ansicht zeigt die Profile
     /// der Skizze und schaltet sie per Klick um (siehe [`ProfilePick`]).
     pub profile_pick: Option<ProfilePick>,
@@ -1688,6 +1694,8 @@ impl AppState {
             triad_planes: true,
             triad_handles: true,
             triad_view_changed: false,
+            object_visibility: Default::default(),
+            object_visibility_changed: false,
             profile_pick: None,
             model_pick: None,
             pending_delete: None,
@@ -4550,7 +4558,7 @@ impl AppState {
             .features()
             .iter()
             .filter(|f| matches!(f.kind, FeatureKind::Axis(_)))
-            .filter(|f| !self.is_feature_hidden(f.id))
+            .filter(|f| !self.feature_hidden_in_view(f.id))
             .filter(|f| self.construct_editing != Some(f.id))
             .filter_map(|f| {
                 let (a, b) = self.axis_segment(f.id)?;
@@ -4572,6 +4580,10 @@ impl AppState {
     /// ausgeblendete, unterdrückte, zurückgerollte, fehlerhafte und die gerade bearbeitete
     /// ([`AppState::construct_editing`]) fehlen.
     pub fn point_markers(&self) -> Vec<(FeatureId, DVec3, bool)> {
+        // „Konstruktionspunkte“ der Objektsichtbarkeit aus: keiner.
+        if !self.object_visibility.construction_points {
+            return Vec::new();
+        }
         // Je Bild gerufen: ein Durchlauf, keine Suche je Punkt (`feature`, `index_of`). Ein Punkt
         // sitzt im Ordner „Konstruktion“ (`is_feature_hidden`).
         let v = self.document.visibility();
@@ -4622,6 +4634,10 @@ impl AppState {
     /// im Browser, unter dem Mauszeiger). Es fehlen dieselben wie bei
     /// [`AppState::point_markers`]; mit einem BKS fehlen auch seine Kinder.
     pub fn ucs_markers(&self) -> Vec<(FeatureId, Frame, bool)> {
+        // „Benutzerkoordinatensysteme“ der Objektsichtbarkeit aus: keins, also auch kein Kind.
+        if !self.object_visibility.ucs {
+            return Vec::new();
+        }
         let v = self.document.visibility();
         let marker = self.document.marker();
         self.document
@@ -4655,7 +4671,8 @@ impl AppState {
         Some([frame.x, frame.y, frame.z].map(|d| frame.origin + d * len))
     }
 
-    /// Die eingeblendeten Kinder der sichtbaren Benutzerkoordinatensysteme mit der Lage des BKS.
+    /// Die eingeblendeten Kinder der sichtbaren Benutzerkoordinatensysteme mit der Lage des BKS;
+    /// die Objektsichtbarkeit behandelt sie wie Konstruktionsebenen, -achsen und -punkte.
     fn shown_ucs_parts(&self) -> Vec<(FeatureId, UcsPart, Frame)> {
         // Je Bild gerufen: ohne eingeschaltetes Kind nichts suchen.
         let shown = &self.document.visibility().ucs_parts;
@@ -4665,7 +4682,9 @@ impl AppState {
         self.ucs_markers()
             .into_iter()
             .flat_map(|(id, frame, _)| {
-                let parts = shown.iter().filter(move |(of, _)| *of == id);
+                let parts = shown
+                    .iter()
+                    .filter(move |(of, part)| *of == id && self.ucs_part_allowed(*part));
                 parts.map(move |(_, part)| (id, *part, frame))
             })
             .collect()
@@ -4765,7 +4784,7 @@ impl AppState {
             .features()
             .iter()
             .filter(|f| matches!(f.kind, FeatureKind::Plane(_)))
-            .filter(|f| !self.is_feature_hidden(f.id))
+            .filter(|f| !self.feature_hidden_in_view(f.id))
             .filter(|f| self.construct_editing != Some(f.id))
             .filter_map(|f| self.plane_rect(f.id).map(|r| (f.id, r)))
             .collect()
@@ -4780,7 +4799,7 @@ impl AppState {
         let picking = self.pending_pick.is_some() || crate::pull_pick::picking_direction(self);
         [StandardPlane::XY, StandardPlane::XZ, StandardPlane::YZ]
             .into_iter()
-            .filter(|p| picking || self.is_origin_plane_shown(*p))
+            .filter(|p| picking || self.origin_plane_in_view(*p))
             .filter_map(|p| {
                 let def = PlaneDef::Offset {
                     base: PlaneBase::Standard(p),
@@ -4921,7 +4940,7 @@ impl AppState {
             .planes
             .then(|| {
                 self.nearest_origin_hit_where(cam, cursor, viewport, |p| {
-                    self.is_origin_plane_shown(p)
+                    self.origin_plane_in_view(p)
                 })
             })
             .flatten();
@@ -4930,7 +4949,7 @@ impl AppState {
                 return hit.map(PlaneClick::View);
             }
             return self
-                .nearest_origin_hit_where(cam, cursor, viewport, |p| !self.is_origin_plane_shown(p))
+                .nearest_origin_hit_where(cam, cursor, viewport, |p| !self.origin_plane_in_view(p))
                 .map(|(p, _)| PlaneClick::Standard(p));
         };
         // Abstand des anderen Treffers; Ecken und Kanten liegen vorn.

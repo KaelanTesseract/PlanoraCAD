@@ -207,6 +207,16 @@ pub struct Config {
         deserialize_with = "lenient_bool_true"
     )]
     pub show_triad_handles: bool,
+    /// Ausgeschaltete Einträge der „Objektsichtbarkeit“ (Navigationsleiste → Anzeigeeinstellungen,
+    /// TP 7 E3) als feste Kennungen, etwa `"origin_planes"`. Vorgabe: alles an, dann wird nichts
+    /// geschrieben. Nachsichtig gelesen: ein falscher Typ ergibt „leer“, Einträge ohne Text fallen
+    /// weg; unbekannte Kennungen (aus neueren Programmständen) bleiben stehen.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "lenient_strings"
+    )]
+    pub hidden_objects: Vec<String>,
     /// Abgedockte Fenster (Dialoge und Felder als eigene Betriebssystemfenster): Schlüssel →
     /// letzte Lage und Größe in physischen Pixeln. Kaputte Einträge (kein Objekt, fehlende
     /// Zahlen, Breite oder Höhe nicht endlich oder höchstens 0) fallen einzeln weg, ein
@@ -871,6 +881,7 @@ impl Default for Config {
             sketch_snap: true,
             show_triad_planes: true,
             show_triad_handles: true,
+            hidden_objects: Vec::new(),
             detached: BTreeMap::new(),
             plugins: BTreeMap::new(),
             measure: MeasureConfig::default(),
@@ -1052,6 +1063,24 @@ fn lenient_favorites<'de, D: Deserializer<'de>>(
         })
         .unwrap_or_default();
     Ok(clean_favorites(list))
+}
+
+/// Liest eine Liste von Texten nachsichtig: ein falscher Typ ergibt „leer“, Einträge ohne Text
+/// fallen weg, doppelte und leere auch (die Reihenfolge der ersten bleibt).
+fn lenient_strings<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<String>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    let mut out: Vec<String> = Vec::new();
+    for s in value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+    {
+        if !s.is_empty() && !out.iter().any(|o| o == s) {
+            out.push(s.to_owned());
+        }
+    }
+    Ok(out)
 }
 
 /// Liest `plugins` nachsichtig: ein falscher Typ ergibt „leer“, ein Eintrag, der kein Objekt ist,

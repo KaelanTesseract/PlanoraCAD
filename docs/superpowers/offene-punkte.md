@@ -4782,6 +4782,13 @@ Beim Task 1 war die Fusion-Anbindung nicht erreichbar („unavailable“); **fü
 - **Griff vor Fangpunkt:** Unter Pfeilen und Bögen ist kein Fangpunkt wählbar, nur im Umkreis von 12 Punkten um die Mitte; sonst heranzoomen oder die Ansicht drehen. Wartet ein leeres Achsfeld auf eine Auswahl, sind die Griffe nur zu sehen und die Kanten darunter wählbar. Ist es gefüllt, gehen die Griffe wieder vor: Für eine andere Kante unter einem Pfeil das Feld erst leeren.
 - **Bogen auf der Kante zum Blick:** Unter 5° zwischen Blick und Drehebene entfällt der Bogen (Sperre der Skizzentriade).
 
+### Ebenennamen und Objektsichtbarkeit (Task 9)
+- **Einstellung je Programm:** Die Schalter der „Objektsichtbarkeit“ gelten für alle Dokumente, überstehen einen Neustart (Konfiguration `hidden_objects`), machen kein Dokument „geändert“ und sind kein Rückgängig-Schritt. Ob Fusion sie je Dokument oder je Programm führt, ist nicht gemessen (E3.6).
+- **Fehlende Einträge:** Ursprungsachsen und Ursprungspunkte (PlanoraCAD zeigt keine Ursprungsachsen und keinen Ursprungspunkt in der Ansicht; die Achsen stehen nur in Wahlmodi im Ordner „Ursprung“), Gelenkursprünge, Gelenkursprungsachsen und Gelenke (gibt es noch nicht) fehlen im Menü. Sie kommen an Fusions Stelle dazu, sobald es die Objekte gibt.
+- **Kinder eines BKS:** Kinderebenen folgen „Konstruktionsebenen“ und ihre Namen „XY“, „XZ“, „YZ“ den „Namen der Konstruktionsebenen“, Kinderachsen „Konstruktionsachsen“, der Ursprung „Konstruktionspunkte“; „Benutzerkoordinatensysteme“ aus nimmt das Dreibein samt Kindern weg (wie das Auge des BKS). In Fusion nicht verglichen.
+- **Wahlmodus:** „Skizze erstellen“ zeigt wie bei ausgeschaltetem Auge alle drei Grundebenen auch bei „Ursprungsebenen“ aus (dahinter einsortiert), aber ohne Namen. Eine Profilwahl zeigt ihre Skizze auch bei „Skizzen“ aus.
+- **Lage und Größe der Namen nicht gemessen** (E3.6): Text in der Größe der Maßtexte (12 Punkte) im Stil der Maße fertiger Skizzen (Textfarbe auf halbdurchsichtiger Fläche), rechts unter der Ecke des Rechtecks, die im Bild oben links liegt (kleinste Summe x + y der Bildkoordinaten). Ob Fusion Namen auch an den Kinderebenen eines BKS zeigt, ist nicht gemessen.
+
 ## TP 8 – 3D-Auswahl
 
 ### Fenster in Dialogfeldern (Task 6): im Handtest gegen Fusion vergleichen

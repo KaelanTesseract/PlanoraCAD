@@ -74,7 +74,7 @@ fn overrides(entries: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
 #[test]
 fn defaults_match_the_spec_table_for_existing_actions() {
     let km = Keymap::defaults();
-    let want: [(Action, Vec<Binding>); 48] = [
+    let want: [(Action, Vec<Binding>); 57] = [
         (Action::New, vec![ctrl(Key::N)]),
         (Action::Projects, vec![ctrl(Key::O)]),
         (Action::Save, vec![ctrl(Key::S)]),
@@ -147,6 +147,16 @@ fn defaults_match_the_spec_table_for_existing_actions() {
         // belegbar.
         (Action::ViewSync, vec![]),
         (Action::ViewReset, vec![]),
+        // TP 7 E3: Schalter der „Objektsichtbarkeit“ ohne Taste wie Fusion, belegbar.
+        (Action::ObjectVisibilityAll, vec![]),
+        (Action::ObjectVisibilityOriginPlanes, vec![]),
+        (Action::ObjectVisibilityOriginPlaneNames, vec![]),
+        (Action::ObjectVisibilityConstructionPlanes, vec![]),
+        (Action::ObjectVisibilityConstructionPlaneNames, vec![]),
+        (Action::ObjectVisibilityConstructionAxes, vec![]),
+        (Action::ObjectVisibilityConstructionPoints, vec![]),
+        (Action::ObjectVisibilitySketches, vec![]),
+        (Action::ObjectVisibilityUcs, vec![]),
     ];
     // Die Aktionen für überall; die Modellaktionen prüft `keymap_model.rs`.
     let all = Action::ALL.iter().filter(|a| a.area() == Area::All).count();

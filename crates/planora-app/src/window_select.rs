@@ -1003,7 +1003,7 @@ fn pass_vertices(ctx: &Ctx, body: usize, mesh: &Mesh, out: &mut Vec<Pick>) {
 fn pass_sketches(ctx: &Ctx, filter: &SelectFilter, out: &mut Vec<Pick>) {
     let state = ctx.state;
     for (id, sk) in crate::sketch_view::finished_sketches(state) {
-        if state.is_feature_hidden(id) {
+        if state.feature_hidden_in_view(id) {
             continue;
         }
         let cached = crate::sketch_view::finished_data(state, id, sk);

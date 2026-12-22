@@ -793,7 +793,7 @@ fn profile_among(
         .sketch_features()
         .into_iter()
         .map(|(id, _)| id)
-        .filter(|&id| open != Some(id) && !state.is_feature_hidden(id))
+        .filter(|&id| open != Some(id) && !state.feature_hidden_in_view(id))
         .filter_map(|id| {
             let sk = state.document.sketch_of(id)?;
             Some((SketchSource::Finished(id), sk))

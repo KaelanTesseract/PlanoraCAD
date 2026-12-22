@@ -295,6 +295,8 @@ Felder laut Hilfe: Fangpunkt; X-, Y-, Z-Winkel; Versatz X, Y, Z; optional Z-Achs
 
 „Objektsichtbarkeit“ (Reihenfolge, alle an): Alle Arbeitselemente | Ursprungsebenen, Namen der Ursprungsebenen, Ursprungsachsen, Ursprungspunkte, Konstruktionsebenen, Namen der Konstruktionsebenen, Konstruktionsachsen, Konstruktionspunkte, Skizzen, Benutzerkoordinatensysteme, Gelenkursprünge, Gelenkursprungsachsen, Gelenke. Ort laut Hilfe: Navigationsleiste → Anzeigeeinstellungen. Umbenennen einer Ebene ändert auch die Beschriftung.
 
+Umsetzung (Task 9): Das Menü steht in der Navigationsleiste unter „Anzeigeeinstellungen“ als drittes Untermenü nach „Darstellungsstil“ und „Kamera“. Es fehlen die Einträge ohne Objekte in PlanoraCAD (Ursprungsachsen, Ursprungspunkte, Gelenkursprünge, Gelenkursprungsachsen, Gelenke). Die Schalter gelten als Programmeinstellung; Lage der Namen und Zuordnung der BKS-Kinder sind eigene Festlegungen (nicht gemessen, E3.6). Begründung und Regeln in `offene-punkte.md`, TP 7 E3, Task 9.
+
 ### E3.2 Grundlage der Ausrichtung
 
 `h(z, X, Z)` = X-Richtung zu gegebener Z-Richtung `z` und Bezugssystem mit den Achsen `X`, `Z`:

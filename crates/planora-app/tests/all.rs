@@ -330,6 +330,8 @@ mod no_root_word;
 mod nonmanifold_app;
 #[path = "nurbs_app.rs"]
 mod nurbs_app;
+#[path = "object_visibility.rs"]
+mod object_visibility;
 #[path = "open_sketch_strokes.rs"]
 mod open_sketch_strokes;
 #[path = "pane_camera_param.rs"]

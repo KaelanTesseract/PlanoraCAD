@@ -205,7 +205,17 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         | Action::StyleWireframeVisible
         | Action::ViewMultiToggle
         | Action::ViewSync
-        | Action::ViewReset => {
+        | Action::ViewReset
+        // Objektsichtbarkeit (TP 7 E3): Programmeinstellung, gilt für alle Fenster.
+        | Action::ObjectVisibilityAll
+        | Action::ObjectVisibilityOriginPlanes
+        | Action::ObjectVisibilityOriginPlaneNames
+        | Action::ObjectVisibilityConstructionPlanes
+        | Action::ObjectVisibilityConstructionPlaneNames
+        | Action::ObjectVisibilityConstructionAxes
+        | Action::ObjectVisibilityConstructionPoints
+        | Action::ObjectVisibilitySketches
+        | Action::ObjectVisibilityUcs => {
             if let Some(cmd) = a.view_command() {
                 cmd.run(&mut ws.active_tab_mut().state);
             }
@@ -920,6 +930,7 @@ pub fn observe(ws: &mut Workspace) {
     }
     ws.sync_sketch_grid();
     ws.sync_triad_view();
+    ws.sync_object_visibility();
     ws.sync_selection_tools();
     observe_sketch(ws);
     let Some(p) = ws.last_command.pending.clone() else {

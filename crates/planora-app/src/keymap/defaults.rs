@@ -116,6 +116,23 @@ action_table! {
     ViewSync, "ansicht.synchronisieren", "action-view-sync", All, [];
     /// „Ansichten zurücksetzen“ (Spec §5.8); ohne Vorgabe, belegbar.
     ViewReset, "ansicht.zuruecksetzen", "action-view-reset", All, [];
+    /// Schalter der „Objektsichtbarkeit“ (Navigationsleiste → Anzeigeeinstellungen, TP 7 E3);
+    /// ohne Vorgabe wie Fusion, belegbar. „Alle Arbeitselemente“ schaltet alle.
+    ObjectVisibilityAll, "ansicht.objekte_alle", "object-visibility-all", All, [];
+    ObjectVisibilityOriginPlanes, "ansicht.objekte_ursprungsebenen",
+        "object-visibility-origin-planes", All, [];
+    ObjectVisibilityOriginPlaneNames, "ansicht.objekte_namen_ursprungsebenen",
+        "object-visibility-origin-plane-names", All, [];
+    ObjectVisibilityConstructionPlanes, "ansicht.objekte_konstruktionsebenen",
+        "object-visibility-construction-planes", All, [];
+    ObjectVisibilityConstructionPlaneNames, "ansicht.objekte_namen_konstruktionsebenen",
+        "object-visibility-construction-plane-names", All, [];
+    ObjectVisibilityConstructionAxes, "ansicht.objekte_konstruktionsachsen",
+        "object-visibility-construction-axes", All, [];
+    ObjectVisibilityConstructionPoints, "ansicht.objekte_konstruktionspunkte",
+        "object-visibility-construction-points", All, [];
+    ObjectVisibilitySketches, "ansicht.objekte_skizzen", "object-visibility-sketches", All, [];
+    ObjectVisibilityUcs, "ansicht.objekte_bks", "object-visibility-ucs", All, [];
     /// Wie „Erzeugen → Skizze extrudieren …“; über die Taste nur mit einer gewählten Skizze,
     /// die ein geschlossenes Profil hat.
     ExtrudeSketch, "modell.extrudieren", "action-extrude-sketch", Model, [key(Key::E)];
@@ -622,8 +639,8 @@ impl Action {
         self.view_command().is_some_and(|c| !c.is_tool())
     }
 
-    /// Der Ansichtsbefehl dieser Aktion (Einpassen, Start, Kameraart, Stil); `None` für alle
-    /// anderen.
+    /// Der Ansichtsbefehl dieser Aktion (Einpassen, Start, Kameraart, Stil, Objektsichtbarkeit);
+    /// `None` für alle anderen.
     pub fn view_command(self) -> Option<ViewCommand> {
         use crate::nav_tool::{NavTool, OrbitKind};
         use planora_feature::CameraMode;
@@ -651,7 +668,13 @@ impl Action {
             Action::ViewMultiToggle => ViewCommand::MultiToggle,
             Action::ViewSync => ViewCommand::Sync,
             Action::ViewReset => ViewCommand::Reset,
-            _ => return None,
+            Action::ObjectVisibilityAll => ViewCommand::ObjectVisibility(None),
+            a => {
+                let kind = crate::object_visibility::ObjectKind::ALL
+                    .into_iter()
+                    .find(|k| k.action() == a)?;
+                ViewCommand::ObjectVisibility(Some(kind))
+            }
         })
     }
 
@@ -697,6 +720,10 @@ pub enum ViewCommand {
     Sync,
     /// Ansichten zurücksetzen ([`crate::state::AppState::reset_views`]).
     Reset,
+    /// Einen Schalter der „Objektsichtbarkeit“ umschalten
+    /// ([`crate::state::AppState::toggle_object_kind`]); `None`: „Alle Arbeitselemente“
+    /// ([`crate::state::AppState::toggle_all_work_features`]). Gilt für alle Fenster.
+    ObjectVisibility(Option<crate::object_visibility::ObjectKind>),
 }
 
 impl ViewCommand {
@@ -715,6 +742,8 @@ impl ViewCommand {
             ViewCommand::MultiToggle => state.toggle_view_panes(),
             ViewCommand::Sync => state.toggle_sync_views(),
             ViewCommand::Reset => state.reset_views(),
+            ViewCommand::ObjectVisibility(Some(kind)) => state.toggle_object_kind(kind),
+            ViewCommand::ObjectVisibility(None) => state.toggle_all_work_features(),
         }
     }
 

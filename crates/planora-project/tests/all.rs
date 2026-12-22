@@ -26,6 +26,8 @@ mod config_detached;
 mod config_drawing_author;
 #[path = "config_favorites.rs"]
 mod config_favorites;
+#[path = "config_hidden_objects.rs"]
+mod config_hidden_objects;
 #[path = "config_keys.rs"]
 mod config_keys;
 #[path = "config_language.rs"]

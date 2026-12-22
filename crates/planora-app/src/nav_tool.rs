@@ -240,7 +240,7 @@ impl AppState {
             .nearest_plane_hit(cam, cursor, viewport)
             .map(|(_, t)| t);
         let origin_plane = self
-            .nearest_origin_hit_where(cam, cursor, viewport, |p| self.is_origin_plane_shown(p))
+            .nearest_origin_hit_where(cam, cursor, viewport, |p| self.origin_plane_in_view(p))
             .map(|(_, t)| t);
         let t = [face, plane, origin_plane]
             .into_iter()
@@ -424,7 +424,7 @@ impl AppState {
             }
             Some(_) => None,
             None => self
-                .nearest_origin_hit_where(&cam, cursor, viewport, |p| self.is_origin_plane_shown(p))
+                .nearest_origin_hit_where(&cam, cursor, viewport, |p| self.origin_plane_in_view(p))
                 .map(|(p, _)| LookTarget::OriginPlane(p)),
         }
     }

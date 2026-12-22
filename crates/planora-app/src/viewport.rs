@@ -872,7 +872,7 @@ pub fn model_profile_under(
     let (origin, dir) = (origin.as_dvec3(), dir.as_dvec3());
     let mut best: Option<(f64, crate::state::ProfileHover)> = None;
     for (id, _) in state.sketch_features() {
-        if open == Some(id) || state.is_feature_hidden(id) {
+        if open == Some(id) || state.feature_hidden_in_view(id) {
             continue;
         }
         let Some(sk) = state.document.sketch_of(id) else {
@@ -1903,6 +1903,12 @@ fn paint_pane(
     overlay.extend(sketch_view::insert_preview_shapes(state, &pv));
     // Vorschau der Isokurven (Skizzen 11b).
     overlay.extend(sketch_view::iso_preview_shapes(state, &pv));
+    // Namen der Ebenen (Objektsichtbarkeit, TP 7 E3): nur gemalt, sie fangen keine Klicks ab.
+    overlay.extend(crate::object_visibility::label_shapes(
+        painter.ctx(),
+        state,
+        &pv,
+    ));
     // Ecken und Achsen, die ein offener Dialog gewählt hat (Task H3).
     overlay.extend(sketch_view::dialog_mark_shapes(state, &pv));
     // Schilder, Endpunkte und Fangsymbole des Messens: immer obenauf, nie verdeckt (10a).

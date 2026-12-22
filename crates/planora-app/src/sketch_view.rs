@@ -65,7 +65,7 @@ const GRID_MIN_ALPHA: f32 = 0.01;
 /// Strichstärke der Rasterlinien in Pixeln.
 const GRID_WIDTH: f32 = 1.0;
 /// Schriftgröße der Abhängigkeitssymbole und Maße.
-const LABEL_SIZE: f32 = 12.0;
+pub(crate) const LABEL_SIZE: f32 = 12.0;
 
 fn to_vec3(v: DVec3) -> Vec3 {
     Vec3::new(v.x as f32, v.y as f32, v.z as f32)
@@ -1833,7 +1833,7 @@ const FINISHED_CONSTRUCTION_WIDTH: f32 = 1.0;
 /// der übrigen Skizzen-Features (aufgelöste Ebene, nachgeführte Kantenkopien). Im Baum
 /// ausgeblendete fehlen, es sei denn, ein Dialog wählt gerade ihre Profile (dann braucht man
 /// sie). Die geöffnete zeichnet das Overlay aus dem Entwurf.
-pub(crate) fn finished_sketches(state: &AppState) -> Vec<(FeatureId, &Sketch)> {
+pub fn finished_sketches(state: &AppState) -> Vec<(FeatureId, &Sketch)> {
     let open = state.open_sketch_id();
     state
         .sketch_features()
@@ -1841,7 +1841,7 @@ pub(crate) fn finished_sketches(state: &AppState) -> Vec<(FeatureId, &Sketch)> {
         .filter(|(id, _)| open != Some(*id))
         .filter(|(id, _)| {
             let picking = state.profile_pick.as_ref().is_some_and(|p| p.sketch == *id);
-            picking || !state.is_feature_hidden(*id)
+            picking || !state.feature_hidden_in_view(*id)
         })
         .filter_map(|(id, _)| Some((id, state.document.sketch_of(id)?)))
         .collect()
@@ -4045,7 +4045,7 @@ pub fn finished_sketch_hit(
     // Die Kameramatrix einmal je Zeigerstellung statt je Punkt (Task 12b).
     let to_screen = map.screen3_fn();
     for (id, sk) in finished_sketches(state) {
-        if state.is_feature_hidden(id) {
+        if state.feature_hidden_in_view(id) {
             continue;
         }
         // Mengen und Linienzüge aus dem Zwischenspeicher (Task 12b): je Zeigerstellung bleibt
@@ -4126,7 +4126,7 @@ pub fn sketch_curve_under(state: &AppState, map: &Mapper, p: Pos2) -> Option<(Fe
     let mut best: Option<(f32, FeatureId, CurveId)> = None;
     for f in state.document.features() {
         if !planora_feature::sketch_source_allowed(&state.document, open, f.id)
-            || state.is_feature_hidden(f.id)
+            || state.feature_hidden_in_view(f.id)
         {
             continue;
         }

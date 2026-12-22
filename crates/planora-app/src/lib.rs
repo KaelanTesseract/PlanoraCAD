@@ -91,6 +91,7 @@ pub mod msg;
 pub mod named_views;
 pub mod nav_bar;
 pub mod nav_tool;
+pub mod object_visibility;
 pub mod operation_ui;
 pub mod parameter_dialog;
 pub mod parts_section;

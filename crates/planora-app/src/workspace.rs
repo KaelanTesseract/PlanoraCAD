@@ -2768,6 +2768,38 @@ impl Workspace {
         .is_ok()
     }
 
+    /// Stellt die Schalter der „Objektsichtbarkeit“ ein und speichert sie gleich in
+    /// [`Workspace::config_path`] (Feld `hidden_objects`, nur ausgeschaltete; unbekannte
+    /// Kennungen der Datei bleiben); `true`, wenn geschrieben wurde. Sonst gilt die Wahl für die
+    /// Sitzung. Die Tabs bekommen den Stand über [`Workspace::sync_object_visibility`].
+    pub fn set_object_visibility(&mut self, v: crate::object_visibility::ObjectVisibility) -> bool {
+        self.config.hidden_objects = v.hidden_ids(&self.config.hidden_objects);
+        Config::update_at(&self.config_path, |c| {
+            c.hidden_objects = v.hidden_ids(&c.hidden_objects);
+        })
+        .is_ok()
+    }
+
+    /// Je Bild wie [`Workspace::sync_triad_view`] für die „Objektsichtbarkeit“: Hat ein Tab einen
+    /// Schalter betätigt ([`AppState::object_visibility_changed`]), wird der Stand gespeichert
+    /// und in alle Tabs kopiert; sonst bekommt der aktive Tab den Stand der Konfiguration.
+    pub fn sync_object_visibility(&mut self) {
+        use crate::object_visibility::ObjectVisibility;
+        let changed = self.tabs.iter_mut().find_map(|t| {
+            std::mem::take(&mut t.state.object_visibility_changed)
+                .then_some(t.state.object_visibility)
+        });
+        if let Some(v) = changed {
+            self.set_object_visibility(v);
+            for tab in &mut self.tabs {
+                tab.state.object_visibility = v;
+            }
+        } else {
+            let v = ObjectVisibility::from_hidden(&self.config.hidden_objects);
+            self.active_tab_mut().state.object_visibility = v;
+        }
+    }
+
     /// Die Schalter von Skizzenraster und Fang, wenn sie zum Schreiben vorgemerkt sind.
     fn pending_sketch_grid(&self) -> Option<(bool, bool)> {
         self.sketch_grid_pending
