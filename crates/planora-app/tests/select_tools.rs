@@ -826,3 +826,42 @@ fn size_bounds_are_shown_like_other_lengths() {
         "keine sechs Stellen: {texts:?}"
     );
 }
+
+/// Texte des Eigenschaftenfelds (drei Bilder).
+fn properties_texts(s: &mut AppState) -> String {
+    let c = egui::Context::default();
+    c.set_fonts(fonts::definitions());
+    let mut text = String::new();
+    for _ in 0..3 {
+        let out = c.run_ui(egui::RawInput::default(), |ui| {
+            planora_app::properties::show(ui, s)
+        });
+        text = planora_app::testing::collect_texts(&out);
+        out.drop_without_applying_deltas();
+    }
+    text
+}
+
+/// Kleinigkeit aus dem Handtest: Nach „Auswahl invertieren“ (fünf Flächen) nennt das
+/// Eigenschaftenfeld die Anzahl, nicht nur die Art der zuletzt gewählten Fläche; ebenso Kanten.
+#[test]
+fn properties_count_several_faces_and_edges() {
+    planora_i18n::set_global(planora_i18n::german());
+    let mut s = AppState::new();
+    s.create_box(DVec3::splat(20.0)).unwrap();
+    s.selected_body = Some(0);
+    let f0 = face(&s, 0, 0);
+    s.set_selection(Some(f0));
+    let one = properties_texts(&mut s);
+    assert!(one.contains("Ausgewählte Fläche: "), "{one}");
+    let faces: Vec<Pick> = (0..5).map(|i| face(&s, 0, i)).collect();
+    s.selection
+        .apply(&faces, planora_app::selection::SelectMode::Replace);
+    let five = properties_texts(&mut s);
+    assert!(five.contains("Ausgewählte Flächen: 5"), "{five}");
+    let edges: Vec<Pick> = (0..2).map(|i| edge(&s, 0, i)).collect();
+    s.selection
+        .apply(&edges, planora_app::selection::SelectMode::Replace);
+    let two = properties_texts(&mut s);
+    assert!(two.contains("Ausgewählte Kanten: 2"), "{two}");
+}

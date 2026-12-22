@@ -112,6 +112,11 @@ pub struct MarkingMenu {
     list_size: Option<Vec2>,
     /// Seit wann der Zeiger auf „Skizze ▾“ steht (offenes Hauptrad).
     sketch_hover: Option<f64>,
+    /// Zeiger im ersten Bild des offenen Menüs, und ob er sich seither bewegt hat: Erst dann zählt
+    /// das Verweilen auf „Skizze ▾“ (am unteren Rand schiebt sich das Rad sonst unter den
+    /// ruhenden Zeiger und das Skizzenrad ginge von selbst auf).
+    open_pointer: Option<Pos2>,
+    pointer_moved: bool,
 }
 
 impl MarkingMenu {
@@ -133,6 +138,8 @@ impl MarkingMenu {
             target: None,
             list_size: None,
             sketch_hover: None,
+            open_pointer: None,
+            pointer_moved: false,
         }
     }
 
@@ -365,6 +372,22 @@ fn wheel_half(w: f32) -> Vec2 {
 /// Lage des Platzes in Richtung `d` (Breite `w`) um `center`.
 fn slot_rect(center: Pos2, d: Dir, w: f32) -> Rect {
     Rect::from_center_size(center + offset(d, w), vec2(w, SLOT_H))
+}
+
+/// Platzbreite `w`, gekappt so, dass das ganze Rad in die Ansicht `view` passt (in kleinen
+/// Ansichten werden lange Namen dann abgeschnitten); nie unter [`SLOT_W`].
+pub fn fit_slot_width(w: f32, view: Rect) -> f32 {
+    w.min((view.width() / 2.0 - RX_EXTRA).floor()).max(SLOT_W)
+}
+
+/// Richtung des Platzes unter `p` im offenen Rad um `center` (Plätze der Breite `w`): zuerst der
+/// Platz, dessen Rechteck `p` enthält (die breiten schrägen Plätze reichen weit in die Sektoren
+/// von O und W), sonst nach dem Winkel wie im Zug; `None` in der Mitte.
+pub fn hit_dir(center: Pos2, w: f32, p: Pos2) -> Option<Dir> {
+    Dir::ALL
+        .into_iter()
+        .find(|d| slot_rect(center, *d, w).contains(p))
+        .or_else(|| dir_of(p - center))
 }
 
 /// Alle Plätze des Rads `wheel` um `center` mit ihrer Lage.
@@ -607,7 +630,7 @@ pub fn show(ui: &egui::Ui, state: &mut AppState) {
             if !drag || !gesture.wheel_visible(t) {
                 return;
             }
-            let w = slot_width(ui, &m, gesture.wheel(), running);
+            let w = fit_slot_width(slot_width(ui, &m, gesture.wheel(), running), m.rect);
             let (center, wheel_rect, _) = layout_with(gesture.origin(), w, None, m.rect);
             let hot = pointer.and_then(|p| dir_of(p - gesture.origin()));
             egui::Area::new(Id::unique("planora-marking-wheel"))
@@ -643,7 +666,7 @@ pub fn show(ui: &egui::Ui, state: &mut AppState) {
                 let rows = items.len() as f32;
                 vec2(LIST_W_GUESS, rows * ROW_H_GUESS + 12.0)
             });
-            let w = slot_width(ui, &m, wheel, running);
+            let w = fit_slot_width(slot_width(ui, &m, wheel, running), m.rect);
             let (center, wheel_rect, list_rect) = layout_with(center, w, Some(guess), m.rect);
             let list_rect = list_rect.unwrap_or(wheel_rect);
             // Fläche hinter dem Menü: Ein Klick daneben schließt nur.
@@ -658,9 +681,18 @@ pub fn show(ui: &egui::Ui, state: &mut AppState) {
                 .inner;
             let mut close = backdrop.clicked() || backdrop.secondary_clicked();
             // Rad.
+            // Treffer zuerst über die Rechtecke der Plätze (Klick, Hervorhebung und Verweilen
+            // gleich), sonst über die Richtung.
             let hot = pointer
                 .filter(|p| wheel_rect.contains(*p))
-                .and_then(|p| dir_of(p - center));
+                .and_then(|p| hit_dir(center, w, p));
+            if let Some(p) = pointer {
+                match m.open_pointer {
+                    None => m.open_pointer = Some(p),
+                    Some(q) if q != p => m.pointer_moved = true,
+                    Some(_) => {}
+                }
+            }
             let wheel_resp = egui::Area::new(Id::unique("planora-marking-wheel"))
                 .order(Order::Tooltip)
                 .fixed_pos(wheel_rect.min)
@@ -681,6 +713,7 @@ pub fn show(ui: &egui::Ui, state: &mut AppState) {
             // Zeiger auf „Skizze ▾“ (auf dem Platz selbst) öffnet nach kurzem Verweilen das
             // Skizzenrad, wie in Fusion; der Klick darauf bleibt.
             let on_sketch = wheel == Wheel::Main
+                && m.pointer_moved
                 && m.grey_reason(Slot::SketchMenu).is_none()
                 && pointer.is_some_and(|p| slot_rect(center, Dir::S, w).contains(p));
             if on_sketch {
@@ -698,7 +731,7 @@ pub fn show(ui: &egui::Ui, state: &mut AppState) {
             }
             if wheel_resp.clicked() {
                 let at = wheel_resp.interact_pointer_pos().unwrap_or(center);
-                match dir_of(at - center) {
+                match hit_dir(center, w, at) {
                     // Die Mitte: im Skizzenrad zurück, im Hauptrad zu ohne Änderung (§5.1).
                     None if wheel == Wheel::Sketch => next_wheel = Wheel::Main,
                     None => close = true,

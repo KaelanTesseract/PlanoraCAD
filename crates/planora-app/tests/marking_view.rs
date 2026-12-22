@@ -982,3 +982,145 @@ fn list_shows_short_ok_and_cancel() {
         "keine langen Namen"
     );
 }
+
+// ---- Korrektur nach dem Review ---------------------------------------------------------------
+
+/// Mitte des Rads und Platzbreite des offenen Menüs.
+fn wheel_geometry(m: &view::MarkingMenu) -> (Pos2, f32) {
+    let w = m.slot_rects[0].1.width();
+    (m.wheel_rect.unwrap().center(), w)
+}
+
+/// Punkte eines Platzes: Mitte und beide Enden (je 4 px innen).
+fn slot_points(rect: Rect) -> [Pos2; 3] {
+    let y = rect.center().y;
+    [
+        rect.center(),
+        pos2(rect.min.x + 4.0, y),
+        pos2(rect.max.x - 4.0, y),
+    ]
+}
+
+/// Review 1: Im offenen Rad trifft ein Punkt auf einem Platz diesen Platz, auch an den Enden der
+/// breiten schrägen Plätze (die weit in die Sektoren von O und W reichen); Haupt- und Skizzenrad.
+#[test]
+fn every_point_of_a_slot_hits_that_slot() {
+    use planora_app::marking_menu::Dir;
+    let mut r = opened();
+    for round in 0..2 {
+        let m = menu(&mut r);
+        let (c, w) = wheel_geometry(&m);
+        for (i, d) in Dir::ALL.into_iter().enumerate() {
+            let rect = m.slot_rects[i].1;
+            for p in slot_points(rect) {
+                assert_eq!(
+                    view::hit_dir(c, w, p),
+                    Some(d),
+                    "Rad {round}, {d:?} bei {p:?}"
+                );
+            }
+        }
+        // Mitte: kein Platz.
+        assert_eq!(view::hit_dir(c, w, c), None);
+        if round == 0 {
+            let at = slot_at(&mut r, Slot::SketchMenu).center();
+            r.click(PointerButton::Primary, at);
+            r.idle(2);
+            assert_eq!(menu(&mut r).wheel(), Wheel::Sketch);
+        }
+    }
+}
+
+/// Review 1, echter Klick: das linke Ende von „Rechteck“ (oben rechts im Skizzenrad) wählt das
+/// Rechteck, nicht den Platz rechts daneben (Spline); das rechte Ende von „Skizze ▾“ öffnet das
+/// Skizzenrad und hebt dabei nicht „Bohrung“ hervor.
+#[test]
+fn click_on_the_end_of_a_diagonal_slot_runs_that_slot() {
+    let mut r = sketch_with_line_tool();
+    let c = center(&mut r);
+    r.right_click(c);
+    assert!(r.open());
+    let sk = slot_at(&mut r, Slot::SketchMenu);
+    r.click(PointerButton::Primary, pos2(sk.max.x - 4.0, sk.center().y));
+    r.idle(2);
+    assert_eq!(menu(&mut r).wheel(), Wheel::Sketch);
+    let rect = slot_at(&mut r, Slot::Rectangle);
+    let far = pos2(rect.max.x - 4.0, rect.center().y);
+    r.click(PointerButton::Primary, far);
+    r.idle(2);
+    assert_eq!(tool(&mut r), Tool::Rectangle);
+}
+
+/// Review 2: Öffnet das Rad am unteren Rand, schiebt es sich hoch, und „Skizze ▾“ liegt unter dem
+/// ruhenden Zeiger. Ohne Bewegung öffnet das Skizzenrad nicht von selbst.
+#[test]
+fn resting_pointer_on_sketch_slot_after_opening_does_not_open_it() {
+    // Ein laufender Befehl (Linienwerkzeug): Die Liste hat nur OK und Abbrechen. In einer
+    // niedrigen Ansicht steht sie neben dem Rad, und das Rad schiebt sich ganz an den unteren
+    // Rand: Ein Rechtsklick 5 px darüber liegt dann auf „Skizze“.
+    let mut r = sketch_with_line_tool();
+    assert!(r.st().running_command().is_some(), "Befehl läuft");
+    let view_r = r.view_rect();
+    let low = Rect::from_min_size(view_r.min + vec2(50.0, 100.0), vec2(1000.0, 200.0));
+    let at = pos2(low.center().x, low.max.y - 5.0);
+    r.frame(vec![Event::PointerMoved(at)]);
+    view::open(r.st(), at, low);
+    r.idle(2);
+    assert!(r.open());
+    let sk = slot_at(&mut r, Slot::SketchMenu);
+    assert!(
+        sk.contains(at),
+        "der Zeiger steht auf „Skizze“: {sk:?} {at:?}"
+    );
+    r.idle(40);
+    assert_eq!(
+        menu(&mut r).wheel(),
+        Wheel::Main,
+        "kein Wechsel ohne Bewegung"
+    );
+    // Erst nach einer Bewegung zählt das Verweilen.
+    r.frame(vec![Event::PointerMoved(at + vec2(2.0, 0.0))]);
+    r.idle(30);
+    assert_eq!(menu(&mut r).wheel(), Wheel::Sketch);
+}
+
+/// Review 4: Hauptrad mit langem „Wiederholen <Befehl>“ bleibt an allen Rändern ganz in der
+/// Ansicht; in einer kleinen Ansicht wird die Platzbreite gekappt, das Rad bleibt eingeschoben.
+#[test]
+fn long_repeat_name_wheel_stays_in_view() {
+    let mut r = model();
+    r.ws.last_command.remember(Action::PointCenter);
+    let view_r = r.view_rect();
+    for at in [
+        view_r.max - vec2(4.0, 4.0),
+        view_r.min + vec2(4.0, 4.0),
+        pos2(view_r.max.x - 4.0, view_r.min.y + 4.0),
+        pos2(view_r.min.x + 4.0, view_r.max.y - 4.0),
+    ] {
+        r.right_click(at);
+        r.idle(2);
+        let m = menu(&mut r);
+        assert!(
+            view::slot_text(&m, Slot::Repeat).ends_with("des Torus"),
+            "{}",
+            view::slot_text(&m, Slot::Repeat)
+        );
+        let (_, w) = wheel_geometry(&m);
+        assert!(w > 190.0, "Plätze breiter: {w}");
+        let wheel = m.wheel_rect.unwrap();
+        assert!(
+            view_r.contains_rect(wheel),
+            "{at:?}: {wheel:?} in {view_r:?}"
+        );
+        for (s, rect) in &m.slot_rects {
+            assert!(view_r.contains_rect(*rect), "{s:?} {rect:?}");
+        }
+        r.key(Key::Escape);
+    }
+    // Kleine Ansicht (600 px breit): Breite gekappt, Rad ganz darin.
+    let small = Rect::from_min_size(pos2(100.0, 100.0), vec2(600.0, 300.0));
+    let w = view::fit_slot_width(340.0, small);
+    assert!((190.0..340.0).contains(&w), "{w}");
+    let (_, wheel, _) = view::layout_with(small.max, w, None, small);
+    assert!(small.contains_rect(wheel), "{wheel:?} in {small:?}");
+}
