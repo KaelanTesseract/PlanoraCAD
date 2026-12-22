@@ -48,7 +48,7 @@ TP 7 ist zu groß für einen Durchgang. Es wird in drei Etappen geteilt, jede mi
 |---|---|---|
 | **E1** | Gemeinsamer Dialog; alle Ebenen (3 neue Methoden, Versatz, Ausdehnung, Größe); Achsen in den neuen Dialog umziehen | nächste freie Nummer (siehe 4.1) |
 | **E2** | Konstruktionspunkte (6 Methoden), als Bezug überall | nächste freie Nummer |
-| **E3** | UCS; Ebenennamen in der Ansicht | nächste freie Nummer |
+| **E3** | UCS; Ebenennamen und Objektsichtbarkeit in der Ansicht | 41 (nach TP 8 E2 mit 40) |
 
 ### 4.1 Dateiformat
 
@@ -131,7 +131,7 @@ Die sechs Methoden aus TP 5c bleiben in Rechnung und Modell unverändert. Sie zi
 
 - **Neues Feature „Punkt“** (`FeatureKind::Point`, Modul `points.rs` in `planora-feature`). Im Baum steht es im Ordner „Konstruktion“, die Namen sind „Punkt1“, „Punkt2“ … wie in Fusion. In der Ansicht zeigt es ein Punktsymbol über `ViewportCallback::strokes`, mit der Farbe aus dem Thema.
 - **Methoden:**
-  - *An Scheitelpunkt:* Ecke, Skizzenpunkt oder anderer Fangpunkt. E2 nimmt nur Ecke, Skizzenpunkt und Konstruktionspunkt, wie die Fusion-API (`setByPoint`). Die weiteren Fangpunkte (Flächenmitten, Kantenpunkte, Kantenmitten) kommen mit dem UCS in E3 (Abgleich „E2: Punkte“; ungemessen, siehe `offene-punkte.md`).
+  - *An Scheitelpunkt:* Ecke, Skizzenpunkt oder anderer Fangpunkt. E2 nimmt nur Ecke, Skizzenpunkt und Konstruktionspunkt, wie die Fusion-API (`setByPoint`). Die weiteren Fangpunkte (Flächenmitten, Kantenpunkte, Kantenmitten) gibt es nur beim UCS (E3); Fusions API nimmt sie bei „Punkt an Scheitelpunkt“ nicht (siehe `offene-punkte.md`).
   - *Durch zwei Kanten:* Schnitt oder kürzester Abstand zweier Geraden.
   - *Durch drei Ebenen:* Schnitt von drei Ebenen oder Flächen.
   - *Mitte von Kreis/Kugel/Torus:* Kreiskante oder Skizzenkreis, Kugelfläche oder Torusfläche.
@@ -139,20 +139,22 @@ Die sechs Methoden aus TP 5c bleiben in Rechnung und Modell unverändert. Sie zi
   - *Entlang Pfad:* Proportional (0 … 1) oder Physisch (Abstand), mit Tangentenkette.
 - **Als Bezug:** `PointRef` bekommt die Variante `Construction(FeatureId)`. Damit gehen Punkte in Ebene durch drei Punkte, Achse durch zwei Punkte, „Achse lotrecht zur Fläche“ und als Bezugsobjekt. `IncludeRef::ConstructionPoint` ist heute ein Platzhalter; er wird mit dem Feature verbunden („3D-Geometrie einbeziehen“, Projizieren). Projektionsbezüge bleiben schwach (`weak_dependencies`).
 - **Fangpunkte** brauchen das Wählen von Kantenmitten und Flächenmitten in 3D. Hier gibt es eine Überschneidung mit TP 8 (siehe 8).
-- **Stand Task 1 (2026-12-20):** Die Fusion-Anbindung war nicht erreichbar, für E2 ist nichts gemessen; die Werte im Abgleich sind gerechnet. Entschieden ohne Fusion-Beleg: windschiefe Kanten = Fehler, Kante und Ebene mit der unendlichen Geraden, Kante parallel zur Ebene = Fehler, Pfad wie bei der Ebene „Entlang Pfad“. Nachmessen vor dem Handtest (offene-punkte.md, „TP 7 E2“). **Fangpunkte (Kanten-/Flächenmitten) bei „An Scheitelpunkt“ gehören zu E3,** nicht zu E2.
+- **Stand Task 1 (2026-12-20):** Die Fusion-Anbindung war nicht erreichbar, für E2 ist nichts gemessen; die Werte im Abgleich sind gerechnet. Entschieden ohne Fusion-Beleg: windschiefe Kanten = Fehler, Kante und Ebene mit der unendlichen Geraden, Kante parallel zur Ebene = Fehler, Pfad wie bei der Ebene „Entlang Pfad“. Nachmessen vor dem Handtest (offene-punkte.md, „TP 7 E2“). **Fangpunkte (Kanten-/Flächenmitten) gehören nur zum UCS (E3),** nicht zu „An Scheitelpunkt“.
 
 ## 7. Benutzerkoordinatensystem und Ebenennamen (E3)
 
-**UCS** (Feature `FeatureKind::Ucs`, Fenster mit dem Titel „UCS“ im gemeinsamen Dialog-Rahmen, eigener `dock_key`):
-- Fangpunkt als Ursprung.
-- „Ausrichtung“ mit X-, Y-, Z-Winkel und X-, Y-, Z-Versatz, jeweils über Griffe in der Ansicht oder als Zahl.
+**UCS** (Feature `FeatureKind::Ucs`, Befehl „Benutzerkoordinatensystem (BKS)“ / „User Coordinate System (UCS)“, Fenster im gemeinsamen Dialog-Rahmen mit eigenem `dock_key`):
+- Fangpunkt als Ursprung (Ecke, Kanten- und Flächenmitten, Kreis- und Achspunkte, Skizzenprofil, Konstruktionspunkt); mit Strg bleibt die Fläche unter dem Zeiger gehalten.
+- „Ausrichtung“ mit X-, Y-, Z-Winkel und X-, Y-, Z-Versatz, jeweils über Griffe in der Ansicht (drei Pfeile, drei Bögen) oder als Zahl.
 - „Achsausrichtung“ (optional): Z-Achse und X-Achse je über eine Kante oder Fläche.
-- Im Baum unter „Konstruktion“ mit den Kindern O, X, Y, Z, XY, XZ, YZ. In der Ansicht ein Dreibein; Ebenen, Achsen und Ursprung zeigt erst das Auge des Kindes (Vorgabe aus, gemessen 2026-12-21, Abgleich E3.5).
-- **Nutzung jetzt:** Seine drei Ebenen, drei Achsen und sein Ursprung gelten als Bezüge. Sie dienen als Skizzenebene, als Basis anderer Konstruktionsgeometrie, als Drehachse und zum Einbeziehen. Welche davon Fusion wirklich erlaubt, prüft der Bau in Fusion. Was Fusion nicht erlaubt, fällt weg. Die Nutzung in Verbindungen und in der Fertigung bleibt offen, bis es diese Funktionen gibt.
+- Im Baum unter „Konstruktion“ mit den Kindern O, X, Y, Z, XY, XZ, YZ. In der Ansicht ein Dreibein; Ebenen, Achsen und Ursprung zeigt erst das Auge des Kindes (Vorgabe aus, gemessen 2026-12-21, Abgleich E3.5). Die Kinderebenen haben PlanoraCADs XZ-Richtung (−Y).
+- Menü „Konstruieren“: als erster Eintrag, Taste `konstruieren.bks` ohne Vorgabetaste (Fusion hat keine), in den Einstellungen belegbar.
+- **Nutzung jetzt:** Seine drei Ebenen, drei Achsen und sein Ursprung sind Bezüge: Skizzenebene, Basis anderer Konstruktionsgeometrie, Drehachse, Extrusion, Einbeziehen, Auf Fläche projizieren, Schnittkurve, Leinwand. Im Baum füllen die Kinder die Skizzenwerkzeuge, Konstruktionsgeometrie wählt man nur in der Ansicht. Ein Kind als Ebene, Achse, Punkt, BKS, Extrusion oder Drehung ist ein harter Bezug, in `copies` einer Skizze ein schwacher. Die Nutzung in Verbindungen und in der Fertigung bleibt offen, bis es diese Funktionen gibt.
+- **Verlorener Fangpunkt:** Fehler am Feature (Fusion warnt und behält die Lage; Abweichung wie bei aller Konstruktionsgeometrie).
 
-**Ebenennamen:** Ein Schalter im Menü der Sichtbarkeit, wie Fusions Eintrag in „Objektsichtbarkeit“. Er blendet die Namen der Konstruktionsebenen in der Ansicht ein, als Text an einer Ecke des Ebenenrechtecks. Der Schalter wird als Einstellung gespeichert, nicht im Dokument, wenn Fusion ihn so behandelt.
+**Ebenennamen und Objektsichtbarkeit:** Fusion hat dafür in „Objektsichtbarkeit“ zwei Schalter („Namen der Ursprungsebenen“, „Namen der Konstruktionsebenen“). PlanoraCAD legt das Menü „Objektsichtbarkeit“ in der Navigationsleiste unter „Anzeigeeinstellungen“ an (nach „Darstellungsstil“ und „Kamera“), mit den Einträgen, zu denen es Objekte gibt; jeder Schalter hat eine belegbare Aktion ohne Vorgabetaste. Die Schalter sind eine Programmeinstellung (Konfiguration `hidden_objects`), nicht Teil des Dokuments. Die Namen stehen als Text an einer Ecke des Ebenenrechtecks. Lage, Größe und die Zuordnung der BKS-Kinder zu den Schaltern sind nicht gemessen (E3.6, `offene-punkte.md`).
 
-**Stand 2026-12-21 (Abgleich E3):** Fusion hat dafür zwei Schalter in „Objektsichtbarkeit“ („Namen der Ursprungsebenen“, „Namen der Konstruktionsebenen“). PlanoraCAD hat dieses Menü noch nicht; E3 legt es an, mit den Einträgen, zu denen es Objekte gibt. Die Fangpunkte aus Abschnitt 6 gelten nur für das BKS: „Punkt an Scheitelpunkt“ nimmt in Fusion (API) nur Ecke, Skizzenpunkt und Konstruktionspunkt.
+**Stand 2026-12-21 (Abgleich E3):** Die Fangpunkte aus Abschnitt 6 gelten nur für das BKS: „Punkt an Scheitelpunkt“ nimmt in Fusion (API) nur Ecke, Skizzenpunkt und Konstruktionspunkt. **Dateiformat 41** (E3 nach TP 8 E2 mit 40); „zu neu“ ist 42. Ein Dokument bekommt 41 nur, wenn es ein BKS enthält.
 
 ## 8. Überschneidung mit TP 8
 
@@ -165,7 +167,7 @@ TP 8 (Zweig `feature/tp8-auswahl`) baut die Auswahl in `state.rs` um: Mehrfachau
 ## 9. Prüfung
 
 - **Einheitentests** je neuer Methode: Lage, Richtung, Fehlerfälle (windschiefe Kanten, Pfad ohne Länge, U/V an Grundebenen).
-- **Dateiformat:** Alte Dateien (Formate bis 36, dazu 37 nach TP 8) werden gelesen und bytegleich geschrieben. Ein Dokument mit den neuen Feldern bekommt die neue Nummer. Rundlauf für jede neue Methode.
+- **Dateiformat:** Alte Dateien (Formate bis 40; E3 schreibt 41) werden gelesen und bytegleich geschrieben. Ein Dokument mit den neuen Feldern bekommt die neue Nummer. Rundlauf für jede neue Methode.
 - **Rückgängig:** Ein Befehl ergibt einen Schritt. Abbruch hinterlässt nichts. Ein Typwechsel beim Bearbeiten ergibt einen Schritt.
 - `dialog_dock_keys`, Keymap-Tests, `all_test_files_are_listed`.
 - **Fusion-Vergleich:** Für jede neue Methode wird mindestens ein Fall in Fusion nachgebaut und Lage, Richtung und Versatz verglichen. Das geht über die Fusion-Verbindung, nur lesend, ohne zu speichern. Die Ergebnisse kommen als Testfälle ins Repo.
