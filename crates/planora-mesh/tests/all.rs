@@ -46,6 +46,8 @@ mod boolean_properties;
 mod general_position;
 #[path = "inside.rs"]
 mod inside;
+#[path = "inside_timing.rs"]
+mod inside_timing;
 #[path = "known_mesh_bugs.rs"]
 mod known_mesh_bugs;
 #[path = "mass.rs"]

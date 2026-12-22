@@ -195,25 +195,39 @@ fn timeline_steps(state: &AppState, targets: &[Target]) -> Vec<FeatureId> {
         let Some(id) = target_feature(state, *t) else {
             continue;
         };
-        let own_row = matches!(t, Target::Sketch(_))
-            || matches!(
-                t,
-                Target::Pick(
-                    Pick::Plane(_)
-                        | Pick::Axis(_)
-                        | Pick::Point(_)
-                        | Pick::Canvas(_)
-                        | Pick::SketchCurve { .. }
-                        | Pick::SketchPoint { .. }
-                )
-            );
-        if own_row {
+        if own_row(t) {
             steps.push(id);
         } else if let Some(tip) = history_bar::browser_row_of(state, id) {
             steps.extend(state.document.chain(tip));
         }
     }
     steps
+}
+
+/// Ist das Ziel selbst ein Schritt (Skizze, Konstruktionsgeometrie, Leinwand, Skizzenelement)?
+/// Sonst gilt die Kette der Körperspitze.
+fn own_row(t: &Target) -> bool {
+    matches!(t, Target::Sketch(_))
+        || matches!(
+            t,
+            Target::Pick(
+                Pick::Plane(_)
+                    | Pick::Axis(_)
+                    | Pick::Point(_)
+                    | Pick::Canvas(_)
+                    | Pick::SketchCurve { .. }
+                    | Pick::SketchPoint { .. }
+            )
+        )
+}
+
+/// Hat das Ziel mindestens einen Schritt in [`timeline_steps`]? Gleichwertig zu „die Schritte
+/// sind nicht leer“, aber ohne Ketten: `browser_row_of` liefert für jedes vorhandene Feature eine
+/// Zeile, und deren Kette enthält immer die Zeile selbst. Die Sperre fragt das je Bild für alle
+/// gewählten Ziele; die Ketten kosteten bei 1000 Körpern rund 10 s (Messtest
+/// `bedienung_timing`).
+fn has_timeline_step(state: &AppState, t: &Target) -> bool {
+    target_feature(state, *t).is_some_and(|id| own_row(t) || state.document.feature(id).is_some())
 }
 
 // ---- Hülle ------------------------------------------------------------------------------------
@@ -366,8 +380,7 @@ fn targets_block(state: &AppState, to: FindIn, targets: &[Target]) -> Option<Str
         FindIn::Window => targets_box(state, targets)
             .is_none()
             .then(|| tr!("find-not-computed")),
-        FindIn::Timeline => timeline_steps(state, targets)
-            .is_empty()
+        FindIn::Timeline => (!targets.iter().any(|t| has_timeline_step(state, t)))
             .then(|| tr!("find-no-timeline-step")),
         FindIn::Browser => {
             let any = targets.iter().any(|t| {
@@ -518,8 +531,7 @@ pub fn row_entries(state: &AppState, row: FindRow) -> Vec<FindEntry> {
                 // Die Körperzeile springt zur Kette ihrer Spitze, auch wenn der Körper gerade
                 // nicht berechnet ist (wie bisher).
                 FindIn::Timeline if matches!(row, FindRow::Body(..)) => None,
-                FindIn::Timeline => timeline_steps(state, &targets)
-                    .is_empty()
+                FindIn::Timeline => (!targets.iter().any(|t| has_timeline_step(state, t)))
                     .then(|| tr!("find-no-timeline-step")),
                 FindIn::Window => targets_box(state, &targets)
                     .is_none()

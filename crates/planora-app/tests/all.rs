@@ -36,6 +36,8 @@ mod axis_use;
 mod balloon_browser;
 #[path = "balloon_tool.rs"]
 mod balloon_tool;
+#[path = "bedienung_timing.rs"]
+mod bedienung_timing;
 #[path = "beispiel_block.rs"]
 mod beispiel_block;
 #[path = "beispiel_flaeche.rs"]
