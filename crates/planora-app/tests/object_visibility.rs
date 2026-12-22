@@ -911,3 +911,54 @@ fn entry_names_follow_fusion() {
         });
     }
 }
+
+/// Die Einträge der „Objektsichtbarkeit“ sind Kästchen mit Haken wie in Fusion (über AccessKit):
+/// an mit Haken, aus ohne; „Alle Arbeitselemente“ hat den Haken nur, wenn alle an sind.
+#[test]
+fn object_visibility_entries_are_check_boxes() {
+    use egui::accesskit::{Role, Toggled};
+    let mut current = ObjectVisibility::default();
+    current.set(ObjectKind::ALL[0], false);
+    let km = planora_app::keymap::Keymap::defaults();
+    let ctx = egui::Context::default();
+    ctx.set_fonts(fonts::definitions());
+    ctx.enable_accesskit();
+    let mut seen: Vec<(String, Role, Option<Toggled>)> = Vec::new();
+    for _ in 0..2 {
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1920.0, 1080.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            let _ = nav_bar::object_visibility_entries(ui, &km, current);
+        });
+        if let Some(u) = out.platform_output.accesskit_update.take() {
+            seen = u
+                .nodes
+                .iter()
+                .filter_map(|(_, n)| Some((n.label()?.to_string(), n.role(), n.toggled())))
+                .collect();
+        }
+        out.drop_without_applying_deltas();
+    }
+    let state_of = |label: &str| {
+        let (_, role, toggled) = seen
+            .iter()
+            .find(|(l, ..)| l.contains(label))
+            .unwrap_or_else(|| panic!("Eintrag {label} fehlt: {seen:?}"));
+        assert_eq!(*role, Role::CheckBox, "{label}");
+        *toggled
+    };
+    assert_eq!(
+        state_of(&tr!("object-visibility-all")),
+        Some(Toggled::False)
+    );
+    for (i, kind) in ObjectKind::ALL.into_iter().enumerate() {
+        let want = if i == 0 {
+            Toggled::False
+        } else {
+            Toggled::True
+        };
+        assert_eq!(state_of(&kind.label()), Some(want), "{kind:?}");
+    }
+}

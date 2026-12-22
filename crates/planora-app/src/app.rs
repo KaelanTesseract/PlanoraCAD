@@ -2568,7 +2568,7 @@ fn select_filter_entries(ui: &mut egui::Ui, ws: &mut Workspace) {
 }
 
 /// Menüeintrag mit Häkchen und rechts der Taste `keys` (leer: keine); `true`, wenn angeklickt.
-fn check_entry(ui: &mut egui::Ui, checked: bool, label: &str, keys: String) -> bool {
+pub(crate) fn check_entry(ui: &mut egui::Ui, checked: bool, label: &str, keys: String) -> bool {
     ui.horizontal(|ui| {
         let mut on = checked;
         let clicked = ui.checkbox(&mut on, label).clicked();

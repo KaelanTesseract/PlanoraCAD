@@ -4810,6 +4810,10 @@ Dateiformat 41 (nur mit BKS im Dokument; „zu neu“ ist 42). Die Punkte stehen
 - **Parallelprojektion:** Die meisten BKS-Tests laufen perspektivisch, die Vorgabe ist aber die Parallelprojektion. Dort richten sich die Pfeilspitzen nach der Blickrichtung (`cam.back()`), und die Pfeilwahl hebt um denselben Versatz wie die Zeichnung (`ortho_stroke_bias(cam, UCS_DEPTH_BIAS)`). Tests mit Parallelprojektion, auch mit dem Ursprung fern der Zieltiefe: Dreibein (`ucs_state::in_parallel_projection_*`), Pfeil gegen Kante, Griff (`ucs_grip::in_parallel_projection_an_arrow_grip_takes_and_drags`) und Fangmarken (`ucs_grip::in_parallel_projection_snap_markers_lie_in_front_of_the_bodies`). Ein Handtest in beiden Projektionen steht aus.
 - **Symbole** des BKS und seiner Kinder sind eigene Entwürfe und nicht mit Fusion verglichen; sie brauchen eine Sichtprüfung.
 - **Griff der Ebenen aus E1:** `plane_grip.rs` (`on_disc`) hat keine 5°-Sperre und nimmt Treffer hinter der Kamera an; der Winkelgriff einer Ebene kann bei flachem Blick springen. Nicht aus dieser Etappe.
+- **Handtest 2026-12-22** (Release, 1920×1080, orthogonal und perspektivisch) ohne Fehler. Zwei Beobachtungen sind behoben:
+  - Die Einträge der Objektsichtbarkeit sind jetzt Kästchen mit Haken wie in Fusion (`object_visibility::object_visibility_entries_are_check_boxes`).
+  - Die Fenster „BKS“ und „Konstruktionsgeometrie“ haben beim Anlegen und Bearbeiten dieselbe Fensterkennung und öffnen daher dort, wo sie zuletzt standen.
+- Offen bleibt: Die übrigen Feature-Fenster (`feature_dialog.rs`, Kennung je Feature) merken sich ihre Lage beim Bearbeiten weiter nur je Feature.
 - **Lastempfindliche Tests:** `section_dialog::cancel_and_esc_leave_nothing` und `section_dialog::ok_creates_one_undo_step_named_section_analysis_add` scheitern gelegentlich unter Last und laufen allein grün; nicht von dieser Etappe verursacht.
 
 ## TP 8 – 3D-Auswahl

@@ -580,7 +580,8 @@ impl UcsDialog {
         let editing = self.editing();
         Dialog::new(self.title(), DialogSize::Normal)
             .dock_key("ucs")
-            .id(egui::Id::unique(("ucs_dialog", editing)))
+            // Eine Kennung für Anlegen und Bearbeiten: Das Fenster öffnet dort, wo es zuletzt stand.
+            .id(egui::Id::unique("ucs_dialog"))
             .open(&mut open)
             .show(ctx, |ui| {
                 // Abgedockt kann die Closure mehrmals je Bild laufen: Ergebnisse neu sammeln.

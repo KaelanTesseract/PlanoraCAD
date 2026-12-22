@@ -163,7 +163,7 @@ pub(crate) fn choice_entry(
 
 /// Die Liste der „Objektsichtbarkeit“ in Fusions Reihenfolge: „Alle Arbeitselemente“ (an, wenn
 /// alle an sind), Trenner, dann die Einträge mit Haken. Gibt die Aktion des gewählten zurück.
-pub(crate) fn object_visibility_entries(
+pub fn object_visibility_entries(
     ui: &mut egui::Ui,
     km: &Keymap,
     current: ObjectVisibility,
@@ -171,7 +171,8 @@ pub(crate) fn object_visibility_entries(
     let mut chosen = None;
     let all = Action::ObjectVisibilityAll;
     let keys = keymap::shortcut_hint(km, all);
-    if choice_entry(ui, current.all_on(), &tr!("object-visibility-all"), &keys).clicked() {
+    // Ein- und Ausschalter wie in Fusion mit Kästchen und Haken, nicht als Auswahl einer Liste.
+    if crate::app::check_entry(ui, current.all_on(), &tr!("object-visibility-all"), keys) {
         chosen = Some(all);
         ui.close();
     }
@@ -179,7 +180,7 @@ pub(crate) fn object_visibility_entries(
     for kind in ObjectKind::ALL {
         let action = kind.action();
         let keys = keymap::shortcut_hint(km, action);
-        if choice_entry(ui, current.get(kind), &kind.label(), &keys).clicked() {
+        if crate::app::check_entry(ui, current.get(kind), &kind.label(), keys) {
             chosen = Some(action);
             ui.close();
         }
