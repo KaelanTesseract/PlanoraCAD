@@ -11,7 +11,7 @@ use crate::jobs::{Job, Poll};
 use crate::sketch_state::Item;
 use crate::state::{AppState, BodyKind, PICK_EDGE_PX, PICK_VERTEX_PX, PickFilter};
 use glam::Vec2;
-use planora_feature::{BodyRef, FeatureId};
+use planora_feature::{BodyRef, FeatureId, StandardPlane, UcsPart};
 use planora_kernel::{Curve, Edge, Id, ProfileLoop, Segment, Solid, Surface, segment_end};
 use planora_math::{DVec2, DVec3, Frame, TAU, Tolerance};
 use planora_measure::{Element, SectionContour, rings_contain};
@@ -121,6 +121,8 @@ pub enum MeasureTarget {
     Body(usize),
     /// Konstruktionsebene.
     Plane(FeatureId),
+    /// Eingeblendete Kinderebene eines Benutzerkoordinatensystems (TP 7 E3).
+    UcsPlane(FeatureId, StandardPlane),
     SketchCurve {
         sketch: SketchSource,
         curve: CurveId,
@@ -363,6 +365,8 @@ pub fn measure_pick(
                 sketch_curves: false,
                 axes: false,
                 points: false,
+                ucs: false,
+                ucs_axes: false,
             };
             match state.pick_with(cursor, viewport, bodies)? {
                 Pick::Face(FaceRef { body, .. })
@@ -445,7 +449,7 @@ fn with_section(state: &AppState, cursor: Vec2, viewport: Vec2) -> Option<Measur
             None
             | Some(MeasureTarget::Face(_))
             | Some(MeasureTarget::Body(_))
-            | Some(MeasureTarget::Plane(_))
+            | Some(MeasureTarget::Plane(_) | MeasureTarget::UcsPlane(..))
             | Some(MeasureTarget::SketchProfile { .. }) => Some(t),
             other => other,
         },
@@ -590,6 +594,15 @@ fn with_snap(
     }
 }
 
+/// Rechteck einer gewählten Konstruktionsebene oder Kinderebene eines BKS; sonst `None`.
+pub(crate) fn plane_target_rect(state: &AppState, t: &MeasureTarget) -> Option<PlaneRect> {
+    match *t {
+        MeasureTarget::Plane(id) => state.plane_rect(id),
+        MeasureTarget::UcsPlane(id, p) => state.ucs_plane_rect(id, p),
+        _ => None,
+    }
+}
+
 /// Ein `Pick` als Messauswahl; Netz-Körper als ganzer Körper.
 fn from_pick(state: &AppState, pick: Pick) -> Option<MeasureTarget> {
     let mesh = |body: usize| state.is_mesh(body);
@@ -609,12 +622,17 @@ fn from_pick(state: &AppState, pick: Pick) -> Option<MeasureTarget> {
         Pick::Edge(r) => MeasureTarget::Edge(r),
         Pick::Face(r) => MeasureTarget::Face(r),
         Pick::Plane(id) => MeasureTarget::Plane(id),
+        Pick::UcsPart(id, UcsPart::Plane(p)) => MeasureTarget::UcsPlane(id, p),
         // Konstruktionsachsen misst „Messen“ nicht (der Filter wählt sie nicht).
         // Körper-, Ursprungsebenen- und Canvas-Wahl folgen mit TP 8 (Task 2/3).
-        // Konstruktionspunkte ebenso.
-        Pick::Axis(_) | Pick::Point(_) | Pick::Body(_) | Pick::OriginPlane(_) | Pick::Canvas(_) => {
-            return None;
-        }
+        // Konstruktionspunkte, Benutzerkoordinatensysteme und ihre Achsen und Ursprünge ebenso.
+        Pick::Axis(_)
+        | Pick::Point(_)
+        | Pick::Ucs(_)
+        | Pick::UcsPart(..)
+        | Pick::Body(_)
+        | Pick::OriginPlane(_)
+        | Pick::Canvas(_) => return None,
         Pick::SketchCurve { sketch, curve } => MeasureTarget::SketchCurve {
             sketch: SketchSource::Finished(sketch),
             curve,
@@ -652,9 +670,9 @@ fn with_profile(
                 .body_hit_distance(o, d, state.active_cuts())
                 .unwrap_or(f64::INFINITY)
         }
-        Some(MeasureTarget::Plane(id)) => {
+        Some(t @ (MeasureTarget::Plane(_) | MeasureTarget::UcsPlane(..))) => {
             let (o, d) = ray(state, cursor, viewport)?;
-            let rect = state.plane_rect(id)?;
+            let rect = plane_target_rect(state, &t)?;
             planora_render::pick_plane(&planora_render::Ray { origin: o, dir: d }, &rect)
                 .unwrap_or(f64::INFINITY)
         }
@@ -743,6 +761,36 @@ fn profile_under(
     cursor: Vec2,
     viewport: Vec2,
 ) -> Option<(SketchSource, usize, f64)> {
+    profile_among(state, cursor, viewport, &|_| true)
+}
+
+/// Das vorderste Profil unter dem Zeiger aus den fertigen, sichtbaren Skizzen, die `accept`
+/// zulässt (Skizze und Profilnummer), wenn kein Körper davor liegt; ein Profil in der Ebene einer
+/// Fläche gewinnt (Regel und Spielraum wie [`with_profile`]). Für den Fangpunkt des BKS (TP 7 E3).
+pub(crate) fn visible_profile_under(
+    state: &AppState,
+    cursor: Vec2,
+    viewport: Vec2,
+    accept: &dyn Fn(FeatureId) -> bool,
+) -> Option<(FeatureId, usize)> {
+    let finished = |src| matches!(src, SketchSource::Finished(id) if accept(id));
+    let (src, index, t) = profile_among(state, cursor, viewport, &finished)?;
+    let SketchSource::Finished(sketch) = src else {
+        return None;
+    };
+    let (o, d) = ray(state, cursor, viewport)?;
+    let body = state.body_hit_distance(o, d, state.active_cuts());
+    body.is_none_or(|b| t <= b + depth_tolerance(state, t))
+        .then_some((sketch, index))
+}
+
+/// Wie [`profile_under`], nur mit den Skizzen, die `accept` zulässt.
+fn profile_among(
+    state: &AppState,
+    cursor: Vec2,
+    viewport: Vec2,
+    accept: &dyn Fn(SketchSource) -> bool,
+) -> Option<(SketchSource, usize, f64)> {
     let (o, d) = ray(state, cursor, viewport)?;
     let open = state.open_sketch_id();
     let finished = state
@@ -751,7 +799,7 @@ fn profile_under(
         .map(|(id, _)| id)
         // Gesperrte Skizzen („Nicht auswählbar“, Spec §8) zählen nicht.
         .filter(|&id| {
-            open != Some(id) && !state.is_feature_hidden(id) && !state.is_feature_locked(id)
+            open != Some(id) && !state.feature_hidden_in_view(id) && !state.is_feature_locked(id)
         })
         .filter_map(|id| {
             let sk = state.document.sketch_of(id)?;
@@ -759,7 +807,7 @@ fn profile_under(
         });
     let drafted = state.session_sketch().map(|sk| (SketchSource::Open, sk));
     let mut best: Option<(SketchSource, usize, f64)> = None;
-    for (src, sk) in finished.chain(drafted) {
+    for (src, sk) in finished.chain(drafted).filter(|(src, _)| accept(*src)) {
         let frame = sk.frame();
         let Some(t) = ray_plane(o, d, frame) else {
             continue;
@@ -1384,8 +1432,8 @@ pub fn to_element(state: &AppState, t: &MeasureTarget) -> Option<Element> {
             SharedBody::Solid(solid) => Element::Body { solid },
             SharedBody::Mesh(mesh) => Element::MeshBody { mesh },
         },
-        MeasureTarget::Plane(id) => {
-            let PlaneRect { frame, .. } = state.plane_rect(id)?;
+        MeasureTarget::Plane(_) | MeasureTarget::UcsPlane(..) => {
+            let PlaneRect { frame, .. } = plane_target_rect(state, t)?;
             Element::Plane { frame }
         }
         MeasureTarget::SketchCurve { sketch, curve } => {

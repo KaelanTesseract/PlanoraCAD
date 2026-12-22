@@ -100,7 +100,7 @@ impl FrameCache {
                     });
                     planora_feature::section_pivot(frame, anchor)
                 }
-                PlaneBase::Standard(_) | PlaneBase::Plane(_) => frame,
+                PlaneBase::Standard(_) | PlaneBase::Plane(_) | PlaneBase::Ucs(..) => frame,
             })
             .map_err(|err| Msg::Raw(err.to_string()));
         e.frames.push((base.clone(), r.clone()));

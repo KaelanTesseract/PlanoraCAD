@@ -2936,7 +2936,7 @@ Stand 2026-11-14 auf dem Zweig `feature/skizzen-3d` (Spec `specs/2026-11-13-skiz
 - **Schnittkurve:** Kurven, die sich nur berühren, findet das 64er-Raster der Nullstellensuche womöglich nicht.
 - **Ebenen-Rechteck:** Die Anzeige zählt auch spätere Körper und nutzt die Sehnentoleranz der Einstellungen; das Einbeziehen nimmt nur Körper vor der Skizze und fest 0,01 mm. Die eingezogenen Linien können darum kleiner sein als die angezeigte Ebene.
 - **Konstruktionspunkte** lassen sich nicht einbeziehen und nicht auf Flächen projizieren (es gibt keine Punkt-Features); sie werden angenommen und dann mit Meldung abgelehnt.
-- **Ursprung, Grundebenen und Achsen** lassen sich zum Einbeziehen nur in der Ansicht wählen, nicht im Baum.
+- **Ursprung, Grundebenen und Achsen** lassen sich zum Einbeziehen nur in der Ansicht wählen, nicht im Baum. Ausnahme seit TP 7 E3: Die Kinder eines BKS füllen im Baum auch „Einbeziehen“, „Auf Fläche projizieren“ und „Schnittkurve“; Konstruktionsgeometrie bleibt dort nur in der Ansicht wählbar.
 - **Tab bei fokussiertem Feld** wechselt die Felder, nicht den Drehgriff.
 - **Triaden-Tasten** wirken nicht aus abgedockten Fenstern.
 - **Keine Nutzung durch Features:** Sweep, Rohr und Loft gibt es noch nicht; 3D-Kurven sind Bezug, Hilfe und Quelle für „Projizieren“. Isoparametrische Kurve und Gedrehtes Profil fehlen (Skizzen 11).
@@ -4730,7 +4730,7 @@ Beim Task 1 war die Fusion-Anbindung nicht erreichbar („unavailable“); **fü
 ### Nachzumessen (Fusion starten, neues Dokument, nie speichern, nie Befehle starten)
 - Alle Fälle P1 bis P15 (Lage auf 1e-6 mm); das Skript steht im Abgleich unter E2.4.
 - **Mitte von Kugel/Torus:** Testkörper noch nicht gebaut.
-- **`setByPoint` und Fangpunkte:** laut API nur Ecke, Skizzenpunkt, Konstruktionspunkt. Kanten- und Flächenmitten wandern zum UCS in E3 (Spec 6). An der Oberfläche gegenprüfen.
+- **`setByPoint` und Fangpunkte:** laut API nur Ecke, Skizzenpunkt, Konstruktionspunkt. Kanten- und Flächenmitten gehören nur zum UCS (E3, Spec 6). An der Oberfläche gegenprüfen.
 - **Befehls-IDs, Tooltips und englische Namen** der sechs Punkt-Befehle (hier nur aus der Hilfe).
 
 ### Entscheidungen ohne Fusion-Beleg
@@ -4742,7 +4742,7 @@ Beim Task 1 war die Fusion-Anbindung nicht erreichbar („unavailable“); **fü
 
 ### Lücken gegenüber Fusion
 - **„Projizieren“ (P) nimmt keine Konstruktionspunkte und keine Körperecken.** Nur „Auf Fläche projizieren“ und „3D-Geometrie einbeziehen“ tun das. Für das einfache P wäre eine neue `CopySource` und ein neues Dateiformat (40) nötig.
-- **Fangpunkte** (Kanten-/Flächenmitten) bei „An Scheitelpunkt“: kommen mit dem UCS in E3.
+- ~~**Fangpunkte** (Kanten-/Flächenmitten) bei „An Scheitelpunkt“: kommen mit dem UCS in E3.~~ Geschlossen in E3: Fusions API nimmt sie dort nicht. „Punkt an Scheitelpunkt“ bleibt bei Körperecke, Skizzenpunkt und Konstruktionspunkt; die Fangpunkte gehören nur zum BKS.
 - **Kein Ziehgriff** bei „Punkt entlang Pfad“ (Absolut).
 - **Auswahlsätze ohne Punkte;** der Auswahlfilter heißt „Konstruktion“, es gibt keinen eigenen Schalter „Punkte“.
 - **Tangentenkette:** Das Häkchen ist abgeleitet und kann falsch angezeigt werden.
@@ -4759,6 +4759,62 @@ Beim Task 1 war die Fusion-Anbindung nicht erreichbar („unavailable“); **fü
 - **Behoben – Punkt auf Körperecke nicht wählbar:** Die Ecke gewann in der normalen Auswahl und in Punktfeldern. `pick_with` prüft Konstruktionspunkte jetzt vor Ecken und Kanten (Test `point_state::a_point_on_a_body_corner_wins_over_the_corner`). Abweichung möglich: In Fusion noch nicht verglichen, welches von beiden an gleicher Stelle gewinnt.
 - **Behoben – Punktsymbol halb verdeckt:** Der Kreis liegt in der Bildebene; eine schräg gesehene Fläche durch den Punkt lag über den halben Kreis davor. Jetzt entscheidet ein Strahl durch die Punktmitte (`AppState::point_unoccluded`), ob gezeichnet wird; dann mit 10 % Tiefenversatz (`CONSTRUCTION_POINT_DEPTH_BIAS`). Folge: Ein Körper, der nur den Rand des Kreises überdeckt, verdeckt ihn nicht mehr (Test `point_state::the_symbol_of_a_point_on_a_slanted_face_is_not_hidden_by_it`).
 - Noch nicht geprüft: `Pick::Point` gewinnt an gleicher Stelle vor Skizzenkurven.
+
+## TP 7 E3: Benutzerkoordinatensystem (2026-12-21)
+
+Dateiformat 41 (nur mit BKS im Dokument; „zu neu“ ist 42). Die Punkte stehen nach Thema geordnet; „nicht gemessen“ heißt: in E3.6 des Abgleichs offen, die Wahl ist PlanoraCADs eigene.
+
+### Abweichungen von Fusion (mit Grund)
+- **Verlorener Fangpunkt = Fehler am Feature.** Fällt die Kante, Fläche oder Ecke weg, an der das BKS hängt, meldet das Feature einen Fehler. Fusion warnt und behält die Lage. Grund: Ebene, Achse und Punkt in PlanoraCAD verhalten sich genauso; die Abweichung gilt für alle Konstruktionsgeometrie und ist dort schon begründet.
+- **Kinderebene XZ behält PlanoraCADs Richtung (−Y)**, wie die Grundebene XZ (`ucs_frame · StandardPlane::frame()`). Fusions Normale der XZ-Ebene ist +Y des BKS, hier −Y; die Lage der Ebene ist gleich, nur die Richtung kehrt sich (auch die Z-Richtung „XZ-Normale“ bei der Achsausrichtung). Grund: Eine einzige Regel für alle XZ-Ebenen, Skizzen darauf verhalten sich wie auf der Grundebene.
+- **Kantenrichtung kommt vom Kernel.** Bei Zylinder- und Kegelachsen gilt als Anfang der kleinste Wert entlang `frame.z` des Kernels; hat der Kernel-Zylinder −Z, tauschen Anfang und Ende. Die Kreisnormale ist `frame.z` des Kernels, nicht die Richtung der Kante. Quaderkanten stehen im Kernel wie in Fusion; bei Kreisen, Zylindern und Kegeln bestimmt der Kernel die Richtung, Fusion eventuell eine andere. Dann steht X oder Z umgekehrt, was Winkel 180° oder die Achsausrichtung behebt. Schräge Kanten an Flächen (X = in die Fläche projizierte Kantenrichtung, ohne Minus) sind nicht gemessen.
+- **Mitte der Startfläche schräger Skizzen:** PlanoraCAD nimmt überall die Regel der Endfläche (Weltachse Y auf die Fläche projiziert, `n × u`; bei Normale ∥ Y die Welt-X-Achse), gemessen an neun doppelt geneigten Endflächen. Die Startflächen folgen in Fusion den Skizzenachsen (kernelintern). Nur bei doppelt geneigten, unsymmetrischen Startflächen liegt der Ursprung deshalb anders.
+- **Mitte eines Profils oder einer Fläche = Mitte des umschließenden Rechtecks** (Profil: im Skizzenachsensystem, Löcher ignoriert, 2048 Schritte; Fläche: im Rechteck dieser Achsen), nicht der Schwerpunkt. In Fusion gemessen, keine Abweichung, nur hier festgehalten.
+- **Rechteck und Achsen der Kinderebenen** (Einbeziehen und Anzeige) sitzen um den BKS-Ursprung, nicht um den Fußpunkt des Weltursprungs; gemessen an der Versatzebene auf BKS-XY (Ursprung = BKS-Ursprung + Versatz).
+- **Rechtsklick im BKS-Fenster** tut nichts Eigenes, wie im Fenster der Konstruktionsgeometrie. Fusion öffnet dort ein Kontextmenü.
+
+### Nicht gemessen, eigene Wahl (E3.6)
+- **Dreibein:** Pfeillänge 60 Punkte (`UCS_ARROW_PX`), gezeichnet wie das Symbol eines Konstruktionspunkts mit 10 % Tiefenversatz und nur bei freiem Ursprung.
+- **Griffe:** drei Pfeile und drei Bögen in der Größe der Skizzentriade (90 Punkte); stehen die Achsen durch Winkel anders als die Pfeile, zeigen dünne Linien das gedrehte System. Die Griffe sind zugleich die Vorschau. Unter 5° zwischen Blick und Drehebene entfällt der Bogen (Sperre der Skizzentriade).
+- **Fang beim Ziehen:** Winkel in 15°-Stufen auf 3°, sonst ganze Grad (Strg frei), bezogen auf die Drehung seit dem Greifen, nicht auf den Feldwert (44° bleibt 44° plus Schritt, kein Sprung beim ersten Ziehen); Versatz auf 0,01 mm. Wartet ein leeres Achsfeld auf eine Auswahl, sind die Griffe nur zu sehen.
+- **Feldreihenfolge** im Fenster; nach dem Klick bleibt „Fangpunkt“ aktiv, die Achsfelder sind freiwillig und werden erst durch Anklicken aktiv. Die Richtungszeilen heißen „Richtung X/Y/Z“ (eigene Wortwahl).
+- **Strg:** Gehalten wird die Fläche, die beim Drücken unter dem Zeiger liegt, bis zum Loslassen, auch wenn der Zeiger den Körper verlässt (nur die Hilfe nennt die Taste).
+- **Ecke einer Fläche:** Treffen sich zwei Kanten, setzt die im Umlauf erste die X-Achse; die andere Richtung gibt die X-Achse der Achsausrichtung.
+- **Freiformflächen** bieten wie ebene ihre Mitte und die Punkte ihrer Kanten an.
+- **Rang der Fangpunkte:** Punkte, Körperkanten und Skizzenkurven unter dem Zeiger gehen vor (auch eine Kante hinter dem Profil); gegen eine Körperfläche gewinnt das Profil, wenn sie nicht vor ihm liegt (Regel des Fensters „Messen“). Das Skizzenprofil ist ein Fangpunkt (Mitte, Fall U12); die Profilwahl von „Extrusion“ prüft keine Verdeckung. Das Feld nennt den Fangpunkt, z. B. „Fläche von Quader1, Kantenmitte“.
+- **Fangpunkte und Vorschau stehen vor den Körpern** (die Achspunkte eines Zylinders liegen sonst in ihm).
+- **Ebenennamen:** Text in Maßtextgröße (12 Punkte), Textfarbe auf halbdurchsichtigem Kasten wie die Maße fertiger Skizzen, rechts unter der Ecke des Ebenenrechtecks, die im Bild oben links liegt (kleinste Summe x + y der Bildkoordinaten). Körper verdecken die Namen nicht, und der Anker wird nicht am Fensterrand abgeschnitten. Ob Fusion Namen auch an Kinderebenen zeigt, ist offen.
+- **Objektsichtbarkeit je Programm:** Die Schalter gelten für alle Dokumente, überstehen einen Neustart (Konfiguration `hidden_objects`), machen kein Dokument „geändert“ und sind kein Rückgängig-Schritt. Ob Fusion sie je Dokument führt, ist offen. Im Tastenverzeichnis stehen die Einträge als „Objektsichtbarkeit: Skizzen“ usw. (eigene Schlüssel `action-object-visibility-*`), im Menü ohne Zusatz.
+- **Kinder folgen den Schaltern:** Kinderebenen den „Konstruktionsebenen“ und ihre Namen „XY“, „XZ“, „YZ“ den „Namen der Konstruktionsebenen“, Kinderachsen den „Konstruktionsachsen“, der Ursprung den „Konstruktionspunkten“; „Benutzerkoordinatensysteme“ aus nimmt das Dreibein samt Kindern weg (wie das Auge des BKS).
+- **Auswahl entfällt, wenn ein Schalter das Objekt ausblendet** (wie Hover): Konstruktionsgeometrie, Skizzengeometrie, Kinder eines BKS (auch über „Benutzerkoordinatensysteme“) und Grundebenen fallen aus der Auswahl, Entf und V wirken danach nicht auf Unsichtbares. Im Baum bleibt alles wählbar. Wie beim Auge (`sync_visibility`) bleibt eine Grundebene oder ein BKS-Kind gewählt, deren eigenes Auge aus ist (so schaltet V sie wieder ein); blendet man das BKS aus, fällt die Auswahl seiner Kinder weg.
+- **Vorschau offener Dialoge** (Ebene, Punkt, BKS) ignoriert die Schalter.
+- **Wahlmodus:** „Skizze erstellen“ zeigt wie bei ausgeschaltetem Auge alle drei Grundebenen auch bei „Ursprungsebenen“ aus (dahinter einsortiert), ohne Namen. Eine Profilwahl zeigt ihre Skizze auch bei „Skizzen“ aus.
+
+### Ansicht, Auswahl, Baum
+- **Körperecke vor Dreibeinmitte:** Sitzt das BKS auf einer Ecke, trifft der Klick die Ecke; das BKS wählt man über einen Pfeil oder den Baum. Die Pfeile gehen den Körperkanten vor (sie liegen meist genau auf einer Kante); die Kante trifft man jenseits der Pfeilspitze. Kinder- und Konstruktionsachsen kommen nach den Kanten. Nicht verglichen.
+- **Griff vor Fangpunkt:** Unter Pfeilen und Bögen ist kein Fangpunkt wählbar, nur im Umkreis von 12 Punkten um die Mitte; sonst heranzoomen oder drehen. Ist das Achsfeld gefüllt, gehen die Griffe wieder vor: für eine andere Kante unter einem Pfeil das Feld erst leeren.
+- **Fensterwahl:** Ein BKS zählt über seinen Ursprung, nicht über die Pfeile (sie haben Bildschirmgröße).
+- **Auswahlsätze** kennen weder BKS noch Kinder (wie Punkte): Sie zählen beim Anlegen als ausgelassen.
+- **Baumklick:** Ein Kind des BKS füllt im Baum die Werkzeuge der Skizze („3D-Geometrie einbeziehen“, „Auf Fläche projizieren“, „Schnittkurve“); Konstruktionsebenen, -achsen und -punkte nimmt man dort nur in der Ansicht. Bei offenem Ebenenfeld wählt der Baumklick das Kind.
+- **Leinwand, SVG und DXF auf Kinderebene:** möglich (Modell und Format 41 tragen die Kinderebene); in Fusion nicht verglichen.
+
+### Fehlende Einträge der Objektsichtbarkeit
+- Ursprungsachsen und Ursprungspunkte (PlanoraCAD zeigt in der Ansicht keine; die Achsen stehen nur in Wahlmodi im Ordner „Ursprung“), Gelenkursprünge, Gelenkursprungsachsen und Gelenke fehlen im Menü. Sie kommen an Fusions Stelle dazu, sobald es die Objekte gibt.
+
+### Offene Nutzung
+- **Verbindungen, Baugruppen-Abhängigkeiten und Fertigung** können das BKS noch nicht nutzen; es gibt diese Funktionen nicht. In dieser Etappe ist es Bezug für Skizzenebene, Konstruktionsgeometrie, Drehachse, Extrusion und Einbeziehen.
+
+### Noch zu prüfen
+- **Fusion-Vergleich** der Nutzungen steht aus; was Fusion nicht erlaubt, ist beim Handtest zu streichen. „Extrusion: Auf Objekt“ mit einem später angelegten BKS und schwache Bezüge auf BKS-Kinder in Schnittkurve (`IntersectionSpec`) und Drehprofil (`SpunSpec`) sind ungetestet.
+- ~~**Ladetests** für ein BKS, das sich selbst oder ein späteres BKS als Bezug hat, fehlen.~~ Erledigt: `format_41_ucs` lädt beides als `ForwardReference`, einen harten Bezug auf ein fehlendes Feature als `UnknownFeature`.
+- **Parallelprojektion:** Die meisten BKS-Tests laufen perspektivisch, die Vorgabe ist aber die Parallelprojektion. Dort richten sich die Pfeilspitzen nach der Blickrichtung (`cam.back()`), und die Pfeilwahl hebt um denselben Versatz wie die Zeichnung (`ortho_stroke_bias(cam, UCS_DEPTH_BIAS)`). Tests mit Parallelprojektion, auch mit dem Ursprung fern der Zieltiefe: Dreibein (`ucs_state::in_parallel_projection_*`), Pfeil gegen Kante, Griff (`ucs_grip::in_parallel_projection_an_arrow_grip_takes_and_drags`) und Fangmarken (`ucs_grip::in_parallel_projection_snap_markers_lie_in_front_of_the_bodies`). Ein Handtest in beiden Projektionen steht aus.
+- **Symbole** des BKS und seiner Kinder sind eigene Entwürfe und nicht mit Fusion verglichen; sie brauchen eine Sichtprüfung.
+- **Griff der Ebenen aus E1:** `plane_grip.rs` (`on_disc`) hat keine 5°-Sperre und nimmt Treffer hinter der Kamera an; der Winkelgriff einer Ebene kann bei flachem Blick springen. Nicht aus dieser Etappe.
+- **Handtest 2026-12-22** (Release, 1920×1080, orthogonal und perspektivisch) ohne Fehler. Zwei Beobachtungen sind behoben:
+  - Die Einträge der Objektsichtbarkeit sind jetzt Kästchen mit Haken wie in Fusion (`object_visibility::object_visibility_entries_are_check_boxes`).
+  - Die Fenster „BKS“ und „Konstruktionsgeometrie“ haben beim Anlegen und Bearbeiten dieselbe Fensterkennung und öffnen daher dort, wo sie zuletzt standen.
+- Offen bleibt: Die übrigen Feature-Fenster (`feature_dialog.rs`, Kennung je Feature) merken sich ihre Lage beim Bearbeiten weiter nur je Feature.
+- **Lastempfindliche Tests:** `section_dialog::cancel_and_esc_leave_nothing` und `section_dialog::ok_creates_one_undo_step_named_section_analysis_add` scheitern gelegentlich unter Last und laufen allein grün; nicht von dieser Etappe verursacht.
 
 ## TP 8 – 3D-Auswahl
 

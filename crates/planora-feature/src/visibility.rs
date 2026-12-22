@@ -2,13 +2,14 @@
 //! Fusion. Der Ordner-Schalter steht für sich: Er blendet alles darin aus und lässt die Schalter
 //! der einzelnen Zeilen stehen. Ändert nur die Ansicht, nicht das Modell.
 //!
-//! Dazu zwei eigene Schichten über den Augen (TP 8 Etappe 3, Dateiformat 41): die Sperre
+//! Dazu zwei eigene Schichten über den Augen (TP 8 Etappe 3, Dateiformat 42): die Sperre
 //! („Nicht auswählbar“) und die Isolierung. Beide ändern nie die Augen selbst und nie die
 //! Stücklistenblätter; [`Document::body_shown`] kennt die Isolierung nicht (Zeichnungen,
 //! Stückliste, Export und Vorschaubilder folgen weiter nur den Augen).
 
 use crate::model::{BodyRef, Document, FeatureId, FeatureKind, StandardPlane};
 use crate::sketch_groups::SketchGroupId;
+use crate::ucs::UcsPart;
 use planora_drawing::BodyKey;
 use std::collections::BTreeSet;
 
@@ -55,7 +56,8 @@ pub struct Isolation {
 }
 
 /// Was im Browser ausgeblendet ist. Der Grundzustand zeigt alle Körper, Skizzen und
-/// Konstruktionsebenen und keine Grundebene (wie Fusion); nur Abweichungen stehen in der Datei.
+/// Konstruktionsebenen, aber keine Grundebene und kein Kind eines Benutzerkoordinatensystems (wie
+/// Fusion); nur Abweichungen stehen in der Datei.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Visibility {
     /// Selbst ausgeblendete Körper.
@@ -64,6 +66,8 @@ pub struct Visibility {
     pub features: BTreeSet<FeatureId>,
     /// Eingeblendete Grundebenen (XY, XZ, YZ).
     pub origin_planes: [bool; 3],
+    /// Eingeblendete Kinder (O, X, Y, Z, XY, XZ, YZ) der Benutzerkoordinatensysteme.
+    pub ucs_parts: BTreeSet<(FeatureId, UcsPart)>,
     pub folders: HiddenFolders,
     /// Gesperrte Objekte (Format 41).
     pub locked: LockedSet,
@@ -137,6 +141,7 @@ impl Document {
                         | FeatureKind::Plane(_)
                         | FeatureKind::Axis(_)
                         | FeatureKind::Point(_)
+                        | FeatureKind::Ucs(_)
                         | FeatureKind::Canvas(_)
                 )
             })
@@ -162,6 +167,10 @@ impl Document {
         if v.isolation.as_ref().is_some_and(|i| i.isolated.is_empty()) {
             v.isolation = None;
         }
+        v.ucs_parts.retain(|(id, _)| {
+            self.feature(*id)
+                .is_some_and(|f| matches!(f.kind, FeatureKind::Ucs(_)))
+        });
         // Der Ordner „Leinwände“ verschwindet mit der letzten Leinwand (wie in Fusion).
         if !self
             .features

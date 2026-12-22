@@ -537,9 +537,9 @@ fn the_history_hover_sorts_measures_in_any_unit() {
     let f = s
         .create_box_with(DVec3::new(10.0, 20.0, 30.0), Formulas::new())
         .unwrap();
-    let kind = s.document.feature(f).unwrap().kind.clone();
+    let feature = s.document.feature(f).unwrap().clone();
     let labels = |s: &AppState| -> Vec<String> {
-        history_bar::hover_rows(s, &kind)
+        history_bar::hover_rows(s, &feature)
             .into_iter()
             .map(|(l, _)| l)
             .collect()

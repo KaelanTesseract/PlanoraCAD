@@ -20,7 +20,7 @@ use crate::nav_tool::LookTarget;
 use crate::selection::SelectMode;
 use crate::state::AppState;
 use planora_feature::planes::{PlaneBase, PlaneDef};
-use planora_feature::{FeatureId, FeatureKind, StandardPlane};
+use planora_feature::{FeatureId, FeatureKind, StandardPlane, UcsPart};
 use planora_i18n::tr;
 use planora_math::{DVec2, DVec3};
 use planora_render::Pick;
@@ -181,6 +181,8 @@ fn target_feature(state: &AppState, t: Target) -> Option<FeatureId> {
             Pick::Edge(e) => body(e.body),
             Pick::Vertex { body: j, .. } => body(j),
             Pick::Plane(id) | Pick::Axis(id) | Pick::Point(id) | Pick::Canvas(id) => Some(id),
+            // Ein Kind eines BKS hat keinen eigenen Schritt: Es gilt das BKS.
+            Pick::Ucs(id) | Pick::UcsPart(id, _) => Some(id),
             Pick::SketchCurve { sketch, .. } | Pick::SketchPoint { sketch, .. } => Some(sketch),
             Pick::OriginPlane(_) => None,
         },
@@ -214,6 +216,8 @@ fn own_row(t: &Target) -> bool {
                 Pick::Plane(_)
                     | Pick::Axis(_)
                     | Pick::Point(_)
+                    | Pick::Ucs(_)
+                    | Pick::UcsPart(..)
                     | Pick::Canvas(_)
                     | Pick::SketchCurve { .. }
                     | Pick::SketchPoint { .. }
@@ -299,6 +303,27 @@ fn target_points(state: &AppState, t: Target) -> Vec<DVec3> {
                 .into_iter()
                 .collect(),
             Pick::Canvas(id) => canvas_points(state, id),
+            // BKS: der Ursprung wie ein Konstruktionspunkt (das Dreibein hat Bildschirmgröße);
+            // seine Kinder wie Punkt, Achse und Ebene.
+            Pick::Ucs(id) | Pick::UcsPart(id, UcsPart::Origin) => state
+                .document
+                .is_active(id)
+                .then(|| state.document.ucs_frame(id))
+                .flatten()
+                .map(|f| vec![f.origin])
+                .unwrap_or_default(),
+            Pick::UcsPart(id, UcsPart::Axis(axis)) => state
+                .document
+                .is_active(id)
+                .then(|| state.document.ucs_axis(id, axis))
+                .flatten()
+                .and_then(|a| state.axis_display(&a))
+                .map(|(a, b)| vec![a, b])
+                .unwrap_or_default(),
+            Pick::UcsPart(id, UcsPart::Plane(plane)) => state
+                .ucs_plane_rect(id, plane)
+                .map(|r| r.corners().to_vec())
+                .unwrap_or_default(),
             Pick::SketchCurve { sketch, curve } => state
                 .document
                 .sketch_of(sketch)

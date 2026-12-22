@@ -140,7 +140,7 @@ impl TriadAxis {
         }
     }
 
-    fn index(self) -> usize {
+    pub(crate) fn index(self) -> usize {
         self as usize
     }
 
@@ -457,7 +457,7 @@ pub fn triad_layout(t: &Triad, mapper: &Mapper, size_px: f32) -> Option<TriadLay
 }
 
 /// Abstand des Punkts `p` zur Strecke `a`–`b`.
-fn segment_distance(p: Pos2, a: Pos2, b: Pos2) -> f32 {
+pub(crate) fn segment_distance(p: Pos2, a: Pos2, b: Pos2) -> f32 {
     let ab = b - a;
     let t = if ab.length_sq() > 0.0 {
         ((p - a).dot(ab) / ab.length_sq()).clamp(0.0, 1.0)
@@ -467,7 +467,7 @@ fn segment_distance(p: Pos2, a: Pos2, b: Pos2) -> f32 {
     (a + ab * t).distance(p)
 }
 
-fn polyline_distance(p: Pos2, path: &[Pos2]) -> Option<f32> {
+pub(crate) fn polyline_distance(p: Pos2, path: &[Pos2]) -> Option<f32> {
     path.windows(2)
         .map(|w| segment_distance(p, w[0], w[1]))
         .min_by(f32::total_cmp)
@@ -530,7 +530,7 @@ pub(crate) fn takes_right_click(state: &AppState, p: Pos2) -> bool {
 }
 
 /// Farbe einer Achse aus dem Thema (rot, grün, blau wie die Ursprungsachsen).
-fn axis_color(col: &SketchColors, a: TriadAxis) -> Color32 {
+pub(crate) fn axis_color(col: &SketchColors, a: TriadAxis) -> Color32 {
     match a {
         TriadAxis::X => col.axis_x,
         TriadAxis::Y => col.axis_y,

@@ -18,6 +18,7 @@ use crate::parameter_dialog::ParameterDialog;
 use crate::places::{FavoriteChange, Places};
 use crate::state::{AppState, redo_failed, undo_failed};
 use crate::step_import_dialog::StepImportDialog;
+use crate::ucs_dialog::UcsDialog;
 use crate::undo_labels::describe_change;
 use planora_feature::{FeatureId, PluginBodyOp, PluginSection, Snapshot};
 use planora_i18n::tr;
@@ -105,6 +106,9 @@ pub struct DocTab {
     /// Fenster „Konstruktionsgeometrie“ (Ebenen und Achsen, Menü „Konstruieren“, auch
     /// „Bearbeiten“; TP 7).
     pub construct_dialog: Option<ConstructDialog>,
+    /// Fenster „Benutzerkoordinatensystem (BKS)“ (Anlegen und Bearbeiten, TP 7 E3). Nie
+    /// gleichzeitig mit `construct_dialog`: Beide wählen in der Ansicht.
+    pub ucs_dialog: Option<UcsDialog>,
     pub export_dialog: Option<ExportDialog>,
     pub import_dialog: Option<ImportDialog>,
     /// Fenster „STEP importieren“.
@@ -256,6 +260,7 @@ impl DocTab {
             feature_dialog: None,
             blend_dialog: None,
             construct_dialog: None,
+            ucs_dialog: None,
             export_dialog: None,
             import_dialog: None,
             step_import_dialog: None,
@@ -634,6 +639,10 @@ impl DocTab {
                 .as_ref()
                 .is_some_and(|d| d.editing() == Some(e.step))
             || self
+                .ucs_dialog
+                .as_ref()
+                .is_some_and(|d| d.editing() == Some(e.step))
+            || self
                 .canvas_dialog
                 .as_ref()
                 .is_some_and(|d| d.edit == Some(e.step));
@@ -660,6 +669,10 @@ impl DocTab {
                 .is_some_and(|d| d.feature() == e.step)
             || self
                 .construct_dialog
+                .as_ref()
+                .is_some_and(|d| d.editing() == Some(e.step))
+            || self
+                .ucs_dialog
                 .as_ref()
                 .is_some_and(|d| d.editing() == Some(e.step))
             || self
@@ -1128,11 +1141,14 @@ impl DocTab {
         let edit_plane = self
             .construct_dialog
             .as_ref()
-            .is_some_and(|d| d.editing().is_some());
+            .is_some_and(|d| d.editing().is_some())
+            || self
+                .ucs_dialog
+                .as_ref()
+                .is_some_and(|d| d.editing().is_some());
         if self.feature_dialog.take().is_some() || edit_plane {
             if edit_plane {
-                self.construct_dialog = None;
-                self.state.plane_pick = None;
+                self.close_construct_dialog();
             }
             self.state.info = Some(crate::parameter_dialog::dialog_closed());
         }
@@ -1140,11 +1156,14 @@ impl DocTab {
         self.settle_edit_marker();
     }
 
-    /// Schließt das Fenster „Konstruktionsgeometrie“ (falls offen) und gibt Ansicht und Browser
-    /// wieder frei; es bleibt nichts zurück.
+    /// Schließt die Fenster „Konstruktionsgeometrie“ und „Benutzerkoordinatensystem (BKS)“
+    /// (falls offen) und gibt Ansicht und Browser wieder frei; es bleibt nichts zurück.
     pub fn close_construct_dialog(&mut self) {
         if self.construct_dialog.take().is_some() {
             ConstructDialog::finish(&mut self.state);
+        }
+        if self.ucs_dialog.take().is_some() {
+            UcsDialog::finish(&mut self.state);
         }
     }
 
@@ -1205,7 +1224,9 @@ impl DocTab {
     }
 
     /// Öffnet das Fenster „Bearbeiten“ für das Feature `id`: bei Konstruktionsebene, -achse und
-    /// -punkt das Fenster „Konstruktionsgeometrie“ mit ihren Werten, sonst [`FeatureDialog`].
+    /// -punkt das Fenster „Konstruktionsgeometrie“ mit ihren Werten, beim
+    /// Benutzerkoordinatensystem das Fenster „Benutzerkoordinatensystem (BKS)“, sonst
+    /// [`FeatureDialog`].
     pub fn open_edit(&mut self, id: FeatureId) {
         self.open_edit_in(id, None);
     }
@@ -1238,13 +1259,17 @@ impl DocTab {
             }
             return;
         }
-        if let Some(d) = ConstructDialog::edit(&self.state, id) {
-            // Ebenen, Achsen und Punkte bearbeitet das Fenster „Konstruktionsgeometrie“.
+        let construct = ConstructDialog::edit(&self.state, id);
+        let ucs = UcsDialog::edit(&self.state, id);
+        if construct.is_some() || ucs.is_some() {
+            // Ebenen, Achsen und Punkte bearbeitet das Fenster „Konstruktionsgeometrie“, ein
+            // Benutzerkoordinatensystem sein eigenes.
             self.feature_dialog = None;
             self.close_blend_dialog();
             self.state.cancel_pending_pick();
             self.close_construct_dialog();
-            self.construct_dialog = Some(d);
+            self.construct_dialog = construct;
+            self.ucs_dialog = ucs;
         } else {
             // Ein noch offenes Bearbeiten-Fenster mit Profilwahl wird ersetzt: vorher schließen
             // (Griffe, Vorschau, Marker des alten Features).
@@ -1284,6 +1309,7 @@ impl DocTab {
             || self.feature_dialog.is_some()
             || self.blend_dialog.is_some()
             || self.construct_dialog.is_some()
+            || self.ucs_dialog.is_some()
             || self.export_dialog.is_some()
             || self.import_dialog.is_some()
             || self.step_import_dialog.is_some()
@@ -1317,7 +1343,7 @@ impl DocTab {
         self.boolean_dialog = None;
         self.feature_dialog = None;
         self.blend_dialog = None;
-        self.construct_dialog = None;
+        self.close_construct_dialog();
         self.state.plane_pick = None;
         self.state.cancel_pending_pick();
         self.section_dialog = None;
@@ -2893,6 +2919,41 @@ impl Workspace {
             c.show_triad_handles = handles;
         })
         .is_ok()
+    }
+
+    /// Stellt die Schalter der „Objektsichtbarkeit“ ein und speichert sie gleich in
+    /// [`Workspace::config_path`] (Feld `hidden_objects`, nur ausgeschaltete; unbekannte
+    /// Kennungen der Datei bleiben); `true`, wenn geschrieben wurde. Sonst gilt die Wahl für die
+    /// Sitzung. Die Tabs bekommen den Stand über [`Workspace::sync_object_visibility`].
+    pub fn set_object_visibility(&mut self, v: crate::object_visibility::ObjectVisibility) -> bool {
+        self.config.hidden_objects = v.hidden_ids(&self.config.hidden_objects);
+        Config::update_at(&self.config_path, |c| {
+            c.hidden_objects = v.hidden_ids(&c.hidden_objects);
+        })
+        .is_ok()
+    }
+
+    /// Je Bild wie [`Workspace::sync_triad_view`] für die „Objektsichtbarkeit“: Hat ein Tab einen
+    /// Schalter betätigt ([`AppState::object_visibility_changed`]), wird der Stand gespeichert
+    /// und in alle Tabs kopiert; sonst bekommt der aktive Tab den Stand der Konfiguration.
+    pub fn sync_object_visibility(&mut self) {
+        use crate::object_visibility::ObjectVisibility;
+        let changed = self.tabs.iter_mut().find_map(|t| {
+            std::mem::take(&mut t.state.object_visibility_changed)
+                .then_some(t.state.object_visibility)
+        });
+        if let Some(v) = changed {
+            self.set_object_visibility(v);
+            for tab in &mut self.tabs {
+                if tab.state.object_visibility != v {
+                    tab.state.object_visibility = v;
+                    tab.state.drop_switched_off_selection();
+                }
+            }
+        } else {
+            let v = ObjectVisibility::from_hidden(&self.config.hidden_objects);
+            self.active_tab_mut().state.object_visibility = v;
+        }
     }
 
     /// Die Schalter von Skizzenraster und Fang, wenn sie zum Schreiben vorgemerkt sind.

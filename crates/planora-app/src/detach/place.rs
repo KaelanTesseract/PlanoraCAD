@@ -43,6 +43,8 @@ pub const DIALOG_KEYS: &[&str] = &[
     "edit_feature",
     // Konstruktionsgeometrie (`construct_dialog`, TP 7): Ebenen und Achsen in einem Fenster
     "construct",
+    // Benutzerkoordinatensystem (`ucs_dialog`, TP 7 E3)
+    "ucs",
     // Prüfen → Messen (10a)
     "measure",
     // Bearbeiten → Physisches Material (10b) und sein Fenster „Kopieren und bearbeiten“

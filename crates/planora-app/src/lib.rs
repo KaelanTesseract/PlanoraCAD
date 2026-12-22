@@ -96,6 +96,7 @@ pub mod msg;
 pub mod named_views;
 pub mod nav_bar;
 pub mod nav_tool;
+pub mod object_visibility;
 pub mod operation_ui;
 pub mod parameter_dialog;
 pub mod parts_section;
@@ -176,6 +177,7 @@ pub mod sketch_tree;
 pub mod sketch_triad;
 pub mod sketch_under;
 pub mod sketch_view;
+pub mod snap_pick;
 pub mod spun_profile_dialog;
 pub mod state;
 pub mod step_import_dialog;
@@ -186,6 +188,9 @@ pub mod theme;
 pub mod thumbnail;
 pub mod thumbnail_cache;
 pub mod thumbnail_worker;
+pub mod ucs_dialog;
+pub mod ucs_grip;
+pub mod ucs_part;
 pub mod undo_labels;
 pub mod update_check;
 pub mod update_dialog;
@@ -402,6 +407,15 @@ pub mod testing {
         let mut out = Vec::new();
         let view = crate::viewport::stroke_view(state.camera(), rect, 1.0);
         crate::sketch_view::construction_point_strokes(state, state.camera(), &view, &mut out);
+        out
+    }
+
+    /// GPU-Linien der Dreibeine der Benutzerkoordinatensysteme im Viewport `rect` bei 1 Pixel je
+    /// Punkt.
+    pub fn ucs_strokes(state: &crate::state::AppState, rect: egui::Rect) -> Vec<StrokeVertex> {
+        let mut out = Vec::new();
+        let view = crate::viewport::stroke_view(state.camera(), rect, 1.0);
+        crate::sketch_view::ucs_strokes(state, state.camera(), &view, &mut out);
         out
     }
 

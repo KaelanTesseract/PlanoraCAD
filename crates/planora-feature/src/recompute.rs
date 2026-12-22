@@ -454,6 +454,7 @@ impl Document {
             FeatureKind::Plane(p) => p.reads_bodies(),
             FeatureKind::Axis(a) => a.reads_bodies(),
             FeatureKind::Point(p) => p.reads_bodies(),
+            FeatureKind::Ucs(u) => u.reads_bodies(),
             FeatureKind::Canvas(c) => matches!(c.base, crate::canvas::CanvasBase::Face(_)),
             // Mit Optionen (Operation, Start „Objekt“, „Auf Objekt“, „Alle“) oder mit Flächen bzw.
             // Kurven als Profil liest die Extrusion vorhandene Körper; ändert sich einer, muss
@@ -533,7 +534,7 @@ impl Document {
 
     /// Hält ein unterdrücktes, fehlerhaftes oder übersprungenes Eingangsfeature `dep` das
     /// Feature `kind` an? `dep` ist ein harter Bezug ([`FeatureKind::dependencies`]); bei Skizzen
-    /// ist das nur die Herkunft der Skizzenebene (Fläche oder Konstruktionsebene). Die Herkunft
+    /// ist das nur die Herkunft der Skizzenebene (Fläche, Konstruktionsebene, BKS). Die Herkunft
     /// einer Projektion ist ein schwacher Bezug und kommt hier nicht an: Fehlt sie, steht sie
     /// dahinter, ist sie unterdrückt oder fehlerhaft, ergibt das beim Nachführen einen
     /// verlorenen Bezug (Warnung, Skizzen 11a A5), keinen Stillstand.
@@ -542,12 +543,14 @@ impl Document {
             FeatureKind::Sketch(s) => match &s.plane {
                 SketchPlane::Standard(_) => false,
                 SketchPlane::OnFace(r) => FeatureId(r.origin) == dep,
-                SketchPlane::OnPlane(id) => *id == dep,
+                SketchPlane::OnPlane(id) | SketchPlane::OnUcs(id, _) => *id == dep,
             },
             // Eine verlorene Trägerfläche ist eine Warnung (die Leinwand bleibt an ihrer letzten
-            // Lage), kein Stillstand; eine Konstruktionsebene hält sie an wie eine Skizze.
+            // Lage), kein Stillstand; eine Konstruktions- oder Kinderebene hält sie an wie eine
+            // Skizze.
             FeatureKind::Canvas(c) => {
-                matches!(c.base, crate::canvas::CanvasBase::Plane(id) if id == dep)
+                use crate::canvas::CanvasBase;
+                matches!(c.base, CanvasBase::Plane(id) | CanvasBase::Ucs(id, _) if id == dep)
             }
             _ => true,
         }
@@ -606,6 +609,7 @@ impl Document {
             plane,
             axis,
             point,
+            ucs,
             canvas,
             canvas_face,
             participants,
@@ -628,6 +632,7 @@ impl Document {
             plane,
             axis,
             point,
+            ucs,
             canvas,
             participants,
             absorbed,

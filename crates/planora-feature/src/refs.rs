@@ -150,9 +150,19 @@ pub fn resolve_face(
     r: &FaceRef,
     tol: &Tolerance,
 ) -> Result<ResolvedFace, FeatureError> {
+    resolve_face_cached(solids, r, tol, &RefCache::new())
+}
+
+/// Wie [`resolve_face`], mit Prüfpunkten aus `cache`.
+pub(crate) fn resolve_face_cached<'a>(
+    solids: &[&'a Solid],
+    r: &FaceRef,
+    tol: &Tolerance,
+    cache: &RefCache<'a>,
+) -> Result<ResolvedFace, FeatureError> {
     // Kandidaten in aufsteigender Reihenfolge (Körper, Fläche); `min_by` behält bei
     // Gleichstand den ersten und erfüllt damit die Gleichstandsregel.
-    let candidates = face_candidates(solids, r, tol);
+    let candidates = face_candidates_cached(solids, r, tol, cache);
     let best = candidates
         .iter()
         .min_by(|a, b| distance(a.2, r.hint).total_cmp(&distance(b.2, r.hint)))
@@ -169,15 +179,7 @@ pub fn resolve_face(
 
 /// Alle Flächen mit der Marke von `r` als `(Körperindex, Fläche, Prüfpunkt)`, aufsteigend nach
 /// Körper und Fläche.
-pub(crate) fn face_candidates(
-    solids: &[&Solid],
-    r: &FaceRef,
-    tol: &Tolerance,
-) -> Vec<(usize, Id<Face>, Option<DVec3>)> {
-    face_candidates_cached(solids, r, tol, &RefCache::new())
-}
-
-/// Wie [`face_candidates`], mit Prüfpunkten aus `cache`.
+/// Mit Prüfpunkten aus `cache`.
 pub(crate) fn face_candidates_cached<'a>(
     solids: &[&'a Solid],
     r: &FaceRef,
@@ -321,7 +323,16 @@ pub fn resolve_edge(
     r: &EdgeRef,
     _tol: &Tolerance,
 ) -> Result<ResolvedEdge, FeatureError> {
-    let candidates = edge_candidates(solids, r);
+    resolve_edge_cached(solids, r, &RefCache::new())
+}
+
+/// Wie [`resolve_edge`], mit Kantenverwendungen aus `cache`.
+pub(crate) fn resolve_edge_cached<'a>(
+    solids: &[&'a Solid],
+    r: &EdgeRef,
+    cache: &RefCache<'a>,
+) -> Result<ResolvedEdge, FeatureError> {
+    let candidates = edge_candidates_cached(solids, r, cache);
     let best = candidates
         .iter()
         .min_by(|a, b| distance(a.2, r.hint).total_cmp(&distance(b.2, r.hint)))
@@ -338,14 +349,7 @@ pub fn resolve_edge(
 
 /// Alle Kanten, auf die `r` passen könnte (Regel siehe [`resolve_edge`]), als
 /// `(Körperindex, Kante, Prüfpunkt)`, aufsteigend nach Körper und Kante.
-pub(crate) fn edge_candidates(
-    solids: &[&Solid],
-    r: &EdgeRef,
-) -> Vec<(usize, Id<Edge>, Option<DVec3>)> {
-    edge_candidates_cached(solids, r, &RefCache::new())
-}
-
-/// Wie [`edge_candidates`], mit Kantenverwendungen aus `cache`.
+/// Mit Kantenverwendungen aus `cache`.
 pub(crate) fn edge_candidates_cached<'a>(
     solids: &[&'a Solid],
     r: &EdgeRef,

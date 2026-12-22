@@ -675,6 +675,11 @@ pub enum FeatureIcon {
     Axis,
     /// Konstruktionspunkt (TP 7 E2): ein kleiner Kreis mit Mittelpunkt.
     Point,
+    /// Benutzerkoordinatensystem (TP 7 E3): drei Achsen aus einem Ursprung.
+    Ucs,
+    /// Kind eines Benutzerkoordinatensystems (TP 7 E3): das Achsenkreuz dünn, das Kind darin
+    /// hervorgehoben.
+    UcsPart(planora_feature::UcsPart),
     /// Leinwand (Skizzen 9): ein Bild im Rahmen.
     Canvas,
 }
@@ -709,6 +714,7 @@ impl FeatureIcon {
             K::Plane(_) => FeatureIcon::Plane,
             K::Axis(_) => FeatureIcon::Axis,
             K::Point(_) => FeatureIcon::Point,
+            K::Ucs(_) => FeatureIcon::Ucs,
             K::Canvas(_) => FeatureIcon::Canvas,
         }
     }
@@ -740,6 +746,8 @@ pub fn paint_feature_icon(painter: &Painter, rect: Rect, icon: FeatureIcon, colo
         FeatureIcon::Plane => paint_plane_icon(painter, rect, None, color),
         FeatureIcon::Axis => paint_axis_icon(painter, rect, color),
         FeatureIcon::Point => paint_point_icon(painter, rect, color),
+        FeatureIcon::Ucs => paint_ucs_icon(painter, rect, UcsLook::Feature, color),
+        FeatureIcon::UcsPart(part) => paint_ucs_icon(painter, rect, UcsLook::Part(part), color),
         FeatureIcon::Canvas => paint_canvas_icon(painter, rect, color),
     }
 }
@@ -790,6 +798,74 @@ fn paint_point_icon(painter: &Painter, rect: Rect, color: Color32) {
     let r = rect.width().min(rect.height()) * 0.34;
     painter.circle_stroke(c, r, Stroke::new(STROKE_WIDTH, color));
     painter.circle_filled(c, STROKE_WIDTH * 1.2, color);
+}
+
+/// Was das Achsenkreuz eines Benutzerkoordinatensystems zeigt.
+#[derive(Clone, Copy)]
+enum UcsLook {
+    /// Befehl „Benutzerkoordinatensystem (BKS)“: das Kreuz mit dem Fangring am Ursprung.
+    Command,
+    /// Feature in Baum und Zeitachse: das Kreuz mit Punkt am Ursprung.
+    Feature,
+    /// Ein Kind: das Kreuz dünn, das Kind in voller Breite.
+    Part(planora_feature::UcsPart),
+}
+
+/// Symbol eines Benutzerkoordinatensystems (TP 7 E3, selbst gezeichnet): ein Achsenkreuz in
+/// Schrägsicht, X nach links unten, Y nach rechts unten, Z nach oben, je nach `look` mit
+/// Fangring, Ursprungspunkt oder einem hervorgehobenen Kind (Ursprung, Achse oder Ebene).
+fn paint_ucs_icon(painter: &Painter, rect: Rect, look: UcsLook, color: Color32) {
+    use planora_feature::planes::StdAxis;
+    use planora_feature::{StandardPlane, UcsPart};
+    let stroke = Stroke::new(STROKE_WIDTH, color);
+    let thin = Stroke::new(1.0, color);
+    let r = rect.width().min(rect.height()) * 0.42;
+    let o = rect.center() + vec2(0.0, r * 0.1);
+    let dir = |a: StdAxis| match a {
+        StdAxis::X => vec2(-r * 0.85, r * 0.5),
+        StdAxis::Y => vec2(r * 0.85, r * 0.5),
+        StdAxis::Z => vec2(0.0, -r),
+    };
+    let dot = |p: Pos2| painter.circle_filled(p, STROKE_WIDTH * 1.2, color);
+    let axes = [StdAxis::X, StdAxis::Y, StdAxis::Z];
+    let cross = |s: Stroke| {
+        for a in axes {
+            painter.line_segment([o, o + dir(a)], s);
+        }
+    };
+    match look {
+        UcsLook::Command => {
+            cross(stroke);
+            painter.circle_stroke(o, r * 0.3, stroke);
+        }
+        UcsLook::Feature => {
+            cross(stroke);
+            dot(o);
+        }
+        UcsLook::Part(UcsPart::Origin) => {
+            cross(thin);
+            painter.circle_stroke(o, r * 0.3, stroke);
+            dot(o);
+        }
+        UcsLook::Part(UcsPart::Axis(a)) => {
+            cross(thin);
+            painter.line_segment([o, o + dir(a)], stroke);
+            dot(o + dir(a));
+        }
+        UcsLook::Part(UcsPart::Plane(p)) => {
+            cross(thin);
+            let (u, v) = match p {
+                StandardPlane::XY => (dir(StdAxis::X), dir(StdAxis::Y)),
+                StandardPlane::XZ => (dir(StdAxis::X), dir(StdAxis::Z)),
+                StandardPlane::YZ => (dir(StdAxis::Y), dir(StdAxis::Z)),
+            };
+            let (u, v) = (u * 0.75, v * 0.75);
+            painter.add(egui::Shape::closed_line(
+                vec![o, o + u, o + u + v, o + v],
+                stroke,
+            ));
+        }
+    }
 }
 
 /// Symbol einer Punktmethode im Menü „Konstruieren“: der Konstruktionspunkt (Kreis mit
@@ -2199,6 +2275,8 @@ pub enum IconSource {
     Axis,
     /// Befehl der Konstruktionspunkte im Menü „Konstruieren“ (TP 7 E2): je Methode ein Symbol.
     PointMethod(crate::point_info::PointCommand),
+    /// Befehl „Benutzerkoordinatensystem (BKS)“ im Menü „Konstruieren“ (TP 7 E3).
+    Ucs,
     /// Eintrag einer Auswahlliste des Fensters „Extrudieren“ (TP 5a, Handtest D4).
     Extrude(ExtrudeIcon),
 }
@@ -2330,6 +2408,7 @@ pub fn paint_source(painter: &Painter, rect: Rect, source: IconSource, color: Co
         IconSource::Plane(cmd) => paint_plane_icon(painter, rect, Some(cmd), color),
         IconSource::Axis => paint_axis_icon(painter, rect, color),
         IconSource::PointMethod(cmd) => paint_point_method_icon(painter, rect, cmd, color),
+        IconSource::Ucs => paint_ucs_icon(painter, rect, UcsLook::Command, color),
         IconSource::Extrude(e) => paint_extrude_icon(painter, rect, e, color),
     }
 }

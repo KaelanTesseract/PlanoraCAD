@@ -1,6 +1,6 @@
 //! Auswählbar/Nicht auswählbar (TP 8 Etappe 3, Spec §8).
 //!
-//! Gesperrte Körper, Skizzen und Konstruktionsobjekte stehen in `Visibility::locked` (Snapshot,
+//! Gesperrte Körper, Skizzen, Konstruktionsobjekte und BKS stehen in `Visibility::locked` (Snapshot,
 //! Datei, Rückgängig); Leinwände haben dafür ihren eigenen Schalter `selectable`, Grundebenen
 //! lassen sich nicht sperren. Gesperrtes ist in der Ansicht für jede Wahl durchsichtig: Klick,
 //! Hover, Fenster, Freihand, Malen und die Wahlfelder der Dialoge gehen auf das Nächste dahinter
@@ -14,8 +14,8 @@ use planora_i18n::tr;
 use planora_render::Pick;
 use std::collections::BTreeSet;
 
-/// Lässt sich das Feature über `Visibility::locked` sperren (Skizze, Konstruktionsobjekt)?
-/// Leinwände nicht: Sie benutzen ihren Schalter `selectable`.
+/// Lässt sich das Feature über `Visibility::locked` sperren (Skizze, Konstruktionsobjekt,
+/// Benutzerkoordinatensystem)? Leinwände nicht: Sie benutzen ihren Schalter `selectable`.
 pub(crate) fn lockable(kind: &FeatureKind) -> bool {
     matches!(
         kind,
@@ -23,6 +23,7 @@ pub(crate) fn lockable(kind: &FeatureKind) -> bool {
             | FeatureKind::Plane(_)
             | FeatureKind::Axis(_)
             | FeatureKind::Point(_)
+            | FeatureKind::Ucs(_)
     )
 }
 
@@ -64,6 +65,9 @@ impl AppState {
             Pick::Plane(id) | Pick::Axis(id) | Pick::Point(id) | Pick::Canvas(id) => {
                 self.is_feature_locked(id)
             }
+            // Die Kinder eines BKS (Ursprung, Achsen, Ebenen) haben keine eigene Sperre: Sie
+            // folgen ihrem BKS (nicht gemessen, wie ihre Augen nur mit dem BKS wirken).
+            Pick::Ucs(id) | Pick::UcsPart(id, _) => self.is_feature_locked(id),
             Pick::OriginPlane(_) => false,
         }
     }
@@ -85,10 +89,13 @@ impl AppState {
                 Pick::SketchCurve { sketch, .. } | Pick::SketchPoint { sketch, .. } => {
                     add(sketch, &mut features)
                 }
-                Pick::Plane(id) | Pick::Axis(id) | Pick::Point(id) | Pick::Canvas(id) => {
-                    add(id, &mut features)
-                }
-                Pick::OriginPlane(_) => {}
+                Pick::Plane(id)
+                | Pick::Axis(id)
+                | Pick::Point(id)
+                | Pick::Ucs(id)
+                | Pick::Canvas(id) => add(id, &mut features),
+                // Kinder eines BKS lassen sich wie Grundebenen nicht für sich sperren.
+                Pick::UcsPart(..) | Pick::OriginPlane(_) => {}
             }
         }
         // Im Browser gewählte Skizze oder Konstruktionsobjekt (ohne Element in der Auswahl).
@@ -156,10 +163,12 @@ impl AppState {
                 Pick::SketchCurve { sketch, .. } | Pick::SketchPoint { sketch, .. } => {
                     features.push(sketch)
                 }
-                Pick::Plane(id) | Pick::Axis(id) | Pick::Point(id) | Pick::Canvas(id) => {
-                    features.push(id)
-                }
-                Pick::OriginPlane(_) => {}
+                Pick::Plane(id)
+                | Pick::Axis(id)
+                | Pick::Point(id)
+                | Pick::Ucs(id)
+                | Pick::Canvas(id) => features.push(id),
+                Pick::UcsPart(..) | Pick::OriginPlane(_) => {}
             }
         }
         self.toggle_selectable_items(&bodies, &features);

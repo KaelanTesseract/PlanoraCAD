@@ -18,6 +18,7 @@
 use crate::select_filter::SelectFilter;
 use crate::state::{AppState, BodyKind};
 use glam::{DMat4, Mat4, Vec2};
+use planora_feature::UcsPart;
 use planora_kernel::{Edge, Id};
 use planora_math::DVec3;
 use planora_mesh::{FaceRange, Mesh};
@@ -413,13 +414,18 @@ impl<'a> Ctx<'a> {
             return None;
         }
         let planes = if filter.construction && !filter.through {
-            // Gesperrte Ebenen (Spec §8) verdecken bei der Wahl nichts.
-            state
+            // Gesperrte Ebenen und BKS (Spec §8) verdecken bei der Wahl nichts.
+            let children = state
+                .ucs_plane_rects()
+                .into_iter()
+                .filter(|(id, _, _)| !state.is_feature_locked(*id))
+                .map(|(_, _, r)| r);
+            let planes = state
                 .plane_rects()
                 .into_iter()
                 .filter(|(id, _)| !state.is_feature_locked(*id))
-                .map(|(_, r)| r)
-                .collect()
+                .map(|(_, r)| r);
+            planes.chain(children).collect()
         } else {
             Vec::new()
         };
@@ -1008,7 +1014,7 @@ fn pass_vertices(ctx: &Ctx, body: usize, mesh: &Mesh, out: &mut Vec<Pick>) {
 fn pass_sketches(ctx: &Ctx, filter: &SelectFilter, out: &mut Vec<Pick>) {
     let state = ctx.state;
     for (id, sk) in crate::sketch_view::finished_sketches(state) {
-        if state.is_feature_hidden(id) || state.is_feature_locked(id) {
+        if state.feature_hidden_in_view(id) || state.is_feature_locked(id) {
             continue;
         }
         let cached = crate::sketch_view::finished_data(state, id, sk);
@@ -1048,38 +1054,49 @@ fn pass_sketches(ctx: &Ctx, filter: &SelectFilter, out: &mut Vec<Pick>) {
     }
 }
 
-/// Konstruktionsebenen, -achsen und Grundebenen (Filter „Konstruktionsgeometrie“).
+/// Konstruktionsebenen, -achsen und -punkte, Benutzerkoordinatensysteme mit ihren eingeblendeten
+/// Kindern und Grundebenen (Filter „Konstruktionsgeometrie“).
 fn pass_construction(ctx: &Ctx, out: &mut Vec<Pick>) {
     let state = ctx.state;
-    for (id, rect) in state.plane_rects() {
-        if state.is_feature_locked(id) {
-            continue;
-        }
+    let planes = state.plane_rects().into_iter();
+    let children = state.ucs_plane_rects().into_iter();
+    let planes = planes
+        .map(|(id, rect)| (Pick::Plane(id), rect))
+        .chain(children.map(|(id, p, rect)| (Pick::UcsPart(id, UcsPart::Plane(p)), rect)));
+    // Gesperrtes (Spec §8) fällt weg, BKS-Kinder mit ihrem BKS.
+    for (pick, rect) in planes.filter(|(p, _)| !state.is_pick_locked(p)) {
         if ctx.quad_hit(rect.corners()) {
-            out.push(Pick::Plane(id));
+            out.push(pick);
         }
     }
-    for (id, a, b, _) in state.axis_segments() {
-        if state.is_feature_locked(id) {
-            continue;
-        }
+    let axes = state.axis_segments().into_iter();
+    let children = state.ucs_axis_segments().into_iter();
+    let axes = axes
+        .map(|(id, a, b, _)| (Pick::Axis(id), a, b))
+        .chain(children.map(|(id, x, a, b)| (Pick::UcsPart(id, UcsPart::Axis(x)), a, b)));
+    for (pick, a, b) in axes.filter(|(p, _, _)| !state.is_pick_locked(p)) {
         // Die Strecke in Stücken, damit die Prüfpunkte über die ganze Länge verteilt liegen.
         let n = MAX_PROBES_PER_ITEM;
         let world: Vec<DVec3> = (0..=n).map(|k| a.lerp(b, k as f64 / n as f64)).collect();
         if ctx.polyline_hit(&world, true, true) {
-            out.push(Pick::Axis(id));
+            out.push(pick);
         }
     }
     // Konstruktionspunkte: ein Punkt im Bereich (wie ein Skizzenpunkt), verdeckt nur ohne
-    // „Durch alles wählen“.
-    for (id, p, _) in state.point_markers() {
-        if state.is_feature_locked(id) {
-            continue;
-        }
+    // „Durch alles wählen“. Ein BKS zählt ebenso über seinen Ursprung: Das Dreibein hat
+    // Bildschirmgröße.
+    let points = state.point_markers().into_iter();
+    let origins = state.ucs_origins().into_iter();
+    let triads = state.ucs_markers().into_iter();
+    let points = points
+        .map(|(id, p, _)| (Pick::Point(id), p))
+        .chain(origins.map(|(id, p, _)| (Pick::UcsPart(id, UcsPart::Origin), p)))
+        .chain(triads.map(|(id, f, _)| (Pick::Ucs(id), f.origin)));
+    for (pick, p) in points.filter(|(p, _)| !state.is_pick_locked(p)) {
         if ctx.screen(p).is_some_and(|s| ctx.shape.contains(s))
             && (ctx.through || ctx.visible(p, false))
         {
-            out.push(Pick::Point(id));
+            out.push(pick);
         }
     }
     for (plane, rect) in state.origin_plane_rects() {

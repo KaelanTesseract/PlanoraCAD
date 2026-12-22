@@ -151,6 +151,15 @@ impl Document {
                 name = p.name.clone()
             )));
         }
+        if let SketchPlane::OnUcs(id, _) = &plane
+            && let Some(p) = self.feature(*id)
+            && !matches!(p.kind, FeatureKind::Ucs(_))
+        {
+            return Err(FeatureError::InvalidInput(tr!(
+                "feature-ucs-not-ucs",
+                name = p.name.clone()
+            )));
+        }
         let mut sf = sf.clone();
         sf.plane = plane;
         let kind = FeatureKind::Sketch(sf);

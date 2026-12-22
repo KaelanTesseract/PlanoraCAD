@@ -9,7 +9,9 @@
 
 use crate::measure_dialog::{MeasureResult, ValueId};
 use crate::measure_format::{SecondaryUnit, value_text};
-use crate::measure_target::{MeasureTarget, SketchSource, SnapKind, snap_points, to_element};
+use crate::measure_target::{
+    MeasureTarget, SketchSource, SnapKind, plane_target_rect, snap_points, to_element,
+};
 use crate::sketch_view::stroke_rgba;
 use crate::state::{AppState, BodyKind};
 use crate::theme::sketch_colors;
@@ -145,8 +147,7 @@ pub fn target_paths(state: &AppState, t: &MeasureTarget) -> Vec<Vec<DVec3>> {
             Some(b) => b.mesh.edge_lines.iter().map(|l| l.points.clone()).collect(),
             None => Vec::new(),
         },
-        MeasureTarget::Plane(id) => state
-            .plane_rect(id)
+        MeasureTarget::Plane(_) | MeasureTarget::UcsPlane(..) => plane_target_rect(state, t)
             .map(|r| {
                 let c = r.corners();
                 vec![vec![c[0], c[1], c[2], c[3], c[0]]]
@@ -164,7 +165,9 @@ pub fn target_paths(state: &AppState, t: &MeasureTarget) -> Vec<Vec<DVec3>> {
 pub fn selection_paths(state: &AppState, t: &MeasureTarget, e: &Element) -> Vec<Vec<DVec3>> {
     match *t {
         MeasureTarget::Body(i) if !state.is_mesh(i) => Vec::new(),
-        MeasureTarget::Body(_) | MeasureTarget::Plane(_) => target_paths(state, t),
+        MeasureTarget::Body(_) | MeasureTarget::Plane(_) | MeasureTarget::UcsPlane(..) => {
+            target_paths(state, t)
+        }
         _ => element_paths(e),
     }
 }
@@ -179,7 +182,9 @@ pub fn selection_paths(state: &AppState, t: &MeasureTarget, e: &Element) -> Vec<
 pub fn hover_outlined(state: &AppState, t: &MeasureTarget) -> bool {
     match *t {
         MeasureTarget::Body(i) => state.bodies.get(i).is_some(),
-        MeasureTarget::Plane(id) => state.plane_rect(id).is_some(),
+        MeasureTarget::Plane(_) | MeasureTarget::UcsPlane(..) => {
+            plane_target_rect(state, t).is_some()
+        }
         MeasureTarget::SketchProfile { .. }
         | MeasureTarget::SectionEdge { .. }
         | MeasureTarget::SectionRegion { .. }

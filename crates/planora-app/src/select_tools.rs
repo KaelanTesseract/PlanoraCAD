@@ -19,7 +19,7 @@ use crate::selection::{SelectMode, Selection};
 use crate::state::{AppState, BodyKind};
 use crate::theme;
 use crate::workspace::{DocTab, Workspace};
-use planora_feature::FeatureId;
+use planora_feature::{FeatureId, FeatureKind, UcsPart};
 use planora_i18n::{DisplayUnit, current_unit, parse_num, tr};
 use planora_kernel::{Edge, Id};
 use planora_mesh::Mesh;
@@ -65,8 +65,8 @@ enum Kind {
     Vertex,
     SketchCurve,
     SketchPoint,
-    /// Konstruktionsebenen, -achsen, -punkte und Grundebenen (ein Filter
-    /// „Konstruktionsgeometrie“).
+    /// Konstruktionsebenen, -achsen, -punkte, Benutzerkoordinatensysteme mit ihren Kindern und
+    /// Grundebenen (ein Filter „Konstruktionsgeometrie“).
     Construction,
     Canvas,
 }
@@ -79,9 +79,12 @@ fn kind_of(p: &Pick) -> Kind {
         Pick::Vertex { .. } => Kind::Vertex,
         Pick::SketchCurve { .. } => Kind::SketchCurve,
         Pick::SketchPoint { .. } => Kind::SketchPoint,
-        Pick::Plane(_) | Pick::Axis(_) | Pick::Point(_) | Pick::OriginPlane(_) => {
-            Kind::Construction
-        }
+        Pick::Plane(_)
+        | Pick::Axis(_)
+        | Pick::Point(_)
+        | Pick::Ucs(_)
+        | Pick::UcsPart(..)
+        | Pick::OriginPlane(_) => Kind::Construction,
         Pick::Canvas(_) => Kind::Canvas,
     }
 }
@@ -251,6 +254,24 @@ fn construction(state: &AppState) -> Vec<Pick> {
             .map(|(id, ..)| id)
             .filter(free)
             .map(Pick::Point),
+    );
+    // Benutzerkoordinatensysteme (Dreibein) und ihre eingeblendeten Kinder; gesperrt mit
+    // ihrem BKS.
+    let ucs = state
+        .ucs_markers()
+        .into_iter()
+        .map(|(id, ..)| Pick::Ucs(id));
+    let origins = state.ucs_origins().into_iter();
+    let origins = origins.map(|(id, ..)| Pick::UcsPart(id, UcsPart::Origin));
+    let axes = state.ucs_axis_segments().into_iter();
+    let axes = axes.map(|(id, a, ..)| Pick::UcsPart(id, UcsPart::Axis(a)));
+    let planes = state.ucs_plane_rects().into_iter();
+    let planes = planes.map(|(id, p, _)| Pick::UcsPart(id, UcsPart::Plane(p)));
+    out.extend(
+        ucs.chain(origins)
+            .chain(axes)
+            .chain(planes)
+            .filter(|p| !state.is_pick_locked(p)),
     );
     out.extend(
         state
@@ -650,6 +671,10 @@ fn pick_exists(state: &AppState, p: &Pick) -> bool {
         Pick::Plane(id) | Pick::Axis(id) | Pick::Point(id) | Pick::Canvas(id) => {
             state.document.feature(id).is_some()
         }
+        Pick::Ucs(id) | Pick::UcsPart(id, _) => state
+            .document
+            .feature(id)
+            .is_some_and(|f| matches!(f.kind, FeatureKind::Ucs(_))),
         Pick::OriginPlane(_) => true,
     }
 }

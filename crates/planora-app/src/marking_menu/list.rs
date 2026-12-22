@@ -109,6 +109,11 @@ enum Kind {
     Plane,
     Axis,
     Point,
+    /// Benutzerkoordinatensystem (Dreibein): wie Achse und Punkt.
+    Ucs,
+    /// Kind eines BKS: Ebene (mit „Skizze erstellen“) oder Achse und Ursprung.
+    UcsPlane,
+    UcsPart,
     OriginPlane,
 }
 
@@ -122,6 +127,9 @@ fn kind_of(p: Pick) -> Kind {
         Pick::Plane(_) => Kind::Plane,
         Pick::Axis(_) => Kind::Axis,
         Pick::Point(_) => Kind::Point,
+        Pick::Ucs(_) => Kind::Ucs,
+        Pick::UcsPart(_, planora_feature::UcsPart::Plane(_)) => Kind::UcsPlane,
+        Pick::UcsPart(..) => Kind::UcsPart,
         Pick::OriginPlane(_) => Kind::OriginPlane,
     }
 }
@@ -307,7 +315,18 @@ fn row(state: &AppState, kind: Kind) -> Vec<Vec<ListItem>> {
             vis_sel(),
             search3(),
         ],
-        Kind::Axis | Kind::Point => vec![head(), vis_sel(), search3()],
+        // BKS: dieselben Einträge wie Achse und Punkt (Browserzeile: Bearbeiten, Umbenennen,
+        // Unterdrücken, Löschen, Auswählbar, Suchen).
+        Kind::Axis | Kind::Point | Kind::Ucs => vec![head(), vis_sel(), search3()],
+        // Kinder eines BKS (Browserzeile: Auge, bei Ebenen „Skizze erstellen“): ohne eigenes
+        // „Auswählbar“ (sie folgen dem BKS); die Suche findet das BKS.
+        Kind::UcsPlane => vec![
+            head(),
+            find(&[A::CreateSketch]),
+            find(&[A::ToggleVisibility]),
+            search3(),
+        ],
+        Kind::UcsPart => vec![head(), find(&[A::ToggleVisibility]), search3()],
         // Grundebenen: ohne „Element bearbeiten“, „Auswählbar“ und „In Zeitachse suchen“.
         Kind::OriginPlane => vec![
             head(),

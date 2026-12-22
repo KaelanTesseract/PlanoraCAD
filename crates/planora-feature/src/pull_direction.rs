@@ -24,6 +24,8 @@ pub enum DirectionRef {
     Face(FaceRef),
     /// Richtung einer Konstruktionsachse (TP 5c).
     ConstructionAxis(FeatureId),
+    /// Kinderachse eines Benutzerkoordinatensystems (TP 7 E3), positive Richtung.
+    UcsAxis(FeatureId, StdAxis),
 }
 
 /// Richtungsbezug samt Umkehr.
@@ -53,6 +55,7 @@ pub fn resolve_direction(
         }),
         DirectionRef::Plane(base) => Ok(resolve_plane_base(doc, base, solids, tol)?.z),
         DirectionRef::ConstructionAxis(id) => doc.axis_line(*id).map(|l| l.dir).ok_or_else(bad),
+        DirectionRef::UcsAxis(id, a) => doc.ucs_axis(*id, *a).map(|l| l.dir).ok_or_else(bad),
         DirectionRef::Face(f) => {
             let found = resolve_face(solids, f, tol)?;
             let solid = solids[found.body];

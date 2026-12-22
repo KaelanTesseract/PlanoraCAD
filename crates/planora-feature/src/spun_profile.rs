@@ -60,6 +60,7 @@ impl SpunSpec {
                         CurveSource::Edge(e) | CurveSource::Vertex(VertexRef { edge: e, .. }) => {
                             edge_origins(e, out)
                         }
+                        CurveSource::UcsOrigin(id) => out.push(*id),
                         CurveSource::SketchCurve { .. } | CurveSource::ConstructionPoint(_) => {}
                     }
                 }
@@ -67,7 +68,7 @@ impl SpunSpec {
         }
         match &self.axis {
             SpunAxis::Ref(AxisRef::Edge(e)) => edge_origins(e, out),
-            SpunAxis::Ref(AxisRef::Construction(id)) => out.push(*id),
+            SpunAxis::Ref(AxisRef::Construction(id) | AxisRef::Ucs(id, _)) => out.push(*id),
             _ => {}
         }
     }
@@ -81,7 +82,7 @@ impl SpunSpec {
                 match s {
                     CurveSource::SketchCurve { sketch, .. } => out.push(*sketch),
                     CurveSource::ConstructionPoint(id) => out.push(*id),
-                    CurveSource::Edge(_) | CurveSource::Vertex(_) => {}
+                    CurveSource::Edge(_) | CurveSource::Vertex(_) | CurveSource::UcsOrigin(_) => {}
                 }
             }
         }
@@ -264,6 +265,10 @@ fn resolve_spin_axis(
                 if i >= view.at || !matches!(view.doc.features[i].kind, FeatureKind::Axis(_)) {
                     return Err(lost);
                 }
+            }
+            // Ebenso ein Benutzerkoordinatensystem.
+            if let AxisRef::Ucs(id, _) = r {
+                crate::ucs::ucs_frame_before(view.doc, *id, view.at).ok_or(lost)?;
             }
             let (a, d, _) =
                 crate::planes::resolve_axis(view.doc, r, solids, tol).map_err(|_| lost)?;

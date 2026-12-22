@@ -26,6 +26,7 @@ pub fn describe_direction(state: &AppState, d: &DirectionRef) -> String {
         DirectionRef::Edge(e) => SlotValue::Axis(AxisRef::Edge(e.clone())),
         DirectionRef::Face(f) => SlotValue::Face(f.clone()),
         DirectionRef::ConstructionAxis(id) => SlotValue::Axis(AxisRef::Construction(*id)),
+        DirectionRef::UcsAxis(id, a) => SlotValue::Axis(AxisRef::Ucs(*id, *a)),
     };
     crate::plane_dialog::describe(state, &v)
 }

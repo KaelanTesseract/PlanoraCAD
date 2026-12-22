@@ -31,6 +31,7 @@ use planora_feature::planes::{
     StdAxis, UvDirection,
 };
 use planora_feature::points::{CenterRef, PointDef, PointFeature};
+use planora_feature::ucs::{CurveAt, DirRef, FaceAt, SnapRef, UcsFeature, UcsPart};
 use planora_feature::{
     AccessSides, AccessibilityDef, CombAnalysisDef, CombDef, CurvatureDef, CurvatureKind,
     CurvatureStyle, DirectionRef, DraftDef, IsoUv, IsocurveDef, MinRadiusDef, PullDirection,
@@ -84,7 +85,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 41;
+pub const FORMAT_VERSION: u32 = 42;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -95,8 +96,10 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 41
-/// mit einem gesperrten Objekt oder einer Isolierung ([`needs_format_41`], TP 8 Etappe 3), 40
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 42
+/// mit einem gesperrten Objekt oder einer Isolierung ([`needs_format_42`], TP 8 Etappe 3), 41
+/// mit einem Benutzerkoordinatensystem (BKS), einem Bezug auf eines seiner Kinder oder einem
+/// eingeblendeten Kind ([`needs_format_41`], TP 7 Etappe 3), 40
 /// mit einer benannten Ansicht, einer Home-Ansicht oder einem Rahmen „Vorne“
 /// ([`needs_format_40`], TP 8 Etappe 2), 39
 /// mit einem Konstruktionspunkt oder einem Bezug darauf in einer Ebene oder Achse
@@ -163,7 +166,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     // Isokurven- und Krümmungskamm-Analysen (34) stehen vor Verbund-Körpern und Verjüngung (33),
     // diese vor den Entformschrägen- und Zugänglichkeitsanalysen (32), diese vor den
     // Krümmungskarten und Minimalradius-Analysen (31), diese vor den Zebras (30).
-    if needs_format_41(s) {
+    if needs_format_42(s) {
+        42
+    } else if needs_format_41(s) {
         41
     } else if needs_format_40(s) {
         40
@@ -264,11 +269,115 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
         1
     }
 }
-/// Braucht der Stand Format 41? Mindestens ein gesperrtes Objekt („Nicht auswählbar“) oder eine
+/// Braucht der Stand Format 42? Mindestens ein gesperrtes Objekt („Nicht auswählbar“) oder eine
 /// laufende Isolierung (TP 8 Etappe 3). Nach dem Entsperren bzw. Aufheben fällt die Datei auf das
 /// alte Format zurück. Gegenstück beim Lesen: [`visibility_from`].
-pub fn needs_format_41(s: &Snapshot) -> bool {
+pub fn needs_format_42(s: &Snapshot) -> bool {
     !s.visibility.locked.is_empty() || s.visibility.isolation.is_some()
+}
+
+/// Braucht der Stand Format 41? Ein Benutzerkoordinatensystem (auch unterdrückt), ein Bezug auf
+/// eines seiner Kinder oder ein eingeblendetes Kind. Der Bezug zählt auch, wenn das BKS selbst
+/// gelöscht ist (eingezogene Geometrie behält ihn als verlorenen Bezug mit Warnung): Genau das
+/// lehnt [`has_ucs_41_data`] in einer älteren Datei ab.
+fn needs_format_41(s: &Snapshot) -> bool {
+    let base = |b: &PlaneBase| matches!(b, PlaneBase::Ucs(..));
+    let axis = |a: &AxisRef| matches!(a, AxisRef::Ucs(..));
+    let point = |p: &PointRef| matches!(p, PointRef::Ucs(_));
+    let plane = |p: &PlaneId| matches!(p, PlaneId::Ucs(..));
+    let path = |p: &PathRef| matches!(p, PathRef::Axis(a) if axis(a));
+    let path_extent = |e: &PathExtent| matches!(e, PathExtent::ToObject(p) if point(p));
+    let target = |t: &ExtentTarget| matches!(t, ExtentTarget::Base(b) if base(b));
+    let extent = |e: &Extent| matches!(e, Extent::ToObject { target: t, .. } if target(t));
+    let revolve_extent = |e: &RevolveExtent| matches!(e, RevolveExtent::ToObject(t) if target(t));
+    let direction = |d: &DirectionRef| match d {
+        DirectionRef::Plane(b) => base(b),
+        DirectionRef::UcsAxis(..) => true,
+        _ => false,
+    };
+    let source = |c: &CurveSource| matches!(c, CurveSource::UcsOrigin(_));
+    let copy = |c: &EdgeCopy| match &c.source {
+        CopySource::Include(r) => match r {
+            IncludeRef::UcsAxis(..) | IncludeRef::UcsOrigin(_) => true,
+            IncludeRef::Plane(p) => plane(p),
+            _ => false,
+        },
+        CopySource::OnSurface(p) => {
+            p.sources.iter().any(source)
+                || p.faces
+                    .iter()
+                    .any(|f| matches!(f, FaceTarget::Plane(p) if plane(p)))
+        }
+        CopySource::Intersection(p) => {
+            p.curves.iter().any(source)
+                || p.targets
+                    .iter()
+                    .any(|t| matches!(t, IntersectTarget::Plane(p) if plane(p)))
+        }
+        CopySource::SpunProfile(p) => {
+            matches!(&p.axis, SpunAxis::Ref(a) if axis(a))
+                || matches!(&p.selection, SpunSelection::Elements(e) if e.iter().any(source))
+        }
+        _ => false,
+    };
+    !s.visibility.ucs_parts.is_empty()
+        || s.features.iter().any(|f| match &f.kind {
+            FeatureKind::Ucs(_) => true,
+            FeatureKind::Canvas(c) => matches!(c.base, CanvasBase::Ucs(..)),
+            FeatureKind::Sketch(sf) => {
+                matches!(sf.plane, SketchPlane::OnUcs(..)) || sf.copies.iter().any(copy)
+            }
+            FeatureKind::Extrude { options, .. } => options.as_deref().is_some_and(|o| {
+                matches!(&o.start, ExtrudeStart::Object(b) if base(b))
+                    || extent(&o.extent)
+                    || matches!(&o.direction, ExtrudeDirection2::TwoSides(s) if extent(&s.extent))
+            }),
+            FeatureKind::Revolve { options, .. } => options.as_deref().is_some_and(|o| {
+                matches!(&o.axis, Some(RevolveAxisRef::Axis(a)) if axis(a))
+                    || revolve_extent(&o.extent)
+                    || matches!(&o.direction, RevolveDirection::TwoSides(s)
+                        if revolve_extent(&s.extent))
+            }),
+            FeatureKind::Plane(p) => match &p.def {
+                PlaneDef::Offset { base: b, to, .. } => base(b) || to.as_ref().is_some_and(point),
+                PlaneDef::Angle { axis: a, .. } => axis(a),
+                PlaneDef::Mid { a, b } => base(a) || base(b),
+                PlaneDef::ThreePoints(points) => points.iter().any(point),
+                PlaneDef::Tangent { base: b, .. } => base(b),
+                PlaneDef::Perpendicular {
+                    base: b, reference, ..
+                } => {
+                    matches!(b, PerpBase::Flat(b) if base(b))
+                        || reference.as_ref().is_some_and(point)
+                }
+                PlaneDef::TwoEdges { a, b } => axis(a) || axis(b),
+                PlaneDef::AlongPath {
+                    path: p, extent: e, ..
+                } => path(p) || path_extent(e),
+            },
+            FeatureKind::Axis(a) => match &a.def {
+                AxisDef::TwoPlanes(a, b) => base(a) || base(b),
+                AxisDef::TwoPoints(a, b) => point(a) || point(b),
+                AxisDef::PerpToFace { plane: b, point: p } => base(b) || point(p),
+                AxisDef::Revolved(_) | AxisDef::PerpAtPoint { .. } | AxisDef::Edge(_) => false,
+            },
+            FeatureKind::Point(p) => match &p.def {
+                PointDef::AtPoint(p) => point(p),
+                PointDef::TwoEdges(a, b) => axis(a) || axis(b),
+                PointDef::ThreePlanes(planes) => planes.iter().any(base),
+                PointDef::Center(_) => false,
+                PointDef::EdgePlane(a, b) => axis(a) || base(b),
+                PointDef::AlongPath {
+                    path: p, mode: e, ..
+                } => path(p) || path_extent(e),
+            },
+            _ => false,
+        })
+        || s.materials.analyses.iter().any(|a| {
+            a.section().is_some_and(|d| base(&d.base))
+                || a.draft().is_some_and(|d| direction(&d.direction.reference))
+                || a.accessibility().is_some_and(|d| direction(&d.direction))
+        })
 }
 
 /// Braucht der Stand Format 40? Mindestens eine benannte Ansicht, eine Home-Ansicht oder ein
@@ -1681,29 +1790,29 @@ impl<'a> Migrations<'a> {
     /// `profil: n`; Verweise, die heute dieselben Flächen wählen wie ein altes Profil `n`, auch
     /// als `profil: n` (die Datei bleibt auf ihrem Format); sonst als `profile`.
     fn field(&mut self, sketch: FeatureId, sel: &ProfileSel) -> ProfileField {
-        let number = |n| ProfileField {
-            profil: Some(n),
-            ..ProfileField::default()
-        };
-        match sel {
-            ProfileSel::Index(n) => number(*n),
-            ProfileSel::Refs(refs) => match self.of(sketch).and_then(|m| m.legacy_index_of(refs)) {
-                Some(n) => number(n),
-                None => ProfileField {
-                    profile: Some(refs.iter().map(profile_ref_to).collect()),
-                    ..ProfileField::default()
-                },
-            },
-            ProfileSel::Faces(faces) => ProfileField {
-                flaechen: Some(faces.iter().map(face_to).collect()),
-                ..ProfileField::default()
-            },
-            ProfileSel::Curves(curves) => ProfileField {
-                kurven: Some(curves.iter().map(|c| c.index()).collect()),
-                ..ProfileField::default()
-            },
+        if let ProfileSel::Refs(refs) = sel
+            && let Some(n) = self.of(sketch).and_then(|m| m.legacy_index_of(refs))
+        {
+            return profile_field_direct(&ProfileSel::Index(n));
+        }
+        profile_field_direct(sel)
+    }
+}
+
+/// Profilfelder für `sel`, wie es ist (Verweise bleiben Verweise).
+fn profile_field_direct(sel: &ProfileSel) -> ProfileField {
+    let mut field = ProfileField::default();
+    match sel {
+        ProfileSel::Index(n) => field.profil = Some(*n),
+        ProfileSel::Refs(refs) => {
+            field.profile = Some(refs.iter().map(profile_ref_to).collect());
+        }
+        ProfileSel::Faces(faces) => field.flaechen = Some(faces.iter().map(face_to).collect()),
+        ProfileSel::Curves(curves) => {
+            field.kurven = Some(curves.iter().map(|c| c.index()).collect());
         }
     }
+    field
 }
 
 /// Profilfelder jedes Features des Stands (in derselben Reihenfolge).
@@ -1823,7 +1932,15 @@ fn migrate_profiles(origin: &str, features: &mut [SnapshotFeature]) -> Result<()
         }
         | FeatureKind::Revolve {
             sketch, profiles, ..
-        }) = &f.kind
+        }
+        | FeatureKind::Ucs(UcsFeature {
+            snap:
+                SnapRef::Profile {
+                    sketch,
+                    profile: profiles,
+                },
+            ..
+        })) = &f.kind
         else {
             continue;
         };
@@ -1852,6 +1969,8 @@ fn migrate_profiles(origin: &str, features: &mut [SnapshotFeature]) -> Result<()
                     ));
                 }
             }
+            // Ein BKS schreibt nie alte Profilnummern; eine von Hand gesetzte bleibt stehen.
+            ProfileSel::Index(_) if matches!(f.kind, FeatureKind::Ucs(_)) => {}
             ProfileSel::Index(n) => {
                 if let Some(refs) = migrations.of(*sketch).and_then(|m| m.resolvable(*n)) {
                     replace.push((i, ProfileSel::Refs(refs.to_vec())));
@@ -2171,6 +2290,7 @@ fn kind_to(
                 SketchPlane::Standard(p) => PlaneBase::Standard(*p),
                 SketchPlane::OnFace(r) => PlaneBase::Face(r.clone()),
                 SketchPlane::OnPlane(id) => PlaneBase::Plane(*id),
+                SketchPlane::OnUcs(id, p) => PlaneBase::Ucs(*id, *p),
             }),
             kopien: s.copies.iter().map(copy_to).collect(),
             formeln: s
@@ -2299,6 +2419,7 @@ fn kind_to(
         FeatureKind::Plane(p) => KindDto::Konstruktionsebene(Box::new(plane_to(p))),
         FeatureKind::Axis(a) => KindDto::Konstruktionsachse(Box::new(axis_to(a))),
         FeatureKind::Point(p) => KindDto::Konstruktionspunkt(Box::new(construction_point_to(p))),
+        FeatureKind::Ucs(u) => KindDto::Benutzerkoordinatensystem(Box::new(ucs_to(u))),
         FeatureKind::Canvas(c) => KindDto::Leinwand(Box::new(canvas_to(c))),
         FeatureKind::PluginBody(b) => KindDto::PluginKoerper(Box::new(plugin_body_to(b, forms)?)),
     })
@@ -2884,6 +3005,7 @@ fn canvas_to(c: &CanvasFeature) -> LeinwandDto {
             CanvasBase::Standard(p) => PlaneBase::Standard(*p),
             CanvasBase::Face(r) => PlaneBase::Face(r.clone()),
             CanvasBase::Plane(id) => PlaneBase::Plane(*id),
+            CanvasBase::Ucs(id, p) => PlaneBase::Ucs(*id, *p),
         }),
         versatz: c.offset.to_array(),
         winkel: c.angle,
@@ -2918,6 +3040,7 @@ fn canvas_from(origin: &str, name: &str, d: &LeinwandDto) -> Result<CanvasFeatur
             PlaneBase::Standard(p) => CanvasBase::Standard(p),
             PlaneBase::Face(r) => CanvasBase::Face(r),
             PlaneBase::Plane(id) => CanvasBase::Plane(id),
+            PlaneBase::Ucs(id, p) => CanvasBase::Ucs(id, p),
         },
         offset: DVec2::new(
             n(|| tr!("proj-l-position"), d.versatz[0])?,
@@ -3054,6 +3177,10 @@ fn base_to(b: &PlaneBase) -> PlaneDto {
             flaeche: face_to(r),
         },
         PlaneBase::Plane(id) => PlaneDto::Ebene { feature: id.0 },
+        PlaneBase::Ucs(id, p) => PlaneDto::BksEbene {
+            bks: id.0,
+            ebene: plane_name(*p).into(),
+        },
     }
 }
 
@@ -3062,22 +3189,42 @@ fn feature_corrupt(origin: &str, name: &str, msg: String) -> ProjectError {
     ProjectError::corrupt(origin, tr!("proj-ctx-feature", name = name, msg = msg))
 }
 
+/// Ebene XY, XZ oder YZ aus ihrem Namen (Gegenstück zu [`plane_name`]).
+fn plane_from_name(origin: &str, name: &str, value: &str) -> Result<StandardPlane> {
+    match value {
+        "xy" => Ok(StandardPlane::XY),
+        "xz" => Ok(StandardPlane::XZ),
+        "yz" => Ok(StandardPlane::YZ),
+        other => Err(feature_corrupt(
+            origin,
+            name,
+            tr!("proj-unknown-plane", value = quoted(other)),
+        )),
+    }
+}
+
+/// Achse X, Y oder Z aus ihrem Namen (Gegenstück zu [`axis_name`]).
+fn axis_from_name(origin: &str, name: &str, value: &str) -> Result<StdAxis> {
+    match value {
+        "x" => Ok(StdAxis::X),
+        "y" => Ok(StdAxis::Y),
+        "z" => Ok(StdAxis::Z),
+        other => Err(feature_corrupt(
+            origin,
+            name,
+            tr!("proj-unknown-axis", value = quoted(other)),
+        )),
+    }
+}
+
 fn base_from(origin: &str, name: &str, d: &PlaneDto) -> Result<PlaneBase> {
     Ok(match d {
-        PlaneDto::Standard { ebene } => PlaneBase::Standard(match ebene.as_str() {
-            "xy" => StandardPlane::XY,
-            "xz" => StandardPlane::XZ,
-            "yz" => StandardPlane::YZ,
-            other => {
-                return Err(feature_corrupt(
-                    origin,
-                    name,
-                    tr!("proj-unknown-plane", value = other),
-                ));
-            }
-        }),
+        PlaneDto::Standard { ebene } => PlaneBase::Standard(plane_from_name(origin, name, ebene)?),
         PlaneDto::Flaeche { flaeche } => PlaneBase::Face(face_from(origin, name, flaeche)?),
         PlaneDto::Ebene { feature } => PlaneBase::Plane(FeatureId(*feature)),
+        PlaneDto::BksEbene { bks, ebene } => {
+            PlaneBase::Ucs(FeatureId(*bks), plane_from_name(origin, name, ebene)?)
+        }
     })
 }
 
@@ -3151,23 +3298,19 @@ fn axis_ref_to(a: &AxisRef) -> AchseDto {
             kurve: curve.index(),
         },
         AxisRef::Construction(id) => AchseDto::Konstruktionsachse { achse: id.0 },
+        AxisRef::Ucs(id, a) => AchseDto::BksAchse {
+            bks: id.0,
+            achse: axis_name(*a).into(),
+        },
     }
 }
 
 fn axis_ref_from(origin: &str, name: &str, d: &AchseDto) -> Result<AxisRef> {
     Ok(match d {
-        AchseDto::Standard { achse } => AxisRef::Standard(match achse.as_str() {
-            "x" => StdAxis::X,
-            "y" => StdAxis::Y,
-            "z" => StdAxis::Z,
-            other => {
-                return Err(feature_corrupt(
-                    origin,
-                    name,
-                    tr!("proj-unknown-axis", value = quoted(other)),
-                ));
-            }
-        }),
+        AchseDto::Standard { achse } => AxisRef::Standard(axis_from_name(origin, name, achse)?),
+        AchseDto::BksAchse { bks, achse } => {
+            AxisRef::Ucs(FeatureId(*bks), axis_from_name(origin, name, achse)?)
+        }
         AchseDto::Kante { kante } => AxisRef::Edge(edge_from(origin, name, kante)?),
         AchseDto::Skizzenlinie { skizze, kurve } => AxisRef::SketchLine {
             sketch: FeatureId(*skizze),
@@ -3302,11 +3445,17 @@ fn include_to(r: &IncludeRef) -> EinbezugDto {
             ebene: match p {
                 PlaneId::Standard(s) => base_to(&PlaneBase::Standard(*s)),
                 PlaneId::Feature(id) => base_to(&PlaneBase::Plane(*id)),
+                PlaneId::Ucs(id, p) => base_to(&PlaneBase::Ucs(*id, *p)),
             },
         },
         IncludeRef::Axis(a) => EinbezugDto::Achse {
             achse: axis_name(*a).into(),
         },
+        IncludeRef::UcsAxis(id, a) => EinbezugDto::BksAchse {
+            bks: id.0,
+            achse: axis_name(*a).into(),
+        },
+        IncludeRef::UcsOrigin(id) => EinbezugDto::BksUrsprung { bks: id.0 },
         IncludeRef::ConstructionPoint(id) => EinbezugDto::Konstruktionspunkt { feature: id.0 },
         IncludeRef::Origin => EinbezugDto::Ursprung,
         IncludeRef::SketchCurve { sketch, curve } => EinbezugDto::Skizzenkurve {
@@ -3329,23 +3478,17 @@ fn include_from(origin: &str, name: &str, d: &EinbezugDto) -> Result<IncludeRef>
         EinbezugDto::Ebene { ebene } => IncludeRef::Plane(match base_from(origin, name, ebene)? {
             PlaneBase::Standard(s) => PlaneId::Standard(s),
             PlaneBase::Plane(id) => PlaneId::Feature(id),
+            PlaneBase::Ucs(id, p) => PlaneId::Ucs(id, p),
             // Eine Fläche ist keine Ebene zum Einbeziehen (dafür gibt es den Flächenrand).
             PlaneBase::Face(_) => {
                 return Err(feature_corrupt(origin, name, tr!("proj-copy-source-count")));
             }
         }),
-        EinbezugDto::Achse { achse } => IncludeRef::Axis(match achse.as_str() {
-            "x" => StdAxis::X,
-            "y" => StdAxis::Y,
-            "z" => StdAxis::Z,
-            other => {
-                return Err(feature_corrupt(
-                    origin,
-                    name,
-                    tr!("proj-unknown-axis", value = other),
-                ));
-            }
-        }),
+        EinbezugDto::Achse { achse } => IncludeRef::Axis(axis_from_name(origin, name, achse)?),
+        EinbezugDto::BksAchse { bks, achse } => {
+            IncludeRef::UcsAxis(FeatureId(*bks), axis_from_name(origin, name, achse)?)
+        }
+        EinbezugDto::BksUrsprung { bks } => IncludeRef::UcsOrigin(FeatureId(*bks)),
         EinbezugDto::Konstruktionspunkt { feature } => {
             IncludeRef::ConstructionPoint(FeatureId(*feature))
         }
@@ -3369,6 +3512,7 @@ fn curve_source_to(s: &CurveSource) -> KurvenquelleDto {
             ende: v.end,
         },
         CurveSource::ConstructionPoint(id) => KurvenquelleDto::Konstruktionspunkt { feature: id.0 },
+        CurveSource::UcsOrigin(id) => KurvenquelleDto::BksUrsprung { bks: id.0 },
     }
 }
 
@@ -3386,6 +3530,7 @@ fn curve_source_from(origin: &str, name: &str, s: &KurvenquelleDto) -> Result<Cu
         KurvenquelleDto::Konstruktionspunkt { feature } => {
             CurveSource::ConstructionPoint(FeatureId(*feature))
         }
+        KurvenquelleDto::BksUrsprung { bks } => CurveSource::UcsOrigin(FeatureId(*bks)),
     })
 }
 
@@ -3394,6 +3539,7 @@ fn plane_id_from(origin: &str, name: &str, ebene: &PlaneDto) -> Result<PlaneId> 
     match base_from(origin, name, ebene)? {
         PlaneBase::Standard(s) => Ok(PlaneId::Standard(s)),
         PlaneBase::Plane(id) => Ok(PlaneId::Feature(id)),
+        PlaneBase::Ucs(id, p) => Ok(PlaneId::Ucs(id, p)),
         PlaneBase::Face(_) => Err(feature_corrupt(origin, name, tr!("proj-copy-source-count"))),
     }
 }
@@ -3402,6 +3548,7 @@ fn plane_id_to(p: &PlaneId) -> PlaneDto {
     match p {
         PlaneId::Standard(s) => base_to(&PlaneBase::Standard(*s)),
         PlaneId::Feature(id) => base_to(&PlaneBase::Plane(*id)),
+        PlaneId::Ucs(id, p) => base_to(&PlaneBase::Ucs(*id, *p)),
     }
 }
 
@@ -3604,6 +3751,7 @@ fn point_to(p: &PointRef) -> PunktDto {
             punkt: point.index(),
         },
         PointRef::Construction(id) => PunktDto::Konstruktionspunkt { punkt: id.0 },
+        PointRef::Ucs(id) => PunktDto::BksUrsprung { bks: id.0 },
     }
 }
 
@@ -3619,6 +3767,7 @@ fn point_from(origin: &str, name: &str, p: &PunktDto) -> Result<PointRef> {
             point: PointId::from_index(sketch_index(origin, name, *punkt)?),
         },
         PunktDto::Konstruktionspunkt { punkt } => PointRef::Construction(FeatureId(*punkt)),
+        PunktDto::BksUrsprung { bks } => PointRef::Ucs(FeatureId(*bks)),
     })
 }
 
@@ -3780,33 +3929,7 @@ fn plane_from(origin: &str, name: &str, dto: &KonstruktionsebeneDto) -> Result<P
             to: bis.as_ref().map(point).transpose()?,
         },
         PlaneFeatureDto::Winkel { achse, winkel } => PlaneDef::Angle {
-            axis: match achse {
-                AchseDto::Standard { achse } => AxisRef::Standard(match achse.as_str() {
-                    "x" => StdAxis::X,
-                    "y" => StdAxis::Y,
-                    "z" => StdAxis::Z,
-                    other => {
-                        return Err(feature_corrupt(
-                            origin,
-                            name,
-                            tr!("proj-unknown-axis", value = other),
-                        ));
-                    }
-                }),
-                AchseDto::Kante { kante } => AxisRef::Edge(edge_from(origin, name, kante)?),
-                AchseDto::Skizzenlinie { skizze, kurve } => AxisRef::SketchLine {
-                    sketch: FeatureId(*skizze),
-                    curve: CurveId::from_index(sketch_index(origin, name, *kurve)?),
-                },
-                AchseDto::Konstruktionsachse { achse } => AxisRef::Construction(FeatureId(*achse)),
-                AchseDto::Zylinderflaeche { .. } => {
-                    return Err(feature_corrupt(
-                        origin,
-                        name,
-                        tr!("proj-unknown-axis", value = quoted("zylinderflaeche")),
-                    ));
-                }
-            },
+            axis: axis_ref_from(origin, name, achse)?,
             angle: n(|| tr!("proj-l-angle"), *winkel)?,
         },
         PlaneFeatureDto::Mitte { a, b } => PlaneDef::Mid {
@@ -3997,6 +4120,162 @@ fn construction_point_from(origin: &str, name: &str, d: &PunktFeatureDto) -> Res
     Ok(PointFeature { def })
 }
 
+// ---- Benutzerkoordinatensysteme (Format 41) ----------------------------------------------
+
+fn ucs_to(u: &UcsFeature) -> BksDto {
+    let [winkel_x, winkel_y, winkel_z] = u.angles;
+    let [versatz_x, versatz_y, versatz_z] = u.offsets;
+    BksDto {
+        fang: snap_to(&u.snap),
+        z_achse: u.z_axis.as_ref().map(ucs_direction_to),
+        x_achse: u.x_axis.as_ref().map(ucs_direction_to),
+        winkel_x,
+        winkel_y,
+        winkel_z,
+        versatz_x,
+        versatz_y,
+        versatz_z,
+    }
+}
+
+fn ucs_from(origin: &str, name: &str, d: &BksDto) -> Result<UcsFeature> {
+    let n = |label: Label, x: f64| num(origin, &|| field_label(name, label()), x);
+    let direction = |d: &Option<BksRichtungDto>| {
+        d.as_ref()
+            .map(|d| ucs_direction_from(origin, name, d))
+            .transpose()
+    };
+    Ok(UcsFeature {
+        snap: snap_from(origin, name, &d.fang)?,
+        z_axis: direction(&d.z_achse)?,
+        x_axis: direction(&d.x_achse)?,
+        angles: [
+            n(|| tr!("ucs-field-angle-x"), d.winkel_x)?,
+            n(|| tr!("ucs-field-angle-y"), d.winkel_y)?,
+            n(|| tr!("ucs-field-angle-z"), d.winkel_z)?,
+        ],
+        offsets: [
+            n(|| tr!("ucs-field-offset-x"), d.versatz_x)?,
+            n(|| tr!("ucs-field-offset-y"), d.versatz_y)?,
+            n(|| tr!("ucs-field-offset-z"), d.versatz_z)?,
+        ],
+    })
+}
+
+fn ucs_direction_to(d: &DirRef) -> BksRichtungDto {
+    match d {
+        DirRef::Axis(a) => BksRichtungDto::Achse {
+            achse: axis_ref_to(a),
+        },
+        DirRef::Plane(b) => BksRichtungDto::Ebene { ebene: base_to(b) },
+        DirRef::Revolved(f) => BksRichtungDto::Rotationsflaeche {
+            flaeche: face_to(f),
+        },
+    }
+}
+
+fn ucs_direction_from(origin: &str, name: &str, d: &BksRichtungDto) -> Result<DirRef> {
+    Ok(match d {
+        BksRichtungDto::Achse { achse } => DirRef::Axis(axis_ref_from(origin, name, achse)?),
+        BksRichtungDto::Ebene { ebene } => DirRef::Plane(base_from(origin, name, ebene)?),
+        BksRichtungDto::Rotationsflaeche { flaeche } => {
+            DirRef::Revolved(face_from(origin, name, flaeche)?)
+        }
+    })
+}
+
+fn snap_to(s: &SnapRef) -> BksFangDto {
+    match s {
+        SnapRef::Point(p) => BksFangDto::Punkt { punkt: point_to(p) },
+        SnapRef::Curve { curve, at } => BksFangDto::Kurve {
+            kurve: axis_edge_to(curve),
+            stelle: curve_at_to(*at),
+        },
+        SnapRef::Face { face, at } => BksFangDto::Flaeche {
+            flaeche: face_to(face),
+            stelle: match at {
+                FaceAt::Center => FlaechenstelleDto::Mitte,
+                FaceAt::OnEdge { edge, at } => FlaechenstelleDto::Kante {
+                    kante: edge_to(edge),
+                    stelle: curve_at_to(*at),
+                },
+                FaceAt::AxisStart => FlaechenstelleDto::AchseAnfang,
+                FaceAt::AxisMiddle => FlaechenstelleDto::AchseMitte,
+                FaceAt::AxisEnd => FlaechenstelleDto::AchseEnde,
+            },
+        },
+        SnapRef::Profile { sketch, profile } => {
+            let field = profile_field_direct(profile);
+            BksFangDto::Profil {
+                skizze: sketch.0,
+                profil: field.profil,
+                profile: field.profile,
+                flaechen: field.flaechen,
+                kurven: field.kurven,
+            }
+        }
+    }
+}
+
+/// Die Kurven-Indizes eines Profils prüft [`migrate_profiles`] gegen die Skizze.
+fn snap_from(origin: &str, name: &str, d: &BksFangDto) -> Result<SnapRef> {
+    Ok(match d {
+        BksFangDto::Punkt { punkt } => SnapRef::Point(point_from(origin, name, punkt)?),
+        BksFangDto::Kurve { kurve, stelle } => SnapRef::Curve {
+            curve: axis_edge_from(origin, name, kurve)?,
+            at: curve_at_from(*stelle),
+        },
+        BksFangDto::Flaeche { flaeche, stelle } => SnapRef::Face {
+            face: face_from(origin, name, flaeche)?,
+            at: match stelle {
+                FlaechenstelleDto::Mitte => FaceAt::Center,
+                FlaechenstelleDto::Kante { kante, stelle } => FaceAt::OnEdge {
+                    edge: edge_from(origin, name, kante)?,
+                    at: curve_at_from(*stelle),
+                },
+                FlaechenstelleDto::AchseAnfang => FaceAt::AxisStart,
+                FlaechenstelleDto::AchseMitte => FaceAt::AxisMiddle,
+                FlaechenstelleDto::AchseEnde => FaceAt::AxisEnd,
+            },
+        },
+        BksFangDto::Profil {
+            skizze,
+            profil,
+            profile,
+            flaechen,
+            kurven,
+        } => SnapRef::Profile {
+            sketch: FeatureId(*skizze),
+            profile: profile_sel_from(
+                origin,
+                name,
+                *profil,
+                profile.as_deref(),
+                flaechen.as_deref(),
+                kurven.as_deref(),
+            )?,
+        },
+    })
+}
+
+fn curve_at_to(at: CurveAt) -> KurvenstelleDto {
+    match at {
+        CurveAt::Start => KurvenstelleDto::Anfang,
+        CurveAt::Middle => KurvenstelleDto::Mitte,
+        CurveAt::End => KurvenstelleDto::Ende,
+        CurveAt::Center => KurvenstelleDto::Mittelpunkt,
+    }
+}
+
+fn curve_at_from(d: KurvenstelleDto) -> CurveAt {
+    match d {
+        KurvenstelleDto::Anfang => CurveAt::Start,
+        KurvenstelleDto::Mitte => CurveAt::Middle,
+        KurvenstelleDto::Ende => CurveAt::End,
+        KurvenstelleDto::Mittelpunkt => CurveAt::Center,
+    }
+}
+
 fn art_to(a: &BlendArt) -> BlendArtDto {
     match a {
         BlendArt::Rundung { radius } => BlendArtDto::Rundung { radius: *radius },
@@ -4066,6 +4345,7 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
                     PlaneBase::Standard(p) => SketchPlane::Standard(p),
                     PlaneBase::Face(r) => SketchPlane::OnFace(r),
                     PlaneBase::Plane(id) => SketchPlane::OnPlane(id),
+                    PlaneBase::Ucs(id, p) => SketchPlane::OnUcs(id, p),
                 },
                 copies: s
                     .kopien
@@ -4240,6 +4520,7 @@ fn kind_from(origin: &str, name: &str, d: &KindDto, dissolved: &mut usize) -> Re
         KindDto::Konstruktionspunkt(p) => {
             FeatureKind::Point(construction_point_from(origin, name, p)?)
         }
+        KindDto::Benutzerkoordinatensystem(b) => FeatureKind::Ucs(ucs_from(origin, name, b)?),
         KindDto::Leinwand(c) => FeatureKind::Canvas(canvas_from(origin, name, c)?),
         KindDto::PluginKoerper(p) => {
             FeatureKind::PluginBody(Box::new(plugin_body_from(origin, name, p)?))
@@ -4610,6 +4891,10 @@ fn direction_to(d: &DirectionRef) -> RichtungDto {
         DirectionRef::Edge(e) => RichtungDto::Kante(edge_to(e)),
         DirectionRef::Face(f) => RichtungDto::Flaeche(face_to(f)),
         DirectionRef::ConstructionAxis(id) => RichtungDto::Konstruktionsachse(id.0),
+        DirectionRef::UcsAxis(id, a) => RichtungDto::BksAchse {
+            bks: id.0,
+            achse: axis_name(*a).into(),
+        },
     }
 }
 
@@ -4624,6 +4909,9 @@ fn direction_from(origin: &str, name: &str, d: &RichtungDto) -> Result<Direction
         RichtungDto::Kante(e) => DirectionRef::Edge(edge_from(origin, name, e)?),
         RichtungDto::Flaeche(f) => DirectionRef::Face(face_from(origin, name, f)?),
         RichtungDto::Konstruktionsachse(id) => DirectionRef::ConstructionAxis(FeatureId(*id)),
+        RichtungDto::BksAchse { bks, achse } => {
+            DirectionRef::UcsAxis(FeatureId(*bks), axis_from_name(origin, name, achse)?)
+        }
     })
 }
 
@@ -6567,6 +6855,22 @@ fn visibility_to(v: &Visibility) -> Option<SichtbarkeitDto> {
             .filter(|(p, _)| v.origin_shown(*p))
             .map(|(_, d)| d)
             .collect(),
+        bks_teile: v
+            .ucs_parts
+            .iter()
+            .map(|(id, part)| BksTeilDto {
+                bks: id.0,
+                teil: match part {
+                    UcsPart::Origin => BksTeilArtDto::Ursprung,
+                    UcsPart::Axis(StdAxis::X) => BksTeilArtDto::X,
+                    UcsPart::Axis(StdAxis::Y) => BksTeilArtDto::Y,
+                    UcsPart::Axis(StdAxis::Z) => BksTeilArtDto::Z,
+                    UcsPart::Plane(StandardPlane::XY) => BksTeilArtDto::Xy,
+                    UcsPart::Plane(StandardPlane::XZ) => BksTeilArtDto::Xz,
+                    UcsPart::Plane(StandardPlane::YZ) => BksTeilArtDto::Yz,
+                },
+            })
+            .collect(),
         ordner: folders
             .into_iter()
             .filter(|(hidden, _)| *hidden)
@@ -6653,6 +6957,22 @@ fn visibility_from(d: Option<&SichtbarkeitDto>) -> Visibility {
             hidden_origin,
         })
     });
+    v.ucs_parts = d
+        .bks_teile
+        .iter()
+        .map(|t| {
+            let part = match t.teil {
+                BksTeilArtDto::Ursprung => UcsPart::Origin,
+                BksTeilArtDto::X => UcsPart::Axis(StdAxis::X),
+                BksTeilArtDto::Y => UcsPart::Axis(StdAxis::Y),
+                BksTeilArtDto::Z => UcsPart::Axis(StdAxis::Z),
+                BksTeilArtDto::Xy => UcsPart::Plane(StandardPlane::XY),
+                BksTeilArtDto::Xz => UcsPart::Plane(StandardPlane::XZ),
+                BksTeilArtDto::Yz => UcsPart::Plane(StandardPlane::YZ),
+            };
+            (FeatureId(t.bks), part)
+        })
+        .collect();
     for f in &d.ordner {
         match f {
             OrdnerDto::Koerper => v.folders.bodies = true,
@@ -7142,6 +7462,109 @@ fn has_plane_38_data(file: &VersionFile) -> bool {
         })
 }
 
+/// Steht in der Datei ein Benutzerkoordinatensystem, ein Bezug auf eines seiner Kinder oder ein
+/// eingeblendetes Kind (Gegenstück zu [`needs_format_41`])?
+fn has_ucs_41_data(file: &VersionFile) -> bool {
+    let base = |b: &PlaneDto| matches!(b, PlaneDto::BksEbene { .. });
+    let axis = |a: &AchseDto| matches!(a, AchseDto::BksAchse { .. });
+    let point = |p: &PunktDto| matches!(p, PunktDto::BksUrsprung { .. });
+    let path = |p: &PfadDto| matches!(p, PfadDto::Achse { achse } if axis(achse));
+    let path_extent =
+        |e: &AusdehnungDto| matches!(e, AusdehnungDto::BisObjekt { punkt } if point(punkt));
+    let target = |t: &ExtrZielDto| matches!(t, ExtrZielDto::Basis { basis } if base(basis));
+    let extent = |g: &GrenzeDto| matches!(g, GrenzeDto::Objekt { ziel, .. } if target(ziel));
+    let direction = |d: &RichtungDto| match d {
+        RichtungDto::Ebene(b) => base(b),
+        RichtungDto::BksAchse { .. } => true,
+        _ => false,
+    };
+    let source = |q: &KurvenquelleDto| matches!(q, KurvenquelleDto::BksUrsprung { .. });
+    let copy = |c: &EdgeCopyDto| {
+        c.einbezug.as_ref().is_some_and(|r| match r {
+            EinbezugDto::BksAchse { .. } | EinbezugDto::BksUrsprung { .. } => true,
+            EinbezugDto::Ebene { ebene } => base(ebene),
+            _ => false,
+        }) || c.auf_flaeche.as_ref().is_some_and(|p| {
+            p.quellen.iter().any(source)
+                || p.flaechen
+                    .iter()
+                    .any(|f| matches!(f, FlaechenzielDto::Ebene { ebene } if base(ebene)))
+        }) || c.schnittkurve.as_ref().is_some_and(|p| {
+            p.kurven.iter().any(source)
+                || p.ziele
+                    .iter()
+                    .any(|t| matches!(t, SchnittzielDto::Ebene { ebene } if base(ebene)))
+        }) || c.drehprofil.as_ref().is_some_and(|p| {
+            matches!(&p.achse, DrehachseDto::Bezug { achse } if axis(achse))
+                || matches!(&p.auswahl, DrehauswahlDto::Elemente { elemente }
+                    if elemente.iter().any(source))
+        })
+    };
+    let kind = |k: &KindDto| match k {
+        KindDto::Benutzerkoordinatensystem(_) => true,
+        KindDto::Leinwand(l) => base(&l.lage),
+        KindDto::Skizze(s) => base(&s.lage) || s.kopien.iter().any(copy),
+        KindDto::Extrusion { optionen, .. } => optionen.as_ref().is_some_and(|o| {
+            matches!(&o.start, StartDto::Objekt { basis } if base(basis))
+                || extent(&o.grenze)
+                || matches!(&o.richtung, ExtrRichtungDto::ZweiSeiten { grenze, .. }
+                    if extent(grenze))
+        }),
+        KindDto::Rotation { optionen, .. } => optionen.as_ref().is_some_and(|o| {
+            o.achse.as_ref().is_some_and(axis)
+                || matches!(&o.grenze, RotGrenzeDto::Objekt { ziel } if target(ziel))
+                || matches!(&o.richtung, RotRichtungDto::ZweiSeiten {
+                    grenze: RotGrenze2Dto::Objekt { ziel }, ..
+                } if target(ziel))
+        }),
+        KindDto::Konstruktionsebene(p) => match &p.art {
+            PlaneFeatureDto::Versatz { basis, bis, .. } => {
+                base(basis) || bis.as_ref().is_some_and(point)
+            }
+            PlaneFeatureDto::Winkel { achse, .. } => axis(achse),
+            PlaneFeatureDto::Mitte { a, b } => base(a) || base(b),
+            PlaneFeatureDto::DreiPunkte { punkte } => punkte.iter().any(point),
+            PlaneFeatureDto::Tangential { basis, .. } => base(basis),
+            PlaneFeatureDto::Lotrecht { basis, bezug, .. } => {
+                matches!(basis, LotBasisDto::Eben { ebene } if base(ebene))
+                    || bezug.as_ref().is_some_and(point)
+            }
+            PlaneFeatureDto::ZweiKanten { a, b } => axis(a) || axis(b),
+            PlaneFeatureDto::EntlangPfad {
+                pfad, ausdehnung, ..
+            } => path(pfad) || path_extent(ausdehnung),
+        },
+        KindDto::Konstruktionsachse(a) => match a.as_ref() {
+            AxisFeatureDto::ZweiEbenen { a, b } => base(a) || base(b),
+            AxisFeatureDto::ZweiPunkte { punkte } => punkte.iter().any(point),
+            AxisFeatureDto::SenkrechtZurFlaeche { ebene, punkt } => base(ebene) || point(punkt),
+            AxisFeatureDto::Rotationsflaeche { .. }
+            | AxisFeatureDto::SenkrechtAnPunkt { .. }
+            | AxisFeatureDto::Kante { .. } => false,
+        },
+        KindDto::Konstruktionspunkt(p) => match p.as_ref() {
+            PunktFeatureDto::AnScheitelpunkt { punkt } => point(punkt),
+            PunktFeatureDto::DurchZweiKanten { a, b } => axis(a) || axis(b),
+            PunktFeatureDto::DurchDreiEbenen { ebenen } => ebenen.iter().any(base),
+            PunktFeatureDto::Mittelpunkt { .. } => false,
+            PunktFeatureDto::KanteUndEbene { kante, ebene } => axis(kante) || base(ebene),
+            PunktFeatureDto::EntlangPfad {
+                pfad, ausdehnung, ..
+            } => path(pfad) || path_extent(ausdehnung),
+        },
+        _ => false,
+    };
+    file.sichtbarkeit
+        .as_ref()
+        .is_some_and(|v| !v.bks_teile.is_empty())
+        || file.features.iter().any(|f| kind(&f.art))
+        || file.materialien.as_ref().is_some_and(|m| {
+            m.querschnitte.iter().any(|q| base(&q.ebene))
+                || m.entformungen.iter().any(|d| direction(&d.richtung))
+                || m.zugaenglichkeiten.iter().any(|d| direction(&d.richtung))
+        })
+}
+
 /// Steht in der Datei ein Konstruktionspunkt oder ein Bezug darauf in einer Ebene oder Achse
 /// (Gegenstück zu [`needs_format_39`])? Eingezogene Punkte zählen nicht: Den Verweis gibt es als
 /// Platzhalter seit Format 20.
@@ -7599,7 +8022,7 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
             ),
         ));
     }
-    if file.format < 41
+    if file.format < 42
         && file
             .sichtbarkeit
             .as_ref()
@@ -7610,7 +8033,7 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
             tr!(
                 "proj-since-format",
                 what = tr!("proj-feat-visibility-layers"),
-                format = "41"
+                format = "42"
             ),
         ));
     }
@@ -7720,6 +8143,14 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
                 what = tr!("proj-l-extrude-options"),
                 format = "35"
             ),
+        ));
+    }
+    // Benutzerkoordinatensysteme, Bezüge auf ihre Kinder und deren Augen in einer Datei vor
+    // Format 41 ebenso.
+    if file.format < 41 && has_ucs_41_data(&file) {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!("proj-since-format", what = tr!("proj-l-ucs"), format = "41"),
         ));
     }
     // Konstruktionspunkte und Bezüge darauf (Ebene, Achse) in einer Datei vor Format 39 ebenso.

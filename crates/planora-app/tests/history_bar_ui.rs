@@ -567,8 +567,8 @@ fn bar_is_locked_while_a_prompt_is_open() {
 #[test]
 fn hover_shows_the_most_important_dimensions() {
     let (s, [_, e, _]) = chain_model();
-    let kind = &s.document.feature(e).unwrap().kind;
-    let rows = history_bar::hover_rows(&s, kind);
+    let f = s.document.feature(e).unwrap();
+    let rows = history_bar::hover_rows(&s, f);
     assert!(rows.len() <= 2, "{rows:?}");
     assert_eq!(
         rows[0].0, "Höhe",

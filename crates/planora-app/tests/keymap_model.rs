@@ -395,6 +395,8 @@ fn model_defaults_and_conflicts_with_all_actions() {
             Action::ExtrudeSketch,
             Action::RevolveSketch,
             Action::Fillet,
+            // TP 7 E3: das Benutzerkoordinatensystem, im Menü „Konstruieren“ zuerst.
+            Action::Ucs,
             Action::PlaneOffset,
             Action::PlaneAngle,
             Action::PlaneMid,

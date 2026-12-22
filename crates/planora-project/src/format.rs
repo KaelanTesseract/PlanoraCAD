@@ -815,6 +815,12 @@ pub enum RichtungDto {
     Flaeche(FaceRefDto),
     /// Berechnete Konstruktionsachse (Feature, ab Format 36).
     Konstruktionsachse(u64),
+    /// Kinderachse (`x`, `y`, `z`) eines Benutzerkoordinatensystems (ab Format 41).
+    #[serde(rename = "bks_achse")]
+    BksAchse {
+        bks: u64,
+        achse: String,
+    },
 }
 
 /// Eine Entformschrägen-Analyse (ab Format 32). Winkel in Grad, auch bei ausgeschalteter
@@ -990,6 +996,9 @@ pub struct SichtbarkeitDto {
     /// Eingeblendete Grundebenen.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub grundebenen: Vec<GrundebeneDto>,
+    /// Eingeblendete Kinder der Benutzerkoordinatensysteme (ab Format 41).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bks_teile: Vec<BksTeilDto>,
     /// Ausgeblendete Ordner.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ordner: Vec<OrdnerDto>,
@@ -1031,6 +1040,25 @@ pub struct IsolierungDto {
     /// Durch die Isolierung ausgeblendete Grundebenen.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub grundebenen: Vec<GrundebeneDto>,
+}
+
+/// Ein Kind eines Benutzerkoordinatensystems (ab Format 41): das Feature und welches Kind.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+pub struct BksTeilDto {
+    pub bks: u64,
+    pub teil: BksTeilArtDto,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum BksTeilArtDto {
+    Ursprung,
+    X,
+    Y,
+    Z,
+    Xy,
+    Xz,
+    Yz,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
@@ -1640,13 +1668,15 @@ pub struct EdgeRefDto {
 }
 
 /// Lage einer Skizze und Bezug einer Konstruktionsebene: Grundebene, ebene Körperfläche oder
-/// (ab Format 16) eine frühere Konstruktionsebene.
+/// (ab Format 16) eine frühere Konstruktionsebene; ab Format 41 auch eine Kinderebene (`xy`, `xz`,
+/// `yz`) eines Benutzerkoordinatensystems.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "typ", rename_all = "snake_case")]
 pub enum PlaneDto {
     Standard { ebene: String },
     Flaeche { flaeche: FaceRefDto },
     Ebene { feature: u64 },
+    BksEbene { bks: u64, ebene: String },
 }
 
 /// Optionen einer Extrusion (ab Format 35): jedes Feld fehlt, wenn es auf der Vorgabe steht.
@@ -2015,7 +2045,8 @@ pub struct SkizzenkurveDto {
 
 /// Was „3D-Geometrie einbeziehen“ einzieht (ab Format 20): Kante, Rand einer Fläche, Ecke
 /// (Anfang oder Ende einer Kante), Grund- oder Konstruktionsebene, Ursprungsachse (`x`, `y`,
-/// `z`), Konstruktionspunkt (Feature), Ursprung oder Kurve einer anderen Skizze.
+/// `z`), Konstruktionspunkt (Feature), Ursprung oder Kurve einer anderen Skizze; ab Format 41 auch
+/// Achse oder Ursprung eines Benutzerkoordinatensystems.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "typ", rename_all = "snake_case")]
 pub enum EinbezugDto {
@@ -2027,6 +2058,8 @@ pub enum EinbezugDto {
     Konstruktionspunkt { feature: u64 },
     Ursprung,
     Skizzenkurve { skizze: u64, kurve: usize },
+    BksAchse { bks: u64, achse: String },
+    BksUrsprung { bks: u64 },
 }
 
 /// „Auf Fläche projizieren“ (ab Format 20): Quellkurven, Zielflächen und Projektionsart.
@@ -2040,7 +2073,8 @@ pub struct AufFlaecheDto {
 }
 
 /// Quelle von „Auf Fläche projizieren“ (ab Format 20): Kurve einer anderen Skizze, Körperkante,
-/// Ecke (Anfang oder Ende einer Kante) oder Konstruktionspunkt (Feature).
+/// Ecke (Anfang oder Ende einer Kante) oder Konstruktionspunkt (Feature); ab Format 41 auch der
+/// Ursprung eines Benutzerkoordinatensystems.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "typ", rename_all = "snake_case")]
 pub enum KurvenquelleDto {
@@ -2048,6 +2082,7 @@ pub enum KurvenquelleDto {
     Kante { kante: EdgeRefDto },
     Ecke { kante: EdgeRefDto, ende: bool },
     Konstruktionspunkt { feature: u64 },
+    BksUrsprung { bks: u64 },
 }
 
 /// Zielfläche von „Auf Fläche projizieren“ (ab Format 20): Körperfläche oder Grund- bzw.
@@ -2109,6 +2144,11 @@ pub enum AchseDto {
     Konstruktionsachse {
         achse: u64,
     },
+    /// Kinderachse (`x`, `y`, `z`) eines Benutzerkoordinatensystems (ab Format 41).
+    BksAchse {
+        bks: u64,
+        achse: String,
+    },
 }
 
 /// Punkt einer Ebene durch drei Punkte (ab Format 16): Ursprung, Anfang (`ende == false`) oder
@@ -2129,6 +2169,10 @@ pub enum PunktDto {
     /// Berechnete Lage eines früheren Features „Punkt“ (ab Format 39).
     Konstruktionspunkt {
         punkt: u64,
+    },
+    /// Ursprung eines Benutzerkoordinatensystems (ab Format 41).
+    BksUrsprung {
+        bks: u64,
     },
 }
 
@@ -2161,6 +2205,87 @@ pub enum PunktMitteDto {
     Kante { kante: EdgeRefDto },
     Skizzenkurve { skizze: u64, kurve: usize },
     Flaeche { flaeche: FaceRefDto },
+}
+
+/// Benutzerkoordinatensystem (ab Format 41, TP 7 Etappe 3): Fangpunkt, wahlweise die Richtungen
+/// für Z und X, Winkel in Grad und Versätze in mm.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct BksDto {
+    pub fang: BksFangDto,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z_achse: Option<BksRichtungDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x_achse: Option<BksRichtungDto>,
+    pub winkel_x: f64,
+    pub winkel_y: f64,
+    pub winkel_z: f64,
+    pub versatz_x: f64,
+    pub versatz_y: f64,
+    pub versatz_z: f64,
+}
+
+/// Fangpunkt eines Benutzerkoordinatensystems (ab Format 41). Beim Profil steht wie bei einer
+/// Extrusion genau eins der Felder `profil`, `profile`, `flaechen` und `kurven`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum BksFangDto {
+    Punkt {
+        punkt: PunktDto,
+    },
+    Kurve {
+        kurve: AchsKanteDto,
+        stelle: KurvenstelleDto,
+    },
+    Flaeche {
+        flaeche: FaceRefDto,
+        stelle: FlaechenstelleDto,
+    },
+    Profil {
+        skizze: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profil: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<Vec<ProfilVerweisDto>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        flaechen: Option<Vec<FaceRefDto>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kurven: Option<Vec<usize>>,
+    },
+}
+
+/// Stelle auf einer Kurve oder Kante (ab Format 41).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum KurvenstelleDto {
+    Anfang,
+    Mitte,
+    Ende,
+    Mittelpunkt,
+}
+
+/// Stelle auf einer Körperfläche (ab Format 41): Mitte, Stelle auf einer Randkante oder auf der
+/// Achse einer Zylinder- oder Kegelfläche.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum FlaechenstelleDto {
+    Mitte,
+    Kante {
+        kante: EdgeRefDto,
+        stelle: KurvenstelleDto,
+    },
+    AchseAnfang,
+    AchseMitte,
+    AchseEnde,
+}
+
+/// Richtung für Z oder X eines Benutzerkoordinatensystems (ab Format 41): gerade Kante oder Achse,
+/// Normale einer Ebene oder Achse einer Rotationsfläche.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "typ", rename_all = "snake_case")]
+pub enum BksRichtungDto {
+    Achse { achse: AchseDto },
+    Ebene { ebene: PlaneDto },
+    Rotationsflaeche { flaeche: FaceRefDto },
 }
 
 /// Kante als Quelle einer Konstruktionsachse (ab Format 36): Körperkante oder Kurve einer Skizze.
@@ -2957,6 +3082,8 @@ pub enum KindDto {
     Konstruktionsachse(Box<AxisFeatureDto>),
     /// Konstruktionspunkt (ab Format 39, TP 7 Etappe 2).
     Konstruktionspunkt(Box<PunktFeatureDto>),
+    /// Benutzerkoordinatensystem (ab Format 41, TP 7 Etappe 3).
+    Benutzerkoordinatensystem(Box<BksDto>),
     /// Leinwand (ab Format 19, Skizzen 9).
     Leinwand(Box<LeinwandDto>),
     /// Körper eines Plug-ins (ab Format 26, Plug-ins Etappe 6).

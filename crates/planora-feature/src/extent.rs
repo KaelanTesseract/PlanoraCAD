@@ -93,6 +93,7 @@ pub(crate) fn side_length(
                         PlaneBase::Standard(p) => BaseRef::Standard(*p),
                         PlaneBase::Face(r) => BaseRef::Face(r),
                         PlaneBase::Plane(id) => BaseRef::Plane(*id),
+                        PlaneBase::Ucs(id, p) => BaseRef::Ucs(*id, *p),
                     };
                     let (pf, _) = resolve_base_frame(doc, base, &solids, || {
                         tr!("extrude-target-unsupported")
