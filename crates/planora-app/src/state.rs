@@ -653,6 +653,12 @@ pub struct AppState {
     pub com_pick: Option<crate::center_of_mass::ComPick>,
     /// Klicks auf Körper für das Feld „Körper“ des offenen Fensters „Interferenz“ (Kollision).
     pub interference_pick: Option<crate::interference::InterferencePick>,
+    /// Offenes Fenster „Nach Begrenzung auswählen“ (TP 8 E3): Ein Klick auf einen Körper setzt
+    /// dessen Feld „Schwerpunkt“ statt zu wählen ([`crate::select_boundary`]).
+    pub boundary_pick: Option<crate::center_of_mass::ComPick>,
+    /// Form und Griffe des Fensters „Nach Begrenzung auswählen“ in der Ansicht (das Fenster setzt
+    /// sie je Bild); nie im Dokument.
+    pub boundary_view: Option<crate::select_boundary::BoundaryView>,
     /// Was die Ansicht von den Interferenzergebnissen zeichnet (das Fenster setzt es je Bild;
     /// `None`: nichts, auch bei veralteten Ergebnissen).
     pub interference_view: Option<crate::interference::InterferenceView>,
@@ -1718,6 +1724,8 @@ impl AppState {
             selected_analysis: None,
             com_pick: None,
             interference_pick: None,
+            boundary_pick: None,
+            boundary_view: None,
             interference_view: None,
             com_edit_request: None,
             section_edit_request: None,

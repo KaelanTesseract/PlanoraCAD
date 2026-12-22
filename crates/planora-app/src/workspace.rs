@@ -142,6 +142,9 @@ pub struct DocTab {
     /// Befehlsfenster „Nach Name wählen“ (TP 8 E3, Spec §7): wählt erst nach „Suchen“ oder Enter;
     /// Abbrechen und Werkzeugwechsel stellen die alte Auswahl her ([`crate::select_tools`]).
     pub select_name: Option<crate::select_tools::NameDialog>,
+    /// Befehlsfenster „Nach Begrenzung auswählen“ (TP 8 E3, Spec §7): wählt die Treffer sofort;
+    /// Abbrechen und Werkzeugwechsel stellen die alte Auswahl her ([`crate::select_boundary`]).
+    pub select_boundary: Option<crate::select_boundary::BoundaryDialog>,
     /// Befehlsfenster „Interferenz“ (Prüfen, Kollision): wählt Körper in Ansicht und Browser über
     /// [`crate::state::AppState::interference_pick`] und rechnet im Hintergrund. Der Auftrag
     /// läuft weiter, wenn ein anderer Tab vorn ist.
@@ -265,6 +268,7 @@ impl DocTab {
             com_dialog: None,
             select_size: None,
             select_name: None,
+            select_boundary: None,
             interference_dialog: None,
             section_dialog: None,
             zebra_dialog: None,
@@ -1303,7 +1307,7 @@ impl DocTab {
     /// Schließt alle Fenster und Rückfragen des Tabs, außer einem Export-Fenster, das gerade
     /// eine Datei schreibt (es darf nicht ohne Meldung enden).
     pub fn close_dialogs(&mut self) {
-        // „Auswahl nach Größe“ und „Nach Name wählen“ enden wie Abbrechen: die alte Auswahl zurück.
+        // Die Fenster der Auswahlwerkzeuge enden wie Abbrechen: die alte Auswahl zurück.
         crate::select_tools::cancel(self);
         self.dialog = None;
         self.boolean_dialog = None;
@@ -1366,6 +1370,7 @@ impl DocTab {
         // Die gemerkte Auswahl gehört zum alten Stand: nicht zurückholen.
         self.select_size = None;
         self.select_name = None;
+        self.select_boundary = None;
         self.close_dialogs();
         // Ein ganz neuer Zustand (andere Version): die Auswahl des Messens gehört nicht dazu.
         self.measure_dialog = None;

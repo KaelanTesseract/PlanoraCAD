@@ -209,6 +209,7 @@ impl AppState {
             || self.extrude_view_pick
             || self.measure_pick.is_some()
             || self.com_pick.is_some()
+            || self.boundary_pick.is_some()
             || self.interference_pick.is_some()
             || self.zebra_pick.is_some()
             || self.curvature_pick.is_some()
@@ -270,7 +271,11 @@ impl AppState {
                 return None;
             }
             Target::Com(ComSlot::Access)
-        } else if self.measure_pick.is_some() || self.plane_pick.is_some() {
+        } else if self.measure_pick.is_some()
+            || self.plane_pick.is_some()
+            // „Schwerpunkt“ von „Nach Begrenzung auswählen“ ist ein Einzelfeld.
+            || self.boundary_pick.is_some()
+        {
             return None;
         } else if self.edge_picking {
             Target::MarkedEdges

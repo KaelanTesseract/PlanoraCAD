@@ -333,6 +333,18 @@ ohne Auswahlfilter, mit abgeschnittenem Rand des Textes und ohne Platzhalter; na
 Textes bleibt die Auswahl der letzten Suche, bis neu gesucht wird. Der Haken „Körper“ ist gesetzt und
 ohne ihn findet der Befehl nichts.
 
+Im Bau entschieden (Task 12, Kennzeichnung je Punkt, Gründe in `offene-punkte.md`): „Nach Begrenzung
+auswählen“ setzt die Form in den Mittelpunkt des Hüllquaders des Schwerpunktkörpers, achsparallel
+(nicht gemessen, Prüfpunkt Handtest); Vorgaben Quader = Kanten, Zylinder X-Achse = Kante X und Radius
+= halbe größere Kante Y/Z, Kugel Radius = halbe größte Kante, ein neuer Schwerpunkt setzt sie zurück
+(nicht gemessen, Prüfpunkt Handtest); ein Körper, der die Form umschließt, ohne sie zu berühren,
+liegt außen, der Rand zählt als innen (nicht gemessen, Prüfpunkt Handtest); der Schwerpunktkörper
+zählt mit (gemessen, Quelle: Fusion-Messung 2026-12-21), auch bei „Äußere Begrenzung“ (nicht
+gemessen, Prüfpunkt Handtest); Kandidaten sind wählbare Körper ohne Auswahlfilter, Netzkörper mit
+ihrem Anzeigenetz, Körper ohne Dreiecke nie (nicht gemessen, Prüfpunkt Handtest); ein Klick auf
+denselben Körper leert den Schwerpunkt, Griffe je Maß in +X/+Y/+Z, 0,1-mm-Raster (nicht gemessen,
+Prüfpunkt Handtest).
+
 ## 13. Abnahme
 
 Volle Prüfung auf Windows und Linux, Handtest nach eigenem Go, Abgleich der **[Abgleich]**-Stellen

@@ -3811,6 +3811,12 @@ fn run(state: &mut AppState, action: Action) {
                 p.clicked.push(j);
             }
         }
+        // Offenes Befehlsfenster „Nach Begrenzung auswählen“: ein Klick setzt den Schwerpunkt.
+        Action::SelectBody(_, Some(j)) | Action::ToggleBody(j) if state.boundary_pick.is_some() => {
+            if let Some(p) = state.boundary_pick.as_mut() {
+                p.clicked.push(j);
+            }
+        }
         // Offenes Befehlsfenster „Zebra-Analyse“: ebenso.
         Action::SelectBody(_, Some(j)) | Action::ToggleBody(j) if state.zebra_pick.is_some() => {
             if let Some(p) = state.zebra_pick.as_mut() {

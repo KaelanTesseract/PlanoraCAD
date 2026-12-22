@@ -601,6 +601,7 @@ impl Action {
                 | Action::SelectPriorityEdge
                 | Action::SelectThrough
                 | Action::SelectByName
+                | Action::SelectByBoundary
                 | Action::SelectInvert
                 | Action::SelectBySize
         )

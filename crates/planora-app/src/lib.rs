@@ -140,6 +140,7 @@ pub mod running_command;
 pub mod section_analysis;
 pub mod section_cache;
 pub mod section_tool;
+pub mod select_boundary;
 pub mod select_drag;
 pub mod select_filter;
 pub mod select_tools;

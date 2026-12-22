@@ -44,6 +44,8 @@ mod boolean_planar;
 mod boolean_properties;
 #[path = "general_position.rs"]
 mod general_position;
+#[path = "inside.rs"]
+mod inside;
 #[path = "known_mesh_bugs.rs"]
 mod known_mesh_bugs;
 #[path = "mass.rs"]

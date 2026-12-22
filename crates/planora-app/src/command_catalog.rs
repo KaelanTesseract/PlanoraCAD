@@ -98,16 +98,16 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
         Action::PressPull
         | Action::Hole
         | Action::MoveCopy
-        | Action::SelectByBoundary
         | Action::SelectSeedBoundary
         | Action::FindInBrowser
         | Action::FindInWindow
         | Action::FindInTimeline => Err(tr!("catalog-not-yet")),
         // Auswahlwerkzeuge (Spec §7): nicht in der Zeichnung, nicht bei offener Skizze; in alten
         // Versionen schon (sie ändern das Dokument nicht).
-        Action::SelectByName | Action::SelectInvert | Action::SelectBySize => {
-            crate::select_tools::block(state, in_drawing).map_or(Ok(()), Err)
-        }
+        Action::SelectByName
+        | Action::SelectByBoundary
+        | Action::SelectInvert
+        | Action::SelectBySize => crate::select_tools::block(state, in_drawing).map_or(Ok(()), Err),
         // Befehlsbox (Spec §6): nicht in der Zeichnung, die der Skizze nur bei offener Skizze,
         // nicht während ein Befehl läuft (ein Zeichenwerkzeug ohne begonnene Form zählt nicht).
         Action::CommandBox | Action::SketchCommandBox => {

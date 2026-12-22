@@ -239,6 +239,7 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         // Auswahlwerkzeuge (Spec §7): Auswahl ohne Rückgängig-Schritt.
         Action::SelectInvert => crate::select_tools::run_invert(ws),
         Action::SelectByName => crate::select_tools::open_name(ws),
+        Action::SelectByBoundary => crate::select_boundary::open(ws),
         Action::SelectBySize => crate::select_tools::open(ws),
         Action::ExtrudeSketch => {
             // Die Taste ist strenger als das Menü (dünn, wie Fusion): nur mit gewählter Skizze mit
@@ -348,7 +349,6 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         Action::PressPull
         | Action::Hole
         | Action::MoveCopy
-        | Action::SelectByBoundary
         | Action::SelectSeedBoundary
         | Action::FindInBrowser
         | Action::FindInWindow

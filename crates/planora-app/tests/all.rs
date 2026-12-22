@@ -478,6 +478,8 @@ mod section_measure;
 mod section_tool;
 #[path = "section_view.rs"]
 mod section_view;
+#[path = "select_boundary.rs"]
+mod select_boundary;
 #[path = "select_filter.rs"]
 mod select_filter;
 #[path = "select_gestures.rs"]

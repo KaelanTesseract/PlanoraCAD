@@ -1,11 +1,12 @@
 //! Auswahlwerkzeuge (TP 8 E3, Spec §7): „Auswahl invertieren“ (ohne Fenster) sowie „Nach Name
-//! wählen“ und „Auswahl nach Größe“ (Befehlsfenster). Alle ergeben eine normale Auswahl ohne
+//! wählen“, „Nach Begrenzung auswählen“ ([`crate::select_boundary`]) und „Auswahl nach Größe“
+//! (Befehlsfenster). Alle ergeben eine normale Auswahl ohne
 //! Rückgängig-Schritt. Kandidaten sind sichtbare und auswählbare Objekte: ausgeblendete,
 //! wegisolierte und gesperrte („Nicht auswählbar“, Spec §8) zählen nicht
 //! ([`AppState::is_body_pickable`], [`AppState::is_feature_locked`]).
 //!
-//! Das Untermenü „Auswahlwerkzeuge“ im Menü „Auswählen“ zeigt [`MENU`]; spätere Werkzeuge (Nach
-//! Begrenzung, Anfangsknoten und Umgrenzung) kommen dort in der Reihenfolge der Spec dazu. Die
+//! Das Untermenü „Auswahlwerkzeuge“ im Menü „Auswählen“ zeigt [`MENU`]; „Anfangsknoten und
+//! Umgrenzung“ kommt dort in der Reihenfolge der Spec dazu. Die
 //! Fenster teilen den Lebenszyklus ([`SelectWindow`]): Anmelden als laufender Befehl, Abbrechen
 //! stellt die alte Auswahl wieder her ([`Saved`]), OK übernimmt sie.
 
@@ -31,11 +32,11 @@ pub const DOCK_KEY: &str = "select_by_size";
 /// Platz des Fensters „Nach Name wählen“ ([`crate::detach::DIALOG_KEYS`]).
 pub const NAME_DOCK_KEY: &str = "select_by_name";
 
-/// Einträge des Untermenüs „Auswahlwerkzeuge“ in der Reihenfolge der Spec (§7). Spätere Tasks
-/// fügen hier ein: „Nach Begrenzung auswählen“ vor „Auswahl nach Größe“, „Anfangsknoten und
-/// Umgrenzung“ ans Ende.
+/// Einträge des Untermenüs „Auswahlwerkzeuge“ in der Reihenfolge der Spec (§7). Ein späterer Task
+/// fügt „Anfangsknoten und Umgrenzung“ ans Ende.
 pub const MENU: &[Action] = &[
     Action::SelectByName,
+    Action::SelectByBoundary,
     Action::SelectBySize,
     Action::SelectInvert,
 ];
@@ -86,7 +87,7 @@ fn kind_of(p: &Pick) -> Kind {
 }
 
 /// Die wählbaren Körper (eingeblendet, nicht wegisoliert, nicht gesperrt), aufsteigend.
-fn pickable_bodies(state: &AppState) -> impl Iterator<Item = usize> + '_ {
+pub(crate) fn pickable_bodies(state: &AppState) -> impl Iterator<Item = usize> + '_ {
     (0..state.bodies.len()).filter(|j| state.is_body_pickable(*j))
 }
 
@@ -380,7 +381,7 @@ pub fn run_invert(ws: &mut Workspace) {
     }
 }
 
-fn hint(state: &mut AppState, why: String) {
+pub(crate) fn hint(state: &mut AppState, why: String) {
     state.message = None;
     state.info = Some(why);
 }
@@ -400,14 +401,14 @@ pub fn body_size(state: &AppState, j: usize) -> f64 {
 
 /// Die Auswahl vor dem Befehl, zum Wiederherstellen beim Abbrechen.
 #[derive(Clone, Debug, PartialEq)]
-struct Saved {
+pub(crate) struct Saved {
     selection: Selection,
     feature: Option<FeatureId>,
 }
 
 impl Saved {
     /// Merkt die jetzige Auswahl.
-    fn capture(state: &AppState) -> Saved {
+    pub(crate) fn capture(state: &AppState) -> Saved {
         Saved {
             selection: state.selection.clone(),
             feature: state.selected_feature,
@@ -415,7 +416,7 @@ impl Saved {
     }
 
     /// Stellt die Auswahl wieder her, soweit es ihre Elemente noch gibt.
-    fn restore(self, state: &mut AppState) {
+    pub(crate) fn restore(self, state: &mut AppState) {
         let keep: Vec<Pick> = self
             .selection
             .items()
@@ -842,7 +843,7 @@ impl NameDialog {
 
 /// Was die Befehlsfenster der Auswahlwerkzeuge gemeinsam haben: Platz im Tab, Schlüssel für den
 /// laufenden Befehl, Anzeigen und Abbrechen.
-trait SelectWindow: Sized {
+pub(crate) trait SelectWindow: Sized {
     /// Platz in [`crate::dialog`]-Schlüsseln ([`crate::detach::DIALOG_KEYS`]).
     const KEY: &'static str;
     /// Der Platz des Fensters im Tab.
@@ -896,7 +897,7 @@ impl SelectWindow for NameDialog {
 /// Öffnet ein Befehlsfenster der Auswahlwerkzeuge: prüft den Katalog (gesperrt nur ein Hinweis),
 /// lässt ein schon offenes Fenster, wie es ist, schließt sonst andere Befehlsfenster und Wahlmodi
 /// (ein Befehl zur Zeit) und liefert den Tab zum Anlegen des Fensters.
-fn begin<W: SelectWindow>(ws: &mut Workspace, action: Action) -> Option<&mut DocTab> {
+pub(crate) fn begin<W: SelectWindow>(ws: &mut Workspace, action: Action) -> Option<&mut DocTab> {
     if let Err(why) = crate::command_catalog::availability(ws, action) {
         hint(&mut ws.active_tab_mut().state, why);
         return None;
@@ -936,6 +937,10 @@ pub fn cancel(tab: &mut DocTab) {
     if let Some(d) = tab.select_name.take() {
         d.cancel(&mut tab.state);
     }
+    if let Some(d) = tab.select_boundary.take() {
+        d.cancel(&mut tab.state);
+    }
+    crate::select_boundary::clear_view(&mut tab.state);
 }
 
 /// Zeigt die Fenster des aktiven Tabs. Ein anderer Befehl (Fenster, Wahlmodus, Werkzeug der
@@ -944,6 +949,11 @@ pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
     let tab = ws.active_tab_mut();
     show_window::<SizeDialog>(ctx, tab);
     show_window::<NameDialog>(ctx, tab);
+    show_window::<crate::select_boundary::BoundaryDialog>(ctx, tab);
+    // Ohne Fenster keine Form, keine Griffe und kein Wahlmodus in der Ansicht.
+    if tab.select_boundary.is_none() {
+        crate::select_boundary::clear_view(&mut tab.state);
+    }
 }
 
 fn show_window<W: SelectWindow>(ctx: &egui::Context, tab: &mut DocTab) {

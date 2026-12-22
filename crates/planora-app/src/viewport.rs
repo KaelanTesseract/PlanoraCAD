@@ -1118,7 +1118,8 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         && (sketch_view::insert_grips_input(ui, rect, state, grip_hover)
             | crate::plane_grip::input(ui, rect, state, grip_hover)
             | crate::extrude_grip::input(ui, rect, state, grip_hover)
-            | crate::revolve_grip::input(ui, rect, state, grip_hover));
+            | crate::revolve_grip::input(ui, rect, state, grip_hover)
+            | crate::select_boundary::input(ui, rect, state, grip_hover));
     if sketching {
         // Die Skizzenflächen der anderen Fenster nur anmelden (gleiche Ids in jedem Bild): egui
         // trifft einen Druck gegen die Flächen des letzten Bildes, so landet er in der Fläche
@@ -1331,6 +1332,10 @@ pub fn show_in(ui: &mut egui::Ui, state: &mut AppState, free: Option<Rect>) {
         // Befehlsfenster „Schwerpunkt“ (10b): Ein Klick auf einen Körper nimmt ihn in das Feld
         // „Körper“ auf oder heraus, statt zu wählen.
         crate::center_of_mass::pick_input(&response, rect, state);
+    } else if !sketching && state.boundary_pick.is_some() {
+        // Befehlsfenster „Nach Begrenzung auswählen“ (TP 8 E3): Ein Klick auf einen Körper setzt
+        // den Schwerpunkt, statt zu wählen.
+        crate::select_boundary::pick_input(&response, rect, state);
     } else if !sketching && state.interference_pick.is_some() {
         // Befehlsfenster „Interferenz“: wie „Schwerpunkt“ füllt ein Klick auf einen Körper dessen Feld.
         crate::interference::pick_input(&response, rect, state);
@@ -1838,6 +1843,8 @@ fn paint_pane(
     if let Some(v) = &state.measure_view {
         crate::measure_overlay::strokes_of(v, state, &view, &mut strokes);
     }
+    // Form des Fensters „Nach Begrenzung auswählen“ (TP 8 E3); Körper verdecken sie.
+    crate::select_boundary::strokes(state, &view, &mut strokes);
     painter.set(
         scene_slot,
         eframe::egui_wgpu::Callback::new_paint_callback(
@@ -1928,6 +1935,7 @@ fn paint_pane(
     overlay.extend(crate::comb_dialog::pick_outlines(state, &pv));
     overlay.extend(crate::draft_dialog::pick_outlines(state, &pv));
     overlay.extend(crate::access_dialog::pick_outlines(state, &pv));
+    overlay.extend(crate::select_boundary::pick_outlines(state, &pv));
     overlay.extend(crate::center_of_mass::glyph_shapes(state, &pv));
     // Rahmen, Linienzug oder Weg einer laufenden Ziehauswahl (TP 8) obenauf, nur im Fenster, in
     // dem sie begann (ohne Ziehauswahl der Rahmen des Fenster-Zooms im aktiven).
@@ -1958,6 +1966,8 @@ fn paint_pane(
         crate::extrude_grip::paint(painter, rect, state);
         // Winkelgriffe des Fensters „Drehen“.
         crate::revolve_grip::paint(painter, rect, state);
+        // Maßgriffe des Fensters „Nach Begrenzung auswählen“.
+        crate::select_boundary::paint(painter, rect, state);
         // Pfeil der Zugrichtung des Fensters „Entformschräge“ (10g).
         crate::draft_dialog::paint_arrow(painter, rect, state);
     }

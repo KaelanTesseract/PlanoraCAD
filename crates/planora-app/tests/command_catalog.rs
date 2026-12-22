@@ -84,11 +84,7 @@ fn press_pull_is_grey_with_reason() {
 
 #[test]
 fn later_actions_are_grey_and_do_nothing() {
-    for a in [
-        Action::SelectByBoundary,
-        Action::SelectSeedBoundary,
-        Action::FindInWindow,
-    ] {
+    for a in [Action::SelectSeedBoundary, Action::FindInWindow] {
         assert!(availability(&ws(), a).is_err(), "{a:?}");
         let (mut w, _) = sketch_ws();
         let before = w.active_tab().state.document.features().len();
