@@ -965,6 +965,32 @@ In der 3D-Ansicht wählst du wie in Fusion mit der linken Taste.
 - **Datei:** Die Sätze werden mit dem Dokument gespeichert, und zwar im Dateiformat 37, aber nur, wenn es Sätze gibt; Dateien ohne Sätze bleiben unverändert im alten Format.
 - **Drehen und Schwenken:** Umschalt und mittlere Taste drehen, die mittlere Taste schwenkt. Am Navigationswürfel dreht weiter die linke Taste.
 
+## Bedienung: Markierungsmenü, Befehlsbox und Auswahlwerkzeuge
+
+**Markierungsmenü.** Ein Rechtsklick (drücken und loslassen ohne Zug) in der 3D-Ansicht oder in der offenen Skizze öffnet ein Rad mit acht Plätzen; darunter steht die Liste mit den Einträgen zum Element unter dem Zeiger. Das Rad zeigt oben „Wiederholen <Befehl>“, „Drücken/Ziehen“, „Wiederherstellen“, „Bohrung“, „Skizze ▾“, „Verschieben/Kopieren“, „Rückgängig“ und „Löschen“. Läuft gerade ein Befehl (ein Fenster zum Erzeugen oder Bearbeiten, ein Auswahlwerkzeug, Messen, ein Skizzenwerkzeug, ein Navigationswerkzeug), stehen dort „OK“ und „Abbrechen“ statt Wiederholen, Wiederherstellen und Rückgängig.
+- **Rad schließen:** Esc, ein Klick daneben oder die mittlere Taste. Das Schließen ändert nichts.
+- **Auswahl:** Liegt der Zeiger auf einem Element, das schon gewählt ist, bleibt die ganze Auswahl; sonst wird das Element gewählt. Auf leerem Grund bleibt die Auswahl stehen.
+- **Rechts ziehen:** Wer die rechte Taste drückt, zieht und loslässt, wählt den Befehl der Richtung, ohne zweiten Klick. Bei schnellem Zug erscheint kein Rad; hältst du länger als eine Viertelsekunde, kommt es. Nach unten ziehen ist die Linie; unten und dann weiter nach links ist „Versatz“, unten und wieder hoch ist „Skizze fertig stellen“. Ein Zug ändert die Auswahl nie.
+- **„Skizze ▾“:** Ein Klick (im Zug: das Erreichen des Platzes unten) öffnet das Skizzenrad, das das erste ersetzt. Ohne offene Skizze wird zuerst „Skizze erstellen“ gestartet.
+- **Graue Plätze:** Was in der Lage nicht geht, bleibt am Platz, ist aber gedämpft; der Mauszeiger nennt den Grund. „Drücken/Ziehen“, „Bohrung“ und „Verschieben/Kopieren“ sind im Modell grau, solange es die Befehle noch nicht gibt; in der Skizze ist „Verschieben/Kopieren“ das vorhandene Skizzenwerkzeug.
+- **Liste:** Sie bietet je nach Element (Körper, Fläche, Kante, Ecke, Skizze, Skizzenkurve, Konstruktionsgeometrie, leerer Grund) die bisherigen Einträge des Rechtsklickmenüs; es fällt keiner weg. Neu sind „In Browser suchen“, „In Fenster suchen“ und „In Zeitachse suchen“ (siehe unten).
+- Über dem Navigationswürfel, dem Home-Knopf und der Triade der 3D-Skizze öffnet der Rechtsklick weiter deren eigenes Menü.
+
+**Befehlsbox (Taste S).** Die Taste S öffnet am Zeiger eine kleine Box mit dem Titel „Konstruktion-Verknüpfungen“ (im Modell) bzw. „Skizze-Verknüpfungen“ (in der Skizze). Sie zeigt angeheftete Befehle; im Modell sind das anfangs „Extrudieren“ und „Abrunden“, in der Skizze Linie, Rechteck mit zwei Punkten und Kreis. Tippst du, sucht sie in allen Befehlen: Teile von Wörtern genügen, Groß und Klein sind gleich, alle getippten Wörter müssen passen. Zuerst stehen Namen, die so beginnen, dann Namen mit einem Wort, das so beginnt, dann der Rest; es gibt höchstens 12 Treffer. Ein Klick oder Enter führt den Befehl aus. Befehle lassen sich anheften und wieder lösen. Die Box öffnet nicht, solange ein Befehl läuft oder du in einem Eingabefeld tippst. Die Taste ist wie alle anderen in den Einstellungen belegbar; eine eigene Belegung von S bleibt unangetastet.
+
+**Auswahlwerkzeuge.** Im Menü „Auswählen“ gibt es das Untermenü „Auswahlwerkzeuge“. Abbrechen stellt die frühere Auswahl wieder her; nur „Auswahl invertieren“ ist ein Rückgängig-Schritt.
+- **„Nach Name wählen“:** Du tippst einen Namen (Teilwort genügt) und lässt mit „Körper“ festlegen, was gesucht wird. „Suchen“ oder Enter wählt die Treffer; der Browser klappt zu ihnen auf. Die Treffer stehen unter „Ausgewählte Elemente“; OK übernimmt sie.
+- **„Nach Begrenzung auswählen“:** Du legst mit „Schwerpunkt“ (ein Körper), „Begrenzungsform“ (Quader, Zylinder oder Kugel, mit Griffen und Maßfeldern „Min“ und „Max“) und „Auswahltyp“ eine Form fest. Ein Haken „Geschnitten“ nimmt auch Körper mit, die die Form nur schneiden. Die Auswahl folgt der Form.
+- **„Auswahl nach Größe“:** wählt Körper, deren Größe zwischen „Min“ und „Max“ liegt.
+- **„Auswahl invertieren“:** wählt statt der gewählten Elemente alle anderen der gleichen Art. Ist nichts gewählt, wird alles Sichtbare gewählt: Körper und Skizzen mit Inhalt, keine Konstruktionsgeometrie und keine Leinwände.
+- **„Anfangsknoten und Umgrenzung“:** Mit den Feldern „Umgrenzung“ und „Ausgangsfläche“ und dem Knopf „Aktualisieren“ wählst du von einer Fläche aus alle zusammenhängenden Flächen bis zur Umgrenzung. OK legt daraus einen Auswahlsatz an.
+
+**Suchen aus dem Menü.** Im Markierungsmenü und im Kontextmenü der Browserzeilen und der Zeitleiste stehen drei Befehle, die ein Element in den drei Bereichen zeigen:
+- **„In Browser suchen“:** klappt den Browser bis zur Zeile auf und rollt hin; die Auswahl bleibt.
+- **„In Fenster suchen“:** wählt das Element und passt die Ansicht darauf ein (ohne Animation).
+- **„In Zeitachse suchen“:** wählt in der Zeitleiste den Schritt des Elements; bei Körpern die Kette bis zu ihrer Spitze. Grundebenen haben keinen Schritt.
+Ohne Auswahl sind sie grau („Nichts ausgewählt“).
+
 ## Ansicht und Navigation
 
 Die 3D-Ansicht lässt sich bedienen wie in Fusion: mit Navigationsleiste, Ansichtswürfel, visuellen Stilen, benannten Ansichten und bis zu vier Ansichtsfenstern. Alles hier wirkt auf das **aktive Fenster**. Kamera, Stil und Fenster sind Sitzungszustand je Tab: Sie stehen nicht im Rückgängig und ändern das Dokument nicht. Ausnahmen stehen bei den benannten Ansichten.
