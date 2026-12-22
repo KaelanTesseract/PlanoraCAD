@@ -1140,8 +1140,9 @@ fn step_label(state: &AppState, v: &StepView) -> String {
 /// Kontextmenü eines Schritts: Bearbeiten, Umbenennen, Unterdrücken bzw. Aktivieren, Löschen
 /// (die Befehle, die früher die Schrittzeilen im Feature-Baum hatten).
 fn step_menu(r: &egui::Response, state: &AppState, id: FeatureId, action: &mut Option<Action>) {
-    let items = step_menu_items(state, id);
     r.context_menu(|ui| {
+        // Die Einträge entstehen erst bei offenem Menü (die Suchzeilen sind teuer, je Schritt und Bild).
+        let items = step_menu_items(state, id);
         let last = items.len().saturating_sub(1);
         for (i, item) in items.iter().enumerate() {
             // „Löschen“ steht als letzter Eintrag hinter einer Trennlinie.
