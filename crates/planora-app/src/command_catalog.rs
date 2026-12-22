@@ -376,6 +376,7 @@ fn icon_of(a: Action) -> Option<IconSource> {
         | A::SketchHidePicked
         | A::SketchShowDimensionFinished => font(Icon::Display),
         A::SketchEditPicked | A::SketchSaveAsDxf => font(Icon::SketchOnPlane),
+        A::FinishSketch => font(Icon::EndSketch),
         A::SketchLookAt => hand(HandIcon::LookAt),
         A::PluginReload | A::SketchCompute => font(Icon::Settings),
         A::ManageLostProjections => font(Icon::Warning),

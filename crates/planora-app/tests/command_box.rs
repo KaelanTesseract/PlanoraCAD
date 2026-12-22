@@ -103,8 +103,15 @@ fn search_prefix_before_word_before_substring() {
 fn search_all_words_case_insensitive() {
     de();
     let w = model_ws();
-    // „Skizze fertig stellen“ ist keine Aktion (das Skizzenrad hat den Platz, Task 6); dieselbe
-    // Regel an „Skizze erstellen“.
+    // Die Skizzenbox findet „Skizze fertig stellen“ über Anfangsstücke der Wörter, ohne Rücksicht
+    // auf die Schreibung.
+    let hits = search("SKIZZE fert", Area::Sketch, &w);
+    assert_eq!(
+        hits.first().map(|h| h.label.as_str()),
+        Some("Skizze fertig stellen")
+    );
+    assert_eq!(hits[0].action, HitAction::App(Action::FinishSketch));
+    // Im Modell: „Skizze erstellen“.
     let hits = search("SKIZZE ers", Area::Model, &w);
     assert_eq!(
         hits.first().map(|h| h.label.as_str()),

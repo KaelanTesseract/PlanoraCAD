@@ -185,7 +185,7 @@ fn finished_sketch_menu_stays_inside_at_the_corner() {
         &seen,
         &[
             t("action-sketch-edit-picked"),
-            t("action-sketch-hide-picked"),
+            t("action-toggle-visibility"),
         ],
     );
 }

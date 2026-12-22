@@ -2351,89 +2351,50 @@ pub fn show_overlay_in(ui: &mut egui::Ui, pane: usize, rect: Rect, state: &mut A
     response.hovered()
 }
 
-/// Rechtsklickmenü der Skizze (Skizzen 11a, 11b): „Kopieren“, „Ausschneiden“ und „Einfügen“ mit
-/// ihren Tasten (Kopieren und Ausschneiden gedämpft ohne Auswahl, Einfügen gedämpft bei leerer
-/// Zwischenablage), dann „Krümmungsanzeige ein/aus“, gedämpft, wenn nur Linien gewählt sind. Ein
-/// Klick auf einen Punkt führt ihn aus (die Zwischenablage gehört dem Arbeitsbereich, der Eintrag
-/// geht über [`AppState::clip_request`]); ein Linksklick daneben schließt das Menü (Esc und ein
-/// neuer Rechtsklick über die Sitzung).
+/// Rechtsklickmenü der Skizze (Skizzen 11a, 11b; TP 8 E3): die Zeile „Skizzenkurve oder -punkt“
+/// der Liste des Markierungsmenüs ([`crate::marking_menu::list::sketch_curve_list`]) als schlichtes
+/// Menü: OK, Abbrechen, „Kopieren“, „Ausschneiden“ und „Einfügen“ mit ihren Tasten (Kopieren und
+/// Ausschneiden gedämpft ohne Auswahl, Einfügen gedämpft bei leerer Zwischenablage),
+/// „Krümmungsanzeige ein/aus“ (gedämpft, wenn nur Linien gewählt sind) und „In Browser suchen“.
+/// Ein Klick führt den Befehl aus ([`AppState::list_request`], die Zwischenablage gehört dem
+/// Arbeitsbereich); ein Linksklick daneben schließt das Menü (Esc und ein neuer Rechtsklick über
+/// die Sitzung).
 fn show_curve_menu(ui: &egui::Ui, state: &mut AppState) {
     let Some(at) = state.sketch_session.as_ref().and_then(|se| se.curve_menu) else {
         return;
     };
-    let can = state
-        .session_sketch()
-        .zip(state.sketch_session.as_ref())
-        .is_some_and(|(sk, se)| se.can_toggle_curvature(sk));
-    let has_selection = state.sketch_session.as_ref().is_some_and(|se| {
-        se.selection
+    let list = crate::marking_menu::list::sketch_curve_list();
+    let closed = crate::marking_menu::list::show_plain(ui, state, at, &list, |state, a| {
+        let se = state.sketch_session.as_ref()?;
+        let has_selection = se
+            .selection
             .iter()
-            .any(|i| matches!(i, Item::Curve(_) | Item::Point(_)))
-    });
-    let has_clip = state
-        .sketch_session
-        .as_ref()
-        .is_some_and(|se| se.clip_filled);
-    let km = crate::keymap::mouse::current(ui.ctx());
-    let mut run = false;
-    let mut clip = None;
-    let response = theme::field_area(
-        egui::Id::unique("planora-sketch-curve-menu"),
-        pos2(at.0, at.1),
-    )
-    .order(egui::Order::Foreground)
-    // An der Zeigerstelle: ins Fenster einpassen (`field_area` tut das nicht, siehe dort).
-    .constrain(true)
-    .show(ui.ctx(), |ui| {
-        egui::Frame::popup(ui.style()).show(ui, |ui| {
-            ui.scope(|ui| {
-                theme::menu_style(ui.style_mut());
-                for (action, label, enabled) in [
-                    (Action::SketchCopy, tr!("action-sketch-copy"), has_selection),
-                    (Action::SketchCut, tr!("action-sketch-cut"), has_selection),
-                    (Action::SketchPaste, tr!("action-sketch-paste"), has_clip),
-                ] {
-                    let button = egui::Button::new(label).shortcut_text(
-                        egui::RichText::new(crate::keymap::shortcut_hint(&km, action))
-                            .font(theme::kbd_font()),
-                    );
-                    if ui.add_enabled(enabled, button).clicked() {
-                        clip = Some(action);
-                    }
-                }
-                ui.separator();
-                let item = ui.add_enabled(
-                    can,
-                    egui::Button::new(tr!("action-sketch-toggle-curvature")),
-                );
-                if !can {
-                    item.on_disabled_hover_text(tr!("sketch-comb-select-curve"));
-                } else if item.clicked() {
-                    run = true;
-                }
-            });
-        });
-    });
-    let outside = ui.input(|i| i.pointer.primary_pressed())
-        && ui
-            .input(|i| i.pointer.interact_pos())
-            .is_some_and(|p| !response.response.rect.contains(p));
-    if let Some(action) = clip {
-        state.clip_request = Some(action);
-        if let Some(se) = state.sketch_session.as_mut() {
-            se.curve_menu = None;
+            .any(|i| matches!(i, Item::Curve(_) | Item::Point(_)));
+        match a {
+            Action::SketchCopy | Action::SketchCut if !has_selection => {
+                Some(tr!("list-need-selection"))
+            }
+            Action::SketchPaste if !se.clip_filled => Some(tr!("list-clip-empty")),
+            Action::SketchToggleCurvature
+                if !state
+                    .session_sketch()
+                    .is_some_and(|sk| se.can_toggle_curvature(sk)) =>
+            {
+                Some(tr!("sketch-comb-select-curve"))
+            }
+            _ => None,
         }
-    } else if run {
-        crate::curvature_dialog::toggle(state);
-    } else if outside && let Some(se) = state.sketch_session.as_mut() {
+    });
+    if closed && let Some(se) = state.sketch_session.as_mut() {
         se.curve_menu = None;
     }
 }
 
 /// Rechtsklickmenü auf fertiger Skizzengeometrie in der 3D-Ansicht (Skizzen 12, Task 8) am Ort
-/// [`AppState::sketch_pick_menu`]: „Skizze bearbeiten“ und „Ausblenden“ (Auge der Skizze) wie im
-/// Baum, beide belegbar ([`Action::SketchEditPicked`], [`Action::SketchHidePicked`]). Ein
-/// Linksklick daneben schließt das Menü, ebenso Esc.
+/// [`AppState::sketch_pick_menu`]: die Liste des Markierungsmenüs für die Skizzenkurve oder den
+/// Skizzenpunkt ([`crate::marking_menu::list`]) als schlichtes Menü bis Task 9: „Skizze
+/// bearbeiten“, Haken „Maße anzeigen“, „Ein-/Ausblenden“ (Auge der Skizze) und „Auswahlsatz
+/// erstellen“ bleiben darin. Ein Klick daneben oder Esc schließt es.
 pub fn show_sketch_pick_menu(ui: &egui::Ui, state: &mut AppState) {
     let Some(at) = state.sketch_pick_menu else {
         return;
@@ -2442,78 +2403,8 @@ pub fn show_sketch_pick_menu(ui: &egui::Ui, state: &mut AppState) {
         state.sketch_pick_menu = None;
         return;
     }
-    let km = crate::keymap::mouse::current(ui.ctx());
-    let mut chosen = None;
-    let mut create_set = false;
-    let read_only = state.read_only_view;
-    let response = theme::field_area(
-        egui::Id::unique("planora-sketch-pick-menu"),
-        pos2(at.0, at.1),
-    )
-    .order(egui::Order::Foreground)
-    // An der Zeigerstelle: ins Fenster einpassen (`field_area` tut das nicht, siehe dort).
-    .constrain(true)
-    .show(ui.ctx(), |ui| {
-        egui::Frame::popup(ui.style()).show(ui, |ui| {
-            ui.scope(|ui| {
-                theme::menu_style(ui.style_mut());
-                let entry = |ui: &mut egui::Ui, action: Action, label: String| {
-                    let keys = crate::keymap::shortcut_hint(&km, action);
-                    let mut b = egui::Button::new(label);
-                    if !keys.is_empty() {
-                        b = b.shortcut_text(egui::RichText::new(keys).font(theme::kbd_font()));
-                    }
-                    ui.add(b).clicked().then_some(action)
-                };
-                chosen = chosen.or(entry(
-                    ui,
-                    Action::SketchEditPicked,
-                    tr!("action-sketch-edit-picked"),
-                ));
-                // Haken „Maße anzeigen“ der fertigen Skizze (Task 9), danach „Ausblenden“.
-                if let Some(on) = state
-                    .picked_sketch()
-                    .and_then(|id| state.sketch_dimension_menu(id))
-                {
-                    let mut checked = on;
-                    if ui
-                        .checkbox(&mut checked, tr!("tree-sketch-show-dimension"))
-                        .clicked()
-                    {
-                        chosen = chosen.or(Some(Action::SketchShowDimensionFinished));
-                    }
-                }
-                chosen = chosen.or(entry(
-                    ui,
-                    Action::SketchHidePicked,
-                    tr!("action-sketch-hide-picked"),
-                ));
-                // TP 8: „Auswahlsatz erstellen“ aus der Auswahl.
-                ui.separator();
-                create_set = crate::browser::selection_set_create_entry(ui, !read_only);
-            });
-        });
-    });
-    let outside = ui.input(|i| i.pointer.primary_pressed())
-        && ui
-            .input(|i| i.pointer.interact_pos())
-            .is_some_and(|p| !response.response.rect.contains(p));
-    let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
-    match chosen {
-        Some(Action::SketchEditPicked) => state.edit_picked_sketch(),
-        Some(Action::SketchHidePicked) => state.hide_picked_sketch(),
-        Some(Action::SketchShowDimensionFinished) => {
-            state.sketch_pick_menu = None;
-            if let Some(id) = state.picked_sketch() {
-                state.toggle_finished_dimensions(id);
-            }
-        }
-        _ if create_set => {
-            state.sketch_pick_menu = None;
-            let _ = state.create_selection_set();
-        }
-        _ if outside || escape => state.sketch_pick_menu = None,
-        _ => {}
+    if crate::marking_menu::list::show_list(ui, state, at) {
+        state.sketch_pick_menu = None;
     }
 }
 

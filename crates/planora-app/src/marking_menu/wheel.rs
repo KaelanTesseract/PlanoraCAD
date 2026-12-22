@@ -105,8 +105,7 @@ pub fn slot(wheel: Wheel, d: Dir, running: bool) -> Slot {
 }
 
 /// Die Aktion hinter einem Feld; mit `in_sketch` die Skizzenfassung, wo es sie gibt.
-/// `None` für `SketchMenu` (kein Befehl) und für `FinishSketch` (es gibt noch keine
-/// `Action` dafür, siehe Bericht zu Task 6).
+/// `None` nur für `SketchMenu` (kein Befehl).
 pub fn slot_action(slot: Slot, in_sketch: bool) -> Option<Action> {
     let a = match slot {
         Slot::Repeat if in_sketch => Action::SketchRepeatLast,
@@ -122,7 +121,7 @@ pub fn slot_action(slot: Slot, in_sketch: bool) -> Option<Action> {
         Slot::Delete => Action::DeleteSelection,
         Slot::Ok => Action::MarkingOk,
         Slot::Cancel => Action::MarkingCancel,
-        Slot::FinishSketch => return None,
+        Slot::FinishSketch => Action::FinishSketch,
         Slot::Rectangle => Action::SketchRectangle,
         Slot::Spline => Action::SketchSplineFit,
         Slot::Project => Action::SketchProjectEdge,

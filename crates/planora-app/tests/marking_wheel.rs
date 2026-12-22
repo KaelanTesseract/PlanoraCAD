@@ -104,15 +104,25 @@ fn sketch_wheel_layout() {
 
 #[test]
 fn every_slot_has_an_action() {
-    // SketchMenu ist kein Befehl. FinishSketch hat noch keine Action (siehe Bericht).
+    // SketchMenu ist kein Befehl.
     for s in ALL_SLOTS {
         for in_sketch in [false, true] {
             let a = slot_action(s, in_sketch);
             match s {
-                Slot::SketchMenu | Slot::FinishSketch => assert_eq!(a, None, "{s:?}"),
+                Slot::SketchMenu => assert_eq!(a, None, "{s:?}"),
                 _ => assert!(a.is_some(), "{s:?} in_sketch={in_sketch}"),
             }
         }
+    }
+}
+
+#[test]
+fn finish_sketch_slot_has_its_action() {
+    for in_sketch in [false, true] {
+        assert_eq!(
+            slot_action(Slot::FinishSketch, in_sketch),
+            Some(Action::FinishSketch)
+        );
     }
 }
 

@@ -722,6 +722,8 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
                 state.open_sketch_dxf(id);
             }
         }
+        // Derselbe Weg wie der Knopf „Skizze fertig stellen“ unten im Skizzenfeld.
+        Action::FinishSketch => ws.active_tab_mut().state.close_sketch(),
         Action::SketchEditPicked => ws.active_tab_mut().state.edit_picked_sketch(),
         Action::SketchHidePicked => ws.active_tab_mut().state.hide_picked_sketch(),
         Action::SketchShowDimensionFinished => {

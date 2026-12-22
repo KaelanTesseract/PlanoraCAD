@@ -359,10 +359,10 @@ pub struct AppState {
     /// Der Hinweis `info` beschreibt die Änderung, aus der der nächste Verlaufsschritt wird (etwa
     /// die Zusammenfassung von „STEP importieren“): dieser eine Schritt beendet ihn nicht.
     pub info_outlives_step: bool,
-    /// Ein Eintrag des Rechtsklickmenüs der Skizze (Kopieren, Ausschneiden, Einfügen) wurde
-    /// gewählt; der Verteiler der App führt ihn mit der Zwischenablage des Arbeitsbereichs aus
-    /// (Skizzen 11b).
-    pub clip_request: Option<crate::keymap::Action>,
+    /// Ein Befehl der Liste des Markierungsmenüs (TP 8 E3) wurde gewählt; der Arbeitsbereich führt
+    /// ihn je Bild aus ([`crate::workspace::Workspace::serve_list_request`]), auch Kopieren,
+    /// Ausschneiden und Einfügen der Skizze mit der Zwischenablage des Arbeitsbereichs.
+    pub list_request: Option<crate::command_box::HitAction>,
     /// Laufende Nummer je Bezeichnung für neue Features („Quader 1“, „Quader 2“, …); zählt
     /// nur hoch, damit Namen auch nach dem Löschen eindeutig bleiben.
     name_counters: BTreeMap<String, u64>,
@@ -1611,7 +1611,7 @@ impl AppState {
             message: None,
             info: None,
             info_outlives_step: false,
-            clip_request: None,
+            list_request: None,
             name_counters: BTreeMap::new(),
             selected_feature: None,
             timeline_selection: Vec::new(),
@@ -2643,6 +2643,13 @@ impl AppState {
     /// „Sichtbarkeit umschalten“ (Taste V): die gewählte Skizze, Konstruktions- oder Grundebene,
     /// sonst der gewählte Körper. `false`, wenn nichts davon gewählt ist.
     pub fn toggle_selected_visibility(&mut self) -> bool {
+        // Eine gewählte Kurve oder ein gewählter Punkt einer fertigen Skizze: das Auge der Skizze
+        // (Liste des Markierungsmenüs, vorher „Ausblenden“ im Skizzenmenü).
+        if let Some(id) = self.picked_sketch() {
+            let hidden = self.own_feature_hidden(id);
+            self.set_feature_hidden(id, !hidden);
+            return true;
+        }
         let feature = self.selected_feature.filter(|id| {
             self.document.feature(*id).is_some_and(|f| {
                 matches!(

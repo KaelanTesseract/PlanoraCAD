@@ -543,6 +543,9 @@ action_table! {
     SketchCut, "skizze.ausschneiden", "action-sketch-cut", Sketch, [ctrl(Key::X)];
     /// Fusion „Einfügen“ (Paste): die Zwischenablage an die Lage der Quelle, danach Verschieben.
     SketchPaste, "skizze.einfuegen", "action-sketch-paste", Sketch, [ctrl(Key::V)];
+    /// Fusion „Skizze fertig stellen“ (Finish Sketch): beendet die offene Skizze wie der Knopf unten.
+    /// Fusion hat dafür keine Taste.
+    FinishSketch, "skizze.fertig_stellen", "action-finish-sketch", Sketch, [];
     /// Einpassen in der offenen Skizze: F6 und Doppelklick Mitte wie im Modell (Fusion passt auch
     /// dort ein). Eigene Aktion, weil „Überall“ sich mit F6 der Zeichenfläche stören würde.
     SketchFit, "skizze.einpassen", "action-sketch-fit", Sketch,

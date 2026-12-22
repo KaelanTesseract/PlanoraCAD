@@ -4377,7 +4377,7 @@ impl eframe::App for PlanoraApp {
         // Maustaste mehr gedrückt ist und kein Eingabefeld die Tastatur hat, damit Ziehen und
         // Tippen je ein Schritt sind. Vor `remember_keyboard_focus` zählt dabei auch das vorige
         // Bild; das verschiebt den Schritt nach Enter nur um ein Bild (beides ein Schritt).
-        if self.ws.active_tab().state.clip_request.is_some() {
+        if self.ws.active_tab().state.list_request.is_some() {
             ctx.request_repaint();
         }
         self.ws.serve_sketch_clip();

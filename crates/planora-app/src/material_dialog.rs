@@ -873,7 +873,7 @@ pub enum MaterialRemoval {
 }
 
 /// Die Schlüssel der Körper `bodies` (Indizes in `state.bodies`).
-fn keys_of(state: &AppState, bodies: &[usize]) -> Vec<BodyKey> {
+pub(crate) fn keys_of(state: &AppState, bodies: &[usize]) -> Vec<BodyKey> {
     bodies
         .iter()
         .filter_map(|&i| state.bodies.get(i))
@@ -902,9 +902,11 @@ pub fn remove_entry(
     .clicked()
 }
 
-/// Rechtsklickmenü auf einem Körper in der Ansicht: „Physisches Material …“, „Material
-/// entfernen“, „Erscheinungsbild …“, „Erscheinungsbild entfernen“, bei einer überschriebenen
-/// Fläche „Erscheinungsbild der Fläche entfernen“ und „Eigenschaften“ (für die ganze Auswahl).
+/// Rechtsklickmenü auf einem Körper in der Ansicht: die Liste des Markierungsmenüs für das
+/// gewählte Element ([`crate::marking_menu::list`]), als schlichtes Menü bis Task 9. Darin
+/// bleiben „Physisches Material …“, „Material entfernen“, „Erscheinungsbild …“,
+/// „Erscheinungsbild entfernen“, bei einer überschriebenen Fläche „Erscheinungsbild der Fläche
+/// entfernen“ und „Eigenschaften“ (für die ganze Auswahl), wo sie zur Art des Elements gehören.
 pub fn show_body_pick_menu(ui: &egui::Ui, state: &mut AppState) {
     let Some(at) = state.body_pick_menu else {
         return;
@@ -913,68 +915,7 @@ pub fn show_body_pick_menu(ui: &egui::Ui, state: &mut AppState) {
         state.body_pick_menu = None;
         return;
     }
-    let km = crate::keymap::mouse::current(ui.ctx());
-    let mut chosen = false;
-    let mut properties = false;
-    let mut remove = false;
-    let mut appearance = false;
-    let mut appearance_removal = None;
-    let mut create_set = false;
-    let keys = keys_of(state, &state.body_selection());
-    let read_only = state.read_only_view;
-    let response = theme::field_area(egui::Id::unique("planora-body-pick-menu"), pos2(at.0, at.1))
-        .order(egui::Order::Foreground)
-        .constrain(true)
-        .show(ui.ctx(), |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                theme::menu_style(ui.style_mut());
-                chosen = material_entry(ui, &km).clicked();
-                remove = remove_entry(ui, state, &keys, read_only);
-                // Erscheinungsbild (Task 5): Fenster, Entfernen am Körper, an der Fläche.
-                appearance = crate::appearance_dialog::appearance_entry(ui, &km).clicked();
-                if crate::appearance_dialog::remove_entry(ui, state, &keys, read_only) {
-                    appearance_removal = Some(crate::appearance_dialog::AppearanceRemoval::Bodies(
-                        keys.clone(),
-                    ));
-                }
-                if let Some(r) = crate::appearance_dialog::face_remove_entry(
-                    ui,
-                    state,
-                    state.body_pick_face,
-                    read_only,
-                ) {
-                    appearance_removal = Some(r);
-                }
-                properties = crate::properties_dialog::properties_entry(ui, &km).clicked();
-                // TP 8: „Auswahlsatz erstellen“ aus der Auswahl (wie Fusion).
-                ui.separator();
-                create_set = crate::browser::selection_set_create_entry(ui, !read_only);
-            });
-        });
-    let outside = ui.input(|i| i.pointer.primary_pressed())
-        && ui
-            .input(|i| i.pointer.interact_pos())
-            .is_some_and(|p| !response.response.rect.contains(p));
-    let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
-    if chosen {
-        state.body_pick_menu = None;
-        state.material_request = true;
-    } else if remove {
-        state.body_pick_menu = None;
-        state.material_removal = Some(MaterialRemoval::Bodies(keys));
-    } else if appearance {
-        state.body_pick_menu = None;
-        state.appearance_request = true;
-    } else if let Some(r) = appearance_removal {
-        state.body_pick_menu = None;
-        state.appearance_removal = Some(r);
-    } else if properties {
-        state.body_pick_menu = None;
-        state.properties_request = Some(state.body_selection());
-    } else if create_set {
-        state.body_pick_menu = None;
-        let _ = state.create_selection_set();
-    } else if outside || escape {
+    if crate::marking_menu::list::show_list(ui, state, at) {
         state.body_pick_menu = None;
     }
 }

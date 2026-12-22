@@ -2395,13 +2395,34 @@ impl Workspace {
         }
     }
 
-    /// Führt den Eintrag des Rechtsklickmenüs der Skizze aus (Kopieren, Ausschneiden, Einfügen;
-    /// `AppState::clip_request`) und gleicht das Abbild der Zwischenablage ab. Je Bild.
+    /// Führt den gewählten Befehl der Liste des Markierungsmenüs aus (`AppState::list_request`,
+    /// auch Kopieren, Ausschneiden, Einfügen der Skizze) wie aus dem Menü; ein gesperrter Befehl
+    /// tut nichts und nennt seinen Grund in der Meldung. Gleicht danach das Abbild der
+    /// Zwischenablage ab. Je Bild.
     pub fn serve_sketch_clip(&mut self) {
-        if let Some(a) = self.active_tab_mut().state.clip_request.take() {
-            crate::commands::run_action(self, a);
-        }
+        self.serve_list_request();
         self.sync_sketch_clip_flag();
+    }
+
+    /// Der Befehl der Liste des Markierungsmenüs, falls einer gewählt wurde.
+    pub fn serve_list_request(&mut self) {
+        use crate::command_box::HitAction;
+        let Some(hit) = self.active_tab_mut().state.list_request.take() else {
+            return;
+        };
+        match hit {
+            HitAction::App(a) => match crate::command_catalog::availability(self, a) {
+                Ok(()) => {
+                    crate::commands::run_action_from(self, a, crate::commands::Origin::Menu);
+                }
+                Err(why) => {
+                    let state = &mut self.active_tab_mut().state;
+                    state.message = None;
+                    state.info = Some(why);
+                }
+            },
+            HitAction::Plugin(id) => crate::plugins::run_keys(self, std::slice::from_ref(&id)),
+        }
     }
 
     /// Am Ende jedes Bildes: Änderungen aller Tabs werden Schritte ihres Verlaufs (R3, R4);
