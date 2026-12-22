@@ -290,6 +290,8 @@ mod local_time;
 mod lost_projections_dialog;
 #[path = "main_window.rs"]
 mod main_window;
+#[path = "marking_wheel.rs"]
+mod marking_wheel;
 #[path = "material_dialog.rs"]
 mod material_dialog;
 #[path = "material_undo.rs"]

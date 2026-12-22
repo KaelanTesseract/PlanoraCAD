@@ -78,6 +78,7 @@ pub mod local_time;
 pub mod logo;
 pub mod lost_projections_dialog;
 pub mod main_window;
+pub mod marking_menu;
 pub mod mass_cache;
 pub mod material_dialog;
 pub mod measure_dialog;
