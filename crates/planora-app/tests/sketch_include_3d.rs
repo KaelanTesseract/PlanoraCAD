@@ -992,8 +992,9 @@ fn include_pick_on_a_construction_axis_includes_it() {
 
 /// Fix-Runde (Task 3): Ein Klick in der Ansicht auf eine Konstruktionsachse zieht sie mit dem
 /// Werkzeug „3D-Geometrie einbeziehen“ ein, in einem Rückgängig-Schritt.
-#[test]
-fn include_click_in_view_takes_a_construction_axis() {
+/// Konstruktionsachse durch die Linie x = −20, y = −20 … 20 auf XY (10 % Überstand je Ende), eine
+/// neue Skizze auf XY mit dem Werkzeug `kind` und eine Kamera, die die Achse frei sieht.
+fn construction_axis_view(kind: ToolKind) -> (View, FeatureId) {
     use planora_feature::axes::{AxisDef, AxisEdgeRef, AxisFeature};
     let mut s = AppState::new();
     // Linie auf XY entlang y bei x = −20; die Achse durch sie steht 10 % je Ende über.
@@ -1039,8 +1040,7 @@ fn include_click_in_view_takes_a_construction_axis() {
     open_new(&mut s, StandardPlane::XY);
     {
         let (se, sk) = s.session_sketch_mut().unwrap();
-        se.choose_kind(sk, ToolKind::Include3d);
-        assert_eq!(se.tool, Tool::ProjectEdge);
+        se.choose_kind(sk, kind);
     }
     let filter = planora_app::spun_profile_dialog::pick_filter(&s);
     assert!(filter.axes, "{filter:?}");
@@ -1061,6 +1061,13 @@ fn include_click_in_view_takes_a_construction_axis() {
     for _ in 0..3 {
         v.frame(vec![]);
     }
+    (v, axis)
+}
+
+#[test]
+fn include_click_in_view_takes_a_construction_axis() {
+    let (mut v, axis) = construction_axis_view(ToolKind::Include3d);
+    assert_eq!(v.s.session_sketch_mut().unwrap().0.tool, Tool::ProjectEdge);
     let n = undo_len(&v.s);
     // Auf dem Überstand hinter dem Linienende: dort ist nur die Achse.
     v.click(v.at3(DVec3::new(-20.0, 23.0, 0.0)));
@@ -1071,6 +1078,37 @@ fn include_click_in_view_takes_a_construction_axis() {
         CopySource::Include(IncludeRef::ConstructionAxis(axis))
     );
     assert_eq!(undo_len(&v.s), n + 1, "ein Schritt");
+}
+
+/// „Auf Fläche projizieren“, Feld „Kurven“: Ein Klick in der Ansicht auf eine Konstruktionsachse
+/// wählt sie als Quelle, und die Achse wird wie die anderen gewählten Dinge hervorgehoben.
+#[test]
+fn surface_curves_click_in_view_takes_and_marks_a_construction_axis() {
+    use planora_app::surface_project_dialog::{Field, SurfaceDialog};
+    use planora_feature::surface_project::CurveSource;
+    let (mut v, axis) = construction_axis_view(ToolKind::ProjectToSurface);
+    // Das Fenster öffnet die App; hier von Hand, damit das Feld „Kurven“ aktiv ist.
+    planora_app::surface_project_dialog::sync(&mut v.s);
+    let Some(SurfaceDialog::Project(d)) = v.s.surface_dialog.as_mut() else {
+        panic!("Dialog „Auf Fläche projizieren“ fehlt");
+    };
+    d.focus = Field::Curves;
+    v.frame(vec![]);
+    assert!(!v.s.axis_highlighted(axis));
+    v.click(v.at3(DVec3::new(-20.0, 23.0, 0.0)));
+    // Der Zeiger geht weg: Hervorgehoben bleibt die Achse nur als gewählte Quelle.
+    v.frame(vec![Event::PointerMoved(pos2(5.0, 5.0))]);
+    v.frame(vec![]);
+    let Some(SurfaceDialog::Project(d)) = v.s.surface_dialog.as_ref() else {
+        panic!("Dialog „Auf Fläche projizieren“ fehlt");
+    };
+    assert_eq!(
+        d.curves,
+        vec![CurveSource::ConstructionAxis(axis)],
+        "{:?}",
+        d.error()
+    );
+    assert!(v.s.axis_highlighted(axis), "gewählte Achse hervorgehoben");
 }
 
 /// „Neu verknüpfen“ eingezogener 3D-Geometrie trifft Konstruktionsachsen wie das Werkzeug.

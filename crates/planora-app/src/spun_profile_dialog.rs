@@ -303,11 +303,17 @@ impl SpunProfileDialog {
                 }
             }
             SpunFilter::Elements => {
-                // Ein Konstruktionspunkt oder der Ursprung eines BKS ist kein Element eines
-                // Drehprofils (das Feld „Kurven“ von „Auf Fläche projizieren“ nimmt ihn, TP 7 E2).
+                // Ein Konstruktionspunkt, der Ursprung eines BKS oder eine Achse (Ursprung,
+                // Konstruktion, BKS) ist kein Element eines Drehprofils; das Feld „Kurven“ von
+                // „Auf Fläche projizieren“ nimmt sie (TP 7 E2, Achsstrecken), `curve_source` also
+                // auch.
                 if matches!(
                     pick,
-                    IncludePick::ConstructionPoint(_) | IncludePick::UcsOrigin(_)
+                    IncludePick::ConstructionPoint(_)
+                        | IncludePick::UcsOrigin(_)
+                        | IncludePick::Axis(_)
+                        | IncludePick::ConstructionAxis(_)
+                        | IncludePick::UcsAxis(..)
                 ) {
                     return Err(crate::msg!("spun-pick-elements"));
                 }

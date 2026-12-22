@@ -4589,11 +4589,14 @@ impl AppState {
     }
 
     /// Wird die Achse `id` hervorgehoben gezeichnet? Gewählt in der Ansicht, im Browser
-    /// (`selected_feature`) oder unter dem Mauszeiger.
+    /// (`selected_feature`), unter dem Mauszeiger oder in einem Feld eines offenen Dialogs (etwa
+    /// „Kurven“ von „Auf Fläche projizieren“, [`AppState::dialog_marked`]).
     pub fn axis_highlighted(&self, id: FeatureId) -> bool {
-        let this = Some(Pick::Axis(id));
-        this.is_some_and(|p| self.selection.contains(&p) || self.is_hovered(&p))
+        let this = Pick::Axis(id);
+        self.selection.contains(&this)
+            || self.is_hovered(&this)
             || self.selected_feature == Some(id)
+            || self.dialog_marked(&IncludePick::ConstructionAxis(id))
     }
 
     /// Alle sichtbaren, berechneten Konstruktionspunkte (TP 7 E2) in der Reihenfolge des

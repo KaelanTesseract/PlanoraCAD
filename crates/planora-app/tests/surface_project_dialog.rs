@@ -741,7 +741,7 @@ fn axis_picks_become_curve_sources() {
         IncludePick::ConstructionAxis(axis),
         IncludePick::UcsAxis(ucs, AxisId::Y),
     ];
-    for pick in picks {
+    for pick in picks.clone() {
         assert!(
             spd::deliver(&mut s, pick.clone()),
             "{pick:?}: {:?}",
@@ -763,10 +763,48 @@ fn axis_picks_become_curve_sources() {
     assert_eq!(labels[1], name(axis));
     assert!(labels[2].contains(&name(ucs)), "{}", labels[2]);
     assert!(labels.iter().all(|l| !l.trim().is_empty()), "{labels:?}");
+    // Die Marke der Ursprungsachse ist die Strecke, die projiziert wird (1,75 … 22,5 mm), nicht
+    // ±h um den Ursprung; Konstruktions- und BKS-Achse heben sich selbst hervor (keine Marke).
+    let view = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(W, H));
+    let pv = planora_app::view_panes::PaneView {
+        camera: *s.camera(),
+        rect: view,
+    };
+    let shapes = planora_app::sketch_view::dialog_mark_shapes(&s, &pv);
+    assert_eq!(shapes.len(), 1, "{shapes:?}");
+    let egui::Shape::LineSegment { points, .. } = &shapes[0] else {
+        panic!("Strecke erwartet: {:?}", shapes[0]);
+    };
+    let map = planora_app::sketch_view::Mapper {
+        camera: pv.camera,
+        frame: planora_math::Frame::WORLD,
+        rect: view,
+    };
+    let (p0, p1) = planora_feature::axes::origin_axis_segment(AxisId::X);
+    let (w0, w1) = (map.to_screen3(p0).unwrap(), map.to_screen3(p1).unwrap());
+    assert!(
+        points[0].distance(w0) < 0.5 && points[1].distance(w1) < 0.5,
+        "{points:?} statt {w0:?} – {w1:?}"
+    );
+    assert!(
+        s.axis_highlighted(axis),
+        "gewählte Konstruktionsachse hervorgehoben"
+    );
     // In der Ansicht treffen Konstruktions- und BKS-Achsen nur im Feld „Kurven“.
     let filter = planora_app::spun_profile_dialog::pick_filter(&s);
     assert!(filter.axes && filter.ucs_axes);
     project_dialog(&mut s).focus = Field::Faces;
     let filter = planora_app::spun_profile_dialog::pick_filter(&s);
     assert!(!filter.axes && !filter.ucs_axes);
+    // Die Schnittkurve nimmt Achsen weder als „Kurve“ noch als Ziel (ihre Quelle ist eine
+    // 2D-Skizzenkurve, `sketch_curve_2d`, nicht `curve_source`).
+    for focus in [Field::Curve, Field::Targets] {
+        for pick in picks.clone() {
+            let mut d = IntersectionCurveDialog::new();
+            d.focus = focus;
+            assert!(!d.take_pick(&s, pick.clone()), "{focus:?} {pick:?}");
+            assert!(d.curve.is_none() && d.targets.is_empty(), "{pick:?}");
+            assert!(d.error().is_some(), "{pick:?}");
+        }
+    }
 }

@@ -709,6 +709,31 @@ fn elements_pick_names_the_exact_reason() {
     );
 }
 
+/// Achsen sind kein Element eines Drehprofils: Ein Klick im Feld „Auswahl“ (Filter „Elemente“)
+/// auf eine Ursprungs-, Konstruktions- oder BKS-Achse legt nichts an und sagt, was passt.
+#[test]
+fn elements_filter_refuses_axes() {
+    let (mut s, _) = shaft_rig();
+    dialog(&mut s).set_filter(SpunFilter::Elements);
+    for pick in [
+        IncludePick::Axis(AxisId::Z),
+        IncludePick::ConstructionAxis(FeatureId(1)),
+        IncludePick::UcsAxis(FeatureId(1), AxisId::X),
+    ] {
+        assert!(!spd::deliver(&mut s, pick.clone()), "{pick:?}");
+        let d = dialog(&mut s);
+        assert_eq!(
+            d.error().as_deref(),
+            Some(
+                "Auswahl: bitte eine Körperkante, eine Körperecke oder eine Kurve einer früheren \
+                 Skizze wählen."
+            ),
+            "{pick:?}"
+        );
+        assert!(d.marks().is_empty(), "{pick:?}");
+    }
+}
+
 #[test]
 fn hint_does_not_promise_a_link() {
     let de = ToolKind::SpunProfile.hint();
