@@ -1500,7 +1500,15 @@ fn bottom_field(ctx: &egui::Context, rects: &ShellRects, app: &mut PlanoraApp) {
     });
     ctx.data_mut(|d| d.insert_temp(buttons_key(), seen));
     match command {
-        Some(Command::Boolean(op)) => app::open_boolean(&mut app.ws, op),
+        Some(Command::Boolean(op)) => {
+            // Wie Menü und Befehlsfeld über die Aktion, damit „Wiederholen“ ihn merkt.
+            let a = match op {
+                planora_kernel::BoolOp::Union => Action::BooleanUnion,
+                planora_kernel::BoolOp::Difference => Action::BooleanSubtract,
+                planora_kernel::BoolOp::Intersection => Action::BooleanIntersect,
+            };
+            crate::commands::run_action_from(&mut app.ws, a, crate::commands::Origin::Menu);
+        }
         Some(Command::Create(kind)) => app::run_create(&mut app.ws, kind),
         Some(Command::Blend(chamfer)) => app::run_blend(&mut app.ws, chamfer),
         None => {}

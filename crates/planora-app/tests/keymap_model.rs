@@ -395,6 +395,15 @@ fn model_defaults_and_conflicts_with_all_actions() {
             Action::ExtrudeSketch,
             Action::RevolveSketch,
             Action::Fillet,
+            // TP 8 E3 (Nachtest): Körper, Fase und boolesche Operationen gehören dazu.
+            Action::CreateBox,
+            Action::CreateCylinder,
+            Action::CreateSphere,
+            Action::CreateCone,
+            Action::Chamfer,
+            Action::BooleanUnion,
+            Action::BooleanSubtract,
+            Action::BooleanIntersect,
             // TP 7 E3: das Benutzerkoordinatensystem, im Menü „Konstruieren“ zuerst.
             Action::Ucs,
             Action::PlaneOffset,
@@ -1252,4 +1261,96 @@ fn belegte_taste_setzt_den_marker_hinter_den_gewaehlten_schritt() {
     assert_eq!(history_bar::marker_position(rig.st()), 2);
     rig.press(Key::F9, NONE);
     assert_eq!(history_bar::marker_position(rig.st()), idx + 1);
+}
+
+// ---- TP 8 E3, Nachtest: jeder Weg, einen Befehl zu starten, füttert das Gedächtnis ---------------
+
+/// Das offene Fenster des Körpers beenden („Erzeugen“) und ein Bild abwarten.
+fn finish_create(rig: &mut Rig) {
+    rig.click_text("Erzeugen");
+    assert!(rig.ws().active_tab().dialog.is_none(), "erzeugt");
+}
+
+/// Befund 1: „Quader“ in der unteren Leiste wird gemerkt (erst beim Abschluss), die Leertaste
+/// startet ihn wieder, und der Name steht im Platz „Wiederholen“.
+#[test]
+fn toolbar_box_is_remembered_and_repeats() {
+    let mut rig = Rig::new(ws());
+    rig.click_bottom(&app::CreateKind::Box.label());
+    assert!(matches!(
+        rig.ws().active_tab().dialog,
+        Some(CreateDialog::Box { .. })
+    ));
+    assert_eq!(rig.last(), None, "erst beim Abschluss");
+    finish_create(&mut rig);
+    assert_eq!(rig.last(), Some(Action::CreateBox));
+    assert_eq!(Action::CreateBox.label(), "Quader", "der Name des Platzes");
+    rig.press(Key::Space, NONE);
+    assert!(matches!(
+        rig.ws().active_tab().dialog,
+        Some(CreateDialog::Box { .. })
+    ));
+}
+
+/// Ein abgebrochenes Fenster ersetzt den gemerkten Befehl nicht (Regel wie bisher).
+#[test]
+fn cancelled_toolbar_box_keeps_the_old_command() {
+    let (w, _) = box_ws();
+    let mut rig = Rig::new(w);
+    rig.ws().last_command.remember(Action::Fillet);
+    rig.click_bottom(&app::CreateKind::Box.label());
+    rig.click_text("Abbrechen");
+    assert_eq!(rig.last(), Some(Action::Fillet));
+}
+
+/// Zylinder, Kugel und Kegel über Menü und Befehlsbox, Fase und Vereinigen bei geöffnetem Fenster.
+#[test]
+fn every_start_path_of_the_other_model_commands_is_tracked() {
+    use planora_app::command_box::{HitAction, run_hit};
+    for (a, kind) in [
+        (Action::CreateCylinder, app::CreateKind::Cylinder),
+        (Action::CreateSphere, app::CreateKind::Sphere),
+        (Action::CreateCone, app::CreateKind::Cone),
+    ] {
+        let mut rig = Rig::new(ws());
+        // Befehlsbox
+        run_hit(rig.ws(), &HitAction::App(a));
+        rig.settle();
+        finish_create(&mut rig);
+        assert_eq!(rig.last(), Some(a), "Befehlsbox {a:?}");
+        // Menü „Erzeugen“
+        let mut rig = Rig::new(ws());
+        rig.menu("Erzeugen", &kind.label());
+        finish_create(&mut rig);
+        assert_eq!(rig.last(), Some(a), "Menü {a:?}");
+    }
+}
+
+/// Befehlsbox und Liste des Markierungsmenüs (`list_request`) laufen über dieselbe Ausführung.
+#[test]
+fn command_box_and_list_request_feed_the_memory() {
+    use planora_app::command_box::HitAction;
+    let mut rig = Rig::new(ws());
+    rig.st().list_request = Some(HitAction::App(Action::CreateSphere));
+    rig.ws().serve_list_request();
+    rig.settle();
+    finish_create(&mut rig);
+    assert_eq!(rig.last(), Some(Action::CreateSphere));
+}
+
+/// Fase: eigenes Gedächtnis (nicht „Verrunden“), auch über die Leertaste wiederholbar.
+#[test]
+fn chamfer_is_remembered_as_chamfer() {
+    let (w, _) = box_ws();
+    let mut rig = Rig::new(w);
+    rig.menu("Bearbeiten", "Fase …");
+    assert!(rig.ws().active_tab().blend_dialog.is_some());
+    assert_eq!(rig.last(), None);
+    rig.finish_fillet();
+    assert_eq!(rig.last(), Some(Action::Chamfer));
+    rig.press(Key::Space, NONE);
+    assert!(
+        rig.ws().active_tab().blend_dialog.is_some(),
+        "Fase wieder offen"
+    );
 }

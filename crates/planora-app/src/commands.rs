@@ -23,6 +23,7 @@ use crate::state::AppState;
 use crate::workspace::{DocTab, Workspace};
 use planora_feature::{FeatureId, FeatureKind};
 use planora_i18n::tr;
+use planora_kernel::BoolOp;
 
 /// Hinweis, wenn „Skizze extrudieren“ über die Taste keine passende Skizze findet.
 pub fn need_sketch() -> String {
@@ -325,26 +326,33 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
                 _ => CreateKind::Cone,
             };
             app::create_with_log(ws, kind);
+            track(ws, a);
         }
         Action::Chamfer => {
             let state = &mut ws.active_tab_mut().state;
             match state.blend_blocked() {
                 Some(why) => hint(state, &why),
-                None => timed("Create chamfer", || app::open_blend(ws, true)),
+                None => {
+                    timed("Create chamfer", || app::open_blend(ws, true));
+                    track(ws, a);
+                }
             }
         }
         Action::BooleanUnion | Action::BooleanSubtract | Action::BooleanIntersect => {
             let state = &mut ws.active_tab_mut().state;
             match state.boolean_blocked() {
                 Some(why) => hint(state, &why),
-                None => app::open_boolean(
-                    ws,
-                    match a {
-                        Action::BooleanUnion => planora_kernel::BoolOp::Union,
-                        Action::BooleanSubtract => planora_kernel::BoolOp::Difference,
-                        _ => planora_kernel::BoolOp::Intersection,
-                    },
-                ),
+                None => {
+                    app::open_boolean(
+                        ws,
+                        match a {
+                            Action::BooleanUnion => BoolOp::Union,
+                            Action::BooleanSubtract => BoolOp::Difference,
+                            _ => BoolOp::Intersection,
+                        },
+                    );
+                    track(ws, a);
+                }
             }
         }
         Action::Parameters => {
@@ -988,7 +996,14 @@ fn window_open(tab: &DocTab, a: Action) -> bool {
             tab.dialog,
             Some(CreateDialog::RevolveSketch { .. } | CreateDialog::Revolve(_))
         ),
-        Action::Fillet => tab.blend_dialog.is_some(),
+        Action::Fillet | Action::Chamfer => tab.blend_dialog.is_some(),
+        Action::CreateBox => matches!(tab.dialog, Some(CreateDialog::Box { .. })),
+        Action::CreateCylinder => matches!(tab.dialog, Some(CreateDialog::Cylinder { .. })),
+        Action::CreateSphere => matches!(tab.dialog, Some(CreateDialog::Sphere { .. })),
+        Action::CreateCone => matches!(tab.dialog, Some(CreateDialog::Cone { .. })),
+        Action::BooleanUnion | Action::BooleanSubtract | Action::BooleanIntersect => {
+            tab.boolean_dialog.is_some()
+        }
         // Das Fenster „Benutzerkoordinatensystem (BKS)“ zum Anlegen (TP 7 E3); Bearbeiten ist
         // kein neuer Befehl.
         Action::Ucs => tab
@@ -1030,6 +1045,28 @@ fn made_action(a: Action, kind: &FeatureKind) -> Option<Action> {
             _ => None,
         };
     }
+    // Boolesche Operation: das Fenster erlaubt den Wechsel der Art; gemerkt wird die benutzte.
+    if matches!(
+        a,
+        Action::BooleanUnion | Action::BooleanSubtract | Action::BooleanIntersect
+    ) {
+        return match kind {
+            FeatureKind::Boolean { op, .. } => Some(match op {
+                BoolOp::Union => Action::BooleanUnion,
+                BoolOp::Difference => Action::BooleanSubtract,
+                BoolOp::Intersection => Action::BooleanIntersect,
+            }),
+            _ => None,
+        };
+    }
+    // Verrunden und Fase teilen sich das Fenster; gemerkt wird, was angelegt wurde.
+    if let (Action::Fillet | Action::Chamfer, FeatureKind::Verrunden { art, .. }) = (a, kind) {
+        return Some(if art.is_chamfer() {
+            Action::Chamfer
+        } else {
+            Action::Fillet
+        });
+    }
     made_by(a, kind).then_some(a)
 }
 
@@ -1038,7 +1075,11 @@ fn made_by(a: Action, kind: &FeatureKind) -> bool {
     match a {
         Action::ExtrudeSketch => matches!(kind, FeatureKind::Extrude { .. }),
         Action::RevolveSketch => matches!(kind, FeatureKind::Revolve { .. }),
-        Action::Fillet => matches!(kind, FeatureKind::Verrunden { .. }),
+        Action::Fillet | Action::Chamfer => matches!(kind, FeatureKind::Verrunden { .. }),
+        Action::CreateBox => matches!(kind, FeatureKind::Box { .. }),
+        Action::CreateCylinder => matches!(kind, FeatureKind::Cylinder { .. }),
+        Action::CreateSphere => matches!(kind, FeatureKind::Sphere { .. }),
+        Action::CreateCone => matches!(kind, FeatureKind::Cone { .. }),
         Action::Ucs => matches!(kind, FeatureKind::Ucs(_)),
         Action::CreateSketch => matches!(kind, FeatureKind::Sketch(_)),
         _ => false,

@@ -1124,3 +1124,112 @@ fn long_repeat_name_wheel_stays_in_view() {
     let (_, wheel, _) = view::layout_with(small.max, w, None, small);
     assert!(small.contains_rect(wheel), "{wheel:?} in {small:?}");
 }
+
+// ---- Nachtest: Breite der Liste ----------------------------------------------------------------
+
+/// Textzeilen der Listeneinträge im letzten Bild: (Name, Höhe der Schrift).
+fn list_rows(r: &Rig) -> Vec<(String, f32)> {
+    let Some(items) =
+        r.ws.active_tab()
+            .state
+            .marking
+            .as_ref()
+            .and_then(|m| m.list.clone())
+    else {
+        return vec![];
+    };
+    items
+        .iter()
+        .filter_map(|i| match i {
+            planora_app::marking_menu::list::ListItem::Action(a) => {
+                Some(planora_app::marking_menu::list::plain_label(*a))
+            }
+            _ => None,
+        })
+        .filter_map(|label| {
+            r.seen
+                .iter()
+                .find(|t| t.text == label)
+                .map(|t| (label, t.rect.height()))
+        })
+        .collect()
+}
+
+/// Befund 2: Kein Eintrag der Liste bricht um (Fläche, Körper, Kante, leerer Grund): alle Namen
+/// stehen einzeilig (gleiche Höhe), und die Liste bleibt in der Ansicht.
+#[test]
+fn list_entries_never_wrap_and_list_stays_in_view() {
+    let mut r = model();
+    let view = r.view_rect();
+    let mut spots = vec![
+        body_center(&mut r),
+        empty_spot(&mut r) + vec2(300.0, 200.0),
+        view.max - vec2(4.0, 4.0),
+        view.min + vec2(4.0, 4.0),
+        pos2(view.max.x - 4.0, view.min.y + 4.0),
+    ];
+    // Mitten auf Kanten des Quaders.
+    for p in [
+        DVec3::new(50.0, 0.0, 0.0),
+        DVec3::new(100.0, 50.0, 0.0),
+        DVec3::new(100.0, 0.0, 50.0),
+        DVec3::new(50.0, 100.0, 100.0),
+    ] {
+        spots.push(r.screen(p));
+    }
+    let mut checked = 0;
+    for at in spots {
+        r.right_click(at);
+        r.idle(3);
+        if !r.open() {
+            continue;
+        }
+        let rows = list_rows(&r);
+        assert!(rows.len() >= 3, "{at:?}: zu wenige Zeilen {rows:?}");
+        let one = rows.iter().map(|(_, h)| *h).fold(f32::MAX, f32::min);
+        for (label, h) in &rows {
+            assert!(
+                *h < one + 2.0,
+                "{at:?}: „{label}“ bricht um ({h} statt {one})"
+            );
+        }
+        let m = menu(&mut r);
+        let list = m.list_rect.unwrap();
+        assert!(
+            view.expand(0.5).contains_rect(list),
+            "{at:?}: {list:?} in {view:?}"
+        );
+        assert!(view.contains_rect(m.wheel_rect.unwrap()));
+        checked += 1;
+        r.key(Key::Escape);
+        r.idle(2);
+    }
+    assert!(checked >= 5, "geprüfte Listen: {checked}");
+}
+
+/// Die gemessene Breite fasst den längsten Namen samt Kürzel; sie ist nach oben begrenzt.
+#[test]
+fn list_width_fits_the_longest_entry() {
+    use planora_app::marking_menu::list::{LIST_W_MAX, ListItem, list_width};
+    de();
+    let ctx = egui::Context::default();
+    ctx.set_fonts(fonts::definitions());
+    let mut widths = (0.0, 0.0, 0.0);
+    let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let short = [ListItem::Action(Action::MarkingOk)];
+        let long = [
+            ListItem::Action(Action::MarkingOk),
+            ListItem::Action(Action::PhysicalMaterial),
+            ListItem::Action(Action::SketchCircle),
+        ];
+        let all: Vec<ListItem> = Action::ALL.iter().copied().map(ListItem::Action).collect();
+        widths = (
+            list_width(ui, &short),
+            list_width(ui, &long),
+            list_width(ui, &all),
+        );
+    });
+    out.drop_without_applying_deltas();
+    assert!(widths.1 > widths.0, "{widths:?}");
+    assert!(widths.2 <= LIST_W_MAX, "{widths:?}");
+}

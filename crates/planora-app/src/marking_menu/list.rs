@@ -481,6 +481,71 @@ pub fn select_under_pointer(state: &mut AppState, pick: Option<Pick>) {
 
 // ---- Zeichnen der Liste ----------------------------------------------------------------------
 
+/// Obergrenze der Listenbreite (Inhalt der Zeilen); längere Namen werden mit „…“ gekürzt, der
+/// ganze Name steht dann im Hinweistext.
+pub const LIST_W_MAX: f32 = 420.0;
+
+/// Wird die Zeile in der verfügbaren Breite gekürzt (Name samt Kürzel länger als der Platz)?
+fn row_cut(ui: &egui::Ui, label: &str, keys: &str) -> bool {
+    let text = |t: &str, font: egui::FontId| {
+        ui.fonts_mut(|f| {
+            f.layout_no_wrap(t.to_string(), font, egui::Color32::PLACEHOLDER)
+                .size()
+                .x
+        })
+    };
+    let l = text(label, egui::TextStyle::Button.resolve(ui.style()));
+    let k = if keys.is_empty() {
+        0.0
+    } else {
+        2.0 * ui.spacing().item_spacing.x + text(keys, crate::theme::kbd_font())
+    };
+    2.0 * crate::theme::SPACE_2 + l + k > ui.available_width() + 0.5
+}
+
+/// Text, Kürzel und Zusatzbreite (Haken) einer Zeile.
+fn row_parts(km: &crate::keymap::Keymap, item: &ListItem) -> Option<(String, String, f32)> {
+    match item {
+        ListItem::Separator => None,
+        ListItem::Action(a) => Some((plain_label(*a), crate::keymap::shortcut_hint(km, *a), 0.0)),
+        ListItem::Plugin(id) => Some((id.as_str().to_string(), String::new(), 0.0)),
+        ListItem::Custom(c) => Some((
+            c.label.clone(),
+            String::new(),
+            if c.checked.is_some() { 24.0 } else { 0.0 },
+        )),
+    }
+}
+
+/// Breite des Inhalts der Liste: so breit wie die längste Zeile samt Kürzel (gemessen, ohne
+/// Umbruch), höchstens [`LIST_W_MAX`] (wie `command_box::box_width`). Ohne Rahmen des Fensters.
+pub fn list_width(ui: &egui::Ui, list: &[ListItem]) -> f32 {
+    let km = crate::keymap::mouse::current(ui.ctx());
+    let pad = crate::theme::SPACE_2;
+    let gap = ui.spacing().item_spacing.x;
+    let text = |t: &str, font: egui::FontId| {
+        ui.fonts_mut(|f| {
+            f.layout_no_wrap(t.to_string(), font, egui::Color32::PLACEHOLDER)
+                .size()
+                .x
+        })
+    };
+    list.iter()
+        .filter_map(|item| row_parts(&km, item))
+        .map(|(label, keys, extra)| {
+            let l = text(&label, egui::TextStyle::Button.resolve(ui.style()));
+            let k = if keys.is_empty() {
+                0.0
+            } else {
+                2.0 * gap + text(&keys, crate::theme::kbd_font())
+            };
+            2.0 * pad + extra + l + k
+        })
+        .fold(0.0, f32::max)
+        .min(LIST_W_MAX)
+        .ceil()
+}
+
 /// Zeichnet `list` als Menüzeilen in `ui` (unter dem Rad, Task 9): Befehle mit Name und Taste,
 /// grau mit Grund als Hinweis (`grey`), Sondereinträge mit eigenem Text und Haken. Liefert den
 /// angeklickten Eintrag; ausgeführt wird er mit [`apply`].
@@ -502,20 +567,24 @@ pub fn list_ui(
                 }
                 ListItem::Action(a) => {
                     let keys = crate::keymap::shortcut_hint(&km, *a);
-                    let mut b = egui::Button::new(plain_label(*a));
+                    let label = plain_label(*a);
+                    let mut b = egui::Button::new(label.clone()).truncate();
                     if !keys.is_empty() {
-                        b = b.shortcut_text(egui::RichText::new(keys).font(theme::kbd_font()));
+                        b = b.shortcut_text(egui::RichText::new(&keys).font(theme::kbd_font()));
                     }
                     let why = grey(state, *a);
+                    let cut = row_cut(ui, &label, &keys);
                     let r = ui.add_enabled(why.is_none(), b);
                     if r.clicked() {
                         chosen = Some(item.clone());
                     } else if let Some(why) = why {
                         r.on_disabled_hover_text(why);
+                    } else if cut {
+                        r.on_hover_text(label);
                     }
                 }
                 ListItem::Plugin(id) => {
-                    if ui.add(egui::Button::new(id.as_str())).clicked() {
+                    if ui.add(egui::Button::new(id.as_str()).truncate()).clicked() {
                         chosen = Some(item.clone());
                     }
                 }
@@ -523,7 +592,7 @@ pub fn list_ui(
                     let r = if let Some(mut on) = c.checked {
                         ui.add_enabled(c.enabled, egui::Checkbox::new(&mut on, c.label.as_str()))
                     } else {
-                        ui.add_enabled(c.enabled, egui::Button::new(c.label.as_str()))
+                        ui.add_enabled(c.enabled, egui::Button::new(c.label.as_str()).truncate())
                     };
                     let clicked = r.clicked();
                     if let Some(why) = c.reason.clone().filter(|_| !c.enabled) {

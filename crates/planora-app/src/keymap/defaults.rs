@@ -643,7 +643,18 @@ impl Action {
     pub fn repeatable(self) -> bool {
         matches!(
             self,
-            Action::ExtrudeSketch | Action::RevolveSketch | Action::Fillet | Action::CreateSketch
+            Action::ExtrudeSketch
+                | Action::RevolveSketch
+                | Action::Fillet
+                | Action::Chamfer
+                | Action::CreateSketch
+                | Action::CreateBox
+                | Action::CreateCylinder
+                | Action::CreateSphere
+                | Action::CreateCone
+                | Action::BooleanUnion
+                | Action::BooleanSubtract
+                | Action::BooleanIntersect
         ) || self == Action::Ucs
             || crate::plane_dialog::PlaneCommand::for_action(self).is_some()
             || crate::axis_info::AxisCommand::for_action(self).is_some()

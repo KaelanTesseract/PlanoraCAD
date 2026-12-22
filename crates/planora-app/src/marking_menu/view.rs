@@ -52,8 +52,6 @@ pub const SKETCH_HOVER_SECS: f64 = 0.25;
 const CENTER_R: f32 = 16.0;
 /// Abstand zwischen Rad und Liste.
 const LIST_GAP: f32 = 8.0;
-/// Schätzung der Listengröße, bis die Liste einmal gezeichnet ist.
-const LIST_W_GUESS: f32 = 240.0;
 const ROW_H_GUESS: f32 = 22.0;
 
 /// Wo das Menü steht.
@@ -662,10 +660,18 @@ pub fn show(ui: &egui::Ui, state: &mut AppState) {
                 .list
                 .clone()
                 .unwrap_or_else(|| list::list_for(state, m.in_sketch));
-            let guess = m.list_size.unwrap_or_else(|| {
-                let rows = items.len() as f32;
-                vec2(LIST_W_GUESS, rows * ROW_H_GUESS + 12.0)
-            });
+            // Breite aus den gemessenen Zeilen (längster Name samt Kürzel, mit Rahmen und
+            // Rollbalken), nicht aus der Schätzung: Sonst brächen lange Namen um und die
+            // Breite bliebe für immer so. Die Höhe kommt aus dem letzten Bild.
+            let list_w = list::list_width(ui, &items)
+                + egui::Frame::popup(ui.style()).total_margin().sum().x
+                + ui.style().spacing.scroll.allocated_width();
+            let list_w = list_w.min(m.rect.width() - 2.0 * LIST_GAP);
+            let guess = vec2(
+                list_w,
+                m.list_size
+                    .map_or_else(|| items.len() as f32 * ROW_H_GUESS + 12.0, |s| s.y),
+            );
             let w = fit_slot_width(slot_width(ui, &m, wheel, running), m.rect);
             let (center, wheel_rect, list_rect) = layout_with(center, w, Some(guess), m.rect);
             let list_rect = list_rect.unwrap_or(wheel_rect);
