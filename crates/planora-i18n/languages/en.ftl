@@ -3894,6 +3894,7 @@ proj-l-axes = construction axes or references to them (axis, revolve axis, pull 
 proj-l-plane-options = planes with an offset, extended size, “To Object” or the types Plane Perpendicular, Plane Through Two Edges, Plane Along Path
 proj-l-construction-points = construction points or references to them (point, plane, axis)
 proj-l-ucs = user coordinate systems or references to their axes, planes or origin
+proj-l-axis-source = axes as source
 proj-l-path-edges = edges of a path
 proj-l-material-drafts = draft analyses
 proj-l-material-accesses = accessibility analyses

@@ -7729,9 +7729,15 @@ impl AppState {
                 IncludeRef::Plane(p)
             }
             IncludePick::Axis(a) => IncludeRef::Axis(a),
-            // Eine Konstruktionsachse wird nicht in die Skizze eingezogen (gewollt, TP 5c Task 10).
-            IncludePick::ConstructionAxis(_) => {
-                return Err(crate::msg!("sketch-include-failed"));
+            // Eine Konstruktionsachse muss vor der Skizze stehen und berechnet sein (TP 7 Nachtrag;
+            // dieselbe Regel wie die Neuberechnung).
+            IncludePick::ConstructionAxis(id) => {
+                if planora_feature::axes::construction_axis_before(&self.document, id, idx)
+                    .is_none()
+                {
+                    return Err(crate::msg!("sketch-include-failed"));
+                }
+                IncludeRef::ConstructionAxis(id)
             }
             // Ein Konstruktionspunkt muss vor der Skizze stehen und berechnet sein (TP 7 E2;
             // dieselbe Regel wie die Neuberechnung).

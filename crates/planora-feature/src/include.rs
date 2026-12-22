@@ -13,7 +13,6 @@
 use crate::model::{
     CopySource, Document, FeatureKind, IncludeRef, PlaneId, VertexRef, include_plane_half,
 };
-use crate::planes::StdAxis;
 use crate::refs::{EdgeRef, FaceRef, resolve_edge, resolve_face};
 use planora_kernel::boolean::{CurveSurface, curve_surface_roots};
 use planora_kernel::{Curve, Solid, Surface};
@@ -366,28 +365,16 @@ fn include_ref_pieces(ctx: &IncludeCtx<'_>, r: &IncludeRef) -> Option<(IncludeRe
                 .collect();
             Some((r.clone(), lines))
         }
+        // Achsen werden wie in Fusion endliche Strecken (TP 7 Nachtrag): Ursprungs- und
+        // BKS-Achsen fest in Plusrichtung, Konstruktionsachsen ihre angezeigte Strecke.
         IncludeRef::Axis(a) => {
-            let dir = match a {
-                StdAxis::X => DVec3::X,
-                StdAxis::Y => DVec3::Y,
-                StdAxis::Z => DVec3::Z,
-            };
-            let h = include_plane_half(ctx.solids);
-            Some((
-                r.clone(),
-                vec![Included::Line(local(-dir * h), local(dir * h))],
-            ))
+            let (p0, p1) = crate::axes::origin_axis_segment(*a);
+            Some((r.clone(), vec![Included::Line(local(p0), local(p1))]))
         }
         IncludeRef::UcsAxis(id, a) => {
             let ucs = crate::ucs::ucs_frame_before(ctx.doc, *id, ctx.idx)?;
-            let reach = crate::ucs::child_axis(&ucs, *a) * include_plane_half(ctx.solids);
-            Some((
-                r.clone(),
-                vec![Included::Line(
-                    local(ucs.origin - reach),
-                    local(ucs.origin + reach),
-                )],
-            ))
+            let (p0, p1) = crate::axes::ucs_axis_segment(&ucs, *a);
+            Some((r.clone(), vec![Included::Line(local(p0), local(p1))]))
         }
         IncludeRef::UcsOrigin(id) => {
             let ucs = crate::ucs::ucs_frame_before(ctx.doc, *id, ctx.idx)?;
@@ -398,6 +385,12 @@ fn include_ref_pieces(ctx: &IncludeCtx<'_>, r: &IncludeRef) -> Option<(IncludeRe
         IncludeRef::ConstructionPoint(id) => {
             let p = crate::points::construction_point_before(ctx.doc, *id, ctx.idx)?;
             Some((r.clone(), vec![Included::Point(local(p))]))
+        }
+        // Konstruktionsachse: loser Verweis wie der Konstruktionspunkt.
+        IncludeRef::ConstructionAxis(id) => {
+            let line = crate::axes::construction_axis_before(ctx.doc, *id, ctx.idx)?;
+            let (p0, p1) = crate::axes::display_segment(&line, include_plane_half(ctx.solids));
+            Some((r.clone(), vec![Included::Line(local(p0), local(p1))]))
         }
         IncludeRef::Origin => Some((r.clone(), vec![Included::Point(local(DVec3::ZERO))])),
         IncludeRef::SketchCurve { sketch, curve } => {

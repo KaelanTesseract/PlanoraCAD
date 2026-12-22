@@ -3877,6 +3877,7 @@ proj-l-axes = Konstruktionsachsen oder Verweise darauf (Achse, Drehachse, Zugric
 proj-l-plane-options = Ebenen mit Versatz, erweiterter Größe, „Bis Objekt“ oder den Arten Lotrechte Ebene, Ebene durch zwei Kanten, Ebene entlang Pfad
 proj-l-construction-points = Konstruktionspunkte oder Verweise darauf (Punkt, Ebene, Achse)
 proj-l-ucs = Benutzerkoordinatensysteme oder Verweise auf ihre Achsen, Ebenen oder ihren Ursprung
+proj-l-axis-source = Achsen als Quelle
 proj-l-path-edges = Kanten eines Pfads
 proj-l-material-drafts = Entformschrägen-Analysen
 proj-l-material-accesses = Zugänglichkeitsanalysen

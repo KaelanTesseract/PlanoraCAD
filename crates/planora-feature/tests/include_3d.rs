@@ -114,7 +114,12 @@ fn top_face(solid: &Solid) -> FaceRef {
 /// Legt die Stücke von `r` (für eine Skizze auf XY am Ende des Verlaufs) in `sk` an und liefert
 /// die Kopien als Gruppe mit Stückindex.
 fn include_into(d: &Document, sk: &mut Sketch, r: IncludeRef) -> Vec<EdgeCopy> {
-    let pieces = included_pieces(d, d.features().len(), &Frame::WORLD, &r).unwrap();
+    include_into_on(d, sk, &Frame::WORLD, r)
+}
+
+/// Wie [`include_into`], für eine Skizze mit der Ebene `frame`.
+fn include_into_on(d: &Document, sk: &mut Sketch, frame: &Frame, r: IncludeRef) -> Vec<EdgeCopy> {
+    let pieces = included_pieces(d, d.features().len(), frame, &r).unwrap();
     pieces
         .iter()
         .enumerate()
@@ -528,10 +533,15 @@ fn include_plane_axis_vertex_and_origin() {
     ));
     copies.extend(include_into(&d, &mut sk, IncludeRef::Origin));
     let vertex = point_of(&copies[5]);
+    let axis = curve_of(&copies[4]);
     let s = d
         .add_feature("Skizze", sketch_kind(sk, StandardPlane::XY, copies))
         .unwrap();
     ok(&d, s);
+    // Die Ursprungsachse ist die feste Fusion-Strecke, unabhängig von der Körpergröße.
+    let (a0, a1) = line_ends3(&d, s, axis);
+    assert!(close3(a0, DVec3::new(0.0, 0.0, 1.75)), "{a0}");
+    assert!(close3(a1, DVec3::new(0.0, 0.0, 22.5)), "{a1}");
     assert!(
         d.feature(s).unwrap().warning().is_none(),
         "{}",
@@ -603,6 +613,141 @@ fn construction_point_source_follows_the_point_or_is_lost() {
     assert!(close3(sk.point_xyz(own).unwrap(), DVec3::ZERO));
     let p = sk.point_xyz(ids.points[0]).unwrap();
     assert!(close3(p, DVec3::new(1.0, 2.0, 3.0)));
+}
+
+/// Skizze auf `plane` am Ende des Verlaufs mit dem einbezogenen `r` (ein Stück, eine Linie);
+/// liefert die Skizze und die Linie.
+fn include_line_sketch(
+    d: &mut Document,
+    plane: StandardPlane,
+    r: IncludeRef,
+) -> (FeatureId, CurveId) {
+    let frame = plane.frame();
+    let mut sk = Sketch::new(frame, "Skizze", tol());
+    let copies = include_into_on(d, &mut sk, &frame, r);
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    let line = curve_of(&copies[0]);
+    let s = d
+        .add_feature("Skizze", sketch_kind(sk, plane, copies))
+        .unwrap();
+    ok(d, s);
+    (s, line)
+}
+
+/// Fusion-Messung: Eine Ursprungsachse wird beim Einbeziehen die feste Strecke 1,75…22,5 mm in
+/// Plusrichtung, auch ohne Körper und unabhängig von der Skizzenebene.
+#[test]
+fn include_origin_axis_is_the_fixed_fusion_segment() {
+    for (plane, axis, dir) in [
+        (StandardPlane::XY, planes::StdAxis::X, DVec3::X),
+        (StandardPlane::XZ, planes::StdAxis::Z, DVec3::Z),
+    ] {
+        let mut d = Document::new();
+        let (s, line) = include_line_sketch(&mut d, plane, IncludeRef::Axis(axis));
+        // Die Enden in Weltkoordinaten (die Skizze speichert sie in ihrer Ebene).
+        let (a, b) = line_ends3(&d, s, line);
+        let world = |p: DVec3| plane.frame().point(p.x, p.y, p.z);
+        let (a, b) = (world(a), world(b));
+        assert!(close3(a, dir * 1.75), "{plane:?} {a}");
+        assert!(close3(b, dir * 22.5), "{plane:?} {b}");
+    }
+}
+
+/// Konstruktionspunkt (40, 30, 20) als Schnitt dreier Versatzebenen und die Achse vom Ursprung
+/// dorthin (Gerade durch zwei Punkte).
+fn two_point_axis(d: &mut Document) -> FeatureId {
+    use planora_feature::axes::{AxisDef, AxisFeature};
+    use planora_feature::planes::{PlaneBase, PlaneDef, PlaneFeature, PointRef};
+    use planora_feature::points::{PointDef, PointFeature};
+    let mut offset = |name: &str, base: StandardPlane, distance: f64| {
+        d.add_feature(
+            name,
+            FeatureKind::Plane(PlaneFeature::new(PlaneDef::Offset {
+                base: PlaneBase::Standard(base),
+                distance,
+                to: None,
+            })),
+        )
+        .unwrap()
+    };
+    let x = offset("EX", StandardPlane::YZ, 40.0);
+    // Unser XZ zeigt nach −Y.
+    let y = offset("EY", StandardPlane::XZ, -30.0);
+    let z = offset("EZ", StandardPlane::XY, 20.0);
+    let p = d
+        .add_feature(
+            "Punkt 1",
+            FeatureKind::Point(PointFeature {
+                def: PointDef::ThreePlanes([
+                    PlaneBase::Plane(x),
+                    PlaneBase::Plane(y),
+                    PlaneBase::Plane(z),
+                ]),
+            }),
+        )
+        .unwrap();
+    assert!(close3(
+        d.point_pos(p).unwrap(),
+        DVec3::new(40.0, 30.0, 20.0)
+    ));
+    let a = d
+        .add_feature(
+            "Achse 1",
+            FeatureKind::Axis(AxisFeature {
+                def: AxisDef::TwoPoints(PointRef::Origin, PointRef::Construction(p)),
+            }),
+        )
+        .unwrap();
+    ok(d, a);
+    a
+}
+
+/// Eine Konstruktionsachse als Quelle (TP 7 Nachtrag): die Linie ist ihre Strecke samt Überstand
+/// (Gerade durch zwei Punkte: 20 % je Ende).
+#[test]
+fn include_construction_axis_uses_its_segment() {
+    let mut d = Document::new();
+    let a = two_point_axis(&mut d);
+    let (s, line) = include_line_sketch(&mut d, StandardPlane::XY, IncludeRef::ConstructionAxis(a));
+    assert!(warning(&d, s).is_empty(), "{}", warning(&d, s));
+    let (p0, p1) = line_ends3(&d, s, line);
+    assert!(close3(p0, DVec3::new(-8.0, -6.0, -4.0)), "{p0}");
+    assert!(close3(p1, DVec3::new(48.0, 36.0, 24.0)), "{p1}");
+}
+
+/// Unterdrückt ist die Achse ein verlorener Bezug: kein Fehler, eine Warnung, die Linie bleibt.
+#[test]
+fn a_suppressed_construction_axis_include_is_lost() {
+    let mut d = Document::new();
+    let a = two_point_axis(&mut d);
+    let (s, line) = include_line_sketch(&mut d, StandardPlane::XY, IncludeRef::ConstructionAxis(a));
+    d.set_suppressed(a, true).unwrap();
+    ok(&d, s);
+    assert!(warning(&d, s).contains(&tr!("feature-sketch-projection-lost", count = 1)));
+    let (p0, p1) = line_ends3(&d, s, line);
+    assert!(close3(p0, DVec3::new(-8.0, -6.0, -4.0)), "{p0}");
+    assert!(close3(p1, DVec3::new(48.0, 36.0, 24.0)), "{p1}");
+    // Wieder eingeschaltet heilt der Bezug.
+    d.set_suppressed(a, false).unwrap();
+    ok(&d, s);
+    assert!(warning(&d, s).is_empty(), "{}", warning(&d, s));
+}
+
+/// Die Achse ist ein schwacher Bezug: Löschen lässt die Skizze stehen (Warnung, Linie bleibt).
+#[test]
+fn deleting_an_included_construction_axis_keeps_the_sketch() {
+    let mut d = Document::new();
+    let a = two_point_axis(&mut d);
+    let (s, line) = include_line_sketch(&mut d, StandardPlane::XY, IncludeRef::ConstructionAxis(a));
+    assert!(d.feature(s).unwrap().kind.weak_dependencies().contains(&a));
+    d.delete(a).unwrap();
+    assert!(d.feature(a).is_none());
+    ok(&d, s);
+    assert!(warning(&d, s).contains(&tr!("feature-sketch-projection-lost", count = 1)));
+    let (p0, p1) = line_ends3(&d, s, line);
+    assert!(close3(p0, DVec3::new(-8.0, -6.0, -4.0)), "{p0}");
+    assert!(close3(p1, DVec3::new(48.0, 36.0, 24.0)), "{p1}");
+    d.check_invariants().unwrap();
 }
 
 #[test]

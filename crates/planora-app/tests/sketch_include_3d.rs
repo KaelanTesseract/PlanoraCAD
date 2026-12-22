@@ -904,8 +904,8 @@ fn include_click_where_the_ray_misses_the_sketch_plane() {
 #[test]
 fn origin_axis_pickable_along_drawn_length() {
     // Die Kamera steht weit weg: Die Ansicht zeichnet die z-Achse viel länger als das Stück, das
-    // das Einbeziehen anlegt (halbe Kantenlänge 25 mm beim kleinen Quader). Ein Klick weit oben auf
-    // der gezeichneten Achse trifft sie trotzdem.
+    // das Einbeziehen anlegt (die feste Fusion-Strecke bis 22,5 mm). Ein Klick weit oben auf der
+    // gezeichneten Achse trifft sie trotzdem.
     let mut s = box_and_sketch();
     let mut cam = OrbitCamera::from_yaw_pitch(
         Vec3::ZERO,
@@ -921,8 +921,8 @@ fn origin_axis_pickable_along_drawn_length() {
         frame: planora_math::Frame::WORLD,
         rect: SCREEN,
     };
-    let half = include_plane_half(&[&s.bodies[0].solid]);
-    assert!(half < 30.0, "kleiner Quader: {half}");
+    let (_, reach) = planora_feature::axes::ORIGIN_AXIS_SPAN_MM;
+    assert!(reach < 30.0, "{reach}");
     let far = DVec3::new(0.0, 0.0, 120.0);
     let p = map.to_screen3(far).expect("im Bild");
     assert!(SCREEN.contains(p), "{p:?}");
@@ -938,4 +938,54 @@ fn origin_axis_pickable_along_drawn_length() {
         !matches!(pick, Some(IncludePick::Axis(planora_feature::AxisId::Z))),
         "{pick:?}"
     );
+}
+
+// ---- TP 7 Nachtrag: Konstruktionsachse als Quelle ---------------------------------------------
+
+/// Eine Konstruktionsachse vor der Skizze wird eine Linie auf ihrer Strecke, in einem
+/// Rückgängig-Schritt; eine hinter der Skizze ist kein erlaubter Bezug.
+#[test]
+fn include_pick_on_a_construction_axis_includes_it() {
+    use planora_feature::axes::{AxisDef, AxisFeature, display_segment};
+    use planora_feature::planes::PlaneBase;
+    let axis = || {
+        FeatureKind::Axis(AxisFeature {
+            def: AxisDef::TwoPlanes(
+                PlaneBase::Standard(StandardPlane::XY),
+                PlaneBase::Standard(StandardPlane::YZ),
+            ),
+        })
+    };
+    let mut s = AppState::new();
+    let a = s.document.add_feature("Achse 1", axis()).unwrap();
+    s.refresh();
+    let line = s.document.axis_line(a).unwrap();
+    let (want0, want1) = display_segment(&line, 1.0);
+    open_new(&mut s, StandardPlane::XY);
+    let n = undo_len(&s);
+    s.include_into_sketch(IncludePick::ConstructionAxis(a))
+        .unwrap();
+    s.observe_sketch(false);
+    assert_eq!(undo_len(&s), n + 1, "ein Schritt");
+    assert_eq!(draft(&s).copies.len(), 1);
+    let copy = draft(&s).copies[0].clone();
+    assert_eq!(
+        copy.source,
+        CopySource::Include(IncludeRef::ConstructionAxis(a))
+    );
+    let CopyTarget::Curve(c) = copy.target else {
+        panic!("Achse wird eine Linie: {copy:?}");
+    };
+    let (_, p0, p1) = lines(sk(&s)).into_iter().find(|l| l.0 == c).unwrap();
+    let (p0, p1) = (sk(&s).point_xyz(p0).unwrap(), sk(&s).point_xyz(p1).unwrap());
+    assert!(near(p0, want0) && near(p1, want1), "{p0} {p1}");
+    assert!(s.undo_sketch());
+    assert!(draft(&s).copies.is_empty());
+    // Eine Achse hinter der Skizze: Meldung, nichts entsteht.
+    let later = s.document.add_feature("Achse 2", axis()).unwrap();
+    assert!(
+        s.include_into_sketch(IncludePick::ConstructionAxis(later))
+            .is_err()
+    );
+    assert!(draft(&s).copies.is_empty());
 }

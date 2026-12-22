@@ -152,8 +152,8 @@ pub enum PlaneId {
     Ucs(FeatureId, StandardPlane),
 }
 
-/// Achse als Quelle. Konstruktionsachsen als eigene Features gibt es noch nicht; wählbar sind die
-/// Achsen des Ursprungs.
+/// Achse des Ursprungs (oder eines BKS) als Quelle; Konstruktionsachsen stehen als
+/// [`IncludeRef::ConstructionAxis`] mit ihrem Feature.
 pub type AxisId = crate::planes::StdAxis;
 
 /// Konstruktionspunkt als Quelle: das Feature des Punkts (TP 7 E2). Ein loser Verweis: Nur ein
@@ -172,15 +172,19 @@ pub enum IncludeRef {
     Vertex(VertexRef),
     /// Die vier Randlinien des Rechtecks der Ebene (siehe [`include_plane_half`]).
     Plane(PlaneId),
-    /// Eine Achse des Ursprungs als Linie (Länge wie bei der Ebene).
+    /// Eine Achse des Ursprungs als Linie auf der festen Fusion-Strecke
+    /// ([`crate::axes::ORIGIN_AXIS_SPAN_MM`]).
     Axis(AxisId),
-    /// Eine Achse eines Benutzerkoordinatensystems als Linie, mittig auf seinem Ursprung (Länge
-    /// wie bei der Ebene).
+    /// Eine Achse eines Benutzerkoordinatensystems als Linie auf der festen Fusion-Strecke ab
+    /// seinem Ursprung ([`crate::axes::UCS_AXIS_SPAN_MM`]).
     UcsAxis(FeatureId, AxisId),
     /// Der Ursprung eines Benutzerkoordinatensystems (ein Punkt).
     UcsOrigin(FeatureId),
     /// Ein Konstruktionspunkt (ein Punkt, siehe [`PointRefId`]).
     ConstructionPoint(PointRefId),
+    /// Eine Konstruktionsachse als Linie auf ihrer Strecke (TP 7 Nachtrag, Format 42). Ein loser
+    /// Verweis wie beim Konstruktionspunkt: Nur eine berechnete Achse vor der Skizze gilt.
+    ConstructionAxis(FeatureId),
     /// Der Ursprung (ein Punkt).
     Origin,
     /// Eine Kurve einer früheren Skizze, in Raumlage.
@@ -188,10 +192,10 @@ pub enum IncludeRef {
 }
 
 /// Halbe Kantenlänge des Rechtecks einer einbezogenen Ebene und halbe Länge einer einbezogenen
-/// Achse: dieselbe Regel wie die gezeichnete Konstruktionsebene der App
-/// ([`crate::plane_rect::plane_half_for_bounds`]), gemessen an den Netzen der Körper `solids`
-/// (feste Sehnentoleranz, damit auch Zylinder und Kugeln passen). *(Annahme: die Randlinien des
-/// angezeigten Rechtecks, Spec 5.)*
+/// Konstruktionsachse ohne eigene Strecke ([`crate::axes::display_segment`]): dieselbe Regel wie
+/// die gezeichnete Konstruktionsebene der App ([`crate::plane_rect::plane_half_for_bounds`]),
+/// gemessen an den Netzen der Körper `solids` (feste Sehnentoleranz, damit auch Zylinder und
+/// Kugeln passen). *(Annahme: die Randlinien des angezeigten Rechtecks, Spec 5.)*
 pub fn include_plane_half(solids: &[&Solid]) -> f64 {
     crate::plane_rect::plane_half_for_bounds(
         solids
@@ -202,7 +206,7 @@ pub fn include_plane_half(solids: &[&Solid]) -> f64 {
 
 impl IncludeRef {
     /// Features, aus denen der Verweis stammt und die vor der Skizze stehen müssen (feste
-    /// Verweise wie bei Kanten). Quellskizzen und Konstruktionspunkte sind lose Verweise
+    /// Verweise wie bei Kanten). Quellskizzen, Konstruktionspunkte und -achsen sind lose Verweise
     /// ([`IncludeRef::loose_origin`]).
     fn origins(&self, out: &mut Vec<FeatureId>) {
         match self {
@@ -217,18 +221,19 @@ impl IncludeRef {
             IncludeRef::Plane(PlaneId::Standard(_))
             | IncludeRef::Axis(_)
             | IncludeRef::ConstructionPoint(_)
+            | IncludeRef::ConstructionAxis(_)
             | IncludeRef::Origin
             | IncludeRef::SketchCurve { .. } => {}
         }
     }
 
-    /// Lose Verweise: Quellskizze oder Konstruktionspunkt. Sie stehen nicht in
+    /// Lose Verweise: Quellskizze, Konstruktionspunkt oder -achse. Sie stehen nicht in
     /// [`FeatureKind::dependencies`]: Gelöscht oder hinter die Skizze geschoben ist der Bezug
     /// verloren (Warnung, Kurve bleibt, Spec 10), kein Fehler.
     fn loose_origin(&self) -> Option<FeatureId> {
         match self {
             IncludeRef::SketchCurve { sketch, .. } => Some(*sketch),
-            IncludeRef::ConstructionPoint(id) => Some(*id),
+            IncludeRef::ConstructionPoint(id) | IncludeRef::ConstructionAxis(id) => Some(*id),
             _ => None,
         }
     }
@@ -285,9 +290,10 @@ impl CopySource {
     }
 
     /// Konstruktionspunkte der Herkunft (Einbeziehen, „Auf Fläche projizieren“, Schnittkurve,
-    /// Drehprofil). Sie sind schwache Bezüge ([`FeatureKind::weak_dependencies`]), stehen aber
-    /// nicht in [`CopySource::origins`]: Das hielte alte Dateien mit dem früheren Platzhalter
-    /// (Format 20) nicht mehr bytegleich (`has_lost_source`).
+    /// Drehprofil) und eingezogene Konstruktionsachsen. Sie sind schwache Bezüge
+    /// ([`FeatureKind::weak_dependencies`]), stehen aber nicht in [`CopySource::origins`]: Das
+    /// hielte alte Dateien mit dem früheren Platzhalter (Format 20) nicht mehr bytegleich
+    /// (`has_lost_source`).
     pub fn construction_points(&self) -> Vec<FeatureId> {
         use crate::surface_project::CurveSource;
         let points = |sources: &[CurveSource]| -> Vec<FeatureId> {
@@ -300,7 +306,9 @@ impl CopySource {
                 .collect()
         };
         match self {
-            CopySource::Include(IncludeRef::ConstructionPoint(id)) => vec![*id],
+            CopySource::Include(
+                IncludeRef::ConstructionPoint(id) | IncludeRef::ConstructionAxis(id),
+            ) => vec![*id],
             CopySource::OnSurface(p) => points(&p.sources),
             CopySource::Intersection(p) => points(&p.curves),
             CopySource::SpunProfile(p) => match &p.selection {

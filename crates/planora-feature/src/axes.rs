@@ -10,8 +10,8 @@
 use crate::error::FeatureError;
 use crate::model::{Document, FeatureId, FeatureKind, FeatureStatus, include_plane_half};
 use crate::planes::{
-    PlaneBase, PointRef, computed_sketch, edge_dependencies, fusion_normal, resolve_plane_base,
-    resolve_point, sketch_fusion_normal,
+    PlaneBase, PointRef, StdAxis, computed_sketch, edge_dependencies, fusion_normal,
+    resolve_plane_base, resolve_point, sketch_fusion_normal,
 };
 use crate::refs::{EdgeRef, FaceRef, resolve_edge, resolve_face};
 use planora_i18n::tr;
@@ -36,6 +36,12 @@ pub const TWO_PLANES_AXIS_OVERHANG: f64 = 0.2;
 pub const TWO_FACES_MIN_PER_BOX_EDGE: f64 = 0.423;
 /// Feste Strecke der Schnittgeraden zweier Grundebenen entlang der positiven Weltachse (mm).
 pub const ORIGIN_PLANES_AXIS_SPAN_MM: (f64, f64) = (-1.0, 23.5);
+/// Feste Strecke einer eingezogenen Ursprungsachse entlang der positiven Weltachse (mm,
+/// Fusion-Messung); hängt weder von den Körpern noch vom Zoom ab.
+pub const ORIGIN_AXIS_SPAN_MM: (f64, f64) = (1.75, 22.5);
+/// Feste Strecke einer eingezogenen BKS-Achse ab dem Ursprung des BKS in Plusrichtung der Achse
+/// (mm, Fusion-Messung).
+pub const UCS_AXIS_SPAN_MM: (f64, f64) = (11.75, 22.5);
 
 /// Proben je Kante der Fläche für die Ausdehnung einer Achse durch eine Drehfläche.
 const SPAN_SAMPLES: usize = 16;
@@ -387,6 +393,31 @@ pub fn display_segment(line: &AxisLine, half: f64) -> (DVec3, DVec3) {
         }
         _ => (line.point - line.dir * half, line.point + line.dir * half),
     }
+}
+
+/// Die Strecke einer eingezogenen Ursprungsachse in Weltkoordinaten ([`ORIGIN_AXIS_SPAN_MM`]).
+pub fn origin_axis_segment(axis: StdAxis) -> (DVec3, DVec3) {
+    let dir = crate::ucs::child_axis(&Frame::WORLD, axis);
+    let (lo, hi) = ORIGIN_AXIS_SPAN_MM;
+    (dir * lo, dir * hi)
+}
+
+/// Die Strecke einer eingezogenen Achse `axis` des BKS mit dem System `ucs` in Weltkoordinaten
+/// ([`UCS_AXIS_SPAN_MM`]).
+pub fn ucs_axis_segment(ucs: &Frame, axis: StdAxis) -> (DVec3, DVec3) {
+    let dir = crate::ucs::child_axis(ucs, axis);
+    let (lo, hi) = UCS_AXIS_SPAN_MM;
+    (ucs.origin + dir * lo, ucs.origin + dir * hi)
+}
+
+/// Gerade der Konstruktionsachse `id` als loser Verweis einer Skizze an der Stelle `at`
+/// (Einbeziehen): nur eine berechnete Achse vor `at` gilt. Gelöscht, dahinter geschoben,
+/// unterdrückt oder fehlerhaft gibt es keine Gerade (verlorener Bezug, Warnung).
+pub fn construction_axis_before(doc: &Document, id: FeatureId, at: usize) -> Option<AxisLine> {
+    if doc.index_of(id)? >= at {
+        return None;
+    }
+    doc.axis_line(id)
 }
 
 /// Das Intervall `(lo, hi)` um `p` mal seine Länge an beiden Enden verlängert.
