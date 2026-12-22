@@ -414,6 +414,11 @@ impl Rig {
     }
 
     fn frame(&mut self, events: Vec<Event>) {
+        self.frame_seen(events);
+    }
+
+    /// Ein Bild; liefert die gezeichneten Texte mit Lage.
+    fn frame_seen(&mut self, events: Vec<Event>) -> Vec<common::Seen> {
         self.time += 1.0 / 60.0;
         let raw = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
@@ -424,7 +429,41 @@ impl Rig {
         let mut f = eframe::Frame::_new_kittest();
         let app = &mut self.app;
         let out = self.ctx.run_ui(raw, |ui| app.ui(ui, &mut f));
+        let seen = common::collect_seen(&out.shapes);
         out.drop_without_applying_deltas();
+        seen
+    }
+
+    /// Lage des Texts `text` im jetzigen Bild (die letzte Fundstelle: Box und Menüs liegen oben).
+    fn find(&mut self, text: &str) -> Rect {
+        let seen = self.frame_seen(vec![]);
+        seen.iter()
+            .rev()
+            .find(|s| s.text == text)
+            .map(|s| s.rect)
+            .unwrap_or_else(|| panic!("„{text}“ fehlt: {}", common::join(&seen)))
+    }
+
+    /// Klick mit `button` bei `pos` (Bewegen, Drücken, Loslassen), danach drei leere Bilder.
+    fn click_with(&mut self, pos: Pos2, b: egui::PointerButton) {
+        let ev = |pressed| Event::PointerButton {
+            pos,
+            button: b,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.frame(vec![Event::PointerMoved(pos)]);
+        self.frame(vec![ev(true)]);
+        self.frame(vec![ev(false)]);
+        self.settle();
+    }
+
+    fn click(&mut self, pos: Pos2) {
+        self.click_with(pos, egui::PointerButton::Primary);
+    }
+
+    fn steps(&mut self) -> usize {
+        self.tab().history().undo_len()
     }
 
     fn settle(&mut self) {
@@ -558,4 +597,123 @@ fn tab_switch_and_click_outside_close() {
     rig.app.ws_mut().activate(0);
     rig.settle();
     assert!(rig.st().command_box.is_none(), "Tabwechsel schließt");
+}
+
+// ---- Fix-Runde 1: Tasten bei offener Box -------------------------------------------------------
+
+#[test]
+fn s_with_text_types_into_the_field() {
+    let mut rig = Rig::new(model_ws());
+    rig.press_s();
+    rig.type_text("Kreis");
+    rig.press_s();
+    assert_eq!(
+        rig.query(),
+        Some(("Kreiss".into(), 0)),
+        "S bei gefülltem Feld tippt, die Box bleibt offen"
+    );
+}
+
+#[test]
+fn enter_on_grey_hit_does_nothing() {
+    // Ohne Skizze ist Extrudieren grau.
+    let mut rig = Rig::new(ws());
+    rig.press_s();
+    rig.type_text("extru");
+    let steps = rig.steps();
+    let hits = search("extru", Area::Model, rig.app.ws());
+    assert!(hits[0].enabled.is_err(), "grau");
+    rig.press(Key::Enter);
+    assert_eq!(rig.query(), Some(("extru".into(), 0)), "Box bleibt offen");
+    assert!(rig.tab().dialog.is_none(), "nichts ausgeführt");
+    assert_eq!(rig.steps(), steps, "kein Schritt");
+}
+
+#[test]
+fn single_keys_type_instead_of_running_commands() {
+    let mut rig = Rig::new(model_ws());
+    rig.press_s();
+    let steps = rig.steps();
+    for (k, t) in [(Key::E, "e"), (Key::L, "l"), (Key::C, "c")] {
+        rig.frame(vec![key(k), Event::Text(t.into())]);
+        rig.settle();
+    }
+    assert_eq!(rig.query().map(|q| q.0), Some("elc".into()));
+    assert!(rig.tab().dialog.is_none(), "E öffnet kein Extrudieren");
+    assert!(rig.st().sketch_session.is_none());
+    assert_eq!(rig.steps(), steps);
+}
+
+// ---- Fix-Runde 1: Anheften und Lösen über die Oberfläche ------------------------------------
+
+/// Ein Workspace mit Körper und Skizze, dessen `config.json` schon geschrieben ist; dazu deren
+/// Bytes.
+fn ws_with_file() -> (Workspace, std::path::PathBuf, Vec<u8>) {
+    let w = model_ws();
+    let path = w.config_path.clone();
+    w.config.save_to(&path).unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    (w, path, bytes)
+}
+
+fn model_list(path: &std::path::Path) -> Option<Vec<String>> {
+    Config::load_from(path).verknuepfungen_modell
+}
+
+#[test]
+fn right_click_on_symbol_unpins() {
+    let (w, path, _) = ws_with_file();
+    let mut rig = Rig::new(w);
+    rig.press_s();
+    // Die Symbolreihe liegt zwischen Titel und Suchfeld; das erste Symbol ist Extrudieren.
+    let title = rig.find("Konstruktion-Verknüpfungen");
+    let field = rig.find("Suchen");
+    let y = (title.bottom() + field.center().y - 13.0) / 2.0;
+    let first = Pos2::new(title.left() + 12.0, y);
+    rig.click_with(first, egui::PointerButton::Secondary);
+    let item = rig.find("Von Verknüpfungen lösen");
+    rig.click(item.center());
+    assert!(rig.st().command_box.is_some(), "die Box bleibt offen");
+    assert_eq!(
+        pins(&rig.app.ws().config, Area::Model),
+        [HitAction::App(Action::Fillet)]
+    );
+    assert_eq!(
+        model_list(&path),
+        Some(vec![Action::Fillet.id().to_string()])
+    );
+}
+
+#[test]
+fn arrow_at_hit_pins_and_unpins() {
+    let (w, path, before) = ws_with_file();
+    let mut rig = Rig::new(w);
+    rig.press_s();
+    rig.type_text("quader");
+    // Pfeil rechts an der Zeile „Quader“ (Zeile 300 px breit, Name 28 px nach ihrem Anfang).
+    let arrow = |rig: &mut Rig| {
+        let label = rig.find("Quader");
+        Pos2::new(label.left() - 28.0 + 300.0 - 11.0, label.center().y)
+    };
+    let at = arrow(&mut rig);
+    rig.click(at);
+    let item = rig.find("An Verknüpfungen anheften");
+    rig.click(item.center());
+    assert!(rig.st().command_box.is_some(), "die Box bleibt offen");
+    let pinned = vec![
+        Action::ExtrudeSketch.id().to_string(),
+        Action::Fillet.id().to_string(),
+        Action::CreateBox.id().to_string(),
+    ];
+    assert_eq!(model_list(&path), Some(pinned));
+    assert!(rig.tab().dialog.is_none(), "Anheften führt nichts aus");
+
+    // Erneut über den Pfeil lösen: zurück zur Vorgabe, die Datei wieder bytegleich.
+    let at = arrow(&mut rig);
+    rig.click(at);
+    let item = rig.find("Von Verknüpfungen lösen");
+    rig.click(item.center());
+    assert!(rig.app.ws().config.verknuepfungen_modell.is_none());
+    assert_eq!(model_list(&path), None);
+    assert_eq!(std::fs::read(&path).unwrap(), before, "bytegleich");
 }
