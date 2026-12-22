@@ -211,7 +211,11 @@ impl BodyPoints {
             }
             let pts = f
                 .mesh
-                .get_or_init(|| face_points(solid, f.id, &self.disc))
+                .get_or_init(|| {
+                    // Alle Punkte des Netzes, auch wenn die Fläche kein Dreieck ergibt.
+                    let mesh = tessellate_face(solid, f.id, &self.disc).ok()?;
+                    Some(mesh.positions)
+                })
                 .as_ref()?;
             let (lo, hi) = span_of(pts.iter().copied(), point, dir);
             span = (span.0.min(lo), span.1.max(hi));

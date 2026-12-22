@@ -446,3 +446,55 @@ pub fn first_face(solid: &Solid, edge: Id<Edge>, r: &FaceRef) -> Option<Id<Face>
         .copied()
         .find(|f| solid.faces.get(*f).and_then(|x| x.tag.as_ref()) == Some(&tag))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use planora_kernel::{AnalyticKernel, BoolOp, Kernel};
+    use planora_math::DMat4;
+
+    /// Platte 20 × 20 × 5 (Herkunft 1), deren Deckel eine Nut in zwei Stücke teilt.
+    fn grooved_plate() -> Solid {
+        let k = AnalyticKernel::default();
+        let mut plate = k.make_box(DVec3::new(20.0, 20.0, 5.0)).unwrap();
+        plate.assign_origin(1);
+        let at = DMat4::from_translation(DVec3::new(8.0, -5.0, 3.0));
+        let groove = k.make_box(DVec3::new(4.0, 30.0, 2.0)).unwrap();
+        let mut groove = k.transform(&groove, &at).unwrap();
+        groove.assign_origin(2);
+        k.boolean(&plate, &groove, BoolOp::Difference).unwrap()
+    }
+
+    /// `find_face` findet dieselbe Fläche wie `resolve_face`: bei einer, bei mehreren (im selben
+    /// und in verschiedenen Körpern) und meldet bei keiner denselben Fehler.
+    #[test]
+    fn find_face_agrees_with_resolve_face() {
+        let tol = Tolerance::default();
+        let (a, k) = (grooved_plate(), AnalyticKernel::default());
+        let far = DMat4::from_translation(DVec3::new(100.0, 0.0, 0.0));
+        let b = k.transform(&a, &far).unwrap();
+        let solids = [&a, &b];
+        let mut several = 0;
+        for (body, s) in solids.iter().enumerate() {
+            for (id, _) in s.faces.iter() {
+                let r = FaceRef::from_face(s, id, &tol).unwrap();
+                for of in [&solids[..], &solids[body..=body]] {
+                    let want = resolve_face(of, &r, &tol).unwrap();
+                    let got = find_face(of, &r, &tol).unwrap();
+                    assert_eq!((got.body, got.face), (want.body, want.face), "{r:?}");
+                    several += usize::from(s.faces_with_tag(&r.tag()).len() > 1);
+                }
+            }
+        }
+        assert!(several > 0, "der geteilte Deckel fehlt");
+        let gone = FaceRef {
+            origin: 9,
+            role: "Deckel".into(),
+            hint: DVec3::ZERO,
+        };
+        assert!(matches!(
+            find_face(&solids, &gone, &tol),
+            Err(FeatureError::FaceNotFound { origin: 9, .. })
+        ));
+    }
+}
