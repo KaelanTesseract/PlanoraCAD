@@ -105,7 +105,8 @@ fn copies_of(snap: &Snapshot, s: FeatureId) -> Vec<EdgeCopy> {
 
 #[test]
 fn an_included_construction_axis_needs_42_and_roundtrips() {
-    assert_eq!(FORMAT_VERSION, AXIS_FORMAT);
+    // Format 43 (Sperre und Isolierung, TP 8 Etappe 3) kam danach.
+    const { assert!(FORMAT_VERSION >= AXIS_FORMAT) };
     let (d, a) = axis_doc();
     assert!(required_format(&d.snapshot()) < AXIS_FORMAT);
     let (d, _, s) = included_axis();

@@ -1002,15 +1002,15 @@ pub struct SichtbarkeitDto {
     /// Ausgeblendete Ordner.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ordner: Vec<OrdnerDto>,
-    /// Gesperrte Objekte („Nicht auswählbar“, ab Format 42); fehlt ohne Sperre.
+    /// Gesperrte Objekte („Nicht auswählbar“, ab Format 43); fehlt ohne Sperre.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gesperrt: Option<GesperrtDto>,
-    /// Laufende Isolierung (ab Format 42); fehlt ohne Isolierung.
+    /// Laufende Isolierung (ab Format 43); fehlt ohne Isolierung.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub isolierung: Option<IsolierungDto>,
 }
 
-/// Gesperrte Körper und Features (ab Format 42); jede Liste fehlt, wenn sie leer ist.
+/// Gesperrte Körper und Features (ab Format 43); jede Liste fehlt, wenn sie leer ist.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct GesperrtDto {
     /// Gesperrte Körper als [Feature, Index].
@@ -1021,7 +1021,7 @@ pub struct GesperrtDto {
     pub features: Vec<u64>,
 }
 
-/// Isolierung (ab Format 42): isolierte Körper und was dadurch ausgeblendet ist; jede Liste
+/// Isolierung (ab Format 43): isolierte Körper und was dadurch ausgeblendet ist; jede Liste
 /// außer `isoliert` fehlt, wenn sie leer ist.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct IsolierungDto {

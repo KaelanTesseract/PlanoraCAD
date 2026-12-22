@@ -288,11 +288,12 @@ stellt die vorige Auswahl wieder her.
 
 - `Visibility` bekommt `locked` (Körper, Features) und `isolation` (isolierte Körper,
   dadurch ausgeblendete Körper, Features, Skizzengruppen und Grundebenen). Beides gehört damit zu Snapshot, Rückgängig und Datei.
-- Neues Dateiformat **42**, geschrieben nur, wenn eines der beiden Felder nicht leer ist (eine
+- Neues Dateiformat **43**, geschrieben nur, wenn eines der beiden Felder nicht leer ist (eine
   Isolierung ohne isolierten Körper gilt als leer und wird nie geschrieben). Alle anderen Dateien
   bleiben bytegleich. TP 7 Etappe 3 kam mit Format 41 (Benutzerkoordinatensystem) zuerst nach
-  master; diese Nummer ist darum nachgerückt (`needs_format_42` vor `needs_format_41`). Eine Datei
-  nur mit BKS bleibt bei 41.
+  master, danach der TP 7 Nachtrag Achsstrecken mit Format 42 (Achsen als Quelle); diese Nummer
+  ist darum zweimal nachgerückt (`needs_format_43` vor `needs_format_42` vor `needs_format_41`).
+  Eine Datei nur mit BKS bleibt bei 41, eine mit Achsen als Quelle bei 42.
 - Bezüge auf gelöschte Objekte fallen weg wie bei den Augen (`pruned_visibility`).
 - Alte Versionen eines Dokuments (Nur-Lesen): Rad und Box öffnen; Befehle, die ändern, sind grau.
 
@@ -317,7 +318,7 @@ stellt die vorige Auswahl wieder her.
 - Auswahl: jeder Befehl mit Körpern bekannter Maße, gesperrten und ausgeblendeten Körpern;
   Umkehren je Art, gemischt und leer.
 - Isolieren: Blätter und Stückliste bleiben gleich, Augen vorher/nachher, neuer Körper, eigenes Auge dazwischen, Löschen, Rückgängig.
-- Datei: Format 42 nur bei Bedarf, alte Dateien (auch Format 41 mit BKS) bytegleich, Laden und Speichern.
+- Datei: Format 43 nur bei Bedarf, alte Dateien (auch Format 41 mit BKS und 42 mit Achsen als Quelle) bytegleich, Laden und Speichern.
 - Messung (Release): Rad und Box öffnen unter 16 ms bei 1000 Features; Suche über alle Befehle unter
   1 ms; „Nach Begrenzung“ bei 200 Körpern mit zusammen 1 Mio. Dreiecken unter 100 ms je Änderung.
 

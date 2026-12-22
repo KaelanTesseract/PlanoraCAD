@@ -2,7 +2,7 @@
 //! Fusion. Der Ordner-Schalter steht für sich: Er blendet alles darin aus und lässt die Schalter
 //! der einzelnen Zeilen stehen. Ändert nur die Ansicht, nicht das Modell.
 //!
-//! Dazu zwei eigene Schichten über den Augen (TP 8 Etappe 3, Dateiformat 42): die Sperre
+//! Dazu zwei eigene Schichten über den Augen (TP 8 Etappe 3, Dateiformat 43): die Sperre
 //! („Nicht auswählbar“) und die Isolierung. Beide ändern nie die Augen selbst und nie die
 //! Stücklistenblätter; [`Document::body_shown`] kennt die Isolierung nicht (Zeichnungen,
 //! Stückliste, Export und Vorschaubilder folgen weiter nur den Augen).
@@ -69,9 +69,9 @@ pub struct Visibility {
     /// Eingeblendete Kinder (O, X, Y, Z, XY, XZ, YZ) der Benutzerkoordinatensysteme.
     pub ucs_parts: BTreeSet<(FeatureId, UcsPart)>,
     pub folders: HiddenFolders,
-    /// Gesperrte Objekte (Format 42).
+    /// Gesperrte Objekte (Format 43).
     pub locked: LockedSet,
-    /// Laufende Isolierung (Format 42); eine Schicht über den Augen.
+    /// Laufende Isolierung (Format 43); eine Schicht über den Augen.
     pub isolation: Option<Isolation>,
 }
 
