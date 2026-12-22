@@ -5,6 +5,7 @@
 //! Unterdrücken, globaler Marker) sind ohne Oberfläche testbar.
 
 use crate::dialog::{Dialog, DialogSize};
+use crate::find_in::FindRow;
 use crate::icons::{FeatureIcon, Icon, IconSource, paint_feature_icon, paint_source};
 use crate::plane_dialog::PlaneClick;
 use crate::selection::SelectMode;
@@ -624,8 +625,8 @@ pub fn show_in_panel(ui: &mut egui::Ui, state: &mut AppState, read_only: bool, p
 /// Befehl aus einer Zeile (wird nach dem Zeichnen ausgeführt).
 enum Action {
     Select(FeatureId),
-    /// Körperzeile „In Zeitleiste suchen“ (Spitze des Körpers).
-    FindInTimeline(FeatureId),
+    /// „In Fenster suchen“ bzw. „In Zeitachse suchen“ einer Zeile (TP 8 E3, Spec §8).
+    Find(crate::find_in::FindRow, crate::find_in::FindIn),
     /// Körperzeile: Spitze für die Verlaufsleiste und, falls sichtbar, Index in `bodies`.
     SelectBody(FeatureId, Option<usize>),
     ToggleHidden(usize),
@@ -1423,7 +1424,7 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, read_only: bool) {
             state.material_drop = Some(j);
         }
     }
-    // Der Rollwunsch „Im Browser suchen“ gilt für dieses eine Bild.
+    // Der Rollwunsch „In Browser suchen“ gilt für dieses eine Bild.
     state.tree_reveal = None;
     if let Some(a) = action {
         run(state, a);
@@ -1853,11 +1854,8 @@ fn body_row(
             };
             selectable_entry(ui, state, action, bodies, Vec::new());
         }
-        // Spec §4.6: zu den Schritten des Körpers in der Zeitleiste springen.
-        if ui.button(tr!("tree-find-in-timeline")).clicked() {
-            *action = Some(Action::FindInTimeline(tip));
-            ui.close();
-        }
+        // Spec §4.6 und §8: einpassen bzw. zu den Schritten des Körpers in der Zeitleiste.
+        find_entries(ui, state, action, FindRow::Body(tip, r.index));
         // Nur „Bearbeiten“ geht an den Ersteller (Plug-in-Körper); Umbenennen,
         // Unterdrücken und Löschen bleiben beim Ursprung der Zeile.
         if matches!(action, Some(Action::Edit(t)) if *t == target) {
@@ -2008,6 +2006,22 @@ fn selectable_entry(
     if resp.clicked() {
         *action = Some(Action::ToggleSelectable(bodies, features));
         ui.close();
+    }
+}
+
+/// Die Sucheinträge der Zeile `row` (Spec §5.5, §8; [`crate::find_in::row_entries`]): gesperrt
+/// gedämpft mit dem Grund als Hinweis.
+fn find_entries(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>, row: FindRow) {
+    for e in crate::find_in::row_entries(state, row) {
+        let resp = ui.add_enabled(e.blocked.is_none(), egui::Button::new(&e.label));
+        let resp = match &e.blocked {
+            Some(why) => resp.on_disabled_hover_text(why),
+            None => resp,
+        };
+        if resp.clicked() {
+            *action = Some(Action::Find(row, e.to));
+            ui.close();
+        }
     }
 }
 
@@ -2271,6 +2285,9 @@ fn sketch_row(
             Some((lost, state.sketch_dimension_menu(id))),
         );
         selectable_entry(ui, state, action, Vec::new(), vec![id]);
+        // TP 8 E3 (Spec §5.5): In Fenster suchen, In Zeitachse suchen.
+        ui.separator();
+        find_entries(ui, state, action, FindRow::Feature(id));
         // TP 8: aus der aktuellen Auswahl (etwa gewählte Skizzenkurven); ohne Auswahl gesperrt.
         ui.separator();
         let can = !state.read_only_view && state.has_set_selection();
@@ -2998,6 +3015,8 @@ fn origin(ui: &mut egui::Ui, state: &AppState, read_only: bool, action: &mut Opt
                 *action = Some(Action::SketchOnOrigin(std));
                 ui.close();
             }
+            // Spec §5.5: Grundebenen ohne „In Zeitachse suchen“; gilt auch in alten Versionen.
+            find_entries(ui, state, action, FindRow::Origin(std));
             ui.separator();
             if selection_set_create_entry(ui, !read_only) {
                 *action = Some(Action::CreateSetFromRow(Pick::OriginPlane(std)));
@@ -3146,6 +3165,7 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
                 resp.context_menu(|ui| {
                     axis_menu(ui, action, id, suppressed);
                     selectable_entry(ui, state, action, Vec::new(), vec![id]);
+                    find_entries(ui, state, action, FindRow::Feature(id));
                     set_entry(ui, action);
                 });
                 continue;
@@ -3155,6 +3175,7 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
                 resp.context_menu(|ui| {
                     axis_menu(ui, action, id, suppressed);
                     selectable_entry(ui, state, action, Vec::new(), vec![id]);
+                    find_entries(ui, state, action, FindRow::Feature(id));
                 });
                 continue;
             }
@@ -3169,6 +3190,7 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
         resp.context_menu(|ui| {
             plane_menu(ui, action, id, suppressed, sketch_block.clone());
             selectable_entry(ui, state, action, Vec::new(), vec![id]);
+            find_entries(ui, state, action, FindRow::Feature(id));
             set_entry(ui, action);
         });
     }
@@ -3642,6 +3664,7 @@ fn canvases(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
         resp.context_menu(|ui| {
             canvas_menu(ui, action, id, lock.clone());
             selectable_entry(ui, state, action, Vec::new(), vec![id]);
+            find_entries(ui, state, action, FindRow::Feature(id));
             ui.separator();
             if selection_set_create_entry(ui, !state.read_only_view) {
                 *action = Some(Action::CreateSetFromRow(Pick::Canvas(id)));
@@ -4116,7 +4139,7 @@ fn run(state: &mut AppState, action: Action) {
             state.toggle_selectable_items(&bodies, &features)
         }
         Action::Fold(folder) => state.tree_folders.toggle(folder),
-        Action::FindInTimeline(tip) => crate::history_bar::find_in_timeline(state, tip),
+        Action::Find(row, to) => crate::find_in::run_row(state, row, to),
         Action::Edit(id) => edit(state, id),
         Action::Rename(id) => {
             if let Some(f) = state.document.feature(id) {

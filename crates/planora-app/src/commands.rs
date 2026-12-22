@@ -162,8 +162,8 @@ pub fn duration_text(d: std::time::Duration) -> String {
 }
 
 fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuRequest {
-    // Übersicht der Tasten, die Befehlsbox, die Auswahlwerkzeuge und die Ansichtsbefehle
-    // (Einpassen) ändern nichts am Dokument: auch in alten Versionen.
+    // Übersicht der Tasten, die Befehlsbox, die Auswahlwerkzeuge samt Suchen und die
+    // Ansichtsbefehle (Einpassen) ändern nichts am Dokument: auch in alten Versionen.
     if a.area() == Area::Model
         && a != Action::ShowShortcuts
         && a != Action::CommandBox
@@ -349,12 +349,18 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         Action::ImportStep => timed("Import STEP", || app::open_step_import(ws)),
         // Wirkung kommt mit späteren Aufgaben bzw. Teilprojekten (`command_catalog::availability`
         // meldet „noch nicht“); bis dahin tun sie nichts.
-        Action::PressPull
-        | Action::Hole
-        | Action::MoveCopy
-        | Action::FindInBrowser
-        | Action::FindInWindow
-        | Action::FindInTimeline => {}
+        Action::PressPull | Action::Hole | Action::MoveCopy => {}
+        // Suchen (Spec §8): Ansicht, Browser oder Zeitleiste, ohne Rückgängig-Schritt; gesperrt
+        // (`command_catalog::availability`) ohne Wirkung.
+        Action::FindInBrowser | Action::FindInWindow | Action::FindInTimeline => {
+            if let Some(to) = crate::find_in::FindIn::of(a) {
+                let in_drawing = matches!(
+                    crate::keymap::dispatch::current_area(&ws.active_tab().state),
+                    Area::Drawing | Area::Canvas
+                );
+                crate::find_in::run(&mut ws.active_tab_mut().state, to, in_drawing);
+            }
+        }
         // Befehlsbox (Spec §6): öffnet am Zeiger (der Ort folgt im nächsten Bild); grau (laufender
         // Befehl, siehe Katalog) tut sie nichts.
         Action::CommandBox | Action::SketchCommandBox => {

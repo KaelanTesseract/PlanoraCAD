@@ -206,6 +206,8 @@ mod file_places;
 mod file_places_layout;
 #[path = "file_places_wiring.rs"]
 mod file_places_wiring;
+#[path = "find_in.rs"]
+mod find_in;
 #[path = "finished_sketch_cache.rs"]
 mod finished_sketch_cache;
 #[path = "finished_sketch_dimensions.rs"]

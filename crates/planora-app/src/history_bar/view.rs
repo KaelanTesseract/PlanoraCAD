@@ -179,8 +179,10 @@ enum Action {
     ClearSelection,
     /// „Marker hierhin“ (Kontextmenü).
     MarkerHere(FeatureId),
-    /// „Im Browser suchen“ (Kontextmenü; gilt für die ganze Auswahl, wenn der Schritt darin liegt).
+    /// „In Browser suchen“ (Kontextmenü; gilt für die ganze Auswahl, wenn der Schritt darin liegt).
     FindInBrowser(FeatureId),
+    /// „In Fenster suchen“ (Kontextmenü, TP 8 E3; wie „In Browser suchen“ für die ganze Auswahl).
+    FindInWindow(FeatureId),
     /// Doppelklick: Einstellungen bzw. Skizze öffnen.
     Open(FeatureId),
     Go(usize),
@@ -213,7 +215,7 @@ enum Action {
     CancelGroupRename,
     /// „Unterdrücken“ bzw. „Aktivieren“ an einer Gruppe (alle Mitglieder).
     SuppressGroup(TimelineGroupId),
-    /// „Im Browser suchen“ an einer Gruppe (alle Mitglieder).
+    /// „In Browser suchen“ an einer Gruppe (alle Mitglieder).
     FindGroup(TimelineGroupId),
     /// „Löschen“ an einer Gruppe: die Rückfrage.
     DeleteGroup(TimelineGroupId),
@@ -1185,7 +1187,7 @@ impl MenuItem {
 }
 
 /// Kontextmenü eines Gruppenkopfs (Spec §4.6): Auf- oder Zuklappen, Umbenennen, Unterdrücken
-/// bzw. Aktivieren, Im Browser suchen, Löschen; ohne „Marker hierhin“.
+/// bzw. Aktivieren, In Browser suchen, Löschen; ohne „Marker hierhin“.
 fn group_menu(r: &egui::Response, state: &AppState, g: &GroupView, action: &mut Option<Action>) {
     let items = group_menu_items(state, g);
     r.context_menu(|ui| {
@@ -1218,7 +1220,10 @@ fn group_menu_items(state: &AppState, g: &GroupView) -> Vec<MenuItem> {
         MenuItem::new(fold, Action::ToggleGroup(g.id)),
         MenuItem::new(tr!("history-rename"), Action::RenameGroup(g.id)),
         MenuItem::new(toggle, Action::SuppressGroup(g.id)),
-        MenuItem::new(tr!("history-find-in-browser"), Action::FindGroup(g.id)),
+        MenuItem::new(
+            crate::keymap::Action::FindInBrowser.label(),
+            Action::FindGroup(g.id),
+        ),
         MenuItem::new(tr!("history-delete"), Action::DeleteGroup(g.id)),
     ]
 }
@@ -1238,7 +1243,7 @@ pub fn group_menu_labels(state: &AppState, g: TimelineGroupId) -> Vec<String> {
         .collect()
 }
 
-/// Die Schritte, auf die „Unterdrücken“, „Im Browser suchen“ und „Löschen“ wirken: die ganze
+/// Die Schritte, auf die „Unterdrücken“, „In Browser suchen“ und „Löschen“ wirken: die ganze
 /// Auswahl, wenn `id` darin liegt, sonst nur `id` (die Auswahl wird dann dieser Schritt).
 fn acting_ids(state: &mut AppState, id: FeatureId) -> Vec<FeatureId> {
     let selection = effective_selection(state);
@@ -1251,7 +1256,8 @@ fn acting_ids(state: &mut AppState, id: FeatureId) -> Vec<FeatureId> {
 }
 
 /// Die Einträge des Kontextmenüs eines Schritts in der Reihenfolge von Spec §4.6; „Löschen“
-/// zuletzt; „Gruppe erstellen“ steht als sechster Punkt.
+/// zuletzt; „In Fenster suchen“ (TP 8 E3) folgt „In Browser suchen“, „Gruppe erstellen“ steht
+/// darum als siebter Punkt.
 fn step_menu_items(state: &AppState, id: FeatureId) -> Vec<MenuItem> {
     let suppressed = state.document.feature(id).is_some_and(|f| f.suppressed);
     let sketch = state
@@ -1283,9 +1289,20 @@ fn step_menu_items(state: &AppState, id: FeatureId) -> Vec<MenuItem> {
         MenuItem::new(tr!("history-marker-here"), Action::MarkerHere(id)),
         MenuItem::new(tr!("history-rename"), Action::Rename(id)),
         MenuItem::new(toggle, Action::ToggleSuppress(id)),
-        MenuItem::new(tr!("history-find-in-browser"), Action::FindInBrowser(id)),
-        group,
     ];
+    // Spec §8: „In Browser suchen“ und „In Fenster suchen“ (Texte und Sperren wie im Browser).
+    for e in crate::find_in::row_entries(state, crate::find_in::FindRow::Step(id)) {
+        let action = match e.to {
+            crate::find_in::FindIn::Browser => Action::FindInBrowser(id),
+            _ => Action::FindInWindow(id),
+        };
+        items.push(MenuItem {
+            label: e.label,
+            action,
+            blocked: e.blocked,
+        });
+    }
+    items.push(group);
     if sketch {
         items.push(MenuItem::new(
             tr!("tree-redefine-plane"),
@@ -1486,6 +1503,10 @@ fn run(ctx: &egui::Context, state: &mut AppState, bar: &Bar, action: Action) {
         Action::FindInBrowser(id) => {
             let ids = acting_ids(state, id);
             find_in_browser(state, &ids);
+        }
+        Action::FindInWindow(id) => {
+            let ids = acting_ids(state, id);
+            crate::find_in::find_steps_in_window(state, &ids);
         }
         // Wie ein Doppelklick im Feature-Baum; den Dialog öffnet die App aus `edit_request`
         // (siehe [`super::open_step`]).

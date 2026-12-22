@@ -82,13 +82,14 @@ fn press_pull_is_grey_with_reason() {
     assert_eq!(entry(Action::MoveCopy).unwrap().areas, &[Area::Model]);
 }
 
-/// Befehle, deren Wirkung erst später kommt (Drücken/Ziehen in einem späteren Teilprojekt, „In
-/// Fenster suchen“ in einem späteren Task dieser Etappe), sind grau mit „noch nicht“ und tun
-/// nichts. „Anfangsknoten und Umgrenzung“ ist seit Task 13 frei (`select_seed`).
+/// Befehle, deren Wirkung erst später kommt (Drücken/Ziehen in einem späteren Teilprojekt), sind
+/// grau mit „noch nicht“ und tun nichts. „Anfangsknoten und Umgrenzung“ ist seit Task 13 frei
+/// (`select_seed`), „In Fenster suchen“ seit Task 14 (`find_in`, ohne Auswahl grau mit eigenem
+/// Grund).
 #[test]
 fn later_actions_are_grey_and_do_nothing() {
     assert_eq!(availability(&ws(), Action::SelectSeedBoundary), Ok(()));
-    for a in [Action::PressPull, Action::FindInWindow] {
+    for a in [Action::PressPull, Action::Hole, Action::MoveCopy] {
         assert_eq!(
             availability(&ws(), a),
             Err(planora_i18n::t("catalog-not-yet")),
@@ -98,6 +99,17 @@ fn later_actions_are_grey_and_do_nothing() {
         let before = w.active_tab().state.document.features().len();
         commands::run_action_from(&mut w, a, Origin::Menu);
         assert_eq!(w.active_tab().state.document.features().len(), before);
+    }
+    for a in [
+        Action::FindInBrowser,
+        Action::FindInWindow,
+        Action::FindInTimeline,
+    ] {
+        assert_ne!(
+            availability(&ws(), a),
+            Err(planora_i18n::t("catalog-not-yet")),
+            "{a:?}"
+        );
     }
 }
 

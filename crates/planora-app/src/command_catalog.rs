@@ -95,12 +95,13 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
     let not_in_drawing = || Err(tr!("catalog-not-in-drawing"));
     match a {
         // Wirkung kommt mit späteren Aufgaben oder Teilprojekten.
-        Action::PressPull
-        | Action::Hole
-        | Action::MoveCopy
-        | Action::FindInBrowser
-        | Action::FindInWindow
-        | Action::FindInTimeline => Err(tr!("catalog-not-yet")),
+        Action::PressPull | Action::Hole | Action::MoveCopy => Err(tr!("catalog-not-yet")),
+        // Suchen (Spec §8): ohne Ziel grau; ändern das Dokument nicht, gelten also auch in alten
+        // Versionen (`Action::selection_tool`).
+        Action::FindInBrowser | Action::FindInWindow | Action::FindInTimeline => {
+            let to = crate::find_in::FindIn::of(a).unwrap_or(crate::find_in::FindIn::Window);
+            crate::find_in::availability(state, to, in_drawing)
+        }
         // Auswahlwerkzeuge (Spec §7): nicht in der Zeichnung, nicht bei offener Skizze; in alten
         // Versionen schon (sie ändern das Dokument nicht).
         Action::SelectByName

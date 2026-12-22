@@ -558,9 +558,10 @@ fn locked_commands_are_grey_with_reason_and_do_nothing() {
     w.serve_menu_commands();
     let grey = w.active_tab().state.list_grey.clone();
     let has = |a: Action| grey.iter().any(|(x, why)| *x == a && !why.is_empty());
-    // Ohne laufenden Befehl sind OK und Abbrechen gesperrt, ebenso die Suchen („noch nicht“).
+    // Ohne laufenden Befehl sind OK und Abbrechen gesperrt; die Suchen gehen am gewählten
+    // Körper (TP 8 E3, Task 14).
     assert!(has(Action::MarkingOk) && has(Action::MarkingCancel));
-    assert!(has(Action::FindInBrowser));
+    assert!(!has(Action::FindInBrowser) && !has(Action::FindInWindow));
     assert!(!has(Action::Properties) && !has(Action::DeleteSelection));
     // Ein Klick auf einen gesperrten Eintrag tut nichts und meldet den Grund.
     let steps = w.active_tab().history().undo_len();

@@ -357,6 +357,19 @@ rechnet selbst (nicht gemessen, Prüfpunkt Handtest); OK legt den Satz über „
 (Vorgabename, ein Schritt; Benennung nicht gemessen, Prüfpunkt Handtest); in alten Versionen gesperrt
 wie „Auswahlsatz erstellen“.
 
+Im Bau entschieden (Task 14, Kennzeichnung je Punkt, Gründe in `offene-punkte.md`): Namen „In
+Fenster suchen“, „In Browser suchen“, „In Zeitachse suchen“ und die Einträge der Liste (gemessen,
+Quelle: Fusion-Messung 2026-12-21); „In Fenster suchen“ passt mit der Rechnung von „Einpassen“ auf
+die Hülle der Ziele ein, ohne Animation, Ebenen mit ihrem Rechteck in Standardgröße, mindestens 10
+mm je Richtung (nicht gemessen, Prüfpunkt Handtest); ausgeblendete Ziele bleiben aus, wegisolierte
+ebenso ohne Aufheben der Isolierung, nicht auswählbare werden gewählt wie im Browser (nicht
+gemessen, Prüfpunkt Handtest); Browserzeilen bieten „In Fenster suchen“ und „In Zeitachse suchen“
+(Grundebenen ohne Zeitachse), Zeitleistenschritte „In Fenster suchen“ nach „In Browser suchen“, das
+Menü „Auswählen“ keine (nicht gemessen, Prüfpunkt Handtest); „In Browser suchen“ aus der Ansicht
+lässt die Auswahl stehen, „In Zeitachse suchen“ wählt bei Körpern die Kette, sonst den Schritt
+(nicht gemessen, Prüfpunkt Handtest); „In Fenster suchen“ bei offener Skizze gesperrt, alle drei
+in alten Versionen frei, kein Rückgängig-Schritt.
+
 ## 13. Abnahme
 
 Volle Prüfung auf Windows und Linux, Handtest nach eigenem Go, Abgleich der **[Abgleich]**-Stellen

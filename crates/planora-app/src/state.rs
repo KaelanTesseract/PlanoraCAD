@@ -5851,7 +5851,7 @@ impl AppState {
     }
 
     /// System und Einpasspunkte (Weltkoordinaten) eines Ziels von „Blick auf“.
-    fn look_frame_and_points(
+    pub(crate) fn look_frame_and_points(
         &self,
         target: crate::nav_tool::LookTarget,
     ) -> Option<(Frame, Vec<Vec3>)> {

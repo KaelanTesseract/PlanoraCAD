@@ -406,26 +406,33 @@ pub fn clear_selection(state: &mut AppState) {
 /// Die Baumzeilen zu `ids`, je Zeile einmal in der Reihenfolge von `ids`. Ein Schritt eines
 /// Körpers hat keine eigene Zeile: Es gilt die Zeile der Körperspitze.
 fn browser_rows(state: &AppState, ids: &[FeatureId]) -> Vec<FeatureId> {
-    let doc = &state.document;
-    let tips = doc.body_tips();
     let mut rows: Vec<FeatureId> = Vec::new();
     for id in ids {
-        let Some(f) = doc.feature(*id) else {
+        let Some(row) = browser_row_of(state, *id) else {
             continue;
-        };
-        let row = if has_own_row(&f.kind) {
-            *id
-        } else {
-            tips.iter()
-                .copied()
-                .find(|t| doc.chain(*t).contains(id))
-                .unwrap_or(*id)
         };
         if !rows.contains(&row) {
             rows.push(row);
         }
     }
     rows
+}
+
+/// Die Baumzeile des Features `id`: das Feature selbst, wenn es eine eigene Zeile hat (Skizze,
+/// Ebene, Achse, Punkt, Leinwand), sonst die Spitze des ersten Körpers, zu dessen Kette es gehört
+/// (ohne einen solchen `id` selbst). `None` für ein unbekanntes Feature.
+pub fn browser_row_of(state: &AppState, id: FeatureId) -> Option<FeatureId> {
+    let doc = &state.document;
+    let f = doc.feature(id)?;
+    if has_own_row(&f.kind) {
+        return Some(id);
+    }
+    Some(
+        doc.body_tips()
+            .into_iter()
+            .find(|t| doc.chain(*t).contains(&id))
+            .unwrap_or(id),
+    )
 }
 
 /// Hat das Feature eine eigene Zeile im Baum (sonst gilt die Körperspitze)?
@@ -466,7 +473,7 @@ pub fn reveal_in_browser(state: &mut AppState, ids: &[FeatureId]) {
     reveal_rows(state, &rows);
 }
 
-/// „Im Browser suchen“: wählt die Zeilen des Feature-Baums zu `ids`, klappt ihre Ordner auf und
+/// „In Browser suchen“: wählt die Zeilen des Feature-Baums zu `ids`, klappt ihre Ordner auf und
 /// rollt zur ersten. Ein Schritt eines Körpers hat keine eigene Zeile: Es gilt die Zeile der
 /// Körperspitze.
 pub fn find_in_browser(state: &mut AppState, ids: &[FeatureId]) {
@@ -489,14 +496,23 @@ pub fn find_in_browser(state: &mut AppState, ids: &[FeatureId]) {
     reveal_rows(state, &rows);
 }
 
-/// „In Zeitleiste suchen“ (Körperzeile im Baum): wählt die Schritte von `chain(tip)` und rollt
+/// „In Zeitachse suchen“ (Körperzeile im Baum): wählt die Schritte von `chain(tip)` und rollt
 /// zum letzten.
 pub fn find_in_timeline(state: &mut AppState, tip: FeatureId) {
     let chain = state.document.chain(tip);
-    let (Some(&first), Some(&last)) = (chain.first(), chain.last()) else {
+    find_steps_in_timeline(state, chain);
+}
+
+/// „In Zeitachse suchen“ für beliebige Schritte (TP 8 E3): wählt `steps` in Listenordnung (ohne
+/// Doppelte und Unbekannte) und rollt zum letzten. Ohne einen bekannten Schritt nichts.
+pub fn find_steps_in_timeline(state: &mut AppState, mut steps: Vec<FeatureId>) {
+    steps.retain(|id| state.document.index_of(*id).is_some());
+    steps.sort_by_key(|id| state.document.index_of(*id));
+    steps.dedup();
+    let (Some(&first), Some(&last)) = (steps.first(), steps.last()) else {
         return;
     };
-    state.timeline_selection = chain;
+    state.timeline_selection = steps;
     state.timeline_anchor = Some(last);
     state.timeline_reveal = Some(last);
     show_selected(state, Some(first));
