@@ -232,6 +232,20 @@ fn disc_touches_polygon(poly: &[DVec2], r: f64) -> bool {
     if n < 3 {
         return false;
     }
+    // Entartet (Fläche nahe 0, etwa ein Dreieck in einer Ebene durch die Achse): Das Vieleck ist
+    // eine Strecke, und die hat die Kantenprüfung oben schon entschieden. Die Seitenprüfung
+    // ergäbe hier überall 0 und damit fälschlich „innen“.
+    let area2: f64 = (0..n)
+        .map(|i| poly[i].perp_dot(poly[(i + 1) % n]))
+        .sum::<f64>()
+        .abs();
+    let span = poly
+        .iter()
+        .flat_map(|p| poly.iter().map(move |q| (*p - *q).length_squared()))
+        .fold(0.0, f64::max);
+    if area2 <= 1e-12 * span.max(f64::MIN_POSITIVE) {
+        return false;
+    }
     let sides = (0..n).map(|i| {
         let (a, b) = (poly[i], poly[(i + 1) % n]);
         (b - a).perp_dot(-a)

@@ -265,3 +265,102 @@ fn large_mesh_bounding_box_prefilter() {
     assert_eq!(tested, tris);
     assert!(took < Duration::from_secs(10), "{took:?}");
 }
+
+fn tri(a: DVec3, b: DVec3, c: DVec3) -> Mesh {
+    Mesh {
+        positions: vec![a, b, c],
+        indices: vec![0, 1, 2],
+        ..Mesh::default()
+    }
+}
+
+#[test]
+fn cylinder_triangle_in_plane_through_axis() {
+    // Das Dreieck liegt in einer Ebene durch die Achse X: Quer zur Achse ist es eine Strecke auf
+    // einer Geraden durch die Achse. Alle Ecken bei √8 > 2,5 und die Strecke kommt der Achse
+    // nicht näher: außen (früher fälschlich geschnitten).
+    let shape = BoundShape::Cylinder {
+        radius: 2.5,
+        half_len: 10.0,
+    };
+    let far = tri(
+        DVec3::new(0.0, 2.0, 2.0),
+        DVec3::new(1.0, 3.0, 3.0),
+        DVec3::new(-1.0, 3.0, 3.0),
+    );
+    assert_eq!(classify(&far, DVec3::ZERO, &shape), Inside::Outside);
+    // Dieselbe Ebene, die Strecke reicht aber durch den Kreis (keine Ecke innen): geschnitten.
+    let through = tri(
+        DVec3::new(0.0, -3.0, -3.0),
+        DVec3::new(1.0, 3.0, 3.0),
+        DVec3::new(-1.0, 3.0, 3.0),
+    );
+    assert_eq!(classify(&through, DVec3::ZERO, &shape), Inside::Partly);
+}
+
+#[test]
+fn degenerate_triangles_do_not_panic() {
+    // Nullfläche: drei Ecken auf einer Geraden quer durch die Form, keine Ecke innen. Die
+    // Strecke schneidet jede Form: geschnitten. Neben der Form: außen.
+    let line = |off: f64| {
+        tri(
+            DVec3::new(-20.0, off, 0.5),
+            DVec3::new(20.0, off, 0.5),
+            DVec3::new(0.0, off, 0.5),
+        )
+    };
+    let point = tri(DVec3::splat(30.0), DVec3::splat(30.0), DVec3::splat(30.0));
+    for shape in [
+        BoundShape::Box {
+            half: DVec3::splat(3.0),
+        },
+        BoundShape::Cylinder {
+            radius: 3.0,
+            half_len: 3.0,
+        },
+        BoundShape::Sphere { radius: 3.0 },
+    ] {
+        assert_eq!(
+            classify(&line(0.0), DVec3::ZERO, &shape),
+            Inside::Partly,
+            "{shape:?}"
+        );
+        assert_eq!(
+            classify(&line(10.0), DVec3::ZERO, &shape),
+            Inside::Outside,
+            "{shape:?}"
+        );
+        assert_eq!(
+            classify(&point, DVec3::ZERO, &shape),
+            Inside::Outside,
+            "{shape:?}"
+        );
+        // Ein Punkt-Dreieck in der Form: innen.
+        assert_eq!(
+            classify(&point, DVec3::splat(30.0), &shape),
+            Inside::Fully,
+            "{shape:?}"
+        );
+    }
+    // Kugel: die nächste Stelle liegt mitten auf der Strecke, nicht an einer Ecke (Mitte an
+    // zweiter Stelle, alle Reihenfolgen).
+    let s = BoundShape::Sphere { radius: 3.0 };
+    let (a, b, c) = (
+        DVec3::new(-20.0, 0.0, 2.0),
+        DVec3::new(20.0, 0.0, 2.0),
+        DVec3::new(0.0, 0.0, 2.0),
+    );
+    for t in [
+        [a, b, c],
+        [a, c, b],
+        [c, a, b],
+        [b, a, c],
+        [b, c, a],
+        [c, b, a],
+    ] {
+        assert_eq!(
+            classify(&tri(t[0], t[1], t[2]), DVec3::ZERO, &s),
+            Inside::Partly
+        );
+    }
+}
