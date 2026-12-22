@@ -170,43 +170,49 @@ fn sketches(state: &AppState) -> Vec<(FeatureId, &planora_sketch::Sketch)> {
         .collect()
 }
 
-/// Gezeichnete Kurven der sichtbaren Skizzen (wie die Fensterauswahl sie findet).
-fn sketch_curves(state: &AppState) -> Vec<Pick> {
-    let mut out = Vec::new();
-    for (id, sk) in sketches(state) {
-        let cached = crate::sketch_view::finished_data(state, id, sk);
-        for (curve, world) in &cached.curves {
-            if world.len() >= 2 {
-                out.push(Pick::SketchCurve {
-                    sketch: id,
-                    curve: *curve,
-                });
-            }
-        }
-    }
-    out
+/// Gezeichnete Kurven der Skizze `id` (wie die Fensterauswahl sie findet).
+fn curves_of(state: &AppState, id: FeatureId, sk: &planora_sketch::Sketch) -> Vec<Pick> {
+    let cached = crate::sketch_view::finished_data(state, id, sk);
+    cached
+        .curves
+        .iter()
+        .filter(|(_, world)| world.len() >= 2)
+        .map(|(curve, _)| Pick::SketchCurve {
+            sketch: id,
+            curve: *curve,
+        })
+        .collect()
 }
 
-/// Gezeichnete Punkte der sichtbaren Skizzen (ohne verborgene, Griffe und Textzeichen).
+/// Gezeichnete Punkte der Skizze `id` (ohne verborgene, Griffe und Textzeichen).
+fn points_of(state: &AppState, id: FeatureId, sk: &planora_sketch::Sketch) -> Vec<Pick> {
+    let cached = crate::sketch_view::finished_data(state, id, sk);
+    sk.points()
+        .map(|(pt, _)| pt)
+        .filter(|pt| {
+            !(cached.hidden.points.contains(pt)
+                || cached.handles.points.contains(pt)
+                || cached.glyphs.contains(pt)
+                || sk.point_xyz(*pt).is_err())
+        })
+        .map(|point| Pick::SketchPoint { sketch: id, point })
+        .collect()
+}
+
+/// Gezeichnete Kurven aller sichtbaren Skizzen.
+fn sketch_curves(state: &AppState) -> Vec<Pick> {
+    sketches(state)
+        .into_iter()
+        .flat_map(|(id, sk)| curves_of(state, id, sk))
+        .collect()
+}
+
+/// Gezeichnete Punkte aller sichtbaren Skizzen.
 fn sketch_points(state: &AppState) -> Vec<Pick> {
-    let mut out = Vec::new();
-    for (id, sk) in sketches(state) {
-        let cached = crate::sketch_view::finished_data(state, id, sk);
-        for (pt, _) in sk.points() {
-            if cached.hidden.points.contains(&pt)
-                || cached.handles.points.contains(&pt)
-                || cached.glyphs.contains(&pt)
-                || sk.point_xyz(pt).is_err()
-            {
-                continue;
-            }
-            out.push(Pick::SketchPoint {
-                sketch: id,
-                point: pt,
-            });
-        }
-    }
-    out
+    sketches(state)
+        .into_iter()
+        .flat_map(|(id, sk)| points_of(state, id, sk))
+        .collect()
 }
 
 /// Sichtbare, nicht gesperrte Konstruktionsgeometrie und die eingeblendeten Grundebenen.
@@ -246,9 +252,10 @@ fn construction(state: &AppState) -> Vec<Pick> {
     out
 }
 
-/// Alle Kandidaten der Art `kind`: sichtbar, wählbar und im Filter (die Priorität stellt den
-/// Filter, [`crate::select_filter::SelectionTools::set_priority`]). Ist die Art im Filter aus,
-/// gibt es keinen.
+/// Alle Kandidaten der Art `kind` über alle sichtbaren Körper und Skizzen: sichtbar, wählbar und
+/// im Filter (die Priorität stellt den Filter,
+/// [`crate::select_filter::SelectionTools::set_priority`]). Ist die Art im Filter aus, gibt es
+/// keinen. Beides (alle Körper, Filter aus → leer) ist nicht gegen Fusion gemessen.
 fn candidates(state: &AppState, kind: Kind) -> Vec<Pick> {
     let f = &state.tools.filter;
     let per_body = |on: bool, each: fn(&AppState, usize) -> Vec<Pick>| -> Vec<Pick> {
@@ -285,9 +292,12 @@ fn candidates(state: &AppState, kind: Kind) -> Vec<Pick> {
     }
 }
 
-/// „Alles Sichtbare“ bei leerer Auswahl (Fusion-Messung: Körper und Skizzen mit Inhalt), unter
-/// dem Filter: je Körper der ganze Körper, ist „Körper“ aus, seine Flächen, sonst seine Kanten;
-/// je Skizze ihre Kurven, sind sie aus, ihre Punkte.
+/// „Alles Sichtbare“ bei leerer Auswahl. Die Menge ist gemessen (Fusion-Messung 2026-12-21,
+/// Vault-Notiz „TP8 Etappe 3 Fusion-Messung“): Körper und Skizzen mit Inhalt;
+/// Konstruktionsgeometrie und Leinwände gehören nicht dazu. Unter dem Filter (nicht gemessen,
+/// Prüfpunkt im Handtest): je Körper der ganze Körper, ist „Körper“ aus, seine Flächen, sonst
+/// seine Kanten. Je Skizze ihre gezeichneten Kurven (samt Textumrissen); hat sie keine oder sind
+/// Kurven im Filter aus, ihre Punkte. Eine leere Skizze trägt nichts bei.
 fn all_visible(state: &AppState) -> Vec<Pick> {
     let f = &state.tools.filter;
     let mut out = Vec::new();
@@ -304,10 +314,17 @@ fn all_visible(state: &AppState) -> Vec<Pick> {
             out.extend(body_edges(state, j));
         }
     }
-    if f.sketch_curves {
-        out.extend(sketch_curves(state));
-    } else if f.sketch_points {
-        out.extend(sketch_points(state));
+    for (id, sk) in sketches(state) {
+        let curves = if f.sketch_curves {
+            curves_of(state, id, sk)
+        } else {
+            Vec::new()
+        };
+        if !curves.is_empty() {
+            out.extend(curves);
+        } else if f.sketch_points {
+            out.extend(points_of(state, id, sk));
+        }
     }
     out
 }
@@ -422,7 +439,10 @@ impl SizeDialog {
         self.largest
     }
 
-    /// Die Körper mit `min <= Größe <= max`, aufsteigend.
+    /// Die Körper mit `min <= Größe <= max`, aufsteigend. Nur Körper, ohne Auswahlfilter: Fusion
+    /// hat im Fenster eine eigene Art (Körper/Komponente; Fusion-Messung 2026-12-21, Vault-Notiz
+    /// „TP8 Etappe 3 Fusion-Messung“); Komponenten gibt es hier noch nicht. Dass der Auswahlfilter
+    /// dabei nicht gilt, ist nicht gegen Fusion gemessen (Prüfpunkt im Handtest).
     pub fn hits(&self, state: &AppState) -> Vec<Pick> {
         pickable_bodies(state)
             .filter(|j| {

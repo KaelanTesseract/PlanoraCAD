@@ -238,6 +238,9 @@ stellt die vorige Auswahl wieder her.
   → alle anderen Flächen, Kante → alle anderen Kanten, Körper → alle anderen Körper; ebenso Skizzen
   und Konstruktionsgeometrie. Elemente anderer Art fallen aus der Auswahl. Leere Auswahl → alles
   Sichtbare. Filter und Priorität gelten.
+  Gemessen (Fusion-Messung 2026-12-21): „alles Sichtbare“ heißt Körper und Skizzen mit Inhalt,
+  ohne Konstruktionsgeometrie und Leinwände; „Auswahl nach Größe“ wählt nur Körper (eigene Art
+  Körper/Komponente im Fenster).
 - **Anfangsknoten und Umgrenzung:** Feld „Umgrenzung“ (Flächen und Kanten), Feld „Ausgangsfläche“
   (eine Fläche desselben Körpers), Knopf „Aktualisieren“, OK, Abbrechen. Ergebnis sind alle Flächen,
   die von der Ausgangsfläche über gemeinsame Kanten erreichbar sind, ohne eine Umgrenzungskante zu
@@ -317,6 +320,12 @@ Im Bau entschieden (Task 9, Gründe in `offene-punkte.md`): OK aus dem Rad ohne 
 setzt in der Linie keinen Punkt am Zeiger; „Skizze ▾“ öffnet das Skizzenrad im offenen Rad per
 Klick; Triade, Würfel und Home-Knopf behalten ihr eigenes Rechtsklickmenü; „Kalibrieren“ und „Im
 Modell wählen“ zählen als Wahlmodus.
+
+Im Bau entschieden (Task 10, nicht gegen Fusion gemessen, Prüfpunkte im Handtest, Gründe in
+`offene-punkte.md`): Invertieren läuft über alle sichtbaren Körper; ist die Art des zuletzt
+gewählten Elements im Filter aus, wird die Auswahl leer; bei leerer Auswahl wirkt der Filter auf
+die gemessene Menge (ohne „Körper“ Flächen, sonst Kanten; ohne Kurven Punkte), eine Skizze ohne
+Kurven trägt ihre Punkte bei; „Auswahl nach Größe“ beachtet den Auswahlfilter nicht.
 
 ## 13. Abnahme
 

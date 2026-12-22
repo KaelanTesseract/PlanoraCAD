@@ -150,6 +150,35 @@ fn invert_empty_selects_all_visible() {
 }
 
 #[test]
+fn invert_empty_takes_sketches_with_content() {
+    // Eine Skizze nur mit Punkten trägt ihre Punkte bei, eine leere nichts.
+    let mut w = ws();
+    let s = &mut w.active_tab_mut().state;
+    let sk = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+        .unwrap();
+    s.open_sketch(sk).unwrap();
+    let se = s.session_sketch_mut().unwrap();
+    se.1.add_point(5.0, 5.0).unwrap();
+    se.1.add_point(8.0, 5.0).unwrap();
+    s.close_sketch();
+    let empty = s
+        .add_sketch(SketchPlane::Standard(StandardPlane::XZ))
+        .unwrap();
+    s.selection.clear();
+    select_tools::invert(s);
+    let items = s.selection.items();
+    assert_eq!(items.len(), 2, "{items:?}");
+    assert!(
+        items
+            .iter()
+            .all(|p| matches!(p, Pick::SketchPoint { sketch, .. } if *sketch == sk))
+    );
+    assert!(!items.iter().any(|p| matches!(p,
+        Pick::SketchCurve { sketch, .. } | Pick::SketchPoint { sketch, .. } if *sketch == empty)));
+}
+
+#[test]
 fn invert_mixed_keeps_last_kind() {
     let mut w = ws();
     let s = &mut w.active_tab_mut().state;
