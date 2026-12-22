@@ -700,3 +700,73 @@ fn dialog_messages_stay_out_of_the_palette() {
     assert_eq!(project_dialog(&mut s).error(), Some(hint));
     assert_eq!(palette_message(&s), None);
 }
+
+// ---- TP 7 Nachtrag Achsstrecken: Achsen als Quelle ------------------------------------------------
+
+/// Im Feld „Kurven“ werden Ursprungsachse, Konstruktionsachse und BKS-Achse zu Quellen; jede hat
+/// einen Namen im Feld.
+#[test]
+fn axis_picks_become_curve_sources() {
+    use planora_feature::axes::{AxisDef, AxisEdgeRef, AxisFeature};
+    use planora_feature::planes::PointRef;
+    use planora_feature::surface_project::CurveSource;
+    use planora_feature::{FeatureKind, Formulas, SnapRef, UcsFeature};
+    let (mut s, first, line) = box_line_and_sketch(false);
+    s.close_sketch();
+    let axis = s
+        .add_feature_with(
+            None,
+            FeatureKind::Axis(AxisFeature {
+                def: AxisDef::Edge(AxisEdgeRef::Sketch {
+                    sketch: first,
+                    curve: line,
+                }),
+            }),
+            Formulas::new(),
+        )
+        .unwrap();
+    let ucs = s
+        .add_feature_with(
+            None,
+            FeatureKind::Ucs(UcsFeature::new(SnapRef::Point(PointRef::Origin))),
+            Formulas::new(),
+        )
+        .unwrap();
+    s.selected_feature = None;
+    open_new(&mut s, StandardPlane::XY);
+    choose(&mut s, ToolKind::ProjectToSurface);
+    project_dialog(&mut s).focus = Field::Curves;
+    let picks = [
+        IncludePick::Axis(AxisId::X),
+        IncludePick::ConstructionAxis(axis),
+        IncludePick::UcsAxis(ucs, AxisId::Y),
+    ];
+    for pick in picks {
+        assert!(
+            spd::deliver(&mut s, pick.clone()),
+            "{pick:?}: {:?}",
+            project_dialog(&mut s).error()
+        );
+    }
+    let want = vec![
+        CurveSource::OriginAxis(AxisId::X),
+        CurveSource::ConstructionAxis(axis),
+        CurveSource::UcsAxis(ucs, AxisId::Y),
+    ];
+    assert_eq!(project_dialog(&mut s).curves, want);
+    let labels: Vec<String> = want
+        .iter()
+        .map(|c| spd::curve_source_label(&s, c))
+        .collect();
+    assert_eq!(labels[0], planora_i18n::tr!("plane-axis-x"));
+    let name = |id| s.document.feature(id).unwrap().name.clone();
+    assert_eq!(labels[1], name(axis));
+    assert!(labels[2].contains(&name(ucs)), "{}", labels[2]);
+    assert!(labels.iter().all(|l| !l.trim().is_empty()), "{labels:?}");
+    // In der Ansicht treffen Konstruktions- und BKS-Achsen nur im Feld „Kurven“.
+    let filter = planora_app::spun_profile_dialog::pick_filter(&s);
+    assert!(filter.axes && filter.ucs_axes);
+    project_dialog(&mut s).focus = Field::Faces;
+    let filter = planora_app::spun_profile_dialog::pick_filter(&s);
+    assert!(!filter.axes && !filter.ucs_axes);
+}

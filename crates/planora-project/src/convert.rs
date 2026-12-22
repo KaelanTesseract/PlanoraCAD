@@ -270,16 +270,28 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     }
 }
 
-/// Braucht der Stand Format 42? Eine Achse als neue Quelle: eine eingezogene Konstruktionsachse,
-/// auch wenn die Achse selbst gelöscht ist (die Skizze behält den Bezug als verlorenen Bezug mit
-/// Warnung). Genau das lehnt [`has_axis_42_data`] in einer älteren Datei ab. Eingezogene
-/// Ursprungs- und BKS-Achsen gab es schon vorher; sie zählen nicht.
+/// Braucht der Stand Format 42? Eine Achse als neue Quelle: eine eingezogene Konstruktionsachse
+/// oder irgendeine Achse als Quelle von „Auf Fläche projizieren“ (auch in Schnittkurve und
+/// Drehprofil), auch wenn die Achse selbst gelöscht ist (die Skizze behält den Bezug als
+/// verlorenen Bezug mit Warnung). Genau das lehnt [`has_axis_42_data`] in einer älteren Datei ab.
+/// Eingezogene Ursprungs- und BKS-Achsen gab es schon vorher; sie zählen nicht.
 fn needs_format_42(s: &Snapshot) -> bool {
-    let copy = |c: &EdgeCopy| {
+    let source = |c: &CurveSource| {
         matches!(
-            c.source,
-            CopySource::Include(IncludeRef::ConstructionAxis(_))
+            c,
+            CurveSource::ConstructionAxis(_)
+                | CurveSource::OriginAxis(_)
+                | CurveSource::UcsAxis(..)
         )
+    };
+    let copy = |c: &EdgeCopy| match &c.source {
+        CopySource::Include(r) => matches!(r, IncludeRef::ConstructionAxis(_)),
+        CopySource::OnSurface(p) => p.sources.iter().any(source),
+        CopySource::Intersection(p) => p.curves.iter().any(source),
+        CopySource::SpunProfile(p) => {
+            matches!(&p.selection, SpunSelection::Elements(e) if e.iter().any(source))
+        }
+        _ => false,
     };
     s.features.iter().any(|f| match &f.kind {
         FeatureKind::Sketch(sf) => sf.copies.iter().any(copy),
@@ -3528,6 +3540,14 @@ fn curve_source_to(s: &CurveSource) -> KurvenquelleDto {
         },
         CurveSource::ConstructionPoint(id) => KurvenquelleDto::Konstruktionspunkt { feature: id.0 },
         CurveSource::UcsOrigin(id) => KurvenquelleDto::BksUrsprung { bks: id.0 },
+        CurveSource::ConstructionAxis(id) => KurvenquelleDto::Konstruktionsachse { feature: id.0 },
+        CurveSource::OriginAxis(a) => KurvenquelleDto::Achse {
+            achse: axis_name(*a).into(),
+        },
+        CurveSource::UcsAxis(id, a) => KurvenquelleDto::BksAchse {
+            bks: id.0,
+            achse: axis_name(*a).into(),
+        },
     }
 }
 
@@ -3546,6 +3566,15 @@ fn curve_source_from(origin: &str, name: &str, s: &KurvenquelleDto) -> Result<Cu
             CurveSource::ConstructionPoint(FeatureId(*feature))
         }
         KurvenquelleDto::BksUrsprung { bks } => CurveSource::UcsOrigin(FeatureId(*bks)),
+        KurvenquelleDto::Konstruktionsachse { feature } => {
+            CurveSource::ConstructionAxis(FeatureId(*feature))
+        }
+        KurvenquelleDto::Achse { achse } => {
+            CurveSource::OriginAxis(axis_from_name(origin, name, achse)?)
+        }
+        KurvenquelleDto::BksAchse { bks, achse } => {
+            CurveSource::UcsAxis(FeatureId(*bks), axis_from_name(origin, name, achse)?)
+        }
     })
 }
 
@@ -7425,7 +7454,27 @@ fn has_plane_38_data(file: &VersionFile) -> bool {
 
 /// Steht in der Datei eine Achse als neue Quelle (Gegenstück zu [`needs_format_42`])?
 fn has_axis_42_data(file: &VersionFile) -> bool {
-    let copy = |c: &EdgeCopyDto| matches!(c.einbezug, Some(EinbezugDto::Konstruktionsachse { .. }));
+    let source = |q: &KurvenquelleDto| {
+        matches!(
+            q,
+            KurvenquelleDto::Konstruktionsachse { .. }
+                | KurvenquelleDto::Achse { .. }
+                | KurvenquelleDto::BksAchse { .. }
+        )
+    };
+    let copy = |c: &EdgeCopyDto| {
+        matches!(c.einbezug, Some(EinbezugDto::Konstruktionsachse { .. }))
+            || c.auf_flaeche
+                .as_ref()
+                .is_some_and(|p| p.quellen.iter().any(source))
+            || c.schnittkurve
+                .as_ref()
+                .is_some_and(|p| p.kurven.iter().any(source))
+            || c.drehprofil.as_ref().is_some_and(|p| {
+                matches!(&p.auswahl, DrehauswahlDto::Elemente { elemente }
+                    if elemente.iter().any(source))
+            })
+    };
     file.features.iter().any(|f| match &f.art {
         KindDto::Skizze(s) => s.kopien.iter().any(copy),
         _ => false,

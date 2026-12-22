@@ -1,10 +1,11 @@
 //! Dateiformat 42 (TP 7 Nachtrag Achsstrecken): Achsen als Quelle. Eine eingezogene
-//! Konstruktionsachse braucht Format 42; alle anderen Dokumente bleiben bytegleich, auch alte mit
+//! Konstruktionsachse und jede Achse als Quelle von „Auf Fläche projizieren“ (auch in Schnittkurve
+//! und Drehprofil) brauchen Format 42; alle anderen Dokumente bleiben bytegleich, auch alte mit
 //! eingezogenen Ursprungs- oder BKS-Achsen (deren Linie beim Neuberechnen die feste
 //! Fusion-Strecke wird).
 
 use planora_feature::axes::{AxisDef, AxisFeature};
-use planora_feature::planes::{PlaneBase, PointRef, StdAxis};
+use planora_feature::planes::{AxisRef, PlaneBase, PointRef, StdAxis};
 use planora_feature::*;
 use planora_i18n::tr;
 use planora_math::{DVec3, Frame, Tolerance};
@@ -131,6 +132,91 @@ fn an_included_construction_axis_needs_42_and_roundtrips() {
     assert!(back.feature(s).unwrap().warning().is_some());
 }
 
+/// Die drei Achsen als Quelle (Task 3) in jeder Herkunft, die eine Quelle trägt: „Auf Fläche
+/// projizieren“, „Schnittkurve“ und die Elemente des Drehprofils.
+fn axis_source_copies(source: CurveSource) -> Vec<CopySource> {
+    vec![
+        CopySource::OnSurface(SurfaceProjection {
+            sources: vec![source.clone()],
+            faces: vec![FaceTarget::Plane(PlaneId::Standard(StandardPlane::XY))],
+            kind: ProjectType::ClosestPoint,
+        }),
+        CopySource::Intersection(IntersectionSpec {
+            curves: vec![source.clone()],
+            targets: vec![IntersectTarget::Plane(PlaneId::Standard(StandardPlane::XY))],
+        }),
+        CopySource::SpunProfile(SpunSpec {
+            selection: SpunSelection::Elements(vec![source]),
+            axis: SpunAxis::Ref(AxisRef::Standard(StdAxis::Z)),
+            tolerance: 0.1,
+            flip: false,
+        }),
+    ]
+}
+
+#[test]
+fn every_axis_source_needs_42_and_roundtrips() {
+    let (base, a) = axis_doc();
+    let mut with_ucs = base.clone();
+    let u = with_ucs
+        .add_feature(
+            "BKS 1",
+            FeatureKind::Ucs(UcsFeature::new(SnapRef::Point(PointRef::Origin))),
+        )
+        .unwrap();
+    let cases = [
+        (base.clone(), CurveSource::OriginAxis(StdAxis::X), "achse"),
+        (base, CurveSource::ConstructionAxis(a), "konstruktionsachse"),
+        (with_ucs, CurveSource::UcsAxis(u, StdAxis::Y), "bks_achse"),
+    ];
+    for (d, source, typ) in cases {
+        let before = required_format(&d.snapshot());
+        assert!(before < AXIS_FORMAT, "{source:?}");
+        for copy in axis_source_copies(source.clone()) {
+            let mut d = d.clone();
+            let mut sketch = Sketch::new(Frame::WORLD, "Skizze", Tolerance::default());
+            let ids = sketch
+                .add_included(&Included::Line(DVec3::ZERO, DVec3::X))
+                .unwrap();
+            let s = d
+                .add_feature(
+                    "Skizze 1",
+                    FeatureKind::Sketch(SketchFeature {
+                        sketch,
+                        plane: SketchPlane::Standard(StandardPlane::XY),
+                        copies: vec![EdgeCopy {
+                            target: CopyTarget::Curve(ids.curves[0]),
+                            source: copy.clone(),
+                            piece: 0,
+                            of: 1,
+                        }],
+                        formulas: Default::default(),
+                        text_formulas: Default::default(),
+                    }),
+                )
+                .unwrap();
+            let snap = d.snapshot();
+            assert_eq!(required_format(&snap), AXIS_FORMAT, "{copy:?}");
+            let text = encode_version(&snap).unwrap();
+            assert_eq!(format_of(&text), u64::from(AXIS_FORMAT));
+            assert!(text.contains(&format!("\"{typ}\"")), "{text}");
+            let back = decode_version(&text, "x.json").unwrap();
+            assert_eq!(copies_of(&back, s)[0].source, copy);
+            assert_eq!(encode_version(&back).unwrap(), text);
+            // In einer älteren Datei gibt es die Quelle nicht.
+            let mut v = value(&text);
+            v["format"] = before.into();
+            let expected = tr!(
+                "proj-since-format",
+                what = tr!("proj-l-axis-source"),
+                format = AXIS_FORMAT.to_string()
+            );
+            let e = load_err(&v).to_string();
+            assert!(e.contains(&expected), "{copy:?}: {e}");
+        }
+    }
+}
+
 /// Ein Stand im Format 41: ein BKS am Ursprung und eine Skizze mit eingezogener Ursprungsachse X
 /// und BKS-Achse Y in alter Länge (±30 mm),
 /// ohne Berechnung gebaut wie eine alte Datei.
@@ -205,8 +291,9 @@ fn an_old_origin_axis_include_loads_and_stays_old() {
 }
 
 #[test]
-fn documents_without_axis_sources_stay_byte_identical() {
-    // Die alte Probe (Format 39, eingezogene Ursprungsachse) bleibt Byte für Byte stehen.
+fn documents_without_new_axis_sources_stay_byte_identical() {
+    // Alte Achsquellen (eingezogene Ursprungs- und BKS-Achsen) brauchen kein neues Format: Die
+    // alte Probe (Format 39, eingezogene Ursprungsachse) bleibt Byte für Byte stehen.
     let snap = decode_version(PROBE_39, "x.json").unwrap();
     assert_eq!(format_of(PROBE_39), 39);
     assert_eq!(required_format(&snap), 39);

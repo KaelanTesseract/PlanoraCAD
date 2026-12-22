@@ -3879,7 +3879,8 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
 /// eines Körpers, ein Konstruktionspunkt oder Ursprung eines BKS (`picked`), dann eine Kurve einer fertigen Skizze
 /// davor, der Ursprung, die Achse eines BKS und die Achsen des Ursprungs (über den
 /// Bildschirmabstand), dann Fläche, Konstruktionsebene oder Ebene eines BKS, zuletzt eine eingeblendete Grundebene. Eine Konstruktionsachse trifft
-/// nur, wenn der Filter sie zulässt (Feld „Achse“ des Drehprofils).
+/// nur, wenn der Filter sie zulässt (Feld „Achse“ des Drehprofils, Feld „Kurven“ von „Auf Fläche
+/// projizieren“).
 pub fn include_pick(
     state: &AppState,
     map: &Mapper,
@@ -3893,7 +3894,8 @@ pub fn include_pick(
             return Some(IncludePick::Vertex { body, edge, end });
         }
         Some(Pick::Edge(EdgeRef { body, edge })) => return Some(IncludePick::Edge(body, edge)),
-        // Nur das Feld „Achse“ des Drehprofils lässt Konstruktionsachsen treffen.
+        // Nur die Felder „Achse“ des Drehprofils und „Kurven“ von „Auf Fläche projizieren“
+        // lassen Konstruktionsachsen treffen.
         Some(Pick::Axis(id)) => return Some(IncludePick::ConstructionAxis(id)),
         // Ein Konstruktionspunkt (TP 7 E2) geht wie eine Ecke vor Kurven früherer Skizzen.
         Some(Pick::Point(id)) => return Some(IncludePick::ConstructionPoint(id)),

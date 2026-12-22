@@ -273,8 +273,9 @@ impl CopySource {
         }
     }
 
-    /// Lose Verweise der Herkunft: Quellskizzen (und Konstruktionspunkte). Nur Skizzen vor der
-    /// Skizze im Verlauf gelten ([`sketch_source_allowed`]); sonst ist der Bezug verloren.
+    /// Lose Verweise der Herkunft: Quellskizzen (und Konstruktionspunkte und -achsen). Nur
+    /// Skizzen vor der Skizze im Verlauf gelten ([`sketch_source_allowed`]); sonst ist der Bezug
+    /// verloren.
     pub fn loose_origins(&self) -> Vec<FeatureId> {
         match self {
             CopySource::Edge(_)
@@ -289,18 +290,19 @@ impl CopySource {
         }
     }
 
-    /// Konstruktionspunkte der Herkunft (Einbeziehen, „Auf Fläche projizieren“, Schnittkurve,
-    /// Drehprofil) und eingezogene Konstruktionsachsen. Sie sind schwache Bezüge
-    /// ([`FeatureKind::weak_dependencies`]), stehen aber nicht in [`CopySource::origins`]: Das
-    /// hielte alte Dateien mit dem früheren Platzhalter (Format 20) nicht mehr bytegleich
-    /// (`has_lost_source`).
-    pub fn construction_points(&self) -> Vec<FeatureId> {
+    /// Konstruktionspunkte und -achsen der Herkunft (Einbeziehen, „Auf Fläche projizieren“,
+    /// Schnittkurve, Drehprofil). Sie sind schwache Bezüge ([`FeatureKind::weak_dependencies`]),
+    /// stehen aber nicht in [`CopySource::origins`]: Das hielte alte Dateien mit dem früheren
+    /// Platzhalter (Format 20) nicht mehr bytegleich (`has_lost_source`).
+    pub fn weak_sources(&self) -> Vec<FeatureId> {
         use crate::surface_project::CurveSource;
         let points = |sources: &[CurveSource]| -> Vec<FeatureId> {
             sources
                 .iter()
                 .filter_map(|s| match s {
-                    CurveSource::ConstructionPoint(id) => Some(*id),
+                    CurveSource::ConstructionPoint(id) | CurveSource::ConstructionAxis(id) => {
+                        Some(*id)
+                    }
                     _ => None,
                 })
                 .collect()
@@ -780,8 +782,8 @@ impl FeatureKind {
     /// (Projektion, Schnitt, Silhouette, einbezogene 3D-Geometrie, „Auf Fläche projizieren“,
     /// Schnittkurve), aufsteigend sortiert, ohne Doppelte; sonst leer. Fehlt die Quelle, steht sie
     /// hinter dem Feature, ist sie unterdrückt oder fehlerhaft, ist der Bezug verloren (Warnung,
-    /// die Kurve bleibt stehen), kein Fehler. Dazu die Konstruktionspunkte der Herkunft
-    /// ([`CopySource::construction_points`]); die Quellskizzen ([`CopySource::loose_origins`])
+    /// die Kurve bleibt stehen), kein Fehler. Dazu die Konstruktionspunkte und -achsen der
+    /// Herkunft ([`CopySource::weak_sources`]); die Quellskizzen ([`CopySource::loose_origins`])
     /// gehören nicht dazu.
     pub fn weak_dependencies(&self) -> Vec<FeatureId> {
         let FeatureKind::Sketch(s) = self else {
@@ -792,7 +794,7 @@ impl FeatureKind {
             .iter()
             .flat_map(|c| {
                 let mut d = c.source.origins();
-                d.extend(c.source.construction_points());
+                d.extend(c.source.weak_sources());
                 d
             })
             .collect();

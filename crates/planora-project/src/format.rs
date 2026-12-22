@@ -2038,7 +2038,8 @@ pub struct AufFlaecheDto {
 
 /// Quelle von „Auf Fläche projizieren“ (ab Format 20): Kurve einer anderen Skizze, Körperkante,
 /// Ecke (Anfang oder Ende einer Kante) oder Konstruktionspunkt (Feature); ab Format 41 auch der
-/// Ursprung eines Benutzerkoordinatensystems.
+/// Ursprung eines Benutzerkoordinatensystems; ab Format 42 eine Achse: Konstruktionsachse
+/// (Feature), Ursprungsachse (`x`, `y`, `z`) oder Achse eines Benutzerkoordinatensystems.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "typ", rename_all = "snake_case")]
 pub enum KurvenquelleDto {
@@ -2047,6 +2048,9 @@ pub enum KurvenquelleDto {
     Ecke { kante: EdgeRefDto, ende: bool },
     Konstruktionspunkt { feature: u64 },
     BksUrsprung { bks: u64 },
+    Konstruktionsachse { feature: u64 },
+    Achse { achse: String },
+    BksAchse { bks: u64, achse: String },
 }
 
 /// Zielfläche von „Auf Fläche projizieren“ (ab Format 20): Körperfläche oder Grund- bzw.
