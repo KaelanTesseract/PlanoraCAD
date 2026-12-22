@@ -8,7 +8,12 @@
 //! Lebenszyklus, Wiederherstellen und Sperren kommen aus [`crate::select_tools`]
 //! ([`SelectWindow`], [`Saved`], [`begin`]); die Felder arbeiten wie die Wahlfelder der
 //! Prüffenster (Überschrift wählt das aktive Feld, Klick in die Ansicht nimmt auf oder heraus,
-//! [`AppState::seed_pick`]). Die Nachbarschaft der Flächen kommt aus den Schleifen des exakten
+//! [`AppState::seed_pick`]). „Umgrenzung“ ist ein Mehrfachfeld im Feld-System der Ansicht
+//! ([`crate::window_target`], `FieldKind::FacesAndEdges`): Fenster, Freihand und Malen füllen es;
+//! „Ausgangsfläche“ ist ein Einzelfeld (nur Klick). Bezüge sind Flächen- und Kantennummern; ändert
+//! sich ein Körper bei offenem Fenster (anderer [`Body::stamp`] oder andere Quelle am Index),
+//! fallen seine Bezüge weg ([`SeedDialog::drop_stale`]); Rückgängig schließt das Fenster ohnehin
+//! (`DocTab::close_dialogs`). Die Nachbarschaft der Flächen kommt aus den Schleifen des exakten
 //! Körpers ([`planora_kernel::Solid`]).
 //!
 //! Im Bau festgelegt (nicht gemessen, Prüfpunkt Handtest; Gründe in `offene-punkte.md`):
@@ -27,6 +32,7 @@ use crate::state::{AppState, Body, PickFilter};
 use crate::theme;
 use crate::workspace::{DocTab, Workspace};
 use egui::{Rect, Shape, Stroke};
+use planora_feature::BodyRef;
 use planora_feature::SelectionSetId;
 use planora_i18n::tr;
 use planora_kernel::{Edge, Face, Id, Solid};
@@ -126,15 +132,30 @@ pub enum SeedField {
     Seed,
 }
 
-/// Zustand des offenen Fensters, den die Ansicht sieht: das aktive Feld, Klicks, die das Fenster
-/// noch nicht abgeholt hat, und der Inhalt der Felder (das Fenster setzt ihn je Bild) für die
-/// Umrisse.
+/// Zustand des offenen Fensters, den die Ansicht sieht: das aktive Feld, Klicks und das Ergebnis
+/// eines Fensters der Ansicht (Fenster, Freihand, Malen; [`crate::window_target`]), die das
+/// Fenster noch nicht abgeholt hat, und der Inhalt der Felder (das Fenster setzt ihn je Bild) für
+/// die Umrisse.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SeedPick {
     pub field: SeedField,
     pub clicked: Vec<Pick>,
+    /// Treffer eines Fensters für „Umgrenzung“ mit seinem Modus.
+    pub window: Option<(Vec<Pick>, SelectMode)>,
     pub boundary: Vec<Pick>,
     pub seed: Option<FaceRef>,
+}
+
+impl SeedPick {
+    fn new(field: SeedField) -> SeedPick {
+        SeedPick {
+            field,
+            clicked: Vec::new(),
+            window: None,
+            boundary: Vec::new(),
+            seed: None,
+        }
+    }
 }
 
 /// Was ein Klick für das Feld `field` treffen kann: Umgrenzung Flächen und Kanten, die
@@ -212,9 +233,26 @@ pub struct SeedDialog {
     pub seed: Option<FaceRef>,
     /// Das aktive Feld.
     pub field: SeedField,
+    /// Stand der Körper, an dem die Bezüge der Felder gelten: Index, Quelle und
+    /// [`Body::stamp`] (gleicher Stempel heißt gleiche Nummerierung der Flächen und Kanten).
+    known: Vec<(usize, BodyRef, u64)>,
     saved: Saved,
     /// Schon als laufender Befehl gemeldet (ab dann beendet es ein anderer Befehl).
     registered: bool,
+}
+
+/// Quelle und Stempel des Körpers `j`, wenn es ihn gibt.
+fn body_id(state: &AppState, j: usize) -> Option<(BodyRef, u64)> {
+    state.bodies.get(j).map(|b| (b.source, b.stamp))
+}
+
+/// Körper eines Feldeintrags.
+fn body_of(p: &Pick) -> Option<usize> {
+    match p {
+        Pick::Face(f) => Some(f.body),
+        Pick::Edge(e) => Some(e.body),
+        _ => None,
+    }
 }
 
 /// Taugt `p` für das Feld „Umgrenzung“ (Fläche oder Kante eines wählbaren Körpers)?
@@ -237,22 +275,66 @@ impl SeedDialog {
             .copied()
             .filter(|p| boundary_item(state, p))
             .collect();
-        let d = SeedDialog {
-            boundary,
+        let mut d = SeedDialog {
+            boundary: Vec::new(),
             seed: None,
             field: SeedField::Boundary,
+            known: Vec::new(),
             saved: Saved::capture(state),
             registered: false,
         };
+        for p in &boundary {
+            d.note_body(state, p);
+        }
+        d.boundary = boundary;
         state.apply_selection(&[], SelectMode::Replace);
-        state.seed_pick = Some(SeedPick {
-            field: d.field,
-            clicked: Vec::new(),
-            boundary: Vec::new(),
-            seed: None,
-        });
+        state.seed_pick = Some(SeedPick::new(d.field));
         d.publish(state);
         d
+    }
+
+    /// Gilt der Stand des Körpers `j`, an dem die Bezüge auf ihn genommen wurden, noch?
+    fn is_current(&self, state: &AppState, j: usize) -> bool {
+        let now = body_id(state, j);
+        self.known
+            .iter()
+            .any(|(k, src, stamp)| *k == j && now == Some((*src, *stamp)))
+    }
+
+    /// Merkt den Stand des Körpers eines neuen Eintrags (nach [`SeedDialog::drop_stale`]).
+    fn note_body(&mut self, state: &AppState, p: &Pick) {
+        let Some(j) = body_of(p) else {
+            return;
+        };
+        if !self.known.iter().any(|(k, ..)| *k == j)
+            && let Some((src, stamp)) = body_id(state, j)
+        {
+            self.known.push((j, src, stamp));
+        }
+    }
+
+    /// Verwirft Bezüge auf Körper, die sich seit dem Wählen geändert haben (Neuberechnung mit
+    /// anderer Nummerierung, gelöscht, verschoben in `bodies`): Ihre Flächen- und Kantennummern
+    /// zeigten sonst auf andere Elemente. `true`, wenn etwas wegfiel.
+    pub fn drop_stale(&mut self, state: &mut AppState) -> bool {
+        let before = (self.boundary.len(), self.seed);
+        let stale: Vec<usize> = self
+            .known
+            .iter()
+            .map(|(j, ..)| *j)
+            .filter(|j| !self.is_current(state, *j))
+            .collect();
+        if stale.is_empty() {
+            return false;
+        }
+        self.known.retain(|(j, ..)| !stale.contains(j));
+        self.boundary
+            .retain(|p| body_of(p).is_some_and(|j| !stale.contains(&j)));
+        if self.seed.is_some_and(|f| stale.contains(&f.body)) {
+            self.seed = None;
+        }
+        self.publish(state);
+        before != (self.boundary.len(), self.seed)
     }
 
     /// Macht `field` zum aktiven Feld.
@@ -265,6 +347,8 @@ impl SeedDialog {
     /// oder heraus, „Ausgangsfläche“ setzt eine Fläche (dieselbe noch einmal leert das Feld).
     /// Anderes zählt nicht. Rechnet nicht neu.
     pub fn click(&mut self, state: &mut AppState, pick: Pick) {
+        self.drop_stale(state);
+        self.note_body(state, &pick);
         match self.field {
             SeedField::Boundary => {
                 if !boundary_item(state, &pick) {
@@ -307,7 +391,7 @@ impl SeedDialog {
     /// Das Ergebnis der Felder jetzt: die gefüllten Flächen; ohne Ausgangsfläche (oder wenn es
     /// ihren Körper nicht mehr gibt) nichts.
     pub fn result(&self, state: &AppState) -> Vec<Pick> {
-        let Some(seed) = self.seed else {
+        let Some(seed) = self.seed.filter(|f| self.is_current(state, f.body)) else {
             return Vec::new();
         };
         let Some(body) = state.bodies.get(seed.body) else {
@@ -337,13 +421,16 @@ impl SeedDialog {
 
     /// „Aktualisieren“: rechnet das Ergebnis und zeigt es als Vorschau-Auswahl (kein Schritt).
     pub fn update(&mut self, state: &mut AppState) {
+        self.drop_stale(state);
         let picks = self.result(state);
         state.apply_selection(&picks, SelectMode::Replace);
     }
 
     /// OK: rechnet das Ergebnis, wählt es und legt daraus einen Auswahlsatz an (Name und Weg wie
-    /// „Auswahlsatz erstellen“, ein Rückgängig-Schritt). Ohne Ausgangsfläche nichts.
-    pub fn apply(&self, state: &mut AppState) -> Result<SelectionSetId, String> {
+    /// „Auswahlsatz erstellen“, ein Rückgängig-Schritt). Ohne Ausgangsfläche nichts; Bezüge auf
+    /// geänderte Körper fallen vorher weg ([`SeedDialog::drop_stale`]).
+    pub fn apply(&mut self, state: &mut AppState) -> Result<SelectionSetId, String> {
+        self.drop_stale(state);
         if !self.can_apply() {
             return Err(String::new());
         }
@@ -366,15 +453,31 @@ impl SeedDialog {
         }
     }
 
-    /// Holt die Klicks der Ansicht ab.
+    /// Holt Klicks und Fenster der Ansicht ab. Ein Fenster gilt nur für „Umgrenzung“
+    /// ([`crate::window_target`]): Ersetzen leert das Feld vorher, Umschalt nimmt dazu, Strg
+    /// schaltet um ([`crate::window_target::apply_mode`]).
     fn take_clicks(&mut self, state: &mut AppState) {
-        let clicks = state
+        let (clicks, window) = state
             .seed_pick
             .as_mut()
-            .map(|p| std::mem::take(&mut p.clicked))
+            .map(|p| (std::mem::take(&mut p.clicked), p.window.take()))
             .unwrap_or_default();
         for c in clicks {
             self.click(state, c);
+        }
+        if let Some((found, mode)) = window
+            && self.field == SeedField::Boundary
+        {
+            self.drop_stale(state);
+            let found: Vec<Pick> = found
+                .into_iter()
+                .filter(|p| boundary_item(state, p))
+                .collect();
+            for p in &found {
+                self.note_body(state, p);
+            }
+            crate::window_target::apply_mode(&mut self.boundary, &found, mode);
+            self.publish(state);
         }
     }
 
@@ -383,13 +486,10 @@ impl SeedDialog {
     fn show(&mut self, ctx: &egui::Context, state: &mut AppState) -> Option<bool> {
         if state.seed_pick.is_none() {
             // Etwa nach dem Ablösen eines anderen Wahlmodus: wieder anmelden.
-            state.seed_pick = Some(SeedPick {
-                field: self.field,
-                clicked: Vec::new(),
-                boundary: Vec::new(),
-                seed: None,
-            });
+            state.seed_pick = Some(SeedPick::new(self.field));
         }
+        // Hat sich ein Körper bei offenem Fenster geändert, fallen seine Bezüge weg.
+        self.drop_stale(state);
         self.take_clicks(state);
         self.publish(state);
         let mut field = self.field;

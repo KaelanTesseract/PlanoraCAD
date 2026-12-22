@@ -660,3 +660,299 @@ fn seed_is_last_in_selection_tools_menu() {
     assert!(!Action::SelectSeedBoundary.selection_tool());
     assert_eq!(select_seed::DOCK_KEY, "select_seed_boundary");
 }
+
+// ---- Fix-Runde 1: veraltete Bezüge -------------------------------------------------------------
+
+#[test]
+fn undo_while_open_closes_window_without_set() {
+    let mut rig = Rig::new(pocket());
+    rig.run(Action::SelectSeedBoundary);
+    rig.fill();
+    assert!(rig.tab().undo().is_ok(), "Rückgängig bei offenem Fenster");
+    rig.settle();
+    // Rückgängig schließt die Fenster des Tabs (`close_dialogs`): Abbrechen, kein Satz.
+    assert!(rig.dialog().is_none(), "Fenster zu");
+    assert!(rig.st().seed_pick.is_none());
+    rig.st().request_confirm(Confirm::Ok);
+    rig.settle();
+    assert_eq!(rig.sets(), 0, "kein Satz aus alten Bezügen");
+}
+
+#[test]
+fn changed_body_drops_its_refs_before_ok() {
+    let mut rig = Rig::new(pocket());
+    rig.run(Action::SelectSeedBoundary);
+    rig.fill();
+    // Körper 0 ändert sich bei offenem Fenster (Neuberechnung): Seine Bezüge fallen weg, OK ist
+    // danach gesperrt und legt nichts an.
+    rig.st().move_body(0, DVec3::new(0.0, 0.0, 1.0)).unwrap();
+    rig.settle();
+    let d = rig.dialog().expect("Fenster bleibt offen");
+    assert!(d.boundary.is_empty(), "Umgrenzung auf Körper 0 verworfen");
+    assert_eq!(d.seed, None, "Ausgangsfläche verworfen");
+    assert!(!d.can_apply());
+    rig.st().request_confirm(Confirm::Ok);
+    rig.settle();
+    assert_eq!(rig.sets(), 0, "kein Satz aus falschen Flächen");
+    rig.st().request_confirm(Confirm::Cancel);
+    rig.settle();
+    assert!(rig.dialog().is_none());
+}
+
+#[test]
+fn unchanged_body_keeps_its_refs() {
+    let mut rig = Rig::new(pocket());
+    let sets = rig.sets();
+    rig.run(Action::SelectSeedBoundary);
+    // Ausgangsfläche auf dem Würfel (Körper 1), Umgrenzung auf Körper 0.
+    let p = pocket_faces(solid(rig.st(), 0));
+    let cube_face = all_faces(solid(rig.st(), 1))[0];
+    let floor = p.floor;
+    rig.edit(|d, s| {
+        d.click(s, Pick::Face(fr(0, floor)));
+        d.set_field(s, SeedField::Seed);
+        d.click(s, Pick::Face(fr(1, cube_face)));
+    });
+    // Nur Körper 0 ändert sich (Index und Stempel des Würfels bleiben).
+    rig.st().move_body(0, DVec3::new(0.0, 0.0, 1.0)).unwrap();
+    rig.settle();
+    let d = rig.dialog().unwrap();
+    assert!(d.boundary.is_empty());
+    assert_eq!(d.seed, Some(fr(1, cube_face)), "Würfel unverändert");
+    rig.st().request_confirm(Confirm::Ok);
+    rig.frame(vec![key(Key::Enter)]);
+    rig.settle();
+    assert_eq!(rig.sets(), sets + 1);
+    let st = rig.st();
+    let set = st.document.selection_sets().sets.last().unwrap().clone();
+    let (picks, missing) = st.resolve_set(set.id);
+    assert_eq!(missing, 0);
+    assert_eq!(picks.len(), 6, "die sechs Flächen des Würfels");
+    assert!(
+        picks
+            .iter()
+            .all(|p| matches!(p, Pick::Face(f) if f.body == 1))
+    );
+}
+
+// ---- Fix-Runde 1: Klick und Fenster über die Ansicht -------------------------------------------
+
+const SCREEN: Rect = Rect {
+    min: Pos2::ZERO,
+    max: egui::pos2(1920.0, 1080.0),
+};
+const VIEW: glam::Vec2 = glam::Vec2::new(1920.0, 1080.0);
+
+/// Bilder der 3D-Ansicht über das ganze Fenster samt den Fenstern der Auswahlwerkzeuge (wie die
+/// Tests in `window_target`).
+struct View {
+    ctx: egui::Context,
+    ws: Workspace,
+    time: f64,
+}
+
+impl View {
+    fn new() -> View {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts::definitions());
+        let mut ws = pocket();
+        let s = &mut ws.active_tab_mut().state;
+        s.set_camera_mode(planora_feature::CameraMode::Perspective);
+        *s.camera_mut() = planora_render::OrbitCamera::from_yaw_pitch(
+            glam::Vec3::new(125.0, 5.0, 5.0),
+            160.0,
+            planora_render::OrbitCamera::DEFAULT_YAW,
+            1.0,
+        );
+        s.camera_mut().set_viewport(VIEW.x, VIEW.y);
+        s.fit_pending = false;
+        commands::run_action_from(&mut ws, Action::SelectSeedBoundary, Origin::Menu);
+        let mut v = View { ctx, ws, time: 0.0 };
+        v.frame(Modifiers::NONE, vec![]);
+        v.frame(Modifiers::NONE, vec![]);
+        v
+    }
+
+    fn st(&self) -> &AppState {
+        &self.ws.active_tab().state
+    }
+
+    fn dialog(&self) -> SeedDialog {
+        self.ws
+            .active_tab()
+            .select_seed
+            .clone()
+            .expect("Fenster offen")
+    }
+
+    fn frame(&mut self, mods: Modifiers, events: Vec<Event>) {
+        self.time += 1.0 / 60.0;
+        let mut all = vec![Event::ModifiersChanged(mods)];
+        all.extend(events);
+        let raw = egui::RawInput {
+            screen_rect: Some(SCREEN),
+            events: all,
+            time: Some(self.time),
+            ..Default::default()
+        };
+        let ws = &mut self.ws;
+        self.ctx
+            .run_ui(raw, |ui| {
+                select_tools::show_in_ws(ui.ctx(), ws);
+                planora_app::viewport::show_in(ui, &mut ws.active_tab_mut().state, None);
+            })
+            .drop_without_applying_deltas();
+    }
+
+    fn press(&mut self, at: Pos2, pressed: bool) {
+        self.frame(
+            Modifiers::NONE,
+            vec![Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+    }
+
+    fn click(&mut self, at: Pos2) {
+        // Abstand zum letzten Klick: sonst gilt es als Doppelklick.
+        self.time += 1.0;
+        self.frame(Modifiers::NONE, vec![Event::PointerMoved(at)]);
+        self.press(at, true);
+        self.press(at, false);
+        self.frame(Modifiers::NONE, vec![]);
+        self.frame(Modifiers::NONE, vec![]);
+    }
+
+    /// Linkszug von `from` nach `to` (sechs Schritte), danach zwei leere Bilder.
+    fn drag(&mut self, mods: Modifiers, from: Pos2, to: Pos2) {
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: mods,
+        };
+        self.time += 1.0;
+        self.frame(mods, vec![Event::PointerMoved(from)]);
+        self.frame(mods, vec![Event::PointerMoved(from), button(from, true)]);
+        for i in 1..=6 {
+            let p = from + (to - from) * (i as f32 / 6.0);
+            self.frame(mods, vec![Event::PointerMoved(p)]);
+        }
+        self.frame(mods, vec![button(to, false)]);
+        self.frame(Modifiers::NONE, vec![]);
+        self.frame(Modifiers::NONE, vec![]);
+    }
+
+    /// Bildpunkt eines Weltpunkts, an dem die Flächenwahl die Fläche `face` von Körper `body`
+    /// trifft und kein Fenster der Oberfläche liegt.
+    fn face_point(&self, body: usize, face: Id<Face>, at: DVec3) -> Pos2 {
+        let s = self.st();
+        let v = s
+            .camera()
+            .project(glam::Vec3::new(at.x as f32, at.y as f32, at.z as f32), VIEW)
+            .expect("im Bild");
+        let filter = select_seed::filter_for(SeedField::Seed);
+        let hit = s.pick_with(v, VIEW, filter);
+        assert_eq!(
+            hit,
+            Some(Pick::Face(fr(body, face))),
+            "Fläche unter dem Punkt"
+        );
+        let p = egui::pos2(v.x, v.y);
+        assert!(
+            self.ctx
+                .layer_id_at(p)
+                .is_none_or(|l| l.order == egui::Order::Background),
+            "kein Fenster über dem Punkt"
+        );
+        p
+    }
+
+    /// Bildschirmrechteck um die Weltpunkte `pts`, um `margin` Pixel vergrößert.
+    fn around(&self, pts: &[DVec3], margin: f32) -> (Pos2, Pos2) {
+        let mut lo = glam::Vec2::splat(f32::MAX);
+        let mut hi = glam::Vec2::splat(f32::MIN);
+        for p in pts {
+            let q = self
+                .st()
+                .camera()
+                .project(glam::Vec3::new(p.x as f32, p.y as f32, p.z as f32), VIEW)
+                .expect("im Bild");
+            lo = lo.min(q);
+            hi = hi.max(q);
+        }
+        (
+            egui::pos2(lo.x - margin, lo.y - margin),
+            egui::pos2(hi.x + margin, hi.y + margin),
+        )
+    }
+}
+
+#[test]
+fn view_click_fills_active_field() {
+    let mut v = View::new();
+    assert_eq!(
+        v.st().active_multi_field(),
+        Some(planora_app::window_target::FieldKind::FacesAndEdges),
+        "„Umgrenzung“ ist ein Mehrfachfeld"
+    );
+    let top = pocket_faces(solid(v.st(), 0)).top;
+    let at = v.face_point(0, top, DVec3::new(5.0, 10.0, 10.0));
+    // Klick in „Umgrenzung“: aufnehmen, noch einmal: herausnehmen.
+    v.click(at);
+    assert_eq!(v.dialog().boundary, vec![Pick::Face(fr(0, top))]);
+    assert!(v.st().selection.is_empty(), "Modellauswahl unberührt");
+    v.click(at);
+    assert!(v.dialog().boundary.is_empty());
+    // Feld „Ausgangsfläche“ (Einzelfeld, kein Ziel für Fenster): Klick setzt die Fläche.
+    let tab = v.ws.active_tab_mut();
+    let mut d = tab.select_seed.take().unwrap();
+    d.set_field(&mut tab.state, SeedField::Seed);
+    tab.select_seed = Some(d);
+    v.frame(Modifiers::NONE, vec![]);
+    assert_eq!(v.st().active_multi_field(), None);
+    v.click(at);
+    assert_eq!(v.dialog().seed, Some(fr(0, top)));
+    assert!(v.dialog().boundary.is_empty());
+}
+
+#[test]
+fn view_window_fills_boundary() {
+    let mut v = View::new();
+    // Fenster um den Würfel (Körper 1, x 50…54): Flächen und Kanten des Würfels ins Feld.
+    let cube = [
+        DVec3::new(50.0, 0.0, 0.0),
+        DVec3::new(54.0, 0.0, 0.0),
+        DVec3::new(50.0, 4.0, 0.0),
+        DVec3::new(54.0, 4.0, 0.0),
+        DVec3::new(50.0, 0.0, 4.0),
+        DVec3::new(54.0, 0.0, 4.0),
+        DVec3::new(50.0, 4.0, 4.0),
+        DVec3::new(54.0, 4.0, 4.0),
+    ];
+    let (from, to) = v.around(&cube, 12.0);
+    v.drag(Modifiers::NONE, from, to);
+    let b = v.dialog().boundary;
+    assert!(!b.is_empty(), "Fenster füllt „Umgrenzung“");
+    assert!(
+        b.iter().all(|p| matches!(p, Pick::Face(f) if f.body == 1)
+            || matches!(p, Pick::Edge(e) if e.body == 1)),
+        "nur Flächen und Kanten des Würfels: {b:?}"
+    );
+    assert!(b.iter().any(|p| matches!(p, Pick::Face(_))), "mit Flächen");
+    assert!(b.iter().any(|p| matches!(p, Pick::Edge(_))), "mit Kanten");
+    assert!(v.st().selection.is_empty(), "Modellauswahl unberührt");
+    assert!(
+        v.st()
+            .seed_pick
+            .as_ref()
+            .is_some_and(|p| p.window.is_none()),
+        "abgeholt"
+    );
+    // Strg schaltet um: dasselbe Fenster nimmt alles wieder heraus.
+    v.drag(Modifiers::CTRL, from, to);
+    assert!(v.dialog().boundary.is_empty(), "Strg schaltet um");
+}
