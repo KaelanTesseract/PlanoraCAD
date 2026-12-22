@@ -805,7 +805,16 @@ impl NameDialog {
                     ui.label(tr!("select-name-label"));
                     // Enter im Feld sucht und bestätigt (wie Fusion), auch bevor „Suchen“ gedrückt
                     // wurde; ohne Text tut es nichts.
-                    let in_field = crate::dialog::name_field(ui, Self::field_id(), text);
+                    let field = crate::dialog::name_field_response(ui, Self::field_id(), text);
+                    let in_field = crate::dialog::left_with_enter(ui, &field);
+                    // Esc im Namensfeld (das dabei die Tastatur abgibt) bricht ab und wird
+                    // verbraucht: Die Ansicht leert sonst im selben Bild die eben
+                    // wiederhergestellte Auswahl. Esc in einem anderen Feld zählt nicht.
+                    if field.lost_focus()
+                        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+                    {
+                        esc = true;
+                    }
                     // Auch Enter, solange kein Feld tippt (das Feld hat die Tastatur abgegeben).
                     let loose = !crate::viewport::typing(ui.ctx())
                         && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -826,9 +835,7 @@ impl NameDialog {
                         ui.label(tr!("select-name-count"));
                         ui.label(theme::value(hits.to_string()));
                     });
-                    // Esc zählt auch im Namensfeld (es tippt dann, `escape_pressed` ließe es aus).
-                    let esc_in_field = ui.input(|i| i.key_pressed(egui::Key::Escape));
-                    if !popup_open && (crate::dialog::escape_pressed(ui, true) || esc_in_field) {
+                    if !popup_open && !esc && crate::dialog::escape_pressed(ui, true) {
                         esc = true;
                     }
                 },

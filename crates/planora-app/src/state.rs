@@ -6042,7 +6042,7 @@ impl AppState {
                 (None, None, None, Some((body, face))) => self.new_sketch_on_face(body, face),
                 (None, None, None, None) => unreachable!("checked above"),
             }?;
-            // Die Vorauswahl ist verbraucht (wie Fusion): Nach „Skizze beenden“ ist nichts
+            // Die Vorauswahl ist verbraucht (wie Fusion): Nach „Skizze fertig stellen“ ist nichts
             // gewählt, der nächste Aufruf wählt neu.
             self.selected_feature = None;
             self.selected_body = None;

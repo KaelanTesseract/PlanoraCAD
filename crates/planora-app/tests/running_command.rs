@@ -54,6 +54,8 @@ const COMMAND_WINDOWS: &[&str] = &[
     "edit_chamfer",
     "edit_feature",
     "construct",
+    // Benutzerkoordinatensystem (TP 7 E3, mit master eingemergt).
+    "ucs",
     "measure",
     "center_of_mass",
     "section_analysis",
@@ -450,6 +452,7 @@ fn every_command_window_reports() {
         (Action::Chamfer, "chamfer"),
         (Action::BooleanUnion, "boolean"),
         (Action::PlaneOffset, "construct"),
+        (Action::Ucs, "ucs"),
         (Action::Measure, "measure"),
         (Action::CenterOfMass, "center_of_mass"),
         (Action::SectionAnalysis, "section_analysis"),

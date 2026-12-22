@@ -295,8 +295,8 @@ fn isolate_save_load_unisolate_keeps_sheet_ids() {
     l.unisolate();
     assert_eq!(l.document.parts_sheets(), sheets);
     assert_eq!(l.snapshot().drawings, drawings, "Folgeblätter unverändert");
-    // Ohne Isolierung ist die Datei wieder die alte (kein Format 41).
-    assert!(planora_project::required_format(&l.snapshot()) < 41);
+    // Ohne Isolierung ist die Datei wieder die alte (kein Format 42).
+    assert!(planora_project::required_format(&l.snapshot()) < 42);
 }
 
 #[test]

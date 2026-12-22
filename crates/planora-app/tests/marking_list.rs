@@ -266,6 +266,37 @@ fn row_construction_axis_and_point() {
 }
 
 #[test]
+fn row_ucs_and_its_children() {
+    // BKS (TP 7 E3) wie Achse und Punkt; seine Kinder ohne eigenes „Auswählbar“, die Ebenen mit
+    // „Skizze erstellen“ wie im Browser (nicht gegen Fusion gemessen, offene-punkte.md).
+    use planora_feature::UcsPart;
+    use planora_feature::planes::StdAxis;
+    let mut s = model();
+    let u = FeatureId(99);
+    pick(&mut s, Pick::Ucs(u));
+    assert_eq!(
+        shape(&list_for(&s, false)),
+        "MarkingOk MarkingCancel ~Set | ToggleVisibility ToggleSelectable | FindInBrowser \
+         FindInWindow FindInTimeline"
+    );
+    pick(&mut s, Pick::UcsPart(u, UcsPart::Plane(StandardPlane::XZ)));
+    assert_eq!(
+        shape(&list_for(&s, false)),
+        "MarkingOk MarkingCancel ~Set | CreateSketch | ToggleVisibility | FindInBrowser \
+         FindInWindow FindInTimeline"
+    );
+    for part in [UcsPart::Origin, UcsPart::Axis(StdAxis::Y)] {
+        pick(&mut s, Pick::UcsPart(u, part));
+        assert_eq!(
+            shape(&list_for(&s, false)),
+            "MarkingOk MarkingCancel ~Set | ToggleVisibility | FindInBrowser FindInWindow \
+             FindInTimeline",
+            "{part:?}"
+        );
+    }
+}
+
+#[test]
 fn origin_plane_row_without_edit_lock_timeline() {
     let mut s = model();
     pick(&mut s, Pick::OriginPlane(StandardPlane::XY));

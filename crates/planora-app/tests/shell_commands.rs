@@ -623,8 +623,14 @@ fn status_stays_readable_with_the_real_bottom_field() {
     // Bei offener Skizze: Die Meldung „erst die Skizze fertig stellen“ und eine lange Meldung
     // (mehr als 150 Zeichen) sind in 1920 × 1080 und 1400 ganz zu lesen.
     let end_first = "Zuerst die Skizze fertig stellen (Knopf „Skizze fertig stellen“ unten), dann erneut versuchen";
-    let long_open = "Erzeugen fehlgeschlagen: Die Fläche liegt nicht in einer Ebene, deshalb lässt sich darauf keine Skizze anlegen. Bitte zuerst eine ebene Fläche des Körpers wählen.";
-    for msg in [end_first, long_open] {
+    // Eine echte lange Meldung bei offener Skizze (Kanten eines späteren Körpers einbeziehen).
+    let long_open = planora_i18n::tr!("state-edge-body-later");
+    assert!(
+        long_open.chars().count() >= 150,
+        "{}",
+        long_open.chars().count()
+    );
+    for msg in [end_first, long_open.as_str()] {
         app.ws_mut().active_tab_mut().state.message = Some(msg.into());
         for size in [vec2(1920.0, 1080.0), big] {
             let v = status_at(&mut app, size);

@@ -81,6 +81,12 @@ impl BoundaryView {
         self.grips.iter().flatten().any(PlaneGrip::busy)
     }
 
+    /// Wird gerade ein Griff gezogen? Dann gehört Esc dem Griff (nimmt den Zug zurück), nicht
+    /// dem Fenster.
+    pub fn dragging(&self) -> bool {
+        self.grips.iter().flatten().any(|g| g.drag.is_some())
+    }
+
     /// Hat Esc in diesem Bild nur einen Zug abgebrochen (das Fenster bleibt offen)?
     pub fn esc_taken(&self) -> bool {
         self.grips.iter().flatten().any(|g| g.esc_taken)
@@ -348,8 +354,12 @@ impl BoundaryDialog {
                     }
                 }
             });
-        } else if self.center.is_some_and(|j| j >= state.bodies.len()) {
-            // Der Körper ist weg (Neuberechnung): Feld leeren.
+        } else if self
+            .center
+            .is_some_and(|j| j >= state.bodies.len() || !state.is_body_pickable(j))
+        {
+            // Der Körper ist weg (Neuberechnung) oder nicht mehr wählbar (Auge, Sperre,
+            // Isolierung, während das Fenster offen ist): Feld leeren.
             self.set_center(state, None);
         } else {
             self.publish(state);
@@ -364,8 +374,11 @@ impl BoundaryDialog {
 
     /// Zeigt das Fenster; `Some(true)` bei OK, `Some(false)` bei Abbrechen, sonst `None`.
     fn show(&mut self, ctx: &egui::Context, state: &mut AppState) -> Option<bool> {
-        // Vor dem Abholen lesen: Das Neuzeichnen der Griffe setzt die Marke zurück.
-        let esc_taken = state.boundary_view.is_some_and(|v| v.esc_taken());
+        // Vor dem Abholen lesen: Das Neuzeichnen der Griffe setzt die Marke zurück. Während eines
+        // Zugs bleibt Esc für den Griff liegen (er nimmt den Zug zurück, `grip_input`).
+        let esc_taken = state
+            .boundary_view
+            .is_some_and(|v| v.esc_taken() || v.dragging());
         self.sync(state);
         let unit = current_unit();
         let center_text = match self.center {

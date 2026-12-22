@@ -250,7 +250,8 @@ fn assert_41_roundtrip(snap: &Snapshot) -> serde_json::Value {
 
 #[test]
 fn a_ucs_needs_format_41() {
-    assert_eq!(FORMAT_VERSION, UCS_FORMAT);
+    // Format 42 (Sperre und Isolierung, TP 8 Etappe 3) kam danach.
+    const { assert!(FORMAT_VERSION >= UCS_FORMAT) };
     let (d, _, _, _) = base();
     assert!(required_format(&d.snapshot()) < UCS_FORMAT);
     let (mut d, u) = with_ucs();
@@ -824,9 +825,9 @@ fn a_ucs_or_its_eyes_in_an_older_file_are_rejected() {
 fn a_file_from_the_future_is_too_new() {
     let (d, _) = with_ucs();
     let mut v = value(&encode_version(&d.snapshot()).unwrap());
-    v["format"] = (UCS_FORMAT + 1).into();
+    v["format"] = (FORMAT_VERSION + 1).into();
     match load_err(&v) {
-        ProjectError::TooNew { found, .. } => assert_eq!(found, UCS_FORMAT + 1),
+        ProjectError::TooNew { found, .. } => assert_eq!(found, FORMAT_VERSION + 1),
         e => panic!("{e:?}"),
     }
 }

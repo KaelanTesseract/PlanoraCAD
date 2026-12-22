@@ -28,15 +28,17 @@ pub(crate) fn origin_index(p: StandardPlane) -> usize {
 fn folder_of(kind: &FeatureKind) -> Option<Folder> {
     match kind {
         FeatureKind::Sketch(_) => Some(Folder::Sketches),
-        FeatureKind::Plane(_) | FeatureKind::Axis(_) | FeatureKind::Point(_) => {
-            Some(Folder::Construction)
-        }
+        FeatureKind::Plane(_)
+        | FeatureKind::Axis(_)
+        | FeatureKind::Point(_)
+        | FeatureKind::Ucs(_) => Some(Folder::Construction),
         FeatureKind::Canvas(_) => Some(Folder::Canvases),
         _ => None,
     }
 }
 
-/// Lässt sich das Feature im Browser ausblenden (Skizze, Konstruktionsobjekt, Leinwand)?
+/// Lässt sich das Feature im Browser ausblenden (Skizze, Konstruktionsobjekt,
+/// Benutzerkoordinatensystem, Leinwand)? Die Kinder eines BKS fallen mit ihm weg.
 pub(crate) fn hideable(kind: &FeatureKind) -> bool {
     matches!(
         kind,
@@ -44,6 +46,7 @@ pub(crate) fn hideable(kind: &FeatureKind) -> bool {
             | FeatureKind::Plane(_)
             | FeatureKind::Axis(_)
             | FeatureKind::Point(_)
+            | FeatureKind::Ucs(_)
             | FeatureKind::Canvas(_)
     )
 }

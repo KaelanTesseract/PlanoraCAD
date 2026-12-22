@@ -1,6 +1,6 @@
 //! Rückgängig in der offenen Skizze (Aufgabe 7, R10): Solange eine Skizze offen ist, wirken
 //! Rückgängig und Wiederholen nur auf ihren eigenen Verlauf; der erste Klick eines Werkzeugs
-//! gehört zum Element; Ziehen eines Punktes ist ein Schritt; „Skizze beenden“ ist genau ein
+//! gehört zum Element; Ziehen eines Punktes ist ein Schritt; „Skizze fertig stellen“ ist genau ein
 //! Dokumentschritt; der Skizzenverlauf endet mit der Sitzung.
 //!
 //! Über `Workspace`/`DocTab` (`observe_history` wie am Bildende) und `AppState` direkt.
@@ -565,7 +565,7 @@ fn jump_reports_the_restored_solver_state() {
     assert_eq!(dof_after(&w), free - 1);
 }
 
-// ---- (e) „Skizze beenden“ ist ein Dokumentschritt --------------------------------------------
+// ---- (e) „Skizze fertig stellen“ ist ein Dokumentschritt --------------------------------------------
 
 #[test]
 fn end_sketch_is_one_document_step() {
@@ -805,7 +805,7 @@ fn labels_route_by_mode() {
 }
 
 /// „Projizieren“ (Skizzen 6, früher „Kante übernehmen“): Kurve und Verweis (Kopie) sind zusammen ein Schritt; Rückgängig nimmt
-/// beide zurück, „Skizze beenden“ schreibt den zurückgeholten Stand.
+/// beide zurück, „Skizze fertig stellen“ schreibt den zurückgeholten Stand.
 #[test]
 fn projected_edge_is_a_step_with_its_copy() {
     let mut w = ws();
@@ -1429,7 +1429,7 @@ fn cancel_after_first_click_leaves_nothing() {
     }
 }
 
-/// Werkzeugwechsel und Enter nach dem ersten Klick lassen ebenso nichts zurück; Skizze beenden
+/// Werkzeugwechsel und Enter nach dem ersten Klick lassen ebenso nichts zurück; „Skizze fertig stellen“
 /// schreibt den offenen Punkt nicht ins Dokument.
 #[test]
 fn tool_change_finish_and_close_after_first_click_leave_nothing() {
@@ -1453,7 +1453,7 @@ fn tool_change_finish_and_close_after_first_click_leave_nothing() {
     observe(&mut w);
     assert_eq!(tally(&w), before, "Linie: erster Klick und Enter");
 
-    // Skizze beenden mitten im Kreis: Im Dokument stehen nur Linie und Punkt.
+    // „Skizze fertig stellen“ mitten im Kreis: Im Dokument stehen nur Linie und Punkt.
     let mut w = sketch_with_line_and_point();
     let id = st(&mut w).sketch_session.as_ref().unwrap().sketch;
     tool(&mut w, Tool::Circle);

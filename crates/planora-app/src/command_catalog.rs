@@ -305,6 +305,10 @@ fn icon_of(a: Action) -> Option<IconSource> {
     if let Some(cmd) = crate::point_info::PointCommand::for_action(a) {
         return Some(IconSource::PointMethod(cmd));
     }
+    // Benutzerkoordinatensystem (TP 7 E3): das Symbol aus dem Menü „Konstruieren“.
+    if a == A::Ucs {
+        return Some(IconSource::Ucs);
+    }
     if a.view_command().is_some() {
         return match a {
             A::ViewFit | A::SketchFit => font(Icon::FitAll),

@@ -671,6 +671,76 @@ fn name_cancel_restores_selection() {
     assert_eq!(rig.st().selection.items(), [Pick::Body(2)]);
 }
 
+/// Ein Bild mit einem zusätzlichen Textfeld `other` vor der App (wie ein Feld in einem anderen
+/// Fenster).
+fn frame_with_other_field(rig: &mut Rig, other: egui::Id, text: &mut String, events: Vec<Event>) {
+    rig.time += 1.0 / 60.0;
+    let raw = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)),
+        time: Some(rig.time),
+        events,
+        ..Default::default()
+    };
+    let mut f = eframe::Frame::_new_kittest();
+    let app = &mut rig.app;
+    let out = rig.ctx.run_ui(raw, |ui| {
+        // Vor der App gezeichnet: Esc nimmt diesem Feld die Tastatur, bevor das Fenster es sieht
+        // (die App merkt sich, dass im Bild davor ein Feld tippte).
+        egui::Area::new(egui::Id::unique("planora-test-other-field"))
+            .fixed_pos(Pos2::new(900.0, 500.0))
+            .show(ui.ctx(), |ui| {
+                ui.add(egui::TextEdit::singleline(text).id(other));
+            });
+        app.ui(ui, &mut f);
+    });
+    out.drop_without_applying_deltas();
+}
+
+#[test]
+fn esc_in_the_name_field_restores_and_esc_elsewhere_does_not_cancel() {
+    let mut rig = Rig::new(named());
+    rig.st().selection.set_single(Some(Pick::Body(2)));
+    rig.run(Action::SelectByName);
+    rig.type_name("plat");
+    let mut d = rig.name_dialog().unwrap();
+    d.search(rig.st());
+    *rig.tab().select_name.as_mut().unwrap() = d;
+    rig.settle();
+    assert_eq!(rig.st().selection.items(), [Pick::Body(0), Pick::Body(1)]);
+
+    // Esc in einem anderen tippenden Feld: Das Fenster bleibt, die Treffer bleiben gewählt.
+    let other = egui::Id::unique("planora-test-other-field-edit");
+    let mut text = String::from("x");
+    // Erst ein Bild mit dem Feld: egui gibt den Fokus eines Felds ab, das es im Bild davor
+    // nicht gab.
+    frame_with_other_field(&mut rig, other, &mut text, vec![]);
+    rig.ctx.memory_mut(|m| m.request_focus(other));
+    for _ in 0..2 {
+        frame_with_other_field(&mut rig, other, &mut text, vec![]);
+    }
+    assert!(
+        rig.ctx.memory(|m| m.has_focus(other)),
+        "das andere Feld tippt: {:?} statt {other:?}",
+        rig.ctx.memory(|m| m.focused())
+    );
+    frame_with_other_field(&mut rig, other, &mut text, vec![key(Key::Escape)]);
+    rig.settle();
+    assert!(rig.name_dialog().is_some(), "Esc woanders bricht nicht ab");
+    assert_eq!(rig.st().selection.items(), [Pick::Body(0), Pick::Body(1)]);
+
+    // Esc im Namensfeld: Abbrechen stellt die alte Auswahl her, und sie bleibt (die Ansicht
+    // leert sie im selben Bild nicht).
+    let id = egui::Id::unique("planora_select_by_name_field");
+    rig.ctx.memory_mut(|m| m.request_focus(id));
+    rig.settle();
+    assert!(rig.ctx.memory(|m| m.has_focus(id)), "das Namensfeld tippt");
+    rig.frame(vec![key(Key::Escape)]);
+    assert!(rig.name_dialog().is_none(), "Esc im Feld bricht ab");
+    assert_eq!(rig.st().selection.items(), [Pick::Body(2)]);
+    rig.settle();
+    assert_eq!(rig.st().selection.items(), [Pick::Body(2)], "bleibt");
+}
+
 #[test]
 fn name_available_like_size_and_no_undo_step() {
     let mut w = named();

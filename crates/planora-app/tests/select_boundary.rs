@@ -223,6 +223,34 @@ fn center_body_always_selected() {
     );
 }
 
+#[test]
+fn center_that_becomes_unpickable_is_cleared() {
+    // Wird der Schwerpunktkörper bei offenem Fenster ausgeblendet, gesperrt oder wegisoliert,
+    // leert sich das Feld: Er ist nicht mehr gewählt, OK ist gesperrt.
+    for how in ["Auge", "Sperre", "Isolierung"] {
+        let mut w = bodies();
+        select_boundary::open(&mut w);
+        let tab = tab(&mut w);
+        let mut d = tab.select_boundary.take().unwrap();
+        assert_eq!(d.center, Some(0), "{how}");
+        match how {
+            "Auge" => tab.state.set_body_hidden(0, true),
+            "Sperre" => tab.state.toggle_selectable(&[Pick::Body(0)]),
+            _ => tab.state.isolate(&[1]),
+        }
+        assert!(tab.state.bodies.len() > 1, "{how}");
+        d.sync(&mut tab.state);
+        assert_eq!(d.center, None, "{how}");
+        assert!(
+            !tab.state.selection.items().contains(&Pick::Body(0)),
+            "{how}: nicht gewählt"
+        );
+        assert!(!d.can_apply(), "{how}");
+        assert!(tab.state.boundary_view.is_none(), "{how}: keine Form");
+        tab.select_boundary = Some(d);
+    }
+}
+
 fn held(p: Pos2) -> Pointer {
     Pointer {
         down: true,
@@ -406,6 +434,39 @@ fn cancel_restores_selection_ok_keeps_no_undo_step() {
     assert_eq!(rig.st().selection.items(), bodies_of(&[0, 1]));
     assert!(rig.st().boundary_view.is_none());
     assert_eq!(rig.steps(), steps, "kein Rückgängig-Schritt");
+}
+
+#[test]
+fn esc_during_a_grip_drag_only_takes_back_the_drag() {
+    // Esc im Zug gehört dem Griff (er nimmt den Zug zurück); das Fenster bleibt offen. Ein
+    // zweites Esc ohne Zug bricht den Befehl ab.
+    let mut rig = Rig::new(bodies());
+    rig.run(Action::SelectByBoundary);
+    let rect = rig.st().panes().active().rect;
+    let st = rig.st();
+    let p0 = grip_point(st, rect, 0).expect("Griff X im Bild");
+    let p1 = p0 + vec2(40.0, 0.0);
+    assert!(grip_input(
+        st,
+        rect,
+        Some(p0),
+        Pointer {
+            pressed: true,
+            ..held(p0)
+        }
+    ));
+    grip_input(st, rect, Some(p1), held(p1));
+    assert!(st.boundary_view.unwrap().dragging(), "im Zug");
+    rig.frame(vec![key(Key::Escape)]);
+    rig.settle();
+    let d = rig.dialog().expect("Fenster bleibt offen");
+    assert_eq!(d.box_size.x, 10.0, "Zug zurückgenommen");
+    assert!(!rig.st().boundary_view.unwrap().dragging());
+    assert_eq!(rig.st().selection.items(), [Pick::Body(0)]);
+    rig.frame(vec![key(Key::Escape)]);
+    rig.settle();
+    assert!(rig.dialog().is_none(), "Esc ohne Zug bricht ab");
+    assert_eq!(rig.st().selection.items(), [Pick::Body(0)]);
 }
 
 #[test]

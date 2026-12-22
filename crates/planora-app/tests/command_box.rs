@@ -90,7 +90,9 @@ fn search_prefix_before_word_before_substring() {
     let hits = search("ebene", Area::Model, &w);
     let prefix = index(&hits, "Ebene versetzen");
     let word = index(&hits, "Achse durch zwei Ebenen");
-    let sub = index(&hits, "Skizzenebene neu festlegen");
+    // Seit der Objektsichtbarkeit (TP 7 E3) füllen deren Einträge die zwölf Plätze vor
+    // „Skizzenebene neu festlegen“ (nach Name); ein Teilwort-Treffer bleibt ein Teilwort-Treffer.
+    let sub = index(&hits, "Objektsichtbarkeit: Konstruktionsebenen");
     assert!(prefix < word && word < sub, "{:?}", labels(&hits));
     // Innerhalb eines Rangs nach Name.
     assert!(index(&hits, "Ebene an Winkel") < prefix);

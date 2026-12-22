@@ -536,7 +536,7 @@ fn tree_hint_names_create_sketch() {
     assert!(!planora_i18n::t("tree-plane-new-sketch-hint").is_empty());
 }
 
-/// Handtest: Nach „Skizze beenden“ ist die Vorauswahl nicht mehr gewählt, der nächste Aufruf
+/// Handtest: Nach „Skizze fertig stellen“ ist die Vorauswahl nicht mehr gewählt, der nächste Aufruf
 /// wählt neu (wie Fusion).
 #[test]
 fn preselection_is_consumed() {

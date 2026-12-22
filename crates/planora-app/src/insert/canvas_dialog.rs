@@ -7,7 +7,7 @@
 //!
 //! „OK“ legt die Leinwand an der Verlaufsmarke an (ein Rückgängig-Schritt); beim Bearbeiten
 //! einer vorhandenen Leinwand ist es ebenfalls ein Schritt. Abbrechen, Esc und ✕ hinterlassen
-//! nichts. Solange eine Skizze offen ist, gibt es das Fenster nicht („Erst die Skizze beenden“).
+//! nichts. Solange eine Skizze offen ist, gibt es das Fenster nicht („Zuerst die Skizze fertig stellen“).
 //! „Renderfähig“ entfällt (kein Render-Bereich).
 
 use super::pick::{InsertTarget, TargetPick};

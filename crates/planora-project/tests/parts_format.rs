@@ -93,7 +93,7 @@ fn fmt(d: &Document) -> u32 {
 
 #[test]
 fn format_7_only_with_parts_data() {
-    assert_eq!(FORMAT_VERSION, 41); // seit Skizzen 10 (3D-Skizze)
+    assert_eq!(FORMAT_VERSION, 42); // seit Skizzen 10 (3D-Skizze)
 
     // nichts: wie bisher
     assert_eq!(fmt(&with_box()), 1);

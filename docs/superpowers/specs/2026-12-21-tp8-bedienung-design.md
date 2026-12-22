@@ -275,14 +275,24 @@ stellt die vorige Auswahl wieder her.
 - Einträge: Liste des Markierungsmenüs und Kontextmenüs im Browser.
 - **In Browser suchen** klappt auf und rollt hin (vorhanden), **In Zeitachse suchen** ebenso
   (vorhanden), **In Fenster suchen** passt die Ansicht auf das Objekt ein und wählt es, neu.
+- **Benutzerkoordinatensystem (BKS, TP 7 Etappe 3, nach dieser Spec auf master):** zählt überall
+  als Konstruktionsobjekt. Isolieren blendet es aus (seine Kinder mit ihm); es lässt sich sperren
+  (Ursprung, Achsen und Ebenen des BKS folgen ihm und haben keine eigene Sperre, wie Grundebenen);
+  „Auswahl invertieren“ mit einem BKS oder Kind als letztem Element wählt die übrige
+  Konstruktionsgeometrie samt BKS und eingeblendeten Kindern, „alles Sichtbare“ (leere Auswahl)
+  enthält es wie gemessen nicht; „In Fenster suchen“ passt auf den Ursprung bzw. das Kind ein, die
+  Zeitachse findet das BKS. Liste: BKS wie Achse und Punkt, Kinder mit Ein-/Ausblenden, Suchen und
+  bei Ebenen „Skizze erstellen“. Nicht gegen Fusion gemessen (offene-punkte.md, Prüfpunkt Handtest).
 
 ## 9. Datei
 
 - `Visibility` bekommt `locked` (Körper, Features) und `isolation` (isolierte Körper,
   dadurch ausgeblendete Körper, Features, Skizzengruppen und Grundebenen). Beides gehört damit zu Snapshot, Rückgängig und Datei.
-- Neues Dateiformat **41**, geschrieben nur, wenn eines der beiden Felder nicht leer ist. Alle
-  anderen Dateien bleiben bytegleich. Kommt TP 7 Etappe 3 mit einem eigenen Format zuerst nach
-  master, rückt diese Nummer nach.
+- Neues Dateiformat **42**, geschrieben nur, wenn eines der beiden Felder nicht leer ist (eine
+  Isolierung ohne isolierten Körper gilt als leer und wird nie geschrieben). Alle anderen Dateien
+  bleiben bytegleich. TP 7 Etappe 3 kam mit Format 41 (Benutzerkoordinatensystem) zuerst nach
+  master; diese Nummer ist darum nachgerückt (`needs_format_42` vor `needs_format_41`). Eine Datei
+  nur mit BKS bleibt bei 41.
 - Bezüge auf gelöschte Objekte fallen weg wie bei den Augen (`pruned_visibility`).
 - Alte Versionen eines Dokuments (Nur-Lesen): Rad und Box öffnen; Befehle, die ändern, sind grau.
 
@@ -307,7 +317,7 @@ stellt die vorige Auswahl wieder her.
 - Auswahl: jeder Befehl mit Körpern bekannter Maße, gesperrten und ausgeblendeten Körpern;
   Umkehren je Art, gemischt und leer.
 - Isolieren: Blätter und Stückliste bleiben gleich, Augen vorher/nachher, neuer Körper, eigenes Auge dazwischen, Löschen, Rückgängig.
-- Datei: Format 41 nur bei Bedarf, alte Dateien bytegleich, Laden und Speichern.
+- Datei: Format 42 nur bei Bedarf, alte Dateien (auch Format 41 mit BKS) bytegleich, Laden und Speichern.
 - Messung (Release): Rad und Box öffnen unter 16 ms bei 1000 Features; Suche über alle Befehle unter
   1 ms; „Nach Begrenzung“ bei 200 Körpern mit zusammen 1 Mio. Dreiecken unter 100 ms je Änderung.
 

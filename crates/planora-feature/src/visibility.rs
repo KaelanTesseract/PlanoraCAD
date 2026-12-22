@@ -69,9 +69,9 @@ pub struct Visibility {
     /// Eingeblendete Kinder (O, X, Y, Z, XY, XZ, YZ) der Benutzerkoordinatensysteme.
     pub ucs_parts: BTreeSet<(FeatureId, UcsPart)>,
     pub folders: HiddenFolders,
-    /// Gesperrte Objekte (Format 41).
+    /// Gesperrte Objekte (Format 42).
     pub locked: LockedSet,
-    /// Laufende Isolierung (Format 41); eine Schicht über den Augen.
+    /// Laufende Isolierung (Format 42); eine Schicht über den Augen.
     pub isolation: Option<Isolation>,
 }
 

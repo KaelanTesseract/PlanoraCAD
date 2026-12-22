@@ -451,6 +451,77 @@ fn drag_delete_without_selection_does_nothing() {
     assert_eq!(r.steps(), steps, "kein Schritt");
 }
 
+/// Rechtsklick auf leeren Grund: „Löschen“ im Rad ist nicht grau; danach der Zug nach links oben.
+fn delete_not_grey_then_drag(r: &mut Rig) {
+    let e = empty_spot(r) + vec2(200.0, 200.0);
+    r.right_click(e);
+    assert!(r.open());
+    let m = r.st().marking.clone().unwrap();
+    assert_eq!(m.grey_reason(Slot::Delete), None, "Rad: nicht grau");
+    let grey = r.st().list_grey.clone();
+    assert!(
+        grey.iter().all(|(a, _)| *a != Action::DeleteSelection),
+        "{grey:?}"
+    );
+    r.key(Key::Escape);
+    r.right_drag(e, &[e + vec2(-60.0, -60.0)]);
+}
+
+#[test]
+fn delete_with_only_a_sketch_group_selected() {
+    // Wie die Taste Entf: Eine im Browser gewählte Skizzengruppe wird aufgelöst.
+    let mut r = model();
+    let g = {
+        let st = r.st();
+        let id = st
+            .add_sketch(SketchPlane::Standard(StandardPlane::XY))
+            .unwrap();
+        let g = st
+            .document
+            .create_sketch_group(&[planora_feature::GroupItem::Sketch(id)])
+            .unwrap();
+        st.set_selection(None);
+        st.selected_body = None;
+        st.selected_feature = None;
+        st.browser_group = Some(g);
+        g
+    };
+    r.idle(1);
+    assert_eq!(r.st().selected_sketch_group(), Some(g));
+    delete_not_grey_then_drag(&mut r);
+    assert!(
+        r.st().document.sketch_groups().group(g).is_none(),
+        "die Gruppe ist aufgelöst"
+    );
+}
+
+#[test]
+fn delete_with_only_an_analysis_selected() {
+    // Wie die Taste Entf: Eine im Browser gewählte Analyse (Schwerpunkt) wird gelöscht.
+    let mut r = model();
+    let id = {
+        let st = r.st();
+        let key = st.document.body_key(st.bodies[0].source);
+        let id = st.document.add_center_of_mass(vec![key]);
+        st.select_analysis(id);
+        id
+    };
+    r.idle(1);
+    assert_eq!(r.st().selected_analysis_id(), Some(id));
+    let steps = r.steps();
+    delete_not_grey_then_drag(&mut r);
+    assert!(
+        r.st()
+            .document
+            .materials()
+            .analyses
+            .iter()
+            .all(|a| a.id != id),
+        "die Analyse ist gelöscht"
+    );
+    assert_eq!(r.steps(), steps + 1, "ein Schritt");
+}
+
 #[test]
 fn drag_delete_in_sketch_without_sketch_selection_is_grey() {
     let mut r = sketch_with_line_tool();

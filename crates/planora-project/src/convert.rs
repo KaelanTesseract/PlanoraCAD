@@ -228,7 +228,7 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
         18
     } else if has(needs_format_17) {
         17
-    } else if has(needs_format_16) || !s.visibility.is_default() {
+    } else if has(needs_format_16) || !written_visibility(&s.visibility).is_default() {
         16
     } else if has(|k| matches!(k, FeatureKind::Sketch(sf) if sf.sketch.needs_format_15())) {
         15
@@ -271,9 +271,14 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
 }
 /// Braucht der Stand Format 42? Mindestens ein gesperrtes Objekt („Nicht auswählbar“) oder eine
 /// laufende Isolierung (TP 8 Etappe 3). Nach dem Entsperren bzw. Aufheben fällt die Datei auf das
-/// alte Format zurück. Gegenstück beim Lesen: [`visibility_from`].
+/// alte Format zurück. Eine Isolierung ohne isolierten Körper zählt nicht (sie wird nie
+/// geschrieben, [`visibility_to`]). Gegenstück beim Lesen: [`visibility_from`].
 pub fn needs_format_42(s: &Snapshot) -> bool {
-    !s.visibility.locked.is_empty() || s.visibility.isolation.is_some()
+    !s.visibility.locked.is_empty()
+        || s.visibility
+            .isolation
+            .as_ref()
+            .is_some_and(|i| !i.isolated.is_empty())
 }
 
 /// Braucht der Stand Format 41? Ein Benutzerkoordinatensystem (auch unterdrückt), ein Bezug auf
@@ -6822,7 +6827,21 @@ fn body_key_from(k: [u64; 2]) -> Option<BodyKey> {
 }
 
 /// Sichtbarkeit für die Datei; `None` im Grundzustand (das Feld fehlt dann).
+/// Die Sichtbarkeit, wie sie in die Datei geht: Eine Isolierung ohne isolierten Körper gibt es
+/// nicht (das Dokument beendet sie mit dem letzten); ein solcher Stand gilt als ohne Isolierung.
+fn written_visibility(v: &Visibility) -> std::borrow::Cow<'_, Visibility> {
+    if v.isolation.as_ref().is_some_and(|i| i.isolated.is_empty()) {
+        std::borrow::Cow::Owned(Visibility {
+            isolation: None,
+            ..v.clone()
+        })
+    } else {
+        std::borrow::Cow::Borrowed(v)
+    }
+}
+
 fn visibility_to(v: &Visibility) -> Option<SichtbarkeitDto> {
+    let v = &*written_visibility(v);
     if v.is_default() {
         return None;
     }
@@ -6876,7 +6895,7 @@ fn visibility_to(v: &Visibility) -> Option<SichtbarkeitDto> {
             .filter(|(hidden, _)| *hidden)
             .map(|(_, d)| d)
             .collect(),
-        // Sperre und Isolierung (Format 41) nur, wenn vorhanden: sonst bleibt die Datei
+        // Sperre und Isolierung (Format 42) nur, wenn vorhanden: sonst bleibt die Datei
         // bytegleich.
         gesperrt: (!v.locked.is_empty()).then(|| GesperrtDto {
             koerper: keys(&v.locked.bodies),

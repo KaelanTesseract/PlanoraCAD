@@ -69,8 +69,8 @@ pub struct CommandMark {
 
 impl CommandMark {
     /// Hat gegenüber `before` ein Befehl begonnen? Was nur endet (ein Fenster schließt, ein
-    /// Wahlmodus ist fertig), zählt nicht; eine Skizze, die endet, schon (Skizze beenden ist ein
-    /// Befehl).
+    /// Wahlmodus ist fertig), zählt nicht; eine Skizze, die endet, schon („Skizze fertig stellen“
+    /// ist ein Befehl).
     fn started_since(self, before: CommandMark) -> bool {
         (self.dialog && !before.dialog)
             || (self.pick.is_some() && self.pick != before.pick)

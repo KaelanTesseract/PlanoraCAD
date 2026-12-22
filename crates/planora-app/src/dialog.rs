@@ -20,6 +20,13 @@ pub fn close_label() -> String {
 /// [`forget_name_field`] aufrufen, damit das nächste Öffnen wieder markiert. Liefert `true`, wenn
 /// im Feld Enter gedrückt wurde.
 pub fn name_field(ui: &mut egui::Ui, id: egui::Id, name: &mut String) -> bool {
+    let r = name_field_response(ui, id, name);
+    left_with_enter(ui, &r)
+}
+
+/// Wie [`name_field`], liefert aber die Antwort des Felds (z. B. für Esc im Feld:
+/// `lost_focus()` und Esc in diesem Bild).
+pub fn name_field_response(ui: &mut egui::Ui, id: egui::Id, name: &mut String) -> egui::Response {
     let fresh = id.with("planora-name-field-fresh");
     let ctx = ui.ctx().clone();
     // Im unsichtbaren Messdurchgang des ersten Bilds gäbe egui den Fokus gleich wieder ab.
@@ -35,8 +42,7 @@ pub fn name_field(ui: &mut egui::Ui, id: egui::Id, name: &mut String) -> bool {
         st.store(&ctx, id);
         ctx.memory_mut(|m| m.request_focus(id));
     }
-    let r = theme::text_field(ui, egui::TextEdit::singleline(name).id(id));
-    left_with_enter(ui, &r)
+    theme::text_field(ui, egui::TextEdit::singleline(name).id(id))
 }
 
 /// Wurde das Feld mit der Antwort `r` in diesem Bild mit Enter verlassen? Wie in Fusion übernimmt
