@@ -5475,6 +5475,12 @@ catalog-ok-not-ready = Der laufende Befehl kann so noch nicht übernommen werden
 catalog-needs-sketch-open = Nur in einer offenen Skizze
 catalog-not-in-drawing = Gibt es nicht in einer Zeichnung
 catalog-not-isolated = Es ist nichts isoliert
+# TP 8 E3: Auswahlwerkzeuge
+menu-select-tools = Auswahlwerkzeuge
+select-size-min = Min
+select-size-max = Max
+select-size-count = Ausgewählte Elemente
+select-size-bad-range = Min ist größer als Max.
 # TP 8 E3: Befehlsbox (S)
 command-box-busy = Erst den laufenden Befehl beenden
 command-box-search = Suchen

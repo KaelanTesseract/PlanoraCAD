@@ -236,6 +236,9 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         | Action::SelectThrough => {
             crate::select_drag::run_tool_action(&mut ws.active_tab_mut().state, a);
         }
+        // Auswahlwerkzeuge (Spec §7): Auswahl ohne Rückgängig-Schritt.
+        Action::SelectInvert => crate::select_tools::run_invert(ws),
+        Action::SelectBySize => crate::select_tools::open(ws),
         Action::ExtrudeSketch => {
             // Die Taste ist strenger als das Menü (dünn, wie Fusion): nur mit gewählter Skizze mit
             // Profil oder Kurven, sonst ein Hinweis.
@@ -346,8 +349,6 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
         | Action::MoveCopy
         | Action::SelectByName
         | Action::SelectByBoundary
-        | Action::SelectBySize
-        | Action::SelectInvert
         | Action::SelectSeedBoundary
         | Action::FindInBrowser
         | Action::FindInWindow

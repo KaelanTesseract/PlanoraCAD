@@ -136,6 +136,9 @@ pub struct DocTab {
     /// Befehlsfenster „Schwerpunkt“ (Prüfen, 10b): wählt Körper in Ansicht und Browser, solange es
     /// offen ist ([`crate::state::AppState::com_pick`]).
     pub com_dialog: Option<crate::center_of_mass::CenterOfMassDialog>,
+    /// Befehlsfenster „Auswahl nach Größe“ (TP 8 E3, Spec §7): wählt die Treffer sofort;
+    /// Abbrechen und Werkzeugwechsel stellen die alte Auswahl her ([`crate::select_tools`]).
+    pub select_size: Option<crate::select_tools::SizeDialog>,
     /// Befehlsfenster „Interferenz“ (Prüfen, Kollision): wählt Körper in Ansicht und Browser über
     /// [`crate::state::AppState::interference_pick`] und rechnet im Hintergrund. Der Auftrag
     /// läuft weiter, wenn ein anderer Tab vorn ist.
@@ -257,6 +260,7 @@ impl DocTab {
             appearance_dialog: None,
             properties_dialog: None,
             com_dialog: None,
+            select_size: None,
             interference_dialog: None,
             section_dialog: None,
             zebra_dialog: None,
@@ -1295,6 +1299,8 @@ impl DocTab {
     /// Schließt alle Fenster und Rückfragen des Tabs, außer einem Export-Fenster, das gerade
     /// eine Datei schreibt (es darf nicht ohne Meldung enden).
     pub fn close_dialogs(&mut self) {
+        // „Auswahl nach Größe“ endet wie Abbrechen: die alte Auswahl zurück.
+        crate::select_tools::cancel(self);
         self.dialog = None;
         self.boolean_dialog = None;
         self.feature_dialog = None;
@@ -1353,6 +1359,8 @@ impl DocTab {
         (self.history, self.tracker) = fresh_history(&self.state);
         self.count_change(&before);
         self.reshape_due = true;
+        // Die gemerkte Auswahl gehört zum alten Stand: nicht zurückholen.
+        self.select_size = None;
         self.close_dialogs();
         // Ein ganz neuer Zustand (andere Version): die Auswahl des Messens gehört nicht dazu.
         self.measure_dialog = None;

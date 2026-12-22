@@ -2477,8 +2477,30 @@ pub fn insert_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     }
 }
 
+/// Untermenü „Auswahlwerkzeuge“ (TP 8 E3, Spec §7): die Einträge aus
+/// [`crate::select_tools::MENU`], gesperrt nach dem Katalog mit Grund als Hinweis.
+fn select_tools_entries(ui: &mut egui::Ui, ws: &mut Workspace) {
+    for &action in crate::select_tools::MENU {
+        let keys = keymap::shortcut_hint(&ws.keymap, action);
+        let available = crate::command_catalog::availability(ws, action);
+        if shortcut_button(
+            ui,
+            available.is_ok(),
+            Icon::ToolSelect,
+            &action.label(),
+            keys,
+        )
+        .on_disabled_hover_text(available.err().unwrap_or_default())
+        .clicked()
+        {
+            commands::run_action_from(ws, action, commands::Origin::Menu);
+            ui.close();
+        }
+    }
+}
+
 /// Menü „Auswählen“ (TP 8, Spec §5.4) wie in Fusion: die drei Werkzeuge der Ziehauswahl mit
-/// Häkchen am aktiven, Untermenü „Auswahlpriorität“ (Körper, Fläche, Kante; Häkchen an der
+/// Häkchen am aktiven, Untermenü „Auswahlwerkzeuge“ (Spec §7), Untermenü „Auswahlpriorität“ (Körper, Fläche, Kante; Häkchen an der
 /// aktiven, erneut gewählt hebt sie auf) und Untermenü „Auswahlfilter“ (oben „Durch alles
 /// wählen“ und „Alles auswählen“, dann je Art ein Häkchen). Alles gilt für alle Tabs und wird
 /// nicht gespeichert.
@@ -2497,6 +2519,7 @@ pub fn select_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
             ui.close();
         }
     }
+    ui.menu_button(tr!("menu-select-tools"), |ui| select_tools_entries(ui, ws));
     ui.separator();
     ui.menu_button(tr!("menu-select-priority"), |ui| {
         for (priority, action) in [
@@ -4109,6 +4132,8 @@ impl eframe::App for PlanoraApp {
         crate::properties_dialog::show_in_ws(&ctx, &mut self.ws);
         // „Schwerpunkt“: Wünsche aus dem Browser (Bearbeiten) und das Befehlsfenster.
         crate::center_of_mass::show_in_ws(&ctx, &mut self.ws);
+        // „Auswahl nach Größe“ (Auswahlwerkzeuge).
+        crate::select_tools::show_in_ws(&ctx, &mut self.ws);
         // „Interferenz“: Eingabefenster, Hintergrundauftrag und Ergebnis.
         crate::interference::show_in_ws(&ctx, &mut self.ws);
         // „Zebra-Analyse“: Wünsche aus dem Browser (Bearbeiten), das Befehlsfenster und seine

@@ -142,6 +142,7 @@ pub mod section_cache;
 pub mod section_tool;
 pub mod select_drag;
 pub mod select_filter;
+pub mod select_tools;
 pub mod selectable;
 pub mod selection;
 pub mod selection_sets;

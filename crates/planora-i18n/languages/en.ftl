@@ -5494,6 +5494,12 @@ catalog-ok-not-ready = The running command cannot be applied yet
 catalog-needs-sketch-open = Only in an open sketch
 catalog-not-in-drawing = Not available in a drawing
 catalog-not-isolated = Nothing is isolated
+# TP 8 E3: Auswahlwerkzeuge
+menu-select-tools = Selection Tools
+select-size-min = Min
+select-size-max = Max
+select-size-count = Selected Items
+select-size-bad-range = Min is greater than Max.
 # TP 8 E3: Befehlsbox (S)
 command-box-busy = Finish the running command first
 command-box-search = Search

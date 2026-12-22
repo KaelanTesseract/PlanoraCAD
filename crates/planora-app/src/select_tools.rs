@@ -1,0 +1,671 @@
+//! Auswahlwerkzeuge (TP 8 E3, Spec §7): „Auswahl invertieren“ (ohne Fenster) und „Auswahl nach
+//! Größe“ (Befehlsfenster mit Min und Max). Beide ergeben eine normale Auswahl ohne
+//! Rückgängig-Schritt. Kandidaten sind sichtbare und auswählbare Objekte: ausgeblendete,
+//! wegisolierte und gesperrte („Nicht auswählbar“, Spec §8) zählen nicht
+//! ([`AppState::is_body_pickable`], [`AppState::is_feature_locked`]).
+//!
+//! Das Untermenü „Auswahlwerkzeuge“ im Menü „Auswählen“ zeigt [`MENU`]; spätere Werkzeuge (Nach
+//! Name, Nach Begrenzung, Anfangsknoten und Umgrenzung) kommen dort in der Reihenfolge der Spec
+//! dazu.
+
+use crate::curvature_map_dialog::{format_limit, input_changed};
+use crate::dialog::{Dialog, DialogSize};
+use crate::keymap::Action;
+use crate::min_radius_dialog::{length_from_unit, length_in_unit};
+use crate::running_command::RunningKind;
+use crate::selection::{SelectMode, Selection};
+use crate::state::{AppState, BodyKind};
+use crate::theme;
+use crate::workspace::{DocTab, Workspace};
+use planora_feature::FeatureId;
+use planora_i18n::{DisplayUnit, current_unit, parse_num, tr};
+use planora_kernel::{Edge, Id};
+use planora_mesh::Mesh;
+use planora_render::{EdgeRef, FaceRef, Pick};
+use std::collections::HashSet;
+
+/// Platz des Fensters „Auswahl nach Größe“ ([`crate::detach::DIALOG_KEYS`]).
+pub const DOCK_KEY: &str = "select_by_size";
+
+/// Einträge des Untermenüs „Auswahlwerkzeuge“ in der Reihenfolge der Spec (§7). Spätere Tasks
+/// fügen hier ein: „Nach Name wählen“ und „Nach Begrenzung auswählen“ vor „Auswahl nach Größe“,
+/// „Anfangsknoten und Umgrenzung“ ans Ende.
+pub const MENU: &[Action] = &[Action::SelectBySize, Action::SelectInvert];
+
+/// Warum die Auswahlwerkzeuge gerade nicht gehen (`None`: sie gehen). Nicht in der Zeichnung und
+/// nicht bei offener Skizze (dort gilt die Auswahl der Skizze); in alten Versionen schon, denn
+/// sie ändern das Dokument nicht.
+pub fn block(state: &AppState, in_drawing: bool) -> Option<String> {
+    if in_drawing {
+        Some(tr!("catalog-not-in-drawing"))
+    } else if state.sketch_session.is_some() {
+        Some(crate::state::sketch_open_lock())
+    } else {
+        None
+    }
+}
+
+// ---- Auswahl invertieren ----------------------------------------------------------------------
+
+/// Art eines gewählten Elements für das Invertieren.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Body,
+    Face,
+    Edge,
+    Vertex,
+    SketchCurve,
+    SketchPoint,
+    /// Konstruktionsebenen, -achsen, -punkte und Grundebenen (ein Filter
+    /// „Konstruktionsgeometrie“).
+    Construction,
+    Canvas,
+}
+
+fn kind_of(p: &Pick) -> Kind {
+    match p {
+        Pick::Body(_) => Kind::Body,
+        Pick::Face(_) => Kind::Face,
+        Pick::Edge(_) => Kind::Edge,
+        Pick::Vertex { .. } => Kind::Vertex,
+        Pick::SketchCurve { .. } => Kind::SketchCurve,
+        Pick::SketchPoint { .. } => Kind::SketchPoint,
+        Pick::Plane(_) | Pick::Axis(_) | Pick::Point(_) | Pick::OriginPlane(_) => {
+            Kind::Construction
+        }
+        Pick::Canvas(_) => Kind::Canvas,
+    }
+}
+
+/// Die wählbaren Körper (eingeblendet, nicht wegisoliert, nicht gesperrt), aufsteigend.
+fn pickable_bodies(state: &AppState) -> impl Iterator<Item = usize> + '_ {
+    (0..state.bodies.len()).filter(|j| state.is_body_pickable(*j))
+}
+
+/// Flächen des B-Rep-Körpers `j` (Netzkörper wählt man nur ganz).
+fn body_faces(state: &AppState, j: usize) -> Vec<Pick> {
+    let b = &state.bodies[j];
+    if b.kind == BodyKind::Mesh {
+        return Vec::new();
+    }
+    let mut faces: Vec<_> = b.mesh.face_ranges.iter().map(|r| r.face).collect();
+    faces.sort();
+    faces.dedup();
+    faces
+        .into_iter()
+        .map(|face| Pick::Face(FaceRef { body: j, face }))
+        .collect()
+}
+
+/// Kanten des B-Rep-Körpers `j`.
+fn body_edges(state: &AppState, j: usize) -> Vec<Pick> {
+    let b = &state.bodies[j];
+    if b.kind == BodyKind::Mesh {
+        return Vec::new();
+    }
+    let mut edges: Vec<_> = b.mesh.edge_lines.iter().map(|l| l.edge).collect();
+    edges.sort();
+    edges.dedup();
+    edges
+        .into_iter()
+        .map(|edge| Pick::Edge(EdgeRef { body: j, edge }))
+        .collect()
+}
+
+/// Lage einer Ecke auf 1e-6 mm gerundet: dieselbe Lage heißt dieselbe Ecke (wie im Fenster,
+/// `window_select`).
+fn corner_key(p: planora_math::DVec3) -> [i64; 3] {
+    [p.x, p.y, p.z].map(|v| (v * 1.0e6).round() as i64)
+}
+
+/// Ecken eines Netzes, je Lage einmal: das Kantenende mit der kleinsten Kante vertritt sie.
+fn corners(mesh: &Mesh) -> Vec<(Id<Edge>, bool, [i64; 3])> {
+    let mut ends: Vec<(Id<Edge>, bool, [i64; 3])> = Vec::new();
+    for line in &mesh.edge_lines {
+        if let (Some(first), Some(last)) = (line.points.first(), line.points.last()) {
+            ends.push((line.edge, false, corner_key(*first)));
+            ends.push((line.edge, true, corner_key(*last)));
+        }
+    }
+    ends.sort_by_key(|e| (e.0, e.1));
+    let mut seen = HashSet::new();
+    ends.retain(|e| seen.insert(e.2));
+    ends
+}
+
+/// Lage der Ecke `end` der Kante `edge` im Körper `body`.
+fn vertex_key(state: &AppState, body: usize, edge: Id<Edge>, end: bool) -> Option<[i64; 3]> {
+    let line = state
+        .bodies
+        .get(body)?
+        .mesh
+        .edge_lines
+        .iter()
+        .find(|l| l.edge == edge)?;
+    let p = if end {
+        line.points.last()
+    } else {
+        line.points.first()
+    }?;
+    Some(corner_key(*p))
+}
+
+/// Ecken des B-Rep-Körpers `j`.
+fn body_vertices(state: &AppState, j: usize) -> Vec<Pick> {
+    let b = &state.bodies[j];
+    if b.kind == BodyKind::Mesh {
+        return Vec::new();
+    }
+    corners(&b.mesh)
+        .into_iter()
+        .map(|(edge, end, _)| Pick::Vertex { body: j, edge, end })
+        .collect()
+}
+
+/// Die fertigen, sichtbaren und nicht gesperrten Skizzen.
+fn sketches(state: &AppState) -> Vec<(FeatureId, &planora_sketch::Sketch)> {
+    crate::sketch_view::finished_sketches(state)
+        .into_iter()
+        .filter(|(id, _)| !state.is_feature_hidden(*id) && !state.is_feature_locked(*id))
+        .collect()
+}
+
+/// Gezeichnete Kurven der sichtbaren Skizzen (wie die Fensterauswahl sie findet).
+fn sketch_curves(state: &AppState) -> Vec<Pick> {
+    let mut out = Vec::new();
+    for (id, sk) in sketches(state) {
+        let cached = crate::sketch_view::finished_data(state, id, sk);
+        for (curve, world) in &cached.curves {
+            if world.len() >= 2 {
+                out.push(Pick::SketchCurve {
+                    sketch: id,
+                    curve: *curve,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Gezeichnete Punkte der sichtbaren Skizzen (ohne verborgene, Griffe und Textzeichen).
+fn sketch_points(state: &AppState) -> Vec<Pick> {
+    let mut out = Vec::new();
+    for (id, sk) in sketches(state) {
+        let cached = crate::sketch_view::finished_data(state, id, sk);
+        for (pt, _) in sk.points() {
+            if cached.hidden.points.contains(&pt)
+                || cached.handles.points.contains(&pt)
+                || cached.glyphs.contains(&pt)
+                || sk.point_xyz(pt).is_err()
+            {
+                continue;
+            }
+            out.push(Pick::SketchPoint {
+                sketch: id,
+                point: pt,
+            });
+        }
+    }
+    out
+}
+
+/// Sichtbare, nicht gesperrte Konstruktionsgeometrie und die eingeblendeten Grundebenen.
+fn construction(state: &AppState) -> Vec<Pick> {
+    let free = |id: &FeatureId| !state.is_feature_locked(*id);
+    let mut out: Vec<Pick> = Vec::new();
+    out.extend(
+        state
+            .plane_rects()
+            .into_iter()
+            .map(|(id, _)| id)
+            .filter(free)
+            .map(Pick::Plane),
+    );
+    out.extend(
+        state
+            .axis_segments()
+            .into_iter()
+            .map(|(id, ..)| id)
+            .filter(free)
+            .map(Pick::Axis),
+    );
+    out.extend(
+        state
+            .point_markers()
+            .into_iter()
+            .map(|(id, ..)| id)
+            .filter(free)
+            .map(Pick::Point),
+    );
+    out.extend(
+        state
+            .origin_plane_rects()
+            .into_iter()
+            .map(|(p, _)| Pick::OriginPlane(p)),
+    );
+    out
+}
+
+/// Alle Kandidaten der Art `kind`: sichtbar, wählbar und im Filter (die Priorität stellt den
+/// Filter, [`crate::select_filter::SelectionTools::set_priority`]). Ist die Art im Filter aus,
+/// gibt es keinen.
+fn candidates(state: &AppState, kind: Kind) -> Vec<Pick> {
+    let f = &state.tools.filter;
+    let per_body = |on: bool, each: fn(&AppState, usize) -> Vec<Pick>| -> Vec<Pick> {
+        if !on {
+            return Vec::new();
+        }
+        pickable_bodies(state)
+            .flat_map(|j| each(state, j))
+            .collect()
+    };
+    match kind {
+        Kind::Body => pickable_bodies(state)
+            .filter(|j| {
+                if state.bodies[*j].kind == BodyKind::Mesh {
+                    f.mesh_bodies
+                } else {
+                    f.bodies
+                }
+            })
+            .map(Pick::Body)
+            .collect(),
+        Kind::Face => per_body(f.body_faces, body_faces),
+        Kind::Edge => per_body(f.body_edges, body_edges),
+        Kind::Vertex => per_body(f.body_vertices, body_vertices),
+        Kind::SketchCurve if f.sketch_curves => sketch_curves(state),
+        Kind::SketchPoint if f.sketch_points => sketch_points(state),
+        Kind::Construction if f.construction => construction(state),
+        Kind::Canvas if f.canvas => state
+            .selectable_canvas_quads()
+            .into_iter()
+            .map(|(id, _)| Pick::Canvas(id))
+            .collect(),
+        Kind::SketchCurve | Kind::SketchPoint | Kind::Construction | Kind::Canvas => Vec::new(),
+    }
+}
+
+/// „Alles Sichtbare“ bei leerer Auswahl (Fusion-Messung: Körper und Skizzen mit Inhalt), unter
+/// dem Filter: je Körper der ganze Körper, ist „Körper“ aus, seine Flächen, sonst seine Kanten;
+/// je Skizze ihre Kurven, sind sie aus, ihre Punkte.
+fn all_visible(state: &AppState) -> Vec<Pick> {
+    let f = &state.tools.filter;
+    let mut out = Vec::new();
+    for j in pickable_bodies(state) {
+        if state.bodies[j].kind == BodyKind::Mesh {
+            if f.mesh_bodies {
+                out.push(Pick::Body(j));
+            }
+        } else if f.bodies {
+            out.push(Pick::Body(j));
+        } else if f.body_faces {
+            out.extend(body_faces(state, j));
+        } else if f.body_edges {
+            out.extend(body_edges(state, j));
+        }
+    }
+    if f.sketch_curves {
+        out.extend(sketch_curves(state));
+    } else if f.sketch_points {
+        out.extend(sketch_points(state));
+    }
+    out
+}
+
+/// Das Ergebnis von „Auswahl invertieren“ (ohne es anzuwenden): alle Kandidaten der Art des
+/// zuletzt gewählten Elements, die nicht gewählt sind; Elemente anderer Art fallen heraus. Leere
+/// Auswahl: alles Sichtbare.
+pub fn inverted(state: &AppState) -> Vec<Pick> {
+    let Some(last) = state.selection.primary() else {
+        return all_visible(state);
+    };
+    let kind = kind_of(&last);
+    // Ecken: dieselbe Lage zählt als gewählt, gleich über welches Kantenende.
+    let chosen_corners: HashSet<(usize, [i64; 3])> = state
+        .selection
+        .items()
+        .iter()
+        .filter_map(|p| match *p {
+            Pick::Vertex { body, edge, end } => Some((body, vertex_key(state, body, edge, end)?)),
+            _ => None,
+        })
+        .collect();
+    candidates(state, kind)
+        .into_iter()
+        .filter(|p| match *p {
+            Pick::Vertex { body, edge, end } => vertex_key(state, body, edge, end)
+                .is_none_or(|k| !chosen_corners.contains(&(body, k))),
+            _ => !state.selection.contains(p),
+        })
+        .collect()
+}
+
+/// Befehl „Auswahl invertieren“ (Spec §7): ersetzt die Auswahl durch [`inverted`]; kein
+/// Rückgängig-Schritt.
+pub fn invert(state: &mut AppState) {
+    let picks = inverted(state);
+    state.apply_selection(&picks, SelectMode::Replace);
+}
+
+/// „Auswahl invertieren“ aus Menü, Taste, Liste oder Box; gesperrt nur ein Hinweis.
+pub fn run_invert(ws: &mut Workspace) {
+    match crate::command_catalog::availability(ws, Action::SelectInvert) {
+        Ok(()) => invert(&mut ws.active_tab_mut().state),
+        Err(why) => hint(&mut ws.active_tab_mut().state, why),
+    }
+}
+
+fn hint(state: &mut AppState, why: String) {
+    state.message = None;
+    state.info = Some(why);
+}
+
+// ---- Auswahl nach Größe -----------------------------------------------------------------------
+
+/// Größe des Körpers `j` (Index in `bodies`): die Diagonale seines achsparallelen Hüllquaders in
+/// Weltkoordinaten (mm), aus [`AppState::body_extent`] (B-Rep genau, Netzkörper ihr Netz). 0 bei
+/// unbekanntem Körper oder leerer Hülle.
+pub fn body_size(state: &AppState, j: usize) -> f64 {
+    state
+        .body_extent(j)
+        .map(|b| (b.max - b.min).length())
+        .filter(|d| d.is_finite())
+        .unwrap_or(0.0)
+}
+
+/// Die Auswahl vor dem Befehl, zum Wiederherstellen beim Abbrechen.
+#[derive(Clone, Debug, PartialEq)]
+struct Saved {
+    selection: Selection,
+    feature: Option<FeatureId>,
+}
+
+/// Befehlsfenster „Auswahl nach Größe“: Grenzen in mm (inklusive). Jede Änderung der Grenzen
+/// wählt die Treffer sofort; OK behält sie, Abbrechen stellt die alte Auswahl her.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SizeDialog {
+    pub min: f64,
+    pub max: f64,
+    /// Größter wählbarer Körper beim Öffnen (Ende der Schieber).
+    largest: f64,
+    hits: usize,
+    saved: Saved,
+    /// Das Fenster stand schon als laufender Befehl im Protokoll: Ab dann beendet es ein anderer
+    /// Befehl (Werkzeugwechsel).
+    registered: bool,
+}
+
+impl SizeDialog {
+    /// Öffnet mit den Vorgaben (0 bis zur Hälfte des größten Körpers), merkt die Auswahl und
+    /// wählt die Treffer.
+    pub fn open(state: &mut AppState) -> SizeDialog {
+        let largest = pickable_bodies(state)
+            .map(|j| body_size(state, j))
+            .fold(0.0, f64::max);
+        let mut d = SizeDialog {
+            min: 0.0,
+            max: largest / 2.0,
+            largest,
+            hits: 0,
+            saved: Saved {
+                selection: state.selection.clone(),
+                feature: state.selected_feature,
+            },
+            registered: false,
+        };
+        d.select(state);
+        d
+    }
+
+    /// Größter Körper beim Öffnen (mm).
+    pub fn largest(&self) -> f64 {
+        self.largest
+    }
+
+    /// Die Körper mit `min <= Größe <= max`, aufsteigend.
+    pub fn hits(&self, state: &AppState) -> Vec<Pick> {
+        pickable_bodies(state)
+            .filter(|j| {
+                let d = body_size(state, *j);
+                self.min <= d && d <= self.max
+            })
+            .map(Pick::Body)
+            .collect()
+    }
+
+    /// Zahl der Treffer beim letzten Wählen.
+    pub fn hit_count(&self) -> usize {
+        self.hits
+    }
+
+    /// Ist der Bereich gültig (Min nicht über Max)?
+    pub fn range_ok(&self) -> bool {
+        self.min <= self.max
+    }
+
+    /// Geht OK? Nur mit gültigem Bereich und mindestens einem Treffer (Spec §10).
+    pub fn can_apply(&self) -> bool {
+        self.range_ok() && self.hits > 0
+    }
+
+    /// Setzt beide Grenzen (mm, nicht unter 0) und wählt die Treffer neu.
+    pub fn set_bounds(&mut self, state: &mut AppState, min: f64, max: f64) {
+        if min.is_finite() {
+            self.min = min.max(0.0);
+        }
+        if max.is_finite() {
+            self.max = max.max(0.0);
+        }
+        self.select(state);
+    }
+
+    /// Wählt die Treffer (ersetzt die Auswahl, kein Schritt).
+    fn select(&mut self, state: &mut AppState) {
+        let picks = self.hits(state);
+        self.hits = picks.len();
+        state.apply_selection(&picks, SelectMode::Replace);
+    }
+
+    /// Abbrechen: die alte Auswahl zurück, soweit es ihre Elemente noch gibt.
+    pub fn cancel(self, state: &mut AppState) {
+        let keep: Vec<Pick> = self
+            .saved
+            .selection
+            .items()
+            .iter()
+            .copied()
+            .filter(|p| pick_exists(state, p))
+            .collect();
+        state.apply_selection(&keep, SelectMode::Replace);
+        // Mit Elementen folgen gewählter Körper und Feature dem Hauptelement (wie beim Klick);
+        // ohne kehrt das im Browser gewählte Feature (etwa eine Skizze) zurück.
+        if keep.is_empty() {
+            state.selected_feature = self
+                .saved
+                .feature
+                .filter(|id| state.document.feature(*id).is_some());
+        }
+    }
+
+    /// Zeigt das Fenster; `Some(true)` bei OK, `Some(false)` bei Abbrechen, sonst `None`.
+    fn show(&mut self, ctx: &egui::Context, state: &mut AppState) -> Option<bool> {
+        let unit = current_unit();
+        let top = length_in_unit(self.largest, unit);
+        let min_shown = length_in_unit(self.min, unit);
+        let max_shown = length_in_unit(self.max, unit);
+        let (mut min, mut max) = (min_shown, max_shown);
+        let (mut ok, mut cancel, mut esc) = (false, false, false);
+        let mut open = true;
+        let popup_open = egui::Popup::is_any_open(ctx);
+        let can_apply = self.can_apply();
+        let range_ok = self.range_ok();
+        let hits = self.hits;
+        Dialog::new(tr!("action-select-by-size"), DialogSize::Normal)
+            .dock_key(DOCK_KEY)
+            .id(egui::Id::unique("planora_select_by_size_dialog"))
+            .open(&mut open)
+            .show_with_footer(
+                ctx,
+                |ui| {
+                    for (label, value) in [
+                        (tr!("select-size-min"), &mut min),
+                        (tr!("select-size-max"), &mut max),
+                    ] {
+                        ui.label(label);
+                        ui.horizontal(|ui| {
+                            length_field(ui, value, unit);
+                            ui.add(
+                                egui::Slider::new(value, 0.0..=top.max(f64::MIN_POSITIVE))
+                                    .show_value(false),
+                            );
+                        });
+                    }
+                    ui.add_space(theme::SPACE_1);
+                    ui.horizontal(|ui| {
+                        ui.label(tr!("select-size-count"));
+                        ui.label(theme::value(hits.to_string()));
+                    });
+                    if !range_ok {
+                        ui.add_space(theme::SPACE_1);
+                        ui.colored_label(ui.visuals().warn_fg_color, tr!("select-size-bad-range"));
+                    }
+                    if !popup_open && crate::dialog::escape_pressed(ui, true) {
+                        esc = true;
+                    }
+                },
+                |ui| {
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if crate::dialog::ok_pressed(ui, can_apply)
+                                | ui.add_enabled(can_apply, egui::Button::new(tr!("common-ok")))
+                                    .clicked()
+                            {
+                                ok = true;
+                            }
+                            if ui.button(tr!("common-cancel")).clicked() {
+                                cancel = true;
+                            }
+                        });
+                    });
+                },
+            );
+        // Nur übernehmen, was die Eingabe wirklich geändert hat (kein Runden über die Anzeige).
+        let new_min = input_changed(min, min_shown).then(|| length_from_unit(min, unit));
+        let new_max = input_changed(max, max_shown).then(|| length_from_unit(max, unit));
+        if new_min.is_some() || new_max.is_some() {
+            self.set_bounds(
+                state,
+                new_min.unwrap_or(self.min),
+                new_max.unwrap_or(self.max),
+            );
+        }
+        if ok && self.can_apply() {
+            Some(true)
+        } else if cancel || esc || !open {
+            Some(false)
+        } else {
+            None
+        }
+    }
+}
+
+/// Längenfeld in der Dokumenteinheit (wie die Radien im Fenster „Minimalradius“).
+fn length_field(ui: &mut egui::Ui, value: &mut f64, unit: DisplayUnit) {
+    let speed = (value.abs() * 0.01).max(1e-3);
+    theme::field(
+        ui,
+        egui::DragValue::new(value)
+            .speed(speed)
+            .range(0.0..=f64::MAX)
+            .suffix(format!(" {}", unit.symbol()))
+            .custom_formatter(|v, _| format_limit(v))
+            .custom_parser(parse_num),
+    );
+}
+
+/// Gibt es das Element der Auswahl noch (nach Rückgängig oder Neuberechnung)?
+fn pick_exists(state: &AppState, p: &Pick) -> bool {
+    let body_ok = |j: usize| j < state.bodies.len();
+    match *p {
+        Pick::Body(j) => body_ok(j),
+        Pick::Face(f) => {
+            body_ok(f.body)
+                && state.bodies[f.body]
+                    .mesh
+                    .face_ranges
+                    .iter()
+                    .any(|r| r.face == f.face)
+        }
+        Pick::Edge(e) => {
+            body_ok(e.body)
+                && state.bodies[e.body]
+                    .mesh
+                    .edge_lines
+                    .iter()
+                    .any(|l| l.edge == e.edge)
+        }
+        Pick::Vertex { body, edge, end } => vertex_key(state, body, edge, end).is_some(),
+        Pick::SketchCurve { sketch, .. } | Pick::SketchPoint { sketch, .. } => {
+            state.document.sketch_of(sketch).is_some()
+        }
+        Pick::Plane(id) | Pick::Axis(id) | Pick::Point(id) | Pick::Canvas(id) => {
+            state.document.feature(id).is_some()
+        }
+        Pick::OriginPlane(_) => true,
+    }
+}
+
+// ---- Arbeitsbereich ---------------------------------------------------------------------------
+
+/// Befehl „Auswahl nach Größe“: schließt andere Befehlsfenster (ein Befehl zur Zeit) und öffnet
+/// das Fenster; ein schon offenes bleibt, wie es ist. Gesperrt nur ein Hinweis.
+pub fn open(ws: &mut Workspace) {
+    if let Err(why) = crate::command_catalog::availability(ws, Action::SelectBySize) {
+        hint(&mut ws.active_tab_mut().state, why);
+        return;
+    }
+    let tab = ws.active_tab_mut();
+    if tab.select_size.is_some() {
+        return;
+    }
+    // Andere Befehlsfenster und Wahlmodi schließen (wie die Prüffenster; der Schwerpunkt wird
+    // danach eigens geschlossen, weil `close_others` ein Fenster offen lässt).
+    crate::inspect_windows::close_others(tab, crate::inspect_windows::InspectWindow::CenterOfMass);
+    crate::center_of_mass::close(tab);
+    let d = SizeDialog::open(&mut tab.state);
+    tab.select_size = Some(d);
+}
+
+/// Bricht das Fenster des Tabs ab (alte Auswahl zurück); ohne Fenster nichts.
+pub fn cancel(tab: &mut DocTab) {
+    if let Some(d) = tab.select_size.take() {
+        d.cancel(&mut tab.state);
+    }
+}
+
+/// Zeigt das Fenster des aktiven Tabs. Ein anderer Befehl (Fenster, Wahlmodus, Werkzeug der
+/// Skizze, offene Skizze) bricht es ab; Navigationswerkzeuge nicht.
+pub fn show_in_ws(ctx: &egui::Context, ws: &mut Workspace) {
+    let tab = ws.active_tab_mut();
+    let Some(mut dialog) = tab.select_size.take() else {
+        return;
+    };
+    let state = &tab.state;
+    let mine = state.running_window_key() == Some(DOCK_KEY);
+    let superseded = dialog.registered
+        && match state.running_command().map(|r| r.kind) {
+            Some(RunningKind::Window(_)) => !mine,
+            Some(RunningKind::NavTool) | None => false,
+            Some(RunningKind::PickMode | RunningKind::SketchTool) => true,
+        };
+    dialog.registered |= mine;
+    if superseded || state.sketch_session.is_some() {
+        dialog.cancel(&mut tab.state);
+        return;
+    }
+    match dialog.show(ctx, &mut tab.state) {
+        None => tab.select_size = Some(dialog),
+        Some(true) => {}
+        Some(false) => dialog.cancel(&mut tab.state),
+    }
+}

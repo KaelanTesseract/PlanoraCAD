@@ -87,8 +87,6 @@ fn later_actions_are_grey_and_do_nothing() {
     for a in [
         Action::SelectByName,
         Action::SelectByBoundary,
-        Action::SelectBySize,
-        Action::SelectInvert,
         Action::SelectSeedBoundary,
         Action::FindInWindow,
     ] {
