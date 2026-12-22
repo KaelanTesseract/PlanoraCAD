@@ -681,6 +681,22 @@ fn name_available_like_size_and_no_undo_step() {
         Ok(()),
         "alte Version"
     );
+    // In einer alten Version öffnet der Befehl wirklich (nicht nur im Katalog) und wählt.
+    let mut old = Rig::new(w);
+    let old_steps = old.steps();
+    old.run(Action::SelectByName);
+    assert!(old.name_dialog().is_some(), "Fenster auf in alter Version");
+    old.type_name("block");
+    let mut d = old.name_dialog().unwrap();
+    d.search(old.st());
+    *old.tab().select_name.as_mut().unwrap() = d;
+    assert_eq!(old.st().selection.items(), [Pick::Body(2)]);
+    old.st().request_confirm(Confirm::Ok);
+    old.settle();
+    assert!(old.name_dialog().is_none());
+    assert_eq!(old.st().selection.items(), [Pick::Body(2)]);
+    assert_eq!(old.steps(), old_steps, "alte Version: kein Schritt");
+    let mut w = named();
     w.active_tab_mut().read_only = false;
     let mut rig = Rig::new(w);
     let steps = rig.steps();

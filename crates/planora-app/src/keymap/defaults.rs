@@ -600,6 +600,7 @@ impl Action {
                 | Action::SelectPriorityFace
                 | Action::SelectPriorityEdge
                 | Action::SelectThrough
+                | Action::SelectByName
                 | Action::SelectInvert
                 | Action::SelectBySize
         )
