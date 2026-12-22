@@ -69,8 +69,8 @@ pub struct CommandMark {
 
 impl CommandMark {
     /// Hat gegenüber `before` ein Befehl begonnen? Was nur endet (ein Fenster schließt, ein
-    /// Wahlmodus ist fertig), zählt nicht; eine Skizze, die endet, schon (Skizze beenden ist ein
-    /// Befehl).
+    /// Wahlmodus ist fertig), zählt nicht; eine Skizze, die endet, schon („Skizze fertig stellen“
+    /// ist ein Befehl).
     fn started_since(self, before: CommandMark) -> bool {
         (self.dialog && !before.dialog)
             || (self.pick.is_some() && self.pick != before.pick)
@@ -238,8 +238,9 @@ impl AppState {
             }
             _ => {}
         }
+        // Der Drehpunkt folgt dem Bild: Auch gesperrte Körper (Spec §8) tragen ihn.
         let face = self
-            .nearest_face_hit(cam, cursor, viewport)
+            .nearest_shown_face_hit(cam, cursor, viewport)
             .map(|(_, h)| f64::from(h.distance));
         let plane = self
             .nearest_plane_hit(cam, cursor, viewport)
@@ -309,7 +310,18 @@ fn closest_on_segment_to_ray(a: DVec3, b: DVec3, o: DVec3, d: DVec3) -> DVec3 {
 /// Esc beendet ein Navigationswerkzeug und wird dabei verbraucht, bevor Dialoge es sehen (sonst
 /// schlösse es den offenen Befehl). Vor allen Dialogen aufrufen; `true`, wenn Esc so verbraucht
 /// wurde.
+///
+/// OK und Abbrechen von außen (Rad, TP 8 E3) beenden es hier ebenso: Es hat nichts zu übernehmen.
 pub fn take_escape(ctx: &egui::Context, state: &mut AppState) -> bool {
+    if state.nav_tool.is_some()
+        && state
+            .confirm_for(crate::running_command::RunningKind::NavTool)
+            .is_some()
+    {
+        state.end_nav_tool();
+        ctx.request_repaint();
+        return true;
+    }
     if state.nav_tool.is_none() || !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         return false;
     }
@@ -325,7 +337,7 @@ pub fn take_escape(ctx: &egui::Context, state: &mut AppState) -> bool {
 /// Eingabe des aktiven Werkzeugs im Bereich `rect` der 3D-Ansicht (nur Modell, nicht Skizze):
 /// Linksziehen dreht, schwenkt oder zoomt (Fenster-Zoom: zieht ein Rechteck auf, Blick auf: ein
 /// Klick wählt das Ziel); ein Klick ohne Ziehen setzt bei Orbit den Drehpunkt.
-/// Rechtsklick und Esc beenden das Werkzeug. Gehört vor die zweite Projektionsangleichung des
+/// Esc beendet das Werkzeug (der Rechtsklick öffnet das Markierungsmenü, TP 8 E3). Gehört vor die zweite Projektionsangleichung des
 /// Bildes, weil die Kamera sich ändert. `true`, solange ein Werkzeug aktiv war: Das Bild wählt
 /// und hebt dann nichts hervor.
 pub fn input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mut AppState) -> bool {
@@ -333,7 +345,7 @@ pub fn input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mut A
         return false;
     };
     let esc = !crate::viewport::typing(ui.ctx()) && ui.input(|i| i.key_pressed(egui::Key::Escape));
-    if response.secondary_clicked() || esc {
+    if esc {
         state.end_nav_tool();
         return true;
     }

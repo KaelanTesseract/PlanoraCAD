@@ -187,7 +187,7 @@ action_table! {
     SketchGroupUngroup, "modell.gruppe_aufloesen", "action-sketch-group-ungroup", Model, [];
     /// Öffnet das Fenster „Tastenkürzel“ mit aktivem Suchfeld (Fusion „Shortcuts“); wie
     /// „Ansicht → Tastenkürzel …“. In der Skizze gilt [`Action::SketchShowShortcuts`].
-    ShowShortcuts, "ansicht.tastenkuerzel", "action-show-shortcuts", Model, [key(Key::S)];
+    ShowShortcuts, "ansicht.tastenkuerzel", "action-show-shortcuts", Model, [];
     // Menü „Auswählen“ (TP 8): Werkzeug der Ziehauswahl, Priorität und „Durch alles wählen“.
     /// Fusion „Fensterauswahl“ (1).
     SelectWindow, "auswahl.fenster", "action-select-window", Model, [key(Key::Num1)];
@@ -203,6 +203,74 @@ action_table! {
     SelectPriorityEdge, "auswahl.prioritaet_kante", "action-select-priority-edge", Model, [];
     /// Fusion „Durch alles wählen“ (umschalten); ohne Vorgabetaste, belegbar.
     SelectThrough, "auswahl.durch_alles", "action-select-through", Model, [];
+    // TP 8 E3 (Befehlskatalog): Befehle, die es bisher nur im Menü oder in der Leiste gab, und die
+    // Befehle des Markierungsmenüs, der Befehlsbox und der Auswahlwerkzeuge. Ohne Vorgabetaste
+    // (außer S), belegbar. Was erst spätere Aufgaben bauen, meldet `command_catalog::availability`
+    // als „noch nicht“ und tut nichts.
+    /// Fusion „Quader“ (Erzeugen).
+    CreateBox, "modell.quader", "action-create-box", Model, [];
+    /// Fusion „Zylinder“ (Erzeugen).
+    CreateCylinder, "modell.zylinder", "action-create-cylinder", Model, [];
+    /// Fusion „Kugel“ (Erzeugen).
+    CreateSphere, "modell.kugel", "action-create-sphere", Model, [];
+    /// „Kegel“ (Erzeugen).
+    CreateCone, "modell.kegel", "action-create-cone", Model, [];
+    /// Fusion „Fase“ (Ändern), Fenster wie „Bearbeiten → Fase …“.
+    Chamfer, "modell.fase", "action-chamfer", Model, [];
+    /// Boolesche Operation „Vereinigen“ (Fenster wie im Menü).
+    BooleanUnion, "modell.vereinigen", "action-boolean-union", Model, [];
+    /// Boolesche Operation „Abziehen“.
+    BooleanSubtract, "modell.abziehen", "action-boolean-subtract", Model, [];
+    /// Boolesche Operation „Schneiden“.
+    BooleanIntersect, "modell.schneiden", "action-boolean-intersect", Model, [];
+    /// Fenster „Parameter“.
+    Parameters, "modell.parameter", "action-parameters", Model, [];
+    /// „Netz importieren“ (Datei).
+    ImportMesh, "datei.netz_importieren", "action-import-mesh", Model, [];
+    /// „STEP importieren“ (Datei).
+    ImportStep, "datei.step_importieren", "action-import-step", Model, [];
+    /// Fusion „Drücken/Ziehen“; kommt mit einem späteren Teilprojekt.
+    PressPull, "modell.druecken_ziehen", "action-press-pull", Model, [];
+    /// Fusion „Bohrung“; kommt mit einem späteren Teilprojekt.
+    Hole, "modell.bohrung", "action-hole", Model, [];
+    /// Fusion „Verschieben/Kopieren“ im Modell; kommt mit einem späteren Teilprojekt. In der
+    /// Skizze gilt [`Action::SketchMoveCopy`].
+    MoveCopy, "modell.verschieben", "action-move-copy", Model, [];
+    /// Befehlsbox (Fusion „Konstruktion-Verknüpfungen“), im Modell S.
+    CommandBox, "modell.befehlsbox", "action-command-box", Model, [key(Key::S)];
+    /// Befehlsbox in der Skizze („Skizze-Verknüpfungen“), S.
+    SketchCommandBox, "skizze.befehlsbox", "action-sketch-command-box", Sketch, [key(Key::S)];
+    /// Fusion „Nach Name wählen“.
+    SelectByName, "auswahl.nach_name", "action-select-by-name", Model, [];
+    /// Fusion „Nach Begrenzung auswählen“.
+    SelectByBoundary, "auswahl.nach_begrenzung", "action-select-by-boundary", Model, [];
+    /// Fusion „Auswahl nach Größe“.
+    SelectBySize, "auswahl.nach_groesse", "action-select-by-size", Model, [];
+    /// Fusion „Auswahl invertieren“.
+    SelectInvert, "auswahl.invertieren", "action-select-invert", Model, [];
+    /// Fusion „Anfangsknoten und Umgrenzung“.
+    SelectSeedBoundary, "auswahl.anfangsknoten", "action-select-seed-boundary", Model, [];
+    /// Fusion „Isolieren“.
+    Isolate, "modell.isolieren", "action-isolate", Model, [];
+    /// Fusion „Isolierung aufheben“.
+    Unisolate, "modell.isolierung_aufheben", "action-unisolate", Model, [];
+    /// Fusion „Alle anzeigen“.
+    ShowAll, "modell.alle_anzeigen", "action-show-all", Model, [];
+    /// Fusion „Auswählbar/Nicht auswählbar“.
+    ToggleSelectable, "modell.auswaehlbar", "action-toggle-selectable", Model, [];
+    /// Fusion „In Browser suchen“.
+    FindInBrowser, "modell.suchen_browser", "action-find-in-browser", Model, [];
+    /// Fusion „In Fenster suchen“.
+    FindInWindow, "modell.suchen_fenster", "action-find-in-window", Model, [];
+    /// Fusion „In Zeitachse suchen“.
+    FindInTimeline, "modell.suchen_zeitachse", "action-find-in-timeline", Model, [];
+    /// Fusion „Element bearbeiten“: das Feature der gewählten Fläche bearbeiten (wie
+    /// „Bearbeiten“ in Browser und Zeitleiste).
+    EditFeature, "modell.element_bearbeiten", "action-edit-feature", Model, [];
+    /// OK im Markierungsmenü (Mitte des Rads).
+    MarkingOk, "menue.markierung_ok", "action-marking-ok", All, [];
+    /// Abbrechen im Markierungsmenü.
+    MarkingCancel, "menue.markierung_abbrechen", "action-marking-cancel", All, [];
     // Menü „Konstruieren“ (TP 7 E3): zuerst das Benutzerkoordinatensystem; ohne Vorgabetaste
     // wie in Fusion, belegbar.
     /// Fusion „Benutzerkoordinatensystem (BKS)“.
@@ -499,13 +567,15 @@ action_table! {
     SketchCut, "skizze.ausschneiden", "action-sketch-cut", Sketch, [ctrl(Key::X)];
     /// Fusion „Einfügen“ (Paste): die Zwischenablage an die Lage der Quelle, danach Verschieben.
     SketchPaste, "skizze.einfuegen", "action-sketch-paste", Sketch, [ctrl(Key::V)];
+    /// Fusion „Skizze fertig stellen“ (Finish Sketch): beendet die offene Skizze wie der Knopf unten.
+    /// Fusion hat dafür keine Taste.
+    FinishSketch, "skizze.fertig_stellen", "action-finish-sketch", Sketch, [];
     /// Einpassen in der offenen Skizze: F6 und Doppelklick Mitte wie im Modell (Fusion passt auch
     /// dort ein). Eigene Aktion, weil „Überall“ sich mit F6 der Zeichenfläche stören würde.
     SketchFit, "skizze.einpassen", "action-sketch-fit", Sketch,
         [key(Key::F6), double_click(MouseButton::Middle)];
     /// Wie [`Action::ShowShortcuts`], in der offenen Skizze (eine Aktion hat nur einen Bereich).
-    SketchShowShortcuts, "skizze.tastenkuerzel", "action-sketch-show-shortcuts", Sketch,
-        [key(Key::S)];
+    SketchShowShortcuts, "skizze.tastenkuerzel", "action-sketch-show-shortcuts", Sketch, [];
     // Skizzen 10 (3D-Skizze): Tasten der Triade wie Fusion. Die Triade zeichnet Task 10; bis
     // dahin ändern die Aktionen nur den Zustand der Sitzung (Ebene, Griff, Sperre).
     /// Fusion: Alt allein gedrückt und losgelassen schaltet die aktive Triadenebene reihum.
@@ -542,8 +612,10 @@ action_table! {
 }
 
 impl Action {
-    /// Werkzeug, Priorität oder „Durch alles wählen“ des Menüs „Auswählen“ (TP 8)? Sie ändern
-    /// nichts am Dokument und gelten auch in alten Versionen.
+    /// Werkzeug, Priorität oder „Durch alles wählen“ des Menüs „Auswählen“ (TP 8), dazu die
+    /// Suchen „In Browser/Fenster/Zeitachse suchen“ (TP 8 E3)? Sie ändern nichts am Dokument und
+    /// gelten auch in alten Versionen. Nicht dabei: „Anfangsknoten und Umgrenzung“, dessen OK
+    /// einen Auswahlsatz anlegt (alte Versionen gesperrt).
     pub fn selection_tool(self) -> bool {
         matches!(
             self,
@@ -554,6 +626,13 @@ impl Action {
                 | Action::SelectPriorityFace
                 | Action::SelectPriorityEdge
                 | Action::SelectThrough
+                | Action::SelectByName
+                | Action::SelectByBoundary
+                | Action::SelectInvert
+                | Action::SelectBySize
+                | Action::FindInBrowser
+                | Action::FindInWindow
+                | Action::FindInTimeline
         )
     }
 
@@ -564,7 +643,18 @@ impl Action {
     pub fn repeatable(self) -> bool {
         matches!(
             self,
-            Action::ExtrudeSketch | Action::RevolveSketch | Action::Fillet | Action::CreateSketch
+            Action::ExtrudeSketch
+                | Action::RevolveSketch
+                | Action::Fillet
+                | Action::Chamfer
+                | Action::CreateSketch
+                | Action::CreateBox
+                | Action::CreateCylinder
+                | Action::CreateSphere
+                | Action::CreateCone
+                | Action::BooleanUnion
+                | Action::BooleanSubtract
+                | Action::BooleanIntersect
         ) || self == Action::Ucs
             || crate::plane_dialog::PlaneCommand::for_action(self).is_some()
             || crate::axis_info::AxisCommand::for_action(self).is_some()
@@ -684,6 +774,10 @@ impl Action {
     pub fn keeps_nav_tool(self) -> bool {
         self.view_command().is_some()
             || matches!(self, Action::ViewPan | Action::ViewOrbit | Action::ViewZoom)
+            // OK/Abbrechen gelten dem laufenden Befehl, auch dem Navigationswerkzeug selbst.
+            || matches!(self, Action::MarkingOk | Action::MarkingCancel)
+            // Die Befehlsbox ist kein Befehl: Sie öffnet bei laufendem Werkzeug nicht (TP 8 E3).
+            || matches!(self, Action::CommandBox | Action::SketchCommandBox)
     }
 
     /// Stelle in [`Action::ALL`] (die Varianten stehen dort in Tabellenreihenfolge).

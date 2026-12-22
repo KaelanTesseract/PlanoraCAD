@@ -23,13 +23,14 @@ use crate::state::AppState;
 use crate::workspace::{DocTab, Workspace};
 use planora_feature::{FeatureId, FeatureKind};
 use planora_i18n::tr;
+use planora_kernel::BoolOp;
 
 /// Hinweis, wenn „Skizze extrudieren“ über die Taste keine passende Skizze findet.
 pub fn need_sketch() -> String {
     tr!("cmd-need-sketch")
 }
-/// Hinweis, wenn „Sichtbarkeit umschalten“ keinen gewählten Körper findet.
-/// Hinweis, wenn „Sichtbarkeit umschalten“ (V) nichts Gewähltes findet.
+/// Hinweis, wenn „Ein-/Ausblenden“ keinen gewählten Körper findet.
+/// Hinweis, wenn „Ein-/Ausblenden“ (V) nichts Gewähltes findet.
 pub fn need_visible() -> String {
     tr!("cmd-need-visible")
 }
@@ -109,13 +110,29 @@ impl LastCommand {
 /// Im ausführlichen Protokoll ([`crate::diag::detail`]) steht danach eine Zeile mit dem festen
 /// englischen Namen der Aktion und der Dauer (`Command Undo: 3 ms`), nie Projektinhalt.
 pub fn run_action(ws: &mut Workspace, a: Action) -> MenuRequest {
+    run_action_from(ws, a, Origin::Key)
+}
+
+/// Woher ein Befehl kommt. Wo Taste und Menü sich unterscheiden (Extrusion), gilt die Regel der
+/// Herkunft: die Taste braucht eine gewählte Skizze, das Menü nimmt ohne Wahl die geöffnete oder
+/// letzte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// Taste (und alles, was wie eine Taste läuft).
+    Key,
+    /// Menü, Werkzeugleiste, Befehlsfeld, Markierungsmenü, Befehlsbox.
+    Menu,
+}
+
+/// Wie [`run_action`], mit der Herkunft des Befehls (Befehlskatalog, TP 8 E3).
+pub fn run_action_from(ws: &mut Workspace, a: Action, origin: Origin) -> MenuRequest {
     // Jeder andere Befehl beendet ein Navigationswerkzeug (wie Fusion); Ansichtsbefehle nicht
     // (ein anderes Werkzeug ersetzt es selbst), auch die Mausgesten nicht.
     if !a.keeps_nav_tool() {
         ws.active_tab_mut().state.end_nav_tool();
     }
     let request = timed(&crate::diag::in_english(|| a.label()), || {
-        run_action_inner(ws, a)
+        run_action_inner(ws, a, origin)
     });
     // Ein Befehl, der eine Skizze öffnet oder einen Wahlmodus beginnt, beendet einen offenen langen
     // Schritt eines Plug-ins gleich (wie in Fusion), nicht erst im nächsten Bild.
@@ -145,11 +162,12 @@ pub fn duration_text(d: std::time::Duration) -> String {
     }
 }
 
-fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
-    // Übersicht der Tasten, die Auswahlwerkzeuge und die Ansichtsbefehle (Einpassen) ändern
-    // nichts am Dokument: auch in alten Versionen.
+fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuRequest {
+    // Übersicht der Tasten, die Befehlsbox, die Auswahlwerkzeuge samt Suchen und die
+    // Ansichtsbefehle (Einpassen) ändern nichts am Dokument: auch in alten Versionen.
     if a.area() == Area::Model
         && a != Action::ShowShortcuts
+        && a != Action::CommandBox
         && !a.selection_tool()
         && a.view_command().is_none()
         && ws.active_tab().read_only
@@ -229,7 +247,26 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
         | Action::SelectThrough => {
             crate::select_drag::run_tool_action(&mut ws.active_tab_mut().state, a);
         }
+        // Auswahlwerkzeuge (Spec §7): Auswahl ohne Rückgängig-Schritt.
+        Action::SelectInvert => crate::select_tools::run_invert(ws),
+        Action::SelectByName => crate::select_tools::open_name(ws),
+        Action::SelectByBoundary => crate::select_boundary::open(ws),
+        Action::SelectBySize => crate::select_tools::open(ws),
+        // Legt mit OK einen Auswahlsatz an (ein Schritt); in alten Versionen kommt der Befehl
+        // nicht bis hier (oben, kein `selection_tool`).
+        Action::SelectSeedBoundary => crate::select_seed::open(ws),
         Action::ExtrudeSketch => {
+            // Die Taste ist strenger als das Menü (dünn, wie Fusion): nur mit gewählter Skizze mit
+            // Profil oder Kurven, sonst ein Hinweis.
+            let tab = ws.active_tab_mut();
+            if origin == Origin::Key
+                && !tab.read_only
+                && !selected_sketch_extrudable(&tab.state)
+                && app::extrude_pick(&tab.state).is_none()
+            {
+                hint(&mut tab.state, &need_sketch());
+                return MenuRequest::None;
+            }
             // Ohne Skizze (etwa eine gemerkte Extrusion in einem Tab ohne Skizzen) ein Hinweis.
             match app::create_blocked(ws, CreateKind::Extrusion) {
                 Some(why) => hint(&mut ws.active_tab_mut().state, &why),
@@ -279,6 +316,91 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
                     app::open_blend(ws, false);
                     track(ws, a);
                 }
+            }
+        }
+        Action::CreateBox | Action::CreateCylinder | Action::CreateSphere | Action::CreateCone => {
+            let kind = match a {
+                Action::CreateBox => CreateKind::Box,
+                Action::CreateCylinder => CreateKind::Cylinder,
+                Action::CreateSphere => CreateKind::Sphere,
+                _ => CreateKind::Cone,
+            };
+            app::create_with_log(ws, kind);
+            track(ws, a);
+        }
+        Action::Chamfer => {
+            let state = &mut ws.active_tab_mut().state;
+            match state.blend_blocked() {
+                Some(why) => hint(state, &why),
+                None => {
+                    timed("Create chamfer", || app::open_blend(ws, true));
+                    track(ws, a);
+                }
+            }
+        }
+        Action::BooleanUnion | Action::BooleanSubtract | Action::BooleanIntersect => {
+            let state = &mut ws.active_tab_mut().state;
+            match state.boolean_blocked() {
+                Some(why) => hint(state, &why),
+                None => {
+                    app::open_boolean(
+                        ws,
+                        match a {
+                            Action::BooleanUnion => BoolOp::Union,
+                            Action::BooleanSubtract => BoolOp::Difference,
+                            _ => BoolOp::Intersection,
+                        },
+                    );
+                    track(ws, a);
+                }
+            }
+        }
+        Action::Parameters => {
+            let tab = ws.active_tab_mut();
+            if tab.state.sketch_session.is_some() {
+                hint(&mut tab.state, &crate::state::sketch_open_lock());
+            } else {
+                timed("Parameters", || crate::parameter_dialog::open(tab));
+            }
+        }
+        Action::ImportMesh => timed("Import mesh", || app::open_import(ws)),
+        Action::ImportStep => timed("Import STEP", || app::open_step_import(ws)),
+        // Wirkung kommt mit späteren Aufgaben bzw. Teilprojekten (`command_catalog::availability`
+        // meldet „noch nicht“); bis dahin tun sie nichts.
+        Action::PressPull | Action::Hole | Action::MoveCopy => {}
+        // Suchen (Spec §8): Ansicht, Browser oder Zeitleiste, ohne Rückgängig-Schritt; gesperrt
+        // (`command_catalog::availability`) ohne Wirkung.
+        Action::FindInBrowser | Action::FindInWindow | Action::FindInTimeline => {
+            if let Some(to) = crate::find_in::FindIn::of(a) {
+                let in_drawing = matches!(
+                    crate::keymap::dispatch::current_area(&ws.active_tab().state),
+                    Area::Drawing | Area::Canvas
+                );
+                crate::find_in::run(&mut ws.active_tab_mut().state, to, in_drawing);
+            }
+        }
+        // Befehlsbox (Spec §6): öffnet am Zeiger (der Ort folgt im nächsten Bild); grau (laufender
+        // Befehl, siehe Katalog) tut sie nichts.
+        Action::CommandBox | Action::SketchCommandBox => {
+            if crate::command_catalog::availability(ws, a).is_ok() {
+                let area = if a == Action::SketchCommandBox {
+                    Area::Sketch
+                } else {
+                    Area::Model
+                };
+                crate::command_box::open(&mut ws.active_tab_mut().state, area);
+            }
+        }
+        // OK und Abbrechen des laufenden Befehls (Spec §5.2): wirken im nächsten Bild an dessen
+        // Enter- bzw. Esc-Stelle; grau (siehe Katalog) tun sie nichts.
+        Action::MarkingOk | Action::MarkingCancel => {
+            if crate::command_catalog::availability(ws, a).is_ok() {
+                let c = if a == Action::MarkingOk {
+                    crate::running_command::Confirm::Ok
+                } else {
+                    crate::running_command::Confirm::Cancel
+                };
+                ws.active_tab_mut().state.request_confirm(c);
             }
         }
         Action::PlaneOffset
@@ -375,10 +497,52 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
             }
         }
         Action::ToggleVisibility => toggle_visibility(&mut ws.active_tab_mut().state),
-        Action::DeleteSelection => delete_selection(&mut ws.active_tab_mut().state),
+        // TP 8 E3 (Spec §8): je ein Rückgängig-Schritt, nur die Ansicht.
+        Action::Isolate => {
+            let state = &mut ws.active_tab_mut().state;
+            let targets = state.isolate_targets();
+            if targets.is_empty() {
+                hint(state, &need_body());
+            } else {
+                state.isolate(&targets);
+            }
+        }
+        Action::Unisolate => ws.active_tab_mut().state.unisolate(),
+        // Fusion „Element bearbeiten“ (Markierungsmenü einer Fläche): das Feature der Fläche
+        // bearbeiten wie „Bearbeiten“ im Browser; erst OK im Fenster ist ein Schritt.
+        Action::EditFeature => {
+            let state = &mut ws.active_tab_mut().state;
+            match crate::browser::face_feature(state) {
+                Ok(id) => crate::browser::edit(state, id),
+                Err(why) => hint(state, &why),
+            }
+        }
+        Action::ShowAll => ws.active_tab_mut().state.show_all(),
+        // Spec §8: sperrt die Auswahl für die Ansicht oder gibt sie frei; ein Schritt.
+        Action::ToggleSelectable => {
+            let state = &mut ws.active_tab_mut().state;
+            let (bodies, features) = state.selectable_targets();
+            if state.targets_selectable(&bodies, &features).is_none() {
+                hint(state, &need_selection());
+            } else {
+                state.toggle_selectable_items(&bodies, &features);
+            }
+        }
+        Action::DeleteSelection => {
+            let state = &mut ws.active_tab_mut().state;
+            // In der offenen Skizze (Markierungsmenü, TP 8 E3): löscht die gewählten Kurven und
+            // Punkte wie Entf in der Zeichnung.
+            if let Some((se, sf)) = state.session_draft_mut() {
+                if !se.in_gesture() && !se.runs_pattern() && !se.runs_text() {
+                    se.delete_selection_in(sf);
+                }
+            } else {
+                delete_selection(state);
+            }
+        }
         Action::RepeatLast => {
             if let Some(last) = ws.last_command.last() {
-                return run_action(ws, last);
+                return run_action_from(ws, last, Origin::Menu);
             }
         }
         Action::SketchRectangle
@@ -610,12 +774,13 @@ fn run_action_inner(ws: &mut Workspace, a: Action) -> MenuRequest {
                 state.open_sketch_dxf(id);
             }
         }
+        // Derselbe Weg wie der Knopf „Skizze fertig stellen“ unten im Skizzenfeld.
+        Action::FinishSketch => ws.active_tab_mut().state.close_sketch(),
         Action::SketchEditPicked => ws.active_tab_mut().state.edit_picked_sketch(),
         Action::SketchHidePicked => ws.active_tab_mut().state.hide_picked_sketch(),
         Action::SketchShowDimensionFinished => {
             // Ein Schritt; die Skizze der Auswahl, nicht die geöffnete.
             let state = &mut ws.active_tab_mut().state;
-            state.sketch_pick_menu = None;
             if let Some(id) = state.sketch_for_dimension_menu() {
                 state.toggle_finished_dimensions(id);
             }
@@ -735,16 +900,7 @@ pub fn run_key_pressed(ws: &mut Workspace, a: Action) -> MenuRequest {
 /// mit geschlossenem Profil oder offenen Kurven (dünn, wie Fusion; sonst ein Hinweis in der
 /// Statuszeile und nichts weiter); das Menü nimmt ohne Wahl die geöffnete oder letzte Skizze.
 pub fn run_key(ws: &mut Workspace, a: Action) -> MenuRequest {
-    let tab = ws.active_tab_mut();
-    if a == Action::ExtrudeSketch
-        && !tab.read_only
-        && !selected_sketch_extrudable(&tab.state)
-        && app::extrude_pick(&tab.state).is_none()
-    {
-        hint(&mut tab.state, &need_sketch());
-        return MenuRequest::None;
-    }
-    run_action(ws, a)
+    run_action_from(ws, a, Origin::Key)
 }
 
 /// Ist eine Skizze gewählt, die ein geschlossenes Profil oder offene Kurven hat (Handtest 3 K5)?
@@ -840,7 +996,14 @@ fn window_open(tab: &DocTab, a: Action) -> bool {
             tab.dialog,
             Some(CreateDialog::RevolveSketch { .. } | CreateDialog::Revolve(_))
         ),
-        Action::Fillet => tab.blend_dialog.is_some(),
+        Action::Fillet | Action::Chamfer => tab.blend_dialog.is_some(),
+        Action::CreateBox => matches!(tab.dialog, Some(CreateDialog::Box { .. })),
+        Action::CreateCylinder => matches!(tab.dialog, Some(CreateDialog::Cylinder { .. })),
+        Action::CreateSphere => matches!(tab.dialog, Some(CreateDialog::Sphere { .. })),
+        Action::CreateCone => matches!(tab.dialog, Some(CreateDialog::Cone { .. })),
+        Action::BooleanUnion | Action::BooleanSubtract | Action::BooleanIntersect => {
+            tab.boolean_dialog.is_some()
+        }
         // Das Fenster „Benutzerkoordinatensystem (BKS)“ zum Anlegen (TP 7 E3); Bearbeiten ist
         // kein neuer Befehl.
         Action::Ucs => tab
@@ -882,6 +1045,28 @@ fn made_action(a: Action, kind: &FeatureKind) -> Option<Action> {
             _ => None,
         };
     }
+    // Boolesche Operation: das Fenster erlaubt den Wechsel der Art; gemerkt wird die benutzte.
+    if matches!(
+        a,
+        Action::BooleanUnion | Action::BooleanSubtract | Action::BooleanIntersect
+    ) {
+        return match kind {
+            FeatureKind::Boolean { op, .. } => Some(match op {
+                BoolOp::Union => Action::BooleanUnion,
+                BoolOp::Difference => Action::BooleanSubtract,
+                BoolOp::Intersection => Action::BooleanIntersect,
+            }),
+            _ => None,
+        };
+    }
+    // Verrunden und Fase teilen sich das Fenster; gemerkt wird, was angelegt wurde.
+    if let (Action::Fillet | Action::Chamfer, FeatureKind::Verrunden { art, .. }) = (a, kind) {
+        return Some(if art.is_chamfer() {
+            Action::Chamfer
+        } else {
+            Action::Fillet
+        });
+    }
     made_by(a, kind).then_some(a)
 }
 
@@ -890,7 +1075,11 @@ fn made_by(a: Action, kind: &FeatureKind) -> bool {
     match a {
         Action::ExtrudeSketch => matches!(kind, FeatureKind::Extrude { .. }),
         Action::RevolveSketch => matches!(kind, FeatureKind::Revolve { .. }),
-        Action::Fillet => matches!(kind, FeatureKind::Verrunden { .. }),
+        Action::Fillet | Action::Chamfer => matches!(kind, FeatureKind::Verrunden { .. }),
+        Action::CreateBox => matches!(kind, FeatureKind::Box { .. }),
+        Action::CreateCylinder => matches!(kind, FeatureKind::Cylinder { .. }),
+        Action::CreateSphere => matches!(kind, FeatureKind::Sphere { .. }),
+        Action::CreateCone => matches!(kind, FeatureKind::Cone { .. }),
         Action::Ucs => matches!(kind, FeatureKind::Ucs(_)),
         Action::CreateSketch => matches!(kind, FeatureKind::Sketch(_)),
         _ => false,

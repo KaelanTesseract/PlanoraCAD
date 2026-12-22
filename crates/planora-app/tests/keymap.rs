@@ -74,7 +74,7 @@ fn overrides(entries: &[(&str, &[&str])]) -> BTreeMap<String, Vec<String>> {
 #[test]
 fn defaults_match_the_spec_table_for_existing_actions() {
     let km = Keymap::defaults();
-    let want: [(Action, Vec<Binding>); 57] = [
+    let want: [(Action, Vec<Binding>); 59] = [
         (Action::New, vec![ctrl(Key::N)]),
         (Action::Projects, vec![ctrl(Key::O)]),
         (Action::Save, vec![ctrl(Key::S)]),
@@ -147,6 +147,9 @@ fn defaults_match_the_spec_table_for_existing_actions() {
         // belegbar.
         (Action::ViewSync, vec![]),
         (Action::ViewReset, vec![]),
+        // TP 8 E3: OK und Abbrechen des Markierungsmenüs, belegbar, ohne Taste.
+        (Action::MarkingOk, vec![]),
+        (Action::MarkingCancel, vec![]),
         // TP 7 E3: Schalter der „Objektsichtbarkeit“ ohne Taste wie Fusion, belegbar.
         (Action::ObjectVisibilityAll, vec![]),
         (Action::ObjectVisibilityOriginPlanes, vec![]),
@@ -168,7 +171,9 @@ fn defaults_match_the_spec_table_for_existing_actions() {
     }
     // Ids und Anzeigenamen sind eindeutig und nicht leer.
     let mut ids: Vec<_> = Action::ALL.iter().map(|a| a.id()).collect();
-    let mut labels: Vec<_> = Action::ALL.iter().map(|a| a.label()).collect();
+    // Anzeigenamen sind je Bereich eindeutig (Fusion nennt „Verschieben/Kopieren“ und
+    // „Schneiden“ im Modell und in der Skizze gleich).
+    let mut labels: Vec<_> = Action::ALL.iter().map(|a| (a.area(), a.label())).collect();
     ids.sort_unstable();
     ids.dedup();
     labels.sort_unstable();

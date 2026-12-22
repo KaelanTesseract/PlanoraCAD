@@ -3,27 +3,25 @@
 //! Rückgängig-Schritt, „Neu verknüpfen“ über die Auswahl von „Projizieren“, Esc ohne Spur, gelbe
 //! Markierung und „Übrige Geometrie abblenden“. Ohne Fenster bei 1920 × 1080.
 
-use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2};
+use egui::PointerButton;
 use planora_app::commands::run_action;
 use planora_app::detach::DIALOG_KEYS;
 use planora_app::keymap::Action;
 use planora_app::lost_projections_dialog::{LostAction, LostProjectionsDialog};
 use planora_app::state::{AppState, IncludePick, ProjectTarget, StandardPlane};
 use planora_app::surface_project_dialog::DialogOutcome;
-use planora_app::testing::{finished_strokes, line_colors};
+use planora_app::testing::{
+    SCREEN, click, finished_strokes, line_colors, raw_input as raw, tree_frame, tree_menu,
+    ui_context as ctx,
+};
 use planora_app::workspace::Workspace;
-use planora_app::{browser, fonts, history_bar, sketch_view, theme};
+use planora_app::{browser, history_bar, sketch_view, theme};
 use planora_feature::{CopySource, CopyTarget, FeatureId, FeatureKind, SketchFeature, SketchPlane};
 use planora_kernel::{Edge, Id};
 use planora_math::{DVec2, DVec3};
 use planora_project::config::Config;
 use planora_render::{EdgeRef, Pick};
 use planora_sketch::model::{CurveId, CurveKind};
-
-const SCREEN: Rect = Rect {
-    min: pos2(0.0, 0.0),
-    max: pos2(1920.0, 1080.0),
-};
 
 const MENU: &str = "Verlorene Projektionen verwalten";
 
@@ -143,75 +141,6 @@ fn def(s: &AppState, id: FeatureId) -> &SketchFeature {
         FeatureKind::Sketch(sf) => sf,
         k => panic!("keine Skizze: {k:?}"),
     }
-}
-
-fn ctx() -> egui::Context {
-    let c = egui::Context::default();
-    c.set_fonts(fonts::definitions());
-    theme::apply(&c, true);
-    c
-}
-
-fn raw(events: Vec<Event>) -> egui::RawInput {
-    egui::RawInput {
-        screen_rect: Some(SCREEN),
-        events,
-        ..Default::default()
-    }
-}
-
-fn click(pos: Pos2, b: PointerButton) -> Vec<Event> {
-    let button = |pressed| Event::PointerButton {
-        pos,
-        button: b,
-        pressed,
-        modifiers: Modifiers::default(),
-    };
-    vec![Event::PointerMoved(pos), button(true), button(false)]
-}
-
-/// Mitte des ersten Textes, der mit `prefix` beginnt.
-fn find_text(out: &egui::FullOutput, prefix: &str) -> Option<Pos2> {
-    fn walk(shape: &egui::epaint::Shape, prefix: &str) -> Option<Pos2> {
-        match shape {
-            egui::epaint::Shape::Text(t) if t.galley.text().starts_with(prefix) => {
-                Some(t.visual_bounding_rect().center())
-            }
-            egui::epaint::Shape::Vec(v) => v.iter().find_map(|s| walk(s, prefix)),
-            _ => None,
-        }
-    }
-    out.shapes.iter().find_map(|c| walk(&c.shape, prefix))
-}
-
-/// Ein Bild des Baums; liefert alle Texte und die Lage von `prefix`.
-fn tree_frame(
-    c: &egui::Context,
-    s: &mut AppState,
-    events: Vec<Event>,
-    prefix: &str,
-) -> (String, Option<Pos2>) {
-    let out = c.run_ui(raw(events), |ui| browser::show(ui, s));
-    let r = (
-        planora_app::testing::collect_texts(&out),
-        find_text(&out, prefix),
-    );
-    out.drop_without_applying_deltas();
-    r
-}
-
-/// Rechtsklick auf die Zeile `row` des Baums; liefert die Texte des offenen Menüs und die Lage
-/// von `entry` darin.
-fn tree_menu(
-    c: &egui::Context,
-    s: &mut AppState,
-    row: &str,
-    entry: &str,
-) -> (String, Option<Pos2>) {
-    let (texts, pos) = tree_frame(c, s, vec![], row);
-    let pos = pos.unwrap_or_else(|| panic!("Zeile {row}:\n{texts}"));
-    tree_frame(c, s, click(pos, PointerButton::Secondary), "");
-    tree_frame(c, s, vec![], entry)
 }
 
 /// Der Dialog zeigt ein Bild; liefert alle Texte.

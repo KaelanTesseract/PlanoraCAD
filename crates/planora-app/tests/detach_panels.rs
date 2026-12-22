@@ -351,7 +351,7 @@ fn sketch_side_window_appears_only_in_sketch() {
     assert!(names.contains(&"Leiste"), "{names:?}");
     assert_eq!(rig.layout().right.width(), 0.0);
 
-    // Skizze beenden: im nächsten Bild kein Kindfenster, Layout mit rechter Spalte.
+    // Skizze fertig stellen: im nächsten Bild kein Kindfenster, Layout mit rechter Spalte.
     rig.state().close_sketch();
     let runs = rig.screen.child_runs(id);
     rig.frame(vec![]);

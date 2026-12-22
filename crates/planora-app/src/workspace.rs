@@ -140,6 +140,18 @@ pub struct DocTab {
     /// Befehlsfenster „Schwerpunkt“ (Prüfen, 10b): wählt Körper in Ansicht und Browser, solange es
     /// offen ist ([`crate::state::AppState::com_pick`]).
     pub com_dialog: Option<crate::center_of_mass::CenterOfMassDialog>,
+    /// Befehlsfenster „Auswahl nach Größe“ (TP 8 E3, Spec §7): wählt die Treffer sofort;
+    /// Abbrechen und Werkzeugwechsel stellen die alte Auswahl her ([`crate::select_tools`]).
+    pub select_size: Option<crate::select_tools::SizeDialog>,
+    /// Befehlsfenster „Nach Name wählen“ (TP 8 E3, Spec §7): wählt erst nach „Suchen“ oder Enter;
+    /// Abbrechen und Werkzeugwechsel stellen die alte Auswahl her ([`crate::select_tools`]).
+    pub select_name: Option<crate::select_tools::NameDialog>,
+    /// Befehlsfenster „Nach Begrenzung auswählen“ (TP 8 E3, Spec §7): wählt die Treffer sofort;
+    /// Abbrechen und Werkzeugwechsel stellen die alte Auswahl her ([`crate::select_boundary`]).
+    pub select_boundary: Option<crate::select_boundary::BoundaryDialog>,
+    /// Offenes Befehlsfenster „Anfangsknoten und Umgrenzung“ (TP 8 E3): OK legt einen
+    /// Auswahlsatz an, Abbrechen und Werkzeugwechsel hinterlassen nichts ([`crate::select_seed`]).
+    pub select_seed: Option<crate::select_seed::SeedDialog>,
     /// Befehlsfenster „Interferenz“ (Prüfen, Kollision): wählt Körper in Ansicht und Browser über
     /// [`crate::state::AppState::interference_pick`] und rechnet im Hintergrund. Der Auftrag
     /// läuft weiter, wenn ein anderer Tab vorn ist.
@@ -262,6 +274,10 @@ impl DocTab {
             appearance_dialog: None,
             properties_dialog: None,
             com_dialog: None,
+            select_size: None,
+            select_name: None,
+            select_boundary: None,
+            select_seed: None,
             interference_dialog: None,
             section_dialog: None,
             zebra_dialog: None,
@@ -1321,6 +1337,8 @@ impl DocTab {
     /// Schließt alle Fenster und Rückfragen des Tabs, außer einem Export-Fenster, das gerade
     /// eine Datei schreibt (es darf nicht ohne Meldung enden).
     pub fn close_dialogs(&mut self) {
+        // Die Fenster der Auswahlwerkzeuge enden wie Abbrechen: die alte Auswahl zurück.
+        crate::select_tools::cancel(self);
         self.dialog = None;
         self.boolean_dialog = None;
         self.feature_dialog = None;
@@ -1379,6 +1397,11 @@ impl DocTab {
         (self.history, self.tracker) = fresh_history(&self.state);
         self.count_change(&before);
         self.reshape_due = true;
+        // Die gemerkte Auswahl gehört zum alten Stand: nicht zurückholen.
+        self.select_size = None;
+        self.select_name = None;
+        self.select_boundary = None;
+        self.select_seed = None;
         self.close_dialogs();
         // Ein ganz neuer Zustand (andere Version): die Auswahl des Messens gehört nicht dazu.
         self.measure_dialog = None;
@@ -1545,6 +1568,9 @@ pub struct Workspace {
     pub plugins_pending: bool,
     /// `config.catalog_hint_shown` konnte noch nicht gespeichert werden.
     pub catalog_hint_pending: bool,
+    /// Die angehefteten Befehle der Befehlsbox (`config.verknuepfungen_*`) konnten noch nicht
+    /// gespeichert werden.
+    pub pins_pending: bool,
     /// Für „Letzten Befehl wiederholen“ (Leertaste): der zuletzt abgeschlossene Befehl, über
     /// alle Tabs.
     pub last_command: crate::commands::LastCommand,
@@ -1640,6 +1666,7 @@ impl Workspace {
             plugins: crate::plugins::Plugins::empty(),
             plugins_pending: false,
             catalog_hint_pending: false,
+            pins_pending: false,
             last_command: Default::default(),
             sketch_clipboard: None,
             paste_text: None,
@@ -2417,13 +2444,127 @@ impl Workspace {
         }
     }
 
-    /// Führt den Eintrag des Rechtsklickmenüs der Skizze aus (Kopieren, Ausschneiden, Einfügen;
-    /// `AppState::clip_request`) und gleicht das Abbild der Zwischenablage ab. Je Bild.
-    pub fn serve_sketch_clip(&mut self) {
-        if let Some(a) = self.active_tab_mut().state.clip_request.take() {
-            crate::commands::run_action(self, a);
-        }
+    /// Je Bild: führt den gewählten Befehl des Markierungsmenüs aus (`AppState::list_request`,
+    /// auch Kopieren, Ausschneiden, Einfügen der Skizze), noch im selben `update`, startet ein
+    /// Werkzeug des Skizzenrads, sobald seine Skizze offen ist, frischt Sperren und Liste des
+    /// offenen Menüs auf und gleicht das Abbild der Zwischenablage ab.
+    pub fn serve_menu_commands(&mut self) {
+        self.serve_list_request();
+        self.serve_marking_sketch_tool();
+        self.refresh_list_grey();
         self.sync_sketch_clip_flag();
+    }
+
+    /// Zeichenbefehl aus dem Skizzenrad ohne offene Skizze (Spec §5.3): läuft, sobald „Skizze
+    /// erstellen“ die Skizze geöffnet hat; endet der Wahlmodus ohne Skizze, verfällt er.
+    fn serve_marking_sketch_tool(&mut self) {
+        let state = &self.active_tab().state;
+        let Some(a) = state.marking_sketch_tool else {
+            return;
+        };
+        if state.sketch_session.is_some() {
+            self.active_tab_mut().state.marking_sketch_tool = None;
+            crate::commands::run_action_from(self, a, crate::commands::Origin::Menu);
+        } else if !matches!(
+            state.pending_pick,
+            Some(crate::state::PendingPick::NewSketch)
+        ) {
+            self.active_tab_mut().state.marking_sketch_tool = None;
+        }
+    }
+
+    /// Trägt für das Markierungsmenü des aktiven Tabs ein, welche Plätze des Rads und welche
+    /// Befehle der Liste gesperrt sind und warum (`availability`), den Namen hinter
+    /// „Wiederholen“ und die Liste samt angehefteten Befehlen. Ohne Menü bleibt alles leer.
+    pub fn refresh_list_grey(&mut self) {
+        use crate::marking_menu::list::{actions_of, list_for_ws};
+        use crate::marking_menu::view::draws_in_sketch;
+        use crate::marking_menu::{Dir, Slot, Wheel, slot, slot_action};
+        let state = &self.active_tab().state;
+        let Some(m) = state.marking.as_ref() else {
+            self.active_tab_mut().state.list_grey.clear();
+            return;
+        };
+        let in_sketch = m.in_sketch;
+        let list = list_for_ws(self, in_sketch);
+        // „Löschen“ ohne Auswahl ist grau (Spec §5.4: der Zug nach links oben löscht nie, was nur
+        // unter dem Zeiger liegt).
+        let delete_why =
+            nothing_to_delete(state).then(|| planora_i18n::tr!("marking-delete-need-selection"));
+        let grey: Vec<_> = actions_of(&list)
+            .into_iter()
+            .filter_map(|a| {
+                let why = match crate::command_catalog::availability(self, a) {
+                    Err(e) => Some(e),
+                    Ok(()) if a == crate::keymap::Action::DeleteSelection => delete_why.clone(),
+                    Ok(()) => None,
+                };
+                why.map(|e| (a, e))
+            })
+            .collect();
+        let open = state.sketch_session.is_some();
+        let running = state.running_command().is_some();
+        let last = if open {
+            self.last_command.sketch_tool()
+        } else {
+            self.last_command.last()
+        };
+        let mut slots: Vec<(Slot, String)> = Vec::new();
+        for w in [Wheel::Main, Wheel::Sketch] {
+            for d in Dir::ALL {
+                let s = slot(w, d, running);
+                if slots.iter().any(|(x, _)| *x == s) {
+                    continue;
+                }
+                let why = match s {
+                    Slot::SketchMenu => None,
+                    Slot::Repeat => match last {
+                        None => Some(planora_i18n::tr!("marking-repeat-none")),
+                        Some(a) => crate::command_catalog::availability(self, a).err(),
+                    },
+                    s if !open && draws_in_sketch(s) => crate::command_catalog::availability(
+                        self,
+                        crate::keymap::Action::CreateSketch,
+                    )
+                    .err(),
+                    s => slot_action(s, open)
+                        .and_then(|a| crate::command_catalog::availability(self, a).err())
+                        .or_else(|| (s == Slot::Delete).then(|| delete_why.clone()).flatten()),
+                };
+                if let Some(why) = why {
+                    slots.push((s, why));
+                }
+            }
+        }
+        let repeat = last.map(crate::keymap::Action::label);
+        let state = &mut self.active_tab_mut().state;
+        state.list_grey = grey;
+        if let Some(m) = state.marking.as_mut() {
+            m.grey = slots;
+            m.repeat = repeat;
+            m.list = Some(list);
+        }
+    }
+
+    /// Der Befehl der Liste des Markierungsmenüs, falls einer gewählt wurde.
+    pub fn serve_list_request(&mut self) {
+        use crate::command_box::HitAction;
+        let Some(hit) = self.active_tab_mut().state.list_request.take() else {
+            return;
+        };
+        match hit {
+            HitAction::App(a) => match crate::command_catalog::availability(self, a) {
+                Ok(()) => {
+                    crate::commands::run_action_from(self, a, crate::commands::Origin::Menu);
+                }
+                Err(why) => {
+                    let state = &mut self.active_tab_mut().state;
+                    state.message = None;
+                    state.info = Some(why);
+                }
+            },
+            HitAction::Plugin(id) => crate::plugins::run_keys(self, std::slice::from_ref(&id)),
+        }
     }
 
     /// Am Ende jedes Bildes: Änderungen aller Tabs werden Schritte ihres Verlaufs (R3, R4);
@@ -2487,6 +2628,12 @@ impl Workspace {
         // Entwicklermodus, „Bei Änderung neu laden“ und Dev-Ordner gehören zu den Plug-ins.
         let plugin_dev = self.plugins_pending.then(|| self.config.plugin_dev.clone());
         let catalog_hint = self.catalog_hint_pending;
+        let pins = self.pins_pending.then(|| {
+            (
+                self.config.verknuepfungen_modell.clone(),
+                self.config.verknuepfungen_skizze.clone(),
+            )
+        });
         let mut full = None;
         let written = Config::update_at(&self.config_path, |c| {
             c.root = root;
@@ -2523,6 +2670,10 @@ impl Workspace {
             if catalog_hint {
                 c.catalog_hint_shown = true;
             }
+            if let Some((model, sketch)) = pins {
+                c.verknuepfungen_modell = model;
+                c.verknuepfungen_skizze = sketch;
+            }
         });
         match written {
             Ok(disk) => {
@@ -2539,6 +2690,7 @@ impl Workspace {
                 self.sketch_grid_pending = false;
                 self.plugins_pending = false;
                 self.catalog_hint_pending = false;
+                self.pins_pending = false;
                 true
             }
             Err(_) => {
@@ -2561,6 +2713,7 @@ impl Workspace {
                     self.sketch_grid_pending = false;
                     self.plugins_pending = false;
                     self.catalog_hint_pending = false;
+                    self.pins_pending = false;
                 } else {
                     self.favorites_pending = pending;
                 }
@@ -3438,4 +3591,19 @@ fn apply_changes(changes: &[FavoriteChange], favorites: &mut Vec<PathBuf>) -> Op
         }
     }
     first
+}
+
+/// Gibt es nichts, was „Löschen“ träfe? Bei offener Skizze zählt nur die Skizzenauswahl, sonst die
+/// Auswahl der Ansicht, ein gewählter Schritt oder Körper, die Auswahl der Zeitleiste und wie bei
+/// der Taste Entf eine im Browser gewählte Skizzengruppe oder Analyse.
+pub(crate) fn nothing_to_delete(state: &crate::state::AppState) -> bool {
+    if let Some(se) = state.sketch_session.as_ref() {
+        return se.selection.is_empty();
+    }
+    state.selection.is_empty()
+        && state.selected_feature.is_none()
+        && state.chosen_body().is_none()
+        && state.selected_sketch_group().is_none()
+        && state.selected_analysis_id().is_none()
+        && crate::history_bar::effective_selection(state).is_empty()
 }

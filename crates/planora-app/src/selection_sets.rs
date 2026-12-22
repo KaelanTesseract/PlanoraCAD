@@ -162,6 +162,14 @@ impl AppState {
         }
     }
 
+    /// Ein Satz aus `picks` (etwa dem Ergebnis von „Anfangsknoten und Umgrenzung“): wählt sie
+    /// und legt den Satz über [`AppState::create_selection_set`] an (Vorgabename, Umbenennen in
+    /// der Browserzeile, ein Rückgängig-Schritt).
+    pub fn create_selection_set_of(&mut self, picks: &[Pick]) -> Result<SelectionSetId, String> {
+        self.apply_selection(picks, SelectMode::Replace);
+        self.create_selection_set()
+    }
+
     /// „Aktualisieren“: ersetzt den Inhalt des Satzes durch die aktuelle Auswahl (wie Fusion).
     /// Ein Rückgängig-Schritt.
     pub fn update_selection_set(&mut self, id: SelectionSetId) -> Result<(), String> {
@@ -367,47 +375,12 @@ impl AppState {
     }
 
     /// Rechtsklick in der Ansicht auf eine Ebene, Achse, Grundebene oder Leinwand (TP 8): Gehört
-    /// der Treffer zur Auswahl, bleibt sie (wie bei Körpern), sonst wird er allein gewählt; dann
-    /// öffnet das Menü an `at`.
-    pub fn open_set_pick_menu(&mut self, pick: Pick, at: (f32, f32)) {
-        self.sketch_pick_menu = None;
-        self.body_pick_menu = None;
-        if !self.selection.contains(&pick) {
+    /// der Treffer zur Auswahl, bleibt sie (wie bei Körpern), sonst wird er allein gewählt. Das
+    /// Markierungsmenü zeigt dann seine Liste.
+    pub fn select_set_pick(&mut self, pick: Pick) {
+        // Läuft ein Befehl, bleibt die Auswahl (Spec §5.1).
+        if self.running_command().is_none() && !self.selection.contains(&pick) {
             self.select_set_target(pick);
         }
-        self.set_pick_menu = Some(at);
-    }
-}
-
-/// Rechtsklickmenü der Ansicht auf Ebenen, Achsen, Grundebenen und Leinwände (TP 8): „Auswahlsatz
-/// erstellen“ (auf einer alten Version gesperrt). Klick daneben oder Esc schließt es.
-pub fn show_set_pick_menu(ui: &egui::Ui, state: &mut AppState) {
-    let Some(at) = state.set_pick_menu else {
-        return;
-    };
-    let read_only = state.read_only_view;
-    let mut create = false;
-    let response = crate::theme::field_area(
-        egui::Id::unique("planora-set-pick-menu"),
-        egui::pos2(at.0, at.1),
-    )
-    .order(egui::Order::Foreground)
-    .constrain(true)
-    .show(ui.ctx(), |ui| {
-        egui::Frame::popup(ui.style()).show(ui, |ui| {
-            crate::theme::menu_style(ui.style_mut());
-            create = crate::browser::selection_set_create_entry(ui, !read_only);
-        });
-    });
-    let outside = ui.input(|i| i.pointer.primary_pressed())
-        && ui
-            .input(|i| i.pointer.interact_pos())
-            .is_some_and(|p| !response.response.rect.contains(p));
-    let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
-    if create {
-        state.set_pick_menu = None;
-        let _ = state.create_selection_set();
-    } else if outside || escape {
-        state.set_pick_menu = None;
     }
 }

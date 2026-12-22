@@ -1477,7 +1477,7 @@ fn pick_disabled_while_sketch_open() {
         bild_mit(&ctx, &mut d, vec![], &env);
         let (_, seen) = bild_mit(&ctx, &mut d, vec![], &env);
         assert!(
-            find(&seen, "Erst die Skizze beenden.").is_some(),
+            find(&seen, "Erst die Skizze fertig stellen.").is_some(),
             "{}",
             join(&seen)
         );

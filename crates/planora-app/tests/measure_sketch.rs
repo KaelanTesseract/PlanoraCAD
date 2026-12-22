@@ -704,7 +704,7 @@ fn a_sketch_tool_key_ends_measure() {
     assert_eq!(a.state().sketch_session.as_ref().unwrap().tool, Tool::Line);
 }
 
-/// Skizze beenden, während „Messen“ offen ist und eine Kurve der offenen Skizze gewählt ist: Die
+/// Skizze fertig stellen, während „Messen“ offen ist und eine Kurve der offenen Skizze gewählt ist: Die
 /// Auswahl der offenen Skizze fällt weg (nie eine ungültige Auswahl oder ein alter Wert), die
 /// Fläche bleibt; danach ist dieselbe Linie als Kurve der fertigen Skizze wählbar.
 #[test]

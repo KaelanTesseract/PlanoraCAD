@@ -41,12 +41,12 @@ use planora_feature::{
     Analysis, AnalysisKind, BlendArt, BodyRef, CameraMode, CanvasBase, CanvasFeature, CanvasImage,
     CopySource, CopyTarget, CurveSource, DocAppearances, DocMaterials, EdgeCopy, EdgeRef,
     FaceAppearance, FaceRef, FaceTarget, FeatureId, FeatureKind, FieldKey, Formulas, HomeView,
-    ImageId, IncludeRef, IntersectTarget, IntersectionSpec, MAX_COMMENT_CHARS, MAX_COORD_MM,
-    MAX_DECIMALS, MAX_DIM_TEXT_CHARS, MAX_DRAWINGS, MAX_FIT_CHARS, MAX_FORMULA_CHARS,
-    MAX_NAMED_VIEW_NAME_CHARS, MAX_PARAM_NAME_CHARS, MAX_PARAMETERS, MAX_POS_MM, MAX_ROLE_CHARS,
-    MAX_SELECTION_SET_NAME_CHARS, MAX_TIMELINE_GROUP_NAME_CHARS, MAX_TOL_MM, MAX_VIEWS, MeshId,
-    NamedView, NamedViewId, NamedViews, ParamId, ParamUnit, Parameter, PlaneId, ProfileSel,
-    ProjectType, SelectionSet, SelectionSetId, SelectionSets, SetItem, SketchFeature,
+    ImageId, IncludeRef, IntersectTarget, IntersectionSpec, Isolation, LockedSet,
+    MAX_COMMENT_CHARS, MAX_COORD_MM, MAX_DECIMALS, MAX_DIM_TEXT_CHARS, MAX_DRAWINGS, MAX_FIT_CHARS,
+    MAX_FORMULA_CHARS, MAX_NAMED_VIEW_NAME_CHARS, MAX_PARAM_NAME_CHARS, MAX_PARAMETERS, MAX_POS_MM,
+    MAX_ROLE_CHARS, MAX_SELECTION_SET_NAME_CHARS, MAX_TIMELINE_GROUP_NAME_CHARS, MAX_TOL_MM,
+    MAX_VIEWS, MeshId, NamedView, NamedViewId, NamedViews, ParamId, ParamUnit, Parameter, PlaneId,
+    ProfileSel, ProjectType, SelectionSet, SelectionSetId, SelectionSets, SetItem, SketchFeature,
     SketchFormulas, SketchPlane, Snapshot, SnapshotFeature, StandardPlane, StepShape, StepShapeId,
     SurfaceProjection, VertexRef, ViewCam, Visibility, field_keys, image_hash, step_text_megabytes,
     step_text_sum_limit, validate_drawing,
@@ -81,11 +81,11 @@ use planora_sketch::{
     HandleCurvature, LegacyMigration, LineOrPoints, PatternRecord, PatternSlot, PieceRef, PointId,
     PointRecord, ProfileRef, Sketch, SketchData, SplineHandle, TextRecord,
 };
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Höchste lesbare Formatnummer der Versionsdateien (P7, P12, F7).
-pub const FORMAT_VERSION: u32 = 42;
+pub const FORMAT_VERSION: u32 = 43;
 /// Formatnummer der Rahmendateien `dokument.json` und `.autosave.json`; ihre Struktur ist seit
 /// Format 1 unverändert, ältere Programme öffnen das Projekt deshalb weiter (P7).
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -96,7 +96,8 @@ const MAX_MESH_BYTES: u64 = MAX_FILE_BYTES;
 /// Einfügen). Ein einzelnes Bild ist zusätzlich auf `MAX_IMAGE_BYTES` begrenzt.
 const MAX_IMAGES_BYTES: u64 = MAX_IMAGES_TOTAL_BYTES;
 
-/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 42
+/// Kleinste Formatnummer, die den Stand darstellt (die Regeln in dieser Reihenfolge geprüft): 43
+/// mit einem gesperrten Objekt oder einer Isolierung ([`needs_format_43`], TP 8 Etappe 3), 42
 /// mit einer Achse als neuer Quelle ([`needs_format_42`], TP 7 Nachtrag Achsstrecken), 41
 /// mit einem Benutzerkoordinatensystem (BKS), einem Bezug auf eines seiner Kinder oder einem
 /// eingeblendeten Kind ([`needs_format_41`], TP 7 Etappe 3), 40
@@ -166,7 +167,9 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     // Isokurven- und Krümmungskamm-Analysen (34) stehen vor Verbund-Körpern und Verjüngung (33),
     // diese vor den Entformschrägen- und Zugänglichkeitsanalysen (32), diese vor den
     // Krümmungskarten und Minimalradius-Analysen (31), diese vor den Zebras (30).
-    if needs_format_42(s) {
+    if needs_format_43(s) {
+        43
+    } else if needs_format_42(s) {
         42
     } else if needs_format_41(s) {
         41
@@ -228,7 +231,7 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
         18
     } else if has(needs_format_17) {
         17
-    } else if has(needs_format_16) || !s.visibility.is_default() {
+    } else if has(needs_format_16) || !written_visibility(&s.visibility).is_default() {
         16
     } else if has(|k| matches!(k, FeatureKind::Sketch(sf) if sf.sketch.needs_format_15())) {
         15
@@ -268,6 +271,17 @@ fn format_with(s: &Snapshot, fields: &[ProfileField]) -> u32 {
     } else {
         1
     }
+}
+/// Braucht der Stand Format 43? Mindestens ein gesperrtes Objekt („Nicht auswählbar“) oder eine
+/// laufende Isolierung (TP 8 Etappe 3). Nach dem Entsperren bzw. Aufheben fällt die Datei auf das
+/// alte Format zurück. Eine Isolierung ohne isolierten Körper zählt nicht (sie wird nie
+/// geschrieben, [`visibility_to`]). Gegenstück beim Lesen: [`visibility_from`].
+pub fn needs_format_43(s: &Snapshot) -> bool {
+    !s.visibility.locked.is_empty()
+        || s.visibility
+            .isolation
+            .as_ref()
+            .is_some_and(|i| !i.isolated.is_empty())
 }
 
 /// Braucht der Stand Format 42? Eine Achse als neue Quelle: eine eingezogene Konstruktionsachse
@@ -6866,10 +6880,29 @@ fn body_key_from(k: [u64; 2]) -> Option<BodyKey> {
 }
 
 /// Sichtbarkeit für die Datei; `None` im Grundzustand (das Feld fehlt dann).
+/// Die Sichtbarkeit, wie sie in die Datei geht: Eine Isolierung ohne isolierten Körper gibt es
+/// nicht (das Dokument beendet sie mit dem letzten); ein solcher Stand gilt als ohne Isolierung.
+fn written_visibility(v: &Visibility) -> std::borrow::Cow<'_, Visibility> {
+    if v.isolation.as_ref().is_some_and(|i| i.isolated.is_empty()) {
+        std::borrow::Cow::Owned(Visibility {
+            isolation: None,
+            ..v.clone()
+        })
+    } else {
+        std::borrow::Cow::Borrowed(v)
+    }
+}
+
 fn visibility_to(v: &Visibility) -> Option<SichtbarkeitDto> {
+    let v = &*written_visibility(v);
     if v.is_default() {
         return None;
     }
+    let keys = |set: &BTreeSet<BodyKey>| -> Vec<[u64; 2]> {
+        set.iter()
+            .map(|k| [k.feature, u64::from(k.index)])
+            .collect()
+    };
     let planes = [
         (StandardPlane::XY, GrundebeneDto::Xy),
         (StandardPlane::XZ, GrundebeneDto::Xz),
@@ -6915,7 +6948,47 @@ fn visibility_to(v: &Visibility) -> Option<SichtbarkeitDto> {
             .filter(|(hidden, _)| *hidden)
             .map(|(_, d)| d)
             .collect(),
+        // Sperre und Isolierung (Format 43) nur, wenn vorhanden: sonst bleibt die Datei
+        // bytegleich.
+        gesperrt: (!v.locked.is_empty()).then(|| GesperrtDto {
+            koerper: keys(&v.locked.bodies),
+            features: v.locked.features.iter().map(|f| f.0).collect(),
+        }),
+        isolierung: v.isolation.as_ref().map(|i| IsolierungDto {
+            isoliert: keys(&i.isolated),
+            koerper: keys(&i.hidden_bodies),
+            features: i.hidden_features.iter().map(|f| f.0).collect(),
+            gruppen: i.hidden_groups.iter().map(|g| g.0).collect(),
+            grundebenen: planes
+                .into_iter()
+                .filter(|(p, _)| i.hidden_origin[origin_slot(*p)])
+                .map(|(_, d)| d)
+                .collect(),
+        }),
     })
+}
+
+/// Platz einer Grundebene in `[XY, XZ, YZ]`.
+fn origin_slot(p: StandardPlane) -> usize {
+    match p {
+        StandardPlane::XY => 0,
+        StandardPlane::XZ => 1,
+        StandardPlane::YZ => 2,
+    }
+}
+
+/// Grundebene aus der Datei.
+fn origin_plane_from(p: GrundebeneDto) -> StandardPlane {
+    match p {
+        GrundebeneDto::Xy => StandardPlane::XY,
+        GrundebeneDto::Xz => StandardPlane::XZ,
+        GrundebeneDto::Yz => StandardPlane::YZ,
+    }
+}
+
+/// Körperschlüssel aus der Datei; ein Index jenseits von `u32` nennt keinen Körper und entfällt.
+fn body_keys_from(list: &[[u64; 2]]) -> BTreeSet<BodyKey> {
+    list.iter().filter_map(|k| body_key_from(*k)).collect()
 }
 
 /// Sichtbarkeit aus der Datei. Verweise auf fehlende Features fallen beim Bauen des Dokuments
@@ -6926,27 +6999,36 @@ fn visibility_from(d: Option<&SichtbarkeitDto>) -> Visibility {
     let Some(d) = d else {
         return v;
     };
-    v.bodies = d
-        .koerper
-        .iter()
-        .filter_map(|[feature, index]| {
-            Some(BodyKey {
-                feature: *feature,
-                index: u32::try_from(*index).ok()?,
-            })
-        })
-        .collect();
+    v.bodies = body_keys_from(&d.koerper);
     v.features = d.features.iter().map(|f| FeatureId(*f)).collect();
     for p in &d.grundebenen {
-        v.set_origin_shown(
-            match p {
-                GrundebeneDto::Xy => StandardPlane::XY,
-                GrundebeneDto::Xz => StandardPlane::XZ,
-                GrundebeneDto::Yz => StandardPlane::YZ,
-            },
-            true,
-        );
+        v.set_origin_shown(origin_plane_from(*p), true);
     }
+    if let Some(g) = &d.gesperrt {
+        v.locked = LockedSet {
+            bodies: body_keys_from(&g.koerper),
+            features: g.features.iter().map(|f| FeatureId(*f)).collect(),
+        };
+    }
+    // Eine Isolierung ohne isolierten Körper gibt es nicht (das Dokument beendet sie mit dem
+    // letzten): Sie entfällt.
+    v.isolation = d.isolierung.as_ref().and_then(|i| {
+        let isolated = body_keys_from(&i.isoliert);
+        if isolated.is_empty() {
+            return None;
+        }
+        let mut hidden_origin = [false; 3];
+        for p in &i.grundebenen {
+            hidden_origin[origin_slot(origin_plane_from(*p))] = true;
+        }
+        Some(Isolation {
+            isolated,
+            hidden_bodies: body_keys_from(&i.koerper),
+            hidden_features: i.features.iter().map(|f| FeatureId(*f)).collect(),
+            hidden_groups: i.gruppen.iter().map(|g| SketchGroupId(*g)).collect(),
+            hidden_origin,
+        })
+    });
     v.ucs_parts = d
         .bks_teile
         .iter()
@@ -8038,6 +8120,21 @@ pub fn decode_version(text: &str, origin: &str) -> Result<Snapshot> {
                 "proj-since-format",
                 what = tr!("proj-feat-appearances"),
                 format = "27"
+            ),
+        ));
+    }
+    if file.format < 43
+        && file
+            .sichtbarkeit
+            .as_ref()
+            .is_some_and(|v| v.gesperrt.is_some() || v.isolierung.is_some())
+    {
+        return Err(ProjectError::corrupt(
+            origin,
+            tr!(
+                "proj-since-format",
+                what = tr!("proj-feat-visibility-layers"),
+                format = "43"
             ),
         ));
     }

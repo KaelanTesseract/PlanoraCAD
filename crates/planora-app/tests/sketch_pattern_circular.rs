@@ -553,7 +553,9 @@ fn esc_right_click_and_tool_change_leave_nothing_not_even_the_centre() {
                     rig.press(Key::Escape);
                 }
                 1 => {
-                    rig.click_with(px(v(30.0, 20.0)), PointerButton::Secondary);
+                    // „Abbrechen“ im Markierungsmenü (TP 8 E3).
+                    let at = px(v(30.0, 20.0));
+                    wheel_cancel(&mut rig, at);
                 }
                 _ => {
                     rig.action(Action::SketchLine);
@@ -976,4 +978,25 @@ fn pure_circular_field_anchor_ignores_count_mode_and_angle() {
     set_mode(&mut s, CircularMode::Angle);
     type_field(&mut s, FieldKind::PatternAngle, "200");
     assert_eq!(anchor(&s), start);
+}
+
+/// „Abbrechen“ aus dem Markierungsmenü: Rechtszug nach links ab `at` (TP 8 E3; der Rechtsklick
+/// allein öffnet nur das Rad).
+fn wheel_cancel(rig: &mut Rig, at: egui::Pos2) {
+    let b = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    rig.frame(vec![egui::Event::PointerMoved(at)]);
+    rig.frame(vec![b(at, true)]);
+    for i in 1..=4 {
+        rig.frame(vec![egui::Event::PointerMoved(
+            at + egui::vec2(-20.0 * i as f32, 0.0),
+        )]);
+    }
+    rig.frame(vec![b(at + egui::vec2(-80.0, 0.0), false)]);
+    rig.frame(vec![]);
+    rig.frame(vec![]);
 }

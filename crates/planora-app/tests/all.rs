@@ -38,6 +38,8 @@ mod axis_use;
 mod balloon_browser;
 #[path = "balloon_tool.rs"]
 mod balloon_tool;
+#[path = "bedienung_timing.rs"]
+mod bedienung_timing;
 #[path = "beispiel_block.rs"]
 mod beispiel_block;
 #[path = "beispiel_flaeche.rs"]
@@ -82,6 +84,10 @@ mod center_of_mass;
 mod close_handling;
 #[path = "comb_dialog.rs"]
 mod comb_dialog;
+#[path = "command_box.rs"]
+mod command_box;
+#[path = "command_catalog.rs"]
+mod command_catalog;
 #[path = "construct_dialog.rs"]
 mod construct_dialog;
 #[path = "construction_point_sketch.rs"]
@@ -204,6 +210,8 @@ mod file_places;
 mod file_places_layout;
 #[path = "file_places_wiring.rs"]
 mod file_places_wiring;
+#[path = "find_in.rs"]
+mod find_in;
 #[path = "finished_sketch_cache.rs"]
 mod finished_sketch_cache;
 #[path = "finished_sketch_dimensions.rs"]
@@ -258,6 +266,8 @@ mod intersect;
 mod iso_dialog;
 #[path = "isocurve_cache.rs"]
 mod isocurve_cache;
+#[path = "isolate.rs"]
+mod isolate;
 #[path = "issue_templates.rs"]
 mod issue_templates;
 #[path = "keymap.rs"]
@@ -288,6 +298,12 @@ mod local_time;
 mod lost_projections_dialog;
 #[path = "main_window.rs"]
 mod main_window;
+#[path = "marking_list.rs"]
+mod marking_list;
+#[path = "marking_view.rs"]
+mod marking_view;
+#[path = "marking_wheel.rs"]
+mod marking_wheel;
 #[path = "material_dialog.rs"]
 mod material_dialog;
 #[path = "material_undo.rs"]
@@ -448,6 +464,8 @@ mod revolve_grip;
 mod revolve_state;
 #[path = "rotate_grip_angle.rs"]
 mod rotate_grip_angle;
+#[path = "running_command.rs"]
+mod running_command;
 #[path = "save_step.rs"]
 mod save_step;
 #[path = "sdk_gleich.rs"]
@@ -468,10 +486,18 @@ mod section_measure;
 mod section_tool;
 #[path = "section_view.rs"]
 mod section_view;
+#[path = "select_boundary.rs"]
+mod select_boundary;
 #[path = "select_filter.rs"]
 mod select_filter;
 #[path = "select_gestures.rs"]
 mod select_gestures;
+#[path = "select_seed.rs"]
+mod select_seed;
+#[path = "select_tools.rs"]
+mod select_tools;
+#[path = "selectable.rs"]
+mod selectable;
 #[path = "selection_model.rs"]
 mod selection_model;
 #[path = "selection_sets_ui.rs"]
@@ -702,6 +728,8 @@ mod timeline_select;
 mod transparency;
 #[path = "tree_ui.rs"]
 mod tree_ui;
+#[path = "ucs_bedienung.rs"]
+mod ucs_bedienung;
 #[path = "ucs_dialog.rs"]
 mod ucs_dialog;
 #[path = "ucs_grip.rs"]

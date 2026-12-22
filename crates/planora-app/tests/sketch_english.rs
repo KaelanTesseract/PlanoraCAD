@@ -234,7 +234,7 @@ fn sketch_speaks_english() {
                 "Automatic\nconstraints",
                 "Sketch constraints",
                 "No constraints yet.",
-                "Finish sketch",
+                "Finish Sketch",
             ],
         );
         shot.assert_has("Zustand", &["Fully constrained"]);

@@ -1,7 +1,7 @@
 //! Skizzenmodus (Graphit, Etappe C): drei schwebende Felder statt des früheren Fensters
 //! „Skizze“. Links die Werkzeugleiste (Symbole, Name und Hinweis beim Überfahren), rechts das
 //! Skizzenfeld (Abhängigkeiten, Maßeingabe, Bearbeiten, Liste der Abhängigkeiten), unten das
-//! Fußfeld (Hinweis zum Werkzeug, Zustand der Skizze, „Skizze beenden“). Es wird nur gezeichnet
+//! Fußfeld (Hinweis zum Werkzeug, Zustand der Skizze, „Skizze fertig stellen“). Es wird nur gezeichnet
 //! und an [`SketchSession`] weitergereicht.
 
 use crate::formula_field::{FX, FormulaField, formula_text, names_hint, value_field_text};
@@ -2118,9 +2118,9 @@ fn status_row(ui: &mut egui::Ui, se: &mut SketchSession, sk: &Sketch) {
     });
 }
 
-/// Fußfeld: rechts „Skizze beenden“, davor der Zustand der Skizze (Farbe nach Schweregrad und
+/// Fußfeld: rechts „Skizze fertig stellen“, davor der Zustand der Skizze (Farbe nach Schweregrad und
 /// Freiheitsgraden), links der Hinweis zum Werkzeug (gekürzt, ganz beim Überfahren). `true`, wenn
-/// „Skizze beenden“ gedrückt wurde. Merkt sich Wunsch- und Mindestbreite für die Geometrie.
+/// „Skizze fertig stellen“ gedrückt wurde. Merkt sich Wunsch- und Mindestbreite für die Geometrie.
 fn foot_field(
     ctx: &egui::Context,
     rect: egui::Rect,

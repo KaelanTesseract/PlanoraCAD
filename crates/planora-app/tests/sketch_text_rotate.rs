@@ -248,8 +248,7 @@ fn right_click_during_the_drag_opens_no_menu_and_restores() {
     drag(&mut s, at + v(-15.0, 6.0));
     {
         let (se_, sk_) = s.session_sketch_mut().unwrap();
-        se_.secondary_click(sk_, (900.0, 900.0));
-        assert!(se_.curve_menu.is_none());
+        assert!(se_.abort_on_right(sk_));
     }
     assert!(sk(&s).text_angle(t).unwrap().abs() < 1e-12);
 }

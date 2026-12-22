@@ -57,7 +57,7 @@ Beim Repo-Link nimmt PlanoraCAD die neueste passende Veröffentlichung (Release)
 
 ## Plug-in benutzen
 
-Die Befehle eines Plug-ins stehen unter **Datei → Zusatzmodule**; hat ein Plug-in mehrere Befehle, stehen sie in einem Untermenü mit seinem Namen. Plug-ins öffnen eigene Dialoge und Meldungen. Ihre Dialoge sehen aus wie die eingebauten: Zahlenfelder mit Einheit nehmen auch Formeln und Parameter des Dokuments an (zum Beispiel `Breite/2`, mit fx), dazu gibt es Auswahllisten, Knopfgruppen, Tabellen, aufklappbare Gruppen und den Knopf **Auswählen** („Im Modell wählen“): Er startet die Auswahl einer Skizze oder eines Profils in der Ansicht; Esc, Rechtsklick oder ein zweiter Klick auf den Knopf brechen ab und lassen die bisherige Wahl stehen. Während eine Skizze offen ist, ist der Knopf gesperrt („Erst die Skizze beenden.“), und ohne das Recht „Modell lesen“ geht er nicht.
+Die Befehle eines Plug-ins stehen unter **Datei → Zusatzmodule**; hat ein Plug-in mehrere Befehle, stehen sie in einem Untermenü mit seinem Namen. Plug-ins öffnen eigene Dialoge und Meldungen. Ihre Dialoge sehen aus wie die eingebauten: Zahlenfelder mit Einheit nehmen auch Formeln und Parameter des Dokuments an (zum Beispiel `Breite/2`, mit fx), dazu gibt es Auswahllisten, Knopfgruppen, Tabellen, aufklappbare Gruppen und den Knopf **Auswählen** („Im Modell wählen“): Er startet die Auswahl einer Skizze oder eines Profils in der Ansicht; Esc, Rechtsklick oder ein zweiter Klick auf den Knopf brechen ab und lassen die bisherige Wahl stehen. Während eine Skizze offen ist, ist der Knopf gesperrt („Erst die Skizze fertig stellen.“), und ohne das Recht „Modell lesen“ geht er nicht.
 
 Will ein Plug-in eine Datei lesen oder schreiben (Import, Export), öffnet es den Datei-Dialog von PlanoraCAD. Das Plug-in bekommt nur genau die Datei, die du dort wählst; beim Speichern fragt PlanoraCAD vor dem Überschreiben.
 
@@ -112,7 +112,7 @@ Mit dem Recht „Modell ändern“ kann ein Plug-in Körper ins Modell setzen, z
 
 Manche Plug-ins speichern eigene Daten im Dokument (zum Beispiel eine Platine). Diese Daten gehören zum Dokument wie Skizzen und Körper:
 
-- Jede Änderung durch einen Plug-in-Befehl ist **ein** Rückgängig-Schritt mit dem Text, den das Plug-in dafür angibt (auch mit Werten, etwa „Raster füllen: 400 Rechtecke“); **Rückgängig** und **Wiederholen** nehmen Modell und Plug-in-Daten immer gemeinsam zurück.
+- Jede Änderung durch einen Plug-in-Befehl ist **ein** Rückgängig-Schritt mit dem Text, den das Plug-in dafür angibt (auch mit Werten, etwa „Raster füllen: 400 Rechtecke“); **Rückgängig** und **Wiederherstellen** nehmen Modell und Plug-in-Daten immer gemeinsam zurück.
 - Manche Befehle bleiben über mehrere Klicks offen und werden trotzdem **ein** Schritt (etwa „Rechtecke verschieben“ in „Beispiel-Fläche“: beliebig oft ziehen, **Eingabe** übernimmt, **Esc** verwirft). Drückst du währenddessen **Strg+Z** (oder **Strg+Y**), wechselst oder schließt du das Tab, öffnest du eine Skizze oder lädt das Dokument neu, bricht PlanoraCAD den offenen Befehl ab, wie Fusion: Es bleibt nichts davon, und Strg+Z nimmt dabei keinen älteren Schritt zurück. Speicherst du währenddessen, wird der Stand ohne den offenen Befehl gespeichert.
 - Speichern, Versionen und Autosicherung enthalten die Daten. In der `.pcad`-Datei liegen sie im Ordner `plugin-daten`; gleiche Daten liegen dort nur einmal, auch über viele Versionen. Dateien ohne Plug-in-Daten bleiben genau wie bisher.
 - Je Plug-in höchstens 64 MiB, alle zusammen höchstens 512 MiB je Dokument.

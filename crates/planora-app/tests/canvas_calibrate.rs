@@ -341,12 +341,21 @@ fn esc_leaves_nothing() {
             .is_empty()
         );
     }
-    // Rechtsklick ebenso.
+    // Rechtsklick öffnet das Markierungsmenü, Kalibrieren läuft weiter (TP 8 E3); Esc schließt
+    // erst das Menü, dann bricht es ab.
     s.start_calibrate(id).unwrap();
     let k = corners(s, id);
     v.click(s, screen_of(s, at(k, 0.3, 0.5)), PointerButton::Primary);
     v.click(s, screen_of(s, at(k, 0.4, 0.5)), PointerButton::Secondary);
-    assert!(s.calibrate.is_none(), "Rechtsklick bricht ab");
+    assert!(s.calibrate.is_some(), "Rechtsklick lässt Kalibrieren");
+    assert!(s.marking.is_some(), "Rechtsklick öffnet das Rad");
+    v.key(s, Key::Escape);
+    assert!(
+        s.marking.is_none() && s.calibrate.is_some(),
+        "Esc schließt das Rad"
+    );
+    v.key(s, Key::Escape);
+    assert!(s.calibrate.is_none(), "Esc bricht ab");
     // Enter mit dem unveränderten gemessenen Abstand ändert nichts.
     pick_two(&mut v, s, id);
     v.key(s, Key::Enter);
@@ -463,7 +472,7 @@ fn calibrate_disabled_while_sketch_open() {
     // Gesperrt: Start, Menü und Taste.
     assert_eq!(
         tab.state.start_calibrate(id),
-        Err("Erst die Skizze beenden".to_string())
+        Err("Erst die Skizze fertig stellen".to_string())
     );
     assert!(tab.state.calibrate.is_none());
     let menu = context_menu(&mut tab.state, &name, "Kalibrieren");
@@ -474,7 +483,7 @@ fn calibrate_disabled_while_sketch_open() {
     planora_app::commands::run_action(&mut ws, Action::CanvasCalibrate);
     let s = &ws.active_tab().state;
     assert!(s.calibrate.is_none());
-    assert_eq!(s.message.as_deref(), Some("Erst die Skizze beenden"));
+    assert_eq!(s.message.as_deref(), Some("Erst die Skizze fertig stellen"));
     // Ohne Skizze startet die Taste mit der gewählten Leinwand.
     ws.active_tab_mut().state.close_sketch();
     ws.active_tab_mut().state.select_canvas(id);

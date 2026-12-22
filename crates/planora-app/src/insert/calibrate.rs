@@ -359,7 +359,7 @@ fn screen_of(state: &AppState, cam: &OrbitCamera, rect: Rect, p: DVec2) -> Optio
 }
 
 /// Eingaben der Ansicht im Modus „Kalibrieren“: Zeigen und Klicken setzen die Punkte, Esc und
-/// Rechtsklick brechen ab, nach dem zweiten Punkt das Abstandsfeld. Verschwindet die Leinwand
+/// „Abbrechen“ im Markierungsmenü brechen ab (der Rechtsklick öffnet das Menü, TP 8 E3), nach dem zweiten Punkt das Abstandsfeld. Verschwindet die Leinwand
 /// (Löschen, Ausblenden, Rückgängig) oder öffnet sich eine Skizze, endet der Modus.
 pub fn view_input(ui: &mut egui::Ui, rect: Rect, state: &mut AppState, response: &egui::Response) {
     let ctx = ui.ctx().clone();
@@ -369,7 +369,9 @@ pub fn view_input(ui: &mut egui::Ui, rect: Rect, state: &mut AppState, response:
     }
     let esc = ui.input(|i| i.key_pressed(Key::Escape))
         && (field_has_keyboard(&ctx) || !crate::viewport::typing(&ctx));
-    if esc || response.secondary_clicked() {
+    let cancel_request = state.confirm_for(crate::running_command::RunningKind::PickMode)
+        == Some(crate::running_command::Confirm::Cancel);
+    if esc || cancel_request {
         if field_has_keyboard(&ctx) {
             ctx.memory_mut(|m| {
                 if let Some(id) = m.focused() {

@@ -1,7 +1,7 @@
 //! Formeln in Skizzenmaßen (Aufgabe 11): Das Maßfeld der offenen Skizze nimmt Zahlen oder
 //! Formeln mit Parameternamen, die Liste der Abhängigkeiten markiert Formelmaße mit „fx“, der
 //! Zeichenbereich zeigt weiter den Wert. Formeln liegen im Entwurf der Sitzung, sind Schritte
-//! im Skizzenverlauf („Formel ändern“) und gehen mit „Skizze beenden“ als ein Schritt ins
+//! im Skizzenverlauf („Formel ändern“) und gehen mit „Skizze fertig stellen“ als ein Schritt ins
 //! Dokument. Mit der ganzen App (`eframe::App::ui`), echten Tasten (ein Zeichen je Bild) und
 //! Mausklicks.
 
@@ -767,14 +767,14 @@ fn close_writes_formulas() {
     enter(&c, &mut r.app, SIZE);
     settle(&c, &mut r.app, SIZE);
     let edits = state(&mut r.app).document.edit_count();
-    // „Skizze beenden“ über den Knopf im Fuß.
+    // „Skizze fertig stellen“ über den Knopf im Fuß.
     let shot = settle(&c, &mut r.app, SIZE);
     let foot = shell_panels::field_rects(&c)
         .into_iter()
         .find(|(n, _)| *n == "Fuß")
         .unwrap()
         .1;
-    let end = shot.find_in(foot, "Skizze beenden").rect.center();
+    let end = shot.find_in(foot, "Skizze fertig stellen").rect.center();
     click(&c, &mut r.app, SIZE, end);
     settle(&c, &mut r.app, SIZE);
     let s = state(&mut r.app);

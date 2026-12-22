@@ -1124,7 +1124,27 @@ fn body(ui: &mut egui::Ui, state: &mut AppState, index: usize) {
     }
 
     ui.separator();
+    // Mehrere Flächen oder Kanten des Körpers gewählt (etwa nach „Auswahl invertieren“): die
+    // Anzahl statt der Art der zuletzt gewählten.
+    let count = |face: bool| {
+        state
+            .selection
+            .items()
+            .iter()
+            .filter(|p| match p {
+                Pick::Face(f) => face && f.body == index,
+                Pick::Edge(e) => !face && e.body == index,
+                _ => false,
+            })
+            .count()
+    };
     match state.primary_pick() {
+        Some(Pick::Face(f)) if f.body == index && count(true) > 1 => {
+            ui.label(theme::value(tr!("props-selected-faces", n = count(true))));
+        }
+        Some(Pick::Edge(e)) if e.body == index && count(false) > 1 => {
+            ui.label(theme::value(tr!("props-selected-edges", n = count(false))));
+        }
         Some(Pick::Face(f)) if f.body == index => {
             match state.kernel.face_kind(&state.bodies[index].solid, f.face) {
                 Some(kind) => {

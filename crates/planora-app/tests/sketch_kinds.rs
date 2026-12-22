@@ -767,7 +767,15 @@ fn escape_at_stage_one_leaves_nothing() {
 
 #[test]
 fn right_click_at_stage_one_leaves_nothing() {
-    leaves_nothing(|rig| rig.click_with(SPOT_C, PointerButton::Secondary));
+    // Der Rechtsklick öffnet das Rad, das Werkzeug läuft weiter; „Abbrechen“ darin räumt ab.
+    leaves_nothing(|rig| {
+        rig.click_with(SPOT_C, PointerButton::Secondary);
+        assert_eq!(rig.se().pending_pos.len(), 1, "Rechtsklick bricht nicht ab");
+        assert!(rig.st().marking.is_some(), "Rad offen");
+        rig.press(Key::Escape);
+        assert!(rig.st().marking.is_none());
+        wheel_cancel(rig, SPOT_C);
+    });
 }
 
 #[test]
@@ -960,4 +968,25 @@ fn planned_kinds_have_no_plan_yet_and_draw_without_panic() {
         assert_eq!(rig.se().kind_of(kind.tool()), Some(kind));
         rig.press(Key::Escape);
     }
+}
+
+/// „Abbrechen“ aus dem Markierungsmenü: Rechtszug nach links ab `at` (TP 8 E3; der Rechtsklick
+/// allein öffnet nur das Rad).
+fn wheel_cancel(rig: &mut Rig, at: egui::Pos2) {
+    let b = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    rig.frame(vec![egui::Event::PointerMoved(at)]);
+    rig.frame(vec![b(at, true)]);
+    for i in 1..=4 {
+        rig.frame(vec![egui::Event::PointerMoved(
+            at + egui::vec2(-20.0 * i as f32, 0.0),
+        )]);
+    }
+    rig.frame(vec![b(at + egui::vec2(-80.0, 0.0), false)]);
+    rig.frame(vec![]);
+    rig.frame(vec![]);
 }

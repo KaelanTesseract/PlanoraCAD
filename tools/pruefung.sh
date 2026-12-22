@@ -84,6 +84,10 @@ messtests() {
         -E 'package(planora-kernel)' || rc=1
     cargo nextest run --cargo-profile release "${args[@]}" --run-ignored only --no-fail-fast \
         -E 'not package(planora-kernel)' --test-threads 1 || rc=1
+    # Aus planora-mesh nur die Zeitmessung „Nach Begrenzung“; die übrigen ignorierten Reihen dort
+    # sind lange Genauigkeitsläufe ohne Zeitgrenze.
+    cargo nextest run --cargo-profile release -p planora-mesh --run-ignored only --no-fail-fast \
+        -E 'test(/^inside_timing::/)' --test-threads 1 || rc=1
     return $rc
 }
 schritt "Messtests (release, ignored)" messtests

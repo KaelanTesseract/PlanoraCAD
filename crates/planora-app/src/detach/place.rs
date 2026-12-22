@@ -76,6 +76,12 @@ pub const DIALOG_KEYS: &[&str] = &[
     "isocurves",
     // Prüfen → Krümmungskammanalyse (10h)
     "curvature_comb",
+    // Auswählen → Auswahlwerkzeuge → Nach Name wählen, Nach Begrenzung auswählen, Auswahl nach
+    // Größe, Anfangsknoten und Umgrenzung (TP 8 E3)
+    "select_by_name",
+    "select_by_boundary",
+    "select_by_size",
+    "select_seed_boundary",
     // Einfügen (Skizzen 9)
     "insert_dxf",
     "insert_svg",

@@ -211,6 +211,20 @@ pub fn primary_navigates(km: &Keymap, ui: &egui::Ui, allowed: &[Action]) -> bool
         .is_some()
 }
 
+/// Liegt Schwenken oder Drehen der Ansicht mit genau den gerade gehaltenen Umschalttasten auf der
+/// rechten Taste? Dann gehört der Rechtszug der Ansicht, und das Markierungsmenü gibt es nur per
+/// Klick (TP 8 E3, Spec §5.6).
+pub fn right_drag_navigates(km: &Keymap, ui: &egui::Ui) -> bool {
+    pick(
+        km,
+        &[Action::ViewPan, Action::ViewOrbit],
+        held_modifiers(ui),
+        |b| b == MouseButton::Right,
+        |_| false,
+    )
+    .is_some()
+}
+
 /// Das Mausrad dieses Bilds, wenn eine Radgeste von [`Action::ViewZoom`] genau die
 /// Umschalttasten des Drehens hat: `scroll` in Punkten (positiv = hineinzoomen) und `factor`, der Zoomfaktor, in den egui Strg+Rad umrechnet (1 ohne Strg).
 /// egui glättet das Rad über mehrere Bilder und leitet es mit Umschalt in die Waagrechte, mit

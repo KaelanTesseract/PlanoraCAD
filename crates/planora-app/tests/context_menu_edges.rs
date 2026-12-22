@@ -1,5 +1,5 @@
-//! Rechtsklickmenüs an der Zeigerstelle bleiben im Fenster: das Menü der offenen Skizze
-//! (Kopieren/Ausschneiden/Einfügen) und das Menü fertiger Skizzengeometrie (Skizze bearbeiten,
+//! Rad und Liste des Markierungsmenüs an der Zeigerstelle bleiben im Fenster: die Liste der offenen
+//! Skizze (Kopieren/Ausschneiden/Einfügen) und die fertiger Skizzengeometrie (Skizze bearbeiten,
 //! Ausblenden). Ein Rechtsklick nahe der unteren rechten Ecke der Ansicht öffnet sie ganz im Bild.
 //! Echte Klicks, 1920 × 1080.
 
@@ -133,8 +133,10 @@ fn open_sketch_menu_stays_inside_at_the_corner() {
     let mut r = Rig::new(s);
     r.frame(vec![]);
     let seen = r.right_click(CORNER);
-    let menu = r.s.sketch_session.as_ref().and_then(|se| se.curve_menu);
-    assert!(menu.is_some(), "Menü offen");
+    assert!(
+        r.s.marking.as_ref().is_some_and(|m| m.is_open()),
+        "Menü offen"
+    );
     assert_inside(
         &seen,
         &[
@@ -180,12 +182,15 @@ fn finished_sketch_menu_stays_inside_at_the_corner() {
     let mut r = Rig::new(s);
     r.frame(vec![]);
     let seen = r.right_click(CORNER);
-    assert!(r.s.sketch_pick_menu.is_some(), "Menü offen");
+    assert!(
+        r.s.marking.as_ref().is_some_and(|m| m.is_open()),
+        "Menü offen"
+    );
     assert_inside(
         &seen,
         &[
             t("action-sketch-edit-picked"),
-            t("action-sketch-hide-picked"),
+            t("action-toggle-visibility"),
         ],
     );
 }

@@ -412,7 +412,8 @@ fn esc_after_first_click_leaves_nothing() {
                     rig.press(Key::Escape);
                 }
                 1 => {
-                    rig.right_click(AWAY);
+                    // „Abbrechen“ im Markierungsmenü (TP 8 E3).
+                    wheel_cancel(&mut rig, AWAY);
                 }
                 _ => {
                     let (se, sk) = rig.st().session_sketch_mut().unwrap();
@@ -559,7 +560,8 @@ fn esc_in_rho_leaves_nothing() {
                 rig.press(Key::Escape);
             }
             1 => {
-                rig.right_click(AWAY);
+                // „Abbrechen“ im Markierungsmenü (TP 8 E3).
+                wheel_cancel(&mut rig, AWAY);
             }
             _ => {
                 let (se, sk) = rig.st().session_sketch_mut().unwrap();
@@ -1048,4 +1050,25 @@ fn fit_spline_action_has_its_id() {
         let hint = t("sketch-tool-spline-hint");
         assert!(hint.contains("Stützpunkte"), "{hint}");
     });
+}
+
+/// „Abbrechen“ aus dem Markierungsmenü: Rechtszug nach links ab `at` (TP 8 E3; der Rechtsklick
+/// allein öffnet nur das Rad).
+fn wheel_cancel(rig: &mut Rig, at: egui::Pos2) {
+    let b = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    rig.frame(vec![egui::Event::PointerMoved(at)]);
+    rig.frame(vec![b(at, true)]);
+    for i in 1..=4 {
+        rig.frame(vec![egui::Event::PointerMoved(
+            at + egui::vec2(-20.0 * i as f32, 0.0),
+        )]);
+    }
+    rig.frame(vec![b(at + egui::vec2(-80.0, 0.0), false)]);
+    rig.frame(vec![]);
+    rig.frame(vec![]);
 }

@@ -19,6 +19,8 @@ pub mod cards;
 pub mod catalog_hint;
 pub mod center_of_mass;
 pub mod comb_dialog;
+pub mod command_box;
+pub mod command_catalog;
 pub mod commands;
 pub mod compound_build;
 pub mod construct_dialog;
@@ -52,6 +54,7 @@ pub mod feedback;
 pub mod feedback_dialog;
 pub mod feedback_shot;
 pub mod file_chooser;
+pub mod find_in;
 pub mod finished_cache;
 pub mod fonts;
 pub mod fonts_library;
@@ -69,6 +72,7 @@ pub mod interference_job;
 pub mod interference_mesh;
 pub mod iso_dialog;
 pub mod isocurve_cache;
+pub mod isolate;
 pub mod isoparametric_dialog;
 pub mod jobs;
 pub mod keymap;
@@ -76,6 +80,7 @@ pub mod local_time;
 pub mod logo;
 pub mod lost_projections_dialog;
 pub mod main_window;
+pub mod marking_menu;
 pub mod mass_cache;
 pub mod material_dialog;
 pub mod measure_dialog;
@@ -133,11 +138,16 @@ pub mod pull_dialog;
 pub mod pull_pick;
 pub mod revolve_dialog;
 pub mod revolve_grip;
+pub mod running_command;
 pub mod section_analysis;
 pub mod section_cache;
 pub mod section_tool;
+pub mod select_boundary;
 pub mod select_drag;
 pub mod select_filter;
+pub mod select_seed;
+pub mod select_tools;
+pub mod selectable;
 pub mod selection;
 pub mod selection_sets;
 pub mod settings_window;
@@ -208,6 +218,82 @@ pub fn running_version() -> planora_update::Version {
 /// Hilfen für die fensterlosen Oberflächentests.
 #[doc(hidden)]
 pub mod testing {
+    /// Bildschirm der fensterlosen Oberflächentests (1920 × 1080).
+    pub const SCREEN: egui::Rect = egui::Rect {
+        min: egui::pos2(0.0, 0.0),
+        max: egui::pos2(1920.0, 1080.0),
+    };
+
+    /// egui-Kontext mit den Schriften und dem dunklen Stil der App.
+    pub fn ui_context() -> egui::Context {
+        let c = egui::Context::default();
+        c.set_fonts(crate::fonts::definitions());
+        crate::theme::apply(&c, true);
+        c
+    }
+
+    /// Eingabe eines Bildes auf [`SCREEN`] mit `events`.
+    pub fn raw_input(events: Vec<egui::Event>) -> egui::RawInput {
+        egui::RawInput {
+            screen_rect: Some(SCREEN),
+            events,
+            ..Default::default()
+        }
+    }
+
+    /// Ein Klick mit der Taste `b` an `pos` (Zeiger hin, drücken, loslassen).
+    pub fn click(pos: egui::Pos2, b: egui::PointerButton) -> Vec<egui::Event> {
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: b,
+            pressed,
+            modifiers: egui::Modifiers::default(),
+        };
+        vec![egui::Event::PointerMoved(pos), button(true), button(false)]
+    }
+
+    /// Mitte des ersten gezeichneten Textes, der mit `prefix` beginnt.
+    pub fn find_text(out: &egui::FullOutput, prefix: &str) -> Option<egui::Pos2> {
+        fn walk(shape: &egui::epaint::Shape, prefix: &str) -> Option<egui::Pos2> {
+            match shape {
+                egui::epaint::Shape::Text(t) if t.galley.text().starts_with(prefix) => {
+                    Some(t.visual_bounding_rect().center())
+                }
+                egui::epaint::Shape::Vec(v) => v.iter().find_map(|s| walk(s, prefix)),
+                _ => None,
+            }
+        }
+        out.shapes.iter().find_map(|c| walk(&c.shape, prefix))
+    }
+
+    /// Ein Bild des Browsers (`browser::show`) mit `events`; liefert alle Texte und die Lage von
+    /// `prefix`.
+    pub fn tree_frame(
+        c: &egui::Context,
+        s: &mut crate::state::AppState,
+        events: Vec<egui::Event>,
+        prefix: &str,
+    ) -> (String, Option<egui::Pos2>) {
+        let out = c.run_ui(raw_input(events), |ui| crate::browser::show(ui, s));
+        let r = (collect_texts(&out), find_text(&out, prefix));
+        out.drop_without_applying_deltas();
+        r
+    }
+
+    /// Rechtsklick auf die Browserzeile `row`; liefert die Texte des offenen Kontextmenüs (mit
+    /// dem Baum) und die Lage von `entry` darin.
+    pub fn tree_menu(
+        c: &egui::Context,
+        s: &mut crate::state::AppState,
+        row: &str,
+        entry: &str,
+    ) -> (String, Option<egui::Pos2>) {
+        let (texts, pos) = tree_frame(c, s, vec![], row);
+        let pos = pos.unwrap_or_else(|| panic!("Zeile {row}:\n{texts}"));
+        tree_frame(c, s, click(pos, egui::PointerButton::Secondary), "");
+        tree_frame(c, s, vec![], entry)
+    }
+
     /// Alle Texte der gezeichneten Formen eines Bildes (auch verschachtelte), je Zeile einer.
     pub fn collect_texts(out: &egui::FullOutput) -> String {
         fn walk(shape: &egui::epaint::Shape, seen: &mut String) {

@@ -675,6 +675,7 @@ impl BlendDialog {
         let scope = state.document.param_scope();
         let mut errors: Vec<String> = Vec::new();
         let mut field_enter = false;
+        let popup_open = egui::Popup::is_any_open(ctx);
         Dialog::new(self.title(), DialogSize::Normal)
             .dock_key(self.dock_key())
             .id(self.window_id())
@@ -802,9 +803,12 @@ impl BlendDialog {
                 for e in errors.iter().chain(&own) {
                     ui.colored_label(error_color(dark), e);
                 }
+                // Wie in Fusion: ohne Kante gibt es nichts zu übernehmen; Knopf, Enter und OK im
+                // Rad sind dann gesperrt (TP 8 E3).
+                let ready = errors.is_empty() && self.chosen_edges(state).is_some();
                 ui.horizontal(|ui| {
                     if ui
-                        .add_enabled(errors.is_empty(), egui::Button::new(tr!("create-create")))
+                        .add_enabled(ready, egui::Button::new(tr!("create-create")))
                         .clicked()
                     {
                         run = true;
@@ -813,8 +817,13 @@ impl BlendDialog {
                         cancel = true;
                     }
                 });
-                // Wie in Fusion: ein Enter direkt im Feld übernimmt.
-                run |= crate::dialog::enter_confirms(ui, field_enter, errors.is_empty());
+                // Ein Enter direkt im Feld übernimmt; Esc (und Abbrechen von außen) bricht ab wie
+                // der Knopf, außer eine Auswahlliste ist offen.
+                let (enter, esc) = crate::surface_project_dialog::keys(ui, ready);
+                run |= ready && field_enter || enter;
+                if !popup_open && esc {
+                    cancel = true;
+                }
             });
         let keep = if run {
             self.execute(state)

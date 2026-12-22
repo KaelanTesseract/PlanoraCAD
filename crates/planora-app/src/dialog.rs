@@ -20,6 +20,13 @@ pub fn close_label() -> String {
 /// [`forget_name_field`] aufrufen, damit das nächste Öffnen wieder markiert. Liefert `true`, wenn
 /// im Feld Enter gedrückt wurde.
 pub fn name_field(ui: &mut egui::Ui, id: egui::Id, name: &mut String) -> bool {
+    let r = name_field_response(ui, id, name);
+    left_with_enter(ui, &r)
+}
+
+/// Wie [`name_field`], liefert aber die Antwort des Felds (z. B. für Esc im Feld:
+/// `lost_focus()` und Esc in diesem Bild).
+pub fn name_field_response(ui: &mut egui::Ui, id: egui::Id, name: &mut String) -> egui::Response {
     let fresh = id.with("planora-name-field-fresh");
     let ctx = ui.ctx().clone();
     // Im unsichtbaren Messdurchgang des ersten Bilds gäbe egui den Fokus gleich wieder ab.
@@ -35,8 +42,7 @@ pub fn name_field(ui: &mut egui::Ui, id: egui::Id, name: &mut String) -> bool {
         st.store(&ctx, id);
         ctx.memory_mut(|m| m.request_focus(id));
     }
-    let r = theme::text_field(ui, egui::TextEdit::singleline(name).id(id));
-    left_with_enter(ui, &r)
+    theme::text_field(ui, egui::TextEdit::singleline(name).id(id))
 }
 
 /// Wurde das Feld mit der Antwort `r` in diesem Bild mit Enter verlassen? Wie in Fusion übernimmt
@@ -72,6 +78,10 @@ pub fn in_own_window(ui: &egui::Ui) -> bool {
 /// nur hier).
 pub fn escape_pressed(ui: &egui::Ui, consume: bool) -> bool {
     let ctx = ui.ctx();
+    // „Abbrechen“ von außen (Rad) für dieses Befehlsfenster wirkt wie Esc hier.
+    if cancel_requested(ui) {
+        return true;
+    }
     let esc = |i: &egui::InputState| i.key_pressed(egui::Key::Escape);
     let take = |i: &mut egui::InputState| {
         if consume {
@@ -88,6 +98,31 @@ pub fn escape_pressed(ui: &egui::Ui, consume: bool) -> bool {
         return true;
     }
     false
+}
+
+/// Liegt für das Fenster `id` in diesem Durchgang „OK“ von außen an (Rad, Tastenbelegung;
+/// [`crate::state::AppState::request_confirm`])? Wirkt wie ein Tastendruck: in dem Durchgang
+/// des Fensters, in dem es sie zuerst liest.
+pub fn ok_requested(ui: &egui::Ui, id: egui::Id) -> bool {
+    crate::running_command::window_request(ui.ctx(), id)
+        == Some(crate::running_command::Confirm::Ok)
+}
+
+/// OK von außen für das Befehlsfenster, dessen Inhalt gerade läuft; meldet dabei, ob OK geht
+/// (`ready`, wie der Knopf). Für Fenster, deren OK nur ein Knopf ist (ohne Enter): Das Ergebnis
+/// gehört auf denselben Weg wie der Klick auf „OK“.
+pub fn ok_pressed(ui: &egui::Ui, ready: bool) -> bool {
+    crate::running_command::report_ok_ready(ui.ctx(), ready);
+    ready && crate::running_command::current(ui.ctx()).is_some_and(|id| ok_requested(ui, id))
+}
+
+/// „Abbrechen“ von außen für das Befehlsfenster, dessen Inhalt gerade läuft (in
+/// [`escape_pressed`] enthalten; allein für Fenster ohne Esc).
+pub fn cancel_requested(ui: &egui::Ui) -> bool {
+    crate::running_command::current(ui.ctx()).is_some_and(|id| {
+        crate::running_command::window_request(ui.ctx(), id)
+            == Some(crate::running_command::Confirm::Cancel)
+    })
 }
 
 /// Größe der Symbole (Schließen, An-/Abdocken) in der Kopfzeile.
@@ -345,6 +380,25 @@ impl<'a> Dialog<'a> {
         if matches!(open.as_deref(), Some(false)) {
             return None;
         }
+        // Laufender Befehl (TP 8 E3, Spec §5.2): Jedes Befehlsfenster meldet sich hier, an einer
+        // Stelle für alle (auch künftige) Fenster; die Ausnahmen stehen nach Platz in
+        // `running_command::NOT_COMMANDS`. Sein Inhalt (und die Fußzeile) läuft als dieses
+        // Fenster: Seine Enter-/Esc-Stellen lesen OK/Abbrechen von außen über die Id.
+        let command = dock_key.filter(|k| crate::running_command::is_command_key(k));
+        if let Some(key) = command {
+            crate::running_command::shown(ctx, id, key);
+        }
+        let window = command.map(|_| id);
+        let mut add_contents = move |ui: &mut egui::Ui| {
+            let ctx = ui.ctx().clone();
+            crate::running_command::within(&ctx, window, || add_contents(ui))
+        };
+        let footer = footer.map(|mut footer| {
+            move |ui: &mut egui::Ui| {
+                let ctx = ui.ctx().clone();
+                crate::running_command::within(&ctx, window, || footer(ui));
+            }
+        });
         // Aus einem abgedockten Feld geöffnet (Rückfragen und Umbenennen des Baums, Rückfragen
         // der Versionen): eigenes kleines Fenster mittig über dem Feldfenster, nicht im (zu
         // schmalen) Feldfenster; ohne „Abdocken“, nicht gemerkt; feste Rückfragen ebenso.

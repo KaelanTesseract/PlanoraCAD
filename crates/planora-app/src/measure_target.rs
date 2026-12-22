@@ -504,7 +504,8 @@ fn section_edge_under(
     let visible = |t: f64| t > 0.0 && t <= front + depth_tolerance(state, t);
     // Kanten: nächster sichtbarer Linienzug im Bild.
     let mut best: Option<(f32, MeasureTarget)> = None;
-    for &body in result.bodies.keys() {
+    // Gesperrte Körper (Spec §8) bieten keine Schnittkanten an.
+    for &body in result.bodies.keys().filter(|&&b| !state.is_body_locked(b)) {
         for (edge, path) in state.section_cache.edge_paths(body).iter().enumerate() {
             let screen: Vec<Option<Vec2>> = path
                 .iter()
@@ -545,6 +546,9 @@ fn section_region_under(state: &AppState, cursor: Vec2, viewport: Vec2) -> Optio
     }
     let p = o + d * t;
     result.bodies.iter().find_map(|(&body, c)| {
+        if state.is_body_locked(body) {
+            return None;
+        }
         let c = c.contour()?;
         state
             .section_cache
@@ -793,7 +797,10 @@ fn profile_among(
         .sketch_features()
         .into_iter()
         .map(|(id, _)| id)
-        .filter(|&id| open != Some(id) && !state.feature_hidden_in_view(id))
+        // Gesperrte Skizzen („Nicht auswählbar“, Spec §8) zählen nicht.
+        .filter(|&id| {
+            open != Some(id) && !state.feature_hidden_in_view(id) && !state.is_feature_locked(id)
+        })
         .filter_map(|id| {
             let sk = state.document.sketch_of(id)?;
             Some((SketchSource::Finished(id), sk))
@@ -1088,9 +1095,9 @@ fn snapped_near(
         }
         _ => {}
     }
-    // Nachbarn: Kanten sichtbarer B-Rep-Körper, deren Hülle den Zeiger umfasst.
+    // Nachbarn: Kanten sichtbarer, nicht gesperrter B-Rep-Körper, deren Hülle den Zeiger umfasst.
     for (body, b) in state.bodies.iter().enumerate() {
-        if b.kind == BodyKind::Mesh || state.is_body_hidden(body) {
+        if b.kind == BodyKind::Mesh || !state.is_body_pickable(body) {
             continue;
         }
         // Zeilen je Kante, erst bei der ersten NURBS-Kante gebaut.

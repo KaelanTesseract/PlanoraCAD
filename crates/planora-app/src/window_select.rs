@@ -414,8 +414,17 @@ impl<'a> Ctx<'a> {
             return None;
         }
         let planes = if filter.construction && !filter.through {
-            let children = state.ucs_plane_rects().into_iter().map(|(_, _, r)| r);
-            let planes = state.plane_rects().into_iter().map(|(_, r)| r);
+            // Gesperrte Ebenen und BKS (Spec §8) verdecken bei der Wahl nichts.
+            let children = state
+                .ucs_plane_rects()
+                .into_iter()
+                .filter(|(id, _, _)| !state.is_feature_locked(*id))
+                .map(|(_, _, r)| r);
+            let planes = state
+                .plane_rects()
+                .into_iter()
+                .filter(|(id, _)| !state.is_feature_locked(*id))
+                .map(|(_, r)| r);
             planes.chain(children).collect()
         } else {
             Vec::new()
@@ -432,8 +441,10 @@ impl<'a> Ctx<'a> {
             crossing: region.crossing(),
             through: filter.through,
             cuts: state.active_cuts(),
+            // Gesperrte Körper (Spec §8) sind für die Wahl durchsichtig: weder Treffer noch
+            // Verdecker.
             shown: (0..state.bodies.len())
-                .filter(|j| !state.is_body_hidden(*j))
+                .filter(|j| state.is_body_pickable(*j))
                 .map(|j| (j, screen_box(&view_proj, viewport, state.bodies[j].bounds)))
                 .collect(),
             planes,
@@ -1003,7 +1014,7 @@ fn pass_vertices(ctx: &Ctx, body: usize, mesh: &Mesh, out: &mut Vec<Pick>) {
 fn pass_sketches(ctx: &Ctx, filter: &SelectFilter, out: &mut Vec<Pick>) {
     let state = ctx.state;
     for (id, sk) in crate::sketch_view::finished_sketches(state) {
-        if state.feature_hidden_in_view(id) {
+        if state.feature_hidden_in_view(id) || state.is_feature_locked(id) {
             continue;
         }
         let cached = crate::sketch_view::finished_data(state, id, sk);
@@ -1052,7 +1063,8 @@ fn pass_construction(ctx: &Ctx, out: &mut Vec<Pick>) {
     let planes = planes
         .map(|(id, rect)| (Pick::Plane(id), rect))
         .chain(children.map(|(id, p, rect)| (Pick::UcsPart(id, UcsPart::Plane(p)), rect)));
-    for (pick, rect) in planes {
+    // Gesperrtes (Spec §8) fällt weg, BKS-Kinder mit ihrem BKS.
+    for (pick, rect) in planes.filter(|(p, _)| !state.is_pick_locked(p)) {
         if ctx.quad_hit(rect.corners()) {
             out.push(pick);
         }
@@ -1062,7 +1074,7 @@ fn pass_construction(ctx: &Ctx, out: &mut Vec<Pick>) {
     let axes = axes
         .map(|(id, a, b, _)| (Pick::Axis(id), a, b))
         .chain(children.map(|(id, x, a, b)| (Pick::UcsPart(id, UcsPart::Axis(x)), a, b)));
-    for (pick, a, b) in axes {
+    for (pick, a, b) in axes.filter(|(p, _, _)| !state.is_pick_locked(p)) {
         // Die Strecke in Stücken, damit die Prüfpunkte über die ganze Länge verteilt liegen.
         let n = MAX_PROBES_PER_ITEM;
         let world: Vec<DVec3> = (0..=n).map(|k| a.lerp(b, k as f64 / n as f64)).collect();
@@ -1080,7 +1092,7 @@ fn pass_construction(ctx: &Ctx, out: &mut Vec<Pick>) {
         .map(|(id, p, _)| (Pick::Point(id), p))
         .chain(origins.map(|(id, p, _)| (Pick::UcsPart(id, UcsPart::Origin), p)))
         .chain(triads.map(|(id, f, _)| (Pick::Ucs(id), f.origin)));
-    for (pick, p) in points {
+    for (pick, p) in points.filter(|(p, _)| !state.is_pick_locked(p)) {
         if ctx.screen(p).is_some_and(|s| ctx.shape.contains(s))
             && (ctx.through || ctx.visible(p, false))
         {

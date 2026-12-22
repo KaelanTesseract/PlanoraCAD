@@ -1550,7 +1550,11 @@ impl PlanoraApp {
     fn run_pressed(&mut self, ctx: &egui::Context, pressed: &[Action], strip_text: bool) {
         for &a in Action::ALL.iter().filter(|a| pressed.contains(a)) {
             let request = commands::run_key_pressed(&mut self.ws, a);
-            if strip_text && matches!(request, MenuRequest::Shortcuts | MenuRequest::Feedback) {
+            // Die Befehlsbox (S) bekommt gleich ein Suchfeld mit Fokus: Das „s“ gehört nicht hinein.
+            let opens_box = matches!(a, Action::CommandBox | Action::SketchCommandBox);
+            if strip_text
+                && (opens_box || matches!(request, MenuRequest::Shortcuts | MenuRequest::Feedback))
+            {
                 // Sicherheitshalber: der Text der Taste soll nicht im neuen Textfeld landen.
                 ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
             }
@@ -2326,7 +2330,7 @@ pub fn show_windows(
 
 /// Datei → Netz importieren …: öffnet das Fenster im zuletzt benutzten Ordner; eine offene
 /// Skizze wird vorher beendet. Nicht in schreibgeschützten Ansichten.
-fn open_import(ws: &mut Workspace) {
+pub(crate) fn open_import(ws: &mut Workspace) {
     let dir = ws.exchange_dir.clone().unwrap_or_else(default_dir);
     let tab = ws.active_tab_mut();
     if tab.read_only || tab.state.try_close_sketch().is_err() {
@@ -2340,7 +2344,7 @@ fn open_import(ws: &mut Workspace) {
 
 /// Datei → STEP importieren …: wie [`open_import`]. Die offene Skizze wird schon hier beendet
 /// (nicht erst beim Import), damit Rückgängig des Imports nur die Körper zurücknimmt.
-fn open_step_import(ws: &mut Workspace) {
+pub(crate) fn open_step_import(ws: &mut Workspace) {
     let dir = ws.exchange_dir.clone().unwrap_or_else(default_dir);
     let tab = ws.active_tab_mut();
     if tab.read_only || tab.state.try_close_sketch().is_err() {
@@ -2407,7 +2411,7 @@ pub(crate) fn open_insert_svg(ws: &mut Workspace) {
 }
 
 /// Öffnet das Fenster „Leinwand“ (Menü „Einfügen“, Taste). Gesperrt, solange eine Skizze offen
-/// ist (Meldung „Erst die Skizze beenden“); andere Befehlsfenster, die in der Ansicht wählen,
+/// ist (Meldung „Erst die Skizze fertig stellen“); andere Befehlsfenster, die in der Ansicht wählen,
 /// schließen. Nicht in schreibgeschützten Ansichten.
 pub(crate) fn open_insert_canvas(ws: &mut Workspace) {
     let dir = ws.exchange_dir.clone().unwrap_or_else(default_dir);
@@ -2441,7 +2445,7 @@ pub(crate) fn open_insert_canvas(ws: &mut Workspace) {
 
 /// Menü „Einfügen“ (Skizzen 9): „DXF einfügen …“, „SVG einfügen …“ und „Leinwand …“, je mit der
 /// Taste aus der Belegung. „Leinwand …“ ist gesperrt, solange eine Skizze offen ist (Hinweis
-/// „Erst die Skizze beenden“).
+/// „Erst die Skizze fertig stellen“).
 #[doc(hidden)]
 pub fn insert_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     let hint = |ws: &Workspace, a| keymap::shortcut_hint(&ws.keymap, a);
@@ -2450,27 +2454,19 @@ pub fn insert_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         hint(ws, Action::InsertSvg),
         hint(ws, Action::InsertCanvas),
     );
-    if shortcut_button(ui, true, Icon::Import, &tr!("menu-insert-dxf"), dxf_keys).clicked() {
-        commands::run_action(ws, Action::InsertDxf);
-        ui.close();
-    }
-    if shortcut_button(ui, true, Icon::Import, &tr!("menu-insert-svg"), svg_keys).clicked() {
-        commands::run_action(ws, Action::InsertSvg);
-        ui.close();
-    }
-    let lock = ws.active_tab().state.canvas_lock();
-    if shortcut_button(
-        ui,
-        lock.is_none(),
-        Icon::Import,
-        &tr!("menu-insert-canvas"),
-        canvas_keys,
-    )
-    .on_disabled_hover_text(lock.unwrap_or_default())
-    .clicked()
-    {
-        commands::run_action(ws, Action::InsertCanvas);
-        ui.close();
+    for (action, label, keys) in [
+        (Action::InsertDxf, tr!("menu-insert-dxf"), dxf_keys),
+        (Action::InsertSvg, tr!("menu-insert-svg"), svg_keys),
+        (Action::InsertCanvas, tr!("menu-insert-canvas"), canvas_keys),
+    ] {
+        let available = crate::command_catalog::availability(ws, action);
+        if shortcut_button(ui, available.is_ok(), Icon::Import, &label, keys)
+            .on_disabled_hover_text(available.err().unwrap_or_default())
+            .clicked()
+        {
+            commands::run_action_from(ws, action, commands::Origin::Menu);
+            ui.close();
+        }
     }
     // Befehle der Plug-ins an `menu.insert`, gesperrt wie die Plug-in-Befehle überhaupt.
     let locked = crate::plugin_places::lock(ws);
@@ -2481,8 +2477,30 @@ pub fn insert_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     }
 }
 
+/// Untermenü „Auswahlwerkzeuge“ (TP 8 E3, Spec §7): die Einträge aus
+/// [`crate::select_tools::MENU`], gesperrt nach dem Katalog mit Grund als Hinweis.
+fn select_tools_entries(ui: &mut egui::Ui, ws: &mut Workspace) {
+    for &action in crate::select_tools::MENU {
+        let keys = keymap::shortcut_hint(&ws.keymap, action);
+        let available = crate::command_catalog::availability(ws, action);
+        if shortcut_button(
+            ui,
+            available.is_ok(),
+            Icon::ToolSelect,
+            &action.label(),
+            keys,
+        )
+        .on_disabled_hover_text(available.err().unwrap_or_default())
+        .clicked()
+        {
+            commands::run_action_from(ws, action, commands::Origin::Menu);
+            ui.close();
+        }
+    }
+}
+
 /// Menü „Auswählen“ (TP 8, Spec §5.4) wie in Fusion: die drei Werkzeuge der Ziehauswahl mit
-/// Häkchen am aktiven, Untermenü „Auswahlpriorität“ (Körper, Fläche, Kante; Häkchen an der
+/// Häkchen am aktiven, Untermenü „Auswahlwerkzeuge“ (Spec §7), Untermenü „Auswahlpriorität“ (Körper, Fläche, Kante; Häkchen an der
 /// aktiven, erneut gewählt hebt sie auf) und Untermenü „Auswahlfilter“ (oben „Durch alles
 /// wählen“ und „Alles auswählen“, dann je Art ein Häkchen). Alles gilt für alle Tabs und wird
 /// nicht gespeichert.
@@ -2501,6 +2519,7 @@ pub fn select_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
             ui.close();
         }
     }
+    ui.menu_button(tr!("menu-select-tools"), |ui| select_tools_entries(ui, ws));
     ui.separator();
     ui.menu_button(tr!("menu-select-priority"), |ui| {
         for (priority, action) in [
@@ -2627,7 +2646,15 @@ pub fn file_menu(ui: &mut egui::Ui, ws: &mut Workspace) -> MenuRequest {
         ui.close();
     }
     ui.separator();
-    if shortcut_button(ui, !read_only, Icon::Save, &tr!("common-save"), save_keys).clicked() {
+    if shortcut_button(
+        ui,
+        crate::command_catalog::availability(ws, Action::Save).is_ok(),
+        Icon::Save,
+        &tr!("common-save"),
+        save_keys,
+    )
+    .clicked()
+    {
         commands::run_action(ws, Action::Save);
         ui.close();
     }
@@ -2642,34 +2669,42 @@ pub fn file_menu(ui: &mut egui::Ui, ws: &mut Workspace) -> MenuRequest {
         ui.close();
     }
     ui.separator();
-    let any = !ws.active_tab().state.bodies.is_empty();
-    if shortcut_button(ui, any, Icon::Export, &tr!("menu-file-export"), export_keys)
-        .on_disabled_hover_text(tr!("menu-file-export-disabled"))
-        .clicked()
+    let export = crate::command_catalog::availability(ws, Action::Export);
+    if shortcut_button(
+        ui,
+        export.is_ok(),
+        Icon::Export,
+        &tr!("menu-file-export"),
+        export_keys,
+    )
+    .on_disabled_hover_text(export.err().unwrap_or_default())
+    .clicked()
     {
         commands::run_action(ws, Action::Export);
         ui.close();
     }
+    let import = crate::command_catalog::availability(ws, Action::ImportMesh);
     if entry(
         ui,
-        !read_only,
+        import.is_ok(),
         icons::button(Icon::Import, tr!("menu-file-import-mesh")),
     )
-    .on_disabled_hover_text(tr!("menu-old-version-add"))
+    .on_disabled_hover_text(import.err().unwrap_or_default())
     .clicked()
     {
-        commands::timed("Import mesh", || open_import(ws));
+        commands::run_action_from(ws, Action::ImportMesh, commands::Origin::Menu);
         ui.close();
     }
+    let import = crate::command_catalog::availability(ws, Action::ImportStep);
     if entry(
         ui,
-        !read_only,
+        import.is_ok(),
         icons::button(Icon::Import, step_import_dialog::menu_label()),
     )
-    .on_disabled_hover_text(tr!("menu-old-version-add"))
+    .on_disabled_hover_text(import.err().unwrap_or_default())
     .clicked()
     {
-        commands::timed("Import STEP", || open_step_import(ws));
+        commands::run_action_from(ws, Action::ImportStep, commands::Origin::Menu);
         ui.close();
     }
     ui.separator();
@@ -2857,14 +2892,17 @@ impl CreateKind {
         }
     }
 
-    /// Die Aktion der Tastenbelegung zu diesem Befehl (Skizze extrudieren und Skizze drehen;
-    /// Drehen hat keine Vorgabetaste).
+    /// Die Aktion der Tastenbelegung zu diesem Befehl (Befehlskatalog); nur Skizze extrudieren
+    /// hat eine Vorgabetaste.
     pub fn action(self) -> Option<Action> {
-        match self {
-            CreateKind::Extrusion => Some(Action::ExtrudeSketch),
-            CreateKind::Revolution => Some(Action::RevolveSketch),
-            _ => None,
-        }
+        Some(match self {
+            CreateKind::Box => Action::CreateBox,
+            CreateKind::Cylinder => Action::CreateCylinder,
+            CreateKind::Sphere => Action::CreateSphere,
+            CreateKind::Cone => Action::CreateCone,
+            CreateKind::Extrusion => Action::ExtrudeSketch,
+            CreateKind::Revolution => Action::RevolveSketch,
+        })
     }
 
     /// Symbol (wie im Menü).
@@ -3105,14 +3143,20 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     );
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::Measure);
     let source = icons::IconSource::Font(icons::Icon::Distance);
-    if icons::source_entry_keys(ui, source, &tr!("menu-inspect-measure"), &keys, !drawing).clicked()
+    if icons::source_entry_keys(
+        ui,
+        source,
+        &tr!("menu-inspect-measure"),
+        &keys,
+        crate::command_catalog::availability(ws, keymap::Action::Measure).is_ok(),
+    )
+    .clicked()
     {
         commands::run_action(ws, keymap::Action::Measure);
         ui.close();
     }
     // Querschnittanalyse (10c): ohne Standardtaste wie in Fusion, zwischen „Messen“ und
     // „Schwerpunkt“. Legt eine Analyse an, ist also in alten Versionen gesperrt.
-    let read_only = ws.active_tab().read_only;
     let keys = keymap::shortcut_hint(&ws.keymap, keymap::Action::SectionAnalysis);
     let source = icons::IconSource::Font(icons::Icon::SectionTool);
     if icons::source_entry_keys(
@@ -3120,7 +3164,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         source,
         &tr!("menu-inspect-section"),
         &keys,
-        !drawing && !read_only,
+        crate::command_catalog::availability(ws, keymap::Action::SectionAnalysis).is_ok(),
     )
     .clicked()
     {
@@ -3137,7 +3181,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         source,
         &tr!("menu-inspect-interference"),
         &keys,
-        !drawing && !read_only,
+        crate::command_catalog::availability(ws, keymap::Action::Interference).is_ok(),
     )
     .clicked()
     {
@@ -3153,7 +3197,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         source,
         &tr!("menu-inspect-zebra"),
         &keys,
-        !drawing && !read_only,
+        crate::command_catalog::availability(ws, keymap::Action::ZebraAnalysis).is_ok(),
     )
     .clicked()
     {
@@ -3169,7 +3213,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         source,
         &tr!("menu-inspect-draft"),
         &keys,
-        !drawing && !read_only,
+        crate::command_catalog::availability(ws, keymap::Action::DraftAnalysis).is_ok(),
     )
     .clicked()
     {
@@ -3185,7 +3229,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         source,
         &tr!("menu-inspect-curvature"),
         &keys,
-        !drawing && !read_only,
+        crate::command_catalog::availability(ws, keymap::Action::CurvatureMap).is_ok(),
     )
     .clicked()
     {
@@ -3201,7 +3245,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         source,
         &tr!("menu-inspect-min-radius"),
         &keys,
-        !drawing && !read_only,
+        crate::command_catalog::availability(ws, keymap::Action::MinimumRadius).is_ok(),
     )
     .clicked()
     {
@@ -3217,7 +3261,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         source,
         &tr!("menu-inspect-isocurves"),
         &keys,
-        !drawing && !read_only,
+        crate::command_catalog::availability(ws, keymap::Action::IsocurveAnalysis).is_ok(),
     )
     .clicked()
     {
@@ -3233,7 +3277,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         source,
         &tr!("menu-inspect-comb"),
         &keys,
-        !drawing && !read_only,
+        crate::command_catalog::availability(ws, keymap::Action::CurvatureCombAnalysis).is_ok(),
     )
     .clicked()
     {
@@ -3249,7 +3293,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         source,
         &tr!("menu-inspect-accessibility"),
         &keys,
-        !drawing && !read_only,
+        crate::command_catalog::availability(ws, keymap::Action::AccessibilityAnalysis).is_ok(),
     )
     .clicked()
     {
@@ -3265,7 +3309,7 @@ pub fn inspect_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
         source,
         &tr!("menu-inspect-center-of-mass"),
         &keys,
-        !drawing && !read_only,
+        crate::command_catalog::availability(ws, keymap::Action::CenterOfMass).is_ok(),
     )
     .clicked()
     {
@@ -3347,7 +3391,13 @@ pub fn construct_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
 #[doc(hidden)]
 pub fn create_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     for kind in &CreateKind::ALL[..4] {
-        if icons::source_entry(ui, kind.icon(), &kind.label(), true).clicked() {
+        let available = kind
+            .action()
+            .map_or(Ok(()), |a| crate::command_catalog::availability(ws, a));
+        if icons::source_entry(ui, kind.icon(), &kind.label(), available.is_ok())
+            .on_disabled_hover_text(available.err().unwrap_or_default())
+            .clicked()
+        {
             run_create(ws, *kind);
             ui.close();
         }
@@ -3359,8 +3409,10 @@ pub fn create_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     ui.separator();
     // Körper aus Skizzen: die gewählte (sonst die geöffnete, sonst die letzte) Skizze.
     for kind in &CreateKind::ALL[4..] {
-        let blocked = create_blocked(ws, *kind);
         let action = kind.action();
+        let blocked = action
+            .map_or(Ok(()), |a| crate::command_catalog::availability(ws, a))
+            .err();
         let keys = action.map_or_else(String::new, |a| keymap::shortcut_hint(&ws.keymap, a));
         if icons::source_entry_keys(ui, kind.icon(), &kind.label(), &keys, blocked.is_none())
             .on_disabled_hover_text(blocked.unwrap_or_default())
@@ -3379,24 +3431,27 @@ pub fn create_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     }
 }
 
-/// Erzeugen-Befehl aus Menü oder Befehlsfeld: mit eigener Aktion (Skizze extrudieren) über
-/// [`commands::run_action`], sonst [`do_create`].
+/// Erzeugen-Befehl aus Menü oder Befehlsfeld: über die Aktion des Befehls
+/// ([`commands::run_action_from`], Herkunft Menü).
 pub(crate) fn run_create(ws: &mut Workspace, kind: CreateKind) {
-    match kind.action() {
-        Some(a) => {
-            commands::run_action(ws, a);
-        }
-        None => commands::timed(kind.command_name(), || do_create(ws, kind)),
+    if let Some(a) = kind.action() {
+        commands::run_action_from(ws, a, commands::Origin::Menu);
     }
+}
+
+/// Der Körper wird angelegt (Fenster des Erzeugen-Dialogs); Teil von [`commands::run_action_from`].
+pub(crate) fn create_with_log(ws: &mut Workspace, kind: CreateKind) {
+    commands::timed(kind.command_name(), || do_create(ws, kind));
 }
 
 /// Verrunden (über [`commands::run_action`]) oder Fase aus Menü oder Befehlsfeld.
 pub(crate) fn run_blend(ws: &mut Workspace, chamfer: bool) {
-    if chamfer {
-        commands::timed("Create chamfer", || open_blend(ws, true));
+    let a = if chamfer {
+        Action::Chamfer
     } else {
-        commands::run_action(ws, Action::Fillet);
-    }
+        Action::Fillet
+    };
+    commands::run_action_from(ws, a, commands::Origin::Menu);
 }
 
 /// Text des Menüeintrags „Rückgängig“: mit Aktionsnamen „Rückgängig: Quader anlegen“, ohne
@@ -3428,7 +3483,10 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     // Rückgängig und Wiederholen: gesperrt mit Hilfetext, wenn es nichts zu tun gibt, in alten
     // Versionen und während des Exports. Ein offenes Fenster sperrt nicht, es wird geschlossen.
     let tab = ws.active_tab();
-    let (undo_block, redo_block) = (tab.undo_blocked(), tab.redo_blocked());
+    let (undo_block, redo_block) = (
+        crate::command_catalog::availability(ws, Action::Undo).err(),
+        crate::command_catalog::availability(ws, Action::Redo).err(),
+    );
     let undo_text = undo_menu_text(tab.undo_label().as_deref());
     let redo_text = redo_menu_text(tab.redo_label().as_deref());
     let undo_keys = keymap::shortcut_hint(&ws.keymap, Action::Undo);
@@ -3518,53 +3576,57 @@ pub fn edit_menu(ui: &mut egui::Ui, ws: &mut Workspace) {
     }
     ui.separator();
     // Parameter: gesperrt, solange eine Skizze offen ist (ihr Entwurf hängt an den alten Werten).
-    let tab = ws.active_tab_mut();
-    let sketch_open = tab.state.sketch_session.is_some();
+    let parameters = crate::command_catalog::availability(ws, Action::Parameters);
     if entry(
         ui,
-        !sketch_open,
+        parameters.is_ok(),
         icons::button(Icon::Parameters, parameters_entry()),
     )
-    .on_disabled_hover_text(crate::state::sketch_open_lock())
+    .on_disabled_hover_text(parameters.err().unwrap_or_default())
     .clicked()
     {
-        commands::timed("Parameters", || parameter_dialog::open(tab));
+        commands::run_action_from(ws, Action::Parameters, commands::Origin::Menu);
         ui.close();
     }
     ui.separator();
     // Boolesche Operationen brauchen zwei gewöhnliche Körper; Netz-Körper sind gesperrt.
-    let boolean = ws.active_tab().state.boolean_blocked();
-    for (icon, label, op) in [
-        (Icon::Union, tr!("menu-bool-union"), BoolOp::Union),
+    for (icon, label, action) in [
+        (Icon::Union, tr!("menu-bool-union"), Action::BooleanUnion),
         (
             Icon::Subtract,
             tr!("menu-bool-subtract"),
-            BoolOp::Difference,
+            Action::BooleanSubtract,
         ),
         (
             Icon::Intersect,
             tr!("menu-bool-intersect"),
-            BoolOp::Intersection,
+            Action::BooleanIntersect,
         ),
     ] {
-        if entry(ui, boolean.is_none(), icons::button(icon, label))
-            .on_disabled_hover_text(boolean.clone().unwrap_or_default())
+        let boolean = crate::command_catalog::availability(ws, action);
+        if entry(ui, boolean.is_ok(), icons::button(icon, label))
+            .on_disabled_hover_text(boolean.clone().err().unwrap_or_default())
             .clicked()
         {
-            open_boolean(ws, op);
+            commands::run_action_from(ws, action, commands::Origin::Menu);
             ui.close();
         }
     }
     ui.separator();
-    let blend = ws.active_tab().state.blend_blocked();
     for (label, source, chamfer) in icons::blend_entries() {
+        let action = if chamfer {
+            Action::Chamfer
+        } else {
+            Action::Fillet
+        };
+        let blend = crate::command_catalog::availability(ws, action);
         let keys = if chamfer {
             String::new()
         } else {
             keymap::shortcut_hint(&ws.keymap, Action::Fillet)
         };
-        if icons::source_entry_keys(ui, source, &label, &keys, blend.is_none())
-            .on_disabled_hover_text(blend.clone().unwrap_or_default())
+        if icons::source_entry_keys(ui, source, &label, &keys, blend.is_ok())
+            .on_disabled_hover_text(blend.clone().err().unwrap_or_default())
             .clicked()
         {
             run_blend(ws, chamfer);
@@ -4050,6 +4112,17 @@ impl eframe::App for PlanoraApp {
         // Schon vor der Statuszeile, damit sie im Bild, in dem die Meldung erscheint, nicht
         // „Update verfügbar“ zeigt.
         self.auto_open_update_notice();
+        // Laufender Befehl (TP 8 E3): eine Anfrage OK/Abbrechen gilt ab hier ein Bild lang für
+        // den zuletzt begonnenen Befehl, vor Tasten, Werkzeugen und Dialogen.
+        self.ws.active_tab_mut().state.begin_running_frame(&ctx);
+        // Markierungsmenü (TP 8 E3): Tabwechsel oder ein neues Fenster schließt es; Esc schließt
+        // nur das Menü, vor Tasten, Werkzeugen und Dialogen.
+        {
+            let windows =
+                self.windows_open() || self.projects.is_open() || self.ws.prompt.is_some();
+            crate::marking_menu::view::close_on_change(&mut self.ws, windows);
+        }
+        crate::marking_menu::view::take_escape(&ctx, &mut self.ws.active_tab_mut().state);
         // Esc einer laufenden Ziehauswahl bricht nur sie ab, vor Tasten und Dialogen (TP 8).
         crate::select_drag::take_escape(&ctx, &mut self.ws.active_tab_mut().state);
         // Esc beendet ein Navigationswerkzeug und lässt einen offenen Befehl stehen (TP 8 E2).
@@ -4058,6 +4131,13 @@ impl eframe::App for PlanoraApp {
             self.shortcuts(&ctx);
         }
         self.feed_child_keys(&ctx);
+        // Befehlsbox (S, TP 8 E3): vor den Fenstern und Ansichten, die Esc, Enter und Pfeile fest
+        // lesen; ein davor offenes Fenster schließt sie.
+        if !self.input_locked() {
+            let windows = self.windows_open() || self.projects.is_open();
+            let request = crate::command_box::show(&ctx, &mut self.ws, windows);
+            self.apply_menu_request(&ctx, request);
+        }
         // Esc der Übersicht vor den Ansichten (weder Auswahl noch Skizze sollen es sehen).
         keymap::overview::take_escape(&ctx, &mut self.overview, self.ws.prompt.is_some());
         feedback_dialog::take_escape(&ctx, &mut self.feedback, self.ws.prompt.is_some());
@@ -4085,6 +4165,8 @@ impl eframe::App for PlanoraApp {
         crate::properties_dialog::show_in_ws(&ctx, &mut self.ws);
         // „Schwerpunkt“: Wünsche aus dem Browser (Bearbeiten) und das Befehlsfenster.
         crate::center_of_mass::show_in_ws(&ctx, &mut self.ws);
+        // „Nach Name wählen“ und „Auswahl nach Größe“ (Auswahlwerkzeuge).
+        crate::select_tools::show_in_ws(&ctx, &mut self.ws);
         // „Interferenz“: Eingabefenster, Hintergrundauftrag und Ergebnis.
         crate::interference::show_in_ws(&ctx, &mut self.ws);
         // „Zebra-Analyse“: Wünsche aus dem Browser (Bearbeiten), das Befehlsfenster und seine
@@ -4353,6 +4435,8 @@ impl eframe::App for PlanoraApp {
         // Nach allen Feldern und Dialogen (auch abgedockten): deren unverbrauchte Tasten; vor den
         // Schritten für Rückgängig, damit eine Änderung im selben Bild ein Schritt wird.
         self.shortcuts_from_children(&ctx);
+        // Nach allen Dialogen: die gezeigten Befehlsfenster dieses Bilds übernehmen (TP 8 E3).
+        self.ws.active_tab_mut().state.end_running_frame(&ctx);
         // Weitergereichte Tasten aus dem Baumfenster (dieses Bild): eine dadurch geöffnete
         // Rückfrage des Baums erscheint über dem Baumfenster.
         if let Some(before) = self.tree_keys_fed.take() {
@@ -4369,10 +4453,10 @@ impl eframe::App for PlanoraApp {
         // Maustaste mehr gedrückt ist und kein Eingabefeld die Tastatur hat, damit Ziehen und
         // Tippen je ein Schritt sind. Vor `remember_keyboard_focus` zählt dabei auch das vorige
         // Bild; das verschiebt den Schritt nach Enter nur um ein Bild (beides ein Schritt).
-        if self.ws.active_tab().state.clip_request.is_some() {
+        if self.ws.active_tab().state.list_request.is_some() {
             ctx.request_repaint();
         }
-        self.ws.serve_sketch_clip();
+        self.ws.serve_menu_commands();
         // Verbund-Körper im Hintergrund bauen (vor den Schritten: ein Befehl wird erst danach einer).
         self.ws.serve_compound_builds(&ctx);
         let gesture = ctx.input(|i| i.pointer.any_down())

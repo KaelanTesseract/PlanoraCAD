@@ -379,7 +379,10 @@ fn keys_undo_and_redo() {
     assert_eq!(rig.bodies(), 2, "Strg+Umschalt+Z: die Kugel ist wieder da");
     assert_eq!((rig.undo_len(), rig.redo_len()), (2, 0));
     assert!(!rig.left_over);
-    assert_eq!(rig.info().as_deref(), Some("Wiederholen: Kugel anlegen"));
+    assert_eq!(
+        rig.info().as_deref(),
+        Some("Wiederherstellen: Kugel anlegen")
+    );
     rig.settle();
 
     rig.undo_key();
@@ -388,7 +391,10 @@ fn keys_undo_and_redo() {
     assert_eq!(rig.bodies(), 2, "Strg+Y: wieder da");
     assert_eq!((rig.undo_len(), rig.redo_len()), (2, 0));
     assert!(!rig.left_over);
-    assert_eq!(rig.info().as_deref(), Some("Wiederholen: Kugel anlegen"));
+    assert_eq!(
+        rig.info().as_deref(),
+        Some("Wiederherstellen: Kugel anlegen")
+    );
     rig.settle();
 
     // Zwei Durchgänge eines Bildes: das Kürzel wirkt trotzdem nur einmal.
@@ -829,7 +835,10 @@ fn keys_in_sketch_mode() {
     rig.settle();
     rig.press(Key::Y, Modifiers::COMMAND);
     assert_eq!(curves(&mut rig), 2, "Strg+Y stellt sie wieder her");
-    assert_eq!(rig.info().as_deref(), Some("Wiederholen: Linie zeichnen"));
+    assert_eq!(
+        rig.info().as_deref(),
+        Some("Wiederherstellen: Linie zeichnen")
+    );
     rig.settle();
     rig.undo_key();
     rig.undo_key();
@@ -876,7 +885,7 @@ fn keys_in_drawing_view() {
     rig.settle();
     rig.press(Key::Z, SHIFT_COMMAND);
     assert_eq!(views(&mut rig), 2, "Strg+Umschalt+Z stellt sie wieder her");
-    assert!(rig.info().unwrap().starts_with("Wiederholen: "));
+    assert!(rig.info().unwrap().starts_with("Wiederherstellen: "));
 }
 
 // ---- (e) Andere Kürzel unverändert ---------------------------------------------------------
@@ -1080,7 +1089,7 @@ fn failed_restore_through_keys() {
         status_color(&seen, &redo_failed()),
         theme::palette(true).error
     );
-    assert!(!seen.iter().any(|s| s.text.starts_with("Wiederholen:")));
+    assert!(!seen.iter().any(|s| s.text.starts_with("Wiederherstellen:")));
 }
 
 /// Gehaltene Taste: mehrere Ereignisse (Wiederholungen) in einem Bild sind ein Schritt, jedes

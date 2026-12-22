@@ -470,7 +470,7 @@ fn no_text_is_clipped_at_1400px() {
         "Abhängigkeiten",
         "Abstand Punkt–Linie …",
         "Konstruktion umschalten",
-        "Skizze beenden",
+        "Skizze fertig stellen",
     ] {
         s.text(must);
     }

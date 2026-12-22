@@ -1331,7 +1331,10 @@ impl MeasureDialog {
                     }
                 },
                 |ui| {
-                    if ui.button(crate::dialog::close_label()).clicked() {
+                    // OK von außen (Rad) wie „Schließen“.
+                    if crate::dialog::ok_pressed(ui, true)
+                        | ui.button(crate::dialog::close_label()).clicked()
+                    {
                         close = true;
                     }
                 },

@@ -277,9 +277,15 @@ fn esc_leaves_nothing() {
     s.start_redefine_sketch_plane(sketch).unwrap();
     view_frames(s, vec![vec![Event::PointerMoved(top)], escape(), vec![]]);
     assert_eq!(s.pending_pick, None);
-    // Rechtsklick in der Ansicht.
+    // Rechtsklick in der Ansicht öffnet das Markierungsmenü (TP 8 E3), der Wahlmodus läuft
+    // weiter; Esc schließt erst das Menü, dann den Wahlmodus.
     s.start_redefine_sketch_plane(sketch).unwrap();
     view_click(s, top, PointerButton::Secondary);
+    assert!(s.marking.is_some(), "Rad offen");
+    assert!(s.pending_pick.is_some(), "Wahlmodus läuft weiter");
+    view_frames(s, vec![escape(), vec![]]);
+    assert!(s.marking.is_none() && s.pending_pick.is_some());
+    view_frames(s, vec![escape(), vec![]]);
     assert_eq!(s.pending_pick, None);
     // Danach wählt ein Klick wieder normal (die Fläche) und ändert nichts.
     view_click(s, top, PointerButton::Primary);

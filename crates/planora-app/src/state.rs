@@ -317,6 +317,12 @@ pub struct AppState {
     /// Aktives Navigationswerkzeug (Orbit, Schwenken, Zoom; TP 8 E2): Linksziehen in der 3D-Ansicht
     /// navigiert. Sitzungszustand, nicht gespeichert, nicht im Rückgängig.
     pub nav_tool: Option<crate::nav_tool::NavTool>,
+    /// Laufende Befehle und die Anfrage OK/Abbrechen von außen (TP 8 E3, Spec §5.2).
+    /// Sitzungszustand, nicht gespeichert, nicht im Rückgängig.
+    pub(crate) running: crate::running_command::RunningLog,
+    /// Die offene Befehlsbox (Taste S, TP 8 E3, Spec §6). Sitzungszustand, nicht gespeichert,
+    /// nicht im Rückgängig; kein laufender Befehl.
+    pub command_box: Option<crate::command_box::CommandBox>,
     /// Das Rechteck, das der Fenster-Zoom gerade aufzieht (Bildpunkte im Bereich des Fensters:
     /// Druckpunkt, aktueller Punkt). Ansichtszustand, nicht im Dokument.
     pub window_zoom_drag: Option<(glam::Vec2, glam::Vec2)>,
@@ -353,10 +359,13 @@ pub struct AppState {
     /// Der Hinweis `info` beschreibt die Änderung, aus der der nächste Verlaufsschritt wird (etwa
     /// die Zusammenfassung von „STEP importieren“): dieser eine Schritt beendet ihn nicht.
     pub info_outlives_step: bool,
-    /// Ein Eintrag des Rechtsklickmenüs der Skizze (Kopieren, Ausschneiden, Einfügen) wurde
-    /// gewählt; der Verteiler der App führt ihn mit der Zwischenablage des Arbeitsbereichs aus
-    /// (Skizzen 11b).
-    pub clip_request: Option<crate::keymap::Action>,
+    /// Ein Befehl der Liste des Markierungsmenüs (TP 8 E3) wurde gewählt; der Arbeitsbereich führt
+    /// ihn je Bild aus ([`crate::workspace::Workspace::serve_list_request`]), auch Kopieren,
+    /// Ausschneiden und Einfügen der Skizze mit der Zwischenablage des Arbeitsbereichs.
+    pub list_request: Option<crate::command_box::HitAction>,
+    /// Gesperrte Befehle der gerade offenen Liste des Markierungsmenüs mit ihrem Grund
+    /// (`availability`, je Bild vom Arbeitsbereich aufgefrischt: das Menü kennt nur den Tab).
+    pub list_grey: Vec<(crate::keymap::Action, String)>,
     /// Laufende Nummer je Bezeichnung für neue Features („Quader 1“, „Quader 2“, …); zählt
     /// nur hoch, damit Namen auch nach dem Löschen eindeutig bleiben.
     name_counters: BTreeMap<String, u64>,
@@ -399,9 +408,11 @@ pub struct AppState {
     /// Per Strg-Klick im Ordner „Skizzen“ gewählte Skizzen (Skizzen 11b); gilt nur, solange
     /// `selected_feature` darin steht (siehe [`AppState::browser_sketch_selection`]).
     pub browser_sketches: Vec<FeatureId>,
-    /// Rechtsklickmenü auf einer fertigen Skizze in der 3D-Ansicht (Skizzen 12): Bildschirmort
-    /// des Menüs. Gilt für die gewählte Skizzenkurve oder den gewählten Skizzenpunkt.
-    pub sketch_pick_menu: Option<(f32, f32)>,
+    /// Markierungsmenü der Ansicht (TP 8 E3): Zug der rechten Taste oder offenes Rad samt Liste.
+    pub marking: Option<crate::marking_menu::view::MarkingMenu>,
+    /// Zeichenbefehl aus dem Skizzenrad ohne offene Skizze: läuft, sobald „Skizze erstellen“ eine
+    /// Skizze geöffnet hat; endet der Wahlmodus ohne Skizze, verfällt er.
+    pub marking_sketch_tool: Option<crate::keymap::Action>,
     /// Im Ordner „Skizzen“ gewählte Gruppe (Skizzen 11b); gilt nur ohne `selected_feature`.
     pub browser_group: Option<planora_feature::SketchGroupId>,
     /// Grundebene unter dem Zeiger (hell gezeichnet; gilt nur für das laufende Bild).
@@ -559,12 +570,6 @@ pub struct AppState {
     /// Wunsch aus einem Rechtsklickmenü, Material oder Standardmaterial zu entfernen
     /// (Erscheinungsbild, Spec §6); der Arbeitsbereich setzt ihn um, außer in alten Versionen.
     pub material_removal: Option<crate::material_dialog::MaterialRemoval>,
-    /// Rechtsklickmenü auf einem Körper in der 3D-Ansicht (10b): Bildschirmort des Menüs; gilt
-    /// für den gewählten Körper.
-    pub body_pick_menu: Option<(f32, f32)>,
-    /// Rechtsklickmenü auf einer Ebene, Achse, Grundebene oder Leinwand in der 3D-Ansicht (TP 8):
-    /// Bildschirmort; gilt der Auswahl („Auswahlsatz erstellen“).
-    pub set_pick_menu: Option<(f32, f32)>,
     /// Ist die aktive Version eine alte (nur ansehen)? Der Arbeitsbereich setzt es je Bild; die
     /// Körpermenüs sperren damit ihre ändernden Einträge.
     pub read_only_view: bool,
@@ -665,6 +670,15 @@ pub struct AppState {
     pub com_pick: Option<crate::center_of_mass::ComPick>,
     /// Klicks auf Körper für das Feld „Körper“ des offenen Fensters „Interferenz“ (Kollision).
     pub interference_pick: Option<crate::interference::InterferencePick>,
+    /// Offenes Fenster „Nach Begrenzung auswählen“ (TP 8 E3): Ein Klick auf einen Körper setzt
+    /// dessen Feld „Schwerpunkt“ statt zu wählen ([`crate::select_boundary`]).
+    pub boundary_pick: Option<crate::center_of_mass::ComPick>,
+    /// Form und Griffe des Fensters „Nach Begrenzung auswählen“ in der Ansicht (das Fenster setzt
+    /// sie je Bild); nie im Dokument.
+    pub boundary_view: Option<crate::select_boundary::BoundaryView>,
+    /// Offenes Fenster „Anfangsknoten und Umgrenzung“ (TP 8 E3): Ein Klick auf eine Fläche oder
+    /// Kante geht an dessen aktives Feld statt zu wählen ([`crate::select_seed`]).
+    pub seed_pick: Option<crate::select_seed::SeedPick>,
     /// Was die Ansicht von den Interferenzergebnissen zeichnet (das Fenster setzt es je Bild;
     /// `None`: nichts, auch bei veralteten Ergebnissen).
     pub interference_view: Option<crate::interference::InterferenceView>,
@@ -1662,6 +1676,8 @@ impl AppState {
             drag_right_abort: false,
             panes: ViewPanes::single(OrbitCamera::default()),
             nav_tool: None,
+            running: Default::default(),
+            command_box: None,
             window_zoom_drag: None,
             orbit_kind: crate::nav_tool::OrbitKind::default(),
             zoom_tool: crate::nav_tool::NavTool::Zoom,
@@ -1676,7 +1692,8 @@ impl AppState {
             message: None,
             info: None,
             info_outlives_step: false,
-            clip_request: None,
+            list_request: None,
+            list_grey: Vec::new(),
             name_counters: BTreeMap::new(),
             selected_feature: None,
             timeline_selection: Vec::new(),
@@ -1693,7 +1710,8 @@ impl AppState {
             tree_groups_open: std::collections::BTreeSet::new(),
             tree_ucs_open: std::collections::BTreeSet::new(),
             browser_sketches: Vec::new(),
-            sketch_pick_menu: None,
+            marking: None,
+            marking_sketch_tool: None,
             browser_group: None,
             origin_hover: None,
             sketch_session: None,
@@ -1750,8 +1768,6 @@ impl AppState {
             material_drop: None,
             material_request: false,
             material_removal: None,
-            body_pick_menu: None,
-            set_pick_menu: None,
             read_only_view: false,
             body_pick_face: None,
             appearance_drag: None,
@@ -1790,6 +1806,9 @@ impl AppState {
             selected_analysis: None,
             com_pick: None,
             interference_pick: None,
+            boundary_pick: None,
+            boundary_view: None,
+            seed_pick: None,
             interference_view: None,
             com_edit_request: None,
             section_edit_request: None,
@@ -2093,11 +2112,39 @@ impl AppState {
         }
     }
 
-    /// Ist der Körper `j` (Index in `bodies`) gerade ausgeblendet (selbst oder über den Ordner)?
-    /// Unbekannte nicht.
+    /// Ist der Körper `j` (Index in `bodies`) gerade ausgeblendet (selbst, über den Ordner oder
+    /// über die Isolierung)? Ein isolierter Körper ist sichtbar, auch wenn sein Auge oder der
+    /// Ordner aus ist (TP 8 E3). Unbekannte nicht.
     pub fn is_body_hidden(&self, j: usize) -> bool {
-        self.bodies.get(j).is_some() && self.document.visibility().folders.bodies
-            || self.own_body_hidden(j)
+        self.body_hidden_with(j, true)
+    }
+
+    /// Wie [`AppState::is_body_hidden`]; `folder`: zählt der Ordner „Körper“ mit?
+    fn body_hidden_with(&self, j: usize, folder: bool) -> bool {
+        self.body_key_of(j)
+            .is_some_and(|k| self.key_hidden(&k, folder))
+    }
+
+    /// Ist der Körper `r` in der Ansicht eingeblendet (Augen, Ordner und Isolierung)? Für
+    /// Modellbefehle wie die Vorgabe der beteiligten Körper und den Vorschlag der Operation;
+    /// Zeichnungen, Stückliste, Export und Vorschaubilder lesen dagegen
+    /// [`planora_feature::Document::body_shown`] ohne Isolierung.
+    pub fn body_ref_shown(&self, r: BodyRef) -> bool {
+        !self.key_hidden(&self.document.body_key(r), true)
+    }
+
+    /// Ist der Körper mit dem Schlüssel `k` ausgeblendet? `folder`: zählt der Ordner „Körper“ mit?
+    fn key_hidden(&self, k: &planora_drawing::BodyKey, folder: bool) -> bool {
+        let v = self.document.visibility();
+        if let Some(iso) = &v.isolation {
+            if iso.isolated.contains(k) {
+                return false;
+            }
+            if iso.hidden_bodies.contains(k) {
+                return true;
+            }
+        }
+        (folder && v.folders.bodies) || v.bodies.contains(k)
     }
 
     /// Ersetzt die Vorschau des Fensters „Extrudieren“ den Körper `j` (beteiligter Körper bzw.
@@ -2111,14 +2158,10 @@ impl AppState {
             .is_some_and(|(p, b)| p.hides(b.source))
     }
 
-    /// Steht das Auge des Körpers `j` selbst auf „aus“ (ohne den Ordner)?
+    /// Zeigt das Auge des Körpers `j` „aus“ (ohne den Ordner)? Während einer Isolierung der
+    /// wirksame Stand wie in Fusion: aus in der Schicht, an beim isolierten Körper.
     pub fn own_body_hidden(&self, j: usize) -> bool {
-        self.bodies.get(j).is_some_and(|b| {
-            self.document
-                .visibility()
-                .bodies
-                .contains(&self.document.body_key(b.source))
-        })
+        self.body_hidden_with(j, false)
     }
 
     /// Blendet den Körper `j` aus oder ein (Auge im Feature-Baum). Das Modell bleibt: Ein
@@ -2130,6 +2173,14 @@ impl AppState {
         };
         let key = self.document.body_key(b.source);
         let mut v = self.document.visibility().clone();
+        // Während einer Isolierung: Ein Körper der Schicht verlässt sie, ein isolierter Körper
+        // verlässt die Isolierung (mit dem letzten endet sie, `pruned_visibility`).
+        if let Some(iso) = &mut v.isolation {
+            iso.hidden_bodies.remove(&key);
+            if hidden {
+                iso.isolated.remove(&key);
+            }
+        }
         if hidden {
             v.bodies.insert(key);
         } else {
@@ -2156,7 +2207,10 @@ impl AppState {
             _ => (false, false),
         };
         // Skizzen 11b: eine Skizze in einer ausgeblendeten Gruppe (ihr eigenes Auge bleibt).
-        folder || v.features.contains(&id) || (sketch && self.document.sketch_hidden_by_group(id))
+        folder
+            || v.features.contains(&id)
+            || self.layer_hides_feature(id)
+            || (sketch && self.document.sketch_hidden_by_group(id))
     }
 
     /// Die im Ordner „Skizzen“ gewählten Skizzen (Skizzen 11b): die Strg-Klick-Wahl, solange
@@ -2357,18 +2411,35 @@ impl AppState {
 
     /// Auge der Skizzengruppe `id`: blendet alle Skizzen darin aus oder ein (ihr eigenes Auge
     /// bleibt).
+    /// Während einer Isolierung verlässt die Gruppe beim Einblenden die Schicht, mit ihren
+    /// Untergruppen und Skizzen.
     pub fn set_sketch_group_hidden(&mut self, id: planora_feature::SketchGroupId, hidden: bool) {
-        let before = self.document.sketch_groups().group(id).map(|g| g.hidden);
-        if before.is_none() || before == Some(hidden) {
+        let Some(before) = self.document.sketch_groups().group(id).map(|g| g.hidden) else {
             return;
+        };
+        let mut v = self.document.visibility().clone();
+        if hidden {
+            if let Some(iso) = &mut v.isolation {
+                iso.hidden_groups.remove(&id);
+            }
+        } else {
+            self.release_group_from_layer(&mut v, id);
+        }
+        let layer = v != *self.document.visibility();
+        if before == hidden && !layer {
+            return;
+        }
+        if layer {
+            self.document.set_visibility(v);
         }
         self.document.set_sketch_group_hidden(id, hidden);
         self.sync_visibility();
     }
 
-    /// Steht das Auge der Skizze oder Konstruktionsebene `id` selbst auf „aus“?
+    /// Zeigt das Auge der Skizze oder Konstruktionsebene `id` „aus“ (eigenes Auge oder
+    /// Isolierung, ohne Ordner)?
     pub fn own_feature_hidden(&self, id: FeatureId) -> bool {
-        self.document.visibility().features.contains(&id)
+        self.document.visibility().features.contains(&id) || self.layer_hides_feature(id)
     }
 
     /// Blendet die Skizze oder Konstruktionsebene `id` aus oder ein (Auge im Feature-Baum). Eine
@@ -2391,6 +2462,14 @@ impl AppState {
             return;
         }
         let mut v = self.document.visibility().clone();
+        // Während einer Isolierung verlässt das Objekt die Schicht; eine Skizze nimmt ihre
+        // Gruppen mit, sonst bliebe sie dahinter verborgen.
+        if let Some(iso) = &mut v.isolation {
+            iso.hidden_features.remove(&id);
+        }
+        if !hidden {
+            self.release_sketch_parents_from_layer(&mut v, id);
+        }
         if hidden {
             v.features.insert(id);
         } else {
@@ -2413,7 +2492,6 @@ impl AppState {
     /// „Skizze bearbeiten“ im Rechtsklickmenü auf Skizzengeometrie: öffnet die Skizze der
     /// Auswahl wie ein Doppelklick im Baum. Ohne gewählte Skizzengeometrie nichts.
     pub fn edit_picked_sketch(&mut self) {
-        self.sketch_pick_menu = None;
         if let Some(id) = self.picked_sketch() {
             crate::browser::edit(self, id);
         }
@@ -2422,7 +2500,6 @@ impl AppState {
     /// „Ausblenden“ im Rechtsklickmenü auf Skizzengeometrie: das Auge der Skizze geht aus
     /// (wie im Baum; die Auswahl entfällt dabei). Ohne gewählte Skizzengeometrie nichts.
     pub fn hide_picked_sketch(&mut self) {
-        self.sketch_pick_menu = None;
         if let Some(id) = self.picked_sketch() {
             self.set_feature_hidden(id, true);
         }
@@ -2457,9 +2534,10 @@ impl AppState {
         })
     }
 
-    /// Ist die Grundebene `p` eingeblendet (Auge im Ordner „Ursprung“)?
+    /// Ist die Grundebene `p` eingeblendet (Auge im Ordner „Ursprung“, nicht durch eine
+    /// Isolierung ausgeblendet)?
     pub fn is_origin_plane_shown(&self, p: StandardPlane) -> bool {
-        self.document.visibility().origin_shown(p)
+        self.document.visibility().origin_shown(p) && !self.layer_hides_origin(p)
     }
 
     /// Steht das Auge des Kinds `part` des Benutzerkoordinatensystems `id` auf „an“ (Vorgabe:
@@ -2494,9 +2572,13 @@ impl AppState {
         self.drawing_ui.selected_drawing = None;
     }
 
-    /// Blendet die Grundebene `p` in der 3D-Ansicht ein oder aus.
+    /// Blendet die Grundebene `p` in der 3D-Ansicht ein oder aus (verlässt dabei die Schicht
+    /// einer Isolierung).
     pub fn set_origin_plane_shown(&mut self, p: StandardPlane, shown: bool) {
         let mut v = self.document.visibility().clone();
+        if let Some(iso) = &mut v.isolation {
+            iso.hidden_origin[crate::isolate::origin_index(p)] = false;
+        }
         v.set_origin_shown(p, shown);
         self.apply_visibility(v);
     }
@@ -2507,15 +2589,19 @@ impl AppState {
         use crate::browser::Folder;
         let v = self.document.visibility();
         match f {
-            Folder::Bodies => v.folders.bodies,
-            Folder::Sketches => v.folders.sketches,
-            Folder::Construction => v.folders.planes,
-            Folder::Canvases => v.folders.canvases,
+            // Während einer Isolierung der wirksame Stand (Spec §8): aus, wenn die Schicht alles
+            // darin ausblendet; der Schalter selbst bleibt.
+            Folder::Bodies => v.folders.bodies || self.layer_hides_folder(f),
+            Folder::Sketches => v.folders.sketches || self.layer_hides_folder(f),
+            Folder::Construction => v.folders.planes || self.layer_hides_folder(f),
+            Folder::Canvases => v.folders.canvases || self.layer_hides_folder(f),
             Folder::Analysis => {
                 let list = &self.document.materials().analyses;
                 !list.is_empty() && list.iter().all(|a| !a.visible)
             }
-            Folder::Origin => v.origin_planes == [false; 3],
+            Folder::Origin => [StandardPlane::XY, StandardPlane::XZ, StandardPlane::YZ]
+                .into_iter()
+                .all(|p| !self.is_origin_plane_shown(p)),
             Folder::Drawings | Folder::SelectionSets | Folder::NamedViews => false,
         }
     }
@@ -2526,6 +2612,25 @@ impl AppState {
     pub fn toggle_folder_hidden(&mut self, f: crate::browser::Folder) {
         use crate::browser::Folder;
         let mut v = self.document.visibility().clone();
+        // Zeigt das Auge „aus“ nur wegen der Isolierung, nimmt der Klick den Inhalt aus der
+        // Schicht (wie das Auge einer Zeile); der Schalter des Ordners bleibt.
+        if matches!(
+            f,
+            Folder::Bodies | Folder::Sketches | Folder::Construction | Folder::Canvases
+        ) && self.layer_hides_folder(f)
+        {
+            let own = match f {
+                Folder::Bodies => v.folders.bodies,
+                Folder::Sketches => v.folders.sketches,
+                Folder::Construction => v.folders.planes,
+                _ => v.folders.canvases,
+            };
+            if !own {
+                self.release_folder_from_layer(&mut v, f);
+                self.apply_visibility(v);
+                return;
+            }
+        }
         match f {
             Folder::Bodies => v.folders.bodies = !v.folders.bodies,
             Folder::Sketches => v.folders.sketches = !v.folders.sketches,
@@ -2537,14 +2642,20 @@ impl AppState {
                 self.document.set_all_analyses_visible(!hide);
                 return;
             }
-            Folder::Origin => v.origin_planes = [v.origin_planes == [false; 3]; 3],
+            // Wirksamer Stand (Isolierung); das Auge nimmt die Ebenen aus der Schicht.
+            Folder::Origin => {
+                v.origin_planes = [self.is_folder_hidden(Folder::Origin); 3];
+                if let Some(iso) = &mut v.isolation {
+                    iso.hidden_origin = [false; 3];
+                }
+            }
             Folder::Drawings | Folder::SelectionSets | Folder::NamedViews => return,
         }
         self.apply_visibility(v);
     }
 
     /// Übernimmt `v` ins Dokument und lässt die Ansicht folgen.
-    fn apply_visibility(&mut self, v: planora_feature::Visibility) {
+    pub(crate) fn apply_visibility(&mut self, v: planora_feature::Visibility) {
         if v != *self.document.visibility() {
             self.document.set_visibility(v);
             self.sync_visibility();
@@ -2661,10 +2772,17 @@ impl AppState {
         }
     }
 
-    /// „Sichtbarkeit umschalten“ (Taste V): die gewählte Skizze, Konstruktionsgeometrie,
+    /// „Ein-/Ausblenden“ (Taste V): die gewählte Skizze, Konstruktionsgeometrie,
     /// Grundebene oder das gewählte Kind eines Benutzerkoordinatensystems,
     /// sonst der gewählte Körper. `false`, wenn nichts davon gewählt ist.
     pub fn toggle_selected_visibility(&mut self) -> bool {
+        // Eine gewählte Kurve oder ein gewählter Punkt einer fertigen Skizze: das Auge der Skizze
+        // (Liste des Markierungsmenüs, vorher „Ausblenden“ im Skizzenmenü).
+        if let Some(id) = self.picked_sketch() {
+            let hidden = self.own_feature_hidden(id);
+            self.set_feature_hidden(id, !hidden);
+            return true;
+        }
         let feature = self.selected_feature.filter(|id| {
             self.document.feature(*id).is_some_and(|f| {
                 matches!(
@@ -4297,11 +4415,13 @@ impl AppState {
             (f, p) => f.or(p),
         };
 
+        // Gesperrte Körper („Nicht auswählbar“, Spec §8) zählen wie ausgeblendete: Der Klick geht
+        // auf das Nächste dahinter (auch `nearest_face_hit` übergeht sie).
         let shown = || {
             self.bodies
                 .iter()
                 .enumerate()
-                .filter(|(j, _)| !self.is_body_hidden(*j))
+                .filter(|(j, _)| self.is_body_pickable(*j))
         };
         // Konstruktionspunkt (TP 7 E2): wie ein Eckpunkt nach Pixelabstand, noch vor den Ecken
         // und Kanten (ein Punkt auf einer Körperecke oder -kante bleibt wählbar, Handtest
@@ -4422,6 +4542,7 @@ impl AppState {
 
     /// Die vorderste gezeichnete Konstruktionsebene oder Kinderebene eines BKS unter dem Zeiger
     /// und die Strahllänge bis zu ihr (gleiches Maß wie [`planora_render::FaceHit::distance`]).
+    /// Gesperrte Ebenen und BKS zählen nicht (Spec §8).
     pub(crate) fn nearest_plane_hit(
         &self,
         cam: &OrbitCamera,
@@ -4442,6 +4563,7 @@ impl AppState {
         planes
             .map(|(id, rect)| (Pick::Plane(id), rect))
             .chain(children.map(|(id, p, rect)| (Pick::UcsPart(id, UcsPart::Plane(p)), rect)))
+            .filter(|(pick, _)| !self.is_pick_locked(pick))
             .filter_map(|(pick, rect)| pick_plane(&ray, &rect).map(|t| (pick, t)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
@@ -4510,12 +4632,15 @@ impl AppState {
             origin: origin.as_dvec3(),
             dir: dir.as_dvec3(),
         };
-        lines.filter_map(move |(pick, a, b)| {
-            // Tiefe der Strecke unter dem Zeiger bestimmen, dort das Weltmaß der Pixel nehmen.
-            let t0 = pick_axis(&ray, a, b, 1e30)?;
-            let per_px = self.world_per_px(cam, ray.origin + ray.dir * t0, viewport)?;
-            pick_axis(&ray, a, b, AXIS_PICK_PX * per_px).map(|t| (pick, t))
-        })
+        // Gesperrte Achsen, Dreibeine und BKS-Kinder (Spec §8) zählen nicht.
+        lines
+            .filter(move |(pick, ..)| !self.is_pick_locked(pick))
+            .filter_map(move |(pick, a, b)| {
+                // Tiefe der Strecke unter dem Zeiger bestimmen, dort das Weltmaß der Pixel nehmen.
+                let t0 = pick_axis(&ray, a, b, 1e30)?;
+                let per_px = self.world_per_px(cam, ray.origin + ray.dir * t0, viewport)?;
+                pick_axis(&ray, a, b, AXIS_PICK_PX * per_px).map(|t| (pick, t))
+            })
     }
 
     /// Liegt die Achse in der Strahltiefe `t` nicht hinter dem Verdecker in der Tiefe `o`? Mit
@@ -4617,7 +4742,9 @@ impl AppState {
             .iter()
             .enumerate()
             .filter(|(i, f)| *i < marker && matches!(f.kind, FeatureKind::Point(_)))
-            .filter(|(_, f)| !(v.folders.planes || v.features.contains(&f.id)))
+            .filter(|(_, f)| {
+                !(v.folders.planes || v.features.contains(&f.id) || self.layer_hides_feature(f.id))
+            })
             .filter(|(_, f)| self.construct_editing != Some(f.id))
             .filter_map(|(_, f)| {
                 let p = f.point_pos()?;
@@ -4792,7 +4919,9 @@ impl AppState {
         );
         let (origin, dir) = cam.ray(ndc);
         let (origin, dir) = (origin.as_dvec3(), dir.as_dvec3());
+        // Gesperrte Punkte und BKS (Spec §8) zählen nicht.
         points
+            .filter(|(pick, _)| !self.is_pick_locked(pick))
             .filter_map(|(pick, p)| {
                 let s = cam.project(p.as_vec3(), viewport)?;
                 let d = (s - cursor).length();
@@ -5133,7 +5262,25 @@ impl AppState {
         Some((body, hit.face, at))
     }
 
-    /// Die vorderste sichtbare Fläche unter dem Zeiger (Index des Körpers und Treffer).
+    /// Die vorderste sichtbare Fläche unter dem Zeiger (Index des Körpers und Treffer), auch auf
+    /// gesperrten Körpern: für den Drehpunkt der Navigation, der dem Bild folgt.
+    pub(crate) fn nearest_shown_face_hit(
+        &self,
+        cam: &OrbitCamera,
+        cursor: Vec2,
+        viewport: Vec2,
+    ) -> Option<(usize, planora_render::FaceHit)> {
+        let ndc = Vec2::new(
+            2.0 * cursor.x / viewport.x - 1.0,
+            1.0 - 2.0 * cursor.y / viewport.y,
+        );
+        let (origin, dir) = cam.ray(ndc);
+        let shown = (0..self.bodies.len()).filter(|j| !self.is_body_hidden(*j));
+        self.nearest_face_in(origin, dir, self.active_cuts_for(cam), shown)
+    }
+
+    /// Die vorderste wählbare Fläche unter dem Zeiger (Index des Körpers und Treffer): Gesperrte
+    /// Körper („Nicht auswählbar“, Spec §8) sind für jede Wahl durchsichtig.
     pub(crate) fn nearest_face_hit(
         &self,
         cam: &OrbitCamera,
@@ -5150,8 +5297,9 @@ impl AppState {
 
     /// Strahllänge bis zum ersten Körpertreffer des Strahls `origin` + t · `dir` (derselbe Treffer
     /// wie beim Anklicken von Flächen, auch bei Slice und Querschnitt: Was `cuts` wegschneidet,
-    /// zählt nicht; ausgeblendete Körper fehlen). `None`, wenn der Strahl keinen Körper trifft.
-    /// Damit prüfen fertige Skizzen, ob eine Stelle verdeckt ist: Der Treffer liegt dann vor ihr.
+    /// zählt nicht; ausgeblendete und gesperrte Körper fehlen). `None`, wenn der Strahl keinen
+    /// Körper trifft. Damit prüfen fertige Skizzen und Messen beim Wählen, ob eine Stelle
+    /// verdeckt ist: Der Treffer liegt dann vor ihr.
     pub fn body_hit_distance(
         &self,
         origin: DVec3,
@@ -5176,14 +5324,15 @@ impl AppState {
             .map(|(_, h)| f64::from(h.distance))
     }
 
-    /// Die vorderste Fläche, die der Strahl trifft, mit dem Index ihres Körpers.
+    /// Die vorderste Fläche, die der Strahl trifft, mit dem Index ihres Körpers; ausgeblendete
+    /// und gesperrte Körper zählen nicht (Wahl, Spec §8).
     fn nearest_face_along(
         &self,
         origin: Vec3,
         dir: Vec3,
         cuts: planora_render::Cuts,
     ) -> Option<(usize, planora_render::FaceHit)> {
-        let shown = (0..self.bodies.len()).filter(|j| !self.is_body_hidden(*j));
+        let shown = (0..self.bodies.len()).filter(|j| self.is_body_pickable(*j));
         self.nearest_face_in(origin, dir, cuts, shown)
     }
 
@@ -5902,7 +6051,7 @@ impl AppState {
                 (None, None, None, Some((body, face))) => self.new_sketch_on_face(body, face),
                 (None, None, None, None) => unreachable!("checked above"),
             }?;
-            // Die Vorauswahl ist verbraucht (wie Fusion): Nach „Skizze beenden“ ist nichts
+            // Die Vorauswahl ist verbraucht (wie Fusion): Nach „Skizze fertig stellen“ ist nichts
             // gewählt, der nächste Aufruf wählt neu.
             self.selected_feature = None;
             self.selected_body = None;
@@ -6143,7 +6292,7 @@ impl AppState {
     }
 
     /// System und Einpasspunkte (Weltkoordinaten) eines Ziels von „Blick auf“.
-    fn look_frame_and_points(
+    pub(crate) fn look_frame_and_points(
         &self,
         target: crate::nav_tool::LookTarget,
     ) -> Option<(Frame, Vec<Vec3>)> {
@@ -6873,15 +7022,31 @@ impl AppState {
         self.sketch_draft = Some(draft);
     }
 
+    /// Rechnet die fangbaren Körperecken der offenen Skizze neu (nach dem Umschalten der Sperre,
+    /// Spec §8); ohne offene Skizze geschieht nichts.
+    pub(crate) fn refresh_body_vertices(&mut self) {
+        let Some(id) = self.sketch_session.as_ref().map(|se| se.sketch) else {
+            return;
+        };
+        let Some(frame) = self.sketch_draft.as_ref().map(|d| *d.sketch.frame()) else {
+            return;
+        };
+        let list = self.body_vertices(id, &frame);
+        if let Some(se) = self.sketch_session.as_mut() {
+            se.body_vertices = list;
+        }
+    }
+
     /// Die Körperecken vor der Skizze `id` in Skizzenkoordinaten von `frame`, je Ecke einmal
-    /// (Fang beim Zeichnen in 3D, A7). Ausgeblendete Körper fangen nicht.
+    /// (Fang beim Zeichnen in 3D, A7). Ausgeblendete und gesperrte („Nicht auswählbar“, Spec §8)
+    /// Körper fangen nicht.
     fn body_vertices(&self, id: FeatureId, frame: &Frame) -> Vec<crate::sketch_draw3::BodyVertex> {
         let visible = self.document.visible_bodies_before(id);
         // Ecken auf der weggeschnittenen Seite (Querschnitt, Schnitt) sind nicht zu fangen.
         let cuts = self.active_cuts();
         let mut out = Vec::new();
         for (j, b) in self.bodies.iter().enumerate() {
-            if self.is_body_hidden(j) {
+            if !self.is_body_pickable(j) {
                 continue;
             }
             let Some(v) = visible.iter().find(|v| v.body == b.source) else {
@@ -8781,7 +8946,7 @@ pub fn suggest_op_with(
         && o.extent == planora_feature::Extent::Distance
         && o.start == planora_feature::ExtrudeStart::ProfilePlane)
         .then_some(spec.height);
-    suggest_by_rule(doc, outward, touched)
+    suggest_by_rule(state, outward, touched)
 }
 
 /// Liegt das Profil auf einer Körperfläche (Flächen als Profil oder Skizze auf einer Fläche)?
@@ -8800,7 +8965,7 @@ fn profile_on_face(doc: &Document, sketch: FeatureId, profiles: &ProfileSel) -> 
 /// Verbinden, hinein Ausschneiden); sonst Verbinden, wenn das Werkzeug einen eingeblendeten
 /// Körper berührt, sonst Neuer Körper.
 fn suggest_by_rule(
-    doc: &Document,
+    state: &AppState,
     outward: Option<f64>,
     touched: impl FnOnce() -> Vec<BodyRef>,
 ) -> BodyOp {
@@ -8809,7 +8974,8 @@ fn suggest_by_rule(
         Some(d) if d < 0.0 => return BodyOp::Cut,
         _ => {}
     }
-    if touched().iter().any(|r| doc.body_shown(*r)) {
+    // Eingeblendet in der Ansicht, also mit Isolierung (TP 8 E3).
+    if touched().iter().any(|r| state.body_ref_shown(*r)) {
         BodyOp::Join
     } else {
         BodyOp::NewBody
@@ -8887,7 +9053,7 @@ pub fn suggest_op_revolve_with(
         .map(|g| g.start_direction(o.angle).dot(g.profile_normal))
         // Eine Achse senkrecht zur Fläche entscheidet nichts (Bewegung in der Fläche).
         .filter(|d| d.abs() > 1e-9);
-    suggest_by_rule(doc, outward, touched)
+    suggest_by_rule(state, outward, touched)
 }
 
 /// Wie viele spätere Features die Bearbeitung der Drehung `id` mit `spec` betrifft (wie

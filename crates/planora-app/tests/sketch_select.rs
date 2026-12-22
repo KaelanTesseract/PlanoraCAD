@@ -545,8 +545,8 @@ fn right_click_and_esc_abort_the_box_and_keep_the_selection() {
     assert!(!box_active(&s));
     assert_selected(&s, &old);
 
-    // Danach wirkt der Rechtsklick wieder wie sonst: Mit gewählter Kurve öffnet er das Menü
-    // „Krümmungsanzeige ein/aus“ (Skizzen 11a) und lässt die Auswahl, Esc schließt das Menü ...
+    // Danach wirkt der Rechtsklick wieder wie sonst: Er öffnet das Markierungsmenü (TP 8 E3) und
+    // lässt die Auswahl, Esc schließt das Menü ...
     play(
         &ctx,
         &mut s,
@@ -557,12 +557,12 @@ fn right_click_and_esc_abort_the_box_and_keep_the_selection() {
         ],
     );
     assert_selected(&s, &old);
-    let menu = |s: &AppState| s.sketch_session.as_ref().unwrap().curve_menu.is_some();
+    let menu = |s: &AppState| s.marking.as_ref().is_some_and(|m| m.is_open());
     assert!(menu(&s), "das Menü ist offen");
     play(&ctx, &mut s, vec![(false, vec![esc()])]);
     assert!(!menu(&s), "Esc schließt das Menü");
     assert_selected(&s, &old);
-    // ... und ohne gewählte Kurve leert er wie bisher nur die Auswahl (nichts, kein Menü).
+    // ... auch ohne gewählte Kurve (leere Fläche); die Auswahl bleibt leer.
     select(&mut s, &[]);
     play(
         &ctx,
@@ -573,7 +573,7 @@ fn right_click_and_esc_abort_the_box_and_keep_the_selection() {
             (false, vec![button(a, RIGHT, false, false)]),
         ],
     );
-    assert!(!menu(&s), "ohne Kurve kein Menü");
+    assert!(menu(&s), "auch ohne Kurve das Menü");
     assert_selected(&s, &[]);
 }
 

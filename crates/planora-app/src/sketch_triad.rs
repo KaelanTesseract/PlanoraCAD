@@ -519,6 +519,16 @@ fn over_triad(l: &TriadLayout, pos: Pos2) -> bool {
     triad_hit(l, pos).is_some() || l.center.distance(pos) <= TRIAD_HIT_PX
 }
 
+/// Steht `p` über der Triade der offenen Skizze? Dort gehört der Rechtsklick ihrem eigenen Menü,
+/// nicht dem Markierungsmenü (TP 8 E3).
+pub(crate) fn takes_right_click(state: &AppState, p: Pos2) -> bool {
+    state
+        .sketch_session
+        .as_ref()
+        .and_then(|se| se.triad_ui.layout.as_ref())
+        .is_some_and(|l| over_triad(l, p))
+}
+
 /// Farbe einer Achse aus dem Thema (rot, grün, blau wie die Ursprungsachsen).
 pub(crate) fn axis_color(col: &SketchColors, a: TriadAxis) -> Color32 {
     match a {

@@ -2,7 +2,6 @@
 //! über der Szene und Weiterleiten der Eingaben an [`SketchSession`]. Die Logik (Werkzeuge, Fang,
 //! Abhängigkeiten) liegt in `sketch_state`; hier wird nur gezeichnet und weitergereicht.
 
-use crate::keymap::Action;
 use crate::sketch_cursor::AutoConstraint;
 use crate::sketch_grips::{self, Grip, GripLayout};
 use crate::sketch_handles::HandlePart;
@@ -2383,8 +2382,24 @@ fn axis_strokes(state: &AppState, view: &StrokeView, map: &Mapper, out: &mut Vec
 ///
 /// Gibt zurück, ob der Zeiger über der Skizzenfläche steht; das Mausrad-Zoomen macht der Aufrufer
 /// (`viewport::show`) erst nach Würfel und Home-Knopf, damit es auch über ihnen wirkt.
+///
+/// Eigenständiger Einstieg (eine Ansicht ohne `viewport`, etwa in Tests): rahmt das Bild wie die
+/// App mit dem laufenden Befehl ein, damit OK/Abbrechen aus dem Rad ankommen.
 pub fn show_overlay(ui: &mut egui::Ui, rect: Rect, state: &mut AppState) -> bool {
-    show_overlay_in(ui, 0, rect, state)
+    crate::marking_menu::view::take_escape(ui.ctx(), state);
+    state.begin_running_frame(ui.ctx());
+    let hovered = show_overlay_in(ui, 0, rect, state);
+    // Wie in der Ansicht: Rechtsklick und Rechtszug gehören dem Markierungsmenü (TP 8 E3).
+    let triad = ui
+        .input(|i| i.pointer.latest_pos())
+        .is_some_and(|p| crate::sketch_triad::takes_right_click(state, p));
+    let layer = ui.layer_id();
+    if let Some(at) = crate::marking_menu::view::input(ui, layer, rect, state, triad) {
+        marking_select(rect, state, at);
+    }
+    crate::marking_menu::view::show(ui, state);
+    state.end_running_frame(ui.ctx());
+    hovered
 }
 
 /// Id der Skizzenfläche im Ansichtsfenster `pane`; das erste behält die der Einzelansicht.
@@ -2477,175 +2492,8 @@ pub fn show_overlay_in(ui: &mut egui::Ui, pane: usize, rect: Rect, state: &mut A
         response.hover_pos(),
         true,
     );
-    show_curve_menu(ui, state);
     crate::sketch_triad::show(ui, state);
     response.hovered()
-}
-
-/// Rechtsklickmenü der Skizze (Skizzen 11a, 11b): „Kopieren“, „Ausschneiden“ und „Einfügen“ mit
-/// ihren Tasten (Kopieren und Ausschneiden gedämpft ohne Auswahl, Einfügen gedämpft bei leerer
-/// Zwischenablage), dann „Krümmungsanzeige ein/aus“, gedämpft, wenn nur Linien gewählt sind. Ein
-/// Klick auf einen Punkt führt ihn aus (die Zwischenablage gehört dem Arbeitsbereich, der Eintrag
-/// geht über [`AppState::clip_request`]); ein Linksklick daneben schließt das Menü (Esc und ein
-/// neuer Rechtsklick über die Sitzung).
-fn show_curve_menu(ui: &egui::Ui, state: &mut AppState) {
-    let Some(at) = state.sketch_session.as_ref().and_then(|se| se.curve_menu) else {
-        return;
-    };
-    let can = state
-        .session_sketch()
-        .zip(state.sketch_session.as_ref())
-        .is_some_and(|(sk, se)| se.can_toggle_curvature(sk));
-    let has_selection = state.sketch_session.as_ref().is_some_and(|se| {
-        se.selection
-            .iter()
-            .any(|i| matches!(i, Item::Curve(_) | Item::Point(_)))
-    });
-    let has_clip = state
-        .sketch_session
-        .as_ref()
-        .is_some_and(|se| se.clip_filled);
-    let km = crate::keymap::mouse::current(ui.ctx());
-    let mut run = false;
-    let mut clip = None;
-    let response = theme::field_area(
-        egui::Id::unique("planora-sketch-curve-menu"),
-        pos2(at.0, at.1),
-    )
-    .order(egui::Order::Foreground)
-    // An der Zeigerstelle: ins Fenster einpassen (`field_area` tut das nicht, siehe dort).
-    .constrain(true)
-    .show(ui.ctx(), |ui| {
-        egui::Frame::popup(ui.style()).show(ui, |ui| {
-            ui.scope(|ui| {
-                theme::menu_style(ui.style_mut());
-                for (action, label, enabled) in [
-                    (Action::SketchCopy, tr!("action-sketch-copy"), has_selection),
-                    (Action::SketchCut, tr!("action-sketch-cut"), has_selection),
-                    (Action::SketchPaste, tr!("action-sketch-paste"), has_clip),
-                ] {
-                    let button = egui::Button::new(label).shortcut_text(
-                        egui::RichText::new(crate::keymap::shortcut_hint(&km, action))
-                            .font(theme::kbd_font()),
-                    );
-                    if ui.add_enabled(enabled, button).clicked() {
-                        clip = Some(action);
-                    }
-                }
-                ui.separator();
-                let item = ui.add_enabled(
-                    can,
-                    egui::Button::new(tr!("action-sketch-toggle-curvature")),
-                );
-                if !can {
-                    item.on_disabled_hover_text(tr!("sketch-comb-select-curve"));
-                } else if item.clicked() {
-                    run = true;
-                }
-            });
-        });
-    });
-    let outside = ui.input(|i| i.pointer.primary_pressed())
-        && ui
-            .input(|i| i.pointer.interact_pos())
-            .is_some_and(|p| !response.response.rect.contains(p));
-    if let Some(action) = clip {
-        state.clip_request = Some(action);
-        if let Some(se) = state.sketch_session.as_mut() {
-            se.curve_menu = None;
-        }
-    } else if run {
-        crate::curvature_dialog::toggle(state);
-    } else if outside && let Some(se) = state.sketch_session.as_mut() {
-        se.curve_menu = None;
-    }
-}
-
-/// Rechtsklickmenü auf fertiger Skizzengeometrie in der 3D-Ansicht (Skizzen 12, Task 8) am Ort
-/// [`AppState::sketch_pick_menu`]: „Skizze bearbeiten“ und „Ausblenden“ (Auge der Skizze) wie im
-/// Baum, beide belegbar ([`Action::SketchEditPicked`], [`Action::SketchHidePicked`]). Ein
-/// Linksklick daneben schließt das Menü, ebenso Esc.
-pub fn show_sketch_pick_menu(ui: &egui::Ui, state: &mut AppState) {
-    let Some(at) = state.sketch_pick_menu else {
-        return;
-    };
-    if state.picked_sketch().is_none() {
-        state.sketch_pick_menu = None;
-        return;
-    }
-    let km = crate::keymap::mouse::current(ui.ctx());
-    let mut chosen = None;
-    let mut create_set = false;
-    let read_only = state.read_only_view;
-    let response = theme::field_area(
-        egui::Id::unique("planora-sketch-pick-menu"),
-        pos2(at.0, at.1),
-    )
-    .order(egui::Order::Foreground)
-    // An der Zeigerstelle: ins Fenster einpassen (`field_area` tut das nicht, siehe dort).
-    .constrain(true)
-    .show(ui.ctx(), |ui| {
-        egui::Frame::popup(ui.style()).show(ui, |ui| {
-            ui.scope(|ui| {
-                theme::menu_style(ui.style_mut());
-                let entry = |ui: &mut egui::Ui, action: Action, label: String| {
-                    let keys = crate::keymap::shortcut_hint(&km, action);
-                    let mut b = egui::Button::new(label);
-                    if !keys.is_empty() {
-                        b = b.shortcut_text(egui::RichText::new(keys).font(theme::kbd_font()));
-                    }
-                    ui.add(b).clicked().then_some(action)
-                };
-                chosen = chosen.or(entry(
-                    ui,
-                    Action::SketchEditPicked,
-                    tr!("action-sketch-edit-picked"),
-                ));
-                // Haken „Maße anzeigen“ der fertigen Skizze (Task 9), danach „Ausblenden“.
-                if let Some(on) = state
-                    .picked_sketch()
-                    .and_then(|id| state.sketch_dimension_menu(id))
-                {
-                    let mut checked = on;
-                    if ui
-                        .checkbox(&mut checked, tr!("tree-sketch-show-dimension"))
-                        .clicked()
-                    {
-                        chosen = chosen.or(Some(Action::SketchShowDimensionFinished));
-                    }
-                }
-                chosen = chosen.or(entry(
-                    ui,
-                    Action::SketchHidePicked,
-                    tr!("action-sketch-hide-picked"),
-                ));
-                // TP 8: „Auswahlsatz erstellen“ aus der Auswahl.
-                ui.separator();
-                create_set = crate::browser::selection_set_create_entry(ui, !read_only);
-            });
-        });
-    });
-    let outside = ui.input(|i| i.pointer.primary_pressed())
-        && ui
-            .input(|i| i.pointer.interact_pos())
-            .is_some_and(|p| !response.response.rect.contains(p));
-    let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
-    match chosen {
-        Some(Action::SketchEditPicked) => state.edit_picked_sketch(),
-        Some(Action::SketchHidePicked) => state.hide_picked_sketch(),
-        Some(Action::SketchShowDimensionFinished) => {
-            state.sketch_pick_menu = None;
-            if let Some(id) = state.picked_sketch() {
-                state.toggle_finished_dimensions(id);
-            }
-        }
-        _ if create_set => {
-            state.sketch_pick_menu = None;
-            let _ = state.create_selection_set();
-        }
-        _ if outside || escape => state.sketch_pick_menu = None,
-        _ => {}
-    }
 }
 
 /// Die Abbildung auf die Skizze im Rechteck `rect` für dieses Bild.
@@ -2655,6 +2503,22 @@ pub(crate) fn mapper(rect: Rect, state: &AppState) -> Option<Mapper> {
         frame: *state.session_sketch()?.frame(),
         rect,
     })
+}
+
+/// Rechtsklick ohne Zug am Bildschirmort `at`, der das Markierungsmenü geöffnet hat (TP 8 E3,
+/// Spec §5.1): wählt im Auswahlwerkzeug die Kurve oder den Punkt unter dem Zeiger, falls nicht
+/// schon gewählt ([`SketchSession::secondary_select`]).
+pub fn marking_select(rect: Rect, state: &mut AppState, at: Pos2) {
+    let Some(map) = mapper(rect, state) else {
+        return;
+    };
+    let Some(p) = map.to_sketch(at) else {
+        return;
+    };
+    let radius = pointer_radius(state, rect, at);
+    if let Some((se, sk)) = state.session_sketch_mut() {
+        se.secondary_select(sk, p, radius);
+    }
 }
 
 /// Fangradius in Skizzeneinheiten am Zeiger `p`.
@@ -3272,7 +3136,20 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
 
     // Getippte Werte werden beim Klick und bei der Eingabe zu Maßen; die Formeln darin brauchen die
     // Parameter.
+    // OK und Abbrechen von außen (Rad, TP 8 E3): OK nimmt den Weg der Eingabe, Abbrechen den von
+    // Esc (`cancel`).
+    let confirm = state.confirm_for(crate::running_command::RunningKind::SketchTool);
+    // Ohne Wirkung von Enter (etwa Stutzen, oder Linie ohne begonnene Kette) beendet OK das
+    // Werkzeug wie Abbrechen (Fusion); Gezeichnetes bleibt.
+    let ok_ends_tool = confirm == Some(crate::running_command::Confirm::Ok)
+        && state
+            .sketch_session
+            .as_ref()
+            .is_some_and(|se| !se.enter_has_effect());
+    let ok_request = confirm == Some(crate::running_command::Confirm::Ok) && !ok_ends_tool;
+    let cancel_request = confirm == Some(crate::running_command::Confirm::Cancel) || ok_ends_tool;
     let commit_scope = ((response.clicked_by(PointerButton::Primary)
+        || ok_request
         || ui.input(|i| i.key_pressed(egui::Key::Enter)))
         && state
             .sketch_session
@@ -3363,10 +3240,11 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
         }
     }
     // Ein offenes Einfügen-Fenster (DXF, SVG) nimmt Esc selbst; die Skizze sieht sie nicht.
-    let esc = !flyout
-        && !dialog_takes_esc
-        && !viewport::typing(ui.ctx())
-        && ui.input(|i| i.key_pressed(egui::Key::Escape));
+    let esc = cancel_request
+        || (!flyout
+            && !dialog_takes_esc
+            && !viewport::typing(ui.ctx())
+            && ui.input(|i| i.key_pressed(egui::Key::Escape)));
     // Griffzug: Die rechte Taste und Esc nehmen ihn ganz zurück. Das steht vor dem Ende des Zugs, denn
     // Esc beendet schon hier den Zug von egui, und das hieße Annehmen. Die Taste gilt damit als
     // verbraucht: Sie leert nicht auch noch die Auswahl.
@@ -3634,22 +3512,24 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
     if response.clicked_by(PointerButton::Primary) && !se.box_aborted {
         se.click_after_flyout = false;
     }
-    if response.clicked_by(PointerButton::Secondary) && !se.box_aborted {
-        // Im Auswahlwerkzeug mit gewählter Kurve öffnet der Rechtsklick das Menü, sonst bricht er
-        // ab wie bisher.
-        let at = pointer.unwrap_or(Pos2::ZERO);
-        se.secondary_click(&mut sf.sketch, (at.x, at.y));
+    // Der Rechtsklick bricht kein Werkzeug mehr ab: Er öffnet das Markierungsmenü (TP 8 E3, Spec
+    // §5.6, `marking_menu::view`) und wählt dort über [`marking_select`]. Nur einen laufenden
+    // Linkszug (Punkt ziehen) bricht die rechte Taste ab, wie bisher.
+    if ui.input(|i| i.pointer.button_pressed(PointerButton::Secondary)) {
+        se.abort_on_right(&mut sf.sketch);
     }
     if !ui.input(|i| i.pointer.any_down()) {
         se.box_aborted = false;
     }
 
-    // Tasten (nicht, solange ein Eingabefeld die Tastatur hat)
-    if !viewport::typing(ui.ctx()) {
+    // Tasten (nicht, solange ein Eingabefeld die Tastatur hat); OK und Abbrechen von außen auch
+    // dann (das Rad hat die Tastatur nicht).
+    let typing = viewport::typing(ui.ctx());
+    if !typing || ok_request || cancel_request {
         let (enter, delete) = ui.input(|i| {
             (
-                i.key_pressed(egui::Key::Enter),
-                i.key_pressed(egui::Key::Delete),
+                ok_request || (!typing && i.key_pressed(egui::Key::Enter)),
+                !typing && i.key_pressed(egui::Key::Delete),
             )
         });
         if esc {
@@ -3662,6 +3542,12 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
         }
         // Mitten in einem Griff oder Rahmen gelten Eingabe und Entf nicht.
         let gesture = se.in_gesture();
+        // Hat der Nutzer in einem Feld einen Wert getippt (oder gesperrt)?
+        let typed_value = se
+            .input
+            .fields
+            .iter()
+            .any(|f| f.touched || f.locked.is_some());
         // Bei „Auf Fläche projizieren“ und „Schnittkurve“ gehört die Eingabe dem Dialog (OK).
         let dialog = se.tool == Tool::ProjectEdge && se.kinds.project.has_dialog();
         if enter && !flyout && !gesture && !dialog {
@@ -3672,11 +3558,14 @@ fn handle_input(ui: &egui::Ui, response: &egui::Response, rect: Rect, state: &mu
                 Some(scope) if se.tool == Tool::Dimension && se.dim.plan.is_some() => {
                     se.accept_planned(sf, scope)
                 }
-                // Felder da, aber ohne Fokus: derselbe Weg wie die Eingabe im Feld.
+                // Felder da, aber ohne Fokus: derselbe Weg wie die Eingabe im Feld. OK von außen
+                // (Rad) ohne getippten Wert setzt keinen Punkt am Zeiger (der steht, wo das Rad
+                // aufging): Es beendet die Kette bzw. das Werkzeug wie Fusion (unten).
                 Some(scope)
                     if !se.runs_transform()
                         && !se.runs_pattern()
-                        && !se.input.fields.is_empty() =>
+                        && !se.input.fields.is_empty()
+                        && !(ok_request && !typed_value) =>
                 {
                     se.commit_at_cursor(sf, radius, scope)
                 }
@@ -4047,7 +3936,8 @@ pub fn finished_sketch_hit(
     // Die Kameramatrix einmal je Zeigerstellung statt je Punkt (Task 12b).
     let to_screen = map.screen3_fn();
     for (id, sk) in finished_sketches(state) {
-        if state.feature_hidden_in_view(id) {
+        // Gesperrte Skizzen („Nicht auswählbar“, Spec §8) zählen nicht.
+        if state.feature_hidden_in_view(id) || state.is_feature_locked(id) {
             continue;
         }
         // Mengen und Linienzüge aus dem Zwischenspeicher (Task 12b): je Zeigerstellung bleibt
@@ -4129,6 +4019,7 @@ pub fn sketch_curve_under(state: &AppState, map: &Mapper, p: Pos2) -> Option<(Fe
     for f in state.document.features() {
         if !planora_feature::sketch_source_allowed(&state.document, open, f.id)
             || state.feature_hidden_in_view(f.id)
+            || state.is_feature_locked(f.id)
         {
             continue;
         }

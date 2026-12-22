@@ -632,7 +632,28 @@ fn status_field_shows_message_with_error_colour_and_counts_bodies() {
     app.ws_mut().active_tab_mut().state.message = Some("Etwas ging schief".into());
     assert_eq!(status(&mut app), ("Etwas ging schief".into(), p.error));
 
-    // Auch eine lange Meldung (150 Zeichen) ist ganz zu lesen, in höchstens zwei Zeilen.
+    // Bei offener Skizze: „erst die Skizze fertig stellen“ und eine lange Meldung (150 Zeichen)
+    // sind in 1920 × 1080 und 1400 ganz zu lesen; bei 1100 px passt der Hinweis noch ganz (die
+    // lange Meldung nicht mehr, der Knopf „Skizze fertig stellen“ ist breit, offene-punkte.md).
+    let end_first = "Zuerst die Skizze fertig stellen (Knopf „Skizze fertig stellen“ unten), dann erneut versuchen";
+    // Eine echte lange Meldung bei offener Skizze (Kanten eines späteren Körpers einbeziehen).
+    let long_open = planora_i18n::tr!("state-edge-body-later");
+    assert!(
+        long_open.chars().count() >= 150,
+        "{}",
+        long_open.chars().count()
+    );
+    for msg in [end_first, long_open.as_str()] {
+        app.ws_mut().active_tab_mut().state.message = Some(msg.into());
+        for size in [vec2(1920.0, 1080.0), vec2(1400.0, 900.0)] {
+            assert_eq!(status_at(&mut app, size).text, msg, "{size:?}");
+        }
+    }
+    app.ws_mut().active_tab_mut().state.message = Some(end_first.into());
+    assert_eq!(status_at(&mut app, vec2(1100.0, 700.0)).text, end_first);
+    // Auch eine lange Meldung (150 Zeichen) ist ganz zu lesen, in höchstens zwei Zeilen
+    // (bei geschlossener Skizze).
+    app.ws_mut().active_tab_mut().state.close_sketch();
     let long = "Erzeugen fehlgeschlagen: Die Fläche liegt nicht in einer Ebene, deshalb lässt \
                 sich darauf keine Skizze anlegen. Bitte zuerst eine ebene Fläche des Körpers \
                 wählen.";

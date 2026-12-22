@@ -298,7 +298,7 @@ pub fn suppress_group(state: &mut AppState, g: TimelineGroupId) -> Result<(), St
     crate::browser::toggle_suppress_many(state, &members)
 }
 
-/// „Im Browser suchen“ an der Gruppe: alle Mitglieder.
+/// „In Browser suchen“ an der Gruppe: alle Mitglieder.
 pub fn find_group_in_browser(state: &mut AppState, g: TimelineGroupId) {
     let members = group_members(state, g);
     find_in_browser(state, &members);

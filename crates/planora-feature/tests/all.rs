@@ -186,6 +186,8 @@ mod timeline_move;
 mod ucs;
 #[path = "ucs_as_refs.rs"]
 mod ucs_as_refs;
+#[path = "visibility_layers.rs"]
+mod visibility_layers;
 #[path = "weak_refs.rs"]
 mod weak_refs;
 #[path = "zebra_analysis.rs"]

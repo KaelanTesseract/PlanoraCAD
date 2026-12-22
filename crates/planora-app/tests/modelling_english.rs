@@ -1539,7 +1539,7 @@ fn model_messages_speak_english() {
         s.open_sketch(sk2).unwrap();
         assert_eq!(
             s.end_sketch_for(Some(sk2)).unwrap_err(),
-            "Please finish the sketch first (button \"Finish sketch\" at the bottom), then try again"
+            "Please finish the sketch first (button \"Finish Sketch\" at the bottom), then try again"
         );
         let e = s
             .project_edge_into_sketch(99, Id::from_index(0))

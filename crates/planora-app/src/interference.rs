@@ -790,13 +790,16 @@ impl InterferenceDialog {
                     // Eigene Zeile: sonst belegt die Rechts-nach-links-Anordnung die ganze freie Höhe.
                     ui.horizontal(|ui| {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            // OK von außen (Rad) wie „Berechnen“.
+                            let ok_request =
+                                crate::dialog::ok_pressed(ui, running.is_none() && can_compute);
                             if running.is_none()
-                                && ui
-                                    .add_enabled(
+                                && (ok_request
+                                    | ui.add_enabled(
                                         can_compute,
                                         egui::Button::new(tr!("interference-compute")),
                                     )
-                                    .clicked()
+                                    .clicked())
                             {
                                 compute_clicked = true;
                             }

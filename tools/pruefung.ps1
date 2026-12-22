@@ -138,7 +138,10 @@ try {
     $messBasis = "cargo nextest run --cargo-profile release --run-ignored only --no-fail-fast " + (($messPakete | ForEach-Object { "-p $_" }) -join " ")
     Invoke-Schritt "Messtests (release, ignored)" @(
         "$messBasis -E `"package(planora-kernel)`"",
-        "$messBasis -E `"not package(planora-kernel)`" --test-threads 1")
+        "$messBasis -E `"not package(planora-kernel)`" --test-threads 1",
+        # Aus planora-mesh nur die Zeitmessung "Nach Begrenzung"; die uebrigen ignorierten Reihen
+        # dort sind lange Genauigkeitslaeufe ohne Zeitgrenze.
+        "cargo nextest run --cargo-profile release --run-ignored only --no-fail-fast -p planora-mesh -E `"test(/^inside_timing::/)`" --test-threads 1")
     Invoke-Schritt "cargo deny" "cargo deny check"
     # SDK (sdk/) und Beispiel-Plug-ins (plugins/) sind eigene Arbeitsbereiche mit eigenem
     # Cargo.lock. --locked: ein veralteter Lockfile faellt auf, statt still neu geschrieben zu

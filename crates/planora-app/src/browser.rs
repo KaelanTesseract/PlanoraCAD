@@ -5,6 +5,7 @@
 //! Unterdrücken, globaler Marker) sind ohne Oberfläche testbar.
 
 use crate::dialog::{Dialog, DialogSize};
+use crate::find_in::FindRow;
 use crate::icons::{FeatureIcon, Icon, IconSource, paint_feature_icon, paint_source};
 use crate::plane_dialog::PlaneClick;
 use crate::selection::SelectMode;
@@ -356,7 +357,7 @@ pub fn request_delete(state: &mut AppState, id: FeatureId) {
 }
 
 /// „Unterdrücken“/„Aktivieren“. Betrifft es die geöffnete Skizze, bleibt alles unverändert
-/// („Zuerst die Skizze beenden“); eine andere offene Skizze wird vorher beendet.
+/// („Zuerst die Skizze fertig stellen“); eine andere offene Skizze wird vorher beendet.
 pub fn toggle_suppress(state: &mut AppState, id: FeatureId) -> Result<(), String> {
     state.message = None;
     let Some(suppressed) = state.document.feature(id).map(|f| f.suppressed) else {
@@ -624,11 +625,17 @@ pub fn show_in_panel(ui: &mut egui::Ui, state: &mut AppState, read_only: bool, p
 /// Befehl aus einer Zeile (wird nach dem Zeichnen ausgeführt).
 enum Action {
     Select(FeatureId),
-    /// Körperzeile „In Zeitleiste suchen“ (Spitze des Körpers).
-    FindInTimeline(FeatureId),
+    /// „In Fenster suchen“ bzw. „In Zeitachse suchen“ einer Zeile (TP 8 E3, Spec §8).
+    Find(crate::find_in::FindRow, crate::find_in::FindIn),
     /// Körperzeile: Spitze für die Verlaufsleiste und, falls sichtbar, Index in `bodies`.
     SelectBody(FeatureId, Option<usize>),
     ToggleHidden(usize),
+    /// „Isolieren“ im Kontextmenü eines Körpers: diese Körper (Indizes in `bodies`).
+    Isolate(Vec<usize>),
+    /// „Isolierung aufheben“ im Kontextmenü des isolierten Körpers.
+    Unisolate,
+    /// „Auswählbar/Nicht auswählbar“ (Spec §8): Körper (Indizes in `bodies`) und Features.
+    ToggleSelectable(Vec<usize>, Vec<FeatureId>),
     /// Auge einer Skizze oder Konstruktionsebene (Handtest Skizzen 6).
     ToggleFeatureHidden(FeatureId),
     /// Haken „Maße anzeigen“ im Kontextmenü einer fertigen Skizze.
@@ -1436,7 +1443,7 @@ pub fn show_with(ui: &mut egui::Ui, state: &mut AppState, read_only: bool) {
             state.material_drop = Some(j);
         }
     }
-    // Der Rollwunsch „Im Browser suchen“ gilt für dieses eine Bild.
+    // Der Rollwunsch „In Browser suchen“ gilt für dieses eine Bild.
     state.tree_reveal = None;
     if let Some(a) = action {
         run(state, a);
@@ -1795,6 +1802,7 @@ fn body_row(
         color = Some(weak);
     }
     let icon = r.icon;
+    let locked = r.index.is_some_and(|j| state.is_body_locked(j));
     let resp = row_lead(
         ui,
         0.0,
@@ -1804,7 +1812,12 @@ fn body_row(
         color,
         status.as_deref().zip(color),
         None,
-        |p, rect, c| paint_feature_icon(p, rect, icon, c),
+        |p, rect, c| {
+            paint_feature_icon(p, rect, icon, c);
+            if locked {
+                paint_pick_lock(p, rect, c);
+            }
+        },
     );
     if state
         .tree_reveal
@@ -1849,11 +1862,19 @@ fn body_row(
     let tip = r.tip;
     resp.context_menu(|ui| {
         feature_menu(ui, action, target, suppressed, None);
-        // Spec §4.6: zu den Schritten des Körpers in der Zeitleiste springen.
-        if ui.button(tr!("tree-find-in-timeline")).clicked() {
-            *action = Some(Action::FindInTimeline(tip));
-            ui.close();
+        // TP 8 E3: „Isolieren“, beim isolierten Körper „Isolierung aufheben“ (wie Fusion).
+        if let Some(j) = r.index {
+            isolate_entry(ui, state, action, j, chosen);
+            // Spec §8: „Auswählbar/Nicht auswählbar“ in derselben Gruppe.
+            let bodies = if chosen.contains(&j) {
+                chosen.to_vec()
+            } else {
+                vec![j]
+            };
+            selectable_entry(ui, state, action, bodies, Vec::new());
         }
+        // Spec §4.6 und §8: einpassen bzw. zu den Schritten des Körpers in der Zeitleiste.
+        find_entries(ui, state, action, FindRow::Body(tip, r.index));
         // Nur „Bearbeiten“ geht an den Ersteller (Plug-in-Körper); Umbenennen,
         // Unterdrücken und Löschen bleiben beim Ursprung der Zeile.
         if matches!(action, Some(Action::Edit(t)) if *t == target) {
@@ -1940,6 +1961,122 @@ fn body_row(
         if eye_button(ui, full, ("eye", r.tip, j), &r.name, eye, texts) {
             *action = Some(Action::ToggleHidden(j));
         }
+    }
+}
+
+/// Einträge „Isolieren“ und „Isolierung aufheben“ im Kontextmenü des Körpers `j`. „Isolieren“
+/// fehlt beim isolierten Körper; es wirkt auf die gewählten Körper, wenn `j` dazugehört, sonst
+/// auf `j` allein, und wechselt eine laufende Isolierung. „Isolierung aufheben“ steht, solange
+/// eine Isolierung läuft, an jeder Körperzeile: auch dann, wenn der isolierte Körper nicht mehr
+/// da ist (verbraucht oder zurückgerollt), bleibt so ein Ausweg. Grau mit Grund wie im
+/// Befehlskatalog.
+fn isolate_entry(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    action: &mut Option<Action>,
+    j: usize,
+    chosen: &[usize],
+) {
+    use crate::keymap::Action as Key;
+    let read_only = state.read_only_view;
+    if !state.is_isolated(j) {
+        let targets = if chosen.contains(&j) {
+            chosen.to_vec()
+        } else {
+            vec![j]
+        };
+        let block = read_only.then(|| tr!("shell-old-version-readonly"));
+        menu_entry(ui, action, Key::Isolate, block, Action::Isolate(targets));
+    }
+    if state.isolation_active() {
+        let block = crate::isolate::unisolate_block(state, read_only, false);
+        menu_entry(ui, action, Key::Unisolate, block, Action::Unisolate);
+    }
+}
+
+/// Eintrag „Auswählbar/Nicht auswählbar“ (Spec §8) für die Körper `bodies` (Indizes in
+/// `bodies`) und die Features `features`, mit Häkchen wie Fusion: angehakt heißt auswählbar. Ein
+/// Klick schaltet um; in alten Versionen grau mit Grund.
+fn selectable_entry(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    action: &mut Option<Action>,
+    bodies: Vec<usize>,
+    features: Vec<FeatureId>,
+) {
+    let Some(mut on) = state.targets_selectable(&bodies, &features) else {
+        return;
+    };
+    // Leinwände schalten ihr Feature um: nicht, solange eine Skizze offen ist.
+    let canvas = features.iter().any(|id| state.is_canvas(*id));
+    let block = if state.read_only_view {
+        Some(tr!("shell-old-version-readonly"))
+    } else if canvas {
+        state.canvas_lock()
+    } else {
+        None
+    };
+    let key = crate::keymap::Action::ToggleSelectable;
+    let resp = ui.add_enabled(block.is_none(), egui::Checkbox::new(&mut on, key.label()));
+    let resp = match block {
+        Some(why) => resp.on_disabled_hover_text(why),
+        None => resp,
+    };
+    if resp.clicked() {
+        *action = Some(Action::ToggleSelectable(bodies, features));
+        ui.close();
+    }
+}
+
+/// Die Sucheinträge der Zeile `row` (Spec §5.5, §8; [`crate::find_in::row_entries`]): gesperrt
+/// gedämpft mit dem Grund als Hinweis.
+fn find_entries(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>, row: FindRow) {
+    for e in crate::find_in::row_entries(state, row) {
+        let resp = ui.add_enabled(e.blocked.is_none(), egui::Button::new(&e.label));
+        let resp = match &e.blocked {
+            Some(why) => resp.on_disabled_hover_text(why),
+            None => resp,
+        };
+        if resp.clicked() {
+            *action = Some(Action::Find(row, e.to));
+            ui.close();
+        }
+    }
+}
+
+/// Sperrzeichen „Nicht auswählbar“ (Spec §8) oben links über dem Symbol `rect` in der Farbe der
+/// Zeile; das Schloss „Voll bestimmt“ der Skizzen sitzt rot unten links.
+fn paint_pick_lock(p: &egui::Painter, rect: egui::Rect, color: Color32) {
+    let size = rect.width() * WARN_BADGE;
+    let badge = egui::Rect::from_min_size(
+        rect.left_top() + vec2(-size * 0.25, -size * 0.25),
+        vec2(size, size),
+    );
+    paint_source(p, badge, IconSource::Font(Icon::Lock), color);
+}
+
+/// Menüeintrag der Aktion `key` mit Taste aus der Keymap; grau mit Grund `block`.
+fn menu_entry(
+    ui: &mut egui::Ui,
+    action: &mut Option<Action>,
+    key: crate::keymap::Action,
+    block: Option<String>,
+    act: Action,
+) {
+    let km = crate::keymap::mouse::current(ui.ctx());
+    let keys = crate::keymap::shortcut_hint(&km, key);
+    let mut button = egui::Button::new(key.label());
+    if !keys.is_empty() {
+        button = button.shortcut_text(egui::RichText::new(keys).font(theme::kbd_font()));
+    }
+    let resp = ui.add_enabled(block.is_none(), button);
+    let resp = match block {
+        Some(why) => resp.on_disabled_hover_text(why),
+        None => resp,
+    };
+    if resp.clicked() {
+        *action = Some(act);
+        ui.close();
     }
 }
 
@@ -2088,6 +2225,7 @@ fn sketch_row(
     // Mit Warnung: Warnzeichen über der Ecke des Symbols, der Text im Hinweis (wie Fusion).
     let warned = r.warning.is_some();
     let locked = r.locked;
+    let pick_locked = state.is_feature_locked(id);
     let lock_color = theme::palette(ui.visuals().dark_mode).error;
     let resp = row_lead(
         ui,
@@ -2107,6 +2245,10 @@ fn sketch_row(
                     vec2(size, size),
                 );
                 paint_source(p, badge, IconSource::Font(Icon::Warning), warn_color);
+            }
+            // Nicht auswählbar (Spec §8): Schloss oben links in der Farbe der Zeile.
+            if pick_locked {
+                paint_pick_lock(p, rect, c);
             }
             // Rotes Schloss unten links über dem Symbol (die Warnung sitzt unten rechts).
             if locked {
@@ -2161,6 +2303,10 @@ fn sketch_row(
             r.suppressed,
             Some((lost, state.sketch_dimension_menu(id))),
         );
+        selectable_entry(ui, state, action, Vec::new(), vec![id]);
+        // TP 8 E3 (Spec §5.5): In Fenster suchen, In Zeitachse suchen.
+        ui.separator();
+        find_entries(ui, state, action, FindRow::Feature(id));
         // TP 8: aus der aktuellen Auswahl (etwa gewählte Skizzenkurven); ohne Auswahl gesperrt.
         ui.separator();
         let can = !state.read_only_view && state.has_set_selection();
@@ -2186,8 +2332,10 @@ fn group_row(
         return;
     };
     let name = grp.name.clone();
-    let own_hidden = grp.hidden;
-    let hidden = folder_hidden || crate::sketch_tree::group_hidden(&state.document, g);
+    // Während einer Isolierung zeigt das Auge den wirksamen Stand (TP 8 E3).
+    let own_hidden = state.own_group_hidden(g);
+    let hidden =
+        folder_hidden || own_hidden || crate::sketch_tree::group_hidden(&state.document, g);
     let open = state.tree_groups_open.contains(&g);
     let selected = state.selected_sketch_group() == Some(g);
     let (full, resp) = ui.allocate_exact_size(
@@ -2886,6 +3034,8 @@ fn origin(ui: &mut egui::Ui, state: &AppState, read_only: bool, action: &mut Opt
                 *action = Some(Action::SketchOnOrigin(std));
                 ui.close();
             }
+            // Spec §5.5: Grundebenen ohne „In Zeitachse suchen“; gilt auch in alten Versionen.
+            find_entries(ui, state, action, FindRow::Origin(std));
             ui.separator();
             if selection_set_create_entry(ui, !read_only) {
                 *action = Some(Action::CreateSetFromRow(Pick::OriginPlane(std)));
@@ -3001,6 +3151,9 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
                     ConstructionKind::Plane => FeatureIcon::Plane,
                 };
                 paint_feature_icon(p, rect, icon, c);
+                if state.is_feature_locked(id) {
+                    paint_pick_lock(p, rect, c);
+                }
             },
         )
         .on_hover_text(reason.unwrap_or_else(|| match kind {
@@ -3045,13 +3198,19 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
             ConstructionKind::Axis => {
                 resp.context_menu(|ui| {
                     axis_menu(ui, action, id, suppressed);
+                    selectable_entry(ui, state, action, Vec::new(), vec![id]);
+                    find_entries(ui, state, action, FindRow::Feature(id));
                     set_entry(ui, action);
                 });
                 continue;
             }
             // Punkt und BKS: dieselben Befehle wie die Achse; Auswahlmengen kennen sie nicht.
             ConstructionKind::Point | ConstructionKind::Ucs => {
-                resp.context_menu(|ui| axis_menu(ui, action, id, suppressed));
+                resp.context_menu(|ui| {
+                    axis_menu(ui, action, id, suppressed);
+                    selectable_entry(ui, state, action, Vec::new(), vec![id]);
+                    find_entries(ui, state, action, FindRow::Feature(id));
+                });
                 if open {
                     ucs_parts(ui, state, action, id, hidden);
                 }
@@ -3067,6 +3226,8 @@ fn construction(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>
             .then(|| tr!("state-plane-not-computed"));
         resp.context_menu(|ui| {
             plane_menu(ui, action, id, suppressed, sketch_block.clone());
+            selectable_entry(ui, state, action, Vec::new(), vec![id]);
+            find_entries(ui, state, action, FindRow::Feature(id));
             set_entry(ui, action);
         });
     }
@@ -3601,7 +3762,13 @@ fn canvases(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
             color,
             status.as_deref().zip(color),
             None,
-            |p, rect, c| paint_feature_icon(p, rect, FeatureIcon::Canvas, c),
+            |p, rect, c| {
+                paint_feature_icon(p, rect, FeatureIcon::Canvas, c);
+                // Nicht auswählbar (eigener Schalter der Leinwand, Spec §8).
+                if state.is_feature_locked(id) {
+                    paint_pick_lock(p, rect, c);
+                }
+            },
         )
         .on_hover_text(
             reason
@@ -3620,6 +3787,8 @@ fn canvases(ui: &mut egui::Ui, state: &AppState, action: &mut Option<Action>) {
         }
         resp.context_menu(|ui| {
             canvas_menu(ui, action, id, lock.clone());
+            selectable_entry(ui, state, action, Vec::new(), vec![id]);
+            find_entries(ui, state, action, FindRow::Feature(id));
             ui.separator();
             if selection_set_create_entry(ui, !state.read_only_view) {
                 *action = Some(Action::CreateSetFromRow(Pick::Canvas(id)));
@@ -3807,6 +3976,12 @@ fn run(state: &mut AppState, action: Action) {
         // Offenes Befehlsfenster „Schwerpunkt“: Klicks auf Körper füllen sein Feld.
         Action::SelectBody(_, Some(j)) | Action::ToggleBody(j) if state.com_pick.is_some() => {
             if let Some(p) = state.com_pick.as_mut() {
+                p.clicked.push(j);
+            }
+        }
+        // Offenes Befehlsfenster „Nach Begrenzung auswählen“: ein Klick setzt den Schwerpunkt.
+        Action::SelectBody(_, Some(j)) | Action::ToggleBody(j) if state.boundary_pick.is_some() => {
+            if let Some(p) = state.boundary_pick.as_mut() {
                 p.clicked.push(j);
             }
         }
@@ -4103,8 +4278,13 @@ fn run(state: &mut AppState, action: Action) {
             let hidden = state.own_body_hidden(j);
             state.set_body_hidden(j, !hidden);
         }
+        Action::Isolate(bodies) => state.isolate(&bodies),
+        Action::Unisolate => state.unisolate(),
+        Action::ToggleSelectable(bodies, features) => {
+            state.toggle_selectable_items(&bodies, &features)
+        }
         Action::Fold(folder) => state.tree_folders.toggle(folder),
-        Action::FindInTimeline(tip) => crate::history_bar::find_in_timeline(state, tip),
+        Action::Find(row, to) => crate::find_in::run_row(state, row, to),
         Action::Edit(id) => edit(state, id),
         Action::Rename(id) => {
             if let Some(f) = state.document.feature(id) {
@@ -4133,7 +4313,8 @@ fn run(state: &mut AppState, action: Action) {
             }
         }
         Action::ToggleGroupHidden(g) => {
-            if let Some(hidden) = state.document.sketch_groups().group(g).map(|g| g.hidden) {
+            if state.document.sketch_groups().group(g).is_some() {
+                let hidden = state.own_group_hidden(g);
                 state.set_sketch_group_hidden(g, !hidden);
             }
         }
@@ -4189,6 +4370,30 @@ pub fn edit(state: &mut AppState, id: FeatureId) {
     state.drawing_ui.selected_drawing = None;
     state.set_selection(None);
     open_editor(state, id);
+}
+
+/// Das Feature der zuletzt gewählten Fläche (Fusion „Element bearbeiten“ im Markierungsmenü): das
+/// Feature, das die Fläche angelegt hat (Flächenmarke). `Err` mit dem Grund, wenn keine Fläche
+/// gewählt ist oder die Fläche keinem Feature im Dokument gehört.
+pub fn face_feature(state: &AppState) -> Result<FeatureId, String> {
+    let Some(Pick::Face(f)) = state
+        .selection
+        .items()
+        .iter()
+        .rev()
+        .find(|p| matches!(p, Pick::Face(_)))
+        .copied()
+    else {
+        return Err(tr!("catalog-edit-feature-need-face"));
+    };
+    state
+        .bodies
+        .get(f.body)
+        .and_then(|b| b.solid.faces.get(f.face))
+        .and_then(|face| face.tag.as_ref())
+        .map(|t| FeatureId(t.origin))
+        .filter(|id| id.0 != 0 && state.document.feature(*id).is_some())
+        .ok_or_else(|| tr!("catalog-edit-feature-no-owner"))
 }
 
 /// Öffnet das Bearbeiten von `id`, ohne die Auswahl zu ändern (gemeinsamer Anfang von Leiste,

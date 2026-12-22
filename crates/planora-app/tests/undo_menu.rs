@@ -201,7 +201,7 @@ fn first_two(seen: &[Seen]) -> (&Seen, &Seen) {
             .find(|s| s.text.starts_with(word) && s.rect.top() > 20.0 && s.rect.top() < 400.0)
             .unwrap_or_else(|| panic!("Eintrag „{word}“ fehlt"))
     };
-    (find("Rückgängig"), find("Wiederholen"))
+    (find("Rückgängig"), find("Wiederherstellen"))
 }
 
 /// Das Kürzel `kbd` steht in der Zeile des Eintrags `row`, rechts davon.
@@ -239,38 +239,41 @@ fn menu_shows_action_names() {
     let seen = rig.open_menu();
     let (u, r) = first_two(&seen);
     assert_eq!(u.text, "Rückgängig: Quader anlegen");
-    assert_eq!(r.text, "Wiederholen", "ohne Schritt nur das Wort");
+    assert_eq!(r.text, "Wiederherstellen", "ohne Schritt nur das Wort");
     assert!(has_shortcut(&seen, u, "Strg+Z"), "Kürzel Strg+Z");
     assert!(has_shortcut(&seen, r, "Strg+Y"), "Kürzel Strg+Y");
-    assert_ne!(u.color, r.color, "Wiederholen ist gesperrt (andere Farbe)");
+    assert_ne!(
+        u.color, r.color,
+        "Wiederherstellen ist gesperrt (andere Farbe)"
+    );
     rig.close_menu();
 
     rig.pick("Rückgängig: Quader anlegen");
     assert_eq!(rig.bodies(), 0, "Quader weg");
     let after = rig.settle();
     assert!(
-        !after.iter().any(|s| s.text.starts_with("Wiederholen")),
+        !after.iter().any(|s| s.text.starts_with("Wiederherstellen")),
         "das Menü schließt sich nach dem Klick"
     );
     assert_eq!(
         rig.menu_texts(),
         (
             "Rückgängig".to_string(),
-            "Wiederholen: Quader anlegen".into()
+            "Wiederherstellen: Quader anlegen".into()
         )
     );
-    rig.pick("Wiederholen: Quader anlegen");
+    rig.pick("Wiederherstellen: Quader anlegen");
     assert_eq!(rig.bodies(), 1, "Quader wieder da");
     assert_eq!(
         rig.menu_texts(),
         (
             "Rückgängig: Quader anlegen".to_string(),
-            "Wiederholen".into()
+            "Wiederherstellen".into()
         )
     );
     assert_eq!(
         rig.tab().state.info.as_deref(),
-        Some("Wiederholen: Quader anlegen")
+        Some("Wiederherstellen: Quader anlegen")
     );
 }
 
@@ -281,8 +284,8 @@ fn menu_texts_are_built_from_the_action_name() {
         "Rückgängig: Quader anlegen"
     );
     assert_eq!(undo_menu_text(None), "Rückgängig");
-    assert_eq!(redo_menu_text(Some("Löschen")), "Wiederholen: Löschen");
-    assert_eq!(redo_menu_text(None), "Wiederholen");
+    assert_eq!(redo_menu_text(Some("Löschen")), "Wiederherstellen: Löschen");
+    assert_eq!(redo_menu_text(None), "Wiederherstellen");
 }
 
 // ---- (b) ------------------------------------------------------------------------------------
@@ -333,9 +336,11 @@ fn disabled_entries_explain() {
         "{texts:?}"
     );
     rig.close_menu();
-    let texts = hover_texts(&mut rig, "Wiederholen");
+    let texts = hover_texts(&mut rig, "Wiederherstellen");
     assert!(
-        texts.iter().any(|t| t == "Es gibt nichts zu wiederholen."),
+        texts
+            .iter()
+            .any(|t| t == "Es gibt nichts wiederherzustellen."),
         "{texts:?}"
     );
     rig.close_menu();
@@ -415,7 +420,7 @@ fn menu_in_sketch_mode() {
         rig.menu_texts(),
         (
             "Rückgängig: Linie zeichnen".to_string(),
-            "Wiederholen".into()
+            "Wiederherstellen".into()
         )
     );
     rig.pick("Rückgängig: Linie zeichnen");
@@ -434,11 +439,11 @@ fn menu_in_sketch_mode() {
         rig.menu_texts(),
         (
             "Rückgängig".to_string(),
-            "Wiederholen: Linie zeichnen".into()
+            "Wiederherstellen: Linie zeichnen".into()
         ),
         "kein Dokumentschritt im Menü"
     );
-    rig.pick("Wiederholen: Linie zeichnen");
+    rig.pick("Wiederherstellen: Linie zeichnen");
     assert_eq!(curves(&mut rig), 1);
 }
 
@@ -459,7 +464,7 @@ fn menu_in_drawing_view() {
     rig.pick(&u);
     assert!(rig.tab().state.document.drawings().is_empty());
     assert_eq!(rig.bodies(), 1);
-    assert_eq!(rig.menu_texts().1, "Wiederholen: Zeichnung anlegen");
+    assert_eq!(rig.menu_texts().1, "Wiederherstellen: Zeichnung anlegen");
 }
 
 // ---- (d) ------------------------------------------------------------------------------------

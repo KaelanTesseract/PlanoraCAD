@@ -567,12 +567,12 @@ fn foot_shows_status_and_end_sketch() {
                 && hint.starts_with(t.text.trim_end_matches('…'))),
         "Werkzeughinweis im Fuß"
     );
-    // „Skizze beenden“ schließt die Skizze.
-    let end = shot.find_in(foot, "Skizze beenden").rect.center();
+    // „Skizze fertig stellen“ schließt die Skizze.
+    let end = shot.find_in(foot, "Skizze fertig stellen").rect.center();
     click(&c, &mut app, SIZE, end);
     assert!(state(&mut app).sketch_session.is_none(), "Skizze beendet");
     let shot = settle(&c, &mut app, SIZE);
-    assert!(!shot.has("Skizze beenden"));
+    assert!(!shot.has("Skizze fertig stellen"));
     let n = names(&c);
     for gone in ["Leiste", "Skizze", "Fuß"] {
         assert!(!n.contains(&gone), "{gone} nach der Skizze: {n:?}");

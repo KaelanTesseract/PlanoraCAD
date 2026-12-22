@@ -117,7 +117,6 @@ pub fn toggle(state: &mut AppState) {
     let Some((se, sk)) = state.session_sketch_mut() else {
         return;
     };
-    se.curve_menu = None;
     match se.toggle_curvature(sk) {
         CombToggle::Dialog(curves) => state.curvature_dialog = Some(CurvatureDialog::new(curves)),
         CombToggle::Off(_) => {}

@@ -649,10 +649,14 @@ pub(crate) fn footer(ui: &mut egui::Ui, error: Option<String>, ready: bool) -> (
 /// Eingabe (übernehmen, wenn `ready`) und Esc (abbrechen), im Inhalt des Dialogs gelesen: im
 /// Fenster, in dem der Dialog steht, solange dort kein Feld tippt. Abgedockt zählt auch Esc im
 /// Hauptfenster ([`crate::dialog::escape_pressed`]), Enter des Hauptfensters nie.
+///
+/// OK und Abbrechen von außen (Rad, TP 8 E3) kommen hier wie Enter und Esc an; dabei meldet das
+/// Fenster, ob OK geht.
 pub(crate) fn keys(ui: &egui::Ui, ready: bool) -> (bool, bool) {
     let ctx = ui.ctx();
     let enter =
         ready && !crate::viewport::typing(ctx) && ctx.input(|i| i.key_pressed(egui::Key::Enter));
+    let enter = crate::dialog::ok_pressed(ui, ready) || enter;
     (enter, crate::dialog::escape_pressed(ui, false))
 }
 

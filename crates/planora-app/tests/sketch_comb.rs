@@ -11,6 +11,7 @@ use planora_app::commands::run_action;
 use planora_app::curvature_dialog::{CurvatureDialog, comb_shapes};
 use planora_app::detach::DIALOG_KEYS;
 use planora_app::keymap::Action;
+use planora_app::marking_menu::list::{ListItem, list_for};
 use planora_app::sketch_state::{CombToggle, Item, Tool};
 use planora_app::state::{AppState, StandardPlane};
 use planora_app::surface_project_dialog::DialogOutcome;
@@ -441,29 +442,41 @@ fn comb_shapes_teeth_and_envelope() {
 // ---- Rechtsklick und Dialog -------------------------------------------------------------------
 
 #[test]
-fn right_click_menu_only_in_select_with_curve() {
+fn right_click_list_follows_selection_and_tool() {
+    // Markierungsmenü (TP 8 E3): Die Liste zeigt „Krümmungsanzeige ein/aus“ mit gewählter Kurve;
+    // in einem laufenden Werkzeug nur OK und Abbrechen, und der Rechtsklick bricht nichts ab.
     let mut w = ws();
     let (arc, _) = open_sketch(&mut w);
-    // Auswahlwerkzeug mit gewählter Kurve: Menü.
+    let has =
+        |s: &AppState| list_for(s, true).contains(&ListItem::Action(Action::SketchToggleCurvature));
     select(&mut w, vec![Item::Curve(arc)]);
+    assert!(has(state(&mut w)));
+    state(&mut w)
+        .session_sketch_mut()
+        .unwrap()
+        .0
+        .selection
+        .clear();
+    assert!(!has(state(&mut w)));
     let (se, sk) = state(&mut w).session_sketch_mut().unwrap();
-    se.secondary_click(sk, (100.0, 200.0));
-    assert_eq!(se.curve_menu, Some((100.0, 200.0)));
-    // Ohne gewählte Kurve: kein Menü.
-    se.curve_menu = None;
-    se.selection.clear();
-    se.secondary_click(sk, (1.0, 2.0));
-    assert_eq!(se.curve_menu, None);
-    // Anderes Werkzeug: Rechtsklick bricht ab wie bisher (das Linienwerkzeug bleibt, der gesetzte
-    // erste Punkt ist weg), ein Menü gibt es nicht.
     se.selection = vec![Item::Curve(arc)];
     se.set_tool(sk, Tool::Line);
     let points = sk.points().count();
     se.click(sk, DVec2::new(50.0, 50.0), 0.5, false).unwrap();
     assert!(sk.points().count() > points, "erster Punkt gesetzt");
-    se.secondary_click(sk, (5.0, 5.0));
-    assert_eq!(se.curve_menu, None);
-    assert_eq!(sk.points().count(), points, "erster Klick zurückgenommen");
+    se.secondary_select(sk, DVec2::new(5.0, 5.0), 0.5);
+    assert!(
+        sk.points().count() > points,
+        "der Rechtsklick nimmt nichts zurück"
+    );
+    assert_eq!(se.tool, Tool::Line);
+    assert_eq!(
+        list_for(state(&mut w), true),
+        vec![
+            ListItem::Action(Action::MarkingOk),
+            ListItem::Action(Action::MarkingCancel)
+        ]
+    );
 }
 
 #[test]
@@ -479,12 +492,12 @@ fn the_dialog_and_the_menu_are_drawn_and_the_preview_leaves_the_sketch_alone() {
     let mut app = PlanoraApp::for_tests(ws());
     let (arc, _) = open_sketch(app.ws_mut());
     select(app.ws_mut(), vec![Item::Curve(arc)]);
-    // Menü
-    state(app.ws_mut())
-        .session_sketch_mut()
-        .unwrap()
-        .0
-        .curve_menu = Some((800.0, 400.0));
+    // Menü (Rad und Liste des Markierungsmenüs, TP 8 E3)
+    planora_app::marking_menu::view::open(
+        state(app.ws_mut()),
+        egui::pos2(800.0, 400.0),
+        egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0)),
+    );
     let t = settle(&c, &mut app);
     assert!(
         has(&t, "Krümmungsanzeige ein/aus"),
@@ -499,13 +512,7 @@ fn the_dialog_and_the_menu_are_drawn_and_the_preview_leaves_the_sketch_alone() {
         .center();
     click(&c, &mut app, at);
     assert!(state(app.ws_mut()).curvature_dialog.is_some());
-    assert!(
-        state(app.ws_mut())
-            .sketch_session
-            .as_ref()
-            .is_some_and(|se| se.curve_menu.is_none()),
-        "das Menü ist zu"
-    );
+    assert!(state(app.ws_mut()).marking.is_none(), "das Menü ist zu");
     let t = settle(&c, &mut app);
     assert!(has(&t, "Krümmungsanzeige einrichten"), "{t:?}");
     assert!(has(&t, "Dichte") && has(&t, "Maßstab"));
@@ -524,8 +531,7 @@ fn right_click_during_a_drag_cancels_like_before() {
     // Zug an einem Bogenpunkt (Endpunkt bei 10|0)
     assert!(se.begin_drag(sk, DVec2::new(10.0, 0.0), 0.5));
     assert!(se.is_dragging());
-    se.secondary_click(sk, (10.0, 20.0));
-    assert_eq!(se.curve_menu, None, "kein Menü im Zug");
+    assert!(se.abort_on_right(sk), "die rechte Taste bricht den Zug ab");
     assert!(!se.is_dragging(), "der Zug ist beendet");
 }
 

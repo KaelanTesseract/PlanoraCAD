@@ -241,10 +241,6 @@ impl Rig {
         self.click_with(p, PointerButton::Primary)
     }
 
-    fn right_click(&mut self, p: Pos2) -> Shot {
-        self.click_with(p, PointerButton::Secondary)
-    }
-
     /// Tippt in das Feld, das die Tastatur hat.
     fn type_text(&mut self, text: &str) -> Shot {
         self.frame(vec![Event::Text(text.to_string())]);
@@ -494,7 +490,8 @@ fn esc_rightclick_toolswitch_cancel_leave_nothing() {
                 rig.press(Key::Escape);
             }
             Way::RightClick => {
-                rig.right_click(AWAY);
+                // „Abbrechen“ im Markierungsmenü (TP 8 E3).
+                wheel_cancel(&mut rig, AWAY);
             }
             Way::ToolSwitch => {
                 rig.action(Action::SketchLine);
@@ -1311,4 +1308,25 @@ fn path_without_curve_keeps_the_side_field_width() {
         (widths.0 - widths0.0).abs() < 0.5 && (widths.1 - widths0.1).abs() < 0.5,
         "Knöpfe wie ohne Abschnitt: {widths:?} statt {widths0:?}"
     );
+}
+
+/// „Abbrechen“ aus dem Markierungsmenü: Rechtszug nach links ab `at` (TP 8 E3; der Rechtsklick
+/// allein öffnet nur das Rad).
+fn wheel_cancel(rig: &mut Rig, at: egui::Pos2) {
+    let b = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    rig.frame(vec![egui::Event::PointerMoved(at)]);
+    rig.frame(vec![b(at, true)]);
+    for i in 1..=4 {
+        rig.frame(vec![egui::Event::PointerMoved(
+            at + egui::vec2(-20.0 * i as f32, 0.0),
+        )]);
+    }
+    rig.frame(vec![b(at + egui::vec2(-80.0, 0.0), false)]);
+    rig.frame(vec![]);
+    rig.frame(vec![]);
 }

@@ -9,8 +9,9 @@
 //! der Klickkette in `viewport.rs`), [`AppState::deliver_window`] nimmt die Treffer. Die Felder
 //! mit Klicklisten (`clicked`) bekommen das Ergebnis samt Modus in ihr eigenes `window`; das
 //! Fenster des Dialogs wendet den Modus beim Abholen an. Verrunden/Fase wenden ihn sofort auf
-//! `marked_edges` an. Ein Einzelfeld (Messen, Ebene, Skizzenebene, Richtung, „Im Modell wählen“
-//! eines Plug-ins) oder ein anderer Wahlmodus (Material ziehen, Kalibrieren, Griffe, Skizze)
+//! `marked_edges` an. „Umgrenzung“ von „Anfangsknoten und Umgrenzung“ nimmt Flächen und Kanten.
+//! Ein Einzelfeld (Messen, Ebene, Skizzenebene, Richtung, „Schwerpunkt“, „Ausgangsfläche“, „Im
+//! Modell wählen“ eines Plug-ins) oder ein anderer Wahlmodus (Material ziehen, Kalibrieren, Griffe, Skizze)
 //! bekommt kein Fenster: Linksziehen tut dort nichts.
 
 use crate::center_of_mass::ComPick;
@@ -31,6 +32,8 @@ pub enum FieldKind {
     Faces,
     /// Kanten (Verrunden/Fase, Krümmungskammanalyse).
     Edges,
+    /// Flächen und Kanten („Umgrenzung“ von „Anfangsknoten und Umgrenzung“).
+    FacesAndEdges,
     /// Profile der Skizze (Extrudieren, Drehen, Bearbeiten).
     Profiles(FeatureId),
     /// Körper oder Flächen (Isokurvenanalyse); ein Fenster liefert wie beim Modell die gröbste
@@ -68,6 +71,11 @@ impl FieldKind {
                 body_edges: true,
                 ..none
             },
+            FieldKind::FacesAndEdges => SelectFilter {
+                body_faces: true,
+                body_edges: true,
+                ..none
+            },
             // Profile findet ein eigener Durchgang (`window_select::find_profiles`).
             FieldKind::Profiles(_) => none,
             // Isokurven nehmen keine Netzkörper.
@@ -89,6 +97,8 @@ enum Target {
     Interference,
     Iso,
     Comb,
+    /// „Umgrenzung“ von „Anfangsknoten und Umgrenzung“ ([`crate::select_seed::SeedPick`]).
+    SeedBoundary,
     /// Verrunden/Fase: `marked_edges`.
     MarkedEdges,
 }
@@ -111,6 +121,7 @@ impl Target {
             Target::Com(_) | Target::Interference => FieldKind::Bodies,
             Target::Iso => FieldKind::SurfaceTargets,
             Target::Comb | Target::MarkedEdges => FieldKind::Edges,
+            Target::SeedBoundary => FieldKind::FacesAndEdges,
         }
     }
 }
@@ -209,6 +220,8 @@ impl AppState {
             || self.extrude_view_pick
             || self.measure_pick.is_some()
             || self.com_pick.is_some()
+            || self.boundary_pick.is_some()
+            || self.seed_pick.is_some()
             || self.interference_pick.is_some()
             || self.zebra_pick.is_some()
             || self.curvature_pick.is_some()
@@ -248,6 +261,13 @@ impl AppState {
         let direction = crate::pull_pick::picking_direction(self);
         let target = if self.com_pick.is_some() {
             Target::Com(ComSlot::Com)
+        } else if let Some(p) = &self.seed_pick {
+            // „Anfangsknoten und Umgrenzung“: „Umgrenzung“ nimmt mehrere Flächen und Kanten,
+            // „Ausgangsfläche“ ist ein Einzelfeld.
+            if p.field != crate::select_seed::SeedField::Boundary {
+                return None;
+            }
+            Target::SeedBoundary
         } else if self.interference_pick.is_some() {
             Target::Interference
         } else if self.zebra_pick.is_some() {
@@ -270,7 +290,11 @@ impl AppState {
                 return None;
             }
             Target::Com(ComSlot::Access)
-        } else if self.measure_pick.is_some() || self.plane_pick.is_some() {
+        } else if self.measure_pick.is_some()
+            || self.plane_pick.is_some()
+            // „Schwerpunkt“ von „Nach Begrenzung auswählen“ ist ein Einzelfeld.
+            || self.boundary_pick.is_some()
+        {
             return None;
         } else if self.edge_picking {
             Target::MarkedEdges
@@ -349,6 +373,17 @@ impl AppState {
                     .map(|e| (e.body, e.edge))
                     .collect::<Vec<_>>();
                 if let Some(p) = self.comb_pick.as_mut()
+                    && !found.is_empty()
+                {
+                    p.window = Some((found, mode));
+                }
+            }
+            Target::SeedBoundary => {
+                let found: Vec<Pick> = picks
+                    .into_iter()
+                    .filter(|p| matches!(p, Pick::Face(_) | Pick::Edge(_)))
+                    .collect();
+                if let Some(p) = self.seed_pick.as_mut()
                     && !found.is_empty()
                 {
                     p.window = Some((found, mode));
