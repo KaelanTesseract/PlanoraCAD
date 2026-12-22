@@ -1,8 +1,7 @@
 //! Liste des Markierungsmenüs (TP 8 E3, Spec §5.5): je Zeile der Tabelle ein Test mit der
 //! erwarteten Reihenfolge, dazu die Auswahl unter dem Zeiger (§5.1), gemischte Arten, die
 //! bleibenden Einträge der heutigen Menüs und der laufende Befehl. Einträge, für die es noch keine
-//! Aktion gibt (Drehpunkt, Umbenennen, Element bearbeiten, Profilskizze bearbeiten), stehen nicht
-//! in den Listen.
+//! Aktion gibt (Drehpunkt, Umbenennen, Profilskizze bearbeiten), stehen nicht in den Listen.
 
 mod common;
 
@@ -11,7 +10,7 @@ use planora_app::command_catalog::availability;
 use planora_app::commands::{self, Origin};
 use planora_app::keymap::Action;
 use planora_app::marking_menu::list::{
-    CustomKind, ListItem, list_for, list_with_pins, select_under_pointer,
+    CustomKind, ListItem, list_for, list_with_pins, plain_label, select_under_pointer,
 };
 use planora_app::nav_tool::NavTool;
 use planora_app::sketch_state::Tool;
@@ -161,8 +160,9 @@ fn row_face() {
     pick(&mut s, f);
     assert_eq!(
         shape(&list_for(&s, false)),
-        "MarkingOk MarkingCancel ~Set CreateSketch ExtrudeSketch PlaneOffset | PhysicalMaterial \
-         Appearance Properties | ToggleVisibility ToggleSelectable | FindInBrowser FindInWindow"
+        "MarkingOk MarkingCancel ~Set CreateSketch ExtrudeSketch PlaneOffset | EditFeature | \
+         PhysicalMaterial Appearance Properties | ToggleVisibility ToggleSelectable | FindInBrowser \
+         FindInWindow"
     );
 }
 
@@ -640,4 +640,79 @@ fn finish_sketch_closes_the_sketch_in_one_step_and_is_grey_outside() {
         availability(&w, Action::FinishSketch).is_err(),
         "danach grau"
     );
+}
+
+// ---- Handtest-Nacharbeit ---------------------------------------------------------------------
+
+/// Befund 3 und 7: In der Liste heißen OK und Abbrechen kurz wie in Fusion (die langen Namen
+/// bleiben in der Tastenbelegung), „Sichtbarkeit umschalten“ heißt „Ein-/Ausblenden“.
+#[test]
+fn list_names_are_the_fusion_names() {
+    de();
+    assert_eq!(plain_label(Action::MarkingOk), "OK");
+    assert_eq!(plain_label(Action::MarkingCancel), "Abbrechen");
+    assert_eq!(Action::MarkingOk.label(), "OK im Markierungsmenü");
+    assert_eq!(
+        Action::MarkingCancel.label(),
+        "Abbrechen im Markierungsmenü"
+    );
+    assert_eq!(plain_label(Action::ToggleVisibility), "Ein-/Ausblenden");
+    assert_eq!(plain_label(Action::EditFeature), "Element bearbeiten");
+    assert_eq!(Action::Redo.label(), "Wiederherstellen");
+}
+
+/// Befund 7: „Element bearbeiten“ an einer Fläche bearbeitet das Feature der Fläche wie
+/// „Bearbeiten“ im Browser (Fenster angefordert, noch kein Schritt); ohne Fläche grau mit Grund.
+#[test]
+fn edit_feature_of_a_face_opens_its_feature_without_a_step() {
+    let mut w = tab_ws();
+    let st = &mut w.active_tab_mut().state;
+    st.create_box(DVec3::splat(20.0)).unwrap();
+    st.selection.clear();
+    w.observe_history(false);
+    let why = availability(&w, Action::EditFeature).expect_err("ohne Fläche grau");
+    assert_eq!(why, "Erst eine Fläche wählen");
+    let st = &mut w.active_tab_mut().state;
+    st.selection.set_single(Some(Pick::Body(0)));
+    assert!(
+        availability(&w, Action::EditFeature).is_err(),
+        "Körper: grau"
+    );
+    let st = &mut w.active_tab_mut().state;
+    let f = face(st);
+    st.selection.set_single(Some(f));
+    let owner = st.bodies[0].source.feature;
+    assert_eq!(availability(&w, Action::EditFeature), Ok(()));
+    assert_eq!(
+        planora_app::browser::face_feature(&w.active_tab().state),
+        Ok(owner)
+    );
+    let steps = w.active_tab().history().undo_len();
+    w.active_tab_mut().state.list_request = Some(HitAction::App(Action::EditFeature));
+    w.serve_menu_commands();
+    w.observe_history(false);
+    let st = &w.active_tab().state;
+    assert_eq!(
+        st.edit_request,
+        Some(owner),
+        "Fenster des Features angefordert"
+    );
+    assert_eq!(st.selected_feature, Some(owner));
+    assert_eq!(
+        w.active_tab().history().undo_len(),
+        steps,
+        "Öffnen ist kein Schritt"
+    );
+}
+
+/// „Element bearbeiten“ ändert das Dokument: in alten Versionen grau.
+#[test]
+fn edit_feature_is_grey_in_old_versions() {
+    let mut w = tab_ws();
+    let st = &mut w.active_tab_mut().state;
+    st.create_box(DVec3::splat(20.0)).unwrap();
+    let f = face(st);
+    st.selection.set_single(Some(f));
+    w.active_tab_mut().read_only = true;
+    assert!(availability(&w, Action::EditFeature).is_err());
 }

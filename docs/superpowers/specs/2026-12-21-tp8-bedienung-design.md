@@ -328,7 +328,8 @@ Sperrzeichens, Aufteilung in Dateien, Reihenfolge der neuen Aktionen in den Eins
 
 Im Bau entschieden (Task 9, Gründe in `offene-punkte.md`): OK aus dem Rad ohne getippten Wert
 setzt in der Linie keinen Punkt am Zeiger; „Skizze ▾“ öffnet das Skizzenrad im offenen Rad per
-Klick; Triade, Würfel und Home-Knopf behalten ihr eigenes Rechtsklickmenü; „Kalibrieren“ und „Im
+Klick und (seit dem Handtest, wie in Fusion gemessen) schon, wenn der Zeiger 0,25 s auf dem Platz
+steht (Wartezeit nicht gemessen, Prüfpunkt Handtest); Triade, Würfel und Home-Knopf behalten ihr eigenes Rechtsklickmenü; „Kalibrieren“ und „Im
 Modell wählen“ zählen als Wahlmodus.
 
 Im Bau entschieden (Task 10, nicht gegen Fusion gemessen, Prüfpunkte im Handtest, Gründe in

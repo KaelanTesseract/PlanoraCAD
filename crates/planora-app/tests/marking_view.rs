@@ -52,6 +52,8 @@ struct Rig {
     time: f64,
     /// Ist ein Fenster offen (wie `PlanoraApp::windows_open`)?
     windows: bool,
+    /// Die Texte des letzten Bilds (mit Lage und Ausschnitt).
+    seen: Vec<common::Seen>,
 }
 
 impl Rig {
@@ -64,6 +66,7 @@ impl Rig {
             km: Keymap::defaults(),
             time: 0.0,
             windows: false,
+            seen: Vec::new(),
         };
         r.idle(3);
         r
@@ -97,6 +100,7 @@ impl Rig {
             ws.active_tab_mut().state.end_running_frame(ui.ctx());
         });
         let down = self.ctx.input(|i| i.pointer.any_down());
+        self.seen = common::collect_seen(&out.shapes);
         out.drop_without_applying_deltas();
         self.ws.serve_menu_commands();
         self.ws.observe_history(down);
@@ -822,4 +826,159 @@ fn layout_keeps_wheel_and_list_apart() {
     let list = list.unwrap();
     assert_eq!(c, pos2(700.0, 300.0), "mitten im Bild bleibt die Mitte");
     assert!(list.min.y >= wheel.max.y, "Liste unter dem Rad");
+}
+
+// ---- Handtest-Nacharbeit (2026-12-22) --------------------------------------------------------
+
+/// Das offene Menü (Kopie).
+fn menu(r: &mut Rig) -> view::MarkingMenu {
+    r.st().marking.clone().expect("Menü offen")
+}
+
+/// Lage des Platzes `s` im letzten Bild.
+fn slot_at(r: &mut Rig, s: Slot) -> Rect {
+    menu(r)
+        .slot_rects
+        .iter()
+        .find(|(x, _)| *x == s)
+        .map(|(_, rect)| *rect)
+        .unwrap_or_else(|| panic!("{s:?} fehlt"))
+}
+
+/// Rad und Liste auf leerem Grund geöffnet (Hauptrad).
+fn opened() -> Rig {
+    let mut r = model();
+    let e = empty_spot(&mut r) + vec2(300.0, 200.0);
+    r.right_click(e);
+    assert!(r.open());
+    assert_eq!(menu(&mut r).wheel(), Wheel::Main);
+    r
+}
+
+/// Befund 1: rechts „Wiederherstellen“ (Redo), oben „Wiederholen“ (ohne gemerkten Befehl ohne
+/// Namen) – zwei verschiedene Texte wie in Fusion.
+#[test]
+fn east_slot_is_redo_named_wiederherstellen() {
+    let mut r = opened();
+    let m = menu(&mut r);
+    assert_eq!(view::slot_text(&m, Slot::Redo), "Wiederherstellen");
+    assert_eq!(view::slot_text(&m, Slot::Repeat), "Wiederholen");
+    assert!(r.seen.iter().any(|t| t.text == "Wiederherstellen"));
+}
+
+/// Befund 2: „Skizze“ ohne Zeichen, das die Schrift nicht hat (der Pfeil ist gezeichnet).
+#[test]
+fn sketch_slot_text_has_no_missing_glyph() {
+    let mut r = opened();
+    r.idle(1);
+    assert!(
+        r.seen.iter().any(|t| t.text == "Skizze"),
+        "„Skizze“ gezeichnet"
+    );
+    assert!(
+        r.seen
+            .iter()
+            .all(|t| !t.text.contains(['\u{25be}', '\u{25bc}'])),
+        "kein ▾/▼ als Text"
+    );
+}
+
+/// Befund 4: Der Zeiger auf „Skizze ▾“ öffnet das Skizzenrad nach kurzem Verweilen (Fusion).
+#[test]
+fn hover_on_sketch_slot_opens_sketch_wheel() {
+    let mut r = opened();
+    let at = slot_at(&mut r, Slot::SketchMenu).center();
+    r.frame(vec![Event::PointerMoved(at)]);
+    let frames = (view::SKETCH_HOVER_SECS * 60.0).ceil() as usize + 3;
+    r.idle(frames);
+    assert!(r.open());
+    assert_eq!(menu(&mut r).wheel(), Wheel::Sketch, "Skizzenrad offen");
+}
+
+/// Wer zügig über „Skizze ▾“ zur Liste darunter fährt, behält das Hauptrad.
+#[test]
+fn passing_over_sketch_slot_to_the_list_keeps_main_wheel() {
+    let mut r = opened();
+    let slot = slot_at(&mut r, Slot::SketchMenu);
+    let list = menu(&mut r).list_rect.expect("Liste");
+    r.frame(vec![Event::PointerMoved(slot.center())]);
+    r.frame(vec![Event::PointerMoved(slot.center_bottom())]);
+    r.frame(vec![Event::PointerMoved(list.center())]);
+    r.idle(30);
+    assert!(r.open());
+    assert_eq!(menu(&mut r).wheel(), Wheel::Main, "Hauptrad bleibt");
+}
+
+/// Der Klick auf „Skizze ▾“ öffnet weiter sofort.
+#[test]
+fn click_on_sketch_slot_still_opens_sketch_wheel() {
+    let mut r = opened();
+    let at = slot_at(&mut r, Slot::SketchMenu).center();
+    r.click(PointerButton::Primary, at);
+    assert!(r.open());
+    assert_eq!(menu(&mut r).wheel(), Wheel::Sketch);
+}
+
+/// Breite eines Texts in der Schrift der Plätze.
+fn text_w(r: &Rig, t: &str) -> f32 {
+    r.ctx.fonts_mut(|f| {
+        f.layout_no_wrap(
+            t.to_string(),
+            egui::FontId::proportional(13.0),
+            egui::Color32::WHITE,
+        )
+        .size()
+        .x
+    })
+}
+
+/// Befund 5: Die Namen passen ganz in ihre Plätze (Skizzenrad: „Mittelpunkt-Durchmesser-Kreis“,
+/// „Spline durch Stützpunkte“), das Rad bleibt am Rand in der Ansicht.
+#[test]
+fn sketch_wheel_slots_fit_their_names_and_stay_in_view() {
+    let mut r = opened();
+    let at = slot_at(&mut r, Slot::SketchMenu).center();
+    r.click(PointerButton::Primary, at);
+    r.idle(2);
+    let m = menu(&mut r);
+    assert_eq!(m.wheel(), Wheel::Sketch);
+    assert_eq!(m.slot_rects.len(), 8);
+    for (s, rect) in &m.slot_rects {
+        let t = view::slot_text(&m, *s);
+        let need = 8.0 + 16.0 + 6.0 + text_w(&r, &t);
+        assert!(
+            need <= rect.width(),
+            "{s:?} „{t}“: {need} > {}",
+            rect.width()
+        );
+        // Gezeichnet ganz, nicht gekappt.
+        let seen = r.seen.iter().find(|x| x.text == t).expect("gezeichnet");
+        assert!(seen.clip.contains_rect(seen.rect), "{t} gekappt");
+    }
+    // Rand: rechts unten, Skizzenrad, ganz in der Ansicht.
+    r.key(Key::Escape);
+    let view_r = r.view_rect();
+    r.right_click(view_r.max - vec2(4.0, 4.0));
+    let at = slot_at(&mut r, Slot::SketchMenu).center();
+    r.click(PointerButton::Primary, at);
+    r.idle(2);
+    let m = menu(&mut r);
+    assert_eq!(m.wheel(), Wheel::Sketch);
+    let wheel = m.wheel_rect.unwrap();
+    assert!(view_r.contains_rect(wheel), "Rad {wheel:?} in {view_r:?}");
+}
+
+/// Befund 3: In der Liste stehen „OK“ und „Abbrechen“, nicht die Namen der Tastenbelegung.
+#[test]
+fn list_shows_short_ok_and_cancel() {
+    let mut r = opened();
+    r.idle(1);
+    assert!(r.seen.iter().any(|t| t.text == "OK"));
+    assert!(r.seen.iter().any(|t| t.text == "Abbrechen"));
+    assert!(
+        r.seen
+            .iter()
+            .all(|t| !t.text.contains("im Markierungsmenü")),
+        "keine langen Namen"
+    );
 }

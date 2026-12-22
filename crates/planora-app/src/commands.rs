@@ -28,8 +28,8 @@ use planora_i18n::tr;
 pub fn need_sketch() -> String {
     tr!("cmd-need-sketch")
 }
-/// Hinweis, wenn „Sichtbarkeit umschalten“ keinen gewählten Körper findet.
-/// Hinweis, wenn „Sichtbarkeit umschalten“ (V) nichts Gewähltes findet.
+/// Hinweis, wenn „Ein-/Ausblenden“ keinen gewählten Körper findet.
+/// Hinweis, wenn „Ein-/Ausblenden“ (V) nichts Gewähltes findet.
 pub fn need_visible() -> String {
     tr!("cmd-need-visible")
 }
@@ -500,6 +500,15 @@ fn run_action_inner(ws: &mut Workspace, a: Action, origin: Origin) -> MenuReques
             }
         }
         Action::Unisolate => ws.active_tab_mut().state.unisolate(),
+        // Fusion „Element bearbeiten“ (Markierungsmenü einer Fläche): das Feature der Fläche
+        // bearbeiten wie „Bearbeiten“ im Browser; erst OK im Fenster ist ein Schritt.
+        Action::EditFeature => {
+            let state = &mut ws.active_tab_mut().state;
+            match crate::browser::face_feature(state) {
+                Ok(id) => crate::browser::edit(state, id),
+                Err(why) => hint(state, &why),
+            }
+        }
         Action::ShowAll => ws.active_tab_mut().state.show_all(),
         // Spec §8: sperrt die Auswahl für die Ansicht oder gibt sie frei; ein Schritt.
         Action::ToggleSelectable => {

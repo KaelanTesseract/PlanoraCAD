@@ -10,7 +10,6 @@
 //! Fenster teilen den Lebenszyklus ([`SelectWindow`]): Anmelden als laufender Befehl, Abbrechen
 //! stellt die alte Auswahl wieder her ([`Saved`]), OK übernimmt sie.
 
-use crate::curvature_map_dialog::{format_limit, input_changed};
 use crate::dialog::{Dialog, DialogSize};
 use crate::keymap::Action;
 use crate::min_radius_dialog::{length_from_unit, length_in_unit};
@@ -610,8 +609,8 @@ impl SizeDialog {
                 },
             );
         // Nur übernehmen, was die Eingabe wirklich geändert hat (kein Runden über die Anzeige).
-        let new_min = input_changed(min, min_shown).then(|| length_from_unit(min, unit));
-        let new_max = input_changed(max, max_shown).then(|| length_from_unit(max, unit));
+        let new_min = size_changed(min, min_shown, unit).then(|| length_from_unit(min, unit));
+        let new_max = size_changed(max, max_shown, unit).then(|| length_from_unit(max, unit));
         if new_min.is_some() || new_max.is_some() {
             self.set_bounds(
                 state,
@@ -629,7 +628,20 @@ impl SizeDialog {
     }
 }
 
-/// Längenfeld in der Dokumenteinheit (wie die Radien im Fenster „Minimalradius“).
+/// Text einer Grenze (`v` schon in `unit`) wie die übrigen Längen der App
+/// ([`planora_i18n::fmt_len_num`]: Nachkommastellen der Einheit, in mm zwei).
+pub fn format_size(v: f64, unit: DisplayUnit) -> String {
+    planora_i18n::fmt_num(v, unit.decimals())
+}
+
+/// Hat die Eingabe `new` die angezeigte Grenze `shown` geändert? Bestätigen ohne Änderung liefert
+/// den gerundeten Text der Anzeige zurück; das gilt nicht als Änderung, damit die Grenze genau
+/// bleibt (etwa die halbe Diagonale nicht auf zwei Stellen gerundet wird).
+fn size_changed(new: f64, shown: f64, unit: DisplayUnit) -> bool {
+    new != shown && parse_num(&format_size(shown, unit)) != Some(new)
+}
+
+/// Längenfeld in der Dokumenteinheit, mit den Nachkommastellen der Einheit ([`format_size`]).
 fn length_field(ui: &mut egui::Ui, value: &mut f64, unit: DisplayUnit) {
     let speed = (value.abs() * 0.01).max(1e-3);
     theme::field(
@@ -638,7 +650,7 @@ fn length_field(ui: &mut egui::Ui, value: &mut f64, unit: DisplayUnit) {
             .speed(speed)
             .range(0.0..=f64::MAX)
             .suffix(format!(" {}", unit.symbol()))
-            .custom_formatter(|v, _| format_limit(v))
+            .custom_formatter(move |v, _| format_size(v, unit))
             .custom_parser(parse_num),
     );
 }

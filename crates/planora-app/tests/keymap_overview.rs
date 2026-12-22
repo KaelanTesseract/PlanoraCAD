@@ -317,13 +317,13 @@ fn view_menu_entry_opens_the_overview() {
     // Der unterste Text (das Menü „Zeichnung“ steht oben in der Leiste).
     let top = |r: &Rig, t: &str| r.find_lowest(t).y;
     assert!(top(&r, "Überall") < top(&r, "Speichern"));
-    r.set_filter("wiederholen");
+    r.set_filter("wieder");
     for t in ["Überall", "Modell", "Skizze"] {
         assert!(r.sees(t), "„{t}“ fehlt: {:?}", r.texts());
     }
     assert!(top(&r, "Überall") < top(&r, "Modell"));
     assert!(top(&r, "Modell") < top(&r, "Skizze"));
-    assert!(top(&r, "Wiederholen") < top(&r, "Letzten Befehl wiederholen"));
+    assert!(top(&r, "Wiederherstellen") < top(&r, "Letzten Befehl wiederholen"));
     assert!(top(&r, "Letzten Befehl wiederholen") < top(&r, "Skizze"));
     assert!(top(&r, "Skizze") < top(&r, "Letztes Skizzenwerkzeug wiederholen"));
     r.set_filter("Maß");

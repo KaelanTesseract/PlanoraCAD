@@ -4372,6 +4372,30 @@ pub fn edit(state: &mut AppState, id: FeatureId) {
     open_editor(state, id);
 }
 
+/// Das Feature der zuletzt gewählten Fläche (Fusion „Element bearbeiten“ im Markierungsmenü): das
+/// Feature, das die Fläche angelegt hat (Flächenmarke). `Err` mit dem Grund, wenn keine Fläche
+/// gewählt ist oder die Fläche keinem Feature im Dokument gehört.
+pub fn face_feature(state: &AppState) -> Result<FeatureId, String> {
+    let Some(Pick::Face(f)) = state
+        .selection
+        .items()
+        .iter()
+        .rev()
+        .find(|p| matches!(p, Pick::Face(_)))
+        .copied()
+    else {
+        return Err(tr!("catalog-edit-feature-need-face"));
+    };
+    state
+        .bodies
+        .get(f.body)
+        .and_then(|b| b.solid.faces.get(f.face))
+        .and_then(|face| face.tag.as_ref())
+        .map(|t| FeatureId(t.origin))
+        .filter(|id| id.0 != 0 && state.document.feature(*id).is_some())
+        .ok_or_else(|| tr!("catalog-edit-feature-no-owner"))
+}
+
 /// Öffnet das Bearbeiten von `id`, ohne die Auswahl zu ändern (gemeinsamer Anfang von Leiste,
 /// Baum und Eigenschaften): Der Marker springt vorübergehend hinter den Schritt
 /// ([`AppState::begin_edit_marker`], Spec §4.10), dann öffnet sich die Skizze, geht der

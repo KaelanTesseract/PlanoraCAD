@@ -61,7 +61,7 @@ const MID_WIDE: Vec2 = vec2(1427.5, 700.0);
 /// siehe `about_dialog::NARROW`).
 const SMALL: Vec2 = vec2(867.0, 600.0);
 const UNDO: &str = "Rückgängig";
-const REDO: &str = "Wiederholen";
+const REDO: &str = "Wiederherstellen";
 const LINE: &str = "<Linie>";
 
 fn ws() -> Workspace {
@@ -417,12 +417,12 @@ fn buttons_do_what_the_menu_does() {
     );
 
     by_button.press(REDO);
-    by_menu.pick("Wiederholen: Quader anlegen");
+    by_menu.pick("Wiederherstellen: Quader anlegen");
     for rig in [&mut by_button, &mut by_menu] {
         assert_eq!(rig.bodies(), 1, "Quader wieder da");
         assert_eq!(
             rig.tab().state.info.as_deref(),
-            Some("Wiederholen: Quader anlegen")
+            Some("Wiederherstellen: Quader anlegen")
         );
         assert_eq!(rig.tab().undo_label(), Some("Quader anlegen".to_string()));
         assert_eq!(rig.tab().redo_label(), None);
@@ -434,7 +434,7 @@ fn buttons_do_what_the_menu_does() {
     assert_eq!(by_button.bodies(), 1);
     assert_eq!(
         by_button.tab().state.info.as_deref(),
-        Some("Wiederholen: Quader anlegen")
+        Some("Wiederherstellen: Quader anlegen")
     );
 }
 
@@ -603,7 +603,9 @@ fn tooltips_name_the_action() {
     let texts = rig.hover(REDO);
     assert!(texts.iter().any(|t| t == REDO), "{texts:?}");
     assert!(
-        texts.iter().any(|t| t == "Es gibt nichts zu wiederholen."),
+        texts
+            .iter()
+            .any(|t| t == "Es gibt nichts wiederherzustellen."),
         "{texts:?}"
     );
     assert!(!texts.iter().any(|t| t.ends_with("(Strg+Y)")), "{texts:?}");
@@ -613,13 +615,13 @@ fn tooltips_name_the_action() {
     assert!(
         texts
             .iter()
-            .any(|t| t == "Wiederholen: Quader anlegen (Strg+Y)"),
+            .any(|t| t == "Wiederherstellen: Quader anlegen (Strg+Y)"),
         "{texts:?}"
     );
     assert!(
         rig.access
             .iter()
-            .any(|l| l == "Wiederholen: Quader anlegen"),
+            .any(|l| l == "Wiederherstellen: Quader anlegen"),
         "{:?}",
         rig.access
     );
@@ -809,7 +811,9 @@ fn locked_in_old_versions_and_prompts() {
         "{texts:?}"
     );
     assert!(
-        !texts.iter().any(|t| t == "Es gibt nichts zu wiederholen."),
+        !texts
+            .iter()
+            .any(|t| t == "Es gibt nichts wiederherzustellen."),
         "{texts:?}"
     );
     rig.press(UNDO);

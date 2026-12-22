@@ -26,14 +26,28 @@ use egui::{Color32, Id, LayerId, Order, Pos2, Rect, Sense, Vec2, pos2, vec2};
 use planora_i18n::tr;
 use planora_render::Pick;
 
-/// Breite und Höhe eines Platzes im Rad.
+/// Breite eines Platzes im Rad: mindestens `SLOT_W`, sonst so breit wie der längste Name des Rads
+/// (Fusion zeigt die Namen ganz), höchstens `SLOT_W_MAX` (darüber wird der Name gekappt). Höhe.
 const SLOT_W: f32 = 190.0;
+const SLOT_W_MAX: f32 = 340.0;
 const SLOT_H: f32 = 26.0;
-/// Abstand der Plätze O/W und N/S von der Mitte, der schrägen Plätze waagrecht und senkrecht.
-const RX: f32 = 140.0;
+/// Schrift der Plätze.
+const SLOT_FONT_PX: f32 = 13.0;
+/// Links im Platz: Rand, Symbol, Abstand zum Text; rechts: Rand. Platz für den Pfeil hinter
+/// „Skizze“.
+const SLOT_TEXT_X: f32 = 8.0 + 16.0 + 6.0;
+const SLOT_PAD_R: f32 = 12.0;
+const ARROW_W: f32 = 12.0;
+/// Abstand der Plätze O/W von der Mitte über die halbe Platzbreite hinaus, ebenso der schrägen
+/// Plätze waagrecht (bei 190 px Breite 140 und 120 px); N/S und die schrägen senkrecht.
+const RX_EXTRA: f32 = 45.0;
 const RY: f32 = 66.0;
-const RD_X: f32 = 120.0;
+const RD_X_EXTRA: f32 = 25.0;
 const RD_Y: f32 = 33.0;
+/// So lange (Sekunden) muss der Zeiger auf „Skizze ▾“ stehen, bis das Skizzenrad aufgeht (Fusion:
+/// Zeiger auf „Skizze“ öffnet es; die Zeit ist nicht gemessen). Wer zügig über den Platz hinweg zur
+/// Liste darunter fährt, wechselt das Rad so nicht.
+pub const SKETCH_HOVER_SECS: f64 = 0.25;
 /// Halbmesser der Mitte (Zurück im Skizzenrad).
 const CENTER_R: f32 = 16.0;
 /// Abstand zwischen Rad und Liste.
@@ -92,8 +106,12 @@ pub struct MarkingMenu {
     /// Lage von Rad und Liste im letzten Bild.
     pub wheel_rect: Option<Rect>,
     pub list_rect: Option<Rect>,
+    /// Die Plätze des Rads im letzten Bild (Feld, Lage).
+    pub slot_rects: Vec<(Slot, Rect)>,
     target: Option<Target>,
     list_size: Option<Vec2>,
+    /// Seit wann der Zeiger auf „Skizze ▾“ steht (offenes Hauptrad).
+    sketch_hover: Option<f64>,
 }
 
 impl MarkingMenu {
@@ -111,8 +129,10 @@ impl MarkingMenu {
             windows_at_open: None,
             wheel_rect: None,
             list_rect: None,
+            slot_rects: Vec::new(),
             target: None,
             list_size: None,
+            sketch_hover: None,
         }
     }
 
@@ -321,23 +341,66 @@ pub fn draws_in_sketch(s: Slot) -> bool {
     )
 }
 
-/// Versatz eines Platzes von der Mitte des Rads.
-fn offset(d: Dir) -> Vec2 {
+/// Versatz eines Platzes der Breite `w` von der Mitte des Rads.
+fn offset(d: Dir, w: f32) -> Vec2 {
+    let rx = w / 2.0 + RX_EXTRA;
+    let rd_x = w / 2.0 + RD_X_EXTRA;
     match d {
         Dir::N => vec2(0.0, -RY),
-        Dir::NE => vec2(RD_X, -RD_Y),
-        Dir::E => vec2(RX, 0.0),
-        Dir::SE => vec2(RD_X, RD_Y),
+        Dir::NE => vec2(rd_x, -RD_Y),
+        Dir::E => vec2(rx, 0.0),
+        Dir::SE => vec2(rd_x, RD_Y),
         Dir::S => vec2(0.0, RY),
-        Dir::SW => vec2(-RD_X, RD_Y),
-        Dir::W => vec2(-RX, 0.0),
-        Dir::NW => vec2(-RD_X, -RD_Y),
+        Dir::SW => vec2(-rd_x, RD_Y),
+        Dir::W => vec2(-rx, 0.0),
+        Dir::NW => vec2(-rd_x, -RD_Y),
     }
 }
 
-/// Halbe Ausdehnung des Rads.
-fn wheel_half() -> Vec2 {
-    vec2(RX + SLOT_W / 2.0, RY + SLOT_H / 2.0)
+/// Halbe Ausdehnung des Rads mit Plätzen der Breite `w`.
+fn wheel_half(w: f32) -> Vec2 {
+    vec2(w + RX_EXTRA, RY + SLOT_H / 2.0)
+}
+
+/// Lage des Platzes in Richtung `d` (Breite `w`) um `center`.
+fn slot_rect(center: Pos2, d: Dir, w: f32) -> Rect {
+    Rect::from_center_size(center + offset(d, w), vec2(w, SLOT_H))
+}
+
+/// Alle Plätze des Rads `wheel` um `center` mit ihrer Lage.
+fn slot_rects(center: Pos2, w: f32, wheel: Wheel, running: bool) -> Vec<(Slot, Rect)> {
+    Dir::ALL
+        .into_iter()
+        .map(|d| (slot(wheel, d, running), slot_rect(center, d, w)))
+        .collect()
+}
+
+/// Breite des Texts eines Platzes in der Schrift der Plätze.
+pub fn slot_text_width(ui: &egui::Ui, text: &str) -> f32 {
+    ui.fonts_mut(|f| {
+        f.layout_no_wrap(
+            text.to_string(),
+            egui::FontId::proportional(SLOT_FONT_PX),
+            Color32::PLACEHOLDER,
+        )
+        .size()
+        .x
+    })
+}
+
+/// Platzbreite des Rads `wheel`: Der längste Name passt ganz hinein (samt Symbol und Pfeil),
+/// zwischen [`SLOT_W`] und [`SLOT_W_MAX`].
+fn slot_width(ui: &egui::Ui, m: &MarkingMenu, wheel: Wheel, running: bool) -> f32 {
+    Dir::ALL
+        .into_iter()
+        .map(|d| {
+            let s = slot(wheel, d, running);
+            let arrow = if s == Slot::SketchMenu { ARROW_W } else { 0.0 };
+            SLOT_TEXT_X + slot_text_width(ui, &slot_text(m, s)) + arrow + SLOT_PAD_R
+        })
+        .fold(SLOT_W, f32::max)
+        .min(SLOT_W_MAX)
+        .ceil()
 }
 
 /// Verschiebung, die `b` ganz in `r` bringt (so weit möglich; ist `b` größer, bleibt die linke
@@ -361,9 +424,19 @@ fn shift_into(b: Rect, r: Rect) -> Vec2 {
 /// Lage von Rad und Liste um `center` in `view` (Randlage, Spec §5.1): Die Liste steht unter dem
 /// Rad (links bündig); passt das nicht, rechts oder links daneben (in niedrigen Ansichten ab dem
 /// oberen Rand). Beides wird zusammen in die Ansicht geschoben.
-/// Liefert Mitte, Rad und Liste.
+/// Liefert Mitte, Rad und Liste. Plätze in der Mindestbreite; sonst [`layout_with`].
 pub fn layout(center: Pos2, list: Option<Vec2>, view: Rect) -> (Pos2, Rect, Option<Rect>) {
-    let wheel = Rect::from_center_size(center, wheel_half() * 2.0);
+    layout_with(center, SLOT_W, list, view)
+}
+
+/// Wie [`layout`], mit Plätzen der Breite `slot_w`.
+pub fn layout_with(
+    center: Pos2,
+    slot_w: f32,
+    list: Option<Vec2>,
+    view: Rect,
+) -> (Pos2, Rect, Option<Rect>) {
+    let wheel = Rect::from_center_size(center, wheel_half(slot_w) * 2.0);
     let Some(size) = list else {
         let d = shift_into(wheel, view);
         return (center + d, wheel.translate(d), None);
@@ -402,8 +475,9 @@ pub fn layout(center: Pos2, list: Option<Vec2>, view: Rect) -> (Pos2, Rect, Opti
     (center + d, wheel.translate(d), Some(list))
 }
 
-/// Der Text eines Platzes.
-fn slot_label(m: &MarkingMenu, s: Slot, in_sketch: bool) -> String {
+/// Der Text eines Platzes (ohne den Pfeil hinter „Skizze“).
+pub fn slot_text(m: &MarkingMenu, s: Slot) -> String {
+    let in_sketch = m.in_sketch;
     match s {
         Slot::Repeat => match &m.repeat {
             Some(name) => tr!("marking-repeat", name = name.clone()),
@@ -435,11 +509,13 @@ fn paint_slot_icon(painter: &egui::Painter, r: Rect, s: Slot, in_sketch: bool, c
     }
 }
 
-/// Zeichnet das Rad um `center` in `painter`; `hot` ist die Richtung unter dem Zeiger.
+/// Zeichnet das Rad um `center` in `painter`, Plätze der Breite `w`; `hot` ist die Richtung unter
+/// dem Zeiger.
 fn paint_wheel(
     ui: &egui::Ui,
     m: &MarkingMenu,
     center: Pos2,
+    w: f32,
     wheel: Wheel,
     hot: Option<Dir>,
     running: bool,
@@ -464,12 +540,12 @@ fn paint_wheel(
         );
     }
     if let Some(d) = hot {
-        let tip = center + offset(d).normalized() * (CENTER_R + 6.0);
+        let tip = center + offset(d, w).normalized() * (CENTER_R + 6.0);
         painter.line_segment([center, tip], egui::Stroke::new(2.0, hot_fill));
     }
     for d in Dir::ALL {
         let s = slot(wheel, d, running);
-        let r = Rect::from_center_size(center + offset(d), vec2(SLOT_W, SLOT_H));
+        let r = slot_rect(center, d, w);
         let grey = m.grey_reason(s).is_some();
         let is_hot = hot == Some(d) && !grey;
         painter.rect(
@@ -482,18 +558,34 @@ fn paint_wheel(
         let color = if grey { weak } else { text };
         let icon = Rect::from_min_size(r.min + vec2(8.0, 5.0), vec2(16.0, 16.0));
         paint_slot_icon(painter, icon, s, in_sketch, color);
-        let mut label = slot_label(m, s, in_sketch);
-        if s == Slot::SketchMenu {
-            label.push_str(" \u{25be}");
-        }
-        painter.with_clip_rect(r.shrink(2.0)).text(
+        let clip = painter.with_clip_rect(r.shrink(2.0));
+        let text_r = clip.text(
             pos2(icon.right() + 6.0, r.center().y),
             egui::Align2::LEFT_CENTER,
-            label,
-            egui::FontId::proportional(13.0),
+            slot_text(m, s),
+            egui::FontId::proportional(SLOT_FONT_PX),
             color,
         );
+        // Der Pfeil hinter „Skizze“ (Fusion „Skizze ▾“) als Dreieck: ▾ fehlt in Montserrat und
+        // Roboto und käme als leeres Kästchen (`tests/fonts.rs` lässt solche Zeichen nicht zu).
+        if s == Slot::SketchMenu {
+            paint_down_arrow(&clip, pos2(text_r.right() + 7.0, r.center().y), color);
+        }
     }
+}
+
+/// Kleines Dreieck mit der Spitze nach unten um `c` (Pfeil eines Untermenüs).
+fn paint_down_arrow(painter: &egui::Painter, c: Pos2, color: Color32) {
+    let (hw, hh) = (4.0, 2.5);
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            pos2(c.x - hw, c.y - hh),
+            pos2(c.x + hw, c.y - hh),
+            pos2(c.x, c.y + hh),
+        ],
+        color,
+        egui::Stroke::NONE,
+    ));
 }
 
 /// Zeichnet ein offenes Menü oder das Rad eines gehaltenen Zugs und nimmt Klicks auf Rad und
@@ -515,7 +607,8 @@ pub fn show(ui: &egui::Ui, state: &mut AppState) {
             if !drag || !gesture.wheel_visible(t) {
                 return;
             }
-            let (center, wheel_rect, _) = layout(gesture.origin(), None, m.rect);
+            let w = slot_width(ui, &m, gesture.wheel(), running);
+            let (center, wheel_rect, _) = layout_with(gesture.origin(), w, None, m.rect);
             let hot = pointer.and_then(|p| dir_of(p - gesture.origin()));
             egui::Area::new(Id::unique("planora-marking-wheel"))
                 .order(Order::Tooltip)
@@ -524,10 +617,11 @@ pub fn show(ui: &egui::Ui, state: &mut AppState) {
                 .interactable(false)
                 .show(&ctx, |ui| {
                     ui.allocate_exact_size(wheel_rect.size(), Sense::hover());
-                    paint_wheel(ui, &m, center, gesture.wheel(), hot, running);
+                    paint_wheel(ui, &m, center, w, gesture.wheel(), hot, running);
                 });
             if let Some(cur) = state.marking.as_mut() {
                 cur.wheel_rect = Some(wheel_rect);
+                cur.slot_rects = slot_rects(center, w, gesture.wheel(), running);
             }
         }
         Phase::Open { center, wheel } => {
@@ -549,7 +643,8 @@ pub fn show(ui: &egui::Ui, state: &mut AppState) {
                 let rows = items.len() as f32;
                 vec2(LIST_W_GUESS, rows * ROW_H_GUESS + 12.0)
             });
-            let (center, wheel_rect, list_rect) = layout(center, Some(guess), m.rect);
+            let w = slot_width(ui, &m, wheel, running);
+            let (center, wheel_rect, list_rect) = layout_with(center, w, Some(guess), m.rect);
             let list_rect = list_rect.unwrap_or(wheel_rect);
             // Fläche hinter dem Menü: Ein Klick daneben schließt nur.
             let backdrop = egui::Area::new(backdrop_layer().id)
@@ -572,7 +667,7 @@ pub fn show(ui: &egui::Ui, state: &mut AppState) {
                 .constrain(false)
                 .show(&ctx, |ui| {
                     let (_, r) = ui.allocate_exact_size(wheel_rect.size(), Sense::click());
-                    paint_wheel(ui, &m, center, wheel, hot, running);
+                    paint_wheel(ui, &m, center, w, wheel, hot, running);
                     r
                 })
                 .inner;
@@ -582,6 +677,24 @@ pub fn show(ui: &egui::Ui, state: &mut AppState) {
                 if let Some(why) = m.grey_reason(s) {
                     wheel_resp.clone().on_hover_text_at_pointer(why.to_string());
                 }
+            }
+            // Zeiger auf „Skizze ▾“ (auf dem Platz selbst) öffnet nach kurzem Verweilen das
+            // Skizzenrad, wie in Fusion; der Klick darauf bleibt.
+            let on_sketch = wheel == Wheel::Main
+                && m.grey_reason(Slot::SketchMenu).is_none()
+                && pointer.is_some_and(|p| slot_rect(center, Dir::S, w).contains(p));
+            if on_sketch {
+                let since = *m.sketch_hover.get_or_insert(t);
+                let left = SKETCH_HOVER_SECS - (t - since);
+                if left <= 0.0 {
+                    next_wheel = Wheel::Sketch;
+                    m.sketch_hover = None;
+                    ctx.request_repaint();
+                } else {
+                    ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+                }
+            } else {
+                m.sketch_hover = None;
             }
             if wheel_resp.clicked() {
                 let at = wheel_resp.interact_pointer_pos().unwrap_or(center);
@@ -668,6 +781,7 @@ pub fn show(ui: &egui::Ui, state: &mut AppState) {
             }
             m.list_size = Some(size);
             m.wheel_rect = Some(wheel_rect);
+            m.slot_rects = slot_rects(center, w, wheel, running);
             m.list_rect = Some(real);
             m.phase = Phase::Open {
                 center,

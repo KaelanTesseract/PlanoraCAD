@@ -1032,7 +1032,7 @@ fn blocked_texts() {
     assert_eq!(tab(&mut w).undo_blocked(), Some(nothing_to_undo()));
     assert_eq!(tab(&mut w).redo_blocked(), Some(nothing_to_redo()));
     assert_eq!(nothing_to_undo(), "Es gibt nichts rückgängig zu machen.");
-    assert_eq!(nothing_to_redo(), "Es gibt nichts zu wiederholen.");
+    assert_eq!(nothing_to_redo(), "Es gibt nichts wiederherzustellen.");
     assert_eq!(
         export_writing(),
         "Während des Exports ist das nicht möglich."

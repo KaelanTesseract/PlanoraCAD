@@ -726,3 +726,47 @@ fn arrow_at_hit_pins_and_unpins() {
     assert_eq!(model_list(&path), None);
     assert_eq!(std::fs::read(&path).unwrap(), before, "bytegleich");
 }
+
+/// Handtest Befund 6: Ein langer Treffer macht die Box breiter (bis `BOX_W_MAX`) und bleibt in
+/// ihrem Rand; was dann nicht passt, endet mit „…“.
+#[test]
+fn long_hits_widen_the_box_and_stay_inside() {
+    use planora_app::command_box::{BOX_W, BOX_W_MAX, elided};
+    let mut rig = Rig::new(model_ws());
+    rig.press_s();
+    rig.type_text("Namen der Konstruktionsebenen");
+    let label = "Objektsichtbarkeit: Namen der Konstruktionsebenen";
+    let hit = rig.find(label);
+    let bx = rig
+        .st()
+        .command_box
+        .as_ref()
+        .and_then(|b| b.rect())
+        .expect("Box offen");
+    assert!(bx.width() > BOX_W, "breiter als die Vorgabe: {bx:?}");
+    assert!(
+        bx.width() <= BOX_W_MAX + 40.0,
+        "nicht beliebig breit: {bx:?}"
+    );
+    assert!(bx.contains_rect(hit), "Treffer {hit:?} in der Box {bx:?}");
+
+    // Über der größten Breite: eine Zeile mit „…“, nicht breiter als erlaubt.
+    let ctx = egui::Context::default();
+    ctx.set_fonts(fonts::definitions());
+    let mut seen = None;
+    let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let g = elided(
+            ui,
+            label,
+            egui::FontId::proportional(14.0),
+            egui::Color32::WHITE,
+            120.0,
+        );
+        seen = Some((g.elided, g.size().x, g.rows.len()));
+    });
+    out.drop_without_applying_deltas();
+    let (cut, w, rows) = seen.unwrap();
+    assert!(cut, "gekürzt");
+    assert!(w <= 120.0 + 0.5, "Breite {w}");
+    assert_eq!(rows, 1);
+}

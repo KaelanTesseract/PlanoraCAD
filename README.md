@@ -101,7 +101,7 @@ PlanoraCAD ist ein freies Programm, mit dem du Bauteile am Computer in 3D konstr
 **Arbeiten und Ordnung halten**
 - Projekte mit Versionen: Jedes Speichern legt eine neue Version an. Du kannst zu einer alten zurückgehen oder davon abzweigen.
 - Eine Zeitleiste zeigt alle Schritte des Dokuments. Du kannst zu jedem Schritt zurückspringen, Schritte umordnen und in Gruppen zusammenfassen.
-- Rückgängig und Wiederholen für jede Änderung.
+- Rückgängig und Wiederherstellen für jede Änderung.
 - Tastenkürzel wie in gängigen CAD-Programmen, alle in den Einstellungen änderbar.
 - Hell oder dunkel, Millimeter, Zentimeter, Meter oder Zoll, Deutsch oder Englisch.
 - Felder und Spalten in eigene Fenster lösen, zum Beispiel auf einen zweiten Bildschirm. Das Programm öffnet sich in der Größe und Lage, in der du es geschlossen hast.

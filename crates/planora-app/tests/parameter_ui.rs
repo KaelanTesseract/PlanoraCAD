@@ -476,10 +476,10 @@ fn menu_opens_window() {
             && s.rect.right() <= entry.rect.left()),
         "Symbol links neben dem Eintrag"
     );
-    // Reihenfolge: nach Rückgängig/Wiederholen, vor den Booleschen Operationen.
+    // Reihenfolge: nach Rückgängig/Wiederherstellen, vor den Booleschen Operationen.
     let redo = seen
         .iter()
-        .find(|s| s.text.starts_with("Wiederholen"))
+        .find(|s| s.text.starts_with("Wiederherstellen"))
         .unwrap();
     let union = find(&seen, "Vereinigen …").unwrap();
     assert!(redo.rect.top() < entry.rect.top() && entry.rect.top() < union.rect.top());

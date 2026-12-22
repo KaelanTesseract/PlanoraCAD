@@ -5,8 +5,8 @@
 //!
 //! Das Ziel ist das zuletzt gewählte Element. Sind mehrere Arten gewählt, bleiben nur Einträge,
 //! die in der Zeile jeder gewählten Art stehen. Läuft ein Befehl, gelten nur OK und Abbrechen.
-//! Einträge, für die es noch keine Aktion gibt (Drehpunkt, Umbenennen, Element bearbeiten,
-//! Profilskizze bearbeiten), fehlen; ihre Aktionen bringen spätere Aufgaben.
+//! Einträge, für die es noch keine Aktion gibt (Drehpunkt, Umbenennen, Profilskizze
+//! bearbeiten), fehlen; ihre Aktionen bringen spätere Aufgaben.
 
 use crate::appearance_dialog::{AppearanceRemoval, any_override, face_ref_of};
 use crate::command_box::{HitAction, pins};
@@ -249,6 +249,9 @@ fn row(state: &AppState, kind: Kind) -> Vec<Vec<ListItem>> {
                 g.extend(find(&[A::CreateSketch, A::ExtrudeSketch, A::PlaneOffset]));
                 g
             },
+            // Fusion: „Element bearbeiten“ (das Feature der Fläche); „Profilskizze bearbeiten“
+            // fehlt noch (offene Punkte).
+            find(&[A::EditFeature]),
             material_group(state),
             vis_sel(),
             search2(),
@@ -549,9 +552,12 @@ pub fn apply(state: &mut AppState, item: ListItem) {
 }
 
 /// Der Name in der Liste: Wie in den Menüs der Fenster heißen „Physisches Material …“,
-/// „Erscheinungsbild …“ und „Eigenschaften“; sonst gilt der Name der Aktion.
-fn plain_label(a: Action) -> String {
+/// „Erscheinungsbild …“ und „Eigenschaften“; OK und Abbrechen kurz wie in Fusion (die langen
+/// Namen gelten in der Tastenbelegung); sonst gilt der Name der Aktion.
+pub fn plain_label(a: Action) -> String {
     match a {
+        Action::MarkingOk => tr!("common-ok"),
+        Action::MarkingCancel => tr!("common-cancel"),
         Action::PhysicalMaterial => tr!("menu-edit-material"),
         Action::Appearance => tr!("menu-edit-appearance"),
         Action::Properties => tr!("menu-properties"),

@@ -158,6 +158,17 @@ pub fn availability(ws: &Workspace, a: Action) -> Result<(), String> {
                 Ok(())
             }
         }
+        // „Element bearbeiten“: ändert das Dokument (alte Version grau), braucht eine gewählte
+        // Fläche mit Feature.
+        Action::EditFeature => {
+            if read_only {
+                old()
+            } else if in_drawing {
+                not_in_drawing()
+            } else {
+                crate::browser::face_feature(state).map(|_| ())
+            }
+        }
         Action::Undo => tab.undo_blocked().map_or(Ok(()), Err),
         Action::Redo => tab.redo_blocked().map_or(Ok(()), Err),
         Action::Save => {
@@ -352,6 +363,8 @@ fn icon_of(a: Action) -> Option<IconSource> {
         A::Hole => font(Icon::Cylinder),
         A::ToggleVisibility | A::Isolate | A::Unisolate | A::ShowAll => font(Icon::Visible),
         A::ToggleSelectable => font(Icon::Lock),
+        // Stift auf Blatt (Phosphor `note-pencil`): Bearbeiten.
+        A::EditFeature => font(Icon::SheetInfo),
         A::DeleteSelection => font(Icon::Delete),
         A::RepeatLast | A::SketchRepeatLast => font(Icon::Redo),
         A::ShowShortcuts | A::SketchShowShortcuts => font(Icon::Keyboard),

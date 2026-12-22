@@ -264,6 +264,9 @@ action_table! {
     FindInWindow, "modell.suchen_fenster", "action-find-in-window", Model, [];
     /// Fusion „In Zeitachse suchen“.
     FindInTimeline, "modell.suchen_zeitachse", "action-find-in-timeline", Model, [];
+    /// Fusion „Element bearbeiten“: das Feature der gewählten Fläche bearbeiten (wie
+    /// „Bearbeiten“ in Browser und Zeitleiste).
+    EditFeature, "modell.element_bearbeiten", "action-edit-feature", Model, [];
     /// OK im Markierungsmenü (Mitte des Rads).
     MarkingOk, "menue.markierung_ok", "action-marking-ok", All, [];
     /// Abbrechen im Markierungsmenü.

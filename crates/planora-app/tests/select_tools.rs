@@ -287,6 +287,8 @@ struct Rig {
     ctx: egui::Context,
     app: PlanoraApp,
     time: f64,
+    /// Die Texte des letzten Bilds.
+    seen: Vec<common::Seen>,
 }
 
 impl Rig {
@@ -299,6 +301,7 @@ impl Rig {
             ctx,
             app: PlanoraApp::for_tests(w),
             time: 0.0,
+            seen: Vec::new(),
         };
         rig.settle();
         rig
@@ -323,6 +326,7 @@ impl Rig {
         let mut f = eframe::Frame::_new_kittest();
         let app = &mut self.app;
         let out = self.ctx.run_ui(raw, |ui| app.ui(ui, &mut f));
+        self.seen = common::collect_seen(&out.shapes);
         out.drop_without_applying_deltas();
     }
 
@@ -795,4 +799,30 @@ fn name_window_is_in_menu_before_size() {
     let menu = select_tools::MENU;
     let pos = |a| menu.iter().position(|m| *m == a).unwrap();
     assert!(pos(Action::SelectByName) < pos(Action::SelectBySize));
+}
+
+/// Handtest Befund 8: Min und Max zeigen die Nachkommastellen der Einheit wie die übrigen Längen
+/// (mm: zwei), nicht sechs; der Wert dahinter bleibt die genaue halbe Diagonale.
+#[test]
+fn size_bounds_are_shown_like_other_lengths() {
+    use planora_i18n::DisplayUnit;
+    planora_i18n::set_global(planora_i18n::german());
+    assert_eq!(
+        select_tools::format_size(26.925824, DisplayUnit::Millimeter),
+        "26,93"
+    );
+    let mut rig = Rig::new(cubes());
+    rig.run(Action::SelectBySize);
+    rig.settle();
+    let max = rig.dialog().expect("Fenster offen").max;
+    assert!((max - 20.0 * 3f64.sqrt()).abs() < 1e-9, "genau: {max}");
+    let texts: Vec<String> = rig.seen.iter().map(|t| t.text.clone()).collect();
+    assert!(
+        texts.iter().any(|t| t == "34,64"),
+        "Max gerundet: {texts:?}"
+    );
+    assert!(
+        !texts.iter().any(|t| t.starts_with("34,641")),
+        "keine sechs Stellen: {texts:?}"
+    );
 }

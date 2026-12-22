@@ -26,6 +26,14 @@ use planora_project::config::Config;
 
 /// Höchstzahl der Treffer (Spec §6).
 pub const MAX_HITS: usize = 12;
+/// Breite der Box: mindestens `BOX_W`; lange Treffer machen sie breiter, bis `BOX_W_MAX`. Was dann
+/// noch nicht passt, endet mit „…“ und steht ganz im Hinweis.
+pub const BOX_W: f32 = 300.0;
+pub const BOX_W_MAX: f32 = 520.0;
+/// Höhe einer Trefferzeile; links Symbol und Abstand bis zum Namen, rechts Abstand vor den Tasten.
+const ROW_H: f32 = 22.0;
+const ROW_TEXT_X: f32 = 4.0 + 16.0 + 8.0;
+const KEYS_GAP: f32 = 12.0;
 
 /// Vorgabe der angehefteten Befehle im Modell: Extrusion und Abrunden (Fusions übrige drei sind
 /// Komponentenbefehle, die PlanoraCAD nicht hat).
@@ -95,6 +103,11 @@ impl CommandBox {
             rect: None,
             focused: false,
         }
+    }
+
+    /// Rechteck der Box im letzten Bild.
+    pub fn rect(&self) -> Option<Rect> {
+        self.rect
     }
 
     /// Die Aktion, die die Box im Bereich `area` öffnet (S-Belegung, Titel).
@@ -471,7 +484,7 @@ pub fn show(ctx: &egui::Context, ws: &mut Workspace, windows_open: bool) -> Menu
         .constrain(true)
         .show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.set_width(300.0);
+                ui.set_width(box_width(ui, &hits, km));
                 ui.label(egui::RichText::new(&title).strong());
                 // Angeheftete Befehle als Symbole.
                 if !pinned.is_empty() {
@@ -604,12 +617,40 @@ enum RowAct {
     Pin,
 }
 
+/// Breite der Trefferzeile von `h` ohne Kürzung: Symbol, Name, Kürzel, Pfeil.
+fn row_width(ui: &egui::Ui, h: &Hit, keys: &str) -> f32 {
+    let w = |t: &str, font: egui::FontId| {
+        ui.fonts_mut(|f| {
+            f.layout_no_wrap(t.to_string(), font, Color32::PLACEHOLDER)
+                .size()
+                .x
+        })
+    };
+    let label = w(&h.label, egui::TextStyle::Button.resolve(ui.style()));
+    let keys = if keys.is_empty() {
+        0.0
+    } else {
+        KEYS_GAP + w(keys, crate::theme::kbd_font())
+    };
+    ROW_TEXT_X + label + keys + 4.0 + ROW_H
+}
+
+/// Breite des Inhalts der Box: so breit wie der längste Treffer, zwischen [`BOX_W`] und
+/// [`BOX_W_MAX`].
+pub fn box_width(ui: &egui::Ui, hits: &[Hit], km: &Keymap) -> f32 {
+    hits.iter()
+        .map(|h| row_width(ui, h, &keys_of(km, &h.action)))
+        .fold(BOX_W, f32::max)
+        .min(BOX_W_MAX)
+        .ceil()
+}
+
 /// Eine Zeile der Trefferliste: Symbol, Name, Kürzel; gewählt hervorgehoben, grau mit Grund. Beim
 /// Darüberfahren rechts ein Pfeil, der „An Verknüpfungen anheften“ bzw. „Von Verknüpfungen lösen“
 /// öffnet.
 fn hit_row(ui: &mut egui::Ui, h: &Hit, selected: bool, keys: &str, pinned: bool) -> RowAct {
     let ok = h.enabled.is_ok();
-    let height = 22.0;
+    let height = ROW_H;
     let width = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let arrow = Rect::from_min_size(
@@ -622,6 +663,7 @@ fn hit_row(ui: &mut egui::Ui, h: &Hit, selected: bool, keys: &str, pinned: bool)
             .pointer_hover_pos()
             .is_some_and(|p| rect.contains(p));
     let visuals = ui.visuals().clone();
+    let mut truncated = false;
     if ui.is_rect_visible(rect) {
         if selected {
             ui.painter()
@@ -639,23 +681,27 @@ fn hit_row(ui: &mut egui::Ui, h: &Hit, selected: bool, keys: &str, pinned: bool)
         };
         let icon = Rect::from_min_size(rect.min + vec2(4.0, 3.0), vec2(16.0, 16.0));
         paint_icon(ui.painter(), icon, &h.action, text_color);
+        let keys_left = if keys.is_empty() {
+            arrow.left()
+        } else {
+            ui.painter()
+                .text(
+                    Pos2::new(arrow.left() - 4.0, rect.center().y),
+                    egui::Align2::RIGHT_CENTER,
+                    keys,
+                    crate::theme::kbd_font(),
+                    visuals.weak_text_color(),
+                )
+                .left()
+                - KEYS_GAP
+        };
+        // Der Name endet mit „…“, wenn er nicht bis zu den Tasten passt (Box schon am größten).
         let font = egui::TextStyle::Button.resolve(ui.style());
-        ui.painter().text(
-            Pos2::new(icon.right() + 8.0, rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            &h.label,
-            font,
-            text_color,
-        );
-        if !keys.is_empty() {
-            ui.painter().text(
-                Pos2::new(arrow.left() - 4.0, rect.center().y),
-                egui::Align2::RIGHT_CENTER,
-                keys,
-                crate::theme::kbd_font(),
-                visuals.weak_text_color(),
-            );
-        }
+        let x = icon.right() + 8.0;
+        let galley = elided(ui, &h.label, font, text_color, keys_left - x);
+        truncated = galley.elided;
+        let pos = Pos2::new(x, rect.center().y - galley.size().y / 2.0);
+        ui.painter().galley(pos, galley, text_color);
     }
     // Pfeil rechts (nur beim Darüberfahren), öffnet Anheften/Lösen.
     let mut out = RowAct::None;
@@ -690,9 +736,11 @@ fn hit_row(ui: &mut egui::Ui, h: &Hit, selected: bool, keys: &str, pinned: bool)
     if matches!(out, RowAct::Pin) {
         return out;
     }
-    let resp = match &h.enabled {
-        Ok(()) => resp,
-        Err(why) => resp.on_hover_text(why),
+    let resp = match (&h.enabled, truncated) {
+        (Ok(()), false) => resp,
+        (Ok(()), true) => resp.on_hover_text(&h.label),
+        (Err(why), false) => resp.on_hover_text(why),
+        (Err(why), true) => resp.on_hover_text(format!("{}\n{why}", h.label)),
     };
     if resp.clicked() && !arrow_resp.hovered() && ok {
         RowAct::Run
@@ -701,4 +749,23 @@ fn hit_row(ui: &mut egui::Ui, h: &Hit, selected: bool, keys: &str, pinned: bool)
     } else {
         out
     }
+}
+
+/// `text` in einer Zeile, höchstens `max_w` breit; was nicht passt, endet mit „…“
+/// (`Galley::elided`).
+pub fn elided(
+    ui: &egui::Ui,
+    text: &str,
+    font: egui::FontId,
+    color: Color32,
+    max_w: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), font, color);
+    job.wrap = egui::text::TextWrapping {
+        max_width: max_w.max(0.0),
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
+    ui.fonts_mut(|f| f.layout_job(job))
 }

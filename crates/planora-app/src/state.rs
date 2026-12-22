@@ -2766,7 +2766,7 @@ impl AppState {
         }
     }
 
-    /// „Sichtbarkeit umschalten“ (Taste V): die gewählte Skizze, Konstruktionsgeometrie,
+    /// „Ein-/Ausblenden“ (Taste V): die gewählte Skizze, Konstruktionsgeometrie,
     /// Grundebene oder das gewählte Kind eines Benutzerkoordinatensystems,
     /// sonst der gewählte Körper. `false`, wenn nichts davon gewählt ist.
     pub fn toggle_selected_visibility(&mut self) -> bool {
